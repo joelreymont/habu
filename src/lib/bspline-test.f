@@ -1,0 +1,431 @@
+\ bspline-test.f - B-spline evaluation against exact references.
+\ Bezier curves of degree 1 to 5 over integer points, rational ones with
+\ weights in halves, at t = k/16: each coordinate's first two poles are of
+\ opposite signs or include 0, so no origin is subtracted, and every
+\ product and sum of the Bernstein closed form and of de Boor's algorithm
+\ is exact, so the point, and for a rational curve the quotient rule's
+\ roundings, agree bit for bit. A rational quadratic circle at height 5,
+\ clamped and periodic, and a rational surface in the plane z = 5: z is 5
+\ and its derivatives' z 0 exactly, and the circle's |C|^2 - 1 and
+\ C . C'/|C'| lie within the bounds derived at RADIUS-ULPS. A clamped curve
+\ ends exactly on its end pole. Random splines from
+\ test/fixtures/bspline/cases.f, whose values cases.py computes in exact
+\ rationals and rounds once, each coordinate within the bounds derived at
+\ POINT-TOL. Each rejection by its code.
+require src/lib/test/assert.f
+require src/lib/bspline.f
+require src/lib/fmath.f
+require src/lib/ieee754.f
+require src/lib/span.f
+require src/lib/fmt.f
+require test/fixtures/bspline/cases.f
+
+package BSPLINE-TEST
+
+64 SPAN-CELLS: KNOTS-U
+64 SPAN-CELLS: KNOTS-V
+1024 SPAN-CELLS: POINTS
+512 SPAN-CELLS: WEIGHTS
+TYPED-VARIABLE KU BSPLINE:knots
+TYPED-VARIABLE KV BSPLINE:knots
+TYPED-VARIABLE NT BSPLINE:net
+
+\ The first n cells of a buffer, as a str.
+: PREFIX ( SPAN:span<cell> n -- str )
+   {: s n:n :}
+   s SPAN:BYTES n cells SPAN:TAKE SPAN:$ ;
+: PUT ( r SPAN:span<cell> n -- )
+   {: x:r s k:n :}
+   x IEEE754:F64>BITS s k SPAN:CELL! ;
+: BITS ( n -- r ) IEEE754:BITS>F64 ;
+: INF ( -- r ) $7FF0000000000000 BITS ;
+: EMPTY ( -- str ) WEIGHTS 0 PREFIX ;
+
+\ Whether got lies within tol of want, else a failure naming both's bits.
+: NEAR ( r r r -- )
+   {: got:r want:r tol:r :}
+   T-NEXT
+   got want f- fabs tol f<= if exit then
+   T-FAIL
+   s" assert: expected " type want IEEE754:F64>BITS FMT:.INT
+   s"  got " type got IEEE754:F64>BITS FMT:.INT cr ;
+
+: SAME ( r r -- )
+   {: got:r want:r :}
+   got IEEE754:F64>BITS want IEEE754:F64>BITS T= ;
+
+\ KU and NT's curve at t and at w agree bit for bit.
+: SAME-AT ( r r -- )
+   {: t:r w:r :}
+   KU NT t BSPLINE:CURVE-AT {: x:r y:r z:r dx:r dy:r dz:r :}
+   KU NT w BSPLINE:CURVE-AT {: wx:r wy:r wz:r wdx:r wdy:r wdz:r :}
+   x wx SAME y wy SAME z wz SAME
+   dx wdx SAME dy wdy SAME dz wdz SAME ;
+
+\ ---- Bezier curves against the Bernstein closed form
+
+: CHOOSE ( n n -- n )
+   {: p:n k:n :}
+   1  k 0 ?do p i - * i 1+ / loop ;
+
+\ Bernstein basis i of degree p at t.
+: BERN ( n n r -- r )
+   {: p:n k:n t:r :}
+   p k CHOOSE s>f
+   k 0 ?do t f* loop
+   p k - 0 ?do 1.0 t f- f* loop ;
+
+\ Pole i's coordinate c, and its weight, in halves.
+: COORD ( n n -- r )
+   {: k:n c:n :}
+   c 0 = if k k * 1- s>f exit then
+   c 1 = if 1 k 2 * - s>f exit then
+   k 7 * 5 mod 2 - s>f ;
+: WEIGHT ( n -- r ) 3 mod s>f 2.0 f/ 1.0 f+ ;
+
+\ Homogeneous coordinate c of pole i: w x, w y, w z, w, or x y z 1.
+: HOM ( n n bool -- r )
+   {: k:n c:n rat:bool :}
+   rat if k WEIGHT else 1.0 then {: w:r :}
+   c 3 = if w exit then
+   k c COORD w f* ;
+
+: BEZIER! ( n -- )
+   {: p:n :}
+   p 1+ 0 ?do 0.0 KNOTS-U i PUT  1.0 KNOTS-U p 1+ i + PUT loop
+   p 1+ 0 ?do
+      3 0 ?do j i COORD POINTS j 3 * i + PUT loop
+      i WEIGHT WEIGHTS i PUT
+   loop
+   KNOTS-U p 1+ 2 * PREFIX p false KU BSPLINE:KNOTS! ;
+
+\ The closed form's A_c and A'_c at t.
+: SUM ( n n bool r -- r )
+   {: p:n c:n rat:bool t:r :}
+   0.0 p 1+ 0 ?do p i t BERN i c rat HOM f* f+ loop ;
+: SLOPE ( n n bool r -- r )
+   {: p:n c:n rat:bool t:r :}
+   0.0 p 0 ?do
+      p 1- i t BERN  i 1+ c rat HOM i c rat HOM f-  f* f+
+   loop p s>f f* ;
+
+\ Coordinate c's point and derivative by the closed form.
+: CLOSED ( n n bool r -- r r )
+   {: p:n c:n rat:bool t:r :}
+   p c rat t SUM {: a:r :}  p c rat t SLOPE {: da:r :}
+   rat 0= if a da exit then
+   p 3 rat t SUM {: w:r :}  p 3 rat t SLOPE {: dw:r :}
+   a w f/ {: x:r :}
+   x  da dw x f* f- w f/ ;
+
+: BEZIER-AT ( n bool r -- )
+   {: p:n rat:bool t:r :}
+   POINTS p 1+ 3 * PREFIX
+   rat if WEIGHTS p 1+ PREFIX else EMPTY then NT BSPLINE:NET!
+   KU NT t BSPLINE:CURVE-AT
+   {: x:r y:r z:r dx:r dy:r dz:r :}
+   p 0 rat t CLOSED {: wx:r wdx:r :}
+   p 1 rat t CLOSED {: wy:r wdy:r :}
+   p 2 rat t CLOSED {: wz:r wdz:r :}
+   x wx SAME y wy SAME z wz SAME
+   dx wdx SAME dy wdy SAME dz wdz SAME ;
+
+: BEZIERS ( -- )
+   6 1 ?do
+      i BEZIER!
+      17 0 ?do
+         j false i s>f 16.0 f/ BEZIER-AT
+         j true i s>f 16.0 f/ BEZIER-AT
+      loop
+   loop ;
+
+\ At t = 1 every step has a = 1, and 3.7 + 1 (0.1 - 3.7) rounds to
+\ 0.10000000000000009: x is the end pole 0.1 only when anchored at it.
+: END-POLE ( -- )
+   4 0 ?do 0.0 KNOTS-U i PUT  1.0 KNOTS-U i 4 + PUT loop
+   KNOTS-U 8 PREFIX 3 false KU BSPLINE:KNOTS!
+   12 0 ?do 0.0 POINTS i PUT loop
+   1.0 POINTS 3 PUT  3.7 POINTS 6 PUT  0.1 POINTS 9 PUT
+   POINTS 12 PREFIX EMPTY NT BSPLINE:NET!
+   KU NT 1.0 BSPLINE:CURVE-AT 2drop drop
+   {: x:r y:r z:r :}  x 0.1 SAME  y 0.0 SAME  z 0.0 SAME ;
+
+\ ---- the rational quadratic circle
+
+\ Bounds in units of 2^-52, u = 2^-53. The weighted poles are exact, and
+\ each de Boor step x + a (y - x), a <= 1/2, on values of at most 1 adds at
+\ most 5u, so after two levels A and W lie within 10u. W >= 1/2 +
+\ sqrt(2)/4 > 0.853, so each coordinate of C lies within 24.5u, and
+\ |C|^2 - 1 within 2 sqrt(2) 24.5u + 2u < 72u. The derivative 2 (d1 - d0)
+\ lies within 24u, so C' within 80u, and as |C'| >= sqrt(2), C . C'/|C'|
+\ lies within 24.5 sqrt(2) u + 80u + 3u < 120u.
+36 constant RADIUS-ULPS
+60 constant ORTHO-ULPS
+: ULP1 ( -- r ) $3CB0000000000000 BITS ;          \ 2^-52
+: HALF-ROOT2 ( -- r ) $3FE6A09E667F3BCD BITS ;    \ sqrt(2)/2 rounded
+
+\ Pole i of the square around the unit circle, from (1, 0) round to (1, -1).
+: CORNER ( n -- r r )
+   8 mod {: k:n :}
+   k 0 = if 1.0 0.0 exit then   k 1 = if 1.0 1.0 exit then
+   k 2 = if 0.0 1.0 exit then   k 3 = if -1.0 1.0 exit then
+   k 4 = if -1.0 0.0 exit then  k 5 = if -1.0 -1.0 exit then
+   k 6 = if 0.0 -1.0 exit then  1.0 -1.0 ;
+
+\ The 9 poles of the square at height 5 into NT.
+: SQUARE! ( -- )
+   9 0 ?do
+      i CORNER {: x:r y:r :}
+      x POINTS i 3 * PUT  y POINTS i 3 * 1+ PUT  5.0 POINTS i 3 * 2 + PUT
+      i 2 mod 0= if 1.0 else HALF-ROOT2 then WEIGHTS i PUT
+   loop
+   POINTS 27 PREFIX WEIGHTS 9 PREFIX NT BSPLINE:NET! ;
+
+\ Knots 0 0 1 1 2 2 3 3 4 4 from cell at on.
+: DOUBLES! ( n -- )
+   {: at:n :}
+   5 0 ?do i s>f KNOTS-U at i 2 * + PUT  i s>f KNOTS-U at i 2 * + 1+ PUT loop ;
+
+\ The circle at t.
+: ON-CIRCLE ( r -- )
+   {: t:r :}
+   KU NT t BSPLINE:CURVE-AT
+   {: x:r y:r z:r dx:r dy:r dz:r :}
+   z 5.0 SAME  dz f0= TTRUE
+   x x f* y y f* f+ 1.0 f-  0.0  RADIUS-ULPS s>f ULP1 f*  NEAR
+   dx dx f* dy dy f* f+ fsqrt {: speed:r :}
+   x dx f* y dy f* f+ speed f/  0.0  ORTHO-ULPS s>f ULP1 f*  NEAR ;
+\ Periodic over [0, 4]: 1e20, a whole number of periods, is 0 exactly.
+: CIRCLES ( -- )
+   0.0 KNOTS-U 0 PUT  1 DOUBLES!  4.0 KNOTS-U 11 PUT
+   KNOTS-U 12 PREFIX 2 false KU BSPLINE:KNOTS!
+   SQUARE!  4097 0 ?do i s>f 1024.0 f/ ON-CIRCLE loop
+   KNOTS-U 12 PREFIX 2 true KU BSPLINE:KNOTS!
+   -2.5 ON-CIRCLE  13.75 ON-CIRCLE
+   $4415AF1D78B58C40 BITS 0.0 SAME-AT ;
+
+\ The circle's square at radius 1 and 2 and height 5 as the two rows of a
+\ rational degree (2, 1) surface over KU's circle knots.
+: FLAT! ( -- )
+   0.0 KNOTS-V 0 PUT 0.0 KNOTS-V 1 PUT 1.0 KNOTS-V 2 PUT 1.0 KNOTS-V 3 PUT
+   KNOTS-V 4 PREFIX 1 false KV BSPLINE:KNOTS!
+   18 0 ?do
+      i 1 rshift CORNER {: x:r y:r :}  i 2 mod 1+ s>f {: k:r :}
+      x k f* POINTS i 3 * PUT  y k f* POINTS i 3 * 1+ PUT
+      5.0 POINTS i 3 * 2 + PUT
+      i 1 rshift 2 mod 0= if 1.0 else HALF-ROOT2 then WEIGHTS i PUT
+   loop
+   POINTS 54 PREFIX WEIGHTS 18 PREFIX NT BSPLINE:NET! ;
+
+\ The surface lies in z = 5: z is 5 and z_u, z_v 0 exactly.
+: FLAT ( -- )
+   FLAT!
+   65 0 ?do 3 0 ?do
+      KU KV NT j s>f 16.0 f/ i s>f 2.0 f/ BSPLINE:SURFACE-AT
+      {: x:r y:r z:r xu:r yu:r zu:r xv:r yv:r zv:r :}
+      z 5.0 SAME  zu f0= TTRUE  zv f0= TTRUE
+   loop loop ;
+
+\ Degree 1, periodic over [0.1, 0.7]: 18.7 moves to 0.1 only after the
+\ step one period down, else to 0.7 and its left derivative.
+: SEAM ( -- )
+   0.0 KNOTS-U 0 PUT  0.1 KNOTS-U 1 PUT  0.3 KNOTS-U 2 PUT
+   0.5 KNOTS-U 3 PUT  0.7 KNOTS-U 4 PUT  0.8 KNOTS-U 5 PUT
+   KNOTS-U 6 PREFIX 1 true KU BSPLINE:KNOTS!
+   12 0 ?do 0.0 POINTS i PUT loop
+   1.0 POINTS 3 PUT  2.0 POINTS 7 PUT
+   POINTS 12 PREFIX EMPTY NT BSPLINE:NET!
+   18.7 0.1 SAME-AT ;
+
+\ ---- random splines against exact rationals
+
+\ Bounds, u = 2^-53, M the largest point coordinate, R the largest weight
+\ over the smallest, P the degree (p_u + p_v for a surface), s = p/h of a
+\ derivative's direction, h its smallest nonzero knot gap, V = M max w.
+\ Weighting a pole rounds once, by at most uV. A de Boor level on values
+\ of at most V keeps the error it is given, its multipliers in [0, 1], and
+\ adds at most 5uV; its last level's derivative from inputs within e lies
+\ within s (2e + 6uV). So A lies within (5P + 1)uV and A' within 10PuVs;
+\ W, from exact weights, within 5Pu max w and W' within 10Psu max w. The
+\ point A/W plus the origin lies within ((10P + 1)R + 2)uM, and
+\ (A' - W' C)/W, |W'| <= s max w, within ((10P + 1)R + 20P + 8)RuMs.
+: U ( -- r ) $3CA0000000000000 BITS ;             \ 2^-53
+
+\ The point's bound and a derivative's, um = uM, r = R, d = P.
+: POINT-TOL ( r r n -- r )
+   {: um:r r:r d:n :}
+   d 10 * 1+ s>f r f* 2.0 f+ um f* ;
+: SLOPE-TOL ( r r n r -- r )
+   {: um:r r:r d:n s:r :}
+   d 10 * 1+ s>f r f*  d 20 * 8 + s>f f+  r f* um f* s f* ;
+
+variable AT
+: NEXT ( -- n ) BSPLINE-CASES:STREAM AT @ cells + @  1 AT +! ;
+: NEXT-BITS ( -- r ) NEXT BITS ;
+
+\ c values of the stream over div into s's first cells.
+: READ ( SPAN:span<cell> n n -- str )
+   {: s c:n div:n :}
+   c 0 ?do NEXT s>f div s>f f/ s i PUT loop
+   s c PREFIX ;
+
+CAST: >REALS ( ^u8 -- ^r )
+: CELL ( str n -- r ) cells swap STR:DATA >REALS + @ ;
+
+\ The largest |x| of s's cells.
+: LARGEST ( str -- r )
+   {: s:str :}
+   0.0 s STR:LEN 1 cells / 0 ?do s i CELL fabs FMATH:FMAX loop ;
+
+\ The smallest nonzero gap between neighbouring knots.
+: GAP ( str -- r )
+   {: s:str :}
+   INF s STR:LEN 1 cells / 1 ?do
+      s i CELL s i 1- CELL f- {: g:r :}
+      g 0.0 f> if g FMATH:FMIN then
+   loop ;
+
+\ The bounds' s = p/h of knots ks of degree p.
+: STEP ( str n -- r )
+   {: ks:str p:n :}
+   p s>f ks GAP f/ ;
+
+\ The largest weight over the smallest, 1 for none.
+: SPREAD ( str -- r )
+   {: s:str :}
+   s STR:LEN 0= if 1.0 exit then
+   INF s STR:LEN 1 cells / 0 ?do s i CELL FMATH:FMIN loop
+   s LARGEST swap f/ ;
+
+\ Each of three coordinates within tol.
+: NEAR3 ( r r r r -- )
+   {: x:r y:r z:r tol:r :}
+   x NEXT-BITS tol NEAR y NEXT-BITS tol NEAR z NEXT-BITS tol NEAR ;
+
+: CURVE-CASE ( -- )
+   NEXT drop
+   NEXT NEXT 0<> NEXT 0<> NEXT NEXT {: p:n per:bool rat:bool c:n n:n :}
+   KNOTS-U c 1 READ {: ks:str :}
+   ks p per KU BSPLINE:KNOTS!
+   KU BSPLINE:POLES n T=
+   POINTS n 3 * 1 READ {: ps:str :}
+   rat if WEIGHTS n 4 READ else EMPTY then {: ws:str :}
+   ps ws NT BSPLINE:NET!
+   ps LARGEST U f*  ws SPREAD {: um:r r:r :}
+   um r p POINT-TOL {: tol:r :}
+   um r p ks p STEP SLOPE-TOL {: dtol:r :}
+   NEXT 0 ?do
+      KU NT NEXT s>f 1024.0 f/ BSPLINE:CURVE-AT
+      {: x:r y:r z:r dx:r dy:r dz:r :}
+      x y z tol NEAR3  dx dy dz dtol NEAR3
+   loop ;
+
+: SURFACE-CASE ( -- )
+   NEXT NEXT NEXT 0<> NEXT 0<> NEXT 0<>
+   {: pu:n pv:n uper:bool vper:bool rat:bool :}
+   NEXT NEXT NEXT NEXT {: cu:n cv:n nu:n nv:n :}
+   KNOTS-U cu 1 READ {: kus:str :}  KNOTS-V cv 1 READ {: kvs:str :}
+   kus pu uper KU BSPLINE:KNOTS!  kvs pv vper KV BSPLINE:KNOTS!
+   POINTS nu nv * 3 * 1 READ {: ps:str :}
+   rat if WEIGHTS nu nv * 4 READ else EMPTY then {: ws:str :}
+   ps ws NT BSPLINE:NET!
+   ps LARGEST U f*  ws SPREAD  pu pv + {: um:r r:r d:n :}
+   um r d POINT-TOL {: tol:r :}
+   um r d kus pu STEP SLOPE-TOL {: utol:r :}
+   um r d kvs pv STEP SLOPE-TOL {: vtol:r :}
+   NEXT 0 ?do
+      KU KV NT NEXT s>f 1024.0 f/ NEXT s>f 1024.0 f/ BSPLINE:SURFACE-AT
+      {: x:r y:r z:r xu:r yu:r zu:r xv:r yv:r zv:r :}
+      x y z tol NEAR3  xu yu zu utol NEAR3  xv yv zv vtol NEAR3
+   loop ;
+
+: RANDOM ( -- )
+   0 AT !
+   NEXT 0 ?do CURVE-CASE loop
+   NEXT 0 ?do SURFACE-CASE loop
+   AT @ BSPLINE-CASES:STREAM-CELLS T= ;
+
+\ ---- rejections
+
+\ Knots 0 0 1 1 for degree 1, two poles at the origin and (1, 1, 1).
+: LINE! ( -- )
+   0.0 KNOTS-U 0 PUT 0.0 KNOTS-U 1 PUT 1.0 KNOTS-U 2 PUT 1.0 KNOTS-U 3 PUT
+   3 0 ?do 0.0 POINTS i PUT 1.0 POINTS i 3 + PUT loop
+   1.0 WEIGHTS 0 PUT 1.0 WEIGHTS 1 PUT ;
+: LINE ( -- str ) KNOTS-U 4 PREFIX ;
+: LINE-NET ( -- ) POINTS 6 PREFIX EMPTY NT BSPLINE:NET! ;
+: LINE-AT ( r -- ) {: t:r :} KU NT t BSPLINE:CURVE-AT
+   2drop 2drop 2drop ;
+: RATIONAL-NET ( -- ) POINTS 6 PREFIX WEIGHTS 2 PREFIX NT BSPLINE:NET! ;
+
+: BAD-DEGREES ( -- )
+   [: LINE 0 false KU BSPLINE:KNOTS! ;] BSPLINE:E-DEGREE TTHROWSQ
+   [: LINE 26 false KU BSPLINE:KNOTS! ;] BSPLINE:E-DEGREE TTHROWSQ ;
+
+: BAD-KNOTS ( -- )
+   0.5 KNOTS-U 2 PUT  0.25 KNOTS-U 3 PUT
+   [: LINE 1 false KU BSPLINE:KNOTS! ;] BSPLINE:E-KNOTS TTHROWSQ
+   0.0 0.0 f/ KNOTS-U 3 PUT
+   [: LINE 1 false KU BSPLINE:KNOTS! ;] BSPLINE:E-KNOTS TTHROWSQ
+   0.0 KNOTS-U 2 PUT 0.0 KNOTS-U 3 PUT
+   [: LINE 1 false KU BSPLINE:KNOTS! ;] BSPLINE:E-KNOTS TTHROWSQ
+   LINE! ;
+
+: BAD-COUNTS ( -- )
+   [: KNOTS-U 3 PREFIX 1 false KU BSPLINE:KNOTS! ;]
+   BSPLINE:E-KNOT-COUNT TTHROWSQ
+   [: KNOTS-U SPAN:BYTES 33 SPAN:TAKE SPAN:$ 1 false KU BSPLINE:KNOTS! ;]
+   BSPLINE:E-KNOT-COUNT TTHROWSQ ;
+
+\ Points not whole poles, weights of another count, and nets of another
+\ count than the knots take.
+: BAD-POLES ( -- )
+   [: POINTS 5 PREFIX EMPTY NT BSPLINE:NET! ;]
+   BSPLINE:E-POLE-COUNT TTHROWSQ
+   [: POINTS 6 PREFIX WEIGHTS 1 PREFIX NT BSPLINE:NET! ;]
+   BSPLINE:E-POLE-COUNT TTHROWSQ
+   POINTS 9 PREFIX EMPTY NT BSPLINE:NET!
+   [: 0.5 LINE-AT ;] BSPLINE:E-POLE-COUNT TTHROWSQ
+   LINE-NET
+   [: KU KU NT 0.5 0.5 BSPLINE:SURFACE-AT
+      2drop 2drop 2drop 2drop drop ;] BSPLINE:E-POLE-COUNT TTHROWSQ ;
+
+: BAD-PARAMETERS ( -- )
+   [: -0.25 LINE-AT ;] BSPLINE:E-PARAMETER TTHROWSQ
+   [: 1.5 LINE-AT ;] BSPLINE:E-PARAMETER TTHROWSQ
+   [: 0.0 0.0 f/ LINE-AT ;] BSPLINE:E-PARAMETER TTHROWSQ
+   [: LINE 1 true KU BSPLINE:KNOTS! 1.0 0.0 f/ LINE-AT ;]
+   BSPLINE:E-PARAMETER TTHROWSQ
+   LINE 1 false KU BSPLINE:KNOTS! ;
+
+\ 0, -1 and the smallest subnormal, 2^-1074.
+: BAD-WEIGHTS ( -- )
+   0.0 WEIGHTS 1 PUT
+   [: RATIONAL-NET ;] BSPLINE:E-WEIGHT TTHROWSQ
+   -1.0 WEIGHTS 1 PUT
+   [: RATIONAL-NET ;] BSPLINE:E-WEIGHT TTHROWSQ
+   1 BITS WEIGHTS 1 PUT
+   [: RATIONAL-NET ;] BSPLINE:E-WEIGHT TTHROWSQ
+   1.0 WEIGHTS 1 PUT ;
+
+\ A rejected KNOTS! leaves the record as it was.
+: KEPT ( -- )
+   LINE 1 false KU BSPLINE:KNOTS!
+   [: KNOTS-U 3 PREFIX 1 false KU BSPLINE:KNOTS! ;] catch drop
+   KU BSPLINE:POLES 2 T=
+   0.5 LINE-AT ;
+
+: REJECTIONS ( -- )
+   LINE! LINE 1 false KU BSPLINE:KNOTS! LINE-NET
+   BAD-DEGREES BAD-KNOTS BAD-COUNTS BAD-POLES BAD-PARAMETERS BAD-WEIGHTS
+   KEPT ;
+
+public
+: RUN ( -- )
+   T-RESET
+   BEZIERS END-POLE CIRCLES FLAT SEAM RANDOM REJECTIONS
+   T-REPORT ;
+
+;package
+
+BSPLINE-TEST:RUN

@@ -719,6 +719,10 @@ SUITE fmath
    src/lib/predicates-test.f
 ;SUITE
 
+SUITE bspline
+   src/lib/bspline-test.f
+;SUITE
+
 SUITE finite-float-text
    src/lib/f64-text-test.f
 ;SUITE
