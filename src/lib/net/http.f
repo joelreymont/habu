@@ -45,6 +45,9 @@ $C8 constant LINGER-MS            \ how long a rejected peer may still be sendin
 $100 constant LINGER-CAP          \ bytes one drain read takes from a lingering peer
 $C8 constant STOP-MARGIN-MS       \ scheduling slack and one window's parse
 $7FFFFFFF constant MAX-BODY-TIMEOUT-MS  \ TCP4's largest READABLE-WITHIN? poll
+\ The listener's pause after an accept it could not serve; STOP's kill waits
+\ it out.
+$C8 constant ACCEPT-PAUSE-MS
 variable STOP-GRACE-MS            \ how long a stop waits for running handlers
 $2710 STOP-GRACE-MS !
 
@@ -167,14 +170,14 @@ private
 
 
 \ Waits for the first byte of a request, nothing of it buffered, reading
-\ STOPPING? at least every STOP-READ-MS: false once a stop has been raised,
-\ true once the peer speaks or the deadline has passed, which READ-HEAD then
-\ reads as it reads any fill.
+\ STOPPING? before each wait, which STOP's wake ends: false once a stop has
+\ been raised, true once the peer speaks or the deadline has passed, which
+\ READ-HEAD then reads as it reads any fill.
 : AWAIT-REQUEST ( TCP4:connection n -- bool ) {: conn:TCP4:connection deadline:n :}
    begin
       STOPPING? if false exit then
       mono-ns deadline >= if true exit then
-      conn STOP-READ-MS DEADLINE-AT deadline min WAIT-READABLE
+      conn deadline WAIT-READABLE-WAKE
    until
    true ;
 
@@ -479,6 +482,9 @@ private
 \ A connection task's body. A throw ends only the connection; a halt goes on
 \ past the catch, through the finally.
 : SERVE-CONNECTION ( ^conn -- ) {: rec:^conn :}
+   \ The queue is made and fenced before the first STOPPING? read, so STOP's
+   \ wake, posted after the run moves to stopping, ends the next wait.
+   TASK:QUEUE drop fence
    rec MY-CONN !
    [: [: rec SERVE-UNTIL-CLOSED ;] catch REPORT-FAILED ;]
    [: rec DROP-SERVING ;] finally ;
@@ -600,7 +606,7 @@ private
 
 
 : ACCEPT-PAUSE ( -- )
-   STOP-READ-MS >MS TASK:SLEEP ;
+   ACCEPT-PAUSE-MS >MS TASK:SLEEP ;
 
 
 : REPORT-UNSTARTED ( n -- ) {: code:n :}
@@ -853,10 +859,9 @@ private
 
 
 \ How long a stop waits for the tasks to leave their bodies: handler work up to
-\ STOP-GRACE-MS, then a rejected peer's linger, plus STOP-MARGIN-MS. No read
-\ waits past STOP-READ-MS once the run is stopping (AWAIT-REQUEST, FILL), which
-\ LINGER-MS covers; a task still writing an answer is ended as a running
-\ handler is.
+\ STOP-GRACE-MS, then a rejected peer's linger, plus STOP-MARGIN-MS. A read
+\ awaiting a request ends on the stop's wake; a task still writing an answer is
+\ ended as a running handler is.
 : STOP-BOUND-MS ( -- n )
    STOP-GRACE-MS @ LINGER-MS + STOP-MARGIN-MS + ;
 
@@ -873,6 +878,17 @@ private
       LEFT-COUNT atomic@ tasks = if exit then
       deadline TASK:WAIT-UNTIL 0=
    until ;
+
+
+\ Ends each live connection task's wait, on its queue or in TASK:WAIT, so it
+\ reads the run as stopping.
+: WAKE-LIVE ( -- )
+   LIVE @
+   begin dup NULL-PTR <> while
+      dup CONN-TASK @ dup TASK:WAKE TASK:QUEUE-WAKE
+      CONN-NEXT @
+   repeat
+   drop ;
 
 
 \ A linked record given back by STOP: its task halted unless it has ended,
@@ -1166,6 +1182,7 @@ public
    construct run running construct run stopping RUN-MOVE 0= if E-STATE throw then
    WAKER AIO:WAKE
    LISTENER-TASK TASK:KILL
+   WAKE-LIVE
    STARTED-COUNT @ 1+ {: tasks:n :}
    tasks AWAIT-TASKS
    tasks LEFT-COUNT atomic@ - KILLED-COUNT !

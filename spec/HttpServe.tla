@@ -32,11 +32,20 @@
 (* own time. HTTP's cleanup runs last: it counts the task left, pushes the *)
 (* record on ENDED and wakes the waker. Then the thread ends.              *)
 (*                                                                         *)
+(* The body first opens the task's queue. A wake posted to an open queue   *)
+(* stays pending until a wait of the task takes it; one posted to a task   *)
+(* whose queue is not open is dropped. A wait for a request (idle) or for  *)
+(* more of one (reading) reads STOPPING? first and ends the body when it   *)
+(* is true; else it parks until bytes, a peer close, its deadline or a     *)
+(* wake, and a wake sends it back to the read. A handler's own waits may   *)
+(* take the wake.                                                          *)
+(*                                                                         *)
 (* STOP moves running to stopping, wakes the waker and kills the listener  *)
-(* (halts it and joins it), reads the count of started tasks, and waits    *)
-(* until every task has left or the bound passes; the kill count is the    *)
-(* tasks not left then. It walks LIVE: kills each task, frees it, closes   *)
-(* the socket if the live CAS wins, frees the record; then it releases the *)
+(* (halts it and joins it), walks LIVE waking each record's task's queue   *)
+(* and its park, reads the count of started tasks, and waits until every   *)
+(* task has left or the bound passes; the kill count is the tasks not left *)
+(* then. It walks LIVE again: kills each task, frees it, closes the        *)
+(* socket if the live CAS wins, frees the record; then it releases the     *)
 (* waker, empties ENDED, whose records the walk freed, and goes idle.      *)
 (*                                                                         *)
 (* Time is not modelled: a deadline and the bound may pass at any step. A  *)
@@ -48,7 +57,8 @@ EXTENDS Integers, FiniteSets
 
 CONSTANTS Clients, Runs, Visits, None
 
-Waits == {"idle", "reading", "lingering"}
+Reads == {"idle", "reading"}
+Waits == Reads \cup {"lingering"}
 Pauses == Waits \cup {"handling", "taken", "after"}
 InBody == {"accepted", "serving", "leaving"}
 Linked == InBody \cup {"ended"}
@@ -61,23 +71,27 @@ Linked == InBody \cup {"ended"}
 (* reap: the records the listener swapped off ENDED, and the one it has    *)
 (* joined and not yet freed. stop, cur: STOP's step and the record its     *)
 (* walk is killing. snap: the count of started tasks STOP read, -1 before. *)
-(* started, left, killed: the counts. Per client c: conn, the record's     *)
-(* state; serve, its serving state; live, the cell; closes, joins, frees,  *)
-(* recs: closes of its socket, joins and frees of its task, frees of its   *)
-(* record; halt: STOP halted its task; took: no, held by a taker, or       *)
-(* closed by it; starved: its task did not start; tdone: its thread ended; *)
-(* visits: its connects.                                                   *)
+(* started, left, killed: the counts. woke: the records whose task's queue *)
+(* STOP's walk has woken. Per client c: conn, the record's state; serve,   *)
+(* its serving state; live, the cell; closes, joins, frees, recs: closes   *)
+(* of its socket, joins and frees of its task, frees of its record; halt:  *)
+(* STOP halted its task; took: no, held by a taker, or closed by it;       *)
+(* starved: its task did not start; tdone: its thread ended; visits: its   *)
+(* connects; queue: its task's queue is open; pend: a wake is pending on   *)
+(* it; wstep: a wait's step, its STOPPING? read to come, read false, or    *)
+(* parked.                                                                 *)
 VARIABLES run, runs, fail, lis, lstep, lhalt, bound, wake,
           LIVE, ENDED, batch, reap, stop, cur, snap, started, left, killed,
-          conn, serve, live, closes, joins, frees, recs, halt, took,
-          starved, tdone, visits
+          woke, conn, serve, live, closes, joins, frees, recs, halt, took,
+          starved, tdone, visits, queue, pend, wstep
 
 mainV == <<run, runs, fail>>
 lisV == <<lis, lstep, lhalt, bound, wake>>
 listV == <<LIVE, ENDED, batch, reap>>
-stopV == <<stop, cur, snap, started, left, killed>>
+stopV == <<stop, cur, snap, started, left, killed, woke>>
+qV == <<queue, pend, wstep>>
 connV == <<conn, serve, live, closes, joins, frees, recs, halt, took,
-           starved, tdone, visits>>
+           starved, tdone, visits, qV>>
 vars == <<mainV, lisV, listV, stopV, connV>>
 
 Init ==
@@ -99,6 +113,7 @@ Init ==
     /\ started = 0
     /\ left = 0
     /\ killed = 0
+    /\ woke = {}
     /\ conn = [c \in Clients |-> "none"]
     /\ serve = [c \in Clients |-> "idle"]
     /\ live = [c \in Clients |-> 0]
@@ -111,6 +126,9 @@ Init ==
     /\ starved = [c \in Clients |-> FALSE]
     /\ tdone = [c \in Clients |-> FALSE]
     /\ visits = [c \in Clients |-> 0]
+    /\ queue = [c \in Clients |-> FALSE]
+    /\ pend = [c \in Clients |-> FALSE]
+    /\ wstep = [c \in Clients |-> "check"]
 
 (* The kernel drops every pending connection when the listening socket     *)
 (* closes.                                                                 *)
@@ -129,7 +147,7 @@ StartCall ==
     /\ started' = 0
     /\ left' = 0
     /\ killed' = 0
-    /\ UNCHANGED <<lisV, listV, stop, cur, snap, connV>>
+    /\ UNCHANGED <<lisV, listV, stop, cur, snap, woke, connV>>
 
 (* The bind, the waker's open or the listener's thread start throws.       *)
 BindFails ==
@@ -178,7 +196,7 @@ Rollback ==
     /\ DropPending
     /\ UNCHANGED <<runs, fail, lstep, lhalt, listV, stopV,
                    serve, live, closes, joins, frees, recs, halt, took,
-                   starved, tdone, visits>>
+                   starved, tdone, visits, qV>>
 
 (* ---- STOP                                                               *)
 
@@ -187,7 +205,7 @@ StopCall ==
     /\ run' = "stopping"
     /\ stop' = "kill"
     /\ UNCHANGED <<runs, fail, lisV, listV, cur, snap, started, left, killed,
-                   connV>>
+                   woke, connV>>
 
 (* AIO:WAKE, then TASK:KILL's halt.                                        *)
 StopKill ==
@@ -196,24 +214,43 @@ StopKill ==
     /\ lhalt' = TRUE
     /\ stop' = "join"
     /\ UNCHANGED <<mainV, lis, lstep, bound, listV, cur, snap, started, left,
-                   killed, connV>>
+                   killed, woke, connV>>
 
-(* TASK:KILL's join returns once the listener has left; STOP reads the     *)
-(* count of started tasks only then.                                       *)
+(* TASK:KILL's join returns once the listener has left; STOP walks LIVE    *)
+(* and reads the count of started tasks only then.                         *)
 StopJoin ==
     /\ stop = "join"
     /\ lis = "left"
     /\ lis' = "none"
     /\ lhalt' = FALSE
+    /\ stop' = "wake"
+    /\ UNCHANGED <<mainV, lstep, bound, wake, listV, cur, snap, started, left,
+                   killed, woke, connV>>
+
+(* A wake on a queue not open is dropped; one on an open queue is kept     *)
+(* until a wait of the task takes it.                                      *)
+StopWake(r) ==
+    /\ stop = "wake"
+    /\ r \in LIVE \ woke
+    /\ pend' = [pend EXCEPT ![r] = @ \/ queue[r]]
+    /\ woke' = woke \cup {r}
+    /\ UNCHANGED <<mainV, lisV, listV, stop, cur, snap, started, left, killed,
+                   conn, serve, live, closes, joins, frees, recs, halt, took,
+                   starved, tdone, visits, queue, wstep>>
+
+StopWoken ==
+    /\ stop = "wake"
+    /\ LIVE \subseteq woke
     /\ stop' = "count"
     /\ snap' = started
-    /\ UNCHANGED <<mainV, lstep, bound, wake, listV, cur, started, left,
-                   killed, connV>>
+    /\ UNCHANGED <<mainV, lisV, listV, cur, started, left, killed, woke,
+                   connV>>
 
 Count ==
     /\ killed' = snap + 1 - left
     /\ stop' = "walk"
-    /\ UNCHANGED <<mainV, lisV, listV, cur, snap, started, left, connV>>
+    /\ UNCHANGED <<mainV, lisV, listV, cur, snap, started, left, woke,
+                   connV>>
 
 AllLeft ==
     /\ stop = "count"
@@ -232,8 +269,8 @@ StopHalt(r) ==
     /\ cur' = r
     /\ halt' = [halt EXCEPT ![r] = TRUE]
     /\ UNCHANGED <<mainV, lisV, listV, stop, snap, started, left, killed,
-                   conn, serve, live, closes, joins, frees, recs, took,
-                   starved, tdone, visits>>
+                   woke, conn, serve, live, closes, joins, frees, recs, took,
+                   starved, tdone, visits, qV>>
 
 StopReap ==
     /\ stop = "walk"
@@ -248,7 +285,8 @@ StopReap ==
     /\ LIVE' = LIVE \ {cur}
     /\ cur' = None
     /\ UNCHANGED <<mainV, lisV, ENDED, batch, reap, stop, snap, started, left,
-                   killed, serve, halt, took, starved, tdone, visits>>
+                   killed, woke, serve, halt, took, starved, tdone, visits,
+                   qV>>
 
 StopRelease ==
     /\ stop = "walk"
@@ -258,6 +296,7 @@ StopRelease ==
     /\ ENDED' = {}
     /\ stop' = "none"
     /\ snap' = -1
+    /\ woke' = {}
     /\ run' = "idle"
     /\ UNCHANGED <<runs, fail, lis, lstep, lhalt, bound, batch, reap, LIVE,
                    cur, started, left, killed, connV>>
@@ -287,8 +326,8 @@ Leave ==
     /\ left' = left + 1
     /\ DropPending
     /\ UNCHANGED <<mainV, lhalt, wake, listV, stop, cur, snap, started,
-                   killed, serve, live, closes, joins, frees, recs, halt,
-                   took, starved, tdone, visits>>
+                   killed, woke, serve, live, closes, joins, frees, recs,
+                   halt, took, starved, tdone, visits, qV>>
 
 Accept(c) ==
     /\ lis = "listening"
@@ -300,8 +339,8 @@ Accept(c) ==
     /\ started' = started + 1
     /\ lstep' = "top"
     /\ UNCHANGED <<mainV, lis, lhalt, bound, wake, ENDED, batch, reap, stop,
-                   cur, snap, left, killed, serve, closes, joins, frees, recs,
-                   halt, took, starved, tdone, visits>>
+                   cur, snap, left, killed, woke, serve, closes, joins, frees,
+                   recs, halt, took, starved, tdone, visits, qV>>
 
 (* A throw from the record's allocation, TASK:NEW or the thread start.     *)
 Starved(c) ==
@@ -315,7 +354,7 @@ Starved(c) ==
     /\ starved' = [starved EXCEPT ![c] = TRUE]
     /\ lstep' = "paused"
     /\ UNCHANGED <<mainV, lis, lhalt, bound, wake, listV, stopV, serve, live,
-                   joins, halt, took, tdone, visits>>
+                   joins, halt, took, tdone, visits, qV>>
 
 Unpause ==
     /\ lis = "listening"
@@ -352,7 +391,8 @@ Join(r) ==
     /\ joins' = [joins EXCEPT ![r] = @ + 1]
     /\ reap' = r
     /\ UNCHANGED <<mainV, lisV, ENDED, batch, stopV, conn, serve, live,
-                   closes, frees, recs, halt, took, starved, tdone, visits>>
+                   closes, frees, recs, halt, took, starved, tdone, visits,
+                   qV>>
 
 Free ==
     /\ lstep = "reaping"
@@ -363,7 +403,7 @@ Free ==
     /\ batch' = batch \ {reap}
     /\ reap' = None
     /\ UNCHANGED <<mainV, lisV, LIVE, ENDED, stopV, serve, live, closes,
-                   joins, halt, took, starved, tdone, visits>>
+                   joins, halt, took, starved, tdone, visits, qV>>
 
 Reaped ==
     /\ lstep = "reaping"
@@ -391,6 +431,9 @@ Connect(c) ==
     /\ took' = [took EXCEPT ![c] = "no"]
     /\ starved' = [starved EXCEPT ![c] = FALSE]
     /\ tdone' = [tdone EXCEPT ![c] = FALSE]
+    /\ queue' = [queue EXCEPT ![c] = FALSE]
+    /\ pend' = [pend EXCEPT ![c] = FALSE]
+    /\ wstep' = [wstep EXCEPT ![c] = "check"]
     /\ UNCHANGED <<mainV, lisV, listV, stopV>>
 
 (* The taker closes a socket it took.                                      *)
@@ -399,7 +442,7 @@ TakerCloses(c) ==
     /\ took' = [took EXCEPT ![c] = "closed"]
     /\ closes' = [closes EXCEPT ![c] = @ + 1]
     /\ UNCHANGED <<mainV, lisV, listV, stopV, conn, serve, live, joins,
-                   frees, recs, halt, starved, tdone, visits>>
+                   frees, recs, halt, starved, tdone, visits, qV>>
 
 (* ---- A connection's task                                                *)
 
@@ -407,28 +450,44 @@ Serving(c, s) ==
     /\ conn[c] = "serving"
     /\ serve[c] \in s
 
+(* A wait for a request or for more of one pauses only once parked.        *)
+Paused(c) == serve[c] \in Reads => wstep[c] = "parked"
+
+(* Every move starts a wait afresh, at its STOPPING? read.                 *)
 Moves(c, s) ==
     /\ serve' = [serve EXCEPT ![c] = s]
+    /\ wstep' = [wstep EXCEPT ![c] = "check"]
     /\ UNCHANGED <<mainV, lisV, listV, stopV, conn, live, closes, joins,
-                   frees, recs, halt, took, starved, tdone, visits>>
+                   frees, recs, halt, took, starved, tdone, visits, queue,
+                   pend>>
+
+Step(c, w) ==
+    /\ wstep' = [wstep EXCEPT ![c] = w]
+    /\ UNCHANGED <<mainV, lisV, listV, stopV, conn, serve, live, closes,
+                   joins, frees, recs, halt, took, starved, tdone, visits,
+                   queue, pend>>
 
 (* The body has ended: its finally closes the socket if the CAS of live    *)
 (* wins. serve goes back to idle, which only a serving record reads.       *)
 End(c) ==
     /\ conn' = [conn EXCEPT ![c] = "leaving"]
     /\ serve' = [serve EXCEPT ![c] = "idle"]
+    /\ wstep' = [wstep EXCEPT ![c] = "check"]
     /\ live' = [live EXCEPT ![c] = 0]
     /\ closes' = [closes EXCEPT ![c] = IF live[c] = 1 THEN @ + 1 ELSE @]
     /\ UNCHANGED <<mainV, lisV, listV, stopV, joins, frees, recs,
-                   halt, took, starved, tdone, visits>>
+                   halt, took, starved, tdone, visits, queue, pend>>
 
+(* The body opens the task's queue before its first STOPPING? read.        *)
 Begin(c) ==
     /\ conn[c] = "accepted"
     /\ ~halt[c]
     /\ conn' = [conn EXCEPT ![c] = "serving"]
     /\ serve' = [serve EXCEPT ![c] = "idle"]
+    /\ queue' = [queue EXCEPT ![c] = TRUE]
+    /\ wstep' = [wstep EXCEPT ![c] = "check"]
     /\ UNCHANGED <<mainV, lisV, listV, stopV, live, closes, joins, frees,
-                   recs, halt, took, starved, tdone, visits>>
+                   recs, halt, took, starved, tdone, visits, pend>>
 
 (* Halted before the body began: no finally runs.                          *)
 HaltedEarly(c) ==
@@ -436,21 +495,52 @@ HaltedEarly(c) ==
     /\ halt[c]
     /\ conn' = [conn EXCEPT ![c] = "leaving"]
     /\ UNCHANGED <<mainV, lisV, listV, stopV, serve, live, closes, joins,
-                   frees, recs, halt, took, starved, tdone, visits>>
+                   frees, recs, halt, took, starved, tdone, visits, qV>>
+
+(* A wait reads STOPPING? first: true ends the body, the request unserved; *)
+(* the task may be descheduled between a false read and its park.          *)
+Check(c) ==
+    /\ Serving(c, Reads)
+    /\ wstep[c] = "check"
+    /\ IF run = "stopping" THEN End(c) ELSE Step(c, "read")
+
+Park(c) ==
+    /\ Serving(c, Reads)
+    /\ wstep[c] = "read"
+    /\ Step(c, "parked")
+
+(* A wake ends the wait, which reads STOPPING? again.                      *)
+Rouse(c) ==
+    /\ Serving(c, Reads)
+    /\ wstep[c] = "parked"
+    /\ pend[c]
+    /\ pend' = [pend EXCEPT ![c] = FALSE]
+    /\ Step(c, "check")
+
+(* A handler's own AIO wait takes the wake.                                *)
+TakeWake(c) ==
+    /\ Serving(c, {"handling"})
+    /\ pend[c]
+    /\ pend' = [pend EXCEPT ![c] = FALSE]
+    /\ UNCHANGED <<mainV, lisV, listV, stopV, conn, serve, live, closes,
+                   joins, frees, recs, halt, took, starved, tdone, visits,
+                   queue, wstep>>
 
 (* Bytes begin a request, or complete the one being read.                  *)
 Bytes(c) ==
-    /\ Serving(c, {"idle", "reading"})
+    /\ Serving(c, Reads)
+    /\ wstep[c] = "parked"
     /\ Moves(c, IF serve[c] = "idle" THEN "reading" ELSE "handling")
 
 PeerCloses(c) ==
     /\ Serving(c, Waits)
+    /\ Paused(c)
     /\ End(c)
 
-(* The idle time, the head or body deadline, the linger, or a read's       *)
-(* STOP-READ-MS once the run is stopping.                                  *)
+(* The idle time, the head or body deadline, or the linger.                *)
 Deadline(c) ==
     /\ Serving(c, Waits)
+    /\ Paused(c)
     /\ End(c)
 
 (* keep-open waits for the next request; answered lingers, then closes.    *)
@@ -468,7 +558,7 @@ TakeOver(c) ==
     /\ live' = [live EXCEPT ![c] = 0]
     /\ took' = [took EXCEPT ![c] = "held"]
     /\ UNCHANGED <<mainV, lisV, listV, stopV, conn, closes, joins, frees,
-                   recs, halt, starved, tdone, visits>>
+                   recs, halt, starved, tdone, visits, qV>>
 
 (* The handler returns with the connection taken: the record's after runs  *)
 (* if one is set.                                                          *)
@@ -483,6 +573,7 @@ AfterEnds(c) ==
 
 Halted(c) ==
     /\ Serving(c, Pauses)
+    /\ Paused(c)
     /\ halt[c]
     /\ End(c)
 
@@ -494,15 +585,16 @@ Cleanup(c) ==
     /\ ENDED' = ENDED \cup {c}
     /\ wake' = TRUE
     /\ UNCHANGED <<mainV, lis, lstep, lhalt, bound, LIVE, batch, reap, stop,
-                   cur, snap, started, killed, serve, live, closes, joins,
-                   frees, recs, halt, took, starved, tdone, visits>>
+                   cur, snap, started, killed, woke, serve, live, closes,
+                   joins, frees, recs, halt, took, starved, tdone, visits,
+                   qV>>
 
 Exit(c) ==
     /\ conn[c] = "ended"
     /\ ~tdone[c]
     /\ tdone' = [tdone EXCEPT ![c] = TRUE]
     /\ UNCHANGED <<mainV, lisV, listV, stopV, conn, serve, live, closes,
-                   joins, frees, recs, halt, took, starved, visits>>
+                   joins, frees, recs, halt, took, starved, visits, qV>>
 
 (* Every START has been called and the last STOP returned.                 *)
 Rest ==
@@ -512,7 +604,9 @@ Rest ==
 
 Main ==
     \/ StartCall \/ BindFails \/ Bind \/ Started \/ Rollback
-    \/ StopCall \/ StopKill \/ StopJoin \/ AllLeft \/ BoundPassed
+    \/ StopCall \/ StopKill \/ StopJoin
+    \/ \E r \in Clients : StopWake(r)
+    \/ StopWoken \/ AllLeft \/ BoundPassed
     \/ \E r \in Clients : StopHalt(r)
     \/ StopReap \/ StopRelease
 
@@ -524,7 +618,8 @@ Listener ==
     \/ Free \/ Reaped
 
 Task(c) ==
-    \/ Begin(c) \/ HaltedEarly(c) \/ Bytes(c) \/ PeerCloses(c)
+    \/ Begin(c) \/ HaltedEarly(c) \/ Check(c) \/ Park(c) \/ Rouse(c)
+    \/ TakeWake(c) \/ Bytes(c) \/ PeerCloses(c)
     \/ Deadline(c) \/ Returns(c) \/ Throws(c) \/ TakeOver(c)
     \/ TakenReturns(c) \/ AfterEnds(c) \/ Halted(c) \/ Cleanup(c)
     \/ Exit(c)
@@ -540,7 +635,9 @@ Next ==
 (* STOP, the clients, the handlers and failures are not.                   *)
 Fair ==
     /\ WF_vars(Bind) /\ WF_vars(Started) /\ WF_vars(Rollback)
-    /\ WF_vars(StopKill) /\ WF_vars(StopJoin) /\ WF_vars(AllLeft)
+    /\ WF_vars(StopKill) /\ WF_vars(StopJoin)
+    /\ WF_vars(\E r \in Clients : StopWake(r)) /\ WF_vars(StopWoken)
+    /\ WF_vars(AllLeft)
     /\ WF_vars(BoundPassed) /\ WF_vars(\E r \in Clients : StopHalt(r))
     /\ WF_vars(StopReap) /\ WF_vars(StopRelease)
     /\ WF_vars(Arm) /\ WF_vars(Listen) /\ WF_vars(Top) /\ WF_vars(Leave)
@@ -550,6 +647,7 @@ Fair ==
     /\ WF_vars(Free) /\ WF_vars(Reaped)
     /\ \A c \in Clients :
         /\ WF_vars(Begin(c)) /\ WF_vars(HaltedEarly(c))
+        /\ WF_vars(Check(c)) /\ WF_vars(Park(c)) /\ WF_vars(Rouse(c))
         /\ WF_vars(Deadline(c)) /\ WF_vars(Halted(c))
         /\ WF_vars(Cleanup(c)) /\ WF_vars(Exit(c))
         /\ WF_vars(TakerCloses(c))
@@ -569,12 +667,13 @@ TypeOK ==
     /\ ENDED \subseteq Clients
     /\ batch \subseteq Clients
     /\ reap \in Clients \cup {None}
-    /\ stop \in {"none", "kill", "join", "count", "walk"}
+    /\ stop \in {"none", "kill", "join", "wake", "count", "walk"}
     /\ cur \in Clients \cup {None}
     /\ snap \in -1..(Cardinality(Clients) * Visits)
     /\ started \in 0..(Cardinality(Clients) * Visits)
     /\ left \in 0..(Cardinality(Clients) * Visits + 1)
     /\ killed \in Int
+    /\ woke \subseteq Clients
     /\ conn \in [Clients -> {"none", "pending"} \cup Linked \cup {"reaped"}]
     /\ serve \in [Clients -> Pauses]
     /\ live \in [Clients -> {0, 1}]
@@ -587,6 +686,9 @@ TypeOK ==
     /\ starved \in [Clients -> BOOLEAN]
     /\ tdone \in [Clients -> BOOLEAN]
     /\ visits \in [Clients -> 0..Visits]
+    /\ queue \in [Clients -> BOOLEAN]
+    /\ pend \in [Clients -> BOOLEAN]
+    /\ wstep \in [Clients -> {"check", "read", "parked"}]
 
 (* Each socket is closed at most once; one a task serves untaken is open;  *)
 (* a reaped record's socket is closed unless its taker still holds it.     *)
@@ -639,6 +741,11 @@ NoAcceptAfterStop ==
     [][\A c \in Clients :
         conn[c] = "pending" /\ conn'[c] \in {"accepted", "reaped"}
             => snap = -1]_vars
+
+(* A task parked in a wait after STOP's walk woke it has a wake pending.   *)
+NoLostWake ==
+    \A c \in Clients :
+        c \in woke /\ Serving(c, Reads) /\ wstep[c] = "parked" => pend[c]
 
 (* The kill count is the tasks still in their body when STOP counts.       *)
 KillCount ==

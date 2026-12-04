@@ -873,11 +873,18 @@ deadline, a handler's throw or closing answer, the end of after, or a halt.
 The body's finally closes the socket when a CAS of `live` from 1 to 0 wins; a
 take-over stores 0 and the taker closes the socket itself. HTTP's cleanup,
 run last, counts the task left, pushes its record on ENDED and wakes the
-waker. STOP moves to stopping, wakes the waker and kills the listener, reads
-the count of started tasks, waits until every task has left or the bound
-passes, sets the kill count, walks LIVE killing and freeing each task,
-closing its socket when the CAS wins and freeing its record, then releases the
-waker, empties ENDED and goes idle.
+waker. The body first opens the task's queue: a wake posted to an open queue
+stays pending until a wait of the task takes it, and one posted to a task
+whose queue is not open is dropped. A wait for a request or for more of one
+reads STOPPING? first and ends the body when it is true; else it parks until
+bytes, a peer close, its deadline or a wake, and a wake sends it back to the
+read. The spec splits the read from the park, so a task may be descheduled
+between them, and lets a handler's own waits take the wake. STOP moves to
+stopping, wakes the waker and kills the listener, walks LIVE waking each
+record's task's queue, reads the count of started tasks, waits until every
+task has left or the bound passes, sets the kill count, walks LIVE again
+killing and freeing each task, closing its socket when the CAS wins and
+freeing its record, then releases the waker, empties ENDED and goes idle.
 
 It proves that each socket is closed at most once and a reaped record's
 socket is closed, by the task, STOP or its taker (ClosedOnce, SocketClosed);
@@ -889,8 +896,10 @@ started tasks (NoAcceptAfterStop); that every ended record is reaped
 and ENDED only linked ones while a listener may swap it (Lists); that STOP
 ends idle with LIVE and ENDED empty, no listener, socket or signalled waker,
 and every record reaped (StopIdle, StopEnds); that a START, after a STOP
-included, goes running unless it failed (StartWorks); and that the kill count
-equals the tasks still in their body when STOP counts (KillCount).
+included, goes running unless it failed (StartWorks); that the kill count
+equals the tasks still in their body when STOP counts (KillCount); and that a
+task parked in a wait after STOP's walk woke it has a wake pending
+(NoLostWake), so no wait sleeps through a stop to its deadline.
 
 Time is not modelled: a deadline and STOP's bound may pass at any step. A
 handler may run for ever, and a halted one reaches a pause. The spec takes as
@@ -900,8 +909,8 @@ pause, since JOIN waits on a semaphore a halt does not end. It leaves out the
 hint a leaving task gives STOP, whose wait re-checks the counts, so a lost
 hint would only make it wait to its bound; and what a taker does with the
 socket beyond closing it. The bounds are two clients, each connecting at most
-twice, and two STARTs, so one START follows a STOP: 350,762 distinct states
-in 3 min 21 s with four workers.
+twice, and two STARTs, so one START follows a STOP: 790,397 distinct states
+in 20 min 9 s with four workers.
 
 Check it from the repository root:
 
@@ -911,13 +920,15 @@ tlc -workers 4 -metadir /tmp/habu-tlc -config spec/HttpServe.cfg spec/HttpServe.
 
 A pass ends "Model checking completed. No error has been found."
 
-Four mutants, each a change to one or two actions, must fail: Swap before
+Five mutants, each a change to one or two actions, must fail: Swap before
 Drain, the listener swapping ENDED before it drains the waker, violates
 EndedReaped, a record pushed between the two waiting on ENDED with its wake
 drained; End and StopReap closing without the CAS on `live` violate
 ClosedOnce; StopCall reading the count of started tasks, before the listener
 has left, violates NoAcceptAfterStop; the listener freeing a task before it
-joins it violates JoinFree.
+joins it violates JoinFree; the task opening its queue after its first
+STOPPING? read, not before it, violates NoLostWake, STOP's wake dropped
+between the read and the park.
 
 ## WsSocket
 

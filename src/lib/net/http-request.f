@@ -7,20 +7,20 @@
 \ other than chunked is 501, and anything the grammar rejects is 400.
 \ DEADLINES. HTTP's START deadline bounds each head; a configured body timeout
 \ starts at the handler's first BODY$, otherwise that same deadline also bounds
-\ the body. Before its deadline a fill reads what the
-\ socket holds, serving a pending TASK:HALT, and waits in AIO
-\ only when it holds nothing. Past it WAIT-READABLE asks once without waiting,
-\ and the first fill to find it passed takes the bytes then queued as the late
-\ budget against that deadline: every later fill reads at most what is left of
-\ it, however late it comes. The request is late once nothing is readable or
-\ the budget is spent.
-\ STOP. A fill reads STOPPING? first and after every wait, and no wait lasts
-\ past STOP-READ-MS: once a stop is raised the request ends unserved (CLOSED),
-\ however far off its deadline, past the parse of at most one window (IN-CAP).
+\ the body. Before its deadline a fill reads what the socket holds, serving a
+\ pending TASK:HALT, and waits in AIO only when it holds nothing. Past it
+\ WAIT-READABLE-WAKE asks once without waiting, and the first fill to find it
+\ passed takes the bytes then queued as the late budget against that deadline:
+\ every later fill reads at most what is left of it, however late it comes. The
+\ request is late once nothing is readable or the budget is spent.
+\ STOP. A fill reads STOPPING? first and after every wait, which STOP's wake
+\ ends: once a stop is raised the request ends unserved (CLOSED), however far
+\ off its deadline, past the parse of at most one window (IN-CAP).
 require src/lib/net/http-arena.f
 require src/lib/string.f
 require src/lib/string-option.f
 require src/lib/adt/option.f
+require src/lib/aio.f
 require src/lib/net/tcp4.f
 require src/lib/num-types.f
 require src/lib/span.f
@@ -107,7 +107,6 @@ CAST: BLEN>N ( NUM:byte-len -- n )
 \ idle once it has given everything back. A failed START goes back to idle.
 ENUM run DERIVE eq DERIVE tag idle starting running stopping ;ENUM
 SCRATCH-VARIABLE RUN                \ the run's tag, read and written atomically
-$C8 constant STOP-READ-MS         \ the longest the listener's pause or a waiting task goes without reading the run
 
 : RUN@ ( -- run )
    RUN atomic@ RUN-TAG> ;
@@ -179,6 +178,18 @@ private
    ;MATCH ;
 
 
+\ WAIT-READABLE, which STOP's wake ends too, as false.
+: WAIT-READABLE-WAKE ( TCP4:connection n -- bool )
+   {: conn:TCP4:connection deadline:n :}
+   conn TCP4:CONNECTION-FD AIO:READABLE deadline REMAINING
+   AIO:WAIT-READY-WAKE drop
+   MATCH AIO:readiness
+      ready OF drop true ENDOF
+      timed-out OF false ENDOF
+      rejected OF drop true ENDOF
+   ;MATCH ;
+
+
 \ Counts a transfer into the window, and off the late budget once one is taken.
 : TOOK ( n ^conn -- ) {: got:n rec:^conn :}
    rec IN-U@ got + rec IN-U!
@@ -228,12 +239,12 @@ private
       failed OF drop false ENDOF
    ;MATCH ;
 
-\ Waits in STOP-READ-MS turns until the peer speaks, the deadline passes or a
-\ stop is raised, reading STOPPING? after each turn: a turn that ends readable
-\ after a stop takes no late budget.
+\ Waits until the peer speaks, the deadline passes or a stop is raised, whose
+\ wake ends the wait, reading STOPPING? after each wait: a wait that ends
+\ readable after a stop takes no late budget.
 : WAIT-FILL ( TCP4:connection ^conn n -- fill-outcome ) {: conn:TCP4:connection rec:^conn deadline:n :}
    begin
-      conn STOP-READ-MS DEADLINE-AT deadline min WAIT-READABLE
+      conn deadline WAIT-READABLE-WAKE
       STOPPING? if drop construct fill-outcome stopped exit then
       dup 0= mono-ns deadline >= and if drop construct fill-outcome late exit then
    until
