@@ -1,12 +1,12 @@
 \ com.f - calls into COM interfaces on Windows, package COM. Every method call
 \ goes through oleaut32's DispCallFunc: METHOD names the vtable byte offset
-\ and argument count, PASS and PASS-R stage each argument as a VT_I8 or VT_R8
-\ VARIANTARG, and DONE or DONE-N make the call, whose result is read as VT_UI4,
-\ the method's 32-bit result. An interface CREATE-INSTANCE, QUERY, QUERY? or
-\ OWN answers, or a method writes into an OUT-SLOT cell, is released when its
-\ arena is, newest first, as are >BSTR's strings; a call record lives in the
-\ arena METHOD takes. COM text is WTF-8, so any BSTR, an unpaired surrogate
-\ included, converts to it and back unchanged.
+\ and argument count, PASS, PASS-R and PASS-R4 stage each argument as a VT_I8,
+\ VT_R8 or VT_R4 VARIANTARG, and DONE or DONE-N make the call, whose result is
+\ read as VT_UI4, the method's 32-bit result. An interface CREATE-INSTANCE,
+\ QUERY, QUERY? or OWN answers, or a method writes into an OUT-SLOT cell, is
+\ released when its arena is, newest first, as are >BSTR's strings; a call
+\ record lives in the arena METHOD takes. COM text is WTF-8, so any BSTR, an
+\ unpaired surrogate included, converts to it and back unchanged.
 \ A failed HRESULT (bit 31 set) is logged with the IErrorInfo description and
 \ thrown as E-COM; each call first clears the thread's error object, so a
 \ description is the failing call's. HRESULTs are answered as their 32 bits.
@@ -17,6 +17,7 @@ HB-TARGET-WINDOWS? ?TARGET
 require src/lib/arena.f
 require src/lib/error.f
 require src/lib/ffi-abi.f
+require src/lib/float32.f
 require src/lib/fmt.f
 require src/lib/heap.f
 require src/lib/ieee754.f
@@ -199,6 +200,9 @@ public
 : PASS ( call n -- call ) VT-I8 swap STAGE ;
 
 : PASS-R ( call r -- call ) IEEE754:F64>BITS VT-R8 swap STAGE ;
+
+\ r rounded to the nearest single-precision value.
+: PASS-R4 ( call r -- call ) F32:NARROW VT-R4 swap STAGE ;
 
 private
 

@@ -1,8 +1,9 @@
 \ E2E of package COM against Windows' own servers: stdole2.tlb's ITypeLib, a
-\ WIC imaging factory and bitmap. A windows-x86-64 program: build it and run
-\ its MAIN by hand; it needs COM, so it runs in no suite. Fails on: a wrong
-\ argument or result through DispCallFunc (integers, BSTR in and out, doubles
-\ in and out); BSTR text in or out not WTF-8, an unpaired surrogate or a scalar
+\ WIC imaging factory and bitmap, and a COM:OBJECT taking a single. A
+\ windows-x86-64 program: build it and run its MAIN by hand; it needs COM, so
+\ it runs in no suite. Fails on: a wrong argument or result through
+\ DispCallFunc (integers, BSTR in and out, doubles in and out, a single in);
+\ BSTR text in or out not WTF-8, an unpaired surrogate or a scalar
 \ past U+FFFF included, or malformed text made a BSTR; a failed HRESULT not
 \ E-COM, or FAILURE not its HRESULT; FAILURE answering an earlier call's
 \ description, or none the failing call set; QUERY? answering true for an IID
@@ -10,10 +11,14 @@
 \ order, twice or never; WITH-STA's apartment not left when its body throws.
 HB-TARGET-WINDOWS? ?TARGET
 require src/lib/com.f
+require src/lib/com-object.f
 require src/lib/arena.f
 require src/lib/ffi-abi.f
+require src/lib/ffi-callback.f
+require src/lib/float32.f
 require src/lib/ieee754.f
 require src/lib/le.f
+require src/lib/task.f
 require src/lib/test/assert.f
 require src/lib/utf16.f
 
@@ -33,6 +38,7 @@ FUNCTION: CO-UNINIT CoUninitialize ( -- ) ;FUNCTION
 2 constant REGKIND-NONE
 2 constant CACHE-ON-LOAD           \ WICBitmapCacheOnLoad
 2 constant COINIT-APARTMENT        \ COINIT_APARTMENTTHREADED
+$8000FFFF constant E-UNEXPECTED
 \ Vtable byte offsets.
 8 constant ADDREF-SLOT
 16 constant RELEASE-SLOT
@@ -42,6 +48,7 @@ FUNCTION: CO-UNINIT CoUninitialize ( -- ) ;FUNCTION
 40 constant GET-RESOLUTION-SLOT    \ IWICBitmapSource::GetResolution
 80 constant SET-RESOLUTION-SLOT    \ IWICBitmap::SetResolution
 40 constant SET-DESCRIPTION-SLOT   \ ICreateErrorInfo::SetDescription
+24 constant SINGLE-SLOT            \ the single-taking object's method
 
 GUID: WIC-FACTORY {cacaf262-9370-4615-a13b-9f5539da4c0a}
 GUID: IWIC-FACTORY {ec5ec8a9-c395-4314-9c77-54d7a935ff70}
@@ -127,6 +134,28 @@ CAST: >PROBE ( ^u8 -- ^probe )
    s" GetResolution reads back SetResolution's y" T-LABEL
    outs 1 cells + @ 150.25 IEEE754:F64>BITS T= ;
 
+create SINGLE-VTBL 4 cells allot
+
+\ Win64 passes the VT_R4 in an xmm register whose low 32 bits hold the single.
+: SINGLE-IMPL ( n r -- n )
+   {: this:n x:r :}
+   x IEEE754:F64>BITS this COM:OBJECT-DATA !
+   0 ;
+
+CALLBACK: ON-SINGLE ( n r -- u32 ) E-UNEXPECTED FALLBACK ;CALLBACK
+
+' SINGLE-IMPL ON-SINGLE-BODY !
+
+: TEST-SINGLE ( ^ARENA:arena -- )
+   {: a:^ :}
+   SINGLE-VTBL BYTE-VIEW COM:UNKNOWN-ENTRIES
+   ON-SINGLE TASK:CALLER-CONTEXT FFI-CB:ENTRY SINGLE-VTBL 3 cells + !
+   a SINGLE-VTBL BYTE-VIEW NULL-PTR 0 COM:OBJECT {: u:COM:unknown :}
+   a u SINGLE-SLOT 1 COM:METHOD 2.5 COM:PASS-R4 COM:DONE
+   s" PASS-R4 reaches a method as the single 2.5" T-LABEL
+   u UNKNOWN>N COM:OBJECT-DATA @ F32:WIDEN IEEE754:F64>BITS
+   2.5 IEEE754:F64>BITS T= ;
+
 : TEST-FAILED ( ^ARENA:arena COM:unknown -- )
    {: a:^ bitmap:COM:unknown :}
    s" QUERY of an IID the bitmap does not answer throws E-COM" T-LABEL
@@ -209,6 +238,7 @@ CAST: >PROBE ( ^u8 -- ^probe )
    a WIC-FACTORY IWIC-FACTORY COM:CREATE-INSTANCE {: factory:COM:unknown :}
    a factory BITMAP {: bitmap:COM:unknown :}
    a bitmap TEST-DOUBLES
+   a TEST-SINGLE
    a bitmap TEST-FAILED
    a factory TEST-ORDER
    a TEST-STALE ;
