@@ -163,14 +163,14 @@ STRUCTURE texts DERIVE addr
 \ `from` lacks: subject 99, predicate 72 keyed 720.
 : UNSCOPED-STORE ( ^ARENA:arena -- ^texts )
    {: a:^ :}
-   s" select jsonb_set(s,'{sources,6,unscoped}',to_jsonb('(SELECT * FROM sparql_test.fact UNION ALL VALUES (99,72,720,40))'::text))::text from sparql_test.store($1::bigint) s"
+   s" select jsonb_set(s,'{sources,6,unscoped}',to_jsonb('(SELECT * FROM sparql_test.fact UNION ALL VALUES (99,72,720,40,NULL::bigint,12))'::text))::text from sparql_test.store($1::bigint) s"
    s" 1048576" a KEYED-STORE ;
 
 \ The store's description whose default graph's sources give `rows`: each
 \ F its `from` and a row whose `ok` is false, of subject 2 or, in node, 6.
 : ROWS-STORE ( ^ARENA:arena -- ^texts )
    {: a:^ :}
-   s" select jsonb_set(s,'{sources}',(select jsonb_agg(case when f.r is null then e else e||jsonb_build_object('rows',jsonb_build_object('from','(SELECT *, true AS ok FROM '||(e->>'from')||' UNION ALL VALUES '||f.r||')','where','ok')) end order by x.i) from jsonb_array_elements(s->'sources') with ordinality x(e,i) left join (values (1,'(6,''Ghost'',1,false)'),(2,'(6,''Ghost'',1,false)'),(3,'(2,21,1,false)'),(4,'(2,31,7,false)'),(7,'(2,70,700,1,false)'),(8,'(2,1,NULL::text,NULL::numeric,NULL::bigint,false)'),(9,'(2,''erp'',851,false)')) f(k,r) on f.k=x.i))::text from sparql_test.store($1::bigint) s"
+   s" select jsonb_set(s,'{sources}',(select jsonb_agg(case when f.r is null then e else e||jsonb_build_object('rows',jsonb_build_object('from','(SELECT *, true AS ok FROM '||(e->>'from')||' UNION ALL VALUES '||f.r||')','where','ok')) end order by x.i) from jsonb_array_elements(s->'sources') with ordinality x(e,i) left join (values (1,'(6,''Ghost'',1,false)'),(2,'(6,''Ghost'',1,false)'),(3,'(2,21,1,false)'),(4,'(2,31,7,false)'),(7,'(2,70,700,1,10,10,false)'),(8,'(2,1,NULL::text,NULL::numeric,NULL::bigint,NULL::bigint,false)'),(9,'(2,''erp'',851,false)')) f(k,r) on f.k=x.i))::text from sparql_test.store($1::bigint) s"
    s" 1048576" a KEYED-STORE ;
 
 \ Four `rows` sources over all nodes: rdfs:label and rdf:type of classes 10
@@ -1018,7 +1018,7 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" pid = ANY(E'{700,701}'::bigint[])"
    FACTS-70 [: FACT-STORE ;] HOLDS-ON
    s" SELECT ?s ?p ?x WHERE { VALUES (?p ?x) { (t:70 1) (t:71 2) } ?s ?p ?o }"
-   s" pid = ANY(t1.v0k1)"
+   s" pid = ANY(t1.v0k2)"
    s" {'head':{'vars':['s','p','x']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:40'},'p':{'type':'uri','value':'urn:test:70'},'x':{'type':'literal','value':'1','datatype':'http://www.w3.org/2001/XMLSchema#integer'}},{'s':{'type':'uri','value':'urn:test:42'},'p':{'type':'uri','value':'urn:test:70'},'x':{'type':'literal','value':'1','datatype':'http://www.w3.org/2001/XMLSchema#integer'}},{'s':{'type':'uri','value':'urn:test:43'},'p':{'type':'uri','value':'urn:test:71'},'x':{'type':'literal','value':'2','datatype':'http://www.w3.org/2001/XMLSchema#integer'}}]}}"
    [: FACT-STORE ;] HOLDS-ON
    s" SELECT ?s ?p ?x WHERE { { VALUES (?p ?x) { (t:70 1) (t:71 2) } FILTER(?x > 0) } ?s ?p ?o }"
@@ -1144,16 +1144,16 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
 \ source's `unscoped`, the subject under an EXISTS on `from`; else `from`.
 : UNSCOPED-READS ( -- )
    s" SELECT ?s ?o WHERE { ?s t:70 ?o }"
-   s" VALUES (99,72,720,40)) AS u WHERE u.pid = ANY(" s" EXISTS"
+   s" VALUES (99,72,720,40,NULL::bigint,12)) AS u WHERE u.pid = ANY(" s" EXISTS"
    s" {'head':{'vars':['s','o']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:40'},'o':{'type':'uri','value':'urn:test:41'}},{'s':{'type':'uri','value':'urn:test:42'},'o':{'type':'uri','value':'urn:test:43'}}]}}"
    UNSCOPED
    s" SELECT ?p ?o WHERE { t:40 ?p ?o }"
-   s" VALUES (99,72,720,40)) AS u WHERE EXISTS (SELECT FROM sparql_test.fact AS "
+   s" VALUES (99,72,720,40,NULL::bigint,12)) AS u WHERE EXISTS (SELECT FROM sparql_test.fact AS "
    s" sparql_test.fact AS u"
    s" {'head':{'vars':['p','o']},'results':{'bindings':[{'p':{'type':'uri','value':'http://www.w3.org/2000/01/rdf-schema#label'},'o':{'type':'literal','value':'b'}},{'p':{'type':'uri','value':'http://www.w3.org/1999/02/22-rdf-syntax-ns#type'},'o':{'type':'uri','value':'urn:test:12'}},{'p':{'type':'uri','value':'urn:test:70'},'o':{'type':'uri','value':'urn:test:41'}},{'p':{'type':'uri','value':'urn:test:80'},'o':{'type':'uri','value':'urn:test:1'}}]}}"
    UNSCOPED
    s" SELECT ?p ?o WHERE { t:99 ?p ?o }"
-   s" VALUES (99,72,720,40)) AS u WHERE EXISTS (SELECT FROM sparql_test.fact AS "
+   s" VALUES (99,72,720,40,NULL::bigint,12)) AS u WHERE EXISTS (SELECT FROM sparql_test.fact AS "
    s" sparql_test.fact AS u"
    s" {'head':{'vars':['p','o']},'results':{'bindings':[]}}"
    UNSCOPED
@@ -3930,6 +3930,57 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" {'head':{'vars':['x']},'results':{'bindings':[{'x':{'type':'uri','value':'urn:test:40'}},{'x':{'type':'uri','value':'urn:test:42'}},{'x':{'type':'uri','value':'urn:test:43'}}]}}"
    FACT-TYPED-ALONE ;
 
+\ The store's rdf:type source, its object keyed on kind through the set
+\ kinds, its keyed fact source and typed, alone.
+: KINDS-STORE ( ^ARENA:arena -- ^texts )
+   {: a:^ :}
+   s\" select jsonb_set(jsonb_set(s,'{sources}',jsonb_build_array(s#>'{sources,1}',s#>'{sources,6}',s#>'{sources,7}')),'{sources,0,o,key}','{\"col\":\"kind\",\"set\":\"kinds\"}')::text from sparql_test.store($1::bigint) s"
+   s" 1048576" a KEYED-STORE ;
+
+\ KINDS-STORE whose fact source states `carries` node on s by s_kind and
+\ on o by o_kind, and typed beside its o's `cols` by o_type.
+: CARRIES-STORE ( ^ARENA:arena -- ^texts )
+   {: a:^ :}
+   s\" select jsonb_set(jsonb_set(jsonb_set(jsonb_set(jsonb_set(s,'{sources}',jsonb_build_array(s#>'{sources,1}',s#>'{sources,6}',s#>'{sources,7}')),'{sources,0,o,key}','{\"col\":\"kind\",\"set\":\"kinds\"}'),'{sources,1,s,carries}','{\"from\":\"sparql_test.node\",\"key\":{\"col\":\"s_kind\",\"set\":\"kinds\"}}'),'{sources,1,o,carries}','{\"from\":\"sparql_test.node\",\"key\":{\"col\":\"o_kind\",\"set\":\"kinds\"}}'),'{sources,2,o,carries}','{\"from\":\"sparql_test.node\",\"key\":{\"col\":\"o_type\",\"set\":\"kinds\"}}')::text from sparql_test.store($1::bigint) s"
+   s" 1048576" a KEYED-STORE ;
+
+: TYPE-CARRIES-IN ( str n str ^ARENA:arena -- )
+   {: q:str n:n w:str a:^ :}
+   q a KINDS-STORE a ANSWER-ON {: sql:^ doc:^ :}
+   doc $ w a UNQUOTE $ a false SAME? TTRUE
+   q a CARRIES-STORE a ANSWER-ON {: sql2:^ doc2:^ :}
+   sql2 $ s" sparql_test.node" STR:COUNT-SUB n T=
+   doc2 $ doc $ a false SAME? TTRUE ;
+
+\ On CARRIES-STORE the query answers what it answers on KINDS-STORE, the
+\ expected document, and its statement names node n times.
+: TYPE-CARRIES-ON ( str n str -- ) [: TYPE-CARRIES-IN ;] ARENA:WITH ;
+
+\ A constant type on a variable a fact row carries, in a column slot or a
+\ `cols`, is that row's key match; a variable type still reads node.
+: TYPE-CARRIES ( -- )
+   s" SELECT ?s ?o WHERE { ?s a t:12 . ?s t:70 ?o }" 0
+   s" {'head':{'vars':['s','o']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:40'},'o':{'type':'uri','value':'urn:test:41'}},{'s':{'type':'uri','value':'urn:test:42'},'o':{'type':'uri','value':'urn:test:43'}}]}}"
+   TYPE-CARRIES-ON
+   s" SELECT ?s ?o WHERE { ?o a t:12 . ?s t:70 ?o }" 0
+   s" {'head':{'vars':['s','o']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:40'},'o':{'type':'uri','value':'urn:test:41'}},{'s':{'type':'uri','value':'urn:test:42'},'o':{'type':'uri','value':'urn:test:43'}}]}}"
+   TYPE-CARRIES-ON
+   s" SELECT ?s ?o WHERE { ?s a t:11 . ?s t:70 ?o }" 0
+   s" {'head':{'vars':['s','o']},'results':{'bindings':[]}}"
+   TYPE-CARRIES-ON
+   s" SELECT ?s ?k WHERE { ?s a ?k . ?s t:71 ?o }" 1
+   s" {'head':{'vars':['s','k']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:43'},'k':{'type':'uri','value':'urn:test:12'}}]}}"
+   TYPE-CARRIES-ON
+   s" SELECT ?x ?o WHERE { ?x t:80 ?o . ?o a t:10 }" 0
+   s" {'head':{'vars':['x','o']},'results':{'bindings':[{'x':{'type':'uri','value':'urn:test:40'},'o':{'type':'uri','value':'urn:test:1'}}]}}"
+   TYPE-CARRIES-ON
+   s" SELECT ?x ?o WHERE { ?x t:80 ?o . ?o a t:12 }" 0
+   s" {'head':{'vars':['x','o']},'results':{'bindings':[]}}"
+   TYPE-CARRIES-ON
+   s" SELECT ?x ?k WHERE { ?x t:80 ?o . ?o a ?k }" 1
+   s" {'head':{'vars':['x','k']},'results':{'bindings':[{'x':{'type':'uri','value':'urn:test:40'},'k':{'type':'uri','value':'urn:test:10'}}]}}"
+   TYPE-CARRIES-ON ;
+
 \ A walk's node test and node table leave out a read implying another.
 : NODE-READS ( -- )
    \ Equal subject reads of two sources: one EXISTS.
@@ -4672,6 +4723,7 @@ TYPED-VARIABLE DRAWS PROP:config
    STAR-COUNTS SUBQUERIES
    BINDS GROWTHS SHARES BUILT-ONCE CHAINS LEVELS UUIDS VOLATILE-BINDS FENCES
    DATA-BLOCKS RESTRICTING-VALUES PATHS NODE-READS NODE-LISTS CTE-COLUMNS
+   TYPE-CARRIES
    REWRITES UNBALANCED ;
 
 T-RESET

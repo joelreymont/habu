@@ -71,16 +71,23 @@
 \ true exactly in the rows where the slot's column holds a value, false
 \ elsewhere, never NULL: where the conditions on the slot's own row test the
 \ column `IS NOT NULL`, they test c instead, which a statistic on c can
-\ estimate. A column slot's or a `cols` entry's optional `"digest": f`, f a SQL
+\ estimate. A column slot's optional `"carries": {"from": F2, "key": {"col":
+\ k, "set": name}}` names a key set in `keys` and F2, the `from` of a source
+\ of the slot's graph whose s is a `unique` column slot, p a term slot and o
+\ a keyed slot: in a row of `from` whose column holds x, each such source T
+\ holds (x, T's p, c) exactly where column k of `from` is one of c's keys in
+\ the set; `rows`' F holds column k too.
+\ A column slot's or a `cols` entry's optional `"digest": f`, f a SQL
 \ function name, holds where f(x) = f(y) is true wherever x = y is, for values
 \ of the column: where a statement requires `column = v` in SQL, v a constant's
 \ or a term's value, or `column IN` a list of constants' values, and no key or
 \ pair match tests it, it also compares f(column) with f(v), so an index on
 \ f(column) finds the rows. A slot `{"cols": [e1, e2, ...]}` lists two or more
-\ column slots without `key` or `notnull`: at most one of their columns is
-\ non-null in a row, and it holds the slot's value; a row where all are null
-\ holds no triple. Its optional `"notnull"`, a boolean, is true where every row
-\ of `from` holds a value in one of its columns.
+\ column slots without `key`, `carries` or `notnull`: at most one of their
+\ columns is non-null in a row, and it holds the slot's value; a row where
+\ all are null holds no triple. Its optional `"notnull"`, a boolean, is true
+\ where every row of `from` holds a value in one of its columns. A `carries`
+\ beside `cols` holds for the slot's value, whichever column holds it.
 \ An entry's optional `"only": {"col": k, "set": name}` names a key set in
 \ `keys`, whose keys go unread: in a row of `from` that holds an IRI i in
 \ a slot keyed on column k, of this source or another of the same `from`,
@@ -169,6 +176,9 @@ STRUCTURE key DERIVE addr
 
 STRUCTURE pair DERIVE addr FIELD col str FIELD call str ;STRUCTURE
 
+\ A `carries`: its F2 and its key.
+STRUCTURE carry DERIVE addr FIELD from str FIELD key ^key ;STRUCTURE
+
 \ shape indexes the store's shapes.
 ENUM slot
    VARIANT column
@@ -177,6 +187,7 @@ ENUM slot
       FIELD unique bool FIELD notnull bool
       FIELD digest str  \ empty for none
       FIELD present str  \ empty for none
+      FIELD carries nullable<carry>
    ;VARIANT
    VARIANT term FIELD text str ;VARIANT
 ;ENUM
@@ -184,16 +195,33 @@ ENUM slot
 : SLOT-NOTNULL? ( slot -- bool )
    MATCH slot
       column OF
-         {: c:str shape:n k o r u:bool nn:bool d:str pc:str :} nn
+         {: c:str shape:n k o r u:bool nn:bool d:str pc:str ca :} nn
       ENDOF
       term OF drop false ENDOF
+   ;MATCH ;
+
+: SLOT-UNIQUE? ( slot -- bool )
+   MATCH slot
+      column OF
+         {: c:str shape:n k o r u:bool nn:bool d:str pc:str ca :} u
+      ENDOF
+      term OF drop false ENDOF
+   ;MATCH ;
+
+\ The column slot's key, none for a term slot.
+: SLOT-KEY ( slot -- nullable<key> )
+   MATCH slot
+      column OF
+         {: c:str shape:n k o r u:bool nn:bool d:str pc:str ca :} k
+      ENDOF
+      term OF drop NULLABLE:NONE ENDOF
    ;MATCH ;
 
 \ The column slot's `digest`, empty for a term slot.
 : SLOT-DIGEST ( slot -- str )
    MATCH slot
       column OF
-         {: c:str shape:n k o r u:bool nn:bool d:str pc:str :} d
+         {: c:str shape:n k o r u:bool nn:bool d:str pc:str ca :} d
       ENDOF
       term OF drop s" " ENDOF
    ;MATCH ;
@@ -202,9 +230,18 @@ ENUM slot
 : SLOT-PRESENT ( slot -- str )
    MATCH slot
       column OF
-         {: c:str shape:n k o r u:bool nn:bool d:str pc:str :} pc
+         {: c:str shape:n k o r u:bool nn:bool d:str pc:str ca :} pc
       ENDOF
       term OF drop s" " ENDOF
+   ;MATCH ;
+
+\ The column slot's `carries`, none for a term slot.
+: SLOT-CARRIES ( slot -- nullable<carry> )
+   MATCH slot
+      column OF
+         {: c:str shape:n k o r u:bool nn:bool d:str pc:str ca :} ca
+      ENDOF
+      term OF drop NULLABLE:NONE ENDOF
    ;MATCH ;
 
 \ A description source; its records are from first to before end in the
@@ -280,6 +317,7 @@ STRUCTURE slot-read DERIVE addr
    FIELD notnull bool
    FIELD digest str
    FIELD present str
+   FIELD carries nullable<carry>
    FIELD col-at JSON:place
    FIELD shape-at JSON:place
    FIELD term-at JSON:place
@@ -291,6 +329,7 @@ STRUCTURE slot-read DERIVE addr
    FIELD notnull-at JSON:place
    FIELD digest-at JSON:place
    FIELD present-at JSON:place
+   FIELD carries-at JSON:place
 ;STRUCTURE
 
 \ A term while it is read; its `}`, where its type is known, checks
@@ -324,6 +363,14 @@ STRUCTURE record-block DERIVE addr
    FIELD records ^VEC:vector<source>
 ;STRUCTURE
 
+\ A `carries` read, checked once every source is: the place of its
+\ `from`'s value and the index of its source's block.
+STRUCTURE carry-read DERIVE addr
+   FIELD carry ^carry
+   FIELD place JSON:place
+   FIELD block n
+;STRUCTURE
+
 \ What only the read needs, in work but what the store keeps: work ends
 \ after the read, and no record kept points in.
 STRUCTURE reading DERIVE addr
@@ -334,6 +381,8 @@ STRUCTURE reading DERIVE addr
    FIELD leaf n  \ members seen of a `key`, `only`, `pair` or `rows`
    FIELD lookup n  \ members seen of a `lookup`
    FIELD lookup-at JSON:place  \ the last `lookup` read
+   FIELD carry n  \ members seen of a `carries`
+   FIELD carries ^VEC:vector<carry-read>
    FIELD escapes n  \ bit k for a term's member k whose string held an escape
    FIELD text ^VEC:vector<u8>  \ a key or string decoded, until the next
    FIELD items ^VEC:vector<shape-item>  \ until the shapes' `}`
@@ -1305,6 +1354,33 @@ STRUCTURE reading DERIVE addr
    rd READING-LEAF @ 1 s" a member `call`" NEED
    row ;
 
+\ A member of a `carries`; its `from` is checked once every source is read.
+: CARRIES-MEMBER ( JSON:reader ^reading ^carry -- JSON:reader )
+   {: rd:^ row:^ :}
+   rd SCRATCH$ {: name:str :}
+   name s" from" STR:= if
+      rd READING-CARRY 0 MARK
+      rd READING-CARRIES @ VEC:PUSH {: e:^ :}
+      JSON:READ-PLACE e CARRY-READ-PLACE !  row e CARRY-READ-CARRY !
+      rd READING-BLOCKS @ VEC:COUNT e CARRY-READ-BLOCK !
+      rd s" a SQL FROM item" s" name the type source's FROM item in `from`"
+      NAME$ row CARRY-FROM ! exit
+   then
+   name s" key" STR:= if
+      rd READING-CARRY 1 MARK rd false READ-KEY row CARRY-KEY ! exit
+   then
+   s" `from` or `key`" s" remove the member: `carries` has no other"
+   JSON:READ-REJECT ;
+
+: READ-CARRIES ( JSON:reader ^reading -- JSON:reader ^carry ) {: rd:^ :}
+   REQUIRE-OBJECT
+   rd READING-ARENA @ ARENA:ALLOCATOR [type] carry ALLOC:NEW {: row:^ :}
+   0 rd READING-CARRY !
+   begin JSON:READ-NEXT JSON:T-KEY = while rd row CARRIES-MEMBER repeat
+   rd READING-CARRY @ 0 s" a member `from`" NEED
+   rd READING-CARRY @ 1 s" a member `key`" NEED
+   row ;
+
 : FLAG ( JSON:reader -- JSON:reader bool )
    JSON:READ-TOKEN JSON:T-TRUE = if true exit then
    JSON:READ-TOKEN JSON:T-FALSE = if false exit then
@@ -1323,6 +1399,7 @@ STRUCTURE reading DERIVE addr
    name s" notnull" STR:= if 8 exit then
    name s" digest" STR:= if 9 exit then
    name s" present" STR:= if 10 exit then
+   name s" carries" STR:= if 11 exit then
    -1 ;
 
 : AT! ( JSON:place ^slot-read n -- ) {: at r:^ k:n :}
@@ -1336,7 +1413,8 @@ STRUCTURE reading DERIVE addr
    k 7 = if at r SLOT-READ-UNIQUE-AT ! exit then
    k 8 = if at r SLOT-READ-NOTNULL-AT ! exit then
    k 9 = if at r SLOT-READ-DIGEST-AT ! exit then
-   k 10 = if at r SLOT-READ-PRESENT-AT ! then ;
+   k 10 = if at r SLOT-READ-PRESENT-AT ! exit then
+   k 11 = if at r SLOT-READ-CARRIES-AT ! then ;
 
 : SLOT-UNKNOWN ( JSON:reader ^slot-read -- ) {: r:^ :}
    r SLOT-READ-ENTRY @ if
@@ -1344,7 +1422,7 @@ STRUCTURE reading DERIVE addr
       s" remove the member: a column of `cols` has no other"
       JSON:READ-REJECT
    then
-   s" `col`, `shape`, `term`, `cols`, `key`, `only`, `pair`, `unique`, `notnull`, `digest` or `present`"
+   s" `col`, `shape`, `term`, `cols`, `key`, `only`, `pair`, `unique`, `notnull`, `digest`, `present` or `carries`"
    s" remove the member: a slot has no other" JSON:READ-REJECT ;
 
 \ A slot member's value, `cols` aside.
@@ -1369,6 +1447,7 @@ STRUCTURE reading DERIVE addr
       s" name the boolean column of `from` true where the slot's column holds a value"
       NAME$ r SLOT-READ-PRESENT ! exit
    then
+   k 11 = if rd READ-CARRIES NULLABLE:SOME r SLOT-READ-CARRIES ! exit then
    FLAG k 7 = if r SLOT-READ-UNIQUE ! exit then
    r SLOT-READ-NOTNULL ! ;
 
@@ -1394,13 +1473,14 @@ STRUCTURE reading DERIVE addr
    false r SLOT-READ-UNIQUE !
    false r SLOT-READ-NOTNULL !
    s" " r SLOT-READ-DIGEST !
-   s" " r SLOT-READ-PRESENT ! ;
+   s" " r SLOT-READ-PRESENT !
+   NULLABLE:NONE r SLOT-READ-CARRIES ! ;
 
 : COLUMN ( ^slot-read -- slot ) {: r:^ :}
    r SLOT-READ-COL @ r SLOT-READ-SHAPE @
    r SLOT-READ-KEY @ r SLOT-READ-ONLY @ r SLOT-READ-PAIR @
    r SLOT-READ-UNIQUE @ r SLOT-READ-NOTNULL @ r SLOT-READ-DIGEST @
-   r SLOT-READ-PRESENT @ SLOT-COLUMN ;
+   r SLOT-READ-PRESENT @ r SLOT-READ-CARRIES @ SLOT-COLUMN ;
 
 \ At a column of `cols`'s `}`.
 : ENTRY-END ( JSON:reader ^slot-read ^VEC:vector<slot> -- JSON:reader )
@@ -1409,6 +1489,11 @@ STRUCTURE reading DERIVE addr
    seen 0 BIT? seen 1 BIT? and seen 2 BIT? 0= and 0= if ENTRY-REJECT then
    seen 4 BIT? if
       r SLOT-READ-KEY-AT @ s" no `key` in a column of `cols`" REJECT-KEY
+   then
+   seen 11 BIT? if
+      r SLOT-READ-CARRIES-AT @ s" no `carries` in a column of `cols`"
+      s" move `carries` beside `cols`: it holds for the slot's value, whichever column holds it"
+      JSON:REJECT-PLACE
    then
    seen 8 BIT? if
       r SLOT-READ-NOTNULL-AT @ s" no `notnull` in a column of `cols`"
@@ -1462,6 +1547,16 @@ STRUCTURE reading DERIVE addr
       r SLOT-READ-PAIR-AT @ s" no `pair` beside `cols`" REJECT-PAIR
    then ;
 
+\ The column slot with `carries` ca, a term slot as it is.
+: SLOT-CARRYING ( slot nullable<carry> -- slot ) {: ca :}
+   MATCH slot
+      column OF
+         {: c:str shape:n k o r u:bool nn:bool d:str pc:str old :}
+         c shape k o r u nn d pc ca SLOT-COLUMN
+      ENDOF
+      term OF SLOT-TERM ENDOF
+   ;MATCH ;
+
 \ At the `}` of a slot with `cols`, whose columns alts holds.
 : COLS-END ( ^slot-read ^VEC:vector<slot> -- ) {: r:^ alts:^ :}
    r BESIDE-CHECK
@@ -1484,7 +1579,11 @@ STRUCTURE reading DERIVE addr
    alts VEC:COUNT 2 < if
       r SLOT-READ-COLS-AT @ s" at least two columns"
       s" give one column as a slot with `col` and `shape`" JSON:REJECT-PLACE
-   then ;
+   then
+   r SLOT-READ-CARRIES @ {: ca :}
+   alts VEC:COUNT 0 ?do
+      alts i VEC:AT {: at:^ :}  at @ ca SLOT-CARRYING at !
+   loop ;
 
 : STRING-TYPES? ( ^VEC:vector<datatype> -- bool ) {: list:^ :}
    list VEC:COUNT 0 ?do
@@ -1529,6 +1628,9 @@ STRUCTURE reading DERIVE addr
    then
    seen 10 BIT? if
       r SLOT-READ-PRESENT-AT @ s" no `present` on a term slot" TERM-ALONE
+   then
+   seen 11 BIT? if
+      r SLOT-READ-CARRIES-AT @ s" no `carries` on a term slot" TERM-ALONE
    then ;
 
 \ At the `}` of a column or term slot, which it pushes onto alts.
@@ -1616,9 +1718,19 @@ STRUCTURE reading DERIVE addr
 
 : TERM-SLOT? ( slot -- bool )
    MATCH slot
-      column OF 2drop 2drop 2drop 2drop drop false ENDOF
+      column OF 2drop 2drop 2drop 2drop 2drop false ENDOF
       term OF drop true ENDOF
    ;MATCH ;
+
+\ Whether the record reads a type, as `carries` names its source: its s a
+\ `unique` column, its p a term and its o a column with a `key`.
+: TYPE-RECORD? ( ^source -- bool )
+   {: r:^ :}
+   r SOURCE-S @ @ SLOT-UNIQUE?  r SOURCE-P @ @ TERM-SLOT? and
+   r SOURCE-O @ @ SLOT-KEY MATCH nullable
+      none OF false ENDOF
+      some OF drop true ENDOF
+   ;MATCH and ;
 
 \ Adds the source's block, its count records in work with their slots
 \ unset.
@@ -1672,20 +1784,38 @@ STRUCTURE reading DERIVE addr
       ENDOF
    ;MATCH ;
 
+: CARRY= ( nullable<carry> nullable<carry> -- bool )
+   {: a b :}
+   a MATCH nullable
+      none OF
+         b MATCH nullable none OF true ENDOF some OF drop false ENDOF ;MATCH
+      ENDOF
+      some OF {: x:^ :}
+         b MATCH nullable
+            none OF false ENDOF
+            some OF {: y:^ :}
+               x CARRY-FROM @ y CARRY-FROM @ STR:=
+               x CARRY-KEY @ NULLABLE:SOME y CARRY-KEY @ NULLABLE:SOME KEY=
+               and
+            ENDOF
+         ;MATCH
+      ENDOF
+   ;MATCH ;
+
 : BOOL= ( bool bool -- bool ) bool>n swap bool>n = ;
 
 \ Whether the slot is a column equal in every field to the one given.
 : COLUMN=
       ( str n nullable<key> nullable<key> nullable<pair> bool bool str
-        str slot -- bool )
-   {: c:str sh:n k o r u:bool nn:bool d:str pc:str sl :}
+        str nullable<carry> slot -- bool )
+   {: c:str sh:n k o r u:bool nn:bool d:str pc:str ca sl :}
    sl MATCH slot
       column OF
-         {: c2:str sh2:n k2 o2 r2 u2:bool nn2:bool d2:str pc2:str :}
+         {: c2:str sh2:n k2 o2 r2 u2:bool nn2:bool d2:str pc2:str ca2 :}
          c c2 STR:= sh sh2 = and
          k k2 KEY= and  o o2 KEY= and  r r2 PAIR= and
          u u2 BOOL= and  nn nn2 BOOL= and  d d2 STR:= and
-         pc pc2 STR:= and
+         pc pc2 STR:= and  ca ca2 CARRY= and
       ENDOF
       term OF drop false ENDOF
    ;MATCH ;
@@ -1693,7 +1823,7 @@ STRUCTURE reading DERIVE addr
 : TERM= ( str slot -- bool )
    {: t:str sl :}
    sl MATCH slot
-      column OF 2drop 2drop 2drop 2drop drop false ENDOF
+      column OF 2drop 2drop 2drop 2drop 2drop false ENDOF
       term OF t STR:= ENDOF
    ;MATCH ;
 
@@ -1871,7 +2001,7 @@ STRUCTURE reading DERIVE addr
 \ The term slot's text, empty for a column.
 : SLOT-TEXT ( slot -- str )
    MATCH slot
-      column OF 2drop 2drop 2drop 2drop drop s" " ENDOF
+      column OF 2drop 2drop 2drop 2drop 2drop s" " ENDOF
       term OF ENDOF
    ;MATCH ;
 
@@ -1981,12 +2111,43 @@ STRUCTURE reading DERIVE addr
       store swap blocks i VEC:AT origins i VEC:AT KEEP-BLOCK
    loop drop ;
 
+\ Whether block b is one record that TYPE-RECORD? holds of, of `from` f in
+\ graph g; a source with `cols` has several.
+: TYPE-BLOCK? ( ^record-block str str -- bool )
+   {: b:^ f:str g:str :}
+   b RECORD-BLOCK-ORIGIN {: org:^ :}
+   org ORIGIN-FROM @ f STR:=  org ORIGIN-GRAPH @ g STR:=  and 0= if
+      false exit
+   then
+   b RECORD-BLOCK-RECORDS @ {: list:^ :}
+   list VEC:COUNT 1 = if list 0 VEC:AT TYPE-RECORD? else false then ;
+
+\ Rejects a `carries` whose F2 is the `from` of no source of its slot's
+\ graph that TYPE-BLOCK? holds of, at F2.
+: CHECK-CARRY ( ^reading ^carry-read -- ) {: rd:^ e:^ :}
+   rd READING-BLOCKS @ {: blocks:^ :}
+   e CARRY-READ-CARRY @ CARRY-FROM @ {: f:str :}
+   blocks e CARRY-READ-BLOCK @ VEC:AT RECORD-BLOCK-ORIGIN ORIGIN-GRAPH @
+   {: g:str :}
+   blocks VEC:COUNT 0 ?do
+      blocks i VEC:AT f g TYPE-BLOCK? if unloop exit then
+   loop
+   e CARRY-READ-PLACE @
+   s" the `from` of a source of the slot's graph whose s is a unique column, p a term and o a keyed column"
+   s" name such a type source's FROM item, or remove `carries`"
+   JSON:REJECT-PLACE ;
+
+: CHECK-CARRIES ( ^reading -- ) {: rd:^ :}
+   rd READING-CARRIES @ {: list:^ :}
+   list VEC:COUNT 0 ?do rd list i VEC:AT CHECK-CARRY loop ;
+
 : READ-SOURCES ( JSON:reader ^reading -- JSON:reader ) {: rd:^ :}
    JSON:READ-TOKEN JSON:T-ARR <> if
       s" an array of sources" s" list the triple sources in an array"
       JSON:READ-REJECT
    then
    begin JSON:READ-NEXT JSON:T-ARR-END <> while rd READ-SOURCE repeat
+   rd CHECK-CARRIES
    rd KEEP-RECORDS
    rd INDEX-RECORDS ;
 
@@ -2089,6 +2250,7 @@ STRUCTURE reading DERIVE addr
    al 0 [type] str VEC:NEW rd READING-ORDERED !
    al 0 [type] n VEC:NEW rd READING-GRAPHS !
    al 0 [type] record-block VEC:NEW rd READING-BLOCKS !
+   al 0 [type] carry-read VEC:NEW rd READING-CARRIES !
    al 0 [type] slot VEC:NEW rd READING-S !
    al 0 [type] slot VEC:NEW rd READING-P !
    al 0 [type] slot VEC:NEW rd READING-O !

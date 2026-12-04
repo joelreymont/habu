@@ -373,6 +373,14 @@ STRUCTURE node-test DERIVE addr
    FIELD test ^rel
 ;STRUCTURE
 
+\ A type triple's constant object, matched by the `carries` key of the
+\ slot at part of the triple whose row holds it.
+STRUCTURE type-match DERIVE addr
+   FIELD triple n
+   FIELD part n
+   FIELD node n
+;STRUCTURE
+
 \ An expression is written to out and reads the bindings in scope and the
 \ aggregates.
 STRUCTURE plan DERIVE addr
@@ -456,6 +464,9 @@ STRUCTURE plan DERIVE addr
    \ The kept rows' `lookup` joins, NULL-PTR until a reader of a `lookup`
    \ reads a kept row.
    FIELD joined ^VEC:vector<joined>
+   \ The type constants narrowing moved into triples' rows, NULL-PTR until
+   \ the first.
+   FIELD type-matches ^VEC:vector<type-match>
 ;STRUCTURE
 
 defer SQL-EXPRESSION ( ^plan n -- )

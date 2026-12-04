@@ -1,6 +1,6 @@
 -- host.sql - a mapped store for src/lib/sparql-test.f: schema sparql_test,
 -- its tables, the shapes `id`, `string`, `number`, `decimal`, `instant`,
--- `date`, `time` and `boolean`, the key sets `predicates` and `bases`, sparql_test.store, the
+-- `date`, `time` and `boolean`, the key sets `predicates`, `bases` and `kinds`, sparql_test.store, the
 -- store description, and sparql_test.keys, its keys text. Node n is the IRI urn:test:n; a number renders an
 -- integral value as xsd:integer and others as canonical xsd:decimal; a
 -- decimal renders every value as canonical xsd:decimal; an instant renders
@@ -21,12 +21,14 @@ CREATE TABLE sparql_test.edge (s bigint NOT NULL, p bigint NOT NULL, o bigint NO
 CREATE TABLE sparql_test.value (s bigint NOT NULL, p bigint NOT NULL, v numeric NOT NULL);
 CREATE TABLE sparql_test.note (id bigint NOT NULL, note text NOT NULL);
 CREATE TABLE sparql_test.mark (s bigint NOT NULL, o bigint NOT NULL);
+-- s_kind and o_kind hold the kinds of s and o.
 CREATE TABLE sparql_test.fact (s bigint NOT NULL, p bigint NOT NULL, pid bigint NOT NULL,
-    o bigint NOT NULL);
+    o bigint NOT NULL, s_kind bigint, o_kind bigint);
 -- The fact source's p for its key pid.
 CREATE TABLE sparql_test.predicate (pid bigint PRIMARY KEY, p bigint NOT NULL);
+-- o_type holds the kind of o's node.
 CREATE TABLE sparql_test.typed (s bigint NOT NULL, o_id bigint, o_text text, o_num numeric,
-    o_kind bigint, CHECK (num_nonnulls(o_id, o_text, o_num, o_kind) <= 1));
+    o_kind bigint, o_type bigint, CHECK (num_nonnulls(o_id, o_text, o_num, o_kind) <= 1));
 CREATE TABLE sparql_test.held (id bigint PRIMARY KEY, s bigint NOT NULL, p bigint NOT NULL,
     pid bigint NOT NULL, o_num numeric, o_text text, alt bigint, CHECK (num_nonnulls(o_num, o_text) <= 1));
 CREATE TABLE sparql_test.event (s bigint NOT NULL, at timestamptz NOT NULL);
@@ -204,7 +206,7 @@ SELECT jsonb_build_object('bytes',bytes) || $store${
              "holds": ["http://www.w3.org/2001/XMLSchema#time"], "type": "time"},
     "boolean": {"in": "sparql_test.flag", "out": "sparql.boolean",
                 "holds": ["http://www.w3.org/2001/XMLSchema#boolean"], "type": "boolean"}},
-  "keys": {"predicates": "bigint[]", "bases": "bigint[]"},
+  "keys": {"predicates": "bigint[]", "bases": "bigint[]", "kinds": "bigint[]"},
   "sources": [
     {"from": "sparql_test.node", "graph": null,
      "s": {"col": "id", "shape": "id", "unique": true},
@@ -251,7 +253,8 @@ CREATE FUNCTION sparql_test.keys() RETURNS jsonb
 LANGUAGE sql IMMUTABLE AS $$
 SELECT $keys${
   "predicates": {"urn:test:70": "{700,701}", "urn:test:71": "{710}"},
-  "bases": {"sap": "{850}", "erp": "{851}"}}$keys$::jsonb
+  "bases": {"sap": "{850}", "erp": "{851}"},
+  "kinds": {"urn:test:10": "{10}", "urn:test:11": "{11}", "urn:test:12": "{12}"}}$keys$::jsonb
 $$;
 
 -- Nodes 1-4 are machines and parts, 10 and 11 their classes; node 5 has no
@@ -282,9 +285,13 @@ INSERT INTO sparql_test.value VALUES (1,30,1200),(2,30,950.5),(3,30,12),(4,30,0.
 INSERT INTO sparql_test.note VALUES (1,'oiled'),(3,'worn');
 INSERT INTO sparql_test.mark VALUES (1,7),(2,8);
 INSERT INTO sparql_test.fact VALUES (40,70,700,41),(42,70,701,43),(43,71,710,40);
+UPDATE sparql_test.fact f SET s_kind = (SELECT kind FROM sparql_test.node WHERE id = f.s),
+    o_kind = (SELECT kind FROM sparql_test.node WHERE id = f.o);
 INSERT INTO sparql_test.predicate VALUES (700,70),(701,70),(710,71);
 INSERT INTO sparql_test.typed VALUES (40,1,NULL,NULL,NULL),(41,NULL,'a',NULL,NULL),
     (42,NULL,NULL,0.25,NULL),(43,NULL,NULL,NULL,10),(43,NULL,NULL,NULL,NULL);
+UPDATE sparql_test.typed t SET o_type = (SELECT kind FROM sparql_test.node
+    WHERE id = coalesce(t.o_id, t.o_kind));
 INSERT INTO sparql_test.held (id, s, p, pid, o_num, o_text) VALUES (801,40,81,810,3,NULL),(802,41,81,810,4.5,NULL),
     (803,40,82,820,NULL,'b'),(804,41,82,820,NULL,'a'),(805,40,83,830,7,NULL),
     (806,41,83,831,NULL,'c'),(807,42,84,840,2,NULL),(808,43,84,840,NULL,'d');

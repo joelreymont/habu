@@ -52,6 +52,10 @@
 \ A column slot or `cols` entry stating `present` c is tested by c where
 \ the same store without it tests the column IS NOT NULL on the slot's own
 \ row, and otherwise compiles to the same text.
+\ Where a fact source states `carries` on its subject and object, or beside
+\ its object's `cols`, a type triple with a constant object on either reads
+\ no type source: the fact row matches the type's keys; one with a variable
+\ object reads it.
 \ Inside a NOT EXISTS, two columns of different FROM items that read a
 \ variable bound outside it, with no OPTIONAL, MINUS or BIND between them,
 \ are equated with each other.
@@ -3590,6 +3594,56 @@ HEAVY-SLICE-READ
    s" SELECT ?s ?l WHERE { ?s <urn:x> ?o OPTIONAL { ?s <urn:label> ?l } }"
    s" u.label IS NOT NULL" 1 al PRESENT-SAME ;
 
+\ t.node's kinds by rdf:type through key set kinds; t.facts keyed on p
+\ through preds, stating `carries` t.node on s by s_kind, on o by o_kind.
+: KIND-STORE ( -- str )
+   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}}, \"keys\": {\"kinds\": \"bigint[]\", \"preds\": \"bigint[]\"}, \"sources\": [{\"from\": \"t.node\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true, \"notnull\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}}, \"o\": {\"col\": \"kind\", \"shape\": \"id\", \"key\": {\"col\": \"kind\", \"set\": \"kinds\"}}}, {\"from\": \"t.facts\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"notnull\": true, \"carries\": {\"from\": \"t.node\", \"key\": {\"col\": \"s_kind\", \"set\": \"kinds\"}}}, \"p\": {\"col\": \"p\", \"shape\": \"id\", \"key\": {\"col\": \"p\", \"set\": \"preds\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"carries\": {\"from\": \"t.node\", \"key\": {\"col\": \"o_kind\", \"set\": \"kinds\"}}}}]}" ;
+
+\ KIND-STORE's keys text, listing urn:p in preds.
+: KIND-KEYS ( -- str )
+   s\" {\"kinds\": {\"urn:k\": \"{10}\"}, \"preds\": {\"urn:p\": \"{5}\"}}" ;
+
+\ KIND-STORE whose t.facts states `carries` t.node by o_kind beside its o,
+\ a `cols` of a node column o and a text column o_text.
+: KIND-COLS-STORE ( -- str )
+   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}, \"str\": {\"in\": \"t.txt\", \"out\": \"t.txt_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#string\"]}}, \"keys\": {\"kinds\": \"bigint[]\", \"preds\": \"bigint[]\"}, \"sources\": [{\"from\": \"t.node\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true, \"notnull\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}}, \"o\": {\"col\": \"kind\", \"shape\": \"id\", \"key\": {\"col\": \"kind\", \"set\": \"kinds\"}}}, {\"from\": \"t.facts\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"notnull\": true}, \"p\": {\"col\": \"p\", \"shape\": \"id\", \"key\": {\"col\": \"p\", \"set\": \"preds\"}}, \"o\": {\"cols\": [{\"col\": \"o\", \"shape\": \"id\"}, {\"col\": \"o_text\", \"shape\": \"str\"}], \"carries\": {\"from\": \"t.node\", \"key\": {\"col\": \"o_kind\", \"set\": \"kinds\"}}}}]}" ;
+
+\ The statement reads t.facts f times and t.node t times, and matches s_kind
+\ s times and o_kind o times to urn:k's keys and neither otherwise.
+: KIND-COUNTS ( str n n n n -- ) {: sql:str f:n t:n s:n o:n :}
+   sql s" t.facts AS" STR:COUNT-SUB f T=
+   sql s" t.node AS" STR:COUNT-SUB t T=
+   sql s" .s_kind = (E'{10}'::bigint[])[1]" STR:COUNT-SUB s T=
+   sql s" .o_kind = (E'{10}'::bigint[])[1]" STR:COUNT-SUB o T=
+   sql s" _kind" STR:COUNT-SUB s o + T= ;
+
+\ KIND-COUNTS of the query's statement on KIND-STORE with the keys text.
+: KIND-READS ( str str n n n n ^ALLOC:allocator -- )
+   {: q:str keys:str f:n t:n s:n o:n al:^ :}
+   q KIND-STORE keys al PAIR-KEYED-SQL f t s o KIND-COUNTS ;
+
+: TEST-TYPE-CARRIES ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   s" a subject's type a fact row carries is its key match" T-LABEL
+   s" SELECT ?s ?o WHERE { ?s a <urn:k> . ?s <urn:p> ?o }" KIND-KEYS 1 0 1 0
+   al KIND-READS
+   s" an object's type a fact row carries is its key match" T-LABEL
+   s" SELECT ?s ?o WHERE { ?o a <urn:k> . ?s <urn:p> ?o }" KIND-KEYS 1 0 0 1
+   al KIND-READS
+   s" a variable type reads the type source" T-LABEL
+   s" SELECT ?s ?o ?k WHERE { ?s a ?k . ?s <urn:p> ?o }" KIND-KEYS 1 1 0 0
+   al KIND-READS
+   s" a type another source may hold reads the type source" T-LABEL
+   s" SELECT ?s ?o WHERE { ?s a <urn:k> . ?s <urn:p> ?o }"
+   s\" {\"kinds\": {\"urn:k\": \"{10}\"}, \"preds\": {\"urn:p\": \"{5}\", \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\": \"{6}\"}}"
+   2 1 0 0 al KIND-READS
+   s" an object's type a `cols` slot carries is its key match" T-LABEL
+   s" SELECT ?x ?o WHERE { ?x <urn:p> ?o . ?o a <urn:k> }"
+   KIND-COLS-STORE KIND-KEYS al PAIR-KEYED-SQL 1 0 0 1 KIND-COUNTS
+   s" a variable type of a `cols` slot reads the type source" T-LABEL
+   s" SELECT ?x ?o ?k WHERE { ?x <urn:p> ?o . ?o a ?k }"
+   KIND-COLS-STORE KIND-KEYS al PAIR-KEYED-SQL 1 1 0 0 KIND-COUNTS ;
+
 : TEST-EMIT ( -- )
    [: TEST-HEAVY ;] ARENA:WITH [: TEST-PAIR ;] ARENA:WITH
    [: TEST-READ-ONCE ;] ARENA:WITH [: TEST-ONE-GRAPH ;] ARENA:WITH
@@ -3617,6 +3671,7 @@ HEAVY-SLICE-READ
    [: TEST-DIGEST ;] ARENA:WITH [: TEST-UNION-DIGEST ;] ARENA:WITH
    [: TEST-BOUND-DIGEST ;] ARENA:WITH [: TEST-DIGEST-HEAVY ;] ARENA:WITH
    [: TEST-PRESENT ;] ARENA:WITH
+   [: TEST-TYPE-CARRIES ;] ARENA:WITH
    [: TEST-ORDERED-BOUND ;] ARENA:WITH
    [: TEST-AFTER-SLICE ;] ARENA:WITH [: TEST-SLICED-SUBQUERY ;] ARENA:WITH
    [: TEST-UNION-ARMS ;] ARENA:WITH

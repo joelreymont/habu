@@ -25,10 +25,18 @@
 \ are narrowed with its parent's joined items before it, as one group,
 \ the parent's items keeping their choices; an EXISTS group, a subquery
 \ and a walk step are narrowed alone.
+\ Then a triple of the group whose subject is a variable and predicate and
+\ object constants, whose live choices read type sources (TYPE-RECORD?),
+\ leaves the group's items where another triple of the group, every live
+\ choice of which holds that variable at a slot whose `carries` names the
+\ `from` of all the first's live choices in its graph, stays: that
+\ triple's row matches the object by the `carries` key instead. A triple
+\ that could leave this way is no such other triple, so none is lost.
 
 require src/lib/sparql/store.f
 require src/lib/sparql/syntax.f
 require src/lib/sparql/iri.f
+require src/lib/sparql/statement.f
 require src/lib/vector.f
 require src/lib/string-option.f
 require src/lib/sparql/expression.f
@@ -61,7 +69,7 @@ STRUCTURE pinned DERIVE addr
 \ The column slot's `only`, none for a term slot.
 : SLOT-ONLY ( slot -- nullable<key> )
    MATCH slot
-      column OF {: c:str shape:n k o r u:bool nn:bool d:str pc:str :} o ENDOF
+      column OF {: c:str shape:n k o r u:bool nn:bool d:str pc:str ca :} o ENDOF
       term OF drop NULLABLE:NONE ENDOF
    ;MATCH ;
 
@@ -732,7 +740,7 @@ INSTALL-NARROW
    {: plan x:^ sl :}
    x FIX-TERM @ {: e:n :}
    sl MATCH slot
-      column OF {: c:str shape:n k o r u:bool nn:bool d:str pc:str :}
+      column OF {: c:str shape:n k o r u:bool nn:bool d:str pc:str ca :}
          plan x plan SHAPES VERDICTS shape VEC:AT
          [: plan e shape VALUES-OUT? ;] CACHED?
       ENDOF
@@ -825,6 +833,141 @@ INSTALL-NARROW
       flags swap items i VEC:AT RESTORE-CHOICES
    loop drop ;
 
+\ Whether the item is a triple of a variable subject, a constant predicate
+\ and object, with live choices, each reading a TYPE-RECORD?.
+: TYPE-TRIPLE? ( ^plan ^item -- bool )
+   {: plan a:^ :}
+   a ITEM-KIND @ KIND-TRIPLE KIND-EQ 0= if false exit then
+   a FIRST-LIVE 0< if false exit then
+   plan TREE {: state :}
+   a ITEM-NODE @ {: t:n :}
+   state state t 0 PART VARIABLE? 0= if false exit then
+   state state t 1 PART NODE-K N-IRI <> if false exit then
+   state state t 2 PART CONSTANT? 0= if false exit then
+   a ITEM-CHOICES @ {: cs:^ :}
+   cs VEC:COUNT 0 ?do
+      cs i VEC:AT {: c:^ :}
+      c CHOICE-ALIVE @ if
+         plan c CHOICE-SOURCE @ SOURCE@ TYPE-RECORD? 0= if
+            false unloop exit
+         then
+      then
+   loop true ;
+
+\ Whether the item's live choices in graph g are some and all read sources
+\ of `from` f.
+: READS-IN? ( ^plan ^item str str -- bool )
+   {: plan a:^ f:str g:str :}
+   false a ITEM-CHOICES @ {: cs:^ :}
+   cs VEC:COUNT 0 ?do
+      cs i VEC:AT {: c:^ :}
+      c CHOICE-ALIVE @ if
+         plan c ORIGIN {: o:^ :}
+         o ORIGIN-GRAPH @ g STR:= if
+            o ORIGIN-FROM @ f STR:= 0= if drop false unloop exit then
+            drop true
+         then
+      then
+   loop ;
+
+\ The `from` the slot's `carries` names, empty for none.
+: CARRIES-FROM ( slot -- str )
+   SLOT-CARRIES MATCH nullable
+      none OF s" " ENDOF
+      some OF CARRY-FROM @ ENDOF
+   ;MATCH ;
+
+\ Whether every live choice of b holds a's subject at part j in a slot
+\ whose `carries` names the `from` of a's live choices in its graph.
+: CARRIES-AT? ( ^plan ^item ^item n -- bool )
+   {: plan a:^ b:^ j:n :}
+   plan TREE {: state :}
+   state b ITEM-NODE @ j PART {: w:n :}
+   state w VARIABLE? 0= if false exit then
+   state state a ITEM-NODE @ 0 PART w ONE-NAME? 0= if false exit then
+   b ITEM-CHOICES @ {: cs:^ :}
+   cs VEC:COUNT 0 ?do
+      cs i VEC:AT {: c:^ :}
+      c CHOICE-ALIVE @ if
+         plan c CHOICE-SOURCE @ SOURCE@ {: r:^ :}
+         r j SLOT@ CARRIES-FROM {: f:str :}
+         f STR:LEN 0=
+         plan a f r SOURCE-ORIGIN @ ORIGIN-GRAPH @ READS-IN? 0=  or if
+            false unloop exit
+         then
+      then
+   loop true ;
+
+\ The part of b CARRIES-AT? holds at for a, -1 for none.
+: CARRIER-PART ( ^plan ^item ^item -- n )
+   {: plan a:^ b:^ :}
+   a b =  b JOINED-TRIPLE? 0=  or  b FIRST-LIVE 0<  or if -1 exit then
+   3 0 do plan a b i CARRIES-AT? if i unloop exit then loop -1 ;
+
+\ One byte per item, 1 where TYPE-TRIPLE? holds and another item carries it.
+: TYPE-FLAGS ( ^plan ^VEC:vector<item> -- ^VEC:vector<u8> )
+   {: plan items:^ :}
+   items VEC:COUNT {: n:n :}
+   plan WORK-AL n [type] u8 VEC:NEW {: flags:^ :}
+   n 0 ?do
+      items i VEC:AT {: a:^ :}
+      0 plan a TYPE-TRIPLE? if
+         n 0 ?do
+            plan a items i VEC:AT CARRIER-PART 0 >= if drop 1 leave then
+         loop
+      then flags i VEC:AT c!
+   loop flags ;
+
+\ The plan's type matches, made at the first ask by the statement's
+\ allocator, as the list outlives a region.
+: TYPE-MATCH-LIST ( ^plan -- ^VEC:vector<type-match> )
+   {: plan :}
+   plan PLAN-TYPE-MATCHES @ dup NULL-PTR = if
+      drop plan PLAN-STATEMENT @ TEXTS-AL @ 0 [type] type-match VEC:NEW
+      dup plan PLAN-TYPE-MATCHES !
+   then ;
+
+\ Notes that triple b's row matches constant c by the `carries` key of
+\ its slot at part j, unless noted.
+: +CARRY ( ^plan n n n -- )
+   {: plan b:n j:n c:n :}
+   plan TYPE-MATCH-LIST {: list:^ :}
+   list VEC:COUNT 0 ?do
+      list i VEC:AT {: e:^ :}
+      e TYPE-MATCH-TRIPLE @ b =  e TYPE-MATCH-PART @ j =  and
+      e TYPE-MATCH-NODE @ c =  and if unloop exit then
+   loop
+   list VEC:PUSH {: e:^ :}
+   b e TYPE-MATCH-TRIPLE !  j e TYPE-MATCH-PART !  c e TYPE-MATCH-NODE ! ;
+
+\ Whether item k, flagged, moves its object into the row of an item not
+\ flagged that carries it, the first such, noting it there.
+: CARRIED? ( ^plan ^VEC:vector<item> ^VEC:vector<u8> n -- bool )
+   {: plan items:^ flags:^ k:n :}
+   items k VEC:AT {: a:^ :}
+   items VEC:COUNT 0 ?do
+      flags i VEC:AT c@ 0= if
+         items i VEC:AT {: b:^ :}
+         plan a b CARRIER-PART {: j:n :}
+         j 0 >= if
+            plan b ITEM-NODE @ j  plan TREE a ITEM-NODE @ 2 PART  +CARRY
+            true unloop exit
+         then
+      then
+   loop false ;
+
+\ Drops each type triple another triple of the group carries, the others
+\ kept in order.
+: DROP-CARRIED ( ^plan ^VEC:vector<item> -- )
+   {: plan items:^ :}
+   plan items TYPE-FLAGS {: flags:^ :}
+   [type] item width>n {: w:n :}
+   0 items VEC:COUNT 0 ?do
+      items i VEC:AT {: it:^ :}
+      flags i VEC:AT c@ 0<> if plan items flags i CARRIED? else false then
+      0= if it BYTE-VIEW over items swap VEC:AT BYTE-VIEW w BYTE-COPY 1+ then
+   loop items swap VEC:RESIZE ;
+
 \ Narrows the items as one group with the given items, which may be
 \ NULL-PTR, under the group's FILTER nodes; the given items keep their
 \ choices.
@@ -836,6 +979,7 @@ INSTALL-NARROW
    plan given ALIVE-FLAGS {: flags:^ :}
    plan items given filters DROP-UNFIXED
    plan items given DROP-UNFILLED plan items given PRUNE
+   plan items DROP-CARRIED
    given flags RESTORE-ALIVE work mark ARENA:CUT ;
 
 ;package

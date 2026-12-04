@@ -108,13 +108,6 @@ private
    o NULL-PTR = if exit then
    plan b o where +MEETS drop ;
 
-\ The column slot's key, none for a term slot.
-: SLOT-KEY ( slot -- nullable<key> )
-   MATCH slot
-      column OF {: c:str shape:n k o r u:bool nn:bool d:str pc:str :} k ENDOF
-      term OF drop NULLABLE:NONE ENDOF
-   ;MATCH ;
-
 \ Whether the slot is a column keyed on column k.
 : KEYED-ON? ( slot str -- bool )
    {: sl k:str :}
@@ -126,7 +119,7 @@ private
 \ The column slot's `pair`, none for a term slot.
 : SLOT-PAIR ( slot -- nullable<pair> )
    MATCH slot
-      column OF {: c:str shape:n k o r u:bool nn:bool d:str pc:str :} r ENDOF
+      column OF {: c:str shape:n k o r u:bool nn:bool d:str pc:str ca :} r ENDOF
       term OF drop NULLABLE:NONE ENDOF
    ;MATCH ;
 
@@ -325,7 +318,7 @@ private
 
 : SLOT-COL ( slot -- str )
    MATCH slot
-      column OF {: c:str shape:n k o r u:bool nn:bool d:str pc:str :} c ENDOF
+      column OF {: c:str shape:n k o r u:bool nn:bool d:str pc:str ca :} c ENDOF
       term OF drop s" " ENDOF
    ;MATCH ;
 
@@ -528,6 +521,33 @@ STRUCTURE reader DERIVE addr
       +SLOT exit
    then plan node cols k alias occs where +COLUMNS ;
 
+\ The `carries` key of a column slot that has one.
+: CARRIES-KEY ( slot -- ^key )
+   SLOT-CARRIES MATCH nullable
+      none OF NULL-PTR ENDOF
+      some OF CARRY-KEY @ ENDOF
+   ;MATCH ;
+
+\ Adds to where, unless NULL-PTR, the key match of each type constant
+\ moved into the triple; a record without `carries` kept its type triple.
+: +TYPE-MATCHES ( ^plan ^reader str ^clause -- )
+   {: plan rd:^ alias:str where:^ :}
+   where NULL-PTR = if exit then
+   plan PLAN-TYPE-MATCHES @ {: list:^ :}
+   list NULL-PTR = if exit then
+   rd READER-RECS @ 0 VEC:AT @ {: r:n :}
+   list VEC:COUNT 0 ?do
+      list i VEC:AT {: e:^ :}
+      e TYPE-MATCH-TRIPLE @ rd READER-TRIPLE @ = if
+         plan r e TYPE-MATCH-PART @ RECORD-SLOT CARRIES-KEY {: k:^ :}
+         k NULL-PTR <> if
+            plan NEW-SQL {: v:^ :}
+            plan e TYPE-MATCH-NODE @ k alias v +KEY-MATCH {: col:^ :}
+            plan where v col +HELD
+         then
+      then
+   loop ;
+
 \ The slots from part first on of the records, of one description source,
 \ under the alias through j. A paired predicate's condition is its object's.
 : SLOTS-SQL ( ^plan ^reader str ^joins ^VEC:vector<binding> ^clause n -- )
@@ -539,7 +559,7 @@ STRUCTURE reader DERIVE addr
             plan rd READER-TRIPLE @ rd READER-RECS @ alias where +PAIRED
          then
       else plan rd i alias j occs where +PART-SQL then
-   loop ;
+   loop plan rd alias where +TYPE-MATCHES ;
 
 : +FROM ( ^relation str str -- )
    {: r:^ item:str alias:str :}
@@ -547,12 +567,6 @@ STRUCTURE reader DERIVE addr
    from EMPTY? if item r RELATION-TABLE ! then
    r s"  CROSS JOIN " +JOIN
    from item +TEXT from s"  AS " +TEXT from alias +TEXT ;
-
-: SLOT-UNIQUE? ( slot -- bool )
-   MATCH slot
-      column OF {: c:str shape:n k o r u:bool nn:bool d:str pc:str :} u ENDOF
-      term OF drop false ENDOF
-   ;MATCH ;
 
 \ Whether the reader's records read part k from one slot.
 : ONE-SLOT? ( ^plan ^reader n -- bool ) SLOTS-AT LEN 1 = ;

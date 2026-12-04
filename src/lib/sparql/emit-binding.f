@@ -448,7 +448,7 @@ private
 \ The column's shape and no term, or known and the term's text.
 : SLOT-KIND ( slot -- n str )
    MATCH slot
-      column OF {: c:str shape:n k o r u:bool nn:bool d:str pc:str :} shape s" " ENDOF
+      column OF {: c:str shape:n k o r u:bool nn:bool d:str pc:str ca :} shape s" " ENDOF
       term OF {: t:str :} KNOWN t ENDOF
    ;MATCH ;
 
@@ -519,7 +519,7 @@ private
 : +SLOT-SQL ( ^rel slot str ^joins -- )
    {: v:^ sl alias:str j:^ :}
    sl MATCH slot
-      column OF {: c:str shape:n k o r u:bool nn:bool d:str pc:str :}
+      column OF {: c:str shape:n k o r u:bool nn:bool d:str pc:str ca :}
          v c k LOOKUP-OF alias j +COLUMN-SQL
       ENDOF
       term OF {: t:str :} v t +TERM-LITERAL ENDOF
