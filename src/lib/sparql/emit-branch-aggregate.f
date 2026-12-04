@@ -889,7 +889,7 @@ STRUCTURE grouping DERIVE addr
    {: plan b:^ var:n :}
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
    \ One entry per branch fills it half at most.
-   work b BRANCHES-KEPT @ LEN 2 * >COUNT
+   work ARENA:ALLOCATOR b BRANCHES-KEPT @ LEN 2 * >COUNT
    plan PLAN-STRINGS INTERNS-KEY MAP:IN-KEYED {: terms:^ :}
    plan b [: nip var terms UNSHARED? 0= ;] ANY-OF 0=
    work mark ARENA:CUT ;

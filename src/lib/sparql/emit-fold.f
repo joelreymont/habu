@@ -799,7 +799,8 @@ STRUCTURE unshared DERIVE addr FIELD var n FIELD terms ^n ;STRUCTURE
       state e NODE-K N-VAR = if
          xs VEC:PUSH {: x:^ :} plan e VAR x UNSHARED-VAR !
          \ One term per branch fills it half at most.
-         work cap >COUNT k0 k1 MAP:IN-KEYED x UNSHARED-TERMS !
+         work ARENA:ALLOCATOR cap >COUNT k0 k1 MAP:IN-KEYED
+         x UNSHARED-TERMS !
       then state list NODE-B@
    repeat drop
    xs VEC:COUNT 0= if NULL-PTR else xs then ;

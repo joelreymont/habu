@@ -639,7 +639,8 @@ CAST: >RECORD ( n -- ^t )
 
 : MAP-NEW ( ^doc n -- )
    {: d:^ cap:n :}
-   d DOC-NAMES @ cap >COUNT MAP:IN d DOC-MAP ! ;
+   d DOC-NAMES @ ARENA:ALLOCATOR cap >COUNT MAP:IN
+   d DOC-MAP ! ;
 
 : HELD? ( ^doc -- bool )
    {: d:^ :}
@@ -658,7 +659,7 @@ CAST: >RECORD ( n -- ^t )
 : REMEMBER ( ^doc n -- )
    {: d:^ v:n :}
    d HELD? if v d MAP-OF d KEY$ MAP:SET exit then
-   d DOC-MAP d DOC-NAMES @ MAP:ROOM
+   d DOC-MAP d DOC-NAMES @ ARENA:ALLOCATOR MAP:ROOM
    d DOC-NAMES @ d DOC-KEY-LEN @ ARENA:ALLOC {: copy:^ len:n :}
    d DOC-KEY @ copy len BYTE-COPY
    v d MAP-OF copy len >str MAP:SET ;
@@ -2103,7 +2104,8 @@ CAST: >RECORD ( n -- ^t )
 : INDEX-NAMES ( ^doc -- )
    {: d:^ :}
    d NAME-COUNT 2 * {: cap:n :}
-   d DOC-ARENA @ cap >COUNT MAP:IN d DOC-MODEL @ METADATA-NAMES !
+   d DOC-ARENA @ ARENA:ALLOCATOR cap >COUNT MAP:IN
+   d DOC-MODEL @ METADATA-NAMES !
    d TALLY-NAMES
    d DOC-TYPE-COUNT @ 0 ?do
       d DOC-RANKED @ i cells + @ {: t:^ :}
@@ -2376,7 +2378,8 @@ CAST: >RECORD ( n -- ^t )
    {: d:^ :}
    d TARGET-COUNT {: count:n :}
    count 2 * {: cap:n :}
-   d DOC-ARENA @ cap >COUNT MAP:IN d DOC-MODEL @ METADATA-TARGETS !
+   d DOC-ARENA @ ARENA:ALLOCATOR cap >COUNT MAP:IN
+   d DOC-MODEL @ METADATA-TARGETS !
    d DOC-NAMES @ count cells ARENA:ALLOC drop >SET-ENDS d DOC-SECONDS ! ;
 
 : NOTE-SECOND ( ^doc ^set-end -- )

@@ -4,6 +4,8 @@
 require src/lib/error.f
 require src/lib/string.f
 require src/lib/map.f
+require src/lib/arena.f
+require src/lib/heap.f
 require src/lib/fmt.f                   \ FMT:.INT - report numbers inline
 require src/lib/siphash.f
 require src/lib/property.f              \ PROP - the mix and ROOM properties
@@ -29,6 +31,7 @@ variable MT-EACH-SUM
 variable MT-EACH-LAST                   \ slot of the entry EACH visited last
 variable MT-COL-N
 TYPED-VARIABLE MT-ROOM-MAP ^n
+TYPED-VARIABLE MT-HEAP-MAP ^n
 TYPED-VARIABLE MT-MIX-RUN PROP:config
 
 create MT-MAP MT-CAP >COUNT CELL-COUNT COUNT>N cells allot
@@ -541,10 +544,10 @@ TYPED-VARIABLE MT-PROP-RUN PROP:config
 : MT-PRESENT ( -- n )
    0 MT-KEYS @ 0 ?do i MT-VAL@ 0 >= if 1+ then loop ;
 
-: MT-PROP-SET ( str n ^ARENA:arena -- )
-   {: s:str k:n a:^ :}
+: MT-PROP-SET ( str n ^ALLOC:allocator -- )
+   {: s:str k:n al:^ :}
    MT-PRESENT 1+ MT-PEAK @ max MT-PEAK !
-   MT-ROOM-MAP a ROOM
+   MT-ROOM-MAP al ROOM
    1000000 PROP:RND% {: v:n :}
    s" set " PROP:NOTE  s PROP:NOTE  s" ; " PROP:NOTE
    v MT-ROOM-MAP @ s SET
@@ -557,11 +560,11 @@ TYPED-VARIABLE MT-PROP-RUN PROP:config
    s" REMOVE found the key" PROP:AGREE
    -1 k MT-VAL! ;
 
-: MT-PROP-OP ( ^ARENA:arena -- )
-   {: a:^ :}
+: MT-PROP-OP ( ^ALLOC:allocator -- )
+   {: al:^ :}
    MT-PICK {: s:str k:n :}
    3 PROP:RND% 0= if s k MT-PROP-REMOVE exit then
-   s k a MT-PROP-SET ;
+   s k al MT-PROP-SET ;
 
 : MT-PROP-FOUND ( n n -- )
    {: v:n k:n :}
@@ -606,12 +609,12 @@ TYPED-VARIABLE MT-PROP-RUN PROP:config
    MT-ROOM-MAP @ MT-MAP-COUNT@ MT-PRESENT s" COUNT@" PROP:AGREE
    MT-ROOM-MAP @ MT-MAP-CAP@ MT-WANT-CAP s" capacity" PROP:AGREE ;
 
-: MT-ROOM-RUN ( ^ARENA:arena -- )
-   {: a:^ :}
-   a 8 >COUNT  PROP:RND PROP:RND  IN-KEYED
+: MT-ROOM-RUN ( ^ALLOC:allocator -- )
+   {: al:^ :}
+   al 8 >COUNT  PROP:RND PROP:RND  IN-KEYED
    MT-ROOM-MAP !
    begin MT-OPS @ MT-PROP-OPS <  24 PROP:MORE?  and while
-      a MT-PROP-OP  1 MT-OPS +!
+      al MT-PROP-OP  1 MT-OPS +!
    repeat
    MT-PROP-SWEEP ;
 
@@ -620,13 +623,27 @@ TYPED-VARIABLE MT-PROP-RUN PROP:config
 : MT-ROOM-OK? ( -- bool )
    0 MT-KEYS !  0 MT-OPS !  0 MT-POOL-LEN !  0 MT-PEAK !
    ARENA:NEW {: a:^ :}
-   [: a MT-ROOM-RUN ;] [: a ARENA:RELEASE ;] finally
+   [: a ARENA:ALLOCATOR MT-ROOM-RUN ;] [: a ARENA:RELEASE ;] finally
    true ;
 
 : MT-TEST-ROOM ( -- )
    MT-PROP-CASES MT-PROP-RUN PROP-CONFIG:COUNT !
    PROP:DEFAULT-SEED MT-PROP-RUN PROP-CONFIG:SEED !
    MT-PROP-RUN [: MT-ROOM-OK? ;] PROP:CHECK MT-ASSERT ;
+
+: MT-HEAP-SET ( n -- )
+   {: k:n :}
+   MT-HEAP-MAP HEAP:ALLOCATOR ROOM
+   k MT-HEAP-MAP @ k MT-LETTER 1 >str SET ;
+
+\ ROOM grows a heap map from 8 slots to 64 over the 26 letters, freeing each
+\ map it outgrows after the copy: the last map finds every letter's value.
+: MT-TEST-ROOM-HEAP ( -- )
+   MT-FILL-LETTERS
+   26 0 ?do i MT-HEAP-SET loop
+   MT-HEAP-MAP @ MT-MAP-CAP@ 64 MT=
+   26 0 ?do MT-HEAP-MAP @ i MT-LETTER 1 >str i MT-ASSERT-HIT loop
+   HEAP:ALLOCATOR MT-HEAP-MAP @ BYTE-VIEW ALLOC:FREE ;
 
 : MT-REPORT ( -- )
    MT-FAIL @ 0= if s" map-test: ok" type cr exit then
@@ -642,6 +659,7 @@ TYPED-VARIABLE MT-PROP-RUN PROP:config
    MT-TEST-INIT-KEYED
    MT-TEST-MAP-MIX
    MT-TEST-ROOM
+   MT-TEST-ROOM-HEAP
    MT-REPORT ;
 
 MT-MAIN

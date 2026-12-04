@@ -365,7 +365,7 @@ STRUCTURE reading DERIVE addr
 \ A map at mp that takes n entries without growing.
 : MAP-FOR ( ^^n n ^ARENA:arena -- )
    {: mp:^ k:n arena :}
-   arena k 1 max 2 * >COUNT MAP:IN mp ! ;
+   arena ARENA:ALLOCATOR k 1 max 2 * >COUNT MAP:IN mp ! ;
 
 : SAVE$ ( str ^ARENA:arena -- str ) {: text:str arena :}
    text str> {: from:^ u:n :}
@@ -1732,7 +1732,7 @@ STRUCTURE reading DERIVE addr
    rd READING-SOURCE @ SOURCE-READ-GRAPH @ {: g:str :}
    g STR:LEN 0= if exit then
    rd READING-NAMED @ g MAP:HAS? if exit then
-   rd READING-NAMED rd READING-WORK @ MAP:ROOM
+   rd READING-NAMED rd READING-WORK @ ARENA:ALLOCATOR MAP:ROOM
    rd READING-RECORDS @ {: first:n :}
    first rd READING-NAMED @ g MAP:SET
    first rd READING-GRAPHS @ VEC:PUSH ! ;
@@ -1758,7 +1758,8 @@ STRUCTURE reading DERIVE addr
    rd READING-BLOCKS @ {: blocks:^ :}
    rd READING-FROMS @ src SOURCE-READ-FROM @ MAP:GET MATCH option
       none OF
-         rd READING-FROMS rd READING-WORK @ MAP:ROOM
+         rd READING-FROMS
+         rd READING-WORK @ ARENA:ALLOCATOR MAP:ROOM
          blocks VEC:COUNT
          rd READING-FROMS @ src SOURCE-READ-FROM @ MAP:SET exit
       ENDOF

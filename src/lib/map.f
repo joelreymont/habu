@@ -1,11 +1,11 @@
-\ map.f - package MAP's INIT, and maps made and grown in an arena. A target
-\ with no OS generator (wasm) requires src/lib/map-core.f, the rest of MAP,
-\ and makes its maps with INIT-KEYED.
+\ map.f - package MAP's INIT, and maps made and grown through an allocator. A
+\ target with no OS generator (wasm) requires src/lib/map-core.f, the rest of
+\ MAP, and makes its maps with INIT-KEYED.
 \ STORAGE CLASS. CALLER-OWNED: the caller's cells; no module state.
 
 require src/lib/map-core.f
 require src/lib/entropy.f
-require src/lib/arena.f
+require src/lib/allocator.f
 
 package MAP
 public
@@ -19,14 +19,14 @@ public
    {: m:^ cap :}
    m cap ENTROPY:RANDOM ENTROPY:RANDOM INIT-KEYED ;
 
-: IN-KEYED ( ^ARENA:arena count n n -- ^n )
-   {: a:^ cap:count k0 k1 :}
+: IN-KEYED ( ^ALLOC:allocator count n n -- ^n )
+   {: al:^ cap:count k0 k1 :}
    cap CELL-COUNT COUNT>N cells {: bytes:n :}
-   a bytes ARENA:ALLOC drop CELL-VIEW {: m:^ :}
+   al bytes ALLOC:BYTES drop CELL-VIEW {: m:^ :}
    m cap k0 k1 INIT-KEYED
    m ;
 
-: IN ( ^ARENA:arena count -- ^n )
+: IN ( ^ALLOC:allocator count -- ^n )
    ENTROPY:RANDOM ENTROPY:RANDOM IN-KEYED ;
 
 private
@@ -37,18 +37,20 @@ private
 public
 
 \ Room for one more entry at mp: a null map is made, and a map that entry
-\ would fill past half is doubled. Keys are not copied: they must live as long
-\ as arena a. The doubled map keeps the old map's hash key.
-: ROOM ( ^^n ^ARENA:arena -- )
-   {: mp:^ a:^ :}
+\ would fill past half is doubled and the old one freed. Keys are not copied:
+\ they must live as long as the allocator's memory. The doubled map keeps the
+\ old map's hash key.
+: ROOM ( ^^n ^ALLOC:allocator -- )
+   {: mp:^ al:^ :}
    mp @ {: old:^ :}
-   old NULL-PTR = if a 8 >COUNT IN mp ! exit then
+   old NULL-PTR = if al 8 >COUNT IN mp ! exit then
    old CAP@ COUNT>N {: cap:n :}
    old COUNT@ COUNT>N 1+ 2 * cap <= if exit then
-   a cap 2 * >COUNT
+   al cap 2 * >COUNT
       old HASH-K0-OFF HEADER-FIELD @  old HASH-K1-OFF HEADER-FIELD @
       IN-KEYED {: new:^ :}
    old [: new SET-INTO ;] EACH
-   new mp ! ;
+   new mp !
+   al old BYTE-VIEW ALLOC:FREE ;
 
 ;package

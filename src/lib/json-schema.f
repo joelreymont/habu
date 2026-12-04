@@ -449,7 +449,7 @@ CAST: >PROPERTY ( n -- ^property )
 \ ns must live as long as arena a, which holds the map.
 : NAME-PUT ( n str ^^n ^ARENA:arena -- )
    {: v:n ns:str mp:^ a:^ :}
-   mp a MAP:ROOM
+   mp a ARENA:ALLOCATOR MAP:ROOM
    v mp @ ns MAP:SET ;
 
 : APPEND-PROPERTY ( ^property ^level -- ) {: p:^ lv:^ :}
