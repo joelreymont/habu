@@ -255,8 +255,94 @@ private
    plan k NUMBERS? plan k STRINGS? or plan k INSTANTS? or plan k IRIS? or
    if k else -1 then ;
 
+\ The spread of r's binding of variable node e, else NULL-PTR.
+: VAR-SPREAD ( ^plan ^relation n -- ^spread )
+   {: plan r:^ e:n :}
+   plan e FOUND-VAR {: var:n :}
+   var 0< if NULL-PTR exit then
+   r RELATION-BINDINGS @ {: bs:^ :}
+   bs var FIND-VAR {: k:n :}
+   k 0< if NULL-PTR exit then
+   bs k VEC:AT BINDING-SPREAD @ ;
+
+\ The spread of e's value over r, else NULL-PTR: a variable's binding's in
+\ r, else VALUE-OF's in r's scope over the substitution.
+: SPREAD-OVER ( ^plan ^rel ^relation n -- ^spread )
+   {: plan v:^ r:^ e:n :}
+   plan TREE e VARIABLE? if plan r e VAR-SPREAD exit then
+   plan PLAN-SCOPE @ {: outer:^ :}
+   v REL-TEXTS @ TEXTS-AL @ plan r RELATION-BINDINGS @ SEEN
+   plan PLAN-SCOPE !
+   plan e VALUE-SPREAD? if plan e VALUE-OF BINDING-SPREAD @
+   else NULL-PTR then outer plan PLAN-SCOPE ! ;
+
+\ Appends `(t)->>'name'`, t part p's term.
+: +PART-FIELD ( ^plan ^rel ^spread-part str str -- )
+   {: plan v:^ p:^ alias:str name:str :}
+   v s" (" +SQL plan v p alias +PART-TERM
+   v s" )->>'" +SQL v name +SQL v s" '" +SQL ;
+
+\ Appends sparql.order of part p's term.
+: +TERM-KEY ( ^plan ^rel ^spread-part str -- )
+   {: plan v:^ p:^ alias:str :}
+   v s" sparql.order(" +SQL plan v p alias +PART-TERM v s" )" +SQL ;
+
+\ Appends IRI part p's key.
+: +IRI-KEY ( ^plan ^rel ^spread-part str -- )
+   {: plan v:^ p:^ alias:str :}
+   v s" ROW(2,NULL," +SQL plan v p alias s" value" +PART-FIELD
+   v s" ,NULL,NULL)::sparql.order_key" +SQL ;
+
+\ Appends string part p's key, its column the lexical form.
+: +STRING-KEY ( ^plan ^rel ^spread-part str -- )
+   {: plan v:^ p:^ alias:str :}
+   v s" ROW(7,NULL," +SQL v p alias +PART-UNDER
+   v s" ,lower((" +SQL plan v p alias s" xml:lang" +PART-FIELD
+   v s\" ) COLLATE \"C\")," +SQL plan v p alias s" datatype" +PART-FIELD
+   v s" )::sparql.order_key" +SQL ;
+
+\ Appends literal part p's key, its value head, its column, then tail.
+: +LITERAL-KEY ( ^plan ^rel ^spread-part str str str -- )
+   {: plan v:^ p:^ alias:str head:str tail:str :}
+   v s" ROW(" +SQL v head +SQL v p alias +PART-UNDER v tail +SQL
+   v s" ," +SQL plan v p alias s" value" +PART-FIELD
+   v s" ,NULL," +SQL plan v p alias s" datatype" +PART-FIELD
+   v s" )::sparql.order_key" +SQL ;
+
+\ Appends part p's ORDER BY key: sparql.order of its term, built from its
+\ column where the store's promise for its shape's class makes the two
+\ equal: IRIs, numbers, booleans, instants and strings.
+: +PART-KEY ( ^plan ^rel ^spread-part str -- )
+   {: plan v:^ p:^ alias:str :}
+   p SPREAD-PART-SHAPE @ {: x:n :}
+   x 0< if plan v p alias +TERM-KEY exit then
+   plan x IRIS? if plan v p alias +IRI-KEY exit then
+   plan x STRINGS? if plan v p alias +STRING-KEY exit then
+   plan v p alias
+   plan x NUMBERS? if s" 3," s" " +LITERAL-KEY exit then
+   plan x BOOLEANS? if s" 4,(" s" )::integer" +LITERAL-KEY exit then
+   plan x INSTANTS? if
+      s" 5,extract(epoch FROM " s" )" +LITERAL-KEY exit
+   then +TERM-KEY ;
+
+\ Appends ` WHEN c IS NOT NULL THEN` part p's key, c its column.
+: +PART-WHEN ( ^plan ^rel ^spread-part str -- )
+   {: plan v:^ p:^ alias:str :}
+   v s"  WHEN " +SQL v p alias +PART-UNDER v s"  IS NOT NULL THEN " +SQL
+   plan v p alias +PART-KEY ;
+
+\ Appends the key of a value of spread sp: its set part's, else
+\ sparql.order's of an unbound value.
+: +SPREAD-KEY ( ^plan ^rel ^spread -- )
+   {: plan v:^ sp:^ :}
+   v s" CASE" +SQL
+   sp PART-COUNT 0 ?do
+      plan v sp i PART-AT sp SPREAD-ALIAS @ +PART-WHEN
+   loop v s"  ELSE ROW(0,NULL,NULL,NULL,NULL)::sparql.order_key END" +SQL ;
+
 \ Appends ORDER BY condition m's key over r: its ORDER-SHAPE value, its
-\ term's text where that shape holds IRIs, else sparql.order of its term.
+\ term's text where that shape holds IRIs, its parts' keys where it has a
+\ spread, else sparql.order of its term. A spread's key is never NULL.
 : +ORDER-TERM ( ^plan ^rel ^relation n -- )
    {: plan v:^ r:^ m:n :}
    plan TREE m NODE-A@ {: e:n :}
@@ -269,6 +355,8 @@ private
       plan v r e +VALUE-OVER
       plan k STRINGS? if v s\"  COLLATE \"C\"" +SQL then exit
    then
+   plan v r e SPREAD-OVER {: sp:^ :}
+   sp NULL-PTR <> if plan v sp +SPREAD-KEY exit then
    v s" sparql.order(" +SQL
    plan v r e +EXPRESSION v s" )" +SQL ;
 
