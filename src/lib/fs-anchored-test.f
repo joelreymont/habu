@@ -11,6 +11,7 @@ require src/lib/ffi-abi.f
 require src/lib/heap.f
 require src/lib/vector.f
 require src/lib/adt/result.f
+require src/lib/reason.f
 
 package FS-ANCHORED-TEST
 
@@ -213,11 +214,20 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    FS:ERRNO FS:ENOENT T=
    root FS:CLOSE-DIR ;
 
+\ The text a failed open of `missing` states, which reaches the caller's catch.
+: MISSING-TEXT ( -- str )
+   s" cannot open `missing` in an open directory: No such file or directory" ;
+
 : ERRORS ( -- )
    ROOT FS:OPEN-DIR {: root:fd :}
    root FD>N ANCHOR !
    [: ANCHOR @ >FD s" child/deep/missing" READ$ drop ;] E-FS-OPEN TTHROWSQ
    FS:ERRNO FS:ENOENT T=
+   s" a walk's stated failure reaches the caller's catch" T-LABEL
+   E-FS-OPEN REASON:TEXT$ MISSING-TEXT T$=
+   [: ANCHOR @ >FD s" child/deep/missing" FS:OPEN-DIR-AT drop ;]
+   E-FS-OPEN TTHROWSQ
+   E-FS-OPEN REASON:TEXT$ MISSING-TEXT T$=
    root s" child/deep/file" s" deep" READ-CHECK
    BLOCKED FS:>PATHZ 0 chmod 0 T=
    [: ANCHOR @ >FD s" blocked/file" READ$ drop ;] E-FS-OPEN TTHROWSQ

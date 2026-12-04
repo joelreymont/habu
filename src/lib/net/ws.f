@@ -1560,12 +1560,12 @@ ENUM course
 
 
 \ Under LOCK: the connection is taken unless WS is stopping or its task has
-\ given everything back, when nobody would serve the socket. The code TAKE
-\ threw, or 0, and true when nothing was taken.
-: ADOPT ( HTTP:request n -- n bool ) {: asked:HTTP:request idx:n :}
-   STOP-FLAG? LEFT @ 0 <> or if 0 true exit then
-   asked idx [: TAKE ;] catch {: code:n :} 2drop
-   code false ;
+\ given everything back, when nobody would serve the socket; true when nothing
+\ was taken.
+: ADOPT ( HTTP:request n -- bool ) {: asked:HTTP:request idx:n :}
+   STOP-FLAG? LEFT @ 0 <> or if true exit then
+   asked idx TAKE 2drop
+   false ;
 
 
 : PREPARE ( n n str -- n n ) {: idx:n w:n id:str :}
@@ -1586,21 +1586,21 @@ ENUM course
 
 \ Under LOCK, the connection taken: the handler, its value and `opened`, in
 \ row 0, are the slot's, and that call is queued before the task can see the
-\ slot, so it comes first; its worker waits for LOCK. The code HTTP:SUBMIT
-\ threw, or 0; after a throw the row is free, the slot reserved again and its
-\ connection closed.
-: OPEN-CALL ( [ socket n message -- ] n n -- n ) {: q arg:n idx:n :}
+\ slot, so it comes first; its worker waits for LOCK. A throw of HTTP:SUBMIT
+\ goes on with the row free, the slot reserved again and its connection
+\ closed.
+: OPEN-CALL ( [ socket n message -- ] n n -- ) {: q arg:n idx:n :}
    q idx HANDLER !
    arg idx HANDLER-ARG !
    idx 0 ROW {: row:n :}
    row WS-MESSAGE:OPENED QUEUE-ROW
    DELIVERY-OPENING idx DELIVERY !
    row [: QUEUE-HAND ;] catch {: code:n :} drop
-   code 0= if 0 exit then
+   code 0= if exit then
    ROW-FREE row ROW-STATE !
    idx LINK @ TCP4:CLOSE drop
    PHASE-RESERVED idx PHASE !
-   code ;
+   code throw ;
 
 
 \ The reserved slot becomes the request's socket, or, when WS began stopping
@@ -1614,10 +1614,10 @@ ENUM course
    idx w [: id PREPARE ;] catch {: failed:n :} 2drop
    failed 0 <> if idx GIVE-BACK failed throw then
    LOCK TASK:GET
-   asked idx ADOPT {: code:n gone:bool :}
-   code 0= gone 0= and if q arg idx OPEN-CALL else code then {: err:n :}
+   [: asked idx ADOPT dup 0= if q arg idx OPEN-CALL then ;] catch
+   {: gone err:n :}
    LOCK TASK:RELEASE
-   err 0 <> if idx GIVE-BACK err throw then
+   err 0<> if idx GIVE-BACK err throw then
    gone if idx GIVE-BACK answer 503 REJECT exit then
    POKE
    h >SOCKET WS-ACCEPTED:OPEN ;

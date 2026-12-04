@@ -74,8 +74,11 @@ defer NATIVE-CLOSE ( ^request -- )
 : NO-STORE ( ^request -- )
    drop E-CONFIG throw ;
 : NO-CLOSE ( ^request -- ) drop ;
-: NATIVE-ERROR ( n -- n )
-   dup E-FFI-DLSYM = over E-FFI-DLOPEN = or if drop E-CONFIG then ;
+\ Throws a native failure n, a missing library as E-CONFIG; 0 throws nothing.
+: NATIVE-FAIL ( n -- ) {: code:n :}
+   code 0= if exit then
+   code E-FFI-DLSYM = code E-FFI-DLOPEN = or if E-CONFIG throw then
+   code throw ;
 : INSTALL-DEFAULT ( -- )
    ['] NO-STORE is NATIVE-READ
    ['] NO-STORE is NATIVE-WRITE
@@ -93,16 +96,19 @@ INSTALL-DEFAULT
    req ;
 
 
-\ Closes the native handles after an operation that ended with code n, then
-\ returns the error to throw: the operation's own failure first, else the close's.
-: REQ-CLOSE ( ^request n -- n )
+: REQ-FREE ( ^request -- )
+   REQUEST>BYTES REQUEST-BYTES SPAN:MAKE MEM:FREE-SPAN ;
+
+\ Closes the native handles after an operation that ended with code n and
+\ frees the request, then throws the operation's own failure first, else the
+\ close's.
+: REQ-CLOSE ( ^request n -- )
    {: req:^ code:n :}
    req [: dup NATIVE-CLOSE ;] catch {: close-code:n :}
    drop
-   code 0 <> if code else close-code then NATIVE-ERROR ;
-
-: REQ-FREE ( ^request -- )
-   REQUEST>BYTES REQUEST-BYTES SPAN:MAKE MEM:FREE-SPAN ;
+   req REQ-FREE
+   code NATIVE-FAIL
+   close-code NATIVE-FAIL ;
 
 \ A value's copies inside the native store or its framework are not Habu's.
 : OS-READ ( str str ^VEC:vector<u8> -- bool )
@@ -111,10 +117,8 @@ INSTALL-DEFAULT
    dest req REQUEST-DEST !
    req [: dup NATIVE-READ ;] catch {: code:n :}
    drop
-   req code REQ-CLOSE {: error:n :}
    req REQUEST-FOUND @
-   req REQ-FREE
-   error 0 <> if drop error throw then ;
+   req code REQ-CLOSE ;
 
 
 : OS-WRITE ( str str str -- )
@@ -123,19 +127,15 @@ INSTALL-DEFAULT
    value STR:DATA req REQUEST-DATA ! value STR:LEN req REQUEST-LEN !
    req [: dup NATIVE-WRITE ;] catch {: code:n :}
    drop
-   req code REQ-CLOSE {: error:n :}
-   req REQ-FREE
-   error 0 <> if error throw then ;
+   req code REQ-CLOSE ;
 
 
 : OS-ERASE ( str str -- bool )
    REQ-OPEN {: req:^ :}
    req [: dup NATIVE-ERASE ;] catch {: code:n :}
    drop
-   req code REQ-CLOSE {: error:n :}
    req REQUEST-FOUND @
-   req REQ-FREE
-   error 0 <> if drop error throw then ;
+   req code REQ-CLOSE ;
 
 TYPED-VARIABLE STORE-READ [ str str ^VEC:vector<u8> -- bool ]
 TYPED-VARIABLE STORE-WRITE [ str str str -- ]

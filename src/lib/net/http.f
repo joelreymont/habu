@@ -615,16 +615,13 @@ variable EXIT-HOOK-N
    START-HOOK-N @ 0 ?do i START-HOOK @ execute loop ;
 
 
-\ In reverse, so a hook registered over an earlier one's resource gives its own
-\ back first. Each runs under a catch of its own, so a hook that throws keeps
-\ no other from giving its resource back; the first throw is the answer, zero
-\ when none threw.
-: RUN-EXIT-HOOK-ROWS ( -- n )
-   0
-   EXIT-HOOK-N @ 0 ?do
-      EXIT-HOOK-N @ 1- i - EXIT-HOOK @ catch
-      over 0= if nip else drop then
-   loop ;
+\ Runs exit hook rows n-1 down to 0, so a hook registered over an earlier one's
+\ resource gives its own back first. Each next row runs as the cleanup of the
+\ one before, so a hook that throws keeps no other from giving its resource
+\ back; the first throw goes on.
+: RUN-EXIT-HOOK-ROWS ( n -- ) {: n:n :}
+   n 0= if exit then
+   [: n 1- EXIT-HOOK @ execute ;] [: n 1- RECURSE ;] finally ;
 
 
 \ Closes the connection the slot still serves: a stop killed the worker inside
@@ -642,9 +639,7 @@ variable EXIT-HOOK-N
 \ then goes on to the task.
 : RUN-EXIT-HOOKS ( -- )
    SELF-SLOT SLOT-FINISH
-   RUN-EXIT-HOOK-ROWS {: code:n :}
-   DROP-SERVING
-   code 0 <> if code throw then ;
+   [: EXIT-HOOK-N @ RUN-EXIT-HOOK-ROWS ;] [: DROP-SERVING ;] finally ;
 
 
 : JOB-UNLOCK ( -- )
@@ -796,18 +791,14 @@ variable EXIT-HOOK-N
    STARTED @ START-WORKER ;
 
 
-\ Count only activated TCBs. A failed activation leaves its attempted TCB to
-\ KILL, while the previously activated workers are rolled back by START.
-: START-WORKERS ( -- n )
+\ Count only activated TCBs. A failed activation's throw goes on with its
+\ attempted TCB, the one at STARTED, for START to kill before it rolls back the
+\ workers activated before it.
+: START-WORKERS ( -- )
    WORKER-COUNT @ 0 ?do
-      [: START-NEXT ;] catch {: code:n :}
-      code 0 <> if
-         i WORKER-TCB @ TASK:KILL
-         code unloop exit
-      then
+      START-NEXT
       1 STARTED +!
-   loop
-   0 ;
+   loop ;
 
 
 : WAIT-START ( -- n )
@@ -1524,8 +1515,11 @@ public
    [: workers OPEN-RESOURCES ;] catch {: code:n :}
    code 0 <> if RELEASE-RESOURCES code throw then
    1 RUNNING !
-   START-WORKERS {: launch-code:n :}
-   launch-code 0 <> if launch-code ROLLBACK-START then
+   [: START-WORKERS ;] catch {: launch-code:n :}
+   launch-code 0 <> if
+      STARTED @ WORKER-TCB @ TASK:KILL
+      launch-code ROLLBACK-START
+   then
    WAIT-START {: hook-code:n :}
    hook-code 0 <> if hook-code ROLLBACK-START then
    [: START-LISTENER ;] catch {: listener-code:n :}

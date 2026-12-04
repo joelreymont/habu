@@ -10,12 +10,23 @@ require src/lib/codegen.f
 require src/lib/string.f
 require src/lib/vector.f
 require src/lib/heap.f
+require src/lib/reason.f
 
 \ White-box helpers, compiled in package SECRET to reach its native words; each
 \ qualified name lands in SECRET-E2E, so SECRET's public surface gains nothing.
 \ UNBIND leaves the native words no store has bound, NATIVE rebinds the target's.
+\ STATING binds native operations that throw E-ACCESS stating `stated`;
+\ CLOSING, an operation that does nothing and a close that throws so.
 package SECRET
 : SECRET-E2E:UNBIND ( -- ) INSTALL-DEFAULT ;
+: SECRET-E2E:STATE ( ^request -- ) drop s" stated" E-ACCESS REASON:THROW ;
+: SECRET-E2E:STATING ( -- )
+   ['] SECRET-E2E:STATE is NATIVE-READ
+   ['] SECRET-E2E:STATE is NATIVE-WRITE
+   ['] SECRET-E2E:STATE is NATIVE-ERASE ;
+: SECRET-E2E:CLOSING ( -- )
+   ['] NO-CLOSE is NATIVE-READ
+   ['] SECRET-E2E:STATE is NATIVE-CLOSE ;
 HB-TARGET-MACOS? [if] : SECRET-E2E:NATIVE ( -- ) INSTALL-MAC ; [then]
 HB-TARGET-LINUX? [if]
    : SECRET-E2E:NATIVE ( -- ) INSTALL-LINUX ;
@@ -56,6 +67,26 @@ TYPED-VARIABLE TEST-OUT ^VEC:vector<u8>
 : TEST-UNBOUND ( -- )
    s" a read with no store bound is E-CONFIG, a fault a person must fix" T-LABEL
    UNBIND [: UNBOUND-READ ;] [: NATIVE ;] finally ;
+
+
+: STATED ( [ -- ] -- )
+   SECRET:E-ACCESS TTHROWSQ
+   SECRET:E-ACCESS REASON:TEXT$ s" stated" T$= ;
+
+: TEST-ID ( -- str ) s" habu-secret-test-stated" ;
+
+: STATED-ALL ( -- )
+   STATING
+   [: TEST-ID s" key" OUT SECRET:READ drop ;] STATED
+   [: TEST-ID s" key" s" value" SECRET:WRITE ;] STATED
+   [: TEST-ID s" key" SECRET:ERASE drop ;] STATED
+   CLOSING
+   [: TEST-ID s" key" OUT SECRET:READ drop ;] STATED ;
+
+
+: TEST-STATED ( -- )
+   s" a native failure's stated text reaches the caller's catch" T-LABEL
+   [: STATED-ALL ;] [: UNBIND NATIVE ;] finally ;
 
 
 \ The host store holds one item; an empty service means none, since every
@@ -168,6 +199,7 @@ variable HOST-CALLS
    HEAP:ALLOCATOR 0 [type] u8 VEC:NEW TEST-OUT !
    T-RESET
    TEST-UNBOUND
+   TEST-STATED
    TEST-HOST
    OUT VEC:DELETE
    T-REPORT ;

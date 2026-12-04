@@ -187,9 +187,17 @@ A-WORK-BYTES TASK:+USERS A-WORK-ROW u8
    file if work A-REGULAR then
    anchor src work file ;
 
-\ The walk's descriptor, its code (0 when it opened) and that code's cause. An
-\ opened descriptor leaves the work area first, so cleanup does not close it.
-: A-OPEN-AT ( fd str bool -- n n n ) {: anchor:fd src:str file:bool :}
+\ Whether a TRY word answers none for the walk's code.
+: A-TRY-CODE? ( n -- bool ) {: code:n :}
+   code E-FS-PATH = code E-FFI-NUL = or code E-FS-OPEN = or
+   code E-FS-IO = or code E-FS-STAT = or ;
+
+\ The walk's descriptor, its code (0 when it opened) and that code's cause;
+\ the walk's failure is thrown here, with its cause, unless the flag asks for
+\ a TRY word's answer and A-TRY-CODE? holds. An opened descriptor leaves the
+\ work area first, so cleanup does not close it.
+: A-OPEN-AT ( fd str bool bool -- n n n )
+   {: anchor:fd src:str file:bool try:bool :}
    COMPILE-READS:MISS
    0 CAUSE!
    A-WORK {: work:^ :}
@@ -198,14 +206,14 @@ A-WORK-BYTES TASK:+USERS A-WORK-ROW u8
    ERRNO {: cause:n :}
    work A-CUR@ {: opened:n :}
    code 0= if -1 work A-CUR! then
-   opened work code cause A-SETTLE ;
+   opened work code cause A-SETTLE
+   code 0<> try code A-TRY-CODE? and 0= and if
+      cause CAUSE! code throw
+   then ;
 
 \ A TRY word's cause for the walk's code: EINVAL for a rejected path.
 : A-TRY-CAUSE ( n n -- n ) {: code:n cause:n :}
    code E-FS-PATH = code E-FFI-NUL = or if EINVAL exit then
-   code E-FS-OPEN <> code E-FS-IO <> and code E-FS-STAT <> and if
-      cause CAUSE! code throw
-   then
    cause ;
 
 : A-READ-STEP ( ^u8 ^u8 n n -- n ) {: work:^ dst:^ count:n off:n :}
@@ -267,14 +275,14 @@ public
    work code cause A-FINISH
    opened >FD ;
 : OPEN-DIR-AT ( fd str -- fd )
-   false A-OPEN-AT {: opened:n code:n cause:n :}
+   false false A-OPEN-AT {: opened:n code:n cause:n :}
    cause CAUSE!
    code 0<> if code throw then
    opened >FD ;
 \ OPEN-DIR-AT's walk; none where it throws E-FS-OPEN or E-FS-IO, or a rejection
 \ with EINVAL. On Linux a symlink component is ENOTDIR (O_DIRECTORY first).
 : TRY-OPEN-DIR-AT ( fd str -- option<fd> )
-   false A-OPEN-AT {: opened:n code:n cause:n :}
+   false true A-OPEN-AT {: opened:n code:n cause:n :}
    code 0= if 0 CAUSE! opened >FD OPTION:SOME exit then
    code cause A-TRY-CAUSE CAUSE!
    OPTION:NONE ;
@@ -294,17 +302,18 @@ public
    work code cause A-SETTLE {: failed:n why:n :}
    failed 0<> if v old VEC:RESIZE then
    why CAUSE!
+   code 0<> if code throw then
    failed 0<> if failed throw then ;
 \ READ-FILE-AT's walk and regular check without the read, with its codes.
 : OPEN-FILE-AT ( fd str -- fd )
-   true A-OPEN-AT {: opened:n code:n cause:n :}
+   true false A-OPEN-AT {: opened:n code:n cause:n :}
    cause CAUSE!
    code 0<> if code throw then
    opened >FD ;
 \ OPEN-FILE-AT's walk: none where it throws, FS:ERRNO as it sets it (0 for an
 \ entry not regular) or EINVAL for a rejection.
 : TRY-OPEN-FILE-AT ( fd str -- option<fd> )
-   true A-OPEN-AT {: opened:n code:n cause:n :}
+   true true A-OPEN-AT {: opened:n code:n cause:n :}
    code 0= if 0 CAUSE! opened >FD OPTION:SOME exit then
    code cause A-TRY-CAUSE CAUSE!
    OPTION:NONE ;

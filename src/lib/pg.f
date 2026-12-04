@@ -2091,8 +2091,8 @@ public
 \ reports a dispatch failure after cleanup; an internal close during AWAIT keeps
 \ the original wait/transport exception.
 : CLOSE ( connection -- ) {: handle:connection :}
-   handle CONN-SLOT CLOSE-SLOT
-   dup 0<> if throw then drop ;
+   handle CONN-SLOT {: slot:n :}
+   slot [: CANCEL-PENDING drop ;] [: slot FINISH-SLOT ;] finally ;
 
 
 \ ABANDON closes without the cancel and without waiting on the network: the

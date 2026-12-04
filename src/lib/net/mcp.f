@@ -2789,21 +2789,17 @@ DYNAMIC-BUFFER ROW-GEN n            \ an open row's generation, 0 for a free one
    idx tools GATHER
    more ;
 
-\ Cancels the row's transfer in flight; under LOCK. Answers CURL:CANCEL's
-\ throw code, 0 when there was no handle.
-: CANCEL-ROW ( n -- n )
+\ Cancels the row's transfer in flight; under LOCK. CURL's E-STATE means no
+\ transfer was in flight, not started or its end taken.
+: CANCEL-ROW ( n -- )
    {: idx:n :}
    idx ROW-HANDLE @ MATCH option
-      none OF 0 ENDOF
-      some OF {: h:CURL:handle :} [: h CURL:CANCEL ;] catch ENDOF
+      none OF ENDOF
+      some OF {: h:CURL:handle :}
+         [: h CURL:CANCEL ;] catch {: code:n :}
+         code 0<> code CURL:E-STATE <> and if code throw then
+      ENDOF
    ;MATCH ;
-
-\ CANCEL-ROW's code passed on; CURL's E-STATE means no transfer was in flight,
-\ not started or its end taken.
-: STOP-CODE ( n -- )
-   {: code:n :}
-   code 0= code CURL:E-STATE = or if exit then
-   code throw ;
 
 public
 
@@ -2940,6 +2936,6 @@ public
 : REQUEST-STOP ( client -- )
    HELD-ROW {: idx:n :}
    construct run stopped idx ROW-RUN !
-   idx CANCEL-ROW LOCK TASK:RELEASE STOP-CODE ;
+   [: idx CANCEL-ROW ;] [: LOCK TASK:RELEASE ;] finally ;
 
 ;package
