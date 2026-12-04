@@ -79,23 +79,15 @@ STRUCTURE keyed DERIVE addr
    FIELD roots ^VEC:vector<n>
 ;STRUCTURE
 
-\ Appends COUNT's bare count of the call over u.
-: +BARE-COUNT ( ^plan ^rel ^relation n -- )
-   {: plan v:^ u:^ call:n :}
-   v s" count(" +SQL plan v u call +COUNTED v s" )" +SQL ;
-
-\ The aggregate call over u; when partial, COUNT's bare count and the
-\ native min or max of a call native in shape k.
+\ The aggregate call over u in k, its shape over the union; when
+\ partial, COUNT's bare count. A MIN's or MAX's value of a store shape is
+\ the native min or max of its partials.
 : PART-SQL ( ^plan ^relation n bool n -- ^rel )
    {: plan u:^ call:n partial:bool k:n :}
-   plan NEW-SQL {: v:^ :}
-   partial k -1 > and if
-      plan v u call +OPERAND plan call k v EXTREME-SQL exit
-   then
    partial plan TREE call s" COUNT" CALL-IS? and 0= if
-      plan u call CALL-SQL exit
+      plan u call k CALL-SQL exit
    then
-   plan v u call +BARE-COUNT v ;
+   plan NEW-SQL {: v:^ :} plan v u call +COUNT v ;
 
 \ Points the plan's aggregates at their SQL over u.
 : PARTS ( ^plan ^relation bool -- )
@@ -496,7 +488,7 @@ STRUCTURE held-text DERIVE addr
    {: plan v:^ cols:^ f:^ a:^ :}
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
    plan f FORM {: b:^ rg:^ :} plan b cols PRESENTED {: u:^ :}
-   plan v u a AGGREGATE-NODE @ +BARE-COUNT
+   plan v u a AGGREGATE-NODE @ +COUNT
    plan v u RELATION-WHERE @ +COUNT-FILTER rg END-FORM work mark ARENA:CUT ;
 
 \ Whether COUNT's operand is a variable u binds always.
@@ -1001,16 +993,22 @@ STRUCTURE grouping DERIVE addr
       plan query from r partial r> +BRANCH-GROUPS false ;] ANY-OF
    drop ;
 
-\ The aggregate call over the partials in column c: COUNT sums them, a call
-\ native in shape k takes their min or max, any other aggregates the terms.
+\ The aggregate call of shape k over the partials in column c: COUNT sums
+\ them, a value where k is a store shape; MIN or MAX of a store shape
+\ takes their min or max; any other aggregates the terms, or SAMPLE the
+\ values.
 : COMBINED-SQL ( ^plan n ^rel n -- ^rel )
    {: plan call:n c:^ k:n :}
    plan TREE {: state :}
-   k -1 > if plan call k c NATIVE-SQL exit then
    plan NEW-SQL {: v:^ :}
    state call s" COUNT" CALL-IS? if
-      v s" sparql.number(coalesce(sum(" +SQL v c +SPLICE
-      v s" ),0),'integer')" +SQL v exit
+      k 0< if v s" sparql.number(" +SQL then
+      v s" coalesce(sum(" +SQL v c +SPLICE v s" ),0)" +SQL
+      k 0< if v s" ,'integer')" +SQL else v s" ::numeric" +SQL then
+      v exit
+   then
+   k -1 > state call s" MIN MAX" CALL-IN? and if
+      plan call k c EXTREME-SQL exit
    then
    v state call FOLD$ +SQL v c +SPLICE v s" )" +SQL v ;
 

@@ -3,30 +3,35 @@
 \
 \ A query that GROUP BY or an aggregate groups reads its groups, a derived
 \ table grouped on its keys' anchors, native where native, whose columns
-\ hold the aggregates and whose HAVING holds its conditions. SUM, AVG,
-\ MIN and MAX without DISTINCT of a variable bound always to a column of
-\ a numeric shape holding xsd:integer and xsd:decimal, and MIN and MAX of
-\ one of a text shape holding xsd:string, aggregate the column: SUM and
-\ AVG are sparql.number of its sum and of that over the count, in SPARQL's
-\ datatype, an integer 0 for no solution, and MIN and MAX the shape's
-\ `out` of its min or max, text compared COLLATE "C". Any other goes
-\ through its runtime aggregate, or any_value for SAMPLE, DISTINCT always,
-\ which holds one term or one running total per group, DISTINCT dropping
+\ hold the aggregates and whose HAVING holds its conditions. An
+\ aggregate is a value its readers take in its shape where the store has
+\ one: COUNT a numeric count in the number root; MIN and MAX without
+\ DISTINCT of a variable bound always to a column of a numeric shape
+\ holding xsd:integer and xsd:decimal, a text shape holding xsd:string or
+\ an instant shape, the column's min or max, text compared COLLATE "C";
+\ SAMPLE without DISTINCT of a variable bound to one shape any_value of
+\ its column; GROUP_CONCAT its text in the string root. SUM and AVG
+\ without DISTINCT of a variable bound always to a numeric column are
+\ sparql.number of its sum and of that over the count, in SPARQL's
+\ datatype, an integer 0 for no solution. Any other goes through its
+\ runtime aggregate, or any_value for SAMPLE, DISTINCT always, which
+\ holds one term or one running total per group, DISTINCT dropping
 \ duplicates of sparql.normalize of the operand. GROUP_CONCAT is
 \ string_agg beside sparql.concat_bound, which raises past its share of
 \ the byte limit. A query with a GROUP_CONCAT groups a derived table of
-\ its solutions whose columns hold every GROUP_CONCAT's operand term, each
-\ of its ORDER BY keys and every group key's term, which the aggregates,
-\ the GROUP BY and the grouped SELECT read: each is evaluated once, so a
-\ volatile key or operand gives one value to every reader. A
-\ GROUP_CONCAT DISTINCT reads a derived table above that one whose
-\ row_number over its group's keys and sparql.normalize of its value,
-\ in ORDER BY's order, keeps each value's first row: string_agg's
-\ DISTINCT compares value text, merging "a" with "a"@en. GROUP_CONCAT's
-\ string_agg is ordered, by its ORDER BY or 1, so PostgreSQL never hashes
-\ its grouping: that text grows with each row, and a hashed grouping
-\ checks work_mem only when it makes a group. A native aggregate, too,
-\ holds one value or a total no larger than its inputs.
+\ its solutions whose columns hold every GROUP_CONCAT's operand, each of
+\ its ORDER BY keys and every group key, each a value in its form, which
+\ the aggregates, the GROUP BY and the grouped SELECT read: each is
+\ evaluated once, so a volatile key or operand gives one value to every
+\ reader. A GROUP_CONCAT DISTINCT reads a derived table above that one
+\ whose row_number over its group's keys and its value, sparql.normalize
+\ of a term, in ORDER BY's order, keeps each value's first row:
+\ string_agg's DISTINCT compares value text, merging "a" with "a"@en.
+\ GROUP_CONCAT's string_agg is ordered, by its ORDER BY or 1, so
+\ PostgreSQL never hashes its grouping: that text grows with each row,
+\ and a hashed grouping checks work_mem only when it makes a group. A
+\ native aggregate, too, holds one value or a total no larger than its
+\ inputs.
 
 require src/lib/sparql/store.f
 require src/lib/sparql/syntax.f
@@ -42,6 +47,7 @@ require src/lib/sparql/emit-filter.f
 require src/lib/sparql/emit-narrow.f
 require src/lib/sparql/emit-arms.f
 require src/lib/sparql/emit-alias.f
+require src/lib/sparql/emit-expression.f
 
 package SPARQL
 private
@@ -112,18 +118,53 @@ private
    plan TREE {: state :}
    v plan r state state call NODE-A@ NODE-A@ VAR-BINDING +BINDING ;
 
-\ The shape the call reads natively over r, else -1; a text shape only for
-\ MIN and MAX.
+\ The numeric shape SUM or AVG without DISTINCT reads natively over r,
+\ else -1.
 : NATIVE-SHAPE ( ^plan ^relation n -- n )
    {: plan r:^ call:n :}
    plan TREE {: state :}
    state call NODE-FLAGS@ F-DISTINCT and 0<> if -1 exit then
-   state call s" SUM AVG MIN MAX" CALL-IN? 0= if -1 exit then
+   state call s" SUM AVG" CALL-IN? 0= if -1 exit then
    plan r state state call NODE-A@ NODE-A@ BOUND-SHAPE {: k:n :}
    k 0< if -1 exit then
-   plan k NUMBERS? if k exit then
-   state call s" MIN MAX" CALL-IN? plan k STRINGS? and if k exit then
-   -1 ;
+   plan k NUMBERS? if k else -1 then ;
+
+\ The shape of MIN's or MAX's value without DISTINCT over r: its operand's
+\ where r binds it always to numbers, strings or instants; else GENERIC.
+\ PostgreSQL has no min of booleans, and an IRI column does not sort as
+\ sparql.order does.
+: EXTREME-SHAPE ( ^plan ^relation n -- n )
+   {: plan r:^ call:n :}
+   plan TREE {: state :}
+   state call NODE-FLAGS@ F-DISTINCT and 0<> if GENERIC exit then
+   plan r state state call NODE-A@ NODE-A@ BOUND-SHAPE {: k:n :}
+   k 0< if GENERIC exit then
+   plan k NUMBERS? plan k STRINGS? or plan k INSTANTS? or
+   if k else GENERIC then ;
+
+\ The shape of SAMPLE's value without DISTINCT over r: its operand's
+\ where r binds it to one store shape, else GENERIC.
+: SAMPLE-SHAPE ( ^plan ^relation n -- n )
+   {: plan r:^ call:n :}
+   plan TREE {: state :}
+   state call NODE-FLAGS@ F-DISTINCT and 0<> if GENERIC exit then
+   state state call NODE-A@ NODE-A@ {: e:n :}
+   plan r e VAR-SHAPE {: k:n :}
+   k 0< if GENERIC exit then
+   plan r e VAR-BINDING BINDING-SPREAD @ NULL-PTR <>
+   if GENERIC else k then ;
+
+\ The shape of the call's value over r: COUNT's the number root,
+\ GROUP_CONCAT's the string root, MIN's, MAX's and SAMPLE's their
+\ operand's; GENERIC for a term.
+: CALL-SHAPE ( ^plan ^relation n -- n )
+   {: plan r:^ call:n :}
+   plan TREE {: state :}
+   state call s" COUNT" CALL-IS? if plan NUMBER-ROOT exit then
+   state call s" GROUP_CONCAT" CALL-IS? if plan STRING-ROOT exit then
+   state call s" MIN MAX" CALL-IN? if plan r call EXTREME-SHAPE exit then
+   state call s" SAMPLE" CALL-IS? if plan r call SAMPLE-SHAPE exit then
+   GENERIC ;
 
 \ SUM over column c: its datatype decimal where a value has a fractional
 \ digit, else integer, and 0 for none.
@@ -158,15 +199,14 @@ private
    plan k STRINGS? if v s\"  COLLATE \"C\"" +SQL then
    v s" )" +SQL v ;
 
-\ The call over column c of shape k, as NATIVE-SHAPE found it.
+\ The call over column c of shape k: SUM's and AVG's term, MIN's and MAX's
+\ value.
 : NATIVE-SQL ( ^plan n n ^rel -- ^rel )
    {: plan call:n k:n c:^ :}
    plan TREE {: state :}
    state call s" SUM" CALL-IS? if plan c SUM-SQL exit then
    state call s" AVG" CALL-IS? if plan c AVG-SQL exit then
-   plan call k c EXTREME-SQL {: e:^ :}
-   plan NEW-SQL {: v:^ :}
-   v plan k SHAPE@ SHAPE-OUT @ e +APPLY v ;
+   plan call k c EXTREME-SQL ;
 
 \ Whether m is an ORDER BY condition whose expression seen does not
 \ hold; that expression joins seen.
@@ -193,6 +233,18 @@ private
    plan PLAN-SCOPE @ {: outer:^ :}
    v REL-TEXTS @ TEXTS-AL @ plan r RELATION-BINDINGS @ SEEN
    plan PLAN-SCOPE ! v plan e VALUE-OF +BINDING outer plan PLAN-SCOPE ! ;
+
+\ The form of e's value over r in a column of CONCAT-ROWS: its store
+\ shape, else GENERIC, its term.
+: FORM-OVER ( ^plan ^relation n -- n )
+   {: plan r:^ e:n :}
+   plan r e SHAPE-OVER {: k:n :} k 0< if GENERIC else k then ;
+
+\ e's value over r in its FORM-OVER form.
+: FORM-SQL ( ^plan ^relation n -- ^rel )
+   {: plan r:^ e:n :}
+   plan r e FORM-OVER 0< if plan r e EXPRESSION-SQL exit then
+   plan NEW-SQL {: v:^ :} plan v r e +VALUE-OVER v ;
 
 \ The shape of ORDER BY condition m's value over r, else -1: one whose
 \ +ORDER-TERM key orders as sparql.order orders the value's terms.
@@ -255,6 +307,13 @@ private
 : +NODE-COLUMN ( ^rel str n -- )
    {: v:^ prefix:str k:n :} v prefix +SQL v k +INT ;
 
+\ Appends the column of prefix and node k, of form f, as a term.
+: +COLUMN-TERM ( ^plan ^rel str n n -- )
+   {: plan v:^ prefix:str k:n f:n :}
+   f 0< if v prefix k +NODE-COLUMN exit then
+   v plan f SHAPE@ SHAPE-OUT @ +SQL v s" (" +SQL
+   v prefix k +NODE-COLUMN v s" )" +SQL ;
+
 \ List n's ORDER BY keys over r as CONDITION-KEYS writes them, each read
 \ from CONCAT-ROWS's column `oK` of condition node K.
 : ORDER-COLUMNS ( ^plan ^relation n -- ^rel )
@@ -304,15 +363,25 @@ private
    v s"  FILTER (WHERE " +SQL v s" f" call +NODE-COLUMN
    v s" =1)" +SQL ;
 
-\ Appends string_agg's text, for FIRSTS? only where `fK` is 1: an ordered
-\ aggregate with a FILTER and a computed argument sorts each group itself.
-: +CONCAT-TEXT ( ^syntax ^rel n -- )
-   {: state v:^ call:n :}
-   state call FIRSTS? {: firsts:bool :}
+\ The form of the call's operand over r in its column `cK`.
+: OPERAND-FORM ( ^plan ^relation n -- n )
+   {: plan r:^ call:n :}
+   plan TREE {: state :}
+   plan r state state call NODE-A@ NODE-A@ FORM-OVER ;
+
+\ Appends string_agg's text of `cK`, of form f, for FIRSTS? only where
+\ `fK` is 1: an ordered aggregate with a FILTER and a computed argument
+\ sorts each group itself.
+: +CONCAT-TEXT ( ^plan ^rel n n -- )
+   {: plan v:^ call:n f:n :}
+   plan TREE call FIRSTS? {: firsts:bool :}
    firsts if
       v s" CASE WHEN " +SQL v s" f" call +NODE-COLUMN
       v s" =1 THEN " +SQL
-   then v s" c" call +NODE-COLUMN v s" ->>'value'" +SQL
+   then
+   f -1 > if plan f STRINGS? else false then if
+      v s" c" call +NODE-COLUMN
+   else plan v s" c" call f +COLUMN-TERM v s" ->>'value'" +SQL then
    firsts if v s"  END" +SQL then ;
 
 \ Ends string_agg's arguments with the call's order over r and `)`.
@@ -330,45 +399,75 @@ private
    v s" ," +SQL plan v sep +SEPARATOR
    v s" ," +SQL v plan PLAN-SHARE @ +INT ;
 
-\ GROUP_CONCAT over r, CONCAT-ROWS's columns. sparql.concat_bound,
-\ unordered and written first, counts each row before string_agg takes it.
-: CONCAT-SQL ( ^plan ^relation n -- ^rel )
-   {: plan r:^ call:n :}
+\ GROUP_CONCAT over r, CONCAT-ROWS's columns, its text of shape k, else
+\ its term. sparql.concat_bound, unordered and written first, counts each
+\ row before string_agg takes it.
+: CONCAT-SQL ( ^plan ^relation n n -- ^rel )
+   {: plan r:^ call:n k:n :}
    plan TREE {: state :}
    state call NODE-B@ {: sep:n :}
+   plan r call OPERAND-FORM {: f:n :}
    plan NEW-SQL {: v:^ :}
    v s" CASE WHEN sparql.concat_bound(" +SQL
-   v s" c" call +NODE-COLUMN
-   plan v sep +CONCAT-ARGS state v call +BOUND-END
-   v s"  THEN sparql.term(coalesce(string_agg(" +SQL
-   state v call +CONCAT-TEXT v s" ," +SQL
-   plan v sep +SEPARATOR plan v r call +CONCAT-END
-   v s" ,'')) END" +SQL v ;
+   plan v s" c" call f +COLUMN-TERM
+   plan v sep +CONCAT-ARGS state v call +BOUND-END v s"  THEN " +SQL
+   k 0< if v s" sparql.term(" +SQL then
+   v s" coalesce(string_agg(" +SQL
+   plan v call f +CONCAT-TEXT v s" ," +SQL
+   plan v sep +SEPARATOR plan v r call +CONCAT-END v s" ,'')" +SQL
+   k 0< if v s" )" +SQL then v s"  END" +SQL v ;
 
 \ The call's aggregate over r.
 : FOLD-SQL ( ^plan ^relation n -- ^rel )
    {: plan r:^ call:n :}
    plan TREE {: state :}
-   state call s" GROUP_CONCAT" CALL-IS? if plan r call CONCAT-SQL exit then
+   state call s" GROUP_CONCAT" CALL-IS? if
+      plan r call GENERIC CONCAT-SQL exit
+   then
    plan NEW-SQL {: v:^ :}
    v state call FOLD$ +SQL plan v r call +FOLD-OPERAND v s" )" +SQL v ;
 
-\ The aggregate call over the relation: COUNT is count, a NATIVE-SHAPE
-\ one native; any other goes through FOLD-SQL.
-: CALL-SQL ( ^plan ^relation n -- ^rel )
-   {: plan r:^ call:n :}
+\ Appends COUNT's `count(...)` over r.
+: +COUNT ( ^plan ^rel ^relation n -- )
+   {: plan v:^ r:^ call:n :}
+   v s" count(" +SQL
+   plan TREE call NODE-FLAGS@ F-DISTINCT and 0<> if
+      v s" DISTINCT " +SQL
+   then plan v r call +COUNTED v s" )" +SQL ;
+
+\ The call's value over r in k, its CALL-SHAPE there, a store shape.
+: VALUE-CALL-SQL ( ^plan ^relation n n -- ^rel )
+   {: plan r:^ call:n k:n :}
    plan TREE {: state :}
-   plan r call NATIVE-SHAPE {: k:n :}
-   state call s" COUNT" CALL-IS? k -1 > or 0= if
+   state call s" GROUP_CONCAT" CALL-IS? if
+      plan r call k CONCAT-SQL exit
+   then
+   plan NEW-SQL {: v:^ :}
+   state call s" COUNT" CALL-IS? if
+      plan v r call +COUNT v s" ::numeric" +SQL v exit
+   then
+   state call s" SAMPLE" CALL-IS? if
+      v s" any_value(" +SQL plan v r call +OPERAND v s" )" +SQL v exit
+   then
+   plan v r call +OPERAND plan call k v NATIVE-SQL ;
+
+\ The aggregate call over the relation, of shape k, its CALL-SHAPE there:
+\ VALUE-CALL-SQL's value of a store shape; else its term, COUNT's of
+\ count, a NATIVE-SHAPE one's native, any other through FOLD-SQL.
+: CALL-SQL ( ^plan ^relation n n -- ^rel )
+   {: plan r:^ call:n k:n :}
+   k -1 > if plan r call k VALUE-CALL-SQL exit then
+   plan TREE {: state :}
+   plan r call NATIVE-SHAPE {: x:n :}
+   state call s" COUNT" CALL-IS? x -1 > or 0= if
       plan r call FOLD-SQL exit
    then
    plan NEW-SQL {: v:^ :}
-   k -1 > if
-      plan v r call +OPERAND plan call k v NATIVE-SQL exit
+   x -1 > if
+      plan v r call +OPERAND plan call x v NATIVE-SQL exit
    then
-   v s" sparql.number(count(" +SQL
-   state call NODE-FLAGS@ F-DISTINCT and 0<> if v s" DISTINCT " +SQL then
-   plan v r call +COUNTED v s" ),'integer')" +SQL v ;
+   v s" sparql.number(" +SQL plan v r call +COUNT
+   v s" ,'integer')" +SQL v ;
 
 \ Whether every group of r's solutions binds the aggregate call; with GROUP
 \ BY, every group has a solution.
@@ -386,11 +485,12 @@ private
 \ The call of hash h over the relation, a new aggregate of the plan.
 : +AGGREGATE ( ^plan n ^relation n n -- )
    {: plan query:n r:^ call:n h:n :}
-   plan r call CALL-SQL {: sql:^ :}
+   plan r call CALL-SHAPE {: k:n :}
+   plan r call k CALL-SQL {: sql:^ :}
    plan PLAN-AGGREGATES @ VEC:PUSH {: a:^ :}
    call a AGGREGATE-NODE ! h a AGGREGATE-DIGEST ! sql a AGGREGATE-SQL !
    plan query r call BOUND-CALL? a AGGREGATE-ALWAYS !
-   plan r call NATIVE-SHAPE a AGGREGATE-NATIVE ! ;
+   k a AGGREGATE-NATIVE ! ;
 
 \ The query's aggregates over the relation, into the plan, one for calls
 \ that are one.
@@ -436,16 +536,16 @@ private
    state e NODE-K N-VAR = if 0 exit then
    plan seen e SEEN? if 0 else e then ;
 
-\ Key expression x's term over r: where concat, its column `kK` of
-\ node K in CONCAT-ROWS.
+\ Key expression x over r: its term, or where concat its column `kK` of
+\ node K in CONCAT-ROWS, its value in its FORM-OVER form.
 : KEY-TERM ( ^plan ^relation n bool -- ^rel )
    {: plan r:^ x:n concat:bool :}
    concat 0= if plan r x EXPRESSION-SQL exit then
    plan NEW-SQL {: v:^ :} v s" k" x +NODE-COLUMN v ;
 
 \ GROUP BY key e: a bound variable binds its anchor in g, `(e AS ?v)` ?v
-\ to e's VALUE-OVER, its term where concat; another expression's term
-\ goes to keys unless seen has it.
+\ to e's VALUE-OVER, its KEY-TERM where concat; another expression's
+\ KEY-TERM goes to keys unless seen has it.
 : GROUP-KEY ( ^plan ^relation ^relation ^VEC:vector<hashed> n ^rel
       bool -- )
    {: plan r:^ g:^ seen:^ e:n keys:^ concat:bool :}
@@ -454,7 +554,8 @@ private
    plan seen e KEY-NODE {: x:n :}
    state e NODE-K N-ALIAS = if
       plan state e NODE-B@ VAR {: var:n :}
-      concat if gs var GENERIC plan r x true KEY-TERM s" " BIND
+      concat if
+         gs var plan r x FORM-OVER plan r x true KEY-TERM s" " BIND
       else
          plan r x VALUE-OVER {: o:^ :}
          gs var o o BINDING-SQL @ BIND-VALUE
@@ -557,8 +658,8 @@ private
    terms s"  AS " +SQL terms prefix k +NODE-COLUMN
    names s" ," +SEP names prefix k +NODE-COLUMN ;
 
-\ Appends the term over r of each GROUP BY key KEY-TERM reads from a
-\ column.
+\ Appends the value over r of each GROUP BY key KEY-TERM reads from a
+\ column, in its FORM-OVER form.
 : +KEY-TERMS ( ^plan n ^relation ^rel ^rel -- )
    {: plan query:n r:^ terms:^ names:^ :}
    plan TREE {: state :}
@@ -569,7 +670,7 @@ private
    exprs begin dup 0<> while
       {: list:n :} plan seen state list NODE-A@ KEY-NODE {: x:n :}
       x 0<> if
-         terms names plan r x EXPRESSION-SQL s" k" x +DERIVED
+         terms names plan r x FORM-SQL s" k" x +DERIVED
       then state list NODE-B@
    repeat drop ;
 
@@ -586,13 +687,13 @@ private
       then state each NODE-B@
    repeat drop ;
 
-\ Appends GROUP_CONCAT's operand term over r, as its column `cK` of
-\ call node K, and its ORDER BY keys.
+\ Appends GROUP_CONCAT's operand over r in its FORM-OVER form, as its
+\ column `cK` of call node K, and its ORDER BY keys.
 : +CONCAT-TERM ( ^plan ^relation n ^rel ^rel -- )
    {: plan r:^ call:n terms:^ names:^ :}
    plan TREE {: state :}
    state state call NODE-A@ NODE-A@ {: e:n :}
-   terms names plan r e EXPRESSION-SQL s" c" call +DERIVED
+   terms names plan r e FORM-SQL s" c" call +DERIVED
    plan r state call NODE-C@ terms names +ORDER-TERMS ;
 
 \ Whether the call is a GROUP_CONCAT no call of seen is one with; it
@@ -624,14 +725,16 @@ private
    repeat drop false ;
 
 \ Appends a FIRSTS? call's column `fK` of call node K: 1 on the first row
-\ of each value of a group of parts, in its ORDER BY's order over s.
+\ of each value of a group of parts, a term's sparql.normalize, in its
+\ ORDER BY's order over s.
 : +FIRST ( ^plan ^rel ^rel ^relation n -- )
    {: plan v:^ parts:^ s:^ call:n :}
    plan TREE call NODE-C@ {: conditions:n :}
+   plan s call OPERAND-FORM 0< {: term:bool :}
    v s"  row_number() OVER (PARTITION BY " +SQL
    parts EMPTY? 0= if v parts +REL v s" ," +SQL then
-   v s" sparql.normalize(" +SQL v s" c" call +NODE-COLUMN
-   v s" )" +SQL
+   term if v s" sparql.normalize(" +SQL then
+   v s" c" call +NODE-COLUMN term if v s" )" +SQL then
    conditions 0<> if
       v s"  ORDER BY " +SQL v plan s conditions ORDER-COLUMNS +REL
    then v s" ) AS " +SQL v s" f" call +NODE-COLUMN ;

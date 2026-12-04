@@ -352,7 +352,7 @@ STRUCTURE aggregate DERIVE addr
    FIELD digest n  \ the node's expression hash
    FIELD sql ^rel  \ the call within the grouped query, its column above
    FIELD always bool  \ no group leaves it unbound
-   FIELD native n  \ the shape whose column it reads natively, else -1
+   FIELD native n  \ its value's store shape, else GENERIC: sql is a term
 ;STRUCTURE
 
 \ Whether a constant is an IRI and, if not, its datatype IRI; its text is
