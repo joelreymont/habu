@@ -1,6 +1,7 @@
 \ date.f - Gregorian UTC dates, in `package DATE`, the one date module for the
 \ stdlib and the tool CLIs. PARSE-YMD accepts exactly YYYY-MM-DD, PARSE-HMS
-\ exactly HH:MM:SS (hours 00-23, minutes and seconds 00-59).
+\ exactly HH:MM:SS (hours 00-23, minutes and seconds 00-59) and the day's end
+\ 24:00:00, which PARSE-EPOCH-UTC rejects.
 \ PARSE-HTTP accepts the three forms RFC 9110 section 5.6.7 makes a recipient
 \ accept: IMF-fixdate, RFC 850 and asctime. Each form is a template whose `_`
 \ bytes hold fields and whose other bytes must match. A day name is checked
@@ -372,6 +373,17 @@ private
      ENDOF
    ;MATCH ;
 
+: CLOCK-TEXT ( str -- option<n> )
+   {: s:str :}   \ SOME seconds into the day of hours 00-23, NONE on bad HH:MM:SS
+                 \ or a second 60
+   s STR:LEN HMS-LEN <> IF OPTION:NONE exit THEN
+   s STR:DATA DATE-CLOCK-MINUTE 1- + c@ DATE-COLON <> IF OPTION:NONE exit THEN
+   s STR:DATA DATE-CLOCK-SECOND 1- + c@ DATE-COLON <> IF OPTION:NONE exit THEN
+   s STR:DATA DATE-CLOCK-SECOND DATE-PART-LEN N MATCH option
+     none OF OPTION:NONE ENDOF
+     some OF DATE-SECOND-MAX > IF OPTION:NONE ELSE s STR:DATA 0 CLOCK THEN ENDOF
+   ;MATCH ;
+
 public
 : FORMAT-HMS ( n ^u8 n -- str )
    {: seconds:n dst:^ cap:n :}
@@ -385,14 +397,10 @@ public
    dst HMS-LEN >str ;
 
 : PARSE-HMS ( str -- option<n> )
-   {: s:str :}   \ SOME seconds into the day, NONE on bad HH:MM:SS or a second 60
-   s STR:LEN HMS-LEN <> IF OPTION:NONE exit THEN
-   s STR:DATA DATE-CLOCK-MINUTE 1- + c@ DATE-COLON <> IF OPTION:NONE exit THEN
-   s STR:DATA DATE-CLOCK-SECOND 1- + c@ DATE-COLON <> IF OPTION:NONE exit THEN
-   s STR:DATA DATE-CLOCK-SECOND DATE-PART-LEN N MATCH option
-     none OF OPTION:NONE ENDOF
-     some OF DATE-SECOND-MAX > IF OPTION:NONE ELSE s STR:DATA 0 CLOCK THEN ENDOF
-   ;MATCH ;
+   {: s:str :}   \ SOME seconds into the day, 24:00:00 the day's end; NONE on bad
+                 \ HH:MM:SS, a second 60 or any other hour past 23
+   s s" 24:00:00" STR:= IF SECONDS-DAY OPTION:SOME exit THEN
+   s CLOCK-TEXT ;
 
 : PARSE-EPOCH-UTC ( str -- option<n> )
    {: s:str :}   \ SOME epoch seconds, NONE on text FORMAT-EPOCH-UTC does not write
@@ -403,7 +411,7 @@ public
      none OF OPTION:NONE ENDOF
      some OF
         {: days:n :}
-        s STR:DATA DATE-HOUR-POS + HMS-LEN >str PARSE-HMS MATCH option
+        s STR:DATA DATE-HOUR-POS + HMS-LEN >str CLOCK-TEXT MATCH option
           none OF OPTION:NONE ENDOF
           some OF days SECONDS-DAY * + OPTION:SOME ENDOF
         ;MATCH
