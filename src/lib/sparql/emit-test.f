@@ -3303,6 +3303,75 @@ HEAVY-SLICE-READ
    al 0 [type] u8 VEC:NEW {: sql:^ :}
    s" generic text nest" store q sql [: HEAVY-GENERIC-NEST ;] HEAVY-FAMILY ;
 
+\ A FILTER of k calls, each inside the one before, of a text column, then
+\ tail; a call is open, its argument, then close.
+: NEST-FILTER ( str str str n ^VEC:vector<u8> -- )
+   {: open:str close:str tail:str k:n q:^ :}
+   s" SELECT ?s WHERE { ?s <urn:n> ?x FILTER(" q VEC:APPEND
+   q open k HEAVY-REPEAT  s" ?x" q VEC:APPEND  q close k HEAVY-REPEAT
+   tail q VEC:APPEND  s" ) }" q VEC:APPEND ;
+
+\ A chain of k BINDs, ?v1 the call of a text column and each ?vI after
+\ it the call of the one before.
+: NEST-CHAIN ( str str n ^VEC:vector<u8> -- )
+   {: open:str close:str k:n q:^ :}
+   s" SELECT ?v" q VEC:APPEND  k FMT:INT$ q VEC:APPEND
+   s"  WHERE { ?s <urn:n> ?x" q VEC:APPEND
+   k 0 ?do
+      s"  BIND(" q VEC:APPEND  open q VEC:APPEND
+      i 0= if s" ?x" q VEC:APPEND
+      else s" ?v" q VEC:APPEND  i FMT:INT$ q VEC:APPEND then
+      close q VEC:APPEND  s"  AS ?v" q VEC:APPEND
+      i 1+ FMT:INT$ q VEC:APPEND  s" )" q VEC:APPEND
+   loop s"  }" q VEC:APPEND ;
+
+\ The length of the query's statement on TYPED-STORE, which calls
+\ neither generic form.
+: NATIVE-LEN ( ^VEC:vector<u8> ^ALLOC:allocator -- n ) {: q:^ al:^ :}
+   q VEC:BYTES TYPED-STORE al PAIR-SQL {: sql:str :}
+   sql s" sparql.cast(" STR:COUNT-SUB 0 T=
+   sql s" sparql.substr(" STR:COUNT-SUB 0 T=
+   sql STR:LEN ;
+
+: FILTER-LEN ( str str str n ^ALLOC:allocator -- n )
+   {: open:str close:str tail:str k:n al:^ :}
+   al 0 [type] u8 VEC:NEW {: q:^ :}
+   open close tail k q NEST-FILTER  q al NATIVE-LEN ;
+
+: CHAIN-LEN ( str str n ^ALLOC:allocator -- n )
+   {: open:str close:str k:n al:^ :}
+   al 0 [type] u8 VEC:NEW {: q:^ :}
+   open close k q NEST-CHAIN  q al NATIVE-LEN ;
+
+\ Lengths at 6, 7 and 8 levels grow by the same amount at each.
+: EVEN-GROWTH ( n n n -- ) {: six:n seven:n eight:n :}
+   eight seven -  seven six -  T= ;
+
+: FILTER-GROWTH ( str str str ^ALLOC:allocator -- )
+   {: open:str close:str tail:str al:^ :}
+   open close tail 6 al FILTER-LEN  open close tail 7 al FILTER-LEN
+   open close tail 8 al FILTER-LEN  EVEN-GROWTH ;
+
+: CHAIN-GROWTH ( str str ^ALLOC:allocator -- )
+   {: open:str close:str al:^ :}
+   open close 6 al CHAIN-LEN  open close 7 al CHAIN-LEN
+   open close 8 al CHAIN-LEN  EVEN-GROWTH ;
+
+\ Nests of xsd:integer and of SUBSTR from 1 of a text column, a FILTER's
+\ operand or a chain of BINDs, write each level's operand once: the
+\ statement grows linearly in the depth.
+: TEST-NATIVE-NEST ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   s" <http://www.w3.org/2001/XMLSchema#integer>(" {: cast:str :}
+   s" a FILTER of nested xsd:integer grows linearly" T-LABEL
+   cast s" )" s"  > 3" al FILTER-GROWTH
+   s" a BIND chain of xsd:integer grows linearly" T-LABEL
+   cast s" )" al CHAIN-GROWTH
+   s" a FILTER of nested SUBSTR grows linearly" T-LABEL
+   s" SUBSTR(" s" , 1)" s"  = 'a'" al FILTER-GROWTH
+   s" a BIND chain of SUBSTR grows linearly" T-LABEL
+   s" SUBSTR(" s" , 1)" al CHAIN-GROWTH ;
+
 \ Objects: t.c's a `cols` of an id and a text column, then the tail.
 : COLS-STORE ( str ^ALLOC:allocator -- str ) {: tail:str al:^ :}
    al 0 [type] u8 VEC:NEW {: out:^ :}
@@ -3848,7 +3917,7 @@ HEAVY-SLICE-READ
    [: TEST-ROOTED ;] ARENA:WITH [: TEST-ORDER-NATIVE ;] ARENA:WITH
    [: TEST-BOOLEAN-NATIVE ;] ARENA:WITH [: TEST-ORDER-SPREAD ;] ARENA:WITH
    [: TEST-TEXT-NATIVE ;] ARENA:WITH [: TEST-TEXT-NEST ;] ARENA:WITH
-   [: TEST-GENERIC-NEST ;] ARENA:WITH
+   [: TEST-GENERIC-NEST ;] ARENA:WITH [: TEST-NATIVE-NEST ;] ARENA:WITH
    [: TEST-STR-NATIVE ;] ARENA:WITH
    [: TEST-SCALAR-NATIVE ;] ARENA:WITH [: TEST-SELECT-NATIVE ;] ARENA:WITH
    [: TEST-AGGREGATE-VALUES ;] ARENA:WITH
