@@ -161,6 +161,23 @@ variable STR-TEST-BUF2-LEN
    s" " STR-TEST-COMMA s" " 1 STR-EACH-CHECK
    s" a-b,c" STR-TEST-DASH s" a|b,c" 2 STR-EACH-CHECK ;
 
+\ The before text also starts at the given text's first byte.
+: STR-CUT-CHECK ( str n str str bool -- )
+   {: s:str c:n exp-before:str exp-after:str exp-ok:bool :}
+   s c STR:CUT {: before:str after:str ok:bool :}
+   before exp-before STR-ASSERT$
+   after exp-after STR-ASSERT$
+   ok bool>n exp-ok bool>n STR-ASSERT=
+   before STR:DATA s STR:DATA = STR-ASSERT ;
+
+: STR-TEST-CUT ( -- )
+   s" ,ab" STR-TEST-COMMA s" " s" ab" STR:TRUE STR-CUT-CHECK
+   s" ab," STR-TEST-COMMA s" ab" s" " STR:TRUE STR-CUT-CHECK
+   s" a,b" STR-TEST-COMMA s" a" s" b" STR:TRUE STR-CUT-CHECK
+   s" a,b,c" STR-TEST-COMMA s" a" s" b,c" STR:TRUE STR-CUT-CHECK
+   s" abc" STR-TEST-COMMA s" abc" s" " STR:FALSE STR-CUT-CHECK
+   s" " STR-TEST-COMMA s" " s" " STR:FALSE STR-CUT-CHECK ;
+
 : STR-TEST-PARSE ( -- )
    s" 12345" 12345 STR:TRUE STR-PARSE-CHECK
    s" -456" -456 STR:TRUE STR-PARSE-CHECK
@@ -391,6 +408,7 @@ STR-TEST-BUFFER
 STR-TEST-SPLIT
 STR-TEST-SLICE
 STR-TEST-EACH-SPLIT
+STR-TEST-CUT
 STR-TEST-PARSE
 STR-TEST-PARSE-OPTION
 STR-TEST-HEX-DIGIT

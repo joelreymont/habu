@@ -96,6 +96,16 @@ create MIN-I64$ 57 c, 50 c, 50 c, 51 c, 51 c, 55 c, 50 c, 48 c, 51 c, 54 c, 56 c
       swap q execute
    repeat 2drop ;
 
+\ The text before the first byte c and the text after it, and whether the
+\ text holds c; without c, the whole text, an empty text and false.
+: CUT ( str n -- str str bool )
+   {: s:str c:n :}
+   s c 0 SPLIT-NEXT drop {: before:str next:n :}
+   next s STR:LEN > if
+      before s STR:DATA s STR:LEN + 0 >str FALSE exit
+   then
+   before s next s STR:LEN next - SLICE TRUE ;
+
 : DIGIT? ( n -- bool )
    dup ZERO 1- > swap ZERO BASE + < and ;
 
