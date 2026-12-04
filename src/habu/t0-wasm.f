@@ -428,6 +428,13 @@ LEB-MOST BUFFER: LEB-ROOM             \ a shortest LEB before it is appended
 : FFLAG ( vreg vreg vreg fcc -- ) {: d:vreg a:vreg b:vreg c:fcc :}
    0 I64,  a FGET,  b FGET,  d c FCC-CODE FLAG-END ;
 
+: INT>FLOAT ( vreg vreg -- ) {: d:vreg s:vreg :}
+   s GET-REG  OP-F64-CONVERT-I64-S B,  d FSET, ;
+
+\ The truncation saturates at both ends and answers 0 for a NaN.
+: FLOAT>INT ( vreg vreg -- ) {: d:vreg s:vreg :}
+   s FGET,  OP-MISC B,  MISC-I64-TRUNC-SAT-F64-S U32,  d SET-REG ;
+
 \ ---- memory ------------------------------------------------------------------
 \ A cell's value vreg is of either class; a narrower one's is integer.
 : LOAD ( vreg vreg width -- ) {: d:vreg a:vreg w:width :}
@@ -757,6 +764,8 @@ LEB-MOST BUFFER: LEB-ROOM             \ a shortest LEB before it is appended
    ['] IMM? k EMIT-IMM?-XT !
    ['] FOP k EMIT-FOP-XT !
    ['] FFLAG k EMIT-FFLAG-XT !
+   ['] INT>FLOAT k EMIT-S>F-XT !
+   ['] FLOAT>INT k EMIT-F>S-XT !
    ['] LOAD k EMIT-LOAD-XT !
    ['] STORE k EMIT-STORE-XT !
    ['] CALL k EMIT-CALL-XT !

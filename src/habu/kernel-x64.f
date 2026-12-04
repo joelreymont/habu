@@ -33,6 +33,7 @@ require src/habu/crash-x64.f
 require src/habu/data-claims.f
 require src/habu/code-span.f
 require src/arch/x86-64/asm.f
+require src/arch/x86-64/float.f
 require src/arch/x86-64/icode.f
 require src/arch/x86-64/rt.f
 HB-TARGET-LINUX? [if]
@@ -4332,7 +4333,6 @@ public
 private
 
 $8000000000000000 constant SIGN-BIT     \ a double's sign
-$43DFFFFFFFFFFFFF constant REALINT-TOP  \ every double above it is 2^63 or more
 
 : POKE, ( r64 n -- ) {: r:r64 depth:n :}
    r DSP depth 1+ CELL * negate MEM-OFF ASM-SINK ENC-MOV-MR ;
@@ -4427,18 +4427,9 @@ $43DFFFFFFFFFFFFF constant REALINT-TOP  \ every double above it is 2^63 or more
    C-E RAX SET8,  C-NP RCX SET8,
    RAX RCX ASM-SINK ENC-AND-RR  RAX BYTE>FLAG,  RAX TOP!, ;
 
-\ ( a -- n ): habu1.f's fcvtzs, which truncates toward zero, saturates at both
-\ ends and answers 0 for a NaN. cvttsd2si answers MIN-N past either end and
-\ for a NaN: a double above REALINT-TOP flips it to MAX-N, and a NaN, unordered
-\ with itself, takes zero.
 : F>S-BODY ( -- )
    RAX 0 PEEK,  XMM0 RAX ASM-SINK ENC-MOVQ-XR
-   RCX REALINT-TOP IMM64,  XMM1 RCX ASM-SINK ENC-MOVQ-XR
-   RAX XMM0 ASM-SINK ENC-CVTTSD2SI-RR
-   XMM0 XMM1 ASM-SINK ENC-UCOMISD-RR  C-A RCX FLAG,  RAX RCX ASM-SINK ENC-XOR-RR
-   RCX ZERO-REG,
-   XMM0 XMM0 ASM-SINK ENC-UCOMISD-RR  C-P RAX RCX ASM-SINK ENC-CMOVCC
-   RAX TOP!, ;
+   RAX XMM0 RCX XMM1 ASM-SINK X64FLOAT:ENC-FLOAT>INT  RAX TOP!, ;
 
 : STORE-BODY ( -- )
    RCX POP,  RAX POP,

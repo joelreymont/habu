@@ -567,6 +567,11 @@ variable LINKED                       \ nonzero once this unit calls
 : FMUL-ADD ( vreg vreg vreg -- ) {: d:vreg a:vreg z:vreg :}
    d DREG d DREG a DREG z DREG ENC-FMADD W ;
 
+\ scvtf rounds to nearest, ties to even; fcvtzs truncates, saturates at both
+\ ends and answers 0 for a NaN.
+: INT>FLOAT ( vreg vreg -- ) {: d:vreg s:vreg :}  d DREG s REG ENC-SCVTF W ;
+: FLOAT>INT ( vreg vreg -- ) {: d:vreg s:vreg :}  d REG s DREG ENC-FCVTZS W ;
+
 \ Each condition is false on fcmp's unordered flags, NZCV 0011.
 : FCC-COND ( fcc -- n )
    MATCH fcc
@@ -822,6 +827,8 @@ variable LINKED                       \ nonzero once this unit calls
    ['] FOP k EMIT-FOP-XT !
    ['] FFLAG k EMIT-FFLAG-XT !
    ['] FMUL-ADD k EMIT-FMA-XT !
+   ['] INT>FLOAT k EMIT-S>F-XT !
+   ['] FLOAT>INT k EMIT-F>S-XT !
    ['] LOAD k EMIT-LOAD-XT !
    ['] STORE k EMIT-STORE-XT !
    ['] TOR k EMIT-TOR-XT !

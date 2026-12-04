@@ -278,8 +278,8 @@ $3A constant COLON-B
    ns s" /mod" STR:= IF a b PRIM-REF:DIVREM EXIT THEN
    s" divmod reference" ns NO-ARM ;
 
-\ RRR-R, RR-R, RR-F, R-R and R-F cast a double's bits, reaching infinities, NaN
-\ and signed zeros; with no reference case, the shapes run the primitive alone.
+\ RRR-R, RR-R, RR-F, R-R, R-F and R-N cast a double's bits, reaching infinities,
+\ NaN and signed zeros; with no reference case, they run the primitive alone.
 : RR-R-PRIM ( n n str -- n ) {: a:n b:n ns:str :}
    a IEEE754:BITS>F64 b IEEE754:BITS>F64 {: x:r y:r :}
    ns s" f+" STR:= IF x y f+ IEEE754:F64>BITS EXIT THEN
@@ -311,6 +311,10 @@ $3A constant COLON-B
    ns s" f0<" STR:= IF x f0< B>N EXIT THEN
    ns s" f0=" STR:= IF x f0= B>N EXIT THEN
    s" predicate bits" ns NO-ARM ;
+
+: R-N-PRIM ( n str -- n ) {: a:n ns:str :}
+   ns s" f>s" STR:= IF a IEEE754:BITS>F64 f>s EXIT THEN
+   s" integer bits" ns NO-ARM ;
 
 \ A rejection is pinned by its code, the reference's held to the same; each arm
 \ drops what the body left, so a wrong answer fails the code comparison.
@@ -486,6 +490,10 @@ parses: CASES 1
 : R-F ( n n -- ) {: a:n want:n :}
    BITS-CASE+
    LBL-PRIM a SUBJ$ R-F-PRIM want T= ;
+
+: R-N ( n n -- ) {: a:n want:n :}
+   BITS-CASE+
+   LBL-PRIM a SUBJ$ R-N-PRIM want T= ;
 
 : FF-F ( n n n -- ) {: a:n b:n want:n :}
    CASE+

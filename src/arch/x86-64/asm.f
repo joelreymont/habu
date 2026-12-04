@@ -583,9 +583,7 @@ public
    $A9 s EMIT-B
    3 dn an MODRM s EMIT-B ;
 
-\ Hardware conversions only: range/NaN handling for Habu's realint belongs to
-\ lowering (src/compiler/native/select-x64.f EMIT-REALINT), not this byte
-\ encoder.
+\ cvttsd2si answers MIN-N past either end and for a NaN.
 : ENC-CVTSI2SD-RR ( xmm r64 ^VEC:vector<u8> -- ) {: d:xmm sr:r64 s:^ :}
    $F2 W64 $0F2A d XMM>N sr R64>N s SSE-RR ;
 : ENC-CVTTSD2SI-RR ( r64 xmm ^VEC:vector<u8> -- ) {: d:r64 sr:xmm s:^ :}

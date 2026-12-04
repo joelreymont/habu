@@ -52,6 +52,7 @@ require src/lib/vector.f
 require src/habu/layout.f
 require src/habu/stack-abi.f
 require src/arch/x86-64/asm.f
+require src/arch/x86-64/float.f
 require src/compiler/target.f
 require src/compiler/native/emission.f
 require src/compiler/native/callback-stub.f
@@ -684,6 +685,12 @@ DYNAMIC-BUFFER BR-AHEAD n             \ the AHEAD each forward branch carries
 : FMUL-ADD ( vreg vreg vreg -- ) {: d:vreg a:vreg z:vreg :}
    d XREG a XREG z XREG SINK ENC-VFMADD213SD-RR ;
 
+: INT>FLOAT ( vreg vreg -- ) {: d:vreg s:vreg :}
+   d XREG s REG SINK ENC-CVTSI2SD-RR ;
+
+: FLOAT>INT ( vreg vreg -- ) {: d:vreg s:vreg :}
+   d REG s XREG RAX XMM0 SINK X64FLOAT:ENC-FLOAT>INT ;
+
 \ d's low byte where c holds for ucomisd x, y. An unordered pair sets ZF, PF
 \ and CF, so A and AE are false when either is a NaN.
 : FSET ( xmm xmm condition vreg -- ) {: x:xmm y:xmm c:condition d:vreg :}
@@ -994,6 +1001,8 @@ DYNAMIC-BUFFER BR-AHEAD n             \ the AHEAD each forward branch carries
    ['] FOP k EMIT-FOP-XT !
    ['] FFLAG k EMIT-FFLAG-XT !
    ['] FMUL-ADD k EMIT-FMA-XT !
+   ['] INT>FLOAT k EMIT-S>F-XT !
+   ['] FLOAT>INT k EMIT-F>S-XT !
    ['] LOAD k EMIT-LOAD-XT !
    ['] STORE k EMIT-STORE-XT !
    ['] CALL k EMIT-CALL-XT !

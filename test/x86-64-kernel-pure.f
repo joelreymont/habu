@@ -71,11 +71,11 @@ TYPED-VARIABLE FLOATS bool              \ set while the float sets run
 \ A case pushes its inputs, calls the row, pops each answer against its column
 \ and checks the data stack is back where it was. A float case converts through
 \ the kernel's `s>f` and `f>s` rows, as prim-parity.f's arms do, except where
-\ that row is the subject and in the bit shapes RR-R, RR-F, R-R and R-F. The
-\ checks outnumber the statuses numbered from FIRST-CASE, so each dies through
-\ the kernel's `die` row naming its subject and case (X64HARNESS:CHECK-RCX,). A
-\ pointer column is a byte offset into the fixture, the harness's DATA scratch
-\ cells; a flag column's 1 is the all-ones cell.
+\ that row is the subject and in the bit shapes RR-R, RR-F, R-R, R-F and R-N.
+\ The checks outnumber the statuses numbered from FIRST-CASE, so each dies
+\ through the kernel's `die` row naming its subject and case
+\ (X64HARNESS:CHECK-RCX,). A pointer column is a byte offset into the fixture,
+\ the harness's DATA scratch cells; a flag column's 1 is the all-ones cell.
 : CHECK, ( -- ) CASE$ X64HARNESS:CHECK-RCX, ;
 
 : WANT ( n -- ) {: v:n :}  0 G-POP  v RCX!  CHECK, ;
@@ -196,6 +196,9 @@ parses: CASES 1
 
 : R-F ( n n -- ) {: a:n want:n :}
    CASE+  a N,  ROW  want FLAG WANT  SETTLED ;
+
+: R-N ( n n -- ) {: a:n want:n :}
+   CASE+  a N,  ROW  want WANT  SETTLED ;
 
 : FF-F ( n n n -- ) {: a:n b:n want:n :}
    CASE+  a FLAG N, b FLAG N,  ROW  want FLAG WANT  SETTLED ;

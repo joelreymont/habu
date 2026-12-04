@@ -337,8 +337,9 @@ variable DEAD                        \ nonzero: the fallthrough is unreachable
 \ a float operation's operands are float vregs, an `@` of a cell the checker
 \ filed as a float (FLOAT-CELL?) loads into one, the words that move a whole
 \ cell (a shuffle, a spill, a local's bind and read, a store's value) take the
-\ class the entry has, and every other operation wants integer. A guess costs
-\ at most one EMIT-MOV when wrong, never a wrong value. A fill from memory goes
+\ class the entry has, `s>f` answers a float vreg and `f>s` takes one, and
+\ every other operation wants integer. A guess costs at most one EMIT-MOV when
+\ wrong, never a wrong value. A fill from memory goes
 \ to the class the consumer wants, and a moving word's to integer, except that a
 \ fill landing in a float vreg of the open structure's layout keeps it (STEER),
 \ and a float bind's fill goes to float (BIND-CELLS).
@@ -1071,6 +1072,15 @@ variable PENDING
 
 \ Against +0.0, whose bits are zero: -0.0 equals it and is not below it.
 : FCMP0 ( fcc -- ) 0 PUSH-CONST FCMP2 ;
+
+\ `s>f` (fl true) takes an integer vreg to a float one, `f>s` a float vreg to
+\ an integer one (THE CLASSES).
+: CONVERT ( bool -- ) {: fl:bool :}
+   1 fl 0= ENSURE-AS
+   TOP fl 0= MAT-AS  TOP REMOVE {: s:vreg :}
+   fl ALLOC {: d:vreg :}
+   fl if d s EMIT-S>F else d s EMIT-F>S then
+   d PUSH-REG ;
 
 \ ---- opening and closing structures ------------------------------------------
 : CS-PUSH ( n n -- ) {: kind:n loc:n :}
@@ -2028,6 +2038,7 @@ variable THROW-REC                   \ throw's
    s" span>" 75 OP-MAP  s" >span" 76 OP-MAP  s" atomic@" 77 OP-MAP
    s" atomic!" 78 OP-MAP  s" atomic-u32@" 79 OP-MAP  s" atomic-u32!" 80 OP-MAP
    s" atomic-add" 81 OP-MAP  s" atomic-cas" 82 OP-MAP  s" fence" 83 OP-MAP
+   s" s>f" 84 OP-MAP  s" f>s" 85 OP-MAP
    s" catch" SEEDED CATCH-REC !  s" throw" SEEDED THROW-REC ! ;
 
 : MAP-OPS ( -- ) OP-MAPPED @ 0= if OPS-MAP then ;
@@ -2320,6 +2331,8 @@ DYNAMIC-BUFFER HOP-SLOT n
       81 of a CELL1 FETCH-ADD2 true endof
       82 of a CELL1 CAS3 true endof
       83 of EMIT-FENCE true endof
+      84 of a CELL1 true CONVERT true endof
+      85 of a CELL1 false CONVERT true endof
       NO-INLINE
    endcase ;
 

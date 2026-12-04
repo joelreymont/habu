@@ -6,7 +6,7 @@
 
 \ A runner includes the file (never require) with CASES, ;CASES and the shapes
 \ RRR-R ( n n n n -- ), NN-N NN-F RR-R RR-F ( n n n -- ) and N-N N-F R-R R-F
-\ ( n n -- ) in scope; NN-N, NN-F, N-N and N-F mean what they mean in
+\ R-N ( n n -- ) in scope; NN-N, NN-F, N-N and N-F mean what they mean in
 \ prim-cases.f.
 
 \ RRR-R, RR-R and R-R cases are a double's bits in and out. A NaN answer is
@@ -14,6 +14,7 @@
 \ operation makes or passes has the target's sign and payload (docs/xcomp.md
 \ "The NaN an operation makes"); every other answer is checked by its bits.
 \ RR-F cases are two doubles' bits in and a flag out, R-F cases one double's.
+\ R-N cases are a double's bits in and an integer out, checked by its bits.
 
 0 CASES f+
            3           4                   7  NN-N
@@ -157,4 +158,9 @@ $7FF0000000000000                 0 $3FF0000000000000 $7FF8000000000000  RRR-R
 0 CASES f>s
            7                               7  N-N
           -7                              -7  N-N
+  $C00599999999999A                       -2  R-N
+  $43DFFFFFFFFFFFFF        $7FFFFFFFFFFFFC00  R-N
+  $43E0000000000000                    MAX-N  R-N
+  $FFF0000000000000                    MIN-N  R-N
+  $7FF8000000000000                        0  R-N
 ;CASES
