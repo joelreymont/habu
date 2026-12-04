@@ -11,6 +11,8 @@
 \ between used blocks; the bar heap <= libc is judged on `heap`. The task rows
 \ time `heap`'s path on each task's own heap.
 
+\ THREAD-CPU-NS moves in 15.625 ms ticks on Windows.
+HB-TARGET-WINDOWS? 0= ?TARGET
 require src/lib/time-cpu.f
 require src/lib/array.f
 require tools/lint/text.f

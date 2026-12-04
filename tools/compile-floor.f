@@ -3,6 +3,8 @@
 \   a larger trivial-t0 mean, E-FLOOR-EXCEEDED. One line, us per definition:
 \   floor: trivial-t0 <us> least-trivial-t0 <us>
 
+\ THREAD-CPU-NS moves in 15.625 ms ticks on Windows.
+HB-TARGET-WINDOWS? 0= ?TARGET
 require src/lib/error.f
 require src/lib/string.f
 require src/lib/fmt.f

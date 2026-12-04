@@ -13,7 +13,7 @@
 \ is a type fault and a surplus a depth fault; one over an open input (a
 \ quotation's or an unsigned definition's) prints its found row over the cells
 \ it would take, so it is a type fault too, while one over a row the signature
-\ declares is a missing value. The tokens after a rejection check in CPU time
+\ declares is a missing value. The tokens after a rejection check in time
 \ linear in their count. A rejection ends the load, so each rejected text runs
 \ in a child; the deepest are stored rows (`defer`). A packet is read in this
 \ process. An effect split by line breaks and tabs loads, and an unknown type
@@ -30,6 +30,7 @@ require src/lib/test/subject.f
 require src/lib/test/ending.f
 require src/lib/test/rejection-text.f
 require tools/gate-json-assert-core.f
+require src/lib/time.f
 require src/lib/time-cpu.f
 require src/lib/process.f
 require src/habu/verify-source.f
@@ -129,11 +130,16 @@ TYPED-VARIABLE SRC-U len
    SRC-RESET  s" SN-STRAY ( bool -- ) IF 1 THEN" S+  s"  1 drop" k S+N ;
 
 
-\ This thread's CPU nanoseconds for one quiet check of k pairs, which rejects.
+\ Thread CPU nanoseconds; on Windows wall nanoseconds, because its thread CPU
+\ clock moves in 15.625 ms ticks, coarser than a check of 1000 pairs.
+HB-TARGET-WINDOWS? [if] : STRAY-CLOCK ( -- n ) TIME:MONO-NS ; [then]
+HB-TARGET-WINDOWS? 0= [if] : STRAY-CLOCK ( -- n ) TIME:THREAD-CPU-NS ; [then]
+
+\ STRAY-CLOCK nanoseconds for one quiet check of k pairs, which rejects.
 : STRAY-NS ( n -- n )
    STRAY-THEN
-   TIME:THREAD-CPU-NS  SRC$ CHECK-QUIET-CANDIDATE! VERDICT-REJECTED T=
-   TIME:THREAD-CPU-NS swap - ;
+   STRAY-CLOCK  SRC$ CHECK-QUIET-CANDIDATE! VERDICT-REJECTED T=
+   STRAY-CLOCK swap - ;
 
 \ A 23-parameter family nested k deep in its last slot, a word whose input it
 \ is and a caller with the same input.
@@ -322,7 +328,7 @@ public
    S\" \"code\":\"E-MISMATCH\"" S\" \"token\":\"THEN\""
    S\" \"message\":\"the if arm changes the stack's depth\"" VERDICT-REJECTED PACKET-HAS
    s" the tokens after a rejection check in time linear in their count" T-LABEL
-   \ Eight times the tokens takes about 8 times the CPU time when each token's
+   \ Eight times the tokens takes about 8 times the time when each token's
    \ cost is bounded, and up to 64 when it grows with the tokens before it.
    1000 STRAY-NS {: small:n :}   8000 STRAY-NS {: big:n :}
    big  small 24 *  < TTRUE

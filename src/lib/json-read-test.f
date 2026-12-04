@@ -8,6 +8,7 @@ require src/lib/memory.f
 require src/lib/ffi-abi.f
 require src/lib/log.f
 require src/lib/test/assert.f
+require src/lib/time.f
 require src/lib/time-cpu.f
 require src/lib/json.f
 require src/lib/reason.f
@@ -1218,13 +1219,17 @@ TYPED-VARIABLE JRT-NUM-D ^VEC:vector<u8>
    0 100000 JRT-DIGIT-1 JRT-DEEP-ONE$
    200001 100000 JRT-DIGIT-2 JRT-DEEP-ONE$ JSON:VALUE= TFALSE ;
 
-\ The least of five VALUE= calls on each pair of equal texts, in this thread's CPU nanoseconds, so
-\ descheduling adds nothing.
+\ Thread CPU nanoseconds, so descheduling adds nothing; on Windows wall nanoseconds, because
+\ its thread CPU clock moves in 15.625 ms ticks, coarser than a round of a few ms.
+HB-TARGET-WINDOWS? [if] : JRT-NS ( -- n ) TIME:MONO-NS ; [then]
+HB-TARGET-WINDOWS? 0= [if] : JRT-NS ( -- n ) TIME:THREAD-CPU-NS ; [then]
+
+\ The least of five VALUE= calls on each pair of equal texts, in JRT-NS nanoseconds.
 : JRT-EQ-ROUNDS ( str str str str -- n n )
    {: a:str b:str c:str d:str :}
    MEM-MAX-N MEM-MAX-N  5 0 ?do
-      swap  TIME:THREAD-CPU-NS  a b JSON:VALUE= TTRUE  TIME:THREAD-CPU-NS swap -  min
-      swap  TIME:THREAD-CPU-NS  c d JSON:VALUE= TTRUE  TIME:THREAD-CPU-NS swap -  min
+      swap  JRT-NS  a b JSON:VALUE= TTRUE  JRT-NS swap -  min
+      swap  JRT-NS  c d JSON:VALUE= TTRUE  JRT-NS swap -  min
    loop ;
 
 HB-TARGET-LINUX? [if]
