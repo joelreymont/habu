@@ -58,7 +58,8 @@ ENUM relation equal unequal less less-equal greater greater-equal ;ENUM
 \ literal's value, a pair's key as a JSON string. hidden: a pair a later
 \ pair of the same key replaces. step: a slice's, 1 when none is given.
 \ builtin: the function a call names, once COMPILE has found it. offset:
-\ a call's, the byte offset of its function's name in the text.
+\ the byte offset in the text of a call's function name or of a
+\ comparison's operator.
 STRUCTURE node DERIVE addr
    FIELD kind kind
    FIELD a ^node

@@ -198,28 +198,30 @@ private
 
 \ ---- order ----------------------------------------------------------------
 
-\ Rejects a number past the range its arithmetic holds, which e names.
-: RANGE-REJECT ( str -- ) {: e:str :}
-   REASON:OPEN  REASON:EXPECTED  e REASON:APPEND
+\ Rejects a number past the range its arithmetic holds, which e names,
+\ at the node whose operation it fails.
+: RANGE-REJECT ( ^node str -- ) {: nd:^ e:str :}
+   nd NODE-OFFSET @ OPEN-AT  REASON:EXPECTED  e REASON:APPEND
    s" , found one past it" REASON:APPEND
    E-INVALID-VALUE REASON:STOP ;
 
 \ A number whose exponent no cell holds has no order here.
-: UNORDERED ( -- n ) s" a number whose exponent a cell holds" RANGE-REJECT ;
+: UNORDERED ( ^node -- n )
+   s" a number whose exponent a cell holds" RANGE-REJECT ;
 
-: NUMBER-ORDER ( str str -- n )
-   JSON:NUMBER-COMPARE MATCH option
+: NUMBER-ORDER ( ^node str str -- n ) {: nd:^ a:str b:str :}
+   a b JSON:NUMBER-COMPARE MATCH option
       some OF ENDOF
-      none OF UNORDERED ENDOF
+      none OF nd UNORDERED ENDOF
    ;MATCH ;
 
 \ 0 when the texts hold one value, else 1. JSON:VALUE= reads a number whose
 \ exponent no cell holds as no value, as NUMBER-ORDER does.
-: DIFFERS ( str str -- n ) {: a:str b:str :}
+: DIFFERS ( ^node str str -- n ) {: nd:^ a:str b:str :}
    [: a b JSON:VALUE= ;] catch {: same code:n :}
    code 0= if same if 0 else 1 then exit then
    code E-JSON-READ-NUMBER <> if code throw then
-   UNORDERED ;
+   nd UNORDERED ;
 
 \ What a key is compared by: a number's lexeme, a string's decoded bytes.
 : KEY-TEXTS ( ^engine ^VEC:vector<JSON:value> -- ^VEC:vector<str> )
@@ -232,29 +234,30 @@ private
    loop
    texts ;
 
-\ -1, 0 or 1 as key i is below, equal to or above key j.
-: KEY-ORDER ( n n ^VEC:vector<str> bool -- n )
-   {: i:n k:n texts:^ num:bool :}
+\ -1, 0 or 1 as key i is below, equal to or above key j, for the call.
+: KEY-ORDER ( n n ^node ^VEC:vector<str> bool -- n )
+   {: i:n k:n call:^ texts:^ num:bool :}
    texts i VEC:AT @  texts k VEC:AT @ {: a:str b:str :}
-   num if a b NUMBER-ORDER exit then
+   num if call a b NUMBER-ORDER exit then
    a b STR:< if -1 exit then
    b a STR:< if 1 exit then
    0 ;
 
 \ The index of the first greatest key when sign is 1, least when -1.
-: BEST ( ^VEC:vector<str> bool n -- n ) {: texts:^ num:bool sign:n :}
+: BEST ( ^node ^VEC:vector<str> bool n -- n )
+   {: call:^ texts:^ num:bool sign:n :}
    0  texts VEC:COUNT 1 ?do
-      i over texts num KEY-ORDER sign = if drop i then
+      i over call texts num KEY-ORDER sign = if drop i then
    loop ;
 
 \ The elements in their keys' order, equal keys in the elements' order.
-: SORTED ( ^engine ^VEC:vector<JSON:value> ^VEC:vector<str> bool
-   -- JSON:value ) {: g:^ vs:^ texts:^ num:bool :}
+: SORTED ( ^engine ^node ^VEC:vector<JSON:value> ^VEC:vector<str> bool
+   -- JSON:value ) {: g:^ call:^ vs:^ texts:^ num:bool :}
    g ENGINE-ARENA @ ARENA:ALLOCATOR 0 [type] n VEC:NEW {: order:^ :}
    vs VEC:COUNT 0 ?do i order VEC:PUSH ! loop
    order VEC:COUNT 0= if g vs LIST exit then
    order 0 VEC:AT  order VEC:COUNT
-   [: texts num KEY-ORDER 0< ;] SORT:STABLE-SORT!
+   [: call texts num KEY-ORDER 0< ;] SORT:STABLE-SORT!
    g s" [" OPEN-OUT {: out:^ :}
    order VEC:COUNT 0 ?do g vs  order i VEC:AT @  VEC:AT @ out ADD loop
    g out s" ]" CLOSED ;
@@ -281,22 +284,23 @@ private
    t STR:DATA c@ [char] - <> if v exit then
    t 1 t STR:LEN 1- STR:SLICE JSON:PARSE ;
 
-: OUT-OF-RANGE ( -- ) s" a number DECIMAL holds" RANGE-REJECT ;
+: OUT-OF-RANGE ( ^node -- ) s" a number DECIMAL holds" RANGE-REJECT ;
 
-\ Runs the DECIMAL work; a number DECIMAL rejects is out of range.
-: IN-RANGE ( [ -- ] -- )
-   catch {: c:n :}
+\ Runs the call's DECIMAL work; a number DECIMAL rejects is out of range.
+: IN-RANGE ( ^node [ -- ] -- ) {: call:^ work :}
+   work catch {: c:n :}
    c 0= if exit then
-   c DECIMAL:E-TEXT = c DECIMAL:E-OVERFLOW = or if OUT-OF-RANGE then
+   c DECIMAL:E-TEXT = c DECIMAL:E-OVERFLOW = or if call OUT-OF-RANGE then
    c throw ;
 
 : NEW-NUMBER ( ^engine -- ^DECIMAL:number )
    ENGINE-ARENA @ ARENA:ALLOCATOR DECIMAL:NEW ;
 
 \ The number the text writes, in the arena.
-: NUMBER-OF ( ^engine str -- ^DECIMAL:number ) {: g:^ t:str :}
+: NUMBER-OF ( ^engine ^node str -- ^DECIMAL:number )
+   {: g:^ call:^ t:str :}
    g NEW-NUMBER {: d:^ :}
-   [: t d DECIMAL:SET ;] IN-RANGE
+   call [: t d DECIMAL:SET ;] IN-RANGE
    d ;
 
 \ The number's text, in the arena.
@@ -307,22 +311,23 @@ private
 
 \ acc gains the number t, through tmp; a number DECIMAL rejects is out of
 \ range.
-: EXACT-ADD ( ^DECIMAL:number ^DECIMAL:number str -- )
-   {: acc:^ tmp:^ t:str :}
-   [: t tmp DECIMAL:SET  acc tmp DECIMAL:ADD ;] IN-RANGE ;
+: EXACT-ADD ( ^node ^DECIMAL:number ^DECIMAL:number str -- )
+   {: call:^ acc:^ tmp:^ t:str :}
+   call [: t tmp DECIMAL:SET  acc tmp DECIMAL:ADD ;] IN-RANGE ;
 
-: SUM-STEP ( JSON:value ^DECIMAL:number ^DECIMAL:number -- )
-   {: v acc:^ tmp:^ :}
-   acc tmp v JSON:TEXT$ EXACT-ADD ;
+: SUM-STEP ( JSON:value ^node ^DECIMAL:number ^DECIMAL:number -- )
+   {: v call:^ acc:^ tmp:^ :}
+   call acc tmp v JSON:TEXT$ EXACT-ADD ;
 
-\ The exact sum of an array of numbers.
-: ADDED ( ^engine JSON:value -- ^DECIMAL:number ) {: g:^ v :}
+\ The exact sum of an array of numbers, for the call.
+: ADDED ( ^engine ^node JSON:value -- ^DECIMAL:number )
+   {: g:^ call:^ v :}
    g NEW-NUMBER  g NEW-NUMBER {: acc:^ tmp:^ :}
-   v [: acc tmp SUM-STEP ;] JSON:EACH
+   v [: call acc tmp SUM-STEP ;] JSON:EACH
    acc ;
 
-: SUMMED ( ^engine JSON:value -- JSON:value ) {: g:^ v :}
-   g  g v ADDED  DECIMAL$ JSON:PARSE ;
+: SUMMED ( ^engine ^node JSON:value -- JSON:value ) {: g:^ call:^ v :}
+   g  g call v ADDED  DECIMAL$ JSON:PARSE ;
 
 \ The offset of a DECIMAL:TEXT+ text's point, its end when it has none.
 : POINT ( str -- n ) 0 [char] . [char] . SEEK ;
@@ -382,23 +387,24 @@ private
 
 \ The exact sum over the count, as PostgreSQL numeric's avg divides: to
 \ DIV-SCALE's decimals, half away from zero.
-: AVERAGE ( ^engine JSON:value -- JSON:value ) {: g:^ v :}
+: AVERAGE ( ^engine ^node JSON:value -- JSON:value ) {: g:^ call:^ v :}
    v COUNT-ITEMS {: count:n :}
    count 0= if g NULL exit then
-   g v ADDED {: acc:^ :}
-   g count FMT:INT$ NUMBER-OF {: by:^ :}
+   g call v ADDED {: acc:^ :}
+   g call count FMT:INT$ NUMBER-OF {: by:^ :}
    g acc DECIMAL$  count FMT:INT$  DIV-SCALE {: places:n :}
-   [: acc by places DECIMAL:DIV ;] IN-RANGE
+   call [: acc by places DECIMAL:DIV ;] IN-RANGE
    g acc DECIMAL$ TRIMMED JSON:PARSE ;
 
 \ ---- ceil and floor -------------------------------------------------------
 
 \ ceil when up is true, toward positive infinity at 0 decimals; else floor,
 \ the negated ceil of the negation.
-: ROUNDED ( ^engine JSON:value bool -- JSON:value ) {: g:^ v up:bool :}
-   g v JSON:TEXT$ NUMBER-OF {: d:^ :}
+: ROUNDED ( ^engine ^node JSON:value bool -- JSON:value )
+   {: g:^ call:^ v up:bool :}
+   g call v JSON:TEXT$ NUMBER-OF {: d:^ :}
    up 0= if d DECIMAL:NEGATE then
-   [: d 0 DECIMAL:CEIL ;] IN-RANGE
+   call [: d 0 DECIMAL:CEIL ;] IN-RANGE
    up 0= if d DECIMAL:NEGATE then
    g d DECIMAL$ JSON:PARSE ;
 
@@ -440,13 +446,16 @@ private
 \ ---- the functions --------------------------------------------------------
 
 \ Whether the element is the value of the text, and false to stop then.
-: HIT-STEP ( bool JSON:value str -- bool bool ) {: none:bool e want:str :}
-   e JSON:TEXT$ want DIFFERS 0= {: hit:bool :}
+: HIT-STEP ( bool JSON:value ^node str -- bool bool )
+   {: none:bool e call:^ want:str :}
+   call e JSON:TEXT$ want DIFFERS 0= {: hit:bool :}
    hit hit 0= ;
 
-: CONTAINS ( ^engine JSON:value JSON:value -- JSON:value ) {: g:^ v x :}
+: CONTAINS ( ^engine ^node JSON:value JSON:value -- JSON:value )
+   {: g:^ call:^ v x :}
    v JSON:ARRAY? if
-      g  false v [: x JSON:TEXT$ HIT-STEP ;] JSON:EACH-WHILE  BOOL exit
+      g  false v [: call x JSON:TEXT$ HIT-STEP ;]
+      JSON:EACH-WHILE  BOOL exit
    then
    x JSON:STRING? 0= if g false BOOL exit then
    g v DECODED  g x DECODED  STR:FIND-SUB MATCH option
@@ -539,16 +548,17 @@ private
    g out s" ]" CLOSED ;
 
 \ The greatest element when sign is 1, the least when -1; null for none.
-: EXTREME ( ^engine JSON:value n -- JSON:value ) {: g:^ v sign:n :}
+: EXTREME ( ^engine ^node JSON:value n -- JSON:value )
+   {: g:^ call:^ v sign:n :}
    g v ELEMENTS {: vs:^ :}
    vs VEC:COUNT 0= if g NULL exit then
    vs 0 VEC:AT @ JSON:NUMBER? {: num:bool :}
-   vs  g vs KEY-TEXTS num sign BEST  VEC:AT @ ;
+   vs  call g vs KEY-TEXTS num sign BEST  VEC:AT @ ;
 
-: SORT-OF ( ^engine JSON:value -- JSON:value ) {: g:^ v :}
+: SORT-OF ( ^engine ^node JSON:value -- JSON:value ) {: g:^ call:^ v :}
    g v ELEMENTS {: vs:^ :}
    vs VEC:COUNT 0= if v exit then
-   g vs  g vs KEY-TEXTS  vs 0 VEC:AT @ JSON:NUMBER?  SORTED ;
+   g call vs  g vs KEY-TEXTS  vs 0 VEC:AT @ JSON:NUMBER?  SORTED ;
 
 : TO-ARRAY ( ^engine JSON:value -- JSON:value ) {: g:^ v :}
    v JSON:ARRAY? if v exit then
@@ -594,38 +604,41 @@ private
    j VISIT-ELEMENTS @ {: vs:^ :}
    vs VEC:COUNT 0= if g NULL exit then
    j VISIT-NODE @  j VISIT-KEYS @  KEY-TYPES {: num:bool :}
-   vs  g j VISIT-KEYS @ KEY-TEXTS num sign BEST  VEC:AT @ ;
+   g j VISIT-KEYS @ KEY-TEXTS {: texts:^ :}
+   vs  j VISIT-NODE @ texts num sign BEST  VEC:AT @ ;
 
 : SORT-BY ( ^engine ^visit -- JSON:value ) {: g:^ j:^ :}
    j VISIT-NODE @  j VISIT-KEYS @  KEY-TYPES {: num:bool :}
-   g j VISIT-ELEMENTS @  g j VISIT-KEYS @ KEY-TEXTS  num SORTED ;
+   g j VISIT-NODE @  j VISIT-ELEMENTS @  g j VISIT-KEYS @ KEY-TEXTS  num
+   SORTED ;
 
 \ ---- the call -------------------------------------------------------------
 
 : APPLY ( ^engine ^visit -- JSON:value ) {: g:^ j:^ :}
    j 0 ARG {: a :}
-   j VISIT-NODE @ NODE-BUILTIN @ MATCH builtin
+   j VISIT-NODE @ {: call:^ :}
+   call NODE-BUILTIN @ MATCH builtin
       abs OF a ABSOLUTE ENDOF
-      avg OF g a AVERAGE ENDOF
-      ceil OF g a true ROUNDED ENDOF
-      contains OF g a j 1 ARG CONTAINS ENDOF
+      avg OF g call a AVERAGE ENDOF
+      ceil OF g call a true ROUNDED ENDOF
+      contains OF g call a j 1 ARG CONTAINS ENDOF
       ends-with OF g a j 1 ARG ENDS ENDOF
-      floor OF g a false ROUNDED ENDOF
+      floor OF g call a false ROUNDED ENDOF
       join OF g a j 1 ARG JOINED ENDOF
       keys OF g a KEYS-OF ENDOF
       length OF g a LENGTH-OF ENDOF
       map OF g j VISIT-KEYS @ LIST ENDOF
-      max OF g a 1 EXTREME ENDOF
+      max OF g call a 1 EXTREME ENDOF
       max-by OF g j 1 EXTREME-BY ENDOF
       merge OF g j VISIT-ITEMS @ MERGED ENDOF
-      min OF g a -1 EXTREME ENDOF
+      min OF g call a -1 EXTREME ENDOF
       min-by OF g j -1 EXTREME-BY ENDOF
       not-null OF g j VISIT-ITEMS @ FIRST-SOME ENDOF
       reverse OF g a REVERSE-OF ENDOF
-      sort OF g a SORT-OF ENDOF
+      sort OF g call a SORT-OF ENDOF
       sort-by OF g j SORT-BY ENDOF
       starts-with OF g a j 1 ARG STARTS ENDOF
-      sum OF g a SUMMED ENDOF
+      sum OF g call a SUMMED ENDOF
       to-array OF g a TO-ARRAY ENDOF
       to-number OF g a TO-NUMBER ENDOF
       to-string OF g a TO-STRING ENDOF

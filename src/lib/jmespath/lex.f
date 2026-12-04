@@ -102,6 +102,16 @@ ARENA SOURCES source
 : TOKEN-REJECT ( ^source ^token str -- ) {: s:^ k:^ e:str :}
    s k TOKEN-OFFSET @ k TOKEN-LEN @ e REJECT ;
 
+\ Rejects the token as TOKEN-REJECT does, then `; within it, ` and why,
+\ the JSON reader's text about the token's bytes.
+: WITHIN-REJECT ( ^source ^token str str -- ) {: s:^ k:^ e:str why:str :}
+   k TOKEN-OFFSET @ {: at:n :}
+   at OPEN-AT
+   REASON:EXPECTED e REASON:APPEND
+   REASON:FOUND s at k TOKEN-LEN @ PUT-FOUND
+   s" ; within it, " REASON:APPEND  why REASON:APPEND
+   E-SYNTAX REASON:STOP ;
+
 \ ---- characters -----------------------------------------------------------
 
 : WS? ( n -- bool ) {: b:n :}
@@ -160,17 +170,14 @@ ARENA SOURCES source
       b [char] \ = if 2 + else 1+ then
    repeat ;
 
-: JSON-CODE? ( n -- bool ) {: code:n :}
-   code E-JSON-READ-LAST >= code E-JSON-READ-FIRST <= and
-   code JSON:E-MEMBER = or ;
-
 \ The text copied into the compile's arena and read as the token's JSON
 \ value; a text that is no JSON value is rejected, e the expected text.
 : READ-VALUE ( ^source ^token str str -- ) {: s:^ k:^ t:str e:str :}
    t s SOURCE-ARENA @ ARENA:COPY {: kept:str :}
    [: kept JSON:PARSE k TOKEN-VALUE ! ;] catch {: code:n :}
+   code REASON:TEXT$ {: why:str :}
    code 0= if exit then
-   code JSON-CODE? if s k e TOKEN-REJECT then
+   code JSON:INPUT-FAULT? if s k e why WITHIN-REJECT then
    code throw ;
 
 : LEX-QUOTED ( ^source n -- n ) {: s:^ i:n :}

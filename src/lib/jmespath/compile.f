@@ -41,8 +41,9 @@ ENUM action DERIVE eq nud deliver operator done ;ENUM
 
 \ power: an expression's binding power. left: the node made so far; for a
 \ multi-list, multi-hash or call, the node its elements join. cond: a
-\ filter's condition. kind and relation: the node binary makes. last: the
-\ element joined last; count: the elements joined.
+\ filter's condition. kind, relation and offset: the node binary makes,
+\ offset an infix operator's. last: the element joined last; count: the
+\ elements joined.
 STRUCTURE frame DERIVE addr
    FIELD pending pending
    FIELD outer ^frame
@@ -51,6 +52,7 @@ STRUCTURE frame DERIVE addr
    FIELD cond ^node
    FIELD kind kind
    FIELD relation relation
+   FIELD offset n
    FIELD last ^node
    FIELD count n
 ;STRUCTURE
@@ -365,6 +367,7 @@ ARENA PARSERS parser
    p PENDING-BINARY left PUSH-LEFT {: f:^ :}
    k f FRAME-KIND !
    op TOKEN-RELATION @ f FRAME-RELATION !
+   op TOKEN-OFFSET @ f FRAME-OFFSET !
    p op TOKEN-LEXEME @ POWER EXPRESSION ;
 
 \ A dot after the node, read: a projection of an object's values at `.*`.
@@ -460,6 +463,7 @@ ARENA PARSERS parser
    p POP
    p f FRAME-KIND @ f FRAME-LEFT @ nd BINARY {: made:^ :}
    f FRAME-RELATION @ made NODE-RELATION !
+   f FRAME-OFFSET @ made NODE-OFFSET !
    p made GIVE ;
 
 : LIST-ITEM ( ^parser ^frame ^node -- action ) {: p:^ f:^ nd:^ :}

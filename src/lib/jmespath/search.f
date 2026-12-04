@@ -235,12 +235,14 @@ private
       greater-equal OF false ENDOF
    ;MATCH ;
 
-\ == and != hold on any two values, by DIFFERS; an order holds only
-\ between numbers, by value, and is null for any other pair.
-: COMPARED ( ^engine JSON:value JSON:value relation -- JSON:value )
-   {: g:^ a b rel :}
+\ The comparison node's relation over a and b. == and != hold on any two
+\ values, by DIFFERS; an order holds only between numbers, by value, and
+\ is null for any other pair.
+: COMPARED ( ^engine JSON:value JSON:value ^node -- JSON:value )
+   {: g:^ a b nd:^ :}
+   nd NODE-RELATION @ {: rel :}
    rel EQUALITY? if
-      g  rel  a JSON:TEXT$ b JSON:TEXT$ DIFFERS  HOLDS? BOOL exit
+      g  rel  nd a JSON:TEXT$ b JSON:TEXT$ DIFFERS  HOLDS? BOOL exit
    then
    a JSON:NUMBER? b JSON:NUMBER? and 0= if g NULL exit then
    a JSON:TEXT$ b JSON:TEXT$ JSON:NUMBER-COMPARE MATCH option
@@ -255,7 +257,7 @@ private
       g RESULT j VISIT-LEFT !
       g j 2 j OP-B j INPUT DESCEND exit
    then
-   g  g j VISIT-LEFT @ g RESULT j VISIT-NODE @ NODE-RELATION @ COMPARED
+   g  g j VISIT-LEFT @ g RESULT j VISIT-NODE @ COMPARED
    RETURN ;
 
 \ COMPILE admits & only as a call's argument, which the call reads
@@ -332,8 +334,8 @@ public
 \ The scratch is one ARENA:WITH, freed on return or throw. The expression
 \ and the value are only read, so many tasks may search one expression at
 \ once. An error the specification names at run time throws its code with
-\ a REASON text; one about a call's argument or its expression's keys
-\ starts `at N: `, N its function's name's offset.
+\ a REASON text; one about one operation starts `at N: `, N the offset of
+\ its function's name or of its comparison's operator.
 : SEARCH ( expr JSON:value n ^VEC:vector<u8> -- ) {: e v most:n out:^ :}
    [: e v most out DRIVE ;] ARENA:WITH ;
 

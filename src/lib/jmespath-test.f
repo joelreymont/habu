@@ -218,6 +218,58 @@ TYPED-VARIABLE OUT ^VEC:vector<u8>
    WHY @ VEC:BYTES
    s" at 4: expected a name, *, [ or { after ., found `]`" T$= ;
 
+\ The expression over null throws the code.
+: PIN-CODE ( str n -- ) {: t:str want:n :}
+   t s" null" JSON:PARSE BUDGET [: ATTEMPT ;] ARENA:WITH drop
+   t T-LABEL  want T= ;
+
+\ The expression over null throws the code, its reason starting with the
+\ text: the place of the operation that failed.
+: PIN-PLACE ( str n str -- ) {: t:str want:n head:str :}
+   t want PIN-CODE
+   WHY @ VEC:BYTES head STR:STARTS-WITH? TTRUE ;
+
+\ A run-time number past the range a comparison or a call takes; an
+\ order of it is null, so == holds the comparison's place.
+: PIN-RANGE ( -- )
+   s" `1e99999999999999999999` == `1`" JMESPATH:E-INVALID-VALUE
+   s" at 25: " PIN-PLACE
+   s" sum(`[1e99999999999999999999]`)" JMESPATH:E-INVALID-VALUE
+   s" at 0: " PIN-PLACE ;
+
+\ The text JSON:PARSE states for the text, which is no JSON value, kept
+\ in v.
+: READER-WHY ( str ^VEC:vector<u8> -- ) {: t:str v:^ :}
+   [: t JSON:PARSE ;] catch {: x code:n :}
+   code REASON:TEXT$ v VEC:APPEND ;
+
+\ The reader's text for {a:1} is the one pinned here.
+: PIN-READER ( ^VEC:vector<u8> -- ) {: inner:^ :}
+   NEW-TEXT {: want:^ :}
+   s" 1:2: expected a member name or `}`, found `a`; " want VEC:APPEND
+   s" write the member's name in double quotes, " want VEC:APPEND
+   s" or close the object with `}`" want VEC:APPEND
+   inner VEC:BYTES want VEC:BYTES T$=
+   want VEC:DELETE ;
+
+\ The last reason is the literal's rejection, then the reader's text.
+: PIN-WITHIN ( ^VEC:vector<u8> -- ) {: inner:^ :}
+   NEW-TEXT {: want:^ :}
+   s" at 0: expected a JSON value in backticks, found ``{a:1}``"
+   want VEC:APPEND
+   s" ; within it, " want VEC:APPEND  inner VEC:BYTES want VEC:APPEND
+   WHY @ VEC:BYTES want VEC:BYTES T$=
+   want VEC:DELETE ;
+
+\ A literal that is no JSON value: the token's rejection, then the JSON
+\ reader's own text about the literal's bytes.
+: PIN-LITERAL ( -- )
+   NEW-TEXT {: inner:^ :}
+   s" {a:1}" inner READER-WHY
+   s" `{a:1}`" JMESPATH:E-SYNTAX PIN-CODE
+   inner PIN-READER  inner PIN-WITHIN
+   inner VEC:DELETE ;
+
 300000 constant DEEP
 
 \ DEEP negations of @: COMPILE and SEARCH each keep a stack of their own,
@@ -231,7 +283,7 @@ TYPED-VARIABLE OUT ^VEC:vector<u8>
 
 : RUN-PINNED ( -- )
    0 PASSED !
-   PIN-SUB PIN-HUGE PIN-REASON PIN-DEEP
+   PIN-SUB PIN-HUGE PIN-REASON PIN-LITERAL PIN-RANGE PIN-DEEP
    s" pinned" REPORT ;
 
 \ ---- large inputs ---------------------------------------------------------
