@@ -80,6 +80,7 @@ FUNCTION: RESUME ResumeThread ( n -- u32 ) ;FUNCTION
 FUNCTION: CTRL-HANDLER SetConsoleCtrlHandler ( n n -- i32 ) ;FUNCTION
 FUNCTION: EXIT-PROCESS ExitProcess ( n -- ) ;FUNCTION
 FUNCTION: LAST-ERROR! SetLastError ( n -- ) ;FUNCTION
+FUNCTION: FILE-ATTRS GetFileAttributesW ( ^u8 -- i32 ) ;FUNCTION
 FUNCTION: MODULE-BASE GetModuleHandleW ( n -- ^u8 ) ;FUNCTION
 \ The image's current pathname: process, flags, the name, its size in and out
 \ in UTF-16 units.
@@ -95,6 +96,7 @@ $FFFFFFFF constant INFINITE
 258 constant WAIT-TIMEOUT
 6 constant ERROR-INVALID-HANDLE
 5 constant ERROR-ACCESS-DENIED
+267 constant ERROR-DIRECTORY
 9 constant SIGKILL
 2 constant SAME-ACCESS                  \ DUPLICATE_SAME_ACCESS
 1 constant LESS-THAN                    \ CSTR_LESS_THAN
@@ -473,13 +475,23 @@ JOB-LOCK TASK:FACILITY-INIT
 : NO-BREAKAWAY? ( n -- bool )
    BREAKAWAY and 0<> FFI:ERRNO ERROR-ACCESS-DENIED = and ;
 
+\ FAILED, but a missing working directory answers ENOENT as POSIX's chdir
+\ does: CreateProcessW answers ERROR_DIRECTORY for it and for a non-directory.
+: START-FAILED ( ^n ^u8 -- n )
+   {: req:^ area:^ :}
+   FFI:ERRNO ERROR-DIRECTORY <> req CWD@ NULL-PTR = or
+   if FAILED exit then
+   req area CWD-W FILE-ATTRS -1 = if FAILED exit then
+   OS-FILE:ENOTDIR negate ;
+
 \ CreateProcessW over the prepared area, once more without breakaway when a
 \ job forbids it: the process HANDLE, or the cause negated.
 : START-CHILD ( ^n ^u8 n -- n ) {: req:^ area:^ count :}
    count req PLACE@ FLAGS {: flags :}
    req area count flags CREATED? 0= if
-      flags NO-BREAKAWAY? 0= if FAILED exit then
-      req area count flags BREAKAWAY invert and CREATED? 0= if FAILED exit then
+      flags NO-BREAKAWAY? 0= if req area START-FAILED exit then
+      req area count flags BREAKAWAY invert and CREATED? 0=
+      if req area START-FAILED exit then
    then
    area PI-AT + LE:U64@ area PI-AT + 8 + LE:U64@ req PGROUP@ req PLACE@ ADOPT ;
 
