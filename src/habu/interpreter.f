@@ -51,11 +51,6 @@ $7FFFFFFFFFFFFFFF constant MAX-N
 $8000000000000000 constant MIN-N
 
 
-\ Unsigned order: flipping the sign bit maps it onto signed order.
-: U> ( n n -- bool )
-   MIN-N xor swap MIN-N xor < ;
-
-
 : BETWEEN? ( n n n -- bool ) {: c:n lo:n hi:n :}
    c lo >= c hi <= and ;
 
@@ -86,7 +81,7 @@ $8000000000000000 constant MIN-N
 
 : CARRIES? ( n n n -- bool ) {: int:n d:n radix:n :}
    radix CARRY-BOUND {: limit:n top:n :}
-   int limit U>  int limit = d top > and  or ;
+   limit int U<  int limit = d top > and  or ;
 
 
 \ Wrapped latches the first carry out of the cell.
@@ -130,7 +125,7 @@ $8000000000000000 constant MIN-N
 : INT-OUT? ( n bool bool n -- bool ) {: int:n wrapped:bool neg:bool radix:n :}
    wrapped if true exit then
    radix 16 = if false exit then
-   neg if int MIN-N U> else int MAX-N U> then ;
+   neg if MIN-N int U< else MAX-N int U< then ;
 
 
 : INT-FINISH ( n bool bool n -- n bool bool bool ) {: int:n wrapped:bool neg:bool radix:n :}
@@ -176,7 +171,7 @@ $8000000000000000 constant MIN-N
 
 : FLOAT-FINISH ( n n n bool bool -- n bool bool bool )
    {: int:n frac:n scale:n wrapped:bool neg:bool :}
-   wrapped int MAX-N U> or if OUT-OF-RANGE exit then
+   wrapped MAX-N int U< or if OUT-OF-RANGE exit then
    int frac scale FLOAT-BITS
    neg if MIN-N or then true true false ;
 

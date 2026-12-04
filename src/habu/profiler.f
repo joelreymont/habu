@@ -438,10 +438,6 @@ target
    QUAL-INDEX
    ndict@ swap ?do i LIVE @ -1 = if i ID-NEW then loop ;
 
-\ The unsigned order: an empty index's ARN-LO is all ones.
-: U-BELOW? ( n n -- bool )
-   $8000000000000000 xor swap $8000000000000000 xor swap < ;
-
 : INDEX-CLEAR ( -- )
    0 ARN-COUNT ARENA!  -1 ARN-LO ARENA!  0 ARN-HI ARENA! ;
 
@@ -452,7 +448,8 @@ target
    start e ENT-START ENT-FIELD !  end e ENT-END ENT-FIELD !
    id e ENT-IDX ENT-FIELD !  0 e ENT-INCL ENT-FIELD !
    1 ARN-COUNT ARENA+!
-   start ARN-LO ARENA@ U-BELOW? if start ARN-LO ARENA! then
+   \ The unsigned order: an empty index's ARN-LO is all ones.
+   start ARN-LO ARENA@ U< if start ARN-LO ARENA! then
    end ARN-HI ARENA@ > if end ARN-HI ARENA! then ;
 
 \ A retired ID, a package row and a record with no code have no entry.
@@ -991,7 +988,7 @@ target
    ARN-HI ARENA@ 1+ lo - {: span:n :}
    id false  link LINK-ENTRY  id w FRAME
    sp begin dup end < while
-      dup N>CELL @ lo - span U-BELOW? if id w STEP else CELL + then
+      dup N>CELL @ lo - span U< if id w STEP else CELL + then
    repeat drop
    nip 0= if id PROF-CALLER-NONE w EDGE then ;
 
@@ -1256,7 +1253,7 @@ target
 : RATE ( n -- )
    {: n:n :}
    LOCK
-   TIMER-MAX-USEC n U-BELOW? if UNLOCK E-PROF-RATE throw then
+   TIMER-MAX-USEC n U< if UNLOCK E-PROF-RATE throw then
    ARENA-MAP  n ARN-USEC ARENA!  UNLOCK ;
 
 \ The record whose indexed word holds pc, -1 for none or a retired one.
@@ -1277,7 +1274,7 @@ target
 
 \ Every indexed span ends at or below cp@, ARN-HI at the highest, so one
 \ meets [cp, cp@) exactly when cp is below ARN-HI.
-: INDEX-MEETS? ( n -- bool ) ARN-HI ARENA@ U-BELOW? ;
+: INDEX-MEETS? ( n -- bool ) ARN-HI ARENA@ U< ;
 
 \ Whether a deferred sample's pc or return address lies in [cp, cp@): a
 \ replay names the caller from the return address too.
@@ -1301,7 +1298,7 @@ target
 \ An ordinal with no ID has no span RETIRE can see until a sync names it, so
 \ a falling CP syncs while one is pending.
 : PENDING-MEETS? ( n -- bool )
-   cp@ U-BELOW? 0= if false exit then
+   cp@ U< 0= if false exit then
    PENDING ndict@ < ;
 
 : REWIND? ( n n -- bool )

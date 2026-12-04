@@ -1420,7 +1420,7 @@ $BE3202F686000000 , $3FE68ED1E0990551 , $3FE6B25CF728C350 ,
 \ The carry out of s = a + b: 1 when s, unsigned, is below a.
 : SUM-CARRY ( n n -- n )
    {: s:n a:n :}
-   s $8000000000000000 xor  a $8000000000000000 xor  < bool>n negate ;
+   s a U< bool>n negate ;
 
 \ ( m i -- c0 c1 c2 ): the low 192 bits, c0 lowest, of m (T[i] 2^128 + T[i+1]
 \ 2^64 + T[i+2]) + floor(m T[i+3]/2^64); T[i] is INV-2PI-TABLE's word i, T[-1] 0.

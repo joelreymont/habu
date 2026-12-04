@@ -19,13 +19,8 @@ variable UD-T   variable UD-K   variable UD-Q   variable UD-R
 variable UD-I   variable UD-STEP
 variable ML-ACC variable ML-X   variable ML-B
 
-\ Unsigned order, for the divider.
-\ Flipping the sign bit turns the signed order into the unsigned one over the
-\ whole cell, which is what a magnitude comparison needs: a magnitude of 2^63
-\ (MIN-N's) is a negative cell.
-: U< ( n n -- bool ) {: a:n b:n :}
-   a SIGN-BIT xor  b SIGN-BIT xor  < ;
-
+\ Unsigned order, for the divider: a magnitude of 2^63 (MIN-N's) is a negative
+\ cell.
 : U<= ( n n -- bool ) {: a:n b:n :}
    b a U< 0= ;
 

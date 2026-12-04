@@ -125,9 +125,6 @@ $8000000000000000 constant MIN-N
 TYPED-VARIABLE TRIP-RUN PROP:config
 TYPED-VARIABLE NEST-RUN PROP:config
 
-: U< ( n n -- bool ) {: a:n b:n :}
-   a MIN-N xor  b MIN-N xor  < ;
-
 : ENTERS? ( n n n -- bool ) {: kind:n lim:n st:n :}
    kind K-QDO and 0= if true exit then
    kind K-PLUS and 0<> if st lim <> exit then
