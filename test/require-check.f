@@ -25,10 +25,12 @@
 \ TRUSTED: body or its clause, a word hb carries that another file called first,
 \ a `(` comment the source ends inside, at top level or in a body, a `using` of
 \ a package no source makes, a `using` past the most that may be open at once
-\ (its name's colon first), and a top-level definer: learned, a storage definer
-\ of a library, or FUNCTION:, whether or not a `using` shadows it. It passes a
-\ `using` of a package only evaluated text makes, and leaves to the run an
-\ EXPORT after text that may open a package. It checks the rest after a definer
+\ (its name's colon first), a name no source defines in a package that declares
+\ an error code or a qualified call of such a package's private word, and a
+\ top-level definer: learned, a storage definer of a library, or FUNCTION:,
+\ whether or not a `using` shadows it. It passes a `using` of a package only
+\ evaluated text makes, and leaves to the run an EXPORT after text that may
+\ open a package. It checks the rest after a definer
 \ it rejects; where it stops, a `(` or a bad string escape after rejects nothing.
 \ A text a word evaluates and a body a definer renders are
 \ no file's: their calls are not judged and a require the text makes grants the
@@ -857,6 +859,15 @@ PATH-CAP BUFFER: FOUND   variable FOUND-U
    s" test/fixtures/require-check/print-paren.f"
    s" error[E-UNDEFINED]: cannot find word `.(`"
    s" require-check/print-paren.f:2:20" VERIFY-REJECTS
+   s" and a name no source defines in a package that declares an error code"
+   T-LABEL
+   s" test/fixtures/require-check/fault-undefined.f"
+   s" error[E-UNDEFINED]: cannot find word `RQC-NO-SUCH-WORD`"
+   s" require-check/fault-undefined.f:7:16" VERIFY-REJECTS
+   s" and a qualified call of another package's private word there" T-LABEL
+   s" test/fixtures/require-check/fault-private.f"
+   s" error[E-UNDEFINED]: cannot find word `RQC-PL:HIDDEN`"
+   s" require-check/fault-private.f:14:20" VERIFY-REJECTS
    s" and a `;` that closes no definition" T-LABEL
    s" test/fixtures/require-check/stray-end.f"
    s" error[E-NO-DEFINITION]: `;` ran with no definition open"

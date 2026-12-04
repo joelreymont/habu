@@ -19307,15 +19307,19 @@ EXPORT CHECKER-EFFECT-AUTHORITY:ENFORCED?
    flags CTL-NOMINAL and 0 <> IF TYPE-MARK$ CHECKER-RECORD-SYM drop THEN ;
 
 \ May the word define words no source text spells? A deferred word may: it runs
-\ whatever word was set, a renderer or a definer among them.
+\ whatever word was set, a renderer or a definer among them. Only a renderer, a
+\ creator or a deferred word marks unseen products; a nominal match marks types.
 : CHECKER-VERIFY-RENDERS ( str n -- bool )
    {: s:str mask:n :}
    s CHECKER-TOP-SYM IF
       TOP-CONTROL {: flags:n deferred:bool :}
       mask CTL-NOMINAL and 0 <> IF flags deferred TYPES-MARK THEN
-      flags mask and 0 <> deferred or
-   ELSE drop RES-FALSE THEN
-   dup IF CHECKER-UNSEEN-MARK THEN ;
+      flags mask and {: hit:n :}
+      hit CTL-RENDERS CTL-CREATES or and 0 <> deferred or IF
+         CHECKER-UNSEEN-MARK
+      THEN
+      hit 0 <> deferred or
+   ELSE drop RES-FALSE THEN ;
 
 \ A word that renders source reads none of the tokens after it: the text it
 \ hands the loader is the only source its parsing words see.

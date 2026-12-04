@@ -2689,8 +2689,11 @@ sections above.
   `--verify-only` it is `W-CHECK-DEFERRED` at the use and the verdict is
   `deferred`. A failure the check pins before that use decides the definition
   there, rejected or uncheckable; the load names the use instead when the run
-  does not define it. The mark covers only later uses in that section; an
-  earlier use, other package, or inaccessible private product still rejects.
+  does not define it. The mark covers later uses anywhere in the marked
+  package, in its other section and after `;package` and a reopened `package`
+  of it, and a qualified use from another package when the mark is in the
+  public wordlist; an earlier use, a bare use in another package, or a
+  qualified use of a product the private section holds still rejects.
   A `TRUSTED:` body carries
   bound calls' renderer facts, and a deferred body retains the facts of calls
   it binds. A call through a `defer` or an executed quotation has the facts

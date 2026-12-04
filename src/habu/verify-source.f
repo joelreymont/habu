@@ -4180,14 +4180,15 @@ ENUM definer-arm DERIVE eq
 : CALL-RENDERS? ( str -- bool ) CTL-RENDERS RENDERS-MARK? ;
 
 \ A declaration no other arm reads and that renders no source (`evaluate`
-\ renders) leaves the rest of the source to the run.
+\ renders) leaves the rest of the source to the run. A `learned` or `created`
+\ statement states its products, so only `unread` and `other` mark.
 : CALL-ARM ( str bool -- definer-arm )
    {: s:str decl:bool :}
-   s NOMINAL-MARK
    s CALL-RENDERS? {: renders:bool :}
-   decl renders 0= and IF construct definer-arm unread EXIT THEN
+   decl renders 0= and IF s NOMINAL-MARK construct definer-arm unread EXIT THEN
    s DEFINER-EFFECT STR:LEN 0<> IF construct definer-arm learned EXIT THEN
    s FIND-SYM CREATES-SYM? 0<> IF construct definer-arm created EXIT THEN
+   s NOMINAL-MARK
    construct definer-arm other ;
 
 : DEFINER? ( definer-arm -- bool )
