@@ -204,7 +204,6 @@ EXPORT CHECK:CHECKER-TYPE-MARK-COVERS?
 EXPORT CHECK:CHECKER-USING$
 EXPORT CHECK:CHECKER-USING-N
 EXPORT CHECK:CK-REC-WID
-EXPORT CHECK:CONSTRUCT-DECL-TERM
 EXPORT CHECK:CONSTRUCT-WIDE-STAGED-REJECT
 EXPORT CHECK:CT-FIND
 EXPORT CHECK:CT-LINEAR?
@@ -235,6 +234,7 @@ EXPORT CHECK:IDX-HEAD!
 EXPORT CHECK:IDX-HEAD@
 EXPORT CHECK:IDX-HEADS-CLEAR
 EXPORT CHECK:ISVAR
+EXPORT CHECK:LAYOUT-PARAM?
 EXPORT CHECK:LAYOUT-WIDTH-OPEN?
 EXPORT CHECK:LOAN-FIELD-FAM
 EXPORT CHECK:MDIAG-COMPILE!
@@ -255,6 +255,10 @@ EXPORT CHECK:NSCOPE-RAISE
 EXPORT CHECK:OPAQUE-XT
 EXPORT CHECK:OWN-TYPE-N
 EXPORT CHECK:P>REST
+EXPORT CHECK:PADQ-ADD
+EXPORT CHECK:PADQ-AT
+EXPORT CHECK:PADQ-N
+EXPORT CHECK:PADQ-PIN
 EXPORT CHECK:P>TYPE
 EXPORT CHECK:PARAM-SCR
 EXPORT CHECK:PARAM-SCR+
@@ -315,6 +319,7 @@ EXPORT CHECK:TVK-CELL!
 EXPORT CHECK:TVK-REGION!
 EXPORT CHECK:TVK-SCOPE!
 EXPORT CHECK:TVK-STORED!
+EXPORT CHECK:TVK-UNSIZED!
 EXPORT CHECK:TYPE-MAY-ARRIVE-XT
 EXPORT CHECK:TYPE-REP-CLOSED?
 EXPORT CHECK:TYPE-USE-CHECK
@@ -322,6 +327,7 @@ EXPORT CHECK:UNMAKE-SEED-LAYOUT
 EXPORT CHECK:VREC-FIND
 EXPORT CHECK:WIDTH-FAM
 EXPORT CHECK:WIDTH-IN-FAM
+EXPORT CHECK:WIDTH-OPEN-VALUE?
 EXPORT CHECK:WRITE-WINDOW-CK
 
 : TF-CANON? ( str -- bool ) {: s:str :}    \ tailbytes + internal single '-' + >=1 letter
@@ -4300,15 +4306,8 @@ TFAM-MEMBERS-INSTALL
    shape COMPANION? IF shape COMPANION-ROWS EXIT THEN
    shape param OFFSET-ROWS ;
 
-\ Width-aware construct/MATCH lowering. For a wide closed instantiation (a
-\ multi-cell layout argument, flat or nested) the checker records an extra-pad
-\ fact at the construct, constructor-call or `of` token: w = instantiated pads -
-\ declared pads, the zero cells the lowering adds. A nested instantiation
-\ (option<result<n,pkg:prod>>) needs nothing more: every width site
-\ (TFAM-INST-WIDTH@, TFC-VAR-PAYCELLS, T-WIDTH) recurses through the argument
-\ tree, so the inner bundle gets its own pads at its own site. Every width must
-\ be closed: an open inner var (option<result<n,a>>) has an unstable width, so
-\ TYPE-CLOSED? rejects it and CONSTRUCT-WIDE-STAGED-REJECT holds.
+\ A nested instance needs no pads of its own here: each width recurses through
+\ its arguments, an open var one cell.
 : TFC-VAR-PAYCELLS ( n -- n ) {: vid:n :}   \ sum of instantiated payload cell widths for a variant
    0
    0 TFC-J !
@@ -4352,11 +4351,13 @@ EXPORT CHECK:OK
 \ difference as zeros. MWIN-CELLS! files the difference under the judged token;
 \ a construction that adds nothing files nothing. A niche family counts its
 \ bundle, so a construct of either variant adds nothing.
-: TFC-CON-XPAD-RECORD ( n n n -- ) {: fam:n vid:n famterm:n :}
+: TFC-CON-XPAD ( n n n -- n ) {: fam:n vid:n famterm:n :}
    fam famterm TFC-BUNDLE-CELLS fam TFC-TAG-CELLS -
    vid TFC-VAR-PAYCELLS -
-   fam TFAM-SLOTS@ vid SUMV-PAYCELLS@ - -
-   {: extra:n :}
+   fam TFAM-SLOTS@ vid SUMV-PAYCELLS@ - - ;
+
+: TFC-CON-XPAD-RECORD ( n n n -- )
+   TFC-CON-XPAD {: extra:n :}
    extra 0 > IF extra MWIN-CELLS! EXIT THEN
    extra 0 < IF TFC-XPAD-NARROW-REJECT THEN ;   \ add-only lowering cannot remove the surplus
 
@@ -4459,23 +4460,24 @@ EXPORT CHECK:OK
 
 \ Binds each parameter schema NODE names to its closed part of T, through pointers and same-family
 \ applications, and answers those it decides; a quotation decides all it names and binds none.
-: TFC-MATCH-PAY ( n n -- n ) {: node:n t:n :}
+\ With OPEN a parameter held by value also binds a whole layout value, never a hidden cell.
+: TFC-MATCH-PAY ( n n bool -- n ) {: node:n t:n open:bool :}
    t T-RES {: r:n :}
    node SCHEMA-PARAM? IF
-      r TYPE-REP-CLOSED? 0= IF 0 EXIT THEN
+      r TYPE-REP-CLOSED? 0=  open r LAYOUT-PARAM? and r HIDDEN-PARAM? 0= and 0=  and IF 0 EXIT THEN
       r node SCHEMA-A@ cells TFC-VARS + !
       1 node SCHEMA-A@ lshift EXIT
    THEN
    node SCHEMA-QUOT? IF node SCH-PARAM-MASK EXIT THEN
    node SCHEMA-PTR? IF
       r TAG T-PTR <> IF 0 EXIT THEN
-      node SCHEMA-A@ r PTR>INNER RECURSE EXIT
+      node SCHEMA-A@ r PTR>INNER RES-FALSE RECURSE EXIT
    THEN
    node SCHEMA-APP? 0= IF 0 EXIT THEN
    r TAG T-PARAM <> IF 0 EXIT THEN
    r PARAM>FAM node SCHEMA-A@ <> IF 0 EXIT THEN
    0  node SCHEMA-C@ 0 ?do
-      node SCHEMA-B@ i + SCHEMA-ROOT@  r i PARAM>ARG  RECURSE or
+      node SCHEMA-B@ i + SCHEMA-ROOT@  r i PARAM>ARG  open RECURSE or
    loop ;
 
 
@@ -4485,7 +4487,7 @@ EXPORT CHECK:OK
    {: mask:n j:n depth:n vid:n :}
    depth TFC-LIVE-GROUP {: lt:n w:n :}
    w 0= IF mask -1 EXIT THEN
-   vid j SUMV-PAY-ROOT SCHEMA-ROOT@ lt TFC-MATCH-PAY  mask or
+   vid j SUMV-PAY-ROOT SCHEMA-ROOT@ lt  TOP-STEP @ 0=  TFC-MATCH-PAY  mask or
    depth w + ;
 
 
@@ -4502,25 +4504,34 @@ EXPORT CHECK:OK
    loop drop ;
 
 
-\ Sets each parameter MASK leaves out that FAM's width reads to its argument in the topmost closed
-\ instance of FAM in the declared output; the value's use decides any other.
-: TFC-DECL-VARS ( n n -- )
-   {: fam:n mask:n :}
-   fam CONSTRUCT-DECL-TERM 0= IF drop EXIT THEN
-   {: t:n :}
+\ The parameters VID's payloads name.
+: TFC-PAY-PARAMS ( n -- n ) {: vid:n :}
+   0  vid SUMV-PAY-N 0 ?do vid i SUMV-PAY-ROOT SCHEMA-ROOT@ SCH-PARAM-MASK or loop ;
+
+\ Whether a construction over T in a definition leaves T's open width to the definition's
+\ unify: the payload binds the arguments it names, the consumer any other.
+: TFC-CONSUMER-OPEN? ( n -- bool ) {: t:n :}
+   TOP-STEP @ 0=  t LAYOUT-WIDTH-OPEN? and ;
+
+\ Lets each open var FAM's width reads that no payload of VID names take a value of any width.
+: TFC-UNSIZE-OPEN ( n n -- ) {: fam:n vid:n :}
+   vid TFC-PAY-PARAMS {: names:n :}
    fam TFAM-ARITY@ 0 ?do
-      1 i lshift mask and 0=  fam i TFAM-WIDTH-SLOT?  and IF t i PARAM>ARG i cells TFC-VARS + ! THEN
+      fam i TFAM-WIDTH-SLOT?  1 i lshift names and 0=  and IF
+         i cells TFC-VARS + @ T-RES dup ISVAR IF PAY TVK-UNSIZED! ELSE drop THEN
+      THEN
    loop ;
 
 
-\ The seed: a parameter comes from the payload on the stack that decides it, else from the declared
-\ output when the width reads it; an open seed fails closed at the step.
+\ The seed: a parameter comes from the payload on the stack that decides it, or is left to the
+\ definition's unify (TFC-CONSUMER-OPEN?); any other open seed fails closed at the step.
 : TFC-SEED ( n n -- n bool )
    {: fam:n vid:n :}
    fam TFAM-ARITY@ 0= IF 0 RES-FALSE EXIT THEN
-   fam  fam vid TFC-LIVE-VARS  TFC-DECL-VARS
+   fam vid TFC-LIVE-VARS drop
    fam TFC-FAM-TERM {: t:n :}
    t SEED-TERM? IF t RES-TRUE EXIT THEN
+   t TFC-CONSUMER-OPEN? IF t RES-TRUE EXIT THEN
    0 RES-FALSE ;
 
 
@@ -4529,6 +4540,8 @@ EXPORT CHECK:OK
 : TFC-CONSTRUCT-STEP-VID ( n n n bool -- )
    {: fam:n vid:n dt:n seeded:bool :}
    seeded IF dt TFC-ARGS! ELSE fam TFC-MINT-OPEN THEN
+   seeded IF dt TFC-CONSUMER-OPEN? ELSE RES-FALSE THEN {: left:bool :}
+   left IF fam vid TFC-UNSIZE-OPEN THEN
    FRESH MK-ROW {: base:n :}
    vid base RES-TRUE TFC-PAY-ROW {: din:n :}
    fam TFC-FAM-TERM {: famterm:n :}
@@ -4537,9 +4550,26 @@ EXPORT CHECK:OK
    THEN
    famterm base PUSH-LOGICAL {: dout:n :}
    din dout RECORDED-STEP
+   left IF famterm vid PADQ-ADD EXIT THEN
    seeded IF
       dt LAYOUT-WIDTH-OPEN? IF CONSTRUCT-WIDE-STAGED-REJECT THEN
    THEN ;
+
+\ The pads queued construction K adds after the definition's unify, an undecided
+\ width var one cell; a variant needing fewer pads than it declares is rejected.
+: TFC-PAD-SETTLE ( n -- ) {: k:n :}
+   FAILSET @ 0= {: open:bool :}
+   k PADQ-AT {: p:^ :}
+   p @ T-RES {: famterm:n :}
+   p CELL + @ {: vid:n :}
+   vid SUMV-FAM@ {: fam:n :}
+   famterm TFC-ARGS!
+   fam vid famterm TFC-CON-XPAD {: extra:n :}
+   extra 0 < IF TFC-XPAD-NARROW-REJECT  k open PADQ-PIN EXIT THEN
+   extra p 3 cells + ! ;
+
+: TFC-PADS-SETTLE ( -- )
+   PADQ-N @ 0 ?do i TFC-PAD-SETTLE loop ;
 
 : TFAM-CONSTRUCT-STEP ( str n -- bool ) {: ns:str fam:n :}
    fam ns SUMV-FIND 0= IF drop MD-CON-VAR MDIAG-COMPILE! RES-FALSE EXIT THEN

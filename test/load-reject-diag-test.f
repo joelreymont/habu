@@ -613,6 +613,15 @@ undefine include
    s" error[E-SECTION-WORD]: `target` is the section word, and a word of that name is in scope"
       s" :3:1" BODY-REJECT-AT ;
 
+\ A construction wider than its family's widest variant, once the definition's
+\ unify is done, is rejected at its own token, not at the definition's last.
+: TEST-CONSTRUCT-WIDE-AT ( -- )
+   s" a construction wider than its widest variant is rejected at its token" T-LABEL
+   BODY$ S\" require src/lib/adt/result.f ENUM lrd-pair<a> VARIANT two FIELD x n FIELD y n ;VARIANT VARIANT one FIELD v a ;VARIANT ;ENUM : LRD-WIDE ( -- n ) [: s\" ab\" RESULT:OK construct lrd-pair one ;] drop 1 2 + ;" FS:WRITE-ALL
+   BODY$ RUN
+   s" error[E-CONSTRUCT-WIDE]: the variant is wider than the declared widest variant"
+      s" :1:184" BODY-REJECT-AT ;
+
 \ T0, arm64's tier 0, rejects a body no scan certified at its first token the
 \ scan could not bind or no path reaches.
 : TEST-T0-UNBOUND ( -- )
@@ -1746,6 +1755,7 @@ variable LONG-U
    TEST-UNSOURCED-RECORD
    TEST-BIG-LITERAL
    TEST-SECTION-CLASH
+   TEST-CONSTRUCT-WIDE-AT
    HB-TARGET-ARM64? if
       TEST-UNCERTIFIED-MALFORMED
       TEST-T0-UNBOUND

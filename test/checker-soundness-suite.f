@@ -517,6 +517,38 @@ CAST: >WIDE ( n -- wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww
    s" : CS-D8 ( option<a> -- option<a> n ) depth ;" 70
    s" error[E-DEPTH-WIDE]: cannot count `option<a>`: it is one value, and how many cells it holds is not known here" SUBJECT:REJECTED? TTRUE ;
 
+: LINEAR-LATE-COPY ( -- )
+   s" a copy of a value that turns linear only at the definition's end is rejected at the copy" T-LABEL
+   s" true REJECTION:JSON ! DEFLINEAR cslt : CS-L1 ( -- option<cslt> option<cslt> ) OPTION:NONE dup ;" 70
+   s\" \"code\":\"E-LINEAR-COPY\"" SUBJECT:REJECTED? TTRUE
+   SUBJECT:ERR$ s\" \"token\":\"dup\"" STR:CONTAINS? TTRUE
+   s" true REJECTION:JSON ! DEFLINEAR cslt : CS-L8 ( -- [ cslt -- cslt cslt ] ) [: dup ;] ;" 70
+   s\" \"code\":\"E-LINEAR-COPY\"" SUBJECT:REJECTED? TTRUE
+   SUBJECT:ERR$ s\" \"token\":\"dup\"" STR:CONTAINS? TTRUE
+   s" and one that turns linear at a later token is rejected at the copy too" T-LABEL
+   s" true REJECTION:JSON ! DEFLINEAR cslt : CS-L10 ( cslt -- cslt cslt ) [: dup ;] execute ;" 70
+   s\" \"code\":\"E-LINEAR-COPY\"" SUBJECT:REJECTED? TTRUE
+   SUBJECT:ERR$ s\" \"token\":\"dup\"" STR:CONTAINS? TTRUE
+   s" a copy read off the return stack is a copy too" T-LABEL
+   s" true REJECTION:JSON ! DEFLINEAR cslt : CS-L11 ( -- option<cslt> option<cslt> ) OPTION:NONE >r r@ r> ;" 70
+   s\" \"code\":\"E-LINEAR-COPY\"" SUBJECT:REJECTED? TTRUE
+   SUBJECT:ERR$ s\" \"token\":\"r@\"" STR:CONTAINS? TTRUE
+   s" true REJECTION:JSON ! DEFLINEAR cslt : CS-L12 ( -- option<cslt> n option<cslt> n ) OPTION:NONE 3 2>r 2r@ 2r> ;" 70
+   s\" \"code\":\"E-LINEAR-COPY\"" SUBJECT:REJECTED? TTRUE
+   SUBJECT:ERR$ s\" \"token\":\"2r@\"" STR:CONTAINS? TTRUE
+   s\" true REJECTION:JSON ! DEFLINEAR cslt : CS-L13 ( -- option<cslt> option<str> option<cslt> option<str> ) OPTION:NONE s\" ab\" OPTION:SOME 2>r 2r@ 2r> ;" 70
+   s\" \"code\":\"E-LINEAR-COPY\"" SUBJECT:REJECTED? TTRUE
+   SUBJECT:ERR$ s\" \"token\":\"2r@\"" STR:CONTAINS? TTRUE
+   s" true REJECTION:JSON ! DEFLINEAR cslt : CS-L14 ( -- [ cslt -- option<cslt> option<cslt> ] ) [: OPTION:SOME >r r@ r> ;] ; : CS-L15 ( cslt -- option<cslt> option<cslt> ) CS-L14 execute ;" 70
+   s\" \"code\":\"E-LINEAR-COPY\"" SUBJECT:REJECTED? TTRUE
+   SUBJECT:ERR$ s\" \"token\":\"r@\"" STR:CONTAINS? TTRUE
+   s" true REJECTION:JSON ! DEFLINEAR cslt : CS-L16 ( -- [ cslt -- cslt cslt ] ) [: >r r@ r> ;] ; : CS-L17 ( cslt -- cslt cslt ) CS-L16 execute ;" 70
+   s\" \"code\":\"E-LINEAR-COPY\"" SUBJECT:REJECTED? TTRUE
+   SUBJECT:ERR$ s\" \"token\":\"r@\"" STR:CONTAINS? TTRUE
+   s" true REJECTION:JSON ! DEFLINEAR cslt : CS-L18 ( -- [ cslt n -- cslt n cslt n ] ) [: 2>r 2r@ 2r> ;] ;" 70
+   s\" \"code\":\"E-LINEAR-COPY\"" SUBJECT:REJECTED? TTRUE
+   SUBJECT:ERR$ s\" \"token\":\"2r@\"" STR:CONTAINS? TTRUE ;
+
 
 : RUN ( -- )
    T-RESET
@@ -530,6 +562,7 @@ CAST: >WIDE ( n -- wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww
    LOCALS-UNDERFLOW
    SIGNATURE-END
    WIDE-COUNT
+   LINEAR-LATE-COPY
    T-REPORT ;
 
 RUN

@@ -302,12 +302,11 @@ s" TD12-EXEC ( tdres<n,n> -- ) execute" CHECK-QUIET-CANDIDATE! 0 T=
 \ memory store/fetch is a field coercion outside constructors/MATCH: reject.
 s" TD12-STORE ( tdres<n,n> ^a -- ) !" CHECK-QUIET-CANDIDATE! 0 T=
 
-\ --- possibly-linear layout transports reject -----------------------
-\ A layout family whose args carry a linear con — or an arg still unresolved,
-\ which may later bind linear — must not transport: the linear discipline
-\ counts concrete linear cons, so a layout bundle would let a copy duplicate
-\ (or a drop lose) the hidden payload resource. Identity flow stays legal, and
-\ the same family with non-linear args transports freely.
+\ --- linear layout transports reject --------------------------------
+\ A layout family whose args carry a linear con must not transport: the linear
+\ discipline counts concrete linear cons, so a layout bundle would let a copy
+\ duplicate (or a drop lose) the hidden payload resource. Identity flow stays
+\ legal, and the same family with non-linear args transports freely.
 DEFLINEAR tdown
 SUMTYPE tdlin<a>
   VARIANT hold a ;VARIANT
@@ -326,18 +325,18 @@ s" TDLIN-2DROP ( tdlin<tdown> n -- ) 2drop" CHECK-QUIET-CANDIDATE! 0 T=
 s" TDLIN-LOCAL ( tdlin<tdown> -- ) {: x :} x drop" CHECK-QUIET-CANDIDATE! 0 T=
 \ Move-class relaxation: a count-preserving move (>r r>) of a resolved linear
 \ bundle conserves the count (LIN-CHECK before=after) and certifies; copy/drop
-\ above reject. An OPEN-arg (may-later-bind-linear) layout stays fail-closed for
-\ every transport, moves included (TDLIN-VAR-DUP).
+\ above reject. An OPEN-arg layout moves and copies; a caller that binds the arg
+\ linear is rejected at the call by the linear count.
 s" TDLIN-TOR ( tdlin<tdown> -- tdlin<tdown> ) >r r>" CHECK-QUIET-CANDIDATE! -1 T=
-\ open-arg move stays rejected.
-s" TDLIN-VAR-TOR ( tdlin<a> -- tdlin<a> ) >r r>" CHECK-QUIET-CANDIDATE! 0 T=
+s" TDLIN-VAR-TOR ( tdlin<a> -- tdlin<a> ) >r r>" CHECK-QUIET-CANDIDATE! -1 T=
 \ identity needs no transport bind: the linear-carrying layout still flows.
 s" TDLIN-ID ( tdlin<tdown> -- tdlin<tdown> )" CHECK-QUIET-CANDIDATE! -1 T=
 \ the same family with a non-linear arg keeps full transport.
 s" TDLIN-N-DUP ( tdlin<n> -- tdlin<n> tdlin<n> ) dup" CHECK-QUIET-CANDIDATE! -1 T=
 s" TDLIN-N-DROP ( tdlin<n> -- ) drop" CHECK-QUIET-CANDIDATE! -1 T=
-\ an unresolved arg may later bind linear: fail closed.
-s" TDLIN-VAR-DUP ( tdlin<a> -- tdlin<a> tdlin<a> ) dup" CHECK-QUIET-CANDIDATE! 0 T=
+s" TDLIN-VAR-DUP ( tdlin<a> -- tdlin<a> tdlin<a> ) dup" CHECK-QUIET-CANDIDATE! -1 T=
+: TDLIN-VDUP ( tdlin<a> -- tdlin<a> tdlin<a> ) dup ;
+s" TDLIN-VDUP-LIN ( tdlin<tdown> -- tdlin<tdown> tdlin<tdown> ) TDLIN-VDUP" CHECK-QUIET-CANDIDATE! 0 T=
 \ the bare linear itself still rejects a raw drop (baseline discipline).
 s" TDLIN-BARE ( tdown -- ) drop" CHECK-QUIET-CANDIDATE! 0 T=
 \ Concrete schema nodes carry the same ownership obligation as family
@@ -2714,10 +2713,12 @@ s" TDNEST1 ( tdnopt<tdnres<n,n>> -- tdnopt<tdnres<n,n>> )" CHECK-QUIET-CANDIDATE
 s" TDNEST2 ( tdnres<n,n> -- tdnopt<tdnres<n,n>> ) TDNOPT:SOME" CHECK-QUIET-CANDIDATE! -1 T=
 s" TDNEST3 ( -- tdnopt<tdnres<n,n>> ) TDNOPT:NONE" CHECK-QUIET-CANDIDATE! -1 T=
 s" TDNEST4 ( tdnres<tdnw2,n> -- tdnopt<tdnres<tdnw2,n>> ) TDNOPT:SOME" CHECK-QUIET-CANDIDATE! -1 T=
-\ An open inner var leaves the layout's width unknown, so the candidate rejects;
-\ test/type-ctor-suite.f CN-OPEN pins the real load.
+\ An open inner var leaves the width to the consumer: one nothing decides is one
+\ cell, so a caller that binds it wider is rejected at the call.
+s" TDNOPEN ( tdnres<n,a> -- tdnopt<tdnres<n,a>> ) TDNOPT:SOME" CHECK-QUIET-CANDIDATE! -1 T=
+: TDNOPEN-W ( tdnres<n,a> -- tdnopt<tdnres<n,a>> ) TDNOPT:SOME ;
 REJECTION:CAPTURE  true REJECTION:JSON !
-s" TDNOPEN ( tdnres<n,a> -- tdnopt<tdnres<n,a>> ) TDNOPT:SOME" CHECK-CANDIDATE! 0 T=
+s" TDNOPEN-WIDE ( tdnres<n,tdnw2> -- tdnopt<tdnres<n,tdnw2>> ) TDNOPEN-W" CHECK-CANDIDATE! 0 T=
 REJECTION:BUFFER$ s\" \"code\":\"E-MISMATCH\"" STR:CONTAINS? TTRUE
 REJECTION:BUFFER-OFF
 \ TDNA1's expected renders tdnopt<tdnres<tdnw2,n>> whole: its width-3 inner instance has its

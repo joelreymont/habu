@@ -4,7 +4,7 @@
 \ caller's variable leaves open, while the word's body needs no one-cell value
 \ of it. The rejections land at the call, never at the word.
 \ A generated constructor's open argument the width does not read does too;
-\ one the width reads stays one cell.
+\ one the width reads takes the width its consumer names.
 \ A cast's stored variable takes any such type but one that may hold a linear
 \ value, an atom or a width, at every binding, through a generic caller too.
 require src/lib/test/assert.f
@@ -13,6 +13,8 @@ require src/core/bytes.f
 require src/lib/test/eval.f
 require src/lib/heap.f
 require src/lib/vector.f
+require src/lib/adt/option.f
+require src/lib/adt/result.f
 
 DEFLINEAR stored-type-lin
 
@@ -63,12 +65,33 @@ STRUCTURE trio FIELD t1 n FIELD t2 n FIELD t3 n ;STRUCTURE
 : TAKE-NULL ( nullable<trio> n -- n ) nip ;
 STRUCTURE trios DERIVE addr FIELD first nullable<trio> ;STRUCTURE
 : TAKE-OPTION ( option<trio> n -- n ) nip ;
+\ What a constructor's consumer stores, binds and reads back, at widths its
+\ payload leaves to that consumer: str and duo are two cells.
+STRUCTURE duo FIELD d1 n FIELD d2 n ;STRUCTURE
+2 TYPED-BUFFER SOPTS option<str>
+1 TYPED-BUFFER SRES result<n,duo>
+1 TYPED-BUFFER TRES result<trio,duo>
+: OPT-STR-N ( option<str> -- n ) MATCH option none OF 1 ENDOF some OF STR:LEN ENDOF ;MATCH ;
+: OPT-TRIO-N ( option<trio> -- n ) MATCH option none OF 2 ENDOF some OF drop 50 ENDOF ;MATCH ;
+: RES-DUO-N ( result<n,duo> -- n ) MATCH result ok OF ENDOF err OF STORED-DUO:UNMAKE + 100 + ENDOF ;MATCH ;
+: RES-TRIO-N ( result<trio,duo> -- n ) MATCH result ok OF STORED-TRIO:UNMAKE + + ENDOF err OF STORED-DUO:UNMAKE + 100 + ENDOF ;MATCH ;
+\ A constant's type is an open var: a payload of it decides no argument.
+7 constant SEVEN
+: RES-STR-N ( result<n,str> -- n ) MATCH result ok OF ENDOF err OF STR:LEN 100 + ENDOF ;MATCH ;
+: OPT-N ( option<n> -- n ) MATCH option none OF 1 ENDOF some OF 10 + ENDOF ;MATCH ;
+: RES-NN ( result<n,n> -- n ) MATCH result ok OF 10 + ENDOF err OF 100 + ENDOF ;MATCH ;
+: RES-OPT-N ( result<option<n>,str> -- n ) MATCH result ok OF OPT-N ENDOF err OF STR:LEN 100 + ENDOF ;MATCH ;
+: OPT-RES-N ( option<result<n,n>> -- n ) MATCH option none OF 1 ENDOF some OF RES-NN ENDOF ;MATCH ;
+: RES-N-OPT ( result<n,option<n>> -- n ) MATCH result ok OF ENDOF err OF OPT-N 7 * ENDOF ;MATCH ;
+: RES-OPT-STR ( result<option<str>,n> -- n ) MATCH result ok OF OPT-STR-N 4 * ENDOF err OF 100 + ENDOF ;MATCH ;
 \ nullable keeps its argument behind a pointer, so `t` takes only what
 \ memory holds.
 : PRESENT ( nullable<VEC:vector<t>> -- ) drop ;
 STRUCTURE lp<a> FIELD x a ;STRUCTURE
 \ A one-cell record with a phantom argument.
 STRUCTURE prun<a> FIELD count n ;STRUCTURE
+\ A two-cell record with a phantom argument.
+STRUCTURE pr2<a> FIELD x n FIELD y n ;STRUCTURE
 : OB-ID ( STORED-OB:obox<lp<t>> -- STORED-OB:obox<lp<t>> ) ;
 : TAKE-PRUN ( prun<VEC:vector<t>> -- ) drop ;
 : PRUN-ID ( prun<lp<t>> -- prun<lp<t>> ) ;
@@ -589,13 +612,138 @@ private
       TEST-EVAL:RC 0 T= ;
 
 : CASE-CTOR-WIDTH ( -- )
-   s" one its width reads stays one cell" T-LABEL
-   ARM
-   [: s" : STORED-R51 ( -- n ) OPTION:NONE 5 STORED:TAKE-OPTION ;" evaluate-closed ;]
-      70 TTHROWSQ
-   S\" \"token\":\"STORED:TAKE-OPTION\"" MISMATCH-AT
-   s" `a` in `NONE`'s effect is one cell" HAS?
-   DISARM ;
+   s" one its width reads takes the width its consumer names" T-LABEL
+   s" : STORED-W1 ( -- n ) OPTION:NONE 5 STORED:TAKE-OPTION ;"
+      TEST-EVAL:RC 0 T=
+   s" STORED-W1" TEST-EVAL:N 5 T= ;
+
+: CASE-CTOR-STORE ( -- )
+   s" a payload-free constructor stored or bound takes the cell's width" T-LABEL
+   S\" : STORED-W2 ( -- ) s\" abc\" OPTION:SOME 1 STORED:SOPTS !  s\" de\" OPTION:SOME 0 STORED:SOPTS !  OPTION:NONE 0 STORED:SOPTS ! ;"
+      TEST-EVAL:RC 0 T=
+   s" : STORED-W2R ( -- n ) 0 STORED:SOPTS @ STORED:OPT-STR-N  1 STORED:SOPTS @ STORED:OPT-STR-N 10 * + ;"
+      TEST-EVAL:RC 0 T=
+   s" STORED-W2 STORED-W2R" TEST-EVAL:N 31 T=
+   s" : STORED-W3 ( -- n ) 40 OPTION:NONE {: o:option<str> :} o STORED:OPT-STR-N + ;"
+      TEST-EVAL:RC 0 T=
+   s" STORED-W3" TEST-EVAL:N 41 T= ;
+
+: CASE-CTOR-TWO ( -- )
+   s" two such constructors take the two widths the declared output names" T-LABEL
+   s" : STORED-W4 ( -- option<str> option<STORED:trio> ) OPTION:NONE OPTION:NONE ;"
+      TEST-EVAL:RC 0 T=
+   s" : STORED-W4R ( -- n ) STORED-W4 {: s:option<str> t:option<STORED:trio> :} 40 s STORED:OPT-STR-N 10 * + t STORED:OPT-TRIO-N + ;"
+      TEST-EVAL:RC 0 T=
+   s" STORED-W4R" TEST-EVAL:N 52 T=
+   s" : STORED-W5 ( -- option<STORED:trio> option<str> ) OPTION:NONE OPTION:NONE ;"
+      TEST-EVAL:RC 0 T=
+   s" : STORED-W5R ( -- n ) STORED-W5 {: t:option<STORED:trio> s:option<str> :} 40 s STORED:OPT-STR-N 10 * + t STORED:OPT-TRIO-N + ;"
+      TEST-EVAL:RC 0 T=
+   s" STORED-W5R" TEST-EVAL:N 52 T= ;
+
+: CASE-CTOR-OTHER ( -- )
+   s" a variant whose payload decides one argument leaves the other to its consumer" T-LABEL
+   s" : STORED-W6 ( -- n ) 7 RESULT:OK 0 STORED:SRES !  0 STORED:SRES @ STORED:RES-DUO-N ;"
+      TEST-EVAL:RC 0 T=
+   s" STORED-W6" TEST-EVAL:N 7 T=
+   s" : STORED-W7 ( -- n ) 40 7 RESULT:OK {: r:result<n,STORED:duo> :} r STORED:RES-DUO-N + ;"
+      TEST-EVAL:RC 0 T=
+   s" STORED-W7" TEST-EVAL:N 47 T=
+   s" : STORED-W8 ( -- n ) 3 4 STORED-DUO:MAKE RESULT:ERR 0 STORED:TRES !  0 STORED:TRES @ STORED:RES-TRIO-N ;"
+      TEST-EVAL:RC 0 T=
+   s" STORED-W8" TEST-EVAL:N 107 T=
+   s" : STORED-W9 ( -- n ) 40 1 2 STORED-DUO:MAKE RESULT:ERR {: r:result<STORED:trio,STORED:duo> :} r STORED:RES-TRIO-N + ;"
+      TEST-EVAL:RC 0 T=
+   s" STORED-W9" TEST-EVAL:N 143 T= ;
+
+: CASE-CTOR-ARMS ( -- )
+   s" two arms' constructors take the widths their join and its consumer name" T-LABEL
+   s" : STORED-W11 ( n -- n ) {: k:n :} k 0 = IF 1 2 3 STORED-TRIO:MAKE RESULT:OK ELSE k 4 STORED-DUO:MAKE RESULT:ERR THEN 0 STORED:TRES !  0 STORED:TRES @ STORED:RES-TRIO-N ;"
+      TEST-EVAL:RC 0 T=
+   s" 0 STORED-W11  5 STORED-W11 +" TEST-EVAL:N 115 T=
+   S\" : STORED-W12 ( n -- n ) 0 = IF OPTION:NONE ELSE s\" abc\" OPTION:SOME THEN 0 STORED:SOPTS !  0 STORED:SOPTS @ STORED:OPT-STR-N ;"
+      TEST-EVAL:RC 0 T=
+   s" 0 STORED-W12 10 *  1 STORED-W12 +" TEST-EVAL:N 13 T=
+   S\" : STORED-W13 ( n -- n ) {: k:n :} s\" abc\" OPTION:SOME k 0 = IF STORED:OPT-STR-N drop OPTION:NONE THEN STORED:OPT-STR-N ;"
+      TEST-EVAL:RC 0 T=
+   s" 0 STORED-W13 10 *  1 STORED-W13 +" TEST-EVAL:N 13 T=
+   s" a loop carries an option whose width an arm or its edge opens" T-LABEL
+   S\" : STORED-W14 ( -- n ) 0 s\" ab\" OPTION:SOME 3 0 DO STORED:OPT-STR-N + I 1 = IF OPTION:NONE ELSE s\" abc\" OPTION:SOME THEN LOOP STORED:OPT-STR-N + ;"
+      TEST-EVAL:RC 0 T=
+   s" STORED-W14" TEST-EVAL:N 9 T=
+   S\" : STORED-W15 ( -- n ) 0 s\" ab\" OPTION:SOME 3 0 DO STORED:OPT-STR-N + OPTION:NONE LOOP STORED:OPT-STR-N + ;"
+      TEST-EVAL:RC 0 T=
+   s" STORED-W15" TEST-EVAL:N 5 T= ;
+
+: CASE-CTOR-OPEN-PAY ( -- )
+   s" a payload of open type leaves the other argument to the consumer" T-LABEL
+   S\" : STORED-W16L ( bool -- n ) {: ok:bool :} ok IF STORED:SEVEN RESULT:OK ELSE s\" abc\" RESULT:ERR THEN {: r:result<n,str> :} r STORED:RES-STR-N ;"
+      TEST-EVAL:RC 0 T=
+   s" true STORED-W16L false STORED-W16L 1000 * +" TEST-EVAL:N 103007 T= ;
+
+: CASE-CTOR-NESTED ( -- )
+   s" a payload whose own width is open takes the width the consumer names" T-LABEL
+   s" : STORED-W18 ( -- result<option<n>,str> ) OPTION:NONE RESULT:OK ;"
+      TEST-EVAL:RC 0 T=
+   S\" : STORED-W18E ( -- result<option<n>,str> ) s\" abc\" RESULT:ERR ;"
+      TEST-EVAL:RC 0 T=
+   s" : STORED-W18S ( -- result<option<n>,str> ) 5 OPTION:SOME RESULT:OK ;"
+      TEST-EVAL:RC 0 T=
+   s" STORED-W18 STORED:RES-OPT-N" TEST-EVAL:N 1 T=
+   s" STORED-W18E STORED:RES-OPT-N" TEST-EVAL:N 103 T=
+   s" STORED-W18S STORED:RES-OPT-N" TEST-EVAL:N 15 T=
+   s" : STORED-W19 ( -- option<result<n,n>> ) 5 RESULT:OK OPTION:SOME ;"
+      TEST-EVAL:RC 0 T=
+   s" STORED-W19 STORED:OPT-RES-N" TEST-EVAL:N 15 T=
+   s" : STORED-W20 ( -- result<n,option<n>> ) OPTION:NONE RESULT:ERR ;"
+      TEST-EVAL:RC 0 T=
+   s" STORED-W20 STORED:RES-N-OPT" TEST-EVAL:N 7 T=
+   s" : STORED-W21 ( -- result<option<str>,n> ) OPTION:NONE RESULT:OK ;"
+      TEST-EVAL:RC 0 T=
+   s" STORED-W21 STORED:RES-OPT-STR" TEST-EVAL:N 4 T=
+   s" a layout payload binds whole while its width leaves its argument open" T-LABEL
+   s" : STORED-W22 ( -- option<nullable<str>> ) NULLABLE:NONE OPTION:SOME ;"
+      TEST-EVAL:RC 0 T=
+   s" : STORED-W22R ( -- n ) STORED-W22 MATCH option none OF 1 ENDOF some OF MATCH nullable none OF 2 ENDOF some OF drop 3 ENDOF ;MATCH ENDOF ;MATCH ;"
+      TEST-EVAL:RC 0 T=
+   s" STORED-W22R" TEST-EVAL:N 2 T=
+   s" : STORED-W23 ( -- option<STORED:prun<n>> ) 5 STORED-PRUN:MAKE OPTION:SOME ;"
+      TEST-EVAL:RC 0 T=
+   s" : STORED-W23R ( -- n ) STORED-W23 MATCH option none OF 1 ENDOF some OF STORED-PRUN:UNMAKE ENDOF ;MATCH ;"
+      TEST-EVAL:RC 0 T=
+   s" STORED-W23R" TEST-EVAL:N 5 T=
+   s" : STORED-W24 ( -- n ) NULLABLE:NONE OPTION:SOME {: o:option<nullable<n>> :} o MATCH option none OF 1 ENDOF some OF MATCH nullable none OF 2 ENDOF some OF drop 3 ENDOF ;MATCH ENDOF ;MATCH ;"
+      TEST-EVAL:RC 0 T=
+   s" STORED-W24" TEST-EVAL:N 2 T=
+   s" a payload whose argument its width does not read leaves the other slot to the consumer" T-LABEL
+   s" : STORED-W25 ( -- result<STORED:prun<n>,str> ) 5 STORED-PRUN:MAKE RESULT:OK ;"
+      TEST-EVAL:RC 0 T=
+   s" : STORED-W25R ( -- n ) STORED-W25 MATCH result ok OF STORED-PRUN:UNMAKE ENDOF err OF STR:LEN ENDOF ;MATCH ;"
+      TEST-EVAL:RC 0 T=
+   s" STORED-W25R" TEST-EVAL:N 5 T=
+   s" : STORED-W26 ( -- result<STORED:prun<n>,n> ) 5 STORED-PRUN:MAKE RESULT:OK ;"
+      TEST-EVAL:RC 0 T=
+   s" : STORED-W26R ( -- n ) STORED-W26 MATCH result ok OF STORED-PRUN:UNMAKE ENDOF err OF ENDOF ;MATCH ;"
+      TEST-EVAL:RC 0 T=
+   s" STORED-W26R" TEST-EVAL:N 5 T=
+   s" : STORED-W27 ( -- result<STORED:pr2<n>,str> ) 1 2 STORED-PR2:MAKE RESULT:OK ;"
+      TEST-EVAL:RC 0 T=
+   s" : STORED-W27R ( -- n ) STORED-W27 MATCH result ok OF STORED-PR2:UNMAKE 10 * + ENDOF err OF STR:LEN ENDOF ;MATCH ;"
+      TEST-EVAL:RC 0 T=
+   s" STORED-W27R" TEST-EVAL:N 21 T=
+   s" : STORED-W28 ( -- result<nullable<str>,str> ) NULLABLE:NONE RESULT:OK ;"
+      TEST-EVAL:RC 0 T=
+   s" : STORED-W28R ( -- n ) STORED-W28 MATCH result ok OF MATCH nullable none OF 2 ENDOF some OF drop 3 ENDOF ;MATCH ENDOF err OF STR:LEN 100 + ENDOF ;MATCH ;"
+      TEST-EVAL:RC 0 T=
+   s" STORED-W28R" TEST-EVAL:N 2 T= ;
+
+: CASE-CTOR-MEET ( -- )
+   s" the MOVED-KEEP? regression guard: arms that move an open input and open a width both join whole" T-LABEL
+   S\" : STORED-W17 ( str bool -- str str option<str> ) [: IF dup OPTION:NONE ELSE s\" x\" s\" abc\" OPTION:SOME THEN ;] execute ;"
+      TEST-EVAL:RC 0 T=
+   S\" : STORED-W17R ( bool -- n ) {: f:bool :} s\" hi\" f STORED-W17 STORED:OPT-STR-N {: a:str b:str k:n :} a STR:LEN 100 * b STR:LEN 10 * + k + ;"
+      TEST-EVAL:RC 0 T=
+   s" true STORED-W17R 1000 *  false STORED-W17R +" TEST-EVAL:N 221213 T= ;
 
 : CASE-CTOR-HELD ( -- )
    s" a family slot its width does not read takes no linear type" T-LABEL
@@ -766,6 +914,73 @@ variable RC-LEN
    [: s" : STORED-QOK2 ( ^u8 -- ) STORED:AT [: 42 ;] swap ! ;" evaluate-closed ;]
       0 TTHROWSQ ;
 
+: CASE-CTOR-TRUSTED ( -- )
+   s" a rejected TRUSTED: body's constructor takes the width its consumer names" T-LABEL
+   s" TRUSTED: STORED-T1 ( -- option<str> ) OPTION:NONE true 1 + drop ;"
+      TEST-EVAL:RC 0 T=
+   s" : STORED-T1R ( -- n n n ) 55 77 STORED-T1 STORED:OPT-STR-N ;"
+      TEST-EVAL:RC 0 T=
+   s" STORED-T1R 10 * + 100 * +" TEST-EVAL:N 8755 T= ;
+
+: CASE-STACK-OPEN ( -- )
+   s" a stack word that moves, copies or drops an open width leaves it open" T-LABEL
+   s" : STORED-SW1 ( -- n ) 7 OPTION:NONE drop ;" TEST-EVAL:RC 0 T=
+   s" STORED-SW1" TEST-EVAL:N 7 T=
+   s" : STORED-SW2 ( -- n n ) 8 OPTION:NONE 3 nip ;" TEST-EVAL:RC 0 T=
+   s" STORED-SW2 10 * +" TEST-EVAL:N 38 T=
+   s" : STORED-SW3 ( -- n ) 8 5 RESULT:OK drop 1 + ;" TEST-EVAL:RC 0 T=
+   s" STORED-SW3" TEST-EVAL:N 9 T=
+   s" : STORED-SW4 ( -- n ) 9 OPTION:NONE OPTION:NONE 2drop ;" TEST-EVAL:RC 0 T=
+   s" STORED-SW4" TEST-EVAL:N 9 T=
+   s" : STORED-SW5 ( -- n ) 2 5 RESULT:OK dup drop drop ;" TEST-EVAL:RC 0 T=
+   s" STORED-SW5" TEST-EVAL:N 2 T=
+   s" the consumer after the stack word decides the width it moved" T-LABEL
+   s" : STORED-SW6 ( -- n ) 40 OPTION:NONE dup drop {: o:option<str> :} o STORED:OPT-STR-N + ;"
+      TEST-EVAL:RC 0 T=
+   s" STORED-SW6" TEST-EVAL:N 41 T=
+   s" : STORED-SW7 ( -- n ) 50 OPTION:NONE 3 swap {: k:n o:option<str> :} o STORED:OPT-STR-N k + + ;"
+      TEST-EVAL:RC 0 T=
+   s" STORED-SW7" TEST-EVAL:N 54 T=
+   s" : STORED-SW8 ( -- n ) 70 OPTION:NONE >r 3 r> {: k:n o:option<str> :} o STORED:OPT-STR-N k + + ;"
+      TEST-EVAL:RC 0 T=
+   s" STORED-SW8" TEST-EVAL:N 74 T=
+   s" : STORED-SW10 ( -- n ) OPTION:NONE 3 over {: a:option<str> k:n b:option<str> :} a STORED:OPT-STR-N b STORED:OPT-STR-N 10 * + k 100 * + ;"
+      TEST-EVAL:RC 0 T=
+   s" STORED-SW10" TEST-EVAL:N 311 T=
+   s" : STORED-SW11 ( -- n ) OPTION:NONE 3 4 rot {: k:n j:n o:option<str> :} o STORED:OPT-STR-N k 10 * + j 100 * + ;"
+      TEST-EVAL:RC 0 T=
+   s" STORED-SW11" TEST-EVAL:N 431 T=
+   s" : STORED-SW12 ( -- n ) 3 OPTION:NONE tuck {: a:option<str> k:n b:option<str> :} a STORED:OPT-STR-N b STORED:OPT-STR-N 10 * + k 100 * + ;"
+      TEST-EVAL:RC 0 T=
+   s" STORED-SW12" TEST-EVAL:N 311 T=
+   s" : STORED-SW13 ( -- n ) OPTION:NONE 3 4 5 2swap {: j:n k:n o:option<str> m:n :} o STORED:OPT-STR-N j 10 * + k 100 * + m 1000 * + ;"
+      TEST-EVAL:RC 0 T=
+   s" STORED-SW13" TEST-EVAL:N 3541 T=
+   s" : STORED-SW14 ( -- n ) OPTION:NONE 3 4 5 2over {: a:option<str> k:n j:n m:n b:option<str> q:n :} a STORED:OPT-STR-N b STORED:OPT-STR-N 10 * + k 100 * + q 1000 * + ;"
+      TEST-EVAL:RC 0 T=
+   s" STORED-SW14" TEST-EVAL:N 3311 T=
+   s" : STORED-SW15 ( -- n ) OPTION:NONE 3 2dup {: a:option<str> k:n b:option<str> j:n :} a STORED:OPT-STR-N b STORED:OPT-STR-N 10 * + k 100 * + j 1000 * + ;"
+      TEST-EVAL:RC 0 T=
+   s" STORED-SW15" TEST-EVAL:N 3311 T=
+   s" : STORED-SW16 ( -- n ) 40 OPTION:NONE >r r@ r> {: a:option<str> b:option<str> :} a STORED:OPT-STR-N b STORED:OPT-STR-N 10 * + + ;"
+      TEST-EVAL:RC 0 T=
+   s" STORED-SW16" TEST-EVAL:N 51 T=
+   s" : STORED-SW20 ( -- n ) 40 OPTION:NONE 3 2>r 2r@ 2r> {: a:option<str> j:n b:option<str> k:n :} a STORED:OPT-STR-N b STORED:OPT-STR-N 10 * + j 100 * + k 1000 * + + ;"
+      TEST-EVAL:RC 0 T=
+   s" STORED-SW20" TEST-EVAL:N 3351 T=
+   s" an open width moves beside a closed wide value" T-LABEL
+   S\" : STORED-SW9 ( -- n ) 60 s\" abcd\" OPTION:SOME OPTION:NONE swap {: a:option<str> b:option<str> :} a STORED:OPT-STR-N 10 * b STORED:OPT-STR-N + + ;"
+      TEST-EVAL:RC 0 T=
+   s" STORED-SW9" TEST-EVAL:N 74 T=
+   s" a width nothing decides is one cell; a consumer decides one after the construction" T-LABEL
+   s" : STORED-SW17 ( -- n ) 5 OPTION:NONE RESULT:OK drop ;" TEST-EVAL:RC 0 T=
+   s" STORED-SW17" TEST-EVAL:N 5 T=
+   s" : STORED-SW18 ( -- n ) 5 OPTION:NONE OPTION:SOME drop ;" TEST-EVAL:RC 0 T=
+   s" STORED-SW18" TEST-EVAL:N 5 T=
+   s" : STORED-SW19 ( -- n ) 5 OPTION:NONE RESULT:ERR {: r:result<n,option<str>> :} r MATCH result ok OF ENDOF err OF STORED:OPT-STR-N 7 * ENDOF ;MATCH + ;"
+      TEST-EVAL:RC 0 T=
+   s" STORED-SW19" TEST-EVAL:N 12 T= ;
+
 public
 
 \ A generic word that passes the cast's stored variable on to its caller.
@@ -808,6 +1023,13 @@ public
    CASE-CTOR-UNMAKE
    CASE-CTOR-MOVED
    CASE-CTOR-WIDTH
+   CASE-CTOR-STORE
+   CASE-CTOR-TWO
+   CASE-CTOR-OTHER
+   CASE-CTOR-ARMS
+   CASE-CTOR-OPEN-PAY
+   CASE-CTOR-NESTED
+   CASE-CTOR-MEET
    CASE-CTOR-HELD
    CASE-OPEN-RUN
    CASE-OPEN-LINEAR
@@ -823,6 +1045,8 @@ public
    CASE-RC-LINEAR
    CASE-RC-OTHER
    CASE-ELEM-ROWS
+   CASE-CTOR-TRUSTED
+   CASE-STACK-OPEN
    T-REPORT ;
 
 ;package

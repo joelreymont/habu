@@ -2888,19 +2888,19 @@ sections above.
   stored signature; a private one is `E-BAD-STORED-SIGNATURE`. A generated
   constructor takes each argument its payloads on the stack carry from them:
   in `( -- option<flag> ) 3 OPTION:SOME drop construct flag up OPTION:SOME`
-  the first `OPTION:SOME` builds an `option<n>`. An argument the family's
-  width reads that no payload on the stack carries comes from the rightmost
-  instance of the family in the declared output where that instance has an
-  argument wider than a cell or of a layout family such as an enum, whichever
-  output the value becomes:
-  `( -- option<n> option<flag> ) OPTION:NONE OPTION:NONE` builds two
-  `option<flag>` and is `E-MISMATCH`. A quotation body holds no payloads on
-  its stack. An argument the family's width reads that neither a payload nor
-  the declared output decides is a one-cell variable: constructing only
-  `RESULT:OK` without such a declared output leaves the error type of
-  `result<a,b>` one cell, which a later, wider error type cannot meet
-  (`` `b` in `OK`'s effect is one cell ``). An argument the width does not
-  read never comes from the declared output: its use decides it, so
+  the first `OPTION:SOME` builds an `option<n>`. In a definition, an argument
+  the family's width reads that no payload of the variant names takes the
+  width of the value's consumer: the cell it is stored into, the local it
+  binds, the call that takes it, the other arm or loop edge it joins or the
+  declared output, so
+  `( -- option<n> option<str> ) OPTION:NONE OPTION:NONE` builds one of each,
+  and `5 RESULT:OK` bound to a `result<n,str>` local takes `str`. A stack
+  word that moves, copies or drops the value (`drop`, `nip`, `swap`, `over`,
+  `dup`, `>r`) decides nothing: the width stays open. One no
+  consumer decides is one cell, as is one at top level, where the constructor
+  runs before its consumer is read (`` `b` is one cell; `str` is 2 cells ``).
+  A quotation body holds no payloads on its stack. An argument the width does
+  not read never comes from the declared output: its use decides it, so
   `NULLABLE:NONE` passes where a `nullable<t>` of a three-cell record `t` is
   taken. Use
   a result family whose error alternatives are nullary, such as

@@ -61,8 +61,10 @@
 \ and swap pass). A generated constructor, MAKE or UNMAKE row moves exactly
 \ its payload, so `LQ2:ERR ( b -- lq2<a,b> )` mints an err without an `a`; an
 \ ordinary word with the same effect is still counted. LIN-TAINT and
-\ LIN-TAINT-SCAN: a var copied or dropped while polymorphic is tainted, and
-\ rejected if it later resolves to a linear type (`[: dup FREE ;]`). The
+\ LIN-TAINT-SCAN: a var copied or dropped while polymorphic, or read by the
+\ open width of a value copied or dropped, is tainted, and rejected if it later
+\ resolves to a linear type (`[: dup FREE ;]`). The scan runs after each token
+\ and once after the definition's final unify, and pins the copying token. The
 \ discipline runs once a DEFLINEAR type is declared, and also while a type
 \ entry may be unread, since a body checked before the read would escape it.
 \
@@ -113,14 +115,13 @@
 \ it resolved the same way (OUTPUT-COPY). Whole-bundle transports (dup, swap,
 \ >r and kin) move the group by row surgery (XPORT-STEP?). A layout whose
 \ width reads an open argument (LAYOUT-WIDTH-OPEN?) stays one logical cell: a
-\ transport would bind it to a fresh var, which LAYOUT-XPORT-ALLOW? rejects
-\ because an open layout may be linear, and LOC-BIND rejects a locals capture
-\ of one; every other touch fails closed. The width and group questions see
-\ through a stale wrapper and the type question does not: `catch` stales a
-\ window one cell at a time, and a group walker asked on the wrapper would
-\ stop seeing the group, leaving W cells no single `drop` removes. A stale
-\ cell pairs only with a var or an equally stale cell, so every typed use of
-\ the group is still E-STALE-READ.
+\ transport binds it to the stack word's var or carries it beside groups, and
+\ LOC-BIND rejects a locals capture of one; every other touch fails closed.
+\ The width and group questions see through a stale wrapper and the type
+\ question does not: `catch` stales a window one cell at a time, and a group
+\ walker asked on the wrapper would stop seeing the group, leaving W cells no
+\ single `drop` removes. A stale cell pairs only with a var or an equally
+\ stale cell, so every typed use of the group is still E-STALE-READ.
 \
 \ Root regions: a made `root<x>` needs a given `root<x>` in a word input or in
 \ an enclosing made quotation's input: no checked body makes one, and `x` alone
@@ -618,10 +619,11 @@
 \ for the operation's bundle width, the address itself staying one cell. An
 \ absent row means scalar lowering. A stack word over an unsigned
 \ definition's or a quotation literal's input that the body or the literal's
-\ consumer names only later, and an `@` or `!` through a pointer that input
-\ holds or one read through it, gets its row when the check ends
-\ (WF-NOTE-SCAN); an input nothing names is one cell. The compiler queries the
-\ table before emitting the operation. The table is per-check scratch.
+\ consumer names only later, or over a value whose width is still open, and an
+\ `@` or `!` through a pointer that input holds or one read through it, gets
+\ its row when the check ends (WF-NOTE-SCAN); an input nothing names, and an
+\ open argument nothing decides, is one cell. The compiler queries the table
+\ before emitting the operation. The table is per-check scratch.
 \
 \ Storable layouts: `!` and `@` through a `^family<..>` address move the
 \ pointee's whole logical value, and the address type picks the arm: a bare
@@ -1179,6 +1181,7 @@ private
 : TVK-ADDR! ( n -- ) TVK-ADDR swap cells TVK + ! ;
 : TVK-MOVED! ( n -- ) TVK-MOVED swap cells TVK + ! ;
 : TVK-NOMINAL! ( n -- ) TVK-NOMINAL swap cells TVK + ! ;
+: TVK-UNSIZED! ( n -- ) TVK-UNSIZED swap cells TVK + ! ;
 : MOVE-KIND? ( n -- bool ) dup TVK-MOVED = swap TVK-UNSIZED = or ;
 \ The kind an effect stores: an UNSIZED var nothing named is one cell.
 : PUBLISH-KIND ( n -- n ) dup TVK-UNSIZED = IF drop TVK-MOVED THEN ;
@@ -1487,6 +1490,7 @@ variable ENTRIES-PENDING   -1 ENTRIES-PENDING !
 \ appended on a COMMITTED step (LIN-EFF-PASS runs at OK true), so no failed prim
 \ trial ever taints a rolled-back id. Reset per definition (NEW).
 4096 constant LTNT-INIT
+3 constant LTNT-ROW
 SCRATCH{
 PTR-VARIABLE LTNT-P   variable LTNT-CAP   variable LTNT-N
 }SCRATCH
@@ -1497,10 +1501,6 @@ PTR-VARIABLE LTNT-P   variable LTNT-CAP   variable LTNT-N
    need LTNT-CAP @ 2 * max LTNT-INIT max {: nc:n :}
    LTNT-P @ LTNT-CAP @ cells nc cells SR-GROW LTNT-P !
    nc LTNT-CAP ! ;
-: LIN-TAINT ( n -- )
-   LTNT-N @ 1 + LTNT-ENSURE
-   LTNT-N @ cells LTNT + !
-   LTNT-N @ 1 + LTNT-N ! ;
 
 \ TRIAL-DEPTH counts open trials, HOLD-N open QUOT-PAIR comparisons.
 variable TRIAL-DEPTH   0 TRIAL-DEPTH !
@@ -4503,6 +4503,20 @@ variable FAILB  variable FAILE   \ the pin's span, the current token's while no 
       P>REST
    REPEAT drop ;
 
+\ The pushes row s holds above its tail.
+: ROW-PUSHES ( n -- n ) {: s:n :}
+   0 s
+   BEGIN R-RES dup TAG S-PUSH = WHILE
+      swap 1 + swap  P>REST
+   REPEAT drop ;
+
+\ The cells of row s's top k pushes: past a join that binds s's tail, the cells
+\ s held before it.
+: ROW-TOP-CELLS ( n n -- n ) {: s:n k:n :}
+   0 s
+   k 0 ?do R-RES dup P>TYPE ROW-TERM-CELLS rot + swap  P>REST loop
+   drop ;
+
 \ A value is one entry of a row as a program sees it: a hidden group whole, its
 \ tag on top (slot W-1 of W cells), or one other cell.
 : VALUE-CELLS ( n -- n )
@@ -4641,6 +4655,13 @@ variable NMOFF                           \ its token's offset in the checked tex
    r LAYOUT-PARAM? 0= IF RES-FALSE EXIT THEN
    r T-UNSTALE LAYOUT-WIDTH-OPEN? 0= ;
 
+\ A layout value, never a hidden cell, whose width reads an open argument.
+: WIDTH-OPEN-VALUE? ( n -- bool ) {: t:n :}
+   t T-RES {: r:n :}
+   r HIDDEN-PARAM? IF RES-FALSE EXIT THEN
+   r LAYOUT-PARAM? 0= IF RES-FALSE EXIT THEN
+   r T-UNSTALE LAYOUT-WIDTH-OPEN? ;
+
 
 \ A field's proof from its cell's: a normal proof names the field's own type.
 \ A catch does not reach that branch: each field gets a normal proof of its own.
@@ -4739,6 +4760,8 @@ variable NMOFF                           \ its token's offset in the checked tex
 : LAYOUT-XPORT-ALLOW? ( n n -- bool ) {: a:n b:n :}
    LAYOUT-XPORT @ 0= IF RES-FALSE EXIT THEN
    a HIDDEN-PARAM? b HIDDEN-PARAM? or IF RES-FALSE EXIT THEN
+   a WIDTH-OPEN-VALUE? IF b ISVAR EXIT THEN
+   b WIDTH-OPEN-VALUE? IF a ISVAR EXIT THEN
    a LAYOUT-PARAM? IF
       a T-UNSTALE LAYOUT-MAYBE-LINEAR? IF RES-FALSE EXIT THEN
       b ISVAR EXIT THEN
@@ -4983,6 +5006,7 @@ variable XT-DECL
 
 \ True for a move: a move var meets its own kind, the other move kind (both
 \ become MOVED), a plain var in a step, or, UNSIZED, what MOVED-TAKES? admits.
+\ An UNSIZED var met by an ANY, STORED or ADDR var takes that kind, not CELL.
 : MOVED-KEEP? ( n n -- bool ) {: vid:n term:n :}
    term T-RES {: t:n :}
    t ISVAR IF t PAY TVK@ ELSE -1 THEN {: tk:n :}
@@ -4995,6 +5019,10 @@ variable XT-DECL
    LAYOUT-XPORT @ 0 <> t ISVAR and IF
       vk TVK-ANY = IF RES-TRUE EXIT THEN
       tk TVK-ANY = IF t PAY vk TVK-LOWER-TO RES-TRUE EXIT THEN
+   THEN
+   t ISVAR IF
+      vk TVK-UNSIZED =  tk ANY-KIND? and IF vid tk TVK-LOWER-TO RES-FALSE EXIT THEN
+      tk TVK-UNSIZED =  vk ANY-KIND? and IF t PAY vk TVK-LOWER-TO RES-FALSE EXIT THEN
    THEN
    vk TVK-UNSIZED = IF vid MK-VAR t MOVED-TAKES? IF RES-TRUE EXIT THEN THEN
    vk MOVE-KIND? IF vid TVK-CELL TVK-RAISE-TO THEN
@@ -5660,19 +5688,21 @@ variable KEPT-ROLE   variable KEPT-WANT   variable KEPT-RUN   variable KEPT-RUN-
    rl P>TYPE T-RES {: tl:n :}
    tl rl P>REST LAYOUT-PUSH-FIELDS {: re:n :}
    rh re ;
-\ The open var of logical term l at a width slot where hidden term h's
-\ argument is wider than the var's one cell: latch both, as ONE-CELL-MET does.
+\ l's open var at a width slot where hidden h's argument is wider than one cell:
+\ binds to it where MOVED-TAKES? admits, else latches both, as ONE-CELL-MET does.
 : WIDTH-VAR-MET? ( n n -- bool ) {: l:n h:n :}
    0 BEGIN dup l PARAM>ARGC < WHILE
       l PARAM>FAM over TFAM-WIDTH-SLOT-XT IF
          l over PARAM>ARG T-UNSTALE {: la:n :}
          h over PARAM>ARG T-UNSTALE {: ha:n :}
          la T-WIDTH ha T-WIDTH <> IF
-            la ISVAR IF
-               MD-ONE-CELL ha la PAY CELL-HIT!  drop RES-TRUE EXIT
-            THEN
-            la LAYOUT-PARAM?  ha TAG T-PARAM =  and IF
-               la ha TWALK-DEEPER RECURSE TWALK-SHALLOWER IF drop RES-TRUE EXIT THEN
+            la ha MOVED-TAKES? IF ha la PAY 0 TV-BIND ELSE
+               la ISVAR IF
+                  MD-ONE-CELL ha la PAY CELL-HIT!  drop RES-TRUE EXIT
+               THEN
+               la LAYOUT-PARAM?  ha TAG T-PARAM =  and IF
+                  la ha TWALK-DEEPER RECURSE TWALK-SHALLOWER IF drop RES-TRUE EXIT THEN
+               THEN
             THEN
          THEN
       THEN
@@ -6333,12 +6363,90 @@ variable UNSEEN           \ a token that leaves the rest of the body to the run
    PIN-OPEN? IF -1 UNSEEN ! THEN
    UNCK-RAISE ;
 
+1 constant RF-IMM            \ an unmodeled compile-time immediate (IMMERR)
+2 constant RF-UNDEF          \ an undefined word or a retired global (UNDEFERR)
+3 constant RF-QUAL           \ a malformed qualified name
+4 constant RF-LOCAL          \ a local the load cannot bind, or a group token that names no local (LOCALBAD)
+5 constant RF-SIG            \ a signature type that does not parse (SGBAD)
+6 constant RF-DEAD           \ code after a terminating control word (DEADERR)
+7 constant RF-NP             \ a non-parametric declared effect (NPBAD)
+8 constant RF-CAP            \ a TRUSTED-only capability primitive (CAPREQ)
+9 constant RF-UNSAFE         \ a trust-boundary word (UNSAFE)
+10 constant RF-LINLOCAL      \ a linear value bound to a local (LINLOCBAD)
+11 constant RF-REASON        \ a latched reason (MDIAG)
+12 constant RF-UNCHECKABLE   \ a token of unknown effect (UNCK)
+13 constant RF-MISMATCH      \ a stack row that does not fit (DEXP)
+14 constant RF-RETURN        \ a return row that does not fit (RSBAD)
+15 constant RF-REJECTED      \ a rejection with no finer name
+global
+16 constant RF-USHADOW       \ a bare name a used public shadows a global for (E-USING-SHADOW-GLOBAL)
+17 constant RF-UAMBIG        \ a bare name two used publics export (E-USING-AMBIGUOUS)
+private
+18 constant RF-KEYWORD       \ a keyword named where a word is needed (a tick's or postpone's operand)
+SCRATCH{
+variable REJECTION             \ the RF-* kind the diagnostic names; 0 = none chosen yet
+variable CREJECT             \ the RF-* kind the load rejects this token for while compiling; 0 = none
+variable CRTGT               \ CREJECT rejects the word this token ticks, not the token
+variable RCOMPILE            \ a compile-time rejection holds the diagnostic
+variable CUSING              \ the using rejection the walk raised at this token; 0 = none
+variable QDEPTH
+}SCRATCH
+
+\ The offset of the text at S in the checked text, -1 when it lies outside.
+: CHECKED-OFF ( str -- n )
+   {: s:str :}
+   s STR:DATA TBASE @ - {: off:n :}
+   off 0 <  off s STR:LEN + TBLEN @ >  or IF -1 EXIT THEN
+   off ;
+
+\ A rejection raised past the walk pins its own token S as kind KIND over the
+\ walk's pin: at its offset in the checked text, else at that text's first byte.
+: PIN-REJECTED! ( str n -- )
+   {: s:str kind:n :}
+   s STR:LEN TOKBUF-ENSURE
+   s STR:DATA FAILTK s STR:LEN CCOPY  s STR:LEN FAILTU !
+   s CHECKED-OFF {: off:n :}
+   off 0 < IF 0 FAILB !  0 FAILE ! ELSE off FAILB !  off s STR:LEN + FAILE ! THEN
+   0 FAILIX !  kind REJECTION !  -1 FAILSET !
+   CRTGT @ 0=  QDEPTH @ 0=  and PIN-BODY-CALL ! ;
+
+: LTNT-ENTRY ( n -- ^n ) LTNT-ROW * cells LTNT + ;
+
+\ Taints var id, keeping token tok's offset and length in the checked text.
+: LIN-TAINT ( n str -- ) {: id:n tok:str :}
+   LTNT-N @ 1 + LTNT-ROW * LTNT-ENSURE
+   LTNT-N @ LTNT-ENTRY {: e:^n :}
+   id e !  tok CHECKED-OFF e 1 cells + !  tok STR:LEN e 2 cells + !
+   LTNT-N @ 1 + LTNT-N ! ;
+
+\ Whether a tainted var is now linear; latches the first, pinned at its token.
+: LIN-TAINT-HIT? ( -- bool )
+   0 BEGIN dup LTNT-N @ < WHILE
+      dup LTNT-ENTRY @ MK-VAR LIN-CON? IF
+         LTNT-ENTRY {: e:^n :}
+         MDIAG @ 0=  FAILSET @ 0=  and  e 1 cells + @ 0 >=  and {: pin:bool :}
+         MD-LINEAR-TAINT MDIAG!
+         pin IF e 1 cells + @ TADDR  e 2 cells + @ >str  RF-REASON PIN-REJECTED! THEN
+         RES-TRUE EXIT
+      THEN
+      1 +
+   REPEAT drop RES-FALSE ;
+
 : LIN-TAINT-SCAN ( -- )
    LIN-ANY? 0= IF exit THEN
    OK @ 0= IF exit THEN
-   0 BEGIN dup LTNT-N @ < WHILE
-      dup cells LTNT + @ MK-VAR LIN-CON? IF
-         MD-LINEAR-TAINT MDIAG!  0 OK !
+   LIN-TAINT-HIT? IF 0 OK ! THEN ;
+
+\ Taints each var a width slot of open-width t reads, as copying t copies it.
+: LIN-TAINT-OPEN ( n str -- ) {: t:n tok:str :}
+   t T-UNSTALE {: p:n :}
+   0 BEGIN dup p PARAM>ARGC < WHILE
+      p PARAM>FAM over TFAM-WIDTH-SLOT-XT IF
+         p over PARAM>ARG T-UNSTALE {: arg:n :}
+         arg ISVAR IF arg PAY tok LIN-TAINT THEN
+         arg LAYOUT-PARAM? IF
+            arg tok TWALK-DEEPER RECURSE TWALK-SHALLOWER
+         THEN
       THEN
       1 +
    REPEAT drop ;
@@ -6348,8 +6456,10 @@ variable UNSEEN           \ a token that leaves the rest of the body to the run
 : LIN-DELTA ( n n -- n ) {: pre:n rpre:n :}
    DCUR @ RCUR @ LIN-TOTAL  pre rpre LIN-TOTAL - ;
 
+\ A rise names a tainted var now linear first, pinned at the token that copied it.
 : LIN-REJECT ( n -- ) {: delta:n :}
    delta 0 = IF EXIT THEN
+   delta 0 > IF LIN-TAINT-HIT? IF 0 OK ! EXIT THEN THEN
    delta 0 > IF MD-LINEAR-COPY ELSE MD-LINEAR-DROP THEN MDIAG!
    0 OK ! ;
 
@@ -6592,27 +6702,17 @@ variable UF-NEED   variable UF-HAVE
 \ declared inputs by its fixed cells or by binding the sealed base row.
 : STEP-CALL ( n -- bool bool ) {: din:n :}   \ fit, rejected for underflow
    DCUR @ {: pre:n :}
-   din STEP-BORROWS? {: borrows:bool :}
+   din STEP-BORROWS? {: short:bool :}
    STEP-AT-BASE? IF SGDBASE @ R-RES TAG S-ROW = ELSE RES-FALSE THEN {: open:bool :}
    UF-HAVE @ {: have:n :}
    pre din UNIFY-CALL {: fit:bool :}
+   \ The fit may widen an open argument below.
+   short fit and IF din STEP-BORROWS? ELSE short THEN {: borrows:bool :}
    fit 0=  FAILSET @ 0=  and  OK @ and  IF din pre UF-CAPTURE THEN
    fit OK @ and OK !
    open  SGDBASE @ R-RES TAG S-ROW <>  and  borrows or  OK @ and {: under:bool :}
    under IF pre ROW-CELLS UF-NEED !  have UF-HAVE !  STEP-UNDERFLOW! THEN
    fit under ;
-
-\ The first resolved hidden-field bundle of FAM in the declared output; an open
-\ one (option<a>) is one logical cell and skipped.
-: CONSTRUCT-DECL-TERM ( n -- n bool )
-   {: fam:n :}
-   SGOUT @
-   BEGIN dup R-RES TAG S-PUSH = WHILE
-      dup R-RES P>TYPE T-RES {: t:n :}
-      t HIDDEN-PARAM? IF t PARAM>FAM fam = IF drop t RES-TRUE EXIT THEN THEN
-      R-RES P>REST
-   REPEAT
-   drop 0 RES-FALSE ;
 
 \ Whether a constructor seeded by family term T takes the arg-aware step.
 : SEED-TERM? ( n -- bool ) {: t:n :}
@@ -6796,7 +6896,6 @@ CHECKER-OWNER-ABI:BINDING-NAMES constant CTL-NAMES
 SCRATCH{
 variable XM-I   variable XM-ACC   variable XS-I
 variable XE-PD  variable XE-PR       \ the rows a token step started from
-variable QDEPTH
 }SCRATCH
 
 : ROW-TERMS ( n -- n )          \ fixed entries in a row (terms, not cells)
@@ -7081,6 +7180,16 @@ $10 constant LOST-INIT
    OK @ borrows and IF mark rin pre RS-READ-UNDER! THEN
    OK @ IF bef rbef LIN-CHECK THEN ;
 
+\ Taints copied cell t at the token: t itself when a var, else each var an open
+\ width of t reads.
+: LIN-TAINT-COPY ( n -- ) {: t:n :}
+   LIN-ANY? 0= IF EXIT THEN
+   OK @ 0= IF EXIT THEN
+   t T-RES {: r:n :}
+   TOK-SPELL-A @ TOK-SPELL-U @ >str {: tok:str :}
+   r TAG T-VAR = IF r PAY tok LIN-TAINT EXIT THEN
+   r WIDTH-OPEN-VALUE? IF r tok LIN-TAINT-OPEN THEN ;
+
 : RSR@
    LIN-SNAPSHOT {: bef:n rbef:n :}
    FRESH MK-VAR FRESH MK-ROW {: tv rest :}
@@ -7088,6 +7197,7 @@ $10 constant LOST-INIT
    rin RS-BORROWS? {: borrows:bool :}
    TRAIL-N @  RCUR @ {: mark:n pre:n :}
    pre rin UNIFY OK @ and OK !
+   tv LIN-TAINT-COPY
    tv DCUR @ MK-PUSH DCUR !
    OK @ borrows and IF mark rin pre RS-READ-UNDER! THEN
    OK @ IF bef rbef LIN-CHECK THEN ;
@@ -7128,6 +7238,7 @@ $10 constant LOST-INIT
    rin RS-BORROWS? {: borrows:bool :}
    TRAIL-N @  RCUR @ {: mark:n pre:n :}
    pre rin UNIFY OK @ and OK !
+   t1 LIN-TAINT-COPY  t2 LIN-TAINT-COPY
    t1 DCUR @ MK-PUSH  t2 swap MK-PUSH  DCUR !
    OK @ borrows and IF mark rin pre RS-READ-UNDER! THEN
    OK @ IF bef rbef LIN-CHECK THEN ;
@@ -8395,34 +8506,6 @@ variable NPBAD-Q2            \ aliasing partner's letter (char code); 0 when kin
 variable NPBAD-TERM          \ resolved sealed-family term (kind 0), for family naming
 }SCRATCH
 
-1 constant RF-IMM            \ an unmodeled compile-time immediate (IMMERR)
-2 constant RF-UNDEF          \ an undefined word or a retired global (UNDEFERR)
-3 constant RF-QUAL           \ a malformed qualified name
-4 constant RF-LOCAL          \ a local the load cannot bind, or a group token that names no local (LOCALBAD)
-5 constant RF-SIG            \ a signature type that does not parse (SGBAD)
-6 constant RF-DEAD           \ code after a terminating control word (DEADERR)
-7 constant RF-NP             \ a non-parametric declared effect (NPBAD)
-8 constant RF-CAP            \ a TRUSTED-only capability primitive (CAPREQ)
-9 constant RF-UNSAFE         \ a trust-boundary word (UNSAFE)
-10 constant RF-LINLOCAL      \ a linear value bound to a local (LINLOCBAD)
-11 constant RF-REASON        \ a latched reason (MDIAG)
-12 constant RF-UNCHECKABLE   \ a token of unknown effect (UNCK)
-13 constant RF-MISMATCH      \ a stack row that does not fit (DEXP)
-14 constant RF-RETURN        \ a return row that does not fit (RSBAD)
-15 constant RF-REJECTED      \ a rejection with no finer name
-global
-16 constant RF-USHADOW       \ a bare name a used public shadows a global for (E-USING-SHADOW-GLOBAL)
-17 constant RF-UAMBIG        \ a bare name two used publics export (E-USING-AMBIGUOUS)
-private
-18 constant RF-KEYWORD       \ a keyword named where a word is needed (a tick's or postpone's operand)
-SCRATCH{
-variable REJECTION             \ the RF-* kind the diagnostic names; 0 = none chosen yet
-variable CREJECT             \ the RF-* kind the load rejects this token for while compiling; 0 = none
-variable CRTGT               \ CREJECT rejects the word this token ticks, not the token
-variable RCOMPILE            \ a compile-time rejection holds the diagnostic
-variable CUSING              \ the using rejection the walk raised at this token; 0 = none
-}SCRATCH
-
 : USING-KIND? ( n -- bool )
    {: k:n :}
    k RF-USHADOW =  k RF-UAMBIG =  or ;
@@ -8448,24 +8531,6 @@ variable CUSING              \ the using rejection the walk raised at this token
 : REJECTION@ ( -- n )
    REJECTION @ 0 <> IF REJECTION @ EXIT THEN
    REJECTION-OF ;
-
-\ The offset of the text at S in the checked text, -1 when it lies outside.
-: CHECKED-OFF ( str -- n )
-   {: s:str :}
-   s STR:DATA TBASE @ - {: off:n :}
-   off 0 <  off s STR:LEN + TBLEN @ >  or IF -1 EXIT THEN
-   off ;
-
-\ A rejection raised past the walk pins its own token S as kind KIND over the
-\ walk's pin: at its offset in the checked text, else at that text's first byte.
-: PIN-REJECTED! ( str n -- )
-   {: s:str kind:n :}
-   s STR:LEN TOKBUF-ENSURE
-   s STR:DATA FAILTK s STR:LEN CCOPY  s STR:LEN FAILTU !
-   s CHECKED-OFF {: off:n :}
-   off 0 < IF 0 FAILB !  0 FAILE ! ELSE off FAILB !  off s STR:LEN + FAILE ! THEN
-   0 FAILIX !  kind REJECTION !  -1 FAILSET !
-   CRTGT @ 0=  QDEPTH @ 0=  and PIN-BODY-CALL ! ;
 
 \ A token rejected twice keeps the first: preflight rejects an unmodeled
 \ immediate before anything resolves it, so one the checker cannot resolve
@@ -13973,9 +14038,7 @@ PTR-VARIABLE LVM-IN-P   PTR-VARIABLE LVM-OUT-P   variable LVM-CAP
          rr LIN-CON? IF
             k LVM-UNEQUAL? IF MD-LINEAR-EFFECT MDIAG!  0 OK ! THEN
          ELSE
-            rr TAG T-VAR = IF
-               k LVM-UNEQUAL? IF rr PAY LIN-TAINT THEN
-            THEN
+            k LVM-UNEQUAL? IF rr LIN-TAINT-COPY THEN
          THEN
       THEN
       1 +
@@ -17518,6 +17581,7 @@ $7FFFFFFFFFFFFFFF 4 cells / constant CWIN-ROW-MAX
 -8 constant CW-MEMBER-OFFSET         \ a generic field accessor's offset in the receiver's instance
 -9 constant CW-MEMBER-SPAN           \ a BUFFER field's offset there and its byte extent
 -10 constant CW-MEMBER-STRIDE        \ a generic AT's stride in the receiver's instance
+-11 constant CW-PAD-PEND            \ a construction's pads: its PADQ row
 2 constant CW-CALL-RAW               \ frozen row spines with live type terms
 3 constant CW-CALL
 
@@ -17717,6 +17781,14 @@ CALL-FREEZE-INSTALL
    THEN {: glue:n :}
    REC-IX @ width glue CW-MATCH-PAYLOAD CWIN-ADD ;
 
+\ One row per construction whose width its consumer decides: its family term,
+\ variant, token position and the pad cells its instance adds once the
+\ definition's unify is done.
+PTR-VARIABLE PADQ-P   variable PADQ-CAP   variable PADQ-N
+4 constant PADQ-ROW
+
+: PADQ-AT ( n -- ^n ) PADQ-P swap PADQ-ROW NAV-CELL ;
+
 : CALL-FINALIZE ( -- )
    REC-ON @ 0= IF EXIT THEN
    CWIN-N @ 0 ?do
@@ -17727,11 +17799,17 @@ CALL-FREEZE-INSTALL
          dout ROW-CELLS i CW-OUT CWIN-AT !
          CW-CALL i CW-KIND CWIN-AT !
       THEN
+      i CW-KIND CWIN-AT @ CW-PAD-PEND = IF
+         i CW-IN CWIN-AT @ PADQ-AT 3 cells + @ {: pads:n :}
+         pads 0 > IF pads ELSE CELLS-NONE THEN i CW-IN CWIN-AT !
+         CW-MATCH-CELLS i CW-KIND CWIN-AT !
+      THEN
    loop ;
 
 \ ---- the cells a recorded definition's layout forms really occupy -------------
 variable MWIN-HIT                    \ the token now being reported published a number
 variable MWIN-VAL                    \ and this is it
+variable MWIN-KIND                   \ CW-MATCH-CELLS, or CW-PAD-PEND for a PADQ row
 
 : MWIN-RESET ( -- )
    0 MWIN-HIT !  0 MWIN-VAL ! ;
@@ -17739,12 +17817,27 @@ variable MWIN-VAL                    \ and this is it
 : MWIN-COMMIT ( -- )
    MWIN-HIT @ 0= IF EXIT THEN
    0 MWIN-HIT !
-   REC-IX @ MWIN-VAL @ CELLS-NONE CW-MATCH-CELLS CWIN-ADD ;
+   REC-IX @ MWIN-VAL @ CELLS-NONE MWIN-KIND @ CWIN-ADD ;
 
 \ The report that follows files the row under the token's ordinal.
 : MWIN-CELLS! ( n -- ) {: w:n :}
    REC-ON @ 0= IF EXIT THEN
-   w MWIN-VAL !  -1 MWIN-HIT ! ;
+   w MWIN-VAL !  CW-MATCH-CELLS MWIN-KIND !  -1 MWIN-HIT ! ;
+
+\ Queues the construction this token judged, its family term and variant.
+: PADQ-ADD ( n n -- ) {: term:n vid:n :}
+   PADQ-P PADQ-CAP PADQ-N @ 1 + PADQ-ROW ARENA-ROWS-ENSURE
+   PADQ-N @ PADQ-AT {: p:^ :}
+   term p !  vid p CELL + !  TSTART @ p 2 cells + !  0 p 3 cells + !
+   REC-ON @ IF PADQ-N @ MWIN-VAL !  CW-PAD-PEND MWIN-KIND !  -1 MWIN-HIT ! THEN
+   PADQ-N @ 1 + PADQ-N ! ;
+
+\ Pins at construction K's token a rejection its settle raised when OPEN says
+\ none was pinned before it.
+: PADQ-PIN ( n bool -- ) {: k:n open:bool :}
+   open 0=  FAILSET @ 0=  or IF EXIT THEN
+   k PADQ-AT 2 cells + @ {: off:n :}
+   off TADDR  TBLEN @ off -  >str FIRST-TOKEN  RF-REASON PIN-REJECTED! ;
 
 \ ---- what the source tape says each token was ---------------------------------
 \ The checker records each fact where it judges the token, and no codegen
@@ -21422,8 +21515,24 @@ EXPORT CHECKER-RESOLVE:BODY-KEYWORD?
    proof copy P-PROOF!
    copy DCUR ! ;
 
+: XP-OPEN-GROUP ( n n -- n ) {: row0:n k:n :}
+   row0
+   0 BEGIN dup k < WHILE
+      over R-RES TAG S-PUSH <> IF 2drop -1 EXIT THEN
+      over R-RES P>TYPE T-RES
+      dup HIDDEN-PARAM? IF
+         T-WIDTH rot swap ROW-DROP-N swap
+      ELSE
+         dup LAYOUT-PARAM? swap LOGICAL-KNOWN? 0= and IF nip EXIT THEN
+         swap R-RES P>REST swap
+      THEN
+      1 +
+   REPEAT 2drop -1 ;
+
+: XP-OPEN-IN-K? ( n n -- bool ) XP-OPEN-GROUP 0 >= ;
+
 \ An expanded hidden group's cell count is its registry width.
-: WF-POS-RECORD ( n n -- n ) {: node:n off:n :}
+: WF-POS-RECORD ( n n bool -- n ) {: node:n off:n open:bool :}
    node P>TYPE T-RES {: t:n :}
    t HIDDEN-PARAM? IF
       t CELL>FAM {: fam:n :}                    \ a stale window cell is still this family's
@@ -21431,14 +21540,17 @@ EXPORT CHECKER-RESOLVE:BODY-KEYWORD?
       off  WF-POS-I @  fam  w  WF-ADD
       node  w  ROW-DROP-N EXIT
    THEN
-   t LAYOUT-PARAM? IF off  WF-POS-I @  t CELL>FAM  t T-WIDTH  WF-ADD THEN
+   t LAYOUT-PARAM?  open t WIDTH-OPEN-VALUE? 0= or  and IF
+      off  WF-POS-I @  t CELL>FAM  t T-WIDTH  WF-ADD
+   THEN
    node P>REST ;
 
-\ The facts of row's top k operands at the token at source offset off.
-: WF-ROW-SCAN ( n n n -- ) {: row:n k:n off:n :}
+\ The facts of row's top k operands at the token at source offset off; with
+\ open false a width still open is left for the check's end.
+: WF-ROW-SCAN ( n n n bool -- ) {: row:n k:n off:n open:bool :}
    row WF-CURROW !  0 WF-POS-I !
    BEGIN WF-POS-I @ k <  WF-CURROW @ R-RES TAG S-PUSH =  and WHILE
-      WF-CURROW @ R-RES off WF-POS-RECORD WF-CURROW !
+      WF-CURROW @ R-RES off open WF-POS-RECORD WF-CURROW !
       WF-POS-I @ 1 + WF-POS-I !
    REPEAT ;
 
@@ -21466,7 +21578,8 @@ EXPORT CHECKER-RESOLVE:BODY-KEYWORD?
 : WF-XPORT-RECORD ( str -- ) {: s:str :}
    s WF-XPORT-RROW? IF RCUR ELSE DCUR THEN @ {: row:n :}
    s WF-XPORT-K {: k:n :}
-   row k TSTART @ WF-ROW-SCAN
+   row k TSTART @ RES-FALSE WF-ROW-SCAN
+   row k XP-OPEN-IN-K? IF TSTART @ row k WFN-WIDTH WFN-ADD THEN
    TSTART @ WFN-OFF !  row WFN-ROW !  k WFN-K ! ;
 
 : UNSIZED-VAR? ( n -- bool )
@@ -21525,7 +21638,7 @@ EXPORT CHECKER-RESOLVE:BODY-KEYWORD?
       r WFN.ROW-OFF + @  r WFN.K-OFF + @  r WFN.OFF-OFF + @
       r WFN.KIND-OFF + @ {: kind:n :}
       kind WFN-CLASS = IF WF-CLASS-SCAN ELSE
-      kind WFN-MEM = IF WF-MEM-SCAN ELSE WF-ROW-SCAN THEN THEN
+      kind WFN-MEM = IF WF-MEM-SCAN ELSE RES-TRUE WF-ROW-SCAN THEN THEN
    loop ;
 
 
@@ -21626,10 +21739,6 @@ variable XG-N   variable XG-TN   variable XG-ROW
       1 +
    REPEAT drop ;
 
-: XG-GROUP-VAR? ( n -- bool ) {: gi:n :}
-   XG-LEN gi cells + @ 1 <> IF RES-FALSE EXIT THEN
-   gi XG-TERM0@ T-RES ISVAR ;
-
 : XG-SEQ-COUNT ( n str -- n ) {: gi:n s:str :}
    0
    0 BEGIN dup s STR:LEN < WHILE
@@ -21640,11 +21749,7 @@ variable XG-N   variable XG-TN   variable XG-ROW
 : XG-TAINT-SEQ ( str -- ) {: s:str :}
    LIN-ANY? 0= IF EXIT THEN
    0 BEGIN dup XG-N @ < WHILE
-      dup XG-GROUP-VAR? IF
-         dup s XG-SEQ-COUNT 1 <> IF
-            dup XG-TERM0@ T-RES PAY LIN-TAINT
-         THEN
-      THEN
+      dup s XG-SEQ-COUNT 1 <> IF dup XG-TERM0@ LIN-TAINT-COPY THEN
       1 +
    REPEAT drop ;
 
@@ -21676,6 +21781,11 @@ variable XG-N   variable XG-TN   variable XG-ROW
 
 : XP-RS-SEQ$ ( str -- str )   \ rs transfer order (bottom->top; RS2->R parity)
    WF-XPORT-K 1 = IF s" 0" ELSE s" 10" THEN ;
+
+\ r@ and 2r@ as XG-TAINT-SEQ reads them: each kept group stays on the return row
+\ and lands on the data row, so it counts twice.
+: XP-RS-KEEP-SEQ$ ( str -- str )
+   WF-XPORT-K 1 = IF s" 00" ELSE s" 1010" THEN ;
 
 : XPORT-RS-APPLY ( str -- ) {: s:str :}
    s WF-XPORT-RROW? IF
@@ -21756,6 +21866,7 @@ variable XG-N   variable XG-TN   variable XG-ROW
    s XP-RS? IF
       s XPORT-RS-APPLY
       OK @ under and  s WF-XPORT-RROW? and IF RS-UNDERFLOW! THEN   \ r> and its kin: below the return cells pushed here
+      s XP-RS-KEEP? IF s XP-RS-KEEP-SEQ$ XG-TAINT-SEQ THEN
    ELSE
       XG-ROW @ s XP-DATA-SEQ$ XG-REPLAY DCUR !
       s XP-DATA-SEQ$ XG-TAINT-SEQ
@@ -21786,26 +21897,9 @@ variable XG-N   variable XG-TN   variable XG-ROW
       1 +
    REPEAT 2drop RES-FALSE ;
 
-: XP-OPEN-GROUP ( n n -- n ) {: row0:n k:n :}
-   row0
-   0 BEGIN dup k < WHILE
-      over R-RES TAG S-PUSH <> IF 2drop -1 EXIT THEN
-      over R-RES P>TYPE T-RES
-      dup HIDDEN-PARAM? IF
-         T-WIDTH rot swap ROW-DROP-N swap
-      ELSE
-         dup LAYOUT-PARAM? swap LOGICAL-KNOWN? 0= and IF nip EXIT THEN
-         swap R-RES P>REST swap
-      THEN
-      1 +
-   REPEAT 2drop -1 ;
-
-: XP-OPEN-IN-K? ( n n -- bool ) XP-OPEN-GROUP 0 >= ;
-
 : XPORT-STEP? ( str -- bool ) {: s:str :}
    LAYOUT-XPORT @ 0= IF RES-FALSE EXIT THEN
    s WF-XPORT-RROW? IF RCUR ELSE DCUR THEN @
-   dup s WF-XPORT-K XP-OPEN-IN-K? IF drop RES-FALSE EXIT THEN
    dup s WF-XPORT-K XP-BUNDLE-IN-K?
    swap s WF-XPORT-K XP-META-IN-K? or 0= IF RES-FALSE EXIT THEN
    s XPORT-APPLY
@@ -22047,7 +22141,7 @@ EXPORT CHECKER-TAPE:K-LOCAL-DECL
 \ copy; LIN-TAINT-SCAN then rejects it once the var binds linear.
 : LIN-LOCAL-REF-TAINT ( n -- )
    LIN-ANY? 0= IF drop exit THEN
-   T-RES dup TAG T-VAR = IF PAY LIN-TAINT ELSE drop THEN ;
+   T-RES dup TAG T-VAR = IF PAY TOK-SPELL-A @ TOK-SPELL-U @ >str LIN-TAINT ELSE drop THEN ;
 
 \ A scalar group unifies with its local's type var exactly as the step would -
 \ under the same LAYOUT-XPORT transport the step runs in. Group i (0 = stack
@@ -22195,7 +22289,7 @@ EXPORT CHECKER-TAPE:K-LOCAL-DECL
    XG-LEN gi cells + @ idx LOC-WIDTH! ;
 : LOC-DECL-GROUPS ( n n -- ) {: decl:n wf0:n :}
    wf0 WF-TOKEN-CUT
-   decl  #LOC @ LGRP @ -  TSTART @ WF-ROW-SCAN
+   decl  #LOC @ LGRP @ -  TSTART @ RES-TRUE WF-ROW-SCAN
    decl  #LOC @ LGRP @ -  XG-READ 0= IF
       s" checker: declared local row unreadable" EXIT-STATUS:INTERNAL die
    THEN
@@ -22273,7 +22367,7 @@ EXPORT CHECKER-TAPE:K-LOCAL-DECL
    unj IF pre LOC-DECL-ROW ELSE 0 THEN {: decl:n :}
    pre 0 LOC-BUNDLE-ROW {: cap:n :}  cap DCUR !
    cap  #LOC @ LGRP @ -  UNSIZED-FIX
-   cap  #LOC @ LGRP @ -  TSTART @ WF-ROW-SCAN
+   cap  #LOC @ LGRP @ -  TSTART @ RES-TRUE WF-ROW-SCAN
    \ A captured cell LOC-BUNDLE-ROW leaves open-width binds as one cell of a
    \ wider value: the bind rejects it, typed or not.
    cap  #LOC @ LGRP @ -  XP-OPEN-GROUP {: open:n :}
@@ -22933,7 +23027,18 @@ PTR-VARIABLE OWNB-P   variable OWNB-CAP   variable OWNB-N   \ (id, term) pairs, 
 
 : CFM-JOIN? ( n n -- bool ) ROW-JOIN-PREP UNIFY-JOIN ;
 
-\ Whether a site of kind passes its own depth checks and joins.
+\ Runs CHECK over the rows JOIN joins, then takes back the join's binds and cell
+\ latches; a join that fails leaves CHECK the rows as they were.
+: JOINED ( [ -- bool ] [ -- n ] -- n ) {: join check :}
+   TRAIL-N @  LATCHES@
+   {: mark:n sh:n ss:n sc:n rf:n ch:n ct:n cv:n fh:n ft:n fk:n bh:n :}
+   join execute 0= IF mark TRAIL-UNWIND THEN
+   check execute
+   mark TRAIL-UNWIND
+   sh ss sc rf ch ct cv fh ft fk bh LATCHES! ;
+
+\ Whether a site of kind passes its own depth checks and joins; arms count
+\ their cells from the joined terms.
 : CFM-PASS? ( n n n n n -- bool )
    {: a:n b:n ra:n rb:n kind:n :}
    kind CFM-LOOP = IF
@@ -22941,7 +23046,10 @@ PTR-VARIABLE OWNB-P   variable OWNB-CAP   variable OWNB-N   \ (id, term) pairs, 
       b a UNIFY-JOIN  rb ra UNIFY-JOIN and EXIT
    THEN
    kind CFM-ARMS = IF
-      a ROW-CELLS b ROW-CELLS <> IF RES-FALSE EXIT THEN
+      a ROW-PUSHES {: ka:n :}  b ROW-PUSHES {: kb:n :}
+      [: a b CFM-JOIN? ;]
+      [: a ka ROW-TOP-CELLS  b kb ROW-TOP-CELLS  = IF 0 ELSE 1 THEN ;] JOINED
+      0 <> IF RES-FALSE EXIT THEN
    THEN
    a b CFM-JOIN?  ra rb CFM-JOIN? and ;
 
@@ -23058,17 +23166,30 @@ PTR-VARIABLE OWNB-P   variable OWNB-CAP   variable OWNB-N   \ (id, term) pairs, 
       THEN
    loop ;
 
-\ da is the if arm's row, db the other path's and the expected one. Asked before
-\ the join: ROW-CELLS follows the tail the join binds.
+\ da is the if arm's row, db the other path's and the expected one. Each counts
+\ the pushes it held before the join, whose tail binds may add more.
 : CF-ARMS-DEPTH ( n n n -- )
    {: da:n db:n why:n :}
-   da ROW-CELLS db ROW-CELLS <> IF db da why CF-ROWS-FAIL THEN ;
+   da ROW-PUSHES {: ka:n :}  db ROW-PUSHES {: kb:n :}
+   [: da db CFM-JOIN? ;]
+   [: da ka ROW-TOP-CELLS  db kb ROW-TOP-CELLS  = IF 0 ELSE why THEN ;] JOINED
+   0 <> IF db da why CF-ROWS-FAIL THEN ;
 
+\ da and ra are the loop's entry rows, db and rb its edge's. Depths come first:
+\ past the pushes each row held, ROW-META= walks the tail the join bound in both.
 : CF-CARRIED= ( n n n n -- ) {: da:n db:n ra:n rb:n :}
-   da db ROW-META=  ra rb ROW-META= and IF EXIT THEN
-   da ROW-CELLS db ROW-CELLS <> IF da db MD-LOOP-DEPTH CF-ROWS-FAIL EXIT THEN
-   ra ROW-CELLS rb ROW-CELLS <> IF MD-LOOP-RDEPTH CF-FAIL EXIT THEN
-   MD-LOOP-CARRIED CF-FAIL ;
+   da ROW-PUSHES {: kda:n :}  db ROW-PUSHES {: kdb:n :}
+   ra ROW-PUSHES {: kra:n :}  rb ROW-PUSHES {: krb:n :}
+   [: db da UNIFY-JOIN  rb ra UNIFY-JOIN and ;]
+   [: da kda ROW-TOP-CELLS  db kdb ROW-TOP-CELLS <> IF MD-LOOP-DEPTH ELSE
+         ra kra ROW-TOP-CELLS  rb krb ROW-TOP-CELLS <> IF MD-LOOP-RDEPTH ELSE
+            da db ROW-META=  ra rb ROW-META= and IF 0 ELSE MD-LOOP-CARRIED THEN
+         THEN
+      THEN ;] JOINED
+   {: why:n :}
+   why 0= IF EXIT THEN
+   why MD-LOOP-DEPTH = IF da db why CF-ROWS-FAIL EXIT THEN
+   why CF-FAIL ;
 
 : CF-LOOP-FACTS ( -- )
    CF-TOP CF.FA @ FACTS !
@@ -26130,6 +26251,7 @@ EXPORT CHECKER-QUOT-FRESH:CLEAR
 : CHECK-CLEAR ( -- )
    WRAP-CLEAR  0 WRAPMADE !
    0 TI !  1 TOK0 !  0 NMU !  0 #LOC !  0 LMODE !  0 #CFC !  0 QDEPTH !  0 CONM !  0 FIELD-LOAN-PENDING !
+   0 PADQ-N !
    0 CF-LOOPS !
    0 ZSHAPE !
    0 CHECKER-MATCH-MODE !  0 MPEND !  0 MREJ !  0 MF-DEPTH !  0 MSEEN-N !

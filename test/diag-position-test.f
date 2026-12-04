@@ -1550,23 +1550,26 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    s" a mismatch before an unbalanced return row" T-LABEL
    s" : X ( n -- ) >r 1 c@ ;" s" mismatch-rstack.f" LINE-FIXTURE
    s" E-MISMATCH" s" c@" 1 19 18 20 REJECTED-AT
-   s" a >r whose cell does not fit, as dup over that cell" T-LABEL
+   s" a >r of an open cell, called with a wider one" T-LABEL
    SB-RESET
    s" STRUCTURE rvbox<a> FIELD v a ;STRUCTURE" SB-APPEND LF+
+   s" STRUCTURE pr2 FIELD x n FIELD y n ;STRUCTURE" SB-APPEND LF+
    s" : X ( rvbox<a> -- ) >r r> drop ;" SB-APPEND LF+
+   s" : Y ( rvbox<pr2> -- ) X ;" SB-APPEND LF+
    s" rvbox-tor.f" FIXTURE!
-   s" E-MISMATCH" s" >r" 2 21 60 62 REJECTED-AT
-   0 s" expected" s" b" NOTE=
-   0 s" found" s" rvbox<a>" NOTE=
+   s" E-MISMATCH" s" X" 4 23 140 141 REJECTED-AT
+   0 s" expected" s" rvbox<a>" NOTE=
+   0 s" found" s" rvbox<pr2>" NOTE=
    0 s" family" s" rvbox" NOTE=
-   s" a 2>r whose pair does not fit, as 2dup over that pair" T-LABEL
+   s" a 2>r of a pair with an open cell, called with a wider one" T-LABEL
    SB-RESET
    s" STRUCTURE rvbox<a> FIELD v a ;STRUCTURE" SB-APPEND LF+
+   s" STRUCTURE pr2 FIELD x n FIELD y n ;STRUCTURE" SB-APPEND LF+
    s" : X ( n rvbox<a> -- ) 2>r 2r> 2drop ;" SB-APPEND LF+
+   s" : Y ( n rvbox<pr2> -- ) X ;" SB-APPEND LF+
    s" rvbox-2tor.f" FIXTURE!
-   s" E-MISMATCH" s" 2>r" 2 23 62 65 REJECTED-AT
-   0 s" expected" s" c b" NOTE=
-   0 s" found" s" n rvbox<a>" NOTE=
+   s" E-MISMATCH" s" X" 4 25 147 148 REJECTED-AT
+   0 s" expected" s" n rvbox<a>" NOTE=
    0 s" family" s" rvbox" NOTE=
    s" that unbalanced return row alone" T-LABEL
    s" : X ( n -- ) >r ;" s" rstack.f" LINE-FIXTURE
@@ -1783,26 +1786,26 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    0 s" expected" s" ^[ -- ]" NOTE=
    0 s" found" s" n ^[ -- ]" NOTE= ;
 
-\ A stack word over an open layout is rejected by the step path's mismatch,
-\ whatever else is among its operands: a proof or an expanded layout beside it
-\ does not send it to the transport path, which has no reason to give.
+\ A stack word moves or drops an open layout whatever else is among its
+\ operands, a proof or an expanded layout included; the layout is one cell, so
+\ a call that binds it wider is rejected at the call.
 : TEST-OPEN-LAYOUT-XPORT ( -- )
-   s" an open layout under swap" T-LABEL
-   s" STRUCTURE rvbox<a> FIELD v a ;STRUCTURE : X ( rvbox<a> n -- n rvbox<a> ) swap ;"
+   s" an open layout under swap, called with a wider one" T-LABEL
+   s" STRUCTURE rvbox<a> FIELD v a ;STRUCTURE STRUCTURE pr2 FIELD x n FIELD y n ;STRUCTURE : X ( rvbox<a> n -- n rvbox<a> ) swap ; : Y ( rvbox<pr2> n -- n rvbox<pr2> ) X ;"
       s" open-layout.f" LINE-FIXTURE
-   s" E-MISMATCH" s" swap" 1 74 73 77 REJECTED-AT
-   s" an open layout beside a proof under swap" T-LABEL
-   s" STRUCTURE rvbox<a> FIELD v a ;STRUCTURE : X ( rvbox<a> -- n rvbox<a> ) [: ;] catch swap ;"
+   s" E-MISMATCH" s" X" 1 163 162 163 REJECTED-AT
+   s" an open layout beside a proof under swap, called with a wider one" T-LABEL
+   s" STRUCTURE rvbox<a> FIELD v a ;STRUCTURE STRUCTURE pr2 FIELD x n FIELD y n ;STRUCTURE : X ( rvbox<a> -- n rvbox<a> ) [: ;] catch swap ; : Y ( rvbox<pr2> -- n rvbox<pr2> ) X ;"
       s" open-layout-proof.f" LINE-FIXTURE
-   s" E-MISMATCH" s" swap" 1 84 83 87 REJECTED-AT
-   s" an open layout beside an expanded layout under swap" T-LABEL
-   s" STRUCTURE rvbox<a> FIELD v a ;STRUCTURE STRUCTURE pr2 FIELD x n FIELD y n ;STRUCTURE : X ( rvbox<a> pr2 -- pr2 rvbox<a> ) swap ;"
+   s" E-MISMATCH" s" X" 1 171 170 171 REJECTED-AT
+   s" an open layout beside an expanded layout under swap, called with a wider one" T-LABEL
+   s" STRUCTURE rvbox<a> FIELD v a ;STRUCTURE STRUCTURE pr2 FIELD x n FIELD y n ;STRUCTURE : X ( rvbox<a> pr2 -- pr2 rvbox<a> ) swap ; : Y ( rvbox<pr2> pr2 -- pr2 rvbox<pr2> ) X ;"
       s" open-layout-pr2.f" LINE-FIXTURE
-   s" E-MISMATCH" s" swap" 1 123 122 126 REJECTED-AT
-   s" a stale open layout under drop, a non-linear family first" T-LABEL
-   s" STRUCTURE rvbox<a> FIELD v a ;STRUCTURE STRUCTURE pr2 FIELD x n FIELD y n ;STRUCTURE : ID ( rvbox<a> -- rvbox<a> ) ; : X ( pr2 rvbox<a> bool -- pr2 ) [: ( rvbox<a> bool -- rvbox<a> bool ) >r ID r> dup if 1 throw then ;] catch drop drop drop ;"
+   s" E-MISMATCH" s" X" 1 171 170 171 REJECTED-AT
+   s" a stale open layout under drop, a non-linear family first, called with a wider one" T-LABEL
+   s" STRUCTURE rvbox<a> FIELD v a ;STRUCTURE STRUCTURE pr2 FIELD x n FIELD y n ;STRUCTURE : ID ( rvbox<a> -- rvbox<a> ) ; : X ( pr2 rvbox<a> bool -- pr2 ) [: ( rvbox<a> bool -- rvbox<a> bool ) >r ID r> dup if 1 throw then ;] catch drop drop drop ; : Y ( pr2 rvbox<pr2> bool -- pr2 ) X ;"
       s" open-layout-stale-pr2.f" LINE-FIXTURE
-   s" E-STALE-READ" s" drop" 1 237 236 240 REJECTED-AT
+   s" E-MISMATCH" s" X" 1 279 278 279 REJECTED-AT
    0 s" family" s" rvbox" NOTE=
    s" a stale open layout in a locals capture" T-LABEL
    s" STRUCTURE rvbox<a> FIELD v a ;STRUCTURE STRUCTURE pr2 FIELD x n FIELD y n ;STRUCTURE : ID ( rvbox<a> -- rvbox<a> ) ; : X ( pr2 rvbox<a> bool -- pr2 ) [: ( rvbox<a> bool -- rvbox<a> bool ) >r ID r> dup if 1 throw then ;] catch drop drop {: x :} ;"

@@ -4304,9 +4304,6 @@ ENUM head-poll none fed spoiled answered failed ;ENUM
    v JSON:OBJECT? 0= if E-RESPONSE throw then
    v s" output" ARRAY-MEMBER ;
 
-\ OPTION:NONE's effect is one cell; this one names the item's width.
-: NO-ITEM ( -- option<JSON:value> ) OPTION:NONE ;
-
 \ The item, an object, in place of the one before it; else E-RESPONSE.
 : LAST-ITEM ( option<JSON:value> JSON:value -- option<JSON:value> )
    {: prev v :}
@@ -4322,7 +4319,7 @@ ENUM head-poll none fed spoiled answered failed ;ENUM
 \ compaction item; else E-RESPONSE.
 : CHECK-WINDOW ( JSON:value -- )
    {: items :}
-   NO-ITEM items [: LAST-ITEM ;] JSON:EACH
+   OPTION:NONE items [: LAST-ITEM ;] JSON:EACH
    MATCH option
       none OF E-RESPONSE throw ENDOF
       some OF COMPACTION? 0= if E-RESPONSE throw then ENDOF

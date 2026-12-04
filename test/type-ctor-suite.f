@@ -167,9 +167,11 @@ s" ZP4 ( n -- zpoly<n,n> ) ZPMIX:SMALL" CHECK-QUIET-CANDIDATE! 0 T=
 s" ZP5 ( own -- zpoly<own,n> ) ZPOLY:OK" CHECK-QUIET-CANDIDATE! 0 T=
 s" ZP6 ( zpoly<own,n> -- zpoly<own,n> )" CHECK-QUIET-CANDIDATE! 0 T=
 s" ZP7 ( own -- zpoly<own,n> ) ZPMK-G" CHECK-QUIET-CANDIDATE! 0 T=
-\ transports of a still-unresolved parametric result stay rejected inside a
-\ body (possibly-linear conservative path).
-s" ZP8 ( n -- zpoly<n,n> zpoly<n,n> ) ZPOLY:OK dup" CHECK-QUIET-CANDIDATE! 0 T=
+\ A copy of a result whose argument is still open takes the width the declared
+\ output decides; an output that decides it linear rejects the copy.
+DEFLINEAR zplin
+s" ZP8 ( n -- zpoly<n,n> zpoly<n,n> ) ZPOLY:OK dup" CHECK-QUIET-CANDIDATE! -1 T=
+s" ZP8-LIN ( n -- zpoly<n,zplin> zpoly<n,zplin> ) ZPOLY:OK dup" CHECK-QUIET-CANDIDATE! 0 T=
 
 \ a private family has no constructor package: its words are private.
 package zp8
@@ -231,7 +233,8 @@ s" CB8 ( -- zres ) construct zres ok" CHECK-QUIET-CANDIDATE! 0 T=
 s" CB9 ( n n -- zmix ) construct zmix big" CHECK-QUIET-CANDIDATE! 0 T=
 s" CB10 ( n -- zres ) exit construct zres ok" CHECK-QUIET-CANDIDATE! 0 T=   \ dead path
 s" CB11 ( ^u8 -- zpoly<n,n> ) construct zpoly ok" CHECK-QUIET-CANDIDATE! 0 T=
-s" CB12 ( n -- zpoly<n,n> zpoly<n,n> ) construct zpoly ok dup" CHECK-QUIET-CANDIDATE! 0 T=   \ open-arg transport
+s" CB12 ( n -- zpoly<n,n> zpoly<n,n> ) construct zpoly ok dup" CHECK-QUIET-CANDIDATE! -1 T=
+s" CB12-LIN ( n -- zpoly<n,zplin> zpoly<n,zplin> ) construct zpoly ok dup" CHECK-QUIET-CANDIDATE! 0 T=
 s" CN10 ( n -- zwv ) construct zwv dup" CHECK-QUIET-CANDIDATE! -1 T=
 s" CN11 ( -- zwv ) construct zwv swap" CHECK-QUIET-CANDIDATE! -1 T=
 s" CONSTRUCT-BAD" type cr
@@ -425,9 +428,10 @@ s" : CN-BADW ( clfres<n,n> -- clopt<clfres<clw2,n>> ) CLOPT:SOME ;" TCE-CATCH 70
 s" : CN-BADF ( clopt<n> -- clopt<clfres<n,n>> ) CLOPT:SOME ;" TCE-CATCH 70 T=
 s" : CN-BADS ( n -- clopt<clfres<n,n>> ) CLOPT:SOME ;" TCE-CATCH 70 T=
 s" : CN-TRUNC ( -- clopt<clfres<n,n>> ) CLOPT:SOME ;" TCE-CATCH 70 T=
-\ soundness boundary: an OPEN inner var has an unstable width, so a real compile
-\ stays staged fail-closed rather than lower a width guessed from a=1 cell.
-s" : CN-OPEN ( clfres<n,a> -- clopt<clfres<n,a>> ) CLOPT:SOME ;" TCE-CATCH 70 T=
+\ An open inner var nothing decides is one cell, so a caller that binds it
+\ wider is rejected at the call.
+s" : CN-OPEN ( clfres<n,a> -- clopt<clfres<n,a>> ) CLOPT:SOME ;" TCE-CATCH 0 T=
+s" : CN-OPEN-W ( clfres<n,clw2> -- clopt<clfres<n,clw2>> ) CN-OPEN ;" TCE-CATCH 70 T=
 s" LOWER-WIDTH-AWARE-ROUNDTRIP" type cr
 
 \ Asymmetric growth: when the widest-declared variant is not the widest
@@ -545,14 +549,17 @@ s" WAPFLAT ( wleaf n n -- wapplied<wleaf> ) WAPPLIED:MAKE" CHECK-QUIET-CANDIDATE
 s" WAPMIS ( wholder<n> n -- wapplied<wleaf> ) WAPPLIED:MAKE" CHECK-QUIET-CANDIDATE! 0 T=
 s" WNSTMK ( wopt<wres<n,n>> -- wnst ) WNST:NESTED" CHECK-QUIET-CANDIDATE! -1 T=
 s" WNSTBAD ( wopt<n> -- wnst ) WNST:NESTED" CHECK-QUIET-CANDIDATE! 0 T=
-\ An open argument hides the width only where the width reads it. init's first
-\ argument is a scope (init<n,wleaf> is E-BAD-SIGNATURE), so a signature names
-\ wsx only with its argument open. init reads just its element slot, so
-\ wsx<a>'s width is closed: the row expands it and drop takes the whole bundle.
-\ wapplied<a>'s width reads a through wholder<a>, so it stays one logical cell
-\ that drop's variable cannot bind.
+\ An open argument leaves the width open only where the width reads it.
+\ init's first argument is a scope (init<n,wleaf> is E-BAD-SIGNATURE), so a
+\ signature names wsx only with its argument open. init reads just its element
+\ slot, so wsx<a>'s width is closed: the row expands it and drop takes the
+\ whole bundle.
+\ wapplied<a>'s width reads a through wholder<a>: drop leaves a open, one cell,
+\ so a caller that binds it wider is rejected at the call.
 s" WSXDROP ( wsx<a> -- ) drop" CHECK-QUIET-CANDIDATE! -1 T=
-s" WAPDROP ( wapplied<a> -- ) drop" CHECK-QUIET-CANDIDATE! 0 T=
+s" WAPDROP ( wapplied<a> -- ) drop" CHECK-QUIET-CANDIDATE! -1 T=
+: WAPDROP-D ( wapplied<a> -- ) drop ;
+s" WAPDROP-W ( wapplied<wleaf> -- ) WAPDROP-D" CHECK-QUIET-CANDIDATE! 0 T=
 \ record-at rejects a widened application: wapplied<wleaf> is 4 cells over 3
 \ committed slots. An accessor rejects a family argument at any width, so only
 \ record-at reaches the width condition.
@@ -715,7 +722,8 @@ s" RFB-XFAM ( rfbtag -- clopt<rfbtag> ) RESULT:OK"
 s" RFB-XPAY ( rfberr -- result<rfbtag,rfberr> ) RESULT:OK"
    CHECK-QUIET-CANDIDATE! 0 T=
 
-\ RESULT:OK still leaves err's argument free.
+\ RESULT:OK leaves err's argument open: a drop leaves it so, and an output that
+\ decides it linear rejects a copy made before.
 TYPED-VARIABLE RFB-OV option<rfbtag>
 TYPED-VARIABLE RFB-ON option<n>
 s" RFB-SOME-DROP ( rfbtag -- ) OPTION:SOME drop" CHECK-QUIET-CANDIDATE! -1 T=
@@ -723,7 +731,9 @@ REJECTION:CAPTURE
 s" RFB-SOME-WRONG ( rfbtag -- ) OPTION:SOME RFB-ON !" CHECK-CANDIDATE! 0 T=
 REJECTION:BUFFER$ s" found: option<rfbtag>" STR:CONTAINS? TTRUE
 REJECTION:BUFFER-OFF
-s" RFB-OK-FREE ( rfbtag -- ) RESULT:OK drop" CHECK-QUIET-CANDIDATE! 0 T=
+s" RFB-OK-FREE ( rfbtag -- ) RESULT:OK drop" CHECK-QUIET-CANDIDATE! -1 T=
+s" RFB-OK-LIN ( rfbtag -- result<rfbtag,zplin> result<rfbtag,zplin> ) RESULT:OK dup"
+   CHECK-QUIET-CANDIDATE! 0 T=
 : RFB-REST# ( option<rfbtag> -- n ) MATCH option some OF RFB-TAG# ENDOF none OF 0 ENDOF ;MATCH ;
 : RFB-SOME-RUN ( -- )
    ZPUB-RFBTAG:BLUE OPTION:SOME RFB-OV !
