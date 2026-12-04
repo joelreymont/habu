@@ -1255,6 +1255,68 @@ $200000 constant TWO-PIECES       \ two of PG:COPY-IN's 1 MB pieces
    [: v swap WHOLE-CASES ;] WITH-BYTES ;
 
 
+2 constant LEN-FIELDS             \ copy_len's columns
+7 constant LEN-SPLIT              \ where the field's bytes break into two pieces
+5 constant LEN-PIECES             \ LEN-PIECE's calls: four pieces, then none
+1073741824 constant OVER-FIELD    \ a byte over PostgreSQL's largest value
+variable LEN-STEP                 \ the pieces LEN-PIECE has answered
+
+
+: LEN-TEXT$ ( -- str )   s" hello, world" ;
+
+: LEN-IN$ ( -- str )
+   s" copy copy_len from stdin (format binary)" ;
+
+
+\ The vector's bytes, which end at the field's length; the field's bytes
+\ in two pieces; then the trailer in the emptied vector.
+: LEN-PIECE ( ^VEC:vector<u8> -- str bool ) {: v :}
+   LEN-STEP @ {: step:n :}
+   1 LEN-STEP +!
+   LEN-TEXT$ {: text:str :}
+   step 0= if v VEC:BYTES true exit then
+   step 1 = if text 0 LEN-SPLIT STR:SLICE true exit then
+   step 2 = if text LEN-SPLIT text STR:LEN LEN-SPLIT - STR:SLICE true exit then
+   step 3 = if
+      v 0 VEC:RESIZE
+      v PG:COPY-TRAILER
+      v VEC:BYTES true exit
+   then
+   s" " false ;
+
+
+: LEN-ENCODE ( ^VEC:vector<u8> -- ) {: v :}
+   v PG:COPY-HEADER
+   v LEN-FIELDS PG:COPY-TUPLE
+   v 1 PG:COPY-INT8+
+   v LEN-TEXT$ STR:LEN PG:COPY-LEN+ ;
+
+
+: LEN-REJECTS ( ^VEC:vector<u8> -- ) {: v :}
+   s" a field's length over 1073741823 bytes is E-FIELD and appends nothing" T-LABEL
+   v VEC:COUNT {: held:n :}
+   [: v OVER-FIELD PG:COPY-LEN+ ;] PG:E-FIELD TTHROWSQ
+   v VEC:COUNT held T= ;
+
+
+: SEE-LEN ( PG:result -- PG:result )
+   PG:ROWS COUNT>N 1 T=
+   0 0 PG:AT-INT 1 T=
+   0 1 PG:AT$ LEN-TEXT$ T$= ;
+
+
+: LEN-ROUND-TRIP ( ^VEC:vector<u8> -- ) {: v :}
+   s" create temp table copy_len (n int8, t text)" RUN
+   v LEN-ENCODE
+   v LEN-REJECTS
+   s" a field's length appended alone, its bytes answered in two pieces, reads back" T-LABEL
+   0 LEN-STEP !
+   CONN @ LEN-IN$ [: v LEN-PIECE ;] PG:WITH-COPY-IN
+   LEN-STEP @ LEN-PIECES T=
+   CONN @ PG:PARAMS
+   CONN @ s" select n, t from copy_len" [: SEE-LEN ;] PG:QUERY ;
+
+
 : COPY-CASES ( -- )
    [: CSV-CASES ;] WITH-BYTES
    FAILED-COPY-CASES
@@ -1264,7 +1326,8 @@ $200000 constant TWO-PIECES       \ two of PG:COPY-IN's 1 MB pieces
    MISFIT-CASES
    BIG-CASES
    [: BIN-JSON ;] WITH-BYTES
-   [: WHOLE-COPY ;] WITH-BYTES ;
+   [: WHOLE-COPY ;] WITH-BYTES
+   [: LEN-ROUND-TRIP ;] WITH-BYTES ;
 
 
 : SESSION ( -- )

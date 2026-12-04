@@ -743,11 +743,6 @@ private
 : INT64+ ( ^VEC:vector<u8> n -- ) {: v value:n :}
    value v 8 GROW BE:U64! ;
 
-\ A field of len bytes: its length, else E-FIELD, appending nothing.
-: FIELD-LEN+ ( ^VEC:vector<u8> n -- ) {: v len:n :}
-   len FIELD-MAX > if E-FIELD throw then
-   v len INT32+ ;
-
 public
 
 
@@ -757,7 +752,9 @@ public
 \ field is the binary form of its column's type, network order. The caller
 \ answers the vector's bytes to WITH-COPY-IN in pieces of any size, which
 \ need not end at a tuple, emptying it (VEC:RESIZE to 0) between pieces, or
-\ gives them to COPY-IN once they are whole.
+\ gives them to COPY-IN once they are whole. A large field need not be
+\ copied into the vector: COPY-LEN+ appends its length alone, and the caller
+\ answers its bytes after the vector's, in pieces of any size.
 : COPY-HEADER ( ^VEC:vector<u8> -- ) {: v :}
    S\" PGCOPY\n\xFF\r\n\x00" v VEC:APPEND
    v 0 INT32+                     \ flags: no OIDs
@@ -768,10 +765,16 @@ public
 
 : COPY-NULL+ ( ^VEC:vector<u8> -- )   NULL-LEN INT32+ ;
 
+\ A field of len bytes, whose bytes the caller appends or answers after it:
+\ its length alone. One over FIELD-MAX bytes is E-FIELD, appending nothing.
+: COPY-LEN+ ( ^VEC:vector<u8> n -- ) {: v len:n :}
+   len FIELD-MAX > if E-FIELD throw then
+   v len INT32+ ;
+
 \ The bytes as given: text, bytea, a uuid's 16 bytes, or any binary form the
 \ caller made. One over FIELD-MAX bytes is E-FIELD, appending nothing.
 : COPY-BYTES+ ( ^VEC:vector<u8> str -- ) {: v s:str :}
-   v s STR:LEN FIELD-LEN+
+   v s STR:LEN COPY-LEN+
    s v VEC:APPEND ;
 
 : COPY-INT4+ ( ^VEC:vector<u8> n -- ) {: v value:n :}
@@ -790,7 +793,7 @@ public
 \ The JSON text after jsonb's version byte, 1; a field over FIELD-MAX bytes
 \ is E-FIELD, appending nothing.
 : COPY-JSONB+ ( ^VEC:vector<u8> str -- ) {: v s:str :}
-   v s STR:LEN 1 + FIELD-LEN+
+   v s STR:LEN 1 + COPY-LEN+
    1 v 1 GROW c!
    s v VEC:APPEND ;
 
