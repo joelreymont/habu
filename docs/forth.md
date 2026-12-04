@@ -1352,10 +1352,13 @@ and as `E-BAD-STORED-SIGNATURE` in a stored signature.
   moved whole by the stack words that take it once the body, or the word the
   literal is passed to, names its type: `[: dup USE ;]` moves a `str` when
   `USE` takes one, and `[: drop 0 ;]` drops the `str` its caller hands it.
-  An input nothing names is one cell, and so is one a locals group binds
-  after a stack word moved it (`: U dup {: s:str :} ... ;` is rejected); one
-  that may be linear is rejected, and `[: dup + ;] execute` still rejects a
-  `NEWTYPE`.
+  `@` and `!` through a pointer such an input holds, or one read through it,
+  read and write the whole value named the same way: `[: @ s" b" STR:= ;]`
+  reads a `str`. An input nothing names is one cell, and so is one a locals
+  group binds after a stack word moved it (`: U dup {: s:str :} ... ;` is
+  rejected), and so is a pointee reached through a pointer a locals group
+  binds (`: U {: p:^ :} p @ s" b" STR:= ;` is rejected); one that may be
+  linear is rejected, and `[: dup + ;] execute` still rejects a `NEWTYPE`.
 - Type, role and family names are lower case and case-sensitive: `I64` and
   `IDX` reject as bad signatures.
 - Blanks separate tokens, and a line break or a tab is one, so a long effect

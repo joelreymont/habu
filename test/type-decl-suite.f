@@ -438,16 +438,18 @@ s" `a` is one cell; `str` is 2 cells" TDT-HAS
 s" inferred: n n -- n n" TDT-HAS
 s" TDMV-26 ( str -- ) [: drop ;] TDMV-QA" CHECK-QUIET-CANDIDATE! 0 T=
 s" TDMV-27 ( tdlinp -- tdlinp ) [: dup drop ;] execute" CHECK-QUIET-CANDIDATE! 0 T=
-\ The engine runs what it accepted: each moved str is printed whole.
+\ The engine runs what it accepted: each moved str is printed whole, and `@`
+\ and `!` through a pointer a literal's input holds read and write the whole
+\ value the body names: a str, a five-cell enum and a nullable<rec>.
 s" type-decl-moved" E2E-TREE:TREE
 E2E-TREE:ROOT$ FS:CLEANUP-TREE+
 s" test/tdmv-run.f" E2E-TREE:AT-A
-s\" : USE ( str -- n ) str> nip ;\n: LIT ( str -- str n ) [: dup USE ;] execute ;\n: UN dup USE ;\n: SIG ( str -- str n ) UN ;\ns\" hello\" LIT . type cr  s\" world\" SIG . type cr\n: MK [: dup USE ;] ;\n: TAKE-S ( str [ str -- n ] -- n ) execute ;\n: MK6 [: drop 7 ;] dup >r TAKE-S r> ;\ns\" quoted\" MK execute . type cr  s\" x\" MK6 drop .\n"
+s\" require src/lib/string.f\nrequire src/lib/adt/nullable.f\n: USE ( str -- n ) str> nip ;\n: LIT ( str -- str n ) [: dup USE ;] execute ;\n: UN dup USE ;\n: SIG ( str -- str n ) UN ;\ns\" hello\" LIT . type cr  s\" world\" SIG . type cr\n: MK [: dup USE ;] ;\n: TAKE-S ( str [ str -- n ] -- n ) execute ;\n: MK6 [: drop 7 ;] dup >r TAKE-S r> ;\ns\" quoted\" MK execute . type cr  s\" x\" MK6 drop .\n: RUN1 ( ^t [ ^t -- bool ] -- bool ) execute ;\nENUM verdict VARIANT pass ;VARIANT VARIANT fail FIELD issue str FIELD note str ;VARIANT ;ENUM\nSTRUCTURE rec FIELD a n ;STRUCTURE\nTYPED-VARIABLE SV str  TYPED-VARIABLE OV verdict  TYPED-VARIABLE RV rec\nTYPED-VARIABLE NV nullable<rec>  TYPED-VARIABLE KV n\n: NOTED? ( verdict -- bool ) MATCH verdict pass OF false ENDOF fail OF {: i:str t:str :} t s\" n\" STR:= ENDOF ;MATCH ;\n: SOME? ( nullable<rec> -- bool ) MATCH nullable none OF false ENDOF some OF drop true ENDOF ;MATCH ;\n: S@ ( ^str -- bool ) [: @ s\" b\" STR:= ;] RUN1 ;\n: V@ ( ^verdict -- bool ) [: @ NOTED? ;] RUN1 ;\n: N@ ( ^nullable<rec> -- bool ) [: @ SOME? ;] RUN1 ;\n: S! ( ^str -- bool ) [: s\" b\" swap ! true ;] RUN1 ;\n: MKV [: @ ;] ;\ns\" a\" SV ! SV S@ bool>n .  s\" b\" SV ! SV S@ bool>n .\nVERDICT:PASS OV ! OV V@ bool>n .  s\" i\" s\" n\" VERDICT:FAIL OV ! OV V@ bool>n .\nNULLABLE:NONE NV ! NV N@ bool>n .  RV NULLABLE:SOME NV ! NV N@ bool>n .\ns\" a\" SV ! SV S! drop SV @ type cr  7 KV ! KV MKV execute .\n"
 FS:WRITE-ALL
 s" test/tdmv-run.f" E2E-TREE:ARGS
 ENGINE-CANDIDATE:PATH$ E2E-TREE:ROOT$ E2E-TREE:RUN-ON
 E2E-TREE:NEED-OK
-E2E-TREE:OUT$ s\" 5\nhello\n5\nworld\n6\nquoted\n7\n" T$=
+E2E-TREE:OUT$ s\" 5\nhello\n5\nworld\n6\nquoted\n7\n0\n-1\n0\n-1\n0\n-1\nb\n7\n" T$=
 \ An early exit's row meets the fall-through's: the str is moved whole.
 s" test/tdmv-exit.f" E2E-TREE:AT-A
 s\" : USE ( str -- n ) str> nip ;\n: UE1 IF dup EXIT THEN drop s\" x\" dup ;\n: E2 ( str bool -- str str ) [: IF dup EXIT THEN BEGIN drop s\" x\" dup USE 0= 0= UNTIL dup ;] execute ;\ns\" hi\" true UE1 type type cr  s\" hi\" false UE1 type type cr\ns\" hi\" true E2 type type cr  s\" hi\" false E2 type type cr\n"
@@ -456,6 +458,9 @@ s" test/tdmv-exit.f" E2E-TREE:ARGS
 ENGINE-CANDIDATE:PATH$ E2E-TREE:ROOT$ E2E-TREE:RUN-ON
 E2E-TREE:NEED-OK
 E2E-TREE:OUT$ s\" hihi\nxx\nhihi\nxx\n" T$=
+\ A pointee nothing names stays one cell.
+: TDAF-MK [: @ ;] ;
+s" TDAF-1 ( ^str -- str ) TDAF-MK execute" CHECK-QUIET-CANDIDATE! 0 T=
 
 \ --- an unsigned definition's layout local binds its whole value --
 \ Each local takes its signed form's effect or rejection: a str, an option<n>

@@ -617,9 +617,10 @@
 \ for the operation's bundle width, the address itself staying one cell. An
 \ absent row means scalar lowering. A stack word over an unsigned
 \ definition's or a quotation literal's input that the body or the literal's
-\ consumer names only later gets its row when the check ends (WF-NOTE-SCAN); an
-\ input nothing names is one cell. The compiler queries the table before
-\ emitting the operation. The table is per-check scratch.
+\ consumer names only later, and an `@` or `!` through a pointer that input
+\ holds or one read through it, gets its row when the check ends
+\ (WF-NOTE-SCAN); an input nothing names is one cell. The compiler queries the
+\ table before emitting the operation. The table is per-check scratch.
 \
 \ Storable layouts: `!` and `@` through a `^family<..>` address move the
 \ pointee's whole logical value, and the address type picks the arm: a bare
@@ -1143,8 +1144,9 @@ private
 \ TVK-MOVED: a var moved at one cell, a signed word's or a call's copy of one:
 \ it takes a one-cell layout value; any other use makes it TVK-CELL.
 13 constant TVK-MOVED
-\ TVK-UNSIZED: an open input's var the body only moves, its width open: it
-\ takes the whole value the body or the literal's consumer names.
+\ TVK-UNSIZED: an open input's var the body only moves, or a pointee `@` or `!`
+\ reaches through such a var or its address, its width open: it takes the whole
+\ value the body or the literal's consumer names.
 14 constant TVK-UNSIZED
 : TVK@ ( n -- n ) cells TVK + @ ;
 : TVK! ( n n -- ) cells TVK + ! ;
@@ -5635,8 +5637,9 @@ variable KEPT-ROLE   variable KEPT-WANT   variable KEPT-RUN   variable KEPT-RUN-
 : LOGHID-EXPAND ( n n -- ) LOGHID-WIDTH LOGHID-ROWS PAIR ;
 : LOGHID-EXPAND-REV ( n n -- ) LOGHID-WIDTH LOGHID-ROWS swap PAIR ;
 
-\ An unbound UNSIZED var atop rv may take whole the wider group whose tag is
-\ atop rh; LOGHID-EXPAND then pairs the group's fields.
+\ An unbound UNSIZED var atop rv may take whole the group whose tag is atop
+\ rh, as its logical type, which a pointer to the var needs even for one cell;
+\ LOGHID-EXPAND then pairs the group's fields.
 : UNSIZED-AT? ( n n -- bool ) {: rh:n rv:n :}
    LAYOUT-XPORT @ 0 <> IF RES-FALSE EXIT THEN
    rv P>TYPE T-RES {: v:n :}
@@ -5646,7 +5649,6 @@ variable KEPT-ROLE   variable KEPT-WANT   variable KEPT-RUN   variable KEPT-RUN-
    th TAG T-STALE = IF RES-FALSE EXIT THEN
    th HIDDEN-PARAM? 0= IF RES-FALSE EXIT THEN
    th T-WIDTH {: w:n :}
-   w 1 > 0= IF RES-FALSE EXIT THEN
    th HIDDEN-SLOT@ w 1 - <> IF RES-FALSE EXIT THEN
    th TYPE-CLOSED? 0= IF RES-FALSE EXIT THEN
    th LAYOUT-MAYBE-LINEAR? 0= ;
@@ -10765,19 +10767,21 @@ variable QCON-RN
       1 +
    REPEAT drop QCON-ROW-OK? ;
 
-: STEP-FETCH ( -- )
+\ The fetch and the store step through a fresh pointee of kind k, which they
+\ answer.
+: STEP-FETCH ( n -- n ) {: k:n :}
    FRESH MK-VAR FRESH MK-ROW {: t:n rest:n :}
-   t PAY TVK-CELL!
+   k t PAY TVK!
    t MK-PTR rest MK-PUSH
    t rest MK-PUSH
-   RECORDED-STEP ;
+   RECORDED-STEP t ;
 
-: STEP-STORE ( -- )
+: STEP-STORE ( n -- n ) {: k:n :}
    FRESH MK-VAR FRESH MK-ROW {: t:n rest:n :}
-   t PAY TVK-CELL!
+   k t PAY TVK!
    t rest MK-PUSH
    t MK-PTR swap MK-PUSH
-   rest RECORDED-STEP ;
+   rest RECORDED-STEP t ;
 
 : STEP-ATOMIC-CAS ( -- )
    FRESH MK-VAR FRESH MK-ROW {: t:n rest:n :}
@@ -20322,8 +20326,10 @@ variable WFN-OFF   variable WFN-ROW   variable WFN-K
 : WF-ADD ( n n n n -- ) {: off:n pos:n fam:n w:n :}
    off pos fam 0 w WF-ADD-FULL ;
 
-: WF-MEM-RECORD ( n -- ) {: t:n :}
-   TSTART @ 0 t PARAM>FAM t t T-WIDTH WF-ADD-FULL ;
+: WF-MEM-AT ( n n -- ) {: off:n t:n :}
+   off 0 t PARAM>FAM t t T-WIDTH WF-ADD-FULL ;
+
+: WF-MEM-RECORD ( n -- ) TSTART @ swap WF-MEM-AT ;
 
 : LAYOUT-MEM-INNER ( -- n bool )
    DCUR @ R-RES {: node:n :}
@@ -20416,6 +20422,7 @@ $20 constant WFN-REC
 $10 constant WFN-INIT
 0 constant WFN-WIDTH   \ the widths of the row's operands (WF-ROW-SCAN)
 1 constant WFN-CLASS   \ their classes (WF-CLASS-SCAN)
+2 constant WFN-MEM     \ the whole width of the pointee in the row cell (WF-MEM-SCAN)
 
 : WFNS ( -- ^n ) WFNS-P @ ;
 
@@ -20439,12 +20446,30 @@ $10 constant WFN-INIT
    OK @ 0=  h E-TVN@ 0 <=  or IF EXIT THEN
    TSTART @ DCUR @ h E-DOUT@ EFF-ROW-N WFN-CLASS WFN-ADD ;
 
+\ The pointer atop DCUR has an open pointee: popped from an unsigned word's or
+\ a quotation literal's input tail, an UNSIZED var, or one's address.
+: OPEN-PTR? ( -- bool )
+   QDEPTH @ 0=  SGSEEN @ 0 <>  and IF RES-FALSE EXIT THEN
+   DCUR @ R-RES {: top:n :}
+   top TAG S-PUSH <> IF top BROW @ ROW-TAIL = EXIT THEN
+   top P>TYPE T-RES {: t:n :}
+   t TAG T-PTR = IF t PTR>INNER T-RES ELSE t THEN {: v:n :}
+   v ISVAR IF v PAY TVK@ TVK-UNSIZED = ELSE RES-FALSE THEN ;
+
+\ A pointee in an open input waits UNSIZED, its whole width filed when the
+\ check ends; any other is one cell.
+: OPEN-POINTEE ( -- n bool )
+   OPEN-PTR? IF TVK-UNSIZED RES-TRUE ELSE TVK-CELL RES-FALSE THEN ;
+: OPEN-MEM-NOTE ( n bool -- ) {: t:n open:bool :}
+   open OK @ 0 <> and IF TSTART @ t 0 WFN-MEM WFN-ADD THEN ;
+
 \ The fetched cell's class is filed when the check ends: a cell not yet a
 \ float may become one, or stay the type of an output.
 : CELL-FETCH-TOK ( -- )
    LAYOUT-MEM-INNER IF LAYOUT-FETCH-STEP EXIT THEN drop
    DCUR @ ROW-TOP-BYTE-PTR? {: bad :}
-   STEP-FETCH
+   OPEN-POINTEE {: k:n open:bool :}
+   k STEP-FETCH open OPEN-MEM-NOTE
    bad IF MEM-BYTE-PTR-REJECT THEN
    OK @ IF TSTART @ DCUR @ 1 WFN-CLASS WFN-ADD THEN ;
 
@@ -20471,7 +20496,8 @@ $10 constant WFN-INIT
    DCUR @ ROW-TOP-BYTE-PTR? {: bad :}
    STORE-QUOT-CONTRACT {: contract:n retained:bool :}
    retained IF contract QCON-BEGIN THEN
-   STEP-STORE
+   layout IF OPEN-POINTEE ELSE TVK-CELL RES-FALSE THEN {: k:n open:bool :}
+   k STEP-STORE open OPEN-MEM-NOTE
    retained OK @ and IF QCON-OK? 0= IF
       MD-CALLABLE-NARROW MDIAG!  0 OK !  -1 FAILSET !
    THEN THEN
@@ -21382,11 +21408,18 @@ EXPORT CHECKER-RESOLVE:BODY-KEYWORD?
       WF-POS-I @ 1 + WF-POS-I !
    REPEAT ;
 
+\ The width fact of the `@` or `!` at off whose pointee t settled to a layout.
+: WF-MEM-SCAN ( n n n -- ) {: t:n k:n off:n :}
+   t T-UNSTALE {: p:n :}
+   p LAYOUT-PARAM? IF off p WF-MEM-AT THEN ;
+
 : WF-NOTE-SCAN ( -- )
    WFN-N @ 0 ?do
       i WFN-ROW@ {: r:^ :}
       r WFN.ROW-OFF + @  r WFN.K-OFF + @  r WFN.OFF-OFF + @
-      r WFN.KIND-OFF + @ WFN-CLASS = IF WF-CLASS-SCAN ELSE WF-ROW-SCAN THEN
+      r WFN.KIND-OFF + @ {: kind:n :}
+      kind WFN-CLASS = IF WF-CLASS-SCAN ELSE
+      kind WFN-MEM = IF WF-MEM-SCAN ELSE WF-ROW-SCAN THEN THEN
    loop ;
 
 

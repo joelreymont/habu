@@ -166,9 +166,11 @@ and a field typed with `q` takes only pointers made there.
   rejected at the call. An unsigned definition's or a quotation literal's
   input is moved whole by the stack words that take it once the body, or
   the word the literal is passed to, names its type: `[: dup USE ;]` moves
-  a `str` when `USE` takes one. An input nothing names is one cell, and so
-  is one a locals group binds after a stack word moved it; one that may be
-  linear is rejected.
+  a `str` when `USE` takes one, and `@` and `!` through a pointer it holds,
+  or one read through it, read and write the whole value named the same
+  way. An input nothing names is one cell, and so is one a locals group
+  binds after a stack word moved it, and a pointee reached through a
+  pointer a locals group binds; one that may be linear is rejected.
 - Concrete integers widen when lossless (`u8 → u16 → u32 → cell/i64`). Generic
   `n` accepts structural integer stack cells in either direction: `n` can pass
   to `u32`, while `i64` needs an explicit conversion. In a definition's body a
