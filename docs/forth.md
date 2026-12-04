@@ -1368,8 +1368,10 @@ and as `E-BAD-STORED-SIGNATURE` in a stored signature.
   reads a `str`. An input nothing names is one cell, and so is one a locals
   group binds after a stack word moved it (`: U dup {: s:str :} ... ;` is
   rejected), and so is a pointee reached through a pointer a locals group
-  binds (`: U {: p:^ :} p @ s" b" STR:= ;` is rejected); one that may be
-  linear is rejected, and `[: dup + ;] execute` still rejects a `NEWTYPE`.
+  binds (`: U {: p:^ :} p @ s" b" STR:= ;` is rejected). One that may be
+  linear may be moved; a copy, drop or move through memory of it is rejected
+  once it binds a linear type, and `[: dup + ;] execute` still rejects a
+  `NEWTYPE`.
 - Type, role and family names are lower case and case-sensitive: `I64` and
   `IDX` reject as bad signatures.
 - Blanks separate tokens, and a line break or a tab is one, so a long effect
@@ -1528,7 +1530,8 @@ balance; releasing twice underflows.
 Conservation is backed by a kind discipline: a type variable that binds a linear con must occur
 equally on the input and output sides of the whole applied effect, quotation
 rows included, so `[: FREE ;] KEEP` and `BI`/`TRI` fan-outs reject; and a
-variable copied or dropped while still polymorphic is tainted, so
+variable copied, dropped or moved through memory (`@`, `!`) while still
+polymorphic is tainted, so
 `[: dup FREE FREE ;] execute` rejects once `FREE` binds it to the linear.
 A generated constructor, `MAKE` or `UNMAKE` row moves exactly its payload, so
 `LQ2:ERR ( b -- lq2<a,b> )` mints an err without an `a`; an ordinary word with

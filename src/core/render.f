@@ -1149,6 +1149,7 @@ variable MDV-I   variable MDV-F
       MD-LINEAR-DROP  of s" E-LINEAR-DROP" endof
       MD-LINEAR-COPY  of s" E-LINEAR-COPY" endof
       MD-LINEAR-TAINT of s" E-LINEAR-COPY" endof
+      MD-LINEAR-TAINT-DROP of s" E-LINEAR-DROP" endof
       MD-LINEAR-EFFECT of s" E-LINEAR-EFFECT" endof
       MD-LINEAR-MEMORY of s" E-LINEAR-MEMORY" endof
       MD-MEMORY-ARG   of s" E-LINEAR-MEMORY" endof
@@ -1271,6 +1272,7 @@ variable MDV-I   variable MDV-F
       MD-LINEAR-DROP  of s" pass the value to the word its package gives for consuming it instead of dropping it" endof
       MD-LINEAR-COPY  of s" use the value once and take another from its producer instead of copying it" endof
       MD-LINEAR-TAINT of s" use the value once and take another from its producer instead of copying it" endof
+      MD-LINEAR-TAINT-DROP of s" pass the value to the word its package gives for consuming it instead of dropping it" endof
       MD-LINEAR-EFFECT of s" call a word whose effect takes and returns that value equally, or pass a value that is not linear" endof
       MD-LINEAR-MEMORY of s" keep the value on the stack and pass it on instead of `@` or `!` through a pointer" endof
       MD-MEMORY-ARG   of s" give the family arguments that hold no linear value and no `mut-view`, as `n`, or keep the value on the stack" endof
@@ -1387,6 +1389,7 @@ variable MDV-I   variable MDV-F
       MD-LINEAR-DROP  of s" a linear value is discarded here" endof
       MD-LINEAR-COPY  of s" a linear value is copied here" endof
       MD-LINEAR-TAINT of s" a value copied while its type was open turned out linear" endof
+      MD-LINEAR-TAINT-DROP of s" a value dropped while its type was open turned out linear" endof
       MD-LINEAR-EFFECT of s" the called word copies or drops a value of a type that is linear here" endof
       MD-LINEAR-MEMORY of s" a value that may be linear cannot go through memory" endof
       MD-MEMORY-ARG   of s" a type argument of this value may be linear or exclusive, and memory holds neither" endof
@@ -1520,6 +1523,7 @@ variable MDV-I   variable MDV-F
       MD-LINEAR-DROP  of s" linear value dropped" endof
       MD-LINEAR-COPY  of s" linear value copied" endof
       MD-LINEAR-TAINT of s" copied before its type was known" endof
+      MD-LINEAR-TAINT-DROP of s" dropped before its type was known" endof
       MD-LINEAR-EFFECT of s" binds a linear type" endof
       MD-C2-BINDER    of s" binder does not fit this entry" endof
       MD-C2-RECORDS-BINDER of s" binder does not fit this entry" endof

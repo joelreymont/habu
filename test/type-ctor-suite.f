@@ -16,11 +16,11 @@
 \ than its declared share (negative extra) fails closed.
 \
 \ A generated MAKE or SOME takes each family argument its payloads on the stack
-\ carry from them, and any other from the declared output; UNMAKE runs the same
+\ carry from them, and leaves any other to its consumer; UNMAKE runs the same
 \ step backwards, seeded only from the live value it takes apart. A quotation
 \ body has no live input, so a quoted UNMAKE checks through the stored effect
-\ and fails closed at a wide instantiation, while a quoted MAKE seeds from the
-\ declared output.
+\ and fails closed at a wide instantiation, while a quoted MAKE leaves its open
+\ arguments to its caller. A width still open at the definition's end is one cell.
 
 require src/lib/adt/result.f
 require src/lib/string.f
@@ -487,6 +487,55 @@ s" XPGUNMIS ( xpginr n -- xpg<xpginr> ) XPG:UNMAKE" CHECK-QUIET-CANDIDATE! 0 T= 
 s" XPGUNQ ( xpg<xpginr> -- xpginr n ) [: XPG:UNMAKE ;] execute" CHECK-QUIET-CANDIDATE! 0 T=
 s" XPGUNQBAD ( xpg<xpginr> -- n n n ) [: XPG:UNMAKE ;] execute" CHECK-QUIET-CANDIDATE! 0 T=  \ flattened fields still fail closed through the quotation
 s" XPGMKQ ( xpginr n -- xpg<xpginr> ) [: XPG:MAKE ;] execute" CHECK-QUIET-CANDIDATE! -1 T=
+s" XPGMKQSW ( xpginr n -- xpg<xpginr> ) [: swap swap XPG:MAKE ;] execute" CHECK-QUIET-CANDIDATE! -1 T=
+\ A MAKE whose live payload is a signature var leaves that var open, so the
+\ definition's end decides it one cell and a wide caller is rejected at the call.
+s" : XPGMKV ( b n -- xpg<b> ) XPG:MAKE ;" TCE-CATCH 0 T=
+: XPGMKV-RT ( -- ) 5551 7 8 XPGMKV XPG:UNMAKE 8 T= 7 T= 5551 T= ;
+XPGMKV-RT
+s" : XPGMKV-WIDE ( xpginr n -- xpg<xpginr> ) XPGMKV ;" TCE-CATCH 70 T=
+\ A quoted MAKE that escapes its definition leaves its open width one cell.
+s" : XPGMKE ( -- [ a n -- xpg<a> ] ) [: XPG:MAKE ;] ;" TCE-CATCH 0 T=
+: XPGMKE-RT ( -- ) 5551 7 8 XPGMKE execute XPG:UNMAKE 8 T= 7 T= 5551 T= ;
+XPGMKE-RT
+s" : XPGMKE-WIDE ( xpginr n -- xpg<xpginr> ) XPGMKE execute ;" TCE-CATCH 70 T=
+\ A quotation's fetch or store through an open pointee moves the pointee through
+\ memory: a linear one is rejected at that `@` or `!`, a wide one is accepted.
+package XPGLIN
+public
+DEFLINEAR xpglin
+private
+LINEAR: ERASE ( xpglin -- n )
+LINEAR: MINT ( n -- xpglin )
+public
+: TAKE ( option<xpglin> -- n ) MATCH option none OF 0 ENDOF some OF ERASE ENDOF ;MATCH ;
+: SOME ( n -- option<xpglin> ) MINT OPTION:SOME ;
+;package
+: XPGL-REJECTED ( str str -- ) {: src:str tok:str :}
+   REJECTION:CAPTURE  true REJECTION:JSON !
+   src TCE-CATCH 70 T=
+   false REJECTION:JSON !
+   REJECTION:BUFFER$ s\" \"code\":\"E-LINEAR-MEMORY\"" STR:CONTAINS? TTRUE
+   REJECTION:BUFFER$ tok STR:CONTAINS? TTRUE
+   REJECTION:BUFFER-OFF ;
+s" : XPGL-PY ( ^option<xpglin> -- n ) [: @ XPGLIN:TAKE ;] execute ;"
+   s\" \"token\":\"@\"" XPGL-REJECTED
+s" : XPGL-PX ( ^option<xpglin> ^option<xpglin> -- ) [: swap @ swap ! ;] execute ;"
+   s\" \"token\":\"@\"" XPGL-REJECTED
+s" : XPGL-SAVE ( option<xpglin> ^option<xpglin> -- option<xpglin> ) [: tuck ! @ ;] execute ;"
+   s\" \"token\":\"!\"" XPGL-REJECTED
+s" : XPGL-PS ( ^option<xpglin> -- ) [: 5 XPGLIN:SOME swap ! ;] execute ;"
+   s\" \"token\":\"!\"" XPGL-REJECTED
+TYPED-VARIABLE XPGL-SRC xpginr
+TYPED-VARIABLE XPGL-DST xpginr
+s" : XPGL-FETCH ( ^xpginr -- xpginr ) [: @ ;] execute ;" TCE-CATCH 0 T=
+s" : XPGL-MOVE ( ^xpginr ^xpginr -- ) [: swap @ swap ! ;] execute ;" TCE-CATCH 0 T=
+: XPGL-RT ( -- )
+   1 2 XPGINR:MAKE XPGL-SRC !
+   5551 XPGL-SRC XPGL-FETCH XPGINR:UNMAKE 2 T= 1 T= 5551 T=
+   XPGL-SRC XPGL-DST XPGL-MOVE
+   5551 XPGL-DST @ XPGINR:UNMAKE 2 T= 1 T= 5551 T= ;
+XPGL-RT
 package XPAD-TAGLESS
 : XPGW-MK ( xpginr n -- xpg<xpginr> ) XPG:MAKE ;
 : XPGW-RT ( -- )

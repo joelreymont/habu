@@ -4237,10 +4237,8 @@ TFAM-MEMBERS-INSTALL
    shape term base STORED-IN
    term MK-PTR base MK-PUSH ;
 
-\ Payload transport uses the canonical logical-value seam. PUSH-LOGICAL expands
-\ every closed layout to its hidden physical fields, including a width-one enum,
-\ while scalar, pointer, and open terms retain their ordinary one-cell form.
-\ Construct and MATCH therefore share the same representation as signatures.
+\ A payload pushes as a signature's type does, so construct and MATCH share one
+\ representation.
 : TFC-PUSH-PAY ( n n -- n ) PUSH-LOGICAL ;
 : TFC-PAY-ROW ( n n bool -- n ) {: vid:n row0:n stored:bool :}
    row0 TFC-ROW !
@@ -4504,20 +4502,15 @@ EXPORT CHECK:OK
    loop drop ;
 
 
-\ The parameters VID's payloads name.
-: TFC-PAY-PARAMS ( n -- n ) {: vid:n :}
-   0  vid SUMV-PAY-N 0 ?do vid i SUMV-PAY-ROOT SCHEMA-ROOT@ SCH-PARAM-MASK or loop ;
-
 \ Whether a construction over T in a definition leaves T's open width to the definition's
-\ unify: the payload binds the arguments it names, the consumer any other.
+\ unify: a payload on the stack binds what it decides, the consumer any other.
 : TFC-CONSUMER-OPEN? ( n -- bool ) {: t:n :}
    TOP-STEP @ 0=  t LAYOUT-WIDTH-OPEN? and ;
 
-\ Lets each open var FAM's width reads that no payload of VID names take a value of any width.
-: TFC-UNSIZE-OPEN ( n n -- ) {: fam:n vid:n :}
-   vid TFC-PAY-PARAMS {: names:n :}
+\ Lets each open var FAM's width reads that no live payload decided take a value of any width.
+: TFC-UNSIZE-OPEN ( n -- ) {: fam:n :}
    fam TFAM-ARITY@ 0 ?do
-      fam i TFAM-WIDTH-SLOT?  1 i lshift names and 0=  and IF
+      fam i TFAM-WIDTH-SLOT? IF
          i cells TFC-VARS + @ T-RES dup ISVAR IF PAY TVK-UNSIZED! ELSE drop THEN
       THEN
    loop ;
@@ -4541,7 +4534,7 @@ EXPORT CHECK:OK
    {: fam:n vid:n dt:n seeded:bool :}
    seeded IF dt TFC-ARGS! ELSE fam TFC-MINT-OPEN THEN
    seeded IF dt TFC-CONSUMER-OPEN? ELSE RES-FALSE THEN {: left:bool :}
-   left IF fam vid TFC-UNSIZE-OPEN THEN
+   left IF fam TFC-UNSIZE-OPEN THEN
    FRESH MK-ROW {: base:n :}
    vid base RES-TRUE TFC-PAY-ROW {: din:n :}
    fam TFC-FAM-TERM {: famterm:n :}

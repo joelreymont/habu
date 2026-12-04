@@ -83,6 +83,7 @@ STRUCTURE duo FIELD d1 n FIELD d2 n ;STRUCTURE
 : RES-OPT-N ( result<option<n>,str> -- n ) MATCH result ok OF OPT-N ENDOF err OF STR:LEN 100 + ENDOF ;MATCH ;
 : OPT-RES-N ( option<result<n,n>> -- n ) MATCH option none OF 1 ENDOF some OF RES-NN ENDOF ;MATCH ;
 : RES-N-OPT ( result<n,option<n>> -- n ) MATCH result ok OF ENDOF err OF OPT-N 7 * ENDOF ;MATCH ;
+: OPT-OPT-N ( option<option<n>> -- n ) MATCH option none OF 1 ENDOF some OF OPT-N 100 * ENDOF ;MATCH ;
 : RES-OPT-STR ( result<option<str>,n> -- n ) MATCH result ok OF OPT-STR-N 4 * ENDOF err OF 100 + ENDOF ;MATCH ;
 \ nullable keeps its argument behind a pointer, so `t` takes only what
 \ memory holds.
@@ -735,7 +736,24 @@ private
       TEST-EVAL:RC 0 T=
    s" : STORED-W28R ( -- n ) STORED-W28 MATCH result ok OF MATCH nullable none OF 2 ENDOF some OF drop 3 ENDOF ;MATCH ENDOF err OF STR:LEN 100 + ENDOF ;MATCH ;"
       TEST-EVAL:RC 0 T=
-   s" STORED-W28R" TEST-EVAL:N 2 T= ;
+   s" STORED-W28R" TEST-EVAL:N 2 T=
+   s" a payload's open argument nested in another family's slot stays open" T-LABEL
+   s" : STORED-W29 ( -- result<n,option<a>> ) 5 RESULT:OK ;"
+      TEST-EVAL:RC 0 T=
+   s" STORED-W29 STORED:RES-N-OPT" TEST-EVAL:N 5 T=
+   s" : STORED-W30 ( -- option<option<a>> ) OPTION:NONE ;"
+      TEST-EVAL:RC 0 T=
+   s" STORED-W30 STORED:OPT-OPT-N" TEST-EVAL:N 1 T=
+   s" : STORED-W31 ( bool -- option<option<n>> ) IF OPTION:NONE ELSE OPTION:NONE OPTION:SOME THEN ;"
+      TEST-EVAL:RC 0 T=
+   s" true STORED-W31 STORED:OPT-OPT-N  false STORED-W31 STORED:OPT-OPT-N  1000 * +" TEST-EVAL:N 100001 T=
+   s" and an extra value left beside it is a mismatch naming that value" T-LABEL
+   ARM
+   [: s" : STORED-R61 ( -- result<n,option<a>> ) OPTION:NONE 5 RESULT:OK ;" evaluate-closed ;]
+      70 TTHROWSQ
+   S\" \"code\":\"E-MISMATCH\"" HAS?
+   S\" \"found\":\"option<b> result<n,c>\"" HAS?
+   DISARM ;
 
 : CASE-CTOR-MEET ( -- )
    s" the MOVED-KEEP? regression guard: arms that move an open input and open a width both join whole" T-LABEL
@@ -968,6 +986,12 @@ variable RC-LEN
    s" : STORED-SW20 ( -- n ) 40 OPTION:NONE 3 2>r 2r@ 2r> {: a:option<str> j:n b:option<str> k:n :} a STORED:OPT-STR-N b STORED:OPT-STR-N 10 * + j 100 * + k 1000 * + + ;"
       TEST-EVAL:RC 0 T=
    s" STORED-SW20" TEST-EVAL:N 3351 T=
+   s" a quotation that moves or drops an open width leaves it open" T-LABEL
+   s" : STORED-SW21 ( -- n n ) 50 OPTION:NONE 3 [: swap ;] execute {: k:n o:option<str> :} k ;"
+      TEST-EVAL:RC 0 T=
+   s" STORED-SW21 swap 10 * +" TEST-EVAL:N 503 T=
+   s" : STORED-SW22 ( -- n ) 7 OPTION:NONE [: drop ;] execute ;" TEST-EVAL:RC 0 T=
+   s" STORED-SW22" TEST-EVAL:N 7 T=
    s" an open width moves beside a closed wide value" T-LABEL
    S\" : STORED-SW9 ( -- n ) 60 s\" abcd\" OPTION:SOME OPTION:NONE swap {: a:option<str> b:option<str> :} a STORED:OPT-STR-N 10 * b STORED:OPT-STR-N + + ;"
       TEST-EVAL:RC 0 T=

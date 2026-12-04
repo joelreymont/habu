@@ -61,12 +61,13 @@
 \ and swap pass). A generated constructor, MAKE or UNMAKE row moves exactly
 \ its payload, so `LQ2:ERR ( b -- lq2<a,b> )` mints an err without an `a`; an
 \ ordinary word with the same effect is still counted. LIN-TAINT and
-\ LIN-TAINT-SCAN: a var copied or dropped while polymorphic, or read by the
-\ open width of a value copied or dropped, is tainted, and rejected if it later
-\ resolves to a linear type (`[: dup FREE ;]`). The scan runs after each token
-\ and once after the definition's final unify, and pins the copying token. The
-\ discipline runs once a DEFLINEAR type is declared, and also while a type
-\ entry may be unread, since a body checked before the read would escape it.
+\ LIN-TAINT-SCAN: a var copied, dropped or moved through memory (`@`, `!`)
+\ while polymorphic, or read by the open width of such a value, is tainted, and
+\ rejected if it later resolves to a linear type (`[: dup FREE ;]`). The scan
+\ runs after each token and once after the definition's final unify, and pins
+\ the token that copied, dropped or moved it. The discipline runs once a
+\ DEFLINEAR type is declared, and also while a type entry may be unread, since
+\ a body checked before the read would escape it.
 \
 \ Rigid identities: a host allocation is stamped by fresh, rigid, never-reused
 \ identities that ^T and type vars cannot express: its REGION (which
@@ -1486,11 +1487,10 @@ variable ENTRIES-PENDING   -1 ENTRIES-PENDING !
 
 : LIN-ANY? ( -- bool ) LIN-NDECL @ 0 <> ENTRIES-PENDING @ 0 <> or ;
 
-\ Taint list: canonical var ids duplicated/dropped while still polymorphic. Only
-\ appended on a COMMITTED step (LIN-EFF-PASS runs at OK true), so no failed prim
-\ trial ever taints a rolled-back id. Reset per definition (NEW).
+\ Taint rows, reset by NEW: a var copied, dropped or moved through memory while
+\ polymorphic, its token and its reason; only a committed step appends one.
 4096 constant LTNT-INIT
-3 constant LTNT-ROW
+4 constant LTNT-ROW
 SCRATCH{
 PTR-VARIABLE LTNT-P   variable LTNT-CAP   variable LTNT-N
 }SCRATCH
@@ -4846,17 +4846,17 @@ variable XT-DECL
    why MD-MEMORY-ARG = IF MD-MEMORY-ARG t v PAY CELL-HIT! THEN
    why 0 =  why MD-MEMORY-OPEN = or ;
 
-\ A move var takes a one-cell layout value, the hidden cell included; an
-\ UNSIZED one also takes a logical value of any width outside a step.
+\ A move var takes a closed one-cell layout value that cannot be linear; an
+\ UNSIZED one outside a step takes any value, which the taint rows judge.
 : MOVED-TAKES? ( n n -- bool ) {: v:n t:n :}
    v ISVAR 0= IF RES-FALSE EXIT THEN
    v PAY TVK@ {: k:n :}
    k MOVE-KIND? 0= IF RES-FALSE EXIT THEN
    t TAG T-PARAM <> IF RES-FALSE EXIT THEN
+   k TVK-UNSIZED =  t HIDDEN-PARAM? 0= and  LAYOUT-XPORT @ 0= and IF RES-TRUE EXIT THEN
    t LAYOUT-WIDTH-OPEN? IF RES-FALSE EXIT THEN
    t LAYOUT-MAYBE-LINEAR? IF RES-FALSE EXIT THEN
-   t T-WIDTH 1 = IF RES-TRUE EXIT THEN
-   k TVK-UNSIZED =  t HIDDEN-PARAM? 0= and  LAYOUT-XPORT @ 0= and ;
+   t T-WIDTH 1 = ;
 
 \ A NOMINAL var takes a TK-CELL family's value or a one-field product's, one cell
 \ wide and never linear; such a product's value is its one hidden cell.
@@ -5717,9 +5717,8 @@ variable KEPT-ROLE   variable KEPT-WANT   variable KEPT-RUN   variable KEPT-RUN-
 : LOGHID-EXPAND ( n n -- ) LOGHID-WIDTH LOGHID-ROWS PAIR ;
 : LOGHID-EXPAND-REV ( n n -- ) LOGHID-WIDTH LOGHID-ROWS swap PAIR ;
 
-\ An unbound UNSIZED var atop rv may take whole the group whose tag is atop
-\ rh, as its logical type, which a pointer to the var needs even for one cell;
-\ LOGHID-EXPAND then pairs the group's fields.
+\ An unbound UNSIZED var atop rv takes whole, as its logical type, the closed
+\ group whose tag is atop rh, linear too; LOGHID-EXPAND then pairs its fields.
 : UNSIZED-AT? ( n n -- bool ) {: rh:n rv:n :}
    LAYOUT-XPORT @ 0 <> IF RES-FALSE EXIT THEN
    rv P>TYPE T-RES {: v:n :}
@@ -5730,8 +5729,7 @@ variable KEPT-ROLE   variable KEPT-WANT   variable KEPT-RUN   variable KEPT-RUN-
    th HIDDEN-PARAM? 0= IF RES-FALSE EXIT THEN
    th T-WIDTH {: w:n :}
    th HIDDEN-SLOT@ w 1 - <> IF RES-FALSE EXIT THEN
-   th TYPE-CLOSED? 0= IF RES-FALSE EXIT THEN
-   th LAYOUT-MAYBE-LINEAR? 0= ;
+   th TYPE-CLOSED? ;
 : UNSIZED-BIND ( n n n -- ) {: rh:n rv:n mask:n :}
    rh P>TYPE T-RES MK-LOGICAL  rv P>TYPE T-RES PAY  mask TV-BIND ;
 
@@ -6252,7 +6250,8 @@ private
 77 constant MD-CONSTRUCT-WIDE \ a construct's instantiated variant is wider than the declared widest one
 78 constant MD-LINEAR-DROP   \ a step left fewer linear values than it found (LIN-REJECT)
 79 constant MD-LINEAR-COPY   \ a step left more linear values than it found (LIN-REJECT)
-80 constant MD-LINEAR-TAINT  \ a var copied or dropped while open resolved linear (LIN-TAINT-SCAN)
+80 constant MD-LINEAR-TAINT  \ a var copied while open resolved linear (LIN-TAINT-HIT?)
+121 constant MD-LINEAR-TAINT-DROP \ a var dropped while open resolved linear (LIN-TAINT-HIT?)
 81 constant MD-LINEAR-EFFECT \ an applied effect's var bound linear occurs unequally in and out (LIN-EFF-PASS)
 \ A C2 entry's callback binder that does not fit the scope it opens.
 85 constant MD-C2-BINDER     \ WITH-INIT's callback is not `forall<i inside [l,T],…>` (SCOPE-INIT-STEP)
@@ -6412,20 +6411,22 @@ variable QDEPTH
 
 : LTNT-ENTRY ( n -- ^n ) LTNT-ROW * cells LTNT + ;
 
-\ Taints var id, keeping token tok's offset and length in the checked text.
-: LIN-TAINT ( n str -- ) {: id:n tok:str :}
+\ Taints var id, keeping token tok's offset and length in the checked text and
+\ the reason why a hit rejects with.
+: LIN-TAINT ( n str n -- ) {: id:n tok:str why:n :}
    LTNT-N @ 1 + LTNT-ROW * LTNT-ENSURE
    LTNT-N @ LTNT-ENTRY {: e:^n :}
-   id e !  tok CHECKED-OFF e 1 cells + !  tok STR:LEN e 2 cells + !
+   id e !  tok CHECKED-OFF e 1 cells + !  tok STR:LEN e 2 cells + !  why e 3 cells + !
    LTNT-N @ 1 + LTNT-N ! ;
 
-\ Whether a tainted var is now linear; latches the first, pinned at its token.
+\ Whether a tainted var now holds a linear value, itself or as a layout's member;
+\ latches the first with its row's reason, pinned at its token.
 : LIN-TAINT-HIT? ( -- bool )
    0 BEGIN dup LTNT-N @ < WHILE
-      dup LTNT-ENTRY @ MK-VAR LIN-CON? IF
+      dup LTNT-ENTRY @ MK-VAR LIN-TYPE-COUNT 0 > IF
          LTNT-ENTRY {: e:^n :}
          MDIAG @ 0=  FAILSET @ 0=  and  e 1 cells + @ 0 >=  and {: pin:bool :}
-         MD-LINEAR-TAINT MDIAG!
+         e 3 cells + @ MDIAG!
          pin IF e 1 cells + @ TADDR  e 2 cells + @ >str  RF-REASON PIN-REJECTED! THEN
          RES-TRUE EXIT
       THEN
@@ -6437,15 +6438,16 @@ variable QDEPTH
    OK @ 0= IF exit THEN
    LIN-TAINT-HIT? IF 0 OK ! THEN ;
 
-\ Taints each var a width slot of open-width t reads, as copying t copies it.
-: LIN-TAINT-OPEN ( n str -- ) {: t:n tok:str :}
+\ Taints each var a width slot of open-width t reads, with reason why: copying,
+\ dropping or moving t through memory does the same to the var.
+: LIN-TAINT-OPEN ( n str n -- ) {: t:n tok:str why:n :}
    t T-UNSTALE {: p:n :}
    0 BEGIN dup p PARAM>ARGC < WHILE
       p PARAM>FAM over TFAM-WIDTH-SLOT-XT IF
          p over PARAM>ARG T-UNSTALE {: arg:n :}
-         arg ISVAR IF arg PAY tok LIN-TAINT THEN
+         arg ISVAR IF arg PAY tok why LIN-TAINT THEN
          arg LAYOUT-PARAM? IF
-            arg tok TWALK-DEEPER RECURSE TWALK-SHALLOWER
+            arg tok why TWALK-DEEPER RECURSE TWALK-SHALLOWER
          THEN
       THEN
       1 +
@@ -6456,10 +6458,11 @@ variable QDEPTH
 : LIN-DELTA ( n n -- n ) {: pre:n rpre:n :}
    DCUR @ RCUR @ LIN-TOTAL  pre rpre LIN-TOTAL - ;
 
-\ A rise names a tainted var now linear first, pinned at the token that copied it.
+\ A change names a tainted var now linear first, pinned at the token that
+\ copied, dropped or moved it through memory.
 : LIN-REJECT ( n -- ) {: delta:n :}
    delta 0 = IF EXIT THEN
-   delta 0 > IF LIN-TAINT-HIT? IF 0 OK ! EXIT THEN THEN
+   LIN-TAINT-HIT? IF 0 OK ! EXIT THEN
    delta 0 > IF MD-LINEAR-COPY ELSE MD-LINEAR-DROP THEN MDIAG!
    0 OK ! ;
 
@@ -7180,15 +7183,15 @@ $10 constant LOST-INIT
    OK @ borrows and IF mark rin pre RS-READ-UNDER! THEN
    OK @ IF bef rbef LIN-CHECK THEN ;
 
-\ Taints copied cell t at the token: t itself when a var, else each var an open
-\ width of t reads.
-: LIN-TAINT-COPY ( n -- ) {: t:n :}
+\ Taints cell t, copied, dropped or moved through memory at the token, with
+\ reason why: t itself when a var, else each var an open width of t reads.
+: LIN-TAINT-CELL ( n n -- ) {: t:n why:n :}
    LIN-ANY? 0= IF EXIT THEN
    OK @ 0= IF EXIT THEN
    t T-RES {: r:n :}
    TOK-SPELL-A @ TOK-SPELL-U @ >str {: tok:str :}
-   r TAG T-VAR = IF r PAY tok LIN-TAINT EXIT THEN
-   r WIDTH-OPEN-VALUE? IF r tok LIN-TAINT-OPEN THEN ;
+   r TAG T-VAR = IF r PAY tok why LIN-TAINT EXIT THEN
+   r WIDTH-OPEN-VALUE? IF r tok why LIN-TAINT-OPEN THEN ;
 
 : RSR@
    LIN-SNAPSHOT {: bef:n rbef:n :}
@@ -7197,7 +7200,7 @@ $10 constant LOST-INIT
    rin RS-BORROWS? {: borrows:bool :}
    TRAIL-N @  RCUR @ {: mark:n pre:n :}
    pre rin UNIFY OK @ and OK !
-   tv LIN-TAINT-COPY
+   tv MD-LINEAR-TAINT LIN-TAINT-CELL
    tv DCUR @ MK-PUSH DCUR !
    OK @ borrows and IF mark rin pre RS-READ-UNDER! THEN
    OK @ IF bef rbef LIN-CHECK THEN ;
@@ -7238,7 +7241,7 @@ $10 constant LOST-INIT
    rin RS-BORROWS? {: borrows:bool :}
    TRAIL-N @  RCUR @ {: mark:n pre:n :}
    pre rin UNIFY OK @ and OK !
-   t1 LIN-TAINT-COPY  t2 LIN-TAINT-COPY
+   t1 MD-LINEAR-TAINT LIN-TAINT-CELL  t2 MD-LINEAR-TAINT LIN-TAINT-CELL
    t1 DCUR @ MK-PUSH  t2 swap MK-PUSH  DCUR !
    OK @ borrows and IF mark rin pre RS-READ-UNDER! THEN
    OK @ IF bef rbef LIN-CHECK THEN ;
@@ -9307,8 +9310,11 @@ variable SQUOT-N   0 SQUOT-N !
 
 : PUSH-LOGICAL ( n n -- n ) {: t:n row:n :}
    t T-RES {: r:n :}
-   \ In facts text a variable's kind is its tag alone.
-   r ISVAR  SIG-FACTS-MODE @ 0=  and IF r PAY TVK-CELL TVK-RAISE-TO THEN
+   \ A pushed var is one cell unless its width is open; in facts text its
+   \ kind is its tag alone.
+   r ISVAR  SIG-FACTS-MODE @ 0=  and IF
+      r PAY TVK@ TVK-UNSIZED <> IF r PAY TVK-CELL TVK-RAISE-TO THEN
+   THEN
    t row PUSH-TERM ;
 
 \ A cell after `|`, two different rows, or a bar on one side only would let a
@@ -14038,7 +14044,10 @@ PTR-VARIABLE LVM-IN-P   PTR-VARIABLE LVM-OUT-P   variable LVM-CAP
          rr LIN-CON? IF
             k LVM-UNEQUAL? IF MD-LINEAR-EFFECT MDIAG!  0 OK ! THEN
          ELSE
-            k LVM-UNEQUAL? IF rr LIN-TAINT-COPY THEN
+            k LVM-UNEQUAL? IF
+               rr  k cells LVM-OUT + @  k cells LVM-IN + @ <
+               IF MD-LINEAR-TAINT-DROP ELSE MD-LINEAR-TAINT THEN LIN-TAINT-CELL
+            THEN
          THEN
       THEN
       1 +
@@ -20655,12 +20664,15 @@ $10 constant WFN-INIT
    t TAG T-PTR = IF t PTR>INNER T-RES ELSE t THEN {: v:n :}
    v ISVAR IF v PAY TVK@ TVK-UNSIZED = ELSE RES-FALSE THEN ;
 
-\ A pointee in an open input waits UNSIZED, its whole width filed when the
-\ check ends; any other is one cell.
+\ A pointee in an open input waits UNSIZED, its whole width filed when the check
+\ ends and its linearity judged once it settles; any other is one cell.
 : OPEN-POINTEE ( -- n bool )
    OPEN-PTR? IF TVK-UNSIZED RES-TRUE ELSE TVK-CELL RES-FALSE THEN ;
 : OPEN-MEM-NOTE ( n bool -- ) {: t:n open:bool :}
-   open OK @ 0 <> and IF TSTART @ t 0 WFN-MEM WFN-ADD THEN ;
+   open OK @ 0 <> and IF
+      TSTART @ t 0 WFN-MEM WFN-ADD
+      t MD-LINEAR-MEMORY LIN-TAINT-CELL
+   THEN ;
 
 \ The fetched cell's class is filed when the check ends: a cell not yet a
 \ float may become one, or stay the type of an output.
@@ -20689,13 +20701,24 @@ $10 constant WFN-INIT
    DCUR @ swap STORE-STALE-TYPE dup 0= IF drop RES-FALSE EXIT THEN
    dup STALE-WHY C2-REJECT RES-TRUE ;
 
+\ Whether the value under the pointer atop DCUR already counts linear.
+: STORED-LINEAR? ( -- bool )
+   DCUR @ R-RES {: top:n :}
+   top TAG S-PUSH <> IF RES-FALSE EXIT THEN
+   top P>REST R-RES {: node:n :}
+   node TAG S-PUSH <> IF RES-FALSE EXIT THEN
+   node P>TYPE LIN-TYPE-COUNT 0 > ;
+
+\ A linear value stored through an open pointee is rejected here: the UNSIZED
+\ pointee would take it whole, and the step would call it a drop.
 : CELL-STORE-TOK ( bool -- ) {: layout:bool :}
    1 STORE-STALE-REJECT? IF EXIT THEN
    layout IF LAYOUT-MEM-INNER IF LAYOUT-STORE-STEP EXIT THEN drop THEN
    DCUR @ ROW-TOP-BYTE-PTR? {: bad :}
+   layout IF OPEN-POINTEE ELSE TVK-CELL RES-FALSE THEN {: k:n open:bool :}
+   open IF STORED-LINEAR? IF MD-LINEAR-MEMORY MDIAG!  0 OK !  -1 FAILSET ! EXIT THEN THEN
    STORE-QUOT-CONTRACT {: contract:n retained:bool :}
    retained IF contract QCON-BEGIN THEN
-   layout IF OPEN-POINTEE ELSE TVK-CELL RES-FALSE THEN {: k:n open:bool :}
    k STEP-STORE open OPEN-MEM-NOTE
    retained OK @ and IF QCON-OK? 0= IF
       MD-CALLABLE-NARROW MDIAG!  0 OK !  -1 FAILSET !
@@ -21749,7 +21772,10 @@ variable XG-N   variable XG-TN   variable XG-ROW
 : XG-TAINT-SEQ ( str -- ) {: s:str :}
    LIN-ANY? 0= IF EXIT THEN
    0 BEGIN dup XG-N @ < WHILE
-      dup s XG-SEQ-COUNT 1 <> IF dup XG-TERM0@ LIN-TAINT-COPY THEN
+      dup s XG-SEQ-COUNT dup 1 <> IF
+         0= IF MD-LINEAR-TAINT-DROP ELSE MD-LINEAR-TAINT THEN
+         over XG-TERM0@ swap LIN-TAINT-CELL
+      ELSE drop THEN
       1 +
    REPEAT drop ;
 
@@ -22141,7 +22167,9 @@ EXPORT CHECKER-TAPE:K-LOCAL-DECL
 \ copy; LIN-TAINT-SCAN then rejects it once the var binds linear.
 : LIN-LOCAL-REF-TAINT ( n -- )
    LIN-ANY? 0= IF drop exit THEN
-   T-RES dup TAG T-VAR = IF PAY TOK-SPELL-A @ TOK-SPELL-U @ >str LIN-TAINT ELSE drop THEN ;
+   T-RES dup TAG T-VAR = IF
+      PAY TOK-SPELL-A @ TOK-SPELL-U @ >str MD-LINEAR-TAINT LIN-TAINT
+   ELSE drop THEN ;
 
 \ A scalar group unifies with its local's type var exactly as the step would -
 \ under the same LAYOUT-XPORT transport the step runs in. Group i (0 = stack

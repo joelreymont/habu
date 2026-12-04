@@ -170,7 +170,8 @@ and a field typed with `q` takes only pointers made there.
   or one read through it, read and write the whole value named the same
   way. An input nothing names is one cell, and so is one a locals group
   binds after a stack word moved it, and a pointee reached through a
-  pointer a locals group binds; one that may be linear is rejected.
+  pointer a locals group binds. One that may be linear may be moved; a
+  copy, drop or memory move of it is rejected once it binds linear.
 - Concrete integers widen when lossless (`u8 → u16 → u32 → cell/i64`). Generic
   `n` accepts structural integer stack cells in either direction: `n` can pass
   to `u32`, while `i64` needs an explicit conversion. In a definition's body a

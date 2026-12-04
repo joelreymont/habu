@@ -517,6 +517,21 @@ CAST: >WIDE ( n -- wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww
    s" : CS-D8 ( option<a> -- option<a> n ) depth ;" 70
    s" error[E-DEPTH-WIDE]: cannot count `option<a>`: it is one value, and how many cells it holds is not known here" SUBJECT:REJECTED? TTRUE ;
 
+private
+\ CSLN owns csln, so CS-L22 can mint one and erase it: a top-level DEFLINEAR
+\ has no owner to mint it.
+package CSLN
+public
+DEFLINEAR csln
+private
+LINEAR: MINT ( n -- csln )
+LINEAR: ERASE ( csln -- n )
+public
+: SOME ( n -- option<csln> ) MINT OPTION:SOME ;
+: TAKE ( option<csln> -- n ) MATCH option none OF 0 ENDOF some OF ERASE ENDOF ;MATCH ;
+;package
+public
+
 : LINEAR-LATE-COPY ( -- )
    s" a copy of a value that turns linear only at the definition's end is rejected at the copy" T-LABEL
    s" true REJECTION:JSON ! DEFLINEAR cslt : CS-L1 ( -- option<cslt> option<cslt> ) OPTION:NONE dup ;" 70
@@ -525,6 +540,13 @@ CAST: >WIDE ( n -- wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww
    s" true REJECTION:JSON ! DEFLINEAR cslt : CS-L8 ( -- [ cslt -- cslt cslt ] ) [: dup ;] ;" 70
    s\" \"code\":\"E-LINEAR-COPY\"" SUBJECT:REJECTED? TTRUE
    SUBJECT:ERR$ s\" \"token\":\"dup\"" STR:CONTAINS? TTRUE
+   s" true REJECTION:JSON ! DEFLINEAR wlin : CS-L23 ( -- result<n,option<wlin>> result<n,option<wlin>> ) 5 RESULT:OK dup ;" 70
+   s\" \"code\":\"E-LINEAR-COPY\"" SUBJECT:REJECTED? TTRUE
+   SUBJECT:ERR$ s\" \"token\":\"dup\"" STR:CONTAINS? TTRUE
+   s" a drop of a value that turns linear only at the definition's end is rejected at the drop" T-LABEL
+   s" true REJECTION:JSON ! DEFLINEAR cslt : CS-L24 ( -- [ cslt -- ] ) [: drop ;] ;" 70
+   s\" \"code\":\"E-LINEAR-DROP\"" SUBJECT:REJECTED? TTRUE
+   SUBJECT:ERR$ s\" \"token\":\"drop\"" STR:CONTAINS? TTRUE
    s" and one that turns linear at a later token is rejected at the copy too" T-LABEL
    s" true REJECTION:JSON ! DEFLINEAR cslt : CS-L10 ( cslt -- cslt cslt ) [: dup ;] execute ;" 70
    s\" \"code\":\"E-LINEAR-COPY\"" SUBJECT:REJECTED? TTRUE
@@ -547,7 +569,17 @@ CAST: >WIDE ( n -- wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww
    SUBJECT:ERR$ s\" \"token\":\"r@\"" STR:CONTAINS? TTRUE
    s" true REJECTION:JSON ! DEFLINEAR cslt : CS-L18 ( -- [ cslt n -- cslt n cslt n ] ) [: 2>r 2r@ 2r> ;] ;" 70
    s\" \"code\":\"E-LINEAR-COPY\"" SUBJECT:REJECTED? TTRUE
-   SUBJECT:ERR$ s\" \"token\":\"2r@\"" STR:CONTAINS? TTRUE ;
+   SUBJECT:ERR$ s\" \"token\":\"2r@\"" STR:CONTAINS? TTRUE
+   s" a quotation that copies or drops a closed linear group is rejected at that token" T-LABEL
+   s" true REJECTION:JSON ! DEFLINEAR cslt : CS-L19 ( option<cslt> -- option<cslt> option<cslt> ) [: dup ;] execute ;" 70
+   s\" \"code\":\"E-LINEAR-COPY\"" SUBJECT:REJECTED? TTRUE
+   SUBJECT:ERR$ s\" \"token\":\"dup\"" STR:CONTAINS? TTRUE
+   s" true REJECTION:JSON ! DEFLINEAR cslt : CS-L20 ( option<cslt> -- ) [: drop ;] execute ;" 70
+   s\" \"code\":\"E-LINEAR-DROP\"" SUBJECT:REJECTED? TTRUE
+   SUBJECT:ERR$ s\" \"token\":\"drop\"" STR:CONTAINS? TTRUE
+   s" and one that only moves it is accepted, leaving what it moved" T-LABEL
+   S\" : CS-L21 ( option<csln> -- n option<csln> ) 3 [: swap ;] execute ; : CS-L22 ( -- ) 7 CSLN:SOME CS-L21 CSLN:TAKE 7 <> swap 3 <> or IF s\" CS-L21 did not leave 3 under the option it moved\" 1 die THEN ; CS-L22" 0
+      SUBJECT:EXITED? TTRUE ;
 
 
 : RUN ( -- )
