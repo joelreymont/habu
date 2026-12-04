@@ -57,7 +57,7 @@
 \ method and capability registries, the input schemas each compiled into an arena of
 \ its own kept for the process, and the visibility hook, written before HTTP serves;
 \ and the client table, a row per open client, read and written under its own lock.
-\ TASK-LOCAL: the record of the message a task answers (worker), made for the
+\ TASK-LOCAL: the record of the message a task answers, made for the
 \ message and given back when it ends.
 \ https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/streamable-http
 \
@@ -242,7 +242,7 @@ ENUM sink response vector ;ENUM
 
 \ One message's state, the record RECORD answers. Its strs borrow the
 \ request's body and headers.
-STRUCTURE worker DERIVE addr
+STRUCTURE exchange DERIVE addr
    FIELD reader JSON:cursor
    FIELD from HTTP:request
    FIELD to HTTP:response
@@ -283,13 +283,13 @@ STRUCTURE worker DERIVE addr
    BUFFER names HTTP:HEAD-CAP
 ;STRUCTURE
 
-HEAP WORKERS worker
+HEAP EXCHANGES exchange
 \ The calling task's record, set by WITH-RECORD for its message; NULL-PTR
 \ outside one.
-TASK:+USER OWN ^worker
+TASK:+USER OWN ^exchange
 
 \ The calling message's record; E-STATE outside HANDLE or ANSWER.
-: RECORD ( -- ^worker ) OWN @ {: w:^ :} w NULL-PTR = if E-STATE throw then w ;
+: RECORD ( -- ^exchange ) OWN @ {: w:^ :} w NULL-PTR = if E-STATE throw then w ;
 
 \ The vector in a record's cell deleted, the cell NULL-PTR again.
 : DROP-VEC ( ^^VEC:vector<u8> -- )
@@ -299,32 +299,32 @@ TASK:+USER OWN ^worker
 
 \ The record's message texts given back: each starts as none, so any one made
 \ has grown past its start.
-: DROP-TEXTS ( ^worker -- )
+: DROP-TEXTS ( ^exchange -- )
    {: w:^ :}
-   w WORKER-FAULT-TEXTS DROP-VEC
-   w WORKER-ERROR-TEXTS DROP-VEC
-   w WORKER-VIOLATIONS DROP-VEC
-   w WORKER-TOOL-ERRORS DROP-VEC ;
+   w EXCHANGE-FAULT-TEXTS DROP-VEC
+   w EXCHANGE-ERROR-TEXTS DROP-VEC
+   w EXCHANGE-VIOLATIONS DROP-VEC
+   w EXCHANGE-TOOL-ERRORS DROP-VEC ;
 
 \ The message's record, made for it and given back with all it holds however it ends.
 : WITH-RECORD ( [ -- ] -- )
    {: q :}
    OWN @ {: outer:^ :}
-   WORKERS-NEW {: w:^ :}
+   EXCHANGES-NEW {: w:^ :}
    w OWN !
-   q [: w DROP-TEXTS  w WORKER-READER JSON:READ-DISPOSE
-        w WORKERS-RELEASE  outer OWN ! ;] finally ;
+   q [: w DROP-TEXTS  w EXCHANGE-READER JSON:READ-DISPOSE
+        w EXCHANGES-RELEASE  outer OWN ! ;] finally ;
 
-: CURSOR ( -- ^JSON:cursor ) RECORD WORKER-READER ;
-: ID$ ( -- str ) RECORD WORKER-ID @ ;
-: METHOD$ ( -- str ) RECORD WORKER-METHOD @ ;
-: PARAMS$ ( -- str ) RECORD WORKER-PARAMS @ ;
-: TEXT$ ( -- str ) RECORD WORKER-TEXT @ ;
-: LEGACY? ( -- bool ) RECORD WORKER-ERA @ LEGACY = ;
+: CURSOR ( -- ^JSON:cursor ) RECORD EXCHANGE-READER ;
+: ID$ ( -- str ) RECORD EXCHANGE-ID @ ;
+: METHOD$ ( -- str ) RECORD EXCHANGE-METHOD @ ;
+: PARAMS$ ( -- str ) RECORD EXCHANGE-PARAMS @ ;
+: TEXT$ ( -- str ) RECORD EXCHANGE-TEXT @ ;
+: LEGACY? ( -- bool ) RECORD EXCHANGE-ERA @ LEGACY = ;
 \ The record's stage moved by the event.
-: MOVE-STAGE ( turn -- ) RECORD WORKER-STAGE @ STAGES-STEP drop RECORD WORKER-STAGE ! ;
+: MOVE-STAGE ( turn -- ) RECORD EXCHANGE-STAGE @ STAGES-STEP drop RECORD EXCHANGE-STAGE ! ;
 \ Whether the record's stage is the one given.
-: STAGE? ( stage -- bool ) RECORD WORKER-STAGE @ STAGE-EQ ;
+: STAGE? ( stage -- bool ) RECORD EXCHANGE-STAGE @ STAGE-EQ ;
 \ Whether a registered method's body runs, before its result.
 : METHOD? ( -- bool ) STAGE-METHOD STAGE? ;
 
@@ -389,16 +389,16 @@ TASK:+USER OWN ^worker
 
 : BAD ( n n str -- )
    {: status:n code:n why:str :}
-   status RECORD WORKER-STATUS !
-   code RECORD WORKER-CODE !
-   why RECORD WORKER-TEXT !
-   ERROR-REPLY RECORD WORKER-REPLY ! ;
+   status RECORD EXCHANGE-STATUS !
+   code RECORD EXCHANGE-CODE !
+   why RECORD EXCHANGE-TEXT !
+   ERROR-REPLY RECORD EXCHANGE-REPLY ! ;
 
-: GOOD ( n -- ) RECORD WORKER-REPLY !  200 RECORD WORKER-STATUS ! ;
+: GOOD ( n -- ) RECORD EXCHANGE-REPLY !  200 RECORD EXCHANGE-STATUS ! ;
 
 \ Whether the record's reply is a JSON-RPC error.
 : ERROR? ( -- bool )
-   RECORD WORKER-REPLY @ {: kind:n :}
+   RECORD EXCHANGE-REPLY @ {: kind:n :}
    kind ERROR-REPLY = kind STALE-REPLY = or kind UNREAD-REPLY = or
    kind FAILED-REPLY = or ;
 
@@ -555,7 +555,7 @@ TASK:+USER OWN ^worker
 \ The resource's text with its descriptor's uri and mimeType, strings ADD-RESOURCE
 \ checked, and any _meta.
 : READ-BODY ( ^JSON:writer -- ^JSON:writer )
-   RECORD WORKER-OPENED @ {: idx:n :}
+   RECORD EXCHANGE-OPENED @ {: idx:n :}
    idx RESOURCE-TEXT @ {: desc:str :}
    RESULT-START
    s" contents" JSON:WRITE-KEY JSON:WRITE-ARRAY-START JSON:WRITE-OBJECT-START
@@ -582,7 +582,7 @@ TASK:+USER OWN ^worker
 
 
 : RESULT-BLOCKS ( ^JSON:writer -- ^JSON:writer )
-   RECORD WORKER-CONTENT-TEXT @ {: blocks:str :}
+   RECORD EXCHANGE-CONTENT-TEXT @ {: blocks:str :}
    blocks STR:LEN 0<> if blocks JSON:WRITE-RAW then ;
 
 
@@ -592,19 +592,19 @@ TASK:+USER OWN ^worker
       s" resultType" s" complete" JSON:WRITE-FIELD-S JSON:WRITE-COMMA
    then
    s" content" JSON:WRITE-KEY JSON:WRITE-ARRAY-START
-   RECORD WORKER-FAULT @ if TEXT-BLOCK else RESULT-BLOCKS then
+   RECORD EXCHANGE-FAULT @ if TEXT-BLOCK else RESULT-BLOCKS then
    JSON:WRITE-ARRAY-END
-   RECORD WORKER-FAULT @ 0= if
+   RECORD EXCHANGE-FAULT @ 0= if
       JSON:WRITE-COMMA
-      RECORD WORKER-CALLED @ TOOL-WHOLE @ if
+      RECORD EXCHANGE-CALLED @ TOOL-WHOLE @ if
          s" structuredContent" TEXT$ JSON:WRITE-FIELD-RAW
       else
          s" structuredContent" JSON:WRITE-KEY
          JSON:WRITE-OBJECT-START s" data" TEXT$ JSON:WRITE-FIELD-RAW JSON:WRITE-OBJECT-END
       then
    then
-   JSON:WRITE-COMMA s" isError" RECORD WORKER-FAULT @ JSON:WRITE-FIELD-BOOL
-   RECORD WORKER-META-TEXT @ {: meta:str :}
+   JSON:WRITE-COMMA s" isError" RECORD EXCHANGE-FAULT @ JSON:WRITE-FIELD-BOOL
+   RECORD EXCHANGE-META-TEXT @ {: meta:str :}
    LEGACY? if
       meta STR:LEN 0<> if JSON:WRITE-COMMA s" _meta" meta JSON:WRITE-FIELD-RAW then
    else meta MODERN-META then
@@ -617,7 +617,7 @@ TASK:+USER OWN ^worker
 
 : RESULT-BODY ( ^JSON:writer -- ^JSON:writer )
    ID$ JSON:PARSE JSON-RPC:RESULT
-   RECORD WORKER-REPLY @ {: kind:n :}
+   RECORD EXCHANGE-REPLY @ {: kind:n :}
    kind DISCOVER-REPLY = if DISCOVER-BODY else
    kind INIT-REPLY = if INIT-BODY else
    kind LIST-REPLY = if LIST-BODY else
@@ -633,7 +633,7 @@ TASK:+USER OWN ^worker
 \ -32022's data: the supported versions and the one requested.
 : VERSION-DATA ( ^JSON:writer -- ^JSON:writer )
    JSON:WRITE-OBJECT-START s" supported" JSON:WRITE-KEY VERSIONS
-   JSON:WRITE-COMMA s" requested" RECORD WORKER-ASKED @ JSON:WRITE-FIELD-S
+   JSON:WRITE-COMMA s" requested" RECORD EXCHANGE-ASKED @ JSON:WRITE-FIELD-S
    JSON:WRITE-OBJECT-END ;
 
 
@@ -661,7 +661,7 @@ TASK:+USER OWN ^worker
 
 : MESSAGE ( ^JSON:writer -- ^JSON:writer )
    s" message" JSON:WRITE-KEY
-   RECORD WORKER-REPLY @ STALE-REPLY <> if TEXT$ JSON:WRITE-STRING exit then
+   RECORD EXCHANGE-REPLY @ STALE-REPLY <> if TEXT$ JSON:WRITE-STRING exit then
    JSON:WRITE-STRING-START
    [: JSON:WRITE-STRING-PART ;] STALE-PARTS
    JSON:WRITE-STRING-END ;
@@ -672,15 +672,15 @@ TASK:+USER OWN ^worker
 : ERROR-BODY ( ^JSON:writer -- ^JSON:writer )
    JSON:WRITE-OBJECT-START s" jsonrpc" s" 2.0" JSON:WRITE-FIELD-S ID-FIELD
    JSON:WRITE-COMMA s" error" JSON:WRITE-KEY JSON:WRITE-OBJECT-START
-   s" code" RECORD WORKER-CODE @ JSON:WRITE-FIELD-INT
+   s" code" RECORD EXCHANGE-CODE @ JSON:WRITE-FIELD-INT
    JSON:WRITE-COMMA MESSAGE
-   RECORD WORKER-REPLY @ FAILED-REPLY = if
-      JSON:WRITE-COMMA s" data" RECORD WORKER-DATA-TEXT @ JSON:WRITE-FIELD-RAW
+   RECORD EXCHANGE-REPLY @ FAILED-REPLY = if
+      JSON:WRITE-COMMA s" data" RECORD EXCHANGE-DATA-TEXT @ JSON:WRITE-FIELD-RAW
    else
-      RECORD WORKER-CODE @ UNSUPPORTED-VERSION = if
+      RECORD EXCHANGE-CODE @ UNSUPPORTED-VERSION = if
          JSON:WRITE-COMMA s" data" JSON:WRITE-KEY VERSION-DATA
       then
-      RECORD WORKER-CODE @ RESOURCE-MISSING = if
+      RECORD EXCHANGE-CODE @ RESOURCE-MISSING = if
          JSON:WRITE-COMMA s" data" JSON:WRITE-KEY URI-DATA
       then
    then
@@ -694,9 +694,9 @@ TASK:+USER OWN ^worker
 \ The reply written where the message's sink takes it, in place of any reply
 \ written before: a response's through HTTP:JSON!, a vector's through ANSWER-W.
 : WRITE-REPLY ( -- )
-   RECORD WORKER-REPLY-TO @ MATCH sink
-      response OF RECORD WORKER-TO @ [: RESPONSE-BODY ;] HTTP:JSON! ENDOF
-      vector OF RECORD WORKER-ANSWER-W JSON:RESET RESPONSE-BODY drop ENDOF
+   RECORD EXCHANGE-REPLY-TO @ MATCH sink
+      response OF RECORD EXCHANGE-TO @ [: RESPONSE-BODY ;] HTTP:JSON! ENDOF
+      vector OF RECORD EXCHANGE-ANSWER-W JSON:RESET RESPONSE-BODY drop ENDOF
    ;MATCH ;
 
 : SEND ( -- ) TURN-SEND MOVE-STAGE  WRITE-REPLY ;
@@ -768,9 +768,9 @@ TASK:+USER OWN ^worker
          false exit
       then
    then
-   id RECORD WORKER-ID !
-   m RECORD WORKER-METHOD !
-   p RECORD WORKER-PARAMS !
+   id RECORD EXCHANGE-ID !
+   m RECORD EXCHANGE-METHOD !
+   p RECORD EXCHANGE-PARAMS !
    p STR:LEN 0<> if p OBJECT? 0= if s" params" OBJECT-ERROR then then
    true ;
 
@@ -787,8 +787,8 @@ TASK:+USER OWN ^worker
 : INVALID? ( n str JSON:value -- bool )
    {: code:n why:str reply :}
    reply JSON:TEXT$ {: id:str :}
-   id MCP-ID? if id RECORD WORKER-ID ! then
-   400 code why BAD  UNREAD-REPLY RECORD WORKER-REPLY !  false ;
+   id MCP-ID? if id RECORD EXCHANGE-ID ! then
+   400 code why BAD  UNREAD-REPLY RECORD EXCHANGE-REPLY !  false ;
 
 
 \ The text of params a message carries, empty for none.
@@ -839,10 +839,10 @@ TASK:+USER OWN ^worker
 : ERA? ( str -- bool )
    {: value:str :}
    value s" 2026-07-28" STR:= if
-      MODERN RECORD WORKER-ERA ! value MODERN? exit
+      MODERN RECORD EXCHANGE-ERA ! value MODERN? exit
    then
-   value s" 2025-11-25" STR:= if LEGACY RECORD WORKER-ERA ! true exit then
-   value RECORD WORKER-ASKED !
+   value s" 2025-11-25" STR:= if LEGACY RECORD EXCHANGE-ERA ! true exit then
+   value RECORD EXCHANGE-ASKED !
    400 UNSUPPORTED-VERSION s" Unsupported protocol version" BAD false ;
 
 
@@ -854,11 +854,11 @@ TASK:+USER OWN ^worker
    asked s" MCP-Protocol-Version" HTTP:HEADER-COUNT-OF 1 > if MISMATCH false exit then
    asked s" MCP-Protocol-Version" HEADER$ if ERA? exit then
    drop
-   s" initialize" METHOD= if LEGACY RECORD WORKER-ERA ! true exit then
+   s" initialize" METHOD= if LEGACY RECORD EXCHANGE-ERA ! true exit then
    MISMATCH false ;
 
 
-\ An Mcp-Name value, decoded into the worker's record when it is =?base64?...?=.
+\ An Mcp-Name value, decoded into the message's record when it is =?base64?...?=.
 : DECODED-NAME$ ( str -- str )
    {: header:str :}
    header s" =?base64?" STR:STARTS-WITH? 0= if header exit then
@@ -867,7 +867,7 @@ TASK:+USER OWN ^worker
       s" Mcp-Name" s" an encoded name ending in `?=`"
       s" end the `=?base64?` name with `?=`" INPUT-ERROR
    then
-   RECORD WORKER-NAMES {: room :}
+   RECORD EXCHANGE-NAMES {: room :}
    header STR:DATA 9 + header STR:LEN 11 - >str room BASE64:DECODE {: u:n :}
    room 0 SPAN:AT u >str ;
 
@@ -947,7 +947,7 @@ TASK:+USER OWN ^worker
 \ date`, <title> serverInfo's name. TEXT borrows the name from the request,
 \ and MESSAGE writes the message from it as the reply is written.
 : UNKNOWN-TOOL ( -- )
-   400 -32602 NAMED$ BAD  STALE-REPLY RECORD WORKER-REPLY ! ;
+   400 -32602 NAMED$ BAD  STALE-REPLY RECORD EXCHANGE-REPLY ! ;
 
 
 
@@ -1237,7 +1237,7 @@ TASK:+USER OWN ^worker
 \ outputSchema has type object; text that is not JSON throws the reader's code.
 : RESULT-SHAPE ( str -- ) {: text:str :}
    text CURSOR OBJECT-TEXT? if exit then
-   RECORD WORKER-CALLED @ TOOL-WHOLE @ 0= if exit then
+   RECORD EXCHANGE-CALLED @ TOOL-WHOLE @ 0= if exit then
    text CURSOR FIRST-TOKEN s" result"
    s" a JSON object, as the tool's outputSchema has type `object`"
    s" answer one JSON object" REJECT ;
@@ -1265,10 +1265,10 @@ TASK:+USER OWN ^worker
       meta NO-SERVER-INFO
    then
    extra BLOCKS {: blocks:str :}
-   text RECORD WORKER-TEXT !
-   meta RECORD WORKER-META-TEXT !
-   blocks RECORD WORKER-CONTENT-TEXT !
-   fault RECORD WORKER-FAULT !
+   text RECORD EXCHANGE-TEXT !
+   meta RECORD EXCHANGE-META-TEXT !
+   blocks RECORD EXCHANGE-CONTENT-TEXT !
+   fault RECORD EXCHANGE-FAULT !
    CALL-REPLY GOOD SEND ;
 
 \ The vector in a record's cell, made when the cell holds none.
@@ -1281,7 +1281,7 @@ TASK:+USER OWN ^worker
 : TOOL-ERROR ( str -- )
    {: text:str :}
    LOGGING @ 0= if text s" " s" []" true RESULT! exit then
-   RECORD WORKER-TOOL-ERRORS MADE-VEC {: v:^ :}
+   RECORD EXCHANGE-TOOL-ERRORS MADE-VEC {: v:^ :}
    v 0 VEC:RESIZE  text v VEC:APPEND
    v VEC:BYTES s" " s" []" true RESULT! ;
 
@@ -1290,11 +1290,11 @@ TASK:+USER OWN ^worker
 : METHOD-RESULT ( str -- )
    {: text:str :}
    text CURSOR OBJECT-TEXT? drop
-   text RECORD WORKER-TEXT !
+   text RECORD EXCHANGE-TEXT !
    METHOD-REPLY GOOD SEND ;
 
-\ The worker's violation vector.
-: VIOLATION ( -- ^VEC:vector<u8> ) RECORD WORKER-VIOLATIONS MADE-VEC ;
+\ The message's violation vector.
+: VIOLATION ( -- ^VEC:vector<u8> ) RECORD EXCHANGE-VIOLATIONS MADE-VEC ;
 
 \ Whether the arguments satisfy the tool's inputSchema; false gives the tool
 \ error `arguments` and the violation.
@@ -1320,7 +1320,7 @@ TASK:+USER OWN ^worker
    idx 0< if UNKNOWN-TOOL SEND exit then
    idx SHOWN? 0= if UNKNOWN-TOOL SEND exit then
    ARGUMENTS {: args:str :}
-   idx RECORD WORKER-CALLED !
+   idx RECORD EXCHANGE-CALLED !
    TURN-CALL MOVE-STAGE
    args idx ADMITTED? 0= if exit then
    args idx TOOL-BODY @ execute
@@ -1345,7 +1345,7 @@ TASK:+USER OWN ^worker
    then
    RESOURCE-OF {: idx:n :}
    idx 0< if UNKNOWN-RESOURCE SEND exit then
-   idx RECORD WORKER-OPENED !
+   idx RECORD EXCHANGE-OPENED !
    READ-REPLY GOOD SEND ;
 
 
@@ -1358,12 +1358,12 @@ TASK:+USER OWN ^worker
 \ Over HTTP a 2025-11-25 notification is accepted, 202 with no body, before
 \ any method runs (2025-11-25 transports); 2026-07-28 takes only requests.
 : HTTP-NOTIFIED ( -- )
-   LEGACY? if RECORD WORKER-TO @ 202 HTTP:STATUS! exit then
+   LEGACY? if RECORD EXCHANGE-TO @ 202 HTTP:STATUS! exit then
    400 -32600 s" Request id required" BAD SEND ;
 
 \ ANSWER's notification has no reply, as JSON-RPC's never has.
 : NOTIFIED ( -- )
-   RECORD WORKER-REPLY-TO @ MATCH sink
+   RECORD EXCHANGE-REPLY-TO @ MATCH sink
       response OF HTTP-NOTIFIED ENDOF
       vector OF ENDOF
    ;MATCH ;
@@ -1412,21 +1412,21 @@ TASK:+USER OWN ^worker
 
 
 \ Whether the reply SEND began is a tool error.
-: TOOL-ERROR? ( -- bool ) RECORD WORKER-REPLY @ CALL-REPLY = RECORD WORKER-FAULT @ and ;
+: TOOL-ERROR? ( -- bool ) RECORD EXCHANGE-REPLY @ CALL-REPLY = RECORD EXCHANGE-FAULT @ and ;
 
 \ Whether the reply's text may quote the message's arguments.
-: QUOTES? ( -- bool ) TOOL-ERROR? RECORD WORKER-REPLY @ UNREAD-REPLY = or ;
+: QUOTES? ( -- bool ) TOOL-ERROR? RECORD EXCHANGE-REPLY @ UNREAD-REPLY = or ;
 
 \ The reply SEND began, without its text.
 : REPLY+ ( -- )
    TOOL-ERROR? if s" tool error" LOG:TEXT+ exit then
-   ERROR? if s" error " LOG:TEXT+  RECORD WORKER-CODE @ LOG:INT+ exit then
+   ERROR? if s" error " LOG:TEXT+  RECORD EXCHANGE-CODE @ LOG:INT+ exit then
    s" ok" LOG:TEXT+ ;
 
 \ A failed reply's text.
 : WHY+ ( -- )
    s" : " LOG:TEXT+
-   RECORD WORKER-REPLY @ STALE-REPLY = if [: LOG:TEXT+ ;] STALE-PARTS exit then
+   RECORD EXCHANGE-REPLY @ STALE-REPLY = if [: LOG:TEXT+ ;] STALE-PARTS exit then
    TEXT$ TEXT-CUT+ ;
 
 \ The reason the throw stated, else the code's declared text.
@@ -1435,11 +1435,11 @@ TASK:+USER OWN ^worker
    why STR:LEN 0<> if why exit then
    code ERROR:TEXT$ ;
 
-\ The worker's fault message for the code with the text: `<code> <name>: <text>`;
+\ The message's fault text for the code with the text: `<code> <name>: <text>`;
 \ `<code>: <text>` with no declared name, the number alone with no text either.
 : FAULT$ ( str n -- str )
    {: text:str code:n :}
-   RECORD WORKER-FAULT-TEXTS MADE-VEC {: v:^ :}
+   RECORD EXCHANGE-FAULT-TEXTS MADE-VEC {: v:^ :}
    v 0 VEC:RESIZE  code FMT:INT$ v VEC:APPEND
    code ERROR:NAME$ {: name:str :}
    name STR:LEN 0<> if s"  " v VEC:APPEND  name v VEC:APPEND then
@@ -1458,7 +1458,7 @@ TASK:+USER OWN ^worker
 : OUTCOME+ ( str n -- )
    {: why:str code:n :}
    code READ-REJECTED? if
-      RECORD WORKER-FROM @ HTTP:BODY-REJECTION {: status:n :}
+      RECORD EXCHANGE-FROM @ HTTP:BODY-REJECTION {: status:n :}
       status 0= if s" unanswered" LOG:TEXT+ exit then
       s" rejected " LOG:TEXT+  status LOG:INT+ exit
    then
@@ -1512,7 +1512,7 @@ TASK:+USER OWN ^worker
    LOGGING @ 0= if exit then
    code LEVEL s" mcp" LOG:LINE  id REQ+
    CALL+  s"  -> " LOG:TEXT+  why code OUTCOME+
-   RECORD WORKER-START @ ELAPSED+
+   RECORD EXCHANGE-START @ ELAPSED+
    LOG:;LINE
    id ARGUMENTS-LOGGED
    id code WHY-LOGGED ;
@@ -1574,7 +1574,7 @@ TASK:+USER OWN ^worker
 
 
 : PROCESS ( -- )
-   RECORD WORKER-FROM @ {: asked:HTTP:request :}
+   RECORD EXCHANGE-FROM @ {: asked:HTTP:request :}
    asked TRANSPORT? 0= if SEND exit then
    asked HTTP:BODY$ ENVELOPE? 0= if SEND exit then
    asked VERSION? 0= if SEND exit then
@@ -1583,7 +1583,7 @@ TASK:+USER OWN ^worker
 
 
 \ The reply's sink.
-: OPENED-TO ( sink -- ) RECORD WORKER-REPLY-TO ! ;
+: OPENED-TO ( sink -- ) RECORD EXCHANGE-REPLY-TO ! ;
 
 
 \ The fault a message's caught code is, which its line names: none for
@@ -1636,7 +1636,7 @@ TASK:+USER OWN ^worker
 : DELIVER ( HTTP:response -- )
    {: answer:HTTP:response :}
    STAGE-SENT STAGE? 0= if exit then
-   answer RECORD WORKER-STATUS @ HTTP:STATUS! ;
+   answer RECORD EXCHANGE-STATUS @ HTTP:STATUS! ;
 
 public
 
@@ -1766,11 +1766,11 @@ public
    {: code:n msg:str data:str :}
    METHOD? 0= if E-STATE throw then
    data CURSOR s" data" SHAPE
-   RECORD WORKER-ERROR-TEXTS MADE-VEC {: v:^ :}
+   RECORD EXCHANGE-ERROR-TEXTS MADE-VEC {: v:^ :}
    v 0 VEC:RESIZE  msg v VEC:APPEND
    200 code v VEC:BYTES BAD
-   data RECORD WORKER-DATA-TEXT !
-   FAILED-REPLY RECORD WORKER-REPLY !
+   data RECORD EXCHANGE-DATA-TEXT !
+   FAILED-REPLY RECORD EXCHANGE-REPLY !
    SEND ;
 
 
@@ -1801,9 +1801,9 @@ public
 : HANDLE ( HTTP:request HTTP:response -- )
    {: asked:HTTP:request answer:HTTP:response :}
    SERVER-NAME @ STR:LEN 0= if E-STATE throw then
-   [: asked RECORD WORKER-FROM !
-      answer RECORD WORKER-TO !
-      answer HTTP:REQUEST-START-NS RECORD WORKER-START !
+   [: asked RECORD EXCHANGE-FROM !
+      answer RECORD EXCHANGE-TO !
+      answer HTTP:REQUEST-START-NS RECORD EXCHANGE-START !
       construct sink response OPENED-TO
       answer RESPOND  answer DELIVER ;] WITH-RECORD ;
 
@@ -1819,11 +1819,11 @@ public
 \ the connection's task serves. E-STATE before SERVER-INFO!.
 : ANSWER ( str str ^VEC:vector<u8> -- ) {: msg:str id:str v:^ :}
    SERVER-NAME @ STR:LEN 0= if E-STATE throw then
-   [: TIME:MONO-NS RECORD WORKER-START !
+   [: TIME:MONO-NS RECORD EXCHANGE-START !
       construct sink vector OPENED-TO
-      MODERN RECORD WORKER-ERA !
-      RECORD WORKER-ANSWER-W v JSON:OPEN drop
-      [: msg id VEC-ANSWER ;] [: RECORD WORKER-ANSWER-W JSON:CLOSE ;] finally ;] WITH-RECORD ;
+      MODERN RECORD EXCHANGE-ERA !
+      RECORD EXCHANGE-ANSWER-W v JSON:OPEN drop
+      [: msg id VEC-ANSWER ;] [: RECORD EXCHANGE-ANSWER-W JSON:CLOSE ;] finally ;] WITH-RECORD ;
 
 
 private
