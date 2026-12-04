@@ -1,4 +1,5 @@
-\ json-pointer-test.f - focused tests for JSON:POINTER? and JSON:POINTER-SPAN.
+\ json-pointer-test.f - focused tests for JSON:POINTER?, JSON:POINTER-SPAN,
+\ JSON:POINTER-STEP and JSON:POINTER-INDEX?.
 \ Run: bin/hb --load src/lib/json-pointer-test.f
 
 require src/lib/error.f
@@ -210,6 +211,35 @@ TYPED-VARIABLE WANT ^VEC:vector<u8>     \ the bytes the pointer names
    [: s\" {\"a\":1," s" /a" JSON:POINTER-SPAN drop 2drop ;]
    E-JSON-READ-EOF TTHROWSQ ;
 
+\ A walk takes each token in turn, decoded, and ends on the empty pointer.
+: TEST-STEP ( -- )
+   BYTES {: out:^ :}
+   s" " out JSON:POINTER-STEP TFALSE s" " T$= s" " T$=
+   s" /a/b" out JSON:POINTER-STEP TTRUE {: rest:str :} s" a" T$=
+   rest s" /b" T$=
+   rest out JSON:POINTER-STEP TTRUE {: last:str :} s" b" T$=
+   last out JSON:POINTER-STEP TFALSE s" " T$= s" " T$=
+   s" /" out JSON:POINTER-STEP TTRUE s" " T$= s" " T$=
+   s" /~01/x" out JSON:POINTER-STEP TTRUE s" /x" T$= s" ~1" T$=
+   out VEC:DELETE ;
+
+: STEP-ONCE ( str -- )
+   {: s:str :} BYTES {: out:^ :}
+   [: s out JSON:POINTER-STEP drop 2drop ;] [: out VEC:DELETE ;] finally ;
+
+\ A missing leading slash and a bad escape in a later token throw.
+: TEST-STEP-THROWS ( -- )
+   [: s" a/b" STEP-ONCE ;] E-JSON-POINTER TTHROWSQ
+   [: s" /a/~2" STEP-ONCE ;] E-JSON-POINTER TTHROWSQ ;
+
+: TEST-INDEX ( -- )
+   s" 12" 13 JSON:POINTER-INDEX? TTRUE 12 T=
+   s" 0" 1 JSON:POINTER-INDEX? TTRUE 0 T=
+   s" 13" 13 JSON:POINTER-INDEX? TFALSE 0 T=
+   s" 99999999999999999999999" 13 JSON:POINTER-INDEX? TFALSE 0 T=
+   s" 01" 13 JSON:POINTER-INDEX? TFALSE 0 T=
+   s" -" 13 JSON:POINTER-INDEX? TFALSE 0 T= ;
+
 public
 
 : RUN ( -- )
@@ -217,7 +247,10 @@ public
    TEST-NO-PLACE
    TEST-PROPERTY
    TEST-POINTER?
-   TEST-THROWS ;
+   TEST-THROWS
+   TEST-STEP
+   TEST-STEP-THROWS
+   TEST-INDEX ;
 
 ;package
 

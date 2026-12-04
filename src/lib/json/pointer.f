@@ -1,5 +1,6 @@
-\ pointer.f - RFC 6901 JSON Pointers: POINTER? and POINTER-SPAN. A file of
-\ package JSON (src/lib/json.f).
+\ pointer.f - RFC 6901 JSON Pointers: POINTER?, POINTER-SPAN, and POINTER-STEP
+\ and POINTER-INDEX? for walking a pointer without a text. A file of package
+\ JSON (src/lib/json.f).
 \
 \ SEEK takes the pointer's tokens in order from the value a cursor reads
 \ next: on an object FIND-INNER stops on the value of the first member the
@@ -13,9 +14,10 @@
 \ POINTER-SPAN runs SEEK on a reader over the whole text, then READ-FINISH
 \ reads the rest, so a text that is not one valid JSON value throws the
 \ reader's code whatever the pointer names.
-\ STORAGE CLASS. CALLER-OWNED: the caller owns the text and the pointer.
-\ POINTER-SPAN holds its cursor in a MEM scope and the decoded token in a heap
-\ vector, both released before it answers or throws. No module state.
+\ STORAGE CLASS. CALLER-OWNED: the caller owns the text, the pointer and the
+\ vector POINTER-STEP decodes into. POINTER-SPAN holds its cursor in a MEM
+\ scope and the decoded token in a heap vector, both released before it
+\ answers or throws. No module state.
 
 require src/lib/error.f
 require src/lib/memory.f
@@ -88,15 +90,20 @@ private
    next cap >= if 0 false exit then
    next true ;
 
-\ The array index a token names: 0, or a digit 1-9 then digits, below cap;
-\ false for any other token. An index stays below cap, so it never overflows.
-: INDEX? ( str n -- n bool )
+public
+
+\ The array index a decoded reference token names, and true: 0, or a digit
+\ 1-9 then digits, below cap; 0 false for any other token, - included. An
+\ index stays below cap, so it never overflows.
+: POINTER-INDEX? ( str n -- n bool )
    {: s:str cap:n :}
    s STR:LEN 0= if 0 false exit then
    s STR:LEN 1 > s STR:DATA c@ ZERO = and if 0 false exit then
    0 s STR:LEN 0 ?do
       s STR:DATA i + c@ cap INDEX-STEP 0= if false unloop exit then
    loop true ;
+
+private
 
 \ Skips the array's next element; false at the array's end.
 : SKIP-ELEMENT ( ^cursor -- bool ) {: state:^ :}
@@ -117,7 +124,7 @@ private
    state CURSOR-KIND @ {: kind:n :}
    kind T-OBJ = if state s FIND-INNER exit then
    kind T-ARR <> if false exit then
-   s cap INDEX? 0= if drop false exit then
+   s cap POINTER-INDEX? 0= if drop false exit then
    {: k:n :} state k INTO-ARRAY ;
 
 \ Takes the token after the slash at at; answers the offset after the token
@@ -180,5 +187,17 @@ public
    s POINTER? 0= if E-JSON-POINTER throw then
    text REQUIRE-SOURCE
    text s [type] cursor [: LOCATE-WITH ;] MEM:WITH-RECORD ;
+
+\ The pointer's first reference token, ~1 and ~0 decoded into out (emptied
+\ first) and viewed there until out changes, then the pointer after the token,
+\ and true; for the empty pointer, two empty spans and false. A pointer
+\ POINTER? rejects throws E-JSON-POINTER.
+: POINTER-STEP ( str ^VEC:vector<u8> -- str str bool )
+   {: s:str out:^ :}
+   s POINTER? 0= if E-JSON-POINTER throw then
+   s STR:LEN 0= if out 0 VEC:RESIZE out VEC:BYTES s false exit then
+   s 1 TOKEN-END {: end:n :}
+   s STR:DATA 1 end out UNESCAPE
+   s end s STR:LEN end - STR:SLICE true ;
 
 ;package
