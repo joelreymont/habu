@@ -34,7 +34,8 @@
 \ A call its body HOLDs, FINISHed by a call SUBMIT queues for the sole worker the body
 \ gave back, answers the client in each era as the same tool answering at once; HOLD
 \ answers false under ANSWER; a body that throws after HOLD, and a FINISH that gives no
-\ result, answer the client -32603 on the connection HOLD took.
+\ result, answer the client -32603 on the connection HOLD took. A worker that
+\ served MCP calls gives back, as it ends, the vectors and BUF block MCP made for it.
 \ MCP's client against the same server and plain routes: TOOLS across pages, CALL's
 \ result, one holding content blocks, isError, CALL-STRUCTURED's structuredContent, its
 \ E-TOOL-ERROR stating an error result's text and its E-RESPONSE for a result without
@@ -96,6 +97,17 @@ require src/lib/process-env.f
 require src/lib/engine-candidate.f
 require src/lib/num-types.f
 require src/lib/json/read.f
+
+\ A white-box word no public word provides, defined into MCP-TEST so MCP's
+\ public surface gains nothing.
+package MCP
+\ The vectors and BUF blocks MCP holds for the calling task.
+: MCP-TEST:MADE ( -- n )
+   FINISHED @ NULL-PTR <> bool>n  REPLIES @ NULL-PTR <> bool>n +
+   FAULT-TEXTS @ NULL-PTR <> bool>n +  ERROR-TEXTS @ NULL-PTR <> bool>n +
+   VIOLATIONS @ NULL-PTR <> bool>n +
+   ERROR-BUF BUF:CAP@ BUF:BLEN>N 0<> bool>n +  negate ;
+;package
 
 package MCP-TEST
 private
@@ -2520,6 +2532,45 @@ create CHILD-ERR CHILD-CAP allot
    e LOGGED-DEBUG ;
 
 
+variable MADE-SERVING                 \ MCP-TEST:MADE on the worker after its call
+variable MADE-ENDED                   \ the same in the worker's exit hook
+variable ENDED-RAN                    \ set once that hook ran
+
+\ An exit hook runs in the worker's task after MCP's release: HTTP registers the
+\ hooks' cleanup before the worker runs, and a task's cleanups run newest first.
+: MADE-AT-END ( -- )
+   MCP-TEST:MADE MADE-ENDED atomic!  1 ENDED-RAN atomic! ;
+
+: TRACKED-ROUTE ( HTTP:request HTTP:response -- )
+   {: asked:HTTP:request answer:HTTP:response :}
+   asked answer MCP:HANDLE
+   MCP-TEST:MADE MADE-SERVING atomic! ;
+
+\ strict's call with arguments that break its inputSchema, under LOG: the
+\ response, the violation and the tool error's text.
+: TRACKED-CALL ( -- )
+   s" /tracked" s" Content-Type: application/json"
+   s" Accept: application/json, text/event-stream" OPEN-PATH
+   s" MCP-Protocol-Version: 2025-11-25" ADD
+   81 FILTERS STRICT-CALL POST 200 T= ;
+
+\ The last server: its exit hook stays registered for any later one.
+: ENDED-CASE ( -- )
+   HTTP:STOP
+   HTTP:ROUTES-RESET
+   s" POST" s" /tracked" [: TRACKED-ROUTE ;] HTTP:ROUTE
+   0 ENDED-RAN atomic!
+   [: MADE-AT-END ;] HTTP:ON-WORKER-EXIT
+   0 ONE-WORKER SERVE-ON
+   ['] TRACKED-CALL CAPTURED
+   HTTP:STOP
+   s" MCP makes vectors and a BUF block for the task serving its calls" T-LABEL
+   MADE-SERVING atomic@ 3 T=
+   s" a task that served MCP calls gives them back as it ends" T-LABEL
+   ENDED-RAN atomic@ 1 T=
+   MADE-ENDED atomic@ 0 T= ;
+
+
 : SERVE-CASES ( -- )
    HEAP:ALLOCATOR 0 [type] u8 VEC:NEW BODY !
    HTTP:ROUTES-RESET
@@ -2630,7 +2681,7 @@ create CHILD-ERR CHILD-CAP allot
    CLIENT-CASES
    PROTECTED-CASES
    LOGGED-CASES
-   HTTP:STOP
+   ENDED-CASE
    REPLIES @ VEC:DELETE ;
 
 public

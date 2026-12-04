@@ -62,11 +62,12 @@
 \ STORAGE CLASS. PROCESS-WIDE: the server info and instructions, tool, resource,
 \ method and capability registries, the input schemas each compiled into an arena of
 \ its own kept for the process, and the visibility hook, written before HTTP serves;
-\ tables indexed by HTTP:WORKER-SLOT holding each request's state; the held table, a
-\ row per held call and its id's and its holding request id's BUFs: a row's phase is
-\ read and written under its own lock, and a finishing row's other fields are its
-\ finisher's; and the client table, a row per open client, read and written under its
-\ own lock.
+\ the held table, a row per held call and its id's and its holding request id's
+\ BUFs: a row's phase is read and written under its own lock, and a finishing row's
+\ other fields are its finisher's; and the client table, a row per open client, read
+\ and written under its own lock. TASK-LOCAL: each request's state, and the vectors
+\ and BUF block a task makes on first use, which its ending releases (the main
+\ task's last the process).
 \ https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/streamable-http
 \
 \ The client. A client is a row of a process-wide table that grows with the
@@ -162,7 +163,7 @@ EXPORT URI:HTTP-READ
 0 constant MODERN            \ 2026-07-28
 1 constant LEGACY            \ 2025-11-25
 
-\ A message's stage on its slot: calling while a tool's body runs, method while a registered
+\ A message's stage on its task: calling while a tool's body runs, method while a registered
 \ method's does; sent once the reply began, which a throw replaces; holding once HOLD kept it.
 ENUM stage DERIVE eq idle calling method sent holding ;ENUM
 \ STAGES's events; call also resumes a held call's body under FINISH.
@@ -263,59 +264,59 @@ variable LOGGING                              \ LOG's: nonzero once it ran
 \ ADD-TOOL's and ADD-RESOURCE's: both run before HTTP serves.
 TYPED-VARIABLE SCHEMA-READER JSON:cursor SCRATCH-ONLY
 
-\ A row to each HTTP worker; strs borrow the request's body and headers.
-HTTP:MAX-WORKERS TYPED-BUFFER READER JSON:cursor SCRATCH-ONLY
-HTTP:MAX-WORKERS TYPED-BUFFER FROM HTTP:request SCRATCH-ONLY
-HTTP:MAX-WORKERS TYPED-BUFFER TO HTTP:response SCRATCH-ONLY
+\ Each task's own copy; strs borrow the request's body and headers.
+TASK:+USER READER JSON:cursor
+TASK:+USER FROM HTTP:request
+TASK:+USER TO HTTP:response
 \ The message's carrier: response under HANDLE, whose connection HOLD may take
 \ and whose 2025-11-25 notification is answered 202; vector under ANSWER and FINISH.
 ENUM sink response vector ;ENUM
-HTTP:MAX-WORKERS TYPED-BUFFER REPLY-TO sink SCRATCH-ONLY
+TASK:+USER REPLY-TO sink
 \ The writer every reply is written through: open on REPLIES under HANDLE,
 \ on the caller's vector under ANSWER and on FINISHED under FINISH.
-HTTP:MAX-WORKERS TYPED-BUFFER ANSWER-W JSON:writer SCRATCH-ONLY
-HTTP:MAX-WORKERS TYPED-BUFFER ID str SCRATCH-ONLY     \ empty when the id is not known
-HTTP:MAX-WORKERS TYPED-BUFFER METHOD str SCRATCH-ONLY \ JSON text, quotes kept
-HTTP:MAX-WORKERS TYPED-BUFFER PARAMS str SCRATCH-ONLY \ an object's JSON text, or empty
-HTTP:MAX-WORKERS TYPED-BUFFER ERA n SCRATCH-ONLY
-HTTP:MAX-WORKERS TYPED-BUFFER STAGE stage SCRATCH-ONLY
-HTTP:MAX-WORKERS TYPED-BUFFER REPLY n SCRATCH-ONLY
-HTTP:MAX-WORKERS TYPED-BUFFER STATUS n SCRATCH-ONLY
-HTTP:MAX-WORKERS TYPED-BUFFER CODE n SCRATCH-ONLY
-HTTP:MAX-WORKERS TYPED-BUFFER TEXT str SCRATCH-ONLY   \ an error's message, or a tool's result
-HTTP:MAX-WORKERS TYPED-BUFFER FAULT bool SCRATCH-ONLY \ the tool result is isError
-HTTP:MAX-WORKERS TYPED-BUFFER META-TEXT str SCRATCH-ONLY \ the tool result's _meta, or empty
+TASK:+USER ANSWER-W JSON:writer
+TASK:+USER ID str     \ empty when the id is not known
+TASK:+USER METHOD str \ JSON text, quotes kept
+TASK:+USER PARAMS str \ an object's JSON text, or empty
+TASK:+USER ERA n
+TASK:+USER STAGE stage
+TASK:+USER REPLY n
+TASK:+USER STATUS n
+TASK:+USER CODE n
+TASK:+USER TEXT str   \ an error's message, or a tool's result
+TASK:+USER FAULT bool \ the tool result is isError
+TASK:+USER META-TEXT str \ the tool result's _meta, or empty
 \ The content of a result that is not a tool error: content blocks and the commas
 \ between them, or empty.
-HTTP:MAX-WORKERS TYPED-BUFFER CONTENT-TEXT str SCRATCH-ONLY
-HTTP:MAX-WORKERS TYPED-BUFFER CALLED n SCRATCH-ONLY   \ the tool a tools/call runs
-HTTP:MAX-WORKERS TYPED-BUFFER OPENED n SCRATCH-ONLY   \ the resource a resources/read reads
-HTTP:MAX-WORKERS TYPED-BUFFER DATA-TEXT str SCRATCH-ONLY \ a method error's data
-HTTP:MAX-WORKERS TYPED-BUFFER ASKED str SCRATCH-ONLY  \ an unsupported MCP-Protocol-Version
+TASK:+USER CONTENT-TEXT str
+TASK:+USER CALLED n   \ the tool a tools/call runs
+TASK:+USER OPENED n   \ the resource a resources/read reads
+TASK:+USER DATA-TEXT str \ a method error's data
+TASK:+USER ASKED str  \ an unsupported MCP-Protocol-Version
 \ A decoded Mcp-Name is no longer than the header block that carried it.
-HTTP:MAX-WORKERS HTTP:HEAD-CAP * constant NAMES-BYTES
-create NAME-ROWS NAMES-BYTES SCRATCH-ALLOT
-: NAMES ( -- SPAN:span<u8> ) NAME-ROWS NAMES-BYTES SPAN:MAKE ;
-HTTP:MAX-WORKERS TYPED-BUFFER HOLDING n SCRATCH-ONLY  \ the held row of a body HOLD kept
+HTTP:HEAD-CAP TASK:+USERS NAME-ROOM u8
+: NAMES ( -- SPAN:span<u8> ) 0 NAME-ROOM HTTP:HEAD-CAP SPAN:MAKE ;
+TASK:+USER HOLDING n  \ the held row of a body HOLD kept
 \ The TIME:MONO-NS reading the message's microseconds count from.
-HTTP:MAX-WORKERS TYPED-BUFFER START n SCRATCH-ONLY
-\ Each worker's vector, where FINISH writes a held call's response; NULL-PTR
+TASK:+USER START n
+\ The task's vector, where FINISH writes a held call's response; NULL-PTR
 \ until its first FINISH.
-HTTP:MAX-WORKERS TYPED-BUFFER FINISHED ^VEC:vector<u8> SCRATCH-ONLY
-\ Each worker's vector, where HANDLE writes its response, which the HTTP
+TASK:+USER FINISHED ^VEC:vector<u8>
+\ The task's vector, where HANDLE writes its response, which the HTTP
 \ response borrows until it is sent; NULL-PTR until its first HANDLE.
-HTTP:MAX-WORKERS TYPED-BUFFER REPLIES ^VEC:vector<u8> SCRATCH-ONLY
-\ Each worker's vector, where a fault's message, a -32603 reply's or a fault
+TASK:+USER REPLIES ^VEC:vector<u8>
+\ The task's vector, where a fault's message, a -32603 reply's or a fault
 \ line's, is written; NULL-PTR until its first.
-HTTP:MAX-WORKERS TYPED-BUFFER FAULT-TEXTS ^VEC:vector<u8> SCRATCH-ONLY
-\ Each worker's vector, where a method error's message is copied for its log
+TASK:+USER FAULT-TEXTS ^VEC:vector<u8>
+\ The task's vector, where a method error's message is copied for its log
 \ line, written after the body returns; NULL-PTR until its first.
-HTTP:MAX-WORKERS TYPED-BUFFER ERROR-TEXTS ^VEC:vector<u8> SCRATCH-ONLY
-\ Each worker's vector, where a tools/call's arguments' violation is written;
+TASK:+USER ERROR-TEXTS ^VEC:vector<u8>
+\ The task's vector, where a tools/call's arguments' violation is written;
 \ NULL-PTR until its first call.
-HTTP:MAX-WORKERS TYPED-BUFFER VIOLATIONS ^VEC:vector<u8> SCRATCH-ONLY
-\ Each worker's BUF, where a tool error's text is kept for LOG's debug line.
-HTTP:MAX-WORKERS BUF:HDR-BYTES * SCRATCH-BUFFER: TOOL-ERRORS
+TASK:+USER VIOLATIONS ^VEC:vector<u8>
+\ The task's BUF header, where a tool error's text is kept for LOG's debug
+\ line; its block is made the first time.
+BUF:HDR-BYTES TASK:+USERS TOOL-ERRORS u8
 
 \ The held table: a row is free, kept by HOLD, or finishing while FINISH runs.
 \ A kept row holds the call's connection, era and tool, and its id's JSON text
@@ -340,17 +341,16 @@ KEEP-LOCK TASK:FACILITY-INIT
 CAST: >HELD ( n -- held )
 CAST: HELD>N ( held -- n )
 
-: SLOT ( -- n ) HTTP:WORKER-SLOT ;
-: CURSOR ( -- ^JSON:cursor ) SLOT READER ;
-: ID$ ( -- str ) SLOT ID @ ;
-: METHOD$ ( -- str ) SLOT METHOD @ ;
-: PARAMS$ ( -- str ) SLOT PARAMS @ ;
-: TEXT$ ( -- str ) SLOT TEXT @ ;
-: LEGACY? ( -- bool ) SLOT ERA @ LEGACY = ;
-\ The slot's stage moved by the event.
-: MOVE-STAGE ( turn -- ) SLOT STAGE @ STAGES-STEP drop SLOT STAGE ! ;
-\ Whether the slot's stage is the one given.
-: STAGE? ( stage -- bool ) SLOT STAGE @ STAGE-EQ ;
+: CURSOR ( -- ^JSON:cursor ) READER ;
+: ID$ ( -- str ) ID @ ;
+: METHOD$ ( -- str ) METHOD @ ;
+: PARAMS$ ( -- str ) PARAMS @ ;
+: TEXT$ ( -- str ) TEXT @ ;
+: LEGACY? ( -- bool ) ERA @ LEGACY = ;
+\ The task's stage moved by the event.
+: MOVE-STAGE ( turn -- ) STAGE @ STAGES-STEP drop STAGE ! ;
+\ Whether the task's stage is the one given.
+: STAGE? ( stage -- bool ) STAGE @ STAGE-EQ ;
 \ Whether a registered method's body runs, before its result.
 : METHOD? ( -- bool ) STAGE-METHOD STAGE? ;
 
@@ -415,16 +415,16 @@ CAST: HELD>N ( held -- n )
 
 : BAD ( n n str -- )
    {: status:n code:n why:str :}
-   status SLOT STATUS !
-   code SLOT CODE !
-   why SLOT TEXT !
-   ERROR-REPLY SLOT REPLY ! ;
+   status STATUS !
+   code CODE !
+   why TEXT !
+   ERROR-REPLY REPLY ! ;
 
-: GOOD ( n -- ) SLOT REPLY !  200 SLOT STATUS ! ;
+: GOOD ( n -- ) REPLY !  200 STATUS ! ;
 
-\ Whether the slot's reply is a JSON-RPC error.
+\ Whether the task's reply is a JSON-RPC error.
 : ERROR? ( -- bool )
-   SLOT REPLY @ {: kind:n :}
+   REPLY @ {: kind:n :}
    kind ERROR-REPLY = kind STALE-REPLY = or kind UNREAD-REPLY = or
    kind FAILED-REPLY = or ;
 
@@ -581,7 +581,7 @@ CAST: HELD>N ( held -- n )
 \ The resource's text with its descriptor's uri and mimeType, strings ADD-RESOURCE
 \ checked, and any _meta.
 : READ-BODY ( ^JSON:writer -- ^JSON:writer )
-   SLOT OPENED @ {: idx:n :}
+   OPENED @ {: idx:n :}
    idx RESOURCE-TEXT @ {: desc:str :}
    RESULT-START
    s" contents" JSON:WRITE-KEY JSON:WRITE-ARRAY-START JSON:WRITE-OBJECT-START
@@ -608,7 +608,7 @@ CAST: HELD>N ( held -- n )
 
 
 : RESULT-BLOCKS ( ^JSON:writer -- ^JSON:writer )
-   SLOT CONTENT-TEXT @ {: blocks:str :}
+   CONTENT-TEXT @ {: blocks:str :}
    blocks STR:LEN 0<> if blocks JSON:WRITE-RAW then ;
 
 
@@ -618,19 +618,19 @@ CAST: HELD>N ( held -- n )
       s" resultType" s" complete" JSON:WRITE-FIELD-S JSON:WRITE-COMMA
    then
    s" content" JSON:WRITE-KEY JSON:WRITE-ARRAY-START
-   SLOT FAULT @ if TEXT-BLOCK else RESULT-BLOCKS then
+   FAULT @ if TEXT-BLOCK else RESULT-BLOCKS then
    JSON:WRITE-ARRAY-END
-   SLOT FAULT @ 0= if
+   FAULT @ 0= if
       JSON:WRITE-COMMA
-      SLOT CALLED @ TOOL-WHOLE @ if
+      CALLED @ TOOL-WHOLE @ if
          s" structuredContent" TEXT$ JSON:WRITE-FIELD-RAW
       else
          s" structuredContent" JSON:WRITE-KEY
          JSON:WRITE-OBJECT-START s" data" TEXT$ JSON:WRITE-FIELD-RAW JSON:WRITE-OBJECT-END
       then
    then
-   JSON:WRITE-COMMA s" isError" SLOT FAULT @ JSON:WRITE-FIELD-BOOL
-   SLOT META-TEXT @ {: meta:str :}
+   JSON:WRITE-COMMA s" isError" FAULT @ JSON:WRITE-FIELD-BOOL
+   META-TEXT @ {: meta:str :}
    LEGACY? if
       meta STR:LEN 0<> if JSON:WRITE-COMMA s" _meta" meta JSON:WRITE-FIELD-RAW then
    else meta MODERN-META then
@@ -643,7 +643,7 @@ CAST: HELD>N ( held -- n )
 
 : RESULT-BODY ( ^JSON:writer -- ^JSON:writer )
    ID$ JSON:PARSE JSON-RPC:RESULT
-   SLOT REPLY @ {: kind:n :}
+   REPLY @ {: kind:n :}
    kind DISCOVER-REPLY = if DISCOVER-BODY else
    kind INIT-REPLY = if INIT-BODY else
    kind LIST-REPLY = if LIST-BODY else
@@ -659,7 +659,7 @@ CAST: HELD>N ( held -- n )
 \ -32022's data: the supported versions and the one requested.
 : VERSION-DATA ( ^JSON:writer -- ^JSON:writer )
    JSON:WRITE-OBJECT-START s" supported" JSON:WRITE-KEY VERSIONS
-   JSON:WRITE-COMMA s" requested" SLOT ASKED @ JSON:WRITE-FIELD-S
+   JSON:WRITE-COMMA s" requested" ASKED @ JSON:WRITE-FIELD-S
    JSON:WRITE-OBJECT-END ;
 
 
@@ -687,7 +687,7 @@ CAST: HELD>N ( held -- n )
 
 : MESSAGE ( ^JSON:writer -- ^JSON:writer )
    s" message" JSON:WRITE-KEY
-   SLOT REPLY @ STALE-REPLY <> if TEXT$ JSON:WRITE-STRING exit then
+   REPLY @ STALE-REPLY <> if TEXT$ JSON:WRITE-STRING exit then
    JSON:WRITE-STRING-START
    [: JSON:WRITE-STRING-PART ;] STALE-PARTS
    JSON:WRITE-STRING-END ;
@@ -698,15 +698,15 @@ CAST: HELD>N ( held -- n )
 : ERROR-BODY ( ^JSON:writer -- ^JSON:writer )
    JSON:WRITE-OBJECT-START s" jsonrpc" s" 2.0" JSON:WRITE-FIELD-S ID-FIELD
    JSON:WRITE-COMMA s" error" JSON:WRITE-KEY JSON:WRITE-OBJECT-START
-   s" code" SLOT CODE @ JSON:WRITE-FIELD-INT
+   s" code" CODE @ JSON:WRITE-FIELD-INT
    JSON:WRITE-COMMA MESSAGE
-   SLOT REPLY @ FAILED-REPLY = if
-      JSON:WRITE-COMMA s" data" SLOT DATA-TEXT @ JSON:WRITE-FIELD-RAW
+   REPLY @ FAILED-REPLY = if
+      JSON:WRITE-COMMA s" data" DATA-TEXT @ JSON:WRITE-FIELD-RAW
    else
-      SLOT CODE @ UNSUPPORTED-VERSION = if
+      CODE @ UNSUPPORTED-VERSION = if
          JSON:WRITE-COMMA s" data" JSON:WRITE-KEY VERSION-DATA
       then
-      SLOT CODE @ RESOURCE-MISSING = if
+      CODE @ RESOURCE-MISSING = if
          JSON:WRITE-COMMA s" data" JSON:WRITE-KEY URI-DATA
       then
    then
@@ -717,7 +717,7 @@ CAST: HELD>N ( held -- n )
    ERROR? if ERROR-BODY else RESULT-BODY then ;
 
 
-: VEC-REPLY ( -- ) SLOT ANSWER-W RESPONSE-BODY drop ;
+: VEC-REPLY ( -- ) ANSWER-W RESPONSE-BODY drop ;
 
 : SEND ( -- ) TURN-SEND MOVE-STAGE  VEC-REPLY ;
 
@@ -788,9 +788,9 @@ CAST: HELD>N ( held -- n )
          false exit
       then
    then
-   id SLOT ID !
-   m SLOT METHOD !
-   p SLOT PARAMS !
+   id ID !
+   m METHOD !
+   p PARAMS !
    p STR:LEN 0<> if p OBJECT? 0= if s" params" OBJECT-ERROR then then
    true ;
 
@@ -807,8 +807,8 @@ CAST: HELD>N ( held -- n )
 : INVALID? ( n str JSON:value -- bool )
    {: code:n why:str reply :}
    reply JSON:TEXT$ {: id:str :}
-   id MCP-ID? if id SLOT ID ! then
-   400 code why BAD  UNREAD-REPLY SLOT REPLY !  false ;
+   id MCP-ID? if id ID ! then
+   400 code why BAD  UNREAD-REPLY REPLY !  false ;
 
 
 \ The text of params a message carries, empty for none.
@@ -859,10 +859,10 @@ CAST: HELD>N ( held -- n )
 : ERA? ( str -- bool )
    {: value:str :}
    value s" 2026-07-28" STR:= if
-      MODERN SLOT ERA ! value MODERN? exit
+      MODERN ERA ! value MODERN? exit
    then
-   value s" 2025-11-25" STR:= if LEGACY SLOT ERA ! true exit then
-   value SLOT ASKED !
+   value s" 2025-11-25" STR:= if LEGACY ERA ! true exit then
+   value ASKED !
    400 UNSUPPORTED-VERSION s" Unsupported protocol version" BAD false ;
 
 
@@ -874,11 +874,11 @@ CAST: HELD>N ( held -- n )
    asked s" MCP-Protocol-Version" HTTP:HEADER-COUNT-OF 1 > if MISMATCH false exit then
    asked s" MCP-Protocol-Version" HEADER$ if ERA? exit then
    drop
-   s" initialize" METHOD= if LEGACY SLOT ERA ! true exit then
+   s" initialize" METHOD= if LEGACY ERA ! true exit then
    MISMATCH false ;
 
 
-\ An Mcp-Name value, decoded into the worker's row when it is =?base64?...?=.
+\ An Mcp-Name value, decoded into the task's room when it is =?base64?...?=.
 : DECODED-NAME$ ( str -- str )
    {: header:str :}
    header s" =?base64?" STR:STARTS-WITH? 0= if header exit then
@@ -887,7 +887,7 @@ CAST: HELD>N ( held -- n )
       s" Mcp-Name" s" an encoded name ending in `?=`"
       s" end the `=?base64?` name with `?=`" INPUT-ERROR
    then
-   NAMES SLOT HTTP:HEAD-CAP * HTTP:HEAD-CAP SPAN:SUB {: room :}
+   NAMES {: room :}
    header STR:DATA 9 + header STR:LEN 11 - >str room BASE64:DECODE {: u:n :}
    room 0 SPAN:AT u >str ;
 
@@ -967,7 +967,7 @@ CAST: HELD>N ( held -- n )
 \ date`, <title> serverInfo's name. TEXT borrows the name from the request,
 \ and MESSAGE writes the message from it as the reply is written.
 : UNKNOWN-TOOL ( -- )
-   400 -32602 NAMED$ BAD  STALE-REPLY SLOT REPLY ! ;
+   400 -32602 NAMED$ BAD  STALE-REPLY REPLY ! ;
 
 
 \ A held row's id BUF.
@@ -1000,11 +1000,11 @@ CAST: HELD>N ( held -- n )
    FREE-KEEP {: idx:n :}
    idx 0< if -1 exit then
    ID$ idx KEEP-ID TEXT-SET
-   SLOT TO @ HTTP:REQUEST-ID$ idx KEEP-REQ TEXT-SET
-   SLOT ERA @ idx KEEPS KEEP-ERA !
-   SLOT CALLED @ idx KEEPS KEEP-TOOL !
-   SLOT START @ idx KEEPS KEEP-START !
-   SLOT FROM @ HTTP:TAKE-OVER drop idx KEEPS KEEP-CONN !
+   TO @ HTTP:REQUEST-ID$ idx KEEP-REQ TEXT-SET
+   ERA @ idx KEEPS KEEP-ERA !
+   CALLED @ idx KEEPS KEEP-TOOL !
+   START @ idx KEEPS KEEP-START !
+   FROM @ HTTP:TAKE-OVER drop idx KEEPS KEEP-CONN !
    construct keeping kept idx KEEPS KEEP-PHASE !
    idx ;
 
@@ -1308,7 +1308,7 @@ CAST: HELD>N ( held -- n )
 \ outputSchema has type object; text that is not JSON throws the reader's code.
 : RESULT-SHAPE ( str -- ) {: text:str :}
    text CURSOR OBJECT-TEXT? if exit then
-   SLOT CALLED @ TOOL-WHOLE @ 0= if exit then
+   CALLED @ TOOL-WHOLE @ 0= if exit then
    text CURSOR FIRST-TOKEN s" result"
    s" a JSON object, as the tool's outputSchema has type `object`"
    s" answer one JSON object" REJECT ;
@@ -1326,7 +1326,7 @@ CAST: HELD>N ( held -- n )
    repeat JSON:READ-CLOSE ;
 
 
-\ Bodies run on several workers at once, so meta and blocks are read by the worker's CURSOR.
+\ Bodies run on several tasks at once, so meta and blocks are read by the task's CURSOR.
 : RESULT! ( str str str bool -- )
    {: text:str meta:str extra:str fault:bool :}
    STAGE-CALLING STAGE? 0= if E-STATE throw then
@@ -1336,31 +1336,61 @@ CAST: HELD>N ( held -- n )
       meta NO-SERVER-INFO
    then
    extra BLOCKS {: blocks:str :}
-   text SLOT TEXT !
-   meta SLOT META-TEXT !
-   blocks SLOT CONTENT-TEXT !
-   fault SLOT FAULT !
+   text TEXT !
+   meta META-TEXT !
+   blocks CONTENT-TEXT !
+   fault FAULT !
    CALL-REPLY GOOD SEND ;
 
-\ The worker's BUF in a table of BUF headers.
-: WORKER-BUF ( ^u8 -- ^n )
-   {: table:^ :}
-   SLOT BUF:HDR-BYTES * table + CELL-VIEW {: buf:^ :}
+\ The cell's vector deleted, the cell NULL-PTR again.
+: FREE-VEC ( ^^VEC:vector<u8> -- )
+   {: c:^ :}
+   c @ NULL-PTR = if exit then
+   c @ VEC:DELETE  NULL-PTR c ! ;
+
+: ERROR-BUF ( -- ^n ) 0 TOOL-ERRORS CELL-VIEW ;
+
+\ Every vector and BUF block this package made for the calling task.
+: GIVE-BACK ( -- )
+   FINISHED FREE-VEC  REPLIES FREE-VEC  FAULT-TEXTS FREE-VEC
+   ERROR-TEXTS FREE-VEC  VIOLATIONS FREE-VEC
+   ERROR-BUF BUF:DISPOSE ;
+
+\ GIVE-BACK runs when the calling task ends; the main task has no exit chain,
+\ and what it makes lives as long as the process.
+: ARM ( -- )
+   TASK:SELF-N 0= if exit then
+   [: GIVE-BACK ;] TASK:SELF TASK:AT-EXIT ;
+
+\ A rejected registration runs the undo on what was just made, so a live
+\ vector or block has its release registered.
+: ARM-OR-UNDO ( [ -- ] -- )
+   {: undo :}
+   [: ARM ;] catch {: code:n :}
+   code 0<> if undo execute code throw then ;
+
+\ The task's tool-error BUF, its block made the first time.
+: TOOL-BUF ( -- ^n )
+   ERROR-BUF {: buf:^ :}
+   buf BUF:CAP@ BUF:BLEN>N 0<> if buf exit then
    buf 1024 BUF:N>BLEN BUF:RESERVE
+   [: buf BUF:DISPOSE ;] ARM-OR-UNDO
    buf ;
 
 \ Under LOG the text is copied: its debug line is written after the body returns.
 : TOOL-ERROR ( str -- )
    {: text:str :}
    LOGGING @ 0= if text s" " s" []" true RESULT! exit then
-   TOOL-ERRORS WORKER-BUF {: buf:^ :}
+   TOOL-BUF {: buf:^ :}
    text STR:DATA text STR:LEN BUF:N>BLEN buf BUF:REPLACE
    buf BUF:SPAN$ BUF:BLEN>N >str s" " s" []" true RESULT! ;
 
-\ The vector in a worker's row cell, made the first time.
-: WORKER-VEC ( ^^VEC:vector<u8> -- ^VEC:vector<u8> )
+\ The vector in the task's row cell, made the first time.
+: TASK-VEC ( ^^VEC:vector<u8> -- ^VEC:vector<u8> )
    {: c:^ :}
-   c @ NULL-PTR = if HEAP:ALLOCATOR 0 [type] u8 VEC:NEW c ! then
+   c @ NULL-PTR <> if c @ exit then
+   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW c !
+   [: c FREE-VEC ;] ARM-OR-UNDO
    c @ ;
 
 \ In a method's body, its result, written at once; text that is not one JSON
@@ -1368,11 +1398,11 @@ CAST: HELD>N ( held -- n )
 : METHOD-RESULT ( str -- )
    {: text:str :}
    text CURSOR OBJECT-TEXT? drop
-   text SLOT TEXT !
+   text TEXT !
    METHOD-REPLY GOOD SEND ;
 
-\ The worker's violation vector.
-: VIOLATION ( -- ^VEC:vector<u8> ) SLOT VIOLATIONS WORKER-VEC ;
+\ The task's violation vector.
+: VIOLATION ( -- ^VEC:vector<u8> ) VIOLATIONS TASK-VEC ;
 
 \ Whether the arguments satisfy the tool's inputSchema; false gives the tool
 \ error `arguments` and the violation.
@@ -1398,7 +1428,7 @@ CAST: HELD>N ( held -- n )
    idx 0< if UNKNOWN-TOOL SEND exit then
    idx SHOWN? 0= if UNKNOWN-TOOL SEND exit then
    ARGUMENTS {: args:str :}
-   idx SLOT CALLED !
+   idx CALLED !
    TURN-CALL MOVE-STAGE
    args idx ADMITTED? 0= if exit then
    args idx TOOL-BODY @ execute
@@ -1423,7 +1453,7 @@ CAST: HELD>N ( held -- n )
    then
    RESOURCE-OF {: idx:n :}
    idx 0< if UNKNOWN-RESOURCE SEND exit then
-   idx SLOT OPENED !
+   idx OPENED !
    READ-REPLY GOOD SEND ;
 
 
@@ -1436,12 +1466,12 @@ CAST: HELD>N ( held -- n )
 \ Over HTTP a 2025-11-25 notification is accepted, 202 with no body, before
 \ any method runs (2025-11-25 transports); 2026-07-28 takes only requests.
 : HTTP-NOTIFIED ( -- )
-   LEGACY? if SLOT TO @ 202 HTTP:STATUS! exit then
+   LEGACY? if TO @ 202 HTTP:STATUS! exit then
    400 -32600 s" Request id required" BAD SEND ;
 
 \ ANSWER's notification has no reply, as JSON-RPC's never has.
 : NOTIFIED ( -- )
-   SLOT REPLY-TO @ MATCH sink
+   REPLY-TO @ MATCH sink
       response OF HTTP-NOTIFIED ENDOF
       vector OF ENDOF
    ;MATCH ;
@@ -1490,21 +1520,21 @@ CAST: HELD>N ( held -- n )
 
 
 \ Whether the reply SEND began is a tool error.
-: TOOL-ERROR? ( -- bool ) SLOT REPLY @ CALL-REPLY = SLOT FAULT @ and ;
+: TOOL-ERROR? ( -- bool ) REPLY @ CALL-REPLY = FAULT @ and ;
 
 \ Whether the reply's text may quote the message's arguments.
-: QUOTES? ( -- bool ) TOOL-ERROR? SLOT REPLY @ UNREAD-REPLY = or ;
+: QUOTES? ( -- bool ) TOOL-ERROR? REPLY @ UNREAD-REPLY = or ;
 
 \ The reply SEND began, without its text.
 : REPLY+ ( -- )
    TOOL-ERROR? if s" tool error" LOG:TEXT+ exit then
-   ERROR? if s" error " LOG:TEXT+  SLOT CODE @ LOG:INT+ exit then
+   ERROR? if s" error " LOG:TEXT+  CODE @ LOG:INT+ exit then
    s" ok" LOG:TEXT+ ;
 
 \ A failed reply's text.
 : WHY+ ( -- )
    s" : " LOG:TEXT+
-   SLOT REPLY @ STALE-REPLY = if [: LOG:TEXT+ ;] STALE-PARTS exit then
+   REPLY @ STALE-REPLY = if [: LOG:TEXT+ ;] STALE-PARTS exit then
    TEXT$ TEXT-CUT+ ;
 
 \ The reason the throw stated, else the code's declared text.
@@ -1513,11 +1543,11 @@ CAST: HELD>N ( held -- n )
    why STR:LEN 0<> if why exit then
    code ERROR:TEXT$ ;
 
-\ The worker's fault message for the code with the text: `<code> <name>: <text>`;
+\ The task's fault message for the code with the text: `<code> <name>: <text>`;
 \ `<code>: <text>` with no declared name, the number alone with no text either.
 : FAULT$ ( str n -- str )
    {: text:str code:n :}
-   SLOT FAULT-TEXTS WORKER-VEC {: v:^ :}
+   FAULT-TEXTS TASK-VEC {: v:^ :}
    v 0 VEC:RESIZE  code FMT:INT$ v VEC:APPEND
    code ERROR:NAME$ {: name:str :}
    name STR:LEN 0<> if s"  " v VEC:APPEND  name v VEC:APPEND then
@@ -1530,13 +1560,13 @@ CAST: HELD>N ( held -- n )
 : READ-REJECTED? ( n -- bool )
    E-HTTP-BODY-READ = STAGE-IDLE STAGE? and ;
 
-\ The slot's outcome, given the reason the throw stated and the message's
+\ The task's outcome, given the reason the throw stated and the message's
 \ fault or 0. A rejected body read is the status HTTP answers it with, never a
 \ fault, and `unanswered` when HTTP answers nothing.
 : OUTCOME+ ( str n -- )
    {: why:str code:n :}
    code READ-REJECTED? if
-      SLOT FROM @ HTTP:BODY-REJECTION {: status:n :}
+      FROM @ HTTP:BODY-REJECTION {: status:n :}
       status 0= if s" unanswered" LOG:TEXT+ exit then
       s" rejected " LOG:TEXT+  status LOG:INT+ exit
    then
@@ -1591,7 +1621,7 @@ CAST: HELD>N ( held -- n )
    LOGGING @ 0= if exit then
    code LEVEL s" mcp" LOG:LINE  id REQ+
    CALL+  s"  -> " LOG:TEXT+  why code OUTCOME+
-   SLOT START @ ELAPSED+
+   START @ ELAPSED+
    LOG:;LINE
    id ARGUMENTS-LOGGED
    id code WHY-LOGGED ;
@@ -1668,7 +1698,7 @@ CAST: HELD>N ( held -- n )
 
 
 : PROCESS ( -- )
-   SLOT FROM @ {: asked:HTTP:request :}
+   FROM @ {: asked:HTTP:request :}
    asked TRANSPORT? 0= if SEND exit then
    asked HTTP:BODY$ ENVELOPE? 0= if SEND exit then
    asked VERSION? 0= if SEND exit then
@@ -1676,13 +1706,13 @@ CAST: HELD>N ( held -- n )
    DISPATCH ;
 
 
-\ The reply's sink and a fresh message on the worker's slot.
+\ The reply's sink and a fresh message on the task.
 : OPENED-TO ( sink -- )
-   SLOT REPLY-TO !
+   REPLY-TO !
    TURN-OPEN MOVE-STAGE
-   s" " SLOT ID !
-   s" " SLOT METHOD !
-   s" " SLOT PARAMS ! ;
+   s" " ID !
+   s" " METHOD !
+   s" " PARAMS ! ;
 
 
 \ The fault a message's caught code is, which its line names: none for
@@ -1697,19 +1727,19 @@ CAST: HELD>N ( held -- n )
 \ throw stated, which only the log line holds.
 : INTERNAL ( n -- )
    {: code:n :}
-   SLOT ANSWER-W JSON:RESET drop
+   ANSWER-W JSON:RESET drop
    500 -32603 code ERROR:TEXT$ code FAULT$ BAD ;
 
 \ The response ANSWER-W holds once the quotation has written it, sent on the
-\ row's connection with the slot's status under the id of the request that
+\ row's connection with the task's status under the id of the request that
 \ held it; a throw closes the connection.
 : KEPT-SEND ( n [ -- ] -- )
    {: idx:n q :}
    q catch {: code:n :}
    code 0<> if idx CLOSE-KEPT code throw then
    idx KEEPS KEEP-CONN @ idx KEEP-REQ$
-   SLOT STATUS @ s" application/json"
-   SLOT ANSWER-W JSON:WRITTEN$ HTTP:REPLY drop ;
+   STATUS @ s" application/json"
+   ANSWER-W JSON:WRITTEN$ HTTP:REPLY drop ;
 
 : KEPT-FAULT ( n n -- )
    {: idx:n code:n :}
@@ -1718,7 +1748,7 @@ CAST: HELD>N ( held -- n )
 \ A body's throw after HOLD: the -32603 response goes on the connection HOLD
 \ took, the stage stays at holding, and the row is freed.
 : HELD-FAULT ( n -- )
-   SLOT HOLDING @ {: code:n idx:n :}
+   HOLDING @ {: code:n idx:n :}
    [: idx code KEPT-FAULT ;] [: idx FREE-KEPT ;] finally ;
 
 \ A caught code and its text: E-INPUT before the reply began is -32602 with the
@@ -1740,8 +1770,8 @@ CAST: HELD>N ( held -- n )
    code throw ;
 
 
-\ The worker's vector for a held call's response.
-: FINISH-VEC ( -- ^VEC:vector<u8> ) SLOT FINISHED WORKER-VEC ;
+\ The task's vector for a held call's response.
+: FINISH-VEC ( -- ^VEC:vector<u8> ) FINISHED TASK-VEC ;
 
 \ Under KEEP-LOCK: whether the held row was kept, now finishing.
 : CLAIM-ROW ( n -- bool )
@@ -1754,14 +1784,14 @@ CAST: HELD>N ( held -- n )
    ok if construct keeping finishing idx KEEPS KEEP-PHASE ! then
    ok ;
 
-\ The worker's slot set as for the held call's body, its reply written into
+\ The task's rows set as for the held call's body, its reply written into
 \ FINISH-VEC.
 : RESUME ( n -- )
    {: idx:n :}
    construct sink vector OPENED-TO
-   idx KEEP-ID BUF:SPAN$ BUF:BLEN>N >str SLOT ID !
-   idx KEEPS KEEP-ERA @ SLOT ERA !
-   idx KEEPS KEEP-TOOL @ SLOT CALLED !
+   idx KEEP-ID BUF:SPAN$ BUF:BLEN>N >str ID !
+   idx KEEPS KEEP-ERA @ ERA !
+   idx KEEPS KEEP-TOOL @ CALLED !
    TURN-CALL MOVE-STAGE ;
 
 \ The quotation run as the body; E-STATE when it gives no result.
@@ -1785,8 +1815,8 @@ CAST: HELD>N ( held -- n )
 : REPLY-HELD ( n [ -- ] -- )
    {: idx:n q :}
    idx RESUME
-   SLOT ANSWER-W FINISH-VEC JSON:OPEN drop
-   [: idx q SEND-HELD ;] [: SLOT ANSWER-W JSON:CLOSE ;] finally ;
+   ANSWER-W FINISH-VEC JSON:OPEN drop
+   [: idx q SEND-HELD ;] [: ANSWER-W JSON:CLOSE ;] finally ;
 
 
 \ The message's envelope checked, then dispatched; the text is kept for catch.
@@ -1801,7 +1831,7 @@ CAST: HELD>N ( held -- n )
    code FAULT-OF {: fault:n :}
    [: why code FAULTED ;] [: id why fault MESSAGE-LOGGED ;] finally ;
 
-: REPLY-VEC ( -- ^VEC:vector<u8> ) SLOT REPLIES WORKER-VEC ;
+: REPLY-VEC ( -- ^VEC:vector<u8> ) REPLIES TASK-VEC ;
 
 \ HANDLE's message answered into ANSWER-W and logged.
 : RESPOND ( HTTP:response -- )
@@ -1817,7 +1847,7 @@ CAST: HELD>N ( held -- n )
 : DELIVER ( HTTP:response -- )
    {: answer:HTTP:response :}
    STAGE-SENT STAGE? 0= if exit then
-   answer SLOT STATUS @ HTTP:STATUS!
+   answer STATUS @ HTTP:STATUS!
    answer REPLY-VEC VEC:BYTES HTTP:BODY!
    answer s" Content-Type" s" application/json" HTTP:HEADER! ;
 
@@ -1949,11 +1979,11 @@ public
    {: code:n msg:str data:str :}
    METHOD? 0= if E-STATE throw then
    data CURSOR s" data" SHAPE
-   SLOT ERROR-TEXTS WORKER-VEC {: v:^ :}
+   ERROR-TEXTS TASK-VEC {: v:^ :}
    v 0 VEC:RESIZE  msg v VEC:APPEND
    200 code v VEC:BYTES BAD
-   data SLOT DATA-TEXT !
-   FAILED-REPLY SLOT REPLY !
+   data DATA-TEXT !
+   FAILED-REPLY REPLY !
    SEND ;
 
 
@@ -1982,14 +2012,14 @@ public
 : HOLD ( -- held bool )
    ON-WORKER
    STAGE-CALLING STAGE? 0= if E-STATE throw then
-   SLOT REPLY-TO @ MATCH sink
+   REPLY-TO @ MATCH sink
       response OF false ENDOF
       vector OF true ENDOF
    ;MATCH if 0 >HELD false exit then
    KEEP-LOCK TASK:GET
    [: KEEP-CALL ;] [: KEEP-UNLOCK ;] finally {: idx:n :}
    idx 0< if 0 >HELD false exit then
-   idx SLOT HOLDING !
+   idx HOLDING !
    TURN-HOLD MOVE-STAGE
    idx >HELD true ;
 
@@ -2026,12 +2056,12 @@ public
 : HANDLE ( HTTP:request HTTP:response -- )
    {: asked:HTTP:request answer:HTTP:response :}
    SERVER-NAME @ STR:LEN 0= if E-STATE throw then
-   asked SLOT FROM !
-   answer SLOT TO !
-   answer HTTP:REQUEST-START-NS SLOT START !
+   asked FROM !
+   answer TO !
+   answer HTTP:REQUEST-START-NS START !
    construct sink response OPENED-TO
-   SLOT ANSWER-W REPLY-VEC JSON:OPEN drop
-   [: answer RESPOND ;] [: SLOT ANSWER-W JSON:CLOSE ;] finally
+   ANSWER-W REPLY-VEC JSON:OPEN drop
+   [: answer RESPOND ;] [: ANSWER-W JSON:CLOSE ;] finally
    answer DELIVER ;
 
 
@@ -2047,11 +2077,11 @@ public
 : ANSWER ( str str ^VEC:vector<u8> -- ) {: msg:str id:str v:^ :}
    SERVER-NAME @ STR:LEN 0= if E-STATE throw then
    ON-WORKER
-   TIME:MONO-NS SLOT START !
+   TIME:MONO-NS START !
    construct sink vector OPENED-TO
-   MODERN SLOT ERA !
-   SLOT ANSWER-W v JSON:OPEN drop
-   [: msg id VEC-ANSWER ;] [: SLOT ANSWER-W JSON:CLOSE ;] finally ;
+   MODERN ERA !
+   ANSWER-W v JSON:OPEN drop
+   [: msg id VEC-ANSWER ;] [: ANSWER-W JSON:CLOSE ;] finally ;
 
 
 private
