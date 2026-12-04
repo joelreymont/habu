@@ -11,7 +11,7 @@
 \ Test: src/lib/net/model-test.f.
 \ STORAGE CLASS. CALLER-OWNED: each call and settings record, and the arena
 \ OPEN allocates for a call until CLOSE. PROCESS-WIDE: the table of rate-limit
-\ windows chat replies report, under its own lock.
+\ windows chat and embedding replies report, under its own lock.
 require src/lib/base64.f
 require src/lib/byte-buffer.f
 require src/lib/entropy.f
@@ -78,10 +78,10 @@ require src/lib/adt/result.f
 \ Retry-After asked and a random time after it, whose bound doubles with each
 \ resend; SERVE answers false until RESEND-DUE, then it or AWAIT sends the
 \ same request again: body, journal input, purpose, model, tier as last sent
-\ and cache key. With PACE!, a chat send that the rate-limit window its
-\ provider reported has no room for is held, started with no transfer:
-\ SERVE answers false and senses the window again, until it has room, and
-\ AWAIT parks until RESEND-DUE; a CANCEL or REQUEST-STOP lands it
+\ and cache key. With PACE!, a chat or embedding send that the rate-limit
+\ window its provider reported has no room for is held, started with no
+\ transfer: SERVE answers false and senses the window again, until it has
+\ room, and AWAIT parks until RESEND-DUE; a CANCEL or REQUEST-STOP lands it
 \ E-CANCELLED. A resting or held call's starter is woken, so its SERVE or
 \ AWAIT lands it at once. A CANCEL that keeps a landed send from being sent
 \ again, by a rest or by TIER-RESEND!, lands the call E-CANCELLED, with a
@@ -127,7 +127,8 @@ ENUM call-kind chat embed tally compaction ;ENUM
 \ What the last awaited call left for CONTENT$ or VECTOR@.
 ENUM call-result none content vectors ;ENUM
 \ How SERVE and AWAIT resume a transfer: reading feeds each chunk, dropping
-\ discards them to its end, heading reads a chat's reply head, then reads on.
+\ discards them to its end, heading reads a chat's or an embedding's reply
+\ head, then reads on.
 ENUM receive-rest reading dropping heading ;ENUM
 \ A call's chat input: none, building (PARTS-RESET started it, every write
 \ done), broken (a write did not complete) or finished (PART-FINISH closed it;
@@ -1423,8 +1424,9 @@ public
    c REQUIRE-REST
    on c MODEL-CALL:TIER-RESEND ! ;
 
-\ Whether the call's chat sends wait for room in their rate-limit window, as
-\ last reported or throttled; none waits before its first report or throttle.
+\ Whether the call's chat and embedding sends wait for room in their rate-limit
+\ window, as last reported or throttled; none waits before its first report or
+\ throttle.
 : PACE! ( bool ^call -- )
    {: on:bool c :}
    c REQUIRE-REST
@@ -2593,6 +2595,26 @@ WINDOW-ROWS TYPED-BUFFER WINDOWS window SCRATCH-ONLY
 TASK:FACILITY WINDOW-LOCK
 WINDOW-LOCK TASK:FACILITY-INIT
 
+\ The model the call's send names.
+: SENT-MODEL$ ( ^call -- str )
+   {: c :}
+   c MODEL-CALL:KIND @ MATCH call-kind
+      chat OF c GEN$ ENDOF
+      embed OF c EMBED-MODEL$ ENDOF
+      tally OF c GEN$ ENDOF
+      compaction OF c GEN$ ENDOF
+   ;MATCH ;
+
+\ The tier the call's send names; an embedding names none.
+: SENT-TIER$ ( ^call -- str )
+   {: c :}
+   c MODEL-CALL:KIND @ MATCH call-kind
+      chat OF c TIER$ ENDOF
+      embed OF s" " ENDOF
+      tally OF c TIER$ ENDOF
+      compaction OF c TIER$ ENDOF
+   ;MATCH ;
+
 \ The sha256 of the call's base URL, key item, model and tier sent,
 \ NUL-separated, which keys its window; valid until HASH-WORK's next use.
 : WINDOW-KEY$ ( ^call -- str )
@@ -2601,8 +2623,8 @@ WINDOW-LOCK TASK:FACILITY-INIT
    w SHA256-BEGIN
    w c BASE$ SHA256-FEED  w s\" \x00" SHA256-FEED
    w c KEY-SPEC$ SHA256-FEED  w s\" \x00" SHA256-FEED
-   w c GEN$ SHA256-FEED  w s\" \x00" SHA256-FEED
-   w c TIER$ SHA256-FEED
+   w c SENT-MODEL$ SHA256-FEED  w s\" \x00" SHA256-FEED
+   w c SENT-TIER$ SHA256-FEED
    w w SHA256-CTX-BYTES + SHA256-END
    w SHA256-CTX-BYTES + 32 >str ;
 
@@ -2799,16 +2821,17 @@ STRUCTURE gauge
    left 0< ms 0< or if -1 0 0 GAUGE-MAKE exit then
    limit left ms GAUGE-MAKE ;
 
-: CHAT-KIND? ( ^call -- bool )
+\ Whether the call's sends keep a rate-limit window: chats and embeddings.
+: WINDOWED? ( ^call -- bool )
    MODEL-CALL:KIND @ MATCH call-kind
       chat OF true ENDOF
-      embed OF false ENDOF
+      embed OF true ENDOF
       tally OF false ENDOF
       compaction OF false ENDOF
    ;MATCH ;
 
 
-\ A throttled chat's row takes no send for the wait its reply asked so far,
+\ A throttled call's row takes no send for the wait its reply asked so far,
 \ or for the later wait it keeps.
 : THROTTLE-WINDOW ( ^call -- )
    {: c :}
@@ -2822,17 +2845,17 @@ STRUCTURE gauge
    WINDOW-LOCK TASK:RELEASE ;
 
 : WINDOW-WAIT ( ^call -- )
-   dup CHAT-KIND? if THROTTLE-WINDOW else drop then ;
+   dup WINDOWED? if THROTTLE-WINDOW else drop then ;
 
-\ Keeps that the provider throttled the send; a chat's row takes the wait its
-\ reply asked so far: an error object's, or a 429's Retry-After.
+\ Keeps that the provider throttled the send; a WINDOWED? call's row takes the
+\ wait its reply asked so far: an error object's, or a 429's Retry-After.
 : THROTTLED! ( ^call -- )
    {: c :}
    true c LEDGER LEDGER-THROTTLED !
    c WINDOW-WAIT ;
 
-\ Keeps the longest wait, in seconds, the send's reply asked for; a chat
-\ throttled before it came takes it into its row too.
+\ Keeps the longest wait, in seconds, the send's reply asked for; a WINDOWED?
+\ call throttled before it came takes it into its row too.
 : RETRY-AFTER! ( n ^call -- )
    {: seconds:n c :}
    c RECEIPT RECEIPT-RETRY-AFTER {: kept:^ :}
@@ -2904,11 +2927,17 @@ STRUCTURE gauge
    rq g CHARGE-REQUESTS !
    tk g CHARGE-TOKENS !  pj g CHARGE-PROJECT ! ;
 
-\ The tokens a chat send charges its window: the most of its output limit
-\ and a token per 4 bytes of its request body.
+\ The tokens a send charges its window: a token per 4 bytes of its request
+\ body, and for a chat at least its output limit.
 : SEND-TOKENS ( ^call -- n )
    {: c :}
-   c MAX-OUTPUT-CELL @ c BODY$ STR:LEN 4 / max ;
+   c BODY$ STR:LEN 4 / {: input:n :}
+   c MODEL-CALL:KIND @ MATCH call-kind
+      chat OF c MAX-OUTPUT-CELL @ input max ENDOF
+      embed OF input ENDOF
+      tally OF input ENDOF
+      compaction OF input ENDOF
+   ;MATCH ;
 
 \ Under WINDOW-LOCK: 0 when row idx has room for the call's send at now and
 \ has taken its charge, else the TIME:MONO-NS it has room at.
@@ -3930,8 +3959,8 @@ ENUM receive-step
 ENUM answer fed spoiled done ;ENUM
 \ What SERVE's takes answer: none while the armed read holds nothing yet.
 ENUM poll none fed spoiled done ;ENUM
-\ What a chat's first take answers: as poll, with the transfer's end told
-\ apart as answered, a response that has a head, or failed.
+\ What a chat's or an embedding's first take answers: as poll, with the
+\ transfer's end told apart as answered, a response that has a head, or failed.
 ENUM head-poll none fed spoiled answered failed ;ENUM
 
 \ Records how the transfer ended: its status, libcurl code and fault, a code
@@ -4046,26 +4075,28 @@ ENUM head-poll none fed spoiled answered failed ;ENUM
    {: code:CURL:code c :}
    code CURL:CODE>N c FAILED-END c TRANSFER-ENDED ;
 
+: CHUNK-FED ( CURL:http-status n ^call -- answer )
+   {: status:CURL:http-status got:n c :}
+   c MODEL-CALL:KIND @ MATCH call-kind
+      chat OF status got c CHAT-CHUNK ENDOF
+      embed OF got c EMBED-CHUNK ENDOF
+      tally OF got c EMBED-CHUNK ENDOF
+      compaction OF got c EMBED-CHUNK ENDOF
+   ;MATCH ;
+
 : TAKE-WAIT ( ^call -- answer )
    {: c :}
    c CALL-HANDLE CURL:NEXT-TAKE MATCH CURL:chunk-result
-      chunk OF LEN>N {: got:n :}
-         c MODEL-CALL:KIND @ MATCH call-kind
-            chat OF got c CHAT-CHUNK ENDOF
-            embed OF drop got c EMBED-CHUNK ENDOF
-            tally OF drop got c EMBED-CHUNK ENDOF
-            compaction OF drop got c EMBED-CHUNK ENDOF
-         ;MATCH
-      ENDOF
+      chunk OF LEN>N c CHUNK-FED ENDOF
       response OF c RESPONSE-TAKEN construct answer done ENDOF
       failed OF c FAILURE-TAKEN construct answer done ENDOF
    ;MATCH ;
 
-\ As TAKE-WAIT for a chat's first take.
+\ As TAKE-WAIT for a WINDOWED? call's first take.
 : TAKE-HEAD-WAIT ( ^call -- head-poll )
    {: c :}
    c CALL-HANDLE CURL:NEXT-TAKE MATCH CURL:chunk-result
-      chunk OF LEN>N c CHAT-CHUNK MATCH answer
+      chunk OF LEN>N c CHUNK-FED MATCH answer
             fed OF construct head-poll fed ENDOF
             spoiled OF construct head-poll spoiled ENDOF
             done OF E-STATE throw ENDOF
@@ -4135,7 +4166,7 @@ ENUM head-poll none fed spoiled answered failed ;ENUM
    written 0= if s"  " else s" , " then LOG:TEXT+ t LOG:TEXT+
    head next written 1+ RECURSE ;
 
-\ The debug line of a chat reply's head: its x-ratelimit-* headers.
+\ The debug line of a WINDOWED? call's reply head: its x-ratelimit-* headers.
 : HEAD-REPORT ( str ^call -- )
    {: head:str c :}
    LOG:DEBUG s" model" LOG:LINE
@@ -4159,8 +4190,8 @@ ENUM head-poll none fed spoiled answered failed ;ENUM
 : WINDOW-REPORT ( n n n ^call -- )
    {: requests:n tokens:n project:n c :}
    LOG:INFO s" model" LOG:LINE
-   s" window " LOG:TEXT+ c GEN$ LOG:TEXT+
-   c TIER$ {: tier:str :}
+   s" window " LOG:TEXT+ c SENT-MODEL$ LOG:TEXT+
+   c SENT-TIER$ {: tier:str :}
    tier STR:LEN 0<> if s"  " LOG:TEXT+ tier LOG:TEXT+ then
    s" : limit" LOG:TEXT+
    0 tokens s" tokens" LIMIT+ requests s" requests" LIMIT+
@@ -4183,7 +4214,7 @@ ENUM head-poll none fed spoiled answered failed ;ENUM
    {: requests:n tokens:n project:n changed:bool :}
    changed if requests tokens project c WINDOW-REPORT then ;
 
-\ Reads a chat send's reply head, at its first chunk or response, into its
+\ Reads a WINDOWED? send's reply head, at its first chunk or response, into its
 \ debug line and its window, then gives back the charge the provider counted.
 : READ-HEAD ( ^call -- )
    {: c :}
@@ -4226,11 +4257,11 @@ ENUM head-poll none fed spoiled answered failed ;ENUM
 : HEAD-DROP ( ^call -- ) dup READ-HEAD DROP-REPLY ;
 
 
-\ How SERVE and AWAIT resume a fed first read: at a chat's head.
+\ How SERVE and AWAIT resume a fed first read: at a WINDOWED? call's head.
 : FED-REST ( ^call -- receive-rest )
    MODEL-CALL:KIND @ MATCH call-kind
       chat OF construct receive-rest heading ENDOF
-      embed OF construct receive-rest reading ENDOF
+      embed OF construct receive-rest heading ENDOF
       tally OF construct receive-rest reading ENDOF
       compaction OF construct receive-rest reading ENDOF
    ;MATCH ;
@@ -4978,20 +5009,20 @@ private
    code c REPORT+
    LOG:;LINE ;
 
-\ Writes a throttled chat's window: its tokens and requests meters that were
-\ reported and the tokens out; nothing when neither was.
+\ Writes a throttled WINDOWED? call's window: its tokens and requests meters
+\ that were reported and the tokens out; nothing when neither was.
 : THROTTLE+ ( ^call -- )
    {: c :}
-   c LEDGER LEDGER-THROTTLED @ c CHAT-KIND? and 0= if exit then
+   c LEDGER LEDGER-THROTTLED @ c WINDOWED? and 0= if exit then
    c WINDOW-SHOWN {: tk-left:n tk-limit:n rq-left:n rq-limit:n out:n :}
    tk-limit 0< rq-limit 0< and if exit then
    s" , window " tk-left tk-limit rq-left rq-limit METERS+
    s" , " LOG:TEXT+ out LOG:INT+ s"  tokens out" LOG:TEXT+ ;
 
 \ The line of a send that rests ms, naming the rest and which resend follows
-\ it, 1 the first, and a throttled chat's window: a warning for a fault that
-\ clears without a person (the provider away, a failed transfer, a key store
-\ that did not answer), an error for one a person must fix.
+\ it, 1 the first, and a throttled WINDOWED? call's window: a warning for a
+\ fault that clears without a person (the provider away, a failed transfer, a
+\ key store that did not answer), an error for one a person must fix.
 : REST-REPORT ( n n ^call -- )
    {: ms:n code:n c :}
    code E-UNAVAILABLE = code E-TRANSPORT = or code SECRET:E-UNAVAILABLE = or
@@ -5290,7 +5321,7 @@ ENUM dispatch-event armed faulted ;ENUM
 
 : PACED? ( ^call -- bool )
    {: c :}
-   c MODEL-CALL:PACE @ c CHAT-KIND? and ;
+   c MODEL-CALL:PACE @ c WINDOWED? and ;
 
 \ Whether the call's send has room in its window, its charge then taken;
 \ else its due, published under the call's gate, is when it has room.
@@ -5424,9 +5455,9 @@ CAST: N>CALL ( n -- ^call )
 : LAND ( ^call -- )
    dup SETTLE ACCOUNT ;
 
-\ Receives the reply, a chat's head first, or drops one the call cannot keep
-\ and drains it, settling the call at its end; heading, reading and dropping
-\ park, not wait.
+\ Receives the reply, a WINDOWED? call's head first, or drops one the call
+\ cannot keep and drains it, settling the call at its end; heading, reading and
+\ dropping park, not wait.
 FSM:DEFINE RECEIVE-MACHINE ( ^call ) receive-step answer
    IN heading       TAKE-HEAD ( head-poll )
       none      -           >parked-heading
@@ -5919,7 +5950,7 @@ private
    LOG:INFO s" model" LOG:LINE
    c NOTE$ {: note:str :}
    note STR:LEN 0<> if note LOG:TEXT+ s" : " LOG:TEXT+ then
-   c GEN$ LOG:TEXT+ s"  held for its window in " LOG:TEXT+
+   c SENT-MODEL$ LOG:TEXT+ s"  held for its window in " LOG:TEXT+
    TIME:MONO-NS c RECEIPT RECEIPT-HELD @ - NS-PER-MS / LOG:INT+
    s"  ms, " LOG:TEXT+
    c RECEIPT RECEIPT-CHARGE CHARGE-TOKENS @ LOG:INT+ s"  tokens" LOG:TEXT+
