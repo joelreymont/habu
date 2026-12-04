@@ -1,6 +1,7 @@
 \ time-cpu.f - the calling thread's CPU time (user and system) in `package TIME`,
 \ through libc clock_gettime, or GetThreadTimes on Windows, whose FILETIMEs
-\ count 100 ns units. Unlike src/lib/time.f's wall clocks it excludes time
+\ count 100 ns units but advance only in whole clock ticks (15.625 ms by
+\ default). Unlike src/lib/time.f's wall clocks it excludes time
 \ preempted, waiting or asleep, but still runs slower on a slower core. It is its
 \ own file so time.f stays free of src/lib/ffi-abi.f and src/lib/task.f.
 \ STORAGE CLASS. TASK-LOCAL: the clock writes through pointers, so the timespec

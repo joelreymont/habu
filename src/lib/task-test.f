@@ -38,6 +38,10 @@ SLEEP-MS NS-PER-MS * constant SLEEP-LEAST-NS
 \ can delay the return; the suite timeout bounds liveness, not this measurement.
 5000000 constant SLEEP-CPU-NS
 20000000 constant SPIN-NS
+\ GetThreadTimes charges a thread whole clock ticks of at most 15.625 ms, so a
+\ Windows CPU reading may be one tick high; spinning through SLEEP-MS reads 3.
+HB-TARGET-WINDOWS? [if] 15625000 constant CPU-TICK-NS [then]
+HB-TARGET-WINDOWS? 0= [if] 0 constant CPU-TICK-NS [then]
 $7FFFFFFFFFFFFFFF constant CELL-NS-MAX
 \ The clock's advance between reading DEADLINE-LAST-MS and the call it bounds:
 \ the call takes its own mono-ns, so the last value it accepts is only known to
@@ -206,7 +210,8 @@ variable BUILD-FMT-READY
 : TASK-DQ ( -- )
    $22 SB-APPEND-C ;
 
-PROCESS-SYMBOLS
+HB-TARGET-WINDOWS? [if] LIBRARY ucrtbase.dll [then]
+HB-TARGET-WINDOWS? 0= [if] PROCESS-SYMBOLS [then]
 FUNCTION: TASK-STRLEN strlen ( ^u8 -- n ) ;FUNCTION
 
 \ The pause comes before the call: a FUNCTION: word passes its arguments
@@ -1500,7 +1505,7 @@ TASK:MIN-STACK TASK:TASK EXIT-HALT-TASK
    TIME:THREAD-CPU-NS cpu0 - {: cpu:n :}
    mono-ns t0 - {: wall:n :}
    cpu 0 > TTRUE
-   cpu wall <= TTRUE ;
+   cpu wall CPU-TICK-NS + <= TTRUE ;
 
 : SLEEP-MEASURE ( -- n n )
    TIME:THREAD-CPU-NS {: cpu0:n :}
@@ -1511,7 +1516,7 @@ TASK:MIN-STACK TASK:TASK EXIT-HALT-TASK
 
 : SLEEP-CHECK ( n n -- ) {: elapsed:n cpu:n :}
    elapsed SLEEP-LEAST-NS >= TTRUE
-   cpu SLEEP-CPU-NS < TTRUE ;
+   cpu SLEEP-CPU-NS CPU-TICK-NS + < TTRUE ;
 
 : TASK-TEST-SLEEP-MAIN ( -- )
    SLEEP-MEASURE SLEEP-CHECK ;
@@ -2029,8 +2034,7 @@ variable ENTRY-BYTES
    ENTRY-BYTES @ ENTRY-BYTE-CAP < TTRUE ;
 
 : TASK-TEST-ENTRY-RELEASE ( -- )
-   HB-TARGET-LINUX? HB-TARGET-X86-64? and
-      if TASK-TEST-ENTRY-RELEASE-X64 exit then
+   HB-TARGET-X86-64? if TASK-TEST-ENTRY-RELEASE-X64 exit then
    TASK-TEST-ENTRY-RELEASE-ARM ;
 
 TASK:MIN-STACK TASK:TASK DONE-PUB-TASK
