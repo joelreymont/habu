@@ -327,6 +327,43 @@ variable STR-TEST-SEED
       loop
    loop ;
 
+\ The quadratic count COUNT-SUB replaced: hits of t in s, each search
+\ resuming after the last hit.
+: STR-TEST-NAIVE-COUNT ( str str -- n )
+   {: s:str t:str :}
+   t STR:LEN 0= if 0 exit then
+   0 0 begin dup s STR:LEN t STR:LEN - <= while
+      dup s STR:DATA + t STR:LEN >str t STR:= if swap 1+ swap t STR:LEN + else 1+ then
+   repeat drop ;
+
+\ The quadratic search CONTAINS-CI? replaced.
+: STR-TEST-NAIVE-CI ( str str -- bool )
+   {: s:str t:str :}
+   0 begin dup s STR:LEN t STR:LEN - <= while
+      dup s STR:DATA + t STR:LEN >str t STR:=CI if drop STR:TRUE exit then
+      1+
+   repeat drop STR:FALSE ;
+
+\ Fewer than n random bytes from a, b, A and B at buf.
+: STR-TEST-RAND-CI$ ( ^u8 n -- str )
+   {: buf len:n :}
+   len STR-TEST-RAND {: u:n :}
+   u 0 ?do
+      2 STR-TEST-RAND 97 + 2 STR-TEST-RAND STR:SPACE * - buf i + c!
+   loop
+   buf u >str ;
+
+\ Against the naive count and case-free search; folded, the texts have
+\ two letters, so case-free needles are often periodic.
+: STR-TEST-COUNT-CI-RANDOM ( -- )
+   1 STR-TEST-SEED !
+   3000 0 ?do
+      STR-TEST-HAY 21 STR-TEST-RAND-CI$ STR-TEST-NEEDLE 9 STR-TEST-RAND-CI$
+      {: s:str t:str :}
+      s t STR:COUNT-SUB  s t STR-TEST-NAIVE-COUNT STR-ASSERT=
+      s t STR:CONTAINS-CI? bool>n  s t STR-TEST-NAIVE-CI bool>n STR-ASSERT=
+   loop ;
+
 1048576 constant STR-TEST-MIB
 
 \ n bytes of a, the last one b when tail is set.
@@ -338,8 +375,9 @@ variable STR-TEST-SEED
    v ;
 
 \ Repeated bytes cost a naive search time quadratic in the lengths, about
-\ 24 s for each search here; 2 s is far above linear time.
-: STR-TEST-FIND-SUB-REPEATED ( -- )
+\ 24 s for each search here and over ten minutes for the case-free one;
+\ 2 s is far above linear time.
+: STR-TEST-REPEATED ( -- )
    STR-TEST-MIB false STR-TEST-RUN-OF {: a:^VEC:vector<u8> :}
    STR-TEST-MIB true STR-TEST-RUN-OF {: ab:^VEC:vector<u8> :}
    STR-TEST-MIB 2 / true STR-TEST-RUN-OF {: t:^VEC:vector<u8> :}
@@ -347,6 +385,12 @@ variable STR-TEST-SEED
    a VEC:BYTES t VEC:BYTES STR-FIND-SUB>N -1 STR-ASSERT=
    ab VEC:BYTES t VEC:BYTES STR-FIND-SUB>N STR-TEST-MIB 2 / STR-ASSERT=
    t0 TIME:ELAPSED-MS 2000 < STR-ASSERT
+   TIME:MONO-NS {: t1:n :}
+   a VEC:BYTES t VEC:BYTES STR:COUNT-SUB 0 STR-ASSERT=
+   t1 TIME:ELAPSED-MS 2000 < STR-ASSERT
+   TIME:MONO-NS {: t2:n :}
+   a VEC:BYTES t VEC:BYTES STR:CONTAINS-CI? 0= STR-ASSERT
+   t2 TIME:ELAPSED-MS 2000 < STR-ASSERT
    a VEC:DELETE  ab VEC:DELETE  t VEC:DELETE ;
 
 \ The end of readable memory: a word that reads a byte of a span it should have
@@ -460,6 +504,8 @@ s" " s" " STR:CONTAINS-CI? STR-ASSERT
 s" abc" s" ABCD" STR:CONTAINS-CI? 0= STR-ASSERT
 s" a-b" s" A-B" STR:CONTAINS-CI? STR-ASSERT
 s" a[b" s" A{B" STR:CONTAINS-CI? 0= STR-ASSERT
+s" xAbAbAbAc" s" aBaBaC" STR:CONTAINS-CI? STR-ASSERT
+s" AbAbAbAb" s" abababc" STR:CONTAINS-CI? 0= STR-ASSERT
 s" abcdef" s" XYZ" STR:CONTAINS-CI? 0= STR-ASSERT
 s" abcdef" 100 STR-INDEX-OF>N 3 STR-ASSERT=
 s" abcdef" 97 STR-INDEX-OF>N 0 STR-ASSERT=
@@ -470,6 +516,9 @@ s" banana" 120 STR:COUNT-CHAR 0 STR-ASSERT=
 s" abcabc" s" abc" STR:COUNT-SUB 2 STR-ASSERT=
 s" aaaa" s" aa" STR:COUNT-SUB 2 STR-ASSERT=
 s" aaa" s" aa" STR:COUNT-SUB 1 STR-ASSERT=
+s" aaaaa" s" aa" STR:COUNT-SUB 2 STR-ASSERT=
+s" abababa" s" aba" STR:COUNT-SUB 2 STR-ASSERT=
+s" aaaaaaa" s" aaa" STR:COUNT-SUB 2 STR-ASSERT=
 s" xabab" s" ab" STR:COUNT-SUB 2 STR-ASSERT=
 s" abcdef" s" xyz" STR:COUNT-SUB 0 STR-ASSERT=
 s" abcdef" s" " STR:COUNT-SUB 0 STR-ASSERT=
@@ -500,7 +549,8 @@ STR-TEST-ALNUM
 STR-TEST-INDEX-OF-OPTION
 STR-TEST-FIND-SUB-OPTION
 STR-TEST-FIND-SUB-RANDOM
-STR-TEST-FIND-SUB-REPEATED
+STR-TEST-COUNT-CI-RANDOM
+STR-TEST-REPEATED
 STR-TEST-EQ-SPANS
 STR-TEST-ORDER
 
