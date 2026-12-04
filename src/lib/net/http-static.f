@@ -380,7 +380,7 @@ public
 
 \ Reads the whole tree under a directory into memory, before the server
 \ starts. A failure while reading it gives back what was read and is rethrown.
-\ STOP and failures opening worker resources or starting tasks empty the
+\ STOP and a START that fails past its bind empty the
 \ table. Rejected arguments/context and listener-open failures retain it.
 : STATIC-ROOT ( str -- ) {: root:str :}
    root STR:LEN 0 <= if E-STATIC throw then

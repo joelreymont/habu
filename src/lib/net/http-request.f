@@ -1,6 +1,6 @@
-\ http-request.f - one HTTP/1.1 request read off a connection into a worker's
+\ http-request.f - one HTTP/1.1 request read off a connection into its
 \ record. Every span the parser records addresses the record's own input buffer
-\ and lives until the worker starts the next request.
+\ and lives until the connection's next request starts.
 \ The head is read before the handler runs; the body only when the handler
 \ first asks for it (BODY$). Limits are answered, not thrown: a head past
 \ HEAD-CAP is 431, a body past the route or server cap is 413, a transfer coding
@@ -102,8 +102,24 @@ CAST: BLEN>N ( NUM:byte-len -- n )
    rec IN-BUF at len SPAN:SUB SPAN:$ ;
 
 
-SCRATCH-VARIABLE STOPPING           \ raised by STOP (src/lib/net/http.f)
-$C8 constant STOP-READ-MS         \ the longest the listener's pause or a waiting worker goes without reading the stop flag
+\ The server's run (src/lib/net/http.f): START moves idle to starting, and to
+\ running once its listener has armed; STOP moves running to stopping, and to
+\ idle once it has given everything back. A failed START goes back to idle.
+ENUM run DERIVE eq DERIVE tag idle starting running stopping ;ENUM
+SCRATCH-VARIABLE RUN                \ the run's tag, read and written atomically
+$C8 constant STOP-READ-MS         \ the longest the listener's pause or a waiting task goes without reading the run
+
+: RUN@ ( -- run )
+   RUN atomic@ RUN-TAG> ;
+
+
+: RUN! ( run -- )
+   RUN-TAG RUN atomic! ;
+
+
+\ True when the run was the first and is now the second.
+: RUN-MOVE ( run run -- bool ) {: from:run to:run :}
+   from RUN-TAG to RUN-TAG RUN atomic-cas from RUN-TAG = ;
 
 public
 
@@ -111,9 +127,18 @@ public
 \ connection over is to end the protocol it speaks there and return, and when a
 \ read of a request ends that request unserved (FILL).
 : STOPPING? ( -- bool )
-   STOPPING atomic@ 0 <> ;
+   RUN@ construct run stopping RUN-EQ ;
+
+
+\ True from a START's claim until the STOP that follows it returns.
+: RUNNING? ( -- bool )
+   RUN@ construct run idle RUN-EQ 0= ;
 
 private
+
+\ What is set before START is E-STATE from then until STOP returns.
+: NOT-RUNNING ( -- )
+   RUNNING? if E-STATE throw then ;
 
 
 : DEADLINE-AT ( n -- n ) {: ms:n :}
@@ -898,9 +923,9 @@ private
 
 \ A handler that goes on in another protocol on its request's connection - a
 \ WebSocket upgrade, src/lib/net/ws.f - takes the connection with TAKE-OVER. The
-\ connection is on offer only while that handler runs; once taken, the worker
+\ connection is on offer only while that handler runs; once taken, its task
 \ answers nothing on it and leaves it to the taker.
-0 constant KEPT                   \ the worker's own, as between handlers
+0 constant KEPT                   \ the connection task's own, as between handlers
 1 constant OFFERED                \ a handler is running and may take it
 2 constant TAKEN                  \ the handler took it for good
 
@@ -969,7 +994,7 @@ E-HTTP-BODY-READ constant E-BODY-READ
    rec CONN-HOLDER @ OFFERED <> if E-STATE throw then ;
 
 
-\ Reads the body on the first ask, from the request's own worker inside its
+\ Reads the body on the first ask, from the request's own task inside its
 \ handler; a later ask finds it whole or throws again.
 : BODY-READY ( ^conn -- ) {: rec:^conn :}
    rec HOLDING

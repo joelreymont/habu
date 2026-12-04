@@ -1,4 +1,4 @@
-\ http-response.f - the response a handler builds in its worker's record: a
+\ http-response.f - the response a handler builds in its connection's record: a
 \ status, header lines, a borrowed body span, and the error answer every
 \ rejection shares, rendered by the one hook ON-ERROR installs
 \ (src/lib/net/http.f).
@@ -67,14 +67,14 @@ $30 constant ZERO-BYTE
    rec ID-U@ src STR:LEN + rec ID-U! ;
 
 
-\ The identity one request is reported under: the worker that served it and how
-\ many requests that worker has served, which no two live requests share.
+\ The identity one request is reported under: its connection's number and how
+\ many requests that connection has had, which no two live requests share.
 : MAKE-ID ( ^conn -- ) {: rec:^conn :}
    mono-ns rec START-NS!
    construct access unanswered rec ACCESS-STATE!
    0 rec ID-U!
    s" r" rec ID+
-   rec CONN-IDX @ rec NUM$ rec ID+
+   rec CONN-NUMBER @ rec NUM$ rec ID+
    DASH-BYTE rec ID+C
    rec NEXT-SEQ rec NUM$ rec ID+ ;
 
@@ -216,8 +216,8 @@ $30 constant ZERO-BYTE
 
 
 \ The record's writer over the record's JSON vector, empty and ready to be
-\ chained. Each worker holds its own writer and vector (src/lib/json/write.f keeps no
-\ state), so two workers write JSON at once without a lock between them.
+\ chained. Each record holds its own writer and vector (src/lib/json/write.f keeps no
+\ state), so two connections write JSON at once without a lock between them.
 \ The writer may move the bytes a previous body borrowed, so that body goes
 \ first: a body that does not finish leaves none.
 : OPEN-JSON ( ^conn -- ) {: rec:^conn :}
@@ -258,9 +258,9 @@ public
    bytes rec RESPONSE-BODY! ;
 
 
-\ A JSON body written by `body` through the worker's own writer and kept in the
-\ worker's own vector, with the Content-Type this word adds itself, once per
-\ answer: a second JSON! replaces the body the first wrote. Only the worker
+\ A JSON body written by `body` through the record's own writer and kept in the
+\ record's own vector, with the Content-Type this word adds itself, once per
+\ answer: a second JSON! replaces the body the first wrote. Only the task
 \ that owns the record may build its response. The writer is closed however the
 \ body ended, and a body that did not finish is no answer at all, the body an
 \ earlier JSON! wrote dropped too.
@@ -352,7 +352,7 @@ public
 \ The id this request is reported under: the head of every answer sent from
 \ the response carries it as `Request-Id`, and an error answer's body quotes it
 \ too, so a client's report and the server's own line name one request.
-\ The bytes are the worker's, rewritten by its next request.
+\ The bytes are the record's, rewritten by its next request.
 : REQUEST-ID$ ( response -- str )
    CONN-OF-RESPONSE SLOT-ID$ ;
 
@@ -363,8 +363,8 @@ public
    CONN-OF-RESPONSE START-NS@ ;
 
 
-\ On a worker serving a request, handed off or not, that request's REQUEST-ID$
-\ and true; anywhere else, a SUBMIT call included, an empty string and false.
+\ On a connection's task serving a request, handed off or not, that request's
+\ REQUEST-ID$ and true; anywhere else an empty string and false.
 : CURRENT-ID$ ( -- str bool )
    MY-CONN @ {: rec:^conn :}
    rec NULL-PTR = if s" " false exit then

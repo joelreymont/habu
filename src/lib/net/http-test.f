@@ -47,7 +47,7 @@ require src/lib/adt/result.f
 require src/lib/property.f
 
 \ Test-image hooks: TEST-PREOPEN initializes START-READY first, so the real
-\ startup initializer rejects after the job queue has opened.
+\ startup initializer rejects after the waker has opened.
 package HTTP
 public
 : TEST-PREOPEN ( -- )
@@ -58,42 +58,46 @@ public
 ;package
 
 \ White-box reads no public word answers, defined into HTTP-TEST so HTTP's public
-\ surface gains nothing. FILLED follows JOB-SLOTS, so the full-queue case still
-\ leaves the listener holding one more if the queue grows.
+\ surface gains nothing.
 package HTTP
 : HTTP-TEST:TAKEN ( -- n )
    ACCEPTED-COUNT atomic@ ;
-: HTTP-TEST:LEFT ( -- n )
-   LEFT-COUNT atomic@ ;
 : HTTP-TEST:LISTEN-FD ( -- fd ) LISTENER@ TCP4:LISTENER-FD ;
-: HTTP-TEST:FILLED ( -- n ) JOB-SLOTS 1+ ;
-: HTTP-TEST:ROWS ( -- n ) PARK-SLOTS ;
+: HTTP-TEST:ACCEPTING? ( -- bool ) ACCEPTING @ 0<> ;
 : HTTP-TEST:STOP-MARGIN-MS ( -- n ) STOP-MARGIN-MS ;
 : HTTP-TEST:LINGER-MS ( -- n ) LINGER-MS ;
 : HTTP-TEST:STOP-GRACE! ( n -- ) STOP-GRACE-MS ! ;
 : HTTP-TEST:STOP-GRACE ( -- n ) STOP-GRACE-MS @ ;
-\ The first worker's record, read while the server runs: a stop frees it.
-: HTTP-TEST:LATE-UNTAKEN? ( -- bool ) 0 CREW @ LATE-LEFT@ UNTAKEN = ;
-\ The calling worker's: an exit hook reads it before the stop frees it.
+\ The calling task's record: a handler or its task's exit cleanup reads it.
 : HTTP-TEST:OWN-LATE-UNTAKEN? ( -- bool ) SELF-CONN LATE-LEFT@ UNTAKEN = ;
-: HTTP-TEST:BODY-TAKEN ( -- n ) 0 CREW @ BODY-U@ ;
-\ Bytes the first worker has read into its input since its connection began.
-: HTTP-TEST:HEAD-TAKEN ( -- n ) 0 CREW @ IN-U@ ;
-\ The one worker idle and nothing left for the listener to arm before it waits:
-\ no job queued, no row taken, its accept and wake polls armed.
+\ The rest read the newest live record while its peer holds the connection
+\ open, so the listener has not reaped it.
+: HTTP-TEST:BODY-TAKEN ( -- n )
+   LIVE @ {: rec:^conn :}
+   rec NULL-PTR = if 0 exit then
+   rec BODY-U@ ;
+\ Bytes the connection has read into its input since it began.
+: HTTP-TEST:HEAD-TAKEN ( -- n )
+   LIVE @ {: rec:^conn :}
+   rec NULL-PTR = if 0 exit then
+   rec IN-U@ ;
+\ No connection live and nothing left for the listener to arm before it waits:
+\ its accept and wake polls armed.
 : HTTP-TEST:QUIET? ( -- bool )
-   0 CREW @ CONN-SERVING-LIVE @ 0= JOB-N @ 0= and
-   ACCEPT-ARMED @ 0<> and WAKE-ARMED @ 0<> and
-   PARK-SLOTS 0 ?do i VACANT? and loop ;
-\ Whether the first worker's last request found a route: READ-REQUEST clears
-\ it once the next request's deadline has started.
-: HTTP-TEST:ROUTED? ( -- bool ) 0 CREW @ ROUTE-AT@ 0 >= ;
+   LIVE @ NULL-PTR =
+   ACCEPT-ARMED @ 0<> and WAKE-ARMED @ 0<> and ;
+\ Whether the connection's last request found a route: a new record's zero
+\ does, and READ-REQUEST clears it once the next request's deadline has started.
+: HTTP-TEST:ROUTED? ( -- bool )
+   LIVE @ {: rec:^conn :}
+   rec NULL-PTR = if true exit then
+   rec ROUTE-AT@ 0 >= ;
 \ LOG has no public undoing: the cases after ACCESS-LOG-CASE run without it.
 : HTTP-TEST:UNLOG ( -- ) 0 LOGGING ! ;
 ;package
 
 \ A claim takes AIO-LOCK, so holding it stalls every new POLL, as a loaded host
-\ stalls a worker, while bytes still reach the socket.
+\ stalls a connection's task, while bytes still reach the socket.
 package AIO
 : HTTP-TEST:AIO-HOLD ( -- ) AIO-LOCK TASK:GET ;
 : HTTP-TEST:AIO-FREE ( -- ) AIO-LOCK TASK:RELEASE ;
@@ -104,8 +108,6 @@ package HTTP-TEST
 private
 
 $7F000001 constant LOOPBACK
-1 constant ONE-WORKER
-2 constant TWO-WORKERS
 $1F4 constant IDLE-MS             \ short, so a keep-alive case ends the test
 $4000 constant RES-CAP
 $3000 constant REQ-CAP
@@ -123,18 +125,14 @@ $2E constant DOT-BYTE
 \ This file's own fixture throws, outside every lib block; E-BOOM is declared
 \ so that a request-failure line names it.
 -9990 s" the http test threw it" ERROR:CODE E-BOOM
--9991 constant E-HOOK
 -9992 constant E-RENDER
--9993 constant E-HOOK-OTHER
--9994 constant E-EXIT-HOOK
 
 TYPED-VARIABLE CFG HTTP:config
 
-: SERVE-ON ( n n n n -- )
-   {: address:n port:n workers:n idle:n :}
+: SERVE-ON ( n n n -- )
+   {: address:n port:n idle:n :}
    address CFG HTTP-CONFIG:ADDRESS !
    port CFG HTTP-CONFIG:PORT !
-   workers CFG HTTP-CONFIG:WORKERS !
    idle >MS CFG HTTP-CONFIG:IDLE !
    CFG HTTP:START ;
 
@@ -160,16 +158,9 @@ variable ETAG-U
 variable SCRIPT-U
 variable WANT-U
 variable BOOM-HITS
-variable THROWN                   \ entries into the controlled start hook
-variable HOOK-FINISHED
-variable HOOK-MODE                \ 0: pass, 1: one fails, 2: both fail, 3: gated
-variable START-DONE
-variable START-OBSERVED
 variable FAILED-PORT
-TASK:SEMAPHORE HOOK-READY
-TASK:SEMAPHORE HOOK-GATE
+variable HEAD-UNTAKEN              \ nonzero: LATE-PING's head took no late budget
 TASK:SEMAPHORE GATE               \ holds the handler of /api/gate
-TASK:MIN-STACK TASK:TASK HOOK-RELEASER
 TASK:MIN-STACK TASK:TASK GATE-OPENER
 variable PARKED
 1 TYPED-BUFFER LARGE-SPAN SPAN:span<u8>
@@ -370,7 +361,7 @@ variable ECHO-HITS
    answer [: CHECK-BODY ;] HTTP:JSON! ;
 
 
-\ A body that is not JSON throws, and the worker's catch boundary answers 500.
+\ A body that is not JSON throws, and the server's catch boundary answers 500.
 : TEXT-BODY ( ^JSON:writer -- ^JSON:writer )
    JSON:WRITE-OBJECT-START
    s" text" TEXT-BUF TEXT-N @ >str JSON:WRITE-FIELD-S
@@ -432,7 +423,7 @@ TYPED-VARIABLE ID-TEXT-LEN len
    E-BOOM throw ;
 
 
-\ Throws with this worker's JSON writer open and half filled: the writer must be
+\ Throws with this connection's JSON writer open and half filled: the writer must be
 \ closed and reopened empty, or the next answer would carry this one's fragment.
 : BOOM-BODY ( ^JSON:writer -- ^JSON:writer )
    JSON:WRITE-OBJECT-START
@@ -572,34 +563,32 @@ $4000 constant RSS-SLACK-KIB      \ 16 MiB
 
 
 \ A caller's ON-ERROR hook: a JSON body of the code, the message and the request
-\ id, carried to the body quotation in rows of the running worker's own slot.
-HTTP:MAX-WORKERS TYPED-BUFFER ERR-ANSWER HTTP:response
-HTTP:MAX-WORKERS TYPED-BUFFER ERR-CODE-A ^u8
-HTTP:MAX-WORKERS TYPED-BUFFER ERR-CODE-N n
-HTTP:MAX-WORKERS TYPED-BUFFER ERR-MESSAGE-A ^u8
-HTTP:MAX-WORKERS TYPED-BUFFER ERR-MESSAGE-N n
+\ id, carried to the body quotation in rows of the connection's own task.
+TASK:+USER ERR-ANSWER HTTP:response
+TASK:+USER ERR-CODE-A ^u8
+TASK:+USER ERR-CODE-N n
+TASK:+USER ERR-MESSAGE-A ^u8
+TASK:+USER ERR-MESSAGE-N n
 
 
 : JSON-ERROR-BODY ( ^JSON:writer -- ^JSON:writer )
-   HTTP:WORKER-SLOT {: idx:n :}
    JSON:WRITE-OBJECT-START
-   s" code" idx ERR-CODE-A @ idx ERR-CODE-N @ >str JSON:WRITE-FIELD-S
+   s" code" ERR-CODE-A @ ERR-CODE-N @ >str JSON:WRITE-FIELD-S
    JSON:WRITE-COMMA
-   s" message" idx ERR-MESSAGE-A @ idx ERR-MESSAGE-N @ >str
+   s" message" ERR-MESSAGE-A @ ERR-MESSAGE-N @ >str
    JSON:WRITE-FIELD-S
    JSON:WRITE-COMMA
-   s" request_id" idx ERR-ANSWER @ HTTP:REQUEST-ID$ JSON:WRITE-FIELD-S
+   s" request_id" ERR-ANSWER @ HTTP:REQUEST-ID$ JSON:WRITE-FIELD-S
    JSON:WRITE-OBJECT-END ;
 
 
 : JSON-ERROR ( HTTP:response n str str -- )
    {: answer:HTTP:response status:n code:str message:str :}
-   HTTP:WORKER-SLOT {: idx:n :}
-   answer idx ERR-ANSWER !
-   code STR:DATA idx ERR-CODE-A !
-   code STR:LEN idx ERR-CODE-N !
-   message STR:DATA idx ERR-MESSAGE-A !
-   message STR:LEN idx ERR-MESSAGE-N !
+   answer ERR-ANSWER !
+   code STR:DATA ERR-CODE-A !
+   code STR:LEN ERR-CODE-N !
+   message STR:DATA ERR-MESSAGE-A !
+   message STR:LEN ERR-MESSAGE-N !
    answer status HTTP:STATUS!
    answer [: JSON-ERROR-BODY ;] HTTP:JSON! ;
 
@@ -635,7 +624,7 @@ HTTP:MAX-WORKERS TYPED-BUFFER ERR-MESSAGE-N n
 
 
 \ An error hook that starts its answer and throws before finishing it. The
-\ worker catches the throw itself: the client is answered in plain text with
+\ connection's task catches the throw itself: the client is answered in plain text with
 \ the status it was owed and nothing of the header this hook added.
 variable RENDERS
 
@@ -646,58 +635,6 @@ variable RENDERS
    E-RENDER throw ;
 
 
-\ Every hook and the handler write one mark into the row of the worker they run
-\ in, which is the only storage a live task may write, so the order of a
-\ worker's own starts, requests and exits is read back from its row.
-HTTP:MAX-WORKERS constant SLOTS
-$10 constant TRACE-CAP
-
-$61 constant MARK-START-1         \ 'a'
-$62 constant MARK-START-2         \ 'b'
-$72 constant MARK-REQUEST         \ 'r'
-$74 constant MARK-THROWER         \ 't'
-$78 constant MARK-EXIT-1          \ 'x'
-$79 constant MARK-EXIT-2          \ 'y'
-$7A constant MARK-EXIT-THROWS     \ 'z'
-
-create TRACE-ROWS SLOTS TRACE-CAP * allot
-SLOTS TYPED-BUFFER TRACE-U n
-
-
-: TRACE-AT ( n -- ^u8 )
-   TRACE-CAP * TRACE-ROWS + ;
-
-
-: TRACE$ ( n -- str ) {: slot:n :}
-   slot TRACE-AT slot TRACE-U @ >str ;
-
-
-: TRACE+C ( n n -- ) {: byte:n slot:n :}
-   slot TRACE-U @ 1+ TRACE-CAP > if E-BOOM throw then
-   byte slot TRACE-AT slot TRACE-U @ + c!
-   slot TRACE-U @ 1+ slot TRACE-U ! ;
-
-
-: TRACE-RESET ( -- )
-   SLOTS 0 ?do 0 i TRACE-U ! loop ;
-
-
-: MARK ( n -- ) {: byte:n :}
-   byte HTTP:WORKER-SLOT TRACE+C ;
-
-
-: MARK-COUNT ( n n -- n ) {: slot:n byte:n :}
-   0
-   slot TRACE-U @ 0 ?do
-      slot TRACE-AT i + c@ byte = if 1+ then
-   loop ;
-
-
-: START-1 ( -- )   MARK-START-1 MARK ;
-: START-2 ( -- )   MARK-START-2 MARK ;
-: EXIT-1 ( -- )    MARK-EXIT-1 MARK ;
-: EXIT-2 ( -- )    MARK-EXIT-2 MARK ;
-
 variable PROBE-EXIT
 variable EXIT-HANDLE-CODE
 
@@ -707,37 +644,6 @@ variable EXIT-HANDLE-CODE
 : PROBE-EXIT-HANDLE ( -- )
    PROBE-EXIT @ 0= if exit then
    [: TRY-OLD-BODY ;] catch EXIT-HANDLE-CODE ! ;
-
-
-: EXIT-THROWS ( -- )
-   MARK-EXIT-THROWS MARK
-   E-EXIT-HOOK throw ;
-
-
-: ENTER-HOOK ( -- n )
-   MARK-THROWER MARK
-   1 THROWN atomic-add ;
-
-
-\ Mode 3 posts HOOK-READY whether entering threw or not, so RELEASE-HOOKS
-\ never waits forever, and holds at HOOK-GATE only once entered.
-: GATED-START ( -- )
-   [: ENTER-HOOK drop ;] [: HOOK-READY TASK:SIGNAL-SEM ;] finally
-   HOOK-GATE TASK:WAIT-SEM
-   1 HOOK-FINISHED atomic-add drop ;
-
-
-: HOOK-STATED$ ( -- str ) s" the start hook stated this" ;
-
-
-\ The active fixture changes between servers, while registration remains fixed.
-: START-THROWS ( -- )
-   HOOK-MODE @ 3 = if GATED-START exit then
-   ENTER-HOOK {: at:n :}
-   HOOK-MODE @ case
-      1 of at 0= if HOOK-STATED$ E-HOOK REASON:THROW then endof
-      2 of at 0= if E-HOOK throw else E-HOOK-OTHER throw then endof
-   endcase ;
 
 
 $2710 constant PARK-MS            \ far past every stop bound
@@ -753,11 +659,13 @@ $12C constant SHORT-GRACE-MS      \ the grace of a case that waits it out
    DEFAULT-GRACE-MS HTTP-TEST:STOP-GRACE! ;
 
 
-\ Never answers: the worker that takes this request is still inside the handler
-\ when the stop comes, parked in an AIO wait as a worker serving a slow peer
-\ is, which is the one thing a cooperative stop cannot wait out.
+\ Never answers: the task that takes this request is still inside the handler
+\ when the stop comes, parked in an AIO wait as a task serving a slow peer is,
+\ which is the one thing a cooperative stop cannot wait out. The task's exit
+\ cleanup probes the request's handle once the kill has unwound the request.
 : PARK ( HTTP:request HTTP:response -- ) {: asked:HTTP:request answer:HTTP:response :}
    asked 0 OLD-REQUEST !
+   [: PROBE-EXIT-HANDLE ;] TASK:SELF TASK:AT-EXIT
    1 PARKED !
    PARK-MS >MS AIO:TIMEOUT AIO:AWAIT
    MATCH AIO:outcome
@@ -775,27 +683,10 @@ $12C constant SHORT-GRACE-MS      \ the grace of a case that waits it out
    answer 200 HTTP:STATUS! ;
 
 
-: TRACE-BODY ( ^JSON:writer -- ^JSON:writer )
-   JSON:WRITE-OBJECT-START
-   s" trace" HTTP:WORKER-SLOT TRACE$ JSON:WRITE-FIELD-S
-   JSON:WRITE-OBJECT-END ;
-
-
-: TRACE ( HTTP:request HTTP:response -- ) {: asked:HTTP:request answer:HTTP:response :}
-   MARK-REQUEST MARK
-   answer 200 HTTP:STATUS!
-   answer [: TRACE-BODY ;] HTTP:JSON! ;
-
-
-: INSTALL-HOOKS ( -- )
-   [: START-1 ;] HTTP:ON-WORKER-START
-   [: START-2 ;] HTTP:ON-WORKER-START
-   [: EXIT-1 ;] HTTP:ON-WORKER-EXIT
-   [: EXIT-2 ;] HTTP:ON-WORKER-EXIT ;
-
-
-: ADD-START-HOOK ( -- )
-   [: START-1 ;] HTTP:ON-WORKER-START ;
+\ Notes whether the head was read from the late budget, then answers.
+: LATE-PING ( HTTP:request HTTP:response -- ) {: asked:HTTP:request answer:HTTP:response :}
+   HTTP-TEST:OWN-LATE-UNTAKEN? bool>n HEAD-UNTAKEN !
+   asked answer PING ;
 
 
 : ADD-ERROR-HOOK ( -- )
@@ -804,9 +695,9 @@ $12C constant SHORT-GRACE-MS      \ the grace of a case that waits it out
 
 : INSTALL-ROUTES ( -- )
    HTTP:ROUTES-RESET
-   s" GET" s" /api/trace" [: TRACE ;] HTTP:ROUTE
    s" GET" s" /api/ping" [: PING ;] HTTP:ROUTE
    s" GET" s" /api/twice" [: TWICE ;] HTTP:ROUTE
+   s" GET" s" /api/late-ping" [: LATE-PING ;] HTTP:ROUTE
    s" GET" s" /api/unauthorized" [: UNAUTHORIZED ;] HTTP:ROUTE
    s" GET" s" /api/unregistered" [: UNREGISTERED ;] HTTP:ROUTE
    s" GET" s" /api/unavailable" [: UNAVAILABLE ;] HTTP:ROUTE
@@ -1057,7 +948,7 @@ $12C constant SHORT-GRACE-MS      \ the grace of a case that waits it out
    REQ-RESET REQ+ REQ$ RAW-EXCHANGE ;
 
 
-$32 constant SPLIT-MS             \ long enough for the worker to read the first write
+$32 constant SPLIT-MS             \ long enough for the server to read the first write
 
 
 \ The pause makes the server read the request in two fills.
@@ -1507,7 +1398,7 @@ ERR-CAP SPAN-BUFFER: ERR-BUF
 \ the request id the fault is reported under.
 : REJECTION-CASES ( -- )
    s" GET" s" /api/nothing" FETCH 404 T=
-   s" not_found: no route answers this path (request r0-" BEGINS? TTRUE
+   s" not_found: no route answers this path (request r" BEGINS? TTRUE
    s" DELETE" s" /api/items/7" FETCH 405 T=
    s" method_not_allowed: " BEGINS? TTRUE
    s\" GET /api/nothing HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n" RAW-ONE
@@ -1534,12 +1425,12 @@ ERR-CAP SPAN-BUFFER: ERR-BUF
    s\" X-Kept: yes\r\n" HAS? TTRUE ;
 
 
-\ A handler that throws is answered 500 and its worker - the only one this
-\ server has - answers the next request whole.
+\ A handler that throws is answered 500 and the server answers the next
+\ request whole.
 : FAULT-CASE ( -- )
    0 BOOM-HITS !
    s" GET" s" /api/boom" FETCH 500 T=
-   s" internal: the handler did not finish this request (request r0-" BEGINS? TTRUE
+   s" internal: the handler did not finish this request (request r" BEGINS? TTRUE
    BOOM-HITS @ 1 T=
    s" GET" s" /api/ping" FETCH 200 T=
    0 BOOM-HITS !
@@ -1552,8 +1443,8 @@ ERR-CAP SPAN-BUFFER: ERR-BUF
    s" handler-fault" TRANSCRIBE ;
 
 
-\ A JSON body past 1 MiB arrives whole, and the worker answers the next
-\ request from a cleared writer.
+\ A JSON body past 1 MiB arrives whole, and the next request is answered
+\ whole.
 : BIG-ANSWER? ( str -- bool ) {: bytes:str :}
    bytes STR:LEN BIG-ANSWER-BYTES <> if false exit then
    bytes STR:DATA 8 >str S\" {\qbig\q:\q" STR:= 0= if false exit then
@@ -1591,7 +1482,7 @@ HB-TARGET-WINDOWS? 0= [if]
 
 
 \ A 64 MiB answer leaves the resident set where it was once its request has
-\ ended; the one worker serves the ping after that request.
+\ ended; the server serves the ping after that request.
 : HUGE-JSON-CASE ( -- )
    HUGE-VALUE-BYTES MEM:BYTES-ALLOC-LEN MEM:ALLOC-SPAN 0 HUGE-VALUE !
    0 HUGE-VALUE @ SPAN:$ STR:DATA {: value:^ :}
@@ -2157,7 +2048,7 @@ variable V6-TARGET
 
 
 \ One byte over the body limit is the request reader's own rejection: 413, and
-\ the worker takes the next request on a new connection.
+\ the server takes the next request on a new connection.
 : OVER-BODY-CASE ( -- )
    s\" POST /api/echo HTTP/1.1\r\nHost: x\r\nContent-Length: 1048577\r\n\r\n" RAW-ONE
    s" HTTP/1.1 413" BEGINS? TTRUE
@@ -2198,10 +2089,9 @@ variable V6-TARGET
 
 \ An odd configured limit catches exact and one-past comparisons for both
 \ framings. The body is read through a real TCP connection and returned through
-\ a borrowed BODY$ byte, so its mapping must live through SEND. The worker
-\ retires that request only after SEND returns, so the old handle is probed
-\ once the next exchange has closed: this server's one worker answers that only
-\ after it has finished with the first request.
+\ a borrowed BODY$ byte, so its mapping must live through SEND. The connection's
+\ task retires that request only after SEND returns; the old handle is probed
+\ once that connection has closed.
 : LARGE-CONTENT-CASE ( -- )
    0 LARGE-SPAN @ SPAN:$ s" /api/large-echo" POST-JSON 200 T=
    RES$ s"  " T$=
@@ -2271,7 +2161,7 @@ variable V6-TARGET
    [: 0 OLD-REQUEST @ HTTP:BODY$ drop ;] HTTP:E-HANDLE TTHROWSQ ;
 
 
-\ A partial body discarded on disconnect must leave its worker ready for
+\ A partial body discarded on disconnect must leave the server ready for
 \ another request.
 : LARGE-RECOVERY-CASE ( -- )
    LARGE-CHUNK-OPEN {: wrong:TCP4:connection :}
@@ -2296,7 +2186,7 @@ variable V6-TARGET
 
 
 \ Leading JSON whitespace forces the reader to traverse a grown body, then a
-\ small parsed request checks that no old bytes remain in the worker's slot.
+\ small parsed request checks that no old bytes remain in the connection's buffers.
 : LARGE-READER-CASE ( -- )
    32 0 LARGE-SPAN @ SPAN:FILL
    S\" {\qtext\q:\qok\q}" {: obj:str :}
@@ -2423,14 +2313,13 @@ $1388 constant STALL-BODY-MS      \ a body or head deadline far past a stop's ow
 $3E8 constant STALL-STOP-MS       \ how long a stop may take with a body or head read waiting
 
 
-\ A head its peer never finishes. The previous connection's input stays counted
-\ until the worker takes this one, so the wait is for exactly these bytes. The
-\ head's deadline is the idle one, set far off.
+\ A head its peer never finishes, on the only live connection, so the wait is
+\ for exactly these bytes. The head's deadline is the idle one, set far off.
 : STALLED-HEAD ( -- str ) s" GET /x HT" ;
 
 
 : STALLED-HEAD-STOP ( -- )
-   LOOPBACK 0 ONE-WORKER STALL-BODY-MS SERVE-ON
+   LOOPBACK 0 STALL-BODY-MS SERVE-ON
    RAW-OPEN {: part:TCP4:connection :}
    part STALLED-HEAD RAW-SEND
    [: HTTP-TEST:HEAD-TAKEN STALLED-HEAD STR:LEN = ;] TEST-WAIT:POLL
@@ -2444,14 +2333,12 @@ $3E8 constant STALL-STOP-MS       \ how long a stop may take with a body or head
    part TCP4:CLOSE DROP-TCP-STATUS ;
 
 
-\ Timeout and STOP can interrupt an allocated body. The same worker slot then
-\ serves a fresh request after timeout; a stop ends a body read and a head read
-\ its stalled peer holds at once, its deadline far off; a fresh pool serves
-\ after STOP.
+\ Timeout and STOP can interrupt an allocated body. A fresh request is served
+\ after timeout; a stop ends a body read and a head read its stalled peer holds
+\ at once, its deadline far off; a fresh server serves after STOP.
 : LARGE-INTERRUPTED-CASES ( -- )
-   TRACE-RESET
    1000 HTTP:BODY-TIMEOUT!
-   LOOPBACK 0 ONE-WORKER IDLE-MS SERVE-ON
+   LOOPBACK 0 IDLE-MS SERVE-ON
    RAW-OPEN {: late:TCP4:connection :}
    late LARGE-HALF
    late CLOSED-WITHIN? TTRUE
@@ -2460,7 +2347,7 @@ $3E8 constant STALL-STOP-MS       \ how long a stop may take with a body or head
    HTTP:STOP
    HTTP:KILLED-TASKS 0 T=
    STALL-BODY-MS HTTP:BODY-TIMEOUT!
-   LOOPBACK 0 ONE-WORKER IDLE-MS SERVE-ON
+   LOOPBACK 0 IDLE-MS SERVE-ON
    RAW-OPEN {: held:TCP4:connection :}
    held LARGE-HALF
    [: HTTP-TEST:BODY-TAKEN 0 > ;] TEST-WAIT:POLL
@@ -2473,25 +2360,23 @@ $3E8 constant STALL-STOP-MS       \ how long a stop may take with a body or head
    held CLOSED-WITHIN? TTRUE
    held TCP4:CLOSE DROP-TCP-STATUS
    STALLED-HEAD-STOP
-   TRACE-RESET
    HTTP:BODY-CAP LARGE-CAP T=
    HTTP:BODY-TIMEOUT STALL-BODY-MS T=
-   LOOPBACK 0 ONE-WORKER IDLE-MS SERVE-ON
+   LOOPBACK 0 IDLE-MS SERVE-ON
    s" GET" s" /api/ping" FETCH 200 T=
    HTTP:STOP
    HTTP:KILLED-TASKS 0 T=
    0 HTTP:BODY-TIMEOUT! ;
 
 
-\ A killed handler never reaches normal retirement. The exit hook
+\ A killed handler never reaches normal retirement. Its task's exit cleanup
 \ must see its saved handle retired before the body mapping is released.
 : LARGE-EXIT-HANDLE-CASE ( -- )
-   TRACE-RESET
    0 PARKED !
    0 EXIT-HANDLE-CODE !
    1 PROBE-EXIT !
    SHORT-GRACE
-   LOOPBACK 0 ONE-WORKER IDLE-MS SERVE-ON
+   LOOPBACK 0 IDLE-MS SERVE-ON
    RAW-OPEN {: held:TCP4:connection :}
    held s\" GET /api/park HTTP/1.1\r\nHost: x\r\n\r\n" RAW-SEND
    PARK-AWAIT
@@ -2503,39 +2388,33 @@ $3E8 constant STALL-STOP-MS       \ how long a stop may take with a body or head
 
 
 : LARGE-BODY-CASES ( -- )
-   TRACE-RESET
-   [: PROBE-EXIT-HANDLE ;] HTTP:ON-WORKER-EXIT
    HTTP:BODY-CAP $100000 T=
    [: -1 HTTP:BODY-CAP! ;] HTTP:E-CAPACITY TTHROWSQ
    LARGE-CAP HTTP:BODY-CAP!
    HTTP:BODY-CAP LARGE-CAP T=
    LARGE-CAP MEM:BYTES-ALLOC-LEN MEM:ALLOC-SPAN 0 LARGE-SPAN !
    32 0 LARGE-SPAN @ SPAN:FILL
-   LOOPBACK 0 ONE-WORKER LARGE-IDLE-MS SERVE-ON
+   LOOPBACK 0 LARGE-IDLE-MS SERVE-ON
    [: LARGE-CAP HTTP:BODY-CAP! ;] HTTP:E-STATE TTHROWSQ
    LARGE-CONTENT-CASE
    LARGE-CHUNK-CASE
    LARGE-PIPELINE-CASE
-   TRACE-RESET
    LARGE-RECOVERY-CASE
    LARGE-HANDLER-FAULT-CASE
    LARGE-READER-CASE
    HTTP:STOP
-   HTTP:ENDED-TASKS HTTP:TASK-TOTAL T=
    HTTP:KILLED-TASKS 0 T=
    LARGE-INTERRUPTED-CASES
    LARGE-EXIT-HANDLE-CASE
    0 LARGE-SPAN @ MEM:FREE-SPAN
    HTTP:BODY-CAP LARGE-CAP T=
    0 HTTP:BODY-CAP!
-   TRACE-RESET
-   LOOPBACK 0 ONE-WORKER IDLE-MS SERVE-ON
+   LOOPBACK 0 IDLE-MS SERVE-ON
    s"  " s" /api/echo" POST-JSON 413 T=
    s" " s" /api/echo" POST-JSON 200 T=
    RES$ S\" {\qbytes\q:0}" T$=
    HTTP:STOP
-   $100000 HTTP:BODY-CAP!
-   TRACE-RESET ;
+   $100000 HTTP:BODY-CAP! ;
 
 
 : REJECTED-ROUTE-CAP ( -- )
@@ -2575,7 +2454,7 @@ $3E8 constant STALL-STOP-MS       \ how long a stop may take with a body or head
 
 : KEEP-ALIVE-TIMEOUT-CASE ( -- )
    s" a kept answer states the idle in whole seconds" T-LABEL
-   LOOPBACK 0 ONE-WORKER PART-IDLE-MS SERVE-ON
+   LOOPBACK 0 PART-IDLE-MS SERVE-ON
    REQ-RESET
    s\" GET /api/ping HTTP/1.1\r\nHost: x\r\n\r\n" REQ+
    s\" GET /api/ping HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n" REQ+
@@ -2583,24 +2462,22 @@ $3E8 constant STALL-STOP-MS       \ how long a stop may take with a body or head
    RESPONSES 2 T=
    S\" Connection: keep-alive\r\nKeep-Alive: timeout=2\r\n" HAS? TTRUE
    HTTP:STOP
-   HTTP:KILLED-TASKS 0 T=
-   TRACE-RESET ;
+   HTTP:KILLED-TASKS 0 T= ;
 
 
-\ The default is set after registration. One worker and one server answer all
-\ cases; a rejection without body bytes must arrive before its body timeout.
+\ The default is set after registration. One server answers all cases;
+\ a rejection without body bytes must arrive before its body timeout.
 : ROUTE-CAP-CASES ( -- )
    [: REJECTED-ROUTE-CAP ;] HTTP:E-CAPACITY TTHROWSQ
    4 HTTP:BODY-CAP!
-   LOOPBACK 0 ONE-WORKER IDLE-MS SERVE-ON
+   LOOPBACK 0 IDLE-MS SERVE-ON
    CAP-DEFAULT-CASE
    CAP-EXPLICIT-CASE
    CAP-FRAMING-CASE
    CAP-ROUTING-CASE
    HTTP:STOP
    HTTP:KILLED-TASKS 0 T=
-   $100000 HTTP:BODY-CAP!
-   TRACE-RESET ;
+   $100000 HTTP:BODY-CAP! ;
 
 
 \ Headers and idle keep-alive use START's short deadline. A configured body
@@ -2616,7 +2493,7 @@ $3E8 constant STALL-STOP-MS       \ how long a stop may take with a body or head
    [: $80000000 HTTP:BODY-TIMEOUT! ;] HTTP:E-CAPACITY TTHROWSQ
    HTTP:BODY-TIMEOUT $7FFFFFFF T=
    0 HTTP:BODY-TIMEOUT!
-   LOOPBACK 0 ONE-WORKER 200 SERVE-ON
+   LOOPBACK 0 200 SERVE-ON
    RAW-OPEN {: old:TCP4:connection :}
    old s\" POST /api/echo HTTP/1.1\r\nHost: x\r\nContent-Length: 2\r\n\r\n" RAW-SEND
    300 >MS TASK:SLEEP
@@ -2627,7 +2504,7 @@ $3E8 constant STALL-STOP-MS       \ how long a stop may take with a body or head
    s" separate body deadline" T-LABEL
    1000 HTTP:BODY-TIMEOUT!
    HTTP:BODY-TIMEOUT 1000 T=
-   LOOPBACK 0 ONE-WORKER 200 SERVE-ON
+   LOOPBACK 0 200 SERVE-ON
    [: -1 HTTP:BODY-TIMEOUT! ;] HTTP:E-STATE TTHROWSQ
    HTTP:BODY-TIMEOUT 1000 T=
    RAW-OPEN {: delayed:TCP4:connection :}
@@ -2664,7 +2541,7 @@ $3E8 constant STALL-STOP-MS       \ how long a stop may take with a body or head
    late TCP4:CLOSE DROP-TCP-STATUS
    s" HTTP/1.1 200 OK" BEGINS? TTRUE
    S\" {\qbytes\q:2}" HAS? TTRUE
-   s" idle client releases worker" T-LABEL
+   s" an idle kept connection holds up no other peer" T-LABEL
    s" GET" s" /api/ping" FETCH 200 T=
    RAW-OPEN {: idle:TCP4:connection :}
    idle s\" GET /api/ping HTTP/1.1\r\nHost: x\r\n\r\n" RAW-SEND
@@ -2681,11 +2558,11 @@ $3E8 constant STALL-STOP-MS       \ how long a stop may take with a body or head
 
 
 false [if] \ off until dot habu-add-the-checks-a49d054d
-\ The error reply must describe the connection the worker closes.
+\ The error reply must describe the connection the server closes.
 : READ-FAULT-CASE ( -- )
    1 HTTP:TEST-READ-FAULT !
    [: HTTP:TEST-READ-FAULT-START ;] HTTP:ON-WORKER-START
-   LOOPBACK 0 ONE-WORKER IDLE-MS SERVE-ON
+   LOOPBACK 0 IDLE-MS SERVE-ON
    s\" GET /api/ping HTTP/1.1\r\nHost: x\r\n\r\n" RAW-ONE
    s" HTTP/1.1 500" BEGINS? TTRUE
    s" Connection: close" HAS? TTRUE
@@ -2728,14 +2605,13 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
    conn S\" {\qservice\q:\qhttp-test\q}" RAW-COLLECT TTRUE ;
 
 
-\ The server's one worker parks a connection kept alive once it has answered
-\ it, so another peer is served next; the parked one's next request, sent
-\ after that, is answered.
-: PARKED-REQUEST-CASE ( -- )
+\ A connection kept alive waits for its next request on its own task while
+\ another peer is served; its next request, sent after that, is answered.
+: KEPT-REQUEST-CASE ( -- )
    RAW-OPEN {: kept:TCP4:connection :}
    kept PING-KEPT
    s" GET" s" /api/ping" FETCH 200 T=
-   s" a parked connection's next request is answered" T-LABEL
+   s" a kept connection's next request is answered" T-LABEL
    kept s\" GET /api/items/7 HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n" RAW-SEND
    kept S\" {\qid\q:\q7\q" RAW-COLLECT TTRUE
    kept TCP4:CLOSE DROP-TCP-STATUS ;
@@ -2746,27 +2622,28 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
 
 
 \ ROUTED? turns false once the head's deadline has started. IDLE-MS past that,
-\ the worker has read nothing, and with AIO-LOCK held its next read waits on a
+\ the task has read nothing, and with AIO-LOCK held its next read waits on a
 \ POLL, so the head sent now is queued when it first reads past the deadline.
 : STALL-PAST-DEADLINE ( TCP4:connection -- )
    {: conn:TCP4:connection :}
    [: HTTP-TEST:ROUTED? 0= ;] TEST-WAIT:POLL
    mono-ns IDLE-MS NS-PER-MS * +
    [: dup mono-ns < ;] TEST-WAIT:POLL drop
-   conn PING-CLOSE$ RAW-SEND ;
+   conn s\" GET /api/late-ping HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n" RAW-SEND ;
 
 
-\ The lock is taken before the connection opens, so the worker reads nothing of
+\ The lock is taken before the connection opens, so its task reads nothing of
 \ it until the head's deadline has passed; the late budget then takes the head.
 : LATE-HEAD-CASE ( -- )
    PING-CLOSE$ RAW-ONE
    [: HTTP-TEST:QUIET? ;] TEST-WAIT:POLL
+   -1 HEAD-UNTAKEN !
    HTTP-TEST:AIO-HOLD
    RAW-OPEN {: late:TCP4:connection :}
    [: late STALL-PAST-DEADLINE ;] [: HTTP-TEST:AIO-FREE ;] finally
    s" a head queued when its deadline has passed is served from the late budget" T-LABEL
    late S\" {\qservice\q:\qhttp-test\q}" RAW-COLLECT TTRUE
-   HTTP-TEST:LATE-UNTAKEN? TFALSE
+   HEAD-UNTAKEN @ 0 T=
    late TCP4:CLOSE DROP-TCP-STATUS ;
 
 
@@ -2789,7 +2666,7 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
 
 
 \ A body that throws with its writer open leaves nothing behind: the same
-\ worker, on the same connection, answers the next request with its whole body.
+\ connection answers the next request with its whole body.
 : WRITER-RECOVERY-CASE ( -- )
    REQ-RESET
    s\" GET /api/boom-json HTTP/1.1\r\nHost: x\r\n\r\n" REQ+
@@ -2815,16 +2692,9 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
    3 s" split-head-3" SPLIT-PING ;
 
 
-\ Installing a hook or a rule on a running server is rejected, because every
-\ worker already started would miss it.
+\ Installing an error hook on a running server is rejected: a server is set up
+\ only while none runs.
 : HOOK-LIVE-CASES ( -- )
-   s" GET" s" /api/trace" FETCH 200 T=
-   S\" {\qtrace\q:\qabr" HAS? TTRUE
-   s" GET" s" /api/trace" FETCH 200 T=
-   S\" {\qtrace\q:\qabr" HAS? TTRUE
-   s" GET" s" /api/trace" FETCH 200 T=
-   S\" {\qtrace\q:\qabr" HAS? TTRUE
-   [: ADD-START-HOOK ;] HTTP:E-STATE TTHROWSQ
    [: ADD-ERROR-HOOK ;] HTTP:E-STATE TTHROWSQ ;
 
 
@@ -2879,8 +2749,8 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
    HTTP:ROUTES-RESET ;
 
 
-\ The one worker retires the kept request before it reads the next, so both the
-\ check route and this task find the kept handle no longer served.
+\ The connection's task retires the kept request before it reads the next, so
+\ both the check route and this task find the kept handle no longer served.
 : SERVING-CASE ( -- )
    s" GET" s" /api/serving-keep" FETCH 200 T=
    RES$ S\" {\qown\q:true}" T$=
@@ -2889,26 +2759,10 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
    0 OLD-REQUEST @ HTTP:SERVING? TFALSE ;
 
 
-\ Read after STOP, when every worker has ended: each worker ran both start hooks
-\ once in order and both exit hooks once in reverse.
-: HOOK-TRACE-CASES ( -- )
-   0
-   ONE-WORKER 0 ?do
-      i TRACE$ s" ab" STR:STARTS-WITH? TTRUE
-      i TRACE$ s" yx" STR:ENDS-WITH? TTRUE
-      i MARK-START-1 MARK-COUNT 1 T=
-      i MARK-START-2 MARK-COUNT 1 T=
-      i MARK-EXIT-1 MARK-COUNT 1 T=
-      i MARK-EXIT-2 MARK-COUNT 1 T=
-      i MARK-REQUEST MARK-COUNT +
-   loop
-   3 T= ;
-
-
 : POLICY-CASES ( -- )
    INSTALL-POLICY
    ROOT$ HTTP:STATIC-ROOT
-   LOOPBACK 0 ONE-WORKER IDLE-MS SERVE-ON
+   LOOPBACK 0 IDLE-MS SERVE-ON
    s" GET" s" /api/nothing" FETCH 404 T=
    RES$ S\" {\qcode\q:\qnot_found\q,\qmessage\q:\qno route answers this path\q,\qrequest_id\q:\qr0-1\q}" T$=
    s" GET" s" /items/42" FETCH 200 T=
@@ -2935,12 +2789,11 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
    HTTP-TEST:STOP-MARGIN-MS + 1000 + ;
 
 
-: PARKED-WORKER-CASE ( -- )
-   TRACE-RESET
+: PARKED-HANDLER-CASE ( -- )
    0 PARKED !
    ROOT$ HTTP:STATIC-ROOT
    SHORT-GRACE
-   LOOPBACK 0 TWO-WORKERS IDLE-MS SERVE-ON
+   LOOPBACK 0 IDLE-MS SERVE-ON
    RAW-OPEN {: held:TCP4:connection :}
    REQ-RESET
    s\" GET /api/park HTTP/1.1\r\nHost: x\r\n\r\n" REQ+
@@ -2954,28 +2807,24 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
    took STOP-CEILING-MS NS-PER-MS * < TTRUE
    HTTP:RUNNING? TFALSE
    HTTP:KILLED-TASKS 1 T=
-   HTTP:ENDED-TASKS HTTP:TASK-TOTAL 1- T=
    held CLOSED-WITHIN? TTRUE
    held TCP4:CLOSE DROP-TCP-STATUS
-   TRACE-RESET
-   LOOPBACK 0 TWO-WORKERS IDLE-MS SERVE-ON
+   LOOPBACK 0 IDLE-MS SERVE-ON
    s\" GET /api/version HTTP/1.0\r\nHost: x\r\n\r\n"
    S\" {\qversion\q:\qHTTP/1.0\q}" RAW-ASK TTRUE
    s" HTTP/1.1 200 OK" BEGINS? TTRUE
    HTTP:STOP
    HTTP:KILLED-TASKS 0 T=
-   HTTP:ENDED-TASKS HTTP:TASK-TOTAL T=
    DEFAULT-GRACE ;
 
 
 $3E8 constant IDLE-STOP-MS        \ accept wait and slack: LARGE-IDLE-MS / 5
 
 
-\ A connection its peer keeps open, parked under an idle bound far past the
-\ stop's, is closed by STOP as the listener leaves.
+\ A connection its peer keeps open, waiting under an idle bound far past the
+\ stop's, is closed by STOP.
 : IDLE-STOP-CASE ( -- )
-   TRACE-RESET
-   LOOPBACK 0 ONE-WORKER LARGE-IDLE-MS SERVE-ON
+   LOOPBACK 0 LARGE-IDLE-MS SERVE-ON
    RAW-OPEN {: held:TCP4:connection :}
    REQ-RESET
    s\" GET /api/ping HTTP/1.1\r\nHost: x\r\n\r\n" REQ+
@@ -2983,15 +2832,15 @@ $3E8 constant IDLE-STOP-MS        \ accept wait and slack: LARGE-IDLE-MS / 5
    held S\" {\qservice\q:\qhttp-test\q}" RAW-COLLECT TTRUE
    mono-ns {: began:n :}
    HTTP:STOP
-   s" STOP closes a parked connection within its bound" T-LABEL
+   s" STOP closes an idle kept connection within its bound" T-LABEL
    mono-ns began - IDLE-STOP-MS NS-PER-MS * < TTRUE
    HTTP:KILLED-TASKS 0 T=
-   HTTP:ENDED-TASKS HTTP:TASK-TOTAL T=
    held CLOSED-WITHIN? TTRUE
    held TCP4:CLOSE DROP-TCP-STATUS ;
 
 
-HTTP-TEST:ROWS TYPED-BUFFER KEPT-CONN TCP4:connection
+$41 constant KEPT-COUNT            \ connections kept open at once
+KEPT-COUNT TYPED-BUFFER KEPT-CONN TCP4:connection
 
 
 : KEEP-ONE ( n -- ) {: at:n :}
@@ -3000,26 +2849,22 @@ HTTP-TEST:ROWS TYPED-BUFFER KEPT-CONN TCP4:connection
    conn PING-KEPT ;
 
 
-\ Its own server: one worker parks the rows in order, and an idle bound far past
-\ the case's keeps them parked while one more keep-alive request is answered.
-: FULL-PARKING-CASE ( -- )
-   TRACE-RESET
-   LOOPBACK 0 ONE-WORKER LARGE-IDLE-MS SERVE-ON
-   HTTP-TEST:ROWS 0 ?do i KEEP-ONE loop
-   RAW-OPEN {: late:TCP4:connection :}
-   late PING-KEPT
-   s" a keep-alive answer with no parking row closes" T-LABEL
-   s" Connection: close" HAS? TTRUE
-   late CLOSED-WITHIN? TTRUE
-   late TCP4:CLOSE DROP-TCP-STATUS
-   s" and a parked connection still answers" T-LABEL
-   0 KEPT-CONN @ PING-KEPT
+\ Its own server: each kept connection waits on its own task, under an idle
+\ bound far past the case's, and every one of them answers again.
+: MANY-KEPT-CASE ( -- )
+   LOOPBACK 0 LARGE-IDLE-MS SERVE-ON
+   KEPT-COUNT 0 ?do i KEEP-ONE loop
+   s" every kept connection stays open" T-LABEL
+   s" Connection: keep-alive" HAS? TTRUE
+   s" and answers its next request" T-LABEL
+   KEPT-COUNT 0 ?do i KEPT-CONN @ PING-KEPT loop
    HTTP:STOP
    HTTP:KILLED-TASKS 0 T=
-   HTTP-TEST:ROWS 0 ?do i KEPT-CONN @ TCP4:CLOSE DROP-TCP-STATUS loop ;
+   KEPT-COUNT 0 ?do i KEPT-CONN @ TCP4:CLOSE DROP-TCP-STATUS loop ;
 
 
-HTTP-TEST:FILLED TYPED-BUFFER QUEUED-CONN TCP4:connection
+$40 constant PEERS                 \ idle peers beside a handler that never answers
+PEERS TYPED-BUFFER PEER-CONN TCP4:connection
 variable OPENED
 
 
@@ -3032,17 +2877,17 @@ variable OPENED
 : PEER-OPEN ( -- )
    LOOPBACK TCP4:ADDRESS HTTP:PORT TCP4:PORT TCP4:CONNECT
    MATCH TCP4:connect-result
-      connected OF OPENED @ QUEUED-CONN ! 1 OPENED +! ENDOF
+      connected OF OPENED @ PEER-CONN ! 1 OPENED +! ENDOF
       failed OF drop ENDOF
    ;MATCH ;
 
 
 \ Each peer opens once the listener has taken the one before: back to back they
-\ would overflow the listen backlog, and the kernel may reset the peers past it.
-: QUEUE-PEERS ( -- )
+\ could overflow the kernel's listen backlog, which may reset the peers past it.
+: OPEN-PEERS ( -- )
    0 OPENED !
    HTTP-TEST:TAKEN {: before:n :}
-   HTTP-TEST:FILLED 0 ?do
+   PEERS 0 ?do
       PEER-OPEN
       before OPENED @ + TAKEN-AWAIT
    loop ;
@@ -3050,40 +2895,34 @@ variable OPENED
 
 : CLOSED-PEERS ( -- n )
    0
-   OPENED @ 0 ?do i QUEUED-CONN @ CLOSED-WITHIN? if 1+ then loop ;
+   OPENED @ 0 ?do i PEER-CONN @ CLOSED-WITHIN? if 1+ then loop ;
 
 
 : DROP-PEERS ( -- )
-   OPENED @ 0 ?do i QUEUED-CONN @ TCP4:CLOSE DROP-TCP-STATUS loop ;
+   OPENED @ 0 ?do i PEER-CONN @ TCP4:CLOSE DROP-TCP-STATUS loop ;
 
 
-\ The trace rows the inherited hooks mark are emptied first.
-: FULL-QUEUE-CASE ( -- )
-   TRACE-RESET
+\ Peers that send nothing each wait on a task of their own while a handler
+\ never answers; a stop ends them all within its bound and kills the handler.
+: HELD-WITH-PEERS-CASE ( -- )
    0 PARKED !
    SHORT-GRACE
-   LOOPBACK 0 ONE-WORKER IDLE-MS SERVE-ON
+   LOOPBACK 0 IDLE-MS SERVE-ON
    RAW-OPEN {: held:TCP4:connection :}
    REQ-RESET
    s\" GET /api/park HTTP/1.1\r\nHost: x\r\n\r\n" REQ+
    held REQ$ RAW-SEND
    PARK-AWAIT
-   s" the listener takes every peer, the last one past a full queue" T-LABEL
-   QUEUE-PEERS
-   OPENED @ HTTP-TEST:FILLED T=
-   \ The listener counts a peer taken before it queues it, so once it has
-   \ taken the last, it has queued every one before.
-   s" QUEUED counts the peers the full queue holds" T-LABEL
-   HTTP:QUEUED HTTP-TEST:FILLED 1- T=
+   s" the listener takes every peer while a handler holds its task" T-LABEL
+   OPEN-PEERS
+   OPENED @ PEERS T=
    mono-ns {: began:n :}
    HTTP:STOP
-   s" a stop with the job queue full ends within its bound" T-LABEL
+   s" a stop with a held handler and idle peers ends within its bound" T-LABEL
    mono-ns began - STOP-CEILING-MS NS-PER-MS * < TTRUE
    HTTP:KILLED-TASKS 1 T=
-   HTTP:ENDED-TASKS HTTP:TASK-TOTAL 1- T=
-   HTTP:QUEUED 0 T=
-   s" and every queued peer reads the end of its stream" T-LABEL
-   CLOSED-PEERS HTTP-TEST:FILLED T=
+   s" and every peer reads the end of its stream" T-LABEL
+   CLOSED-PEERS PEERS T=
    held CLOSED-WITHIN? TTRUE
    held TCP4:CLOSE DROP-TCP-STATUS
    DROP-PEERS
@@ -3119,7 +2958,7 @@ TASK:MIN-STACK TASK:TASK SENDER-TASK
 \ A peer that reads its answer to the end of the stream and then keeps sending
 \ is read until the linger deadline and no longer.
 : SENDING-PEER-CASE ( -- )
-   LOOPBACK 0 ONE-WORKER IDLE-MS SERVE-ON
+   LOOPBACK 0 IDLE-MS SERVE-ON
    RAW-OPEN {: conn:TCP4:connection :}
    conn 0 SENDER-CONN !
    REQ-RESET
@@ -3130,7 +2969,7 @@ TASK:MIN-STACK TASK:TASK SENDER-TASK
    [: CHUNK-BUF CHUNK-BYTES >str KEEP-SENDING ;] SENDER-TASK TASK:ACTIVATE
    SEND-ON-MS >MS TASK:SLEEP
    HTTP:STOP
-   s" the lingering worker ended itself" T-LABEL
+   s" the lingering task ended itself" T-LABEL
    HTTP:KILLED-TASKS 0 T=
    SENDER-TASK TASK-AWAIT
    SENDER-TASK TASK:KILL
@@ -3145,15 +2984,23 @@ $BB8 constant FLOOD-MARGIN-MS
 variable FLOOD-ENTERED            \ mono-ns as the flood's handler starts
 variable FLOOD-GO
 variable LOCK-HELD
-variable EXIT-UNTAKEN             \ nonzero: the last worker to exit took no late budget
+variable EXIT-UNTAKEN             \ nonzero: the second flood's task took no late budget
+variable NOTE-EXIT                \ nonzero: the flood's handler registers NOTE-LATE
 TASK:MIN-STACK TASK:TASK FLOOD-TASK
 TASK:MIN-STACK TASK:TASK HOLD-TASK
+
+
+\ An exit cleanup of the second flood's task, run while it still holds its
+\ record.
+: NOTE-LATE ( -- )
+   HTTP-TEST:OWN-LATE-UNTAKEN? bool>n EXIT-UNTAKEN ! ;
 
 
 \ Reads its body only once FLOOD-GO is set, so a held AIO-LOCK stalls that
 \ read at its first fill, before it reads from the socket.
 : FLOOD-READ ( HTTP:request HTTP:response -- )
    {: asked:HTTP:request answer:HTTP:response :}
+   NOTE-EXIT @ 0<> if [: NOTE-LATE ;] TASK:SELF TASK:AT-EXIT then
    mono-ns FLOOD-ENTERED !
    [: FLOOD-GO @ 0<> ;] TEST-WAIT:POLL
    asked answer ECHO ;
@@ -3169,7 +3016,7 @@ TASK:MIN-STACK TASK:TASK HOLD-TASK
    [: [: HTTP:STOPPING? ;] TEST-WAIT:POLL ;] [: HTTP-TEST:AIO-FREE ;] finally ;
 
 
-\ Waits until the flooding peer has ended, which the worker's close does, then
+\ Waits until the flooding peer has ended, which the server's close does, then
 \ asserts the end came within the deadline and one buffer's parse of began.
 : FLOOD-AWAIT ( n -- ) {: began:n :}
    FLOOD-TASK [: dup TASK:DONE? ;] TEST-WAIT:POLL drop
@@ -3189,7 +3036,7 @@ TASK:MIN-STACK TASK:TASK HOLD-TASK
 
 
 \ Opens a connection and floods it: a chunked head, then FLOOD-TASK writing
-\ chunk lines faster than the worker reads, each carrying FLOOD-EXTENSION bytes
+\ chunk lines faster than the server reads, each carrying FLOOD-EXTENSION bytes
 \ of extension and one byte of data, so neither the body cap nor the window ends
 \ the request.
 : FLOOD ( -- TCP4:connection n )
@@ -3201,30 +3048,26 @@ TASK:MIN-STACK TASK:TASK HOLD-TASK
    conn began ;
 
 
-\ Each worker's exit hook, run while the worker still holds its record.
-: NOTE-LATE ( -- )
-   HTTP-TEST:OWN-LATE-UNTAKEN? bool>n EXIT-UNTAKEN ! ;
-
-
-\ The second flood, stalled past its deadline, ends at the stop: its worker
+\ The second flood, stalled past its deadline, ends at the stop: its task
 \ ends itself, reads nothing late and closes with no answer.
 : FLOOD-CASE ( -- )
    FLOOD-ROUTE
    0 EXIT-UNTAKEN !
-   [: NOTE-LATE ;] HTTP:ON-WORKER-EXIT
-   LOOPBACK 0 ONE-WORKER FLOOD-IDLE-MS SERVE-ON
+   0 NOTE-EXIT !
+   LOOPBACK 0 FLOOD-IDLE-MS SERVE-ON
    REQ-RESET
    s" 1;" REQ+
    [char] a FLOOD-EXTENSION REQ-FILL
    s\" \r\nx\r\n" REQ+
    1 FLOOD-GO !
    FLOOD {: first:TCP4:connection began:n :}
-   s" the flooded worker closes once it has read what arrived by its deadline" T-LABEL
+   s" the flooded connection closes once it has read what arrived by its deadline" T-LABEL
    began FLOOD-AWAIT
    first TCP4:CLOSE DROP-TCP-STATUS
    0 FLOOD-GO !
    0 FLOOD-ENTERED !
    0 LOCK-HELD !
+   1 NOTE-EXIT !
    FLOOD drop {: second:TCP4:connection :}
    STALL-LATE
    HTTP:STOP
@@ -3240,32 +3083,21 @@ TASK:MIN-STACK TASK:TASK HOLD-TASK
    second TCP4:CLOSE DROP-TCP-STATUS ;
 
 
-\ Every activated worker runs its exit hooks before the failed START throws.
-: FAILED-TRACE ( -- )
-   TWO-WORKERS 0 ?do
-      i TRACE$ s" abt" STR:STARTS-WITH? TTRUE
-      i TRACE$ s" zyx" STR:ENDS-WITH? TTRUE
-      i MARK-REQUEST MARK-COUNT 0 T=
-      i MARK-EXIT-1 MARK-COUNT 1 T=
-      i MARK-EXIT-2 MARK-COUNT 1 T=
-   loop ;
-
-
-: START-TWO ( -- )
-   LOOPBACK 0 TWO-WORKERS IDLE-MS SERVE-ON ;
+: START-ANY-PORT ( -- )
+   LOOPBACK 0 IDLE-MS SERVE-ON ;
 
 
 : START-SAME-PORT ( -- )
-   LOOPBACK FAILED-PORT @ TWO-WORKERS IDLE-MS SERVE-ON ;
+   LOOPBACK FAILED-PORT @ IDLE-MS SERVE-ON ;
 
 
-\ Setup can fail after the queue opens. The failed start must release it and
-\ its static tree, leaving the same port usable without a half-open pool.
+\ Setup can fail after the waker opens. The failed start must release it and
+\ its static tree, leaving the same port usable.
 : SETUP-REJECTION-CASE ( -- )
    1000 HTTP:BODY-TIMEOUT!
    ROOT$ HTTP:STATIC-ROOT
    HTTP:TEST-PREOPEN
-   [: START-TWO ;] E-TASK-SEM-STATE TTHROWSQ
+   [: START-ANY-PORT ;] E-TASK-SEM-STATE TTHROWSQ
    HTTP:RUNNING? TFALSE
    HTTP:BODY-TIMEOUT 1000 T=
    HTTP:STATIC-COUNT 0 T=
@@ -3276,101 +3108,24 @@ TASK:MIN-STACK TASK:TASK HOLD-TASK
    HTTP:RUNNING? TTRUE
    s" GET" s" /api/ping" FETCH 200 T=
    HTTP:STOP
-   HTTP:ENDED-TASKS HTTP:TASK-TOTAL T=
    HTTP:KILLED-TASKS 0 T=
    HTTP:BODY-TIMEOUT 1000 T=
    0 HTTP:BODY-TIMEOUT! ;
 
 
-\ An exit hook that throws, run first as the last registered, stops no earlier
-\ hook in either worker; START throws the start hook's code with its text.
-: THROWING-HOOK-CASE ( -- )
-   TRACE-RESET
-   0 THROWN !
-   1 HOOK-MODE !
-   [: START-THROWS ;] HTTP:ON-WORKER-START
-   [: EXIT-THROWS ;] HTTP:ON-WORKER-EXIT
-   ROOT$ HTTP:STATIC-ROOT
-   [: START-TWO ;] E-HOOK TTHROWSQ
-   E-HOOK REASON:TEXT$ HOOK-STATED$ T$=
-   HTTP:RUNNING? TFALSE
-   THROWN @ TWO-WORKERS T=
-   HTTP:ENDED-TASKS 1 T=
-   FAILED-TRACE
-   HTTP:PORT FAILED-PORT !
-   TRACE-RESET
-   0 THROWN !
-   2 HOOK-MODE !
-   ROOT$ HTTP:STATIC-ROOT
-   [: START-SAME-PORT ;] catch {: code:n :}
-   code E-HOOK = code E-HOOK-OTHER = or TTRUE
-   HTTP:RUNNING? TFALSE
-   THROWN @ TWO-WORKERS T=
-   FAILED-TRACE
-   TRACE-RESET
-   0 THROWN !
-   0 HOOK-MODE !
-   ROOT$ HTTP:STATIC-ROOT
-   START-SAME-PORT
-   HTTP:RUNNING? TTRUE
-   s" GET" s" /api/trace" FETCH 200 T=
-   RES$ S\" {\qtrace\q:\qabtr\q}" T$=
-   HTTP:STOP
-   HTTP:RUNNING? TFALSE
-   HTTP:ENDED-TASKS HTTP:TASK-TOTAL T=
-   HTTP:KILLED-TASKS 0 T= ;
-
-
-: RELEASE-HOOKS ( -- )
-   HOOK-READY TASK:WAIT-SEM
-   HOOK-READY TASK:WAIT-SEM
-   50 >MS TASK:SLEEP
-   START-DONE atomic@ START-OBSERVED !
-   HOOK-GATE TASK:SIGNAL-SEM
-   HOOK-GATE TASK:SIGNAL-SEM ;
-
-
-: DROP-RELEASER-RESULT ( result<n,n> -- )
+: DROP-OPENER-RESULT ( result<n,n> -- )
    MATCH result
       ok OF drop E-BOOM throw ENDOF
       err OF E-TASK-NO-RESULT <> if E-BOOM throw then ENDOF
    ;MATCH ;
 
 
-\ The starter cannot return while either worker is held in its start hook.
-: GATED-HOOK-CASE ( -- )
-   TRACE-RESET
-   0 THROWN !
-   0 HOOK-FINISHED !
-   3 HOOK-MODE !
-   0 START-DONE atomic!
-   1 START-OBSERVED !
-   0 HOOK-READY TASK:SEMAPHORE-INIT
-   0 HOOK-GATE TASK:SEMAPHORE-INIT
-   ROOT$ HTTP:STATIC-ROOT
-   [: RELEASE-HOOKS ;] HOOK-RELEASER TASK:ACTIVATE
-   START-TWO
-   1 START-DONE atomic!
-   HOOK-RELEASER TASK:JOIN DROP-RELEASER-RESULT
-   START-OBSERVED @ 0 T=
-   HTTP:RUNNING? TTRUE
-   THROWN @ TWO-WORKERS T=
-   HOOK-FINISHED @ TWO-WORKERS T=
-   s" GET" s" /api/trace" FETCH 200 T=
-   HTTP:STOP
-   HTTP:RUNNING? TFALSE
-   HTTP:ENDED-TASKS HTTP:TASK-TOTAL T=
-   HTTP:KILLED-TASKS 0 T=
-   HOOK-READY TASK:SEMAPHORE-DESTROY
-   HOOK-GATE TASK:SEMAPHORE-DESTROY ;
-
-
 \ An idle bound past what a deadline's nanoseconds hold still lets STOP wait out
-\ a worker held in its handler until the stop is raised.
+\ a task held in its handler until the stop is raised.
 : SATURATED-STOP-CASE ( -- )
    0 PARKED !
    0 GATE TASK:SEMAPHORE-INIT
-   LOOPBACK 0 ONE-WORKER 9223372036854 SERVE-ON
+   LOOPBACK 0 9223372036854 SERVE-ON
    RAW-OPEN {: gated:TCP4:connection :}
    gated s\" GET /api/gate HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n" RAW-SEND
    PARK-AWAIT
@@ -3379,25 +3134,25 @@ TASK:MIN-STACK TASK:TASK HOLD-TASK
    HTTP:STOP
    HTTP:RUNNING? TFALSE
    HTTP:KILLED-TASKS 0 T=
-   GATE-OPENER TASK:JOIN DROP-RELEASER-RESULT
+   GATE-OPENER TASK:JOIN DROP-OPENER-RESULT
    gated TCP4:CLOSE DROP-TCP-STATUS
    GATE TASK:SEMAPHORE-DESTROY ;
 
 
 : ERROR-HOOK-SERVER ( -- )
-   LOOPBACK 0 ONE-WORKER IDLE-MS SERVE-ON
+   LOOPBACK 0 IDLE-MS SERVE-ON
    s\" GET\r\nHost: x\r\n\r\n"
    s" error_hook: the error hook did not finish this answer (request r0-1)" RAW-ASK TTRUE
    s" HTTP/1.1 400 Bad Request" BEGINS? TTRUE
    s" Content-Type: text/plain; charset=utf-8" HAS? TTRUE
    s" X-Hook" HAS? TFALSE
    s\" GET /api/boom HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n"
-   s" error_hook: the error hook did not finish this answer (request r0-2)" RAW-ASK TTRUE
+   s" error_hook: the error hook did not finish this answer (request r1-1)" RAW-ASK TTRUE
    s" HTTP/1.1 500 Internal Server Error" BEGINS? TTRUE
    s\" GET /api/ping HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n"
    S\" {\qservice\q:\qhttp-test\q}" RAW-ASK TTRUE
    s\" POST /api/tiny HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n4\r\nabcd\r\n0\r\n\r\n"
-   s" error_hook: the error hook did not finish this answer (request r0-4)" RAW-ASK TTRUE
+   s" error_hook: the error hook did not finish this answer (request r3-1)" RAW-ASK TTRUE
    s" HTTP/1.1 413" BEGINS? TTRUE
    HTTP:STOP ;
 
@@ -3406,21 +3161,19 @@ TASK:MIN-STACK TASK:TASK HOLD-TASK
 \ alone: the hook runs once for it and no fault is logged.
 : ERROR-HOOK-CASE ( -- )
    s" the error hook runs once per failure and each fault is logged" T-LABEL
-   TRACE-RESET
    0 RENDERS !
    [: RENDER-THROWS ;] HTTP:ON-ERROR
    ERR-PATH-MAKE
    ERR-PATH$ STDERR:CAPTURE
    [: ERROR-HOOK-SERVER ;] [: STDERR:;CAPTURE ;] finally
    HTTP:RUNNING? TFALSE
-   HTTP:ENDED-TASKS HTTP:TASK-TOTAL T=
    HTTP:KILLED-TASKS 0 T=
    READ-STDERR
    ERR$ s\"  error http: request r0-1 failed, throw -9992\n" STR:CONTAINS? TTRUE
-   ERR$ s\"  error http: request r0-2 failed, throw -9990 HTTP-TEST:E-BOOM: the http test threw it\n"
+   ERR$ s\"  error http: request r1-1 failed, throw -9990 HTTP-TEST:E-BOOM: the http test threw it\n"
    STR:CONTAINS? TTRUE
-   ERR$ s\"  error http: request r0-2 failed, throw -9992\n" STR:CONTAINS? TTRUE
-   ERR$ s\"  error http: request r0-4 failed, throw -9992\n" STR:CONTAINS? TTRUE
+   ERR$ s\"  error http: request r1-1 failed, throw -9992\n" STR:CONTAINS? TTRUE
+   ERR$ s\"  error http: request r3-1 failed, throw -9992\n" STR:CONTAINS? TTRUE
    ERR$ s" failed, throw -9347" STR:CONTAINS? TFALSE
    RENDERS @ 3 T= ;
 
@@ -3469,15 +3222,14 @@ $20 constant ID-CAP               \ room for one request id
 
 
 : LOGGED-SERVER ( -- )
-   TRACE-RESET
-   LOOPBACK 0 ONE-WORKER IDLE-MS SERVE-ON
+   LOOPBACK 0 IDLE-MS SERVE-ON
    s\" GET /api/items/p-secret?token=q-secret HTTP/1.1\r\nHost: x\r\nX-Secret: h-secret\r\nConnection: close\r\n\r\n" RAW-ONE
    s" an answer carries its request's id" T-LABEL
    RES$ S\" \r\nRequest-Id: r0-1\r\n" STR:CONTAINS? TTRUE
    s\" GET /api/nothing HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n" RAW-ONE
    s\" GET\r\nHost: x\r\n\r\n" RAW-ONE
    s" an error answer carries its request's id" T-LABEL
-   RES$ S\" \r\nRequest-Id: r0-3\r\n" STR:CONTAINS? TTRUE
+   RES$ S\" \r\nRequest-Id: r2-1\r\n" STR:CONTAINS? TTRUE
    s\" POST /api/uploads HTTP/1.1\r\nHost: x\r\nContent-Length: 9\r\nConnection: close\r\n\r\n" RAW-ONE
    s\" POST /api/body-probe HTTP/1.1\r\nHost: x\r\nContent-Length: 2\r\n\r\nok" RAW-ONE
    s\" HEAD /api/nothing HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n" RAW-ONE
@@ -3496,8 +3248,8 @@ $20 constant ID-CAP               \ room for one request id
    ACCESS-LINES 0 T= ;
 
 
-\ LOG is set only while no server runs: this case's own one-worker server
-\ numbers the requests from 1, and the error bodies are JSON-ERROR's.
+\ LOG is set only while no server runs: this case's own server numbers its
+\ connections from 0, one request each, and the error bodies are JSON-ERROR's.
 : ACCESS-LOG-CASE ( -- )
    [: JSON-ERROR ;] HTTP:ON-ERROR
    UNLOGGED-CASE
@@ -3509,13 +3261,13 @@ $20 constant ID-CAP               \ room for one request id
    s" after HTTP:LOG every request read writes one access line" T-LABEL
    ACCESS-LINES 8 T=
    s" req r0-1 GET /api/items/{id} 200 53 B " ACCESS? TTRUE
-   s" req r0-2 GET - 404 79 B " ACCESS? TTRUE
-   s" req r0-3 - - 400 101 B " ACCESS? TTRUE
-   s" req r0-4 POST /api/uploads 413 109 B " ACCESS? TTRUE
-   s" req r0-5 POST /api/body-probe taken " ACCESS? TTRUE
-   s" req r0-6 HEAD - 404 0 B " ACCESS? TTRUE
-   s" req r0-7 POST /api/uploads 413 109 B " ACCESS? TTRUE
-   s" req r0-8 POST /api/uploads unanswered " ACCESS? TTRUE
+   s" req r1-1 GET - 404 79 B " ACCESS? TTRUE
+   s" req r2-1 - - 400 101 B " ACCESS? TTRUE
+   s" req r3-1 POST /api/uploads 413 109 B " ACCESS? TTRUE
+   s" req r4-1 POST /api/body-probe taken " ACCESS? TTRUE
+   s" req r5-1 HEAD - 404 0 B " ACCESS? TTRUE
+   s" req r6-1 POST /api/uploads 413 109 B " ACCESS? TTRUE
+   s" req r7-1 POST /api/uploads unanswered " ACCESS? TTRUE
    ERR$ s" secret" STR:CONTAINS? TFALSE ;
 
 
@@ -3543,7 +3295,7 @@ variable REJECTED-CODE
 
 
 : START-REJECTED ( -- )
-   [: REJECTED-ADDRESS @ REJECTED-PORT @ ONE-WORKER IDLE-MS SERVE-ON ;]
+   [: REJECTED-ADDRESS @ REJECTED-PORT @ IDLE-MS SERVE-ON ;]
    catch REJECTED-CODE ! ;
 
 
@@ -3591,11 +3343,11 @@ variable REJECTED-CODE
 
 
 \ On Linux a listening socket shut down fails its next accept with EINVAL, which
-\ breaks the listener: it ends its own body and STOP finds only the workers.
+\ ends the listener's accepting: it reaps until STOP.
 : BROKEN-LISTENER ( -- )
-   LOOPBACK 0 ONE-WORKER IDLE-MS SERVE-ON
+   LOOPBACK 0 IDLE-MS SERVE-ON
    HTTP-TEST:LISTEN-FD FD>N OS-SOCKET:SHUT-RDWR OS-SOCKET:SHUTDOWN 0 T=
-   [: HTTP:ENDED-TASKS 0 > ;] TEST-WAIT:POLL
+   [: HTTP-TEST:ACCEPTING? 0= ;] TEST-WAIT:POLL
    HTTP:STOP
    HTTP:KILLED-TASKS 0 T= ;
 
@@ -3612,28 +3364,13 @@ variable REJECTED-CODE
    ERR$ s" error http:" STR:COUNT-SUB 1 T= ;
 
 
-: SAID ( str -- ) HTTP:E-WORKERS REASON:TEXT$ swap T$= ;
+: SAID ( str -- ) HTTP:E-IDLE REASON:TEXT$ swap T$= ;
 
 
-: WORKERS-SAID ( n -- )
-   {: count:n :}
-   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: text:^ :}
-   s" HTTP:START's workers " text VEC:APPEND
-   count FMT:INT$ text VEC:APPEND
-   s" : expected 1 to " text VEC:APPEND
-   HTTP:MAX-WORKERS FMT:INT$ text VEC:APPEND
-   s" ; give how many request workers to run" text VEC:APPEND
-   text VEC:BYTES SAID
-   text VEC:DELETE ;
-
-\ A worker count outside 1 to MAX-WORKERS and an idle deadline under 1 ms are
-\ each rejected before anything opens, with the setting, its value and the fix.
+\ An idle deadline under 1 ms is rejected before anything opens, with the
+\ setting, its value and the fix.
 : SETTINGS-CASE ( -- )
-   [: LOOPBACK 0 0 IDLE-MS SERVE-ON ;] HTTP:E-WORKERS TTHROWSQ
-   0 WORKERS-SAID
-   [: LOOPBACK 0 HTTP:MAX-WORKERS 1+ IDLE-MS SERVE-ON ;] HTTP:E-WORKERS TTHROWSQ
-   HTTP:MAX-WORKERS 1+ WORKERS-SAID
-   [: LOOPBACK 0 ONE-WORKER 0 SERVE-ON ;] HTTP:E-WORKERS TTHROWSQ
+   [: LOOPBACK 0 0 SERVE-ON ;] HTTP:E-IDLE TTHROWSQ
    s" HTTP:START's idle 0 ms: expected at least 1 ms; give how long a connection may stay silent, 1 ms or more"
    SAID
    HTTP:RUNNING? TFALSE
@@ -3701,12 +3438,11 @@ BIG-DIRS 2 * LONG-NAMES + 1+ constant BIG-FILES
 
 
 : BIG-TREE-CASE ( -- )
-   TRACE-RESET
    MAKE-BIG
    TREE$ HTTP:STATIC-ROOT
    s" every file of a tree past the former bounds" T-LABEL
    HTTP:STATIC-COUNT BIG-FILES T=
-   LOOPBACK 0 ONE-WORKER IDLE-MS SERVE-ON
+   LOOPBACK 0 IDLE-MS SERVE-ON
    s" GET" s" /d0/f0.txt" FETCH 200 T=
    RES$ s" d0/f0.txt" T$=
    s" a file in the last directory" T-LABEL
@@ -3771,7 +3507,6 @@ BIG-DIRS 2 * LONG-NAMES + 1+ constant BIG-FILES
 
 
 : LINKED-TREE-CASE ( -- )
-   TRACE-RESET
    NEW-TREE
    s" site" TREE-DIR
    s" elsewhere" TREE-DIR
@@ -3786,7 +3521,7 @@ BIG-DIRS 2 * LONG-NAMES + 1+ constant BIG-FILES
    PATH-BUF len >str HTTP:STATIC-ROOT
    s" every file reached through a link that is no cycle" T-LABEL
    HTTP:STATIC-COUNT 5 T=
-   LOOPBACK 0 ONE-WORKER IDLE-MS SERVE-ON
+   LOOPBACK 0 IDLE-MS SERVE-ON
    s" a symlinked directory is served under its link's path" T-LABEL
    s" GET" s" /linked/page.txt" FETCH 200 T=
    RES$ s" page" T$=
@@ -3807,7 +3542,6 @@ variable LATER-TAKEN
 variable LATER-ID-FLAG
 variable LATER-GO
 variable LATER-RESULT             \ 1 when REPLY answered true, 2 when false
-variable LATER-SLOT-CODE
 variable LATER-LONG               \ the content type is past the builder's room
 variable LATER-CODE               \ what the task's answer threw
 TYPED-VARIABLE LATER-WAY [ -- ]   \ how the task answers
@@ -3857,7 +3591,6 @@ LATER-WANT-CAP SPAN-BUFFER: LATER-WANT-BUF
 
 
 : LATER-ANSWER ( -- )
-   [: HTTP:WORKER-SLOT drop ;] catch LATER-SLOT-CODE !
    [: LATER-GO @ 0<> ;] TEST-WAIT:POLL
    LATER-GONE @ 0<> if
       0 LATER-CONN @ [: dup RESET-SEEN? ;] TEST-WAIT:POLL
@@ -3940,9 +3673,7 @@ LATER-WANT-CAP SPAN-BUFFER: LATER-WANT-BUF
    RES$ s" later" T$=
    conn CLOSED-WITHIN? TTRUE
    conn TCP4:CLOSE DROP-TCP-STATUS
-   LATER-TASK TASK-AWAIT
-   s" WORKER-SLOT on a task that is no worker" T-LABEL
-   LATER-SLOT-CODE @ HTTP:E-HANDLE T= ;
+   LATER-TASK TASK-AWAIT ;
 
 
 \ A 204 answer carries no length and none of the body it was given.
@@ -4006,7 +3737,7 @@ LATER-WANT-CAP SPAN-BUFFER: LATER-WANT-BUF
 
 
 : LOGGED-REPLY ( -- )
-   LOOPBACK 0 ONE-WORKER IDLE-MS SERVE-ON
+   LOOPBACK 0 IDLE-MS SERVE-ON
    200 REPLY-ASK {: conn:TCP4:connection :}
    1 LATER-GO !
    conn LATER-OK$ RAW-COLLECT TTRUE
@@ -4107,29 +3838,9 @@ variable BODY-SENT
    CLIENT-THERE-CASE ;
 
 
-variable CALL-ARG                 \ what the submitted call was given
-variable CALL-CODE                \ what WORKER-SLOT threw there
-variable CALL-SLOT                \ and the slot it gave
-variable CALL-DONE
-
-: NOTE-CALL ( n -- )
-   CALL-ARG !
-   [: HTTP:WORKER-SLOT CALL-SLOT ! ;] catch CALL-CODE !
-   1 CALL-DONE atomic! ;
-
-
-\ A call submitted from a task that is no worker runs on the server's one.
-: SUBMIT-CASE ( -- )
-   0 CALL-DONE atomic!
-   -1 CALL-CODE !
-   -1 CALL-SLOT !
-   42 [: NOTE-CALL ;] HTTP:SUBMIT
-   [: CALL-DONE atomic@ 0<> ;] TEST-WAIT:POLL
-   s" SUBMIT runs its call on a worker" T-LABEL
-   CALL-ARG @ 42 T=
-   CALL-CODE @ 0 T=
-   CALL-SLOT @ 0 T=
-   s" CURRENT-ID$ after TAKE-OVER, on the handler's worker, is true" T-LABEL
+\ Read after the take-over cases have run.
+: TAKEN-ID-CASE ( -- )
+   s" CURRENT-ID$ after TAKE-OVER, on the handler's task, is true" T-LABEL
    LATER-ID-FLAG @ 0<> TTRUE ;
 
 
@@ -4142,7 +3853,7 @@ variable CALL-DONE
 
 
 : SERVED-ID-CASE ( -- )
-   s" CURRENT-ID$ on the serving worker is its request's id" T-LABEL
+   s" CURRENT-ID$ on the serving task is its request's id" T-LABEL
    s" GET" s" /api/current-id" FETCH 200 T=
    ID-FIELDS {: id:str flag:str req:str :}
    flag s" 1" T$=
@@ -4151,81 +3862,24 @@ variable CALL-DONE
 
 
 : OWN-TASK-ID-CASE ( -- )
-   s" CURRENT-ID$ on a task that is no worker is empty and false" T-LABEL
+   s" CURRENT-ID$ on a task that serves no request is empty and false" T-LABEL
    HTTP:CURRENT-ID$ TFALSE s" " T$= ;
-
-
-variable CALL-ID-N                \ CURRENT-ID$'s length in the submitted call
-variable CALL-ID-FLAG             \ and its flag, as bool>n
-
-: NOTE-ID ( n -- )
-   drop
-   HTTP:CURRENT-ID$ bool>n CALL-ID-FLAG ! STR:LEN CALL-ID-N !
-   1 CALL-DONE atomic! ;
-
-
-: SUBMIT-ID-CASE ( -- )
-   0 CALL-DONE atomic!
-   -1 CALL-ID-N !
-   -1 CALL-ID-FLAG !
-   0 [: NOTE-ID ;] HTTP:SUBMIT
-   [: CALL-DONE atomic@ 0<> ;] TEST-WAIT:POLL
-   s" CURRENT-ID$ in a SUBMIT call is empty and false" T-LABEL
-   CALL-ID-N @ 0 T=
-   CALL-ID-FLAG @ 0 T= ;
 
 
 : CURRENT-ID-CASES ( -- )
    SERVED-ID-CASE
    OWN-TASK-ID-CASE
-   SUBMIT-ID-CASE ;
-
-
-2 TYPED-BUFFER IDLE-CONN TCP4:connection
-variable CALL-HUNG                \ whether either had hung up, as bool>n
-
-\ Records, as the call runs, whether either kept connection has hung up: a
-\ worker held in its IDLE-MS wait closes its connection before the call.
-: STAMP-CALL ( n -- )
-   drop
-   0 IDLE-CONN @ TCP4:HUNG-UP? 1 IDLE-CONN @ TCP4:HUNG-UP? or
-   bool>n CALL-HUNG !
-   1 CALL-DONE atomic! ;
-
-
-\ Two workers, each having answered a peer that keeps its connection open and
-\ says nothing more: a call queued then runs while both connections are open.
-: IDLE-CALL-CASE ( -- )
-   TRACE-RESET
-   LOOPBACK 0 TWO-WORKERS IDLE-MS SERVE-ON
-   RAW-OPEN {: one:TCP4:connection :}
-   RAW-OPEN {: two:TCP4:connection :}
-   one PING-KEPT
-   two PING-KEPT
-   one 0 IDLE-CONN !
-   two 1 IDLE-CONN !
-   0 CALL-DONE atomic!
-   -1 CALL-HUNG !
-   0 [: STAMP-CALL ;] HTTP:SUBMIT
-   [: CALL-DONE atomic@ 0<> ;] TEST-WAIT:POLL
-   s" a call runs while both idle keep-alive connections are open" T-LABEL
-   CALL-HUNG @ 0 T=
-   one TCP4:CLOSE DROP-TCP-STATUS
-   two TCP4:CLOSE DROP-TCP-STATUS
-   HTTP:STOP
-   HTTP:KILLED-TASKS 0 T= ;
+   TAKEN-ID-CASE ;
 
 
 \ The address-space limit: Linux rejects a fresh mapping past it, so only
-\ Linux runs the listener-throw case.
+\ Linux runs the starved-connection case.
 HB-TARGET-LINUX? [if]
 variable SAVED-AS                 \ the soft limit the case restores
 $1000 constant STATUS-CAP
 STATUS-CAP SPAN-BUFFER: STATUS-BUF
-\ Calls queued before the limit: the queue's next growth then maps 1 MiB a
-\ column, past AS-HEADROOM, which still holds a log line's room.
-$10000 constant FILL-CALLS
-FILL-CALLS cells constant AS-HEADROOM
+\ Room for a log line, under the 1 MiB JSON reserve a connection's record takes.
+$80000 constant AS-HEADROOM
 
 : AS-SOFT! ( n -- )
    OS-LIMIT:ADDRESS-SPACE OS-LIMIT:GET nip
@@ -4245,24 +3899,6 @@ FILL-CALLS cells constant AS-HEADROOM
    ;MATCH OS-MEMORY:PAGE-SIZE * ;
 
 
-: HELD-CALL ( n -- )
-   drop
-   1 CALL-DONE atomic!
-   GATE TASK:WAIT-SEM ;
-
-
-: NO-CALL ( n -- ) drop ;
-
-
-\ Calls queued until one is rejected: its code.
-: SUBMIT-UNTIL-REJECTED ( -- n )
-   begin
-      [: 0 [: NO-CALL ;] HTTP:SUBMIT ;] catch dup 0=
-   while
-      drop
-   repeat ;
-
-
 $3E8 constant SHUT-WAIT-MS        \ far past a loopback close made before the wait
 
 
@@ -4277,48 +3913,39 @@ $3E8 constant SHUT-WAIT-MS        \ far past a loopback close made before the wa
    ;MATCH ;
 
 
-\ Under the limit the peer's queueing is rejected: the job queue is full of
-\ calls the one worker, held, has not taken, and its growth maps past it.
-\ The listener closes the peer's connection before it leaves.
+\ Under the limit a peer's connection gets no room: the listener closes it.
 : LIMITED-PEER ( -- )
    MAPPED-BYTES {: mapped:n :}
    mapped 0 > TTRUE
    mapped AS-HEADROOM + AS-LIMIT!
-   SUBMIT-UNTIL-REJECTED E-MEM-MAP T=
    RAW-OPEN {: peer:TCP4:connection :}
-   [: HTTP-TEST:LEFT 0 > ;] TEST-WAIT:POLL
    peer CLOSED-BY-SERVER? TTRUE
    peer TCP4:CLOSE DROP-TCP-STATUS ;
 
 
-: THROWING-LISTENER ( -- )
-   0 GATE TASK:SEMAPHORE-INIT
-   LOOPBACK 0 ONE-WORKER IDLE-MS SERVE-ON
-   0 CALL-DONE atomic!
-   0 [: HELD-CALL ;] HTTP:SUBMIT
-   [: CALL-DONE atomic@ 0<> ;] TEST-WAIT:POLL
-   FILL-CALLS 0 ?do 0 [: NO-CALL ;] HTTP:SUBMIT loop
+\ Once the limit is lifted the listener accepts again and the next peer is
+\ answered.
+: STARVED-LISTENER ( -- )
+   LOOPBACK 0 IDLE-MS SERVE-ON
    [: OS-LIMIT:ADDRESS-SPACE OS-LIMIT:GET drop SAVED-AS ! ;] catch 0 T=
    [: LIMITED-PEER ;] [: SAVED-AS @ AS-LIMIT! ;] finally
-   GATE TASK:SIGNAL-SEM
+   s" GET" s" /api/ping" FETCH 200 T=
    HTTP:STOP
-   HTTP:KILLED-TASKS 0 T=
-   HTTP:ENDED-TASKS HTTP:TASK-TOTAL 1- T=
-   GATE TASK:SEMAPHORE-DESTROY ;
+   HTTP:KILLED-TASKS 0 T= ;
 
 
-: LISTENER-THROW-CASE ( -- )
-   s" a listener that stops by a throw logs its code" T-LABEL
+: STARVED-CONNECTION-CASE ( -- )
+   s" a connection the server has no room for is closed and logged" T-LABEL
    ERR-PATH-MAKE
    ERR-PATH$ STDERR:CAPTURE
-   [: THROWING-LISTENER ;] [: STDERR:;CAPTURE ;] finally
+   [: STARVED-LISTENER ;] [: STDERR:;CAPTURE ;] finally
    HTTP:RUNNING? TFALSE
    READ-STDERR
-   ERR$ s"  error http: listener stopped, throw -3201 "
-   STR:CONTAINS? TTRUE ;
+   ERR$ s"  warn http: connection not started, throw " STR:CONTAINS? TTRUE
+   ERR$ s" error http:" STR:COUNT-SUB 0 T= ;
 [then]
 HB-TARGET-LINUX? 0= [if]
-: LISTENER-THROW-CASE ( -- ) ;
+: STARVED-CONNECTION-CASE ( -- ) ;
 [then]
 
 
@@ -4331,11 +3958,10 @@ HB-TARGET-LINUX? 0= [if]
    INSTALL-ROUTES
    LATER-ROUTE
    WATCH-ROUTE
-   INSTALL-HOOKS
    0 SCRIPT-U !
    ROOT$ HTTP:STATIC-ROOT
    HTTP:STATIC-COUNT 2 T=
-   LOOPBACK 0 ONE-WORKER IDLE-MS SERVE-ON
+   LOOPBACK 0 IDLE-MS SERVE-ON
    HTTP:PORT 0 > TTRUE
    JSON-CASES
    REJECTION-CASES
@@ -4364,7 +3990,7 @@ HB-TARGET-LINUX? 0= [if]
    CLOSE-CASE
    HEAD-CASE
    IDLE-CASE
-   PARKED-REQUEST-CASE
+   KEPT-REQUEST-CASE
    LATE-HEAD-CASE
    WRITER-RECOVERY-CASE
    SPLIT-HEAD-CASE
@@ -4373,7 +3999,6 @@ HB-TARGET-LINUX? 0= [if]
    SERVING-CASE
    TAKE-OVER-CASES
    CLIENT-GONE-CASES
-   SUBMIT-CASE
    CURRENT-ID-CASES
    PARAM-CASES
    COOKIE-CASE
@@ -4381,10 +4006,8 @@ HB-TARGET-LINUX? 0= [if]
    HOST-PROPERTY
    CHUNK-SIZE-PROPERTY
    HTTP:STOP
-   HTTP:ENDED-TASKS HTTP:TASK-TOTAL T=
    HTTP:KILLED-TASKS 0 T=
    HTTP:RUNNING? TFALSE
-   HOOK-TRACE-CASES
    LARGE-BODY-CASES
    ROUTE-CAP-CASES
    KEEP-ALIVE-TIMEOUT-CASE
@@ -4395,23 +4018,20 @@ HB-TARGET-LINUX? 0= [if]
    SELF-LINK-CASE
    TWO-SELF-LINKS-CASE
    LINKED-TREE-CASE
-   PARKED-WORKER-CASE
+   PARKED-HANDLER-CASE
    SATURATED-STOP-CASE
    IDLE-STOP-CASE
-   FULL-PARKING-CASE
-   IDLE-CALL-CASE
-   FULL-QUEUE-CASE
+   MANY-KEPT-CASE
+   HELD-WITH-PEERS-CASE
    SENDING-PEER-CASE
    FLOOD-CASE
    ACCESS-LOG-CASE
    REPLY-LOG-CASE
    ERROR-HOOK-CASE
-   LISTENER-THROW-CASE
+   STARVED-CONNECTION-CASE
    HB-TARGET-LINUX? if BROKEN-LISTENER-CASE then
    REJECTED-LISTEN-CASE
    SETUP-REJECTION-CASE
-   THROWING-HOOK-CASE
-   GATED-HOOK-CASE
    RES @ VEC:DELETE
    ROOT$ FS:REMOVE-TREE ;
 

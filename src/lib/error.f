@@ -833,8 +833,8 @@ generates: FAULT ( -- n )
 -9335 s" a mask bit the sender must not set or must set, or a key the sender cannot use" ERROR:CODE E-WS-MASK
 -9340 s" START on a running server, STOP on a stopped one, a hook installed while one runs, a second STATIC-ROOT, a TAKE-OVER outside a running handler or a second one inside it, a BODY$ outside its running handler or after its TAKE-OVER, BEARER:ISSUER!, BEARER:METADATA!, BEARER:METADATA-ROUTES, BEARER:APP! or TEST-ISSUER:CLIENT+ while serving, BEARER:ADMIT? or BEARER:RESOURCE-METADATA before ISSUER!, BEARER:RESOURCE-METADATA or BEARER:METADATA-ROUTES with no METADATA! URL stated, BEARER:CALLER-KEY outside an admitted request of a person or a listed app, or BEARER:TOKEN or BEARER:REFRESH before CLIENT!" ERROR:CODE E-HTTP-STATE
 -9341 s" a request or response handle past its request, or one over another worker's slot, or a slot asked by a task that is no worker" ERROR:CODE E-HTTP-HANDLE
--9342 s" a worker count outside 1..MAX-WORKERS, or an idle deadline under 1 ms" ERROR:CODE E-HTTP-WORKERS
--9343 s" more hooks, headers or bound segments than a table holds, or a negative body length" ERROR:CODE E-HTTP-CAPACITY
+-9342 s" an idle deadline under 1 ms" ERROR:CODE E-HTTP-IDLE
+-9343 s" more headers or bound segments than a table holds, or a negative body length" ERROR:CODE E-HTTP-CAPACITY
 -9344 s" an empty method, a pattern not starting with /, or a route an earlier route of its method covers" ERROR:CODE E-HTTP-ROUTE
 -9345 s" a bad or non-directory static root, a URL wider than PATH-CAP, or a directory cycle" ERROR:CODE E-HTTP-STATIC
 -9346 s" the listener could not be bound, put to listen or asked its own address" ERROR:CODE E-HTTP-SOCKET
