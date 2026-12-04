@@ -1,27 +1,34 @@
 \ test-model.f - a model server's replies for tests, never a production one:
-\ each public word answers one request on Habu's HTTP server as OpenAI's
-\ Responses API does. COMPLETED!, INCOMPLETE!, REFUSAL! and OUTPUT! answer a
+\ each public word answers one request on Habu's HTTP server as OpenAI's API
+\ does. COMPLETED!, INCOMPLETE!, REFUSAL! and OUTPUT! answer a
 \ POST /responses as it streams it, an event stream of response resp_1's
 \ created and in_progress events and then the terminal event carrying the
 \ reply; CUT! sends those two events alone. Each terminal reply carries
 \ fixed usage, input 11 tokens (4 cached), output 6 (2 reasoning), total 17,
 \ so a test may assert them. RATE-LIMIT! adds a rate-limit meter's headers
-\ to a reply before one of them sends it. The host routes the request to its
-\ own handler and calls them there.
+\ to a reply before one of them sends it. EMBEDDINGS! answers a POST
+\ /embeddings with one JSON object of each input's vector and 11 prompt tokens.
+\ The host routes the request to its own handler and calls them there.
 \ STORAGE CLASS. PROCESS-WIDE: rows indexed by HTTP:WORKER-SLOT, each a reply
 \ body and its writer, whose vector a slot's first reply makes and the process
 \ keeps; a body stays in its row, as HTTP:BODY! borrows it, until the slot's
-\ next reply.
+\ next reply. A rate-limit header's name, and an embeddings reply's binary32
+\ bytes and their base64, are made on the heap and released on return or throw.
 \ https://platform.openai.com/docs/api-reference/responses-streaming
 
 require src/lib/string.f
 require src/lib/heap.f
 require src/lib/vector.f
 require src/lib/json.f
+require src/lib/json/value.f
 require src/lib/net/http.f
+require src/lib/net/http-request.f
 require src/lib/net/http-arena.f
 require src/lib/net/http-response.f
 require src/lib/json/write.f
+require src/lib/base64.f
+require src/lib/float32.f
+require src/lib/float32-buffer.f
 
 package TEST-MODEL
 private
@@ -150,6 +157,76 @@ HTTP:MAX-WORKERS TYPED-BUFFER WRITER JSON:writer
       answer v VEC:BYTES value HTTP:HEADER!
    ;] [: v VEC:DELETE ;] finally ;
 
+
+: NUMBERS ( ^JSON:writer n -- ^JSON:writer )
+   {: dims:n :}
+   s" [1" JSON:WRITE-RAW
+   dims 1 ?do s" ,0" JSON:WRITE-RAW loop
+   s" ]" JSON:WRITE-RAW ;
+
+
+\ The vector as little-endian binary32, in base64, appended to text.
+: PACKED+ ( n ^VEC:vector<u8> -- )
+   {: dims:n text:^ :}
+   HEAP:ALLOCATOR dims 4 * [type] u8 VEC:NEW {: raw:^ :}
+   [: 1 s>f F32:NARROW raw VEC:BYTES STR:DATA F32-BUF:STORE
+      raw VEC:BYTES text BASE64:ENCODE+ ;]
+   [: raw VEC:DELETE ;] finally ;
+
+
+\ Each of n inputs' item, its embedding as the quotation writes it.
+: DATA ( ^JSON:writer n [ ^JSON:writer -- ^JSON:writer ] -- ^JSON:writer )
+   {: count:n vector :}
+   S\" \qdata\q:[" JSON:WRITE-RAW
+   count 0 ?do
+      i 0 > if JSON:WRITE-COMMA then
+      S\" {\qobject\q:\qembedding\q,\qindex\q:" JSON:WRITE-RAW i JSON:WRITE-U
+      S\" ,\qembedding\q:" JSON:WRITE-RAW vector execute
+      s" }" JSON:WRITE-RAW
+   loop
+   s" ]" JSON:WRITE-RAW ;
+
+
+: MODEL-FIELD ( ^JSON:writer str -- ^JSON:writer )
+   {: name:str :}
+   s" model" name JSON:WRITE-FIELD-S ;
+
+
+: EMBEDDINGS-REPLY ( HTTP:response JSON:value n [ ^JSON:writer -- ^JSON:writer ] -- )
+   {: answer:HTTP:response body count:n vector :}
+   READY
+   SLOT WRITER ROW JSON:OPEN
+   S\" {\qobject\q:\qlist\q," JSON:WRITE-RAW
+   count vector DATA JSON:WRITE-COMMA
+   body s" model" JSON:GET [: MODEL-FIELD ;] JSON:WITH-STRING
+   S\" ,\qusage\q:{\qprompt_tokens\q:11,\qtotal_tokens\q:11}}" JSON:WRITE-RAW
+   JSON:CLOSE
+   answer s" Content-Type" s" application/json" HTTP:HEADER!
+   answer ROW$ HTTP:BODY! ;
+
+
+: PACKED-REPLY ( HTTP:response JSON:value n n -- )
+   {: answer:HTTP:response body count:n dims:n :}
+   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: text:^ :}
+   [: dims text PACKED+
+      answer body count [: text VEC:BYTES JSON:WRITE-STRING ;]
+      EMBEDDINGS-REPLY ;]
+   [: text VEC:DELETE ;] finally ;
+
+
+\ One input for a string, else one per element of the array.
+: INPUTS ( JSON:value -- n )
+   {: input :}
+   input JSON:STRING? if 1 exit then
+   0 input [: drop 1+ ;] JSON:EACH ;
+
+
+: BASE64? ( JSON:value -- bool )
+   s" encoding_format" JSON:FIND MATCH option
+      none OF false ENDOF
+      some OF s" base64" JSON:STRING= ENDOF
+   ;MATCH ;
+
 public
 
 \ A stream ending in a completed reply whose message holds the text.
@@ -204,6 +281,16 @@ public
    JSON:CLOSE
    answer s" Content-Type" s" application/json" HTTP:HEADER!
    answer ROW$ HTTP:BODY! ;
+
+
+\ The request's embeddings: per input one vector of n dimensions, n 1 or
+\ more, 1 then zeros, base64 when its encoding_format asks for it, else numbers.
+: EMBEDDINGS! ( HTTP:response HTTP:request n -- )
+   {: answer:HTTP:response asked:HTTP:request dims:n :}
+   asked HTTP:BODY$ JSON:PARSE {: body :}
+   body s" input" JSON:GET INPUTS {: count:n :}
+   body BASE64? if answer body count dims PACKED-REPLY exit then
+   answer body count [: dims NUMBERS ;] EMBEDDINGS-REPLY ;
 
 
 \ Adds the headers x-ratelimit-limit-, -remaining- and -reset- with the meter's
