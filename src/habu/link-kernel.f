@@ -812,12 +812,42 @@ public
    ROWS @ ROW-FIRST ROOT-LABEL true ;
 
 
+private
+
+\ Where position p lands after CUT: K0 plus the kept positions below it.
+: KEPT-BELOW ( n -- n )
+   {: p:n :}
+   K0 @
+   N-KEPT @ 0 ?do
+      i 2 * KEPT @ {: a:n :}
+      a p < if  i 2 * 1 + KEPT @ p min  a - +  then
+   loop ;
+
+: LABEL-POS! ( n label -- )
+   X64? if X64CODE:LABEL-INDEX X64CODE:LABEL-POS! exit then
+   LABEL>N A64ICODE:LBLP ! ;
+
+: OLD-END ( n -- n ) PRIM-AT @ 8 + KOBJ@ LABEL-AT ;
+
+\ A row ends where the next node starts, and the icode CUT unbinds a label
+\ whose position it cuts: this binds each kept row's end from the label table.
+: BIND-ENDS ( -- )
+   ROW-N 0 ?do
+      i ROW-FIRST LABEL-POS 0 >= if
+         i OLD-END KEPT-BELOW  i ROW-LAST LABEL-POS!
+      then
+   loop ;
+
+
+public
+
 \ Removes the kernel nodes WALK does not reach and moves the rest down.
 : CUT ( -- )
    WALK
    0 N-KEPT !  2 KEPT-RESERVE
    N-NODES @ 0 ?do i REACHED @ 0<> if i KEEP-NODE then loop
    0 KEPT N-KEPT @ K0 @  X64? if X64CODE:CUT else A64ICODE:CUT then
+   BIND-ENDS
    NODE-OF-RELEASE STARTS-RELEASE REACHED-RELEASE WORK-RELEASE KEPT-RELEASE ;
 
 ;package

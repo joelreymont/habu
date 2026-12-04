@@ -67,7 +67,7 @@ private
 TYPED-VARIABLE MAP-TEXT ^VEC:vector<u8>
 TYPED-VARIABLE MAP-PATH ^VEC:vector<u8>
 DYNAMIC-BUFFER MAP-START n           \ row k's code offset, -1 for none
-DYNAMIC-BUFFER MAP-BYTES n           \ its length, -1 until MAP-ENDS for an end CUT unbound
+DYNAMIC-BUFFER MAP-BYTES n           \ its length
 DYNAMIC-BUFFER MAP-FILE n            \ build row k's BUILT row, -1 for one the build's body made
 DYNAMIC-BUFFER MAP-ORDER n           \ the rows with code, by start, a run word's aliases last, then by row
 variable MAP-ORDER-N
@@ -93,16 +93,14 @@ variable REGION-N
 : MAP-N ( -- n ) NATIVE:ROW-N  ndict@ +  FIRST-REC @ - ;
 
 
-\ Kernel row k's code, -1 0 when CUT removed it. CUT unbinds its last label when
-\ it removes the code after the body; MAP-ENDS then ends it.
+\ Kernel row k's code, -1 0 when CUT removed it.
 : KERNEL-SPAN ( n -- n n )
    {: k:n :}
    k NATIVE:ROW-FIRST {: first:label :}
    first NATIVE:BOUND? 0= if -1 0 exit then
    first NATIVE:OFFSET {: at:n :}
    k NATIVE:ROW-LAST {: last:label :}
-   last NATIVE:BOUND? 0= if at -1 exit then
-   at  last NATIVE:OFFSET at - ;
+   at last NATIVE:OFFSET at - ;
 
 
 \ Build record r's code: a placed shadow record's [entry, RANGE-END), else the
@@ -171,22 +169,6 @@ variable REGION-N
       then
    loop
    MAP-ORDER-N @ 1 > if 0 MAP-ORDER MAP-ORDER-N @ [: MAP-BEFORE? ;] SORT:SORT! then ;
-
-
-\ A kernel row whose end CUT unbound, and a record entering it, end at the next
-\ greater start or the kernel's end: an upper bound, which may take in kernel
-\ code no row names.
-: MAP-ENDS ( -- )
-   MAP-ORDER-N @ 0 ?do
-      i MAP-ORDER @ {: k:n :}
-      k MAP-BYTES @ 0 < if
-         k MAP-START @ {: at:n :}
-         BAND-AT @  MAP-ORDER-N @ i 1 + ?do
-            i MAP-ORDER @ MAP-START @ dup at > if min leave else drop then
-         loop
-         at - k MAP-BYTES !
-      then
-   loop ;
 
 
 \ Rows of one start stand together in MAP-ORDER.
@@ -363,7 +345,7 @@ variable REGION-N
 : MAP-WRITE ( str n -- )
    {: path:str end:n :}
    MAP-TEXT BYTES-NEW  MAP-PATH BYTES-NEW
-   MAP-FILL MAP-SORT MAP-ENDS MAP-ALIASES
+   MAP-FILL MAP-SORT MAP-ALIASES
    S\" habu-names 1\ncolumns rec named start len wid name kind origin source\n" MAP+
    0 MAP-REC !  end CODE-ROWS  end REGION-ROWS  PACKAGE-ROWS
    path MAP-PATH @ VEC:APPEND  s" .map" MAP-PATH @ VEC:APPEND

@@ -9,9 +9,11 @@
 \ one that calls thread-self, another, finds no such word, as on Linux; a
 \ FUNCTION: under PROCESS-SYMBOLS is no Windows call and FFI:PROCESS-HANDLE is
 \ not defined there: each is rejected. Each rejection is its own build, because
-\ a build stops at its first. The Windows engine cross-builds and links.
+\ a build stops at its first. The Windows engine cross-builds and links, and
+\ each kernel row the program keeps is as long in its map as in the engine's.
 require src/lib/test/assert.f
 require src/lib/string.f
+require src/lib/memory.f
 require src/lib/le.f
 require src/lib/fs.f
 require src/lib/fs-mutate.f
@@ -195,8 +197,71 @@ IMAGE-CAP BUFFER: IMAGE
    s" hb.exe" EXE!
    HB-BUILD s" --engine" CMD:ARG+ OUTCOME BUILT ;
 
+\ The bytes of the file at the path, in storage its size makes.
+: FILE-BYTES ( str -- str )
+   {: p:str :}
+   p FS:FILE-SIZE MEM-ALLOC-BYTES {: b:^ bu:n :}
+   b  p b bu FS:READ-ALL >str ;
+
+\ The start of the field after the one at start; fields stand between
+\ single spaces.
+: FIELD-AFTER ( n str -- n )
+   {: start:n row:str :}
+   row STR:SPACE start STR:SPLIT-NEXT {: f:str next:n ok:bool :} next ;
+
+: FIELD ( str n -- str )
+   {: row:str k:n :}
+   0  k 0 ?do  row FIELD-AFTER  loop {: at:n :}
+   row STR:SPACE at STR:SPLIT-NEXT drop drop ;
+
+\ A program's map marks only its kernel rows and gaps baked; a gap's name
+\ is -. A row has nine fields: its source escapes spaces.
+: KERNEL-ROW? ( str -- bool )
+   {: row:str :}
+   row STR:SPACE STR:COUNT-CHAR 8 <> if false exit then
+   row 7 FIELD s" baked" STR:=
+   row 5 FIELD s" -" STR:= 0= and ;
+
+\ Whether two rows have one name, kind, origin and source.
+: SAME-END? ( str str -- bool )
+   {: a:str b:str :}
+   9 5 ?do
+      a i FIELD  b i FIELD STR:= 0= if false unloop exit then
+   loop
+   true ;
+
+variable KERNEL-ROWS
+variable ROW-SEEN
+
+\ The engine's row is the first that ends as the program's: the engine
+\ keeps every kernel row whole, and its kernel rows come before its records.
+: SAME-LEN-AT ( str str -- )
+   {: line:str row:str :}
+   ROW-SEEN @ 0<> if exit then
+   line row SAME-END? 0= if exit then
+   1 ROW-SEEN !
+   line 3 FIELD  row 3 FIELD T$= ;
+
+: SAME-LEN ( str str -- )
+   {: row:str eng:str :}
+   row KERNEL-ROW? 0= if exit then
+   1 KERNEL-ROWS +!
+   row T-LABEL  0 ROW-SEEN !
+   eng STR:LF [: row SAME-LEN-AT ;] STR:EACH-SPLIT
+   ROW-SEEN @ 0= if T-FAIL then ;
+
+: KERNEL-LENS ( -- )
+   MAP$ FILE-BYTES {: prog:str :}
+   ROOT$ s" hb.exe.map" MAP FS:JOIN-PATH MAP-U !
+   MAP$ FILE-BYTES {: eng:str :}
+   0 KERNEL-ROWS !
+   prog STR:LF [: eng SAME-LEN ;] STR:EACH-SPLIT
+   s" the program's map has kernel rows" T-LABEL
+   KERNEL-ROWS @ 0 > TTRUE ;
+
 : CHECK ( -- )
-   [: SAME-BUILDS HEADER VERSIONED REJECTIONS NO-PROCESS-HANDLE UNPROVIDED ENGINE ;]
+   [: SAME-BUILDS HEADER VERSIONED REJECTIONS NO-PROCESS-HANDLE UNPROVIDED ENGINE
+      KERNEL-LENS ;]
    CMD:WITH-COMMAND ;
 
 public
