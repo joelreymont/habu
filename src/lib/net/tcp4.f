@@ -247,8 +247,27 @@ CAST: N>BLEN ( n -- NUM:byte-len )
    fd bytes STR:DATA bytes STR:LEN 0 OS-SOCKET:RECEIVE ;
 
 
+HB-TARGET-WINDOWS? 0= [if]
 : SEND-RAW ( n str -- n ) {: fd:n bytes:str :}
    fd bytes OS-SOCKET:MSG-NOSIGNAL OS-SOCKET:SEND ;
+[then]
+\ Winsock takes a whole non-blocking send whatever SO_SNDBUF holds, so
+\ each send offers it SO_SNDBUF bytes at most; an SO_SNDBUF of 0, no
+\ buffer, caps nothing.
+HB-TARGET-WINDOWS? [if]
+: SEND-BUFFER ( n -- n ) {: fd:n :}
+   4 ADDRLEN LE:U32!
+   fd OS-SOCKET:SOL-SOCKET OS-SOCKET:SO-SNDBUF OPTION ADDRLEN
+   OS-SOCKET:OPTION@ dup 0 < if exit then
+   drop OPTION LE:U32@ ;
+
+: SEND-RAW ( n str -- n ) {: fd:n bytes:str :}
+   fd SEND-BUFFER dup 0 < if exit then {: cap:n :}
+   bytes STR:LEN {: len:n :}
+   cap 0<> if len cap min else len then {: most:n :}
+   fd bytes STR:DATA most >str
+   OS-SOCKET:MSG-NOSIGNAL OS-SOCKET:SEND ;
+[then]
 
 
 : SHUTDOWN-RAW ( n n -- n )

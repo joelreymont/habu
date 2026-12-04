@@ -32,6 +32,7 @@ $FFFF constant SOL-SOCKET
 \ SO_EXCLUSIVEADDRUSE, as SO_REUSEADDR would let another program bind
 \ the same port.
 -5 constant LISTEN-OPTION
+$1001 constant SO-SNDBUF
 $1002 constant SO-RCVBUF
 $4004667F constant FIONREAD        \ bytes received and not yet read.
 0 constant SHUT-RD
