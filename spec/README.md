@@ -455,3 +455,32 @@ left out of the config; GIVEN-BACK's push outside POOL-LOCK violates
 HandleOnce, two pushes storing to one cell; ADDED's sweep run while the task
 holds its row's lock violates LockOrder; WAITED throwing without comparing
 the asks count violates WaitThrows.
+
+## VerifyLanes
+
+`VerifyLanes.tla` models a batch wave's lanes in
+`tools/check-verify-core.f`. VERIFY-BATCH-WAVE-RUN starts each lane with
+subjects on a TASK:NEW task of its own, in order, then joins and frees every
+started one, in order. A start may throw: TASK:NEW before a task exists, or
+TASK:ACTIVATE-WITH, after which the start kills and frees the task it made;
+RUN then joins the lanes started before it and rethrows. A started lane's
+child ends at any time, and a join waits for its lane to end. It proves that
+RUN returns or throws only when every started lane is joined and its task
+freed (EndsJoined), that a RUN that returns has started and joined every
+lane with subjects (Collected), that each task is freed once (FreedOnce),
+and that RUN ends when every child ends (RunEnds). RUN's own steps and each
+child's end are weakly fair; a failed start is not. The bound is three
+lanes, each with subjects or none: 276 distinct states.
+
+Check it from the repository root:
+
+```sh
+tlc -workers 4 -metadir /tmp/habu-tlc -config spec/VerifyLanes.cfg spec/VerifyLanes.tla
+```
+
+A pass ends "Model checking completed. No error has been found."
+
+One mutant, a copy of `VerifyLanes.tla` whose failed starts end RUN FAILED
+before it joins the started lanes, must fail: it violates EndsJoined. A
+second mutant, a copy whose `Skip` is also enabled for an "added" lane, must
+fail: it violates Collected.

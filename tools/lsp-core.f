@@ -761,14 +761,11 @@ TYPED-VARIABLE FAULT-B ^VEC:vector<u8> SCRATCH-ONLY \ with the text that throw s
 : GATHERED-FROM? ( n JSON:value -- bool )
    {: k:n id :}
    LSP-REFERENCES:PRIMITIVE? if
-      LSP-REFERENCES:SUBJECT-N k ?do
-         id HALTED? if false unloop exit then
-         LSP-REFERENCES:SUBJECT-N i - LSP-REFERENCES:WAVE-COUNT
-         i swap LSP-REFERENCES:PREPARE-WAVE
-         dup LSP-REFERENCES:RUN-WAVE
-         id HALTED? if drop false unloop exit then
-         LSP-REFERENCES:APPLY-WAVE
-      LSP-REFERENCES:WAVE-SIZE +loop
+      id HALTED? if false exit then
+      k LSP-REFERENCES:PREPARE-WAVE
+      LSP-REFERENCES:RUN-WAVE
+      id HALTED? if drop false exit then
+      LSP-REFERENCES:APPLY-WAVE
       true exit
    then
    LSP-REFERENCES:SUBJECT-N k ?do

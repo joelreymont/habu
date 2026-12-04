@@ -6,9 +6,10 @@
 \ (VFY-EXE) runs the check; LSP-CHECK:PREVERIFY-BYTES is check.f's pre-pass on the same child.
 \
 \ A batch wave assembles one immutable input snapshot per lane on the calling
-\ task before it starts; capture tasks touch only their lane's output buffers
-\ and command context. The ordinary batch parser is restored and run on the
-\ calling task, in subject order, after every capture has joined.
+\ task before it starts; each lane's task touches only its lane's record and
+\ command context. Only ADD grows the lane vector, so a lane record a task
+\ holds never moves once RUN starts. The ordinary batch parser is restored and
+\ run on the calling task, in subject order, after every lane has joined.
 
 require src/core/exit-status.f
 require src/lib/error.f
@@ -16,6 +17,8 @@ require src/lib/string.f
 require src/lib/string-option.f
 require src/lib/fmt.f
 require src/lib/memory.f
+require src/lib/heap.f
+require src/lib/vector.f
 require src/lib/adt/result.f
 require src/lib/fs.f
 require src/lib/source.f
@@ -766,239 +769,146 @@ TYPED-VARIABLE VFY-BATCH-OUTCOME PROCESS:ending
    VFY-BATCH-BROKEN @ if VFY-NONE VFY-ANSWER ! then
    VFY-BATCH-OUTCOME @ VFY-VERDICT ;
 
-12 constant VFY-LANES
+\ A lane: its snapshot's place in VFY-LANE-IN and VFY-LANE-META, its subjects,
+\ the child's captures, the tail it names, its task while started.
+STRUCTURE vfy-lane DERIVE addr
+   FIELD in-at n
+   FIELD in-u n
+   FIELD meta-at n
+   FIELD n n
+   FIELD out ^VEC:vector<u8>
+   FIELD err ^VEC:vector<u8>
+   FIELD of-at n
+   FIELD of-u n
+   FIELD ref bool
+   FIELD code n
+   FIELD task ^n
+   FIELD end PROCESS:ending
+;STRUCTURE
+
+TYPED-VARIABLE VFY-LANE-VEC ^VEC:vector<vfy-lane> SCRATCH-ONLY
 DYNAMIC-BUFFER VFY-LANE-IN u8
 DYNAMIC-BUFFER VFY-LANE-META n
-DYNAMIC-BUFFER VFY-LANE-OUT0 u8
-DYNAMIC-BUFFER VFY-LANE-OUT1 u8
-DYNAMIC-BUFFER VFY-LANE-OUT2 u8
-DYNAMIC-BUFFER VFY-LANE-OUT3 u8
-DYNAMIC-BUFFER VFY-LANE-OUT4 u8
-DYNAMIC-BUFFER VFY-LANE-OUT5 u8
-DYNAMIC-BUFFER VFY-LANE-OUT6 u8
-DYNAMIC-BUFFER VFY-LANE-OUT7 u8
-DYNAMIC-BUFFER VFY-LANE-OUT8 u8
-DYNAMIC-BUFFER VFY-LANE-OUT9 u8
-DYNAMIC-BUFFER VFY-LANE-OUT10 u8
-DYNAMIC-BUFFER VFY-LANE-OUT11 u8
-DYNAMIC-BUFFER VFY-LANE-ERR0 u8
-DYNAMIC-BUFFER VFY-LANE-ERR1 u8
-DYNAMIC-BUFFER VFY-LANE-ERR2 u8
-DYNAMIC-BUFFER VFY-LANE-ERR3 u8
-DYNAMIC-BUFFER VFY-LANE-ERR4 u8
-DYNAMIC-BUFFER VFY-LANE-ERR5 u8
-DYNAMIC-BUFFER VFY-LANE-ERR6 u8
-DYNAMIC-BUFFER VFY-LANE-ERR7 u8
-DYNAMIC-BUFFER VFY-LANE-ERR8 u8
-DYNAMIC-BUFFER VFY-LANE-ERR9 u8
-DYNAMIC-BUFFER VFY-LANE-ERR10 u8
-DYNAMIC-BUFFER VFY-LANE-ERR11 u8
-VFY-LANES TYPED-BUFFER VFY-LANE-IN-AT n
-VFY-LANES TYPED-BUFFER VFY-LANE-IN-U n
-VFY-LANES TYPED-BUFFER VFY-LANE-META-AT n
-VFY-LANES TYPED-BUFFER VFY-LANE-N n
-VFY-LANES TYPED-BUFFER VFY-LANE-OUT-U n
-VFY-LANES TYPED-BUFFER VFY-LANE-ERR-U n
-VFY-LANES TYPED-BUFFER VFY-LANE-OF-AT n
-VFY-LANES TYPED-BUFFER VFY-LANE-OF-U n
-VFY-LANES TYPED-BUFFER VFY-LANE-REF bool
-VFY-LANES TYPED-BUFFER VFY-LANE-CODE n
-VFY-LANES TYPED-BUFFER VFY-LANE-STARTED n
-VFY-LANES TYPED-BUFFER VFY-LANE-END PROCESS:ending
 variable VFY-LANE-IN-TOP
 variable VFY-LANE-META-TOP
 create VFY-LANE-ENGINE PATH-CAP allot
 variable VFY-LANE-ENGINE-U
 
-TASK:MIN-STACK TASK:TASK VFY-TASK0
-TASK:MIN-STACK TASK:TASK VFY-TASK1
-TASK:MIN-STACK TASK:TASK VFY-TASK2
-TASK:MIN-STACK TASK:TASK VFY-TASK3
-TASK:MIN-STACK TASK:TASK VFY-TASK4
-TASK:MIN-STACK TASK:TASK VFY-TASK5
-TASK:MIN-STACK TASK:TASK VFY-TASK6
-TASK:MIN-STACK TASK:TASK VFY-TASK7
-TASK:MIN-STACK TASK:TASK VFY-TASK8
-TASK:MIN-STACK TASK:TASK VFY-TASK9
-TASK:MIN-STACK TASK:TASK VFY-TASK10
-TASK:MIN-STACK TASK:TASK VFY-TASK11
+: VFY-LANE ( n -- ^vfy-lane ) VFY-LANE-VEC @ swap VEC:AT ;
 
-: VFY-LANE-TASK ( n -- ^n )
-   dup 0= if drop VFY-TASK0 exit then
-   dup 1 = if drop VFY-TASK1 exit then
-   dup 2 = if drop VFY-TASK2 exit then
-   dup 3 = if drop VFY-TASK3 exit then
-   dup 4 = if drop VFY-TASK4 exit then
-   dup 5 = if drop VFY-TASK5 exit then
-   dup 6 = if drop VFY-TASK6 exit then
-   dup 7 = if drop VFY-TASK7 exit then
-   dup 8 = if drop VFY-TASK8 exit then
-   dup 9 = if drop VFY-TASK9 exit then
-   dup 10 = if drop VFY-TASK10 exit then
-   dup 11 = if drop VFY-TASK11 exit then
-   E-TBL-BOUNDS throw ;
+: VFY-LANES-CLEAR ( -- )
+   VFY-LANE-VEC @ NULL-PTR = if
+      HEAP:ALLOCATOR 0 [type] vfy-lane VEC:NEW VFY-LANE-VEC !
+   then
+   VFY-LANE-VEC @ {: v:^ :}
+   v VEC:COUNT 0 ?do
+      v i VEC:AT {: l:^ :}
+      l VFY-LANE-OUT @ VEC:DELETE
+      l VFY-LANE-ERR @ VEC:DELETE
+   loop
+   v 0 VEC:RESIZE ;
 
-: VFY-LANE-OUT-ROOM ( n n -- ^u8 )
-   {: k:n need:n :}
-   k 0= if need VFY-LANE-OUT0-RESERVE 0 VFY-LANE-OUT0 exit then
-   k 1 = if need VFY-LANE-OUT1-RESERVE 0 VFY-LANE-OUT1 exit then
-   k 2 = if need VFY-LANE-OUT2-RESERVE 0 VFY-LANE-OUT2 exit then
-   k 3 = if need VFY-LANE-OUT3-RESERVE 0 VFY-LANE-OUT3 exit then
-   k 4 = if need VFY-LANE-OUT4-RESERVE 0 VFY-LANE-OUT4 exit then
-   k 5 = if need VFY-LANE-OUT5-RESERVE 0 VFY-LANE-OUT5 exit then
-   k 6 = if need VFY-LANE-OUT6-RESERVE 0 VFY-LANE-OUT6 exit then
-   k 7 = if need VFY-LANE-OUT7-RESERVE 0 VFY-LANE-OUT7 exit then
-   k 8 = if need VFY-LANE-OUT8-RESERVE 0 VFY-LANE-OUT8 exit then
-   k 9 = if need VFY-LANE-OUT9-RESERVE 0 VFY-LANE-OUT9 exit then
-   k 10 = if need VFY-LANE-OUT10-RESERVE 0 VFY-LANE-OUT10 exit then
-   k 11 = if need VFY-LANE-OUT11-RESERVE 0 VFY-LANE-OUT11 exit then
-   E-TBL-BOUNDS throw ;
-
-: VFY-LANE-ERR-ROOM ( n n -- ^u8 )
-   {: k:n need:n :}
-   k 0= if need VFY-LANE-ERR0-RESERVE 0 VFY-LANE-ERR0 exit then
-   k 1 = if need VFY-LANE-ERR1-RESERVE 0 VFY-LANE-ERR1 exit then
-   k 2 = if need VFY-LANE-ERR2-RESERVE 0 VFY-LANE-ERR2 exit then
-   k 3 = if need VFY-LANE-ERR3-RESERVE 0 VFY-LANE-ERR3 exit then
-   k 4 = if need VFY-LANE-ERR4-RESERVE 0 VFY-LANE-ERR4 exit then
-   k 5 = if need VFY-LANE-ERR5-RESERVE 0 VFY-LANE-ERR5 exit then
-   k 6 = if need VFY-LANE-ERR6-RESERVE 0 VFY-LANE-ERR6 exit then
-   k 7 = if need VFY-LANE-ERR7-RESERVE 0 VFY-LANE-ERR7 exit then
-   k 8 = if need VFY-LANE-ERR8-RESERVE 0 VFY-LANE-ERR8 exit then
-   k 9 = if need VFY-LANE-ERR9-RESERVE 0 VFY-LANE-ERR9 exit then
-   k 10 = if need VFY-LANE-ERR10-RESERVE 0 VFY-LANE-ERR10 exit then
-   k 11 = if need VFY-LANE-ERR11-RESERVE 0 VFY-LANE-ERR11 exit then
-   E-TBL-BOUNDS throw ;
-
-: VFY-LANE-OUT$ ( n -- str )
-   {: k:n :}
-   k VFY-LANE-OUT-U @ 0= if NULL$ exit then
-   k k VFY-LANE-OUT-U @ VFY-LANE-OUT-ROOM k VFY-LANE-OUT-U @ >str ;
-
-: VFY-LANE-ERR$ ( n -- str )
-   {: k:n :}
-   k VFY-LANE-ERR-U @ 0= if NULL$ exit then
-   k k VFY-LANE-ERR-U @ VFY-LANE-ERR-ROOM k VFY-LANE-ERR-U @ >str ;
-
-: VFY-LANE-SAVE ( n -- )
-   {: k:n :}
+: VFY-LANE-SAVE ( -- )
    s" 0 0" VFY-IN+ s\" \n" VFY-IN+
-   VFY-BATCH-N @ k VFY-LANE-N !
-   VFY-IN-U @ k VFY-LANE-IN-U !
-   VFY-LANE-IN-TOP @ k VFY-LANE-IN-AT !
+   VFY-LANE-VEC @ VEC:PUSH {: l:^ :}
+   HEAP:ALLOCATOR VEC:NEW-BYTES l VFY-LANE-OUT !
+   HEAP:ALLOCATOR VEC:NEW-BYTES l VFY-LANE-ERR !
+   VFY-BATCH-N @ l VFY-LANE-N !
+   VFY-IN-U @ l VFY-LANE-IN-U !
+   VFY-LANE-IN-TOP @ l VFY-LANE-IN-AT !
    VFY-LANE-IN-TOP @ VFY-IN-U @ + VFY-LANE-IN-RESERVE
    0 VFY-IN VFY-LANE-IN-TOP @ VFY-LANE-IN VFY-IN-U @ BYTE-COPY
    VFY-LANE-IN-TOP @ VFY-IN-U @ + VFY-LANE-IN-TOP !
-   VFY-LANE-IN-TOP @ k VFY-LANE-OF-AT !
-   VFY-OF-U @ k VFY-LANE-OF-U !
+   VFY-LANE-IN-TOP @ l VFY-LANE-OF-AT !
+   VFY-OF-U @ l VFY-LANE-OF-U !
    VFY-LANE-IN-TOP @ VFY-OF-U @ + VFY-LANE-IN-RESERVE
    VFY-OF-A @ VFY-LANE-IN-TOP @ VFY-LANE-IN VFY-OF-U @ BYTE-COPY
    VFY-LANE-IN-TOP @ VFY-OF-U @ + VFY-LANE-IN-TOP !
-   VFY-REF-BATCH @ k VFY-LANE-REF !
-   VFY-LANE-META-TOP @ k VFY-LANE-META-AT !
+   VFY-REF-BATCH @ l VFY-LANE-REF !
+   VFY-LANE-META-TOP @ l VFY-LANE-META-AT !
    VFY-LANE-META-TOP @ VFY-BATCH-N @ VFY-BATCH-CELLS * + VFY-LANE-META-RESERVE
    VFY-BATCH-N @ VFY-BATCH-CELLS * 0 ?do i VFY-BATCH-META @ VFY-LANE-META-TOP @ i + VFY-LANE-META ! loop
-   VFY-LANE-META-TOP @ VFY-BATCH-N @ VFY-BATCH-CELLS * + VFY-LANE-META-TOP !
-   0 k VFY-LANE-OUT-U ! 0 k VFY-LANE-ERR-U ! 0 k VFY-LANE-CODE ! ;
+   VFY-LANE-META-TOP @ VFY-BATCH-N @ VFY-BATCH-CELLS * + VFY-LANE-META-TOP ! ;
 
-: VFY-LANE-ARGS ( CMD:command n -- CMD:command )
-   {: k:n :}
+: VFY-LANE-ARGS ( CMD:command ^vfy-lane -- CMD:command )
+   {: l:^ :}
    s" --load" CMD:ARG+ VFY-CHILD$ CMD:ARG+
    s" --" CMD:ARG+
-   k VFY-LANE-REF @ if s" --batch-ref" else s" --batch" then CMD:ARG+
-   k VFY-LANE-OF-AT @ VFY-LANE-IN k VFY-LANE-OF-U @ >str CMD:ARG+ ;
+   l VFY-LANE-REF @ if s" --batch-ref" else s" --batch" then CMD:ARG+
+   l VFY-LANE-OF-AT @ VFY-LANE-IN l VFY-LANE-OF-U @ >str CMD:ARG+ ;
 
-\ Run lane k's child on its snapshot and copy both captures into the lane's
-\ buffers before the scope releases them.
-: VFY-LANE-RUN ( n CMD:command -- CMD:command )
-   swap {: k:n :}
-   k VFY-LANE-ARGS
-   k VFY-LANE-IN-AT @ VFY-LANE-IN k VFY-LANE-IN-U @ >str CMD:IN!
+\ Run the lane's child on its snapshot and copy both captures into the lane
+\ before the scope releases them.
+: VFY-LANE-RUN ( ^vfy-lane CMD:command -- CMD:command )
+   swap {: l:^ :}
+   l VFY-LANE-ARGS
+   l VFY-LANE-IN-AT @ VFY-LANE-IN l VFY-LANE-IN-U @ >str CMD:IN!
    VFY-LANE-ENGINE VFY-LANE-ENGINE-U @ >str VFY-DEADLINE @ CMD:RUN-OUTCOME
-   k VFY-LANE-END !
-   CMD:OUT$ {: out:str :}
-   out STR:LEN {: outu:n :}
-   outu 0 > if out STR:DATA k outu VFY-LANE-OUT-ROOM outu BYTE-COPY then
-   outu k VFY-LANE-OUT-U !
-   CMD:ERR$ {: err:str :}
-   err STR:LEN {: erru:n :}
-   erru 0 > if err STR:DATA k erru VFY-LANE-ERR-ROOM erru BYTE-COPY then
-   erru k VFY-LANE-ERR-U ! ;
+   l VFY-LANE-END !
+   CMD:OUT$ l VFY-LANE-OUT @ VEC:APPEND
+   CMD:ERR$ l VFY-LANE-ERR @ VEC:APPEND ;
 
-: VFY-LANE-CAPTURE ( n -- ) [: VFY-LANE-RUN ;] CMD:WITH-COMMAND ;
+: VFY-LANE-CAPTURE ( ^vfy-lane -- ) [: VFY-LANE-RUN ;] CMD:WITH-COMMAND ;
 
-: VFY-LANE-CAPTURE-KEEP ( n -- n ) dup VFY-LANE-CAPTURE ;
+: VFY-LANE-CAPTURE-KEEP ( ^vfy-lane -- ^vfy-lane ) dup VFY-LANE-CAPTURE ;
 
-: VFY-LANE-WORK ( n -- )
-   {: k:n :}
-   k [: VFY-LANE-CAPTURE-KEEP ;] catch {: code:n :} drop
-   code 0<> if code k VFY-LANE-CODE ! then
+: VFY-LANE-WORK ( ^vfy-lane -- )
+   {: l:^ :}
+   l [: VFY-LANE-CAPTURE-KEEP ;] catch {: code:n :} drop
+   code 0<> if code l VFY-LANE-CODE ! then
    0 TASK:RETURN ;
 
-: VFY-WORK0 ( -- ) 0 VFY-LANE-WORK ;
-: VFY-WORK1 ( -- ) 1 VFY-LANE-WORK ;
-: VFY-WORK2 ( -- ) 2 VFY-LANE-WORK ;
-: VFY-WORK3 ( -- ) 3 VFY-LANE-WORK ;
-: VFY-WORK4 ( -- ) 4 VFY-LANE-WORK ;
-: VFY-WORK5 ( -- ) 5 VFY-LANE-WORK ;
-: VFY-WORK6 ( -- ) 6 VFY-LANE-WORK ;
-: VFY-WORK7 ( -- ) 7 VFY-LANE-WORK ;
-: VFY-WORK8 ( -- ) 8 VFY-LANE-WORK ;
-: VFY-WORK9 ( -- ) 9 VFY-LANE-WORK ;
-: VFY-WORK10 ( -- ) 10 VFY-LANE-WORK ;
-: VFY-WORK11 ( -- ) 11 VFY-LANE-WORK ;
+: VFY-LANE-ACTIVATE ( ^vfy-lane ^n -- ^vfy-lane ^n )
+   {: l:^ t:^ :}
+   l ['] VFY-LANE-WORK t TASK:ACTIVATE-WITH
+   l t ;
 
-: VFY-LANE-WORD ( n -- [ -- ] )
-   dup 0= if drop ['] VFY-WORK0 exit then
-   dup 1 = if drop ['] VFY-WORK1 exit then
-   dup 2 = if drop ['] VFY-WORK2 exit then
-   dup 3 = if drop ['] VFY-WORK3 exit then
-   dup 4 = if drop ['] VFY-WORK4 exit then
-   dup 5 = if drop ['] VFY-WORK5 exit then
-   dup 6 = if drop ['] VFY-WORK6 exit then
-   dup 7 = if drop ['] VFY-WORK7 exit then
-   dup 8 = if drop ['] VFY-WORK8 exit then
-   dup 9 = if drop ['] VFY-WORK9 exit then
-   dup 10 = if drop ['] VFY-WORK10 exit then
-   dup 11 = if drop ['] VFY-WORK11 exit then
-   E-TBL-BOUNDS throw ;
+\ The lane names its task only once the task runs, so a join never meets a
+\ task that did not start.
+: VFY-LANE-START ( ^vfy-lane -- )
+   {: l:^ :}
+   l VFY-LANE-N @ 0= if exit then
+   TASK:MIN-STACK TASK:NEW {: t:^ :}
+   l t [: VFY-LANE-ACTIVATE ;] catch {: code:n :} drop drop
+   code 0<> if t TASK:KILL t TASK:FREE code throw then
+   t l VFY-LANE-TASK ! ;
 
-: VFY-LANE-START ( n -- )
-   {: k:n :}
-   k VFY-LANE-N @ 0= if exit then
-   k VFY-LANE-WORD k VFY-LANE-TASK TASK:ACTIVATE
-   1 k VFY-LANE-STARTED ! ;
+: VFY-LANE-START-KEEP ( ^vfy-lane -- ^vfy-lane ) dup VFY-LANE-START ;
 
-: VFY-LANE-START-KEEP ( n -- n ) dup VFY-LANE-START ;
+: VFY-LANE-JOIN ( ^vfy-lane -- )
+   {: l:^ :}
+   l VFY-LANE-TASK @ {: t:^ :}
+   t NULL-PTR = if exit then
+   t TASK:JOIN MATCH result
+      ok OF drop ENDOF
+      err OF l VFY-LANE-CODE ! ENDOF
+   ;MATCH
+   NULL-PTR l VFY-LANE-TASK !
+   t TASK:FREE ;
 
-: VFY-LANE-JOIN ( -- )
-   VFY-LANES 0 ?do
-      i VFY-LANE-STARTED @ 0<> if
-         i VFY-LANE-TASK TASK:JOIN MATCH result
-            ok OF drop ENDOF
-            err OF i VFY-LANE-CODE ! ENDOF
-         ;MATCH
-         0 i VFY-LANE-STARTED !
-      then
-   loop ;
+: VFY-LANES-JOIN ( -- )
+   VFY-LANE-VEC @ {: v:^ :}
+   v VEC:COUNT 0 ?do v i VEC:AT VFY-LANE-JOIN loop ;
 
 : VFY-LANE-RESTORE ( n -- )
-   {: k:n :}
+   VFY-LANE {: l:^ :}
    VFY-RESET
-   k VFY-LANE-N @ VFY-BATCH-N !
-   k VFY-LANE-IN-U @ dup VFY-IN-U ! VFY-IN-RESERVE
-   k VFY-LANE-IN-AT @ VFY-LANE-IN 0 VFY-IN VFY-IN-U @ BYTE-COPY
+   l VFY-LANE-N @ VFY-BATCH-N !
+   l VFY-LANE-IN-U @ dup VFY-IN-U ! VFY-IN-RESERVE
+   l VFY-LANE-IN-AT @ VFY-LANE-IN 0 VFY-IN VFY-IN-U @ BYTE-COPY
    VFY-BATCH-N @ VFY-BATCH-CELLS * VFY-BATCH-META-RESERVE
-   VFY-BATCH-N @ VFY-BATCH-CELLS * 0 ?do k VFY-LANE-META-AT @ i + VFY-LANE-META @ i VFY-BATCH-META ! loop
-   k VFY-LANE-OUT-U @ dup VFY-BATCH-OUT-U ! VFY-BATCH-OUT-RESERVE
+   VFY-BATCH-N @ VFY-BATCH-CELLS * 0 ?do l VFY-LANE-META-AT @ i + VFY-LANE-META @ i VFY-BATCH-META ! loop
+   l VFY-LANE-OUT @ VEC:BYTES {: out:str :}
+   out STR:LEN dup VFY-BATCH-OUT-U ! VFY-BATCH-OUT-RESERVE
    VFY-BATCH-OUT-U @ 0 > if
-      k VFY-LANE-OUT$ STR:DATA 0 VFY-BATCH-OUT VFY-BATCH-OUT-U @ BYTE-COPY
+      out STR:DATA 0 VFY-BATCH-OUT VFY-BATCH-OUT-U @ BYTE-COPY
    then
-   k VFY-LANE-ERR-U @ dup VFY-LOG-U ! VFY-LOG-RESERVE
+   l VFY-LANE-ERR @ VEC:BYTES {: err:str :}
+   err STR:LEN dup VFY-LOG-U ! VFY-LOG-RESERVE
    VFY-LOG-U @ 0 > if
-      k VFY-LANE-ERR$ STR:DATA 0 VFY-LOG VFY-LOG-U @ BYTE-COPY
+      err STR:DATA 0 VFY-LOG VFY-LOG-U @ BYTE-COPY
    then
-   k VFY-LANE-END @ VFY-BATCH-OUTCOME !
+   l VFY-LANE-END @ VFY-BATCH-OUTCOME !
    0 VFY-BATCH-POS ! false VFY-BATCH-BROKEN ! ;
 
 public
@@ -1006,28 +916,32 @@ public
 : VERIFY-BATCH-WAVE-BEGIN ( -- )
    0 VFY-LANE-IN-TOP !
    0 VFY-LANE-META-TOP !
-   VFY-LANES 0 ?do 0 i VFY-LANE-STARTED ! loop
+   VFY-LANES-CLEAR
    VFY-EXE! VFY-EXE$ {: p:str :}
    p STR:LEN PATH-CAP > if E-PROC-PATH throw then
    p STR:DATA VFY-LANE-ENGINE p STR:LEN BYTE-COPY
    p STR:LEN VFY-LANE-ENGINE-U ! ;
 
 
-: VERIFY-BATCH-WAVE-ADD ( n -- ) VFY-LANE-SAVE ;
+\ A lane of the subjects added since VERIFY-BATCH-BEGIN, its index the lanes
+\ before it.
+: VERIFY-BATCH-WAVE-ADD ( -- ) VFY-LANE-SAVE ;
 
-: VERIFY-BATCH-WAVE-RUN ( n ms -- )
-   {: count:n deadline:ms :}
-   count 0 < count VFY-LANES > or if E-TBL-BOUNDS throw then
-   deadline VFY-DEADLINE !
-   count 0 ?do i [: VFY-LANE-START-KEEP ;] catch {: code:n :} drop code 0<> if
-      VFY-LANE-JOIN code throw
-   then loop
-   VFY-LANE-JOIN ;
+\ Every lane's child at once, each on a task of its own, joined before this
+\ returns or throws.
+: VERIFY-BATCH-WAVE-RUN ( ms -- )
+   VFY-DEADLINE !
+   VFY-LANE-VEC @ {: v:^ :}
+   v VEC:COUNT 0 ?do
+      v i VEC:AT [: VFY-LANE-START-KEEP ;] catch {: code:n :} drop
+      code 0<> if VFY-LANES-JOIN code throw then
+   loop
+   VFY-LANES-JOIN ;
 
 : VERIFY-BATCH-WAVE-LOAD ( n -- n )
    {: k:n :}
    k VFY-LANE-RESTORE
-   k VFY-LANE-CODE @ ;
+   k VFY-LANE VFY-LANE-CODE @ ;
 
 \ Build a bounded set of independent checks for one tail, then consume their
 \ results in add order. Each ADD receives the same open-document callback a

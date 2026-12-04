@@ -11,10 +11,10 @@
 \ its loader's definitions, may read such a file and bind the same token to
 \ another word.
 \
-\ Subjects are gathered in waves of lanes. A wave is prepared before any child
-\ runs. Unreadable files and subjects made redundant by an earlier lane are
-\ resolved when results are applied, preserving the serial gather's warning
-\ and eligibility order.
+\ A built-in word's subjects are checked in lanes all at once, every lane
+\ prepared before any child runs. Unreadable files and subjects made redundant
+\ by an earlier lane are resolved when results are applied, preserving the
+\ serial gather's warning and eligibility order.
 
 require src/lib/error.f
 require src/lib/string.f
@@ -151,12 +151,11 @@ variable D-U
 variable CUR                             \ the subject being gathered, by its index,
 variable BATCH-N
 variable BATCH-FALLBACK
-12 constant REF-LANES
 64 constant REF-CHUNK
-REF-LANES TYPED-BUFFER WAVE-N n
-REF-LANES REF-CHUNK * TYPED-BUFFER WAVE-SUB n
-REF-LANES REF-CHUNK * TYPED-BUFFER WAVE-RESULT n
-REF-LANES REF-CHUNK * TYPED-BUFFER WAVE-OWNER n
+DYNAMIC-BUFFER WAVE-N n
+DYNAMIC-BUFFER WAVE-SUB n
+DYNAMIC-BUFFER WAVE-RESULT n
+DYNAMIC-BUFFER WAVE-OWNER n
 variable WAVE-LANE
 variable WAVE-AT
 variable SUB-VISIT                       \ the visit its check declares the word in,
@@ -171,8 +170,8 @@ variable SRC-MSEC
 variable SRC-MNS
 variable SRC-CSEC
 variable SRC-CNS
-REF-LANES REF-CHUNK * 5 * TYPED-BUFFER WAVE-META n
-REF-LANES REF-CHUNK * TYPED-BUFFER WAVE-DISK? n
+DYNAMIC-BUFFER WAVE-META n
+DYNAMIC-BUFFER WAVE-DISK? n
 \ POOL, MSG and P-B hold a byte past those they name, which their writes
 \ reserve: an accessor rejects an index at its capacity, and an empty string
 \ still needs the address of index 0.
@@ -1145,9 +1144,6 @@ public
    loop
    false ;
 
-: WAVE-SIZE ( -- n ) REF-LANES REF-CHUNK * ;
-: WAVE-COUNT ( n -- n ) WAVE-SIZE min REF-CHUNK 1- + REF-CHUNK / ;
-
 : MORE? ( -- bool )
    PRIMITIVE? if false exit then
    SUB-N @ {: was:n :}
@@ -1162,6 +1158,10 @@ public
       some OF {: slot:n :} slot DOC-TEXT$ slot FROM-TEXT ENDOF
       none OF FROM-DISK ENDOF
    ;MATCH ;
+
+private
+
+: WAVE-COUNT ( n -- n ) REF-CHUNK 1- + REF-CHUNK / ;
 
 : WAVE-ENTRY ( n -- )
    {: result:n :}
@@ -1203,21 +1203,15 @@ public
       none OF WAVE-DISK ENDOF
    ;MATCH ;
 
-: PREPARE-WAVE ( n n -- n )
-   {: from:n lanes:n :}
-   LSP-CHECK:USES-BATCH-WAVE-BEGIN
-   lanes 0 ?do
-      i WAVE-LANE !
-      0 i WAVE-N !
-      NAME$ LSP-CHECK:USES-BATCH-BEGIN
-      0 BATCH-N !
-      from i REF-CHUNK * + dup REF-CHUNK + SUB-N @ min
-      swap ?do i WAVE-SUBJECT loop
-      i LSP-CHECK:USES-BATCH-WAVE-ADD
-   loop
-   lanes ;
-
-: RUN-WAVE ( n -- ) LSP-CHECK:USES-BATCH-WAVE-RUN ;
+: WAVE-RESERVE ( n -- )
+   {: lanes:n :}
+   lanes WAVE-N-RESERVE
+   lanes REF-CHUNK * {: k:n :}
+   k WAVE-SUB-RESERVE
+   k WAVE-RESULT-RESERVE
+   k WAVE-OWNER-RESERVE
+   k WAVE-DISK?-RESERVE
+   k 5 * WAVE-META-RESERVE ;
 
 \ Every submitted frame advances the batch cursor, even when an earlier
 \ contribution has already named its subject. A failed frame invalidates the
@@ -1248,6 +1242,26 @@ public
       true BATCH-FALLBACK !
       named 0= if CUR @ GATHER then
    then ;
+
+public
+
+: PREPARE-WAVE ( n -- n )
+   {: from:n :}
+   SUB-N @ from - WAVE-COUNT {: lanes:n :}
+   lanes WAVE-RESERVE
+   LSP-CHECK:USES-BATCH-WAVE-BEGIN
+   lanes 0 ?do
+      i WAVE-LANE !
+      0 i WAVE-N !
+      NAME$ LSP-CHECK:USES-BATCH-BEGIN
+      0 BATCH-N !
+      from i REF-CHUNK * + dup REF-CHUNK + SUB-N @ min
+      swap ?do i WAVE-SUBJECT loop
+      LSP-CHECK:USES-BATCH-WAVE-ADD
+   loop
+   lanes ;
+
+: RUN-WAVE ( -- ) LSP-CHECK:USES-BATCH-WAVE-RUN ;
 
 : APPLY-WAVE ( n -- )
    {: lanes:n :}

@@ -512,10 +512,10 @@
 \ - a primitive whose row spells its name in capitals not matched to the
 \   checker's lower-case binding, so a use another file's check gathers is
 \   left out .................................... references-primitive-uppercase
-\ - past the first wave of checks, a file that redefines the primitive, a
-\   rejected one with no use of it or one loading an unsaved open dependency
-\   answered otherwise than in one wave: a location lost, added or out of
-\   order, or the rejected file not the one the warning names
+\ - a file that redefines the primitive, a rejected one with no use of it or
+\   one loading an unsaved open dependency, among lanes checked at once,
+\   answered otherwise than a serial gather would: a location lost, added or
+\   out of order, or the rejected file not the one the warning names
 \   .................................................. references-primitive-wave
 \ - a file whose check ends without a verdict losing the uses of the other
 \   files in its batch, or of a later file, or putting them out of order; it
@@ -5596,7 +5596,7 @@ variable WS-ROOT-U
    s" refs-prim-upper/w/b.f" DISK-URI 0 11 19 REF+
    SYMBOLS-END ;
 
-\ The second wave starts after four captures have run together.
+\ More subjects than one lane checks, so two lanes run at once.
 : PRIM-WAVE-PATH ( n -- str )
    {: k:n :}
    SB-RESET s" refs-prim-wave/w/" SB-APPEND
