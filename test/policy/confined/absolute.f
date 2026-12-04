@@ -1,1 +1,1 @@
-require /etc/passwd
+require /

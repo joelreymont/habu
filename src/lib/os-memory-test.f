@@ -63,10 +63,11 @@ package OS-MEMORY-TEST
 
 public
 
-\ macOS answers the whole range, so only CLIPPED holds there.
+\ macOS answers the whole range, and so does Windows, whose anonymous mapping
+\ is committed whole: only CLIPPED holds there.
 : RUN ( -- )
    T-RESET
-   HB-TARGET-MACOS? 0= if ONE-PAGE MERGED FRESH then
+   HB-TARGET-MACOS? HB-TARGET-WINDOWS? or 0= if ONE-PAGE MERGED FRESH then
    CLIPPED ;
 
 ;package

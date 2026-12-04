@@ -27,8 +27,8 @@ TYPED-VARIABLE JWT-B JSON:writer
 
 TYPED-VARIABLE JWT-GROW-OUT ^VEC:vector<u8>
 TYPED-VARIABLE JWT-GROW-W JSON:writer
-TYPED-VARIABLE JWT-GROW-BASE ^u8   \ the output's block when JWT-GROW-OPEN made it
 TYPED-VARIABLE JWT-MOVER ALLOC:allocator
+variable JWT-MOVES   \ the blocks JWT-MOVE-RESIZE moved since JWT-GROW-OPEN
 1024 BUFFER: JWT-LARGE-CHUNK
 
 \ The text property's storage: its writer and output, what JSON.stringify
@@ -184,6 +184,7 @@ create JWT-RUN-KEY-WANT
    block moved old new min BYTE-COPY
    $EE block old SPAN:MAKE SPAN:FILL
    HEAP:ALLOCATOR block ALLOC:FREE
+   1 JWT-MOVES +!
    moved ;
 
 : JWT-MOVE-FREE ( ^u8 ^u8 -- )
@@ -194,19 +195,18 @@ create JWT-RUN-KEY-WANT
    NULL-PTR [: JWT-MOVE-ALLOC ;] [: JWT-MOVE-RESIZE ;] [: JWT-MOVE-FREE ;]
    JWT-MOVER ALLOC:INIT ;
 
-: JWT-GROW-AT ( -- ^u8 ) JWT-GROW-OUT @ VEC:BYTES STR:DATA ;
-
 \ A vector on JWT-MOVER with room for eight bytes, so the cases outgrow it
 \ and each growth moves the block.
 : JWT-GROW-OPEN ( -- ^JSON:writer )
    JWT-MOVER 0 [type] u8 VEC:NEW {: v:^ :}
    v 8 VEC:RESERVE
    v JWT-GROW-OUT !
-   JWT-GROW-AT JWT-GROW-BASE !
+   0 JWT-MOVES !
    JWT-GROW-W v JSON:OPEN ;
 
-\ The output's block is not the one JWT-GROW-OPEN made.
-: JWT-GROW-MOVED ( -- ) JWT-GROW-AT JWT-GROW-BASE @ <> TTRUE ;
+\ The output's block moved since JWT-GROW-OPEN. A growth may land on a block
+\ an earlier one freed, so the first block's address cannot tell.
+: JWT-GROW-MOVED ( -- ) JWT-MOVES @ 0 > TTRUE ;
 
 : JWT-GROW-DONE ( -- )
    JWT-GROW-W JSON:CLOSE

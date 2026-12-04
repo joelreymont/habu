@@ -296,7 +296,7 @@ PATH-CAP 1 + BUFFER: AT-BUF
    s" confined/parent" ROOT$ s" `../outside.f` lies outside the source root" REJECTS
    s" confined/known" ROOT$ s" `../dep.f` lies outside the source root" REJECTS
    s" confined/library" ROOT$ s" `src/lib/string.f` lies outside the source root" REJECTS
-   s" confined/absolute" ROOT$ s" `/etc/passwd` lies outside the source root" REJECTS
+   s" confined/absolute" ROOT$ s" `/` lies outside the source root" REJECTS
    s" confined/symlink" ROOT$ s" `link.f` lies outside the source root" REJECTS
    s" confined/forbidden" s" error[E-POLICY]: `included` is not in the vocabulary this source may use" s" test/policy/confined/forbidden.f:1:" REJECTS
    s" confined/body" s" error[E-POLICY]: `require` is not in the vocabulary this source may use" s" test/policy/confined/body.f:1:" REJECTS

@@ -4,7 +4,9 @@
 \ masked; a read that loses the bytes the vector held or keeps the bytes of a
 \ read that failed or found nothing.
 require src/lib/secret.f
-require src/lib/secret/linux.f
+HB-TARGET-MACOS? [if] require src/lib/secret/macos.f [then]
+HB-TARGET-LINUX? [if] require src/lib/secret/linux.f [then]
+HB-TARGET-WINDOWS? [if] require src/lib/secret/windows.f [then]
 require src/lib/test/assert.f
 require src/lib/codegen.f
 require src/lib/string.f
@@ -31,6 +33,9 @@ package SECRET
 HB-TARGET-MACOS? [if] : SECRET-E2E:NATIVE ( -- ) INSTALL-MAC ; [then]
 HB-TARGET-LINUX? [if]
    : SECRET-E2E:NATIVE ( -- ) INSTALL-LINUX ;
+[then]
+HB-TARGET-WINDOWS? [if]
+   : SECRET-E2E:NATIVE ( -- ) INSTALL-WINDOWS ;
 [then]
 ;package
 

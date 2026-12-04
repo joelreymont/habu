@@ -383,11 +383,7 @@ create REAL-BUF FS:PATHZ-CAP allot
    s" with TZ unset, HOST-ZONE answers as `/etc/localtime`" T-LABEL
    COMPARE ;
 
-public
-
-: MAIN ( -- )
-   [: FIXTURES ;] CMD:WITH-COMMAND
-   [: HOST ;] CMD:WITH-COMMAND
+: TZ-CASES ( -- )
    [: TZ-EMPTY ;] CMD:WITH-COMMAND
    [: TZ-COLON ;] CMD:WITH-COMMAND
    [: TZ-PATH ;] CMD:WITH-COMMAND
@@ -395,7 +391,16 @@ public
    [: TZ-RULE ;] CMD:WITH-COMMAND
    [: TZ-REJECTED ;] CMD:WITH-COMMAND
    [: TZ-LOCALTIME ;] CMD:WITH-COMMAND
-   [: TZ-UNSET ;] CMD:WITH-COMMAND
+   [: TZ-UNSET ;] CMD:WITH-COMMAND ;
+
+public
+
+\ Windows' zones come from ICU, which reads neither TZif files nor TZ: only
+\ HOST runs there.
+: MAIN ( -- )
+   HB-TARGET-WINDOWS? 0= if [: FIXTURES ;] CMD:WITH-COMMAND then
+   [: HOST ;] CMD:WITH-COMMAND
+   HB-TARGET-WINDOWS? 0= if TZ-CASES then
    T-LABEL-CLEAR
    T-REPORT ;
 

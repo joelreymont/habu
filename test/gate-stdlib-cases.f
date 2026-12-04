@@ -1297,7 +1297,7 @@ SUITE os-limit
 [then]
 
 \ statx(2) is Linux's: birth time and subvolume of a file under TMPDIR.
-HB-TARGET-MACOS? 0= [if]
+HB-TARGET-LINUX? [if]
 SUITE fs-statx
    src/lib/fs-statx-test.f
 ;SUITE

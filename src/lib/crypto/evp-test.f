@@ -39,7 +39,8 @@ private
 
 CAST: >RSA-U8 ( n -- ^u8 )
 
-VERSIONED-LIBRARY crypto 3
+HB-TARGET-WINDOWS? [if] LIBRARY libcrypto-3-x64.dll [then]
+HB-TARGET-WINDOWS? 0= [if] VERSIONED-LIBRARY crypto 3 [then]
 FUNCTION: STALE-ERROR-NEW ERR_new ( -- ) ;FUNCTION
 FUNCTION: STALE-ERROR-SET ERR_set_error ( n n n -- ) ;FUNCTION
 FUNCTION: DEFAULT-PROPERTIES! EVP_set_default_properties ( n ^u8 -- i32 ) ;FUNCTION

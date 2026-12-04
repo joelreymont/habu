@@ -88,6 +88,7 @@ create ERR OUT-CAP allot
       none OF 1 0 T= ENDOF
    ;MATCH ;
 
+HB-TARGET-WINDOWS? 0= [if]
 \ The kernel updates the average every few seconds, so it can step between the
 \ three reads; the reads before and after bracket that step. The host prints
 \ two decimals, so 0.01 covers its rounding and no more: a LOAD1 that answers
@@ -99,6 +100,9 @@ create ERR OUT-CAP allot
    HOST-LOAD {: after:r :}
    before after f< if before after else after before then {: lo:r hi:r :}
    load 0.0 f>=  load lo 0.01 f- f>= and  load hi 0.01 f+ f<= and TTRUE ;
+[then]
+\ Windows has no load average, so OS-CPU has no LOAD1 there.
+HB-TARGET-WINDOWS? [if] : MATCHES-HOST-LOAD ( -- ) ; [then]
 
 
 : RUN ( -- )
