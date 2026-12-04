@@ -2118,7 +2118,7 @@ HB-TARGET-WINDOWS? [if]
    LAST-CODE @ 52 T=
    s" a proxy's answer to CONNECT is not the reply's block" T-LABEL
    TUNNEL-ENDED TFALSE
-   LAST-CODE @ 56 T= ;
+   LAST-KIND @ KIND-FAILED T= ;
 
 
 : TEST-CR-END ( -- )
