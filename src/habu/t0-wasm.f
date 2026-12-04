@@ -448,6 +448,36 @@ LEB-MOST BUFFER: LEB-ROOM             \ a shortest LEB before it is appended
    n 2 = if OP-I64-STORE16 ALIGN-8 0 MEM, then
    n 4 = if OP-I64-STORE32 ALIGN-8 0 MEM, then ;
 
+\ A module runs one task: each atomic is the plain access, and a barrier is
+\ none.
+: ADDR, ( vreg -- ) GET-REG  OP-I32-WRAP-I64 B, ;
+
+: ATOMIC-FETCH ( vreg vreg -- ) {: d:vreg a:vreg :}
+   a ADDR,  OP-I64-LOAD ALIGN-64 0 MEM,  d SET-REG ;
+
+: ATOMIC-FETCH32 ( vreg vreg -- ) {: d:vreg a:vreg :}
+   a ADDR,  OP-I64-LOAD32-U ALIGN-32 0 MEM,  d SET-REG ;
+
+: ATOMIC-STORE ( vreg vreg -- ) {: s:vreg a:vreg :}
+   a ADDR,  s GET-REG  OP-I64-STORE ALIGN-64 0 MEM, ;
+
+: ATOMIC-STORE32 ( vreg vreg -- ) {: s:vreg a:vreg :}
+   a ADDR,  s GET-REG  OP-I64-STORE32 ALIGN-32 0 MEM, ;
+
+: ATOMIC-ADD ( vreg vreg -- ) {: n:vreg a:vreg :}
+   a ADDR,  n GET-REG
+   a ADDR,  OP-I64-LOAD ALIGN-64 0 MEM,  OP-LOCAL-TEE B,  n REG U32,
+   OP-I64-ADD B,  OP-I64-STORE ALIGN-64 0 MEM, ;
+
+: ATOMIC-CAS ( vreg vreg vreg -- ) {: e:vreg w:vreg a:vreg :}
+   e GET-REG
+   a ADDR,  OP-I64-LOAD ALIGN-64 0 MEM,  OP-LOCAL-TEE B,  e REG U32,
+   OP-I64-EQ B,  OP-IF OPENER,
+      a ADDR,  w GET-REG  OP-I64-STORE ALIGN-64 0 MEM,
+   END, ;
+
+: BARRIER ( -- ) ;
+
 \ ---- calls -------------------------------------------------------------------
 : CALL-SITE ( n n n -- ) {: kind:n to:n loc:n :}
    SYNC  L-CTX GET,
@@ -713,6 +743,13 @@ LEB-MOST BUFFER: LEB-ROOM             \ a shortest LEB before it is appended
    ['] NOT k EMIT-NOT-XT !
    ['] CLZ k EMIT-CLZ-XT !
    ['] CTZ k EMIT-CTZ-XT !
+   ['] ATOMIC-FETCH k EMIT-ATOMIC-FETCH-XT !
+   ['] ATOMIC-FETCH32 k EMIT-ATOMIC-FETCH32-XT !
+   ['] ATOMIC-STORE k EMIT-ATOMIC-STORE-XT !
+   ['] ATOMIC-STORE32 k EMIT-ATOMIC-STORE32-XT !
+   ['] ATOMIC-ADD k EMIT-ATOMIC-ADD-XT !
+   ['] ATOMIC-CAS k EMIT-ATOMIC-CAS-XT !
+   ['] BARRIER k EMIT-FENCE-XT !
    ['] CMP k EMIT-CMP-XT !
    ['] CMP-LIT k EMIT-CMP-LIT-XT !
    ['] FLAG k EMIT-FLAG-XT !

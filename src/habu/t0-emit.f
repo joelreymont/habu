@@ -428,6 +428,13 @@ ARCHES TYPED-BUFFER EMIT-NEG-XT [ vreg -- ]
 ARCHES TYPED-BUFFER EMIT-NOT-XT [ vreg -- ]
 ARCHES TYPED-BUFFER EMIT-CLZ-XT [ vreg -- ]
 ARCHES TYPED-BUFFER EMIT-CTZ-XT [ vreg -- ]
+ARCHES TYPED-BUFFER EMIT-ATOMIC-FETCH-XT [ vreg vreg -- ]
+ARCHES TYPED-BUFFER EMIT-ATOMIC-FETCH32-XT [ vreg vreg -- ]
+ARCHES TYPED-BUFFER EMIT-ATOMIC-STORE-XT [ vreg vreg -- ]
+ARCHES TYPED-BUFFER EMIT-ATOMIC-STORE32-XT [ vreg vreg -- ]
+ARCHES TYPED-BUFFER EMIT-ATOMIC-ADD-XT [ vreg vreg -- ]
+ARCHES TYPED-BUFFER EMIT-ATOMIC-CAS-XT [ vreg vreg vreg -- ]
+ARCHES TYPED-BUFFER EMIT-FENCE-XT [ -- ]
 ARCHES TYPED-BUFFER EMIT-CMP-XT [ vreg vreg -- ]
 ARCHES TYPED-BUFFER EMIT-CMP-LIT-XT [ vreg n -- ]
 ARCHES TYPED-BUFFER EMIT-FLAG-XT [ vreg vreg vreg cc -- ]
@@ -483,6 +490,21 @@ ARCHES TYPED-BUFFER EMIT-FMA-XT [ vreg vreg vreg -- ]
 : EMIT-NOT ( vreg -- ) dup CACHE-DROP  CUR @ EMIT-NOT-XT @ execute ;
 : EMIT-CLZ ( vreg -- ) dup CACHE-DROP  CUR @ EMIT-CLZ-XT @ execute ;
 : EMIT-CTZ ( vreg -- ) dup CACHE-DROP  CUR @ EMIT-CTZ-XT @ execute ;
+
+\ Each atomic orders memory as the kernel's primitive body does. EMIT-ATOMIC-ADD
+\ and EMIT-ATOMIC-CAS write the value the cell held over n or e, which shares no
+\ vreg with a or w; EMIT-ATOMIC-FETCH32 zero-extends.
+: EMIT-ATOMIC-FETCH ( vreg vreg -- )
+   over CACHE-DROP  CUR @ EMIT-ATOMIC-FETCH-XT @ execute ;
+: EMIT-ATOMIC-FETCH32 ( vreg vreg -- )
+   over CACHE-DROP  CUR @ EMIT-ATOMIC-FETCH32-XT @ execute ;
+: EMIT-ATOMIC-STORE ( vreg vreg -- ) CUR @ EMIT-ATOMIC-STORE-XT @ execute ;
+: EMIT-ATOMIC-STORE32 ( vreg vreg -- ) CUR @ EMIT-ATOMIC-STORE32-XT @ execute ;
+: EMIT-ATOMIC-ADD ( vreg vreg -- )
+   over CACHE-DROP  CUR @ EMIT-ATOMIC-ADD-XT @ execute ;
+: EMIT-ATOMIC-CAS ( vreg vreg vreg -- ) {: e:vreg w:vreg a:vreg :}
+   e CACHE-DROP  e w a CUR @ EMIT-ATOMIC-CAS-XT @ execute ;
+: EMIT-FENCE ( -- ) CUR @ EMIT-FENCE-XT @ execute ;
 
 \ EMIT-CMP and EMIT-CMP-LIT compare a with b (or with n) and set the condition
 \ codes, writing no vreg; EMIT-IF-CC,, EMIT-WHILE-CC, and EMIT-UNTIL-CC, branch

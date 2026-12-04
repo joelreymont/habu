@@ -713,6 +713,31 @@ variable SLOT-FL-N                   \ the slots SLOT-FL holds
    s a w EMIT-STORE
    REMOVE2 ;
 
+\ An atomic load by q ( d a -- ) from the top's address.
+: ATOMIC-LOAD ( [ vreg vreg -- ] -- )
+   1 ENSURE
+   TOP MAT  TOP WRITE-TARGET  swap rot execute ;
+
+\ An atomic store by q ( s a -- ) of the second entry at the top's address.
+: ATOMIC-PUT ( [ vreg vreg -- ] -- )
+   2 ENSURE
+   TOP 1- MAT  TOP MAT  rot execute
+   REMOVE2 ;
+
+\ `atomic-add`: the delta's entry, in a vreg no other entry holds, takes the
+\ value the cell held.
+: FETCH-ADD2 ( -- )
+   2 ENSURE
+   TOP 1- NO-ENTRY OWN  TOP MAT EMIT-ATOMIC-ADD
+   TOP REMOVE ;
+
+\ `atomic-cas`: the expected value's entry, in a vreg no other entry holds,
+\ takes the value the cell held.
+: CAS3 ( -- )
+   3 ENSURE
+   TOP 2 - NO-ENTRY OWN  TOP 1- MAT  TOP MAT EMIT-ATOMIC-CAS
+   REMOVE2 ;
+
 \ ---- the stack shuffles ------------------------------------------------------
 : PICK-ENTRY ( n -- ) {: k:n :}
    k CONST? if k VS-KIND @ k VS-VAL @ PUSH-KIND exit then
@@ -2000,7 +2025,9 @@ variable THROW-REC                   \ throw's
    s" f<" 63 OP-MAP  s" f>" 64 OP-MAP  s" f=" 65 OP-MAP  s" f<=" 66 OP-MAP
    s" f>=" 67 OP-MAP  s" f0<" 68 OP-MAP  s" f0=" 69 OP-MAP  s" fsqrt" 70 OP-MAP
    s" fma" 71 OP-MAP  s" leading-zeros" 73 OP-MAP  s" trailing-zeros" 74 OP-MAP
-   s" span>" 75 OP-MAP  s" >span" 76 OP-MAP
+   s" span>" 75 OP-MAP  s" >span" 76 OP-MAP  s" atomic@" 77 OP-MAP
+   s" atomic!" 78 OP-MAP  s" atomic-u32@" 79 OP-MAP  s" atomic-u32!" 80 OP-MAP
+   s" atomic-add" 81 OP-MAP  s" atomic-cas" 82 OP-MAP  s" fence" 83 OP-MAP
    s" catch" SEEDED CATCH-REC !  s" throw" SEEDED THROW-REC ! ;
 
 : MAP-OPS ( -- ) OP-MAPPED @ 0= if OPS-MAP then ;
@@ -2289,6 +2316,13 @@ DYNAMIC-BUFFER HOP-SLOT n
       72 of a CELL1 CELL-W true FETCH true endof
       73 of a CELL1 [: leading-zeros ;] [: EMIT-CLZ ;] UNARY true endof
       74 of a CELL1 [: trailing-zeros ;] [: EMIT-CTZ ;] UNARY true endof
+      77 of a CELL1 [: EMIT-ATOMIC-FETCH ;] ATOMIC-LOAD true endof
+      78 of a CELL1 [: EMIT-ATOMIC-STORE ;] ATOMIC-PUT true endof
+      79 of a CELL1 [: EMIT-ATOMIC-FETCH32 ;] ATOMIC-LOAD true endof
+      80 of a CELL1 [: EMIT-ATOMIC-STORE32 ;] ATOMIC-PUT true endof
+      81 of a CELL1 FETCH-ADD2 true endof
+      82 of a CELL1 CAS3 true endof
+      83 of EMIT-FENCE true endof
       NO-INLINE
    endcase ;
 

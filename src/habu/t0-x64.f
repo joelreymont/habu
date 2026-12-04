@@ -725,6 +725,32 @@ DYNAMIC-BUFFER BR-AHEAD n             \ the AHEAD each forward branch carries
    n 4 = if r R64>N >R32 a REG MEM-AT SINK ENC-MOV32-MR exit then
    r a REG MEM-AT SINK ENC-MOV-MR ;
 
+\ The atomics, as the kernel's primitive bodies: a load is a plain mov, and a
+\ store an xchg, which leaves the cell's old value in rax, so s keeps its own.
+: ATOMIC-FETCH ( vreg vreg -- ) {: d:vreg a:vreg :}
+   d REG a REG MEM-AT SINK ENC-MOV-RM ;
+
+: ATOMIC-FETCH32 ( vreg vreg -- ) {: d:vreg a:vreg :}
+   d REG R64>N >R32 a REG MEM-AT SINK ENC-MOV32-RM ;
+
+: ATOMIC-STORE ( vreg vreg -- ) {: s:vreg a:vreg :}
+   RAX s REG SINK ENC-MOV-RR  RAX a REG MEM-AT SINK ENC-XCHG-MR ;
+
+: ATOMIC-STORE32 ( vreg vreg -- ) {: s:vreg a:vreg :}
+   RAX s REG SINK ENC-MOV-RR
+   RAX R64>N >R32 a REG MEM-AT SINK ENC-XCHG32-MR ;
+
+: ATOMIC-ADD ( vreg vreg -- ) {: n:vreg a:vreg :}
+   n REG a REG MEM-AT SINK ENC-LOCK-XADD-MR ;
+
+\ cmpxchg compares with rax and leaves the cell's value there.
+: ATOMIC-CAS ( vreg vreg vreg -- ) {: e:vreg w:vreg a:vreg :}
+   RAX e REG SINK ENC-MOV-RR
+   w REG a REG MEM-AT SINK ENC-LOCK-CMPXCHG-MR
+   e REG RAX SINK ENC-MOV-RR ;
+
+: BARRIER ( -- ) SINK ENC-MFENCE ;
+
 \ ---- calls -------------------------------------------------------------------
 : CALL ( n n -- ) {: to:n loc:n :}
    SETTLE
@@ -954,6 +980,13 @@ DYNAMIC-BUFFER BR-AHEAD n             \ the AHEAD each forward branch carries
    ['] NOT k EMIT-NOT-XT !
    ['] CLZ k EMIT-CLZ-XT !
    ['] CTZ k EMIT-CTZ-XT !
+   ['] ATOMIC-FETCH k EMIT-ATOMIC-FETCH-XT !
+   ['] ATOMIC-FETCH32 k EMIT-ATOMIC-FETCH32-XT !
+   ['] ATOMIC-STORE k EMIT-ATOMIC-STORE-XT !
+   ['] ATOMIC-STORE32 k EMIT-ATOMIC-STORE32-XT !
+   ['] ATOMIC-ADD k EMIT-ATOMIC-ADD-XT !
+   ['] ATOMIC-CAS k EMIT-ATOMIC-CAS-XT !
+   ['] BARRIER k EMIT-FENCE-XT !
    ['] CMP k EMIT-CMP-XT !
    ['] CMP-LIT k EMIT-CMP-LIT-XT !
    ['] FLAG k EMIT-FLAG-XT !

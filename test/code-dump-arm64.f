@@ -35,6 +35,11 @@ DYNAMIC-BUFFER DUMP-DB n
 : W-R ( r r -- r r ) W ;
 : LZ ( n -- n ) leading-zeros ;
 : TZ ( n -- n ) trailing-zeros ;
+: ATOMICS ( ^n ^u8 -- n )
+   dup atomic-u32@ over atomic-u32!  fence
+   drop dup atomic@ over atomic!
+   1 over atomic-add drop
+   0 1 rot atomic-cas ;
 private
 
 \ A buffer element access lowers in its caller: the stride's multiply, no call.
@@ -63,6 +68,20 @@ private
    s" rbit" s" trailing zeros reverse the bits" GE-EXPECT-OUT-HAS
    s" clz" s" trailing zeros in clz" GE-EXPECT-OUT-HAS
    s" bl" s" trailing zeros without a call" GE-EXPECT-OUT-LACKS ;
+
+\ The atomics lower in their caller, as the kernel's bodies: no call.
+: CHECK-ATOMICS ( -- )
+   [: s" CODE-DUMP-ARM64-TEST:ATOMICS" XREF-FIND XREF-START CODE-DUMP:DECODE ;]
+      GE-CAPTURE-ACTION
+   s" atomics" GE-EXPECT-OK
+   s" ldar x" s" atomic@ in ldar" GE-EXPECT-OUT-HAS
+   s" stlr x" s" atomic! in stlr" GE-EXPECT-OUT-HAS
+   s" ldar w" s" atomic-u32@ in ldar w" GE-EXPECT-OUT-HAS
+   s" stlr w" s" atomic-u32! in stlr w" GE-EXPECT-OUT-HAS
+   s" ldaddal" s" atomic-add in ldaddal" GE-EXPECT-OUT-HAS
+   s" casal" s" atomic-cas in casal" GE-EXPECT-OUT-HAS
+   s" dmb ish" s" fence in dmb ish" GE-EXPECT-OUT-HAS
+   s" bl" s" atomics without a call" GE-EXPECT-OUT-LACKS ;
 
 \ The code of the word named s moves no cell between register classes.
 : NO-MOVE ( str str -- ) {: s:str what:str :}
@@ -169,6 +188,7 @@ public
    s" code-dump-arm64" GT-START
    CHECK-ELEMENTS
    CHECK-ZERO-COUNTS
+   CHECK-ATOMICS
    CHECK-FLOAT-BIND
    CHECK-FLOAT-FETCH
    CHECK-RECORDS

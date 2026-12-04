@@ -601,6 +601,18 @@ variable LINKED                       \ nonzero once this unit calls
    s FLOAT? if s DREG a REG 0 ENC-STRD W exit then
    s REG a REG 0 ENC-STR W ;
 
+: ATOMIC-FETCH ( vreg vreg -- ) {: d:vreg a:vreg :}  d REG a REG ENC-LDAR W ;
+: ATOMIC-FETCH32 ( vreg vreg -- ) {: d:vreg a:vreg :}  d REG a REG ENC-LDARW W ;
+: ATOMIC-STORE ( vreg vreg -- ) {: s:vreg a:vreg :}  s REG a REG ENC-STLR W ;
+: ATOMIC-STORE32 ( vreg vreg -- ) {: s:vreg a:vreg :}  s REG a REG ENC-STLRW W ;
+: ATOMIC-ADD ( vreg vreg -- ) {: n:vreg a:vreg :}
+   n REG n REG a REG ENC-LDADDAL W ;
+
+: ATOMIC-CAS ( vreg vreg vreg -- ) {: e:vreg w:vreg a:vreg :}
+   e REG w REG a REG ENC-CASAL W ;
+
+: BARRIER ( -- ) ENC-DMB-ISH W ;
+
 \ ---- the return stack --------------------------------------------------------
 \ RSP-CELL cells deep from STACK-ABI:RETURN-BASE-CELL; slot d is base + 8d.
 \ Vreg i of p moved to or from the slot at x17 + off.
@@ -796,6 +808,13 @@ variable LINKED                       \ nonzero once this unit calls
    ['] NOT k EMIT-NOT-XT !
    ['] CLZ k EMIT-CLZ-XT !
    ['] CTZ k EMIT-CTZ-XT !
+   ['] ATOMIC-FETCH k EMIT-ATOMIC-FETCH-XT !
+   ['] ATOMIC-FETCH32 k EMIT-ATOMIC-FETCH32-XT !
+   ['] ATOMIC-STORE k EMIT-ATOMIC-STORE-XT !
+   ['] ATOMIC-STORE32 k EMIT-ATOMIC-STORE32-XT !
+   ['] ATOMIC-ADD k EMIT-ATOMIC-ADD-XT !
+   ['] ATOMIC-CAS k EMIT-ATOMIC-CAS-XT !
+   ['] BARRIER k EMIT-FENCE-XT !
    ['] CMP k EMIT-CMP-XT !
    ['] CMP-LIT k EMIT-CMP-LIT-XT !
    ['] FLAG k EMIT-FLAG-XT !
