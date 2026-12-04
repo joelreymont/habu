@@ -31,11 +31,8 @@
 \ HANDLE sends it, a notification leaving it empty, a message that is not JSON-RPC or not
 \ JSON, an unknown tool, a body's throw after its result written as -32603 in its
 \ place, and ANSWER off a worker.
-\ A call its body HOLDs, FINISHed by a call SUBMIT queues for the sole worker the body
-\ gave back, answers the client in each era as the same tool answering at once; HOLD
-\ answers false under ANSWER; a body that throws after HOLD, and a FINISH that gives no
-\ result, answer the client -32603 on the connection HOLD took. A worker that
-\ served MCP calls gives back, as it ends, the vectors and BUF block MCP made for it.
+\ A worker that served MCP calls gives back, as it ends, the vectors and BUF block MCP
+\ made for it.
 \ MCP's client against the same server and plain routes: TOOLS across pages, CALL's
 \ result, one holding content blocks, isError, CALL-STRUCTURED's structuredContent, its
 \ E-TOOL-ERROR stating an error result's text and its E-RESPONSE for a result without
@@ -103,7 +100,7 @@ require src/lib/json/read.f
 package MCP
 \ The vectors and BUF blocks MCP holds for the calling task.
 : MCP-TEST:MADE ( -- n )
-   FINISHED @ NULL-PTR <> bool>n  REPLIES @ NULL-PTR <> bool>n +
+   REPLIES @ NULL-PTR <> bool>n
    FAULT-TEXTS @ NULL-PTR <> bool>n +  ERROR-TEXTS @ NULL-PTR <> bool>n +
    VIOLATIONS @ NULL-PTR <> bool>n +
    ERROR-BUF BUF:CAP@ BUF:BLEN>N 0<> bool>n +  negate ;
@@ -826,7 +823,7 @@ TASK:MIN-STACK TASK:TASK STALLER
    S\" \"inputSchema\":{\"type\":\"object\"},\"outputSchema\":" W+ SOURCES W+
    S\" ,\"annotations\":{\"readOnlyHint\":true}}," W+ WIDGET W+ s" ," W+ PICK-ITEM
    s" ," W+ FRAMED W+ s" ," W+ PICTURED W+
-   S\" ,{\"name\":\"wait\",\"description\":\"Answer once woken.\"," W+
+   S\" ,{\"name\":\"keyed\",\"description\":\"Answer as the key in its arguments says.\"," W+
    S\" \"inputSchema\":{\"type\":\"object\"}," W+
    s" {}" OUTPUT s" true}},{" W+
    S\" \"name\":\"strict\",\"description\":\"Answer a filter.\",\"inputSchema\":" W+
@@ -2107,32 +2104,6 @@ TYPED-VARIABLE REPLIES ^VEC:vector<u8>   \ SERVE-CASES makes and deletes it
    [: s" {}" s" view-7" REPLIES @ MCP:ANSWER ;] MCP:E-STATE TTHROWSQ ;
 
 
-\ The wait tool's held calls, by their rows.
-MCP:MAX-HELD TYPED-BUFFER HELD-CALLS MCP:held
-variable WOKEN                      \ the held calls a submitted call has finished
-variable HOLD-FALSE                 \ set when the wait tool's HOLD answered false
-
-: WAIT-RESULT ( -- ) S\" {\"done\":true}" S\" {\"m\":1}" MCP:RESULT-META ;
-
-\ A call SUBMIT runs on a request worker, as a host's job would wake it.
-: WAKE ( n -- )
-   1 WOKEN atomic-add drop
-   HELD-CALLS @ [: WAIT-RESULT ;] MCP:FINISH ;
-
-\ A call SUBMIT runs that FINISHes with no result.
-: WAKE-MUTE ( n -- )
-   1 WOKEN atomic-add drop
-   HELD-CALLS @ [: ;] MCP:FINISH ;
-
-\ The held call kept by its row for the job SUBMIT runs; one HOLD answered
-\ false answers at once.
-: HELD-WAIT ( MCP:held bool [ n -- ] -- )
-   {: h ok:bool job :}
-   ok 0= if 1 HOLD-FALSE atomic! WAIT-RESULT exit then
-   h MCP:HELD-SLOT {: idx:n :}
-   h idx HELD-CALLS !
-   idx job HTTP:SUBMIT ;
-
 \ A tool error whose text is in an arena released before the body returns.
 : FREED-ERROR ( -- )
    s" freed text" {: t:str :}
@@ -2145,87 +2116,32 @@ variable HOLD-FALSE                 \ set when the wait tool's HOLD answered fal
 \ The reason "stated" throws with: a server path no caller may be shown.
 : STATED-PATH ( -- str ) s" /tmp/originals/41" ;
 
+: KEYED-RESULT ( -- ) S\" {\"done\":true}" S\" {\"m\":1}" MCP:RESULT-META ;
+
 \ "freed" gives FREED-ERROR, "stated" throws with STATED-PATH as its reason, a "late"
 \ key (quoted: "later" holds late) throws after its result, "now" answers at
-\ once, "fail" throws after HOLD, "mute" HOLDs for WAKE-MUTE, anything else
-\ HOLDs for WAKE.
-: WAIT-BODY ( str -- )
+\ once.
+: KEYED-BODY ( str -- )
    {: args:str :}
    args s" freed" STR:CONTAINS? if FREED-ERROR exit then
    args s" stated" STR:CONTAINS? if
       REASON:OPEN STATED-PATH REASON:APPEND MCP:E-STATE REASON:STOP
    then
-   args S\" \"late\"" STR:CONTAINS? if WAIT-RESULT MCP:E-STATE throw then
-   args s" now" STR:CONTAINS? if WAIT-RESULT exit then
-   args s" fail" STR:CONTAINS? if MCP:HOLD 2drop MCP:E-STATE throw then
-   args s" mute" STR:CONTAINS? if MCP:HOLD [: WAKE-MUTE ;] HELD-WAIT exit then
-   MCP:HOLD [: WAKE ;] HELD-WAIT ;
+   args S\" \"late\"" STR:CONTAINS? if KEYED-RESULT MCP:E-STATE throw then
+   args s" now" STR:CONTAINS? if KEYED-RESULT exit then ;
 
-: ADD-WAIT ( -- )
-   S\" {\"name\":\"wait\",\"description\":\"Answer once woken.\",\"inputSchema\":{\"type\":\"object\"},\"outputSchema\":{},\"annotations\":{\"readOnlyHint\":true}}"
-   [: WAIT-BODY ;] MCP:ADD-TOOL ;
+: ADD-KEYED ( -- )
+   S\" {\"name\":\"keyed\",\"description\":\"Answer as the key in its arguments says.\",\"inputSchema\":{\"type\":\"object\"},\"outputSchema\":{},\"annotations\":{\"readOnlyHint\":true}}"
+   [: KEYED-BODY ;] MCP:ADD-TOOL ;
 
-: WAIT-LEGACY ( str -- str )
+: KEYED-LEGACY ( str -- str )
    {: args:str :}
    SB-RESET S\" {\"jsonrpc\":\"2.0\",\"id\":60,\"method\":\"tools/call\",\"params\":" SB-APPEND
-   S\" {\"name\":\"wait\",\"arguments\":" SB-APPEND args SB-APPEND S\" }}" SB-APPEND SB$ ;
-
-: WAIT-MODERN ( str -- str )
-   {: args:str :}
-   SB-RESET S\" {\"jsonrpc\":\"2.0\",\"id\":60,\"method\":\"tools/call\",\"params\":" SB-APPEND
-   S\" {\"name\":\"wait\",\"arguments\":" SB-APPEND args SB-APPEND
-   s" ," SB-APPEND META S\" }}" SB-APPEND SB$ ;
-
-: MODERN-WAIT ( -- CURL:handle )
-   MODERN s" Mcp-Method: tools/call" ADD s" Mcp-Name: wait" ADD ;
-
-\ The at-once answer in W, a success.
-: KEPT-NOW ( n -- )
-   {: status:n :}
-   status 200 T=
-   BODY$ S\" {\"jsonrpc\":\"2.0\",\"id\":60,\"result\":{" STR:STARTS-WITH? TTRUE
-   W-RESET BODY$ W+ ;
-
-\ The held call's answer is W, given by one FINISH.
-: KEPT-LATER ( n -- )
-   200 W$ ANSWERED
-   WOKEN atomic@ 1 T=
-   0 WOKEN atomic! ;
-
-: HELD-LEGACY ( -- )
-   s" a legacy call HELD and FINISHed answers as the tool at once" T-LABEL
-   LEGACY S\" {\"now\":1}" WAIT-LEGACY POST KEPT-NOW
-   LEGACY S\" {\"later\":1}" WAIT-LEGACY POST KEPT-LATER ;
-
-: HELD-MODERN ( -- )
-   s" a modern call HELD and FINISHed answers as the tool at once" T-LABEL
-   MODERN-WAIT S\" {\"now\":1}" WAIT-MODERN POST KEPT-NOW
-   MODERN-WAIT S\" {\"later\":1}" WAIT-MODERN POST KEPT-LATER ;
-
-\ After HELD-MODERN, whose at-once answer W holds.
-: HELD-ANSWER ( -- )
-   s" HOLD under ANSWER answers false and the body answers at once" T-LABEL
-   0 HOLD-FALSE atomic!
-   ANSWER-OPEN S\" {\"later\":1}" WAIT-LEGACY POST
-   200 W$ ANSWERED
-   HOLD-FALSE atomic@ 1 T=
-   WOKEN atomic@ 0 T= ;
-
-: HELD-FAULT ( -- )
-   s" a body that throws after HOLD is answered -32603 on the connection it took" T-LABEL
-   LEGACY S\" {\"fail\":1}" WAIT-LEGACY POST 60 MCP:E-STATE FAULTED ;
-
-: HELD-MUTE ( -- )
-   s" a FINISH that gives no result is answered -32603 on the kept connection" T-LABEL
-   LEGACY S\" {\"mute\":1}" WAIT-LEGACY POST 60 MCP:E-STATE FAULTED
-   WOKEN atomic@ 1 T=
-   0 WOKEN atomic! ;
-
-: HELD-CASES ( -- ) HELD-LEGACY HELD-MODERN HELD-ANSWER HELD-FAULT HELD-MUTE ;
+   S\" {\"name\":\"keyed\",\"arguments\":" SB-APPEND args SB-APPEND S\" }}" SB-APPEND SB$ ;
 
 : ANSWER-FAULT ( -- )
    s" ANSWER of a body's throw after its result writes -32603 in its place and returns" T-LABEL
-   ANSWER-OPEN S\" {\"late\":1}" WAIT-LEGACY POST 200 60 MCP:E-STATE FAULT-BODY ANSWERED ;
+   ANSWER-OPEN S\" {\"late\":1}" KEYED-LEGACY POST 200 60 MCP:E-STATE FAULT-BODY ANSWERED ;
 
 : ANSWER-CASES ( -- )
    ANSWER-CALL ANSWER-STRICT ANSWER-NOTIFIED ANSWER-ENVELOPE ANSWER-UNKNOWN ANSWER-FAULT
@@ -2385,60 +2301,33 @@ variable HOLD-FALSE                 \ set when the wait tool's HOLD answered fal
    CAPTURED
    s"  notifications/initialized -> notified" REQ-LOGGED ;
 
-: LOGGED-HELD ( -- )
-   [: HELD-LEGACY ;] CAPTURED
-   s" MCP:LOG logs a held call as held and FINISH's line under its id" T-LABEL
-   LOG$ s"  tools/call wait -> held" REQ-ID$ {: id:str :}
-   W-RESET REQ-HEAD W+ id W+ s"  tools/call wait -> ok" W+
-   LOG$ W$ TIMED-AT drop ;
-
-\ The sole worker logs the fault after the client has its answer, and before
-\ it serves the next request.
-: FAULT-SEEN ( -- )
-   HELD-FAULT
-   LEGACY S\" {\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}" POST 202 T= ;
-
-: LOGGED-FAULT ( -- )
-   [: FAULT-SEEN ;] CAPTURED
-   s" MCP:LOG logs a body's throw after HOLD as a fault at error" T-LABEL
-   W-RESET S\"  tools/call wait -> fault " W+
-   MCP:E-STATE FAULT-W+
-   W$ ERROR-LOGGED ;
-
-: FREED-CALL ( -- ) LEGACY S\" {\"freed\":1}" WAIT-LEGACY POST 200 T= ;
+: FREED-CALL ( -- ) LEGACY S\" {\"freed\":1}" KEYED-LEGACY POST 200 T= ;
 
 \ Given the debug child's fd 2.
 : LOGGED-FREED ( str -- )
    {: e:str :}
    s" MCP:LOG logs a tool error whose text the body freed, the text at debug" T-LABEL
    [: FREED-CALL ;] CAPTURED
-   s"  tools/call wait -> tool error" REQ-LOGGED
+   s"  tools/call keyed -> tool error" REQ-LOGGED
    LOG$ s" freed text" STR:CONTAINS? TFALSE
-   e s"  tools/call wait -> tool error" s" freed text" ERROR-TEXTED ;
+   e s"  tools/call keyed -> tool error" s" freed text" ERROR-TEXTED ;
 
 : LOGGED-LATE ( -- )
    s" MCP:LOG logs a throw after the result as a fault at error" T-LABEL
-   [: LEGACY S\" {\"late\":1}" WAIT-LEGACY POST 60 MCP:E-STATE FAULTED ;]
+   [: LEGACY S\" {\"late\":1}" KEYED-LEGACY POST 60 MCP:E-STATE FAULTED ;]
    CAPTURED
-   W-RESET S\"  tools/call wait -> fault " W+
+   W-RESET S\"  tools/call keyed -> fault " W+
    MCP:E-STATE FAULT-W+
    W$ ERROR-LOGGED ;
 
 : STATED-CALL ( -- )
-   LEGACY S\" {\"stated\":1}" WAIT-LEGACY POST 60 MCP:E-STATE FAULTED ;
+   LEGACY S\" {\"stated\":1}" KEYED-LEGACY POST 60 MCP:E-STATE FAULTED ;
 
 : LOGGED-STATED ( -- )
    s" a body's stated reason, a path, is its fault line's text, never its -32603 message" T-LABEL
    [: STATED-CALL ;] CAPTURED
-   W-RESET S\"  tools/call wait -> fault " W+
+   W-RESET S\"  tools/call keyed -> fault " W+
    STATED-PATH MCP:E-STATE STATED-W+
-   W$ ERROR-LOGGED ;
-
-: LOGGED-MUTE ( -- )
-   [: HELD-MUTE ;] CAPTURED
-   s" MCP:LOG logs FINISH's E-STATE for no result as a fault at error" T-LABEL
-   W-RESET S\"  tools/call wait -> fault " W+
-   MCP:E-STATE FAULT-W+
    W$ ERROR-LOGGED ;
 
 \ A legacy POST to /capped, chunked: only its read finds the body past the cap.
@@ -2465,13 +2354,13 @@ variable HOLD-FALSE                 \ set when the wait tool's HOLD answered fal
    S\" {\"name\":\"echo\",\"arguments\":{\"b\":" W+ BIG BIG-U >str W+ s" }}}" W+ W$ ;
 
 \ The child's server: echo under MCP:LOG, called with {"a":1}, then with
-\ LONG-CALL's arguments; then strict's and wait's tool errors.
+\ LONG-CALL's arguments; then strict's and keyed's tool errors.
 : DEBUG-SERVE ( -- )
    HEAP:ALLOCATOR 0 [type] u8 VEC:NEW BODY !
    HTTP:ROUTES-RESET
    s" POST" s" /mcp" [: MCP:HANDLE ;] HTTP:ROUTE
    s" test-server" s" 1.0" MCP:SERVER-INFO!
-   BIG-FILL ADD-ECHO ADD-WAIT ADD-STRICT
+   BIG-FILL ADD-ECHO ADD-KEYED ADD-STRICT
    MCP:LOG
    0 ONE-WORKER SERVE-ON
    LEGACY ECHO-LEGACY POST 200 T=
@@ -2527,8 +2416,8 @@ create CHILD-ERR CHILD-CAP allot
    0 ONE-WORKER SERVE-ON
    s" this file run as `-- debug` exits 0" T-LABEL
    DEBUG-ERR$ {: e:str :}
-   LOGGED-ECHO  e LOGGED-STRICT  LOGGED-UNKNOWN LOGGED-METHOD LOGGED-TWICE LOGGED-NOTIFIED LOGGED-HELD
-   LOGGED-FAULT  e LOGGED-FREED  LOGGED-LATE LOGGED-STATED LOGGED-MUTE LOGGED-CAPPED LOGGED-ANSWER
+   LOGGED-ECHO  e LOGGED-STRICT  LOGGED-UNKNOWN LOGGED-METHOD LOGGED-TWICE LOGGED-NOTIFIED
+   e LOGGED-FREED  LOGGED-LATE LOGGED-STATED LOGGED-CAPPED LOGGED-ANSWER
    e LOGGED-DEBUG ;
 
 
@@ -2589,7 +2478,7 @@ variable ENDED-RAN                    \ set once that hook ran
    GUIDE$ MCP:INSTRUCTIONS!
    BIG-FILL
    ADD-ECHO ADD-REJECT ADD-RAW ADD-SILENT ADD-BIG ADD-STALL ADD-SHAPE ADD-WIDGET ADD-PICK
-   ADD-FRAMED ADD-PICTURED ADD-WAIT ADD-STRICT ADD-DATED ADD-METHODS
+   ADD-FRAMED ADD-PICTURED ADD-KEYED ADD-STRICT ADD-DATED ADD-METHODS
    s" ADD-METHOD rejects a method Habu answers" T-LABEL
    [: s" tools/call" ADD-EMPTY ;] MCP:E-DUPLICATE TTHROWSQ
    s" ADD-METHOD rejects a registered method" T-LABEL
@@ -2677,7 +2566,6 @@ variable ENDED-RAN                    \ set once that hook ran
    SILENT RESOURCES-LIST MODERN-RESOURCES RESOURCE-READ PLAIN-READ MODERN-READ READ-MISMATCH
    UNKNOWN-RESOURCE URI-NOT-STRING TEMPLATES
    ANSWER-CASES
-   HELD-CASES
    CLIENT-CASES
    PROTECTED-CASES
    LOGGED-CASES

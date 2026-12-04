@@ -14,12 +14,11 @@
 \ with it, one line after the answer, `req <id> <method> <target> -> <outcome> in <n> us`, at
 \ LOG ERROR for a fault and LOG INFO otherwise. id is the HTTP:REQUEST-ID$ of HANDLE's
 \ request or the id ANSWER is given; method and target are as without LOG, `-` when no
-\ method was read; n is whole microseconds from the request's start, ANSWER's entry or,
-\ for FINISH's line, the holding request's start. outcome is `ok`, `tool error` (a schema
-\ rejection's included), `error <code>: <message>` for a JSON-RPC error (UNKNOWN-TOOL's
-\ included), `error <code>` alone for a body JSON-RPC does not read as a message, `held`
-\ for a call HOLD kept, `notified` for a notification, `rejected <status>` for a body
-\ read HTTP answers with its rejection, `unanswered` for one HTTP answers not at all,
+\ method was read; n is whole microseconds from the request's start or ANSWER's
+\ entry. outcome is `ok`, `tool error` (a schema rejection's included), `error <code>:
+\ <message>` for a JSON-RPC error (UNKNOWN-TOOL's included), `error <code>` alone for a
+\ body JSON-RPC does not read as a message, `notified` for a notification, `rejected
+\ <status>` for a body read HTTP answers with its rejection, `unanswered` for one HTTP answers not at all,
 \ or `fault <code> <name>: <text>` for a throw answered -32603: text is the reason
 \ the throw stated, else the code's declared text; `<code>: <text>` with no declared
 \ name, the code alone with no text either. The -32603 reply's message has the same
@@ -29,9 +28,8 @@
 \ tool error and an unread body write `req <id> tool error: <text>` and
 \ `req <id> error <code>: <text>` there: all may hold what an info line must not. A text
 \ past 4096 bytes is cut at a character boundary and followed by ` [<n> B]`, n its length.
-\ FINISH writes a held call's lines, with the id of the request that held it. ANSWER
-\ answers one JSON-RPC message that came by another transport into a vector, as HANDLE
-\ answers a 2026-07-28 request with no transport headers, its log lines included.
+\ ANSWER answers one JSON-RPC message that came by another transport into a vector, as
+\ HANDLE answers a 2026-07-28 request with no transport headers, its log lines included.
 \ VISIBLE! hides a tool from a caller its hook rejects; it does not apply to resources,
 \ which every caller may list and read. A tools/call of a tool the caller cannot call,
 \ unknown or hidden, is -32602, as UNKNOWN-TOOL states.
@@ -44,11 +42,7 @@
 \ A tool body gets the arguments' object, borrowed for the call, and gives its
 \ result once through RESULT, RESULT-META to give the result a _meta object, RESULT-CONTENT
 \ to give the result's content blocks, or RESULT-ERROR for a tool error, rejected arguments
-\ included; bodies may run at once on several HTTP workers. A body that must wait gives its
-\ worker back: HOLD takes the call's connection and keeps the call in a row of the held
-\ table, and the body returns with no result; later FINISH, on any request
-\ worker, runs a quotation as that call's body and sends the response HANDLE
-\ would have sent on the kept connection.
+\ included; bodies may run at once on several HTTP workers.
 \ ADD-TOOL compiles the inputSchema with JSON-SCHEMA:COMPILE-ASSERTING, its
 \ root typed "object", and a tools/call whose arguments break it is a tool
 \ error before the body runs, its text `arguments` and VALID?'s. A tool
@@ -62,10 +56,8 @@
 \ STORAGE CLASS. PROCESS-WIDE: the server info and instructions, tool, resource,
 \ method and capability registries, the input schemas each compiled into an arena of
 \ its own kept for the process, and the visibility hook, written before HTTP serves;
-\ the held table, a row per held call and its id's and its holding request id's
-\ BUFs: a row's phase is read and written under its own lock, and a finishing row's
-\ other fields are its finisher's; and the client table, a row per open client, read
-\ and written under its own lock. TASK-LOCAL: each request's state, and the vectors
+\ and the client table, a row per open client, read and written under its own lock.
+\ TASK-LOCAL: each request's state, and the vectors
 \ and BUF block a task makes on first use, which its ending releases (the main
 \ task's last the process).
 \ https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/streamable-http
@@ -126,7 +118,7 @@ package MCP
 public
 -9420 constant E-FIRST
 -9439 constant E-LAST
--9421 s" an MCP word ran out of turn: SERVER-INFO!, INSTRUCTIONS!, LOG, ADD-TOOL, ADD-RESOURCE, VISIBLE!, ADD-METHOD, ADD-CAPABILITY, ORIGIN! or ROUTES while HTTP serves, HANDLE or ANSWER before SERVER-INFO!, ANSWER or FINISH off a request worker, a body that does not give its result exactly once, HOLD outside a tool's body before its result, METHOD-PARAMS or METHOD-ERROR outside a method's body before its result, RESULT-META, RESULT-CONTENT or RESULT-ERROR in one, FINISH of a call not held, or a client word given a closed client"
+-9421 s" an MCP word ran out of turn: SERVER-INFO!, INSTRUCTIONS!, LOG, ADD-TOOL, ADD-RESOURCE, VISIBLE!, ADD-METHOD, ADD-CAPABILITY, ORIGIN! or ROUTES while HTTP serves, HANDLE or ANSWER before SERVER-INFO!, ANSWER off a request worker, a body that does not give its result exactly once, METHOD-PARAMS or METHOD-ERROR outside a method's body before its result, RESULT-META, RESULT-CONTENT or RESULT-ERROR in one, or a client word given a closed client"
    ERROR:FAULT E-STATE
 -9422 s" ADD-TOOL was given a registered name or ADD-RESOURCE a registered uri, compared decoded, ADD-METHOD a method Habu answers or one registered, or ADD-CAPABILITY a member Habu writes or one added"
    ERROR:CODE E-DUPLICATE
@@ -149,11 +141,6 @@ public
 \ A client of one server's endpoint, from OPEN until CLOSE.
 NEWTYPE client
 
-\ The most tool calls held at once.
-256 constant MAX-HELD
-\ A tool call HOLD kept: its value names one row of the held table from HOLD
-\ until FINISH frees it.
-NEWTYPE held
 private
 EXPORT URI:HTTP-READ
 
@@ -164,48 +151,38 @@ EXPORT URI:HTTP-READ
 1 constant LEGACY            \ 2025-11-25
 
 \ A message's stage on its task: calling while a tool's body runs, method while a registered
-\ method's does; sent once the reply began, which a throw replaces; holding once HOLD kept it.
-ENUM stage DERIVE eq idle calling method sent holding ;ENUM
-\ STAGES's events; call also resumes a held call's body under FINISH.
-ENUM turn open call invoke send hold ;ENUM
+\ method's does; sent once the reply began, which a throw replaces.
+ENUM stage DERIVE eq idle calling method sent ;ENUM
+\ STAGES's events.
+ENUM turn open call invoke send ;ENUM
 
 \ STAGES's SENSE: the step's input is the event it is given.
 : TURN ( turn -- turn ) ;
 : OUT-OF-TURN ( turn -- ) drop E-STATE throw ;
 
 \ No OUT-OF-TURN line runs: a body's words test the stage and throw E-STATE before
-\ they move it, and FAULTED answers a holding call without SEND.
+\ they move it.
 FSM:DEFINE STAGES ( turn ) stage turn
    IN idle  TURN
       open    -            >idle
       call    -            >calling
       invoke  -            >method
       send    -            >sent
-      hold    OUT-OF-TURN  >idle
    IN calling  TURN
       open    -            >idle
       call    OUT-OF-TURN  >calling
       invoke  OUT-OF-TURN  >calling
       send    -            >sent
-      hold    -            >holding
    IN method  TURN
       open    -            >idle
       call    OUT-OF-TURN  >method
       invoke  OUT-OF-TURN  >method
       send    -            >sent
-      hold    OUT-OF-TURN  >method
    IN sent  TURN
       open    -            >idle
       call    OUT-OF-TURN  >sent
       invoke  OUT-OF-TURN  >sent
       send    -            >sent
-      hold    OUT-OF-TURN  >sent
-   IN holding  TURN
-      open    -            >idle
-      call    OUT-OF-TURN  >holding
-      invoke  OUT-OF-TURN  >holding
-      send    OUT-OF-TURN  >holding
-      hold    OUT-OF-TURN  >holding
 ;DEFINE
 
 0 constant DISCOVER-REPLY
@@ -268,12 +245,12 @@ TYPED-VARIABLE SCHEMA-READER JSON:cursor SCRATCH-ONLY
 TASK:+USER READER JSON:cursor
 TASK:+USER FROM HTTP:request
 TASK:+USER TO HTTP:response
-\ The message's carrier: response under HANDLE, whose connection HOLD may take
-\ and whose 2025-11-25 notification is answered 202; vector under ANSWER and FINISH.
+\ The message's carrier: response under HANDLE, whose 2025-11-25 notification is
+\ answered 202; vector under ANSWER.
 ENUM sink response vector ;ENUM
 TASK:+USER REPLY-TO sink
-\ The writer every reply is written through: open on REPLIES under HANDLE,
-\ on the caller's vector under ANSWER and on FINISHED under FINISH.
+\ The writer every reply is written through: open on REPLIES under HANDLE
+\ and on the caller's vector under ANSWER.
 TASK:+USER ANSWER-W JSON:writer
 TASK:+USER ID str     \ empty when the id is not known
 TASK:+USER METHOD str \ JSON text, quotes kept
@@ -296,12 +273,8 @@ TASK:+USER ASKED str  \ an unsupported MCP-Protocol-Version
 \ A decoded Mcp-Name is no longer than the header block that carried it.
 HTTP:HEAD-CAP TASK:+USERS NAME-ROOM u8
 : NAMES ( -- SPAN:span<u8> ) 0 NAME-ROOM HTTP:HEAD-CAP SPAN:MAKE ;
-TASK:+USER HOLDING n  \ the held row of a body HOLD kept
 \ The TIME:MONO-NS reading the message's microseconds count from.
 TASK:+USER START n
-\ The task's vector, where FINISH writes a held call's response; NULL-PTR
-\ until its first FINISH.
-TASK:+USER FINISHED ^VEC:vector<u8>
 \ The task's vector, where HANDLE writes its response, which the HTTP
 \ response borrows until it is sent; NULL-PTR until its first HANDLE.
 TASK:+USER REPLIES ^VEC:vector<u8>
@@ -317,29 +290,6 @@ TASK:+USER VIOLATIONS ^VEC:vector<u8>
 \ The task's BUF header, where a tool error's text is kept for LOG's debug
 \ line; its block is made the first time.
 BUF:HDR-BYTES TASK:+USERS TOOL-ERRORS u8
-
-\ The held table: a row is free, kept by HOLD, or finishing while FINISH runs.
-\ A kept row holds the call's connection, era and tool, and its id's JSON text
-\ in the row's own BUF, which stays for the row's next call.
-ENUM keeping free kept finishing ;ENUM
-
-STRUCTURE keep DERIVE addr
-   FIELD phase keeping
-   FIELD conn TCP4:connection
-   FIELD era n
-   FIELD tool n
-   FIELD start n
-;STRUCTURE
-
-MAX-HELD TYPED-BUFFER KEEPS keep SCRATCH-ONLY
-MAX-HELD BUF:HDR-BYTES * SCRATCH-BUFFER: KEEP-IDS
-\ A held row's holding request's HTTP:REQUEST-ID$, in the row's own BUF.
-MAX-HELD BUF:HDR-BYTES * SCRATCH-BUFFER: KEEP-REQS
-TASK:FACILITY KEEP-LOCK
-KEEP-LOCK TASK:FACILITY-INIT
-
-CAST: >HELD ( n -- held )
-CAST: HELD>N ( held -- n )
 
 : CURSOR ( -- ^JSON:cursor ) READER ;
 : ID$ ( -- str ) ID @ ;
@@ -970,58 +920,6 @@ CAST: HELD>N ( held -- n )
    400 -32602 NAMED$ BAD  STALE-REPLY REPLY ! ;
 
 
-\ A held row's id BUF.
-: KEEP-ID ( n -- ^n ) BUF:HDR-BYTES * KEEP-IDS + CELL-VIEW ;
-: KEEP-REQ ( n -- ^n ) BUF:HDR-BYTES * KEEP-REQS + CELL-VIEW ;
-: KEEP-REQ$ ( n -- str ) KEEP-REQ BUF:SPAN$ BUF:BLEN>N >str ;
-: KEEP-UNLOCK ( -- ) KEEP-LOCK TASK:RELEASE ;
-
-\ The text written into the BUF, which grows to hold it.
-: TEXT-SET ( str ^n -- )
-   {: s:str buf:^ :}
-   s STR:DATA s STR:LEN BUF:N>BLEN buf BUF:REPLACE ;
-
-: KEEP-FREE? ( n -- bool )
-   KEEPS KEEP-PHASE @ MATCH keeping
-      free OF true ENDOF
-      kept OF false ENDOF
-      finishing OF false ENDOF
-   ;MATCH ;
-
-\ Under KEEP-LOCK: the first free row, or -1.
-: FREE-KEEP ( -- n )
-   MAX-HELD 0 ?do i KEEP-FREE? if i unloop exit then loop
-   -1 ;
-
-\ Under KEEP-LOCK: a free row kept for the worker's call, its connection
-\ taken last, so a throw leaves the row free and the connection the worker's;
-\ -1 when every row is kept.
-: KEEP-CALL ( -- n )
-   FREE-KEEP {: idx:n :}
-   idx 0< if -1 exit then
-   ID$ idx KEEP-ID TEXT-SET
-   TO @ HTTP:REQUEST-ID$ idx KEEP-REQ TEXT-SET
-   ERA @ idx KEEPS KEEP-ERA !
-   CALLED @ idx KEEPS KEEP-TOOL !
-   START @ idx KEEPS KEEP-START !
-   FROM @ HTTP:TAKE-OVER drop idx KEEPS KEEP-CONN !
-   construct keeping kept idx KEEPS KEEP-PHASE !
-   idx ;
-
-\ The row's connection closed with no answer.
-: CLOSE-KEPT ( n -- )
-   KEEPS KEEP-CONN @ TCP4:CLOSE MATCH TCP4:status
-      ok OF ENDOF
-      failed OF drop ENDOF
-   ;MATCH ;
-
-: FREE-KEPT ( n -- )
-   {: idx:n :}
-   KEEP-LOCK TASK:GET
-   construct keeping free idx KEEPS KEEP-PHASE !
-   KEEP-UNLOCK ;
-
-
 : REGISTERED? ( str -- bool )
    {: name:str :}
    TOOL-COUNT @ 0 ?do
@@ -1352,7 +1250,7 @@ CAST: HELD>N ( held -- n )
 
 \ Every vector and BUF block this package made for the calling task.
 : GIVE-BACK ( -- )
-   FINISHED FREE-VEC  REPLIES FREE-VEC  FAULT-TEXTS FREE-VEC
+   REPLIES FREE-VEC  FAULT-TEXTS FREE-VEC
    ERROR-TEXTS FREE-VEC  VIOLATIONS FREE-VEC
    ERROR-BUF BUF:DISPOSE ;
 
@@ -1574,7 +1472,6 @@ CAST: HELD>N ( held -- n )
    STAGE-SENT STAGE? if
       REPLY+  ERROR? QUOTES? 0= and if WHY+ then exit
    then
-   STAGE-HOLDING STAGE? if s" held" LOG:TEXT+ exit then
    s" notified" LOG:TEXT+ ;
 
 \ `req <id> `, which opens each line under LOG.
@@ -1625,21 +1522,6 @@ CAST: HELD>N ( held -- n )
    LOG:;LINE
    id ARGUMENTS-LOGGED
    id code WHY-LOGGED ;
-
-\ With LOG, FINISH's line for the held row, under the id of the request
-\ that held it, given the reason the quotation's throw stated and its code or 0.
-: HELD-LOGGED ( n str n -- )
-   {: idx:n why:str code:n :}
-   LOGGING @ 0= if exit then
-   idx KEEP-REQ$ {: id:str :}
-   code LEVEL s" mcp" LOG:LINE  id REQ+
-   s" tools/call " LOG:TEXT+
-   idx KEEPS KEEP-TOOL @ TOOL-NAME @ LOG:TEXT+
-   s"  -> " LOG:TEXT+  why code OUTCOME+
-   idx KEEPS KEEP-START @ ELAPSED+
-   LOG:;LINE
-   id code WHY-LOGGED ;
-
 
 \ The reply to the method Habu answers itself that the comparison finds the name to be, and
 \ true; else a reply that does nothing, and false. The 2026-07-28 era has no ping.
@@ -1730,27 +1612,6 @@ CAST: HELD>N ( held -- n )
    ANSWER-W JSON:RESET drop
    500 -32603 code ERROR:TEXT$ code FAULT$ BAD ;
 
-\ The response ANSWER-W holds once the quotation has written it, sent on the
-\ row's connection with the task's status under the id of the request that
-\ held it; a throw closes the connection.
-: KEPT-SEND ( n [ -- ] -- )
-   {: idx:n q :}
-   q catch {: code:n :}
-   code 0<> if idx CLOSE-KEPT code throw then
-   idx KEEPS KEEP-CONN @ idx KEEP-REQ$
-   STATUS @ s" application/json"
-   ANSWER-W JSON:WRITTEN$ HTTP:REPLY drop ;
-
-: KEPT-FAULT ( n n -- )
-   {: idx:n code:n :}
-   idx [: code INTERNAL VEC-REPLY ;] KEPT-SEND ;
-
-\ A body's throw after HOLD: the -32603 response goes on the connection HOLD
-\ took, the stage stays at holding, and the row is freed.
-: HELD-FAULT ( n -- )
-   HOLDING @ {: code:n idx:n :}
-   [: idx code KEPT-FAULT ;] [: idx FREE-KEPT ;] finally ;
-
 \ A caught code and its text: E-INPUT before the reply began is -32602 with the
 \ text, a rejected body read throws on, any other is -32603 in any reply's place.
 : FAULTED ( str n -- )
@@ -1758,7 +1619,6 @@ CAST: HELD>N ( held -- n )
    code 0= if exit then
    code READ-REJECTED? if why code REASON:THROW then
    code FAULT-OF 0= if 400 -32602 why BAD SEND exit then
-   STAGE-HOLDING STAGE? if code HELD-FAULT exit then
    code INTERNAL SEND ;
 
 
@@ -1768,55 +1628,6 @@ CAST: HELD>N ( held -- n )
    code 0= if exit then
    code E-HTTP-HANDLE = if E-STATE throw then
    code throw ;
-
-
-\ The task's vector for a held call's response.
-: FINISH-VEC ( -- ^VEC:vector<u8> ) FINISHED TASK-VEC ;
-
-\ Under KEEP-LOCK: whether the held row was kept, now finishing.
-: CLAIM-ROW ( n -- bool )
-   {: idx:n :}
-   idx KEEPS KEEP-PHASE @ MATCH keeping
-      free OF false ENDOF
-      kept OF true ENDOF
-      finishing OF false ENDOF
-   ;MATCH {: ok:bool :}
-   ok if construct keeping finishing idx KEEPS KEEP-PHASE ! then
-   ok ;
-
-\ The task's rows set as for the held call's body, its reply written into
-\ FINISH-VEC.
-: RESUME ( n -- )
-   {: idx:n :}
-   construct sink vector OPENED-TO
-   idx KEEP-ID BUF:SPAN$ BUF:BLEN>N >str ID !
-   idx KEEPS KEEP-ERA @ ERA !
-   idx KEEPS KEEP-TOOL @ CALLED !
-   TURN-CALL MOVE-STAGE ;
-
-\ The quotation run as the body; E-STATE when it gives no result.
-: COMPOSE ( [ -- ] -- )
-   execute
-   STAGE-SENT STAGE? 0= if E-STATE throw then ;
-
-\ The body's response written, or the -32603 reply to its throw.
-: ANSWER-HELD ( n [ -- ] -- )
-   {: idx:n q :}
-   [: q COMPOSE ;] catch {: code:n :}
-   code REASON:TEXT$ {: why:str :}
-   idx why code HELD-LOGGED
-   why code FAULTED ;
-
-: SEND-HELD ( n [ -- ] -- )
-   {: idx:n q :}
-   idx [: idx q ANSWER-HELD ;] KEPT-SEND ;
-
-\ The response sent on the row's connection.
-: REPLY-HELD ( n [ -- ] -- )
-   {: idx:n q :}
-   idx RESUME
-   ANSWER-W FINISH-VEC JSON:OPEN drop
-   [: idx q SEND-HELD ;] [: ANSWER-W JSON:CLOSE ;] finally ;
 
 
 \ The message's envelope checked, then dispatched; the text is kept for catch.
@@ -1843,7 +1654,7 @@ CAST: HELD>N ( held -- n )
    [: answer HTTP:REQUEST-ID$ why fault MESSAGE-LOGGED ;] finally ;
 
 \ The response HANDLE wrote, handed to HTTP once; a 2025-11-25 notification,
-\ answered 202 at once, and a held call have none.
+\ answered 202 at once, has none.
 : DELIVER ( HTTP:response -- )
    {: answer:HTTP:response :}
    STAGE-SENT STAGE? 0= if exit then
@@ -2001,48 +1812,6 @@ public
    name idx CAPABILITY-NAME !
    value idx CAPABILITY-TEXT !
    idx 1+ CAPABILITY-COUNT ! ;
-
-
-\ In a body before its result. True: the call's connection is taken and the
-\ call kept, with its id, era and tool, until FINISH; the body returns with no
-\ result, and a throw from it is answered -32603 on the connection and frees
-\ the call. False, nothing kept, under ANSWER or when MAX-HELD calls are
-\ held: the body gives its result as usual. Once the body has handed the held value on, it must not
-\ throw: FINISH may have run by then and the row be another call's.
-: HOLD ( -- held bool )
-   ON-WORKER
-   STAGE-CALLING STAGE? 0= if E-STATE throw then
-   REPLY-TO @ MATCH sink
-      response OF false ENDOF
-      vector OF true ENDOF
-   ;MATCH if 0 >HELD false exit then
-   KEEP-LOCK TASK:GET
-   [: KEEP-CALL ;] [: KEEP-UNLOCK ;] finally {: idx:n :}
-   idx 0< if 0 >HELD false exit then
-   idx HOLDING !
-   TURN-HOLD MOVE-STAGE
-   idx >HELD true ;
-
-
-\ The held call's row, below MAX-HELD, by which a host keys rows of its own.
-: HELD-SLOT ( held -- n ) HELD>N ;
-
-
-\ On a request worker, not inside HANDLE or ANSWER: the quotation runs as
-\ the held call's body, in its era, and gives its result once through RESULT,
-\ RESULT-META, RESULT-CONTENT or RESULT-ERROR. The response HANDLE would have
-\ sent goes out with HTTP:REPLY, which closes the connection; a peer that
-\ left gets nothing. A quotation that gives no result is E-STATE, which, as
-\ its throw, is answered -32603 as HANDLE answers it. The row is free again
-\ on every way out.
-: FINISH ( held [ -- ] -- )
-   {: h q :}
-   ON-WORKER
-   h HELD>N {: idx:n :}
-   KEEP-LOCK TASK:GET
-   [: idx CLAIM-ROW ;] [: KEEP-UNLOCK ;] finally
-   0= if E-STATE throw then
-   [: idx q REPLY-HELD ;] [: idx FREE-KEPT ;] finally ;
 
 
 \ Answers one MCP request whose authentication and Origin the host has checked.
