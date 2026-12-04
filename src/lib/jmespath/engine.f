@@ -31,10 +31,11 @@ private
 
 \ input: the value @ names. step: 0 at the start, then how far it is.
 \ left: a comparison's left result. items: the values a projection or
-\ filter runs on, or a call's arguments; idx the next one's index. out: the
-\ text of the list or object being built. child: a multi-list's or
-\ multi-hash's element, or a call's argument, being evaluated. elements:
-\ the values a call's expression runs on; keys: its results.
+\ filter runs on, a call's arguments, or a multi-hash's pairs' results;
+\ idx the next one's index. out: the text of the list or object being
+\ built. child: a multi-list's or multi-hash's element, or a call's
+\ argument, being evaluated. elements: the values a call's expression
+\ runs on; keys: its results.
 STRUCTURE visit DERIVE addr
    FIELD node ^node
    FIELD input JSON:value

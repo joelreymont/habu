@@ -481,15 +481,26 @@ ARENA PARSERS parser
    repeat drop
    keys ;
 
-\ Marks hidden each pair a later pair of the same key replaces, then
-\ closes the hash.
+\ Pair q, the i-th, given last, LATEST's answer: the key's first pair
+\ takes the result of the key's last, and the others are hidden. At the
+\ first, the last's own entry turns -1, which the key's later pairs find.
+: TAKE ( ^node ^VEC:vector<n> n -- ) {: q:^ last:^ i:n :}
+   last i VEC:AT @ {: w:n :}
+   w q NODE-LATEST !
+   w 0< if true q NODE-HIDDEN ! exit then
+   last w VEC:AT {: lw:^ :}
+   lw @ 0< q NODE-HIDDEN !
+   -1 lw ! ;
+
+\ Hides every pair but its key's first, which keeps the key's place in
+\ the hash and takes its last pair's result, then closes the hash.
 : CLOSE-HASH ( ^parser ^frame -- action ) {: p:^ f:^ :}
    p PARSER-SOURCE @ SOURCE-SCRATCH @ ARENA:ALLOCATOR
    p f PAIR-KEYS  LATEST {: last:^ :}
    f FRAME-LEFT @ NODE-FIRST @  0
    begin over NULL-PTR <> while
       {: q:^ i:n :}
-      last i VEC:AT @ i <> q NODE-HIDDEN !
+      q last i TAKE
       q NODE-NEXT @  i 1+
    repeat drop drop
    p f CLOSE-LIST ;

@@ -168,26 +168,43 @@ private
 : HASH? ( ^visit -- bool )
    VISIT-NODE @ NODE-KIND @ KIND-MULTI-HASH KIND-EQ ;
 
-\ The child's result joins the text: a hidden pair's does not.
+\ A multi-list's child's result joins its text. A multi-hash's joins its
+\ results, in pair order: the hash writes its text when its pairs are
+\ done, since a key's first pair takes its last pair's result.
 : ADD-CHILD ( ^engine ^visit -- ) {: g:^ j:^ :}
-   j VISIT-OUT @ {: out:^ :}
-   j HASH? 0= if g RESULT out ADD exit then
-   j VISIT-CHILD @ {: pair:^ :}
+   j HASH? if g RESULT j VISIT-ITEMS @ VEC:PUSH ! exit then
+   g RESULT j VISIT-OUT @ ADD ;
+
+\ A visible pair's key and the result of the pair it takes.
+: ADD-PAIR ( ^visit ^node -- ) {: j:^ pair:^ :}
    pair NODE-HIDDEN @ if exit then
+   j VISIT-OUT @ {: out:^ :}
    pair NODE-VALUE @ out ADD
    s" :" out VEC:APPEND
-   g RESULT JSON:TEXT$ out VEC:APPEND ;
+   j VISIT-ITEMS @ pair NODE-LATEST @ VEC:AT @
+   JSON:TEXT$ out VEC:APPEND ;
+
+: HASH-TEXT ( ^visit -- ) {: j:^ :}
+   j VISIT-NODE @ NODE-FIRST @
+   begin dup NULL-PTR <> while
+      j over ADD-PAIR  NODE-NEXT @
+   repeat drop ;
 
 : CHILD-NEXT ( ^engine ^visit -- ) {: g:^ j:^ :}
    j VISIT-CHILD @ {: nd:^ :}
    nd NULL-PTR <> if g nd j INPUT ENTER exit then
-   g  j VISIT-OUT @  j HASH? if s" }" else s" ]" then  CLOSED  RETURN ;
+   j HASH? if
+      j HASH-TEXT
+      g  j VISIT-OUT @ s" }" CLOSED  RETURN exit
+   then
+   g  j VISIT-OUT @ s" ]" CLOSED  RETURN ;
 
 \ multi-list and multi-hash: each element over the input, null over null.
 : MULTI-STEP ( ^engine ^visit -- ) {: g:^ j:^ :}
    j STEP@ 0= if
       j INPUT JSON:NULL? if g g NULL RETURN exit then
       g  j HASH? if s" {" else s" [" then  OPEN-OUT j VISIT-OUT !
+      j HASH? if g NEW-ITEMS j VISIT-ITEMS ! then
       j VISIT-NODE @ NODE-FIRST @ j VISIT-CHILD !
       1 j VISIT-STEP !
    else

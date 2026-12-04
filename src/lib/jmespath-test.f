@@ -218,10 +218,14 @@ TYPED-VARIABLE OUT ^VEC:vector<u8>
    WHY @ VEC:BYTES
    s" at 4: expected a name, *, [ or { after ., found `]`" T$= ;
 
-\ The expression over null throws the code.
-: PIN-CODE ( str n -- ) {: t:str want:n :}
-   t s" null" JSON:PARSE BUDGET [: ATTEMPT ;] ARENA:WITH drop
+\ The expression over the given JSON text throws the code: 0 when it
+\ returns.
+: PIN-OVER ( str str n -- ) {: t:str given:str want:n :}
+   t given JSON:PARSE BUDGET [: ATTEMPT ;] ARENA:WITH drop
    t T-LABEL  want T= ;
+
+\ The expression over null throws the code.
+: PIN-CODE ( str n -- ) {: t:str want:n :} t s" null" want PIN-OVER ;
 
 \ The expression over null throws the code, its reason starting with the
 \ text: the place of the operation that failed.
@@ -238,6 +242,16 @@ TYPED-VARIABLE OUT ^VEC:vector<u8>
    s" at 25: " PIN-PLACE
    s" foo | sum(`[1e99999999999999999999]`)" JMESPATH:E-INVALID-VALUE
    s" at 6: " PIN-PLACE ;
+
+\ A key a multi-select hash repeats keeps its first place and takes its
+\ last pair's value, and the pairs that value replaces still run. The
+\ bytes are compared: JSON:VALUE= does not see member order. Over null
+\ a hash is null and runs no pair, so these run over {}.
+: PIN-HASH ( -- )
+   s" {b: `0`, a: `1`, b: `2`, c: `3`, a: `4`}" s" {}" 0 PIN-OVER
+   OUT @ VEC:BYTES s\" {\"b\":2,\"a\":4,\"c\":3}" T$=
+   s" {a: length(`1`), a: `2`}" s" {}" JMESPATH:E-INVALID-TYPE
+   PIN-OVER ;
 
 \ The text JSON:PARSE states for the text, which is no JSON value, kept
 \ in v.
@@ -285,7 +299,8 @@ TYPED-VARIABLE OUT ^VEC:vector<u8>
 
 : RUN-PINNED ( -- )
    0 PASSED !
-   PIN-SUB PIN-HUGE PIN-REASON PIN-LITERAL PIN-RANGE PIN-DEEP
+   PIN-SUB PIN-HUGE PIN-REASON PIN-LITERAL PIN-RANGE PIN-HASH
+   PIN-DEEP
    s" pinned" REPORT ;
 
 \ ---- large inputs ---------------------------------------------------------
@@ -301,13 +316,19 @@ TYPED-VARIABLE OUT ^VEC:vector<u8>
    out out VEC:COUNT 1- VEC:AT c@ [char] { = if exit then
    sep out VEC:APPEND ;
 
+\ Member "k<k>":<val>.
+: MEMBER+ ( n n ^VEC:vector<u8> -- ) {: k:n val:n out:^ :}
+   s" ," out SEP+
+   s\" \"k" out VEC:APPEND  k out INT+
+   s\" \":" out VEC:APPEND  val out INT+ ;
+
 \ Members "k<i>":<i + v> for i in [lo, hi).
 : MEMBERS+ ( n n n ^VEC:vector<u8> -- ) {: lo:n hi:n v:n out:^ :}
-   hi lo ?do
-      s" ," out SEP+
-      s\" \"k" out VEC:APPEND  i out INT+
-      s\" \":" out VEC:APPEND  i v + out INT+
-   loop ;
+   hi lo ?do i  i v +  out MEMBER+ loop ;
+
+\ Members "k<i>":<i + v> for i from hi - 1 down to lo.
+: REVERSED+ ( n n n ^VEC:vector<u8> -- ) {: lo:n hi:n v:n out:^ :}
+   hi lo - 0 ?do  hi 1- i -  dup v +  out MEMBER+ loop ;
 
 : OBJECT+ ( n n n ^VEC:vector<u8> -- ) {: lo:n hi:n v:n out:^ :}
    s" {" out VEC:APPEND  lo hi v out MEMBERS+  s" }" out VEC:APPEND ;
@@ -326,13 +347,16 @@ TYPED-VARIABLE OUT ^VEC:vector<u8>
    ms CEILING-MS < TTRUE
    OUT @ VEC:BYTES want STR:= TTRUE ;
 
-\ Two objects of 20,000 members, 10,000 shared: each key in the order it
-\ first appears, b's value where b has it.
+\ Two objects of 20,000 members, 10,000 shared, which b holds in reverse
+\ order: each key stands where it first appears, with b's value where b
+\ has it.
 : LARGE-MERGE ( -- )
    NEW-TEXT {: given:^ :}
    s\" {\"a\":" given VEC:APPEND  0 20000 0 given OBJECT+
-   s\" ,\"b\":" given VEC:APPEND  10000 30000 100000 given OBJECT+
-   s" }" given VEC:APPEND
+   s\" ,\"b\":{" given VEC:APPEND
+   10000 20000 100000 given REVERSED+
+   20000 30000 100000 given MEMBERS+
+   s" }}" given VEC:APPEND
    NEW-TEXT {: want:^ :}
    s" {" want VEC:APPEND  0 10000 0 want MEMBERS+
    10000 30000 100000 want MEMBERS+  s" }" want VEC:APPEND
@@ -350,19 +374,26 @@ TYPED-VARIABLE OUT ^VEC:vector<u8>
    s\" {\"b\":1}" JSON:PARSE s" 1" FAST
    t VEC:DELETE ;
 
-\ Keys k0 to k39999 twice, the values 0 to 79999: each later pair replaces
-\ the earlier one and stands where it does.
+\ The key of LARGE-HASH's pair i: k0 to k39999, then k39999 down to k0.
+: HASH-KEY ( n -- n ) {: i:n :}
+   i 40000 < if i exit then
+   79999 i - ;
+
+\ Keys k0 to k39999, then each again in reverse order, the values 0 to
+\ 79999: each key keeps its first place with its later pair's value.
 : LARGE-HASH ( -- )
    NEW-TEXT {: t:^ :}
    s" {" t VEC:APPEND
    80000 0 ?do
       s" , " t SEP+
-      s" k" t VEC:APPEND  i 40000 mod t INT+
+      s" k" t VEC:APPEND  i HASH-KEY t INT+
       s" : `" t VEC:APPEND  i t INT+  s" `" t VEC:APPEND
    loop
    s" }" t VEC:APPEND
    NEW-TEXT {: want:^ :}
-   0 40000 40000 want OBJECT+
+   s" {" want VEC:APPEND
+   40000 0 ?do i  79999 i -  want MEMBER+ loop
+   s" }" want VEC:APPEND
    s" hash of 80,000 pairs" t VEC:BYTES
    s" {}" JSON:PARSE  want VEC:BYTES FAST
    t VEC:DELETE  want VEC:DELETE ;

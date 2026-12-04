@@ -56,11 +56,12 @@ ENUM relation equal unequal less less-equal greater greater-equal ;ENUM
 \ a, b: the operands; c: a filter's condition. first: the first element
 \ of a multi-list, multi-hash or function call, each linked by next. name:
 \ a field's or a function's name, a pair's key, decoded. value: a
-\ literal's value, a pair's key as a JSON string. hidden: a pair a later
-\ pair of the same key replaces. step: a slice's, 1 when none is given.
-\ builtin: the function a call names, once COMPILE has found it. offset:
-\ the byte offset in the text of a call's function name or of a
-\ comparison's operator.
+\ literal's value, a pair's key as a JSON string. hidden: a pair after
+\ the first of its key. latest: on a key's first pair, the place among
+\ the hash's pairs, from 0, of the key's last, whose result the key
+\ takes. step: a slice's, 1 when none is given. builtin: the function a
+\ call names, once COMPILE has found it. offset: the byte offset in the
+\ text of a call's function name or of a comparison's operator.
 STRUCTURE node DERIVE addr
    FIELD kind kind
    FIELD a ^node
@@ -76,6 +77,7 @@ STRUCTURE node DERIVE addr
    FIELD stop option<n>
    FIELD step n
    FIELD hidden bool
+   FIELD latest n
    FIELD builtin builtin
    FIELD offset n
 ;STRUCTURE
