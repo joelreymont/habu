@@ -120,8 +120,9 @@ $10000 constant CHUNK                   \ the bytes one read asks for
    VEC-NEW s STATE-METHOD !  VEC-NEW s STATE-SESSION !
    VEC-NEW s STATE-TEXT ! ;
 
-\ In /tmp: Chrome's singleton socket is its TMPDIR plus 41 bytes, and sun_path
-\ holds 108 (104 on macOS). The room is reserved so nothing fails after mkdir.
+\ In /tmp: Chrome's singleton socket is its TMPDIR plus 45 bytes
+\ (/org.chromium.Chromium.XXXXXX/SingletonSocket), and sun_path holds 108
+\ (104 on macOS). The room is reserved so nothing fails after mkdir.
 : DIR-NEW ( ^state -- )
    {: s:^ :}
    s STATE-DIR @ PATH-CAP VEC:RESERVE
