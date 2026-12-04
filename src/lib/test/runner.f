@@ -19,6 +19,7 @@ require src/lib/process.f
 require src/lib/process-argv.f
 require src/lib/process-env.f
 require src/lib/fd.f
+require src/lib/os-file.f
 require src/lib/test/record.f
 require src/lib/fmt.f
 require src/core/exit-status.f
@@ -161,7 +162,6 @@ variable GT-PROGRESS-START-NS
    RUN-ARGV-ENV-STDIN-GROWING-BOTH-CAPTURE-OUTCOME
    GT-STORE-RUN ;
 
-10 constant GT-FD-HOLD-MIN               \ a held descriptor sits above the low ones
 2 constant GT-CAP-ROWS                   \ a frame's rows: stdout, then stderr
 \ Captures open at once: tests nest two, and one past the bound is rejected
 \ with E-TBL-BOUNDS before it takes a frame.
@@ -194,10 +194,14 @@ create GT-CAP-PATH PATH-CAP allot     \ a file's path while GT-CAP-FILE opens it
    -1 FD:STDOUT FD>N GT-CAP-READER !
    -1 FD:STDERR FD>N GT-CAP-READER ! ;
 
-\ A copy of fd at GT-FD-HOLD-MIN or above, close-on-exec from its first
-\ instant; -errno when the call fails.
-: GT-CAP-DUP ( n -- n )
-   FD:F-DUPFD-CLOEXEC GT-FD-HOLD-MIN fcntl ;
+\ A copy of fd, which children do not inherit.
+: GT-CAP-DUP ( n -- n ) >FD FD:DUPLICATE FD>N ;
+
+\ fd, standard output or error, writes to a copy of from's file.
+: GT-CAP-MOVE ( n n -- )
+   {: from:n fd:n :}
+   from >FD
+   fd FD:STDOUT FD>N = if FD:STDOUT! else FD:STDERR! then ;
 
 \ A new empty file named name under dir, open for appending (the writer) and,
 \ held, for reading from its start (the reader). It is unlinked before either
@@ -206,18 +210,19 @@ create GT-CAP-PATH PATH-CAP allot     \ a file's path while GT-CAP-FILE opens it
    {: dir:str name:str :}
    dir name GT-CAP-PATH FS:JOIN-PATH {: pathu:n :}
    GT-CAP-PATH pathu >str FS:>PATHZ
-   FS:O-WRONLY FS:O-CREAT or FS:O-TRUNC or FS:O-APPEND or FS:MODE-0644 open {: wr:n :}
+   FS:O-WRONLY FS:O-CREAT or FS:O-TRUNC or FS:O-APPEND or FS:MODE-0644
+   OS-FILE:OPEN {: wr:n :}
    wr 0 < if GT-CAP-PATH pathu >str FS:OPEN-FAIL then
-   GT-CAP-PATH pathu >str FS:>PATHZ open-rd {: opened:n :}
+   GT-CAP-PATH pathu >str FS:>PATHZ OS-FILE:OPEN-RD {: opened:n :}
    FS:ERRNO {: cause:n :}
-   GT-CAP-PATH pathu >str FS:>PATHZ unlink {: gone:n :}
+   GT-CAP-PATH pathu >str FS:>PATHZ OS-FILE:UNLINK {: gone:n :}
    opened 0 < if
       wr close cause FS:CAUSE!
       GT-CAP-PATH pathu >str FS:OPEN-FAIL
    then
-   opened GT-CAP-DUP {: rd:n :}
+   [: opened GT-CAP-DUP ;] catch
    opened close
-   rd 0 < if wr close E-PROC-OUTPUT throw then
+   dup 0<> if wr close throw then drop {: rd:n :}
    gone 0 < if wr close rd close E-FS-IO throw then
    wr rd ;
 
@@ -225,14 +230,12 @@ create GT-CAP-PATH PATH-CAP allot     \ a file's path while GT-CAP-FILE opens it
 \ held before and the file's reader.
 : GT-CAP-REDIRECT ( str str n -- )
    {: dir:str name:str fd:n :}
-   fd GT-CAP-DUP {: kept:n :}
-   kept 0 < if E-PROC-OUTPUT throw then
-   kept fd GT-CAP-SAVE !
+   fd GT-CAP-DUP fd GT-CAP-SAVE !
    dir name GT-CAP-FILE {: wr:n rd:n :}
    rd fd GT-CAP-READER !
-   wr fd dup2 {: moved:n :}
-   wr close-rc {: closed:n :}
-   moved 0 < if E-PROC-OUTPUT throw then
+   [: wr fd GT-CAP-MOVE ;] catch {: moved:n :}
+   wr OS-FILE:CLOSE-ERRNO {: closed:n :}
+   moved 0<> if moved throw then
    closed 0 < if E-PROC-OUTPUT throw then ;
 
 \ One read from fd into sink's storage past its first got bytes; 0 at the
@@ -253,15 +256,14 @@ create GT-CAP-PATH PATH-CAP allot     \ a file's path while GT-CAP-FILE opens it
 : GT-CAP-CLOSE ( n -- n )
    {: fd:n :}
    fd 0 < if 0 exit then
-   fd close-rc 0 < if E-PROC-OUTPUT exit then
+   fd OS-FILE:CLOSE-ERRNO 0 < if E-PROC-OUTPUT exit then
    0 ;
 
 \ fd takes back the stream kept holds, unless it is -1: 0, or E-PROC-OUTPUT.
 : GT-CAP-RESTORE ( n n -- n )
    {: fd:n kept:n :}
    kept 0 < if 0 exit then
-   kept fd dup2 0 < if E-PROC-OUTPUT exit then
-   0 ;
+   [: kept fd GT-CAP-MOVE ;] catch ;
 
 : GT-CAP-FIRST ( n n -- n )
    {: a:n b:n :}

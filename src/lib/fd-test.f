@@ -2,7 +2,8 @@
 \ a write with SIGPIPE held off, how far a tried write got, one write that never
 \ waits; a temp file cut back and appended to, a directory synced, and a temp
 \ file's mode changed and read from an offset; a rejected call's errno; a
-\ bounded wait for a readable pipe.
+\ bounded wait for a readable pipe; a copied descriptor, and standard output and
+\ error sent to a pipe and given back.
 \ Run: bin/hb --load src/lib/fd-test.f
 \ A pipe holds far less than PAYLOAD, so one read answers short and READ-EXACT
 \ loops; a blocking write answers short only when a caught signal lands after
@@ -265,6 +266,36 @@ variable FILLED                   \ FILLER's descriptors still open
    r 0 FD:READABLE-WITHIN TTRUE
    r FD>N close ;
 
+\ The copy reads the same pipe after the original end closes.
+: DUPLICATE-READS ( -- )
+   FD:PIPE-PAIR {: r:fd w:fd :}
+   r FD:DUPLICATE {: d:fd :}
+   r FD>N close
+   w s" xy" WRITE-FULL
+   d SMALL 2 TAKE READ-EXACT OUTCOME FULL-MARK T=
+   SMALL $ STR:DATA 2 >str s" xy" T$=
+   w FD>N close
+   d FD>N close ;
+
+\ Restoring the saved copy closes the pipe's last write end; a copy left open
+\ fails the check for end of file instead of hanging the read.
+: REDIRECTED ( fd [ fd -- ] -- )
+   {: s:fd move :}
+   s FD:DUPLICATE {: saved:fd :}
+   FD:PIPE-PAIR {: r:fd w:fd :}
+   [: w move execute  s move execute  w FD>N close  s s" out" WRITE-FULL ;]
+   [: saved move execute  saved FD>N close ;] finally
+   r SMALL 3 TAKE READ-EXACT OUTCOME FULL-MARK T=
+   SMALL $ STR:DATA 3 >str s" out" T$=
+   r 0 FD:READABLE-WITHIN {: ended:bool :}
+   ended TTRUE
+   ended if r SMALL 1 TAKE READ-EXACT OUTCOME 0 T= then
+   r FD>N close ;
+
+: STDOUT-MOVED ( -- ) FD:STDOUT [: FD:STDOUT! ;] REDIRECTED ;
+
+: STDERR-MOVED ( -- ) FD:STDERR [: FD:STDERR! ;] REDIRECTED ;
+
 \ A child writes PAYLOAD bytes and exits. One raw read comes back short - the
 \ premise - and READ-EXACT fills the rest across many more short reads; the end
 \ of file then lands on the boundary.
@@ -405,15 +436,16 @@ variable FILLED                   \ FILLER's descriptors still open
    s" /bin/sleep" PROC-ARGV-PREPARE 0 NO-ENV execve drop
    E-PROC-SPAWN throw ;
 
-\ With the parent's write end closed, the read end reaches end of file while the
-\ exec'd child runs. A write end the child kept holds the poll until the sleep
-\ ends a minute later, and the child's ending is then an exit, not the kill.
+\ Exec closes the child's write ends, w and its copy: a kept one holds the poll
+\ until the sleep exits a minute later, so the ending is an exit, not the kill.
 : PIPE-CLOSES-ON-EXEC ( -- )
    NULL-PTR 0 NO-ENV !
    FD:PIPE {: r:fd w:fd :}
+   w FD:DUPLICATE {: copy:fd :}
    PROC-FORK:CHECKED {: pid:pid :}
    pid PID>N 0= if [: SLEEPER ;] IN-CHILD then
    w FD>N close
+   copy FD>N close
    r -1 >MS PROCESS:POLL-IN COUNT>N {: ready:n :}
    ready 1 T=
    ready 1 = if r SMALL READ-EXACT OUTCOME 0 T= then
@@ -450,6 +482,12 @@ variable FILLED                   \ FILLER's descriptors still open
 : HOLD-ERR ( -- )
    ERR-FD @ >FD [: ;] WITH-NOSIGPIPE ;
 
+: DUPLICATE-ERR ( -- )
+   ERR-FD @ >FD FD:DUPLICATE FD>N close ;
+
+: STDOUT-ERR ( -- )
+   ERR-FD @ >FD FD:STDOUT! ;
+
 : CAUSE-LEFT ( [ -- ] n n -- )
    {: want:n :}
    FS:CAUSE-CLEAR TTHROWSQ
@@ -462,6 +500,8 @@ variable FILLED                   \ FILLER's descriptors still open
 \ Linux's SIGPIPE hold is process-wide and rejects no descriptor.
 : PROC-ERRNO ( -- )
    [: CLOEXEC-ERR ;] E-PROC-OUTPUT EBADF-LEFT
+   [: DUPLICATE-ERR ;] E-PROC-OUTPUT EBADF-LEFT
+   [: STDOUT-ERR ;] E-PROC-OUTPUT EBADF-LEFT
    HB-TARGET-MACOS? 0= if exit then
    [: NOSIGPIPE-ERR ;] E-PROC-OUTPUT EBADF-LEFT
    [: HOLD-ERR ;] E-PROC-OUTPUT EBADF-LEFT ;
@@ -613,6 +653,9 @@ variable FILLED                   \ FILLER's descriptors still open
    EMPTY-REQUEST
    EOF-INSIDE
    READABLE-WAIT
+   DUPLICATE-READS
+   STDOUT-MOVED
+   STDERR-MOVED
    PIPE-CLOSES-ON-EXEC
    EXACT-OVER-SHORT-READS
    SHORT-WRITE-PREMISE

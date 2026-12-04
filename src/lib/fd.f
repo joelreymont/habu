@@ -1,22 +1,25 @@
-\ fd.f - the standard descriptors, close-on-exec pipes, the non-blocking mark,
-\ exact reads and full writes on blocking descriptors (the engine reports EAGAIN
-\ as a failed call), one write that never waits on a non-blocking descriptor,
-\ a bounded wait for a descriptor to turn readable, syncing, resizing, changing
-\ the mode and modification time of and seeking in a file. A rejected PIPE or
-\ PIPE-TO-CHILD, mark, read, write, wait, sync, resize, mode change,
-\ modification time or seek, nanoseconds outside 0 to 999999999, a write that
-\ takes no byte and a count past the asked one are E-FS-IO, which
-\ TRY-WRITE-FULL answers as how far its write got; TRY-WRITE answers 0 for a
-\ full descriptor or a signal. A negative length or offset is E-SPAN-LENGTH.
-\ A rejected PIPE-PAIR, FD-CLOEXEC!, FD-NOSIGPIPE! or WITH-NOSIGPIPE is
-\ E-PROC-OUTPUT.
+\ fd.f - the standard descriptors, a descriptor's copy, standard output and
+\ error sent to another descriptor's file, close-on-exec pipes, the
+\ non-blocking mark, exact reads and full writes on blocking descriptors (the
+\ engine reports EAGAIN as a failed call), one write that never waits on a
+\ non-blocking descriptor, a bounded wait for a descriptor to turn readable,
+\ syncing, resizing, changing the mode and modification time of and seeking in
+\ a file. A rejected PIPE or PIPE-TO-CHILD, mark, read, write, wait, sync,
+\ resize, mode change, modification time or seek, nanoseconds outside 0 to
+\ 999999999, a write that takes no byte and a count past the asked one are
+\ E-FS-IO, which TRY-WRITE-FULL answers as how far its write got; TRY-WRITE
+\ answers 0 for a full descriptor or a signal. A negative length or offset is
+\ E-SPAN-LENGTH.
+\ A rejected PIPE-PAIR, FD-CLOEXEC!, FD-NOSIGPIPE!, WITH-NOSIGPIPE, DUPLICATE,
+\ STDOUT! or STDERR! is E-PROC-OUTPUT.
 \ Every rejected call leaves its errno in FS:ERRNO; a write that takes no byte,
 \ a count past the asked one, a mark the host drops and nanoseconds out of
 \ range make no failed call, so FS:ERRNO holds no errno of theirs.
 \ Signals and descriptors stay the caller's.
-\ STORAGE CLASS. TASK-LOCAL: one pollfd row, MTIME!'s two timespecs, and
-\ src/lib/fs.f's task-local path and stat buffers for TRY-FIFO-WRITER; byte
-\ spans stay with the caller.
+\ STORAGE CLASS. TASK-LOCAL: one pollfd row, MTIME!'s two timespecs, the new
+\ handle of DUPLICATE on Windows, and src/lib/fs.f's task-local path and stat
+\ buffers for TRY-FIFO-WRITER; byte spans stay with the caller. PROCESS-WIDE:
+\ standard output and error, which STDOUT! and STDERR! replace.
 
 require src/lib/error.f
 require src/lib/os-file.f
@@ -25,6 +28,7 @@ require src/lib/task.f
 require src/lib/fd-lock.f
 require src/lib/fs.f
 require src/lib/adt/option.f
+require src/lib/ffi-abi.f
 
 package FD
 using SPAN
@@ -371,6 +375,85 @@ public
    opened false OS-FILE:NONBLOCK! {: rc:n :}
    rc 0 < if opened OS-FILE:CLOSE rc E-FS-IO RC-FAIL then
    opened >FD OPTION:SOME ;
+
+HB-TARGET-WINDOWS? 0= [if]
+private
+PROCESS-SYMBOLS
+\ dup2(2) through libc: Linux's dup2 row is dup3, which rejects fd already
+\ being descriptor n; dup2 leaves it as it is.
+FUNCTION: DUP2-ERRNO dup2 ( n n -- i32 ) ;FUNCTION
+
+\ Descriptor n, one of 0-2, writes to a copy of fd's file, as dup2 makes it.
+: STD! ( fd n -- )
+   {: f:fd d:n :}
+   f FD>N d DUP2-ERRNO 0 < if E-PROC-OUTPUT ERRNO-FAIL then ;
+
+public
+\ A new descriptor for fd's open file, from 3 up, close-on-exec.
+: DUPLICATE ( fd -- fd )
+   FD>N OS-FILE:F-DUPFD-CLOEXEC 3 fcntl {: rc:n :}
+   rc 0 < if rc E-PROC-OUTPUT RC-FAIL then
+   rc >FD ;
+[then]
+
+HB-TARGET-WINDOWS? [if]
+private
+LIBRARY KERNEL32.dll
+FUNCTION: SET-STD-HANDLE SetStdHandle ( n n -- i32 ) ;FUNCTION
+FUNCTION: SELF GetCurrentProcess ( -- n ) ;FUNCTION
+FUNCTION: DUPLICATE-HANDLE DuplicateHandle ( n n n ^u8 n n n -- i32 )
+;FUNCTION
+
+2 constant SAME-ACCESS                  \ DUPLICATE_SAME_ACCESS
+TASK:+USER DUPED n                      \ DuplicateHandle's new handle
+
+\ Throws n with the failed call's last error as this task's FS:ERRNO.
+: LAST-FAIL ( n -- )
+   FFI:ERRNO OS-FILE:WIN>ERRNO FS:CAUSE! throw ;
+
+public
+\ A new handle for fd's open file, not inherited by children.
+: DUPLICATE ( fd -- fd )
+   FD>N OS-FILE:HANDLE-OF {: h:n :}
+   SELF h SELF DUPED BYTE-VIEW 0 0 SAME-ACCESS DUPLICATE-HANDLE
+   0= if E-PROC-OUTPUT LAST-FAIL then
+   DUPED @ >FD ;
+
+private
+\ Whether one of descriptors 0-2 names handle n, which a parent may pass as
+\ both stdout and stderr.
+: STD-HELD? ( n -- bool )
+   {: h:n :}
+   3 0 do i OS-FILE:HANDLE-OF h = if true unloop exit then loop
+   false ;
+
+\ Closes handle n, the copy SetStdHandle rejected, and throws with that cause.
+: SET-FAIL ( n -- )
+   {: h:n :}
+   FFI:ERRNO {: e:n :}
+   h OS-FILE:CLOSE
+   e OS-FILE:WIN>ERRNO FS:CAUSE! E-PROC-OUTPUT throw ;
+
+\ Descriptor n, one of 0-2, writes to a copy of fd's file; the handle it named
+\ closes unless fd or 0-2 name it. Not atomic: no task may write to n meanwhile.
+: STD! ( fd n -- )
+   {: f:fd d:n :}
+   d OS-FILE:HANDLE-OF {: old:n :}
+   f DUPLICATE FD>N {: new:n :}
+   -10 d - new SET-STD-HANDLE 0= if new SET-FAIL then
+   old 0= if exit then
+   f FD>N OS-FILE:HANDLE-OF old = if exit then
+   old STD-HELD? if exit then
+   old OS-FILE:CLOSE ;
+[then]
+
+public
+\ Standard output writes to a copy of fd's file and lets go of the one it wrote
+\ to before, as dup2(fd, 1) does. fd stays open and the caller's.
+: STDOUT! ( fd -- ) STDOUT FD>N STD! ;
+
+\ STDOUT! for standard error.
+: STDERR! ( fd -- ) STDERR FD>N STD! ;
 
 ;using
 ;package

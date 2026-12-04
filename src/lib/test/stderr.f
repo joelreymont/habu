@@ -1,7 +1,8 @@
 \ stderr.f - a test's hold on fd 2, package STDERR. CAPTURE sends fd 2 to the
 \ file at a path, created empty or truncated, until ;CAPTURE gives the process
-\ its own stderr back. A failed dup or dup2 is E-FS-IO. CAPTURING runs a word
-\ under a capture and answers the file's text, removing the file.
+\ its own stderr back. A rejected copy or redirection throws FD's
+\ E-PROC-OUTPUT. CAPTURING runs a word under a capture and answers the file's
+\ text, removing the file.
 \ STORAGE CLASS. PROCESS-WIDE: fd 2 and the descriptor saving it belong to the
 \ process, so one capture is open at a time.
 
@@ -10,6 +11,7 @@ require src/lib/arena.f
 require src/lib/fd.f
 require src/lib/fs.f
 require src/lib/fs-mutate.f
+require src/lib/os-file.f
 
 package STDERR
 
@@ -24,16 +26,16 @@ public
 
 private
 
-0 constant F-DUPFD
-$A constant SAVE-FD-MIN     \ the saved stderr lands clear of 0..2
 variable SAVED              \ the process's own stderr while a capture is open, else 0
 
+\ fd 2 writes to fd's file, and fd closes whether or not that is rejected.
+: REDIRECT-TO ( fd -- )
+   {: from:fd :}
+   [: from FD:STDERR! ;] [: from FD>N OS-FILE:CLOSE ;] finally ;
 
-: REDIRECT-TO ( n -- bool )
-   {: from:n :}
-   from FD:STDERR FD>N dup2 {: moved:n :}
-   from close-rc drop
-   moved 0 >= ;
+: SAVE ( -- ) FD:STDERR FD:DUPLICATE FD>N SAVED ! ;
+
+: DROP-SAVED ( -- ) SAVED @ OS-FILE:CLOSE  0 SAVED ! ;
 
 public
 
@@ -41,18 +43,17 @@ public
    {: path:str :}
    SAVED @ 0<> if E-STATE throw then
    path s" " FS:WRITE-ALL
-   path FS:OPEN-APPEND-FD {: file:n :}
-   FD:STDERR FD>N F-DUPFD SAVE-FD-MIN fcntl {: saved:n :}
-   saved 0 < if file close-rc drop E-FS-IO throw then
-   file REDIRECT-TO 0= if saved close-rc drop E-FS-IO throw then
-   saved SAVED ! ;
-
+   path FS:OPEN-APPEND-FD >FD {: file:fd :}
+   [: SAVE ;] catch {: copied:n :}
+   copied 0<> if file FD>N OS-FILE:CLOSE copied throw then
+   [: file REDIRECT-TO ;] catch {: moved:n :}
+   moved 0<> if DROP-SAVED moved throw then ;
 
 : ;CAPTURE ( -- )
    SAVED @ {: saved:n :}
    saved 0= if E-STATE throw then
    0 SAVED !
-   saved REDIRECT-TO 0= if E-FS-IO throw then ;
+   saved >FD REDIRECT-TO ;
 
 private
 
