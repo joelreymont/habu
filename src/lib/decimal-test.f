@@ -284,9 +284,36 @@ create LONG-SRC 1048600 allot
    s" 1" Y @ DECIMAL:SET  X @ Y @ 0 w execute
    s" 1e131071" Y @ DECIMAL:SET  X @ Y @ DECIMAL:SAME? TTRUE ;
 
+\ A round up past 131072 whole digits is rejected and X keeps its value; one
+\ to 131072 whole digits is not, nor one at 131072 that a digit below nine
+\ absorbs.
+: ROUND-OVERFLOW ( ^VEC:vector<u8> -- )
+   {: v:^ :}
+   v 0 VEC:RESIZE  v 57 MOST-WHOLE REPEATED  s" .5" v VEC:APPEND
+   v VEC:BYTES X @ DECIMAL:SET  REASON:RELEASE
+   [: X @ 0 DECIMAL:ROUND ;] DECIMAL:E-OVERFLOW TTHROWSQ
+   DECIMAL:E-OVERFLOW REASON:TEXT$
+   s" expected at most 131072 whole digits, found 131073; round to more places"
+   T$=
+   REASON:RELEASE
+   v VEC:BYTES X=
+   v VEC:BYTES X @ DECIMAL:SET
+   [: X @ 0 DECIMAL:CEIL ;] DECIMAL:E-OVERFLOW TTHROWSQ
+   v VEC:BYTES X=
+   v 0 VEC:RESIZE  v 57 MOST-WHOLE 1- REPEATED  s" .5" v VEC:APPEND
+   v VEC:BYTES X @ DECIMAL:SET  X @ 0 DECIMAL:ROUND
+   v 0 VEC:RESIZE  v 49 1 REPEATED  v 48 MOST-WHOLE 1- REPEATED
+   v VEC:BYTES X=
+   v 0 VEC:RESIZE  v 56 1 REPEATED  v 57 MOST-WHOLE 1- REPEATED
+   s" .5" v VEC:APPEND
+   v VEC:BYTES X @ DECIMAL:SET  X @ 0 DECIMAL:ROUND
+   v 0 VEC:RESIZE  v 57 1 REPEATED  v 48 MOST-WHOLE 1- REPEATED
+   v VEC:BYTES X= ;
+
 : OVERFLOW-REJECTED ( -- )
    HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: v:^ :}
-   [: v SUM-OVERFLOW  v CEIL-OVERFLOW ;] [: v VEC:DELETE ;] finally
+   [: v SUM-OVERFLOW  v CEIL-OVERFLOW  v ROUND-OVERFLOW ;] [: v VEC:DELETE ;]
+   finally
    MUL-OVERFLOW
    ['] DECIMAL:DIV DIV-OVERFLOW  ['] DECIMAL:DIV-CEIL DIV-OVERFLOW ;
 

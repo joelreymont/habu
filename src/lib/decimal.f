@@ -19,8 +19,8 @@
 \ ADD shifts the first number's limbs up to the larger scale in place, or a
 \ copy's when an operand has the most whole digits, and reads the second
 \ shifted; SAME? and COMPARE read the one of smaller scale shifted. SET takes PostgreSQL
-\ numeric's limits; ADD, MUL and DIV keep them, rejecting with E-SCALE or
-\ E-OVERFLOW and leaving the first number as it was.
+\ numeric's limits; ADD, MUL, DIV, ROUND and CEIL keep them, rejecting with
+\ E-SCALE or E-OVERFLOW and leaving the first number as it was.
 \ STORAGE CLASS. CALLER-OWNED: the caller's allocator holds each number and its
 \ limbs; the module keeps no state.
 
@@ -551,16 +551,12 @@ private
    v q LIMB  d LIMB-DIGITS mod POW10 mod
    q 0 ?do v i LIMB or loop  0<> ;
 
-\ Drops the number's places past n, n below its scale, then adds one unit in
-\ the last kept place when up.
-: CUT-TO ( ^number n bool -- )
-   {: x:^ n:n up:bool :}
-   x LIMBS {: v:^ :}
-   v  v VEC:COUNT 1+  VEC:RESERVE
-   v  x NUMBER-SCALE @ n -  DROP-DIGITS
-   up if v INCREMENT then
-   n x NUMBER-SCALE !
-   v VEC:COUNT 0<>  x NEG?  and  x NUMBER-NEGATIVE ! ;
+\ Whether each of the integer's digits from n up is nine.
+: NINES? ( ^VEC:vector<n> n -- bool )
+   {: v:^ d:n :}
+   v DIGIT-COUNT begin 1- dup d >= while
+      v over DIGIT 9 <> if drop false exit then
+   repeat drop true ;
 
 \ Appends `0 through MOST-DECIMALS places`.
 : PLACE-RANGE ( -- )
@@ -584,14 +580,16 @@ private
    REASON:FIX  s" round a factor first" REASON:APPEND
    E-SCALE REASON:STOP ;
 
-\ Rejects a result of n whole digits, past MOST-WHOLE.
-: WHOLE ( n -- )
-   {: n:n :}
+\ Rejects a result of n whole digits, past MOST-WHOLE, with the fix.
+: WHOLE ( n str -- )
+   {: n:n fix:str :}
    REASON:OPEN  REASON:EXPECTED  s" at most " REASON:APPEND
    MOST-WHOLE FMT:INT$ REASON:APPEND  s"  whole digits" REASON:APPEND
    REASON:FOUND  n FMT:INT$ REASON:APPEND
-   REASON:FIX  s" divide or scale an operand first" REASON:APPEND
+   REASON:FIX  fix REASON:APPEND
    E-OVERFLOW REASON:STOP ;
+
+: OPERAND-FIX ( -- str ) s" divide or scale an operand first" ;
 
 \ The whole digits of an integer of n decimals.
 : WHOLE-OF ( ^VEC:vector<n> n -- n )
@@ -602,7 +600,24 @@ private
 : KEPT ( ^VEC:vector<n> n -- )
    {: v:^ s:n :}
    v s WHOLE-OF {: w:n :}
-   w MOST-WHOLE > if v VEC:DELETE  w WHOLE then ;
+   w MOST-WHOLE > if v VEC:DELETE  w OPERAND-FIX WHOLE then ;
+
+\ Drops the number's places past n, n below its scale, then adds one unit in
+\ the last kept place when up. A unit that would carry past MOST-WHOLE whole
+\ digits, every kept digit a nine, is rejected first, leaving the number as it
+\ was.
+: CUT-TO ( ^number n bool -- )
+   {: x:^ n:n up:bool :}
+   x LIMBS  x NUMBER-SCALE @ {: v:^ s:n :}
+   v s WHOLE-OF {: w:n :}
+   up  w MOST-WHOLE >=  and if
+      v  s n -  NINES? if w 1+ s" round to more places" WHOLE then
+   then
+   v  v VEC:COUNT 1+  VEC:RESERVE
+   v  s n -  DROP-DIGITS
+   up if v INCREMENT then
+   n x NUMBER-SCALE !
+   v VEC:COUNT 0<>  x NEG?  and  x NUMBER-NEGATIVE ! ;
 
 : DIVISOR ( -- )
    REASON:OPEN  REASON:EXPECTED  s" a nonzero divisor" REASON:APPEND
@@ -810,7 +825,7 @@ private
    {: x:^ y:^ c:^ :}
    x c COPY  c y SUM
    c LIMBS  c NUMBER-SCALE @  WHOLE-OF {: w:n :}
-   w MOST-WHOLE > if w WHOLE then
+   w MOST-WHOLE > if w OPERAND-FIX WHOLE then
    x c TAKE ;
 
 public
