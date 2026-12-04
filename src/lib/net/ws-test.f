@@ -26,6 +26,7 @@ require src/lib/aio.f
 require src/lib/span.f
 require src/lib/memory.f
 require src/lib/num-types.f
+require src/lib/os-socket.f
 require src/lib/net/tcp4.f
 require src/lib/net/http.f
 require src/lib/net/ws.f
@@ -137,29 +138,16 @@ TYPED-VARIABLE SERVER-CFG HTTP:config
 CAST: BLEN>N ( NUM:byte-len -- n )
 CAST: SOCK>N ( WS:socket -- n )
 
-: SOL-SOCKET ( -- n )
-   HB-TARGET-LINUX? if 1 exit then
-   HB-TARGET-MACOS? if $FFFF exit then
-   E-PLATFORM throw ;
-: SO-RCVBUF ( -- n )
-   HB-TARGET-LINUX? if 8 exit then
-   HB-TARGET-MACOS? if $1002 exit then
-   E-PLATFORM throw ;
 : SO-SNDBUF ( -- n )
    HB-TARGET-LINUX? if 7 exit then
-   HB-TARGET-MACOS? if $1001 exit then
+   HB-TARGET-MACOS? HB-TARGET-WINDOWS? or if $1001 exit then
    E-PLATFORM throw ;
+\ OS-SOCKET:ERRNO numbers a Winsock error as Linux's errno.
 : ERRNO-INPROGRESS ( -- n )
-   HB-TARGET-LINUX? if 115 exit then
+   HB-TARGET-LINUX? HB-TARGET-WINDOWS? or if 115 exit then
    HB-TARGET-MACOS? if 36 exit then
    E-PLATFORM throw ;
 $18 constant POLL-FAILED          \ POLLERR and POLLHUP
-
-\ Linux and macOS grow a loopback socket's buffers as traffic goes, and grown
-\ ones take a whole push into the kernel, where no byte waits in WS's queue.
-PROCESS-SYMBOLS
-FUNCTION: SET-OPT-CALL setsockopt ( n n n str -- i32 ) ;FUNCTION
-FUNCTION: CONNECT-CALL connect ( n str -- i32 ) ;FUNCTION
 
 BUF-CAP SPAN-BUFFER: PATTERN
 BUF-CAP SPAN-BUFFER: CLIENT-TX
@@ -374,8 +362,8 @@ TASK:MIN-STACK TASK:TASK STOP-TASK \ runs WS:STOP while this task answers a clos
 \ writable; an error or hang-up there is a failed connect.
 : CONNECTED? ( TCP4:connection -- bool ) {: conn:TCP4:connection :}
    conn TCP4:CONNECTION-FD {: f:fd :}
-   f FD>N PEER-SA SPAN:$ CONNECT-CALL 0 = if true exit then
-   FFI:ERRNO ERRNO-INPROGRESS <> if false exit then
+   f FD>N PEER-SA SPAN:$ OS-SOCKET:CONNECT 0 = if true exit then
+   OS-SOCKET:ERRNO ERRNO-INPROGRESS <> if false exit then
    f AIO:WRITABLE -1 >MS AIO:WAIT-READY
    MATCH AIO:readiness
       ready OF POLL-FAILED and 0= ENDOF
@@ -383,10 +371,12 @@ TASK:MIN-STACK TASK:TASK STOP-TASK \ runs WS:STOP while this task answers a clos
       rejected OF drop false ENDOF
    ;MATCH ;
 
+\ Linux and macOS grow a loopback socket's buffers as traffic goes, and grown
+\ ones take a whole push into the kernel, where no byte waits in WS's queue.
 : SOCKET-OPT! ( n n n -- n )
    {: fd:n opt:n val:n :}
    4 0 ?do val i 8 * rshift $FF and OPT-VAL i SPAN:U8! loop
-   fd SOL-SOCKET opt OPT-VAL SPAN:$ SET-OPT-CALL ;
+   fd OS-SOCKET:SOL-SOCKET opt OPT-VAL SPAN:$ OS-SOCKET:OPTION! ;
 
 \ PEER-RCVBUF and the server end's SERVER-SNDBUF hold from the first byte. The
 \ listener's accepted sockets copy its send buffer: every later accept keeps it.
@@ -397,7 +387,7 @@ TASK:MIN-STACK TASK:TASK STOP-TASK \ runs WS:STOP while this task answers a clos
       opened OF ENDOF
       failed OF drop E-DIAL throw ENDOF
    ;MATCH {: conn:TCP4:connection :}
-   conn TCP4:CONNECTION-FD FD>N SO-RCVBUF PEER-RCVBUF SOCKET-OPT!
+   conn TCP4:CONNECTION-FD FD>N OS-SOCKET:SO-RCVBUF PEER-RCVBUF SOCKET-OPT!
    0 <> if conn TCP4:CLOSE DROP-STATUS E-DIAL throw then
    WS-TEST:LISTEN-FD FD>N SO-SNDBUF SERVER-SNDBUF SOCKET-OPT!
    0 <> if conn TCP4:CLOSE DROP-STATUS E-DIAL throw then

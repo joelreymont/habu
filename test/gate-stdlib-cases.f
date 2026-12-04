@@ -1289,9 +1289,12 @@ SUITE os-cpu
    src/lib/os-cpu-test.f
 ;SUITE
 
+\ getrlimit(2) and setrlimit(2) are POSIX's: Windows has no process limits.
+HB-TARGET-MACOS? HB-TARGET-LINUX? or [if]
 SUITE os-limit
    src/lib/os-limit-test.f
 ;SUITE
+[then]
 
 \ statx(2) is Linux's: birth time and subvolume of a file under TMPDIR.
 HB-TARGET-MACOS? 0= [if]

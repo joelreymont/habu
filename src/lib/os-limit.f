@@ -8,6 +8,8 @@
 \ before its host call: a limit SET has set binds the caller's next mapping.
 \ STORAGE CLASS. CALLER-OWNED: constants only; each call's struct rlimit is a
 \ MEM:WITH-BYTES scope.
+
+HB-TARGET-MACOS? HB-TARGET-LINUX? or ?TARGET
 require src/lib/error.f
 require src/lib/ffi-abi.f
 require src/lib/fs.f

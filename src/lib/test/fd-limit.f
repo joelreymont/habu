@@ -1,14 +1,17 @@
 \ fd-limit.f - a test's descriptor limit, package FD-LIMIT. RAISE lifts the
 \ soft descriptor limit to what a test holds open; SOFT and SOFT! read and set
-\ it, keeping the hard one.
+\ it, keeping the hard one. Windows has no descriptor limit: there RAISE does
+\ nothing, and SOFT and SOFT! do not exist, so a test that starves descriptors
+\ is rejected when built for Windows.
 \
 \ STORAGE CLASS. CALLER-OWNED: no storage; the limit is the process's.
 
-require src/lib/os-limit.f
+HB-TARGET-MACOS? HB-TARGET-LINUX? or [if] require src/lib/os-limit.f [then]
 require src/lib/test/assert.f
 
 package FD-LIMIT
 
+HB-TARGET-MACOS? HB-TARGET-LINUX? or [if]
 private
 
 \ Linux's RLIM_INFINITY reads as -1 and is left as it is.
@@ -28,5 +31,11 @@ public
 : SOFT! ( n -- ) {: soft:n :}
    OS-LIMIT:OPEN-FILES OS-LIMIT:GET nip {: hard:n :}
    soft hard OS-LIMIT:OPEN-FILES OS-LIMIT:SET ;
+[then]
+
+HB-TARGET-WINDOWS? [if]
+public
+: RAISE ( n -- ) drop ;
+[then]
 
 ;package

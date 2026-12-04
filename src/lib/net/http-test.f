@@ -24,6 +24,7 @@ require src/lib/fs-mutate.f
 require src/lib/ffi-abi.f
 require src/lib/task.f
 require src/lib/aio.f
+require src/lib/os-socket.f
 require src/lib/net/tcp4.f
 require src/lib/net/curl.f
 require src/lib/json.f
@@ -33,7 +34,7 @@ require src/lib/heap.f
 require src/lib/vector.f
 require src/lib/memory.f
 require src/lib/os-memory.f
-require src/lib/os-limit.f
+HB-TARGET-LINUX? [if] require src/lib/os-limit.f [then]
 require src/lib/net/http.f
 require src/lib/fd.f
 require src/lib/test/stderr.f
@@ -127,10 +128,6 @@ $2E constant DOT-BYTE
 -9994 constant E-EXIT-HOOK
 
 TYPED-VARIABLE CFG HTTP:config
-
-PROCESS-SYMBOLS
-FUNCTION: SHUTDOWN-CALL shutdown ( n n -- i32 ) ;FUNCTION
-2 constant SHUT-RDWR
 
 : SERVE-ON ( n n n n -- )
    {: address:n port:n workers:n idle:n :}
@@ -3557,7 +3554,7 @@ variable REJECTED-CODE
 \ breaks the listener: it ends its own body and STOP finds only the workers.
 : BROKEN-LISTENER ( -- )
    LOOPBACK 0 ONE-WORKER IDLE-MS SERVE-ON
-   HTTP-TEST:LISTEN-FD FD>N SHUT-RDWR SHUTDOWN-CALL 0 T=
+   HTTP-TEST:LISTEN-FD FD>N OS-SOCKET:SHUT-RDWR OS-SOCKET:SHUTDOWN 0 T=
    [: HTTP:ENDED-TASKS 0 > ;] TEST-WAIT:POLL
    HTTP:STOP
    HTTP:KILLED-TASKS 0 T= ;
@@ -4179,7 +4176,9 @@ variable CALL-HUNG                \ whether either had hung up, as bool>n
    HTTP:KILLED-TASKS 0 T= ;
 
 
-\ The address-space limit: Linux rejects a fresh mapping past it.
+\ The address-space limit: Linux rejects a fresh mapping past it, so only
+\ Linux runs the listener-throw case.
+HB-TARGET-LINUX? [if]
 variable SAVED-AS                 \ the soft limit the case restores
 $1000 constant STATUS-CAP
 STATUS-CAP SPAN-BUFFER: STATUS-BUF
@@ -4277,6 +4276,10 @@ $3E8 constant SHUT-WAIT-MS        \ far past a loopback close made before the wa
    READ-STDERR
    ERR$ s"  error http: listener stopped, throw -3201 "
    STR:CONTAINS? TTRUE ;
+[then]
+HB-TARGET-LINUX? 0= [if]
+: LISTENER-THROW-CASE ( -- ) ;
+[then]
 
 
 : LIFECYCLE ( -- )
@@ -4363,7 +4366,7 @@ $3E8 constant SHUT-WAIT-MS        \ far past a loopback close made before the wa
    ACCESS-LOG-CASE
    REPLY-LOG-CASE
    ERROR-HOOK-CASE
-   HB-TARGET-LINUX? if LISTENER-THROW-CASE then
+   LISTENER-THROW-CASE
    HB-TARGET-LINUX? if BROKEN-LISTENER-CASE then
    REJECTED-LISTEN-CASE
    SETUP-REJECTION-CASE
