@@ -54,7 +54,13 @@ variable PATH-U
    ROOT$ s" b/src/lib/error.f" JOIN UNKNOWN
    ROOT$ s" b" JOIN OWNED
    SOURCE-ROOT-COUNT:LOADED @ 11 T=
-   \ Lexical branch/.. is CWD, but physical branch/.. is ROOT/other.
+   \ Windows resolves branch/.. by its spelling, to CWD; elsewhere the link's
+   \ branch/.. is ROOT/other.
+   HB-TARGET-WINDOWS? if
+      s" branch/../src/lib/error.f" KNOWN
+      CWD$ s" branch/../src/lib/error.f" JOIN KNOWN
+      SOURCE-ROOT-COUNT:LOADED @ 11 T= exit
+   then
    s" branch/../src/lib/error.f" UNKNOWN
    CWD$ s" branch/../src/lib/error.f" JOIN UNKNOWN
    s" branch/../src/lib/error.f" required
