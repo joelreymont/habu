@@ -1056,6 +1056,135 @@ variable HALT-ASKED               \ the pieces the halting body was asked for
    [: BIG-ROUND-TRIP ;] WITH-BYTES ;
 
 
+7 constant BIN-FIELDS             \ copy_bin's columns
+4 constant BIN-ROWS
+$110000 constant JSON-LONG        \ the long jsonb's x's: over 1 MB, so pieces split it
+
+
+: BIN-TABLE$ ( -- str )
+   s" create temp table copy_bin (id uuid, b bytea, i4 int4, i8 int8, ok bool, t text, j jsonb)" ;
+
+\ By i8, the null tuple first: the order they are encoded in.
+: BIN-READ$ ( -- str )
+   s" select id, b, i4, i8, ok, t, j from copy_bin order by i8 nulls first" ;
+
+
+\ {"k": "xx...x"}, as jsonb's text output writes it back.
+: LONG-JSON ( ^VEC:vector<u8> -- ) {: v :}
+   S\" {\"k\": \"" v VEC:APPEND
+   v JSON-LONG VEC:EXTEND SPAN:$ STR:DATA {: p :}
+   JSON-LONG 0 do $78 p i + c! loop
+   S\" \"}" v VEC:APPEND ;
+
+
+: NULL-TUPLE ( ^VEC:vector<u8> -- ) {: v :}
+   v BIN-FIELDS PG:COPY-TUPLE
+   BIN-FIELDS 0 do v PG:COPY-NULL+ loop ;
+
+: MIN-TUPLE ( ^VEC:vector<u8> -- ) {: v :}
+   v BIN-FIELDS PG:COPY-TUPLE
+   v S\" \x00\x11\x22\x33\x44\x55\x66\x77\x88\x99\xAA\xBB\xCC\xDD\xEE\xFF" PG:COPY-BYTES+
+   v S\" \x00\xFF\x0A" PG:COPY-BYTES+
+   v 2147483647 PG:COPY-INT4+
+   v STR:MIN-I64 PG:COPY-INT8+
+   v true PG:COPY-BOOL+
+   v s" plain" PG:COPY-BYTES+
+   v s\" {\"a\": [1, 2]}" PG:COPY-JSONB+ ;
+
+: LONG-TUPLE ( ^VEC:vector<u8> str -- ) {: v json:str :}
+   v BIN-FIELDS PG:COPY-TUPLE
+   v S\" \xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF" PG:COPY-BYTES+
+   v s" " PG:COPY-BYTES+
+   v 0 PG:COPY-INT4+
+   v 0 PG:COPY-INT8+
+   v false PG:COPY-BOOL+
+   v s" " PG:COPY-BYTES+
+   v json PG:COPY-JSONB+ ;
+
+: MAX-TUPLE ( ^VEC:vector<u8> -- ) {: v :}
+   v BIN-FIELDS PG:COPY-TUPLE
+   v S\" \x0F\x1E\x2D\x3C\x4B\x5A\x69\x78\x87\x96\xA5\xB4\xC3\xD2\xE1\xF0" PG:COPY-BYTES+
+   v S\" \x7F" PG:COPY-BYTES+
+   v -2147483648 PG:COPY-INT4+
+   v STR:MAX-I64 PG:COPY-INT8+
+   v false PG:COPY-BOOL+
+   v s" Grüße" PG:COPY-BYTES+
+   v s" []" PG:COPY-JSONB+ ;
+
+
+: BIN-ENCODE ( ^VEC:vector<u8> str -- ) {: v json:str :}
+   v PG:COPY-HEADER
+   v NULL-TUPLE
+   v MIN-TUPLE
+   v json LONG-TUPLE
+   v MAX-TUPLE
+   v PG:COPY-TRAILER ;
+
+
+\ The field at tuple at, column col, read as text, is want.
+: SEE ( PG:result n n str -- PG:result ) {: at:n col:n want:str :}
+   at col PG:AT?$ TTRUE want T$= ;
+
+: SEE-NULLS ( PG:result -- PG:result )
+   BIN-FIELDS 0 do 0 i PG:AT?$ TFALSE drop loop ;
+
+: SEE-MIN ( PG:result -- PG:result )
+   1 0 s" 00112233-4455-6677-8899-aabbccddeeff" SEE
+   1 1 s" \x00ff0a" SEE
+   1 2 s" 2147483647" SEE
+   1 3 s" -9223372036854775808" SEE
+   1 4 s" t" SEE
+   1 5 s" plain" SEE
+   1 6 s\" {\"a\": [1, 2]}" SEE ;
+
+: SEE-LONG ( PG:result str -- PG:result ) {: json:str :}
+   2 0 s" ffffffff-ffff-ffff-ffff-ffffffffffff" SEE
+   2 1 s" \x" SEE
+   2 2 s" 0" SEE
+   2 3 s" 0" SEE
+   2 4 s" f" SEE
+   2 5 s" " SEE
+   2 6 json SEE ;
+
+: SEE-MAX ( PG:result -- PG:result )
+   3 0 s" 0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0" SEE
+   3 1 s" \x7f" SEE
+   3 2 s" -2147483648" SEE
+   3 3 s" 9223372036854775807" SEE
+   3 4 s" f" SEE
+   3 5 s" Grüße" SEE
+   3 6 s" []" SEE ;
+
+: SEE-BIN ( str PG:result -- PG:result )
+   swap {: json:str :}
+   PG:ROWS COUNT>N BIN-ROWS T=
+   SEE-NULLS SEE-MIN json SEE-LONG SEE-MAX ;
+
+
+: BIN-REJECTS ( ^VEC:vector<u8> -- ) {: v :}
+   s" an int4 outside int4's range is E-INT4 and appends nothing" T-LABEL
+   v VEC:COUNT {: held:n :}
+   [: v 2147483648 PG:COPY-INT4+ ;] PG:E-INT4 TTHROWSQ
+   [: v -2147483649 PG:COPY-INT4+ ;] PG:E-INT4 TTHROWSQ
+   v VEC:COUNT held T= ;
+
+
+: BIN-ROUND-TRIP ( str ^VEC:vector<u8> -- ) {: json:str v :}
+   BIN-TABLE$ RUN
+   v json BIN-ENCODE
+   v BIN-REJECTS
+   s" binary COPY tuples sent in 64 KB pieces read back value for value" T-LABEL
+   s" copy copy_bin from stdin (format binary)" v SEND-ALL
+   CONN @ PG:PARAMS
+   json CONN @ BIN-READ$ [: SEE-BIN ;] PG:QUERY ;
+
+
+: BIN-JSON ( ^VEC:vector<u8> -- ) {: j :}
+   j LONG-JSON
+   j VEC:BYTES {: json:str :}
+   [: json swap BIN-ROUND-TRIP ;] WITH-BYTES ;
+
+
 : COPY-CASES ( -- )
    [: CSV-CASES ;] WITH-BYTES
    FAILED-COPY-CASES
@@ -1063,7 +1192,8 @@ variable HALT-ASKED               \ the pieces the halting body was asked for
    LOST-COPY-CASES
    HALT-CASES
    MISFIT-CASES
-   BIG-CASES ;
+   BIG-CASES
+   [: BIN-JSON ;] WITH-BYTES ;
 
 
 : SESSION ( -- )

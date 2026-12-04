@@ -14,6 +14,7 @@ require src/lib/aio.f
 require src/lib/fsm.f
 require src/lib/pg.f
 require src/lib/vector.f
+require src/lib/be.f
 require src/lib/adt/result.f
 
 \ PG's row readers: -9320..-9329. Minted
@@ -30,6 +31,10 @@ public
    ERROR:CODE E-QUERY
 -9322 s" the query answered no row, or a column its reader cannot read" ERROR:CODE E-ROW
 -9323 s" more tasks read rows or run queries than the declared readers" ERROR:CODE E-READERS
+-9324 s" an int4 COPY field outside -2147483648..2147483647: give a value in that range, or an int8 column and COPY-INT8+"
+   ERROR:CODE E-INT4
+-9325 s" a COPY field over PostgreSQL's 1073741823-byte limit: give a shorter value, or split it across rows"
+   ERROR:CODE E-FIELD
 
 private
 
@@ -673,5 +678,77 @@ public
 : WITH-COPY-IN ( connection str [ -- str bool ] -- )
    {: handle:connection s:str body :}
    [type] copy [: handle s body RUN-COPY-IN ;] MEM:WITH-RECORD ;
+
+
+private
+
+-2147483648 constant INT4-MIN
+2147483647 constant INT4-MAX
+-1 constant NULL-LEN              \ a field's length that says NULL
+1073741823 constant FIELD-MAX     \ PostgreSQL's largest value, 1 GB less 1
+
+\ n bytes appended, zero, and where they start.
+: GROW ( ^VEC:vector<u8> n -- ^u8 )   VEC:EXTEND SPAN:$ STR:DATA ;
+
+: INT16+ ( ^VEC:vector<u8> n -- ) {: v value:n :}
+   value v 2 GROW BE:U16! ;
+
+: INT32+ ( ^VEC:vector<u8> n -- ) {: v value:n :}
+   value v 4 GROW BE:U32! ;
+
+: INT64+ ( ^VEC:vector<u8> n -- ) {: v value:n :}
+   value v 8 GROW BE:U64! ;
+
+\ A field of len bytes: its length, else E-FIELD, appending nothing.
+: FIELD-LEN+ ( ^VEC:vector<u8> n -- ) {: v len:n :}
+   len FIELD-MAX > if E-FIELD throw then
+   v len INT32+ ;
+
+public
+
+
+\ PostgreSQL's binary COPY format, which `copy ... from stdin (format binary)`
+\ reads: COPY-HEADER, then for each tuple COPY-TUPLE and its fields in column
+\ order, then COPY-TRAILER. Each word appends to the caller's vector, and each
+\ field is the binary form of its column's type, network order. The caller
+\ answers the vector's bytes to WITH-COPY-IN in pieces of any size, which
+\ need not end at a tuple, emptying it (VEC:RESIZE to 0) between pieces.
+: COPY-HEADER ( ^VEC:vector<u8> -- ) {: v :}
+   S\" PGCOPY\n\xFF\r\n\x00" v VEC:APPEND
+   v 0 INT32+                     \ flags: no OIDs
+   v 0 INT32+ ;                   \ no header extension
+
+\ A tuple of n fields begins.
+: COPY-TUPLE ( ^VEC:vector<u8> n -- )   INT16+ ;
+
+: COPY-NULL+ ( ^VEC:vector<u8> -- )   NULL-LEN INT32+ ;
+
+\ The bytes as given: text, bytea, a uuid's 16 bytes, or any binary form the
+\ caller made. One over FIELD-MAX bytes is E-FIELD, appending nothing.
+: COPY-BYTES+ ( ^VEC:vector<u8> str -- ) {: v s:str :}
+   v s STR:LEN FIELD-LEN+
+   s v VEC:APPEND ;
+
+: COPY-INT4+ ( ^VEC:vector<u8> n -- ) {: v value:n :}
+   value INT4-MIN <  value INT4-MAX >  or if E-INT4 throw then
+   v 4 INT32+
+   v value INT32+ ;
+
+: COPY-INT8+ ( ^VEC:vector<u8> n -- ) {: v value:n :}
+   v 8 INT32+
+   v value INT64+ ;
+
+: COPY-BOOL+ ( ^VEC:vector<u8> bool -- ) {: v flag:bool :}
+   v 1 INT32+
+   flag if 1 else 0 then v 1 GROW c! ;
+
+\ The JSON text after jsonb's version byte, 1; a field over FIELD-MAX bytes
+\ is E-FIELD, appending nothing.
+: COPY-JSONB+ ( ^VEC:vector<u8> str -- ) {: v s:str :}
+   v s STR:LEN 1 + FIELD-LEN+
+   1 v 1 GROW c!
+   s v VEC:APPEND ;
+
+: COPY-TRAILER ( ^VEC:vector<u8> -- )   -1 INT16+ ;
 
 ;package
