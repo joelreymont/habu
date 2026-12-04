@@ -27,6 +27,7 @@ require src/lib/allocator.f
 require src/lib/heap.f
 require src/lib/vector.f
 require src/lib/reason.f
+require src/lib/test-fsm.f
 require src/lib/pg.f
 require src/lib/pg-rows.f
 require src/lib/adt/result.f
@@ -1294,11 +1295,21 @@ $200000 constant TWO-PIECES       \ two of PG:COPY-IN's 1 MB pieces
    CONN @ PG:CLOSE ;
 
 
+\ The COPY-EXCHANGE table is spec/CopyExchangeTable.tla whole, so the table
+\ spec/CopyExchangeFollows.tla ties to the model spec/CopyExchange.tla is the
+\ code's.
+: TABLE-CASES ( -- )
+   s" COPY-EXCHANGE is the table spec/CopyExchangeTable.tla holds" T-LABEL
+   s" src/lib/pg-rows.f" s" COPY-EXCHANGE" s" CopyExchange"
+   TEST-FSM:TABLE-IS-MODEL ;
+
+
 : MAIN ( -- )
    SCRIPT-ARGC 1 <> if
       s" pg-rows-test: no conninfo argument; test/db/pg-cluster.f runs this file"
       EXIT-STATUS:USAGE die
    then
+   TABLE-CASES
    s" a read before the declaration" T-LABEL
    [: PG:READ-RESET ;] PG:E-READERS TTHROWSQ
    s" a declaration of no readers" T-LABEL

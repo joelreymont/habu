@@ -94,12 +94,12 @@ Every step is weakly fair. The header says why one atomic step per atomic@,
 atomic-cas or atomic! is sound. CANCEL-PENDING's own object, which never
 enters the cell, is left out. The bounds are two dispatchers making two
 CANCELs each and one owner connecting twice on one row, at two addresses:
-377,198 distinct states in 27 s on neubau with four workers.
+377,198 distinct states.
 
 Check it from the repository root:
 
 ```sh
-~/.agents/bin/tlc-neubau spec PgCancel.cfg PgCancel.tla -workers 4
+tlc -workers 4 -metadir /tmp/habu-tlc -config spec/PgCancel.cfg spec/PgCancel.tla
 ```
 
 A pass ends "Model checking completed. No error has been found."
@@ -109,6 +109,46 @@ that finishes the object even when it was BUSY violates NoUseAfterFinish, the
 dispatcher still holding it; a give-back that stores obj with no atomic-cas
 violates Finished, the object put back into a closed row's cell and never
 finished.
+
+## CopyExchange
+
+`CopyExchange.tla` models one COPY on a PG connection (`src/lib/pg-rows.f`)
+as its COPY-EXCHANGE table runs it, with the body's turns, the server and the
+connection's exchange as `Pg.tla` names it. A run starts at `starting` with
+the statement sent; a FINAL `turn` hands the body its turn, after which TURNS
+runs the machine again from `copying` with COPY-CODE set when the body threw.
+The body may close the connection in its turn. A throw out of a step is its
+input `lost` and leaves the exchange where the step's words had moved it.
+It proves that every run reaches a FINAL state; that at every FINAL state but
+`turn` the exchange is `idle` (`done`, `rejected`, `rethrown`) or `closed`
+(`abandoned`, `closed`); and that a copy in leaves `copying` for `idle` only
+once PQputCopyEnd has ended it. POLL-QUERY's own end of a copy in it finds
+open is left out, so the last property shows that COPY-EXCHANGE ends every
+copy in itself. Every wait ending rests on the server or the OS, as in Pg.
+The bound is two rows a copy out reads, or two pieces a copy in's body hands
+over: 89 distinct states.
+
+`CopyExchangeFollows.tla` ties the model to the code's table: every step that
+moves the copy is one line of `CopyExchangeTable.tla` or TURNS running the
+machine again after a turn, and every line's step moves as the line says.
+`src/lib/pg-rows-test.f` keeps `CopyExchangeTable.tla` equal to the
+COPY-EXCHANGE table as TEST-FSM:TABLE-MODULE renders it, on every run of the
+test. `CopyExchangeFollows.cfg` checks CopyExchange's properties and Follows
+in one run.
+
+Check it from the repository root:
+
+```sh
+tlc -workers 4 -metadir /tmp/habu-tlc -config spec/CopyExchangeFollows.cfg spec/CopyExchangeFollows.tla
+```
+
+A pass ends "Model checking completed. No error has been found."
+
+Three mutants, each a copy with one change, must fail: a copy in whose last
+SEND-PIECE answers `done` without PQputCopyEnd violates CopyInEnded; an
+`abandoned` that leaves the exchange `idle` without ABANDON-LIVE violates
+FinalExchange; a line of `CopyExchangeTable.tla` moved to another state
+violates Follows.
 
 ## ModelCall
 
