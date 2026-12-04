@@ -362,12 +362,12 @@ overtaken forever by the other task's calls, which a mutex does not rule out.
 CLIENT!'s DROP-KEPT, the key set's fetch, IDENTITY-TOKEN's and
 USER-IDENTITY-TOKEN's rows, which behave as own rows, and the HTTP slot tables
 are left out. The bounds are two tasks, the keys own, p1 and p2, and two
-handles: 147,680 distinct states in 2 min 37 s on neubau with four workers.
+handles: 147,680 distinct states.
 
 Check it from the repository root:
 
 ```sh
-~/.agents/bin/tlc-neubau spec BearerRows.cfg BearerRows.tla -workers 4
+tlc -workers 4 -metadir /tmp/habu-tlc -config spec/BearerRows.cfg spec/BearerRows.tla
 ```
 
 A pass ends "Model checking completed. No error has been found."
