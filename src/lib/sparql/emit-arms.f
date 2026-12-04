@@ -192,6 +192,27 @@ private
    bs var FIND-VAR {: k:n :}
    k 0< if false exit then bs k VEC:AT BINDING-ALWAYS @ ;
 
+\ Whether scope binds always a variable of vs from index from to to.
+: ANY-ALWAYS? ( ^VEC:vector<binding> ^VEC:vector<n> n n -- bool )
+   {: scope:^ vs:^ from:n to:n :}
+   to from ?do
+      scope vs i VEC:AT @ BINDS-ALWAYS? if true unloop exit then
+   loop false ;
+
+\ BY-BRANCH? of the group whose first compile left anchors a, in scope.
+: ANCHORS-BY-BRANCH? ( ^anchors ^VEC:vector<binding> -- bool )
+   {: a:^ scope:^ :}
+   a NULL-PTR = if false exit then
+   a ANCHORS-UNION @ {: us:^ :}
+   us NULL-PTR <> if
+      scope us 0 us VEC:COUNT ANY-ALWAYS? if true exit then
+   then
+   a ANCHORS-VARS @ {: vs:^ :} a ANCHORS-ENDS @ {: ends:^ :}
+   0 ends VEC:COUNT 0 ?do
+      ends i VEC:AT @ {: from:n to:n :}
+      scope vs from to ANY-ALWAYS? 0= if false unloop exit then to
+   loop drop true ;
+
 \ Whether the node is a variable r binds always.
 : BOUND? ( ^plan ^relation n -- bool )
    {: plan r:^ node:n :}

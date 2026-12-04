@@ -103,6 +103,7 @@ require src/lib/sparql/emit.f
 require src/lib/sparql/store.f
 require src/lib/sparql/emit-candidate.f
 require src/lib/sparql/emit-expression.f
+require src/lib/sparql/emit-item.f
 
 package SPARQL
 
@@ -858,6 +859,21 @@ STRUCTURE scoped DERIVE addr FIELD store ^store FIELD keys str ;STRUCTURE
 : HEAVY-OPT-NESTED-BIND ( ^VEC:vector<u8> n -- ) {: q:^ pad:n :}
    q [: pad HEAVY-OPT-BIND ;] [: drop ;] HEAVY-OPT-NEST ;
 
+\ k OPTIONALs, each inside the one before and binding its ?bK, then wide
+\ `?oK ?pI ?xI` triples in the innermost.
+: HEAVY-BOUND-NEST ( ^VEC:vector<u8> n n -- ) {: q:^ k:n wide:n :}
+   s\" PREFIX zen: <zen:>\nSELECT * WHERE { ?s zen:has ?o0" q VEC:APPEND
+   k 0 ?do
+      q s" OPTIONAL" i HEAVY-LEVEL
+      s"  BIND(1 AS ?b" q VEC:APPEND  i FMT:INT$ q VEC:APPEND  s" )" q VEC:APPEND
+   loop
+   wide 0 ?do
+      s"  ?o" q VEC:APPEND  k FMT:INT$ q VEC:APPEND
+      s"  ?p" q VEC:APPEND  i FMT:INT$ q VEC:APPEND
+      s"  ?x" q VEC:APPEND  i FMT:INT$ q VEC:APPEND  s"  ." q VEC:APPEND
+   loop
+   q s"  }" k HEAVY-REPEAT  s"  }" q VEC:APPEND ;
+
 : HEAVY-FILTER-SUM ( ^VEC:vector<u8> n -- ) {: q:^ k:n :}
    s"  FILTER(" q VEC:APPEND  q k s" ?a" HEAVY-SUM
    s"  = 0)" q VEC:APPEND ;
@@ -1552,6 +1568,11 @@ HEAVY-SLICE-READ
    s" both-filters 40" store q sql [: 40 HEAVY-BOTH-FILTERS ;] HEAVY-SHAPE
    s" both-binds 20" store q sql [: 20 HEAVY-BOTH-BINDS ;] HEAVY-SHAPE
    s" both-binds 40" store q sql [: 40 HEAVY-BOTH-BINDS ;] HEAVY-SHAPE
+   \ Each group joins LATERAL, its first compile in a scratch released
+   \ before the next: 20 deep fits.
+   20 s" bound-nest" store q sql [: 0 HEAVY-BOUND-NEST ;] HEAVY-ACCEPTED
+   sql VEC:BYTES s" LEFT JOIN LATERAL" STR:COUNT-SUB 20 T=
+   5 s" bound-nest wide" store q sql [: 10 HEAVY-BOUND-NEST ;] HEAVY-ACCEPTED
    al 0 [type] u8 VEC:NEW 400 [: HEAVY-CONSTANT ;] HEAVY-SOURCES
    s" {}" arena SCOPED-READ {: constants:^ :}
    s" 400 constants union-or" constants q sql [: HEAVY-UNION-OR ;]
@@ -2793,7 +2814,8 @@ HEAVY-SLICE-READ
    s\" SELECT ?s WHERE { ?s <urn:a> ?o FILTER(?o = \"x\") }" one al PAIR-SQL
    s" t1.o = t.txt($1) AND md5(t1.o) = md5(t.txt($1))" STR:COUNT-SUB 1 T=
    s" a column renamed through a derived table keeps its digest" T-LABEL
-   s\" SELECT ?s WHERE { VALUES ?o {\"x\"} OPTIONAL { ?s <urn:a> ?o BIND(?s AS ?k) } }"
+   \ Its BIND reads ?o, so the OPTIONAL joins as compiled, not LATERAL.
+   s\" SELECT ?s WHERE { VALUES ?o {\"x\"} OPTIONAL { ?s <urn:a> ?o BIND(?o AS ?k) } }"
    one al PAIR-SQL s" AND md5(t3.v0) = md5(t.txt(t2.v0))" STR:COUNT-SUB 1 T=
    s\" SELECT ?s WHERE { VALUES ?o {\"x\"} MINUS { ?s <urn:a> ?o } }"
    one al PAIR-SQL s" AND md5(t3.v0) = md5(t.txt(t2.v0))" STR:COUNT-SUB 1 T=

@@ -101,7 +101,7 @@ private
    sets s 1+ VEC:ENSURE
    sets s VEC:AT {: set:^ :}
    set @ NULL-PTR = if
-      plan SYNTAX-AL VEC:NEW-BYTES set !
+      plan TREE SYNTAX-ARENA @ ARENA:ALLOCATOR VEC:NEW-BYTES set !
    then
    set @ {: v:^ :}
    v k 1+ 4 * VEC:ENSURE

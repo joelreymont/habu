@@ -150,9 +150,18 @@ private
    count 0 ?do plan +READ loop
    plan PLAN-SERIAL @ 1+ count plan PLAN-SERIAL +! ;
 
-\ The alias of number k, `tK`.
+\ The syntax arena's allocator, or the scratch's while PLAN-PLAIN: what it
+\ answers outlasts every region of the compile.
+: SYNTAX-AL ( ^plan -- ^ALLOC:allocator )
+   dup PLAN-PLAIN @ if PLAN-SCRATCH @ SCRATCH-ARENA @ ARENA:ALLOCATOR exit then
+   TREE SYNTAX-ARENA @ ARENA:ALLOCATOR ;
+
+\ The alias of number k, `tK`, in SYNTAX-AL's allocator.
 : ALIAS-AT ( ^plan n -- str )
-   {: plan k:n :} plan TREE s" t" k FMT:INT$ JOIN$ ;
+   {: plan k:n :} k FMT:INT$ {: digits:str :}
+   plan SYNTAX-AL digits STR:LEN 1+ ALLOC:BYTES {: out size:n :}
+   [char] t out c! digits STR:DATA out 1+ digits STR:LEN BYTE-COPY
+   out size >str ;
 
 : NEXT-ALIAS ( ^plan -- str ) dup 1 TAKE-ALIASES ALIAS-AT ;
 
@@ -598,13 +607,8 @@ private
    plan PLAN-STATEMENT @ NEW-REL {: v:^ :}
    v var i +PART-NAME v OPEN$ ;
 
-\ The syntax arena's allocator: what it answers outlasts every region of
-\ the compile.
-: SYNTAX-AL ( ^plan -- ^ALLOC:allocator )
-   TREE SYNTAX-ARENA @ ARENA:ALLOCATOR ;
-
 \ The spread of sp's parts as columns vK_i of a derived table under alias,
-\ in the syntax arena.
+\ in SYNTAX-AL's allocator.
 : COLUMN-SPREAD ( ^plan str n ^spread -- ^spread )
    {: plan alias:str var:n sp:^ :}
    plan SYNTAX-AL {: al:^ :}

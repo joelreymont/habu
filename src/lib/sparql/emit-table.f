@@ -74,7 +74,7 @@ private
    t p SPREAD-PART-SHAPE ! s" " p SPREAD-PART-TEXT !
    NULL-PTR p SPREAD-PART-SQL ! ;
 
-\ A spread of no parts, in the syntax arena: it lasts as long as the
+\ A spread of no parts, in SYNTAX-AL's allocator: it lasts as long as the
 \ columns it describes.
 : BARE-SPREAD ( ^plan -- ^spread )
    SYNTAX-AL {: al:^ :}

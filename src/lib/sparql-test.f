@@ -1990,6 +1990,148 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" {'head':{'vars':['s']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:1'}}]}}"
    EXPECT ;
 
+\ Node 9 is a t:10 that no t:20 reaches; t:22 adds 3 to 1, which has a
+\ note and a mark, and 5 to 6, which has neither.
+: LEVELS-STORE ( ^ARENA:arena -- ^texts )
+   {: a:^ :}
+   s" select jsonb_set(jsonb_set(s,'{sources,1,from}',to_jsonb('(SELECT * FROM sparql_test.node UNION ALL VALUES (9,NULL,10))'::text)),'{sources,2,from}',to_jsonb('(SELECT * FROM sparql_test.edge UNION ALL VALUES (3,22,1),(5,22,6))'::text))::text from sparql_test.store($1::bigint) s"
+   s" 1048576" a KEYED-STORE ;
+
+: LATERAL-IN ( str str str [ ^ARENA:arena -- ^texts ] ^ARENA:arena
+      -- )
+   dup >r swap execute r>
+   {: q:str t:str w:str store:^ a:^ :}
+   q store a ANSWER-ON {: sql:^ doc:^ :}
+   sql $ s"  LEFT JOIN LATERAL (" STR:CONTAINS? TTRUE
+   sql $ t STR:CONTAINS? TTRUE
+   doc $ w a UNQUOTE $ a false SAME? dup TTRUE
+   0= if doc $ type cr then ;
+
+\ On the store the quotation describes, the query answers the expected
+\ document, its statement joins an OPTIONAL's group LATERAL and names t.
+: LATERAL-ON ( str str str [ ^ARENA:arena -- ^texts ] -- )
+   [: LATERAL-IN ;] ARENA:WITH ;
+
+: LATERALS-IN ( str n str ^ARENA:arena -- )
+   {: q:str n:n w:str a:^ :}
+   q s" 1048576" a ANSWER {: sql:^ doc:^ :}
+   sql $ s"  LEFT JOIN LATERAL (" STR:COUNT-SUB n T=
+   doc $ w a UNQUOTE $ a false SAME? dup TTRUE
+   0= if doc $ type cr then ;
+
+\ The query answers the expected document, joining n OPTIONALs LATERAL.
+: LATERALS ( str n str -- ) [: LATERALS-IN ;] ARENA:WITH ;
+
+\ Where the name before offset at starts.
+: NAME-START ( str n -- n )
+   {: sql:str at:n :}
+   at 0= if 0 exit then
+   sql STR:DATA at 1- + c@ STR:ALNUM? 0= if at exit then
+   sql at 1- RECURSE ;
+
+\ Whether name stands whole in sql at or after offset from.
+: WHOLE-FROM? ( str str n -- bool )
+   {: sql:str name:str from:n :}
+   sql name from STR:FIND-SUB-FROM MATCH option
+     none OF false ENDOF
+     some OF
+        {: at:n :} at name STR:LEN + {: end:n :}
+        end sql STR:LEN < if sql STR:DATA end + c@ STR:ALNUM? else false then
+        if sql name end RECURSE else true then
+     ENDOF
+   ;MATCH ;
+
+\ Whether each CTE written `name` mark, from offset from on, is read after.
+: MARKS-READ? ( str str n -- bool )
+   {: sql:str mark:str from:n :}
+   sql mark from STR:FIND-SUB-FROM MATCH option
+     none OF true ENDOF
+     some OF
+        {: at:n :} sql at NAME-START {: start:n :}
+        sql sql start at start - STR:SLICE at mark STR:LEN + WHOLE-FROM?
+        if sql mark at 1+ RECURSE else false then
+     ENDOF
+   ;MATCH ;
+
+: CTES-READ-IN ( str str ^ARENA:arena -- )
+   {: q:str w:str a:^ :}
+   q s" 1048576" a ANSWER {: sql:^ doc:^ :}
+   sql $ s"  AS NOT MATERIALIZED (" 0 MARKS-READ?
+   sql $ s"  AS MATERIALIZED (" 0 MARKS-READ? and
+   sql $ s"  AS (" 0 MARKS-READ? and TTRUE
+   doc $ w a UNQUOTE $ a false SAME? TTRUE ;
+
+\ The query answers the expected document, and its statement reads each
+\ CTE it defines.
+: CTES-READ ( str str -- ) [: CTES-READ-IN ;] ARENA:WITH ;
+
+\ The query answers the expected document, joining no OPTIONAL LATERAL.
+: UNCORRELATED ( str str -- )
+   {: q:str w:str :} q s"  LEFT JOIN LATERAL (" w WITHOUT ;
+
+: CORRELATIONS ( -- )
+   \ The t:22 group holds the UNION's materialized rows: it joins per ?held,
+   \ its rows read by the subject the t:20 group binds, on rows matching at
+   \ no level, at each level, and at all of them.
+   s" SELECT ?s ?held ?w ?n WHERE { ?s a t:10 OPTIONAL { ?held t:20 ?s OPTIONAL { ?held t:22 ?w OPTIONAL { { GRAPH t:notes { ?w rdfs:comment ?n } } UNION { GRAPH t:7 { ?w t:23 ?n } } } } } }"
+   s" WHERE u.s = t"
+   s" {'head':{'vars':['s','held','w','n']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:1'},'held':{'type':'uri','value':'urn:test:3'}},{'s':{'type':'uri','value':'urn:test:2'},'held':{'type':'uri','value':'urn:test:4'},'w':{'type':'uri','value':'urn:test:4'}},{'s':{'type':'uri','value':'urn:test:1'},'held':{'type':'uri','value':'urn:test:5'}}]}}"
+   [: s" 1048576" swap STORE ;] LATERAL-ON
+   s" SELECT ?s ?held ?w ?n WHERE { ?s a t:10 OPTIONAL { ?held t:20 ?s OPTIONAL { ?held t:22 ?w OPTIONAL { { GRAPH t:notes { ?w rdfs:comment ?n } } UNION { GRAPH t:7 { ?w t:23 ?n } } } } } }"
+   s" WHERE u.s = t"
+   s" {'head':{'vars':['s','held','w','n']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:1'},'held':{'type':'uri','value':'urn:test:3'},'w':{'type':'uri','value':'urn:test:1'},'n':{'type':'literal','value':'oiled'}},{'s':{'type':'uri','value':'urn:test:1'},'held':{'type':'uri','value':'urn:test:3'},'w':{'type':'uri','value':'urn:test:1'},'n':{'type':'uri','value':'urn:test:7'}},{'s':{'type':'uri','value':'urn:test:2'},'held':{'type':'uri','value':'urn:test:4'},'w':{'type':'uri','value':'urn:test:4'}},{'s':{'type':'uri','value':'urn:test:1'},'held':{'type':'uri','value':'urn:test:5'},'w':{'type':'uri','value':'urn:test:6'}},{'s':{'type':'uri','value':'urn:test:9'}}]}}"
+   [: LEVELS-STORE ;] LATERAL-ON
+   s" SELECT ?s ?held ?w ?n WHERE { ?s a t:10 OPTIONAL { ?held t:20 ?s OPTIONAL { ?held t:22 ?w OPTIONAL { { GRAPH t:notes { ?w rdfs:comment ?n } } UNION { GRAPH t:7 { ?w t:23 ?n } } FILTER(NOT EXISTS { { GRAPH t:notes { ?w rdfs:comment ?x } } UNION { GRAPH t:7 { ?w t:23 ?x } } FILTER(STR(?x) > STR(?n)) }) } } } }"
+   s" WHERE u.s = t"
+   s" {'head':{'vars':['s','held','w','n']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:1'},'held':{'type':'uri','value':'urn:test:3'}},{'s':{'type':'uri','value':'urn:test:2'},'held':{'type':'uri','value':'urn:test:4'},'w':{'type':'uri','value':'urn:test:4'}},{'s':{'type':'uri','value':'urn:test:1'},'held':{'type':'uri','value':'urn:test:5'}}]}}"
+   [: s" 1048576" swap STORE ;] LATERAL-ON
+   s" SELECT ?s ?held ?w ?n WHERE { ?s a t:10 OPTIONAL { ?held t:20 ?s OPTIONAL { ?held t:22 ?w OPTIONAL { { GRAPH t:notes { ?w rdfs:comment ?n } } UNION { GRAPH t:7 { ?w t:23 ?n } } FILTER(NOT EXISTS { { GRAPH t:notes { ?w rdfs:comment ?x } } UNION { GRAPH t:7 { ?w t:23 ?x } } FILTER(STR(?x) > STR(?n)) }) } } } }"
+   s" WHERE u.s = t"
+   s" {'head':{'vars':['s','held','w','n']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:1'},'held':{'type':'uri','value':'urn:test:3'},'w':{'type':'uri','value':'urn:test:1'},'n':{'type':'uri','value':'urn:test:7'}},{'s':{'type':'uri','value':'urn:test:2'},'held':{'type':'uri','value':'urn:test:4'},'w':{'type':'uri','value':'urn:test:4'}},{'s':{'type':'uri','value':'urn:test:1'},'held':{'type':'uri','value':'urn:test:5'},'w':{'type':'uri','value':'urn:test:6'}},{'s':{'type':'uri','value':'urn:test:9'}}]}}"
+   [: LEVELS-STORE ;] LATERAL-ON
+   \ A GRAPH's triples in the group bind ?s, which the group joins on.
+   s" SELECT ?s ?n ?one WHERE { ?s a t:10 OPTIONAL { GRAPH t:notes { ?s rdfs:comment ?n } BIND(1 AS ?one) } }"
+   s" WHERE t3.id = t2.v0"
+   s" {'head':{'vars':['s','n','one']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:1'},'n':{'type':'literal','value':'oiled'},'one':{'type':'literal','value':'1','datatype':'http://www.w3.org/2001/XMLSchema#integer'}},{'s':{'type':'uri','value':'urn:test:2'}}]}}"
+   [: s" 1048576" swap STORE ;] LATERAL-ON
+   \ ?h substitutes into the inner group as ?s into the outer: both join
+   \ LATERAL. 5 has no weight.
+   s" SELECT ?s ?h ?w ?y WHERE { ?s a t:10 OPTIONAL { ?h t:20 ?s OPTIONAL { ?h t:30 ?w BIND(2 AS ?y) } } }"
+   2
+   s" {'head':{'vars':['s','h','w','y']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:1'},'h':{'type':'uri','value':'urn:test:3'},'w':{'type':'literal','value':'12','datatype':'http://www.w3.org/2001/XMLSchema#integer'},'y':{'type':'literal','value':'2','datatype':'http://www.w3.org/2001/XMLSchema#integer'}},{'s':{'type':'uri','value':'urn:test:1'},'h':{'type':'uri','value':'urn:test:5'}},{'s':{'type':'uri','value':'urn:test:2'},'h':{'type':'uri','value':'urn:test:4'},'w':{'type':'literal','value':'0.25','datatype':'http://www.w3.org/2001/XMLSchema#decimal'},'y':{'type':'literal','value':'2','datatype':'http://www.w3.org/2001/XMLSchema#integer'}}]}}"
+   LATERALS
+   \ The group's first compile leaves no CTE behind: 4's ?w, 2, has no
+   \ t:21.
+   s" SELECT ?s ?w WHERE { ?s a t:11 OPTIONAL { ?s t:20 ?w . ?w t:21 ?x BIND(1 AS ?one) } }"
+   s" {'head':{'vars':['s','w']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:3'},'w':{'type':'uri','value':'urn:test:1'}},{'s':{'type':'uri','value':'urn:test:4'}},{'s':{'type':'uri','value':'urn:test:5'},'w':{'type':'uri','value':'urn:test:1'}}]}}"
+   CTES-READ
+   \ ?s substitutes into the label's group, which joins after the slice.
+   s" SELECT ?s ?l WHERE { ?s t:20 ?o OPTIONAL { ?s rdfs:label ?l } } ORDER BY ?s LIMIT 2"
+   s" {'head':{'vars':['s','l']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:3'},'l':{'type':'literal','value':'Spindle'}},{'s':{'type':'uri','value':'urn:test:4'},'l':{'type':'literal','value':'Bolt'}}]}}"
+   UNCORRELATED
+   \ Each group below names ?s or ?a outside its mandatory part, where a
+   \ substitution is no join: it joins after its compile, as before.
+   \ The innermost ?a meets the outermost: 5 has no weight, so no ?x.
+   s" SELECT ?a ?m ?x ?c WHERE { ?a a t:11 OPTIONAL { ?a t:20 ?m BIND(1 AS ?one) OPTIONAL { ?x t:21 ?b OPTIONAL { ?a t:30 ?c } } } }"
+   s" {'head':{'vars':['a','m','x','c']},'results':{'bindings':[{'a':{'type':'uri','value':'urn:test:3'},'m':{'type':'uri','value':'urn:test:1'},'x':{'type':'uri','value':'urn:test:1'},'c':{'type':'literal','value':'12','datatype':'http://www.w3.org/2001/XMLSchema#integer'}},{'a':{'type':'uri','value':'urn:test:4'},'m':{'type':'uri','value':'urn:test:2'},'x':{'type':'uri','value':'urn:test:1'},'c':{'type':'literal','value':'0.25','datatype':'http://www.w3.org/2001/XMLSchema#decimal'}},{'a':{'type':'uri','value':'urn:test:5'},'m':{'type':'uri','value':'urn:test:1'}}]}}"
+   UNCORRELATED
+   \ The MINUS shares ?s alone: 3 and 4 have a weight.
+   s" SELECT ?s ?w WHERE { ?s a t:11 OPTIONAL { ?s t:20 ?w BIND(1 AS ?one) MINUS { ?s t:30 ?z } } }"
+   s" {'head':{'vars':['s','w']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:3'}},{'s':{'type':'uri','value':'urn:test:4'}},{'s':{'type':'uri','value':'urn:test:5'},'w':{'type':'uri','value':'urn:test:1'}}]}}"
+   UNCORRELATED
+   \ The BIND reads ?s before the group binds it: ?k is unbound.
+   s" SELECT ?s ?w ?k WHERE { ?s a t:11 OPTIONAL { BIND(STR(?s) AS ?k) ?s t:20 ?w BIND(1 AS ?one) } }"
+   s" {'head':{'vars':['s','w','k']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:3'},'w':{'type':'uri','value':'urn:test:1'}},{'s':{'type':'uri','value':'urn:test:4'},'w':{'type':'uri','value':'urn:test:2'}},{'s':{'type':'uri','value':'urn:test:5'},'w':{'type':'uri','value':'urn:test:1'}}]}}"
+   UNCORRELATED
+   \ A nested group's FILTER, and a GRAPH's, reads an ?s its group never
+   \ binds: each errs, so the group never matches.
+   s" SELECT ?s ?w ?l WHERE { ?s a t:11 OPTIONAL { ?s t:20 ?w BIND(1 AS ?one) { ?w rdfs:label ?l FILTER(?s != t:3) } } }"
+   s" {'head':{'vars':['s','w','l']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:3'}},{'s':{'type':'uri','value':'urn:test:4'}},{'s':{'type':'uri','value':'urn:test:5'}}]}}"
+   UNCORRELATED
+   s" SELECT ?s ?w ?n WHERE { ?s a t:11 OPTIONAL { ?s t:20 ?w BIND(1 AS ?one) GRAPH t:notes { ?w rdfs:comment ?n FILTER(?s != t:3) } } }"
+   s" {'head':{'vars':['s','w','n']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:3'}},{'s':{'type':'uri','value':'urn:test:4'}},{'s':{'type':'uri','value':'urn:test:5'}}]}}"
+   UNCORRELATED ;
+
 : V+ ( ^VEC:vector<u8> n -- )
    {: v:^ k:n :}
    s" v" v VEC:APPEND k FMT:INT$ v VEC:APPEND ;
@@ -3207,7 +3349,7 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" SELECT (MIN(?w) AS ?lo) WHERE { ?s t:84 ?w }" true s" sparql.min(" ONLY
    s" SELECT ?s ?w WHERE { ?s t:84 ?w }" true s" o_text" SUBJECT-ONLY
    s" SELECT ?s ?x WHERE { ?s t:82 ?w OPTIONAL { ?x rdfs:label ?w BIND(?x AS ?b) } }"
-   s" ON t3.v1 = t2.o_text WHERE" s" sparql_test.string(COALESCE("
+   s" WHERE t3.label = t2.o_text AND" s" sparql_test.string(COALESCE("
    s" {'head':{'vars':['s','x']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:40'},'x':{'type':'uri','value':'urn:test:40'}},{'s':{'type':'uri','value':'urn:test:41'},'x':{'type':'uri','value':'urn:test:42'}}]}}"
    ONLY-ALONE
    s" SELECT ?s ?p ?w WHERE { ?s ?p ?w }" ONLY-SAME
@@ -4661,7 +4803,7 @@ TYPED-VARIABLE DRAWS PROP:config
    DECIDED-CONTAINS DECIDED-LOGIC ID-KINDS TEXT-KINDS NUMBER-KINDS
    GRAPHS NAMED-GRAPHS PICKED-GRAPHS OPTIONALS
    UNIONS MINUSES FILTER-EXISTS
-   SUBSTITUTIONS MANY BRANCHED DISTINCT-CONSTANTS WIDE FORMS
+   SUBSTITUTIONS CORRELATIONS MANY BRANCHED DISTINCT-CONSTANTS WIDE FORMS
    PROJECTIONS GROUPING AGGREGATES ORDERED-CONCATS ONCE-CONCATS
    TYPED-AGGREGATES
    ONLY-COLUMNS NESTED-ONLY SPREAD-USES CARRIED CARRIED-CONSTANTS

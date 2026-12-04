@@ -36,6 +36,7 @@
 
 require src/lib/sparql/store.f
 require src/lib/sparql/syntax.f
+require src/lib/sparql/parse.f
 require src/lib/vector.f
 require src/lib/sparql/pattern.f
 require src/lib/sparql/expression.f
@@ -451,12 +452,6 @@ STRUCTURE leaf DERIVE addr
       plan g picks k READS? if plan branches node k items +GRAPH then
    loop plan items branches UNION-CHILD ;
 
-\ An OPTIONAL's group as a derived table.
-: SIDE-ITEM ( ^plan ^VEC:vector<item> ^relation -- ^item )
-   {: plan items:^ r:^ :}
-   plan items 0 KIND-OPTIONAL NEW-ITEM {: it:^ :}
-   plan r SUBSELECT it ITEM-COLUMNS ! it ITEM-TABLE ! it ;
-
 \ Whether an OPTIONAL of the items binds b's variable, which b reads
 \ through several columns: each later meeting repeats b's COALESCE.
 : MET-SPREAD? ( ^VEC:vector<item> ^binding -- bool )
@@ -522,23 +517,346 @@ STRUCTURE leaf DERIVE addr
    r RELATION-ROWS @ 0 VEC:AT SUBJECT-ROW-NODE @ {: s:n :}
    state s NODE-K N-VAR = if s else 0 then ;
 
-\ OPTIONAL { P }: P before the FILTERs it has not applied, which the
-\ LeftJoin holds, and the branches of P's solutions when they are a union's.
-: OPTIONAL-ITEM ( ^plan ^VEC:vector<item> n -- )
-   {: plan items:^ node:n :}
+\ The OPTIONAL node's group narrowed by the given items: its relation and
+\ the FILTERs it has not applied.
+: OPTIONAL-GROUP ( ^plan n ^VEC:vector<item>
+      -- ^relation ^VEC:vector<n> )
+   {: plan node:n given:^ :}
    plan PLAN-OPTIONAL @ {: outer:n :}
    plan TREE node NODE-A@ {: group:n :}
    group plan PLAN-OPTIONAL !
-   plan group items GROUP-SQL {: r:^ filters:^ :}
-   outer plan PLAN-OPTIONAL !
-   r RELATION-EMPTY? if exit then
-   items r AS-IS? if
-      plan items r KIND-OPTIONAL AS-IS-ITEM
-      r RELATION-JOINED? if plan r JOINED-TABLE over ITEM-TABLE ! then
-   else plan items r SIDE-ITEM then
-   {: it:^ :} filters it ITEM-FILTERS !
+   plan group given GROUP-SQL
+   outer plan PLAN-OPTIONAL ! ;
+
+\ The OPTIONAL item's FILTERs, branches and subject, of its group's
+\ relation r and the FILTERs r has not applied.
+: OPTIONAL-REST ( ^plan ^item n ^relation ^VEC:vector<n> -- )
+   {: plan it:^ group:n r:^ filters:^ :}
+   filters it ITEM-FILTERS !
    r RELATION-BRANCHES @ it ITEM-BRANCHES !
    plan group r ROW-SUBJECT it ITEM-SUBJECT ! ;
+
+\ Whether a node at or below node top is the variable numbered key.
+: NAMES? ( ^plan n n -- bool )
+   {: plan top:n key:n :}
+   plan TREE {: state :}
+   top begin dup 0<> while
+      {: node:n :}
+      state node NODE-K N-VAR = if
+         state node NODE-VALUE@ key = if true exit then
+      then
+      state node NODE-PARTS {: one:n two:n three:n next:n :}
+      plan one key RECURSE if true exit then
+      plan two key RECURSE if true exit then
+      plan three key RECURSE if true exit then
+      next
+   repeat drop false ;
+
+\ A group's bits closed: 4 where a FILTER reads the variable and none of
+\ the group's triples binds it, else whether they bind it.
+: CLOSE-BITS ( n -- n )
+   {: bits:n :}
+   bits 4 and 0<> if 4 exit then
+   bits 3 and 2 = if 4 exit then
+   bits 1 and ;
+
+\ How part holds variable key: 1 a triple or a GRAPH's name binds it, 2 a
+\ FILTER reads it, 4 another pattern names it, else 0; a GRAPH ORs inner.
+: PART-BITS ( ^plan n n n -- n )
+   {: plan part:n key:n inner:n :}
+   plan TREE {: state :}
+   state part NODE-K {: kind:n :}
+   kind N-GRAPH = if
+      plan state part NODE-A@ key NAMES? if 1 else 0 then
+      inner or exit
+   then
+   plan part key NAMES? 0= if 0 exit then
+   kind N-TRIPLE = kind N-OBJECTS = or kind N-COLLECTION = or
+   if 1 exit then
+   kind N-FILTER = if 2 else 4 then ;
+
+\ 1 where key's only names are triples or GRAPHs binding it and FILTERs of
+\ a group binding it, 0 where nothing names it, else 4.
+: HOLDS ( ^plan n n -- n )
+   {: plan group:n key:n :}
+   plan TREE {: state :}
+   0 state group NODE-A@ begin dup 0<> while
+      {: bits:n list:n :} state list NODE-A@ {: part:n :}
+      state part NODE-K N-GRAPH = if
+         plan state part NODE-B@ key RECURSE
+      else 0 then {: inner:n :}
+      bits plan part key inner PART-BITS or
+      state list NODE-B@
+   repeat drop CLOSE-BITS ;
+
+\ Whether substituting variable key into an OPTIONAL's group equals its
+\ join; a key below 1 never does.
+: MANDATORY? ( ^plan n n -- bool )
+   {: plan group:n key:n :}
+   key 1 < if false exit then
+   plan group key HOLDS 1 = ;
+
+\ Whether binding b substitutes into the OPTIONAL's group as the join does:
+\ bound on every row, to no KNOWN term, by no outer layer.
+: SUBSTITUTES? ( ^plan n ^binding -- bool )
+   {: plan group:n b:^ :}
+   b BINDING-ALWAYS @ 0= if false exit then
+   b BINDING-SHAPE @ KNOWN = if false exit then
+   b BINDING-VAR @ {: var:n :}
+   plan plan PLAN-OUTER @ var LOOKUP NULL-PTR <> if false exit then
+   plan group plan PLAN-VARIABLES @ var VEC:AT NAME-KEY @ MANDATORY? ;
+
+\ Whether the joined item it has a column that SUBSTITUTES? into group.
+: BINDS-INTO? ( ^plan n ^item -- bool )
+   {: plan group:n it:^ :}
+   it JOINED-ITEM? 0= if false exit then
+   it ITEM-COLUMNS @ {: cs:^ :}
+   cs NULL-PTR = if false exit then
+   cs VEC:COUNT 0 ?do
+      plan group cs i VEC:AT SUBSTITUTES? if true unloop exit then
+   loop false ;
+
+\ Whether the fold compiles an OPTIONAL's group again, correlating it
+\ where it can; never while a group compiles PLAN-PLAIN.
+: QUALIFIES? ( ^plan ^VEC:vector<item> n -- bool )
+   {: plan items:^ group:n :}
+   plan PLAN-PLAIN @ if false exit then
+   items VEC:COUNT 0 ?do
+      plan group items i VEC:AT BINDS-INTO? if true unloop exit then
+   loop false ;
+
+\ Whether the rel or a rel it holds has a WITH.
+: HOLDS-CTE? ( ^rel -- bool )
+   {: t:^ :}
+   t REL-WITH @ NULL-PTR <> if true exit then
+   t REL-FIRST @ begin dup NULL-PTR <> while
+      {: p:^ :} p PIECE-REL @ {: ch:^ :}
+      ch NULL-PTR <> if ch RECURSE if true exit then then
+      t p NEXT-PIECE
+   repeat drop false ;
+
+\ r's FROM as it joins as it is: in parentheses where r joined.
+: AS-IS-TABLE ( ^plan ^relation -- ^rel )
+   {: plan r:^ :}
+   r RELATION-JOINED? if plan r JOINED-TABLE else r RELATION-FROM @ then ;
+
+\ How an OPTIONAL's group r joins: as it is, its FROM, WHERE and bindings,
+\ else as a derived table with no WHERE.
+: SHAPE ( ^plan ^VEC:vector<item> ^relation
+      -- ^rel ^clause ^VEC:vector<binding> )
+   {: plan items:^ r:^ :}
+   items r AS-IS? 0= if
+      plan r SUBSELECT {: t:^ cols:^ :} t NULL-PTR cols exit
+   then
+   plan r AS-IS-TABLE r RELATION-WHERE @ r RELATION-BINDINGS @ ;
+
+\ Whether the OPTIONAL's group r SHAPE joins is a derived table PostgreSQL
+\ cannot probe by the solutions so far: no FROM as it is, or one with a CTE.
+: SEALED? ( ^plan ^VEC:vector<item> ^relation -- bool )
+   {: plan items:^ r:^ :}
+   items r AS-IS? 0= if true exit then
+   plan r AS-IS-TABLE HOLDS-CTE? ;
+
+CAST: >SCRATCH ( ^u8 -- ^scratch )
+
+\ Releases the scratch's arena unless released, as the query's arena is cut
+\ after a rejection.
+: DROP-SCRATCH ( ^u8 -- ) >SCRATCH SCRATCH-ARENA @ ARENA:RELEASE ;
+
+\ The plan's scratch, made by its first call in the query's arena.
+: PLAN-SCRATCH-OF ( ^plan -- ^scratch )
+   {: plan :}
+   plan PLAN-SCRATCH @ dup NULL-PTR <> if exit then drop
+   plan TREE SYNTAX-ARENA @
+   [type] scratch width>n [: DROP-SCRATCH ;] ARENA:ALLOC-DISPOSE
+   drop >SCRATCH {: sc:^ :}
+   NULL-PTR sc SCRATCH-ARENA ! sc plan PLAN-SCRATCH ! sc ;
+
+\ Opens the scratch for a PLAN-PLAIN compile: an arena and region of its
+\ own, its texts and statement the region's, as GROUP-FRAME frames a group.
+: OPEN-SCRATCH ( ^plan -- ^scratch )
+   {: plan :}
+   plan PLAN-SCRATCH-OF {: sc:^ :}
+   plan TREE SYNTAX-ARENA @ ARENA:NEW-IN {: own:^ :} own sc SCRATCH-ARENA !
+   NULL-PTR sc SCRATCH-SPARE !
+   own ARENA:ALLOCATOR sc SCRATCH-SPARE NEW-REGION {: rg:^ :}
+   rg sc SCRATCH-REGION !
+   plan AL sc SCRATCH-AL !
+   plan PLAN-LEAVES @ sc SCRATCH-LEAVES !
+   plan PLAN-REGION @ sc SCRATCH-ENCLOSING !
+   plan TEXTS sc SCRATCH-TEXTS ! plan PLAN-STATEMENT @ sc SCRATCH-STATEMENT !
+   plan PLAN-READS @ sc SCRATCH-READS !
+   plan PLAN-VARIABLES @ VEC:COUNT sc SCRATCH-VARS !
+   plan PLAN-CHOICES @ sc SCRATCH-CHOICES !
+   plan PLAN-SERIAL @ sc SCRATCH-SERIAL !
+   plan PLAN-CTES @ CTES-LAST @ sc SCRATCH-CTE !
+   plan PLAN-WALKS @ VEC:COUNT sc SCRATCH-WALKS !
+   plan PLAN-SETS @ VEC:COUNT sc SCRATCH-SETS !
+   plan PLAN-TESTS @ VEC:COUNT sc SCRATCH-TESTS !
+   plan PLAN-MERGES @ VEC:COUNT sc SCRATCH-MERGES !
+   rg REGION-ALLOCATOR plan PLAN-AL !
+   rg REGION-ALLOCATOR NEW-FRAMED plan PLAN-LEAVES !
+   rg REGION-ALLOCATOR NEW-TRANSIENT {: ts:^ :}
+   ts plan PLAN-TEXTS ! ts plan PLAN-STATEMENT !
+   rg plan PLAN-REGION ! true plan PLAN-PLAIN ! sc ;
+
+\ Puts the plan back as sc found it, keeping the variables the compile
+\ added and their reads, which a compile again finds and counts no more.
+: CLOSE-SCRATCH ( ^plan ^scratch -- )
+   {: plan sc:^ :}
+   false plan PLAN-PLAIN !
+   sc SCRATCH-AL @ plan PLAN-AL ! sc SCRATCH-LEAVES @ plan PLAN-LEAVES !
+   sc SCRATCH-ENCLOSING @ plan PLAN-REGION !
+   sc SCRATCH-TEXTS @ plan PLAN-TEXTS !
+   sc SCRATCH-STATEMENT @ plan PLAN-STATEMENT !
+   plan PLAN-VARIABLES @ VEC:COUNT sc SCRATCH-VARS @ -
+   sc SCRATCH-READS @ + plan PLAN-READS !
+   sc SCRATCH-CHOICES @ plan PLAN-CHOICES !
+   sc SCRATCH-SERIAL @ plan PLAN-SERIAL !
+   plan PLAN-CTES @ {: list:^ :} sc SCRATCH-CTE @ {: last:^ :}
+   last list CTES-LAST !
+   last NULL-PTR = if NULL-PTR list CTES-FIRST !
+   else NULL-PTR last CTE-NEXT ! then
+   plan PLAN-WALKS @ sc SCRATCH-WALKS @ VEC:RESIZE
+   plan PLAN-SETS @ sc SCRATCH-SETS @ VEC:RESIZE
+   plan PLAN-TESTS @ sc SCRATCH-TESTS @ VEC:RESIZE
+   plan PLAN-MERGES @ sc SCRATCH-MERGES @ VEC:RESIZE ;
+
+\ Releases the scratch's arena, its region with it.
+: END-SCRATCH ( ^scratch -- )
+   {: sc:^ :}
+   sc SCRATCH-ARENA @ ARENA:RELEASE NULL-PTR sc SCRATCH-ARENA ! ;
+
+\ The list copied in the allocator.
+: COPY-LIST ( ^ALLOC:allocator ^VEC:vector<n> -- ^VEC:vector<n> )
+   {: al:^ list:^ :}
+   al list LEN [type] n VEC:NEW {: out:^ :}
+   list LEN 0 ?do list i VEC:AT @ out i VEC:AT ! loop out ;
+
+\ Each binding's variable, its shape and whether it binds always, in al.
+: BARE-COLUMNS ( ^ALLOC:allocator ^VEC:vector<binding>
+      -- ^VEC:vector<binding> )
+   {: al:^ cols:^ :}
+   al cols VEC:COUNT BINDINGS-IN {: out:^ :}
+   cols VEC:COUNT 0 ?do
+      cols i VEC:AT {: b:^ :}
+      out b BINDING-VAR @ b BINDING-SHAPE @ NULL-PTR s" " BIND
+      b BINDING-ALWAYS @ out LAST BINDING-ALWAYS !
+   loop out ;
+
+\ Pushes the variable of each binding that binds always.
+: +ALWAYS-VARS ( ^VEC:vector<n> ^VEC:vector<binding> -- )
+   {: vs:^ bs:^ :}
+   bs NULL-PTR = if exit then
+   bs VEC:COUNT 0 ?do
+      bs i VEC:AT {: b:^ :}
+      b BINDING-ALWAYS @ if b BINDING-VAR @ vs VEC:PUSH ! then
+   loop ;
+
+\ The anchors of branches b, every branch built, in the plan's allocator;
+\ NULL-PTR for fewer than two branches.
+: NEW-ANCHORS ( ^plan ^branches -- ^anchors )
+   {: plan b:^ :}
+   plan b BRANCH-COUNT 2 < if NULL-PTR exit then
+   plan AL {: al:^ :}
+   al [type] anchors ALLOC:NEW {: a:^ :}
+   al 0 [type] n VEC:NEW {: vs:^ :} al 0 [type] n VEC:NEW {: ends:^ :}
+   vs a ANCHORS-VARS ! ends a ANCHORS-ENDS ! NULL-PTR a ANCHORS-UNION !
+   b BRANCHES-ITEM @ {: u:^ :}
+   u NULL-PTR <> if
+      al 0 [type] n VEC:NEW {: us:^ :}
+      us u ITEM-UNION-COLUMNS @ +ALWAYS-VARS us a ANCHORS-UNION !
+   then
+   plan b [: nip RELATION-BINDINGS @ vs swap +ALWAYS-VARS
+      vs VEC:COUNT ends VEC:PUSH ! false ;] ANY-OF drop a ;
+
+\ A copy of anchors a in the allocator, NULL-PTR for none.
+: COPY-ANCHORS ( ^ALLOC:allocator ^anchors -- ^anchors )
+   {: al:^ a:^ :}
+   a NULL-PTR = if NULL-PTR exit then
+   al [type] anchors ALLOC:NEW {: c:^ :}
+   al a ANCHORS-VARS @ COPY-LIST c ANCHORS-VARS !
+   al a ANCHORS-ENDS @ COPY-LIST c ANCHORS-ENDS !
+   a ANCHORS-UNION @ {: us:^ :}
+   us NULL-PTR = if NULL-PTR else al us COPY-LIST then c ANCHORS-UNION ! c ;
+
+\ The OPTIONAL item of a group that QUALIFIES?: its first compile's columns'
+\ variables, FILTERs, subject and anchors copied out, its scratch released.
+: FIRST-ITEM ( ^plan ^VEC:vector<item> n -- )
+   {: plan items:^ node:n :}
+   plan TOP-LEVEL LEVEL-CELL @ {: cell:n :}
+   plan TREE node NODE-A@ {: group:n :}
+   plan OPEN-SCRATCH {: sc:^ :}
+   plan node items OPTIONAL-GROUP {: r:^ filters:^ :}
+   r RELATION-EMPTY? if plan sc CLOSE-SCRATCH sc END-SCRATCH exit then
+   plan items r SEALED? {: sealed:bool :}
+   sealed if plan r RELATION-BRANCHES @ NEW-ANCHORS else NULL-PTR then
+   {: a:^ :}
+   plan group r ROW-SUBJECT {: subject:n :}
+   plan sc CLOSE-SCRATCH
+   plan items 0 KIND-OPTIONAL NEW-ITEM {: it:^ :}
+   plan AL {: al:^ :}
+   NULL-PTR it ITEM-TABLE ! NULL-PTR it ITEM-WHERE !
+   al r RELATION-BINDINGS @ BARE-COLUMNS it ITEM-COLUMNS !
+   al filters COPY-LIST it ITEM-FILTERS !
+   NULL-PTR it ITEM-BRANCHES ! subject it ITEM-SUBJECT ! cell it ITEM-CELL !
+   true it ITEM-LATERAL ! sealed it ITEM-SEALED !
+   al a COPY-ANCHORS it ITEM-ANCHORS !
+   sc END-SCRATCH ;
+
+\ OPTIONAL { P }: P less the FILTERs the LeftJoin holds; P that QUALIFIES?
+\ compiles PLAN-PLAIN for its kind, columns and reads, leaving nothing else.
+: OPTIONAL-ITEM ( ^plan ^VEC:vector<item> n -- )
+   {: plan items:^ node:n :}
+   plan TREE node NODE-A@ {: group:n :}
+   plan items group QUALIFIES? if plan items node FIRST-ITEM exit then
+   plan TOP-LEVEL LEVEL-CELL @ {: cell:n :}
+   plan node items OPTIONAL-GROUP {: r:^ filters:^ :}
+   r RELATION-EMPTY? if exit then
+   plan items r SHAPE {: table:^ where:^ cols:^ :}
+   plan items 0 KIND-OPTIONAL NEW-ITEM {: it:^ :}
+   table it ITEM-TABLE ! where it ITEM-WHERE ! cols it ITEM-COLUMNS !
+   cell it ITEM-CELL ! false it ITEM-LATERAL !
+   plan it group r filters OPTIONAL-REST ;
+
+\ A copy of the items before it, which narrowed its group as ITEMS built
+\ it; NULL-PTR, narrowing nothing, where it is none of them.
+: ITEMS-BEFORE ( ^plan ^VEC:vector<item> ^item -- ^VEC:vector<item> )
+   {: plan items:^ it:^ :}
+   [type] item width>n {: w:n :}
+   plan AL 0 [type] item VEC:NEW {: before:^ :}
+   items VEC:COUNT 0 ?do
+      items i VEC:AT {: x:^ :}
+      x it = if before unloop exit then
+      x BYTE-VIEW before VEC:PUSH BYTE-VIEW w BYTE-COPY
+   loop NULL-PTR ;
+
+\ The OPTIONAL item it, its group compiled again under l and the items
+\ before it; false, joining nothing, where that group is empty.
+: CORRELATE ( ^plan ^item ^layer -- bool )
+   {: plan it:^ l:^ :}
+   false it ITEM-LATERAL !
+   it ITEM-CELL @ {: cell:n :}
+   plan TREE cell NODE-A@ {: node:n :}
+   plan TOP-LEVEL {: top:^ :}
+   top LEVEL-CELL @ {: was:n :} top LEVEL-ARMS @ {: arms:bool :}
+   plan top LEVEL-ITEMS @ it ITEMS-BEFORE {: given:^ :}
+   cell plan TOP-CELL!
+   plan PLAN-OUTER @ {: outer:^ :} plan PLAN-GRAPH @ {: graph:str :}
+   l NULL-PTR <> if l plan PLAN-OUTER ! then
+   it ITEM-GRAPH @ plan PLAN-GRAPH !
+   plan node given OPTIONAL-GROUP {: r:^ filters:^ :}
+   outer plan PLAN-OUTER ! graph plan PLAN-GRAPH !
+   plan TOP-LEVEL {: back:^ :}
+   was back LEVEL-CELL ! arms back LEVEL-ARMS !
+   r RELATION-EMPTY? if false exit then
+   l NULL-PTR <> if plan r SUBSELECT {: t:^ cols:^ :} t NULL-PTR cols
+   else
+      given NULL-PTR = if plan AL 0 [type] item VEC:NEW else given then
+      plan swap r SHAPE
+   then
+   it ITEM-COLUMNS ! it ITEM-WHERE ! it ITEM-TABLE !
+   plan it plan TREE node NODE-A@ r filters OPTIONAL-REST true ;
 
 : MINUS-ITEM ( ^plan ^VEC:vector<item> n -- )
    {: plan items:^ node:n :}

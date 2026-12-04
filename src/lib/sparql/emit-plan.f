@@ -164,6 +164,28 @@ ENUM kind DERIVE eq
    path  \ a walk
 ;ENUM
 
+\ A qualifying group's first compile: an arena of its own, a child of the
+\ query's, its region there, and the plan as that compile found it.
+STRUCTURE scratch DERIVE addr
+   FIELD arena ^ARENA:arena  \ NULL-PTR outside the compile
+   FIELD region ^region
+   FIELD spare ^block  \ its region's spare list
+   FIELD al ^ALLOC:allocator  FIELD leaves ^texts  FIELD enclosing ^region
+   FIELD texts ^texts  FIELD statement ^texts
+   FIELD reads n  FIELD vars n  FIELD choices n  FIELD serial n
+   FIELD cte ^cte  \ the statement's last, NULL-PTR for none
+   FIELD walks n  FIELD sets n  FIELD tests n  FIELD merges n
+;STRUCTURE
+
+\ What BY-BRANCH? reads of a union's two or more branches: the variables
+\ each binds always, in branch order, each branch's ending before its
+\ ends entry; a source union's columns' too, else NULL-PTR.
+STRUCTURE anchors DERIVE addr
+   FIELD vars ^VEC:vector<n>
+   FIELD ends ^VEC:vector<n>
+   FIELD union ^VEC:vector<n>
+;STRUCTURE
+
 \ The branches whose union some solutions are: kept, a UNION/GRAPH chain's
 \ or ones built already, else those a source union item builds.
 MUTUAL relation item branches
@@ -228,6 +250,13 @@ STRUCTURE item DERIVE addr
    FIELD subject n
    \ A triple's: the part holding column k's variable, in bits 2k and 2k+1.
    FIELD parts n
+   FIELD cell n  \ an OPTIONAL's list cell in its group's syntax
+   \ An OPTIONAL's: whether its group QUALIFIES?, so that the fold compiles
+   \ it again; then whether that compile was SEALED?, and its anchors where
+   \ it was and had two or more branches, else NULL-PTR.
+   FIELD lateral bool
+   FIELD sealed bool
+   FIELD anchors ^anchors
 ;STRUCTURE
 ;MUTUAL
 
@@ -405,6 +434,10 @@ STRUCTURE plan DERIVE addr
    FIELD out ^rel
    FIELD scope ^layer
    FIELD outer ^layer  \ the substitution, NULL-PTR outside EXISTS
+   \ While a group that QUALIFIES? compiles for its item: no OPTIONAL in it
+   \ qualifies, so none joins LATERAL, and SYNTAX-AL answers its scratch's.
+   FIELD plain bool
+   FIELD scratch ^scratch  \ the first such compile makes it
    \ The innermost frame's or EXISTS's, NULL-PTR outside both.
    FIELD region ^region
    FIELD ctes ^ctes  \ the statement's

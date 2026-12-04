@@ -24,6 +24,18 @@
 \ but as a projected name: it extends each solution by at most one row,
 \ and PostgreSQL never moves a LIMIT below a join.
 \
+\ An OPTIONAL that joins whole, whose group QUALIFIES? in ITEMS and is a
+\ derived table or a FROM holding a CTE, joins LATERAL: the fold compiles
+\ its group again under the substitution of each variable the solutions so
+\ far bind always, to no KNOWN term, that only the group's mandatory part
+\ names and binds, its triples, a GRAPH's in it and the FILTERs of a group
+\ that binds it. There substitution equals the join, and PostgreSQL reads
+\ the group per solution, where it would compute such a table for the
+\ whole store before the LEFT JOIN's ON; its unions' arms stay in it, as
+\ under EXISTS. ITEMS compiles a group that qualifies, with no OPTIONAL in
+\ it qualifying, for its item's kind, columns and reads alone; the fold
+\ compiles it again, correlated or as a group that does not qualify.
+\
 \ The joined items up to the next OPTIONAL, MINUS
 \ or BIND fold in connected order,
 \ next the first written of those that share a variable with the bindings
@@ -125,23 +137,58 @@ private
    plan r cols on ADOPT-ALL
    where NULL-PTR <> if plan on where ABSORB then seen ;
 
-\ LeftJoin: P LEFT JOINs the FROM, ON P meeting the scope and P's FILTERs,
-\ unless it joins branch by branch. An empty FROM is one empty row.
-: OPTIONAL-STEP ( ^plan ^item ^relation -- )
-   {: plan it:^ r:^ :}
-   plan it r RELATION-BINDINGS @ BY-BRANCH? if plan it r BY-BRANCH exit then
+\ LeftJoin: P joins the FROM by the join text, ON P meeting the scope and
+\ P's FILTERs. An empty FROM is one empty row.
+: LEFT-JOIN ( ^plan ^item ^relation str -- )
+   {: plan it:^ r:^ join:str :}
    plan it ITEM-BRANCHES @ WRITE-UNION
    r RELATION-FROM @ {: from:^ :}
    from EMPTY? if
       plan plan TEXTS s" (SELECT)" TEXT-REL from +AS drop
    then
-   r s"  LEFT JOIN " +JOIN
+   r join +JOIN
    plan NEW-CLAUSE {: on:^ :}
    plan it r on +OPTIONAL-TABLE {: seen:^ :}
    plan seen it ITEM-FILTERS @ on +OPTIONAL-FILTERS
    from s"  ON " +TEXT
    on CLAUSE-EMPTY? if from s" true" +TEXT exit then
    plan from on +CLAUSE ;
+
+\ LeftJoin: P LEFT JOINs the FROM, unless it joins branch by branch.
+: OPTIONAL-STEP ( ^plan ^item ^relation -- )
+   {: plan it:^ r:^ :}
+   plan it r RELATION-BINDINGS @ BY-BRANCH? if plan it r BY-BRANCH exit then
+   plan it r s"  LEFT JOIN " LEFT-JOIN ;
+
+\ Whether binding b SUBSTITUTES? into the group of the OPTIONAL item it.
+: CORRELATES? ( ^plan ^item ^binding -- bool )
+   {: plan it:^ b:^ :}
+   plan TREE {: state :}
+   plan state state it ITEM-CELL @ NODE-A@ NODE-A@ b SUBSTITUTES? ;
+
+\ A layer over the substitution of r's bindings CORRELATES? holds of, or
+\ NULL-PTR where there is none.
+: CORRELATION ( ^plan ^item ^relation -- ^layer )
+   {: plan it:^ r:^ :}
+   r RELATION-BINDINGS @ {: bs:^ :}
+   plan bs VEC:COUNT NEW-BINDINGS {: kept:^ :}
+   bs VEC:COUNT 0 ?do
+      plan it bs i VEC:AT CORRELATES? if bs i VEC:AT kept COPY-BINDING then
+   loop
+   kept VEC:COUNT 0= if NULL-PTR exit then
+   plan AL [type] layer ALLOC:NEW {: l:^ :}
+   kept l LAYER-BINDINGS ! plan PLAN-OUTER @ l LAYER-UNDER ! l ;
+
+\ An OPTIONAL in its group's fold: LATERAL where the header's rule holds,
+\ nothing for an empty group, else OPTIONAL-STEP, as the header says.
+: OPTIONAL-FOLD ( ^plan ^item ^relation -- )
+   {: plan it:^ r:^ :}
+   it ITEM-LATERAL @ 0= if plan it r OPTIONAL-STEP exit then
+   it ITEM-ANCHORS @ r RELATION-BINDINGS @ ANCHORS-BY-BRANCH? 0=
+   it ITEM-SEALED @ and if plan it r CORRELATION else NULL-PTR then {: l:^ :}
+   plan it l CORRELATE 0= if exit then
+   l NULL-PTR = if plan it r OPTIONAL-STEP exit then
+   plan it r s"  LEFT JOIN LATERAL " LEFT-JOIN ;
 
 \ How the scope shares a variable with the list: 0 never, 1 on some rows, 2
 \ on every row; 1 for one the outer layers bind, which bind it maybe.
@@ -288,8 +335,11 @@ private
    it ITEM-KIND @ {: k:kind :}
    k KIND-OPTIONAL KIND-EQ if
       plan it r AFTER-SLICE? if
+         it ITEM-LATERAL @ if
+            plan it NULL-PTR CORRELATE 0= if true exit then
+         then
          it plan PLAN-AFTER-SLICE @ VEC:PUSH ! false exit
-      then plan it r OPTIONAL-STEP true exit
+      then plan it r OPTIONAL-FOLD true exit
    then
    k KIND-MINUS KIND-EQ if plan it r MINUS-STEP true exit then
    k KIND-BIND KIND-EQ if
