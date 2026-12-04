@@ -21,8 +21,7 @@
 // a 401 reloaded, before any relay answer there succeeded, is shown and not
 // reloaded.
 import assert from "node:assert/strict";
-import { readFileSync, mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { devtoolsPort, launch, stopGroup, until } from "./chrome.mjs";
 
@@ -97,11 +96,10 @@ const server = Bun.serve({ hostname: "127.0.0.1", port: 0, async fetch(request) 
   return new Response("not found", { status: 404 });
 } });
 
-const profile = mkdtempSync(join(tmpdir(), "habu-tab-chrome-"));
-const child = launch(chrome, profile, join(dir, "chrome.log"));
+const headless = launch(chrome, join(dir, "chrome.log"));
 let socket, failure;
 try {
-  const port = await devtoolsPort(join(profile, "DevToolsActivePort"));
+  const port = await devtoolsPort(join(headless.dir, "DevToolsActivePort"));
   const page = await (await fetch(`http://127.0.0.1:${port}/json/new?about:blank`, { method: "PUT" })).json();
   socket = new WebSocket(page.webSocketDebuggerUrl);
   await new Promise((resolve, reject) => { socket.onopen = resolve; socket.onerror = reject; });
@@ -175,10 +173,9 @@ try {
   failure = error; throw error;
 } finally {
   try {
-    try { await stopGroup(child, socket); await child.exited; } finally {
+    try { await stopGroup(headless, socket); await headless.child.exited; } finally {
       socket?.close();
       server.stop(true);
-      rmSync(profile, { recursive: true });
     }
   } catch (error) {
     if (!failure) throw error;

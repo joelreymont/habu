@@ -6,8 +6,7 @@
 // A mounted viewport's resize turn carries the page's devicePixelRatio in
 // thousandths as its a, Math.round(devicePixelRatio * 1000) in the page.
 import assert from "node:assert/strict";
-import { readFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { Module } from "../../src/lib/browser/turn.js";
 import { LIGHT } from "../../src/lib/browser/viewport.js";
@@ -214,11 +213,10 @@ async function browser() {
       return new Response(Bun.file(join(root, path.slice(1))), { headers: { "Content-Type": "text/javascript" } });
     return new Response("not found", { status: 404 });
   } });
-  const profile = mkdtempSync(join(tmpdir(), "habu-display-chrome-"));
-  const child = launch(chrome, profile, join(output, "chrome.log"));
+  const headless = launch(chrome, join(output, "chrome.log"));
   let socket, failure;
   try {
-    const port = await devtoolsPort(join(profile, "DevToolsActivePort"));
+    const port = await devtoolsPort(join(headless.dir, "DevToolsActivePort"));
     const target = await (await fetch(`http://127.0.0.1:${port}/json/new?about:blank`, { method: "PUT" })).json();
     socket = new WebSocket(target.webSocketDebuggerUrl);
     await new Promise((resolve, reject) => { socket.onopen = resolve; socket.onerror = reject; });
@@ -1327,10 +1325,9 @@ async function browser() {
   } finally {
     try {
       releaseSlow();
-      try { await stopGroup(child, socket); await child.exited; } finally {
+      try { await stopGroup(headless, socket); await headless.child.exited; } finally {
         socket?.close();
         server.stop(true);
-        rmSync(profile, { recursive: true });
       }
     } catch (error) {
       if (!failure) throw error;

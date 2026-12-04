@@ -61,8 +61,7 @@
 // data.bin, the file dropped, and receives chrome.log;
 // TITLE is the page's unescaped title.
 import assert from "node:assert/strict";
-import { readFileSync, mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { devtoolsPort, launch, stopGroup, until } from "./chrome.mjs";
 
@@ -340,11 +339,10 @@ const server = Bun.serve({ hostname: "127.0.0.1", port: 0, websocket, fetch(requ
   }
   return new Response("not found", { status: 404 });
 } });
-const profile = mkdtempSync(join(tmpdir(), "habu-app-chrome-"));
-const child = launch(chrome, profile, join(output, "chrome.log"));
+const headless = launch(chrome, join(output, "chrome.log"));
 let socket, failure;
 try {
-  const port = await devtoolsPort(join(profile, "DevToolsActivePort"));
+  const port = await devtoolsPort(join(headless.dir, "DevToolsActivePort"));
   const target = await (await fetch(`http://127.0.0.1:${port}/json/new?about:blank`, { method: "PUT" })).json();
   socket = new WebSocket(target.webSocketDebuggerUrl);
   await new Promise((resolve, reject) => { socket.onopen = resolve; socket.onerror = reject; });
@@ -773,10 +771,9 @@ try {
   failure = error; throw error;
 } finally {
   try {
-    try { await stopGroup(child, socket); await child.exited; } finally {
+    try { await stopGroup(headless, socket); await headless.child.exited; } finally {
       socket?.close();
       server.stop(true);
-      rmSync(profile, { recursive: true });
     }
   } catch (error) {
     if (!failure) throw error;

@@ -1,5 +1,5 @@
 // Headless Chrome for the browser peers: its launch and its teardown.
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 
 // A detached Chrome leads its own process group. Chrome's crash dumps go to the
 // user's own Crashpad folder unless --breakpad-dump-location names another.
@@ -18,18 +18,40 @@ const linuxGpu = process.platform === "linux"
 // Chrome's own requests off the network. --no-sandbox lets Chrome start on a
 // host that forbids the user namespace its sandbox needs, as Ubuntu does,
 // which otherwise stops it, as src/lib/browser/chrome.f's SWITCHES say.
-export function launch(chrome, profile, log) {
-  return Bun.spawn([chrome, "--headless=new", "--no-sandbox", "--no-first-run", "--no-default-browser-check",
-    "--password-store=basic", "--disable-extensions", "--disable-background-networking",
-    "--enable-unsafe-webgpu", "--use-angle=swiftshader", "--disable-gpu-sandbox", ...linuxGpu,
-    "--disable-updater-scheduler", `--breakpad-dump-location=${profile}`, "--remote-debugging-port=0",
-    `--user-data-dir=${profile}`, "about:blank"],
-    { detached: true, stdout: "ignore", stderr: Bun.file(log) });
+//
+// Chrome's directory is new and directly in /tmp, named as chrome.f's DIR-NEW
+// names it: Chrome's singleton socket is its TMPDIR plus 45 bytes
+// (/org.chromium.Chromium.XXXXXX/SingletonSocket) and sun_path holds 108 (104
+// on macOS), which a caller's nested TMPDIR passes, and Chrome then exits
+// "Socket path too long". The directory is Chrome's profile, dump location and
+// TMPDIR, so its temp entries go with it. Answers the child and the directory,
+// which holds DevToolsActivePort; stopGroup removes it.
+export function launch(chrome, log) {
+  const dir = mkdtempSync(`/tmp/chrome-${process.pid}-`);
+  try {
+    const child = Bun.spawn([chrome, "--headless=new", "--no-sandbox", "--no-first-run", "--no-default-browser-check",
+      "--password-store=basic", "--disable-extensions", "--disable-background-networking",
+      "--enable-unsafe-webgpu", "--use-angle=swiftshader", "--disable-gpu-sandbox", ...linuxGpu,
+      "--disable-updater-scheduler", `--breakpad-dump-location=${dir}`, "--remote-debugging-port=0",
+      `--user-data-dir=${dir}`, "about:blank"],
+      { detached: true, env: { ...process.env, TMPDIR: dir }, stdout: "ignore", stderr: Bun.file(log) });
+    return { child, dir };
+  } catch (error) {
+    rmSync(dir, { recursive: true });
+    throw error;
+  }
+}
+
+// Ends launch's Chrome, then removes its directory, which nothing of Chrome's
+// writes to once its process group is gone.
+export async function stopGroup({ child, dir }, socket) {
+  await endGroup(child, socket);
+  rmSync(dir, { recursive: true });
 }
 
 // Chrome removes its code-sign clone only when the browser closes itself; what
 // is left of its group after that runs nothing a test checks.
-export async function stopGroup(child, socket) {
+async function endGroup(child, socket) {
   const group = child.pid;
   let signals = ["SIGTERM", "SIGKILL"];
   if (socket?.readyState === WebSocket.OPEN) {
