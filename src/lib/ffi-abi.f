@@ -199,8 +199,6 @@ HB-TARGET-WINDOWS? [if]
 
 \ ---- declared foreign functions -------------------------------------------
 
-PATH-CAP 1 + constant LIB-PATH-CAP
-
 0 cells constant FN-ADDR-OFF
 1 cells constant FN-LIB-OFF
 2 cells constant FN-SPILL-OFF
@@ -211,8 +209,8 @@ PATH-CAP 1 + constant LIB-PATH-CAP
 1 cells constant LIB-HANDLE-OFF
 2 cells constant LIB-FAILED-OFF
 3 cells constant LIB-NEXT-OFF             \ the library index tried when this path does not open, or 0
-4 cells constant LIB-PATH-OFF
-LIB-PATH-OFF LIB-PATH-CAP + 7 + 8 / 8 * constant LIB-ROW-BYTES
+4 cells constant LIB-PATH-OFF             \ the path's address, a pointer cell
+5 cells constant LIB-ROW-BYTES
 PERSISTED-PTR-VARIABLE FN-TABLE
 PERSISTED-PTR-VARIABLE LIB-TABLE
 variable FN-CAP
@@ -227,8 +225,6 @@ variable LIB-N
    size allot
    rows ;
 
-\ An old block stays allotted: a callback the loader runs may grow a table
-\ while the loader still reads a library row's path there.
 : FN-GROW ( -- )
    FN-CAP @ {: oldcap:n :}
    oldcap 0= if 1 else oldcap 2 * then {: next:n :}
@@ -251,8 +247,10 @@ variable LIB-N
    oldcap 0= if 1 else oldcap 2 * then {: next:n :}
    next LIB-ROW-BYTES * ALIGNED-ROWS {: rows:^ :}
    next 0 ?do
-      rows i LIB-ROW-BYTES * + LIB-HANDLE-OFF + scratch-cell-mark
-      rows i LIB-ROW-BYTES * + LIB-FAILED-OFF + scratch-cell-mark
+      rows i LIB-ROW-BYTES * + {: row:^ :}
+      row LIB-HANDLE-OFF + scratch-cell-mark
+      row LIB-FAILED-OFF + scratch-cell-mark
+      row LIB-PATH-OFF + ptr-cell-mark
    loop
    oldcap 0 > if
       LIB-TABLE @ {: old:^ :}
@@ -288,11 +286,6 @@ variable LIB-N
    {: idx:n off:n :}
    idx LIB-ROW off + CELL-VIEW ;
 
-\ A new library row's path field, written before the row is counted, so a
-\ rejected path leaves the row count as it was.
-: PATH-FIELD ( n -- SPAN:span<u8> )
-   LIB-ROW LIB-PATH-OFF + LIB-PATH-CAP SPAN:MAKE ;
-
 : NAME-CELL ( n -- ^^u8 )
    {: idx:n :}
    idx FN-ROW FN-NAME-OFF + CELL-VIEW 0 ptr-field ;
@@ -321,9 +314,13 @@ variable LIB-N
    {: idx:n :}
    idx FN-SPILL-OFF FN-FIELD @ ;
 
+: LIB-PATH-CELL ( n -- ^^u8 )
+   {: idx:n :}
+   idx LIB-ROW LIB-PATH-OFF + CELL-VIEW 0 ptr-field ;
+
 : LIB-PATH ( n -- ^u8 )
    {: idx:n :}
-   idx LIB-ROW LIB-PATH-OFF + ;
+   idx LIB-PATH-CELL @ ;
 
 : LIB-LEN@ ( n -- n )
    {: idx:n :}
@@ -636,6 +633,17 @@ public
 
 private
 
+\ The bytes and their 0 byte are allotted where a row is declared and never
+\ move; the row's pointer cell reaches them across a save or a link.
+: CSTR-ALLOT ( str -- ^u8 )
+   {: src:str :}
+   src NUL-CHECK
+   here BYTE-VIEW {: b:^ :}
+   src STR:LEN 1+ allot
+   src STR:DATA b src STR:LEN BYTE-COPY
+   0 b src STR:LEN + c!
+   b ;
+
 \ The POSIX targets' errno accessor: macOS's, else glibc's.
 : ERRNO-SYMBOL$ ( -- str )
    HB-TARGET-MACOS? if s" __error" exit then
@@ -688,8 +696,9 @@ private
 : LIBRARY-PATH-OR ( str n -- n )
    {: path:str next:n :}
    path next LIB-INDEX dup 0<> if exit then drop
+   path CSTR-ALLOT {: kept:^ :}
    LIB-NEW
-   path LIB-N @ PATH-FIELD CSTR drop
+   kept LIB-N @ LIB-PATH-CELL !
    LIB-N @ 1+ LIB-N !
    LIB-N @ {: row:n :}
    path STR:LEN row 1- LIB-LEN!
@@ -794,15 +803,8 @@ HB-TARGET-WINDOWS? 0= [if]
    idx NAME-LEN name STR:LEN <> if false exit then
    name idx FN-NAME name STR:LEN >str STR:= ;
 
-\ The symbol and its 0 byte are allotted where the declaration is accepted and
-\ never move; the row's pointer cell reaches them across a save or a link.
 : NAME-STORE ( str n -- ) {: name:str idx:n :}
-   name NUL-CHECK
-   here BYTE-VIEW {: b:^ :}
-   name STR:LEN 1+ allot
-   name STR:DATA b name STR:LEN BYTE-COPY
-   0 b name STR:LEN + c!
-   b idx NAME-CELL !
+   name CSTR-ALLOT idx NAME-CELL !
    name STR:LEN idx FN-NAME-LEN-OFF FN-FIELD ! ;
 
 \ The row of name in library lib with spills, or -1 for none.
@@ -1194,14 +1196,14 @@ private
 : VERSION-NAME$ ( n -- str ) {: version:n :}
    0 BASE-BUF BASE-U @ >str version LIB-NAME LIBRARY-NAME$ ;
 
-\ Rejects the version's name, at the base the source spells t, when a
-\ library path's field cannot hold it.
+\ Rejects the version's name, at the base the source spells t, when it is
+\ longer than a path can be.
 : CHECK-NAME ( str n -- ) {: t:str version:n :}
    version VERSION-NAME$ {: name:str :}
-   name STR:LEN LIB-PATH-CAP 1 - > if
+   name STR:LEN PATH-CAP > if
       s" E-FFI-SYNTAX" s" the library name made from this base is longer than a path holds"
       t SRCLOC:TOKEN$ >str REJECTION:KEPT s" too long" REJECTION:OPEN-AT
-      LIB-PATH-CAP 1 - s" bytes" REJECTION:LIMIT
+      PATH-CAP s" bytes" REJECTION:LIMIT
       s" found" REJECTION:NOTE  name STR:LEN REJECTION:EMIT-U  s"  bytes" REJECTION:EMIT-STR
       s" name" REJECTION:NOTE  name REJECTION:EMIT-STR
       s" shorten the base name, so `lib`, the base, the target's suffix and a version fit the limit"
@@ -1796,10 +1798,10 @@ private
       s" write the library's path or file name after LIBRARY, on its line"
       HELP-END
    then
-   path STR:LEN LIB-PATH-CAP >= if
+   path STR:LEN PATH-CAP > if
       SYNTAX-OPEN  s" the library path is longer than a path can be" REJECTION:EMIT-STR
       path SRCLOC:TOKEN$ >str REJECTION:KEPT REJECTION:AT  s" too long" REJECTION:EMIT-STR
-      LIB-PATH-CAP 1 - s" bytes" REJECTION:LIMIT
+      PATH-CAP s" bytes" REJECTION:LIMIT
       s" found" REJECTION:NOTE  path STR:LEN REJECTION:EMIT-U  s"  bytes" REJECTION:EMIT-STR
       s" name the library by its file name, which the loader searches for"
       HELP-END
