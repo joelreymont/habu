@@ -378,3 +378,42 @@ left out of the config; GIVEN-BACK's push outside POOL-LOCK violates
 HandleOnce, two pushes storing to one cell; ADDED's sweep run while the task
 holds its row's lock violates LockOrder; WAITED throwing without comparing
 the asks count violates WaitThrows.
+
+## GenioRows
+
+`GenioRows.tla` models GENIO's device rows (`src/lib/genio-core.f`), kept in
+chunks that are only ever linked, with no device count, as tasks open, route,
+write to and close devices. DEVICE claims a FREE row by atomic-cas
+(CLAIM-ROW), linking a chunk of FREE rows when it finds none, fills it and
+stores LIVE. CLOSE checks its handle (ROW), claims the row by atomic-cas of
+LIVE to CLOSING (CLAIM-CLOSE), and RETIRE-ROW clears the closing task's
+routing cells when they name the row, adds one to the row's generation and
+then stores FREE. OUTPUT! checks its handle and stores the row's write
+handler and the row in the task's WRITE-CELL and OUT-CELL, and the output
+funnel calls WRITE-CELL. It proves that a CLAIMING or LIVE row belongs to
+one open and no other row to any (OneOpen); that a handle OPEN? passes names
+the open that holds its row (OpenNamesOpen); that a task with a device routed
+holds its write handler, so the funnel needs no fallback (RoutedHasHandler);
+and that rows are only ever added, a chunk's rows FREE until it is linked
+(RowsAdded, UnlinkedFree). WriteLive, that a write calls only a LIVE row's
+handler in the generation the task routed to, does not hold: a task routed to
+a device another task closes keeps calling the closed row's handler, since
+RETIRE-ROW clears only the closing task's cells and the funnel has no
+generation. `GenioRows.cfg` leaves it out until that is fixed. A device's own
+operations, input routing and the terminal are left out. The bounds are two
+tasks, two chunks of two rows and two claims of each row, a row closed and
+claimed again, which every property's race needs: 4,083,906 distinct states,
+the tasks taken as symmetric.
+
+Check it from the repository root:
+
+```sh
+tlc -workers 4 -metadir /tmp/habu-tlc -config spec/GenioRows.cfg spec/GenioRows.tla
+```
+
+A pass ends "Model checking completed. No error has been found."
+
+One mutant, a copy of `GenioRows.tla` whose RETIRE-ROW stores FREE before it
+adds one to the generation, must fail: it violates OpenNamesOpen, the row
+claimed and filled again in the old generation, which the closed open's
+handle then passes.
