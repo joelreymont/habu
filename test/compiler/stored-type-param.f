@@ -28,6 +28,12 @@ public
 TYPED-VARIABLE NV n
 ;package
 
+\ An opaque family whose width reads its argument.
+package STORED-OB
+public
+STRUCTURE obox<a> OPAQUE FIELD x a ;STRUCTURE
+;package
+
 \ Public: the rejected callers compile at run time, outside the package.
 package STORED
 
@@ -56,6 +62,15 @@ ENUM dir north south ;ENUM
 STRUCTURE trio FIELD t1 n FIELD t2 n FIELD t3 n ;STRUCTURE
 : TAKE-NULL ( nullable<trio> n -- n ) nip ;
 : TAKE-OPTION ( option<trio> n -- n ) nip ;
+\ nullable keeps its argument behind a pointer, so `t` takes only what
+\ memory holds.
+: PRESENT ( nullable<VEC:vector<t>> -- ) drop ;
+STRUCTURE lp<a> FIELD x a ;STRUCTURE
+\ A one-cell record with a phantom argument.
+STRUCTURE prun<a> FIELD count n ;STRUCTURE
+: OB-ID ( STORED-OB:obox<lp<t>> -- STORED-OB:obox<lp<t>> ) ;
+: TAKE-PRUN ( prun<VEC:vector<t>> -- ) drop ;
+: PRUN-ID ( prun<lp<t>> -- prun<lp<t>> ) ;
 
 : SAME ( ^t -- ^t ) ;
 : READ ( ^t -- t ) @ ;
@@ -534,10 +549,32 @@ private
 : CASE-CTOR-WIDTH ( -- )
    s" one its width reads stays one cell" T-LABEL
    ARM
-   [: s" : STORED-R28 ( -- n ) OPTION:NONE 5 STORED:TAKE-OPTION ;" evaluate-closed ;]
+   [: s" : STORED-R51 ( -- n ) OPTION:NONE 5 STORED:TAKE-OPTION ;" evaluate-closed ;]
       70 TTHROWSQ
    S\" \"token\":\"STORED:TAKE-OPTION\"" MISMATCH-AT
    s" `a` in `NONE`'s effect is one cell" HAS?
+   DISARM ;
+
+: CASE-CTOR-HELD ( -- )
+   s" a family slot its width does not read takes no linear type" T-LABEL
+   [: s" : STORED-C2 ( -- ) NULLABLE:NONE STORED:PRESENT ;" evaluate-closed ;]
+      0 TTHROWSQ
+   ARM
+   [: s" : STORED-R50 ( nullable<VEC:vector<stored-type-lin>> -- ) STORED:PRESENT ;" evaluate-closed ;]
+      70 TTHROWSQ
+   S\" \"token\":\"STORED:PRESENT\"" HAS?
+   S\" \"code\":\"E-CAST-LINEAR\"" HAS?
+   DISARM
+   \ An opaque family's by-value field its width reads is not stored.
+   [: s" : STORED-C3 ( STORED-OB:obox<STORED:lp<stored-type-lin>> -- STORED-OB:obox<STORED:lp<stored-type-lin>> ) STORED:OB-ID ;" evaluate-closed ;]
+      0 TTHROWSQ
+   [: s" : STORED-C4 ( -- ) 5 STORED-PRUN:MAKE STORED:TAKE-PRUN ;" evaluate-closed ;]
+      0 TTHROWSQ
+   ARM
+   [: s" : STORED-R52 ( STORED:prun<STORED:lp<stored-type-lin>> -- STORED:prun<STORED:lp<stored-type-lin>> ) STORED:PRUN-ID ;" evaluate-closed ;]
+      70 TTHROWSQ
+   S\" \"token\":\"STORED:PRUN-ID\"" HAS?
+   S\" \"code\":\"E-CAST-LINEAR\"" HAS?
    DISARM ;
 
 : CASE-QUOT-FIELD ( -- )
@@ -723,6 +760,7 @@ public
    CASE-OPEN
    CASE-CTOR-STORED
    CASE-CTOR-WIDTH
+   CASE-CTOR-HELD
    CASE-OPEN-RUN
    CASE-OPEN-LINEAR
    CASE-OPEN-MEMORY

@@ -751,10 +751,11 @@ multi-cell type rationale is `docs/design.md` "Types".
   n -- pair<t> ) …` compiles exactly like the `pair<u8>` row, and so does a row
   carrying an open instance of a family whose parameter is a payload cell
   (`FIELD it a`) below another value.
-- **A pointer's record takes only what memory holds.** Memory holds the
-  record a pointer reaches, so a variable in a layout family's type behind a
-  pointer in a word's, `defer`'s or quotation row's effect, a phantom one
-  included, takes the restriction `[type]` gives it:
+- **A stored record takes only what memory holds.** A layout family's type
+  behind a pointer or in a family argument the family's width does not read
+  (`nullable<a>`'s, a NEWTYPE's, a STRUCTURE's phantom) is stored, so a
+  variable in it in a word's, `defer`'s or quotation row's effect, a phantom
+  one included, takes the restriction `[type]` gives it:
   `( ^plan2<p> -- ALLOC:region<p> ) PLAN2-RG @` loads, a caller binding `p` to
   a type that may hold a linear value is `E-CAST-LINEAR`, and one binding it to
   a type that hands out an atom or a width, a bare region atom aside, is

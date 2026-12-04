@@ -9763,8 +9763,14 @@ variable ROOT-SET-W
       drow rrow dfacts rfacts or
    ELSE PK! drow RR-SHARED @ dfacts THEN ;
 
-\ A pointer in an effect reaches a record memory holds, so the record's
-\ variables take only what memory holds, as `[type]`'s do.
+: STORED-LAYOUT-ARG? ( n n -- bool )
+   {: x:n slot:n :}
+   x slot PARAM>ARG LAYOUT-PARAM? 0= IF RES-FALSE EXIT THEN
+   x PARAM>FAM dup 0 < IF drop RES-FALSE EXIT THEN
+   slot TFAM-WIDTH-SLOT-XT 0= ;
+
+\ A record behind `^` or in a family slot the width does not read is
+\ stored, so its variables take only what memory holds, as `[type]`'s do.
 : PTR-RECORD-RESTRICT* ( n -- ) {: t:n :}
    t R-RES dup TAG S-PUSH = IF
       BEGIN dup TAG S-PUSH = WHILE
@@ -9788,7 +9794,9 @@ variable ROOT-SET-W
    THEN
    x TAG T-PARAM = IF
       0 BEGIN dup x PARAM>ARGC < WHILE
-         x over PARAM>ARG TWALK-DEEPER RECURSE TWALK-SHALLOWER
+         x over PARAM>ARG  over x swap STORED-LAYOUT-ARG? IF
+            NLINEAR-SPREAD*
+         ELSE TWALK-DEEPER RECURSE TWALK-SHALLOWER THEN
          1 +
       REPEAT drop
    THEN ;

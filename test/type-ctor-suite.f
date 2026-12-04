@@ -702,11 +702,12 @@ s" RFB-WIDE ( rfbpair<clw2,clw2> -- rfbpair<clw2,clw2> ) RFB-ALIAS"
 s" RFB-PTR ( ^rfbpair<rfbtag,rfbtag> -- ^rfbpair<rfbtag,rfbtag> ) RFB-PTR-ID"
    CHECK-QUIET-CANDIDATE! -1 T=
 
-\ Open family terms and one-cell families containing a linear resource cannot
-\ ground the alias variable. Nominal family and payload roles stay exact,
-\ including after logical values lower to hidden physical fields.
+\ An open family term grounds the alias variable, its own variable taking
+\ only what memory holds; a one-cell family holding a linear resource cannot.
+\ Nominal family and payload roles stay exact, including after logical values
+\ lower to hidden physical fields.
 s" RFB-OPEN ( rfbpair<clopt<a>,clopt<a>> -- rfbpair<clopt<a>,clopt<a>> ) RFB-ALIAS"
-   CHECK-QUIET-CANDIDATE! 0 T=
+   CHECK-QUIET-CANDIDATE! -1 T=
 s" RFB-LIN ( rfbpair<rfbcell<own>,rfbcell<own>> -- rfbpair<rfbcell<own>,rfbcell<own>> ) RFB-ALIAS"
    CHECK-QUIET-CANDIDATE! 0 T=
 s" RFB-XFAM ( rfbtag -- clopt<rfbtag> ) RESULT:OK"
