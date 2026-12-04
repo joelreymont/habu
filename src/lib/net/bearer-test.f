@@ -15,7 +15,8 @@
 \ EXPIRES in an admitted request, CLAIM$, CLAIM-HOLDS?, TOKEN$ and EXPIRES
 \ after CALLER?'s 403, the refetch window, a cached kid answered while a fetch is in
 \ flight, an unknown kid and an empty set waiting for that fetch, a fetched
-\ key set repeating a member rejected while the cached one stays, APP!'s
+\ key set repeating a member rejected while the cached one stays, a key whose
+\ n is malformed failing only a token naming it, APP!'s
 \ rejections, CALLER-KEY outside a request, and CALLER?, PERSON? and
 \ CALLER-KEY for a person with no scope, a URI's and two stated, a listed app's
 \ v2 and v1 tokens, and tokens of neither.
@@ -162,11 +163,12 @@ TASK:MIN-STACK TASK:TASK CLAIMER
    JWS-FIXTURE:EXPONENT$ swap SET+
    S\" \"}" swap SET+ ;
 
-\ An EC key and an encryption key named a, whose n would not verify, before
-\ the signing key a.
+\ An EC key and an encryption key named a, whose n would not verify, and the
+\ signing key x, whose n is not base64url, before the signing key a.
 : SET-ONE-FILL ( -- )
    S\" {\"keys\":[{\"kty\":\"EC\",\"kid\":\"a\",\"crv\":\"P-256\",\"x\":\"AA\",\"y\":\"AA\"}," 0 SET+
    S\" {\"kty\":\"RSA\",\"kid\":\"a\",\"use\":\"enc\",\"n\":\"AQAB\",\"e\":\"AQAB\"}," swap SET+
+   S\" {\"kty\":\"RSA\",\"kid\":\"x\",\"n\":\"A!\",\"e\":\"AQAB\"}," swap SET+
    s" a" swap RSA-KEY+
    s" ]}" swap SET+ ONE-U ! ;
 
@@ -457,6 +459,7 @@ TASK:MIN-STACK TASK:TASK CLAIMER
 : KID-A ( -- str ) S\" {\"alg\":\"RS256\",\"kid\":\"a\"}" ;
 : KID-B ( -- str ) S\" {\"alg\":\"RS256\",\"kid\":\"b\"}" ;
 : KID-C ( -- str ) S\" {\"alg\":\"RS256\",\"kid\":\"c\"}" ;
+: KID-X ( -- str ) S\" {\"alg\":\"RS256\",\"kid\":\"x\"}" ;
 : FETCHED ( -- ) mono-ns FETCHED-BY ! ;
 
 
@@ -476,11 +479,15 @@ TASK:MIN-STACK TASK:TASK CLAIMER
    SEND 503 T=
    HITS atomic@ 1 T= ;
 
+\ A token naming the malformed key x throws in its handler, which answers 500.
 : ADMITTED ( -- )
-   s" the signing key among an EC and an encryption key admits a current token" T-LABEL
+   s" the signing key among an EC, an encryption and a malformed key admits a current token" T-LABEL
    1 MODE atomic!
    WAIT-WINDOW
    KID-A CURRENT MINT SEND WANT-WHO ANSWERED FETCHED
+   HITS atomic@ 2 T=
+   s" a token naming a key whose n is malformed answers 500" T-LABEL
+   KID-X CURRENT MINT SEND 500 T=
    HITS atomic@ 2 T= ;
 
 : UNKNOWN-KID ( -- )

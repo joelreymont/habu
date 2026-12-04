@@ -26,7 +26,8 @@
 \ STORAGE CLASS. PROCESS-WIDE: the issuer, the apps APP! lists, the challenges,
 \ resource and scope METADATA! states, and the path METADATA-ROUTES routes,
 \ written before HTTP serves; the key set, read and replaced under KEYS-LOCK and
-\ fetched over CURL outside it by one worker at a time; the counts of workers
+\ fetched over CURL outside it by one worker at a time, and its keys decoded
+\ once a round, under KEYS-LOCK; the counts of workers
 \ waiting for that fetch and of fetches returned, under KEYS-LOCK, and the
 \ semaphore that wakes them, which ISSUER! sets up; tables indexed by
 \ HTTP:WORKER-SLOT holding each request's token and scratch, and the vector a
@@ -140,21 +141,38 @@ TYPED-VARIABLE APPS ^VEC:vector<u8> SCRATCH-ONLY
    APPS @ dup NULL-PTR = if drop s" " exit then
    VEC:BYTES ;
 
-\ The key set's text, under KEYS-LOCK with KEYS-AT, FETCHING, WAITERS, ROUND,
-\ KEY-ARRAY and ARRAY-ROUND; FETCHED and ACCEPTED are the fetcher's alone.
+\ The key set's text, under KEYS-LOCK with KEYS-AT, FETCHING, WAITERS, ROUND
+\ and the JWKS words below; FETCHED and ACCEPTED are the fetcher's alone.
 KEYS-CAP SCRATCH-BUFFER: KEYS
 SCRATCH-VARIABLE KEYS-U
 SCRATCH-VARIABLE KEYS-AT            \ when the last fetch returned, a mono-ns; 0 before any
 TYPED-VARIABLE FETCHING bool SCRATCH-ONLY
 SCRATCH-VARIABLE WAITERS            \ WAKE posts RETURNED owes, one per wait
 SCRATCH-VARIABLE ROUND              \ fetches returned
-TYPED-VARIABLE KEY-ARRAY JSON:value SCRATCH-ONLY \ KEYS's keys array, as of round ARRAY-ROUND
-SCRATCH-VARIABLE ARRAY-ROUND
 TASK:SEMAPHORE WAKE
 TYPED-VARIABLE FETCHED ^VEC:vector<u8> SCRATCH-ONLY
 TYPED-VARIABLE ACCEPTED bool SCRATCH-ONLY \ FETCHED holds a key set
 TASK:FACILITY KEYS-LOCK
 KEYS-LOCK TASK:FACILITY-INIT
+
+\ A signing key of KEYS, its kid, n and e decoded into JWKS-BYTES; a broken one,
+\ whose n or e is malformed, keeps only its kid and element.
+STRUCTURE jwk DERIVE addr
+   FIELD kid SPAN:span<u8>
+   FIELD modulus SPAN:span<u8>
+   FIELD exponent SPAN:span<u8>
+   FIELD element JSON:value
+   FIELD broken bool
+;STRUCTURE
+
+\ KEYS's signing keys as of round JWKS-ROUND, JWKS-U of them: each holds 22 text
+\ bytes at least ({"kid":"","kty":"RSA"}) and decodes to no more than its text.
+KEYS-CAP 22 / constant JWKS-CAP
+JWKS-CAP TYPED-BUFFER JWKS jwk SCRATCH-ONLY
+SCRATCH-VARIABLE JWKS-U
+SCRATCH-VARIABLE JWKS-ROUND
+KEYS-CAP SCRATCH-BUFFER: JWKS-BYTES
+SCRATCH-VARIABLE JWKS-BYTES-U
 
 \ A worker's scratch: the decoded segments, no longer than the token and so
 \ than the head, ADMIT-SESSION? admitting no longer token; a note holding the
@@ -324,30 +342,90 @@ TASK:+USER FROM n
       some OF room KEY-BYTES ENDOF
    ;MATCH ;
 
-\ Whether a key set's element is the token's key, its n and e then decoded into
-\ scratch; a broken one throws, being the issuer's fault, not the caller's.
-: PICK? ( JSON:value -- bool )
+\ Whether a key set's element may sign a token: an RSA key whose use, when
+\ stated, is sig and whose alg, when stated, is RS256.
+: SIGNING? ( JSON:value -- bool )
    {: m :}
    m JSON:OBJECT? 0= if false exit then
-   m s" kid" SLOT KID @ SPAN:$ false MEMBER-IS? 0= if false exit then
    m s" kty" s" RSA" false MEMBER-IS? 0= if false exit then
    m s" use" s" sig" true MEMBER-IS? 0= if false exit then
-   m s" alg" s" RS256" true MEMBER-IS? 0= if false exit then
+   m s" alg" s" RS256" true MEMBER-IS? ;
+
+\ The element's n and e decoded into the worker's scratch; a malformed one
+\ throws, being the issuer's fault, not the caller's.
+: DECODE-KEY ( JSON:value -- )
+   {: m :}
    m s" n" MODULUS-OFF CRYPTO:RS256-MAX-BYTES ROOM KEY-PART SLOT MODULUS !
-   m s" e" EXPONENT-OFF EXPONENT-CAP ROOM KEY-PART SLOT EXPONENT !
-   true ;
+   m s" e" EXPONENT-OFF EXPONENT-CAP ROOM KEY-PART SLOT EXPONENT ! ;
 
-\ Under KEYS-LOCK: KEYS changes only with ROUND, so one parse serves a round.
-\ The cached set is one a fetch accepted, so its keys member is an array.
-: KEY-LIST ( -- JSON:value )
-   ARRAY-ROUND @ ROUND @ <> if
-      KEYS KEYS-U @ >str JSON:PARSE s" keys" JSON:GET KEY-ARRAY !
-      ROUND @ ARRAY-ROUND !
-   then KEY-ARRAY @ ;
+\ Under KEYS-LOCK: JWKS-BYTES's free bytes, at most cap of them.
+: FREE-ROOM ( n -- SPAN:span<u8> )
+   {: cap:n :}
+   KEYS-CAP JWKS-BYTES-U @ - cap min {: u:n :}
+   JWKS-BYTES JWKS-BYTES-U @ + u SPAN:MAKE ;
 
+\ Under KEYS-LOCK: a member base64url-decoded into JWKS-BYTES, at most cap
+\ bytes, as KEY-PART decodes it.
+: JWK-PART ( JSON:value str n -- SPAN:span<u8> )
+   FREE-ROOM KEY-PART {: part :}
+   part SPAN:LEN JWKS-BYTES-U +!
+   part ;
+
+: DECODE-JWK ( JSON:value ^jwk -- )
+   {: m k:^jwk :}
+   m s" n" CRYPTO:RS256-MAX-BYTES JWK-PART k JWK-MODULUS !
+   m s" e" EXPONENT-CAP JWK-PART k JWK-EXPONENT ! ;
+
+\ Under KEYS-LOCK: a signing element with a kid kept as the next JWK, broken
+\ when its n or e throws.
+: KEEP-JWK ( JSON:value -- )
+   {: m :}
+   m SIGNING? 0= if exit then
+   m s" kid" KEYS-CAP FREE-ROOM DECODED$ 0= if drop exit then
+   {: kid:str :}
+   JWKS-U @ JWKS {: k:^jwk :}
+   kid STR:DATA kid STR:LEN SPAN:MAKE k JWK-KID !
+   kid STR:LEN JWKS-BYTES-U +!
+   m k JWK-ELEMENT !
+   [: m k DECODE-JWK ;] catch 0<> k JWK-BROKEN !
+   1 JWKS-U +! ;
+
+\ Under KEYS-LOCK: KEYS changes only with ROUND, so its keys are kept once a
+\ round. The cached set is one a fetch accepted, so its keys member is an array.
+: JWKS-READY ( -- )
+   JWKS-ROUND @ ROUND @ = if exit then
+   0 JWKS-U ! 0 JWKS-BYTES-U !
+   KEYS KEYS-U @ >str JSON:PARSE s" keys" JSON:GET
+   [: KEEP-JWK ;] JSON:EACH
+   ROUND @ JWKS-ROUND ! ;
+
+\ The kept bytes copied into the worker's room.
+: COPIED-PART ( SPAN:span<u8> n n -- SPAN:span<u8> )
+   ROOM {: room :}
+   SPAN:$ room COPIED {: got:n :}
+   room 0 got SPAN:SUB ;
+
+\ Under KEYS-LOCK: the JWK into the worker's scratch. A broken one is decoded
+\ again from its element, which throws as when it was kept.
+: CHOSEN ( ^jwk -- )
+   {: k:^jwk :}
+   k JWK-BROKEN @ if k JWK-ELEMENT @ DECODE-KEY exit then
+   k JWK-MODULUS @ MODULUS-OFF CRYPTO:RS256-MAX-BYTES COPIED-PART
+      SLOT MODULUS !
+   k JWK-EXPONENT @ EXPONENT-OFF EXPONENT-CAP COPIED-PART
+      SLOT EXPONENT ! ;
+
+: KID? ( str n -- bool ) JWKS JWK-KID @ SPAN:$ STR:= ;
+
+\ Under KEYS-LOCK: the first JWK naming the token's kid, into the worker's
+\ scratch.
 : SELECT? ( -- bool )
    KEYS-U @ 0= if false exit then
-   false KEY-LIST [: PICK? nip dup 0= ;] JSON:EACH-WHILE ;
+   JWKS-READY
+   SLOT KID @ SPAN:$ {: kid:str :}
+   JWKS-U @ 0 ?do
+      kid i KID? if i JWKS CHOSEN true unloop exit then
+   loop false ;
 
 
 : OK? ( CURL:status -- bool )
