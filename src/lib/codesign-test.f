@@ -79,11 +79,26 @@ create CST-IN-BUF PATH-CAP allot
    CST-ROOT s" elf" CST-ELF-BUF CST-ELF-U CST-PATH!
    CST-ROOT s" unsigned-script" CST-UNSIGNED-BUF CST-UNSIGNED-U CST-PATH! ;
 
+HB-TARGET-WINDOWS? 0= [if]
+: CST-EXE ( -- str ) s" /bin/echo" ;
+
 : CST-CP ( str str -- ) {: src:str dst:str :}
    PROC-ARGV-RESET
    src  PROC-ARGV+
    dst  PROC-ARGV+
    s" /bin/cp" -1 >FD -1 >FD -1 >FD PROC-RUN-ARGV-IO-RC MATCH result ok OF 0 T= ENDOF err OF drop 1 0 T= ENDOF ;MATCH ;
+[then]
+
+HB-TARGET-WINDOWS? [if]
+variable CST-EXE-U
+create CST-EXE-BUF PATH-CAP allot
+
+: CST-EXE ( -- str )
+   s" SystemRoot" GETENV s" System32\cmd.exe" CST-EXE-BUF CST-EXE-U CST-PATH!
+   CST-EXE-BUF CST-EXE-U @ >str ;
+
+: CST-CP ( str str -- ) FS:COPY-FILE-STREAM ;
+[then]
 
 : CST-TOOL-RC ( -- n )
    CODESIGN:TOOL -1 >FD -1 >FD -1 >FD PROC-RUN-ARGV-IO-RC MATCH result ok OF ENDOF err OF ENDOF ;MATCH ;
@@ -136,7 +151,7 @@ variable CST-ERR-U
    CST-TOOL-RC 0 T= ;
 
 : CST-TEST-CODESIGN ( -- )
-   s" /bin/echo" CST-SIGN CST-CP
+   CST-EXE CST-SIGN CST-CP
    CST-SIGN FS:CHMOD-X
    CST-SIGN CODESIGN:FORCE
    CST-SIGN CODESIGN:VERIFY
@@ -161,10 +176,11 @@ variable CST-ERR-U
    CST-ENSURE CODESIGN:VERIFY
    CST-ENSURE s" ensure-script" CST-EXPECT-TEAM ;
 
-\ A copy of /bin/echo carries Apple's valid signature, as a written image carries
-\ its ad-hoc one: ENSURE still signs it for the team.
+\ A copy of /bin/echo (cmd.exe on Windows) carries Apple's valid signature on
+\ macOS, as a written image carries its ad-hoc one: ENSURE still signs it for
+\ the team.
 : CST-TEST-ENSURE-RESIGNS ( -- )
-   s" /bin/echo" CST-RESIGN CST-CP
+   CST-EXE CST-RESIGN CST-CP
    CST-RESIGN CODESIGN:VERIFY
    CST-RESIGN CODESIGN:ENSURE
    CST-RESIGN s" com.apple.echo" CST-EXPECT-TEAM ;
@@ -173,7 +189,7 @@ variable CST-ERR-U
 \ flag, which `codesign -dv` names on stderr.
 : CST-TEST-ENSURE-KEEPS ( -- )
    HB-TARGET-MACOS? 0= if exit then
-   s" /bin/echo" CST-KEEP CST-CP
+   CST-EXE CST-KEEP CST-CP
    PROC-ARGV-RESET
    s" -s" PROC-ARGV+
    CODESIGN:IDENTITY$ PROC-ARGV+

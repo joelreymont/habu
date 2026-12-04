@@ -4,7 +4,8 @@
 \ limit or throws on -1, or disagrees with getconf _NPROCESSORS_ONLN; an affinity
 \ binding that reads the wrong mask size or counts its bits wrong, so ALLOWED
 \ disagrees with nproc (run with OpenMP's limits unset, which nproc obeys), or
-\ on macOS answers other than ONLINE; a getloadavg
+\ on macOS answers other than ONLINE; on Windows ONLINE or ALLOWED disagrees
+\ with NUMBER_OF_PROCESSORS, the reference there for both; a getloadavg
 \ binding that reads the wrong bytes or type, so LOAD1 is garbage, nonfinite or
 \ negative, or disagrees with the host's one-minute average (sysctl, /proc/loadavg).
 
@@ -37,18 +38,25 @@ create ERR OUT-CAP allot
    ;MATCH {: outu:n :}
    OUT outu >str STR:TRIM ;
 
-: GETCONF$ ( -- str )
+HB-TARGET-WINDOWS? 0= [if]
+: ONLINE$ ( -- str )
    PROC-ARGV-RESET
    s" _NPROCESSORS_ONLN" PROC-ARGV+
    s" /usr/bin/getconf" CAPTURE$ ;
 
 \ nproc's count of this process's affinity mask, which the child inherits.
-: NPROC$ ( -- str )
+: ALLOWED$ ( -- str )
    PROC-ARGV-RESET
    s" -u" PROC-ARGV+  s" OMP_NUM_THREADS" PROC-ARGV+
    s" -u" PROC-ARGV+  s" OMP_THREAD_LIMIT" PROC-ARGV+
    s" /usr/bin/nproc" PROC-ARGV+
    s" /usr/bin/env" CAPTURE$ ;
+[then]
+
+HB-TARGET-WINDOWS? [if]
+: ONLINE$ ( -- str ) s" NUMBER_OF_PROCESSORS" GETENV ;
+: ALLOWED$ ( -- str ) s" NUMBER_OF_PROCESSORS" GETENV ;
+[then]
 
 \ macOS prints `{ 1.23 1.10 0.98 }`, Linux `1.23 1.10 0.98 2/345 6789`.
 : HOST-LOAD$ ( -- str )
@@ -74,7 +82,7 @@ create ERR OUT-CAP allot
 
 : MATCHES-GETCONF ( -- )
    OS-CPU:ONLINE {: count:n :}
-   GETCONF$ STR:>NUMBER? MATCH option
+   ONLINE$ STR:>NUMBER? MATCH option
       some OF count T= ENDOF
       none OF 1 0 T= ENDOF
    ;MATCH ;
@@ -83,7 +91,7 @@ create ERR OUT-CAP allot
 : MATCHES-NPROC ( -- )
    OS-CPU:ALLOWED {: count:n :}
    HB-TARGET-MACOS? if count OS-CPU:ONLINE T= exit then
-   NPROC$ STR:>NUMBER? MATCH option
+   ALLOWED$ STR:>NUMBER? MATCH option
       some OF count T= ENDOF
       none OF 1 0 T= ENDOF
    ;MATCH ;
