@@ -3,7 +3,8 @@
 \ interior underscores, an optional point with a digit on one side (`1.`, `.5`)
 \ and an optional signed exponent (`1e1_0`), answering SOME only for an integer
 \ value in i64 range; INTEGER takes any interior underscores (`1__2`), no point
-\ or exponent. A number holds a value of any size exactly: a sign, a scale (the
+\ or exponent. >I64 converts a number to i64, SOME only for an integer in i64
+\ range. A number holds a value of any size exactly: a sign, a scale (the
 \ decimals after the point) and an unscaled integer in limbs of 18 decimal
 \ digits (base 10^18, the largest power of ten a signed cell holds), least
 \ significant first, with no high zero limb; zero has no limbs and no sign. ADD,
@@ -140,6 +141,16 @@ private
    s STR:DATA digits-at end s STR:LEN EXP-CAP EXP-MAGNITUDE {: magnitude:n :}
    end magnitude negative? ;
 
+\ Whether acc * 10 - digit stays in i64 range, last being the largest digit
+\ that may follow LIMIT-QUOTIENT.
+: FITS? ( n n n -- bool )
+   {: acc:n digit:n last:n :}
+   acc LIMIT-QUOTIENT < acc LIMIT-QUOTIENT = digit last > and or 0= ;
+
+\ The negative accumulator with the sign: negated unless the flag is true.
+: SIGNED ( n bool -- option<i64> )
+   0= if 0 swap - then >I64 OPTION:SOME ;
+
 \ The negative accumulator admits i64 minimum without overflow.
 : ACCUM ( ^u8 n n n n bool -- option<i64> )
    {: a:^ start:n end:n leading:n wanted:n negative?:bool :}
@@ -150,7 +161,7 @@ private
          {: seen:n taken:n acc:n :}
          seen leading >= taken wanted < and if
             ch ZERO - {: digit:n :}
-            acc LIMIT-QUOTIENT < acc LIMIT-QUOTIENT = digit last > and or if
+            acc digit last FITS? 0= if
                OPTION:NONE unloop exit
             then
             seen 1+ taken 1+ acc 10 * digit -
@@ -164,7 +175,7 @@ private
       dup LIMIT-QUOTIENT < if drop OPTION:NONE unloop exit then
       10 *
    loop
-   negative? 0= if 0 swap - then >I64 OPTION:SOME ;
+   negative? SIGNED ;
 
 \ All zero mantissas are exact regardless of exponent size. For a nonzero
 \ mantissa, `base` is the count of whole digits after leading zeros. Compare
@@ -864,6 +875,32 @@ public
    {: x:^ :}
    x LIMBS VEC:COUNT 0= if 0 exit then
    x NEG? if -1 else 1 then ;
+
+private
+
+\ The digits from n up as an i64, negative when the flag is true.
+: WHOLE>I64 ( ^VEC:vector<n> n bool -- option<i64> )
+   {: v:^ s:n negative?:bool :}
+   negative? if 8 else 7 then {: last:n :}
+   v DIGIT-COUNT s - {: k:n :}
+   k 19 > if OPTION:NONE exit then
+   0 k 0 ?do
+      v s k + 1- i - DIGIT {: digit:n :}
+      dup digit last FITS? 0= if
+         drop OPTION:NONE unloop exit
+      then
+      10 * digit -
+   loop
+   negative? SIGNED ;
+
+public
+
+\ The value when it is an integer within i64, else NONE.
+: >I64 ( ^number -- option<i64> )
+   {: x:^ :}
+   x LIMBS  x NUMBER-SCALE @ {: v:^ s:n :}
+   v s ANY-BELOW? if OPTION:NONE exit then
+   v s x NEG? WHOLE>I64 ;
 
 \ x becomes -x; zero stays unsigned.
 : NEGATE ( ^number -- )
