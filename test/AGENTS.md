@@ -10,6 +10,9 @@ Keep stdin at end of file: the tests' process groups inherit it, and a read
 from a terminal stops them with SIGTTIN. Give a run its own `TMPDIR` outside
 the checkout: jj snapshots a file a run leaves there that `.gitignore` does not
 name into the working-copy commit.
+A test of a change to a file baked into hb runs on a candidate engine built
+from the tree ([docs/bootstrap.md](../docs/bootstrap.md#what-the-engine-carries)
+"What the engine carries"): the installed hb runs its own copy of the file.
 
 - `compiler/` — compiler, capture and image tests; `wasm/`, `browser/` — Wasm
   and browser-host tests; `db/` — the private PostgreSQL cluster;
