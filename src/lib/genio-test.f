@@ -9,6 +9,8 @@
 \ The REPL reads the current input device's lines, an empty one and one a word
 \ reads included, and ends at its end of input.
 \ Run: bin/hb --load src/lib/genio-test.f </dev/null
+\ Off on Windows: its harness drives a pseudoterminal, which only POSIX has.
+HB-TARGET-WINDOWS? 0= [if]
 require src/lib/test/assert.f
 require src/lib/string.f
 require src/lib/task.f
@@ -255,3 +257,4 @@ public
 ;package
 
 GENIO-TEST:GENIO-TEST-RUN
+[then]

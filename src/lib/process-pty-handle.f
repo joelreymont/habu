@@ -3,6 +3,7 @@
 \ STORAGE CLASS. PROCESS-WIDE: one table of SLOT-CAP target slots for the
 \ image, reached only through package PROCESS-PTY's private words.
 
+HB-TARGET-MACOS? HB-TARGET-LINUX? or ?TARGET
 require src/lib/error.f
 require src/lib/prelude.f
 

@@ -5,6 +5,9 @@
 \ a zombie or missing pid leaves ESRCH, a sandbox denial EPERM). The rejection
 \ cases are macOS only: sandbox-exec makes the kernel reject.
 
+\ Off on Windows: PROC-TREE walks libproc or /proc, and the cases spawn /bin/sh
+\ and /bin/sleep.
+HB-TARGET-WINDOWS? 0= [if]
 require src/core/exit-status.f
 require src/lib/error.f
 require src/lib/string.f
@@ -490,3 +493,4 @@ public
 ;package
 
 PROC-TREE-TEST:MAIN
+[then]

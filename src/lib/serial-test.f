@@ -4,6 +4,8 @@
 \ in its task's own queue, and a zero window answers a terminal holding bytes.
 \ Run: bin/hb --load src/lib/serial-test.f
 
+\ Off on Windows: its peer is a pseudoterminal, which only POSIX has.
+HB-TARGET-WINDOWS? 0= [if]
 require src/lib/test/assert.f
 require src/lib/test/wait.f
 require src/lib/string.f
@@ -244,3 +246,4 @@ public
 ;package
 
 SERIAL-TEST:RUN
+[then]

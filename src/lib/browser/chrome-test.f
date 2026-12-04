@@ -9,6 +9,9 @@
 \ Chrome is a suite requirement (docs/bootstrap.md "Requirements").
 \ Run: bin/hb --load src/lib/browser/chrome-test.f
 
+\ Off on Windows: CHROME kills Chrome's process group and makes its profile
+\ under /tmp, which only POSIX has.
+HB-TARGET-WINDOWS? 0= [if]
 require src/lib/error.f
 require src/lib/string.f
 require src/lib/fd.f
@@ -251,3 +254,4 @@ RUN
 T-REPORT
 
 ;package
+[then]

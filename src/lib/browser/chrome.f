@@ -7,6 +7,7 @@
 \ cursor, from OPEN until CLOSE, used by one task at a time; the module keeps
 \ no state.
 
+HB-TARGET-MACOS? HB-TARGET-LINUX? or ?TARGET
 require src/lib/error.f
 require src/lib/string.f
 require src/lib/fmt.f

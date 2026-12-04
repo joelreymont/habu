@@ -1,5 +1,8 @@
 \ process-pty-handle-test.f - PTY authority lifecycle coverage.
 
+\ Off on Windows: the registry checks its descriptors with fcntl, which only
+\ POSIX has.
+HB-TARGET-WINDOWS? 0= [if]
 require src/lib/process-pty-handle.f
 require src/lib/process-fork.f
 require src/lib/test/assert.f
@@ -255,3 +258,4 @@ variable BAD-GATE
 RUN
 
 ;package
+[then]
