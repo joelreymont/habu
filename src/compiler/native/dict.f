@@ -356,16 +356,18 @@ public
 : COPY-STEPS ( ^n -- str ) COPY-TRAILER TRAILER-STEPS ;
 
 \ A step is its code, then its value: an operation's code (OPS-MAP,
-\ src/habu/t0.f; from 1, below STEP-LOCAL; a float `@` has its own) has none,
+\ src/habu/t0.f; from 1, below STEP-OPEN; a float `@` has its own) has none,
 \ STEP-LIT a signed LEB128 literal, STEP-BIND the one-cell locals it binds and
-\ which are floats (BIND-VALUE) and STEP-LOCAL which of the word's locals it
-\ reads, counted from 0 in bind order, each a signed LEB128 too, and STEP-ADDR
-\ a data address in 8 bytes, low byte first, which a saved object and an image
-\ relocate in place. A saved object is read only by the hb that wrote it
-\ (src/lib/build-out.f OBJ$); an engine reads its records' steps, which the
-\ hb that built it wrote, with its own tree's STEP-NEXT, so a new meaning for
-\ a step's value needs a stage.
+\ which are floats (BIND-VALUE), STEP-LOCAL which of the word's locals it
+\ reads, counted from 0 in bind order, and STEP-OPEN which output operand's
+\ type at the mention the next step's cell has (OPEN-VALUE), each a signed
+\ LEB128 too, and STEP-ADDR a data address in 8 bytes, low byte first, which a
+\ saved object and an image relocate in place. A saved object is read only by
+\ the hb that wrote it (src/lib/build-out.f OBJ$); an engine reads its
+\ records' steps, which the hb that built it wrote, with its own tree's
+\ STEP-NEXT, so a new meaning for a step's value needs a stage.
 0 constant STEP-LIT
+252 constant STEP-OPEN
 253 constant STEP-LOCAL
 254 constant STEP-BIND
 255 constant STEP-ADDR
@@ -380,9 +382,17 @@ public
    0 begin v over 1+ rshift 0<> while 1+ repeat {: n:n :}
    n  v  1 n lshift 1- and ;
 
+\ The STEP-OPEN value of output operand q, counted from the top, and k, the
+\ index of the name the next step binds in its group, 0 for a fetch: a step
+\ binds at most 62 names, so k takes six bits.
+: OPEN-VALUE ( n n -- n ) {: q:n k:n :} q 6 lshift k or ;
+
+\ A STEP-OPEN value's q and k.
+: OPEN-SPLIT ( n -- n n ) {: v:n :} v 6 rshift  v 63 and ;
+
 \ Whether step code op carries a LEB128 value.
 : STEP-LEB? ( n -- bool ) {: op:n :}
-   op STEP-LIT =  op STEP-LOCAL = or  op STEP-BIND = or ;
+   op STEP-LIT =  op STEP-LOCAL = or  op STEP-BIND = or  op STEP-OPEN = or ;
 
 \ The step at offset at of steps s: its code, its value, 0 for an operation,
 \ and the next step's offset.

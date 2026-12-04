@@ -779,6 +779,7 @@ variable HEAD-BINDS                  \ the binds of the scan at the text's start
    -1 ;
 
 EXPORT CHECK:WF-FAM-R
+EXPORT CHECK:WF-FAM-OPEN
 
 \ Whether the `@` at a reads a float (src/core/checker.f CELL-FETCH-TOK). A
 \ replayed step has no token: OP+ records a float `@` as code 72.
@@ -2247,8 +2248,11 @@ DYNAMIC-BUFFER COUNT-SLOT n
 \ real or character literal, a `constant`'s value, a data word's address, an
 \ operation INLINE lowers with no call over one-cell operands, a `{: ... :}`
 \ group of one-cell locals (STEP-BIND) and a read of one (STEP-LOCAL), and the
-\ steps of a copy word it mentions. An offset, index, element or movable
-\ child's fixed body publishes its steps, up to five. A mention lowers the
+\ steps of a copy word it mentions. A `@` of a cell whose type is one of the
+\ word's outputs is preceded by a STEP-OPEN that each mention settles: its
+\ binding of that output makes the `@` a float or an integer load, or names
+\ the mentioning word's own output (SETTLE-OPEN). An offset, index, element
+\ or movable child's fixed body publishes its steps, up to five. A mention lowers the
 \ steps in the caller's registers instead of a call (REPLAY); one whose last
 \ step is a comparison stays a call unless the caller's next row branches on
 \ it, since a flag costs more than a call. The publisher places the steps after
@@ -2330,6 +2334,17 @@ DYNAMIC-BUFFER GIVEN-VAL n
    loop
    false ;
 
+\ The `@` at text offset at: a float load, an integer load, or one whose cell
+\ has the type of the word's output operand q, which a STEP-OPEN of q before it
+\ leaves to each mention (SETTLE-OPEN).
+: FETCH-STEP+ ( n -- ) {: at:n :}
+   at 0 OPERAND-FAM {: fam:n :}
+   fam WF-FAM-R = if 72 0 STEP+ exit then
+   fam WF-FAM-OPEN <= if
+      NDICT:STEP-OPEN  WF-FAM-OPEN fam - 0 NDICT:OPEN-VALUE  STEP+
+   then
+   5 0 STEP+ ;
+
 \ Operation code at text offset at, just lowered. A comparison of literal steps
 \ lowered to a constant, which takes their place.
 : OP+ ( n n -- ) {: code:n at:n :}
@@ -2339,7 +2354,7 @@ DYNAMIC-BUFFER GIVEN-VAL n
    k 0<> if k LITS? else false then if
       STEPS-N @ k - STEPS-N !  TOP VS-VAL @ LIT+ exit
    then
-   code 5 = if TXT$ at + FLOAT-CELL? if 72 0 STEP+ exit then then
+   code 5 = if at FETCH-STEP+ exit then
    code 0 STEP+ ;
 
 \ A K-LOCAL-DECL row of bind sequence seq at text offset at, after DECLARE: a
@@ -2434,6 +2449,7 @@ variable REPLAY-BASE                 \ the frame slot of the replay's local 0
       n BIND-GROUP exit
    then
    op NDICT:STEP-LOCAL = if k GIVEN-VAL @ LOWER-LOCAL exit then
+   op NDICT:STEP-OPEN = if exit then
    TXT$ op INLINE drop ;
 
 \ A replayed step added to the recording, its locals numbered from off.
@@ -2442,7 +2458,33 @@ variable REPLAY-BASE                 \ the frame slot of the replay's local 0
    op NDICT:STEP-BIND = if v NDICT:BIND-SPLIT drop STEP-LOCALS +! then
    op v STEP+ ;
 
-: REPLAY ( -- )
+variable FLOAT-NEXT          \ SETTLE-OPEN: 1 when the next `@` loads a float
+
+\ Given step i settled by the mention at text offset at, kept at j: the steps
+\ kept so far after it. A STEP-OPEN takes the mention's class of its operand:
+\ a float makes the next `@` a float one, an open one names the mentioning
+\ word's operand, and any other is dropped.
+: SETTLE-OPEN-STEP ( n n n -- n ) {: at:n i:n j:n :}
+   i GIVEN-OP @ {: op:n :}  i GIVEN-VAL @ {: v:n :}
+   op NDICT:STEP-OPEN <> if
+      op 5 =  FLOAT-NEXT @ 0<>  and if 72 else op then  j GIVEN-OP !
+      v j GIVEN-VAL !  0 FLOAT-NEXT !  j 1+ exit
+   then
+   v NDICT:OPEN-SPLIT {: q:n k:n :}
+   at q OPERAND-FAM {: fam:n :}
+   fam WF-FAM-R = if 1 FLOAT-NEXT ! j exit then
+   fam WF-FAM-OPEN > if j exit then
+   op j GIVEN-OP !  WF-FAM-OPEN fam - k NDICT:OPEN-VALUE j GIVEN-VAL !
+   j 1+ ;
+
+\ The given steps as the mention at text offset at lowers them.
+: SETTLE-OPEN ( n -- ) {: at:n :}
+   0 FLOAT-NEXT !
+   0  GIVEN-N @ 0 ?do  at i rot SETTLE-OPEN-STEP  loop
+   GIVEN-N ! ;
+
+: REPLAY ( n -- )
+   SETTLE-OPEN
    L-N @ REPLAY-BASE !
    GIVEN-N @ 0 ?do i LOWER-STEP loop
    -1 STEPS-LEFT !
@@ -2542,7 +2584,7 @@ EXPORT CHECK:WF-N@
    at NDICT:CALL-EXTRAS {: extras:n :}
    extras 0 ?do  at i NDICT:CALL-EXTRA PUSH-CONST  loop
    extras 0<> if LOSE then
-   r REPLAYED? if REPLAY exit then
+   r REPLAYED? if loc REPLAY exit then
    LOSE  to loc DO-CALL ;
 
 : CALL-TOKEN ( str n n -- )

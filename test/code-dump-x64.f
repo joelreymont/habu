@@ -66,6 +66,10 @@ public
 DYNAMIC-BUFFER DUMP-DB n
 : DUMP-TB@ ( n -- n ) DUMP-TB @ ;
 : DUMP-DB@ ( n -- n ) DUMP-DB @ ;
+: GET ( ^t -- t ) @ ;
+: GET-USE ( r ^r -- r ) GET f+ ;
+: GET2 ( ^u -- u ) GET ;
+: GET2-USE ( r ^r -- r ) GET2 f+ ;
 private
 
 : CHECK-MEM ( -- )
@@ -163,6 +167,13 @@ private
    s" imul" s" movable element stride" GE-EXPECT-OUT-HAS
    s" call" s" movable element without a call" GE-EXPECT-OUT-LACKS ;
 
+\ The code of the word named s loads an xmm register and moves none into one.
+: FLOAT-LOAD ( str str -- ) {: s:str what:str :}
+   [: s CODE-DUMP:FIND-XT CODE-DUMP:DECODE ;] GE-CAPTURE-ACTION
+   what GE-EXPECT-OK
+   s" movsd xmm" what GE-EXPECT-OUT-HAS
+   s" movq" what GE-EXPECT-OUT-LACKS ;
+
 : CHECK-LIVE ( -- )
    [: s" DUMP-IMM" CODE-DUMP:FIND-XT CODE-DUMP:DECODE ;] GE-CAPTURE-ACTION
    s" live copy word" GE-EXPECT-OK
@@ -174,7 +185,10 @@ private
    s" jmp" s" complete tail branch" GE-EXPECT-OUT-HAS
    [: s" CODE-DUMP-X64-ALIAS:DUMP-IMM" XREF-FIND XREF-START CODE-DUMP:DECODE ;]
       GE-CAPTURE-ACTION
-   s" mov" s" exported alias shares the original code" GE-EXPECT-OUT-HAS ;
+   s" mov" s" exported alias shares the original code" GE-EXPECT-OUT-HAS
+   \ A generic word's `@` at `r`, through a second generic word too.
+   s" GET-USE" s" generic float fetch" FLOAT-LOAD
+   s" GET2-USE" s" twice generic float fetch" FLOAT-LOAD ;
 
 \ A kernel record lies in the engine's text, below dbase@.
 : KERNEL-REC? ( ^n -- bool ) {: rec:^ :}

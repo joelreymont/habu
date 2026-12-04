@@ -20,6 +20,10 @@ DYNAMIC-BUFFER DUMP-DB n
 : F3-CALL ( r r r -- r ) F3 ;
 : FETCH-ADD ( r ^r -- r ) @ f+ ;
 : FETCH-ADD-CALL ( r ^r -- r ) FETCH-ADD ;
+: GET ( ^t -- t ) @ ;
+: GET-USE ( r ^r -- r ) GET f+ ;
+: GET2 ( ^u -- u ) GET ;
+: GET2-USE ( r ^r -- r ) GET2 f+ ;
 private
 
 \ A buffer element access lowers in its caller: the stride's multiply, no call.
@@ -46,13 +50,19 @@ private
    s" replayed float locals" GE-EXPECT-OK
    s" fmov" s" replayed float locals without a move" GE-EXPECT-OUT-LACKS ;
 
-\ A replayed `@` through `^r` loads into a float register.
+\ The code of the word named s loads a d register and moves none.
+: FLOAT-LOAD ( str str -- ) {: s:str what:str :}
+   [: s XREF-FIND XREF-START CODE-DUMP:DECODE ;] GE-CAPTURE-ACTION
+   what GE-EXPECT-OK
+   s" ldr d" what GE-EXPECT-OUT-HAS
+   s" fmov" what GE-EXPECT-OUT-LACKS ;
+
+\ A replayed `@` through `^r` loads into a float register, and so does a
+\ generic word's `@` at `r`, through a second generic word too.
 : CHECK-FLOAT-FETCH ( -- )
-   [: s" CODE-DUMP-ARM64-TEST:FETCH-ADD-CALL" XREF-FIND XREF-START CODE-DUMP:DECODE ;]
-      GE-CAPTURE-ACTION
-   s" replayed float fetch" GE-EXPECT-OK
-   s" ldr d" s" replayed float fetch loads a d register" GE-EXPECT-OUT-HAS
-   s" fmov" s" replayed float fetch without a move" GE-EXPECT-OUT-LACKS ;
+   s" CODE-DUMP-ARM64-TEST:FETCH-ADD-CALL" s" replayed float fetch" FLOAT-LOAD
+   s" CODE-DUMP-ARM64-TEST:GET-USE" s" generic float fetch" FLOAT-LOAD
+   s" CODE-DUMP-ARM64-TEST:GET2-USE" s" twice generic float fetch" FLOAT-LOAD ;
 
 \ A kernel record lies in the engine's text, below dbase@.
 : KERNEL-REC? ( ^n -- bool ) {: rec:^ :}

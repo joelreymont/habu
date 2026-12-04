@@ -20379,6 +20379,10 @@ variable WFN-OFF   variable WFN-ROW   variable WFN-K
 \ family ids count from 0. `@` is the one token that reads a cell through a
 \ pointer: a getter that answers `r` is a call.
 -2 constant WF-FAM-R
+\ A cell's class, filed in the same field when the check ends: WF-FAM-R a
+\ float, `WF-FAM-OPEN q -` the type of the definition's output operand q,
+\ counted from the top as fact positions are, which each mention settles.
+-3 constant WF-FAM-OPEN
 
 : FLOAT-CON? ( n -- bool )
    T-RES dup TAG T-CON = IF PAY CC-R = EXIT THEN drop RES-FALSE ;
@@ -20386,15 +20390,74 @@ variable WFN-OFF   variable WFN-ROW   variable WFN-K
 : FLOAT-PTR? ( n -- bool )
    T-RES dup TAG T-PTR = IF PTR>INNER FLOAT-CON? EXIT THEN drop RES-FALSE ;
 
+\ A row's next operand: a hidden group's cells are one.
+: OPERAND-REST ( n -- n ) {: node:n :}
+   node P>TYPE {: t:n :}
+   t HIDDEN-PARAM? IF node t T-WIDTH ROW-DROP-N EXIT THEN
+   node P>REST ;
+
+\ The topmost operand of DCUR whose type resolves to v, else -1.
+: OUT-POS ( n -- n ) {: v:n :}
+   DCUR @ R-RES 0
+   BEGIN over TAG S-PUSH = WHILE
+      over P>TYPE T-UNSTALE v = IF nip EXIT THEN
+      swap OPERAND-REST R-RES swap 1 +
+   REPEAT 2drop -1 ;
+
+\ Type term t's class (WF-FAM-OPEN); 0 when it is neither a float nor a
+\ variable of the definition's outputs.
+: CELL-CLASS ( n -- n ) {: t:n :}
+   t T-UNSTALE {: v:n :}
+   v FLOAT-CON? IF WF-FAM-R EXIT THEN
+   v ISVAR 0= IF 0 EXIT THEN
+   v OUT-POS {: q:n :}
+   q 0 < IF 0 EXIT THEN
+   WF-FAM-OPEN q - ;
+
+\ --- facts read at the end -------------------
+$0 constant WFN.OFF-OFF
+$8 constant WFN.ROW-OFF
+$10 constant WFN.K-OFF
+$18 constant WFN.KIND-OFF
+$20 constant WFN-REC
+$10 constant WFN-INIT
+0 constant WFN-WIDTH   \ the widths of the row's operands (WF-ROW-SCAN)
+1 constant WFN-CLASS   \ their classes (WF-CLASS-SCAN)
+
+: WFNS ( -- ^n ) WFNS-P @ ;
+
+: WFN-ENSURE ( n -- ) {: need:n :}
+   need WFN-CAP @ <= IF EXIT THEN
+   need WFN-CAP @ 2 * max WFN-INIT max {: cap:n :}
+   WFNS-P @ WFN-CAP @ WFN-REC * cap WFN-REC * SR-GROW WFNS-P !
+   cap WFN-CAP ! ;
+
+: WFN-ROW@ ( n -- ^n ) WFN-REC * WFNS + ;
+
+: WFN-ADD ( n n n n -- ) {: off:n row:n k:n kind:n :}
+   WFN-N @ 1 + WFN-ENSURE
+   WFN-N @ WFN-ROW@ {: r:^ :}
+   off r WFN.OFF-OFF + !  row r WFN.ROW-OFF + !  k r WFN.K-OFF + !
+   kind r WFN.KIND-OFF + !
+   WFN-N @ 1 + WFN-N ! ;
+
+\ A generic call's outputs may be floats or the definition's outputs.
+: CALL-CLASS-NOTE ( ^u8 -- ) {: h:^ :}
+   OK @ 0=  h E-TVN@ 0 <=  or IF EXIT THEN
+   TSTART @ DCUR @ h E-DOUT@ EFF-ROW-N WFN-CLASS WFN-ADD ;
+
 : ROW-TOP-FLOAT-PTR? ( n -- bool )
    R-RES dup TAG S-PUSH = IF P>TYPE FLOAT-PTR? EXIT THEN drop RES-FALSE ;
 
+\ A cell not yet a float may become one, or stay the type of an output.
 : CELL-FETCH-TOK ( -- )
    LAYOUT-MEM-INNER IF LAYOUT-FETCH-STEP EXIT THEN drop
    DCUR @ ROW-TOP-BYTE-PTR? {: bad :}
-   DCUR @ ROW-TOP-FLOAT-PTR? IF TSTART @ 0 WF-FAM-R PE-R 1 WF-ADD-FULL THEN
+   DCUR @ ROW-TOP-FLOAT-PTR? {: fl:bool :}
+   fl IF TSTART @ 0 WF-FAM-R PE-R 1 WF-ADD-FULL THEN
    STEP-FETCH
-   bad IF MEM-BYTE-PTR-REJECT THEN ;
+   bad IF MEM-BYTE-PTR-REJECT THEN
+   fl 0=  OK @ 0 <>  and IF TSTART @ DCUR @ 1 WFN-CLASS WFN-ADD THEN ;
 
 : STORE-QUOT-CONTRACT ( -- n bool )
    DCUR @ R-RES dup TAG S-PUSH <> IF drop 0 RES-FALSE EXIT THEN
@@ -21285,29 +21348,6 @@ EXPORT CHECKER-RESOLVE:BODY-KEYWORD?
    row k TSTART @ WF-ROW-SCAN
    TSTART @ WFN-OFF !  row WFN-ROW !  k WFN-K ! ;
 
-\ --- width facts read at the end -------------
-$0 constant WFN.OFF-OFF
-$8 constant WFN.ROW-OFF
-$10 constant WFN.K-OFF
-$18 constant WFN-REC
-$10 constant WFN-INIT
-
-: WFNS ( -- ^n ) WFNS-P @ ;
-
-: WFN-ENSURE ( n -- ) {: need:n :}
-   need WFN-CAP @ <= IF EXIT THEN
-   need WFN-CAP @ 2 * max WFN-INIT max {: cap:n :}
-   WFNS-P @ WFN-CAP @ WFN-REC * cap WFN-REC * SR-GROW WFNS-P !
-   cap WFN-CAP ! ;
-
-: WFN-ROW@ ( n -- ^n ) WFN-REC * WFNS + ;
-
-: WFN-ADD ( n n n -- ) {: off:n row:n k:n :}
-   WFN-N @ 1 + WFN-ENSURE
-   WFN-N @ WFN-ROW@ {: r:^ :}
-   off r WFN.OFF-OFF + !  row r WFN.ROW-OFF + !  k r WFN.K-OFF + !
-   WFN-N @ 1 + WFN-N ! ;
-
 : UNSIZED-VAR? ( n -- bool )
    T-RES dup ISVAR IF PAY TVK@ TVK-UNSIZED = ELSE drop RES-FALSE THEN ;
 
@@ -21336,12 +21376,30 @@ $10 constant WFN-INIT
    WFN-K @ {: k:n :}  0 WFN-K !
    k 0=  OK @ 0=  or IF EXIT THEN
    WFN-ROW @ k UNSIZED-IN-K? 0= IF EXIT THEN
-   WFN-OFF @ WFN-ROW @ k WFN-ADD ;
+   WFN-OFF @ WFN-ROW @ k WFN-WIDTH WFN-ADD ;
+
+\ The class fact of the operand of type t at position pos of the token at off;
+\ a float's is the fact CELL-FETCH-TOK files.
+: WF-CLASS-FILE ( n n n -- ) {: off:n pos:n t:n :}
+   t CELL-CLASS {: class:n :}
+   class 0= IF EXIT THEN
+   class WF-FAM-R = IF PE-R ELSE 0 THEN {: term:n :}
+   off pos class term 1 WF-ADD-FULL ;
+
+\ The class facts of row's top k operands at the token at source offset off.
+: WF-CLASS-SCAN ( n n n -- ) {: row:n k:n off:n :}
+   row WF-CURROW !  0 WF-POS-I !
+   BEGIN WF-POS-I @ k <  WF-CURROW @ R-RES TAG S-PUSH =  and WHILE
+      off  WF-POS-I @  WF-CURROW @ R-RES P>TYPE  WF-CLASS-FILE
+      WF-CURROW @ R-RES OPERAND-REST WF-CURROW !
+      WF-POS-I @ 1 + WF-POS-I !
+   REPEAT ;
 
 : WF-NOTE-SCAN ( -- )
    WFN-N @ 0 ?do
       i WFN-ROW@ {: r:^ :}
-      r WFN.ROW-OFF + @  r WFN.K-OFF + @  r WFN.OFF-OFF + @  WF-ROW-SCAN
+      r WFN.ROW-OFF + @  r WFN.K-OFF + @  r WFN.OFF-OFF + @
+      r WFN.KIND-OFF + @ WFN-CLASS = IF WF-CLASS-SCAN ELSE WF-ROW-SCAN THEN
    loop ;
 
 
