@@ -116,8 +116,9 @@ const base64 = (text) => Buffer.from(text).toString("base64");
 // a result and an error. A ui/notifications/size-changed from any frame lands
 // in no log: the frame's is recorded in window.sizes as its height and the
 // length of window.log when it arrived. view_code is answered in the frame's
-// next animation frame, so the frame renders before view.js starts.
-const parent = `<!doctype html><meta charset="utf-8"><iframe src="/app.html" style="width:507px;height:700px"></iframe>
+// next animation frame, so the frame renders before view.js starts. The frame
+// loads only once these listeners are in place.
+const parent = `<!doctype html><meta charset="utf-8"><iframe style="width:507px;height:700px"></iframe>
 <script>
 const frame = document.querySelector("iframe");
 const answers = {
@@ -171,6 +172,7 @@ window.addEventListener("message", ({ source, data }) => {
     else reply();
   }
 });
+frame.src = "/app.html";
 // addTorn adds a page frame and answers its requests from the table, but to
 // a request of method it sends a teardown, then answer, then a ping whose
 // reply marks that the answer was handled. The messages the frame
