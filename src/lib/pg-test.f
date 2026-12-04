@@ -211,7 +211,6 @@ TASK:MIN-STACK TASK:TASK LONG-REJECTED-WORKER
    SOCKET-CONNINFO$ AWAIT-REJECTED ;
 
 
-\ The attempt keeps no slot, as CAPACITY-CASES then needs.
 : MALFORMED-CASES ( -- )
    s" a conninfo libpq cannot parse throws E-CONNECT" T-LABEL
    [: s" postgresql://u:SECRETPW%zz@127.0.0.1:1/db" s" " CONNECT-START
@@ -220,10 +219,8 @@ TASK:MIN-STACK TASK:TASK LONG-REJECTED-WORKER
 
 
 : CAPACITY-CASES ( -- )
-   s" application-declared connections remain usable at capacity" T-LABEL
+   s" a closed connection's handle stays stale when its slot opens again" T-LABEL
    CONNECTIONS 0 ?do OPEN i HELD-CONNS ! loop
-   [: OPEN PG:CLOSE ;] E-CAPACITY TTHROWSQ
-   [: CONNECTIONS 1+ RESULTS CONFIGURE ;] E-CAPACITY TTHROWSQ
    0 HELD-CONNS @ {: stale :}
    stale PG:CLOSE
    stale PG:LIVE? TFALSE
@@ -235,6 +232,23 @@ TASK:MIN-STACK TASK:TASK LONG-REJECTED-WORKER
       c s" select 42" [: 0 >ROW 0 >COL INT 42 T= ;] WITH-RESULT
       c PG:CLOSE
    loop ;
+
+
+\ An attempt libpq rejects at once keeps its slot until closed, so attempts fill
+\ more than one chunk of the registry's records with no server connection.
+120 constant ATTEMPTS-HELD
+ATTEMPTS-HELD TYPED-BUFFER HELD-ATTEMPTS PG:connection
+
+: GROWTH-CASES ( -- )
+   s" a connection opens past a chunk of records, earlier handles intact" T-LABEL
+   ATTEMPTS-HELD 0 ?do
+      SOCKET-CONNINFO$ s" " CONNECT-START i HELD-ATTEMPTS !
+   loop
+   OPEN {: c :}
+   c s" select 42" [: 0 >ROW 0 >COL INT 42 T= ;] WITH-RESULT
+   0 HELD-ATTEMPTS @ PG:LIVE? TTRUE
+   c PG:CLOSE
+   ATTEMPTS-HELD 0 ?do i HELD-ATTEMPTS @ PG:CLOSE loop ;
 
 
 \ A cleanup that takes no arguments reaches its connection through an identity
@@ -325,20 +339,19 @@ TYPED-VARIABLE HELD-ID n
    waiter s" select pg_advisory_unlock(987654)::int" POLL-EXEC CLEAR
    waiter PG:CLOSE ;
 
-: SEND-REJECTED ( PG:connection -- PG:connection ) {: c :}
-   c [: SEND-SELECT ;] catch {: held code:n :}
-   code E-CAPACITY T=
-   c ;
+\ More live results than one chunk of the registry's records holds.
+300 constant RESULTS-HELD
 
 : HOLD-RESULTS ( PG:connection n -- PG:connection ) {: c k:n :}
-   k 0= if c SEND-REJECTED exit then
-   c s" select 7" POLL-EXEC c k 1- RECURSE swap CLEAR ;
+   k 0= if c exit then
+   c s" select 7" POLL-EXEC c k 1- RECURSE swap
+   0 >ROW 0 >COL INT 7 T= CLEAR ;
 
 : RESULT-CAPACITY-CASES ( -- )
-   s" closed pending queries leave the declared result capacity available" T-LABEL
-   OPEN-POLL RESULTS HOLD-RESULTS
-   s" cleared completed tokens leave every slot for the next round" T-LABEL
-   RESULTS HOLD-RESULTS
+   s" results held past a chunk of records stay readable" T-LABEL
+   OPEN-POLL RESULTS-HELD HOLD-RESULTS
+   s" cleared results leave their records for the next round" T-LABEL
+   RESULTS-HELD HOLD-RESULTS
    PG:CLOSE ;
 
 
@@ -2674,7 +2687,7 @@ PW-RIGHT!
    PROGRESS-CASES
    RESULT-CAPACITY-CASES
    CONNECT-CASES REJECTION-TEXT-CASES SOCKET-REJECTION-CASES MALFORMED-CASES
-   CONNECT-TEXT-CASES CAPACITY-CASES IDENTITY-CASES
+   CONNECT-TEXT-CASES CAPACITY-CASES GROWTH-CASES IDENTITY-CASES
    HALT-CONNECT-CASES FAILED-SEND-CASES SILENT-CANCEL-CASES
    DROPPED-CANCEL-CASES OWN-CANCEL-CASES SERVER-CASES ;
 

@@ -3,9 +3,10 @@
 \ with WITH-COPY-OUT and WITH-COPY-IN, which stream a COPY's data out of and into
 \ the server.
 \ A connection handle and a linear PG:result token name a slot in a process-wide
-\ registry CONFIGURE sizes, holding the libpq pointer, the owning task and a
-\ generation: a stale handle is E-CLEARED, another task's E-HANDLE (docs/design.md
-\ "Models taken from other Forths"). A task that needs two databases opens two.
+\ registry that grows as connections and results open, holding the libpq
+\ pointer, the owning task and a generation: a stale handle is E-CLEARED,
+\ another task's E-HANDLE (docs/design.md "Models taken from other Forths"). A
+\ task that needs two databases opens two.
 \ A transport failure that throws E-EXEC closes the connection. PG:REJECTED$
 \ (src/lib/pg-rows.f) answers the text of the task's last operation's failure.
 \ A libpq notice is one LOG line tagged pg, its level read from the message's
@@ -83,7 +84,7 @@ public
    ERROR:CODE E-TRANSACTION
 -9256 s" a handle another task owns or an image restore invalidated, a scope's token cleared or not handed back"
    ERROR:CODE E-HANDLE
--9257 s" more live connections or results than CONFIGURE declared, a parameter past PostgreSQL's 65535, a value or copy piece longer than a C int, or a declaration out of range or changed after use"
+-9257 s" a parameter past PostgreSQL's 65535, a value or copy piece longer than a C int, or a declaration out of range or changed after use"
    ERROR:CODE E-CAPACITY
 -9259 s" an empty statement or name, parameters where a statement takes none, a poll with nothing pending, or an operation while the connection connects or another is pending"
    ERROR:CODE E-STATEMENT
@@ -137,6 +138,8 @@ LINEAR: RESULT>N ( PG:result -- n )
 0 constant TRANS-IDLE                     \ PGTransactionStatusType
 2 constant TRANS-INTRANS
 3 constant TRANS-INERROR
+1 constant ERRORS-DEFAULT                 \ PGVerbosity
+2 constant ERRORS-VERBOSE                 \ PGVerbosity: a report states its SQLSTATE
 1 constant PGRES-COMMAND-OK               \ ExecStatusType
 2 constant PGRES-TUPLES-OK
 3 constant PGRES-COPY-OUT
@@ -183,9 +186,19 @@ $7FFFFFFF constant WAIT-MAX               \ the longest one NOTIFIED? or NOTIFIE
 \ backend still reading its command.
 100 constant CANCEL-REPEAT-MS
 
-SCRATCH-VARIABLE CONN-CAPACITY
+\ The registry: connection and result records in chunks that never move, so a
+\ record's address holds while other tasks claim records and add chunks. A
+\ chunk is its link (the next chunk as a number, 0 ends the chain), then its
+\ records; slot k is record k mod N of the chain's chunk k / N. A chain only
+\ grows, and a free record is claimed again. The cells are scratch, so a
+\ program starts with no chunk.
+SCRATCH-VARIABLE CONN-CHUNKS
+SCRATCH-VARIABLE CONN-TAIL
+SCRATCH-VARIABLE CONN-CAPACITY             \ records in the chain, after its link
+SCRATCH-VARIABLE RES-CHUNKS
+SCRATCH-VARIABLE RES-TAIL
 SCRATCH-VARIABLE RESULT-CAPACITY
-SCRATCH-VARIABLE CONFIGURED                \ 1 once CONFIGURE published the registry
+$4000 constant REG-CHUNK-BYTES             \ one chunk's mapping: the growth unit, not a cap
 
 \ A staged parameter: its arena offset, TEXT-LEN or its binary length, and
 \ its pg_type OID or NO-TYPE.
@@ -193,47 +206,108 @@ STRUCTURE param DERIVE addr FIELD off n FIELD len n FIELD type n ;STRUCTURE
 
 CAST: >PARAM ( ^u8 -- ^param )
 
-DYNAMIC-BUFFER CONN-PG ^u8
-DYNAMIC-BUFFER CONN-GEN n
-DYNAMIC-BUFFER CONN-LIVE n
-DYNAMIC-BUFFER CONN-OWNER n
-DYNAMIC-BUFFER CONN-TX n
-DYNAMIC-BUFFER CONN-PARAM-N n
-DYNAMIC-BUFFER CONN-ARENA ^u8
-DYNAMIC-BUFFER CONN-ARENA-CAP n
-DYNAMIC-BUFFER CONN-ARENA-U n
-DYNAMIC-BUFFER CONN-LAST-RESULT ^u8
-\ The result slot of the statement in flight.
-DYNAMIC-BUFFER CONN-PENDING n
-\ The statements a connection has armed, which tells CANCEL its statement from
-\ the owner's next.
-DYNAMIC-BUFFER CONN-ARMED n
-\ The exchange's tag. Another task's CANCEL reads it, so it is read and written
-\ atomically; NOTICE reads it through the address libpq hands it. The zeroed
-\ registry reads `closed`.
-DYNAMIC-BUFFER CONN-EXCHANGE n
-DYNAMIC-BUFFER CONN-PARAMS ^param
-DYNAMIC-BUFFER CONN-PARAM-CAP n
-DYNAMIC-BUFFER CONN-VERB n
-DYNAMIC-BUFFER CONN-BOUND n
-DYNAMIC-BUFFER CONN-COPY-ROW ^u8
-\ The PGcancelConn CANCEL dispatches through, never the PGconn; 0 when there is
-\ none. CANCEL-BUSY marks a dispatch: libpq's aligned allocations never set it.
-DYNAMIC-BUFFER CONN-CANCEL n
-DYNAMIC-BUFFER CONN-RESULT-FORMAT n
+\ A connection's record. `pending` is the result slot of the statement in
+\ flight; `armed` counts the statements the connection has armed, which tells
+\ CANCEL its statement from the owner's next. `exchange` is the exchange's tag:
+\ another task's CANCEL reads it, so it is read and written atomically, and
+\ NOTICE reads it through the address libpq hands it; a zeroed record reads
+\ `closed`. `cancel` is the PGcancelConn CANCEL dispatches through, never the
+\ PGconn, 0 when there is none; CANCEL-BUSY marks a dispatch, which libpq's
+\ aligned allocations never set.
+STRUCTURE conn-row DERIVE addr
+   FIELD pg ^u8
+   FIELD gen n
+   FIELD live n
+   FIELD owner n
+   FIELD tx n
+   FIELD param-n n
+   FIELD arena ^u8
+   FIELD arena-cap n
+   FIELD arena-u n
+   FIELD last-result ^u8
+   FIELD pending n
+   FIELD armed n
+   FIELD exchange n
+   FIELD params ^param
+   FIELD param-cap n
+   FIELD bound n
+   FIELD copy-row ^u8
+   FIELD cancel n
+   FIELD result-format n
+   BUFFER verb VERB-CAP
+;STRUCTURE
 
-DYNAMIC-BUFFER RES-PG ^u8
-DYNAMIC-BUFFER RES-GEN n
-DYNAMIC-BUFFER RES-LIVE n
-DYNAMIC-BUFFER RES-OWNER n
-DYNAMIC-BUFFER RES-CONN n
-DYNAMIC-BUFFER RES-OUTER n
-DYNAMIC-BUFFER RES-SCOPED n
-DYNAMIC-BUFFER RES-ROWS n
-DYNAMIC-BUFFER RES-COLS n
+STRUCTURE res-row DERIVE addr
+   FIELD pg ^u8
+   FIELD gen n
+   FIELD live n
+   FIELD owner n
+   FIELD conn n
+   FIELD outer n
+   FIELD scoped n
+   FIELD rows n
+   FIELD cols n
+;STRUCTURE
+
+REG-CHUNK-BYTES CELL - CONN-ROW-BYTES / constant CONN-CHUNK-N
+REG-CHUNK-BYTES CELL - RES-ROW-BYTES / constant RES-CHUNK-N
+
+CAST: N>CONN-ROW ( n -- ^conn-row )
+CAST: N>RES-ROW ( n -- ^res-row )
+CAST: N>LINK ( n -- ^n )
+
+: CHUNK-NEXT ( n -- n ) N>LINK atomic@ ;
+
+: NTH-CHUNK ( n n -- n ) {: k:n :}
+   k 0 ?do CHUNK-NEXT loop ;
+
+: CONN-ROW-IN ( n n -- ^conn-row ) {: c:n i:n :}
+   c CELL + i CONN-ROW-BYTES * + N>CONN-ROW ;
+
+: RES-ROW-IN ( n n -- ^res-row ) {: c:n i:n :}
+   c CELL + i RES-ROW-BYTES * + N>RES-ROW ;
+
+\ A slot's record; the slot is below its chain's capacity.
+: CONN-ROW ( n -- ^conn-row ) {: slot:n :}
+   CONN-CHUNKS atomic@ slot CONN-CHUNK-N / NTH-CHUNK
+   slot CONN-CHUNK-N mod CONN-ROW-IN ;
+
+: RES-ROW ( n -- ^res-row ) {: slot:n :}
+   RES-CHUNKS atomic@ slot RES-CHUNK-N / NTH-CHUNK
+   slot RES-CHUNK-N mod RES-ROW-IN ;
+
+: CONN-PG ( n -- ^^u8 ) CONN-ROW CONN-ROW-PG ;
+: CONN-GEN ( n -- ^n ) CONN-ROW CONN-ROW-GEN ;
+: CONN-LIVE ( n -- ^n ) CONN-ROW CONN-ROW-LIVE ;
+: CONN-OWNER ( n -- ^n ) CONN-ROW CONN-ROW-OWNER ;
+: CONN-TX ( n -- ^n ) CONN-ROW CONN-ROW-TX ;
+: CONN-PARAM-N ( n -- ^n ) CONN-ROW CONN-ROW-PARAM-N ;
+: CONN-ARENA ( n -- ^^u8 ) CONN-ROW CONN-ROW-ARENA ;
+: CONN-ARENA-CAP ( n -- ^n ) CONN-ROW CONN-ROW-ARENA-CAP ;
+: CONN-ARENA-U ( n -- ^n ) CONN-ROW CONN-ROW-ARENA-U ;
+: CONN-LAST-RESULT ( n -- ^^u8 ) CONN-ROW CONN-ROW-LAST-RESULT ;
+: CONN-PENDING ( n -- ^n ) CONN-ROW CONN-ROW-PENDING ;
+: CONN-ARMED ( n -- ^n ) CONN-ROW CONN-ROW-ARMED ;
+: CONN-EXCHANGE ( n -- ^n ) CONN-ROW CONN-ROW-EXCHANGE ;
+: CONN-PARAMS ( n -- ^^param ) CONN-ROW CONN-ROW-PARAMS ;
+: CONN-PARAM-CAP ( n -- ^n ) CONN-ROW CONN-ROW-PARAM-CAP ;
+: CONN-BOUND ( n -- ^n ) CONN-ROW CONN-ROW-BOUND ;
+: CONN-COPY-ROW ( n -- ^^u8 ) CONN-ROW CONN-ROW-COPY-ROW ;
+: CONN-CANCEL ( n -- ^n ) CONN-ROW CONN-ROW-CANCEL ;
+: CONN-RESULT-FORMAT ( n -- ^n ) CONN-ROW CONN-ROW-RESULT-FORMAT ;
+
+: RES-PG ( n -- ^^u8 ) RES-ROW RES-ROW-PG ;
+: RES-GEN ( n -- ^n ) RES-ROW RES-ROW-GEN ;
+: RES-LIVE ( n -- ^n ) RES-ROW RES-ROW-LIVE ;
+: RES-OWNER ( n -- ^n ) RES-ROW RES-ROW-OWNER ;
+: RES-CONN ( n -- ^n ) RES-ROW RES-ROW-CONN ;
+: RES-OUTER ( n -- ^n ) RES-ROW RES-ROW-OUTER ;
+: RES-SCOPED ( n -- ^n ) RES-ROW RES-ROW-SCOPED ;
+: RES-ROWS ( n -- ^n ) RES-ROW RES-ROW-ROWS ;
+: RES-COLS ( n -- ^n ) RES-ROW RES-ROW-COLS ;
 
 variable GENERATION
-SCRATCH-VARIABLE CONFIG-MUTEX
+SCRATCH-VARIABLE GROW-MUTEX
 \ The packed handle of the running task's innermost result scope.
 TASK:+USER SCOPE-HEAD n
 \ The packed handle of the attempt CONNECT waits on, 0 when none. Its cleanup
@@ -245,9 +319,12 @@ TASK:+USER REJECTED-TEXT ^VEC:vector<u8>
 \ Nonzero while ROLLBACK's statement runs: nothing then changes REJECTED-TEXT,
 \ so it stays as the failure being rolled back left it.
 TASK:+USER REJECTED-HOLD n
+\ The SQLSTATE of the task's last connect the server rejected, its five bytes
+\ little-endian in a cell; 0 for none, or for a rejection libpq made.
+TASK:+USER REJECTED-STATE n
 
-: CONN-CAP ( -- n ) CONN-CAPACITY @ ;
-: RESULT-CAP ( -- n ) RESULT-CAPACITY @ ;
+: CONN-CAP ( -- n ) CONN-CAPACITY atomic@ ;
+: RESULT-CAP ( -- n ) RESULT-CAPACITY atomic@ ;
 
 
 \ Every pointer is `^u8`, passed back or read at the width libpq states.
@@ -265,6 +342,7 @@ FUNCTION: LIB-SET-NONBLOCKING PQsetnonblocking ( ^u8 n -- i32 ) ;FUNCTION
 FUNCTION: LIB-SOCKET PQsocket ( ^u8 -- i32 ) ;FUNCTION
 FUNCTION: LIB-ERROR-MESSAGE PQerrorMessage ( ^u8 -- ^u8 ) ;FUNCTION
 FUNCTION: LIB-FINISH PQfinish ( ^u8 -- ) ;FUNCTION
+FUNCTION: LIB-SET-ERROR-VERBOSITY PQsetErrorVerbosity ( ^u8 n -- i32 ) ;FUNCTION
 FUNCTION: LIB-SET-NOTICE-PROCESSOR PQsetNoticeProcessor
    ( ^u8 n ^u8 -- n ) ;FUNCTION
 FUNCTION: LIB-CANCEL-CREATE PQcancelCreate ( ^u8 -- ^u8 ) ;FUNCTION
@@ -325,7 +403,6 @@ FUNCTION: LIB-PUT-COPY-DATA PQputCopyData ( ^u8 str -- i32 ) ;FUNCTION
 
 
 : CONN-CHECK ( n -- ) {: slot:n :}
-   CONFIGURED @ 0= if E-HANDLE throw then
    slot 0 < if E-HANDLE throw then
    slot CONN-CAP >= if E-HANDLE throw then ;
 
@@ -499,7 +576,8 @@ FSM:DEFINE EXCHANGE ( exchange-event ) exchange exchange-event
 : FORMAT@ ( n -- n ) {: slot:n :}   slot CONN-CHECK slot CONN-RESULT-FORMAT @ ;
 : FORMAT! ( n n -- ) {: v:n slot:n :}   slot CONN-CHECK v slot CONN-RESULT-FORMAT ! ;
 
-: VERB-BUF ( n -- ^u8 ) {: slot:n :}   slot CONN-CHECK 0 CONN-VERB BYTE-VIEW slot VERB-CAP * + ;
+: VERB-BUF ( n -- ^u8 ) {: slot:n :}
+   slot CONN-CHECK slot CONN-ROW CONN-ROW-VERB SPAN:$ STR:DATA ;
 
 : PARAM-CHECK ( n n -- ) {: slot:n idx:n :}
    idx 0 < if E-CAPACITY throw then
@@ -512,7 +590,6 @@ FSM:DEFINE EXCHANGE ( exchange-event ) exchange exchange-event
 
 
 : RES-CHECK ( n -- ) {: slot:n :}
-   CONFIGURED @ 0= if E-CLEARED throw then
    slot 0 < if E-HANDLE throw then
    slot RESULT-CAP >= if E-HANDLE throw then ;
 
@@ -848,7 +925,6 @@ FSM:DEFINE EXCHANGE ( exchange-event ) exchange exchange-event
 \ The slot a handle names while its connection lives, whatever task owns it;
 \ NO-CONN for a closed connection or a handle no CONNECT-START made.
 : NAMED-SLOT ( connection -- n ) {: handle:connection :}
-   CONFIGURED @ 0= if NO-CONN exit then
    handle CONNECTION>N {: raw:n :}
    raw HANDLE-STRIDE < if NO-CONN exit then
    raw HANDLE-SLOT {: slot:n :}
@@ -876,96 +952,84 @@ FSM:DEFINE EXCHANGE ( exchange-event ) exchange exchange-event
 \ compare-and-swap on its live cell, never by a read-then-write a second task
 \ could interleave with. The claim is what publishes the slot as taken; the
 \ owner fills the rest afterwards; until it sets the generation no handle
-\ matches the slot.
-: CLAIM-CONN-SLOT ( -- n )
-   CONN-CAP 0 ?do
-      0 1 i CONN-LIVE-CELL atomic-cas 0= if i unloop exit then
+\ matches the slot. With every record taken the claimer adds a chunk; two
+\ claimers adding at once add two.
+: CLAIM-CONN-IN ( n n -- n ) {: c:n base:n :}
+   CONN-CHUNK-N 0 ?do
+      0 1 c i CONN-ROW-IN CONN-ROW-LIVE atomic-cas 0= if
+         base i + unloop exit
+      then
    loop
-   E-CAPACITY throw ;
+   -1 ;
+
+
+: CLAIM-RES-IN ( n n -- n ) {: c:n base:n :}
+   RES-CHUNK-N 0 ?do
+      0 1 c i RES-ROW-IN RES-ROW-LIVE atomic-cas 0= if
+         base i + unloop exit
+      then
+   loop
+   -1 ;
+
+
+: GROW-LOCK ( -- ) begin 0 1 GROW-MUTEX atomic-cas 0= until ;
+: GROW-UNLOCK ( -- ) 0 GROW-MUTEX atomic! ;
+
+
+\ A just-forked child frees the lock first: it inherits a growth another task
+\ was in, so its own would wait for ever.
+: REGISTER-CHILD-RESET ( -- )
+   [: GROW-UNLOCK ;] FORK-CHILD:REGISTER ;
+REGISTER-CHILD-RESET
+
+
+\ A chunk's mapping is zero-filled: its records read free.
+: NEW-CHUNK ( -- n )
+   REG-CHUNK-BYTES MEM:BYTES-ALLOC-LEN MEM:ALLOC-BYTES drop FFI:>CELL ;
+
+
+\ Links chunk c at the tail under the lock, mapped outside it; the capacity
+\ grows after the link, so a slot below it always reaches its chunk.
+: CONN-GROW ( -- )
+   NEW-CHUNK {: c:n :}
+   GROW-LOCK
+   CONN-TAIL @ 0= if c CONN-CHUNKS atomic! else c CONN-TAIL @ N>LINK atomic! then
+   c CONN-TAIL !
+   CONN-CAP CONN-CHUNK-N + CONN-CAPACITY atomic!
+   GROW-UNLOCK ;
+
+
+\ A free result record reads NO-CONN before its chunk is linked.
+: RES-GROW ( -- )
+   NEW-CHUNK {: c:n :}
+   RES-CHUNK-N 0 ?do NO-CONN c i RES-ROW-IN RES-ROW-CONN ! loop
+   GROW-LOCK
+   RES-TAIL @ 0= if c RES-CHUNKS atomic! else c RES-TAIL @ N>LINK atomic! then
+   c RES-TAIL !
+   RESULT-CAP RES-CHUNK-N + RESULT-CAPACITY atomic!
+   GROW-UNLOCK ;
+
+
+: CLAIM-CONN-SLOT ( -- n )
+   begin
+      CONN-CHUNKS atomic@ 0
+      begin over 0<> while
+         2dup CLAIM-CONN-IN dup 0 >= if nip nip exit then drop
+         CONN-CHUNK-N + swap CHUNK-NEXT swap
+      repeat
+      2drop CONN-GROW
+   again ;
 
 
 : CLAIM-RES-SLOT ( -- n )
-   RESULT-CAP 0 ?do
-      0 1 i RES-LIVE-CELL atomic-cas 0= if i unloop exit then
-   loop
-   E-CAPACITY throw ;
-
-
-\ Only a registry CONFIGURE published holds mappings: a partial reserve made none.
-: RELEASE-CONN-MAPPINGS ( -- )
-   CONFIGURED @ 0= if exit then
-   CONN-CAP 0 ?do i PARAMS-RELEASE loop ;
-
-
-\ DYNAMIC-BUFFER owns allocation, bounds and release, including cleanup after a
-\ partially completed reserve.
-: RELEASE-REGISTRY ( -- )
-   RELEASE-CONN-MAPPINGS
-   CONN-PG-RELEASE
-   CONN-GEN-RELEASE
-   CONN-LIVE-RELEASE
-   CONN-OWNER-RELEASE
-   CONN-TX-RELEASE
-   CONN-PARAM-N-RELEASE
-   CONN-ARENA-RELEASE
-   CONN-ARENA-CAP-RELEASE
-   CONN-ARENA-U-RELEASE
-   CONN-LAST-RESULT-RELEASE
-   CONN-PENDING-RELEASE
-   CONN-ARMED-RELEASE
-   CONN-EXCHANGE-RELEASE
-   CONN-PARAMS-RELEASE
-   CONN-PARAM-CAP-RELEASE
-   CONN-VERB-RELEASE
-   CONN-BOUND-RELEASE
-   CONN-COPY-ROW-RELEASE
-   CONN-CANCEL-RELEASE
-   CONN-RESULT-FORMAT-RELEASE
-   RES-PG-RELEASE
-   RES-GEN-RELEASE
-   RES-LIVE-RELEASE
-   RES-OWNER-RELEASE
-   RES-CONN-RELEASE
-   RES-OUTER-RELEASE
-   RES-SCOPED-RELEASE
-   RES-ROWS-RELEASE
-   RES-COLS-RELEASE
-   0 CONN-CAPACITY !
-   0 RESULT-CAPACITY !
-   0 CONFIGURED ! ;
-
-
-: ALLOC-REGISTRY ( -- )
-   CONN-CAP CONN-PG-RESERVE
-   CONN-CAP CONN-GEN-RESERVE
-   CONN-CAP CONN-LIVE-RESERVE
-   CONN-CAP CONN-OWNER-RESERVE
-   CONN-CAP CONN-TX-RESERVE
-   CONN-CAP CONN-PARAM-N-RESERVE
-   CONN-CAP CONN-ARENA-RESERVE
-   CONN-CAP CONN-ARENA-CAP-RESERVE
-   CONN-CAP CONN-ARENA-U-RESERVE
-   CONN-CAP CONN-LAST-RESULT-RESERVE
-   CONN-CAP CONN-PENDING-RESERVE
-   CONN-CAP CONN-ARMED-RESERVE
-   CONN-CAP CONN-EXCHANGE-RESERVE
-   CONN-CAP CONN-PARAMS-RESERVE
-   CONN-CAP CONN-PARAM-CAP-RESERVE
-   CONN-CAP VERB-CAP * CELL / CONN-VERB-RESERVE
-   CONN-CAP CONN-BOUND-RESERVE
-   CONN-CAP CONN-COPY-ROW-RESERVE
-   CONN-CAP CONN-CANCEL-RESERVE
-   CONN-CAP CONN-RESULT-FORMAT-RESERVE
-   RESULT-CAP RES-PG-RESERVE
-   RESULT-CAP RES-GEN-RESERVE
-   RESULT-CAP RES-LIVE-RESERVE
-   RESULT-CAP RES-OWNER-RESERVE
-   RESULT-CAP RES-CONN-RESERVE
-   RESULT-CAP RES-OUTER-RESERVE
-   RESULT-CAP RES-SCOPED-RESERVE
-   RESULT-CAP RES-ROWS-RESERVE
-   RESULT-CAP RES-COLS-RESERVE
-   RESULT-CAP 0 ?do NO-CONN i RES-CONN ! loop ;
+   begin
+      RES-CHUNKS atomic@ 0
+      begin over 0<> while
+         2dup CLAIM-RES-IN dup 0 >= if nip nip exit then drop
+         RES-CHUNK-N + swap CHUNK-NEXT swap
+      repeat
+      2drop RES-GROW
+   again ;
 
 
 : FIELD$ ( ^u8 -- str ) {: p :}
@@ -1054,30 +1118,6 @@ CAST: N>CANCEL ( n -- ^u8 )
    cancel LIB-CANCEL-FINISH
    code 0<> if code throw then
    slot ;
-
-
-: CONFIGURE-REGISTRY ( n n -- )
-   {: conns:n results:n :}
-   conns 0 <= results 0 <= or if E-CAPACITY throw then
-   conns HANDLE-STRIDE >= results HANDLE-STRIDE >= or if E-CAPACITY throw then
-   CONFIGURED @ 0<> if
-      conns CONN-CAP = results RESULT-CAP = and if exit then
-      E-CAPACITY throw
-   then
-   conns CONN-CAPACITY !
-   results RESULT-CAPACITY !
-   [: ALLOC-REGISTRY ;] catch {: code:n :}
-   code 0<> if RELEASE-REGISTRY code throw then
-   1 CONFIGURED ! ;
-
-: CONFIG-LOCK ( -- ) begin 0 1 CONFIG-MUTEX atomic-cas 0= until ;
-: CONFIG-UNLOCK ( -- ) 0 CONFIG-MUTEX atomic! ;
-
-\ A just-forked child frees the lock first: it inherits a CONFIGURE another
-\ task was in, so its own CONFIGURE would wait for ever.
-: REGISTER-CHILD-RESET ( -- )
-   [: CONFIG-UNLOCK ;] FORK-CHILD:REGISTER ;
-REGISTER-CHILD-RESET
 
 
 \ The owner is stored before the generation a handle must match (CONN-GEN!), so
@@ -1193,6 +1233,7 @@ $7FFFFFFF constant NOTICE-MAX
 \ Empties the record, unless held. Every word that starts an exchange but CLOSE
 \ runs it before it can throw; COMMIT first checks its handle and transaction.
 : OP-START ( -- )
+   0 REJECTED-STATE !
    REJECTED-HOLD @ 0<> if exit then
    REJECTED-TEXT @ NULL-PTR = if exit then
    REJECTED-TEXT @ 0 VEC:RESIZE ;
@@ -1301,6 +1342,27 @@ CALLBACK: NOTICE ( ^u8 ^u8 -- ) ;CALLBACK
    CONN-PG@ LIB-ERROR-MESSAGE FIELD$ ;
 
 
+\ A verbose report puts a server's SQLSTATE between its severity's ":  " and
+\ ": "; the last one in a text is its last attempt's.
+: STATE-BYTE? ( u8 -- bool ) {: c:u8 :}
+   c $30 >= c $39 <= and  c $41 >= c $5A <= and  or ;
+
+: STATE-AT ( str n -- n ) {: s:str at:n :}
+   at 10 + s STR:LEN > if 0 exit then
+   s STR:DATA at + {: p :}
+   p c@ $3A <> p 1 + c@ $20 <> or p 2 + c@ $20 <> or if 0 exit then
+   p 8 + c@ $3A <> p 9 + c@ $20 <> or if 0 exit then
+   0  5 0 ?do
+      p 3 + i + c@ dup STATE-BYTE? 0= if 2drop 0 unloop exit then
+      i 8 * lshift or
+   loop ;
+
+: SQLSTATE-IN ( str -- n ) {: s:str :}
+   0  s STR:LEN 0 ?do
+      s i STATE-AT dup 0<> if nip else drop then
+   loop ;
+
+
 \ PQerrorMessage points into the PGconn FINISH-SLOT finishes, so the text is
 \ copied first; a copy that throws still closes the slot.
 : KEEP-REJECTION ( n -- n )
@@ -1312,6 +1374,7 @@ CALLBACK: NOTICE ( ^u8 ^u8 -- ) ;CALLBACK
    slot ['] KEEP-REJECTION catch nip {: code:n :}
    slot CLOSE-SLOT drop
    code 0<> if code throw then
+   REJECTED-TEXT @ VEC:BYTES SQLSTATE-IN REJECTED-STATE !
    REJECTED-TEXT @ VEC:BYTES PG-PROGRESS:REJECTED ;
 
 
@@ -1388,6 +1451,7 @@ CALLBACK: NOTICE ( ^u8 ^u8 -- ) ;CALLBACK
    status PGRES-POLLING-READING = if slot AIO:READABLE WAITING exit then
    status PGRES-POLLING-WRITING = if slot AIO:WRITABLE WAITING exit then
    status PGRES-POLLING-OK = if
+      slot CONN-PG@ ERRORS-DEFAULT LIB-SET-ERROR-VERBOSITY drop
       slot CANCEL-MAKE
       construct exchange-event connected slot MOVE-EXCHANGE
       slot CONN-HANDLE PG-PROGRESS:CONNECTED exit
@@ -1964,10 +2028,8 @@ CALLBACK: NOTICE ( ^u8 ^u8 -- ) ;CALLBACK
 
 public
 
-\ CONFIGURE sizes the registry, connections then live results, before CONNECT.
-\ Repeating it is harmless; a different one is E-CAPACITY while the process lives.
-: CONFIGURE ( n n -- )
-   CONFIG-LOCK [: CONFIGURE-REGISTRY ;] [: CONFIG-UNLOCK ;] finally ;
+\ CONFIGURE bounds nothing: the registry grows as connections and results open.
+: CONFIGURE ( n n -- ) 2drop ;
 
 \ CONNECT-START hands back an attempt owned by the calling task. An attempt
 \ libpq rejects at once is rejected at the first POLL or AWAIT. A rejection's
@@ -1996,6 +2058,8 @@ public
    \ PQconnectStartParams reads nothing: no notice comes before the processor.
    pg proc slot CONN-EXCHANGE BYTE-VIEW LIB-SET-NOTICE-PROCESSOR drop
    pg slot CONN-PG!
+   \ Verbose while connecting, so a rejection's text states its SQLSTATE.
+   pg ERRORS-VERBOSE LIB-SET-ERROR-VERBOSITY drop
    pg LIB-STATUS CONNECTION-BAD <> if
       pg 1 LIB-SET-NONBLOCKING 0<> if
          slot ABANDON-SLOT
@@ -2016,9 +2080,8 @@ public
 
 \ A task retaining a CONNECT-START handle may need to clean it up after AWAIT
 \ or POLL retired it internally. Check the registry before reading a slot: a
-\ process that has not configured it has no buffers.
+\ slot past its capacity has no record.
 : LIVE? ( connection -- bool ) {: handle:connection :}
-   CONFIGURED @ 0= if false exit then
    handle CONNECTION>N {: raw:n :}
    raw HANDLE-STRIDE < if false exit then
    raw HANDLE-SLOT {: slot:n :}
