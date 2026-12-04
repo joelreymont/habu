@@ -607,3 +607,45 @@ drained; End and StopReap closing without the CAS on `live` violate
 ClosedOnce; StopCall reading the count of started tasks, before the listener
 has left, violates NoAcceptAfterStop; the listener freeing a task before it
 joins it violates JoinFree.
+
+## WsSocket
+
+`WsSocket.tla` models WebSocket handler calls running on each socket's own
+connection task (`src/lib/net/ws.f`), with WS's one I/O task, a sender, the
+peer, ACCEPT, and START and STOP. ACCEPT, on the connection's task, reserves
+the first free slot, opens it and queues `opened` in the slot's one row, or
+gives the slot back while WS stops. The task then loops: under LOCK it ends
+once its slot has been retired or it was halted, takes the queued row,
+copying the slot's handler, argument and message, or else waits, and it
+re-checks after every wait. The I/O task queues a message, or `closed` once
+the socket is closed and no call is out, under LOCK and then wakes the
+task; it reads no more from a socket whose call is out. A sender closes
+through a handle it holds at any time, and the peer sends, closes or is
+lost at any time. STOP sends 1001, waits for the I/O task to leave, kills
+it at the deadline, waits for handshakes and calls, and drops each row
+still queued; HTTP:STOP halts a task left once WS has stopped. It proves
+that `opened` is a socket's first call and its only one; that messages are
+told in the order read, one call at a time; that `closed` is told at most
+once, last, and is told to every closed socket unless its STOP passed the
+deadline; that a slot is retired once and never with a call running; that a
+stale handle reaches no later socket, by a send or by a socket task running
+another socket's call; that a run holds only its own sockets, so START waits
+while a call is out; and that no wake is lost: a queued row is run or its
+socket retired. A socket's task, the I/O task's own steps, a closing
+socket's timer and a claimed START or STOP are weakly fair; a connection's
+arrival, the peer, the sender, a halt and STOP's deadline are not. The
+bounds are two sockets, two messages each and one restart.
+
+Check it from the repository root:
+
+```sh
+tlc -workers auto -metadir /tmp/habu-tlc -config spec/WsSocket.cfg spec/WsSocket.tla
+```
+
+A pass ends "Model checking completed. No error has been found."
+
+Two mutants must fail: the I/O task waking the socket's task before it
+queues the row violates NoLostWake, the task taking that wake, waiting
+again, and the row then staying queued; the task reading the row outside
+LOCK, before it takes the row, violates OpenedFirst, `opened` copied again
+for the message queued after it.
