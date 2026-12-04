@@ -798,7 +798,7 @@ LOCSHOW-INSTALL
    ctl CTL-THROW and 0=  ctl XFER-DMASK ctl XFER-RMASK or 0 <>  and IF 1 RQM ! THEN
    ctl 0 CTL-FLAG-TAG
    ctl CTL-THROWS-TAG
-   63 2 ?do
+   64 2 ?do
       i CTL-INTRINSIC-SHIFT = IF ctl CTL-INTRINSIC-TAG THEN
       ctl i CTL-FLAG-TAG
    loop
@@ -1162,6 +1162,7 @@ variable MDV-I   variable MDV-F
       MD-CALLBACK-NOT-GENERIC of s" E-CALLBACK-NOT-GENERIC" endof
       MD-SCOPED-TICK  of s" E-UNSAFE" endof
       MD-DOES-UNMADE  of s" E-DOES-UNCREATED" endof
+      MD-DOES-ENTRY   of s" E-ENTRY-AT-LOAD" endof
       MD-NO-LOOP      of s" E-NO-LOOP" endof
       MD-LOOP-CARRIED of s" E-LOOP-CARRIED" endof
       MD-LOOP-NARROWED of s" E-LOOP-CARRIED" endof
@@ -1524,6 +1525,7 @@ variable MDV-I   variable MDV-F
       MD-UNLOOP-JOIN  of s" paths disagree on `unloop`" endof
       MD-CF-OPEN      of s" ends with a structure open" endof
       MD-DOES-UNMADE  of s" `does>` needs a word this definition creates" endof
+      MD-DOES-ENTRY   of s" ends a clause that may run the entry" endof
       MD-RECURSE-SIG  of s" no effect to call" endof
       MD-RECURSE-DOES of s" inside a `does>` clause" endof
       MD-IF-DEPTH     of s" arm ends at another depth" endof
@@ -1683,8 +1685,16 @@ variable MDV-I   variable MDV-F
    IF TYPE-MEMBER-COUNTS EXIT THEN
    MDIAG @ MD-EFFECT-DEPTH = IF DEPTH-COUNTS THEN ;
 
+: IMM-WHY ( str -- n ) {: t:str :}
+   t  t CHECKER-FIND-ACTIVE-SYM IMM-READS ;
+
+: ENTRY-TOK? ( str -- bool )
+   CHECKER-FIND-ACTIVE-SYM CHECKER-SYM-SOURCE CK-ENTRY-SYM @ = ;
+
+: PIN-TOK$ ( -- str ) FAILTK FAILTU @ >str ;
 
 : IMM-CODE$ ( -- str )
+   PIN-TOK$ IMM-WHY IMM-ENTRY = IF s" E-ENTRY-AT-LOAD" EXIT THEN
    s" E-UNMODELED-IMMEDIATE" ;
 
 
@@ -1784,7 +1794,6 @@ variable MDV-I   variable MDV-F
    DIAG-TOKEN
    DKIND RF-SIG =  SGBAD-LOCAL @ 0 <>  and IF LOC-REJECTED$ THEN ;
 
-: PIN-TOK$ ( -- str ) FAILTK FAILTU @ >str ;
 : TOK-SPAN ( -- ) PIN-TOK$ CODE-SPAN ;
 \ The pin is the closer of a body that walked no token.
 : CLOSER-PINNED? ( -- bool )
@@ -2059,6 +2068,11 @@ PTR-VARIABLE DOES-NA   variable DOES-NU
       s"  cells `catch` left stale: a throw path of the caught body may have overwritten them" EMIT-STR
       EXIT
    THEN
+   MDIAG @ MD-DOES-ENTRY = IF
+      s" the `does>` clause of `" EMIT-STR  DOES-NA @ DOES-NU @ >str EMIT-STR
+      s" ` may run the entry `" EMIT-STR  CK-ENTRY-A @ CK-ENTRY-U @ >str EMIT-STR
+      s" `" EMIT-STR EXIT
+   THEN
    MDIAG @ MD-SCOPED-TICK =  MDIAG @ MD-IS-UNKNOWN = or  MDIAG @ MD-IS-NOT-DEFER = or
    MDIAG @ MD-LOCAL-STRAY = or  MDIAG @ MD-ROW-CYCLE = or
    IF TOK-SPAN THEN
@@ -2106,13 +2120,16 @@ PTR-VARIABLE DOES-NA   variable DOES-NU
    s" name a word defined with `:` … `;` that uses " EMIT-STR
    t CODE-SPAN ;
 
-\ Why a body does not admit immediate t: IMM-READS of its binding.
-: IMM-WHY ( str -- n ) {: t:str :}
-   t  t CHECKER-FIND-ACTIVE-SYM IMM-READS ;
-
 : IMM-MESSAGE ( str -- ) {: t:str :}
-   t CODE-SPAN
    t IMM-WHY {: why:n :}
+   why IMM-ENTRY = IF
+      t ENTRY-TOK? IF
+         s" `" EMIT-STR  CK-ENTRY-A @ CK-ENTRY-U @ >str EMIT-STR
+         s" ` is the entry; immediate, it runs while the definition compiles" EMIT-STR
+         EXIT
+      THEN
+   THEN
+   t CODE-SPAN
    why IMM-EFFECT = IF
       s"  runs while the definition compiles, so its effect must be `( -- )`" EMIT-STR EXIT
    THEN
@@ -2122,6 +2139,10 @@ PTR-VARIABLE DOES-NA   variable DOES-NU
    THEN
    why IMM-ROOTS = IF
       s"  runs while the definition compiles and may move the source root" EMIT-STR EXIT
+   THEN
+   why IMM-ENTRY = IF
+      s"  may run the entry `" EMIT-STR  CK-ENTRY-A @ CK-ENTRY-U @ >str EMIT-STR
+      s" ` while the build loads" EMIT-STR EXIT
    THEN
    s"  reads the source after it and no `parses:` row says how many tokens" EMIT-STR ;
 
@@ -2202,7 +2223,9 @@ PTR-VARIABLE DOES-NA   variable DOES-NU
       RF-UNDEF of PIN-TOK$ UNDEF-LABEL endof
       RF-KEYWORD of s" not a word" EMIT-STR endof
       RF-QUAL of s" more than one `:`" EMIT-STR endof
-      RF-IMM of s" unmodeled immediate" EMIT-STR endof
+      RF-IMM of PIN-TOK$ IMM-WHY IMM-ENTRY = IF
+         PIN-TOK$ ENTRY-TOK? IF s" runs the entry" ELSE s" may run the entry" THEN
+         ELSE s" unmodeled immediate" THEN EMIT-STR endof
       RF-CAP of TOP-STEP @ IF s" not callable from checked code"
          ELSE s" not callable from a checked body" THEN EMIT-STR endof
       RF-UNSAFE of s" not allowed in a checked body" EMIT-STR endof
@@ -2562,6 +2585,14 @@ PTR-VARIABLE HOLDER-FIRST
    why IMM-ROOTS = IF
       s" move the root at top level, before the definition" EMIT-STR EXIT
    THEN
+   why IMM-ENTRY = IF
+      t ENTRY-TOK? IF
+         s" drop `immediate` from `" EMIT-STR  CK-ENTRY-A @ CK-ENTRY-U @ >str EMIT-STR
+         s" `" EMIT-STR EXIT
+      THEN
+      s" call it from a word that runs after the build starts the program, "
+      EMIT-STR  s" not from an immediate word" EMIT-STR EXIT
+   THEN
    s" state the count with `parses: " EMIT-STR  t EMIT-STR
    s"  n` after " EMIT-STR  t CODE-SPAN ;
 
@@ -2769,6 +2800,12 @@ PTR-VARIABLE HOLDER-FIRST
       MDIAG @ MD-OFF-STEP = IF OFF-STEP-HELP EXIT THEN
       MDIAG @ MD-MOVED-LINEAR = IF MOVED-LIN-HELP EXIT THEN
       MDIAG @ MD-MEMORY-OPEN = IF MEMORY-OPEN-HELP EXIT THEN
+      MDIAG @ MD-DOES-ENTRY = IF
+         CK-ENTRY-A @ CK-ENTRY-U @ >str {: e:str :}
+         s" a word it creates may run while the build loads; keep `" EMIT-STR  e EMIT-STR
+         s" ` out of the clause and let `" EMIT-STR  e EMIT-STR
+         s" ` call the words it creates" EMIT-STR EXIT
+      THEN
       MDIAG @ MD-FACT-UNSTATED =  MDIAG @ MD-FACT-INPUT = or  MDIAG @ MD-FACT-PASSED = or IF
          FACT-HELP EXIT
       THEN

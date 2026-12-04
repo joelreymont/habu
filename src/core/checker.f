@@ -1552,6 +1552,11 @@ variable FV   0 FV !   \ the next var id FRESH hands out
 1 61 lshift constant CTL-OPAQUE
 \ CTL-MAYDEAD: a call may have no normal continuation, which only the load can tell.
 1 62 lshift constant CTL-MAYDEAD
+\ CTL-ENTRY: a call may run the stated entry, which a build runs at start; no
+\ type states it. Read only while an entry is stated: the start keeps one.
+1 63 lshift constant CTL-ENTRY
+\ The stated entry's name, none when empty, and its global symbol, 0 then.
+PTR-VARIABLE CK-ENTRY-A   variable CK-ENTRY-U   variable CK-ENTRY-SYM
 global
 \ CTL-RENDERS means a call may define words, or open, add to or close a
 \ definition, at run time that no source text spells.
@@ -1571,7 +1576,8 @@ private
 \ CTL-ROOTS means a call may move the source root, so which files later requires
 \ load cannot be known without running it.
 CHECKER-OWNER-ABI:BINDING-ROOTS constant CTL-ROOTS
-CTL-RENDERS CTL-PARSES or CTL-CREATES or CTL-NOMINAL or CTL-ROOTS or CTL-OPAQUE or constant CTL-INHERITED
+CTL-RENDERS CTL-PARSES or CTL-CREATES or CTL-NOMINAL or CTL-ROOTS or CTL-OPAQUE or
+CTL-ENTRY or constant CTL-INHERITED
 \ The facts a quotation type may state after its outputs.
 CTL-RENDERS CTL-PARSES or CTL-CREATES or CTL-NOMINAL or CTL-ROOTS or constant CTL-STATABLE
 
@@ -5438,11 +5444,12 @@ defer U-DRAIN-XT ( n -- )
 \ of the quotations its slot hands it to run; the last of those with a fact it lacks.
 variable KEPT-ROLE   variable KEPT-WANT   variable KEPT-RUN   variable KEPT-RUN-T
 
-\ The stated facts F certainly has and G certainly lacks: only the run can tell an
-\ opaque body's.
+\ The facts F certainly has and G certainly lacks: CTL-ENTRY while an entry is
+\ stated, and the stated ones, which only the run can tell of an opaque body.
 : FACTS-LACKED ( n n -- n ) {: f:n g:n :}
-   f g or CTL-OPAQUE and 0 <> IF 0 EXIT THEN
-   f g invert and CTL-STATABLE and ;
+   CK-ENTRY-U @ 0= IF 0 ELSE f g invert and CTL-ENTRY and THEN {: e:n :}
+   f g or CTL-OPAQUE and 0 <> IF e EXIT THEN
+   f g invert and CTL-STATABLE and e or ;
 
 \ F or G is opaque, so only the run can tell whether they state the same facts.
 : FACTS-LEFT? ( n n -- bool ) {: f:n g:n :}
@@ -5490,6 +5497,10 @@ variable KEPT-ROLE   variable KEPT-WANT   variable KEPT-RUN   variable KEPT-RUN-
    UOK @ IF HOLD-ESCAPE? IF upos CUR-UPOS !  got want U-FAIL  -1 TAIL-HIT ! THEN THEN
    has want Q>FACTS FACTS-LACKED {: lack:n :}
    keeps NS-LEFT =  lack 0 <>  has CTL-OPAQUE and 0 <>  or  and {: left:bool :}
+   \ No type states the entry: a body keeping a quotation whose type lacks it is
+   \ charged with it, as a call would be, and fails on the other facts only.
+   kept left 0= and  lack CTL-ENTRY and 0 <> and {: entry:bool :}
+   lack CTL-ENTRY invert and {: stated:n :}
    \ Only the run can tell a fact of a body the check left.
    kept  has want Q>FACTS KEPT-LEFT? and
    inv  has want Q>FACTS FACTS-LEFT? and  or {: opaque:bool :}
@@ -5497,17 +5508,18 @@ variable KEPT-ROLE   variable KEPT-WANT   variable KEPT-RUN   variable KEPT-RUN-
       inv IF
          has want Q>FACTS FACTS-LACKED  want Q>FACTS has FACTS-LACKED  or 0 <> IF got want U-FAIL THEN
       THEN
-      kept left 0= and  lack 0 <> and IF
+      kept left 0= and  stated 0 <> and IF
          role ROLE-NEG and 0 <> {: input:bool :}
-         input IF want ELSE got Q>FACTS lack and 0= IF run-t ELSE 0 THEN THEN FACT-TERM !
+         input IF want ELSE got Q>FACTS stated and 0= IF run-t ELSE 0 THEN THEN FACT-TERM !
          input IF kr0 0 <> IF MD-FACT-INPUT ELSE MD-FACT-PASSED THEN
          ELSE MD-FACT-UNSTATED THEN FACT-KIND !
-         has got Q-FACTS!  lack FACT-HIT !  got want U-FAIL
+         has got Q-FACTS!  stated FACT-HIT !  got want U-FAIL
       THEN
    THEN
    \ Facts are not trailed: a rolled-back trial can only add facts.
    TAIL-HIT @ UOK @ 0= or IF mark TRAIL-UNWIND ELSE
       left opaque or IF DW-QUOT LEFT-CALL! ELSE kept IF has got Q-FACTS! THEN THEN
+      entry IF INHSET @ CTL-ENTRY or INHSET ! THEN
       handed IF
          got Q>FACTS KEPT-RUN @ or KEPT-RUN !
          got Q>FACTS CTL-STATABLE and KEPT-WANT @ invert and 0 <> IF got KEPT-RUN-T ! THEN
@@ -6193,6 +6205,7 @@ private
 116 constant MD-TYPE-WIDTH   \ its width is open
 117 constant MD-TYPE-SCOPE   \ it is open in a scope
 118 constant MD-TYPE-MEMBER  \ a member it holds by value names a variable other than its first outside a pointer
+120 constant MD-DOES-ENTRY   \ a does> clause may run the stated entry, so a word it creates may run it at build time
 48 constant MD-LOOP-DEPTH    \ a loop's back edge or leave holds another data depth than its start (CF-CARRIED=)
 49 constant MD-LOOP-RDEPTH   \ a loop's back edge or leave holds another return depth than its start (CF-CARRIED=)
 50 constant MD-LOOP-CARRIED  \ a loop's back edge or leave carries a cell whose lineage differs or whose proof does not carry the entry's (CP-CARRIES?), at the same depths (CF-CARRIED=)
@@ -6596,8 +6609,9 @@ $FFFFFFFFFFFF constant XMASK-ALL         \ every window cell intact
 $FFFFF constant XFER-MASK-ALL
 20 constant XFER-DMASK-SHIFT
 40 constant XFER-RMASK-SHIFT
-\ the control flags, the defer bit, CTL-NAMES, CTL-GENERATES, CTL-ROOTS, CTL-OPAQUE and CTL-MAYDEAD
-$7FFFF 1 60 lshift or 1 61 lshift or 1 62 lshift or constant XFER-FLAG-MASK
+\ the control flags, the defer bit, CTL-NAMES, CTL-GENERATES, CTL-ROOTS, CTL-OPAQUE,
+\ CTL-MAYDEAD and CTL-ENTRY
+$7FFFF 1 60 lshift or 1 61 lshift or 1 62 lshift or 1 63 lshift or constant XFER-FLAG-MASK
 
 : XFER-PACK ( n n n -- n ) {: flags:n dmask:n rmask:n :}
    flags XFER-FLAG-MASK and
@@ -6629,7 +6643,7 @@ $40 constant CTL-ZERO-FALSE
 
 \ Control word bits: 0-7 and 13-18 flags with 16 the defer bit, 8-12 the INTRINSIC id, 19 the verifier
 \ query's rejected-name mark, 20-39 and 40-59 the intact masks, 60 CTL-ROOTS, 61 CTL-OPAQUE,
-\ 62 CTL-MAYDEAD.
+\ 62 CTL-MAYDEAD, 63 CTL-ENTRY.
 CHECKER-OWNER-ABI:BINDING-ID-SHIFT constant CTL-INTRINSIC-SHIFT
 CHECKER-OWNER-ABI:BINDING-ID-MASK constant CTL-INTRINSIC-MASK
 CTL-CORE-OP CTL-INTRINSIC-MASK or constant CTL-IDENTITY
@@ -6712,11 +6726,12 @@ CHECKER-OWNER-ABI:BINDING-NAMES constant CTL-NAMES
    f CTL-ROOTS = IF s" roots" EXIT THEN
    f CTL-OPAQUE = IF s" opaque" EXIT THEN
    f CTL-MAYDEAD = IF s" may-noret" EXIT THEN
+   f CTL-ENTRY = IF s" entry" EXIT THEN
    s" " ;
 
 : TAG>CTL-FLAG ( str -- n )
    {: s:str :}
-   63 0 ?do
+   64 0 ?do
       i CTL-BIT>TAG$ s STR:= IF 1 i lshift unloop EXIT THEN
    loop
    0 ;
@@ -12264,7 +12279,7 @@ UIX-RESET
          x E-RES Q>DOUT TWALK-DEEPER RECURSE TWALK-SHALLOWER r@ E-WPTR EN.B !
          x E-RES Q>RIN TWALK-DEEPER RECURSE TWALK-SHALLOWER r@ E-WPTR EN.C !
          x E-RES Q>ROUT TWALK-DEEPER RECURSE TWALK-SHALLOWER r@ E-WPTR EN.D !
-         x E-RES Q>FACTS CTL-STATABLE CTL-OPAQUE or and r@ E-WPTR EN.E !
+         x E-RES Q>FACTS CTL-STATABLE CTL-OPAQUE or CTL-ENTRY or and r@ E-WPTR EN.E !
          x E-RES Q>BLOCK TWALK-DEEPER RECURSE TWALK-SHALLOWER r@ E-WPTR EN.I !
          r>
       endof
@@ -17214,7 +17229,7 @@ variable EFFQ-DOUT          \ dout row offset
 : EFF-A@   ( n -- n )   E-PTR EN.A @ ;      \ EN.A field (head term offset)
 : EFF-B@   ( n -- n )   E-PTR EN.B @ ;      \ EN.B field (rest-of-row offset)
 : EFF-C@   ( n -- n )   E-PTR EN.C @ ;      \ EN.C field (on a row cell: width+1; on a quot: rin)
-: EFF-E@   ( n -- n )   E-PTR EN.E @ ;      \ EN.E field (on a param term: hidden slot+1; on a quot: its stated facts and CTL-OPAQUE)
+: EFF-E@   ( n -- n )   E-PTR EN.E @ ;      \ EN.E field (on a param term: hidden slot+1; on a quot: its stated facts, CTL-OPAQUE and CTL-ENTRY)
 
 \ Without it `( option<n> n -- )` and `( a b n -- )` agree on term count, cell
 \ count and every family.
@@ -19163,6 +19178,14 @@ variable NORET-FMEND
 
 : CTL-FLAGS-SYM ( n -- n ) CTL-WORD-SYM XFER-FLAGS ;
 
+\ The CTL-INHERITED facts a call of sym brings: its record's, and CTL-ENTRY when
+\ it or the word it re-exports is the stated entry, whatever word defined it.
+: CTL-INHERITED-SYM ( n -- n ) {: sym:n :}
+   sym CTL-FLAGS-SYM CTL-INHERITED and {: f:n :}
+   CK-ENTRY-SYM @ 0=  sym 0=  or IF f EXIT THEN
+   sym CHECKER-SYM-SOURCE CK-ENTRY-SYM @ = IF f CTL-ENTRY or EXIT THEN
+   f ;
+
 \ A plain scalar is a type no body the load accepts rejects: what a body does with
 \ a type variable rejects only a layout, pointer, callable, atom or linear value.
 : LEFT-TAKES? ( n -- bool )
@@ -19513,12 +19536,12 @@ EXPORT CHECKER-EFFECT-AUTHORITY:ENFORCED?
    REJECTION:KEEP
    0 DEFER-WHY !  0 DEFER-STOP !  NULL-PTR DEFER-NAME-A !  0 DEFER-NAME-U ! ;
 
-\ The body is asserted, never judged, but what running it may do is what its
-\ calls may do, and one bound nowhere may name any word, so it brings them all.
+\ An asserted body may do what its calls may, and a call bound nowhere may name
+\ any word: it brings every inherited fact, CTL-ENTRY only while an entry is stated.
 : CHECKER-VERIFY-REACH ( str str -- )
    {: s:str ns:str :}
-   s CHECKER-RUN-SYM IF CTL-FLAGS-SYM CTL-INHERITED and
-   ELSE drop CTL-INHERITED THEN {: reach:n :}
+   s CHECKER-RUN-SYM IF CTL-INHERITED-SYM
+   ELSE drop CTL-INHERITED  CK-ENTRY-U @ 0= IF CTL-ENTRY invert and THEN THEN {: reach:n :}
    ns CHECKER-RECORD-SYM {: rec:n :}
    rec CTL-WORD-SYM {: ctl:n :}
    ctl XFER-FLAGS {: old:n :}
@@ -24170,6 +24193,7 @@ public
 -2 constant IMM-EFFECT
 -3 constant IMM-WRITES
 -4 constant IMM-UNREAD
+-5 constant IMM-ENTRY
 -6 constant IMM-ROOTS
 private
 
@@ -24179,7 +24203,9 @@ private
    s sym TOK-SYM-IMM? 0= IF IMM-NONE EXIT THEN
    s EFFECT-QUERY 0= IF IMM-EFFECT EXIT THEN
    EFFECT-DIN-N 0 <>  EFFECT-DOUT-N 0 <>  or IF IMM-EFFECT EXIT THEN
-   sym CTL-FLAGS-SYM CTL-INHERITED and {: facts:n :}
+   sym CTL-INHERITED-SYM {: all:n :}
+   CK-ENTRY-U @ 0 <>  all CTL-ENTRY and 0 <>  and IF IMM-ENTRY EXIT THEN
+   all CTL-ENTRY invert and {: facts:n :}
    facts CTL-PARSES CTL-OPAQUE or CTL-ROOTS or invert and 0 <> IF IMM-WRITES EXIT THEN
    facts CTL-ROOTS and 0 <> IF IMM-ROOTS EXIT THEN
    facts 0= IF 0 EXIT THEN
@@ -24840,7 +24866,7 @@ EXPORT CHECKER-TAPE:K-IS
 \ edge, and its cell no CP-NORET: with one `['] WDEAD catch` would certify code `hb` cannot compile.
 : BTICK-EDGE ( n n -- n ) {: q:n sym:n :}
    sym CTL-WORD-SYM {: ctl:n :}
-   ctl CTL-INHERITED and
+   sym CTL-INHERITED-SYM
    ctl XFER-FLAGS CTL-THROW and or  q Q-FACTS!
    ctl XFER-FLAGS CTL-THROW and 0= IF q EXIT THEN
    q

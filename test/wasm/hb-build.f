@@ -447,6 +447,25 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
 
 : NO-MODULE ( -- )  MOD MOD-U @ >str FS:EXISTS? TFALSE ;
 
+\ The build to the name stops with 70 and no module, rejecting the token at the
+\ place with the label, as the program spells it: no `= word:` note.
+: ENTRY-AT-LOAD ( str str str -- )
+   {: name:str at:str label:str :}
+   name BUILD 70 T=
+   s" error[E-ENTRY-AT-LOAD]: a build runs `MAIN` at start; this top-level call would also run it while the build loads" ERR-HAS
+   at ERR-HAS  label ERR-HAS
+   ERR ERR-U @ >str s" = word:" STR:CONTAINS? TFALSE
+   NO-MODULE ;
+
+\ The build to the name stops with 70 and no module, rejecting DEF's does>
+\ clause at the place.
+: DOES-ENTRY ( str str -- ) {: name:str at:str :}
+   name BUILD 70 T=
+   s" error[E-ENTRY-AT-LOAD]: the `does>` clause of `DEF` may run the entry `MAIN`" ERR-HAS
+   at ERR-HAS  s" ^^^^ ends a clause that may run the entry" ERR-HAS
+   s" help: a word it creates may run while the build loads; keep `MAIN` out of the clause and let `MAIN` call the words it creates" ERR-HAS
+   NO-MODULE ;
+
 : REJECTION-CASES ( -- )
    s" : MAIN ( -- ) here drop align ;" s" kernel.f" SOURCE!
    s" kernel words with no routine are each rejected by name with 70 and no module" T-LABEL
@@ -476,6 +495,97 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
    s" no-main.wasm" BUILD 70 T=
    s" error[E-NO-ENTRY]: the program defines no `MAIN`" ERR-HAS
    s" no-main.f" ERR-HAS
+   NO-MODULE
+   S\" : MAIN ( -- ) .\" x\" ;\nMAIN\n" s" run-main.f" SOURCE!
+   s" a top-level call of MAIN is rejected at the call with 70 and no module" T-LABEL
+   s" run-main.wasm" s" run-main.f:2:1" s" ^^^^ runs the entry at build time" ENTRY-AT-LOAD
+   S\" : MAIN ( -- ) .\" x\" ;\n: GO ( -- ) MAIN ;\nGO\n" s" go-main.f" SOURCE!
+   s" a top-level call of a word that calls MAIN is rejected at the call" T-LABEL
+   s" go-main.wasm" s" go-main.f:3:1" s" `GO` may run the entry at build time" ENTRY-AT-LOAD
+   S\" : MAIN ( -- ) .\" x\" ;\n' MAIN execute\n" s" exec-main.f" SOURCE!
+   s" a top-level execute of MAIN's tick is rejected at the execute" T-LABEL
+   s" exec-main.wasm" s" exec-main.f:2:8" s" `execute` may run the entry at build time" ENTRY-AT-LOAD
+   S\" : MAIN ( -- ) .\" x\" ;\n' MAIN catch drop\n" s" catch-main.f" SOURCE!
+   s" a top-level catch of MAIN's tick is rejected at the catch" T-LABEL
+   s" catch-main.wasm" s" catch-main.f:2:8" s" `catch` may run the entry at build time" ENTRY-AT-LOAD
+   S\" : MAIN ( -- ) .\" x\" ;\npackage P\npublic\nEXPORT MAIN\n;package\nP:MAIN\n"
+   s" export-main.f" SOURCE!
+   s" a top-level call of MAIN's re-export is rejected at the call" T-LABEL
+   s" export-main.wasm" s" export-main.f:6:1" s" `P:MAIN` may run the entry at build time" ENTRY-AT-LOAD
+   S\" : MAIN ( -- ) .\" x\" ;\ndefer D ( -- )\n: BIND ( -- ) [: MAIN ;] is D ;\nBIND\nD\n"
+   s" defer-main.f" SOURCE!
+   s" a top-level call of a word that keeps MAIN in a defer is rejected at the call" T-LABEL
+   s" defer-main.wasm" s" defer-main.f:4:1" s" `BIND` may run the entry at build time" ENTRY-AT-LOAD
+   S\" : MAIN ( -- ) .\" x\" ;\nTYPED-VARIABLE H [ -- ]\n: INIT ( -- ) ['] MAIN H ! ;\n: Q ( -- [ -- ] ) ['] MAIN ;\n"
+   s" keep-main.f" SOURCE!
+   s" a body that keeps MAIN in a cell or returns it builds and prints x" T-LABEL
+   s" keep-main.wasm" BUILD 0 T=
+   RAN 0 T=
+   WASM-HARNESS:OUT$ s" x" T$=
+   S\" : MAIN ( -- ) .\" x\" ;\nTYPED-VARIABLE H [ -- ]\n: INIT ( -- ) ['] MAIN H ! ;\nINIT\n"
+   s" init-main.f" SOURCE!
+   s" a top-level call of a word that keeps MAIN in a cell is rejected at the call" T-LABEL
+   s" init-main.wasm" s" init-main.f:4:1" s" `INIT` may run the entry at build time" ENTRY-AT-LOAD
+   S\" : MAIN ( -- ) .\" x\" ;\n: IM ( -- ) MAIN ; immediate\n: F ( -- ) IM ;\n"
+   s" imm-main.f" SOURCE!
+   s" an immediate word that runs MAIN is rejected where a definition calls it" T-LABEL
+   s" imm-main.wasm" BUILD 70 T=
+   s" error[E-ENTRY-AT-LOAD]: `IM` may run the entry `MAIN` while the build loads" ERR-HAS
+   s" imm-main.f:3:12" ERR-HAS  s" ^^ may run the entry" ERR-HAS
+   NO-MODULE
+   S\" : MAIN ( -- ) s\" [main]\" type cr ; immediate\nMAIN\n" s" imm-entry.f" SOURCE!
+   s" a top-level call of an immediate MAIN is rejected at the call" T-LABEL
+   s" imm-entry.wasm" s" imm-entry.f:2:1" s" ^^^^ runs the entry at build time" ENTRY-AT-LOAD
+   S\" : MAIN ( -- ) s\" [main]\" type cr ; immediate\n: F ( -- ) MAIN ;\n"
+   s" imm-entry-call.f" SOURCE!
+   s" an immediate MAIN called inside a definition is rejected at the call" T-LABEL
+   s" imm-entry-call.wasm" BUILD 70 T=
+   s" error[E-ENTRY-AT-LOAD]: `MAIN` is the entry; immediate, it runs while the definition compiles"
+   ERR-HAS
+   s" imm-entry-call.f:2:12" ERR-HAS  s" ^^^^ runs the entry" ERR-HAS
+   s" help: drop `immediate` from `MAIN`" ERR-HAS
+   NO-MODULE
+   S\" : MAIN ( -- ) .\" x\" ;\nTYPED-VARIABLE H [ -- ]\n: INIT ( -- ) [: parse-name drop MAIN ;] H ! ;\n"
+   s" mixed-main.f" SOURCE!
+   s" a kept quotation that runs MAIN and parses is rejected naming parses only" T-LABEL
+   s" mixed-main.wasm" BUILD 70 T=
+   s" error[E-MISMATCH]" ERR-HAS
+   s" mixed-main.f:3:44" ERR-HAS
+   s" help: state `parses` in the type that keeps it, or keep a word without `parses`" ERR-HAS
+   NO-MODULE
+   S\" : MAIN ( -- ) .\" x\" ;\n' MAIN drop\n: GO ( -- ) MAIN ;\n" s" main-ticked.f" SOURCE!
+   s" a tick of MAIN and a body that calls it build and print x" T-LABEL
+   s" main-ticked.wasm" BUILD 0 T=
+   RAN 0 T=
+   WASM-HARNESS:OUT$ s" x" T$=
+   S\" : MAIN ( -- ) .\" x\" ;\n: GO ( -- ) MAIN ;\n" s" warm-a.f" SOURCE!
+   S\" require warm-a.f\n" s" warm-l.f" SOURCE!
+   S\" require warm-a.f\nrequire warm-l.f\n" s" warm-main.f" SOURCE!
+   s" a reused file's word that calls MAIN keeps the fact in the next build" T-LABEL
+   s" warm-main.wasm" BUILD 0 T=
+   S\" require warm-a.f\nGO\n" s" warm-l.f" SOURCE!
+   S\" require warm-a.f\nrequire warm-l.f\n" s" warm-main.f" SOURCE!
+   s" warm-again.wasm" s" warm-l.f:2:1" s" `GO` may run the entry at build time" ENTRY-AT-LOAD
+   S\" : REAL ( -- ) .\" x\" ;\ndefer MAIN ( -- )\n: BIND ( -- ) ['] REAL is MAIN ;\nBIND\nMAIN\n"
+   s" defer-entry.f" SOURCE!
+   s" a top-level call of a defer MAIN is rejected at the call" T-LABEL
+   s" defer-entry.wasm" s" defer-entry.f:5:1" s" ^^^^ runs the entry at build time" ENTRY-AT-LOAD
+   S\" : PRINTER ( -- ) create does> ( -- ) drop .\" x\" ;\nPRINTER MAIN\nMAIN\n"
+   s" created-entry.f" SOURCE!
+   s" a top-level call of a created MAIN is rejected at the call" T-LABEL
+   s" created-entry.wasm" s" created-entry.f:3:1" s" ^^^^ runs the entry at build time" ENTRY-AT-LOAD
+   S\" : MAIN ( -- ) .\" x\" ;\n: DEF ( -- ) create does> ( -- ) drop MAIN ;\nDEF X\n"
+   s" does-uncalled.f" SOURCE!
+   s" a does> clause that runs MAIN is rejected with no top-level call of its word" T-LABEL
+   s" does-uncalled.wasm" s" does-uncalled.f:2:39" DOES-ENTRY
+   S\" package P\nglobal\n: MAIN ( -- ) .\" x\" ;\n;package\nMAIN\n" s" global-entry.f" SOURCE!
+   s" a top-level call of a MAIN from a package's global section is rejected at the call" T-LABEL
+   s" global-entry.wasm" s" global-entry.f:5:1" s" ^^^^ runs the entry at build time" ENTRY-AT-LOAD
+   S\" package P\nglobal\n: MAIN ( n -- ) drop ;\n;package\n" s" global-cells.f" SOURCE!
+   s" a package's global MAIN that takes a cell is rejected at its effect" T-LABEL
+   s" global-cells.wasm" BUILD 70 T=
+   s" error[E-MISMATCH]: the entry `MAIN` must be ( -- ); it declares ( n -- )" ERR-HAS
+   s" global-cells.f:3:8" ERR-HAS
    NO-MODULE
    s" require src/lib/fs.f" s" native-only.f" SOURCE!
    s" a file that does not build for Wasm stops its load with 70 and no module" T-LABEL

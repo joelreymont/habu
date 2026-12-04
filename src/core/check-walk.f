@@ -269,7 +269,7 @@ EXPORT TFAM:TFL-VPADS
    TSTART @ s STR:LEN POSTPONED-REC NULL-PTR <>
    data-base BODY-ITEMS:EFFECT-CELL + @ 0 <>  and {: built:bool :}
    s TOK-SYM @ IMM-READS 0 <  POST-ON @ 0 <>  or  built or IF
-      TOK-SYM @ CTL-FLAGS-SYM CTL-INHERITED and INHSET @ or INHSET !
+      TOK-SYM @ CTL-INHERITED-SYM INHSET @ or INHSET !
    THEN
    id DEFINER-TOK IF EXIT THEN
    id INTRINSIC-CELL-FETCH = IF CELL-FETCH-TOK EXIT THEN
@@ -651,24 +651,26 @@ EXPORT CHECKER-PREFLIGHT:BODY-TOK?
    din dout rin rout external  left IF NS-LEFT ELSE 0 THEN  USIG-ADD-ROWS drop
    DL-TAKE ;
 
-\ The name of the program's entry CHECK:ENTRY! states, none when empty.
-PTR-VARIABLE CK-ENTRY-A   variable CK-ENTRY-U
-
 public
-\ States the name of the program's entry, which an app build calls; an empty
-\ name states none. The name must outlive the load: it is kept, not copied.
+\ States the entry an app build calls, none when empty. The name must outlive
+\ the load, which keeps it; its symbol is interned now, so no token looks it up.
 : ENTRY! ( str -- ) {: s:str :}
-   s STR:DATA CK-ENTRY-A !  s STR:LEN CK-ENTRY-U ! ;
+   s STR:DATA CK-ENTRY-A !  s STR:LEN CK-ENTRY-U !
+   s STR:LEN 0= IF 0 ELSE s CHECKER-GLOBAL-SYM THEN CK-ENTRY-SYM ! ;
 private
+
+\ True when the definition being checked is the stated entry's and lands in the
+\ global wordlist, a package's `global` section included.
+: ENTRY-DEF? ( -- bool )
+   CK-ENTRY-U @ 0= IF RES-FALSE EXIT THEN
+   NMA @ NMU @ >str CK-ENTRY-A @ CK-ENTRY-U @ >str STR:=CI 0= IF RES-FALSE EXIT THEN
+   get-current WL:GLOBAL? ;
 
 \ Rejects, at its signature in TSTART..TI, a global definition of the stated
 \ entry whose declared effect is not ( -- ).
 : ENTRY-SIG-CK ( -- )
-   CK-ENTRY-U @ 0= IF EXIT THEN
-   NMA @ NMU @ >str CK-ENTRY-A @ CK-ENTRY-U @ >str STR:=CI 0= IF EXIT THEN
+   ENTRY-DEF? 0= IF EXIT THEN
    SGA @ SGU @ >str SIG-TRIM s" --" STR:= IF EXIT THEN
-   AUTHORITY {: pkg:str mode:n ok:bool :}
-   ok 0=  mode CHECKER-PACKAGE-NONE <>  or IF EXIT THEN
    NMOFF @ TADDR NMU @ >str {: ns:str :}
    TSTART @ 1 - {: from:n :}
    TI @ 1 + TBLEN @ min from - {: eu:n :}
@@ -681,6 +683,26 @@ private
    REJECTION:HELP
    s" declare `: " REJECTION:EMIT-STR  ns REJECTION:EMIT-STR
    s"  ( -- )` and read inputs inside it" REJECTION:EMIT-STR
+   EXIT-STATUS:REJECTED REJECTION:STOP ;
+
+\ Rejects the top-level token, where the program spells it, when running it
+\ may run the stated entry.
+: ENTRY-RUN-REJECT ( -- )
+   CK-ENTRY-U @ 0=  INHSET @ CTL-ENTRY and 0=  or IF EXIT THEN
+   CK-ENTRY-A @ CK-ENTRY-U @ >str {: e:str :}
+   TOK-SPELL-A @ TOK-SPELL-U @ >str {: s:str :}
+   s" E-ENTRY-AT-LOAD" REJECTION:OPEN
+   s" a build runs `" REJECTION:EMIT-STR  e REJECTION:EMIT-STR
+   s" ` at start; this top-level call would also run it while the build loads"
+   REJECTION:EMIT-STR
+   s REJECTION:AT
+   \ Another word may only keep the entry for later, so it "may run" it.
+   TOK-SYM @ CK-ENTRY-SYM @ = IF s" runs" ELSE
+      s" `" REJECTION:EMIT-STR  s REJECTION:EMIT-STR  s" ` may run" THEN
+   REJECTION:EMIT-STR  s"  the entry at build time" REJECTION:EMIT-STR
+   REJECTION:HELP
+   s" define `" REJECTION:EMIT-STR  e REJECTION:EMIT-STR
+   s" ` only; `hb --load` runs a file whose last line calls it" REJECTION:EMIT-STR
    EXIT-STATUS:REJECTED REJECTION:STOP ;
 
 \ Installs the '( ... )' in TSTART..TI when it is the first after the name, the
@@ -2465,6 +2487,7 @@ package CHECK
    FAILSET @ 0= FAILTU @ 0= and IF s" ;" CLOSER-PIN! THEN
    0 LAYOUT-XPORT !                  \ boundary unification is never in transport mode
    s" ;" CHECK-FOLD-EXITS
+   CK-ENTRY-U @ 0 <>  INHSET @ CTL-ENTRY and 0 <>  and IF MD-DOES-ENTRY CF-FAIL THEN
    CONM @ 0 <> IF MD-CON-TRUNC MDIAG! THEN     \ latch truncation BEFORE the boundary
    FIELD-LOAN-PENDING @ IF MD-FIELD-NAME MDIAG! SCOPE-FIELD-REJECT THEN
    CHECKER-MATCH-MODE @ 0 <>  MF-DEPTH @ 0 <>  or IF MD-TRUNC MDIAG! THEN
@@ -3330,7 +3353,8 @@ EXPORT CHECKER-REG:TS-PTR
    TKF TKFU @ >str SPELLED-STEP? 0= IF
       DCUR @ XE-PD !  RCUR @ XE-PR !
       TKF TKFU @ >str DO-TOK
-   THEN ;
+   THEN
+   ENTRY-RUN-REJECT ;
 
 \ `' W` pushes W's quotation when W has a row, else an opaque xt, and rejects
 \ a primitive whose rows are other packages' private ones, as `['] W` does in a

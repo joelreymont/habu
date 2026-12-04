@@ -406,9 +406,8 @@ TYPED-VARIABLE RECORD-CELL ^VEC:vector<u8>   \ an inputs file's bytes while KERN
    OUT$ LINKER:WRITE ;
 
 
-\ A program's entry is its global MAIN. While the program loads the checker
-\ rejects a MAIN that is not ( -- ) where it is declared; a program that
-\ defines none is rejected once it has loaded, before its entry is named.
+\ A program's entry is its global MAIN; a program that defines none is
+\ rejected once it has loaded, before its entry is named.
 : ENTRY-OPEN ( -- ) s" MAIN" CHECK:ENTRY! ;
 
 : ENTRY-CLOSE ( -- )
