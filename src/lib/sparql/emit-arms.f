@@ -18,9 +18,8 @@
 \ WITH and is a UNION ALL of arms: PostgreSQL plans each arm's join itself, an
 \ index probe or a hash. The CTE's rows carry each pending FILTER whose
 \ variables they bind always and that calls no RAND, UUID or STRUUID. An arm
-\ joins the CTE to the branches of one FROM item that meet it alike: each shared
-\ variable bound in all of them to one text in one shape, spread and always, or
-\ to a constant in each, and at least one not to a constant. One branch is
+\ joins the CTE to the branches of one FROM item that meet alike each variable
+\ they share with it, at least one not to a constant. One branch is
 \ `SELECT c.*, <columns> FROM <CTE> AS c CROSS JOIN <FROM> WHERE <its WHERE and
 \ meet>`; several are `... CROSS JOIN LATERAL (VALUES (<ok>, <columns>), ...) AS
 \ x(ok, ...) WHERE <meet> AND x.ok`, a row per branch, its ok the branch's WHERE
@@ -259,35 +258,16 @@ private
       cols b BINDING-VAR @ FIND-VAR -1 > if b list COPY-BINDING then
    loop list ;
 
-\ Whether bindings a and o read one text in one shape, spread and
-\ always alike.
-: SAME-BINDING? ( ^plan ^binding ^binding -- bool )
-   {: plan a:^ o:^ :}
-   a BINDING-SHAPE @ o BINDING-SHAPE @ <> if false exit then
-   a BINDING-ALWAYS @ o BINDING-ALWAYS @ xor if false exit then
-   a BINDING-SPREAD @ o BINDING-SPREAD @ <> if false exit then
-   plan PLAN-CURSORS @ a BINDING-SQL @ o BINDING-SQL @ REL= ;
-
-\ Whether bindings a and o of one variable are both constants.
-: CONSTANTS? ( ^binding ^binding -- bool )
-   {: a:^ o:^ :}
-   a BINDING-SHAPE @ KNOWN = o BINDING-SHAPE @ KNOWN = and ;
-
-\ Whether one meet joins branches a and b to the CTE: each shared variable
-\ SAME-BINDING? in both, at least one, or a constant in both.
+\ Whether one meet joins branches a and b to the CTE: shared ALIKE? in both,
+\ at least one of its variables not a constant.
 : ONE-MEET? ( ^plan ^VEC:vector<binding> ^relation ^relation -- bool )
    {: plan shared:^ a:^ b:^ :}
-   a RELATION-BINDINGS @ {: as:^ :} b RELATION-BINDINGS @ {: bs:^ :}
-   false shared VEC:COUNT 0 ?do
-      shared i VEC:AT BINDING-VAR @ {: var:n :}
-      as var FIND-VAR {: x:n :} bs var FIND-VAR {: y:n :}
-      x 0< y 0< or if drop false unloop exit then
-      as x VEC:AT {: p:^ :} bs y VEC:AT {: q:^ :}
-      p q CONSTANTS? 0= if
-         plan p q SAME-BINDING? 0= if drop false unloop exit then
-         drop true
-      then
-   loop ;
+   a RELATION-BINDINGS @ {: as:^ :}
+   plan shared as b RELATION-BINDINGS @ ALIKE? 0= if false exit then
+   shared VEC:COUNT 0 ?do
+      as as shared i VEC:AT BINDING-VAR @ FIND-VAR VEC:AT
+      BINDING-SHAPE @ KNOWN <> if true unloop exit then
+   loop false ;
 
 \ The first group leader before branch k that reads k's FROM item and is
 \ k's ONE-MEET?, else k.

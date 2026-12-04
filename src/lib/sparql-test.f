@@ -4540,7 +4540,7 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    \ A rest walk's CTE drops ?p, which nothing after the walk reads, and
    \ keeps ?l, which a later FILTER reads.
    s" SELECT ?o WHERE { ?s ?p ?l . ?s t:21+ ?o . ?o rdfs:label ?m FILTER(?l < ?m) }"
-   s" t3r AS (SELECT t1.v0 AS v0, t1.v2 AS v2," s" t1.v1 AS v1"
+   s" t4r AS (SELECT t2.v0 AS v0, t2.v2 AS v2," s" t2.v1"
    s" {'head':{'vars':['o']},'results':{'bindings':[{'o':{'type':'uri','value':'urn:test:2'}}]}}"
    ALONE
    \ A walk from a given seed writes no k into W.

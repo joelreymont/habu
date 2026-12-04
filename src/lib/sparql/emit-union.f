@@ -5,16 +5,24 @@
 \ statically empty, written again at each read: as a
 \ CTE PostgreSQL plans it per read alike, or materialized loses its probes.
 \
-\ A triple read from several description sources is a
-\ union of one branch per source. With a constant subject, a run of them over
-\ one FROM text that share conditions is one branch: those conditions once,
-\ then a LATERAL VALUES row per source of its other conditions and columns.
+\ A triple read from several description sources is a union of one branch
+\ per source. Where that union is no rows union, a run of two or more of
+\ them over one FROM text that meet the rest of the query alike is one read
+\ of it: the conditions they share once, then, where each has conditions of
+\ its own, the OR of those, each written once, so PostgreSQL may probe an
+\ index per source, then a LATERAL VALUES row per source of its own
+\ conditions and its columns. A column the run meets the query by is
+\ written once, outside the rows, so a join on it keeps its index probe.
+\ Branches meet alike where each variable another item of the group or of a
+\ group enclosing it binds, or the sub-SELECT around them projects, is bound
+\ in all of them to one text in one shape with no spread, always in all or in
+\ none, or to a constant in each.
 \
 \ A source union's branches are never kept: each use builds them from the
 \ union's item under the FILTERs its group had when it started, one at a time,
 \ or together in a region scoped to the step that reads them together: an
 \ OPTIONAL joined branch by branch, a join by arms, a grouped union's counts,
-\ or a constant subject's union, built a branch at a time in two passes. Its
+\ or a union whose runs fuse, built a branch at a time in two passes. Its
 \ first pass folds its columns. A step after its fold may read its branches
 \ only where it is its group's one joined item: the group is an OPTIONAL's, or
 \ has no FILTER and is a walk's steps, a group of a UNION that may join by
@@ -42,6 +50,7 @@ require src/lib/sparql/emit-candidate.f
 require src/lib/sparql/emit-triple.f
 require src/lib/sparql/emit-table.f
 require src/lib/sparql/emit-narrow.f
+require src/lib/sparql/emit-reads.f
 
 package SPARQL
 private
@@ -531,11 +540,148 @@ private
    k 0<> if out s"  UNION ALL " +TEXT then
    plan out b cols s" " ok ch @ +BRANCH ch ! ;
 
-\ Whether the triple's subject is a constant and two consecutive description
-\ sources of the item's live choices give one `from`.
+\ Whether bindings a and o read one text in one shape, spread and
+\ always alike.
+: SAME-BINDING? ( ^plan ^binding ^binding -- bool )
+   {: plan a:^ o:^ :}
+   a BINDING-SHAPE @ o BINDING-SHAPE @ <> if false exit then
+   a BINDING-ALWAYS @ o BINDING-ALWAYS @ xor if false exit then
+   a BINDING-SPREAD @ o BINDING-SPREAD @ <> if false exit then
+   plan PLAN-CURSORS @ a BINDING-SQL @ o BINDING-SQL @ REL= ;
+
+\ Whether bindings a and o of one variable are both constants.
+: CONSTANTS? ( ^binding ^binding -- bool )
+   {: a:^ o:^ :}
+   a BINDING-SHAPE @ KNOWN = o BINDING-SHAPE @ KNOWN = and ;
+
+\ Whether bindings as and bs meet each variable of shared alike: both
+\ SAME-BINDING? or both constants.
+: ALIKE? ( ^plan ^VEC:vector<binding> ^VEC:vector<binding>
+      ^VEC:vector<binding> -- bool )
+   {: plan shared:^ as:^ bs:^ :}
+   shared VEC:COUNT 0 ?do
+      shared i VEC:AT BINDING-VAR @ {: var:n :}
+      as var FIND-VAR {: x:n :} bs var FIND-VAR {: y:n :}
+      x 0< y 0< or if false unloop exit then
+      as x VEC:AT {: p:^ :} bs y VEC:AT {: q:^ :}
+      p q CONSTANTS? 0= if
+         plan p q SAME-BINDING? 0= if false unloop exit then
+      then
+   loop true ;
+
+\ Whether an item of items other than it, and no MINUS, binds var.
+: BOUND-ELSEWHERE? ( ^VEC:vector<item> ^item n -- bool )
+   {: items:^ it:^ var:n :}
+   items LEN 0 ?do
+      items i VEC:AT {: x:^ :}
+      x ITEM-COLUMNS @ {: cols:^ :}
+      x it <> cols NULL-PTR <> and x ITEM-KIND @ KIND-MINUS KIND-EQ 0= and if
+         cols var FIND-VAR -1 > if true unloop exit then
+      then
+   loop false ;
+
+: NUMBER-NAMED? ( ^syntax n n -- bool )
+   {: state node:n k:n :}
+   state node NODE-K N-VAR = if state node NODE-VALUE@ k = exit then false ;
+
+\ Whether a member of list n is the variable numbered k.
+: LIST-NAMED? ( ^syntax n n -- bool )
+   {: state list:n k:n :}
+   list begin dup 0<> while
+      {: cell:n :} state state cell NODE-A@ k NUMBER-NAMED? if true exit then
+      state cell NODE-B@
+   repeat drop false ;
+
+\ Whether the query projects var's name.
+: PROJECTS? ( ^plan n n -- bool )
+   {: plan query:n var:n :}
+   plan TREE {: state :}
+   state state query QUERY-NAMES plan var NAME-NUMBER LIST-NAMED? ;
+
+\ Whether pattern n binds var outside a FILTER, MINUS or BIND.
+: PATTERN-BINDS? ( ^plan n n -- bool )
+   {: plan part:n var:n :}
+   plan TREE {: state :}
+   plan var NAME-NUMBER {: k:n :}
+   state part NODE-K {: kind:n :}
+   kind N-TRIPLE = kind N-OBJECTS = or if
+      3 0 do
+         state state part i PART k NUMBER-NAMED? if true unloop exit then
+      loop
+      kind N-OBJECTS <> if false exit then
+      state state part NODE-D@ k LIST-NAMED? exit
+   then
+   kind N-COLLECTION = kind N-VALUES = or if
+      state state part NODE-A@ k LIST-NAMED? exit
+   then
+   kind N-GROUP = if
+      state part NODE-A@ begin dup 0<> while
+         {: list:n :} plan state list NODE-A@ var RECURSE if true exit then
+         state list NODE-B@
+      repeat drop false exit
+   then
+   kind N-UNION = if
+      plan state part NODE-A@ var RECURSE if true exit then
+      plan state part NODE-B@ var RECURSE exit
+   then
+   kind N-OPTIONAL = if plan state part NODE-A@ var RECURSE exit then
+   kind N-GRAPH = if
+      state state part NODE-A@ k NUMBER-NAMED? if true exit then
+      plan state part NODE-B@ var RECURSE exit
+   then
+   kind N-SELECT = if plan part var PROJECTS? exit then
+   false ;
+
+\ Whether a pattern after level l's cell binds var, where the cell is a part
+\ of its group the patterns after it join: a nested group, GRAPH or UNION.
+: BOUND-AFTER? ( ^plan ^level n -- bool )
+   {: plan l:^ var:n :}
+   plan TREE {: state :}
+   l LEVEL-KIND @ MATCH edge
+      group OF true ENDOF
+      minus OF false ENDOF
+      exists OF false ENDOF
+      steps OF false ENDOF
+      select OF false ENDOF
+   ;MATCH 0= if false exit then
+   l LEVEL-CELL @ {: cell:n :}
+   state state cell NODE-A@ NODE-K {: kind:n :}
+   kind N-GROUP <> kind N-GRAPH <> and kind N-UNION <> and if false exit then
+   state cell NODE-B@ begin dup 0<> while
+      {: list:n :} plan state list NODE-A@ var PATTERN-BINDS?
+      if true exit then
+      state list NODE-B@
+   repeat drop false ;
+
+\ Whether another item of a level down to the innermost sub-SELECT binds var,
+\ or a level is BOUND-AFTER?, or that sub-SELECT projects var.
+: BOUND-AROUND? ( ^plan ^item n -- bool )
+   {: plan it:^ var:n :}
+   plan PLAN-LEVELS @ {: ls:^ :}
+   ls VEC:COUNT 1- begin dup 0< 0= while
+      {: k:n :} ls k VEC:AT {: l:^ :}
+      l LEVEL-QUERY {: query:n :}
+      query 0<> k 0 > and if plan query var PROJECTS? exit then
+      l LEVEL-ITEMS @ it var BOUND-ELSEWHERE? if true exit then
+      plan l var BOUND-AFTER? if true exit then
+      k 1-
+   repeat drop false ;
+
+\ The item's BOUND-AROUND? columns, in the work arena; called while its group
+\ folds, its levels on the stack.
+: JOINED-VARS ( ^plan ^item -- ^VEC:vector<binding> )
+   {: plan it:^ :}
+   plan WORK-AL 0 BINDINGS-IN {: list:^ :}
+   it ITEM-COLUMNS @ {: cols:^ :}
+   cols VEC:COUNT 0 ?do
+      cols i VEC:AT {: c:^ :}
+      plan it c BINDING-VAR @ BOUND-AROUND? if c list COPY-BINDING then
+   loop list ;
+
+\ Whether two consecutive description sources of the item's live choices
+\ give one `from`, so a run of its branches may fuse.
 : FUSES? ( ^plan ^item -- bool )
    {: plan it:^ :}
-   plan TREE dup it ITEM-NODE @ 0 PART VARIABLE? if false exit then
    it ITEM-CHOICES @ {: cs:^ :}
    NULL-PTR cs VEC:COUNT 0 ?do
       cs i VEC:AT {: c:^ :}
@@ -574,7 +720,10 @@ STRUCTURE fusing DERIVE addr
    FIELD common ^VEC:vector<^condition>
    FIELD needs ^VEC:vector<^col>  \ written ones
    FIELD most n  \ CLAUSE-WRITES of its branch with the most
+   FIELD least n  \ CLAUSE-WRITES of its branch with the fewest
    FIELD count n  \ its branches so far
+   FIELD shared ^VEC:vector<binding>  \ the variables its branches meet alike
+   FIELD meet ^VEC:vector<binding>  \ its first branch's COPY-MEET
 ;STRUCTURE
 
 \ A run of branches of one FROM text, from the run before it to record stop.
@@ -583,6 +732,8 @@ STRUCTURE from-run DERIVE addr
    FIELD from ^rel
    FIELD shared ^clause  \ what all write; NULL-PTR: each written whole
    FIELD ok bool  \ whether its VALUES rows carry ok
+   FIELD own bool  \ whether each branch has a condition of its own
+   FIELD meet ^VEC:vector<binding>  \ written outside its VALUES rows
 ;STRUCTURE
 
 \ A copy of the rel in the texts.
@@ -629,8 +780,29 @@ STRUCTURE from-run DERIVE addr
       then
    loop ns ;
 
-\ Opens p's run at branch b, b's FROM, conditions and written needs
-\ copied into a region of the run's own.
+\ Appends binding o, of no spread, copied into the texts, to the list.
+: +MEET-COPY ( ^texts ^VEC:vector<binding> ^binding -- )
+   {: ts:^ list:^ o:^ :}
+   list o BINDING-VAR @ o BINDING-SHAPE @ ts o BINDING-SQL @ COPY-REL
+   s" " BIND o BINDING-ALWAYS @ list LAST BINDING-ALWAYS ! ;
+
+\ Branch b's bindings of the variables of shared with no spread, copied
+\ into the texts: a spread is its branch's own, so no other branch's
+\ binding is ALIKE? to one with a spread.
+: COPY-MEET ( ^texts ^VEC:vector<binding> ^relation -- ^VEC:vector<binding> )
+   {: ts:^ shared:^ b:^ :}
+   b RELATION-BINDINGS @ {: bs:^ :}
+   ts TEXTS-AL @ shared VEC:COUNT BINDINGS-IN {: list:^ :}
+   shared VEC:COUNT 0 ?do
+      bs shared i VEC:AT BINDING-VAR @ FIND-VAR {: k:n :}
+      k -1 > if
+         bs k VEC:AT {: o:^ :}
+         o BINDING-SPREAD @ NULL-PTR = if ts list o +MEET-COPY then
+      then
+   loop list ;
+
+\ Opens p's run at branch b, b's FROM, conditions, written needs and
+\ COPY-MEET copied into a region of the run's own.
 : OPEN-RUN ( ^plan ^fusing ^relation -- )
    {: plan p:^ b:^ :}
    plan TREE SYNTAX-ARENA @ ARENA:ALLOCATOR plan PLAN-SPARE NEW-REGION
@@ -638,9 +810,10 @@ STRUCTURE from-run DERIVE addr
    rg p FUSING-REGION ! 1 p FUSING-COUNT !
    b RELATION-WHERE @ {: w:^ :}
    ts b RELATION-FROM @ COPY-REL p FUSING-FROM !
+   ts p FUSING-SHARED @ b COPY-MEET p FUSING-MEET !
    ts w COPY-CONDITIONS p FUSING-COMMON !
    ts w COPY-NEEDS p FUSING-NEEDS !
-   w CLAUSE-WRITES p FUSING-MOST ! ;
+   w CLAUSE-WRITES dup p FUSING-MOST ! p FUSING-LEAST ! ;
 
 \ Keeps of the needs ns those the clause also writes.
 : NARROW-NEEDS ( ^plan ^VEC:vector<^col> ^clause -- )
@@ -662,7 +835,9 @@ STRUCTURE from-run DERIVE addr
       plan w e CONDITION-SQL @ e CONDITION-DIGEST @ WRITES? if e over cs swap VEC:AT ! 1+ then
    loop cs swap VEC:RESIZE
    plan p FUSING-NEEDS @ w NARROW-NEEDS
-   w CLAUSE-WRITES p FUSING-MOST @ max p FUSING-MOST !
+   w CLAUSE-WRITES {: writes:n :}
+   writes p FUSING-MOST @ max p FUSING-MOST !
+   writes p FUSING-LEAST @ min p FUSING-LEAST !
    1 p FUSING-COUNT +! ;
 
 \ p's common conditions and needs as a clause, copied out of its region.
@@ -681,78 +856,120 @@ STRUCTURE from-run DERIVE addr
       plan TEXTS n COPY-PRESENT +NEED
    loop c ;
 
-\ Ends p's open run, if any, at record stop as the last of runs, shared
-\ where two branches or more have a condition in common.
-: CLOSE-RUN ( ^plan ^fusing n ^VEC:vector<from-run> bool -- )
-   {: plan p:^ stop:n runs:^ columns:bool :}
+\ p's meet less its constants, which may differ by branch, copied into
+\ the plan's texts.
+: RUN-MEET ( ^plan ^fusing -- ^VEC:vector<binding> )
+   {: plan p:^ :}
+   p FUSING-MEET @ {: ms:^ :} plan TEXTS {: ts:^ :}
+   ts TEXTS-AL @ ms VEC:COUNT BINDINGS-IN {: list:^ :}
+   ms VEC:COUNT 0 ?do
+      ms i VEC:AT {: o:^ :}
+      o BINDING-SHAPE @ KNOWN <> if ts list o +MEET-COPY then
+   loop list ;
+
+\ Ends p's open run, if any, at record stop as the last of runs, fused
+\ where it has two branches or more.
+: CLOSE-RUN ( ^plan ^fusing n ^VEC:vector<from-run> -- )
+   {: plan p:^ stop:n runs:^ :}
    p FUSING-REGION @ {: rg:^ :}
    rg NULL-PTR = if exit then
    runs VEC:PUSH {: r:^ :} stop r FROM-RUN-STOP ! NULL-PTR r FROM-RUN-SHARED !
-   p FUSING-COMMON @ VEC:COUNT {: conds:n :}
-   conds p FUSING-NEEDS @ VEC:COUNT + {: common:n :}
-   \ Distinct conditions and needs: none is a branch's own where the most is
-   \ the common count. A VALUES row needs a column, so a union of none keeps ok.
-   p FUSING-MOST @ common <> columns 0= or r FROM-RUN-OK !
-   conds 0<> p FUSING-COUNT @ 1 > and if
+   p FUSING-COUNT @ 1 > if
       plan TEXTS p FUSING-FROM @ COPY-REL r FROM-RUN-FROM !
       plan p SHARED-COPY r FROM-RUN-SHARED !
+      plan p RUN-MEET {: meet:^ :} meet r FROM-RUN-MEET !
+      p FUSING-COMMON @ VEC:COUNT p FUSING-NEEDS @ VEC:COUNT + {: common:n :}
+      \ Distinct conditions and needs: a branch has none of its own where its
+      \ count is the common one.
+      p FUSING-MOST @ common <> r FROM-RUN-OK !
+      p FUSING-LEAST @ common <> r FROM-RUN-OWN !
    then rg END-REGION NULL-PTR p FUSING-REGION ! ;
 
-\ Pass 1 at branch b, at record k: narrows p's run where b's FROM is its,
-\ else ends the run at k, as CLOSE-RUN of columns, and opens one at b.
-: PROBE-BRANCH ( ^plan ^fusing ^VEC:vector<from-run> bool n ^relation -- )
-   {: plan p:^ runs:^ columns:bool k:n b:^ :}
+\ Pass 1 at branch b, at record k: narrows p's run where b's FROM is its
+\ and b meets its shared variables alike, else ends the run at k and
+\ opens one at b.
+: PROBE-BRANCH ( ^plan ^fusing ^VEC:vector<from-run> n ^relation -- )
+   {: plan p:^ runs:^ k:n b:^ :}
    p FUSING-REGION @ NULL-PTR <> if
-      plan PLAN-CURSORS @ p FUSING-FROM @ b RELATION-FROM @ REL=
-      if plan p b NARROW-COMMON exit then
-   then plan p k runs columns CLOSE-RUN plan p b OPEN-RUN ;
+      plan PLAN-CURSORS @ p FUSING-FROM @ b RELATION-FROM @ REL= if
+         plan p FUSING-SHARED @ p FUSING-MEET @ b RELATION-BINDINGS @ ALIKE?
+         if plan p b NARROW-COMMON exit then
+      then
+   then plan p k runs CLOSE-RUN plan p b OPEN-RUN ;
 
-\ The runs of recs' branches, each built by build, of AL and TEXTS, of a
-\ union of columns cols.
+\ The runs of recs' branches, each built by build, of AL and TEXTS, each
+\ run's branches meeting shared alike.
 : FROM-RUNS ( ^plan ^VEC:vector<n> [ n n ^relation -- ]
       ^VEC:vector<binding> -- ^VEC:vector<from-run> )
-   {: plan recs:^ build cols:^ :}
-   cols VEC:COUNT 0<> {: columns:bool :}
+   {: plan recs:^ build shared:^ :}
    plan AL 0 [type] from-run VEC:NEW {: runs:^ :}
    plan WORK-AL [type] fusing ALLOC:NEW {: p:^ :} NULL-PTR p FUSING-REGION !
+   shared p FUSING-SHARED !
    plan recs 0 recs VEC:COUNT build
-   [: >r >r plan p runs columns r> r> PROBE-BRANCH ;] EACH-BRANCH
-   plan p recs VEC:COUNT runs columns CLOSE-RUN runs ;
+   [: >r >r plan p runs r> r> PROBE-BRANCH ;] EACH-BRANCH
+   plan p recs VEC:COUNT runs CLOSE-RUN runs ;
 
-\ Appends branch b, at record j of run r from record k, as a VALUES row of
-\ v: its OWN clause where r's rows carry ok, then its columns cols.
-: +FUSED-ROW ( n ^relation ^plan ^rel ^from-run n ^VEC:vector<binding>
+\ Appends branch b as a VALUES row of v: its OWN clause where r's rows
+\ carry ok, then its columns cols; that clause, parenthesized, added to
+\ ors unless ors is NULL-PTR or writes it.
+: +OWN-ROW ( ^plan ^rel ^clause ^from-run ^relation ^VEC:vector<binding>
       -- )
-   {: j:n b:^ plan v:^ r:^ k:n cols:^ :}
+   {: plan v:^ ors:^ r:^ b:^ cols:^ :}
+   r FROM-RUN-OK @ if plan b r FROM-RUN-SHARED @ OWN else NULL-PTR then
+   {: own:^ :}
+   plan v own b cols +VALUES-ROW
+   ors NULL-PTR = if exit then
+   ors CLAUSE-TEXT @ REL-TEXTS @ NEW-REL {: a:^ :}
+   a s" (" +SQL plan a own +CLAUSE a s" )" +SQL plan ors a +CONDITION ;
+
+\ Appends branch b, at record j of run r from record k, as +OWN-ROW of v,
+\ ors and cols.
+: +FUSED-ROW ( n ^relation ^plan ^rel ^clause ^from-run n
+      ^VEC:vector<binding> -- )
+   {: j:n b:^ plan v:^ ors:^ r:^ k:n cols:^ :}
    j k <> if v s" , " +SQL then
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
-   plan plan WORK-AL NEW-TRANSIENT [:
-      plan v r FROM-RUN-OK @ if plan b r FROM-RUN-SHARED @ OWN
-      else NULL-PTR then b cols +VALUES-ROW
-   ;] IN-TEXTS
-   work mark ARENA:CUT ;
+   plan plan WORK-AL NEW-TRANSIENT [: plan v ors r b cols +OWN-ROW ;]
+   IN-TEXTS work mark ARENA:CUT ;
+
+\ Adds to the clause the OR of the conditions of ors.
+: +ANY-OF ( ^plan ^clause ^clause -- )
+   {: plan c:^ ors:^ :}
+   plan NEW-SQL {: d:^ :} d s" (" +SQL
+   ors CLAUSE-CONDITIONS @ VEC:COUNT 1+ 1 ?do
+      i 1 > if d s"  OR " +SQL then d ors i CONDITION-OF CONDITION-SQL @ +REL
+   loop d s" )" +SQL plan c d +CONDITION ;
 
 \ Appends run r's branches of recs, from record k, each built by build, as
 \ one branch at k of the union of columns cols: the header's VALUES form.
 : +FUSED-RUN ( ^plan ^rel ^VEC:vector<n> n ^from-run [ n n ^relation -- ]
       ^VEC:vector<binding> ^^chain -- )
    {: plan out:^ recs:^ k:n r:^ build cols:^ ch:^ :}
-   r FROM-RUN-SHARED @ {: shared:^ :}
+   r FROM-RUN-SHARED @ {: shared:^ :} r FROM-RUN-MEET @ {: meet:^ :}
+   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
+   plan WORK-AL cols VEC:COUNT BINDINGS-IN {: rest:^ :}
+   cols VEC:COUNT 0 ?do cols i VEC:AT rest COPY-BINDING loop
+   meet rest DROP-MET
+   \ A VALUES row needs a column, so one of none keeps ok.
+   rest VEC:COUNT 0= r FROM-RUN-OK @ or r FROM-RUN-OK !
+   r FROM-RUN-OWN @ if plan NEW-CLAUSE else NULL-PTR then {: ors:^ :}
    plan NEW-SQL {: v:^ :} v r FROM-RUN-FROM @ +VIEW
    v s"  CROSS JOIN LATERAL (VALUES " +TEXT
    plan recs k r FROM-RUN-STOP @ build
-   [: plan v r k cols +FUSED-ROW ;] EACH-BRANCH
-   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
-   k plan v shared cols r FROM-RUN-OK @ VALUES-RELATION
-   plan out cols false ch +UNION-BRANCH work mark ARENA:CUT ;
+   [: plan v ors r k rest +FUSED-ROW ;] EACH-BRANCH
+   ors NULL-PTR <> if plan shared ors +ANY-OF then
+   plan v shared rest r FROM-RUN-OK @ VALUES-RELATION {: u:^ :}
+   u RELATION-BINDINGS @ {: bs:^ :}
+   meet VEC:COUNT 0 ?do meet i VEC:AT bs COPY-BINDING loop
+   k u plan out cols false ch +UNION-BRANCH work mark ARENA:CUT ;
 
 \ Appends recs' branches, each built by build, as the union of columns
-\ cols: pass 1 finds their runs, pass 2 builds them again to write each run,
-\ one with shared conditions by +FUSED-RUN.
+\ cols: pass 1 finds their runs, each meeting shared alike, pass 2 builds
+\ them again to write each run, one of two branches or more by +FUSED-RUN.
 : +BY-RUNS ( ^plan ^rel ^VEC:vector<n> [ n n ^relation -- ]
-      ^VEC:vector<binding> ^^chain -- )
-   {: plan out:^ recs:^ build cols:^ ch:^ :}
-   plan recs build cols FROM-RUNS {: runs:^ :}
+      ^VEC:vector<binding> ^VEC:vector<binding> ^^chain -- )
+   {: plan out:^ recs:^ build cols:^ shared:^ ch:^ :}
+   plan recs build shared FROM-RUNS {: runs:^ :}
    0 runs VEC:COUNT 0 ?do
       {: k:n :} runs i VEC:AT {: r:^ :}
       r FROM-RUN-SHARED @ NULL-PTR = if
@@ -763,10 +980,13 @@ STRUCTURE from-run DERIVE addr
    loop drop ;
 
 \ Appends `(`, the item's branches by +BY-RUNS as the union of columns cols,
-\ the runs in a region of their own, and `)`.
+\ and `)`; runs meet alike its branches' joined columns, else JOINED-VARS.
 : +FUSED-UNION ( ^plan ^rel ^item ^VEC:vector<binding> -- )
    {: plan out:^ it:^ cols:^ :}
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
+   it ITEM-BRANCHES @ {: b:^ :}
+   b NULL-PTR <> if b BRANCHES-JOINED @ else NULL-PTR then {: kept:^ :}
+   kept NULL-PTR <> if kept else plan it JOINED-VARS then {: shared:^ :}
    plan WORK-AL 1 [type] ^chain VEC:NEW 0 VEC:AT {: ch:^ :}
    NULL-PTR ch !
    plan it JOINED-RECORDS {: rs:^ more:n :}
@@ -777,7 +997,7 @@ STRUCTURE from-run DERIVE addr
    plan tx [:
       plan out recs [: >r plan it recs rs r> false NULL-PTR more false
          RUN-BRANCH ;]
-      cols ch +BY-RUNS ;] IN-TEXTS
+      cols shared ch +BY-RUNS ;] IN-TEXTS
    out s" )" +TEXT
    rg END-REGION work mark ARENA:CUT ;
 
@@ -847,15 +1067,18 @@ STRUCTURE from-run DERIVE addr
       i bs i VEC:AT q execute if true unloop exit then
    loop false ;
 
-\ Joins a union item: empty where BRANCHES-READ?, else the union of its
-\ branches; the group tests a rows union's ok column.
+\ Joins a union item: empty where BRANCHES-READ?, its branches keeping its
+\ JOINED-VARS, else their union; the group tests a rows union's ok column.
 : UNION-SQL ( ^plan ^item bool ^relation -- )
    {: plan it:^ rows:bool group:^ :}
    group s"  CROSS JOIN " +JOIN
    it ITEM-UNION-COLUMNS @ {: cols:^ :}
    plan it BRANCHES-READ? if
-      plan NEW-SQL {: t:^ :}
-      t it ITEM-BRANCHES @ BRANCHES-TABLE !
+      it ITEM-BRANCHES @ {: b:^ :}
+      plan NEW-SQL {: t:^ :} t b BRANCHES-TABLE !
+      plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
+      plan plan it JOINED-VARS COPY-SCOPE b BRANCHES-JOINED !
+      work mark ARENA:CUT
       plan t cols group JOIN-TABLE drop exit
    then
    plan NEW-SQL {: t:^ :} plan t it cols rows +UNION-OF

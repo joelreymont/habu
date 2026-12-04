@@ -2446,16 +2446,119 @@ HEAVY-SLICE-READ
    s\" \"s2\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p:3\""
    out PAIR-REPLACE out VEC:BYTES ;
 
+\ Source 1's object the constant urn:c:1, the others' column o.
+: HEAVY-ONE-CONSTANT ( ^VEC:vector<u8> n -- )
+   dup 1 = if HEAVY-CONSTANT else HEAVY-COLUMN then ;
+
 \ A constant subject's sources of one FROM item whose subject columns
-\ differ, sharing no other condition, are each their own branch.
+\ differ, sharing no other condition, are one read whose WHERE ORs each
+\ distinct subject test once, which PostgreSQL may probe an index for.
+\ Where a source has no test of its own, the WHERE has no OR.
 : TEST-UNSHARED ( ^ARENA:arena -- ) {: arena:^ :}
    arena ARENA:ALLOCATOR {: al:^ :}
    al 0 [type] u8 VEC:NEW 4 [: HEAVY-COLUMN ;] HEAVY-SOURCES
    al SPLIT-SUBJECTS {: src:str :}
-   s" a constant subject of other columns is not fused" T-LABEL
+   s" a constant subject of other columns fuses with each column's test in the read's WHERE"
+   T-LABEL
    s" SELECT * WHERE { <urn:x> ?p ?o }" src al PAIR-SQL {: text:str :}
-   text s"  UNION ALL " STR:COUNT-SUB 3 T=
-   text s" VALUES" STR:COUNT-SUB 0 T= ;
+   text s"  UNION ALL " STR:COUNT-SUB 0 T=
+   text s" FROM t.facts AS u" STR:COUNT-SUB 1 T=
+   text s" VALUES" STR:COUNT-SUB 1 T=
+   text s" ) OR (" STR:COUNT-SUB 1 T=
+   s" a source with no test of its own leaves the read's WHERE no OR" T-LABEL
+   al 0 [type] u8 VEC:NEW 4 [: HEAVY-ONE-CONSTANT ;] HEAVY-SOURCES
+   {: mixed:str :}
+   s" SELECT * WHERE { ?s ?p ?o }" mixed al PAIR-SQL {: some:str :}
+   some s" VALUES" STR:COUNT-SUB 1 T=
+   some s" ) OR (" STR:COUNT-SUB 0 T= ;
+
+: HEAVY-OWN-COLUMN ( ^VEC:vector<u8> n -- ) {: d:^ k:n :}
+   s\" {\"col\": \"o" d VEC:APPEND  k FMT:INT$ d VEC:APPEND
+   s\" \", \"shape\": \"id\"}" d VEC:APPEND ;
+
+\ Four sources, the k-th of object column o<k>: urn:seed's on t.other, the
+\ others on `rows` t.facts_rows where ok, so their union is no rows union.
+: OWN-COLUMN-ROWS ( ^ALLOC:allocator -- str ) {: al:^ :}
+   al 0 [type] u8 VEC:NEW 4 [: HEAVY-OWN-COLUMN ;] HEAVY-SOURCES
+   {: src:str :}
+   al 0 [type] u8 VEC:NEW {: half:^ :}
+   al 0 [type] u8 VEC:NEW {: out:^ :}
+   src s\" \"from\": \"t.facts\""
+   s\" \"rows\": {\"from\": \"t.facts_rows\", \"where\": \"ok\"}" half PAIR-REPLACE
+   half VEC:BYTES
+   s\" \"rows\": {\"from\": \"t.facts_rows\", \"where\": \"ok\"}, \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:seed\""
+   s\" \"from\": \"t.other\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:seed\""
+   out PAIR-REPLACE out VEC:BYTES ;
+
+\ Sources of one rows FROM, each testing its own object column, are one read;
+\ a variable they all read at one column and the query joins is outside VALUES.
+: TEST-ROWS-FUSED ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   al OWN-COLUMN-ROWS {: src:str :}
+   s" sources of one rows FROM testing other columns are one read" T-LABEL
+   s" SELECT * WHERE { ?s ?p ?o }" src al PAIR-SQL {: alone:str :}
+   alone s" t.facts_rows" STR:COUNT-SUB 1 T=
+   alone s"  UNION ALL " STR:COUNT-SUB 1 T=
+   alone s" VALUES" STR:COUNT-SUB 1 T=
+   alone s" ) OR (" STR:COUNT-SUB 2 T=
+   alone s" , u.s, " STR:COUNT-SUB 3 T=
+   s" a variable every source reads at one column is outside VALUES" T-LABEL
+   s" SELECT * WHERE { ?s ?p ?o OPTIONAL { ?s <urn:p:1> ?z } }" src al PAIR-SQL
+   {: joined:str :}
+   joined s" VALUES" STR:COUNT-SUB 1 T=
+   joined s" , u.s, " STR:COUNT-SUB 0 T=
+   joined s" SELECT u.s AS v0, t2." STR:COUNT-SUB 1 T=
+   s" a variable the items before a MINUS bind is outside VALUES" T-LABEL
+   s" SELECT * WHERE { ?s <urn:p:1> ?z MINUS { ?s ?p ?o } }" src al PAIR-SQL
+   {: minus:str :}
+   minus s" VALUES" STR:COUNT-SUB 1 T=
+   minus s" , u.s, " STR:COUNT-SUB 0 T=
+   minus s" SELECT u.s AS v0, t1." STR:COUNT-SUB 1 T=
+   s" a variable a sub-SELECT projects is outside VALUES" T-LABEL
+   s" SELECT * WHERE { ?s <urn:p:1> ?z . { SELECT ?s WHERE { ?s ?p ?o } } }"
+   src al PAIR-SQL {: sub:str :}
+   sub s" VALUES" STR:COUNT-SUB 1 T=
+   sub s" , u.s, " STR:COUNT-SUB 0 T=
+   sub s" SELECT u.s AS v2, t2." STR:COUNT-SUB 1 T=
+   s" a variable a pattern after a nested group binds is outside VALUES"
+   T-LABEL
+   s" SELECT * WHERE { { ?s ?p ?o FILTER(?o != <urn:x>) } ?s <urn:p:1> ?z }"
+   src al PAIR-SQL {: nested:str :}
+   nested s" VALUES" STR:COUNT-SUB 1 T=
+   nested s" , u.s, " STR:COUNT-SUB 0 T=
+   nested s" SELECT u.s AS v0, t1." STR:COUNT-SUB 1 T=
+   s" a variable a pattern after a UNION binds is outside VALUES" T-LABEL
+   s" SELECT * WHERE { { { ?s ?p ?o } } UNION { ?s <urn:seed> ?w } ?s <urn:p:1> ?z }"
+   src al PAIR-SQL {: after:str :}
+   after s" VALUES" STR:COUNT-SUB 1 T=
+   after s" , u.s, " STR:COUNT-SUB 0 T=
+   s" a MINUS binds nothing the run must meet alike" T-LABEL
+   s" SELECT * WHERE { ?s ?p ?o MINUS { ?o <urn:seed> ?m } }" src al PAIR-SQL
+   s" VALUES" STR:COUNT-SUB 1 T=
+   s" a variable a pattern after a filtered group's UNION binds is outside VALUES"
+   T-LABEL
+   s" SELECT * WHERE { { { ?s ?p ?o } UNION { ?s <urn:seed> ?w } FILTER(?s != <urn:x>) } ?s <urn:p:1> ?z }"
+   src al PAIR-SQL {: filtered:str :}
+   filtered s" VALUES" STR:COUNT-SUB 1 T=
+   filtered s" , u.s, " STR:COUNT-SUB 0 T=
+   s" a variable the patterns before an OPTIONAL's UNION bind is outside VALUES"
+   T-LABEL
+   s" SELECT * WHERE { ?s <urn:p:1> ?z OPTIONAL { { ?s ?p ?o } UNION { ?s <urn:seed> ?w } } }"
+   src al PAIR-SQL {: optional:str :}
+   optional s" VALUES" STR:COUNT-SUB 1 T=
+   optional s" , u.s, " STR:COUNT-SUB 0 T=
+   s" a variable a pattern after a GRAPH binds is outside VALUES" T-LABEL
+   \ The sources in graph urn:g, and one of urn:q in the default graph.
+   al 0 [type] u8 VEC:NEW {: g:^ :}  al 0 [type] u8 VEC:NEW {: gq:^ :}
+   src s\" \"graph\": null" s\" \"graph\": {\"type\": \"uri\", \"value\": \"urn:g\"}"
+   g PAIR-REPLACE
+   g VEC:BYTES s" ]}"
+   s\" , {\"from\": \"t.facts\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:q\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}]}"
+   gq PAIR-REPLACE
+   s" SELECT * WHERE { GRAPH <urn:g> { ?s ?p ?o FILTER(?o != <urn:x>) } ?s <urn:q> ?z }"
+   gq VEC:BYTES al PAIR-SQL {: graph:str :}
+   graph s" VALUES" STR:COUNT-SUB 1 T=
+   graph s" , u.s, " STR:COUNT-SUB 0 T= ;
 
 \ IN-LATE-STORE with `rows` in place of `from` on its two sources of urn:e.
 : ROWS-STORE ( ^ALLOC:allocator -- str ) {: al:^ :}
@@ -4112,7 +4215,8 @@ HEAVY-SLICE-READ
    s" a constant the values list meets the part's column" T-LABEL
    s\" SELECT ?s WHERE { ?s ?p \"known\" }" VALUES-STORE al PAIR-SQL
    {: b:str :}
-   b s" .st = " STR:COUNT-SUB 1 T=  b s" .tx = " STR:COUNT-SUB 1 T=
+   \ Each test is its source's VALUES row's ok and a term of the read's OR.
+   b s" .st = " STR:COUNT-SUB 2 T=  b s" .tx = " STR:COUNT-SUB 2 T=
    s" a triple of only such a column is the query's empty form" T-LABEL
    s\" SELECT ?s WHERE { ?s <urn:state> \"C-100\" }" VALUES-STORE al PAIR-SQL
    {: c:str :}
@@ -4309,7 +4413,7 @@ HEAVY-SLICE-READ
    [: TEST-LOST-CLASS ;] ARENA:WITH [: TEST-APART-SPLIT ;] ARENA:WITH
    [: TEST-GRAPH-ROWS ;] ARENA:WITH
    [: TEST-CONSTANT-PROBE ;] ARENA:WITH
-   [: TEST-UNSHARED ;] ARENA:WITH
+   [: TEST-UNSHARED ;] ARENA:WITH [: TEST-ROWS-FUSED ;] ARENA:WITH
    [: TEST-MERGED ;] ARENA:WITH [: TEST-ROWS ;] ARENA:WITH
    [: TEST-ROW-JOIN ;] ARENA:WITH [: TEST-HELD-KNOWN ;] ARENA:WITH
    [: TEST-ROOTED ;] ARENA:WITH [: TEST-WALK-FOLD ;] ARENA:WITH

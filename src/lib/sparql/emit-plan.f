@@ -174,6 +174,8 @@ STRUCTURE branches DERIVE addr
    \ The source union's table the fold joined empty, until a step writes it;
    \ NULL-PTR where the fold joined none.
    FIELD table ^rel
+   \ With table, the item's columns a join meets; else NULL-PTR.
+   FIELD joined ^VEC:vector<binding>
 ;STRUCTURE
 
 \ rows are NULL-PTR until the first is kept; branches are NULL-PTR unless
