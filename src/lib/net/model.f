@@ -235,6 +235,8 @@ STRUCTURE tokens DERIVE addr
    FIELD input option<n>
    FIELD cached option<n>
    FIELD written option<n>
+   FIELD written-30m option<n>
+   FIELD written-12h option<n>
    FIELD output option<n>
    FIELD reasoning option<n>
 ;STRUCTURE
@@ -1104,6 +1106,8 @@ CAST: >VEC-CELL ( ^u8 -- ^^VEC:vector<u8> )
    OPTION:NONE t TOKENS-INPUT !
    OPTION:NONE t TOKENS-CACHED !
    OPTION:NONE t TOKENS-WRITTEN !
+   OPTION:NONE t TOKENS-WRITTEN-30M !
+   OPTION:NONE t TOKENS-WRITTEN-12H !
    OPTION:NONE t TOKENS-OUTPUT !
    OPTION:NONE t TOKENS-REASONING ! ;
 
@@ -3495,16 +3499,33 @@ STRUCTURE gauge
       some OF USAGE-COUNT ENDOF
    ;MATCH ;
 
+\ The member object at the key; none when absent or not an object.
+: MEMBER-OBJECT ( JSON:value str -- option<JSON:value> )
+   JSON:FIND MATCH option
+      none OF OPTION:NONE ENDOF
+      some OF {: d :}
+         d JSON:OBJECT? 0= if OPTION:NONE exit then
+         d OPTION:SOME
+      ENDOF
+   ;MATCH ;
+
 \ The count at the key of a member object of the usage object; none when that
 \ member is absent or not an object.
 : DETAIL-AT ( JSON:value str str -- option<n> )
    {: v detail:str key:str :}
-   v detail JSON:FIND MATCH option
+   v detail MEMBER-OBJECT MATCH option
       none OF OPTION:NONE ENDOF
-      some OF {: d :}
-         d JSON:OBJECT? 0= if OPTION:NONE exit then
-         d key USAGE-AT
-      ENDOF
+      some OF key USAGE-AT ENDOF
+   ;MATCH ;
+
+\ The tokens written to the prompt cache for the lifetime the key names,
+\ ttl_30m_tokens or ttl_12h_tokens: none when the usage gives no
+\ input_tokens_details.cache_write_tokens_details.
+: TTL-AT ( JSON:value str -- option<n> )
+   {: u key:str :}
+   u s" input_tokens_details" MEMBER-OBJECT MATCH option
+      none OF OPTION:NONE ENDOF
+      some OF s" cache_write_tokens_details" key DETAIL-AT ENDOF
    ;MATCH ;
 
 \ The reply's usage object, none when absent or not an object; marks the
@@ -3529,6 +3550,8 @@ STRUCTURE gauge
    c TOKENS TOKENS-CACHED !
    u s" input_tokens_details" s" cache_write_tokens" DETAIL-AT
    c TOKENS TOKENS-WRITTEN !
+   u s" ttl_30m_tokens" TTL-AT c TOKENS TOKENS-WRITTEN-30M !
+   u s" ttl_12h_tokens" TTL-AT c TOKENS TOKENS-WRITTEN-12H !
    u s" output_tokens_details" s" reasoning_tokens" DETAIL-AT
    c TOKENS TOKENS-REASONING ! ;
 
@@ -4437,6 +4460,14 @@ ENUM head-poll none fed spoiled answered failed ;ENUM
    key s STR:LEN 0<> if s JSON:WRITE-FIELD-S
    else JSON:WRITE-FIELD-NULL then ;
 
+\ The tokens written to the prompt cache for 30 minutes and for 12 hours.
+: LIFETIME-FIELDS ( ^JSON:writer ^call -- ^JSON:writer )
+   TOKENS {: t :}
+   JSON:WRITE-COMMA s" cache_write_30m_tokens"
+   t TOKENS-WRITTEN-30M @ COUNT-FIELD
+   JSON:WRITE-COMMA s" cache_write_12h_tokens"
+   t TOKENS-WRITTEN-12H @ COUNT-FIELD ;
+
 \ The call's kind, configured model and usage counts, when the reply carried
 \ usage.
 : USAGE-FIELD ( ^JSON:writer ^call -- ^JSON:writer )
@@ -4459,6 +4490,7 @@ ENUM head-poll none fed spoiled answered failed ;ENUM
    JSON:WRITE-COMMA s" input_tokens" c TOKENS TOKENS-INPUT @ COUNT-FIELD
    JSON:WRITE-COMMA s" cached_tokens" c TOKENS TOKENS-CACHED @ COUNT-FIELD
    JSON:WRITE-COMMA s" cache_write_tokens" c TOKENS TOKENS-WRITTEN @ COUNT-FIELD
+   c LIFETIME-FIELDS
    JSON:WRITE-COMMA s" output_tokens" c TOKENS TOKENS-OUTPUT @ COUNT-FIELD
    JSON:WRITE-COMMA s" reasoning_tokens" c TOKENS TOKENS-REASONING @ COUNT-FIELD
    JSON:WRITE-OBJECT-END ;
@@ -4607,6 +4639,7 @@ ENUM head-poll none fed spoiled answered failed ;ENUM
    JSON:WRITE-COMMA s" input_tokens" c TOKENS TOKENS-INPUT @ COUNT-FIELD
    JSON:WRITE-COMMA s" cached_tokens" c TOKENS TOKENS-CACHED @ COUNT-FIELD
    JSON:WRITE-COMMA s" cache_write_tokens" c TOKENS TOKENS-WRITTEN @ COUNT-FIELD
+   c LIFETIME-FIELDS
    JSON:WRITE-COMMA s" output_tokens" c TOKENS TOKENS-OUTPUT @ COUNT-FIELD
    JSON:WRITE-COMMA s" reasoning_tokens" c TOKENS TOKENS-REASONING @ COUNT-FIELD
    JSON:WRITE-OBJECT-END drop

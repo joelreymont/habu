@@ -537,7 +537,7 @@ $300000 constant BIG-U
 
 \ A reply's usage member, its fixed counts, after a member before it.
 : FIXED-USAGE ( ^JSON:writer -- ^JSON:writer )
-   S\" ,\qusage\q:{\qinput_tokens\q:11,\qinput_tokens_details\q:{\qcached_tokens\q:4,\qcache_write_tokens\q:3},\qoutput_tokens\q:6,\qoutput_tokens_details\q:{\qreasoning_tokens\q:2},\qtotal_tokens\q:17}" JSON:WRITE-RAW ;
+   S\" ,\qusage\q:{\qinput_tokens\q:11,\qinput_tokens_details\q:{\qcached_tokens\q:4,\qcache_write_tokens\q:3,\qcache_write_tokens_details\q:{\qttl_30m_tokens\q:1,\qttl_12h_tokens\q:2}},\qoutput_tokens\q:6,\qoutput_tokens_details\q:{\qreasoning_tokens\q:2},\qtotal_tokens\q:17}" JSON:WRITE-RAW ;
 
 
 : USAGE-RESPONSE ( ^JSON:writer -- ^JSON:writer )
@@ -2819,6 +2819,8 @@ variable PAUSED-ROWS
    s" input_tokens" ROW 11 INT-IS
    s" cached_tokens" ROW 4 INT-IS
    s" cache_write_tokens" ROW 3 INT-IS
+   s" cache_write_30m_tokens" ROW 1 INT-IS
+   s" cache_write_12h_tokens" ROW 2 INT-IS
    s" output_tokens" ROW 6 INT-IS
    s" reasoning_tokens" ROW 2 INT-IS
    s" prefix_hash" ROW [: KEEP-HASH ;] JSON:WITH-STRING
@@ -2828,6 +2830,8 @@ variable PAUSED-ROWS
    s" input_tokens" USAGE 11 INT-IS
    s" cached_tokens" USAGE 4 INT-IS
    s" cache_write_tokens" USAGE 3 INT-IS
+   s" cache_write_30m_tokens" USAGE 1 INT-IS
+   s" cache_write_12h_tokens" USAGE 2 INT-IS
    s" output_tokens" USAGE 6 INT-IS
    s" reasoning_tokens" USAGE 2 INT-IS
    s" usage" MODEL:E-STATE FAILS
@@ -2859,6 +2863,8 @@ variable PAUSED-ROWS
    s" input_tokens" USAGE 2 INT-IS
    s" cached_tokens" USAGE NULL-IS
    s" cache_write_tokens" USAGE NULL-IS
+   s" cache_write_30m_tokens" USAGE NULL-IS
+   s" cache_write_12h_tokens" USAGE NULL-IS
    s" output_tokens" USAGE NULL-IS
    s" reasoning_tokens" USAGE NULL-IS
    s" Read other evidence." M MODEL:SYSTEM!
@@ -3108,6 +3114,8 @@ variable ROWS-AT     \ ROWS-MADE at RESEND-MARK
    s" input_tokens" ROW NULL-IS
    s" cached_tokens" ROW NULL-IS
    s" cache_write_tokens" ROW NULL-IS
+   s" cache_write_30m_tokens" ROW NULL-IS
+   s" cache_write_12h_tokens" ROW NULL-IS
    s" output_tokens" ROW NULL-IS
    s" reasoning_tokens" ROW NULL-IS
    s" incomplete_reason" ROW NULL-IS
