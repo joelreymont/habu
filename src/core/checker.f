@@ -14670,6 +14670,8 @@ PTABLE-START
    s" HB-TARGET-X86-64?" PE-SYM-OF drop
    s" HB-TARGET-ARM64?" PE-SYM-OF drop
    s" HB-TARGET-WINDOWS?" PE-SYM-OF drop
+   s" true" PE-SYM-OF drop
+   s" false" PE-SYM-OF drop
    s" define-word" PE-SYM-OF drop
    s" PROVIDED-XT" SYM-PRIVATE s" ITEM-RUN" SYM-INTERN drop
    s" PROVIDED-XT" SYM-PRIVATE s" DEFINE-RUN" SYM-INTERN drop
@@ -18904,7 +18906,9 @@ package CHECK
    s" HB-TARGET-WASM?" CTL-CORE-OP NORET-AXIOM
    s" HB-TARGET-X86-64?" CTL-CORE-OP NORET-AXIOM
    s" HB-TARGET-ARM64?" CTL-CORE-OP NORET-AXIOM
-   s" HB-TARGET-WINDOWS?" CTL-CORE-OP NORET-AXIOM ;
+   s" HB-TARGET-WINDOWS?" CTL-CORE-OP NORET-AXIOM
+   s" true" CTL-CORE-OP NORET-AXIOM
+   s" false" CTL-CORE-OP NORET-AXIOM ;
 
 \ A symbol's newest row wins, so create's one row carries all its facts.
 : NORET-AXIOMS ( -- )

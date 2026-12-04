@@ -698,8 +698,9 @@ forth.md: **Errors**, **Integer arithmetic**.
   require src/lib/secret/macos.f [then]`, never from inside a word: a build
   rejects a load a word runs (`include: a word loaded or provided a file
   during a build`). The verifier follows a `[if]` only after target predicates
-  joined by core `0=`, `or` and `and`. A file that builds for some
-  targets only states them on its first code line, before its requires:
+  and the flags `true` and `false`, joined by core `0=`, `or` and `and`. A
+  file that builds for some targets only states them on its first code line,
+  before its requires:
   `HB-TARGET-MACOS? HB-TARGET-LINUX? or ?TARGET`. Each predicate tests
   one axis: the OS (`HB-TARGET-LINUX?`, `HB-TARGET-MACOS?`,
   `HB-TARGET-WINDOWS?`) or the instruction set (`HB-TARGET-ARM64?`,

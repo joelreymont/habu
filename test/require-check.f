@@ -31,7 +31,8 @@
 \ whether or not a `using` shadows it. It passes a `using` of a package only
 \ evaluated text makes, and leaves to the run an EXPORT after text that may
 \ open a package. It checks the rest after a definer
-\ it rejects; where it stops, a `(` or a bad string escape after rejects nothing.
+\ it rejects; where it stops, a `(` or a bad string escape after rejects nothing,
+\ nor does one in a block a false `[if]` skips, which it checks past.
 \ A text a word evaluates and a body a definer renders are
 \ no file's: their calls are not judged and a require the text makes grants the
 \ file that evaluates it nothing, while the words they define are that file's.
@@ -774,6 +775,14 @@ PATH-CAP BUFFER: FOUND   variable FOUND-U
    f VERIFY EXIT-STATUS:FAILURE T=
    h ERR-HAS  p ERR-HAS ;
 
+\ check.f --verify-only passes the file f, follows its `[if]` and names no
+\ place in the line p the block skips.
+: VERIFY-SKIPS ( CMD:command str str str -- CMD:command )
+   {: f:str p:str w:str :}
+   f w VERIFIES
+   CMD:ERR$ s" W-CHECK-STOPPED" STR:CONTAINS? TFALSE
+   CMD:ERR$ p STR:CONTAINS? TFALSE ;
+
 : USE-CASES ( CMD:command -- CMD:command )
    s" check.f --verify-only rejects a top-level token as the load does" T-LABEL
    s" test/fixtures/require-check/top-bad.f" TOP-HEAD
@@ -809,14 +818,12 @@ PATH-CAP BUFFER: FOUND   variable FOUND-U
    s" test/fixtures/require-check/stop-comment.f"
    s" warning[W-CHECK-STOPPED]: the check leaves the source after `RVF2` to the run"
    s" require-check/stop-comment.f:3:1" VERIFY-STOPS
-   s" and one a false [if] skips" T-LABEL
    s" test/fixtures/require-check/if-comment.f"
-   s" warning[W-CHECK-STOPPED]: the check leaves the source after `[if]` to the run"
-   s" require-check/if-comment.f:2:7" VERIFY-STOPS
-   s" and a bad escape a false [if] skips" T-LABEL
+   s" require-check/if-comment.f:2"
+   s" and passes one a false [if] skips" VERIFY-SKIPS
    s" test/fixtures/require-check/if-escape.f"
-   s" warning[W-CHECK-STOPPED]: the check leaves the source after `[if]` to the run"
-   s" require-check/if-escape.f:2:7" VERIFY-STOPS
+   s" require-check/if-escape.f:2"
+   s" and a bad escape a false [if] skips" VERIFY-SKIPS
    s" and a learned definer at top level" T-LABEL
    s" test/fixtures/require-check/definer-bad.f" DEFINER-HEAD
    s" require-check/definer-bad.f:4:3" VERIFY-REJECTS

@@ -1073,9 +1073,11 @@ CAST: BINDING-ACTION ( n -- [ str -- n n n ] )
    s CORE-OP? 0= IF false false EXIT THEN
    f true ;
 
-\ The flag the engine's target predicate the token a u binds pushes, and
-\ whether the token binds one.
-: TARGET-GUARD ( str -- bool bool ) {: s:str :}
+\ The flag the engine's target predicate or literal flag (`true`, `false`) the
+\ token a u binds pushes, and whether the token binds one.
+: STATIC-GUARD ( str -- bool bool ) {: s:str :}
+   s s" true" STR:=CI IF  s true ENGINE-GUARD EXIT  THEN
+   s s" false" STR:=CI IF  s false ENGINE-GUARD EXIT  THEN
    s s" HB-TARGET-LINUX?" STR:=CI IF
       s HB-TARGET-LINUX? ENGINE-GUARD EXIT
    THEN
@@ -4520,7 +4522,7 @@ ENUM definer-arm DERIVE eq
 
 : FLAG-STEP ( str -- ) {: s:str :}
    TOP-DEFER @ 0<> IF 0 FLAG-N ! EXIT THEN
-   s TARGET-GUARD IF FLAG-PUSH EXIT THEN drop
+   s STATIC-GUARD IF FLAG-PUSH EXIT THEN drop
    s s" 0=" STR:=CI IF s CORE-OP? ELSE false THEN IF
       FLAG-N @ 0= IF EXIT THEN
       FLAG-TOP @ 0= FLAG-TOP ! EXIT
@@ -4588,8 +4590,8 @@ variable ARM-RESUME
    REPEAT drop
    true ;
 
-\ A top-level `[if]` whose flag target predicates settle, combined by `0=`,
-\ `or` and `and`, reads only the text that flag chooses.
+\ A top-level `[if]` whose flag target predicates and literal flags settle,
+\ combined by `0=`, `or` and `and`, reads only the text that flag chooses.
 : KNOWN-IF? ( str -- bool ) {: s:str :}
    STR-LAST-KIND @ 0<> IF 0 FLAG-N ! THEN
    s s" [if]" STR:=CI 0= FLAG-N @ 1 <> or IF false EXIT THEN
