@@ -1,8 +1,11 @@
 \ png.f - a PNG decoded into 8-bit sRGB RGB rows by libpng16's simplified read
 \ API, and its size and resolution read from its header. libpng converts
 \ every colour type and depth to three bytes a pixel and composites any
-\ alpha onto white, the colour of a page. A failure is logged, with
-\ libpng's message where libpng rejected the bytes, then thrown as E-DATA.
+\ alpha onto white, the colour of a page. Every failure throws E-DATA.
+\ DECODE-RGB's is logged first, with libpng's message where libpng rejected
+\ the bytes. SIZE and PIXELS-PER-METRE are probes their callers catch to go
+\ on: theirs is stated on the throw, libpng's message as REASON:TEXT$, and
+\ not logged.
 \ STORAGE CLASS. SCOPE-OWNED: a call's png_image is a MEM:WITH-RECORD record,
 \ and libpng's state in it is freed when the call returns or throws.
 
@@ -13,6 +16,7 @@ require src/lib/ffi-abi.f
 require src/lib/memory.f
 require src/lib/vector.f
 require src/lib/log.f
+require src/lib/reason.f
 require src/lib/zlib.f
 
 package PNG
@@ -22,7 +26,7 @@ private
 -10109 constant E-LAST
 
 public
--10100 s" PNG bytes libpng cannot read, or pixels past its 4 GiB limit; the log line says which"
+-10100 s" PNG bytes libpng cannot read, or pixels past its 4 GiB limit; the log line or the reason says which"
    ERROR:CODE E-DATA
 
 private
@@ -70,10 +74,17 @@ FUNCTION: C-FREE png_image_free ( ^u8 -- ) ;FUNCTION
 : LOG-OPEN ( -- ) LOG:ERROR s" png" LOG:LINE ;
 
 \ libpng ends its message with a NUL inside the 64 bytes.
+: MESSAGE$ ( ^u8 -- str ) MESSAGE-AT + dup ZLEN >str ;
+
+\ DECODE-RGB's failure, logged.
 : FAIL ( ^u8 -- )
-   MESSAGE-AT + dup ZLEN >str {: msg:str :}
+   MESSAGE$ {: msg:str :}
    LOG-OPEN msg LOG:TEXT+ LOG:;LINE
    E-DATA throw ;
+
+\ A probe's failure, stated.
+: STOP ( ^u8 -- )
+   REASON:OPEN  MESSAGE$ REASON:APPEND  E-DATA REASON:STOP ;
 
 : TOO-LARGE ( n n -- )
    {: w:n h:n :}
@@ -82,11 +93,11 @@ FUNCTION: C-FREE png_image_free ( ^u8 -- ) ;FUNCTION
    E-DATA throw ;
 
 \ Sets the image's version and has libpng read the signature and every
-\ chunk before the first IDAT.
-: OPEN ( ^u8 str -- )
-   {: p:^ src:str :}
+\ chunk before the first IDAT; a rejection runs fail, FAIL or STOP.
+: OPEN ( ^u8 str [ ^u8 -- ] -- )
+   {: p:^ src:str fail :}
    IMAGE-VERSION p VERSION-AT + LE:U32!
-   p src C-BEGIN 0= if p FAIL then ;
+   p src C-BEGIN 0= if p fail execute then ;
 
 : SIDES ( ^u8 -- n n )
    {: p:^ :}
@@ -108,13 +119,13 @@ FUNCTION: C-FREE png_image_free ( ^u8 -- ) ;FUNCTION
 : READ ( ^image str ^VEC:vector<u8> -- n n )
    {: img:^ src:str v:^ :}
    img BYTE-VIEW {: p:^ :}
-   p src OPEN
+   p src ['] FAIL OPEN
    [: p v FINISH ;] [: p C-FREE ;] finally ;
 
 : HEADER ( ^image str -- n n )
    {: img:^ src:str :}
    img BYTE-VIEW {: p:^ :}
-   p src OPEN
+   p src ['] STOP OPEN
    [: p SIDES ;] [: p C-FREE ;] finally ;
 
 \ The type and data of the chunk at byte n, empty where its frame passes

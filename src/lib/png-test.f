@@ -8,6 +8,7 @@ require src/lib/heap.f
 require src/lib/vector.f
 require src/lib/be.f
 require src/lib/zlib.f
+require src/lib/reason.f
 require src/lib/png.f
 
 package PNG-TEST
@@ -169,13 +170,16 @@ private
    [char] Q v VEC:BYTES STR:DATA 1 + c!
    v ;
 
+\ The probes state libpng's message on the throw, in place of a log line.
+: NOT-PNG ( -- ) PNG:E-DATA REASON:TEXT$ s" Not a PNG file" T$= ;
+
 : WRONG-SIGNATURE ( -- )
    MISSIGNED {: png:^ :}
    s" a wrong signature throws PNG:E-DATA for the size" T-LABEL
-   [: png VEC:BYTES PNG:SIZE drop drop ;] PNG:E-DATA TTHROWSQ
+   [: png VEC:BYTES PNG:SIZE drop drop ;] PNG:E-DATA TTHROWSQ  NOT-PNG
    s" a wrong signature throws PNG:E-DATA for the resolution" T-LABEL
    [: png VEC:BYTES PNG:PIXELS-PER-METRE drop drop ;]
-   PNG:E-DATA TTHROWSQ
+   PNG:E-DATA TTHROWSQ  NOT-PNG
    png VEC:DELETE ;
 
 public
