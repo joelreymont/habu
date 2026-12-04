@@ -35,6 +35,7 @@ require src/lib/vector.f
 require src/lib/memory.f
 require src/lib/os-memory.f
 HB-TARGET-LINUX? [if] require src/lib/os-limit.f [then]
+HB-TARGET-LINUX? [if] require src/lib/fs-list.f [then]
 require src/lib/net/http.f
 require src/lib/fd.f
 require src/lib/test/stderr.f
@@ -677,8 +678,9 @@ $12C constant SHORT-GRACE-MS      \ the grace of a case that waits it out
 
 
 \ A semaphore wait, which holds no AIO record, until the case lets it answer.
+\ PARKED counts the handlers that have entered.
 : GATED ( HTTP:request HTTP:response -- ) {: asked:HTTP:request answer:HTTP:response :}
-   1 PARKED !
+   1 PARKED atomic-add drop
    GATE TASK:WAIT-SEM
    answer 200 HTTP:STATUS! ;
 
@@ -2839,7 +2841,7 @@ $3E8 constant IDLE-STOP-MS        \ accept wait and slack: LARGE-IDLE-MS / 5
    held TCP4:CLOSE DROP-TCP-STATUS ;
 
 
-$41 constant KEPT-COUNT            \ connections kept open at once
+200 constant KEPT-COUNT            \ connections kept open at once
 KEPT-COUNT TYPED-BUFFER KEPT-CONN TCP4:connection
 
 
@@ -3137,6 +3139,110 @@ TASK:MIN-STACK TASK:TASK HOLD-TASK
    GATE-OPENER TASK:JOIN DROP-OPENER-RESULT
    gated TCP4:CLOSE DROP-TCP-STATUS
    GATE TASK:SEMAPHORE-DESTROY ;
+
+
+100 constant GATED-COUNT           \ handlers inside /api/gate at once
+GATED-COUNT 2 / constant STOP-GATED  \ of a stop's live connections, those in a handler
+
+
+: GATE-ASK$ ( -- str )
+   s\" GET /api/gate HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n" ;
+
+
+\ Opens KEPT-CONN slot at, asks for /api/gate on it, and waits until the
+\ listener has taken it.
+: GATED-ONE ( n n -- ) {: at:n before:n :}
+   RAW-OPEN {: conn:TCP4:connection :}
+   conn at KEPT-CONN !
+   conn GATE-ASK$ RAW-SEND
+   before at + 1+ TAKEN-AWAIT ;
+
+
+: GATED-AWAIT ( n -- )
+   [: PARKED atomic@ over >= ;] TEST-WAIT:POLL
+   drop ;
+
+
+: OPEN-GATE ( n -- )
+   0 ?do GATE TASK:SIGNAL-SEM loop ;
+
+
+: GATED-START ( -- n )
+   0 PARKED !
+   0 GATE TASK:SEMAPHORE-INIT
+   LOOPBACK 0 LARGE-IDLE-MS SERVE-ON
+   HTTP-TEST:TAKEN ;
+
+
+: CLOSE-KEPT ( n -- )
+   0 ?do i KEPT-CONN @ TCP4:CLOSE DROP-TCP-STATUS loop ;
+
+
+\ Every handler is inside its route before any answers: no count of tasks
+\ below GATED-COUNT reaches that.
+: SLOW-HANDLERS-CASE ( -- )
+   GATED-START {: before:n :}
+   GATED-COUNT 0 ?do i before GATED-ONE loop
+   GATED-COUNT GATED-AWAIT
+   s" every slow handler runs at once" T-LABEL
+   PARKED atomic@ GATED-COUNT T=
+   GATED-COUNT OPEN-GATE
+   s" and each answers its client" T-LABEL
+   GATED-COUNT 0 ?do
+      i KEPT-CONN @ s" HTTP/1.1 200 OK" RAW-COLLECT TTRUE
+   loop
+   HTTP:STOP
+   HTTP:KILLED-TASKS 0 T=
+   GATED-COUNT CLOSE-KEPT
+   GATE TASK:SEMAPHORE-DESTROY ;
+
+
+\ Half of GATED-COUNT connections wait in a handler the stop lets answer,
+\ half idle once answered; the stop ends them all and kills none.
+: STOP-MANY ( -- )
+   GATED-START {: before:n :}
+   STOP-GATED 0 ?do i before GATED-ONE loop
+   STOP-GATED GATED-AWAIT
+   GATED-COUNT STOP-GATED ?do i KEEP-ONE loop
+   [: [: HTTP:STOPPING? ;] TEST-WAIT:POLL  STOP-GATED OPEN-GATE ;]
+   GATE-OPENER TASK:ACTIVATE
+   HTTP:STOP
+   s" a stop with many live connections kills no task" T-LABEL
+   HTTP:RUNNING? TFALSE
+   HTTP:KILLED-TASKS 0 T=
+   GATE-OPENER TASK:JOIN DROP-OPENER-RESULT
+   GATED-COUNT CLOSE-KEPT
+   GATE TASK:SEMAPHORE-DESTROY ;
+
+
+HB-TARGET-LINUX? [if]
+variable LISTED
+
+: LISTED+ ( str -- ) drop 1 LISTED +! ;
+
+\ The names in a /proc/self directory; /proc/self/fd's include the one the
+\ listing opens.
+: LISTED-IN ( str -- n )
+   0 LISTED !
+   [: LISTED+ ;] FS-LIST:EACH
+   LISTED @ ;
+
+: THREADS ( -- n ) s" /proc/self/task" LISTED-IN ;
+: DESCRIPTORS ( -- n ) s" /proc/self/fd" LISTED-IN ;
+
+\ A pooled task record keeps its queue's descriptors for the next task
+\ (TASK:QUEUE), so the second of two equal runs is the one measured.
+: STOP-MANY-CASE ( -- )
+   STOP-MANY
+   THREADS DESCRIPTORS {: threads:n fds:n :}
+   STOP-MANY
+   s" and a second such run leaves no thread or descriptor behind" T-LABEL
+   THREADS threads T=
+   DESCRIPTORS fds T= ;
+[then]
+HB-TARGET-LINUX? 0= [if]
+: STOP-MANY-CASE ( -- ) STOP-MANY ;
+[then]
 
 
 : ERROR-HOOK-SERVER ( -- )
@@ -4022,6 +4128,8 @@ HB-TARGET-LINUX? 0= [if]
    SATURATED-STOP-CASE
    IDLE-STOP-CASE
    MANY-KEPT-CASE
+   SLOW-HANDLERS-CASE
+   STOP-MANY-CASE
    HELD-WITH-PEERS-CASE
    SENDING-PEER-CASE
    FLOOD-CASE
