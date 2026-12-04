@@ -291,3 +291,45 @@ HandlerExcludesControl in 18 states; `OwnerFirst = TRUE`, a handler that tests
 the owner before it counts itself in, violates ForwardHandleStable in 18
 states, and OnlyOwnerCounts in 21 with ForwardHandleStable left out of the
 copy.
+
+## BlockHeap
+
+`BlockHeap.tla` models the claims and remote frees of the block heap's
+per-region heaps (`src/core/block-heap.f`). Each region holds a heap record
+of its own, claimed at its first TAKE and released when the region ends; a
+thread stands for the region it runs. A record's CLAIM is FREE or HELD and
+its REMOTE a stack of blocks other threads freed. A region claims a
+published record by atomic-cas of its CLAIM, or publishes a new one by
+atomic-cas into the next empty slot of the index table; the holder takes
+from its bins, its lists or a region it maps, frees its own blocks to its
+bins, flushes them, drains its REMOTE, and unmaps an empty region. The bins
+(TakeBin, FreeOwn to a bin, Flush) are modelled ahead of the code, which has
+none yet. A free of another heap's block pushes it on that
+heap's REMOTE by atomic-cas, then settles; at its end a region flushes,
+drains, stores FREE by atomic!, then settles. Settle drains and unclaims
+the heap while its REMOTE is not empty and a claim of it wins. It proves
+that no two threads hold a heap at once and a held heap's CLAIM is HELD
+(OnlyHolder: every step that changes a heap's bins or lists is its
+holder's), that every block a mapped region holds is in exactly one of
+live, its own heap's bins, lists or REMOTE (Partition), and that a FREE
+heap with blocks on its REMOTE has them drained or is held (NoStranded).
+The steps that run on once begun, a release's store and each step of
+Settle, are weakly fair; a region's own steps are not. The header says why
+one atomic step per atomic-cas, release store or acquire load is sound on
+arm64 and x86-64. The bounds are two threads, two heaps and three blocks;
+the header says why they suffice.
+
+Check it from the repository root:
+
+```sh
+tlc -workers auto -metadir /tmp/habu-tlc -config spec/BlockHeap.cfg spec/BlockHeap.tla
+```
+
+A pass ends "Model checking completed. No error has been found."
+
+Two mutants, each a copy of `BlockHeap.cfg` with one constant changed, must
+fail: `PushSettles = FALSE`, a push that does not settle, is expected to
+violate NoStranded, a block pushed on a FREE heap staying there; `ClaimCas
+= FALSE`, every claim a plain read of FREE and then a store of HELD, is
+expected to violate OnlyHolder, two regions both reading FREE and both
+storing HELD.
