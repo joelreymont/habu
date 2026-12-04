@@ -279,6 +279,7 @@ TASK:MIN-STACK TASK:TASK GATE-TASK      \ the plain peer again, for PUBLIC-ONLY!
 : PATH-STREAM-PAST$ ( -- str ) s" /stream-past" ;
 : PATH-HEADERS$ ( -- str ) s" /headers" ;
 : PATH-HEADERS-B$ ( -- str ) s" /headers-b" ;
+: PATH-RETRY-NOW$ ( -- str ) s" /retry-now" ;
 : PATH-REDIRECT$ ( -- str ) s" /redirect" ;
 : PATH-INTERIM$ ( -- str ) s" /interim" ;
 : PATH-RETRY$ ( -- str ) s" /retry" ;
@@ -302,6 +303,8 @@ TASK:MIN-STACK TASK:TASK GATE-TASK      \ the plain peer again, for PUBLIC-ONLY!
    S\" HTTP/1.0 200 OK\r\nCache-Control: max-age=60\r\nExpires: Wed, 21 Oct 2030 07:28:00 GMT\r\nAge: 7\r\nRetry-After: 9\r\nX-Duplicate: first\r\nX-Duplicate: second\r\nContent-Length: 2\r\nConnection: close\r\n\r\n" ;
 : HEADERS-B$ ( -- str )
    S\" HTTP/1.0 200 OK\r\nX-Generation: two\r\nContent-Length: 2\r\nConnection: close\r\n\r\n" ;
+: RETRY-NOW$ ( -- str )
+   S\" HTTP/1.0 200 OK\r\nretry-after: 0\r\nContent-Length: 3\r\nConnection: close\r\n\r\n" ;
 : CR-END$ ( -- str )
    S\" HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\rX\r\n" ;
 : CR-BODY$ ( -- str ) s" abc" ;
@@ -834,6 +837,11 @@ CURL-TEST:HOLD STREAM-U / 1+ constant PAST-COPIES
    conn SEND-RESPONSE ;
 
 
+: SERVE-RETRY-NOW ( TCP4:connection -- ) {: conn:TCP4:connection :}
+   RES-RESET RETRY-NOW$ RES+ JSON$ RES+
+   conn SEND-RESPONSE ;
+
+
 : REDIRECT-RESPONSE ( -- )
    RES-RESET
    S\" HTTP/1.0 302 Found\r\nLocation: /headers\r\nCache-Control: no-store\r\nExpires: Thu, 01 Jan 1970 00:00:00 GMT\r\nX-Oversized: " RES+
@@ -921,7 +929,7 @@ CURL-TEST:HOLD STREAM-U / 1+ constant PAST-COPIES
 
 : SERVE-INTERIM ( TCP4:connection -- ) {: conn:TCP4:connection :}
    RES-RESET
-   S\" HTTP/1.1 100 Continue\r\nX-Interim: one\r\n\r\nHTTP/1.1 103 Early Hints\r\nCache-Control: no-store\r\n\r\n" RES+
+   S\" HTTP/1.1 100 Continue\r\nX-Interim: one\r\n\r\nHTTP/1.1 103 Early Hints\r\nCache-Control: no-store\r\nRetry-After: 40\r\n\r\n" RES+
    INTERIM-FINAL$ RES+
    S\" 2\r\n{}\r\n0\r\nCache-Control: private\r\nX-Trailer: excluded\r\n\r\n" RES+
    conn SEND-RESPONSE ;
@@ -1030,6 +1038,7 @@ CURL-TEST:HOLD STREAM-U / 1+ constant PAST-COPIES
    PATH-STREAM-SHORT$ PATH-IS? if conn SERVE-STREAM-SHORT exit then
    PATH-HEADERS$ PATH-IS? if conn SERVE-HEADERS exit then
    PATH-HEADERS-B$ PATH-IS? if conn SERVE-HEADERS-B exit then
+   PATH-RETRY-NOW$ PATH-IS? if conn SERVE-RETRY-NOW exit then
    PATH-REDIRECT$ PATH-IS? if conn SERVE-REDIRECT exit then
    PATH-INTERIM$ PATH-IS? if conn SERVE-INTERIM exit then
    PATH-HUGE$ PATH-IS? if conn SERVE-HUGE exit then
@@ -1995,6 +2004,8 @@ CURL-TEST:HOLD STREAM-U / 1+ constant PAST-COPIES
    LAST-KIND @ KIND-RESPONSE T=
    BODY$ JSON$ T$=
    subject INTERIM-FINAL$ HEADER-EXACT
+   s" RETRY-AFTER reads only the final block" T-LABEL
+   subject CURL:RETRY-AFTER -1 T=
    subject CURL:CLEANUP ;
 
 
@@ -3290,11 +3301,20 @@ variable BOUNDED-MOST                    \ the most bytes the body vector held a
    LAST-KIND @ KIND-RESPONSE T=
    BODY$ JSON$ T$=
    subject HEADERS-B$ HEADER-EXACT
-   s" RETRY-AFTER answers 0 for a reply with no such header" T-LABEL
-   subject CURL:RETRY-AFTER 0 T=
+   s" RETRY-AFTER answers -1 for a reply with no such header" T-LABEL
+   subject CURL:RETRY-AFTER -1 T=
    subject PATH-HEADERS$ URL-FOR CURL:URL! EXPECT-OK
    subject BODY-CAP >LEN FETCH
    subject HEADERS$ HEADER-EXACT
+   subject CURL:CLEANUP ;
+
+
+: CASE-RETRY-NOW ( -- )
+   PATH-RETRY-NOW$ GET-READY {: subject:CURL:handle :}
+   subject BODY-CAP >LEN FETCH
+   s" RETRY-AFTER reads a failed transfer's reply that asks for now" T-LABEL
+   LAST-CODE @ 18 T=
+   subject CURL:RETRY-AFTER 0 T=
    subject CURL:CLEANUP ;
 
 
@@ -4053,6 +4073,7 @@ TIGHT-FILL
    CASE-STREAM-TWO
    CASE-H2-SHARED
    CASE-HEADER-REUSE
+   CASE-RETRY-NOW
    CASE-HEADER-INDEPENDENT
    CASE-MANY
    CASE-STALLED
@@ -4089,7 +4110,7 @@ TIGHT-FILL
    SERVER-BAD @ 0 T=
    SERVER-ERRNO @ 0 T=
    SERVER-HITS atomic@
-   140 MANY-N MANY-ROUNDS * + CEILING-HITS @ + T= ;
+   141 MANY-N MANY-ROUNDS * + CEILING-HITS @ + T= ;
 
 
 : NET-TESTS? ( -- bool )

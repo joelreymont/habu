@@ -2152,11 +2152,15 @@ public
 private
 
 
+: STATE-BLOCK ( n -- str )
+   STATE-HEADERS@ VEC:BYTES {: source:str :}
+   source FINAL-BLOCK {: at:n finish:n :}
+   source STR:DATA at +  finish at - >str ;
+
+
 : HEADER-BLOCK ( n ^VEC:vector<u8> -- )
    {: state:n v:^ :}
-   state STATE-HEADERS@ VEC:BYTES {: source:str :}
-   source FINAL-BLOCK {: at:n finish:n :}
-   source STR:DATA at +  finish at - >str  v VEC:APPEND ;
+   state STATE-BLOCK v VEC:APPEND ;
 
 
 \ A streamed transfer this task started and has not left.
@@ -2211,12 +2215,34 @@ private
    easy id INFO-CELL GETINFO-CELL CURLE-OK <> if E-RESULT throw then
    INFO-CELL LE:U64@ ;
 
+
+: RETRY-NAME$ ( -- str ) s" retry-after:" ;
+
+
+: FIELD-AT? ( str n -- bool ) {: block:str at:n :}
+   block STR:LEN at - RETRY-NAME$ STR:LEN < if false exit then
+   block STR:DATA at + RETRY-NAME$ STR:LEN >str
+   RETRY-NAME$ STR:=CI ;
+
+
+: RETRY-FIELD? ( str -- bool ) {: block:str :}
+   0 begin dup 0 >= while
+      block over FIELD-AT? if drop true exit then
+      block swap HEADER-LF dup 0 >= if 1+ then
+   repeat drop false ;
+
+
+: IDLE-RETRY? ( n -- bool ) {: state:n :}
+   state STATE-HEADERS@ VEC:BYTES FINAL-BLOCK? 0= if false exit then
+   state STATE-BLOCK RETRY-FIELD? ;
+
 public
 
-\ The seconds an idle handle's last reply asked in Retry-After to wait, 0 for
-\ none: libcurl turns an HTTP date into the seconds until it, below 0 for one
-\ past.
-: RETRY-AFTER ( handle -- n ) INFO-RETRY IDLE-INFO 0 max ;
+\ The seconds the idle handle's last header block asks in Retry-After to wait:
+\ -1 for none or a cut block, 0 for now, a past date or unreadable text.
+: RETRY-AFTER ( handle -- n ) {: subject:handle :}
+   subject INFO-RETRY IDLE-INFO 0 max {: seconds:n :}
+   subject HANDLE-CELL STATE-GET IDLE-RETRY? if seconds else -1 then ;
 
 \ The id of the connection an idle handle's last transfer last
 \ tried or used, below 0 for none; RESET keeps it.
