@@ -1555,7 +1555,7 @@ private
 \ `first`, whether it is known and whether it was found.
 : SELECT ( n -- str bool bool )
    {: first:n :}
-   REQUEST-BUF c@ $2F = if
+   REQUEST$ PATH-ROOT-END 0 > if
       REQUEST$ CANONICAL {: exists:bool :}
       dup exists ABS-OWNER
       dup LOADED? {: known:bool :}

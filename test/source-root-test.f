@@ -420,6 +420,16 @@ create CHUNK LARGE-CHUNK allot
    s" large/small.f" A-PATH required
    SOURCE-ROOT-COUNT:LOADED @ 122 T= RESTORED ;
 
+\ The file lies below no root, so it owns its directory.
+: ABS-DOTDOT ( -- )
+   s" a file required by an absolute path through .. requires beside itself" T-LABEL
+   s" up/sub" A-PATH FS:MAKE-DIRS
+   s" up/beside.f" A-PATH 1 BUMP-TEXT FS:WRITE-ALL
+   s" up/abs.f" A-PATH S\" require beside.f\n" FS:WRITE-ALL
+   0 SOURCE-ROOT-COUNT:LOADED !
+   s" up/sub/../abs.f" A-PATH required
+   SOURCE-ROOT-COUNT:LOADED @ 1 T= RESTORED ;
+
 \ JOIN joins a root longer than PATH-CAP whole, and rejects a root length below 0
 \ or one whose sum with the name's length wraps.
 PATH-CAP 1+ 2 * constant JOIN-WORK
@@ -450,7 +460,7 @@ public
    T-RESET PREP
    LOAD-ENTRIES ALIASES PROVIDED-MISSING THROW-RESTORES NUL-REJECTED READ-NUL
    CANON-NUL CANON-RELATIVE READ-LONG WITH-EMPTY WITH-OPENS WITH-LONG DISCOVERY DEEP-LOADS
-   LARGE-LOADS DEEP-EVALS
+   LARGE-LOADS ABS-DOTDOT DEEP-EVALS
    ENGINE-ALIASES JOIN-ROOM DIRNAMES
    FS:CLEANUP-RUN T-REPORT ;
 
