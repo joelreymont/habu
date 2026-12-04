@@ -246,7 +246,8 @@ STRUCTURE hashed DERIVE addr FIELD node n FIELD digest n ;STRUCTURE
    out s"  SELECT * FROM c)" +TEXT out ;
 
 \ r's solutions as a materialized CTE's table; with grouped, the plan's
-\ aggregates too.
+\ aggregates too. Its select list names each live binding of r again, so a
+\ chain of k evaluated aliases names O(k^2) columns; MOST bounds k.
 : CTE-TABLE ( ^plan ^relation bool -- ^rel )
    {: plan r:^ grouped:bool :}
    plan NEW-SQL {: out:^ :}
