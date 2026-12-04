@@ -28,11 +28,6 @@ private
 \ then parks 1 ms between asks, so a long one holds no CPU.
 1000000 constant YIELD-NS
 
-\ Either branch serves a pending TASK:HALT: PAUSE does it itself.
-: BACK-OFF ( n -- ) {: start:n :}
-   mono-ns start - YIELD-NS < IF TASK:PAUSE EXIT THEN
-   0 TASK:HALT-UNWIND  1 >MS TASK:SLEEP ;
-
 public
 
 \ Asks the predicate until it answers true. The predicate's own throws pass
@@ -42,25 +37,37 @@ public
    mono-ns {: start:n :}
    begin
       q execute 0= while
-      start BACK-OFF
+      \ Either branch serves a pending TASK:HALT: PAUSE does it itself.
+      mono-ns start - YIELD-NS < if
+         TASK:PAUSE
+      else
+         0 TASK:HALT-UNWIND  1 >MS TASK:SLEEP
+      then
    repeat ;
+
+private
+
+: ENDED-THROW ( bool ^n -- )
+   swap if
+      TASK:THROW@ dup 0= if drop E-TASK-NO-RESULT then
+      throw
+   then
+   drop ;
+
+: CELL-REACHED? ( ^n n ^n -- ^n n ^n bool )
+   {: cell:^ want:n tcb:^ :}
+   cell want tcb
+   tcb TASK:DONE?
+   cell atomic@ want < 0= if drop true exit then
+   tcb ENDED-THROW false ;
+
+public
 
 \ Waits until the cell holds at least want. The task is the cell's setter. DONE?
 \ is read before the cell, so a store it made before ending is seen; ending
 \ without it throws the task's code here.
 : FOR-CELL ( ^n n ^n -- )
-   {: cell:^ want:n tcb:^ :}
-   mono-ns {: start:n :}
-   begin
-      tcb TASK:DONE?
-      cell atomic@ want < while
-      if
-         tcb TASK:THROW@ dup 0= if drop E-TASK-NO-RESULT then
-         throw
-      then
-      start BACK-OFF
-   repeat
-   drop ;
+   ['] CELL-REACHED? POLL drop 2drop ;
 
 HB-TARGET-LINUX? [if]
 private
@@ -107,21 +114,21 @@ public
    s" /proc/self/task" [: TID-SEEN ;] FS-LIST:EACH
    BLOCKED-N @ ;
 
+private
+
+: EPOLL-REACHED? ( n ^n -- n ^n bool )
+   {: want:n tcb:^ :}
+   want tcb
+   tcb TASK:DONE?
+   EPOLL-BLOCKED want < 0= if drop true exit then
+   tcb ENDED-THROW false ;
+
+public
+
 \ Waits until at least n threads, one the task's, are blocked in epoll_wait(3).
 \ DONE? is read first: a task that ends throws its code here, or E-TASK-NO-RESULT.
 : FOR-EPOLL ( n ^n -- )
-   {: want:n tcb:^ :}
-   mono-ns {: start:n :}
-   begin
-      tcb TASK:DONE?
-      EPOLL-BLOCKED want < while
-      if
-         tcb TASK:THROW@ dup 0= if drop E-TASK-NO-RESULT then
-         throw
-      then
-      start BACK-OFF
-   repeat
-   drop ;
+   ['] EPOLL-REACHED? POLL 2drop ;
 [then]
 
 ;package
