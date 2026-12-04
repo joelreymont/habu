@@ -324,6 +324,7 @@ variable OUTER-PID   variable INNER-PID
 \ not the watch: the spawn throws after the fork; the child dies at its lift.
 10 constant ECHILD#                \ "no child processes" (POSIX, identical Linux/macOS)
 create WAIT-RAW 1 cells allot
+create WAIT-USE OS-PROCESS:USAGE-CAP allot
 
 : KEEP ( process-pty-handle -- process-pty-handle ) ;
 
@@ -341,7 +342,7 @@ create WAIT-RAW 1 cells allot
    saved FD-LIMIT:SOFT!
    code E-PROC-OUTPUT T=
    s" the failed spawn left no child" T-LABEL
-   -1 WAIT-RAW OS-PROCESS:TRY-STATUS ECHILD# negate T=
+   -1 WAIT-RAW WAIT-USE OS-PROCESS:TRY-STATUS ECHILD# negate T=
    s" the failed spawn leaves no descriptor open" T-LABEL
    FD-CENSUS high T= open T=
    LIFECYCLE ;
