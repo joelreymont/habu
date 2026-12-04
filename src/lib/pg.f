@@ -32,7 +32,12 @@
 \ rejection is the result's `failed` outcome with SQLSTATE and message, and
 \ DETAIL$ and CONSTRAINT$ read its DETAIL and its constraint name. A
 \ TASK:HALT ends a wait and leaves the connection to the task's own cleanup:
-\ CLOSE, or ABANDON under a halt. Each WITH- word runs one operation and
+\ CLOSE, or ABANDON under a halt. A halt in WITH-TRANSACTION's body, a
+\ DEADLINE! expiry and any other throw out of a wait never close a live
+\ connection: its statement in flight is sent a cancel, and it stays open,
+\ marked for a reset (LEAVE-OPEN), for its owner to close or PG's pool
+\ (src/lib/pg-pool.f) to reset; only a connection libpq reports bad, or one
+\ still connecting, closes. Each WITH- word runs one operation and
 \ the body over its result, then clears it whether the body returns or throws;
 \ the body hands the token back. The token does not survive a throw out of the
 \ body, so the scope keeps its packed handle in the running task's SCOPE-HEAD
@@ -213,7 +218,8 @@ CAST: >PARAM ( ^u8 -- ^param )
 \ NOTICE reads it through the address libpq hands it; a zeroed record reads
 \ `closed`. `cancel` is the PGcancelConn CANCEL dispatches through, never the
 \ PGconn, 0 when there is none; CANCEL-BUSY marks a dispatch, which libpq's
-\ aligned allocations never set.
+\ aligned allocations never set. `dirty` is nonzero once LEAVE-OPEN left the
+\ connection mid-session, until a reset (RESET-SESSION) or its close.
 STRUCTURE conn-row DERIVE addr
    FIELD pg ^u8
    FIELD gen n
@@ -234,6 +240,7 @@ STRUCTURE conn-row DERIVE addr
    FIELD copy-row ^u8
    FIELD cancel n
    FIELD result-format n
+   FIELD dirty n
    BUFFER verb VERB-CAP
 ;STRUCTURE
 
@@ -295,6 +302,7 @@ CAST: N>LINK ( n -- ^n )
 : CONN-COPY-ROW ( n -- ^^u8 ) CONN-ROW CONN-ROW-COPY-ROW ;
 : CONN-CANCEL ( n -- ^n ) CONN-ROW CONN-ROW-CANCEL ;
 : CONN-RESULT-FORMAT ( n -- ^n ) CONN-ROW CONN-ROW-RESULT-FORMAT ;
+: CONN-DIRTY ( n -- ^n ) CONN-ROW CONN-ROW-DIRTY ;
 
 : RES-PG ( n -- ^^u8 ) RES-ROW RES-ROW-PG ;
 : RES-GEN ( n -- ^n ) RES-ROW RES-ROW-GEN ;
@@ -572,6 +580,8 @@ FSM:DEFINE EXCHANGE ( exchange-event ) exchange exchange-event
 : PARAM-CAP@ ( n -- n ) {: slot:n :}   slot CONN-CHECK slot CONN-PARAM-CAP @ ;
 : PARAM-CAP! ( n n -- ) {: v:n slot:n :}   slot CONN-CHECK v slot CONN-PARAM-CAP ! ;
 : BOUND@ ( n -- n ) {: slot:n :}   slot CONN-CHECK slot CONN-BOUND @ ;
+: DIRTY@ ( n -- n ) {: slot:n :}   slot CONN-CHECK slot CONN-DIRTY @ ;
+: DIRTY! ( n n -- ) {: v:n slot:n :}   slot CONN-CHECK v slot CONN-DIRTY ! ;
 : BOUND! ( n n -- ) {: v:n slot:n :}   slot CONN-CHECK v slot CONN-BOUND ! ;
 : FORMAT@ ( n -- n ) {: slot:n :}   slot CONN-CHECK slot CONN-RESULT-FORMAT @ ;
 : FORMAT! ( n n -- ) {: v:n slot:n :}   slot CONN-CHECK v slot CONN-RESULT-FORMAT ! ;
@@ -1128,6 +1138,7 @@ CAST: N>CANCEL ( n -- ^u8 )
    NULL-ARG slot DRAIN-LAST!
    0 slot CONN-TX!
    0 slot BOUND!
+   0 slot DIRTY!
    slot RESET-STAGED ;
 
 
@@ -1617,12 +1628,75 @@ CALLBACK: NOTICE ( ^u8 ^u8 -- ) ;CALLBACK
    socket events deadline ;
 
 
-\ A failed wait leaves the protocol mid-exchange, so it closes the connection.
+\ What the cancel's next poll waits for, 0 once the server has closed it.
+: CANCEL-NEXT ( ^u8 -- n ) {: cancel :}
+   cancel LIB-CANCEL-POLL {: status:n :}
+   status PGRES-POLLING-READING = if AIO:READABLE exit then
+   status PGRES-POLLING-WRITING = if AIO:WRITABLE exit then
+   status PGRES-POLLING-OK <> if
+      cancel LOG:ERROR CANCEL-FAILED E-EXEC throw
+   then
+   0 ;
+
+
+\ Waits on the cancel's socket, which may change between polls.
+: CANCEL-WAIT ( ^u8 n n -- ) {: cancel events:n deadline:n :}
+   cancel LIB-CANCEL-SOCKET {: socket:n :}
+   socket 0 < if cancel LOG:ERROR CANCEL-FAILED E-EXEC throw then
+   socket >FD events deadline WAIT-EVENT 2drop drop ;
+
+
+\ Drives a started cancel to its end. libpq asks for writable readiness before
+\ the first poll.
+: CANCEL-DRIVE ( ^u8 n -- ) {: cancel deadline:n :}
+   AIO:WRITABLE
+   begin dup 0<> while
+      cancel swap deadline CANCEL-WAIT
+      cancel CANCEL-NEXT
+   repeat drop ;
+
+
+\ Starts the cancel and drives it to its end or the deadline.
+: DISPATCH-BOUNDED ( ^u8 n -- ) {: cancel deadline:n :}
+   cancel LIB-CANCEL-START 0= if
+      cancel LOG:ERROR CANCEL-FAILED E-EXEC throw
+   then
+   cancel deadline CANCEL-DRIVE ;
+
+
+\ One cancel request for the statement in flight, bounded by the connection's
+\ bound from now; it does not wait for the statement to end. Nothing to send
+\ with none in flight, no cancel object, or another task dispatching.
+: SEND-CANCEL ( n -- ) {: slot:n :}
+   slot EXCHANGE@ IN-FLIGHT? 0= if exit then
+   slot BOUND@ DEADLINE-AFTER {: deadline:n :}
+   slot CANCEL-TAKE {: held:n :}
+   held 0= if exit then
+   [: held N>CANCEL LIB-CANCEL-RESET
+      held N>CANCEL deadline DISPATCH-BOUNDED ;]
+   [: held slot CANCEL-GIVE ;] finally ;
+
+
+\ Leaves a live connection mid-session for its owner: marked for a reset, its
+\ statement in flight sent a cancel, whose failure CANCEL-FAILED logged.
+: LEAVE-OPEN ( n -- ) {: slot:n :}
+   1 slot DIRTY!
+   [: slot SEND-CANCEL ;] catch drop ;
+
+
+\ A failed wait leaves the protocol mid-exchange. A connection libpq reports
+\ bad, or one still connecting, closes; any other is left open (LEAVE-OPEN).
+: WAIT-FAILED ( n -- ) {: slot:n :}
+   slot CONN-PG@ LIB-STATUS CONNECTION-BAD =
+   slot EXCHANGE@ CONNECTING? or if slot ABANDON-SLOT exit then
+   slot LEAVE-OPEN ;
+
+
 : WAIT-OR-ABANDON ( fd n n n -- )
    {: socket:fd events:n slot:n deadline:n :}
    socket events deadline [: WAIT-EVENT ;] catch {: code:n :}
    2drop drop   \ WAIT-EVENT's cells, stale after a caught throw
-   code 0<> if slot ABANDON-SLOT OP-START code throw then ;
+   code 0<> if slot WAIT-FAILED OP-START code throw then ;
 
 
 : WAIT-PROGRESS ( n n -- progress )
@@ -2168,42 +2242,6 @@ public
 
 private
 
-\ What the cancel's next poll waits for, 0 once the server has closed it.
-: CANCEL-NEXT ( ^u8 -- n ) {: cancel :}
-   cancel LIB-CANCEL-POLL {: status:n :}
-   status PGRES-POLLING-READING = if AIO:READABLE exit then
-   status PGRES-POLLING-WRITING = if AIO:WRITABLE exit then
-   status PGRES-POLLING-OK <> if
-      cancel LOG:ERROR CANCEL-FAILED E-EXEC throw
-   then
-   0 ;
-
-
-\ Waits on the cancel's socket, which may change between polls.
-: CANCEL-WAIT ( ^u8 n n -- ) {: cancel events:n deadline:n :}
-   cancel LIB-CANCEL-SOCKET {: socket:n :}
-   socket 0 < if cancel LOG:ERROR CANCEL-FAILED E-EXEC throw then
-   socket >FD events deadline WAIT-EVENT 2drop drop ;
-
-
-\ Drives a started cancel to its end. libpq asks for writable readiness before
-\ the first poll.
-: CANCEL-DRIVE ( ^u8 n -- ) {: cancel deadline:n :}
-   AIO:WRITABLE
-   begin dup 0<> while
-      cancel swap deadline CANCEL-WAIT
-      cancel CANCEL-NEXT
-   repeat drop ;
-
-
-\ Starts the cancel and drives it to its end or the deadline.
-: DISPATCH-BOUNDED ( ^u8 n -- ) {: cancel deadline:n :}
-   cancel LIB-CANCEL-START 0= if
-      cancel LOG:ERROR CANCEL-FAILED E-EXEC throw
-   then
-   cancel deadline CANCEL-DRIVE ;
-
-
 \ CANCEL's hold on its statement. `ended`: that statement is no longer the one
 \ pending, or for the owner's own CANCEL its result has arrived; `past-bound`:
 \ E-DEADLINE. A dispatching step throws E-EXEC for a failed dispatch and
@@ -2470,12 +2508,13 @@ public
 \ the connection: each operation's whole wait ends that many milliseconds after
 \ it starts; one in flight keeps the deadline it started with. 0, the default,
 \ sets no bound; a bound outside 0..$7FFFFFFF ms is E-BOUND. CONNECT, AWAIT,
-\ NOTIFIED? and NOTIFIED are not bounded. On expiry the connection closes and
-\ the operation throws E-DEADLINE. While the bound is nonzero, every close but
-\ an explicit CLOSE - expiry, a transport or readiness failure, an exception
-\ caught while waiting, a failed ROLLBACK, a halt in a transaction's body -
-\ finishes it without the cancel, as ABANDON does, since a cancel to an
-\ unreachable server would stretch the bound; the primary exception stands.
+\ NOTIFIED? and NOTIFIED are not bounded. On expiry the operation throws
+\ E-DEADLINE and the connection stays open, marked for a reset, its statement
+\ sent one cancel bounded by the bound again (LEAVE-OPEN). While the bound is
+\ nonzero, every close but an explicit CLOSE - a transport failure, a failed
+\ ROLLBACK - finishes it without the cancel, as ABANDON does, since a cancel
+\ to an unreachable server would stretch the bound; the primary exception
+\ stands.
 : DEADLINE! ( connection ms -- )
    {: handle:connection bound:ms :}
    handle CONN-SLOT {: slot:n :}
@@ -2532,25 +2571,43 @@ public
    WAIT-NOTIFIES ;
 
 
+private
+
+\ A ROLLBACK that threw or whose wait a halt ended: a halted task, which waits
+\ for no reply, leaves the connection open, as a failed wait did (LEAVE-OPEN);
+\ any other failure closes it.
+: ROLLBACK-FAILED ( n -- ) {: slot:n :}
+   TASK:HALTED? if slot LEAVE-OPEN exit then
+   slot DIRTY@ 0<> if exit then
+   slot ABANDON-SLOT ;
+
+
+public
+
 \ Ends the open transaction, keeping the failure's text; throws only E-HANDLE. A
-\ halted task, which must not wait, or a failed ROLLBACK closes the connection.
+\ halted task, which waits for no reply, leaves the connection open in its
+\ transaction, marked for a reset, its statement in flight sent a cancel
+\ (LEAVE-OPEN), and so does a ROLLBACK a failed wait left open; its owner
+\ closes it, or PG's pool resets it. Any other failed ROLLBACK closes it.
 : ROLLBACK ( connection -- )
    {: handle:connection :}
    handle LIVE? 0= if exit then
    handle CONN-SLOT {: slot:n :}
    slot EXCHANGE@ CONNECTING? if exit then
    handle IDLE? if 0 slot CONN-TX! exit then
-   TASK:HALTED? if handle ABANDON exit then
+   TASK:HALTED? if slot LEAVE-OPEN exit then
+   slot DIRTY@ 0<> if exit then
    1 REJECTED-HOLD !
    \ The hold still set marks a ROLLBACK that threw or whose wait a halt ended.
    slot [: [: dup ROLLBACK-TX 0 REJECTED-HOLD ! ;] catch 2drop ;]
    [: REJECTED-HOLD @ 0 REJECTED-HOLD ! 0<> handle LIVE? and if
-         TASK:HALTED? if handle ABANDON else slot ABANDON-SLOT then
+         slot ROLLBACK-FAILED
       then ;] finally ;
 
 
-\ Commits when the body returns; its throw goes on after ROLLBACK. Nested is
-\ E-TRANSACTION.
+\ Commits when the body returns; its throw goes on after ROLLBACK, which under
+\ a halt or after a failed wait leaves the connection open in its transaction
+\ for its owner (ROLLBACK). Nested is E-TRANSACTION.
 : WITH-TRANSACTION ( R connection [ R -- S ] -- S )
    {: handle:connection body :}
    handle OP-SLOT {: slot:n :}
@@ -2561,6 +2618,32 @@ public
    [: body execute handle CONN-SLOT COMMIT-TX ;]
    [: handle ROLLBACK ;] finally ;
 
+
+private
+
+\ Makes a connection left mid-session what a new one is: its statement in
+\ flight cancelled and its results read, its transaction rolled back, its
+\ session's state discarded and its bound, staged call and mark cleared. It
+\ waits with no bound. A throw leaves the connection, or its close by a
+\ failed ROLLBACK, to the caller; PG's pool closes it then.
+: RESET-SESSION ( connection -- ) {: handle:connection :}
+   handle CONN-SLOT {: slot:n :}
+   0 slot DIRTY!
+   0 slot BOUND!
+   slot construct exchange copying EXCHANGE? if E-STATEMENT throw then
+   slot EXCHANGE@ IN-FLIGHT? if
+      handle 0 >MS CANCEL
+      slot NO-DEADLINE WAIT-QUERY RESULT-SLOT CLEAR-SLOT
+   then
+   handle ROLLBACK
+   handle LIVE? 0= if E-EXEC throw then
+   handle IDLE? 0= if E-EXEC throw then
+   slot s" DISCARD ALL" VERB
+   0 slot CONN-TX!
+   slot RESET-STAGED ;
+
+
+public
 
 : OUTCOME ( PG:result -- PG:result outcome )
    PEEK CLASSIFY ;

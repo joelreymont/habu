@@ -26,9 +26,7 @@ package PG-POOL-TEST
 using PG
 
 TYPED-VARIABLE ONE-INFO ^VEC:vector<u8>   \ conninfo of a role limited to 1
-TYPED-VARIABLE TWO-INFO ^VEC:vector<u8>   \ conninfo of a role limited to 2
 TYPED-VARIABLE ONE PG:pool
-TYPED-VARIABLE TWO PG:pool
 TYPED-VARIABLE BOUNDED PG:pool           \ the superuser's, its setup bounding each
 TYPED-VARIABLE CASE-POOL PG:pool          \ the pool a case's waiter borrows from
 variable ATTEMPTS                         \ connects the pools made
@@ -37,10 +35,12 @@ variable SETUPS
 variable FIRST-PID                        \ backend of the case's first borrow
 variable SEEN-PID                         \ backend the waiter's body ran on, 0 none
 variable HOLDING                          \ 1 once the holder's body runs
+TYPED-VARIABLE SEEN-IDLE bool             \ the waiter's connection was IDLE?
 
 TASK:MIN-STACK TASK:TASK SERVED-WAITER
 TASK:MIN-STACK TASK:TASK DIRTY-WAITER
-TASK:MIN-STACK TASK:TASK DIRTY-HOLDER
+TASK:MIN-STACK TASK:TASK SLEEPER
+TASK:MIN-STACK TASK:TASK SLEEP-WAITER
 TASK:MIN-STACK TASK:TASK HALTED-WAITER
 TASK:MIN-STACK TASK:TASK CLOSED-WAITER
 
@@ -56,9 +56,7 @@ TASK:MIN-STACK TASK:TASK CLOSED-WAITER
 : ROLES ( -- )
    SUPER {: c :}
    c s" drop role if exists habu_pool_one" SQL
-   c s" drop role if exists habu_pool_two" SQL
    c s" create role habu_pool_one login connection limit 1" SQL
-   c s" create role habu_pool_two login connection limit 2" SQL
    c PG:CLOSE ;
 
 : INFO ( str -- ^VEC:vector<u8> ) {: role:str :}
@@ -78,9 +76,6 @@ TASK:MIN-STACK TASK:TASK CLOSED-WAITER
 : ONE-CONNECT ( -- PG:connect-result )
    ONE-INFO @ VEC:BYTES s" " CONNECT COUNTED ;
 
-: TWO-CONNECT ( -- PG:connect-result )
-   TWO-INFO @ VEC:BYTES s" " CONNECT COUNTED ;
-
 : SET-UP ( PG:connection -- ) drop 1 SETUPS atomic-add drop ;
 
 : PID ( PG:connection -- n )
@@ -88,7 +83,7 @@ TASK:MIN-STACK TASK:TASK CLOSED-WAITER
 
 : RESET ( -- )
    0 ATTEMPTS ! 0 REFUSALS ! 0 SETUPS ! 0 FIRST-PID ! 0 SEEN-PID !
-   0 HOLDING ! ;
+   0 HOLDING !  false SEEN-IDLE ! ;
 
 : QUEUED ( ^n -- ) {: t:^ :}
    begin
@@ -96,7 +91,7 @@ TASK:MIN-STACK TASK:TASK CLOSED-WAITER
    while TASK:PAUSE repeat ;
 
 : WAITER ( -- )
-   CASE-POOL @ [: PID SEEN-PID ! ;] WITH-CONNECTION
+   CASE-POOL @ [: dup IDLE? SEEN-IDLE ! PID SEEN-PID ! ;] WITH-CONNECTION
    0 TASK:RETURN ;
 
 : JOINED ( ^n -- )
@@ -130,14 +125,8 @@ TASK:MIN-STACK TASK:TASK CLOSED-WAITER
    SETUPS @ 1 T= ;
 
 
-\ The holder keeps the role's second connection until the waiter has made its
-\ second attempt, so the waiter has a connection to wait for even when the
-\ server has not yet ended the closed one's backend.
-: HOLDER ( -- )
-   TWO @ [: drop 1 HOLDING ! begin ATTEMPTS @ 4 < while TASK:PAUSE repeat ;]
-   WITH-CONNECTION
-   0 TASK:RETURN ;
-
+\ The connection goes back inside its transaction, so the waiter resets it
+\ and runs on the same backend: the role's one connection is never closed.
 : DIRTY-BODY ( PG:connection -- ) {: c :}
    c PID FIRST-PID !
    c s" begin" SQL
@@ -145,16 +134,44 @@ TASK:MIN-STACK TASK:TASK CLOSED-WAITER
    DIRTY-WAITER QUEUED ;
 
 : DIRTY-CASES ( -- )
-   s" a return inside a transaction closes it and the waiter connects" T-LABEL
-   RESET TWO @ CASE-POOL !
-   [: HOLDER ;] DIRTY-HOLDER TASK:ACTIVATE
-   begin HOLDING @ 0= while TASK:PAUSE repeat
-   TWO @ [: DIRTY-BODY ;] WITH-CONNECTION
+   s" a return inside a transaction is reset for the waiter" T-LABEL
+   RESET ONE @ CASE-POOL !
+   ONE @ [: DIRTY-BODY ;] WITH-CONNECTION
    DIRTY-WAITER JOINED
-   DIRTY-HOLDER JOINED
-   ATTEMPTS @ 4 T=
-   SEEN-PID @ FIRST-PID @ T<>
-   SEEN-PID @ 0<> TTRUE ;
+   SEEN-PID @ FIRST-PID @ T=
+   SEEN-IDLE @ TTRUE
+   ATTEMPTS @ 1 T=
+   REFUSALS @ 1 T=
+   SETUPS @ 1 T= ;
+
+
+\ The holder's task is halted in its statement's wait, so its connection goes
+\ back with the statement in flight. The waiter cancels it, resets the session
+\ and runs on the same backend; reconnecting would meet 53300 while the old
+\ backend still runs its statement, with no connection left to wait for.
+: SLEEPER-BODY ( PG:connection -- ) {: c :}
+   c PID FIRST-PID !
+   1 HOLDING !
+   c s" select pg_sleep(10)" SQL ;
+
+: SLEEPING ( -- )
+   ONE @ [: SLEEPER-BODY ;] WITH-CONNECTION 0 TASK:RETURN ;
+
+: SLEEP-CASES ( -- )
+   s" a halted holder's statement is cancelled and its connection reset" T-LABEL
+   RESET ONE @ CASE-POOL !
+   [: SLEEPING ;] SLEEPER TASK:ACTIVATE
+   begin HOLDING @ 0= while TASK:PAUSE repeat
+   [: WAITER ;] SLEEP-WAITER TASK:ACTIVATE
+   SLEEP-WAITER QUEUED
+   SLEEPER TASK:HALT
+   SLEEPER E-TASK-NO-RESULT JOINED-ERR
+   SLEEP-WAITER JOINED
+   SEEN-PID @ FIRST-PID @ T=
+   SEEN-IDLE @ TTRUE
+   ATTEMPTS @ 1 T=
+   REFUSALS @ 1 T=
+   SETUPS @ 1 T= ;
 
 
 : HALTED-BODY ( PG:connection -- )
@@ -228,15 +245,13 @@ TASK:MIN-STACK TASK:TASK CLOSED-WAITER
    TABLE-CASES
    ROLES
    s" habu_pool_one" INFO ONE-INFO !
-   s" habu_pool_two" INFO TWO-INFO !
    [: ONE-CONNECT ;] [: SET-UP ;] POOL-OPEN ONE !
-   [: TWO-CONNECT ;] [: SET-UP ;] POOL-OPEN TWO !
    SERVED-CASES
    DIRTY-CASES
+   SLEEP-CASES
    HALTED-CASES
    CLOSED-CASES
-   BOUND-CASES
-   TWO @ POOL-CLOSE ;
+   BOUND-CASES ;
 
 T-RESET
 MAIN

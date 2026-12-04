@@ -6,14 +6,20 @@
 \
 \ A borrow is one run of BORROW-MACHINE, which spec/PgPool.tla models. An idle
 \ connection is lent first, after ENDED? says it lives; one that ended is
-\ closed and the next tried. With none idle and nobody waiting the borrower
+\ closed and the next tried. A connection marked dirty is reset first
+\ (RESET-SESSION, then the setup again), and one whose reset fails is closed,
+\ its room this borrower's to connect with. With none idle and nobody waiting
+\ the borrower
 \ connects. PostgreSQL's rejection 53300, too many connections for the server,
 \ the database or the role, is the limit: the borrower then waits, first come
 \ first served, in the pool's own queue for the next return, but only while
 \ the pool holds a live connection; else, and for any other rejection, the
 \ borrow is E-CONNECT, never retried. While anyone waits, a new borrower joins
 \ the queue. At the body's end the connection goes to the head waiter, else to
-\ the idle list, only while IDLE? holds; otherwise it is closed and the head
+\ the idle list; one left mid-session (not IDLE?, or left open by pg.f's
+\ LEAVE-OPEN) goes back marked dirty, so the pool's count of live connections
+\ holds the server's room it takes, and no halted task resets one. Only a
+\ connection pg.f closed, which libpq reported bad, is lost, and the head
 \ waiter connects itself. A clean connection goes back with the DEADLINE!
 \ bound it was lent with, so a body's bound ends with its borrow and the
 \ setup's holds for every lend. Whenever the pool loses a connection while
@@ -62,11 +68,13 @@ $3030333335 constant TOO-MANY
 2 constant GOT-VACATED
 3 constant GOT-CLOSED
 
-ENUM borrow-state DERIVE eq asking connecting waiting holding ended ;ENUM
+ENUM borrow-state DERIVE eq
+   asking connecting waiting resetting holding ended ;ENUM
 ENUM ask-input idle none behind closed ;ENUM
 ENUM connect-input connected full failed ;ENUM
 ENUM wait-input handed vacated closed halted ;ENUM
-ENUM return-input clean dirty ;ENUM
+ENUM reset-input ready failed ;ENUM
+ENUM return-input clean dirty broken ;ENUM
 
 \ The pool: its facility's bytes, how to connect and set up, whether it is
 \ open, the idle connections' ids, newest last, the queue's ends, its live
@@ -156,11 +164,16 @@ CAST: >POOL ( n -- pool )
    id >CONNECTION NAMED-SLOT {: slot:n :}
    owner slot CONN-OWNER! ;
 
+\ The borrow holds connection id from now on, and the bound it was lent with.
+: TAKES ( n ^borrow -- ) {: id:n b:^ :}
+   id b BORROW-CONN !
+   id >CONNECTION NAMED-SLOT BOUND@ b BORROW-BOUND ! ;
+
 \ The head waiter takes connection id, owned by its task before it wakes.
 : HAND ( n ^pool-row -- ) {: id:n p:^ :}
    p DEQUEUE {: w:^ :}
    id w BORROW-OWNER @ ADOPT
-   id w BORROW-CONN !
+   id w TAKES
    GOT-HANDED w WAKE-WITH ;
 
 \ The pool lost a live connection: the head waiter connects itself.
@@ -185,12 +198,17 @@ CAST: >POOL ( n -- pool )
    id >CONNECTION LIVE? if id >CONNECTION ABANDON then
    true ;
 
+\ Whether the connection must be reset before its next lend.
+: MARKED? ( n -- bool ) >CONNECTION NAMED-SLOT DIRTY@ 0<> ;
+
 \ The newest idle connection that has not ended, owned by the calling task, or
-\ 0; ENDED? closes each one that ended.
+\ 0; ENDED? closes each one that ended. A marked one, which may have a
+\ statement in flight, is its taker's to reset.
 : TAKE-IDLE ( ^pool-row -- n ) {: p:^ :}
    begin p IDLE-N 0 > while
       p POP-IDLE {: id:n :}
       id TASK:SELF-N ADOPT
+      id MARKED? if id exit then
       id GONE? 0= if id exit then
       p LOSE
    repeat
@@ -216,7 +234,7 @@ CAST: >POOL ( n -- pool )
    p POOL-ROW-OPEN @ 0= if p UNLOCK construct ask-input closed exit then
    p TAKE-IDLE {: id:n :}
    id 0<> if
-      id b BORROW-CONN !  p UNLOCK  construct ask-input idle exit
+      id b TAKES  p UNLOCK  construct ask-input idle exit
    then
    p WAITING? if construct ask-input behind exit then
    p UNLOCK construct ask-input none ;
@@ -257,7 +275,7 @@ CAST: >POOL ( n -- pool )
 \ A setup that throws closes the connection and ends the borrow with its fault.
 : SET-UP ( ^borrow -- ) {: b:^ :}
    [: b HELD b POOL-OF POOL-ROW-SETUP @ execute ;] catch {: code:n :}
-   code 0= if exit then
+   code 0= if b BORROW-CONN @ b TAKES exit then
    b HELD LIVE? if b HELD ABANDON then
    0 b BORROW-CONN !
    b POOL-OF {: p:^ :}
@@ -286,13 +304,19 @@ CAST: >POOL ( n -- pool )
 
 : INHERIT ( ^borrow -- ) true swap BORROW-HEIR ! ;
 
-\ A clean connection, still live and idle; `clean` holds the facility for
-\ GIVE-BACK.
+\ A live connection is clean unless marked or not IDLE?; `clean` and `dirty`
+\ hold the facility for their actions. One pg.f closed is `broken`.
 : RETURNED ( ^borrow -- return-input ) {: b:^ :}
-   b HELD LIVE? 0= if construct return-input dirty exit then
-   b HELD IDLE? 0= if construct return-input dirty exit then
+   b HELD LIVE? 0= if construct return-input broken exit then
    b POOL-OF LOCK
+   b BORROW-CONN @ MARKED? b HELD IDLE? 0= or if
+      construct return-input dirty exit
+   then
    construct return-input clean ;
+
+\ Under a halt the close sends no cancel and waits on nothing.
+: CLOSE-ID ( n -- )
+   >CONNECTION TASK:HALTED? if ABANDON else CLOSE then ;
 
 \ A closed pool closes the connection, which no waiter or idle list takes.
 : GIVE-BACK ( ^borrow -- ) {: b:^ :}
@@ -301,7 +325,7 @@ CAST: >POOL ( n -- pool )
    0 b BORROW-CONN !
    p POOL-ROW-OPEN @ 0= if
       p LOSE p UNLOCK
-      id >CONNECTION CLOSE exit
+      id CLOSE-ID exit
    then
    p WAITING? if id p HAND else id p PUSH-IDLE then
    p UNLOCK ;
@@ -311,14 +335,16 @@ CAST: >POOL ( n -- pool )
    b BORROW-BOUND @ b HELD CONN-SLOT BOUND!
    b GIVE-BACK ;
 
-\ Under a halt the close sends no cancel and waits on nothing.
-: CLOSE-HELD ( ^borrow -- ) {: b:^ :}
-   b HELD LIVE? 0= if exit then
-   TASK:HALTED? if b HELD ABANDON else b HELD CLOSE then ;
+\ A connection left mid-session goes back marked, for its taker to reset.
+: GIVE-DIRTY ( ^borrow -- ) {: b:^ :}
+   1 b HELD CONN-SLOT DIRTY!
+   b GIVE-BACK ;
 
+\ pg.f closed the connection, so its room is free.
 : DROP-HELD ( ^borrow -- ) {: b:^ :}
-   b BORROW-POOL @ {: p:^ :}
-   [: b CLOSE-HELD ;] [: 0 b BORROW-CONN !  p LOCK p LOSE p UNLOCK ;] finally ;
+   b POOL-OF {: p:^ :}
+   0 b BORROW-CONN !
+   p LOCK p LOSE p UNLOCK ;
 
 \ A waiter that a hand reached meanwhile holds a connection, which goes back;
 \ one a vacancy reached tells the next head.
@@ -332,14 +358,35 @@ CAST: >POOL ( n -- pool )
    g GOT-HANDED = if
       b RETURNED MATCH return-input
          clean OF b GIVE-BACK ENDOF
-         dirty OF b DROP-HELD ENDOF
+         dirty OF b GIVE-DIRTY ENDOF
+         broken OF b DROP-HELD ENDOF
       ;MATCH
    then
    0 TASK:HALT-UNWIND ;
 
+\ The failed reset's connection closes; its room is this borrower's, which it
+\ connects with, so no waiter is told.
+: DISCARD ( ^borrow -- ) {: b:^ :}
+   b HELD LIVE? if b HELD ABANDON then
+   0 b BORROW-CONN !
+   b POOL-OF {: p:^ :}
+   p LOCK  p POOL-ROW-LIVE @ 1 - p POOL-ROW-LIVE !  p UNLOCK ;
+
+\ A marked connection is reset and set up again as a new one; `failed` has
+\ closed one whose reset or setup threw.
+: RESET ( ^borrow -- reset-input ) {: b:^ :}
+   b BORROW-CONN @ MARKED? 0= if construct reset-input ready exit then
+   [: b HELD RESET-SESSION
+      b HELD b POOL-OF POOL-ROW-SETUP @ execute ;] catch {: code:n :}
+   code 0= if
+      b BORROW-CONN @ b TAKES  construct reset-input ready exit
+   then
+   b DISCARD
+   construct reset-input failed ;
+
 FSM:DEFINE BORROW-MACHINE ( ^borrow ) borrow-state ask-input
    IN asking  ASKED
-      idle       -          >holding
+      idle       -          >resetting
       none       -          >connecting
       behind     JOIN-TAIL  >waiting
       closed     REFUSE     >ended
@@ -348,13 +395,17 @@ FSM:DEFINE BORROW-MACHINE ( ^borrow ) borrow-state ask-input
       full       JOIN-FULL  >waiting
       failed     FAIL       >ended
    IN waiting  WAITED ( wait-input )
-      handed     -          >holding
+      handed     -          >resetting
       vacated    INHERIT    >connecting
       closed     REFUSE     >ended
       halted     QUIT-QUEUE >ended
+   IN resetting  RESET ( reset-input )
+      ready      -          >holding
+      failed     INHERIT    >connecting
    IN holding  RETURNED ( return-input )
       clean      PUT-BACK   >ended
-      dirty      DROP-HELD  >ended
+      dirty      GIVE-DIRTY >ended
+      broken     DROP-HELD  >ended
    FINAL ended  -
 ;DEFINE
 
@@ -371,10 +422,6 @@ FSM:DEFINE BORROW-MACHINE ( ^borrow ) borrow-state ask-input
       b construct borrow-state ended AT? or
    until
    b construct borrow-state ended AT? if E-HANDLE throw then ;
-
-\ The bound PUT-BACK restores: the setup's, or 0.
-: KEEP-BOUND ( ^borrow -- ) {: b:^ :}
-   b HELD CONN-SLOT BOUND@ b BORROW-BOUND ! ;
 
 \ Frees the record, its facility and its lists; nobody else holds it.
 : POOL-FREE ( ^pool-row -- ) {: p:^ :}
@@ -398,7 +445,12 @@ FSM:DEFINE BORROW-MACHINE ( ^borrow ) borrow-state ask-input
    p WAITING? if GOT-VACATED p DEQUEUE WAKE-WITH then
    p UNLOCK ;
 
+\ A halt in a reset returns the connection marked: a reset cut short is none.
 : BORROW-FINISH ( ^borrow -- ) {: b:^ :}
+   b construct borrow-state resetting AT? if
+      b HELD LIVE? if 1 b HELD CONN-SLOT DIRTY! then
+      b construct borrow-state holding BORROW-MACHINE exit
+   then
    b construct borrow-state holding AT? if
       b b BORROW-PHASE @ BORROW-MACHINE exit
    then
@@ -441,8 +493,7 @@ public
 : WITH-CONNECTION ( R pool [ R connection -- S ] -- S )
    {: pl:pool body :}
    pl BORROW-NEW {: b:^ :}
-   [: b LEND b KEEP-BOUND b HELD body execute ;]
-   [: b BORROW-END ;] finally ;
+   [: b LEND b HELD body execute ;] [: b BORROW-END ;] finally ;
 
 \ Closes the idle connections and gives every waiter E-HANDLE. The pool is
 \ freed once its running borrows end; no borrow may begin after this.

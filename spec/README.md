@@ -82,25 +82,29 @@ made, its queue and the server's room, which the pool's connections and other
 clients take and leave and a server restart ends without the pool knowing.
 A borrower takes an idle connection, connects when none is idle and nobody
 waits, and waits in the pool's own queue when the server rejects it 53300
-while the pool has a live connection; a return goes to the head waiter or the
-idle list only while the connection is idle, else it is closed and the head
-waiter connects itself, and a waiter so told that fails tells the next. A
-waiter may be halted, and the pool closed at any time. It proves that a lent
-connection has one holder; that nothing leaks (an ended borrower holds
-nothing, every live connection is idle, lent or being opened); that the queue
-holds exactly the waiters given nothing, that only its head is served, and
-that a connection is idle only while nobody waits; that a queue always waits
-on a lent connection or a borrower told to connect; that a closed pool has no
-idle connection and no queue and lends only to a borrower already connecting
-or handed one; and, with fair returns and connect outcomes, that every waiter
-leaves waiting.
+while the pool has a live connection. A return goes to the head waiter, or to
+the idle list, marked when it is not idle; one the server ended is closed and
+the head waiter connects itself, and a waiter so told that fails tells the
+next. A borrower given a marked connection resets it, and one whose reset fails
+closes it and connects in its place. A waiter or a resetting borrower may be
+halted, and the pool closed at any time. It proves that a lent connection has
+one holder; that nothing leaks (an ended borrower holds nothing, every live
+connection is idle, lent or being opened); that the queue holds exactly the
+waiters given nothing, that only its head is served, and that a connection is
+idle only while nobody waits; that a queue always waits on a lent connection
+or a borrower told to connect; that no holder holds a marked connection; that
+the pool closes a connection the server still holds only in a failed reset or
+once closed, so a dirty return keeps its room; that a closed pool has no idle
+connection and no queue and lends only to a borrower already connecting,
+resetting or handed one; and, with fair returns, resets and connect outcomes,
+that every waiter leaves waiting.
 
 `PgPoolFollows.tla` ties the model to the code's table as `PgFollows.tla`
 does: every step that moves a borrower is one line of `PgPoolTable.tla`, but a
-borrow's start and a halt or throw out of the connect, which ends the borrow
-outside the table. `src/lib/pg-pool-test.f` keeps `PgPoolTable.tla` equal to
-BORROW-MACHINE as TEST-FSM:TABLE-MODULE renders it. `PgPool.cfg` checks it
-with a server limit of one, `PgPoolTwo.cfg` with two.
+borrow's start and a halt or throw out of the connect or the reset, which
+ends the borrow outside the table. `src/lib/pg-pool-test.f` keeps
+`PgPoolTable.tla` equal to BORROW-MACHINE as TEST-FSM:TABLE-MODULE renders it.
+`PgPool.cfg` checks it with a server limit of one, `PgPoolTwo.cfg` with two.
 
 Check it from the repository root:
 
