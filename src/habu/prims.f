@@ -58,6 +58,8 @@ public
 29 constant A-CELL
 \ `SPAN:span<t>`, t the operand: a base address below a reach in bytes.
 30 constant A-SPAN
+\ NOMINAL-kind the pending var: a one-cell family value the primitive compares.
+31 constant A-NOMINAL
 
 private
 
@@ -156,6 +158,7 @@ PERSISTED-PTR-VARIABLE INDEX
 : PE-PTR-B-BASE  A-VAR-B CODE, A-BASE CODE, A-PTR CODE, ;
 : PE-PTR-A-STORED A-VAR-A CODE, A-STORED CODE, A-PTR CODE, ;
 : PE-A-CELL      A-VAR-A CODE, A-CELL CODE, ;
+: PE-A-NOMINAL   A-VAR-A CODE, A-NOMINAL CODE, ;
 : PE-SPAN-U8     A-U8 CODE, A-SPAN CODE, ;
 : PE-SPAN-A      A-VAR-A CODE, A-SPAN CODE, ;
 \ PE-Q opens a quotation the primitive runs before it returns; PE-QANY is an xt it keeps.

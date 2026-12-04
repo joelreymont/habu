@@ -1149,6 +1149,9 @@ private
 \ reaches through such a var or its address, its width open: it takes the whole
 \ value the body or the literal's consumer names.
 14 constant TVK-UNSIZED
+\ TVK-NOMINAL: a var `=` compares by identity; NOMINAL-TAKES? says what it takes.
+\ Its facts tag is `newtype`: `nominal` tags a control fact.
+15 constant TVK-NOMINAL
 : TVK@ ( n -- n ) cells TVK + @ ;
 : TVK! ( n n -- ) cells TVK + ! ;
 : TVO@ ( n -- n ) cells TVO + @ ;
@@ -1175,23 +1178,25 @@ private
 : TVK-STORED! ( n -- ) TVK-STORED swap cells TVK + ! ;
 : TVK-ADDR! ( n -- ) TVK-ADDR swap cells TVK + ! ;
 : TVK-MOVED! ( n -- ) TVK-MOVED swap cells TVK + ! ;
+: TVK-NOMINAL! ( n -- ) TVK-NOMINAL swap cells TVK + ! ;
 : MOVE-KIND? ( n -- bool ) dup TVK-MOVED = swap TVK-UNSIZED = or ;
 \ The kind an effect stores: an UNSIZED var nothing named is one cell.
 : PUBLISH-KIND ( n -- n ) dup TVK-UNSIZED = IF drop TVK-MOVED THEN ;
 
-\ The fence lattice: ADDR < STORED < ANY < CELL < NULL < DBASE < RAW. A meet
-\ keeps the stricter kind. Row kinds are not on this lattice and rank 0 (a row
-\ var never meets a type var). UNSIZED meets UNSIZED as itself, the two move
-\ kinds meet as MOVED, and either meets any other kind as CELL.
+\ A meet keeps the stricter of ADDR < STORED < ANY < CELL < NOMINAL < NULL <
+\ DBASE < RAW. Row kinds rank 0: no row var meets a type var.
 : TVK-RANK ( n -- n )
-   dup TVK-RAW = IF drop 4 EXIT THEN
-   dup TVK-DBASE = IF drop 3 EXIT THEN
-   dup TVK-NULL = IF drop 2 EXIT THEN
+   dup TVK-RAW = IF drop 5 EXIT THEN
+   dup TVK-DBASE = IF drop 4 EXIT THEN
+   dup TVK-NULL = IF drop 3 EXIT THEN
+   dup TVK-NOMINAL = IF drop 2 EXIT THEN
    dup TVK-STORED = IF drop -1 EXIT THEN
    dup TVK-ADDR = IF drop -2 EXIT THEN
    dup TVK-CELL = swap MOVE-KIND? or IF 1 EXIT THEN
    0 ;
 : MOVED>CELL ( n -- n ) dup MOVE-KIND? IF drop TVK-CELL THEN ;
+\ Two UNSIZED meet as UNSIZED and two move kinds as MOVED; a move kind meets
+\ any other kind as CELL does.
 : TVK-MEET ( n n -- n ) {: m1:n m2:n :}
    m1 TVK-UNSIZED = m2 TVK-UNSIZED = and IF TVK-UNSIZED EXIT THEN
    m1 MOVE-KIND? m2 MOVE-KIND? and IF TVK-MOVED EXIT THEN
@@ -1242,11 +1247,12 @@ private
    kind TVK-STORED = IF s" stored" EXIT THEN
    kind TVK-ADDR = IF s" addr" EXIT THEN
    kind TVK-MOVED = IF s" moved" EXIT THEN
+   kind TVK-NOMINAL = IF s" newtype" EXIT THEN
    s" " ;
 
 : TAG>KIND ( str -- n ) {: s:str :}
    s STR:LEN 0 = IF TVK-ANY EXIT THEN
-   TVK-MOVED 1 + 1 ?do
+   TVK-NOMINAL 1 + 1 ?do
       i KIND>TAG$ s STR:= IF i unloop EXIT THEN
    loop
    TVK-ANY ;
@@ -1854,6 +1860,7 @@ defer TFAM-CLAIMED?-XT ( str -- bool nominal )             \ some scope reads th
 defer TFAM-ARITY-XT ( n -- n )                          \ family id -> declared arity
 defer TFAM-LAYOUT?-XT ( n -- bool )                     \ family id occupies an ADT layout
 defer TFAM-CELL?-XT ( n -- bool )                       \ family id is a scalar cell kind (TK-CELL)
+defer TFAM-WRAP?-XT ( n -- bool )                       \ family id is a product of one field, none a buffer
 defer TFAM-PKG-XT ( n -- str )                     \ family id -> declaring package
 defer REG-EXT-AOT-FAMILY-NAME-XT ( n -- str )      \ canonical persisted family spelling
 defer PKG-LIVE-XT ( -- str bool )                  \ authenticated engine open package name
@@ -2340,6 +2347,7 @@ variable EXT-REDX-FAM   0 EXT-REDX-FAM !
    [: drop 0 ;] is TFAM-ARITY-XT
    [: drop RES-FALSE ;] is TFAM-LAYOUT?-XT
    [: drop RES-FALSE ;] is TFAM-CELL?-XT
+   [: drop RES-FALSE ;] is TFAM-WRAP?-XT
    [: drop s" " ;] is TFAM-PKG-XT
    [: drop s" " ;] is REG-EXT-AOT-FAMILY-NAME-XT
    [: drop 1 ;] is TFAM-WIDTH-XT
@@ -4826,6 +4834,21 @@ variable XT-DECL
    t T-WIDTH 1 = IF RES-TRUE EXIT THEN
    k TVK-UNSIZED =  t HIDDEN-PARAM? 0= and  LAYOUT-XPORT @ 0= and ;
 
+\ A NOMINAL var takes a TK-CELL family's value or a one-field product's, one cell
+\ wide and never linear; such a product's value is its one hidden cell.
+: NOMINAL-TAKES? ( n n -- bool ) {: v:n t:n :}
+   v ISVAR 0= IF RES-FALSE EXIT THEN
+   v PAY TVK@ TVK-NOMINAL <> IF RES-FALSE EXIT THEN
+   t TAG T-PARAM <> IF RES-FALSE EXIT THEN
+   t PARAM>FAM {: fam:n :}
+   fam 0 < IF RES-FALSE EXIT THEN
+   fam TFAM-CELL?*  fam TFAM-WRAP?-XT or 0= IF RES-FALSE EXIT THEN
+   t LAYOUT-PARAM? IF
+      t LAYOUT-WIDTH-OPEN? IF RES-FALSE EXIT THEN
+      t LAYOUT-MAYBE-LINEAR? IF RES-FALSE EXIT THEN
+   THEN
+   t T-WIDTH 1 = ;
+
 \ A one-cell var met declared type t: latch t. A move var latches a wider t,
 \ and one that may be linear apart: MOVED at one cell, UNSIZED at any width.
 : ONE-CELL-MET ( n n -- ) {: v:n t:n :}
@@ -4861,6 +4884,8 @@ variable XT-DECL
    b a STORED-TAKES? IF RES-FALSE EXIT THEN
    a b MOVED-TAKES? IF RES-FALSE EXIT THEN
    b a MOVED-TAKES? IF RES-FALSE EXIT THEN
+   a b NOMINAL-TAKES? IF RES-FALSE EXIT THEN
+   b a NOMINAL-TAKES? IF RES-FALSE EXIT THEN
    a b ONE-CELL-MET  b a ONE-CELL-MET
    a b OFF-STEP-MET  b a OFF-STEP-MET
    \ RAW-BLOCK? judges an undeclared cell's var, with its reason.
@@ -4975,8 +5000,19 @@ variable XT-DECL
    tk MOVE-KIND? IF t PAY TVK-CELL TVK-RAISE-TO THEN
    RES-FALSE ;
 
+: NOMINAL-VAR? ( n -- bool ) T-RES dup ISVAR IF PAY TVK@ TVK-NOMINAL = ELSE drop RES-FALSE THEN ;
+\ A value var met by a one-cell opaque family's var takes its kind; every other
+\ var, and every term NOMINAL-TAKES? does not admit, is blocked.
+: NOMINAL-BLOCK? ( n n -- bool ) {: vid:n term:n :}
+   term T-RES {: t:n :}
+   t ISVAR 0= IF vid MK-VAR t NOMINAL-TAKES? 0= EXIT THEN
+   vid TVK@ TVK-NOMINAL = IF t PAY ELSE vid THEN TVK@ {: k:n :}
+   k ANY-KIND?  k TVK-CELL = or  k MOVE-KIND? or  k TVK-NOMINAL = or 0= IF RES-TRUE EXIT THEN
+   t PAY TVK-NOMINAL TVK-RAISE-TO RES-FALSE ;
+
 : RAW-BLOCK? ( n n -- bool )
    {: vid:n term:n :}
+   vid TVK@ TVK-NOMINAL =  term NOMINAL-VAR? or IF vid term NOMINAL-BLOCK? EXIT THEN
    vid TVK@ TVK-BASE-ONLY =  term BASE-ONLY-VAR? or IF vid term BASE-ONLY-BLOCK? EXIT THEN
    vid term SCOPE-BLOCK? IF RES-TRUE EXIT THEN
    vid term MOVED-KEEP? IF RES-FALSE EXIT THEN
@@ -13740,6 +13776,7 @@ package CHECK
          r@ EN.B @ TVK-STORED = IF dup PAY TVK-STORED! THEN
          r@ EN.B @ TVK-ADDR = IF dup PAY TVK-ADDR! THEN
          r@ EN.B @ TVK-MOVED = IF dup PAY TVK-MOVED! THEN
+         r@ EN.B @ TVK-NOMINAL = IF dup PAY TVK-NOMINAL! THEN
          r@ EN.C @ 0 <> IF r@ EN.C @ over PAY NSCOPE-SET THEN
          r@ EN.D @ 0 <> IF dup PAY NLINEAR! THEN
          r> drop
@@ -14563,6 +14600,7 @@ variable PE-EFF-ID
 : PE-ADDR! ( n -- n ) dup PAY TVK-ADDR! ;
 : PE-STORED! ( n -- n ) dup PAY TVK-STORED! ;
 : PE-CELL! ( n -- n ) dup PAY TVK-CELL! ;
+: PE-NOMINAL! ( n -- n ) dup PAY TVK-NOMINAL! ;
 
 \ Data in and out share one fresh base row, as SIG-PARSE-QUOT builds them.
 : PE-Q ( -- )
@@ -14656,6 +14694,7 @@ variable PE-SPEC-TOS
    code PRIM-SPEC:A-BASE     = IF PE-SPEC-POP PE-BASE-ONLY! PE-SPEC-PUSH EXIT THEN
    code PRIM-SPEC:A-STORED   = IF PE-SPEC-POP PE-STORED! PE-SPEC-PUSH EXIT THEN
    code PRIM-SPEC:A-CELL     = IF PE-SPEC-POP PE-CELL! PE-SPEC-PUSH EXIT THEN
+   code PRIM-SPEC:A-NOMINAL  = IF PE-SPEC-POP PE-NOMINAL! PE-SPEC-PUSH EXIT THEN
    code PRIM-SPEC:A-SPAN     = IF PE-SPEC-POP PE-SPAN PE-SPEC-PUSH EXIT THEN
    code PRIM-SPEC:A-QUOT     = IF PE-Q EXIT THEN
    code PRIM-SPEC:A-QUOT-IN  = IF PE-SPEC-POP PE-QIN EXIT THEN

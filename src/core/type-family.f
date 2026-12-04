@@ -291,6 +291,7 @@ EXPORT CHECK:T-WIDTH
 EXPORT CHECK:TAG
 EXPORT CHECK:TFAM-ARITY-XT
 EXPORT CHECK:TFAM-CELL?-XT
+EXPORT CHECK:TFAM-WRAP?-XT
 EXPORT CHECK:TFAM-CLAIMED?-XT
 EXPORT CHECK:TFAM-CON-LIN-XT
 EXPORT CHECK:TFAM-INST-WIDTH-XT
@@ -4764,6 +4765,13 @@ EXPORT CHECK:OK
 : TFL-VPADS ( n n -- n ) {: fam:n vid:n :}   \ zero pads M-p for a variant's construct
    fam TFAM-SLOTS@ vid SUMV-PAYCELLS@ - ;
 
+\ A product of one field, none a buffer: a buffer's cell may hold bytes past
+\ its count, which a whole-cell `=` would read.
+: TFAM-WRAP? ( n -- bool ) {: fam:n :}
+   fam TFAM-PRODUCT? 0= IF RES-FALSE EXIT THEN
+   fam TFAM-FLD-COUNT@ 1 <> IF RES-FALSE EXIT THEN
+   fam TFAM-FLD-START@ PF-FLAGS@ PF-FLAG-BUFFER <> ;
+
 \ The checker's friend hooks: checker.f loads before this file and reaches
 \ family resolution and arities through these defers during signature parsing.
 : TFAM-HOOK-INSTALL ( -- )
@@ -4776,6 +4784,7 @@ EXPORT CHECK:OK
    [: TFAM-ARITY@ ;]  is TFAM-ARITY-XT
    [: TFAM-LAYOUT? ;] is TFAM-LAYOUT?-XT   \ checker reaches the layout kind for its fail-closed guard
    [: TFAM-CELL? ;]   is TFAM-CELL?-XT     \ nominal scalars: checker reaches the cell kind for LAYOUT-BUFFER admission + pointee governance
+   [: TFAM-WRAP? ;] is TFAM-WRAP?-XT
    [: TFAM-PKG$ ;]    is TFAM-PKG-XT       \ a signature graph's family package
    [: TFAM-WIDTH@ ;]  is TFAM-WIDTH-XT     \ checker reads DECLARED logical widths (params-as-cells) for the boot fallback
    [: TFAM-INST-WIDTH@ ;] is TFAM-INST-WIDTH-XT   \ arg-aware instantiated width for T-WIDTH and the WF fact surface
