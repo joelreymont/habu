@@ -96,7 +96,7 @@ Init ==
 -----------------------------------------------------------------------------
 (* The kernel *)
 
-(* setitimer's SIGALRM, or a late one after the timer stopped, on any live *)
+(* The timer's SIGALRM, or a late one after the timer stopped, on any live *)
 (* thread. Standard signals do not queue: one pending at most.             *)
 Post(t) ==
     /\ live[t] /\ ~pend[t]

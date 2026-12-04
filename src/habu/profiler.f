@@ -32,7 +32,7 @@ private
 
 \ The arena, mapped once per process: every table sits at a build-time offset
 \ from PROF-ARENA. A dictionary walk cost 240,021 instructions per tick at ndict 15,835.
-192 constant ARN-HDR        \ arena header bytes, then the index
+200 constant ARN-HDR        \ arena header bytes, then the index
 0  constant ARN-COUNT       \ index entries
 8  constant ARN-LO          \ lowest code address in the index
 16 constant ARN-HI          \ one past the highest
@@ -60,6 +60,7 @@ private
 \ A task has its own DATA region, so the handler tells the owner's Habu code by
 \ this, not by DATA-VA.
 184 constant ARN-OWNER-DATA  \ the owner's DATA (x20 on aarch64, rbp on x86-64)
+192 constant ARN-TIMER       \ the owner's timer id, held while ARN-OWNER-TID is non-zero
 32 constant PROF-ENT        \ index entry bytes
 0  constant ENT-START
 8  constant ENT-END
@@ -891,9 +892,11 @@ host
 \ runs still counted in, so no control word changes the counters under it.
 \ A word that leaves ARMED-RUNS stores the new state, then waits for PROF-IN
 \ to read 0, so either the sample reads the new state and leaves, or the word
-\ waits for it. Only the owner thread samples: another forwards SIGALRM to
-\ ARN-OWNER-TID unless that is its own handle, as a Linux tid reissued after
-\ the owner ended can be, and writes no profiler state.
+\ waits for it. Only the owner thread samples. Linux's timer signals the
+\ owner alone; macOS's is the process-wide ITIMER_REAL, whose SIGALRM the
+\ kernel gives any thread that does not block it. Another thread forwards
+\ SIGALRM to ARN-OWNER-TID unless that is its own handle, as a Linux tid
+\ reissued after the owner ended can be, and writes no profiler state.
 \ A sample weighs the whole intervals since ARN-LAST on the mono-ns clock,
 \ in ARN-TICKS nanoseconds, with ARN-CARRY's remainder: the weights sum to
 \ the time armed, however many ticks one late signal stands for. A sample
@@ -1075,7 +1078,7 @@ target
    ADMIT? 0= if false exit then
    OWNER? 0= if FORWARD -1 IN+ false exit then
    pc sp link region dbase TAKE if true exit then
-   ARN-TICKS ARENA@ timer-arm
+   ARN-TICKS ARENA@ ARN-TIMER ARENA@ timer-set
    -1 IN+ false ;
 host
 
@@ -1122,7 +1125,12 @@ target
 \ ARMED-RUNS goes in before the timer starts, so a sample that reads it
 \ reads the session's cells. ns is the first expiry.
 : CLOCK-ARM ( n -- )
-   ARMED-RUNS PROF-ARMED BAND-CELL atomic!  timer-arm ;
+   ARMED-RUNS PROF-ARMED BAND-CELL atomic!  ARN-TIMER ARENA@ timer-set ;
+
+: CLOCK-STOP ( -- )
+   PROF-ARENA BAND-CELL @ 0= if exit then
+   ARN-OWNER-TID ARENA@ 0= if exit then
+   0 ARN-TIMER ARENA@ timer-set ;
 
 \ An ARN-USEC of 0 is the 1000 us default, written back.
 : CLOCK-MARK ( -- )
@@ -1137,7 +1145,7 @@ target
          mono-ns ARN-LAST ARENA@ - ARN-CARRY ARENA+!
       then
    then
-   0 timer-arm ;
+   CLOCK-STOP ;
 
 \ A carry of a whole interval or more leaves 1 us to the first expiry.
 : CLOCK-RESUME ( -- )
@@ -1151,6 +1159,7 @@ target
    CLOCK-ARM ;
 
 : ARENA-MAP-TEXT ( -- str ) s" hb: prof-on: cannot map the profiler arena" ;
+: TIMER-AIM-TEXT ( -- str ) s" hb: prof-on: cannot create the profiler's timer" ;
 
 : ARENA-MAP ( -- )
    PROF-ARENA BAND-CELL @ 0<> if exit then
@@ -1159,12 +1168,12 @@ target
    dup 0< if ARENA-MAP-TEXT DIE then
    PROF-ARENA BAND-CELL ! ;
 
-\ ARN-OWNER-TID is 0 before the handle goes back, so a forwarding sample
-\ reads no thread.
+\ ARN-OWNER-TID is 0 before the handle and the timer go back, so a
+\ forwarding sample reads no thread.
 : OWNER-RELEASE ( -- )
    PROF-ARENA BAND-CELL @ 0= if exit then
    ARN-OWNER-TID ARENA@  0 ARN-OWNER-TID ARENA!
-   dup 0<> if thread-release else drop then ;
+   dup 0<> if ARN-TIMER ARENA@ timer-drop  thread-release else drop then ;
 
 \ The soft limit, or PROF-STACK-BYTES when it is above the top as unsigned:
 \ RLIM_INFINITY is on both hosts, and a negative limit is above every top.
@@ -1182,6 +1191,7 @@ target
 : OWNER ( n -- )
    {: soft:n :}
    OWNER-RELEASE
+   timer-aim dup 0< if TIMER-AIM-TEXT DIE then ARN-TIMER ARENA!
    thread-handle ARN-OWNER-TID ARENA!
    data-base PTR>N ARN-OWNER-DATA ARENA!
    thread-self dup ARN-OWNER ARENA!
@@ -1216,7 +1226,7 @@ target
 
 \ The handler, the index and every count stay for a report.
 : OFF ( -- )
-   LOCK  0 LEAVE-RUNS  0 timer-arm  OWNER-RELEASE  UNLOCK ;
+   LOCK  0 LEAVE-RUNS  CLOCK-STOP  OWNER-RELEASE  UNLOCK ;
 
 \ The index stays, so the next phase skips the sort.
 : RESET ( -- )

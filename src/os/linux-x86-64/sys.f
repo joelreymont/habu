@@ -77,7 +77,6 @@ $1 constant MREMAP-MAYMOVE
 25  constant NR-MREMAP
 292 constant NR-DUP2              \ dup3(old, new, flags)
 72  constant NR-FCNTL
-38  constant NR-SETITIMER
 222 constant NR-TIMER-CREATE
 223 constant NR-TIMER-SETTIME
 226 constant NR-TIMER-DELETE

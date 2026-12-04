@@ -584,7 +584,6 @@ EPPRIM: PROFILER thread-handle PE-N PE-OUT ECLOSE-PRIVATE
 EPPRIM: PROFILER thread-signal PE-N PE-IN PE-N PE-IN ECLOSE-PRIVATE
 EPPRIM: PROFILER thread-release PE-N PE-IN ECLOSE-PRIVATE
 EPPRIM: PROFILER timer-aim PE-N PE-OUT ECLOSE-PRIVATE       \ a timer signalling this thread, or -errno
-EPPRIM: PROFILER timer-arm PE-N PE-IN ECLOSE-PRIVATE
 EPPRIM: PROFILER timer-set PE-N PE-IN PE-N PE-IN ECLOSE-PRIVATE   \ ns from now, 0 to stop; the timer's id
 EPPRIM: PROFILER timer-drop PE-N PE-IN ECLOSE-PRIVATE
 EPPRIM: PROFILER sample-signal ECLOSE-PRIVATE           \ SIGALRM enters the sampler's entry

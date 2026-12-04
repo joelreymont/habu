@@ -165,8 +165,8 @@ variable GDB-CUT      \ GDB-AFTER's cut point
    s" habu-crash" s" profiler foreign no-crash" GE-EXPECT-ERR-LACKS
    s" PASS: profiler counts ticks inside foreign code instead of dying" type cr ;
 
-\ A task that runs prof-on gets the ticks the kernel gives the main thread
-\ while that thread waits in its join.
+\ A task that runs prof-on gets its own ticks while the main thread waits in
+\ its join: Linux's timer signals the task, macOS's main thread forwards them.
 : GDB-PROFILER-TASK ( -- )
    GE-HB-RESET
    GDB-SRC-PROF
@@ -185,8 +185,8 @@ variable GDB-CUT      \ GDB-AFTER's cut point
    GT-OUT$ -1 GDB-ACCOUNT
    s" PASS: a task that runs prof-on gets its own samples" type cr ;
 
-\ The owner blocks SIGALRM while it joins, so the kernel gives the task every
-\ tick; a forward pending at the unblock arrives after prof-off.
+\ The owner blocks SIGALRM while it joins. A tick pending at the unblock arrives
+\ after prof-off: macOS's forward, or Linux's own on a kernel that keeps it.
 : GDB-PROFILER-OWNER ( -- )
    GE-HB-RESET
    GDB-SRC-PROF
@@ -224,7 +224,7 @@ variable GDB-CUT      \ GDB-AFTER's cut point
    0  GT-OUT$ s\" \n{\qsamples\q:" GDB-AFTER  GDB-NUM-AT {: after:n :}
    before 0 <= if s" the owner's profile took no sample" GE-FAIL then
    before after <> if
-      s" a forward delivered after prof-off was counted: the second report moved" GE-FAIL
+      s" a tick delivered after prof-off was counted: the second report moved" GE-FAIL
    then
    s" PASS: only the thread that ran prof-on counts, and nothing after prof-off" type cr ;
 

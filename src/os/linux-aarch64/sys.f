@@ -61,7 +61,6 @@ public
 216 constant NR-MREMAP
 24  constant NR-DUP2
 25  constant NR-FCNTL
-103 constant NR-SETITIMER
 private
 107 constant NR-TIMER-CREATE
 110 constant NR-TIMER-SETTIME

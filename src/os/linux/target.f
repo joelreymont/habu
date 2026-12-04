@@ -16,6 +16,6 @@
 \ The OS's PATH_MAX (linux/limits.h, 4096) less its NUL.
 4095 constant PATH-CAP
 
-\ The longest interval in us setitimer arms as given: a tv_sec of 9223372036
+\ The longest interval in us timer_settime arms as given: a tv_sec of 9223372036
 \ or more saturates.
 9223372035999999 constant TIMER-MAX-USEC

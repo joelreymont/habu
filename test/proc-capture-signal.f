@@ -1,6 +1,6 @@
 \ proc-capture-signal.f - a child capture survives a signal storm. poll(2) is
 \ the one blocking syscall SA_RESTART never restarts, so each tick of the 1 kHz
-\ profiler's SIGALRM (prof-on, ITIMER_REAL) returns EINTR, which process.f must
+\ profiler's SIGALRM (prof-on's timer) returns EINTR, which process.f must
 \ not raise as E-PROC-OUTPUT: a quarter-second child is some 250 EINTRs. The
 \ capture must also have waited, since output and rc alone pass if the timer
 \ stops arming; prof-report before prof-off shows some 260 samples, all in poll.
