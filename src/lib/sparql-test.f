@@ -3001,7 +3001,8 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
 \ IF and COALESCE select their arguments' values in their forms, an IF
 \ whose test the holds settle its branch; `=` and IN of a term and IRIs
 \ and DATATYPE of a literal of several datatypes answer as the generic
-\ calls do, ?nope never bound keeping those generic.
+\ calls do, ?nope never bound keeping those generic; an evaluated BIND
+\ keeps the value its settled IF chose after dropping what it read.
 : SELECTED-FORMS ( -- )
    s" SELECT ?s ?z WHERE { ?s t:93 ?x OPTIONAL { ?s t:97 ?w } BIND(COALESCE(?w, ?x) AS ?z) }"
    s" SELECT ?s ?z WHERE { ?s t:93 ?x OPTIONAL { ?s t:97 ?w } BIND(COALESCE(?w, ?x, ?nope) AS ?z) }"
@@ -3020,6 +3021,9 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" WHEN false THEN coalesce(" GENERIC-ALIKE
    s" SELECT ?s ?z WHERE { ?s t:97 ?x . ?s t:96 ?w BIND(IF(ISNUMERIC(?x), ?w, ?x) AS ?z) }"
    s" SELECT ?s ?z WHERE { ?s t:97 ?x . ?s t:96 ?w BIND(IF(ISNUMERIC(COALESCE(?x, ?nope)), ?w, ?x) AS ?z) }"
+   s" sparql.isnumeric(" GENERIC-ALIKE
+   s" SELECT ?s ?w ?z WHERE { ?s t:97 ?x . ?s t:96 ?w BIND(IF(ISNUMERIC(?x), ?x, CONCAT(?w, '')) AS ?z) }"
+   s" SELECT ?s ?w ?z WHERE { ?s t:97 ?x . ?s t:96 ?w BIND(IF(ISNUMERIC(COALESCE(?x, ?nope)), ?x, CONCAT(?w, '')) AS ?z) }"
    s" sparql.isnumeric(" GENERIC-ALIKE
    s" SELECT ?s ?x WHERE { ?s t:97 ?x FILTER(IRI(CONCAT('urn:test:', STR(?x))) = t:4) }"
    s" SELECT ?s ?x WHERE { ?s t:97 ?x FILTER(IRI(CONCAT('urn:test:', STR(?x))) = IRI('urn:test:4')) }"
