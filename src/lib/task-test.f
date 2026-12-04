@@ -14,7 +14,7 @@ require src/lib/test/assert.f
 require src/lib/test/eval.f
 require src/lib/process.f
 require src/lib/process-argv.f
-require src/lib/process-fork.f
+HB-TARGET-WINDOWS? 0= [if] require src/lib/process-fork.f [then]
 require src/lib/engine-candidate.f
 require src/lib/task.f
 require src/lib/reason.f

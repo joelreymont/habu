@@ -15,7 +15,7 @@ require src/lib/test/assert.f
 require src/lib/span.f
 require src/lib/memory.f
 require src/lib/process.f
-require src/lib/process-fork.f
+HB-TARGET-WINDOWS? 0= [if] require src/lib/process-fork.f [then]
 require src/lib/task.f
 require src/lib/test/ending.f
 require src/lib/fd.f
@@ -93,6 +93,8 @@ variable CHILD-CODE
    loop
    true ;
 
+\ Windows has no fork: the cases that fork a writer are off there.
+HB-TARGET-WINDOWS? 0= [if]
 : CHILD-EXIT ( n -- )
    s" " swap die ;
 
@@ -116,6 +118,7 @@ variable CHILD-CODE
    r FD>N FEED-FD !
    r MAX-BODY BIND-ON
    pid ;
+[then]
 
 
 9 constant TAB-BYTE
@@ -513,6 +516,8 @@ TYPED-VARIABLE PROPERTY-RUN PROP:config
 
 
 
+\ Off on Windows: each forks its writer, and Windows has no fork.
+HB-TARGET-WINDOWS? 0= [if]
 : BIG-WRITER ( -- )
    CHILD-FD @ >FD s\" Content-Length: 1048576\r\n\r\n" WRITE-FULL
    CHILD-FD @ >FD BIG-BODY @ $ WRITE-FULL
@@ -555,6 +560,11 @@ TYPED-VARIABLE PROPERTY-RUN PROP:config
    DONE
    s" piece writer" s" " s" "
    pid PROCESS:WAIT PROCESS:STATUS>ENDING 0 T-ENDING-EXITED= ;
+[then]
+HB-TARGET-WINDOWS? [if]
+: TEST-BIG ( -- ) ;
+: TEST-PIECES ( -- ) ;
+[then]
 
 
 : FRESH-NEXT ( -- )

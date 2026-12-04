@@ -5,6 +5,7 @@
 \ STORAGE CLASS. PROCESS-WIDE: the reaper's pollfd belongs to the process, not
 \ to a task.
 
+HB-TARGET-MACOS? HB-TARGET-LINUX? or ?TARGET
 require src/core/exit-status.f
 require src/lib/error.f
 require src/core/compile-reads.f

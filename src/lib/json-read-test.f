@@ -18,7 +18,7 @@ require src/lib/vector.f
 require src/lib/test/ending.f
 require src/lib/test/guard-page.f
 require src/lib/test/mapped.f
-require src/lib/test/subject.f
+HB-TARGET-WINDOWS? 0= [if] require src/lib/test/subject.f [then]
 require src/lib/json/read.f
 require src/lib/json/write.f
 require src/lib/json/value.f
@@ -1555,11 +1555,17 @@ STRUCTURE held DERIVE addr FIELD record JSON:cursor ;STRUCTURE
 : JRT-BAD-NULL-SOURCE ( -- )
    JRT-A JRT-ZERO-U8 1 >str JSON:READ-INIT JSON:READ-CLOSE ;
 
+\ Off on Windows: SUBJECT forks, and Windows has no fork.
+HB-TARGET-WINDOWS? 0= [if]
 : JRT-TEST-SEALED ( -- )
    s" package JSON : FORGE ( ^JSON:cursor -- JSON:reader ) MINT-READER ; ;package"
    {: src:str :}
    src 1000 >MS SUBJECT:RUN {: out:str err:str oc :}
    src out err oc 70 T-ENDING-EXITED= ;
+[then]
+HB-TARGET-WINDOWS? [if]
+: JRT-TEST-SEALED ( -- ) ;
+[then]
 
 : JRT-TEST-PRIVATE-STATE ( -- )
    s" JRT-BAD-MINT ( ^JSON:cursor -- JSON:reader ) JSON:MINT-READER" JRT-REJECTED

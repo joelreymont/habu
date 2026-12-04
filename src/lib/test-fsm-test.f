@@ -5,7 +5,7 @@
 
 require src/lib/test/assert.f
 require src/lib/test/ending.f
-require src/lib/test/subject.f
+HB-TARGET-WINDOWS? 0= [if] require src/lib/test/subject.f [then]
 require src/lib/arena.f
 require src/lib/fs.f
 require src/lib/fs-mutate.f
@@ -92,6 +92,8 @@ public
 
 private
 
+\ Off on Windows: SUBJECT forks, and Windows has no fork.
+HB-TARGET-WINDOWS? 0= [if]
 \ The child src prints `test: 1 failure(s)` and exits FAILURE.
 : TFT-FAILS ( str -- )
    {: src:str :}
@@ -106,6 +108,11 @@ private
 : TFT-PICK ( -- )
    s" fails on a PICK line" T-LABEL
    s" TEST-FSM-TEST:TFT-PICK-CHILD" TFT-FAILS ;
+[then]
+HB-TARGET-WINDOWS? [if]
+: TFT-MISSING ( -- ) ;
+: TFT-PICK ( -- ) ;
+[then]
 
 public
 

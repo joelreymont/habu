@@ -1,6 +1,6 @@
 require src/lib/test/assert.f
 require src/lib/test/eval.f
-require src/lib/test/subject.f
+HB-TARGET-WINDOWS? 0= [if] require src/lib/test/subject.f [then]
 require src/lib/fsm.f
 require src/lib/fmt.f
 require src/core/bytes.f
@@ -423,6 +423,8 @@ variable SRC-LEN
    15 VALID 2 T= ;
 
 
+\ Off on Windows: SUBJECT forks, and Windows has no fork.
+HB-TARGET-WINDOWS? 0= [if]
 \ A table word's undefined ACTION is placed at the ACTION's own line.
 : PLACED-ACTION ( -- )
    s" include test/fixtures/fsm/undefined-action.f" 70
@@ -441,6 +443,12 @@ variable SRC-LEN
 : PLACED-STATES ( -- )
    s" include test/fixtures/fsm/unknown-states.f" 70
    s" unknown-states.f:11" SUBJECT:REJECTED? TTRUE ;
+[then]
+HB-TARGET-WINDOWS? [if]
+: PLACED-ACTION ( -- ) ;
+: PLACED-EFFECT ( -- ) ;
+: PLACED-STATES ( -- ) ;
+[then]
 
 \ The corrected twin loads; the checker rejects each faulty table at load, 70.
 : REJECTED ( -- )

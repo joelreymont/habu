@@ -2,6 +2,8 @@
 \ only SIGUSR1 and SIGUSR2: SIGTERM and SIGINT would end the run on any path
 \ that reaches them before their disposition is installed. SIGSTOP and SIGCONT
 \ go to a child, and a forked child raises SIGTERM at itself.
+\ Off on Windows: every case uses POSIX signals, fork, fcntl or /bin programs.
+HB-TARGET-WINDOWS? 0= [if]
 
 require src/lib/error.f
 require src/lib/string.f
@@ -723,3 +725,4 @@ public
 ;package
 
 SIGNAL-TEST:RUN
+[then]

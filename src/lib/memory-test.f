@@ -7,8 +7,10 @@ require src/lib/memory.f
 require src/lib/os-task.f
 require src/lib/test/ending.f
 require src/lib/process.f
+HB-TARGET-WINDOWS? 0= [if]
 require src/lib/process-fork.f
 require src/lib/test/subject.f
+[then]
 require src/lib/task.f
 require src/lib/test/wait.f
 require src/lib/adt/result.f                 \ a halted task's join answer is MATCHed
@@ -161,6 +163,8 @@ private
 
 -7777 constant E-PRIMARY
 
+\ Windows has no fork: the forking and subject cases below are off there.
+HB-TARGET-WINDOWS? 0= [if]
 : MEMT-EXIT0 ( -- )
    s" " EXIT-STATUS:SUCCESS die ;
 
@@ -216,6 +220,10 @@ private
    RBT-RELEASE-FIRST-SRC RBT-EXPECT-FAULT
    RBT-RELEASE-LAST-SRC RBT-EXPECT-FAULT
    T-REPORT ;
+[then]
+HB-TARGET-WINDOWS? [if]
+: RBT-EXACT-SPANS ( -- ) ;
+[then]
 
 : RBT-ACTION ( -- [ -- renders ] )
    [: RBT-EXACT-SPANS ;] ;
@@ -249,6 +257,8 @@ RBT-ACTION
 
 execute
 
+\ Off on Windows: SUBJECT forks, and Windows has no fork.
+HB-TARGET-WINDOWS? 0= [if]
 \ Fatal syscall failures bypass catch and cannot print the survival byte.
 package MEM-FATAL-TEST
 
@@ -271,6 +281,7 @@ public
 ;package
 
 MEM-FATAL-TEST:RUN
+[then]
 
 \ Child processes prove release through OS-enforced mapping accessibility.
 using MEM
@@ -282,6 +293,8 @@ TASK:MIN-STACK TASK:TASK WBT-PEER
 TASK:SEMAPHORE WBT-OWN-MARKED
 variable WBT-PEER-IN
 
+\ Windows has no fork: only a forked child runs these.
+HB-TARGET-WINDOWS? 0= [if]
 : WBT-PROBE-RELEASED ( -- )
    2 close
    WBT-SAVED @ c@ drop
@@ -294,6 +307,7 @@ variable WBT-PEER-IN
       exited OF 110 <> if E-PRIMARY throw then ENDOF
       signaled OF drop E-PRIMARY throw ENDOF
    ;MATCH ;
+[then]
 
 : WBT-RESULT-BODY ( ^u8 NUM:alloc-byte-len -- n )
    drop {: buf:^ :}
@@ -306,6 +320,8 @@ variable WBT-PEER-IN
    buf WBT-SAVED !
    E-PRIMARY throw ;
 
+\ Windows has no fork: only a forked child runs these.
+HB-TARGET-WINDOWS? 0= [if]
 : WBT-SAVE-INNER ( ^u8 NUM:alloc-byte-len -- )
    drop {: buf:^ :}
    buf WBT-SAVED !
@@ -330,6 +346,7 @@ variable WBT-PEER-IN
    MEMT-MARK-A outer c!
    MEM-64K BYTES-ALLOC-LEN [: WBT-TOUCH-INNER ;] WITH-BYTES
    outer c@ MEMT-MARK-A <> if E-PRIMARY throw then ;
+[then]
 
 : WBT-RESULT ( -- n )
    MEM-64K BYTES-ALLOC-LEN [: WBT-RESULT-BODY ;] WITH-BYTES ;
@@ -379,6 +396,8 @@ TYPED-VARIABLE WRT-SAVED ^wrt-pair
    [: WRT-THROW ;] E-PRIMARY TTHROWSQ
    [type] wrt-pair [: WRT-SAME ;] WITH-RECORD ;
 
+\ Windows has no fork: only a forked child runs these.
+HB-TARGET-WINDOWS? 0= [if]
 : WBT-NORMAL-CHILD ( -- )
    WBT-RESULT MEMT-MARK-A <> if E-PRIMARY throw then
    WBT-RELEASED
@@ -404,6 +423,7 @@ TYPED-VARIABLE WRT-SAVED ^wrt-pair
    buf WBT-SAVED !
    MEMT-MARK-A buf c!
    WBT-PROBE-RELEASED ;
+[then]
 
 \ A size the scope header still fits beside, so what fails is the OS mapping.
 : WBT-ALLOC-FAIL ( -- )
@@ -417,6 +437,8 @@ TYPED-VARIABLE WRT-SAVED ^wrt-pair
    outer c@ MEMT-MARK-A T=
    WBT-RESULT MEMT-MARK-A T= ;
 
+\ Off on Windows: these cases run in forked children, and Windows has no fork.
+HB-TARGET-WINDOWS? 0= [if]
 \ Scopes nest per task: a peer leaving its own scope leaves this task's open
 \ mapping intact, where a process-wide scope stack would release it and fault.
 : WBT-PEER-BODY ( ^u8 NUM:alloc-byte-len -- )
@@ -448,7 +470,21 @@ TYPED-VARIABLE WRT-SAVED ^wrt-pair
    WBT-OWN-MARKED TASK:SEMAPHORE-DESTROY
    MEMT-EXIT0 ;
 
+: WBT-CHILDREN ( -- )
+   [: WBT-NORMAL-CHILD ;] MEMT-FORK-CLEAN
+   [: WBT-THROW-CHILD ;] MEMT-FORK-CLEAN
+   [: WBT-INNER-CHILD ;] MEMT-FORK-CLEAN
+   [: WBT-OUTER-CHILD ;] MEMT-FORK-CLEAN
+   [: WBT-RETAINED-CHILD ;] MEMT-FORK-CLEAN
+   [: WBT-TWO-TASK-CHILD ;] MEMT-FORK-CLEAN ;
+[then]
+HB-TARGET-WINDOWS? [if]
+: WBT-CHILDREN ( -- ) ;
+[then]
 
+
+\ Off on Windows: its release check forks, and Windows has no fork.
+HB-TARGET-WINDOWS? 0= [if]
 \ A task halted at TASK:PAUSE inside WITH-BYTES leaves the scope as a throw
 \ does: the scope's cleanup releases the mapping, and the join answers
 \ E-TASK-NO-RESULT because the halt is no body error. The task stores its
@@ -478,15 +514,14 @@ TASK:MIN-STACK TASK:TASK WBT-HALT-TASK
       err OF E-TASK-NO-RESULT T= ENDOF
    ;MATCH
    WBT-RELEASED ;
+[then]
+HB-TARGET-WINDOWS? [if]
+: WBT-HALTED ( -- ) ;
+[then]
 
 : TEST-WITH-BYTES ( -- )
    T-RESET
-   [: WBT-NORMAL-CHILD ;] MEMT-FORK-CLEAN
-   [: WBT-THROW-CHILD ;] MEMT-FORK-CLEAN
-   [: WBT-INNER-CHILD ;] MEMT-FORK-CLEAN
-   [: WBT-OUTER-CHILD ;] MEMT-FORK-CLEAN
-   [: WBT-RETAINED-CHILD ;] MEMT-FORK-CLEAN
-   [: WBT-TWO-TASK-CHILD ;] MEMT-FORK-CLEAN
+   WBT-CHILDREN
    [: WBT-ALLOC-FAIL ;] E-MEM-MAP TTHROWSQ
    WBT-HALTED
    MEM-64K BYTES-ALLOC-LEN [: WBT-ALLOC-RETRY ;] WITH-BYTES
@@ -496,6 +531,8 @@ TASK:MIN-STACK TASK:TASK WBT-HALT-TASK
 
 TEST-WITH-BYTES
 
+\ Off on Windows: each case runs in a forked child, and Windows has no fork.
+HB-TARGET-WINDOWS? 0= [if]
 \ A WBP-LEN body's slot is under POOL-MAX, so pooled; WBP-DEPTH of them nest
 \ past the first chunk, which holds 240.
 256 constant WBP-LEN
@@ -750,6 +787,7 @@ defer WBP-NEST ( n -- )
    T-REPORT ;
 
 TEST-POOLED-BYTES
+[then]
 
 ;package
 ;using

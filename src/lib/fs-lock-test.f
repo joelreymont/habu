@@ -12,7 +12,7 @@ require src/lib/reason.f
 require src/lib/fs-mutate.f
 require src/lib/process.f
 require src/lib/process-argv.f
-require src/lib/process-fork.f
+HB-TARGET-WINDOWS? 0= [if] require src/lib/process-fork.f [then]
 require src/lib/task.f
 require src/lib/fs-lock.f
 require src/lib/fs.f
@@ -40,6 +40,9 @@ variable HELD-FD
    path STR:DATA ROOT path STR:LEN BYTE-COPY
    path STR:LEN ROOT-U ! ;
 
+\ Off on Windows: these cases fork, which Windows cannot, and
+\ EXEC-DOES-NOT-INHERIT reads descriptor flags with fcntl and runs /bin/cat.
+HB-TARGET-WINDOWS? 0= [if]
 : CHILD-EXIT ( n -- ) s" " swap die ;
 
 : EXPECT-CLEAN ( pid -- )
@@ -128,6 +131,13 @@ variable HELD-FD
    again FD>N close
    w FD>N close
    child EXPECT-CLEAN ;
+[then]
+HB-TARGET-WINDOWS? [if]
+: BUSY-AND-CLOSE ( -- ) ;
+: DEATH-RELEASES ( -- ) ;
+: WAIT-BLOCKS ( -- ) ;
+: EXEC-DOES-NOT-INHERIT ( -- ) ;
+[then]
 
 \ RELEASE frees the lock while its descriptor stays open: a second open file
 \ description, blocked before, takes it.

@@ -1,5 +1,7 @@
 \ process-test.f -- focused tests for src/lib/process.f.
 \ Run: bin/hb --load src/lib/error.f src/lib/string.f src/lib/memory.f src/lib/fs.f src/lib/fs-mutate.f src/lib/process.f src/lib/process-argv.f src/lib/process-test.f
+\ Off on Windows: every case uses POSIX signals, fork, fcntl or /bin programs.
+HB-TARGET-WINDOWS? 0= [if]
 
 require src/lib/error.f
 require src/lib/string.f
@@ -1108,3 +1110,4 @@ create PT-SPAWN-ERR PT-SPAWN-ERR-CAP allot
 package OUTCOME ;package
 package ENDING ;package
 PROCESS-TEST-MAIN
+[then]
