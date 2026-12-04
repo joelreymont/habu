@@ -3697,9 +3697,13 @@ HEAVY-SLICE-READ
    s" u.label IS NOT NULL" 1 al PRESENT-SAME ;
 
 \ t.node's kinds by rdf:type through key set kinds; t.facts keyed on p
-\ through preds, stating `carries` t.node on s by s_kind, on o by o_kind.
+\ through preds, stating `carries` rdf:type on s by s_kind, on o by o_kind.
 : KIND-STORE ( -- str )
-   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}}, \"keys\": {\"kinds\": \"bigint[]\", \"preds\": \"bigint[]\"}, \"sources\": [{\"from\": \"t.node\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true, \"notnull\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}}, \"o\": {\"col\": \"kind\", \"shape\": \"id\", \"key\": {\"col\": \"kind\", \"set\": \"kinds\"}}}, {\"from\": \"t.facts\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"notnull\": true, \"carries\": {\"from\": \"t.node\", \"key\": {\"col\": \"s_kind\", \"set\": \"kinds\"}}}, \"p\": {\"col\": \"p\", \"shape\": \"id\", \"key\": {\"col\": \"p\", \"set\": \"preds\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"carries\": {\"from\": \"t.node\", \"key\": {\"col\": \"o_kind\", \"set\": \"kinds\"}}}}]}" ;
+   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}}, \"keys\": {\"kinds\": \"bigint[]\", \"preds\": \"bigint[]\"}, \"sources\": [{\"from\": \"t.node\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true, \"notnull\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}}, \"o\": {\"col\": \"kind\", \"shape\": \"id\", \"key\": {\"col\": \"kind\", \"set\": \"kinds\"}}}, {\"from\": \"t.facts\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"notnull\": true, \"carries\": {\"p\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}, \"key\": {\"col\": \"s_kind\", \"set\": \"kinds\"}}}, \"p\": {\"col\": \"p\", \"shape\": \"id\", \"key\": {\"col\": \"p\", \"set\": \"preds\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"carries\": {\"p\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}, \"key\": {\"col\": \"o_kind\", \"set\": \"kinds\"}}}}]}" ;
+
+\ KIND-STORE with a second type source t.node2 of rdf:type, keyed by kinds.
+: KIND-TWO-STORE ( -- str )
+   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}}, \"keys\": {\"kinds\": \"bigint[]\", \"preds\": \"bigint[]\"}, \"sources\": [{\"from\": \"t.node\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true, \"notnull\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}}, \"o\": {\"col\": \"kind\", \"shape\": \"id\", \"key\": {\"col\": \"kind\", \"set\": \"kinds\"}}}, {\"from\": \"t.node2\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true, \"notnull\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}}, \"o\": {\"col\": \"kind\", \"shape\": \"id\", \"key\": {\"col\": \"kind\", \"set\": \"kinds\"}}}, {\"from\": \"t.facts\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"notnull\": true, \"carries\": {\"p\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}, \"key\": {\"col\": \"s_kind\", \"set\": \"kinds\"}}}, \"p\": {\"col\": \"p\", \"shape\": \"id\", \"key\": {\"col\": \"p\", \"set\": \"preds\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"carries\": {\"p\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}, \"key\": {\"col\": \"o_kind\", \"set\": \"kinds\"}}}}]}" ;
 
 \ KIND-STORE's keys text, listing urn:p in preds.
 : KIND-KEYS ( -- str )
@@ -3709,10 +3713,10 @@ HEAVY-SLICE-READ
 : KIND-O-KEYS ( -- str )
    s\" {\"kinds\": {\"urn:k\": \"{10}\"}, \"preds\": {\"urn:p\": \"{5}\", \"urn:o\": \"{7}\"}}" ;
 
-\ KIND-STORE whose t.facts states `carries` t.node by o_kind beside its o,
+\ KIND-STORE whose t.facts states `carries` rdf:type by o_kind beside its o,
 \ a `cols` of a node column o and a text column o_text.
 : KIND-COLS-STORE ( -- str )
-   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}, \"str\": {\"in\": \"t.txt\", \"out\": \"t.txt_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#string\"]}}, \"keys\": {\"kinds\": \"bigint[]\", \"preds\": \"bigint[]\"}, \"sources\": [{\"from\": \"t.node\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true, \"notnull\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}}, \"o\": {\"col\": \"kind\", \"shape\": \"id\", \"key\": {\"col\": \"kind\", \"set\": \"kinds\"}}}, {\"from\": \"t.facts\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"notnull\": true}, \"p\": {\"col\": \"p\", \"shape\": \"id\", \"key\": {\"col\": \"p\", \"set\": \"preds\"}}, \"o\": {\"cols\": [{\"col\": \"o\", \"shape\": \"id\"}, {\"col\": \"o_text\", \"shape\": \"str\"}], \"carries\": {\"from\": \"t.node\", \"key\": {\"col\": \"o_kind\", \"set\": \"kinds\"}}}}]}" ;
+   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}, \"str\": {\"in\": \"t.txt\", \"out\": \"t.txt_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#string\"]}}, \"keys\": {\"kinds\": \"bigint[]\", \"preds\": \"bigint[]\"}, \"sources\": [{\"from\": \"t.node\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true, \"notnull\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}}, \"o\": {\"col\": \"kind\", \"shape\": \"id\", \"key\": {\"col\": \"kind\", \"set\": \"kinds\"}}}, {\"from\": \"t.facts\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"notnull\": true}, \"p\": {\"col\": \"p\", \"shape\": \"id\", \"key\": {\"col\": \"p\", \"set\": \"preds\"}}, \"o\": {\"cols\": [{\"col\": \"o\", \"shape\": \"id\"}, {\"col\": \"o_text\", \"shape\": \"str\"}], \"carries\": {\"p\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}, \"key\": {\"col\": \"o_kind\", \"set\": \"kinds\"}}}}]}" ;
 
 \ The statement reads t.facts f times and t.node t times, and matches s_kind
 \ s times and o_kind o times to urn:k's keys and neither otherwise.
@@ -3728,6 +3732,14 @@ HEAVY-SLICE-READ
    {: q:str keys:str f:n t:n s:n o:n al:^ :}
    q KIND-STORE keys al PAIR-KEYED-SQL f t s o KIND-COUNTS ;
 
+\ KIND-COUNTS of the query's statement on KIND-TWO-STORE with KIND-KEYS,
+\ which reads t.node2 u times.
+: KIND-TWO-READS ( str n n n n n ^ALLOC:allocator -- )
+   {: q:str f:n t:n u:n s:n o:n al:^ :}
+   q KIND-TWO-STORE KIND-KEYS al PAIR-KEYED-SQL {: sql:str :}
+   sql s" t.node2 AS" STR:COUNT-SUB u T=
+   sql f t s o KIND-COUNTS ;
+
 : TEST-TYPE-CARRIES ( ^ARENA:arena -- ) {: arena:^ :}
    arena ARENA:ALLOCATOR {: al:^ :}
    s" a subject's type a fact row carries is its key match" T-LABEL
@@ -3739,6 +3751,12 @@ HEAVY-SLICE-READ
    s" a variable type reads the type source" T-LABEL
    s" SELECT ?s ?o ?k WHERE { ?s a ?k . ?s <urn:p> ?o }" KIND-KEYS 1 1 0 0
    al KIND-READS
+   s" a carried type covers every type source of its predicate" T-LABEL
+   s" SELECT ?s ?o WHERE { ?s a <urn:k> . ?s <urn:p> ?o }" 1 0 0 1 0
+   al KIND-TWO-READS
+   s" a variable type reads every type source" T-LABEL
+   s" SELECT ?s ?o ?k WHERE { ?s a ?k . ?s <urn:p> ?o }" 1 1 1 0 0
+   al KIND-TWO-READS
    s" a type another source may hold reads the type source" T-LABEL
    s" SELECT ?s ?o WHERE { ?s a <urn:k> . ?s <urn:p> ?o }"
    s\" {\"kinds\": {\"urn:k\": \"{10}\"}, \"preds\": {\"urn:p\": \"{5}\", \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\": \"{6}\"}}"

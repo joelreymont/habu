@@ -3984,11 +3984,11 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s\" select jsonb_set(jsonb_set(s,'{sources}',jsonb_build_array(s#>'{sources,1}',s#>'{sources,6}',s#>'{sources,7}')),'{sources,0,o,key}','{\"col\":\"kind\",\"set\":\"kinds\"}')::text from sparql_test.store($1::bigint) s"
    s" 1048576" a KEYED-STORE ;
 
-\ KINDS-STORE whose fact source states `carries` node on s by s_kind and
+\ KINDS-STORE whose fact source states `carries` rdf:type on s by s_kind and
 \ on o by o_kind, and typed beside its o's `cols` by o_type.
 : CARRIES-STORE ( ^ARENA:arena -- ^texts )
    {: a:^ :}
-   s\" select jsonb_set(jsonb_set(jsonb_set(jsonb_set(jsonb_set(s,'{sources}',jsonb_build_array(s#>'{sources,1}',s#>'{sources,6}',s#>'{sources,7}')),'{sources,0,o,key}','{\"col\":\"kind\",\"set\":\"kinds\"}'),'{sources,1,s,carries}','{\"from\":\"sparql_test.node\",\"key\":{\"col\":\"s_kind\",\"set\":\"kinds\"}}'),'{sources,1,o,carries}','{\"from\":\"sparql_test.node\",\"key\":{\"col\":\"o_kind\",\"set\":\"kinds\"}}'),'{sources,2,o,carries}','{\"from\":\"sparql_test.node\",\"key\":{\"col\":\"o_type\",\"set\":\"kinds\"}}')::text from sparql_test.store($1::bigint) s"
+   s\" select jsonb_set(jsonb_set(jsonb_set(jsonb_set(jsonb_set(s,'{sources}',jsonb_build_array(s#>'{sources,1}',s#>'{sources,6}',s#>'{sources,7}')),'{sources,0,o,key}','{\"col\":\"kind\",\"set\":\"kinds\"}'),'{sources,1,s,carries}','{\"p\":{\"type\":\"uri\",\"value\":\"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"},\"key\":{\"col\":\"s_kind\",\"set\":\"kinds\"}}'),'{sources,1,o,carries}','{\"p\":{\"type\":\"uri\",\"value\":\"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"},\"key\":{\"col\":\"o_kind\",\"set\":\"kinds\"}}'),'{sources,2,o,carries}','{\"p\":{\"type\":\"uri\",\"value\":\"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"},\"key\":{\"col\":\"o_type\",\"set\":\"kinds\"}}')::text from sparql_test.store($1::bigint) s"
    s" 1048576" a KEYED-STORE ;
 
 : TYPE-CARRIES-IN ( str n str ^ARENA:arena -- )

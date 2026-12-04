@@ -742,53 +742,51 @@ package SPARQL
 : ST-TYPE ( -- str )
    s\" {\"from\": \"t.n\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}}, \"o\": {\"col\": \"kind\", \"shape\": \"id\", \"key\": {\"col\": \"kind\", \"set\": \"k\"}}}" ;
 
+\ A `carries` of rdf:type keyed on s_kind in set k.
+: ST-TYPE-CARRY ( -- str )
+   s\" {\"p\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}, \"key\": {\"col\": \"s_kind\", \"set\": \"k\"}}" ;
+
 : TEST-CARRIES-REJECTS ( ^ARENA:arena -- ) {: arena :}
-   s" a carries naming a type source's FROM item reads" T-LABEL
-   ST-TYPE s\" {\"from\": \"t.n\", \"key\": {\"col\": \"s_kind\", \"set\": \"k\"}}"
-   arena ST-CARRIES arena READ-STORE drop
-   s" a carries naming no source's FROM item is rejected" T-LABEL
-   ST-TYPE s\" {\"from\": \"t.x\", \"key\": {\"col\": \"s_kind\", \"set\": \"k\"}}"
+   s" a carries naming a type source's predicate reads" T-LABEL
+   ST-TYPE ST-TYPE-CARRY arena ST-CARRIES arena READ-STORE drop
+   s" a carries naming a predicate no type source has is rejected" T-LABEL
+   ST-TYPE ST-TYPE-CARRY s\" {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}" s\" {\"type\": \"uri\", \"value\": \"urn:x\"}" arena ST-REPLACE
    arena ST-CARRIES
-   s\" 1:437: expected the `from` of a source of the slot's graph whose s is a unique column, p a term and o a keyed column, found `\"t.x\"`; name such a type source's FROM item, or remove `carries`"
+   s" 1:434: expected the p of a source of the slot's graph whose s is a unique column, p a term and o a keyed column, found `{`; name such a type source's predicate, or remove `carries`"
    arena ST-READ-REJECTS
    s" a carries naming a source whose s is not unique is rejected" T-LABEL
    ST-TYPE s\" , \"unique\": true" s" " arena ST-REPLACE
-   s\" {\"from\": \"t.n\", \"key\": {\"col\": \"s_kind\", \"set\": \"k\"}}"
-   arena ST-CARRIES
-   s\" 1:421: expected the `from` of a source of the slot's graph whose s is a unique column, p a term and o a keyed column, found `\"t.n\"`; name such a type source's FROM item, or remove `carries`"
+   ST-TYPE-CARRY arena ST-CARRIES
+   s" 1:418: expected the p of a source of the slot's graph whose s is a unique column, p a term and o a keyed column, found `{`; name such a type source's predicate, or remove `carries`"
    arena ST-READ-REJECTS
    s" a carries naming a source of another graph is rejected" T-LABEL
    ST-TYPE s\" \"graph\": null" s\" \"graph\": {\"type\": \"uri\", \"value\": \"urn:g\"}" arena ST-REPLACE
-   s\" {\"from\": \"t.n\", \"key\": {\"col\": \"s_kind\", \"set\": \"k\"}}"
-   arena ST-CARRIES
-   s\" 1:466: expected the `from` of a source of the slot's graph whose s is a unique column, p a term and o a keyed column, found `\"t.n\"`; name such a type source's FROM item, or remove `carries`"
+   ST-TYPE-CARRY arena ST-CARRIES
+   s" 1:463: expected the p of a source of the slot's graph whose s is a unique column, p a term and o a keyed column, found `{`; name such a type source's predicate, or remove `carries`"
    arena ST-READ-REJECTS
    s" a carries key's set is in keys" T-LABEL
-   ST-TYPE s\" {\"from\": \"t.n\", \"key\": {\"col\": \"s_kind\", \"set\": \"j\"}}"
+   ST-TYPE ST-TYPE-CARRY s\" \"set\": \"k\"" s\" \"set\": \"j\"" arena ST-REPLACE
    arena ST-CARRIES
-   s\" 1:476: expected the name of a key set in `keys`, found `\"j\"`; declare the key set in `keys` or name a declared one"
+   s\" 1:543: expected the name of a key set in `keys`, found `\"j\"`; declare the key set in `keys` or name a declared one"
    arena ST-READ-REJECTS
-   s" a carries has a from and a key" T-LABEL
-   ST-TYPE s\" {\"from\": \"t.n\"}" arena ST-CARRIES
-   s" 1:442: expected a member `key`, found `}`; add the member to the object"
+   s" a carries has a p and a key" T-LABEL
+   ST-TYPE s\" {\"p\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}}" arena ST-CARRIES
+   s" 1:509: expected a member `key`, found `}`; add the member to the object"
    arena ST-READ-REJECTS
    s" a carries is on no term slot" T-LABEL
-   ST-TYPE s\" {\"from\": \"t.n\", \"key\": {\"col\": \"s_kind\", \"set\": \"k\"}}"
-   arena ST-CARRIES
-   s\" \"p\": {\"col\": \"p\", \"shape\": \"id\"}" s\" \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p\"}, \"carries\": {\"from\": \"t.n\", \"key\": {\"col\": \"p_kind\", \"set\": \"k\"}}}" arena ST-REPLACE
-   s" 1:544: expected no `carries` on a term slot, found `{`; remove it: a term slot holds its `term` alone"
+   ST-TYPE ST-TYPE-CARRY arena ST-CARRIES
+   s\" \"p\": {\"col\": \"p\", \"shape\": \"id\"}" s\" \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p\"}, \"carries\": {\"p\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}, \"key\": {\"col\": \"p_kind\", \"set\": \"k\"}}}" arena ST-REPLACE
+   s" 1:611: expected no `carries` on a term slot, found `{`; remove it: a term slot holds its `term` alone"
    arena ST-READ-REJECTS
    s" a carries is in no column of cols" T-LABEL
-   ST-TYPE s\" {\"from\": \"t.n\", \"key\": {\"col\": \"s_kind\", \"set\": \"k\"}}"
-   arena ST-CARRIES
-   s\" \"o\": {\"col\": \"o\", \"shape\": \"id\"}" s\" \"o\": {\"cols\": [{\"col\": \"o\", \"shape\": \"id\", \"carries\": {\"from\": \"t.n\", \"key\": {\"col\": \"o_kind\", \"set\": \"k\"}}}, {\"col\": \"o_text\", \"shape\": \"id\"}]}" arena ST-REPLACE
-   s" 1:572: expected no `carries` in a column of `cols`, found `{`; move `carries` beside `cols`: it holds for the slot's value, whichever column holds it"
+   ST-TYPE ST-TYPE-CARRY arena ST-CARRIES
+   s\" \"o\": {\"col\": \"o\", \"shape\": \"id\"}" s\" \"o\": {\"cols\": [{\"col\": \"o\", \"shape\": \"id\", \"carries\": {\"p\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}, \"key\": {\"col\": \"o_kind\", \"set\": \"k\"}}}, {\"col\": \"o_text\", \"shape\": \"id\"}]}" arena ST-REPLACE
+   s" 1:639: expected no `carries` in a column of `cols`, found `{`; move `carries` beside `cols`: it holds for the slot's value, whichever column holds it"
    arena ST-READ-REJECTS
    s" a carries beside cols naming no type source is rejected" T-LABEL
-   ST-TYPE s\" {\"from\": \"t.n\", \"key\": {\"col\": \"s_kind\", \"set\": \"k\"}}"
-   arena ST-CARRIES
-   s\" \"o\": {\"col\": \"o\", \"shape\": \"id\"}" s\" \"o\": {\"cols\": [{\"col\": \"o\", \"shape\": \"id\"}, {\"col\": \"o_text\", \"shape\": \"id\"}], \"carries\": {\"from\": \"t.x\", \"key\": {\"col\": \"o_kind\", \"set\": \"k\"}}}" arena ST-REPLACE
-   s\" 1:617: expected the `from` of a source of the slot's graph whose s is a unique column, p a term and o a keyed column, found `\"t.x\"`; name such a type source's FROM item, or remove `carries`"
+   ST-TYPE ST-TYPE-CARRY arena ST-CARRIES
+   s\" \"o\": {\"col\": \"o\", \"shape\": \"id\"}" s\" \"o\": {\"cols\": [{\"col\": \"o\", \"shape\": \"id\"}, {\"col\": \"o_text\", \"shape\": \"id\"}], \"carries\": {\"p\": {\"type\": \"uri\", \"value\": \"urn:x\"}, \"key\": {\"col\": \"o_kind\", \"set\": \"k\"}}}" arena ST-REPLACE
+   s" 1:681: expected the p of a source of the slot's graph whose s is a unique column, p a term and o a keyed column, found `{`; name such a type source's predicate, or remove `carries`"
    arena ST-READ-REJECTS ;
 
 : TEST-STORE ( -- )
