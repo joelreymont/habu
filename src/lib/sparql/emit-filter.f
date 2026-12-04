@@ -4,14 +4,14 @@
 \ A comparison (`=`, `!=`, `<`, `<=`, `>`, `>=`, IN or NOT IN of a list)
 \ lowers to SQL's own on the native columns, which an index on the
 \ column (a date's, one on its `day`) serves, when one operand is a
-\ natively bound variable and all are numbers, all strings, all
-\ instants, all times, all booleans or all dates: a variable bound to a
-\ column of a numeric shape holding xsd:integer and xsd:decimal or a literal of
-\ xsd:decimal, a type derived from it, xsd:float or xsd:double, but a
-\ float or double both left of an IN and among its members, a variable
-\ bound to a text shape holding
-\ xsd:string or a literal with no language tag and no datatype but
-\ xsd:string, a variable bound to a timestamptz shape holding
+\ natively bound variable or an expression whose value is native, and
+\ all are numbers, all strings, all instants, all times, all booleans or
+\ all dates: a value of a numeric shape holding xsd:integer and
+\ xsd:decimal or a literal of xsd:decimal, a type derived from it,
+\ xsd:float or xsd:double, but a float or double both left of an IN and
+\ among its members, a value of a text shape holding xsd:string or a
+\ literal with no language tag and no datatype but xsd:string, a
+\ variable bound to a timestamptz shape holding
 \ xsd:dateTime or an xsd:dateTime literal, a variable bound to a time
 \ shape holding xsd:time or an xsd:time literal whose zone is none, `Z`,
 \ `+00:00` or `-00:00`, a variable bound to a boolean shape holding
@@ -164,6 +164,15 @@ private
    b NULL-PTR = if b exit then
    b BINDING-SHAPE @ 0< if NULL-PTR else b then ;
 
+\ Whether the expression's value has a store shape: a natively bound
+\ variable's, or one VALUE-OF computes natively.
+: NATIVE-VALUE? ( ^plan n -- bool ) VALUE-SHAPE 0< 0= ;
+
+\ The expression's value where NATIVE-VALUE?, else NULL-PTR.
+: NATIVE-VALUE ( ^plan n -- ^binding )
+   {: plan e:n :}
+   plan e NATIVE-VALUE? if plan e VALUE-OF else NULL-PTR then ;
+
 \ The expression's binding where it is a variable bound natively to a
 \ boolean shape, else NULL-PTR.
 : BOOLEAN-VAR ( ^plan n -- ^binding )
@@ -235,13 +244,12 @@ private
    d XSD-TIME$ STR:=
    plan TREE e TEXT$ UTC-TIME? and if TIME else 0 then ;
 
-\ Operand e's class: a natively bound variable's shape's, else a
+\ Operand e's class: its value's shape's where NATIVE-VALUE?, else a
 \ literal's.
 : OPERAND-CLASS ( ^plan n -- n )
    {: plan e:n :}
-   plan e NATIVE-VAR {: b:^ :}
-   b NULL-PTR = if plan e LITERAL-CLASS exit then
-   b BINDING-SHAPE @ {: y:n :}
+   plan e VALUE-SHAPE {: y:n :}
+   y 0< if plan e LITERAL-CLASS exit then
    plan y NUMBERS? if NUMERIC exit then
    plan y STRINGS? if TEXTUAL exit then
    plan y INSTANTS? if INSTANT exit then
@@ -257,43 +265,43 @@ private
    c 0< if x exit then
    c x = if c else 0 then ;
 
-\ The binding of the comparison's first natively bound operand, else
+\ The value of the comparison's first NATIVE-VALUE? operand, else
 \ NULL-PTR.
 : PAIR-NATIVE ( ^plan n -- ^binding )
    {: plan e:n :} plan TREE {: state :}
-   plan state e NODE-A@ NATIVE-VAR dup NULL-PTR <> if exit then drop
-   plan state e NODE-B@ NATIVE-VAR ;
+   plan state e NODE-A@ NATIVE-VALUE dup NULL-PTR <> if exit then drop
+   plan state e NODE-B@ NATIVE-VALUE ;
 
-\ The class the comparison's operands share, else 0, as for no natively
-\ bound operand or two for DAY.
+\ The class the comparison's operands share, else 0, as for no
+\ NATIVE-VALUE? operand or two for DAY.
 : PAIR-CLASS ( ^plan n -- n )
    {: plan e:n :} plan TREE {: state :}
-   plan e PAIR-NATIVE NULL-PTR = if 0 exit then
+   plan state e NODE-A@ NATIVE-VALUE? {: a:bool :}
+   plan state e NODE-B@ NATIVE-VALUE? {: b:bool :}
+   a b or 0= if 0 exit then
    plan plan -1 state e NODE-A@ JOIN-CLASS state e NODE-B@ JOIN-CLASS
    {: c:n :}
    c DAY <> if c exit then
-   plan state e NODE-A@ NATIVE-VAR NULL-PTR =
-   plan state e NODE-B@ NATIVE-VAR NULL-PTR = or if c else 0 then ;
+   a b and if 0 else c then ;
 
-\ The binding of the first natively bound operand of `a IN (list)`,
-\ else NULL-PTR.
+\ The value of the first NATIVE-VALUE? operand of `a IN (list)`, else
+\ NULL-PTR.
 : IN-NATIVE ( ^plan n -- ^binding )
    {: plan e:n :} plan TREE {: state :}
-   plan state e NODE-A@ NATIVE-VAR dup NULL-PTR <> if exit then drop
+   plan state e NODE-A@ NATIVE-VALUE dup NULL-PTR <> if exit then drop
    state e NODE-B@ begin dup 0<> while
       {: each:n :}
-      plan state each NODE-A@ NATIVE-VAR dup NULL-PTR <> if exit then
+      plan state each NODE-A@ NATIVE-VALUE dup NULL-PTR <> if exit then
       drop state each NODE-B@
    repeat drop NULL-PTR ;
 
-\ How many of `a IN (list)`'s operands are natively
-\ bound.
+\ How many of `a IN (list)`'s operands are NATIVE-VALUE?.
 : NATIVES ( ^plan n -- n )
    {: plan e:n :} plan TREE {: state :}
-   plan state e NODE-A@ NATIVE-VAR NULL-PTR <> if 1 else 0 then
+   plan state e NODE-A@ NATIVE-VALUE? if 1 else 0 then
    state e NODE-B@ begin dup 0<> while
       {: c:n each:n :}
-      plan state each NODE-A@ NATIVE-VAR NULL-PTR <>
+      plan state each NODE-A@ NATIVE-VALUE?
       if c 1 + else c then state each NODE-B@
    repeat drop ;
 
@@ -311,7 +319,7 @@ private
 : IN-CLASS ( ^plan n -- n )
    {: plan e:n :} plan TREE {: state :}
    state e NODE-B@ 0= if 0 exit then
-   plan e IN-NATIVE NULL-PTR = if 0 exit then
+   plan e NATIVES 0= if 0 exit then
    plan state e NODE-A@ FLOATING? plan e FLOATING-MEMBER? and if 0 exit then
    plan -1 state e NODE-A@ JOIN-CLASS
    state e NODE-B@ begin dup 0<> while
@@ -358,11 +366,11 @@ private
    v f +SQL v s" (" +SQL plan v e +TERM-ARG v s" ->>'value'," +SQL
    plan v e +TERM-ARG v s" ->>'datatype')" +SQL ;
 
-\ Appends operand e of class c: a variable's column or `day`; a number
+\ Appends operand e of class c: its native value or its `day`; a number
 \ through sparql.numeric, as k's `in` is NULL for a term k's shape lacks.
 : +NATIVE ( ^plan ^rel n ^binding n -- )
    {: plan v:^ c:n k:^ e:n :}
-   plan e NATIVE-VAR {: b:^ :}
+   plan e NATIVE-VALUE {: b:^ :}
    b NULL-PTR <> c DAY = and if
       v plan b BINDING-SHAPE @ SHAPE@ SHAPE-DAY @ b +CALL-OF exit
    then
