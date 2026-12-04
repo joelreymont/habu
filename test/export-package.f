@@ -3,9 +3,7 @@
 \ tail; outside a package it is rejected. A package's `global` section defines
 \ bare global words whose bodies call the package's private words.
 
-\ Run: bin/hb --load src/lib/error.f src/lib/string.f src/lib/memory.f src/lib/fs.f
-\   src/lib/fs-mutate.f src/lib/process.f src/lib/process-argv.f
-\   test/export-package.f
+\ Run: bin/hb --load test/export-package.f </dev/null
 
 require src/lib/error.f
 require src/lib/string.f
@@ -14,16 +12,13 @@ require src/lib/memory.f
 require src/lib/fs.f
 require src/lib/fs-mutate.f
 require src/lib/process.f
-require src/lib/process-argv.f
 require src/lib/test/ending.f
 require src/lib/engine-candidate.f
-
-2048 constant XPK-CAP
+require src/lib/process-command.f
 
 variable XPK-ROOT-U
 variable XPK-CHILD-U
 variable XPK-PROG-U
-variable XPK-IN-U
 variable XPK-OUT-U
 variable XPK-ERR-U
 variable XPK-EXITED                 \ bool: child completed by exit
@@ -32,10 +27,8 @@ variable XPK-RC
 create XPK-ROOT-BUF PATH-CAP allot
 create XPK-CHILD-BUF PATH-CAP allot
 create XPK-PROG-BUF PATH-CAP allot
-create XPK-IN XPK-CAP allot
-create XPK-OUT XPK-CAP allot
-create XPK-ERR XPK-CAP allot
-create XPK-EMPTY 1 allot
+DYNAMIC-BUFFER XPK-OUT u8           \ the last child's streams, kept past its command
+DYNAMIC-BUFFER XPK-ERR u8
 
 : XPK-COPY! ( str ^u8 ^n -- ) {: src:str dst:^ lenp:^ :}
    src STR:LEN PATH-CAP > if E-FS-CAPACITY throw then
@@ -45,7 +38,8 @@ create XPK-EMPTY 1 allot
 : XPK-ROOT ( -- str )   XPK-ROOT-BUF XPK-ROOT-U @ >str ;
 : XPK-CHILD ( -- str )  XPK-CHILD-BUF XPK-CHILD-U @ >str ;
 : XPK-PROG ( -- str )   XPK-PROG-BUF XPK-PROG-U @ >str ;
-: XPK-IN$ ( -- str )    XPK-IN XPK-IN-U @ >str ;
+: XPK-OUT$ ( -- str )   0 XPK-OUT XPK-OUT-U @ >str ;
+: XPK-ERR$ ( -- str )   0 XPK-ERR XPK-ERR-U @ >str ;
 
 : XPK-LF ( -- )   10 SB-APPEND-C ;
 
@@ -158,6 +152,14 @@ create XPK-EMPTY 1 allot
    s" ;package" XPK-LINE
    SB$ ;
 
+: XPK-PARSER-FORGE$ ( -- str )           \ a top-level parser (E-EXPORT-UNDEFINED)
+   SB-RESET
+   s" package XB" XPK-LINE
+   s" public" XPK-LINE
+   s" EXPORT XB:char" XPK-LINE
+   s" ;package" XPK-LINE
+   SB$ ;
+
 \ U's public NAME, exported bare from a package under `using U`.
 : XPK-USED-FORGE$ ( str -- str ) {: s:str :}
    SB-RESET
@@ -205,6 +207,59 @@ create XPK-EMPTY 1 allot
    s" STRUCTURE box FIELD x n ;STRUCTURE" XPK-LINE
    s" EXPORT QX:BOX-MAKE" XPK-LINE
    s" ;package" XPK-LINE
+   SB$ ;
+
+\ XUP:F's signature names a type only `evaluate` makes; XUQ exports it.
+: XPK-UNSEEN-FORGE$ ( -- str )
+   SB-RESET
+   S\" s\" STRUCTURE xuz FIELD a n ;STRUCTURE\" evaluate" XPK-LINE
+   s" package XUP public : F ( ^xuz -- ) drop ; ;package" XPK-LINE
+   s" package XUQ public EXPORT XUP:F ;package" XPK-LINE
+   s" ' XUQ:F drop" XPK-LINE
+   SB$ ;
+
+\ As XPK-UNSEEN-FORGE$, with F in XUS's part XUP, called before XUS exports it.
+: XPK-UNSEEN-PART-FORGE$ ( -- str )
+   SB-RESET
+   S\" s\" STRUCTURE xuz FIELD a n ;STRUCTURE\" evaluate" XPK-LINE
+   s" package XUS private" XPK-LINE
+   s" package XUP public : F ( ^xuz -- ) drop ; ;package" XPK-LINE
+   s" public : H ( ^xuz -- ) XUP:F ;" XPK-LINE
+   s" EXPORT XUP:F" XPK-LINE
+   s" ;package" XPK-LINE
+   s" ' XUS:F drop" XPK-LINE
+   SB$ ;
+
+\ As XPK-UNSEEN-FORGE$, with F a private word of XUV, which is not sealed.
+: XPK-UNSEEN-PRIVATE-FORGE$ ( -- str )
+   SB-RESET
+   S\" s\" STRUCTURE xuz FIELD a n ;STRUCTURE\" evaluate" XPK-LINE
+   s" package XUV : F ( ^xuz -- ) drop ; ;package" XPK-LINE
+   s" package XUW public EXPORT XUV:F ;package" XPK-LINE
+   s" ' XUW:F drop" XPK-LINE
+   SB$ ;
+
+\ A keyword tail names no word, even after `evaluate` may have defined some.
+: XPK-UNSEEN-KEYWORD-FORGE$ ( -- str )
+   SB-RESET
+   S\" package XUK public s\" 1 drop\" evaluate ;package" XPK-LINE
+   s" package XUL public EXPORT XUK:if ;package" XPK-LINE
+   SB$ ;
+
+\ `host` may name a word, so an evaluated one exports.
+: XPK-UNSEEN-HOST-FORGE$ ( -- str )
+   SB-RESET
+   S\" s\" : host ( -- n ) 1 ;\" evaluate" XPK-LINE
+   s" package XUH public EXPORT host ;package" XPK-LINE
+   s" XUH:host . cr" XPK-LINE
+   SB$ ;
+
+\ As XPK-UNSEEN-PRIVATE-FORGE$, with XUX sealed.
+: XPK-UNSEEN-SEALED-FORGE$ ( -- str )
+   SB-RESET
+   S\" s\" STRUCTURE xuz FIELD a n ;STRUCTURE\" evaluate" XPK-LINE
+   s" package XUX : F ( ^xuz -- ) drop ; seal-package ;package" XPK-LINE
+   s" package XUY public EXPORT XUX:F ;package" XPK-LINE
    SB$ ;
 
 : XPK-CREATE-FORGE$ ( -- str )           \ a primitive spelled as a keyword (E-EXPORT-PRIM)
@@ -618,84 +673,69 @@ create XPK-EMPTY 1 allot
 \ --- child spawn + outcome capture --------------------------------------------
 \ Children run ENGINE-CANDIDATE:PATH$ over piped stdin or under --load.
 
-: XPK-STORE! ( len len PROCESS:ending str -- )
-   {: outu:len erru:len oc src:str :}
-   outu LEN>N XPK-OUT-U !  erru LEN>N XPK-ERR-U !
+: XPK-KEEP ( CMD:command -- CMD:command )
+   CMD:OUT$ {: o:str :}
+   o STR:LEN 1 max XPK-OUT-RESERVE
+   o STR:DATA 0 XPK-OUT o STR:LEN BYTE-COPY  o STR:LEN XPK-OUT-U !
+   CMD:ERR$ {: e:str :}
+   e STR:LEN 1 max XPK-ERR-RESERVE
+   e STR:DATA 0 XPK-ERR e STR:LEN BYTE-COPY  e STR:LEN XPK-ERR-U ! ;
+
+\ Keeps the run's streams and its ending; src names a timed-out case.
+: XPK-STORE! ( CMD:command PROCESS:ending str -- CMD:command )
+   {: oc src:str :}
+   XPK-KEEP
    oc MATCH PROCESS:ending
      exited OF XPK-RC ! 0 0= XPK-EXITED ! ENDOF
      signaled OF XPK-RC ! 0 0= 0= XPK-EXITED ! ENDOF
-     timeout OF
-        src XPK-OUT XPK-OUT-U @ >str XPK-ERR XPK-ERR-U @ >str T-TIMED-OUT
-     ENDOF
+     timeout OF src XPK-OUT$ XPK-ERR$ T-TIMED-OUT ENDOF
    ;MATCH ;
 
-: XPK-IN! ( str -- ) {: s:str :}
-   s STR:LEN XPK-CAP > if E-FS-CAPACITY throw then
-   s STR:DATA XPK-IN s STR:LEN BYTE-COPY
-   s STR:LEN XPK-IN-U ! ;
+\ Runs the candidate with the arguments args adds and stdin in.
+: XPK-RUN ( [ CMD:command -- CMD:command ] str str -- )
+   {: args in:str src:str :}
+   [: args execute  in CMD:IN!
+      ENGINE-CANDIDATE:PATH$ PROCESS:WAIT-FOREVER CMD:RUN-OUTCOME
+      src XPK-STORE! ;] CMD:WITH-COMMAND ;
 
 : XPK-RUN-LOAD ( str -- )
    {: src:str :}
    XPK-CHILD src FS:WRITE-ALL
-   PROC-ARGV-RESET
-   s" --load" PROC-ARGV+
-   XPK-CHILD PROC-ARGV+
-   ENGINE-CANDIDATE:PATH$  XPK-EMPTY 0 >str  XPK-OUT XPK-CAP >LEN
-   XPK-ERR XPK-CAP >LEN  PROCESS:WAIT-FOREVER
-   RUN-ARGV-STDIN-CAPTURE-OUTCOME
-   src XPK-STORE! ;
+   [: s" --load" CMD:ARG+  XPK-CHILD CMD:ARG+ ;] s" " src XPK-RUN ;
 
-: XPK-RUN-STDIN ( str -- )
-   XPK-IN!
-   PROC-ARGV-RESET
-   ENGINE-CANDIDATE:PATH$  XPK-IN$  XPK-OUT XPK-CAP >LEN
-   XPK-ERR XPK-CAP >LEN  PROCESS:WAIT-FOREVER
-   RUN-ARGV-STDIN-CAPTURE-OUTCOME
-   XPK-IN$ XPK-STORE! ;
+: XPK-RUN-STDIN ( str -- ) {: src:str :}  [: ;] src src XPK-RUN ;
 
 \ A tools/check.f run's arguments, up to its `--`.
-: XPK-CHECK-ARGV ( -- )
-   PROC-ARGV-RESET
-   s" --load" PROC-ARGV+
-   s" tools/check.f" PROC-ARGV+
-   s" --" PROC-ARGV+ ;
+: XPK-CHECK-ARGV ( CMD:command -- CMD:command )
+   s" --load" CMD:ARG+
+   s" tools/check.f" CMD:ARG+
+   s" --" CMD:ARG+ ;
 
-\ Runs the arguments so far with empty stdin.
-: XPK-SPAWN ( -- )
-   ENGINE-CANDIDATE:PATH$  XPK-EMPTY 0 >str  XPK-OUT XPK-CAP >LEN
-   XPK-ERR XPK-CAP >LEN  PROCESS:WAIT-FOREVER
-   RUN-ARGV-STDIN-CAPTURE-OUTCOME
-   XPK-CHILD XPK-STORE! ;
+\ Runs the arguments args adds with empty stdin.
+: XPK-SPAWN ( [ CMD:command -- CMD:command ] -- )
+   s" " XPK-CHILD XPK-RUN ;
 
-\ Adds the child file a --load run wrote to the arguments so far and runs them.
-: XPK-CHECK-CHILD ( -- )   XPK-CHILD PROC-ARGV+  XPK-SPAWN ;
-
-: XPK-RUN-CHECK ( -- )  XPK-CHECK-ARGV XPK-CHECK-CHILD ;
+: XPK-RUN-CHECK ( -- )
+   [: XPK-CHECK-ARGV  XPK-CHILD CMD:ARG+ ;] XPK-SPAWN ;
 
 \ The verifier alone, without the run stage that would print the load's record.
 : XPK-RUN-VERIFY ( -- )
-   XPK-CHECK-ARGV  s" --verify-only" PROC-ARGV+  XPK-CHECK-CHILD ;
+   [: XPK-CHECK-ARGV  s" --verify-only" CMD:ARG+
+      XPK-CHILD CMD:ARG+ ;] XPK-SPAWN ;
 
 \ A program build of the child file a --load run wrote.
 : XPK-RUN-BUILD ( -- )
-   PROC-ARGV-RESET
-   s" --load" PROC-ARGV+
-   s" tools/hb-build.f" PROC-ARGV+
-   s" --" PROC-ARGV+
-   XPK-CHILD PROC-ARGV+
-   s" -o" PROC-ARGV+
-   XPK-PROG PROC-ARGV+
-   XPK-SPAWN ;
+   [: s" --load" CMD:ARG+  s" tools/hb-build.f" CMD:ARG+
+      s" --" CMD:ARG+  XPK-CHILD CMD:ARG+
+      s" -o" CMD:ARG+  XPK-PROG CMD:ARG+ ;] XPK-SPAWN ;
 
 : XPK-ASSERT-RC ( n -- ) {: rc:n :}
    XPK-EXITED @ TTRUE
    XPK-RC @ rc T= ;
 
-: XPK-OUT? ( str -- ) {: s:str :}
-   XPK-OUT XPK-OUT-U @ >str s STR:CONTAINS? TTRUE ;
+: XPK-OUT? ( str -- ) {: s:str :}  XPK-OUT$ s STR:CONTAINS? TTRUE ;
 
-: XPK-ERR? ( str -- ) {: s:str :}
-   XPK-ERR XPK-ERR-U @ >str s STR:CONTAINS? TTRUE ;
+: XPK-ERR? ( str -- ) {: s:str :}  XPK-ERR$ s STR:CONTAINS? TTRUE ;
 
 : XPK-PREPARE ( -- )
    FS:CLEANUP-RESET
@@ -718,6 +758,12 @@ create XPK-EMPTY 1 allot
    s XPK-RUN-LOAD 70 XPK-ASSERT-RC  e XPK-ERR?  c XPK-ERR?
    XPK-RUN-VERIFY 70 XPK-ASSERT-RC  e XPK-ERR?  c XPK-ERR? ;
 
+\ The verifier alone leaves the export in the source s to the run with the
+\ warning text c.
+: XPK-DEFER-EXPORT ( str str -- ) {: s:str c:str :}
+   XPK-CHILD s FS:WRITE-ALL
+   XPK-RUN-VERIFY 0 XPK-ASSERT-RC  c XPK-ERR? ;
+
 \ The line s is rejected by --load for naming data-base, which only the
 \ engine's packages reach, by EXPORT.
 : XPK-DBASE ( str -- ) {: s:str :}
@@ -731,7 +777,7 @@ create XPK-EMPTY 1 allot
    XPK-CTOR-FORGE$ XPK-RUN-STDIN 0 XPK-ASSERT-RC s" ctor-alias-ok" XPK-OUT?
    s" a program reads STR's exports of its primitives" T-LABEL
    XPK-STR-PRIM-FORGE$ XPK-RUN-STDIN 0 XPK-ASSERT-RC
-   XPK-OUT XPK-OUT-U @ >str S\" 97\n3\n" T$=
+   XPK-OUT$ S\" 97\n3\n" T$=
    s" data record exports (--load)" T-LABEL
    XPK-DATA-FORGE$ XPK-RUN-LOAD 0 XPK-ASSERT-RC s" 42" XPK-OUT?
    s" an unsealed package's private word exports (--load)" T-LABEL
@@ -773,6 +819,10 @@ create XPK-EMPTY 1 allot
    s" a top-level keyword rejects (E-EXPORT-UNDEFINED)" T-LABEL
    XPK-KEYWORD-FORGE$ s" error[E-EXPORT-UNDEFINED]" s" is a top-level keyword"
    XPK-REJECT-ALL
+   s" a top-level parser rejects (E-EXPORT-UNDEFINED)" T-LABEL
+   XPK-PARSER-FORGE$ s" error[E-EXPORT-UNDEFINED]"
+   s" `char` is a top-level parser, not a word, so no package can export it"
+   XPK-REJECT-ALL
    s" a used package's public rejects bare (E-EXPORT-UNDEFINED)" T-LABEL
    s" XW" XPK-USED-FORGE$ s" error[E-EXPORT-UNDEFINED]"
    s" is a public of used package `U`" XPK-REJECT-ALL
@@ -782,6 +832,22 @@ create XPK-EMPTY 1 allot
    s" a used part's public rejects bare, named by its tail" T-LABEL
    XPK-PART-FORGE$ s" error[E-EXPORT-UNDEFINED]"
    s" is a public of used package `XPA:U`" XPK-REJECT-ALL
+   s" a word whose type only evaluate makes exports at the run" T-LABEL
+   XPK-UNSEEN-FORGE$ s" the check leaves `XUP:F` to the run" XPK-DEFER-EXPORT
+   s" a called part's word whose type only evaluate makes exports at the run" T-LABEL
+   XPK-UNSEEN-PART-FORGE$ s" the check leaves `XUP:F` to the run" XPK-DEFER-EXPORT
+   s" an unsealed package's private word of that type exports at the run" T-LABEL
+   XPK-UNSEEN-PRIVATE-FORGE$ s" the check leaves `XUV:F` to the run" XPK-DEFER-EXPORT
+   s" a keyword tail after evaluate still rejects" T-LABEL
+   XPK-UNSEEN-KEYWORD-FORGE$ s" error[E-EXPORT-UNDEFINED]"
+   s" `if` is a keyword of a definition's body" XPK-REJECT-ALL
+   s" an evaluated `host` exports" T-LABEL
+   XPK-UNSEEN-HOST-FORGE$ {: host:str :}
+   host s" the check leaves `host` to the run" XPK-DEFER-EXPORT
+   host XPK-RUN-LOAD 0 XPK-ASSERT-RC  s" 1" XPK-OUT?
+   s" a sealed package's private word of that type rejects" T-LABEL
+   XPK-UNSEEN-SEALED-FORGE$ s" error[E-SEALED-PACKAGE]"
+   s" `XUX:F` is private to `XUX`" XPK-REJECT-ALL
    s" a used package a part hides rejects bare, with the part to rename" T-LABEL
    XPK-HIDDEN-FORGE$ s" error[E-EXPORT-UNDEFINED]"
    s" = help: rename the part `XPH:U`, which hides package `U` here" XPK-REJECT-ALL

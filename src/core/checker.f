@@ -15282,14 +15282,6 @@ private
    row PACKAGE-SEALED? IF NULL-PTR EXIT THEN
    row OWNER-PRIVATE ;
 
-\ Whether the operand names a private word of a sealed package, for which
-\ EXPORT-PRIVATE answers NULL-PTR as for a word that does not exist.
-: EXPORT-SEALED? ( str -- bool )
-   EXPORT-OWNER {: row:^ :}
-   row NULL-PTR = IF RES-FALSE EXIT THEN
-   row PACKAGE-SEALED? 0= IF RES-FALSE EXIT THEN
-   row OWNER-PRIVATE NULL-PTR <> ;
-
 \ Rejects the operand s, which EXPORT-SEALED? holds for, naming the package
 \ as the operand writes it.
 : EXPORT-SEALED ( str -- ) {: s:str :}
@@ -15305,19 +15297,27 @@ private
    REJECTION:EMIT-STR
    EXIT-STATUS:REJECTED REJECTION:STOP ;
 
-\ A keyword that names no word is read before any lookup, so no export can
-\ name it.
+\ An operand whose tail no definition may take names no word: the keyword is
+\ read before any lookup, so no export can name it.
 : EXPORT-KEYWORD ( str -- ) {: s:str :}
-   s TOP-KEYWORD? IF  s" a top-level keyword"  s" at top level"
-   ELSE  s BODY-KEYWORD? 0= IF EXIT THEN
-      s" a keyword of a definition's body"  s" inside a definition"
+   s NAME-TAIL$ {: t:str :}
+   t NAME-KEYWORD? 0= IF EXIT THEN
+   t TOP-KEYWORD? IF  s" a top-level keyword"  s" at top level"
+   ELSE  t TOP-PARSER? IF  s" a top-level parser"
+      ELSE  s" a keyword of a definition's body"  THEN
+      s" inside a definition"           \ a parser's body form goes there
    THEN {: k:str w:str :}
    s" E-EXPORT-UNDEFINED" REJECTION:OPEN
-   s" `" REJECTION:EMIT-STR  s REJECTION:EMIT-STR
+   s" `" REJECTION:EMIT-STR  t REJECTION:EMIT-STR
    s" ` is " REJECTION:EMIT-STR  k REJECTION:EMIT-STR
    s" , not a word, so no package can export it" REJECTION:EMIT-STR
-   s REJECTION:AT  s" keyword, not a word" REJECTION:EMIT-STR
-   REJECTION:HELP  s" write `" REJECTION:EMIT-STR  s REJECTION:EMIT-STR
+   s REJECTION:AT
+   t TOP-PARSER? IF s" parser, not a word" ELSE s" keyword, not a word" THEN
+   REJECTION:EMIT-STR
+   REJECTION:HELP  s" write `" REJECTION:EMIT-STR
+   t TOP-PARSER? IF                       \ its body form, `[char]` or `[']`
+      s" [" REJECTION:EMIT-STR  t REJECTION:EMIT-STR  s" ]" REJECTION:EMIT-STR
+   ELSE t REJECTION:EMIT-STR THEN
    s" ` " REJECTION:EMIT-STR  w REJECTION:EMIT-STR
    s" : a keyword needs no export" REJECTION:EMIT-STR
    EXIT-STATUS:REJECTED REJECTION:STOP ;
@@ -19869,9 +19869,11 @@ private
    EXIT-STATUS:REJECTED REJECTION:STOP ;
 
 EXPORT CHECKER-RESOLVE:EXPORT-PRIVATE
-EXPORT CHECKER-RESOLVE:EXPORT-SEALED?
+EXPORT CHECKER-RESOLVE:OWNER-PRIVATE
 EXPORT CHECKER-RESOLVE:EXPORT-SEALED
 EXPORT CHECKER-RESOLVE:EXPORT-KEYWORD
+EXPORT CHECKER-RESOLVE:EXPORT-OWNER
+EXPORT CHECKER-RESOLVE:PACKAGE-SEALED?
 
 \ The operand s binds the public SYM of a package it uses.
 : EXPORT-USED ( str n -- ) {: s:str sym:n :}
@@ -19888,6 +19890,15 @@ EXPORT CHECKER-RESOLVE:EXPORT-KEYWORD
       s" `" REJECTION:EMIT-STR
    ELSE q EMIT-HIDER THEN
    EXIT-STATUS:REJECTED REJECTION:STOP ;
+
+\ Whether the operand names a sealed package's private word, or one its private
+\ section marks unseen; EXPORT-PRIVATE answers NULL-PTR for both.
+: EXPORT-SEALED? ( str -- bool )
+   EXPORT-OWNER {: row:^ :}
+   row NULL-PTR = IF RES-FALSE EXIT THEN
+   row PACKAGE-SEALED? 0= IF RES-FALSE EXIT THEN
+   row OWNER-PRIVATE NULL-PTR <> IF RES-TRUE EXIT THEN
+   CHECKER-QPKG$ SYM-PRIVATE CHECKER-QTAIL$ UNSEEN-NAME$ CHECKER-PKG-SYM? 0 <> ;
 
 \ Rejects the operand s, which names no word EXPORT may take. SYM is
 \ EXPORT-SYM's symbol; WALK-USED still describes the walk that bound it.
@@ -19937,6 +19948,17 @@ EXPORT CHECKER-RESOLVE:EXPORT-KEYWORD
    rec FACTS-READ-XT
    s CHECKER-QUALIFIED? drop
    CHECKER-QPKG$ SYM-PRIVATE CHECKER-QTAIL$ CHECKER-PKG-SYM? rec ;
+
+\ Whether the operand s names no word the check holds but one the run may define.
+: EXPORT-UNSEEN? ( str -- bool ) {: s:str :}
+   s CHECKER-FIND-ACTIVE-SYM 0 <> IF RES-FALSE EXIT THEN
+   s EXPORT-PRIVATE NULL-PTR <> IF RES-FALSE EXIT THEN
+   s DEF-NAME-BAD? IF RES-FALSE EXIT THEN
+   s UNSEEN-COVERS? IF RES-TRUE EXIT THEN
+   s EXPORT-OWNER {: row:^ :}
+   row NULL-PTR = IF RES-FALSE EXIT THEN
+   row PACKAGE-SEALED? IF RES-FALSE EXIT THEN
+   CHECKER-QPKG$ SYM-PRIVATE CHECKER-QTAIL$ UNSEEN-IN? ;
 
 : EXPORT-EFF-INST ( ^u8 -- n n n n bool ) {: h:^ :}
    h E-INST-RESET

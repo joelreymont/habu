@@ -932,21 +932,21 @@ undefine include
       s" :1:17" BODY-REJECT-AT
    ERR$ s" outside any definition" STR:CONTAINS? TTRUE ;
 
-\ A top-level parser in a checked body is named as a keyword, with its bracket
+\ A top-level parser in a checked body is named as a parser, with its bracket
 \ form as the help.
 : TEST-KEYWORD-CHAR ( -- )
-   s" a checked body using char names it a top-level keyword" T-LABEL
+   s" a checked body using char names it a top-level parser" T-LABEL
    BODY$ s" : LRD-KCH ( -- n ) char ;" FS:WRITE-ALL
    BODY$ RUN
-   s" error[E-UNDEFINED]: `char` is a top-level keyword, not a word"
+   s" error[E-UNDEFINED]: `char` is a top-level parser, not a word"
       s" :1:20" BODY-REJECT-AT
    ERR$ s" help: write `[char]` in a body" STR:CONTAINS? TTRUE ;
 
 : TEST-KEYWORD-TICK ( -- )
-   s" a checked body using ' names it a top-level keyword" T-LABEL
+   s" a checked body using ' names it a top-level parser" T-LABEL
    BODY$ s" : LRD-KT ( -- n ) ' ;" FS:WRITE-ALL
    BODY$ RUN
-   s" error[E-UNDEFINED]: `'` is a top-level keyword, not a word"
+   s" error[E-UNDEFINED]: `'` is a top-level parser, not a word"
       s" :1:19" BODY-REJECT-AT
    ERR$ s" help: write `[']` in a body" STR:CONTAINS? TTRUE ;
 
@@ -1278,14 +1278,14 @@ undefine include
 
 \ A TRUSTED: body's `'` gets the record a checked body's `'` gets.
 : TEST-TRUSTED-TICK ( -- )
-   s" a TRUSTED: body using ' names it a top-level keyword" T-LABEL
+   s" a TRUSTED: body using ' names it a top-level parser" T-LABEL
    BODY$ S\" TRUSTED: LRD-TT ( n -- xt ) ' nosuchword ;\n" FS:WRITE-ALL
    BODY$ RUN
    SB-RESET
-   s" error[E-UNDEFINED]: `'` is a top-level keyword, not a word" SB-APPEND
+   s" error[E-UNDEFINED]: `'` is a top-level parser, not a word" SB-APPEND
    S\" \n --> " SB-APPEND  BODY$ SB-APPEND
    S\" :1:29\n  |\n1 | TRUSTED: LRD-TT ( n -- xt ) ' nosuchword ;\n" SB-APPEND
-   S\"   |                             ^ keyword, not a word\n" SB-APPEND
+   S\"   |                             ^ parser, not a word\n" SB-APPEND
    S\"   = help: write `[']` in a body\n\n" SB-APPEND
    70 ASSERT-REJECTED ;
 

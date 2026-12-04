@@ -2083,7 +2083,10 @@ PTR-VARIABLE DOES-NA   variable DOES-NU
    t LOCALS-END? IF
       t CODE-SPAN  s"  closes no locals list" EMIT-STR EXIT
    THEN
-   t TOP-KEYWORD?  t TOP-PARSER?  or IF
+   t TOP-PARSER? IF
+      t CODE-SPAN  s"  is a top-level parser, not a word" EMIT-STR EXIT
+   THEN
+   t TOP-KEYWORD? IF
       t CODE-SPAN  s"  is a top-level keyword, not a word" EMIT-STR EXIT
    THEN
    t STATE-SWITCH? IF
@@ -2188,7 +2191,8 @@ PTR-VARIABLE DOES-NA   variable DOES-NU
 
 : UNDEF-LABEL ( str -- ) {: t:str :}
    t LOCALS-END? IF s" no `{:` open" EMIT-STR EXIT THEN
-   t TOP-KEYWORD?  t TOP-PARSER?  or IF s" keyword, not a word" EMIT-STR EXIT THEN
+   t TOP-PARSER? IF s" parser, not a word" EMIT-STR EXIT THEN
+   t TOP-KEYWORD? IF s" keyword, not a word" EMIT-STR EXIT THEN
    t STATE-SWITCH? IF s" state switch" EMIT-STR EXIT THEN
    s" not found" EMIT-STR ;
 
