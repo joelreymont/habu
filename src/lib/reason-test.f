@@ -105,6 +105,19 @@ TASK:MIN-STACK TASK:TASK WORKER-B
    [: THROW-ON ;] CODE-A TTHROWSQ
    CODE-A REASON:TEXT$ s" thrown on" T$= ;
 
+: EMPTY-INNER ( -- )  [: s" " CODE-B REASON:THROW ;] CODE-B TTHROWSQ ;
+
+: EMPTY-THROW-ON ( -- )
+   [: s" kept" CODE-A REASON:THROW ;] catch {: rc:n :}
+   EMPTY-INNER
+   rc 0<> if rc throw then ;
+
+\ REASON:THROW of an empty span states nothing: a catch's throw on after it
+\ still carries the text the caught throw stated.
+: CHECK-EMPTY ( -- )
+   [: EMPTY-THROW-ON ;] CODE-A TTHROWSQ
+   CODE-A REASON:TEXT$ s" kept" T$= ;
+
 : CLEANUP ( -- )  [: CODE-B throw ;] CODE-B TTHROWSQ ;
 
 \ A cleanup that throws and catches a code of its own keeps the text.
@@ -150,7 +163,7 @@ TASK:MIN-STACK TASK:TASK WORKER-B
 public
 : MAIN ( -- )
    CHECK-MAIN CHECK-LONG CHECK-TASKS CHECK-QUOTE
-   CHECK-STALE CHECK-HIDDEN CHECK-THROW-ON CHECK-CLEANUP
+   CHECK-STALE CHECK-HIDDEN CHECK-THROW-ON CHECK-EMPTY CHECK-CLEANUP
    CHECK-KEPT CHECK-PASSED CHECK-EVALUATED CHECK-CAUGHT
    T-REPORT s" reason-test: ok" type cr ;
 ;package

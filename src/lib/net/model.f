@@ -678,14 +678,12 @@ CAST: >VEC-CELL ( ^u8 -- ^^VEC:vector<u8> )
    {: code:n c :}
    code c RECEIPT RECEIPT-OUTCOME !
    code c OUTCOME-TEXT-BUF CAUGHT-TEXT! ;
-\ Throws the call's outcome, if any, through REASON:THROW when it keeps a text.
+\ Throws the call's outcome, if any, with the text it keeps.
 : OUTCOME-THROW ( ^call -- )
    {: c :}
    c RECEIPT RECEIPT-OUTCOME @ {: fault:n :}
    fault 0= if exit then
-   c OUTCOME-TEXT-BUF BUF:SPAN$ BUF:BLEN>N {: a:^ u:n :}
-   u 0= if fault throw then
-   a u >str fault REASON:THROW ;
+   c OUTCOME-TEXT-BUF BUF:SPAN$ BUF:BLEN>N >str fault REASON:THROW ;
 \ A sha256 context, then the digest, then its hex.
 : HASH-WORK ( ^call -- ^u8 )
    HASH-AT SHA256-CTX-BYTES 96 + REGION SPAN:$ STR:DATA ;

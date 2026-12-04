@@ -1726,7 +1726,7 @@ CAST: HELD>N ( held -- n )
 : FAULTED ( str n -- )
    {: why:str code:n :}
    code 0= if exit then
-   code READ-REJECTED? if code throw then
+   code READ-REJECTED? if why code REASON:THROW then
    code FAULT-OF 0= if 400 -32602 why BAD SEND exit then
    STAGE-HOLDING STAGE? if code HELD-FAULT exit then
    code INTERNAL SEND ;

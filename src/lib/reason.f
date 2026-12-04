@@ -7,10 +7,11 @@
 \ a code other than an exit status 1-255), is the newest the task began. A
 \ stated throw caught inside a cleanup leaves the throw unwinding through it
 \ with no text (the task keeps one). A catch reads REASON:TEXT$ before it runs
-\ anything else. A code a task ends with, as TASK:JOIN's err, carries no text:
-\ the joiner's REASON:TEXT$ reads its own. A text is written between
-\ REASON:OPEN and REASON:STOP; only REASON's part words and pure reads run
-\ between them, since an OPEN there would clear the text being written.
+\ anything else. TASK:JOIN's err keeps the text the task's throw stated; a
+\ joiner that throws it writes `e REASON:TEXT$ e REASON:THROW`. A text is
+\ written between REASON:OPEN and REASON:STOP; only REASON's part words and
+\ pure reads run between them, since an OPEN there would clear the text being
+\ written.
 \ STORAGE CLASS. TASK-LOCAL: per task two vector cells, the last text and the
 \ next, and a hide count in the REASON-ABI band (src/habu/layout.f), beside
 \ the text cells REJECTION keeps; a vector is made on its first use and TASK
@@ -96,10 +97,12 @@ public
    code ERROR:TEXT$ ;
 
 \ Throws code n with the span kept as the calling task's text, replacing any
-\ earlier one. The span is appended after the old text, then moved to the
+\ earlier one; an empty span states nothing: n is thrown plain and the task's
+\ text stays. The span is appended after the old text, then moved to the
 \ front, so it may be the caller's scratch or the old text, a rethrow's
 \ REASON:TEXT$; a copy that throws passes its own code on with no text kept.
 : THROW ( str n -- ) {: s:str code:n :}
+   s STR:LEN 0= if code throw then
    LAST-TEXT {: t:^ :}
    t VEC:COUNT {: k:n :}
    s t VEC:APPEND
