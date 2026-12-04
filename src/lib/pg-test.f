@@ -212,7 +212,6 @@ TASK:MIN-STACK TASK:TASK LONG-REJECTED-WORKER
    SOCKET-CONNINFO$ AWAIT-REJECTED ;
 
 
-\ The attempt keeps no slot, as CAPACITY-CASES then needs.
 : MALFORMED-CASES ( -- )
    s" a conninfo libpq cannot parse throws E-CONNECT" T-LABEL
    [: s" postgresql://u:SECRETPW%zz@127.0.0.1:1/db" s" " CONNECT-START
@@ -221,10 +220,8 @@ TASK:MIN-STACK TASK:TASK LONG-REJECTED-WORKER
 
 
 : CAPACITY-CASES ( -- )
-   s" application-declared connections remain usable at capacity" T-LABEL
+   s" a closed connection's handle stays stale when its slot opens again" T-LABEL
    CONNECTIONS 0 ?do OPEN i HELD-CONNS ! loop
-   [: OPEN PG:CLOSE ;] E-CAPACITY TTHROWSQ
-   [: CONNECTIONS 1+ RESULTS CONFIGURE ;] E-CAPACITY TTHROWSQ
    0 HELD-CONNS @ {: stale :}
    stale PG:CLOSE
    stale PG:LIVE? TFALSE
@@ -236,6 +233,23 @@ TASK:MIN-STACK TASK:TASK LONG-REJECTED-WORKER
       c s" select 42" [: 0 >ROW 0 >COL INT 42 T= ;] WITH-RESULT
       c PG:CLOSE
    loop ;
+
+
+\ An attempt libpq rejects at once keeps its slot until closed, so attempts fill
+\ more than one chunk of the registry's records with no server connection.
+120 constant ATTEMPTS-HELD
+ATTEMPTS-HELD TYPED-BUFFER HELD-ATTEMPTS PG:connection
+
+: GROWTH-CASES ( -- )
+   s" a connection opens past a chunk of records, earlier handles intact" T-LABEL
+   ATTEMPTS-HELD 0 ?do
+      SOCKET-CONNINFO$ s" " CONNECT-START i HELD-ATTEMPTS !
+   loop
+   OPEN {: c :}
+   c s" select 42" [: 0 >ROW 0 >COL INT 42 T= ;] WITH-RESULT
+   0 HELD-ATTEMPTS @ PG:LIVE? TTRUE
+   c PG:CLOSE
+   ATTEMPTS-HELD 0 ?do i HELD-ATTEMPTS @ PG:CLOSE loop ;
 
 
 \ A cleanup that takes no arguments reaches its connection through an identity
@@ -326,14 +340,13 @@ TYPED-VARIABLE HELD-ID n
    waiter s" select pg_advisory_unlock(987654)::int" POLL-EXEC CLEAR
    waiter PG:CLOSE ;
 
-: SEND-REJECTED ( PG:connection -- PG:connection ) {: c :}
-   c [: SEND-SELECT ;] catch {: held code:n :}
-   code E-CAPACITY T=
-   c ;
+\ More live results than one chunk of the registry's records holds.
+300 constant RESULTS-HELD
 
 : HOLD-RESULTS ( PG:connection n -- PG:connection ) {: c k:n :}
-   k 0= if c SEND-REJECTED exit then
-   c s" select 7" POLL-EXEC c k 1- RECURSE swap CLEAR ;
+   k 0= if c exit then
+   c s" select 7" POLL-EXEC c k 1- RECURSE swap
+   0 >ROW 0 >COL INT 7 T= CLEAR ;
 
 \ What a pipeline's body was handed, in order: each result's origin, its
 \ statement's digit or S for the Sync, then o, r or f for its outcome. A
@@ -397,28 +410,11 @@ variable SEEN-U
 : PIPE-RUN ( PG:connection ^VEC:vector<PG:statement> -- )
    SEEN-RESET [: SEEN ;] WITH-PIPELINE ;
 
-: PIPE-SHORT ( PG:connection -- PG:connection ) {: c :}
-   STATEMENTS {: v :}
-   v s" select nextval('pipe_s')" SQL+
-   v s" select nextval('pipe_s')" SQL+
-   [: c v PIPE-RUN ;] E-CAPACITY TTHROWSQ
-   v FREE-STATEMENTS
-   c ;
-
-: HOLD-PIPE ( PG:connection n -- PG:connection ) {: c k:n :}
-   k 0= if c PIPE-SHORT exit then
-   c s" select 7" POLL-EXEC c k 1- RECURSE swap CLEAR ;
-
 : RESULT-CAPACITY-CASES ( -- )
-   s" closed pending queries leave the declared result capacity available" T-LABEL
-   OPEN-POLL RESULTS HOLD-RESULTS
-   s" a pipeline short of results sends nothing" T-LABEL
-   dup s" create temp sequence pipe_s" EXEC-OK
-   RESULTS 1- HOLD-PIPE
-   dup s" select nextval('pipe_s')::int"
-   [: 0 >ROW 0 >COL INT 1 T= ;] WITH-RESULT
-   s" cleared completed tokens leave every slot for the next round" T-LABEL
-   RESULTS HOLD-RESULTS
+   s" results held past a chunk of records stay readable" T-LABEL
+   OPEN-POLL RESULTS-HELD HOLD-RESULTS
+   s" cleared results leave their records for the next round" T-LABEL
+   RESULTS-HELD HOLD-RESULTS
    PG:CLOSE ;
 
 
@@ -943,64 +939,52 @@ variable SEEN-U
    started ELAPSED-MS {: took:n :}
    code E-DEADLINE T=
    took BOUND-MS >= TTRUE
-   c PG:LIVE? TFALSE
+   c PG:LIVE? TTRUE
    c ;
-
-\ The server does not watch a client while its statement waits on a lock, so
-\ the insert outlives its client and commits once w lets the lock go, and the
-\ backend then finds its client gone and ends. A cancel would have failed the
-\ insert in its lock wait, so one row proves no cancel left the client.
-: NOT-CANCELLED ( PG:connection n -- ) {: w backend:n :}
-   s" an expiry sends no cancel, so the abandoned insert still commits" T-LABEL
-   w s" rollback" EXEC-OK
-   w backend AWAIT-GONE
-   w s" select count(*) from pqtdeadline" SCALAR 1 T= ;
-
-\ The expiry inside the body closes the connection and clears the body's
-\ result with it, so the token's next read throws out of the body. w holds
-\ the lock on pqtdeadline.
-: KEPT-BODY ( PG:connection PG:connection PG:result -- PG:connection PG:connection PG:result )
-   0 >ROW 0 >COL INT >r
-   swap dup BOUND-MS >MS DEADLINE! EXPIRY
-   rot dup r> NOT-CANCELLED -rot
-   swap
-   s" a result taken before the expiry is cleared with its connection" T-LABEL
-   ROWS drop ;
-
-: KEPT-RUN ( PG:connection PG:connection -- PG:connection PG:connection )
-   dup s" select pg_backend_pid()" [: KEPT-BODY ;] WITH-RESULT ;
-
 
 \ Each connection meant to expire gets BOUND-MS right before the operation
 \ meant to expire and runs every other operation with no bound, so only that
 \ operation can end on the deadline.
 : DEADLINE-CASES ( -- )
    OPEN {: w :}
+   \ A backend's view of pg_stat_activity holds for its transaction, so a
+   \ connection outside w's transactions waits for a backend to go.
+   OPEN {: g :}
    w s" drop table if exists pqtdeadline" EXEC-OK
    w s" create table pqtdeadline (id int)" EXEC-OK
-   s" a wait past its deadline closes the connection and throws" T-LABEL
+   s" a wait past its deadline throws, the connection open" T-LABEL
    OPEN {: c :}
+   c BACKEND {: c-pid:n :}
    w s" begin" EXEC-OK
    w s" lock table pqtdeadline in exclusive mode" EXEC-OK
-   w c [: KEPT-RUN ;] catch {: stale-w stale-kept kept-code:n :}
-   kept-code E-CLEARED T=
+   c BOUND-MS >MS DEADLINE!
+   c EXPIRY drop
+   \ A backend waiting on a lock never notices its client gone, so only the
+   \ cancel CLOSE sends ends the insert before w lets the lock go.
+   s" the owner's CLOSE cancels the statement an expiry left" T-LABEL
+   c PG:CLOSE
+   g c-pid AWAIT-GONE
+   w s" rollback" EXEC-OK
+   w s" select count(*) from pqtdeadline" SCALAR 0 T=
    s" one bound covers every wait of an operation" T-LABEL
    OPEN {: whole :}
    whole BOUND-MS >MS DEADLINE!
    whole [: SPLIT-WAITS ;] catch {: stale-whole whole-code:n :}
    whole-code E-DEADLINE T=
-   s" an expiry inside a transaction body skips the rollback" T-LABEL
+   whole PG:CLOSE
+   s" an expiry inside a transaction body leaves it open" T-LABEL
    OPEN {: t :}
    t BACKEND {: tx-pid:n :}
    w s" begin" EXEC-OK
    w s" lock table pqtdeadline in exclusive mode" EXEC-OK
    t [: TX-EXPIRY ;] catch {: stale-tx tx-code:n :}
    tx-code E-DEADLINE T=
-   t PG:LIVE? TFALSE
+   t PG:LIVE? TTRUE
+   t PG:CLOSE
+   g tx-pid AWAIT-GONE
+   g PG:CLOSE
    w s" rollback" EXEC-OK
-   \ The insert ends with its backend, inside a transaction that never commits.
-   w tx-pid AWAIT-GONE
-   w s" select count(*) from pqtdeadline" SCALAR 1 T=
+   w s" select count(*) from pqtdeadline" SCALAR 0 T=
    OPEN {: u :}
    u s" select 1" EXEC-TAG TAG-ROWS T=
    u IDLE? TTRUE
@@ -1964,7 +1948,7 @@ TASK:MIN-STACK TASK:TASK CROSS-WORKER
 
 
 : TX-HALT-CASES ( PG:connection -- PG:connection ) {: c :}
-   s" a halt inside a transaction closes its connection at once" T-LABEL
+   s" a halt inside a transaction leaves its connection to its owner" T-LABEL
    0 EXIT-STARTED !
    ['] TX-PAUSED EXIT-WORKER TASK:ACTIVATE
    AWAIT-STARTED
@@ -1975,7 +1959,7 @@ TASK:MIN-STACK TASK:TASK CROSS-WORKER
       err OF E-TASK-NO-RESULT T= ENDOF
    ;MATCH
    halted ELAPSED-MS PROMPT-MS < TTRUE
-   EXIT-LIVE @ TFALSE
+   EXIT-LIVE @ TTRUE
    c EXIT-BACKEND atomic@ AWAIT-GONE
    c 972 COUNT-ID 0 T=
    c ;
@@ -2532,7 +2516,7 @@ PIPE-MSG-CAP BUFFER: PIPE-MSG
 \ ROLLBACK sends its bytes only after its entry tests, so a halt after the first
 \ byte arrives lands in its wait.
 : ROLLBACK-HALT-CASES ( -- )
-   s" a halt while ROLLBACK waits closes its connection" T-LABEL
+   s" a halt while ROLLBACK waits leaves its connection to its owner" T-LABEL
    FILL-PEER
    \ ReadyForQuery's status T puts the session inside a transaction.
    $54 PEER-BYTES 14 + c!
@@ -2549,9 +2533,9 @@ PIPE-MSG-CAP BUFFER: PIPE-MSG
    EXIT-WORKER TASK:HALT
    EXIT-WORKER TASK:JOIN MATCH result
       ok OF drop E-EXEC throw ENDOF
-      err OF E-TASK-NO-RESULT T= ENDOF
+      err OF drop ENDOF
    ;MATCH
-   EXIT-LIVE @ TFALSE
+   EXIT-LIVE @ TTRUE
    peer TCP4:CLOSE STATUS-ERRNO 0 T= ;
 
 
@@ -3137,7 +3121,7 @@ PW-RIGHT!
    PROGRESS-CASES
    RESULT-CAPACITY-CASES
    CONNECT-CASES REJECTION-TEXT-CASES SOCKET-REJECTION-CASES MALFORMED-CASES
-   CONNECT-TEXT-CASES CAPACITY-CASES IDENTITY-CASES
+   CONNECT-TEXT-CASES CAPACITY-CASES GROWTH-CASES IDENTITY-CASES
    HALT-CONNECT-CASES FAILED-SEND-CASES SILENT-CANCEL-CASES
    DROPPED-CANCEL-CASES OWN-CANCEL-CASES PIPE-PEER-CASES PIPE-LOST-CASES
    SERVER-CASES ;

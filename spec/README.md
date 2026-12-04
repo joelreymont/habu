@@ -188,6 +188,50 @@ SEND-PIECE answers `done` without PQputCopyEnd violates CopyInEnded; an
 FinalExchange; a line of `CopyExchangeTable.tla` moved to another state
 violates Follows.
 
+## PgPool
+
+`PgPool.tla` models PG's pool (`src/lib/pg-pool.f`): borrowers each
+running BORROW-MACHINE once per WITH-CONNECTION, the connections the pool
+made, its queue and the server's room, which the pool's connections and other
+clients take and leave and a server restart ends without the pool knowing.
+A borrower takes an idle connection, connects when none is idle and nobody
+waits, and waits in the pool's own queue when the server rejects it 53300
+while the pool has a live connection. A return goes to the head waiter, or to
+the idle list; one left mid-session goes to the head waiter marked, or closes
+with nobody waiting, and one the server ended is closed; a close lets the head
+waiter connect itself, and a waiter so told that fails tells the next. A
+borrower handed a marked connection resets it, and one whose reset fails
+closes it and connects in its place. A waiter or a resetting borrower may be
+halted. POOL-CLOSE runs once no borrow runs and is not modelled. It proves
+that a lent connection has one holder; that nothing leaks (an ended borrower
+holds nothing, every live connection is idle, lent or being opened); that the
+queue holds exactly the waiters given nothing, that only its head is served,
+and that a connection is idle only while nobody waits; that a queue always
+waits on a lent connection or a borrower told to connect; that no holder holds
+a marked connection and no idle one is marked; that the pool closes a
+connection the server still holds only in a failed reset or a dirty return
+with nobody waiting, so a dirty return to a waiter keeps its room; and, with
+fair returns, resets and connect outcomes, that every waiter leaves waiting.
+
+`PgPoolFollows.tla` ties the model to the code's table as `PgFollows.tla`
+does: every step that moves a borrower is one line of `PgPoolTable.tla`, but a
+borrow's start and a halt or throw out of the connect or the reset, which
+ends the borrow outside the table. `src/lib/pg-pool-test.f` keeps
+`PgPoolTable.tla` equal to BORROW-MACHINE as TEST-FSM:TABLE-MODULE renders it.
+`PgPool.cfg` checks it with three borrowers, four connection ids and a server
+limit of one. `PgPoolTwo.cfg` checks a limit of two with two borrowers and
+three ids, which reach every action but AskBehind, a third borrower's; with
+three borrowers that run takes hours.
+
+Check it from the repository root:
+
+```sh
+tlc -workers auto -metadir /tmp/habu-tlc -config spec/PgPool.cfg spec/PgPoolFollows.tla
+tlc -workers auto -metadir /tmp/habu-tlc -config spec/PgPoolTwo.cfg spec/PgPoolFollows.tla
+```
+
+A pass ends "Model checking completed. No error has been found."
+
 ## ModelCall
 
 `ModelCall.tla` models one task that owns several MODEL calls, starts them and

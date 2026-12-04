@@ -168,8 +168,8 @@ DYNAMIC-BUFFER READ-USED n                \ the newest chunk's bytes taken, its 
 public
 
 \ Declares how many tasks read rows or run queries, the main task among them,
-\ and maps the table of their rows. Like CONFIGURE it is one decision for the
-\ process: repeating the same count is harmless, a different one is E-CAPACITY.
+\ and maps the table of their rows. It is one decision for the process:
+\ repeating the same count is harmless, a different one is E-CAPACITY.
 \ A read or query before it is E-READERS, and so is one from one task
 \ more than the count.
 : CONFIGURE-READERS ( n -- ) {: readers:n :}
