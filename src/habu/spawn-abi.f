@@ -11,7 +11,8 @@ public
 \ leaves the child's group to PLACE; else the child joins what it names: on
 \ POSIX the group whose id it is, on Windows the job whose HANDLE it is. PLACE:
 \ one of the three values below. DATA-LIMIT: the child's RLIMIT_DATA in bytes,
-\ soft and hard, on Linux; 0 sets none.
+\ soft and hard, on Linux; 0 sets none. OPEN-FILES: the child's soft
+\ RLIMIT_NOFILE, its hard one kept, on Linux; 0 sets none.
 0 constant PATH
 8 constant ARGV
 16 constant ENVP
@@ -22,7 +23,8 @@ public
 56 constant BLOCKED                \ signals the child blocks before exec, bit n-1 for signal n
 64 constant PLACE
 72 constant DATA-LIMIT
-80 constant BYTES
+80 constant OPEN-FILES
+88 constant BYTES
 
 \ A process group of its own, whose id is its pid.
 0 constant OWN-GROUP

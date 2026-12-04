@@ -28,10 +28,11 @@
 \ kept in a scratch array, before any slot is placed, so a source that is
 \ another slot's target (map [0 2 1]) survives until it is read, and no lifted
 \ copy takes the number of a later source the parent has closed; dup3 with no
-\ flags places each one and clears its mark. Last, a DATA-LIMIT other than 0
+\ flags places each one and clears its mark. Then a DATA-LIMIT other than 0
 \ becomes its RLIMIT_DATA, soft and hard, through the frame's limit pair: the
 \ child holds this process's mappings until execve, so an mmap after the limit
-\ fails ENOMEM.
+\ fails ENOMEM. Then an OPEN-FILES other than 0 becomes its soft RLIMIT_NOFILE,
+\ the hard one read and kept.
 \
 \ On macOS, spawn-fds's POSIX_SPAWN_CLOEXEC_DEFAULT closes every fd no record
 \ targets: a -1 slot and every fd at or above NFDS. Each source is first
@@ -541,6 +542,7 @@ private
    LBL {: placed:label :}
    LBL {: unmasked:label :}
    LBL {: unlimited:label :}
+   LBL {: nofiles:label :}
    LINUX-SPAWN-CLOSE-R
    0 SP SPAWN-ABI:BLOCKED LDR,  0 unmasked CBZ,
       0 LINUX-SIG-BLOCK MOVZ,  1 SP SPAWN-ABI:BLOCKED ADDI,  2 0 MOVZ,
@@ -582,6 +584,13 @@ private
       0 0 MOVZ,  1 RLIMIT-DATA MOVZ,  2 SP LINUX-SPAWN-LIMIT-OFF ADDI,  3 0 MOVZ,
       NR-PRLIMIT64 SYS,  C-CS fail BCOND,
    unlimited LBL,
+   0 SP SPAWN-ABI:OPEN-FILES LDR,  0 nofiles CBZ,
+      0 0 MOVZ,  1 RLIMIT-NOFILE MOVZ,  2 0 MOVZ,  3 SP LINUX-SPAWN-LIMIT-OFF ADDI,
+      NR-PRLIMIT64 SYS,  C-CS fail BCOND,
+      0 SP SPAWN-ABI:OPEN-FILES LDR,  0 SP LINUX-SPAWN-LIMIT-OFF STR,
+      0 0 MOVZ,  1 RLIMIT-NOFILE MOVZ,  2 SP LINUX-SPAWN-LIMIT-OFF ADDI,  3 0 MOVZ,
+      NR-PRLIMIT64 SYS,  C-CS fail BCOND,
+   nofiles LBL,
    0 SP SPAWN-ABI:PATH LDR,  1 SP SPAWN-ABI:ARGV LDR,  2 SP SPAWN-ABI:ENVP LDR,
    NR-EXECVE SYS,
    fail LBL,

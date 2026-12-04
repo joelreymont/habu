@@ -72,6 +72,7 @@ private
 public
 261 constant NR-PRLIMIT64
 2   constant RLIMIT-DATA
+7   constant RLIMIT-NOFILE
 3   constant RLIMIT-STACK
 -1  constant RLIM-INFINITY
 132 constant NR-SIGALTSTACK

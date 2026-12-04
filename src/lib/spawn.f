@@ -54,8 +54,8 @@ STRUCTURE vectors DERIVE addr
 
 CAST: >VECTORS ( ^n -- ^vectors )
 
-\ The SPAWN-ABI cells OS-PROCESS:SPAWN reads come first: PATH, CWD, PGROUP,
-\ BLOCKED, PLACE and DATA-LIMIT written as given, the rest just before the spawn.
+\ The SPAWN-ABI cells come first: PATH, CWD, PGROUP, BLOCKED, PLACE, DATA-LIMIT
+\ and OPEN-FILES written as given, the rest just before the spawn.
 SPAWN-ABI:BYTES 1 cells / constant ABI-CELLS
 \ The owned string chunks.
 ABI-CELLS constant CHUNKS-AT
@@ -76,6 +76,7 @@ HERM-AT 1+ constant RECORD-CELLS
 : BLOCKED-CELL ( ^n -- ^n ) SPAWN-ABI:BLOCKED + ;
 : PLACE-CELL ( ^n -- ^n ) SPAWN-ABI:PLACE + ;
 : DATA-LIMIT-CELL ( ^n -- ^n ) SPAWN-ABI:DATA-LIMIT + ;
+: OPEN-FILES-CELL ( ^n -- ^n ) SPAWN-ABI:OPEN-FILES + ;
 : CHUNKS ( ^n -- ^n ) CHUNKS-AT cells + ;
 : ARGS ( ^n -- ^^VEC:vector<^u8> )
    ARGS-AT cells + >VECTORS VECTORS-ARGS ;
@@ -430,6 +431,13 @@ public
 : DATA-LIMIT ( PROCESS:request n -- PROCESS:request )
    swap ERASE {: n h:^ :}
    n h DATA-LIMIT-CELL !
+   h MINT ;
+
+\ The child's soft limit on open files, its hard one kept: it bounds the child
+\ and every process it starts, never this one. 0 sets none; only Linux sets one.
+: OPEN-FILES-LIMIT ( PROCESS:request n -- PROCESS:request )
+   swap ERASE {: n h:^ :}
+   n h OPEN-FILES-CELL !
    h MINT ;
 
 

@@ -19,6 +19,7 @@ require src/lib/reason.f
 require src/lib/fs.f
 require src/lib/fs-mutate.f
 require src/lib/test/mapped.f
+require src/lib/test/fd-limit.f
 require src/core/exit-status.f
 
 package SPAWN-TEST
@@ -670,6 +671,33 @@ HB-TARGET-LINUX? 0= [if]
 : TEST-DATA-LIMIT ( -- ) ;
 [then]
 
+HB-TARGET-LINUX? [if]
+\ A child given the soft limit n on open files prints want for `ulimit -Sn` and
+\ exits 0.
+: OPEN-FILES-SHOWS ( n n -- )
+   {: n want:n :}
+   FD:PIPE-PAIR {: r:fd w:fd :}
+   s" ulimit -Sn" SHELL
+   n PROCESS:OPEN-FILES-LIMIT
+   1 >FD w PROCESS:FD
+   PROCESS:SPAWN {: pid :}
+   w FD>N close
+   r DRAIN
+   OUT$ STR:RTRIM want FMT:INT$ T$=
+   pid WAIT 0 T= ;
+
+\ The child given none inherits this process's limit, so its value shows the
+\ first spawn left this process's own unchanged.
+: TEST-OPEN-FILES-LIMIT ( -- )
+   s" OPEN-FILES-LIMIT bounds the child's open files, never this process's" T-LABEL
+   FD-LIMIT:SOFT {: own :}
+   200 200 OPEN-FILES-SHOWS
+   0 own OPEN-FILES-SHOWS ;
+[then]
+HB-TARGET-LINUX? 0= [if]
+: TEST-OPEN-FILES-LIMIT ( -- ) ;
+[then]
+
 HB-TARGET-WINDOWS? [if]
 \ ping.exe -n 30 runs past it, so only a kill ends the child within the wait.
 10000 constant KILLED-MS
@@ -720,6 +748,7 @@ public
    TEST-WITH-CALLER
    TEST-PASS-FD
    TEST-DATA-LIMIT
+   TEST-OPEN-FILES-LIMIT
    TARGET-TESTS
    T-REPORT
    s" spawn-test: ok" type cr ;

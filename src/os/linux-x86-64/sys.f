@@ -82,6 +82,7 @@ $1 constant MREMAP-MAYMOVE
 226 constant NR-TIMER-DELETE
 302 constant NR-PRLIMIT64
 2   constant RLIMIT-DATA
+7   constant RLIMIT-NOFILE
 131 constant NR-SIGALTSTACK
 96  constant NR-GETTIMEOFDAY
 228 constant NR-CLOCK-GETTIME

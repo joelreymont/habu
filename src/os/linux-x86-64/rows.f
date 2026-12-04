@@ -6,9 +6,11 @@
 \ the request's group. Every descriptor is marked close-on-exec, each source is
 \ lifted to a fresh fd at or above the floor in the cell past the request, in a
 \ mapped scratch array, before any slot is placed, and dup3 with no flags
-\ places each one. Last, a DATA-LIMIT other than 0 becomes its RLIMIT_DATA, soft
+\ places each one. Then a DATA-LIMIT other than 0 becomes its RLIMIT_DATA, soft
 \ and hard, through the frame's SPN-LIMIT pair: the child holds this process's
-\ mappings until execve, so an mmap after the limit fails ENOMEM.
+\ mappings until execve, so an mmap after the limit fails ENOMEM. Then an
+\ OPEN-FILES other than 0 becomes its soft RLIMIT_NOFILE, the hard one read and
+\ kept.
 require src/core/exit-status.f
 require src/habu/layout.f
 require src/habu/wl.f
@@ -432,7 +434,7 @@ SPN-ARGV0 constant SPN-LIFTED
 : SPAWN-FDS-CHILD, ( -- )
    X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL {: fail:label nocwd:label lift:label keep:label :}
    X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL {: lifted:label place:label skip:label placed:label :}
-   X64CODE:LBL X64CODE:LBL {: unmasked:label unlimited:label :}
+   X64CODE:LBL X64CODE:LBL X64CODE:LBL {: unmasked:label unlimited:label nofiles:label :}
    SPN-PIPE-R CLOSE-SLOT,
    RAX SPAWN-ABI:BLOCKED FRAME@,  RAX RAX ASM-SINK ENC-TEST-RR  C-E unmasked JCC,
    RDI ZERO-REG,  RSI SPAWN-ABI:BLOCKED FRAME-AT,  RDX ZERO-REG,
@@ -474,6 +476,13 @@ SPN-ARGV0 constant SPN-LIFTED
    RDI ZERO-REG,  RSI RLIMIT-DATA IMM32,  RDX SPN-LIMIT FRAME-AT,  R10 ZERO-REG,
    NR-PRLIMIT64 SYS,  C-B fail JCC,
    unlimited X64CODE:LBL,
+   RSI SPAWN-ABI:OPEN-FILES FRAME@,  RSI RSI ASM-SINK ENC-TEST-RR  C-E nofiles JCC,
+   RDI ZERO-REG,  RSI RLIMIT-NOFILE IMM32,  RDX ZERO-REG,  R10 SPN-LIMIT FRAME-AT,
+   NR-PRLIMIT64 SYS,  C-B fail JCC,
+   RSI SPAWN-ABI:OPEN-FILES FRAME@,  RSI SPN-LIMIT FRAME!,
+   RDI ZERO-REG,  RSI RLIMIT-NOFILE IMM32,  RDX SPN-LIMIT FRAME-AT,  R10 ZERO-REG,
+   NR-PRLIMIT64 SYS,  C-B fail JCC,
+   nofiles X64CODE:LBL,
    RDI SPAWN-ABI:PATH FRAME@,  RSI SPAWN-ABI:ARGV FRAME@,  RDX SPAWN-ABI:ENVP FRAME@,
    NR-EXECVE SYS,
    fail X64CODE:LBL,
