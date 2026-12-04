@@ -474,6 +474,12 @@ STRUCTURE scoped DERIVE addr FIELD store ^store FIELD keys str ;STRUCTURE
 : HEAVY-COUNT-UCASE ( ^VEC:vector<u8> n -- ) drop {: q:^ :}
    s" SELECT (COUNT(UCASE(STR(?o))) AS ?n) WHERE { ?s ?p ?o }" q VEC:APPEND ;
 
+: HEAVY-COUNT-OBJECT ( ^VEC:vector<u8> n -- ) drop {: q:^ :}
+   s" SELECT (COUNT(?s) AS ?n) WHERE { ?s ?p <urn:x:1> }" q VEC:APPEND ;
+
+: HEAVY-COUNT-SELF ( ^VEC:vector<u8> n -- ) drop {: q:^ :}
+   s" SELECT (COUNT(?o) AS ?n) WHERE { ?s ?p ?s }" q VEC:APPEND ;
+
 \ n sources of one table, the i-th in graph urn:g<i> of predicate
 \ urn:p:<i>, its object an id column oa or a text column oc.
 : HEAVY-GRAPH-SOURCES ( ^VEC:vector<u8> n -- str )
@@ -1487,8 +1493,16 @@ HEAVY-SLICE-READ
    s" 400 own rows mins" own q sql [: HEAVY-P-MINS ;] HEAVY-FAMILY
    al 0 [type] u8 VEC:NEW 504 HEAVY-SHARED-ROWS
    s" {}" arena SCOPED-READ {: shared:^ :}
+   \ The sources share one scan of F, a CASE per source counting its rows.
    1 s" 504 shared rows" shared q sql [: HEAVY-COUNT-STR ;] HEAVY-ACCEPTED
+   sql VEC:BYTES {: text:str :}
+   text s" t.r AS u" STR:COUNT-SUB 1 T=
+   text s" THEN 1 ELSE 0 END" STR:COUNT-SUB 504 T=
    1 s" 504 shared rows ucase" shared q sql [: HEAVY-COUNT-UCASE ;]
+   HEAVY-ACCEPTED
+   1 s" 504 shared rows object" shared q sql [: HEAVY-COUNT-OBJECT ;]
+   HEAVY-ACCEPTED
+   1 s" 504 shared rows self" shared q sql [: HEAVY-COUNT-SELF ;]
    HEAVY-ACCEPTED
    al 0 [type] u8 VEC:NEW 400 [: HEAVY-COLS ;] HEAVY-SOURCES
    s" {}" arena SCOPED-READ {: cols:^ :}
