@@ -189,8 +189,10 @@ is served first, the call still held. HoldKinds bounds which sends may be held,
 by who began them (new, tier or rest). The spec does not model the window's
 charges: that a charge leaves the window once is a fact about model.f that TLC
 does not check.
-The bounds are two calls, each started once and resting at most once a start,
-the first paced, and a reply of at most two chunks. The actions stand for these words: Start,
+The bounds are each call started once and resting at most once a start, the
+first paced, and a reply of at most two chunks; with two calls, no chunk, rest
+or hold, and only the first call's send ending E-TIER (Tiered). The actions
+stand for these words: Start,
 Serve and Await for MODEL's START, SERVE and AWAIT, Close for CLOSE, Cancel
 and Stop for CANCEL and REQUEST-STOP; Dispatch for SEND-BEGUN's SEND-MACHINE
 (LOOK-UP, BUILD, PACE-SENSE, DISPATCH, START-LOCKED), or SEND-HELD's from
@@ -224,14 +226,33 @@ finish of a transfer; Halt, the halt handling, the unwind and FinallyStep for
 TASK's HALT, DEFER-ENTER, DEFER-LEAVE, HALT-UNWIND and PAUSE and the caller's
 finally; and the owner's park and its counted hints for TASK's WAIT and WAKE.
 
-Check it from the repository root, with both configurations: `ModelCall.cfg`
-runs two calls with one rest each, the first call's new and tier sends free to
-be held; `ModelCall-rests.cfg` runs one call through two rests, which a resend
-that rests again needs (NoSendAfterCancel), its rests' resends free to be held.
+Check it from the repository root with its three configurations. Each run's
+size and time are spark's, with four workers:
+
+- `ModelCall.cfg` checks one call whole, its new and tier sends free to be held
+  and resting once, with every invariant and property: 999,826 distinct
+  states in 1 min 44 s.
+- `ModelCall-two.cfg` checks what needs two calls: two calls whose replies have
+  no chunk and which neither rest nor are held, the first's send free to end
+  E-TIER and be sent again, the second sent once. It shows that one call's
+  journal lookup, recorder or put may take the other's hints while START, and
+  a SERVE a send began in, post the park (ParkedHinted); that the owner parks
+  on both and its halt, unwind, finally and OWNER-END end both (RuleLands,
+  OwnerEnds, RecordsFreed, NoWakeAfterEnd, ClosedFreed, SpanSafe); and every
+  other invariant and property, each of which reads the owner the two calls
+  share, but RestStops, which holds at once with no call resting or held:
+  6,516,170 distinct states in 22 min 20 s. One rest more, for the first
+  call, makes 26 million distinct states before any property is checked, too
+  many to check them within spark's memory and half an hour. Two calls
+  streaming, resting or held at once are checked by no run.
+- `ModelCall-rests.cfg` runs one call through two rests, which a resend that
+  rests again needs (NoSendAfterCancel), its rests' resends free to be held:
+  2,041,818 distinct states in 5 min 21 s.
 
 ```sh
-tlc -workers auto -metadir /tmp/habu-tlc -config spec/ModelCall.cfg spec/ModelCall.tla
-tlc -workers auto -metadir /tmp/habu-tlc -config spec/ModelCall-rests.cfg spec/ModelCall.tla
+tlc -workers 4 -metadir /tmp/habu-tlc -config spec/ModelCall.cfg spec/ModelCall.tla
+tlc -workers 4 -metadir /tmp/habu-tlc -config spec/ModelCall-two.cfg spec/ModelCall.tla
+tlc -workers 4 -metadir /tmp/habu-tlc -config spec/ModelCall-rests.cfg spec/ModelCall.tla
 ```
 
 A pass ends "Model checking completed. No error has been found."

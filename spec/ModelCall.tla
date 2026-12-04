@@ -19,6 +19,19 @@ CONSTANTS Calls, MaxChunks, MaxStarts, MaxRests, Paced, HoldKinds
 
 ASSUME Paced \subseteq Calls /\ HoldKinds \subseteq {"new", "tier", "rest"}
 
+(* Tiered is the calls whose sends may end E-TIER, which TIER-RESEND!      *)
+(* sends again: every call, unless a run's configuration sets this         *)
+(* definition. ModelCall-two.cfg runs two calls with no chunk, rest or     *)
+(* hold and sets it to the first, so the second is the smaller: its one    *)
+(* send starts, lands at once or claims a transfer, and is served,         *)
+(* awaited, cancelled, stopped, halted and closed as the first's is, but   *)
+(* is never sent again, while the first's tier resend takes and posts the  *)
+(* hints the two share. The chunks, rests and holds of a call, and the     *)
+(* tier resend of a second, are left to the one-call runs.                 *)
+Tiered == Calls
+
+ASSUME Tiered \subseteq Calls
+
 (* tier is the call's TIER-MACHINE state, kept in its receipt; tierOut,    *)
 (* whether its landed send ended E-TIER with TIER-SENSE's other conditions *)
 (* holding (TIER-RESEND! on, a tier named, its record kept); at resuming,  *)
@@ -295,7 +308,8 @@ Take(c) ==
        /\ transport' = [transport EXCEPT ![c] = FALSE]
        /\ lc' = [lc EXCEPT ![c] = "landed"]
        /\ ecan' = [ecan EXCEPT ![c] = cancelled[c]]
-       /\ \E t \in IF cancelled[c] THEN {FALSE} ELSE BOOLEAN,
+       /\ \E t \in IF cancelled[c] \/ c \notin Tiered THEN {FALSE}
+                   ELSE BOOLEAN,
              e \in IF cancelled[c] THEN {"cut", "cut-failed"}
                    ELSE {"served", "rejected", "failed"} :
           \E o \in IF e = "failed" /\ CanRest(c) THEN BOOLEAN ELSE {FALSE} :
