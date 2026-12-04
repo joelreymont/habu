@@ -1999,6 +1999,7 @@ variable CATCH-REC                   \ catch's
    s" f<" 63 OP-MAP  s" f>" 64 OP-MAP  s" f=" 65 OP-MAP  s" f<=" 66 OP-MAP
    s" f>=" 67 OP-MAP  s" f0<" 68 OP-MAP  s" f0=" 69 OP-MAP  s" fsqrt" 70 OP-MAP
    s" fma" 71 OP-MAP  s" leading-zeros" 73 OP-MAP  s" trailing-zeros" 74 OP-MAP
+   s" span>" 75 OP-MAP  s" >span" 76 OP-MAP
    s" catch" SEEDED CATCH-REC ! ;
 
 : MAP-OPS ( -- ) OP-MAPPED @ 0= if OPS-MAP then ;
@@ -2147,6 +2148,11 @@ DYNAMIC-BUFFER COUNT-SLOT n
    EMIT-THEN,
    c RELEASE ;
 
+\ Whether operation code is a cast, which keeps its cells as its empty body
+\ does: `>str`, the views, `PTR>N`, `str>`, `chars`, `span>`, `>span`.
+: CAST-OP? ( n -- bool ) {: code:n :}
+   code 44 =  code 48 >= code 52 <= and or  code 75 = or  code 76 = or ;
+
 : CELL1 ( ^u8 -- )
    {: a:^ :}
    a CELLS0 1 <> if E-T0-BUNDLE throw then ;
@@ -2165,6 +2171,7 @@ DYNAMIC-BUFFER COUNT-SLOT n
 \ the name is a call.
 : INLINE ( ^u8 n -- bool )
    {: a:^ code:n :}
+   code CAST-OP? if true exit then
    code case
       1 of a CELL1 [: + ;] OP-ADD true ALU2 true endof
       2 of a CELL1 [: - ;] OP-SUB false ALU2 true endof
@@ -2209,15 +2216,9 @@ DYNAMIC-BUFFER COUNT-SLOT n
       41 of a CELL1 [: lshift ;] SH-LEFT SHIFT2 true endof
       42 of a CELL1 [: rshift ;] SH-RIGHT SHIFT2 true endof
       43 of a CELL1 CELLS-OP [: + ;] OP-ADD true ALU2 true endof
-      44 of true endof                \ >str: the two cells are the str
       45 of DROP1 true endof          \ data keeps the base, as its body does
       46 of NIP1 true endof           \ len keeps the count, as its body does
       47 of a CELL1 BYTE-W STORE true endof
-      48 of true endof                \ 48 to 52 keep their cells, as their
-      49 of true endof                \ empty bodies do
-      50 of true endof
-      51 of true endof
-      52 of true endof
       53 of 0 PUSH-CONST true endof
       54 of a CELL1 2 >WIDTH false FETCH true endof
       55 of a CELL1 4 >WIDTH false FETCH true endof
@@ -2248,18 +2249,18 @@ DYNAMIC-BUFFER COUNT-SLOT n
 \ real or character literal, a `constant`'s value, a data word's address, an
 \ operation INLINE lowers with no call over one-cell operands, a `{: ... :}`
 \ group of one-cell locals (STEP-BIND) and a read of one (STEP-LOCAL), and the
-\ steps of a copy word it mentions. A `@` of a cell, or a group binding a
-\ local, whose type is one of the word's outputs is preceded by a STEP-OPEN
-\ that each mention settles: its binding of that output makes the `@` a float
-\ or an integer load and the local a float or an integer bind, or names the
-\ mentioning word's own output (SETTLE-OPEN). An offset, index, element
-\ or movable child's fixed body publishes its steps, up to five. A mention lowers the
-\ steps in the caller's registers instead of a call (REPLAY); one whose last
-\ step is a comparison stays a call unless the caller's next row branches on
-\ it, since a flag costs more than a call. The publisher places the steps after
-\ the word's code (CODED$); their byte count is one byte, so a word whose steps
-\ take more than 255 bytes (STEPS-FIT?) stays a call. COPY-MAX bounds the code
-\ every mention copies.
+\ steps of a copy word it mentions; a cast adds none. A `@` of a cell, or a
+\ group binding a local, whose type is one of the word's outputs is preceded by
+\ a STEP-OPEN that each mention settles: its binding of that output makes the
+\ `@` a float or an integer load and the local a float or an integer bind, or
+\ names the mentioning word's own output (SETTLE-OPEN). An offset, index,
+\ element or movable child's fixed body publishes its steps, up to five. A
+\ mention lowers the steps in the caller's registers instead of a call (REPLAY);
+\ one whose last step is a comparison stays a call unless the caller's next row
+\ branches on it, since a flag costs more than a call. The publisher places the
+\ steps after the word's code (CODED$); their byte count is one byte, so a word
+\ whose steps take more than 255 bytes (STEPS-FIT?) stays a call. COPY-MAX
+\ bounds the code every mention copies.
 \
 \ The locals a copy word binds are numbered from 0 in bind order across its
 \ steps, a mentioned copy word's after the mentioning word's binds so far. A
@@ -2270,11 +2271,12 @@ DYNAMIC-BUFFER COUNT-SLOT n
 \ RECORDING or LOST. Its inputs: a literal (LIT+), a data address (ADDR-STEP+),
 \ an operation (OP+), a `{: ... :}` group's bind (BIND-STEP) or a local's read
 \ (LOCAL-STEP) adds a step, a replayed mention (REPLAY) adds its steps, a
-\ one-cell local's name (DECL-STEP) and a keyword's operand add none, and any
-\ other row, a wide operand or local, a group of more than 62 locals, an
-\ operation of UNSTEPPED? or a step past COPY-MAX (LOSE) goes to LOST, which no
-\ input leaves. A walk starts RECORDING, a `does>` definer's and a
-\ `define-word` product's LOST. PUBLISH-IT reads the state once, at `;`.
+\ one-cell local's name (DECL-STEP), a cast of any width (CAST-OP?), a `CAST:`
+\ word and a keyword's operand add none, and any other row, a wide operand or
+\ local, a group of more than 62 locals, an operation of UNSTEPPED? or a step
+\ past COPY-MAX (LOSE) goes to LOST, which no input leaves. A walk starts
+\ RECORDING, a `does>` definer's and a `define-word` product's LOST. PUBLISH-IT
+\ reads the state once, at `;`.
 32 constant COPY-MAX
 0 constant LOST
 1 constant RECORDING
@@ -2349,6 +2351,7 @@ DYNAMIC-BUFFER GIVEN-VAL n
 \ lowered to a constant, which takes their place.
 : OP+ ( n n -- ) {: code:n at:n :}
    RECORDER @ LOST = if exit then
+   code CAST-OP? if exit then
    code UNSTEPPED?  at WIDE-TOKEN?  or if LOSE exit then
    code COMPARED {: k:n :}
    k 0<> if k LITS? else false then if
