@@ -117,6 +117,14 @@ public
 : SHR ( n n -- n ) {: x:n k:n :}
    x  k SHIFT-MASK and 0 ?do SHR1 loop ;
 
+: HIGH-ZEROS ( n -- n ) {: x:n :}       \ leading-zeros
+   64 0 ?do  x SIGN-BIT i rshift and 0= 0= IF i unloop EXIT THEN  loop
+   64 ;
+
+: LOW-ZEROS ( n -- n ) {: x:n :}        \ trailing-zeros
+   64 0 ?do  x 1 i lshift and 0= 0= IF i unloop EXIT THEN  loop
+   64 ;
+
 \ Ripple carry: the sum without carries is `xor`, the carries are `and` moved
 \ up one place, and the recursion ends when no carry is left (at most 64 turns).
 : ADD ( n n -- n ) {: a:n b:n :}

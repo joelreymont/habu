@@ -576,6 +576,14 @@ DYNAMIC-BUFFER BR-AHEAD n             \ the AHEAD each forward branch carries
 : NEG ( vreg -- ) REG SINK ENC-NEG ;
 : NOT ( vreg -- ) REG SINK ENC-NOT ;
 
+: CLZ ( vreg -- ) REG {: r:r64 :}
+   RAX 127 >IMM32 SINK ENC-MOV-RI32
+   r r SINK ENC-BSR  C-E r RAX SINK ENC-CMOVCC  r 63 >IMM8 SINK ENC-XOR-RI8 ;
+
+: CTZ ( vreg -- ) REG {: r:r64 :}
+   RAX 64 >IMM32 SINK ENC-MOV-RI32
+   r r SINK ENC-BSF  C-E r RAX SINK ENC-CMOVCC ;
+
 : CMP ( vreg vreg -- )
    {: a:vreg b:vreg :}
    SETTLE
@@ -944,6 +952,8 @@ DYNAMIC-BUFFER BR-AHEAD n             \ the AHEAD each forward branch carries
    ['] MOD-LIT k EMIT-MOD-LIT-XT !
    ['] NEG k EMIT-NEG-XT !
    ['] NOT k EMIT-NOT-XT !
+   ['] CLZ k EMIT-CLZ-XT !
+   ['] CTZ k EMIT-CTZ-XT !
    ['] CMP k EMIT-CMP-XT !
    ['] CMP-LIT k EMIT-CMP-LIT-XT !
    ['] FLAG k EMIT-FLAG-XT !

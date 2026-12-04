@@ -1559,6 +1559,13 @@ private
 : BNEG ( -- )
    A G-POP  A SP A SUB,  A G-PUSH ;
 
+: BCLZ ( -- )
+   A G-POP  A A CLZ,  A G-PUSH ;
+
+\ The lowest set bit reversed is the highest.
+: BCTZ ( -- )
+   A G-POP  A A RBIT,  A A CLZ,  A G-PUSH ;
+
 : BLSH ( -- )
    B G-POP A G-POP  A A B LSLV, A G-PUSH ;
 
@@ -3889,6 +3896,7 @@ package ENGINE-EMIT
    s" 1+"   ['] B1+   FPRIM-L   s" 1-"   ['] B1-   FPRIM-L
    s" and"  ['] BAND  FPRIM-L   s" or"   ['] BOR   FPRIM-L   s" xor"  ['] BXOR  FPRIM-L
    s" invert" ['] BINV FPRIM-L  s" negate" ['] BNEG FPRIM-L
+   s" leading-zeros" ['] BCLZ FPRIM-L  s" trailing-zeros" ['] BCTZ FPRIM-L
    s" lshift" ['] BLSH FPRIM-L  s" rshift" ['] BRSH FPRIM-L ;
 
 : EMIT-STACK-PRIMS ( -- )

@@ -33,6 +33,10 @@ ENGINE-GPR:A64-DSTACK constant XDS  31 constant SP
 
 : UDIV, ( n n n -- )  ENC-UDIV EMITW ;
 
+: CLZ, ( n n -- )  ENC-CLZ EMITW ;
+
+: RBIT, ( n n -- )  ENC-RBIT EMITW ;
+
 : AND, ( n n n -- )  ENC-AND EMITW ;
 
 : ORR, ( n n n -- )  ENC-ORR EMITW ;

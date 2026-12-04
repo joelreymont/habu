@@ -707,6 +707,15 @@ public
    W64 $69 d R64>N REG-NUM sr R64>N REG-NUM 0 s RR-ENC
    imm s EMIT-D ;
 
+\ ---- bit scans ---------------------------------------------------------------
+\ A zero source sets ZF and leaves the destination undefined. Never lzcnt or
+\ tzcnt: a CPU without them runs their bytes as bsr and bsf, answering wrong.
+: ENC-BSR ( r64 r64 ^VEC:vector<u8> -- ) {: d:r64 sr:r64 s:^ :}
+   W64 $0FBD d R64>N REG-NUM sr R64>N REG-NUM 0 s RR-ENC ;
+
+: ENC-BSF ( r64 r64 ^VEC:vector<u8> -- ) {: d:r64 sr:r64 s:^ :}
+   W64 $0FBC d R64>N REG-NUM sr R64>N REG-NUM 0 s RR-ENC ;
+
 \ ---- shifts and rotates ------------------------------------------------------
 \ C1 /n ib shifts by an immediate, D3 /n by the count in cl. rol 0, ror 1,
 \ shl 4, shr 5, sar 7.

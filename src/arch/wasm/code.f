@@ -64,6 +64,8 @@ $6A constant OP-I32-ADD
 $6B constant OP-I32-SUB
 $72 constant OP-I32-OR
 $74 constant OP-I32-SHL
+$79 constant OP-I64-CLZ
+$7A constant OP-I64-CTZ
 $7C constant OP-I64-ADD
 $7D constant OP-I64-SUB
 $7E constant OP-I64-MUL

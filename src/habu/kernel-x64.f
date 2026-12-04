@@ -4371,6 +4371,19 @@ $43DFFFFFFFFFFFFF constant REALINT-TOP  \ every double above it is 2^63 or more
    RAX 0 PEEK,  RCX RAX ASM-SINK ENC-MOV-RR  RCX 63 >IMM8 ASM-SINK ENC-SAR-RI8
    RAX RCX ASM-SINK ENC-XOR-RR  RAX RCX ASM-SINK ENC-SUB-RR  RAX TOP!, ;
 
+\ ( n -- n ): xor 63 turns bsr's index of the highest set bit into the count
+\ above it, and turns the 127 cmove gives a zero into 64.
+: CLZ-BODY ( -- )
+   RCX 127 >IMM32 ASM-SINK ENC-MOV-RI32  RAX 0 PEEK,
+   RAX RAX ASM-SINK ENC-BSR  C-E RAX RCX ASM-SINK ENC-CMOVCC
+   RAX 63 >IMM8 ASM-SINK ENC-XOR-RI8  RAX TOP!, ;
+
+\ ( n -- n ): bsf's index of the lowest set bit is the count below it, and
+\ cmove gives a zero 64.
+: CTZ-BODY ( -- )
+   RCX 64 >IMM32 ASM-SINK ENC-MOV-RI32  RAX 0 PEEK,
+   RAX RAX ASM-SINK ENC-BSF  C-E RAX RCX ASM-SINK ENC-CMOVCC  RAX TOP!, ;
+
 \ ( a b -- ): rax = a / b toward zero, rdx = a mod b; idiv raises #DE on 0,
 \ untested, and on MIN-N -1, so -1 negates: MIN-N stays MIN-N, remainder 0.
 : DIVIDE, ( -- )
@@ -4532,6 +4545,8 @@ $43DFFFFFFFFFFFFF constant REALINT-TOP  \ every double above it is 2^63 or more
    s" xor" [: PAIR,  RAX RCX ASM-SINK ENC-XOR-RR  RAX TOP!, ;] PRIM
    s" invert" [: RAX 0 PEEK,  RAX ASM-SINK ENC-NOT  RAX TOP!, ;] PRIM
    s" negate" [: RAX 0 PEEK,  RAX ASM-SINK ENC-NEG  RAX TOP!, ;] PRIM
+   s" leading-zeros" [: CLZ-BODY ;] PRIM
+   s" trailing-zeros" [: CTZ-BODY ;] PRIM
    s" lshift" [: PAIR,  RAX ASM-SINK ENC-SHL-CL  RAX TOP!, ;] PRIM
    s" rshift" [: PAIR,  RAX ASM-SINK ENC-SHR-CL  RAX TOP!, ;] PRIM ;
 

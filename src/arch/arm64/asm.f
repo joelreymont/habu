@@ -473,6 +473,10 @@ public
 
 : ENC-UDIV ( n n n -- n ) XR3 $9AC00800 RRR ;
 
+: ENC-CLZ ( n n -- n ) XR2 $DAC01000 RR ;
+
+: ENC-RBIT ( n n -- n ) XR2 $DAC00000 RR ;
+
 \ ASR immediate is an SBFM alias.
 : ENC-ASRI ( n n n -- n )
    XRDI ?SHIFT {: rd:n rn:n sh:n :}

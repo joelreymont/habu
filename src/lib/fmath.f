@@ -1386,29 +1386,19 @@ $BE3202F686000000 , $3FE68ED1E0990551 , $3FE6B25CF728C350 ,
    c2 64 sh - lshift  c1 sh rshift or
    c1 64 sh - lshift  c0 sh rshift or ;
 
-: ZEROS-STEP ( n n n -- n n )
-   {: v:n z:n k:n :}
-   v 64 k - rshift 0= if v k lshift z k + exit then
-   v z ;
-
-\ The leading zero bits of a nonzero cell.
-: LEADING-ZEROS ( n -- n )
-   0 32 ZEROS-STEP 16 ZEROS-STEP 8 ZEROS-STEP 4 ZEROS-STEP 2 ZEROS-STEP
-   1 ZEROS-STEP nip ;
-
 \ c's leading 53 bits as a double, truncated, where c's top bit weighs
 \ 2^(f - 1076).
 : TRUNC-DOUBLE ( n n -- r )
    {: c:n f:n :}
    c 0= if 0.0 exit then
-   c LEADING-ZEROS {: g:n :}
+   c leading-zeros {: g:n :}
    f 53 - g - 52 lshift  c g lshift 1 lshift 12 rshift  or TRIG-BITS ;
 
 \ ( c1 c0 -- h l ): c1 2^-64 + c0 2^-128 as a double-double, truncated.
 : SET-DD ( n n -- r r )
    {: c1:n c0:n :}
    c1 0<> if
-      c1 LEADING-ZEROS {: e:n :}
+      c1 leading-zeros {: e:n :}
       e 0<> if c1 e lshift  c0 64 e - rshift or else c1 then {: d1:n :}
       c0 e lshift {: d0:n :}
       $3FE e - {: f:n :}
@@ -1416,7 +1406,7 @@ $BE3202F686000000 , $3FE68ED1E0990551 , $3FE6B25CF728C350 ,
       d1 53 lshift  d0 11 rshift  or  f TRUNC-DOUBLE exit
    then
    c0 0= if 0.0 0.0 exit then
-   c0 LEADING-ZEROS {: e:n :}
+   c0 leading-zeros {: e:n :}
    $3FE 64 - e - {: f:n :}
    e 63 = if 0 else c0 e 1+ lshift then {: d:n :}
    f 52 lshift  d 12 rshift  or TRIG-BITS

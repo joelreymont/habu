@@ -513,6 +513,8 @@ variable LINKED                       \ nonzero once this unit calls
 
 : NEG ( vreg -- ) REG dup ENC-NEG W ;
 : NOT ( vreg -- ) REG dup ENC-MVN W ;
+: CLZ ( vreg -- ) REG dup ENC-CLZ W ;
+: CTZ ( vreg -- ) REG {: r:n :}  r r ENC-RBIT W  r r ENC-CLZ W ;
 
 : CMP ( vreg vreg -- )
    {: a:vreg b:vreg :}
@@ -792,6 +794,8 @@ variable LINKED                       \ nonzero once this unit calls
    ['] MOD-LIT k EMIT-MOD-LIT-XT !
    ['] NEG k EMIT-NEG-XT !
    ['] NOT k EMIT-NOT-XT !
+   ['] CLZ k EMIT-CLZ-XT !
+   ['] CTZ k EMIT-CTZ-XT !
    ['] CMP k EMIT-CMP-XT !
    ['] CMP-LIT k EMIT-CMP-LIT-XT !
    ['] FLAG k EMIT-FLAG-XT !

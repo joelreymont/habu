@@ -194,6 +194,8 @@ $3A constant COLON-B
    ns s" 1-"      STR:= IF a 1-     EXIT THEN
    ns s" negate"  STR:= IF a negate EXIT THEN
    ns s" invert"  STR:= IF a invert EXIT THEN
+   ns s" leading-zeros"  STR:= IF a leading-zeros  EXIT THEN
+   ns s" trailing-zeros" STR:= IF a trailing-zeros EXIT THEN
    ns s" abs"     STR:= IF a abs    EXIT THEN
    ns s" cells"   STR:= IF a cells  EXIT THEN
    ns s" chars"   STR:= IF a chars  EXIT THEN
@@ -211,6 +213,8 @@ $3A constant COLON-B
    ns s" 1-"     STR:= IF a PRIM-REF:DEC        EXIT THEN
    ns s" negate" STR:= IF a PRIM-REF:NEG        EXIT THEN
    ns s" invert" STR:= IF a PRIM-REF:BNOT       EXIT THEN
+   ns s" leading-zeros"  STR:= IF a PRIM-REF:HIGH-ZEROS EXIT THEN
+   ns s" trailing-zeros" STR:= IF a PRIM-REF:LOW-ZEROS  EXIT THEN
    ns s" abs"    STR:= IF a PRIM-REF:ABSOLUTE   EXIT THEN
    ns s" cells"  STR:= IF a PRIM-REF:CELL-BYTES EXIT THEN
    ns s" chars"  STR:= IF a PRIM-REF:CHAR-BYTES EXIT THEN

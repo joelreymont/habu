@@ -261,6 +261,9 @@ variable BUF-U
 
 : ;IN-PLACE, ( n -- )  ALIGN-64 0 SCELL MEM,  DONE, ;
 
+\ The top cell's bits counted in place by op, i64.clz or i64.ctz.
+: BITS-BODY ( n -- )  OP-I64-LOAD IN-PLACE,  B,  OP-I64-STORE ;IN-PLACE, ;
+
 : FSIGN-BODY ( n -- )  OP-F64-LOAD IN-PLACE,  B,  OP-F64-STORE ;IN-PLACE, ;
 : S>F-BODY ( -- )  OP-I64-LOAD IN-PLACE,  OP-F64-CONVERT-I64-S B,  OP-F64-STORE ;IN-PLACE, ;
 
@@ -868,6 +871,9 @@ public
    name s" atomic-u32!" STR:=CI if OP-I64-STORE32 ALIGN-32 STORE-BODY BODY$ true exit then
    name s" atomic-cas" STR:=CI if CAS-BODY BODY$ true exit then
    name s" atomic-add" STR:=CI if FETCH-ADD-BODY BODY$ true exit then
+   \ ---- bit counts
+   name s" leading-zeros" STR:=CI if OP-I64-CLZ BITS-BODY BODY$ true exit then
+   name s" trailing-zeros" STR:=CI if OP-I64-CTZ BITS-BODY BODY$ true exit then
    \ ---- floats
    name s" fnegate" STR:=CI if OP-F64-NEG FSIGN-BODY BODY$ true exit then
    name s" fabs" STR:=CI if OP-F64-ABS FSIGN-BODY BODY$ true exit then

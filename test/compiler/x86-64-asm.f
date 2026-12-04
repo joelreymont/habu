@@ -1,8 +1,9 @@
 \ x86-64-asm.f - the x86_64 encoder suite (package X64ASM,
 \ src/arch/x86-64/asm.f). Each expected byte string came from
-\ `llvm-mc -triple=x86_64 -show-encoding` (LLVM 22.1.8) on the source line in
-\ the `llvm-mc:` comment above it; relative branches were read with
-\ `llvm-objdump -d` from an `llvm-mc -filetype=obj` object.
+\ `llvm-mc -triple=x86_64 -show-encoding` (LLVM 22.1.8), or the assembler its
+\ section names, on the source line in the `llvm-mc:` comment above it;
+\ relative branches were read with `llvm-objdump -d` from an
+\ `llvm-mc -filetype=obj` object.
 
 require src/lib/test/assert.f
 require src/arch/x86-64/asm.f
@@ -255,6 +256,18 @@ TYPED-VARIABLE SINK-CELL ^VEC:vector<u8>
    RAX RCX 3 >IMM8 SINK ENC-IMUL-RRI8   s" 486bc103" X=
    \ llvm-mc: imulq $300, %rcx, %rax
    RAX RCX 300 >IMM32 SINK ENC-IMUL-RRI32   s" 4869c12c010000" X= ;
+
+\ bsr and bsf. These bytes came from `clang --target=x86_64-linux-gnu -c`
+\ (clang 18.1.3).
+: BIT-SCANS ( -- )
+   \ llvm-mc: bsrq %rcx, %rax
+   RAX RCX SINK ENC-BSR   s" 480fbdc1" X=
+   \ llvm-mc: bsrq %r9, %r10
+   R10 R9 SINK ENC-BSR   s" 4d0fbdd1" X=
+   \ llvm-mc: bsfq %rcx, %rax
+   RAX RCX SINK ENC-BSF   s" 480fbcc1" X=
+   \ llvm-mc: bsfq %r9, %r10
+   R10 R9 SINK ENC-BSF   s" 4d0fbcd1" X= ;
 
 \ shifts and rotates by imm8 and by cl.
 : SHIFTS ( -- )
@@ -812,7 +825,7 @@ TYPED-VARIABLE SINK-CELL ^VEC:vector<u8>
 : RUN ( -- )
    HEAP:ALLOCATOR 0 [type] u8 VEC:NEW SINK-CELL !
    ALU-ADD-OR ALU-ADC-SBB ALU-AND-SUB ALU-XOR-CMP TEST-FORMS
-   MOVES WIDENING ADDRESS-AND-ZERO ONE-REGISTER SIGNED-MULTIPLY
+   MOVES WIDENING ADDRESS-AND-ZERO ONE-REGISTER SIGNED-MULTIPLY BIT-SCANS
    IMMEDIATE-STORES CELL-STORES STORE-REJECTIONS
    PADDING-AND-TRAP
    SHIFTS CONTROL ATOMICS STRING-AND-SEGMENT MEMORY-TRAPS CONDITION-NAMES REGISTER-NAMES BRANCHES

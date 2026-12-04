@@ -426,6 +426,8 @@ ARCHES TYPED-BUFFER EMIT-DIV-LIT-XT [ vreg n -- ]
 ARCHES TYPED-BUFFER EMIT-MOD-LIT-XT [ vreg n -- ]
 ARCHES TYPED-BUFFER EMIT-NEG-XT [ vreg -- ]
 ARCHES TYPED-BUFFER EMIT-NOT-XT [ vreg -- ]
+ARCHES TYPED-BUFFER EMIT-CLZ-XT [ vreg -- ]
+ARCHES TYPED-BUFFER EMIT-CTZ-XT [ vreg -- ]
 ARCHES TYPED-BUFFER EMIT-CMP-XT [ vreg vreg -- ]
 ARCHES TYPED-BUFFER EMIT-CMP-LIT-XT [ vreg n -- ]
 ARCHES TYPED-BUFFER EMIT-FLAG-XT [ vreg vreg vreg cc -- ]
@@ -479,6 +481,8 @@ ARCHES TYPED-BUFFER EMIT-FMA-XT [ vreg vreg vreg -- ]
 
 : EMIT-NEG ( vreg -- ) dup CACHE-DROP  CUR @ EMIT-NEG-XT @ execute ;
 : EMIT-NOT ( vreg -- ) dup CACHE-DROP  CUR @ EMIT-NOT-XT @ execute ;
+: EMIT-CLZ ( vreg -- ) dup CACHE-DROP  CUR @ EMIT-CLZ-XT @ execute ;
+: EMIT-CTZ ( vreg -- ) dup CACHE-DROP  CUR @ EMIT-CTZ-XT @ execute ;
 
 \ EMIT-CMP and EMIT-CMP-LIT compare a with b (or with n) and set the condition
 \ codes, writing no vreg; EMIT-IF-CC,, EMIT-WHILE-CC, and EMIT-UNTIL-CC, branch
