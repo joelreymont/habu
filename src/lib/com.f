@@ -7,12 +7,12 @@
 \ released when its arena is, newest first, as are >BSTR's strings; a call
 \ record lives in the arena METHOD takes. COM text is WTF-8, so any BSTR, an
 \ unpaired surrogate included, converts to it and back unchanged.
-\ A failed HRESULT (bit 31 set) is logged with the IErrorInfo description and
-\ thrown as E-COM; each call first clears the thread's error object, so a
-\ description is the failing call's. HRESULTs are answered as their 32 bits.
-\ STORAGE CLASS. TASK-LOCAL: the latest E-COM's HRESULT and description, a
-\ vector the task's ending releases (the main task's lasts the process), and
-\ the VARIANT AddRef and Release answer into.
+\ A failed HRESULT (bit 31 set) is thrown as E-COM whose REASON text states
+\ the HRESULT and the IErrorInfo description; each call first clears the
+\ thread's error object, so a description is the failing call's. HRESULTs
+\ are answered as their 32 bits.
+\ STORAGE CLASS. TASK-LOCAL: the latest E-COM's HRESULT, and the VARIANT
+\ AddRef and Release answer into.
 HB-TARGET-WINDOWS? ?TARGET
 require src/lib/arena.f
 require src/lib/error.f
@@ -22,7 +22,7 @@ require src/lib/fmt.f
 require src/lib/heap.f
 require src/lib/ieee754.f
 require src/lib/le.f
-require src/lib/log.f
+require src/lib/reason.f
 require src/lib/string.f
 require src/lib/task.f
 require src/lib/utf16.f
@@ -173,10 +173,8 @@ CAST: >UNKNOWN-CELL ( ^u8 -- ^unknown )
 \ A BSTR's characters, SysStringByteLen bytes long.
 CAST: BSTR>BYTES ( n -- ^u8 )
 
-\ The task's latest E-COM: its HRESULT, and its description, null until the
-\ task's first.
+\ The task's latest E-COM's HRESULT.
 TASK:+USER LAST-HR n
-TASK:+USER LAST-TEXT ^VEC:vector<u8>
 TASK:+USER RELEASED arg
 
 : FAILED? ( n -- bool ) $80000000 and 0<> ;
@@ -254,20 +252,6 @@ public
 
 private
 
-: TEXT-DISPOSE ( -- )
-   LAST-TEXT @ VEC:DELETE  NULL-PTR LAST-TEXT ! ;
-
-: TEXT-REGISTER ( -- )
-   TASK:SELF-N 0= if exit then
-   [: TEXT-DISPOSE ;] TASK:SELF TASK:AT-EXIT ;
-
-\ A rejected registration releases the vector, so a live one has its release armed.
-: TEXT-OPEN ( -- )
-   LAST-TEXT @ NULL-PTR <> if exit then
-   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW LAST-TEXT !
-   [: TEXT-REGISTER ;] catch {: code:n :}
-   code 0<> if TEXT-DISPOSE code throw then ;
-
 \ Room for 3 bytes a unit, the most WTF-8 one takes.
 : COPY-BSTR ( n ^VEC:vector<u8> -- )
    {: b:n v:^ :}
@@ -280,32 +264,49 @@ private
    {: b:n v:^ :}
    [: b v COPY-BSTR ;] [: b SYS-FREE ;] finally ;
 
-\ The thread's error object's description, appended to LAST-TEXT.
-: DESCRIBE ( ^ARENA:arena -- )
+public
+
+\ The BSTR's text copied into the arena; the BSTR is freed. A null BSTR is
+\ the empty text.
+: BSTR> ( ^ARENA:arena n -- str )
+   {: a:^ b:n :}
+   a ARENA:ALLOCATOR 0 [type] u8 VEC:NEW {: v:^ :}
+   b 0<> if b v APPEND-BSTR then
+   v VEC:BYTES ;
+
+private
+
+\ The thread's error object's description, in the arena; empty when the thread
+\ has none.
+: DESCRIBE ( ^ARENA:arena -- str )
    {: a:^ :}
    a OUT-SLOT {: info:^ :}
    0 info BYTE-VIEW GET-ERROR-INFO drop
-   info @ UNKNOWN>N 0= if exit then
+   info @ UNKNOWN>N 0= if s" " exit then
    a 1 cells ARENA:ALLOC drop CELL-VIEW {: out:^ :}
    a info @ DESCRIPTION-SLOT 1 METHOD
    out FFI:>CELL PASS INVOKE {: hr:n result:n :}
-   hr FAILED? result FAILED? or if exit then
-   out @ 0= if exit then
-   out @ LAST-TEXT @ APPEND-BSTR ;
+   hr FAILED? result FAILED? or if s" " exit then
+   a out @ BSTR> ;
 
-\ Records the HRESULT as the task's latest E-COM, logs it and throws E-COM.
+\ The bytes of `HRESULT 0x` and 8 hex digits, the head of every E-COM's
+\ text; FAILURE answers what follows the head and its `: `.
+18 constant HEAD-BYTES
+
+: THROW-COM ( str n -- )
+   {: text:str hr:n :}
+   hr LOW32 and {: low:n :}
+   low LAST-HR !
+   REASON:OPEN  s" HRESULT 0x" REASON:APPEND
+   low 8 FMT:HEX-WIDTH$ REASON:APPEND
+   text STR:LEN 0<> if
+      s" : " REASON:APPEND  text REASON:APPEND
+   then
+   E-COM REASON:STOP ;
+
 : FAIL ( n -- )
-   LOW32 and {: hr:n :}
-   hr LAST-HR !
-   TEXT-OPEN
-   LAST-TEXT @ 0 VEC:RESIZE
-   [: DESCRIBE ;] ARENA:WITH
-   LAST-TEXT @ VEC:BYTES {: text:str :}
-   LOG:ERROR s" com" LOG:LINE
-   s" HRESULT 0x" LOG:TEXT+ hr 8 FMT:HEX-WIDTH$ LOG:TEXT+
-   text STR:LEN 0<> if s" : " LOG:TEXT+ text LOG:TEXT+ then
-   LOG:;LINE
-   E-COM throw ;
+   {: hr:n :}
+   [: DESCRIBE hr THROW-COM ;] ARENA:WITH ;
 
 : CHECKED ( n -- ) dup FAILED? if FAIL then drop ;
 
@@ -450,19 +451,14 @@ public
    a 1 cells [: FREE-HELD-BSTR ;] ARENA:ALLOC-DISPOSE drop CELL-VIEW {: held:^ :}
    s NEW-BSTR dup held ! ;
 
-\ The BSTR's text copied into the arena; the BSTR is freed. A null BSTR is
-\ the empty text.
-: BSTR> ( ^ARENA:arena n -- str )
-   {: a:^ b:n :}
-   a ARENA:ALLOCATOR 0 [type] u8 VEC:NEW {: v:^ :}
-   b 0<> if b v APPEND-BSTR then
-   v VEC:BYTES ;
-
-\ The task's latest E-COM: its HRESULT and its IErrorInfo description, empty
-\ when the call set none. Valid until the task's next E-COM.
+\ The task's latest E-COM: its HRESULT and its description, empty when
+\ the call set none. A catch reads it before it runs anything that could
+\ throw.
 : FAILURE ( -- n str )
+   E-COM REASON:TEXT$ {: t:str :}
+   HEAD-BYTES 2 + {: skip:n :}
    LAST-HR @
-   LAST-TEXT @ NULL-PTR = if s" " exit then
-   LAST-TEXT @ VEC:BYTES ;
+   t STR:LEN HEAD-BYTES <= if s" " exit then
+   t STR:DATA skip +  t STR:LEN skip -  >str ;
 
 ;package

@@ -3,14 +3,15 @@
 \ windows-x86-64 program: build it and run its MAIN by hand; it needs COM, so
 \ it runs in no suite. Fails on: a wrong argument or result through
 \ DispCallFunc (integers, BSTR in and out, doubles in and out, a single in);
-\ BSTR text in or out not WTF-8, an unpaired surrogate or a scalar
-\ past U+FFFF included, or malformed text made a BSTR; a failed HRESULT not
-\ E-COM, or FAILURE not its HRESULT; FAILURE answering an earlier call's
-\ description, or none the failing call set; QUERY? answering true for an IID
-\ the object does not answer; an owned interface released out of newest-first
-\ order, twice or never; WITH-STA's apartment not left when its body throws;
-\ VT-NAME misnaming a VARTYPE; GUID>TEXT not reading back TEXT>GUID's bytes
-\ in upper case, or TEXT>GUID taking or writing non-registry text.
+\ BSTR text in or out not WTF-8, an unpaired surrogate or a scalar past U+FFFF
+\ included, or malformed text made a BSTR; a failed HRESULT not E-COM, E-COM's
+\ text not stating its HRESULT, or FAILURE not its HRESULT; FAILURE answering
+\ an earlier call's description, or none the failing call set; QUERY?
+\ answering true for an IID the object does not answer; an owned interface
+\ released out of newest-first order, twice or never; WITH-STA's apartment not
+\ left when its body throws; VT-NAME misnaming a VARTYPE; GUID>TEXT not
+\ reading back TEXT>GUID's bytes in upper case, or TEXT>GUID taking or writing
+\ non-registry text.
 HB-TARGET-WINDOWS? ?TARGET
 require src/lib/com.f
 require src/lib/com-object.f
@@ -20,6 +21,8 @@ require src/lib/ffi-callback.f
 require src/lib/float32.f
 require src/lib/ieee754.f
 require src/lib/le.f
+require src/lib/reason.f
+require src/lib/string.f
 require src/lib/task.f
 require src/lib/test/assert.f
 require src/lib/utf16.f
@@ -164,6 +167,9 @@ CALLBACK: ON-SINGLE ( n r -- u32 ) E-UNEXPECTED FALLBACK ;CALLBACK
    [: a bitmap NOT-ANSWERED COM:QUERY drop ;] COM:E-COM TTHROWSQ
    s" FAILURE answers E_NOINTERFACE" T-LABEL
    COM:FAILURE drop $80004002 T=
+   s" E-COM's text states the HRESULT" T-LABEL
+   COM:E-COM REASON:TEXT$
+   s" HRESULT 0x80004002" STR:STARTS-WITH? TTRUE
    s" QUERY? answers false for it" T-LABEL
    a bitmap NOT-ANSWERED COM:QUERY? TFALSE drop
    s" QUERY? answers true for an IID the object answers" T-LABEL

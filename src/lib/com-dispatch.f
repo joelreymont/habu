@@ -30,8 +30,6 @@ FUNCTION: CLSID-FROM-PROGID CLSIDFromProgID ( n ^u8 -- i32 ) ;FUNCTION
 FUNCTION: GET-ROT GetRunningObjectTable ( n ^u8 -- i32 ) ;FUNCTION
 FUNCTION: NEW-BIND-CTX CreateBindCtx ( n ^u8 -- i32 ) ;FUNCTION
 FUNCTION: TASK-MEM-FREE CoTaskMemFree ( n -- ) ;FUNCTION
-LIBRARY oleaut32.dll
-FUNCTION: NEW-ERROR-INFO CreateErrorInfo ( ^u8 -- i32 ) ;FUNCTION
 
 -3 constant DISPID-PROPERTYPUT
 $80020009 constant DISP-E-EXCEPTION
@@ -43,10 +41,8 @@ $400 constant LOCALE-USER          \ LOCALE_USER_DEFAULT
 72 constant ENUM-RUNNING-SLOT      \ IRunningObjectTable::EnumRunning
 24 constant NEXT-SLOT              \ IEnumMoniker::Next
 160 constant DISPLAY-NAME-SLOT     \ IMoniker::GetDisplayName
-40 constant SET-TEXT-SLOT          \ ICreateErrorInfo::SetDescription
 
 GUID: IID-NULL {00000000-0000-0000-0000-000000000000}
-GUID: IID-ERRORINFO {1cf2b120-547d-101b-8e65-08002b2bd119}
 
 \ An x64 DISPPARAMS: cArgs in the low 32 bits of `counts`, cNamedArgs in
 \ the high.
@@ -137,23 +133,16 @@ CAST: >EXCEPINFO ( ^u8 -- ^excepinfo )
    fill 0= if exit then
    a 0 >UNKNOWN fill 1 METHOD e FFI:>CELL PASS DONE-N drop ;
 
-\ Makes the BSTR's text the thread's error description.
-: SET-TEXT ( ^ARENA:arena n -- )
-   {: a:^ text:n :}
-   a OUT-SLOT {: made:^ :}
-   FRESH
-   made BYTE-VIEW NEW-ERROR-INFO CHECKED
-   a made @ SET-TEXT-SLOT 1 METHOD text PASS DONE
-   0 a made @ IID-ERRORINFO QUERY UNKNOWN>N SET-ERROR-INFO CHECKED ;
-
+\ The EXCEPINFO's BSTRs are freed with the arena, so its text is copied.
 : RAISE ( ^ARENA:arena ^excepinfo -- )
    {: a:^ e:^ :}
    a e FILL-IN
-   e EXCEPINFO-TEXT @ {: text:n :}
-   text 0<> if a text SET-TEXT then
+   a ARENA:ALLOCATOR 0 [type] u8 VEC:NEW {: v:^ :}
+   e EXCEPINFO-TEXT @ {: b:n :}
+   b 0<> if b v COPY-BSTR then
    e EXCEPINFO-SCODE @ LOW32 and
-   dup FAILED? 0= if drop DISP-E-EXCEPTION then
-   FAIL ;
+   dup FAILED? 0= if drop DISP-E-EXCEPTION then {: hr:n :}
+   v VEC:BYTES hr THROW-COM ;
 
 : CALL-IN ( unknown n n ^VEC:vector<^value> ^value ^ARENA:arena -- )
    {: u:unknown id:n flags:n args:^ result:^ a:^ :}
