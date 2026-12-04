@@ -9,9 +9,9 @@
 \ to a reply before one of them sends it. EMBEDDINGS! answers a POST
 \ /embeddings with one JSON object of each input's vector and 11 prompt tokens.
 \ The host routes the request to its own handler and calls them there.
-\ STORAGE CLASS. PROCESS-WIDE: rows indexed by HTTP:WORKER-SLOT, each a reply
-\ body and its writer, whose vector a slot's first reply makes and the process
-\ keeps; a body stays in its row, as HTTP:BODY! borrows it, until the slot's
+\ STORAGE CLASS. TASK-LOCAL: a reply body and its writer, whose vector a task's
+\ first reply makes and its end releases, the main thread's kept by the
+\ process; a body stays there, as HTTP:BODY! borrows it, until the task's
 \ next reply. A rate-limit header's name, and an embeddings reply's binary32
 \ bytes and their base64, are made on the heap and released on return or throw.
 \ https://platform.openai.com/docs/api-reference/responses-streaming
@@ -19,6 +19,7 @@
 require src/lib/string.f
 require src/lib/heap.f
 require src/lib/vector.f
+require src/lib/task.f
 require src/lib/json.f
 require src/lib/json/value.f
 require src/lib/net/http.f
@@ -33,17 +34,21 @@ require src/lib/float32-buffer.f
 package TEST-MODEL
 private
 
-HTTP:MAX-WORKERS TYPED-BUFFER BODIES ^VEC:vector<u8>
-HTTP:MAX-WORKERS TYPED-BUFFER WRITER JSON:writer
+TASK:+USER REPLY-CELL ^VEC:vector<u8>
+TASK:+USER WRITER JSON:writer
 
-: SLOT ( -- n ) HTTP:WORKER-SLOT ;
-: ROW ( -- ^VEC:vector<u8> ) SLOT BODIES @ ;
+: ROW ( -- ^VEC:vector<u8> ) REPLY-CELL @ ;
 : ROW$ ( -- str ) ROW VEC:BYTES ;
 
+: TASK-END ( -- )
+   ROW NULL-PTR = if exit then
+   ROW VEC:DELETE  NULL-PTR REPLY-CELL ! ;
 
+\ The main thread has no end to release at.
 : READY ( -- )
    ROW NULL-PTR <> if exit then
-   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW SLOT BODIES ! ;
+   TASK:SELF-N 0<> if ['] TASK-END TASK:SELF TASK:AT-EXIT then
+   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW REPLY-CELL ! ;
 
 
 \ Opens the data of an event of the type numbered n, after its type and number.
@@ -129,7 +134,7 @@ HTTP:MAX-WORKERS TYPED-BUFFER WRITER JSON:writer
 
 : OPENED ( -- ^JSON:writer )
    READY
-   SLOT WRITER ROW JSON:OPEN
+   WRITER ROW JSON:OPEN
    s" response.created" 0 RESPONSE-OPEN s" queued" PENDING EVENT-CLOSE
    s" response.in_progress" 1 RESPONSE-OPEN s" in_progress" PENDING EVENT-CLOSE ;
 
@@ -195,7 +200,7 @@ HTTP:MAX-WORKERS TYPED-BUFFER WRITER JSON:writer
 : EMBEDDINGS-REPLY ( HTTP:response JSON:value n [ ^JSON:writer -- ^JSON:writer ] -- )
    {: answer:HTTP:response body count:n vector :}
    READY
-   SLOT WRITER ROW JSON:OPEN
+   WRITER ROW JSON:OPEN
    S\" {\qobject\q:\qlist\q," JSON:WRITE-RAW
    count vector DATA JSON:WRITE-COMMA
    body s" model" JSON:GET [: MODEL-FIELD ;] JSON:WITH-STRING
@@ -261,7 +266,7 @@ public
 : INPUT-TOKENS! ( HTTP:response n -- )
    {: answer:HTTP:response tokens:n :}
    READY
-   SLOT WRITER ROW JSON:OPEN
+   WRITER ROW JSON:OPEN
    S\" {\qobject\q:\qresponse.input_tokens\q,\qinput_tokens\q:" JSON:WRITE-RAW
    tokens JSON:WRITE-U s" }" JSON:WRITE-RAW
    JSON:CLOSE
@@ -275,7 +280,7 @@ public
 : COMPACTION! ( HTTP:response str -- )
    {: answer:HTTP:response items:str :}
    READY
-   SLOT WRITER ROW JSON:OPEN
+   WRITER ROW JSON:OPEN
    S\" {\qid\q:\qcmp_1\q,\qobject\q:\qresponse.compaction\q,\qcreated_at\q:0,\qoutput\q:" JSON:WRITE-RAW
    items JSON:WRITE-RAW USAGE s" }" JSON:WRITE-RAW
    JSON:CLOSE

@@ -75,9 +75,9 @@
 \ the scope composed from them in a vector the first START makes and the
 \ process keeps, written before HTTP serves; the sessions, a heap list read
 \ and changed under TABLE-LOCK, each session's renewal included, no pointer to
-\ one kept across its release; and rows indexed by HTTP:WORKER-SLOT, a scratch
-\ region and three vectors whose slot's first use makes them and the process
-\ keeps: a text composed or read, an ask's answer and the refresh token
+\ one kept across its release. TASK-LOCAL: a scratch region, and three vectors
+\ a task's first use makes and its end releases, the main thread's kept by the
+\ process: a text composed or read, an ask's answer and the refresh token
 \ presented, the last two cut to 0 however the ask ends.
 
 require src/lib/string.f
@@ -175,7 +175,7 @@ TABLE-LOCK TASK:FACILITY-INIT
 : TABLED ( R [ R -- S ] -- S )
    TABLE-LOCK TASK:GET [: TABLE-LOCK TASK:RELEASE ;] finally ;
 
-\ A worker's scratch: SHA-256's context, a digest, random bytes, a secret
+\ A task's scratch: SHA-256's context, a digest, random bytes, a secret
 \ (a verifier or a session id), the state's challenge and one worked out.
 0 constant CTX-OFF
 SHA256-CTX-BYTES constant DIGEST-OFF
@@ -184,15 +184,11 @@ RAW-OFF RAW-BYTES + constant SECRET-OFF
 SECRET-OFF SECRET-ROOM + constant CHALLENGE-OFF
 CHALLENGE-OFF SECRET-ROOM + constant HASHED-OFF
 HASHED-OFF SECRET-ROOM + constant SCRATCH-BYTES
-HTTP:MAX-WORKERS SCRATCH-BYTES * constant SCRATCHES-BYTES
-create SCRATCH-ROWS SCRATCHES-BYTES SCRATCH-ALLOT
-
-: SLOT ( -- n ) HTTP:WORKER-SLOT ;
+SCRATCH-BYTES TASK:+USERS SCRATCH u8
 
 : ROOM ( n n -- SPAN:span<u8> )
    {: off:n len:n :}
-   SCRATCH-ROWS SCRATCHES-BYTES SPAN:MAKE
-   SLOT SCRATCH-BYTES * off + len SPAN:SUB ;
+   0 SCRATCH SCRATCH-BYTES SPAN:MAKE off len SPAN:SUB ;
 
 : ROOM$ ( n n -- str ) ROOM SPAN:$ ;
 
@@ -207,18 +203,33 @@ create SCRATCH-ROWS SCRATCHES-BYTES SCRATCH-ALLOT
    cell @ NULL-PTR = if EMPTY cell ! then
    cell @ ;
 
-\ A worker's vector, for a text it composes or reads from the request.
-HTTP:MAX-WORKERS TYPED-BUFFER NOTES ^VEC:vector<u8> SCRATCH-ONLY
+\ The task's vector for a text it composes or reads from the request.
+TASK:+USER NOTE-CELL ^VEC:vector<u8>
 
-: NOTE ( -- ^VEC:vector<u8> ) SLOT NOTES MINE dup 0 VEC:RESIZE ;
-
-\ A worker's vectors for an ask: the issuer's answer, and the copy of the
+\ The task's vectors for an ask: the issuer's answer, and the copy of the
 \ refresh token presented.
-HTTP:MAX-WORKERS TYPED-BUFFER ANSWERS ^VEC:vector<u8> SCRATCH-ONLY
-HTTP:MAX-WORKERS TYPED-BUFFER RENEWALS ^VEC:vector<u8> SCRATCH-ONLY
+TASK:+USER ANSWER-CELL ^VEC:vector<u8>
+TASK:+USER RENEWAL-CELL ^VEC:vector<u8>
 
-: ANSWER ( -- ^VEC:vector<u8> ) SLOT ANSWERS MINE ;
-: RENEWAL ( -- ^VEC:vector<u8> ) SLOT RENEWALS MINE ;
+: GIVE-BACK ( ^^VEC:vector<u8> -- )
+   {: cell:^ :}
+   cell @ NULL-PTR = if exit then
+   cell @ VEC:DELETE  NULL-PTR cell ! ;
+
+: TASK-END ( -- )
+   NOTE-CELL GIVE-BACK  ANSWER-CELL GIVE-BACK  RENEWAL-CELL GIVE-BACK ;
+
+\ The main thread has no end to release at.
+: TASK-MINE ( ^^VEC:vector<u8> -- ^VEC:vector<u8> )
+   {: cell:^ :}
+   cell @ NULL-PTR = TASK:SELF-N 0<> and if
+      ['] TASK-END TASK:SELF TASK:AT-EXIT
+   then
+   cell MINE ;
+
+: NOTE ( -- ^VEC:vector<u8> ) NOTE-CELL TASK-MINE dup 0 VEC:RESIZE ;
+: ANSWER ( -- ^VEC:vector<u8> ) ANSWER-CELL TASK-MINE ;
+: RENEWAL ( -- ^VEC:vector<u8> ) RENEWAL-CELL TASK-MINE ;
 
 \ The cell's eight bytes, low first.
 : CELL-BYTES! ( n ^u8 -- )
@@ -687,7 +698,7 @@ HTTP:MAX-WORKERS TYPED-BUFFER RENEWALS ^VEC:vector<u8> SCRATCH-ONLY
 : REJECTED-LINE ( -- )
    LOG:ERROR s" web-session" LOG:LINE
    s" the issuer answered a sign-in with error " LOG:TEXT+
-   SLOT NOTES @ VEC:BYTES LOG:TEXT+ LOG:;LINE ;
+   NOTE-CELL @ VEC:BYTES LOG:TEXT+ LOG:;LINE ;
 
 : STALE-LINE ( -- )
    LOG:ERROR s" web-session" LOG:LINE
