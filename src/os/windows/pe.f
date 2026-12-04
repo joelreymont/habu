@@ -101,9 +101,10 @@ public
       27 of s" GetFinalPathNameByHandleW" endof
       28 of s" QueryFullProcessImageNameW" endof
       29 of s" GetSystemTimePreciseAsFileTime" endof
+      30 of s" GetFullPathNameW" endof
       s" pe: no such import" EXIT-STATUS:IMAGE die
    endcase ;
-30 constant IMPORTS
+31 constant IMPORTS
 
 \ The row whose name this is; the build dies on a name the table lacks.
 : IMPORT-ROW ( str -- n )

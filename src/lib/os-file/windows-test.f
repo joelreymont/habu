@@ -1,11 +1,15 @@
 \ E2E of OS-FILE:ACCESS's R_OK and W_OK against what the file system decides,
-\ in a scratch folder under TMPDIR whose denies and itself are removed even
-\ when a case fails. A windows-x86-64 program: build it and run its MAIN by
-\ hand; it runs icacls, so it runs in no suite. Fails on: a plain file or
-\ folder not readable or writable; a folder denied adding entries writable or
-\ not readable; a folder held open without write sharing not writable; a
-\ folder held open without read sharing readable; a file denied reading
-\ readable; a read-only file writable; a missing path not ENOENT.
+\ and of a path past MAX_PATH, in a scratch folder under TMPDIR whose denies
+\ and itself are removed even when a case fails. A windows-x86-64 program:
+\ build it and run its MAIN by hand; it runs icacls, so it runs in no suite.
+\ Fails on: a plain file or folder not readable or writable; a folder denied
+\ adding entries writable or not readable; a folder held open without write
+\ sharing not writable; a folder held open without read sharing readable; a
+\ file denied reading readable; a read-only file writable; a missing path, or
+\ one under a missing folder of C: or a missing share, not ENOENT; a nest of
+\ folders past 300 UTF-16 units that cannot be made or removed, or whose file
+\ cannot be written, read, renamed or removed; a link given in \??\ form to a
+\ folder not made a directory link.
 HB-TARGET-WINDOWS? ?TARGET
 require src/lib/os-file.f
 require src/lib/fs.f
@@ -20,6 +24,7 @@ require src/lib/utf16.f
 require src/lib/vector.f
 require src/lib/heap.f
 require src/lib/ffi-abi.f
+require src/lib/fmt.f
 
 package OS-FILE-WINDOWS-E2E
 private
@@ -27,6 +32,7 @@ private
 LIBRARY KERNEL32.dll
 FUNCTION: CREATE-FILE CreateFileW ( ^u8 n n n n n n -- n ) ;FUNCTION
 FUNCTION: CLOSE-HANDLE CloseHandle ( n -- i32 ) ;FUNCTION
+FUNCTION: FILE-ATTRS GetFileAttributesW ( ^u8 -- i32 ) ;FUNCTION
 
 4 constant R-OK
 2 constant W-OK
@@ -35,9 +41,12 @@ $80000000 constant GENERIC-READ
 3 constant OPEN-EXISTING
 $02000000 constant BACKUP-SEMANTICS
 -1 constant INVALID-HANDLE
+-1 constant INVALID-ATTRS
+$10 constant ATTR-DIRECTORY
 
 CODEGEN:BUFFER TEST-ROOT
 CODEGEN:BUFFER TEST-PATH
+CODEGEN:BUFFER NT-PATH
 variable FIRST
 
 : ROOT$ ( -- str ) TEST-ROOT CODEGEN:CONTENTS ;
@@ -103,11 +112,16 @@ variable FIRST
    s" a file denied reading answers EACCES for R_OK" T-LABEL
    s" no-read" AT R-OK OS-FILE:EACCES DENIED ;
 
-\ The path's handle, or INVALID-HANDLE when the open fails.
-: HOLD ( str n -- n ) {: path:str share :}
+\ The path as UTF-16 with a NUL, in a vector the caller deletes.
+: >WIDE ( str -- ^VEC:vector<u8> ) {: path:str :}
    HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: wide:^ :}
    path wide UTF16:APPEND-UTF8>LE
    s\" \x00\x00" wide VEC:APPEND
+   wide ;
+
+\ The path's handle, or INVALID-HANDLE when the open fails.
+: HOLD ( str n -- n ) {: path:str share :}
+   path >WIDE {: wide:^ :}
    wide VEC:BYTES STR:DATA GENERIC-READ share 0 OPEN-EXISTING
    BACKUP-SEMANTICS 0 CREATE-FILE
    wide VEC:DELETE ;
@@ -130,7 +144,114 @@ variable FIRST
    s" a missing path answers ENOENT" T-LABEL
    s" missing" AT R-OK OS-FILE:ENOENT DENIED ;
 
-: TEST-RUN ( -- ) TEST-MAKE TEST-PLAIN TEST-DENIED TEST-HELD TEST-OTHERS ;
+\ A step's throw counts as a failure, its errno printed.
+: RUNS ( [ -- ] -- ) catch {: code:n :}
+   code 0<> if s" errno " type FS:ERRNO FMT:.INT cr then
+   code 0 T= ;
+
+\ GetFileAttributesW's answer for the path: a link's own attributes.
+: ATTRS ( str -- n ) {: path:str :}
+   path >WIDE {: wide:^ :}
+   wide VEC:BYTES STR:DATA FILE-ATTRS
+   wide VEC:DELETE ;
+
+\ Whether the scratch folder's link was made a directory link.
+: DIR-LINK? ( str -- bool )
+   AT ATTRS {: a :}
+   a INVALID-ATTRS <> a ATTR-DIRECTORY and 0<> and ;
+
+\ Removes the scratch folder's link if it was made, keeping the errno a failed
+\ step left for RUNS.
+: DROP-LINK ( str -- ) {: name:str :}
+   FS:ERRNO {: e :}
+   name AT FS:SYMLINK? if name AT FS:REMOVE-FILE then
+   e FS:CAUSE! ;
+
+: >BACKSLASH ( n -- n ) dup [char] / = if drop [char] \ then ;
+
+\ The scratch folder's entry in NT form, \??\ and its path with each / made \:
+\ Win32 rewrites no / past that prefix.
+: NT-AT ( str -- str ) {: name:str :}
+   NT-PATH CODEGEN:RESET
+   s" \??\" NT-PATH CODEGEN:APPEND-STRING
+   name AT {: path:str :}
+   path STR:LEN 0 ?do
+      path STR:DATA i + c@ >BACKSLASH NT-PATH CODEGEN:APPEND-BYTE
+   loop
+   NT-PATH CODEGEN:CONTENTS ;
+
+: NT-LINK ( -- )
+   s" dir" s" nt-link" NT-AT FS:MAKE-SYMLINK
+   s" nt-link" DIR-LINK? TTRUE ;
+
+: TEST-NT-LINK ( -- )
+   s" a link given as \??\ to a relative folder is a directory link" T-LABEL
+   [: [: NT-LINK ;] [: s" nt-link" DROP-LINK ;] finally ;] RUNS ;
+
+\ x under top's folder or share named as the scratch folder, which is missing.
+: MISSING-UNDER ( str -- str ) {: top:str :}
+   TEST-PATH CODEGEN:RESET
+   top TEST-PATH CODEGEN:APPEND-STRING
+   ROOT$ FS:BASENAME TEST-PATH CODEGEN:APPEND-STRING
+   s" \x" TEST-PATH CODEGEN:APPEND-STRING
+   TEST-PATH CODEGEN:CONTENTS ;
+
+: GONE ( str -- ) {: path:str :}
+   path FS:>PATHZ 0 OS-FILE:MKDIR FS:ERRNO OS-FILE:ENOENT T= -1 T=
+   path FS:>PATHZ OS-FILE:OPEN-RD FS:ERRNO OS-FILE:ENOENT T= -1 T= ;
+
+: TEST-MISSING ( -- )
+   s" MKDIR and OPEN-RD under a missing folder of C: answer ENOENT" T-LABEL
+   s" C:\" MISSING-UNDER GONE
+   s" MKDIR and OPEN-RD under a missing share answer ENOENT" T-LABEL
+   s" \\localhost\" MISSING-UNDER GONE ;
+
+\ A folder name of 50 bytes: six nested pass 300 UTF-16 units, under PATH-CAP.
+: SEGMENT ( -- str ) s" a-folder-name-of-fifty-bytes-past-max-path-0000000" ;
+6 constant DEPTH
+CODEGEN:BUFFER NEST-PATH
+CODEGEN:BUFFER NEST-OTHER
+16 BUFFER: READ-BACK
+
+\ The scratch folder's nest depth folders deep, then the name unless it is
+\ empty, in buf.
+: NEST ( ^n n str -- str ) {: buf:^ depth name:str :}
+   buf CODEGEN:RESET
+   ROOT$ buf CODEGEN:APPEND-STRING
+   depth 0 ?do
+      s" \" buf CODEGEN:APPEND-STRING  SEGMENT buf CODEGEN:APPEND-STRING
+   loop
+   name STR:LEN 0 > if
+      s" \" buf CODEGEN:APPEND-STRING  name buf CODEGEN:APPEND-STRING
+   then
+   buf CODEGEN:CONTENTS ;
+
+: LONG ( str -- str ) {: name:str :} NEST-PATH DEPTH name NEST ;
+
+: READS ( str str -- ) {: path:str want:str :}
+   path READ-BACK 16 FS:READ-ALL {: got :}
+   READ-BACK got >str want T$= ;
+
+: LONG-RUN ( -- )
+   NEST-PATH DEPTH s" " NEST FS:MAKE-DIRS
+   s" file" LONG s" long" FS:WRITE-ALL
+   s" file" LONG s" long" READS
+   s" file" LONG  NEST-OTHER DEPTH s" moved" NEST  FS:RENAME-FILE
+   s" moved" LONG s" long" READS
+   s" moved" LONG FS:REMOVE-FILE
+   DEPTH 0 ?do NEST-PATH DEPTH i - s" " NEST FS:REMOVE-DIR loop ;
+
+: TEST-LONG ( -- )
+   s" the nest is past 300 UTF-16 units and under PATH-CAP" T-LABEL
+   s" moved" LONG STR:LEN {: len :}
+   len 300 > TTRUE  len PATH-CAP < TTRUE
+   s" a nest past MAX_PATH is made, its file written, read, renamed and removed"
+   T-LABEL
+   [: LONG-RUN ;] RUNS ;
+
+: TEST-RUN ( -- )
+   TEST-MAKE TEST-PLAIN TEST-DENIED TEST-HELD TEST-OTHERS TEST-MISSING
+   TEST-NT-LINK TEST-LONG ;
 
 : KEEP ( n -- ) FIRST @ 0= if FIRST ! else drop then ;
 

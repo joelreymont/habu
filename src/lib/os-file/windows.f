@@ -236,6 +236,60 @@ private
 \ The path as UTF-16 in dst's WIDE-UNITS.
 : >WIDE ( ^u8 ^u8 -- n ) WIDE-UNITS >WIDE-CAP ;
 
+OS-FILE-ABI:DIR-BYTES constant DIR-BYTES
+: DIR-BLOCK ( -- ^u8 ) BLOCK OS-FILE-ABI:DIR-BLOCK-OFF + ;
+DIR-BYTES 2 / constant DIR-UNITS
+
+\ Whether the units at w, units of them, start with \\?\ or \\.\.
+: DEVICE-PREFIX? ( ^u8 n -- bool ) {: w:^ units :}
+   units 4 < if false exit then
+   w 4 + LE:U16@ {: mark :}
+   w LE:U16@ PATH-SEP? w 2 + LE:U16@ PATH-SEP? and
+   mark [char] ? = mark [char] . = or and
+   w 6 + LE:U16@ PATH-SEP? and ;
+
+\ Whether the UTF-16 path at w starts with the NT form \??\; a shorter path's
+\ NUL fails a test.
+: NT-PREFIX? ( ^u8 -- bool ) {: w:^ :}
+   w LE:U16@ [char] \ =  w 2 + LE:U16@ [char] ? = and
+   w 4 + LE:U16@ [char] ? = and  w 6 + LE:U16@ [char] \ = and ;
+
+\ The ASCII text as UTF-16 units at dst.
+: UNITS! ( str ^u8 -- ) {: text:str dst:^ :}
+   text STR:LEN 0 ?do text STR:DATA i + c@ dst i 2 * + LE:U16! loop ;
+
+\ GetFullPathNameW's n units at DIR-BLOCK's unit 8 made \\?\ in place: their
+\ start and units. A share's \\ becomes \\?\UNC\; a device path stays.
+: VERBATIM ( n -- ^u8 n ) {: n :}
+   DIR-BLOCK 16 + {: r:^ :}
+   r n DEVICE-PREFIX? if r n exit then
+   r LE:U16@ PATH-SEP? r 2 + LE:U16@ PATH-SEP? and if
+      s" \\?\UNC" DIR-BLOCK 4 + UNITS!  DIR-BLOCK 4 + n 6 + exit
+   then
+   s" \\?\" DIR-BLOCK 8 + UNITS!  DIR-BLOCK 8 + n 4 + ;
+
+\ w's UTF-16 path as \\?\ and its full path in DIR-BLOCK, which Win32 takes past
+\ MAX_PATH; a device path, or one with no full path, stays at w. 0 or errno.
+: >VERBATIM ( ^u8 -- ^u8 n n ) {: w:^ :}
+   w WIDE-LEN {: len :}
+   w len DEVICE-PREFIX? if w len 0 exit then
+   w DIR-UNITS 8 - DIR-BLOCK 16 + 0 FULL-PATH {: n :}
+   n 0= if w len 0 exit then
+   n DIR-UNITS 8 - >= if w 0 ENAMETOOLONG exit then
+   n VERBATIM 0 ;
+
+\ The path in dst's WIDE-UNITS as >VERBATIM makes it, an NT \??\ first made
+\ \\?\, which Win32 maps to the same object and path rules know. 0 or errno.
+: >WIDE-PATH ( ^u8 ^u8 -- n ) {: path:^ dst:^ :}
+   path dst >WIDE {: bad :}
+   bad 0<> if bad exit then
+   dst NT-PREFIX? if [char] \ dst 2 + LE:U16! then
+   dst >VERBATIM {: src:^ units long :}
+   long 0<> if long exit then
+   src dst = if 0 exit then
+   units WIDE-UNITS >= if ENAMETOOLONG exit then
+   src dst units 1+ 2 * BYTE-COPY 0 ;
+
 public
 \ The n UTF-16 units at src as WTF-8 in dst's cap bytes, unterminated: their
 \ length, or -1 when they do not fit.
@@ -438,7 +492,7 @@ $40 constant NON-DIRECTORY-FILE
    path 2 + c@ 0= ;
 
 : OPEN-CORE ( ^u8 n n -- n n ) {: path:^ flags mode :}
-   path WIDE-A >WIDE {: bad :}
+   path WIDE-A >WIDE-PATH {: bad :}
    bad 0<> if -1 bad exit then
    path CWD-PATH? if flags O-NOFOLLOW invert and else flags then
    mode OPEN-WIDE ;
@@ -1009,7 +1063,7 @@ public
 : ACCESS ( ^u8 n -- n ) {: path:^ mode :}
    path mode access {: rc :}
    rc 0<> mode R-OK W-OK or and 0= or if rc exit then
-   path WIDE-A >WIDE {: bad :}
+   path WIDE-A >WIDE-PATH {: bad :}
    bad 0<> if -1 bad ROW exit then
    WIDE-A FILE-ATTRS {: attrs :}
    attrs -1 = if FFI:ERRNO WIDE-A PATH-FAILED ROW exit then
@@ -1017,7 +1071,7 @@ public
 
 \ The mode is unused: Windows ignores a directory's read-only attribute.
 : MKDIR ( ^u8 n -- n ) drop {: path:^ :}
-   path WIDE-A >WIDE {: bad :}
+   path WIDE-A >WIDE-PATH {: bad :}
    bad 0<> if -1 bad ROW exit then
    WIDE-A 0 CREATE-DIRECTORY 0<> if 0 0 else FFI:ERRNO WIDE-A PATH-FAILED then
    ROW ;
@@ -1251,7 +1305,7 @@ $10000 constant DELETE-ACCESS
 \ The entry the path names, a link itself, opened with access: the handle and
 \ 0, or -1 and the errno.
 : OPEN-PATH-ENTRY ( ^u8 n -- n n ) {: name:^ access :}
-   name WIDE-A >WIDE {: bad :}
+   name WIDE-A >WIDE-PATH {: bad :}
    bad 0<> if -1 bad exit then
    WIDE-A access SHARE-ALL 0 OPEN-EXISTING
    name CWD-PATH? if BACKUP-SEMANTICS else BACKUP-SEMANTICS OPEN-REPARSE or then
@@ -1334,7 +1388,8 @@ $42 constant RENAME-FLAGS
 \ RECORD for dst under the directory handle to, or the path dst for AT-CWD,
 \ with flags: 0 or the errno.
 : RECORD! ( n ^u8 n -- n ) {: to dst:^ flags :}
-   dst WIDE-B >WIDE {: bad :}
+   to AT-CWD = if dst WIDE-B >WIDE-PATH else dst WIDE-B >WIDE then
+   {: bad :}
    bad 0<> if bad exit then
    flags RECORD LE:U64!
    to AT-CWD = if 0 else to then RECORD 8 + LE:U64!
@@ -1540,8 +1595,8 @@ public
    e 0<> if -1 else 0 then e LIBC ;
 
 : LINK ( ^u8 ^u8 -- n ) {: old:^ new:^ :}
-   old WIDE-A >WIDE {: bad :}
-   bad 0= if new WIDE-B >WIDE else bad then {: e :}
+   old WIDE-A >WIDE-PATH {: bad :}
+   bad 0= if new WIDE-B >WIDE-PATH else bad then {: e :}
    e 0<> if -1 e LIBC exit then
    WIDE-B WIDE-A 0 HARD-LINK 0<> if 0 exit then
    FFI:ERRNO {: code :}
@@ -1554,7 +1609,7 @@ public
 
 \ FCHMOD's rule on the file the path names, its links followed.
 : CHMOD ( ^u8 n -- n ) {: path:^ mode :}
-   path WIDE-A >WIDE {: bad :}
+   path WIDE-A >WIDE-PATH {: bad :}
    bad 0<> if -1 bad ROW exit then
    0 ATTR-HANDLE {: h :}
    h INVALID-HANDLE = if FFI:ERRNO WIDE-A PATH-FAILED ROW exit then
@@ -1598,9 +1653,6 @@ private
 64 constant REPARSE-TAG-OFF
 96 constant FILE-ID-OFF
 104 constant NAME-OFF
-
-OS-FILE-ABI:DIR-BYTES constant DIR-BYTES
-: DIR-BLOCK ( -- ^u8 ) BLOCK OS-FILE-ABI:DIR-BLOCK-OFF + ;
 
 \ Linux's dirent64, which GETDIRENTRIES64 writes: inode at 0, offset at 8,
 \ length at 16, type at 18, the NUL-ended name at 19, padded to 8 bytes.
@@ -1751,17 +1803,8 @@ $A0000003 constant TAG-JUNCTION
       w i 2 * + LE:U16@ [char] / = if [char] \ w i 2 * + LE:U16! then
    loop ;
 
-DIR-BYTES 2 / constant DIR-UNITS
 \ A chain of more subst drives than there are letters repeats one: a cycle.
 26 constant DRIVES
-
-\ Whether the units at w, units of them, start with \\?\ or \\.\.
-: DEVICE-PREFIX? ( ^u8 n -- bool ) {: w:^ units :}
-   units 4 < if false exit then
-   w 4 + LE:U16@ {: mark :}
-   w LE:U16@ PATH-SEP? w 2 + LE:U16@ PATH-SEP? and
-   mark [char] ? = mark [char] . = or and
-   w 6 + LE:U16@ PATH-SEP? and ;
 
 \ Whether unit i of the units at w, units of them, starts a drive `X:` and a
 \ separator.
@@ -1890,6 +1933,8 @@ DIR-BYTES 2 / constant DIR-UNITS
    WIDE-B WIDE-LEN 1+ {: units :}
    WIDE-B LE:U16@ PATH-SEP? {: rooted :}
    units 1 > if WIDE-B 2 + LE:U16@ else 0 then {: second :}
+   \ CreateSymbolicLinkW stores a rooted target, \??\ included, relative to the
+   \ link's volume.
    rooted second PATH-SEP? and second [char] : = or if 0 0 else
       rooted LINK-UNITS
    then {: k root :}
@@ -1928,7 +1973,7 @@ public
 \ symlink(2): a link at link to target, its / written as \, made a directory
 \ link when the target resolved from the link's folder is a directory.
 : SYMLINK ( ^u8 ^u8 -- n ) {: target:^ link:^ :}
-   link WIDE-A >WIDE {: bad :}
+   link WIDE-A >WIDE-PATH {: bad :}
    bad 0= if target WIDE-B >WIDE else bad then {: e :}
    e 0<> if -1 e ROW exit then
    WIDE-B BACKSLASHES

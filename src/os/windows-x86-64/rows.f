@@ -318,15 +318,16 @@ OS-FILE-ABI:WIDE-UNITS constant WIDE-UNITS
 40 constant INFO-LINKS
 44 constant INFO-INDEX-HIGH
 
-\ The path rows' frame at r10: the open handle, an answer CloseHandle keeps,
-\ FILE_ATTRIBUTE_TAG_INFO (attributes, reparse tag), BY_HANDLE_FILE_INFORMATION
-\ and the path as UTF-16, which realpath's final path replaces.
+\ The path rows' frame at r10. PF-FULL holds GetFullPathNameW's answer, which
+\ must not overlap its input, with room to fit PF-WIDE behind `\\?\`.
 0 constant PF-HANDLE
-8 constant PF-SAVED
-16 constant PF-TAG
-24 constant PF-INFO
-80 constant PF-WIDE
-PF-WIDE WIDE-UNITS 2 * + 15 + -16 and constant PF-BYTES
+8 constant PF-SAVED                     \ rax across CloseHandle
+16 constant PF-TAG                      \ FILE_ATTRIBUTE_TAG_INFO
+24 constant PF-INFO                     \ BY_HANDLE_FILE_INFORMATION
+80 constant PF-WIDE                     \ the UTF-16 path; realpath's answer
+WIDE-UNITS 4 - constant FULL-UNITS
+PF-WIDE WIDE-UNITS 2 * + constant PF-FULL
+PF-FULL FULL-UNITS 2 * + 15 + -16 and constant PF-BYTES
 \ Windows commits a stack one guard page at a time: a frame wider than a page
 \ is opened a page at a time, each touched.
 4096 constant STACK-PAGE
@@ -452,10 +453,80 @@ variable PATH-ERRNO-CELL
    0 >R32 0 >R32 ASM-SINK ENC-MOV32-RR
    RAX RAX ASM-SINK ENC-TEST-RR  C-E to JCC, ;
 
-\ The NUL-terminated WTF-8 path at rsi as NUL-terminated UTF-16 at PF-WIDE, in
-\ at most WIDE-UNITS units; rsi passes the path.
-\ Malformed WTF-8 jumps to fail with rax -EINVAL, too many units with
-\ -ENAMETOOLONG. Clobbers rcx, rdi, r9 and r11.
+\ `\\?\` and `UNC\` as four UTF-16 units each, read as one cell.
+$005C003F005C005C constant VERBATIM-UNITS
+$005C0043004E0055 constant UNC-UNITS
+
+\ Jumps to the label unless the unit at frame offset off is `/` or `\`.
+\ Clobbers rax.
+: ?SEP, ( n label -- ) {: off:n no:label :}
+   X64CODE:LBL {: yes:label :}
+   RAX R10 off MEM-OFF ASM-SINK ENC-MOVZX-16-RM
+   RAX [char] \ >IMM8 ASM-SINK ENC-CMP-RI8  C-E yes JCC,
+   RAX [char] / >IMM8 ASM-SINK ENC-CMP-RI8  C-NE no JCC,
+   yes X64CODE:LBL, ;
+
+\ Jumps to the label unless the unit at frame offset off is c. Clobbers rax.
+: ?UNIT, ( n n label -- ) {: off:n c:n no:label :}
+   RAX R10 off MEM-OFF ASM-SINK ENC-MOVZX-16-RM
+   RAX c >IMM8 ASM-SINK ENC-CMP-RI8  C-NE no JCC, ;
+
+\ Jumps to the label when the units at frame offset off start `\\?\`, `\\.\` or
+\ the NT form `\??\`, which Win32 takes only with backslashes. Clobbers rax.
+: ?DEVICE, ( n label -- ) {: off:n to:label :}
+   X64CODE:LBL X64CODE:LBL X64CODE:LBL {: dos:label mark:label no:label :}
+   off [char] \ dos ?UNIT,  off 2 + [char] ? dos ?UNIT,
+   off 4 + [char] ? dos ?UNIT,  off 6 + [char] \ dos ?UNIT,  to JMP,
+   dos X64CODE:LBL,
+   off no ?SEP,  off 2 + no ?SEP,
+   RAX R10 off 4 + MEM-OFF ASM-SINK ENC-MOVZX-16-RM
+   RAX [char] ? >IMM8 ASM-SINK ENC-CMP-RI8  C-E mark JCC,
+   RAX [char] . >IMM8 ASM-SINK ENC-CMP-RI8  C-NE no JCC,
+   mark X64CODE:LBL,
+   off 6 + no ?SEP,  to JMP,
+   no X64CODE:LBL, ;
+
+\ PF-WIDE as `\\?\` and its full path, `\\?\UNC\` for a share, which Win32 takes
+\ past MAX_PATH; a device path or one with no full path stays. Too long: fail.
+: FULL-PATH, ( label -- ) {: fail:label :}
+   X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL
+   {: device:label copy:label long:label done:label :}
+   PF-WIDE done ?DEVICE,
+   0 PUSH-IMM,
+   RCX R10 PF-FULL MEM-OFF ASM-SINK ENC-LEA  RCX ASM-SINK ENC-PUSH
+   FULL-UNITS PUSH-IMM,
+   RCX R10 PF-WIDE MEM-OFF ASM-SINK ENC-LEA  RCX ASM-SINK ENC-PUSH
+   s" GetFullPathNameW" 4 WIN-CALL,
+   0 >R32 0 >R32 ASM-SINK ENC-MOV32-RR
+   RAX RAX ASM-SINK ENC-TEST-RR  C-E done JCC,
+   RAX FULL-UNITS >IMM32 ASM-SINK ENC-CMP-RI32  C-AE long JCC,
+   R9 RAX ASM-SINK ENC-MOV-RR
+   R11 R10 PF-FULL MEM-OFF ASM-SINK ENC-LEA
+   PF-FULL device ?DEVICE,
+   RCX VERBATIM-UNITS IMM64,
+   RCX R10 PF-WIDE MEM-OFF ASM-SINK ENC-MOV-MR
+   RDI R10 PF-WIDE 8 + MEM-OFF ASM-SINK ENC-LEA
+   PF-FULL copy ?SEP,  PF-FULL 2 + copy ?SEP,
+   R9 WIDE-UNITS 7 - >IMM32 ASM-SINK ENC-CMP-RI32  C-A long JCC,
+   RCX UNC-UNITS IMM64,
+   RCX R10 PF-WIDE 8 + MEM-OFF ASM-SINK ENC-MOV-MR
+   RDI R10 PF-WIDE 16 + MEM-OFF ASM-SINK ENC-LEA
+   R11 4 >IMM8 ASM-SINK ENC-ADD-RI8
+   copy JMP,
+   device X64CODE:LBL,
+   RDI R10 PF-WIDE MEM-OFF ASM-SINK ENC-LEA
+   copy X64CODE:LBL,
+   RAX R11 MEM-AT ASM-SINK ENC-MOVZX-16-RM
+   0 >R16 RDI MEM-AT ASM-SINK ENC-MOV16-MR
+   R11 2 >IMM8 ASM-SINK ENC-ADD-RI8  RDI 2 >IMM8 ASM-SINK ENC-ADD-RI8
+   RAX RAX ASM-SINK ENC-TEST-RR  C-NE copy JCC,
+   done JMP,
+   long X64CODE:LBL,
+   RAX ENAMETOOLONG negate >IMM32 ASM-SINK ENC-MOV-RI32  fail JMP,
+   done X64CODE:LBL, ;
+
+\ The NUL-terminated WTF-8 path at rsi, kept, as UTF-16 at PF-WIDE, made full.
+\ Fails -EINVAL on bad WTF-8, else -ENAMETOOLONG; clobbers rax rcx rdi r9 r11.
 : WIDE-PATH, ( label -- ) {: fail:label :}
    X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL
    {: count:label counted:label next:label one:label :}
@@ -488,7 +559,8 @@ variable PATH-ERRNO-CELL
    out X64CODE:LBL,
    RCX ASM-SINK ENC-POP  fail JMP,
    done X64CODE:LBL,
-   RCX ZERO-REG,  RCX UNIT!,  RCX ASM-SINK ENC-POP ;
+   RCX ZERO-REG,  RCX UNIT!,  RCX ASM-SINK ENC-POP
+   fail FULL-PATH, ;
 
 \ rax = CreateFileW of the path at PF-WIDE for the access, sharing everything,
 \ an existing file, with the flags in r9.
@@ -698,10 +770,6 @@ variable PATH-ERRNO-CELL
    PATH-ERRNO-LBL CALL,
    done X64CODE:LBL,
    PATH-FRAME-CLOSE,  ERRNO-PUSH, ;
-
-\ `\\?\` and `UNC\` as four UTF-16 units each, read as one cell.
-$005C003F005C005C constant VERBATIM-UNITS
-$005C0043004E0055 constant UNC-UNITS
 
 \ rsi = the unit PF-WIDE's DOS path starts at: past `\\?\`; for `\\?\UNC\`,
 \ its C, made `\`, so the path reads `\\server\share`.
