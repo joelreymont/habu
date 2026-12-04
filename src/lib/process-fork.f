@@ -144,10 +144,8 @@ public
 \ death-pipe write end. When the parent is SIGKILLed - the exact case where the
 \ pool's own group-kill cleanup can never run - the write end closes, the
 \ reaper's blocking read EOFs, and it SIGKILLs its own group, reaping the
-\ orphaned child subtree. Built only from pipe/read/close/kill/setpgid, so it
-\ is portable (no PR_SET_PDEATHSIG/kqueue, which are not primitives here).
-
-$400 constant MAXFD
+\ orphaned child subtree. Built only from pipe/poll/close-range/kill/setpgid,
+\ so it is portable (no PR_SET_PDEATHSIG/kqueue, which are not primitives here).
 
 private
 
@@ -162,13 +160,12 @@ public
 : DEATH-PIPE ( -- fd fd )
    FD:PIPE ;
 
-\ A forked reaper inherits every fd the worker held; an open death-pipe write
-\ end would wedge its EOF, so it closes every fd but the death pipe's read end.
-: CLOSE-EXCEPT ( fd -- ) {: keep:fd :}
-   0 begin dup MAXFD < while
-      dup keep FD>N <> if dup close then
-      1+
-   repeat drop ;
+\ Closes every descriptor from n up but fd; a last of -1 means all, so the
+\ range below fd is skipped when fd is n.
+: CLOSE-EXCEPT ( n fd -- )
+   FD>N {: first:n keep:n :}
+   keep first > if first keep 1 - close-range drop then
+   keep 1 + first max -1 close-range drop ;
 
 private
 
@@ -212,7 +209,8 @@ public
       0 >PID cpid SET-PGID RC>N 0 < if
          s" " EXIT-STATUS:SUCCESS die
       then
-      pd CLOSE-EXCEPT
+      \ A write-end copy left open here would wedge the reaper's own EOF.
+      0 pd CLOSE-EXCEPT
       pd PROC-REAP-WATCH1
       s" " EXIT-STATUS:SUCCESS die
    then

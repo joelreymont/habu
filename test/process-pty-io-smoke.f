@@ -7,6 +7,7 @@ require src/lib/process-pty-handle.f
 require src/lib/prelude.f
 require src/lib/process-fork.f
 require src/lib/test/assert.f
+require src/lib/test/fd-limit.f
 require src/lib/test/wait.f
 require src/lib/task.f
 require src/lib/fd.f
@@ -16,6 +17,8 @@ require src/lib/process-argv.f
 require src/lib/vector.f
 require src/habu/profiler.f
 require src/lib/adt/result.f
+require src/lib/string.f
+require src/lib/string-option.f
 
 package PTY-IO-SMOKE
 
@@ -31,6 +34,7 @@ create FDS-SEEN FDS-CAP allot      \ the listing while a target is gated
 create FDS-ERR FDS-CAP allot
 variable FDS-BASE-U
 TYPED-VARIABLE SIGNAL-BYTES ^VEC:vector<u8>   \ SIGNAL-OUTPUT's
+TYPED-VARIABLE HIGH-BYTES ^VEC:vector<u8>     \ HIGH-FD-CLOSED's
 variable TGT-PID
 variable ALIVE-R   variable ALIVE-W       \ alive-pipe: child holds write end, closes on exit
 variable IN-SCOPE                         \ set by the halted task's body once its target is up
@@ -227,6 +231,30 @@ TASK:MIN-STACK TASK:TASK HALTEE
    TRUE-PATH [: NO-LEAK-BODY ;] PROCESS-PTY:WITH-TARGET
    TRUE-PATH [: NO-LEAK-BODY ;] PROCESS-PTY:WITH-TTY-TARGET ;
 
+\ ---- a high descriptor without close-on-exec does not reach the target -------
+\ dup2 leaves close-on-exec off, so only the target child's own close keeps
+\ descriptor 1500 out of the target's `ls /dev/fd` listing.
+1500 constant HIGH-FD
+
+: HIGH-FD-BODY ( process-pty-handle -- process-pty-handle )
+   PROCESS-PTY:LAUNCH
+   begin HIGH-BYTES @ 64 -1 PROCESS-PTY:AWAIT-BYTES 0 < until ;
+
+: HIGH-FD-CLOSED ( -- )
+   s" dup2 copies standard output to descriptor 1500" T-LABEL
+   HIGH-FD 1+ FD-LIMIT:RAISE
+   1 HIGH-FD dup2 HIGH-FD T=
+   PROC-ARGV-RESET
+   s" /dev/fd" PROC-ARGV+
+   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW HIGH-BYTES !
+   s" /bin/ls" [: HIGH-FD-BODY ;] PROCESS-PTY:WITH-TARGET
+   HIGH-FD close
+   s" ls /dev/fd lists the target's descriptors" T-LABEL
+   HIGH-BYTES @ VEC:BYTES s" 0" STR:STARTS-WITH? TTRUE
+   s" the target does not inherit descriptor 1500" T-LABEL
+   HIGH-BYTES @ VEC:BYTES s" 1500" STR:CONTAINS? TFALSE
+   HIGH-BYTES @ VEC:DELETE ;
+
 : RUN ( -- )
    T-RESET
    LIFECYCLE
@@ -238,6 +266,7 @@ TASK:MIN-STACK TASK:TASK HALTEE
    SIGNAL-WATCH
    SIGNAL-OUTPUT
    NO-LEAK
+   HIGH-FD-CLOSED
    T-REPORT
    s" process-pty-io-smoke: ok" type cr ;
 

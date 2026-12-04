@@ -409,6 +409,14 @@ SPN-LIMIT 2 CELL * + constant SPN-FRAME
    RAX MINUS-1,
    done X64CODE:LBL, ;
 
+\ close_range takes 32-bit numbers, so a number above the largest becomes ~0U.
+: CLOSE-RANGE-ROW ( -- )
+   RSI POP,  RDI POP,
+   RCX $FFFFFFFF IMM64,  RSI RCX ASM-SINK ENC-CMP-RR
+   C-A RSI RCX ASM-SINK ENC-CMOVCC
+   RDI RCX ASM-SINK ENC-CMP-RR  C-A RDI RCX ASM-SINK ENC-CMOVCC
+   RDX ZERO-REG,  NR-CLOSE-RANGE SYS-PUSH, ;
+
 \ spawn-fds over the same frame: SPN-BYTE's cell holds the child's errno (four
 \ bytes), SPN-ARGV0 the address of its mapped array of lifted descriptors.
 4 constant CLOSE-RANGE-CLOEXEC
@@ -699,6 +707,7 @@ public
    s" getpid" [: NR-GETPID SYS-PUSH, ;] PRIM
    s" pipe" [: PIPE-ROW ;] PRIM
    s" dup2" [: RSI POP, RDI POP, RDX ZERO-REG,  NR-DUP2 SYS-PUSH, ;] PRIM
+   s" close-range" [: CLOSE-RANGE-ROW ;] PRIM
    s" fcntl" [: FCNTL-ROW ;] PRIM
    s" poll" [: POLL-ROW ;] PRIM
    s" kill" [: RSI POP, RDI POP,  NR-KILL SYS-PUSH, ;] PRIM

@@ -3,6 +3,7 @@
 \ restores the existing convention by comparing x0 with -4095 after svc:
 \ carry set means error, carry clear means success.
 
+require src/core/exit-status.f
 require src/arch/arm64/asm.f
 require src/arch/arm64/icode.f
 require src/os/linux-flags.f
@@ -69,7 +70,6 @@ private
 4   constant SIGEV-THREAD-ID
 1000000000 constant NSEC-PER-SEC   \ timer_settime rejects a tv_nsec at or above it
 public
-163 constant NR-GETRLIMIT
 261 constant NR-PRLIMIT64
 2   constant RLIMIT-DATA
 3   constant RLIMIT-STACK
@@ -95,12 +95,17 @@ public
 49  constant NR-CHDIR
 94  constant NR-EXIT-GROUP
 
+\ A macOS-only call's number is -1, which SYS, rejects: a Linux arm that
+\ reaches one dies at build instead of reaching the kernel.
+-1  constant NR-GETDTABLESIZE
+
 private
 -100 constant AT-FDCWD
 public
 $100 constant AT-SYMLINK-NOFOLLOW
 
 : SYS, ( n -- )
+   dup 0 < if s" hb: sys: a macOS-only syscall number" EXIT-STATUS:INTERNAL die then
    8 swap MOVZ,  0 SVC,
    16 -4095 LIT64,  0 16 CMP, ;
 

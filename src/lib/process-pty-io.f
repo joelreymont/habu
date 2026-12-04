@@ -90,12 +90,6 @@ SCRATCH-VARIABLE IO-GO-R                         \ child-side release gate
       rejected OF drop E-PROC-OUTPUT throw ENDOF
    ;MATCH ;
 
-: IO-CLOSE-HIGH ( fd -- ) {: keep:fd :}
-   3 begin dup PROC-FORK:MAXFD < while
-      dup keep FD>N <> if dup close then
-      1+
-   repeat drop ;
-
 \ A close-on-exec copy of an inherited end at the lowest free number from 3
 \ up. An owner with a standard descriptor closed hands the child an end on
 \ that number, where wiring 0-2 would overwrite it.
@@ -122,7 +116,7 @@ SCRATCH-VARIABLE IO-GO-R                         \ child-side release gate
    IO-SIN-R @ >FD IO-LIFT {: in:fd :}
    IO-TTY @ if in else IO-SOUT-W @ >FD IO-LIFT then {: out:fd :}
    in out IO-WIRE
-   go IO-CLOSE-HIGH
+   3 go PROC-FORK:CLOSE-EXCEPT
    go FD>N IO-GOBYTE 1 SPAN:MAKE read 1 <> if s" " EXIT-STATUS:EXEC die then
    go FD>N close
    IO-PATH-BUF IO-PATH-LEN @ >str PROC-ARGV-PREPARE 0 IO-ENVP execve drop
@@ -179,10 +173,8 @@ SCRATCH-VARIABLE IO-GO-R                         \ child-side release gate
    IO-GO-R @ >FD IO-CLOSE-FD
    -1 IO-GO-R ! ;
 
-\ The target is forked before its watch opens, so it cannot inherit the watch;
-\ opening the watch while the child is alive makes the exit observable on both
-\ backends (Linux pidfd_open, macOS kqueue NOTE_EXIT). The child closes 3..MAXFD
-\ but its gate before it waits, and never touches the parent's AIO queue.
+\ The target forks before its watch opens, so it inherits no watch, and never
+\ touches the AIO queue; opened while it lives, the watch sees it exit.
 : IO-BUILD ( -- )
    IO-TTY @ if IO-MK-TTY else IO-MK-STDIO then
    IO-MK-GATE

@@ -709,6 +709,53 @@ private
    THEN
    ENGINE-EMIT:TARGET-UNKNOWN ;
 
+9 constant MACOS-EBADF
+32 constant MACOS-CLOSE-FRAME   \ fd, last, rc; SP stays 16-byte aligned
+
+\ macOS has no close_range: x0..x1 are closed one by one below the descriptor
+\ table's size; EBADF closed nothing open, any other failure answers -1.
+: MACOS-CLOSE-RANGE ( -- )
+   LBL {: top:label :}  LBL {: skip:label :}
+   LBL {: fail:label :}  LBL {: done:label :}
+   SP SP MACOS-CLOSE-FRAME SUBI,
+   0 SP 0 STR,  1 SP 8 STR,  9 0 MOVZ,  9 SP 16 STR,
+   0 1 CMP,  C-HI fail BCOND,
+   NR-GETDTABLESIZE SYS,
+   10 SP 0 LDR,  10 0 CMP,  C-CS done BCOND,
+   0 0 1 SUBI,  10 SP 8 LDR,  10 0 CMP,  10 10 0 C-LS CSEL,
+   10 SP 8 STR,
+   top LBL,
+      0 SP 0 LDR,  10 SP 8 LDR,  0 10 CMP,  C-HI done BCOND,
+      NR-CLOSE SYS,  C-CC skip BCOND,
+      0 MACOS-EBADF CMPI,  C-EQ skip BCOND,
+      9 0 MOVN,  9 SP 16 STR,
+   skip LBL,
+      9 SP 0 LDR,  9 9 1 ADDI,  9 SP 0 STR,
+      top B,
+   fail LBL,
+      9 0 MOVN,  9 SP 16 STR,
+   done LBL,
+   0 SP 16 LDR,
+   SP SP MACOS-CLOSE-FRAME ADDI,
+   0 G-PUSH ;
+
+\ close_range takes 32-bit numbers, so a number above the largest becomes ~0U;
+\ it answers 0 when it succeeds, so the failure flag alone gives the answer.
+: BCLOSE-RANGE ( -- )
+   1 G-POP  0 G-POP
+   HB-TARGET-LINUX? IF
+      16 $FFFFFFFF LIT64,  1 16 CMP,  1 1 16 C-LS CSEL,
+      0 16 CMP,  0 0 16 C-LS CSEL,
+      2 0 MOVZ,  NR-CLOSE-RANGE SYS,  0 C-CS CSETM,
+      0 G-PUSH
+      exit
+   THEN
+   HB-TARGET-MACOS? IF
+      MACOS-CLOSE-RANGE
+      exit
+   THEN
+   ENGINE-EMIT:TARGET-UNKNOWN ;
+
 13 constant LINUX-SIGPIPE
 1 constant LINUX-SIG-IGN
 
@@ -3962,6 +4009,7 @@ package ENGINE-EMIT
 
 : EMIT-PROCESS-PRIMS ( -- )
    s" pipe" ['] BPIPE FPRIM-L   s" dup2" ['] BDUP2 FPRIM-L
+   s" close-range" ['] BCLOSE-RANGE FPRIM-L
    s" fcntl" ['] BFCNTL FPRIM-L   s" poll" ['] BPOLL FPRIM
    s" kill" ['] BKILL FPRIM-L
    s" setpgid" ['] BSETPGID FPRIM-L
