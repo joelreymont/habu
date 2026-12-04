@@ -1,8 +1,9 @@
-\ ffi-callback-test.f - C calling back into checked Habu: qsort, bsearch and
-\ pthread_create are the C callers. Each case's facts, with every child's and
-\ the stripped image's exit status and streams, form a transcript written to
-\ build/ffi-callback-transcript.txt, read back and compared whole. A callback
-\ body that defines ends the process; that is a case of its own.
+\ ffi-callback-test.f - C calling back into checked Habu: qsort, bsearch,
+\ pthread_create and libffi's ffi_call are the C callers. Each case's facts,
+\ with every child's and the stripped image's exit status and streams, form a
+\ transcript written to build/ffi-callback-transcript.txt, read back and
+\ compared whole. A callback body that defines ends the process; that is a
+\ case of its own.
 \ Run: bin/hb --load src/lib/ffi-callback-test.f
 require src/lib/test/assert.f
 require src/lib/test/eval.f
@@ -17,6 +18,7 @@ require src/lib/engine-candidate.f
 require src/lib/test/runner.f
 require src/lib/task.f
 require test/ffi-callback-fixture.f
+require test/ffi-callback-wide.f
 require test/decl-diag-capture.f
 require tools/check-verify-core.f       \ LSP-CHECK:VERIFY-BYTES - the declaration's check
 require src/lib/ffi-callback.f
@@ -24,6 +26,7 @@ require src/lib/ffi-abi.f
 
 package FFI-CB-TEST
 using FFI-CB
+using FFI-CB-WIDE
 
 $3000 constant SCRIPT-CAP
 $4000 constant CAP
@@ -45,13 +48,12 @@ variable SUBJECT-U
 variable IMAGE-U
 variable MAIN-THREAD                  \ the thread WHO runs on for the main task
 
-\ With the fixture's eleven callbacks these five make sixteen entries, a
-\ table-size edge.
+\ With the fixture's eleven callbacks these four and WIDE make sixteen
+\ entries, a table-size edge.
 CALLBACK: PAD-A ( -- ) ;CALLBACK
 CALLBACK: PAD-B ( -- ) ;CALLBACK
 CALLBACK: PAD-C ( -- ) ;CALLBACK
 CALLBACK: PAD-D ( -- ) ;CALLBACK
-CALLBACK: PAD-E ( -- ) ;CALLBACK
 
 : SCRIPT$ ( -- str )
    SCRIPT-BUF SCRIPT-U @ >str ;
@@ -204,6 +206,65 @@ CALLBACK: PAD-E ( -- ) ;CALLBACK
    CMP-CALLER UNBIND ;
 
 
+\ ffi_call calls WIDE with WIDE-KINDS$'s 23 arguments, past both register
+\ files on SysV and AAPCS64; on AAPCS64 the str straddles x7 and the stack.
+VERSIONED-LIBRARY ffi 8
+FUNCTION: PREP-CIF ffi_prep_cif ( ^u8 i32 u32 n ^u8 -- i32 ) ;FUNCTION
+FUNCTION: CALL-CIF ffi_call ( ^u8 n ^u8 ^u8 -- ) ;FUNCTION
+
+create WIDE-TYPES WIDE-ARGC cells allot  \ each C argument's ffi_type
+create WIDE-VALS WIDE-ARGC cells allot
+create WIDE-PTRS WIDE-ARGC cells allot   \ each value's address, for ffi_call
+create WIDE-CIF 64 allot                 \ an ffi_cif: 32 bytes
+create WIDE-RESULT 1 cells allot
+variable WIDE-LIB
+
+\ A NUL-ended name's address in libffi.
+: WIDE-SYM ( str -- n ) STR:DATA WIDE-LIB @ swap FFI:DLSYM ;
+
+: WIDE-TYPE ( n -- n ) {: ch:n :}
+   ch [char] n = if s\" ffi_type_sint64\x00" WIDE-SYM exit then
+   ch [char] r = if s\" ffi_type_double\x00" WIDE-SYM exit then
+   ch [char] S = if s\" ffi_type_pointer\x00" WIDE-SYM exit then
+   ch [char] s = if s\" ffi_type_uint64\x00" WIDE-SYM exit then
+   s\" ffi_type_sint32\x00" WIDE-SYM ;
+
+: WIDE-CELL ( ^u8 n -- ^n ) cells + CELL-VIEW ;
+
+: WIDE-FILL ( -- )
+   WIDE-ARGC 0 ?do
+      WIDE-KINDS$ STR:DATA i + c@ {: ch:n :}
+      ch WIDE-TYPE WIDE-TYPES i WIDE-CELL !
+      WIDE-VALS i WIDE-CELL i ch WIDE-VALUE!
+      WIDE-VALS i cells + FFI:>CELL WIDE-PTRS i WIDE-CELL !
+   loop ;
+
+\ FFI_DEFAULT_ABI: FFI_UNIX64 on x86-64, FFI_SYSV on arm64.
+: WIDE-ABI ( -- n ) HB-TARGET-X86-64? if 2 else 1 then ;
+
+\ ffi_prep_cif's status, FFI_OK (0) when the call was made.
+: WIDE-CALL ( -- n )
+   s\" libffi.so.8\x00" STR:DATA FFI:NOW FFI:DLOPEN WIDE-LIB !
+   WIDE-FILL
+   WIDE-CIF WIDE-ABI WIDE-ARGC s\" ffi_type_sint64\x00" WIDE-SYM WIDE-TYPES
+   PREP-CIF {: rc:n :}
+   rc 0 <> if rc exit then
+   WIDE TASK:SELF-CONTEXT ENTRY {: fn:n :}
+   WIDE-CIF fn WIDE-RESULT WIDE-PTRS CALL-CIF
+   WIDE UNBIND
+   0 ;
+
+\ The libffi this case calls is a Linux soname.
+: CASE-WIDE ( -- )
+   HB-TARGET-LINUX? 0= if exit then
+   s" == a callback of 23 C arguments, called through libffi" SAY
+   WIDE-CALL 0=  WIDE-RESULT CELL-VIEW @ WIDE-ANSWER = and
+      s" it answers the sum of its arguments weighed by place" FACT
+   WIDE-N @ 122 = s" an n past the integer registers reads back" FACT
+   WIDE-I32 @ -2 = s" an i32 past them reads back -2" FACT
+   WIDE-R @ 121 = s" an r past the float registers reads back" FACT
+   WIDE-STR @ -1 = s" the str reads back whole" FACT ;
+
 false [if] \ off until dot habu-add-the-checks-a49d054d
 : CASE-ACCESSOR ( -- )
    s" == a frame accessor" SAY
@@ -229,14 +290,6 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
    s" CALLBACK: CBT-X6 ( n -- n ) 0.5 FFALLBACK ;CALLBACK" evaluate-closed ;
 : DECL-VOID-FALLBACK ( -- )
    s" CALLBACK: CBT-X7 ( n -- ) 0 FALLBACK ;CALLBACK" evaluate-closed ;
-: DECL-TOO-MANY-INTS ( -- )
-   HB-TARGET-X86-64? HB-TARGET-WINDOWS? 0= and if
-      s" CALLBACK: CBT-X8 ( n n n n n n n -- ) ;CALLBACK" evaluate-closed
-   else
-      s" CALLBACK: CBT-X8 ( n n n n n n n n n -- ) ;CALLBACK" evaluate-closed
-   then ;
-: DECL-NINE-FLOATS ( -- )
-   s" CALLBACK: CBT-X9 ( r r r r r r r r r -- ) ;CALLBACK" evaluate-closed ;
 : DECL-STRAY-CLOSE ( -- )
    s" ;CALLBACK" evaluate-closed ;
 : DECL-STRAY-FALLBACK ( -- )
@@ -269,16 +322,6 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
    h DECL-DIAG:HAS? and  p DECL-DIAG:HAS? and
    DECL-DIAG:OFF ;
 
-: INT-ARITY$ ( -- str )
-   HB-TARGET-X86-64? HB-TARGET-WINDOWS? 0= and if
-      s" error[E-FFI-ARITY]: a callback takes at most 6 integer arguments"
-   else
-      s" error[E-FFI-ARITY]: a callback takes at most 8 integer arguments"
-   then ;
-
-: ARITY-HELP$ ( -- str )
-   s" = help: pass the rest in memory through a ^u8 argument" ;
-
 : CASE-DECLARATIONS ( -- )
    s" == declarations rejected" SAY
    [: DECL-BAD-TOKEN ;]
@@ -295,12 +338,6 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
    [: DECL-NO-FALLBACK ;] s" E-FFI-SYNTAX" REJECTS? s" a value result with no fallback: E-FFI-SYNTAX" FACT
    [: DECL-WRONG-FALLBACK ;] s" E-FFI-SYNTAX" REJECTS? s" FFALLBACK for an integer result: E-FFI-SYNTAX" FACT
    [: DECL-VOID-FALLBACK ;] s" E-FFI-SYNTAX" REJECTS? s" FALLBACK with no result: E-FFI-SYNTAX" FACT
-   [: DECL-TOO-MANY-INTS ;] INT-ARITY$ ARITY-HELP$ RECORD?
-      s" an integer argument past the registers: E-FFI-ARITY" FACT
-   [: DECL-NINE-FLOATS ;]
-      s" error[E-FFI-ARITY]: a callback takes at most 8 float arguments"
-      ARITY-HELP$ RECORD?
-      s" a ninth float argument: E-FFI-ARITY" FACT
    [: DECL-STRAY-CLOSE ;] s" E-FFI-SYNTAX" REJECTS? s" ;CALLBACK with nothing open: E-FFI-SYNTAX" FACT
    [: DECL-STRAY-FALLBACK ;] s" E-FFI-SYNTAX" REJECTS? s" FALLBACK with nothing open: E-FFI-SYNTAX" FACT
    [: DECL-NESTED ;]
@@ -632,7 +669,14 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
    s" ok   CMP-CALLER's idle row is held BUSY" W
    s" ok   the binding task waits there" W
    s" ok   handed back, the row binds and the task does not throw" W
-   s" ok   and the row is a caller row" W ;
+   s" ok   and the row is a caller row" W
+   HB-TARGET-LINUX? 0= if exit then
+   s" == a callback of 23 C arguments, called through libffi" W
+   s" ok   it answers the sum of its arguments weighed by place" W
+   s" ok   an n past the integer registers reads back" W
+   s" ok   an i32 past them reads back -2" W
+   s" ok   an r past the float registers reads back" W
+   s" ok   the str reads back whole" W ;
 
 false [if] \ off until dot habu-add-the-checks-a49d054d
 : WANT-ACCESSOR ( -- )
@@ -650,8 +694,6 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
    s" ok   a value result with no fallback: E-FFI-SYNTAX" W
    s" ok   FFALLBACK for an integer result: E-FFI-SYNTAX" W
    s" ok   FALLBACK with no result: E-FFI-SYNTAX" W
-   s" ok   an integer argument past the registers: E-FFI-ARITY" W
-   s" ok   a ninth float argument: E-FFI-ARITY" W
    s" ok   ;CALLBACK with nothing open: E-FFI-SYNTAX" W
    s" ok   FALLBACK with nothing open: E-FFI-SYNTAX" W
    s" ok   CALLBACK: inside an open declaration: E-UNCLOSED" W
@@ -766,6 +808,7 @@ public
    CASE-WORKERS
    CASE-CALLER
    CASE-CALLER-HELD
+   CASE-WIDE
    CASE-DECLARATIONS
    CASE-THROWN
    CASE-CAPTURE
@@ -778,6 +821,7 @@ public
    TRANSCRIPT-CASE
    T-REPORT ;
 
+;using
 ;using
 ;package
 

@@ -966,10 +966,14 @@ $10 constant TYPE-CAP
 4 constant WINDOWS-REGS                   \ rcx, rdx, r8, r9
 
 \ An input's kind: a cell, a `^u8`, an `r` or an `f32`.
+public
 0 constant K-VALUE
-1 constant K-POINTER
 2 constant K-FLOAT
+private
+1 constant K-POINTER
 3 constant K-FLOAT32
+
+public
 
 \ An input type's C size in bytes.
 : TYPE-SIZE ( str -- n )
@@ -978,6 +982,8 @@ $10 constant TYPE-CAP
    s s" u16" STR:= if 2 exit then
    s s" u32" STR:= s s" i32" STR:= or s s" f32" STR:= or if 4 exit then
    8 ;
+
+private
 
 0 constant R-NONE
 1 constant R-VALUE
@@ -1434,6 +1440,10 @@ private
    off bytes 8 min ALIGN-UP {: at:n :}
    int flt at bytes + at 1+ negate ;
 
+public
+
+\ Places a scalar input of kind, C size and var past int and flt registers and
+\ off stack bytes, as C places a callback's too; answers them and its place.
 : PLACE-SCALAR ( n n n n n bool -- n n n n )
    {: int:n flt:n off:n kind:n size:n var:bool :}
    size var SLOT-BYTES {: bytes:n :}
@@ -1444,6 +1454,8 @@ private
       int INT-REGS < if int 1+ flt off int exit then
    then
    int flt off bytes SPILL-ARG ;
+
+private
 
 \ Check remaining cells before multiplying a record's width, so a sum of
 \ payloads cannot wrap into a plan that fits.
@@ -1578,9 +1590,14 @@ private
 : FLOAT-INPUTS ( -- n )
    0 ARG-N @ 0 ?do i ARG-KIND@ FLOAT-KIND? if 1+ then loop ;
 
-: WINDOWS-PLACE ( n -- ) {: i:n :}
-   i WINDOWS-REGS < if i else i WINDOWS-REGS - cells 1+ negate then
-   ARG-REG i cells + ! ;
+public
+
+\ Win64's place of the argument at position i.
+: WINDOWS-PLACE ( n -- n )
+   {: i:n :}
+   i WINDOWS-REGS < if i else i WINDOWS-REGS - cells 1+ negate then ;
+
+private
 
 : WINDOWS-PLAN ( -- n n )
    WINDOWS-PROCESS
@@ -1588,7 +1605,7 @@ private
    WINDOWS-RESULT
    FLOAT-INPUTS  C-ARGS WINDOWS-ARG-MAX -  CALL-KIND {: kind:n :}
    kind C-REG = if 0 C-REG exit then
-   C-ARGS 0 ?do i WINDOWS-PLACE loop
+   C-ARGS 0 ?do i WINDOWS-PLACE ARG-REG i cells + ! loop
    C-ARGS WINDOWS-REGS - 0 max  kind ;
 
 \ Answers the stack cells the call takes and the call it rides.

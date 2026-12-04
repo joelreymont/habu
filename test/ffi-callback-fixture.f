@@ -89,15 +89,10 @@ CALLBACK: CMP-VIA ( ^u8 ^u8 -- i32 ) 0 FALLBACK ;CALLBACK
 CALLBACK: CMP-BOOM ( ^u8 ^u8 -- i32 ) 0 FALLBACK ;CALLBACK
 CALLBACK: CMP-UNBIND ( ^u8 ^u8 -- i32 ) 0 FALLBACK ;CALLBACK
 CALLBACK: START ( n -- n ) 0 FALLBACK ;CALLBACK
-\ The longest dispatch a declaration can generate, never called: no C caller
-\ checks i32/u32 narrowing, float arguments, an r result or a full n result.
-: DECLARE-MARSHAL ( -- )
-   HB-TARGET-X86-64? HB-TARGET-WINDOWS? 0= and if
-      s" CALLBACK: MARSHAL ( n i32 u32 ^u8 i32 u32 r r r r r r r r -- r ) 0.5 FFALLBACK ;CALLBACK" evaluate-closed
-   else
-      s" CALLBACK: MARSHAL ( n i32 u32 ^u8 i32 u32 i32 u32 r r r r r r r r -- r ) 0.5 FFALLBACK ;CALLBACK" evaluate-closed
-   then ;
-DECLARE-MARSHAL
+\ A dispatch of every reader and an r result, never called: no C caller
+\ checks u32 or arm64 i32 narrowing, an r result or a full n result.
+CALLBACK: MARSHAL ( n i32 u32 ^u8 i32 u32 i32 u32 r r r r r r r r -- r )
+   0.5 FFALLBACK ;CALLBACK
 CALLBACK: UNSET ( ^u8 ^u8 -- i32 ) 0 FALLBACK ;CALLBACK
 CALLBACK: UNSET-ONE ( ^u8 ^u8 -- i32 ) 1 FALLBACK ;CALLBACK
 CALLBACK: WHO ( ^u8 ^u8 -- i32 ) 0 FALLBACK ;CALLBACK

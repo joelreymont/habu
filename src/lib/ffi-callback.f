@@ -10,11 +10,11 @@
 \                  body under catch and leaves the result for C, or the declared
 \                  fallback after a throw; a body never stored throws
 \                  E-FFI-CALLBACK-STATE.
-\ Arguments are n, i32, u32, r, ^u8 and str (a pointer and a length), in
-\ registers only, at most INT-REGS integer and FLOAT-REGS float ones; on Win64
-\ any number, by position. A result is n, i32, u32, r or none; a value result
-\ needs `n FALLBACK` (r: `r FFALLBACK`), the answer C gets when the body
-\ throws. The throw code is kept for FAULT@ until CLEAR.
+\ Arguments are n, i32, u32, r, ^u8 and str (a pointer and a length), any
+\ number, each where a FUNCTION: call places it: in a register, else in C's
+\ stack; on Win64 by position. A result is n, i32, u32, r or none; a value
+\ result needs `n FALLBACK` (r: `r FFALLBACK`), the answer C gets when the
+\ body throws. The throw code is kept for FAULT@ until CLEAR.
 \ The body may call C again, but a nested call shares the task's FFI scratch,
 \ so a scratch area C reads through a pointer is not safe across it. It may
 \ not UNBIND its own slot, keep a ^u8 argument past its return, or define:
@@ -59,23 +59,16 @@ CAST: ENTRY-XT ( n -- [ -- n ] )
    data-base NCOMP-DISPATCH:CALLBACK-ENTRY-CELL + @
    dup 0= if E-COMP-STATE throw then ENTRY-XT execute ;
 
-8 constant FLOAT-REGS
-
 0 constant R-NONE
 1 constant R-VALUE
 2 constant R-FLOAT
 
-\ Integer argument registers: eight on AAPCS64, six on SysV, four on Win64.
-: INT-REGS ( -- n )
-   HB-TARGET-X86-64? HB-TARGET-WINDOWS? and if 4 exit then
-   HB-TARGET-X86-64? if 6 else 8 then ;
-
-\ Win64 passes argument k in integer register k or xmm k, by its type, so one
-\ position counts both kinds; SysV and AAPCS64 count each kind apart.
+\ Win64 passes argument k < 4 in integer register k or xmm k, by its type, so
+\ one position counts both kinds, and the rest in C's stack by position.
 : POSITIONAL? ( -- bool ) HB-TARGET-X86-64? HB-TARGET-WINDOWS? and ;
 
-\ The marshal frame is C's register file as the engine's thunk parked it, and a
-\ pointer argument is whatever address C passed.
+\ The marshal frame holds C's arguments as the engine's thunk parked them,
+\ and a pointer argument is whatever address C passed.
 CAST: N>CELLS ( n -- ^n )
 CAST: N>FLOATS ( n -- ^r )
 CAST: N>BYTES ( n -- ^u8 )
@@ -146,18 +139,16 @@ CAST: >ENTRY-XT ( n -- [ -- ] )
    old oldcap RETIRE-TABLE ;
 
 \ The live marshal frame of the innermost callback on this region. The frame
-\ words run only inside a callback, on the indexes its declaration admits;
+\ words run only inside a callback, on the places its declaration admits;
 \ nothing checks either.
 : FRAME ( -- n )
    data-base CB-FRAME + @ ;
 
-\ Argument i's cell, off its register file's offset in the frame; on Win64,
-\ argument 4 on is in the caller's stack.
-: ARG-CELL ( n n -- n ) {: i:n off:n :}
-   POSITIONAL? i INT-REGS >= and if
-      FRAME CB-FRAME-STACK + N>CELLS @  i INT-REGS - cells +  exit
-   then
-   FRAME off + i cells + ;
+\ The cell of the argument at place at: register at of the file off bytes into
+\ the frame, or, at negative, byte -1-at of C's stack arguments.
+: ARG-CELL ( n n -- n ) {: at:n off:n :}
+   at 0< if FRAME CB-FRAME-STACK + N>CELLS @  at 1+ negate +  exit then
+   FRAME off + at cells + ;
 
 public
 
@@ -257,7 +248,8 @@ CODEGEN:BUFFER ROW-TEXT              \ the body's row
 5 constant BY-STR                    \ a str's pointer; BY-LEN reads its length
 6 constant BY-LEN
 
-\ The argument reads, in order: each one's reader (BY-*), a byte.
+\ The argument reads, in order: each one's reader (BY-*) and C size, a byte
+\ each.
 CODEGEN:BUFFER READS
 
 variable RES-KIND
@@ -283,14 +275,6 @@ variable OPEN
       FFI:SYNTAX-REJECT
    then
    s ;
-
-: TOO-MANY ( n str -- )
-   {: cap:n k:str :}
-   FFI:ARITY-OPEN
-   s" a callback takes at most " REJECTION:EMIT-STR
-   cap REJECTION:EMIT-U  k REJECTION:EMIT-STR
-   s" pass the rest in memory through a ^u8 argument"
-   FFI:HELP-STOP ;
 
 \ A ':' at either end of the name, with nothing on one side.
 : EDGE-COLON? ( str -- bool ) {: s:str :}
@@ -322,44 +306,29 @@ variable OPEN
    s WORD-NAME CODEGEN:APPEND-STRING
    WORD-NAME CODEGEN:CONTENTS ;
 
-: ARG+ ( n -- ) READS CODEGEN:APPEND-BYTE ;
-: READ-COUNT ( -- n ) READS CODEGEN:CONTENTS STR:LEN ;
-: READ-BY ( n -- n ) READS CODEGEN:CONTENTS STR:DATA + c@ ;
+: ARG+ ( n str -- )
+   {: by:n s:str :}
+   by READS CODEGEN:APPEND-BYTE
+   s FFI:TYPE-SIZE READS CODEGEN:APPEND-BYTE ;
+: READ-COUNT ( -- n ) READS CODEGEN:CONTENTS STR:LEN 2 / ;
+: READ-BYTE ( n -- n ) READS CODEGEN:CONTENTS STR:DATA + c@ ;
+: READ-BY ( n -- n ) 2 * READ-BYTE ;
+: READ-SIZE ( n -- n ) 2 * 1+ READ-BYTE ;
 
-\ The index ARG@ or FARG@ reads the next integer or float argument at, after i
-\ integer and f float ones.
-: INT-AT ( n n -- n ) {: i:n f:n :} POSITIONAL? if i f + else i then ;
-: FLOAT-AT ( n n -- n ) {: i:n f:n :} POSITIONAL? if i f + else f then ;
-
-\ Whether n arguments of one kind fill a register file of cap; none on Win64.
-: FULL? ( n n -- bool ) >= POSITIONAL? 0= and ;
-
-\ One integer argument read by reader BY. The input words carry two counts on
-\ the stack: the integer, then the float arguments read so far.
-: INT+ ( n n n -- n n )
-   {: i:n f:n by:n :}
-   i INT-REGS FULL? if INT-REGS s"  integer arguments" TOO-MANY then
-   by ARG+
-   i 1 + f ;
-
-: IN-TOKEN ( n n str -- n n )
-   {: i:n f:n s:str :}
-   s s" n" STR:= if i f BY-N INT+ exit then
-   s s" i32" STR:= if i f BY-I32 INT+ exit then
-   s s" u32" STR:= if i f BY-U32 INT+ exit then
-   s s" str" STR:= if i f BY-STR INT+ BY-LEN INT+ exit then
+: IN-TOKEN ( str -- )
+   {: s:str :}
+   s s" n" STR:= if BY-N s ARG+ exit then
+   s s" i32" STR:= if BY-I32 s ARG+ exit then
+   s s" u32" STR:= if BY-U32 s ARG+ exit then
+   s s" str" STR:= if BY-STR s ARG+ BY-LEN s ARG+ exit then
    s STR:DATA s STR:LEN 1 min >str s" ^" STR:= if
       s s" ^u8" STR:= 0= if
          s" expected u8 after ^, found " s STR:DATA 1 + s STR:LEN 1 - >str
          s" a pointer argument is ^u8" TOKEN-REJECT
       then
-      i f BY-PTR INT+ exit
+      BY-PTR s ARG+ exit
    then
-   s s" r" STR:= if
-      f FLOAT-REGS FULL? if FLOAT-REGS s"  float arguments" TOO-MANY then
-      BY-R ARG+
-      i f 1 + exit
-   then
+   s s" r" STR:= if BY-R s ARG+ exit then
    s" unknown argument type " s
    s" an argument is n, i32, u32, r, str or ^u8" TOKEN-REJECT ;
 
@@ -379,15 +348,15 @@ variable OPEN
    TOKEN-REJECT ;
 
 \ One input token: true at the -- that ends the inputs.
-: INPUT? ( n n [ -- str ] -- n n bool )
-   TOK@ {: i:n f:n s:str :}
-   s s" --" STR:= if i f true exit then
+: INPUT? ( [ -- str ] -- bool )
+   TOK@ {: s:str :}
+   s s" --" STR:= if true exit then
    s s" )" STR:= if
       s" expected '--' before ')'"
       s" write the effect as ( in -- out )"
       FFI:SYNTAX-REJECT
    then
-   i f s IN-TOKEN false ;
+   s IN-TOKEN false ;
 
 \ One output token: true at the ) that ends the effect.
 : OUTPUT? ( [ -- str ] -- bool )
@@ -400,8 +369,12 @@ variable OPEN
    then
    s OUT-TOKEN false ;
 
-: INPUTS ( [ -- str ] -- ) {: src :} 0 0 begin src INPUT? until 2drop ;
-: OUTPUTS ( [ -- str ] -- ) {: src :} begin src OUTPUT? until ;
+: INPUTS ( [ -- str ] -- )
+   {: src :}
+   begin src INPUT? until ;
+: OUTPUTS ( [ -- str ] -- )
+   {: src :}
+   begin src OUTPUT? until ;
 
 : NEXT-SLOT ( -- n )
    SLOTS @ {: k:n :}
@@ -410,18 +383,33 @@ variable OPEN
    1 SLOTS +!
    k ;
 
-\ Compiles the read of the next argument by reader BY, after i integer and f
-\ float ones.
-: READ-ITEMS ( n n n -- n n ) {: i:n f:n by:n :}
-   by BY-R = if  i f FLOAT-AT literal  postpone FARG@  i f 1 + exit  then
-   i f INT-AT literal
+: BY-KIND ( n -- n ) BY-R = if FFI:K-FLOAT exit then FFI:K-VALUE ;
+
+\ Places the argument reader by reads after i integer, f float and off stack
+\ bytes as C does; answers the three past it and its place.
+: PLACE ( n n n n n -- n n n n )
+   {: i:n f:n off:n by:n size:n :}
+   POSITIONAL? if
+      i f + FFI:WINDOWS-PLACE {: at:n :}
+      by BY-R = if i f 1+ off at exit then
+      i 1+ f off at exit
+   then
+   i f off  by BY-KIND  size  false FFI:PLACE-SCALAR ;
+
+\ Compiles the read of the next argument by reader by, of C size size, after i
+\ integer and f float ones and off bytes of C's stack.
+: READ-ITEMS ( n n n n n -- n n n )
+   {: i:n f:n off:n by:n size:n :}
+   i f off by size PLACE {: ni:n nf:n noff:n at:n :}
+   at literal
+   by BY-R = if postpone FARG@ then
    by BY-N = if postpone ARG@ then
    by BY-I32 = if postpone I32-ARG@ then
    by BY-U32 = if postpone U32-ARG@ then
    by BY-PTR = if postpone PTR-ARG@ then
    by BY-STR = if postpone PTR-ARG@ then
    by BY-LEN = if postpone ARG@  postpone >str then
-   i 1 + f ;
+   ni nf noff ;
 
 : STORE-ITEM ( -- )
    RES-KIND @ R-VALUE = if postpone RESULT! exit then
@@ -432,7 +420,8 @@ variable OPEN
    LATEST XREF-START >ENTRY-XT ;
 
 \ The type of the argument reader BY (BY-*) hands the body.
-: ARG-TYPE$ ( n -- str ) {: by:n :}
+: ARG-TYPE$ ( n -- str )
+   {: by:n :}
    by BY-PTR = if s" ^u8" exit then
    by BY-STR = if s" str" exit then
    by BY-LEN = if s" " exit then
@@ -497,7 +486,7 @@ variable OPEN
    P-DISPATCH OPEN-PRODUCT
    s" [:" EFFECT:KEYWORD
    body compile,  postpone BODY-CHECK
-   0 0 READ-COUNT 0 ?do i READ-BY READ-ITEMS loop 2drop
+   0 0 0 READ-COUNT 0 ?do i READ-BY i READ-SIZE READ-ITEMS loop drop 2drop
    body compile,  postpone @  postpone execute
    STORE-ITEM
    s" ;]" EFFECT:KEYWORD

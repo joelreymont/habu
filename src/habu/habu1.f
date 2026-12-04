@@ -2146,20 +2146,18 @@ private
 : BWRITE-ENTRY ( -- ) 9 0 MOVZ,  9 G-PUSH ;
 : BCLOSE-ENTRY ( -- ) 9 0 MOVZ,  9 G-PUSH ;
 
-\ The thunk's frame on C's stack: C's callee-saved set at [sp..$A0), the
-\ marshal frame CB-FRAME names (x0..x7, then d0..d7 from CB-FRAME-FLOATS),
-\ and the thunk's own state. Checked code may hold state in x21..x25 and
-\ x29, so everything the thunk needs after its BLR is on this frame,
-\ never in a register.
+\ The thunk's frame: C's callee-saved set, the marshal frame and all the thunk
+\ needs after its BLR, since checked code may use x21..x25 and x29.
 $A0 constant CBT-MARSHAL
 CBT-MARSHAL CB-FRAME-FLOATS + constant CBT-FLOATS
-$120 constant CBT-ROW                   \ the slot row's address
-$128 constant CBT-REGION                \ the region the row named
-$130 constant CBT-ROW-CLAIM             \ 0 none, 1 the row, 2 a caller count
-$138 constant CBT-OWNER-CLAIM           \ 1 when this entry claimed CB-OWNER
-$140 constant CBT-OUTER                 \ the CB-FRAME this entry replaced
-$148 constant CBT-SLOT
-$150 constant CBT-BYTES
+CBT-MARSHAL CB-FRAME-STACK + constant CBT-STACK
+$128 constant CBT-ROW                   \ the slot row's address
+$130 constant CBT-REGION                \ the region the row named
+$138 constant CBT-ROW-CLAIM             \ 0 none, 1 the row, 2 a caller count
+$140 constant CBT-OWNER-CLAIM           \ 1 when this entry claimed CB-OWNER
+$148 constant CBT-OUTER                 \ the CB-FRAME this entry replaced
+$150 constant CBT-SLOT
+$160 constant CBT-BYTES                 \ sp stays 16-byte aligned
 $50 constant CBT-FP                     \ C's x29
 $58 constant CBT-LR                     \ C's x30
 
@@ -2212,6 +2210,7 @@ $58 constant CBT-LR                     \ C's x30
    29 SP CBT-FP ADDI,                                  \ previous FP/LR form the C frame
    8 0 do i SP CBT-MARSHAL i cells + STR, loop
    8 0 do i SP CBT-FLOATS i cells + ENC-STRD EMITW loop
+   10 SP CBT-BYTES ADDI,  10 SP CBT-STACK STR,
    9 SP CBT-SLOT STR,
    10 DATA-VA VA>N LIT64,                              \ x10 = the main region
    11 CB-ROWS MOVZ,  11 10 11 ADD,  11 11 LDAR,

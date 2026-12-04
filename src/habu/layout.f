@@ -426,7 +426,7 @@ $4338 constant CB-TLS-KEY
 \ CB-FRAME's marshal frame: C's integer argument registers, then its float ones
 \ from here; a result goes in the first slot of either, and C gets both.
 $40 constant CB-FRAME-FLOATS
-\ On Win64, the address of argument 4, C's first stack argument.
+\ The address of C's first stack argument, which every thunk stores.
 $80 constant CB-FRAME-STACK
 \ Dict-name hash index: twice DICT-CAP u32 slots; live keys fill half at most.
 \ HIDX-MIX spreads one name's sequential wids, which a bare XOR packs in a run.

@@ -968,18 +968,18 @@ private
    entry X64CODE:LBL,  TASK-ENTRY,
    done X64CODE:LBL, ;
 
-\ A C entry saves SysV's six integer and eight vector argument registers in
-\ the marshal band, then keeps only stack-resident state across checked code.
-\ SAVE-VM, covers exactly the six SysV callee-saved registers used by the VM.
+\ A C entry saves the marshal band, then keeps only stack-resident state across
+\ checked code; SAVE-VM, saves the six SysV callee-saved registers the VM uses.
 0 constant CBT-INTEGER
 $40 constant CBT-FLOATS
-$80 constant CBT-SLOT
-$88 constant CBT-ROW
-$90 constant CBT-REGION
-$98 constant CBT-ROW-CLAIM
-$A0 constant CBT-OWNER-CLAIM
-$A8 constant CBT-OUTER
-$B0 constant CBT-SELF
+CB-FRAME-STACK constant CBT-STACK
+$88 constant CBT-SLOT
+$90 constant CBT-ROW
+$98 constant CBT-REGION
+$A0 constant CBT-ROW-CLAIM
+$A8 constant CBT-OWNER-CLAIM
+$B0 constant CBT-OUTER
+$B8 constant CBT-SELF
 $C8 constant CBT-BYTES              \ entry rsp becomes 16-byte aligned
 CBT-BYTES 6 cells + constant CBT-LR  \ above the six saved VM registers
 16 constant CBT-STUB-BYTES
@@ -1040,6 +1040,9 @@ CBT-BYTES 6 cells + constant CBT-LR  \ above the six saved VM registers
    X64ASM:R9 X64ASM:RSP CBT-INTEGER 5 CELL * + X64ASM:MEM-OFF X64CODE:ASM-SINK X64ASM:ENC-MOV-MR
    VEC-REGS 0 ?do  i X64ASM:>XMM X64ASM:RSP CBT-FLOATS i CELL * + X64ASM:MEM-OFF
       X64CODE:ASM-SINK X64ASM:ENC-MOVSD-MR  loop
+   \ C's stack arguments start past its return address.
+   X64ASM:RAX X64ASM:RSP CBT-LR CELL + X64ASM:MEM-OFF X64CODE:ASM-SINK X64ASM:ENC-LEA
+   X64ASM:RAX X64ASM:RSP CBT-STACK X64ASM:MEM-OFF X64CODE:ASM-SINK X64ASM:ENC-MOV-MR
    X64ASM:R10 X64ASM:RSP CBT-SLOT X64ASM:MEM-OFF X64CODE:ASM-SINK X64ASM:ENC-MOV-MR
    X64BOOT:CB-SELF,
    X64ASM:RAX X64ASM:RSP CBT-SELF X64ASM:MEM-OFF X64CODE:ASM-SINK X64ASM:ENC-MOV-MR

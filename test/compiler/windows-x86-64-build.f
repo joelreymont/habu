@@ -11,9 +11,10 @@
 \ FUNCTION: under PROCESS-SYMBOLS is no Windows call and FFI:PROCESS-HANDLE is
 \ not defined there: each is rejected. Each rejection is its own build, because
 \ a build stops at its first. The program cut at its headers' page is rejected
-\ by the size report as an extent past the file's end. The Windows engine
-\ cross-builds and links, and each kernel row the program keeps is as long in
-\ its map as in the engine's.
+\ by the size report as an extent past the file's end.
+\ src/lib/ffi-callback-win-test.f builds. The Windows engine cross-builds and
+\ links, and each kernel row the program keeps is as long in its map as in the
+\ engine's.
 require src/core/exit-status.f
 require src/lib/test/assert.f
 require src/lib/string.f
@@ -213,6 +214,11 @@ IMAGE-CAP BUFFER: IMAGE
    s" a program calling a primitive the Windows kernel lacks finds no such word" T-LABEL
    s" error[E-UNDEFINED]: cannot find word `thread-self`" REJECTED ;
 
+\ A Windows test program, built here and run on Windows by hand.
+: CALLBACK-TEST ( CMD:command -- CMD:command )
+   s" callback.exe" EXE!
+   HB-BUILD s" src/lib/ffi-callback-win-test.f" CMD:ARG+ OUTCOME BUILT ;
+
 : ENGINE ( CMD:command -- CMD:command )
    s" hb.exe" EXE!
    HB-BUILD s" --engine" CMD:ARG+ OUTCOME BUILT ;
@@ -280,8 +286,8 @@ variable ROW-SEEN
    KERNEL-ROWS @ 0 > TTRUE ;
 
 : CHECK ( -- )
-   [: SAME-BUILDS HEADER CUT VERSIONED REJECTIONS NO-PROCESS-HANDLE UNPROVIDED ENGINE
-      KERNEL-LENS ;]
+   [: SAME-BUILDS HEADER CUT VERSIONED REJECTIONS NO-PROCESS-HANDLE UNPROVIDED
+      CALLBACK-TEST ENGINE KERNEL-LENS ;]
    CMD:WITH-COMMAND ;
 
 public
