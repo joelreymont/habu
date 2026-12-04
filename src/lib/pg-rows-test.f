@@ -1185,6 +1185,75 @@ $110000 constant JSON-LONG        \ the long jsonb's x's: over 1 MB, so pieces s
    [: json swap BIN-ROUND-TRIP ;] WITH-BYTES ;
 
 
+2 constant WHOLE-FIELDS           \ copy_whole's columns
+64 constant WHOLE-ROWS
+$9000 constant WHOLE-TEXT         \ row 0's text: 64 rows are over 2 MB
+$200000 constant TWO-PIECES       \ two of PG:COPY-IN's 1 MB pieces
+
+
+: WHOLE-IN$ ( -- str )
+   s" copy copy_whole from stdin (format binary)" ;
+
+: WHOLE-COUNT$ ( -- str )
+   s" select count(*) from copy_whole" ;
+
+
+\ Row's text: WHOLE-TEXT + row bytes, each the letter row picks.
+: WHOLE-TEXT$ ( ^VEC:vector<u8> n -- str ) {: t row:n :}
+   t 0 VEC:RESIZE
+   row 26 mod $61 + {: ch:n :}
+   t WHOLE-TEXT row + VEC:EXTEND SPAN:$ {: s:str :}
+   s STR:LEN 0 ?do ch s STR:DATA i + c! loop
+   s ;
+
+\ Tuples grow by a byte each, so the pieces end inside tuples.
+: WHOLE-TUPLE ( ^VEC:vector<u8> ^VEC:vector<u8> n -- ) {: v t row:n :}
+   v WHOLE-FIELDS PG:COPY-TUPLE
+   v row PG:COPY-INT8+
+   v t row WHOLE-TEXT$ PG:COPY-BYTES+ ;
+
+: WHOLE-ENCODE ( ^VEC:vector<u8> ^VEC:vector<u8> -- ) {: v t :}
+   v PG:COPY-HEADER
+   WHOLE-ROWS 0 do v t i WHOLE-TUPLE loop
+   v PG:COPY-TRAILER ;
+
+
+: SEE-WHOLE ( ^VEC:vector<u8> PG:result -- PG:result )
+   swap {: t :}
+   PG:ROWS COUNT>N WHOLE-ROWS T=
+   WHOLE-ROWS 0 do
+      i 0 PG:AT-INT i T=
+      i 1 PG:AT$ t i WHOLE-TEXT$ T$=
+   loop ;
+
+
+: WHOLE-EMPTY ( ^VEC:vector<u8> -- ) {: v :}
+   s" binary COPY data of no tuple held whole writes no row" T-LABEL
+   v PG:COPY-HEADER
+   v PG:COPY-TRAILER
+   CONN @ WHOLE-IN$ v VEC:BYTES PG:COPY-IN
+   WHOLE-COUNT$ COUNT-OF 0 T= ;
+
+
+: WHOLE-ROUND-TRIP ( ^VEC:vector<u8> ^VEC:vector<u8> -- ) {: v t :}
+   s" binary COPY data held whole, over two pieces, reads back row for row" T-LABEL
+   v 0 VEC:RESIZE
+   v t WHOLE-ENCODE
+   v VEC:COUNT TWO-PIECES > TTRUE
+   CONN @ WHOLE-IN$ v VEC:BYTES PG:COPY-IN
+   CONN @ PG:PARAMS
+   t CONN @ s" select n, t from copy_whole order by n" [: SEE-WHOLE ;] PG:QUERY ;
+
+
+: WHOLE-CASES ( ^VEC:vector<u8> ^VEC:vector<u8> -- ) {: v t :}
+   s" create temp table copy_whole (n int8, t text)" RUN
+   v WHOLE-EMPTY
+   v t WHOLE-ROUND-TRIP ;
+
+: WHOLE-COPY ( ^VEC:vector<u8> -- ) {: v :}
+   [: v swap WHOLE-CASES ;] WITH-BYTES ;
+
+
 : COPY-CASES ( -- )
    [: CSV-CASES ;] WITH-BYTES
    FAILED-COPY-CASES
@@ -1193,7 +1262,8 @@ $110000 constant JSON-LONG        \ the long jsonb's x's: over 1 MB, so pieces s
    HALT-CASES
    MISFIT-CASES
    BIG-CASES
-   [: BIN-JSON ;] WITH-BYTES ;
+   [: BIN-JSON ;] WITH-BYTES
+   [: WHOLE-COPY ;] WITH-BYTES ;
 
 
 : SESSION ( -- )

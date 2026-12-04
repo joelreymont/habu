@@ -660,6 +660,7 @@ FSM:DEFINE COPY-EXCHANGE ( ^copy ) copy-state copy-event
    c handle PGRES-COPY-IN s OPEN-COPY
    c [: c body ASK-PIECE ;] RUN-TURNS ;
 
+
 public
 
 
@@ -678,6 +679,36 @@ public
 : WITH-COPY-IN ( connection str [ -- str bool ] -- )
    {: handle:connection s:str body :}
    [type] copy [: handle s body RUN-COPY-IN ;] MEM:WITH-RECORD ;
+
+
+private
+
+\ The most COPY-IN sends in one piece: each piece is one PQputCopyData
+\ call, so this bounds what libpq buffers at once.
+1048576 constant PIECE-MAX          \ 1 MB
+
+\ The data's next piece from the offset the cell holds, moving it past
+\ the piece; false once every byte is sent.
+: NEXT-PIECE ( str ^n -- str bool ) {: data:str at:^ :}
+   at @ {: from:n :}
+   data STR:LEN from - PIECE-MAX min {: len:n :}
+   from len + at !
+   data from len STR:SLICE  len 0 > ;
+
+: SEND-PIECES ( ^n connection str str -- )
+   {: at:^ handle:connection s:str data:str :}
+   handle s [: data at NEXT-PIECE ;] WITH-COPY-IN ;
+
+public
+
+
+\ COPY-IN sends data held whole as the copy's, through WITH-COPY-IN in
+\ pieces of at most PIECE-MAX bytes, which need not end at a row; empty
+\ data sends no piece. It answers nothing: a copy writes every row it is
+\ sent or none.
+: COPY-IN ( connection str str -- )
+   {: handle:connection s:str data:str :}
+   [type] n [: handle s data SEND-PIECES ;] MEM:WITH-RECORD ;
 
 
 private
@@ -712,7 +743,8 @@ public
 \ order, then COPY-TRAILER. Each word appends to the caller's vector, and each
 \ field is the binary form of its column's type, network order. The caller
 \ answers the vector's bytes to WITH-COPY-IN in pieces of any size, which
-\ need not end at a tuple, emptying it (VEC:RESIZE to 0) between pieces.
+\ need not end at a tuple, emptying it (VEC:RESIZE to 0) between pieces, or
+\ gives them to COPY-IN once they are whole.
 : COPY-HEADER ( ^VEC:vector<u8> -- ) {: v :}
    S\" PGCOPY\n\xFF\r\n\x00" v VEC:APPEND
    v 0 INT32+                     \ flags: no OIDs
