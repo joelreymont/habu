@@ -19,6 +19,7 @@ require src/lib/log.f
 require src/lib/memory.f
 require src/lib/span.f
 require src/lib/task.f
+require src/lib/adt/nullable.f
 require src/lib/aio.f
 require src/lib/utf8-scalar.f
 require src/lib/base64.f
@@ -42,9 +43,11 @@ NEWTYPE socket
 \ message as one str, its bytes BORROWED until the handler returns; and
 \ last, once, that the socket has closed, unless a STOP passes its bound
 \ first (STOP), with its status: the close frame's, 1005 when it carried
-\ none, 1006 when the stream ended without one (section 7.1.5). A handler
-\ runs on the task of the connection that ACCEPTed the socket and may block:
-\ each of the socket's calls waits for the one before. Its throw is one LOG
+\ none, 1006 when the stream ended without one (section 7.1.5). Once the
+\ connection's task ends, as HTTP:STOP ends it, the socket is lost and its
+\ handler told nothing more. A handler runs on the task of the connection
+\ that ACCEPTed the socket and may block: each of the socket's calls waits
+\ for the one before. Its throw is one LOG
 \ line, tag ws, `socket <handle> failed, throw <code> <name>: <text>`, name
 \ and text when the code is declared, and a throw on `opened` or a message
 \ also closes the socket under 1011. A peer that
@@ -121,7 +124,8 @@ SCRATCH-VARIABLE CAP                        \ START's limit: the slots the table
 \ message's bytes in the slot's one MESSAGE-MAX buffer. Inputs: read (task: a
 \ whole message), finish (task: the phase closed, no call out), taken and
 \ ended (the socket's task: a call starts; it ends, ok or failed), dropped
-\ (STOP gives up on a queued call) and left (the task has left).
+\ (STOP gives up on a queued call), left (the task has left) and abandoned
+\ (the socket's task ends while the slot is its own: the socket is lost).
 \   free     ACCEPT    opening, `opened` queued before the task sees the slot
 \                      (OPEN-CALL)
 \   opening  taken     the row queued -> running
@@ -133,15 +137,19 @@ SCRATCH-VARIABLE CAP                        \ START's limit: the slots the table
 \   taking   ended     the row free; failed shuts under 1011; with the task
 \                      left: closed, free (LEFT-OFF)
 \   taking   dropped   closed, free, since the task has left
-\   taking   finish    closing, `closed` queued (FINISH)
+\   taking   finish    closing, `closed` queued (FINISH); with the socket's
+\                      task ended, free
 \   taking   left      with the row free: closed, free (CLEANUP); else the
 \                      call's end or STOP's drop retires the slot
 \   closing  taken     the row queued -> running
 \   closing  ended     free
 \   closing  dropped   free
+\   any      abandoned a queued `closed` dropped: free; a queued `opened`
+\                      or message dropped: taking, the row free; with the
+\                      task left: closed, free (LEFT-OFF)
 \ No other pairing arrives. A queue wakes the socket's task under the same
-\ LOCK hold, and the task ends only once it finds its slot retired there, so
-\ no wake reaches a task that has ended.
+\ LOCK hold, and the task, as it ends, names itself no more in a slot still
+\ its own under LOCK (ABANDON), so no wake reaches a task that has ended.
 0 constant DELIVERY-FREE
 1 constant DELIVERY-OPENING
 2 constant DELIVERY-TAKING
@@ -215,7 +223,7 @@ DYNAMIC-BUFFER LINK TCP4:connection
 \ ends.
 DYNAMIC-BUFFER HANDLER [ socket n message -- ]
 DYNAMIC-BUFFER HANDLER-ARG n          \ the value ACCEPT was given, passed to every call
-DYNAMIC-BUFFER RUNNER ^n              \ the socket's task, which runs its calls
+DYNAMIC-BUFFER RUNNER nullable<n>     \ the socket's task; none once it has ended
 DYNAMIC-BUFFER REGION SPAN:span<u8>
 DYNAMIC-BUFFER IN SPAN:span<u8>       \ bytes read and not yet parsed
 DYNAMIC-BUFFER IN-AT n
@@ -681,12 +689,6 @@ LOCK TASK:FACILITY-INIT
    idx IN @ DROP-SPAN idx IN ! ;
 
 
-: RETIRE ( n -- )
-   LOCK TASK:GET
-   VACATE
-   LOCK TASK:RELEASE ;
-
-
 : CLOSE-SHUT ( n n -- bool ) {: h:n code:n :}
    h CURRENT? 0= if false exit then
    h >SLOT code PHASE-CLOSING SHUT ;
@@ -780,16 +782,21 @@ LOCK TASK:FACILITY-INIT
    ROW-QUEUED idx ROW-STATE ! ;
 
 
-\ Under LOCK: the row queued, and the socket's task woken to run it.
-: QUEUE-CALL ( n message -- ) {: idx:n msg :}
-   idx msg QUEUE-ROW
-   idx RUNNER @ TASK:WAKE ;
+\ Under LOCK: the row queued, and the socket's task woken to run it; false,
+\ with nothing queued, once that task has ended (ABANDON).
+: QUEUE-CALL ( n message -- bool ) {: idx:n msg :}
+   idx RUNNER @
+   MATCH nullable
+      none OF false ENDOF
+      some OF idx msg QUEUE-ROW TASK:WAKE true ENDOF
+   ;MATCH ;
 
 
-\ Under LOCK: `closed`, with the socket's status, is queued.
+\ Under LOCK: `closed`, with the socket's status, is queued, or the slot
+\ retired once the socket's task has ended.
 : TAKE-CLOSED ( n -- ) {: idx:n :}
    idx idx STATUS @ WS-MESSAGE:CLOSED QUEUE-CALL
-   DELIVERY-CLOSING idx DELIVERY ! ;
+   if DELIVERY-CLOSING idx DELIVERY ! else idx VACATE then ;
 
 
 \ The phase is closed. Only once the slot is taking with no call out, which
@@ -936,7 +943,7 @@ LOCK TASK:FACILITY-INIT
    0 idx MSG-U !
    0 idx MSG-WIRE !
    LOCK TASK:GET
-   idx msg QUEUE-CALL
+   idx msg QUEUE-CALL drop
    UNLOCK ;
 
 
@@ -1236,11 +1243,18 @@ ENUM course
    LOCK TASK:RELEASE ;
 
 
-\ The slot holds a socket and no handler call.
-: UNCALLED? ( n -- bool ) {: idx:n :}
-   LOCK TASK:GET
-   idx PHASE-SET? idx READING? and
-   UNLOCK ;
+\ Under LOCK: a slot that holds a socket and no handler call is closed and
+\ retired, and its task, waiting for a call, is woken to find it retired.
+: DISCARD ( n -- ) {: idx:n :}
+   idx PHASE-SET? idx READING? and 0= if exit then
+   idx RUNNER @ {: runner :}
+   idx LINK @ TCP4:CLOSE drop
+   idx VACATE
+   runner
+   MATCH nullable
+      none OF ENDOF
+      some OF TASK:WAKE ENDOF
+   ;MATCH ;
 
 
 \ LEFT is set first, so an ACCEPT has either published its socket for this
@@ -1256,10 +1270,8 @@ ENUM course
    1 LEFT !
    LOCK TASK:RELEASE
    CAP @ 0 ?do
-      i UNCALLED? if
-         i LINK @ TCP4:CLOSE drop
-         i RETIRE
-      then
+      LOCK TASK:GET
+      i [: DISCARD ;] [: UNLOCK ;] finally
    loop
    0 STOPPER @ TASK:WAKE ;
 
@@ -1401,7 +1413,7 @@ ENUM course
 
 
 \ A mapping that fails throws with the ones before it in the slot, for
-\ RETIRE to give back.
+\ GIVE-BACK to give back.
 : FILL ( n -- ) {: idx:n :}
    REGION-BYTES NEW-SPAN idx REGION !
    TX-CAP NEW-SPAN idx OUT !
@@ -1474,20 +1486,48 @@ ENUM turn
    idx HANDLER @ idx HANDLER-ARG @ idx ROW-MSG @ construct turn call ;
 
 
-\ The socket's task, the connection's once its route handler has returned:
-\ it runs the socket's calls in order and ends once its slot is retired,
-\ after `closed`. A wake comes with each call queued, and the turn is read
-\ again after every wait, so none is lost.
-: SOCKET-TASK ( n -- ) {: h:n :}
+\ The socket's calls in order until its slot is retired, after `closed`, or
+\ until it would wait once the server is stopping. A wake comes with each
+\ call queued, and the turn is read again after every wait, so none is lost.
+: TURNS ( n -- ) {: h:n :}
    begin
       LOCK TASK:GET
       h [: NEXT-TURN ;] [: UNLOCK ;] finally
       MATCH turn
          retired OF exit ENDOF
          call OF h RUN-CALL ENDOF
-         idle OF TASK:WAIT 0 TASK:HALT-UNWIND ENDOF
+         idle OF
+            HTTP:STOPPING? if exit then
+            TASK:WAIT 0 TASK:HALT-UNWIND
+         ENDOF
       ;MATCH
    again ;
+
+
+\ Under LOCK, as the socket's task ends: a slot still its own names no task
+\ from here on, so no wake reaches it. Its socket is lost, as a peer's loss
+\ loses it, and a call still queued dropped, as DROP-QUEUED drops one; WS's
+\ task, poked, closes it and retires the slot, or, once that task has left,
+\ the slot is retired here (LEFT-OFF).
+: ABANDON ( n -- ) {: h:n :}
+   h CURRENT? 0= if exit then
+   h >SLOT {: idx:n :}
+   NULLABLE:NONE idx RUNNER !
+   idx LIVE? if idx LOST then
+   idx ROW-STATE @ ROW-FREE <> if idx false CALL-ENDED exit then
+   LEFT @ 0 <> if idx LEFT-OFF then ;
+
+
+: LOCKED-ABANDON ( n -- ) {: h:n :}
+   LOCK TASK:GET
+   h [: ABANDON ;] [: UNLOCK ;] finally
+   POKE ;
+
+
+\ The socket's task, the connection's once its route handler has returned,
+\ gives its slot up however it ends, HTTP:STOP included.
+: SOCKET-TASK ( n -- ) {: h:n :}
+   [: h TURNS ;] [: h LOCKED-ABANDON ;] finally ;
 
 
 \ Under LOCK, connection taken: `opened` is queued, for the calling task to
@@ -1495,7 +1535,7 @@ ENUM turn
 : OPEN-CALL ( [ socket n message -- ] n n -- ) {: q arg:n idx:n :}
    q idx HANDLER !
    arg idx HANDLER-ARG !
-   TASK:SELF idx RUNNER !
+   TASK:SELF NULLABLE:SOME idx RUNNER !
    idx WS-MESSAGE:OPENED QUEUE-ROW
    DELIVERY-OPENING idx DELIVERY ! ;
 
@@ -1704,8 +1744,7 @@ public
 \ closes the socket and retires its slot, telling the handler nothing more,
 \ and START is E-WS-STATE until it has. A call still queued then is dropped
 \ and never runs (DROP-QUEUED). Called inside a handler call, STOP waits out
-\ its bound for that call, then returns. The calls run on HTTP's connection
-\ tasks, so WS stops before HTTP does. A handshake inside ACCEPT is answered
+\ its bound for that call, then returns. A handshake inside ACCEPT is answered
 \ 503 and STOP waits for it, however long its task takes to get there. Outside a run or while START still starts it,
 \ while another STOP runs, or on WS's own task, it is E-WS-STATE.
 : STOP ( -- )
@@ -1732,8 +1771,10 @@ public
 \ carries the socket; WS's task answers 101, and once the route handler has
 \ returned, this connection's task calls the handler with the socket, n and
 \ `opened`, then every message and, once, `closed`, short of a STOP that
-\ passes its bound (STOP), each call with n, so whatever the handler does for
-\ `opened`, such as recording the socket under n, precedes every message. A peer gone without a close is found by ping (config). A handshake
+\ passes its bound or this task's end (message), each call with n, so
+\ whatever the handler does for `opened`, such as recording the socket under
+\ n, precedes every message. A peer gone without a close is found by ping
+\ (config). A handshake
 \ that does not pass is answered 400, or 426 naming version 13, and one past
 \ the config's sockets, or while WS is stopping, 503, through the response
 \ once the route handler returns, and `rejected` carries that status: no

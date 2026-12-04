@@ -52,6 +52,10 @@ package WS
    LOCK TASK:GET
    GEN-MASK idx GEN !
    LOCK TASK:RELEASE ;
+\ WS's task halted, as STOP's kill halts it past its deadline; a stop's
+\ sockets give up before that deadline, so only this leaves one idle.
+: WS-TEST:HALT-TASK ( -- )
+   WS-TASK TASK:HALT ;
 : WS-TEST:LEFT ( -- n )
    LOCK TASK:GET
    LEFT @
@@ -61,6 +65,12 @@ package WS
    SOCKET>N >SLOT {: idx:n :}
    LOCK TASK:GET
    idx ROW-STATE @ ROW-FREE <> bool>n
+   LOCK TASK:RELEASE ;
+\ 1 while the handle names its slot's socket, else 0.
+: WS-TEST:CURRENT ( socket -- n )
+   SOCKET>N {: h:n :}
+   LOCK TASK:GET
+   h CURRENT? bool>n
    LOCK TASK:RELEASE ;
 \ The bytes the socket's slot has queued and not yet written.
 : WS-TEST:QUEUED ( socket -- n )
@@ -215,6 +225,8 @@ variable HOLDING                  \ the handlers of `hold` waiting on UNHELD
 variable CLOSE-SAW                \ HOLDING as the last `closed` handler found it
 variable PROBING                  \ set while the handler of `brief` sends its probes
 variable PROBE-END                \ what the probe that ended them threw
+variable TASKS-ENDED              \ connection tasks COUNT-EXIT counted out since a case cleared it
+variable LATE-READY               \ set once the route of `late` has accepted and waits on LATE-GO
 variable ERR-U
 variable ERR-WANT-U
 create STRAY-BUF PATH-CAP allot
@@ -229,6 +241,7 @@ TASK:SEMAPHORE ACCEPTED           \ the route has kept its outcome
 variable ROUTE-CODE               \ what the route threw before it posted ACCEPTED
 TASK:SEMAPHORE UNHELD             \ lets the handler of `hold` return
 TASK:SEMAPHORE RELEASED           \ lets the handler of `wait` return
+TASK:SEMAPHORE LATE-GO            \ lets the route of `late` return
 TASK:MIN-STACK TASK:TASK STOP-TASK \ runs WS:STOP while this task answers a close
 
 : SIZED ( n -- ^WS:config )
@@ -619,7 +632,7 @@ TASK:MIN-STACK TASK:TASK STOP-TASK \ runs WS:STOP while this task answers a clos
    at HEAD-FROM FIRST-LINE ;
 
 \ The head without its CRs, a Request-Id value written <id>: the id names the
-\ worker that read the handshake.
+\ connection's task that read the handshake.
 : LOG-HEAD ( -- )
    ID-AT {: at:n :}
    at 0 < if HEAD$ LOG-BYTES exit then
@@ -811,6 +824,25 @@ TASK:MIN-STACK TASK:TASK STOP-TASK \ runs WS:STOP while this task answers a clos
 : STALLED ( HTTP:request HTTP:response -- )
    [: 2dup [: NOTE ;] 0 [: STALL ;] WS-TEST:ACCEPT-STALLED KEEP ;] ROUTED ;
 
+\ The calling task, a connection's, counts itself into TASKS-ENDED as it
+\ ends.
+: COUNT-EXIT ( -- )
+   [: 1 TASKS-ENDED atomic-add drop ;] TASK:SELF TASK:AT-EXIT ;
+
+: COUNTED ( HTTP:request HTTP:response -- )
+   COUNT-EXIT OPEN ;
+
+: LATE-ACCEPT ( HTTP:request HTTP:response -- HTTP:request HTTP:response )
+   2dup [: RECORD ;] 7 WS:ACCEPT KEEP
+   1 LATE-READY atomic!
+   LATE-GO TASK:WAIT-SEM ;
+
+\ The route accepts and returns only once the case lets it, so the socket's
+\ `opened` stays queued until then.
+: LATE ( HTTP:request HTTP:response -- )
+   COUNT-EXIT
+   [: LATE-ACCEPT ;] ROUTED ;
+
 : PLAIN ( HTTP:request HTTP:response -- ) {: asked:HTTP:request answer:HTTP:response :}
    answer 200 HTTP:STATUS!
    answer s" plain" HTTP:BODY! ;
@@ -822,6 +854,8 @@ TASK:MIN-STACK TASK:TASK STOP-TASK \ runs WS:STOP while this task answers a clos
    s" GET" s" /twice" [: TWICE ;] HTTP:ROUTE
    s" GET" s" /seven" [: SEVEN ;] HTTP:ROUTE
    s" GET" s" /stall" [: STALLED ;] HTTP:ROUTE
+   s" GET" s" /counted" [: COUNTED ;] HTTP:ROUTE
+   s" GET" s" /late" [: LATE ;] HTTP:ROUTE
    s" GET" s" /plain" [: PLAIN ;] HTTP:ROUTE ;
 
 
@@ -1864,6 +1898,74 @@ TASK:MIN-STACK TASK:TASK STOP-TASK \ runs WS:STOP while this task answers a clos
    WS:STOP ;
 
 
+\ WS's task ending under an idle socket retires the socket's slot and wakes
+\ its task, which ends at once, its handler untold, while the server serves
+\ on. A stop then finds WS's task gone.
+: TASK-END-CASE ( -- )
+   s" WS's task ended under an idle socket" SECTION
+   0 TASKS-ENDED atomic!
+   CLOSED-N atomic@ {: told:n :}
+   2 SIZED WS:START
+   s" /counted" UPGRADE OPENED drop {: conn:TCP4:connection :}
+   WS-TEST:HALT-TASK
+   conn ENDS
+   s" the idle socket's task ended, its handler untold" T-LABEL
+   [: TASKS-ENDED atomic@ ;] AWAITED 1 T=
+   CLOSED-N atomic@ told T=
+   WS:STOP ;
+
+\ A stop whose deadline passes while a socket's `opened` is queued, its
+\ route not yet returned, drops that call (DROP-QUEUED): it never runs, the
+\ slot is retired, and the task ends once the route returns.
+: DROPPED-CALL-CASE ( -- )
+   s" a stop that drops a queued call" SECTION
+   0 TASKS-ENDED atomic!
+   0 CALL-N atomic!
+   0 LATE-READY atomic!
+   2 SIZED WS:START
+   s" GET" s" /late" REQ-START GOOD-LINES S\" \r\n" REQ+
+   DIAL {: conn:TCP4:connection :}
+   conn REQ$ SEND-RAW
+   [: LATE-READY atomic@ ;] AWAITED drop
+   mono-ns {: began:n :}
+   WS:STOP
+   mono-ns began - STOP-BOUND-MS GRACE-MS + NS-PER-MS * < TTRUE
+   s" the queued call dropped and its slot retired" T-LABEL
+   0 HELD @ WS-TEST:CURRENT 0 T=
+   LATE-GO TASK:SIGNAL-SEM
+   AWAIT-ROUTE
+   conn READ-HEAD
+   HEAD$ s" HTTP/1.1 101 " STR:STARTS-WITH? TTRUE
+   conn HEAR 1001 GOT-CLOSE
+   conn ENDS
+   s" the socket's task ended, its call never run" T-LABEL
+   [: TASKS-ENDED atomic@ ;] AWAITED 1 T=
+   CALL-N atomic@ 0 T= ;
+
+\ The server's stop while WS runs ends an open socket's task at the stop,
+\ unkilled; it loses the socket, its handler untold: WS:STOP then finds it
+\ closed, sends no 1001 and has nothing to wait for. The server starts
+\ again after it.
+: HTTP-STOP-CASE ( -- )
+   s" the server's stop under an open socket" SECTION
+   0 TASKS-ENDED atomic!
+   CLOSED-N atomic@ {: told:n :}
+   2 SIZED WS:START
+   s" /counted" UPGRADE OPENED drop {: conn:TCP4:connection :}
+   HTTP:STOP
+   s" the socket's task ended at the stop, unkilled" T-LABEL
+   HTTP:KILLED-TASKS 0 T=
+   mono-ns {: began:n :}
+   WS:STOP
+   s" WS:STOP had no socket to wait for" T-LABEL
+   mono-ns began - IDLE-STOP-MS NS-PER-MS * < TTRUE
+   conn ENDS
+   s" the socket's task ended, its handler untold" T-LABEL
+   TASKS-ENDED atomic@ 1 T=
+   CLOSED-N atomic@ told T=
+   SERVER-CONFIG HTTP:START ;
+
+
 : WANT$ ( -- str )
    WANT-BUF WANT-U @ SPAN:TAKE SPAN:$ ;
 
@@ -2160,6 +2262,13 @@ TASK:MIN-STACK TASK:TASK STOP-TASK \ runs WS:STOP while this task answers a clos
    s" == a stop while a handler call runs briefly" W
    s" > text 5 6272696566" W
    s" < close 2 03e9" W
+   s" < end of stream" W
+   s" == WS's task ended under an idle socket" W
+   s" < end of stream" W
+   s" == a stop that drops a queued call" W
+   s" < close 2 03e9" W
+   s" < end of stream" W
+   s" == the server's stop under an open socket" W
    s" < end of stream" W ;
 
 : SCRIPT-PATH$ ( -- str )
@@ -2215,6 +2324,7 @@ public
    0 ACCEPTED TASK:SEMAPHORE-INIT
    0 UNHELD TASK:SEMAPHORE-INIT
    0 RELEASED TASK:SEMAPHORE-INIT
+   0 LATE-GO TASK:SEMAPHORE-INIT
    INSTALL-ROUTES
    SERVER-CONFIG HTTP:START
    CROWD SIZED WS:START
@@ -2224,12 +2334,14 @@ public
    SHRINK-CASE STRAGGLER-CASE STOP-TWICE-CASE START-RACE-CASE HANDLER-STOP-CASE
    BLOCKED-STOP-CASE BRIEF-STOP-CASE
    WRAP-CASE
+   TASK-END-CASE DROPPED-CALL-CASE HTTP-STOP-CASE
    HTTP:STOP
    s" every handler returned" T-LABEL
    HTTP:KILLED-TASKS 0 T=
    ACCEPTED TASK:SEMAPHORE-DESTROY
    UNHELD TASK:SEMAPHORE-DESTROY
    RELEASED TASK:SEMAPHORE-DESTROY
+   LATE-GO TASK:SEMAPHORE-DESTROY
    TRANSCRIPT-CASE ;
 
 ;package
