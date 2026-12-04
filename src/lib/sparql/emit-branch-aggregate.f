@@ -119,9 +119,9 @@ STRUCTURE keyed DERIVE addr
 : +KEY-GROUP ( ^plan ^rel ^binding ^binding -- )
    {: plan keys:^ k:^ g:^ :}
    k BINDING-KEY @ {: ky:^ :} k BINDING-ALIAS @ {: alias:str :}
-   keys ky alias +KEY-COL
+   plan keys ky alias +KEY-COL
    plan NEW-SQL {: probe:^ :}
-   probe ky alias +LOOKUP-SQL
+   plan probe ky alias +LOOKUP-SQL
    plan WORK-AL [type] binding ALLOC:NEW {: p:^ :}
    p k BINDING-VAR @ k BINDING-SHAPE @ probe s" " SET-BINDING
    g BINDING-SPREAD @ NULL-PTR <> if plan p g KEY-PARTS exit then
@@ -138,7 +138,7 @@ STRUCTURE keyed DERIVE addr
       keys s" ," +SEP
       gs i VEC:AT {: g:^ :} b g BRANCH-KEY {: k:^ :}
       by-key k KEY-GROUPS? and if plan keys k g +KEY-GROUP
-      else keys k +PART-VALUES then
+      else plan keys k +PART-VALUES then
    loop ;
 
 \ Branch b with GROUP_CONCAT's columns, and gb, read for its bindings; keys
@@ -155,7 +155,7 @@ STRUCTURE keyed DERIVE addr
    u RELATION-JOINED? gb RELATION-JOINED!
    plan query u gb keys KEYS-OF
    state state query QUERY-AGGREGATES CONCATS-IN? if
-      keys gb +KEY-COLUMNS
+      plan keys gb +KEY-COLUMNS
    else plan keys b gb by-key +BRANCH-KEYS then u gb ;
 
 \ Whether branch b binds g's variable to a constant.

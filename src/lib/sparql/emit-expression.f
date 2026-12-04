@@ -553,7 +553,7 @@ defer VALUE-AT ( ^plan n ^form -- ^binding )
    plan s" (" SQL+
    sp PART-COUNT 0 ?do
       i 0<> if plan s"  OR " SQL+ then
-      plan PLAN-OUT @ sp i PART-AT sp SPREAD-ALIAS @ +PART-UNDER
+      plan plan PLAN-OUT @ sp i PART-AT sp SPREAD-ALIAS @ +PART-UNDER
       plan s"  IS NOT NULL" SQL+
    loop plan s" )" SQL+ ;
 
@@ -1656,7 +1656,8 @@ defer VALUE-AT ( ^plan n ^form -- ^binding )
    sp NULL-PTR <> if
       r 0< if
          sp TERM-PART? if
-            plan PLAN-OUT @ sp LAST-PART sp SPREAD-ALIAS @ +PART-UNDER
+            plan plan PLAN-OUT @ sp LAST-PART sp SPREAD-ALIAS @
+            +PART-UNDER
          else plan s" NULL::jsonb" SQL+ then exit
       then
       plan r sp ROOT-COLUMNS {: v:^ :}

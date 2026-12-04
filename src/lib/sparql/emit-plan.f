@@ -427,6 +427,24 @@ STRUCTURE type-match DERIVE addr
    FIELD node n
 ;STRUCTURE
 
+\ A column of a rows read, its place its position in the chain from 1, and the
+\ column first written after it there.
+STRUCTURE read-column DERIVE addr
+   FIELD next ^read-column
+   FIELD name str
+;STRUCTURE
+
+\ A read of a source with `rows`: its alias's number and the columns written
+\ under that alias, each once, in first-written order.
+STRUCTURE rows-read DERIVE addr
+   FIELD next ^rows-read  \ the plan's rows read made before it
+   FIELD number n
+   FIELD first ^read-column
+   FIELD last ^read-column
+   \ The columns as its FROM item lists them, a lasting rel.
+   FIELD list ^rel
+;STRUCTURE
+
 \ An expression is written to out and reads the bindings in scope and the
 \ aggregates.
 STRUCTURE plan DERIVE addr
@@ -439,6 +457,7 @@ STRUCTURE plan DERIVE addr
    FIELD arguments ^segs<n>
    FIELD texted ^segs<argument>  \ the parameters with a text
    FIELD strings interns  \ the string parameters' numbers by text
+   FIELD rows-reads ^rows-read  \ the newest rows read, NULL-PTR before one
    \ 4 B per node PARSE made, two u16, each 0 for none and below 65,536 in
    \ 16,384 characters: its term's parameter number, its kept place and 1.
    FIELD numbers ^u8

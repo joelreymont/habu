@@ -144,11 +144,11 @@ private
    where plan k KEY-SET @ node KEYS-AMONG +ESCAPED
    where s" '::" +SQL where plan k KEY-SET@ KEY-SET-TYPE @ +SQL ;
 
-\ Appends `<alias>.<col> = ANY(<keys>)`, `= (<keys>)[1]` for one key so the
-\ planner folds it to a constant; answers the column it matches.
+\ Appends key k's column under alias `= ANY(<keys>)`, `= (<keys>)[1]` for one
+\ key so the planner folds it to a constant; answers the column it matches.
 : +KEY-MATCH ( ^plan n ^key str ^rel -- ^rel )
    {: plan node:n k:^ alias:str where:^ :}
-   plan NEW-SQL {: col:^ :} col k alias +KEY-COL where col +REL
+   plan NEW-SQL {: col:^ :} plan col k alias +KEY-COL where col +REL
    plan k KEY-SET @ node KEYS-AMONG ONE-ELEMENT?
    {: one:bool :}
    where one if s"  = (" else s"  = ANY(" then +SQL
@@ -188,7 +188,7 @@ private
       plan TREE each NODE-B@
    repeat drop {: count:n :}
    count 0= if v s" false" +SQL exit then
-   v key alias +KEY-COL
+   plan v key alias +KEY-COL
    v count 1 = if s"  = (E'{" else s"  = ANY(E'{" then +SQL
    v keys +REL v s" }'::" +SQL
    v plan key KEY-SET@ KEY-SET-TYPE @ +SQL
@@ -202,7 +202,7 @@ private
    list 0= if exit then
    sl SLOT-KIND {: shape:n t:str :}
    plan shape SHAPE@ SHAPE-IN @ {: f:str :}
-   where s" (" +SQL where sl alias j +SLOT-SQL where s"  IN (" +SQL
+   where s" (" +SQL plan where sl alias j +SLOT-SQL where s"  IN (" +SQL
    list begin dup 0<> while
       {: each:n :}
       plan where f plan TREE each NODE-A@ +CALL-TERM
@@ -216,7 +216,7 @@ private
    sl SLOT-DIGEST {: d:str :}
    d STR:LEN 0= if exit then
    where s"  AND " +SQL where d +SQL where s" (" +SQL
-   where sl alias NULL-PTR +SLOT-SQL where s" ) = " +SQL where d +SQL
+   plan where sl alias NULL-PTR +SLOT-SQL where s" ) = " +SQL where d +SQL
    where s" (" +SQL plan where f node +CALL-TERM where s" )" +SQL ;
 
 \ The column slot's `present` column under the alias, NULL-PTR for none.
@@ -224,7 +224,7 @@ private
    {: plan sl alias:str :}
    sl SLOT-PRESENT {: pc:str :}
    pc STR:LEN 0= if NULL-PTR exit then
-   plan NEW-SQL {: v:^ :} v alias +SQL v s" ." +SQL v pc +SQL v ;
+   plan NEW-SQL {: v:^ :} plan v alias pc +COL v ;
 
 \ Appends to where that the column slot under the alias holds a value: its
 \ `present` column, else the column IS NOT NULL.
@@ -232,7 +232,7 @@ private
    {: plan sl alias:str where:^ :}
    plan sl alias PRESENT-SQL {: p:^ :}
    p NULL-PTR <> if where p +REL exit then
-   where sl alias NULL-PTR +SLOT-SQL where s"  IS NOT NULL" +SQL ;
+   plan where sl alias NULL-PTR +SLOT-SQL where s"  IS NOT NULL" +SQL ;
 
 \ Marks the column slot's column sql under the alias to test in where.
 : +SLOT-NEED ( ^plan ^clause slot str ^rel -- )
@@ -280,8 +280,8 @@ private
    {: plan pred:n obj:n k:^ sl r:^ alias:str v:^ :}
    sl SLOT-KIND drop {: shape:n :}
    r PAIR-CALL @ {: f:str :}
-   v f +SQL v s" (" +SQL v k alias +KEY-COL
-   v s" , " +SQL v sl alias NULL-PTR +SLOT-SQL
+   v f +SQL v s" (" +SQL plan v k alias +KEY-COL
+   v s" , " +SQL plan v sl alias NULL-PTR +SLOT-SQL
    v s" ) = ANY(" +SQL v f +SQL v s" (" +SQL
    plan pred k v +KEY-ARRAY v s" , " +SQL
    plan v plan shape SHAPE@ SHAPE-IN @ obj +CALL-TERM v s" ))" +SQL ;
@@ -292,7 +292,7 @@ private
    {: plan triple:n k:^ sl alias:str where:^ :}
    plan TREE {: state :}
    plan NEW-SQL {: v:^ :} plan NEW-SQL {: x:^ :}
-   x k alias +KEY-COL
+   plan x k alias +KEY-COL
    sl SLOT-PAIR MATCH nullable
       none OF ENDOF
       some OF {: r:^ :}
@@ -423,8 +423,8 @@ STRUCTURE reader DERIVE addr
       plan recs i VEC:AT @ k RECORD-SLOT {: sl :}
       form 0< if
          v plan plan recs i k SLOT-SHAPE SHAPE@ SHAPE-OUT @ +SQL
-         v s" (" +SQL v sl alias NULL-PTR +SLOT-SQL v s" )" +SQL
-      else v sl alias NULL-PTR +SLOT-SQL then
+         v s" (" +SQL plan v sl alias NULL-PTR +SLOT-SQL v s" )" +SQL
+      else plan v sl alias NULL-PTR +SLOT-SQL then
    loop v s" )" +SQL form v ;
 
 \ Appends to where what one column slot needs for the node: not null for
@@ -567,12 +567,34 @@ STRUCTURE reader DERIVE addr
       else plan rd i alias j occs where +PART-SQL then
    loop plan rd alias where +TYPE-MATCHES ;
 
-: +FROM ( ^relation str str -- )
-   {: r:^ item:str alias:str :}
+\ r's FROM, joined for one more item; the item is r's table where it is the
+\ first.
+: JOIN-FROM ( ^relation str -- ^rel )
+   {: r:^ item:str :}
    r RELATION-FROM @ {: from:^ :}
    from EMPTY? if item r RELATION-TABLE ! then
-   r s"  CROSS JOIN " +JOIN
+   r s"  CROSS JOIN " +JOIN from ;
+
+: +FROM ( ^relation str str -- )
+   {: r:^ item:str alias:str :}
+   r item JOIN-FROM {: from:^ :}
    from item +TEXT from s"  AS " +TEXT from alias +TEXT ;
+
+\ +FROM of the source's `from`, scoped, else `unscoped`; under a rows read's
+\ alias, F through the read's list, the item staying r's table.
+: +READ-FROM ( ^plan ^relation ^source bool str -- )
+   {: plan r:^ src:^ scoped:bool alias:str :}
+   src SOURCE-ORIGIN @ {: o:^ :}
+   scoped if o ORIGIN-FROM @ else o ORIGIN-UNSCOPED @ then {: item:str :}
+   plan alias ROWS-READ-OF {: rd:^ :}
+   rd NULL-PTR = if r item alias +FROM exit then
+   r item JOIN-FROM {: from:^ :}
+   from s" (SELECT " +SQL from rd ROWS-READ-LIST @ END-OPEN
+   from s" FROM " +SQL from o ORIGIN-ROWS @ +TEXT
+   from s"  AS u WHERE u." +SQL from o ORIGIN-WHERE @ +TEXT
+   o ORIGIN-SCOPE @ {: d:str :}
+   scoped d STR:LEN 0<> and if from s"  AND u." +SQL from d +TEXT then
+   from s" ) AS " +SQL from alias +TEXT ;
 
 \ Whether the reader's records read part k from one slot.
 : ONE-SLOT? ( ^plan ^reader n -- bool ) SLOTS-AT LEN 1 = ;
@@ -688,17 +710,19 @@ STRUCTURE reader DERIVE addr
    plan TREE dup rd READER-TRIPLE @ 0 PART VARIABLE? if false exit then
    plan rd COLUMN-SUBJECT? ;
 
-\ Adds to where that `from` holds the triple's constant subject, which
-\ gives d to F's rows of that subject where c is true.
+\ For a source with `rows` and `scope`, adds to where that F where c and d
+\ are true holds the triple's constant subject, which gives d to its rows.
 : +SUBJECT-EXISTS ( ^plan n ^source ^clause -- )
    {: plan triple:n src:^ where:^ :}
    plan TREE triple 0 PART {: node:n :}
    src SOURCE-S @ @ {: sl :}
    plan sl SLOT-KIND drop SHAPE@ SHAPE-IN @ {: f:str :}
+   src SOURCE-ORIGIN @ {: o:^ :}
    plan NEW-SQL {: v:^ :}
-   v s" EXISTS (SELECT FROM " +SQL
-   v src SOURCE-ORIGIN @ ORIGIN-FROM @ +TEXT
-   v s"  AS x WHERE " +TEXT v sl s" x" NULL-PTR +SLOT-SQL v s"  = " +SQL
+   v s" EXISTS (SELECT FROM " +SQL v o ORIGIN-ROWS @ +TEXT
+   v s"  AS x WHERE x." +SQL v o ORIGIN-WHERE @ +TEXT
+   v s"  AND x." +SQL v o ORIGIN-SCOPE @ +TEXT v s"  AND " +SQL
+   plan v sl s" x" NULL-PTR +SLOT-SQL v s"  = " +SQL
    plan v f node +CALL-TERM v s" )" +SQL plan where v +CONDITION ;
 
 \ Adds to where, unless NULL-PTR, the triple's KEYED-IN-SLOT key match under
@@ -750,21 +774,20 @@ STRUCTURE reader DERIVE addr
    r RELATION-WHERE @ {: where:^ :}
    plan rs 0 VEC:AT @ READER-RECS @ 0 VEC:AT @ SOURCE@ {: src:^ :}
    src SOURCE-ORIGIN @ ORIGIN-UNSCOPED @ {: wide:str :}
-   src SOURCE-ORIGIN @ ORIGIN-FROM @ {: own:str :}
-   wide STR:LEN 0= if r own alias +FROM exit then
+   wide STR:LEN 0= if plan r src true alias +READ-FROM exit then
    plan rs wide SCOPE-READERS {: ss:^ :}
    plan ss [: PINS-KEY? ;] FIRST-READER NULL-PTR <> if
-      r wide alias +FROM exit
+      plan r src false alias +READ-FROM exit
    then
    plan ss [: KEYED-IN-SLOT drop -1 > ;] FIRST-READER {: kr:^ :}
    kr NULL-PTR <> if
-      r wide alias +FROM
+      plan r src false alias +READ-FROM
       plan kr alias j where +SLOT-IN exit
    then
-   held if r wide alias +FROM exit then
+   held if plan r src false alias +READ-FROM exit then
    plan ss [: PINS-SUBJECT? ;] FIRST-READER {: sr:^ :}
-   sr NULL-PTR = if r own alias +FROM exit then
-   r wide alias +FROM
+   sr NULL-PTR = if plan r src true alias +READ-FROM exit then
+   plan r src false alias +READ-FROM
    plan sr READER-TRIPLE @ src where +SUBJECT-EXISTS ;
 
 \ Whether two nodes are one variable, or constants that are one term.
@@ -1010,7 +1033,8 @@ STRUCTURE reader DERIVE addr
       plan rd row SUBJECT-ROW-ALIAS @ j occs where 1 SLOTS-SQL occs exit
    then
    plan plan triple 0 OCCURRENCES NEW-BINDINGS {: occs:^ :}
-   plan NEXT-ALIAS {: alias:str :}
+   plan plan rd READER-RECS @ 0 VEC:AT @ SOURCE@ NEXT-READ-ALIAS
+   {: alias:str :}
    plan rd alias group KEEP-ROW {: row:^ :}
    plan items at to rd group SCOPED-SUBJECT? {: held:bool :}
    plan items at to rd group READERS {: rs:^ :}

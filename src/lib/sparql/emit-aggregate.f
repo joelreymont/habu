@@ -272,14 +272,14 @@ private
 
 : +STRING-KEY ( ^plan ^rel ^spread-part str -- )
    {: plan v:^ p:^ alias:str :}
-   v s" ROW(7,NULL," +SQL v p alias +PART-UNDER
+   v s" ROW(7,NULL," +SQL plan v p alias +PART-UNDER
    v s" ,lower((" +SQL plan v p alias s" xml:lang" +PART-FIELD
    v s\" ) COLLATE \"C\")," +SQL plan v p alias s" datatype" +PART-FIELD
    v s" )::sparql.order_key" +SQL ;
 
 : +LITERAL-KEY ( ^plan ^rel ^spread-part str str str -- )
    {: plan v:^ p:^ alias:str head:str tail:str :}
-   v s" ROW(" +SQL v head +SQL v p alias +PART-UNDER v tail +SQL
+   v s" ROW(" +SQL v head +SQL plan v p alias +PART-UNDER v tail +SQL
    v s" ," +SQL plan v p alias s" value" +PART-FIELD
    v s" ,NULL," +SQL plan v p alias s" datatype" +PART-FIELD
    v s" )::sparql.order_key" +SQL ;
@@ -301,7 +301,8 @@ private
 
 : +PART-WHEN ( ^plan ^rel ^spread-part str -- )
    {: plan v:^ p:^ alias:str :}
-   v s"  WHEN " +SQL v p alias +PART-UNDER v s"  IS NOT NULL THEN " +SQL
+   v s"  WHEN " +SQL plan v p alias +PART-UNDER
+   v s"  IS NOT NULL THEN " +SQL
    plan v p alias +PART-KEY ;
 
 : +SPREAD-KEY ( ^plan ^rel ^spread -- )
@@ -665,11 +666,11 @@ private
    from s" (" +TEXT plan from r g keys having +GROUPED-SELECT
    plan from g CLOSE-GROUPS ;
 
-: +KEY-COLUMNS ( ^rel ^relation -- )
-   {: keys:^ g:^ :}
+: +KEY-COLUMNS ( ^plan ^rel ^relation -- )
+   {: plan keys:^ g:^ :}
    g RELATION-BINDINGS @ {: gs:^ :}
    gs VEC:COUNT 0 ?do
-      keys s" ," +SEP keys gs i VEC:AT +PART-VALUES
+      keys s" ," +SEP plan keys gs i VEC:AT +PART-VALUES
    loop ;
 
 \ Whether a call of the list is a GROUP_CONCAT.
@@ -780,7 +781,7 @@ private
    plan TREE {: state :}
    state query QUERY-AGGREGATES {: calls:n :}
    plan NEW-RELATION {: g:^ :} plan NEW-SQL {: parts:^ :}
-   plan query s g parts KEYS-OF parts g +KEY-COLUMNS
+   plan query s g parts KEYS-OF plan parts g +KEY-COLUMNS
    plan calls NEW-SEEN {: seen:^ :}
    calls begin dup 0<> while
       {: list:n :} state list NODE-A@ {: call:n :}
@@ -823,7 +824,7 @@ private
    {: plan query:n r:^ g:^ keys:^ :}
    plan NEW-CLAUSE {: having:^ :}
    plan query g having HAVING-SQL
-   keys g +KEY-COLUMNS
+   plan keys g +KEY-COLUMNS
    plan TREE query GROUP-BY-NODE 0<> keys EMPTY? and if
       plan having plan TEXTS s" count(*)>0" TEXT-REL +CONDITION
    then

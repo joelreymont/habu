@@ -1184,12 +1184,12 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" {'head':{'vars':['s','o']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:40'},'o':{'type':'uri','value':'urn:test:41'}},{'s':{'type':'uri','value':'urn:test:42'},'o':{'type':'uri','value':'urn:test:43'}}]}}"
    SCOPED
    s" SELECT ?p ?o WHERE { t:40 ?p ?o }"
-   s" WHERE u.ok) AS u WHERE EXISTS (SELECT FROM (SELECT * FROM (SELECT *, true AS ok, true AS scope FROM sparql_test.fact "
+   s" WHERE u.ok) AS u WHERE EXISTS (SELECT FROM (SELECT *, true AS ok, true AS scope FROM sparql_test.fact UNION ALL VALUES (99,72,720,40,NULL::bigint,12,true,false)) AS x WHERE x.ok AND x.scope AND "
    s" WHERE u.ok AND u.scope) AS u"
    s" {'head':{'vars':['p','o']},'results':{'bindings':[{'p':{'type':'uri','value':'http://www.w3.org/2000/01/rdf-schema#label'},'o':{'type':'literal','value':'b'}},{'p':{'type':'uri','value':'http://www.w3.org/1999/02/22-rdf-syntax-ns#type'},'o':{'type':'uri','value':'urn:test:12'}},{'p':{'type':'uri','value':'urn:test:70'},'o':{'type':'uri','value':'urn:test:41'}},{'p':{'type':'uri','value':'urn:test:80'},'o':{'type':'uri','value':'urn:test:1'}}]}}"
    SCOPED
    s" SELECT ?p ?o WHERE { t:99 ?p ?o }"
-   s" WHERE u.ok) AS u WHERE EXISTS (SELECT FROM (SELECT * FROM (SELECT *, true AS ok, true AS scope FROM sparql_test.fact "
+   s" WHERE u.ok) AS u WHERE EXISTS (SELECT FROM (SELECT *, true AS ok, true AS scope FROM sparql_test.fact UNION ALL VALUES (99,72,720,40,NULL::bigint,12,true,false)) AS x WHERE x.ok AND x.scope AND "
    s" WHERE u.ok AND u.scope) AS u"
    s" {'head':{'vars':['p','o']},'results':{'bindings':[]}}"
    SCOPED

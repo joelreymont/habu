@@ -31,7 +31,7 @@ private
 \ A leaf of the slot under the alias, its `lookup` read through j.
 : SLOT-SQL ( ^plan slot str ^joins -- ^rel )
    {: plan sl alias:str j:^ :}
-   plan NEW-SQL {: v:^ :} v sl alias j +SLOT-SQL v ;
+   plan NEW-SQL {: v:^ :} plan v sl alias j +SLOT-SQL v ;
 
 \ Whether the store's text t is the constant's.
 : TERM-SAME? ( ^plan n str -- bool )

@@ -148,7 +148,45 @@ private
 : ALIAS-AT ( ^plan n -- str )
    {: plan k:n :} plan TREE s" t" k FMT:INT$ JOIN$ ;
 
+\ K of an alias `tK`, -1 for any other.
+: ALIAS-NUMBER ( str -- n )
+   {: alias:str :}
+   alias STR:LEN 2 < if -1 exit then
+   alias STR:DATA c@ [char] t <> if -1 exit then
+   alias 1 alias STR:LEN 1- STR:SLICE {: k:str :}
+   k STR:DIGITS? 0= if -1 exit then
+   k STR:>NUMBER? MATCH option
+      none OF -1 ENDOF
+      some OF ENDOF
+   ;MATCH ;
+
 : NEXT-ALIAS ( ^plan -- str ) dup 1 TAKE-ALIASES ALIAS-AT ;
+
+\ The next alias, for a read of the source, and its rows read where the
+\ source has `rows`, in the statement's allocator: no region's end frees it.
+: NEXT-READ-ALIAS ( ^plan ^source -- str )
+   {: plan src:^ :}
+   plan 1 TAKE-ALIASES {: k:n :} plan k ALIAS-AT {: alias:str :}
+   src SOURCE-ORIGIN @ ORIGIN-ROWS @ STR:LEN 0= if alias exit then
+   plan PLAN-STATEMENT @ {: ts:^ :}
+   ts TEXTS-AL @ [type] rows-read ALLOC:NEW {: r:^ :}
+   plan PLAN-ROWS-READS @ r ROWS-READ-NEXT !  k r ROWS-READ-NUMBER !
+   NULL-PTR r ROWS-READ-FIRST !  NULL-PTR r ROWS-READ-LAST !
+   ts NEW-REL r ROWS-READ-LIST !
+   r plan PLAN-ROWS-READS ! alias ;
+
+\ The rows read record of the alias, NULL-PTR where it has none; aliases
+\ are taken by rising number, so the plan's list runs by falling number.
+: ROWS-READ-OF ( ^plan str -- ^rows-read )
+   {: plan alias:str :}
+   alias ALIAS-NUMBER {: k:n :}
+   k 0< if NULL-PTR exit then
+   plan PLAN-ROWS-READS @
+   begin dup NULL-PTR <> if dup ROWS-READ-NUMBER @ k > else false then while
+      ROWS-READ-NEXT @
+   repeat
+   dup NULL-PTR = if exit then
+   dup ROWS-READ-NUMBER @ k = if exit then drop NULL-PTR ;
 
 : LEN ( ^VEC:vector<t> -- n )
    dup NULL-PTR = if drop 0 exit then VEC:COUNT ;
@@ -449,18 +487,36 @@ private
       term OF {: t:str :} KNOWN t ENDOF
    ;MATCH ;
 
-: +KEY-COL ( ^rel ^key str -- )
-   {: where:^ k:^ alias:str :}
-   where alias +SQL where s" ." +SQL where k KEY-COL @ +SQL ;
+\ Appends `alias.col`, or `alias.c<n>` under a rows read's alias, n col's place,
+\ exact whatever the store's spelling; col must live as long as the plan.
+: +COL ( ^plan ^rel str str -- )
+   {: plan v:^ alias:str col:str :}
+   plan alias ROWS-READ-OF {: r:^ :}
+   v alias +SQL v s" ." +SQL
+   r NULL-PTR = if v col +SQL exit then
+   1 r ROWS-READ-FIRST @ begin dup NULL-PTR <> while
+      dup READ-COLUMN-NAME @ col STR:= if drop v s" c" +SQL v swap +INT exit then
+      READ-COLUMN-NEXT @ swap 1+ swap
+   repeat drop {: n:n :}
+   plan PLAN-STATEMENT @ TEXTS-AL @ [type] read-column ALLOC:NEW {: c:^ :}
+   NULL-PTR c READ-COLUMN-NEXT !  col c READ-COLUMN-NAME !
+   r ROWS-READ-LAST @ {: last:^ :}
+   last NULL-PTR = if c r ROWS-READ-FIRST ! else c last READ-COLUMN-NEXT ! then
+   c r ROWS-READ-LAST !
+   v s" c" +SQL v n +INT ;
 
-\ Appends `(SELECT a.c FROM F2 AS a WHERE a.c2 = <alias>.<k>)`, column c
-\ of key k's `lookup` F2 on c2, c its slot's col.
-: +LOOKUP-SQL ( ^rel ^key str -- )
-   {: v:^ k:^ alias:str :}
+: +KEY-COL ( ^plan ^rel ^key str -- )
+   {: plan where:^ k:^ alias:str :}
+   plan where alias k KEY-COL @ +COL ;
+
+\ Appends `(SELECT a.c FROM F2 AS a WHERE a.c2 = <k's column under alias>)`,
+\ column c of key k's `lookup` F2 on c2, c its slot's col.
+: +LOOKUP-SQL ( ^plan ^rel ^key str -- )
+   {: plan v:^ k:^ alias:str :}
    v s" (SELECT a." +SQL v k KEY-SLOT-COL @ +SQL
    v s"  FROM " +SQL v k KEY-FROM @ +TEXT
    v s"  AS a WHERE a." +SQL v k KEY-ON @ +SQL
-   v s"  = " +SQL v k alias +KEY-COL v s" )" +SQL ;
+   v s"  = " +SQL plan v k alias +KEY-COL v s" )" +SQL ;
 
 \ Appends the alias of key k's `lookup` join, number n of its part's, under
 \ the alias: the alias, p or o for the key's part, and n+1 past n = 0.
@@ -481,9 +537,10 @@ private
    loop false ;
 
 \ The number of key k's join among its part's under j, from 0; the first
-\ time, appends `LEFT JOIN F2 AS A ON A.c2 = <alias>.<k>` to j's FROM.
-: +LOOKUP-JOIN ( ^joins ^key str -- n )
-   {: j:^ k:^ alias:str :}
+\ time, appends `LEFT JOIN F2 AS A ON A.c2 = <k's column under alias>` to
+\ j's FROM.
+: +LOOKUP-JOIN ( ^plan ^joins ^key str -- n )
+   {: plan j:^ k:^ alias:str :}
    j JOINS-KEYS @ k KEY-INDEX {: idx:n had:bool :}
    had if idx exit then
    k j JOINS-KEYS @ VEC:PUSH !
@@ -493,7 +550,7 @@ private
    from k KEY-FROM @ +TEXT from s"  AS " +SQL
    from k alias idx +JOIN-ALIAS from s"  ON " +SQL
    from k alias idx +JOIN-ALIAS from s" ." +SQL
-   from k KEY-ON @ +SQL from s"  = " +SQL from k alias +KEY-COL idx ;
+   from k KEY-ON @ +SQL from s"  = " +SQL plan from k alias +KEY-COL idx ;
 
 \ The key where it has a `lookup`, else NULL-PTR.
 : LOOKUP-OF ( nullable<key> -- ^key )
@@ -504,20 +561,20 @@ private
 
 \ Appends column c under the alias, of the `lookup` of k unless NULL-PTR:
 \ through j's join, or by +LOOKUP-SQL where j is NULL-PTR.
-: +COLUMN-SQL ( ^rel str ^key str ^joins -- )
-   {: v:^ c:str k:^ alias:str j:^ :}
-   k NULL-PTR = if v alias +SQL v s" ." +SQL v c +SQL exit then
-   j NULL-PTR = if v k alias +LOOKUP-SQL exit then
-   j k alias +LOOKUP-JOIN {: idx:n :}
+: +COLUMN-SQL ( ^plan ^rel str ^key str ^joins -- )
+   {: plan v:^ c:str k:^ alias:str j:^ :}
+   k NULL-PTR = if plan v alias c +COL exit then
+   j NULL-PTR = if plan v k alias +LOOKUP-SQL exit then
+   plan j k alias +LOOKUP-JOIN {: idx:n :}
    v k alias idx +JOIN-ALIAS v s" ." +SQL v c +SQL ;
 
 \ Appends the slot under the alias: its column, as +COLUMN-SQL reads it
 \ through j, or its term's reference.
-: +SLOT-SQL ( ^rel slot str ^joins -- )
-   {: v:^ sl alias:str j:^ :}
+: +SLOT-SQL ( ^plan ^rel slot str ^joins -- )
+   {: plan v:^ sl alias:str j:^ :}
    sl MATCH slot
       column OF {: c:str shape:n k o r u:bool nn:bool d:str pc:str ca :}
-         v c k LOOKUP-OF alias j +COLUMN-SQL
+         plan v c k LOOKUP-OF alias j +COLUMN-SQL
       ENDOF
       term OF {: t:str :} v t +TERM-LITERAL ENDOF
    ;MATCH ;
@@ -548,17 +605,17 @@ private
 
 \ Appends the part's value: its sql where set, else its column under
 \ alias, with the copies behind it.
-: +PART-UNDER ( ^rel ^spread-part str -- )
-   {: v:^ p:^ alias:str :}
+: +PART-UNDER ( ^plan ^rel ^spread-part str -- )
+   {: plan v:^ p:^ alias:str :}
    p SPREAD-PART-SQL @ {: sql:^ :}
    sql NULL-PTR <> if v sql +SPLICE exit then
-   v alias +SQL v s" ." +SQL v p SPREAD-PART-TEXT @ +SQL
+   plan v alias p SPREAD-PART-TEXT @ +COL
    p SPREAD-PART-COPIES @ v REL-COPIES +! ;
 
 \ Column i of the spread: its shape and its SQL.
 : SPREAD-PART ( ^plan ^spread n -- n ^rel )
    {: plan sp:^ i:n :} sp i PART-AT {: p:^ :}
-   plan NEW-SQL {: v:^ :} v p sp SPREAD-ALIAS @ +PART-UNDER
+   plan NEW-SQL {: v:^ :} plan v p sp SPREAD-ALIAS @ +PART-UNDER
    p SPREAD-PART-SHAPE @ v ;
 
 \ The spread's columns whose number keep chooses, each written by put:
@@ -580,16 +637,16 @@ private
    {: plan x:n sp:^ :}
    plan sp
    [: sp swap PART-AT SPREAD-PART-SHAPE @ plan swap x ONE-ROOT? ;]
-   [: sp SPREAD-ALIAS @ +PART-UNDER ;] SPREAD-COLUMNS ;
+   [: plan -rot sp SPREAD-ALIAS @ +PART-UNDER ;] SPREAD-COLUMNS ;
 
 \ Appends the part's term: its shape's output function of its SQL, a term
 \ part's SQL itself.
 : +PART-TERM ( ^plan ^rel ^spread-part str -- )
    {: plan v:^ p:^ alias:str :}
    p SPREAD-PART-SHAPE @ {: x:n :}
-   x 0< if v p alias +PART-UNDER exit then
+   x 0< if plan v p alias +PART-UNDER exit then
    v plan x SHAPE@ SHAPE-OUT @ +SQL
-   v s" (" +SQL v p alias +PART-UNDER v s" )" +SQL ;
+   v s" (" +SQL plan v p alias +PART-UNDER v s" )" +SQL ;
 
 \ The terms of the spread's columns whose number q chooses.
 : TERM-COLUMNS ( ^plan ^spread [ n -- bool ] -- ^rel )
@@ -680,9 +737,9 @@ private
    {: plan x:^ y:^ e:^ :}
    plan NEW-SQL {: v:^ :}
    e DATA-KEY-ONE @ {: one:bool :}
-   v x BINDING-KEY @ x BINDING-ALIAS @ +KEY-COL
+   plan v x BINDING-KEY @ x BINDING-ALIAS @ +KEY-COL
    v one if s"  = " else s"  = ANY(" then +SQL
-   v e DATA-KEY-KEY @ y BINDING-ALIAS @ +KEY-COL
+   plan v e DATA-KEY-KEY @ y BINDING-ALIAS @ +KEY-COL
    one 0= if v s" )" +SQL then v ;
 
 \ Appends what a native value of shape t equals in spread sp: its columns
@@ -694,7 +751,7 @@ private
    cs EMPTY? 0= if v cs +REL true exit then
    sp TERM-PART? 0= if false exit then
    v plan t SHAPE@ SHAPE-IN @ +SQL v s" (" +SQL
-   v sp LAST-PART sp SPREAD-ALIAS @ +PART-UNDER v s" )" +SQL true ;
+   plan v sp LAST-PART sp SPREAD-ALIAS @ +PART-UNDER v s" )" +SQL true ;
 
 \ The condition that bindings a and o, higher-ranked first, hold one term:
 \ empty if one, `false` if none fits; native meets generic by its root.
@@ -793,13 +850,13 @@ private
    v plan c [: drop true ;] TERM-COLUMNS +SPLICE ;
 
 \ Appends b's value, or each part's of its spread, `,` between two.
-: +PART-VALUES ( ^rel ^binding -- )
-   {: v:^ b:^ :}
+: +PART-VALUES ( ^plan ^rel ^binding -- )
+   {: plan v:^ b:^ :}
    b BINDING-SPREAD @ {: sp:^ :}
    sp NULL-PTR = if v b +BINDING exit then
    sp PART-COUNT 0 ?do
       i 0<> if v s" ," +SQL then
-      v sp i PART-AT sp SPREAD-ALIAS @ +PART-UNDER
+      plan v sp i PART-AT sp SPREAD-ALIAS @ +PART-UNDER
    loop ;
 
 \ s becomes the first bound of maybe bindings s and o: native where their

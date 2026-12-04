@@ -356,12 +356,12 @@ private
    shape 0< if plan v b +TERM else v b +BINDING then ;
 
 \ Appends ` p AS vK_i` for each part of b's spread, `,` between two.
-: +PART-COLUMNS ( ^rel ^binding -- )
-   {: v:^ b:^ :}
+: +PART-COLUMNS ( ^plan ^rel ^binding -- )
+   {: plan v:^ b:^ :}
    b BINDING-SPREAD @ {: sp:^ :}
    sp PART-COUNT 0 ?do
       i 0<> if v s" ," +SQL then
-      v s"  " +SQL v sp i PART-AT sp SPREAD-ALIAS @ +PART-UNDER
+      v s"  " +SQL plan v sp i PART-AT sp SPREAD-ALIAS @ +PART-UNDER
       v s"  AS " +SQL v b BINDING-VAR @ i +PART-NAME
    loop ;
 
@@ -369,7 +369,7 @@ private
 \ spread as its parts.
 : +COLUMN ( ^plan ^rel ^binding n -- )
    {: plan v:^ b:^ shape:n :}
-   b BINDING-SPREAD @ NULL-PTR <> if v b +PART-COLUMNS exit then
+   b BINDING-SPREAD @ NULL-PTR <> if plan v b +PART-COLUMNS exit then
    v s"  " +SQL plan v b shape +VALUE
    v s"  AS " +SQL v b BINDING-VAR @ +NAME ;
 
@@ -448,7 +448,7 @@ private
    sp i PART-AT SPREAD-PART-SHAPE @ {: x:n :}
    y BINDING-SPREAD @ {: ys:^ :} ts NEW-REL {: v:^ :}
    ys NULL-PTR = if plan v y sp x +NK-PART v exit then
-   x 0< if v ys LAST-PART ys SPREAD-ALIAS @ +PART-UNDER v exit then
+   x 0< if plan v ys LAST-PART ys SPREAD-ALIAS @ +PART-UNDER v exit then
    plan ts [: plan x ys ROOT-COLUMNS v swap +REL ;] IN-TEXTS v ;
 
 \ Spread sp's parts as branch binding y presents them: each part's sql
@@ -639,7 +639,7 @@ STRUCTURE chain DERIVE addr
    {: plan out:^ vs:^ :}
    vs VEC:COUNT 0 ?do
       i 0<> if out s" , " +SQL then
-      out vs i VEC:AT +PART-VALUES
+      plan out vs i VEC:AT +PART-VALUES
    loop ;
 
 \ Appends `, <value>` for each binding.

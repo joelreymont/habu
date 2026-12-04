@@ -16,7 +16,10 @@
 \ text piece, else ended as one. Bytes once written never move or change,
 \ so a leaf's text holds while its texts does. Nothing appends to a rel
 \ once it is copied in or listed as a condition, nor to a child once a
-\ write, digest, length or comparison of a rel holding it reaches it.
+\ write, digest, length or comparison of a rel holding it reaches it, but
+\ a rows read's column list, a lasting child filled once the statement is
+\ planned: its read's own alias after it decides an earlier digest or
+\ comparison, and an earlier length counts it empty, an estimate.
 \ Lasting texts last the whole compile; framed and scratch texts' rels
 \ end before the rels of other texts they are spliced or linked into,
 \ which copy them in.

@@ -1786,26 +1786,26 @@ HEAVY-SLICE-READ
 : TEST-IN-SCOPE ( ^ARENA:arena -- ) {: arena:^ :}
    arena ARENA:ALLOCATOR {: al:^ :}
    IN-STORE {: store:str :}  IN-KEYS {: keys:str :}
-   s" t1.p = ANY(E'{1,2,3}'::bigint[])" {: t1:str :}
+   s" t1.c1 = ANY(E'{1,2,3}'::bigint[])" {: t1:str :}
    s" a VALUES list reads F where c is true with one key match" T-LABEL
    s" SELECT ?f WHERE { VALUES ?p { <urn:a> <urn:b> } ?f <http://www.w3.org/1999/02/22-rdf-syntax-ns#predicate> ?p }"
    store keys al PAIR-KEYED-SQL {: a:str :}
-   a s" (SELECT * FROM k.fact_rows AS u WHERE u.ok) AS t1 WHERE "
+   a s" (SELECT u.p AS c1, u.predicate AS c2, u.id AS c3 FROM k.fact_rows AS u WHERE u.ok) AS t1 WHERE "
    STR:COUNT-SUB 1 T=
    a t1 STR:COUNT-SUB 1 T=  a s"  = ANY(" STR:COUNT-SUB 1 T=
    s" a FILTER IN list reads F where c is true with one key match" T-LABEL
    s" SELECT ?f WHERE { ?f <http://www.w3.org/1999/02/22-rdf-syntax-ns#predicate> ?p FILTER (?p IN (<urn:a>, <urn:b>)) }"
    store keys al PAIR-KEYED-SQL {: b:str :}
-   b s" (SELECT * FROM k.fact_rows AS u WHERE u.ok) AS t1 WHERE "
+   b s" (SELECT u.p AS c1, u.predicate AS c2, u.id AS c3 FROM k.fact_rows AS u WHERE u.ok) AS t1 WHERE "
    STR:COUNT-SUB 1 T=
    b t1 STR:COUNT-SUB 1 T=  b s"  = ANY(" STR:COUNT-SUB 1 T=
    s" two triples of the listed variable each write the key match" T-LABEL
    s" SELECT ?f ?g WHERE { VALUES ?p { <urn:a> <urn:b> } ?f <http://www.w3.org/1999/02/22-rdf-syntax-ns#predicate> ?p . ?g <http://www.w3.org/1999/02/22-rdf-syntax-ns#predicate> ?p }"
    store keys al PAIR-KEYED-SQL {: c:str :}
-   c s" (SELECT * FROM k.fact_rows AS u WHERE u.ok) AS t1 CROSS JOIN (SELECT * FROM k.fact_rows AS u WHERE u.ok) AS t2 "
+   c s" (SELECT u.p AS c1, u.predicate AS c2, u.id AS c3 FROM k.fact_rows AS u WHERE u.ok) AS t1 CROSS JOIN (SELECT u.p AS c1, u.predicate AS c2, u.id AS c3 FROM k.fact_rows AS u WHERE u.ok) AS t2 "
    STR:COUNT-SUB 1 T=
    c t1 STR:COUNT-SUB 1 T=
-   c s" t2.p = ANY(E'{1,2,3}'::bigint[])" STR:COUNT-SUB 1 T=
+   c s" t2.c1 = ANY(E'{1,2,3}'::bigint[])" STR:COUNT-SUB 1 T=
    c s"  = ANY(" STR:COUNT-SUB 2 T=
    s" each keyed branch of a union of sources with scope tests c, d and the key match"
    T-LABEL
@@ -1827,25 +1827,25 @@ HEAVY-SLICE-READ
    s" a FILTER outside the OPTIONAL keeps from" T-LABEL
    s" SELECT ?f WHERE { OPTIONAL { ?f <http://www.w3.org/1999/02/22-rdf-syntax-ns#predicate> ?p } FILTER (?p IN (<urn:a>, <urn:b>)) }"
    store keys al PAIR-KEYED-SQL {: e:str :}
-   e s" (SELECT * FROM k.fact_rows AS u WHERE u.ok AND u.scope) AS t1 "
+   e s" (SELECT u.id AS c1, u.predicate AS c2, u.p AS c3 FROM k.fact_rows AS u WHERE u.ok AND u.scope) AS t1 "
    STR:COUNT-SUB 1 T=
    e s" WHERE u.ok)" STR:COUNT-SUB 0 T=
    s" an IN list under || keeps from" T-LABEL
    s" SELECT ?f WHERE { ?f <http://www.w3.org/1999/02/22-rdf-syntax-ns#predicate> ?p FILTER (?p IN (<urn:a>) || ?p = <urn:b>) }"
    store keys al PAIR-KEYED-SQL {: f:str :}
-   f s" (SELECT * FROM k.fact_rows AS u WHERE u.ok AND u.scope) AS t1 "
+   f s" (SELECT u.id AS c1, u.predicate AS c2 FROM k.fact_rows AS u WHERE u.ok AND u.scope) AS t1 "
    STR:COUNT-SUB 1 T=
    f s" WHERE u.ok)" STR:COUNT-SUB 0 T=
    s" a plain string reads F where c is true" T-LABEL
    s\" SELECT ?s WHERE { ?s <urn:word> ?o FILTER (?o IN (\"x\")) }"
    store keys al PAIR-KEYED-SQL {: g:str :}
-   g s" (SELECT * FROM k.word_rows AS u WHERE u.ok) AS t1 WHERE t1.w = (E'{7}'::bigint[])[1]"
+   g s" (SELECT u.w AS c1, u.word AS c2, u.id AS c3 FROM k.word_rows AS u WHERE u.ok) AS t1 WHERE t1.c1 = (E'{7}'::bigint[])[1]"
    STR:COUNT-SUB 1 T=
    s" an IN list with a language-tagged string still reads F where c is true"
    T-LABEL
    s\" SELECT ?s WHERE { ?s <urn:word> ?o FILTER (?o IN (\"x\", \"y\"@en)) }"
    store keys al PAIR-KEYED-SQL
-   s" (SELECT * FROM k.word_rows AS u WHERE u.ok) AS t1 WHERE t1.w = (E'{7}'::bigint[])[1]"
+   s" (SELECT u.w AS c1, u.word AS c2, u.id AS c3 FROM k.word_rows AS u WHERE u.ok) AS t1 WHERE t1.c1 = (E'{7}'::bigint[])[1]"
    STR:COUNT-SUB 1 T=
    s" each branch of an OPTIONAL's union writes its own key match" T-LABEL
    s" SELECT * WHERE { ?s <urn:anchor> ?o OPTIONAL { ?s <urn:maybe> ?v } OPTIONAL { ?o ?p ?v FILTER (?p IN (<urn:a>, <urn:b>)) } }"
@@ -1868,12 +1868,12 @@ HEAVY-SLICE-READ
    s" a VALUES column meets a keyed slot by its array of keys" T-LABEL
    s" SELECT ?s ?p ?x WHERE { VALUES (?p ?x) { (<urn:a> 1) (<urn:b> 2) } ?s ?p ?o }"
    store keys al PAIR-KEYED-SQL {: a:str :}
-   a s" t2.p = ANY(t1.v0k0)" STR:COUNT-SUB 1 T=
+   a s" t2.c4 = ANY(t1.v0k0)" STR:COUNT-SUB 1 T=
    a s" k.name(" STR:COUNT-SUB 0 T=
    s" a VALUES column of one key per term meets it by =" T-LABEL
    s" SELECT ?s ?p ?x WHERE { VALUES (?p ?x) { (<urn:a> 1) (<urn:a> 2) } ?s ?p ?o }"
    store keys al PAIR-KEYED-SQL {: b:str :}
-   b s" t2.p = t1.v0k0" STR:COUNT-SUB 1 T=
+   b s" t2.c4 = t1.v0k0" STR:COUNT-SUB 1 T=
    b s"  = ANY(" STR:COUNT-SUB 0 T=  b s" k.name(" STR:COUNT-SUB 0 T=
    s" a VALUES column with a term its slot's shape does not hold meets by in" T-LABEL
    s" SELECT ?s ?p ?x WHERE { VALUES (?p ?x) { (<urn:a> 1) ('urn:a' 2) } ?s ?p ?o }"
@@ -1915,12 +1915,12 @@ HEAVY-SLICE-READ
 : ONE-WIDE-ROW ( str ^ALLOC:allocator -- )
    {: q:str al:^ :}
    q IN-ROW-STORE IN-ROW-KEYS al PAIR-KEYED-SQL {: got:str :}
-   got s" (SELECT * FROM k.fact_rows AS u WHERE u.ok) AS t1 WHERE "
+   got s" (SELECT u.p AS c1, u.predicate AS c2, u.id AS c3, u.s AS c4 FROM k.fact_rows AS u WHERE u.ok) AS t1 WHERE "
    STR:COUNT-SUB 1 T=
    got s" WHERE u.ok)" STR:COUNT-SUB 1 T=
-   got s" (SELECT * FROM k.fact_rows AS u WHERE u.ok AND u.scope) AS"
+   got s" FROM k.fact_rows AS u WHERE u.ok AND u.scope) AS"
    STR:COUNT-SUB 0 T=
-   got s" t1.p = ANY(E'{1,2,3}'::bigint[])"
+   got s" t1.c1 = ANY(E'{1,2,3}'::bigint[])"
    STR:COUNT-SUB 1 T=
    got s"  = ANY(" STR:COUNT-SUB 1 T= ;
 
@@ -1937,19 +1937,19 @@ HEAVY-SLICE-READ
    s" a row a triple past a BIND would key reads from" T-LABEL
    s\" SELECT ?f ?x WHERE { ?f <http://www.w3.org/1999/02/22-rdf-syntax-ns#subject> ?s . BIND(CONCAT(STR(?s), \"x\") AS ?x) ?f <http://www.w3.org/1999/02/22-rdf-syntax-ns#predicate> <urn:a> }"
    IN-ROW-STORE IN-ROW-KEYS al PAIR-KEYED-SQL {: b:str :}
-   b s" (SELECT * FROM k.fact_rows AS u WHERE u.ok AND u.scope) AS t1 WHERE "
+   b s" (SELECT u.id AS c1, u.s AS c2 FROM k.fact_rows AS u WHERE u.ok AND u.scope) AS t1 WHERE "
    STR:COUNT-SUB 1 T=
    b s" WHERE u.ok)" STR:COUNT-SUB 1 T=
-   b s" (SELECT * FROM k.fact_rows AS u WHERE u.ok) AS t3 " STR:COUNT-SUB 1 T=
-   b s" t3.p = (E'{1}'::bigint[])[1]" STR:COUNT-SUB 1 T=
+   b s" (SELECT u.id AS c1, u.p AS c2 FROM k.fact_rows AS u WHERE u.ok) AS t3 " STR:COUNT-SUB 1 T=
+   b s" t3.c2 = (E'{1}'::bigint[])[1]" STR:COUNT-SUB 1 T=
    s" a row opened past an unlinked driver keeps its key match" T-LABEL
    s" SELECT * WHERE { ?f <http://www.w3.org/1999/02/22-rdf-syntax-ns#subject> ?s . ?s <urn:e> ?o . ?o <urn:t> ?z . ?f <urn:a> ?v }"
    IN-LATE-STORE IN-LATE-KEYS al PAIR-KEYED-SQL {: c:str :}
-   c s" (SELECT * FROM k.fact_rows AS u WHERE u.ok AND u.scope) AS t1 "
+   c s" (SELECT u.id AS c1, u.s AS c2 FROM k.fact_rows AS u WHERE u.ok AND u.scope) AS t1 "
    STR:COUNT-SUB 1 T=
    c s" WHERE u.ok)" STR:COUNT-SUB 1 T=
-   c s" (SELECT * FROM k.fact_rows AS u WHERE u.ok) AS t7 " STR:COUNT-SUB 1 T=
-   c s" t7.p = (E'{1}'::bigint[])[1]" STR:COUNT-SUB 1 T= ;
+   c s" (SELECT u.id AS c1, u.p AS c2, u.v AS c3 FROM k.fact_rows AS u WHERE u.ok) AS t7 " STR:COUNT-SUB 1 T=
+   c s" t7.c2 = (E'{1}'::bigint[])[1]" STR:COUNT-SUB 1 T= ;
 
 \ Sources with `scope` whose subjects meet: rdf:type urn:T of the unique
 \ k.fact_rows id, urn:label of the unique k.label_rows id, and k.direct_rows
@@ -1965,19 +1965,19 @@ HEAVY-SLICE-READ
 : FACT-WIDE ( str ^ALLOC:allocator -- )
    {: q:str al:^ :}
    q JOIN-STORE JOIN-KEYS al PAIR-KEYED-SQL {: got:str :}
-   got s" (SELECT * FROM k.fact_rows AS u WHERE u.ok) AS " STR:COUNT-SUB 1 T=
-   got s" (SELECT * FROM k.direct_rows AS u WHERE u.ok) AS "
+   got s" (SELECT u.id AS c1 FROM k.fact_rows AS u WHERE u.ok) AS " STR:COUNT-SUB 1 T=
+   got s" (SELECT u.s AS c1, u.p AS c2, u.o AS c3 FROM k.direct_rows AS u WHERE u.ok) AS "
    STR:COUNT-SUB 1 T=
    got s" u.ok AND u.scope" STR:COUNT-SUB 0 T=
-   got s" .p = (E'{1}'::bigint[])[1]" STR:COUNT-SUB 1 T= ;
+   got s" .c2 = (E'{1}'::bigint[])[1]" STR:COUNT-SUB 1 T= ;
 
 \ The query on JOIN-STORE tests k.fact_rows' scope.
 : FACT-SCOPED ( str ^ALLOC:allocator -- )
    {: q:str al:^ :}
    q JOIN-STORE JOIN-KEYS al PAIR-KEYED-SQL {: got:str :}
-   got s" (SELECT * FROM k.fact_rows AS u WHERE u.ok AND u.scope) AS "
+   got s" (SELECT u.id AS c1 FROM k.fact_rows AS u WHERE u.ok AND u.scope) AS "
    STR:COUNT-SUB 1 T=
-   got s" (SELECT * FROM k.fact_rows AS u WHERE u.ok) AS " STR:COUNT-SUB 0 T= ;
+   got s" FROM k.fact_rows AS u WHERE u.ok) AS " STR:COUNT-SUB 0 T= ;
 
 \ A read of a subject a keyed read of a source with `scope` binds in the
 \ relation, in either order, reads F where c is true; so does the second
@@ -2013,9 +2013,9 @@ HEAVY-SLICE-READ
 : BOTH-SCOPED ( str ^ALLOC:allocator -- )
    {: q:str al:^ :}
    q TERM-SUBJECT-STORE s" {}" al PAIR-KEYED-SQL {: got:str :}
-   got s" (SELECT * FROM k.a_rows AS u WHERE u.ok AND u.scope) AS "
+   got s" (SELECT u.o AS c1 FROM k.a_rows AS u WHERE u.ok AND u.scope) AS "
    STR:COUNT-SUB 1 T=
-   got s" (SELECT * FROM k.b_rows AS u WHERE u.ok AND u.scope) AS "
+   got s" (SELECT u.s AS c1, u.o AS c2 FROM k.b_rows AS u WHERE u.ok AND u.scope) AS "
    STR:COUNT-SUB 1 T=
    got s" WHERE u.ok) AS " STR:COUNT-SUB 0 T= ;
 
@@ -2042,8 +2042,21 @@ HEAVY-SLICE-READ
    s" SELECT ?s WHERE { ?s <urn:a> <urn:y> . ?s <urn:b> <urn:x> }"
    SHARED-ROW-STORE s\" {\"objects\": {\"urn:x\": \"{1}\"}}" al PAIR-KEYED-SQL
    {: got:str :}
-   got s" (SELECT * FROM k.t AS u WHERE u.ok AND u.d) AS " STR:COUNT-SUB 1 T=
+   got s" (SELECT u.id AS c1, u.o AS c2, u.kv AS c3 FROM k.t AS u WHERE u.ok AND u.d) AS " STR:COUNT-SUB 1 T=
    got s" WHERE u.ok) AS " STR:COUNT-SUB 0 T= ;
+
+\ urn:a of k.t, `rows`, its subject column id and its object column ID.
+: TWO-SPELLINGS-STORE ( -- str )
+   s\" {\"bytes\": 1000000, \"shapes\": {\"id\": {\"in\": \"k.id\", \"out\": \"k.id_term\", \"holds\": \"uri\"}}, \"sources\": [{\"rows\": {\"from\": \"k.t\", \"where\": \"ok\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:a\"}}, \"o\": {\"col\": \"ID\", \"shape\": \"id\"}}]}" ;
+
+\ A rows read lists each spelling its fields give a column, each by its place.
+: TEST-TWO-SPELLINGS ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   s" a column named in two spellings is listed once per spelling" T-LABEL
+   s" SELECT ?s ?o WHERE { ?s <urn:a> ?o }"
+   TWO-SPELLINGS-STORE s" {}" al PAIR-KEYED-SQL {: got:str :}
+   got s" (SELECT u.id AS c1, u.ID AS c2 FROM k.t AS u WHERE u.ok) AS t1 "
+   STR:COUNT-SUB 1 T= ;
 
 \ An IN list of two one-key constants matches both keys by `= ANY(`.
 : TEST-ONE-KEYS-IN ( ^ARENA:arena -- ) {: arena:^ :}
@@ -2341,7 +2354,7 @@ HEAVY-SLICE-READ
    s" role graphs with no aggregate each probe their own from" T-LABEL
    s" SELECT DISTINCT ?g WHERE { VALUES ?g { <urn:g0> <urn:g1> <urn:g2> <urn:g3> } GRAPH ?g { ?s ?p ?o } }"
    src al PAIR-SQL
-   s\" SELECT $1||coalesce(string_agg(r.b,',' ORDER BY r.n),'')||']}}' FROM (SELECT q.b,sparql.within(48+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1048576) AS n FROM (SELECT (jsonb_build_object($2,t7.v3))::text AS b FROM (SELECT t6.v3 AS v3 FROM (SELECT E'{\"type\":\"uri\",\"value\":\"urn:g0\"}'::jsonb AS v3 WHERE EXISTS (SELECT FROM (SELECT * FROM t.r AS u WHERE u.c0) AS t1) UNION ALL SELECT E'{\"type\":\"uri\",\"value\":\"urn:g1\"}'::jsonb AS v3 WHERE EXISTS (SELECT FROM (SELECT * FROM t.r AS u WHERE u.c1) AS t2) UNION ALL SELECT E'{\"type\":\"uri\",\"value\":\"urn:g2\"}'::jsonb AS v3 WHERE EXISTS (SELECT FROM (SELECT * FROM t.r AS u WHERE u.c2) AS t3) UNION ALL SELECT E'{\"type\":\"uri\",\"value\":\"urn:g3\"}'::jsonb AS v3 WHERE EXISTS (SELECT FROM (SELECT * FROM t.r AS u WHERE u.c3) AS t4)) AS t6) AS t7 OFFSET 0) AS q) AS r"
+   s\" SELECT $1||coalesce(string_agg(r.b,',' ORDER BY r.n),'')||']}}' FROM (SELECT q.b,sparql.within(48+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1048576) AS n FROM (SELECT (jsonb_build_object($2,t7.v3))::text AS b FROM (SELECT t6.v3 AS v3 FROM (SELECT E'{\"type\":\"uri\",\"value\":\"urn:g0\"}'::jsonb AS v3 WHERE EXISTS (SELECT FROM (SELECT u.s AS c1, u.p AS c2, u.o AS c3 FROM t.r AS u WHERE u.c0) AS t1) UNION ALL SELECT E'{\"type\":\"uri\",\"value\":\"urn:g1\"}'::jsonb AS v3 WHERE EXISTS (SELECT FROM (SELECT u.s AS c1, u.p AS c2, u.o AS c3 FROM t.r AS u WHERE u.c1) AS t2) UNION ALL SELECT E'{\"type\":\"uri\",\"value\":\"urn:g2\"}'::jsonb AS v3 WHERE EXISTS (SELECT FROM (SELECT u.s AS c1, u.p AS c2, u.o AS c3 FROM t.r AS u WHERE u.c2) AS t3) UNION ALL SELECT E'{\"type\":\"uri\",\"value\":\"urn:g3\"}'::jsonb AS v3 WHERE EXISTS (SELECT FROM (SELECT u.s AS c1, u.p AS c2, u.o AS c3 FROM t.r AS u WHERE u.c3) AS t4)) AS t6) AS t7 OFFSET 0) AS q) AS r"
    T$=
    s" a role graph whose rows no other gives reads its own from" T-LABEL
    al 0 [type] u8 VEC:NEW {: own:^ :}
@@ -2349,24 +2362,24 @@ HEAVY-SLICE-READ
    own PAIR-REPLACE
    per own VEC:BYTES al PAIR-SQL {: lone:str :}
    lone s" t.r AS u" STR:COUNT-SUB 1 T=  lone s" t.q" STR:COUNT-SUB 1 T=
-   lone s" (SELECT * FROM t.q AS u WHERE u.c3) AS t" STR:COUNT-SUB 1 T=
+   lone s" (SELECT u.s AS c1, u.p AS c2, u.o AS c3 FROM t.q AS u WHERE u.c3) AS t" STR:COUNT-SUB 1 T=
    s" a role graph sharing no scan reads its own from" T-LABEL
    al 0 [type] u8 VEC:NEW 4 true GRAPH-ROWS-STORE {: more:str :}
    s" SELECT ?g ?s (COUNT(*) AS ?n) WHERE { VALUES ?g { <urn:g0> <urn:g1> <urn:g2> <urn:g3> <urn:g4> } GRAPH ?g { ?s ?p ?o } } GROUP BY ?g ?s"
    more al PAIR-SQL {: mixed:str :}
    mixed s" t.r AS u" STR:COUNT-SUB
-   mixed s" (SELECT * FROM t.r AS u WHERE u.c" STR:COUNT-SUB T=
+   mixed s" (SELECT u.s AS c1, u.p AS c2, u.o AS c3 FROM t.r AS u WHERE u.c" STR:COUNT-SUB T=
    mixed s" t.facts AS" STR:COUNT-SUB 1 T=
    s" a graph its own pattern binds reads no shared rows" T-LABEL
    s" SELECT ?g (COUNT(*) AS ?n) WHERE { GRAPH ?g { ?g ?p ?o } } GROUP BY ?g"
    src al PAIR-SQL {: bound:str :}
    bound s" t.r AS u" STR:COUNT-SUB
-   bound s" (SELECT * FROM t.r AS u WHERE u.c" STR:COUNT-SUB T=
+   bound s" (SELECT u.s AS c1, u.p AS c2, u.o AS c3 FROM t.r AS u WHERE u.c" STR:COUNT-SUB T=
    s" a group with a FILTER reads no shared rows" T-LABEL
    s" SELECT ?g (COUNT(*) AS ?n) WHERE { GRAPH ?g { ?s ?p ?o FILTER(?o != <urn:x>) } } GROUP BY ?g"
    src al PAIR-SQL {: kept:str :}
    kept s" t.r AS u" STR:COUNT-SUB
-   kept s" (SELECT * FROM t.r AS u WHERE u.c" STR:COUNT-SUB T=
+   kept s" (SELECT u.s AS c1, u.p AS c2, u.o AS c3 FROM t.r AS u WHERE u.c" STR:COUNT-SUB T=
    s" a repeated key shares scans as the key once does" T-LABEL
    src al DOC-SUBJECTS {: docs:str :}
    s" SELECT ?s (COUNT(*) AS ?n) WHERE { VALUES ?g { <urn:g0> <urn:g1> <urn:g2> <urn:g3> } GRAPH ?g { ?s ?p ?o } } GROUP BY ?s ?s"
@@ -2791,9 +2804,9 @@ HEAVY-SLICE-READ
    s" a row a triple after the union keys is read once, keyed" T-LABEL
    s" SELECT * WHERE { ?f <http://www.w3.org/1999/02/22-rdf-syntax-ns#subject> <urn:s1> . { ?f <urn:e> ?o } UNION { ?o <urn:e> ?f } . ?f <urn:a> ?v }"
    IN-LATE-STORE IN-LATE-KEYS al PAIR-KEYED-SQL {: row:str :}
-   row s" (SELECT * FROM k.fact_rows AS u WHERE u.ok) AS" STR:COUNT-SUB 1 T=
+   row s" (SELECT u.id AS c1, u.s AS c2, u.p AS c3, u.v AS c4 FROM k.fact_rows AS u WHERE u.ok) AS" STR:COUNT-SUB 1 T=
    row s" WHERE u.ok AND u.scope)" STR:COUNT-SUB 0 T=
-   row s" .p = (E'{1}'::bigint[])[1]" STR:COUNT-SUB 1 T=
+   row s" .c3 = (E'{1}'::bigint[])[1]" STR:COUNT-SUB 1 T=
    s" a union of groups joined as one table writes its groups' tables" T-LABEL
    s" SELECT * WHERE { { ?s <urn:d> ?o } UNION { ?s <urn:d> ?o } }"
    LATE-STORE al PAIR-SQL s" FROM  AS" STR:COUNT-SUB 0 T=
@@ -4406,7 +4419,8 @@ HEAVY-SLICE-READ
    [: TEST-VALUES-KEYS ;] ARENA:WITH
    [: TEST-UNION-WALK ;] ARENA:WITH [: TEST-IN-ROW ;] ARENA:WITH
    [: TEST-SCOPE-JOIN ;] ARENA:WITH [: TEST-SCOPE-TERM ;] ARENA:WITH
-   [: TEST-SCOPE-SHARED ;] ARENA:WITH [: TEST-ONE-KEYS-IN ;] ARENA:WITH
+   [: TEST-SCOPE-SHARED ;] ARENA:WITH [: TEST-TWO-SPELLINGS ;] ARENA:WITH
+   [: TEST-ONE-KEYS-IN ;] ARENA:WITH
    [: TEST-WRITTEN ;] ARENA:WITH [: TEST-FIXED ;] ARENA:WITH
    [: TEST-FILTER-KIND ;] ARENA:WITH
    [: TEST-FILTER-FIXED ;] ARENA:WITH [: TEST-SPREAD-USES ;] ARENA:WITH

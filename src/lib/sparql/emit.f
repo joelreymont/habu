@@ -372,6 +372,21 @@ private
    bytes calls / BUILT-LIMITS *
    bytes calls mod BUILT-LIMITS * calls / + ;
 
+\ Writes each rows read's columns into its list as `u.<col> AS c<n>`, n the
+\ place, `, ` between two and a space after; none leaves `(SELECT FROM`, valid.
+: FILL-READ-LISTS ( ^plan -- )
+   PLAN-ROWS-READS @ begin dup NULL-PTR <> while
+      dup ROWS-READ-LIST @ {: v:^ :}
+      1 over ROWS-READ-FIRST @ begin dup NULL-PTR <> while
+         {: n:n c:^ :}
+         v s" u." +SQL v c READ-COLUMN-NAME @ +SQL v s"  AS c" +SQL v n +INT
+         c READ-COLUMN-NEXT @ {: next:^ :}
+         v next NULL-PTR = if s"  " else s" , " then +SQL
+         n 1+ next
+      repeat 2drop
+      ROWS-READ-NEXT @
+   repeat drop ;
+
 \ Appends the query's statement, counted first so the arena holds no copy,
 \ and, unless sets is NULL-PTR, its sets statement (emit-sets.f) to sets;
 \ the quotation gets each parameter's type and its text, valid until it
@@ -404,6 +419,7 @@ private
    al 0 [type] u8 VEC:NEW plan PLAN-KNOWN-TEXT !
    plan PLAN-STRINGS {: strings:^ :}
    strings state SYNTAX-ARENA @ INTERNS-INIT
+   NULL-PTR plan PLAN-ROWS-READS !
    al [type] condition ALLOC:NEW {: no:^ :}
    plan TEXTS s" false" TEXT-REL {: f:^ :}
    f no CONDITION-SQL !  plan f REL-HASH no CONDITION-DIGEST !
@@ -419,6 +435,7 @@ private
    al 0 [type] level VEC:NEW plan PLAN-LEVELS !
    NULL-PTR plan PLAN-COLLECTED !
    plan STATEMENT {: r:^ :}
+   plan FILL-READ-LISTS
    sets NULL-PTR <> if plan r sets SPLIT-SETS then
    al NULL-PTR NEW-SINK {: count:^ :}
    count r WRITE-REL
