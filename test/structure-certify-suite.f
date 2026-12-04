@@ -14,14 +14,14 @@ T-RESET
 \ Diagnostic capture as in test/type-match-suite.f: a JSON-mode render into
 \ REJECTION's capture, asserted by substring.
 : SCG< ( str -- )   \ run one candidate with JSON diags captured; assert rejected
-   REJECTION:CAPTURE  0 0= REJECTION:JSON !
+   REJECTION:CAPTURE  true REJECTION:JSON !
    CHECK-CANDIDATE! 0 T= ;
 : SCG? ( str -- )   \ assert the captured diag contains the needle
    T-NEXT
    REJECTION:BUFFER$ swap STR:CONTAINS? 0= if
       s" diag needle missing" T-ASSERT-DETAIL
    then ;
-: SCG-END ( -- ) 0 0= 0= REJECTION:JSON ! REJECTION:BUFFER-OFF ;
+: SCG-END ( -- ) false REJECTION:JSON ! REJECTION:BUFFER-OFF ;
 
 \ Each section pairs a positive that certifies with a negative that rejects.
 \ A STRUCTURE is a single-shape product family, so its FAMILY:MAKE/UNMAKE type

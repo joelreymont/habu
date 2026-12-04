@@ -194,18 +194,18 @@ TYPED-VARIABLE SRC-U len
    SUBJECT:ERR$ s REJECTION-TEXT:HAS? TTRUE ;
 
 
-: PACKET-OPEN ( -- )   REJECTION:CAPTURE  0 0= REJECTION:JSON ! ;
+: PACKET-OPEN ( -- )   REJECTION:CAPTURE  true REJECTION:JSON ! ;
 
 \ REJECTS reads prose from a fork that inherits the format, and a run under
 \ `tools/check.f --json-errors` starts in JSON; a packet sets prose back.
-variable JSON-WAS   REJECTION:JSON @ JSON-WAS !   false REJECTION:JSON !
+TYPED-VARIABLE JSON-WAS bool   REJECTION:JSON @ JSON-WAS !   false REJECTION:JSON !
 
 
 \ The packet the text in SRC-BUF writes, checked in this process with JSON
 \ diagnostics captured; it stays in REJECTION's capture until the next one.
 : PACKET$ ( -- str )
    PACKET-OPEN  SRC$ CHECK-CANDIDATE! drop
-   0 0= 0= REJECTION:JSON ! REJECTION:BUFFER-OFF  REJECTION:BUFFER$ ;
+   false REJECTION:JSON ! REJECTION:BUFFER-OFF  REJECTION:BUFFER$ ;
 
 
 : PACKET-PASSES ( -- )
@@ -219,7 +219,7 @@ variable JSON-WAS   REJECTION:JSON @ JSON-WAS !   false REJECTION:JSON !
    REJECTION:BUFFER$ code STR:CONTAINS? TTRUE
    REJECTION:BUFFER$ token STR:CONTAINS? TTRUE
    REJECTION:BUFFER$ why STR:CONTAINS? TTRUE
-   0 0= 0= REJECTION:JSON ! REJECTION:BUFFER-OFF ;
+   false REJECTION:JSON ! REJECTION:BUFFER-OFF ;
 
 
 \ CHECK-CANDIDATE! also answers ANSWER: VERDICT-REJECTED or VERDICT-UNCHECKABLE.
@@ -362,7 +362,7 @@ public
    PACKET-OPEN  SRC$ CHECK-CANDIDATE! VERDICT-UNCHECKABLE T=
    REJECTION:BUFFER$ S\" \"code\":\"E-UNCHECKABLE\"" STR:CONTAINS? TTRUE
    REJECTION:BUFFER$ S\" \"declared\"" STR:CONTAINS? TFALSE
-   0 0= 0= REJECTION:JSON ! REJECTION:BUFFER-OFF
+   false REJECTION:JSON ! REJECTION:BUFFER-OFF
    PACKET-PASSES
    s" a RECURSE in a does> clause is uncheckable for calling the defining word, and says where to recurse" T-LABEL
    RECURSE-DOES

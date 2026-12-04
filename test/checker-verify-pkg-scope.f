@@ -29,7 +29,7 @@ public
 \ its own text instead of leaving a rejection on the gate's stderr.
 : REPLAY-QUIET ( str -- n ) {: s:str :}
    REJECTION:CAPTURE
-   REJECTION:JSON @ {: was:n :}
+   REJECTION:JSON @ {: was:bool :}
    false REJECTION:JSON !
    s REPLAY {: rc:n :}
    was REJECTION:JSON !

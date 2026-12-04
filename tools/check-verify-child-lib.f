@@ -54,7 +54,7 @@ DYNAMIC-BUFFER IDX-EVENTS n              \ symbol, start, end for each declarati
 variable IDX-N
 TYPED-VARIABLE OF-A ^u8              \ the fourth form's TAIL,
 variable OF-U                           \ 0 for the other forms
-variable JSON?   true JSON? !           \ records are JSON, false after `--prose`
+TYPED-VARIABLE JSON? bool   true JSON? ! \ records are JSON, false after `--prose`
 
 
 : WRITE ( n str -- ) {: fd:n s:str :}

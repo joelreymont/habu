@@ -108,7 +108,7 @@ variable IMAGE-U
 \ The record REJECTION writes for a data-stack overflow in X, as JSON when json
 \ is set.
 : RECORD$ ( bool -- str ) {: json:bool :}
-   REJECTION:JSON @ {: was:n :}
+   REJECTION:JSON @ {: was:bool :}
    json REJECTION:JSON !  REJECTION:CAPTURE
    s" E-STACK-BOUNDS" REJECTION:OPEN
    s" the data stack ran past its bounds" REJECTION:EMIT-STR
@@ -126,17 +126,17 @@ variable IMAGE-U
 
 : CONTROLS ( -- )
    OVERFLOW$ false s" a data-stack overflow" CONTROL
-   SB-RESET  S\" -1 REJECTION:JSON !\n" SB-APPEND  OVERFLOW$ SB-APPEND
+   SB-RESET  S\" true REJECTION:JSON !\n" SB-APPEND  OVERFLOW$ SB-APPEND
    SB$ true s" a data-stack overflow under REJECTION:JSON" CONTROL
    s" PASS: the data-stack control, in prose and in JSON" type cr ;
 
 : FAULT$ ( -- str )
-   S\" -1 REJECTION:JSON !\n: W ( -- ) NULL-PTR BYTE-VIEW c@ drop ;\nW\n" ;
+   S\" true REJECTION:JSON !\n: W ( -- ) NULL-PTR BYTE-VIEW c@ drop ;\nW\n" ;
 
 \ The JSON record REJECTION writes for a load from address 0 in W.
 : FAULT-RECORD$ ( -- str )
-   REJECTION:JSON @ {: was:n :}
-   -1 REJECTION:JSON !  REJECTION:CAPTURE
+   REJECTION:JSON @ {: was:bool :}
+   true REJECTION:JSON !  REJECTION:CAPTURE
    s" E-MEMORY-FAULT" REJECTION:OPEN
    s" a read or write faulted" REJECTION:EMIT-STR
    s" address" REJECTION:NOTE  s" 0x0000000000000000" REJECTION:EMIT-STR

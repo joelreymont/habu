@@ -172,10 +172,11 @@ public
 private
 : SENT-CELL ( -- ^n ) BOOT:MAIN-REGION REJECTION-SENT-CELL + cell-view ;
 : TALLY-CELL ( -- ^n ) TALLY-OFF CELL-AT ;
+CAST: >FLAG ( ^n -- ^bool )
 public
-\ The main region's REJECTION-JSON-CELL. No signature: callers store a flag and a
-\ number, which `^n` or `^bool` would reject; an address off NULL-PTR takes both.
-: JSON  NULL-PTR  BOOT:MAIN-REGION NULL-PTR -  REJECTION-JSON-CELL +  + ;
+\ True when rejections are written as JSON.
+: JSON ( -- ^bool )
+   BOOT:MAIN-REGION REJECTION-JSON-CELL + cell-view >FLAG ;
 \ QUIET counts nested quiet-check scopes.
 : QUIET ( -- ^n ) QUIET-OFF CELL-AT ;
 \ The error records KEEP ended outside QUIET, sent or captured, in this task.

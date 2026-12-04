@@ -144,7 +144,7 @@ T-RESET
 \ (kept off stderr) so a reject's NAMED reason can be asserted.
 \ The cases read prose, and a run under `tools/check.f --json-errors` starts in
 \ JSON.
-variable RR-JSON-WAS   REJECTION:JSON @ RR-JSON-WAS !   false REJECTION:JSON !
+TYPED-VARIABLE RR-JSON-WAS bool   REJECTION:JSON @ RR-JSON-WAS !   false REJECTION:JSON !
 : RR-CHECK ( str -- n ) REJECTION:CAPTURE CHECK-CANDIDATE! ;
 : RR-DIAG? ( str -- bool ) REJECTION:BUFFER$ swap STR:CONTAINS? ;
 

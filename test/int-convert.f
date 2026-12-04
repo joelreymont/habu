@@ -12,7 +12,7 @@ package INT-CONVERT-TEST
 \ SAYS reads; answers its throw code, 0 when the definition loaded.
 : DEF-RC ( str -- n )
    REJECTION:CAPTURE
-   REJECTION:JSON @ {: was:n :}
+   REJECTION:JSON @ {: was:bool :}
    false REJECTION:JSON !  TEST-EVAL:RC
    was REJECTION:JSON ! ;
 

@@ -37,7 +37,7 @@ TYPED-VARIABLE TDTE-A ^u8   variable TDTE-U
 REJECTION:CAPTURE
 \ The probes read prose, and a run under `tools/check.f --json-errors` starts in
 \ JSON; each JSON stretch ends in prose, and the format found returns before T-REPORT.
-variable TD-JSON-WAS   REJECTION:JSON @ TD-JSON-WAS !   false REJECTION:JSON !
+TYPED-VARIABLE TD-JSON-WAS bool   REJECTION:JSON @ TD-JSON-WAS !   false REJECTION:JSON !
 \ TDT-REJ: SRC stops its load with status 70, and its record holds the HEAD
 \ and LABEL lines. TDT-AT: SRC stops with status 70, its record holds the
 \ HEAD line, and its evaluated note marks TOKEN under LABEL. TDT-HAS: the

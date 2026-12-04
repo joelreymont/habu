@@ -809,8 +809,8 @@ $2D48 constant FAULT-MARK-CELL
 \ DBASE. An engine's boot stores it; a stripped program, which has no live
 \ region, leaves it at its mapping's zero.
 $2D90 constant DBASE-CELL
-\ REJECTION-JSON-CELL: nonzero when rejections print as JSON. Every thread
-\ reads the main DATA's cell; a task region's stays zero.
+\ REJECTION-JSON-CELL: true when rejections print as JSON. Every thread
+\ reads the main DATA's cell; a task region's stays false.
 $2D98 constant REJECTION-JSON-CELL
 \ REJECTION-SENT-CELL: the error records the process wrote to a descriptor. Every thread bumps the main
 \ DATA's cell, a build's program hb's; a task region's stays zero.

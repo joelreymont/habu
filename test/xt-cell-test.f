@@ -119,12 +119,12 @@ STRUCTURE xbox<a> FIELD item a ;STRUCTURE
 \ rejected at RSEXEC's T-VAR branch: its stack effect is not statically known.
 \ The typed xt cell above is the sound alternative.
 : XC-CODE< ( str -- )   \ run a candidate with JSON diags captured; assert reject (verdict 0)
-   REJECTION:CAPTURE  0 0= REJECTION:JSON !
+   REJECTION:CAPTURE  true REJECTION:JSON !
    CHECK-CANDIDATE! 0 T= ;
 : XC-CODE? ( str -- )   \ assert the captured diagnostic names this code
    REJECTION:BUFFER$ swap STR:CONTAINS? TTRUE ;
 
-: XC-CODE-END ( -- ) 0 0= 0= REJECTION:JSON ! REJECTION:BUFFER-OFF ;
+: XC-CODE-END ( -- ) false REJECTION:JSON ! REJECTION:BUFFER-OFF ;
 
 \ The raw cell and the defer below are compiled here, because a candidate binds
 \ the record the compiler binds: a name only the source pre-scan registered has
@@ -161,7 +161,7 @@ defer XC-DF ( n -- n )
 \ XE declares it. A cast may take it but never yields one, and no storage holds
 \ one, directly or in a field; a quotation row may name it.
 : XC-EVAL< ( str -- )   \ evaluate with JSON diags captured; assert reject
-   REJECTION:CAPTURE  0 0= REJECTION:JSON !
+   REJECTION:CAPTURE  true REJECTION:JSON !
    XC-EVAL 70 T= ;
 : XC-STORE-XT? ( -- )   \ the captured rejection is the stored-xt one
    s\" \"code\":\"E-BAD-STORAGE\"" XC-CODE?

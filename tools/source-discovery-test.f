@@ -176,7 +176,7 @@ create SDT-WIDE SDT-WIDE-N SDT-WIDE-LINE * allot
 
 \ The entry is rejected as KIND, its record placed at the LEN bytes from byte OFF.
 : SDT-STOPS-AT ( n n n -- ) {: kind:n off:n len:n :}
-   REJECTION:JSON @ {: json:n :}
+   REJECTION:JSON @ {: json:bool :}
    REJECTION:CAPTURE  true REJECTION:JSON !
    [: SDT-ARMED-RUN ;] kind SDT-STOPS
    json REJECTION:JSON !  REJECTION:SOURCE-OFF

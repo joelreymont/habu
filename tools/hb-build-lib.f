@@ -48,7 +48,7 @@ variable HBB-GOT-U
 variable HBB-I
 variable HBB-REPL
 variable HBB-ENGINE
-variable HBB-JSON
+TYPED-VARIABLE HBB-JSON bool
 variable HBB-REPORT-JSON
 variable HBB-SIZE-REPORT
 variable HBB-NAMES
@@ -138,7 +138,7 @@ variable HBB-ELAPSED-NS
 : HBB-RESET-OPTIONS ( -- )
    0 HBB-REPL !
    0 HBB-ENGINE !
-   0 HBB-JSON !
+   false HBB-JSON !
    0 HBB-REPORT-JSON !
    0 HBB-SIZE-REPORT !
    0 HBB-NAMES !
@@ -168,7 +168,7 @@ variable HBB-ELAPSED-NS
    HBB-I @ SCRIPT-ARGC >= if false exit then
    HBB-I @ s" --repl" HBB-ARG= if -1 HBB-REPL ! HBB-INC-I true exit then
    HBB-I @ s" --engine" HBB-ARG= if -1 HBB-ENGINE ! HBB-INC-I true exit then
-   HBB-I @ s" --json-errors" HBB-ARG= if -1 HBB-JSON ! HBB-INC-I true exit then
+   HBB-I @ s" --json-errors" HBB-ARG= if true HBB-JSON ! HBB-INC-I true exit then
    HBB-I @ s" --report-json" HBB-ARG= if -1 HBB-REPORT-JSON ! HBB-INC-I true exit then
    HBB-I @ s" --size-report" HBB-ARG= if -1 HBB-SIZE-REPORT ! HBB-INC-I true exit then
    HBB-I @ s" --names" HBB-ARG= if -1 HBB-NAMES ! HBB-INC-I true exit then
@@ -186,7 +186,7 @@ variable HBB-ELAPSED-NS
    0 HBB-I !
    HBB-PARSE-OPTIONS
    HBB-ENGINE @ if
-      HBB-REPL @ 0<> HBB-JSON @ 0<> or if HBB-USAGE then
+      HBB-REPL @ 0<> HBB-JSON @ or if HBB-USAGE then
       SCRIPT-ARGC HBB-I @ - 2 <> if HBB-USAGE then
       HBB-I @ s" -o" HBB-ARG= 0= if HBB-USAGE then
       HBB-I @ 1+ HBB-ARG$ HBB-OUT-ARG!
@@ -395,7 +395,7 @@ TYPED-VARIABLE HBB-SAME-OUT bool
 \ in this process (tools/hb-build-core.f) into HBB-GOT$; under --json-errors
 \ the checker prints its rejections as JSON.
 : HBB-LINK ( -- )
-   HBB-JSON @ 0<> REJECTION:JSON !
+   HBB-JSON @ REJECTION:JSON !
    HBB-NAMES @ 0<> HBB-WASM? 0= and if HBB-NAMES-WASM-ONLY then
    HBB-NAMES @ 0<> LINKER:WASM-NAMES!
    HBB-ENGINE @ if

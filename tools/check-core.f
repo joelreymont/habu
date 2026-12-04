@@ -80,7 +80,7 @@ DYNAMIC-BUFFER CHK-POS-ROWS n
 variable CHK-ARG-I
 variable CHK-POS-N
 variable CHK-POS-U
-variable CHK-JSON
+TYPED-VARIABLE CHK-JSON bool
 variable CHK-ALL
 variable CHK-VERIFY
 variable CHK-STDIN-PATH-A
@@ -184,7 +184,7 @@ variable CHK-EXP-OUT-U
 \ verifier's report, and under --json-errors, whose stderr carries packets
 \ only; else to stderr.
 : CHK-PROSE-OUT? ( -- bool )
-   CHK-VERIFY @ CHK-JSON @ or 0<> ;
+   CHK-VERIFY @ 0<> CHK-JSON @ or ;
 
 : CHK-EXPLAIN ( str -- )
    CHK-PROSE-OUT? if CHK-OUT else CHK-ERR then ;
@@ -195,7 +195,7 @@ variable CHK-EXP-OUT-U
 \ A rejected command line is one record with no place: no source holds an
 \ argument. CHK-USAGE-OPEN opens it and CHK-USAGE ends it, after any notes.
 : CHK-USAGE-OPEN ( -- )
-   CHK-JSON @ 0<> REJECTION:JSON !
+   CHK-JSON @ REJECTION:JSON !
    s" E-CHECK-USAGE" REJECTION:OPEN ;
 
 : CHK-USAGE-ARG ( str -- )
@@ -402,7 +402,7 @@ private
 
 : CHK-RESET-CFG ( -- )
    0 CHK-ARG-I !
-   0 CHK-JSON !
+   false CHK-JSON !
    0 CHK-ALL !
    0 CHK-VERIFY !
    0 CHK-STDIN-PATH-U !
@@ -761,7 +761,7 @@ private
    else
       s"  REJECTION:LABEL!" CHK-RUN-SP
    then
-   CHK-JSON @ if s" -1 REJECTION:JSON !" CHK-RUN-SP then ;
+   CHK-JSON @ if s" true REJECTION:JSON !" CHK-RUN-SP then ;
 
 : CHK-RUN-SOURCE+ ( str -- )
    CHK-SRC-READ {: len:n :}
@@ -952,11 +952,11 @@ private
 
 : CHK-PREVERIFY-ACT ( -- )
    CHK-ENTRY-TEXT? if
-      CHK-SOURCE-BYTES CHK-SRC-PATH CHK-DEADLINE@ CHK-JSON @ 0<> PREVERIFY-ENTRY
+      CHK-SOURCE-BYTES CHK-SRC-PATH CHK-DEADLINE@ CHK-JSON @ PREVERIFY-ENTRY
       CHK-PREVERIFY-REPORT exit
    then
    CHK-SOURCE-BYTES CHK-SRC-PATH CHK-LABEL CHK-DEADLINE@
-   CHK-JSON @ 0<> PREVERIFY-BYTES
+   CHK-JSON @ PREVERIFY-BYTES
    CHK-PREVERIFY-REPORT ;
 
 \ More output than the child's capture holds leaves no answer: the records and
@@ -1092,7 +1092,7 @@ private
 : CHK-VERIFY-ACT ( -- )
    CHK-VERIFY-SELECT {: path:str :}
    path CHK-LABEL!
-   CHK-SRC-BUF CHK-SRC-U @ >str path [: drop ;] CHK-DEADLINE@ CHK-JSON @ 0<> VERIFY-BYTES
+   CHK-SRC-BUF CHK-SRC-U @ >str path [: drop ;] CHK-DEADLINE@ CHK-JSON @ VERIFY-BYTES
    path CHK-VERIFY-REPORT ;
 
 
@@ -1108,7 +1108,7 @@ private
 
 \ A record this process writes is in the run's mode.
 : CHK-RUN-INNER ( -- )
-   CHK-JSON @ 0<> REJECTION:JSON !
+   CHK-JSON @ REJECTION:JSON !
    CHK-VERIFY @ if CHK-RUN-VERIFY exit then
    CHK-STDIN-PATH-U @ 0<> if NULL$ s" --stdin-path" s"  is given without `--verify-only`" CHK-REJECT-ARG then
    CHK-MATERIALIZE
