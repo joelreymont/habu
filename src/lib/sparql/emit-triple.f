@@ -17,14 +17,16 @@
 \ statistics, not as two independent clauses. A subject's row of a source
 \ with `scope` reads F's rows where c is true, d untested, when the triple
 \ that opens it, or a later driver of its run before the first sharing no
-\ variable with the bindings so far, holds a constant IRI or plain string
-\ through a key, a variable its group's keyed IN list limits there, with
-\ that list's key match, or a constant subject at one column, a subject
-\ under an EXISTS that `from` holds it; so PostgreSQL's estimate multiplies
-\ in no scope test the constant makes redundant. It does so too when its
-\ subject is a variable that a read of a source with `scope` binds at its
-\ subject column in the relation, before it or in a later driver of its
-\ run that holds such a key, so the relation tests one scope per subject.
+\ variable with the bindings so far, of a source with that F, c and d,
+\ holds a constant IRI or plain string through a key, a variable its
+\ group's keyed IN list limits there, with that list's key match, or a
+\ constant subject at one column, a subject under an EXISTS that `from`
+\ holds it; so PostgreSQL's estimate multiplies
+\ in no scope test the constant makes redundant. It does so too when it
+\ reads its subject, a variable, at a column that a read of a source with
+\ `scope` binds at its subject column in the relation, before it or in a
+\ later driver of its run that holds such a key, so the relation tests one
+\ scope per subject; a constant subject slot is no subject column.
 \ Any other triple that reads the row reads `from`.
 \
 \ A slot with a `lookup` is read through one LEFT JOIN per row and key,
@@ -673,13 +675,18 @@ STRUCTURE reader DERIVE addr
       then
    loop -1 0 ;
 
+\ Whether the reader's records read one subject slot, a column.
+: COLUMN-SUBJECT? ( ^plan ^reader -- bool )
+   {: plan rd:^ :}
+   plan rd 0 ONE-SLOT? 0= if false exit then
+   plan rd READER-RECS @ 0 VEC:AT @ 0 RECORD-SLOT SLOT-KIND drop -1 > ;
+
 \ Whether the triple's subject is a constant the records read from one
 \ column.
 : PINS-SUBJECT? ( ^plan ^reader -- bool )
    {: plan rd:^ :}
    plan TREE dup rd READER-TRIPLE @ 0 PART VARIABLE? if false exit then
-   plan rd 0 ONE-SLOT? 0= if false exit then
-   plan rd READER-RECS @ 0 VEC:AT @ 0 RECORD-SLOT SLOT-KIND drop -1 > ;
+   plan rd COLUMN-SUBJECT? ;
 
 \ Adds to where that `from` holds the triple's constant subject, which
 \ gives d to F's rows of that subject where c is true.
@@ -722,10 +729,22 @@ STRUCTURE reader DERIVE addr
       plan r test execute if r unloop exit then
    loop NULL-PTR ;
 
+\ rs's readers of a source whose F's rows where c is true are wide: a row's
+\ readers share `from`, so these sources have one F, c and d, and only their
+\ keys and subjects give d to F's rows.
+: SCOPE-READERS ( ^plan ^VEC:vector<^reader> str -- ^VEC:vector<^reader> )
+   {: plan rs:^ wide:str :}
+   plan WORK-AL 0 [type] ^reader VEC:NEW {: kept:^ :}
+   rs VEC:COUNT 0 ?do
+      rs i VEC:AT @ {: rd:^ :}
+      plan rd READER-RECS @ 0 VEC:AT @ SOURCE@ SOURCE-ORIGIN @
+      ORIGIN-UNSCOPED @ wide STR:= if rd kept VEC:PUSH ! then
+   loop kept ;
+
 \ Writes into r the FROM item a row's readers read through: F's rows where c
-\ is true where the source has `scope` and any is PINS-KEY?, KEYED-IN-SLOT or
-\ PINS-SUBJECT?, or held is true, its subject one a read of a source with
-\ `scope` binds in r; else `from`.
+\ is true where the source has `scope` and any SCOPE-READERS finds is
+\ PINS-KEY?, KEYED-IN-SLOT or PINS-SUBJECT?, or held is true, its subject one
+\ a read of a source with `scope` binds in r; else `from`.
 : +TRIPLE-FROM ( ^plan ^VEC:vector<^reader> str ^joins ^relation bool -- )
    {: plan rs:^ alias:str j:^ r:^ held:bool :}
    r RELATION-WHERE @ {: where:^ :}
@@ -733,16 +752,17 @@ STRUCTURE reader DERIVE addr
    src SOURCE-ORIGIN @ ORIGIN-UNSCOPED @ {: wide:str :}
    src SOURCE-ORIGIN @ ORIGIN-FROM @ {: own:str :}
    wide STR:LEN 0= if r own alias +FROM exit then
-   plan rs [: PINS-KEY? ;] FIRST-READER NULL-PTR <> if
+   plan rs wide SCOPE-READERS {: ss:^ :}
+   plan ss [: PINS-KEY? ;] FIRST-READER NULL-PTR <> if
       r wide alias +FROM exit
    then
-   plan rs [: KEYED-IN-SLOT drop -1 > ;] FIRST-READER {: kr:^ :}
+   plan ss [: KEYED-IN-SLOT drop -1 > ;] FIRST-READER {: kr:^ :}
    kr NULL-PTR <> if
       r wide alias +FROM
       plan kr alias j where +SLOT-IN exit
    then
    held if r wide alias +FROM exit then
-   plan rs [: PINS-SUBJECT? ;] FIRST-READER {: sr:^ :}
+   plan ss [: PINS-SUBJECT? ;] FIRST-READER {: sr:^ :}
    sr NULL-PTR = if r own alias +FROM exit then
    r wide alias +FROM
    plan sr READER-TRIPLE @ src where +SUBJECT-EXISTS ;
@@ -927,7 +947,8 @@ STRUCTURE reader DERIVE addr
    loop false ;
 
 \ Whether a join step reads item x, a triple of a source with `scope`
-\ whose subject is the node, by a key PINS-KEY? or KEYED-IN-SLOT finds.
+\ whose subject is the node at a subject column, by a key PINS-KEY? or
+\ KEYED-IN-SLOT finds.
 : KEYED-SUBJECT? ( ^plan ^item n -- bool )
    {: plan x:^ node:n :}
    plan x JOINED-RECS {: recs:^ :}
@@ -936,15 +957,17 @@ STRUCTURE reader DERIVE addr
    x ITEM-NODE @ {: triple:n :}
    plan plan TREE triple 0 PART node SAME-NODE? 0= if false exit then
    plan triple recs NEW-READER {: rd:^ :}
+   plan rd COLUMN-SUBJECT? 0= if false exit then
    plan rd PINS-KEY? if true exit then
    plan rd KEYED-IN-SLOT drop -1 > ;
 
-\ Whether item at, rd's pattern, reads a source with `scope` at a variable
-\ subject that r's subjects hold or that a later driver of its run before
-\ to reads by key: READERS walks the same items.
+\ Whether item at, rd's pattern, reads a source with `scope` at a subject
+\ column, its variable one that r's subjects hold or that a later driver of
+\ its run before to reads by key: READERS walks the same items.
 : SCOPED-SUBJECT? ( ^plan ^VEC:vector<item> n n ^reader ^relation -- bool )
    {: plan items:^ at:n to:n rd:^ r:^ :}
    plan rd READER-RECS @ SCOPED? 0= if false exit then
+   plan rd COLUMN-SUBJECT? 0= if false exit then
    plan TREE rd READER-TRIPLE @ 0 PART {: node:n :}
    plan TREE node VARIABLE? 0= if false exit then
    plan node r HELD-SUBJECT? if true exit then
@@ -961,10 +984,11 @@ STRUCTURE reader DERIVE addr
    then ;
 
 \ Adds rd's variable subject to r's subjects, once, where its records read
-\ a source with `scope`.
+\ it at a subject column of a source with `scope`.
 : +SUBJECT ( ^plan ^reader ^relation -- )
    {: plan rd:^ r:^ :}
    plan rd READER-RECS @ SCOPED? 0= if exit then
+   plan rd COLUMN-SUBJECT? 0= if exit then
    plan TREE rd READER-TRIPLE @ 0 PART {: node:n :}
    plan TREE node VARIABLE? 0= if exit then
    plan node r HELD-SUBJECT? if exit then

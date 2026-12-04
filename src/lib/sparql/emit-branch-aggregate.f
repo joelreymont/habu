@@ -1136,12 +1136,46 @@ STRUCTURE grouping DERIVE addr
    combines if plan query r b NULL-PTR COMBINED exit then
    NULL-PTR ;
 
+\ A shared scan holds every leaf's branch, conditions and terms at once and
+\ writes each aggregate call and GROUP BY key per leaf. On 100 to 504
+\ sources of one `rows`, a leaf maps about 1.8 KB, LEAF-NODES of 80 bytes,
+\ and each node of a call or key 80 more; SCAN-NODES of them across the
+\ leaves leave the compile's 1 MiB about 100 KB to spare.
+23 constant LEAF-NODES
+10240 constant SCAN-NODES
+
+\ Counts node leaf, walking on to its operand; WALK also gives a call's
+\ absent ORDER BY, node 0, which is none.
+: +NODE ( n ^syntax n -- n n )
+   {: k:n state leaf:n :}
+   leaf 0= if k 0 exit then
+   k 1+ state leaf OPERAND ;
+
+\ The syntax nodes of list's expressions.
+: LIST-NODES ( ^syntax n -- n )
+   {: state list:n :}
+   0 list begin dup 0<> while
+      {: each:n :} state state each NODE-A@ [: +NODE ;] WALK
+      state each NODE-B@
+   repeat drop ;
+
+\ The nodes a shared scan writes per leaf: its own and those of the query's
+\ aggregate calls and GROUP BY keys.
+: PER-LEAF ( ^plan n -- n )
+   {: plan query:n :}
+   plan TREE {: state :}
+   state state query QUERY-AGGREGATES LIST-NODES
+   state state query KEY-LIST LIST-NODES + LEAF-NODES + ;
+
 \ COMBINED of SCANNED's counts of r's branches b, built in a region with
 \ `rows` F shared; else the groups EACH-GROUPED answers from that region.
+\ NULL-PTR where the leaves' PER-LEAF nodes pass SCAN-NODES or their
+\ PER-BRANCH counts pass MOST.
 : SCAN-GROUPED ( ^plan n ^relation ^branches -- ^relation )
    {: plan query:n r:^ b:^ :}
-   plan query PER-BRANCH
-   plan b FLAT-COUNT * MOST > if NULL-PTR exit then
+   plan b FLAT-COUNT {: leaves:n :}
+   plan query PER-BRANCH leaves * MOST > if NULL-PTR exit then
+   plan query PER-LEAF leaves * SCAN-NODES > if NULL-PTR exit then
    plan TREE SYNTAX-ARENA @ ARENA:ALLOCATOR plan PLAN-SPARE NEW-REGION
    {: rg:^ :}
    rg REGION-ALLOCATOR NEW-TRANSIENT {: ts:^ :}

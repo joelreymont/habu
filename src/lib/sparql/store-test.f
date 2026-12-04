@@ -51,6 +51,16 @@ package SPARQL
    out text ST-PART  out s" ]}" ST-PART
    out ST-TEXT want arena ST-READ-REJECTS ;
 
+\ The source text inside a description with the shapes `id`, holding IRIs,
+\ and `txt`, holding strings.
+: ST-TXT-REJECTS ( str str ^ARENA:arena -- )
+   {: text:str want:str arena :}
+   arena ST-NEW {: out:^ :}
+   out s\" {\"bytes\": 1, \"shapes\": {\"id\": {\"in\": \"i\", \"out\": \"o\", \"holds\": \"uri\"}, " ST-PART
+   out s\" \"txt\": {\"in\": \"i\", \"out\": \"o\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#string\"]}}, \"sources\": [" ST-PART
+   out text ST-PART  out s" ]}" ST-PART
+   out ST-TEXT want arena ST-READ-REJECTS ;
+
 : TEST-STORE-REJECTS ( ^ARENA:arena -- ) {: arena :}
    s" a missing member is rejected at the object's end" T-LABEL
    s\" {\"shapes\": {}, \"sources\": []}"
@@ -217,7 +227,17 @@ package SPARQL
    arena ST-READ-REJECTS
    s\" {\"bytes\": 1, \"shapes\": {\"id\": {\"in\": \"i\", \"out\": \"o\"}}, \"keys\": {\"k\": \"t\"}, \"sources\": [{\"from\": \"f\", \"graph\": null, \"s\": {\"key\": {\"col\": \"k\", \"set\": \"k\"}, \"term\": {\"type\": \"uri\", \"value\": \"v\"}}}]}"
    s" 1:131: expected no `key` on a term slot, found `{`; remove `key`: a key belongs on a column slot"
-   arena ST-READ-REJECTS ;
+   arena ST-READ-REJECTS
+   s" an s or p column's shape holds no literal, in cols too" T-LABEL
+   s\" {\"from\": \"f\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"txt\"}, \"p\": {\"col\": \"p\", \"shape\": \"id\"}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}"
+   s\" 1:227: expected a shape that lists no datatype in `holds`, found `\"txt\"`; name a shape whose `holds` is `uri`: an RDF subject or predicate is an IRI"
+   arena ST-TXT-REJECTS
+   s\" {\"from\": \"f\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"col\": \"p\", \"shape\": \"txt\"}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}"
+   s\" 1:261: expected a shape that lists no datatype in `holds`, found `\"txt\"`; name a shape whose `holds` is `uri`: an RDF subject or predicate is an IRI"
+   arena ST-TXT-REJECTS
+   s\" {\"from\": \"f\", \"graph\": null, \"s\": {\"cols\": [{\"col\": \"a\", \"shape\": \"id\"}, {\"col\": \"b\", \"shape\": \"txt\"}]}, \"p\": {\"col\": \"p\", \"shape\": \"id\"}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}"
+   s\" 1:266: expected a shape that lists no datatype in `holds`, found `\"txt\"`; name a shape whose `holds` is `uri`: an RDF subject or predicate is an IRI"
+   arena ST-TXT-REJECTS ;
 
 : TEST-COLS-REJECTS ( ^ARENA:arena -- ) {: arena :}
    s" cols has no col or term beside it" T-LABEL
@@ -432,9 +452,12 @@ package SPARQL
    s\" {\"rows\": {\"from\": \"t\", \"where\": \"c\"}, \"unscoped\": \"u\"}"
    s\" 1:106: expected `from`, `rows`, `graph`, `s`, `p` or `o`, found `\"unscoped\"`; remove the member: a source has no other"
    arena ST-SOURCE-REJECTS
-   s" a source gives from or rows, not both" T-LABEL
-   s\" {\"from\": \"f\", \"rows\": {\"from\": \"t\", \"where\": \"c\"}, \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"col\": \"p\", \"shape\": \"id\"}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}"
-   s" 1:234: expected `from` or `rows`, not both, found `}`; remove `from`: `rows` gives the source's FROM item"
+   s" a source gives from or rows, not both, in either order" T-LABEL
+   s\" {\"from\": \"f\", \"rows\": {\"from\": \"t\", \"where\": \"c\"}}"
+   s\" 1:82: expected `from` or `rows`, not both, found `\"rows\"`; remove `from`: `rows` gives the source's FROM item"
+   arena ST-SOURCE-REJECTS
+   s\" {\"rows\": {\"from\": \"t\", \"where\": \"c\"}, \"from\": \"f\"}"
+   s\" 1:106: expected `from` or `rows`, not both, found `\"from\"`; remove `from`: `rows` gives the source's FROM item"
    arena ST-SOURCE-REJECTS
    s" a source gives from or rows" T-LABEL
    s\" {\"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"col\": \"p\", \"shape\": \"id\"}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}"
@@ -485,6 +508,13 @@ package SPARQL
    s" a term is a uri or a literal" T-LABEL
    s\" {\"from\": \"f\", \"graph\": {\"type\": \"bnode\", \"value\": \"g\"}}"
    s\" 1:100: expected `uri` or `literal`, found `\"bnode\"`; write a uri or a literal term"
+   arena ST-SOURCE-REJECTS
+   s" an s or p term is a uri" T-LABEL
+   s\" {\"from\": \"f\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"literal\", \"value\": \"v\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}"
+   s" 1:145: expected a term of type `uri`, found `{`; write a uri term: an RDF subject or predicate is an IRI"
+   arena ST-SOURCE-REJECTS
+   s\" {\"from\": \"f\", \"graph\": null, \"s\": {\"term\": {\"type\": \"literal\", \"value\": \"v\"}}, \"p\": {\"col\": \"p\", \"shape\": \"id\"}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}"
+   s" 1:111: expected a term of type `uri`, found `{`; write a uri term: an RDF subject or predicate is an IRI"
    arena ST-SOURCE-REJECTS
    s" a term's value is a string" T-LABEL
    s\" {\"from\": \"f\", \"graph\": {\"type\": \"uri\", \"value\": 1}}"
@@ -540,22 +570,26 @@ package SPARQL
    s\" 1:121: expected `type`, `value`, `datatype` or `xml:lang`, found `\"note\"`; remove the member: a term has no other"
    arena ST-SOURCE-REJECTS ;
 
-\ A source whose `p` is the term text.
-: ST-P-SOURCE ( ^VEC:vector<u8> str -- ) {: out:^ term:str :}
+\ A source whose `o` is the term text.
+: ST-O-SOURCE ( ^VEC:vector<u8> str -- ) {: out:^ term:str :}
    out s\" {\"from\": \"f\", \"graph\": null, \"s\": {\"col\": \"s\"," ST-PART
-   out s\" \"shape\": \"id\"}, \"p\": {\"term\": " ST-PART
-   out term ST-PART
-   out s\" }, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}" ST-PART ;
+   out s\" \"shape\": \"id\"}, \"p\": {\"col\": \"p\", \"shape\": \"id\"}," ST-PART
+   out s\"  \"o\": {\"term\": " ST-PART
+   out term ST-PART  out s" }}" ST-PART ;
 
-\ Records of two sources whose `p` terms are a and b give one `p` text.
-: ST-SAME-P ( str str ^ARENA:arena -- ) {: a:str b:str arena :}
+\ The text of record k's `o` term.
+: ST-O-TEXT ( ^store n -- str ) {: store:^ k:n :}
+   store STORE-SOURCES @ k VEC:AT SOURCE-O @ @ SLOT-TEXT ;
+
+\ Records of two sources whose `o` terms are a and b give one `o` text.
+: ST-SAME-O ( str str ^ARENA:arena -- ) {: a:str b:str arena :}
    arena ST-NEW {: out:^ :}
    out s\" {\"bytes\": 1, \"shapes\": {\"id\": {\"in\": \"i\"," ST-PART
    out s\" \"out\": \"o\"}}, \"sources\": [" ST-PART
-   out a ST-P-SOURCE  out s" , " ST-PART  out b ST-P-SOURCE
+   out a ST-O-SOURCE  out s" , " ST-PART  out b ST-O-SOURCE
    out s" ]}" ST-PART
    out ST-TEXT arena READ-STORE {: store:^ :}
-   store 0 P-TEXT store 1 P-TEXT T$= ;
+   store 0 ST-O-TEXT store 1 ST-O-TEXT T$= ;
 
 \ A term with an escape is written by WRITTEN-TERM$, one without by
 \ PLAIN-TERM$; terms are one exactly when their texts are equal.
@@ -563,19 +597,19 @@ package SPARQL
    s" a uri with an escape has the text of one without" T-LABEL
    s\" {\"type\": \"uri\", \"value\": \"urn:ab\"}"
    s\" {\"type\": \"uri\", \"value\": \"urn:a\\u0062\"}"
-   arena ST-SAME-P
+   arena ST-SAME-O
    s" a literal's escapes of one byte give one text" T-LABEL
    s\" {\"type\": \"literal\", \"value\": \"a\\nb\"}"
    s\" {\"type\": \"literal\", \"value\": \"a\\u000ab\"}"
-   arena ST-SAME-P
+   arena ST-SAME-O
    s" a tagged literal with an escape has the text of one without" T-LABEL
    s\" {\"type\": \"literal\", \"value\": \"ab\", \"xml:lang\": \"en\"}"
    s\" {\"type\": \"literal\", \"value\": \"a\\u0062\", \"xml:lang\": \"en\"}"
-   arena ST-SAME-P
+   arena ST-SAME-O
    s" a typed literal with an escape has the text of one without" T-LABEL
    s\" {\"type\": \"literal\", \"value\": \"12\", \"datatype\": \"http://www.w3.org/2001/XMLSchema#integer\"}"
    s\" {\"type\": \"literal\", \"value\": \"1\\u0032\", \"datatype\": \"http://www.w3.org/2001/XMLSchema#integer\"}"
-   arena ST-SAME-P ;
+   arena ST-SAME-O ;
 
 : TEST-KEY-REJECTS ( ^ARENA:arena -- ) {: arena :}
    s" keys is an object" T-LABEL
@@ -670,7 +704,7 @@ package SPARQL
    s\" 1:188: expected a shape holding only IRIs or only xsd:string literals beside `key`, found `\"word\"`; give the slot a shape holding only IRIs or only xsd:string literals, or remove `key`: a key set lists only IRIs and strings"
    arena ST-READ-REJECTS
    s" a keyed part listing values holds only strings of a mixed root" T-LABEL
-   s\" {\"bytes\": 1, \"shapes\": {\"text\": {\"in\": \"i\", \"out\": \"o\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#string\", \"http://www.w3.org/1999/02/22-rdf-syntax-ns#langString\"]}, \"word\": {\"within\": \"text\", \"values\": [\"x\", \"y\"]}}, \"keys\": {\"k\": \"t\"}, \"sources\": [{\"from\": \"f\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"text\"}, \"p\": {\"col\": \"p\", \"shape\": \"text\"}, \"o\": {\"col\": \"c\", \"shape\": \"word\", \"key\": {\"col\": \"k\", \"set\": \"k\"}}}]}"
+   s\" {\"bytes\": 1, \"shapes\": {\"text\": {\"in\": \"i\", \"out\": \"o\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#string\", \"http://www.w3.org/1999/02/22-rdf-syntax-ns#langString\"]}, \"word\": {\"within\": \"text\", \"values\": [\"x\", \"y\"]}, \"id\": {\"in\": \"i\", \"out\": \"o\", \"holds\": \"uri\"}}, \"keys\": {\"k\": \"t\"}, \"sources\": [{\"from\": \"f\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"col\": \"p\", \"shape\": \"id\"}, \"o\": {\"col\": \"c\", \"shape\": \"word\", \"key\": {\"col\": \"k\", \"set\": \"k\"}}}]}"
    arena READ-STORE STORE-SOURCES @ VEC:COUNT 1 T= ;
 
 \ Members the format does not name, out of order or repeated, each
