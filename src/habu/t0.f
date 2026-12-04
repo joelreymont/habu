@@ -2092,10 +2092,14 @@ variable THROW-REC                   \ throw's
 \   a throw on           each stamp equal to the kept count := THROWS + 1,
 \                        the throw it begins;
 \   `finally` goes on    the same, in the kernel;
-\   a hop call lands     the landing counts the code d that left the call;
-\                        when d is the kept code, each stamp equal to the
-\                        kept count := THROWS + 1; each stamp equal to the
-\                        landing's count := THROWS + 1; d is thrown on.
+\   a hop call lands     with the code d that left the call, its count
+\                        THROWS: when d is the kept code, each stamp equal
+\                        to the kept count := THROWS + 1; each stamp equal
+\                        to the landing's count := THROWS + 1; d is thrown
+\                        on.
+\ A throw on and a landing each call REJECTION's private word for it, then
+\ their own `throw`, so the throw's place stays the site. Nothing a landing
+\ runs before that call begins a throw, so no slot keeps the landing's count.
 \ A reader reads a stamp only while it equals THROWS. So a cleanup that catches
 \ throws of its own between loses neither the record nor the text, and a
 \ rejection or text kept since stays.
@@ -2109,8 +2113,8 @@ variable THROW-REC                   \ throw's
 \ slot of the catch's count, else -1.
 DYNAMIC-BUFFER COUNT-SLOT n
 
-\ By row: on a counted catch a hop call names, the slot of the code it kept;
-\ on a hop call, the slot of its landing's count; else -1.
+\ By row: on a counted catch a hop call names, the slot of the code it kept,
+\ else -1.
 DYNAMIC-BUFFER HOP-SLOT n
 
 \ The unit's row after its row j, past a quotation that opens there.
@@ -2130,8 +2134,8 @@ DYNAMIC-BUFFER HOP-SLOT n
 : HOP? ( n -- bool ) {: k:n :}
    k ROW-A1 @ 0<>  k COUNT-SLOT @ 0< 0= and  k HOP-ROW? and ;
 
-\ The unit at lo keeps its counts, kept codes and landing counts in its first
-\ frame slots, which no local reuses: a code may leave its catch's block.
+\ The unit at lo keeps its counts and kept codes in its first frame slots,
+\ which no local reuses: a code may leave its catch's block.
 : KEEP-COUNTS ( n -- ) {: lo:n :}
    ROWS @ COUNT-SLOT-RESERVE  ROWS @ HOP-SLOT-RESERVE
    lo begin dup UNIT-ROW? while
@@ -2145,9 +2149,8 @@ DYNAMIC-BUFFER HOP-SLOT n
          lo c OWN-ROW? if
             c COUNT-SLOT @ 0< if  L-N @ c COUNT-SLOT !  1 L-N +!  then
             c COUNT-SLOT @ over COUNT-SLOT !
-            dup HOP-ROW? if
-               c HOP-SLOT @ 0< if  L-N @ c HOP-SLOT !  1 L-N +!  then
-               L-N @ over HOP-SLOT !  1 L-N +!
+            dup HOP-ROW?  c HOP-SLOT @ 0<  and if
+               L-N @ c HOP-SLOT !  1 L-N +!
             then
          then
       then
@@ -2167,34 +2170,28 @@ DYNAMIC-BUFFER HOP-SLOT n
    [: or ;] OP-OR true ALU2
    TOP MAT s EMIT-SLOT-STORE  TOP REMOVE ;
 
-\ Before a `throw` of the code of the catch whose count slot s keeps: the stamp
-\ in DATA cell c := (stamp = kept) ? count + 1 : stamp, the throw's number.
-: STAMP-ON ( n n -- ) {: s:n c:n :}
-   THROWS-AT
-   DUP1 CELL-W false FETCH  1 PUSH-CONST [: + ;] OP-ADD true ALU2
-   SWAP1  c THROWS-CELL - PUSH-CONST [: + ;] OP-ADD true ALU2
-   DUP1 CELL-W false FETCH
-   ROT1  OVER1 [: - ;] OP-SUB false ALU2
-   OVER1  ROOM false ALLOC {: v:vreg :}  v s EMIT-SLOT-LOAD  v PUSH-REG
-   TOP 1- MAT TOP MAT  REMOVE2  CC-EQ PUSH-FLAG
-   [: and ;] OP-AND true ALU2
-   [: + ;] OP-ADD true ALU2
-   SWAP1  CELL-W STORE ;
+: PUSH-SLOT ( n -- ) {: s:n :}
+   ROOM false ALLOC {: v:vreg :}  v s EMIT-SLOT-LOAD  v PUSH-REG ;
 
-: THROW-ON ( n -- ) {: s:n :}
-   s STAMP-CELL STAMP-ON  s TEXT-STAMP-CELL STAMP-ON ;
+\ A call of REJECTION's private word w, which moves the stamps; a throw on
+\ compiled before src/core/rejection.f defines w stops the build here.
+: STAMPS-CALL ( str n -- ) {: w:str loc:n :}
+   s" REJECTION" XREF-PRIVATE-WL {: wid:n :}
+   wid 0<> if w wid CHECKER-RESOLVE:WL-PROBE else XREF-NULL then {: rec:^ :}
+   rec XREF-FOUND? 0= if
+      s" T0: a throw on is compiled before src/core/rejection.f defines the word that moves its stamps"
+      EXIT-STATUS:INTERNAL die
+   then
+   SPILL-ALL  rec REC-START loc EMIT-CALL ;
 
 \ Hop call row k of the word at to: its `catch`, then the header's landing for
 \ a code d it threw; the landing never returns, so nothing under d is evened.
 : HOP-CALL ( n n n -- ) {: to:n loc:n k:n :}
-   k COUNT-SLOT @  k ROW-A1 @ HOP-SLOT @  k HOP-SLOT @ {: s:n cs:n ls:n :}
+   k COUNT-SLOT @  k ROW-A1 @ HOP-SLOT @ {: s:n cs:n :}
    ROOM false ALLOC {: x:vreg :}  to x EMIT-ADDR-CODE  x PUSH-REG
    SPILL-ALL  CATCH-REC @ XREF-REC REC-START loc EMIT-CALL
    1 ENSURE  TOP MAT 0 EMIT-CMP-LIT  CC-NE PEND  DO-IF
-      ls -1 KEEP-COUNT
-      DUP1  ROOM false ALLOC {: v:vreg :}  v cs EMIT-SLOT-LOAD  v PUSH-REG
-      TOP 1- MAT TOP MAT  REMOVE2  EMIT-CMP  CC-EQ PEND  DO-IF  s THROW-ON  DO-THEN
-      ls THROW-ON
+      cs PUSH-SLOT  s PUSH-SLOT  s" HOP-LAND" loc STAMPS-CALL
       SPILL-ALL  THROW-REC @ XREF-REC REC-START loc EMIT-CALL  1 DEAD !
    DO-THEN
    DROP1 ;
@@ -2702,7 +2699,9 @@ EXPORT CHECK:WF-N@
    to 0= if tok NO-CODE then
    ORD @ 1- {: k:n :}
    k COUNT-SLOT @ {: s:n :}
-   k ROW-A1 @ 0<>  s 0< 0= and  k HOP-ROW? 0= and if s THROW-ON then
+   k ROW-A1 @ 0<>  s 0< 0= and  k HOP-ROW? 0= and if
+      s PUSH-SLOT  s" THROW-ON" loc STAMPS-CALL
+   then
    r k CATCH-SHIFT {: d:n :}
    d 0<> if LOSE to loc d EVEN-CALL
    else to flags DKIND:MASK and r loc WORD-CALL then

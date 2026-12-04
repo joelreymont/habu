@@ -132,6 +132,16 @@ TASK:MIN-STACK TASK:TASK WORKER-B
    [: HOP ;] CODE-A TTHROWSQ
    CODE-A REASON:TEXT$ s" thrown through" T$= ;
 
+: RESTATE ( n -- ) {: rc:n :}  rc 0<> if s" restated" CODE-B REASON:THROW then ;
+
+: HOP-RESTATED ( -- )
+   [: s" thrown through" CODE-A REASON:THROW ;] catch {: rc:n :}  rc RESTATE ;
+
+\ A text the word a caught code was handed states goes out with its throw.
+: CHECK-HOP-RESTATED ( -- )
+   [: HOP-RESTATED ;] CODE-B TTHROWSQ
+   CODE-B REASON:TEXT$ s" restated" T$= ;
+
 \ A cleanup that throws and catches a code of its own keeps the text.
 : CHECK-CLEANUP ( -- )
    [: [: s" cleaned" CODE-A REASON:THROW ;] [: CLEANUP ;] finally ;]
@@ -152,6 +162,16 @@ TASK:MIN-STACK TASK:TASK WORKER-B
    [: [: KEPT ;] [: STATED-CLEANUP ;] finally ;] catch {: rc:n :}
    REJECTION:CARRIED? TTRUE
    rc CODE-A T= ;
+
+: SWAP-CODE ( n -- ) {: rc:n :}  rc 0<> if CODE-B throw then ;
+
+: HOP-SWAPPED ( -- )  [: KEPT ;] catch {: rc:n :}  rc SWAP-CODE ;
+
+\ A word handed a caught rejection that throws another code carries no record.
+: CHECK-HOP-SWAPPED ( -- )
+   [: HOP-SWAPPED ;] catch {: rc:n :}
+   REJECTION:CARRIED? TFALSE
+   rc CODE-B T= ;
 
 \ A rejection's throw of the code a caught REASON:THROW stated answers no text.
 : CHECK-PASSED ( -- )
@@ -189,8 +209,9 @@ TASK:MIN-STACK TASK:TASK WORKER-B
 public
 : MAIN ( -- )
    CHECK-MAIN CHECK-LONG CHECK-TASKS CHECK-QUOTE
-   CHECK-STALE CHECK-HIDDEN CHECK-THROW-ON CHECK-HOP CHECK-EMPTY CHECK-CLEANUP
-   CHECK-KEPT CHECK-PASSED CHECK-EVALUATED CHECK-CAUGHT CHECK-KEEP
+   CHECK-STALE CHECK-HIDDEN CHECK-THROW-ON CHECK-HOP CHECK-HOP-RESTATED
+   CHECK-EMPTY CHECK-CLEANUP CHECK-KEPT CHECK-HOP-SWAPPED CHECK-PASSED
+   CHECK-EVALUATED CHECK-CAUGHT CHECK-KEEP
    T-REPORT s" reason-test: ok" type cr ;
 ;package
 

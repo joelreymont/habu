@@ -1221,6 +1221,18 @@ private
 : TEXT-STAMP ( -- ^n ) data-base TEXT-STAMP-CELL + cell-view ;
 : THROWS ( -- n ) data-base THROWS-CELL + @ ;
 
+\ T0 calls these two by name, just before the `throw` of the site. A throw on:
+\ each stamp equal to n, a kept count, names the throw about to begin.
+: THROW-ON ( n -- ) {: kept:n :}
+   THROWS 1 + {: t:n :}
+   STAMP @ kept = IF t STAMP ! THEN
+   TEXT-STAMP @ kept = IF t TEXT-STAMP ! THEN ;
+
+\ A hop call's landing for code d, with its catch's kept code c and kept count
+\ k; THROWS is the throw that left the call.
+: HOP-LAND ( n n n -- n ) {: d:n c:n k:n :}
+   d c = IF k THROW-ON THEN  THROWS THROW-ON  d ;
+
 \ Whether the stamp in the cell names the newest throw this thread began.
 : NEWEST? ( ^n -- bool )
    @ {: stamp:n :}
