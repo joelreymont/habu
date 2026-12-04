@@ -73,6 +73,43 @@ tlc -workers auto -metadir /tmp/habu-tlc -config spec/PgFollows.cfg spec/PgFollo
 
 A pass ends "Model checking completed. No error has been found."
 
+## PgCancel
+
+`PgCancel.tla` models a PG connection row's cancel cell (`src/lib/pg.f`):
+the PGcancelConn its owner makes at connect, which any task's CANCEL takes to
+dispatch through and gives back. The cell holds 0, obj, or obj|BUSY while a
+task dispatches. The owner makes the object into the cell once connected,
+or finishes one that cannot complete at once; at FINISH-SLOT, before or after
+the make, it empties the cell by atomic-cas and finishes what it took unless
+that was BUSY. A dispatcher names the row by a handle (NAMED-SLOT's reads of
+CONN-LIVE and CONN-GEN), takes the object by atomic-cas obj to obj|BUSY,
+dispatches and resets through it, and gives it back by atomic-cas obj|BUSY to
+obj, finishing it when that loses. The row may close and reopen for the
+owner's next connect between a dispatcher's naming and its take, and a
+finished object's address may be made again, so a take that read one object
+may win on the next. It proves that no object is finished twice
+(FinishedOnce), that no take wins and no dispatch or reset runs on a finished
+object (NoUseAfterFinish), and that every object made is finished (Finished).
+Every step is weakly fair. The header says why one atomic step per atomic@,
+atomic-cas or atomic! is sound. CANCEL-PENDING's own object, which never
+enters the cell, is left out. The bounds are two dispatchers making two
+CANCELs each and one owner connecting twice on one row, at two addresses:
+377,198 distinct states in 27 s on neubau with four workers.
+
+Check it from the repository root:
+
+```sh
+~/.agents/bin/tlc-neubau spec PgCancel.cfg PgCancel.tla -workers 4
+```
+
+A pass ends "Model checking completed. No error has been found."
+
+Two mutants, each a copy of `PgCancel.tla` with one change, must fail: a drop
+that finishes the object even when it was BUSY violates NoUseAfterFinish, the
+dispatcher still holding it; a give-back that stores obj with no atomic-cas
+violates Finished, the object put back into a closed row's cell and never
+finished.
+
 ## ModelCall
 
 `ModelCall.tla` models one task that owns several MODEL calls, starts them and

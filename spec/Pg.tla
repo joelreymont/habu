@@ -20,7 +20,7 @@
 \* connection with no bound, have none, so this rests on the server or the OS
 \* ending it. A poll that asks for more readiness changes nothing the model
 \* holds, so it is left out. Another task's CANCEL only reads the exchange, so
-\* it is left out.
+\* it is left out; PgCancel.tla models the cancel object it takes.
 EXTENDS Naturals
 
 States == {"closed", "starting", "connecting", "idle", "pending", "copying"}
