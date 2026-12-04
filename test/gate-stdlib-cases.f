@@ -468,6 +468,10 @@ SUITE json-schema
    src/lib/json-schema-test.f
 ;SUITE
 
+SUITE jmespath
+   src/lib/jmespath-test.f
+;SUITE
+
 SUITE ffi-abi
    src/lib/ffi-abi-test.f
 ;SUITE

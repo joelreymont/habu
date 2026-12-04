@@ -1,0 +1,76 @@
+\ node.f - the tree JMESPATH:COMPILE builds and JMESPATH:SEARCH reads, and
+\ the package's error codes. A file of package JMESPATH (src/lib/jmespath.f).
+
+require src/lib/error.f
+require src/lib/arena.f
+require src/lib/adt/option.f
+require src/lib/json/value.f
+
+package JMESPATH
+private
+
+-10170 constant E-FIRST
+-10179 constant E-LAST
+
+public
+
+\ One code per error kind the specification names.
+-10170 s" the expression is not JMESPath"
+ERROR:CODE E-SYNTAX
+-10171 s" a value of a type the expression does not take"
+ERROR:CODE E-INVALID-TYPE
+-10172 s" a value the expression does not take"
+ERROR:CODE E-INVALID-VALUE
+-10173 s" a function called with a number of arguments it does not take"
+ERROR:CODE E-INVALID-ARITY
+-10174 s" a call of a function JMESPath does not have"
+ERROR:CODE E-UNKNOWN-FUNCTION
+
+private
+
+\ lookup is a field. identity is `@`, and what a projection with nothing
+\ after it applies. chain runs b on what a answers: a pipe, and an index or
+\ slice after an expression. sub is a chain that answers null at once when a
+\ does. projection, values and filter run b on each element of a list, the
+\ values of an object, and the elements c holds for. multi-list and
+\ multi-hash are the multi-select list and hash; pair is one element of a
+\ multi-hash. either, both and negation are `||`, `&&` and `!`.
+ENUM kind DERIVE eq
+   identity lookup literal index slice chain sub projection values filter
+   flatten either both negation compare multi-list multi-hash pair
+   function expref
+;ENUM
+
+ENUM relation equal unequal less less-equal greater greater-equal ;ENUM
+
+\ a, b: the operands; c: a filter's condition. first: the first element
+\ of a multi-list, multi-hash or function call, each linked by next. name:
+\ a field's or a function's name, a pair's key, decoded. value: a
+\ literal's value, a pair's key as a JSON string. hidden: a pair a later
+\ pair of the same key replaces. step: a slice's, 1 when none is given.
+STRUCTURE node DERIVE addr
+   FIELD kind kind
+   FIELD a ^node
+   FIELD b ^node
+   FIELD c ^node
+   FIELD first ^node
+   FIELD next ^node
+   FIELD name str
+   FIELD value JSON:value
+   FIELD relation relation
+   FIELD index n
+   FIELD start option<n>
+   FIELD stop option<n>
+   FIELD step n
+   FIELD hidden bool
+;STRUCTURE
+
+ARENA NODES node
+
+public
+
+STRUCTURE expr OPAQUE
+   FIELD root ^node
+;STRUCTURE
+
+;package
