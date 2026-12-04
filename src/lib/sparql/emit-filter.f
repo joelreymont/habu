@@ -64,6 +64,7 @@
 
 require src/lib/sparql/store.f
 require src/lib/sparql/syntax.f
+require src/lib/sparql/iri.f
 require src/lib/vector.f
 require src/lib/sparql/expression.f
 require src/lib/sparql/statement.f
@@ -97,7 +98,7 @@ private
    {: list:^ :}
    list VEC:COUNT 0 ?do
       list i VEC:AT DATATYPE-IRI @ {: d:str :}
-      d s" http://www.w3.org/2001/XMLSchema#date" STR:=
+      d XSD-DATE$ STR:=
       d s" http://www.w3.org/2001/XMLSchema#gYear" STR:= or
       d s" http://www.w3.org/2001/XMLSchema#gYearMonth" STR:= or
       0= if false unloop exit then
@@ -117,28 +118,23 @@ private
 \ Whether shape k holds xsd:integer and xsd:decimal; a float or double stays
 \ generic: its sum raises on overflow, and its min and max tie -0 with 0.
 : NUMBERS? ( ^plan n -- bool )
-   s" numeric" s" http://www.w3.org/2001/XMLSchema#integer"
-   s" http://www.w3.org/2001/XMLSchema#decimal" CLASS? ;
+   s" numeric" XSD-INTEGER$ XSD-DECIMAL$ CLASS? ;
 
 \ Whether shape k holds strings, its values text.
 : STRINGS? ( ^plan n -- bool )
-   s" text" s" http://www.w3.org/2001/XMLSchema#string"
-   s" http://www.w3.org/2001/XMLSchema#string" CLASS? ;
+   s" text" XSD-STRING$ XSD-STRING$ CLASS? ;
 
 \ Whether shape k holds xsd:dateTime alone, its values instants.
 : INSTANTS? ( ^plan n -- bool )
-   s" timestamptz" s" http://www.w3.org/2001/XMLSchema#dateTime"
-   s" http://www.w3.org/2001/XMLSchema#dateTime" CLASS? ;
+   s" timestamptz" XSD-DATETIME$ XSD-DATETIME$ CLASS? ;
 
 \ Whether shape k holds xsd:time alone, its values times of day.
 : TIMES? ( ^plan n -- bool )
-   s" time" s" http://www.w3.org/2001/XMLSchema#time"
-   s" http://www.w3.org/2001/XMLSchema#time" CLASS? ;
+   s" time" XSD-TIME$ XSD-TIME$ CLASS? ;
 
 \ Whether shape k holds xsd:boolean alone, its values booleans.
 : BOOLEANS? ( ^plan n -- bool )
-   s" boolean" s" http://www.w3.org/2001/XMLSchema#boolean"
-   s" http://www.w3.org/2001/XMLSchema#boolean" CLASS? ;
+   s" boolean" XSD-BOOLEAN$ XSD-BOOLEAN$ CLASS? ;
 
 \ Whether shape k has a `day` and holds the datatypes DATES$? admits,
 \ its values dates.
@@ -210,8 +206,8 @@ private
 
 : FLOAT-TYPE? ( str -- bool )
    {: d:str :}
-   d s" http://www.w3.org/2001/XMLSchema#float" STR:=
-   d s" http://www.w3.org/2001/XMLSchema#double" STR:= or ;
+   d XSD-FLOAT$ STR:=
+   d XSD-DOUBLE$ STR:= or ;
 
 \ Whether d is a datatype sparql.numeric's CASE lists.
 : NUMERIC-TYPE? ( str -- bool )
@@ -228,15 +224,15 @@ private
    plan TREE e NODE-K N-LITERAL <> if 0 exit then
    plan e NODE-KNOWN KNOWN-TERM-DATATYPE @ {: d:str :}
    d NUMERIC-TYPE? if NUMERIC exit then
-   d s" http://www.w3.org/2001/XMLSchema#string" STR:=
+   d XSD-STRING$ STR:=
    if TEXTUAL exit then
-   d s" http://www.w3.org/2001/XMLSchema#dateTime" STR:=
+   d XSD-DATETIME$ STR:=
    if INSTANT exit then
-   d s" http://www.w3.org/2001/XMLSchema#date" STR:=
+   d XSD-DATE$ STR:=
    if DAY exit then
-   d s" http://www.w3.org/2001/XMLSchema#boolean" STR:=
+   d XSD-BOOLEAN$ STR:=
    plan TREE e TEXT$ BOOLEAN-TEXT? and if BOOLEAN exit then
-   d s" http://www.w3.org/2001/XMLSchema#time" STR:=
+   d XSD-TIME$ STR:=
    plan TREE e TEXT$ UTC-TIME? and if TIME else 0 then ;
 
 \ Operand e's class: a natively bound variable's shape's, else a

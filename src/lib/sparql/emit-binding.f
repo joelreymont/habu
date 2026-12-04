@@ -343,7 +343,7 @@ private
    {: term:^ :}
    term KNOWN-TERM-URI @ if true exit then
    term KNOWN-TERM-DATATYPE @
-   s" http://www.w3.org/2001/XMLSchema#string" STR:= ;
+   XSD-STRING$ STR:= ;
 
 \ Whether a shape's values list the term.
 : VALUES-LIST? ( ^plan ^VEC:vector<member> ^known-term -- bool )
@@ -384,7 +384,7 @@ private
       t open 1+ close open - 1- STR:SLICE
    else before s\" ,\"xml:lang\":\"" STR:ENDS-WITH? if
       s" http://www.w3.org/1999/02/22-rdf-syntax-ns#langString"
-   else s" http://www.w3.org/2001/XMLSchema#string" then then
+   else XSD-STRING$ then then
    term KNOWN-TERM-DATATYPE ! term ;
 
 \ Whether shape k holds the known term.

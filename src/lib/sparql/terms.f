@@ -435,7 +435,7 @@ private
    state NEXT-TOKEN ;
 
 : XSD-STRING ( ^syntax -- n )
-   s" http://www.w3.org/2001/XMLSchema#string" IRI-NODE ;
+   XSD-STRING$ IRI-NODE ;
 
 : STRING-TOKEN ( ^syntax -- n )
    {: state :}
@@ -457,12 +457,12 @@ private
 : NUMERIC-TYPE ( ^syntax n -- n )
    {: state kind:n :}
    kind T-INTEGER = if
-      state s" http://www.w3.org/2001/XMLSchema#integer" IRI-NODE exit
+      state XSD-INTEGER$ IRI-NODE exit
    then
    kind T-DECIMAL = if
-      state s" http://www.w3.org/2001/XMLSchema#decimal" IRI-NODE exit
+      state XSD-DECIMAL$ IRI-NODE exit
    then
-   state s" http://www.w3.org/2001/XMLSchema#double" IRI-NODE ;
+   state XSD-DOUBLE$ IRI-NODE ;
 
 : NUMBER-TERM ( ^syntax -- n )
    {: state :}
@@ -494,7 +494,7 @@ private
    {: state :}
    state s" true" IS$ if s" true" else s" false" then
       {: text:str :}
-   state text state s" http://www.w3.org/2001/XMLSchema#boolean" IRI-NODE
+   state text state XSD-BOOLEAN$ IRI-NODE
       LITERAL-NODE
    state NEXT-TOKEN ;
 

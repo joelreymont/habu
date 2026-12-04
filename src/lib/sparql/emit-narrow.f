@@ -28,6 +28,7 @@
 
 require src/lib/sparql/store.f
 require src/lib/sparql/syntax.f
+require src/lib/sparql/iri.f
 require src/lib/vector.f
 require src/lib/string-option.f
 require src/lib/sparql/expression.f
@@ -500,7 +501,7 @@ STRUCTURE fixes DERIVE addr
 \ Whether the literal node is a plain string: no language tag and no
 \ datatype but xsd:string.
 : PLAIN? ( ^syntax n -- bool )
-   NODE-DATATYPE$ s" http://www.w3.org/2001/XMLSchema#string" STR:= ;
+   NODE-DATATYPE$ XSD-STRING$ STR:= ;
 
 \ Whether DECIDE evaluates the operator or call node from its operands.
 : DECIDED? ( ^syntax n -- bool )
@@ -691,7 +692,7 @@ INSTALL-NARROW
       any OF true true ENDOF
       uris OF true false ENDOF
       literals OF {: list:^ :}
-         false list s" http://www.w3.org/2001/XMLSchema#string" LISTED$?
+         false list XSD-STRING$ LISTED$?
       ENDOF
    ;MATCH ;
 

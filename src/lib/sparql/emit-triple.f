@@ -32,6 +32,7 @@
 
 require src/lib/sparql/store.f
 require src/lib/sparql/syntax.f
+require src/lib/sparql/iri.f
 require src/lib/vector.f
 require src/lib/sparql/statement.f
 require src/lib/sparql/write.f
@@ -582,7 +583,7 @@ STRUCTURE reader DERIVE addr
    state node CONSTANT? 0= if false exit then
    state node NODE-K N-IRI = if true exit then
    state node NODE-B@ 0<> if true exit then
-   state node NODE-DATATYPE$ s" http://www.w3.org/2001/XMLSchema#string" STR:= ;
+   state node NODE-DATATYPE$ XSD-STRING$ STR:= ;
 
 \ Whether the list of expressions is not empty and each is UNTYPED?.
 : ALL-UNTYPED? ( ^plan n -- bool )

@@ -123,6 +123,7 @@ require src/lib/json/read.f
 require src/lib/map-core.f
 require src/lib/sort.f
 require src/lib/sparql/lex.f
+require src/lib/sparql/iri.f
 
 package SPARQL
 
@@ -1052,7 +1053,7 @@ STRUCTURE reading DERIVE addr
 
 : CHECK-DATATYPE ( str bool JSON:place -- ) {: d:str text:bool at :}
    text 0= if at STRING-REJECT then
-   d s" http://www.w3.org/2001/XMLSchema#string" STR:= if
+   d XSD-STRING$ STR:= if
       at s" a datatype other than xsd:string"
       s" remove `datatype`: a plain literal is an xsd:string"
       JSON:REJECT-PLACE
@@ -1488,7 +1489,7 @@ STRUCTURE reading DERIVE addr
 : STRING-TYPES? ( ^VEC:vector<datatype> -- bool ) {: list:^ :}
    list VEC:COUNT 0 ?do
       list i VEC:AT DATATYPE-IRI @
-      s" http://www.w3.org/2001/XMLSchema#string" STR:= 0= if
+      XSD-STRING$ STR:= 0= if
          false unloop exit
       then
    loop true ;

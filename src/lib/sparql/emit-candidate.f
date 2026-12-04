@@ -79,7 +79,7 @@ private
    state node NODE-K N-IRI = if true exit then
    state node NODE-K N-LITERAL <> if false exit then
    state node NODE-DATATYPE$
-   s" http://www.w3.org/2001/XMLSchema#string" STR:= ;
+   XSD-STRING$ STR:= ;
 
 \ The buffer holds a headed IRI's name.
 : TERM-NAME ( ^syntax n ^VEC:vector<u8> -- str bool )

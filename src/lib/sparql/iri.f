@@ -10,6 +10,19 @@ require src/lib/sparql/syntax.f
 require src/lib/vector.f
 
 package SPARQL
+public
+
+\ The full IRIs of XML Schema datatypes.
+: XSD-STRING$ ( -- str ) s" http://www.w3.org/2001/XMLSchema#string" ;
+: XSD-INTEGER$ ( -- str ) s" http://www.w3.org/2001/XMLSchema#integer" ;
+: XSD-DECIMAL$ ( -- str ) s" http://www.w3.org/2001/XMLSchema#decimal" ;
+: XSD-DOUBLE$ ( -- str ) s" http://www.w3.org/2001/XMLSchema#double" ;
+: XSD-FLOAT$ ( -- str ) s" http://www.w3.org/2001/XMLSchema#float" ;
+: XSD-BOOLEAN$ ( -- str ) s" http://www.w3.org/2001/XMLSchema#boolean" ;
+: XSD-DATE$ ( -- str ) s" http://www.w3.org/2001/XMLSchema#date" ;
+: XSD-DATETIME$ ( -- str ) s" http://www.w3.org/2001/XMLSchema#dateTime" ;
+: XSD-TIME$ ( -- str ) s" http://www.w3.org/2001/XMLSchema#time" ;
+
 private
 
 1 constant I-AUTHORITY
