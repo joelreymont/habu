@@ -362,8 +362,9 @@ public
 \ reads, counted from 0 in bind order, each a signed LEB128 too, and STEP-ADDR
 \ a data address in 8 bytes, low byte first, which a saved object and an image
 \ relocate in place. A saved object is read only by the hb that wrote it
-\ (src/lib/build-out.f OBJ$); an engine a newer hb builds from an older tree
-\ reads its records' steps with that tree's STEP-NEXT.
+\ (src/lib/build-out.f OBJ$); an engine reads its records' steps, which the
+\ hb that built it wrote, with its own tree's STEP-NEXT, so a new meaning for
+\ a step's value needs a stage.
 0 constant STEP-LIT
 253 constant STEP-LOCAL
 254 constant STEP-BIND

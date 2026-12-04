@@ -128,7 +128,10 @@ E-BAD-STORED-SIGNATURE), a type-entry field the tree reads and the running hb
 does not write (the running hb writes the image's type entries, so the engine
 it builds stops at start-up with `tfam: bad type entry`), an existing atom code
 given a new meaning (the running
-checker replays the rows with the old meaning and says nothing), a checker rule
+checker replays the rows with the old meaning and says nothing), a step value
+given a new meaning (the engine replays, by its tree's STEP-NEXT, the steps the
+running hb wrote into its records, and faults where they disagree: STEP-BIND's
+count of locals became BIND-VALUE's bits), a checker rule
 the tree's code needs (the running checker rejects that code), or a tool that
 calls a word hb carries (the linker) by a name or effect its own change gives
 it, a change to where the image writer puts what the tree's kernel reads,
