@@ -327,7 +327,7 @@ round posts the park, which then returns at once. ParkedHinted shows that no
 hint is lost: a journal lookup, recorder or journal put inside START or SERVE
 may take every hint the loop posted, and START, and a SERVE that answers false
 after a send or rest of its call began in it, post the park. The park may time
-out while a call rests or is held. Time and the window are not modelled: a
+out while a call rests or is held. Time is not modelled: a
 resting call may be found due, and a held one its window clear, at any SERVE or
 AWAIT. MODEL puts no cap on resends, so an AWAIT on a call whose
 provider stays away never returns; the spec bounds a start's rests, past which
@@ -347,9 +347,13 @@ held, or clear, when SEND-HELD dispatches it from the send machine's sending
 step, which neither looks it up nor holds it again. A stop or CANCEL lands a
 held call E-CANCELLED through LAND-CANCELLED; a halt due when its window clears
 is served first, the call still held. HoldKinds bounds which sends may be held,
-by who began them (new, tier or rest). The spec does not model the window's
-charges: that a charge leaves the window once is a fact about model.f that TLC
-does not check.
+by who began them (new, tier or rest). A paced send that claims a transfer has
+its charge out on its window (charged) until UNCHARGE gives it back: at its
+reply's head (READ-HEAD), at the end of its transfer (SETTLE-SENSE), at a
+dispatch fault, or on SEND-HELD's pending halt. ChargeDispatched shows that a
+charge is out only while its send is started and dispatched, its record live,
+and IdleUncharged that an idle or closed call holds none; an owner that ends
+without the caller rule leaves its started calls' charges out.
 The bounds are each call started once and resting at most once a start, the
 first paced, and a reply of at most two chunks; with two calls, no chunk, rest
 or hold, only the first call's send ending E-TIER (Tiered) and neither's
@@ -388,11 +392,10 @@ finish of a transfer; Halt, the halt handling, the unwind and FinallyStep for
 TASK's HALT, DEFER-ENTER, DEFER-LEAVE, HALT-UNWIND and PAUSE and the caller's
 finally; and the owner's park and its counted hints for TASK's WAIT and WAKE.
 
-Check it from the repository root with its three configurations. Each run's
-size and time are spark's, with four workers:
+Check it from the repository root with its three configurations:
 
 - `ModelCall.cfg` checks one call whole, its new and tier sends free to be held
-  and resting once, with every invariant and property: 1,364,771 distinct
+  and resting once, with every invariant and property: 1,491,690 distinct
   states.
 - `ModelCall-two.cfg` checks what needs two calls: two calls whose replies have
   no chunk and which neither rest nor are held, the first's send free to end
@@ -402,14 +405,16 @@ size and time are spark's, with four workers:
   on both and its halt, unwind, finally and OWNER-END end both (RuleLands,
   OwnerEnds, RecordsFreed, NoWakeAfterEnd, ClosedFreed, SpanSafe); and every
   other invariant and property, each of which reads the owner the two calls
-  share, but RestStops, which holds at once with no call resting or held:
-  6,516,170 distinct states in 22 min 20 s. One rest more, for the first
+  share, but RestStops, which holds at once with no call resting or held,
+  ChargeDispatched and IdleUncharged, which hold at once with no call paced,
+  and SilentEnds, which holds at once with neither ending silent:
+  6,516,170 distinct states. One rest more, for the first
   call, makes 26 million distinct states before any property is checked, too
   many to check them within spark's memory and half an hour. Two calls
   streaming, resting or held at once are checked by no run.
 - `ModelCall-rests.cfg` runs one call through two rests, which a resend that
   rests again needs (NoSendAfterCancel), its rests' resends free to be held:
-  2,041,818 distinct states in 5 min 21 s.
+  2,955,200 distinct states.
 
 ```sh
 tlc -workers 4 -metadir /tmp/habu-tlc -config spec/ModelCall.cfg spec/ModelCall.tla

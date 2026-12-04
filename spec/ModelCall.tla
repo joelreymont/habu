@@ -57,9 +57,13 @@ ASSUME Silent \subseteq Calls
 (* times this start has rested; timeout, whether its landed send ended     *)
 (* E-TIMEOUT, until the next send is claimed. A send outside the class     *)
 (* steps as out = FALSE. due, whether the call is resting or held:         *)
-(* RECEIPT-DUE is not 0. Time and the window are not modelled: a resting   *)
-(* call may be found due, and a held one its window clear, at any SERVE or *)
-(* AWAIT, and a park while a call rests or is held may time out.           *)
+(* RECEIPT-DUE is not 0. Time is not modelled: a resting call may be       *)
+(* found due, and a held one its window clear, at any SERVE or AWAIT, and  *)
+(* a park while a call rests or is held may time out. charged, whether the *)
+(* call's charge is out on its window (RECEIPT-CHARGE): a paced send takes *)
+(* it as it is dispatched, and UNCHARGE gives it back at the reply's head  *)
+(* (READ-HEAD) or at the end of the transfer (SETTLE-SENSE); charged never *)
+(* shows one given back at a dispatch fault or at SEND-HELD's halt check.  *)
 (* What the caller sees of a call's start: ecan, whether its outcome is    *)
 (* E-CANCELLED; said, the answer of the last CANCEL since START; crecs,    *)
 (* how many cancelled accounting records ACCOUNT has written; sent,        *)
@@ -78,13 +82,13 @@ VARIABLES
     opc, hints, halted, deferred, unwound,
     rec, req, left, held, ends,
     wroteFreed, wokeEnded, rule, tier, tierOut, resend, due,
-    ecan, said, crecs, sent, hcut, quiet, begunIn
+    ecan, said, crecs, sent, hcut, quiet, begunIn, charged
 
 vars == <<lc, rest, cancelled, stopped, transport, span, starts,
           opc, hints, halted, deferred, unwound,
           rec, req, left, held, ends, wroteFreed, wokeEnded, rule,
           tier, tierOut, resend, due, ecan, said, crecs, sent, hcut, quiet,
-          begunIn>>
+          begunIn, charged>>
 
 Lifecycles == {"idle", "started", "landed", "closed"}
 Records == {"none", "claimed", "running", "cancel", "done",
@@ -192,6 +196,7 @@ TypeOK ==
     /\ hcut \in [Calls -> BOOLEAN]
     /\ quiet \in [Calls -> BOOLEAN]
     /\ begunIn \in BOOLEAN
+    /\ charged \in [Calls -> BOOLEAN]
 
 Init ==
     /\ lc = [c \in Calls |-> "idle"]
@@ -225,6 +230,7 @@ Init ==
     /\ hcut = [c \in Calls |-> FALSE]
     /\ quiet = [c \in Calls |-> FALSE]
     /\ begunIn = FALSE
+    /\ charged = [c \in Calls |-> FALSE]
 
 seen == <<ecan, said, crecs, sent, hcut>>
 
@@ -267,6 +273,9 @@ Throws(c) ==
     \cup (IF req[c] = "chunk" /\ rest[c] = "reading"
           THEN {<<"none", Marked(c)>>} ELSE {})
 
+(* UNCHARGE: the call's charge goes back to its window. *)
+Uncharged(c) == charged' = [charged EXCEPT ![c] = FALSE]
+
 (* A receive that throws, caught by SERVE and AWAIT and landed by          *)
 (* LAND-FAULT: KEEP-FAULT, then SETTLE, whose SETTLE-SENSE ends the       *)
 (* transfer (END-TRANSFER), frees the handle (CURL:CLEANUP) and lands the  *)
@@ -277,6 +286,7 @@ Throws(c) ==
 (* (CleanupStep) before the call lands.                                    *)
 FaultAs(c, t) ==
     /\ transport' = [transport EXCEPT ![c] = FALSE]
+    /\ Uncharged(c)
     /\ IF t[2] = "done"
        THEN /\ rec' = [rec EXCEPT ![c] = "none"]
             /\ req' = [req EXCEPT ![c] = "none"]
@@ -306,6 +316,7 @@ TakeFault(c) == \E t \in Throws(c) : FaultAs(c, t)
 (* and TIER-OUT? does not send again (t => e = "failed").                  *)
 Take(c) ==
     \/ /\ req[c] = "chunk"
+       /\ Uncharged(c)
        /\ \/ /\ req' = [req EXCEPT ![c] = ArmFor(c, rec[c])]
              /\ UNCHANGED <<rec, rest>>
           \/ /\ rest[c] = "reading"
@@ -314,6 +325,7 @@ Take(c) ==
              /\ req' = [req EXCEPT ![c] = ArmFor(c, rec'[c])]
        /\ UNCHANGED <<lc, transport, held, tierOut, resend, ecan>>
     \/ /\ req[c] \in {"response", "failed"}
+       /\ Uncharged(c)
        /\ rec' = [rec EXCEPT ![c] = "none"]
        /\ req' = [req EXCEPT ![c] = "none"]
        /\ transport' = [transport EXCEPT ![c] = FALSE]
@@ -436,6 +448,7 @@ Tail(c, f, l) == TailAt(c, f, l, hints, begunIn)
 (* which REST-OUT? may rest.                                               *)
 PauseAfter(c, f) ==
     /\ lc' = [lc EXCEPT ![c] = "landed"]
+    /\ Uncharged(c)
     /\ ecan' = [ecan EXCEPT ![c] = cancelled[c]]
     /\ transport' = [transport EXCEPT ![c] = FALSE]
     /\ \E o \in IF ~cancelled[c] /\ CanRest(c) THEN BOOLEAN ELSE {FALSE} :
@@ -456,7 +469,7 @@ HaltAbandon(c, f) ==
     ELSE /\ rec' = [rec EXCEPT ![c] = "leaving"]
          /\ opc' = <<"abandon", c, f>>
          /\ UNCHANGED <<lc, transport, unwound, req, held, ecan, resend,
-                        quiet>>
+                        quiet, charged>>
 
 (* UNBEGUN-RECORD of a send a stop or CANCEL kept from being sent again,   *)
 (* its outcome E-CANCELLED already, stored by the gate hold that decided   *)
@@ -504,7 +517,7 @@ Start(c) ==
     /\ opc' = <<"dispatch", c, "start", "new">>
     /\ UNCHANGED <<rest, stopped, transport, span, hints, halted, deferred,
                    unwound, rec, req, left, held, ends, wroteFreed, wokeEnded,
-                   rule, due, begunIn>>
+                   rule, due, begunIn, charged>>
 
 (* START-LOCKED's claim of a transfer, which DISPATCHED marks sent: its    *)
 (* reply's end and length are chosen here; then POST's ARM. The loop may   *)
@@ -562,7 +575,10 @@ SentOn(c, f, h, b) ==
 (* held send's move to sending is stored once SEND-AGAIN or SEND-HELD      *)
 (* returns: at once with a transfer out, else at resent. LOOK-UP's journal *)
 (* lookup may wait, which takes none or all of the owner's hints (h), and  *)
-(* a send begun in a SERVE is kept for its end (begunIn).                  *)
+(* a send begun in a SERVE is kept for its end (begunIn). A paced send     *)
+(* that claims a transfer has its charge out (charged): PACE-SENSE's, or   *)
+(* the one a held send's HOLD-SENSE took, which no step before this one    *)
+(* touches; one that lands here gives back any charge in this step.        *)
 Dispatch(c) ==
     \E f \in Froms, k \in Kinds, h \in {hints, 0} :
         LET b == begunIn \/ f = "serve" IN
@@ -573,7 +589,7 @@ Dispatch(c) ==
               /\ due' = [due EXCEPT ![c] = TRUE]
               /\ TailAt(c, f, "started", h, b)
               /\ UNCHANGED <<rest, transport, rec, req, left, held, ends, sent,
-                             ecan>>
+                             ecan, charged>>
            \/ /\ UNCHANGED due
               /\ IF cancelled[c] /\ k \in {"rest", "held"}
                  THEN /\ lc' = [lc EXCEPT ![c] = "landed"]
@@ -582,7 +598,8 @@ Dispatch(c) ==
                       /\ hints' = h
                       /\ begunIn' = b
                       /\ UNCHANGED <<rest, transport, rec, req, left, held,
-                                     ends, sent, ecan, unwound, quiet>>
+                                     ends, sent, ecan, unwound, quiet,
+                                     charged>>
                  ELSE IF cancelled[c]
                  THEN /\ ecan' = [ecan EXCEPT ![c] = TRUE]
                       /\ IF sent[c]
@@ -594,11 +611,12 @@ Dispatch(c) ==
                          ELSE /\ resend' = Settled(c)
                               /\ TailAt(c, f, "landed", h, b)
                       /\ UNCHANGED <<rest, transport, rec, req, left, held,
-                                     ends, sent>>
+                                     ends, sent, charged>>
                  ELSE \/ /\ Claim(c)
                          /\ resend' = [resend EXCEPT ![c].step = "sending",
                                                       ![c].out = FALSE,
                                                       ![c].timeout = FALSE]
+                         /\ charged' = [charged EXCEPT ![c] = c \in Paced]
                          /\ SentOn(c, f, h, b)
                          /\ UNCHANGED ecan
                       \/ \E e \in IF k = "held" THEN {"unsent"}
@@ -617,7 +635,7 @@ Dispatch(c) ==
                             /\ begunIn' = b
                             /\ UNCHANGED <<rest, transport, rec, req, left,
                                            held, ends, sent, ecan, unwound,
-                                           quiet>>
+                                           quiet, charged>>
         /\ UNCHANGED <<cancelled, stopped, span, starts, halted, deferred,
                        wroteFreed, wokeEnded, rule, tier, tierOut, said,
                        crecs, hcut>>
@@ -633,7 +651,7 @@ LandCut(c) ==
         /\ UNCHANGED <<rest, cancelled, stopped, transport, span, starts,
                        halted, deferred, rec, req, left, held, ends,
                        wroteFreed, wokeEnded, rule, tier, tierOut, due, said,
-                       crecs, sent, hcut>>
+                       crecs, sent, hcut, charged>>
 
 (* SEND-AGAIN has returned, or the begin faulted and FAULT-RECORD did:     *)
 (* RESEND-MOVE stores sending.                                             *)
@@ -645,7 +663,7 @@ Resent(c) ==
         /\ UNCHANGED <<lc, rest, cancelled, stopped, transport, span, starts,
                        hints, halted, deferred, unwound, rec, req, left, held,
                        ends, wroteFreed, wokeEnded, rule, tier, tierOut, due,
-                       seen, quiet, begunIn>>
+                       seen, quiet, begunIn, charged>>
 
 (* RESEND-STEP's SENT-SENSE of a send that landed at once, under the gate: *)
 (* a send a CANCEL marked (CANCEL-KEPT?) lands E-CANCELLED                 *)
@@ -667,7 +685,7 @@ Sense(c) ==
         /\ UNCHANGED <<rest, cancelled, stopped, transport, span, starts,
                        halted, deferred, rec, req, left, held, ends,
                        wroteFreed, wokeEnded, rule, tier, tierOut, due, said,
-                       crecs, sent, hcut>>
+                       crecs, sent, hcut, charged>>
 
 (* BEGIN-REST under the gate: the line naming the wait, then the call      *)
 (* started again with no transfer and its due time set; the move to begun  *)
@@ -683,7 +701,7 @@ Publish(c) ==
         /\ UNCHANGED <<rest, cancelled, stopped, transport, span, starts,
                        hints, halted, deferred, unwound, rec, req, left, held,
                        ends, wroteFreed, wokeEnded, rule, tier, tierOut, seen,
-                       quiet>>
+                       quiet, charged>>
 
 (* REST-SENSE of a rest just begun, in the same RESEND-STEP: a stop or     *)
 (* CANCEL since the send was sensed lands the call (LAND-CANCELLED:        *)
@@ -704,7 +722,7 @@ BegunSense(c) ==
         /\ UNCHANGED <<rest, cancelled, stopped, transport, span, starts,
                        halted, deferred, rec, req, left, held, ends,
                        wroteFreed, wokeEnded, rule, tier, tierOut, said, crecs,
-                       sent, hcut>>
+                       sent, hcut, charged>>
 
 (* UNBEGUN-RECORD after REST-END-LOCKED, out of the gate: LAND-STOPPED's   *)
 (* of a rest or a hold, or CANCEL-RECORD's of the resuming row when        *)
@@ -717,7 +735,7 @@ Cut(c) ==
         /\ UNCHANGED <<rest, cancelled, stopped, transport, span, starts,
                        halted, deferred, rec, req, left, held, ends,
                        wroteFreed, wokeEnded, rule, tier, tierOut, due, ecan,
-                       said, crecs, sent, hcut>>
+                       said, crecs, sent, hcut, charged>>
 
 (* SERVE's started arm (RECEIVE-STARTED) as one step: the receive only     *)
 (* polls, deferred; a take that throws may wait in CLEANUP's ABANDON; then *)
@@ -743,7 +761,7 @@ Serve(c) ==
                       ELSE Take(c)
              \/ /\ req[c] = "waiting"
                 /\ UNCHANGED <<lc, rest, transport, rec, req, held, tierOut,
-                               resend, ecan>>
+                               resend, ecan, charged>>
           /\ IF rec'[c] = "leaving"
              THEN /\ opc' = <<"cleanup", c, "serve">>
                   /\ UNCHANGED <<unwound, quiet, hints, begunIn>>
@@ -783,7 +801,7 @@ WaitAny ==
     /\ UNCHANGED <<lc, rest, cancelled, stopped, transport, span, starts,
                    hints, halted, deferred, unwound, rec, req, left, held,
                    ends, wroteFreed, wokeEnded, rule, tier, tierOut, resend,
-                   due, seen, quiet, begunIn>>
+                   due, seen, quiet, begunIn, charged>>
 
 (* TASK:WAIT returns by taking one hint, whoever posted it. With a call    *)
 (* resting or held, the caller rule parks no longer than its RESEND-DUE: a *)
@@ -800,7 +818,7 @@ Resume ==
     /\ UNCHANGED <<lc, rest, cancelled, stopped, transport, span, starts,
                    halted, deferred, unwound, rec, req, left, held, ends,
                    wroteFreed, wokeEnded, rule, tier, tierOut, resend, due,
-                   seen, begunIn>>
+                   seen, begunIn, charged>>
 
 (* AWAIT: a landed call goes idle; a started one enters RECEIVE-STARTED.   *)
 (* REQUIRE-STARTER passes: the one owner starts every call.                *)
@@ -818,7 +836,7 @@ Await(c) ==
     /\ UNCHANGED <<rest, cancelled, stopped, transport, span, starts, hints,
                    halted, deferred, unwound, rec, req, left, held, ends,
                    wroteFreed, wokeEnded, rule, tier, tierOut, resend, due,
-                   seen, begunIn>>
+                   seen, begunIn, charged>>
 
 (* AWAIT's started arm, deferred, as NEXT-TAKE's loop runs it: a halt      *)
 (* whose unwind has not begun (TASK:HALT-PENDING?) gives the record up     *)
@@ -832,7 +850,7 @@ AwaitStep(c) ==
     /\ \/ /\ lc[c] = "landed"
           /\ opc' = <<"account", c, "await", "receive">>
           /\ UNCHANGED <<lc, rest, transport, hints, unwound, rec, req,
-                         held, tierOut, resend, ecan, quiet>>
+                         held, tierOut, resend, ecan, quiet, charged>>
        \/ /\ lc[c] = "started"
           /\ req[c] \in Answered
           /\ IF halted /\ ~unwound
@@ -845,7 +863,7 @@ AwaitStep(c) ==
           /\ hints > 0
           /\ hints' = hints - 1
           /\ UNCHANGED <<lc, rest, transport, opc, unwound, rec, req, held,
-                         tierOut, resend, ecan, quiet>>
+                         tierOut, resend, ecan, quiet, charged>>
        \/ /\ lc[c] = "started"
           /\ halted /\ ~unwound
           /\ req[c] \in {"waiting"} \cup Answered
@@ -870,7 +888,7 @@ AbandonStep(c) ==
               /\ hints > 0
               /\ hints' = hints - 1
               /\ UNCHANGED <<lc, transport, opc, unwound, rec, req, held,
-                             ecan, resend, quiet>>
+                             ecan, resend, quiet, charged>>
         /\ UNCHANGED <<rest, cancelled, stopped, span, starts, halted,
                        deferred, left, ends, wroteFreed, wokeEnded, rule,
                        tier, tierOut, due, said, crecs, sent, hcut, begunIn>>
@@ -895,7 +913,7 @@ CleanupStep(c) ==
         /\ UNCHANGED <<rest, cancelled, stopped, transport, span, starts,
                        halted, deferred, left, ends, wroteFreed, wokeEnded,
                        rule, tier, tierOut, resend, due, said, crecs, sent,
-                       hcut, quiet, begunIn>>
+                       hcut, quiet, begunIn, charged>>
 
 (* ACCOUNT (model.f), run after RECEIVE-STARTED's DEFER-LEAVE, by the land *)
 (* machine of a send that landed unsent at once, or by UNBEGUN-RECORD      *)
@@ -964,7 +982,7 @@ PutDone(c) ==
                              /\ UNCHANGED ecan
         /\ UNCHANGED <<rest, stopped, transport, span, starts, halted,
                        deferred, rec, req, left, held, ends, wroteFreed,
-                       wokeEnded, rule, due, said, hcut>>
+                       wokeEnded, rule, due, said, hcut, charged>>
 
 (* TIER-STEP's second TIER-MOVE: TIER-STANDARD begins the call again in    *)
 (* one hold of its gate (BEGIN-AGAIN, RESEND-LOCKED), which stores another *)
@@ -998,7 +1016,7 @@ TierStandard(c) ==
                                      resend, quiet, begunIn>>
         /\ UNCHANGED <<rest, stopped, transport, span, starts, halted,
                        deferred, rec, req, left, held, ends, wroteFreed,
-                       wokeEnded, rule, due, said, crecs, sent, hcut>>
+                       wokeEnded, rule, due, said, crecs, sent, hcut, charged>>
 
 (* A halt served while the recorder or put waits: the task unwinds there,  *)
 (* and LANDING-END leaves the call landed E-CANCELLED (LAND-CUT); the      *)
@@ -1017,7 +1035,7 @@ PutCut(c) ==
         /\ UNCHANGED <<lc, rest, cancelled, stopped, transport, span, starts,
                        halted, deferred, rec, req, left, held, ends,
                        wroteFreed, wokeEnded, rule, tier, tierOut, resend, due,
-                       said, crecs, sent, quiet, begunIn>>
+                       said, crecs, sent, quiet, begunIn, charged>>
 
 (* RESEND-STEP of a resting call (REST-SENSE), in SERVE or AWAIT, which    *)
 (* receive nothing for it. A stop or CANCEL lands it (LAND-CANCELLED:      *)
@@ -1078,7 +1096,7 @@ RestStep(c, f) ==
           /\ UNCHANGED <<hints, ecan, quiet, begunIn>>
     /\ UNCHANGED <<rest, cancelled, stopped, transport, span, starts, halted,
                    deferred, rec, req, left, held, ends, wroteFreed,
-                   wokeEnded, rule, tier, tierOut, said, crecs, hcut>>
+                   wokeEnded, rule, tier, tierOut, said, crecs, hcut, charged>>
 
 RestServe(c) == opc = <<"free">> /\ RestStep(c, "serve")
 
@@ -1128,7 +1146,7 @@ HoldStep(c, f) ==
     /\ UNCHANGED <<rest, cancelled, stopped, transport, span, starts, halted,
                    deferred, rec, req, left, held, ends, wroteFreed,
                    wokeEnded, rule, tier, tierOut, resend, said, crecs, sent,
-                   hcut>>
+                   hcut, charged>>
 
 HoldServe(c) == opc = <<"free">> /\ HoldStep(c, "serve")
 
@@ -1147,7 +1165,7 @@ Close(c) ==
     /\ UNCHANGED <<rest, cancelled, stopped, transport, starts, opc, hints,
                    halted, deferred, unwound, rec, req, left, held, ends,
                    wroteFreed, wokeEnded, rule, tier, tierOut, resend, due,
-                   seen, quiet, begunIn>>
+                   seen, quiet, begunIn, charged>>
 
 (* An owner that does not follow the rule ends its body with calls still   *)
 (* started (a fault no cleanup awaits): CLOSE rejects those, so their      *)
@@ -1160,7 +1178,7 @@ Quit ==
     /\ UNCHANGED <<lc, rest, cancelled, stopped, transport, span, starts,
                    hints, halted, deferred, unwound, req, left, held, ends,
                    wroteFreed, wokeEnded, rule, tier, tierOut, resend, due,
-                   seen, quiet, begunIn>>
+                   seen, quiet, begunIn, charged>>
 
 (* The serve loop finds the halt: DEFER-ENTER, then cancel and await      *)
 (* every call.                                                             *)
@@ -1172,7 +1190,7 @@ HaltEnter ==
     /\ UNCHANGED <<lc, rest, cancelled, stopped, transport, span, starts,
                    hints, halted, unwound, rec, req, left, held, ends,
                    wroteFreed, wokeEnded, rule, tier, tierOut, resend, due,
-                   seen, quiet, begunIn>>
+                   seen, quiet, begunIn, charged>>
 
 (* One step of the owner's cleanup of its calls, in halt handling or in   *)
 (* the unwind: cancel a started call, await a cancelled one, await a       *)
@@ -1204,7 +1222,7 @@ HaltStep ==
           /\ UNCHANGED <<lc, cancelled, transport, rec, said>>
     /\ UNCHANGED <<rest, stopped, span, starts, hints, halted, req, left, held,
                    ends, wroteFreed, wokeEnded, rule, tier, tierOut, resend,
-                   due, ecan, crecs, sent, hcut, quiet, begunIn>>
+                   due, ecan, crecs, sent, hcut, quiet, begunIn, charged>>
 
 (* The unwind's cleanups of an owner that does not follow the rule (their *)
 (* PAUSE only yields): settle every call, close every call, then          *)
@@ -1222,7 +1240,7 @@ UnwindStep ==
     /\ UNCHANGED <<rest, stopped, starts, hints, halted, deferred, unwound,
                    req, left, held, ends, wroteFreed, wokeEnded, rule, tier,
                    tierOut, resend, due, ecan, crecs, sent, hcut, quiet,
-                   begunIn>>
+                   begunIn, charged>>
 
 (* The unwind of an owner that follows the rule runs its finally: for each *)
 (* call still started, CANCEL (CANCEL-LOCKED), then AWAIT, catching        *)
@@ -1241,7 +1259,7 @@ FinallyStep ==
     /\ UNCHANGED <<lc, rest, stopped, span, starts, hints, halted, deferred,
                    unwound, req, left, held, ends, wroteFreed, wokeEnded,
                    rule, tier, tierOut, resend, due, ecan, crecs, sent, hcut,
-                   quiet, begunIn>>
+                   quiet, begunIn, charged>>
 
 -----------------------------------------------------------------------------
 (* The environment and another task *)
@@ -1255,7 +1273,7 @@ Halt ==
     /\ UNCHANGED <<lc, rest, cancelled, stopped, transport, span, starts,
                    opc, deferred, unwound, rec, req, left, held, ends,
                    wroteFreed, wokeEnded, rule, tier, tierOut, resend, due,
-                   seen, quiet, begunIn>>
+                   seen, quiet, begunIn, charged>>
 
 (* WAKE-STARTER: a CANCEL or stop of a resting or held call (its           *)
 (* RESEND-DUE read under the gate) posts the owner's park; an ended        *)
@@ -1277,7 +1295,7 @@ Cancel(c) ==
     /\ UNCHANGED <<lc, rest, stopped, span, starts, opc, halted,
                    deferred, unwound, req, left, held, ends, wroteFreed,
                    wokeEnded, rule, tier, tierOut, resend, due, ecan, crecs,
-                   sent, hcut, quiet, begunIn>>
+                   sent, hcut, quiet, begunIn, charged>>
 
 Stop(c) ==
     /\ lc[c] /= "closed"
@@ -1286,7 +1304,8 @@ Stop(c) ==
     /\ RestWake(c)
     /\ UNCHANGED <<lc, rest, span, starts, opc, halted, deferred,
                    unwound, req, left, held, ends, wroteFreed, wokeEnded,
-                   rule, tier, tierOut, resend, due, seen, quiet, begunIn>>
+                   rule, tier, tierOut, resend, due, seen, quiet, begunIn,
+                   charged>>
 
 -----------------------------------------------------------------------------
 (* The CURL loop: SERVICE-ONE and the finish of a transfer *)
@@ -1297,7 +1316,7 @@ Add(c) ==
     /\ UNCHANGED <<lc, rest, cancelled, stopped, transport, span, starts,
                    opc, hints, halted, deferred, unwound, req, left, held,
                    ends, wroteFreed, wokeEnded, rule, tier, tierOut, resend,
-                   due, seen, quiet, begunIn>>
+                   due, seen, quiet, begunIn, charged>>
 
 Produce(c) ==
     /\ rec[c] = "running"
@@ -1308,7 +1327,7 @@ Produce(c) ==
     /\ UNCHANGED <<lc, rest, cancelled, stopped, transport, span, starts,
                    opc, hints, halted, deferred, unwound, rec, req, ends,
                    wroteFreed, wokeEnded, rule, tier, tierOut, resend, due,
-                   seen, quiet, begunIn>>
+                   seen, quiet, begunIn, charged>>
 
 (* STREAM-DELIVER, reached only past SERVICE-ONE's CANCEL and LEAVING?     *)
 (* checks: a held chunk is copied into the armed span, or a done record    *)
@@ -1327,7 +1346,7 @@ Deliver(c) ==
     /\ Wake
     /\ UNCHANGED <<lc, rest, cancelled, stopped, transport, span, starts,
                    opc, halted, deferred, unwound, rec, left, ends, rule, tier,
-                   tierOut, resend, due, seen, quiet, begunIn>>
+                   tierOut, resend, due, seen, quiet, begunIn, charged>>
 
 (* STREAM-FINISH, then SETTLE: a streamed record is not woken here. *)
 Finish(c) ==
@@ -1337,7 +1356,7 @@ Finish(c) ==
     /\ UNCHANGED <<lc, rest, cancelled, stopped, transport, span, starts,
                    opc, hints, halted, deferred, unwound, req, left, held,
                    ends, wroteFreed, wokeEnded, rule, tier, tierOut, resend,
-                   due, seen, quiet, begunIn>>
+                   due, seen, quiet, begunIn, charged>>
 
 (* CANCEL-RUN: FAIL-RUN drops what is held, then SETTLE-FAILED answers a  *)
 (* waiting request.                                                        *)
@@ -1352,7 +1371,7 @@ CancelRun(c) ==
        ELSE UNCHANGED <<req, hints, wokeEnded>>
     /\ UNCHANGED <<lc, rest, cancelled, stopped, transport, span, starts,
                    opc, halted, deferred, unwound, left, wroteFreed, rule,
-                   tier, tierOut, resend, due, seen, quiet, begunIn>>
+                   tier, tierOut, resend, due, seen, quiet, begunIn, charged>>
 
 (* LEAVE-RUN, then LEAVE-DONE: only a LEAVING owner, still waiting in      *)
 (* ABANDON, is woken; an abandoned record's owner has ended.               *)
@@ -1368,7 +1387,8 @@ LeaveRun(c) ==
             /\ UNCHANGED <<hints, wokeEnded>>
     /\ UNCHANGED <<lc, rest, cancelled, stopped, transport, span, starts,
                    opc, halted, deferred, unwound, left, ends, wroteFreed,
-                   rule, tier, tierOut, resend, due, seen, quiet, begunIn>>
+                   rule, tier, tierOut, resend, due, seen, quiet, begunIn,
+                   charged>>
 
 -----------------------------------------------------------------------------
 
@@ -1528,6 +1548,20 @@ NoHaltedSend ==
 SilentEnds ==
     [][\A c \in Calls :
           (resend[c].timeout /\ Sends(c)') => opc'[4] = "new"]_vars
+
+(* A charge is out only while its paced send is started and dispatched,    *)
+(* its record live; an owner that ends without the caller rule leaves its  *)
+(* started calls' charges out.                                             *)
+ChargeDispatched ==
+    \A c \in Calls :
+        charged[c] => /\ c \in Paced
+                      /\ lc[c] = "started"
+                      /\ sent[c]
+                      /\ rec[c] /= "none" \/ opc = <<"ended">>
+
+(* An idle or closed call holds no charge. *)
+IdleUncharged ==
+    \A c \in Calls : lc[c] \in {"idle", "closed"} => ~charged[c]
 
 RecordsFreed == (opc = <<"ended">>) ~> (\A c \in Calls : rec[c] = "none")
 
