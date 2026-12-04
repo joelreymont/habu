@@ -27,6 +27,8 @@
 \ `-- debug` at HABU_LOG_LEVEL=debug, in a child engine, logs a tools/call's
 \ arguments under its id, cut past 4096 bytes, and a tool error's text.
 \ A chunked body past the route's cap is HTTP's 413, its line logged at info.
+\ A 64 MiB tools/call answer leaves the resident set where it was once the one
+\ worker has served a ping after it.
 \ MCP:ANSWER on a request worker into a vector holding old text: a tools/call written as
 \ HANDLE sends it, a notification leaving it empty, a message that is not JSON-RPC or not
 \ JSON, an unknown tool, a body's throw after its result written as -32603 in its
@@ -91,6 +93,7 @@ require src/lib/net/bearer.f
 require src/lib/net/http-arena.f
 require src/core/exit-status.f
 require src/lib/process.f
+require src/lib/process-command.f
 require src/lib/process-argv.f
 require src/lib/process-env.f
 require src/lib/engine-candidate.f
@@ -807,6 +810,9 @@ TASK:MIN-STACK TASK:TASK STALLER
    S\" \"name\":\"big\",\"description\":\"Answer a long string.\"," W+
    S\" \"inputSchema\":{\"type\":\"object\"}," W+
    S\" {\"type\":\"string\"}" OUTPUT s" true}},{" W+
+   S\" \"name\":\"huge\",\"description\":\"Answer a 64 MiB string.\"," W+
+   S\" \"inputSchema\":{\"type\":\"object\"}," W+
+   S\" {\"type\":\"string\"}" OUTPUT s" true}},{" W+
    S\" \"name\":\"stall\",\"description\":\"Answer once released.\"," W+
    S\" \"inputSchema\":{\"type\":\"object\"}," W+
    s" {}" OUTPUT s" true}},{" W+
@@ -1107,6 +1113,14 @@ TASK:MIN-STACK TASK:TASK STALLER
 : ADD-BIG ( -- )
    S\" {\"name\":\"big\",\"description\":\"Answer a long string.\",\"inputSchema\":{\"type\":\"object\"},\"outputSchema\":{\"type\":\"string\"},\"annotations\":{\"readOnlyHint\":true}}"
    [: drop BIG BIG-U >str MCP:RESULT ;] MCP:ADD-TOOL ;
+
+\ 64 MiB of a JSON string, mapped and filled by HUGE-CASE for the time it runs.
+$4000000 constant HUGE-BYTES
+1 TYPED-BUFFER HUGE-TEXT SPAN:span<u8>
+
+: ADD-HUGE ( -- )
+   S\" {\"name\":\"huge\",\"description\":\"Answer a 64 MiB string.\",\"inputSchema\":{\"type\":\"object\"},\"outputSchema\":{\"type\":\"string\"},\"annotations\":{\"readOnlyHint\":true}}"
+   [: drop 0 HUGE-TEXT @ SPAN:$ MCP:RESULT ;] MCP:ADD-TOOL ;
 
 : ADD-STALL ( -- )
    S\" {\"name\":\"stall\",\"description\":\"Answer once released.\",\"inputSchema\":{\"type\":\"object\"},\"outputSchema\":{},\"annotations\":{\"readOnlyHint\":true}}"
@@ -2520,6 +2534,60 @@ create CHILD-ERR CHILD-CAP allot
    e LOGGED-DEBUG ;
 
 
+\ Room to receive huge's answer: its text, raw in structuredContent, and the envelope.
+HUGE-BYTES $1000 + constant HUGE-CAP
+$4000 constant RSS-SLACK-KIB      \ 16 MiB
+
+\ Off on Windows: it reads the resident set through /bin/ps.
+HB-TARGET-WINDOWS? 0= [if]
+\ This process's resident set in KiB, as ps reports it on macOS and Linux;
+\ ru_maxrss is a peak and never shows memory given back.
+: PS-RSS ( CMD:command -- n CMD:command )
+   s" -o" CMD:ARG+  s" rss=" CMD:ARG+
+   s" -p" CMD:ARG+  getpid FMT:INT$ CMD:ARG+
+   s" /bin/ps" PROCESS:WAIT-FOREVER 1 CMD:RUN
+   CMD:OUT$ STR:TRIM STR:>NUMBER? MATCH option
+      none OF E-PROC-OUTPUT throw ENDOF
+      some OF ENDOF
+   ;MATCH swap ;
+
+\ huge's answer's status and length, received into a vector of its own.
+: HUGE-POST ( -- n n )
+   LEGACY {: h:CURL:handle :}
+   h S\" {\"jsonrpc\":\"2.0\",\"id\":90,\"method\":\"tools/call\",\"params\":{\"name\":\"huge\",\"arguments\":{}}}"
+   CURL:BODY! OK
+   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: got:^ :}
+   h HUGE-CAP >LEN got CURL:PERFORM
+   MATCH CURL:fetch-result
+      response OF drop CURL:HTTP-STATUS>N ENDOF
+      truncated OF drop drop -1 ENDOF
+      failed OF drop -2 ENDOF
+   ;MATCH {: status:n :}
+   h CURL:CLEANUP
+   got VEC:COUNT {: len:n :}
+   got VEC:DELETE
+   status len ;
+
+: HUGE-CASE ( -- )
+   s" a 64 MiB answer leaves no room behind once the worker serves the next request" T-LABEL
+   HUGE-BYTES MEM:BYTES-ALLOC-LEN MEM:ALLOC-SPAN 0 HUGE-TEXT !
+   0 HUGE-TEXT @ SPAN:$ STR:DATA {: text:^ :}
+   HUGE-BYTES 1- 1 ?do 120 text i + c! loop
+   34 text c!  34 text HUGE-BYTES + 1- c!
+   [: PS-RSS ;] CMD:WITH-COMMAND {: before:n :}
+   HUGE-POST {: status:n len:n :}
+   LEGACY S\" {\"jsonrpc\":\"2.0\",\"id\":91,\"method\":\"ping\"}" POST {: pinged:n :}
+   [: PS-RSS ;] CMD:WITH-COMMAND {: after:n :}
+   0 HUGE-TEXT @ MEM:FREE-SPAN
+   status 200 T=
+   len HUGE-BYTES > TTRUE
+   pinged 200 T=
+   after before - RSS-SLACK-KIB < TTRUE ;
+[then]
+HB-TARGET-WINDOWS? [if]
+: HUGE-CASE ( -- ) ;
+[then]
+
 : SERVE-CASES ( -- )
    HEAP:ALLOCATOR 0 [type] u8 VEC:NEW BODY !
    HTTP:ROUTES-RESET
@@ -2537,7 +2605,7 @@ create CHILD-ERR CHILD-CAP allot
    s" test-server" s" 1.0" MCP:SERVER-INFO!
    GUIDE$ MCP:INSTRUCTIONS!
    BIG-FILL
-   ADD-ECHO ADD-REJECT ADD-RAW ADD-SILENT ADD-BIG ADD-STALL ADD-SHAPE ADD-WIDGET ADD-PICK
+   ADD-ECHO ADD-REJECT ADD-RAW ADD-SILENT ADD-BIG ADD-HUGE ADD-STALL ADD-SHAPE ADD-WIDGET ADD-PICK
    ADD-FRAMED ADD-PICTURED ADD-WAIT ADD-STRICT ADD-DATED ADD-METHODS
    s" ADD-METHOD rejects a method Habu answers" T-LABEL
    [: s" tools/call" ADD-EMPTY ;] MCP:E-DUPLICATE TTHROWSQ
@@ -2624,7 +2692,7 @@ create CHILD-ERR CHILD-CAP allot
    NO-PARAMS MODERN-NOTIFICATION LEGACY-NOTIFIED ARGUMENTS-NOT-OBJECT PARAMS-NOT-OBJECT
    NAME-REPEATED NOT-JSON-RESULT
    SILENT RESOURCES-LIST MODERN-RESOURCES RESOURCE-READ PLAIN-READ MODERN-READ READ-MISMATCH
-   UNKNOWN-RESOURCE URI-NOT-STRING TEMPLATES
+   UNKNOWN-RESOURCE URI-NOT-STRING TEMPLATES HUGE-CASE
    ANSWER-CASES
    HELD-CASES
    CLIENT-CASES

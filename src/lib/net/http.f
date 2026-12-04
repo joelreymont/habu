@@ -196,6 +196,7 @@ private
 \ caller is about to render it.
 : DROP-ANSWER ( n -- ) {: idx:n :}
    idx HDR-BUF BUF:CLEAR
+   0 idx JSON-TYPED !
    idx DROP-BODY ;
 
 

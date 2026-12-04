@@ -262,9 +262,11 @@ public
 
 
 \ A JSON body written by `body` through the worker's own writer and kept in the
-\ worker's own vector, with the Content-Type this word adds itself. Only the
-\ worker that owns the slot may build its response. The writer is closed however
-\ the body ended, and a body that did not finish is no answer at all.
+\ worker's own vector, with the Content-Type this word adds itself, once per
+\ answer: a second JSON! replaces the body the first wrote. Only the worker
+\ that owns the slot may build its response. The writer is closed however the
+\ body ended, and a body that did not finish is no answer at all, the body an
+\ earlier JSON! wrote dropped too.
 : JSON! ( response [ ^JSON:writer -- ^JSON:writer ] -- )
    {: subject:response body :}
    subject SLOT-OF-RESPONSE {: idx:n :}
@@ -273,7 +275,9 @@ public
    [: idx JSON-W body execute
       JSON:WRITTEN$ idx RESPONSE-BODY! ;]
    [: idx CLOSE-JSON ;] finally
-   subject s" Content-Type" s" application/json" HEADER! ;
+   idx JSON-TYPED @ 0<> if exit then
+   subject s" Content-Type" s" application/json" HEADER!
+   1 idx JSON-TYPED ! ;
 
 
 private
@@ -332,7 +336,8 @@ PLAIN-ERRORS
 
 
 : DROP-BODY-HEADERS ( n -- ) {: idx:n :}
-   idx 0 0 KEEP-LINES BUF:N>BLEN idx HDR-BUF BUF:LEN! ;
+   idx 0 0 KEEP-LINES BUF:N>BLEN idx HDR-BUF BUF:LEN!
+   0 idx JSON-TYPED ! ;
 
 
 : IN-REQUEST? ( n -- bool )

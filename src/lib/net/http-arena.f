@@ -93,6 +93,8 @@ MAX-WORKERS TYPED-BUFFER HEAD-U n SCRATCH-ONLY \ bytes of the current request he
 MAX-WORKERS TYPED-BUFFER GIVEN-BACK n SCRATCH-ONLY \ 1: the answer buffers wait for SLOT-RESET
 \ What JSON! writes, or the error text; NULL while the slot has none.
 MAX-WORKERS TYPED-BUFFER JSON-OUT ^VEC:vector<u8> SCRATCH-ONLY
+\ 1: JSON! has added its Content-Type to this answer's headers.
+MAX-WORKERS TYPED-BUFFER JSON-TYPED n SCRATCH-ONLY
 
 MAX-WORKERS TYPED-BUFFER METHOD-AT n SCRATCH-ONLY
 MAX-WORKERS TYPED-BUFFER METHOD-N n SCRATCH-ONLY
@@ -470,6 +472,7 @@ private
    0 idx VERSION-AT ! 0 idx VERSION-N !
    idx MAKE-ANSWER
    idx HDR-BUF BUF:CLEAR
+   0 idx JSON-TYPED !
    idx OUT-BUF BUF:CLEAR
    0 idx SEG-U !
    0 idx ID-U !

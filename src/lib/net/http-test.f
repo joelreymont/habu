@@ -209,6 +209,19 @@ TYPED-VARIABLE RES ^VEC:vector<u8>
    answer [: PING-BODY ;] HTTP:JSON! ;
 
 
+: FIRST-BODY ( ^JSON:writer -- ^JSON:writer )
+   JSON:WRITE-OBJECT-START
+   s" first" 1 JSON:WRITE-FIELD-INT
+   JSON:WRITE-OBJECT-END ;
+
+
+\ A second JSON! replaces the first's body and adds no second Content-Type.
+: TWICE ( HTTP:request HTTP:response -- ) {: asked:HTTP:request answer:HTTP:response :}
+   answer 200 HTTP:STATUS!
+   answer [: FIRST-BODY ;] HTTP:JSON!
+   answer [: PING-BODY ;] HTTP:JSON! ;
+
+
 : UNAUTHORIZED ( HTTP:request HTTP:response -- ) {: asked:HTTP:request answer:HTTP:response :}
    answer 401 HTTP:STATUS! ;
 
@@ -792,6 +805,7 @@ $12C constant SHORT-GRACE-MS      \ the grace of a case that waits it out
    HTTP:ROUTES-RESET
    s" GET" s" /api/trace" [: TRACE ;] HTTP:ROUTE
    s" GET" s" /api/ping" [: PING ;] HTTP:ROUTE
+   s" GET" s" /api/twice" [: TWICE ;] HTTP:ROUTE
    s" GET" s" /api/unauthorized" [: UNAUTHORIZED ;] HTTP:ROUTE
    s" GET" s" /api/unregistered" [: UNREGISTERED ;] HTTP:ROUTE
    s" GET" s" /api/unavailable" [: UNAVAILABLE ;] HTTP:ROUTE
@@ -1225,6 +1239,13 @@ $32 constant SPLIT-MS             \ long enough for the worker to read the first
    s" Connection: close" W
    s" Content-Length: <body>" W
    s" " W
+   s" == json-twice" W
+   s" HTTP/1.1 200 OK" W
+   s" Content-Type: application/json" W
+   s" Request-Id: <id>" W
+   s" Connection: close" W
+   s" Content-Length: <body>" W
+   s" " W
    s" == not-found" W
    s" HTTP/1.1 404 Not Found" W
    s" Content-Type: text/plain; charset=utf-8" W
@@ -1442,7 +1463,11 @@ ERR-CAP SPAN-BUFFER: ERR-BUF
    S\" \qquery\q:\qtier=top\q" HAS? TTRUE
    S\" \qhost\q:\q127.0.0.1:" HAS? TTRUE
    s\" GET /api/ping HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n" RAW-ONE
-   s" json-route" TRANSCRIBE ;
+   s" json-route" TRANSCRIBE
+   s" GET" s" /api/twice" FETCH 200 T=
+   RES$ S\" {\qservice\q:\qhttp-test\q}" T$=
+   s\" GET /api/twice HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n" RAW-ONE
+   s" json-twice" TRANSCRIBE ;
 
 
 \ The first of two pairs named session answers, decoded; a pair with no "="
