@@ -1,18 +1,20 @@
 ---- MODULE PgPoolFollows ----
 (* Follows: every step of PgPool that moves a borrower's state, but a     *)
 (* borrow's start (Ask) and an end outside the table (HaltConnecting,      *)
-(* HaltResetting), is one line of BORROW-MACHINE (PgPoolTable, which a     *)
-(* test keeps equal to the code's table), and every line's step moves as   *)
-(* the line says.                                                           *)
+(* SetupFailed, HaltResetting), is one line of BORROW-MACHINE              *)
+(* (PgPoolTable, which a test keeps equal to the code's table), and every  *)
+(* line's step moves as the line says.                                     *)
 EXTENDS PgPool
 T == INSTANCE PgPoolTable
 Walks(b, l) ==
     CASE l = <<"asking", "idle", "holding">> -> \E c \in Conns : TakeIdle(b, c)
       [] l = <<"asking", "none", "connecting">> -> AskNone(b)
       [] l = <<"asking", "behind", "waiting">> -> AskBehind(b)
-      [] l = <<"connecting", "connected", "holding">> -> Connected(b)
+      [] l = <<"connecting", "connected", "setting-up">> -> Connected(b)
       [] l = <<"connecting", "full", "waiting">> -> Full(b)
+      [] l = <<"connecting", "freed", "connecting">> -> Freed(b)
       [] l = <<"connecting", "failed", "ended">> -> Failed(b)
+      [] l = <<"setting-up", "ready", "holding">> -> SetUp(b)
       [] l = <<"waiting", "handed", "resetting">> -> Handed(b)
       [] l = <<"waiting", "vacated", "connecting">> -> Vacated(b)
       [] l = <<"waiting", "halted", "ended">> -> QuitQueue(b)

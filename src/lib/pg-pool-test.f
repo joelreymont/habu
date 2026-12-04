@@ -27,6 +27,9 @@ using PG
 
 TYPED-VARIABLE ONE-INFO ^VEC:vector<u8>   \ conninfo of a role limited to 1
 TYPED-VARIABLE ONE PG:pool
+TYPED-VARIABLE SLOW-INFO ^VEC:vector<u8>  \ conninfo naming SLOW's sessions
+TYPED-VARIABLE SLOW PG:pool               \ its setup sleeps while SLOWING is 1
+variable SLOWING
 TYPED-VARIABLE CASE-POOL PG:pool          \ the pool a case's waiter borrows from
 variable ATTEMPTS                         \ connects the pools made
 variable REFUSALS                         \ of those, the ones the server rejected
@@ -34,6 +37,7 @@ variable SETUPS
 variable FIRST-PID                        \ backend of the case's first borrow
 variable SEEN-PID                         \ backend the waiter's body ran on, 0 none
 TYPED-VARIABLE SEEN-IDLE bool             \ the waiter's connection was IDLE?
+5000000000 constant DRAIN-NS              \ a dropped session's end, at the latest
 
 TASK:MIN-STACK TASK:TASK SERVED-WAITER
 TASK:MIN-STACK TASK:TASK DIRTY-WAITER
@@ -41,6 +45,8 @@ TASK:MIN-STACK TASK:TASK SLEEPER
 TASK:MIN-STACK TASK:TASK SLEEP-WAITER
 TASK:MIN-STACK TASK:TASK HALTED-WAITER
 TASK:MIN-STACK TASK:TASK HALT-TAKER
+TASK:MIN-STACK TASK:TASK LONE-SLEEPER
+TASK:MIN-STACK TASK:TASK SETTING-UP
 
 
 : SUPER ( -- PG:connection )
@@ -63,11 +69,11 @@ TASK:MIN-STACK TASK:TASK HALT-TAKER
    c s" grant select, update on habu_pool_lock to habu_pool_one" SQL
    c PG:CLOSE ;
 
-: INFO ( str -- ^VEC:vector<u8> ) {: role:str :}
+: INFO ( str -- ^VEC:vector<u8> ) {: more:str :}
    HEAP:ALLOCATOR VEC:NEW-BYTES {: v:^ :}
    0 SCRIPT-ARGV$ v VEC:APPEND
-   s"  user=" v VEC:APPEND
-   role v VEC:APPEND
+   s"  " v VEC:APPEND
+   more v VEC:APPEND
    v ;
 
 : COUNTED ( PG:connect-result -- PG:connect-result )
@@ -279,6 +285,105 @@ TASK:MIN-STACK TASK:TASK SETUP-WAITER
    ATTEMPTS @ 0 T= ;
 
 
+\ The holder is halted in its statement, nobody waiting, so the pool drops
+\ it; the next borrower, refused 53300 meanwhile, waits for the drain's end.
+: LONE-SLEEPING ( -- )
+   ONE @ [: dup PID FIRST-PID ! s" select pg_sleep(3600)" SQL ;]
+   WITH-CONNECTION
+   0 TASK:RETURN ;
+
+: BORROWED ( pool -- n ) [: [: drop ;] WITH-CONNECTION ;] catch ;
+
+: LONE-CASES ( -- )
+   s" a halted holder's room, nobody waiting, goes to the next borrower" T-LABEL
+   RESET
+   [: LONE-SLEEPING ;] LONE-SLEEPER TASK:ACTIVATE
+   AWAIT-SLEEP
+   LONE-SLEEPER TASK:HALT
+   LONE-SLEEPER E-TASK-NO-RESULT JOINED-ERR
+   ONE @ BORROWED 0 T= ;
+
+
+\ A borrower halted in its setup leaves no session behind: once its drain
+\ ends, the next borrow's session is the only one SLOW's conninfo names.
+: SLOW-CONNECT ( -- PG:connect-result )
+   SLOW-INFO @ VEC:BYTES s" " CONNECT ;
+
+: SLOW-SET-UP ( PG:connection -- ) {: c :}
+   SLOWING @ 0= if exit then
+   c PID FIRST-PID !
+   c s" select pg_sleep(3600)" SQL ;
+
+: SESSIONS ( PG:connection -- n )
+   s" select count(*) from pg_stat_activity where application_name = 'habu_pool_slow'"
+   [: 0 >ROW 0 >COL INT swap ;] WITH-RESULT ;
+
+: SLOW-ALONE? ( -- bool ) SLOW @ [: SESSIONS ;] WITH-CONNECTION 1 = ;
+
+: SETUP-CASES ( -- )
+   s" a borrower halted in its setup, nobody waiting, leaves no session" T-LABEL
+   RESET 1 SLOWING !
+   [: SLOW @ [: drop ;] WITH-CONNECTION 0 TASK:RETURN ;]
+   SETTING-UP TASK:ACTIVATE
+   AWAIT-SLEEP
+   SETTING-UP TASK:HALT
+   SETTING-UP E-TASK-NO-RESULT JOINED-ERR
+   0 SLOWING !
+   mono-ns DRAIN-NS + {: end:n :}
+   begin SLOW-ALONE? 0= mono-ns end < and while TASK:PAUSE repeat
+   SLOW-ALONE? TTRUE ;
+
+
+\ Halted mid large result, nobody borrowing: only its drain reads the
+\ socket, and a session whose output nobody reads blocks in ClientWrite.
+TASK:MIN-STACK TASK:TASK STREAMER
+
+: STREAMING ( -- )
+   CASE-POOL @ [: dup PID FIRST-PID !
+      s" select repeat('x', 1000) from generate_series(1, 10000000)" SQL ;]
+   WITH-CONNECTION 0 TASK:RETURN ;
+
+: STREAMS? ( PG:connection -- bool ) {: c :}
+   c PARAMS c FIRST-PID @ INT+
+   c s" select count(*) from pg_stat_activity where pid=$1 and state='active' and query like 'select repeat%'"
+   [: 0 >ROW 0 >COL INT swap ;] WITH-RESULT 1 = ;
+
+: PID-GONE? ( PG:connection -- bool ) {: c :}
+   c PARAMS c FIRST-PID @ INT+
+   c s" select count(*) from pg_stat_activity where pid=$1"
+   [: 0 >ROW 0 >COL INT swap ;] WITH-RESULT 0= ;
+
+: STREAM-BODY ( PG:connection -- ) {: c :}
+   [: STREAMING ;] STREAMER TASK:ACTIVATE
+   begin c STREAMS? STREAMER TASK:DONE? or 0= while TASK:PAUSE repeat ;
+
+: AWAIT-GONE ( -- )
+   SUPER {: c :}
+   mono-ns DRAIN-NS + {: end:n :}
+   begin c PID-GONE? 0= mono-ns end < and while TASK:PAUSE repeat
+   c PID-GONE? TTRUE
+   c PG:CLOSE ;
+
+: STREAM-HALTED ( -- )
+   RESET
+   [: 0 SCRIPT-ARGV$ s" " CONNECT ;] [: drop ;] POOL-OPEN CASE-POOL !
+   CASE-POOL @ [: STREAM-BODY ;] WITH-CONNECTION
+   STREAMER TASK:HALT
+   STREAMER E-TASK-NO-RESULT JOINED-ERR ;
+
+: DRAIN-CASES ( -- )
+   s" a dropped session's output is read, nobody borrowing, so it ends" T-LABEL
+   STREAM-HALTED
+   AWAIT-GONE
+   CASE-POOL @ POOL-CLOSE ;
+
+: CLOSE-DRAIN-CASES ( -- )
+   s" a pool closed while a drain reads ends the dropped session" T-LABEL
+   STREAM-HALTED
+   CASE-POOL @ POOL-CLOSE
+   AWAIT-GONE ;
+
+
 \ The BORROW-MACHINE table is spec/PgPoolTable.tla whole, so the table
 \ spec/PgPoolFollows.tla ties to the model spec/PgPool.tla is the code's.
 : TABLE-CASES ( -- )
@@ -292,8 +397,8 @@ TASK:MIN-STACK TASK:TASK SETUP-WAITER
    then
    TABLE-CASES
    ROLES
-   s" habu_pool_one" INFO ONE-INFO !
-   s" habu_pool_two" INFO TWO-INFO !
+   s" user=habu_pool_one" INFO ONE-INFO !
+   s" user=habu_pool_two" INFO TWO-INFO !
    [: ONE-CONNECT ;] [: SET-UP ;] POOL-OPEN ONE !
    SERVED-CASES
    DIRTY-CASES
@@ -302,6 +407,13 @@ TASK:MIN-STACK TASK:TASK SETUP-WAITER
    HALT-IDLE-CASES
    LOCK-CASES
    SETUP-HALT-CASES
+   LONE-CASES
+   DRAIN-CASES
+   CLOSE-DRAIN-CASES
+   s" application_name=habu_pool_slow" INFO SLOW-INFO !
+   [: SLOW-CONNECT ;] [: SLOW-SET-UP ;] POOL-OPEN SLOW !
+   SETUP-CASES
+   SLOW @ POOL-CLOSE
    ONE @ POOL-CLOSE ;
 
 T-RESET

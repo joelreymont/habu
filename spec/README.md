@@ -190,38 +190,51 @@ violates Follows.
 
 ## PgPool
 
-`PgPool.tla` models PG's pool (`src/lib/pg-pool.f`): borrowers each
-running BORROW-MACHINE once per WITH-CONNECTION, the connections the pool
-made, its queue and the server's room, which the pool's connections and other
-clients take and leave and a server restart ends without the pool knowing.
-A borrower takes an idle connection, connects when none is idle and nobody
-waits, and waits in the pool's own queue when the server rejects it 53300
-while the pool has a live connection. A return goes to the head waiter, or to
-the idle list; one left mid-session goes to the head waiter marked, or closes
-with nobody waiting, and one the server ended is closed; a close lets the head
-waiter connect itself, and a waiter so told that fails tells the next. A
-borrower handed a marked connection resets it, and one whose reset fails
-closes it and connects in its place. A waiter or a resetting borrower may be
-halted. POOL-CLOSE runs once no borrow runs and is not modelled. It proves
-that a lent connection has one holder; that nothing leaks (an ended borrower
-holds nothing, every live connection is idle, lent or being opened); that the
+`PgPool.tla` models PG's pool (`src/lib/pg-pool.f`): borrowers each running
+BORROW-MACHINE once per WITH-CONNECTION, the connections the pool made, its
+queue and the server's room, which the pool's connections and other clients
+take and leave and a server restart ends without the pool knowing. A borrower
+takes an idle connection, connects when none is idle and nobody waits, and
+waits in the pool's own queue when the server rejects it 53300 while the pool
+has a live connection; with none, it connects again when a session's count
+ended since its connect began. A return goes to the head waiter, or to the
+idle list; one left mid-session goes to the head waiter marked, or is dropped
+with nobody waiting, and one the server ended is closed. A dropped connection
+is half-closed and closing: it takes the server's room, counted live, until
+the server ends its session, which it does once its output is read. Its own
+drain task reads it from the drop, closes it at end of file and lets its room
+go, which lets the head waiter connect itself; so does a close, and a waiter
+so told that fails tells the next. A borrower handed a marked connection
+resets it, and one whose reset fails drops it and connects. A waiter, a
+resetting or setting-up borrower may be halted, and a setup may throw.
+POOL-CLOSE runs once no borrow runs and is not modelled. The model's
+connection ids bound how many connections it explores: a connecting borrower
+that finds no free id waits until one closes, a wait the code, which counts no
+ids, never makes. It proves that a lent connection has one holder and a
+closing one none; that nothing leaks (an ended borrower holds nothing, every
+connection the pool made is idle, lent, closing or being opened); that the
 queue holds exactly the waiters given nothing, that only its head is served,
 and that a connection is idle only while nobody waits; that a queue always
-waits on a lent connection or a borrower told to connect; that no holder holds
-a marked connection and no idle one is marked; that the pool closes a
-connection the server still holds only in a failed reset or a dirty return
-with nobody waiting, so a dirty return to a waiter keeps its room; and, with
-fair returns, resets and connect outcomes, that every waiter leaves waiting.
+waits on a lent or closing connection or a borrower told to connect; that no
+holder holds a marked connection and no idle one is marked; that the pool
+stops counting a session only once the server has ended it (KeepsRoom); that a
+borrow fails E-CONNECT on 53300 only when the pool held no unended session at
+the rejection, other clients holding the room (RefusedByOthers); and, with
+fair returns, resets, connect outcomes, session ends and drain ends, that
+every waiter leaves waiting (Served) and every closing connection is closed
+(DrainsEnd).
 
-`PgPoolFollows.tla` ties the model to the code's table as `PgFollows.tla`
-does: every step that moves a borrower is one line of `PgPoolTable.tla`, but a
-borrow's start and a halt or throw out of the connect or the reset, which
-ends the borrow outside the table. `src/lib/pg-pool-test.f` keeps
-`PgPoolTable.tla` equal to BORROW-MACHINE as TEST-FSM:TABLE-MODULE renders it.
-`PgPool.cfg` checks it with three borrowers, four connection ids and a server
-limit of one. `PgPoolTwo.cfg` checks a limit of two with two borrowers and
-three ids, which reach every action but AskBehind, a third borrower's; with
-three borrowers that run takes hours.
+`PgPoolFollows.tla` ties the model to the code's table as `PgFollows.tla` does:
+every step that moves a borrower is one line of `PgPoolTable.tla`, but a
+borrow's start and a halt or throw out of the connect, the setup or the
+reset, which ends the borrow outside the table. `src/lib/pg-pool-test.f`
+keeps `PgPoolTable.tla` equal to BORROW-MACHINE as TEST-FSM:TABLE-MODULE
+renders it. `PgPool.cfg` checks it with three borrowers, three connection ids
+and a server limit of one, under the state constraint QuietServer: no other
+client takes room, and the server ends only the sessions the pool dropped;
+without it the run takes over a quarter of an hour. It reaches every action but
+DropEnded, ReturnBroken and OthersLeave. `PgPoolTwo.cfg` checks a limit of two
+with two borrowers and three ids, which reach every action.
 
 Check it from the repository root:
 
@@ -231,6 +244,16 @@ tlc -workers auto -metadir /tmp/habu-tlc -config spec/PgPoolTwo.cfg spec/PgPoolF
 ```
 
 A pass ends "Model checking completed. No error has been found."
+
+Three mutants must fail. A copy of `PgPool.tla` whose Live leaves closing
+connections out, as a pool that lets a dropped connection's room go at the
+drop does, violates RefusedByOthers: a borrower fails on 53300 while a closing
+connection's session holds the room. A copy whose ServerEnds is never enabled,
+as a drain task that stops reading leaves its session blocked on its client,
+violates DrainsEnd. A copy whose Failed ignores freedSince, as a REFUSED that
+reads only the live count does, violates RefusedByOthers: a session ends
+between the server's 53300 and REFUSED's read, and the borrower fails though
+it would connect.
 
 ## ModelCall
 
