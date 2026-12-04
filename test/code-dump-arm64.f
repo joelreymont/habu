@@ -33,6 +33,8 @@ DYNAMIC-BUFFER DUMP-DB n
    {: a b :} b a ;
 : W-N ( r n -- n r ) W ;
 : W-R ( r r -- r r ) W ;
+: LZ ( n -- n ) leading-zeros ;
+: TZ ( n -- n ) trailing-zeros ;
 private
 
 \ A buffer element access lowers in its caller: the stride's multiply, no call.
@@ -47,6 +49,20 @@ private
    s" movable element access" GE-EXPECT-OK
    s" mul" s" movable element stride" GE-EXPECT-OUT-HAS
    s" bl" s" movable element without a call" GE-EXPECT-OUT-LACKS ;
+
+\ The zero counts lower in their caller: clz, and rbit then clz, no call.
+: CHECK-ZERO-COUNTS ( -- )
+   [: s" CODE-DUMP-ARM64-TEST:LZ" XREF-FIND XREF-START CODE-DUMP:DECODE ;]
+      GE-CAPTURE-ACTION
+   s" leading zeros" GE-EXPECT-OK
+   s" clz" s" leading zeros in clz" GE-EXPECT-OUT-HAS
+   s" bl" s" leading zeros without a call" GE-EXPECT-OUT-LACKS
+   [: s" CODE-DUMP-ARM64-TEST:TZ" XREF-FIND XREF-START CODE-DUMP:DECODE ;]
+      GE-CAPTURE-ACTION
+   s" trailing zeros" GE-EXPECT-OK
+   s" rbit" s" trailing zeros reverse the bits" GE-EXPECT-OUT-HAS
+   s" clz" s" trailing zeros in clz" GE-EXPECT-OUT-HAS
+   s" bl" s" trailing zeros without a call" GE-EXPECT-OUT-LACKS ;
 
 \ The code of the word named s moves no cell between register classes.
 : NO-MOVE ( str str -- ) {: s:str what:str :}
@@ -152,6 +168,7 @@ public
    T-RESET
    s" code-dump-arm64" GT-START
    CHECK-ELEMENTS
+   CHECK-ZERO-COUNTS
    CHECK-FLOAT-BIND
    CHECK-FLOAT-FETCH
    CHECK-RECORDS

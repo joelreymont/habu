@@ -1998,7 +1998,7 @@ variable CATCH-REC                   \ catch's
    s" f+" 59 OP-MAP  s" f-" 60 OP-MAP  s" f*" 61 OP-MAP  s" f/" 62 OP-MAP
    s" f<" 63 OP-MAP  s" f>" 64 OP-MAP  s" f=" 65 OP-MAP  s" f<=" 66 OP-MAP
    s" f>=" 67 OP-MAP  s" f0<" 68 OP-MAP  s" f0=" 69 OP-MAP  s" fsqrt" 70 OP-MAP
-   s" fma" 71 OP-MAP
+   s" fma" 71 OP-MAP  s" leading-zeros" 73 OP-MAP  s" trailing-zeros" 74 OP-MAP
    s" catch" SEEDED CATCH-REC ! ;
 
 : MAP-OPS ( -- ) OP-MAPPED @ 0= if OPS-MAP then ;
@@ -2238,6 +2238,8 @@ DYNAMIC-BUFFER COUNT-SLOT n
       70 of a CELL1 construct fop sqrt FOP1 true endof
       71 of a CELL1 FMA3 endof
       72 of a CELL1 CELL-W true FETCH true endof
+      73 of a CELL1 [: leading-zeros ;] [: EMIT-CLZ ;] UNARY true endof
+      74 of a CELL1 [: trailing-zeros ;] [: EMIT-CTZ ;] UNARY true endof
       NO-INLINE
    endcase ;
 
