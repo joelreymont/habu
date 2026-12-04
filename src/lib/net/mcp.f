@@ -42,7 +42,7 @@
 \ A tool body gets the arguments' object, borrowed for the call, and gives its
 \ result once through RESULT, RESULT-META to give the result a _meta object, RESULT-CONTENT
 \ to give the result's content blocks, or RESULT-ERROR for a tool error, rejected arguments
-\ included; bodies may run at once on several HTTP workers.
+\ included; bodies may run at once on several connection tasks.
 \ ADD-TOOL compiles the inputSchema with JSON-SCHEMA:COMPILE-ASSERTING, its
 \ root typed "object", and a tools/call whose arguments break it is a tool
 \ error before the body runs, its text `arguments` and VALID?'s. A tool
@@ -57,8 +57,8 @@
 \ method and capability registries, the input schemas each compiled into an arena of
 \ its own kept for the process, and the visibility hook, written before HTTP serves;
 \ and the client table, a row per open client, read and written under its own lock.
-\ TASK-LOCAL: each request worker's record of its message's state
-\ (worker), made for the message and given back when it ends.
+\ TASK-LOCAL: the record of the message a task answers (worker), made for the
+\ message and given back when it ends.
 \ https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/streamable-http
 \
 \ The client. A client is a row of a process-wide table that grows with the
@@ -117,7 +117,7 @@ package MCP
 public
 -9420 constant E-FIRST
 -9439 constant E-LAST
--9421 s" an MCP word ran out of turn: SERVER-INFO!, INSTRUCTIONS!, LOG, ADD-TOOL, ADD-RESOURCE, VISIBLE!, ADD-METHOD, ADD-CAPABILITY, ORIGIN! or ROUTES while HTTP serves, HANDLE or ANSWER before SERVER-INFO!, ANSWER off a request worker, a body that does not give its result exactly once, METHOD-PARAMS or METHOD-ERROR outside a method's body before its result, RESULT-META, RESULT-CONTENT or RESULT-ERROR in one, or a client word given a closed client"
+-9421 s" an MCP word ran out of turn: SERVER-INFO!, INSTRUCTIONS!, LOG, ADD-TOOL, ADD-RESOURCE, VISIBLE!, ADD-METHOD, ADD-CAPABILITY, ORIGIN! or ROUTES while HTTP serves, HANDLE or ANSWER before SERVER-INFO!, a body that does not give its result exactly once, METHOD-PARAMS or METHOD-ERROR outside a method's body before its result, RESULT-META, RESULT-CONTENT or RESULT-ERROR in one, or a client word given a closed client"
    ERROR:FAULT E-STATE
 -9422 s" ADD-TOOL was given a registered name or ADD-RESOURCE a registered uri, compared decoded, ADD-METHOD a method Habu answers or one registered, or ADD-CAPABILITY a member Habu writes or one added"
    ERROR:CODE E-DUPLICATE
@@ -1255,7 +1255,7 @@ TASK:+USER OWN ^worker
    repeat JSON:READ-CLOSE ;
 
 
-\ Bodies run on several workers at once, so meta and blocks are read by the worker's CURSOR.
+\ Bodies run on several tasks at once, so meta and blocks are read by the record's CURSOR.
 : RESULT! ( str str str bool -- )
    {: text:str meta:str extra:str fault:bool :}
    STAGE-CALLING STAGE? 0= if E-STATE throw then
@@ -1610,14 +1610,6 @@ TASK:+USER OWN ^worker
    code INTERNAL SEND ;
 
 
-\ WORKER-SLOT's E-HTTP-HANDLE, on a task that is no request worker, as E-STATE.
-: ON-WORKER ( -- )
-   [: HTTP:WORKER-SLOT drop ;] catch {: code:n :}
-   code 0= if exit then
-   code E-HTTP-HANDLE = if E-STATE throw then
-   code throw ;
-
-
 \ The message's envelope checked, then dispatched; the text is kept for catch.
 : CARRIED ( str -- str )
    dup ENVELOPE? if DISPATCH else SEND then ;
@@ -1809,7 +1801,6 @@ public
 : HANDLE ( HTTP:request HTTP:response -- )
    {: asked:HTTP:request answer:HTTP:response :}
    SERVER-NAME @ STR:LEN 0= if E-STATE throw then
-   HTTP:WORKER-SLOT drop
    [: asked RECORD WORKER-FROM !
       answer RECORD WORKER-TO !
       answer HTTP:REQUEST-START-NS RECORD WORKER-START !
@@ -1818,17 +1809,16 @@ public
 
 
 \ Answers one JSON-RPC message whose caller the host has authenticated and
-\ which came by a transport other than HTTP, on a request worker: as HANDLE
+\ which came by a transport other than HTTP: as HANDLE
 \ answers a 2026-07-28 request, with no transport, version or header checks.
 \ ANSWER empties the vector and writes the response's JSON text there, nothing for
 \ a notification; a throw is answered -32603 as HANDLE answers it. Under MCP:LOG
 \ the message's line names its request by the id the host gives.
 \ The VISIBLE! hook is called with no HTTP request, so it judges by what the
 \ host set for the message's caller: BEARER:CLAIM$ speaks only for a request
-\ the worker serves. E-STATE before SERVER-INFO! and off a request worker.
+\ the connection's task serves. E-STATE before SERVER-INFO!.
 : ANSWER ( str str ^VEC:vector<u8> -- ) {: msg:str id:str v:^ :}
    SERVER-NAME @ STR:LEN 0= if E-STATE throw then
-   ON-WORKER
    [: TIME:MONO-NS RECORD WORKER-START !
       construct sink vector OPENED-TO
       MODERN RECORD WORKER-ERA !

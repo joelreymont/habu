@@ -40,7 +40,6 @@ package SECRET-AZURE-TEST
 private
 
 $7F000001 constant LOOPBACK
-4 constant WORKERS
 500 constant IDLE-MS
 8 constant READERS
 8 constant ITEMS                    \ the items each reader reads
@@ -223,7 +222,6 @@ TASK:MIN-STACK TASK:TASK READER-7
 : SERVE ( -- )
    LOOPBACK CFG HTTP-CONFIG:ADDRESS !
    0 CFG HTTP-CONFIG:PORT !
-   WORKERS CFG HTTP-CONFIG:WORKERS !
    IDLE-MS >MS CFG HTTP-CONFIG:IDLE !
    CFG HTTP:START
    s" http://127.0.0.1:" ORIGIN-VEC @ VEC:APPEND

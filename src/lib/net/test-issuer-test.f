@@ -21,12 +21,12 @@
 \ answer before it past the vector's count; REFRESH from a
 \ public client admitted with the refresh token's oid, again with the new
 \ refresh token it answered, an expired and a foreign refresh token rejected
-\ with invalid_grant; REDEEM of a sign-in's code on a worker of the issuer's
+\ with invalid_grant; REDEEM of a sign-in's code in a request to the issuer's
 \ server answering the person's access token, a refresh token and expires_in,
 \ a wrong nonce E-RESPONSE logged naming the check and a wrong verifier
 \ E-REJECTED, an ID token FORGED! signs E-RESPONSE logged naming the check,
 \ an ID token longer than a request head redeemed, and CLAIM$ false after
-\ REDEEM on the worker ADMIT? admitted; a closed port,
+\ REDEEM on the task ADMIT? admitted; a closed port,
 \ and on /token-fault the form's exact bytes, the answer's lifetime as a
 \ number and as a digit string, and the answers TOKEN rejects: a 503, a 429
 \ and a 302, a 2xx that is not JSON, one without access_token, one whose
@@ -106,7 +106,6 @@ package TEST-ISSUER-TEST
 private
 
 $7F000001 constant LOOPBACK
-2 constant TWO-WORKERS
 500 constant IDLE-MS
 600 constant LIFE-S                 \ how far past now an assertion's exp lies
 3600 constant ISSUED-S              \ an issued token's lifetime
@@ -117,7 +116,6 @@ TYPED-VARIABLE CFG HTTP:config
    {: port:n :}
    LOOPBACK CFG HTTP-CONFIG:ADDRESS !
    port CFG HTTP-CONFIG:PORT !
-   TWO-WORKERS CFG HTTP-CONFIG:WORKERS !
    IDLE-MS >MS CFG HTTP-CONFIG:IDLE !
    CFG HTTP:START ;
 
@@ -874,7 +872,7 @@ variable LIFETIME
 
 : REDEEM-ASKED ( -- ) s" /redeem" GET 200 T= ;
 
-\ /redeem's REDEEM on the worker of a request ADMIT? admitted, then CLAIM$.
+\ /redeem's REDEEM on the task of a request ADMIT? admitted, then CLAIM$.
 : ADMIT-REDEEM-ROUTE ( HTTP:request HTTP:response -- )
    {: asked:HTTP:request answer:HTTP:response :}
    asked answer BEARER:ADMIT? 0= if exit then  asked answer REDEEM-ROUTE
@@ -882,7 +880,7 @@ variable LIFETIME
 
 : REDEEMS ( -- )
    ENDPOINT$ s" app" s" s3cr&t+1" BEARER:CLIENT!
-   s" REDEEM on a worker answers the person's access token, a refresh token and expires_in" T-LABEL
+   s" REDEEM in a request answers the person's access token, a refresh token and expires_in" T-LABEL
    s" user-8" SIGN-IN 302 T=
    s" ?code=" SENT$ CODE-ROW @ COPY
    0 WRONG !  REDEEM-ASKED
@@ -927,7 +925,7 @@ HINT-LEN BUFFER: HINT
    TOKEN$ s" oid" CLAIM 200 T= BODY$ HINT$ T$= ;
 
 : ADMITTED-REDEEM ( -- )
-   s" CLAIM$ after REDEEM on the worker ADMIT? admitted answers false" T-LABEL
+   s" CLAIM$ after REDEEM on the task ADMIT? admitted answers false" T-LABEL
    s" user-8" SIGN-IN 302 T=
    s" ?code=" SENT$ CODE-ROW @ COPY
    0 WRONG !  1 CLAIMED !

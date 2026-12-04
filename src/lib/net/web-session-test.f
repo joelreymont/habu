@@ -49,6 +49,7 @@ require src/lib/reason.f
 require src/lib/uri.f
 require src/lib/net/curl.f
 require src/lib/net/http.f
+require src/lib/task.f
 require src/lib/net/http-arena.f
 require src/lib/net/test-issuer.f
 require src/lib/net/bearer.f
@@ -59,7 +60,6 @@ private
 EXPORT BEARER:LEEWAY-S
 
 $7F000001 constant LOOPBACK
-2 constant TWO-WORKERS              \ the callback's, and the issuer's for its REDEEM
 500 constant IDLE-MS
 43 constant SECRET-LEN
 
@@ -71,7 +71,6 @@ TYPED-VARIABLE WRONG WEB-SESSION:config
    {: port:n :}
    LOOPBACK CFG HTTP-CONFIG:ADDRESS !
    port CFG HTTP-CONFIG:PORT !
-   TWO-WORKERS CFG HTTP-CONFIG:WORKERS !
    IDLE-MS >MS CFG HTTP-CONFIG:IDLE !
    CFG HTTP:START ;
 
@@ -322,16 +321,26 @@ variable PORT-KEPT                  \ the server's port, across its restart
    answer 200 HTTP:STATUS!
    answer v VEC:BYTES HTTP:BODY! ;
 
-\ The token each route answers stays in its worker's vector until that
-\ worker's next request, which the response is sent before.
-HTTP:MAX-WORKERS TYPED-BUFFER GIVEN ^VEC:vector<u8>
+\ The token each route answers stays in its task's vector until that
+\ task's next request, which the response is sent before.
+TASK:+USER GIVEN ^VEC:vector<u8>
 
-: GIVEN-VEC ( -- ^VEC:vector<u8> ) HTTP:WORKER-SLOT GIVEN @ ;
+\ Each task's BEARER:CALLER-KEY, composed while it answers.
+TASK:+USER CALLER ^VEC:vector<u8>
 
-\ Each worker's BEARER:CALLER-KEY, composed while it answers.
-HTTP:MAX-WORKERS TYPED-BUFFER CALLER ^VEC:vector<u8>
+: GIVE-BACK ( -- )
+   GIVEN @ VEC:DELETE  NULL-PTR GIVEN !
+   CALLER @ VEC:DELETE  NULL-PTR CALLER ! ;
 
-: CALLER-VEC ( -- ^VEC:vector<u8> ) HTTP:WORKER-SLOT CALLER @ ;
+\ Both vectors, made on the task's first request and given back as it ends.
+: OWN-VECS ( -- )
+   GIVEN @ NULL-PTR <> if exit then
+   NEW-VEC GIVEN !  NEW-VEC CALLER !
+   [: GIVE-BACK ;] TASK:SELF TASK:AT-EXIT ;
+
+: GIVEN-VEC ( -- ^VEC:vector<u8> ) OWN-VECS GIVEN @ ;
+
+: CALLER-VEC ( -- ^VEC:vector<u8> ) OWN-VECS CALLER @ ;
 
 : BEARER-ADMITTED ( -- )
    BEARER:TOKEN$ TTRUE GIVEN-VEC VEC:BYTES T$=
@@ -755,7 +764,6 @@ OVERLONG-LEN BUFFER: OVERLONG
 : SERVE-CASES ( -- )
    LOG-INIT
    NEW-VEC BODY !  NEW-VEC HEADS !  NEW-VEC KEPT !  NEW-VEC TEXT !
-   HTTP:MAX-WORKERS 0 ?do NEW-VEC i GIVEN !  NEW-VEC i CALLER ! loop
    s" app" s" s3cr&t+1" s" " TEST-ISSUER:CLIENT+
    HTTP:ROUTES-RESET  ROUTES
    0 SERVE-ON

@@ -5,6 +5,7 @@
 \ want of descriptors (ACCEPT-FAILED). The client takes the last free
 \ descriptor, so accept is EMFILE; the listener's stderr line is the failure
 \ event, and once the fillers close the same listener answers a fresh connection.
+require src/lib/net/http-request.f
 require src/lib/net/http-response.f
 require src/lib/net/http-router.f
 require src/lib/test/assert.f
@@ -25,7 +26,6 @@ package HTTP-ACCEPT-STARVED-TEST
 private
 
 $7F000001 constant LOOPBACK
-1 constant ONE-WORKER
 $1F4 constant IDLE-MS
 $40 constant SOFT-LIMIT
 $100 constant LINE-CAP
@@ -42,7 +42,6 @@ TYPED-VARIABLE CFG HTTP:config
 : SERVER-CONFIG ( -- ^HTTP:config )
    LOOPBACK CFG HTTP-CONFIG:ADDRESS !
    0 CFG HTTP-CONFIG:PORT !
-   ONE-WORKER CFG HTTP-CONFIG:WORKERS !
    IDLE-MS >MS CFG HTTP-CONFIG:IDLE !
    CFG ;
 
@@ -134,10 +133,10 @@ variable THREAD-SEEN
    LINE-BUF LINE-U @ + 1- c@ LF = ;
 
 
-\ The listener has either reported its failed accept or left.
+\ The listener has reported its failed accept.
 : SETTLED? ( -- bool )
    TAKE-LINE
-   LINE-ENDED? HTTP:ENDED-TASKS 0 > or ;
+   LINE-ENDED? ;
 
 
 : RAW-OPEN ( -- TCP4:connection )
@@ -207,7 +206,6 @@ variable THREAD-SEEN
    GET {: starved:TCP4:connection :}
    [: SETTLED? ;] TEST-WAIT:POLL
    STDERR-BACK
-   s" the listener outlives a starved accept" T-LABEL HTTP:ENDED-TASKS 0 T=
    s" the starved accept is one stderr line" T-LABEL
    UNSTAMPED$ s\"  warn http: accept failed, errno 24\n" T$=
    CLOSE-FILLERS
@@ -215,7 +213,7 @@ variable THREAD-SEEN
    starved STARVED-ANSWER
    starved TCP4:CLOSE DROP-STATUS
    GET {: fresh:TCP4:connection :}
-   s" the listener answers once descriptors are free" T-LABEL
+   s" the listener outlives a starved accept and answers once descriptors are free" T-LABEL
    fresh ANSWER$ s" HTTP/1.1 200" T$=
    fresh TCP4:CLOSE DROP-STATUS ;
 
@@ -249,7 +247,8 @@ variable THREAD-SEEN
    SHORT-START-CASE
    STARVED-CASE
    HTTP:STOP
-   HTTP:ENDED-TASKS HTTP:TASK-TOTAL T= ;
+   s" every task ends itself at STOP" T-LABEL
+   HTTP:KILLED-TASKS 0 T= ;
 
 
 T-RESET

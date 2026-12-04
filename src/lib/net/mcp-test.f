@@ -27,12 +27,11 @@
 \ `-- debug` at HABU_LOG_LEVEL=debug, in a child engine, logs a tools/call's
 \ arguments under its id, cut past 4096 bytes, and a tool error's text.
 \ A chunked body past the route's cap is HTTP's 413, its line logged at info.
-\ A 64 MiB tools/call answer leaves the resident set where it was once the one
-\ worker has served a ping after it.
-\ MCP:ANSWER on a request worker into a vector holding old text: a tools/call written as
-\ HANDLE sends it, a notification leaving it empty, a message that is not JSON-RPC or not
-\ JSON, an unknown tool, a body's throw after its result written as -32603 in its
-\ place, and ANSWER off a worker.
+\ A 64 MiB tools/call answer leaves the resident set where it was once its
+\ connection's task has sent it.
+\ MCP:ANSWER into a vector holding old text: a tools/call written as HANDLE sends it,
+\ a notification leaving it empty, a message that is not JSON-RPC or not JSON, an
+\ unknown tool, a body's throw after its result written as -32603 in its place.
 \ MCP's client against the same server and plain routes: TOOLS across pages, CALL's
 \ result, one holding content blocks, isError, CALL-STRUCTURED's structuredContent, its
 \ E-TOOL-ERROR stating an error result's text and its E-RESPONSE for a result without
@@ -100,7 +99,6 @@ package MCP-TEST
 private
 
 $7F000001 constant LOOPBACK
-1 constant ONE-WORKER
 500 constant IDLE-MS
 $4000 constant CAP
 TYPED-VARIABLE BODY ^VEC:vector<u8>
@@ -116,11 +114,10 @@ LIST-MS PAGE-MS / 1+ constant ENDLESS-PAGES
 
 TYPED-VARIABLE CFG HTTP:config
 
-: SERVE-ON ( n n -- )
-   {: port:n workers:n :}
+: SERVE-ON ( n -- )
+   {: port:n :}
    LOOPBACK CFG HTTP-CONFIG:ADDRESS !
    port CFG HTTP-CONFIG:PORT !
-   workers CFG HTTP-CONFIG:WORKERS !
    IDLE-MS >MS CFG HTTP-CONFIG:IDLE !
    CFG HTTP:START ;
 
@@ -135,7 +132,7 @@ variable WANT-U
    WANT-U @ s STR:LEN + WANT-U ! ;
 : W$ ( -- str ) WANT WANT-U @ >str ;
 
-\ A route's body, built in the HTTP worker.
+\ A route's body, built on the connection's task.
 $100 constant NB-CAP
 NB-CAP BUFFER: NB
 variable NB-U
@@ -1720,7 +1717,7 @@ $A constant LF
    1 RELEASED atomic! SETTLE ;
 
 
-\ The one HTTP worker stays in /late's second page until RELEASED:
+\ The connection's task stays in /late's second page until RELEASED:
 \ REQUEST-STOP ends the client's side alone.
 : CLIENT-STOP-PAGE ( -- )
    s" REQUEST-STOP during TOOLS's second page ends it with E-TRANSFER"
@@ -1785,7 +1782,6 @@ TYPED-VARIABLE NEVER MCP:client
    [: CURL:LOOP-STOP ;] catch 0 T= ;
 
 
-2 constant TWO-WORKERS
 600 constant LIFE-S                 \ how far past now a token's exp lies
 variable PORT                       \ the open phase's port, which /keys's URL names
 $40 constant URL-CAP
@@ -2008,8 +2004,7 @@ variable KEY-SET-U
    s STR:DATA KEYS-URL s STR:LEN BYTE-COPY s STR:LEN KEYS-URL-U ! ;
 
 \ ISSUER! and VISIBLE! are rejected while HTTP serves, so the server starts again
-\ on the port /keys's URL names, with two workers: ADMIT? fetches /keys from
-\ this same server and waits for the answer, which a sole worker could not give.
+\ on the port /keys's URL names: ADMIT? fetches /keys from this same server.
 : PROTECTED-CASES ( -- )
    KEEP-PORT
    HTTP:STOP
@@ -2025,7 +2020,7 @@ variable KEY-SET-U
    s" https://issuer.test" s" api://mcp-test" KEYS-URL KEYS-URL-U @ >str BEARER:ISSUER!
    ['] OWNER-ONLY MCP:VISIBLE!
    ADD-SECRET ADD-WHOAMI
-   PORT @ TWO-WORKERS SERVE-ON
+   PORT @ SERVE-ON
    s" VISIBLE! while HTTP serves throws E-STATE" T-LABEL
    [: ['] OWNER-ONLY MCP:VISIBLE! ;] MCP:E-STATE TTHROWSQ
    HIDDEN-LIST HIDDEN-CALL OWNER-LIST OWNER-CALL GUARDED-CLIENT ;
@@ -2096,10 +2091,6 @@ TYPED-VARIABLE REPLIES ^VEC:vector<u8>   \ SERVE-CASES makes and deletes it
    S\" {\"jsonrpc\":\"2.0\",\"id\":6,\"method\":\"tools/call\",\"params\":{\"name\":\"none\"}}" POST
    200 s" none" UNKNOWN-REPLY ANSWERED ;
 
-: ANSWER-OFF-WORKER ( -- )
-   s" ANSWER off a request worker throws E-STATE" T-LABEL
-   [: s" {}" s" view-7" REPLIES @ MCP:ANSWER ;] MCP:E-STATE TTHROWSQ ;
-
 
 \ A tool error whose text is in an arena released before the body returns.
 : FREED-ERROR ( -- )
@@ -2141,8 +2132,7 @@ TYPED-VARIABLE REPLIES ^VEC:vector<u8>   \ SERVE-CASES makes and deletes it
    ANSWER-OPEN S\" {\"late\":1}" KEYED-LEGACY POST 200 60 MCP:E-STATE FAULT-BODY ANSWERED ;
 
 : ANSWER-CASES ( -- )
-   ANSWER-CALL ANSWER-STRICT ANSWER-NOTIFIED ANSWER-ENVELOPE ANSWER-UNKNOWN ANSWER-FAULT
-   ANSWER-OFF-WORKER ;
+   ANSWER-CALL ANSWER-STRICT ANSWER-NOTIFIED ANSWER-ENVELOPE ANSWER-UNKNOWN ANSWER-FAULT ;
 
 
 : REQ-HEAD ( -- str ) s" Z info mcp: req " ;
@@ -2359,7 +2349,7 @@ TYPED-VARIABLE REPLIES ^VEC:vector<u8>   \ SERVE-CASES makes and deletes it
    s" test-server" s" 1.0" MCP:SERVER-INFO!
    BIG-FILL ADD-ECHO ADD-KEYED ADD-STRICT
    MCP:LOG
-   0 ONE-WORKER SERVE-ON
+   0 SERVE-ON
    LEGACY ECHO-LEGACY POST 200 T=
    LEGACY LONG-CALL POST 200 T=
    STRICT-ERROR FREED-CALL
@@ -2410,7 +2400,7 @@ create CHILD-ERR CHILD-CAP allot
    s" POST" s" /capped" 16 [: MCP:HANDLE ;] HTTP:ROUTE-CAPPED
    [: drop true ;] MCP:VISIBLE!
    MCP:LOG
-   0 ONE-WORKER SERVE-ON
+   0 SERVE-ON
    s" this file run as `-- debug` exits 0" T-LABEL
    DEBUG-ERR$ {: e:str :}
    LOGGED-ECHO  e LOGGED-STRICT  LOGGED-UNKNOWN LOGGED-METHOD LOGGED-TWICE LOGGED-NOTIFIED
@@ -2452,21 +2442,24 @@ HB-TARGET-WINDOWS? 0= [if]
    got VEC:DELETE
    status len ;
 
+\ The connection's task gives the answer's room back after sending it, on its
+\ own schedule, so the resident set is polled until it is back.
+: RSS-BACK? ( n -- n bool )
+   {: before:n :}
+   before [: PS-RSS ;] CMD:WITH-COMMAND before - RSS-SLACK-KIB < ;
+
 : HUGE-CASE ( -- )
-   s" a 64 MiB answer leaves no room behind once the worker serves the next request" T-LABEL
+   s" a 64 MiB answer leaves no room behind once its task has sent it" T-LABEL
    HUGE-BYTES MEM:BYTES-ALLOC-LEN MEM:ALLOC-SPAN 0 HUGE-TEXT !
    0 HUGE-TEXT @ SPAN:$ STR:DATA {: text:^ :}
    HUGE-BYTES 1- 1 ?do 120 text i + c! loop
    34 text c!  34 text HUGE-BYTES + 1- c!
    [: PS-RSS ;] CMD:WITH-COMMAND {: before:n :}
    HUGE-POST {: status:n len:n :}
-   LEGACY S\" {\"jsonrpc\":\"2.0\",\"id\":91,\"method\":\"ping\"}" POST {: pinged:n :}
-   [: PS-RSS ;] CMD:WITH-COMMAND {: after:n :}
-   0 HUGE-TEXT @ MEM:FREE-SPAN
    status 200 T=
    len HUGE-BYTES > TTRUE
-   pinged 200 T=
-   after before - RSS-SLACK-KIB < TTRUE ;
+   before [: RSS-BACK? ;] TEST-WAIT:POLL drop
+   0 HUGE-TEXT @ MEM:FREE-SPAN ;
 [then]
 HB-TARGET-WINDOWS? [if]
 : HUGE-CASE ( -- ) ;
@@ -2552,7 +2545,7 @@ HB-TARGET-WINDOWS? [if]
    WIDGET-RESOURCE PAGE MCP:ADD-RESOURCE
    PLAIN ADD-PAGE
    RESOURCE-REJECTIONS
-   0 ONE-WORKER SERVE-ON
+   0 SERVE-ON
    s" ADD-TOOL rejects while HTTP serves" T-LABEL
    [: ADD-LATE ;] MCP:E-STATE TTHROWSQ
    s" ADD-RESOURCE rejects while HTTP serves" T-LABEL

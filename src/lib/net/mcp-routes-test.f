@@ -28,8 +28,6 @@ package MCP-ROUTES-TEST
 private
 
 $7F000001 constant LOOPBACK
-\ CALLER? fetches /keys from this same server.
-2 constant TWO-WORKERS
 500 constant IDLE-MS
 600 constant LIFE-S                 \ how far past now a token's exp lies
 $2000 constant CAP
@@ -53,7 +51,6 @@ variable CALLS                      \ requests the quotation was given
    {: port:n :}
    LOOPBACK CFG HTTP-CONFIG:ADDRESS !
    port CFG HTTP-CONFIG:PORT !
-   TWO-WORKERS CFG HTTP-CONFIG:WORKERS !
    IDLE-MS >MS CFG HTTP-CONFIG:IDLE !
    CFG HTTP:START ;
 

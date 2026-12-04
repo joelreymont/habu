@@ -60,9 +60,6 @@ private
 EXPORT BEARER:ADMIT-SESSION?
 
 $7F000001 constant LOOPBACK
-\ ADMIT? fetches /keys from this same server: WINDOW and FRESH hold that
-\ fetcher and the stalled /keys while a third worker serves another request.
-3 constant THREE-WORKERS
 500 constant IDLE-MS
 1000000 constant NS-PER-MS
 1000 constant REFETCH-MS            \ BEARER's window between fetches
@@ -74,7 +71,6 @@ TYPED-VARIABLE CFG HTTP:config
    {: port:n :}
    LOOPBACK CFG HTTP-CONFIG:ADDRESS !
    port CFG HTTP-CONFIG:PORT !
-   THREE-WORKERS CFG HTTP-CONFIG:WORKERS !
    IDLE-MS >MS CFG HTTP-CONFIG:IDLE !
    CFG HTTP:START ;
 
@@ -601,7 +597,7 @@ TASK:MIN-STACK TASK:TASK CLAIMER
    CLAIMS MINT s" /roles" OPEN BEARING FINISH s" tftffttfft" ANSWERED ;
 
 \ The unguarded route on the admitted request's kept-alive connection, which
-\ the same worker serves.
+\ the same connection task serves.
 : STALE-CLAIM ( -- )
    s" CLAIM$ after the admitted request answers false" T-LABEL
    KID-A CURRENT MINT

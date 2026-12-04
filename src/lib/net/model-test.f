@@ -185,13 +185,11 @@ TASK:SEMAPHORE HELD
 TASK:SEMAPHORE TURN
 \ LET-GO lets a gated reply go.
 TASK:SEMAPHORE GO
-\ Four workers serve MANY-CALLS' four calls at once, one of them held.
-4 constant WORKERS
-\ Each worker's event stream and its writer, made by START and deleted by STOP:
-\ a reply's bytes stay unchanged until its worker has sent them, after the turn
-\ is given up.
-HTTP:MAX-WORKERS TYPED-BUFFER STREAM-OUT ^VEC:vector<u8>
-HTTP:MAX-WORKERS TYPED-BUFFER STREAM-W JSON:writer
+\ Each task's event stream and its writer, the stream made on the task's first
+\ reply and deleted as it ends: a reply's bytes stay unchanged until its task
+\ has sent them, after the turn is given up.
+TASK:+USER STREAM-OUT ^VEC:vector<u8>
+TASK:+USER STREAM-W JSON:writer
 create ECHO 256 allot
 variable ECHO-U
 variable IMAGES
@@ -378,8 +376,15 @@ $300000 constant BIG-U
    s" keepalive" 9 EVENT-OPEN EVENT-CLOSE ;
 
 
-: STREAM ( -- ^VEC:vector<u8> ) HTTP:WORKER-SLOT STREAM-OUT @ ;
-: STREAM-OPEN ( -- ^JSON:writer ) HTTP:WORKER-SLOT STREAM-W STREAM JSON:OPEN ;
+: STREAM-GONE ( -- ) STREAM-OUT @ VEC:DELETE  NULL-PTR STREAM-OUT ! ;
+
+: STREAM ( -- ^VEC:vector<u8> )
+   STREAM-OUT @ NULL-PTR <> if STREAM-OUT @ exit then
+   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW STREAM-OUT !
+   [: STREAM-GONE ;] TASK:SELF TASK:AT-EXIT
+   STREAM-OUT @ ;
+
+: STREAM-OPEN ( -- ^JSON:writer ) STREAM-W STREAM JSON:OPEN ;
 : STREAM$ ( -- str ) STREAM VEC:BYTES ;
 
 
@@ -1285,7 +1290,6 @@ TYPED-VARIABLE CFG HTTP:config
 : SERVER-CONFIG ( -- ^HTTP:config )
    $7F000001 CFG HTTP-CONFIG:ADDRESS !
    0 CFG HTTP-CONFIG:PORT !
-   WORKERS CFG HTTP-CONFIG:WORKERS !
    1000 >MS CFG HTTP-CONFIG:IDLE !
    CFG ;
 
@@ -1337,7 +1341,6 @@ EXPORT WIDE-DIMS
    1 TURN TASK:SEMAPHORE-INIT
    0 GO TASK:SEMAPHORE-INIT
    0 CALLS atomic!
-   WORKERS 0 ?do HEAP:ALLOCATOR 0 [type] u8 VEC:NEW i STREAM-OUT ! loop
    HTTP:ROUTES-RESET
    s" POST" s" /responses" [: [: CHAT ;] ALONE ;] HTTP:ROUTE
    s" POST" s" /responses/input_tokens" [: [: INPUT-TOKENS ;] ALONE ;] HTTP:ROUTE
@@ -1354,7 +1357,6 @@ EXPORT WIDE-DIMS
    HELD TASK:SEMAPHORE-DESTROY
    TURN TASK:SEMAPHORE-DESTROY
    GO TASK:SEMAPHORE-DESTROY
-   WORKERS 0 ?do i STREAM-OUT @ VEC:DELETE loop
    BIG @ BIG-U MEM:BYTES-ALLOC-LEN MEM:RELEASE-BYTES ;
 ;using
 ;package

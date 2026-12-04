@@ -2429,12 +2429,12 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
    s" prog-v" s\" 0\n" s" the program prints /dev/null's byte count" NEST-RUN ;
 
 \ main.f's WEB: an HTTP server on port 0, started and stopped around n requests of its route, whose answers'
-\ bodies it prints. Their connections are open at once, each with a worker, which registers cleanups on itself.
+\ bodies it prints. Their connections are open at once, each on a task of its own, which registers cleanups on itself.
 : WRITE-WEB ( -- )
    s\" TYPED-VARIABLE CFG HTTP:config\n" SRC+
    s\" : UP ( -- ) s\" GET\" s\" /hi\" [: nip s\" hello\" HTTP:BODY! ;] HTTP:ROUTE\n" SRC+
    s\"    $7F000001 CFG HTTP-CONFIG:ADDRESS !  0 CFG HTTP-CONFIG:PORT !\n" SRC+
-   s\"    8 CFG HTTP-CONFIG:WORKERS !  500 >MS CFG HTTP-CONFIG:IDLE !  CFG HTTP:START ;\n" SRC+
+   s\"    500 >MS CFG HTTP-CONFIG:IDLE !  CFG HTTP:START ;\n" SRC+
    s\" : DOWN ( -- ) HTTP:STOP ;\n" SRC+
    s\" : DIAL ( -- TCP4:connection ) $7F000001 TCP4:ADDRESS HTTP:PORT TCP4:PORT TCP4:CONNECT\n" SRC+
    s\"    MATCH TCP4:connect-result connected OF ENDOF failed OF drop 1 throw ENDOF ;MATCH ;\n" SRC+
