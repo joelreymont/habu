@@ -906,16 +906,31 @@ CAST: MAPPED>PTR ( n -- ^u8 )
    h [: TABLE-RELEASE ;] LOCKED {: rec:^ open:bool :}
    h rec REC-END  open ;
 
-\ A synchronous pipe end in PIPE_NOWAIT writes what fits, so a write that
-\ moved none of a nonzero length is EAGAIN.
+\ PIPE_BUF: write(2) keeps a pipe write of at most this many bytes whole.
+4096 constant PIPE-BUF
+
+: SYNC-WRITE ( n ^u8 n -- n n ) {: h data:^ len :}
+   h data len GOT 0 WRITE-FILE 0<> MOVED ;
+
+\ A write that moved none: over PIPE-BUF bytes it takes what fits in the
+\ pipe's room, as write(2) does; else, or when none moves, EAGAIN.
+: FIT-WRITE ( n ^u8 n -- n n ) {: h data:^ len :}
+   h WRITE-QUOTA {: room :}
+   room 0= len PIPE-BUF <= or if -1 EAGAIN exit then
+   h data len room min SYNC-WRITE {: rc e :}
+   e 0= rc 0= and if -1 EAGAIN exit then
+   rc e ;
+
+\ A synchronous pipe end in PIPE_NOWAIT moves none of a write larger than
+\ its room.
 : WRITE-CORE ( n str -- n n ) {: fd text:str :}
    REAP
    fd HANDLE-OF {: h :}
    text STR:DATA text STR:LEN IO-MAX min {: data:^ len :}
    h MARKED? if h data len [: TABLE-WRITE ;] LOCKED exit then
    h OVERLAPPED? 0= if
-      h data len GOT 0 WRITE-FILE 0<> MOVED {: rc e :}
-      e 0= rc 0= and len 0<> and if -1 EAGAIN exit then
+      h data len SYNC-WRITE {: rc e :}
+      e 0= rc 0= and len 0<> and if h data len FIT-WRITE exit then
       rc e exit
    then
    h data len WAITED-WRITE ;
