@@ -859,6 +859,12 @@ public
    else y LIMBS  x LIMBS  x y NUMBER-SCALE @ SHIFT-TO  CMP-ABS negate then
    x NEG? if negate then ;
 
+\ -1, 0 or 1 as the number is below, equal to or above zero.
+: SIGN ( ^number -- n )
+   {: x:^ :}
+   x LIMBS VEC:COUNT 0= if 0 exit then
+   x NEG? if -1 else 1 then ;
+
 : SAME? ( ^number ^number -- bool )  COMPARE 0= ;
 
 \ Never an exponent; SET of the text gives back the value and the scale.
