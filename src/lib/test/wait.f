@@ -22,13 +22,27 @@ public
    type s" : a deadline expired" type cr
    E-PROC-TIMEOUT throw ;
 
-\ Asks the predicate until it answers true, pausing the task between asks.
-\ The predicate's own throws pass through untouched.
+private
+
+\ A wait yields for its first millisecond, so a quick hand-off costs no sleep,
+\ then parks 1 ms between asks, so a long one holds no CPU.
+1000000 constant YIELD-NS
+
+\ Either branch serves a pending TASK:HALT: PAUSE does it itself.
+: BACK-OFF ( n -- ) {: start:n :}
+   mono-ns start - YIELD-NS < IF TASK:PAUSE EXIT THEN
+   0 TASK:HALT-UNWIND  1 >MS TASK:SLEEP ;
+
+public
+
+\ Asks the predicate until it answers true. The predicate's own throws pass
+\ through untouched.
 : POLL ( R [ R -- R bool ] -- R )
    {: q :}
+   mono-ns {: start:n :}
    begin
       q execute 0= while
-      TASK:PAUSE
+      start BACK-OFF
    repeat ;
 
 \ Waits until the cell holds at least want. The task is the cell's setter. DONE?
@@ -36,6 +50,7 @@ public
 \ without it throws the task's code here.
 : FOR-CELL ( ^n n ^n -- )
    {: cell:^ want:n tcb:^ :}
+   mono-ns {: start:n :}
    begin
       tcb TASK:DONE?
       cell atomic@ want < while
@@ -43,7 +58,7 @@ public
          tcb TASK:THROW@ dup 0= if drop E-TASK-NO-RESULT then
          throw
       then
-      TASK:PAUSE
+      start BACK-OFF
    repeat
    drop ;
 
@@ -96,6 +111,7 @@ public
 \ DONE? is read first: a task that ends throws its code here, or E-TASK-NO-RESULT.
 : FOR-EPOLL ( n ^n -- )
    {: want:n tcb:^ :}
+   mono-ns {: start:n :}
    begin
       tcb TASK:DONE?
       EPOLL-BLOCKED want < while
@@ -103,7 +119,7 @@ public
          tcb TASK:THROW@ dup 0= if drop E-TASK-NO-RESULT then
          throw
       then
-      TASK:PAUSE
+      start BACK-OFF
    repeat
    drop ;
 [then]
