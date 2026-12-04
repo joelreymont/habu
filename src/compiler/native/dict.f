@@ -356,14 +356,14 @@ public
 : COPY-STEPS ( ^n -- str ) COPY-TRAILER TRAILER-STEPS ;
 
 \ A step is its code, then its value: an operation's code (OPS-MAP,
-\ src/habu/t0.f; from 1, below STEP-LOCAL) has none, STEP-LIT a signed LEB128
-\ literal, STEP-BIND the one-cell locals it binds and which are floats
-\ (BIND-VALUE) and STEP-LOCAL which of the word's locals it reads, counted from
-\ 0 in bind order, each a signed LEB128 too, and STEP-ADDR a data address in 8
-\ bytes, low byte first, which a saved object and an image relocate in place.
-\ A saved object is read only by the hb that wrote it (src/lib/build-out.f
-\ OBJ$); an engine a newer hb builds from an older tree reads its records'
-\ steps with that tree's STEP-NEXT.
+\ src/habu/t0.f; from 1, below STEP-LOCAL; a float `@` has its own) has none,
+\ STEP-LIT a signed LEB128 literal, STEP-BIND the one-cell locals it binds and
+\ which are floats (BIND-VALUE) and STEP-LOCAL which of the word's locals it
+\ reads, counted from 0 in bind order, each a signed LEB128 too, and STEP-ADDR
+\ a data address in 8 bytes, low byte first, which a saved object and an image
+\ relocate in place. A saved object is read only by the hb that wrote it
+\ (src/lib/build-out.f OBJ$); an engine a newer hb builds from an older tree
+\ reads its records' steps with that tree's STEP-NEXT.
 0 constant STEP-LIT
 253 constant STEP-LOCAL
 254 constant STEP-BIND

@@ -780,9 +780,8 @@ variable HEAD-BINDS                  \ the binds of the scan at the text's start
 
 EXPORT CHECK:WF-FAM-R
 
-\ Whether the `@` at a reads a float: the checker files the fact at `@`
-\ through `^r` (src/core/checker.f CELL-FETCH-TOK). A replayed step has no
-\ token of its own, so its cell is integer.
+\ Whether the `@` at a reads a float (src/core/checker.f CELL-FETCH-TOK). A
+\ replayed step has no token: OP+ records a float `@` as code 72.
 : FLOAT-CELL? ( ^u8 -- bool ) {: a:^ :}
    REPLAYING? if false exit then
    a TXT$ - 0 OPERAND-FAM WF-FAM-R = ;
@@ -2239,6 +2238,7 @@ DYNAMIC-BUFFER COUNT-SLOT n
       69 of a CELL1 construct fcc eq FCMP0 true endof
       70 of a CELL1 construct fop sqrt FOP1 true endof
       71 of a CELL1 FMA3 endof
+      72 of a CELL1 CELL-W true FETCH true endof
       NO-INLINE
    endcase ;
 
@@ -2339,6 +2339,7 @@ DYNAMIC-BUFFER GIVEN-VAL n
    k 0<> if k LITS? else false then if
       STEPS-N @ k - STEPS-N !  TOP VS-VAL @ LIT+ exit
    then
+   code 5 = if TXT$ at + FLOAT-CELL? if 72 0 STEP+ exit then then
    code 0 STEP+ ;
 
 \ A K-LOCAL-DECL row of bind sequence seq at text offset at, after DECLARE: a

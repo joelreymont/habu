@@ -18,6 +18,8 @@ DYNAMIC-BUFFER DUMP-DB n
 : DUMP-DB@ ( n -- n ) DUMP-DB @ ;
 : F3 ( r r r -- r ) {: a:r b:r c:r :} a b f* c f+ ;
 : F3-CALL ( r r r -- r ) F3 ;
+: FETCH-ADD ( r ^r -- r ) @ f+ ;
+: FETCH-ADD-CALL ( r ^r -- r ) FETCH-ADD ;
 private
 
 \ A buffer element access lowers in its caller: the stride's multiply, no call.
@@ -43,6 +45,14 @@ private
       GE-CAPTURE-ACTION
    s" replayed float locals" GE-EXPECT-OK
    s" fmov" s" replayed float locals without a move" GE-EXPECT-OUT-LACKS ;
+
+\ A replayed `@` through `^r` loads into a float register.
+: CHECK-FLOAT-FETCH ( -- )
+   [: s" CODE-DUMP-ARM64-TEST:FETCH-ADD-CALL" XREF-FIND XREF-START CODE-DUMP:DECODE ;]
+      GE-CAPTURE-ACTION
+   s" replayed float fetch" GE-EXPECT-OK
+   s" ldr d" s" replayed float fetch loads a d register" GE-EXPECT-OUT-HAS
+   s" fmov" s" replayed float fetch without a move" GE-EXPECT-OUT-LACKS ;
 
 \ A kernel record lies in the engine's text, below dbase@.
 : KERNEL-REC? ( ^n -- bool ) {: rec:^ :}
@@ -117,6 +127,7 @@ public
    s" code-dump-arm64" GT-START
    CHECK-ELEMENTS
    CHECK-FLOAT-BIND
+   CHECK-FLOAT-FETCH
    CHECK-RECORDS
    GT-CLEANUP
    T-REPORT ;
