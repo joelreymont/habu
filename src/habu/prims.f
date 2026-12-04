@@ -653,13 +653,12 @@ EPPRIM: INTERPRETER alias-record PE-STR PE-IN PE-N PE-IN PE-N PE-IN ECLOSE-PRIVA
 EPPRIM: CHECKER-OVERLAY package-scope! PE-N PE-IN PE-N PE-IN ECLOSE-PRIVATE
 EPPRIM: INTERPRETER package-scope! PE-N PE-IN PE-N PE-IN ECLOSE-PRIVATE
 \ def-open ( ^u8 n n n -- ) name, wid, kind: write record NDICT unpublished,
-\ [0] CP after the name, [8] 0, the kind (0, DKIND:VAL, DKIND:ADDR with
-\ DNAME-ALLOC, and DNAME-CELL as well for a variable, or DKIND:CAST) in [16] and
+\ [0] CP after the name, [8] 0, the kind in [16] and
 \ the wid in [40]; PEND-CELL is that record; TSIG, TCSIG, DOESB, CLAUSE and
 \ TRUSTED clear; COMP-LATCH-CELL takes the compiler latch; LASTC-CELL
 \ waits for the body (def-close). It rejects a kind with a bit
-\ outside DKIND:MASK, DNAME-CELL and DNAME-ALLOC, a negative wid, and CP at or
-\ past the code ceiling.
+\ outside DKIND:MASK, DNAME-CELL, DNAME-ALLOC, DNAME-BUFFER and DNAME-TARGET,
+\ a negative wid, and CP at or past the code ceiling.
 EPPRIM: INTERPRETER def-open PE-STR PE-IN PE-N PE-IN PE-N PE-IN ECLOSE-PRIVATE
 \ body-capture ( ^u8 n -- ): append the bytes and one space to the body text
 \ through the capture routine `:` uses, which grows the text block when they do

@@ -2681,6 +2681,7 @@ EXPORT CHECK:REC-WIDE-PUBLISH
    shape CHILD-ABI:VALUE = if DKIND:VAL exit then
    shape CHILD-CAST? if DKIND:CAST exit then
    shape CHILD-ABI:STORED = if DKIND:ADDR DNAME-ALLOC or exit then
+   shape CHILD-ABI:DYNAMIC = if DNAME-ALLOC DNAME-BUFFER or exit then
    shape CHILD-ANCHORED? if DNAME-ALLOC exit then
    0 ;
 

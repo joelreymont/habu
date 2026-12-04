@@ -73,7 +73,8 @@ package FILE-OBJECTS-TEST
 49 constant ADDR-A                       \ the address sequence's a.f's
 50 constant VREC-DECL                    \ the value-record sequence's vr.f's
 51 constant VREC-MID                     \ and vr-mid.f's
-52 constant TAILS                        \ TAIL$'s tails
+52 constant BUFFER-DECL                  \ buffer-decl.f's, which buffer-filled.f requires
+53 constant TAILS                        \ TAIL$'s tails
 54 constant FILES-C                     \ build C's objects
 256 constant HEADER-BYTES                \ an object's header, INPUT right after it (linker.f)
 240 constant PIECES-FIELD               \ the header's PIECES offset (linker.f WRITE-OBJECT)
@@ -279,6 +280,7 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
    i ADDR-A = if s" /addr/a.f.hfo" exit then
    i VREC-DECL = if s" /vrec/vr.f.hfo" exit then
    i VREC-MID = if s" /vrec/vr-mid.f.hfo" exit then
+   i BUFFER-DECL = if s" /test/fixtures/file-objects/buffer-decl.f.hfo" exit then
    s" /test/fixtures/file-objects/seal-second.f.hfo" ;
 
 : ROOT! ( str -- ) {: out:str :}
@@ -1176,6 +1178,28 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
    s" the rejection names kept-aio.f's line 8" LABEL  placed TTRUE
    s" the build exits 70" LABEL  rc 70 T= ;
 
+\ The fixture's build: it exits 70 with LINKER:E-BUFFER-RESERVED, the text, the place and the help.
+: BUFFER-REJECTED ( CMD:command str str str str -- CMD:command )
+   {: src:str text:str place:str help:str :}
+   src FAILING-BUILD {: rc:n :}
+   CMD:ERR$ text STR:CONTAINS? {: named:bool :}
+   CMD:ERR$ place STR:CONTAINS? {: placed:bool :}
+   CMD:ERR$ help STR:CONTAINS? {: helped:bool :}
+   named placed and helped and  rc 70 =  and 0= if rc SHOW then
+   s" the build rejects the buffer left reserved" LABEL  named TTRUE
+   s" the rejection names where the buffer is left reserved" LABEL  placed TTRUE
+   s" the rejection says how to keep the buffer empty while files load" LABEL  helped TTRUE
+   s" the build exits 70" LABEL  rc 70 T= ;
+
+: ENDS-TEXT ( -- str )
+   s" error[LINKER:E-BUFFER-RESERVED]: the file ends with DYNAMIC-BUFFER `ENDS` reserved; a build keeps it empty while values stored beside it are kept" ;
+: ENDS-HELP ( -- str ) s" release it with `ENDS-RELEASE` before the file ends, or fill it in MAIN" ;
+
+\ buffer-filled.f's build, rejected at the end of the file that fills buffer-decl.f's ENDS.
+: FILLED-REJECTED ( CMD:command -- CMD:command )
+   s" test/fixtures/file-objects/buffer-filled.f" ENDS-TEXT
+   s" run the words that fill `ENDS` from MAIN, not while files load" FILE-REJECTED ;
+
 \ Guards a file's top level in a build, a build per guard; N, the one engine build, reports its sizes.
 : PIECE-CASE ( CMD:command -- CMD:command )
    s" R" WHICH!  s" test/fixtures/file-objects/scratch-main.f" FIXTURE-BUILD 0= if exit then
@@ -1184,6 +1208,23 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
    s" QA" WHICH!  KEPT-AIO-REJECTED  AIO-OBJ KEEP
    \ QA2's warm build links aio.f's object and is rejected the same.
    s" QA2" WHICH!  KEPT-AIO-REJECTED  s" the warm build links aio.f" AIO-OBJ LINKED
+   s" QB" WHICH!  s" test/fixtures/file-objects/buffer-reserved.f" ENDS-TEXT
+   s" test/fixtures/file-objects/buffer-reserved.f:6:16" ENDS-HELP BUFFER-REJECTED
+   s" QB2" WHICH!  s" test/fixtures/file-objects/buffer-released.f" FIXTURE-BUILD 0= if exit then
+   s\" seam 7\ncount 0\nadded, last 9\n"
+   s" a buffer released at the file's end builds, and MAIN fills it" PRINTS-RUN
+   \ QC2's warm build links buffer-decl.f's object and is rejected the same.
+   s" QC" WHICH!  FILLED-REJECTED  BUFFER-DECL KEEP
+   s" QC2" WHICH!  FILLED-REJECTED  s" the warm build links buffer-decl.f" BUFFER-DECL LINKED
+   s" QD" WHICH!  s" test/fixtures/file-objects/buffer-after.f" ENDS-TEXT ENDS-HELP FILE-REJECTED
+   s" QE" WHICH!  s" test/fixtures/file-objects/buffer-around.f"
+   s" error[LINKER:E-BUFFER-RESERVED]: the file loads another file with DYNAMIC-BUFFER `ENDS` reserved"
+   s" test/fixtures/file-objects/buffer-around.f:6:16"
+   s" help: release it with `ENDS-RELEASE` before that load, or fill it in MAIN" BUFFER-REJECTED
+   \ QF's help names no -RELEASE: the file cannot reach http-router.f's private one.
+   s" QF" WHICH!  s" test/fixtures/file-objects/buffer-route.f"
+   s" error[LINKER:E-BUFFER-RESERVED]: the file ends with DYNAMIC-BUFFER `ROUTE-METHOD-A` reserved; a build keeps it empty while values stored beside it are kept"
+   s" run the words that fill `ROUTE-METHOD-A` from MAIN, not while files load" FILE-REJECTED
    s" N" WHICH!  s" test/fixtures/file-objects/kept-genio.f" REPL-BUILD 0= if exit then
    REPORT-RUN  GENIO-RUN
    s" NG" WHICH!  s" test/fixtures/file-objects/kept-genio.f" FIXTURE-BUILD 0= if exit then  GENIO-RUN
@@ -2407,31 +2448,26 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
    s\"    n 1 - RECURSE  c GET  c HEAR  c TCP4:CLOSE DONE ;\n" SRC+
    s\" : WEB ( n -- ) UP GETS DOWN ;\n" SRC+ ;
 
-\ The calls sequence's main.f: its load calls each library word once and leaves a pseudo-terminal and as many
-\ files as its TMPDIR's last digit says open; its program, which keeps what it reaches, calls them again.
+\ The calls sequence's main.f: its load runs only the library calls that leave no buffer reserved, which a build
+\ would reject, and leaves a pseudo-terminal and as many files as its TMPDIR's last digit says open; its program,
+\ which keeps what it reaches, calls them again.
 : WRITE-CALLS ( -- )
    L$ s" calls" NEST-DIR FS:JOIN-PATH NEST-DIR-U !  NEST-DIR NEST-DIR-U @ >str FS:MAKE-DIR
    s" abc" WRITE-DATA
-   s\" require src/lib/fs.f\nrequire src/lib/fs-mutate.f\nrequire src/lib/process-tree.f\n" SRC+
+   s\" require src/lib/fs.f\nrequire src/lib/process-tree.f\n" SRC+
    s\" require src/lib/net/http.f\nrequire src/lib/net/http-response.f\nrequire src/lib/net/http-router.f\n" SRC+
    s\" require src/lib/net/http-static.f\nrequire src/lib/net/tcp4.f\nrequire src/lib/pty.f\n" SRC+
-   s\" require src/lib/heap.f\nrequire src/lib/vector.f\nrequire src/lib/adt/result.f\n" SRC+
-   s\" require src/lib/secret.f\nrequire src/lib/secret/dir.f\n" SRC+
+   s\" require src/lib/adt/result.f\n" SRC+
    s\" require src/arch/wasm/link.f\nrequire src/lib/pty-harness.f\n" SRC+
    s\" require src/lib/line-editor.f\nrequire src/lib/task.f\nrequire src/lib/aio.f\n" SRC+
    s\" : ASK ( -- ) s\" " SRC+  s" d.txt" NEST-PATH$ SRC+
    s\" \" FS:FILE-SIZE drop  s\" x\" TMP-PATH drop  getpid >PID PROC-TREE:CPU-NS drop ;\n" SRC+
-   s\" : SERVE ( -- ) s\" x\" TMP-PATH s\" abc\" FS:WRITE-ALL\n" SRC+
-   s\"    s\" TMPDIR\" GETENV HTTP:STATIC-ROOT  s\" x\" TMP-PATH FS:REMOVE-FILE ;\n" SRC+
    s\" PTY:SLAVE-PATH-CAP SCRATCH-BUFFER: SLAVE\n" SRC+
    s\" : TYPED ( PTY:master n -- ) {: m f:n :}\n   f 0 dup2 drop  f close\n" SRC+
    s\"    m s\" TMPDIR\" GETENV PTY:WRITE  m s\\\" \\n\" PTY:WRITE\n" SRC+
    s\"    LINE-EDITOR:READ-LINE drop  m PTY:CLOSE ;\n" SRC+
    s\" : TYPE-LINE ( -- ) SLAVE PTY:SLAVE-PATH-CAP PTY:OPEN drop\n" SRC+
    s\"    SLAVE PTY:PTY-OPEN-FLAGS 0 open TYPED ;\n" SRC+
-   s\" : KEY ( -- ) HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: v:^ :}\n" SRC+
-   s\"    s\" calls\" s\" x\" v SECRET:READ drop  v VEC:DELETE ;\n" SRC+
-   s\" : BIND ( -- ) s\" TMPDIR\" GETENV s\" calls\" SECRET:DIR-BIND KEY ;\n" SRC+
    s\" : FN ( -- n ) s\" TMPDIR\" GETENV 0 0 1 WLINK-ORIGIN:KERNEL WLINK:FUNCTION+ ;\n" SRC+
    s\" : CHILD ( -- ) s\" /usr/bin/true\" PTY-HARNESS:SPAWN-ON-PTY PTY-HARNESS:REAP drop ;\n" SRC+
    s\" : HOLD ( -- ) s\" TMPDIR\" GETENV {: t:str :} t STR:DATA t STR:LEN 1- + c@ [char] 0 -\n" SRC+
@@ -2440,11 +2476,11 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
    s\" : WAIT ( -- ) ['] REST WAITER TASK:ACTIVATE  WAITER TASK:JOIN\n" SRC+
    s\"    MATCH result ok OF drop ENDOF err OF throw ENDOF ;MATCH ;\n" SRC+
    WRITE-WEB
-   s\" ASK  8 WEB  SERVE TYPE-LINE BIND  FN WLINK:LINK drop  CHILD HOLD WAIT\n" SRC+
+   s\" ASK  TYPE-LINE  CHILD HOLD WAIT\n" SRC+
    s\" : MAIN ( -- ) ASK  HTTP:STATIC-COUNT . HTTP:STATIC-CLOSE\n   s\" " SRC+
    NEST-DIR NEST-DIR-U @ >str SRC+
    s\" \" HTTP:STATIC-ROOT HTTP:STATIC-COUNT .  LINE-EDITOR:READ-LINE drop\n" SRC+
-   s\"    [: KEY ;] catch SECRET:E-CONFIG = bool>n .  FN dup . WLINK:LINK drop  CHILD WAIT\n" SRC+
+   s\"    FN dup . WLINK:LINK drop  CHILD WAIT\n" SRC+
    s\"    1 WEB ;\n" SRC+  s" main.f" NEST-WRITE ;
 
 \ d.txt was last read n seconds and last written 1 second past the epoch.
@@ -2462,8 +2498,8 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
    s" the build rewrites an object" LABEL  F$ REWRITTEN 0 > TTRUE
    m L$ s" prog" IN$ WHOLE-FILE {: p2:str :}
    s" the program is the first build's" LABEL  p1 p2 STR:= TTRUE
-   s" prog" s\" 0\n2\n-1\n0\nhello\n"
-   s" the program serves nothing, then d.txt and main.f, reads no secret, links 0, runs a child, waits and serves /hi"
+   s" prog" s\" 0\n2\n0\nhello\n"
+   s" the program serves nothing, then d.txt and main.f, links 0, runs a child, waits and serves /hi"
    NEST-RUN ;
 
 \ Guards a program against what the library words a load ran left in their cells.

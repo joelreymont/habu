@@ -234,6 +234,9 @@ TYPED-VARIABLE NAMED-ROWS ^VEC:vector<u8> \ the BUILT rows the compiling part's 
 TYPED-VARIABLE NAMED-RECS ^VEC:vector<u8> \ the records with a time the running scan hit, 8 bytes each, in hit order
 TYPED-VARIABLE SPELLS ^VEC:vector<u8> \ the object's NAMES: SPELL-HIT's sums, each open a 0 then its sum
 TYPED-VARIABLE RAN-RECS ^VEC:vector<u8> \ the records the compiling part ran, 8 bytes each (RAN-RECORD)
+\ Each DYNAMIC-BUFFER word the build compiled or linked, 16 bytes: its record and its buffer's head's distance from
+\ NULL-PTR.
+TYPED-VARIABLE BUFFER-RECS ^VEC:vector<u8>
 \ The object's REACHED: per piece whose data or stores RAN-FILES+ reached, its FILES row and its stores time, 8 bytes each.
 TYPED-VARIABLE REACHED ^VEC:vector<u8>
 TYPED-VARIABLE PENDING-PATHS ^VEC:vector<u8> \ the paths the checked part's earlier acts provided, each a FIELD+
@@ -544,7 +547,7 @@ variable RUN-AT                      \ the offset in SPELLS of the running run's
    LATE BYTES-DELETE  PRIOR BYTES-DELETE  OBJECT BYTES-DELETE  REQ-PATH BYTES-DELETE  INPUTS BYTES-DELETE
    ENTRY-ROOT BYTES-DELETE  EXIT-ROOT BYTES-DELETE  PART-READS BYTES-DELETE  PART-TEXTS BYTES-DELETE
    CALL-RECS BYTES-DELETE  CALLS BYTES-DELETE  CALLED-BY-RELEASE  ACT-IDS-RELEASE
-   PENDING-PATHS BYTES-DELETE  REACHED BYTES-DELETE  RAN-RECS BYTES-DELETE
+   PENDING-PATHS BYTES-DELETE  REACHED BYTES-DELETE  RAN-RECS BYTES-DELETE  BUFFER-RECS BYTES-DELETE
    SPELLS BYTES-DELETE  NAMED-RECS BYTES-DELETE  NAMED-ROWS BYTES-DELETE  PIECES BYTES-DELETE  REQUESTS BYTES-DELETE  WORD-RECS BYTES-DELETE  WORD-ROWS BYTES-DELETE  USED-EXTS BYTES-DELETE  REFS BYTES-DELETE
    BUILT BYTES-DELETE  LOADS BYTES-DELETE  LOADERS BYTES-DELETE  RUN-SUMS-RELEASE  HIT-STAMPS-RELEASE  HITS-RELEASE  OPENED-RELEASE
    OLD-NAMES-RELEASE  NAMES-RELEASE  OWNED-RELEASE  OWNED-TEXT-RELEASE
@@ -566,6 +569,7 @@ variable RUN-AT                      \ the offset in SPELLS of the running run's
    NAMED-RECS BYTES-NEW
    SPELLS BYTES-NEW
    RAN-RECS BYTES-NEW
+   BUFFER-RECS BYTES-NEW
    REACHED BYTES-NEW
    PENDING-PATHS BYTES-NEW
    REQ-PATH BYTES-NEW
@@ -2776,12 +2780,73 @@ EXPORT CHECK:HELD-AMENDED
    loop ;
 
 
+\ Record r's buffer onto BUFFER-RECS when r is a DYNAMIC-BUFFER word's.
+: BUFFER-REC+ ( n -- )
+   {: r:n :}
+   r XREF-REC XREF-FLAGS DNAME-BUFFER and 0= if exit then
+   r OWNER-EM {: e:n :}
+   e 0< if E-COMP-STATE throw then
+   e EM-DATA {: at:n :}
+   at 0< if E-COMP-STATE throw then
+   r BUFFER-RECS @ U64+  at BUFFER-RECS @ U64+ ;
+
+: BUFFER-RECS+ ( -- ) ndict@ FILE-REC @ ?do i BUFFER-REC+ loop ;
+
+\ Record r is the running load's: its running piece made r, or an earlier piece of it, whose BUILT row has its key.
+: OWN-REC? ( n -- bool )
+   {: r:n :}
+   r FILE-REC @ >= if true exit then
+   r REC-ROW@ 0= if drop false exit then
+   BUILT-AT KEY-BYTES >str  FILE-KEY KEY-BYTES >str  STR:= ;
+
+\ Record r's buffer is reserved as the piece ends at request req (PIECE+): at r's declaration when the piece made r,
+\ else at the request or the file. Only the file that made r is sure to reach its -RELEASE, which may be private.
+: REJECT-RESERVED ( n n -- )
+   {: r:n req:n :}
+   r XREF-REC XREF-NAME$ {: name:str :}
+   req 0 >= {: nest:bool :}
+   r DECL$ STR:LEN 0<> {: made:bool :}
+   r OWN-REC? {: own:bool :}
+   s" LINKER:E-BUFFER-RESERVED" REJECTION:OPEN
+   nest if s" the file loads another file with DYNAMIC-BUFFER `" else s" the file ends with DYNAMIC-BUFFER `" then
+   REJECTION:EMIT-STR  name REJECTION:EMIT-STR
+   s" ` reserved; a build keeps it empty while values stored beside it are kept" REJECTION:EMIT-STR
+   made 0=  nest and if
+      SOURCE-EVENT:COUNT 1 - EVENT-TOK@ {: a:n u:n :}
+      NULL-PTR BYTE-VIEW a + u >str REJECTION:AT  s" the file loads another file here with it reserved" REJECTION:EMIT-STR
+   else
+      r s" this buffer is still reserved" DECL-AT
+   then
+   REJECTION:HELP
+   own if
+      s" release it with `" REJECTION:EMIT-STR  name REJECTION:EMIT-STR
+      nest if s" -RELEASE` before that load, or fill it in MAIN" else s" -RELEASE` before the file ends, or fill it in MAIN" then
+   else
+      s" run the words that fill `" REJECTION:EMIT-STR  name REJECTION:EMIT-STR  s" ` from MAIN, not while files load"
+   then
+   REJECTION:EMIT-STR
+   EXIT-STATUS:REJECTED REJECTION:STOP ;
+
+\ Each buffer of BUFFER-RECS in the space left reserved as the piece ends at request req, before RESET-SCRATCH
+\ zeroes its head while values stored beside it are kept.
+: RESERVED-CK ( n -- )
+   {: req:n :}
+   BUFFER-RECS @ BYTES$ {: b:str :}
+   b STR:LEN 16 / 0 ?do
+      b STR:DATA i 16 * + {: p:^ :}
+      p LE:U64@  p 8 + LE:U64@ {: r:n at:n :}
+      at OPEN-DP @ >=  at DP-CELL HOST@ <  and if
+         at BASE @ - SPACE-AT @ 0<> if r req REJECT-RESERVED then
+      then
+   loop ;
+
+
 \ Records by index: each late private wordlist before the first record marked above its id, so ids mint in entry order,
 \ and sealed packages last. req 0 ends a request's part, -1 the file. Scratch resets once EXTENTS! has read the datums.
 : PIECE+ ( n -- )
    {: req:n :}
    false CHANGED-EARLIER !
-   IDENTIFY  EXTENTS!  RESET-SCRATCH
+   BUFFER-RECS+  req RESERVED-CK  IDENTIFY  EXTENTS!  RESET-SCRATCH
    LATE @ 0 VEC:RESIZE
    FILE-ROW @ SHADOW-AT !
    LATE-COLLECT
@@ -4624,7 +4689,7 @@ EXPORT TFAM:TFAM-N@
    does if e off DOES-FUN else 0 then {: j:n :}
    does if h j OWN-FUN-AT else 0 then {: hoff:n :}
    ndict@ {: want:n :}
-   a a wid  flags  DKIND:MASK DNAME-CELL or DNAME-ALLOC or  and  INTERPRETER:DEF-RECORD
+   a a wid  flags  DKIND:MASK DNAME-CELL or DNAME-ALLOC or DNAME-BUFFER or  and  INTERPRETER:DEF-RECORD
    NPUB:NEXT-SLOT {: fn:n :}
    fn LINK-FN !  want LINK-OWNER !
    h e <> if
@@ -5109,7 +5174,7 @@ EXPORT CHECK:VREC-N
 \ it does not.
 : LINK-PART ( -- bool )
    PART-FRESH? dup if
-      LINK-OBJECT  LINKED-TIMES  true LINK-FACTS  READ-ALIASES  LINK-ACTS
+      LINK-OBJECT  BUFFER-RECS+  LINKED-TIMES  true LINK-FACTS  READ-ALIASES  LINK-ACTS
       here NULL-PTR - FILE-END !
       PIECE-TIME PIECE-STORES-TIME BUILT+
       INPUTS+
