@@ -8,6 +8,8 @@
 \ caller's device and a device it opened took that row.
 \ A task whose region was made before a device opened sends `type` to that
 \ device once it selects it.
+\ One task opens 300 devices, types to each and closes each; a device opened
+\ after takes a row one of them held, and the old handle is stale.
 \ The REPL reads the current input device's lines, an empty one and one a word
 \ reads included, and ends at its end of input.
 \ Run: bin/hb --load src/lib/genio-test.f </dev/null
@@ -54,6 +56,11 @@ variable SINK-DEV
 variable FAULTY-DEV
 variable CALLER-DEV
 variable REUSE-DEV
+300 constant MANY-N                    \ past 255, a row index a byte cannot hold
+MANY-N TYPED-BUFFER MANY n
+variable MANY-OPENED
+variable MANY-WRITES
+variable MANY-SUM
 TASK:MIN-STACK TASK:TASK READER
 TASK:MIN-STACK TASK:TASK WRITER
 
@@ -206,6 +213,42 @@ TASK:MIN-STACK TASK:TASK WRITER
    SINK-DEV @ GENIO:>DEVICE GENIO:CLOSE
    SINK SINK-N @ >str s" w" T$= ;
 
+\ ---- devices past a byte's row count -----------------------------------------
+\ Device i's state is i, and its write adds the state of the device it runs for.
+: MANY-WRITE ( str -- ) {: s:str :}
+   MANY-WRITES @ 1+ MANY-WRITES !
+   MANY-SUM @ GENIO:SELF-STATE + MANY-SUM ! ;
+
+: MANY-OPEN ( -- )
+   MANY-N 0 ?do
+      [: NO-EMIT ;] [: NO-KEY ;] [: NO-READY? ;] [: NO-READ ;]
+      [: MANY-WRITE ;] [: NO-ACCEPT ;] [: NOTHING ;] [: NOTHING ;] i GENIO:DEVICE
+      GENIO:DEVICE>N i MANY !
+      i 1+ MANY-OPENED !
+   loop ;
+
+: MANY-TYPE ( -- ) s" m" type ;
+
+: T-MANY-DEVICES ( -- )
+   s" one task opens, writes to and closes 300 devices" T-LABEL
+   0 MANY-OPENED !  0 MANY-WRITES !  0 MANY-SUM !
+   [: MANY-OPEN ;] catch GOT-CODE !
+   GOT-CODE @ 0 T=
+   MANY-OPENED @ MANY-N T=
+   MANY-OPENED @ 0 ?do
+      GENIO:TERMINAL i MANY @ GENIO:>DEVICE [: MANY-TYPE ;] GENIO:WITH-IO
+   loop
+   MANY-OPENED @ 0 ?do i MANY @ GENIO:>DEVICE GENIO:CLOSE loop
+   MANY-WRITES @ MANY-N T=
+   MANY-SUM @ MANY-N dup 1- * 2 / T=
+   s" a device opened after them takes a row one held, and its old handle is stale" T-LABEL
+   [: NO-WRITE ;] OUT-DEVICE GENIO:DEVICE>N {: fresh:n :}
+   0 MANY @ {: old:n :}
+   \ A handle's low 32 bits are its row.
+   fresh $FFFFFFFF and old $FFFFFFFF and T=
+   [: old GENIO:>DEVICE GENIO:CLOSE ;] catch GENIO:E-STATE T=
+   [: fresh GENIO:>DEVICE GENIO:CLOSE ;] catch 0 T= ;
+
 \ ---- the worker ---------------------------------------------------------------
 \ The worker's line is released on its exit chain, which TASK:JOIN has run.
 : READER-BODY ( -- )
@@ -275,6 +318,7 @@ public
    T-FAULTING-WRITE
    T-RESTORE-REUSED
    T-EARLY-TASK
+   T-MANY-DEVICES
    T-REPL-DEVICE
    T-REPORT ;
 

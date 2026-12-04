@@ -6,6 +6,15 @@
 \ so two tasks may each be reading a line from their own device.
 \ PROCESS-WIDE: the device table, so a task inherits its creator's devices.
 \
+\ The table is rows in chunks linked first to last, a row's index counted from
+\ the first chunk's first row; row 0 is the terminal. A row moves FREE ->
+\ CLAIMING (CLAIM-ROW's atomic-cas) -> LIVE (DEVICE, once it has filled the
+\ row) -> CLOSING (CLAIM-CLOSE's atomic-cas) -> FREE (RETIRE-ROW, after it adds
+\ one to the generation), as spec/GenioRows.tla checks. With no row FREE,
+\ CLAIM-ROW links a chunk of FREE rows after the last. The table only grows:
+\ rows never move and chunks are never unlinked or unmapped, since OPEN?,
+\ LIVE-ROW, SELF-STATE and the output funnel's handler read rows with no lock.
+\
 \ Dispatch: each dispatcher (KEY, READ, CLOSE and the rest) stores the row it
 \ runs for in ACTIVE-CELL, runs the operation and puts the caller's row back,
 \ also when the operation throws, so an operation of the caller's device that
@@ -18,6 +27,7 @@ require src/lib/type/deftype.f
 require src/lib/num-types.f
 require src/lib/task.f
 require src/lib/heap.f
+require src/lib/memory.f
 require src/lib/vector.f
 require src/lib/line-editor.f
 HB-TARGET-WINDOWS? [if]
@@ -29,20 +39,17 @@ package GENIO
 
 public
 
-\ A handle's row: 0 is the terminal, 1..MAX-DEVICES the registered devices.
+\ A handle's row: 0 is the terminal, any other a device's.
 \ The raw converters validate nothing; DEVICE and TERMINAL make a handle.
 DEFTYPE DEVICE
 
 E-GENIO-OPERAND constant E-OPERAND
 E-GENIO-STATE constant E-STATE
 E-GENIO-IO constant E-IO
-E-GENIO-FULL constant E-FULL
 
 private
 EXPORT BOOT:data-base
 
-8 constant MAX-DEVICES
-MAX-DEVICES 1+ constant SLOTS
 0 constant TERMINAL-ROW
 1 constant STDOUT-FD
 0 constant STDIN-FD
@@ -51,30 +58,42 @@ MAX-DEVICES 1+ constant SLOTS
 $541B constant FIONREAD-LINUX
 $4004667F constant FIONREAD-MACOS
 
-SLOTS TYPED-BUFFER OP-EMIT   [ n -- ]
-SLOTS TYPED-BUFFER OP-KEY    [ -- n ]
-SLOTS TYPED-BUFFER OP-READY  [ -- bool ]
-SLOTS TYPED-BUFFER OP-READ   [ ^u8 n -- n ]
-SLOTS TYPED-BUFFER OP-WRITE  [ str -- ]
-SLOTS TYPED-BUFFER OP-ACCEPT [ ^u8 n -- n ]
-SLOTS TYPED-BUFFER OP-FLUSH  [ -- ]
-SLOTS TYPED-BUFFER OP-CLOSE  [ -- ]
-SLOTS TYPED-BUFFER SLOT-STATE n        \ the device's own data (a socket, an fd)
-SLOTS TYPED-BUFFER SLOT-FAULT n        \ a latched write failure: 0 = healthy
-SLOTS TYPED-BUFFER SLOT-GEN n
+\ One device: its status, its generation, its own data (a socket, an fd), a
+\ latched write failure (0 = healthy) and its eight operations.
+STRUCTURE row DERIVE addr
+   FIELD status n
+   FIELD gen n
+   FIELD state n
+   FIELD fault n
+   FIELD emit [ n -- ]
+   FIELD key [ -- n ]
+   FIELD ready [ -- bool ]
+   FIELD read [ ^u8 n -- n ]
+   FIELD write [ str -- ]
+   FIELD accept [ ^u8 n -- n ]
+   FIELD flush [ -- ]
+   FIELD close [ -- ]
+;STRUCTURE
 
-\ One task wins FREE -> CLAIMING or LIVE -> CLOSING by compare-and-swap on the
-\ row's cell; CLAIM-ROW bumps the generation before it stores LIVE.
+CAST: N>ROW ( n -- ^row )
+CAST: CHUNK>N ( ^u8 -- n )
+CAST: LINK ( n -- ^n )
+
 0 constant FREE
 1 constant LIVE
 2 constant CLOSING
 3 constant CLAIMING
-create SLOT-STATUS SLOTS cells SCRATCH-ALLOT
 
-\ A handle is its row in the low byte and the row's generation above it; the
-\ claim and CLOSE bump it, a build carries it: a stale handle is E-GENIO-STATE.
-8 constant GEN-SHIFT
-$FF constant ROW-MASK
+\ The first chunk, as a number; 0 until a row is first looked up.
+SCRATCH-VARIABLE ROW-CHUNKS
+\ A chunk is the next chunk as a number, 0 for none, then CHUNK-ROWS rows: the
+\ growth unit, not a cap.
+$4000 constant CHUNK-BYTES
+CHUNK-BYTES CELL - ROW-BYTES / constant CHUNK-ROWS
+
+\ A handle is its row in the low 32 bits and the row's generation above it.
+32 constant GEN-SHIFT
+$FFFFFFFF constant ROW-MASK
 
 SCRATCH-VARIABLE TERMINAL-READY
 
@@ -104,67 +123,99 @@ TASK:+USER SCRATCH-CELL n
 
 CAST: WRITE>N ( [ str -- ] -- n )
 
+\ The chunk the link cell holds, linking a fresh one there when it holds none.
+\ A fresh mapping is zero, so its rows are FREE before the atomic-cas that
+\ publishes them; a task that loses the race unmaps its chunk, which no other
+\ task has seen.
+: CHUNK-AFTER ( ^n -- n ) {: link:^ :}
+   link atomic@ dup 0 <> if exit then
+   drop
+   CHUNK-BYTES MEM:BYTES-ALLOC-LEN MEM:ALLOC-BYTES {: bytes:^ len :}
+   bytes CHUNK>N {: c:n :}
+   0 c link atomic-cas {: won:n :}
+   won 0= if c exit then
+   bytes len MEM:RELEASE-BYTES
+   won ;
 
-: BOUNDED ( n -- n ) {: idx:n :}
-   idx 0 < idx SLOTS >= or if E-OPERAND throw then
-   idx ;
+\ The chunk holding a row: the row's chunk count of links from the first.
+\ GENIO:>DEVICE takes any number, so a row past the linked chunks is
+\ E-OPERAND.
+: CHUNK-OF ( n -- n ) {: idx:n :}
+   ROW-CHUNKS CHUNK-AFTER
+   idx CHUNK-ROWS / 0 ?do
+      LINK atomic@ dup 0= if E-OPERAND throw then
+   loop ;
 
-: STATUS-CELL ( n -- ^n ) {: idx:n :}
-   idx BOUNDED cells SLOT-STATUS + ;
+: CHUNK-ROW ( n n -- ^row ) {: c:n idx:n :}
+   c CELL + N>ROW idx CHUNK-ROWS mod ROW-AT ;
+
+: ROW-OF ( n -- ^row ) {: idx:n :}
+   idx CHUNK-OF idx CHUNK-ROW ;
 
 : STATUS@ ( n -- n )
-   STATUS-CELL atomic@ ;
+   ROW-OF ROW-STATUS atomic@ ;
 
 : HANDLE ( n n -- device ) {: idx:n gen:n :}
    gen GEN-SHIFT lshift idx or >DEVICE ;
 
 : ROW-HANDLE ( n -- device ) {: idx:n :}
-   idx idx SLOT-GEN @ HANDLE ;
+   idx idx ROW-OF ROW-GEN @ HANDLE ;
 
 \ Whether the device is still open: the terminal, or its row live in the
-\ device's generation.
+\ device's generation. The generation passes the status, so a row LIVE again
+\ in a later generation never matches.
 : OPEN? ( device -- bool )
    DEVICE>N {: h:n :}
-   h ROW-MASK and BOUNDED {: idx:n :}
+   h ROW-MASK and {: idx:n :}
    idx TERMINAL-ROW = if true exit then
    idx STATUS@ LIVE <> if false exit then
-   h GEN-SHIFT rshift idx SLOT-GEN @ = ;
+   idx ROW-HANDLE DEVICE>N h = ;
 
 : ROW ( device -- n )
    {: dev:device :}
    dev OPEN? 0= if E-STATE throw then
    dev DEVICE>N ROW-MASK and ;
 
-\ No row free is its own failure: the table is intact and every handle in it is
-\ good, the caller simply has to close a device before opening another.
-: CLAIM-ROW ( -- n )
-   SLOTS 1 ?do
-      FREE CLAIMING i STATUS-CELL atomic-cas 0= if
-         i SLOT-GEN @ 1+ i SLOT-GEN !
-         LIVE i STATUS-CELL atomic!
-         i unloop exit
+\ The first row of chunk c, numbered from first, this task moves FREE ->
+\ CLAIMING, -1 when it has none. Row 0 is the terminal's.
+: CLAIM-IN ( n n -- n ) {: c:n first:n :}
+   CHUNK-ROWS 0 ?do
+      first i + TERMINAL-ROW <> if
+         FREE CLAIMING c i CHUNK-ROW ROW-STATUS atomic-cas FREE = if
+            first i + unloop exit
+         then
       then
    loop
-   E-FULL throw ;
+   -1 ;
+
+\ A chunk with no FREE row leads to the next, linked when none follows.
+: CLAIM-ROW ( -- n )
+   ROW-CHUNKS CHUNK-AFTER 0
+   begin 2dup CLAIM-IN dup 0 < while
+      drop CHUNK-ROWS + swap LINK CHUNK-AFTER swap
+   repeat
+   nip nip ;
 
 \ Win the right to close before touching anything. The loser of the race is
 \ told the handle is gone, which is what it is: the winner is retiring it.
 : CLAIM-CLOSE ( n -- ) {: idx:n :}
-   LIVE CLOSING idx STATUS-CELL atomic-cas LIVE <> if E-STATE throw then ;
+   LIVE CLOSING idx ROW-OF ROW-STATUS atomic-cas LIVE <> if E-STATE throw then ;
 
 \ The generation has to be visible before the row can be claimed again, so the
 \ release is the last store.
 : RELEASE-ROW ( n -- ) {: idx:n :}
-   idx SLOT-GEN @ 1+ idx SLOT-GEN !
-   FREE idx STATUS-CELL atomic! ;
+   idx ROW-OF {: r:^row :}
+   r ROW-GEN @ 1+ r ROW-GEN !
+   FREE r ROW-STATUS atomic! ;
 
 : ACTIVE-ROW ( -- n )
-   ACTIVE-PTR @ BOUNDED ;
+   ACTIVE-PTR @ ;
 
 : LATCH-ROW ( n n -- ) {: errno:n idx:n :}
    errno 0= if exit then
-   idx SLOT-FAULT @ 0 <> if exit then
-   errno idx SLOT-FAULT ! ;
+   idx ROW-OF ROW-FAULT {: fault:^ :}
+   fault @ 0 <> if exit then
+   errno fault ! ;
 
 
 public
@@ -179,7 +230,7 @@ public
    ACTIVE-ROW ROW-HANDLE ;
 
 : SELF-STATE ( -- n )
-   ACTIVE-ROW SLOT-STATE @ ;
+   ACTIVE-ROW ROW-OF ROW-STATE @ ;
 
 \ Latch a failed write on the running device: a write or emit operation runs
 \ under the funnel's guard with no catch, and on x86-64 a throw leaves it set.
@@ -191,7 +242,7 @@ private
 \ A latched write failure STAYS latched: a device whose write failed is broken,
 \ and every later operation on it says so until the row is built again.
 : FAULT-CHECK ( n -- ) {: idx:n :}
-   idx SLOT-FAULT @ 0 <> if E-IO throw then ;
+   idx ROW-OF ROW-FAULT @ 0 <> if E-IO throw then ;
 
 \ The terminal's operations name the descriptors rather than calling `emit` and
 \ `type`, which follow the current device.
@@ -246,18 +297,18 @@ HB-TARGET-WINDOWS? 0= [if]
 
 : INSTALL-TERMINAL ( -- )
    TERMINAL-READY @ 0 <> if exit then
-   [: TERMINAL-EMIT ;] TERMINAL-ROW OP-EMIT !
-   [: TERMINAL-KEY ;] TERMINAL-ROW OP-KEY !
-   [: TERMINAL-READY? ;] TERMINAL-ROW OP-READY !
-   [: TERMINAL-READ ;] TERMINAL-ROW OP-READ !
-   [: TERMINAL-WRITE ;] TERMINAL-ROW OP-WRITE !
-   [: TERMINAL-ACCEPT ;] TERMINAL-ROW OP-ACCEPT !
-   [: TERMINAL-NOTHING ;] TERMINAL-ROW OP-FLUSH !
-   [: TERMINAL-NOTHING ;] TERMINAL-ROW OP-CLOSE !
-   0 TERMINAL-ROW SLOT-STATE !
-   0 TERMINAL-ROW SLOT-FAULT !
-   0 TERMINAL-ROW SLOT-GEN !
-   LIVE TERMINAL-ROW STATUS-CELL atomic!
+   TERMINAL-ROW ROW-OF {: r:^row :}
+   [: TERMINAL-EMIT ;] r ROW-EMIT !
+   [: TERMINAL-KEY ;] r ROW-KEY !
+   [: TERMINAL-READY? ;] r ROW-READY !
+   [: TERMINAL-READ ;] r ROW-READ !
+   [: TERMINAL-WRITE ;] r ROW-WRITE !
+   [: TERMINAL-ACCEPT ;] r ROW-ACCEPT !
+   [: TERMINAL-NOTHING ;] r ROW-FLUSH !
+   [: TERMINAL-NOTHING ;] r ROW-CLOSE !
+   0 r ROW-STATE !
+   0 r ROW-FAULT !
+   LIVE r ROW-STATUS atomic!
    1 TERMINAL-READY ! ;
 
 public
@@ -274,17 +325,19 @@ public
    {: qemit qkey qready qread qwrite qaccept qflush qclose state:n :}
    INSTALL-TERMINAL
    CLAIM-ROW {: idx:n :}
-   qemit idx OP-EMIT !
-   qkey idx OP-KEY !
-   qready idx OP-READY !
-   qread idx OP-READ !
-   qwrite idx OP-WRITE !
-   qaccept idx OP-ACCEPT !
-   qflush idx OP-FLUSH !
-   qclose idx OP-CLOSE !
-   state idx SLOT-STATE !
-   0 idx SLOT-FAULT !
-   idx ROW-HANDLE ;
+   idx ROW-OF {: r:^row :}
+   qemit r ROW-EMIT !
+   qkey r ROW-KEY !
+   qready r ROW-READY !
+   qread r ROW-READ !
+   qwrite r ROW-WRITE !
+   qaccept r ROW-ACCEPT !
+   qflush r ROW-FLUSH !
+   qclose r ROW-CLOSE !
+   state r ROW-STATE !
+   0 r ROW-FAULT !
+   idx ROW-HANDLE
+   LIVE r ROW-STATUS atomic! ;
 
 : TERMINAL ( -- device )
    INSTALL-TERMINAL
@@ -316,7 +369,7 @@ public
 : OUTPUT! ( device -- )
    ROW {: idx:n :}
    idx TERMINAL-ROW = if OUT-TERMINAL exit then
-   idx OP-WRITE @ WRITE>N WRITE-PTR !
+   idx ROW-OF ROW-WRITE @ WRITE>N WRITE-PTR !
    idx OUT-PTR ! ;
 
 : INPUT! ( device -- )
@@ -369,8 +422,9 @@ private
 : RETIRE-ROW ( n -- ) {: idx:n :}
    OUT-PTR @ idx = if OUT-TERMINAL then
    IN-PTR @ idx = if 0 IN-PTR ! then
-   0 idx SLOT-STATE !
-   0 idx SLOT-FAULT !
+   idx ROW-OF {: r:^row :}
+   0 r ROW-STATE !
+   0 r ROW-FAULT !
    idx RELEASE-ROW ;
 
 public
@@ -386,7 +440,7 @@ public
    ACTIVE-PTR @ {: prev:n :}
    BUSY-PTR @ {: busy:n :}
    idx ACTIVE-PTR !  1 BUSY-PTR !
-   c idx OP-EMIT @ execute
+   c idx ROW-OF ROW-EMIT @ execute
    busy BUSY-PTR !  prev ACTIVE-PTR ! ;
 
 : WRITE ( str -- ) {: bytes:str :}
@@ -395,14 +449,14 @@ public
    ACTIVE-PTR @ {: prev:n :}
    BUSY-PTR @ {: busy:n :}
    idx ACTIVE-PTR !  1 BUSY-PTR !
-   bytes idx OP-WRITE @ execute
+   bytes idx ROW-OF ROW-WRITE @ execute
    busy BUSY-PTR !  prev ACTIVE-PTR ! ;
 
 : FLUSH ( -- )
    OUT-ROW {: idx:n :}
    ACTIVE-PTR @ {: prev:n :}
    idx ACTIVE-PTR !
-   [: idx OP-FLUSH @ execute ;] catch {: code:n :}
+   [: idx ROW-OF ROW-FLUSH @ execute ;] catch {: code:n :}
    prev ACTIVE-PTR !
    code 0<> if code throw then
    idx FAULT-CHECK ;
@@ -412,7 +466,7 @@ public
    idx FAULT-CHECK
    ACTIVE-PTR @ {: prev:n :}
    idx ACTIVE-PTR !
-   0 [: drop idx OP-KEY @ execute ;] catch {: code:n :}
+   0 [: drop idx ROW-OF ROW-KEY @ execute ;] catch {: code:n :}
    prev ACTIVE-PTR !
    code 0<> if code throw then ;
 
@@ -421,7 +475,7 @@ public
    idx FAULT-CHECK
    ACTIVE-PTR @ {: prev:n :}
    idx ACTIVE-PTR !
-   false [: drop idx OP-READY @ execute ;] catch {: code:n :}
+   false [: drop idx ROW-OF ROW-READY @ execute ;] catch {: code:n :}
    prev ACTIVE-PTR !
    code 0<> if code throw then ;
 
@@ -432,7 +486,7 @@ public
    idx ACTIVE-PTR !
    bytes cap
    \ The buffer stays under the count read, so the catch preserves the shape.
-   [: over swap idx OP-READ @ execute ;] catch {: code:n :}
+   [: over swap idx ROW-OF ROW-READ @ execute ;] catch {: code:n :}
    prev ACTIVE-PTR !
    code 0<> if code throw then
    nip ;
@@ -452,7 +506,7 @@ public
    idx TERMINAL-ROW <> if idx CLAIM-CLOSE then
    ACTIVE-PTR @ {: prev:n :}
    idx ACTIVE-PTR !
-   [: idx OP-CLOSE @ execute ;] catch {: code:n :}
+   [: idx ROW-OF ROW-CLOSE @ execute ;] catch {: code:n :}
    prev ACTIVE-PTR !
    idx TERMINAL-ROW <> if idx RETIRE-ROW then
    code 0 <> if code throw then ;
@@ -491,7 +545,7 @@ TASK:+USER IO-LINE ^VEC:vector<u8>
    ACTIVE-PTR @ {: prev:n :}
    idx ACTIVE-PTR !
    bytes cap
-   [: over swap idx OP-ACCEPT @ execute ;] catch {: code:n :}
+   [: over swap idx ROW-OF ROW-ACCEPT @ execute ;] catch {: code:n :}
    prev ACTIVE-PTR !
    code 0<> if code throw then
    nip ;
