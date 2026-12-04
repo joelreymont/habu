@@ -12,14 +12,17 @@
 \ frame, applies the next token as an operator while it binds tighter than
 \ the frame's power, else delivers the frame's node to the frame below.
 \ After the root receives the tree the next token must be the end. A call of
-\ a function or a slice step of 0, the first in the text, then throws its
-\ code: neither ends the parse, so a syntax error anywhere comes first.
+\ a function JMESPath lacks, a call with a count of arguments its function
+\ does not take or a slice step of 0, the first in the text, then throws its
+\ code: none ends the parse, so a syntax error anywhere comes first.
 
 require src/lib/error.f
 require src/lib/string.f
 require src/lib/arena.f
 require src/lib/vector.f
+require src/lib/fmt.f
 require src/lib/json/value.f
+require src/lib/jmespath/signature.f
 require src/lib/jmespath/node.f
 require src/lib/jmespath/lex.f
 
@@ -379,7 +382,51 @@ ARENA PARSERS parser
    p PENDING-BINARY left PUSH-LEFT FRAME-KIND KIND-SUB swap !
    p LEXEME-DOT POWER DOT-RIGHT ;
 
-\ A ( after the node, a function's name.
+\ ---- calls ----------------------------------------------------------------
+
+\ The frame's node, its elements joined, delivered.
+: CLOSE-LIST ( ^parser ^frame -- action ) {: p:^ f:^ :}
+   p ADVANCE  p POP  p f FRAME-LEFT @ GIVE ;
+
+\ The count of arguments joined to the call's frame.
+: ARGUMENTS ( ^frame -- n ) {: f:^ :}
+   0  f FRAME-LEFT @ NODE-FIRST @
+   begin dup NULL-PTR <> while swap 1+ swap NODE-NEXT @ repeat drop ;
+
+: BUILTIN@ ( ^frame -- builtin ) FRAME-LEFT @ NODE-BUILTIN @ ;
+
+\ The text e, then what the call's function takes: `2 arguments to
+\ ends_with`, `at least 1 argument to merge`; in the scratch arena.
+: TAKES$ ( ^parser builtin str -- str ) {: p:^ b e:str :}
+   p PARSER-SOURCE @ NEW-BYTES {: out:^ :}
+   e out VEC:APPEND
+   b VARIADIC? if s" at least " out VEC:APPEND then
+   b ARITY {: n:n :}
+   n FMT:INT$ out VEC:APPEND
+   n 1 = if s"  argument to " else s"  arguments to " then out VEC:APPEND
+   b NAME$ out VEC:APPEND
+   out VEC:BYTES ;
+
+\ Faults at the call's ) when it has fewer arguments than its function
+\ takes, then closes it.
+: CLOSE-CALL ( ^parser ^frame -- action ) {: p:^ f:^ :}
+   f BUILTIN@ {: b :}
+   f ARGUMENTS b ARITY < if
+      p p 0 TOKEN E-INVALID-ARITY  p b s" " TAKES$  FAULT
+   then
+   p f CLOSE-LIST ;
+
+\ Faults at a comma after as many arguments as the call's function takes,
+\ when it takes no more.
+: FULL-CALL ( ^parser ^frame -- ) {: p:^ f:^ :}
+   f BUILTIN@ {: b :}
+   p LEXEME-COMMA ON?  b VARIADIC? 0= and  f ARGUMENTS b ARITY >= and if
+      p p 0 TOKEN E-INVALID-ARITY  p b s" ) after " TAKES$  FAULT
+   then ;
+
+\ A ( after the node, a function's name. An unknown name faults at the
+\ name, before any token of the call could fault for its arguments' count:
+\ only the first fault is kept, so an unknown function's is.
 : CALL ( ^parser ^node -- action ) {: p:^ left:^ :}
    left NODE-KIND @ KIND-LOOKUP KIND-EQ 0= if
       p s" a function's name before (" SYNTAX
@@ -388,9 +435,12 @@ ARENA PARSERS parser
    p ADVANCE
    p KIND-FUNCTION NEW-NODE {: nd:^ :}
    left NODE-NAME @ nd NODE-NAME !
-   p name E-UNKNOWN-FUNCTION s" a function JMESPATH implements" FAULT
-   p LEXEME-RPAREN ON? if p ADVANCE p nd GIVE exit then
-   p PENDING-CALL nd PUSH-LEFT drop
+   left NODE-NAME @ NAMED MATCH option
+      none OF p name E-UNKNOWN-FUNCTION s" a JMESPath function" FAULT ENDOF
+      some OF nd NODE-BUILTIN ! ENDOF
+   ;MATCH
+   p PENDING-CALL nd PUSH-LEFT {: f:^ :}
+   p LEXEME-RPAREN ON? if p f CLOSE-CALL exit then
    p 0 EXPRESSION ;
 
 : LED-MORE ( ^parser ^node lexeme -- action ) {: p:^ left:^ x :}
@@ -422,10 +472,6 @@ ARENA PARSERS parser
    f FRAME-RELATION @ made NODE-RELATION !
    p made GIVE ;
 
-\ The frame's node, its elements joined, delivered.
-: CLOSE-LIST ( ^parser ^frame -- action ) {: p:^ f:^ :}
-   p ADVANCE  p POP  p f FRAME-LEFT @ GIVE ;
-
 : LIST-ITEM ( ^parser ^frame ^node -- action ) {: p:^ f:^ nd:^ :}
    f nd JOIN
    p LEXEME-RBRACKET ON? if p f CLOSE-LIST exit then
@@ -441,7 +487,8 @@ ARENA PARSERS parser
 
 : CALL-ITEM ( ^parser ^frame ^node -- action ) {: p:^ f:^ nd:^ :}
    f nd JOIN
-   p LEXEME-RPAREN ON? if p f CLOSE-LIST exit then
+   p LEXEME-RPAREN ON? if p f CLOSE-CALL exit then
+   p f FULL-CALL
    p LEXEME-COMMA s" , or ) after an argument" EXPECT
    p 0 EXPRESSION ;
 
@@ -522,9 +569,10 @@ public
 
 \ The expression's tree in the arena, which owns it: nodes, names and
 \ literal values; it borrows nothing from the text. A text that is not
-\ JMESPath throws E-SYNTAX; a slice step of 0 E-INVALID-VALUE; a function
-\ call E-UNKNOWN-FUNCTION, as no function is implemented. Each states
-\ `at N: expected X, found Y` through REASON, N the byte offset of Y.
+\ JMESPath throws E-SYNTAX; a slice step of 0 E-INVALID-VALUE; a call of a
+\ function JMESPath lacks E-UNKNOWN-FUNCTION; a call with a count of
+\ arguments its function does not take E-INVALID-ARITY. Each states `at N:
+\ expected X, found Y` through REASON, N the byte offset of Y.
 : COMPILE ( str ^ARENA:arena -- expr ) {: t:str a:^ :}
    [: t a BUILD ;] ARENA:WITH ;
 

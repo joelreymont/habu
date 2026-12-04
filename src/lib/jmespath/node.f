@@ -5,6 +5,7 @@ require src/lib/error.f
 require src/lib/arena.f
 require src/lib/adt/option.f
 require src/lib/json/value.f
+require src/lib/jmespath/signature.f
 
 package JMESPATH
 private
@@ -48,6 +49,7 @@ ENUM relation equal unequal less less-equal greater greater-equal ;ENUM
 \ a field's or a function's name, a pair's key, decoded. value: a
 \ literal's value, a pair's key as a JSON string. hidden: a pair a later
 \ pair of the same key replaces. step: a slice's, 1 when none is given.
+\ builtin: the function a call names, once COMPILE has found it.
 STRUCTURE node DERIVE addr
    FIELD kind kind
    FIELD a ^node
@@ -63,6 +65,7 @@ STRUCTURE node DERIVE addr
    FIELD stop option<n>
    FIELD step n
    FIELD hidden bool
+   FIELD builtin builtin
 ;STRUCTURE
 
 ARENA NODES node

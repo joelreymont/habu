@@ -5,10 +5,9 @@
 \ given value: a result case passes when the result's text is JSON:VALUE=
 \ to the expected one, an error case when COMPILE or SEARCH throws its
 \ kind's code, and a case with neither, a parse benchmark, when COMPILE
-\ takes it. A case COMPILE refuses with E-UNKNOWN-FUNCTION calls a function,
-\ which this package does not implement: it is skipped and counted. Each
-\ failure prints its file, expression, given value, expected and actual
-\ result; each file prints its passed and skipped counts.
+\ takes it; every other case fails. Each failure prints its file,
+\ expression, given value, expected and actual result; each file prints its
+\ passed count.
 \ Run: bin/hb --load src/lib/jmespath-test.f
 
 require src/lib/error.f
@@ -32,7 +31,6 @@ require src/lib/jmespath/search.f
 package JMESPATH-TEST
 
 variable PASSED
-variable SKIPPED
 
 \ The compiled expression between COMPILE and SEARCH; the reason text the
 \ last throw stated; the search's result.
@@ -115,7 +113,6 @@ TYPED-VARIABLE OUT ^VEC:vector<u8>
 
 : JUDGE ( str str JSON:value JSON:value -- ) {: t:str file:str given c :}
    t given [: ATTEMPT ;] ARENA:WITH {: code:n :}
-   code JMESPATH:E-UNKNOWN-FUNCTION = if 1 SKIPPED +! exit then
    c code VERDICT if PASS exit then
    file t given c WANT code FAILED ;
 
@@ -127,11 +124,10 @@ TYPED-VARIABLE OUT ^VEC:vector<u8>
    g s" cases" JSON:GET [: file given RUN-CASE ;] JSON:EACH ;
 
 : REPORT ( str -- ) {: file:str :}
-   file type s" : " type PASSED @ FMT:.INT s"  passed, " type
-   SKIPPED @ FMT:.INT s"  skipped" type cr ;
+   file type s" : " type PASSED @ FMT:.INT s"  passed" type cr ;
 
 : RUN-FILE ( str -- ) {: name:str :}
-   0 PASSED !  0 SKIPPED !
+   0 PASSED !
    NEW-TEXT {: path:^ :}
    s" test/fixtures/jmespath/" path VEC:APPEND  name path VEC:APPEND
    NEW-TEXT {: text:^ :}

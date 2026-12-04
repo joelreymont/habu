@@ -1,15 +1,6 @@
 \ search.f - JMESPATH:SEARCH, an expression's tree evaluated over a JSON
-\ value. A file of package JMESPATH (src/lib/jmespath.f).
-\
-\ The evaluation is a machine on a stack of visits, so nothing recurses as
-\ deep as the expression nests. A visit is one node's evaluation over the
-\ value @ names there; its step says where it is. Each turn runs the top
-\ visit's step, which either pushes a visit of an operand, its own step
-\ moved on to take that operand's result, or pops itself and leaves its
-\ result for the visit below. A node whose result is its last operand's
-\ (a chain, a pipe, the right side of `||` and `&&`) becomes that operand's
-\ visit in place, so a chain of any length takes one visit. A popped visit
-\ is kept for the next push.
+\ value: the step of each kind of node, run on engine.f's stack of visits.
+\ A file of package JMESPATH (src/lib/jmespath.f).
 
 require src/lib/error.f
 require src/lib/string.f
@@ -21,139 +12,11 @@ require src/lib/json/value.f
 require src/lib/json/equal.f
 require src/lib/jmespath/node.f
 require src/lib/jmespath/lex.f
+require src/lib/jmespath/engine.f
+require src/lib/jmespath/functions.f
 
 package JMESPATH
 private
-
-\ input: the value @ names. step: 0 at the start, then how far it is.
-\ left: a comparison's left result. items: the values a projection or
-\ filter runs on, idx the next one's index. out: the text of the list or
-\ object being built. child: a multi-list's or multi-hash's element being
-\ evaluated.
-STRUCTURE visit DERIVE addr
-   FIELD node ^node
-   FIELD input JSON:value
-   FIELD step n
-   FIELD left JSON:value
-   FIELD items ^VEC:vector<JSON:value>
-   FIELD idx n
-   FIELD out ^VEC:vector<u8>
-   FIELD child ^node
-   FIELD outer ^visit
-;STRUCTURE
-
-\ top: the innermost visit. spare: popped visits, linked by outer. result:
-\ what the visit popped last answered.
-STRUCTURE engine DERIVE addr
-   FIELD arena ^ARENA:arena
-   FIELD top ^visit
-   FIELD spare ^visit
-   FIELD result JSON:value
-   FIELD null JSON:value
-   FIELD yes JSON:value
-   FIELD no JSON:value
-;STRUCTURE
-
-ARENA VISITS visit
-ARENA ENGINES engine
-
-: OP-A ( ^visit -- ^node ) VISIT-NODE @ NODE-A @ ;
-: OP-B ( ^visit -- ^node ) VISIT-NODE @ NODE-B @ ;
-: OP-C ( ^visit -- ^node ) VISIT-NODE @ NODE-C @ ;
-: INPUT ( ^visit -- JSON:value ) VISIT-INPUT @ ;
-: STEP@ ( ^visit -- n ) VISIT-STEP @ ;
-: RESULT ( ^engine -- JSON:value ) ENGINE-RESULT @ ;
-: NULL ( ^engine -- JSON:value ) ENGINE-NULL @ ;
-
-: BOOL ( ^engine bool -- JSON:value ) {: g:^ b:bool :}
-   b if g ENGINE-YES @ exit then
-   g ENGINE-NO @ ;
-
-\ ---- the stack of visits --------------------------------------------------
-
-: FRESH ( ^engine -- ^visit ) {: g:^ :}
-   g ENGINE-SPARE @ {: j:^ :}
-   j NULL-PTR = if g ENGINE-ARENA @ VISITS-NEW exit then
-   j VISIT-OUTER @ g ENGINE-SPARE !
-   j ;
-
-\ Pushes a visit of the node over the value.
-: ENTER ( ^engine ^node JSON:value -- ) {: g:^ nd:^ v :}
-   g FRESH {: j:^ :}
-   nd j VISIT-NODE !  v j VISIT-INPUT !  0 j VISIT-STEP !
-   g ENGINE-TOP @ j VISIT-OUTER !
-   j g ENGINE-TOP ! ;
-
-\ Moves the visit to step s and pushes a visit of the node over the value.
-: DESCEND ( ^engine ^visit n ^node JSON:value -- ) {: g:^ j:^ s:n nd:^ v :}
-   s j VISIT-STEP !
-   g nd v ENTER ;
-
-\ Pops the top visit, which answers the value.
-: RETURN ( ^engine JSON:value -- ) {: g:^ v :}
-   g ENGINE-TOP @ {: j:^ :}
-   j VISIT-OUTER @ g ENGINE-TOP !
-   g ENGINE-SPARE @ j VISIT-OUTER !
-   j g ENGINE-SPARE !
-   v g ENGINE-RESULT ! ;
-
-\ The visit becomes one of the node over the value.
-: TAIL ( ^visit ^node JSON:value -- ) {: j:^ nd:^ v :}
-   nd j VISIT-NODE !  v j VISIT-INPUT !  0 j VISIT-STEP ! ;
-
-\ ---- values ---------------------------------------------------------------
-
-\ Whether an array's or object's text holds nothing but white space.
-: EMPTY-CONTAINER? ( str -- bool ) {: t:str :}
-   1 begin t STR:DATA over + c@ WS? while 1+ repeat
-   t STR:DATA swap + c@ {: c:n :}
-   c [char] ] = c [char] } = or ;
-
-\ False for null, false, and an empty string, array or object.
-: TRUTHY? ( JSON:value -- bool ) {: v :}
-   v JSON:TEXT$ {: t:str :}
-   t STR:DATA c@ {: b:n :}
-   b [char] n = b [char] f = or if false exit then
-   b [char] " = if t STR:LEN 2 > exit then
-   b [char] [ = b [char] { = or if t EMPTY-CONTAINER? 0= exit then
-   true ;
-
-: NEW-ITEMS ( ^engine -- ^VEC:vector<JSON:value> )
-   ENGINE-ARENA @ ARENA:ALLOCATOR 0 [type] JSON:value VEC:NEW ;
-
-: ELEMENTS ( ^engine JSON:value -- ^VEC:vector<JSON:value> ) {: g:^ v :}
-   g NEW-ITEMS {: items:^ :}
-   v [: items VEC:PUSH ! ;] JSON:EACH
-   items ;
-
-: MEMBER-VALUES ( ^engine JSON:value -- ^VEC:vector<JSON:value> )
-   {: g:^ v :}
-   g NEW-ITEMS {: items:^ :}
-   v [: items VEC:PUSH ! drop ;] JSON:EACH-MEMBER
-   items ;
-
-\ A list's or object's text, opened with the str.
-: OPEN-OUT ( ^engine str -- ^VEC:vector<u8> ) {: g:^ open:str :}
-   g ENGINE-ARENA @ ARENA:ALLOCATOR VEC:NEW-BYTES {: out:^ :}
-   open out VEC:APPEND
-   out ;
-
-: SEPARATE ( ^VEC:vector<u8> -- ) {: out:^ :}
-   out VEC:COUNT 1 > if s" ," out VEC:APPEND then ;
-
-: ADD ( JSON:value ^VEC:vector<u8> -- ) {: v out:^ :}
-   out SEPARATE
-   v JSON:TEXT$ out VEC:APPEND ;
-
-: ADD-SOME ( JSON:value ^VEC:vector<u8> -- ) {: v out:^ :}
-   v JSON:NULL? if exit then
-   v out ADD ;
-
-\ The text closed with the str, read as the value it holds. Nothing is
-\ appended to it after, so the value's text stays where it is.
-: CLOSED ( ^VEC:vector<u8> str -- JSON:value ) {: out:^ close:str :}
-   close out VEC:APPEND
-   out VEC:BYTES JSON:PARSE ;
 
 \ ---- index and slice ------------------------------------------------------
 
@@ -401,15 +264,8 @@ ARENA ENGINES engine
    g  g j VISIT-LEFT @ g RESULT j VISIT-NODE @ NODE-RELATION @ COMPARED
    RETURN ;
 
-\ COMPILE refuses every call, so no function's visit runs.
-: FUNCTION-STEP ( ^engine ^visit -- ) {: g:^ j:^ :}
-   REASON:OPEN
-   s" expected a function JMESPATH implements, found " REASON:APPEND
-   j VISIT-NODE @ NODE-NAME @ REASON:SHOWN REASON:QUOTE
-   E-UNKNOWN-FUNCTION REASON:STOP ;
-
-\ & starts only a function's argument, which a function that takes an
-\ expression reads unevaluated; any other function's argument is rejected.
+\ COMPILE admits & only as a call's argument, which the call reads
+\ unevaluated or rejects, so no visit of an expression reference runs.
 : EXPREF-STEP ( ^engine ^visit -- ) {: g:^ j:^ :}
    REASON:OPEN
    s" expected a value, found an expression reference" REASON:APPEND
@@ -469,9 +325,10 @@ public
 \ vector, `null` when nothing matches. Every value along the way is a
 \ JSON:value: one the expression passes through views the caller's text, so
 \ it keeps its text, number lexemes and white space included; a literal
-\ views the tree's arena; a list or object the expression builds is compact
-\ text written into the search's scratch arena and read back, so a value
-\ built inside another is copied and read once per level that holds it.
+\ views the tree's arena; a list, object, string or number the expression
+\ or a function builds is compact text written into the search's scratch
+\ arena and read back, so a value built inside another is copied and read
+\ once per level that holds it.
 \ The scratch is one ARENA:WITH, freed on return or throw; it grows with
 \ the work. The expression and the value are only read, so many tasks may
 \ search one expression at once. An error the specification names at run
