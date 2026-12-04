@@ -2694,15 +2694,23 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    {: q:str generic:bool call:str typed:^ plain:^ a:^ :}
    q generic call typed plain false a ALIKE-ORDER-ON ;
 
+: TYPED-ON ( str bool str bool ^ARENA:arena -- ^VEC:vector<u8> )
+   {: q:str generic:bool call:str ordered:bool a:^ :}
+   q generic call TYPED-SQL a EDGE-STORE UNTYPED-SQL a EDGE-STORE
+   ordered a ALIKE-ORDER-ON ;
+
 : TYPED-IN ( str bool str ^ARENA:arena -- ^VEC:vector<u8> )
    {: q:str generic:bool call:str a:^ :}
-   q generic call TYPED-SQL a EDGE-STORE UNTYPED-SQL a EDGE-STORE
-   a ALIKE-ON ;
+   q generic call false a TYPED-ON ;
 
 \ The query answers alike on EDGE-SOURCES with and without the shapes'
 \ `type` and `day`; with them, its statement holds the generic calls,
 \ each named up to its `(`, when generic.
 : TYPED ( str bool str -- ) [: TYPED-IN drop ;] ARENA:WITH ;
+
+\ TYPED, the bindings in order.
+: TYPED-IN-ORDER ( str bool str -- )
+   [: >r true r> TYPED-ON drop ;] ARENA:WITH ;
 
 \ What native LCASE and UCASE keep: their collation.
 : CASED ( -- str ) s" pg_unicode_fast" ;
@@ -2968,12 +2976,18 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    qdoc $ gdoc $ a ordered SAME? dup TTRUE
    0= if qdoc $ type cr gdoc $ type cr then ;
 
-\ GENERIC-ON EDGE-SOURCES, the bindings in any order.
-: GENERIC-ALIKE-IN ( str str str ^ARENA:arena -- )
-   {: q:str g:str call:str a:^ :}
-   q g call TYPED-SQL a EDGE-STORE false a GENERIC-ON ;
+\ GENERIC-ON EDGE-SOURCES.
+: GENERIC-EDGE ( str str str bool ^ARENA:arena -- )
+   {: q:str g:str call:str ordered:bool a:^ :}
+   q g call TYPED-SQL a EDGE-STORE ordered a GENERIC-ON ;
 
-: GENERIC-ALIKE ( str str str -- ) [: GENERIC-ALIKE-IN ;] ARENA:WITH ;
+\ GENERIC-EDGE, the bindings in any order.
+: GENERIC-ALIKE ( str str str -- )
+   [: >r false r> GENERIC-EDGE ;] ARENA:WITH ;
+
+\ GENERIC-EDGE, the bindings in order.
+: GENERIC-IN-ORDER ( str str str -- )
+   [: >r true r> GENERIC-EDGE ;] ARENA:WITH ;
 
 \ SUBSTR of a string with integer literals and xsd:integer of a string, a
 \ CONCAT of two included, or a number are native, answering as their
@@ -3003,6 +3017,96 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    false s" sparql.cast(" TYPED
    s" SELECT ?s ?y WHERE { ?s t:78 ?x . ?s t:78 ?w BIND(<http://www.w3.org/2001/XMLSchema#integer>(CONCAT(?x, ?w)) AS ?y) }"
    false s" sparql.cast(" TYPED ;
+
+: TYPED-ORDERED-IN ( str str ^ARENA:arena -- )
+   {: q:str w:str a:^ :}
+   q TYPED-SQL a EDGE-STORE a ANSWER-ON {: sql:^ doc:^ :}
+   doc $ w a UNQUOTE $ a true SAME? dup TTRUE
+   0= if doc $ type cr then ;
+
+\ The query answers the expected document on EDGE-SOURCES, its bindings
+\ in order.
+: TYPED-ORDERED ( str str -- ) [: TYPED-ORDERED-IN ;] ARENA:WITH ;
+
+: INTEGER-IRI ( -- str ) s" <http://www.w3.org/2001/XMLSchema#integer>" ;
+
+\ Appends xsd:integer of the argument.
+: +INTEGER ( str ^VEC:vector<u8> -- )
+   {: arg:str out:^ :}
+   INTEGER-IRI out VEC:APPEND  s" (" out VEC:APPEND
+   arg out VEC:APPEND  s" )" out VEC:APPEND ;
+
+\ The document binding ?y to the integer of the digits, unbound if none.
+: INTEGER-DOC ( str ^VEC:vector<u8> -- )
+   {: digits:str out:^ :}
+   s" {'head':{'vars':['y']},'results':{'bindings':[{" out VEC:APPEND
+   digits STR:LEN 0<> if
+      s" 'y':{'type':'literal','value':'" out VEC:APPEND
+      digits out VEC:APPEND
+      s" ','datatype':'http://www.w3.org/2001/XMLSchema#integer'}"
+      out VEC:APPEND
+   then s" }]}}" out VEC:APPEND ;
+
+: ASK-DOC ( bool -- str )
+   if s" {'head':{},'boolean':true}" exit then
+   s" {'head':{},'boolean':false}" ;
+
+: INTEGER-OF-IN ( str str str ^ARENA:arena -- )
+   {: lit:str digits:str n:str a:^ :}
+   a TEXT-VEC {: q:^ :}
+   s" SELECT ?y WHERE { BIND(" q VEC:APPEND  lit q +INTEGER
+   s"  AS ?y) }" q VEC:APPEND
+   a TEXT-VEC {: w:^ :} digits w INTEGER-DOC
+   q $ w $ a TYPED-ORDERED-IN
+   a TEXT-VEC {: f:^ :}
+   s" ASK { FILTER(" f VEC:APPEND  lit f +INTEGER
+   s"  = " f VEC:APPEND  n f VEC:APPEND  s" ) }" f VEC:APPEND
+   f $ digits STR:LEN 0<> ASK-DOC a TYPED-ORDERED-IN ;
+
+\ xsd:integer of the string literal binds ?y to the integer of the
+\ digits, or leaves it unbound when they are empty; a FILTER that it
+\ equals n holds just when it is bound.
+: INTEGER-OF ( str str str -- ) [: INTEGER-OF-IN ;] ARENA:WITH ;
+
+\ Appends the t:78 string ?x of n characters starting with a nine.
+: +NINES ( n ^VEC:vector<u8> -- )
+   {: n:n out:^ :}
+   s" ?s t:78 ?x FILTER(STRSTARTS(?x, '9') && STRLEN(?x) = " out VEC:APPEND
+   n FMT:INT$ out VEC:APPEND ;
+
+: NINES-IN ( n bool ^ARENA:arena -- )
+   {: n:n ok:bool a:^ :}
+   a TEXT-VEC {: nines:^ :}
+   n 0 ?do s" 9" nines VEC:APPEND loop
+   a TEXT-VEC {: q:^ :}
+   s" SELECT ?y WHERE { " q VEC:APPEND  n q +NINES
+   s" ) BIND(" q VEC:APPEND  s" ?x" q +INTEGER  s"  AS ?y) }" q VEC:APPEND
+   a TEXT-VEC {: w:^ :} ok if nines $ else s" " then w INTEGER-DOC
+   q $ w $ a TYPED-ORDERED-IN
+   a TEXT-VEC {: f:^ :}
+   s" ASK { " f VEC:APPEND  n f +NINES
+   s"  && " f VEC:APPEND  s" ?x" f +INTEGER  s"  > 9) }" f VEC:APPEND
+   f $ ok ASK-DOC a TYPED-ORDERED-IN ;
+
+\ A t:78 string of n nines: xsd:integer binds ?y to that integer, or
+\ leaves it unbound unless ok; a FILTER that it is above 9 holds just
+\ when ok.
+: NINES ( n bool -- ) [: NINES-IN ;] ARENA:WITH ;
+
+\ xsd:integer of a string reads the XSD integer lexical form, whitespace
+\ collapsed: an optional sign and digits, up to 16,383 of them, each
+\ answer written here rather than read from sparql.cast.
+: INTEGER-LEXICALS ( -- )
+   s" '12'" s" 12" s" 12" INTEGER-OF
+   s" ' \t12\r\n'" s" 12" s" 12" INTEGER-OF
+   s" '+12'" s" 12" s" 12" INTEGER-OF
+   s" '-0'" s" 0" s" 0" INTEGER-OF
+   s" '007'" s" 7" s" 7" INTEGER-OF
+   s" '1.0'" s" " s" 1" INTEGER-OF
+   s" ''" s" " s" 0" INTEGER-OF
+   s" '1e3'" s" " s" 1000" INTEGER-OF
+   s" '12a'" s" " s" 12" INTEGER-OF
+   16383 true NINES  16384 false NINES ;
 
 \ IF and COALESCE select their arguments' values in their forms, an IF
 \ whose test the holds settle its branch; `=` and IN of a term and IRIs
@@ -3053,44 +3157,48 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
 \ COUNT, MIN and MAX of numbers, strings and instants, SAMPLE and
 \ GROUP_CONCAT aggregate values that HAVING and ORDER BY read, alone, in
 \ a union's branches and regrouped from its partials; MIN and MAX of
-\ booleans, IRIs and a sometimes unbound operand stay generic.
+\ booleans, IRIs and a sometimes unbound operand stay generic. No two
+\ solutions share every ORDER BY key, so ordered ones compare in order.
 : AGGREGATE-VALUES ( -- )
    s" SELECT ?s (COUNT(?x) AS ?c) (COUNT(DISTINCT ?x) AS ?d) WHERE { ?s t:97 ?x } GROUP BY ?s HAVING(COUNT(DISTINCT ?x) > 1) ORDER BY DESC(?c) ?s"
-   false s" sparql.number(count( sparql.relation(" TYPED
+   false s" sparql.number(count( sparql.relation(" TYPED-IN-ORDER
    s" SELECT ?s (MIN(?x) AS ?lo) (MAX(?x) AS ?hi) WHERE { ?s t:97 ?x } GROUP BY ?s HAVING(MAX(?x) > 1) ORDER BY ?lo ?s"
-   false s" sparql.min( sparql.max( sparql.relation(" TYPED
+   false s" sparql.min( sparql.max( sparql.relation(" TYPED-IN-ORDER
    s" SELECT ?s (MIN(?x) AS ?lo) (MAX(?x) AS ?hi) WHERE { ?s t:98 ?x } GROUP BY ?s HAVING(MIN(?x) < 'b') ORDER BY DESC(?hi) ?s"
-   false s" sparql.min( sparql.max( sparql.relation(" TYPED
+   false s" sparql.min( sparql.max( sparql.relation(" TYPED-IN-ORDER
    s" SELECT ?g (MIN(?x) AS ?lo) (MAX(?x) AS ?hi) WHERE { ?s t:89 ?x BIND(?s IN (t:2, t:3, t:4) AS ?g) } GROUP BY ?g HAVING(MIN(?x) < '2020-06-01T12:00:00.4Z'^^<http://www.w3.org/2001/XMLSchema#dateTime>) ORDER BY ?hi"
-   false s" sparql.min( sparql.max( sparql.relation(" TYPED
+   false s" sparql.min( sparql.max( sparql.relation(" TYPED-IN-ORDER
    s" SELECT ?s (SAMPLE(?x) AS ?a) WHERE { ?s t:89 ?x } GROUP BY ?s HAVING(SAMPLE(?x) > '2020-06-01T12:00:00Z'^^<http://www.w3.org/2001/XMLSchema#dateTime>) ORDER BY ?a"
-   false s" sparql.relation( sparql.order(" TYPED
+   false s" sparql.relation( sparql.order(" TYPED-IN-ORDER
    s" SELECT ?s (SAMPLE(?x) AS ?a) WHERE { ?s t:96 ?x FILTER(?x != 'b' && ?x != 'B' && ?x != 'a' && ?x != '' && ?x != 'z') } GROUP BY ?s HAVING(SAMPLE(?x) > 'a') ORDER BY ?a"
    s" SELECT ?s (SAMPLE(COALESCE(?x, ?nope)) AS ?a) WHERE { ?s t:96 ?x FILTER(?x != 'b' && ?x != 'B' && ?x != 'a' && ?x != '' && ?x != 'z') } GROUP BY ?s HAVING(SAMPLE(COALESCE(?x, ?nope)) > 'a') ORDER BY ?a"
-   s" any_value(coalesce(" GENERIC-ALIKE
+   s" any_value(coalesce(" GENERIC-IN-ORDER
    s" SELECT ?s (GROUP_CONCAT(DISTINCT ?x; SEPARATOR='|') AS ?c) WHERE { ?s t:98 ?x } GROUP BY ?s HAVING(STRLEN(GROUP_CONCAT(DISTINCT ?x; SEPARATOR='|')) > 3) ORDER BY ?c"
-   false s" sparql.term(coalesce( sparql.order(" TYPED
+   false s" sparql.term(coalesce( sparql.order(" TYPED-IN-ORDER
    s" SELECT ?s (GROUP_CONCAT(?x) AS ?c) WHERE { ?s t:97 ?x } GROUP BY ?s HAVING(CONTAINS(GROUP_CONCAT(?x), '2')) ORDER BY DESC(?c)"
-   false s" sparql.term(coalesce(" TYPED
+   false s" sparql.term(coalesce(" TYPED-IN-ORDER
    s" SELECT ?s (MIN(?w) AS ?lo) (MAX(?w) AS ?hi) WHERE { ?s t:97 ?x OPTIONAL { ?s t:96 ?w } } GROUP BY ?s HAVING(COUNT(?x) > 1) ORDER BY ?lo ?s"
-   true s" sparql.min( sparql.max(" TYPED
+   true s" sparql.min( sparql.max(" TYPED-IN-ORDER
    s" SELECT (MIN(?x) AS ?lo) (MAX(?x) AS ?hi) WHERE { ?s t:79 ?x }"
    true s" sparql.min( sparql.max(" TYPED
    s" SELECT (MIN(?s) AS ?lo) (MAX(?s) AS ?hi) WHERE { ?s t:97 ?x }"
    true s" sparql.min( sparql.max(" TYPED
    s" SELECT ?s (COUNT(?x) AS ?c) (MIN(?x) AS ?lo) (MAX(?x) AS ?hi) WHERE { { ?s t:97 ?x } UNION { ?s t:95 ?x } } GROUP BY ?s HAVING(MAX(?x) > 2) ORDER BY ?c ?s"
-   false s" sparql.number(coalesce( sparql.min( sparql.max( sparql.relation(" TYPED
+   false s" sparql.number(coalesce( sparql.min( sparql.max( sparql.relation("
+   TYPED-IN-ORDER
    s" SELECT ?s (COUNT(?x) AS ?c) (MIN(?x) AS ?lo) (MAX(?x) AS ?hi) WHERE { { ?s t:96 ?x } UNION { ?s t:98 ?x } } GROUP BY ?s HAVING(COUNT(?x) > 2) ORDER BY DESC(?lo) ?s"
-   false s" sparql.number(coalesce( sparql.min( sparql.max( sparql.relation(" TYPED
+   false s" sparql.number(coalesce( sparql.min( sparql.max( sparql.relation("
+   TYPED-IN-ORDER
    s" SELECT ?s (SAMPLE(?x) AS ?a) (MIN(?x) AS ?lo) WHERE { { ?s t:89 ?x FILTER(?s != t:2) } UNION { ?s t:89 ?x FILTER(?s != t:3) } } GROUP BY ?s HAVING(MIN(?x) > '2020-06-01T00:00:00Z'^^<http://www.w3.org/2001/XMLSchema#dateTime>) ORDER BY ?a ?s"
-   false s" sparql.min( sparql.relation( sparql.order(" TYPED
+   false s" sparql.min( sparql.relation( sparql.order(" TYPED-IN-ORDER
    s" SELECT ?s (SAMPLE(?x) AS ?a) WHERE { { ?s t:96 ?x FILTER(?x = 'é') } UNION { ?s t:98 ?x FILTER(?x = 'c') } } GROUP BY ?s HAVING(SAMPLE(?x) > 'b') ORDER BY ?a"
    s" SELECT ?s (SAMPLE(COALESCE(?x, ?nope)) AS ?a) WHERE { { ?s t:96 ?x FILTER(?x = 'é') } UNION { ?s t:98 ?x FILTER(?x = 'c') } } GROUP BY ?s HAVING(SAMPLE(COALESCE(?x, ?nope)) > 'b') ORDER BY ?a"
-   s" any_value(coalesce(" GENERIC-ALIKE
+   s" any_value(coalesce(" GENERIC-IN-ORDER
    s" SELECT ?p (COUNT(?x) AS ?c) (COUNT(DISTINCT ?x) AS ?d) WHERE { ?s ?p ?x } GROUP BY ?p HAVING(COUNT(DISTINCT ?x) > 3) ORDER BY ?d ?p"
-   false s" sparql.number(count( sparql.relation(" TYPED
+   false s" sparql.number(count( sparql.relation(" TYPED-IN-ORDER
    s" SELECT ?s (GROUP_CONCAT(?x; SEPARATOR='|') AS ?c) (COUNT(DISTINCT ?x) AS ?d) WHERE { { ?s t:96 ?x } UNION { ?s t:98 ?x } } GROUP BY ?s HAVING(COUNT(DISTINCT ?x) > 2) ORDER BY ?c"
-   false s" sparql.term(coalesce( sparql.number(count( sparql.relation(" TYPED ;
+   false s" sparql.term(coalesce( sparql.number(count( sparql.relation("
+   TYPED-IN-ORDER ;
 
 : ORDER-TYPED-IN ( str bool ^ARENA:arena -- )
    {: q:str generic:bool a:^ :}
@@ -3882,16 +3990,6 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" RESET enable_sort" a SETTING ;
 
 : UNHASHED-GROUPS ( -- ) [: UNHASHED-ON ;] ARENA:WITH ;
-
-: TYPED-ORDERED-IN ( str str ^ARENA:arena -- )
-   {: q:str w:str a:^ :}
-   q TYPED-SQL a EDGE-STORE a ANSWER-ON {: sql:^ doc:^ :}
-   doc $ w a UNQUOTE $ a true SAME? dup TTRUE
-   0= if doc $ type cr then ;
-
-\ The query answers the expected document on EDGE-SOURCES, its bindings
-\ in order.
-: TYPED-ORDERED ( str str -- ) [: TYPED-ORDERED-IN ;] ARENA:WITH ;
 
 \ An IF of a RAND test binds exactly one of its native branches in each
 \ of 90 solutions.
@@ -4995,7 +5093,8 @@ TYPED-VARIABLE DRAWS PROP:config
    ONLY-COLUMNS NESTED-ONLY SPREAD-USES CARRIED CARRIED-CONSTANTS
    IRI-COMPARES
    TYPED-FILTERS PROMOTED-FILTERS TYPED-STRINGS TYPED-GROWTHS TYPED-INSTANTS
-   TYPED-DATES TYPED-TIMES TYPED-BOOLEANS TYPED-SCALARS SELECTED-FORMS
+   TYPED-DATES TYPED-TIMES TYPED-BOOLEANS TYPED-SCALARS INTEGER-LEXICALS
+   SELECTED-FORMS
    BRANCH-GROUPING
    UNHASHED-GROUPS ORDERS DISTINCTS
    STAR-COUNTS SUBQUERIES
