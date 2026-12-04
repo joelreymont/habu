@@ -173,7 +173,7 @@ BIG-AT FORMAT-LIMBS BIGNUM:BYTES + constant FORMAT-BYTES
 
 public
 \ A shortest round-trip plain decimal, no terminator; equally close shortest
-\ decimals resolve away from zero, as Rust Display does.
+\ decimals resolve to the even digit.
 : FORMAT ( r ^u8 n -- result<n,fault> ) {: value:r out:^ capacity:n :}
    value IEEE754:F64>BITS MAGNITUDE-MASK and EXPONENT-MASK < 0= if
       F64--TEXT-FAULT:NONFINITE RESULT:ERR exit
