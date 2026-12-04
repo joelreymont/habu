@@ -29,9 +29,7 @@
 \ fetched over CURL outside it by one worker at a time, and its keys decoded
 \ once a round, under KEYS-LOCK; the counts of workers
 \ waiting for that fetch and of fetches returned, under KEYS-LOCK, and the
-\ semaphore that wakes them, which ISSUER! sets up; tables indexed by
-\ HTTP:WORKER-SLOT holding each request's token and scratch, and the vector a
-\ slot's first REDEEM makes for the ID token it decodes; the client CLIENT!
+\ semaphore that wakes them, which ISSUER! sets up; the client CLIENT!
 \ states, written before any TOKEN, REFRESH or REDEEM; the idle CURL handles
 \ EXCHANGE pools for later asks, under POOL-LOCK; and the rows CURRENT
 \ keeps, one per scope for the client and one per assertion's SHA-256 and
@@ -39,7 +37,9 @@
 \ USER-IDENTITY-TOKEN keep, one per origin, client id and resource, their
 \ keys, links and users under ROWS-LOCK and their tokens each under its own
 \ lock; CLIENT! empties CURRENT's.
-\ TASK-LOCAL: the admitted request, TASK:+USER rows.
+\ TASK-LOCAL: TASK:+USER rows holding the admitted request, each request's
+\ token and scratch, and the vector a task's first REDEEM makes for the ID
+\ token it decodes and its end frees, the main thread's kept by the process.
 \
 \ Key lookup: a worker looks for the token's kid in the cached key set under
 \ KEYS-LOCK. When the set is empty or lacks the kid, no worker is fetching and
@@ -197,20 +197,18 @@ HTTP:HEAD-CAP 2 * constant WORDS-OFF
 HTTP:HEAD-CAP 3 * constant MODULUS-OFF
 MODULUS-OFF CRYPTO:RS256-MAX-BYTES + constant EXPONENT-OFF
 EXPONENT-OFF EXPONENT-CAP + constant SCRATCH-BYTES
-HTTP:MAX-WORKERS SCRATCH-BYTES * constant SCRATCHES-BYTES
-create SCRATCH-ROWS SCRATCHES-BYTES SCRATCH-ALLOT
-: SCRATCH ( -- SPAN:span<u8> ) SCRATCH-ROWS SCRATCHES-BYTES SPAN:MAKE ;
+SCRATCH-BYTES TASK:+USERS SCRATCH u8
 
 \ PRESENTED and SIGNED borrow the token; HEADER, CLAIMS, SIGNATURE and KID the
-\ rooms OPEN decodes it into; MODULUS and EXPONENT the worker's scratch.
-HTTP:MAX-WORKERS TYPED-BUFFER PRESENTED SPAN:span<u8> SCRATCH-ONLY
-HTTP:MAX-WORKERS TYPED-BUFFER SIGNED SPAN:span<u8> SCRATCH-ONLY
-HTTP:MAX-WORKERS TYPED-BUFFER HEADER JSON:value SCRATCH-ONLY
-HTTP:MAX-WORKERS TYPED-BUFFER CLAIMS JSON:value SCRATCH-ONLY
-HTTP:MAX-WORKERS TYPED-BUFFER SIGNATURE SPAN:span<u8> SCRATCH-ONLY
-HTTP:MAX-WORKERS TYPED-BUFFER KID SPAN:span<u8> SCRATCH-ONLY
-HTTP:MAX-WORKERS TYPED-BUFFER MODULUS SPAN:span<u8> SCRATCH-ONLY
-HTTP:MAX-WORKERS TYPED-BUFFER EXPONENT SPAN:span<u8> SCRATCH-ONLY
+\ rooms OPEN decodes it into; MODULUS and EXPONENT the task's scratch.
+TASK:+USER PRESENTED SPAN:span<u8>
+TASK:+USER SIGNED SPAN:span<u8>
+TASK:+USER HEADER JSON:value
+TASK:+USER CLAIMS JSON:value
+TASK:+USER SIGNATURE SPAN:span<u8>
+TASK:+USER KID SPAN:span<u8>
+TASK:+USER MODULUS SPAN:span<u8>
+TASK:+USER EXPONENT SPAN:span<u8>
 
 \ The running task's: PASSED is nonzero while FROM, a request's number, stands
 \ admitted by ADMIT? or ADMIT-SESSION?, neither rejected by CALLER? nor ended
@@ -218,13 +216,12 @@ HTTP:MAX-WORKERS TYPED-BUFFER EXPONENT SPAN:span<u8> SCRATCH-ONLY
 TASK:+USER PASSED n
 TASK:+USER FROM n
 
-: SLOT ( -- n ) HTTP:WORKER-SLOT ;
-: HEADER@ ( -- JSON:value ) SLOT HEADER @ ;
-: CLAIMS@ ( -- JSON:value ) SLOT CLAIMS @ ;
+: HEADER@ ( -- JSON:value ) HEADER @ ;
+: CLAIMS@ ( -- JSON:value ) CLAIMS @ ;
 
 : ROOM ( n n -- SPAN:span<u8> )
    {: off:n len:n :}
-   SCRATCH SLOT SCRATCH-BYTES * off + len SPAN:SUB ;
+   0 SCRATCH SCRATCH-BYTES SPAN:MAKE off len SPAN:SUB ;
 
 : DECODED ( str SPAN:span<u8> -- SPAN:span<u8> )
    {: s:str room :}
@@ -308,16 +305,16 @@ TASK:+USER FROM n
    v STR:LEN 7 <= if false exit then
    v STR:DATA 6 >str s" Bearer" STR:=CI 0= if false exit then
    v STR:DATA 6 + c@ 32 <> if false exit then
-   v STR:DATA 7 + v STR:LEN 7 - SPAN:MAKE SLOT PRESENTED ! true ;
+   v STR:DATA 7 + v STR:LEN 7 - SPAN:MAKE PRESENTED ! true ;
 
 : SEGMENT ( str SPAN:span<u8> n -- SPAN:span<u8> )
    SPAN:SKIP DECODED ;
 
-\ SLOT PRESENTED into the rooms, segments then kid: true for an object header
+\ PRESENTED into the rooms, segments then kid: true for an object header
 \ naming a kid and object claims; a repeated member throws (RFC 7519 §4).
 : OPEN ( SPAN:span<u8> SPAN:span<u8> -- bool )
    {: segs note :}
-   SLOT PRESENTED @ SPAN:$ {: s:str :}
+   PRESENTED @ SPAN:$ {: s:str :}
    s STR:DATA {: t:^ :}
    s STR:LEN {: u:n :}
    s 0 DOT {: d1:n :}
@@ -328,16 +325,16 @@ TASK:+USER FROM n
    t d1 >str segs 0 SEGMENT {: head :}
    t d1 + 1+ d2 d1 - 1- >str segs head SPAN:LEN SEGMENT {: body :}
    t d2 + 1+ u d2 - 1- >str segs head SPAN:LEN body SPAN:LEN + SEGMENT
-      SLOT SIGNATURE !
-   t d2 SPAN:MAKE SLOT SIGNED !
+      SIGNATURE !
+   t d2 SPAN:MAKE SIGNED !
    head SPAN:$ JSON:PARSE {: h :}
    h JSON:OBJECT? 0= if false exit then
    body SPAN:$ JSON:PARSE {: c :}
    c JSON:OBJECT? 0= if false exit then
-   h SLOT HEADER !
-   c SLOT CLAIMS !
+   h HEADER !
+   c CLAIMS !
    h s" kid" note DECODED$ {: k:str named:bool :}
-   k STR:DATA k STR:LEN SPAN:MAKE SLOT KID ! named ;
+   k STR:DATA k STR:LEN SPAN:MAKE KID ! named ;
 
 
 \ A string base64url-decoded into the room; empty for another kind.
@@ -368,8 +365,8 @@ TASK:+USER FROM n
 \ throws, being the issuer's fault, not the caller's.
 : DECODE-KEY ( JSON:value -- )
    {: m :}
-   m s" n" MODULUS-OFF CRYPTO:RS256-MAX-BYTES ROOM KEY-PART SLOT MODULUS !
-   m s" e" EXPONENT-OFF EXPONENT-CAP ROOM KEY-PART SLOT EXPONENT ! ;
+   m s" n" MODULUS-OFF CRYPTO:RS256-MAX-BYTES ROOM KEY-PART MODULUS !
+   m s" e" EXPONENT-OFF EXPONENT-CAP ROOM KEY-PART EXPONENT ! ;
 
 \ Under KEYS-LOCK: JWKS-BYTES's free bytes, at most cap of them.
 : FREE-ROOM ( n -- SPAN:span<u8> )
@@ -424,9 +421,9 @@ TASK:+USER FROM n
    {: k:^jwk :}
    k JWK-BROKEN @ if k JWK-ELEMENT @ DECODE-KEY exit then
    k JWK-MODULUS @ MODULUS-OFF CRYPTO:RS256-MAX-BYTES COPIED-PART
-      SLOT MODULUS !
+      MODULUS !
    k JWK-EXPONENT @ EXPONENT-OFF EXPONENT-CAP COPIED-PART
-      SLOT EXPONENT ! ;
+      EXPONENT ! ;
 
 : KID? ( str n -- bool ) JWKS JWK-KID @ SPAN:$ STR:= ;
 
@@ -435,7 +432,7 @@ TASK:+USER FROM n
 : SELECT? ( -- bool )
    KEYS-U @ 0= if false exit then
    JWKS-READY
-   SLOT KID @ SPAN:$ {: kid:str :}
+   KID @ SPAN:$ {: kid:str :}
    JWKS-U @ 0 ?do
       kid i KID? if i JWKS CHOSEN true unloop exit then
    loop false ;
@@ -570,8 +567,8 @@ ENUM lookup-step
 : RS256? ( -- bool )
    HEADER@ s" alg" s" RS256" false MEMBER-IS? 0= if false exit then
    HEADER@ s" crit" HAS? if false exit then
-   SLOT MODULUS @ SPAN:$ SLOT EXPONENT @ SPAN:$
-   SLOT SIGNED @ SPAN:$ SLOT SIGNATURE @ SPAN:$ CRYPTO:RS256-VERIFY? ;
+   MODULUS @ SPAN:$ EXPONENT @ SPAN:$
+   SIGNED @ SPAN:$ SIGNATURE @ SPAN:$ CRYPTO:RS256-VERIFY? ;
 
 \ Whether the value is the string or an array holding it as an element.
 : CONTAINS? ( JSON:value str -- bool )
@@ -661,7 +658,7 @@ ENUM lookup-step
    ISSUER$ STR:LEN 0= if E-HTTP-STATE throw then
    0 PASSED !
    token STR:LEN HTTP:HEAD-CAP > if false exit then
-   token STR:DATA token STR:LEN SPAN:MAKE SLOT PRESENTED !
+   token STR:DATA token STR:LEN SPAN:MAKE PRESENTED !
    VERDICT ADMITTED <> if false exit then
    asked HTTP:REQUEST>N FROM !
    true bool>n PASSED !
@@ -1069,7 +1066,7 @@ public
 \ while the request is answered.
 : TOKEN$ ( -- str bool )
    ANSWERING? 0= if s" " false exit then
-   SLOT PRESENTED @ SPAN:$ true ;
+   PRESENTED @ SPAN:$ true ;
 
 \ Whether a claim of the admitted request this worker answers holds the
 \ name: a string claim as one of its space-separated words (RFC 6749 3.3
@@ -1744,14 +1741,28 @@ private
    then
    s" " 0 ;
 
-\ A worker's vector for the ID token REDEEM decodes, made on the slot's first
-\ REDEEM: a block made at load lives in the loading process.
-HTTP:MAX-WORKERS TYPED-BUFFER ID-ROOMS ^VEC:vector<u8> SCRATCH-ONLY
+\ The task's vector for the ID token REDEEM decodes, made on the task's first
+\ REDEEM and freed when it ends: a block made at load lives in the loading
+\ process.
+TASK:+USER ID-CELL ^VEC:vector<u8>
 
-: ID-ROOM ( -- ^VEC:vector<u8> )
-   SLOT ID-ROOMS {: cell:^ :}
-   cell @ NULL-PTR = if HEAP:ALLOCATOR 0 [type] u8 VEC:NEW cell ! then
+: GIVE-BACK ( ^^VEC:vector<u8> -- )
+   {: cell:^ :}
+   cell @ NULL-PTR = if exit then
+   cell @ VEC:DELETE  NULL-PTR cell ! ;
+
+: TASK-END ( -- ) ID-CELL GIVE-BACK ;
+
+\ The main thread has no end to release at.
+: TASK-MINE ( ^^VEC:vector<u8> -- ^VEC:vector<u8> )
+   {: cell:^ :}
+   cell @ NULL-PTR = if
+      TASK:SELF-N 0<> if ['] TASK-END TASK:SELF TASK:AT-EXIT then
+      HEAP:ALLOCATOR 0 [type] u8 VEC:NEW cell !
+   then
    cell @ ;
+
+: ID-ROOM ( -- ^VEC:vector<u8> ) ID-CELL TASK-MINE ;
 
 \ OPEN's rooms in ID-ROOM, each as long as the token: its decoded segments
 \ are shorter, and so is its kid.
@@ -1761,7 +1772,7 @@ HTTP:MAX-WORKERS TYPED-BUFFER ID-ROOMS ^VEC:vector<u8> SCRATCH-ONLY
    ID-ROOM {: v:^ :}
    v u 2 * VEC:RESIZE
    v VEC:SPAN {: room :}
-   id STR:DATA u SPAN:MAKE SLOT PRESENTED !
+   id STR:DATA u SPAN:MAKE PRESENTED !
    room 0 u SPAN:SUB room u u SPAN:SUB SIGNATURE-FAULT {: what:str code:n :}
    code 0<> if what code exit then
    nonce CLAIMS-FAULT ;
