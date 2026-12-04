@@ -39,6 +39,7 @@ require src/lib/net/tcp4.f
 require src/lib/json/value.f
 require src/lib/json/write.f
 require src/lib/fd.f
+require src/lib/os-file.f
 require src/lib/adt/result.f
 
 package MODEL-FIXTURE
@@ -3985,17 +3986,15 @@ variable SAVED-ERR   \ fd 2's capture file while the pipe holds fd 2
 : ERR-TO-PIPE ( -- )
    FD:PIPE-PAIR {: r:fd w:fd :}
    r FD>N PIPE-R !
-   FD:STDERR FD>N 0 10 fcntl {: saved:n :}
-   saved 0 >= ASSERT
-   saved SAVED-ERR !
-   w FD>N FD:STDERR FD>N dup2 0 >= ASSERT
-   w FD>N close-rc 0= ASSERT ;
+   FD:STDERR FD:DUPLICATE FD>N SAVED-ERR !
+   w FD:STDERR!
+   w FD>N OS-FILE:CLOSE ;
 
 
 \ Gives fd 2 its capture file back, which ends the pipe for its reader.
 : ERR-BACK ( -- )
-   SAVED-ERR @ FD:STDERR FD>N dup2 0 >= ASSERT
-   SAVED-ERR @ close-rc 0= ASSERT ;
+   SAVED-ERR @ >FD FD:STDERR!
+   SAVED-ERR @ OS-FILE:CLOSE ;
 
 
 : PIPE-BYTE@ ( -- n )
@@ -4062,7 +4061,7 @@ variable SAVED-ERR   \ fd 2's capture file while the pipe holds fd 2
       ok OF 0<> ASSERT ENDOF
       err OF drop FAIL ENDOF
    ;MATCH
-   PIPE-R @ close-rc 0= ASSERT
+   PIPE-R @ OS-FILE:CLOSE
    landed ASSERT
    AWAIT-CODE MODEL:E-CANCELLED = ASSERT
    SENDS-SINCE 1 = ASSERT

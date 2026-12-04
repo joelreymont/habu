@@ -38,6 +38,47 @@ variable PCT-I
       PCT-I @ 1+ PCT-I !
    repeat ;
 
+\ Each child program's path, its leading arguments staged: rel.txt printed,
+\ stdin copied, exit 0, exit 1 and the arguments after it echoed. Windows
+\ runs cmd.exe builtins and more.com, whose echo and copy end with CRLF.
+HB-TARGET-WINDOWS? 0= [if]
+: PCT-TYPE-REL ( -- str ) s" rel.txt" PROC-ARGV+ s" /bin/cat" ;
+: PCT-COPY ( -- str ) s" /bin/cat" ;
+: PCT-TRUE ( -- str ) s" /usr/bin/true" ;
+: PCT-FALSE ( -- str ) s" /usr/bin/false" ;
+: PCT-ECHO ( -- str ) s" /bin/echo" ;
+: PCT-FRESH$ ( -- str ) s\" fresh\n" ;
+: PCT-COPY-EOL$ ( -- str ) s" " ;
+[then]
+HB-TARGET-WINDOWS? [if]
+create PCT-CMD PATH-CAP allot
+variable PCT-CMD-U
+
+: PCT-CMD+ ( str -- ) {: s:str :}
+   s STR:DATA PCT-CMD PCT-CMD-U @ + s STR:LEN BYTE-COPY
+   s STR:LEN PCT-CMD-U +! ;
+
+\ The path of the named program in System32.
+: PCT-SYS$ ( str -- str ) {: name:str :}
+   0 PCT-CMD-U !
+   s" SystemRoot" GETENV PCT-CMD+  s" \System32\" PCT-CMD+  name PCT-CMD+
+   PCT-CMD PCT-CMD-U @ >str ;
+
+\ cmd.exe's path, `/c`, the builtin and its argument, if any, staged.
+: PCT-CMD$ ( str str -- str ) {: word:str arg:str :}
+   s" /c" PROC-ARGV+  word PROC-ARGV+
+   arg STR:LEN 0 > if arg PROC-ARGV+ then
+   s" cmd.exe" PCT-SYS$ ;
+
+: PCT-TYPE-REL ( -- str ) s" type" s" rel.txt" PCT-CMD$ ;
+: PCT-COPY ( -- str ) s" more.com" PCT-SYS$ ;
+: PCT-TRUE ( -- str ) s" exit" s" 0" PCT-CMD$ ;
+: PCT-FALSE ( -- str ) s" exit" s" 1" PCT-CMD$ ;
+: PCT-ECHO ( -- str ) s" echo" s" " PCT-CMD$ ;
+: PCT-FRESH$ ( -- str ) s\" fresh\r\n" ;
+: PCT-COPY-EOL$ ( -- str ) s\" \r\n" ;
+[then]
+
 : PCT-RESET ( -- )
    PROC-ARGV-RESET
    PROC-ENV-RESET ;
@@ -71,8 +112,7 @@ variable PCT-I
 : PCT-RUN-CAT-CWD ( -- )
    PCT-SETUP-ROOT
    PCT-RESET
-   s" rel.txt"  PROC-ARGV+
-   s" /bin/cat" PCT-ROOT PCT-ROOT-U @ >str PCT-OUT PCT-CAP PCT-ERR PCT-CAP
+   PCT-TYPE-REL PCT-ROOT PCT-ROOT-U @ >str PCT-OUT PCT-CAP PCT-ERR PCT-CAP
    PROCESS:WAIT-FOREVER MS>N PCT-CAPTURE
    0 T= 0 T= PCT-OK-U T=
    PCT-OUT PCT-OK-U >str PCT-OK PCT-OK-U >str T$=
@@ -85,9 +125,10 @@ variable PCT-I
 : PCT-RUN-STDIN-CAPTURE ( -- )
    PCT-SETUP-ROOT
    PCT-RESET
-   s" /bin/cat" PCT-ROOT PCT-ROOT-U @ >str PCT-OK PCT-OK-U >str PCT-OUT PCT-CAP PCT-ERR PCT-CAP
+   PCT-COPY PCT-ROOT PCT-ROOT-U @ >str PCT-OK PCT-OK-U >str
+   PCT-OUT PCT-CAP PCT-ERR PCT-CAP
    PROCESS:WAIT-FOREVER MS>N PCT-STDIN-CAPTURE
-   0 T= 0 T= PCT-OK-U T=
+   0 T= 0 T= PCT-OK-U PCT-COPY-EOL$ STR:LEN + T=
    PCT-OUT PCT-OK-U >str PCT-OK PCT-OK-U >str T$=
    PROC-ARGV-N @ 0 T=
    PROC-ENV-N @ 0 T=
@@ -95,8 +136,7 @@ variable PCT-I
 
 : PCT-MISSING-CWD ( -- )
    PCT-RESET
-   s" rel.txt"  PROC-ARGV+
-   s" /bin/cat" s" /no/such/habu-process-cwd-test" -1 >FD -1 >FD -1 >FD
+   PCT-TYPE-REL s" /no/such/habu-process-cwd-test" -1 >FD -1 >FD -1 >FD
    PROC-CWD:SPAWN-ARGV-ENV-CWD-IO drop ;
 
 : PCT-EARLY-EOF$ ( -- str )   \ writes ok, closes 1 and 2, spins 60 s, so only its deadline ends it
@@ -161,18 +201,20 @@ variable PCT-I
 
 : PCT-NUL-CWD ( -- )
    PCT-RESET
-   s" /usr/bin/true" s\" /tmp\zx" PCT-OUT PCT-CAP PCT-ERR PCT-CAP 1000
+   PCT-TRUE s\" /tmp\zx" PCT-OUT PCT-CAP PCT-ERR PCT-CAP 1000
    PCT-CAPTURE drop drop drop ;
 
 : PCT-RUN-ARGV-ENV-CWD-CAPTURE-RESULT ( -- )
    PCT-RESET
-   s" /usr/bin/true" s" ." PCT-OUT PCT-CAP >LEN PCT-ERR PCT-CAP >LEN PROCESS:WAIT-FOREVER PROC-CWD:RUN-ARGV-ENV-CWD-CAPTURE
+   PCT-TRUE s" ." PCT-OUT PCT-CAP >LEN PCT-ERR PCT-CAP >LEN
+   PROCESS:WAIT-FOREVER PROC-CWD:RUN-ARGV-ENV-CWD-CAPTURE
    MATCH result
      ok  OF PCAP-CAPTURED:UNMAKE {: o:len e:len :} o LEN>N 0 T=  e LEN>N 0 T= ENDOF
      err OF PCAP-FAILED:UNMAKE 2drop drop 1 0 T= ENDOF
    ;MATCH
    PCT-RESET
-   s" /usr/bin/false" s" ." PCT-OUT PCT-CAP >LEN PCT-ERR PCT-CAP >LEN PROCESS:WAIT-FOREVER PROC-CWD:RUN-ARGV-ENV-CWD-CAPTURE
+   PCT-FALSE s" ." PCT-OUT PCT-CAP >LEN PCT-ERR PCT-CAP >LEN
+   PROCESS:WAIT-FOREVER PROC-CWD:RUN-ARGV-ENV-CWD-CAPTURE
    MATCH result
      ok  OF PCAP-CAPTURED:UNMAKE 2drop 1 0 T= ENDOF
      err OF PCAP-FAILED:UNMAKE {: o:len e:len c:rc :} o LEN>N 0 T=  e LEN>N 0 T=  c RC>N 1 T= ENDOF
@@ -182,21 +224,22 @@ variable PCT-I
    s" stale" PROC-ARGV+ ;
 
 : PCT-ECHO-FRESH ( -- )
+   PCT-ECHO {: echo:str :}
    s" fresh" PROC-ARGV+
-   s" /bin/echo" s" /" PCT-OUT PCT-CAP PCT-ERR PCT-CAP
+   echo s" /" PCT-OUT PCT-CAP PCT-ERR PCT-CAP
    PROCESS:WAIT-FOREVER MS>N PCT-CAPTURE
    0 T= 0 T= {: outu:n :}
-   PCT-OUT outu >str s\" fresh\n" T$= ;
+   PCT-OUT outu >str PCT-FRESH$ T$= ;
 
 : PCT-REJECTED-RESETS ( -- )
    s" a rejected cwd spawn leaves no staged argument" T-LABEL
    PCT-RESET PCT-STAGE-STALE
-   [: s" /bin/echo" s" " -1 >FD -1 >FD -1 >FD
+   [: PCT-ECHO s" " -1 >FD -1 >FD -1 >FD
       PROC-CWD:SPAWN-ARGV-ENV-CWD-IO drop ;]
    E-PROC-OUTPUT TTHROWSQ
    PCT-ECHO-FRESH
    PCT-STAGE-STALE
-   [: s" /bin/echo" s" " PCT-OUT PCT-CAP PCT-ERR PCT-CAP 1000 PCT-CAPTURE
+   [: PCT-ECHO s" " PCT-OUT PCT-CAP PCT-ERR PCT-CAP 1000 PCT-CAPTURE
       drop drop drop ;]
    E-PROC-OUTPUT TTHROWSQ
    PCT-ECHO-FRESH ;

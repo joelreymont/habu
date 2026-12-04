@@ -18,6 +18,7 @@ require src/lib/date.f
 require src/lib/fmt.f
 require src/lib/task.f
 require src/lib/fd.f
+require src/lib/os-file.f
 require src/lib/adt/option.f
 require src/lib/adt/result.f
 require src/lib/reason.f
@@ -49,8 +50,6 @@ $10000 constant PAD-U               \ a pipe line's padding, far past PIPE_BUF
 $10000 constant CHUNK-U
 64 constant TASK-LINES
 86400 constant DAY-SECONDS
-0 constant F-DUPFD
-$A constant SAVE-FD-MIN             \ the saved stderr lands clear of 0..2
 $4000000000000 constant HUGE-U      \ 2^50: a vector admits it, a 47- or 48-bit address space cannot map it
 $800000000000 constant SPACE-U      \ 2^47, the first span FILL tries
 $1000 constant PAGE-MIN             \ the smallest page any target maps
@@ -373,6 +372,8 @@ TASK:MIN-STACK TASK:TASK RELEASER
    PATH$ FS:FILE-SIZE 0 T= ;
 
 
+\ Windows has no word that reserves address space without committing it.
+HB-TARGET-WINDOWS? 0= [if]
 \ Reserves an inaccessible span of n bytes for EMPTY; false when none is left.
 : HOLD ( n -- bool )
    {: u:n :}
@@ -457,6 +458,10 @@ TASK:MIN-STACK TASK:TASK RELEASER
    NOTICE-THEN-KEPT
    CODE-A @ 0 T=
    CODE-B @ 0 T= ;
+[then]
+HB-TARGET-WINDOWS? [if]
+: FINISH-CASE ( -- ) ;
+[then]
 
 
 : NEXT ( n -- ^n )  [char] a - NEXTS ;
@@ -518,19 +523,17 @@ TASK:MIN-STACK TASK:TASK RELEASER
 \ fd 2 becomes the descriptor; the process's own stderr waits in SAVED-ERR.
 : ERR-TO ( n -- )
    {: f:n :}
-   FD:STDERR FD>N F-DUPFD SAVE-FD-MIN fcntl {: saved:n :}
-   saved 0 >= TTRUE
-   saved SAVED-ERR !
-   f FD:STDERR FD>N dup2 FD:STDERR FD>N T= ;
+   FD:STDERR FD:DUPLICATE FD>N SAVED-ERR !
+   f >FD FD:STDERR! ;
 
 
 : ERR-BACK ( -- )
-   SAVED-ERR @ FD:STDERR FD>N dup2 FD:STDERR FD>N T=
-   SAVED-ERR @ close-rc 0 T= ;
+   SAVED-ERR @ >FD FD:STDERR!
+   SAVED-ERR @ OS-FILE:CLOSE ;
 
 
 : PIPE-OPEN ( -- )
-   pipe {: r:n w:n rc:n :}
+   OS-FILE:PIPE {: r:n w:n rc:n :}
    rc 0 T=
    r PIPE-R !
    w PIPE-W !
@@ -540,11 +543,11 @@ TASK:MIN-STACK TASK:TASK RELEASER
 \ With fd 2 and the write end closed, the reader meets the end of the pipe.
 : PIPE-BACK ( -- )
    ERR-BACK
-   PIPE-W @ close-rc 0 T= ;
+   PIPE-W @ OS-FILE:CLOSE ;
 
 
 : DRAIN-ONE ( -- bool )
-   PIPE-R @ CHUNK CHUNK-U SPAN:MAKE read {: got:n :}
+   PIPE-R @ CHUNK CHUNK-U SPAN:MAKE OS-FILE:READ {: got:n :}
    got 0 < if E-FS-IO throw then
    CHUNK got >str PIPE-B @ VEC:APPEND
    got 0 > ;
@@ -565,7 +568,7 @@ TASK:MIN-STACK TASK:TASK RELEASER
    TWO-WRITERS
    PIPE-BACK
    READER TASK:JOIN JOIN-CODE {: drained:n :}
-   PIPE-R @ close-rc 0 T=
+   PIPE-R @ OS-FILE:CLOSE
    PIPE-B @ VEC:BYTES TASK-LINES-OK
    LINES @ TASK-LINES 2 * T=
    BAD @ 0 T=
@@ -581,7 +584,7 @@ TASK:MIN-STACK TASK:TASK RELEASER
 \ whole, so no mending LF comes before the next one.
 : REJECTED-CASE ( -- )
    s" a line fd 2 rejects is lost without a throw" T-LABEL
-   pipe {: r:n w:n rc:n :}
+   OS-FILE:PIPE {: r:n w:n rc:n :}
    rc 0 T=
    r ERR-TO
    [: KEPT-LINE ;] catch CODE-A !
@@ -590,8 +593,8 @@ TASK:MIN-STACK TASK:TASK RELEASER
    FILE$ {: at:str :}
    at STR:LEN DATE:TIME-LEN KEPT-REST$ STR:LEN + T=
    at KEPT-REST$ LINE-OK STR:LEN 0 T=
-   r close-rc 0 T=
-   w close-rc 0 T=
+   r OS-FILE:CLOSE
+   w OS-FILE:CLOSE
    CODE-A @ 0 T= ;
 
 
@@ -599,18 +602,18 @@ TASK:MIN-STACK TASK:TASK RELEASER
 \ with status 141 unless LOG holds it off.
 : BROKEN-CASE ( -- )
    s" a line to a pipe with no reader is lost without a throw" T-LABEL
-   pipe {: r:n w:n rc:n :}
+   OS-FILE:PIPE {: r:n w:n rc:n :}
    rc 0 T=
-   r close-rc 0 T=
+   r OS-FILE:CLOSE
    w ERR-TO
    [: KEPT-LINE ;] catch CODE-A !
    ERR-BACK
-   w close-rc 0 T=
+   w OS-FILE:CLOSE
    CODE-A @ 0 T= ;
 
 
 : TAKE-ONE ( -- bool )
-   PIPE-R @ CHUNK CHUNK-U SPAN:MAKE read {: got:n :}
+   PIPE-R @ CHUNK CHUNK-U SPAN:MAKE OS-FILE:READ {: got:n :}
    got 0 > if CHUNK got >str PIPE-B @ VEC:APPEND then
    got 0 > ;
 
@@ -640,7 +643,7 @@ TASK:MIN-STACK TASK:TASK RELEASER
    TAKE
    epoch-seconds T1 !
    PIPE-BACK
-   PIPE-R @ close-rc 0 T=
+   PIPE-R @ OS-FILE:CLOSE
    PIPE-B @ VEC:BYTES {: at:str :}
    at STR:LEN 1 DATE:TIME-LEN + KEPT-REST$ STR:LEN + T=
    at STR:DATA c@ LF T=

@@ -41,6 +41,60 @@ variable PTT-PIPE-W
 
 TASK:MIN-STACK TASK:TASK PTT-CAPTOR
 
+\ Each child program's path, its leading arguments staged: hello echoed, the
+\ arguments after it said, the environment row HABU_CMD_TASK listed and stdin
+\ copied. Windows runs cmd.exe builtins and more.com, which end with CRLF.
+HB-TARGET-WINDOWS? 0= [if]
+: PTT-HELLO ( CMD:command -- CMD:command str )
+   s" hello" CMD:ARG+ s" /bin/echo" ;
+: PTT-SAY ( CMD:command -- CMD:command str ) s" /usr/bin/printf" ;
+: PTT-ENV ( CMD:command -- CMD:command str ) s" /usr/bin/env" ;
+: PTT-COPY ( -- str ) s" /bin/cat" ;
+: PTT-EOL$ ( -- str ) s\" \n" ;
+: PTT-SAID$ ( -- str ) s" " ;
+: PTT-COPIED$ ( -- str ) s" " ;
+[then]
+HB-TARGET-WINDOWS? [if]
+\ The System32 paths of cmd.exe and more.com, made at load, before any task
+\ reads them.
+create PTT-CMD-PATH PATH-CAP allot
+variable PTT-CMD-U
+create PTT-MORE-PATH PATH-CAP allot
+variable PTT-MORE-U
+
+: PTT-SYS+ ( str ^u8 ^n -- ) {: s:str at:^ u:^ :}
+   s STR:DATA at u @ + s STR:LEN BYTE-COPY
+   s STR:LEN u +! ;
+
+: PTT-SYS! ( str ^u8 ^n -- ) {: name:str at:^ u:^ :}
+   0 u !
+   s" SystemRoot" GETENV at u PTT-SYS+
+   s" \System32\" at u PTT-SYS+  name at u PTT-SYS+ ;
+
+s" cmd.exe" PTT-CMD-PATH PTT-CMD-U PTT-SYS!
+s" more.com" PTT-MORE-PATH PTT-MORE-U PTT-SYS!
+
+\ cmd.exe's path, `/c` and the builtin staged.
+: PTT-CMD ( CMD:command str -- CMD:command str )
+   {: word:str :}
+   s" /c" CMD:ARG+ word CMD:ARG+ PTT-CMD-PATH PTT-CMD-U @ >str ;
+
+: PTT-HELLO ( CMD:command -- CMD:command str )
+   s" echo" PTT-CMD {: p:str :} s" hello" CMD:ARG+ p ;
+: PTT-SAY ( CMD:command -- CMD:command str ) s" echo" PTT-CMD ;
+: PTT-ENV ( CMD:command -- CMD:command str )
+   s" set" PTT-CMD {: p:str :} s" HABU_CMD_TASK" CMD:ARG+ p ;
+: PTT-COPY ( -- str ) PTT-MORE-PATH PTT-MORE-U @ >str ;
+: PTT-EOL$ ( -- str ) s\" \r\n" ;
+: PTT-SAID$ ( -- str ) s\" \r\n" ;
+: PTT-COPIED$ ( -- str ) s\" \r\n" ;
+[then]
+
+\ Whether out is head followed by tail.
+: PTT-LINE? ( str str str -- bool ) {: out:str head:str tail:str :}
+   out STR:LEN head STR:LEN tail STR:LEN + <> if false exit then
+   out head STR:STARTS-WITH? out tail STR:ENDS-WITH? and ;
+
 : PTT-CAP-BAD+ ( -- )
    PTT-CAP-BAD @ 1 + PTT-CAP-BAD ! ;
 
@@ -48,10 +102,9 @@ TASK:MIN-STACK TASK:TASK PTT-CAPTOR
 \ thread reads the counts after the join.
 : PTT-ONE-CAPTURE ( CMD:command -- CMD:command )
    CMD:RESET
-   s" hello" CMD:ARG+
-   s" /bin/echo" PROCESS:WAIT-FOREVER CMD:RUN-OUTCOME
+   PTT-HELLO PROCESS:WAIT-FOREVER CMD:RUN-OUTCOME
    PROCESS:ENDING>RC RC>N 0<> if PTT-CAP-BAD+ then
-   CMD:OUT$ S\" hello\n" STR:= 0= if PTT-CAP-BAD+ then
+   CMD:OUT$ s" hello" PTT-EOL$ PTT-LINE? 0= if PTT-CAP-BAD+ then
    PTT-DID @ 1 + PTT-DID ! ;
 
 : PTT-CAPTURE-ALL ( CMD:command -- CMD:command )
@@ -135,8 +188,8 @@ variable PTT-B-DONE                      \ rounds task B has run its own command
 
 \ Runs INSIDE a worker, so it asserts nothing: a bad completion throws and the
 \ join reports the code; a wrong capture is counted and returned.
-: PTT-PRINT ( CMD:command -- CMD:command )
-   s" /usr/bin/printf" PROCESS:WAIT-FOREVER CMD:RUN-OUTCOME
+: PTT-PRINT ( CMD:command str -- CMD:command )
+   PROCESS:WAIT-FOREVER CMD:RUN-OUTCOME
    MATCH PROCESS:ending
       exited OF 0<> if E-PROC-OUTPUT throw then ENDOF
       signaled OF drop E-PROC-OUTPUT throw ENDOF
@@ -148,11 +201,12 @@ variable PTT-B-DONE                      \ rounds task B has run its own command
 : PTT-A-ROUND ( CMD:command n n -- CMD:command n n )
    {: bad:n r:n :}
    CMD:RESET
+   PTT-SAY {: say:str :}
    s" alpha" CMD:ARG+
    r 1 + PTT-A-READY atomic!
    PTT-B-DONE r 1 + PTT-B TEST-WAIT:FOR-CELL
-   PTT-PRINT
-   CMD:OUT$ s" alpha" STR:= if bad else bad 1 + then
+   say PTT-PRINT
+   CMD:OUT$ s" alpha" PTT-SAID$ PTT-LINE? if bad else bad 1 + then
    r 1 + ;
 
 : PTT-A-RUN ( CMD:command -- n CMD:command )
@@ -166,9 +220,10 @@ variable PTT-B-DONE                      \ rounds task B has run its own command
    {: bad:n r:n :}
    PTT-A-READY r 1 + PTT-A TEST-WAIT:FOR-CELL
    CMD:RESET
+   PTT-SAY {: say:str :}
    s" beta" CMD:ARG+
-   PTT-PRINT
-   CMD:OUT$ s" beta" STR:= {: kept:bool :}
+   say PTT-PRINT
+   CMD:OUT$ s" beta" PTT-SAID$ PTT-LINE? {: kept:bool :}
    r 1 + PTT-B-DONE atomic!
    kept if bad else bad 1 + then
    r 1 + ;
@@ -200,10 +255,10 @@ TASK:MIN-STACK TASK:TASK PTT-T3
    s" three" ;
 
 : PTT-ENV-OUT$ ( n -- str ) {: ix:n :}
-   ix 0 = if S\" HABU_CMD_TASK=zero\n" exit then
-   ix 1 = if S\" HABU_CMD_TASK=one\n" exit then
-   ix 2 = if S\" HABU_CMD_TASK=two\n" exit then
-   S\" HABU_CMD_TASK=three\n" ;
+   ix 0 = if s" HABU_CMD_TASK=zero" exit then
+   ix 1 = if s" HABU_CMD_TASK=one" exit then
+   ix 2 = if s" HABU_CMD_TASK=two" exit then
+   s" HABU_CMD_TASK=three" ;
 
 : PTT-STDIN$ ( n -- str ) {: ix:n :}
    ix 0 = if s" stdin for zero" exit then
@@ -220,15 +275,15 @@ TASK:MIN-STACK TASK:TASK PTT-T3
    CMD:RESET
    CMD:ENV-HERMETIC
    s" HABU_CMD_TASK" ix PTT-VALUE$ CMD:ENV+
-   s" /usr/bin/env" PTT-RUN-OK
-   CMD:OUT$ ix PTT-ENV-OUT$ STR:= if bad else bad 1 + then ;
+   PTT-ENV PTT-RUN-OK
+   CMD:OUT$ ix PTT-ENV-OUT$ PTT-EOL$ PTT-LINE? if bad else bad 1 + then ;
 
 : PTT-STDIN-ROUND ( CMD:command n n -- CMD:command n )
    {: bad:n ix:n :}
    CMD:RESET
    ix PTT-STDIN$ CMD:IN!
-   s" /bin/cat" PTT-RUN-OK
-   CMD:OUT$ ix PTT-STDIN$ STR:= if bad else bad 1 + then ;
+   PTT-COPY PTT-RUN-OK
+   CMD:OUT$ ix PTT-STDIN$ PTT-COPIED$ PTT-LINE? if bad else bad 1 + then ;
 
 : PTT-T-ROUND ( CMD:command n n n -- CMD:command n n ) {: bad:n r:n ix:n :}
    bad ix PTT-ENV-ROUND ix PTT-STDIN-ROUND
@@ -647,15 +702,10 @@ variable PTT-CANCEL-MARK-U
    [: 1000000 [: PTT-CANCEL-PRE-LENT ;] CMD:WITH-COMMAND ;] E-PROC-OUTPUT TTHROWSQ
    FS:CLEANUP-RUN ;
 
-public
-
-: MAIN ( -- )
-   T-RESET
-   PTT-CONCURRENT-CAPTURE-AND-POLL
-   s" a task's own command arguments survive another task's" T-LABEL
-   PTT-TWO-COMMANDS
-   s" four tasks keep their own environment row and stdin" T-LABEL
-   PTT-FOUR-COMMANDS
+\ These cases need /bin/sh's sub-second sleep, background job, closed standard
+\ handles, byte-exact copy of stdin or /dev/fd, which cmd.exe lacks.
+HB-TARGET-WINDOWS? 0= [if]
+: PTT-SHELL-CASES ( -- )
    s" bounded waits answer for their own pids beside a capture" T-LABEL
    PTT-WAITS-BESIDE-CAPTURE
    s" growing captures keep argv, env, stdin and large stdout apart" T-LABEL
@@ -665,7 +715,22 @@ public
    s" cancelling plain, tree-held, EOF and RUN-RC captures isolates another call" T-LABEL
    4 0 ?do i PTT-CANCEL-ONE loop
    s" pre-signalled cancellation never spawns and reset disconnects the lent pipe" T-LABEL
-   PTT-CANCEL-PRE
+   PTT-CANCEL-PRE ;
+[then]
+HB-TARGET-WINDOWS? [if]
+: PTT-SHELL-CASES ( -- ) ;
+[then]
+
+public
+
+: MAIN ( -- )
+   T-RESET
+   PTT-CONCURRENT-CAPTURE-AND-POLL
+   s" a task's own command arguments survive another task's" T-LABEL
+   PTT-TWO-COMMANDS
+   s" four tasks keep their own environment row and stdin" T-LABEL
+   PTT-FOUR-COMMANDS
+   PTT-SHELL-CASES
    T-REPORT
    s" process-task-test: ok" type cr ;
 

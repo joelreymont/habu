@@ -11,6 +11,7 @@ require src/lib/error.f
 require src/lib/fs.f
 require src/lib/fs-mutate.f
 require src/lib/memory.f
+require src/lib/os-file.f
 
 package MAPPED
 private
@@ -26,7 +27,8 @@ variable SINK-FD
 : OPEN-SINK ( -- n )
    s" habu-mapped" FS:MKTEMP-DIR DIR! {: du:n :}
    SINK-DIR du >str s" sink" SINK-PATH FS:JOIN-PATH {: u:n :}
-   SINK-PATH u >str FS:>PATHZ FS:O-WRONLY FS:O-CREAT or FS:O-TRUNC or FS:MODE-0644 open {: fd:n :}
+   SINK-PATH u >str FS:>PATHZ
+   FS:O-WRONLY FS:O-CREAT or FS:O-TRUNC or FS:MODE-0644 OS-FILE:OPEN {: fd:n :}
    fd 0 < if
       FS:ERRNO  SINK-DIR du >str FS:REMOVE-DIR  FS:CAUSE!
       SINK-PATH u >str FS:OPEN-FAIL

@@ -333,6 +333,8 @@ variable PAT-SAVED-STDIN
    PAT-CAP-OUT 64 >LEN PAT-CAP-ERR 32 >LEN
    3000 >MS PROC-CWD:RUN-ARGV-ENV-CWD-CAPTURE PAT-EOF-RESULT ;
 
+\ FD has no word that points stdin at a descriptor, and Windows has no dup2.
+HB-TARGET-WINDOWS? 0= [if]
 : PAT-RESTORE-STDIN ( -- )
    PAT-SAVED-STDIN @ 0 dup2 0 < if E-PROC-OUTPUT throw then
    PAT-SAVED-STDIN @ close
@@ -344,6 +346,10 @@ variable PAT-SAVED-STDIN
    FD:PIPE-PAIR PAT-IN-W ! PAT-IN-R !
    PAT-IN-R @ FD>N 0 dup2 0 < if E-PROC-OUTPUT throw then
    [: PAT-IDLE-CAPTURES ;] [: PAT-RESTORE-STDIN ;] finally ;
+[then]
+HB-TARGET-WINDOWS? [if]
+: PAT-RUN-IDLE-STDIN ( -- ) ;
+[then]
 
 : PAT-STAGE-STALE ( -- )
    s" stale" PROC-ARGV+ ;

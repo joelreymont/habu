@@ -86,7 +86,9 @@ variable ACC
 \ A failed case leaves no reported process running.
 : KILL-LEFT ( -- )
    PID-N @ 0 ?do
-      i PIDS @ dup ALIVE? if PROCESS:SIGKILL kill drop else drop then
+      i PIDS @ dup ALIVE? if
+         >PID PROCESS:SIGKILL PROCESS:KILL-RAW drop
+      else drop then
    loop ;
 
 : RC ( pid -- n ) PROCESS:WAIT PROCESS:STATUS>RC RC>N ;
@@ -184,7 +186,7 @@ variable ACC
    s" a REAPED child reports one group" T-LABEL
    PID-N @ 1 T=
    0 PIDS @ {: g:n :}
-   g 1 > if g PROCESS:SIGKILL kill drop then
+   g 1 > if g >PID PROCESS:SIGKILL PROCESS:KILL-RAW drop then
    c RC 0 T=
    s" REAPER-STOP after the reaper's SIGKILL throws E-PROC-WAIT" T-LABEL
    [: rp PROCESS:REAPER-STOP ;] E-PROC-WAIT TTHROWSQ ;

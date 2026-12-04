@@ -98,6 +98,19 @@ TASK:MIN-STACK TASK:TASK WORKER-B
    CAUSE-B @ FS:ENOTDIR T=
    CAUSE-B-LATE @ FS:ENOTDIR T= ;
 
+\ Windows has no mode bits that deny a directory's owner, so no open there is
+\ EACCES by a mode.
+HB-TARGET-WINDOWS? 0= [if]
+: CHECK-DENIED ( -- )
+   s" dir" PATH FS:>PATHZ 0 chmod 0 T=
+   [: DENIED ;] E-FS-OPEN TTHROWSQ  FS:ERRNO FS:EACCES T=
+   s" dir" PATH FS:>PATHZ 448 chmod 0 T=
+   [: MISSING ;] E-FS-OPEN TTHROWSQ  FS:ERRNO FS:ENOENT T= ;
+[then]
+HB-TARGET-WINDOWS? [if]
+: CHECK-DENIED ( -- ) ;
+[then]
+
 : CHECK-OS ( -- )
    [: MISSING ;] E-FS-OPEN TTHROWSQ  FS:ERRNO FS:ENOENT T=
    s" file" PATH FS:EXISTS? TTRUE  FS:ERRNO 0 T=
@@ -109,10 +122,7 @@ TASK:MIN-STACK TASK:TASK WORKER-B
    [: LOOPED ;] E-FS-OPEN TTHROWSQ  FS:ERRNO FS:ELOOP T=
    [: TOO-LONG ;] E-FS-OPEN TTHROWSQ  FS:ERRNO FS:ENAMETOOLONG T=
    [: TOO-LONG-WRITE ;] E-FS-OPEN TTHROWSQ  FS:ERRNO FS:ENAMETOOLONG T=
-   s" dir" PATH FS:>PATHZ 0 chmod 0 T=
-   [: DENIED ;] E-FS-OPEN TTHROWSQ  FS:ERRNO FS:EACCES T=
-   s" dir" PATH FS:>PATHZ 448 chmod 0 T=
-   [: MISSING ;] E-FS-OPEN TTHROWSQ  FS:ERRNO FS:ENOENT T=
+   CHECK-DENIED
    [: BAD-PATH ;] E-FS-PATH TTHROWSQ  FS:ERRNO 0 T=
    [: MISSING ;] E-FS-OPEN TTHROWSQ  FS:ERRNO FS:ENOENT T=
    [: NO-ROOM ;] E-FS-CAPACITY TTHROWSQ  FS:ERRNO 0 T=
@@ -164,15 +174,24 @@ TASK:MIN-STACK TASK:TASK WORKER-B
    t s" ro" PATH FS:ATOMIC-TARGET STR:CONTAINS? TTRUE
    t FS:EACCES FS:ERRNO$ STR:CONTAINS? TTRUE ;
 
+\ Windows has no mode bits that close a directory to writes.
+HB-TARGET-WINDOWS? 0= [if]
+: CHECK-DENIED-RO ( -- )
+   s" ro" PATH FS:>PATHZ 365 chmod 0 T=
+   [: RO-WRITE ;] E-FS-OPEN TTHROWSQ  DENIED-RO
+   [: RO-CREATE ;] E-FS-OPEN TTHROWSQ  DENIED-RO
+   s" ro" PATH FS:>PATHZ 448 chmod 0 T= ;
+[then]
+HB-TARGET-WINDOWS? [if]
+: CHECK-DENIED-RO ( -- ) ;
+[then]
+
 \ A cleanup route throws its code on with its text: an atomic write or create
 \ names the realpath of a directory closed to writes; a copy onto itself, the
 \ rule; a staged replacement, the text its fill stated.
 : CHECK-CLEANUP-REASON ( -- )
    s" ro" PATH FS:MAKE-DIR
-   s" ro" PATH FS:>PATHZ 365 chmod 0 T=
-   [: RO-WRITE ;] E-FS-OPEN TTHROWSQ  DENIED-RO
-   [: RO-CREATE ;] E-FS-OPEN TTHROWSQ  DENIED-RO
-   s" ro" PATH FS:>PATHZ 448 chmod 0 T=
+   CHECK-DENIED-RO
    [: STAGED-THROW ;] FILL-CODE TTHROWSQ
    FILL-CODE REASON:TEXT$ s" fill stated" T$=
    [: SELF-COPY ;] E-FS-OPEN TTHROWSQ
