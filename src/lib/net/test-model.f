@@ -1,13 +1,15 @@
 \ test-model.f - a model server's replies for tests, never a production one:
 \ each public word answers one request on Habu's HTTP server as OpenAI's API
-\ does. COMPLETED!, INCOMPLETE!, REFUSAL! and OUTPUT! answer a
+\ does. COMPLETED!, WRITTEN!, INCOMPLETE!, REFUSAL! and OUTPUT! answer a
 \ POST /responses as it streams it, an event stream of response resp_1's
 \ created and in_progress events and then the terminal event carrying the
 \ reply; CUT! sends those two events alone. Each terminal reply carries
 \ fixed usage, input 11 tokens (4 cached), output 6 (2 reasoning), total 17,
-\ so a test may assert them. RATE-LIMIT! adds a rate-limit meter's headers
-\ to a reply before one of them sends it. EMBEDDINGS! answers a POST
-\ /embeddings with one JSON object of each input's vector and 11 prompt tokens.
+\ so a test may assert them; WRITTEN!'s adds 3 tokens written to the cache,
+\ 1 kept for 30 minutes and 2 for 12 hours. RATE-LIMIT! adds a rate-limit
+\ meter's headers to a reply before one of them sends it. EMBEDDINGS! answers
+\ a POST /embeddings with one JSON object of each input's vector and 11
+\ prompt tokens.
 \ The host routes the request to its own handler and calls them there.
 \ STORAGE CLASS. PROCESS-WIDE: rows indexed by HTTP:WORKER-SLOT, each a reply
 \ body and its writer, whose vector a slot's first reply makes and the process
@@ -79,8 +81,21 @@ HTTP:MAX-WORKERS TYPED-BUFFER WRITER JSON:writer
    S\" ,\qoutput\q:[{\qtype\q:\qreasoning\q,\qid\q:\qrs_1\q,\qsummary\q:[]}" JSON:WRITE-RAW ;
 
 
-: USAGE ( ^JSON:writer -- ^JSON:writer )
-   S\" ,\qusage\q:{\qinput_tokens\q:11,\qinput_tokens_details\q:{\qcached_tokens\q:4},\qoutput_tokens\q:6,\qoutput_tokens_details\q:{\qreasoning_tokens\q:2},\qtotal_tokens\q:17}" JSON:WRITE-RAW ;
+: USAGE-OPEN ( ^JSON:writer -- ^JSON:writer )
+   S\" ,\qusage\q:{\qinput_tokens\q:11,\qinput_tokens_details\q:{\qcached_tokens\q:4" JSON:WRITE-RAW ;
+
+
+: USAGE-CLOSE ( ^JSON:writer -- ^JSON:writer )
+   S\" },\qoutput_tokens\q:6,\qoutput_tokens_details\q:{\qreasoning_tokens\q:2},\qtotal_tokens\q:17}" JSON:WRITE-RAW ;
+
+
+: USAGE ( ^JSON:writer -- ^JSON:writer ) USAGE-OPEN USAGE-CLOSE ;
+
+
+: WRITTEN-USAGE ( ^JSON:writer -- ^JSON:writer )
+   USAGE-OPEN
+   S\" ,\qcache_write_tokens\q:3,\qcache_write_tokens_details\q:{\qttl_30m_tokens\q:1,\qttl_12h_tokens\q:2}" JSON:WRITE-RAW
+   USAGE-CLOSE ;
 
 
 \ A reply's message item, up to its one content part.
@@ -88,18 +103,28 @@ HTTP:MAX-WORKERS TYPED-BUFFER WRITER JSON:writer
    S\" ,{\qtype\q:\qmessage\q,\qid\q:\qmsg_1\q,\qrole\q:\qassistant\q,\qcontent\q:[{" JSON:WRITE-RAW ;
 
 
+\ A reply's message item from its one content part, and the members after
+\ the output up to the usage.
 : MESSAGE-CLOSE ( ^JSON:writer -- ^JSON:writer )
-   S\" }]}],\qincomplete_details\q:null,\qerror\q:null" JSON:WRITE-RAW USAGE
-   s" }" JSON:WRITE-RAW ;
+   S\" }]}],\qincomplete_details\q:null,\qerror\q:null" JSON:WRITE-RAW ;
 
 
-: COMPLETED-REPLY ( ^JSON:writer str -- ^JSON:writer )
+\ A completed reply up to its usage, its message holding the text.
+: TEXT-REPLY ( ^JSON:writer str -- ^JSON:writer )
    {: text:str :}
    s" completed" REPLY-HEAD MESSAGE-OPEN
    S\" \qtype\q:\qoutput_text\q," JSON:WRITE-RAW
    s" text" text JSON:WRITE-FIELD-S
    S\" ,\qannotations\q:[]" JSON:WRITE-RAW
    MESSAGE-CLOSE ;
+
+
+: COMPLETED-REPLY ( ^JSON:writer str -- ^JSON:writer )
+   TEXT-REPLY USAGE s" }" JSON:WRITE-RAW ;
+
+
+: WRITTEN-REPLY ( ^JSON:writer str -- ^JSON:writer )
+   TEXT-REPLY WRITTEN-USAGE s" }" JSON:WRITE-RAW ;
 
 
 : INCOMPLETE-REPLY ( ^JSON:writer str -- ^JSON:writer )
@@ -116,7 +141,7 @@ HTTP:MAX-WORKERS TYPED-BUFFER WRITER JSON:writer
    s" completed" REPLY-HEAD MESSAGE-OPEN
    S\" \qtype\q:\qrefusal\q," JSON:WRITE-RAW
    s" refusal" text JSON:WRITE-FIELD-S
-   MESSAGE-CLOSE ;
+   MESSAGE-CLOSE USAGE s" }" JSON:WRITE-RAW ;
 
 
 : OUTPUT-REPLY ( ^JSON:writer str -- ^JSON:writer )
@@ -232,6 +257,12 @@ public
 \ A stream ending in a completed reply whose message holds the text.
 : COMPLETED! ( HTTP:response str -- )
    [: COMPLETED-REPLY ;] s" response.completed" STREAMED ;
+
+
+\ A stream ending in a completed reply whose message holds the text, as
+\ COMPLETED! sends it, whose usage adds cache writes.
+: WRITTEN! ( HTTP:response str -- )
+   [: WRITTEN-REPLY ;] s" response.completed" STREAMED ;
 
 
 \ A stream ending in an incomplete reply with the reason.

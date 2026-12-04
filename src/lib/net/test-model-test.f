@@ -6,7 +6,8 @@
 \ count answers the input tokens the server counted; a compaction's usage
 \ reaches the call; an embeddings reply answers each input's vector, in
 \ numbers to a request that names no encoding and in base64 to one that asks
-\ for it, as MODEL:EMBED reads it;
+\ for it, as MODEL:EMBED reads it; a completed reply with cache writes
+\ gives the same text and counts and records its cache writes;
 \ a halt in the recorder leaves the call free to close. Every
 \ key item reads as one key from a store the test binds with SECRET:STORE!, so
 \ none reaches the desktop store.
@@ -88,6 +89,7 @@ TASK:SEMAPHORE GO
 : ROUTES ( -- )
    HTTP:ROUTES-RESET
    s" POST" s" /completed/responses" [: nip TEXT$ TEST-MODEL:COMPLETED! ;] HTTP:ROUTE
+   s" POST" s" /written/responses" [: nip TEXT$ TEST-MODEL:WRITTEN! ;] HTTP:ROUTE
    s" POST" s" /incomplete/responses" [: nip REASON$ TEST-MODEL:INCOMPLETE! ;] HTTP:ROUTE
    s" POST" s" /cut/responses" [: nip TEST-MODEL:CUT! ;] HTTP:ROUTE
    s" POST" s" /refusal/responses" [: nip s" cannot comply" TEST-MODEL:REFUSAL! ;] HTTP:ROUTE
@@ -256,6 +258,39 @@ TASK:SEMAPHORE GO
    [: v PACKED-IN ;] [: v VEC:DELETE ;] finally ;
 
 
+\ The vector the recorder copies the call's record row into.
+TYPED-VARIABLE KEPT ^VEC:vector<u8>
+
+
+: KEEP ( n str -- n )
+   {: ctx:n row:str :}
+   row KEPT @ VEC:APPEND
+   1 ;
+
+
+: WRITTEN-IN ( ^VEC:vector<u8> -- )
+   {: v:^ :}
+   v KEPT !
+   s" /written" AT
+   0 [: KEEP ;] [: 2drop ;] M MODEL:RECORDER!
+   s" probe" M MODEL:PURPOSE!
+   M MODEL:CHAT TEXT$ T$=
+   M MODEL:INPUT-TOKENS 11 T=
+   M MODEL:CACHED-TOKENS 4 T=
+   M MODEL:OUTPUT-TOKENS 6 T=
+   M MODEL:REASONING-TOKENS 2 T=
+   v VEC:BYTES s" /cache_write_tokens" AT$ s" 3" T$=
+   v VEC:BYTES s" /cache_write_30m_tokens" AT$ s" 1" T$=
+   v VEC:BYTES s" /cache_write_12h_tokens" AT$ s" 2" T$= ;
+
+
+\ The recorder stays installed, so HALTED, which installs its own, follows.
+: WRITTEN ( -- )
+   s" a reply with cache writes records them" T-LABEL
+   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: v:^ :}
+   [: v WRITTEN-IN ;] [: v VEC:DELETE ;] finally ;
+
+
 : RECORD ( n str -- n )
    drop drop
    IN-REC TASK:SIGNAL-SEM
@@ -299,7 +334,7 @@ TASK:SEMAPHORE GO
       SERVER-CONFIG HTTP:START
       SETUP
       COMPLETED INCOMPLETE CUT REFUSAL TOOLS COUNTED COMPACTED
-      NUMBERED PACKED EMBEDDED HALTED
+      NUMBERED PACKED EMBEDDED WRITTEN HALTED
       HTTP:STOP ;] CURL:WITH-LOOP ;
 
 T-RESET
