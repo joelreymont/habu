@@ -721,6 +721,7 @@ SUITE bignum
 SUITE fmath
    src/lib/fmath-test.f
    src/lib/fmath-basis-test.f
+   src/lib/predicates-test.f
 ;SUITE
 
 SUITE finite-float-text
