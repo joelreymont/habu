@@ -378,3 +378,43 @@ left out of the config; GIVEN-BACK's push outside POOL-LOCK violates
 HandleOnce, two pushes storing to one cell; ADDED's sweep run while the task
 holds its row's lock violates LockOrder; WAITED throwing without comparing
 the asks count violates WaitThrows.
+
+## WinReads
+
+`WinReads.tla` models one task's pipe reads on Windows (`src/lib/aio/windows.f`
+and POLL in `src/lib/os-file/windows.f`) when every OVERLAPPED the task reads
+on carries the task's one manual-reset read event R. The task arms and disarms
+AIO slots, waits on its queue with Q-WAIT and polls with POLL, one at a time;
+other tasks and a socket made ready set its wake event. A read is FREE,
+PENDING or ENDED; ReadFile resets R as it begins, and the kernel ends a
+PENDING read at any time by writing its Internal and then setting R. Q-WAIT
+takes ready sockets, resets R, scans its slots, and returns when it took an
+event or else waits on the wake and R, scans and takes sockets again; sockets
+and slots share one batch, and ended slots past it wait for the next call. The
+cancel loop resets R, returns when its read has ended, and else waits on R and
+loops. POLL resets R, reads on R for each POLLIN row, registers wake-entry for
+an in-flight write, scans its reads, waits on R, unregisters with
+UnregisterWaitEx and cancels and frees its reads. The scan is needed: a later
+row's ReadFile resets R after an earlier row's read ended. The reset keeps an
+AIO read that ended earlier from ending POLL's wait at once. It proves that no
+wake is lost (NoLostWake: a task waits only when nothing it waits for has
+ended, or R or the wake is set or a SetEvent of R is still to come), that the
+cancel loop returns only when its read has ended (CancelEnded), and that no
+PENDING read is freed (NoPendingFreed). Every wait but the cancel loop's may
+time out. The bounds are three slots, a batch of two, two POLLIN rows, four
+Q-ARMs, two POLLs, one wake and one socket: 11,538,355 distinct states in
+1 min 43 s on neubau with four workers.
+
+Check it from the repository root:
+
+```sh
+~/.agents/bin/tlc-neubau spec WinReads.cfg WinReads.tla -workers 4
+```
+
+A pass ends "Model checking completed. No error has been found."
+
+Two mutants, each a copy of `WinReads.tla` with one change, must fail: Q-WAIT
+resetting R after its scan instead of before violates NoLostWake, a read that
+ended between the scan and the reset leaving the wait with R clear; the cancel
+loop returning once R is set, without testing its read again, violates
+CancelEnded, another read's end waking it while its own is PENDING.
