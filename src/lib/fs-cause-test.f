@@ -8,6 +8,7 @@ require src/lib/reason.f
 require src/lib/fs.f
 require src/lib/fs-mutate.f
 require src/lib/fs-list.f
+require src/lib/fs-anchored.f
 require src/lib/task.f
 require src/lib/test/wait.f
 require src/lib/adt/result.f
@@ -20,6 +21,7 @@ package FS-CAUSE-TEST
 
 create ROOT-BUF PATH-CAP allot
 create PATH-BUF PATH-CAP allot
+create SUB-BUF PATH-CAP allot
 create READ-BUF 16 allot
 300 constant LONG-U                 \ one name component past NAME_MAX, 255
 create LONG-NAME LONG-U allot
@@ -49,6 +51,14 @@ TASK:MIN-STACK TASK:TASK WORKER-B
 : LOOPED ( -- ) s" loop" PATH READ-BUF 16 FS:READ-ALL drop ;
 : TOO-LONG ( -- ) LONG-NAME LONG-U >str PATH READ-BUF 16 FS:READ-ALL drop ;
 : TOO-LONG-WRITE ( -- ) LONG-NAME LONG-U >str PATH s" a" FS:WRITE-ALL ;
+: JOIN ( str str -- str ) SUB-BUF FS:JOIN-PATH SUB-BUF swap >str ;
+: LONG$ ( -- str ) LONG-NAME LONG-U >str ;
+: READ-PATH ( str -- ) READ-BUF 16 FS:READ-ALL drop ;
+: LONG-IN ( str -- str ) LONG$ JOIN PATH ;
+: LONG-UNDER ( str -- ) LONG-IN READ-PATH ;
+: LONG-FIRST ( -- ) LONG$ s" missing" JOIN READ-PATH ;
+: LINK-LONG ( -- )
+   s" dir" LONG-IN ROOT$ s" missing" JOIN swap FS:MAKE-LINK ;
 : NO-ROOM ( -- ) s" file" PATH READ-BUF 0 FS:READ-ALL drop ;
 : DENIED ( -- ) s" dir/child" PATH READ-BUF 16 FS:READ-ALL drop ;
 : BAD-PATH ( -- ) LONG-NAME PATH-CAP 1 + >str FS:>PATHZ drop ;
@@ -197,9 +207,23 @@ HB-TARGET-WINDOWS? [if]
    [: SELF-COPY ;] E-FS-OPEN TTHROWSQ
    E-FS-OPEN REASON:TEXT$ s" cannot copy a file onto itself" STR:CONTAINS? TTRUE ;
 
+\ A name past NAME_MAX: an earlier component's failure comes first, as
+\ Linux walks the path in order; a rename under a directory checks it too.
+: CHECK-LONG ( -- )
+   [: s" missing" LONG-UNDER ;] E-FS-OPEN TTHROWSQ  FS:ERRNO FS:ENOENT T=
+   [: s" file" LONG-UNDER ;] E-FS-OPEN TTHROWSQ  FS:ERRNO FS:ENOTDIR T=
+   [: LONG-FIRST ;] E-FS-OPEN TTHROWSQ  FS:ERRNO FS:ENAMETOOLONG T=
+   [: s" loop" LONG-UNDER ;] E-FS-OPEN TTHROWSQ  FS:ERRNO FS:ELOOP T=
+   [: LINK-LONG ;] E-FS-IO TTHROWSQ  FS:ERRNO FS:ENOENT T=
+   ROOT$ FS:OPEN-DIR {: d:fd :}
+   d s" file" d LONG$ FS:TRY-RENAME-NEW-AT TFALSE
+   FS:ERRNO FS:ENAMETOOLONG T=
+   d FS:CLOSE-DIR ;
+
 public
 : MAIN ( -- )
-   SETUP CHECK-OS CHECK-TEXT CHECK-REASON CHECK-CLEANUP-REASON CHECK-TASKS
+   SETUP CHECK-OS CHECK-LONG CHECK-TEXT CHECK-REASON CHECK-CLEANUP-REASON
+   CHECK-TASKS
    ROOT$ FS:REMOVE-TREE
    T-REPORT s" fs-cause-test: ok" type cr ;
 ;package

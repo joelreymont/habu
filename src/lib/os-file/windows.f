@@ -278,17 +278,26 @@ DIR-BYTES 2 / constant DIR-UNITS
    n DIR-UNITS 8 - >= if w 0 ENAMETOOLONG exit then
    n VERBATIM 0 ;
 
-\ The path in dst's WIDE-UNITS as >VERBATIM makes it, an NT \??\ first made
-\ \\?\, which Win32 maps to the same object and path rules know. 0 or errno.
-: >WIDE-PATH ( ^u8 ^u8 -- n ) {: path:^ dst:^ :}
+\ NAME_MAX, which NTFS shares: a longer component is POSIX's ENAMETOOLONG,
+\ where CreateFileW answers ERROR_INVALID_NAME.
+255 constant NAME-MAX
+
+\ The unit where the UTF-16 path at w's first component past NAME-MAX units
+\ starts, or -1.
+: LONG-AT ( ^u8 -- n )
+   {: w:^ :}
+   0 w WIDE-LEN 0 ?do
+      w i 2 * + LE:U16@ PATH-SEP? if drop 0 else 1+ then
+      dup NAME-MAX > if drop i NAME-MAX - unloop exit then
+   loop
+   drop -1 ;
+
+\ The path as UTF-16 in dst's WIDE-UNITS, as >WIDE makes it: 0 or errno,
+\ ENAMETOOLONG for a component past NAME-MAX units.
+: >WIDE-NAMES ( ^u8 ^u8 -- n ) {: path:^ dst:^ :}
    path dst >WIDE {: bad :}
    bad 0<> if bad exit then
-   dst NT-PREFIX? if [char] \ dst 2 + LE:U16! then
-   dst >VERBATIM {: src:^ units long :}
-   long 0<> if long exit then
-   src dst = if 0 exit then
-   units WIDE-UNITS >= if ENAMETOOLONG exit then
-   src dst units 1+ 2 * BYTE-COPY 0 ;
+   dst LONG-AT 0 < if 0 else ENAMETOOLONG then ;
 
 public
 \ The n UTF-16 units at src as WTF-8 in dst's cap bytes, unterminated: their
@@ -452,6 +461,7 @@ $40 constant NON-DIRECTORY-FILE
    h 0 ;
 
 3 constant ERROR-PATH-NOT-FOUND
+267 constant ERROR-DIRECTORY
 
 \ ENOTDIR when the wide path w's deepest existing ancestor is no directory,
 \ else ENOENT; it cuts w.
@@ -468,10 +478,64 @@ $40 constant NON-DIRECTORY-FILE
    repeat
    drop ENOENT ;
 
-\ FAILED for code from a call on the wide path w, which it cuts.
+\ FAILED for code from a call on the wide path w, which it may cut.
 : PATH-FAILED ( n ^u8 -- n n ) {: code w:^ :}
    code ERROR-PATH-NOT-FOUND <> if -1 code WIN>ERRNO exit then
    -1 w ANCESTOR-ERRNO ;
+
+\ Whether the wide path w is a directory; a link answers by its own attributes.
+: DIR? ( ^u8 -- bool )
+   FILE-ATTRS dup -1 <> swap ATTR-DIRECTORY and 0<> and ;
+
+\ The wide path w opened for its attributes, links followed: a handle or
+\ INVALID-HANDLE.
+: ATTR-HANDLE ( ^u8 -- n )
+   FILE-READ-ATTRIBUTES SHARE-ALL 0 OPEN-EXISTING
+   BACKUP-SEMANTICS 0 CREATE-FILE ;
+
+\ Whether the handle h names a directory; it closes h.
+: HANDLE-DIR? ( n -- bool )
+   {: h :}
+   h TAG@ TAG LE:U32@ ATTR-DIRECTORY and 0<> and
+   h CLOSE-HANDLE drop ;
+
+\ The errno of a component past NAME-MAX under the prefix src, by h,
+\ src's ATTR-HANDLE, which it closes; a failed open may cut src.
+: PREFIX-ERRNO ( ^u8 n -- n )
+   {: src:^ h :}
+   h INVALID-HANDLE = if FFI:ERRNO src PATH-FAILED nip exit then
+   h HANDLE-DIR? if ENAMETOOLONG else ENOTDIR then ;
+
+\ Linux's errno for the wide path w, cut at unit at, whose component there
+\ passes NAME-MAX: Linux's walk, links followed, fails first on the prefix.
+: LONG-ERRNO ( ^u8 n -- n )
+   {: w:^ at :}
+   at 0= if ENAMETOOLONG exit then
+   0 w at 2 * + LE:U16!
+   w >VERBATIM {: src:^ units long :}
+   long 0<> if long exit then
+   src ATTR-HANDLE {: h :}
+   \ A file link opened with a trailing separator answers ERROR_DIRECTORY
+   \ whatever it resolves to, so the prefix opens again without it.
+   h INVALID-HANDLE = FFI:ERRNO ERROR-DIRECTORY = and if
+      0 src units 1- 2 * + LE:U16!
+      src src ATTR-HANDLE PREFIX-ERRNO exit
+   then
+   src h PREFIX-ERRNO ;
+
+\ The path in dst's WIDE-UNITS as >VERBATIM makes it, an NT \??\ first made
+\ \\?\, which Win32 maps to the same object and path rules know. 0 or errno.
+: >WIDE-PATH ( ^u8 ^u8 -- n ) {: path:^ dst:^ :}
+   path dst >WIDE {: bad :}
+   bad 0<> if bad exit then
+   dst NT-PREFIX? if [char] \ dst 2 + LE:U16! then
+   dst LONG-AT {: at :}
+   at 0 >= if dst at LONG-ERRNO exit then
+   dst >VERBATIM {: src:^ units long :}
+   long 0<> if long exit then
+   src dst = if 0 exit then
+   units WIDE-UNITS >= if ENAMETOOLONG exit then
+   src dst units 1+ 2 * BYTE-COPY 0 ;
 
 : OPEN-WIDE ( n n -- n n ) {: flags mode :}
    WIDE-A flags ACCESS-OF SHARE-ALL 0 flags DISPOSITION-OF
@@ -1002,12 +1066,6 @@ private
    INFO INFO-SIZE-HIGH + U64-HL@ buf FS-ABI:STAT-SIZE-OFF + LE:U64!
    true ;
 
-\ The path in WIDE-A opened for its attributes, with the extra CreateFileW
-\ flags.
-: ATTR-HANDLE ( n -- n ) {: extra :}
-   WIDE-A FILE-READ-ATTRIBUTES SHARE-ALL 0 OPEN-EXISTING
-   BACKUP-SEMANTICS extra or 0 CREATE-FILE ;
-
 : STAT-CLOSE ( n ^u8 -- n n ) {: h buf:^ :}
    h buf STAT-HANDLE OUTCOME
    h CLOSE-HANDLE drop ;
@@ -1037,7 +1095,7 @@ $10 constant REMOTE-DEVICE              \ FILE_REMOTE_DEVICE
 
 \ Whether WIDE-A's volume is local; false when its device cannot be read.
 : LOCAL? ( -- bool )
-   0 ATTR-HANDLE {: h :}
+   WIDE-A ATTR-HANDLE {: h :}
    h INVALID-HANDLE = if false exit then
    h IOSB INFO FS-DEVICE-BYTES FS-DEVICE-INFO QUERY-VOLUME {: status :}
    h CLOSE-HANDLE drop
@@ -1183,7 +1241,7 @@ $C00000BA constant IS-DIRECTORY
    name c@ [char] . = if
       name 1+ c@ 0= if 0 WIDE-B LE:U16! 0 exit then
    then
-   name WIDE-B >WIDE ;
+   name WIDE-B >WIDE-NAMES ;
 
 \ name under dir's object, which no rename swaps; the empty name opens that
 \ object, with FILE_READ_ATTRIBUTES for TAG@. The handle and 0, or -1 and errno.
@@ -1403,7 +1461,7 @@ $42 constant RENAME-FLAGS
 \ RECORD for dst under the directory handle to, or the path dst for AT-CWD,
 \ with flags: 0 or the errno.
 : RECORD! ( n ^u8 n -- n ) {: to dst:^ flags :}
-   to AT-CWD = if dst WIDE-B >WIDE-PATH else dst WIDE-B >WIDE then
+   to AT-CWD = if dst WIDE-B >WIDE-PATH else dst WIDE-B >WIDE-NAMES then
    {: bad :}
    bad 0<> if bad exit then
    flags RECORD LE:U64!
@@ -1599,6 +1657,20 @@ $40000000 constant LOCK-AT-HIGH
    code ERROR-NOT-LOCKED = op LOCK-UN and 0<> and if 0 exit then
    code WIN>ERRNO ;
 
+\ link(2)'s errno for CreateHardLinkW's failure code, the old path in WIDE-A
+\ and the new in WIDE-B.
+: LINK-ERRNO ( n -- n )
+   {: code :}
+   \ link(2) answers EPERM for a directory source, which CreateHardLinkW
+   \ denies access to.
+   code ERROR-ACCESS-DENIED = if WIDE-A DIR? if EPERM exit then then
+   \ CreateHardLinkW answers ERROR_INVALID_PARAMETER for a new name under a file.
+   code ERROR-INVALID-PARAMETER = if
+      WIDE-B ANCESTOR-ERRNO ENOTDIR = if ENOTDIR exit then
+   then
+   \ The old path is the one that fails unless it exists.
+   code WIDE-A FILE-ATTRS -1 = if WIDE-A else WIDE-B then PATH-FAILED nip ;
+
 public
 \ flock(2), except that a handle holding the lock that locks again waits on
 \ itself, or under LOCK-NB answers EAGAIN.
@@ -1609,24 +1681,24 @@ public
    OVL OVL-CLOSE
    e 0<> if -1 else 0 then e LIBC ;
 
-: LINK ( ^u8 ^u8 -- n ) {: old:^ new:^ :}
+: LINK ( ^u8 ^u8 -- n )
+   {: old:^ new:^ :}
    old WIDE-A >WIDE-PATH {: bad :}
-   bad 0= if new WIDE-B >WIDE-PATH else bad then {: e :}
-   e 0<> if -1 e LIBC exit then
-   WIDE-B WIDE-A 0 HARD-LINK 0<> if 0 exit then
-   FFI:ERRNO {: code :}
-   \ CreateHardLinkW answers ERROR_INVALID_PARAMETER for a new name under a file.
-   code ERROR-INVALID-PARAMETER = if
-      WIDE-B ANCESTOR-ERRNO ENOTDIR = if -1 ENOTDIR LIBC exit then
+   bad 0<> if -1 bad LIBC exit then
+   new WIDE-B >WIDE-PATH {: e :}
+   e 0<> if
+      \ link(2) looks the old path up before it walks the new one.
+      WIDE-A FILE-ATTRS -1 = if FFI:ERRNO WIDE-A PATH-FAILED LIBC exit then
+      -1 e LIBC exit
    then
-   \ The old path is the one that fails unless it exists.
-   code WIDE-A FILE-ATTRS -1 = if WIDE-A else WIDE-B then PATH-FAILED LIBC ;
+   WIDE-B WIDE-A 0 HARD-LINK 0<> if 0 exit then
+   -1 FFI:ERRNO LINK-ERRNO LIBC ;
 
 \ FCHMOD's rule on the file the path names, its links followed.
 : CHMOD ( ^u8 n -- n ) {: path:^ mode :}
    path WIDE-A >WIDE-PATH {: bad :}
    bad 0<> if -1 bad ROW exit then
-   0 ATTR-HANDLE {: h :}
+   WIDE-A ATTR-HANDLE {: h :}
    h INVALID-HANDLE = if FFI:ERRNO WIDE-A PATH-FAILED ROW exit then
    h mode HANDLE-MODE
    h CLOSE-HANDLE drop  ROW ;
@@ -1742,6 +1814,12 @@ private
 \ every name up to 335 units, past Windows' 255.
 : ASK ( n -- n ) 3 * 4 / DIR-BYTES min ;
 
+\ A failed listing's errno: getdents64's ENOTDIR for a handle that is no
+\ directory, where Windows answers ERROR_INVALID_PARAMETER; else the code's.
+: LIST-ERRNO ( n n -- n ) {: h code :}
+   h TAG@ if TAG LE:U32@ ATTR-DIRECTORY and 0= if ENOTDIR exit then then
+   code WIN>ERRNO ;
+
 public
 \ The directory's next entries as dirent64 records in span: their bytes, 0
 \ past the last. Like Linux's getdents64, it keeps no cookie.
@@ -1749,7 +1827,7 @@ public
    h ID-BOTH-DIR-INFO DIR-BLOCK out STR:LEN ASK FILE-INFO-EX 0= if
       FFI:ERRNO {: code :}
       code NO-MORE-FILES = if 0 0 ROW exit then
-      -1 code WIN>ERRNO ROW exit
+      -1 h code LIST-ERRNO ROW exit
    then
    out STR:DATA out STR:LEN RECORDS {: got :}
    got 0 < if -1 EINVAL ROW exit then
@@ -1957,11 +2035,9 @@ $A0000003 constant TAG-JUNCTION
    k units + DIR-UNITS > if false exit then
    WIDE-B DIR-BLOCK k 2 * + units 2 * BYTE-COPY
    k 0 > if k units + 1- root RESOLVE-DOTS 0= if false exit then then
-   DIR-BLOCK FILE-READ-ATTRIBUTES SHARE-ALL 0 OPEN-EXISTING BACKUP-SEMANTICS 0
-   CREATE-FILE {: h :}
+   DIR-BLOCK ATTR-HANDLE {: h :}
    h INVALID-HANDLE = if false exit then
-   h TAG@ TAG LE:U32@ ATTR-DIRECTORY and 0<> and
-   h CLOSE-HANDLE drop ;
+   h HANDLE-DIR? ;
 
 1 constant SYMLINK-DIRECTORY            \ SYMBOLIC_LINK_FLAG_DIRECTORY
 \ SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE: under Developer Mode a process
