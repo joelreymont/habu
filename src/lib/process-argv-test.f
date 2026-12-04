@@ -91,6 +91,67 @@ variable PAT-I
    {: path:str in:str out:^ outcap err:^ errcap timeout :}
    path in out outcap >LEN err errcap >LEN timeout >MS RUN-ARGV-STDIN-CAPTURE-OUTCOME ;
 
+\ Each child program's path, its leading arguments staged: the arguments after
+\ them said, stdin copied, exit 1, a 5 s wait, why on stderr and exit 3, and
+\ the arguments after it echoed. PAT-SAY takes printf's format; Windows says
+\ through cmd.exe's echo, which joins them with spaces and ends with CRLF.
+\ Windows runs cmd.exe builtins, more.com and ping.exe; more.com's copy ends
+\ with CRLF.
+HB-TARGET-WINDOWS? 0= [if]
+: PAT-SAY ( str -- str ) PROC-ARGV+ s" /usr/bin/printf" ;
+: PAT-COPY ( -- str ) s" /bin/cat" ;
+: PAT-FALSE ( -- str ) s" /usr/bin/false" ;
+: PAT-SLEEP ( -- str ) s" 5" PROC-ARGV+ s" /bin/sleep" ;
+: PAT-WHY ( -- str )
+   s" -c" PROC-ARGV+ s" echo why >&2; exit 3" PROC-ARGV+ s" /bin/sh" ;
+: PAT-ECHO ( -- str ) s" /bin/echo" ;
+44 constant PAT-SEP                      \ the comma after each %s
+: PAT-SAID ( n -- n ) ;
+\ The first text on POSIX, the second on Windows.
+: PAT-OS$ ( str str -- str ) {: posix:str win:str :} posix ;
+[then]
+HB-TARGET-WINDOWS? [if]
+create PAT-CMD PATH-CAP allot
+variable PAT-CMD-U
+
+: PAT-CMD+ ( str -- ) {: s:str :}
+   s STR:DATA PAT-CMD PAT-CMD-U @ + s STR:LEN BYTE-COPY
+   s STR:LEN PAT-CMD-U +! ;
+
+\ The path of the named program in System32.
+: PAT-SYS$ ( str -- str ) {: name:str :}
+   0 PAT-CMD-U !
+   s" SystemRoot" GETENV PAT-CMD+  s" \System32\" PAT-CMD+  name PAT-CMD+
+   PAT-CMD PAT-CMD-U @ >str ;
+
+\ cmd.exe's path, `/c` and the builtin staged.
+: PAT-CMD$ ( str -- str ) {: word:str :}
+   s" /c" PROC-ARGV+  word PROC-ARGV+
+   s" cmd.exe" PAT-SYS$ ;
+
+: PAT-SAY ( str -- str ) {: format:str :} s" echo" PAT-CMD$ ;
+: PAT-COPY ( -- str ) s" more.com" PAT-SYS$ ;
+: PAT-FALSE ( -- str ) s" exit" PAT-CMD$ s" 1" PROC-ARGV+ ;
+\ ping.exe waits a second between its six echoes; its report, which would
+\ fill the capture, goes to nul. PAT-CMD$ stages the line before it reuses
+\ PAT-CMD.
+: PAT-SLEEP ( -- str )
+   s" ping.exe" PAT-SYS$ {: ping:str :}
+   s"  -n 6 127.0.0.1 >nul" PAT-CMD+
+   ping STR:DATA PAT-CMD-U @ >str PAT-CMD$ ;
+: PAT-WHY ( -- str ) s" echo why>&2&exit 3" PAT-CMD$ ;
+: PAT-ECHO ( -- str ) s" echo" PAT-CMD$ ;
+32 constant PAT-SEP                      \ the space echo puts between arguments
+
+\ The said line's CRLF, n bytes in, becomes the last argument's separator.
+: PAT-SAID ( n -- n ) {: n :}
+   PAT-BIG-OUT n 2 - + 2 >str s\" \r\n" T$=
+   PAT-SEP PAT-BIG-OUT n 2 - + c!
+   n 1- ;
+
+: PAT-OS$ ( str str -- str ) {: posix:str win:str :} win ;
+[then]
+
 : PAT-CHECK-WC-COUNT ( n n n -- ) {: outu erru rc :}
    rc 0 T=
    erru 0 T=
@@ -99,14 +160,14 @@ variable PAT-I
 : PAT-RUN-PRINTF ( -- )
    FD:PIPE-PAIR PAT-OUT-W ! PAT-OUT-R !
    PROC-ARGV-RESET
-   s" %s-%s"  PROC-ARGV+
+   s" %s-%s" PAT-SAY {: say:str :}
    s" left"  PROC-ARGV+
    s" right"  PROC-ARGV+
-   s" /usr/bin/printf" -1 >FD PAT-OUT-W @ -1 >FD PROC-RUN-ARGV-IO-RC
+   say -1 >FD PAT-OUT-W @ -1 >FD PROC-RUN-ARGV-IO-RC
    MATCH result ok OF 0 T= ENDOF err OF drop 1 0 T= ENDOF ;MATCH
    PAT-OUT-W @ close
-   PAT-READ 10 T=
-   PAT-BUF 10 >str s" left-right" T$=
+   PAT-READ {: n :}
+   PAT-BUF n >str s" left-right" s\" left right\r\n" PAT-OS$ T$=
    PAT-OUT-R @ close ;
 
 : PAT-RUN-CAT ( -- )
@@ -115,12 +176,12 @@ variable PAT-I
    PAT-IN-W @ s" argv-stdin" write 10 T=
    PAT-IN-W @ close
    PROC-ARGV-RESET
-   s" /bin/cat" PAT-IN-R @ PAT-OUT-W @ -1 >FD PROC-RUN-ARGV-IO-RC
+   PAT-COPY PAT-IN-R @ PAT-OUT-W @ -1 >FD PROC-RUN-ARGV-IO-RC
    MATCH result ok OF 0 T= ENDOF err OF drop 1 0 T= ENDOF ;MATCH
    PAT-IN-R @ close
    PAT-OUT-W @ close
-   PAT-READ 10 T=
-   PAT-BUF 10 >str s" argv-stdin" T$=
+   PAT-READ {: n :}
+   PAT-BUF n >str s" argv-stdin" s\" argv-stdin\r\n" PAT-OS$ T$=
    PAT-OUT-R @ close ;
 
 : PAT-SPAWN-MISSING ( -- )
@@ -137,45 +198,52 @@ variable PAT-I
    PAT-ARG-TAIL 0 ?do k 26 mod 97 + PAT-ARG 4 + i + c! loop ;
 
 
-\ printf "%s," echoes each staged argument followed by a comma.
-: PAT-PRINTF-ARGS ( -- n )
-   s" /usr/bin/printf" PAT-BIG-OUT PAT-BIG-CAP PAT-CAP-ERR 32 5000 PAT-CAPTURE
+\ The child at path says each staged argument followed by PAT-SEP.
+: PAT-SAY-ARGS ( str -- n )
+   PAT-BIG-OUT PAT-BIG-CAP PAT-CAP-ERR 32 5000 PAT-CAPTURE
    {: outu:n erru:n rc:n :}
-   rc 0 T= erru 0 T= outu ;
+   rc 0 T= erru 0 T= outu PAT-SAID ;
 
 
-\ The output at PAT-AT is these bytes and a comma; PAT-AT moves past them.
+\ The output at PAT-AT is these bytes and a separator; PAT-AT moves past them.
 : PAT-NEXT ( str -- )
    {: s:str :}
    PAT-BIG-OUT PAT-AT @ + s STR:LEN >str s T$=
-   PAT-BIG-OUT PAT-AT @ s STR:LEN + + c@ 44 T=
+   PAT-BIG-OUT PAT-AT @ s STR:LEN + + c@ PAT-SEP T=
    PAT-AT @ s STR:LEN 1+ + PAT-AT ! ;
 
 
 : PAT-MANY-ARGS ( -- )
    s" more than $100 arguments reach the child in order" T-LABEL
    PROC-ARGV-RESET
-   s" %s," PROC-ARGV+
+   s" %s," PAT-SAY {: say:str :}
    PAT-MANY-N 0 ?do i PAT-ARG! PAT-ARG PAT-ARG-U >str PROC-ARGV+ loop
-   PAT-PRINTF-ARGS {: outu:n :}
+   say PAT-SAY-ARGS {: outu:n :}
    0 PAT-AT !
    PAT-MANY-N 0 ?do i PAT-ARG! PAT-ARG PAT-ARG-U >str PAT-NEXT loop
    PAT-AT @ outu T= ;
 
 
+\ A Windows command line holds at most 32767 UTF-16 units, under these
+\ arguments.
+HB-TARGET-WINDOWS? 0= [if]
 : PAT-LONG-ARGS ( -- )
    s" long arguments past $100 paths together reach the child whole" T-LABEL
    PROC-ARGV-RESET
-   s" %s," PROC-ARGV+
+   s" %s," PAT-SAY {: say:str :}
    s" x" PROC-ARGV+
    PAT-LONG-N 0 ?do i 97 + PAT-LONG! PAT-LONG PAT-LONG-CAP >str PROC-ARGV+ loop
    s" y" PROC-ARGV+
-   PAT-PRINTF-ARGS {: outu:n :}
+   say PAT-SAY-ARGS {: outu:n :}
    0 PAT-AT !
    s" x" PAT-NEXT
    PAT-LONG-N 0 ?do i 97 + PAT-LONG! PAT-LONG PAT-LONG-CAP >str PAT-NEXT loop
    s" y" PAT-NEXT
    PAT-AT @ outu T= ;
+[then]
+HB-TARGET-WINDOWS? [if]
+: PAT-LONG-ARGS ( -- ) ;
+[then]
 
 : PAT-NEG-ARG ( -- )
    PROC-ARGV-RESET PAT-LONG -1 >str PROC-ARGV+ ;
@@ -195,54 +263,58 @@ variable PAT-I
 
 : PAT-RUN-ARGV-CAPTURE ( -- )
    PROC-ARGV-RESET
-   s" %s:%s"  PROC-ARGV+
+   s" %s:%s" PAT-SAY {: say:str :}
    s" left"  PROC-ARGV+
    s" right"  PROC-ARGV+
-   s" /usr/bin/printf" PAT-CAP-OUT 64 PAT-CAP-ERR 32 1000 PAT-CAPTURE
-   0 T= 0 T= 10 T=
-   PAT-CAP-OUT 10 >str s" left:right" T$=
+   say PAT-CAP-OUT 64 PAT-CAP-ERR 32 1000 PAT-CAPTURE
+   0 T= 0 T= {: outu:n :}
+   PAT-CAP-OUT outu >str s" left:right" s\" left right\r\n" PAT-OS$ T$=
    PROC-ARGV-N @ 0 T= ;
 
+\ The said bytes fill the capture exactly.
 : PAT-RUN-ARGV-CAPTURE-EXACT ( -- )
    PROC-ARGV-RESET
-   s" %s"  PROC-ARGV+
-   s" abc"  PROC-ARGV+
-   s" /usr/bin/printf" PAT-CAP-OUT 3 PAT-CAP-ERR 0 1000 PAT-CAPTURE
+   s" %s" PAT-SAY {: say:str :}
+   s" abc" s" a" PAT-OS$ PROC-ARGV+
+   say PAT-CAP-OUT 3 PAT-CAP-ERR 0 1000 PAT-CAPTURE
    0 T= 0 T= 3 T=
-   PAT-CAP-OUT 3 >str s" abc" T$= ;
+   PAT-CAP-OUT 3 >str s" abc" s\" a\r\n" PAT-OS$ T$= ;
 
 : PAT-RUN-ARGV-CAPTURE-TRUNCATED ( -- )
    PROC-ARGV-RESET
-   s" %s"  PROC-ARGV+
-   s" abcd"  PROC-ARGV+
-   s" /usr/bin/printf" PAT-CAP-OUT 3 PAT-CAP-ERR 0 1000 PAT-CAPTURE
+   s" %s" PAT-SAY {: say:str :}
+   s" abcd" s" ab" PAT-OS$ PROC-ARGV+
+   say PAT-CAP-OUT 3 PAT-CAP-ERR 0 1000 PAT-CAPTURE
    2drop drop ;
 
 : PAT-RUN-ARGV-STDIN-CAPTURE-CAT ( -- )
    PROC-ARGV-RESET
-   s" /bin/cat" s" stdin-echo" PAT-CAP-OUT 64 PAT-CAP-ERR 32 1000 PAT-STDIN-CAPTURE
-   0 T= 0 T= 10 T=
-   PAT-CAP-OUT 10 >str s" stdin-echo" T$=
+   PAT-COPY s" stdin-echo" PAT-CAP-OUT 64 PAT-CAP-ERR 32 1000 PAT-STDIN-CAPTURE
+   0 T= 0 T= {: outu:n :}
+   PAT-CAP-OUT outu >str s" stdin-echo" s\" stdin-echo\r\n" PAT-OS$ T$=
    PROC-ARGV-N @ 0 T= ;
 
+\ more.com copies empty stdin as CRLF.
 : PAT-RUN-ARGV-STDIN-CAPTURE-EMPTY ( -- )
    PROC-ARGV-RESET
-   s" /bin/cat" s" " PAT-CAP-OUT 64 PAT-CAP-ERR 32 1000 PAT-STDIN-CAPTURE
-   0 T= 0 T= 0 T= ;
+   PAT-COPY s" " PAT-CAP-OUT 64 PAT-CAP-ERR 32 1000 PAT-STDIN-CAPTURE
+   0 T= 0 T= s" " s\" \r\n" PAT-OS$ STR:LEN T= ;
 
 : PAT-RUN-ARGV-STDIN-CAPTURE-FALSE ( -- )
    PROC-ARGV-RESET
-   s" /usr/bin/false" s" " PAT-CAP-OUT 64 PAT-CAP-ERR 32 1000 PAT-STDIN-CAPTURE
+   PAT-FALSE s" " PAT-CAP-OUT 64 PAT-CAP-ERR 32 1000 PAT-STDIN-CAPTURE
    1 T= 0 T= 0 T= ;
 
 : PAT-RUN-ARGV-STDIN-CAPTURE-FALSE-LARGE ( -- )
    PROC-ARGV-RESET
    PAT-EARLY-IN!
-   s" /usr/bin/false" PAT-EARLY-IN PAT-EARLY-IN-CAP >str
+   PAT-FALSE PAT-EARLY-IN PAT-EARLY-IN-CAP >str
    PAT-CAP-OUT 64 PAT-CAP-ERR 32 1000
    PAT-STDIN-CAPTURE
    1 T= 0 T= 0 T= ;
 
+\ No System32 program counts stdin's bytes, and more.com breaks a long line.
+HB-TARGET-WINDOWS? 0= [if]
 : PAT-RUN-ARGV-STDIN-CAPTURE-WC-LARGE ( -- )
    PROC-ARGV-RESET
    PAT-EARLY-IN!
@@ -251,54 +323,59 @@ variable PAT-I
    PAT-CAP-OUT 64 PAT-CAP-ERR 32 1000
    PAT-STDIN-CAPTURE
    PAT-CHECK-WC-COUNT ;
+[then]
+HB-TARGET-WINDOWS? [if]
+: PAT-RUN-ARGV-STDIN-CAPTURE-WC-LARGE ( -- ) ;
+[then]
 
 : PAT-RUN-ARGV-STDIN-CAPTURE-TRUNCATED ( -- )
    PROC-ARGV-RESET
-   s" /bin/cat" s" abcd" PAT-CAP-OUT 3 PAT-CAP-ERR 32 1000 PAT-STDIN-CAPTURE
+   PAT-COPY s" abcd" PAT-CAP-OUT 3 PAT-CAP-ERR 32 1000 PAT-STDIN-CAPTURE
    2drop drop ;
 
 : PAT-RUN-ARGV-STDIN-CAPTURE-TIMEOUT ( -- )
    PROC-ARGV-RESET
-   s" 5"  PROC-ARGV+
-   s" /bin/sleep" s" " PAT-CAP-OUT 64 PAT-CAP-ERR 32 50 PAT-STDIN-CAPTURE
+   PAT-SLEEP s" " PAT-CAP-OUT 64 PAT-CAP-ERR 32 50 PAT-STDIN-CAPTURE
    2drop drop ;
 
 : PAT-RUN-ARGV-STDIN-CAPTURE-OUTCOME-CAT ( -- )
    PROC-ARGV-RESET
-   s" /bin/cat" s" stdin-outcome" PAT-CAP-OUT 64 PAT-CAP-ERR 32 1000 PAT-STDIN-CAPTURE-OUTCOME
+   PAT-COPY {: copy:str :}
+   copy s" stdin-outcome" PAT-CAP-OUT 64 PAT-CAP-ERR 32 1000 PAT-STDIN-CAPTURE-OUTCOME
    {: outu:len erru:len oc :}
-   s" /bin/cat" PAT-CAP-OUT outu LEN>N >str PAT-CAP-ERR erru LEN>N >str oc 0 T-ENDING-EXITED=
-   erru LEN>N 0 T= outu LEN>N 13 T=
-   PAT-CAP-OUT 13 >str s" stdin-outcome" T$= ;
+   copy PAT-CAP-OUT outu LEN>N >str PAT-CAP-ERR erru LEN>N >str oc 0 T-ENDING-EXITED=
+   erru LEN>N 0 T=
+   PAT-CAP-OUT outu LEN>N >str
+   s" stdin-outcome" s\" stdin-outcome\r\n" PAT-OS$ T$= ;
 
 : PAT-RUN-ARGV-STDIN-CAPTURE-OUTCOME-TIMEOUT ( -- )
    PROC-ARGV-RESET
-   s" 5"  PROC-ARGV+
-   s" /bin/sleep" s" " PAT-CAP-OUT 64 PAT-CAP-ERR 32 50 PAT-STDIN-CAPTURE-OUTCOME
+   PAT-SLEEP s" " PAT-CAP-OUT 64 PAT-CAP-ERR 32 50 PAT-STDIN-CAPTURE-OUTCOME
    T-ENDING-TIMEOUT LEN>N 0 T= LEN>N 0 T= ;
 
 : PAT-RUN-ARGV-STDIN-CAPTURE-OUTCOME-STDERR-UNREAD ( -- )
    s" a child that ends before reading its input keeps its stderr and exit status" T-LABEL
    PROC-ARGV-RESET
-   s" -c" PROC-ARGV+
-   s" echo why >&2; exit 3" PROC-ARGV+
-   s" /bin/sh" PAT-UNREAD$
+   PAT-WHY {: why:str :}
+   why PAT-UNREAD$
    PAT-CAP-OUT 64 PAT-CAP-ERR 32 PROCESS:WAIT-FOREVER MS>N
    PAT-STDIN-CAPTURE-OUTCOME {: outu:len erru:len oc :}
-   s" /bin/sh" PAT-CAP-OUT outu LEN>N >str PAT-CAP-ERR erru LEN>N >str oc 3 T-ENDING-EXITED=
-   outu LEN>N 0 T= erru LEN>N 4 T=
-   PAT-CAP-ERR erru LEN>N >str s\" why\n" T$= ;
+   why PAT-CAP-OUT outu LEN>N >str PAT-CAP-ERR erru LEN>N >str oc 3 T-ENDING-EXITED=
+   outu LEN>N 0 T=
+   PAT-CAP-ERR erru LEN>N >str s\" why\n" s\" why\r\n" PAT-OS$ T$= ;
 
 : PAT-RUN-ARGV-CAPTURE-RESULT ( -- )
    PROC-ARGV-RESET
-   s" %s" PROC-ARGV+  s" hi" PROC-ARGV+
-   s" /usr/bin/printf" PAT-CAP-OUT 64 >LEN PAT-CAP-ERR 32 >LEN 1000 >MS RUN-ARGV-CAPTURE
+   s" %s" PAT-SAY {: say:str :}
+   s" hi" PROC-ARGV+
+   say PAT-CAP-OUT 64 >LEN PAT-CAP-ERR 32 >LEN 1000 >MS RUN-ARGV-CAPTURE
    MATCH result
-     ok  OF PCAP-CAPTURED:UNMAKE {: o:len e:len :} o LEN>N 2 T=  e LEN>N 0 T= ENDOF
+     ok  OF PCAP-CAPTURED:UNMAKE {: o:len e:len :}
+        o LEN>N s" hi" s\" hi\r\n" PAT-OS$ STR:LEN T=  e LEN>N 0 T= ENDOF
      err OF PCAP-FAILED:UNMAKE 2drop drop 1 0 T= ENDOF
    ;MATCH
    PROC-ARGV-RESET
-   s" /usr/bin/false" PAT-CAP-OUT 64 >LEN PAT-CAP-ERR 32 >LEN 1000 >MS RUN-ARGV-CAPTURE
+   PAT-FALSE PAT-CAP-OUT 64 >LEN PAT-CAP-ERR 32 >LEN 1000 >MS RUN-ARGV-CAPTURE
    MATCH result
      ok  OF PCAP-CAPTURED:UNMAKE 2drop 1 0 T= ENDOF
      err OF PCAP-FAILED:UNMAKE {: o:len e:len c:rc :} o LEN>N 0 T=  e LEN>N 0 T=  c RC>N 1 T= ENDOF
@@ -355,10 +432,11 @@ HB-TARGET-WINDOWS? [if]
    s" stale" PROC-ARGV+ ;
 
 : PAT-ECHO-FRESH ( -- )
+   PAT-ECHO {: echo:str :}
    s" fresh" PROC-ARGV+
-   s" /bin/echo" PAT-CAP-OUT 64 PAT-CAP-ERR 32 1000 PAT-CAPTURE
+   echo PAT-CAP-OUT 64 PAT-CAP-ERR 32 1000 PAT-CAPTURE
    0 T= 0 T= {: outu:n :}
-   PAT-CAP-OUT outu >str s\" fresh\n" T$= ;
+   PAT-CAP-OUT outu >str s\" fresh\n" s\" fresh\r\n" PAT-OS$ T$= ;
 
 : PAT-REJECTED-RESETS ( -- )
    s" a failed spawn leaves no staged argument" T-LABEL

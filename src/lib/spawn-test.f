@@ -2,8 +2,10 @@
 \ Run: bin/hb --load src/lib/spawn-test.f
 \ A script names a child's fd as /dev/fd/N, which dash and macOS sh open for any
 \ N, so a test places a pipe on any closed parent fd and patches its number in.
-\ Environment cases use the first inherited row not named
-\ DYLD_* (macOS strips those from env and printenv); without one, each fails.
+\ Environment cases use the first inherited row not named DYLD_* (macOS strips
+\ those from env and printenv) nor starting with = (cmd.exe's set hides those);
+\ without one, each fails. Windows runs cmd.exe builtins, whose lines end with
+\ CRLF.
 
 require src/lib/error.f
 require src/lib/fd.f
@@ -29,8 +31,11 @@ private
 $3D constant EQUAL-BYTE
 $0A constant LF-BYTE
 
+\ Windows has no process groups.
+HB-TARGET-WINDOWS? 0= [if]
 PROCESS-SYMBOLS
 FUNCTION: GETPGRP getpgrp ( -- i32 ) ;FUNCTION
+[then]
 
 $1000 constant READ-CHUNK
 DYNAMIC-BUFFER OUT u8
@@ -61,6 +66,49 @@ variable SCRIPT-LEN
 
 : SCRIPT$ ( -- str ) SCRIPT-BYTES SCRIPT-LEN @ >str ;
 
+: SCRIPT+ ( str -- )
+   {: src:str :}
+   src STR:DATA SCRIPT-BYTES SCRIPT-LEN @ + src STR:LEN BYTE-COPY
+   src STR:LEN SCRIPT-LEN +! ;
+
+\ The shell's path; SHELL starts a request that runs a line through it.
+HB-TARGET-WINDOWS? 0= [if]
+: SHELL$ ( -- str ) s" /bin/sh" ;
+: SHELL ( str -- PROCESS:request ) {: line:str :} SHELL$ PROCESS:NEW line SH ;
+: EOL$ ( -- str ) s\" \n" ;
+\ The first text on POSIX, the second on Windows.
+: OS$ ( str str -- str ) {: posix:str win:str :} posix ;
+: ECHO ( -- PROCESS:request ) s" /bin/echo" PROCESS:NEW ;
+: ENV-LIST ( -- PROCESS:request ) s" /usr/bin/env" PROCESS:NEW ;
+: ROOT$ ( -- str ) s" /" ;
+[then]
+HB-TARGET-WINDOWS? [if]
+PATH-CAP BUFFER: SYS-BYTES
+variable SYS-LEN
+
+: SYS+ ( str -- )
+   {: src:str :}
+   src STR:DATA SYS-BYTES SYS-LEN @ + src STR:LEN BYTE-COPY
+   src STR:LEN SYS-LEN +! ;
+
+\ The path of the named program in System32.
+: SYS$ ( str -- str )
+   {: name:str :}
+   0 SYS-LEN !
+   s" SystemRoot" GETENV SYS+  s" \System32\" SYS+  name SYS+
+   SYS-BYTES SYS-LEN @ >str ;
+
+: SHELL$ ( -- str ) s" cmd.exe" SYS$ ;
+: SHELL ( str -- PROCESS:request )
+   {: line:str :}
+   SHELL$ PROCESS:NEW s" /c" PROCESS:ARG line PROCESS:ARG ;
+: EOL$ ( -- str ) s\" \r\n" ;
+: OS$ ( str str -- str ) {: posix:str win:str :} win ;
+: ECHO ( -- PROCESS:request ) s" echo" SHELL ;
+: ENV-LIST ( -- PROCESS:request ) s" set" SHELL ;
+: ROOT$ ( -- str ) s" SystemRoot" GETENV ;
+[then]
+
 
 : MARKER-AT ( n -- n )
    {: c :}
@@ -81,11 +129,14 @@ variable SCRIPT-LEN
    len SCRIPT-LEN ! ;
 
 
+\ Windows has no fcntl or dup2, and gives a child no fd past 2.
+HB-TARGET-WINDOWS? 0= [if]
 : FD-OPEN? ( n -- bool ) F-GETFD 0 fcntl 0 >= ;
 
 \ The first fd at or above n this process has closed.
 : CLOSED-FD ( n -- n )
    begin dup FD-OPEN? while 1+ repeat ;
+[then]
 
 
 : DRAIN ( fd -- )
@@ -112,7 +163,8 @@ variable SCRIPT-LEN
    ENVP dup ZLEN >str {: z:str :}
    z NAME-LEN {: nu :}
    nu 0 > nu z STR:LEN < and
-   z STR:DATA nu >str s" DYLD_" STR:STARTS-WITH? 0= and ;
+   z STR:DATA nu >str s" DYLD_" STR:STARTS-WITH? 0= and
+   z STR:DATA nu >str s" =" STR:STARTS-WITH? 0= and ;
 
 : PARENT-ROW ( -- n )
    0 begin
@@ -137,7 +189,7 @@ variable SCRIPT-LEN
 : LINE-IS? ( n str -- bool )
    {: pos s:str :}
    pos s AT? 0= if false exit then
-   pos s STR:LEN + OUT-LEN @ < if pos s STR:LEN + OUT c@ LF-BYTE = else false then ;
+   pos s STR:LEN + EOL$ AT? ;
 
 : PAST-NAME ( n str -- n )
    {: pos name:str :}
@@ -170,6 +222,7 @@ variable SCRIPT-LEN
    repeat drop ;
 
 
+HB-TARGET-WINDOWS? 0= [if]
 \ 1: each target is the other's source, so a source must survive the first
 \ placement.
 : TEST-CROSSING ( -- )
@@ -218,29 +271,39 @@ variable SCRIPT-LEN
    r DRAIN
    OUT$ S\" x\n" T$=
    pid WAIT 7 T= ;
+[then]
+HB-TARGET-WINDOWS? [if]
+: TEST-CROSSING ( -- ) ;
+: TEST-GAP ( -- ) ;
+[then]
 
 
-\ 3
+\ 3: cmd.exe's echo answers 0 with stdout closed.
+HB-TARGET-WINDOWS? 0= [if]
 : TEST-CLOSED ( -- )
    s" CLOSED 1 starts the child with fd 1 closed" T-LABEL
    s" /bin/sh" PROCESS:NEW
    s" exec 2>/dev/null; printf z || exit 7" SH
    1 >FD PROCESS:CLOSED
    PROCESS:SPAWN WAIT 7 T= ;
+[then]
+HB-TARGET-WINDOWS? [if]
+: TEST-CLOSED ( -- ) ;
+[then]
 
 
 \ 4
 : TEST-CWD ( -- )
    s" CWD starts the child in the directory" T-LABEL
    FD:PIPE-PAIR {: r:fd w:fd :}
-   s" /bin/sh" PROCESS:NEW
-   s" pwd" SH
-   s" /" PROCESS:CWD
+   s" pwd" s" cd" OS$ SHELL
+   ROOT$ PROCESS:CWD
    1 >FD w PROCESS:FD
    PROCESS:SPAWN {: pid :}
    w FD>N close
    r DRAIN
-   OUT$ S\" /\n" T$=
+   OUT-LEN @ ROOT$ STR:LEN EOL$ STR:LEN + T=
+   0 ROOT$ LINE-IS? TTRUE
    pid WAIT 0 T= ;
 
 
@@ -248,7 +311,7 @@ variable SCRIPT-LEN
 : TEST-ARG-ORDER ( -- )
    s" ARG appends argv[1] onward in order" T-LABEL
    FD:PIPE-PAIR {: r:fd w:fd :}
-   s" /bin/echo" PROCESS:NEW
+   ECHO
    s" a" PROCESS:ARG
    s" b" PROCESS:ARG
    s" c" PROCESS:ARG
@@ -256,16 +319,29 @@ variable SCRIPT-LEN
    PROCESS:SPAWN {: pid :}
    w FD>N close
    r DRAIN
-   OUT$ S\" a b c\n" T$=
+   OUT$ S\" a b c\n" S\" a b c\r\n" OS$ T$=
    pid WAIT 0 T= ;
 
+
+HB-TARGET-WINDOWS? 0= [if]
+: HERMETIC-OUT ( -- ) OUT$ S\" SPAWNT=one\n" T$= ;
+[then]
+\ cmd.exe adds COMSPEC, PATHEXT and PROMPT to an environment that lacks them.
+HB-TARGET-WINDOWS? [if]
+: LINE-COUNT ( -- n )
+   0 0 begin dup OUT-LEN @ < while swap 1+ swap NEXT-LINE repeat drop ;
+
+: HERMETIC-OUT ( -- )
+   s" SPAWNT" s" one" ROW-LINES 1 T=
+   LINE-COUNT 4 T= ;
+[then]
 
 \ 6: the value bytes are rewritten before the spawn; the request keeps a copy.
 : TEST-HERMETIC ( -- )
    s" HERMETIC gives the child only the request's rows, copied" T-LABEL
    FD:PIPE-PAIR {: r:fd w:fd :}
    s" one" SCRIPT!
-   s" /usr/bin/env" PROCESS:NEW
+   ENV-LIST
    PROCESS:HERMETIC
    s" SPAWNT" SCRIPT$ PROCESS:ENV
    s" two" SCRIPT!
@@ -273,11 +349,12 @@ variable SCRIPT-LEN
    PROCESS:SPAWN {: pid :}
    w FD>N close
    r DRAIN
-   OUT$ S\" SPAWNT=one\n" T$=
+   HERMETIC-OUT
    pid WAIT 0 T= ;
 
 
 \ 7
+HB-TARGET-WINDOWS? 0= [if]
 : TEST-INHERIT ( -- )
    s" a request inherits this process's environment" T-LABEL
    PARENT-ROW {: row :}
@@ -293,6 +370,22 @@ variable SCRIPT-LEN
    OUT-LEN @ val STR:LEN 1+ T=
    0 val LINE-IS? TTRUE
    pid WAIT 0 T= ;
+[then]
+\ cmd.exe's set lists every row, so the row's line is looked for.
+HB-TARGET-WINDOWS? [if]
+: TEST-INHERIT ( -- )
+   s" a request inherits this process's environment" T-LABEL
+   PARENT-ROW {: row :}
+   row 0 >= dup TTRUE 0= if exit then
+   FD:PIPE-PAIR {: r:fd w:fd :}
+   ENV-LIST
+   1 >FD w PROCESS:FD
+   PROCESS:SPAWN {: pid :}
+   w FD>N close
+   r DRAIN
+   row PARENT-NAME$ row PARENT-VALUE$ ROW-LINES 1 T=
+   pid WAIT 0 T= ;
+[then]
 
 
 \ 8: one row of the name reaches the child, the request's.
@@ -301,7 +394,7 @@ variable SCRIPT-LEN
    PARENT-ROW {: row :}
    row 0 >= dup TTRUE 0= if exit then
    FD:PIPE-PAIR {: r:fd w:fd :}
-   s" /usr/bin/env" PROCESS:NEW
+   ENV-LIST
    row PARENT-NAME$ s" over" PROCESS:ENV
    1 >FD w PROCESS:FD
    PROCESS:SPAWN {: pid :}
@@ -324,7 +417,9 @@ variable SCRIPT-LEN
 
 
 \ 9: five 3000-byte rows need five 4 KiB chunks, so the request's chunk table
-\ grows and copies its entries more than once.
+\ grows and copies its entries more than once. cmd.exe reads a line of at most
+\ 8191 characters, under these rows.
+HB-TARGET-WINDOWS? 0= [if]
 : TEST-ARGV-CHUNKS ( -- )
    s" argv rows past one chunk reach the child whole" T-LABEL
    FD:PIPE-PAIR {: r:fd w:fd :}
@@ -336,6 +431,10 @@ variable SCRIPT-LEN
    r DRAIN
    OUT$ s" 3000a 3000b 3000c 3000d 3000e 1f " T$=
    pid WAIT 0 T= ;
+[then]
+HB-TARGET-WINDOWS? [if]
+: TEST-ARGV-CHUNKS ( -- ) ;
+[then]
 
 
 variable CAUGHT-CODE
@@ -361,8 +460,7 @@ variable CAUGHT-CODE
    s" a missing program throws ENOENT in ERRNO and the next spawn clears it" T-LABEL
    [: s" /nonexistent" PROCESS:NEW PROCESS:SPAWN drop ;] CAUGHT$
    s" cannot start `/nonexistent`: " ENOENT STATES?
-   s" /bin/sh" PROCESS:NEW
-   s" exit 0" SH
+   s" exit 0" SHELL
    PROCESS:SPAWN {: pid :}
    PROCESS:ERRNO 0 T=
    pid WAIT 0 T= ;
@@ -396,9 +494,11 @@ HB-TARGET-WINDOWS? [if]
 \ 10a
 : TEST-CAUSE ( -- )
    s" a failed spawn states the path, its directory and the host's reason" T-LABEL
-   [: s" /bin/sh" PROCESS:NEW s" /nonexistent-dir" PROCESS:CWD
+   s" cannot start `" SCRIPT!  SHELL$ SCRIPT+
+   s" ` in directory `/nonexistent-dir`: " SCRIPT+
+   [: SHELL$ PROCESS:NEW s" /nonexistent-dir" PROCESS:CWD
       PROCESS:SPAWN drop ;] CAUGHT$ {: t:str :}
-   t s" cannot start `/bin/sh` in directory `/nonexistent-dir`: " ENOENT STATES?
+   t SCRIPT$ ENOENT STATES?
    t s" and the directory an existing directory" STR:CONTAINS? TTRUE
    NOEXEC-CAUSE
    NOSEARCH-CAUSE ;
@@ -409,12 +509,8 @@ variable DEAD-FD
 \ 11: an explicit slot keeps its closed parent fd, unlike a default one (case 12).
 \ The second closed fd is the one pipe2 gives the Linux error pipe's write end,
 \ so a source equal to it must still be EBADF, not the pipe placed on the slot.
-: TEST-REJECTIONS ( -- )
-   s" a negative child fd, an empty directory, a bad name and a closed parent fd are rejected" T-LABEL
-   [: s" /bin/sh" PROCESS:NEW -1 >FD 1 >FD PROCESS:FD PROCESS:SPAWN drop ;] E-PROC-OUTPUT TTHROWSQ
-   [: s" /bin/sh" PROCESS:NEW s" " PROCESS:CWD PROCESS:SPAWN drop ;] E-PROC-PATH TTHROWSQ
-   [: s" /bin/sh" PROCESS:NEW s" " s" v" PROCESS:ENV PROCESS:SPAWN drop ;] E-PROC-ENV TTHROWSQ
-   [: s" /bin/sh" PROCESS:NEW s" A=B" s" v" PROCESS:ENV PROCESS:SPAWN drop ;] E-PROC-ENV TTHROWSQ
+HB-TARGET-WINDOWS? 0= [if]
+: CLOSED-PARENT ( -- )
    3 CLOSED-FD DEAD-FD !
    [: s" /bin/sh" PROCESS:NEW 0 >FD DEAD-FD @ >FD PROCESS:FD PROCESS:SPAWN drop ;]
    E-PROC-SPAWN TTHROWSQ
@@ -423,6 +519,18 @@ variable DEAD-FD
    [: s" /bin/sh" PROCESS:NEW 0 >FD DEAD-FD @ >FD PROCESS:FD PROCESS:SPAWN drop ;]
    E-PROC-SPAWN TTHROWSQ
    PROCESS:ERRNO EBADF T= ;
+[then]
+HB-TARGET-WINDOWS? [if]
+: CLOSED-PARENT ( -- ) ;
+[then]
+
+: TEST-REJECTIONS ( -- )
+   s" a negative child fd, an empty directory, a bad name and a closed parent fd are rejected" T-LABEL
+   [: s" /bin/sh" PROCESS:NEW -1 >FD 1 >FD PROCESS:FD PROCESS:SPAWN drop ;] E-PROC-OUTPUT TTHROWSQ
+   [: s" /bin/sh" PROCESS:NEW s" " PROCESS:CWD PROCESS:SPAWN drop ;] E-PROC-PATH TTHROWSQ
+   [: s" /bin/sh" PROCESS:NEW s" " s" v" PROCESS:ENV PROCESS:SPAWN drop ;] E-PROC-ENV TTHROWSQ
+   [: s" /bin/sh" PROCESS:NEW s" A=B" s" v" PROCESS:ENV PROCESS:SPAWN drop ;] E-PROC-ENV TTHROWSQ
+   CLOSED-PARENT ;
 
 
 \ 11a: each string a request copies is rejected at the copy, so no child runs on
@@ -435,6 +543,7 @@ variable DEAD-FD
    [: s" /usr/bin/true" PROCESS:NEW s\" K\zL" s" v" PROCESS:ENV PROCESS:SPAWN drop ;] E-FFI-NUL TTHROWSQ
    [: s" /usr/bin/true" PROCESS:NEW s\" /tmp\zx" PROCESS:CWD PROCESS:SPAWN drop ;] E-FFI-NUL TTHROWSQ ;
 
+HB-TARGET-WINDOWS? 0= [if]
 : CLOSED-STDOUT-CHILD ( -- n )
    s" /bin/sh" PROCESS:NEW
    s" exec 2>/dev/null; printf z || exit 7" SH
@@ -452,16 +561,28 @@ variable DEAD-FD
    saved close
    rc 0<> if drop rc throw then
    7 T= ;
+[then]
+HB-TARGET-WINDOWS? [if]
+: TEST-CLOSED-STDIO ( -- ) ;
+[then]
 
 
 \ 13: the request's record and each member it maps is one page.
-\ Six ARGs grow argv past its first mapping and child fd 5 grows the map.
+\ Six ARGs grow argv past its first mapping and child fd 5 grows the map, on
+\ POSIX: Windows gives a child no fd past 2.
+HB-TARGET-WINDOWS? 0= [if]
+: GROW-MAP ( PROCESS:request -- PROCESS:request ) 5 >FD 1 >FD PROCESS:FD ;
+[then]
+HB-TARGET-WINDOWS? [if]
+: GROW-MAP ( PROCESS:request -- PROCESS:request ) ;
+[then]
+
 : DISCARDED ( -- )
-   s" /bin/echo" PROCESS:NEW
+   ECHO
    s" a" PROCESS:ARG s" b" PROCESS:ARG s" c" PROCESS:ARG
    s" d" PROCESS:ARG s" e" PROCESS:ARG s" f" PROCESS:ARG
    s" P" s" 1" PROCESS:ENV s" Q" s" 2" PROCESS:ENV
-   5 >FD 1 >FD PROCESS:FD
+   GROW-MAP
    PROCESS:DISCARD ;
 
 : TEST-DISCARD ( -- )
@@ -469,6 +590,9 @@ variable DEAD-FD
    [: DISCARDED ;] MAPPED:RELEASED? TTRUE ;
 
 
+\ 14-16: Windows has no fcntl to find a closed fd, no process groups, and
+\ no /dev/fd or System32 program that reads a passed handle.
+HB-TARGET-WINDOWS? 0= [if]
 \ 14
 : TEST-CHECK-FD ( -- )
    s" CHECK-FD rejects a closed fd with EBADF; an open one leaves ERRNO" T-LABEL
@@ -510,22 +634,21 @@ variable DEAD-FD
    r DRAIN
    OUT$ s" passed" T$=
    pid WAIT 0 T= ;
+[then]
+HB-TARGET-WINDOWS? [if]
+: TEST-CHECK-FD ( -- ) ;
+: TEST-WITH-CALLER ( -- ) ;
+: TEST-PASS-FD ( -- ) ;
+[then]
 
 HB-TARGET-WINDOWS? [if]
 \ ping.exe -n 30 runs past it, so only a kill ends the child within the wait.
 10000 constant KILLED-MS
 22 constant EINVAL
 
-: PING$ ( -- str )
-   s" SystemRoot" GETENV SCRIPT!
-   s" \System32\ping.exe" {: tail:str :}
-   tail STR:DATA SCRIPT-BYTES SCRIPT-LEN @ + tail STR:LEN BYTE-COPY
-   tail STR:LEN SCRIPT-LEN +!
-   SCRIPT$ ;
-
 : TEST-DETACHED-KILL ( -- )
    s" KILL-TREE ends a DETACHED child, which WAIT then reaps" T-LABEL
-   PING$ PROCESS:NEW
+   s" ping.exe" SYS$ PROCESS:NEW
    s" -n" PROCESS:ARG s" 30" PROCESS:ARG s" 127.0.0.1" PROCESS:ARG
    PROCESS:DETACHED
    PROCESS:SPAWN {: pid :}

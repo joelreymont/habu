@@ -161,11 +161,32 @@ variable ACC
    s" every process the pool reported is gone within 5 s of its death"
    POOL-DEATH ;
 
+\ A child that runs 30 s.
+HB-TARGET-WINDOWS? 0= [if]
+: SLEEPER ( -- PROCESS:request )
+   s" /bin/sleep" PROCESS:NEW s" 30" PROCESS:ARG ;
+[then]
+HB-TARGET-WINDOWS? [if]
+PATH-CAP BUFFER: PING-BUF
+variable PING-U
+
+: PING+ ( str -- ) {: s:str :}
+   s STR:DATA PING-BUF PING-U @ + s STR:LEN BYTE-COPY
+   s STR:LEN PING-U +! ;
+
+\ ping.exe waits a second between its 31 echoes.
+: SLEEPER ( -- PROCESS:request )
+   0 PING-U !
+   s" SystemRoot" GETENV PING+  s" \System32\ping.exe" PING+
+   PING-BUF PING-U @ >str PROCESS:NEW
+   s" -n" PROCESS:ARG s" 31" PROCESS:ARG s" 127.0.0.1" PROCESS:ARG ;
+[then]
+
 \ 2
 : TEST-STOP ( -- )
    s" REAPER-STOP kills a REAPED child still running" T-LABEL
    PROCESS:REAPER-START {: rp :}
-   s" /bin/sleep" PROCESS:NEW s" 30" PROCESS:ARG
+   SLEEPER
    rp PROCESS:REAPED PROCESS:SPAWN {: c:pid :}
    rp PROCESS:REAPER-STOP
    c ENDED-RC 137 T= ;
@@ -230,6 +251,7 @@ variable ACC
    s" a program that starts no reaper links no REAPER-ENTRY" T-LABEL
    MAP n >str s" REAPER-ENTRY" STR:CONTAINS? TFALSE ;
 
+HB-TARGET-WINDOWS? 0= [if]
 : CASES ( -- )
    BUILD
    TEST-POOL-DEATH
@@ -238,6 +260,15 @@ variable ACC
    TEST-POOL-DEATH-STOPPED
    TEST-NO-LEADER
    TEST-NO-REAPER ;
+[then]
+\ Windows has no process groups or signals, and the fixture runs /bin/sh, ps
+\ and /bin/sleep: the pool-death, killed-reaper and no-leader cases are off.
+HB-TARGET-WINDOWS? [if]
+: CASES ( -- )
+   s" process-reaper" GT-START
+   TEST-STOP
+   TEST-NO-REAPER ;
+[then]
 
 public
 
