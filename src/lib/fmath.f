@@ -3,8 +3,9 @@
 \ fdlibm's kernels and its three-piece pi/2 reduction, and ACOS is fdlibm's arc
 \ cosine; FLN uses an atanh series and FPOW is exp(exponent * ln(base)): an
 \ approximation, not a correctly rounded libm.
-\ ATAN2 is correctly rounded, its fast stages CORE-MATH's cr_atan2. With a the
-\ larger and b the smaller of |x| and |y|, and t0 = j/64 nearest b/a,
+\ ATAN2 and TAN are correctly rounded, their fast paths CORE-MATH's cr_atan2
+\ and cr_tan. For ATAN2, with a the larger and b the smaller of |x| and |y|,
+\ and t0 = j/64 nearest b/a,
 \ atan(b/a) = atan t0 + atan((b - t0 a)/(a + t0 b)): a table of atan t0
 \ as a high and a low part, plus the quadrant's 0, pi/2 or pi, is summed
 \ with an odd polynomial of the reduced ratio in double-double. When the
@@ -56,14 +57,37 @@
 \    ends agree, every value between them, phi included, rounds alike.
 \ 4. As f grows, L and U close in on phi, which lies a positive distance
 \    from every rounding boundary, so some pass agrees.
+\ TAN's fast path reduces |x|/(2 pi) modulo 1/4, folded at 1/8, to
+\ R = i/2^11 + h + l, by a double-double 1/(2 pi) up to 0x1.921fb54442d17p+2 and
+\ by 1280 bits of it above, and divides sin 2 pi R by cos 2 pi R, or the
+\ reverse, each from the table point i/2^11 and short polynomials in
+\ double-double. tan.c's comments and tan.sage bound the quotient's relative
+\ error by 2^-65.864 unless i = 0 and h < 2^-37; the answer stands when both
+\ ends of that bound round alike. tan x rounds to x up to
+\ |x| = 0x1.d12ed0af1a27ep-27: there x^3/3 + 2x^5/15 + ... is still below half
+\ an ulp of x, and at the next double it is not. Any other x goes to passes at
+\ g = 128, 256, 512 ... over big naturals of G = g + 64 + max(0, e + 53)
+\ fraction bits, |x| = m 2^e, m < 2^53.
+\ At G fraction bits, 4/pi lies between 2^(2G) over pi/4's upper bound rounded
+\ down and over its lower one rounded up. z = 4|x|/pi gives the octant
+\ n = floor z and the angle t = frac(z) pi/4, or (1 - frac z) pi/4 for an odd
+\ n; tan |x| is tan t, 1/tan t, -1/tan t or -tan t for n = 0, 1, 2 or 3
+\ modulo 4. Horner sums of sin t/t and cos t from tails in [0, 1], alternating
+\ with falling terms as t^2 < 1, and a quotient by long division give tan t.
+\ Bounds round outward as in ATAN2's loop, and its steps 2 to 4 hold with
+\ tan |x| for phi: x is a nonzero rational, so z is no integer, its ends come
+\ to share n and t's lower bound to pass 0, and tan x is transcendental
+\ (Lindemann-Weierstrass). No rounding boundary lies inside a unit of 2^-G:
+\ |tan x| > 2^-60 there (tan x > x below 1, and CORE-MATH's tan.wc gives its
+\ least value above).
 \ FMOD divides on integers, as C libraries do: |x| = m * 2^(e-1075) with bit
 \ 52 of m set, a subnormal normalised to e < 1. Once per exponent step from
 \ x's down to y's, x's significand subtracts y's when it holds it, then
 \ doubles; what stays is the exact remainder, on y's exponent.
-\ Errors: E-DOMAIN, E-OUTPUT, and E-MEM-MAP from ATAN2. Sampled accuracy:
+\ Errors: E-DOMAIN, E-OUTPUT, and E-MEM-MAP from ATAN2 and TAN. Sampled accuracy:
 \ FLN-ACC. Error bounds: BOUND-INPUTS.
 \ STORAGE CLASS. CALLER-OWNED: pure functions over stack values; no module
-\ state. TASK-LOCAL: ATAN2's work buffers, through MEM:WITH-BYTES.
+\ state. TASK-LOCAL: ATAN2's and TAN's work buffers, through MEM:WITH-BYTES.
 
 require src/lib/error.f
 require src/lib/ieee754.f
@@ -651,8 +675,8 @@ $3FE921FB54442D18 , $3C81A62633145C07 ,
    k 2 and 0<> if hi fnegate lo fnegate exit then
    hi lo ;
 
-\ a + b as s + t exactly, round to nearest, when a = 0 or |a| >= |b|
-\ (Dekker); every call in this file meets that.
+\ a + b as s + t exactly, round to nearest, when a = 0 or a's exponent is at
+\ least b's (Dekker); ATAN2's calls meet that, and TAN's are tan.c's.
 : FAST-TWO-SUM ( r r -- r r ) {: a:r b:r :}
    a b f+ {: s:r :}  s  b s a f- f- ;
 
@@ -780,8 +804,8 @@ $3FE921FB54442D18 , $3C81A62633145C07 ,
 : SLOT ( ^u8 n -- ^n ) {: work:^ idx:n :}
    work  work PREC SLOT-LIMBS BIGNUM:BYTES idx * 1 cells +  + CELL-VIEW ;
 
-\ Lower and upper bounds of w, w^2, a Horner sum, a product or quotient, pi/4
-\ and phi.
+\ Lower and upper bounds in pairs: ATAN2 keeps w, w^2, a Horner sum, a product
+\ or quotient, pi/4 and phi in them.
 : W-LO ( ^u8 -- ^n ) 0 SLOT ;
 : W-HI ( ^u8 -- ^n ) 1 SLOT ;
 : U-LO ( ^u8 -- ^n ) 2 SLOT ;
@@ -936,7 +960,8 @@ $3FE921FB54442D18 , $3C81A62633145C07 ,
    work T-HI work R-LO BIGNUM:DIFF  work T-LO work R-HI BIGNUM:DIFF ;
 
 \ The double nearest just above R-LO, and whether just below R-HI rounds to it.
-\ No boundary lies in a unit: 126 bits or more, g > 1075 for a subnormal phi.
+\ No boundary lies in a unit: for ATAN2, 126 bits or more, g > 1075 for a
+\ subnormal phi.
 : ENDS ( ^u8 -- n bool ) {: work:^ :}
    1 work T-LO BIGNUM:SET  work T-LO work R-HI BIGNUM:DIFF
    work PREC true work R-LO BIGNUM:ROUND-F64 {: lo:n :}
@@ -987,6 +1012,620 @@ public
    then
    x f0= if y-neg if PIO2-HI fnegate exit then PIO2-HI exit then
    y x ATAN2-FINITE ;
+
+private
+
+\ CORE-MATH's cr_tan (src/binary64/tan/tan.c), its fast path.
+\
+\ tan.c: Copyright (c) 2022-2025 Paul Zimmermann and Tom Hubrecht
+\ This file is part of the CORE-MATH project
+\ (https://core-math.gitlabpages.inria.fr/).
+\
+\ Permission is hereby granted, free of charge, to any person obtaining a copy
+\ of this software and associated documentation files (the "Software"), to deal
+\ in the Software without restriction, including without limitation the rights
+\ to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+\ copies of the Software, and to permit persons to whom the Software is
+\ furnished to do so, subject to the following conditions:
+\
+\ The above copyright notice and this permission notice shall be included in
+\ all copies or substantial portions of the Software.
+\
+\ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+\ IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+\ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+\ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+\ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+\ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+\ SOFTWARE.
+
+\ |x| <= 0x1.d12ed0af1a27ep-27: tan x rounds to x.
+$3E4D12ED0AF1A27E constant TAN-TINY-BITS
+
+\ 1/(2 pi) rounded down to 1280 bits, the high word first.
+create INV-2PI-TABLE
+$28BE60DB9391054A , $7F09D5F47D4D3770 , $36D8A5664F10E410 , $7F9458EAF7AEF158 ,
+$6DC91B8E909374B8 , $01924BBA82746487 , $3F877AC72C4A69CF , $BA208D7D4BAED121 ,
+$3A671C09AD17DF90 , $4E64758E60D4CE7D , $272117E2EF7E4A0E , $C7FE25FFF7816603 ,
+$FBCBC462D6829B47 , $DB4D9FB3C9F2C26D , $D3D18FD9A797FA8B , $5D49EEB1FAF97C5E ,
+$CF41CE7DE294A4BA , $9AFED7EC47E35742 , $1580CC11BF1EDAEA , $FC33EF0826BD0D87 ,
+
+: INV-2PI ( n -- n ) cells INV-2PI-TABLE + {: p:^n :} p @ ;
+
+\ For i = 0..255, the point x = i/2^11 + d, then sin 2 pi x and cos 2 pi x to
+\ 68 bits: d, sine, cosine.
+create SC-TABLE
+$0000000000000000 , $0000000000000000 , $3FF0000000000000 ,
+$BDCC0F6C00000000 , $3F6921F892B900FE , $3FEFFFF621623FA0 ,
+$BDC9C7935E000000 , $3F7921F0EA27CE01 , $3FEFFFD8858ECA2E ,
+$BDDD14D1AC000000 , $3F82D96AF779B0BB , $3FEFFFA72C986392 ,
+$BDEDBA8F6A800000 , $3F8921D1CE2D0A1C , $3FEFFF62169DDDAA ,
+$3DFA6B7CDF000000 , $3F8F6A29BDB73770 , $3FEFFF0943C02419 ,
+$3DEB49618D000000 , $3F92D936D1506F3D , $3FEFFE9CB44829C0 ,
+$BDC398D6FC000000 , $3F95FD4D1E21DE6D , $3FEFFE1C687174B1 ,
+$BE0E9E9A8C800000 , $3F99215597791E0A , $3FEFFD886097AFCF ,
+$BDF34E844C000000 , $3F9C454F2E9480C7 , $3FEFFCE09CE95933 ,
+$BDF989A8A4000000 , $3F9F693709B94F92 , $3FEFFC251DFBAC0C ,
+$3E104A9B99000000 , $3FA146860E69A571 , $3FEFFB55E40A5C43 ,
+$BDB56947C0000000 , $3FA2D865748774AD , $3FEFFA72EFFF95D1 ,
+$BDCC348768000000 , $3FA46A396D34121A , $3FEFF97C420A8451 ,
+$3DF9E80552000000 , $3FA5FC00E6E4C65C , $3FEFF871DACD8761 ,
+$3DD3F11D74000000 , $3FA78DBAA97099EB , $3FEFF753BB18AF95 ,
+$3DEC039AF4000000 , $3FA91F65FC0ABC0A , $3FEFF621E370CA7A ,
+$3DC53E1F80000000 , $3FAAB101BF74AC2E , $3FEFF4DC54B00181 ,
+$3E2114A649000000 , $3FAC428D7DE920E9 , $3FEFF3830F2E9043 ,
+$3E0ADF0EF4000000 , $3FADD40723A3CDFB , $3FEFF21614B9D9AD ,
+$BE1D21F591800000 , $3FAF656E1E9E59CD , $3FEFF09565E83D77 ,
+$BE14F54D70800000 , $3FB07B612D6BE078 , $3FEFEF0102C634E3 ,
+$BE11EFEC9A000000 , $3FB1440118BA7BD0 , $3FEFED58ECF342DA ,
+$3E2CC17BA8800000 , $3FB20C96CF0A7EED , $3FEFEB9D24646FA6 ,
+$3DE121DBE4000000 , $3FB2D5209628EDF0 , $3FEFE9CDACF99CFF ,
+$BDD9ECF610000000 , $3FB39D9F103BF7F7 , $3FEFE7EA854E6B08 ,
+$BE004EDE8E000000 , $3FB466116C629E5C , $3FEFE5F3AF4EE201 ,
+$BE01821CEC000000 , $3FB52E773C9920C7 , $3FEFE3E92C0E4108 ,
+$3E0CDEC726000000 , $3FB5F6D02131F0B2 , $3FEFE1CAFC7F1A24 ,
+$BE0EDECE4D000000 , $3FB6BF1B2653648C , $3FEFDF99233C230C ,
+$BE02AA4D1C000000 , $3FB787585BC45F0F , $3FEFDD53A01D11D9 ,
+$3DFD461592000000 , $3FB84F871E32CF68 , $3FEFDAFA74F16482 ,
+$3E2F0CBD72800000 , $3FB917A71D3D2956 , $3FEFD88DA29F302E ,
+$BE15832470000000 , $3FB9DFB6C9865B06 , $3FEFD60D2E14A6B1 ,
+$BE12E81BF4000000 , $3FBAA7B706BFDBBA , $3FEFD3791484FF50 ,
+$BE31394141800000 , $3FBB6FA680A05C27 , $3FEFD0D15A4B8471 ,
+$3E171098FF000000 , $3FBC3785EBA12B42 , $3FEFCE15FCEDDCCF ,
+$BDFC3519E8000000 , $3FBCFF53302F0590 , $3FEFCB4703B969E1 ,
+$3E42F522A5000000 , $3FBDC70FB84AF16E , $3FEFC8646987FC1D ,
+$BDEAE9BED8000000 , $3FBE8EB7F8A589E2 , $3FEFC56E3B91CA3A ,
+$3E1F8868B2000000 , $3FBF564E87D2330F , $3FEFC264701F9A09 ,
+$BE2B07985F800000 , $3FC00EE8835051F4 , $3FEFBF47105F7439 ,
+$3E1CBDAA94000000 , $3FC072A05E1D4D8E , $3FEFBC16172A9E36 ,
+$3E337C5B90800000 , $3FC0D64DF9619F0D , $3FEFB8D18B635327 ,
+$BE3068B5FC800000 , $3FC139F09BC617F5 , $3FEFB5797351DA85 ,
+$BE28EA6681800000 , $3FC19D8919FA4EC8 , $3FEFB20DC7DA8AFF ,
+$3E36278CEB800000 , $3FC2011719D50B87 , $3FEFAE8E8BD4427F ,
+$BE2096DF84000000 , $3FC264993433763A , $3FEFAAFBCBFCA356 ,
+$3E29B2534F000000 , $3FC2C810967BBF70 , $3FEFA7557D8D987E ,
+$3DD215B4E0000000 , $3FC32B7BFA25C91B , $3FEFA39BAC71954B ,
+$BE194DB891000000 , $3FC38EDB9D29B39D , $3FEF9FCE56700A6D ,
+$3E27727F7B800000 , $3FC3F22F7C3CCE3A , $3FEF9BED7B8C8D8C ,
+$BE20CB3303800000 , $3FC45576971DD530 , $3FEF97F925D53C83 ,
+$BE09071106000000 , $3FC4B8B175C71E22 , $3FEF93F14FEB8022 ,
+$3E262741E7800000 , $3FC51BDFA7EA30D5 , $3FEF8FD5FE3EFAC8 ,
+$3E3F8E16D0C00000 , $3FC57F00E80E6E12 , $3FEF8BA733A1CEB1 ,
+$BE076ACBCA000000 , $3FC5E2143B7BC1C2 , $3FEF8764FAD5E9BF ,
+$BE10A0F73A000000 , $3FC6451A76411746 , $3FEF830F4AD232D8 ,
+$3E3CA11D1BC00000 , $3FC6A8135D7BD143 , $3FEF7EA625EB5AF7 ,
+$BE202F2362800000 , $3FC70AFD74071191 , $3FEF7A299D3F182A ,
+$3E2B34DCB8000000 , $3FC76DDA08544B5C , $3FEF7599A1AC7ECD ,
+$3DF161FF40000000 , $3FC7D0A7BF2D4ABA , $3FEF70F64322DA74 ,
+$BE0C49B8B4000000 , $3FC83366DDB3DE23 , $3FEF6C3F7E7C2707 ,
+$3E221DA851000000 , $3FC8961743B14290 , $3FEF6775552A6BA2 ,
+$3E1AC63EDA000000 , $3FC8F8B851098588 , $3FEF6297CEF0CDD6 ,
+$3E427EF489C00000 , $3FC95B4A5B9F2CEB , $3FEF5DA6E7820551 ,
+$3E1AE89370000000 , $3FC9BDCC07900146 , $3FEF58A2B0689C82 ,
+$3E2EB48C7E000000 , $3FCA203E4A4F950E , $3FEF538B1D392049 ,
+$BE2BFD282F000000 , $3FCA829FFAAD0D79 , $3FEF4E603D51F1AA ,
+$3E27CCF638000000 , $3FCAE4F1FA80E1B5 , $3FEF492204C5EF9E ,
+$BE32435C57800000 , $3FCB4732B72EBC86 , $3FEF43D0890E1E72 ,
+$3E10293FEC000000 , $3FCBA9634155F866 , $3FEF3E6BBB6C2EA4 ,
+$BE27BB1F92000000 , $3FCC0B82461F65E0 , $3FEF38F3AE6F9AFC ,
+$3E227AAEBC000000 , $3FCC6D906FAACF65 , $3FEF3368589E17A2 ,
+$BE42E2BCD5000000 , $3FCCCF8C3F74A6C9 , $3FEF2DC9CFB5FA74 ,
+$BE16F070AC000000 , $3FCD31773BA218A8 , $3FEF2817FD4D045B ,
+$3E2469ADFC000000 , $3FCD935004779E57 , $3FEF2252F59C122D ,
+$3DF4F51C18000000 , $3FCDF5164301377A , $3FEF1C7ABDEAA3EF ,
+$3E278E44DA000000 , $3FCE56CA4202807C , $3FEF168F51C5D5D5 ,
+$3DF49BB5F8000000 , $3FCEB86B4A1B7E9B , $3FEF1090BC4B6800 ,
+$BE367BA541000000 , $3FCF19F9369D5E93 , $3FEF0A7EFFDC937F ,
+$3E2C0CAB95000000 , $3FCF7B74AB7219D2 , $3FEF045A1219E594 ,
+$BE12B77E32000000 , $3FCFDCDC0CA3288D , $3FEEFE220CF5C751 ,
+$BDEE0D8CB0000000 , $3FD01F18054C8362 , $3FEEF7D6E54C347D ,
+$BE2ECD5B9C000000 , $3FD04FB7F6D35D68 , $3FEEF178A6F9A987 ,
+$3E2EB24DE5000000 , $3FD0804E1D369FF2 , $3FEEEB074934FDF0 ,
+$3E14A897C4000000 , $3FD0B0D9D7B0D042 , $3FEEE482E14BCDE0 ,
+$3E1336C376000000 , $3FD0E15B555E7BEC , $3FEEDDEB6908CA8C ,
+$BE03952D90000000 , $3FD111D25EFD48B8 , $3FEED740E7EB8DD6 ,
+$3E0FC2A5D4000000 , $3FD1423EF5C7E1BD , $3FEED0835DC24E89 ,
+$3E2A88ED37000000 , $3FD172A0EB8361DA , $3FEEC9B2D0EC8288 ,
+$BE48CA4CB9400000 , $3FD1A2F7B10B6D70 , $3FEEC2CF55D6117C ,
+$3E40144524000000 , $3FD1D3446FD0CD3F , $3FEEBBD8C1D62F96 ,
+$BE3ABF810C000000 , $3FD203855B85F89A , $3FEEB4CF57454132 ,
+$3E35D4C5D5800000 , $3FD233BBCCA40561 , $3FEEADB2E40746CA ,
+$BE2A1B0C58000000 , $3FD263E685B1D714 , $3FEEA68396D87754 ,
+$BE277C8DAC000000 , $3FD294061D2EB611 , $3FEE9F41597393C8 ,
+$3E1915540E000000 , $3FD2C41A580014CF , $3FEE97EC348FB87F ,
+$BE3ABB6D9B000000 , $3FD2F422B2D0990C , $3FEE90843C55B996 ,
+$BE3B8EE5D5800000 , $3FD3241F8CEA2836 , $3FEE890962268C49 ,
+$BE31CD2982800000 , $3FD35410A8396266 , $3FEE817BAF85C094 ,
+$BDFE216AF0000000 , $3FD383F5E08283E2 , $3FEE79DB2A188B0A ,
+$BE024AFC30000000 , $3FD3B3CEF6993C0B , $3FEE7227DBF82004 ,
+$BE0AA1657C000000 , $3FD3E39BE4767224 , $3FEE6A61C62D5274 ,
+$BE1C5B65FA000000 , $3FD4135C898485BB , $3FEE6288EE07FEA5 ,
+$3DF23E8978000000 , $3FD44310DE3C284B , $3FEE5A9D54BBD26C ,
+$BE22B1D77A000000 , $3FD472B8976D498D , $3FEE529F06CB187D ,
+$BE0DAAA348000000 , $3FD4A253CB97EFD1 , $3FEE4A8E007231A2 ,
+$BE3322F570800000 , $3FD4D1E2260C3422 , $3FEE426A500F6E33 ,
+$3E264758E8000000 , $3FD50163ECA0B337 , $3FEE3A33E996B722 ,
+$3E31248627800000 , $3FD530D89A17E007 , $3FEE31EAE3FB917B ,
+$BE46C3416CC00000 , $3FD5603FCF8CD8A3 , $3FEE298F502A579B ,
+$3E2AB481FF000000 , $3FD58F9A896AA209 , $3FEE2121016E14FC ,
+$BE26EB838B000000 , $3FD5BEE77AAF890B , $3FEE18A032EB4DF5 ,
+$BDFD159B80000000 , $3FD5EE2734EFEEF5 , $3FEE100CCAA6BD78 ,
+$BDDA42E4A0000000 , $3FD61D595BEDEABC , $3FEE0766D944915E ,
+$BE143D0DC0000000 , $3FD64C7DD5CC0CD1 , $3FEDFEAE63903034 ,
+$BE48C7BDB7000000 , $3FD67B9453CA2122 , $3FEDF5E378482EAE ,
+$3E11C0EAD6000000 , $3FD6AA9D844C980A , $3FEDED05F6A23A52 ,
+$3E07D52600000000 , $3FD6D99867E90D92 , $3FEDE4160E97B2E2 ,
+$3E3924E036800000 , $3FD7088555D3C816 , $3FEDDB13AFB14E37 ,
+$BE174B7C3E000000 , $3FD73763C09FBA09 , $3FEDD1FEF5335416 ,
+$BE17943AD0000000 , $3FD766340685C982 , $3FEDC8D7CCF2567A ,
+$3E279DD614000000 , $3FD794F5F7522B88 , $3FEDBF9E402AA5C3 ,
+$3E17B64F32000000 , $3FD7C3A939C32D81 , $3FEDB652607E0DB1 ,
+$BE32BEA5CE800000 , $3FD7F24DB825141C , $3FEDACF43268B5B0 ,
+$3E1733C024000000 , $3FD820E3B8BF15A0 , $3FEDA383A7AED887 ,
+$BE4EAC0FC9400000 , $3FD84F6A51D077B3 , $3FED9A00EFD84537 ,
+$3E4ACA3733800000 , $3FD87DE2F4704F98 , $3FED906BBF17F4DA ,
+$BE1910C4F0000000 , $3FD8AC4B7DC0D986 , $3FED86C4862B5D6E ,
+$BE033BB860000000 , $3FD8DAA52B4DC041 , $3FED7D0B0374A559 ,
+$BE469E1507000000 , $3FD908EF408AD220 , $3FED733F5E71C3BC ,
+$3E4CFFACF0800000 , $3FD9372AB7784D36 , $3FED696161D786C9 ,
+$BE58629D9F000000 , $3FD965552B0849AB , $3FED5F7190EEAE23 ,
+$3E14150000000000 , $3FD99371687C64F3 , $3FED556F5155D9DD ,
+$BE4BD37AAD800000 , $3FD9C17CF40715CB , $3FED4B5B2CAF8386 ,
+$3E5D02CDE7000000 , $3FD9EF79EA4D995D , $3FED4134AC5EB246 ,
+$BE110547AC000000 , $3FDA1D653D9ADF5E , $3FED36FC7D291602 ,
+$BE401A1A22800000 , $3FDA4B40F9C0120B , $3FED2CB22B45236B ,
+$3E23CE2BAC000000 , $3FDA790CE2056B9A , $3FED2255C3AE11A5 ,
+$BDFCCB4A60000000 , $3FDAA6C828DB4EA8 , $3FED17E774D4E3E2 ,
+$3E25DB4B00000000 , $3FDAD47321F29847 , $3FED0D672BC0B122 ,
+$3E232F6A6E000000 , $3FDB020D7A285E23 , $3FED02D4FB84D334 ,
+$3E5CF8E39BC00000 , $3FDB2F97C27F7494 , $3FECF830C2248C5E ,
+$3E18927BB0000000 , $3FDB5D10129A750A , $3FECED7AF22CB105 ,
+$BE33DEC3C1000000 , $3FDB8A77F8D0BBC5 , $3FECE2B32E50D6CD ,
+$BE326BA536000000 , $3FDBB7CF08F0290D , $3FECD7D98FCF3B1E ,
+$3E223C568E000000 , $3FDBE51524E3AA53 , $3FECCCEE1DA3D56E ,
+$BE2F3B3AF0000000 , $3FDC1249C1F5F2F6 , $3FECC1F0F95E1E24 ,
+$BE31286A47000000 , $3FDC3F6D2EF7054B , $3FECB6E20FF37E81 ,
+$3E2641214E000000 , $3FDC6C7F594003D9 , $3FECABC165BF1B60 ,
+$3E40CDA7C9000000 , $3FDC997FF2BFFCCB , $3FECA08F0DEE434C ,
+$BE35557AC9000000 , $3FDCC66E7B42E8F1 , $3FEC954B28BCA62E ,
+$3E3555EB62000000 , $3FDCF34BCCC567A1 , $3FEC89F57F6E20F3 ,
+$BE34E0E361000000 , $3FDD2016CBB5E39A , $3FEC7E8E59999E1F ,
+$3E2446DA1E000000 , $3FDD4CD039D0ED05 , $3FEC731585F970EB ,
+$3E2103D328000000 , $3FDD797767638DEC , $3FEC678B3174AFE1 ,
+$3E35814D60000000 , $3FDDA60C7AE9DC22 , $3FEC5BEF522BE6FB ,
+$BE25E2321E000000 , $3FDDD28F054CBB3F , $3FEC5042052C8C42 ,
+$BE2A259FFE000000 , $3FDDFEFF54854631 , $3FEC44833611BC7D ,
+$BE04F28D80000000 , $3FDE2B5D34665B35 , $3FEC38B2F278EA7E ,
+$BDBDE57100000000 , $3FDE57A86D137F20 , $3FEC2CD1493D05C2 ,
+$3E2E0D8D14000000 , $3FDE83E0FFB7BFB4 , $3FEC20DE3A08EA07 ,
+$BE312A858E000000 , $3FDEB0067E48BAF4 , $3FEC14D9E2BD511E ,
+$3E49A17403000000 , $3FDEDC19997A4431 , $3FEC08C413089B2E ,
+$3E268C8636000000 , $3FDF0819163D1BC0 , $3FEBFC9D21568F32 ,
+$3E24CC5EB8000000 , $3FDF3405A482E11D , $3FEBF064DD580FC9 ,
+$BE4FCE7CD8000000 , $3FDF5FDE8F3F11D4 , $3FEBE41B798F6B97 ,
+$BE2AF81690000000 , $3FDF8BA4C98A9816 , $3FEBD7C0B1A7F14B ,
+$3DE6E39E20000000 , $3FDFB7575D1EA750 , $3FEBCB54CAC5DDE5 ,
+$3E330F9256000000 , $3FDFE2F665DCD168 , $3FEBBED7BD1E17B0 ,
+$3E0626DE20000000 , $3FE00740CA0D5FBB , $3FEBB2499F9FE7A3 ,
+$3E15CC7030000000 , $3FE01CFC8AFEEA0E , $3FEBA5AA650DD495 ,
+$BDF6191E60000000 , $3FE032AE54FE4057 , $3FEB98FA2065A5E6 ,
+$BE06B14850000000 , $3FE0485624C328C8 , $3FEB8C38D39737BC ,
+$BE211FBC3A000000 , $3FE05DF3E66A716D , $3FEB7F668A580FD0 ,
+$BE40ECA7F0000000 , $3FE07387825589EC , $3FEB728352C44517 ,
+$BE68073BC9E00000 , $3FE089109EF1284D , $3FEB658F630112ED ,
+$BE49DCF0AD000000 , $3FE09E9051603E29 , $3FEB588A13AB750F ,
+$BE206EA9F0000000 , $3FE0B405820E78E7 , $3FEB4B740D3CC07B ,
+$BE136A8D0C000000 , $3FE0C9704A1EA4E5 , $3FEB3E4D40F5524D ,
+$3E163D1F30000000 , $3FE0DED0BC01A533 , $3FEB3115A3A628AF ,
+$3E5F3181F1400000 , $3FE0F4270E4787BF , $3FEB23CD1314C779 ,
+$BE2F269B78000000 , $3FE109723E75C5CF , $3FEB167430CFEBDB ,
+$3E41D84DC0800000 , $3FE11EB36BC9DB52 , $3FEB090A4915EE88 ,
+$BE408E6006800000 , $3FE133E9BA0061D8 , $3FEAFB8FE69A6527 ,
+$3E4CDA72AB000000 , $3FE14915D557A7C9 , $3FEAEE049BC0AEE0 ,
+$BE1F32F950000000 , $3FE15E36DFB6BB55 , $3FEAE068F6991699 ,
+$3E3138092D000000 , $3FE1734D6F34D7F0 , $3FEAD2BC96C1E1F5 ,
+$3E56B382DD400000 , $3FE188595AE376A5 , $3FEAC4FF962BDB6D ,
+$BE3F12FAFA000000 , $3FE19D59F592A587 , $3FEAB7326685EB57 ,
+$BE32909E5A000000 , $3FE1B2500AED7AC6 , $3FEAA954823CF815 ,
+$BE6D66A897800000 , $3FE1C73AA0150CF9 , $3FEA9B668FB0503F ,
+$3E4311EA86000000 , $3FE1DC1B7DB74DB1 , $3FEA8D675D9C6CC8 ,
+$BE041C02B8000000 , $3FE1F0F08A1A06A4 , $3FEA7F5853BB4309 ,
+$BE5CA1F4ED000000 , $3FE205BA57211271 , $3FEA71391146958F ,
+$BE3910CE77000000 , $3FE21A7988F8326B , $3FEA63092626202F ,
+$3E62BFADBEE00000 , $3FE22F2DC71AFAB6 , $3FEA54C8CD9FD0D9 ,
+$BE45F1C02A800000 , $3FE243D5DF4AFB93 , $3FEA4678DBBE5E73 ,
+$BE1DB12B90000000 , $3FE2587347F493A4 , $3FEA38184DB0DF23 ,
+$BE17B29E00000000 , $3FE26D05490F2F61 , $3FEA29A7A2F40B49 ,
+$BE2B3DDCA4000000 , $3FE2818BE6930629 , $3FEA1B26D8F070D7 ,
+$3E2E112744000000 , $3FE2960730FF2BCD , $3FEA0C95E3DF5E0E ,
+$BE35269766000000 , $3FE2AA76DAFCBBF4 , $3FE9FDF4FAE1DF6F ,
+$BE309777E1000000 , $3FE2BEDB1B6B4E15 , $3FE9EF43F6CBE162 ,
+$3E3AE2051F000000 , $3FE2D333E4617F25 , $3FE9E082E148680E ,
+$BE436F6CED800000 , $3FE2E780CB47180E , $3FE9D1B207F383C3 ,
+$BE323FDC6B000000 , $3FE2FBC23FBA2F44 , $3FE9C2D1197130A7 ,
+$3DEBC540E0000000 , $3FE30FF7FD6D967D , $3FE9B3E0478B961B ,
+$BE3CFB4ED7000000 , $3FE32421DA0BF0E9 , $3FE9A4DFB1C89326 ,
+$3E555802AEC00000 , $3FE3384042A92B1D , $3FE995CF06920D11 ,
+$3E360719E4000000 , $3FE34C52608E3A92 , $3FE986AEE6D6837E ,
+$BE1CBF2E48000000 , $3FE36058AC8863B6 , $3FE9777EF832C986 ,
+$3E49061C32000000 , $3FE374533AB707D0 , $3FE9683F2AD7E2EC ,
+$BE4DA84DFE000000 , $3FE3884160F9488F , $3FE958F000FDD50A ,
+$3E292E8A74000000 , $3FE39C23EBA6B22A , $3FE94990DD9CEE51 ,
+$BE2BFF5D9A000000 , $3FE3AFFA20756BDD , $3FE93A225056084A ,
+$3DB4C46200000000 , $3FE3C3C4498E98EB , $3FE92AA41FBB951C ,
+$BE3E4613E9000000 , $3FE3D782261DFF62 , $3FE91B167E92D706 ,
+$3E10EB2964000000 , $3FE3EB33ED579BBE , $3FE90B794146043C ,
+$BE260ABEC2000000 , $3FE3FED94C834D8A , $3FE8FBCCA9583479 ,
+$3E46954977000000 , $3FE4127281DDAC03 , $3FE8EC1085083553 ,
+$3E2A16FEC2000000 , $3FE425FF1F841235 , $3FE8DC452CA328D3 ,
+$BE427BCDD3000000 , $3FE4397F44AA44F2 , $3FE8CC6A8771E165 ,
+$BE360DDED4000000 , $3FE44CF317A563DB , $3FE8BC8076122736 ,
+$BE59A8F405C00000 , $3FE4605A2B02D705 , $3FE8AC875232F3EF ,
+$3E432777DC000000 , $3FE473B532BC5A67 , $3FE89C7E8713120C ,
+$BE51418A7B000000 , $3FE4870306CA20E2 , $3FE88C670A0EA774 ,
+$BE3FED182E000000 , $3FE49A44886B5340 , $3FE87C401FDF05E5 ,
+$3E486144D8000000 , $3FE4AD796EA1410C , $3FE86C0A04DBACC5 ,
+$3DE1BC2E60000000 , $3FE4C0A14640D2AF , $3FE85BC51AA114C2 ,
+$BE3F53D2FE000000 , $3FE4D3BC5AAA8CD5 , $3FE84B7121B30A13 ,
+$BE12E100A0000000 , $3FE4E6CAB91556BE , $3FE83B0E0E6B6CCC ,
+$BE2FA58C62000000 , $3FE4F9CC1C69FDDE , $3FE82A9C1C1AB463 ,
+$3DEBB491E0000000 , $3FE50CC09FDCBD92 , $3FE81A1B3342F858 ,
+$3E3A115410000000 , $3FE51FA82C3AA029 , $3FE8098B67EA8509 ,
+$3E4AB0A5D3000000 , $3FE53282B20B96B6 , $3FE7F8ECC7919530 ,
+$BE3CBA0438000000 , $3FE5454FE43A7D7C , $3FE7E83F96AF78A0 ,
+$BE20DD83A4000000 , $3FE5581033A81573 , $3FE7D783712E20EC ,
+$BE3E9A8299000000 , $3FE56AC33FBB8253 , $3FE7C6B8ACF90FA6 ,
+$3E2225C4AA000000 , $3FE57D6939D4B513 , $3FE7B5DF1DA18065 ,
+$BE482E66E0000000 , $3FE59001B9E64D79 , $3FE7A4F72157CFDF ,
+$3E551A6A35400000 , $3FE5A28D5B36D597 , $3FE794002A7C9023 ,
+$3E513917F4000000 , $3FE5B50B4E10BEC1 , $3FE782FAF6DC7BA2 ,
+$3E149310CC000000 , $3FE5C77BC15AB4EF , $3FE771E75C43942E ,
+$3E124D493C000000 , $3FE5D9DEE9DE49DB , $3FE760C529BC17B0 ,
+$BE504638F7000000 , $3FE5EC347044E0F4 , $3FE74F94B0AF9720 ,
+$BE23F41B28000000 , $3FE5FE7CB834600C , $3FE73E55936A5160 ,
+$BE1A5F6F5C000000 , $3FE610B7515D1562 , $3FE72D083B8214EB ,
+$3E319FB2E0000000 , $3FE622E459EAFBC1 , $3FE71BAC8C7B0592 ,
+$BE356D2C2B000000 , $3FE6350396FE4E62 , $3FE70A42BEC51665 ,
+$BE33C156C2000000 , $3FE64715385BED93 , $3FE6F8CAA4969708 ,
+$BE2F23E576000000 , $3FE659191D2FD57F , $3FE6E7445D74F711 ,
+$3E11E4BE38000000 , $3FE66B0F41D484C4 , $3FE6D5AFECD4938D ,
+$BE4397CC8D800000 , $3FE67CF76EAC73DF , $3FE6C40D89625F63 ,
+$BE3202F686000000 , $3FE68ED1E0990551 , $3FE6B25CF728C350 ,
+
+: SC-ROW ( n -- r r r ) 3 * cells SC-TABLE + {: p:^n :}
+   p @ TRIG-BITS  p cell+ @ TRIG-BITS  p 2 cells + @ TRIG-BITS ;
+
+\ The full 128-bit product of two 64-bit naturals, low word first.
+: WIDE-MUL ( n n -- n n )
+   {: a:n b:n :}
+   a $FFFFFFFF and {: a0:n :}  a 32 rshift {: a1:n :}
+   b $FFFFFFFF and {: b0:n :}  b 32 rshift {: b1:n :}
+   a0 b0 * {: p00:n :}  a0 b1 * {: p01:n :}  a1 b0 * {: p10:n :}
+   p00 32 rshift  p01 $FFFFFFFF and +  p10 $FFFFFFFF and + {: mid:n :}
+   p00 $FFFFFFFF and  mid 32 lshift or
+   a1 b1 *  p01 32 rshift +  p10 32 rshift +  mid 32 rshift + ;
+
+\ The carry out of s = a + b: 1 when s, unsigned, is below a.
+: SUM-CARRY ( n n -- n )
+   {: s:n a:n :}
+   s $8000000000000000 xor  a $8000000000000000 xor  < bool>n negate ;
+
+\ ( m i -- c0 c1 c2 ): the low 192 bits, c0 lowest, of m (T[i] 2^128 + T[i+1]
+\ 2^64 + T[i+2]) + floor(m T[i+3]/2^64); T[i] is INV-2PI-TABLE's word i, T[-1] 0.
+: WIDE-SUM ( n n -- n n n )
+   {: m:n i:n :}
+   m i 3 + INV-2PI WIDE-MUL nip {: vh:n :}
+   m i 2 + INV-2PI WIDE-MUL {: ul:n uh:n :}
+   ul vh + {: c0:n :}
+   uh  c0 ul SUM-CARRY + {: c1a:n :}
+   m i 1+ INV-2PI WIDE-MUL {: wl:n wh:n :}
+   c1a wl + {: c1:n :}
+   wh  c1 wl SUM-CARRY + {: c2:n :}
+   i 0< if c0 c1 c2 exit then
+   c0 c1  m i INV-2PI * c2 + ;
+
+\ ( x -- c1 c0 ): frac(x/(2 pi)) 2^128 truncated, for x above 2 pi.
+: WIDE-FRACTION ( r -- n n )
+   {: x:r :}
+   x SPLIT {: m:n e:n :}
+   e 1074 <= if -1 1075 e - else e 1075 - 64 / dup 64 * 1139 + e - then
+   {: i:n sh:n :}
+   m i WIDE-SUM {: c0:n c1:n c2:n :}
+   sh 64 = if c2 c1 exit then
+   c2 64 sh - lshift  c1 sh rshift or
+   c1 64 sh - lshift  c0 sh rshift or ;
+
+: ZEROS-STEP ( n n n -- n n )
+   {: v:n z:n k:n :}
+   v 64 k - rshift 0= if v k lshift z k + exit then
+   v z ;
+
+\ The leading zero bits of a nonzero cell.
+: LEADING-ZEROS ( n -- n )
+   0 32 ZEROS-STEP 16 ZEROS-STEP 8 ZEROS-STEP 4 ZEROS-STEP 2 ZEROS-STEP
+   1 ZEROS-STEP nip ;
+
+\ c's leading 53 bits as a double, truncated, where c's top bit weighs
+\ 2^(f - 1076).
+: TRUNC-DOUBLE ( n n -- r )
+   {: c:n f:n :}
+   c 0= if 0.0 exit then
+   c LEADING-ZEROS {: g:n :}
+   f 53 - g - 52 lshift  c g lshift 1 lshift 12 rshift  or TRIG-BITS ;
+
+\ ( c1 c0 -- h l ): c1 2^-64 + c0 2^-128 as a double-double, truncated.
+: SET-DD ( n n -- r r )
+   {: c1:n c0:n :}
+   c1 0<> if
+      c1 LEADING-ZEROS {: e:n :}
+      e 0<> if c1 e lshift  c0 64 e - rshift or else c1 then {: d1:n :}
+      c0 e lshift {: d0:n :}
+      $3FE e - {: f:n :}
+      f 52 lshift  d1 1 lshift 12 rshift  or TRIG-BITS
+      d1 53 lshift  d0 11 rshift  or  f TRUNC-DOUBLE exit
+   then
+   c0 0= if 0.0 0.0 exit then
+   c0 LEADING-ZEROS {: e:n :}
+   $3FE 64 - e - {: f:n :}
+   e 63 = if 0 else c0 e 1+ lshift then {: d:n :}
+   f 52 lshift  d 12 rshift  or TRIG-BITS
+   d 52 lshift  f TRUNC-DOUBLE ;
+
+\ x/(2 pi) modulo 1, |x| above 0x1.d12ed0af1a27ep-27, as h + l: 1/(2 pi) as a
+\ double-double up to 0x1.921fb54442d17p+2, the table's words above.
+: FRACTION-HL ( r -- r r )
+   {: x:r :}
+   x $401921FB54442D17 TRIG-BITS f> if x WIDE-FRACTION SET-DD exit then
+   $3FC45F306DC9C883 TRIG-BITS {: ch:r :}
+   ch x f* {: h:r :}
+   h  $BC66B01EC5417056 TRIG-BITS x  ch x h fnegate fma  fma ;
+
+\ ( x -- h l i ): x/(2 pi) modulo 1 = i/2^11 + h + l, 0 <= h < 2^-11.
+: REDUCE-FAST ( r -- r r n )
+   {: x:r :}
+   x FRACTION-HL {: h:r l:r :}
+   h 2048.0 f* f>s {: i:n :}
+   i s>f  $BF40000000000000 TRIG-BITS  h fma  l  i ;
+
+\ a (bh + bl) as h + l, its error below ulp(l).
+: S-MUL ( r r r -- r r )
+   {: a:r bh:r bl:r :}
+   a bh f* {: h:r :}
+   h  a bl  a bh h fnegate fma  fma ;
+
+\ (ah + al)(bh + bl) - al bl as h + l.
+: D-MUL ( r r r r -- r r )
+   {: ah:r al:r bh:r bl:r :}
+   ah bh f* {: h:r :}
+   h  ah bl  al bh  ah bh h fnegate fma  fma  fma ;
+
+\ (bh + bl)/(ah + al) as h + l, Karp-Markstein's correction of bh/ah.
+: DD-DIV ( r r r r -- r r )
+   {: bh:r bl:r ah:r al:r :}
+   1.0 ah f/ {: y:r :}
+   bh y f* {: h:r :}
+   h  y  ah h fnegate bh fma  al h fnegate bl fma  f+  f* ;
+
+\ sin 2 pi x and cos 2 pi x for x = xh + xl, -2^-24 < x < 2^-11 + 2^-24, from
+\ u = x^2.
+: SIN-FAST ( r r r r -- r r )
+   {: xh:r xl:r uh:r ul:r :}
+   $C05331554CA19669 TRIG-BITS uh $405466BC678D8D63 TRIG-BITS fma
+   uh $C044ABBCE625BE53 TRIG-BITS fma  uh ul S-MUL {: h0:r l0:r :}
+   $401921FB54442D18 TRIG-BITS h0 FAST-TWO-SUM {: h:r t:r :}
+   h  l0 $3CB1A62645446203 TRIG-BITS t f+ f+  xh xl D-MUL ;
+
+: COS-FAST ( r r -- r r )
+   {: uh:r ul:r :}
+   $C0555A5C590F9E6A TRIG-BITS uh $40503C1F080AD892 TRIG-BITS fma
+   uh $C033BD3CC9BE45DE TRIG-BITS fma  uh ul S-MUL {: h0:r l0:r :}
+   1.0 h0 FAST-TWO-SUM {: h:r t:r :}
+   h  l0 $BB2923015C000000 TRIG-BITS t f+ f+ ;
+
+\ a (ah + al) + b (bh + bl) as h + l.
+: MIXED-SUM ( r r r r r r -- r r )
+   {: a:r ah:r al:r b:r bh:r bl:r :}
+   a ah al S-MUL {: p:r pl:r :}
+   b bh bl S-MUL {: q:r ql:r :}
+   p q FAST-TWO-SUM {: h:r t:r :}
+   h  t pl ql f+ f+ ;
+
+\ ( h l i cot -- h l ): tan 2 pi R, or its reciprocal for cot, at
+\ R = i/2^11 + h + l: sin 2 pi R and cos 2 pi R from row i and the polynomials.
+: TAN-KERNEL ( r r n bool -- r r )
+   {: h0:r l0:r i:n cot:bool :}
+   i SC-ROW {: d:r s0:r c0:r :}
+   h0 d f-  l0 FAST-TWO-SUM {: h:r l:r :}
+   h h f* {: uh:r :}
+   h h f+  l  h h uh fnegate fma  fma {: ul:r :}
+   h l uh ul SIN-FAST {: sh:r sl:r :}
+   uh ul COS-FAST {: ch:r cl:r :}
+   s0 ch cl c0 sh sl MIXED-SUM {: h1:r l1:r :}
+   c0 ch cl s0 fnegate sh sl MIXED-SUM {: h2:r l2:r :}
+   cot if h2 l2 h1 l1 else h1 l1 h2 l2 then DD-DIV ;
+
+\ ( h l i -- h l i reflected ): R past 1/8 taken as 1/4 - R.
+: TAN-REFLECT ( r r n -- r r n bool )
+   {: h:r l:r i:n :}
+   i $100 and 0= if h l i false exit then
+   $3F40000000000000 TRIG-BITS h f-  l fnegate  $1FF i -  true ;
+
+\ ( x -- r bool ): the fast path's answer, and whether both ends of its error
+\ bound, |x| above 0x1.d12ed0af1a27ep-27, round alike.
+: TAN-FAST ( r -- r bool )
+   {: x:r :}
+   x fabs REDUCE-FAST {: h0:r l0:r i0:n :}
+   i0 9 rshift 1 and 1 = {: half:bool :}
+   h0 l0 i0 $1FF and TAN-REFLECT {: h:r l:r i:n reflected:bool :}
+   i 0= h $3DA0000000000000 TRIG-BITS f< and if 0.0 false exit then
+   h l i half reflected xor TAN-KERNEL {: th:r tl:r :}
+   half x f0< xor if th fnegate tl fnegate else th tl then {: sh:r sl:r :}
+   sh $3BD1A00000000000 TRIG-BITS f* {: err:r :}
+   sh sl err f- f+ {: lb:r :}  sh sl err f+ f+ {: ub:r :}
+   ub  lb ub f= ;
+
+\ 4/pi into W-LO and W-HI, from P-LO and P-HI at the same fraction bits.
+: FOUR-BY-PI ( ^u8 -- )
+   {: work:^ :}
+   1 work T-LO BIGNUM:SET  work PREC 2 * work T-LO BIGNUM:SHL
+   work T-LO work T-HI COPY
+   work T-LO work P-HI work W-LO work H-LO BIGNUM:DIVIDE drop
+   work T-HI work P-LO work W-HI work H-HI BIGNUM:DIVIDE
+   if 1 work W-HI BIGNUM:ADD then ;
+
+\ z = 4|x|/pi into H-LO and H-HI, |x| = m 2^e: m times W's ends, scaled.
+: OCTANT-Z ( r ^u8 -- )
+   {: x:r work:^ :}
+   x SPLIT 1075 - {: e:n :}  work U-LO BIGNUM:SET
+   work U-LO work W-LO work H-LO BIGNUM:PRODUCT
+   work U-LO work W-HI work H-HI BIGNUM:PRODUCT
+   e 0< 0= if e work H-LO BIGNUM:SHL  e work H-HI BIGNUM:SHL exit then
+   e negate work H-LO BIGNUM:SHR drop
+   e negate work H-HI BIGNUM:SHR if 1 work H-HI BIGNUM:ADD then ;
+
+\ floor z's low cell from one end, the end left holding frac z.
+: OCTANT-END ( ^n ^n n -- n )
+   {: z:^ t:^ g:n :}
+   z t COPY  g t BIGNUM:SHR drop  t BIGNUM:CELL
+   g t BIGNUM:SHL  t z BIGNUM:DIFF ;
+
+\ The octant n = floor z, and whether both ends of z share it: they lie less
+\ than 2^63 apart.
+: OCTANT-SPLIT ( ^u8 -- n bool )
+   {: work:^ :}
+   work H-LO work T-LO work PREC OCTANT-END {: lo:n :}
+   work H-HI work T-HI work PREC OCTANT-END {: hi:n :}
+   lo  lo hi = ;
+
+\ dst = 2^g - t.
+: ONE-LESS ( ^n ^n n -- )
+   {: t:^ dst:^ g:n :}
+   1 dst BIGNUM:SET  g dst BIGNUM:SHL  t dst BIGNUM:DIFF ;
+
+\ The angle into W-LO and W-HI: frac z pi/4 for an even octant, else
+\ (1 - frac z) pi/4.
+: OCTANT-ANGLE ( ^u8 n -- )
+   {: work:^ n:n :}
+   n 1 and 0<> if
+      work H-HI work T-LO work PREC ONE-LESS
+      work H-LO work T-HI work PREC ONE-LESS
+      work T-LO work H-LO COPY  work T-HI work H-HI COPY
+   then
+   work H-LO work P-LO work W-LO work PREC TIMES-DOWN
+   work H-HI work P-HI work W-HI work PREC TIMES-UP ;
+
+\ Horner's [lo, hi] = 1 - u [lo, hi]/(a b), each end from the other's.
+: SERIES-STEP ( ^u8 ^n ^n n n -- )
+   {: work:^ lo:^ hi:^ a:n b:n :}
+   work U-HI hi work T-HI work PREC TIMES-UP
+   a work T-HI DIV-UP  b work T-HI DIV-UP
+   work U-LO lo work T-LO work PREC TIMES-DOWN
+   a work T-LO BIGNUM:DIV drop  b work T-LO BIGNUM:DIV drop
+   work T-HI lo work PREC ONE-LESS
+   work T-LO hi work PREC ONE-LESS ;
+
+\ Terms enough that the tail's [0, 1] shrinks below 2^-g: u < 1, and each
+\ step divides by 2 at least, then by 12.
+: SERIES-TERMS ( ^u8 -- n ) PREC 3 / 2 + ;
+
+\ sin t/t = 1 - u/(2 3) (1 - u/(4 5) (...)), from the tail's [0, 1], into
+\ H-LO and H-HI.
+: SINE-SERIES ( ^u8 -- )
+   {: work:^ :}
+   0 work H-LO BIGNUM:SET  1 work H-HI BIGNUM:SET
+   work PREC work H-HI BIGNUM:SHL
+   work SERIES-TERMS {: n:n :}
+   n 0 ?do
+      n 1- i - 2 * {: k:n :}
+      work work H-LO work H-HI k 2 + k 3 + SERIES-STEP
+   loop ;
+
+\ cos t = 1 - u/(1 2) (1 - u/(3 4) (...)) into H-LO and H-HI.
+: COSINE-SERIES ( ^u8 -- )
+   {: work:^ :}
+   0 work H-LO BIGNUM:SET  1 work H-HI BIGNUM:SET
+   work PREC work H-HI BIGNUM:SHL
+   work SERIES-TERMS {: n:n :}
+   n 0 ?do
+      n 1- i - 2 * {: k:n :}
+      work work H-LO work H-HI k 1+ k 2 + SERIES-STEP
+   loop ;
+
+\ ( work num-lo num-hi den-lo den-hi -- n bool ): ENDS of the quotient's
+\ bounds, R-LO rounded down from num-lo/den-hi, R-HI up from num-hi/den-lo.
+: QUOTIENT-ENDS ( ^u8 ^n ^n ^n ^n -- n bool )
+   {: work:^ nlo:^ nhi:^ dlo:^ dhi:^ :}
+   dlo BIGNUM:BITS 0= if 0 false exit then
+   work PREC nlo BIGNUM:SHL  work PREC nhi BIGNUM:SHL
+   nlo dhi work R-LO work W-LO BIGNUM:DIVIDE drop
+   nhi dlo work R-HI work W-HI BIGNUM:DIVIDE
+   if 1 work R-HI BIGNUM:ADD then
+   work ENDS ;
+
+\ ( x g work len -- bits agreed ): one pass at g fraction bits.
+: TAN-PASS ( r n ^u8 NUM:alloc-byte-len -- n bool )
+   drop {: x:r g:n work:^ :}
+   g work SLOTS-INIT
+   work PI-QUARTER  work FOUR-BY-PI  x work OCTANT-Z
+   work OCTANT-SPLIT {: n:n same:bool :}
+   same 0= if 0 false exit then
+   work n OCTANT-ANGLE  work SQUARES
+   work SINE-SERIES
+   work W-LO work H-LO work P-LO work PREC TIMES-DOWN
+   work W-HI work H-HI work P-HI work PREC TIMES-UP
+   work COSINE-SERIES
+   n 1+ 2 and 0= if
+      work work P-LO work P-HI work H-LO work H-HI QUOTIENT-ENDS
+   else
+      work work H-LO work H-HI work P-LO work P-HI QUOTIENT-ENDS
+   then {: bits:n agreed:bool :}
+   n 2 and 0<>  x f0<  xor if bits $8000000000000000 or else bits then
+   agreed ;
+
+\ One pass at g bits over g + 64 + max(0, e + 53) fraction bits, |x| = m 2^e.
+: TAN-AT ( r n -- r bool )
+   {: x:r g:n :}
+   x SPLIT nip 1022 - 0 max g + 64 + {: big:n :}
+   x big  big SCRATCH-BYTES MEM:BYTES-ALLOC-LEN [: TAN-PASS ;] MEM:WITH-BYTES
+   {: bits:n agreed:bool :}
+   bits IEEE754:BITS>F64 agreed ;
+
+\ Passes at g = 128, 256, 512 ... bits until both ends agree: the correctly
+\ rounded tan of x, |x| above 0x1.d12ed0af1a27ep-27, by the header's argument.
+: TAN-SLOW ( r -- r )
+   {: x:r :}
+   128 begin x over TAN-AT 0= while drop 2 * repeat nip ;
+
+public
+
+\ The tangent of x radians, correctly rounded; tan(+-0) = +-0. A NaN or
+\ infinite argument throws E-DOMAIN.
+: TAN ( r -- r )
+   {: x:r :}
+   x FINITE? 0= if E-DOMAIN throw then
+   x ABS-BITS TAN-TINY-BITS <= if x exit then
+   x TAN-FAST if exit then drop
+   x TAN-SLOW ;
 
 \ x * 2^n, exact whenever the result is a normal number or an exact subnormal;
 \ a result in the subnormal range rounds once in the final step. Overflow throws
