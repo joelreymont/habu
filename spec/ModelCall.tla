@@ -15,9 +15,13 @@
 (* come between any two.                                                   *)
 EXTENDS Naturals
 
-CONSTANTS Calls, MaxChunks, MaxStarts, MaxRests, Paced, HoldKinds
+CONSTANTS Calls, MaxChunks, MaxStarts, MaxRests, Paced, HoldKinds, EndWaits
 
 ASSUME Paced \subseteq Calls /\ HoldKinds \subseteq {"new", "tier", "rest"}
+
+(* EndWaits: the owner may wait for a started call's transfer to end       *)
+(* (EndWait), which costs states; a run with it FALSE never waits so.      *)
+ASSUME EndWaits \in BOOLEAN
 
 (* Tiered is the calls whose sends may end E-TIER, which TIER-RESEND!      *)
 (* sends again: every call, unless a run's configuration sets this         *)
@@ -148,12 +152,13 @@ Accounts == {"receive", "settle", "sense", "resent"}
 (* resuming; account, ACCOUNT of a recorded send, then the                 *)
 (* step its kind names (Accounts). serve: SERVE's RECEIVE-STARTED goes on  *)
 (* to receive the call's read, which a REARM or a resend's ARM answered at *)
-(* once.                                                                   *)
+(* once. endwait: the owner waits for the call's transfer to end           *)
+(* (EndWait).                                                              *)
 Moves == {"landcut", "resent", "sense", "publish", "begun", "cut",
           "standard"}
 Places == {<<"free">>, <<"parked">>, <<"halting">>, <<"unwinding">>,
            <<"finally">>, <<"ended">>}
-          \cup ({"await", "serve"} \X Calls)
+          \cup ({"await", "serve", "endwait"} \X Calls)
           \cup ({"dispatch"} \X Calls \X Froms \X Kinds)
           \cup (Moves \X Calls \X Froms)
           \cup ({"abandon", "cleanup"} \X Calls \X Takers)
@@ -529,7 +534,8 @@ Start(c) ==
 (* reply's end and length are chosen here; then POST's ARM. The loop may   *)
 (* run the whole transfer between the two, an end with nothing held, so    *)
 (* the record ARM finds is chosen here too: claimed, and the read waits,   *)
-(* or done, and ArmFor answers it at once, with no wake.                   *)
+(* or done, and ArmFor answers it at once. The spec leaves out the wake    *)
+(* that end's SETTLE posted: a hint more only returns a park at once.      *)
 Claim(c) ==
     /\ transport' = [transport EXCEPT ![c] = TRUE]
     /\ rest' = [rest EXCEPT ![c] = "reading"]
@@ -821,6 +827,38 @@ Resume ==
           /\ UNCHANGED hints
     /\ opc' = <<"free">>
     /\ quiet' = [c \in Calls |-> FALSE]
+    /\ UNCHANGED <<lc, rest, cancelled, stopped, transport, span, starts,
+                   halted, deferred, unwound, rec, req, left, held, ends,
+                   wroteFreed, wokeEnded, rule, tier, tierOut, resend, due,
+                   seen, begunIn, charged>>
+
+(* The owner waits for a started call's transfer to end before it lands    *)
+(* the call, as src/lib/net/model-test.f's DURATION-AT-END does with       *)
+(* begin h CURL:ENDED? 0= while TASK:WAIT repeat on the call's transport:  *)
+(* CURL:ENDED? answers whether the record is done, and never waits or      *)
+(* takes. No read of the call waits and the body left fits in the hold,    *)
+(* so the end comes with no read. On a done record the loop never waits.   *)
+EndWait(c) ==
+    /\ Free
+    /\ EndWaits
+    /\ lc[c] = "started"
+    /\ rec[c] = "running"
+    /\ req[c] /= "waiting"
+    /\ (left[c] = 0 /\ ~held[c]) \/ ends[c] /= "ok"
+    /\ opc' = <<"endwait", c>>
+    /\ UNCHANGED <<lc, rest, cancelled, stopped, transport, span, starts,
+                   hints, halted, deferred, unwound, rec, req, left, held,
+                   ends, wroteFreed, wokeEnded, rule, tier, tierOut, resend,
+                   due, seen, quiet, begunIn, charged>>
+
+(* One turn of that loop: TASK:WAIT takes one hint, then CURL:ENDED?.      *)
+(* The owner has SERVEd no call since.                                     *)
+EndWaitStep(c) ==
+    /\ opc = <<"endwait", c>>
+    /\ hints > 0
+    /\ hints' = hints - 1
+    /\ opc' = IF rec[c] = "done" THEN <<"free">> ELSE opc
+    /\ quiet' = [d \in Calls |-> FALSE]
     /\ UNCHANGED <<lc, rest, cancelled, stopped, transport, span, starts,
                    halted, deferred, unwound, rec, req, left, held, ends,
                    wroteFreed, wokeEnded, rule, tier, tierOut, resend, due,
@@ -1355,27 +1393,26 @@ Deliver(c) ==
                    opc, halted, deferred, unwound, rec, left, ends, rule, tier,
                    tierOut, resend, due, seen, quiet, begunIn, charged>>
 
-(* STREAM-FINISH, then SETTLE: a streamed record is not woken here. *)
+(* STREAM-FINISH, then SETTLE, which wakes the owner.                      *)
 Finish(c) ==
     /\ rec[c] = "running"
     /\ (left[c] = 0 /\ ~held[c]) \/ ends[c] /= "ok"
     /\ rec' = [rec EXCEPT ![c] = "done"]
+    /\ Wake
     /\ UNCHANGED <<lc, rest, cancelled, stopped, transport, span, starts,
-                   opc, hints, halted, deferred, unwound, req, left, held,
-                   ends, wroteFreed, wokeEnded, rule, tier, tierOut, resend,
-                   due, seen, quiet, begunIn, charged>>
+                   opc, halted, deferred, unwound, req, left, held, ends,
+                   wroteFreed, rule, tier, tierOut, resend, due, seen, quiet,
+                   begunIn, charged>>
 
 (* CANCEL-RUN: FAIL-RUN drops what is held, then SETTLE-FAILED answers a  *)
-(* waiting request.                                                        *)
+(* waiting request, and SETTLE wakes the owner.                            *)
 CancelRun(c) ==
     /\ rec[c] = "cancel"
     /\ held' = [held EXCEPT ![c] = FALSE]
     /\ rec' = [rec EXCEPT ![c] = "done"]
     /\ ends' = [ends EXCEPT ![c] = "fail"]
-    /\ IF req[c] = "waiting"
-       THEN /\ req' = [req EXCEPT ![c] = "failed"]
-            /\ Wake
-       ELSE UNCHANGED <<req, hints, wokeEnded>>
+    /\ req' = [req EXCEPT ![c] = IF @ = "waiting" THEN "failed" ELSE @]
+    /\ Wake
     /\ UNCHANGED <<lc, rest, cancelled, stopped, transport, span, starts,
                    opc, halted, deferred, unwound, left, wroteFreed, rule,
                    tier, tierOut, resend, due, seen, quiet, begunIn, charged>>
@@ -1412,7 +1449,7 @@ OwnerStep ==
           \/ AbandonStep(c) \/ CleanupStep(c) \/ PutDone(c) \/ PutCut(c)
           \/ TierStandard(c)
           \/ Close(c) \/ RestServe(c) \/ RestAwait(c) \/ HoldServe(c)
-          \/ HoldAwait(c)
+          \/ HoldAwait(c) \/ EndWait(c) \/ EndWaitStep(c)
     \/ WaitAny \/ Resume \/ Quit \/ HaltEnter \/ HaltStep \/ UnwindStep
     \/ FinallyStep
 
@@ -1443,6 +1480,7 @@ Fairness ==
           /\ WF_vars(LeaveRun(c))
           /\ WF_vars(RestServe(c)) /\ WF_vars(RestAwait(c))
           /\ WF_vars(HoldServe(c)) /\ WF_vars(HoldAwait(c))
+          /\ WF_vars(EndWaitStep(c))
     /\ WF_vars(WaitAny) /\ WF_vars(Resume) /\ WF_vars(HaltEnter)
     /\ WF_vars(HaltStep) /\ WF_vars(UnwindStep) /\ WF_vars(FinallyStep)
 
@@ -1576,4 +1614,8 @@ OwnerEndUncharged ==
 RecordsFreed == (opc = <<"ended">>) ~> (\A c \in Calls : rec[c] = "none")
 
 OwnerEnds == halted ~> (opc = <<"ended">>)
+
+(* The transfer's end wakes an owner waiting for it. *)
+EndWaitEnds ==
+    \A c \in Calls : opc = <<"endwait", c>> ~> opc /= <<"endwait", c>>
 =============================================================================

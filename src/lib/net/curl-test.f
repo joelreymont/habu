@@ -2982,6 +2982,29 @@ TASK:MIN-STACK TASK:TASK DONE-TASK
    subject CURL:CLEANUP ;
 
 
+\ The first chunk lies untaken when the peer sends the rest and closes, so
+\ only the loop's wake at the end ends the second wait.
+: CASE-STREAM-END-WAKE ( -- )
+   s" a stream's owner is woken at its end with a chunk untaken" T-LABEL
+   0 STREAM-ACK atomic! 0 STREAM-DONE atomic! 0 STREAM-READ !
+   PATH-STREAM$ GET-READY {: subject:CURL:handle :}
+   subject CURL:STREAM-START EXPECT-OK
+   subject STREAM-CHUNK STREAM-CAP >LEN CURL:NEXT-ARM
+   begin subject CURL:NEXT-READY? 0= while TASK:WAIT repeat
+   subject CURL:ENDED? TFALSE
+   1 STREAM-ACK atomic!
+   begin subject CURL:ENDED? 0= while TASK:WAIT repeat
+   subject CURL:NEXT-TAKE
+   MATCH CURL:chunk-result
+      chunk OF swap CURL:HTTP-STATUS>N 200 T= STREAM-APPEND ENDOF
+      response OF CURL:HTTP-STATUS>N 0 T= ENDOF
+      failed OF CURL:CODE>N 0 T= ENDOF
+   ;MATCH
+   subject STREAM-REMAINING
+   STREAM-READ @ STREAM-U T=
+   subject CURL:CLEANUP ;
+
+
 : AWAIT-STREAM-REJECTED ( -- )
    OWNER-HANDLE @ CURL:AWAIT DROP-FETCH ;
 
@@ -4166,6 +4189,7 @@ TIGHT-FILL
    CASE-STREAM-TIMEOUT-RESTART
    CASE-VECTORS
    CASE-STREAM-HELD
+   CASE-STREAM-END-WAKE
    CASE-STREAM-MODES
    CASE-STREAM-HTTP-ERROR
    CASE-STREAM-FAILURES
@@ -4215,7 +4239,7 @@ TIGHT-FILL
    SERVER-BAD @ 0 T=
    SERVER-ERRNO @ 0 T=
    SERVER-HITS atomic@
-   149 MANY-N MANY-ROUNDS * + CEILING-HITS @ + T= ;
+   150 MANY-N MANY-ROUNDS * + CEILING-HITS @ + T= ;
 
 
 : NET-TESTS? ( -- bool )

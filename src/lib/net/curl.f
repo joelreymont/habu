@@ -1400,22 +1400,18 @@ CALLBACK: STREAM-WRITE ( ^u8 n n n -- n ) 0 FALLBACK ;CALLBACK
 
 
 \ The state store is the barrier: every field above is written before it, and
-\ AWAIT reads them after its wait.
+\ the owner, woken after it in either mode, reads them after its wait.
 : SETTLE ( n -- ) {: idx:n :}
    STATE-DONE idx REC-STATE!
-   idx REC-MODE@ MODE-WHOLE = if idx REC-OWNER@ TASK:WAKE then ;
+   idx REC-OWNER@ TASK:WAKE ;
 
 
 \ Failure paths that drop an active stream have no later loop turn to deliver
 \ buffered bytes. Answer a read NEXT-ARM left waiting before waking its owner.
 : SETTLE-FAILED ( n -- ) {: idx:n :}
-   idx REC-MODE@ MODE-STREAM = if
-      idx REC R.REQUEST atomic@ REQUEST-WAITING = if
-         REQUEST-FAILED idx REC R.REQUEST atomic!
-         idx SETTLE
-         idx REC-OWNER@ TASK:WAKE
-         exit
-      then
+   idx REC-MODE@ MODE-STREAM =
+   idx REC R.REQUEST atomic@ REQUEST-WAITING = and if
+      REQUEST-FAILED idx REC R.REQUEST atomic!
    then
    idx SETTLE ;
 
@@ -2086,6 +2082,13 @@ public
    idx REC R.REQUEST atomic@ {: request:n :}
    request REQUEST-NONE = if E-STATE throw then
    request REQUEST-WAITING <> ;
+
+
+\ Answers whether this task's transfer on the handle has ended, its result
+\ untaken; it never waits or takes. No such transfer in flight: E-STATE.
+: ENDED? ( handle -- bool )
+   {: subject:handle :}
+   subject HANDLE-CELL OWNED-INDEX REC-STATE@ STATE-DONE = ;
 
 
 \ Takes the armed read's answer, waiting for it if it has none yet. A pending

@@ -378,13 +378,20 @@ charge is out only while its send is started and dispatched, its record live,
 IdleUncharged that an idle or closed call holds none, and OwnerEndUncharged
 that none is out once the owner has ended: MODEL's OWNER-END, one of the
 owner's AT-EXIT cleanups, gives back the charges of the calls it left started.
-The bounds are each call started once and resting at most once a start, the
+With EndWaits, the owner may wait in the place endwait for a started call's
+transfer to end, its record running, no read of it waiting and the body left
+fitting the hold, so the end comes with no read: src/lib/net/model-test.f's
+DURATION-AT-END waits so before it lands the call. Each turn of that loop
+takes a hint (TASK:WAIT) and then reads CURL:ENDED?, so the owner has SERVEd
+no call since. EndWaitEnds shows that the wait ends: SETTLE wakes the owner at
+the transfer's end. The bounds are each call started once and resting at most once a start, the
 first paced, and a reply of at most two chunks; with two calls, no chunk, rest
 or hold, only the first call's send ending E-TIER (Tiered) and neither's
 ending silent (Silent). The actions
 stand for these words: Start,
 Serve and Await for MODEL's START, SERVE and AWAIT, Close for CLOSE, Cancel
-and Stop for CANCEL and REQUEST-STOP; Dispatch for SEND-BEGUN's SEND-MACHINE
+and Stop for CANCEL and REQUEST-STOP; EndWait and EndWaitStep for the loop
+of TASK:WAIT and CURL:ENDED?; Dispatch for SEND-BEGUN's SEND-MACHINE
 (LOOK-UP, BUILD, PACE-SENSE, DISPATCH, START-LOCKED), or SEND-HELD's from
 DISPATCH, up to END-RUN, after START's BEGIN-CALL,
 TIER-STANDARD's RESEND-LOCKED or RESEND's RESUME-LOCKED, and, for a cut send
@@ -419,8 +426,8 @@ finally; and the owner's park and its counted hints for TASK's WAIT and WAKE.
 Check it from the repository root with its three configurations:
 
 - `ModelCall.cfg` checks one call whole, its new and tier sends free to be held
-  and resting once, with every invariant and property: 1,479,770 distinct
-  states.
+  and resting once, its owner free to wait for its transfer's end, with every
+  invariant and property: 1,720,728 distinct states.
 - `ModelCall-two.cfg` checks what needs two calls: two calls whose replies have
   no chunk and which neither rest nor are held, the first's send free to end
   E-TIER and be sent again, the second sent once. It shows that one call's
@@ -433,13 +440,15 @@ Check it from the repository root with its three configurations:
   ChargeDispatched, IdleUncharged and OwnerEndUncharged, which hold at once
   with no call paced,
   and SilentEnds, which holds at once with neither ending silent:
-  6,516,170 distinct states. One rest more, for the first
+  8,796,950 distinct states. Its owner never waits for a transfer's end
+  (EndWaits): with that wait the run had found 3,081,714 distinct states in 16
+  minutes, its queue still growing. One rest more, for the first
   call, makes 26 million distinct states before any property is checked, too
   many to check them within spark's memory and half an hour. Two calls
   streaming, resting or held at once are checked by no run.
 - `ModelCall-rests.cfg` runs one call through two rests, which a resend that
-  rests again needs (NoSendAfterCancel), its rests' resends free to be held:
-  2,932,728 distinct states.
+  rests again needs (NoSendAfterCancel), its rests' resends free to be held and
+  its owner free to wait for its transfer's end: 3,460,796 distinct states.
 
 ```sh
 tlc -workers 4 -metadir /tmp/habu-tlc -config spec/ModelCall.cfg spec/ModelCall.tla
