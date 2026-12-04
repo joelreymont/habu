@@ -91,6 +91,9 @@ PATH-CAP BUFFER: OUT-E   variable OUT-E-U
 PATH-CAP BUFFER: OUT-L   variable OUT-L-U
 variable TMP-N                           \ TOOL-RUN's runs; run n's TMPDIR is tmp-<n> in L's directory
 PATH-CAP BUFFER: OUT-F   variable OUT-F-U    \ the fixture builds' out root, in L's directory
+\ The reference builds' out root, in L's directory: they share hb's objects, and each builds a
+\ fixture whose objects no earlier build wrote there.
+PATH-CAP BUFFER: OUT-R   variable OUT-R-U
 PATH-CAP BUFFER: NEST-DIR  variable NEST-DIR-U  \ U's or I's sources: L's directory's nested or same-name
 PATH-CAP BUFFER: NEST-PATH                      \ one of them
 PATH-CAP 2 * BUFFER: NEST-SRC  variable NEST-SRC-U  \ the text NEST-WRITE writes
@@ -141,6 +144,7 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
 : E$ ( -- str ) OUT-E OUT-E-U @ >str ;
 : L$ ( -- str ) OUT-L OUT-L-U @ >str ;
 : F$ ( -- str ) OUT-F OUT-F-U @ >str ;
+: R$ ( -- str ) OUT-R OUT-R-U @ >str ;
 
 : IN$ ( str str -- str ) {: out:str name:str :}
    out name JOINED FS:JOIN-PATH {: u:n :}
@@ -1518,8 +1522,7 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
    s" 8" WRITE-COPY-W
    s" CP2" WHICH!  s" main.f" s" prog-cp" F$ true OUT-RC BUILT? 0= if exit then
    s" prog-cp" s\" 9\n" s" the image prints X" NEST-RUN
-   s" cold" NEST-PATH$ FS:MAKE-DIR
-   s" CP3" WHICH!  s" main.f" s" prog-cp-cold" s" cold" NEST-PATH$ true OUT-RC BUILT? 0= if exit then
+   s" CP3" WHICH!  s" main.f" s" prog-cp-cold" R$ true OUT-RC BUILT? 0= if exit then
    s" the image has a cold build's bytes" LABEL  L$ s" prog-cp" L$ s" prog-cp-cold" SAME-FILE? TTRUE ;
 
 \ The address sequence's p.f, whose data is the text's cells.
@@ -1557,8 +1560,7 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
    s" the build links a.f" ADDR-A LINKED
    s" a.f's object holds N@'s address step" LABEL  ADDR-A N@-FIELD OBJECT-HOLDS? TTRUE
    s" prog-ad" s\" 7\n" s" the image prints N" NEST-RUN
-   s" cold" NEST-PATH$ FS:MAKE-DIR
-   s" AD3" WHICH!  s" main.f" s" prog-ad-cold" s" cold" NEST-PATH$ true OUT-RC BUILT? 0= if exit then
+   s" AD3" WHICH!  s" main.f" s" prog-ad-cold" R$ true OUT-RC BUILT? 0= if exit then
    s" the image has a cold build's bytes" LABEL  L$ s" prog-ad" L$ s" prog-ad-cold" SAME-FILE? TTRUE ;
 
 \ prog-n's inode and change time, seconds and nanoseconds.
@@ -1723,8 +1725,7 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
    s" prog-h" s\" 2\n\n" s" the program prints 2" NEST-RUN
    true WRITE-HB-S
    s" H2" WHICH!  L$ HB-UNDEFINED {: warm:n :}
-   s" cold" NEST-PATH$ FS:MAKE-DIR
-   s" H3" WHICH!  s" cold" NEST-PATH$ HB-UNDEFINED {: cold:n :}
+   s" H3" WHICH!  R$ HB-UNDEFINED {: cold:n :}
    s" the build exits as H2 does" LABEL  cold warm T=
    s\" : MAIN ( -- ) 1 . cr ;\n" WRITE-HB-MAIN
    s" H4" WHICH!  s" main.f" s" prog-h" NEST-BUILD 0= if exit then
@@ -2221,14 +2222,13 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
    s" " WRITE-MT-MAIN ;
 
 \ tools/hb-build.f's build of the nest's file main to L's prog-cold, in a fresh hb whose out
-\ root, the nest's out, is empty: the boundary under test is a build that reads no object.
+\ root is R's: the boundary under test is a build that reads no object of the nest's files.
 : NEST-COLD ( CMD:command str -- CMD:command bool ) {: main:str :}
-   s" out" NEST-PATH$ FS:MAKE-DIR
    CMD:RESET
    s" --load" CMD:ARG+  s" tools/hb-build.f" CMD:ARG+
    s" --" CMD:ARG+  main NEST-PATH$ CMD:ARG+
    s" -o" CMD:ARG+  L$ s" prog-cold" IN$ CMD:ARG+
-   s" HABU_OUT" s" out" NEST-PATH$ CMD:ENV+
+   s" HABU_OUT" R$ CMD:ENV+
    ENGINE-CANDIDATE:PATH$ PROCESS:WAIT-FOREVER CMD:RUN-OUTCOME
    PROCESS:ENDING>RC RC>N BUILT? ;
 
@@ -2710,8 +2710,7 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
    true WRITE-EAT
    s" BI2" WHICH!  s" main.f" NEST-PATH$ REPL-BUILD 0= if exit then
    s\" 42\n\n" s" the program prints the edited number" PRINTS-RUN
-   s" cold" NEST-PATH$ FS:MAKE-DIR
-   s" BI3" WHICH!  s" main.f" s" prog-bi-cold" s" cold" NEST-PATH$ true OUT-RC BUILT? 0= if exit then
+   s" BI3" WHICH!  s" main.f" s" prog-bi-cold" R$ true OUT-RC BUILT? 0= if exit then
    s" the program has a cold build's bytes" LABEL  L$ s" prog" L$ s" prog-bi-cold" SAME-FILE? TTRUE ;
 
 \ A directory of L's of that name, holding the cast sequence's a.f: package
@@ -2833,6 +2832,7 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
    s" habu-file-objects-l" FS:MKTEMP-DIR {: l:str :}
    l STR:DATA OUT-L l STR:LEN BYTE-COPY  l STR:LEN OUT-L-U !
    L$ s" out" OUT-F FS:JOIN-PATH OUT-F-U !
+   L$ s" ref" OUT-R FS:JOIN-PATH OUT-R-U !
    ['] CHECKS ['] REMOVE-L finally ;
 
 : WITH-E ( -- )
