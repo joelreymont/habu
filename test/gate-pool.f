@@ -55,6 +55,9 @@ require src/lib/fs.f
 require src/lib/fd.f
 require src/lib/spawn.f
 require src/lib/process-argv.f
+require src/lib/heap.f
+require src/lib/span.f
+require src/lib/vector.f
 
 5000 constant GT-HEARTBEAT-MS
 16 constant GT-POOL-MAX
@@ -67,9 +70,6 @@ $1000 constant GT-POOL-CHUNK-CAP
 32 constant GT-POOL-NUM-CAP
 10000 constant GT-POOL-GRACE-MS         \ a root that catches SIGTERM ends itself inside this (GT-POOL-ASK-END)
 16 constant GT-POOL-SOCK-TRIES          \ suffixes a taken socket directory moves through (GT-POOL-CHILD-SOCK!)
-\ Red rows: one per registered suite, so a complete run reports every red with
-\ its exit code and capture paths, and a row the table has no record of passed.
-TEST:ITEM-MAX constant GT-POOL-RED-MAX
 \ The bytes of each stream's tail a red row keeps.
 32768 constant GT-POOL-TAIL-CAP
 GT-POOL-MAX GT-POOL-TAIL-CAP * constant GT-POOL-OUT-BYTES
@@ -119,19 +119,26 @@ create GT-POOL-OUT-TOTALS GT-POOL-MAX cells allot
 create GT-POOL-ERR-TOTALS GT-POOL-MAX cells allot
 create GT-POOL-SEQS GT-POOL-MAX cells allot
 create GT-POOL-CPU-USEDS GT-POOL-MAX cells allot
-create GT-POOL-RED-LABELS GT-POOL-RED-MAX GT-FAIL-NAME-CAP * allot
-create GT-POOL-RED-LABEL-US GT-POOL-RED-MAX cells allot
-create GT-POOL-RED-EXITEDS GT-POOL-RED-MAX cells allot
-create GT-POOL-RED-CODES GT-POOL-RED-MAX cells allot
-create GT-POOL-RED-SEQS GT-POOL-RED-MAX cells allot
 create GT-POOL-RED-PATH-BUF PATH-CAP allot
 create GT-POOL-RED-DIR-BUF PATH-CAP allot
-create GT-POOL-RED-SCRATCH-CODES GT-POOL-RED-MAX cells allot
-create GT-POOL-RED-REAPER-FAULTS GT-POOL-RED-MAX cells allot
-create GT-POOL-RED-REAPER-EXITEDS GT-POOL-RED-MAX cells allot
-create GT-POOL-RED-REAPER-CODES GT-POOL-RED-MAX cells allot
-create GT-POOL-RED-MOVEDS GT-POOL-RED-MAX cells allot
-create GT-POOL-RED-RECORDEDS GT-POOL-RED-MAX cells allot
+
+\ A red row's report, copied from its slot as the slot retires, so a complete
+\ run reports every red with its exit code and capture paths.
+STRUCTURE gt-pool-red DERIVE addr
+   BUFFER label GT-FAIL-NAME-CAP
+   FIELD label-u n
+   FIELD exited bool
+   FIELD code n
+   FIELD seq n
+   FIELD scratch-code n
+   FIELD reaper-fault bool
+   FIELD reaper-exited bool
+   FIELD reaper-code n
+   FIELD moved n
+   FIELD recorded bool
+;STRUCTURE
+
+TYPED-VARIABLE GT-POOL-REDS ^VEC:vector<gt-pool-red> SCRATCH-ONLY
 
 TYPED-VARIABLE GT-POOL-OUT-BUFS-A ^u8
 TYPED-VARIABLE GT-POOL-ERR-BUFS-A ^u8
@@ -144,7 +151,6 @@ variable GT-POOL-NUM-U
 variable GT-POOL-NAME-U
 variable GT-POOL-WR
 variable GT-POOL-WR-OFF
-variable GT-POOL-RED-N
 variable GT-POOL-RED-PATH-U
 variable GT-POOL-FALLBACK-U
 variable GT-POOL-RED-DIR-U
@@ -152,11 +158,17 @@ variable GT-POOL-DEATH-RD
 variable GT-POOL-DEATH-WR
 variable GT-POOL-DEATH-MADE
 
+: GT-POOL-REDS-VEC ( -- ^VEC:vector<gt-pool-red> )
+   GT-POOL-REDS @ NULL-PTR = if
+      HEAP:ALLOCATOR 0 [type] gt-pool-red VEC:NEW GT-POOL-REDS !
+   then
+   GT-POOL-REDS @ ;
+
 : GT-POOL-RED# ( -- n )
-   GT-POOL-RED-N @ ;
+   GT-POOL-REDS-VEC VEC:COUNT ;
 
 : GT-POOL-RED-RESET ( -- )
-   0 GT-POOL-RED-N ! ;
+   GT-POOL-REDS-VEC 0 VEC:RESIZE ;
 
 : GT-POOL-OUT-BUFS@ ( -- ^u8 )
    GT-POOL-OUT-BUFS-A @ ;
@@ -1061,43 +1073,41 @@ variable GT-POOL-CPU-NS
    1 idx GT-POOL-DONE-PTR !
    GT-POOL-LIVE @ 1- GT-POOL-LIVE ! ;
 
-: GT-POOL-RED-CHECK ( n -- n ) {: i:n :}
-   i 0 < if E-TBL-BOUNDS throw then
-   i GT-POOL-RED-MAX >= if E-TBL-BOUNDS throw then
-   i ;
+: GT-POOL-RED-REC ( n -- ^gt-pool-red )
+   GT-POOL-REDS-VEC swap VEC:AT ;
 
 : GT-POOL-RED-LABEL-BUF ( n -- ^u8 )
-   GT-POOL-RED-CHECK GT-FAIL-NAME-CAP * GT-POOL-RED-LABELS + ;
+   GT-POOL-RED-REC GT--POOL--RED:LABEL SPAN:$ STR:DATA ;
 
 : GT-POOL-RED-LABEL-U-PTR ( n -- ^n )
-   GT-POOL-RED-CHECK cells GT-POOL-RED-LABEL-US + ;
+   GT-POOL-RED-REC GT--POOL--RED:LABEL-U ;
 
 : GT-POOL-RED-EXITED-PTR ( n -- ^bool )
-   GT-POOL-RED-CHECK cells GT-POOL-RED-EXITEDS + ;
+   GT-POOL-RED-REC GT--POOL--RED:EXITED ;
 
 : GT-POOL-RED-CODE-PTR ( n -- ^n )
-   GT-POOL-RED-CHECK cells GT-POOL-RED-CODES + ;
+   GT-POOL-RED-REC GT--POOL--RED:CODE ;
 
 : GT-POOL-RED-SEQ-PTR ( n -- ^n )
-   GT-POOL-RED-CHECK cells GT-POOL-RED-SEQS + ;
+   GT-POOL-RED-REC GT--POOL--RED:SEQ ;
 
 : GT-POOL-RED-SCRATCH-CODE-PTR ( n -- ^n )
-   GT-POOL-RED-CHECK cells GT-POOL-RED-SCRATCH-CODES + ;
+   GT-POOL-RED-REC GT--POOL--RED:SCRATCH-CODE ;
 
 : GT-POOL-RED-REAPER-FAULT-PTR ( n -- ^bool )
-   GT-POOL-RED-CHECK cells GT-POOL-RED-REAPER-FAULTS + ;
+   GT-POOL-RED-REC GT--POOL--RED:REAPER-FAULT ;
 
 : GT-POOL-RED-REAPER-EXITED-PTR ( n -- ^bool )
-   GT-POOL-RED-CHECK cells GT-POOL-RED-REAPER-EXITEDS + ;
+   GT-POOL-RED-REC GT--POOL--RED:REAPER-EXITED ;
 
 : GT-POOL-RED-REAPER-CODE-PTR ( n -- ^n )
-   GT-POOL-RED-CHECK cells GT-POOL-RED-REAPER-CODES + ;
+   GT-POOL-RED-REC GT--POOL--RED:REAPER-CODE ;
 
 : GT-POOL-RED-MOVED-PTR ( n -- ^n )
-   GT-POOL-RED-CHECK cells GT-POOL-RED-MOVEDS + ;
+   GT-POOL-RED-REC GT--POOL--RED:MOVED ;
 
 : GT-POOL-RED-RECORDED-PTR ( n -- ^bool )
-   GT-POOL-RED-CHECK cells GT-POOL-RED-RECORDEDS + ;
+   GT-POOL-RED-REC GT--POOL--RED:RECORDED ;
 
 : GT-POOL-RED-LABEL$ ( n -- str ) {: i:n :}
    i GT-POOL-RED-LABEL-BUF i GT-POOL-RED-LABEL-U-PTR @ >str ;
@@ -1152,16 +1162,12 @@ variable GT-POOL-CPU-NS
    idx GT-POOL-RECORDED-PTR @ i GT-POOL-RED-RECORDED-PTR ! ;
 
 : GT-POOL-RED+ ( idx -- ) {: idx:idx :}
-   GT-POOL-RED-N @ GT-POOL-RED-MAX < if
-      GT-POOL-RED-N @ idx GT-POOL-RED-STORE
-   then
-   GT-POOL-RED-N @ 1+ GT-POOL-RED-N ! ;
-
-: GT-POOL-RED-DETAILED ( -- n )
-   GT-POOL-RED# dup GT-POOL-RED-MAX > if drop GT-POOL-RED-MAX then ;
+   GT-POOL-RED#
+   GT-POOL-REDS-VEC VEC:PUSH drop
+   idx GT-POOL-RED-STORE ;
 
 : GT-POOL-RED-FIND-SEQ ( n -- n ) {: seq:n :}
-   0 begin dup GT-POOL-RED-DETAILED < while
+   0 begin dup GT-POOL-RED# < while
       dup GT-POOL-RED-SEQ-PTR @ seq = if exit then
       1+
    repeat drop
@@ -1188,20 +1194,13 @@ variable GT-POOL-CPU-NS
    then
    cr ;
 
-: GT-POOL-RED-OVERFLOW-LINE ( -- )
-   GT-POOL-RED# GT-POOL-RED-MAX > if
-      s" RED: +" type GT-POOL-RED# GT-POOL-RED-MAX - GT-POOL-N-TYPE
-      s"  more failed tests (details not recorded)" type cr
-   then ;
-
 : GT-POOL-RED-REPORT ( -- )
    GT-POOL-RED# 0= if exit then
    s" red tests: " type GT-POOL-RED# GT-POOL-N-TYPE cr
-   0 begin dup GT-POOL-RED-DETAILED < while
+   0 begin dup GT-POOL-RED# < while
       dup GT-POOL-RED-LINE
       1+
-   repeat drop
-   GT-POOL-RED-OVERFLOW-LINE ;
+   repeat drop ;
 
 : GT-POOL-OPEN-SLOT ( str idx -- ) {: label:str idx :}
    idx GT-POOL-DONE@ 0= if
