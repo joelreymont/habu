@@ -249,9 +249,8 @@ CELL 4 * constant DIAG-BYTES
 
 \ (GENIO-OUT) ( rdi = device index, rsi = span, rdx = length ): the output
 \ funnel's device arm at X64RT's LGENIOOUT, the twin of habu2.f EMIT-GENIO-OUT.
-\ It writes fd 1 while GENIO-ABI:BUSY-CELL is set, for an index past DEVICES
-\ (unsigned, so a negative one too) and for an empty row; otherwise it calls row
-\ index-1's xt with the funnel busy, so a device's own output reaches fd 1.
+\ It writes fd 1 while GENIO-ABI:BUSY-CELL is set; otherwise it calls the xt in
+\ WRITE-CELL with the funnel busy, so a device's own output reaches fd 1.
 \ Registered as an engine helper, as EMIT-GENIO-OUT registers the ARM64 arm.
 : GENIO-HELPER, ( -- )
    LGENIOOUT @ >LABEL {: start:label :}
@@ -260,9 +259,7 @@ CELL 4 * constant DIAG-BYTES
    start X64CODE:LBL,
    RAX DATA-REG GENIO-ABI:BUSY-CELL MEM-OFF ASM-SINK ENC-MOV-RM
    RAX RAX ASM-SINK ENC-TEST-RR  C-NE term JCC,
-   RDI GENIO-ABI:DEVICES >IMM8 ASM-SINK ENC-CMP-RI8  C-A term JCC,
-   RAX DATA-REG RDI CELL GENIO-ABI:WRITE-OFF CELL - MEM-IDX ASM-SINK ENC-MOV-RM
-   RAX RAX ASM-SINK ENC-TEST-RR  C-E term JCC,
+   RAX DATA-REG GENIO-ABI:WRITE-CELL MEM-OFF ASM-SINK ENC-MOV-RM
    RCX DATA-REG GENIO-ABI:ACTIVE-CELL MEM-OFF ASM-SINK ENC-MOV-RM
    RCX ASM-SINK ENC-PUSH
    RDI DATA-REG GENIO-ABI:ACTIVE-CELL MEM-OFF ASM-SINK ENC-MOV-MR

@@ -264,23 +264,19 @@ private
 
 \ (GENIO-OUT): the device half of the output funnel, reached when the task's
 \ output device index is non-zero (x0 = index, x1 = span address, x2 = length).
-\ It is an engine helper: prim bodies reach it by direct BL. ACTIVE-CELL holds
-\ the device during the call, so a write shared by several devices finds its
-\ own; the caller's value is restored from the frame. It falls back to write(1)
-\ when the re-entrancy guard is set, the index is outside 1..DEVICES or the row
-\ is empty: output keeps working while a device is built or gone. A device
-\ reports a failure by latching it for its next checked operation; a throw out
-\ of its write is caught with the device state its catch saved.
+\ It is an engine helper: prim bodies reach it by direct BL. It calls the
+\ handler in WRITE-CELL with ACTIVE-CELL holding the device, so a write shared
+\ by several devices finds its own; the caller's value is restored from the
+\ frame. It writes fd 1 when the re-entrancy guard is set. A device reports a
+\ failure by latching it for its next checked operation; a throw out of its
+\ write is caught with the device state its catch saved.
 : EMIT-GENIO-OUT ( -- )
    LBL LBL LBL {: term:label done:label end:label :}
    s" (GENIO-OUT)" LGENIOOUT LABEL@ LABEL>N end LABEL>N ENGINE-PRIMS:HELPER-REGISTER
    LGENIOOUT LABEL@ LBL,
    SP SP $10 SUBI,  30 SP 0 STR,
    9 XREG-RBASE GENIO-ABI:BUSY-CELL LDR,  9 term CBNZ,
-   0 GENIO-ABI:DEVICES CMPI,  C-HI term BCOND,          \ index outside 1..DEVICES
-   9 GENIO-ABI:WRITE-OFF LIT64,  9 XREG-RBASE 9 ADD,
-   10 0 0 ADDI,  10 10 1 SUBI,  10 10 3 LSLI,  9 9 10 ADD,
-   9 9 0 LDR,  9 term CBZ,                              \ row never registered
+   9 XREG-RBASE GENIO-ABI:WRITE-CELL LDR,
    10 XREG-RBASE GENIO-ABI:ACTIVE-CELL LDR,  10 SP 8 STR,     \ save the caller's active device
    0 XREG-RBASE GENIO-ABI:ACTIVE-CELL STR,                    \ the write runs for this one
    10 1 MOVZ,  10 XREG-RBASE GENIO-ABI:BUSY-CELL STR,

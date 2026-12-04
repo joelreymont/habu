@@ -1064,10 +1064,6 @@ TCB-CHUNK-BYTES CELL - TCB-REC-BYTES / constant TCB-POOL-N
    {: src:^ dst:^ off:n :}
    src off + @ dst off + ! ;
 
-: TASK-COPY-SPAN ( ^n ^n n n -- )
-   {: src:^ dst:^ off:n bytes:n :}
-   bytes 0 ?do src dst off i + TASK-COPY-CELL CELL +loop ;
-
 : TASK-PTR-SLOT ( ^n n -- ^^n )
    + TASK-CELL>PTR-SLOT ;
 
@@ -1101,13 +1097,13 @@ TCB-CHUNK-BYTES CELL - TCB-REC-BYTES / constant TCB-POOL-N
    \ at the region's zero reads the engine's and loses argument 0.
    data-base reg APP-ENTRY:XT-CELL TASK-COPY-CELL
    data-base reg POLICY-ABI:KEYWORD-CELL TASK-COPY-CELL
-   \ A task starts on its creator's I/O devices. The cells
-   \ hold a device INDEX, so copying them into a fresh region needs no
+   \ A task starts on its creator's I/O devices. The cells hold device
+   \ indices and a code address, so copying them into a fresh region needs no
    \ relocation. The funnel's re-entrancy guard and the active-device cell start
    \ clear: the new task is not inside an operation.
    data-base reg GENIO-ABI:OUT-CELL TASK-COPY-CELL
    data-base reg GENIO-ABI:IN-CELL TASK-COPY-CELL
-   data-base reg GENIO-ABI:WRITE-OFF GENIO-ABI:DEVICES cells TASK-COPY-SPAN
+   data-base reg GENIO-ABI:WRITE-CELL TASK-COPY-CELL
    0 reg GENIO-ABI:BUSY-CELL + !
    0 reg GENIO-ABI:ACTIVE-CELL + !
    rbase reg RBASE-CELL + !

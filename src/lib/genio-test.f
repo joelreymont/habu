@@ -6,6 +6,8 @@
 \ so the next write reaches its device rather than fd 1.
 \ WITH-IO puts its caller back on the terminal when the body closed the
 \ caller's device and a device it opened took that row.
+\ A task whose region was made before a device opened sends `type` to that
+\ device once it selects it.
 \ The REPL reads the current input device's lines, an empty one and one a word
 \ reads included, and ends at its end of input.
 \ Run: bin/hb --load src/lib/genio-test.f </dev/null
@@ -53,6 +55,7 @@ variable FAULTY-DEV
 variable CALLER-DEV
 variable REUSE-DEV
 TASK:MIN-STACK TASK:TASK READER
+TASK:MIN-STACK TASK:TASK WRITER
 
 \ ---- the source --------------------------------------------------------------
 
@@ -183,6 +186,26 @@ TASK:MIN-STACK TASK:TASK READER
    out GENIO:TERMINAL GENIO:DEVICE>N T=
    REUSE-DEV @ GENIO:>DEVICE GENIO:CLOSE ;
 
+\ ---- a task made before its output device -------------------------------------
+\ WRITER's region, routing cells included, is made before the sink opens.
+: WRITER-BODY ( -- )
+   SINK-DEV @ GENIO:>DEVICE GENIO:OUTPUT!
+   s" w" type
+   0 TASK:RETURN ;
+
+: T-EARLY-TASK ( -- )
+   s" a task made before a device sends type to it once it selects it" T-LABEL
+   WRITER TASK:PREPARE
+   [: SINK-WRITE ;] OUT-DEVICE GENIO:DEVICE>N SINK-DEV !
+   0 SINK-N !
+   ['] WRITER-BODY WRITER TASK:ACTIVATE
+   WRITER TASK:JOIN MATCH result
+      ok OF 0 T= ENDOF
+      err OF 0 T= ENDOF
+   ;MATCH
+   SINK-DEV @ GENIO:>DEVICE GENIO:CLOSE
+   SINK SINK-N @ >str s" w" T$= ;
+
 \ ---- the worker ---------------------------------------------------------------
 \ The worker's line is released on its exit chain, which TASK:JOIN has run.
 : READER-BODY ( -- )
@@ -251,6 +274,7 @@ public
    CLOSE-ALL
    T-FAULTING-WRITE
    T-RESTORE-REUSED
+   T-EARLY-TASK
    T-REPL-DEVICE
    T-REPORT ;
 

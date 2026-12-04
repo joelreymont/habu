@@ -1,7 +1,7 @@
 \ genio-core.f - the generic text I/O device table: EMIT, KEY, READ-LINE and
 \ the rest reach a device through a vector table, chosen per task. It requires no
 \ transport and changes nothing on load.
-\ STORAGE CLASS. TASK-LOCAL: the device indices (GENIO-ABI) and the byte scratch;
+\ STORAGE CLASS. TASK-LOCAL: the routing cells (GENIO-ABI) and the byte scratch;
 \ READ-LINE's line and the chunk a device's accept fills are task slots,
 \ so two tasks may each be reading a line from their own device.
 \ PROCESS-WIDE: the device table, so a task inherits its creator's devices.
@@ -29,7 +29,7 @@ package GENIO
 
 public
 
-\ A handle's row: 0 is the terminal, 1..GENIO-ABI:DEVICES the registered devices.
+\ A handle's row: 0 is the terminal, 1..MAX-DEVICES the registered devices.
 \ The raw converters validate nothing; DEVICE and TERMINAL make a handle.
 DEFTYPE DEVICE
 
@@ -41,7 +41,7 @@ E-GENIO-FULL constant E-FULL
 private
 EXPORT BOOT:data-base
 
-GENIO-ABI:DEVICES constant MAX-DEVICES
+8 constant MAX-DEVICES
 MAX-DEVICES 1+ constant SLOTS
 0 constant TERMINAL-ROW
 1 constant STDOUT-FD
@@ -85,9 +85,9 @@ TASK:+USER SCRATCH-CELL n
 : SCRATCH ( -- ^u8 )
    SCRATCH-CELL BYTE-VIEW ;
 
-\ The current task's input and output devices are two cells of the engine's DATA
-\ header: the engine swaps DATA for each task, and the engine's output funnel
-\ reads the output cell directly.
+\ The current task's input and output devices and its output's write handler
+\ are cells of the engine's DATA header: the engine swaps DATA for each task,
+\ and the engine's output funnel reads the output cells directly.
 
 : OUT-PTR ( -- ^n )
    data-base GENIO-ABI:OUT-CELL + ;
@@ -98,20 +98,11 @@ TASK:+USER SCRATCH-CELL n
 : ACTIVE-PTR ( -- ^n )
    data-base GENIO-ABI:ACTIVE-CELL + ;
 
-\ Row i-1 of the engine's write table, which only the output funnel reads; the
-\ terminal has none. The cell holds the handler the funnel calls, or 0.
-: ENGINE-ROW-OFF ( n -- n ) {: idx:n :}
-   GENIO-ABI:WRITE-OFF idx 1- 8 * + ;
+\ The handler the funnel calls; the terminal has none.
+: WRITE-PTR ( -- ^n )
+   data-base GENIO-ABI:WRITE-CELL + ;
 
 CAST: WRITE>N ( [ str -- ] -- n )
-
-: ENGINE-ROW-CLEAR ( n -- )
-   0 swap ENGINE-ROW-OFF data-base + ! ;
-
-\ The row is this run's: stored plainly, never declared, so a build's image
-\ never holds it.
-: PUBLISH-WRITE ( n -- ) {: idx:n :}
-   idx OP-WRITE @ WRITE>N idx ENGINE-ROW-OFF data-base + ! ;
 
 
 : BOUNDED ( n -- n ) {: idx:n :}
@@ -274,12 +265,11 @@ public
 
 \ Build a device from its table. The operations are given in this order --
 \ emit, key, key?, read, write, accept, flush, close -- and the final cell is the
-\ device's own data: a TCP4 connection, a descriptor, a buffer identity. One task
-\ builds and closes a device: its write row lives in that task's DATA. emit,
-\ type, ., cr and the REPL's ok funnel through to the current output device;
-\ diagnostics (crash reports, die, E-* lines) stay on descriptor 2. The funnel
-\ falls back to descriptor 1 for a write that re-entered type, a routing cell
-\ outside 1..DEVICES and an unregistered row.
+\ device's own data: a TCP4 connection, a descriptor, a buffer identity. A close
+\ moves only the closing task's routing back to the terminal. emit, type, ., cr
+\ and the REPL's ok funnel through to the current output device; diagnostics
+\ (crash reports, die, E-* lines) stay on descriptor 2. The funnel writes
+\ descriptor 1 for a write that re-entered type.
 : DEVICE ( [ n -- ] [ -- n ] [ -- bool ] [ ^u8 n -- n ] [ str -- ] [ ^u8 n -- n ] [ -- ] [ -- ] n -- device )
    {: qemit qkey qready qread qwrite qaccept qflush qclose state:n :}
    INSTALL-TERMINAL
@@ -294,7 +284,6 @@ public
    qclose idx OP-CLOSE !
    state idx SLOT-STATE !
    0 idx SLOT-FAULT !
-   idx PUBLISH-WRITE
    idx ROW-HANDLE ;
 
 : TERMINAL ( -- device )
@@ -304,8 +293,7 @@ public
 private
 
 \ The engine's cell holds the bare row, so reading it back has to re-stamp the
-\ generation. A row that has since been closed answers the terminal, which is
-\ the same answer the output funnel gives for its emptied row.
+\ generation. A row that has since been closed answers the terminal.
 : CURRENT ( n -- device ) {: idx:n :}
    idx STATUS@ LIVE <> if TERMINAL-ROW ROW-HANDLE exit then
    idx ROW-HANDLE ;
@@ -320,8 +308,16 @@ public
    INSTALL-TERMINAL
    IN-PTR @ CURRENT ;
 
+\ The funnel calls WRITE-CELL whenever OUT-CELL is not 0, so the handler is
+\ stored before the row and cleared after it.
+: OUT-TERMINAL ( -- )
+   0 OUT-PTR !  0 WRITE-PTR ! ;
+
 : OUTPUT! ( device -- )
-   ROW OUT-PTR ! ;
+   ROW {: idx:n :}
+   idx TERMINAL-ROW = if OUT-TERMINAL exit then
+   idx OP-WRITE @ WRITE>N WRITE-PTR !
+   idx OUT-PTR ! ;
 
 : INPUT! ( device -- )
    ROW IN-PTR ! ;
@@ -354,11 +350,8 @@ private
 : BUSY-PTR ( -- ^n )
    data-base GENIO-ABI:BUSY-CELL + ;
 
-\ A closed row answers the terminal rather than throwing, and it has to: the
-\ engine's output funnel reaches a device write from inside `emit`, where a
-\ throw would unwind through engine internals, so it falls back to the terminal
-\ when the row it names is empty. This layer has to agree with it, or `type`
-\ and GENIO:WRITE would disagree about where a closed device's output goes.
+\ A closed row answers the terminal rather than throwing, as `type` does once
+\ the close cleared the task's routing cells.
 : LIVE-ROW ( n -- n ) {: idx:n :}
    idx STATUS@ LIVE <> if TERMINAL-ROW exit then
    idx ;
@@ -374,8 +367,7 @@ private
 \ Everything the row was, undone, ending with the release: the generation has
 \ to be visible before another task can take the row.
 : RETIRE-ROW ( n -- ) {: idx:n :}
-   idx ENGINE-ROW-CLEAR
-   OUT-PTR @ idx = if 0 OUT-PTR ! then
+   OUT-PTR @ idx = if OUT-TERMINAL then
    IN-PTR @ idx = if 0 IN-PTR ! then
    0 idx SLOT-STATE !
    0 idx SLOT-FAULT !

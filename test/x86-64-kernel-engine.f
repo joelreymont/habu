@@ -196,19 +196,18 @@ $7FFFFFFFFFFFFFFF constant MAX-CELL
    [: [char] [ EMIT,  s" type" ROW  [char] ] EMIT, ;] X64HARNESS:ROUTINE, ;
 
 \ Device 1 brackets the first three and leaves the funnel idle and the caller's
-\ active device as they were; a device with no row (2), an index past DEVICES
-\ and a busy funnel each write straight to fd 1.
+\ active device as they were; the terminal index and a busy funnel each write
+\ straight to fd 1 with the handler still in WRITE-CELL.
 : BUILD-GENIO ( str -- ) {: path:str :}
    false X64HARNESS:BOOT-OPEN,
-   s\" [hi][42\n][Z]exb" X64HARNESS:EXPECT-OUT
-   BRACKET, GENIO-ABI:WRITE-OFF X64HARNESS:LABEL-CELL!,
+   s\" [hi][42\n][Z]tb" X64HARNESS:EXPECT-OUT
+   BRACKET, GENIO-ABI:WRITE-CELL X64HARNESS:LABEL-CELL!,
    5 GENIO-ABI:ACTIVE-CELL X64HARNESS:CELL!,
    1 OUT!
    s" hi" TYPE,  42 DOT,  [char] Z EMIT,
    0 GENIO-ABI:BUSY-CELL X64HARNESS:EXPECT-CELL,
    5 GENIO-ABI:ACTIVE-CELL X64HARNESS:EXPECT-CELL,
-   2 OUT!  s" e" TYPE,
-   GENIO-ABI:DEVICES 1+ OUT!  s" x" TYPE,
+   0 OUT!  s" t" TYPE,
    1 OUT!  1 GENIO-ABI:BUSY-CELL X64HARNESS:CELL!,  s" b" TYPE,
    0 X64HARNESS:EXPECT-DEPTH,
    path X64HARNESS:BOOT-CLOSE, ;
