@@ -602,6 +602,8 @@ TYPED-VARIABLE CS-XT [ ^u8 -- ^u8 ]
 : CS-EXEC ( R [ R -- R ] -- R [ R -- R ] ) dup >r execute r> ;
 : CS-TIE ( R [ R -- R ] -- R [ R -- R ] ) ;
 : CS-TAKE ( R [ R -- R ] -- R ) execute ;
+: CS-NOOP ( R -- R [ R -- R ] ) [: ;] ;
+: CS-FORALL ( S forall<p,[ S -- S ]> [ S -- S ] -- S ) drop drop ;
 
 : CS-SECTION-OPEN ( -- )
    s" open rows" T-LABEL
@@ -661,6 +663,9 @@ TYPED-VARIABLE CS-XT [ ^u8 -- ^u8 ]
    s" O6 ( R [ R -- R ] -- R ) [: CS-EXEC ;] catch {: code:n :} drop code 0= if exit then code throw"
       CHECK-QUIET-CANDIDATE! -1 T=
    s" O7 ( R [ R -- R ] -- R ) catch {: code:n :} 7 KEEPN code 0= if 1+ else 2 + then drop code 0<> if code throw then"
+      CHECK-QUIET-CANDIDATE! -1 T=
+   \ a forall's input and output rows copy one stale row to one term
+   s" O19 ( R [ R -- R ] -- R ) catch {: code:n :} 5 CS-NOOP [: dup drop ;] swap CS-FORALL drop code 0<> if code throw then"
       CHECK-QUIET-CANDIDATE! -1 T=
    \ each run binds a quotation's row to a row ending in the last catch's
    \ stale row: every stale row is named by the row under all of them
