@@ -5,7 +5,8 @@
 \ or registration given; TYPE-COUNT not the library's count; TYPE-INFO n not
 \ the type the library's n-th name names; FIND-TYPE answering a type for a
 \ name the library lacks; an enum constant's value, a parameter's name, flags
-\ or type, or a vtable offset READ-TYPE reads wrong, the offsets shown by real
+\ or type, an alias's named type included, or a vtable offset READ-TYPE reads
+\ wrong, the offsets shown by real
 \ calls on a Scripting.Dictionary; a record's size or field offsets read
 \ wrong; VTABLE-TYPE missing a dual interface's vtable or answering one for
 \ an interface or a non-dual dispinterface.
@@ -214,6 +215,28 @@ GUID: STDOLE {00020430-0000-0000-c000-000000000046}
    d COM-DESC:VT @ 29 =  d COM-DESC:NAME @ s" CompareMethod" STR:= and
    d COM-DESC:KIND @ COM:TKIND-ENUM = and TTRUE ;
 
+\ GetStandardStream's first parameter, typed by the alias StandardStreamTypes
+\ that MIDL makes of a typedef enum.
+: TEST-ALIAS ( ^ARENA:arena COM:unknown -- )
+   {: a:^ lib:COM:unknown :}
+   a lib s" IFileSystem3" COM:FIND-TYPE {: fs:COM:unknown found:bool :}
+   s" LOAD-TYPELIB's scrrun library has IFileSystem3" T-LABEL found TTRUE
+   found 0= if exit then
+   a fs COM:READ-TYPE {: t:^ :}
+   t s" GetStandardStream" FUNC-INDEX {: gi:n :}
+   s" READ-TYPE reads IFileSystem3's GetStandardStream" T-LABEL
+   gi 0< 0= TTRUE
+   gi 0< if exit then
+   t gi 0 PARAM-AT COM-PARAM:DESC @ {: d:^ :}
+   s" READ-TYPE reads GetStandardStream's first parameter as the alias StandardStreamTypes" T-LABEL
+   d COM-DESC:VT @ 29 =  d COM-DESC:NAME @ s" StandardStreamTypes" STR:= and
+   d COM-DESC:KIND @ COM:TKIND-ALIAS = and TTRUE
+   d COM-DESC:INNER @ {: e:^ :}
+   s" READ-TYPE reads the alias StandardStreamTypes as naming an enum" T-LABEL
+   e NULL-PTR = if false else
+      e COM-DESC:VT @ 29 =  e COM-DESC:KIND @ COM:TKIND-ENUM = and
+   then TTRUE ;
+
 : TEST-DICTIONARY ( ^ARENA:arena COM:unknown -- )
    {: a:^ lib:COM:unknown :}
    a lib s" IDictionary" COM:FIND-TYPE {: disp:COM:unknown found:bool :}
@@ -281,6 +304,7 @@ GUID: STDOLE {00020430-0000-0000-c000-000000000046}
    a SCRRUN COM:LOAD-TYPELIB {: lib:COM:unknown :}
    a lib TEST-DICTIONARY
    a lib TEST-ENUMS
+   a lib TEST-ALIAS
    a lib TEST-LIST
    a TEST-STDOLE ;
 

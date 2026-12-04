@@ -27,7 +27,8 @@ public
 7 constant TKIND-UNION
 
 \ A TYPEDESC: its VARTYPE; for VT_PTR and VT_SAFEARRAY the type pointed at or
-\ held, else null; for VT_USERDEFINED the referenced type's name and TKIND.
+\ held, else null; for VT_USERDEFINED the referenced type's name and TKIND,
+\ and for an alias the type it names in inner.
 STRUCTURE desc DERIVE addr
    FIELD vt n
    FIELD inner ^desc
@@ -169,6 +170,9 @@ CAST: >FOREIGN ( n -- ^u8 )
 
 : ATTR-FLAGS ( ^u8 -- n ) 58 + LE:U16@ ;
 
+\ An alias's tdescAlias, whose hrefs are relative to the alias's ITypeInfo.
+: ATTR-ALIAS ( ^u8 -- ^u8 ) 64 + ;
+
 : KIND-OF ( ^ARENA:arena unknown -- n )
    {: w:^ ti:unknown :}
    w ti ATTR-OPEN {: p:^ :}
@@ -181,11 +185,12 @@ CAST: >FOREIGN ( n -- ^u8 )
       p ATTR-FLAGS TYPEFLAG-DUAL and 0<>  and ;]
    [: w ti p ATTR-CLOSE ;] finally ;
 
-: REFERENCED ( ^ARENA:arena ^ARENA:arena unknown n ^desc -- )
+: REFERENCED ( ^ARENA:arena ^ARENA:arena unknown n ^desc -- unknown )
    {: a:^ w:^ ti:unknown href:n d:^ :}
    w ti href REF-INFO {: ref:unknown :}
    a w ref MEMBER-NIL INFO-NAME d COM-DESC:NAME !
-   w ref KIND-OF d COM-DESC:KIND ! ;
+   w ref KIND-OF d COM-DESC:KIND !
+   ref ;
 
 \ The TYPEDESC at `td`: vt at 8; at 0, the inner TYPEDESC's address or the
 \ HREFTYPE.
@@ -197,7 +202,14 @@ CAST: >FOREIGN ( n -- ^u8 )
    vt VT-PTR =  vt VT-SAFEARRAY =  or if
       a w ti td LE:U64@ >FOREIGN RECURSE d COM-DESC:INNER !
    then
-   vt VT-USERDEFINED = if a w ti td LE:U32@ d REFERENCED then
+   vt VT-USERDEFINED = if
+      a w ti td LE:U32@ d REFERENCED {: ref:unknown :}
+      d COM-DESC:KIND @ TKIND-ALIAS = if
+         w ref ATTR-OPEN {: p:^ :}
+         [: a w ref p ATTR-ALIAS RECURSE d COM-DESC:INNER ! ;]
+         [: w ref p ATTR-CLOSE ;] finally
+      then
+   then
    d ;
 
 \ A TYPEATTR: cbSizeInstance at 40, typekind 44, cFuncs 48, cVars 50,
