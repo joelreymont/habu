@@ -296,6 +296,8 @@ TASK:MIN-STACK TASK:TASK GATE-TASK      \ the plain peer again, for PUBLIC-ONLY!
 : PATH-HINT-CUT$ ( -- str ) s" /hint-cut" ;
 : PATH-BAD-CHUNK$ ( -- str ) s" /bad-chunk" ;
 : PATH-CODED$ ( -- str ) s" /coded" ;
+: PATH-EMPTY$ ( -- str ) s" /empty" ;
+: PATH-MOVED-EMPTY$ ( -- str ) s" /moved-empty" ;
 : SENT-BYTES ( -- ^u8 ) HUGE-SENT @ ;
 : FORM$ ( -- str ) s" a=1" ;
 : JSON$ ( -- str ) s" {}" ;
@@ -683,6 +685,11 @@ CURL-TEST:HOLD STREAM-U / 1+ constant PAST-COPIES
    conn SEND-RESPONSE ;
 
 
+\ The close before any status line.
+: SERVE-EMPTY ( TCP4:connection -- ) {: conn:TCP4:connection :}
+   RES-RESET conn SEND-RESPONSE ;
+
+
 \ A final block, a three-byte chunk and a chunk size that is not hex, in one
 \ write: libcurl reads them in one recv and fails the transfer in that turn.
 : SERVE-BAD-CHUNK ( TCP4:connection -- ) {: conn:TCP4:connection :}
@@ -855,13 +862,17 @@ CURL-TEST:HOLD STREAM-U / 1+ constant PAST-COPIES
    REDIRECT-RESPONSE conn SEND-RESPONSE ;
 
 
-: SERVE-MOVED ( TCP4:connection str -- ) {: conn:TCP4:connection text:str :}
+: SERVE-MOVED-TO ( TCP4:connection str str -- )
+   {: conn:TCP4:connection text:str path:str :}
    RES-RESET
    text STATUS-LINE
-   s" Location: " RES+ PATH-ECHO$ RES+ CRLF+
+   s" Location: " RES+ path RES+ CRLF+
    s" Content-Length: 0" RES+ CRLF+
    s" Connection: close" RES+ CRLF+ CRLF+
    conn SEND-RESPONSE ;
+
+
+: SERVE-MOVED ( TCP4:connection str -- ) PATH-ECHO$ SERVE-MOVED-TO ;
 
 
 \ A redirect whose own body is longer than the limit its final answer fills.
@@ -1052,6 +1063,7 @@ HB-TARGET-WINDOWS? [if]
    PATH-FOUND$ PATH-IS? if conn s" 302 Found" SERVE-MOVED exit then
    PATH-SEE-OTHER$ PATH-IS? if conn s" 303 See Other" SERVE-MOVED exit then
    PATH-TEMPORARY$ PATH-IS? if conn s" 307 Temporary Redirect" SERVE-MOVED exit then
+   PATH-MOVED-EMPTY$ PATH-IS? if conn s" 302 Found" PATH-EMPTY$ SERVE-MOVED-TO exit then
    s" POST" METHOD-IS? if conn SERVE-UNIMPLEMENTED exit then
    s" DELETE" METHOD-IS? if conn SERVE-UNIMPLEMENTED exit then
    PATH-STALL$ PATH-IS? if conn SERVE-STALL exit then
@@ -1070,6 +1082,7 @@ HB-TARGET-WINDOWS? [if]
    PATH-CUT-HEAD$ PATH-IS? if conn SERVE-CUT-HEAD exit then
    PATH-CR-END$ PATH-IS? if conn SERVE-CR-END exit then
    PATH-HINT-CUT$ PATH-IS? if conn SERVE-HINT-CUT exit then
+   PATH-EMPTY$ PATH-IS? if conn SERVE-EMPTY exit then
    PATH-BAD-CHUNK$ PATH-IS? if conn SERVE-BAD-CHUNK exit then
    PATH-BODIED-REDIRECT$ PATH-IS? if conn SERVE-BODIED-REDIRECT exit then
    PATH-HELLO$ PATH-IS? if conn SERVE-HELLO exit then
@@ -2064,6 +2077,48 @@ HB-TARGET-WINDOWS? [if]
    LAST-CODE @ CURL:>CODE CURL:LOST? TTRUE
    subject HEADER-REJECTED
    subject CURL:CLEANUP ;
+
+
+: ENDED-AFTER ( str -- bool ) {: path:str :}
+   path GET-READY {: subject:CURL:handle :}
+   subject true CURL:FOLLOW! EXPECT-OK
+   subject BODY-CAP >LEN FETCH
+   subject CURL:HEADERS-ENDED?
+   subject CURL:CLEANUP ;
+
+
+\ An HTTPS URL off the loopback list goes through the proxy's CONNECT, which
+\ this server answers 404.
+: TUNNEL-ENDED ( -- bool )
+   OPEN-HANDLE {: subject:CURL:handle :}
+   SB-RESET
+   s" https://0.0.0.0:" SB-APPEND
+   SERVER-PORT @ FMT:SB-U
+   subject SB$ CURL:URL! EXPECT-OK
+   subject PROXY-URL$ CURL:PROXY! EXPECT-OK
+   subject BODY-CAP >LEN FETCH
+   subject CURL:HEADERS-ENDED?
+   subject CURL:CLEANUP ;
+
+
+: TEST-HEADERS-ENDED ( -- )
+   s" a reply cut inside its header block did not end it" T-LABEL
+   PATH-CUT-HEAD$ ENDED-AFTER TFALSE
+   s" a reply cut after a 103 block sent no final block" T-LABEL
+   PATH-HINT-CUT$ ENDED-AFTER TFALSE
+   LAST-KIND @ KIND-FAILED T=
+   s" a reply whose body was cut short ended its header block" T-LABEL
+   PATH-STREAM-SHORT$ ENDED-AFTER TTRUE
+   LAST-KIND @ KIND-FAILED T=
+   LAST-CODE @ 18 T=
+   s" a whole reply ended its header block" T-LABEL
+   PATH-HELLO$ ENDED-AFTER TTRUE
+   s" a redirect followed onto a close sent no final block" T-LABEL
+   PATH-MOVED-EMPTY$ ENDED-AFTER TFALSE
+   LAST-CODE @ 52 T=
+   s" a proxy's answer to CONNECT is not the reply's block" T-LABEL
+   TUNNEL-ENDED TFALSE
+   LAST-CODE @ 56 T= ;
 
 
 : TEST-CR-END ( -- )
@@ -4144,7 +4199,7 @@ TIGHT-FILL
    SERVER-BAD @ 0 T=
    SERVER-ERRNO @ 0 T=
    SERVER-HITS atomic@
-   141 MANY-N MANY-ROUNDS * + CEILING-HITS @ + T= ;
+   148 MANY-N MANY-ROUNDS * + CEILING-HITS @ + T= ;
 
 
 : NET-TESTS? ( -- bool )
@@ -4335,6 +4390,7 @@ public
    TEST-HEADER-INTERIM
    TEST-TIMEOUT
    TEST-CUT-HEAD
+   TEST-HEADERS-ENDED
    TEST-CR-END
    TEST-REJECTED
    TEST-OS-ERRNO

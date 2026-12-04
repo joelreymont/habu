@@ -32,9 +32,9 @@
 \ part of its body there. The first libcurl error wins; an otherwise successful
 \ transfer whose reply was cut inside its header block is 18.
 \
-\ RETRY-AFTER, CONNECTION-ID, CONNECTS, SENT, RESPONSE-STATUS, HTTP-VERSION,
-\ RECEIVED and FIRST-BYTE-US read an idle handle's last transfer, a failed one
-\ included.
+\ RETRY-AFTER, CONNECTION-ID, CONNECTS, SENT, RESPONSE-STATUS, HEADERS-ENDED?,
+\ HTTP-VERSION, RECEIVED and FIRST-BYTE-US read an idle handle's last transfer,
+\ a failed one included.
 \
 \ PERFORM's callback grows the vector on the calling task. The loop task never
 \ calls a whole body's allocator, so each whole-body record holds a window: open,
@@ -194,6 +194,8 @@ OPT-LONG 214 + constant OPT-KEEP-IDLE     \ CURLOPT_TCP_KEEPIDLE
 OPT-LONG 215 + constant OPT-KEEP-INTERVAL \ CURLOPT_TCP_KEEPINTVL
 OPT-LONG 216 + constant OPT-SSL-OPTIONS   \ CURLOPT_SSL_OPTIONS
 OPT-LONG 261 + constant OPT-PROXY-SSL-OPTIONS \ CURLOPT_PROXY_SSL_OPTIONS
+\ A proxy's answer to CONNECT is never a reply's header block.
+OPT-LONG 265 + constant OPT-NO-CONNECT-HEADERS \ CURLOPT_SUPPRESS_CONNECT_HEADERS
 16 constant SSL-NATIVE-CA                 \ CURLSSLOPT_NATIVE_CA
 OPT-FUNCTION 148 + constant OPT-SOCKOPT   \ CURLOPT_SOCKOPTFUNCTION
 OPT-OBJECT 149 + constant OPT-SOCKOPT-DATA \ CURLOPT_SOCKOPTDATA
@@ -212,6 +214,7 @@ INFO-OFF 8 + constant INFO-RECEIVED       \ CURLINFO_SIZE_DOWNLOAD_T
 INFO-OFF 54 + constant INFO-FIRST-BYTE    \ CURLINFO_STARTTRANSFER_TIME_T
 INFO-LONG 12 + constant INFO-SENT         \ CURLINFO_REQUEST_SIZE
 INFO-LONG 25 + constant INFO-OS-ERRNO     \ CURLINFO_OS_ERRNO
+INFO-LONG 20 + constant INFO-REDIRECTS    \ CURLINFO_REDIRECT_COUNT
 
 3 constant GLOBAL-DEFAULT                 \ CURL_GLOBAL_DEFAULT
 0 constant CURLE-OK
@@ -682,6 +685,7 @@ CALLBACK: PREREQ ( n n n n n -- i32 ) 0 FALLBACK ;CALLBACK
    easy OPT-SSL-OPTIONS SSL-NATIVE-CA SETOPT-NUM dup CURLE-OK <> if exit then drop
    easy OPT-PROXY-SSL-OPTIONS SSL-NATIVE-CA SETOPT-NUM
    dup CURLE-OK <> if exit then drop
+   easy OPT-NO-CONNECT-HEADERS 1 SETOPT-NUM dup CURLE-OK <> if exit then drop
    easy KEEPALIVE dup CURLE-OK <> if exit then drop
    easy SOCKET-SETUP OPT-SOCKOPT OPT-SOCKOPT-DATA CB-SINK
    dup CURLE-OK <> if exit then drop
@@ -2249,6 +2253,33 @@ private
    state STATE-HEADERS@ VEC:BYTES FINAL-BLOCK? 0= if false exit then
    state STATE-BLOCK RETRY-FIELD? ;
 
+
+\ A status line is "HTTP/<version> <code>", the code three digits.
+: INTERIM? ( str -- bool ) {: block:str :}
+   block $20 0 STR:SPLIT-NEXT {: head:str at:n found:bool :}
+   at block STR:LEN < 0= if false exit then
+   block STR:DATA at + c@ [char] 1 = ;
+
+
+: FINAL-AT? ( str n -- bool ) {: source:str at:n :}
+   source at HEADER-STATUS? 0= if false exit then
+   source STR:DATA at + source STR:LEN at - >str INTERIM? 0= ;
+
+
+\ The final statuses the capture holds: one per redirect libcurl followed,
+\ each once its block ended, then the reply's.
+: FINALS ( str -- n ) {: source:str :}
+   0 0 begin dup 0 >= while
+      source over FINAL-AT? if swap 1+ swap then
+      source swap HEADER-LF dup 0 >= if 1+ then
+   repeat drop ;
+
+
+: IDLE-ENDED? ( handle n -- bool ) {: subject:handle state:n :}
+   state STATE-HEADERS@ VEC:BYTES {: source:str :}
+   source FINAL-BLOCK? 0= if false exit then
+   source FINALS subject INFO-REDIRECTS IDLE-INFO > ;
+
 public
 
 \ The seconds the idle handle's last header block asks in Retry-After to wait:
@@ -2284,6 +2315,14 @@ public
 
 \ The HTTP status of an idle handle's last reply, 0 when no status came.
 : RESPONSE-STATUS ( handle -- n ) INFO-STATUS IDLE-INFO ;
+
+\ Whether an idle handle's last transfer received its reply's whole header
+\ block; a 1xx block, a followed redirect's or a proxy's is not the reply's.
+: HEADERS-ENDED? ( handle -- bool )
+   {: subject:handle :}
+   subject HANDLE-CELL {: easy:n :}
+   easy HANDLE-BUSY? if E-STATE throw then
+   subject easy STATE-GET IDLE-ENDED? ;
 
 \ The HTTP version of an idle handle's last reply, libcurl's
 \ CURL_HTTP_VERSION_*: 1 1.0, 2 1.1, 3 2, 30 3; 0 for none.
