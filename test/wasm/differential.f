@@ -1,5 +1,5 @@
-\ differential.f - W31: a program runs natively under bin/hb and as a module
-\ `hb-build --target wasm` builds, wasm-tools validates and bun runs
+\ differential.f - W31: a program runs natively under the engine under test and
+\ as a module `hb-build --target wasm` builds, wasm-tools validates and bun runs
 \ (test/wasm/harness.f), both held to the same bytes. The rows that return are
 \ one program, built once; a throw ends a run and a native fault writes a line
 \ on stderr, so each such row is a program of its own. Both tools must be on
@@ -20,6 +20,7 @@ require src/lib/test/eval.f
 require src/lib/property.f
 require test/wasm/harness.f
 require test/t0-spelling.f
+require src/lib/engine-candidate.f
 
 package WASM-DIFFERENTIAL
 private
@@ -99,10 +100,10 @@ variable THROWN-U
    CALLER CALLER-U @ >str SRC SRC-U @ >str FS:APPEND-FILE
    CALLER CALLER-U @ >str S\" \nMAIN\n" FS:APPEND-FILE ;
 
-\ bin/hb run on the arguments staged after PROC-ARGV-RESET: the lengths of its
-\ stdout and stderr, and its exit status.
+\ The engine under test run on the arguments staged after PROC-ARGV-RESET: the
+\ lengths of its stdout and stderr, and its exit status.
 : HB ( -- n n n )
-   s" bin/hb"  OUT CAP >LEN  ERR CAP >LEN  PROCESS:WAIT-FOREVER
+   ENGINE-CANDIDATE:PATH$  OUT CAP >LEN  ERR CAP >LEN  PROCESS:WAIT-FOREVER
    RUN-ARGV-CAPTURE-OUTCOME PROCESS:ENDING>RC RC>N {: o:len e:len rc:n :}
    o LEN>N  e LEN>N  rc ;
 

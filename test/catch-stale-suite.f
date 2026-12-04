@@ -15,6 +15,7 @@ require src/lib/process.f
 require src/lib/process-argv.f
 require src/lib/process-env.f
 require test/pcap-result.f
+require src/lib/engine-candidate.f
 
 package CS-SHADOW
 public
@@ -235,17 +236,9 @@ variable CS-TICK
 4096 constant CS-CHILD-CAP
 create CS-CHILD-OUT CS-CHILD-CAP allot
 create CS-CHILD-ERR CS-CHILD-CAP allot
-create CS-PRODUCT-PATH PATH-CAP allot
-
-: CS-HB$ ( -- str ) s" bin/hb" ;
-
-: CS-PRODUCT$ ( -- str )
-   SOURCE-ROOT:CWD$ CS-HB$ CS-PRODUCT-PATH FS:JOIN-PATH {: u:n :}
-   CS-PRODUCT-PATH u >str ;
-
 : CS-ENV! ( -- )
    PROC-ENV-RESET
-   s" HABU_UNDER_TEST" CS-PRODUCT$ PROC-ENV+
+   s" HABU_UNDER_TEST" ENGINE-CANDIDATE:PATH$ PROC-ENV+
    PROC-ENV-INHERIT-MISSING ;
 
 \ Definition control summaries survive a --repl build. The built hb runs the
@@ -279,7 +272,7 @@ variable CS-CHILD-ERR-U
    s" test/catch-success-image-subject.f" PROC-ARGV+
    s" -o" PROC-ARGV+  CS-IMAGE$ PROC-ARGV+
    CS-ENV!
-   CS-HB$
+   ENGINE-CANDIDATE:PATH$
    s" "
    CS-CHILD-OUT CS-CHILD-CAP >LEN CS-CHILD-ERR CS-CHILD-CAP >LEN
    PROCESS:WAIT-FOREVER RUN-ARGV-ENV-STDIN-CAPTURE CS-IMAGE-RC 0 T=

@@ -21,6 +21,7 @@ require src/lib/process.f
 require src/lib/process-argv.f
 require src/lib/process-env.f
 require src/arch/wasm/profile.f
+require src/lib/engine-candidate.f
 
 package WASM-HARNESS
 private
@@ -154,7 +155,7 @@ public
    PROC-ARGV-RESET
    s" --load" ARG+  s" tools/hb-build.f" ARG+  s" --" ARG+  s" --target" ARG+  s" wasm" ARG+
    src ARG+  s" -o" ARG+  mod ARG+
-   s" bin/hb" RUN-AT {: rc:n :}
+   ENGINE-CANDIDATE:PATH$ RUN-AT {: rc:n :}
    rc 0<> if  ERR ERR-U @ >str type cr  then
    rc ;
 

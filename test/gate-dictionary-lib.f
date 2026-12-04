@@ -7,6 +7,7 @@ require tools/check-all-errors-core.f
 require src/lib/process.f
 require test/gate-common.f
 require src/lib/test/runner.f
+require src/lib/engine-candidate.f
 
 package GATE-DICTIONARY
 
@@ -969,7 +970,7 @@ variable LABEL-U
    path GE-ARG+
    s" --" GE-ARG+
    label GT-PROGRESS-RUN
-   s" bin/hb" PROCESS:WAIT-FOREVER GE-RUN-ENV
+   ENGINE-CANDIDATE:PATH$ PROCESS:WAIT-FOREVER GE-RUN-ENV
    label GE-EXPECT-OK
    label GT-PROGRESS-PASS ;
 
@@ -981,7 +982,7 @@ variable LABEL-U
    INC-MAIN$ GE-ARG+
    s" --" GE-ARG+
    label GT-PROGRESS-RUN
-   s" bin/hb" PROCESS:WAIT-FOREVER GE-RUN-ENV
+   ENGINE-CANDIDATE:PATH$ PROCESS:WAIT-FOREVER GE-RUN-ENV
    label GE-EXPECT-OK
    label GT-PROGRESS-PASS ;
 
@@ -991,7 +992,7 @@ variable LABEL-U
    s" --load" GE-ARG+
    INC-MAIN$ GE-ARG+
    s" --" GE-ARG+
-   s" bin/hb" PROCESS:WAIT-FOREVER GE-RUN-ENV
+   ENGINE-CANDIDATE:PATH$ PROCESS:WAIT-FOREVER GE-RUN-ENV
    rc label GE-EXPECT-RC
    needle label GE-EXPECT-ERR-HAS ;
 

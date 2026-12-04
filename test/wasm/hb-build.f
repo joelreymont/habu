@@ -19,6 +19,7 @@ require src/lib/test/assert.f
 require src/arch/wasm/profile.f
 require src/arch/wasm/leb.f
 require test/wasm/harness.f
+require src/lib/engine-candidate.f
 
 package WASM-HB-BUILD-TEST
 private
@@ -42,7 +43,7 @@ variable MOD-U
 : ARG+ ( str -- )  PROC-ARGV+ ;
 
 : DRIVER ( -- n )
-   s" bin/hb"  OUT CAP >LEN  ERR CAP >LEN  PROCESS:WAIT-FOREVER
+   ENGINE-CANDIDATE:PATH$  OUT CAP >LEN  ERR CAP >LEN  PROCESS:WAIT-FOREVER
    RUN-ARGV-CAPTURE-OUTCOME PROCESS:ENDING>RC RC>N {: outu:len erru:len rc:n :}
    erru LEN>N ERR-U !
    rc ;
@@ -876,7 +877,7 @@ public
    T-REPORT ;
 
 false [if] \ off until dot habu-add-the-checks-a49d054d
-\ `bin/hb --load` of the source; answers its exit status.
+\ The engine under test's `--load` of the source; answers its exit status.
 : NATIVE ( -- n )
    PROC-ARGV-RESET  s" --load" ARG+  SRC+  DRIVER ;
 
