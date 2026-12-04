@@ -2824,8 +2824,10 @@ public
 \ each statement's result in order, or only on the first error, a
 \ statement's or one the Sync reported, as a deferred constraint at an
 \ implicit commit. The connection's DEADLINE! bound covers the whole
-\ exchange. A throw, a lost connection or the deadline before the Sync's
-\ result closes the connection, sending no cancel and waiting for nothing.
+\ exchange. A throw after the first send, a lost connection or the deadline
+\ before the Sync's result closes the connection, sending no cancel and
+\ waiting for nothing; a throw while statements are only staged leaves it
+\ open.
 \ A COPY statement closes the connection, E-EXEC with REJECTED$ naming 0A000:
 \ libpq hands its COPY result in pipeline mode though it does not allow COPY
 \ there. The statements around a COPY TO STDOUT may still run and commit.
