@@ -1190,6 +1190,9 @@ variable KEPT-U
    f JSON:STRING? ASSERT
    f s" base64" JSON:STRING= ASSERT
    r INPUT-LINES RECEIVED$ {: i:str :}
+   response i WINDOW-HEADERS? if
+      response [: LENGTH-VECTOR ;] HTTP:JSON! exit
+   then
    i STR:DATA i STR:LEN 1 min >str s" x" STR:= if
       response [: LENGTH-VECTOR ;] HTTP:JSON! exit
    then
@@ -5753,8 +5756,84 @@ variable COUNTED-U
    MODEL-PEER:CALLS@ calls = ASSERT
    c MODEL:CLOSE ;
 
+\ The embedding cases run after HELD-CANCELLED installed M's recorder, so each
+\ send names its PURPOSE.
+
+\ Gives M the embedding model so named, of 3 dimensions.
+: EMBED-MODEL ( str -- ) 3 60000 M MODEL:EMBEDDING-MODEL! ;
+
+\ An unpaced embedding on M whose reply reports the window the scenario names.
+: EMBED-REPORTS ( str -- )
+   false M MODEL:PACE!
+   INPUTS PURPOSE M MODEL:EMBED
+   true M MODEL:PACE! ;
+
+\ How many x make an embedding input whose send charges a whole window of
+\ 1000 tokens.
+4000 constant WHOLE-U
+
+\ A paced embedding that a window with no room charges whole is held, unsent,
+\ until the window's reset, then sent with its held line.
+: EMBED-HELD ( -- )
+   s" test-embed-held" EMBED-MODEL
+   HELD-LINES {: before:n :}
+   mono-ns {: t0:n :}
+   s" window-empty" EMBED-REPORTS
+   MODEL-PEER:CALLS@ {: calls:n :}
+   PAD WHOLE-U XS
+   PAD WHOLE-U >str INPUTS
+   PURPOSE M MODEL:START-EMBED
+   M MODEL:RESEND-DUE {: due:n :}
+   due t0 - 3000 1000000 * >= ASSERT
+   M MODEL:SERVE 0= ASSERT
+   MODEL-PEER:CALLS@ calls = ASSERT
+   M MODEL:AWAIT
+   mono-ns due >= ASSERT
+   0 M MODEL:VECTOR@ WHOLE-U s>f F32:NARROW 0 0 VECTOR-IS
+   MODEL-PEER:CALLS@ calls 1+ = ASSERT
+   SB-RESET
+   s"  info model: test-embed-held held for its window in # ms, " SB-APPEND
+   s" 1000 tokens, tokens 0 of 1000, requests 499 of 500" SB-APPEND
+   SB-PATTERN-LOGGED
+   HELD-LINES before 1+ = ASSERT ;
+
+\ A paced embedding answered 429 with a Retry-After of 2 s holds the next
+\ paced embedding, unsent, for those 2 s.
+: EMBED-THROTTLED ( -- )
+   s" test-embed-throttled" EMBED-MODEL
+   s" x" INPUTS
+   s" http-error" s" 2" MODEL-PEER:FAIL-AFTER
+   mono-ns {: t0:n :}
+   PURPOSE EMBED-CODE MODEL:E-UNAVAILABLE = ASSERT
+   MODEL-PEER:CALLS@ {: calls:n :}
+   PURPOSE M MODEL:START-EMBED
+   M MODEL:RESEND-DUE {: due:n :}
+   due t0 - 2000 1000000 * >= ASSERT
+   due mono-ns - 2000 1000000 * <= ASSERT
+   M MODEL:SERVE 0= ASSERT
+   MODEL-PEER:CALLS@ calls = ASSERT
+   M MODEL:CANCEL ASSERT
+   AWAIT-CODE MODEL:E-CANCELLED = ASSERT
+   MODEL-PEER:CALLS@ calls = ASSERT ;
+
+\ Paced Ollama embeddings, whose replies report no window, are each sent at
+\ once and log no window.
+: UNREPORTED-EMBEDS ( -- )
+   3 OLLAMA-DIMS drop
+   WINDOW-LINES {: before:n :}
+   s" one" INPUTS
+   s" two" M MODEL:INPUT+
+   2 0 ?do
+      PURPOSE M MODEL:START-EMBED
+      M MODEL:RESEND-DUE 0= ASSERT
+      M MODEL:AWAIT
+      0 M MODEL:VECTOR@ $3DCCCCCD $3E4CCCCD $3E99999A VECTOR-IS
+   loop
+   WINDOW-LINES before = ASSERT ;
+
 : PACING ( -- )
-   PACED-HELD PAIR-HELD RECLAIMED HEAD-RETURNED HELD-CANCELLED ;
+   PACED-HELD PAIR-HELD RECLAIMED HEAD-RETURNED HELD-CANCELLED
+   EMBED-HELD EMBED-THROTTLED UNREPORTED-EMBEDS ;
 
 
 : CASES ( -- )
