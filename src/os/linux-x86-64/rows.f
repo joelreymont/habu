@@ -6,7 +6,9 @@
 \ the request's group. Every descriptor is marked close-on-exec, each source is
 \ lifted to a fresh fd at or above the floor in the cell past the request, in a
 \ mapped scratch array, before any slot is placed, and dup3 with no flags
-\ places each one.
+\ places each one. Last, a DATA-LIMIT other than 0 becomes its RLIMIT_DATA, soft
+\ and hard, through the frame's SPN-LIMIT pair: the child holds this process's
+\ mappings until execve, so an mmap after the limit fails ENOMEM.
 require src/core/exit-status.f
 require src/habu/layout.f
 require src/habu/wl.f
@@ -210,7 +212,8 @@ SPN-BYTE CELL + constant SPN-PID
 SPN-PID CELL + constant SPN-STATUS          \ wait4's u32 status
 SPN-STATUS CELL + constant SPN-ARGV0        \ the default argv: the path, then 0
 SPN-ARGV0 2 CELL * + constant SPN-ENVP0     \ the default envp: 0
-SPN-ENVP0 CELL + constant SPN-FRAME
+SPN-ENVP0 CELL + constant SPN-LIMIT         \ spawn-fds's child's struct rlimit
+SPN-LIMIT 2 CELL * + constant SPN-FRAME
 
 : FRAME@, ( r64 n -- ) RP ASM-SINK ENC-MOV-RM ;
 : FRAME32@, ( r64 n -- ) {: r:r64 off:n :} r R64>N >R32 off RP ASM-SINK ENC-MOV32-RM ;
@@ -421,7 +424,7 @@ SPN-ARGV0 constant SPN-LIFTED
 : SPAWN-FDS-CHILD, ( -- )
    X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL {: fail:label nocwd:label lift:label keep:label :}
    X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL {: lifted:label place:label skip:label placed:label :}
-   X64CODE:LBL {: unmasked:label :}
+   X64CODE:LBL X64CODE:LBL {: unmasked:label unlimited:label :}
    SPN-PIPE-R CLOSE-SLOT,
    RAX SPAWN-ABI:BLOCKED FRAME@,  RAX RAX ASM-SINK ENC-TEST-RR  C-E unmasked JCC,
    RDI ZERO-REG,  RSI SPAWN-ABI:BLOCKED FRAME-AT,  RDX ZERO-REG,
@@ -458,6 +461,11 @@ SPN-ARGV0 constant SPN-LIFTED
    skip X64CODE:LBL,
    R9 CELL >IMM8 ASM-SINK ENC-ADD-RI8  R10 ASM-SINK ENC-INC  place JMP,
    placed X64CODE:LBL,
+   RSI SPAWN-ABI:DATA-LIMIT FRAME@,  RSI RSI ASM-SINK ENC-TEST-RR  C-E unlimited JCC,
+   RSI SPN-LIMIT FRAME!,  RSI SPN-LIMIT CELL + FRAME!,
+   RDI ZERO-REG,  RSI RLIMIT-DATA IMM32,  RDX SPN-LIMIT FRAME-AT,  R10 ZERO-REG,
+   NR-PRLIMIT64 SYS,  C-B fail JCC,
+   unlimited X64CODE:LBL,
    RDI SPAWN-ABI:PATH FRAME@,  RSI SPAWN-ABI:ARGV FRAME@,  RDX SPAWN-ABI:ENVP FRAME@,
    NR-EXECVE SYS,
    fail X64CODE:LBL,

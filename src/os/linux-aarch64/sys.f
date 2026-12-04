@@ -70,6 +70,8 @@ private
 1000000000 constant NSEC-PER-SEC   \ timer_settime rejects a tv_nsec at or above it
 public
 163 constant NR-GETRLIMIT
+261 constant NR-PRLIMIT64
+2   constant RLIMIT-DATA
 3   constant RLIMIT-STACK
 -1  constant RLIM-INFINITY
 132 constant NR-SIGALTSTACK

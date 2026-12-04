@@ -28,7 +28,10 @@
 \ kept in a scratch array, before any slot is placed, so a source that is
 \ another slot's target (map [0 2 1]) survives until it is read, and no lifted
 \ copy takes the number of a later source the parent has closed; dup3 with no
-\ flags places each one and clears its mark.
+\ flags places each one and clears its mark. Last, a DATA-LIMIT other than 0
+\ becomes its RLIMIT_DATA, soft and hard, through the frame's limit pair: the
+\ child holds this process's mappings until execve, so an mmap after the limit
+\ fails ENOMEM.
 \
 \ On macOS, spawn-fds's POSIX_SPAWN_CLOEXEC_DEFAULT closes every fd no record
 \ targets: a -1 slot and every fd at or above NFDS. Each source is first
@@ -206,13 +209,14 @@ package ENGINE-EMIT
    A G-POP  G-PRINTU9 ;
 
 \ LINUX-SPAWN's seven arguments or spawn-fds's request and its lift floor at
-\ SPAWN-ABI:BYTES, then the error pipe's u32 fds, errno, pid and wait status.
+\ SPAWN-ABI:BYTES, then the error pipe's u32 fds, errno, pid, status, rlimit.
 SPAWN-ABI:BYTES 8 + constant LINUX-SPAWN-PIPE-R-OFF
 LINUX-SPAWN-PIPE-R-OFF 4 + constant LINUX-SPAWN-PIPE-W-OFF
 LINUX-SPAWN-PIPE-R-OFF 8 + constant LINUX-SPAWN-ERR-OFF
 LINUX-SPAWN-ERR-OFF 8 + constant LINUX-SPAWN-PID-OFF
 LINUX-SPAWN-PID-OFF 8 + constant LINUX-SPAWN-STATUS-OFF
-LINUX-SPAWN-STATUS-OFF 8 + 15 + -16 and constant LINUX-SPAWN-FRAME
+LINUX-SPAWN-STATUS-OFF 8 + constant LINUX-SPAWN-LIMIT-OFF
+LINUX-SPAWN-LIMIT-OFF 16 + 15 + -16 and constant LINUX-SPAWN-FRAME
 3 constant LINUX-SPAWN-MIN-ERRFD
 1024 constant LINUX-F-LINUX-SPECIFIC-BASE
 6 constant LINUX-F-DUPFD-CLOEXEC-OFF
@@ -536,6 +540,7 @@ private
    LBL {: skip:label :}
    LBL {: placed:label :}
    LBL {: unmasked:label :}
+   LBL {: unlimited:label :}
    LINUX-SPAWN-CLOSE-R
    0 SP SPAWN-ABI:BLOCKED LDR,  0 unmasked CBZ,
       0 LINUX-SIG-BLOCK MOVZ,  1 SP SPAWN-ABI:BLOCKED ADDI,  2 0 MOVZ,
@@ -572,6 +577,11 @@ private
       15 15 8 ADDI,  10 10 1 ADDI,
       place B,
    placed LBL,
+   0 SP SPAWN-ABI:DATA-LIMIT LDR,  0 unlimited CBZ,
+      0 SP LINUX-SPAWN-LIMIT-OFF STR,  0 SP LINUX-SPAWN-LIMIT-OFF 8 + STR,
+      0 0 MOVZ,  1 RLIMIT-DATA MOVZ,  2 SP LINUX-SPAWN-LIMIT-OFF ADDI,  3 0 MOVZ,
+      NR-PRLIMIT64 SYS,  C-CS fail BCOND,
+   unlimited LBL,
    0 SP SPAWN-ABI:PATH LDR,  1 SP SPAWN-ABI:ARGV LDR,  2 SP SPAWN-ABI:ENVP LDR,
    NR-EXECVE SYS,
    fail LBL,

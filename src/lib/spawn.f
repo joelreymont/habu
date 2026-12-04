@@ -55,7 +55,7 @@ STRUCTURE vectors DERIVE addr
 CAST: >VECTORS ( ^n -- ^vectors )
 
 \ The SPAWN-ABI cells OS-PROCESS:SPAWN reads come first: PATH, CWD, PGROUP,
-\ BLOCKED and PLACE written as given, the rest just before the spawn.
+\ BLOCKED, PLACE and DATA-LIMIT written as given, the rest just before the spawn.
 SPAWN-ABI:BYTES 1 cells / constant ABI-CELLS
 \ The owned string chunks.
 ABI-CELLS constant CHUNKS-AT
@@ -75,6 +75,7 @@ HERM-AT 1+ constant RECORD-CELLS
 : PGROUP-CELL ( ^n -- ^n ) SPAWN-ABI:PGROUP + ;
 : BLOCKED-CELL ( ^n -- ^n ) SPAWN-ABI:BLOCKED + ;
 : PLACE-CELL ( ^n -- ^n ) SPAWN-ABI:PLACE + ;
+: DATA-LIMIT-CELL ( ^n -- ^n ) SPAWN-ABI:DATA-LIMIT + ;
 : CHUNKS ( ^n -- ^n ) CHUNKS-AT cells + ;
 : ARGS ( ^n -- ^^VEC:vector<^u8> )
    ARGS-AT cells + >VECTORS VECTORS-ARGS ;
@@ -404,6 +405,14 @@ public
 : WITH-CALLER ( PROCESS:request -- PROCESS:request )
    ERASE {: h:^ :}
    SPAWN-ABI:CALLER-GROUP h PLACE-CELL !
+   h MINT ;
+
+
+\ The child's RLIMIT_DATA in bytes, soft and hard: it bounds the child and every
+\ process the child starts, never this one. 0 sets none; only Linux sets one.
+: DATA-LIMIT ( PROCESS:request n -- PROCESS:request )
+   swap ERASE {: n h:^ :}
+   n h DATA-LIMIT-CELL !
    h MINT ;
 
 

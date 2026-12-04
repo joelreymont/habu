@@ -1625,6 +1625,7 @@ variable ES-FA  variable ES-FB
    0 SPAWN-ABI:CWD ES-REQ!
    0 SPAWN-ABI:PGROUP ES-REQ!
    0 SPAWN-ABI:BLOCKED ES-REQ!
+   0 SPAWN-ABI:DATA-LIMIT ES-REQ!
    ES-SFMAP ES-ADDR SPAWN-ABI:FDS ES-REQ! ;
 : ES-SFMAP! ( n n -- ) cells ES-SFMAP + ! ;       \ ( parent-fd slot -- )
 : ES-SFUNMAP ( n -- ) {: n:n :}                    \ slots 0 .. n-1 closed

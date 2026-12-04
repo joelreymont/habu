@@ -641,6 +641,33 @@ HB-TARGET-WINDOWS? [if]
 : TEST-PASS-FD ( -- ) ;
 [then]
 
+HB-TARGET-LINUX? [if]
+67108864 constant DATA-BYTES             \ 64 MiB, which `ulimit -d` reports in KiB
+
+\ A child given the data limit n prints want for `ulimit -d` and exits 0.
+: DATA-LIMIT-SHOWS ( n str -- )
+   {: n want:str :}
+   FD:PIPE-PAIR {: r:fd w:fd :}
+   s" ulimit -d" SHELL
+   n PROCESS:DATA-LIMIT
+   1 >FD w PROCESS:FD
+   PROCESS:SPAWN {: pid :}
+   w FD>N close
+   r DRAIN
+   OUT$ want T$=
+   pid WAIT 0 T= ;
+
+\ The child given none inherits this process's limit, so its "unlimited" shows
+\ the first spawn left this process's own unchanged.
+: TEST-DATA-LIMIT ( -- )
+   s" DATA-LIMIT bounds the child's data, never this process's" T-LABEL
+   DATA-BYTES s\" 65536\n" DATA-LIMIT-SHOWS
+   0 s\" unlimited\n" DATA-LIMIT-SHOWS ;
+[then]
+HB-TARGET-LINUX? 0= [if]
+: TEST-DATA-LIMIT ( -- ) ;
+[then]
+
 HB-TARGET-WINDOWS? [if]
 \ ping.exe -n 30 runs past it, so only a kill ends the child within the wait.
 10000 constant KILLED-MS
@@ -690,6 +717,7 @@ public
    TEST-CHECK-FD
    TEST-WITH-CALLER
    TEST-PASS-FD
+   TEST-DATA-LIMIT
    TARGET-TESTS
    T-REPORT
    s" spawn-test: ok" type cr ;
