@@ -1745,6 +1745,34 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    0 s" message" s" return stack: the signature declares nothing on the return stack at exit; the body leaves n" FIELD=
    s" (nothing)" s" n" RETURN-MEET ;
 
+\ A body that ends short of its signature shows its rows as they stood before
+\ the end check: the binds that check made before it failed are taken back.
+: END-SHORT ( str str str str str -- ) {: msg:str exp:str act:str inf:str help:str :}
+   0 s" message" msg FIELD=
+   0 s" expected" exp NOTE=
+   0 s" found" act NOTE=
+   0 s" inferred" inf NOTE=
+   0 s" help" help FIELD= ;
+: TEST-END-PINNED ( -- )
+   s" a body one cell short of a new type variable" T-LABEL
+   s" : Y ( a -- a a b ) dup ;" s" end-pin-var.f" LINE-FIXTURE
+   s" E-MISMATCH" s" dup" 1 20 19 22 REJECTED-AT
+   s" Y ends with a a on the stack; its signature promises a a b"
+   s" a a b" s" a a" s" a -- a a"
+   s" leave a a b after `dup`, or declare ( a -- a a )" END-SHORT
+   s" a body one cell short of an integer" T-LABEL
+   s" : Y ( a -- a a n ) dup ;" s" end-pin-int.f" LINE-FIXTURE
+   s" E-MISMATCH" s" dup" 1 20 19 22 REJECTED-AT
+   s" Y ends with a a on the stack; its signature promises a a n"
+   s" a a n" s" a a" s" a -- a a"
+   s" leave a a n after `dup`, or declare ( a -- a a )" END-SHORT
+   s" a body short of a cell below its own and one above" T-LABEL
+   s" : Y ( a -- c a a b ) dup ;" s" end-pin-both.f" LINE-FIXTURE
+   s" E-MISMATCH" s" dup" 1 22 21 24 REJECTED-AT
+   s" Y ends with a a on the stack; its signature promises c a a b"
+   s" c a a b" s" a a" s" a -- a a"
+   s" leave c a a b after `dup`, or declare ( a -- a a )" END-SHORT ;
+
 \ A stack word over an open layout is rejected by the step path's mismatch,
 \ whatever else is among its operands: a proof or an expanded layout beside it
 \ does not send it to the transport path, which has no reason to give.
@@ -5199,6 +5227,7 @@ HB-TARGET-LINUX? 0= [if]
    TEST-REPAIR-FOLLOWS
    TEST-OWN-NAMES
    TEST-RETURN-MEET
+   TEST-END-PINNED
    TEST-OPEN-LAYOUT-XPORT
    TEST-WIDE-FOUND
    TEST-LIVE-BRANCHES

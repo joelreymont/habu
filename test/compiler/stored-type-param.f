@@ -324,10 +324,10 @@ private
    ARM
    [: s" : STORED-R24 ( ^STORED:turn ^STORED:node -- bool ) = ;" evaluate-closed ;]
       70 TTHROWSQ
-   S\" \"message\":\"`=` takes n n or ^a ^a or a a; the stack holds ^stored:turn ^stored:node\"" HAS?
-   S\" \"label\":\"takes n n or ^a ^a or a a\"" HAS?
-   S\" \"expected\":\"^stored:node ^stored:node\",\"found\":\"^stored:turn ^stored:node\"" HAS?
-   S\" \"help\":\"give `=` ^stored:node ^stored:node: convert or replace the value before it\"" HAS?
+   S\" \"message\":\"`=` takes n n or ^b ^b or b b; the stack holds ^stored:turn ^stored:node\"" HAS?
+   S\" \"label\":\"takes n n or ^b ^b or b b\"" HAS?
+   S\" \"expected\":\"^a ^a\",\"found\":\"^stored:turn ^stored:node\"" HAS?
+   S\" \"help\":\"give `=` ^a ^a: convert or replace the value before it\"" HAS?
    DISARM ;
 
 : CASE-SUB-KINDS ( -- )
@@ -347,8 +347,8 @@ private
    ARM
    [: s" : STORED-R27 ( n -- n ) NULL-PTR - ;" evaluate-closed ;]
       70 TTHROWSQ
-   S\" \"message\":\"`-` takes n n or ^c n or ^c ^d or ^c ^c; the stack holds n ^b\"" HAS?
-   S\" \"label\":\"takes n n or ^c n or ^c ^d or ^c ^c\"" HAS?
+   S\" \"message\":\"`-` takes n n or ^d n or ^d ^e or ^d ^d; the stack holds n ^c\"" HAS?
+   S\" \"label\":\"takes n n or ^d n or ^d ^e or ^d ^d\"" HAS?
    DISARM ;
 
 : CASE-SUB-HELP ( -- )
@@ -356,8 +356,8 @@ private
    ARM
    [: s" : STORED-R38 ( n ^a -- n ) drop NULL-PTR - ;" evaluate-closed ;]
       70 TTHROWSQ
-   S\" \"message\":\"`-` takes n n or ^d n or ^d ^e or ^d ^d; the stack holds n ^c\"" HAS?
-   S\" \"label\":\"takes n n or ^d n or ^d ^e or ^d ^d\"" HAS?
+   S\" \"message\":\"`-` takes n n or ^e n or ^e ^g or ^e ^e; the stack holds n ^d\"" HAS?
+   S\" \"label\":\"takes n n or ^e n or ^e ^g or ^e ^e\"" HAS?
    S\" \"help\":\"give `-` ^b ^c: convert or replace the value before it\"" HAS?
    DISARM ;
 

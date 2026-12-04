@@ -422,7 +422,7 @@ s" the loop body changes the stack's depth" TDT-HAS
 s" inferred: n -- n n" TDT-HAS
 REJECTION:CAPTURE
 s\" TDMV-30 ( n bool -- n n ) [: IF dup EXIT THEN s\" x\" 1 ;] execute" CHECK-CANDIDATE! 0 T=
-s" found: n n" TDT-HAS
+s" found: a a" TDT-HAS
 \ A join whose mismatch lies below a wide cell binds nothing wide either.
 REJECTION:CAPTURE
 s\" TDMV-31 ( n bool -- n n ) [: IF 1 swap ELSE drop true s\" x\" THEN ;] execute" CHECK-CANDIDATE! 0 T=

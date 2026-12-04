@@ -5503,7 +5503,7 @@ variable KEPT-ROLE   variable KEPT-WANT   variable KEPT-RUN   variable KEPT-RUN-
 : QUOT-PAIR ( n n -- )
    {: got:n want:n :}
    CUR-ROLE @ {: role:n :}   role ROLE-FLIP {: flip:n :}
-   TRAIL-N @ {: mark:n :}   USP @ {: base:n :}   CUR-UPOS @ {: upos:n :}
+   USP @ {: base:n :}   CUR-UPOS @ {: upos:n :}
    KEPT-ROLE @ {: kr0:n :}   KEPT-WANT @ {: kw0:n :}
    KEPT-RUN @ {: kn0:n :}   KEPT-RUN-T @ {: kt0:n :}
    1 UNIFY-GEN +!
@@ -5554,7 +5554,7 @@ variable KEPT-ROLE   variable KEPT-WANT   variable KEPT-RUN   variable KEPT-RUN-
       THEN
    THEN
    \ Facts are not trailed: a rolled-back trial can only add facts.
-   TAIL-HIT @ UOK @ 0= or IF mark TRAIL-UNWIND ELSE
+   UOK @ IF
       left opaque or IF DW-QUOT LEFT-CALL! ELSE kept IF has got Q-FACTS! THEN THEN
       entry IF INHSET @ CTL-ENTRY or INHSET ! THEN
       handed IF
@@ -5883,7 +5883,9 @@ variable KEPT-ROLE   variable KEPT-WANT   variable KEPT-RUN   variable KEPT-RUN-
 U-DRAIN-INSTALL
 
 
+\ A unify that fails takes back its binds, so nothing after a rejection sees them.
 : UNIFY ( n n -- bool )
+   TRAIL-N @ {: mark:n :}
    over FORALL-INPUT-ROOT !
    1 UNIFY-GEN +!
    0 USP !  RES-TRUE UOK !  0 CUR-STRICT !  0 CUR-QUOT !  0 CUR-HOLD1 !  0 CUR-HOLD2 !
@@ -5895,6 +5897,7 @@ U-DRAIN-INSTALL
    0 KEPT-ROLE !
    -2 CUR-UPOS !  -1 UF-POSN !   \ root row pair opens the spine at cursor 0
    PAIR  0 U-DRAIN
+   UOK @ 0= IF mark TRAIL-UNWIND THEN
    UOK @ ;
 
 
@@ -5903,13 +5906,17 @@ U-DRAIN-INSTALL
    UNIFY ;
 
 : UNIFY-IN ( n n -- bool )
+   TRAIL-N @ {: mark:n :}
    UK-INPUT UNIFY-KIND !
    UNIFY FORALL-OPEN-CHECK and
+   dup 0= IF mark TRAIL-UNWIND THEN
    UK-EXACT UNIFY-KIND ! ;
 
 : UNIFY-CALL ( n n -- bool )
+   TRAIL-N @ {: mark:n :}
    UK-CALL UNIFY-KIND !
    UNIFY FORALL-OPEN-CHECK and
+   dup 0= IF mark TRAIL-UNWIND THEN
    UK-EXACT UNIFY-KIND ! ;
 
 : UNIFY-COERCE ( n n -- bool )
@@ -6519,33 +6526,33 @@ variable RSBAD   \ the first failure is the return row's: 1 a row that does not 
 \ The quotation literal's own return rows, base and current, latched with RSBAD
 \ 3 or 4: CF-SEMIQ restores the definition's before the field is rendered.
 variable QRS-EXP   variable QRS-ACT
-\ The return rows a rejected read or unify met, expected then found, pinned at
-\ the trail height before it: they render as they stood before it bound them.
+\ The return rows a rejected read or unify met, expected then found, as they
+\ stood before it: a read rejected for binding the return base shows it unbound.
 variable RSR-EXP   variable RSR-ACT
-: RS-CAPTURE ( n n n n -- ) {: mark:n exp:n act:n why:n :}
-   exp RSR-EXP !  act RSR-ACT !  mark 1 + TRAIL-PIN !
+: RS-CAPTURE ( n n n -- ) {: exp:n act:n why:n :}
+   exp RSR-EXP !  act RSR-ACT !  ROWS-PIN
    CELL-DIAG!
    why RSBAD !
    -1 FAILSET ! ;
 
-\ The answer of a unify of RCUR with s begun at trail height mark: a failure
-\ latches both rows for the reason why.
-: RSUNI-END ( bool n n n -- ) {: mark:n s:n why:n :}
-   dup 0=  FAILSET @ 0=  and  OK @ and  IF mark s RCUR @ why RS-CAPTURE THEN
+\ The answer of a unify of RCUR with s: a failure latches both rows for the
+\ reason why.
+: RSUNI-END ( bool n n -- ) {: s:n why:n :}
+   dup 0=  FAILSET @ 0=  and  OK @ and  IF s RCUR @ why RS-CAPTURE THEN
    OK @ and OK ! ;
 
 : RSUNI-JOIN ( n -- ) {: s:n :}
-   TRAIL-N @  RCUR @ s UNIFY-JOIN  swap s 5 RSUNI-END ;
+   RCUR @ s UNIFY-JOIN  s 5 RSUNI-END ;
 
 \ A loop's back edge into its entry return row s.
 : RSUNI-LOOP ( n -- ) {: s:n :}
-   TRAIL-N @  RCUR @ s UNIFY-JOIN  swap s 6 RSUNI-END ;
+   RCUR @ s UNIFY-JOIN  s 6 RSUNI-END ;
 
 : RSUNI-IN {: s:n :}
-   TRAIL-N @  RCUR @ s UNIFY-IN  swap s 7 RSUNI-END ;
+   RCUR @ s UNIFY-IN  s 7 RSUNI-END ;
 
 : RSUNI-COERCE {: s:n :}
-   TRAIL-N @  RCUR @ s UNIFY-COERCE  swap s 8 RSUNI-END ;
+   RCUR @ s UNIFY-COERCE  s 8 RSUNI-END ;
 
 SCRATCH{
 variable UF-NEED   variable UF-HAVE
@@ -7485,10 +7492,9 @@ variable QUOT-LOSS
 \ The fit as a trial: a unify that fails is taken back with the cell latches it
 \ set, so a body that changes the stack is judged on rows the trial left alone.
 : CATCH-FITS? ( -- bool )
-   TRAIL-N @  LATCHES@
-   {: mark:n sh:n ss:n sc:n rf:n ch:n ct:n cv:n fh:n ft:n fk:n bh:n :}
+   LATCHES@
+   {: sh:n ss:n sc:n rf:n ch:n ct:n cv:n fh:n ft:n fk:n bh:n :}
    DCUR @ QTT @ Q>DOUT UNIFY-IN IF RES-TRUE EXIT THEN
-   mark TRAIL-UNWIND
    sh ss sc rf ch ct cv fh ft fk bh LATCHES!
    RES-FALSE ;
 
@@ -22213,9 +22219,7 @@ EXPORT CHECKER-TAPE:K-LOCAL-DECL
    idx cells LOCTV + @ T-RES {: ann:n :}
    t T-RES {: tl:n :}
    ann tl LOGHID-FAMILY? 0= IF RES-FALSE EXIT THEN
-   TRAIL-N @ {: mark:n :}
-   tl ann MK-LOGICAL UNIFY   \ binds open arguments first, so the width is the annotation's
-   dup 0= IF mark TRAIL-UNWIND THEN ;
+   tl ann MK-LOGICAL UNIFY ;   \ binds open arguments first, so the width is the annotation's
 : LOC-BUNDLE-ROW ( n n -- n ) {: row:n gi:n :}   \ groups gi.. of row, such cells expanded
    gi #LOC @ LGRP @ - >= IF row EXIT THEN
    row R-RES {: node:n :}
