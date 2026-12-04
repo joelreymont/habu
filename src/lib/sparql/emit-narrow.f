@@ -898,10 +898,28 @@ INSTALL-NARROW
       then
    loop true ;
 
-\ The part of b CARRIES-AT? holds at for a, -1 for none.
-: CARRIER-PART ( ^plan ^item ^item -- n )
-   {: plan a:^ b:^ :}
-   a b =  b JOINED-TRIPLE? 0=  or  b FIRST-LIVE 0<  or if -1 exit then
+\ Whether the item joins its group's first run: a joined item, a walk or
+\ a narrowing.
+: RUN-ITEM? ( ^item -- bool )
+   {: it:^ :}
+   it ITEM-KIND @ {: k:kind :}
+   it JOINED-ITEM? k KIND-PATH KIND-EQ or k KIND-NARROWING KIND-EQ or ;
+
+\ Whether every item strictly between indexes a and b is a RUN-ITEM?.
+: SAME-RUN? ( ^VEC:vector<item> n n -- bool )
+   {: items:^ a:n b:n :}
+   a b max  a b min 1+ ?do
+      items i VEC:AT RUN-ITEM? 0= if false unloop exit then
+   loop true ;
+
+\ The part of item kb CARRIES-AT? holds at for type triple ka, -1 for
+\ none. Only a carrier in ka's run binds ka's subject where ka would: past
+\ an OPTIONAL or MINUS, dropping ka leaves the subject unbound there.
+: CARRIER-PART ( ^plan ^VEC:vector<item> n n -- n )
+   {: plan items:^ ka:n kb:n :}
+   items ka VEC:AT items kb VEC:AT {: a:^ b:^ :}
+   ka kb =  b JOINED-TRIPLE? 0=  or  b FIRST-LIVE 0<  or
+   items ka kb SAME-RUN? 0=  or if -1 exit then
    3 0 do plan a b i CARRIES-AT? if i unloop exit then loop -1 ;
 
 \ One byte per item, 1 where TYPE-TRIPLE? holds and another item carries it.
@@ -910,12 +928,12 @@ INSTALL-NARROW
    items VEC:COUNT {: n:n :}
    plan WORK-AL n [type] u8 VEC:NEW {: flags:^ :}
    n 0 ?do
-      items i VEC:AT {: a:^ :}
-      0 plan a TYPE-TRIPLE? if
+      i {: k:n :}
+      0 plan items k VEC:AT TYPE-TRIPLE? if
          n 0 ?do
-            plan a items i VEC:AT CARRIER-PART 0 >= if drop 1 leave then
+            plan items k i CARRIER-PART 0 >= if drop 1 leave then
          loop
-      then flags i VEC:AT c!
+      then flags k VEC:AT c!
    loop flags ;
 
 \ The plan's type matches, made at the first ask by the statement's
@@ -948,7 +966,7 @@ INSTALL-NARROW
    items VEC:COUNT 0 ?do
       flags i VEC:AT c@ 0= if
          items i VEC:AT {: b:^ :}
-         plan a b CARRIER-PART {: j:n :}
+         plan items k i CARRIER-PART {: j:n :}
          j 0 >= if
             plan b ITEM-NODE @ j  plan TREE a ITEM-NODE @ 2 PART  +CARRY
             true unloop exit

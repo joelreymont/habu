@@ -3606,6 +3606,10 @@ HEAVY-SLICE-READ
 : KIND-KEYS ( -- str )
    s\" {\"kinds\": {\"urn:k\": \"{10}\"}, \"preds\": {\"urn:p\": \"{5}\"}}" ;
 
+\ KIND-KEYS with urn:o keyed too
+: KIND-O-KEYS ( -- str )
+   s\" {\"kinds\": {\"urn:k\": \"{10}\"}, \"preds\": {\"urn:p\": \"{5}\", \"urn:o\": \"{7}\"}}" ;
+
 \ KIND-STORE whose t.facts states `carries` t.node by o_kind beside its o,
 \ a `cols` of a node column o and a text column o_text.
 : KIND-COLS-STORE ( -- str )
@@ -3645,7 +3649,13 @@ HEAVY-SLICE-READ
    KIND-COLS-STORE KIND-KEYS al PAIR-KEYED-SQL 1 0 0 1 KIND-COUNTS
    s" a variable type of a `cols` slot reads the type source" T-LABEL
    s" SELECT ?x ?o ?k WHERE { ?x <urn:p> ?o . ?o a ?k }"
-   KIND-COLS-STORE KIND-KEYS al PAIR-KEYED-SQL 1 1 0 0 KIND-COUNTS ;
+   KIND-COLS-STORE KIND-KEYS al PAIR-KEYED-SQL 1 1 0 0 KIND-COUNTS
+   s" a type carried past an OPTIONAL reads the type source" T-LABEL
+   s" SELECT * WHERE { ?x a <urn:k> . OPTIONAL { ?x <urn:o> ?z } ?x <urn:p> ?y }"
+   KIND-O-KEYS 2 1 0 0 al KIND-READS
+   s" a type carried past a MINUS reads the type source" T-LABEL
+   s" SELECT * WHERE { ?x a <urn:k> . MINUS { ?x <urn:o> ?z } ?x <urn:p> ?y }"
+   KIND-O-KEYS 2 1 0 0 al KIND-READS ;
 
 : TEST-EMIT ( -- )
    [: TEST-HEAVY ;] ARENA:WITH [: TEST-PAIR ;] ARENA:WITH
