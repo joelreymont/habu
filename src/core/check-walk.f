@@ -314,21 +314,40 @@ EXPORT TFAM:TFL-VPADS
    TOK-LIVE-REC @ IF s CALL-UNDEFINED drop EXIT THEN
    s REJECT-UNDEFINED ;
 
+\ The ordinal of the catch whose code proof pf holds, else 0.
+: CAUGHT-ORD ( n -- n )
+   dup 0= IF EXIT THEN
+   dup CP-KIND CP-CODE <> IF drop 0 EXIT THEN
+   CP-TYPE ;
+
 \ After a step of the engine's `throw` from stack row pre: when the code it
 \ popped is one a catch answered, the token's event takes that catch's ordinal
 \ as a1.
 : THROW-ON-EVENT ( n -- ) {: pre:n :}
    TOK-CTL @ CTL-CORE-OP and 0= IF EXIT THEN
    pre R-RES dup TAG S-PUSH <> IF drop EXIT THEN
-   P>PROOF dup 0= IF drop EXIT THEN
-   dup CP-KIND CP-CODE <> IF drop EXIT THEN
+   P>PROOF CAUGHT-ORD dup 0= IF drop EXIT THEN
    CURSYM @ s" throw" PE-SYM-OF <> IF drop EXIT THEN
-   CP-TYPE EV-A1 ! ;
+   EV-A1 ! ;
+
+\ After a step from stack row pre of a call that may throw, of a word not the
+\ engine's: when a cell it popped is one a catch answered, the topmost such,
+\ the call's event takes that catch's ordinal as a1, as a `throw`'s does.
+: HOP-EVENT ( n -- ) {: pre:n :}
+   TOK-CTL @ CTL-CORE-OP and 0 <> IF EXIT THEN
+   THROW-CUR? 0= IF EXIT THEN
+   EV-HIT @ 0= IF EXIT THEN
+   EV-KIND @ K-NAME <> IF EXIT THEN
+   pre  pre DCUR @ NZ-POPPED 0 ?do
+      R-RES dup TAG S-PUSH <> IF drop UNLOOP EXIT THEN
+      dup P>PROOF CAUGHT-ORD dup 0 <> IF EV-A1 ! drop UNLOOP EXIT THEN drop
+      P>REST
+   loop drop ;
 
 : DO-TOK ( str -- ) {: s:str :}
    DCUR @ {: pre:n :}  RCUR @ {: prer:n :}
    s DO-TOK-BODY
-   CURSYM @ 0 <> IF  pre NZ-CALL-CELLS  pre THROW-ON-EVENT  THEN
+   CURSYM @ 0 <> IF  pre NZ-CALL-CELLS  pre THROW-ON-EVENT  pre HOP-EVENT  THEN
    pre prer ZERO-USE-TEST ;
 
 \ Open the frames of a match on family FAM: its branches start from MTCH-ROW,

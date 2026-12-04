@@ -3,11 +3,12 @@
 \ thrower composed, the numbers that made it fail, and REASON:TEXT$ answers it
 \ at the catch. ERROR cannot keep it: it is sealed and loads below VEC.
 \ CONTRACT. A text answers while the throw that stated it, or one carrying it
-\ on (`finally`, a catch's throw on, an `evaluate` or `include` it leaves with
-\ a code other than an exit status 1-255), is the newest the task began. A
-\ stated throw caught inside a cleanup leaves the throw unwinding through it
-\ with no text (the task keeps one). A catch reads REASON:TEXT$ before it runs
-\ anything else. A code a task ends with, as TASK:JOIN's err, carries no text:
+\ on (`finally`, a catch's throw on, in its body or out of a word the body
+\ handed the code to, an `evaluate` or `include` it leaves with a code other
+\ than an exit status 1-255), is the newest the task began. A stated throw
+\ caught inside a cleanup leaves the throw unwinding through it with no text
+\ (the task keeps one). A catch reads REASON:TEXT$ before it runs anything
+\ else. A code a task ends with, as TASK:JOIN's err, carries no text:
 \ the joiner's REASON:TEXT$ reads its own. A text is written between
 \ REASON:OPEN and REASON:STOP; only REASON's part words and pure reads run
 \ between them, since an OPEN there would clear the text being written.
@@ -82,9 +83,10 @@ public
 
 \ The text the task's newest throw stated, or carries on, when that threw code
 \ n, else empty. A catch's throw carries the caught text on only when it
-\ throws the cell catch answered, moved only by stack words, >r r> or a local;
-\ a code read from a variable or computed, `c 0 +` included, is a new throw
-\ with no text.
+\ throws the cell catch answered, moved only by stack words, >r r> or a local,
+\ or when that code leaves a word the body called with the cell as an input; a
+\ code read from a variable, answered by a word or computed, `c 0 +` included,
+\ is a new throw with no text.
 \ The bytes stay until the task's next REASON:THROW or REASON:STOP.
 : TEXT$ ( n -- str )  REJECTION:CARRIED-TEXT$ ;
 

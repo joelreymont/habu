@@ -1974,6 +1974,7 @@ DYNAMIC-BUFFER OP-START n            \ by operation code: its primitive's start
    r XREF-REC XREF-START code OP-START ! ;
 
 variable CATCH-REC                   \ catch's
+variable THROW-REC                   \ throw's
 
 : OPS-MAP ( -- )
    CORE-PREFIX:FIRST-RECORD {: n:n :}
@@ -2000,7 +2001,7 @@ variable CATCH-REC                   \ catch's
    s" f>=" 67 OP-MAP  s" f0<" 68 OP-MAP  s" f0=" 69 OP-MAP  s" fsqrt" 70 OP-MAP
    s" fma" 71 OP-MAP  s" leading-zeros" 73 OP-MAP  s" trailing-zeros" 74 OP-MAP
    s" span>" 75 OP-MAP  s" >span" 76 OP-MAP
-   s" catch" SEEDED CATCH-REC ! ;
+   s" catch" SEEDED CATCH-REC !  s" throw" SEEDED THROW-REC ! ;
 
 : MAP-OPS ( -- ) OP-MAPPED @ 0= if OPS-MAP then ;
 
@@ -2052,20 +2053,38 @@ variable CATCH-REC                   \ catch's
 \ ---- the throw on -------------------------------------------------------------
 \ THE THROW ON. A rejection's record is carried while its throw is the newest
 \ this thread began, as THROWS-CELL counts them and STAMP-CELL names it; a
-\ stated text likewise while TEXT-STAMP-CELL names its throw. The checker
-\ files on a `throw` row the catch whose code it throws.
-\ Each catch of a unit that a `throw` of the same unit names keeps, in a frame
-\ slot of its own, the count after it returns: the number of the throw that
-\ landed, or -1, which no stamp holds, when it answered 0. That `throw` first
-\ moves each stamp that still names the one that landed to the throw it
-\ begins, so a cleanup that catches throws of its own between loses neither
-\ the record nor the text, and a rejection or text kept since stays.
-\ A `throw` in a quotation of a code its parent caught is a plain throw. Every
-\ cell is read through `data-base`, the running task's region.
+\ stated text likewise while TEXT-STAMP-CELL names its throw. Every cell is read
+\ through `data-base`, the running task's region. The machine, per task: cells
+\ THROWS, STAMP and TEXT-STAMP; per counted catch a kept count, and a kept code
+\ when a hop call names it. Inputs and transitions:
+\   a throw begins       THROWS := THROWS + 1, in the kernel;
+\   a record is kept     STAMP, or TEXT-STAMP for a stated text, := the
+\                        number of the throw that carries it;
+\   a catch lands        kept count := THROWS, or -1, which no stamp holds,
+\                        when it answered 0; kept code := its code;
+\   a throw on           each stamp equal to the kept count := THROWS + 1,
+\                        the throw it begins;
+\   `finally` goes on    the same, in the kernel;
+\   a hop call lands     the landing counts the code d that left the call;
+\                        when d is the kept code, each stamp equal to the
+\                        kept count := THROWS + 1; each stamp equal to the
+\                        landing's count := THROWS + 1; d is thrown on.
+\ A reader reads a stamp only while it equals THROWS. So a cleanup that catches
+\ throws of its own between loses neither the record nor the text, and a
+\ rejection or text kept since stays.
+\ The checker files on a `throw` row the catch whose code it throws, and on a
+\ hop call the catch whose code it pops: a call of a word that may throw, with
+\ the caught cell among its inputs. A catch either names is a counted catch.
+\ A `throw` or hop call in a quotation of a code its parent caught is a plain
+\ one.
 
-\ By row: on a counted catch and on each `throw` of its code, the slot of the
-\ catch's count, else -1.
+\ By row: on a counted catch and on each `throw` or hop call of its code, the
+\ slot of the catch's count, else -1.
 DYNAMIC-BUFFER COUNT-SLOT n
+
+\ By row: on a counted catch a hop call names, the slot of the code it kept;
+\ on a hop call, the slot of its landing's count; else -1.
+DYNAMIC-BUFFER HOP-SLOT n
 
 \ The unit's row after its row j, past a quotation that opens there.
 : NEXT-OWN ( n -- n ) {: j:n :}
@@ -2077,11 +2096,21 @@ DYNAMIC-BUFFER COUNT-SLOT n
    lo begin dup UNIT-ROW? over c < and while NEXT-OWN repeat
    dup UNIT-ROW? swap c = and ;
 
-\ The counts of the unit whose rows start at lo take its first frame slots,
-\ which no local reuses: a code may leave the block its catch is in.
+\ Whether row k, which names a catch, is a hop call rather than a `throw`.
+: HOP-ROW? ( n -- bool ) MAP-OPS  ROW-A0 @ THROW-REC @ <> ;
+
+\ Whether row k is a hop call of the code of a catch its unit counts.
+: HOP? ( n -- bool ) {: k:n :}
+   k ROW-A1 @ 0<>  k COUNT-SLOT @ 0< 0= and  k HOP-ROW? and ;
+
+\ The counts of the unit whose rows start at lo, and the codes and landings of
+\ its hop calls, take its first frame slots, which no local reuses: a code may
+\ leave the block its catch is in.
 : KEEP-COUNTS ( n -- ) {: lo:n :}
-   ROWS @ COUNT-SLOT-RESERVE
-   lo begin dup UNIT-ROW? while  -1 over COUNT-SLOT !  NEXT-OWN repeat drop
+   ROWS @ COUNT-SLOT-RESERVE  ROWS @ HOP-SLOT-RESERVE
+   lo begin dup UNIT-ROW? while
+      -1 over COUNT-SLOT !  -1 over HOP-SLOT !  NEXT-OWN
+   repeat drop
    lo begin dup UNIT-ROW? while
       dup ROW-KIND @ {: kind:n :}
       dup ROW-A1 @ {: c:n :}
@@ -2090,6 +2119,10 @@ DYNAMIC-BUFFER COUNT-SLOT n
          lo c OWN-ROW? if
             c COUNT-SLOT @ 0< if  L-N @ c COUNT-SLOT !  1 L-N +!  then
             c COUNT-SLOT @ over COUNT-SLOT !
+            dup HOP-ROW? if
+               c HOP-SLOT @ 0< if  L-N @ c HOP-SLOT !  1 L-N +!  then
+               L-N @ over HOP-SLOT !  1 L-N +!
+            then
          then
       then
       NEXT-OWN
@@ -2099,9 +2132,11 @@ DYNAMIC-BUFFER COUNT-SLOT n
 \ The address of this thread's throw count pushed.
 : THROWS-AT ( -- ) PUSH-BASE  THROWS-CELL PUSH-CONST [: + ;] OP-ADD true ALU2 ;
 
-\ After the call of a counted catch: count or (code = 0) into slot s. CMP0
-\ would hand the flag to an `if` after `catch`.
-: KEEP-COUNT ( n -- ) {: s:n :}
+\ After the call of a counted catch: count or (code = 0) into slot s, and the
+\ code into slot cs unless it is -1. CMP0 would hand the flag to an `if` after
+\ `catch`.
+: KEEP-COUNT ( n n -- ) {: s:n cs:n :}
+   cs 0< 0= if  DUP1  TOP MAT cs EMIT-SLOT-STORE  TOP REMOVE  then
    THROWS-AT  CELL-W false FETCH
    OVER1  TOP MAT  TOP REMOVE  0 CC-EQ PUSH-FLAG-LIT
    [: or ;] OP-OR true ALU2
@@ -2123,6 +2158,23 @@ DYNAMIC-BUFFER COUNT-SLOT n
 
 : THROW-ON ( n -- ) {: s:n :}
    s STAMP-CELL STAMP-ON  s TEXT-STAMP-CELL STAMP-ON ;
+
+\ Hop call row k of the word at to: `catch` of it, then a landing that runs
+\ when it threw code d, counts d, throws on the caught failure when d is the
+\ code its catch kept, throws on the throw that left the call, and throws d.
+\ The landing never returns, so the cells under d need no evening.
+: HOP-CALL ( n n n -- ) {: to:n loc:n k:n :}
+   k COUNT-SLOT @  k ROW-A1 @ HOP-SLOT @  k HOP-SLOT @ {: s:n cs:n ls:n :}
+   ROOM false ALLOC {: x:vreg :}  to x EMIT-ADDR-CODE  x PUSH-REG
+   SPILL-ALL  CATCH-REC @ XREF-REC REC-START loc EMIT-CALL
+   1 ENSURE  TOP MAT 0 EMIT-CMP-LIT  CC-NE PEND  DO-IF
+      ls -1 KEEP-COUNT
+      DUP1  ROOM false ALLOC {: v:vreg :}  v cs EMIT-SLOT-LOAD  v PUSH-REG
+      TOP 1- MAT TOP MAT  REMOVE2  EMIT-CMP  CC-EQ PEND  DO-IF  s THROW-ON  DO-THEN
+      ls THROW-ON
+      SPILL-ALL  THROW-REC @ XREF-REC REC-START loc EMIT-CALL  1 DEAD !
+   DO-THEN
+   DROP1 ;
 
 \ ---- the throw path's depth ---------------------------------------------------
 \ A throw leaves a catch's inputs under its code where its row states the
@@ -2606,7 +2658,9 @@ EXPORT CHECK:WF-N@
    extras 0 ?do  at i NDICT:CALL-EXTRA PUSH-CONST  loop
    extras 0<> if LOSE then
    r REPLAYED? if loc REPLAY exit then
-   LOSE  to loc DO-CALL ;
+   LOSE
+   at HOP? r XREF-REC NDICT:TICK-REJECTED? 0= and if to loc at HOP-CALL exit then
+   to loc DO-CALL ;
 
 : CALL-TOKEN ( str n n -- )
    {: tok:str r:n loc:n :}
@@ -2618,11 +2672,11 @@ EXPORT CHECK:WF-N@
    to 0= if tok NO-CODE then
    ORD @ 1- {: k:n :}
    k COUNT-SLOT @ {: s:n :}
-   k ROW-A1 @ 0<>  s 0< 0= and if s THROW-ON then
+   k ROW-A1 @ 0<>  s 0< 0= and  k HOP-ROW? 0= and if s THROW-ON then
    r k CATCH-SHIFT {: d:n :}
    d 0<> if LOSE to loc d EVEN-CALL
    else to flags DKIND:MASK and r loc WORD-CALL then
-   k ROW-A1 @ 0=  s 0< 0= and if s KEEP-COUNT then ;
+   k ROW-A1 @ 0=  s 0< 0= and if s k HOP-SLOT @ KEEP-COUNT then ;
 
 : NAME-TOKEN ( str n n -- )
    {: s:str r:n loc:n :}

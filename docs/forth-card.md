@@ -660,8 +660,10 @@ holds an address**.
   rejection has kept a record since, and its stated text unless a text
   has been stated since. `catch dup 0<>
   if CLEAN throw then drop` and `catch {: rc:n :} CLEAN rc 0<> if rc throw
-  then` both throw on. A code that reaches `throw` any other way
-  (computed, joined with another value, a word's input or output, a field,
+  then` both throw on. So does a throw of the caught code that leaves a
+  word the body called with the cell as an input, whichever word inside
+  threw it: `catch {: rc:n :} rc h SETTLE`. A code that reaches `throw` any
+  other way (computed, joined with another value, a word's output, a field,
   a variable, a local read in a quotation) is a new throw, placed at the
   word that threw it in the innermost text it left.
 - A read or write that faults in Habu code throws `EXIT-STATUS:MEMORY-FAULT`

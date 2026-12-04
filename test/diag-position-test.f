@@ -4659,6 +4659,21 @@ HB-TARGET-LINUX? 0= [if]
    s" error[E-PROBE]: probe text" EXIT-STATUS:UNCAUGHT LOADED
    GT-ERR$ s" error[" STR:COUNT-SUB 1 T= ;
 
+\ A caught code thrown on out of a word the body handed it to keeps its record.
+: TEST-RETHROW-HOP ( -- )
+   s" a caught code thrown on out of a word it was handed keeps its record" T-LABEL
+   SB-RESET
+   S\" : BODY ( -- ) s\" E-PROBE\" REJECTION:OPEN" SB-APPEND
+   S\"  s\" probe text\" REJECTION:EMIT-STR" SB-APPEND
+   s"  REJECTION:SAVE 9999 REJECTION:PASS ;" SB-APPEND LF+
+   s" : INNER ( -- ) 5000 throw ;" SB-APPEND LF+
+   s" : SETTLE ( n -- ) {: rc:n :} ['] INNER catch drop rc 0<> if rc throw then ;" SB-APPEND LF+
+   s" : MAIN ( -- ) ['] BODY catch {: rc:n :} rc SETTLE ;" SB-APPEND LF+
+   s" MAIN" SB-APPEND LF+
+   s" rethrow-hop.f" FIXTURE!
+   s" error[E-PROBE]: probe text" EXIT-STATUS:UNCAUGHT LOADED
+   GT-ERR$ s" error[" STR:COUNT-SUB 1 T= ;
+
 \ A caught code joined with another value at an arm is a new throw.
 : TEST-RETHROW-JOINED ( -- )
    s" a caught code joined with another value is a new throw" T-LABEL
@@ -5136,6 +5151,7 @@ HB-TARGET-LINUX? 0= [if]
    TEST-FINALLY-CARRIED
    TEST-RETHROW-STACK
    TEST-RETHROW-LOCAL
+   TEST-RETHROW-HOP
    TEST-RETHROW-JOINED
    TEST-RETHROW-KEPT-SINCE
    TEST-RETHROW-RSTACK

@@ -107,6 +107,18 @@ TASK:MIN-STACK TASK:TASK WORKER-B
 
 : CLEANUP ( -- )  [: CODE-B throw ;] CODE-B TTHROWSQ ;
 
+\ A cleanup helper that throws the caught code it was handed.
+: SETTLE ( n -- ) {: rc:n :}  CLEANUP  rc 0<> if rc throw then ;
+
+: HOP ( -- )
+   [: s" thrown through" CODE-A REASON:THROW ;] catch {: rc:n :}  rc SETTLE ;
+
+\ The caught code thrown on out of a word the body handed it to carries the
+\ text on.
+: CHECK-HOP ( -- )
+   [: HOP ;] CODE-A TTHROWSQ
+   CODE-A REASON:TEXT$ s" thrown through" T$= ;
+
 \ A cleanup that throws and catches a code of its own keeps the text.
 : CHECK-CLEANUP ( -- )
    [: [: s" cleaned" CODE-A REASON:THROW ;] [: CLEANUP ;] finally ;]
@@ -150,7 +162,7 @@ TASK:MIN-STACK TASK:TASK WORKER-B
 public
 : MAIN ( -- )
    CHECK-MAIN CHECK-LONG CHECK-TASKS CHECK-QUOTE
-   CHECK-STALE CHECK-HIDDEN CHECK-THROW-ON CHECK-CLEANUP
+   CHECK-STALE CHECK-HIDDEN CHECK-THROW-ON CHECK-HOP CHECK-CLEANUP
    CHECK-KEPT CHECK-PASSED CHECK-EVALUATED CHECK-CAUGHT
    T-REPORT s" reason-test: ok" type cr ;
 ;package

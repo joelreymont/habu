@@ -2587,11 +2587,13 @@ sections above.
   stack words or a local, tested, and through arms that all hold it,
   keeps the record the caught throw carried, placed where it was first
   thrown, unless a rejection has kept a record since, and the text it
-  stated unless one has been stated since. A code computed, joined with
-  another value, passed to or returned
-  from a word, stored in a field or a variable, or read in a quotation, and
-  then thrown, is a new throw: its record is placed at the word that threw
-  it in the innermost text it left.
+  stated unless one has been stated since. So does a throw of that code
+  that leaves a word the definition called with the cell as an input,
+  whichever word inside threw it: `catch {: rc:n :} rc h SETTLE`. A code
+  computed, joined with another value, returned from a word, stored in a
+  field or a variable, or read in a quotation, and then thrown, is a new
+  throw: its record is placed at the word that threw it in the innermost
+  text it left.
 - **A definition and a `(` comment close in the source that opened them.**
   Files, stdin and `evaluate` strings reject an open definition at their end
   (`E-VS-UNTERMINATED-DEFINITION`) or an open comment
