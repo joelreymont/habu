@@ -41,9 +41,9 @@
 \ STORAGE CLASS. PROCESS-WIDE: the clients, set up by the first CLIENT+, and
 \ the withheld consents, by the first WITHHOLD-CONSENT, written before HTTP
 \ serves; the lifetime LIFE! writes; the flag FORGED!
-\ writes; the fixture key's n and e, written at load; and rows indexed by
-\ HTTP:WORKER-SLOT, whose buffers a slot's first request makes and the process
-\ keeps.
+\ writes; the fixture key's n and e, written at load. TASK-LOCAL: a request's
+\ fields, writer, claims and buffers, which a task's first request makes and
+\ its end releases, the main thread's kept by the process.
 \ https://learn.microsoft.com/entra/identity-platform/v2-oauth2-on-behalf-of-flow
 \ https://learn.microsoft.com/entra/identity-platform/v2-oauth2-auth-code-flow
 
@@ -56,6 +56,7 @@ require src/lib/uuid.f
 require src/lib/uuid-random.f
 require src/lib/heap.f
 require src/lib/vector.f
+require src/lib/task.f
 require src/lib/base64.f
 require src/lib/json.f
 require src/lib/utf8-scalar.f
@@ -191,23 +192,31 @@ DYNAMIC-BUFFER HELD-RES-LEN n
 15 constant LOGIN-HINT
 16 constant FIELDS
 
-HTTP:MAX-WORKERS VECS * TYPED-BUFFER HEADS ^VEC:vector<u8>
-HTTP:MAX-WORKERS TYPED-BUFFER MADE bool
-HTTP:MAX-WORKERS TYPED-BUFFER WRITER JSON:writer
-HTTP:MAX-WORKERS TYPED-BUFFER PRESENTED JSON:value   \ the assertion's or refresh token's claims, parsed, in SCRATCH
-HTTP:MAX-WORKERS FIELDS * TYPED-BUFFER FIELD-AT n    \ a value's offset in FORM, -1 absent
-HTTP:MAX-WORKERS FIELDS * TYPED-BUFFER FIELD-LEN n
+VECS TASK:+USERS HEADS ^VEC:vector<u8>
+TASK:+USER WRITER JSON:writer
+TASK:+USER PRESENTED JSON:value   \ the assertion's or refresh token's claims, parsed, in SCRATCH
+FIELDS TASK:+USERS FIELD-AT n    \ a value's offset in FORM, -1 absent
+FIELDS TASK:+USERS FIELD-LEN n
 
-: SLOT ( -- n ) HTTP:WORKER-SLOT ;
-: VEC-OF ( n -- ^VEC:vector<u8> ) SLOT VECS * + HEADS @ ;
+: VEC-OF ( n -- ^VEC:vector<u8> ) HEADS @ ;
 : CLAIMS ( -- ^VEC:vector<u8> ) CLAIMED VEC-OF ;
 : CLAIMS$ ( -- str ) CLAIMS VEC$ ;
-: SLOT-FIELD ( n -- n ) SLOT FIELDS * + ;
 
-: READY ( -- )
-   SLOT MADE @ if exit then
-   VECS 0 ?do NEW-VEC SLOT VECS * i + HEADS ! loop
-   true SLOT MADE ! ;
+: GIVE-BACK ( ^^VEC:vector<u8> -- )
+   {: cell:^ :}
+   cell @ NULL-PTR = if exit then
+   cell @ VEC:DELETE  NULL-PTR cell ! ;
+
+: TASK-END ( -- ) VECS 0 ?do i HEADS GIVE-BACK loop ;
+
+\ The main thread has no end to release at.
+: MINE ( ^^VEC:vector<u8> -- )
+   {: cell:^ :}
+   cell @ NULL-PTR <> if exit then
+   TASK:SELF-N 0<> if ['] TASK-END TASK:SELF TASK:AT-EXIT then
+   NEW-VEC cell ! ;
+
+: READY ( -- ) VECS 0 ?do i HEADS MINE loop ;
 
 
 \ The first index of the byte at or after from, else the text's length.
@@ -250,21 +259,21 @@ HTTP:MAX-WORKERS FIELDS * TYPED-BUFFER FIELD-LEN n
    p STR:DATA eq >str NOTE VEC-OF URI:FORM-DECODE+
    NOTE VEC-OF VEC$ WHICH {: k:n :}
    k 0< if true exit then
-   k SLOT-FIELD FIELD-AT @ 0< 0= if false exit then
+   k FIELD-AT @ 0< 0= if false exit then
    FORM VEC-OF VEC:COUNT {: at:n :}
    eq p STR:LEN < if
       p STR:DATA eq + 1+ p STR:LEN eq - 1- >str
       FORM VEC-OF URI:FORM-DECODE+
    then
-   at k SLOT-FIELD FIELD-AT !
-   FORM VEC-OF VEC:COUNT at - k SLOT-FIELD FIELD-LEN !
+   at k FIELD-AT !
+   FORM VEC-OF VEC:COUNT at - k FIELD-LEN !
    true ;
 
 \ False for a form naming a wanted field twice.
 : FORM! ( str -- bool )
    {: b:str :}
    FORM VEC-OF 0 VEC:RESIZE
-   FIELDS 0 ?do -1 i SLOT-FIELD FIELD-AT ! loop
+   FIELDS 0 ?do -1 i FIELD-AT ! loop
    0 begin dup b STR:LEN <= while
       {: from:n :}
       b from [char] & FIND {: end:n :}
@@ -275,7 +284,7 @@ HTTP:MAX-WORKERS FIELDS * TYPED-BUFFER FIELD-LEN n
 
 \ A field's decoded value, borrowed from FORM; false when the form lacks it.
 : FIELD$ ( n -- str bool )
-   SLOT-FIELD {: f:n :}
+   {: f:n :}
    f FIELD-AT @ {: at:n :}
    at 0< if s" " false exit then
    FORM VEC-OF VEC$ STR:DATA at + f FIELD-LEN @ >str true ;
@@ -470,12 +479,12 @@ private
    0= if false exit then
    body SPAN:$ JSON:PARSE {: c :}
    c JSON:OBJECT? 0= if false exit then
-   c SLOT PRESENTED !
+   c PRESENTED !
    c k AUD? ;
 
 \ The presented token's exp is later than now; false when it has none.
 : CURRENT? ( -- bool )
-   SLOT PRESENTED @ s" exp" MEMBER-INT 0= if drop false exit then
+   PRESENTED @ s" exp" MEMBER-INT 0= if drop false exit then
    epoch-seconds > ;
 
 : VERIFIED? ( n -- bool ) SIGNED? if CURRENT? exit then false ;
@@ -486,7 +495,7 @@ private
 : AUD-OPEN ( str -- ^JSON:writer )
    {: aud:str :}
    epoch-seconds {: now:n :}
-   SLOT WRITER CLAIMS JSON:OPEN
+   WRITER CLAIMS JSON:OPEN
    JSON:WRITE-OBJECT-START
    s" iss" s" " URL$ JSON:WRITE-FIELD-S JSON:WRITE-COMMA
    s" aud" aud JSON:WRITE-FIELD-S JSON:WRITE-COMMA
@@ -513,7 +522,7 @@ private
 \ the name, when it has one.
 : COPIED-AS ( ^JSON:writer str str -- ^JSON:writer )
    {: k:str from:str :}
-   SLOT PRESENTED @ from MEMBER-RAW 0= if drop exit then {: v:str :}
+   PRESENTED @ from MEMBER-RAW 0= if drop exit then {: v:str :}
    JSON:WRITE-COMMA k v JSON:WRITE-FIELD-RAW ;
 
 : COPIED ( ^JSON:writer str -- ^JSON:writer ) dup COPIED-AS ;
@@ -546,7 +555,7 @@ private
 \ The refresh token's claims: the client's, for the presented one's oid, tid
 \ and name.
 : RENEWAL-CLAIMS ( -- )
-   SLOT WRITER CLAIMS JSON:OPEN
+   WRITER CLAIMS JSON:OPEN
    JSON:WRITE-OBJECT-START
    s" aud" CLIENT-ID FIELD$ drop JSON:WRITE-FIELD-S JSON:WRITE-COMMA
    s" exp" epoch-seconds LIFE-S @ + JSON:WRITE-FIELD-INT
@@ -585,12 +594,12 @@ private
 UUID:TEXT-BYTES 2 * DATE:TIME-LEN + constant STAMP-BYTES
 10 constant T-AT                    \ where Entra writes a space, RFC 3339 a T
 
-\ An error answer's trace id, correlation id and timestamp, by slot.
-HTTP:MAX-WORKERS STAMP-BYTES * BUFFER: STAMPS
+\ An error answer's trace id, correlation id and timestamp.
+STAMP-BYTES TASK:+USERS STAMPS u8
 
 : STAMP$ ( n n -- str )
    {: at:n len:n :}
-   STAMPS SLOT STAMP-BYTES * + at + len >str ;
+   at STAMPS len >str ;
 
 : TRACE$ ( -- str ) 0 UUID:TEXT-BYTES STAMP$ ;
 : CORRELATION$ ( -- str ) UUID:TEXT-BYTES UUID:TEXT-BYTES STAMP$ ;
@@ -701,14 +710,14 @@ HTTP:MAX-WORKERS STAMP-BYTES * BUFFER: STAMPS
    again ;
 
 \ The presented token is an authorization code.
-: CODE? ( -- bool ) SLOT PRESENTED @ s" use" s" code" MEMBER-IS? ;
+: CODE? ( -- bool ) PRESENTED @ s" use" s" code" MEMBER-IS? ;
 
 \ The code grant's audience: AUD$ of the resource the code's scope names, else
 \ the client id; borrowed from NOTE or the clients.
 : GRANTED$ ( -- str )
    NOTE VEC-OF {: v:^ :}
    v 0 VEC:RESIZE
-   SLOT PRESENTED @ s" scope" JSON:FIND MATCH option
+   PRESENTED @ s" scope" JSON:FIND MATCH option
       none OF ENDOF
       some OF v JSON:APPEND-STRING ENDOF
    ;MATCH
@@ -719,7 +728,7 @@ HTTP:MAX-WORKERS STAMP-BYTES * BUFFER: STAMPS
 \ nonce, for the client.
 : IDENTITY-CLAIMS ( -- )
    epoch-seconds {: now:n :}
-   SLOT WRITER CLAIMS JSON:OPEN
+   WRITER CLAIMS JSON:OPEN
    JSON:WRITE-OBJECT-START
    s" iss" s" " URL$ JSON:WRITE-FIELD-S JSON:WRITE-COMMA
    s" aud" CLIENT-ID FIELD$ drop JSON:WRITE-FIELD-S JSON:WRITE-COMMA
@@ -747,7 +756,7 @@ HTTP:MAX-WORKERS STAMP-BYTES * BUFFER: STAMPS
    ctx verifier digest SHA256-IN
    digest DIGEST-BYTES >str
    v VEC:SPAN SHA256-CTX-BYTES DIGEST-BYTES + SPAN:SKIP BASE64:ENCODE-URL {: n:n :}
-   SLOT PRESENTED @ s" code_challenge" digest DIGEST-BYTES + n >str MEMBER-IS? ;
+   PRESENTED @ s" code_challenge" digest DIGEST-BYTES + n >str MEMBER-IS? ;
 
 \ The form's code redeemed (RFC 6749 4.1.3): the issuer's own code for the
 \ client, unexpired, for the same redirect URI and proven by the verifier.
@@ -756,7 +765,7 @@ HTTP:MAX-WORKERS STAMP-BYTES * BUFFER: STAMPS
    [: drop AUTH-CODE VERIFIED? ;] STEP 0= if answer 400 s" invalid_grant" BAD-CODE REJECT exit then
    CODE? 0= if answer 400 s" invalid_grant" BAD-CODE REJECT exit then
    REDIRECT-URI FIELD$ 0= if drop answer 400 s" invalid_request" NO-REDIRECT REJECT exit then {: r:str :}
-   SLOT PRESENTED @ s" redirect_uri" r MEMBER-IS? 0= if answer 400 s" invalid_grant" WRONG-REPLY REJECT exit then
+   PRESENTED @ s" redirect_uri" r MEMBER-IS? 0= if answer 400 s" invalid_grant" WRONG-REPLY REJECT exit then
    PROVEN? 0= if answer 400 s" invalid_grant" UNPROVEN REJECT exit then
    answer SIGNED-IN ;
 
@@ -899,7 +908,7 @@ HTTP:MAX-WORKERS STAMP-BYTES * BUFFER: STAMPS
 
 \ The code's claims: what redeeming it checks and what its answer carries.
 : CODE-CLAIMS ( -- )
-   SLOT WRITER CLAIMS JSON:OPEN
+   WRITER CLAIMS JSON:OPEN
    JSON:WRITE-OBJECT-START
    s" aud" CLIENT-ID FIELD$ drop JSON:WRITE-FIELD-S JSON:WRITE-COMMA
    s" use" s" code" JSON:WRITE-FIELD-S JSON:WRITE-COMMA
