@@ -72,6 +72,10 @@
 \ An OPTIONAL's FILTER, and each EXISTS in it, meets a variable the group
 \ binds on every row with a strict `=`, and one only a nested OPTIONAL
 \ binds also where it is NULL.
+\ SPARQL:COMPILE-SETS reads first a reach CTE that reads no other CTE, the
+\ main statement taking its rows as arrays after the staged parameters and
+\ keeping as a CTE the arms CTE built from it; with no set it appends no
+\ sets statement and the main statement is COMPILE's.
 \ SPARQL:PARSE runs its first quotation on each IRI's whole text and each
 \ plain xsd:string literal's lexical form, a text at most twice, and on
 \ nothing else: a PREFIX's or BASE's IRI only where a term is that IRI.
@@ -4700,11 +4704,53 @@ TYPED-VARIABLE LITERAL-RUN PROP:config
    s" SELECT ?s (COUNT(?o) AS ?n) WHERE { ?s <zen:text> ?o } GROUP BY ?s"
    store keys al SAME-TWICE ;
 
+\ Two shapes of SQL types id bigint and name text; sources of urn:t and
+\ urn:a in k.n and of urn:d in k.d1 and k.d2.
+: SETS-STORE ( -- str )
+   s\" {\"bytes\": 1000000, \"shapes\": {\"id\": {\"in\": \"k.id\", \"out\": \"k.id_term\", \"holds\": \"uri\", \"type\": \"bigint\"}, \"name\": {\"in\": \"k.name\", \"out\": \"k.name_term\", \"holds\": \"uri\", \"type\": \"text\"}}, \"sources\": [{\"from\": \"k.n\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:t\"}}, \"o\": {\"col\": \"kind\", \"shape\": \"name\"}}, {\"from\": \"k.n\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:a\"}}, \"o\": {\"col\": \"a\", \"shape\": \"name\"}}, {\"from\": \"k.d1\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:d\"}}, \"o\": {\"col\": \"d\", \"shape\": \"name\"}}, {\"from\": \"k.d2\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:d\"}}, \"o\": {\"col\": \"d\", \"shape\": \"name\"}}]}" ;
+
+\ Compiles the query with COMPILE-SETS into sets and sql, a byte onto ps
+\ per parameter, and with COMPILE into one.
+: SETS-AND-ONE ( ^SPARQL:query ^SPARQL:store ^VEC:vector<u8>
+      ^VEC:vector<u8> ^VEC:vector<u8> ^VEC:vector<u8> -- )
+   {: q:^ store:^ sets:^ sql:^ ps:^ one:^ :}
+   q store s" {}" sets sql [: 2drop s" ." ps VEC:APPEND ;]
+   SPARQL:COMPILE-SETS TTRUE
+   q store s" {}" one [: 2drop ;] SPARQL:COMPILE TTRUE ;
+
+: TEST-SETS ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   SETS-STORE arena SPARQL:READ-STORE {: store:^ :}
+   al 0 [type] u8 VEC:NEW {: rej:^ :}
+   al 0 [type] u8 VEC:NEW {: sets:^ :}  al 0 [type] u8 VEC:NEW {: sql:^ :}
+   al 0 [type] u8 VEC:NEW {: ps:^ :}  al 0 [type] u8 VEC:NEW {: one:^ :}
+   s" COMPILE-SETS reads a set first and keeps a CTE built from it" T-LABEL
+   s" SELECT * WHERE { ?s <urn:t> <urn:k> OPTIONAL { ?s <urn:a> ?a . ?s <urn:d> ?d } }"
+   rej [: drop ;] [: store sets sql ps one SETS-AND-ONE ;] SPARQL:PARSE TTRUE
+   ps VEC:COUNT 5 T=
+   sets VEC:BYTES {: a:str :}
+   a s" WITH t2 AS MATERIALIZED (SELECT DISTINCT * FROM " STR:STARTS-WITH? TTRUE
+   a s" AS MATERIALIZED" STR:COUNT-SUB 1 T=
+   a s"  SELECT * FROM (SELECT COALESCE(array_agg(t2.v0),'{}') FROM t2) AS s6"
+   STR:ENDS-WITH? TTRUE
+   sql VEC:BYTES {: b:str :}
+   b s" WITH t2 AS NOT MATERIALIZED (SELECT * FROM unnest($6::bigint[]) AS t2(v0)),"
+   STR:STARTS-WITH? TTRUE
+   b s" t5 AS MATERIALIZED (SELECT t3.v0 AS v0, t4.a AS v1 FROM t2 AS t3 "
+   STR:COUNT-SUB 1 T=
+   s" COMPILE-SETS of a query with no set appends no sets statement and COMPILE's"
+   T-LABEL
+   al 0 [type] u8 VEC:NEW {: none:^ :}  al 0 [type] u8 VEC:NEW {: main:^ :}
+   al 0 [type] u8 VEC:NEW {: only:^ :}
+   s" SELECT ?s WHERE { ?s <urn:t> ?k }"
+   rej [: drop ;] [: store none main ps only SETS-AND-ONE ;] SPARQL:PARSE TTRUE
+   none VEC:COUNT 0 T=  main VEC:BYTES only VEC:BYTES T$= ;
+
 : TEST-API ( -- )
    [: TEST-NAMES ;] ARENA:WITH [: TEST-HEADS ;] ARENA:WITH
    [: TEST-PARSE-REJECTS ;] ARENA:WITH [: TEST-LENGTH ;] ARENA:WITH
    [: TEST-CUT ;] ARENA:WITH
-   [: TEST-TWICE ;] ARENA:WITH
+   [: TEST-TWICE ;] ARENA:WITH [: TEST-SETS ;] ARENA:WITH
    [: TEST-LITERAL ;] ARENA:WITH [: TEST-LITERAL-REJECTS ;] ARENA:WITH
    [: TEST-TYPED-LITERAL ;] ARENA:WITH [: TEST-TYPED-REJECTS ;] ARENA:WITH
    TEST-LITERAL-PROPERTY ;

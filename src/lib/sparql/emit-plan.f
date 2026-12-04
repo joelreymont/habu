@@ -296,6 +296,7 @@ STRUCTURE walk DERIVE addr
    FIELD b n  \ the variable of the steps' second end
    FIELD body ^rel  \ the steps' query, which pairs reads or names
    FIELD once bool  \ pairs is a CTE
+   FIELD pairs-cte ^cte  \ that CTE where once
    FIELD start n  \ the form of the steps' first end
    FIELD end n  \ the form of the steps' second end
    FIELD rooted bool  \ the steps hold an, the start's columns of the end's root

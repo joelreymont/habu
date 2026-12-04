@@ -33,6 +33,7 @@ require src/lib/sparql/emit-union.f
 require src/lib/sparql/emit-item.f
 require src/lib/sparql/emit-reads.f
 require src/lib/sparql/emit-alias.f
+require src/lib/sparql/emit-sets.f
 require src/lib/sparql/emit-fold.f
 require src/lib/sparql/emit-aggregate.f
 require src/lib/sparql/emit-branch-aggregate.f
@@ -371,11 +372,13 @@ private
    bytes calls / BUILT-LIMITS *
    bytes calls mod BUILT-LIMITS * calls / + ;
 
-\ Appends the query's statement, counted first so the arena holds no copy; the
-\ quotation gets each parameter's type and its text, valid until it returns.
+\ Appends the query's statement, counted first so the arena holds no copy,
+\ and, unless sets is NULL-PTR, its sets statement (emit-sets.f) to sets;
+\ the quotation gets each parameter's type and its text, valid until it
+\ returns.
 : EMIT ( ^syntax ^store ^VEC:vector<^VEC:vector<member>> ^VEC:vector<u8>
-   [ str n -- ] -- )
-   {: state store:^ members:^ sql:^ params :}
+   ^VEC:vector<u8> [ str n -- ] -- )
+   {: state store:^ members:^ sets:^ sql:^ params :}
    state SYNTAX-ARENA @ ARENA:ALLOCATOR {: al:^ :}
    al [type] plan ALLOC:NEW {: plan:^ :}
    al state SYNTAX-NODES @ SEG-COUNT 4 * ALLOC:BYTES drop
@@ -416,6 +419,7 @@ private
    al 0 [type] level VEC:NEW plan PLAN-LEVELS !
    NULL-PTR plan PLAN-COLLECTED !
    plan STATEMENT {: r:^ :}
+   sets NULL-PTR <> if plan r sets SPLIT-SETS then
    al NULL-PTR NEW-SINK {: count:^ :}
    count r WRITE-REL
    sql  sql VEC:COUNT count SINK-COUNT @ +  VEC:RESERVE
@@ -435,23 +439,31 @@ INSTALL-EMIT
 
 \ Emits a fork of the query on the store and the members the keys text
 \ lists, read with the scratch cut back to its mark before the emit.
-: COMPILE-FORK ( ^syntax ^store str ^VEC:vector<u8> [ str n -- ] n -- )
-   {: state:^ store:^ keys:str sql:^ params scratch:n :}
+: COMPILE-FORK ( ^syntax ^store str ^VEC:vector<u8> ^VEC:vector<u8>
+      [ str n -- ] n -- )
+   {: state:^ store:^ keys:str sets:^ sql:^ params scratch:n :}
    state SYNTAX-WORK @ {: work:^ :}
    state SYNTAX-FORK {: fork:^ :}
    keys store state SYNTAX-ARENA @ work READ-MEMBERS {: members:^ :}
    work scratch ARENA:CUT
-   fork store members sql params EMIT ;
+   fork store members sets sql params EMIT ;
 
 \ Compiles in frames of the query's arena and of its scratch, both cut on
-\ return, so the parse's bytes and position stay as they were.
-: COMPILE-IN ( ^syntax ^store str ^VEC:vector<u8> [ str n -- ] -- )
-   {: state:^ store:^ keys:str sql:^ params :}
+\ return, so the parse's bytes and position stay as they were; the sets
+\ statement goes to sets unless it is NULL-PTR.
+: COMPILE-SETS-IN ( ^syntax ^store str ^VEC:vector<u8> ^VEC:vector<u8>
+      [ str n -- ] -- )
+   {: state:^ store:^ keys:str sets:^ sql:^ params :}
    state SYNTAX-ARENA @ {: arena:^ :}
    state SYNTAX-WORK @ {: work:^ :}
    arena ARENA:MARK {: at:n :}
    work ARENA:MARK {: scratch:n :}
-   [: state store keys sql params scratch COMPILE-FORK ;]
+   [: state store keys sets sql params scratch COMPILE-FORK ;]
    [: work scratch ARENA:CUT  arena at ARENA:CUT ;] finally ;
+
+\ COMPILE-SETS-IN with no sets statement: one statement.
+: COMPILE-IN ( ^syntax ^store str ^VEC:vector<u8> [ str n -- ] -- )
+   {: state:^ store:^ keys:str sql:^ params :}
+   state store keys NULL-PTR sql params COMPILE-SETS-IN ;
 
 ;package
