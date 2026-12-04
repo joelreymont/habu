@@ -266,36 +266,25 @@ public
 
 private
 
-PTR-VARIABLE IMAGE
-variable BYTES
+TYPED-VARIABLE FILE IMAGE-BYTES:image SCRATCH-ONLY
 variable SIG-AT                      \ the PE signature's offset, e_lfanew
 variable TABLE-AT
 
 : CHECK ( bool str -- ) {: ok:bool why:str :}
    ok 0= if why EXIT-STATUS:DATAERR die then ;
 
-: AT ( n n -- ^u8 ) {: off:n size:n :}
-   off 0 >= size 0 >= and off BYTES @ <= and
-   size BYTES @ off - <= and
-   s" pe: an extent passes the file's end" CHECK
-   IMAGE @ off + ;
-
-: U8@ ( n -- n ) 1 AT c@ ;
-: U16@ ( n -- n ) 2 AT LE:U16@ ;
-: U32@ ( n -- n ) 4 AT LE:U32@ ;
-
 \ The file offset of the optional header's field at off.
 : OPT-AT ( n -- n ) SIG-AT @ 4 + COFF-SZ + + ;
 
 \ Section i's header and its VirtualSize, SizeOfRawData and PointerToRawData.
 : SECTION-AT ( n -- n ) SECTION-SZ * TABLE-AT @ + ;
-: S-SIZE ( n -- n ) SECTION-AT 8 + U32@ ;
-: S-RAW ( n -- n ) SECTION-AT 16 + U32@ ;
-: S-OFF ( n -- n ) SECTION-AT 20 + U32@ ;
+: S-SIZE ( n -- n ) FILE swap SECTION-AT 8 + U32@ ;
+: S-RAW ( n -- n ) FILE swap SECTION-AT 16 + U32@ ;
+: S-OFF ( n -- n ) FILE swap SECTION-AT 20 + U32@ ;
 
 : NAMED? ( n str -- bool ) {: i:n name:str :}
-   i SECTION-AT name STR:LEN AT name STR:LEN >str name STR:=
-   i SECTION-AT name STR:LEN + U8@ 0= and ;
+   FILE i SECTION-AT name STR:LEN EXTENT name STR:LEN >str name STR:=
+   FILE i SECTION-AT name STR:LEN + U8@ 0= and ;
 
 public
 
@@ -310,7 +299,7 @@ public
 
 \ The DOS, PE and optional headers, which end where the section table starts.
 : HEADERS-BYTES ( -- n ) TABLE-AT @ ;
-: TABLE-BYTES ( -- n ) SIG-AT @ 6 + U16@ SECTION-SZ * ;
+: TABLE-BYTES ( -- n ) FILE SIG-AT @ 6 + U16@ SECTION-SZ * ;
 : TEXT-OFF ( -- n ) 0 S-OFF ;
 : TEXT-END ( -- n ) TEXT-OFF 0 S-SIZE + ;
 \ .idata's and the carrier's file offset and length.
@@ -322,30 +311,31 @@ private
 \ SizeOfHeaders holds the section table, and each section's raw data holds its
 \ VirtualSize bytes, starting where the one before it ends; the last ends the file.
 : CHECK-SECTIONS ( -- )
-   SIG-AT @ 6 + U16@ SECTIONS =
+   FILE SIG-AT @ 6 + U16@ SECTIONS =
    0 s" .text" NAMED? and  1 s" .idata" NAMED? and  2 s" .data" NAMED? and
    s" pe: not the .text, .idata and .data sections the linker writes" CHECK
-   60 OPT-AT U32@ {: headers:n :}
+   FILE 60 OPT-AT U32@ {: headers:n :}
    HEADERS-BYTES TABLE-BYTES + headers <=
    s" pe: the section table passes SizeOfHeaders" CHECK
    headers
    SECTIONS 0 ?do
       i S-OFF = i S-SIZE i S-RAW <= and
       s" pe: a section's raw data does not follow the one before it" CHECK
-      i S-OFF i S-RAW AT drop
+      FILE i S-OFF i S-RAW EXTENT drop
       i S-OFF i S-RAW +
    loop
-   BYTES @ = s" pe: the sections do not end the file" CHECK ;
+   FILE LEN = s" pe: the sections do not end the file" CHECK ;
 
 public
 
 : OPEN ( str -- ) {: image:str :}
    image MAGIC? s" pe: not a PE file" CHECK
-   image STR:DATA IMAGE ! image STR:LEN BYTES !
-   $3C U32@ SIG-AT !
-   SIG-AT @ 4 + U16@ MACHINE-AMD64 =  0 OPT-AT U16@ PE32+-MAGIC = and
+   image s" pe" FILE IMAGE!
+   FILE $3C U32@ SIG-AT !
+   FILE SIG-AT @ 4 + U16@ MACHINE-AMD64 =
+   FILE 0 OPT-AT U16@ PE32+-MAGIC = and
    s" pe: not a PE32+ x64 image" CHECK
-   0 OPT-AT SIG-AT @ 20 + U16@ + TABLE-AT !
+   0 OPT-AT FILE SIG-AT @ 20 + U16@ + TABLE-AT !
    CHECK-SECTIONS ;
 ;package
 ;using

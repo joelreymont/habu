@@ -345,8 +345,7 @@ public
 
 private
 
-PTR-VARIABLE IMAGE
-variable BYTES
+TYPED-VARIABLE FILE IMAGE-BYTES:image SCRATCH-ONLY
 variable CMD-END
 variable TEXT-CMD
 variable DATA-CMD
@@ -358,32 +357,24 @@ variable CURSOR
 : CHECK ( bool -- )
    0= if s" macho: invalid Habu Mach-O container" EXIT-STATUS:DATAERR die then ;
 
-: AT ( n n -- ^u8 ) {: off:n size:n :}
-   off 0 >= size 0 >= and off BYTES @ <= and CHECK
-   size BYTES @ off - <= CHECK
-   IMAGE @ off + ;
-
-: U32@ ( n -- n ) 4 AT LE:U32@ ;
-: U64@ ( n -- n ) 8 AT LE:U64@ ;
-
 : NAME? ( n str -- bool ) {: off:n name:str :}
-   off 16 AT name STR:LEN >str name STR:= 0= if false exit then
-   name STR:LEN 16 < if off name STR:LEN + 1 AT c@ 0= else true then ;
+   FILE off 16 EXTENT name STR:LEN >str name STR:= 0= if false exit then
+   name STR:LEN 16 < if FILE off name STR:LEN + U8@ 0= else true then ;
 
 : UNIQUE! ( n ^n -- ) {: off:n slot:^ :}
    slot @ 0= CHECK off slot ! ;
 
 : SEGMENT ( n n -- ) {: off:n size:n :}
    size 72 >= CHECK
-   off 64 + U32@ 80 * 72 + size = CHECK
+   FILE off 64 + U32@ 80 * 72 + size = CHECK
    off 8 + s" __TEXT" NAME? if off TEXT-CMD UNIQUE! exit then
    off 8 + s" __DATA_CONST" NAME? if off DATA-CMD UNIQUE! exit then
    off 8 + s" __LINKEDIT" NAME? if off LINK-CMD UNIQUE! exit then
    off 8 + s" __PAGEZERO" NAME? CHECK
-   off 40 + U64@ 0= off 48 + U64@ 0= and CHECK ;
+   FILE off 40 + U64@ 0= FILE off 48 + U64@ 0= and CHECK ;
 
 : COMMAND ( n n -- ) {: off:n size:n :}
-   off U32@ {: kind:n :}
+   FILE off U32@ {: kind:n :}
    kind LC-SEG64 = if off size SEGMENT exit then
    kind LC-DYLD-CHAINED-FIXUPS = if size 16 = CHECK off FIX-CMD UNIQUE! exit then
    kind LC-CODE-SIG = if size 16 = CHECK off SIGN-CMD UNIQUE! then ;
@@ -395,69 +386,69 @@ public
    image STR:DATA LE:U32@ MH-MAGIC64 = ;
 
 : COMMANDS-END ( -- n ) CMD-END @ ;
-: TEXT-OFF ( -- n ) TEXT-CMD @ 120 + U32@ ;
-: TEXT-END ( -- n ) TEXT-OFF TEXT-CMD @ 112 + U64@ + ;
-: TEXT-LIMIT ( -- n ) TEXT-CMD @ 48 + U64@ ;
-: TEXT-VA ( -- n ) TEXT-CMD @ 104 + U64@ ;
-: DATA-OFF ( -- n ) DATA-CMD @ 40 + U64@ ;
-: DATA-BYTES ( -- n ) DATA-CMD @ 48 + U64@ ;
-: GOT-BYTES ( -- n ) DATA-CMD @ 112 + U64@ ;
-: LINK-OFF ( -- n ) LINK-CMD @ 40 + U64@ ;
-: LINK-BYTES ( -- n ) LINK-CMD @ 48 + U64@ ;
-: FIXUPS-OFF ( -- n ) FIX-CMD @ 8 + U32@ ;
-: FIXUPS-BYTES ( -- n ) FIX-CMD @ 12 + U32@ ;
-: SIGN-OFF ( -- n ) SIGN-CMD @ 8 + U32@ ;
-: SIGN-BYTES ( -- n ) SIGN-CMD @ 12 + U32@ ;
+: TEXT-OFF ( -- n ) FILE TEXT-CMD @ 120 + U32@ ;
+: TEXT-END ( -- n ) TEXT-OFF FILE TEXT-CMD @ 112 + U64@ + ;
+: TEXT-LIMIT ( -- n ) FILE TEXT-CMD @ 48 + U64@ ;
+: TEXT-VA ( -- n ) FILE TEXT-CMD @ 104 + U64@ ;
+: DATA-OFF ( -- n ) FILE DATA-CMD @ 40 + U64@ ;
+: DATA-BYTES ( -- n ) FILE DATA-CMD @ 48 + U64@ ;
+: GOT-BYTES ( -- n ) FILE DATA-CMD @ 112 + U64@ ;
+: LINK-OFF ( -- n ) FILE LINK-CMD @ 40 + U64@ ;
+: LINK-BYTES ( -- n ) FILE LINK-CMD @ 48 + U64@ ;
+: FIXUPS-OFF ( -- n ) FILE FIX-CMD @ 8 + U32@ ;
+: FIXUPS-BYTES ( -- n ) FILE FIX-CMD @ 12 + U32@ ;
+: SIGN-OFF ( -- n ) FILE SIGN-CMD @ 8 + U32@ ;
+: SIGN-BYTES ( -- n ) FILE SIGN-CMD @ 12 + U32@ ;
 
 private
 
 : CHECK-TEXT ( -- )
-   TEXT-CMD @ 4 + U32@ 152 = CHECK
+   FILE TEXT-CMD @ 4 + U32@ 152 = CHECK
    TEXT-CMD @ 72 + s" __text" NAME? CHECK
    TEXT-CMD @ 88 + s" __TEXT" NAME? CHECK
-   TEXT-CMD @ 40 + U64@ 0= CHECK
+   FILE TEXT-CMD @ 40 + U64@ 0= CHECK
    TEXT-OFF $1000 = CHECK
-   TEXT-CMD @ 24 + U64@ TEXT-OFF + TEXT-VA = CHECK
-   TEXT-CMD @ 112 + U64@ 0 >= CHECK
+   FILE TEXT-CMD @ 24 + U64@ TEXT-OFF + TEXT-VA = CHECK
+   FILE TEXT-CMD @ 112 + U64@ 0 >= CHECK
    TEXT-END TEXT-OFF >= TEXT-END TEXT-LIMIT <= and CHECK
-   0 TEXT-LIMIT AT drop ;
+   FILE 0 TEXT-LIMIT EXTENT drop ;
 
 : CHECK-DATA ( -- )
-   DATA-CMD @ 4 + U32@ 152 = CHECK
+   FILE DATA-CMD @ 4 + U32@ 152 = CHECK
    DATA-CMD @ 72 + s" __got" NAME? CHECK
    DATA-CMD @ 88 + s" __DATA_CONST" NAME? CHECK
-   DATA-CMD @ 120 + U32@ DATA-OFF = CHECK
+   FILE DATA-CMD @ 120 + U32@ DATA-OFF = CHECK
    GOT-BYTES 7 and 0= CHECK
    DATA-OFF TEXT-LIMIT = CHECK
    DATA-BYTES GOT-BYTES >= CHECK
-   DATA-OFF DATA-BYTES AT drop ;
+   FILE DATA-OFF DATA-BYTES EXTENT drop ;
 
 : CHECK-LINK ( -- )
-   LINK-CMD @ 4 + U32@ 72 = CHECK
+   FILE LINK-CMD @ 4 + U32@ 72 = CHECK
    LINK-OFF DATA-OFF DATA-BYTES + = CHECK
-   LINK-OFF LINK-BYTES + BYTES @ = CHECK
-   LINK-OFF LINK-BYTES AT drop
+   LINK-OFF LINK-BYTES + FILE LEN = CHECK
+   FILE LINK-OFF LINK-BYTES EXTENT drop
    FIXUPS-OFF LINK-OFF = CHECK
-   FIXUPS-OFF FIXUPS-BYTES AT drop
+   FILE FIXUPS-OFF FIXUPS-BYTES EXTENT drop
    SIGN-OFF FIXUPS-OFF FIXUPS-BYTES + >= CHECK
-   SIGN-OFF SIGN-BYTES + BYTES @ = CHECK
-   SIGN-OFF SIGN-BYTES AT drop ;
+   SIGN-OFF SIGN-BYTES + FILE LEN = CHECK
+   FILE SIGN-OFF SIGN-BYTES EXTENT drop ;
 
 public
 
 : OPEN ( str -- ) {: image:str :}
    image MAGIC? CHECK
-   image STR:DATA IMAGE ! image STR:LEN BYTES !
-   4 U32@ CPU-ARM64 = 12 U32@ MH-EXECUTE = and CHECK
+   image s" macho" FILE IMAGE!
+   FILE 4 U32@ CPU-ARM64 = FILE 12 U32@ MH-EXECUTE = and CHECK
    0 TEXT-CMD ! 0 DATA-CMD ! 0 LINK-CMD ! 0 FIX-CMD ! 0 SIGN-CMD !
-   20 U32@ MH-HDR-SZ + CMD-END !
+   FILE 20 U32@ MH-HDR-SZ + CMD-END !
    CMD-END @ $1000 <= CHECK
    MH-HDR-SZ CURSOR !
-   16 U32@ $1000 8 / <= CHECK
-   16 U32@ 0 ?do
+   FILE 16 U32@ $1000 8 / <= CHECK
+   FILE 16 U32@ 0 ?do
       CURSOR @ {: off:n :}
       off 8 + CMD-END @ <= CHECK
-      off 4 + U32@ {: width:n :}
+      FILE off 4 + U32@ {: width:n :}
       width 8 >= width 8 mod 0= and CHECK
       width CMD-END @ off - <= CHECK
       off width COMMAND

@@ -9,8 +9,11 @@
 \ one that calls thread-self, another, finds no such word, as on Linux; a
 \ FUNCTION: under PROCESS-SYMBOLS is no Windows call and FFI:PROCESS-HANDLE is
 \ not defined there: each is rejected. Each rejection is its own build, because
-\ a build stops at its first. The Windows engine cross-builds and links, and
-\ each kernel row the program keeps is as long in its map as in the engine's.
+\ a build stops at its first. The program cut at its headers' page is rejected
+\ by the size report as an extent past the file's end. The Windows engine
+\ cross-builds and links, and each kernel row the program keeps is as long in
+\ its map as in the engine's.
+require src/core/exit-status.f
 require src/lib/test/assert.f
 require src/lib/string.f
 require src/lib/memory.f
@@ -35,6 +38,7 @@ OPTIONAL-OFF 16 + constant ENTRY-OFF      \ AddressOfEntryPoint
 OPTIONAL-OFF 24 + constant BASE-OFF       \ PE32+ ImageBase
 OPTIONAL-OFF 68 + constant SUBSYSTEM-OFF  \ Subsystem
 SUBSYSTEM-OFF 2 + constant HEAD-SZ
+$1000 constant HEADERS-PAGE               \ .text's raw data starts here
 
 PATH-CAP BUFFER: ROOT  variable ROOT-U
 PATH-CAP BUFFER: SOURCE  variable SOURCE-U
@@ -142,6 +146,20 @@ IMAGE-CAP BUFFER: IMAGE
    ENTRY-OFF AT LE:u32@ $1000 T=
    s" Subsystem is the console" T-LABEL
    SUBSYSTEM-OFF AT LE:u16@ 3 T= ;
+
+: CUT ( CMD:command -- CMD:command )
+   EXE$ 0 IMAGE HEADERS-PAGE FS:READ-AT
+   s" cut.exe" EXE!
+   EXE$ IMAGE HEADERS-PAGE >str FS:WRITE-ALL
+   CMD:RESET
+   s" --load" CMD:ARG+ s" tools/engine-size.f" CMD:ARG+
+   s" --" CMD:ARG+ EXE$ CMD:ARG+
+   ENGINE-CANDIDATE:PATH$ PROCESS:WAIT-FOREVER CMD:RUN-OUTCOME
+   PROCESS:ENDING>RC RC>N {: rc:n :}
+   s" a cut program's size report names the extent past its end" T-LABEL
+   CMD:ERR$ s\" pe: an extent passes the file's end\n" T$=
+   s" a cut program's size report exits DATAERR" T-LABEL
+   rc EXIT-STATUS:DATAERR T= ;
 
 : VERSIONED-SRC ( -- str )
    s\" require src/lib/ffi-abi.f\nVERSIONED-LIBRARY curl 4\nFUNCTION: CURL-VERSION curl_version ( -- ^u8 ) ;FUNCTION\n: MAIN ( -- ) CURL-VERSION dup ZLEN >str type ;" ;
@@ -260,7 +278,7 @@ variable ROW-SEEN
    KERNEL-ROWS @ 0 > TTRUE ;
 
 : CHECK ( -- )
-   [: SAME-BUILDS HEADER VERSIONED REJECTIONS NO-PROCESS-HANDLE UNPROVIDED ENGINE
+   [: SAME-BUILDS HEADER CUT VERSIONED REJECTIONS NO-PROCESS-HANDLE UNPROVIDED ENGINE
       KERNEL-LENS ;]
    CMD:WITH-COMMAND ;
 

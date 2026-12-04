@@ -383,8 +383,7 @@ public
 
 private
 
-PTR-VARIABLE IMAGE
-variable BYTES
+TYPED-VARIABLE FILE IMAGE-BYTES:image SCRATCH-ONLY
 variable RX-HDR
 variable RW-HDR
 variable REGION-HDR
@@ -403,23 +402,12 @@ variable RELA-BYTES
 : CHECK ( bool str -- ) {: ok:bool why:str :}
    ok 0= if why EXIT-STATUS:DATAERR die then ;
 
-: AT ( n n -- ^u8 ) {: off:n size:n :}
-   off 0 >= size 0 >= and off BYTES @ <= and
-   size BYTES @ off - <= and
-   s" elf: an extent passes the file's end" CHECK
-   IMAGE @ off + ;
-
-: U8@ ( n -- n ) 1 AT c@ ;
-: U16@ ( n -- n ) 2 AT LE:U16@ ;
-: U32@ ( n -- n ) 4 AT LE:U32@ ;
-: U64@ ( n -- n ) 8 AT LE:U64@ ;
-
 \ A program header's fields.
-: P-OFF ( n -- n ) 8 + U64@ ;
-: P-VA ( n -- n ) 16 + U64@ ;
-: P-FILESZ ( n -- n ) 32 + U64@ ;
-: P-MEMSZ ( n -- n ) 40 + U64@ ;
-: P-ALIGN ( n -- n ) 48 + U64@ ;
+: P-OFF ( n -- n ) FILE swap 8 + U64@ ;
+: P-VA ( n -- n ) FILE swap 16 + U64@ ;
+: P-FILESZ ( n -- n ) FILE swap 32 + U64@ ;
+: P-MEMSZ ( n -- n ) FILE swap 40 + U64@ ;
+: P-ALIGN ( n -- n ) FILE swap 48 + U64@ ;
 
 : RX-VA ( -- n ) RX-HDR @ P-VA ;
 : VA>OFF ( n -- n ) RX-VA - ;
@@ -427,8 +415,8 @@ variable RELA-BYTES
 : INTERP-BYTES ( -- n ) INTERP-HDR @ P-FILESZ ;
 \ The hash table's header, buckets and chains: one chain per symbol.
 : HASH-BYTES ( -- n )
-   HASH-AT @ U32@ HASH-AT @ 4 + U32@ + 2 + 4 * ;
-: SYM-BYTES ( -- n ) HASH-AT @ 4 + U32@ SYM-ENT @ * ;
+   FILE HASH-AT @ U32@ FILE HASH-AT @ 4 + U32@ + 2 + 4 * ;
+: SYM-BYTES ( -- n ) FILE HASH-AT @ 4 + U32@ SYM-ENT @ * ;
 : TEXT-ALIGN ( -- n ) RX-HDR @ P-ALIGN ;
 
 public
@@ -438,26 +426,28 @@ public
    image STR:DATA LE:U32@ $464C457F = ;
 
 \ The ELF header and the program headers after it.
-: HEADERS-BYTES ( -- n ) 32 U64@ 56 U16@ 54 U16@ * + ;
+: HEADERS-BYTES ( -- n )
+   FILE 32 U64@ FILE 56 U16@ FILE 54 U16@ * + ;
 : TABLES-BYTES ( -- n )
    INTERP-BYTES HASH-BYTES + SYM-BYTES +
    STR-BYTES @ + RELA-BYTES @ + ;
-: TEXT-OFF ( -- n ) 24 U64@ VA>OFF ;
+: TEXT-OFF ( -- n ) FILE 24 U64@ VA>OFF ;
 : TEXT-LIMIT ( -- n ) RX-HDR @ P-FILESZ ;
 : RW-BYTES ( -- n ) RW-HDR @ P-FILESZ ;
 
 private
 
 : CHECK-HEADER ( -- )
-   4 U8@ ELFCLASS64 = 5 U8@ ELFDATA2LSB = and 6 U8@ EV-CURRENT = and
-   16 U16@ ET-EXEC = and
-   18 U16@ dup EM-AARCH64 = swap EM-X86-64 = or and
-   20 U32@ EV-CURRENT = and
+   FILE {: f:^ :}
+   f 4 U8@ ELFCLASS64 =  f 5 U8@ ELFDATA2LSB = and
+   f 6 U8@ EV-CURRENT = and  f 16 U16@ ET-EXEC = and
+   f 18 U16@ dup EM-AARCH64 = swap EM-X86-64 = or and
+   f 20 U32@ EV-CURRENT = and
    s" elf: not a supported 64-bit little-endian executable" CHECK
-   32 U64@ 52 U16@ = 52 U16@ ELF-HDR-SZ = and 54 U16@ ELF-PHDR-SZ = and
-   56 U16@ ELF-PHDR-N = and
+   f 32 U64@ f 52 U16@ =  f 52 U16@ ELF-HDR-SZ = and
+   f 54 U16@ ELF-PHDR-SZ = and  f 56 U16@ ELF-PHDR-N = and
    s" elf: not six program headers after the header" CHECK
-   40 U64@ 0= 60 U16@ 0= and
+   f 40 U64@ 0= f 60 U16@ 0= and
    s" elf: a section header table the linker does not write" CHECK ;
 
 : UNIQUE! ( n ^n -- ) {: off:n slot:^ :}
@@ -465,13 +455,13 @@ private
    off slot ! ;
 
 : RW-LOAD? ( n -- bool ) {: off:n :}
-   off U32@ PT-LOAD = off 4 + U32@ PF-RW = and ;
+   FILE off U32@ PT-LOAD = FILE off 4 + U32@ PF-RW = and ;
 
 \ Every header but a read-write load, which RW-PHDR places once the text's
 \ address is known.
 : PHDR ( n -- ) {: off:n :}
    off RW-LOAD? if exit then
-   off U32@ off 4 + U32@ {: kind:n flags:n :}
+   FILE off U32@ FILE off 4 + U32@ {: kind:n flags:n :}
    kind PT-LOAD = flags PF-RX = and if off RX-HDR UNIQUE! exit then
    kind PT-INTERP = flags PF-R = and if off INTERP-HDR UNIQUE! exit then
    kind PT-DYNAMIC = flags PF-RW = and
@@ -487,13 +477,13 @@ private
    RW-HDR @ 0= if off RW-HDR ! exit then
    off CARRIER-HDR UNIQUE! ;
 
-: PHDR-AT ( n -- n ) ELF-PHDR-SZ * 32 U64@ + ;
+: PHDR-AT ( n -- n ) ELF-PHDR-SZ * FILE 32 U64@ + ;
 
 : PHDRS ( -- )
    0 RX-HDR ! 0 RW-HDR ! 0 REGION-HDR ! 0 CARRIER-HDR ! 0 INTERP-HDR !
    0 DYN-HDR !
-   56 U16@ 0 ?do i PHDR-AT PHDR loop
-   56 U16@ 0 ?do i PHDR-AT RW-PHDR loop ;
+   FILE 56 U16@ 0 ?do i PHDR-AT PHDR loop
+   FILE 56 U16@ 0 ?do i PHDR-AT RW-PHDR loop ;
 
 : POW2? ( n -- bool ) {: n:n :}
    n 0 > n n 1- and 0= and ;
@@ -514,10 +504,10 @@ private
    c P-OFF TEXT-ALIGN 1- invert and {: page:n :}
    c P-VA c P-OFF - TEXT-ALIGN mod 0=  c P-OFF HEADERS-BYTES >= and
    page TEXT-ALIGN + RW-END > and  page RW-END TEXT-ALIGN + < and
-   c P-OFF c P-FILESZ + BYTES @ = and  c P-FILESZ c P-MEMSZ = and
+   c P-OFF c P-FILESZ + FILE LEN = and  c P-FILESZ c P-MEMSZ = and
    c P-ALIGN TEXT-ALIGN = and
    s" elf: the carrier's load does not end the file" CHECK
-   c P-OFF c P-FILESZ AT drop ;
+   FILE c P-OFF c P-FILESZ EXTENT drop ;
 
 \ The text's load maps the file from its first byte at a page boundary, and
 \ the read-write load maps what follows at the next cell, a page above the
@@ -527,11 +517,11 @@ private
    RX-HDR @ P-OFF 0= TEXT-LIMIT RX-HDR @ P-MEMSZ = and
    RX-VA TEXT-ALIGN mod 0= and
    s" elf: the text's load does not map the file from a page boundary" CHECK
-   0 TEXT-LIMIT AT drop
+   FILE 0 TEXT-LIMIT EXTENT drop
    RW-OFF  TEXT-LIMIT 7 + -8 and =  RW-HDR @ P-VA  RX-VA RW-OFF + TEXT-ALIGN + = and
    RW-BYTES RW-HDR @ P-MEMSZ = and RW-HDR @ P-ALIGN TEXT-ALIGN = and
    s" elf: the read-write load does not follow the text" CHECK
-   RW-OFF RW-BYTES AT drop
+   FILE RW-OFF RW-BYTES EXTENT drop
    CHECK-REGION
    CHECK-CARRIER
    TEXT-OFF HEADERS-BYTES > TEXT-OFF TEXT-LIMIT <= and
@@ -552,8 +542,8 @@ private
    DYN-HDR @ P-OFF {: at:n :}
    DYN-HDR @ P-FILESZ 16 / 0 ?do
       at i 16 * + {: e:n :}
-      e U64@ 0= if true unloop exit then
-      e U64@ e 8 + U64@ DYN-ENTRY
+      FILE e U64@ 0= if true unloop exit then
+      FILE e U64@ FILE e 8 + U64@ DYN-ENTRY
    loop false ;
 
 : DYN-RESET ( -- )
@@ -582,7 +572,7 @@ private
 : NEXT ( n n n -- n ) {: end:n off:n size:n :}
    off end >= size 0 >= and
    s" elf: the dynamic-linking tables overlap" CHECK
-   off size AT drop
+   FILE off size EXTENT drop
    off size + ;
 
 \ The tables lie in the linker's order between the headers and the text.
@@ -601,14 +591,14 @@ public
 
 : OPEN ( str -- ) {: image:str :}
    image MAGIC? s" elf: not an ELF file" CHECK
-   image STR:DATA IMAGE ! image STR:LEN BYTES !
+   image s" elf" FILE IMAGE!
    CHECK-HEADER PHDRS CHECK-LOADS CHECK-DYNAMIC CHECK-TABLES ;
 
 \ The opened image's carrier: the file offset of its first byte, the first its
 \ load maps past the read-write load, and its length to the file's end.
 : CARRIER ( -- n n )
    CARRIER-HDR @ P-OFF RW-END max {: at:n :}
-   at  BYTES @ at - ;
+   at  FILE LEN at - ;
 
 ;package
 ;using   \ FIXED-LAYOUT

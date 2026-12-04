@@ -1,4 +1,5 @@
-\ image-bytes.f - shared executable image byte cursor and patch helpers.
+\ image-bytes.f - shared executable image byte cursor and patch helpers, and
+\ the checked reads of an untrusted image.
 \ It names no machine's code package, so it compiles the same under every
 \ target writer and links as any file does; the writer sizes the buffer.
 
@@ -6,6 +7,7 @@ require src/core/exit-status.f
 require src/core/rejection.f
 require src/core/bytes.f
 require src/lib/span.f
+require src/lib/le.f
 
 package IMAGE-BYTES
 \ The buffer's bytes: the largest image a target writer has named.
@@ -226,4 +228,34 @@ public
    s STR:LEN M-LEN {: u:len :}
    s STR:DATA M-BE-PTR u BYTE-COPY-LEN
    u M-BE-SKIP ;
+
+\ An untrusted image a reader reads, and its format's name, which opens the
+\ rejection of an extent past the image's end.
+STRUCTURE image OPAQUE DERIVE addr
+   FIELD text str
+   FIELD format str
+;STRUCTURE
+
+: IMAGE! ( str str ^image -- ) {: text:str name:str img:^ :}
+   text img IMAGE-TEXT !  name img IMAGE-FORMAT ! ;
+
+: LEN ( ^image -- n ) IMAGE-TEXT @ STR:LEN ;
+
+private
+: PAST-END ( ^image -- ) IMAGE-FORMAT @ {: name:str :}
+   2 name write drop
+   s" : an extent passes the file's end" EXIT-STATUS:DATAERR die ;
+
+public
+\ The address of the size bytes at off; dies unless the image holds them.
+: EXTENT ( ^image n n -- ^u8 ) {: img:^ off:n size:n :}
+   img LEN {: len:n :}
+   off 0 >= size 0 >= and off len <= and size len off - <= and
+   0= if img PAST-END then
+   img IMAGE-TEXT @ STR:DATA off + ;
+
+: U8@ ( ^image n -- n ) 1 EXTENT c@ ;
+: U16@ ( ^image n -- n ) 2 EXTENT LE:U16@ ;
+: U32@ ( ^image n -- n ) 4 EXTENT LE:U32@ ;
+: U64@ ( ^image n -- n ) 8 EXTENT LE:U64@ ;
 ;package
