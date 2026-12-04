@@ -38,6 +38,15 @@ package PB
    -9671 ERROR:TEXT$ s" the global test code" T$= ;
 
 
+: NAMED-CASE ( -- )
+   s" a declared qualified name finds its code, case ignored" T-LABEL
+   s" ERROR-TEST:E-PACKAGED" ERROR:NAMED -9670 T=
+   s" error-test:e-packaged" ERROR:NAMED -9670 T=
+   s" E-ERROR-TEST-GLOBAL" ERROR:NAMED -9671 T=
+   s" ERROR-TEST:E-NOT-DECLARED" ERROR:NAMED 0 T=
+   s" E-PACKAGED" ERROR:NAMED 0 T= ;
+
+
 : UNDECLARED-CASE ( -- )
    s" an undeclared code has an empty name and text" T-LABEL
    UNDECLARED ERROR:NAME$ STR:LEN 0 T=
@@ -149,6 +158,7 @@ package PB
 : ERROR-RUN ( -- )
    PACKAGED-CASE
    GLOBAL-CASE
+   NAMED-CASE
    UNDECLARED-CASE
    MIN-CASE
    PART-CASE

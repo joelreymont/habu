@@ -2164,7 +2164,8 @@ answers alike.
   a constant, as `constant` would, and records its name qualified by the open
   package (`MODEL:E-KEY` inside package MODEL) and the text. `ERROR:NAME$` and
   `ERROR:TEXT$` answer the declaration of a code, empty when there is
-  none; `LOG:CODE+` writes both after the number. `src/lib/error.f` states the
+  none, and `LOG:CODE+` writes both after the number; `ERROR:NAMED` answers
+  the code of a qualified name, 0 when none. `src/lib/error.f` states the
   rejections (CODE, CHECK). Codes minted in files that load before
   `src/lib/error.f` are plain constants and have no name or text.
 - **`ERROR:FAULT` declares a code as `ERROR:CODE` does and marks it a fault**,

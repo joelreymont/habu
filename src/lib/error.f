@@ -595,6 +595,17 @@ generates: FAULT ( -- n )
    FIND dup NULL-PTR = if drop s" " exit then
    ROW-TEXT$ ;
 
+\ The code whose declaration's qualified name is str, case ignored as a
+\ name's is, 0 when none.
+: NAMED ( str -- n )
+   {: name:str :}
+   HEAD @
+   begin dup NULL-PTR <> while
+      dup ROW-NAME$ name STR:=CI if ROW-CODE exit then
+      ROW-PREV
+   repeat
+   drop 0 ;
+
 \ Opens the rejection record of a throw of code c: its declaration's name and
 \ text, or E-THROW and the code when it has none.
 : OPEN ( n -- )
