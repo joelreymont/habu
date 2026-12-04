@@ -2664,7 +2664,7 @@ HEAVY-SLICE-READ
    s" a union of groups over the bindings so far is joined by arms" T-LABEL
    s" SELECT ?q ?o WHERE { ?p <urn:t> <urn:k> . { ?p ?q ?o } UNION { ?o ?q ?p } }"
    LATE-STORE al PAIR-SQL {: arms:str :}
-   arms s" AS MATERIALIZED" STR:COUNT-SUB 1 T=
+   arms s" AS NOT MATERIALIZED" STR:COUNT-SUB 1 T=
    arms s" .*, " STR:COUNT-SUB 5 T=
    arms s" CROSS JOIN k.d1 AS u" STR:COUNT-SUB 1 T=
    arms s" CROSS JOIN k.d2 AS u" STR:COUNT-SUB 1 T=

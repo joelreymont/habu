@@ -522,15 +522,15 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    {: q:str n:n w:str a:^ :}
    q s" 1048576" a ANSWER {: sql:^ doc:^ :}
    sql $ s" WITH " STR:STARTS-WITH? TTRUE
-   sql $ s"  AS MATERIALIZED (" STR:COUNT-SUB 1 T=
+   sql $ s"  AS NOT MATERIALIZED (" STR:COUNT-SUB 1 T=
    sql $ s"  LATERAL (SELECT " STR:CONTAINS? TFALSE
    sql $ s" .*, " STR:COUNT-SUB n T=
    sql $ s" .v0 = u." STR:COUNT-SUB n T=
    sql $ s"  CROSS JOIN LATERAL (VALUES " STR:COUNT-SUB 1 T=
    doc $ w a UNQUOTE $ a false SAME? TTRUE ;
 
-\ The query answers the expected document through one materialized CTE,
-\ which each of n arms, one of VALUES rows, reads whole and meets on v0.
+\ The query answers the expected document through one inlined CTE, which
+\ each of n arms, one of VALUES rows, reads whole and meets on v0.
 : HOISTED ( str n str -- ) [: HOISTED-IN ;] ARENA:WITH ;
 
 \ The offset of t in the statement at or after from, else its length.
@@ -1288,7 +1288,7 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    ALONE ;
 
 \ A union the solutions so far bind a variable of always joins them from
-\ one materialized CTE, an arm per FROM item and meet.
+\ one CTE, an arm per FROM item and meet.
 : DRIVEN ( -- )
    s" SELECT ?p ?o WHERE { ?s rdfs:label 'Lathe' . ?s ?p ?o }"
    6 LATHE HOISTED
@@ -1319,7 +1319,7 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" {'head':{'vars':['s','o']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:1'},'o':{'type':'uri','value':'urn:test:2'}}]}}"
    BOTH
    s" SELECT ?p WHERE { ?s rdfs:label 'Lathe' . ?o rdfs:label 'Mill' . ?s ?p ?o }"
-   s"  AS MATERIALIZED (" 1
+   s"  AS NOT MATERIALIZED (" 1
    s" {'head':{'vars':['p']},'results':{'bindings':[{'p':{'type':'uri','value':'urn:test:21'}}]}}"
    TIMES
    s" SELECT ?p ?o WHERE { ?x rdfs:label 'Spindle' . ?x t:20 ?s . ?s ?p ?o . ?y rdfs:label 'Mill' }"

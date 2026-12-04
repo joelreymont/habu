@@ -27,12 +27,11 @@
 \ and its constants' tests of the CTE's row. The columns are the bindings the
 \ branches add that something after the union reads. The CTE is at the WITH,
 \ since one inside the union's derived table would stop PostgreSQL flattening
-\ the union. Rows one item gives, a source read with no constant end, are
-\ inlined with the FILTERs they carry, so PostgreSQL plans each arm's scan, in
-\ parallel workers too; any others, several items' included, are materialized,
-\ computed once, since inlined into each arm their joins are planned again there
-\ and lose their index probes, though PostgreSQL then runs the arms in one
-\ process.
+\ the union. Rows one source read gives are inlined with the FILTERs they
+\ carry, so PostgreSQL plans each arm's scan with its statistics, in parallel
+\ workers too; any others, several items' included, are materialized, computed
+\ once, since inlined into each arm their joins are planned again there and
+\ lose their index probes, though PostgreSQL then runs the arms in one process.
 
 require src/lib/sparql/parse.f
 require src/lib/sparql/syntax.f
@@ -391,17 +390,12 @@ private
       then
    loop ;
 
-\ Whether the group's relation holds one item alone: a source read, no
-\ end given.
+\ Whether the group's relation holds one item alone, a source read.
 : LONE-SCAN? ( ^plan -- bool )
    {: plan :}
    plan TOP-LEVEL LONE-FOLDED {: d:^ :}
    d NULL-PTR = if false exit then
-   d ITEM-KIND @ KIND-TRIPLE KIND-EQ 0= if false exit then
-   plan TREE {: state :}
-   d ITEM-NODE @ {: triple:n :}
-   plan state triple NODE-A@ GIVEN?
-   plan state triple NODE-C@ GIVEN? or 0= ;
+   d ITEM-KIND @ KIND-TRIPLE KIND-EQ ;
 
 \ Joins the union item into r by arms, with the union's columns read off the
 \ branches: r reads the arms' UNION ALL, own columns first, less settled ones.
