@@ -3044,6 +3044,11 @@ HEAVY-SLICE-READ
    ANY-STORE al PAIR-SQL {: any:str :}
    any s" sparql.str(" STR:COUNT-SUB 1 T=
    any s" LIKE" STR:COUNT-SUB 0 T=
+   s" a string test of an IRI's STR is native with no string root" T-LABEL
+   s\" ASK { ?s <urn:a> ?x FILTER(CONTAINS(STR(?s), \"x\")) }"
+   ANY-STORE al PAIR-SQL
+   s\" SELECT a.d FROM (SELECT $2||CASE WHEN EXISTS(SELECT FROM t.a AS t1 WHERE (((t.term(t1.s))->>'value') COLLATE \"pg_unicode_fast\" LIKE $1) AND t1.s IS NOT NULL) THEN 'true}' ELSE 'false}' END AS d) AS a WHERE sparql.within(octet_length(a.d),1048576) IS NOT NULL"
+   T$=
    s" REGEX of an IRI's STR is `~` of its value" T-LABEL
    s" SELECT ?s WHERE { ?s <urn:n> ?x FILTER(REGEX(STR(?s), '^u')) }"
    TYPED-STORE al PAIR-SQL {: re:str :}
@@ -3117,6 +3122,22 @@ HEAVY-SLICE-READ
    al 0 [type] u8 VEC:NEW {: q:^ :}
    al 0 [type] u8 VEC:NEW {: sql:^ :}
    s" text nest" store q sql [: HEAVY-TEXT-NEST ;] HEAVY-FAMILY ;
+
+\ A BIND of k calls of CONCAT of sixteen text columns and the call after,
+\ each inside the one before, of a number column and a string: none is
+\ native text, so each is the generic call.
+: HEAVY-GENERIC-NEST ( ^VEC:vector<u8> n -- ) {: q:^ k:n :}
+   s" SELECT ?z WHERE { ?s <urn:w> ?y . ?s <urn:n> ?x BIND(" q VEC:APPEND
+   k 0 ?do s" CONCAT(" q VEC:APPEND q s" ?x," 16 HEAVY-REPEAT loop
+   s" ?y" q VEC:APPEND  q s" ,'a')" k HEAVY-REPEAT
+   s"  AS ?z) }" q VEC:APPEND ;
+
+: TEST-GENERIC-NEST ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   TYPED-STORE s" {}" arena SCOPED-READ {: store:^ :}
+   al 0 [type] u8 VEC:NEW {: q:^ :}
+   al 0 [type] u8 VEC:NEW {: sql:^ :}
+   s" generic text nest" store q sql [: HEAVY-GENERIC-NEST ;] HEAVY-FAMILY ;
 
 \ Objects: t.c's a `cols` of an id and a text column, then the tail.
 : COLS-STORE ( str ^ALLOC:allocator -- str ) {: tail:str al:^ :}
@@ -3663,6 +3684,7 @@ HEAVY-SLICE-READ
    [: TEST-ROOTED ;] ARENA:WITH [: TEST-ORDER-NATIVE ;] ARENA:WITH
    [: TEST-BOOLEAN-NATIVE ;] ARENA:WITH
    [: TEST-TEXT-NATIVE ;] ARENA:WITH [: TEST-TEXT-NEST ;] ARENA:WITH
+   [: TEST-GENERIC-NEST ;] ARENA:WITH
    [: TEST-STR-NATIVE ;] ARENA:WITH
    [: TEST-KIND-HOLDS ;] ARENA:WITH
    [: TEST-COLS-NOTNULL ;] ARENA:WITH [: TEST-NODE-COLS ;] ARENA:WITH

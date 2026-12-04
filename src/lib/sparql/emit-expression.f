@@ -33,6 +33,16 @@
 \ Native texts carry no language tag, so the two are compatible; a tagged
 \ argument stays generic.
 \
+\ An expression's value is a binding: a variable's own, a constant's, or
+\ a computed one. STR of such a variable and LCASE, UCASE or CONCAT of
+\ native texts are values of the store's first root shape holding
+\ strings, written as their native text; their term is that shape's
+\ `out` of it, and a comparison, a text test or an ORDER BY reads them as
+\ a column of it. Any other computed value, and one of a store with no
+\ such root, is GENERIC, its term the generic call's; a text test reads
+\ native text with or without that root. Where the store has it, STR of
+\ a variable bound to several columns is split as below.
+\
 \ isIRI, isURI, isBlank, isLiteral, isNumeric, DATATYPE, LANG, and
 \ DATATYPE = or != an IRI, of a natively bound variable are answered from
 \ its shape's `holds` where that settles them, NULL where it is unbound.
@@ -52,6 +62,7 @@ require src/lib/sparql/store.f
 require src/lib/sparql/emit-plan.f
 require src/lib/sparql/emit-parameter.f
 require src/lib/sparql/emit-binding.f
+require src/lib/sparql/emit-triple.f
 require src/lib/sparql/emit-filter.f
 require src/lib/sparql/emit-alias.f
 require src/lib/sparql/emit-fold.f
@@ -65,13 +76,16 @@ require src/lib/sparql/expression.f
 package SPARQL
 private
 
-: EXPRESSIONS+ ( ^plan n -- )
-   {: plan expressions:n :} plan TREE {: state :}
+\ The expressions, each written by q, comma separated.
+: EACH+ ( ^plan n [ ^plan n -- ] -- )
+   {: plan expressions:n q :} plan TREE {: state :}
    expressions begin dup 0<> while
       {: list:n :}
-      plan state list NODE-A@ SQL-EXPRESSION
+      plan state list NODE-A@ q execute
       state list NODE-B@ dup 0<> if plan s" ," SQL+ then
    repeat drop ;
+
+: EXPRESSIONS+ ( ^plan n -- ) [: SQL-EXPRESSION ;] EACH+ ;
 
 : ARGUMENT@ ( ^syntax n n -- n )
    {: state call:n index:n :}
@@ -140,14 +154,16 @@ private
 : GROWS? ( ^syntax n -- bool )
    s" REPLACE UCASE LCASE ENCODE_FOR_URI" CALL-IN? ;
 
-\ The built-in call as its SQL function's.
-: NAMED+ ( ^plan n -- )
-   {: plan call:n :} plan TREE {: state :}
+\ The built-in call as its SQL function's, its arguments written by q.
+: NAMED-BY+ ( ^plan n [ ^plan n -- ] -- )
+   {: plan call:n q :} plan TREE {: state :}
    plan s" sparql." SQL+ plan state call TEXT$ LOWER+
    plan s" (" SQL+
    state call GROWS? if plan LIMIT+ then
-   plan state call NODE-A@ EXPRESSIONS+
+   plan state call NODE-A@ q EACH+
    plan s" )" SQL+ ;
+
+: NAMED+ ( ^plan n -- ) [: SQL-EXPRESSION ;] NAMED-BY+ ;
 
 \ The argument's place among CONCAT's terms, from 0, and whether it is
 \ new: vars holds each term's variable, -1 for any other argument.
@@ -161,10 +177,10 @@ private
    then
    id vars VEC:PUSH ! vars VEC:COUNT 1- true ;
 
-\ Writes CONCAT's terms, each variable once, and pushes each argument's
-\ place among them.
-: TERMS+ ( ^plan n ^VEC:vector<n> -- )
-   {: plan call:n places:^ :} plan TREE {: state :}
+\ Writes CONCAT's terms by q, each variable once, and pushes each
+\ argument's place among them.
+: TERMS+ ( ^plan n ^VEC:vector<n> [ ^plan n -- ] -- )
+   {: plan call:n places:^ q :} plan TREE {: state :}
    plan AL 0 [type] n VEC:NEW {: vars:^ :}
    state call NODE-A@ begin dup 0<> while
       {: list:n :} state list NODE-A@ {: arg:n :}
@@ -172,7 +188,7 @@ private
       k places VEC:PUSH !
       new if
          k 0<> if plan s" ," SQL+ then
-         plan arg SQL-EXPRESSION
+         plan arg q execute
       then
       state list NODE-B@
    repeat drop ;
@@ -185,13 +201,25 @@ private
       plan PLAN-OUT @ places i VEC:AT @ 1+ +INT
    loop ;
 
-: CONCAT+ ( ^plan n -- )
-   {: plan call:n :}
+\ CONCAT's call, its arguments written by q.
+: CONCAT-BY+ ( ^plan n [ ^plan n -- ] -- )
+   {: plan call:n q :}
    plan AL 0 [type] n VEC:NEW {: places:^ :}
    plan s" sparql.concat(" SQL+ plan LIMIT+
-   plan s" ARRAY[" SQL+ plan call places TERMS+
+   plan s" ARRAY[" SQL+ plan call places q TERMS+
    plan s" ]::jsonb[],ARRAY[" SQL+ plan places PLACES+
    plan s" ]::int[])" SQL+ ;
+
+: CONCAT+ ( ^plan n -- ) [: SQL-EXPRESSION ;] CONCAT-BY+ ;
+
+\ Native text e's term by the generic calls alone, the arguments of its
+\ STR, LCASE, UCASE and CONCAT calls written so too: each part once.
+: GENERIC-TEXT+ ( ^plan n -- )
+   {: plan e:n :} plan TREE {: state :}
+   state e NODE-K N-CALL <> if plan e SQL-EXPRESSION exit then
+   state e s" CONCAT" CALL-IS? if
+      plan e [: RECURSE ;] CONCAT-BY+ exit
+   then plan e [: RECURSE ;] NAMED-BY+ ;
 
 \ An IRI's call: sparql.cast is NULL for an IRI that is no xsd
 \ constructor, which takes one argument.
@@ -405,24 +433,56 @@ private
       literals OF drop b ENDOF
    ;MATCH ;
 
-\ Whether native text e is written whole: no call, or a STR-VAR.
-: LEAF? ( ^plan n -- bool )
-   {: plan e:n :}
-   plan TREE e NODE-K N-CALL <> if true exit then
-   plan e STR-VAR NULL-PTR <> ;
+\ Whether e is LCASE, UCASE or CONCAT.
+: TEXT-CALL? ( ^syntax n -- bool )
+   {: state e:n :}
+   state e NODE-K N-CALL <> if false exit then
+   state e s" LCASE UCASE CONCAT" CALL-IN? ;
 
 \ Whether e is native text: a string operand that compares natively, a
-\ STR-VAR, or LCASE, UCASE or CONCAT of native texts.
+\ STR-VAR, or LCASE, UCASE or CONCAT of native texts. Each argument of
+\ such a call is tested, and the call's answer recorded for TEXT-TERM+.
 : TEXT? ( ^plan n -- bool )
    {: plan e:n :} plan TREE {: state :}
+   state e TEXT-CALL? if
+      true state e NODE-A@ begin dup 0<> while
+         {: all:bool list:n :}
+         plan state list NODE-A@ recurse all and  state list NODE-B@
+      repeat drop {: text:bool :}
+      text if 1 else 0 then plan PLAN-TEXT-CALLS @ e + c!
+      text exit
+   then
    plan e STR-VAR NULL-PTR <> if true exit then
-   state e NODE-K N-CALL <> if plan e OPERAND-CLASS TEXTUAL = exit then
-   state e s" LCASE UCASE CONCAT" CALL-IN? 0= if false exit then
-   state e NODE-A@ begin dup 0<> while
-      {: list:n :}
-      plan state list NODE-A@ recurse 0= if false exit then
-      state list NODE-B@
-   repeat drop true ;
+   state e NODE-K N-CALL = if false exit then
+   plan e OPERAND-CLASS TEXTUAL = ;
+
+\ Whether native text e is written whole: no LCASE, UCASE or CONCAT.
+: LEAF? ( ^plan n -- bool )
+   {: plan e:n :} plan TREE e TEXT-CALL? 0= ;
+
+\ The store's first root shape q answers true for, else GENERIC.
+: ROOT-OF ( ^plan [ ^plan n -- bool ] -- n )
+   {: plan q :}
+   plan PLAN-STORE @ STORE-SHAPES @ VEC:COUNT 0 ?do
+      plan i ROOT i = if
+         plan i q execute if i unloop exit then
+      then
+   loop GENERIC ;
+
+: STRING-ROOT ( ^plan -- n ) [: STRINGS? ;] ROOT-OF ;
+
+\ VALUE-SHAPE: a variable's binding's shape, a constant's KNOWN; the
+\ STRING-ROOT for a call that is native text; else GENERIC.
+: EXPRESSION-SHAPE ( ^plan n -- n )
+   {: plan e:n :} plan TREE {: state :}
+   state e VARIABLE? if
+      plan plan PLAN-SCOPE @ plan e VAR LOOKUP {: b:^ :}
+      b NULL-PTR = if GENERIC exit then
+      b BINDING-SHAPE @ exit
+   then
+   state e CONSTANT? if KNOWN exit then
+   state e NODE-K N-CALL <> if GENERIC exit then
+   plan e TEXT? if plan STRING-ROOT else GENERIC then ;
 
 \ STR of b's value, an IRI's text or a literal's lexical form: a text
 \ column itself, else its term's `value`.
@@ -432,14 +492,16 @@ private
    plan s" ((" SQL+ plan plan PLAN-OUT @ b +TERM
    plan s" )->>'value')" SQL+ ;
 
-\ Native text e that is LEAF?: its column, its STR or its string.
+\ Native text e that is LEAF?: a literal's string, STR-VAR's text, else
+\ its variable's value.
 : LEAF+ ( ^plan n -- )
    {: plan e:n :}
+   plan TREE e NODE-K N-LITERAL = if
+      plan plan TREE e TEXT$ STRING+ exit
+   then
    plan e STR-VAR {: s:^ :}
    s NULL-PTR <> if plan s STR-LEAF+ exit then
-   plan e NATIVE-VAR {: b:^ :}
-   b NULL-PTR <> if plan PLAN-OUT @ b +BINDING exit then
-   plan plan TREE e TEXT$ STRING+ ;
+   plan PLAN-OUT @ plan e VALUE-OF +BINDING ;
 
 : LEAF-BYTES+ ( ^plan n -- )
    {: plan e:n :}
@@ -485,7 +547,7 @@ private
    plan e LEAF? if plan e LEAF+ exit then
    plan s" (CASE WHEN " SQL+ plan e MAX-BYTES+
    plan s" <=" SQL+ plan 0 SHARE+ plan s"  THEN " SQL+ plan e PLAIN+
-   plan s"  ELSE (" SQL+ plan e SQL-EXPRESSION
+   plan s"  ELSE (" SQL+ plan e GENERIC-TEXT+
    plan s" )->>'value' END)" SQL+ ;
 
 \ Whether the call is CONTAINS, STRSTARTS or STRENDS of native texts.
@@ -554,12 +616,12 @@ private
    then
    plan a b state call s" STRSTARTS" CALL-IS? POSITION+ ;
 
-\ Whether e is a variable's native text: its text column or a STR-VAR.
+\ Whether e is native text written whole but no literal: a text column
+\ or STR-VAR.
 : VAR-TEXT? ( ^plan n -- bool )
    {: plan e:n :}
-   plan e STR-VAR NULL-PTR <> if true exit then
-   plan e NATIVE-VAR NULL-PTR = if false exit then
-   plan e OPERAND-CLASS TEXTUAL = ;
+   plan TREE e NODE-K N-LITERAL = if false exit then
+   plan e TEXT? plan e LEAF? and ;
 
 \ Whether it is REGEX of a VAR-TEXT? and literals, the pattern ASCII.
 : REGEX-TEST? ( ^plan n -- bool )
@@ -735,18 +797,27 @@ private
    plan state node NODE-A@ SQL-EXPRESSION plan s" ," SQL+
    plan state node NODE-B@ SQL-EXPRESSION plan s" )" SQL+ ;
 
+\ Whether e is a computed native value, no variable.
+: COMPUTED? ( ^plan n -- bool )
+   {: plan e:n :}
+   plan TREE e VARIABLE? if false exit then plan e NATIVE-VALUE? ;
+
 \ `(a op b)` of the node's native operands in class c; PROMOTED+ where one
-\ is a float or double literal.
+\ is a float or double literal. Ordered strings compare COLLATE "C", b's
+\ too where computed: an LCASE's or UCASE's is "pg_unicode_fast", which
+\ an explicit "C" on a alone conflicts with.
 : NATIVE-PAIR+ ( ^plan n n str bool -- )
    {: plan node:n c:n op:str ordered:bool :} plan TREE {: state :}
    plan node PAIR-NATIVE {: k:^ :}
    state node NODE-A@ {: a:n :} state node NODE-B@ {: b:n :}
    plan b FLOATING? if plan k a b op PROMOTED+ exit then
    plan a FLOATING? if plan k b a op MIRRORED PROMOTED+ exit then
-   plan s" (" SQL+ plan c k state node NODE-A@ NATIVE+
-   ordered c TEXTUAL = and if plan s\"  COLLATE \"C\"" SQL+ then
-   plan s"  " SQL+ plan op SQL+ plan s"  " SQL+
-   plan c k state node NODE-B@ NATIVE+ plan s" )" SQL+ ;
+   ordered c TEXTUAL = and {: text:bool :}
+   plan s" (" SQL+ plan c k a NATIVE+
+   text if plan s\"  COLLATE \"C\"" SQL+ then
+   plan s"  " SQL+ plan op SQL+ plan s"  " SQL+ plan c k b NATIVE+
+   text plan b COMPUTED? and if plan s\"  COLLATE \"C\"" SQL+ then
+   plan s" )" SQL+ ;
 
 : EQUAL+ ( ^plan n -- )
    {: plan node:n :} plan TREE {: state :}
@@ -831,13 +902,15 @@ private
    plan e COMPARISON? ;
 
 \ Whether a spread splits at USE? node e: only these writers read a variable
-\ operand natively; any other writes the same text with a column or its term.
+\ operand natively, STR only into a STRING-ROOT; any other writes the same
+\ text with a column or its term.
 : SPLIT-AT? ( ^plan n -- bool )
    {: plan e:n :} plan TREE {: state :}
    plan e USE? 0= if false exit then
    state e NODE-K N-CALL <> if true exit then
    state e s" ISIRI ISURI ISBLANK ISLITERAL ISNUMERIC DATATYPE LANG" CALL-IN?
-   state e s" CONTAINS STRSTARTS STRENDS SAMETERM" CALL-IN? or ;
+   state e s" CONTAINS STRSTARTS STRENDS SAMETERM" CALL-IN? or
+   state e s" STR" CALL-IS? plan STRING-ROOT 0< 0= and or ;
 
 \ Whether e is SQL NULL wherever variable var is unbound: var, or a USE?
 \ node of such an argument.
@@ -1038,18 +1111,71 @@ private
       plan node TERM+
    endcase ;
 
-: EXPRESSION+ ( ^plan n -- )
+\ e's term as SQL-EXPRESSION writes it, e a text call last walked, in
+\ this scope, by its parent's TEXT? or GENERIC-TERM+'s VALUE-SHAPE: a
+\ native text's value's term, else the generic call of its arguments so
+\ written. Writing a sibling walks only the sibling's subtree, so e's
+\ record holds and a generic nest is walked once.
+: TEXT-TERM+ ( ^plan n -- )
+   {: plan e:n :} plan TREE {: state :}
+   state e TEXT-CALL? 0= if plan e SQL-EXPRESSION exit then
+   plan PLAN-TEXT-CALLS @ e + c@ 0<> {: text:bool :}
+   text plan STRING-ROOT 0< 0= and if
+      plan plan PLAN-OUT @ plan e VALUE-OF +TERM exit
+   then
+   state e s" CONCAT" CALL-IS? if plan e [: RECURSE ;] CONCAT-BY+ exit then
+   plan e [: RECURSE ;] NAMED-BY+ ;
+
+\ The expression's term by the generic calls, VALUE-SHAPE having just
+\ found it GENERIC; a boolean's is sparql.boolean of its test.
+: GENERIC-TERM+ ( ^plan n -- )
    {: plan node:n :}
    plan node BOOLEAN? if
       plan s" sparql.boolean(" SQL+ plan node BOOLEAN+
       plan s" )" SQL+ exit
    then
-   plan node SPREAD-OF {: b:^ :}
-   b NULL-PTR <> if plan node b [: TERM-FORM+ ;] SPREAD+ exit then
+   plan TREE node TEXT-CALL? if plan node TEXT-TERM+ exit then
    plan node TERM-FORM+ ;
 
+\ The SQL of e's computed value of shape k: a native text's TEXT+, a
+\ GENERIC one's term.
+: VALUE-SQL+ ( ^plan n n -- )
+   {: plan e:n k:n :}
+   k 0< if plan e GENERIC-TERM+ exit then
+   plan e TEXT+ ;
+
+\ VALUE-OF: a variable's binding, a constant's CONSTANT-VALUE, else a new
+\ one of VALUE-SHAPE, its SQL VALUE-SQL+'s, which may be NULL.
+: COMPUTE-VALUE ( ^plan n -- ^binding )
+   {: plan e:n :} plan TREE {: state :}
+   state e VARIABLE? if
+      plan plan PLAN-SCOPE @ plan e VAR LOOKUP {: b:^ :}
+      b NULL-PTR <> if b exit then
+   then
+   state e CONSTANT? if plan e CONSTANT-VALUE exit then
+   plan e VALUE-SHAPE {: k:n :}
+   plan PLAN-OUT @ {: out:^ :} plan NEW-SQL {: v:^ :}
+   v plan PLAN-OUT ! plan e k VALUE-SQL+ out plan PLAN-OUT !
+   plan AL [type] binding ALLOC:NEW {: b:^ :}
+   b -1 k v s" " SET-BINDING false b BINDING-ALWAYS ! b ;
+
+\ The term of the expression's value; a GENERIC or KNOWN one is written
+\ in place, as VALUE-OF would hold it.
+: VALUE+ ( ^plan n -- )
+   {: plan node:n :}
+   plan node VALUE-SHAPE 0< if plan node GENERIC-TERM+ exit then
+   plan plan PLAN-OUT @ plan node VALUE-OF +TERM ;
+
+: EXPRESSION+ ( ^plan n -- )
+   {: plan node:n :}
+   plan node BOOLEAN? 0= if
+      plan node SPREAD-OF {: b:^ :}
+      b NULL-PTR <> if plan node b [: VALUE+ ;] SPREAD+ exit then
+   then plan node VALUE+ ;
+
 : INSTALL-FORMS ( -- )
-   ['] EXPRESSION+ is SQL-EXPRESSION ['] TEST+ is SQL-TEST ;
+   ['] EXPRESSION+ is SQL-EXPRESSION ['] TEST+ is SQL-TEST
+   ['] EXPRESSION-SHAPE is VALUE-SHAPE ['] COMPUTE-VALUE is VALUE-OF ;
 
 INSTALL-FORMS
 

@@ -396,6 +396,9 @@ STRUCTURE plan DERIVE addr
    \ 4 B per node PARSE made, two u16, each 0 for none and below 65,536 in
    \ 16,384 characters: its term's parameter number, its kept place and 1.
    FIELD numbers ^u8
+   \ 1 B per node PARSE made: 1 where TEXT?'s last walk over the text
+   \ call found it native text, else 0.
+   FIELD text-calls ^u8
    \ 4 B per kept place, a triple part's or GRAPH's constant: its text's
    \ place in the store's texts, their count where the store states none.
    FIELD kept ^VEC:vector<u8>
@@ -472,6 +475,11 @@ STRUCTURE plan DERIVE addr
 defer SQL-EXPRESSION ( ^plan n -- )
 \ The expression as an SQL boolean, its effective boolean value.
 defer SQL-TEST ( ^plan n -- )
+\ The shape of the expression's value, as VALUE-OF would make it, from its
+\ operands' shapes: a store shape, GENERIC or KNOWN. It writes nothing.
+defer VALUE-SHAPE ( ^plan n -- n )
+\ The expression's value, a binding outside any scope.
+defer VALUE-OF ( ^plan n -- ^binding )
 \ A group's `{ SELECT ... }`, the node, as a joined item.
 defer SUBQUERY-ITEM ( ^plan ^VEC:vector<item> n -- )
 \ A group's relation before its FILTERs, and the FILTER nodes; the

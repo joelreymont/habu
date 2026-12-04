@@ -176,16 +176,34 @@ private
    state m NODE-K N-ORDER <> if false exit then
    plan seen state m NODE-A@ SEEN? 0= ;
 
-\ The shape of ORDER BY condition m's variable over r, else -1: one whose
-\ +ORDER-TERM key orders as sparql.order orders the variable's terms.
+\ The shape of e's value over r: a variable's binding's in r, else
+\ VALUE-SHAPE's in r's scope over the substitution.
+: SHAPE-OVER ( ^plan ^relation n -- n )
+   {: plan r:^ e:n :}
+   plan TREE e VARIABLE? if plan r e VAR-SHAPE exit then
+   plan PLAN-SCOPE @ {: outer:^ :}
+   plan AL plan r RELATION-BINDINGS @ SEEN plan PLAN-SCOPE !
+   plan e VALUE-SHAPE outer plan PLAN-SCOPE ! ;
+
+\ Appends e's value over r: a variable's binding in r, else VALUE-OF's in
+\ r's scope over the substitution.
+: +VALUE-OVER ( ^plan ^rel ^relation n -- )
+   {: plan v:^ r:^ e:n :}
+   plan TREE e VARIABLE? if v plan r e VAR-BINDING +BINDING exit then
+   plan PLAN-SCOPE @ {: outer:^ :}
+   v REL-TEXTS @ TEXTS-AL @ plan r RELATION-BINDINGS @ SEEN
+   plan PLAN-SCOPE ! v plan e VALUE-OF +BINDING outer plan PLAN-SCOPE ! ;
+
+\ The shape of ORDER BY condition m's value over r, else -1: one whose
+\ +ORDER-TERM key orders as sparql.order orders the value's terms.
 : ORDER-SHAPE ( ^plan ^relation n -- n )
    {: plan r:^ m:n :}
-   plan r plan TREE m NODE-A@ VAR-SHAPE {: k:n :}
+   plan r plan TREE m NODE-A@ SHAPE-OVER {: k:n :}
    k 0< if -1 exit then
    plan k NUMBERS? plan k STRINGS? or plan k INSTANTS? or plan k IRIS? or
    if k else -1 then ;
 
-\ Appends ORDER BY condition m's key over r: its ORDER-SHAPE column, its
+\ Appends ORDER BY condition m's key over r: its ORDER-SHAPE value, its
 \ term's text where that shape holds IRIs, else sparql.order of its term.
 : +ORDER-TERM ( ^plan ^rel ^relation n -- )
    {: plan v:^ r:^ m:n :}
@@ -196,14 +214,15 @@ private
          v s" ((" +SQL plan v r e +EXPRESSION
          v s\" )->>'value') COLLATE \"C\"" +SQL exit
       then
-      v plan r e VAR-BINDING +BINDING
+      plan v r e +VALUE-OVER
       plan k STRINGS? if v s\"  COLLATE \"C\"" +SQL then exit
    then
    v s" sparql.order(" +SQL
    plan v r e +EXPRESSION v s" )" +SQL ;
 
-\ Whether ORDER BY condition m's key over r is an ORDER-SHAPE one of a
-\ variable r binds only maybe, NULL exactly where it is unbound.
+\ Whether ORDER BY condition m's key over r is an ORDER-SHAPE one NULL
+\ exactly where the value is unbound: of a variable r binds only maybe,
+\ or of a computed value.
 : MAYBE-KEY? ( ^plan ^relation n -- bool )
    {: plan r:^ m:n :}
    plan r m ORDER-SHAPE 0< if false exit then
