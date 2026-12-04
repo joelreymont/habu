@@ -2,20 +2,19 @@
 \ A project adapter installs the hooks (SETUP! through
 \ STDIN-RUNNER!); fixture helper words belong in a private package, not
 \ global stemmed names.
-\ STORAGE CLASS. PROCESS-WIDE: the row and group tables, argument buffer and
-\ hooks are static; one task registers and runs a suite.
+\ STORAGE CLASS. PROCESS-WIDE: the rows, group table, argument buffer and
+\ hooks are one per process; one task registers and runs a suite.
 
 require src/lib/error.f
 require src/lib/string.f
+require src/lib/heap.f
+require src/lib/span.f
+require src/lib/vector.f
 
 package TEST
 
 128 constant NAME-CAP
 1024 constant STDIN-CAP
-\ Shared suite-table budget: a full table is the loud E-TBL-BOUNDS wall
-\ (ITEM-CHECK, ITEM-ALLOC); grow the constant. test/gate-pool.f sizes its red
-\ table from it.
-1024 constant ITEM-MAX
 32 constant GROUP-MAX
 $10000 constant ARG-CAP
 0 constant GROUP-PARALLEL
@@ -23,22 +22,25 @@ $10000 constant ARG-CAP
 0 constant ITEM-FILE
 1 constant ITEM-STDIN
 
-create ITEM-NAMES ITEM-MAX NAME-CAP * allot
-create ITEM-NAME-US ITEM-MAX cells allot
-create ITEM-KINDS ITEM-MAX cells allot
-create ITEM-GROUPS ITEM-MAX cells allot
-create ITEM-ARG-OFFS ITEM-MAX cells allot
-create ITEM-ARG-COUNTS ITEM-MAX cells allot
-create ITEM-PRELOAD-COUNTS ITEM-MAX cells allot
-create ITEM-STDINS ITEM-MAX STDIN-CAP * allot
-create ITEM-STDIN-US ITEM-MAX cells allot
-create ITEM-CHOSEN ITEM-MAX cells allot
+STRUCTURE item DERIVE addr
+   BUFFER name NAME-CAP
+   FIELD name-u n
+   FIELD kind n
+   FIELD group n
+   FIELD arg-off n
+   FIELD arg-count n
+   FIELD preload-count n
+   BUFFER input STDIN-CAP
+   FIELD input-u n
+   FIELD chosen bool
+;STRUCTURE
+
+TYPED-VARIABLE ITEMS ^VEC:vector<item> SCRATCH-ONLY
 create GROUP-NAMES GROUP-MAX NAME-CAP * allot
 create GROUP-NAME-US GROUP-MAX cells allot
 create GROUP-MODES GROUP-MAX cells allot
 create ARGS ARG-CAP allot
 
-variable ITEM-N
 variable ITEM-RAN
 variable CHOSEN?
 variable GROUP-N
@@ -77,29 +79,33 @@ defer STDIN-RUNNER ( str str -- )
    u 0 < if E-STR-BOUNDS throw then
    u cap > if E-STR-CAPACITY throw then ;
 
-: ITEM-CHECK ( n -- ) {: id:n :}
-   id 0 < if E-TBL-BOUNDS throw then
-   id ITEM-MAX >= if E-TBL-BOUNDS throw then ;
+\ A build leaves ITEMS out, so the first use in a built program makes the
+\ vector.
+: ITEM-VEC ( -- ^VEC:vector<item> )
+   ITEMS @ NULL-PTR = if
+      HEAP:ALLOCATOR 0 [type] item VEC:NEW ITEMS !
+   then
+   ITEMS @ ;
+
+: ITEM-COUNT ( -- n )
+   ITEM-VEC VEC:COUNT ;
+
+: ITEM-REC ( n -- ^item )
+   ITEM-VEC swap VEC:AT ;
 
 : GROUP-CHECK ( n -- ) {: id:n :}
    id 0 < if E-TBL-BOUNDS throw then
    id GROUP-MAX >= if E-TBL-BOUNDS throw then ;
 
-: ITEM-NAME-BUF ( n -- ^u8 ) {: id:n :}
-   id ITEM-CHECK
-   ITEM-NAMES id NAME-CAP * + ;
+: ITEM-NAME-BUF ( n -- ^u8 )
+   ITEM-REC ITEM-NAME SPAN:$ STR:DATA ;
 
-: ITEM-STDIN-BUF ( n -- ^u8 ) {: id:n :}
-   id ITEM-CHECK
-   ITEM-STDINS id STDIN-CAP * + ;
+: ITEM-STDIN-BUF ( n -- ^u8 )
+   ITEM-REC ITEM-INPUT SPAN:$ STR:DATA ;
 
 : GROUP-NAME-BUF ( n -- ^u8 ) {: id:n :}
    id GROUP-CHECK
    GROUP-NAMES id NAME-CAP * + ;
-
-: ITEM-CELL ( ^a n -- ^a ) {: base:^ id:n :}
-   id ITEM-CHECK
-   base id cells + ;
 
 : GROUP-CELL ( ^a n -- ^a ) {: base:^ id:n :}
    id GROUP-CHECK
@@ -108,7 +114,7 @@ defer STDIN-RUNNER ( str str -- )
 : ITEM-NAME! ( str n -- ) {: s:str id:n :}
    s STR:LEN NAME-CAP CAP-CHECK
    s STR:DATA id ITEM-NAME-BUF s STR:LEN BYTE-COPY
-   s STR:LEN ITEM-NAME-US id ITEM-CELL ! ;
+   s STR:LEN id ITEM-REC ITEM-NAME-U ! ;
 
 : GROUP-NAME! ( str n -- ) {: s:str id:n :}
    s STR:LEN NAME-CAP CAP-CHECK
@@ -118,11 +124,11 @@ defer STDIN-RUNNER ( str str -- )
 : ITEM-STDIN! ( str n -- ) {: s:str id:n :}
    s STR:LEN STDIN-CAP CAP-CHECK
    s STR:DATA id ITEM-STDIN-BUF s STR:LEN BYTE-COPY
-   s STR:LEN ITEM-STDIN-US id ITEM-CELL ! ;
+   s STR:LEN id ITEM-REC ITEM-INPUT-U ! ;
 
 : ITEM-NAME$ ( n -- str ) {: id:n :}
    id ITEM-NAME-BUF
-   ITEM-NAME-US id ITEM-CELL @ >str ;
+   id ITEM-REC ITEM-NAME-U @ >str ;
 
 : GROUP-NAME$ ( n -- str ) {: id:n :}
    id GROUP-NAME-BUF
@@ -130,22 +136,22 @@ defer STDIN-RUNNER ( str str -- )
 
 : ITEM-STDIN$ ( n -- str ) {: id:n :}
    id ITEM-STDIN-BUF
-   ITEM-STDIN-US id ITEM-CELL @ >str ;
+   id ITEM-REC ITEM-INPUT-U @ >str ;
 
 : ITEM-GROUP@ ( n -- n )
-   ITEM-GROUPS swap ITEM-CELL @ ;
+   ITEM-REC ITEM-GROUP @ ;
 
 : ITEM-KIND@ ( n -- n )
-   ITEM-KINDS swap ITEM-CELL @ ;
+   ITEM-REC ITEM-KIND @ ;
 
 : ITEM-ARG-OFF@ ( n -- n )
-   ITEM-ARG-OFFS swap ITEM-CELL @ ;
+   ITEM-REC ITEM-ARG-OFF @ ;
 
 : ITEM-ARG-COUNT@ ( n -- n )
-   ITEM-ARG-COUNTS swap ITEM-CELL @ ;
+   ITEM-REC ITEM-ARG-COUNT @ ;
 
 : ITEM-PRELOAD-COUNT@ ( n -- n )
-   ITEM-PRELOAD-COUNTS swap ITEM-CELL @ ;
+   ITEM-REC ITEM-PRELOAD-COUNT @ ;
 
 : GROUP-MODE@ ( n -- n )
    GROUP-MODES swap GROUP-CELL @ ;
@@ -201,10 +207,8 @@ defer STDIN-RUNNER ( str str -- )
    s s" ;GROUP"         STR:=CI or ;
 
 : ITEM-ALLOC ( -- n )
-   ITEM-N @ ITEM-MAX >= if E-TBL-BOUNDS throw then
-   ITEM-N @ {: id:n :}
-   id 1+ ITEM-N !
-   id ;
+   ITEM-COUNT
+   ITEM-VEC VEC:PUSH drop ;
 
 : GROUP-ALLOC ( -- n )
    GROUP-N @ GROUP-MAX >= if E-TBL-BOUNDS throw then
@@ -234,12 +238,13 @@ defer STDIN-RUNNER ( str str -- )
 
 : ITEM-ADD-ARG ( str n -- ) {: s:str id:n :}
    s ARG-WRITE
-   ITEM-ARG-COUNTS id ITEM-CELL @ 1+ ITEM-ARG-COUNTS id ITEM-CELL ! ;
+   id ITEM-ARG-COUNT@ 1+ id ITEM-REC ITEM-ARG-COUNT ! ;
 
 : ITEM-ARGS-BEGIN ( n -- ) {: id:n :}
-   ARG-U @ ITEM-ARG-OFFS id ITEM-CELL !
-   0 ITEM-ARG-COUNTS id ITEM-CELL !
-   0 ITEM-PRELOAD-COUNTS id ITEM-CELL ! ;
+   id ITEM-REC {: it:^ :}
+   ARG-U @ it ITEM-ARG-OFF !
+   0 it ITEM-ARG-COUNT !
+   0 it ITEM-PRELOAD-COUNT ! ;
 
 : ROW-UNTERMINATED ( n -- ) {: id:n :}
    s" test: row " type id ITEM-NAME$ type s"  has no ;SUITE" type cr
@@ -268,7 +273,7 @@ defer STDIN-RUNNER ( str str -- )
    DEF-SCRIPT @ 0= if
       s s" ENTRIES" STR:=CI if
          DEF-ENTRIES @ if id ROW-BAD-ENTRIES then
-         id ITEM-ARG-COUNT@ ITEM-PRELOAD-COUNTS id ITEM-CELL !
+         id ITEM-ARG-COUNT@ id ITEM-REC ITEM-PRELOAD-COUNT !
          0 0= DEF-ENTRIES ! exit
       then
    then
@@ -285,10 +290,10 @@ defer STDIN-RUNNER ( str str -- )
 : ITEM-ADD ( n str str -- ) {: kind:n name:str inptr:str :}
    ITEM-ALLOC {: id:n :}
    name id ITEM-NAME!
-   kind ITEM-KINDS id ITEM-CELL !
-   GROUP-CUR @ ITEM-GROUPS id ITEM-CELL !
+   kind id ITEM-REC ITEM-KIND !
+   GROUP-CUR @ id ITEM-REC ITEM-GROUP !
    inptr id ITEM-STDIN!
-   0 ITEM-CHOSEN id ITEM-CELL !
+   TRUE 0= id ITEM-REC ITEM-CHOSEN !
    id ITEM-ARGS-BEGIN
    id PARSE-ARGS ;
 
@@ -343,11 +348,11 @@ defer STDIN-RUNNER ( str str -- )
 : RUNS? ( n -- bool )
    {: id:n :}
    CHOSEN? @ 0= if TRUE exit then
-   ITEM-CHOSEN id ITEM-CELL @ 0<> ;
+   id ITEM-REC ITEM-CHOSEN @ ;
 
 : RUN-BODY ( -- )
    -1 LAST-GROUP !
-   ITEM-N @ 0 ?do
+   ITEM-COUNT 0 ?do
       i RUNS? if i ITEM-RUN then
    loop
    DRAIN ;
@@ -360,7 +365,6 @@ defer STDIN-RUNNER ( str str -- )
 
 public
 
-EXPORT ITEM-MAX
 EXPORT ITEM-NAME$
 
 : SETUP! ( [ -- ] -- )
@@ -385,7 +389,7 @@ EXPORT ITEM-NAME$
    is STDIN-RUNNER ;
 
 : ITEMS-REGISTERED ( -- n )
-   ITEM-N @ ;
+   ITEM-COUNT ;
 
 : ITEMS-RUN ( -- n )
    ITEM-RAN @ ;
@@ -395,9 +399,9 @@ EXPORT ITEM-NAME$
 : ONLY ( str -- bool )
    {: s:str :}
    TRUE 0=
-   ITEM-N @ 0 ?do
+   ITEM-COUNT 0 ?do
       i ITEM-NAME$ s STR:= if
-         TRUE ITEM-CHOSEN i ITEM-CELL !
+         TRUE i ITEM-REC ITEM-CHOSEN !
          TRUE CHOSEN? !
          drop TRUE
       then
@@ -417,7 +421,7 @@ EXPORT ITEM-NAME$
    loop drop ;
 
 : VISIT-LOAD-FILES ( [ n bool str -- ] -- ) {: visit :}
-   ITEM-N @ 0 ?do i RUNS? if i visit VISIT-ROW-FILES then loop ;
+   ITEM-COUNT 0 ?do i RUNS? if i visit VISIT-ROW-FILES then loop ;
 
 : DEFAULTS ( -- )
    [: NOOP ;] SETUP!
@@ -429,7 +433,7 @@ EXPORT ITEM-NAME$
    [: STDIN-RUN-MISSING ;] STDIN-RUNNER! ;
 
 : RESET ( -- )
-   0 ITEM-N !
+   ITEM-VEC 0 VEC:RESIZE
    0 ITEM-RAN !
    0 CHOSEN? !
    0 GROUP-N !
