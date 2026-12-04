@@ -163,6 +163,8 @@ $61 constant DRIBBLE-BYTE               \ the body's filler, never the sentinel
 5000 constant STALL-MOST-MS             \ the bound on a stall the low-speed test ends
 $80000000 constant OVER-LONG            \ one past the C long ceiling CURL checks
 $4000001 constant HUGE-BODY-U           \ one past 64 MiB: a request body has no fixed cap
+$200000 constant WAIT-BODY-U            \ 2 MiB: past 1 MiB libcurl asks for 100-continue
+500 constant WAIT-LIMIT-MS              \ under libcurl's 1 s wait for that 100
 $4001000 constant HUGE-U                \ a page past 64 MiB: a reply has no fixed cap
 251 constant HUGE-PERIOD                \ a prime period, so a shifted copy cannot match
 
@@ -1638,23 +1640,37 @@ HB-TARGET-WINDOWS? [if]
 
 
 \ BODY! copies the body, so its source is released before the transfer runs.
-\ "Expect:" drops libcurl's 100-continue wait: the server reads at once.
-: TEST-HUGE-POST ( -- )
-   HUGE-BODY-U MEM:BYTES-ALLOC-LEN MEM:ALLOC-BYTES drop {: bytes :}
-   PATH-COUNT$ GET-READY {: subject:CURL:handle :}
-   subject s" Expect:" CURL:HEADER+ EXPECT-OK
-   subject bytes HUGE-BODY-U >str CURL:BODY! EXPECT-OK
-   bytes HUGE-BODY-U MEM:BYTES-ALLOC-LEN MEM:RELEASE-BYTES
+: POST-COUNT ( CURL:handle n -- ) {: subject:CURL:handle len:n :}
+   len MEM:BYTES-ALLOC-LEN MEM:ALLOC-BYTES drop {: bytes :}
+   subject bytes len >str CURL:BODY! EXPECT-OK
+   bytes len MEM:BYTES-ALLOC-LEN MEM:RELEASE-BYTES
    subject BODY-CAP >LEN FETCH
-   subject CURL:CLEANUP
-   s" a request body past 64 MiB reaches the server whole" T-LABEL
+   subject CURL:CLEANUP ;
+
+
+: COUNT-ANSWERED ( n -- ) {: want:n :}
    LAST-KIND @ KIND-RESPONSE T=
    LAST-STATUS @ 200 T=
    BODY$ STR:>NUMBER?
    MATCH option
       some OF ENDOF
       none OF -1 ENDOF
-   ;MATCH HUGE-BODY-U T= ;
+   ;MATCH want T= ;
+
+
+: TEST-HUGE-POST ( -- )
+   PATH-COUNT$ GET-READY HUGE-BODY-U POST-COUNT
+   s" a request body past 64 MiB reaches the server whole" T-LABEL
+   HUGE-BODY-U COUNT-ANSWERED ;
+
+
+\ The test server never sends 100: a wait for it ends the transfer as 28.
+: TEST-NO-EXPECT-WAIT ( -- )
+   PATH-COUNT$ GET-READY {: subject:CURL:handle :}
+   subject WAIT-LIMIT-MS >MS CURL:TIMEOUT! EXPECT-OK
+   subject WAIT-BODY-U POST-COUNT
+   s" a body past 1 MiB goes out at once, with no 100-continue wait" T-LABEL
+   WAIT-BODY-U COUNT-ANSWERED ;
 
 
 : TEST-METHOD ( -- )
@@ -4199,7 +4215,7 @@ TIGHT-FILL
    SERVER-BAD @ 0 T=
    SERVER-ERRNO @ 0 T=
    SERVER-HITS atomic@
-   148 MANY-N MANY-ROUNDS * + CEILING-HITS @ + T= ;
+   149 MANY-N MANY-ROUNDS * + CEILING-HITS @ + T= ;
 
 
 : NET-TESTS? ( -- bool )
@@ -4375,6 +4391,7 @@ public
    TEST-CODED
    TEST-POST
    TEST-HUGE-POST
+   TEST-NO-EXPECT-WAIT
    TEST-BORROWED-POST
    TEST-METHOD
    TEST-REDIRECT-VERBS

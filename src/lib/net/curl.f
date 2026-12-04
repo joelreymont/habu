@@ -187,6 +187,7 @@ OPT-LONG 80 + constant OPT-HTTPGET        \ CURLOPT_HTTPGET
 OPT-LONG 99 + constant OPT-NO-SIGNAL      \ CURLOPT_NOSIGNAL
 OPT-LONG 155 + constant OPT-TIMEOUT-MS    \ CURLOPT_TIMEOUT_MS
 OPT-LONG 156 + constant OPT-CONNECT-MS    \ CURLOPT_CONNECTTIMEOUT_MS
+OPT-LONG 227 + constant OPT-EXPECT-100-MS \ CURLOPT_EXPECT_100_TIMEOUT_MS
 OPT-LONG 181 + constant OPT-PROTOCOLS     \ CURLOPT_PROTOCOLS
 OPT-LONG 182 + constant OPT-REDIR-PROTO   \ CURLOPT_REDIR_PROTOCOLS
 OPT-LONG 213 + constant OPT-KEEPALIVE     \ CURLOPT_TCP_KEEPALIVE
@@ -359,6 +360,13 @@ CAST: >BYTES ( n -- ^u8 )
 : OK-THEN ( n [ -- n ] -- n )
    swap dup CURLE-OK <> if nip exit then
    drop execute ;
+
+
+\ A zero 100-continue wait sends a body past 1 MiB at once; libcurl still
+\ stops sending it if the server first answers a status of 300 or more.
+: BODY-LEN! ( handle n -- n ) {: subject:handle len:n :}
+   subject OPT-BODY-SIZE len SET-NUM-RAW
+   [: subject OPT-EXPECT-100-MS 0 SET-NUM-RAW ;] OK-THEN ;
 
 
 : LOOPBACK-LIST ( -- str ) s" 127.0.0.0/8,::1,localhost" ;
@@ -771,7 +779,7 @@ public
 \ declared length is set first because the copy reads that length.
 : BODY! ( handle str -- status ) {: subject:handle bytes:str :}
    bytes STR:LEN 0 AT-LEAST
-   subject OPT-BODY-SIZE bytes STR:LEN SET-NUM-RAW dup CURLE-OK <> if CODE>STATUS exit then drop
+   subject bytes STR:LEN BODY-LEN! dup CURLE-OK <> if CODE>STATUS exit then drop
    subject HANDLE-CELL OPT-COPY-BODY bytes STR:DATA SETOPT-SPAN CODE>STATUS ;
 
 
@@ -779,7 +787,7 @@ public
 \ bytes, so none changes or frees them in flight, not even a task's cleanup.
 : BORROW-BODY! ( handle str -- status ) {: subject:handle bytes:str :}
    bytes STR:LEN 0 AT-LEAST
-   subject OPT-BODY-SIZE bytes STR:LEN SET-NUM-RAW dup CURLE-OK <> if CODE>STATUS exit then drop
+   subject bytes STR:LEN BODY-LEN! dup CURLE-OK <> if CODE>STATUS exit then drop
    subject HANDLE-CELL OPT-BODY bytes STR:DATA SETOPT-SPAN CODE>STATUS ;
 
 
