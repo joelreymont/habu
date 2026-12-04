@@ -34,6 +34,7 @@ public
 \ The SOL_SOCKET option a listener sets to 1 before BIND: SO_REUSEADDR,
 \ which lets it rebind a port another socket left in TIME_WAIT.
 : LISTEN-OPTION ( -- n ) HB-TARGET-LINUX? if 2 else 4 then ;
+: SO-SNDBUF ( -- n ) HB-TARGET-LINUX? if 7 else $1001 then ;
 : SO-RCVBUF ( -- n ) HB-TARGET-LINUX? if 8 else $1002 then ;
 : FIONREAD ( -- n ) HB-TARGET-LINUX? if $541B else $4004667F then ;   \ bytes received and not yet read.
 $5411 constant SIOCOUTQ            \ Linux: bytes written and not yet acknowledged.

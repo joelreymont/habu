@@ -138,10 +138,6 @@ TYPED-VARIABLE SERVER-CFG HTTP:config
 CAST: BLEN>N ( NUM:byte-len -- n )
 CAST: SOCK>N ( WS:socket -- n )
 
-: SO-SNDBUF ( -- n )
-   HB-TARGET-LINUX? if 7 exit then
-   HB-TARGET-MACOS? HB-TARGET-WINDOWS? or if $1001 exit then
-   E-PLATFORM throw ;
 \ OS-SOCKET:ERRNO numbers a Winsock error as Linux's errno.
 : ERRNO-INPROGRESS ( -- n )
    HB-TARGET-LINUX? HB-TARGET-WINDOWS? or if 115 exit then
@@ -389,7 +385,7 @@ TASK:MIN-STACK TASK:TASK STOP-TASK \ runs WS:STOP while this task answers a clos
    ;MATCH {: conn:TCP4:connection :}
    conn TCP4:CONNECTION-FD FD>N OS-SOCKET:SO-RCVBUF PEER-RCVBUF SOCKET-OPT!
    0 <> if conn TCP4:CLOSE DROP-STATUS E-DIAL throw then
-   WS-TEST:LISTEN-FD FD>N SO-SNDBUF SERVER-SNDBUF SOCKET-OPT!
+   WS-TEST:LISTEN-FD FD>N OS-SOCKET:SO-SNDBUF SERVER-SNDBUF SOCKET-OPT!
    0 <> if conn TCP4:CLOSE DROP-STATUS E-DIAL throw then
    PEER-SA!
    conn CONNECTED? 0= if conn TCP4:CLOSE DROP-STATUS E-DIAL throw then
