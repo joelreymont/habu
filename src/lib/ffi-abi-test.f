@@ -10,6 +10,7 @@ require src/lib/fs.f
 require src/lib/fs-mutate.f
 require src/lib/process.f
 require src/lib/process-argv.f
+require src/lib/process-env.f
 require src/lib/engine-candidate.f
 require src/lib/test/ending.f
 
@@ -24,10 +25,17 @@ package SHADOW
 variable SEEN
 : and ( n n -- n ) + ;
 : drop ( n -- ) SEEN ! ;
-HB-TARGET-WINDOWS? [if] LIBRARY ucrtbase.dll [then]
-HB-TARGET-WINDOWS? 0= [if] PROCESS-SYMBOLS [then]
+\ A C long is 32 bits on Windows.
+HB-TARGET-WINDOWS? [if]
+LIBRARY ucrtbase.dll
+FUNCTION: LOW labs ( i32 -- u32 ) ;FUNCTION
+FUNCTION: GONE labs ( i32 -- ) ;FUNCTION
+[then]
+HB-TARGET-WINDOWS? 0= [if]
+PROCESS-SYMBOLS
 FUNCTION: LOW labs ( n -- u32 ) ;FUNCTION
 FUNCTION: GONE labs ( n -- ) ;FUNCTION
+[then]
 public
 : GO ( -- n ) -6 GONE SEEN @ -5 LOW + ;
 ;package
@@ -38,10 +46,16 @@ public
 
 \ C writes through a staged cell: strtol stores its end pointer in argument 1,
 \ an eight-byte output.
-HB-TARGET-WINDOWS? [if] LIBRARY ucrtbase.dll [then]
-HB-TARGET-WINDOWS? 0= [if] PROCESS-SYMBOLS [then]
+HB-TARGET-WINDOWS? [if]
+LIBRARY ucrtbase.dll
+FUNCTION: FFI-T-STRTOL strtol ( ^u8 ^u8 i32 -- i32 ) ;FUNCTION
+FUNCTION: FFI-T-LABS labs ( i32 -- i32 ) ;FUNCTION
+[then]
+HB-TARGET-WINDOWS? 0= [if]
+PROCESS-SYMBOLS
 FUNCTION: FFI-T-STRTOL strtol ( ^u8 ^u8 n -- n ) ;FUNCTION
 FUNCTION: FFI-T-LABS labs ( n -- n ) ;FUNCTION
+[then]
 
 : FFI-T-OUT-PARAM ( -- )
    s\" 42x\z" STR:DATA {: num:^ :}
@@ -112,6 +126,10 @@ FUNCTION: FFI-T-LABS labs ( n -- n ) ;FUNCTION
    HB-TARGET-MACOS? if
       s" = help: name it with VERSIONED-LIBRARY, which spells it for macos" exit
    then
+   HB-TARGET-WINDOWS? if
+      s" = help: name it with VERSIONED-LIBRARY, which spells it for windows, or by the DLL's file name"
+      exit
+   then
    s" = help: name it with VERSIONED-LIBRARY, which spells it for linux" ;
 
 : FFI-T-FOREIGN ( -- )
@@ -150,13 +168,15 @@ create FFI-T-NONE 1 allot
    FFI-T-SRC dir s" bad.f" FFI-T-SRC FS:JOIN-PATH >str {: src:str :}
    FFI-T-BIN dir s" bad" FFI-T-BIN FS:JOIN-PATH >str {: bin:str :}
    src FFI-T-CROSS-SRC$ FS:WRITE-ALL
-   PROC-ARGV-RESET
+   \ The build makes its directory under TMPDIR, which a Windows child with
+   \ no environment lacks.
+   PROC-ARGV-ENV-RESET  PROC-ENV-INHERIT-MISSING
    s" --load" PROC-ARGV+  s" tools/hb-build.f" PROC-ARGV+  s" --" PROC-ARGV+
    s" --target" PROC-ARGV+  FFI-T-OTHER-TARGET$ PROC-ARGV+
    src PROC-ARGV+  s" -o" PROC-ARGV+  bin PROC-ARGV+
    ENGINE-CANDIDATE:PATH$  FFI-T-NONE 0 >str
    FFI-T-COUT FFI-T-CAP >LEN  FFI-T-CERR FFI-T-CAP >LEN  PROCESS:WAIT-FOREVER
-   RUN-ARGV-STDIN-CAPTURE-OUTCOME {: outu:len erru:len oc :}
+   RUN-ARGV-ENV-STDIN-CAPTURE-OUTCOME {: outu:len erru:len oc :}
    FFI-T-CERR erru LEN>N >str {: err:str :}
    src FFI-T-COUT outu LEN>N >str err oc 70 T-ENDING-EXITED=
    SB-RESET  s"  --> " SB-APPEND  src SB-APPEND  s" :3:29" SB-APPEND

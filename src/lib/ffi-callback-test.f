@@ -1,9 +1,9 @@
 \ ffi-callback-test.f - C calling back into checked Habu: qsort, bsearch,
-\ pthread_create and libffi's ffi_call are the C callers. Each case's facts,
-\ with every child's and the stripped image's exit status and streams, form a
-\ transcript written to build/ffi-callback-transcript.txt, read back and
-\ compared whole. A callback body that defines ends the process; that is a
-\ case of its own.
+\ pthread_create (CreateThread on Windows) and libffi's ffi_call are the C
+\ callers. Each case's facts, with every child's and the stripped image's exit
+\ status and streams, form a transcript written to
+\ build/ffi-callback-transcript.txt, read back and compared whole. A callback
+\ body that defines ends the process; that is a case of its own.
 \ Run: bin/hb --load src/lib/ffi-callback-test.f
 require src/lib/test/assert.f
 require src/lib/test/eval.f
@@ -107,7 +107,7 @@ CALLBACK: PAD-D ( -- ) ;CALLBACK
    s" == the main task" SAY
    BIND-SELF SORTS SORT-FACTS ;
 
-\ WHO is a comparator that keeps pthread_self. qsort of a two-cell row calls it
+\ WHO is a comparator that keeps SELF-THREAD. qsort of a two-cell row calls it
 \ once, so one value across a thousand sorts with a yield between them is the
 \ main task's callbacks holding to one thread. The cell is cleared first, so a
 \ sort that never called WHO reads 0.
@@ -541,14 +541,18 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
    s" released" CHILD-CASE
    s" grown-bind" CHILD-CASE ;
 
-\ Every comparison answers the declared fallback, so bsearch matches its first
-\ probe under UNSET's 0 and no row under UNSET-ONE's 1.
+\ Every comparison answers the declared fallback, so bsearch answers a row
+\ under UNSET's 0, whichever it probes first, and no row under UNSET-ONE's 1.
+: ROW? ( n -- bool ) {: hit:n :}
+   OUTER NULL-PTR - {: base:n :}
+   hit base >=  hit base ROW-N cells + < and
+   hit base - 1 cells mod 0= and ;
+
 : CASE-UNSET ( -- )
    s" == a body never stored" SAY
    UNSET TASK:SELF-CONTEXT ENTRY {: fn:n :}
-   OUTER BYTE-VIEW OUTER BYTE-VIEW ROW-N CELL fn BSEARCH
-   OUTER NULL-PTR - ROW-N 2 / cells + =
-      s" bsearch through it answers the fallback: its first probe matches" FACT
+   OUTER BYTE-VIEW OUTER BYTE-VIEW ROW-N CELL fn BSEARCH ROW?
+      s" bsearch through it answers the fallback: a row matches" FACT
    UNSET FAULT@ E-FFI-CALLBACK-STATE = s" and faults E-FFI-CALLBACK-STATE" FACT
    UNSET UNBIND
    OUTER BYTE-VIEW OUTER BYTE-VIEW ROW-N CELL UNSET-ONE TASK:SELF-CONTEXT ENTRY
@@ -648,7 +652,7 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
    s" == the main task" W
    WANT-SORTS
    s" == a body never stored" W
-   s" ok   bsearch through it answers the fallback: its first probe matches" W
+   s" ok   bsearch through it answers the fallback: a row matches" W
    s" ok   and faults E-FFI-CALLBACK-STATE" W
    s" ok   a fallback of 1 reaches C too: no row matches" W
    s" == the thread a callback runs on" W

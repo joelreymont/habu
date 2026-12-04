@@ -23,7 +23,7 @@ using FFI-CB
    THREAD-ROW BYTE-VIEW ROW-N CELL CMP-FN @ QSORT ;
 
 : STARTED ( n -- )
-   0 <> if s" ffi-callback-child: pthread_create failed" EXIT-STATUS:SYSTEM die then ;
+   0 <> if s" ffi-callback-child: the C thread did not start" EXIT-STATUS:SYSTEM die then ;
 
 : RAID-START ( [ -- ] -- ) {: body :}
    CMP TASK:SELF-CONTEXT ENTRY CMP-FN !

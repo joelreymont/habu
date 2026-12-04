@@ -45,11 +45,15 @@ create FFI-T-CSTR-SRC 119 c, 111 c, 114 c, 108 c, 100 c,                        
 variable FFI-T-LIB
 variable FFI-T-MATH
 
+: FFI-T-UCRT ( -- ^u8 ) s\" ucrtbase.dll\z" STR:DATA ;
+
 : FFI-T-LIB-PATH ( -- ^u8 )
    HB-TARGET-MACOS? if FFI-T-LIBSYSTEM exit then
+   HB-TARGET-WINDOWS? if FFI-T-UCRT exit then
    FFI-T-LIBC ;
 : FFI-T-MATH-PATH ( -- ^u8 )
    HB-TARGET-MACOS? if FFI-T-LIBSYSTEM exit then
+   HB-TARGET-WINDOWS? if FFI-T-UCRT exit then
    FFI-T-LIBM ;
 : FFI-T-OPEN ( -- n )  FFI-T-LIB-PATH FFI:NOW FFI:DLOPEN ;
 : FFI-T-SYM ( ^u8 -- n ) {: name:^ :}  FFI-T-LIB @ name FFI:DLSYM ;
@@ -67,21 +71,37 @@ HB-TARGET-WINDOWS? [if] LIBRARY ucrtbase.dll [then]
 HB-TARGET-WINDOWS? 0= [if] PROCESS-SYMBOLS [then]
 FUNCTION: FFI-T-STRLEN$ strlen ( ^u8 -- n ) ;FUNCTION
 FUNCTION: FFI-T-STRNCMP$ strncmp ( ^u8 ^u8 n -- i32 ) ;FUNCTION
+
+\ The process id, a DWORD from KERNEL32.dll on Windows. A declaration with no
+\ result drops the machine return cell, so FFI-T-VOID$ is stack-neutral for its
+\ caller.
+HB-TARGET-WINDOWS? [if]
+LIBRARY KERNEL32.dll
+FUNCTION: FFI-T-GETPID$ GetCurrentProcessId ( -- u32 ) ;FUNCTION
+FUNCTION: FFI-T-CTX-CALL GetCurrentProcessId ( n -- u32 ) ;FUNCTION
+FUNCTION: FFI-T-VOID$ GetCurrentProcessId ( -- ) ;FUNCTION
+LIBRARY ucrtbase.dll
+[then]
+HB-TARGET-WINDOWS? 0= [if]
 FUNCTION: FFI-T-GETPID$ getpid ( -- i32 ) ;FUNCTION
 FUNCTION: FFI-T-CTX-CALL getpid ( n -- i32 ) ;FUNCTION
+FUNCTION: FFI-T-VOID$ getpid ( -- ) ;FUNCTION
+[then]
 
 \ crc32 through the process: the engine does not link libz, so process-wide
 \ resolution finds it exactly when a libz open made its symbols global.
 FUNCTION: FFI-T-GLOBAL-PROBE crc32 ( n str -- n ) ;FUNCTION
 
-\ A declaration with no result drops the machine return cell, so the word is
-\ stack-neutral for its caller.
-FUNCTION: FFI-T-VOID$ getpid ( -- ) ;FUNCTION
-
-\ gcvt(double, int, char *) returns its output buffer. This real libc call
-\ exercises a pointer result beside floating, integer and pointer arguments.
+\ gcvt(double, int, char *) returns its output buffer, as Windows' _gcvt does.
+\ This real libc call exercises a pointer result beside floating, integer and
+\ pointer arguments.
 64 BUFFER: FFI-T-GCVT-BUF
+HB-TARGET-WINDOWS? [if]
+FUNCTION: FFI-T-GCVT _gcvt ( r n ^u8 -- ^u8 ) ;FUNCTION
+[then]
+HB-TARGET-WINDOWS? 0= [if]
 FUNCTION: FFI-T-GCVT gcvt ( r n ^u8 -- ^u8 ) ;FUNCTION
+[then]
 
 \ Resolution happens inside the call, after the arguments are staged: DLSYM
 \ marshals through its own buffer, so a symbol resolved for the first time here
@@ -91,16 +111,38 @@ FUNCTION: FFI-T-STRLEN-LATE strlen ( ^u8 -- n ) ;FUNCTION
 
 FUNCTION: FFI-T-MEMCPY memcpy ( ^u8 ^u8 n -- n ) ;FUNCTION
 
+FUNCTION: FFI-T-ATOI atoi ( ^u8 -- i32 ) ;FUNCTION
+
 \ A C int result fills only the low half of the return register, and the half
 \ above it is whatever the callee left there. close(-1) fails with -1 in every
 \ libc: `i32` must read it as -1, never $FFFFFFFF, and the same result read
 \ through `u32` must be $FFFFFFFF, never -1.
+HB-TARGET-WINDOWS? 0= [if]
 FUNCTION: FFI-T-CLOSE close ( n -- i32 ) ;FUNCTION
 FUNCTION: FFI-T-CLOSE-U32 close ( n -- u32 ) ;FUNCTION
 FUNCTION: FFI-T-LABS-I64 labs ( i64 -- i64 ) ;FUNCTION
 FUNCTION: FFI-T-LABS-CELL labs ( cell -- cell ) ;FUNCTION
 FUNCTION: FFI-T-LABS-ADDR labs ( addr -- addr ) ;FUNCTION
-FUNCTION: FFI-T-ATOI atoi ( ^u8 -- i32 ) ;FUNCTION
+
+: FFI-T-INT-RESULTS ( -- )
+   -1 FFI-T-CLOSE -1 T=
+   FFI:ERRNO 9 T=                                \ EBADF immediately after close(-1)
+   s" an unsigned int result is masked to its low half" T-LABEL
+   -1 FFI-T-CLOSE-U32 $FFFFFFFF T= ;
+
+: FFI-T-WHOLE-REGISTER ( -- )
+   s" i64, cell and addr pass a whole register" T-LABEL
+   $123456789 negate FFI-T-LABS-I64 $123456789 T=
+   $123456789 negate FFI-T-LABS-CELL $123456789 T=
+   $123456789 negate FFI-T-LABS-ADDR $123456789 T= ;
+[then]
+HB-TARGET-WINDOWS? [if]
+\ The C runtime's _close(-1) ends the process through its invalid-parameter
+\ handler.
+: FFI-T-INT-RESULTS ( -- ) ;
+\ long is 32 bits on Windows.
+: FFI-T-WHOLE-REGISTER ( -- ) ;
+[then]
 
 \ Nominal-input fixture proves ABI-cell identity does not erase a role: the
 \ conversion is visible at this call site and the checker keeps ffi-ctx apart
@@ -115,8 +157,14 @@ variable FFI-T-DEPTH-AFTER
 
 : FFI-T-DEPTH! ( ^n -- ) depth swap ! ;
 
+HB-TARGET-WINDOWS? [if] LIBRARY KERNEL32.dll [then]
 FFI-T-DEPTH-BEFORE FFI-T-DEPTH!
+HB-TARGET-WINDOWS? [if]
+FUNCTION: FFI-T-DEPTH-PROBE GetCurrentProcessId ( -- u32 ) ;FUNCTION
+[then]
+HB-TARGET-WINDOWS? 0= [if]
 FUNCTION: FFI-T-DEPTH-PROBE getpid ( -- i32 ) ;FUNCTION
+[then]
 FFI-T-DEPTH-AFTER FFI-T-DEPTH!
 
 \ Declarations the declarer rejects, each by one rule; evaluate-closed raises
@@ -180,8 +228,13 @@ variable FFI-T-SCOPE-AFTER
 \ The scoped selection above is the public section's, so this file's own scope
 \ states its selection again before the fixtures that follow declare in it.
 : FFI-T-RESELECT ( -- )
+   HB-TARGET-WINDOWS? if s" private LIBRARY msvcrt.dll" evaluate-closed exit then
    s" private PROCESS-SYMBOLS" evaluate-closed ;
 : FFI-T-SCOPED-LIBRARY ( -- )
+   HB-TARGET-WINDOWS? if
+      s" public LIBRARY KERNEL32.dll FUNCTION: FFI-T-XD GetCurrentProcessId ( -- n ) ;FUNCTION private"
+      evaluate-closed exit
+   then
    s" public PROCESS-SYMBOLS FUNCTION: FFI-T-XD getpid ( -- n ) ;FUNCTION private"
    evaluate-closed ;
 
@@ -223,9 +276,33 @@ create FFI-T-LONG-PATH PATH-CAP allot
 : FFI-T-SRC+ ( str -- )
    FFI-T-SRC CODEGEN:APPEND-STRING ;
 
+\ The system library, and its process-id function with that function's effect.
+: FFI-T-SYSTEM$ ( -- str )
+   HB-TARGET-MACOS? if s" /usr/lib/libSystem.B.dylib" exit then
+   HB-TARGET-WINDOWS? if s" KERNEL32.dll" exit then
+   s" libc.so.6" ;
+
+: FFI-T-PID-SIG$ ( -- str )
+   HB-TARGET-WINDOWS? if s" GetCurrentProcessId ( -- u32 )" exit then
+   s" getpid ( -- i32 )" ;
+
+\ A child's selection of the system library: on POSIX, the process's symbols.
+: FFI-T-SELECT-SYSTEM+ ( -- )
+   HB-TARGET-WINDOWS? if
+      s" LIBRARY " FFI-T-SRC+  FFI-T-SYSTEM$ FFI-T-SRC+  s\" \n" FFI-T-SRC+
+      exit
+   then
+   s\" PROCESS-SYMBOLS\n" FFI-T-SRC+ ;
+
+\ A child's row of the process-id function under the name it is given.
+: FFI-T-PID-ROW+ ( str -- )
+   s" FUNCTION: " FFI-T-SRC+  FFI-T-SRC+  s"  " FFI-T-SRC+
+   FFI-T-PID-SIG$ FFI-T-SRC+  s\"  ;FUNCTION\n" FFI-T-SRC+ ;
+
 : FFI-T-FILL-SRC+ ( -- )
-   s\" require src/lib/ffi-abi.f\nrequire src/lib/codegen.f\nPROCESS-SYMBOLS\n" FFI-T-SRC+
-   s\" FUNCTION: ZZ-BASE getpid ( -- i32 ) ;FUNCTION\n" FFI-T-SRC+
+   s\" require src/lib/ffi-abi.f\nrequire src/lib/codegen.f\n" FFI-T-SRC+
+   FFI-T-SELECT-SYSTEM+
+   s" ZZ-BASE" FFI-T-PID-ROW+
    s\" CODEGEN:BUFFER ZZ-DECL\n: ZZ-FILL ( -- ) 270 0 ?do\n" FFI-T-SRC+
    s\"    ZZ-DECL CODEGEN:RESET\n" FFI-T-SRC+
    s\"    s\" FUNCTION: ZZ-OVER habu-ffi-fill-\" ZZ-DECL CODEGEN:APPEND-STRING\n" FFI-T-SRC+
@@ -242,17 +319,17 @@ create FFI-T-LONG-PATH PATH-CAP allot
    s\"    id ZZ-PATH CODEGEN:APPEND-DECIMAL ZZ-PATH CODEGEN:CONTENTS ;\n" FFI-T-SRC+
    s\" : ZZ-LIBS ( -- ) 270 0 ?do i ZZ-PATH$ FFI:SELECT-LIBRARY loop ;\n" FFI-T-SRC+
    s\" ZZ-LIBS\n" FFI-T-SRC+
-   s\" : ZZ-SYSTEM$ ( -- str ) HB-TARGET-MACOS? if s\" /usr/lib/libSystem.B.dylib\" exit then\n" FFI-T-SRC+
-   s\"    s\" libc.so.6\" ;\n" FFI-T-SRC+
+   s\" : ZZ-SYSTEM$ ( -- str ) s\" " FFI-T-SRC+  FFI-T-SYSTEM$ FFI-T-SRC+
+   s\" \" ;\n" FFI-T-SRC+
    s\" ZZ-SYSTEM$ FFI:SELECT-LIBRARY\n" FFI-T-SRC+
-   s\" FUNCTION: ZZ-LATE getpid ( -- i32 ) ;FUNCTION\n" FFI-T-SRC+
+   s" ZZ-LATE" FFI-T-PID-ROW+
    s\" : ZZ-LIB-CHECK ( -- )\n" FFI-T-SRC+
    s\"    ZZ-LATE 0 <= if s\" late library call\" 1 die then ;\n" FFI-T-SRC+ ;
 
 : FFI-T-GROW-SRC$ ( -- str )
    FFI-T-SRC CODEGEN:RESET
    FFI-T-FILL-SRC+
-   s\" FUNCTION: ZZ-ALIAS getpid ( -- i32 ) ;FUNCTION\n" FFI-T-SRC+
+   s" ZZ-ALIAS" FFI-T-PID-ROW+
    FFI-T-LIBS-SRC+
    s\" : ZZ-CHECK ( -- )\n" FFI-T-SRC+
    s\"    ZZ-BASE 0 <= ZZ-ALIAS 0 <= or if s\" getpid rejected\" 1 die then\n" FFI-T-SRC+
@@ -289,21 +366,12 @@ create FFI-T-LONG-PATH PATH-CAP allot
    s\"    s\" FUNCTION: ZZ-MISSING habu-missing ( -- n ) ;FUNCTION\" evaluate-closed\n" FFI-T-SRC+
    s\"    s\" undefine ZZ-MISSING\" evaluate-closed\n" FFI-T-SRC+
    s\" loop ;\nSELECT-DISTINCT\n" FFI-T-SRC+
-   s" LIBRARY " FFI-T-SRC+
-   HB-TARGET-MACOS? if
-      s" /usr/lib/libSystem.B.dylib" FFI-T-SRC+
-   else
-      s" libc.so.6" FFI-T-SRC+
-   then
-   s\" \nFUNCTION: PID-A getpid ( -- i32 ) ;FUNCTION\n;package\n" FFI-T-SRC+
-   s\" package ZZ-LIB-B\n: SELECT-REPEATED ( -- ) 20 0 ?do s\" LIBRARY " FFI-T-SRC+
-   HB-TARGET-MACOS? if
-      s" /usr/lib/libSystem.B.dylib" FFI-T-SRC+
-   else
-      s" libc.so.6" FFI-T-SRC+
-   then
+   s" LIBRARY " FFI-T-SRC+  FFI-T-SYSTEM$ FFI-T-SRC+  s\" \n" FFI-T-SRC+
+   s" PID-A" FFI-T-PID-ROW+
+   s\" ;package\npackage ZZ-LIB-B\n: SELECT-REPEATED ( -- ) 20 0 ?do s\" LIBRARY " FFI-T-SRC+
+   FFI-T-SYSTEM$ FFI-T-SRC+
    s\" \" evaluate-closed loop ;\nSELECT-REPEATED\n" FFI-T-SRC+
-   s\" FUNCTION: PID-B getpid ( -- i32 ) ;FUNCTION\n" FFI-T-SRC+
+   s" PID-B" FFI-T-PID-ROW+
    s\" : RUN ( -- ) ZZ-LIB-A:PID-A 0 > PID-B 0 > and if s\" shared-library:ok\" type cr else s\" getpid rejected\" 1 die then ;\nRUN\n;package\n" FFI-T-SRC+
    FFI-T-SRC CODEGEN:CONTENTS ;
 
@@ -383,7 +451,9 @@ create FFI-T-LONG-PATH PATH-CAP allot
    s" = help: name the library that defines it with LIBRARY, or open it with FFI:PROCESS-WIDE"
    STR:CONTAINS? TTRUE ;
 
+\ Windows ships no libz.
 : FFI-T-GLOBAL ( -- )
+   HB-TARGET-WINDOWS? if exit then
    s" an FFI:NOW open finds the function through its own handle" T-LABEL
    FFI-T-GLOBAL-LIB$ FFI:NOW FFI:DLOPEN {: h:n :}
    h 0 T<>
@@ -408,20 +478,40 @@ create FFI-T-LONG-PATH PATH-CAP allot
 
 \ The libm rows ride the ABI call: sqrt a float argument and a float result,
 \ fma three float registers, scalbln a float register beside all 64 bits of the
-\ first integer register (d0-d2 and x0 on AAPCS64, xmm0-xmm2 and rdi on SysV).
-\ The library is chosen at load time because the two targets keep it in
-\ different files, which is what the runtime-string form of LIBRARY is for.
+\ first integer register (d0-d2 and x0 on AAPCS64, xmm0-xmm2 and rdi on SysV;
+\ a Windows long is 32 bits). The library is chosen at load time because the
+\ targets keep it in different files, which is what the runtime-string form of
+\ LIBRARY is for.
 : FFI-T-SELECT-MATH ( -- )
    HB-TARGET-MACOS? if
       s" /usr/lib/libSystem.B.dylib"
+   else HB-TARGET-WINDOWS? if
+      s" ucrtbase.dll"
    else
       s" libm.so.6"
-   then FFI:SELECT-LIBRARY ;
+   then then FFI:SELECT-LIBRARY ;
 
 FFI-T-SELECT-MATH
 FUNCTION: FFI-T-SQRT-CALL sqrt ( r -- r ) ;FUNCTION
 FUNCTION: FFI-T-FMA-CALL fma ( r r r -- r ) ;FUNCTION
 FUNCTION: FFI-T-FMAF-CALL fmaf ( f32 f32 f32 -- f32 ) ;FUNCTION
+HB-TARGET-WINDOWS? [if]
+FUNCTION: FFI-T-SCALBLN-CALL scalbln ( r i32 -- r ) ;FUNCTION
+\ ucrtbase.dll exports no snprintf; msvcrt.dll's _snprintf is the C one.
+LIBRARY msvcrt.dll
+FUNCTION: FFI-T-PRINTF _snprintf ( ^u8 n ^u8 n r ^u8 -- i32 ) 3 VARIADIC ;FUNCTION
+FUNCTION: FFI-T-SNPRINT-SHORT _snprintf ( ^u8 n ^u8 n -- i32 ) 3 VARIADIC ;FUNCTION
+FUNCTION: FFI-T-SNPRINT-LONG _snprintf ( ^u8 n ^u8 n n n n n n n -- i32 )
+   3 VARIADIC
+;FUNCTION
+FUNCTION: FFI-T-PRINTF-INTS _snprintf ( ^u8 n ^u8 n n n n n n n n -- i32 )
+   3 VARIADIC
+;FUNCTION
+FUNCTION: FFI-T-PRINTF-MIXED _snprintf ( ^u8 n ^u8 n n n n r n -- i32 )
+   3 VARIADIC
+;FUNCTION
+[then]
+HB-TARGET-WINDOWS? 0= [if]
 FUNCTION: FFI-T-SCALBLN-CALL scalbln ( r n -- r ) ;FUNCTION
 PROCESS-SYMBOLS
 
@@ -445,10 +535,12 @@ FUNCTION: FFI-T-PRINTF-COUNT snprintf ( ^u8 n ^u8 n n n ^u8 -- i32 )
    3 VARIADIC
 ;FUNCTION
 FUNCTION: FFI-T-MPROTECT mprotect ( ^u8 n n -- i32 ) ;FUNCTION
+[then]
 1 constant FFI-T-PROT-READ
 64 BUFFER: FFI-T-PRINT-BUF
 4 BUFFER: FFI-T-COUNT
 
+HB-TARGET-WINDOWS? 0= [if]
 \ macOS's printf aborts on a %n whose format lies in writable memory, and a
 \ literal's bytes live in DATA (src/habu/intern.f), so the %n format
 \ is copied into a fresh mapping and the page holding it made read-only for
@@ -461,6 +553,16 @@ FUNCTION: FFI-T-MPROTECT mprotect ( ^u8 n n -- i32 ) ;FUNCTION
    FFI-T-PRINT-BUF 64 fmt 11 22 33 FFI-T-COUNT FFI-T-PRINTF-COUNT
    fmt fmtu MEM:RELEASE-BYTES ;
 
+: FFI-T-PERCENT-N ( -- )
+   0 FFI-T-COUNT LE:U32!
+   FFI-T-PRINTF-COUNTED
+   FFI-T-PRINT-BUF swap >str s" 11 22 33" T$=
+   FFI-T-COUNT LE:U32@ 8 T= ;
+[then]
+HB-TARGET-WINDOWS? [if]
+\ The Windows C runtimes reject %n: _snprintf answers -1 and writes no count.
+: FFI-T-PERCENT-N ( -- ) ;
+[then]
 
 : FFI-T-VARARGS ( -- )
    FFI-T-PRINT-BUF 64 s\" %ld %.1f %s\z" STR:DATA
@@ -472,10 +574,7 @@ FUNCTION: FFI-T-MPROTECT mprotect ( ^u8 n n -- i32 ) ;FUNCTION
    FFI-T-PRINT-BUF 64 s\" %ld %ld %ld %ld %.1f %ld\z" STR:DATA
       11 22 33 44 5.5 66 FFI-T-PRINTF-MIXED
    FFI-T-PRINT-BUF swap >str s" 11 22 33 44 5.5 66" T$=
-   0 FFI-T-COUNT LE:U32!
-   FFI-T-PRINTF-COUNTED
-   FFI-T-PRINT-BUF swap >str s" 11 22 33" T$=
-   FFI-T-COUNT LE:U32@ 8 T= ;
+   FFI-T-PERCENT-N ;
 
 \ snprintf's ninth double goes on the stack on every target.
 : FFI-T-F9-FORMAT ( -- ^u8 )
@@ -483,8 +582,11 @@ FUNCTION: FFI-T-MPROTECT mprotect ( ^u8 n n -- i32 ) ;FUNCTION
 : FFI-T-F9-WANT ( -- str )
    s" 1 2 3 4 5 6 7 8 9" ;
 : FFI-T-FLOAT-SPILL ( -- )
-   s" FUNCTION: FFI-T-PRINTF-F9 snprintf ( ^u8 n ^u8 r r r r r r r r r -- i32 ) 3 VARIADIC ;FUNCTION"
-      evaluate-closed
+   FFI-T-SRC CODEGEN:RESET
+   s" FUNCTION: FFI-T-PRINTF-F9 " FFI-T-SRC+
+   HB-TARGET-WINDOWS? if s" _snprintf" else s" snprintf" then FFI-T-SRC+
+   s"  ( ^u8 n ^u8 r r r r r r r r r -- i32 ) 3 VARIADIC ;FUNCTION" FFI-T-SRC+
+   FFI-T-SRC CODEGEN:CONTENTS evaluate-closed
    FFI-T-SRC CODEGEN:RESET
    s" : FFI-T-F9-CHECK ( -- ) FFI-T-PRINT-BUF 64 FFI-T-F9-FORMAT"
       FFI-T-SRC+
@@ -505,10 +607,11 @@ FUNCTION: FFI-T-MPROTECT mprotect ( ^u8 n n -- i32 ) ;FUNCTION
 
 \ A library selected by base name and soname version: libz.so.1 here and
 \ libz.1.dylib on macOS both exist, so the symbol resolves through the rendered
-\ selection at the first call on either target.
+\ selection at the first call on either target. Windows ships no libz.
 VERSIONED-LIBRARY z 1
 FUNCTION: FFI-T-VERSIONED-CRC crc32 ( n str -- n ) ;FUNCTION
-PROCESS-SYMBOLS
+HB-TARGET-WINDOWS? [if] LIBRARY msvcrt.dll [then]
+HB-TARGET-WINDOWS? 0= [if] PROCESS-SYMBOLS [then]
 
 : FFI-T-VERSIONED-CALL ( -- )
    0 s" a" FFI-T-VERSIONED-CRC $E8B7BE43 T= ;
@@ -517,17 +620,28 @@ PROCESS-SYMBOLS
 \ served by the second version written.
 VERSIONED-LIBRARY z 10000,1
 FUNCTION: FFI-T-LISTED-CRC crc32 ( n str -- n ) ;FUNCTION
-PROCESS-SYMBOLS
+HB-TARGET-WINDOWS? [if] LIBRARY msvcrt.dll [then]
+HB-TARGET-WINDOWS? 0= [if] PROCESS-SYMBOLS [then]
 
 : FFI-T-LISTED-CALL ( -- )
    0 s" a" FFI-T-LISTED-CRC $E8B7BE43 T= ;
 
+\ Windows ships no libz.
+: FFI-T-VERSIONS ( -- )
+   HB-TARGET-WINDOWS? if exit then
+   s" a version list opens the first version present, in the order written" T-LABEL
+   FFI-T-LISTED-CALL
+   s" a declaration through the versioned form resolves its symbol" T-LABEL
+   FFI-T-VERSIONED-CALL ;
+
 : FFI-T-NO-SUCH2-NAME$ ( -- str )
    HB-TARGET-MACOS? if s" libhabu-no-such.2.dylib" exit then
+   HB-TARGET-WINDOWS? if s" libhabu-no-such-2.dll" exit then
    s" libhabu-no-such.so.2" ;
 
 : FFI-T-NO-SUCH1-NAME$ ( -- str )
    HB-TARGET-MACOS? if s" libhabu-no-such.1.dylib" exit then
+   HB-TARGET-WINDOWS? if s" libhabu-no-such-1.dll" exit then
    s" libhabu-no-such.so.1" ;
 
 : FFI-T-Z1-NAME$ ( -- str )
@@ -551,7 +665,9 @@ create FFI-T-LONG FFI-T-LONG-U allot
 \ Appends the library name version 1 of the 100-byte base renders.
 : FFI-T-LONG-NAME+ ( -- )
    s" lib" SB-APPEND  FFI-T-LONG$ SB-APPEND
-   HB-TARGET-MACOS? if s" .1.dylib" else s" .so.1" then SB-APPEND ;
+   HB-TARGET-MACOS? if s" .1.dylib"
+   else HB-TARGET-WINDOWS? if s" -1.dll" else s" .so.1" then then
+   SB-APPEND ;
 
 
 \ A path one byte longer than the table holds, whose bytes end at an
@@ -567,7 +683,9 @@ create FFI-T-LONG FFI-T-LONG-U allot
    HB-TARGET-MACOS? if s" libx.so.5" exit then s" libx.5.dylib" ;
 
 : FFI-T-TARGET$ ( -- str )
-   HB-TARGET-MACOS? if s" macos" exit then s" linux" ;
+   HB-TARGET-MACOS? if s" macos" exit then
+   HB-TARGET-WINDOWS? if s" windows" exit then
+   s" linux" ;
 
 : FFI-T-FOREIGN-SRC$ ( -- str )
    FFI-T-SRC CODEGEN:RESET
@@ -632,25 +750,30 @@ create FFI-T-LONG FFI-T-LONG-U allot
 
 : FFI-T-NO-LIB$ ( -- str )
    HB-TARGET-MACOS? if s" libhabu-no-such-library.dylib" exit then
+   HB-TARGET-WINDOWS? if s" libhabu-no-such-library.dll" exit then
    s" libhabu-no-such-library.so" ;
-
-: FFI-T-LIBC$ ( -- str )
-   HB-TARGET-MACOS? if s" /usr/lib/libSystem.B.dylib" exit then
-   s" libc.so.6" ;
 
 \ Missing symbols and a missing library fail at the first call, never at the
 \ declaration; the final uncaught error ends the load, so the case runs in a child.
+\ Windows has no process-wide symbols to miss one among.
 : FFI-T-NO-LIB-SRC$ ( -- str )
    FFI-T-SRC CODEGEN:RESET
-   s\" require src/lib/ffi-abi.f\nPROCESS-SYMBOLS\n" FFI-T-SRC+
-   s\" FUNCTION: ZZ-ABSENT habu-no-such-symbol ( -- n ) ;FUNCTION\nLIBRARY " FFI-T-SRC+
+   s\" require src/lib/ffi-abi.f\n" FFI-T-SRC+
+   HB-TARGET-WINDOWS? 0= if
+      s\" PROCESS-SYMBOLS\nFUNCTION: ZZ-ABSENT habu-no-such-symbol ( -- n ) ;FUNCTION\n"
+      FFI-T-SRC+
+   then
+   s" LIBRARY " FFI-T-SRC+
    FFI-T-NO-LIB$ FFI-T-SRC+
    s\" \nFUNCTION: ZZ-NO-LIB getpid ( -- n ) ;FUNCTION\nLIBRARY " FFI-T-SRC+
-   FFI-T-LIBC$ FFI-T-SRC+
+   FFI-T-SYSTEM$ FFI-T-SRC+
    s\" \nFUNCTION: ZZ-ABSENT-IN habu-no-such-symbol ( -- n ) ;FUNCTION\n" FFI-T-SRC+
    s" FUNCTION: " FFI-T-SRC+ FFI-T-LONG+ s"  " FFI-T-SRC+ FFI-T-LONG+
    s\"  ( -- n ) ;FUNCTION\n: ZZ-CALL ( -- )\n" FFI-T-SRC+
-   s\"    [: ZZ-ABSENT drop ;] catch E-FFI-DLSYM <> if s\" absent\" 1 die then\n" FFI-T-SRC+
+   HB-TARGET-WINDOWS? 0= if
+      s\"    [: ZZ-ABSENT drop ;] catch E-FFI-DLSYM <> if s\" absent\" 1 die then\n"
+      FFI-T-SRC+
+   then
    s" [: " FFI-T-SRC+ FFI-T-LONG+
    s\"  drop ;] catch E-FFI-DLSYM <> if s\" long\" 1 die then\n" FFI-T-SRC+
    s\"    [: ZZ-ABSENT-IN drop ;] catch E-FFI-DLSYM <> if s\" absent in\" 1 die then\n" FFI-T-SRC+
@@ -672,38 +795,47 @@ create FFI-T-LONG FFI-T-LONG-U allot
    erru FFI-T-ERR$
    s" = help: install the library, or name a path the loader finds"
    STR:COUNT-SUB 1 T=
-   s" a missing process symbol fails with its name" T-LABEL
-   erru FFI-T-ERR$
-   S\" error[E-FFI-DLSYM]: no C symbol 'habu-no-such-symbol' among the process's symbols\n"
-   STR:CONTAINS? TTRUE
-   erru FFI-T-ERR$
-   s" = help: name the library that defines it with LIBRARY, or open it with FFI:PROCESS-WIDE"
-   STR:CONTAINS? TTRUE
+   HB-TARGET-WINDOWS? 0= if
+      s" a missing process symbol fails with its name" T-LABEL
+      erru FFI-T-ERR$
+      S\" error[E-FFI-DLSYM]: no C symbol 'habu-no-such-symbol' among the process's symbols\n"
+      STR:CONTAINS? TTRUE
+      erru FFI-T-ERR$
+      s" = help: name the library that defines it with LIBRARY, or open it with FFI:PROCESS-WIDE"
+      STR:CONTAINS? TTRUE
+   then
    s" a missing library symbol fails with its name and the library's path" T-LABEL
    SB-RESET
    s" error[E-FFI-DLSYM]: no C symbol 'habu-no-such-symbol' in '" SB-APPEND
-   FFI-T-LIBC$ SB-APPEND S\" '\n" SB-APPEND
+   FFI-T-SYSTEM$ SB-APPEND S\" '\n" SB-APPEND
    erru FFI-T-ERR$ SB$ STR:CONTAINS? TTRUE
    erru FFI-T-ERR$
    s" = help: check the symbol's spelling against the library's exports"
    STR:CONTAINS? TTRUE
    s" a 100-byte name and symbol reach the call whole" T-LABEL
    SB-RESET s" error[E-FFI-DLSYM]: no C symbol '" SB-APPEND FFI-T-LONG$ SB-APPEND
-   s" ' in '" SB-APPEND FFI-T-LIBC$ SB-APPEND S\" '\n" SB-APPEND
+   s" ' in '" SB-APPEND FFI-T-SYSTEM$ SB-APPEND S\" '\n" SB-APPEND
    erru FFI-T-ERR$ SB$ STR:CONTAINS? TTRUE ;
 
 \ No version of the list exists, so the first call reports every name and a
 \ second call nothing; the final uncaught error ends the load, so it runs in a child.
-\ A symbol missing from a list whose second version opens names that version.
+\ A symbol missing from a list whose second version opens names that version;
+\ Windows ships no libz to open.
 : FFI-T-NO-VERSION-SRC$ ( -- str )
    FFI-T-SRC CODEGEN:RESET
-   s\" require src/lib/ffi-abi.f\nVERSIONED-LIBRARY z 9999,1\n" FFI-T-SRC+
-   s\" FUNCTION: ZZ-LISTED-ABSENT habu-no-such-symbol ( -- n ) ;FUNCTION\n" FFI-T-SRC+
+   s\" require src/lib/ffi-abi.f\n" FFI-T-SRC+
+   HB-TARGET-WINDOWS? 0= if
+      s\" VERSIONED-LIBRARY z 9999,1\n" FFI-T-SRC+
+      s\" FUNCTION: ZZ-LISTED-ABSENT habu-no-such-symbol ( -- n ) ;FUNCTION\n" FFI-T-SRC+
+   then
    s\" VERSIONED-LIBRARY habu-no-such 2,1\n" FFI-T-SRC+
    s\" FUNCTION: ZZ-NO-VERSION getpid ( -- n ) ;FUNCTION\n" FFI-T-SRC+
    s" VERSIONED-LIBRARY " FFI-T-SRC+ FFI-T-LONG+
    s\"  1\nFUNCTION: ZZ-LONG-BASE getpid ( -- n ) ;FUNCTION\n: ZZ-CALL ( -- )\n" FFI-T-SRC+
-   s\"    [: ZZ-LISTED-ABSENT drop ;] catch E-FFI-DLSYM <> if s\" listed absent\" 1 die then\n" FFI-T-SRC+
+   HB-TARGET-WINDOWS? 0= if
+      s\"    [: ZZ-LISTED-ABSENT drop ;] catch E-FFI-DLSYM <> if s\" listed absent\" 1 die then\n"
+      FFI-T-SRC+
+   then
    s\"    [: ZZ-LONG-BASE drop ;] catch E-FFI-DLOPEN <> if s\" long base\" 1 die then\n" FFI-T-SRC+
    s\"    [: ZZ-NO-VERSION drop ;] catch E-FFI-DLOPEN <> if s\" no version\" 1 die then\n" FFI-T-SRC+
    s\"    ZZ-NO-VERSION drop ;\nZZ-CALL\n" FFI-T-SRC+
@@ -719,7 +851,8 @@ create FFI-T-LONG FFI-T-LONG-U allot
 
 \ The longest base whose name at version 1 fits a path.
 : FFI-T-BASE-MAX ( -- n )
-   PATH-CAP  HB-TARGET-MACOS? if s" lib.1.dylib" else s" lib.so.1" then
+   PATH-CAP  HB-TARGET-MACOS? if s" lib.1.dylib"
+   else HB-TARGET-WINDOWS? if s" lib-1.dll" else s" lib.so.1" then then
    STR:LEN - ;
 
 : FFI-T-HUGE-BASE ( -- )
@@ -756,6 +889,18 @@ create FFI-T-LONG FFI-T-LONG-U allot
    SB-RESET s" = found: " SB-APPEND PATH-CAP 1+ FMT:SB-INT s"  bytes" SB-APPEND
    erru FFI-T-ERR$ SB$ STR:COUNT-SUB 1 T= ;
 
+\ Windows ships no libz, whose list this needs a version of to open.
+: FFI-T-NO-VERSION-OPENED ( len -- ) {: erru:len :}
+   HB-TARGET-WINDOWS? if exit then
+   s" a missing symbol names the version that opened, never one that did not" T-LABEL
+   FFI-T-Z1-NAME$ {: z1:str :}
+   FFI-T-Z9999-NAME$ {: z9:str :}
+   SB-RESET
+   s" error[E-FFI-DLSYM]: no C symbol 'habu-no-such-symbol' in '" SB-APPEND
+   z1 SB-APPEND S\" '\n" SB-APPEND
+   erru FFI-T-ERR$ SB$ STR:CONTAINS? TTRUE
+   erru FFI-T-ERR$ z9 STR:CONTAINS? TFALSE ;
+
 : FFI-T-NO-VERSION ( -- )
    s" a version list with none present names each version in order, once" T-LABEL
    FFI-T-NO-VERSION-SRC$ EXIT-STATUS:UNCAUGHT FFI-T-RUN-EXITS
@@ -774,14 +919,7 @@ create FFI-T-LONG FFI-T-LONG-U allot
    erru FFI-T-ERR$ SB$ STR:COUNT-SUB 1 T=
    SB-RESET s" tried '" SB-APPEND b SB-APPEND
    erru FFI-T-ERR$ SB$ STR:COUNT-SUB 1 T=
-   s" a missing symbol names the version that opened, never one that did not" T-LABEL
-   FFI-T-Z1-NAME$ {: z1:str :}
-   FFI-T-Z9999-NAME$ {: z9:str :}
-   SB-RESET
-   s" error[E-FFI-DLSYM]: no C symbol 'habu-no-such-symbol' in '" SB-APPEND
-   z1 SB-APPEND S\" '\n" SB-APPEND
-   erru FFI-T-ERR$ SB$ STR:CONTAINS? TTRUE
-   erru FFI-T-ERR$ z9 STR:CONTAINS? TFALSE
+   erru FFI-T-NO-VERSION-OPENED
    s" a 100-byte base name reaches the loader whole" T-LABEL
    SB-RESET s" error[E-FFI-DLOPEN]: cannot open library '" SB-APPEND
    FFI-T-LONG-NAME+ s\" '\n  = note: tried '" SB-APPEND
@@ -807,14 +945,8 @@ create FFI-T-LONG FFI-T-LONG-U allot
    s\" 0\z" STR:DATA FFI-T-ATOI 0 T=
    s\" 2147483647\z" STR:DATA FFI-T-ATOI 2147483647 T=
    s\" -2147483648\z" STR:DATA FFI-T-ATOI -2147483648 T=
-   -1 FFI-T-CLOSE -1 T=
-   FFI:ERRNO 9 T=                                \ EBADF immediately after close(-1)
-   s" an unsigned int result is masked to its low half" T-LABEL
-   -1 FFI-T-CLOSE-U32 $FFFFFFFF T=
-   s" i64, cell and addr pass a whole register" T-LABEL
-   $123456789 negate FFI-T-LABS-I64 $123456789 T=
-   $123456789 negate FFI-T-LABS-CELL $123456789 T=
-   $123456789 negate FFI-T-LABS-ADDR $123456789 T=
+   FFI-T-INT-RESULTS
+   FFI-T-WHOLE-REGISTER
 
    FFI-T-GETPID$ 0 T<>
    FFI-T-VOID$  FFI-T-GETPID$ 0 T<>               \ void-return wrapper is stack-neutral
@@ -934,10 +1066,7 @@ create FFI-T-LONG FFI-T-LONG-U allot
    [: s\" a\zb" FFI-T-CSTR-DST FFI:CSTR drop ;] E-FFI-NUL TTHROWSQ
    FFI-T-CSTR-DST SPAN:$ STR:DATA c@ 0 T=                  \ a rejected copy wrote nothing
    [: s\" lib\zz" FFI:SELECT-LIBRARY ;] E-FFI-NUL TTHROWSQ
-   s" a version list opens the first version present, in the order written" T-LABEL
-   FFI-T-LISTED-CALL
-   s" a declaration through the versioned form resolves its symbol" T-LABEL
-   FFI-T-VERSIONED-CALL
+   FFI-T-VERSIONS
    FFI-T-VARARGS
    FFI-T-VARARG-KEY
    FFI-T-FLOAT-SPILL

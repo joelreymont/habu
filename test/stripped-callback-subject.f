@@ -13,7 +13,8 @@ private
 
 8 constant ROW-N
 
-PROCESS-SYMBOLS
+HB-TARGET-WINDOWS? [if] LIBRARY ucrtbase.dll [then]
+HB-TARGET-WINDOWS? 0= [if] PROCESS-SYMBOLS [then]
 
 FUNCTION: QSORT qsort ( ^u8 n n n -- )
 ;FUNCTION

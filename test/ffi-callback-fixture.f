@@ -1,8 +1,8 @@
 \ ffi-callback-fixture.f - what src/lib/ffi-callback-test.f and the child it
-\ spawns (test/ffi-callback-child.f) share: libc's qsort, bsearch and pthread
-\ entry points, the callbacks C is handed, the cells their bodies report
-\ through, and the words that pad the slot tables to their edge. Each file
-\ reopens package FFI-CB-TEST.
+\ spawns (test/ffi-callback-child.f) share: libc's qsort and bsearch, the
+\ thread entry points (pthread, or KERNEL32.dll's on Windows), the callbacks C
+\ is handed, the cells their bodies report through, and the words that pad the
+\ slot tables to their edge. Each file reopens package FFI-CB-TEST.
 require src/lib/error.f
 require src/lib/string.f
 require src/lib/ffi-abi.f
@@ -28,9 +28,16 @@ FUNCTION: QSORT qsort ( ^u8 n n n -- ) ;FUNCTION
 \ The matched element's address as a number, 0 for none.
 FUNCTION: BSEARCH bsearch ( ^u8 ^u8 n n n -- n ) ;FUNCTION
 
-FUNCTION: PTHREAD-CREATE pthread_create ( ^u8 n n n -- i32 ) ;FUNCTION
-
-FUNCTION: PTHREAD-SELF pthread_self ( -- n ) ;FUNCTION
+HB-TARGET-WINDOWS? [if]
+LIBRARY KERNEL32.dll
+\ CreateThread: attributes, stack size, start, argument, flags, the id's cell.
+FUNCTION: THREAD-CREATE CreateThread ( n n n n n ^u8 -- n ) ;FUNCTION
+FUNCTION: SELF-THREAD GetCurrentThreadId ( -- u32 ) ;FUNCTION
+[then]
+HB-TARGET-WINDOWS? 0= [if]
+FUNCTION: THREAD-CREATE pthread_create ( ^u8 n n n -- i32 ) ;FUNCTION
+FUNCTION: SELF-THREAD pthread_self ( -- n ) ;FUNCTION
+[then]
 
 create OUTER ROW-N cells allot        \ the row the calling task sorts
 create INNER ROW-N cells allot        \ the row a comparator sorts, nested
@@ -49,8 +56,8 @@ variable BOOM-ON
 variable UNBIND-CODE                  \ what UNBIND threw inside the comparator
 variable INSIDE                       \ 1 once a body is parked
 variable GATE                         \ the release a parked body waits for
-variable THREAD                       \ pthread_t
-variable WHO-THREAD                   \ pthread_self where WHO last ran
+variable THREAD                       \ pthread_t, or the Windows thread id
+variable WHO-THREAD                   \ SELF-THREAD where WHO last ran
 variable CMP-CALLER-FN
 variable CALLER-WANT                  \ sorters a first comparison waits for
 variable CALLER-INSIDE                \ sorters that reached CMP-CALLER
@@ -148,7 +155,7 @@ CALLBACK: CMP-CALLER ( ^u8 ^u8 -- i32 ) 0 FALLBACK ;CALLBACK
 
 \ A comparator that keeps the thread it runs on.
 : WHO-IMPL ( ^u8 ^u8 -- n ) {: a b :}
-   PTHREAD-SELF WHO-THREAD !
+   SELF-THREAD WHO-THREAD !
    a b ROW-ORDER ;
 
 
@@ -268,9 +275,17 @@ CALLBACK: CMP-CALLER ( ^u8 ^u8 -- i32 ) 0 FALLBACK ;CALLBACK
    SORT-UNBIND $10 MASK-BIT or ;
 
 \ ---- a thread C starts --------------------------------------------------------
-\ pthread_create's own answer: 0, or its errno.
+\ pthread_create's own answer: 0, or its errno; on Windows 0, or the Win32
+\ error CreateThread left.
+HB-TARGET-WINDOWS? [if]
 : THREAD-START ( n n -- n ) {: fn:n arg:n :}
-   THREAD BYTE-VIEW 0 fn arg PTHREAD-CREATE ;
+   0 0 fn arg 0 THREAD BYTE-VIEW THREAD-CREATE 0<> if 0 exit then
+   FFI:ERRNO ;
+[then]
+HB-TARGET-WINDOWS? 0= [if]
+: THREAD-START ( n n -- n ) {: fn:n arg:n :}
+   THREAD BYTE-VIEW 0 fn arg THREAD-CREATE ;
+[then]
 
 : WAIT-INSIDE ( -- )
    begin INSIDE atomic@ 0= while TASK:PAUSE repeat ;
