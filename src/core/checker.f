@@ -2722,10 +2722,11 @@ CWIN-BOOT-DEFAULT
 
 : ROW-OCC? ( n n -- bool ) RES-TRUE OCC-WALK ;
 
-\ Whether row var r occurs within one of row x's cells, not only as its tail.
-: CELL-OCC? ( n n -- bool ) {: r:n x:n :}
+\ Whether row var r occurs within one of row x's cells above node end, all of
+\ them for 0, not only as x's tail.
+: CELL-OCC? ( n n n -- bool ) {: r:n x:n end:n :}
    x R-RES
-   BEGIN dup TAG S-PUSH = WHILE
+   BEGIN dup TAG S-PUSH =  over end <>  and WHILE
       r over P>TYPE RES-FALSE OCC-WALK IF drop RES-TRUE EXIT THEN
       P>REST R-RES
    REPEAT
@@ -5828,7 +5829,7 @@ variable KEPT-ROLE   variable KEPT-WANT   variable KEPT-RUN   variable KEPT-RUN-
 \ Whether row var r sits in a cell of row x while a call's input binds r to x;
 \ inside a callable argument's own effect it is that effect's mismatch.
 : CALL-CYCLE? ( n n -- bool )
-   CELL-OCC?  UNIFY-KIND @ UK-CALL = and  CUR-QUOT @ 0= and ;
+   0 CELL-OCC?  UNIFY-KIND @ UK-CALL = and  CUR-QUOT @ 0= and ;
 
 \ Whether row var r meets the stale row that wraps r itself: a read of that tail.
 : SELF-STALE? ( n n -- bool ) {: r:n x:n :}
@@ -6474,6 +6475,14 @@ variable SG-ROWS-PUBLISH
       over ROW-CELLS floor > 0=  over v < 0=  and
    UNTIL drop ;
 
+\ Stop, or act's tail when a value above stop holds a callable on that tail: no
+\ printed callable runs on a row the shown values hide (`n [ -- ]`, never `[ -- ]`).
+: COVER-RUN ( n n -- n )
+   {: act:n stop:n :}
+   act ROW-TAIL {: t:n :}
+   t ISROW 0= IF stop EXIT THEN
+   t act stop R-RES CELL-OCC? IF t ELSE stop THEN ;
+
 
 \ Row s ends in a tail the check could still extend, as a quotation's input or
 \ an unsigned definition's.
@@ -6487,8 +6496,8 @@ variable SG-ROWS-PUBLISH
    loop RES-TRUE ;
 
 
-\ The pair a mismatch shows, binding nothing: exp and act's top values that fill
-\ its cells and number its values, or an open act's values over exp's rest.
+\ The pair a mismatch shows, binding nothing: exp, and as many of act's top
+\ values as fill exp, down to a callable's row; or an open act over exp's rest.
 : ROWS-COVER ( n n -- n n )
    {: exp:n act:n :}
    exp ROW-TAIL {: tail:n :}
@@ -6498,7 +6507,7 @@ variable SG-ROWS-PUBLISH
    exp act COVER-WALK  swap drop {: er:n ok:bool :}
    ok 0= IF exp act EXIT THEN
    er R-RES TAG S-PUSH <> IF
-      exp  act  act exp ROW-CELLS exp ROW-VALUES COVER-STOP  tail COVER-COPY  EXIT
+      exp  act  act  act exp ROW-CELLS exp ROW-VALUES COVER-STOP COVER-RUN  tail COVER-COPY  EXIT
    THEN
    act R-RES TAG S-PUSH <>  act TAIL-OPEN? 0=  or IF exp act EXIT THEN
    exp  act act ROW-TAIL er COVER-COPY ;
@@ -14220,7 +14229,7 @@ variable CALL-DEAD
 \ Whether row var s occurs in quotation q only as the base of its output row.
 : QUOT-OUT-ONLY? ( n n -- bool ) {: s:n q:n :}
    s q Q>DIN ROW-OCC?  s q Q>RIN ROW-OCC? or  s q Q>ROUT ROW-OCC? or
-   s q Q>DOUT CELL-OCC? or
+   s q Q>DOUT 0 CELL-OCC? or
    IF RES-FALSE EXIT THEN
    q Q>DOUT ROW-TAIL s = ;
 

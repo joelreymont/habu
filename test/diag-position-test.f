@@ -1773,6 +1773,16 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    s" c a a b" s" a a" s" a -- a a"
    s" leave c a a b after `dup`, or declare ( a -- a a )" END-SHORT ;
 
+\ A callable that runs on a row below another value is found with that value:
+\ `[ -- ]` alone would read as the expected callable.
+: TEST-RUN-ROW-SHOWN ( -- )
+   s" a callable behind a pointer found over a value between it and its row" T-LABEL
+   s" : X ( R ^[ R -- R ] -- R ) @ execute ; : Y ( R ^[ R -- R ] -- R ) 5 swap X drop ;"
+      s" run-row-ptr.f" LINE-FIXTURE
+   s" E-MISMATCH" s" X" 1 74 73 74 REJECTED-AT
+   0 s" expected" s" ^[ -- ]" NOTE=
+   0 s" found" s" n ^[ -- ]" NOTE= ;
+
 \ A stack word over an open layout is rejected by the step path's mismatch,
 \ whatever else is among its operands: a proof or an expanded layout beside it
 \ does not send it to the transport path, which has no reason to give.
@@ -5228,6 +5238,7 @@ HB-TARGET-LINUX? 0= [if]
    TEST-OWN-NAMES
    TEST-RETURN-MEET
    TEST-END-PINNED
+   TEST-RUN-ROW-SHOWN
    TEST-OPEN-LAYOUT-XPORT
    TEST-WIDE-FOUND
    TEST-LIVE-BRANCHES
