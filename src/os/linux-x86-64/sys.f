@@ -78,6 +78,9 @@ $1 constant MREMAP-MAYMOVE
 292 constant NR-DUP2              \ dup3(old, new, flags)
 72  constant NR-FCNTL
 38  constant NR-SETITIMER
+222 constant NR-TIMER-CREATE
+223 constant NR-TIMER-SETTIME
+226 constant NR-TIMER-DELETE
 97  constant NR-GETRLIMIT
 131 constant NR-SIGALTSTACK
 96  constant NR-GETTIMEOFDAY
@@ -104,6 +107,8 @@ $100 constant AT-SYMLINK-NOFOLLOW
 $200 constant AT-REMOVEDIR
 0 constant CLOCK-REALTIME
 1 constant CLOCK-MONOTONIC
+4 constant SIGEV-THREAD-ID
+1000000000 constant NSEC-PER-SEC   \ timer_settime rejects a tv_nsec at or above it
 3 constant RLIMIT-STACK
 -1 constant RLIM-INFINITY
 
@@ -193,6 +198,37 @@ $200 constant AT-REMOVEDIR
 
 \ A tid holds no reference: nothing to give back.
 : OS-THREAD-RELEASE ( n -- ) drop ;
+
+: FRAME!, ( r64 n -- ) RSP swap MEM-OFF ASM-SINK ENC-MOV-MR ;
+
+\ r(n) = a CLOCK_MONOTONIC timer that sends sig to this thread alone, or -errno;
+\ its 4-byte id lands in a zeroed cell. Clobbers rax, rcx, rdx, rsi, rdi, r11.
+: OS-TIMER-AIM ( n n -- ) {: sig:n reg:n :}
+   NR-GETTID SYS,
+   RSP 80 >IMM8 ASM-SINK ENC-SUB-RI8  RCX ZERO-REG,
+   RCX 0 FRAME!,  RCX 64 FRAME!,  RAX 16 FRAME!,
+   RCX SIGEV-THREAD-ID 32 lshift sig or IMM64,  RCX 8 FRAME!,
+   RDI CLOCK-MONOTONIC IMM32,  RSI RSP ASM-SINK ENC-MOV-RR
+   RDX RSP ASM-SINK ENC-MOV-RR  RDX 64 >IMM8 ASM-SINK ENC-ADD-RI8
+   NR-TIMER-CREATE SYS,
+   RCX RSP 64 MEM-OFF ASM-SINK ENC-MOV-RM  RCX RAX ASM-SINK ENC-OR-RR
+   reg >R64 RCX ASM-SINK ENC-MOV-RR
+   RSP 80 >IMM8 ASM-SINK ENC-ADD-RI8 ;
+
+\ timer_settime(the timer in r(t), 0, one expiry ns in r(n) from now, NULL);
+\ 0 disarms. n is not rdi. Clobbers rax, rcx, rdx, rsi, rdi, r10 and r11.
+: OS-TIMER-ARM ( n n -- ) {: nsreg:n idreg:n :}
+   RDI idreg >R64 ASM-SINK ENC-MOV-RR  RAX nsreg >R64 ASM-SINK ENC-MOV-RR
+   RDX ZERO-REG,  RCX NSEC-PER-SEC IMM32,  RCX ASM-SINK ENC-DIV
+   RSP 32 >IMM8 ASM-SINK ENC-SUB-RI8  RCX ZERO-REG,
+   RCX 0 FRAME!,  RCX 8 FRAME!,  RAX 16 FRAME!,  RDX 24 FRAME!,
+   RSI ZERO-REG,  RDX RSP ASM-SINK ENC-MOV-RR  R10 ZERO-REG,
+   NR-TIMER-SETTIME SYS,
+   RSP 32 >IMM8 ASM-SINK ENC-ADD-RI8 ;
+
+\ timer_delete(the timer in r(n)). Clobbers rax, rcx, rdi and r11.
+: OS-TIMER-DROP ( n -- ) {: reg:n :}
+   RDI reg >R64 ASM-SINK ENC-MOV-RR  NR-TIMER-DELETE SYS, ;
 
 \ ---- the kernel-argument translators -----------------------------------------
 \ openat(AT_FDCWD, path, 0, 0). The path register is set before AT_FDCWD so a

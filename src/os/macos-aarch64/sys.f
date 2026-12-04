@@ -3,6 +3,7 @@
 \ `NR-WRITE SYS,`; porting to another OS/arch swaps this file.
 
 require src/core/exit-status.f
+require src/habu/prof-abi.f
 require src/arch/arm64/asm.f
 require src/arch/arm64/mnem.f
 require src/arch/arm64/icode.f
@@ -147,6 +148,26 @@ public
    16 MACH-TASK-SELF MOVN,  $80 SVC,  2 0 0 ADDI,
    16 MACH-PORT-DEALLOCATE MOVN,  $80 SVC,
    0 2 0 ADDI,  1 2 0 ADDI,  16 MACH-PORT-DEALLOCATE MOVN,  $80 SVC, ;
+
+\ Darwin has no thread-directed timer: the clock is setitimer's ITIMER_REAL,
+\ which x(n) = 0 names and signal sig, SIGALRM, already is. Clobbers only x(n).
+: OS-TIMER-AIM ( n n -- ) nip 0 MOVZ, ;
+
+\ setitimer(ITIMER_REAL) once, x(n) ns ahead rounded up to whole us, 0 disarms;
+\ x(t) is unread; it fails only past macOS's 10^8 s. Clobbers x0-x2, x9-x12, x16.
+: OS-TIMER-ARM ( n n -- )
+   drop {: nsreg :}
+   9 nsreg 999 ADDI,
+   10 1000 MOVZ,  9 9 10 UDIV,
+   10 PROF-ABI:USEC-PER-SEC LIT64,  11 9 10 UDIV,
+   12 11 10 MUL,  9 9 12 SUB,
+   10 0 MOVZ,  SP SP 32 SUBI,
+   10 SP 0 STR,  10 SP 8 STR,  11 SP 16 STR,  9 SP 24 STR,
+   0 0 MOVZ,  1 SP 0 ADDI,  2 0 MOVZ,  NR-SETITIMER SYS,
+   SP SP 32 ADDI, ;
+
+\ ITIMER_REAL is the process's own: nothing to delete.
+: OS-TIMER-DROP ( n -- ) drop ;
 
 \ Clobbers x0-x2 and x16, none of which holds the signal.
 : OS-RAISE-SELF ( n -- )

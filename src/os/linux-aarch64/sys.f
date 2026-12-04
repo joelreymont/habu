@@ -63,7 +63,12 @@ public
 25  constant NR-FCNTL
 103 constant NR-SETITIMER
 private
+107 constant NR-TIMER-CREATE
+110 constant NR-TIMER-SETTIME
+111 constant NR-TIMER-DELETE
 1   constant CLOCK-MONOTONIC
+4   constant SIGEV-THREAD-ID
+1000000000 constant NSEC-PER-SEC   \ timer_settime rejects a tv_nsec at or above it
 public
 163 constant NR-GETRLIMIT
 3   constant RLIMIT-STACK
@@ -126,7 +131,7 @@ TIMER-REGS 1 + 8 * 16 + constant TIMER-FRAME
 : TIMER-REG ( n -- n ) dup TIMER-REGS = if drop 30 then ;
 public
 
-\ x(n) = ns on CLOCK_MONOTONIC, ITIMER_REAL's clock, by libc's clock_gettime via
+\ x(n) = ns on CLOCK_MONOTONIC, OS-TIMER-AIM's clock, by libc's clock_gettime via
 \ the main DATA: C under the profiler reuses x20. Clobbers x(n), flags and SIMD.
 : OS-TIMER-NOW ( n -- )
    {: reg :}
@@ -152,6 +157,35 @@ public
 
 \ A tid holds no reference: nothing to give back.
 : OS-THREAD-RELEASE ( n -- ) drop ;
+
+\ x(n) = a CLOCK_MONOTONIC timer that sends sig to this thread alone, or -errno;
+\ its 4-byte id lands in a zeroed cell. Clobbers x0-x2, x8, x10 and x16.
+: OS-TIMER-AIM ( n n -- )
+   {: sig reg :}
+   NR-GETTID SYS,
+   SP SP 80 SUBI,
+   10 0 MOVZ,  10 SP 0 STR,  10 SP 64 STR,  0 SP 16 STR,
+   10 SIGEV-THREAD-ID 32 lshift sig or LIT64,  10 SP 8 STR,
+   0 CLOCK-MONOTONIC MOVZ,  1 SP 0 ADDI,  2 SP 64 ADDI,  NR-TIMER-CREATE SYS,
+   10 SP 64 LDR,  reg 10 0 ORR,
+   SP SP 80 ADDI, ;
+
+\ timer_settime(the timer in x(t), 0, one expiry ns in x(n) from now, NULL);
+\ 0 disarms. n is none of x0 and x10-x12. Clobbers x0-x3, x8, x10-x12 and x16.
+: OS-TIMER-ARM ( n n -- )
+   {: nsreg idreg :}
+   0 idreg 0 ADDI,
+   10 NSEC-PER-SEC LIT64,  11 nsreg 10 UDIV,
+   12 11 10 MUL,  12 nsreg 12 SUB,
+   10 0 MOVZ,  SP SP 32 SUBI,
+   10 SP 0 STR,  10 SP 8 STR,  11 SP 16 STR,  12 SP 24 STR,
+   1 0 MOVZ,  2 SP 0 ADDI,  3 0 MOVZ,  NR-TIMER-SETTIME SYS,
+   SP SP 32 ADDI, ;
+
+\ timer_delete(the timer in x(n)). Clobbers x0, x8 and x16.
+: OS-TIMER-DROP ( n -- )
+   {: reg :}
+   0 reg 0 ADDI,  NR-TIMER-DELETE SYS, ;
 
 \ Clobbers x0-x2, x8 and x16, none of which holds the signal.
 : OS-RAISE-SELF ( n -- )

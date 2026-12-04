@@ -213,7 +213,6 @@ SPN-ARGV0 2 CELL * + constant SPN-ENVP0     \ the default envp: 0
 SPN-ENVP0 CELL + constant SPN-FRAME
 
 : FRAME@, ( r64 n -- ) RP ASM-SINK ENC-MOV-RM ;
-: FRAME!, ( r64 n -- ) RP ASM-SINK ENC-MOV-MR ;
 : FRAME32@, ( r64 n -- ) {: r:r64 off:n :} r R64>N >R32 off RP ASM-SINK ENC-MOV32-RM ;
 : FRAME32!, ( r64 n -- ) {: r:r64 off:n :} r R64>N >R32 off RP ASM-SINK ENC-MOV32-MR ;
 : FRAME-AT, ( r64 n -- ) RP ASM-SINK ENC-LEA ;
@@ -1227,7 +1226,10 @@ public
    s" thread-signal" [: R8 POP,  R9 POP,
       R8 R64>N R9 R64>N OS-SIGNAL-THREAD ;] PRIM
    s" thread-release" [: RAX POP,  RAX R64>N OS-THREAD-RELEASE ;] PRIM
-   s" timer-arm" [: TIMER-ARM, ;] PRIM ;
+   s" timer-aim" [: PROF-ABI:SIGALRM RAX R64>N OS-TIMER-AIM  RAX PUSH, ;] PRIM
+   s" timer-arm" [: TIMER-ARM, ;] PRIM
+   s" timer-set" [: RDI POP,  RAX POP,  RAX R64>N RDI R64>N OS-TIMER-ARM ;] PRIM
+   s" timer-drop" [: RDI POP,  RDI R64>N OS-TIMER-DROP ;] PRIM ;
 
 \ This seam gives every prims.f row a body.
 : PRIMS-COMPLETE ( -- ) ENGINE-PRIMS:COMPLETE ;

@@ -3977,6 +3977,10 @@ package ENGINE-EMIT
    0 0 MOVZ,  1 SP 0 ADDI,  2 0 MOVZ,  NR-SETITIMER SYS,
    SP SP 32 ADDI, ;
 
+: BTIMERAIM ( -- )  PROF-ABI:SIGALRM 9 OS-TIMER-AIM  9 G-PUSH ;
+: BTIMERSET ( -- )  10 G-POP  9 G-POP  9 10 OS-TIMER-ARM ;
+: BTIMERDROP ( -- )  9 G-POP  9 OS-TIMER-DROP ;
+
 : EMIT-ENGINE-PRIMS ( -- )
    s" cp@" ['] BCPFETCH FPRIM-L   s" dbase@" ['] BDBASEFETCH FPRIM-L
    s" data-base" ['] BDATAFETCH FPRIM-L
@@ -3999,7 +4003,10 @@ package ENGINE-EMIT
    s" thread-handle" ['] BTHREADHANDLE FPRIM-L
    s" thread-signal" ['] BTHREADSIGNAL FPRIM-L
    s" thread-release" ['] BTHREADRELEASE FPRIM-L
+   s" timer-aim" ['] BTIMERAIM FPRIM-L
    s" timer-arm" ['] BTIMERARM FPRIM-L
+   s" timer-set" ['] BTIMERSET FPRIM-L
+   s" timer-drop" ['] BTIMERDROP FPRIM-L
    s" die"  ['] BDIE   FPRIM-L
    s" die-closed" ['] BDIECLOSED FPRIM ;
 
