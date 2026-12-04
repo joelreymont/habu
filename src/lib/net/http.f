@@ -27,6 +27,8 @@ require src/lib/net/http-response.f
 require src/lib/net/http-router.f
 require src/lib/time.f
 require src/lib/reason.f
+require src/lib/heap.f
+require src/lib/vector.f
 require src/lib/byte-buffer.f
 require src/lib/adt/result.f
 
@@ -137,6 +139,7 @@ SCRATCH-VARIABLE ENDED-COUNT      \ tasks that reached the end of their body
 SCRATCH-VARIABLE LEFT-COUNT       \ tasks that left their body, however they left it
 SCRATCH-VARIABLE KILLED-COUNT     \ tasks a stop had to kill past its bound
 SCRATCH-VARIABLE START-ERROR      \ first throw code of a start hook or the listener's arming
+TYPED-VARIABLE START-TEXT ^VEC:vector<u8> SCRATCH-ONLY  \ the text it stated, NULL-PTR for none
 SCRATCH-VARIABLE STARTED          \ workers successfully activated this start
 SCRATCH-VARIABLE ACCEPTED-COUNT   \ connections the listener has taken since START
 variable LOGGING                  \ set by LOG: each request read writes its line
@@ -745,11 +748,22 @@ variable EXIT-HOOK-N
    again ;
 
 
-\ START waits once for each task's signal; a step's throw is recorded first, so
-\ START reads it, and then ends the task.
+\ Keeps a copy of the span as START-TEXT; a copy that finds no memory keeps
+\ none.
+: START-KEEP ( str -- ) {: why:str :}
+   why STR:LEN 0= if exit then
+   [: HEAP:ALLOCATOR VEC:NEW-BYTES dup START-TEXT !  why swap VEC:APPEND ;]
+   catch drop ;
+
+
+\ START waits once for each task's signal; a step's throw is recorded first,
+\ with a copy of its text, so START reads it, and then ends the task.
 : START-STEP ( [ -- ] -- )
    catch {: code:n :}
-   code 0 <> if 0 code START-ERROR atomic-cas drop then
+   code REASON:TEXT$ {: why:str :}
+   code 0 <> if
+      0 code START-ERROR atomic-cas 0= if why START-KEEP then
+   then
    START-READY TASK:SIGNAL-SEM
    code 0 <> if code throw then ;
 
@@ -1214,12 +1228,28 @@ variable EXIT-HOOK-N
    0 ?do 0 construct job stop JOB-PUT drop loop ;
 
 
-: ROLLBACK-START ( n -- ) {: code:n :}
+\ Once the started tasks are joined, nothing writes START-TEXT.
+: ROLLBACK ( -- )
    JOB-LOCK TASK:GET
    STARTED @ [: PUSH-STOPS ;] [: JOB-UNLOCK ;] finally
    JOIN-STARTED
-   RELEASE-RESOURCES
+   START-TEXT @ VEC:DELETE  NULL-PTR START-TEXT !
+   RELEASE-RESOURCES ;
+
+
+: ROLLBACK-START ( n -- ) {: code:n :}
+   ROLLBACK
    code throw ;
+
+
+\ Rolls back a start a task's step failed and throws START-ERROR's code, n,
+\ with the text that step stated. Every step has signalled, so START-TEXT is
+\ written.
+: START-FAILED ( n -- ) {: code:n :}
+   START-TEXT @ {: v:^ :}
+   NULL-PTR START-TEXT !
+   v NULL-PTR = if code ROLLBACK-START then
+   [: ROLLBACK v VEC:BYTES code REASON:THROW ;] [: v VEC:DELETE ;] finally ;
 
 
 \ Under JOB-LOCK.
@@ -1527,7 +1557,7 @@ public
    START-WORKERS {: launch-code:n :}
    launch-code 0 <> if launch-code ROLLBACK-START then
    WAIT-START {: hook-code:n :}
-   hook-code 0 <> if hook-code ROLLBACK-START then
+   hook-code 0 <> if hook-code START-FAILED then
    [: START-LISTENER ;] catch {: listener-code:n :}
    listener-code 0 <> if
       LISTENER-TASK TASK:KILL
@@ -1537,7 +1567,7 @@ public
    START-ERROR atomic@ {: arm-code:n :}
    arm-code 0 <> if
       LISTENER-TASK JOIN-TASK
-      arm-code ROLLBACK-START
+      arm-code START-FAILED
    then ;
 
 

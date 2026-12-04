@@ -62,6 +62,7 @@ DEFLINEAR JSON:reader
 \ is the mapping holding the rest, more-cells cells of it, grown by doubling,
 \ and more-cells 0 means the record owns no mapping. No valid document is
 \ rejected for its depth; a failed growth is recorded as the reader's failure.
+\ why is the text a failure other than a reader code stated, NULL-PTR for none.
 STRUCTURE cursor OPAQUE DERIVE addr
    FIELD src ^u8
    FIELD src-len n
@@ -82,6 +83,7 @@ STRUCTURE cursor OPAQUE DERIVE addr
    FIELD more ^u8
    FIELD more-cells n
    FIELD escaped bool  \ the last string scanned held a backslash
+   FIELD why ^VEC:vector<u8>
 ;STRUCTURE
 
 private
@@ -229,11 +231,13 @@ LINEAR: ERASE-READER ( JSON:reader -- ^cursor )
 : MORE-SPAN ( ^cursor -- SPAN:span<u8> ) {: state:^ :}
    state CURSOR-MORE @ state CURSOR-MORE-CELLS @ cells SPAN:MAKE ;
 
-\ Frees the stack mapping a cursor owns; freeing the cursor's storage first leaks it.
+\ Frees the stack mapping and the failure's text a cursor owns; freeing the
+\ cursor's storage first leaks them.
 : MORE-RELEASE ( ^cursor -- ) {: state:^ :}
    state MORE-SPAN {: old :}
    NULL-PTR state CURSOR-MORE !
    0 state CURSOR-MORE-CELLS !
+   state CURSOR-WHY @ VEC:DELETE  NULL-PTR state CURSOR-WHY !
    old MEM:FREE-SPAN ;
 
 \ Make stack word w (w >= 1 lives in cell w-1 of the mapping) exist. Levels
@@ -552,13 +556,15 @@ private
    code SYNTAX-ADVICE ;
 
 \ Throws the reader's failure: a reader code, which STEP threw plain, with its
-\ place's text; any other code plain.
+\ place's text; any other code with the text its throw stated.
 : THROW-FAILURE ( ^cursor -- ) {: state:^ :}
    state CURSOR-FAIL @ {: code:n :}
    code READER-CODE? if
       state state CURSOR-POS @ state code ADVICE code REJECT-AT
    then
-   code throw ;
+   state CURSOR-WHY @ {: v:^ :}
+   v NULL-PTR = if code throw then
+   v VEC:BYTES code REASON:THROW ;
 
 \ After the first advance failure released the mapping, nothing may read the
 \ stack: every path that would throws the failure again first, with the same
@@ -571,7 +577,7 @@ private
    source STR:LEN 0 > source STR:DATA 0= and if E-READ-SOURCE throw then ;
 
 : CLEAR-CURSOR ( ^cursor -- ) {: state:^ :}
-   NULL-PTR 0 0 0 0 0 0 0  NULL-PTR 0 0 0 0 0 0 0  NULL-PTR 0 false
+   NULL-PTR 0 0 0 0 0 0 0  NULL-PTR 0 0 0 0 0 0 0  NULL-PTR 0 false NULL-PTR
    CURSOR-MAKE state ! ;
 
 public
@@ -988,12 +994,19 @@ create UNESC-MAP
 
 \ A failed STEP's code is kept and every later advance throws it: the cursor
 \ may lie past the rejected text. Accessor and phase rejections leave it usable.
+\ A code other than a reader code keeps a copy of its text; a copy that finds
+\ no memory keeps none.
 : NEXT-INNER ( ^cursor -- n ) {: state:^ :}
    state REQUIRE-SOUND
    0 state [: STEP-SLOT ;] catch nip {: token code:n :}
    code 0= if token exit then
+   code REASON:TEXT$ {: why:str :}
    state MORE-RELEASE
    code state CURSOR-FAIL !
+   code READER-CODE? 0= why STR:LEN 0<> and if
+      [: HEAP:ALLOCATOR VEC:NEW-BYTES dup state CURSOR-WHY !  why swap VEC:APPEND ;]
+      catch drop
+   then
    state THROW-FAILURE ;
 
 public

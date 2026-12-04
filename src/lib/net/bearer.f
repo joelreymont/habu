@@ -1232,6 +1232,7 @@ STRUCTURE row DERIVE addr
    FIELD since n  \ the epoch second before the kept token's ask
    FIELD life n  \ seconds after since when it is asked again
    FIELD code n
+   FIELD why ^VEC:vector<u8>  \ the text code's throw stated
    FIELD asks n  \ the asks ended
    FIELD region SPAN:span<u8>
    FIELD origin ^VEC:vector<u8>  \ the IMDS's, for an identity row
@@ -1768,7 +1769,7 @@ private
    0 r ROW-REGION @ SPAN:FILL
    r ROW-REGION @ GUARD TASK:FACILITY-INIT
    EMPTY r ROW-ORIGIN !  EMPTY r ROW-CLIENT !  EMPTY r ROW-SCOPE !
-   EMPTY r ROW-TOKEN !  EMPTY r ROW-ANSWER !
+   EMPTY r ROW-TOKEN !  EMPTY r ROW-ANSWER !  EMPTY r ROW-WHY !
    o r ROW-ORIGIN @ VEC:APPEND
    cid r ROW-CLIENT @ VEC:APPEND
    scope r ROW-SCOPE @ VEC:APPEND ;
@@ -1778,7 +1779,7 @@ private
    {: r:^ :}
    r ROW-ORIGIN @ VEC:DELETE  r ROW-CLIENT @ VEC:DELETE
    r ROW-SCOPE @ VEC:DELETE
-   r ROW-TOKEN @ VEC:DELETE
+   r ROW-TOKEN @ VEC:DELETE  r ROW-WHY @ VEC:DELETE
    r ROW-ANSWER @ VEC:DELETE  r ROW-REGION @ MEM:FREE-SPAN
    HEAP:ALLOCATOR r ALLOC:DELETE ;
 
@@ -1816,11 +1817,12 @@ private
    ;MATCH ;
 
 \ Under the row's lock: a failed ask that ended after HELD read the asks
-\ count throws its code to the task that waited on it.
+\ count throws its code, with the text it stated, to the task that waited on
+\ it.
 : WAITED ( ^row n -- )
    {: r:^ seen:n :}
    r ROW-ASKS @ seen > 0= if exit then
-   r FAILED? if r ROW-CODE @ throw then ;
+   r FAILED? if r ROW-WHY @ VEC:BYTES r ROW-CODE @ REASON:THROW then ;
 
 \ The row's token and expires_in: the IMDS's for an identity row, else
 \ TOKEN's with own.
@@ -1843,12 +1845,15 @@ private
    asked r ROW-SINCE !  secs LEEWAY-S - r ROW-LIFE !
    construct kept-state kept r ROW-STATE ! ;
 
-\ Under the row's lock: one more ask ended, failed with the code unless it is
-\ 0; asks is stored atomic! for HELD's read outside the lock.
-: ENDED ( ^row n -- )
-   {: r:^ code:n :}
+\ Under the row's lock: one more ask ended, failed with the code and its text
+\ unless the code is 0; asks is stored atomic! for HELD's read outside the
+\ lock. A copy of the text that finds no memory keeps none.
+: ENDED ( ^row str n -- )
+   {: r:^ why:str code:n :}
    code 0<> if
       code r ROW-CODE !  construct kept-state failed r ROW-STATE !
+      r ROW-WHY @ 0 VEC:RESIZE
+      [: why r ROW-WHY @ VEC:APPEND ;] catch drop
    then
    r ROW-ASKS @ 1+ r ROW-ASKS atomic! ;
 
@@ -1857,8 +1862,9 @@ private
    {: r:^ :}
    r STALE? 0= if exit then
    [: r KEEP ;] catch {: code:n :}
+   code REASON:TEXT$ {: why:str :}
    r ROW-ANSWER @ 0 VEC:RESIZE
-   r code ENDED
+   r why code ENDED
    code 0<> if code throw then ;
 
 \ Runs the quotation on the row's token under the row's lock, asked first

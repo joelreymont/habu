@@ -130,7 +130,8 @@ variable HELD-NEXT                        \ and the first of them not yet served
 TYPED-VARIABLE ID-B ^VEC:vector<u8> SCRATCH-ONLY \ a request's string id, decoded
 TYPED-VARIABLE KEPT-ID SPAN:span<u8>      \ a request's id, copied out of the held bodies
 TYPED-VARIABLE AT-END bool                \ whether the input has ended,
-variable FAULT                            \ and the throw a read of it took, 0 while none has
+variable FAULT                            \ and the throw a read of it took, 0 while none has,
+TYPED-VARIABLE FAULT-B ^VEC:vector<u8> SCRATCH-ONLY \ with the text that throw stated
 
 : STATE! ( state -- )  0 STATE-BUF ! ;
 : STATE@ ( -- state )  0 STATE-BUF @ ;
@@ -567,12 +568,17 @@ variable FAULT                            \ and the throw a read of it took, 0 w
       some OF RECEIVE ENDOF
    ;MATCH ;
 
-\ SETTLE's throw of FAULT is a new throw, so a record the caught one carried is sent here.
+\ SETTLE's throw of FAULT is a new throw, so a record the caught one carried is
+\ sent here. A copy of the text that finds no memory keeps none.
 : READ-ON ( -- )
    SETTLED? if exit then
    [: READ-MESSAGE ;] catch {: code:n :}
+   code REASON:TEXT$ {: why :}
    code 0<> REJECTION:CARRIED? and if REJECTION:SEND-SAVED then
-   code FAULT ! ;
+   code FAULT !
+   code 0= if exit then
+   FAULT-B @ 0 VEC:RESIZE
+   [: why FAULT-B @ VEC:APPEND ;] catch drop ;
 
 \ A message begun is read whole, which waits for the rest of it.
 : READ-WAITING ( -- )
@@ -1049,7 +1055,7 @@ variable FAULT                            \ and the throw a read of it took, 0 w
 
 : SETTLE ( -- )
    FAULT @ {: code:n :}
-   code 0<> if TURNS code throw then
+   code 0<> if TURNS FAULT-B @ VEC:BYTES code REASON:THROW then
    AT-END @ if ENDED then ;
 
 \ A fault in the framing stops the server, but only once the messages held
@@ -1067,6 +1073,7 @@ variable FAULT                            \ and the throw a read of it took, 0 w
    HEAP:ALLOCATOR 0 [type] u8 VEC:NEW QUERY-B !
    HEAP:ALLOCATOR 0 [type] u8 VEC:NEW NAME-B !
    HEAP:ALLOCATOR 0 [type] u8 VEC:NEW ID-B !
+   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW FAULT-B !
    0 HELD-COUNT !
    0 HELD-NEXT !
    false AT-END !

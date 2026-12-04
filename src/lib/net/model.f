@@ -424,7 +424,8 @@ EVENT-ROWS-HDR-AT BUF:HDR-BYTES + constant EVENT-TEXT-HDR-AT
 EVENT-TEXT-HDR-AT BUF:HDR-BYTES + constant NOTE-HDR-AT
 NOTE-HDR-AT BUF:HDR-BYTES + constant OUTCOME-TEXT-HDR-AT
 OUTCOME-TEXT-HDR-AT BUF:HDR-BYTES + constant RECORD-TEXT-HDR-AT
-RECORD-TEXT-HDR-AT BUF:HDR-BYTES + constant COUNTS-AT
+RECORD-TEXT-HDR-AT BUF:HDR-BYTES + constant FAULT-TEXT-HDR-AT
+FAULT-TEXT-HDR-AT BUF:HDR-BYTES + constant COUNTS-AT
 COUNTS-AT TOKENS-BYTES + constant ACCOUNTS-AT
 ACCOUNTS-AT LEDGER-BYTES + constant EVENTS-AT
 EVENTS-AT STREAM-BYTES + constant ENDING-AT
@@ -510,7 +511,8 @@ CAST: >VEC-CELL ( ^u8 -- ^^VEC:vector<u8> )
    base EVENT-TEXT-HDR-AT + CELL-VIEW 64 BUF:N>BLEN BUF:INIT
    base NOTE-HDR-AT + CELL-VIEW 64 BUF:N>BLEN BUF:INIT
    base OUTCOME-TEXT-HDR-AT + CELL-VIEW SCRATCH-INITIAL BUF:N>BLEN BUF:INIT
-   base RECORD-TEXT-HDR-AT + CELL-VIEW SCRATCH-INITIAL BUF:N>BLEN BUF:INIT ;
+   base RECORD-TEXT-HDR-AT + CELL-VIEW SCRATCH-INITIAL BUF:N>BLEN BUF:INIT
+   base FAULT-TEXT-HDR-AT + CELL-VIEW SCRATCH-INITIAL BUF:N>BLEN BUF:INIT ;
 
 : DISPOSE-BUFFERS ( ^u8 -- )
    {: base:^ :}
@@ -554,7 +556,8 @@ CAST: >VEC-CELL ( ^u8 -- ^^VEC:vector<u8> )
    base EVENT-TEXT-HDR-AT + CELL-VIEW BUF:DISPOSE
    base NOTE-HDR-AT + CELL-VIEW BUF:DISPOSE
    base OUTCOME-TEXT-HDR-AT + CELL-VIEW BUF:DISPOSE
-   base RECORD-TEXT-HDR-AT + CELL-VIEW BUF:DISPOSE ;
+   base RECORD-TEXT-HDR-AT + CELL-VIEW BUF:DISPOSE
+   base FAULT-TEXT-HDR-AT + CELL-VIEW BUF:DISPOSE ;
 
 : STORAGE ( ^call -- SPAN:span<u8> )
    {: c :}
@@ -635,9 +638,11 @@ CAST: >VEC-CELL ( ^u8 -- ^^VEC:vector<u8> )
 : CHUNK-BUF ( ^call -- ^n ) CHUNK-HDR-AT HEADER ;
 \ The text LOG-NOTE! names the call's work with.
 : NOTE-BUF ( ^call -- ^n ) NOTE-HDR-AT HEADER ;
-\ The REASON text of the call's outcome; of its recorder fault.
+\ The REASON text of the call's outcome; of its recorder fault; of the fault
+\ that spoiled its reply.
 : OUTCOME-TEXT-BUF ( ^call -- ^n ) OUTCOME-TEXT-HDR-AT HEADER ;
 : RECORD-TEXT-BUF ( ^call -- ^n ) RECORD-TEXT-HDR-AT HEADER ;
+: FAULT-TEXT-BUF ( ^call -- ^n ) FAULT-TEXT-HDR-AT HEADER ;
 \ A buffer's whole capacity. Writers that keep their own length write here.
 : HELD ( ^n -- SPAN:span<u8> )
    {: buf:^ :}
@@ -2661,7 +2666,7 @@ private
    status CURL:HTTP-STATUS>N c MODEL-CALL:HTTP-STATUS !
    c RESPONSE-BUF BUF:LEN@ BUF:BLEN>N c MODEL-CALL:RESPONSE-U !
    cut if E-CANCELLED throw then
-   fault 0<> if fault throw then
+   fault 0<> if c FAULT-TEXT-BUF BUFFER$ fault REASON:THROW then
    rc c LEDGER LEDGER-TRANSPORT !
    rc 0<> if E-TRANSPORT throw then
    c CALL-HANDLE CURL:RETRY-AFTER c RETRY-AFTER!
@@ -3423,9 +3428,12 @@ ENUM answer fed spoiled done ;ENUM
 \ What SERVE's takes answer: none while the armed read holds nothing yet.
 ENUM poll none fed spoiled done ;ENUM
 
-\ Records how the transfer ended.
+\ Records how the transfer ended: its status, libcurl code and fault, a code
+\ just caught, kept with its text, or 0.
 : KEEP-ENDING ( CURL:http-status n n ^call -- )
-   RECEIPT {: status:CURL:http-status rc:n fault:n r :}
+   {: status:CURL:http-status rc:n fault:n c :}
+   fault c FAULT-TEXT-BUF CAUGHT-TEXT!
+   c RECEIPT {: r :}
    status r RECEIPT-STATUS !
    rc r RECEIPT-CODE !
    fault r RECEIPT-FAULT ! ;
@@ -5699,7 +5707,8 @@ public
 \ not run. A caller that rethrows the call's own fault reports this one too.
 : RECORD-FAULT ( ^call -- n ) LEDGER LEDGER-FAULT @ ;
 \ The library rejected the last call's reply: mark its recorded row. A
-\ recorder fault is kept for RECORD-FAULT, unless one already is, and thrown.
+\ recorder fault is kept with its text for RECORD-FAULT, unless one already
+\ is, and thrown.
 : REJECTED ( ^call -- )
    {: c :}
    c LEDGER {: l :}
@@ -5709,6 +5718,7 @@ public
    rc 0= if exit then
    l LEDGER-FAULT @ 0= if
       rc l LEDGER-FAULT !
+      rc c RECORD-TEXT-BUF CAUGHT-TEXT!
    then
    rc throw ;
 : CACHED-TOKENS ( ^call -- n ) MODEL-CALL:CACHED-TOKENS @ ;

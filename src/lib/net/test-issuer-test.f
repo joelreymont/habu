@@ -50,6 +50,7 @@ require src/lib/net/http-router.f
 require src/lib/test/assert.f
 require src/lib/test/wait.f
 require src/lib/string.f
+require src/lib/reason.f
 require src/lib/span.f
 require src/lib/fmt.f
 require src/lib/base64.f
@@ -596,8 +597,8 @@ OVERSIZE-FILL
    answer S\" {\"expires_in\":60,\"access_token\":\"fault\\/token\"}" HTTP:BODY! ;
 
 \ /token-count's state: the POSTs it has answered or holds, a HOLD that keeps
-\ each answer waiting while set, a FAIL that makes each answer a 503 while
-\ set, and the expires_in each answer states.
+\ each answer waiting while set, a FAIL that makes each answer a 200 that is
+\ not JSON while set, and the expires_in each answer states.
 variable ASKS
 variable HOLD
 variable FAIL
@@ -623,7 +624,7 @@ REPLY-CAP REPLY-SLOTS * BUFFER: REPLIES
    {: asked:HTTP:request answer:HTTP:response :}
    1 ASKS atomic-add 1+ {: k:n :}
    [: HOLD atomic@ 0= ;] TEST-WAIT:POLL
-   FAIL atomic@ 0<> if answer 503 HTTP:STATUS! exit then
+   FAIL atomic@ 0<> if answer s" not json" HTTP:BODY! exit then
    answer k COUNTED HTTP:BODY! ;
 
 \ The IMDS route's state: the tokens it has answered or holds, the resource
@@ -978,6 +979,9 @@ $40 constant SEEN-CAP
 SEEN-CAP ASKERS 1+ * BUFFER: SEEN
 ASKERS 1+ TYPED-BUFFER SEEN-U n
 ASKERS TYPED-BUFFER CAUGHT n        \ the code each waiter's CURRENT threw
+$100 constant WHY-CAP
+WHY-CAP ASKERS * BUFFER: WHY
+ASKERS TYPED-BUFFER WHY-U n         \ and the text it stated, cut at WHY-CAP
 variable ENTERED                    \ the tasks that have begun their ask
 TASK:MIN-STACK TASK:TASK ASKER-0
 TASK:MIN-STACK TASK:TASK ASKER-1
@@ -1001,6 +1005,8 @@ TASKS!
    {: t:str i:n :}
    t SEEN i SEEN-CAP * + COPY i SEEN-U ! ;
 
+: WHY$ ( n -- str ) {: i:n :} WHY i WHY-CAP * + i WHY-U @ >str ;
+
 \ CURRENT's token for the scope, copied into slot i.
 : CURRENT-INTO ( str n -- )
    {: scope:str i:n :}
@@ -1021,10 +1027,14 @@ TASKS!
    1 ENTERED atomic-add drop
    SHARED i CURRENT-INTO 0 TASK:RETURN ;
 
-\ Catches its CURRENT's code in the slot its place in ENTERED gives it.
+\ Catches its CURRENT's code and text in the slot its place in ENTERED gives
+\ it.
 : WAITER ( -- )
    1 ENTERED atomic-add {: i:n :}
-   [: FAILING i CURRENT-INTO ;] catch i CAUGHT !
+   [: FAILING i CURRENT-INTO ;] catch {: code:n :}
+   code REASON:TEXT$ {: t:str :}
+   code i CAUGHT !
+   t STR:DATA t STR:LEN WHY-CAP min >str  WHY i WHY-CAP * + COPY i WHY-U !
    0 TASK:RETURN ;
 
 : JOINED ( ^n -- )
@@ -1054,13 +1064,16 @@ TASKS!
    ASKS atomic@ 1 T= ;
 
 : WAITED-ON-FAILURE ( -- )
-   s" tasks that waited on a failed ask throw its code, asking no more" T-LABEL
+   s" tasks that waited on a failed ask throw its code and text, asking no more"
+   T-LABEL
    3600 ASKING  0 ENTERED atomic!  1 FAIL atomic!  1 HOLD atomic!
    ASKERS 0 ?do [: WAITER ;] i TASKS @ TASK:ACTIVATE loop
    ASKERS ASKS ALL-ASKING
    0 HOLD atomic!
    ASKERS ALL-JOINED
-   ASKERS 0 ?do i CAUGHT @ BEARER:E-UNAVAILABLE T= loop
+   ASKERS 0 ?do i CAUGHT @ BEARER:E-RESPONSE T= loop
+   0 WHY$ STR:LEN 0<> TTRUE
+   ASKERS 0 ?do i WHY$ 0 WHY$ T$= loop
    \ A task that reads the asks count only after the failed ask ended asks
    \ again, as a call begun after it: the count is bounded, not one.
    ASKS atomic@ ASKERS < TTRUE

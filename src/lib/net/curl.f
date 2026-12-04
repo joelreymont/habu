@@ -84,6 +84,7 @@ require src/lib/adt/result.f
 require src/lib/vector.f
 require src/lib/allocator.f
 require src/lib/heap.f
+require src/lib/reason.f
 require src/os/env-base.f
 
 package CURL
@@ -1032,6 +1033,7 @@ BEGIN-STRUCTURE REC-BYTES
    CELL +FIELD R.WINDOW                   \ a WINDOW- state
    CELL +FIELD R.WANTED                   \ the room a full window waits for
    CELL +FIELD R.THROW                    \ what the callback's append threw
+   CELL +FIELD R.TEXT                     \ the text it stated, a vector or NULL-PTR
    CELL +FIELD R.PRIVATE                  \ the handle's state record
 END-STRUCTURE
 
@@ -1141,7 +1143,29 @@ CAST: TARGET-SLOT ( ^n -- ^^u8 )
    0 r R.LEN !
    0 r R.WANTED !
    0 r R.THROW !
+   NULL-PTR r R.TEXT VEC-SLOT !
    WINDOW-OPEN r WINDOW! ;
+
+
+\ The record's text, which it no longer holds.
+: TEXT-TAKE ( ^n -- ^VEC:vector<u8> ) {: r:^ :}
+   r R.TEXT VEC-SLOT @  NULL-PTR r R.TEXT VEC-SLOT ! ;
+
+
+\ Keeps a copy of the span as the record's text, in place of any it held; a
+\ copy that finds no memory keeps none.
+: TEXT-KEEP ( str ^n -- ) {: t:str r:^ :}
+   r TEXT-TAKE VEC:DELETE
+   t STR:LEN 0= if exit then
+   [: HEAP:ALLOCATOR VEC:NEW-BYTES dup r R.TEXT VEC-SLOT !  t swap VEC:APPEND ;]
+   catch drop ;
+
+
+\ Throws n with the vector's bytes as its text, none for NULL-PTR, and frees
+\ the vector.
+: TEXT-THROW ( ^VEC:vector<u8> n -- ) {: v:^ code:n :}
+   v NULL-PTR = if code throw then
+   [: v VEC:BYTES code REASON:THROW ;] [: v VEC:DELETE ;] finally ;
 
 
 \ The loop's callback, under CURL-LOCK: only the owner moves a full window.
@@ -1179,14 +1203,17 @@ CAST: TARGET-SLOT ( ^n -- ^^u8 )
 
 
 \ size_t write(char *, size_t, size_t, void *record). A throw answers 0, which
-\ ends the transfer, and waits in the record for the owner to rethrow.
+\ ends the transfer, and waits in the record with its text for the owner to
+\ rethrow.
 CALLBACK: PIECE-WRITE ( ^u8 n n n -- n ) 0 FALLBACK ;CALLBACK
 
 : PIECE-BODY ( ^u8 n n n -- n ) {: src:^ size:n count:n data:n :}
    data CURL-N>PTR {: r:^ :}
    [: src size count * >str r PIECE-PUT ;] catch {: code:n :}
    code 0= if exit then
+   code REASON:TEXT$ {: why:str :}
    drop code r R.THROW !
+   why r TEXT-KEEP
    0 ;
 ' PIECE-BODY PIECE-WRITE-BODY !
 
@@ -1285,6 +1312,7 @@ CALLBACK: STREAM-WRITE ( ^u8 n n n -- n ) 0 FALLBACK ;CALLBACK
    MODE-WHOLE idx REC R.MODE !
    REQUEST-NONE idx REC R.REQUEST atomic!
    0 idx REC R.ADDED !
+   idx REC TEXT-TAKE VEC:DELETE
    STATE-FREE idx REC-STATE! ;
 
 
@@ -1775,9 +1803,10 @@ CALLBACK: STREAM-WRITE ( ^u8 n n n -- n ) 0 FALLBACK ;CALLBACK
    CURL-LOCK TASK:GET
    idx REC R.KIND @ idx REC R.STATUS @ idx REC R.LEN @ idx REC R.CODE @
    idx REC R.THROW @ {: fault:n :}
+   idx REC TEXT-TAKE {: why:^ :}
    idx REC-RELEASE
    CURL-LOCK TASK:RELEASE
-   fault 0<> if fault throw then
+   fault 0<> if why fault TEXT-THROW then
    RESULT-BUILD ;
 
 
@@ -2300,7 +2329,7 @@ private
    state ENDED-NOW
    easy DATA-CLEAR {: clear-rc:n :}
    r R.THROW @ {: fault:n :}
-   fault 0<> if fault throw then
+   fault 0<> if r TEXT-TAKE fault TEXT-THROW then
    rc r CLOSED? BODY-RC clear-rc FIRST-ERROR
    state CAPTURE-RC FIRST-ERROR {: outcome:n :}
    outcome CURLE-OK <> if outcome FETCH-FAILED exit then

@@ -14,6 +14,8 @@ require src/lib/aio.f
 require src/lib/fsm.f
 require src/lib/pg.f
 require src/lib/vector.f
+require src/lib/heap.f
+require src/lib/reason.f
 require src/lib/be.f
 require src/lib/adt/result.f
 
@@ -435,6 +437,7 @@ STRUCTURE copy DERIVE addr
    FIELD deadline n
    FIELD want n                   \ the first result's status that starts it
    FIELD code n                   \ a lost step's throw, for THROW-CLOSED
+   FIELD text ^VEC:vector<u8>     \ the text it stated, NULL-PTR for none
    FIELD row str                  \ libpq's, until the body's turn frees it
    FIELD piece str                \ the body's last answer, sent next
    FIELD more bool                \ false once the body answered false
@@ -453,7 +456,20 @@ STRUCTURE copy DERIVE addr
    c COPY-SLOT AIO:READABLE c COPY-DEADLINE @ COPY-WAIT ;
 
 
-: KEEP-LOST ( ^copy n -- )   swap COPY-CODE ! ;
+\ Keeps n, a code just caught, with a copy of its text in place of any kept;
+\ a copy that finds no memory keeps none.
+: KEEP-LOST ( ^copy n -- ) {: c code:n :}
+   code REASON:TEXT$ {: why:str :}
+   code c COPY-CODE !
+   c COPY-TEXT @ VEC:DELETE  NULL-PTR c COPY-TEXT !
+   why STR:LEN 0= if exit then
+   [: HEAP:ALLOCATOR VEC:NEW-BYTES dup c COPY-TEXT !  why swap VEC:APPEND ;]
+   catch drop ;
+
+
+: KEPT-TEXT$ ( ^copy -- str )
+   COPY-TEXT @ dup NULL-PTR = if drop s" " exit then
+   VEC:BYTES ;
 
 
 \ DRAIN-STEP's answer is dropped: the next state's WAIT-QUERY polls afresh.
@@ -570,7 +586,7 @@ STRUCTURE copy DERIVE addr
 
 : THROW-CLOSED ( ^copy -- ) {: c :}
    c ABANDON-LIVE
-   c COPY-CODE @ throw ;
+   c KEPT-TEXT$ c COPY-CODE @ REASON:THROW ;
 
 
 \ Every action is in a step, so that a throw out of one is an input.
@@ -606,7 +622,7 @@ FSM:DEFINE COPY-EXCHANGE ( ^copy ) copy-state copy-event
 
 \ The record holds no body, which would outlive the locals a caller's body
 \ reads, so the turns run here, between runs of the machine.
-: RUN-TURNS ( ^copy [ -- ] -- ) {: c take :}
+: TURNS ( ^copy [ -- ] -- ) {: c take :}
    c construct copy-state starting COPY-EXCHANGE
    begin c COPY-TURN @ while
       false c COPY-TURN !
@@ -615,6 +631,11 @@ FSM:DEFINE COPY-EXCHANGE ( ^copy ) copy-state copy-event
       c construct copy-state copying COPY-EXCHANGE
       rc 0<> if rc throw then
    repeat ;
+
+
+\ The text a lost step kept is freed however the copy ends.
+: RUN-TURNS ( ^copy [ -- ] -- ) {: c take :}
+   [: c take TURNS ;] [: c COPY-TEXT @ VEC:DELETE ;] finally ;
 
 
 \ The empty first piece makes a copy in's first step send nothing and hand

@@ -716,12 +716,15 @@ variable EXIT-HANDLE-CODE
    1 HOOK-FINISHED atomic-add drop ;
 
 
+: HOOK-STATED$ ( -- str ) s" the start hook stated this" ;
+
+
 \ The active fixture changes between servers, while registration remains fixed.
 : START-THROWS ( -- )
    HOOK-MODE @ 3 = if GATED-START exit then
    ENTER-HOOK {: at:n :}
    HOOK-MODE @ case
-      1 of at 0= if E-HOOK throw then endof
+      1 of at 0= if HOOK-STATED$ E-HOOK REASON:THROW then endof
       2 of at 0= if E-HOOK throw else E-HOOK-OTHER throw then endof
    endcase ;
 
@@ -3243,7 +3246,8 @@ TASK:MIN-STACK TASK:TASK HOLD-TASK
 
 
 \ An exit hook that throws, run first as the last registered, keeps none of the
-\ hooks registered before it from running in either worker.
+\ hooks registered before it from running in either worker. START throws the
+\ start hook's code with the text it stated.
 : THROWING-HOOK-CASE ( -- )
    TRACE-RESET
    0 THROWN !
@@ -3252,6 +3256,7 @@ TASK:MIN-STACK TASK:TASK HOLD-TASK
    [: EXIT-THROWS ;] HTTP:ON-WORKER-EXIT
    ROOT$ HTTP:STATIC-ROOT
    [: START-TWO ;] E-HOOK TTHROWSQ
+   E-HOOK REASON:TEXT$ HOOK-STATED$ T$=
    HTTP:RUNNING? TFALSE
    THROWN @ TWO-WORKERS T=
    HTTP:ENDED-TASKS 1 T=
