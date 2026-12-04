@@ -6456,15 +6456,16 @@ variable SG-ROWS-PUBLISH
    REPEAT drop
    below swap P-REST!  head ;
 
-\ The row below act's top values that hold c cells or more, a group whole, one
-\ value at least; where act's values end when they hold fewer.
-: COVER-STOP ( n n -- n )
-   {: act:n c:n :}
+\ The row below act's top values that hold c cells or more and number v or
+\ more, a group whole, one value at least; where act's values end first.
+: COVER-STOP ( n n n -- n )
+   {: act:n c:n v:n :}
    act ROW-CELLS c - {: floor:n :}
-   act BEGIN
-      dup VALUE-REST 0= IF drop EXIT THEN
-      nip dup ROW-CELLS floor > 0=
-   UNTIL ;
+   act 0 BEGIN                                    \ ( cur k )
+      over VALUE-REST 0= IF 2drop EXIT THEN
+      rot drop swap 1 +
+      over ROW-CELLS floor > 0=  over v < 0=  and
+   UNTIL drop ;
 
 
 \ Row s ends in a tail the check could still extend, as a quotation's input or
@@ -6480,7 +6481,7 @@ variable SG-ROWS-PUBLISH
 
 
 \ The pair a mismatch shows, binding nothing: exp and act's top values that fill
-\ its cells, or an open act's values over exp's rest.
+\ its cells and number its values, or an open act's values over exp's rest.
 : ROWS-COVER ( n n -- n n )
    {: exp:n act:n :}
    exp ROW-TAIL {: tail:n :}
@@ -6490,7 +6491,7 @@ variable SG-ROWS-PUBLISH
    exp act COVER-WALK  swap drop {: er:n ok:bool :}
    ok 0= IF exp act EXIT THEN
    er R-RES TAG S-PUSH <> IF
-      exp  act  act exp ROW-CELLS COVER-STOP  tail COVER-COPY  EXIT
+      exp  act  act exp ROW-CELLS exp ROW-VALUES COVER-STOP  tail COVER-COPY  EXIT
    THEN
    act R-RES TAG S-PUSH <>  act TAIL-OPEN? 0=  or IF exp act EXIT THEN
    exp  act act ROW-TAIL er COVER-COPY ;

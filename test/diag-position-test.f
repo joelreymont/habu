@@ -1686,6 +1686,16 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
       s" open-layout-stale-local.f" LINE-FIXTURE
    s" E-STALE-READ" s" :}" 1 242 241 243 REJECTED-AT ;
 
+\ A found top value wider than the expected one shows the values below it, as
+\ many values as expected shows.
+: TEST-WIDE-FOUND ( -- )
+   s" a call whose found top value is wider than expected's" T-LABEL
+   s" STRUCTURE pr2 FIELD x n FIELD y n ;STRUCTURE STRUCTURE box<a> FIELD v a ;STRUCTURE : T ( n box<n> -- ) 2drop ; : X ( n box<pr2> -- ) T ;"
+      s" wide-found.f" LINE-FIXTURE
+   s" E-MISMATCH" s" T" 1 134 133 134 REJECTED-AT
+   0 s" expected" s" n box<n>" NOTE=
+   0 s" found" s" n box<pr2>" NOTE= ;
+
 
 : LIT-FIXTURE ( str -- )
    {: text:str :}
@@ -5104,6 +5114,7 @@ HB-TARGET-LINUX? 0= [if]
    TEST-REPAIR-FOLLOWS
    TEST-RETURN-MEET
    TEST-OPEN-LAYOUT-XPORT
+   TEST-WIDE-FOUND
    TEST-LIVE-BRANCHES
    TEST-TICK-TARGET
    TEST-MADE
