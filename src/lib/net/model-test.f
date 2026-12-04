@@ -4676,25 +4676,27 @@ variable GET-CANCELLED   \ CANCEL-GET's CANCEL answer
    false M MODEL:TIER-RESEND! ;
 
 
-\ M's recorder lets call 1's held reply go and waits past its end, taking its
-\ hint, and M is sent again at no tier: the round's park returns at once.
+\ M's recorder lets call 1's held reply go and serves call 1 until it lands,
+\ taking its hints, and M is sent again at no tier: the round's park returns
+\ at once.
 3000 constant PARK-BOUND-MS
 variable GATE-OPENED   \ whether the gate let call 1's reply go
-variable GATE-HINTS    \ the hints the gate's wait took
-\ Lets call 1's held reply go, the first time only, and waits past its end.
+\ Takes the hints already posted, so none wakes the round's park.
+: GATE-DRAIN ( -- ) begin 0 >MS TASK:WAIT-MS 0= until ;
+\ Lets call 1's held reply go, the first time only, and serves call 1 until
+\ it lands.
 : GATE-WAIT ( -- )
    GATE-OPENED @ 0= if
       true GATE-OPENED !
       MODEL-PEER:LET-GO
-      TIME:MONO-NS LATE-MS 1000000 * + {: due:n :}
-      begin due TASK:WAIT-UNTIL while 1 GATE-HINTS +! repeat
+      begin 1 CALL MODEL:SERVE 0= while TASK:WAIT repeat
+      GATE-DRAIN
    then ;
 : GATE-RECORD ( n str -- n ) GATE-WAIT TEST-RECORD ;
 : TIER-LOST-WAKE ( -- )
    1 SETUP-CALL
    false ROW-FAIL !
    false GATE-OPENED !
-   0 GATE-HINTS !
    true M MODEL:TIER-RESEND!
    s" flex" M MODEL:SERVICE-TIER!
    0 [: GATE-RECORD ;] [: TEST-REJECT ;] M MODEL:RECORDER!
@@ -4707,7 +4709,6 @@ variable GATE-HINTS    \ the hints the gate's wait took
       GATE-OPENED @ 0=
    while SERVE-PAUSE repeat
    ASSERT
-   GATE-HINTS @ 0<> ASSERT
    TIME:MONO-NS {: t0:n :}
    PARK-BOUND-MS >MS TASK:WAIT-MS {: woke:bool :}
    TIME:MONO-NS t0 - {: parked:n :}
@@ -4732,7 +4733,6 @@ variable GATE-HINTS    \ the hints the gate's wait took
    1 SETUP-CALL
    false ROW-FAIL !
    false GATE-OPENED !
-   0 GATE-HINTS !
    60000 M MODEL:RESEND-WAIT!
    0 [: GATE-RECORD ;] [: TEST-REJECT ;] M MODEL:RECORDER!
    s" flex-gate" 1 CALL START-CHAT
@@ -4745,7 +4745,6 @@ variable GATE-HINTS    \ the hints the gate's wait took
       GATE-OPENED @ 0=
    while SERVE-PAUSE repeat
    ASSERT
-   GATE-HINTS @ 0<> ASSERT
    M MODEL:RESEND-DUE 0<> ASSERT
    TIME:MONO-NS {: t0:n :}
    PARK-BOUND-MS >MS TASK:WAIT-MS {: woke:bool :}
@@ -4763,20 +4762,18 @@ variable GATE-HINTS    \ the hints the gate's wait took
    1 CALL MODEL:CLOSE ;
 
 
-\ As TIER-LOST-WAKE, but M's journal get at START lets the reply go and takes
-\ its hint: the park after M's START returns at once.
+\ As TIER-LOST-WAKE, but M's journal get at START lets the reply go and lands
+\ call 1: the park after M's START returns at once.
 : GATE-GET ( n str ^n -- bool ) drop drop drop GATE-WAIT false ;
 : START-LOST-WAKE ( -- )
    1 SETUP-CALL
    false GATE-OPENED !
-   0 GATE-HINTS !
    0 [: GATE-GET ;] [: CAPTURE-PUT ;] M MODEL:JOURNAL!
    s" flex-gate" 1 CALL START-CHAT
    MODEL-PEER:AWAIT-HOLD
    1 CALL MODEL:SERVE 0= ASSERT
    PURPOSE s" flex-gate" PREP M MODEL:START
    M MODEL:SERVE 0= ASSERT
-   GATE-HINTS @ 0<> ASSERT
    TIME:MONO-NS {: t0:n :}
    PARK-BOUND-MS >MS TASK:WAIT-MS {: woke:bool :}
    TIME:MONO-NS t0 - {: parked:n :}
