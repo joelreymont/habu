@@ -770,9 +770,8 @@ STRUCTURE leaf DERIVE addr
    {: state path:n :}
    path begin {: node:n :}
       state node NODE-K N-PATH <> if false exit then
-      state node TEXT$ {: op:str :}
-      op s" +" STR:= op s" *" STR:= or op s" ?" STR:= or if true exit then
-      op s" !" STR:= if false exit then
+      state node WALK? if true exit then
+      state node NEGATED? if false exit then
       state node NODE-B@ dup 0<> if
          state swap RECURSE if true exit then
       else drop then

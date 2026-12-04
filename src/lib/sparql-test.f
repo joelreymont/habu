@@ -3812,11 +3812,30 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" SELECT ?x WHERE { t:60 ((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((!t:25)*)*)*)*)*)*)*)*)*)*)*)*)*)*)*)*)*)*)*)*)*)*)*)*)*)*)*)*)*)*)*)*)*)*)*)*)*)*)*)*)*)*)*)*)*)*)*)*)*)*)*)*)*)*)*)*)*)*)*)*)*)*)*)* ?x }"
    s" {'head':{'vars':['x']},'results':{'bindings':[{'x':{'type':'uri','value':'urn:test:60'}},{'x':{'type':'uri','value':'urn:test:61'}},{'x':{'type':'uri','value':'urn:test:62'}}]}}"
    EXPECT
+   s" SELECT ?x WHERE { t:60 ^(t:26|^(t:26|^(t:26|^(t:26|^(t:26|^(t:26|^(t:26|^(t:26|^(t:26|^(t:26|^(t:26|^(t:26|^(t:26|^(t:26|^(t:26|^(t:26|^(t:26|^(t:26|^(t:26|^(t:26|^(t:26|^(t:26|^(t:26|^(t:26|^(t:26|^(t:26|^(t:26|^(t:26|^(t:26|^(t:26|^(t:26|^(t:26|^(t:26|^(t:26|^(t:26|^(t:26|^(t:26|^(t:26|^(t:26|^(t:26|^(t:26|^(t:26|^(t:26|^(t:26|^(t:26|^(t:26|^(t:26|^(t:26|^(t:26|^(t:26|^(t:26|^(t:26|^(t:26|^(t:26|^(t:26|^(t:26|^(t:26|^(t:26|^(t:26|^(t:26|^(t:26|^(t:26|^(t:26|^(t:26|t:26)*)*)*)*)*)*)*)*)*)*)*)*)*)*)*)*)*)*)*)*)*)*)*)*)*)*)*)*)*)*)*)*)*)*)*)*)*)*)*)*)*)*)*)*)*)*)*)*)*)*)*)*)*)*)*)*)*)*)*)*)*)*)*)* ?x }"
+   s" {'head':{'vars':['x']},'results':{'bindings':[{'x':{'type':'uri','value':'urn:test:60'}},{'x':{'type':'uri','value':'urn:test:61'}},{'x':{'type':'uri','value':'urn:test:62'}}]}}"
+   EXPECT
+   s" SELECT ?x WHERE { t:50 (t:26|(t:26|(t:26|(t:26|(t:26|(t:26|(t:26|(t:26|(t:26|(t:26|(t:26|(t:26|(t:26|(t:26|(t:26|(t:26|(t:26|(t:26|(t:26|(t:26|(t:26|(t:26|(t:26|(t:26|(t:26|(t:26|(t:26|(t:26|(t:26|(t:26|(t:26|(t:26|(t:26|(t:26|(t:26|(t:26|(t:26|(t:26|(t:26|(t:26|(t:26|(t:26|(t:26|(t:26|(t:26|(t:26|(t:26|(t:26|(t:26|(t:26|(t:26|(t:26|(t:26|(t:26|(t:26|(t:26|(t:26|(t:26|(t:26|(t:26|(t:26|(t:26|(t:26|t:25*)*)*)*)*)*)*)*)*)*)*)*)*)*)*)*)*)*)*)*)*)*)*)*)*)*)*)*)*)*)*)*)*)*)*)*)*)*)*)*)*)*)*)*)*)*)*)*)*)*)*)*)*)*)*)*)*)*)*)*)*)*)*)* ?x }"
+   s" {'head':{'vars':['x']},'results':{'bindings':[{'x':{'type':'uri','value':'urn:test:50'}},{'x':{'type':'uri','value':'urn:test:51'}},{'x':{'type':'uri','value':'urn:test:52'}}]}}"
+   EXPECT
    s" SELECT ?x ?y WHERE { ?x (t:26/t:26?)+ ?y }"
    s" {'head':{'vars':['x','y']},'results':{'bindings':[{'x':{'type':'uri','value':'urn:test:60'},'y':{'type':'uri','value':'urn:test:61'}},{'x':{'type':'uri','value':'urn:test:60'},'y':{'type':'uri','value':'urn:test:62'}},{'x':{'type':'uri','value':'urn:test:61'},'y':{'type':'uri','value':'urn:test:62'}}]}}"
    EXPECT
    s" SELECT ?x WHERE { ?m t:26 t:62 . ?m ^(t:26|t:26*)+ ?x }"
    s" {'head':{'vars':['x']},'results':{'bindings':[{'x':{'type':'uri','value':'urn:test:61'}},{'x':{'type':'uri','value':'urn:test:60'}}]}}"
+   EXPECT
+   \ t:99 is in no triple: a + that can take no step answers it.
+   s" SELECT ?x WHERE { t:99 (t:25?)+ ?x }"
+   s" {'head':{'vars':['x']},'results':{'bindings':[{'x':{'type':'uri','value':'urn:test:99'}}]}}"
+   EXPECT
+   s" SELECT ?x WHERE { t:99 (t:26|t:25?)+ ?x }"
+   s" {'head':{'vars':['x']},'results':{'bindings':[{'x':{'type':'uri','value':'urn:test:99'}}]}}"
+   EXPECT
+   s" SELECT ?x WHERE { t:99 (^(t:26|t:25?))+ ?x }"
+   s" {'head':{'vars':['x']},'results':{'bindings':[{'x':{'type':'uri','value':'urn:test:99'}}]}}"
+   EXPECT
+   s" SELECT ?x WHERE { t:99 (t:25?/t:26?)+ ?x }"
+   s" {'head':{'vars':['x']},'results':{'bindings':[{'x':{'type':'uri','value':'urn:test:99'}}]}}"
    EXPECT
    \ The walk starts from the ?m the triple before it binds.
    s" SELECT ?m ?y WHERE { t:60 t:26 ?m . ?m t:26* ?y }"

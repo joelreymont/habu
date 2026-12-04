@@ -3,6 +3,10 @@
 \ boundaries for FILTER and BIND scope. A run ends where a member's own
 \ pattern is appended, so the expansion keeps the triples' order.
 
+\ A path's walks are folded where the answers stay equal, so fewer walks
+\ nest: PostgreSQL reserves each recursive union's memory from estimates
+\ that nested walks multiply. A + whose operand can take no step is *.
+
 require src/lib/sparql/expression.f
 require src/lib/sparql/syntax.f
 require src/lib/sparql/terms.f
@@ -155,6 +159,68 @@ defer SUBQUERY ( ^syntax -- n )
       state s" / or |" [: GROUP-FOLLOWS? ;] CLOSE-PAREN exit
    then state [: nested PATH-FOLLOWS? ;] PATH-IRI ;
 
+\ Whether the node is a path of the operator.
+: OPERATOR? ( ^syntax n str -- bool )
+   {: state node:n op:str :}
+   state node NODE-K N-PATH <> if false exit then
+   state node TEXT$ op STR:= ;
+
+\ Whether path n is a walk.
+: WALK? ( ^syntax n -- bool )
+   {: state path:n :}
+   state path s" *" OPERATOR? state path s" +" OPERATOR? or
+   state path s" ?" OPERATOR? or ;
+
+\ Whether path n can take no step: whether it matches the empty path.
+: MATCHES-EMPTY? ( ^syntax n -- bool )
+   {: state path:n :}
+   state path s" *" OPERATOR? state path s" ?" OPERATOR? or if true exit then
+   state path s" +" OPERATOR? state path s" ^" OPERATOR? or if
+      state state path NODE-A@ RECURSE exit
+   then
+   state path s" |" OPERATOR? if
+      state state path NODE-A@ RECURSE state state path NODE-B@ RECURSE or exit
+   then
+   state path s" /" OPERATOR? if
+      state state path NODE-A@ RECURSE state state path NODE-B@ RECURSE and exit
+   then false ;
+
+\ Path n with each walk on it or below its | and walks replaced by its
+\ operand.
+: UNWALK ( ^syntax n -- n )
+   {: state path:n :}
+   state path s" |" OPERATOR? if
+      state path state state path NODE-A@ RECURSE NODE-A!
+      state path state state path NODE-B@ RECURSE NODE-B! path exit
+   then
+   state path WALK? if state state path NODE-A@ RECURSE exit then path ;
+
+\ The walk op of path n: (X a) b is X a where a = b, else X*; and its
+\ operand is UNWALK's under * and +.
+: PATH-WALK ( ^syntax str n -- n )
+   {: state op:str path:n :}
+   op s" +" STR:= state path MATCHES-EMPTY? and if s" *" else op then
+   {: walk:str :}
+   state path WALK? if
+      state path walk OPERATOR? if path exit then
+      state path s" *" OPERATOR? 0= if state path s" *" TEXT! then
+      state path state state path NODE-A@ UNWALK NODE-A! path exit
+   then
+   walk s" ?" STR:= if state N-PATH walk path 0 OPERATOR-NODE exit then
+   state N-PATH walk state path UNWALK 0 OPERATOR-NODE ;
+
+\ The inverse of path n: ^^X is X, ^(X a) is (^X) a, and ^(X|Y) is ^X|^Y.
+: INVERSE-PATH ( ^syntax n -- n )
+   {: state path:n :}
+   state path s" ^" OPERATOR? if state path NODE-A@ exit then
+   state path WALK? if
+      state path state state path NODE-A@ RECURSE NODE-A! path exit
+   then
+   state path s" |" OPERATOR? if
+      state path state state path NODE-A@ RECURSE NODE-A!
+      state path state state path NODE-B@ RECURSE NODE-B! path exit
+   then state N-PATH s" ^" path 0 OPERATOR-NODE ;
+
 : PATH-ELEMENT ( ^syntax bool -- n )
    {: state nested:bool :}
    state s" ^" ACCEPT$ {: inverse:bool :}
@@ -162,10 +228,9 @@ defer SUBQUERY ( ^syntax -- n )
    state s" *" IS$ state s" ?" IS$ or
    state s" +" IS$ state SIGNED-NUMBER? 0= and or if
       state TOKEN$ {: text:str :} state NEXT-TOKEN
-      state N-PATH text path 0 OPERATOR-NODE
+      state text path PATH-WALK
    else path then {: element:n :}
-   inverse if state N-PATH s" ^" element 0 OPERATOR-NODE
-   else element then ;
+   inverse if state element INVERSE-PATH else element then ;
 
 : PATH-PRECEDENCE ( ^syntax -- n )
    {: state :}

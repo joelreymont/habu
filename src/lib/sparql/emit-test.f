@@ -2931,6 +2931,40 @@ HEAVY-SLICE-READ
    all s" u.o_ref AS an FROM t.more " STR:COUNT-SUB 2 T=
    all s" u.o AS an FROM t.nat " STR:COUNT-SUB 2 T= ;
 
+\ The nested path, labelled by its rule, compiles to its folded form's
+\ statement.
+: FOLDS-TO ( str str str ^ALLOC:allocator -- )
+   {: label:str nested:str folded:str al:^ :}
+   label T-LABEL
+   nested ROOTED-STORE al PAIR-SQL folded ROOTED-STORE al PAIR-SQL T$= ;
+
+: TEST-WALK-FOLD ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   s" a walk of a walk folds"
+   s" SELECT * WHERE { ?x (<urn:p>+)? <urn:c> }"
+   s" SELECT * WHERE { ?x <urn:p>* <urn:c> }" al FOLDS-TO
+   s" an inverse of a walk folds"
+   s" SELECT * WHERE { ?x ^(<urn:p>+) <urn:c> }"
+   s" SELECT * WHERE { ?x (^<urn:p>)+ <urn:c> }" al FOLDS-TO
+   s" a walk of an alternative of a walk folds"
+   s" SELECT * WHERE { ?x (<urn:q>|<urn:p>?)+ <urn:c> }"
+   s" SELECT * WHERE { ?x (<urn:q>|<urn:p>)* <urn:c> }" al FOLDS-TO
+   s" a walk of the same walk folds"
+   s" SELECT * WHERE { ?x (<urn:p>+)+ <urn:c> }"
+   s" SELECT * WHERE { ?x <urn:p>+ <urn:c> }" al FOLDS-TO
+   s" a + of an alternative of a + folds"
+   s" SELECT * WHERE { ?x (<urn:q>|<urn:p>+)+ <urn:c> }"
+   s" SELECT * WHERE { ?x (<urn:q>|<urn:p>)+ <urn:c> }" al FOLDS-TO
+   s" a + that can take no step is *"
+   s" SELECT * WHERE { ?x (<urn:p>?/<urn:q>?)+ <urn:c> }"
+   s" SELECT * WHERE { ?x (<urn:p>?/<urn:q>?)* <urn:c> }" al FOLDS-TO
+   s" an inverse of an alternative folds"
+   s" SELECT * WHERE { ?x (^(<urn:q>|<urn:p>*))* <urn:c> }"
+   s" SELECT * WHERE { ?x (^<urn:q>|^<urn:p>)* <urn:c> }" al FOLDS-TO
+   s" an inverse that can take no step is *"
+   s" SELECT * WHERE { ?x (^(<urn:p>?/<urn:q>?))+ <urn:c> }"
+   s" SELECT * WHERE { ?x (^(<urn:p>?/<urn:q>?))* <urn:c> }" al FOLDS-TO ;
+
 \ Objects: t.w's a numeric column, t.n's a text column, t.i's an instant one.
 : TYPED-STORE ( -- str )
    s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}, \"num\": {\"in\": \"t.num\", \"out\": \"t.num_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#integer\", \"http://www.w3.org/2001/XMLSchema#decimal\"], \"type\": \"numeric\"}, \"txt\": {\"in\": \"t.txt\", \"out\": \"t.txt_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#string\"], \"type\": \"text\"}, \"ts\": {\"in\": \"t.ts\", \"out\": \"t.ts_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#dateTime\"], \"type\": \"timestamptz\"}}, \"sources\": [{\"from\": \"t.w\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:w\"}}, \"o\": {\"col\": \"o\", \"shape\": \"num\", \"notnull\": true}}, {\"from\": \"t.n\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:n\"}}, \"o\": {\"col\": \"o\", \"shape\": \"txt\", \"notnull\": true}}, {\"from\": \"t.i\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:i\"}}, \"o\": {\"col\": \"o\", \"shape\": \"ts\", \"notnull\": true}}]}" ;
@@ -3714,7 +3748,8 @@ HEAVY-SLICE-READ
    [: TEST-UNSHARED ;] ARENA:WITH
    [: TEST-MERGED ;] ARENA:WITH [: TEST-ROWS ;] ARENA:WITH
    [: TEST-ROW-JOIN ;] ARENA:WITH [: TEST-HELD-KNOWN ;] ARENA:WITH
-   [: TEST-ROOTED ;] ARENA:WITH [: TEST-ORDER-NATIVE ;] ARENA:WITH
+   [: TEST-ROOTED ;] ARENA:WITH [: TEST-WALK-FOLD ;] ARENA:WITH
+   [: TEST-ORDER-NATIVE ;] ARENA:WITH
    [: TEST-BOOLEAN-NATIVE ;] ARENA:WITH
    [: TEST-TEXT-NATIVE ;] ARENA:WITH [: TEST-TEXT-NEST ;] ARENA:WITH
    [: TEST-STR-NATIVE ;] ARENA:WITH

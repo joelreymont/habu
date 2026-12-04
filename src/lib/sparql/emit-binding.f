@@ -47,12 +47,6 @@ private
    state a NODE-NAME state b NODE-NAME {: ka:n la:str kb:n lb:str :}
    ka kb = la lb STR:= and ;
 
-\ Whether the node is a path of the operator.
-: OPERATOR? ( ^syntax n str -- bool )
-   {: state node:n op:str :}
-   state node NODE-K N-PATH <> if false exit then
-   state node TEXT$ op STR:= ;
-
 : NEGATED? ( ^syntax n -- bool ) s" !" OPERATOR? ;
 
 \ Rejects the query when n more reads pass a statement's bound on reads.

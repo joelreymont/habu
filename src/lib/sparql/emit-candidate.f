@@ -6,6 +6,7 @@ require src/lib/sparql/syntax.f
 require src/lib/sparql/segs.f
 require src/lib/vector.f
 require src/lib/sparql/iri.f
+require src/lib/sparql/pattern.f
 require src/lib/sparql/statement.f
 require src/lib/sort.f
 require src/lib/sparql/emit-plan.f
