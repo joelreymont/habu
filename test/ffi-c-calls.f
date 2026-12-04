@@ -1,13 +1,11 @@
 \ ffi-c-calls.f - FUNCTION: calls against C functions the run builds.
-\ Loaded by src/lib/ffi-test.f on macOS and Linux arm64, inside package
-\ FFI-TEST. No system function takes nine longs and a double, or returns a
-\ narrow integer with the register's high bits set, so the run builds its
-\ callees with the system compiler. A spilling callee weighs its inputs by
-\ position, so an input read from the wrong register or stack cell fails its
-\ case. A declaration passes at most 16 C arguments, so no call spills both
-\ kinds: a mixed case spills longs between floats in registers. On Linux a
-\ narrow callee returns its long input whole; Apple's ABI has the callee
-\ extend it.
+\ Loaded by src/lib/ffi-test.f on macOS and Linux, inside package FFI-TEST.
+\ No system function takes nine longs and a double, or returns a narrow
+\ integer with the register's high bits set, so the run builds its callees
+\ with the system compiler. A spilling callee weighs its inputs by position,
+\ so an input read from the wrong register or stack cell fails its case. On
+\ Linux a narrow callee returns its long input whole; Apple's ABI has the
+\ callee extend it.
 
 require src/lib/fs.f
 require src/lib/fs-mutate.f
@@ -15,6 +13,7 @@ require src/lib/codegen.f
 require src/lib/test/c-library.f
 require src/lib/test/assert.f
 require src/lib/ffi-abi.f
+require src/lib/le.f
 
 CODEGEN:BUFFER FFI-T-CC-SRC
 create FFI-T-CC-SRC-PATH PATH-CAP allot
@@ -25,6 +24,47 @@ variable FFI-T-CC-LIB-U
 : FFI-T-CC-L+ ( str -- )
    FFI-T-CC-SRC CODEGEN:APPEND-STRING
    10 FFI-T-CC-SRC CODEGEN:APPEND-BYTE ;
+
+CODEGEN:BUFFER FFI-T-CC-HB
+
+: FFI-T-CC-C+ ( str -- ) FFI-T-CC-SRC CODEGEN:APPEND-STRING ;
+: FFI-T-CC-C# ( n -- ) FFI-T-CC-SRC CODEGEN:APPEND-DECIMAL ;
+: FFI-T-CC-H+ ( str -- ) FFI-T-CC-HB CODEGEN:APPEND-STRING ;
+: FFI-T-CC-H# ( n -- ) FFI-T-CC-HB CODEGEN:APPEND-DECIMAL ;
+
+127 constant FFI-T-CC-ALL-N
+: FFI-T-CC-LONG? ( n -- bool ) 2 mod 1 = ;
+
+: FFI-T-CC-PARAM ( str n -- ) {: type:str i:n :}
+   type FFI-T-CC-C+ s"  a" FFI-T-CC-C+ i FFI-T-CC-C# ;
+
+\ Inputs a1..an, each weighed by its position.
+: FFI-T-CC-TERM ( n -- ) {: i:n :}
+   s"  + " FFI-T-CC-C+ i FFI-T-CC-C# s" *a" FFI-T-CC-C+ i FFI-T-CC-C# ;
+: FFI-T-CC-TERMS ( n -- ) 1+ 1 ?do i FFI-T-CC-TERM loop ;
+
+: FFI-T-CC-ALL-C ( -- )
+   s" D hb_cc_all(" FFI-T-CC-C+
+   FFI-T-CC-ALL-N 1+ 1 ?do
+      i 1 > if s" , " FFI-T-CC-C+ then
+      i FFI-T-CC-LONG? if s" L" else s" D" then i FFI-T-CC-PARAM
+   loop
+   s" ) {" FFI-T-CC-L+  s"    return 0" FFI-T-CC-C+
+   FFI-T-CC-ALL-N FFI-T-CC-TERMS  s" ; }" FFI-T-CC-L+ ;
+
+\ On AAPCS64 the record's address lands in stack cell 60, the bitmap's second
+\ cell; the callee answers -1 for a record off its native stack.
+68 constant FFI-T-CC-FAR-N
+
+: FFI-T-CC-FAR-C ( -- )
+   s" typedef struct { L x, y, z; } R3;" FFI-T-CC-L+
+   s" L hb_cc_far(" FFI-T-CC-C+
+   FFI-T-CC-FAR-N 1+ 1 ?do s" L" i FFI-T-CC-PARAM s" , " FFI-T-CC-C+ loop
+   s" R3 r) {" FFI-T-CC-L+
+   s"    char here; L d = (char *)&r - (char *)&here;" FFI-T-CC-L+
+   s"    if (d < -(1L << 20) || d > (1L << 20)) return -1;" FFI-T-CC-L+
+   s"    return 0" FFI-T-CC-C+  FFI-T-CC-FAR-N FFI-T-CC-TERMS
+   s"  + 69*r.x + 70*r.y + 71*r.z; }" FFI-T-CC-L+ ;
 
 : FFI-T-CC-C ( -- )
    s" typedef long L; typedef double D;" FFI-T-CC-L+
@@ -67,7 +107,9 @@ variable FFI-T-CC-LIB-U
    s"    va_list ap; va_start(ap, i); int j = va_arg(ap, int); va_end(ap);"
    FFI-T-CC-L+
    s"    return a + 2*b + 3*c + 4*d + 5*e + 6*f + 7*g + 8*h + 9*i + 10*j; }"
-   FFI-T-CC-L+ ;
+   FFI-T-CC-L+
+   FFI-T-CC-ALL-C
+   FFI-T-CC-FAR-C ;
 
 : FFI-T-CC-LIB$ ( -- str )
    HB-TARGET-MACOS? if s" libhbccalls.dylib" exit then
@@ -145,6 +187,52 @@ FUNCTION: FFI-T-CC-L9VU hb_cc_l9vu ( n n n n n n n n n u8 -- n )
    1 8 FFI-T-CC-NS 10 11 FFI-T-CC-NS + s>f
    9 9 FFI-T-CC-RS f+ 12 16 FFI-T-CC-RS f+ f= T-ASSERT ;
 
+: FFI-T-CC-ALL-SUM ( -- r )
+   0.0 FFI-T-CC-ALL-N 1+ 1 ?do
+      i s>f  i FFI-T-CC-LONG? if i FFI-T-CC-N s>f else i FFI-T-CC-R then
+      f* f+
+   loop ;
+
+: FFI-T-CC-PUSH ( n bool -- ) {: i:n long:bool :}
+   s"  " FFI-T-CC-H+ i FFI-T-CC-H#
+   long if s"  FFI-T-CC-N" else s"  FFI-T-CC-R" then FFI-T-CC-H+ ;
+
+: FFI-T-CC-ALL$ ( -- str )
+   FFI-T-CC-HB CODEGEN:RESET
+   s" FUNCTION: FFI-T-CC-I127 hb_cc_all (" FFI-T-CC-H+
+   FFI-T-CC-ALL-N 1+ 1 ?do
+      i FFI-T-CC-LONG? if s"  n" else s"  r" then FFI-T-CC-H+
+   loop
+   s"  -- r ) ;FUNCTION" FFI-T-CC-H+
+   FFI-T-CC-ALL-N 1+ 1 ?do i i FFI-T-CC-LONG? FFI-T-CC-PUSH loop
+   s"  FFI-T-CC-I127 FFI-T-CC-ALL-SUM f= T-ASSERT" FFI-T-CC-H+
+   FFI-T-CC-HB CODEGEN:CONTENTS ;
+
+: FFI-T-CC-ALL ( -- )
+   s" 127 inputs: longs and doubles both past their registers" T-LABEL
+   FFI-T-CC-ALL$ evaluate-closed ;
+
+create FFI-T-CC-REC 24 allot
+
+: FFI-T-CC-FAR-SUM ( -- n )
+   1 FFI-T-CC-FAR-N FFI-T-CC-NS  69 101 * +  70 -202 * +  71 303 * + ;
+
+: FFI-T-CC-FAR$ ( -- str )
+   FFI-T-CC-HB CODEGEN:RESET
+   s" FUNCTION: FFI-T-CC-RFAR hb_cc_far (" FFI-T-CC-H+
+   FFI-T-CC-FAR-N 0 ?do s"  n" FFI-T-CC-H+ loop
+   s"  ^u8 -- n ) " FFI-T-CC-H+  FFI-T-CC-FAR-N FFI-T-CC-H#
+   s"  24 STRUCT-ARG ;FUNCTION" FFI-T-CC-H+
+   FFI-T-CC-FAR-N 1+ 1 ?do i true FFI-T-CC-PUSH loop
+   s"  FFI-T-CC-REC FFI-T-CC-RFAR FFI-T-CC-FAR-SUM T=" FFI-T-CC-H+
+   FFI-T-CC-HB CODEGEN:CONTENTS ;
+
+: FFI-T-CC-FAR ( -- )
+   s" a record after 68 longs reads the record" T-LABEL
+   101 FFI-T-CC-REC LE:U64!  -202 FFI-T-CC-REC 8 + LE:U64!
+   303 FFI-T-CC-REC 16 + LE:U64!
+   FFI-T-CC-FAR$ evaluate-closed ;
+
 : FFI-T-CC-NARROW ( -- )
    s" a u8 result reads its 8 bits" T-LABEL
    $1FF FFI-T-CC-U8 $FF T=
@@ -199,4 +287,6 @@ FFI-T-CC-NARROW-STACK
 FFI-T-CC-INT-STACK
 FFI-T-CC-VARIADIC
 FFI-T-CC-MIXED
+FFI-T-CC-ALL
+FFI-T-CC-FAR
 FFI-T-CC-NARROW

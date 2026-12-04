@@ -27,7 +27,6 @@ FUNCTION: FFI-T-SUM12 hb_sum12 ( ^u8 -- i32 ) 0 12 STRUCT-ARG ;FUNCTION
 FUNCTION: FFI-T-SUM16 hb_sum16 ( ^u8 -- n ) 0 16 STRUCT-ARG ;FUNCTION
 FUNCTION: FFI-T-SUM24 hb_sum24 ( ^u8 -- n ) 0 24 STRUCT-ARG ;FUNCTION
 FUNCTION: FFI-T-SUM32 hb_sum32 ( ^u8 -- n ) 0 32 STRUCT-ARG ;FUNCTION
-\ The record alone fills the 16-cell staging buffer.
 FUNCTION: FFI-T-SUM128 hb_sum128 ( ^u8 -- n ) 0 128 STRUCT-ARG ;FUNCTION
 FUNCTION: FFI-T-SPILL16 hb_spill16 ( n n n n n n n ^u8 n -- n )
    7 16 STRUCT-ARG
@@ -213,6 +212,16 @@ CALLBACK: FFI-T-SA-CB ( -- n ) 0 FALLBACK ;CALLBACK
    s"  15 $7FFFFFFFFFFFFF7F STRUCT-ARG ;FUNCTION" FFI-T-SRC+
    FFI-T-SRC CODEGEN:CONTENTS ;
 
+\ A declaration of count inputs, the last a 32-byte record's destination.
+: FFI-T-SA-INPUTS$ ( n -- str ) {: count:n :}
+   FFI-T-SRC CODEGEN:RESET
+   s" FUNCTION: FFI-T-SA-IN" FFI-T-SRC+
+   count FFI-T-SRC CODEGEN:APPEND-DECIMAL
+   s"  hb_none (" FFI-T-SRC+
+   count 1- 0 ?do s"  n" FFI-T-SRC+ loop
+   s"  ^u8 -- ) 32 STRUCT-RESULT ;FUNCTION" FFI-T-SRC+
+   FFI-T-SRC CODEGEN:CONTENTS ;
+
 \ The record is captured, so stderr carries none.
 : FFI-T-SA-ARITY ( [ -- ] str str -- )
    {: h:str p:str :}
@@ -223,7 +232,7 @@ CALLBACK: FFI-T-SA-CB ( -- n ) 0 FALLBACK ;CALLBACK
    DECL-DIAG:OFF ;
 
 : FFI-T-SA-STAGING ( [ -- ] -- )
-   s" error[E-FFI-ARITY]: a struct call stages at most 16 cells of stack inputs and record copies"
+   s" error[E-FFI-ARITY]: a struct call stages at most 127 cells of stack inputs and record copies"
    s" = help: pass the large records by address through a C function"
    FFI-T-SA-ARITY ;
 
@@ -265,31 +274,30 @@ CALLBACK: FFI-T-SA-CB ( -- n ) 0 FALLBACK ;CALLBACK
       evaluate-closed ;]
       s" error[E-FFI-SYNTAX]: STRUCT-ARG with a float result" FFI-T-RECORD
 
-   s" struct staging past sixteen cells is rejected before publication" T-LABEL
-   [: s" FUNCTION: FFI-T-SA-CAP hb_sum128 ( ^u8 -- n ) 0 129 STRUCT-ARG ;FUNCTION"
+   s" struct staging past 127 cells is rejected before publication" T-LABEL
+   [: s" FUNCTION: FFI-T-SA-CAP hb_sum128 ( ^u8 -- n ) 0 1017 STRUCT-ARG ;FUNCTION"
       evaluate-closed ;] FFI-T-SA-STAGING
-   s" FUNCTION: FFI-T-SA-CAP hb_sum128 ( ^u8 -- n ) 0 128 STRUCT-ARG ;FUNCTION"
+   s" FUNCTION: FFI-T-SA-CAP hb_sum128 ( ^u8 -- n ) 0 1016 STRUCT-ARG ;FUNCTION"
    evaluate-closed
-   [: s" FUNCTION: FFI-T-SA-CAP2 hb_none ( n n n n n n n n ^u8 -- n ) 8 113 STRUCT-ARG ;FUNCTION"
+   [: s" FUNCTION: FFI-T-SA-CAP2 hb_none ( n n n n n n n n ^u8 -- n ) 8 1001 STRUCT-ARG ;FUNCTION"
       evaluate-closed ;] FFI-T-SA-STAGING
-   s" FUNCTION: FFI-T-SA-CAP2 hb_none ( n n n n n n n n ^u8 -- n ) 8 112 STRUCT-ARG ;FUNCTION"
+   s" FUNCTION: FFI-T-SA-CAP2 hb_none ( n n n n n n n n ^u8 -- n ) 8 1000 STRUCT-ARG ;FUNCTION"
    evaluate-closed
    [: s" FUNCTION: FFI-T-SA-CAP6 hb_none ( ^u8 -- n ) 0 $7FFFFFFFFFFFFFFF STRUCT-ARG ;FUNCTION"
       evaluate-closed ;] FFI-T-SA-STAGING
    [: FFI-T-SA-WRAP$ evaluate-closed ;] FFI-T-SA-STAGING
    HB-TARGET-X86-64? HB-TARGET-WINDOWS? 0= and if
       s" a SysV hidden result consumes one integer register" T-LABEL
-      s" FUNCTION: FFI-T-SA-HIDDEN hb_none ( n n n n n ^u8 ^u8 -- ) 5 128 STRUCT-ARG 32 STRUCT-RESULT ;FUNCTION"
+      s" FUNCTION: FFI-T-SA-HIDDEN hb_none ( n n n n n ^u8 ^u8 -- ) 5 1016 STRUCT-ARG 32 STRUCT-RESULT ;FUNCTION"
       evaluate-closed
-      [: s" FUNCTION: FFI-T-SA-HIDDEN2 hb_none ( n n n n n n ^u8 ^u8 -- ) 6 128 STRUCT-ARG 32 STRUCT-RESULT ;FUNCTION"
+      [: s" FUNCTION: FFI-T-SA-HIDDEN2 hb_none ( n n n n n n ^u8 ^u8 -- ) 6 1016 STRUCT-ARG 32 STRUCT-RESULT ;FUNCTION"
          evaluate-closed ;] FFI-T-SA-STAGING
    then
-   s" sixteen inputs are the limit, a struct destination included" T-LABEL
-   s" FUNCTION: FFI-T-SA-CAP4 hb_none ( n n n n n n n n n n n n n n n ^u8 -- ) 32 STRUCT-RESULT ;FUNCTION"
-   evaluate-closed
-   [: s" FUNCTION: FFI-T-SA-CAP5 hb_none ( n n n n n n n n n n n n n n n n ^u8 -- ) 32 STRUCT-RESULT ;FUNCTION"
-      evaluate-closed ;]
-   s" error[E-FFI-ARITY]: a FUNCTION: declaration has at most 16 inputs, a str counting two" FFI-T-RECORD ;
+   s" 127 inputs are the limit, a struct destination included" T-LABEL
+   127 FFI-T-SA-INPUTS$ evaluate-closed
+   [: 128 FFI-T-SA-INPUTS$ evaluate-closed ;]
+   s" error[E-FFI-ARITY]: a FUNCTION: declaration has at most 127 inputs, C's limit (C17 5.2.4.1), a str counting two"
+   FFI-T-RECORD ;
 
 : FFI-T-STRUCT-ARGS ( -- )
    FFI-T-REGISTER-ARGS

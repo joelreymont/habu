@@ -62,7 +62,6 @@ EXPORT SOURCE-ROOT:OPENED
 EXPORT SOURCE-ROOT:CLOSED
 EXPORT SOURCE-ROOT:NESTED-REJECT
 
-FFI-ABI:STACK-BUF-BYTES 1 cells / constant FFI-MAX-ARGS
 \ AAPCS64's integer argument registers, and both ABIs' float slots.
 FFI-ABI:FBUF-BYTES 1 cells / constant REG-MAX
 2 constant FFI-RTLD-NOW
@@ -92,6 +91,9 @@ FFI-ABI:FBUF-BYTES 1 cells / constant REG-MAX
 
 : FFI-DLBUF ( -- ^n )
    data-base FFI-ABI:DLBUF-OFF + ;
+
+: FFI-RELOC ( -- ^n )
+   data-base FFI-ABI:RELOC-OFF + ;
 
 \ CELL>PTR stays private: a foreign address carries no length, so only a word
 \ that knows the callee's width may publish one.
@@ -152,6 +154,15 @@ CAST: CELL>PTR ( n -- ^u8 )
    {: value:^ off:n :}
    value PTR>CELL off STACK-VALUE! ;
 
+\ Each struct call clears the bitmap after RESOLVE-ROW, whose loader can nest
+\ a struct call, then marks each cell it stages a record copy's address in.
+: RELOC-CLEAR ( -- )
+   FFI-ABI:RELOC-BYTES 1 cells / 0 ?do 0 FFI-RELOC i cells + ! loop ;
+
+: RELOC-MARK ( n -- ) {: bit:n :}
+   FFI-RELOC bit 64 / cells + {: word:^ :}
+   word @ 1 bit 64 mod lshift or word ! ;
+
 \ The handle, or 0 and why, the loader's reason read through dlerr at once: a
 \ later loader call replaces it. why is 0 when dlerr is 0 or the open succeeded.
 HB-TARGET-WINDOWS? 0= [if]
@@ -193,10 +204,9 @@ PATH-CAP 1 + constant LIB-PATH-CAP
 0 cells constant FN-ADDR-OFF
 1 cells constant FN-LIB-OFF
 2 cells constant FN-SPILL-OFF
-3 cells constant FN-RELOC-OFF
-4 cells constant FN-NAME-OFF              \ the symbol's address, a pointer cell
-5 cells constant FN-NAME-LEN-OFF          \ the symbol's length, its 0 byte not counted
-6 cells constant FN-ROW-BYTES
+3 cells constant FN-NAME-OFF              \ the symbol's address, a pointer cell
+4 cells constant FN-NAME-LEN-OFF          \ the symbol's length, its 0 byte not counted
+5 cells constant FN-ROW-BYTES
 0 cells constant LIB-LEN-OFF
 1 cells constant LIB-HANDLE-OFF
 2 cells constant LIB-FAILED-OFF
@@ -310,10 +320,6 @@ variable LIB-N
 : FN-SPILL@ ( n -- n )
    {: idx:n :}
    idx FN-SPILL-OFF FN-FIELD @ ;
-
-: FN-RELOC@ ( n -- n )
-   {: idx:n :}
-   idx FN-RELOC-OFF FN-FIELD @ ;
 
 : LIB-PATH ( n -- ^u8 )
    {: idx:n :}
@@ -648,9 +654,6 @@ private
 
 \ ---- the declared-function surface ----------------------------------------
 
-\ The cells a declaration's stack arguments and private record copies share.
-: STACK-CELLS ( -- n ) FFI-MAX-ARGS ;
-
 \ Render into the caller's CODEGEN buffer; the caller owns the returned span.
 \ A Windows name is MinGW-w64's, lib<base>-<v>.dll.
 : LIBRARY-NAME$ ( str n ^n -- str ) {: base:str version:n buf:^ :}
@@ -731,7 +734,7 @@ HB-TARGET-WINDOWS? 0= [if]
 \ The two integer result registers, in address order.
 : CALL-STRUCT ( n -- n n ) {: idx:n :}
    idx FN-LOOKUP {: fn:n :}
-   FFI-BUF FFI-FBUF FFI-STACK-BUF idx FN-SPILL@ idx FN-RELOC@ fn ffi-call-struct ;
+   FFI-BUF FFI-FBUF FFI-STACK-BUF idx FN-SPILL@ FFI-RELOC fn ffi-call-struct ;
 
 : CALL-STRUCT-PTR ( n -- ^u8 ) CALL-STRUCT drop CELL>PTR ;
 [then]
@@ -768,10 +771,12 @@ HB-TARGET-WINDOWS? 0= [if]
    loop ;
 
 : STRUCT-COPY-REG! ( str n n -- ) {: src:str pay:n reg:n :}
-   src pay RECORD-COPY reg VALUE! ;
+   src pay RECORD-COPY reg VALUE!
+   reg RELOC-MARK ;
 
 : STRUCT-COPY-STACK! ( str n n -- ) {: src:str pay:n pos:n :}
-   src pay RECORD-COPY pos STACK-VALUE! ;
+   src pay RECORD-COPY pos STACK-VALUE!
+   FFI-ABI:RELOC-REGS pos 8 / + RELOC-MARK ;
 
 \ A record of len bytes returned in two registers lands at exactly its width;
 \ one larger than 16 bytes is already in place through the hidden pointer.
@@ -780,15 +785,12 @@ HB-TARGET-WINDOWS? 0= [if]
    lo dst len 8 min >str REG-STORE
    len 8 > if hi dst 8 + len 8 - >str REG-STORE then ;
 
-\ Whether row idx is the declaration of name in library lib with spills stack
-\ cells and relocation mask reloc, a row's identity: no call reads an
-\ argument count from its row. The stored symbol's length decides along with
-\ its bytes, so neither a prefix nor a name holding a 0 byte matches a row.
-: SAME-FN? ( str n n n n -- bool )
-   {: name:str lib:n spills:n reloc:n idx:n :}
+\ A row's identity: no call reads an argument count from its row. The stored
+\ length keeps a prefix or a name holding a 0 byte from matching.
+: SAME-FN? ( str n n n -- bool )
+   {: name:str lib:n spills:n idx:n :}
    idx FN-LIB@ lib <> if false exit then
    idx FN-SPILL@ spills <> if false exit then
-   idx FN-RELOC@ reloc <> if false exit then
    idx NAME-LEN name STR:LEN <> if false exit then
    name idx FN-NAME name STR:LEN >str STR:= ;
 
@@ -803,25 +805,24 @@ HB-TARGET-WINDOWS? 0= [if]
    b idx NAME-CELL !
    name STR:LEN idx FN-NAME-LEN-OFF FN-FIELD ! ;
 
-\ The row of name in library lib with spills and reloc, or -1 for none.
-: FN-INDEX ( str n n n -- n )
-   {: name:str lib:n spills:n reloc:n :}
+\ The row of name in library lib with spills, or -1 for none.
+: FN-INDEX ( str n n -- n )
+   {: name:str lib:n spills:n :}
    FN-N @ 0 ?do
-      name lib spills reloc i SAME-FN? if i unloop exit then
+      name lib spills i SAME-FN? if i unloop exit then
    loop
    -1 ;
 
-\ The row of name in library lib with spills and reloc: the existing one, else
-\ a new unresolved row.
-: DECLARE-ROW ( str n n n -- n )
-   {: name:str lib:n spills:n reloc:n :}
-   name lib spills reloc FN-INDEX dup 0 >= if exit then drop
+\ The row of name in library lib with spills: the existing one, else a new
+\ unresolved row.
+: DECLARE-ROW ( str n n -- n )
+   {: name:str lib:n spills:n :}
+   name lib spills FN-INDEX dup 0 >= if exit then drop
    FN-NEW
    FN-N @ {: idx:n :}
    name idx NAME-STORE
    FN-N @ 1+ FN-N !
    spills idx FN-SPILL-OFF FN-FIELD !
-   reloc idx FN-RELOC-OFF FN-FIELD !
    lib idx FN-LIB-OFF FN-FIELD !
    0 idx FN-ADDR!
    idx ;
@@ -842,9 +843,9 @@ HB-TARGET-WINDOWS? 0= [if]
 : ERRNO-CLEAR ( -- )
    0 ERRNO-FN CALL-0 CELL>PTR LE:U32! ;
 
-ERRNO-SYMBOL$ PROCESS 0 0 DECLARE-ROW ERRNO-FN-CELL !
+ERRNO-SYMBOL$ PROCESS 0 DECLARE-ROW ERRNO-FN-CELL !
 
-s" dlerror" PROCESS 0 0 DECLARE-ROW DLERROR-FN-CELL !
+s" dlerror" PROCESS 0 DECLARE-ROW DLERROR-FN-CELL !
 [then]
 
 HB-TARGET-WINDOWS? [if]
@@ -857,9 +858,9 @@ HB-TARGET-WINDOWS? [if]
    0 ERRNO-SET-FN CALL-1 drop ;
 
 \ GetLastError is both the errno row and the loader's reason row.
-s" GetLastError" s" KERNEL32.dll" LIBRARY-PATH 0 0 DECLARE-ROW
+s" GetLastError" s" KERNEL32.dll" LIBRARY-PATH 0 DECLARE-ROW
 dup ERRNO-FN-CELL !  DLERROR-FN-CELL !
-s" SetLastError" s" KERNEL32.dll" LIBRARY-PATH 0 0 DECLARE-ROW
+s" SetLastError" s" KERNEL32.dll" LIBRARY-PATH 0 DECLARE-ROW
 ERRNO-SET-FN-CELL !
 [then]
 
@@ -922,15 +923,15 @@ ERRNO-SET-FN-CELL !
 \ is aligned as the C record is. A `create … allot` block is cell-aligned;
 \ a record holding a 16-byte aligned member needs 16. A record of 16 bytes or
 \ fewer is stored a byte at a time, at any address.
-\ The destination counts toward the sixteen inputs, a str counting two, so at
-\ most fifteen C arguments remain, placed as STRUCT-ARG's are.
+\ The destination counts as an input, a str counting two; the C arguments are
+\ placed as STRUCT-ARG's are.
 \
 \ `idx bytes STRUCT-ARG` declares input idx, a `^u8`, the address of a C
 \ struct of `bytes`, any positive count, passed by value: one C argument,
 \ read at exactly `bytes` when the call is staged, so the callee never sees
 \ the source. The record has the same member restrictions as STRUCT-RESULT.
 \ A struct call places its other inputs as any call does. The stack cells,
-\ copies and alignment padding share sixteen cells, rejected past that at
+\ copies and alignment padding share the staging cells, rejected past them at
 \ ;FUNCTION (E-FFI-ARITY). AAPCS64 also excludes, because a byte count cannot
 \ reveal them, records aligned beyond 16 bytes and 16-byte aligned ones of 16
 \ bytes or fewer: Apple arm64 may start such a record in an odd register like
@@ -957,7 +958,7 @@ private
 
 \ Each C argument but a record takes at most one 8-byte stack slot, so ARG-MAX
 \ arguments fit FFI's stack buffer.
-FFI-MAX-ARGS constant ARG-MAX
+FFI-ABI:STACK-CELLS constant ARG-MAX
 \ The longest type text IN-TOKEN or OUT-TOKEN records, nullable<u8>, fits.
 $10 constant TYPE-CAP
 6 constant X86-INT-REG-MAX                \ SysV rdi, rsi, rdx, rcx, r8, r9
@@ -1242,7 +1243,8 @@ private
 : INPUTS-FULL ( -- )
    ARITY-OPEN
    s" a FUNCTION: declaration has at most " REJECTION:EMIT-STR
-   ARG-MAX REJECTION:EMIT-U  s"  inputs, a str counting two" REJECTION:EMIT-STR
+   ARG-MAX REJECTION:EMIT-U
+   s"  inputs, C's limit (C17 5.2.4.1), a str counting two" REJECTION:EMIT-STR
    s" call it through a C function that takes the inputs in a record"
    HELP-STOP ;
 
@@ -1388,7 +1390,7 @@ private
 : STAGING-FULL ( -- )
    ARITY-OPEN
    s" a struct call stages at most " REJECTION:EMIT-STR
-   STACK-CELLS REJECTION:EMIT-U
+   FFI-ABI:STACK-CELLS REJECTION:EMIT-U
    s"  cells of stack inputs and record copies" REJECTION:EMIT-STR
    s" pass the large records by address through a C function"
    HELP-STOP ;
@@ -1448,8 +1450,8 @@ private
 : SPILL-RECORD ( n n n n -- n n n n )
    {: int:n flt:n off:n words:n :}
    off 8 ALIGN-UP {: at:n :}
-   STACK-CELLS at 8 / - words < if
-      int flt STACK-CELLS 1+ cells at 1+ negate exit
+   FFI-ABI:STACK-CELLS at 8 / - words < if
+      int flt FFI-ABI:STACK-CELLS 1+ cells at 1+ negate exit
    then
    int flt at words cells SPILL-ARG ;
 
@@ -1489,7 +1491,9 @@ private
    pos 1+ 2 / 2 * {: pay:n :}
    \ A width past the capacity left makes the plan unfit at once, so no sum of
    \ payloads can wrap.
-   STACK-CELLS pay - 8 * bytes < if STACK-CELLS 1+ pay exit then
+   FFI-ABI:STACK-CELLS pay - 8 * bytes < if
+      FFI-ABI:STACK-CELLS 1+ pay exit
+   then
    pay bytes RECORD-WORDS + pay ;
 
 \ Places each larger record's copy from stack cell pos into pays, and answers
@@ -1512,7 +1516,7 @@ private
 
 : PLAN-ROOM ( n -- )
    {: stk:n :}
-   stk STACK-CELLS <= if exit then
+   stk FFI-ABI:STACK-CELLS <= if exit then
    STAGING-FULL ;
 
 : C-ARGS ( -- n )
@@ -1785,26 +1789,9 @@ private
    then
    path CHECK-SPELLING ;
 
-
-\ The cells holding a larger record's copy address, which the call moves to
-\ the copy in its native frame: bit reg for x0-x7, bit 8+cell for a stack
-\ cell. Each bit is one of this plan's own cells, so the engine never moves a
-\ cell past the native frame it copies; no caller supplies a mask.
-: RELOC-MASK ( -- n )
-   SYSV? if 0 exit then
-   0 C-ARGS 0 ?do
-      i ARG-SBYTES@ 16 > if
-         i ARG-REG@ 0 < if 1 i ARG-REG@ negate 1- 8 / 8 + lshift
-         else 1 i ARG-REG@ lshift then
-         or
-      then
-   loop ;
-
-\ The row of the declared symbol in the current library, with stk spilled
-\ stack cells and this plan's relocation mask.
 : SLOT ( n -- n )
    {: stk:n :}
-   0 SYM-BUF SYM-U @ >str CUR-LIB @ stk RELOC-MASK DECLARE-ROW ;
+   0 SYM-BUF SYM-U @ >str CUR-LIB @ stk DECLARE-ROW ;
 
 \ A niche value's zero cell is none, so `some` of the returned cell reads NULL as none.
 \ No target's C ABI defines the register bits above a u8, u16 or u32 result.
@@ -1846,6 +1833,7 @@ HB-TARGET-WINDOWS? 0= [if]
 : STRUCT-BODY ( n -- ) {: slot:n :}
    LOCALS {: base:n :}
    slot literal postpone RESOLVE-ROW
+   SYSV? 0= if postpone RELOC-CLEAR then
    C-ARGS 0 ?do base i STAGE-C-ARG loop
    base STAGE-DEST
    slot literal
@@ -1901,7 +1889,7 @@ HB-TARGET-WINDOWS? 0= [if]
    postpone ; ;
 
 HB-TARGET-WINDOWS? 0= [if]
-\ A struct call reads its spill count and relocation mask from its row.
+\ A struct call reads its spill count from its row.
 : BODY ( n n n -- )
    {: stk:n kind:n slot:n :}
    SPLIT-STRS

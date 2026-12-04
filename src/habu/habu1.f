@@ -2042,26 +2042,34 @@ private
    FFI-DONE LABEL@ LBL,
    FFI-SKIP LABEL@ LBL, ;
 
-\ A relocated cell holds a prepacked-buffer address; it is moved by the
-\ distance x13 from that buffer to the copy on the native stack. The mask in
-\ x12 names the cells: bits 0-7 are x0-x7, bits 8-23 the stack cells 0-15.
+\ A relocated cell's prepacked-buffer address moves by x13, the distance to
+\ the copy on the native stack; x12 holds the bitmap's register bits.
 : BFFI-RELOC-REG ( n -- ) LBL {: r:n skip:label :}
    11 12 63 r - LSLI,  11 11 63 LSRI,  11 skip CBZ,
    r r 13 ADD,
    skip LBL, ;
 
-: BFFI-RELOC-CELL ( n -- ) LBL {: j:n skip:label :}
-   11 12 55 j - LSLI,  11 11 63 LSRI,  11 skip CBZ,
-   9 SP j 8 * LDR,  9 9 13 ADD,  9 SP j 8 * STR,
-   skip LBL, ;
+\ Moves each of the x14 copied cells whose bit is set in the bitmap at x12: x9
+\ counts cells, x10 is its bit, x11 its bitmap cell; LSRV shifts by x10 mod 64.
+: BFFI-RELOC-CELLS ( -- )
+   LBL LBL LBL {: next:label skip:label done:label :}
+   9 0 MOVZ,
+   next LBL,
+      9 14 CMP,  C-GE done BCOND,
+      10 9 FFI-ABI:RELOC-REGS ADDI,
+      11 10 6 LSRI,  11 11 3 LSLI,  11 12 11 ADD,  11 11 0 LDR,
+      11 11 10 LSRV,  11 11 1 ANDI,  11 skip CBZ,
+      10 SP 0 ADDI,  11 9 3 LSLI,  10 10 11 ADD,
+      11 10 0 LDR,  11 11 13 ADD,  11 10 0 STR,
+   skip LBL,
+      9 9 1 ADDI,  next B,
+   done LBL, ;
 
 \ x20 holds DATA through every load that can fault; d0-d7 load first, so x17
 \ carries the frame sp to the BLR and x20 (callee-saved) only across the BLR.
-\ A relocating call pops the mask under fn into x2 and keeps the prepacked
-\ buffer's address in x3 until the copy is made.
 : BFFI-CALL-ABI-CORE ( bool -- ) {: reloc:bool :}
    16 G-POP                                            \ x16 = fn
-   reloc if 2 G-POP then                               \ x2  = relocation mask
+   reloc if 2 G-POP then                               \ x2  = bitmap address
    14 G-POP                                            \ x14 = stack cell count
    13 G-POP                                            \ x13 = prepacked stack cells
    17 G-POP                                            \ x17 = FP argbuf
@@ -2074,12 +2082,12 @@ private
    BFFI-COPY-ABI-STACK
    reloc if
       13 SP 0 ADDI,  13 13 3 SUB,
-      12 2 0 ADDI,                                     \ x12 = mask; x0-x7 load over x2/x3
-      16 0 do i BFFI-RELOC-CELL loop
+      12 2 0 ADDI,  BFFI-RELOC-CELLS
+      12 12 0 LDR,                                     \ x0-x7 load over x2/x3
    then
    BFFI-LOAD-X0-X7
    8 15 $40 LDR,                                       \ x8 = indirect-result address
-   reloc if 8 0 do i BFFI-RELOC-REG loop then
+   reloc if FFI-ABI:RELOC-REGS 0 do i BFFI-RELOC-REG loop then
    20 17 0 ADDI,
    16 BLR,
    SP 20 0 ADDI,
@@ -2343,8 +2351,6 @@ $58 constant CBT-LR                     \ C's x30
 
 \ A C struct returned by value: x0 then x1, both intact through BCB-LEAVE.
 \ FFI stores the record they hold; an x8-indirect record is already written.
-\ The relocation mask names the cells holding private struct copies'
-\ prepacked addresses, which then point at the copies on the native stack.
 : BFFI-CALL-STRUCT ( -- )
    true BFFI-CALL-ABI-CORE
    0 G-PUSH  1 G-PUSH ;

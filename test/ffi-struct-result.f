@@ -90,10 +90,6 @@ create FFI-T-SR-BUF 64 allot
    evaluate-closed ;
 : FFI-T-SR-OUTSIDE ( -- )
    s" 8 STRUCT-RESULT" evaluate-closed ;
-: FFI-T-SR-INPUTS ( -- )
-   s" FUNCTION: FFI-T-SRXC div ( n n n n n n n n n n n n n n n n ^u8 -- ) 32 STRUCT-RESULT ;FUNCTION"
-   evaluate-closed ;
-
 : FFI-T-STRUCT-RESULTS ( -- )
    s" a 4-byte struct result takes exactly four register bytes" T-LABEL
    FFI-T-SR-RESET
@@ -154,9 +150,6 @@ create FFI-T-SR-BUF 64 allot
    [: FFI-T-SR-VARIADIC-AFTER ;]
    s" error[E-FFI-SYNTAX]: a struct call with VARIADIC" FFI-T-RECORD
    [: FFI-T-SR-OUTSIDE ;]
-   s" error[E-FFI-SYNTAX]: a clause outside a FUNCTION: declaration" FFI-T-RECORD
-   s" sixteen C arguments beside the destination exceed the inputs" T-LABEL
-   [: FFI-T-SR-INPUTS ;]
-   s" error[E-FFI-ARITY]: a FUNCTION: declaration has at most 16 inputs, a str counting two" FFI-T-RECORD ;
+   s" error[E-FFI-SYNTAX]: a clause outside a FUNCTION: declaration" FFI-T-RECORD ;
 
 FFI-T-STRUCT-RESULTS

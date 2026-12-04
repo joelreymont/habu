@@ -982,14 +982,22 @@ public
 \ The call stubs load x0-x7 and x8, the indirect-result register.
 9 cells constant BUF-BYTES
 8 cells constant FBUF-BYTES
-16 cells constant STACK-BUF-BYTES
+\ C's limit of arguments in one call (C17 5.2.4.1).
+127 constant STACK-CELLS
+STACK-CELLS cells constant STACK-BUF-BYTES
 $40 constant DLBUF-BYTES
-$3A00 constant START
+\ The relocation bitmap: bit r for argument register xr, r below RELOC-REGS,
+\ then bit RELOC-REGS+c for staging cell c; bit b is bit b mod 64 of cell b/64.
+8 constant RELOC-REGS
+RELOC-REGS STACK-CELLS + 63 + 64 / cells constant RELOC-BYTES
+STRING-ABI:END constant START
 START constant BUF-OFF
 BUF-OFF BUF-BYTES + constant FBUF-OFF
 FBUF-OFF FBUF-BYTES + constant STACK-BUF-OFF
 STACK-BUF-OFF STACK-BUF-BYTES + constant DLBUF-OFF
-DLBUF-OFF DLBUF-BYTES + START - constant BYTES
+DLBUF-OFF DLBUF-BYTES + constant RELOC-OFF
+RELOC-OFF RELOC-BYTES + constant END
+END START - constant BYTES
 ;package
 
 \ FS-ABI is src/lib/fs.f's per-call slots. 64 text bytes hold every errno's
@@ -1002,7 +1010,7 @@ public
 64 constant TEXT-BYTES
 IO-CELLS cells STAT-BYTES + PROBE-BYTES + TEXT-BYTES + constant MEMBER-BYTES
 MEMBER-BYTES 7 + 8 / 8 * constant BYTES     \ the band base is a cell boundary
-STRING-ABI:END constant START
+FFI-ABI:END constant START
 START BYTES + constant END
 START constant ERRNO-OFF
 ERRNO-OFF 8 + constant FD-OFF

@@ -905,8 +905,8 @@ public
    s" ffi-call-8" [: 8 FFI-CALL-K-BODY ;] PRIM
    s" ffi-call-abi" [: FFI-CALL-ABI-BODY  RAX PUSH, ;] PRIM
    s" ffi-call-abi-r" [: FFI-CALL-ABI-BODY  XMM0-PUSH, ;] PRIM
-   \ SysV records have no indirect copies. Drop the zero relocation mask;
-   \ preserve both integer return registers for the result store.
+   \ SysV records have no indirect copies. Drop the relocation bitmap's
+   \ address; preserve both integer return registers for the result store.
    s" ffi-call-struct"
       [: R11 POP, DROP, R11 PUSH, FFI-CALL-ABI-BODY RAX PUSH, RDX PUSH, ;] PRIM ;
 

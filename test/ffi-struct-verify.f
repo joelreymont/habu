@@ -151,7 +151,7 @@ variable FFI-SV-SRC-U
    LSP-CHECK:VERIFY-OUT$ help STR:CONTAINS? TTRUE ;
 
 : FFI-SV-STAGED ( -- )
-   S\" \"code\":\"E-FFI-ARITY\",\"message\":\"a struct call stages at most 16 cells of stack inputs and record copies\""
+   S\" \"code\":\"E-FFI-ARITY\",\"message\":\"a struct call stages at most 127 cells of stack inputs and record copies\""
    S\" \"help\":\"pass the large records by address through a C function\""
    FFI-SV-RECORD ;
 
@@ -169,6 +169,13 @@ variable FFI-SV-SRC-U
    s"  15 $7FFFFFFFFFFFFF7F STRUCT-ARG" FFI-T-SRC+
    FFI-T-SRC CODEGEN:CONTENTS ;
 
+\ The effect of count cell inputs and a cell output.
+: FFI-SV-INPUTS$ ( n -- str ) {: count:n :}
+   FFI-T-SRC CODEGEN:RESET
+   s" (" FFI-T-SRC+
+   count 0 ?do s"  n" FFI-T-SRC+ loop
+   s"  -- n )" FFI-T-SRC+
+   FFI-T-SRC CODEGEN:CONTENTS ;
 
 : FFI-SV-ACCEPTED ( -- )
    s" ( n ^u8 -- ) 16 STRUCT-RESULT" FFI-SV-PASS
@@ -177,17 +184,17 @@ variable FFI-SV-SRC-U
    s" ( i32 ^u8 -- n ) 1 16 STRUCT-ARG" FFI-SV-PASS
    s" ( str ^u8 -- n ) 1 16 STRUCT-ARG" FFI-SV-PASS
    s" ( ^u8 ^u8 -- ) 0 16 STRUCT-ARG 16 STRUCT-RESULT" FFI-SV-PASS
-   s" ( ^u8 -- n ) 0 128 STRUCT-ARG" FFI-SV-PASS
-   s" ( n n n n n n n n ^u8 -- n ) 8 112 STRUCT-ARG" FFI-SV-PASS
+   s" ( ^u8 -- n ) 0 1016 STRUCT-ARG" FFI-SV-PASS
+   s" ( n n n n n n n n ^u8 -- n ) 8 1000 STRUCT-ARG" FFI-SV-PASS
    \ An operand the check cannot establish leaves the clause to the load.
    s" ( ^u8 -- ) FFI-SV-W STRUCT-RESULT" FFI-SV-PASS
    s" ( ^u8 -- n ) 0 FFI-SV-W STRUCT-ARG" FFI-SV-PASS
    s" ( r r r r r r r r r f32 ^u8 -- n ) 10 16 STRUCT-ARG" FFI-SV-PASS
    \ macOS packs the seven u8s in one stack cell, leaving room for the copy.
    HB-TARGET-MACOS? if
-      s" ( n n n n n n n n u8 u8 u8 u8 u8 u8 u8 ^u8 -- n ) 15 72 STRUCT-ARG" FFI-SV-PASS
+      s" ( n n n n n n n n u8 u8 u8 u8 u8 u8 u8 ^u8 -- n ) 15 1000 STRUCT-ARG" FFI-SV-PASS
    else
-      s" ( n n n n n n n n u8 u8 u8 u8 u8 u8 u8 ^u8 -- n ) 15 72 STRUCT-ARG"
+      s" ( n n n n n n n n u8 u8 u8 u8 u8 u8 u8 ^u8 -- n ) 15 1000 STRUCT-ARG"
       FFI-SV-ARITY FFI-SV-STAGED
    then ;
 
@@ -223,8 +230,8 @@ variable FFI-SV-SRC-U
    s" ( ^u8 -- ) 16 STRUCT-RESULT 0 16 STRUCT-ARG"
    s" the clause names STRUCT-RESULT's destination, the last input"
    FFI-SV-SYNTAX
-   s" ( ^u8 -- n ) 0 129 STRUCT-ARG" FFI-SV-ARITY FFI-SV-STAGED
-   s" ( n n n n n n n n ^u8 -- n ) 8 113 STRUCT-ARG" FFI-SV-ARITY FFI-SV-STAGED
+   s" ( ^u8 -- n ) 0 1017 STRUCT-ARG" FFI-SV-ARITY FFI-SV-STAGED
+   s" ( n n n n n n n n ^u8 -- n ) 8 1001 STRUCT-ARG" FFI-SV-ARITY FFI-SV-STAGED
    s" sixteen record payloads that wrap 2^64 are rejected" T-LABEL
    FFI-SV-WRAP$ S\" \"code\":\"E-FFI-ARITY\"" FFI-SV-REJECTED FFI-SV-STAGED ;
 
@@ -248,10 +255,10 @@ variable FFI-SV-SRC-U
    s" a struct call with VARIADIC" FFI-SV-SYNTAX
    s" ( n ^u8 -- ) 8 STRUCT-RESULT 1 VARIADIC"
    s" a struct call with VARIADIC" FFI-SV-SYNTAX
-   s" ( ^u8 ^u8 -- ) 0 129 STRUCT-ARG 16 STRUCT-RESULT" FFI-SV-ARITY FFI-SV-STAGED
+   s" ( ^u8 ^u8 -- ) 0 1017 STRUCT-ARG 16 STRUCT-RESULT" FFI-SV-ARITY FFI-SV-STAGED
    HB-TARGET-X86-64? HB-TARGET-WINDOWS? 0= and if
-      s" ( n n n n n ^u8 ^u8 -- ) 5 128 STRUCT-ARG 32 STRUCT-RESULT" FFI-SV-PASS
-      s" ( n n n n n n ^u8 ^u8 -- ) 6 128 STRUCT-ARG 32 STRUCT-RESULT"
+      s" ( n n n n n ^u8 ^u8 -- ) 5 1016 STRUCT-ARG 32 STRUCT-RESULT" FFI-SV-PASS
+      s" ( n n n n n n ^u8 ^u8 -- ) 6 1016 STRUCT-ARG 32 STRUCT-RESULT"
       FFI-SV-ARITY FFI-SV-STAGED
    then ;
 
@@ -276,8 +283,8 @@ variable FFI-SV-SRC-U
    FFI-SV-SYNTAX
    S\" \"token\":\"fd\"" FFI-SV-SAYS
    s" ( ^ -- n )" s" expected 'u8' after '^'" FFI-SV-SYNTAX
-   s" ( n n n n n n n n n n n n n n n n n -- n )" FFI-SV-ARITY
-   S\" \"message\":\"a FUNCTION: declaration has at most 16 inputs, a str counting two\""
+   128 FFI-SV-INPUTS$ FFI-SV-ARITY
+   S\" \"message\":\"a FUNCTION: declaration has at most 127 inputs, C's limit (C17 5.2.4.1), a str counting two\""
    FFI-SV-SAYS
    s" 16 STRUCT-RESULT"
    S\" \"message\":\"a clause outside a FUNCTION: declaration\""
