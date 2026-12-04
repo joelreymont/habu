@@ -26,9 +26,6 @@
 \ NEXT-UNLESS's cases poll a pipe's read end, readable once the case writes
 \ a byte to it. On TLS 1.3 s_server sends its session tickets after the
 \ handshake, so they reach the socket before any answer.
-\ TEST-TABLE compares TEST-FSM:TABLE-MODULE's text for the LIFECYCLE table
-\ with spec/HttpcTable.tla whole, so the table spec/HttpcFollows.tla ties to
-\ the model spec/Httpc.tla is the code's.
 \ Run: bin/hb --load src/lib/net/httpc-test.f </dev/null
 HB-TARGET-LINUX? ?TARGET
 require src/lib/error.f
@@ -41,11 +38,9 @@ require src/lib/task.f
 require src/lib/test/assert.f
 require src/lib/test/wait.f
 require src/lib/fd.f
-require src/lib/fs.f
 require src/lib/process.f
 require src/lib/net/tcp4.f
 require src/lib/net/httpc.f
-require src/lib/arena.f
 require src/lib/test-fsm.f
 require src/lib/net/test-tls-peer.f
 require src/lib/ffi-abi.f
@@ -1260,19 +1255,12 @@ TASK:MIN-STACK TASK:TASK RELAY-TASK
 
 \ ---- The table against its model
 
-\ The file at the path, whole, in the arena.
-: FILE-IN ( str ^ARENA:arena -- str ) {: p:str ar :}
-   p FS:FILE-SIZE {: u:n :}
-   ar u ARENA:ALLOC drop {: b:^ :}
-   b  p b u FS:READ-ALL >str ;
-
-: TABLE-IS-MODEL ( ^ARENA:arena -- ) {: ar :}
-   s" src/lib/net/httpc.f" s" LIFECYCLE" s" Httpc" ar TEST-FSM:TABLE-MODULE
-   s" spec/HttpcTable.tla" ar FILE-IN T$= ;
-
+\ The LIFECYCLE table is spec/HttpcTable.tla whole, so the table
+\ spec/HttpcFollows.tla ties to the model spec/Httpc.tla is the code's.
 : TEST-TABLE ( -- )
    s" LIFECYCLE is the table spec/HttpcTable.tla holds" T-LABEL
-   [: TABLE-IS-MODEL ;] ARENA:WITH ;
+   s" src/lib/net/httpc.f" s" LIFECYCLE" s" Httpc"
+   TEST-FSM:TABLE-IS-MODEL ;
 
 public
 

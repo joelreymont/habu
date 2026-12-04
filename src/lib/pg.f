@@ -25,8 +25,9 @@
 \ registers the descriptor each POLL answers afresh, and uses a Unix socket or
 \ a numeric hostaddr so DNS cannot block startup. POLL advances an attempt to
 \ connected or rejected; CLOSE abandons it at any earlier point. CONNECT and the
-\ WITH- scopes wait through AIO:AWAIT. One operation may be
-\ pending per connection; a send copies its statement and parameters. A SQL
+\ WITH- scopes wait through AIO:AWAIT. One operation may be pending per
+\ connection, as the EXCHANGE table keeps; a send copies its statement and
+\ parameters. A SQL
 \ rejection is the result's `failed` outcome with SQLSTATE and message, and
 \ DETAIL$ and CONSTRAINT$ read its DETAIL and its constraint name. A
 \ TASK:HALT ends a wait and leaves the connection to the task's own cleanup:
@@ -57,6 +58,7 @@ require src/lib/vector.f
 require src/lib/fork-child.f
 require src/lib/ffi-callback.f
 require src/lib/log.f
+require src/lib/fsm.f
 
 -9250 constant E-PG-FIRST
 -9259 constant E-PG-LAST
@@ -132,8 +134,6 @@ LINEAR: RESULT>N ( PG:result -- n )
 2 constant PGRES-POLLING-WRITING
 3 constant PGRES-POLLING-OK
 1 constant CONNECTION-BAD
-1 constant CONNECT-FIRST
-2 constant CONNECT-POLLING
 0 constant TRANS-IDLE                     \ PGTransactionStatusType
 2 constant TRANS-INTRANS
 3 constant TRANS-INERROR
@@ -203,11 +203,15 @@ DYNAMIC-BUFFER CONN-ARENA ^u8
 DYNAMIC-BUFFER CONN-ARENA-CAP n
 DYNAMIC-BUFFER CONN-ARENA-U n
 DYNAMIC-BUFFER CONN-LAST-RESULT ^u8
+\ The result slot of the statement in flight.
 DYNAMIC-BUFFER CONN-PENDING n
 \ The statements a connection has armed, which tells CANCEL its statement from
 \ the owner's next.
 DYNAMIC-BUFFER CONN-ARMED n
-DYNAMIC-BUFFER CONN-CONNECTING n
+\ The exchange's tag. Another task's CANCEL reads it, so it is read and written
+\ atomically; NOTICE reads it through the address libpq hands it. The zeroed
+\ registry reads `closed`.
+DYNAMIC-BUFFER CONN-EXCHANGE n
 DYNAMIC-BUFFER CONN-PARAMS ^param
 DYNAMIC-BUFFER CONN-PARAM-CAP n
 DYNAMIC-BUFFER CONN-VERB n
@@ -356,11 +360,113 @@ FUNCTION: LIB-PUT-COPY-DATA PQputCopyData ( ^u8 str -- i32 ) ;FUNCTION
 
 : PENDING@ ( n -- n ) CONN-PENDING @ ;
 : PENDING! ( n n -- ) CONN-PENDING ! ;
-: CONNECTING@ ( n -- n ) CONN-CONNECTING @ ;
-: CONNECTING! ( n n -- ) CONN-CONNECTING ! ;
+
+
+\ A connection's exchange. `starting`: an attempt libpq has not polled, which
+\ waits for writable readiness first; `copying`: a copy scope's COPY has begun,
+\ its body's turns between waits; `closed`: the slot holds no connection, a
+\ lost one included.
+ENUM exchange DERIVE eq DERIVE tag
+   closed starting connecting idle pending copying ;ENUM
+\ EXCHANGE's inputs, each made by the word that moves the exchange: `unsent`
+\ is a send libpq rejected, `done` a statement's last result read.
+ENUM exchange-event open poll connected send unsent copy done close ;ENUM
+
+\ EXCHANGE's SENSE: the step's input is the event it is given.
+: EVENT ( exchange-event -- exchange-event ) ;
+: OUT-OF-TURN ( exchange-event -- ) drop E-STATEMENT throw ;
+
+\ No OUT-OF-TURN line runs: IDLE-CHECK and POLL-SLOT test the exchange first;
+\ open moves a slot just claimed free, so closed; unsent and copy follow send.
+FSM:DEFINE EXCHANGE ( exchange-event ) exchange exchange-event
+   IN closed  EVENT
+      open       -            >starting
+      poll       OUT-OF-TURN  >closed
+      connected  OUT-OF-TURN  >closed
+      send       OUT-OF-TURN  >closed
+      unsent     OUT-OF-TURN  >closed
+      copy       OUT-OF-TURN  >closed
+      done       OUT-OF-TURN  >closed
+      close      -            >closed
+   IN starting  EVENT
+      open       OUT-OF-TURN  >starting
+      poll       -            >connecting
+      connected  OUT-OF-TURN  >starting
+      send       OUT-OF-TURN  >starting
+      unsent     OUT-OF-TURN  >starting
+      copy       OUT-OF-TURN  >starting
+      done       OUT-OF-TURN  >starting
+      close      -            >closed
+   IN connecting  EVENT
+      open       OUT-OF-TURN  >connecting
+      poll       OUT-OF-TURN  >connecting
+      connected  -            >idle
+      send       OUT-OF-TURN  >connecting
+      unsent     OUT-OF-TURN  >connecting
+      copy       OUT-OF-TURN  >connecting
+      done       OUT-OF-TURN  >connecting
+      close      -            >closed
+   IN idle  EVENT
+      open       OUT-OF-TURN  >idle
+      poll       OUT-OF-TURN  >idle
+      connected  OUT-OF-TURN  >idle
+      send       -            >pending
+      unsent     OUT-OF-TURN  >idle
+      copy       OUT-OF-TURN  >idle
+      done       OUT-OF-TURN  >idle
+      close      -            >closed
+   IN pending  EVENT
+      open       OUT-OF-TURN  >pending
+      poll       OUT-OF-TURN  >pending
+      connected  OUT-OF-TURN  >pending
+      send       OUT-OF-TURN  >pending
+      unsent     -            >idle
+      copy       -            >copying
+      done       -            >idle
+      close      -            >closed
+   IN copying  EVENT
+      open       OUT-OF-TURN  >copying
+      poll       OUT-OF-TURN  >copying
+      connected  OUT-OF-TURN  >copying
+      send       OUT-OF-TURN  >copying
+      unsent     OUT-OF-TURN  >copying
+      copy       OUT-OF-TURN  >copying
+      done       -            >idle
+      close      -            >closed
+;DEFINE
+
+
+: EXCHANGE@ ( n -- exchange ) CONN-EXCHANGE atomic@ EXCHANGE-TAG> ;
+
+: EXCHANGE? ( n exchange -- bool ) swap EXCHANGE@ EXCHANGE-EQ ;
+
+: MOVE-EXCHANGE ( exchange-event n -- ) {: e:exchange-event slot:n :}
+   e slot EXCHANGE@ EXCHANGE-STEP drop
+   EXCHANGE-TAG slot CONN-EXCHANGE atomic! ;
+
+\ A statement sent whose last result has not been read.
+: IN-FLIGHT? ( exchange -- bool )
+   MATCH exchange
+      closed OF false ENDOF
+      starting OF false ENDOF
+      connecting OF false ENDOF
+      idle OF false ENDOF
+      pending OF true ENDOF
+      copying OF true ENDOF
+   ;MATCH ;
+
+: CONNECTING? ( exchange -- bool )
+   MATCH exchange
+      closed OF false ENDOF
+      starting OF true ENDOF
+      connecting OF true ENDOF
+      idle OF false ENDOF
+      pending OF false ENDOF
+      copying OF false ENDOF
+   ;MATCH ;
 
 : IDLE-CHECK ( n -- ) {: slot:n :}
-   slot PENDING@ 0<> slot CONNECTING@ 0<> or if E-STATEMENT throw then ;
+   slot construct exchange idle EXCHANGE? 0= if E-STATEMENT throw then ;
 
 
 : ARENA-BASE ( n -- ^u8 )   ARENA-CELL @ ;
@@ -807,7 +913,7 @@ FUNCTION: LIB-PUT-COPY-DATA PQputCopyData ( ^u8 str -- i32 ) ;FUNCTION
    CONN-LAST-RESULT-RELEASE
    CONN-PENDING-RELEASE
    CONN-ARMED-RELEASE
-   CONN-CONNECTING-RELEASE
+   CONN-EXCHANGE-RELEASE
    CONN-PARAMS-RELEASE
    CONN-PARAM-CAP-RELEASE
    CONN-VERB-RELEASE
@@ -842,7 +948,7 @@ FUNCTION: LIB-PUT-COPY-DATA PQputCopyData ( ^u8 str -- i32 ) ;FUNCTION
    CONN-CAP CONN-LAST-RESULT-RESERVE
    CONN-CAP CONN-PENDING-RESERVE
    CONN-CAP CONN-ARMED-RESERVE
-   CONN-CAP CONN-CONNECTING-RESERVE
+   CONN-CAP CONN-EXCHANGE-RESERVE
    CONN-CAP CONN-PARAMS-RESERVE
    CONN-CAP CONN-PARAM-CAP-RESERVE
    CONN-CAP VERB-CAP * CELL / CONN-VERB-RESERVE
@@ -939,7 +1045,7 @@ CAST: N>CANCEL ( n -- ^u8 )
 \ PQfinish alone lets a pending statement run on after the client exits.
 : CANCEL-PENDING ( n -- n )
    {: slot:n :}
-   slot PENDING@ 0= if slot exit then
+   slot EXCHANGE@ IN-FLIGHT? 0= if slot exit then
    \ PQcancelCreate needs the open socket, which a CONNECTION_BAD one has lost.
    slot CONN-PG@ LIB-STATUS CONNECTION-BAD = if slot exit then
    slot CONN-PG@ LIB-CANCEL-CREATE {: cancel :}
@@ -980,8 +1086,6 @@ REGISTER-CHILD-RESET
    TASK:SELF-N slot CONN-OWNER!
    slot BUMP-CONN-GEN
    NULL-ARG slot DRAIN-LAST!
-   0 slot PENDING!
-   0 slot CONNECTING!
    0 slot CONN-TX!
    0 slot BOUND!
    slot RESET-STAGED ;
@@ -995,8 +1099,7 @@ REGISTER-CHILD-RESET
    slot ARENA-RELEASE
    NULL-ARG slot CONN-PG!
    NULL-ARG slot DRAIN-LAST!
-   0 slot PENDING!
-   0 slot CONNECTING!
+   construct exchange-event close slot MOVE-EXCHANGE
    0 slot CONN-GEN!
    0 slot CONN-TX!
    0 slot CONN-LIVE! ;
@@ -1133,15 +1236,16 @@ $7FFFFFFF constant NOTICE-MAX
    s s" WARNING:" STR:STARTS-WITH? if LOG:WARN exit then
    LOG:ERROR ;
 
-\ libpq's PQnoticeProcessor: arg is the slot's pending cell, and the message is
-\ libpq's for the call, which comes only inside a call a task makes.
+\ libpq's PQnoticeProcessor: arg is the slot's exchange cell, and the message
+\ is libpq's for the call, which comes only inside a call a task makes.
 : NOTICE-LOG ( ^u8 ^u8 -- )
-   {: pending msg :}
+   {: cell msg :}
    msg NULL-ADDR? if exit then
    msg dup NOTICE-LEN >str -TRAILING-LF {: m:str :}
    m NOTICE-DROPPED? if exit then
    m NOTICE-LEVEL s" pg" LOG:LINE  m LOG:TEXT+  LOG:;LINE
-   m ENDING? pending CELL-VIEW @ 0= and if m REJECTED+ then ;
+   m ENDING? 0= if exit then
+   cell CELL-VIEW @ EXCHANGE-TAG> IN-FLIGHT? 0= if m REJECTED+ then ;
 
 CALLBACK: NOTICE ( ^u8 ^u8 -- ) ;CALLBACK
 ' NOTICE-LOG NOTICE-BODY !
@@ -1273,11 +1377,11 @@ CALLBACK: NOTICE ( ^u8 ^u8 -- ) ;CALLBACK
 
 : POLL-CONNECT ( n -- progress ) {: slot:n :}
    \ libpq requires writable readiness before the first PQconnectPoll too.
-   slot CONNECTING@ CONNECT-FIRST = if
+   slot construct exchange starting EXCHANGE? if
       slot CONN-PG@ LIB-STATUS CONNECTION-BAD = if
          slot CONNECT-REJECTED exit
       then
-      CONNECT-POLLING slot CONNECTING!
+      construct exchange-event poll slot MOVE-EXCHANGE
       slot AIO:WRITABLE WAITING exit
    then
    slot CONN-PG@ LIB-CONNECT-POLL {: status:n :}
@@ -1285,28 +1389,30 @@ CALLBACK: NOTICE ( ^u8 ^u8 -- ) ;CALLBACK
    status PGRES-POLLING-WRITING = if slot AIO:WRITABLE WAITING exit then
    status PGRES-POLLING-OK = if
       slot CANCEL-MAKE
-      0 slot CONNECTING!
+      construct exchange-event connected slot MOVE-EXCHANGE
       slot CONN-HANDLE PG-PROGRESS:CONNECTED exit
    then
    slot CONNECT-REJECTED ;
 
 
 \ Each send arms before libpq's send, so a CANCEL from another task finds the
-\ statement while it is sent. The count rises before the pending mark, so a
-\ task reading the mark then the count reads this statement's count or later.
+\ statement while it is sent. The count rises before the move to `pending`, so
+\ a task reading the exchange then the count reads this statement's count or
+\ later.
 : ARM-QUERY ( n n -- ) {: slot:n res:n :}
    slot res RES-CONN!
    slot CONN-ARMED atomic@ 1+ slot CONN-ARMED atomic!
-   res 1+ slot CONN-PENDING atomic!
+   res slot PENDING!
+   construct exchange-event send slot MOVE-EXCHANGE
    NULL-ARG slot DRAIN-LAST! ;
 
 
 : QUERY-DONE ( n -- progress ) {: slot:n :}
-   slot PENDING@ 1- {: res:n :}
+   slot PENDING@ {: res:n :}
    slot DRAIN-LAST@ {: pg :}
    pg NULL-ADDR? if slot CONN-LOST then
    NULL-ARG slot DRAIN-LAST!
-   0 slot PENDING!
+   construct exchange-event done slot MOVE-EXCHANGE
    pg slot res FILL-RES-SLOT N>RESULT PG-PROGRESS:COMPLETED ;
 
 
@@ -1394,8 +1500,8 @@ CALLBACK: NOTICE ( ^u8 ^u8 -- ) ;CALLBACK
 
 
 : POLL-SLOT ( n -- progress ) {: slot:n :}
-   slot CONNECTING@ 0<> if slot POLL-CONNECT exit then
-   slot PENDING@ 0= if E-STATEMENT throw then
+   slot EXCHANGE@ CONNECTING? if slot POLL-CONNECT exit then
+   slot EXCHANGE@ IN-FLIGHT? 0= if E-STATEMENT throw then
    slot POLL-QUERY ;
 
 
@@ -1549,7 +1655,7 @@ CALLBACK: NOTICE ( ^u8 ^u8 -- ) ;CALLBACK
 
 \ A send libpq rejected is a transport failure: the connection goes with it.
 : SEND-FAILED ( n n -- ) {: slot:n res:n :}
-   0 slot PENDING!
+   construct exchange-event unsent slot MOVE-EXCHANGE
    res RETIRE-RES-SLOT
    slot CONN-LOST ;
 
@@ -1888,7 +1994,7 @@ public
    slot ARENA-RELEASE
    pg NULL-ADDR? if slot RETIRE-CONN-SLOT E-CONNECT throw then
    \ PQconnectStartParams reads nothing: no notice comes before the processor.
-   pg proc slot CONN-PENDING BYTE-VIEW LIB-SET-NOTICE-PROCESSOR drop
+   pg proc slot CONN-EXCHANGE BYTE-VIEW LIB-SET-NOTICE-PROCESSOR drop
    pg slot CONN-PG!
    pg LIB-STATUS CONNECTION-BAD <> if
       pg 1 LIB-SET-NONBLOCKING 0<> if
@@ -1896,7 +2002,7 @@ public
          E-CONNECT throw
       then
    then
-   CONNECT-FIRST slot CONNECTING!
+   construct exchange-event open slot MOVE-EXCHANGE
    slot CONN-HANDLE ;
 
 
@@ -2052,7 +2158,7 @@ SUMTYPE hold
 : SAME-PENDING? ( connection n n -- bool )
    {: handle:connection slot:n armed:n :}
    handle NAMED-SLOT slot <> if false exit then
-   slot CONN-PENDING atomic@ 0= if false exit then
+   slot EXCHANGE@ IN-FLIGHT? 0= if false exit then
    slot CONN-ARMED atomic@ armed = ;
 
 
@@ -2369,7 +2475,7 @@ public
    {: handle:connection :}
    handle LIVE? 0= if exit then
    handle CONN-SLOT {: slot:n :}
-   slot CONNECTING@ 0<> if exit then
+   slot EXCHANGE@ CONNECTING? if exit then
    handle IDLE? if 0 slot CONN-TX! exit then
    TASK:HALTED? if handle ABANDON exit then
    1 REJECTED-HOLD !

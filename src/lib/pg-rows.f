@@ -457,7 +457,8 @@ STRUCTURE copy DERIVE addr
    slot c COPY-DEADLINE @ FIRST-RESULT {: pg :}
    pg LIB-RESULT-STATUS {: status:n :}
    status c COPY-WANT @ = if
-      pg LIB-CLEAR construct open-event wanted exit
+      pg LIB-CLEAR  construct exchange-event copy slot MOVE-EXCHANGE
+      construct open-event wanted exit
    then
    pg slot DRAIN-STEP drop
    status PGRES-FATAL-ERROR = if construct open-event failed exit then

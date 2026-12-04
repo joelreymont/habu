@@ -1,12 +1,13 @@
 \ test-fsm.f - an FSM:DEFINE table in a source file as the text of its TLA+
-\ model's Table module, for tests only; nothing in a program calls it. A test
-\ compares TABLE-MODULE's text with the model's <Model>Table.tla, so the table
-\ and the model the model checker reads stay one. TABLE-MODULE fails the
-\ running test when the file holds no such table, and for a PICK line, whose
-\ next state no tuple can hold.
-\ STORAGE CLASS. CALLER-OWNED: the file and the module text lie in the arena
-\ the caller passes. It builds lines in the shared string builder and reads
-\ the table with FSM:LINES, so it runs on the main thread.
+\ model's Table module, for tests only; nothing in a program calls it.
+\ TABLE-IS-MODEL compares TABLE-MODULE's text with the model's
+\ spec/<Model>Table.tla, so the table and the model the model checker reads
+\ stay one. TABLE-MODULE fails the running test when the file holds no such
+\ table, and for a PICK line, whose next state no tuple can hold.
+\ STORAGE CLASS. CALLER-OWNED: TABLE-MODULE lays the file and the module text
+\ in the arena the caller passes, TABLE-IS-MODEL in one of its own. It builds
+\ lines in the shared string builder and reads the table with FSM:LINES, so
+\ it runs on the main thread.
 
 require src/lib/adt/option.f
 require src/lib/arena.f
@@ -113,5 +114,25 @@ public
    f ar FILE$ n TABLE-AT {: t:str :}
    t STR:LEN 0 > TTRUE  t STR:LEN 0= if t STR:DATA 0 >str exit then
    t f n m ar TABLE-TLA ;
+
+private
+
+\ Model m's spec/<m>Table.tla, whole, in the arena.
+: MODEL$ ( str ^ARENA:arena -- str )
+   {: m:str ar :}
+   SB-RESET s" spec/" SB-APPEND m SB-APPEND
+   s" Table.tla" SB-APPEND SB$ ar FILE$ ;
+
+: SAME-AS-MODEL ( str str str ^ARENA:arena -- )
+   {: f:str n:str m:str ar :}
+   f n m ar TABLE-MODULE  m ar MODEL$ T$= ;
+
+public
+
+\ Fails the running test unless the table named n in the file at f is
+\ model m's spec/<m>Table.tla whole.
+: TABLE-IS-MODEL ( str str str -- )
+   {: f:str n:str m:str :}
+   f n m [: SAME-AS-MODEL ;] ARENA:WITH ;
 
 ;package

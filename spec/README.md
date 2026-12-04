@@ -41,6 +41,39 @@ tlc -workers auto -metadir /tmp/habu-tlc -config spec/HttpcFollows.cfg spec/Http
 
 A pass ends "Model checking completed. No error has been found."
 
+## Pg
+
+`Pg.tla` models one PG connection's exchange (`src/lib/pg.f`) as its EXCHANGE
+table moves it, with its owner task and the server. The owner opens an attempt
+from `closed`, sends from `idle`, waits on an attempt, a statement or a copy,
+and closes at any time; libpq takes a send or rejects it, and a rejected send
+closes the connection. A wait ends when the attempt connects, the statement's
+last result is read, its first starts a copy, a copy's row or flush arrives,
+or the connection is lost or rejected, which closes it. It proves that at most
+one statement is pending; that a statement is sent only from `idle`; that
+every wait ends `idle`, `copying` or `closed`, and does end; and that a closed
+connection, a lost one included, takes no send. Every wait ending rests on the
+server or the OS ending it: AWAIT, and a scope's wait on a connection with no
+bound, have none. Another task's CANCEL only reads the exchange and is left
+out.
+
+`PgFollows.tla` ties the model to the code's table: every step that moves the
+exchange is one line of `PgTable.tla`, and every line's step moves as the line
+says; no step runs an OUT-OF-TURN line: IDLE-CHECK and POLL-SLOT test the
+exchange first, the open move takes a slot just claimed free, so `closed`, and
+the unsent and copy moves follow the send; the spec does not check this.
+`src/lib/pg-test.f` keeps `PgTable.tla` equal to the EXCHANGE
+table as TEST-FSM:TABLE-MODULE renders it, on every run of the test.
+`PgFollows.cfg` checks Pg's properties and Follows in one run.
+
+Check it from the repository root:
+
+```sh
+tlc -workers auto -metadir /tmp/habu-tlc -config spec/PgFollows.cfg spec/PgFollows.tla
+```
+
+A pass ends "Model checking completed. No error has been found."
+
 ## ModelCall
 
 `ModelCall.tla` models one task that owns several MODEL calls, starts them and

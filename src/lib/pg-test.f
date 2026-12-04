@@ -19,6 +19,7 @@ require src/lib/string.f
 require src/lib/span.f
 require src/lib/date.f
 require src/lib/fs.f
+require src/lib/test-fsm.f
 require src/lib/fs-mutate.f
 require src/lib/allocator.f
 require src/lib/heap.f
@@ -2657,10 +2658,18 @@ PW-RIGHT!
    REUSE-CASES ;
 
 
+\ The EXCHANGE table is spec/PgTable.tla whole, so the table
+\ spec/PgFollows.tla ties to the model spec/Pg.tla is the code's.
+: TABLE-CASES ( -- )
+   s" EXCHANGE is the table spec/PgTable.tla holds" T-LABEL
+   s" src/lib/pg.f" s" EXCHANGE" s" Pg" TEST-FSM:TABLE-IS-MODEL ;
+
+
 : MAIN ( -- )
    SCRIPT-ARGC 1 <> if
       s" pg-test: no conninfo argument; test/db/pg-cluster.f runs this file" EXIT-STATUS:USAGE die
    then
+   TABLE-CASES
    CONNECTIONS RESULTS CONFIGURE
    PROGRESS-CASES
    RESULT-CAPACITY-CASES
