@@ -44,10 +44,15 @@ require src/lib/reason.f
 require src/lib/json/write.f
 require src/lib/adt/result.f
 
-\ White-box reads no public word answers, defined into BEARER-TEST so BEARER's
+\ White-box words no public word provides, defined into BEARER-TEST so BEARER's
 \ public surface gains nothing.
 package BEARER
 : BEARER-TEST:WAITERS ( -- n ) [: WAITERS @ ;] LOCKED ;
+\ Holds the refetch window open while the quotation runs.
+: BEARER-TEST:IN-WINDOW ( [ -- ] -- )
+   [: KEYS-AT @ mono-ns 60000 NS-PER-MS * + KEYS-AT ! ;] LOCKED
+   {: was:n :}
+   [: was [: KEYS-AT ! ;] LOCKED ;] finally ;
 ;package
 
 package BEARER-TEST
@@ -476,7 +481,7 @@ TASK:MIN-STACK TASK:TASK CLAIMER
    status 503 T=
    HITS atomic@ 1 T=
    s" an empty set inside the failed fetch's window answers 503 and fetches nothing" T-LABEL
-   SEND 503 T=
+   [: SEND 503 T= ;] BEARER-TEST:IN-WINDOW
    HITS atomic@ 1 T= ;
 
 \ A token naming the malformed key x throws in its handler, which answers 500.
@@ -493,7 +498,7 @@ TASK:MIN-STACK TASK:TASK CLAIMER
 : UNKNOWN-KID ( -- )
    s" an unknown kid within the window is invalid and fetches nothing" T-LABEL
    2 MODE atomic!
-   KID-B CURRENT MINT SEND INVALID
+   KID-B CURRENT MINT [: SEND INVALID ;] BEARER-TEST:IN-WINDOW
    HITS atomic@ 2 T= ;
 
 : NO-TOKEN ( -- )
