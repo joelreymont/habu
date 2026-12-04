@@ -82,39 +82,41 @@ CAST: >VECTORS ( ^n -- ^vectors )
 : OUT-CAP ( ^n -- ^n ) 11 cells + ;
 : ERR-BASE ( ^n -- ^^u8 ) 12 ptr-field ;
 : ERR-CAP ( ^n -- ^n ) 13 cells + ;
+: CPU ( ^n -- ^n ) 14 cells + ;
+: PEAK ( ^n -- ^n ) 15 cells + ;
 \ NUL-terminated arguments, back to back
 : ARG-BYTES ( ^n -- ^^VEC:vector<u8> )
-   14 cells + >VECTORS VECTORS-ARG-BYTES ;
+   16 cells + >VECTORS VECTORS-ARG-BYTES ;
 \ NUL-terminated caller rows, back to back
 : ENV-BYTES ( ^n -- ^^VEC:vector<u8> )
-   14 cells + >VECTORS VECTORS-ENV-BYTES ;
+   16 cells + >VECTORS VECTORS-ENV-BYTES ;
 : IN-BYTES ( ^n -- ^^VEC:vector<u8> )
-   14 cells + >VECTORS VECTORS-IN-BYTES ;
+   16 cells + >VECTORS VECTORS-IN-BYTES ;
 \ UNSETENV's NUL-terminated names, back to back
 : UNSET-BYTES ( ^n -- ^^VEC:vector<u8> )
-   14 cells + >VECTORS VECTORS-UNSET-BYTES ;
+   16 cells + >VECTORS VECTORS-UNSET-BYTES ;
 \ the child's argv, built by PREPARE
 : ARGV-VEC ( ^n -- ^^VEC:vector<^u8> )
-   14 cells + >VECTORS VECTORS-ARGV ;
+   16 cells + >VECTORS VECTORS-ARGV ;
 \ the child's envp, built by PREPARE
 : ENVP-VEC ( ^n -- ^^VEC:vector<^u8> )
-   14 cells + >VECTORS VECTORS-ENVP ;
+   16 cells + >VECTORS VECTORS-ENVP ;
 \ each argument's offset in ARG-BYTES
 : ARG-OFF ( ^n -- ^^VEC:vector<n> )
-   14 cells + >VECTORS VECTORS-ARG-OFF ;
+   16 cells + >VECTORS VECTORS-ARG-OFF ;
 \ each caller row's offset in ENV-BYTES
 : ENV-OFF ( ^n -- ^^VEC:vector<n> )
-   14 cells + >VECTORS VECTORS-ENV-OFF ;
+   16 cells + >VECTORS VECTORS-ENV-OFF ;
 \ FD+'s child/parent pairs, back to back
 : PLACED ( ^n -- ^^VEC:vector<n> )
-   14 cells + >VECTORS VECTORS-PLACED ;
+   16 cells + >VECTORS VECTORS-PLACED ;
 \ each unset name's offset in UNSET-BYTES
 : UNSET-OFF ( ^n -- ^^VEC:vector<n> )
-   14 cells + >VECTORS VECTORS-UNSET-OFF ;
+   16 cells + >VECTORS VECTORS-UNSET-OFF ;
 \ a MAP indexing envp rows by name during PREPARE
 : ENV-NAMES ( ^n -- ^^VEC:vector<n> )
-   14 cells + >VECTORS VECTORS-ENV-NAMES ;
-14 VECTORS-CELLS + constant HEAD-CELLS
+   16 cells + >VECTORS VECTORS-ENV-NAMES ;
+16 VECTORS-CELLS + constant HEAD-CELLS
 
 PROCESS:PATHZ-CAP constant PATHZ-CAP
 HEAD-CELLS PATHZ-CAP 2 * 7 + 8 / + constant CTX-CELLS
@@ -143,7 +145,9 @@ LINEAR: ERASE ( CMD:command -- ^n )
    0 h FAILED !
    1 h EXITED !
    0 h TIMED-OUT !
-   0 h CODE ! ;
+   0 h CODE !
+   0 h CPU !
+   0 h PEAK ! ;
 
 : CLEAR-BUILD ( ^n -- )
    {: h:^ :}
@@ -526,6 +530,8 @@ private
    NULL-PTR RUNNING !
    PROCESS:OUT-LEN @ h OUT-LEN !
    PROCESS:ERR-LEN @ h ERR-LEN !
+   PROCESS:CPU @ h CPU !
+   PROCESS:PEAK @ h PEAK !
    code h RUN-DONE
    code 0<> if code throw then
    PROCESS:CAPTURE-FINISH-ENDING h STORE-OUTCOME 2drop ;
@@ -556,6 +562,15 @@ public
 
 : RUN-RC ( CMD:command str ms -- CMD:command result<n,n> )
    RUN-OUTCOME drop RC@ ;
+
+\ The last run's child's user plus system CPU time and its peak resident memory
+\ in KiB, as its reap measured them, a deadline-killed child's included; 0 when
+\ no child was reaped.
+: CPU-NS@ ( CMD:command -- CMD:command ns )
+   CTX CPU @ >NS ;
+
+: PEAK-KIB@ ( CMD:command -- CMD:command n )
+   CTX PEAK @ ;
 
 \ OUT$ and ERR$ are borrowed until the next run, RESET or the end of the scope.
 : OUT$ ( CMD:command -- CMD:command str )

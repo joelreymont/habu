@@ -6,6 +6,7 @@
 HB-TARGET-MACOS? HB-TARGET-LINUX? or ?TARGET
 require src/lib/ffi-abi.f
 require src/lib/span.f
+require src/lib/le.f
 require src/lib/process-tree.f
 require src/habu/spawn-abi.f
 
@@ -20,11 +21,19 @@ create PROC-SELF-EXE
    char e c, char x c, char e c, 0 c,
 
 private
-\ waitpid's flag, the same on Linux and macOS.
+\ wait4's flags, the same on Linux and macOS.
 1 constant WNOHANG
+0 constant BLOCKING
+
+\ struct rusage, the same on Linux and macOS: ru_utime at 0 and ru_stime at 16,
+\ each seconds in a cell then microseconds (a 4-byte int on macOS), and
+\ ru_maxrss at 32, KiB on Linux and bytes on macOS.
+0 constant RU-UTIME
+16 constant RU-STIME
+32 constant RU-MAXRSS
 
 PROCESS-SYMBOLS
-FUNCTION: WAITPID waitpid ( n ^u8 n -- i32 ) ;FUNCTION
+FUNCTION: WAIT4 wait4 ( n ^u8 n ^u8 -- i32 ) ;FUNCTION
 FUNCTION: SELF-PATH proc_pidpath ( n ^u8 n -- n ) ;FUNCTION
 FUNCTION: SIGACTION-CALL sigaction ( n ^u8 ^u8 -- i32 ) ;FUNCTION
 FUNCTION: GETPGRP getpgrp ( -- i32 ) ;FUNCTION
@@ -48,12 +57,34 @@ FUNCTION: OPENED-INFO proc_pidfdinfo ( n n n ^u8 n -- i32 ) ;FUNCTION
 \ The row wait-status: the child's wait status, negative on failure.
 : WAIT-STATUS ( n -- n ) wait-status ;
 
-\ waitpid(pid, status, WNOHANG): the pid once it ended, 0 while it runs, or
-\ the cause negated.
-: TRY-STATUS ( n ^u8 -- n )
-   WNOHANG WAITPID {: got :}
+private
+: REAPED ( n ^u8 ^u8 n -- n ) {: pid buf:^ use:^ flags :}
+   pid buf flags use WAIT4 {: got :}
    got 0< if FFI:ERRNO negate exit then
    got ;
+
+: TIMEVAL-NS ( ^u8 -- n ) {: tv:^ :}
+   tv LE:U64@ 1000000000 *  tv CELL + LE:U32@ 1000 * + ;
+
+public
+144 constant USAGE-CAP   \ bytes of the usage record TRY-STATUS and REAP-STATUS write
+
+\ wait4(pid, status, WNOHANG, usage): the pid once it ended, its wait status in
+\ the four bytes at the first buffer and its usage at the second; 0 while it
+\ runs; or the cause negated.
+: TRY-STATUS ( n ^u8 ^u8 -- n ) WNOHANG REAPED ;
+
+\ TRY-STATUS that waits for the child to end.
+: REAP-STATUS ( n ^u8 ^u8 -- n ) BLOCKING REAPED ;
+
+\ The user and system CPU time, in ns, of a usage record a reap wrote.
+: USAGE-CPU ( ^u8 -- n ) {: use:^ :}
+   use RU-UTIME + TIMEVAL-NS  use RU-STIME + TIMEVAL-NS + ;
+
+\ The peak resident memory, in KiB rounded up, of a usage record a reap wrote.
+: USAGE-PEAK ( ^u8 -- n ) {: use:^ :}
+   use RU-MAXRSS + LE:U64@
+   HB-TARGET-MACOS? if 1023 + 1024 / then ;
 
 \ The row kill: pid, signal.
 : KILL ( n n -- n ) kill ;

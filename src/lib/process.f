@@ -116,12 +116,13 @@ private
 \ them through CAPTURE-RESET before any word reads a descriptor, and every pid
 \ guard is `0 >`, treating 0 like NO-PID. KILL-CAPTURE also runs outside a
 \ capture (tools/check-core.f answering a stop), where the rows can read 0, and
-\ kill(0) or waitpid(0) would reach the caller's whole process group.
+\ kill(0) or wait4(0) would reach the caller's whole process group.
 5 constant PFD-SLOTS                     \ stdout, stderr, stdin, stop, per-call cancellation
 
 PATHZ-CAP TASK:+USERS PATHZ-ROW u8
 PFD-SLOTS TASK:+USERS PFD-ROW FD:pollfd
 1 TASK:+USERS PROBE-ROW u8
+OS-PROCESS:USAGE-CAP TASK:+USERS USAGE-ROW u8
 
 STRUCTURE capture DERIVE addr
   FIELD pid n
@@ -140,6 +141,8 @@ STRUCTURE capture DERIVE addr
   FIELD status n
   FIELD timed-out n
   FIELD cancel-fd n
+  FIELD cpu n
+  FIELD peak n
 ;STRUCTURE
 
 TASK:+USER CAPTURE capture
@@ -147,6 +150,7 @@ TASK:+USER CAPTURE capture
 : PATHZ-BUF ( -- ^u8 ) 0 PATHZ-ROW ;
 : PFD ( -- ^FD:pollfd ) 0 PFD-ROW ;
 : PROBE ( -- ^u8 ) 0 PROBE-ROW ;
+: USAGE ( -- ^u8 ) 0 USAGE-ROW ;
 
 public
 \ The record's cells are `^n`: the fd, pid, rc, len and off roles are converted
@@ -162,6 +166,12 @@ public
 : OUT-LEN ( -- ^n ) CAPTURE CAPTURE-OUT-LEN ;
 : ERR-LEN ( -- ^n ) CAPTURE CAPTURE-ERR-LEN ;
 : IN-OFF ( -- ^n ) CAPTURE CAPTURE-IN-OFF ;
+\ The reaped child's CPU time, user plus system, in ns, over it and the
+\ descendants it waited for, and the largest peak resident memory in KiB of
+\ any one of them (on Windows, each the child's alone); 0 until a capture
+\ reaps its child.
+: CPU ( -- ^n ) CAPTURE CAPTURE-CPU ;
+: PEAK ( -- ^n ) CAPTURE CAPTURE-PEAK ;
 private
 : DEADLINE ( -- ^n ) CAPTURE CAPTURE-DEADLINE ;
 : RD ( -- ^n ) CAPTURE CAPTURE-RD ;
@@ -371,7 +381,7 @@ public
    fd FD:POLLIN PFD!  1 ms POLL ;
 
 private
-\ waitpid's pid_t bound, the same on Linux and macOS.
+\ wait4's pid_t bound, the same on Linux and macOS.
 $7FFFFFFF constant PID-MAX    \ the largest signed 32-bit pid_t
 
 TASK:+USER BOUNDED-STATUS n
@@ -379,12 +389,12 @@ TASK:+USER BOUNDED-STATUS n
 public
 \ A zero return leaves the cleared cell unread; a stop (status low bits $7F,
 \ which only a traced child reports without WUNTRACED) ends nothing. EINTR
-\ collects nothing; any other failure, ECHILD included, is E-PROC-WAIT. waitpid
+\ collects nothing; any other failure, ECHILD included, is E-PROC-WAIT. wait4
 \ writes a C int, so the whole cell is cleared first.
 : WAIT-PROBE ( pid -- bool )
    {: pid:pid :}
    0 BOUNDED-STATUS !
-   pid PID>N BOUNDED-STATUS BYTE-VIEW OS-PROCESS:TRY-STATUS {: got:n :}
+   pid PID>N BOUNDED-STATUS BYTE-VIEW USAGE OS-PROCESS:TRY-STATUS {: got:n :}
    got pid PID>N = if
       BOUNDED-STATUS @ WAIT-TERM-MASK and WAIT-TERM-MASK <> exit
    then
@@ -392,7 +402,7 @@ public
    got negate FD:EINTR# <> if E-PROC-WAIT throw then
    0 0= 0= ;
 
-\ pid must be a pid_t above zero (waitpid's C int would narrow a wider one); a
+\ pid must be a pid_t above zero (wait4's C int would narrow a wider one); a
 \ timeout leaves the child running, its pid for the caller to reap.
 : WAIT-BOUNDED ( pid ms -- ending )
    {: pid:pid timeout:ms :}
@@ -420,7 +430,9 @@ public
    0 ERR-LEN !
    0 IN-OFF !
    0 STATUS !
-   0 TIMED-OUT ! ;
+   0 TIMED-OUT !
+   0 CPU !
+   0 PEAK ! ;
 
 : CLOSE-CELL ( ^n -- ) {: p:^ :}
    p @ dup 0 >= if
@@ -444,13 +456,22 @@ public
    CLOSE-STDIN-FDS
    CLOSE-CAPTURE-FDS ;
 
+private
+\ Keeps the reaped capture child's usage and rc and forgets its pid. Its
+\ callers clear STATUS before the reap: wait4 writes four bytes of it.
+: CAPTURE-REAPED ( -- )
+   USAGE OS-PROCESS:USAGE-CPU CPU !
+   USAGE OS-PROCESS:USAGE-PEAK PEAK !
+   STATUS @ >STATUS STATUS>RC RC>N RC !
+   NO-PID PID ! ;
+
+public
 : REAP-CAPTURE ( -- )
-   PID @ dup 0 > if
-      >PID WAIT-RAW dup STATUS !
-      >STATUS STATUS>RC RC>N RC !
-      NO-PID PID !
-   else
-      drop
+   PID @ 0 > if
+      0 STATUS !
+      PID @ STATUS BYTE-VIEW USAGE OS-PROCESS:REAP-STATUS
+      0 < if E-PROC-WAIT throw then
+      CAPTURE-REAPED
    then ;
 
 \ A throw while a child is ended must neither replace its caller's reason nor
@@ -881,14 +902,13 @@ public
 private
 \ EOF says the child closed its pipes, not that it exited: its status is waited
 \ for under the same deadline, and only the timeout path waits blocking, after
-\ SIGKILL. waitpid writes four bytes, so the cell is cleared.
+\ SIGKILL.
 : REAP-CAPTURE-BOUNDED ( -- )
    begin PID @ 0 > while
       0 STATUS !
-      PID @ STATUS BYTE-VIEW OS-PROCESS:TRY-STATUS {: got:n :}
+      PID @ STATUS BYTE-VIEW USAGE OS-PROCESS:TRY-STATUS {: got:n :}
       got PID @ = if
-         STATUS @ >STATUS STATUS>RC RC>N RC !
-         NO-PID PID !
+         CAPTURE-REAPED
       else
          got 0<> if
             got negate FD:EINTR# <> if E-PROC-WAIT THROW-CAPTURE then
