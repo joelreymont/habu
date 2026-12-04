@@ -1,5 +1,6 @@
 \ E2E of OS-FILE:ACCESS's R_OK and W_OK against what the file system decides,
-\ and of a path past MAX_PATH, in a scratch folder under TMPDIR whose denies
+\ of a path past MAX_PATH and of renaming a folder whose file is held open,
+\ in a scratch folder under TMPDIR whose denies
 \ and itself are removed even when a case fails. A windows-x86-64 program:
 \ build it and run its MAIN by hand; it runs icacls, so it runs in no suite.
 \ Fails on: a plain file or folder not readable or writable; a folder denied
@@ -9,7 +10,8 @@
 \ one under a missing folder of C: or a missing share, not ENOENT; a nest of
 \ folders past 300 UTF-16 units that cannot be made or removed, or whose file
 \ cannot be written, read, renamed or removed; a link given in \??\ form to a
-\ folder not made a directory link.
+\ folder not made a directory link; a folder not renamed when its held file
+\ is closed 50 ms later, or not answering EACCES while it stays held.
 HB-TARGET-WINDOWS? ?TARGET
 require src/lib/os-file.f
 require src/lib/fs.f
@@ -25,6 +27,7 @@ require src/lib/vector.f
 require src/lib/heap.f
 require src/lib/ffi-abi.f
 require src/lib/fmt.f
+require src/lib/task.f
 
 package OS-FILE-WINDOWS-E2E
 private
@@ -249,9 +252,41 @@ CODEGEN:BUFFER NEST-OTHER
    T-LABEL
    [: LONG-RUN ;] RUNS ;
 
+variable BUSY-FD
+
+\ Holds the scratch folder's entry open with OS-FILE's own open, which is
+\ enough to keep its folder from being renamed.
+: HOLD-BUSY ( str -- )
+   AT FS:>PATHZ OS-FILE:OPEN-RD dup BUSY-FD ! -1 T<> ;
+
+: RELEASE ( -- )
+   50 >MS TASK:SLEEP
+   BUSY-FD @ OS-FILE:CLOSE
+   0 TASK:RETURN ;
+
+: MOVED-BUSY ( -- str ) NEST-OTHER 0 s" busy-moved" NEST ;
+
+: TEST-BUSY ( -- )
+   s" busy" AT FS:MAKE-DIR
+   s" busy\f" AT s" x" FS:WRITE-ALL
+   s" a folder is renamed once its file held open is closed" T-LABEL
+   s" busy\f" HOLD-BUSY
+   TASK:MIN-STACK TASK:NEW {: t:^ :}
+   ['] RELEASE t TASK:ACTIVATE
+   [: s" busy" AT MOVED-BUSY FS:RENAME-FILE ;] RUNS
+   t TASK:JOIN RESULT-CODE 0 T=
+   t TASK:FREE ;
+
+: TEST-HELD-BUSY ( -- )
+   s" a folder whose file stays held answers EACCES" T-LABEL
+   s" busy-moved\f" HOLD-BUSY
+   [: MOVED-BUSY s" busy" AT FS:RENAME-FILE ;] catch 0<> TTRUE
+   FS:ERRNO OS-FILE:EACCES T=
+   BUSY-FD @ OS-FILE:CLOSE ;
+
 : TEST-RUN ( -- )
    TEST-MAKE TEST-PLAIN TEST-DENIED TEST-HELD TEST-OTHERS TEST-MISSING
-   TEST-NT-LINK TEST-LONG ;
+   TEST-NT-LINK TEST-LONG TEST-BUSY TEST-HELD-BUSY ;
 
 : KEEP ( n -- ) FIRST @ 0= if FIRST ! else drop then ;
 

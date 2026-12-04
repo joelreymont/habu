@@ -493,18 +493,17 @@ $40 constant NON-DIRECTORY-FILE
    FILE-READ-ATTRIBUTES SHARE-ALL 0 OPEN-EXISTING
    BACKUP-SEMANTICS 0 CREATE-FILE ;
 
-\ Whether the handle h names a directory; it closes h.
+\ Whether the handle h names a directory.
 : HANDLE-DIR? ( n -- bool )
-   {: h :}
-   h TAG@ TAG LE:U32@ ATTR-DIRECTORY and 0<> and
-   h CLOSE-HANDLE drop ;
+   TAG@ TAG LE:U32@ ATTR-DIRECTORY and 0<> and ;
 
 \ The errno of a component past NAME-MAX under the prefix src, by h,
 \ src's ATTR-HANDLE, which it closes; a failed open may cut src.
 : PREFIX-ERRNO ( ^u8 n -- n )
    {: src:^ h :}
    h INVALID-HANDLE = if FFI:ERRNO src PATH-FAILED nip exit then
-   h HANDLE-DIR? if ENAMETOOLONG else ENOTDIR then ;
+   h HANDLE-DIR?  h CLOSE-HANDLE drop
+   if ENAMETOOLONG else ENOTDIR then ;
 
 \ Linux's errno for the wide path w, cut at unit at, whose component there
 \ passes NAME-MAX: Linux's walk, links followed, fails first on the prefix.
@@ -1492,14 +1491,28 @@ $42 constant RENAME-FLAGS
    to AT-CWD = if code WIDE-B PATH-FAILED exit then
    -1 code WIN>ERRNO ;
 
+2000 constant HELD-MS
+
+\ Windows denies a folder's rename while any process holds a file in it open,
+\ as a scanner may after a write; retried for 2 s, as Go's build tool does.
+: RENAME-HELD ( n n n n -- n )
+   {: h win nt slept :}
+   h win nt RENAME-SET {: code :}
+   code ERROR-ACCESS-DENIED <> if code exit then
+   slept HELD-MS >= if code exit then
+   h HANDLE-DIR? 0= if code exit then
+   slept 1+ HELD-MS slept - min {: ms :}
+   ms SLEEP
+   h win nt slept ms + RECURSE ;
+
 \ h's entry renamed to dst under to; replace is REPLACE or 0.
 : RENAME-HANDLE ( n n ^u8 n -- n n ) {: h to dst:^ replace :}
    to dst replace RENAME-FLAGS or RECORD! {: bad :}
    bad 0<> if -1 bad exit then
-   h RENAME-EX-INFO RENAME-EX-CLASS RENAME-SET {: code :}
+   h RENAME-EX-INFO RENAME-EX-CLASS 0 RENAME-HELD {: code :}
    code NO-EX? 0= if code to CODE-OUTCOME exit then
    replace RECORD LE:U64!
-   h RENAME-INFO RENAME-CLASS RENAME-SET to CODE-OUTCOME ;
+   h RENAME-INFO RENAME-CLASS 0 RENAME-HELD to CODE-OUTCOME ;
 
 \ renameat(2) by the source's handle; replace is REPLACE or 0.
 : RENAME-ENTRY ( n ^u8 n ^u8 n -- n n ) {: from src:^ to dst:^ replace :}
@@ -2037,7 +2050,7 @@ $A0000003 constant TAG-JUNCTION
    k 0 > if k units + 1- root RESOLVE-DOTS 0= if false exit then then
    DIR-BLOCK ATTR-HANDLE {: h :}
    h INVALID-HANDLE = if false exit then
-   h HANDLE-DIR? ;
+   h HANDLE-DIR?  h CLOSE-HANDLE drop ;
 
 1 constant SYMLINK-DIRECTORY            \ SYMBOLIC_LINK_FLAG_DIRECTORY
 \ SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE: under Developer Mode a process
