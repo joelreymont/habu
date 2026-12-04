@@ -308,12 +308,29 @@ HB-TARGET-WINDOWS? [if]
       1+
    repeat drop ;
 
+HB-TARGET-WINDOWS? [if]
+: ROOT? ( ^u8 -- bool ) dup NAME-LEN >str s" SystemRoot" STR:=CI ;
+
+\ Windows' system libraries find their files through SystemRoot: a child without
+\ it cannot bind a socket (errno 5). So a HERMETIC child keeps this process's
+\ row unless a request row names it.
+: KEEP-ROOT ( ^n -- )
+   {: h:^ :}
+   0 begin dup ENVP NULL-PTR <> while
+      dup ENVP ROOT? if h over ENVP INHERIT-ROW then
+      1+
+   repeat drop ;
+[then]
+HB-TARGET-WINDOWS? 0= [if]
+: KEEP-ROOT ( ^n -- ) drop ;
+[then]
+
 
 : LAUNCH ( ^n -- n )
    {: h:^ :}
    h ARGS @ VEC:COUNT 0= if h PATH-CELL @ h ARGS @ VEC:PUSH ! then
    NULL-PTR h ARGS @ VEC:PUSH !
-   h HERM @ 0= if h INHERIT-PARENT then
+   h HERM @ 0= if h INHERIT-PARENT else h KEEP-ROOT then
    NULL-PTR h ENVS @ VEC:PUSH !
    3 0 do h i INHERIT-SLOT loop
    h ARGS @ 0 VEC:AT h ARGV-CELL !
@@ -393,7 +410,7 @@ public
    h MINT ;
 
 
-\ The child gets only the rows the request adds.
+\ The child gets only the rows the request adds and, on Windows, SystemRoot.
 : HERMETIC ( PROCESS:request -- PROCESS:request )
    ERASE {: h:^ :}
    1 h HERM !

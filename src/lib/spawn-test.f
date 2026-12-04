@@ -326,14 +326,16 @@ HB-TARGET-WINDOWS? [if]
 HB-TARGET-WINDOWS? 0= [if]
 : HERMETIC-OUT ( -- ) OUT$ S\" SPAWNT=one\n" T$= ;
 [then]
-\ cmd.exe adds COMSPEC, PATHEXT and PROMPT to an environment that lacks them.
+\ The child keeps SystemRoot; cmd.exe adds COMSPEC, PATHEXT and PROMPT to an
+\ environment that lacks them.
 HB-TARGET-WINDOWS? [if]
 : LINE-COUNT ( -- n )
    0 0 begin dup OUT-LEN @ < while swap 1+ swap NEXT-LINE repeat drop ;
 
 : HERMETIC-OUT ( -- )
    s" SPAWNT" s" one" ROW-LINES 1 T=
-   LINE-COUNT 4 T= ;
+   s" SystemRoot" ROOT$ ROW-LINES 1 T=
+   LINE-COUNT 5 T= ;
 [then]
 
 \ 6: the value bytes are rewritten before the spawn; the request keeps a copy.
