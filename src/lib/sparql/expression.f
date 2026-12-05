@@ -466,6 +466,11 @@ defer ORDER-CONDITION ( ^syntax [ ^syntax -- bool ] -- n )
    {: state call:n :}
    state state call NODE-A@ LIST-LENGTH ;
 
+: ARGUMENT@ ( ^syntax n n -- n )
+   {: state call:n index:n :}
+   state call NODE-A@
+   index 0 ?do state swap NODE-B@ loop state swap NODE-A@ ;
+
 \ The argument counts a call takes, as `n arguments` or `n or m arguments`.
 : ARITY-TEXT ( ^syntax n n -- str )
    {: state least:n most:n :}

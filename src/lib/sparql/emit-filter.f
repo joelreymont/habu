@@ -672,41 +672,50 @@ private
    b NULL-PTR = if exit then
    b BINDING-SQL @ {: x:^ :} plan where x plan x REL-HASH +CLAUSE-READ ;
 
-\ The text of FORM-OF the expression, the work arena cut back after.
-: FORM-TEXT-OF ( ^plan n -- n )
-   {: plan e:n :}
-   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
-   plan e FORM-OF FORM-TEXT @ work mark ARENA:CUT ;
-
-\ Whether the call is written as LIKE or `~` on its first argument's column
-\ itself, a native variable of text: CONTAINS, STRSTARTS or STRENDS of a
-\ text literal, STRENDS of native text, or REGEX of literals, its pattern
-\ ASCII.
-: PATTERN-TEST? ( ^plan n -- bool )
-   {: plan call:n :} plan TREE {: state :}
-   state call NODE-K N-CALL <> if false exit then
-   state call s" CONTAINS STRSTARTS STRENDS REGEX" CALL-IN? 0= if
+\ Whether the call is CONTAINS, STRSTARTS or STRENDS of native texts.
+: TEXT-TEST? ( ^plan n ^form -- bool )
+   {: plan call:n f:^ :}
+   plan TREE call s" CONTAINS STRSTARTS STRENDS" CALL-IN? 0= if
       false exit
    then
-   state call NODE-A@ {: list:n :}
-   plan state list NODE-A@ NATIVE-VAR {: b:^ :}
-   b NULL-PTR = if false exit then
-   plan b BINDING-SHAPE @ STRINGS? 0= if false exit then
-   state list NODE-B@ {: rest:n :} state rest NODE-A@ {: p:n :}
-   state call s" REGEX" CALL-IS? 0= if
-      plan p FORM-TEXT-OF 0= if false exit then
-      state p NODE-K N-LITERAL = state call s" STRENDS" CALL-IS? or exit
-   then
+   f 0 ARG-FORM FORM-TEXT @ 0<> f 1 ARG-FORM FORM-TEXT @ 0<> and ;
+
+\ Whether e is native text of a variable: itself, or STR of one with no
+\ spread.
+: VAR-TEXT? ( ^plan n ^form -- bool )
+   {: plan e:n f:^ :} plan TREE {: state :}
+   f FORM-TEXT @ 1 <> if false exit then
+   state e VARIABLE? if true exit then
+   state e NODE-K N-CALL <> if false exit then
+   state e s" STR" CALL-IS? 0= if false exit then
+   state state e 0 ARGUMENT@ VARIABLE?
+   f 0 ARG-FORM FORM-ROOTS @ NULL-PTR = and ;
+
+\ Whether it is REGEX of a VAR-TEXT? and literals, the pattern ASCII.
+: REGEX-TEST? ( ^plan n ^form -- bool )
+   {: plan call:n f:^ :} plan TREE {: state :}
+   state call s" REGEX" CALL-IS? 0= if false exit then
+   plan state call 0 ARGUMENT@ f 0 ARG-FORM VAR-TEXT? 0= if false exit then
+   state call 1 ARGUMENT@ {: p:n :}
    plan p LITERAL-CLASS TEXTUAL <> if false exit then
    state call CALL-COUNT 3 = if
-      plan state state rest NODE-B@ NODE-A@ LITERAL-CLASS TEXTUAL <> if
-         false exit
-      then
+      plan state call 2 ARGUMENT@ LITERAL-CLASS TEXTUAL <> if false exit then
    then
    state p TEXT$ {: text:str :}
    text STR:LEN 0 ?do
       text STR:DATA i + c@ $7F > if false unloop exit then
    loop true ;
+
+\ Whether the call is a text or regex test written on its first argument's
+\ column itself, so NULL where the column is.
+: PATTERN-TEST? ( ^plan n -- bool )
+   {: plan call:n :}
+   plan TREE call NODE-K N-CALL <> if false exit then
+   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
+   plan call FORM-OF {: f:^ :}
+   plan call f TEXT-TEST? plan call f REGEX-TEST? or
+   dup if drop f 0 ARG-FORM LEAF? then
+   work mark ARENA:CUT ;
 
 \ The operands whose column a lowered comparison, a native boolean test or
 \ a PATTERN-TEST? drops a NULL of, 0 for none: IN's left only, as

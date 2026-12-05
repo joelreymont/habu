@@ -110,22 +110,6 @@ defer TERM-OF+ ( ^plan n ^form -- )
 defer TEST-OF+ ( ^plan n ^form -- )
 defer VALUE-AT ( ^plan n ^form -- ^binding )
 
-\ The form of the parent's operand i; a form that holds none stands for
-\ each of its operands.
-: ARG-FORM ( ^form n -- ^form )
-   {: f:^ i:n :}
-   f FORM-ARGS @ {: fs:^ :}
-   fs NULL-PTR <> if fs i VEC:AT @ exit then
-   i 0= if f FORM-FIRST @ else f FORM-SECOND @ then
-   dup NULL-PTR = if drop f then ;
-
-: ARG-COUNT ( ^form -- n )
-   {: f:^ :}
-   f FORM-ARGS @ {: fs:^ :}
-   fs NULL-PTR <> if fs VEC:COUNT exit then
-   f FORM-FIRST @ NULL-PTR = if 0 exit then
-   f FORM-SECOND @ NULL-PTR = if 1 else 2 then ;
-
 : EACH+ ( ^plan n ^form n [ ^plan n ^form -- ] -- )
    {: plan expressions:n f:^ at:n q :} plan TREE {: state :}
    at expressions begin dup 0<> while
@@ -137,11 +121,6 @@ defer VALUE-AT ( ^plan n ^form -- ^binding )
    repeat 2drop ;
 
 : EXPRESSIONS+ ( ^plan n ^form n -- ) [: TERM-OF+ ;] EACH+ ;
-
-: ARGUMENT@ ( ^syntax n n -- n )
-   {: state call:n index:n :}
-   state call NODE-A@
-   index 0 ?do state swap NODE-B@ loop state swap NODE-A@ ;
 
 \ A variable is its term in the scope, SQL NULL where the scope does not
 \ bind it.
@@ -576,8 +555,6 @@ defer VALUE-AT ( ^plan n ^form -- ^binding )
    b NULL-PTR = if plan s" false" SQL+ exit then
    plan b +IS-BOUND ;
 
-: LEAF? ( ^form -- bool ) FORM-TEXT @ 2 <> ;
-
 : ROOT-OF ( ^plan [ ^plan n -- bool ] -- n )
    {: plan q :}
    plan PLAN-STORE @ STORE-SHAPES @ VEC:COUNT 0 ?do
@@ -686,14 +663,6 @@ defer VALUE-AT ( ^plan n ^form -- ^binding )
    plan s"  ELSE (" SQL+ plan e f GENERIC-TEXT+
    plan s" )->>'value' END)" SQL+ ;
 
-\ Whether the call is CONTAINS, STRSTARTS or STRENDS of native texts.
-: TEXT-TEST? ( ^plan n ^form -- bool )
-   {: plan call:n f:^ :}
-   plan TREE call s" CONTAINS STRSTARTS STRENDS" CALL-IN? 0= if
-      false exit
-   then
-   f 0 ARG-FORM FORM-TEXT @ 0<> f 1 ARG-FORM FORM-TEXT @ 0<> and ;
-
 \ text as a LIKE pattern, `\`, `%` and `_` escaped, `%` before unless it
 \ starts and after unless it ends; in the syntax arena, as the plan keeps it.
 : PATTERN$ ( ^plan str bool bool -- str )
@@ -753,32 +722,6 @@ defer VALUE-AT ( ^plan n ^form -- ^binding )
       plan b fb SUFFIX+ plan s" )" SQL+ exit
    then
    plan a fa b fb state call s" STRSTARTS" CALL-IS? POSITION+ ;
-
-\ Whether e is native text of a variable: itself, or STR of one with no
-\ spread.
-: VAR-TEXT? ( ^plan n ^form -- bool )
-   {: plan e:n f:^ :} plan TREE {: state :}
-   f FORM-TEXT @ 1 <> if false exit then
-   state e VARIABLE? if true exit then
-   state e NODE-K N-CALL <> if false exit then
-   state e s" STR" CALL-IS? 0= if false exit then
-   state state e 0 ARGUMENT@ VARIABLE?
-   f 0 ARG-FORM FORM-ROOTS @ NULL-PTR = and ;
-
-\ Whether it is REGEX of a VAR-TEXT? and literals, the pattern ASCII.
-: REGEX-TEST? ( ^plan n ^form -- bool )
-   {: plan call:n f:^ :} plan TREE {: state :}
-   state call s" REGEX" CALL-IS? 0= if false exit then
-   plan state call 0 ARGUMENT@ f 0 ARG-FORM VAR-TEXT? 0= if false exit then
-   state call 1 ARGUMENT@ {: p:n :}
-   plan p LITERAL-CLASS TEXTUAL <> if false exit then
-   state call CALL-COUNT 3 = if
-      plan state call 2 ARGUMENT@ LITERAL-CLASS TEXTUAL <> if false exit then
-   then
-   state p TEXT$ {: text:str :}
-   text STR:LEN 0 ?do
-      text STR:DATA i + c@ $7F > if false unloop exit then
-   loop true ;
 
 \ `~` of the text and the operand of the pattern and flags, '' if none.
 : REGEX-TEST+ ( ^plan n ^form -- )

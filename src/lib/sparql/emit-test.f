@@ -2948,6 +2948,10 @@ HEAVY-SLICE-READ
    s\" SELECT ?s WHERE { ?s <urn:label> ?l FILTER(CONTAINS(LCASE(?l), \"a\")) }"
    al TEXT-ROW-STORE al PAIR-SQL {: d:str :}
    d s" (lower(" STR:COUNT-SUB 1 T=  d s" labelled" STR:COUNT-SUB 1 T=
+   s" a strpos of the column and a native text variable reads it" T-LABEL
+   s" SELECT ?s WHERE { ?s <urn:label> ?l BIND(STR(?s) AS ?m) FILTER(CONTAINS(?l, ?m)) }"
+   al TEXT-ROW-STORE al PAIR-SQL {: e:str :}
+   e s" (strpos(" STR:COUNT-SUB 1 T=  e s" labelled" STR:COUNT-SUB 0 T=
    s" an OPTIONAL's pattern test of an outer column keeps the outer test"
    T-LABEL
    s\" SELECT ?s WHERE { ?s <urn:label> ?l OPTIONAL { ?s <urn:label> ?m FILTER(CONTAINS(?l, \"a\")) } }"

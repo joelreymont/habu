@@ -396,6 +396,24 @@ STRUCTURE form DERIVE addr
    FIELD leaf bool  \ a variable's or a constant's
 ;STRUCTURE
 
+\ The form of the parent's operand i; a form that holds none stands for
+\ each of its operands.
+: ARG-FORM ( ^form n -- ^form )
+   {: f:^ i:n :}
+   f FORM-ARGS @ {: fs:^ :}
+   fs NULL-PTR <> if fs i VEC:AT @ exit then
+   i 0= if f FORM-FIRST @ else f FORM-SECOND @ then
+   dup NULL-PTR = if drop f then ;
+
+: ARG-COUNT ( ^form -- n )
+   {: f:^ :}
+   f FORM-ARGS @ {: fs:^ :}
+   fs NULL-PTR <> if fs VEC:COUNT exit then
+   f FORM-FIRST @ NULL-PTR = if 0 exit then
+   f FORM-SECOND @ NULL-PTR = if 1 else 2 then ;
+
+: LEAF? ( ^form -- bool ) FORM-TEXT @ 2 <> ;
+
 \ Whether a constant is an IRI and, if not, its datatype IRI; its text is
 \ node's, or for node -1 the value of its Results JSON text json.
 STRUCTURE known-term DERIVE addr
