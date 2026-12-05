@@ -81,18 +81,24 @@ s" 7 42 ROW-ROUND ROW-HIGH ! ROW-LOW !" LIN-RUN:DECL 0 T=
 ROW-LOW @ 7 T=  ROW-HIGH @ 42 T=
 s" LINEAR: Q-MINT ( R n -- S LIN-OWN:tok )" LIN-RUN:DECL
    s" error[E-CAST-ARITY]" s" `linear: Q-MINT`" s" different tails" LIN-RUN:REJECTS-AT
+s" cast: BAD-TAIL ( R n -- S n )" LIN-RUN:DECL
+   s" error[E-CAST-ARITY]" s" `cast: BAD-TAIL`" s" different tails" LIN-RUN:REJECTS-AT
 s" LINEAR: LIN-OWN:PUBLIC-MINT ( n -- LIN-OWN:tok )" LIN-RUN:DECL
    s" error[E-LINEAR-SCOPE]" s" `linear: LIN-OWN:PUBLIC-MINT`" s" outside its owner's private section"
    LIN-RUN:REJECTS-AT
+s" LIN-OWN:PUBLIC-MINT" XREF-FIND XREF-FOUND? TFALSE
 s" LINEAR: LIN-NO-PACKAGE:PUBLIC-MINT ( n -- LIN-OWN:tok )" LIN-RUN:DECL
    s" error[E-LINEAR-SCOPE]" s" `linear: LIN-NO-PACKAGE:PUBLIC-MINT`" s" outside its owner's private section"
    LIN-RUN:REJECTS-AT
+s" LIN-NO-PACKAGE:PUBLIC-MINT" XREF-FIND XREF-FOUND? TFALSE
 s" LINEAR: LIN-OWN:BAD-PAYLOAD ( n -- n )" LIN-RUN:DECL
    s" error[E-LINEAR-PAYLOAD]" s" `linear: LIN-OWN:BAD-PAYLOAD`" s" not one token and a payload it may carry"
    LIN-RUN:REJECTS-AT
+s" LIN-OWN:BAD-PAYLOAD" XREF-FIND XREF-FOUND? TFALSE
 s" LINEAR: LIN-OWN:BAD-OWNER ( n -- LIN-OTHER:tok )" LIN-RUN:DECL
    s" error[E-LINEAR-OWNER]" s" `linear: LIN-OWN:BAD-OWNER`" s" declared outside the type's package"
    LIN-RUN:REJECTS-AT
+s" LIN-OWN:BAD-OWNER" XREF-FIND XREF-FOUND? TFALSE
 s" MINT" ABSENT? TFALSE
 s" ERASE" ABSENT? TFALSE
 s" Q-MINT" ABSENT? TTRUE
@@ -171,6 +177,7 @@ s" the owner's public section rejects a row" T-LABEL
 public
 s" LINEAR: LS1 ( n -- LIN-OWN:tok )"               LIN-RUN:DECL
    s" error[E-LINEAR-SCOPE]" s" `linear: LS1`" s" outside its owner's private section" LIN-RUN:REJECTS-AT
+s" LIN-OWN:LS1" XREF-FIND XREF-FOUND? TFALSE
 s" LINEAR: LS2 ( LIN-OWN:tok -- n )"               LIN-RUN:DECL
    s" error[E-LINEAR-SCOPE]" s" `linear: LS2`" s" outside its owner's private section" LIN-RUN:REJECTS-AT
 s" : GIVE ( ^n -- LIN-OWN:tok ) MINT ;"         LIN-RUN:DECL 0 T=
@@ -232,13 +239,6 @@ s" 5 LIN-E2B-CELL LIN-E2B drop LIN-E2B-OUT !" LIN-RUN:DECL 0 T=
 s" : LIN-AZ ( c c ^c -- c c ^c ) dup >r atomic-cas r> dup atomic@ swap ;" LIN-RUN:DECL 0 T=
 s" : LIN-KZ ( LIN-OWN:tok LIN-OWN:tok ^LIN-OWN:tok -- LIN-OWN:tok LIN-OWN:tok ^LIN-OWN:tok ) LIN-AZ ;" LIN-RUN:DECL
    s" error[E-LINEAR-MEMORY]" s" LIN-AZ" s" linear value in memory" LIN-RUN:REJECTS-AT
-s" LIN-OWN:LS1" XREF-FIND XREF-FOUND? TFALSE
-s" LIN-OWN:PUBLIC-MINT" XREF-FIND XREF-FOUND? TFALSE
-s" LIN-NO-PACKAGE:PUBLIC-MINT" XREF-FIND XREF-FOUND? TFALSE
-s" LIN-OWN:BAD-PAYLOAD" XREF-FIND XREF-FOUND? TFALSE
-s" LIN-OWN:BAD-OWNER" XREF-FIND XREF-FOUND? TFALSE
-s" cast: BAD-TAIL ( R n -- S n )" LIN-RUN:DECL
-   s" error[E-CAST-ARITY]" s" `cast: BAD-TAIL`" s" different tails" LIN-RUN:REJECTS-AT
 
 \ ---- no other scope mints or erases --------------------------------------------
 s" another package neither mints nor erases the owner's type" T-LABEL
