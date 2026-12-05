@@ -1649,13 +1649,14 @@ variable STMT-U
    dup s" select 1" [: ;] WITH-RESULT ;
 
 : LOST-CONNECTION-CASES ( -- )
+   s" a session the server ends throws E-LOST and leaves no live connection" T-LABEL
    OPEN {: c :}
    c [: END-SESSION ;] catch {: held code:n :}
    code 0= if
       c [: PROBE-SESSION ;] catch {: again probe-code:n :}
-      probe-code E-EXEC T=
+      probe-code E-LOST T=
    else
-      code E-EXEC T=
+      code E-LOST T=
    then
    c PG:LIVE? TFALSE ;
 
@@ -2193,9 +2194,9 @@ TASK:MIN-STACK TASK:TASK SILENT-WORKER
    peer s TCP4:WRITE STATUS-ERRNO 0 T= ;
 
 \ libpq drops a connection whose reply breaks the protocol, so pg.f's next send
-\ on it fails: E-EXEC, and the connection is closed with it.
+\ on it fails: E-LOST, and the connection is closed with it.
 : FAILED-SEND-CASES ( -- )
-   s" a failed send throws E-EXEC and closes the connection" T-LABEL
+   s" a failed send throws E-LOST and closes the connection" T-LABEL
    FILL-PEER
    LISTENER {: lis :}
    LISTENER-CONNINFO$ s" " CONNECT-START {: c :}
@@ -2205,11 +2206,11 @@ TASK:MIN-STACK TASK:TASK SILENT-WORKER
    c s" select 1" SEND
    s" CANCEL does nothing on a connection whose server sent no cancel key" T-LABEL
    c 0 >MS PG:CANCEL
-   s" a failed send throws E-EXEC and closes the connection" T-LABEL
+   s" a failed send throws E-LOST and closes the connection" T-LABEL
    peer PEER-BYTES STARTUP-LEN + 5 >str PEER-WRITE
    c RESULT-POLL CLEAR
    c [: SEND-SELECT ;] catch {: held code:n :}
-   code E-EXEC T=
+   code E-LOST T=
    c PG:LIVE? TFALSE
    peer TCP4:CLOSE STATUS-ERRNO 0 T=
    lis TCP4:CLOSE-LISTENER STATUS-ERRNO 0 T= ;
@@ -2477,19 +2478,19 @@ PIPE-MSG-CAP BUFFER: PIPE-MSG
 : PIPE-LOST-CASES ( -- )
    FILL-KEYED
    LISTENER {: lis :}
-   s" a pipeline whose peer closes with three results outstanding is E-EXEC" T-LABEL
+   s" a pipeline whose peer closes with three results outstanding is E-LOST" T-LABEL
    lis PEER-CONNECTED {: c peer :}
    peer 0 PIPE-PEER !
    ['] CLOSE-AT-SYNC SILENT-WORKER TASK:ACTIVATE
    THREE-SELECTS {: v :}
-   [: c v PIPE-RUN ;] E-EXEC TTHROWSQ
+   [: c v PIPE-RUN ;] E-LOST TTHROWSQ
    SILENT-JOIN
    v FREE-STATEMENTS
    SEEN$ s" " T$=
    c PG:LIVE? TFALSE
    s" a pipeline its peer cut leaves every result slot free" T-LABEL
    RESULTS-FREE
-   s" a send failing before the Sync is E-EXEC and waits for nothing" T-LABEL
+   s" a send failing before the Sync is E-LOST and waits for nothing" T-LABEL
    lis PEER-CONNECTED {: d cut :}
    cut CLOSE-PEER
    LONG-SELECT$ {: long:str :}
@@ -2498,7 +2499,7 @@ PIPE-MSG-CAP BUFFER: PIPE-MSG
    w long SQL+
    w s" select 3" SQL+
    mono-ns {: started:n :}
-   [: d w PIPE-RUN ;] E-EXEC TTHROWSQ
+   [: d w PIPE-RUN ;] E-LOST TTHROWSQ
    started ELAPSED-MS PROMPT-MS < TTRUE
    w FREE-STATEMENTS
    d PG:LIVE? TFALSE
@@ -2670,7 +2671,7 @@ variable PATH-U
    s" a wait on a lost connection closes it and fails at once" T-LABEL
    b a BACKEND TERMINATE
    mono-ns {: cut:n :}
-   a [: NOTIFY-LONG ;] E-EXEC REJECTS
+   a [: NOTIFY-LONG ;] E-LOST REJECTS
    cut ELAPSED-MS PROMPT-MS < TTRUE
    a PG:LIVE? TFALSE
    s" a wait on a closed connection is rejected" T-LABEL
@@ -2800,7 +2801,7 @@ variable WARN-LINES
    b a BACKEND TERMINATE
    PATH-MAKE
    PATH$ STDERR:CAPTURE
-   [: a [: NOTIFY-LONG ;] E-EXEC REJECTS  b RAISES ;]
+   [: a [: NOTIFY-LONG ;] E-LOST REJECTS  b RAISES ;]
    [: STDERR:;CAPTURE ;] finally
    a PG:LIVE? TFALSE
    HEAP:ALLOCATOR 0 [type] u8 VEC:NEW FILE-B !

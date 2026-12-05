@@ -7,8 +7,9 @@
 \ pointer, the owning task and a generation: a stale handle is E-CLEARED,
 \ another task's E-HANDLE (docs/design.md "Models taken from other Forths"). A
 \ task that needs two databases opens two.
-\ A transport failure that throws E-EXEC closes the connection. PG:REJECTED$
-\ (src/lib/pg-rows.f) answers the text of the task's last operation's failure.
+\ A transport failure libpq reports closes the connection and throws E-LOST.
+\ PG:REJECTED$ (src/lib/pg-rows.f) answers the text of the task's last
+\ operation's failure.
 \ A libpq notice is one LOG line tagged pg, its level read from the message's
 \ leading word: ERROR and a severity PG does not know at error level, WARNING at
 \ warn level, FATAL and PANIC, which end the connection and whose text reaches
@@ -78,7 +79,7 @@ public
 
 -9250 s" the server rejected the conninfo, or libpq could not build a connection"
    ERROR:CODE E-CONNECT
--9251 s" transport/readiness failure, no result, a COPY in a pipeline, rejected transaction verb or failed cancel"
+-9251 s" readiness failure, no result, a COPY in a pipeline, rejected transaction verb or failed cancel"
    ERROR:CODE E-EXEC
 -9252 s" a row or column index outside the result" ERROR:CODE E-COLUMN
 -9253 s" a column read as a type its bytes are not, including an integer read of NULL, or an integer, real or bool read of a binary column"
@@ -92,10 +93,12 @@ public
    ERROR:CODE E-CAPACITY
 -9259 s" an empty statement name, a poll with nothing pending, or an operation while the connection connects or another is pending"
    ERROR:CODE E-STATEMENT
--9560 s" a wait past its bound: the connection's DEADLINE! bound, which closed it, or CANCEL's, which left it open with the request perhaps sent"
+-9560 s" a wait past its bound: the connection's DEADLINE! bound, which closed it only in a COPY or a pipeline, or CANCEL's, which left it open with the request perhaps sent"
    ERROR:CODE E-DEADLINE
 -9561 s" a DEADLINE! or CANCEL bound outside 0..WAIT-MAX ms, or a negative NOTIFIED? or NOTIFIED wait"
    ERROR:CODE E-BOUND
+-9562 s" the connection closed under the operation: libpq reported it lost or answered out of a pipeline's order, or the server ended the session"
+   ERROR:CODE E-LOST
 
 NEWTYPE connection
 DEFLINEAR PG:result
@@ -1428,7 +1431,7 @@ CALLBACK: NOTICE ( ^u8 ^u8 -- ) ;CALLBACK
    slot ['] KEEP-LOSS catch nip {: code:n :}
    slot ABANDON-SLOT
    code 0<> if code throw then
-   E-EXEC throw ;
+   E-LOST throw ;
 
 
 \ PQerrorMessage past its first u bytes, all of it when libpq has replaced it.
@@ -1732,14 +1735,14 @@ CALLBACK: NOTICE ( ^u8 ^u8 -- ) ;CALLBACK
 
 : TAKE-NOTIFIES ( n [ str str -- ] -- bool )
    {: slot:n act :}
-   slot IDLE-LOST? if E-EXEC throw then
+   slot IDLE-LOST? if E-LOST throw then
    slot act DRAIN-NOTIFIES ;
 
 
 \ No protocol state is in flight, so a failed wait leaves the connection open.
 : READABLE-WITHIN ( n n -- bool ) {: slot:n limit:n :}
    slot CONN-PG@ LIB-SOCKET {: socket:n :}
-   socket 0 < if slot IDLE-LOST? drop E-EXEC throw then
+   socket 0 < if slot IDLE-LOST? drop E-LOST throw then
    socket >FD AIO:READABLE limit >MS AIO:WAIT-READY
    MATCH AIO:readiness
       ready OF drop true ENDOF
@@ -2389,10 +2392,11 @@ public
 \ statements is sent again, and the server skips every statement after the
 \ one that fails. The owner's own CANCEL sends its first request, then
 \ holds until the statement's first result has arrived, a script's first
-\ statement's, which it leaves to the owner's next read; it throws as that read
-\ would for a connection lost meanwhile. It keeps the cancel object the owner
-\ made at connect for the whole hold and dispatches through it, never through
-\ the owner's PGconn, giving it back on every exit, a halt's unwind included.
+\ statement's, which it leaves to the owner's next read; it closes a connection
+\ lost meanwhile and throws E-LOST, as that read would. It keeps the cancel
+\ object the owner made at connect for the whole hold and dispatches through
+\ it, never through the owner's PGconn, giving it back on every exit, a halt's
+\ unwind included.
 \ It waits in the calling task through AIO and TASK:WAIT-UNTIL, never blocking
 \ its thread: ms bounds the whole hold from when CANCEL starts, 0 sets no bound
 \ and one outside 0..WAIT-MAX ms is E-BOUND. Past the bound it throws
@@ -2628,7 +2632,7 @@ STRUCTURE pipe DERIVE addr
 
 \ libpq lost the pipeline or answered out of step. PIPE-END closes the
 \ connection, so libpq's text is kept first.
-: PIPE-LOST ( n -- )   KEEP-LOSS drop E-EXEC throw ;
+: PIPE-LOST ( n -- )   KEEP-LOSS drop E-LOST throw ;
 
 
 \ An array's address, NULL for a statement with no parameters.
@@ -2871,8 +2875,8 @@ public
 \ implicit commit. The connection's DEADLINE! bound covers the whole
 \ exchange. A throw after the first send, a lost connection or the deadline
 \ before the Sync's result closes the connection, sending no cancel and
-\ waiting for nothing; a throw while statements are only staged leaves it
-\ open.
+\ waiting for nothing, a lost connection with E-LOST; a throw while statements
+\ are only staged leaves it open.
 \ A COPY statement closes the connection, E-EXEC with REJECTED$ naming 0A000:
 \ libpq hands its COPY result in pipeline mode though it does not allow COPY
 \ there. The statements around a COPY TO STDOUT may still run and commit.
@@ -2985,7 +2989,7 @@ public
 \ so it ends at a TASK:HALT. A connecting or pending
 \ connection is E-STATEMENT; one inside a transaction, which holds
 \ notifications back until it ends, is E-TRANSACTION; a negative ms is E-BOUND.
-\ A failed read closes the connection and throws E-EXEC; a readiness wait AIO
+\ A failed read closes the connection and throws E-LOST; a readiness wait AIO
 \ rejects throws E-EXEC, or AIO's own code, and leaves it open.
 : NOTIFIED? ( connection ms -- bool )
    [: FORGET-NOTE ;] WAIT-NOTIFIES ;

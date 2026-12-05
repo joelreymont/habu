@@ -415,7 +415,7 @@ TYPED-VARIABLE LOST-C PG:connection
    OPEN-AB
    A-PID END-A
    s" a statement on an ended backend" T-LABEL
-   TRY-A PG:E-EXEC T=
+   TRY-A PG:E-LOST T=
    s" a lost connection keeps libpq's text" T-LABEL
    A-ENDED
    LOST-A @ PG:LIVE? TFALSE
@@ -427,7 +427,7 @@ TYPED-VARIABLE LOST-C PG:connection
    OPEN-AB
    A-PID END-A
    REJECT-B PG:E-QUERY T=
-   LOSE-A PG:E-EXEC T=
+   LOSE-A PG:E-LOST T=
    A-ENDED
    s" another operation's start empties a loss" T-LABEL
    [: SELECT-B ;] 0 TTHROWSQ
@@ -487,7 +487,7 @@ TYPED-VARIABLE LOST-C PG:connection
    CLOSE-LOST ;
 
 
-\ The ROLLBACK on B under the body's E-EXEC is itself an operation's start.
+\ The ROLLBACK on B under the body's E-LOST is itself an operation's start.
 : LOSE-END ( PG:connection -- PG:connection )
    A-PID END-A
    LOSE-A {: code:n :}
@@ -499,7 +499,7 @@ TYPED-VARIABLE LOST-C PG:connection
 : ROLLBACK-KEEPS ( -- )
    s" a ROLLBACK keeps the body's loss" T-LABEL
    OPEN-AB
-   [: LOSE-IN-TX ;] PG:E-EXEC TTHROWSQ
+   [: LOSE-IN-TX ;] PG:E-LOST TTHROWSQ
    A-ENDED
    LOST-B @ PG:LIVE? TTRUE
    CLOSE-LOST ;
@@ -540,7 +540,7 @@ TYPED-VARIABLE LOST-C PG:connection
 : NOTIFIED-LOSS ( -- )
    s" NOTIFIED? answers its own loss, with no earlier rejection" T-LABEL
    DETAIL-THEN-END
-   [: A-NOTIFIED ;] PG:E-EXEC TTHROWSQ
+   [: A-NOTIFIED ;] PG:E-LOST TTHROWSQ
    IDLE-LOSS-TEXT
    CLOSE-LOST ;
 
@@ -550,7 +550,7 @@ TYPED-VARIABLE LOST-C PG:connection
 : NOTIFIED-NOW-LOSS ( -- )
    s" NOTIFIED? of no wait answers a loss that has arrived" T-LABEL
    DETAIL-THEN-END
-   [: A-NOTIFIED-NOW ;] PG:E-EXEC TTHROWSQ
+   [: A-NOTIFIED-NOW ;] PG:E-LOST TTHROWSQ
    IDLE-LOSS-TEXT
    CLOSE-LOST ;
 
