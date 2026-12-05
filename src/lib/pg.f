@@ -1663,11 +1663,11 @@ CALLBACK: NOTICE ( ^u8 ^u8 -- ) ;CALLBACK
 : LEAVE-OPEN ( n -- ) 1 swap DIRTY! ;
 
 
-\ A failed wait leaves the protocol mid-exchange. A connection libpq reports
-\ bad, or one still connecting, closes; any other is left open (LEAVE-OPEN).
+\ A failed wait leaves the protocol mid-exchange. A connection still connecting
+\ closes; any other is left open (LEAVE-OPEN). One libpq reports bad has no
+\ socket, so WAITING closed it before any wait began.
 : WAIT-FAILED ( n -- ) {: slot:n :}
-   slot CONN-PG@ LIB-STATUS CONNECTION-BAD =
-   slot EXCHANGE@ CONNECTING? or if slot ABANDON-SLOT exit then
+   slot EXCHANGE@ CONNECTING? if slot ABANDON-SLOT exit then
    slot LEAVE-OPEN ;
 
 
