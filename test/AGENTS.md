@@ -13,6 +13,8 @@ name into the working-copy commit.
 A test of a change to a file baked into hb runs on a candidate engine built
 from the tree ([docs/bootstrap.md](../docs/bootstrap.md#what-the-engine-carries)
 "What the engine carries"): the installed hb runs its own copy of the file.
+The tests run on the checkout's `bin/hb`, whatever engine loads `test/run.f`:
+copy the candidate there first.
 
 - `compiler/` — compiler, capture and image tests; `wasm/`, `browser/` — Wasm
   and browser-host tests; `db/` — the private PostgreSQL cluster;
