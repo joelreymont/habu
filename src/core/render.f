@@ -32,8 +32,8 @@ variable RROW-UNSAID
 \ RBIND-FULL: a forall past BINDER-DEPTH-MAX nested binders, for REC-REJECT-WHY.
 variable RBIND-FULL
 
-\ RTAILS is -1 while TAIL-CAPTURE, CYCLE-NOTES or NARROWED-NOTES renders: every
-\ quotation shows its row tails; else 1 on a stale pair's side: only the pair's rows.
+\ RTAILS -1 (TAIL-CAPTURE, CYCLE-NOTES, NARROWED-NOTES) letters every quotation's
+\ row tails; 1, on a stale pair's side, only the pair's rows; 0 as QTAILS? decides.
 variable RTAILS   0 RTAILS !
 \ RNAMES is 1 while a first pass (REND-EFFECT, INFERRED-FROM) records each row's
 \ tail (RPOS), 2 while its second pass names the rows that share one, else 0.
@@ -360,8 +360,7 @@ variable RBUF-TAIL   \ the tail of the row pushed last
 
 : QRET? ( n -- bool ) {: q:n :}  q Q>RIN R-RES  q Q>ROUT R-RES  <> ;
 
-\ Rows letter in their own namespace, A to Z, then '?'. RNAMES and RTAILS passes,
-\ a stale tail and the sides of a stale pair name rows; others show cells only.
+\ Rows letter in their own namespace, A to Z, then '?'.
 26 constant RROW-CAP
 create RROW-KEY RROW-CAP cells allot   variable RROW-N   0 RROW-N !
 create RROW-LTR RROW-CAP cells allot   \ the letter each RROW-KEY row prints by
@@ -426,6 +425,121 @@ create RROW-LTR RROW-CAP cells allot   \ the letter each RROW-KEY row prints by
    row ROW-TAIL RROW-LETTER EMIT1  32 EMIT1 ;
 
 
+\ RSEEN holds, below RSEEN-N, the names each open NAMES-MARK saved, the newest
+\ last: a counted line's pass and INFERRED-FROM's first pass give more.
+SCRATCH{
+PTR-VARIABLE RSEEN-P   variable RSEEN-CAP
+}SCRATCH
+variable RSEEN-N   0 RSEEN-N !
+
+\ Saves SEEN's names above the ones saved before, and gives where they start.
+: SEEN-SAVE ( -- n )
+   RSEEN-N @ {: at:n :}
+   RSEEN-P RSEEN-CAP at SEEN-HW @ + 1 ARENA-ROWS-ENSURE
+   SEEN  at cells RSEEN-P @ +  SEEN-HW @ ARENA-CELLS-COPY
+   at SEEN-HW @ + RSEEN-N !  at ;
+
+\ Puts back the names SEEN-SAVE saved at at when SEEN-HW was hw.
+: SEEN-BACK ( n n -- ) {: at:n hw:n :}
+   at cells RSEEN-P @ +  SEEN hw ARENA-CELLS-COPY
+   SEEN hw SEEN-HW @ ARENA-CELLS-UNBOUND
+   hw SEEN-HW !  at RSEEN-N ! ;
+
+\ The names given so far, which NAMES-BACK puts back.
+: NAMES-MARK ( -- n n n n n n )
+   SEEN-SAVE  SEEN-HW @ RLETS @ RNAMED @ NLET @ RROW-N @ ;
+
+: NAMES-BACK ( n n n n n n -- )
+   RROW-N !  NLET !  RNAMED !  RLETS !  SEEN-BACK ;
+
+
+\ RLINE: 1 in a counted line's count pass, which counts the row tails QREND and an
+\ effect pass visit; 2 in its write pass, which letters by those counts; else 0.
+variable RLINE   0 RLINE !
+\ Nonzero while RECORD-NAMES renders rows the line does not count.
+variable RLINE-MUTE   0 RLINE-MUTE !
+
+\ RHIT holds, from RHIT-BASE, a (row, hits, effect hits) entry per row tail the
+\ open line counts; RLQ, from RLQ-BASE, each quotation it counts.
+SCRATCH{
+PTR-VARIABLE RHIT-P   variable RHIT-CAP
+PTR-VARIABLE RLQ-P   variable RLQ-CAP
+}SCRATCH
+variable RHIT-N   0 RHIT-N !   variable RHIT-BASE   0 RHIT-BASE !
+variable RLQ-N   0 RLQ-N !   variable RLQ-BASE   0 RLQ-BASE !
+
+: RHIT ( n -- ^n ) 3 * cells RHIT-P @ + ;
+: RLQ ( n -- ^n ) cells RLQ-P @ + ;
+
+\ Row id's entry in the open line, -1 for none.
+: HIT-AT ( n -- n ) {: id:n :}
+   RHIT-BASE @ BEGIN dup RHIT-N @ < WHILE
+      dup RHIT @ id = IF EXIT THEN
+      1 +
+   REPEAT drop -1 ;
+
+: HIT-NEW ( n -- n ) {: id:n :}
+   RHIT-P RHIT-CAP RHIT-N @ 1 + 3 ARENA-ROWS-ENSURE
+   RHIT-N @ {: k:n :}
+   id k RHIT !  0 k RHIT cell+ !  0 k RHIT cell+ cell+ !
+   k 1 + RHIT-N !  k ;
+
+: COUNTING? ( -- bool ) RLINE @ 1 =  RLINE-MUTE @ 0=  and  RNAMES @ 2 <>  and ;
+
+\ Counts a visit to row's tail; one an effect pass makes (RNAMES 1) is the effect's too.
+: LINE-HIT ( n -- ) {: row:n :}
+   COUNTING? 0= IF EXIT THEN
+   row STALE-TAIL PAY {: id:n :}
+   id HIT-AT  dup 0 < IF drop id HIT-NEW THEN  RHIT cell+ {: c:^n :}
+   c @ 1 + c !
+   RNAMES @ 1 = IF c cell+ @ 1 + c cell+ ! THEN ;
+
+\ The open line's hits on row id, and those outside its effect passes.
+: LINE-HITS ( n -- n ) HIT-AT dup 0 < IF drop 0 EXIT THEN RHIT cell+ @ ;
+: LINE-OTHER ( n -- n )
+   HIT-AT dup 0 < IF drop 0 EXIT THEN RHIT cell+ {: c:^n :}  c @  c cell+ @ - ;
+
+\ Counts quotation q's tails at its first visit in the line only: a quotation shown
+\ twice holds its rows once.
+: LINE-VISIT ( n -- ) {: q:n :}
+   COUNTING? 0= IF EXIT THEN
+   RLQ-BASE @ BEGIN dup RLQ-N @ < WHILE
+      dup RLQ @ q = IF drop EXIT THEN
+      1 +
+   REPEAT drop
+   RLQ-P RLQ-CAP RLQ-N @ 1 + 1 ARENA-ROWS-ENSURE
+   q RLQ-N @ RLQ !  RLQ-N @ 1 + RLQ-N !
+   q Q>DIN STALE-TAIL ISROW IF q Q>DIN LINE-HIT THEN
+   q Q>DOUT STALE-TAIL ISROW IF q Q>DOUT LINE-HIT THEN ;
+
+\ With RTAILS 0 a quotation leaves out its tails only when they are one row its
+\ line shows nowhere else.
+: QTAILS? ( n -- bool ) {: q:n :}
+   RTAILS @ 0 <> IF RES-TRUE EXIT THEN
+   RNAMES @ 0 <> IF RES-FALSE EXIT THEN
+   q Q>DIN q Q>DOUT SAME-ROW? 0= IF RES-TRUE EXIT THEN
+   q Q>DIN STALE-TAIL PAY LINE-HITS 2 > ;
+
+\ Runs q, which writes one line, twice: the count pass writes into TEXT and then
+\ gives back the text and every name and flag it set; the write pass writes it.
+: LINE ( [ -- ] -- ) {: q :}
+   RLINE @ RLINE-MUTE @ RHIT-BASE @ RLQ-BASE @ {: on:n mute:n hb:n qb:n :}
+   RHIT-N @ RHIT-BASE !  RLQ-N @ RLQ-BASE !  0 RLINE-MUTE !
+   DEST @ TEXT-MARK RQM @ RORDINAL @ RROW-UNSAID @ RBIND-FULL @ RATOM-N @
+   {: dst:n at:n part:n utf:n qm:n ord:n unsaid:n full:n atoms:n :}
+   NAMES-MARK
+   1 DEST !  1 RLINE !  q execute
+   NAMES-BACK
+   dst DEST !  at part utf TEXT-BACK  qm RQM !  ord RORDINAL !  unsaid RROW-UNSAID !
+   full RBIND-FULL !  atoms RATOM-N !
+   2 RLINE !  q execute
+   RHIT-BASE @ RHIT-N !  hb RHIT-BASE !  RLQ-BASE @ RLQ-N !  qb RLQ-BASE !
+   mute RLINE-MUTE !  on RLINE ! ;
+
+\ A row or type a diagnostic writes outside any counted line is a line of its own.
+: OWN-LINE? ( -- bool ) RLINE @ 0=  RNAMES @ 0=  and ;
+
+
 \ RPOS holds a (tail, owner) pair per row a first pass (RNAMES 1) visits: owner
 \ 0 is the effect's data rows, 1 its return rows, 2v and 2v+1 a quotation's.
 PERSISTED-PTR-VARIABLE RPOS-P   NULL-PTR RPOS-P !
@@ -465,14 +579,15 @@ PTR-VARIABLE RQUOT-P   variable RQUOT-CAP
    1 BEGIN dup RQUOT @ q <> WHILE 1 + REPEAT 2 * ;
 
 
-\ A row is named when its tail is not its owner's two rows' alone, and in facts
-\ text also when that tail has no scope or a kind its unnamed form does not have.
+\ Named: a tail its owner's two rows do not hold alone, or one its line holds outside
+\ the effect; in facts text also one with no scope or a kind its unnamed form lacks.
 : RPOS-NAMED? ( n n -- bool )
    {: t:n owner:n :}
    t ISROW RFACTS? and IF
       t PAY NSCOPE@ IF RES-TRUE EXIT THEN
       t PAY TVK@  owner 2 >= IF RVK-QUOT ELSE 0 THEN  <> IF RES-TRUE EXIT THEN
    THEN
+   t ISROW RFACTS? 0= and IF t PAY LINE-OTHER 0 > IF RES-TRUE EXIT THEN THEN
    0 0
    RPOS-N @ 0 ?DO
       i 2 * cells RPOS + @ t = IF
@@ -493,7 +608,10 @@ PTR-VARIABLE RQUOT-P   variable RQUOT-CAP
       0 EXIT
    THEN
    row ROW-TAIL {: t:n :}
-   RNAMES @ 1 = IF t owner RPOS+ 0 EXIT THEN
+   RNAMES @ 1 = IF
+      t ISROW  owner 2 <  and IF row LINE-HIT THEN
+      t owner RPOS+ 0 EXIT
+   THEN
    t owner RPOS-NAMED? IF t RROW-LETTER ELSE 0 THEN ;
 
 
@@ -537,13 +655,14 @@ PTR-VARIABLE RQUOT-P   variable RQUOT-CAP
       T-STALE of
         1 RQM !
         s" stale<" RSTR
-        r STALE-ROW? IF r RROW-LETTER EMIT1
+        r STALE-ROW? IF r LINE-HIT  r RROW-LETTER EMIT1
         ELSE r STALE>INNER d 0 RECURSE THEN
         62 EMIT1
       endof
       T-QUOT of
         d QDEPTH-CAP < IF
-           RTAILS @ 0 <> {: named:bool :}
+           r LINE-VISIT
+           r QTAILS? {: named:bool :}
            RNAMES @ 0 <> IF RVISIT @ 1 + RVISIT !  r RQUOT+ THEN
            RQUOT-OWNER {: owner:n :}
            \ A later visit records no tails: RPOS-NAMED? would count them twice.
@@ -617,7 +736,9 @@ PTR-VARIABLE RQUOT-P   variable RQUOT-CAP
    endcase ;
 
 
-: REND-TYPE {: t:n :}  t 0 0 QREND ;
+: REND-TYPE ( n -- ) {: t:n :}
+   OWN-LINE? IF [: t 0 0 QREND ;] LINE EXIT THEN
+   t 0 0 QREND ;
 
 \ Type T as a diagnostic spells it, in TEXT until TEXT is next written.
 : TYPE-TEXT ( n -- str ) {: t:n :}
@@ -649,13 +770,16 @@ LOCSHOW-INSTALL
    s DEXP @ =  s DACT @ =  or 0= IF RES-FALSE EXIT THEN
    DEXP @ ROW-TAIL STALE-ROW?  DACT @ ROW-TAIL STALE-ROW?  or ;
 
-: DROW {: s :}  s REND-COLLECT  RBUF-TAIL @ {: t:n :}
+: DROW-TEXT ( n -- ) {: s :}  s REND-COLLECT  RBUF-TAIL @ {: t:n :}
    s PAIR-STALE? {: pair:bool :}  RTAILS @ {: tails:n :}
    pair  t ISROW  and IF t RROW-LETTER EMIT1 32 EMIT1 THEN
    CUT-MARK
    pair  tails 0=  and IF 1 RTAILS ! THEN
    RBN @ BEGIN dup 0 > WHILE 1 - dup cells RBUF + @ REND-TYPE 32 EMIT1 REPEAT drop
    tails RTAILS ! ;
+: DROW ( n -- ) {: s :}
+   OWN-LINE? IF [: s DROW-TEXT ;] LINE EXIT THEN
+   s DROW-TEXT ;
 
 
 : REND-PASS ( n n n n bool -- )
@@ -980,28 +1104,6 @@ variable DSUGE  variable DSUGA
    RCUR @
    SGHASR @ JEFFECT-TEXT ;
 
-
-\ RSEEN holds SEEN's names while INFERRED-FROM's first pass gives more.
-SCRATCH{
-PTR-VARIABLE RSEEN-P   variable RSEEN-CAP
-}SCRATCH
-
-: SEEN-SAVE ( -- )
-   RSEEN-P RSEEN-CAP SEEN-HW @ 1 ARENA-ROWS-ENSURE
-   SEEN RSEEN-P @ SEEN-HW @ ARENA-CELLS-COPY ;
-
-\ Puts back the names SEEN-SAVE copied when SEEN-HW was hw.
-: SEEN-BACK ( n -- ) {: hw:n :}
-   RSEEN-P @ SEEN hw ARENA-CELLS-COPY
-   SEEN hw SEEN-HW @ ARENA-CELLS-UNBOUND
-   hw SEEN-HW ! ;
-
-\ The names given so far, which NAMES-BACK puts back.
-: NAMES-MARK ( -- n n n n n )
-   SEEN-SAVE  SEEN-HW @ RLETS @ RNAMED @ NLET @ RROW-N @ ;
-
-: NAMES-BACK ( n n n n n -- )
-   RROW-N !  NLET !  RNAMED !  RLETS !  SEEN-BACK ;
 
 
 \ The body's effect so far, input row n to the current rows, in two passes that
@@ -1891,7 +1993,8 @@ s" immediate" TOP-KEYWORD-ID constant KW-IMMEDIATE
    NLET @ RLETS @ RNAMED @ {: nlet:n lets:n named:n :}
    i PE-EFF@ E-PTR {: h:^ :}
    1 RFRESH !
-   h E-INST-RESET  h E-DIN@ E-INST ROW-WORD
+   h E-INST-RESET  h E-DIN@ E-INST {: row:n :}
+   [: row ROW-WORD ;] LINE
    0 RFRESH !
    nlet NLET !  lets RLETS !  named RNAMED ! ;
 
@@ -1932,13 +2035,14 @@ PTR-VARIABLE TAKEN-P   variable TAKEN-CAP   variable TAKEN-N
    from len TAKEN? IF at TEXT-LEN ! EXIT THEN
    from len TAKEN+ ;
 
-\ Names the variables of the expected row, then of the found one, writing
-\ nothing, so a form list takes none of their letters.
+\ Names the variables of the expected row, then of the found one, writing and
+\ counting nothing, so a form list takes none of their letters.
 : RECORD-NAMES ( -- )
-   TEXT-LEN @ RQM @ {: at:n qm:n :}
+   TEXT-LEN @ RQM @ RLINE-MUTE @ {: at:n qm:n mute:n :}
+   1 RLINE-MUTE !
    DEXP @ 0 <> IF DEXP @ DROW THEN
    DACT @ 0 <> IF DACT @ DROW THEN
-   at TEXT-LEN !  qm RQM ! ;
+   mute RLINE-MUTE !  at TEXT-LEN !  qm RQM ! ;
 
 \ What the pinned token takes: the expected row, or, when the token's word has
 \ more than one row, each row's inputs in table order.
@@ -1974,12 +2078,12 @@ PTR-VARIABLE DOES-NA   variable DOES-NU
    s" the `does>` clause of " EMIT-STR
    DOES-NA @ DOES-NU @ >str EMIT-STR ;
 : END-MESSAGE ( -- )
-   END-SUBJECT  s"  ends with " EMIT-STR  DACT @ ROW-WORD
-   s"  on the stack; its signature promises " EMIT-STR  DEXP @ ROW-WORD ;
+   [: END-SUBJECT  s"  ends with " EMIT-STR  DACT @ ROW-WORD
+      s"  on the stack; its signature promises " EMIT-STR  DEXP @ ROW-WORD ;] LINE ;
 : MISMATCH-MESSAGE ( -- )
    DEND @ 0 <> IF END-MESSAGE EXIT THEN
-   TOK-SPAN  s"  takes " EMIT-STR  TAKES-WORD
-   s" ; the stack holds " EMIT-STR  DACT @ ROW-WORD ;
+   [: TOK-SPAN  s"  takes " EMIT-STR  TAKES-WORD
+      s" ; the stack holds " EMIT-STR  DACT @ ROW-WORD ;] LINE ;
 
 : LOCAL-MESSAGE ( -- )
    LOCALBAD-GROUP? IF LOCALBAD-REASON$ EMIT-STR EXIT THEN
@@ -2186,7 +2290,9 @@ PTR-VARIABLE DOES-NA   variable DOES-NU
 
 \ A message naming the rows that failed to meet (RSBAD 5 to 8).
 : RS-MEET ( str str -- ) {: a:str b:str :}
-   AT-PIN  a EMIT-STR  RSR-EXP @ ROW-WORD  b EMIT-STR  RSR-ACT @ ROW-WORD  ;AT-PIN ;
+   AT-PIN
+   [: a EMIT-STR  RSR-EXP @ ROW-WORD  b EMIT-STR  RSR-ACT @ ROW-WORD ;] LINE
+   ;AT-PIN ;
 : RS-MESSAGE ( -- )
    RSBAD @ 2 = IF s" return stack: this reads below the return-stack cells pushed here" EMIT-STR EXIT THEN
    RSBAD @ 3 = IF s" return stack: the quotation leaves its return row unbalanced" EMIT-STR EXIT THEN
@@ -2453,12 +2559,18 @@ PTR-VARIABLE DOES-NA   variable DOES-NU
 : END-WHERE ( -- )
    CLOSER-PINNED? IF s"  in the body" EMIT-STR EXIT THEN
    s"  after " EMIT-STR  TOK-SPAN ;
-: END-HELP ( -- )
-   s" leave " EMIT-STR  AT-PIN DEXP @ ROW-WORD ;AT-PIN  END-WHERE
-   TEXT-LEN @ {: at:n :}  RQM @ {: qm:n :}  0 RORDINAL !  0 RQM !
+: END-LEAVE ( -- )
+   s" leave " EMIT-STR  AT-PIN DEXP @ ROW-WORD ;AT-PIN  END-WHERE ;
+\ The leave part and the declaration are one line; a declaration that cannot spell
+\ the effect is cut, and the leave part written again as a line of its own.
+: END-DECLARE ( -- )
+   TEXT-LEN @ {: start:n :}
+   END-LEAVE
+   RQM @ {: qm:n :}  0 RORDINAL !  0 RQM !
    s" , or declare ( " EMIT-STR  DECLARABLE  s"  )" EMIT-STR
-   RQM @ RORDINAL @ or 0 <> IF at TEXT-LEN ! THEN
+   RQM @ RORDINAL @ or 0 <> IF  start TEXT-LEN !  ['] END-LEAVE LINE  THEN
    qm RQM @ or RQM ! ;
+: END-HELP ( -- ) ['] END-DECLARE LINE ;
 \ The region q of a found `width-in<q,t>` at the cell where expected row e takes
 \ a `width<t>`, and whether found row a holds one.
 : WIDTH-IN-REGION ( n n -- n bool ) {: e:n a:n :}

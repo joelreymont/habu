@@ -340,8 +340,21 @@ private
    UTF-NEED @ 0= IF UTF-WHOLE THEN ;
 : JSON-BYTE ( u8 -- ) {: c:u8 :}
    UTF-NEED @ 0= IF c UTF-START ELSE c UTF-NEXT THEN ;
+\ The machine's state in one cell, a byte each: UTF-N, UTF-NEED, UTF-HI, UTF-LO
+\ and the held bytes, the first lowest.
+: UTF-MARK ( -- n )
+   UTF-N @ 8 lshift  UTF-NEED @ or  8 lshift  UTF-HI @ or  8 lshift  UTF-LO @ or
+   3 0 ?do  8 lshift  UTF-BUF 2 i - + c@ or  loop ;
+: UTF-BACK ( n -- ) {: m:n :}
+   3 0 ?do  m i 8 * rshift $FF and  UTF-BUF i + c!  loop
+   m 24 rshift $FF and UTF-LO !   m 32 rshift $FF and UTF-HI !
+   m 40 rshift $FF and UTF-NEED !   m 48 rshift $FF and UTF-N ! ;
 
 public
+\ The record's text so far, its open part and the UTF-8 machine's state, which
+\ TEXT-BACK puts back.
+: TEXT-MARK ( -- n n n ) TEXT-LEN @ PART @ UTF-MARK ;
+: TEXT-BACK ( n n n -- ) UTF-BACK  PART !  TEXT-LEN ! ;
 \ Between JSON-OPEN and JSON-CLOSE every byte is escaped, as a
 \ package may be named `\`, and the bytes are made UTF-8.
 : EMIT1 {: c :}

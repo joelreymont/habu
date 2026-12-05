@@ -1163,9 +1163,9 @@ package CAST-ERROR
 \ The terms atop rows in and out and their widths, as "`str` is 2 cells, `n` is 1".
 : WIDTHS ( n n -- ) {: in:n out:n :}
    SEEN-RESET RATOM-RESET 0 NLET !
-   in TERM-WIDTH  s"  cell" REJECTION:EMIT-STR
-   in CAST-ROW-WIDTH 1 <> IF 115 REJECTION:EMIT1 THEN
-   s" , " REJECTION:EMIT-STR  out TERM-WIDTH ;
+   [: in TERM-WIDTH  s"  cell" REJECTION:EMIT-STR
+      in CAST-ROW-WIDTH 1 <> IF 115 REJECTION:EMIT1 THEN
+      s" , " REJECTION:EMIT-STR  out TERM-WIDTH ;] LINE ;
 public
 \ Runs xt on the declaration of name ns with signature ss under keyword ks,
 \ the record live until xt returns or throws.
@@ -3650,9 +3650,9 @@ variable TOP-MOVE-N
    s" `, a value whose cell count is not known here" REJECTION:EMIT-STR
    s REJECTION:AT  s" cell count not known" REJECTION:EMIT-STR
    REJECTION:HELP
-   s" leave the value from a word whose effect gives `" REJECTION:EMIT-STR
-   ty REND-TYPE  s" ` concrete type arguments, as `( -- " REJECTION:EMIT-STR
-   ty REND-CELL-ARGS  s"  )`" REJECTION:EMIT-STR
+   [: s" leave the value from a word whose effect gives `" REJECTION:EMIT-STR
+      ty REND-TYPE  s" ` concrete type arguments, as `( -- " REJECTION:EMIT-STR
+      ty REND-CELL-ARGS  s"  )`" REJECTION:EMIT-STR ;] LINE
    EXIT-STATUS:REJECTED REJECTION:STOP ;
 
 \ The program's spelling of the step's token is a u, in any case.

@@ -1137,7 +1137,7 @@ undefine include
    BODY$ s" : LRD-ROWS ( R [ R -- R ] -- R [ R -- R ] ) dup >r execute r> 1 ;"
    FS:WRITE-ALL
    BODY$ RUN
-   s" error[E-MISMATCH]: LRD-ROWS ends with [ -- ] n" ASSERT-NAMED
+   s" error[E-MISMATCH]: LRD-ROWS ends with [ R -- R ] n" ASSERT-NAMED
    ERR$ S\" = inferred: R [ R -- R ] -- R [ R -- R ] n\n" STR:CONTAINS? TTRUE
    ERR$ s" or declare ( R [ R -- R ] -- R [ R -- R ] n )" STR:CONTAINS? TTRUE
    BODY$

@@ -683,7 +683,7 @@ TYPED-VARIABLE CS-XT [ ^u8 -- ^u8 ]
    \ a stale row held only in a cell's type stays one across a literal's run
    s" O10 ( R [ R -- R ] -- R [ R -- R ] ) [: [: CS-EXEC ;] catch >r [: ;] CS-TIE r> dup 0<> if throw then drop ;] execute"
       CS-CODE<
-   s\" \"code\":\"E-MISMATCH\"" CS-CODE?  s" [ stale<R> stale<[ -- ]> --" CS-CODE?  CS-CODE-END ;
+   s\" \"code\":\"E-MISMATCH\"" CS-CODE?  s" [ stale<R> stale<[ R -- R ]> --" CS-CODE?  CS-CODE-END ;
 
 : RUN ( -- )
    T-RESET

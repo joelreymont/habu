@@ -9,7 +9,8 @@
 \ row of a stream must parse as strict JSON, its "source_line" must decode to
 \ the line written, replacements included, and its "token" to jesc-nosuch
 \ alone. A line feed ends the line, so its "source_line" is the token's line,
-\ after it.
+\ after it. A type name ending on a lead byte comes back in the "found" note as
+\ the name, that byte one U+FFFD, with nothing before it.
 
 require src/lib/string.f
 require test/gate-common.f
@@ -103,23 +104,24 @@ TYPED-VARIABLE READER-STORAGE JSON:cursor
       0= if false unloop exit then
    loop true ;
 
-: ROW ( str bool -- )
-   {: s:str first:bool :}
+: ROW ( str bool [ str -- ] -- )
+   {: s:str first:bool check :}
    READER-STORAGE s JSON:READ-INIT JSON:READ-NEXT JSON:T-OBJ <> if
       JSON:READ-CLOSE s" packet stream has a non-object" FAIL
    then
    JSON:READ-SKIP-VALUE JSON:READ-FINISH
-   first if s TOKEN-AND-SOURCE then ;
+   first if s check execute then ;
 
-\ Every row of the stream parses strictly; the first object is the packet.
-: STREAM ( -- )
+\ Every row of the stream parses strictly; the first object is the packet,
+\ which check reads.
+: STREAM ( [ str -- ] -- ) {: check :}
    GT-ERR$ {: err:str :}
    0 POS !
    0 COUNT !
    begin POS @ err STR:LEN < while
       err POS @ JSONL:SPLIT-LINE drop {: line:str next:n :}
       line BLANK? 0= if
-         line COUNT @ 0= ROW
+         line COUNT @ 0= check ROW
          COUNT @ 1+ COUNT !
       then
       next POS !
@@ -129,7 +131,7 @@ TYPED-VARIABLE READER-STORAGE JSON:cursor
 : ONE ( n -- )
    FIXTURE!
    CHECK-JSON
-   STREAM ;
+   [: TOKEN-AND-SOURCE ;] STREAM ;
 
 : ALL ( -- )
    s" every control byte in a packet's source text" GT-PROGRESS-RUN
@@ -139,7 +141,7 @@ TYPED-VARIABLE READER-STORAGE JSON:cursor
 : UTF-ONE ( str str -- )
    UTF-FIXTURE!
    CHECK-JSON
-   STREAM ;
+   [: TOKEN-AND-SOURCE ;] STREAM ;
 
 \ Each case: the bytes written, then the bytes "source_line" holds.
 : UTF-CASES ( -- )
@@ -160,12 +162,32 @@ TYPED-VARIABLE READER-STORAGE JSON:cursor
    UTF-CASES
    s" ill-formed UTF-8 in a packet's source text" GT-PROGRESS-PASS ;
 
+: FOUND-NOTE ( str -- )
+   READER-STORAGE swap JSON:READ-INIT JSON:READ-NEXT drop
+   s" notes" JSON:READ-FIND-KEY 0= if JSON:READ-CLOSE s" packet has no notes field" FAIL then
+   JSON:READ-TOKEN JSON:T-OBJ <> if JSON:READ-CLOSE s" packet notes field is not an object" FAIL then
+   s" found" JSON:READ-FIND-KEY 0= if JSON:READ-CLOSE s" packet has no found note" FAIL then
+   JSON:READ-TOKEN JSON:T-STR <> if JSON:READ-CLOSE s" packet found note is not a string" FAIL then
+   S\" caf\xEF\xBF\xBD" JSON:READ-STR-EQ? 0= if JSON:READ-CLOSE
+      s" packet found note does not decode to the type name written" FAIL
+   then JSON:READ-CLOSE ;
+
+: LEAD-END ( -- )
+   s" a type name ending on a lead byte in a found note" GT-PROGRESS-RUN
+   GE-SRC-RESET
+   S\" DEFLINEAR caf\xC3" GE-SRC-LINE
+   S\" : TX3 ( -- n ) [type] caf\xC3 width>n ;" GE-SRC-LINE
+   CHECK-JSON
+   [: FOUND-NOTE ;] STREAM
+   s" a type name ending on a lead byte in a found note" GT-PROGRESS-PASS ;
+
 public
 
 : RUN ( -- )
    s" hb-diag-json-escape" GT-START
    ALL
    UTF
+   LEAD-END
    GT-CLEANUP
    s" PASS: --json-errors control bytes and UTF-8" type cr ;
 

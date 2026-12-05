@@ -1776,6 +1776,43 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    s" c a a b" s" a a" s" a -- a a"
    s" leave c a a b after `dup`, or declare ( a -- a a )" END-SHORT ;
 
+\ The help is one line: its leave part letters a row the declaration holds, and counts
+\ its rows alone once that is cut; one quotation shown twice is one holder of its row.
+: TEST-END-HELP-ROWS ( -- )
+   s" a help whose declaration holds the row its leave part holds" T-LABEL
+   s" : Y ( [ R -- R ] -- [ R -- R ] n ) ;" s" end-help-rows.f" LINE-FIXTURE
+   s" E-MISMATCH" s" ;" 1 36 35 36 REJECTED-AT
+   0 s" help" s" leave [ R -- R ] n in the body, or declare ( [ R -- R ] -- [ R -- R ] )" FIELD=
+   s" a help whose declaration is cut" T-LABEL
+   s" defer T-NEST7 ( -- [ -- [ -- [ -- [ -- [ -- [ -- [ -- ] ] ] ] ] ] ] ) : Y ( [ R -- R ] -- [ R -- R ] n ) T-NEST7 ;"
+      s" end-help-cut.f" LINE-FIXTURE
+   s" E-MISMATCH" s" T-NEST7" 1 106 105 112 REJECTED-AT
+   0 s" help" s" leave [ -- ] n after `T-NEST7`" FIELD=
+   s" a quotation shown twice" T-LABEL
+   s" : Z ( n -- n ) drop [: ;] dup ;" s" end-help-twice.f" LINE-FIXTURE
+   s" E-MISMATCH" s" dup" 1 27 26 29 REJECTED-AT
+   0 s" found" s" [ -- ] [ -- ]" NOTE=
+   0 s" help" s" leave n after `dup`, or declare ( n -- [ -- ] [ -- ] )" FIELD= ;
+
+\ A quotation's row that a quotation inside it also holds is lettered in both, and a
+\ quotation is lettered alike however often its line shows it.
+: TEST-FOUND-SHARED-ROW ( -- )
+   s" a found cell whose quotations share one row" T-LABEL
+   s" TYPED-VARIABLE T-QR [ R [ R -- R ] -- R ] : Y ( -- n ) T-QR ;"
+      s" found-shared-row.f" LINE-FIXTURE
+   s" E-MISMATCH" s" T-QR" 1 56 55 59 REJECTED-AT
+   0 s" found" s" ^[ A [ A -- A ] -- A ]" NOTE=
+   s" a quotation shown twice, cut at its first showing" T-LABEL
+   s" defer W ( a -- [ -- a ] ) : Y ( [ R [ R -- R ] -- R ] -- n ) dup W W W W W swap ;"
+      s" found-shared-cut.f" LINE-FIXTURE
+   s" E-MISMATCH" s" swap" 1 76 75 79 REJECTED-AT
+   0 s" found" s" [ -- [ -- [ -- [ -- [ -- [ R ? -- R ] ] ] ] ] ] [ R [ R -- R ] -- R ]" NOTE=
+   s" a quotation with a stale side shown once" T-LABEL
+   s" : APP ( R [ R -- S ] -- S ) execute ; : Y ( R [ R -- R ] [ S -- R ] -- R n ) {: g :} catch drop g dup >r APP r> ;"
+      s" found-stale-once.f" LINE-FIXTURE
+   s" E-MISMATCH" s" r>" 1 110 109 111 REJECTED-AT
+   0 s" found" s" [ stale<R> -- R ]" NOTE= ;
+
 \ A callable that runs on a row below another value is found with that value:
 \ `[ -- ]` alone would read as the expected callable.
 : TEST-RUN-ROW-SHOWN ( -- )
@@ -5259,6 +5296,8 @@ HB-TARGET-LINUX? 0= [if]
    TEST-OWN-NAMES
    TEST-RETURN-MEET
    TEST-END-PINNED
+   TEST-END-HELP-ROWS
+   TEST-FOUND-SHARED-ROW
    TEST-RUN-ROW-SHOWN
    TEST-OPEN-LAYOUT-XPORT
    TEST-WIDE-FOUND

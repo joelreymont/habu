@@ -176,11 +176,11 @@ CAST: >WIDE ( n -- wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww
       SUBJECT:REJECTED? TTRUE
    s" a callable copy met at an exit's join, not a call's input, keeps the mismatch text" T-LABEL
    s" : W ( S -- S [ S -- S ] ) [: ;] ; : XE ( R bool -- R [ R -- R ] ) IF W EXIT THEN W W nip ;" 70
-   s" error[E-MISMATCH]: `;` takes [ [ -- ] -- [ -- ] ]; the stack holds [ -- ]"
+   s" error[E-MISMATCH]: `;` takes [ R [ R -- R ] -- R [ R -- R ] ]; the stack holds [ R -- R ]"
       SUBJECT:REJECTED? TTRUE
    s" a callable argument that leaves a callable on its own row keeps the mismatch text" T-LABEL
    s" : W ( S -- S [ S -- S ] ) [: ;] ; : CS-T ( [ A -- A ] -- ) drop ;  : CS-K103 ( -- ) [: W ;] CS-T ;" 70
-   s" error[E-MISMATCH]: `CS-T` takes [ -- ]; the stack holds [ -- [ -- ] ]"
+   s" error[E-MISMATCH]: `CS-T` takes [ -- ]; the stack holds [ A -- A [ A -- A ] ]"
       SUBJECT:REJECTED? TTRUE
    s" a call missing the argument its callable takes keeps the mismatch text" T-LABEL
    s" : W ( S -- S [ S -- S ] ) [: ;] ; : CS-K104 ( R [ R [ R -- R ] -- R ] -- R ) execute ;" 70

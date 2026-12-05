@@ -137,7 +137,7 @@ public
    s" : C2-QUOTE-CATCH ( read-view<q,q,u8> [ read-view<q,q,u8> -- read-view<q,q,u8> | U -- U ] | U -- | U ) catch {: code:n :} drop code 0<> if code throw then ;" 0 SUBJECT:EXITED? TTRUE
    s" a scheme cannot pass through catch" T-LABEL
    s" : C2-SCOPE-CATCH ( read-view<q,q,u8> forall<p,[ read-view<p,p,u8> -- read-view<p,p,u8> | U -- U ]> | U -- | U ) catch {: code:n :} drop code 0<> if code throw then ;"
-      70 s" error[E-MISMATCH]: `catch` takes [ -- ]; the stack holds forall<a,[ read-view<a,a,u8> -- read-view<a,a,u8> ]>" SUBJECT:REJECTED? TTRUE
+      70 s" error[E-MISMATCH]: `catch` takes [ A -- B ]; the stack holds forall<a,[ read-view<a,a,u8> -- read-view<a,a,u8> ]>" SUBJECT:REJECTED? TTRUE
    s" ordinary quotations remain finally bodies with the same view operand" T-LABEL
    s" : C2-QUOTE-FINALLY ( read-view<q,q,u8> [ read-view<q,q,u8> -- read-view<q,q,u8> | U -- U ] | U -- | U ) [: ;] finally drop ;" 0 SUBJECT:EXITED? TTRUE
    s" a scheme cannot pass through finally" T-LABEL
