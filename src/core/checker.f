@@ -322,6 +322,9 @@
 \ bind it: the contract counts it unequally on its two sides, or a taint row
 \ of the definition already reached it when QCON-BEGIN took the contract.
 \ Both `is` and a typed quotation cell use this same contract rule.
+\ A defer runs its callable at types its own caller picks, so at `is` no root
+\ may sit in an open region's entry row, where a caller or runner picked it
+\ (ROOT-HOLDER); an inferred region's own tail there becomes a callback tail.
 \
 \ Declaration locations: the armed location (CHECKER-DECL-AT!) is the declaring
 \ token of the statement being registered: its name, borrowed from the arming
@@ -6295,6 +6298,7 @@ private
 72 constant MD-THROW-ZERO    \ a literal 0 at an input the callee always throws (ZERO-AT?)
 73 constant MD-FINALLY-CLEANUP \ a cleanup `finally` or a C2 invoke runs is not `[ -- ]` (CLEANUP-QUOT?, C2-FINISH-QUOT?)
 74 constant MD-CALLABLE-NARROW \ a callable stored or installed takes fewer types than the cell's or defer's effect (QCON-OK?)
+75 constant MD-CALLABLE-CHOSEN \ a callable installed takes types its word's caller or a quotation's runner chose (ROOT-HOLDER)
 76 constant MD-RECORD-AT-WIDE \ `record-at` met an instantiation wider than its family's declared width (RECORD-AT-STEP)
 77 constant MD-CONSTRUCT-WIDE \ a construct's instantiated variant is wider than the declared widest one
 78 constant MD-LINEAR-DROP   \ a step left fewer linear values than it found (LIN-REJECT)
@@ -6373,8 +6377,8 @@ variable MDIAG-LOCAL  \ ended or unbound local: the built local's index
 variable MDIAG-ZIN    \ literal 0: the callee's input it reached, its index from the top
 variable MDIAG-WIDE   \ wide value: the logical type depth or .s met
 variable MDIAG-OPEN   \ wide value: -1 when its width is open where it was met
-variable MDIAG-CELL   \ one-cell, step and moved-linear rules: the layout type a variable met; open width in memory: the layout `@` or `!` met; linear stored types: the layout holding the field; fact rules: FACT-HIT; stale reads: the stale term; `[type]`: the type found
-variable MDIAG-CELL-VAR   \ one-cell, step and moved-linear rules: that variable's id; open width in memory: MEMBERS-OPEN's answer; a linear layout, stored or after `[type]`: MEMBERS-LINEAR's answer; any other `[type]`: TYPE-LIT-MEMBER's answer; fact rules: FACT-TERM; stale reads: STALE-SELF
+variable MDIAG-CELL   \ one-cell, step and moved-linear rules: the layout type a variable met; open width in memory: the layout `@` or `!` met; linear stored types: the layout holding the field; fact rules: FACT-HIT; stale reads: the stale term; `[type]`: the type found; a callable rejected at `is`: the defer's symbol
+variable MDIAG-CELL-VAR   \ one-cell, step and moved-linear rules: that variable's id; open width in memory: MEMBERS-OPEN's answer; a linear layout, stored or after `[type]`: MEMBERS-LINEAR's answer; any other `[type]`: TYPE-LIT-MEMBER's answer; fact rules: FACT-TERM; stale reads: STALE-SELF; a caller-typed install: 0 the word's caller (a does> clause's: its created word's) chose it, 1 a quotation's runner, 2 it is a parameter's named tail
 variable DEFER-WHY    \ the next deferral warning's cause (a DW- code; 0 = none)
 variable DEFER-STOP   \ -1 when the next deferral warning is where the check stops
 PTR-VARIABLE DEFER-NAME-A  variable DEFER-NAME-U   \ the call it names, empty for none
@@ -25192,15 +25196,108 @@ variable IS-PEND-U                   \ and its length
    sym 0= IF MD-IS-UNKNOWN ELSE MD-IS-NOT-DEFER THEN MDIAG!
    TICK-PIN  IS-FAIL ;
 
-: IS-APPLY ( n -- )
-   {: q:n :}
+\ Whether contract root r, a var or a row, occurs in row x.
+: ROOT-OCC? ( n n -- bool ) {: r:n x:n :}
+   r ISROW IF r x ROW-OCC? ELSE r PAY x TY-OCC? THEN ;
+
+\ The frame of the outermost open literal, which saved the definition's rows.
+: OUTER-QUOT ( -- n )
+   0 BEGIN dup CF-ROW CF.KND @ 6 <> WHILE 1 + REPEAT ;
+
+\ Whether the definition's entry rows hold root r: a signed one's declared
+\ rows, else its BROW and RBROW.
+: DEF-HELD? ( n -- bool ) {: r:n :}
+   SGSEEN @ IF r SGIN @ ROOT-OCC?  r SGRBASE @ ROOT-OCC? or EXIT THEN
+   QDEPTH @ 0= IF r BROW @ ROOT-OCC?  r RBROW @ ROOT-OCC? or EXIT THEN
+   OUTER-QUOT CF-ROW {: f:^ :}
+   r f CF.SB @ ROOT-OCC?  r f CF.RB @ ROOT-OCC? or ;
+
+\ Whether an open literal's entry rows hold root r: the innermost's are BROW
+\ and RBROW, each enclosing one's the frame of the literal inside it saved.
+: LIT-HELD? ( n -- bool ) {: r:n :}
+   QDEPTH @ 0= IF RES-FALSE EXIT THEN
+   r BROW @ ROOT-OCC?  r RBROW @ ROOT-OCC? or IF RES-TRUE EXIT THEN
+   #CFC @ OUTER-QUOT 1 + ?do
+      i CF-ROW {: f:^ :}
+      f CF.KND @ 6 = IF
+         r f CF.SB @ ROOT-OCC?  r f CF.RB @ ROOT-OCC? or IF RES-TRUE unloop EXIT THEN
+      THEN
+   loop RES-FALSE ;
+
+\ Who picked contract root r: 0 nobody, 1 an inferred region (a literal or an
+\ unsigned definition) whose entry holds it, 2 a signed definition's caller.
+: ROOT-HOLDER ( n -- n ) {: r:n :}
+   r DEF-HELD? IF SGSEEN @ IF 2 ELSE 1 THEN EXIT THEN
+   r LIT-HELD? IF 1 ELSE 0 THEN ;
+
+\ Whether row root r is the contract quotation's own data or return tail and
+\ occurs in none of its cells.
+: OWN-TAIL? ( n -- bool ) {: r:n :}
+   r ISROW 0= IF RES-FALSE EXIT THEN
+   QCON-TERM @ T-RES {: q:n :}
+   r q Q>DIN ROW-TAIL =  r q Q>RIN ROW-TAIL = or 0= IF RES-FALSE EXIT THEN
+   r q Q>DIN 0 CELL-OCC?  r q Q>DOUT 0 CELL-OCC? or
+   r q Q>RIN 0 CELL-OCC? or  r q Q>ROUT 0 CELL-OCC? or 0= ;
+
+\ The first contract root someone else picked, 0 for none. An own tail only an
+\ inferred region holds becomes a callback tail, as RUNS-PROMOTE makes one.
+: ROOT-CHOSEN ( -- n )
+   0 BEGIN dup QCON-N @ < WHILE
+      dup cells QCON-IDS + @ MK-VAR T-RES {: r:n :}
+      r ROOT-HOLDER 0 <> IF drop r EXIT THEN
+      1 +
+   REPEAT drop
+   0 BEGIN dup QCON-RN @ < WHILE
+      dup cells QCON-RIDS + @ MK-ROW R-RES {: r:n :}
+      r PAY TVK@ TVK-ANY = IF
+         r ROOT-HOLDER {: h:n :}
+         h 1 =  r OWN-TAIL? and IF r PAY RVK-QUOT TVK-LOWER-TO
+         ELSE h 0 <> IF drop r EXIT THEN THEN
+      THEN
+      1 +
+   REPEAT drop 0 ;
+
+\ Rejects the install with code, naming the defer sym when it is the first
+\ rejection.
+: IS-REJECT ( n n -- ) {: sym:n code:n :}
+   MDIAG @ 0=  FAILSET @ 0= and IF sym MDIAG-CELL ! THEN
+   code MDIAG!  IS-FAIL ;
+
+\ For the first rejection: expected is want, found the callable atop DCUR, both
+\ shown in the trail's view at mark.
+: IS-PIN ( n n -- ) {: want:n mark:n :}
+   MDIAG @ 0=  FAILSET @ 0= and IF
+      want DEXP !  DCUR @ R-RES P>TYPE FRESH MK-ROW MK-PUSH DACT !
+      mark 1 + TRAIL-PIN !
+   THEN ;
+
+: IS-APPLY ( n n -- )
+   {: q:n sym:n :}
    q NO-SCOPE? 0= IF
       QUOT-HIT @ IF MD-LOCAL-ESCAPE ELSE MD-SCOPE-STORE THEN MDIAG! IS-FAIL EXIT
    THEN
    q QCON-BEGIN
    FRESH MK-ROW {: rest :}   q rest MK-PUSH {: want:n :}
+   TRAIL-N @ {: mark:n :}
    want SUNI-IN   \ the callable meets the defer's effect as a call's argument does
-   OK @ IF QCON-OK? 0= IF MD-CALLABLE-NARROW MDIAG! IS-FAIL THEN THEN
+   OK @ IF QCON-OK? 0= IF
+      want mark IS-PIN
+      sym MD-CALLABLE-NARROW IS-REJECT
+   THEN THEN
+   OK @ IF
+      ROOT-CHOSEN {: r:n :}
+      r 0 <> IF
+         MDIAG @ 0=  FAILSET @ 0= and IF
+            \ 2 only where a declared input cell names the tail: a tail only the
+            \ word's own stack rows hold is no parameter's.
+            r DEF-HELD? 0= IF 1 ELSE
+               r OWN-TAIL? IF r SGIN @ 0 CELL-OCC? IF 2 ELSE 0 THEN ELSE 0 THEN
+            THEN MDIAG-CELL-VAR !
+         THEN
+         want mark IS-PIN
+         sym MD-CALLABLE-CHOSEN IS-REJECT
+      THEN
+   THEN
    rest DCUR ! ;
 
 
@@ -25258,7 +25355,7 @@ EXPORT CHECKER-TAPE:K-IS
    \ The defer's term states the defer's facts, which a stored callable must not exceed.
    FEP @ EFF-QUOT {: q:n :}
    sym CTL-WORD-SYM CTL-STATABLE and CTL-THROW or q Q-FACTS!
-   q IS-APPLY ;
+   q sym IS-APPLY ;
 
 \ A tick retains the target effect through calls, locals and typed storage.
 : BTICK-CAND? ( str -- bool )

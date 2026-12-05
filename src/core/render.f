@@ -32,8 +32,8 @@ variable RROW-UNSAID
 \ RBIND-FULL: a forall past BINDER-DEPTH-MAX nested binders, for REC-REJECT-WHY.
 variable RBIND-FULL
 
-\ RTAILS -1 (TAIL-CAPTURE, CYCLE-NOTES, NARROWED-NOTES) letters every quotation's
-\ row tails; 1, on a stale pair's side, only the pair's rows; 0 as QTAILS? decides.
+\ RTAILS -1 (TAIL-CAPTURE, CYCLE-NOTES, NARROWED-NOTES, CHOSEN-NOTES) letters all
+\ quotations' row tails; 1, on a stale pair's side, only its rows; 0 as QTAILS? decides.
 variable RTAILS   0 RTAILS !
 \ RNAMES is 1 while a first pass (REND-EFFECT, INFERRED-FROM) records each row's
 \ tail (RPOS), 2 while its second pass names the rows that share one, else 0.
@@ -1273,6 +1273,7 @@ variable MDV-I   variable MDV-F
       MD-BINDER-PLACE of s" E-BINDER-PLACE" endof
       MD-FINALLY-CLEANUP of s" E-FINALLY-CLEANUP" endof
       MD-CALLABLE-NARROW of s" E-CALLABLE-NARROW" endof
+      MD-CALLABLE-CHOSEN of s" E-CALLABLE-NARROW" endof
       MD-RECORD-AT-WIDE of s" E-RECORD-AT-WIDE" endof
       MD-MEMBER-TOP of s" E-LAYOUT-VALUE" endof
       MD-CATCH-TOP  of s" E-LAYOUT-VALUE" endof
@@ -1411,6 +1412,7 @@ variable MDV-I   variable MDV-F
       MD-DOES-UNMADE  of s" call `create NAME` before `does>`, outside any IF, loop or quotation" endof
       MD-FINALLY-CLEANUP of s" put a cleanup of effect `[ -- ]` on top, as `[: body ;] [: cleanup ;] finally`" endof
       MD-CALLABLE-NARROW of s" store a callable whose effect works for every type the cell's effect names, or declare the cell's effect with the types this one takes" endof
+      MD-CALLABLE-CHOSEN of s" install a quotation or word made in " endof
       MD-RECORD-AT-WIDE of s" index a `LAYOUT-BUFFER` or `TYPED-BUFFER` of the instantiated type, which steps by its width" endof
       MD-MEMBER-TOP of s" move the call inside a definition, which uses the receiver's layout" endof
       MD-CATCH-TOP  of s" move the catch inside a definition" endof
@@ -1529,6 +1531,7 @@ variable MDV-I   variable MDV-F
       MD-DOES-UNMADE  of s" this definition reaches `does>` without creating a word" endof
       MD-FINALLY-CLEANUP of s" the cleanup `finally` runs must take and leave nothing" endof
       MD-CALLABLE-NARROW of s" the callable works on fewer types than the cell or defer it goes into holds" endof
+      MD-CALLABLE-CHOSEN of s" chooses this callable's types, so it may not work for every type " endof
       MD-RECORD-AT-WIDE of s" `record-at` steps by the record's declared width, and this instantiation is wider" endof
       MD-MEMBER-TOP of s" at top level the word runs with its declared layout, and the receiver's instance moves this member" endof
       MD-CATCH-TOP  of s" at top level a throw gives back the stack the caught body took, and this body leaves another" endof
@@ -1622,6 +1625,7 @@ variable MDV-I   variable MDV-F
       MD-THROW-ZERO   of s" throws code 0" endof
       MD-FINALLY-CLEANUP of s" cleanup not stack-neutral" endof
       MD-CALLABLE-NARROW of s" callable narrower than the cell" endof
+      MD-CALLABLE-CHOSEN of s" typed by the caller" endof
       MD-RECORD-AT-WIDE of s" wide instantiation" endof
       MD-MEMBER-TOP of s" runs with its declared layout" endof
       MD-CATCH-TOP  of s" changes the stack at top level" endof
@@ -2203,6 +2207,19 @@ PTR-VARIABLE DOES-NA   variable DOES-NU
    MDIAG @ MD-STALE-READ =  MDIAG-CELL @ STALE-ROW?  and
    DEND @ 0 <>  MDIAG-CELL-VAR @ 0 <>  or  and ;
 
+\ The defer a callable rejected at `is` goes into (MDIAG-CELL), 0 at a store.
+: DEFER-SPAN ( -- ) MDIAG-CELL @ SYM-SPELLING$ CODE-SPAN ;
+: NARROW-AT-IS? ( -- bool ) MDIAG @ MD-CALLABLE-NARROW =  MDIAG-CELL @ 0 <> and ;
+\ Who chose a caller-typed install's types (MD-CALLABLE-CHOSEN): a quotation's
+\ runner, a does> clause's created word's caller, or the word's caller.
+: CHOOSER ( -- )
+   MDIAG-CELL-VAR @ 1 = IF s" whoever runs this quotation" EMIT-STR EXIT THEN
+   CLAUSE-WALK @ IF
+      s" the caller of a word " EMIT-STR  DOES-NA @ DOES-NU @ >str CODE-SPAN
+      s"  creates" EMIT-STR EXIT
+   THEN
+   NM-SPAN CODE-SPAN  s" 's caller" EMIT-STR ;
+
 : REASON-MESSAGE ( -- )
    STALE-ROW-READ? IF
       s" stale row: " EMIT-STR
@@ -2224,7 +2241,11 @@ PTR-VARIABLE DOES-NA   variable DOES-NU
    PIN-TOK$ STR:LEN 0 <>  and IF TOK-SPAN 32 EMIT1 THEN
    MDIAG @ MD-ONE-CELL =  MDIAG @ MD-OFF-STEP = or  MDIAG @ MD-MOVED-LINEAR = or
    IF ONE-CELL-LEAD THEN
-   MDIAG @ MD-REASON$ EMIT-STR
+   MDIAG @ MD-CALLABLE-CHOSEN = IF CHOOSER  32 EMIT1 THEN
+   NARROW-AT-IS? IF
+      s" the callable works on fewer types than " EMIT-STR  DEFER-SPAN  s"  runs on" EMIT-STR
+   ELSE MDIAG @ MD-REASON$ EMIT-STR THEN
+   MDIAG @ MD-CALLABLE-CHOSEN = IF DEFER-SPAN  s"  runs on" EMIT-STR THEN
    MDIAG @ MD-NONEXH = IF MDIAG-MISSING-PROSE THEN
    MDIAG-COUNTS ;
 
@@ -2380,7 +2401,8 @@ PTR-VARIABLE DOES-NA   variable DOES-NU
       RF-DEAD of s" never runs" EMIT-STR endof
       RF-UNCHECKABLE of s" checking stops here" EMIT-STR endof
       RF-REASON of
-         STALE-ROW-READ? IF s" stale after `catch`" ELSE MDIAG @ MD-LABEL$ THEN EMIT-STR
+         NARROW-AT-IS? IF s" callable narrower than " EMIT-STR  DEFER-SPAN ELSE
+         STALE-ROW-READ? IF s" stale after `catch`" ELSE MDIAG @ MD-LABEL$ THEN EMIT-STR THEN
       endof
       RF-RETURN of RS-LABEL$ EMIT-STR endof
       s" render: a rejection with no label" EXIT-STATUS:INTERNAL die
@@ -2432,16 +2454,26 @@ PTR-VARIABLE DOES-NA   variable DOES-NU
    s" expected" REJECTION:NOTE  DEXP @ TCAP-ROW  TRIM-SPACE
    s" found" REJECTION:NOTE  DACT @ TCAP-ROW  TRIM-SPACE
    0 RTAILS !  ;AT-PIN ;
-\ A narrowed quotation (MD-LOOP-NARROWED, MD-INPUT-NARROWED) differs from
-\ what it entered with only in its tails, so both are shown with their letters.
+\ Both rows show their tails' letters: a narrowed quotation differs from what it
+\ entered with only in its tails, as a callable narrower than its defer may.
 : NARROWED-NOTES ( -- )
    AT-PIN  0 RROW-N !  -1 RTAILS !
    DEXP @ DACT @ PAIR-NOTES
    0 RTAILS !  ;AT-PIN ;
+\ A caller-typed install: the defer's effect, then the callable as the entry held
+\ it and who chose its types; a rejected named tail (2) letters the tails.
+: CHOSEN-NOTES ( -- )
+   AT-PIN  0 RROW-N !  MDIAG-CELL-VAR @ 2 = IF -1 RTAILS ! THEN
+   s" expected" REJECTION:NOTE  DEXP @ ROW-NOTE
+   s" found" REJECTION:NOTE
+   [: DACT @ ROW-NOTE  s" , typed by " EMIT-STR  CHOOSER ;] LINE
+   0 RTAILS !  ;AT-PIN ;
 : ROWS-NOTES ( -- )
    MDIAG @ MD-TAIL-ESCAPE = IF ESCAPE-NOTES EXIT THEN
+   MDIAG @ MD-CALLABLE-CHOSEN = IF CHOSEN-NOTES EXIT THEN
    MDIAG @ MD-ROW-CYCLE = IF CYCLE-NOTES EXIT THEN
-   MDIAG @ MD-LOOP-NARROWED =  MDIAG @ MD-INPUT-NARROWED = or IF NARROWED-NOTES EXIT THEN
+   MDIAG @ MD-LOOP-NARROWED =  MDIAG @ MD-INPUT-NARROWED = or  NARROW-AT-IS? or
+   IF NARROWED-NOTES EXIT THEN
    \ An escaping quotation differs only in its block part, the locals it reads,
    \ which no rendered row shows: its expected and found rows would read the same.
    MDIAG @ MD-LOCAL-ESCAPE = IF EXIT THEN
@@ -2922,6 +2954,29 @@ PTR-VARIABLE HOLDER-FIRST
    s" take back with `r>` every cell the definition pushes with `>r` before it exits"
    EMIT-STR ;
 
+\ The word, does> clause or quotation a caller-typed install is in.
+: CHOSEN-SITE ( -- )
+   MDIAG-CELL-VAR @ 1 = IF s" this quotation" EMIT-STR EXIT THEN
+   CLAUSE-WALK @ IF
+      s" the `does>` clause of " EMIT-STR  DOES-NA @ DOES-NU @ >str CODE-SPAN EXIT
+   THEN
+   NM-SPAN CODE-SPAN ;
+
+\ A caller-typed install: make the callable where it is installed or declare
+\ the defer narrower; a parameter's named tail is written as a callback tail.
+: CHOSEN-HELP ( -- )
+   MDIAG-CELL-VAR @ 2 = IF
+      s" write the parameter as `[ -- ]`: without a row name it runs on any stack" EMIT-STR EXIT
+   THEN
+   MDIAG @ MD-SUGGEST$ EMIT-STR  CHOSEN-SITE
+   s" , or declare " EMIT-STR  DEFER-SPAN  s"  with the types " EMIT-STR
+   CHOSEN-SITE  s"  takes" EMIT-STR ;
+
+: NARROW-IS-HELP ( -- )
+   s" install a callable whose effect works for every type " EMIT-STR  DEFER-SPAN
+   s" 's effect names, or declare " EMIT-STR  DEFER-SPAN
+   s"  with the types this one takes" EMIT-STR ;
+
 : DIAG-HELP ( -- )
    DKIND {: k:n :}
    k RF-MISMATCH = IF DEND @ 0 <> IF END-HELP ELSE TAKES-HELP THEN EXIT THEN
@@ -2959,6 +3014,8 @@ PTR-VARIABLE HOLDER-FIRST
       MDIAG @ MD-FACT-UNSTATED =  MDIAG @ MD-FACT-INPUT = or  MDIAG @ MD-FACT-PASSED = or IF
          FACT-HELP EXIT
       THEN
+      MDIAG @ MD-CALLABLE-CHOSEN = IF CHOSEN-HELP EXIT THEN
+      NARROW-AT-IS? IF NARROW-IS-HELP EXIT THEN
       STALE-ROW-READ? IF
          DEND @ 0 <> IF s" return them" ELSE s" pass them on" THEN EMIT-STR
          s"  where the code is 0: after `code 0<> if code throw then`" EMIT-STR EXIT

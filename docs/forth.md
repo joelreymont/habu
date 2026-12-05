@@ -2571,6 +2571,13 @@ sections above.
   ] actual: ^box [ ^box -- ]`). Declared `( a [ a -- ] -- )`, the same
   call certifies.
 
+- **`is` installs only a callable that works for every type its defer runs
+  on.** A word's caller chooses the types of a callable the word takes, so
+  with `defer D ( c -- c )`, `: K ( [ c -- c ] -- ) is D ;` is
+  `E-CALLABLE-NARROW` at `is`: install a quotation or word made in `K`, or
+  declare `D` with the types `K` takes. A parameter `[ R -- R ]` is chosen the
+  same way; written `[ -- ]`, it runs on any stack.
+
 - **`n` and `r` in a family argument are the integer and float types.**
   `: IN-FLOAT ( ALLOC:region<r> -- ) drop ;` takes no fresh region: the
   call is `E-MISMATCH`, with a note that `r` is the float type, not a type

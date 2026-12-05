@@ -426,6 +426,81 @@ CAST: >WIDE ( n -- wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww
    s" CS-K70 ( ^[ [ -- S ] -- S ] -- ) ['] CHECKER-SOUNDNESS:TAIL-ONCE swap !" CHECK-QUIET-CANDIDATE! -1 T= ;
 
 
+\ Source src, run as the subject, is rejected at word w for installing a
+\ callable whose types someone else chose; SUBJECT:ERR$ holds the rejection.
+: CALLER-TYPED ( str str -- ) {: src:str w:str :}
+   src 70 s" error[E-CALLABLE-NARROW]" SUBJECT:REJECTED? TTRUE
+   SUBJECT:ERR$ w STR:CONTAINS? TTRUE
+   SUBJECT:ERR$ s" = evaluated: " STR:CONTAINS? TTRUE
+   SUBJECT:ERR$ s" typed by the caller" STR:CONTAINS? TTRUE ;
+
+\ Source src, run as the subject, is rejected where it calls CS-WK with a
+\ narrower callable, not where CS-WK installs it.
+: CALL-NARROW ( str -- ) {: src:str :}
+   src 70 s" error[E-MISMATCH]: `CS-WK` takes " SUBJECT:REJECTED? TTRUE
+   SUBJECT:ERR$ s" [ -- ]; the stack holds " STR:CONTAINS? TTRUE ;
+
+: CALLER-INSTALLS ( -- )
+   s" a word installs no callable whose types its caller chose" T-LABEL
+   s" defer CS-DN ( c -- c ) : CS-K151 ( [ c -- c ] -- ) is CS-DN ;" s" CS-K151" CALLER-TYPED
+   SUBJECT:ERR$ s" error[E-CALLABLE-NARROW]: `CS-K151`'s caller chooses this callable's types, so it may not work for every type `CS-DN` runs on" STR:CONTAINS? TTRUE
+   SUBJECT:ERR$ s" expected: [ a -- a ]" STR:CONTAINS? TTRUE
+   SUBJECT:ERR$ s" found: [ c -- c ], typed by `CS-K151`'s caller" STR:CONTAINS? TTRUE
+   SUBJECT:ERR$ s" help: install a quotation or word made in `CS-K151`, or declare `CS-DN` with the types `CS-K151` takes" STR:CONTAINS? TTRUE
+   s" defer CS-DN ( c -- c ) : CS-K152 is CS-DN ;" s" CS-K152" CALLER-TYPED
+   SUBJECT:ERR$ s" found: [ c -- c ], typed by `CS-K152`'s caller" STR:CONTAINS? TTRUE
+   s" defer CS-DN ( c -- c ) : CS-K153 {: q :} [: q is CS-DN ;] execute ;" s" CS-K153" CALLER-TYPED
+   SUBJECT:ERR$ s" found: a, typed by `CS-K153`'s caller" STR:CONTAINS? TTRUE
+   s" defer CS-DN ( c -- c ) : CS-K154 ( ^[ c -- c ] -- ) @ is CS-DN ;" s" CS-K154" CALLER-TYPED
+   s" defer CS-DN ( c -- c ) : CS-K155 ( [ c -- c ] n -- ) dup 0= IF drop is CS-DN ELSE 1- nip [: drop 5 ;] swap RECURSE THEN ;"
+      s" CS-K155" CALLER-TYPED
+   s" defer CS-DN ( c -- c ) : CS-K156 ( -- ) [: is CS-DN ;] drop ;" s" CS-K156" CALLER-TYPED
+   SUBJECT:ERR$ s" error[E-CALLABLE-NARROW]: whoever runs this quotation chooses this callable's types, so it may not work for every type `CS-DN` runs on" STR:CONTAINS? TTRUE
+   SUBJECT:ERR$ s" found: [ c -- c ], typed by whoever runs this quotation" STR:CONTAINS? TTRUE
+   s" defer CS-DN ( c -- c ) : CS-PAIR ( a a -- a ) drop ; : CS-K157 ( [ c -- c ] -- ) {: q :} [: q CS-PAIR is CS-DN ;] drop ;"
+      s" CS-K157" CALLER-TYPED
+   SUBJECT:ERR$ s" typed by `CS-K157`'s caller" STR:CONTAINS? TTRUE
+   s" defer CS-DN ( c -- c ) : CS-K158 ( [ -- [ c -- c ] ] -- ) execute is CS-DN ;" s" CS-K158" CALLER-TYPED
+   s" defer CS-DN ( c -- c ) : CS-K159 ( [ c -- c ] -- ) {: q :} [: q is CS-DN ;] execute ;" s" CS-K159" CALLER-TYPED
+   SUBJECT:ERR$ s" typed by `CS-K159`'s caller" STR:CONTAINS? TTRUE
+   s" defer CS-RD ( R [ R -- R ] -- R ) : CS-K160 ( [ R [ R -- R ] -- R ] -- ) is CS-RD ;" s" CS-K160" CALLER-TYPED
+   SUBJECT:ERR$ s" found: [ R [ R -- R ] -- R ], typed by `CS-K160`'s caller" STR:CONTAINS? TTRUE
+   s" defer CS-DE ( -- ) : CS-K168 ( [ R -- R ] -- ) is CS-DE ;" s" CS-K168" CALLER-TYPED
+   SUBJECT:ERR$ s" found: [ R -- R ], typed by `CS-K168`'s caller" STR:CONTAINS? TTRUE
+   SUBJECT:ERR$ s" help: write the parameter as `[ -- ]`: without a row name it runs on any stack" STR:CONTAINS? TTRUE
+   s" defer CS-DE ( -- ) : CS-SELF ( R -- R [ R -- R ] ) [: ;] ; : CS-K188 ( -- ) CS-SELF is CS-DE ;" s" CS-K188" CALLER-TYPED
+   SUBJECT:ERR$ s" help: install a quotation or word made in `CS-K188`" STR:CONTAINS? TTRUE
+   s" defer CS-DE ( -- ) : CS-PASS ( R [ R -- R ] -- R [ R -- R ] ) ; : CS-K189 ( -- ) [: ;] CS-PASS is CS-DE ;" s" CS-K189" CALLER-TYPED
+   SUBJECT:ERR$ s" help: install a quotation or word made in `CS-K189`" STR:CONTAINS? TTRUE
+   s" defer CS-DN ( c -- c ) : CS-K169 ( [ c -- c ] -- ) >r 1 drop r> is CS-DN ;" s" CS-K169" CALLER-TYPED
+   s" defer CS-DN ( c -- c ) : CS-K170 ( [ c -- c ] -- ) [: ;] catch drop is CS-DN ;" s" CS-K170" CALLER-TYPED
+   s" defer CS-DN ( c -- c ) : CS-K176 ( -- ) create does> ( [ c -- c ] -- ) drop is CS-DN ;" s" CS-K176" CALLER-TYPED
+   SUBJECT:ERR$ s" found: [ c -- c ], typed by the caller of a word `CS-K176` creates" STR:CONTAINS? TTRUE
+   s" a callable narrower than its defer is rejected with both effects" T-LABEL
+   s" defer CS-DD ( c c -- c c ) : CS-K190 ( -- ) [: drop dup ;] is CS-DD ;"
+      70 s" error[E-CALLABLE-NARROW]: the callable works on fewer types than `CS-DD` runs on" SUBJECT:REJECTED? TTRUE
+   SUBJECT:ERR$ s" expected: [ A c c -- A c c ]" STR:CONTAINS? TTRUE
+   SUBJECT:ERR$ s" found: [ B a b -- B a a ]" STR:CONTAINS? TTRUE
+   s" a word that installs its parameter publishes a callable for any stack, checked at its callers" T-LABEL
+   s" defer CS-DE ( -- ) : CS-WK is CS-DE ; : CS-G ( -- ) [: 1 + ;] CS-WK ; CS-G" CALL-NARROW
+   s" defer CS-DE ( -- ) : CS-WK swap IF dup is CS-DE THEN 1 swap execute drop ; : CS-G ( -- ) true [: 1 + ;] CS-WK ; CS-G" CALL-NARROW
+   s" defer CS-DR ( R -- R ) : CS-WK is CS-DR ; : CS-G ( -- ) [: 1 + ;] CS-WK ; CS-G" CALL-NARROW
+   S\" defer CS-DE ( -- ) : CS-WK is CS-DE ; : CS-G ( -- ) [: 4 . ;] CS-WK ; CS-G CS-DE : CS-W2E is CS-DE ; : CS-W3E ( [ -- ] -- ) CS-W2E ; : CS-K171 ( [ -- ] n -- ) 0 ?do dup is CS-DE loop drop ; : CS-K172 ( -- ) [: 6 . ;] CS-W3E CS-DE [: 7 . ;] 2 CS-K171 CS-DE ; CS-K172 : CS-WK8 ( [ -- ] -- ) is CS-DE ; : CS-K173 ( -- ) [: 8 . ;] CS-WK8 ; CS-K173 CS-DE"
+      0 RUNS
+   SUBJECT:OUT$ s\" 4\n6\n7\n8\n" T$=
+   s" a callable made where it is installed, or a defer without type variables, takes it" T-LABEL
+   s" defer CS-DN ( c -- c ) : CS-ID ( b -- b ) ; : CS-K161 ( -- ) [: ;] is CS-DN ; : CS-K162 ( -- ) ['] CS-ID is CS-DN ; : CS-PICK4 ( [ c -- c ] bool -- [ c -- c ] ) IF drop [: ;] dup is CS-DN THEN ; : CS-K163 ( -- n ) 3 [: drop 5 ;] false CS-PICK4 execute ; : CS-MKQ ( -- [ c -- c ] ) [: ;] dup is CS-DN ; : CS-PICKQ ( [ c -- c ] bool -- [ c -- c ] ) IF drop CS-MKQ THEN ; : CS-K164 ( -- n ) 3 [: drop 5 ;] true CS-PICKQ execute ; defer CS-NG ( n -- n ) : CS-K165 ( [ n -- n ] -- ) is CS-NG ; : CS-K166 ( n -- ) 0 ?do [: ;] dup is CS-DN 3 swap execute drop loop ; CS-K161 7 CS-DN . CS-K163 . CS-K164 . 2 CS-K166"
+      0 RUNS
+   SUBJECT:OUT$ s\" 7\n5\n3\n" T$=
+   s" defer CS-DR ( R -- R ) : CS-MK0 ( -- [ R -- R ] ) [: ;] ; : CS-K174 ( bool -- n ) CS-MK0 dup is CS-DR swap IF drop [: 1 + ;] THEN 1 swap execute ; true CS-K174 ."
+      0 RUNS
+   SUBJECT:OUT$ s\" 2\n" T$=
+   s" defer CS-RQ ( -- ^CHECKER-SOUNDNESS:point ) : CS-K175 ( [ -- ^CHECKER-SOUNDNESS:point ] -- ) is CS-RQ ;" 0 RUNS
+   s" a word that only runs its quotation parameter takes a narrower one" T-LABEL
+   s" : CS-RUNQ ( [ c -- c ] c -- c ) swap execute ; : CS-K167 ( -- n ) [: drop 5 ;] 3 CS-RUNQ ;" 0 RUNS ;
+
+
+
 : RETURN-ROW ( -- )
    s" a read below the definition's own return frame is rejected" T-LABEL
    s" CS-R1 ( -- n ) r@" CHECK-QUIET-CANDIDATE! 0 T=
@@ -594,6 +669,7 @@ public
    CALLABLE-TAILS
    CALLABLE-HOLDS
    CALLABLE-SOUND
+   CALLER-INSTALLS
    RETURN-ROW
    ROW-QUANTIFIERS
    OPEN-WIDTH-LOCALS

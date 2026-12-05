@@ -196,9 +196,9 @@ LIN-D2-A @ 1 T=  LIN-D2-B @ 1 T=
 s" a copying callable goes into no defer whose effect passes the value through" T-LABEL
 s" defer LIN-DD ( c c -- c c )" LIN-RUN:DECL 0 T=
 s" : LIN-SETQ ( -- ) [: drop dup ;] is LIN-DD ;" LIN-RUN:DECL
-   s" error[E-CALLABLE-NARROW]" s" LIN-SETQ" s" callable narrower than the cell" LIN-RUN:REJECTS-AT
+   s" error[E-CALLABLE-NARROW]" s" LIN-SETQ" s" callable narrower than `LIN-DD`" LIN-RUN:REJECTS-AT
 s" : LIN-SETD ( -- ) ['] LIN-D2 is LIN-DD ;" LIN-RUN:DECL
-   s" error[E-CALLABLE-NARROW]" s" LIN-SETD" s" callable narrower than the cell" LIN-RUN:REJECTS-AT
+   s" error[E-CALLABLE-NARROW]" s" LIN-SETD" s" callable narrower than `LIN-DD`" LIN-RUN:REJECTS-AT
 s" a word that copies its own value before it stores a callable may store it" T-LABEL
 s" : LIN-ID ( b -- b ) ;" LIN-RUN:DECL 0 T=
 s" : LIN-STOREQ ( a ^[ a -- a ] -- a a ) >r dup ['] LIN-ID r> ! ;" LIN-RUN:DECL 0 T=
