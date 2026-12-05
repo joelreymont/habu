@@ -476,6 +476,9 @@ STRUCTURE plan DERIVE addr
    FIELD frame n  \ the variables'
    FIELD graph str  \ the active graph's text, empty for the default graph
    FIELD out ^rel
+   \ The test node a condition's root reaches through `&&` and `||` alone, 0
+   \ outside a condition.
+   FIELD condition n
    FIELD scope ^layer
    FIELD outer ^layer  \ the substitution, NULL-PTR outside EXISTS
    \ The innermost frame's or EXISTS's, NULL-PTR outside both.
@@ -535,7 +538,8 @@ STRUCTURE plan DERIVE addr
 ;STRUCTURE
 
 defer SQL-EXPRESSION ( ^plan n -- )
-\ The expression as an SQL boolean, its effective boolean value.
+\ The expression as an SQL condition: true where its effective boolean value
+\ is, else false or NULL, which a WHERE, ON or HAVING drops alike.
 defer SQL-TEST ( ^plan n -- )
 \ The expression's form in the scope, in the work arena. It writes nothing.
 defer FORM-OF ( ^plan n -- ^form )

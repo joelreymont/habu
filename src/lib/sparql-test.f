@@ -1103,6 +1103,37 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" SELECT ?s (?b NOT IN (t:70) AS ?n) (?b != t:70 AS ?u) WHERE { ?s t:85 ?b }"
    s" ) NOT IN ($" NEGATED-BASES [: BASE-STORE ;] HOLDS-ON ;
 
+: FACT-TIMES-IN ( str str n str ^ARENA:arena -- )
+   {: a:^ :} a FACT-STORE a TIMES-ON ;
+
+\ On FACT-STORE the query answers the expected document and its statement
+\ names t n times.
+: FACT-TIMES ( str str n str -- ) [: FACT-TIMES-IN ;] ARENA:WITH ;
+
+\ A FILTER's IRI `=`, sameTerm or IN under `&&` and `||` alone is plain, with
+\ no CASE for a maybe unbound ?k; under `!`, as `!=` or in a BIND, coalesced.
+: PLAIN-CONDITIONS ( -- )
+   s" SELECT ?s ?p ?o WHERE { ?s ?p ?o FILTER(sameTerm(?p, t:70)) }"
+   s" ,false)" 0 FACTS-70 FACT-TIMES
+   s" SELECT ?s ?p ?o WHERE { ?s ?p ?o FILTER(?p IN (t:70, t:99)) }"
+   s" ,false)" 0 FACTS-70 FACT-TIMES
+   s" SELECT ?s ?k WHERE { VALUES ?s { t:1 t:10 } OPTIONAL { ?s a ?k } FILTER(?k = t:10 || ?k IN (t:11, t:12)) }"
+   s" ,false)" 0
+   s" {'head':{'vars':['s','k']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:1'},'k':{'type':'uri','value':'urn:test:10'}}]}}"
+   ON-NODES
+   s" SELECT ?s ?k WHERE { VALUES ?s { t:1 t:10 } OPTIONAL { ?s a ?k } FILTER(?k = t:10 || ?k IN (t:11, t:12)) }"
+   s" CASE WHEN" 0
+   s" {'head':{'vars':['s','k']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:1'},'k':{'type':'uri','value':'urn:test:10'}}]}}"
+   ON-NODES
+   s" SELECT ?s ?p ?o WHERE { ?s ?p ?o FILTER(!(?p = t:70 || ?p = t:99)) }"
+   s" ,false)" 2
+   s" {'head':{'vars':['s','p','o']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:43'},'p':{'type':'uri','value':'urn:test:71'},'o':{'type':'uri','value':'urn:test:40'}}]}}"
+   FACT-TIMES
+   s" SELECT ?s ?k ?b WHERE { VALUES ?s { t:1 t:10 } OPTIONAL { ?s a ?k } BIND(?k = t:10 AS ?b) }"
+   s" ,false)" 1
+   s" {'head':{'vars':['s','k','b']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:1'},'k':{'type':'uri','value':'urn:test:10'},'b':{'type':'literal','value':'true','datatype':'http://www.w3.org/2001/XMLSchema#boolean'}},{'s':{'type':'uri','value':'urn:test:10'}}]}}"
+   ON-NODES ;
+
 \ t:70 and t:71 counted, t:70 under its keys 700 and 701.
 : COUNTED-70 ( -- str )
    s" {'head':{'vars':['p','n']},'results':{'bindings':[{'p':{'type':'uri','value':'urn:test:70'},'n':{'type':'literal','value':'2','datatype':'http://www.w3.org/2001/XMLSchema#integer'}},{'p':{'type':'uri','value':'urn:test:71'},'n':{'type':'literal','value':'1','datatype':'http://www.w3.org/2001/XMLSchema#integer'}}]}}" ;
@@ -5206,7 +5237,8 @@ TYPED-VARIABLE DRAWS PROP:config
    s" src/lib/sparql/runtime.sql" RUN-SQL
    s" test/sparql/host.sql" RUN-SQL
    SPELLINGS SLOTS SHAPES NESTED-PARTS ALL-SOURCES CONSTANT-OBJECT KEY-SETS
-   STRING-KEYS FIXED-KEYS UNMATCHED-KEYS KEY-GROUPS TWO-LOOKUPS MISSING-ROWS
+   STRING-KEYS FIXED-KEYS UNMATCHED-KEYS PLAIN-CONDITIONS KEY-GROUPS TWO-LOOKUPS
+   MISSING-ROWS
    SCOPE-READS SCOPE-JOINS SCOPE-TERMS
    ROWS-READS ROWS-KEYED ROW-JOINS ONE-EXISTS TYPED-COLUMNS DRIVEN JOINS
    NULL-TESTS PRESENT-TESTS SUBJECT-ROWS FILTERS FILTER-EQUALITIES DECIDED-EQUALS DECIDED-INS

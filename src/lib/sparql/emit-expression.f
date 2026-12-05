@@ -792,12 +792,19 @@ defer VALUE-AT ( ^plan n ^form -- ^binding )
    {: plan negated:bool :}
    plan s" ," SQL+ plan negated BOOL>SQL SQL+ plan s" )" SQL+ ;
 
-\ Appends `coalesce(k = in(c),false)`, `<>` and `true` where negated, of
-\ a and b, a native IRI binding k and an IRI c; whether they are.
-: +IRI-EQUAL ( ^plan n n bool -- bool )
-   {: plan a:n b:n negated:bool :}
+: CONDITION? ( ^plan n -- bool )
+   {: plan e:n :} plan PLAN-CONDITION @ e = ;
+
+\ Appends e's `(k = in(c))` in a condition, else `coalesce(k = in(c),false)`,
+\ `<>` and `true` where negated, of IRI binding k and IRI c; whether it did.
+: +IRI-EQUAL ( ^plan n n n bool -- bool )
+   {: plan e:n a:n b:n negated:bool :}
    plan a b IRI-PAIR {: k:^ c:n :}
    k NULL-PTR = if false exit then
+   negated 0= plan e CONDITION? and if
+      plan s" (" SQL+ plan PLAN-OUT @ k +BINDING plan s"  = " SQL+
+      plan plan PLAN-OUT @ 0 k c +NATIVE plan s" )" SQL+ true exit
+   then
    negated if s"  <> " else s"  = " then {: op:str :}
    plan k [:
       plan s" coalesce(" SQL+ plan PLAN-OUT @ k +BINDING plan op SQL+
@@ -808,7 +815,7 @@ defer VALUE-AT ( ^plan n ^form -- ^binding )
 : +SAME-TERM ( ^plan n -- bool )
    {: plan call:n :} plan TREE {: state :}
    state call s" SAMETERM" CALL-IS? 0= if false exit then
-   plan state call 0 ARGUMENT@ state call 1 ARGUMENT@ false +IRI-EQUAL ;
+   plan call state call 0 ARGUMENT@ state call 1 ARGUMENT@ false +IRI-EQUAL ;
 
 : CALL-TEST+ ( ^plan n ^form -- )
    {: plan call:n f:^ :} plan TREE {: state :}
@@ -820,12 +827,17 @@ defer VALUE-AT ( ^plan n ^form -- ^binding )
    plan call +SAME-TERM if exit then
    plan call f NAMED+ ;
 
+\ The arms of `&&` or `||` in a condition are in it too.
 : LOGICAL+ ( ^plan n ^form -- )
    {: plan node:n f:^ :} plan TREE {: state :}
-   plan s" (" SQL+ plan state node NODE-A@ f 0 ARG-FORM TEST-OF+
+   plan node CONDITION? {: held:bool :}
+   state node NODE-A@ {: a:n :} state node NODE-B@ {: b:n :}
+   held if a plan PLAN-CONDITION ! then
+   plan s" (" SQL+ plan a f 0 ARG-FORM TEST-OF+
    plan node s" &&" INFIX-IS? if plan s"  AND " SQL+
    else plan s"  OR " SQL+ then
-   plan state node NODE-B@ f 1 ARG-FORM TEST-OF+ plan s" )" SQL+ ;
+   held if b plan PLAN-CONDITION ! then
+   plan b f 1 ARG-FORM TEST-OF+ plan s" )" SQL+ ;
 
 \ Appends `(NOT ` when the operator is the negative one.
 : NEGATED+ ( ^plan n str -- bool )
@@ -902,13 +914,14 @@ defer VALUE-AT ( ^plan n ^form -- ^binding )
       state each NODE-B@
    repeat drop plan s" ))" SQL+ ;
 
-\ Appends `coalesce((k IN (in(c1),...)),false)`, NOT IN and `true` where
-\ negated, of `a IN (list)` with a native IRI binding k; whether it did.
+\ Appends `(k IN (in(c1),...))` in a condition, else coalesced to false, NOT
+\ IN and `true` where negated, of `a IN (list)`, k IRI-bound; whether it did.
 : +IRI-IN ( ^plan n -- bool )
    {: plan node:n :}
    plan node IRI-IN-VAR {: k:^ :}
    k NULL-PTR = if false exit then
    plan node s" NOT IN" INFIX-IS? {: negated:bool :}
+   negated 0= plan node CONDITION? and if plan node 0 NATIVE-IN+ true exit then
    plan k [:
       plan s" coalesce(" SQL+ plan node 0 NATIVE-IN+ plan negated MISSED+
    ;] ANSWER+ true ;
@@ -984,7 +997,7 @@ defer VALUE-AT ( ^plan n ^form -- ^binding )
    then
    plan node KEYED-UNEQUAL {: k:^ x:n :}
    k NULL-PTR <> if plan plan PLAN-OUT @ k x +KEYED-UNEQUAL exit then
-   plan state node NODE-A@ state node NODE-B@
+   plan node state node NODE-A@ state node NODE-B@
    plan node s" !=" INFIX-IS? +IRI-EQUAL if exit then
    plan node f +TERM-EQUAL if exit then
    plan node s" !=" NEGATED+ {: negated:bool :}
@@ -1794,10 +1807,13 @@ defer VALUE-AT ( ^plan n ^form -- ^binding )
    work ARENA:MARK {: m0:n :} plan e FORM-OF {: f:^ :}
    work ARENA:MARK {: m1:n :} plan e f TERM-OF+ plan m0 m1 DROP-FORMS ;
 
+\ e is a condition's root.
 : WHOLE-TEST+ ( ^plan n -- )
    {: plan e:n :} plan WORK-ARENA {: work:^ :}
+   plan PLAN-CONDITION @ {: was:n :} e plan PLAN-CONDITION !
    work ARENA:MARK {: m0:n :} plan e FORM-OF {: f:^ :}
-   work ARENA:MARK {: m1:n :} plan e f TEST-OF+ plan m0 m1 DROP-FORMS ;
+   work ARENA:MARK {: m1:n :} plan e f TEST-OF+ plan m0 m1 DROP-FORMS
+   was plan PLAN-CONDITION ! ;
 
 : WHOLE-VALUE ( ^plan n -- ^binding )
    {: plan e:n :} plan WORK-ARENA {: work:^ :}

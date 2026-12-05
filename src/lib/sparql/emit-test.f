@@ -1854,7 +1854,7 @@ HEAVY-SLICE-READ
    i s" (SELECT * FROM k.d1_rows AS u WHERE u.ok) AS u WHERE "
    LAST-BRANCH {: d1:str :}
    i s" k.d2 AS u WHERE " LAST-BRANCH {: d2:str :}
-   s" coalesce((u.predicate IN (" {: in:str :}
+   s" (u.predicate IN (" {: in:str :}
    d1 in STR:COUNT-SUB 1 T=  d1 um STR:COUNT-SUB 1 T=
    d1 s"  = ANY(" STR:COUNT-SUB 1 T=
    d2 in STR:COUNT-SUB 1 T=  d2 um STR:COUNT-SUB 1 T=
@@ -3968,11 +3968,11 @@ HEAVY-SLICE-READ
    s" =, IN and sameTerm split a spread alike" T-LABEL
    s" SELECT ?o WHERE { { SELECT DISTINCT ?o WHERE { ?s <urn:p> ?o } } FILTER(?o = <urn:a> || ?o IN (<urn:b>, <urn:c>) || sameTerm(?o, <urn:d>)) }"
    IRI-OBJECT al OBJECT-QUERY-SQL {: got:str :}
-   got s" THEN coalesce(t5.v2_0 = k.id($1),false) ELSE (t5.v2_1 = $1) END"
+   got s" THEN (t5.v2_0 = k.id($1)) ELSE (t5.v2_1 = $1) END"
    STR:COUNT-SUB 1 T=
-   got s" THEN coalesce((t5.v2_0 IN (k.id($2),k.id($3))),false) ELSE (t5.v2_1 IN ($2,$3)) END"
+   got s" THEN (t5.v2_0 IN (k.id($2),k.id($3))) ELSE (t5.v2_1 IN ($2,$3)) END"
    STR:COUNT-SUB 1 T=
-   got s" THEN coalesce(t5.v2_0 = k.id($4),false) ELSE sparql.sameterm(t5.v2_1,$4) END"
+   got s" THEN (t5.v2_0 = k.id($4)) ELSE sparql.sameterm(t5.v2_1,$4) END"
    STR:COUNT-SUB 1 T=
    s" != of a native id column is native" T-LABEL
    s" SELECT ?o WHERE { ?s <urn:p> ?o FILTER(?o != <urn:a>) }"

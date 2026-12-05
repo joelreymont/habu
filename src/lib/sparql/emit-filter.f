@@ -36,11 +36,13 @@
 \ where the binding is unbound; an IRI with no key matches nothing. Any
 \ other `=`, `!=` or sameTerm of a native binding whose shape holds IRIs
 \ alone and an IRI, either way round, and IN or NOT IN of one and a list
-\ of IRIs compare its column with each IRI's `in`, coalesced to false, to
-\ true for `!=` and NOT IN: an IRI whose `in` is NULL equals no term the
-\ shape holds; a literal stays generic. A lowered comparison answers as
-\ the generic call does; an unbound operand and an ill-typed number,
-\ instant, time or date are NULL in both. A
+\ of IRIs compare its column with each IRI's `in`: plain for `=`, sameTerm
+\ and IN a condition's root reaches through `&&` and `||` alone, where NULL
+\ drops the row as false does and the planner's estimates see the compare,
+\ else coalesced to false, to true for `!=` and NOT IN: an IRI whose `in` is
+\ NULL equals no term the shape holds; a literal stays generic. Any other
+\ lowered comparison answers as the generic call does; an unbound operand
+\ and an ill-typed number, instant, time or date are NULL in both. A
 \ float or double literal d meets a number x as SPARQL promotes x to d's
 \ type: x is compared with the edges of the decimals that round to d, and
 \ an IN or NOT IN with one is the OR, or its negation, of each member's
