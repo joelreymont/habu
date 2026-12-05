@@ -672,28 +672,120 @@ private
    b NULL-PTR = if exit then
    b BINDING-SQL @ {: x:^ :} plan where x plan x REL-HASH +CLAUSE-READ ;
 
-\ Reads each column a lowered comparison or a native boolean test drops a
-\ NULL of: IN's left only, as `1 IN (1, NULL)` holds; a DAY compares a call.
-: +COMPARED ( ^plan n ^clause -- )
-   {: plan e:n where:^ :}
-   plan TREE {: state :}
-   plan e BOOLEAN-VAR NULL-PTR <> if
-      plan e where +OPERAND-READ exit
+\ The text of FORM-OF the expression, the work arena cut back after.
+: FORM-TEXT-OF ( ^plan n -- n )
+   {: plan e:n :}
+   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
+   plan e FORM-OF FORM-TEXT @ work mark ARENA:CUT ;
+
+\ Whether the call is written as LIKE or `~` on its first argument's column
+\ itself, a native variable of text: CONTAINS, STRSTARTS or STRENDS of a
+\ text literal, STRENDS of native text, or REGEX of literals, its pattern
+\ ASCII.
+: PATTERN-TEST? ( ^plan n -- bool )
+   {: plan call:n :} plan TREE {: state :}
+   state call NODE-K N-CALL <> if false exit then
+   state call s" CONTAINS STRSTARTS STRENDS REGEX" CALL-IN? 0= if
+      false exit
    then
-   state e NODE-K N-BINARY <> if exit then
+   state call NODE-A@ {: list:n :}
+   plan state list NODE-A@ NATIVE-VAR {: b:^ :}
+   b NULL-PTR = if false exit then
+   plan b BINDING-SHAPE @ STRINGS? 0= if false exit then
+   state list NODE-B@ {: rest:n :} state rest NODE-A@ {: p:n :}
+   state call s" REGEX" CALL-IS? 0= if
+      plan p FORM-TEXT-OF 0= if false exit then
+      state p NODE-K N-LITERAL = state call s" STRENDS" CALL-IS? or exit
+   then
+   plan p LITERAL-CLASS TEXTUAL <> if false exit then
+   state call CALL-COUNT 3 = if
+      plan state state rest NODE-B@ NODE-A@ LITERAL-CLASS TEXTUAL <> if
+         false exit
+      then
+   then
+   state p TEXT$ {: text:str :}
+   text STR:LEN 0 ?do
+      text STR:DATA i + c@ $7F > if false unloop exit then
+   loop true ;
+
+\ The operands whose column a lowered comparison, a native boolean test or
+\ a PATTERN-TEST? drops a NULL of, 0 for none: IN's left only, as
+\ `1 IN (1, NULL)` holds; a DAY compares a call.
+: COMPARED ( ^plan n -- n n )
+   {: plan e:n :}
+   plan TREE {: state :}
+   plan e BOOLEAN-VAR NULL-PTR <> if e 0 exit then
+   plan e PATTERN-TEST? if state state e NODE-A@ NODE-A@ 0 exit then
+   state e NODE-K N-BINARY <> if 0 0 exit then
    state e IN? if
       plan e IN-CLASS {: c:n :}
-      c 0= c DAY = or if exit then
-      plan state e NODE-A@ where +OPERAND-READ exit
+      c 0= c DAY = or if 0 0 exit then
+      state e NODE-A@ 0 exit
    then
-   state e s" = != < <= > >=" CALL-IN? 0= if exit then
+   state e s" = != < <= > >=" CALL-IN? 0= if 0 0 exit then
    plan e PAIR-CLASS {: c:n :}
-   c 0= c DAY = or if exit then
-   plan state e NODE-A@ where +OPERAND-READ
-   plan state e NODE-B@ where +OPERAND-READ ;
+   c 0= c DAY = or if 0 0 exit then
+   state e NODE-A@ state e NODE-B@ ;
+
+: +COMPARED ( ^plan n ^clause -- )
+   {: plan e:n where:^ :}
+   plan e COMPARED {: a:n b:n :}
+   a 0<> if plan a where +OPERAND-READ then
+   b 0<> if plan b where +OPERAND-READ then ;
+
+\ Whether operand o is native and its column the rel x, whose digest is h.
+: COLUMN-IS? ( ^plan n ^rel n -- bool )
+   {: plan o:n x:^ h:n :}
+   o 0= if false exit then
+   plan o NATIVE-VAR {: b:^ :}
+   b NULL-PTR = if false exit then
+   b BINDING-SQL @ {: y:^ :}
+   y x = if true exit then
+   plan y REL-HASH h <> if false exit then
+   plan PLAN-CURSORS @ y x REL= ;
+
+\ Whether test e reads the column x, whose digest is h: either conjunct of
+\ `&&` does, both arms of `||` do, or COMPARED's operand is it.
+: READS-COLUMN? ( ^plan n ^rel n -- bool )
+   {: plan e:n x:^ h:n :}
+   plan TREE {: state :}
+   state e s" &&" INFIX? if
+      plan state e NODE-A@ x h RECURSE if true exit then
+      plan state e NODE-B@ x h RECURSE exit
+   then
+   state e s" ||" INFIX? if
+      plan state e NODE-B@ x h RECURSE 0= if false exit then
+      plan state e NODE-A@ x h RECURSE exit
+   then
+   plan e COMPARED {: a:n b:n :}
+   plan a x h COLUMN-IS? if true exit then
+   plan b x h COLUMN-IS? ;
+
+\ Reads operand o's column where test e reads it.
+: +READ-WHERE ( ^plan n n ^clause -- )
+   {: plan e:n o:n where:^ :}
+   o 0= if exit then
+   plan o NATIVE-VAR {: b:^ :}
+   b NULL-PTR = if exit then
+   b BINDING-SQL @ {: x:^ :} plan x REL-HASH {: h:n :}
+   plan e x h READS-COLUMN? if plan where x h +CLAUSE-READ then ;
+
+\ Reads each column the `||` e reads. Its right arm reads each, so the
+\ columns tried are the operands COMPARED finds in t, from e down either
+\ conjunct of `&&` and the right arm of `||`.
+: +EITHER-READS ( ^plan n n ^clause -- )
+   {: plan e:n t:n where:^ :}
+   plan TREE {: state :}
+   state t s" &&" INFIX? if
+      plan e state t NODE-A@ where RECURSE
+      plan e state t NODE-B@ where RECURSE exit
+   then
+   state t s" ||" INFIX? if plan e state t NODE-B@ where RECURSE exit then
+   plan t COMPARED {: a:n b:n :}
+   plan e a where +READ-WHERE plan e b where +READ-WHERE ;
 
 \ Adds the native equalities the test's conjuncts imply and the reads of
-\ their native comparisons.
+\ their native comparisons and pattern tests, an `||`'s by +EITHER-READS.
 : +IMPLIED ( ^plan n ^clause -- )
    {: plan e:n where:^ :}
    plan TREE {: state :}
@@ -701,6 +793,7 @@ private
       plan state e NODE-A@ where RECURSE
       plan state e NODE-B@ where RECURSE exit
    then
+   state e s" ||" INFIX? if plan e e where +EITHER-READS exit then
    plan e where +COMPARED
    plan e where +BOUNDS
    state e s" =" INFIX? if plan e where +EQUAL-FIXED exit then

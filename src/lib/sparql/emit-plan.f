@@ -11,8 +11,9 @@
 \ unless an `=` of that WHERE or ON reads it (a meeting, an IN's `=`s, a
 \ constant, a key match, a pair match, an equality a FILTER implies) or a
 \ FILTER's conjunct there compares the column itself natively, not as an
-\ IN list's member, since PostgreSQL would count the column's null
-\ fraction twice; a FILTER's other text is not read.
+\ IN list's member, or tests it by LIKE or `~`, not its lower or upper,
+\ since PostgreSQL would count the column's null fraction twice. An `||`
+\ reads a column both its arms read; a FILTER's other text is not read.
 
 require src/lib/sparql/store.f
 require src/lib/json/write.f

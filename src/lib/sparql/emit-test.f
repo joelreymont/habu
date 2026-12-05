@@ -2918,6 +2918,43 @@ HEAVY-SLICE-READ
    ROW-STORE al PAIR-SQL s" EXISTS (" TEXT-AFTER
    s"  LEFT JOIN " STR:COUNT-SUB 1 T= ;
 
+\ ROW-STORE with label a text column.
+: TEXT-ROW-STORE ( ^ALLOC:allocator -- str ) {: al:^ :}
+   al 0 [type] u8 VEC:NEW {: a:^ :}
+   al 0 [type] u8 VEC:NEW {: b:^ :}
+   ROW-STORE s\" {\"col\": \"label\", \"shape\": \"id\""
+   s\" {\"col\": \"label\", \"shape\": \"str\""
+   a PAIR-REPLACE
+   a VEC:BYTES s\" \"holds\": \"uri\"}}"
+   s\" \"holds\": \"uri\"}, \"str\": {\"in\": \"t.txt\", \"out\": \"t.txt_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#string\"], \"type\": \"text\"}}"
+   b PAIR-REPLACE b VEC:BYTES ;
+
+\ Which FILTERs that test the present label by a pattern read it.
+: TEST-ROW-PATTERN ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   s" a LIKE of the column reads it" T-LABEL
+   s\" SELECT ?s WHERE { ?s <urn:label> ?l FILTER(CONTAINS(?l, \"4x4\")) }"
+   al TEXT-ROW-STORE al PAIR-SQL {: a:str :}
+   a s"  LIKE " STR:COUNT-SUB 1 T=  a s" labelled" STR:COUNT-SUB 0 T=
+   s" an OR whose arms each test the column by a pattern reads it" T-LABEL
+   s\" SELECT ?s WHERE { ?s <urn:label> ?l FILTER((CONTAINS(?l, \"a\") && ?s != <urn:x>) || (REGEX(?l, \"^b\") && ?s != <urn:y>)) }"
+   al TEXT-ROW-STORE al PAIR-SQL {: b:str :}
+   b s"  ~ " STR:COUNT-SUB 1 T=  b s" labelled" STR:COUNT-SUB 0 T=
+   s" an OR with an arm that does not read the column tests it" T-LABEL
+   s\" SELECT ?s WHERE { ?s <urn:label> ?l FILTER(CONTAINS(?l, \"a\") || ?s = <urn:x>) }"
+   al TEXT-ROW-STORE al PAIR-SQL {: c:str :}
+   c s"  LIKE " STR:COUNT-SUB 1 T=  c s" labelled" STR:COUNT-SUB 1 T=
+   s" a LIKE of the column's LCASE tests it" T-LABEL
+   s\" SELECT ?s WHERE { ?s <urn:label> ?l FILTER(CONTAINS(LCASE(?l), \"a\")) }"
+   al TEXT-ROW-STORE al PAIR-SQL {: d:str :}
+   d s" (lower(" STR:COUNT-SUB 1 T=  d s" labelled" STR:COUNT-SUB 1 T=
+   s" an OPTIONAL's pattern test of an outer column keeps the outer test"
+   T-LABEL
+   s\" SELECT ?s WHERE { ?s <urn:label> ?l OPTIONAL { ?s <urn:label> ?m FILTER(CONTAINS(?l, \"a\")) } }"
+   al TEXT-ROW-STORE al PAIR-SQL {: g:str :}
+   g s"  LIKE " STR:COUNT-SUB 1 T=
+   g s"  WHERE " TEXT-AFTER s" labelled" STR:COUNT-SUB 1 T= ;
+
 \ Sources of t.f: urn:a to its column label, urn:b to the label of t.ol's
 \ row whose id is oid, and a predicate the label of t.pl's row by pid.
 : LABEL-STORE ( -- str )
@@ -4463,6 +4500,7 @@ HEAVY-SLICE-READ
    [: TEST-UNION-ARMS ;] ARENA:WITH
    [: TEST-LOOKUP-OPTIONAL ;] ARENA:WITH [: TEST-LOOKUP-JOIN ;] ARENA:WITH
    [: TEST-ROW-OPTIONAL ;] ARENA:WITH
+   [: TEST-ROW-PATTERN ;] ARENA:WITH
    [: TEST-LOOKUP-PRESENT ;] ARENA:WITH [: TEST-LOOKUP-WALK ;] ARENA:WITH
    [: TEST-KEPT ;] ARENA:WITH
    [: TEST-PART-VALUES ;] ARENA:WITH [: TEST-EXISTS-SLOTS ;] ARENA:WITH
