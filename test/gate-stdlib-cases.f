@@ -544,6 +544,11 @@ SUITE pg
    test/db/pg-kill-test.f
 ;SUITE
 
+\ PG:CONNINFO-EACH, which parses through libpq and connects to nothing.
+SUITE pg-conninfo
+   src/lib/pg-conninfo-test.f
+;SUITE
+
 \ Package SQLITE through libsqlite3, on database files in its own temporary
 \ directory.
 SUITE sqlite

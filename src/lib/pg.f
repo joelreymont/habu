@@ -178,6 +178,9 @@ $44 constant PG-DIAG-MESSAGE-DETAIL       \ 'D'
 $6E constant PG-DIAG-CONSTRAINT-NAME      \ 'n'
 0 constant NOTIFY-RELNAME                 \ PGnotify.relname's cell, libpq-fe.h
 2 constant NOTIFY-EXTRA                   \ PGnotify.extra's cell, libpq-fe.h: past the C int be_pid, padded to a cell
+0 constant OPTION-KEYWORD                 \ PQconninfoOption.keyword's cell, libpq-fe.h
+3 constant OPTION-VAL                     \ PQconninfoOption.val's cell, libpq-fe.h
+7 constant OPTION-CELLS                   \ a PQconninfoOption: six pointers and a C int, padded to a cell
 0 constant TEXT-RESULT                    \ PQexecParams resultFormat
 1 constant BINARY-FORMAT                  \ resultFormat and PQfformat: binary
 
@@ -1997,10 +2000,19 @@ CALLBACK: NOTICE ( ^u8 ^u8 -- ) ;CALLBACK
    RESULT>N dup RESULT-SLOT swap N>RESULT swap ;
 
 
+\ libpq's parse message can quote the conninfo's values, a password
+\ among them, so a null message pointer asks it to build none.
+: PARSE-CONNINFO ( ^u8 -- ^u8 )
+   NULL-ARG LIB-CONNINFO-PARSE {: opts :}
+   opts NULL-ADDR? if E-CONNECT throw then
+   opts ;
+
+
 \ The new arena starts at offset zero, so the staging helper can preserve its
 \ catch input row.
 : STAGE-CONNINFO ( str n -- str n ) {: s:str slot:n :}
    s slot ARENA-CSTR drop
+   slot ARENA-BASE PARSE-CONNINFO LIB-CONNINFO-FREE
    s slot ;
 
 
@@ -2068,7 +2080,44 @@ CALLBACK: NOTICE ( ^u8 ^u8 -- ) ;CALLBACK
    code 0<> if slot RETIRE-CONN-SLOT code throw then ;
 
 
+: OPTION-FIELD ( ^u8 n n -- ^u8 ) {: opts idx:n cell:n :}
+   opts idx OPTION-CELLS * cell + ptr-field @ ;
+
+
+\ libpq ends the option array with a null keyword.
+: OPTION-COUNT ( ^u8 -- n ) {: opts :}
+   0 begin
+      opts over OPTION-KEYWORD OPTION-FIELD NULL-ADDR? 0=
+   while 1+ repeat ;
+
+
+\ An option libpq gave no value is skipped.
+: OPTION-PAIR ( R ^u8 n [ R str str -- R ] -- R )
+   {: opts idx:n act :}
+   opts idx OPTION-VAL OPTION-FIELD {: val :}
+   val NULL-ADDR? if exit then
+   opts idx OPTION-KEYWORD OPTION-FIELD CSTR$
+   val CSTR$ act execute ;
+
+
+: EACH-OPTION ( R ^u8 [ R str str -- R ] -- R ) {: opts act :}
+   opts OPTION-COUNT 0 ?do opts i act OPTION-PAIR loop ;
+
+
+: PARSE-EACH ( R ^u8 [ R str str -- R ] -- R ) {: cs act :}
+   cs PARSE-CONNINFO {: opts :}
+   [: opts act EACH-OPTION ;] [: opts LIB-CONNINFO-FREE ;] finally ;
+
+
 public
+
+\ act gets each keyword libpq's parse of s gives a value, in libpq's
+\ order, with the value libpq keeps; both live only during the call.
+\ A conninfo libpq cannot parse throws E-CONNECT and keeps no text.
+: CONNINFO-EACH ( R str [ R str str -- R ] -- R ) {: s:str act :}
+   s s STR:LEN FFI:CSTR-ROOM MEM:BYTES-ALLOC-LEN
+   [: MEM:ALLOCATION>SPAN FFI:CSTR act PARSE-EACH ;] MEM:WITH-BYTES ;
+
 
 \ CONFIGURE bounds nothing: the registry grows as connections and results open.
 : CONFIGURE ( n n -- ) 2drop ;
@@ -2077,10 +2126,9 @@ public
 \ libpq rejects at once is rejected at the first POLL or AWAIT. A rejection's
 \ text, like a result's report, has no final newline; it is PG:REJECTED$'s, so
 \ it stays readable until the same task's next operation or failure.
-\ A conninfo libpq cannot parse throws E-CONNECT and keeps no text, because
-\ libpq's parse message can quote the conninfo's values, a password among them.
-\ The password never goes through that parse. An empty one is ignored, leaving
-\ the conninfo's or libpq's default; any other overrides both.
+\ A conninfo libpq cannot parse throws E-CONNECT and keeps no text.
+\ The password never goes through that parse. An empty one is ignored,
+\ leaving the conninfo's or libpq's default; any other overrides both.
 \ Over TCP a dead link is found within about 30 s on Linux, an idle one within
 \ about a minute elsewhere; liveness settings the conninfo itself states win.
 : CONNECT-START ( str str -- connection )
@@ -2090,9 +2138,6 @@ public
    CLAIM-CONN-SLOT {: slot:n :}
    slot OPEN-CONN-SLOT
    s slot [: STAGE-CONNINFO ;] STAGE
-   slot ARENA-BASE NULL-ARG LIB-CONNINFO-PARSE {: opts :}
-   opts NULL-ADDR? if slot RETIRE-CONN-SLOT E-CONNECT throw then
-   opts LIB-CONNINFO-FREE
    ps slot [: STAGE-LOGIN ;] STAGE
    slot LOGIN-ARRAYS 1 LIB-CONNECT-START-PARAMS {: pg :}
    slot ARENA-RELEASE
