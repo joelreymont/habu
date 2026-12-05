@@ -991,15 +991,23 @@ INSTALL-NARROW
    loop false ;
 
 \ Drops each type triple another triple of the group carries, the others
-\ kept in order.
+\ kept in order. Every type triple is decided before any item moves, as
+\ CARRIED? reads each item under its own flag.
 : DROP-CARRIED ( ^plan ^VEC:vector<item> -- )
    {: plan items:^ :}
    plan items TYPE-FLAGS {: flags:^ :}
-   [type] item width>n {: w:n :}
-   0 items VEC:COUNT 0 ?do
-      items i VEC:AT {: it:^ :}
+   items VEC:COUNT {: n:n :}
+   plan WORK-AL n [type] u8 VEC:NEW {: drops:^ :}
+   n 0 ?do
       flags i VEC:AT c@ 0<> if plan items flags i CARRIED? else false then
-      0= if it BYTE-VIEW over items swap VEC:AT BYTE-VIEW w BYTE-COPY 1+ then
+      bool>n drops i VEC:AT c!
+   loop
+   [type] item width>n {: w:n :}
+   0 n 0 ?do
+      drops i VEC:AT c@ 0= if
+         items i VEC:AT BYTE-VIEW over items swap VEC:AT BYTE-VIEW w BYTE-COPY
+         1+
+      then
    loop items swap VEC:RESIZE ;
 
 \ Narrows the items as one group with the given items, which may be

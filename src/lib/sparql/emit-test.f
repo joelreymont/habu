@@ -4464,7 +4464,10 @@ HEAVY-SLICE-READ
    KIND-O-KEYS 2 1 0 0 al KIND-READS
    s" a type carried past a MINUS reads the type source" T-LABEL
    s" SELECT * WHERE { ?x a <urn:k> . MINUS { ?x <urn:o> ?z } ?x <urn:p> ?y }"
-   KIND-O-KEYS 2 1 0 0 al KIND-READS ;
+   KIND-O-KEYS 2 1 0 0 al KIND-READS
+   s" a type carried after an earlier carried type is its key match" T-LABEL
+   s" SELECT * WHERE { ?a a <urn:k> . ?x <urn:p> ?z . ?a <urn:p> ?z . ?x a <urn:k> }"
+   KIND-KEYS 2 0 2 0 al KIND-READS ;
 
 \ Appends an rdf:type source on `rows` rows, keyed by kinds, to out.
 : +TYPE-SOURCE ( str ^VEC:vector<u8> -- ) {: rows:str out:^ :}
