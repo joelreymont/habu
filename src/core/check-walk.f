@@ -648,7 +648,10 @@ EXPORT CHECKER-PREFLIGHT:BODY-TOK?
    SGBAD-CLEAR
    PENDING-SIG {: din:n dout:n rin:n rout:n :}
    DVERD @ VERDICT-DEFERRED = {: left:bool :}
-   \ MOVED kinds need a body left at a token: a rejected walk proves no move.
+   \ Kinds from the rows alone. A left body's variables may be MOVED: a moved
+   \ variable takes only one-cell values, a caller binding one to anything but
+   \ a plain scalar is left to the run, and the load checks the body in full or
+   \ rejects it. A rejected walk proves no move, so its variables are STORED.
    din dout rin rout SGHASR @ left STORED-DERIVE-ROWS
    SGA @ SGU @ >str  at
    din dout rin rout external  left IF NS-LEFT ELSE 0 THEN  USIG-ADD-ROWS drop
