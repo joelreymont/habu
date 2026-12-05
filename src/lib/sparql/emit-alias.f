@@ -1,7 +1,9 @@
 \ An expression under a name, BIND's or SELECT's: its identity, its SQL,
 \ its aggregate and the CTE that evaluates it.
 \
-\ A BIND's variable is its expression, written at each read; one
+\ A BIND's variable is its expression, written at each read however many
+\ there are: computing it once in a lateral join measured 0.4% faster on
+\ Zen's corpus, 1% on its statement with the most copies. One
 \ that calls RAND, UUID, STRUUID or
 \ a value-building function outside an aggregate, or that PostgreSQL
 \ would plan as more than MOST-COPIED bytes, is a column of a derived
