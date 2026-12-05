@@ -57,7 +57,10 @@
 \ Where a fact source states `carries` on its subject and object, or beside
 \ its object's `cols`, a type triple with a constant object on either reads
 \ no type source: the fact row matches the type's keys; one with a variable
-\ object reads it.
+\ object reads it. A subject read at a unique column of a `rows` F reads F
+\ untested where a triple of its own group carries its type, that triple's
+\ row read untested too, and the type sources' c, d and `implies` list the
+\ read's c and d; otherwise it tests them.
 \ Inside a NOT EXISTS, two columns of different FROM items that read a
 \ variable bound outside it, with no OPTIONAL, MINUS or BIND between them,
 \ are equated with each other.
@@ -4463,6 +4466,86 @@ HEAVY-SLICE-READ
    s" SELECT * WHERE { ?x a <urn:k> . MINUS { ?x <urn:o> ?z } ?x <urn:p> ?y }"
    KIND-O-KEYS 2 1 0 0 al KIND-READS ;
 
+\ Appends an rdf:type source on `rows` rows, keyed by kinds, to out.
+: +TYPE-SOURCE ( str ^VEC:vector<u8> -- ) {: rows:str out:^ :}
+   s\" {\"rows\": " out VEC:APPEND  rows out VEC:APPEND
+   s\" , \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true, \"notnull\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}}, \"o\": {\"col\": \"kind\", \"shape\": \"id\", \"key\": {\"col\": \"kind\", \"set\": \"kinds\"}}}, " out VEC:APPEND ;
+
+\ Type sources on `rows` rows and on more unless empty, urn:label and
+\ urn:parent on t.n's node_ok and scope, and t.facts; parent's o and
+\ t.facts' s carry the type.
+: IMPLIES-STORE ( str str ^ALLOC:allocator -- str )
+   {: rows:str more:str al:^ :}
+   al 0 [type] u8 VEC:NEW {: out:^ :}
+   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}}, \"keys\": {\"kinds\": \"bigint[]\", \"preds\": \"bigint[]\"}, \"sources\": ["
+   out VEC:APPEND  rows out +TYPE-SOURCE
+   more STR:LEN 0<> if more out +TYPE-SOURCE then
+   s\" {\"rows\": {\"from\": \"t.n\", \"where\": \"node_ok\", \"scope\": \"scope\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true, \"notnull\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:label\"}}, \"o\": {\"col\": \"label\", \"shape\": \"id\", \"notnull\": true}}, {\"rows\": {\"from\": \"t.n\", \"where\": \"node_ok\", \"scope\": \"scope\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true, \"notnull\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:parent\"}}, \"o\": {\"col\": \"parent\", \"shape\": \"id\", \"carries\": {\"p\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}, \"key\": {\"col\": \"parent_kind\", \"set\": \"kinds\"}}}}, {\"from\": \"t.facts\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"notnull\": true, \"carries\": {\"p\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}, \"key\": {\"col\": \"s_kind\", \"set\": \"kinds\"}}}, \"p\": {\"col\": \"p\", \"shape\": \"id\", \"key\": {\"col\": \"p\", \"set\": \"preds\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}]}"
+   out VEC:APPEND out VEC:BYTES ;
+
+\ The query's statement on IMPLIES-STORE of rows and more.
+: CARRIER-SQL ( str str str ^ALLOC:allocator -- str )
+   {: q:str rows:str more:str al:^ :}
+   q rows more al IMPLIES-STORE KIND-KEYS al PAIR-KEYED-SQL ;
+
+\ A label read of a subject whose type t.facts carries.
+: LABEL-QUERY ( -- str )
+   s" SELECT ?s ?o ?l WHERE { ?s a <urn:k> . ?s <urn:p> ?o . ?s <urn:label> ?l }" ;
+
+\ LABEL-QUERY's statement on IMPLIES-STORE of rows.
+: IMPLIES-SQL ( str ^ALLOC:allocator -- str ) {: rows:str al:^ :}
+   LABEL-QUERY rows s" " al CARRIER-SQL ;
+
+\ A type source on t.n whose `implies` lists node_ok and scope.
+: COVERING-ROWS ( -- str )
+   s\" {\"from\": \"t.n\", \"where\": \"type_ok\", \"implies\": [\"node_ok\", \"scope\"]}" ;
+
+\ The statement reads t.n n times, each where node_ok and scope hold.
+: ROW-TESTED ( str n -- ) {: sql:str n:n :}
+   sql s" FROM t.n AS u" STR:COUNT-SUB n T=
+   sql s" FROM t.n AS u WHERE u.node_ok AND u.scope" STR:COUNT-SUB n T= ;
+
+: TEST-TYPE-IMPLIES ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   s" a carried type whose source implies c and d reads F untested" T-LABEL
+   COVERING-ROWS al IMPLIES-SQL {: a:str :}
+   a s" node_ok" STR:COUNT-SUB 0 T=  a s" type_ok" STR:COUNT-SUB 0 T=
+   a s" FROM t.n AS " STR:COUNT-SUB 1 T=
+   a s" .s_kind = (E'{10}'::bigint[])[1]" STR:COUNT-SUB 1 T=
+   s" a carried type whose source implies nothing tests c and d" T-LABEL
+   s\" {\"from\": \"t.n\", \"where\": \"type_ok\"}" al IMPLIES-SQL {: b:str :}
+   b s" u.node_ok AND u.scope" STR:COUNT-SUB 1 T=  b s" type_ok" STR:COUNT-SUB 0 T=
+   s" a carried type of another F tests c and d" T-LABEL
+   s\" {\"from\": \"t.m\", \"where\": \"type_ok\", \"implies\": [\"node_ok\", \"scope\"]}"
+   al IMPLIES-SQL {: c:str :}
+   c s" u.node_ok AND u.scope" STR:COUNT-SUB 1 T=  c s" type_ok" STR:COUNT-SUB 0 T=
+   s" a carried type whose source implies c but not d tests c and d" T-LABEL
+   s\" {\"from\": \"t.n\", \"where\": \"type_ok\", \"implies\": [\"node_ok\"]}"
+   al IMPLIES-SQL 1 ROW-TESTED
+   s" a carried type of two sources, one not implying c and d, tests them"
+   T-LABEL
+   LABEL-QUERY COVERING-ROWS s\" {\"from\": \"t.n\", \"where\": \"type2_ok\"}"
+   al CARRIER-SQL 1 ROW-TESTED ;
+
+\ The query's statement on IMPLIES-STORE of COVERING-ROWS alone.
+: COVERED-SQL ( str ^ALLOC:allocator -- str ) {: q:str al:^ :}
+   q COVERING-ROWS s" " al CARRIER-SQL ;
+
+: TEST-CARRIER-READ ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   s" subjects of a typed chain each read F untested" T-LABEL
+   s" SELECT ?x ?y WHERE { ?x a <urn:k> . ?y a <urn:k> . ?x <urn:parent> ?y . ?y <urn:parent> ?x }"
+   al COVERED-SQL {: a:str :}
+   a s" FROM t.n AS " STR:COUNT-SUB 2 T=
+   a s" node_ok" STR:COUNT-SUB 0 T=  a s" scope" STR:COUNT-SUB 0 T=
+   s" a read outside an OPTIONAL whose type is carried inside tests c and d"
+   T-LABEL
+   s" SELECT * WHERE { ?x <urn:label> ?l OPTIONAL { ?x a <urn:k> . ?y <urn:parent> ?x } }"
+   al COVERED-SQL 2 ROW-TESTED
+   s" a read in a sliced subquery of a type carried outside tests c and d" T-LABEL
+   s" SELECT * WHERE { ?s a <urn:k> . ?s <urn:p> ?o { SELECT ?s ?l WHERE { ?s <urn:label> ?l } LIMIT 1 } }"
+   al COVERED-SQL 1 ROW-TESTED ;
+
 : TEST-EMIT ( -- )
    [: TEST-HEAVY ;] ARENA:WITH [: TEST-PAIR ;] ARENA:WITH
    [: TEST-READ-ONCE ;] ARENA:WITH [: TEST-ONE-GRAPH ;] ARENA:WITH
@@ -4498,7 +4581,8 @@ HEAVY-SLICE-READ
    [: TEST-DIGEST ;] ARENA:WITH [: TEST-UNION-DIGEST ;] ARENA:WITH
    [: TEST-BOUND-DIGEST ;] ARENA:WITH [: TEST-DIGEST-HEAVY ;] ARENA:WITH
    [: TEST-PRESENT ;] ARENA:WITH
-   [: TEST-TYPE-CARRIES ;] ARENA:WITH
+   [: TEST-TYPE-CARRIES ;] ARENA:WITH [: TEST-TYPE-IMPLIES ;] ARENA:WITH
+   [: TEST-CARRIER-READ ;] ARENA:WITH
    [: TEST-ORDERED-BOUND ;] ARENA:WITH
    [: TEST-AFTER-SLICE ;] ARENA:WITH [: TEST-SLICED-SUBQUERY ;] ARENA:WITH
    [: TEST-UNION-ARMS ;] ARENA:WITH

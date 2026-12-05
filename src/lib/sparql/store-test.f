@@ -472,10 +472,31 @@ package SPARQL
    s\" 1:114: expected a SQL column name, found `\"\"`; name the scope column of `rows` in `scope`, or remove `scope`"
    arena ST-SOURCE-REJECTS ;
 
+: TEST-IMPLIES ( ^ARENA:arena -- ) {: arena :}
+   s" a rows source's implies lists its columns" T-LABEL
+   s\" {\"from\": \"f\", \"where\": \"c\", \"implies\": [\"a\", \"b\"]}"
+   arena ST-ROWS-ORIGIN ORIGIN-IMPLIES @ {: names:^ :}
+   names VEC:COUNT 2 T=
+   names 0 VEC:AT @ s" a" T$=  names 1 VEC:AT @ s" b" T$=
+   s\" {\"from\": \"f\", \"where\": \"c\"}"
+   arena ST-ROWS-ORIGIN ORIGIN-IMPLIES @ VEC:COUNT 0 T=
+   s" a rows implies is an array" T-LABEL
+   s\" {\"rows\": {\"from\": \"t\", \"where\": \"c\", \"implies\": \"a\"}}"
+   s\" 1:116: expected an array of SQL column names, found `\"a\"`; list in an array the boolean columns of `rows` that its `where` and `scope` make true"
+   arena ST-SOURCE-REJECTS
+   s" a rows implies lists strings" T-LABEL
+   s\" {\"rows\": {\"from\": \"t\", \"where\": \"c\", \"implies\": [1]}}"
+   s" 1:117: expected a string, found `1`; write the value as a JSON string"
+   arena ST-SOURCE-REJECTS
+   s" a rows implies lists no empty string" T-LABEL
+   s\" {\"rows\": {\"from\": \"t\", \"where\": \"c\", \"implies\": [\"a\", \"\"]}}"
+   s\" 1:122: expected a SQL column name, found `\"\"`; name a boolean column of `rows` that its `where` and `scope` make true"
+   arena ST-SOURCE-REJECTS ;
+
 : TEST-ROWS-REJECTS ( ^ARENA:arena -- ) {: arena :}
    s" a source's rows is an object" T-LABEL
    s\" {\"rows\": 1}"
-   s\" 1:77: expected an object {\"from\": F, \"where\": c, \"scope\": d}, found `1`; write `rows` as a JSON object"
+   s\" 1:77: expected an object {\"from\": F, \"where\": c, \"scope\": d, \"implies\": [c1, ...]}, found `1`; write `rows` as a JSON object"
    arena ST-SOURCE-REJECTS
    s" a rows member is a string that is not empty" T-LABEL
    s\" {\"rows\": {\"from\": \"\", \"where\": \"ok\"}}"
@@ -843,6 +864,7 @@ package SPARQL
    [: TEST-READ-LOOKUP ;] ARENA:WITH
    [: TEST-LOOKUP-APART ;] ARENA:WITH
    [: TEST-SCOPE ;] ARENA:WITH
+   [: TEST-IMPLIES ;] ARENA:WITH
    [: TEST-ROWS-REJECTS ;] ARENA:WITH
    [: TEST-EMPTY-NAME ;] ARENA:WITH
    [: TEST-TERM-REJECTS ;] ARENA:WITH

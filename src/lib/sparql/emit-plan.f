@@ -439,11 +439,13 @@ STRUCTURE node-test DERIVE addr
 ;STRUCTURE
 
 \ A type triple's constant object, matched by the `carries` key of the
-\ slot at part of the triple whose row holds it.
+\ slot at part of the triple whose row holds it; types holds the records
+\ of the type triple's live choices.
 STRUCTURE type-match DERIVE addr
    FIELD triple n
    FIELD part n
    FIELD node n
+   FIELD types ^VEC:vector<n>
 ;STRUCTURE
 
 \ A column of a rows read, its place its position in the chain from 1, and the

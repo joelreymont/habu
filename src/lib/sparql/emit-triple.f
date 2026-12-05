@@ -27,6 +27,11 @@
 \ `scope` binds at its subject column in the relation, before it or in a
 \ later driver of its run that holds such a key, so the relation tests one
 \ scope per subject; a constant subject slot is no subject column.
+\ A subject's row of a source with `rows` reads F with no row test when it
+\ reads its subject, a variable, at a `unique` column, where narrowing moved
+\ a type triple of that subject into the row of a triple of the same group,
+\ and each source the type triple reads has that F, that subject column and
+\ a c, d and `implies` listing the row's c and d: that row is the type's.
 \ Any other triple that reads the row reads `from`.
 \
 \ A slot with a `lookup` is read through one LEFT JOIN per row and key,
@@ -580,20 +585,29 @@ STRUCTURE reader DERIVE addr
    r item JOIN-FROM {: from:^ :}
    from item +TEXT from s"  AS " +TEXT from alias +TEXT ;
 
-\ +FROM of the source's `from`, scoped, else `unscoped`; under a rows read's
-\ alias, F through the read's list, the item staying r's table.
-: +READ-FROM ( ^plan ^relation ^source bool str -- )
-   {: plan r:^ src:^ scoped:bool alias:str :}
+\ Which of a `rows` source's c and d a row's FROM item tests: both, c alone
+\ or neither.
+ENUM row-test scoped unscoped untested ;ENUM
+
+\ +FROM of the source's `from` where scoped, `unscoped` where unscoped, its
+\ `rows` F where untested; under a rows read's alias, F through the read's
+\ list, tested as the item is, the item staying r's table.
+: +READ-FROM ( ^plan ^relation ^source row-test str -- )
+   {: plan r:^ src:^ t:row-test alias:str :}
    src SOURCE-ORIGIN @ {: o:^ :}
-   scoped if o ORIGIN-FROM @ else o ORIGIN-UNSCOPED @ then {: item:str :}
+   t MATCH row-test
+      scoped OF o ORIGIN-FROM @ true true ENDOF
+      unscoped OF o ORIGIN-UNSCOPED @ true false ENDOF
+      untested OF o ORIGIN-ROWS @ false false ENDOF
+   ;MATCH {: item:str c-test:bool d-test:bool :}
    plan alias ROWS-READ-OF {: rd:^ :}
    rd NULL-PTR = if r item alias +FROM exit then
    r item JOIN-FROM {: from:^ :}
    from s" (SELECT " +SQL from rd ROWS-READ-LIST @ END-OPEN
-   from s" FROM " +SQL from o ORIGIN-ROWS @ +TEXT
-   from s"  AS u WHERE u." +SQL from o ORIGIN-WHERE @ +TEXT
+   from s" FROM " +SQL from o ORIGIN-ROWS @ +TEXT from s"  AS u" +SQL
+   c-test if from s"  WHERE u." +SQL from o ORIGIN-WHERE @ +TEXT then
    o ORIGIN-SCOPE @ {: d:str :}
-   scoped d STR:LEN 0<> and if from s"  AND u." +SQL from d +TEXT then
+   d-test d STR:LEN 0<> and if from s"  AND u." +SQL from d +TEXT then
    from s" ) AS " +SQL from alias +TEXT ;
 
 \ Whether the reader's records read part k from one slot.
@@ -765,29 +779,32 @@ STRUCTURE reader DERIVE addr
       ORIGIN-UNSCOPED @ wide STR:= if rd kept VEC:PUSH ! then
    loop kept ;
 
-\ Writes into r the FROM item a row's readers read through: F's rows where c
-\ is true where the source has `scope` and any SCOPE-READERS finds is
+\ Writes into r the FROM item a row's readers read through: F's rows untested
+\ where carried is true, its subject one a carried type triple's; F's rows
+\ where c is true where the source has `scope` and any SCOPE-READERS finds is
 \ PINS-KEY?, KEYED-IN-SLOT or PINS-SUBJECT?, or held is true, its subject one
 \ a read of a source with `scope` binds in r; else `from`.
-: +TRIPLE-FROM ( ^plan ^VEC:vector<^reader> str ^joins ^relation bool -- )
-   {: plan rs:^ alias:str j:^ r:^ held:bool :}
+: +TRIPLE-FROM
+   ( ^plan ^VEC:vector<^reader> str ^joins ^relation bool bool -- )
+   {: plan rs:^ alias:str j:^ r:^ held:bool carried:bool :}
    r RELATION-WHERE @ {: where:^ :}
    plan rs 0 VEC:AT @ READER-RECS @ 0 VEC:AT @ SOURCE@ {: src:^ :}
+   carried if plan r src ROW-TEST-UNTESTED alias +READ-FROM exit then
    src SOURCE-ORIGIN @ ORIGIN-UNSCOPED @ {: wide:str :}
-   wide STR:LEN 0= if plan r src true alias +READ-FROM exit then
+   wide STR:LEN 0= if plan r src ROW-TEST-SCOPED alias +READ-FROM exit then
    plan rs wide SCOPE-READERS {: ss:^ :}
    plan ss [: PINS-KEY? ;] FIRST-READER NULL-PTR <> if
-      plan r src false alias +READ-FROM exit
+      plan r src ROW-TEST-UNSCOPED alias +READ-FROM exit
    then
    plan ss [: KEYED-IN-SLOT drop -1 > ;] FIRST-READER {: kr:^ :}
    kr NULL-PTR <> if
-      plan r src false alias +READ-FROM
+      plan r src ROW-TEST-UNSCOPED alias +READ-FROM
       plan kr alias j where +SLOT-IN exit
    then
-   held if plan r src false alias +READ-FROM exit then
+   held if plan r src ROW-TEST-UNSCOPED alias +READ-FROM exit then
    plan ss [: PINS-SUBJECT? ;] FIRST-READER {: sr:^ :}
-   sr NULL-PTR = if plan r src true alias +READ-FROM exit then
-   plan r src false alias +READ-FROM
+   sr NULL-PTR = if plan r src ROW-TEST-SCOPED alias +READ-FROM exit then
+   plan r src ROW-TEST-UNSCOPED alias +READ-FROM
    plan sr READER-TRIPLE @ src where +SUBJECT-EXISTS ;
 
 \ Whether two nodes are one variable, or constants that are one term.
@@ -998,6 +1015,71 @@ STRUCTURE reader DERIVE addr
       plan items i VEC:AT node KEYED-SUBJECT? if true unloop exit then
    loop false ;
 
+\ Whether the origin's `rows` c, d or `implies` lists the column.
+: IMPLIED? ( ^origin str -- bool )
+   {: o:^ col:str :}
+   o ORIGIN-WHERE @ col STR:=  o ORIGIN-SCOPE @ col STR:=  or if true exit then
+   o ORIGIN-IMPLIES @ {: list:^ :}
+   list VEC:COUNT 0 ?do
+      list i VEC:AT @ col STR:= if true unloop exit then
+   loop false ;
+
+\ Whether record k reads a source of `rows` F at subject column col whose c,
+\ d and `implies` list c and d, d empty for none.
+: COVERS? ( ^plan n str str str str -- bool )
+   {: plan k:n f:str col:str c:str d:str :}
+   plan k SOURCE@ {: src:^ :}
+   src SOURCE-ORIGIN @ {: o:^ :}
+   o ORIGIN-ROWS @ f STR:= 0= if false exit then
+   src SOURCE-S @ @ SLOT-COL col STR:= 0= if false exit then
+   o c IMPLIED? 0= if false exit then
+   d STR:LEN 0= if true exit then
+   o d IMPLIED? ;
+
+\ Whether items holds a triple item of node t.
+: TRIPLE-IN? ( ^VEC:vector<item> n -- bool )
+   {: items:^ t:n :}
+   items VEC:COUNT 0 ?do
+      items i VEC:AT {: it:^ :}
+      it ITEM-KIND @ KIND-TRIPLE KIND-EQ  it ITEM-NODE @ t =  and if
+         true unloop exit
+      then
+   loop false ;
+
+\ Whether type match e's triple is an item of items whose part holds node
+\ and every record of e's type triple COVERS? F, col, c and d.
+: CARRIES-SUBJECT? ( ^plan ^VEC:vector<item> ^type-match n str str str str
+      -- bool )
+   {: plan items:^ e:^ node:n f:str col:str c:str d:str :}
+   e TYPE-MATCH-TRIPLE @ {: t:n :}
+   items t TRIPLE-IN? 0= if false exit then
+   plan plan TREE t e TYPE-MATCH-PART @ PART node SAME-NODE? 0= if
+      false exit
+   then
+   e TYPE-MATCH-TYPES @ {: types:^ :}
+   types VEC:COUNT 0 ?do
+      plan types i VEC:AT @ f col c d COVERS? 0= if false unloop exit then
+   loop true ;
+
+\ Whether rd reads its subject, a variable, at a `unique` subject column of a
+\ source with `rows` and a type match CARRIES-SUBJECT? holds of it.
+: CARRIED-SUBJECT? ( ^plan ^VEC:vector<item> ^reader -- bool )
+   {: plan items:^ rd:^ :}
+   plan PLAN-TYPE-MATCHES @ {: list:^ :}
+   list NULL-PTR = if false exit then
+   plan rd UNIQUE-SUBJECT? 0= if false exit then
+   plan TREE rd READER-TRIPLE @ 0 PART {: node:n :}
+   plan TREE node VARIABLE? 0= if false exit then
+   plan rd READER-RECS @ 0 VEC:AT @ SOURCE@ {: src:^ :}
+   src SOURCE-ORIGIN @ {: o:^ :}
+   o ORIGIN-ROWS @ {: f:str :}
+   f STR:LEN 0= if false exit then
+   src SOURCE-S @ @ SLOT-COL {: col:str :}
+   list VEC:COUNT 0 ?do
+      plan items list i VEC:AT node f col o ORIGIN-WHERE @ o ORIGIN-SCOPE @
+      CARRIES-SUBJECT? if true unloop exit then
+   loop false ;
+
 \ r's subjects, made at the first.
 : SUBJECTS ( ^plan ^relation -- ^VEC:vector<n> )
    {: plan r:^ :}
@@ -1037,9 +1119,10 @@ STRUCTURE reader DERIVE addr
    {: alias:str :}
    plan rd alias group KEEP-ROW {: row:^ :}
    plan items at to rd group SCOPED-SUBJECT? {: held:bool :}
+   plan items rd CARRIED-SUBJECT? {: carried:bool :}
    plan items at to rd group READERS {: rs:^ :}
    plan group row rs ROW-JOINS {: j:^ :}
-   plan rs alias j group held +TRIPLE-FROM
+   plan rs alias j group held carried +TRIPLE-FROM
    plan rd group +SUBJECT
    plan rd alias j occs where 0 SLOTS-SQL occs ;
 
@@ -1085,7 +1168,7 @@ STRUCTURE reader DERIVE addr
       rows if
          plan plan recs 0 VEC:AT @ SOURCE@ c r +ROWS-FROM
          plan rd s" u" j where +SLOT-IN
-      else plan plan rd NEW-READERS s" u" j r false +TRIPLE-FROM then
+      else plan plan rd NEW-READERS s" u" j r false false +TRIPLE-FROM then
    then
    \ Room for one occurrence of each part.
    plan WORK-AL 3 BINDINGS-IN {: occs:^ :}

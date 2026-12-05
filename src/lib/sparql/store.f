@@ -51,8 +51,12 @@
 \ where c is true, d is true in each whose column k, of a slot keyed on k,
 \ holds one of the key set's keys, and in each whose subject column holds a
 \ value that the subject column of a row of a source with `scope`, its c and
-\ d true, holds; a statement reads such rows without testing d. A column
-\ slot's optional `"key": {"col": k, "set": name}` names a key set in
+\ d true, holds; a statement reads such rows without testing d. `rows`'
+\ optional `"implies": [c1, ...]` lists boolean columns of F, each true in
+\ every row of F where c, and d where given, are true; a statement reads
+\ without testing c or d the row of a subject whose type a `carries` key
+\ proves through a type source on F whose c, d and `implies` list them.
+\ A column slot's optional `"key": {"col": k, "set": name}` names a key set in
 \ `keys`: a row holds constant c in the slot exactly where column k of
 \ `from` is one of c's keys, and a constant the set does not list is in no
 \ row of the slot. A key's optional `"lookup": {"from": F2, "on": c2}` names
@@ -71,10 +75,11 @@
 \ row test the column `IS NOT NULL`, they test c instead, which a statistic
 \ on c can estimate. A column slot's optional `"carries": {"p": t, "key":
 \ {"col": k, "set": name}}` names a key set in `keys` and t, a uri term as
-\ `{"term": t}` writes it: in a row of `from` whose column holds x, each
-\ source of the slot's graph whose s is a `unique` column slot, p the term t
-\ and o a keyed slot holds (x, t, c) exactly where column k of `from` is one
-\ of c's keys in the set; `rows`' F holds column k too.
+\ `{"term": t}` writes it: in each row of `from`, and with `rows` in each row
+\ of F whatever its c and d hold, whose column holds x, each source of the
+\ slot's graph whose s is a `unique` column slot, p the term t and o a keyed
+\ slot holds (x, t, y) exactly where the row's column k is one of y's keys in
+\ the set, y a constant; `rows`' F holds column k too.
 \ A column slot's or a `cols` entry's optional `"digest": f`, f a SQL
 \ function name, holds where f(x) = f(y) is true wherever x = y is, for values
 \ of the column: where a statement requires `column = v` in SQL, v a constant's
@@ -250,6 +255,7 @@ STRUCTURE origin DERIVE addr
    FIELD rows str  \ its `rows` F, empty for a source without `rows`
    FIELD where str  \ its `rows` c, empty for a source without `rows`
    FIELD scope str  \ its `rows` d, else empty
+   FIELD implies ^VEC:vector<str>  \ its `rows`' `implies`, else empty
    FIELD graph str  \ empty for the default graph
    FIELD notnull n  \ bit k where slot k, 0 s to 2 o, is a `notnull` `cols`
    FIELD first n
@@ -390,6 +396,7 @@ STRUCTURE reading DERIVE addr
    FIELD types ^VEC:vector<datatype>  \ a shape's `holds`, until its `]`
    FIELD sets ^VEC:vector<key-set>
    FIELD ordered ^VEC:vector<str>
+   FIELD implies ^VEC:vector<str>  \ the source's `rows`' `implies`, until its block
    FIELD places ^n  \ a MAP of each shape's name to its index in shapes
    FIELD named ^n  \ a MAP of each named graph's text to its first record
    FIELD graphs ^VEC:vector<n>  \ each named graph's first record, in order
@@ -1773,6 +1780,11 @@ STRUCTURE reading DERIVE addr
    src SOURCE-READ-ROWS @ org ORIGIN-ROWS !
    src SOURCE-READ-WHERE @ org ORIGIN-WHERE !
    src SOURCE-READ-SCOPE @ org ORIGIN-SCOPE !
+   rd READING-IMPLIES @ {: from:^ :}
+   rd READING-ARENA @ ARENA:ALLOCATOR from VEC:COUNT [type] str VEC:NEW
+   {: to:^ :}
+   from VEC:COUNT 0 ?do from i VEC:AT @ to i VEC:AT ! loop
+   to org ORIGIN-IMPLIES !
    src SOURCE-READ-GRAPH @ org ORIGIN-GRAPH !
    src SOURCE-READ-NOTNULL @ org ORIGIN-NOTNULL !
    list ;
@@ -1907,9 +1919,21 @@ STRUCTURE reading DERIVE addr
    count swap +! ;
 
 : ROWS-REJECT ( JSON:reader -- )
-   s\" an object {\"from\": F, \"where\": c, \"scope\": d} of strings that are not empty, `scope` optional"
-   s" give `rows` a FROM item in `from`, its boolean column in `where` and, optionally, its scope column in `scope`"
+   s\" an object {\"from\": F, \"where\": c, \"scope\": d, \"implies\": [c1, ...]} of strings that are not empty, `scope` and `implies` optional"
+   s" give `rows` a FROM item in `from`, its boolean column in `where` and, optionally, its scope column in `scope` and the columns its rows make true in `implies`"
    JSON:READ-REJECT ;
+
+: READ-IMPLIES ( JSON:reader ^reading -- JSON:reader ) {: rd:^ :}
+   JSON:READ-TOKEN JSON:T-ARR <> if
+      s" an array of SQL column names"
+      s" list in an array the boolean columns of `rows` that its `where` and `scope` make true"
+      JSON:READ-REJECT
+   then
+   begin JSON:READ-NEXT JSON:T-ARR-END <> while
+      rd s" a SQL column name"
+      s" name a boolean column of `rows` that its `where` and `scope` make true"
+      NAME$ rd READING-IMPLIES @ VEC:PUSH !
+   repeat ;
 
 : ROWS-MEMBER ( JSON:reader ^reading -- JSON:reader ) {: rd:^ :}
    rd READING-SOURCE @ {: src:^ :}
@@ -1930,12 +1954,15 @@ STRUCTURE reading DERIVE addr
       s" name the scope column of `rows` in `scope`, or remove `scope`"
       NAME$ src SOURCE-READ-SCOPE ! exit
    then
-   s" `from`, `where` or `scope`"
+   name s" implies" STR:= if
+      rd READING-LEAF 3 MARK rd READ-IMPLIES exit
+   then
+   s" `from`, `where`, `scope` or `implies`"
    s" remove the member: `rows` has no other" JSON:READ-REJECT ;
 
 : READ-ROWS ( JSON:reader ^reading -- JSON:reader ) {: rd:^ :}
    JSON:READ-TOKEN JSON:T-OBJ <> if
-      s\" an object {\"from\": F, \"where\": c, \"scope\": d}"
+      s\" an object {\"from\": F, \"where\": c, \"scope\": d, \"implies\": [c1, ...]}"
       s" write `rows` as a JSON object" JSON:READ-REJECT
    then
    0 rd READING-LEAF !
@@ -2000,6 +2027,7 @@ STRUCTURE reading DERIVE addr
    s" " src SOURCE-READ-ROWS !
    s" " src SOURCE-READ-WHERE !
    s" " src SOURCE-READ-SCOPE !
+   rd READING-IMPLIES @ 0 VEC:RESIZE
    rd READING-S @ 0 VEC:RESIZE
    rd READING-P @ 0 VEC:RESIZE
    rd READING-O @ 0 VEC:RESIZE ;
@@ -2297,6 +2325,7 @@ STRUCTURE reading DERIVE addr
    al 0 [type] u8 VEC:NEW rd READING-TEXT !
    al 0 [type] key-set VEC:NEW rd READING-SETS !
    al 0 [type] str VEC:NEW rd READING-ORDERED !
+   al 0 [type] str VEC:NEW rd READING-IMPLIES !
    al 0 [type] n VEC:NEW rd READING-GRAPHS !
    al 0 [type] record-block VEC:NEW rd READING-BLOCKS !
    al 0 [type] carry-read VEC:NEW rd READING-CARRIES !

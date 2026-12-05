@@ -30,8 +30,10 @@
 \ leaves the group's items where another triple of the group, every live
 \ choice of which holds that variable at a slot whose `carries` names the
 \ p of all the first's live choices in its graph, stays: that
-\ triple's row matches the object by the `carries` key instead. A triple
-\ that could leave this way is no such other triple, so none is lost.
+\ triple's row matches the object by the `carries` key instead, and the
+\ records of the first's live choices are noted for the reads of its
+\ subject. A triple that could leave this way is no such other triple, so
+\ none is lost.
 
 require src/lib/sparql/store.f
 require src/lib/sparql/syntax.f
@@ -947,18 +949,30 @@ INSTALL-NARROW
       dup plan PLAN-TYPE-MATCHES !
    then ;
 
-\ Notes that triple b's row matches constant c by the `carries` key of
-\ its slot at part j, unless noted.
-: +CARRY ( ^plan n n n -- )
-   {: plan b:n j:n c:n :}
+\ The records of the item's live choices, by the statement's allocator.
+: LIVE-TYPES ( ^plan ^item -- ^VEC:vector<n> )
+   {: plan a:^ :}
+   plan PLAN-STATEMENT @ TEXTS-AL @ 0 [type] n VEC:NEW {: types:^ :}
+   a ITEM-CHOICES @ {: cs:^ :}
+   cs VEC:COUNT 0 ?do
+      cs i VEC:AT {: c:^ :}
+      c CHOICE-ALIVE @ if c CHOICE-SOURCE @ types VEC:PUSH ! then
+   loop types ;
+
+\ Notes that triple b's row matches constant c, type triple a's object, by
+\ the `carries` key of its slot at part j, unless noted.
+: +CARRY ( ^plan n n n ^item -- )
+   {: plan b:n j:n c:n a:^ :}
    plan TYPE-MATCH-LIST {: list:^ :}
    list VEC:COUNT 0 ?do
       list i VEC:AT {: e:^ :}
       e TYPE-MATCH-TRIPLE @ b =  e TYPE-MATCH-PART @ j =  and
       e TYPE-MATCH-NODE @ c =  and if unloop exit then
    loop
+   plan a LIVE-TYPES {: types:^ :}
    list VEC:PUSH {: e:^ :}
-   b e TYPE-MATCH-TRIPLE !  j e TYPE-MATCH-PART !  c e TYPE-MATCH-NODE ! ;
+   b e TYPE-MATCH-TRIPLE !  j e TYPE-MATCH-PART !  c e TYPE-MATCH-NODE !
+   types e TYPE-MATCH-TYPES ! ;
 
 \ Whether item k, flagged, moves its object into the row of an item not
 \ flagged that carries it, the first such, noting it there.
@@ -970,7 +984,7 @@ INSTALL-NARROW
          items i VEC:AT {: b:^ :}
          plan items k i CARRIER-PART {: j:n :}
          j 0 >= if
-            plan b ITEM-NODE @ j  plan TREE a ITEM-NODE @ 2 PART  +CARRY
+            plan b ITEM-NODE @ j  plan TREE a ITEM-NODE @ 2 PART  a +CARRY
             true unloop exit
          then
       then
