@@ -1,9 +1,9 @@
 ---
-title: Admit a quotation over a pointer to a wide type
+title: Give a rejected word's callers no false error
 status: open
 priority: 2
 issue-type: task
 created-at: "2026-12-04T20:59:19.661884+01:00"
 ---
 
-Problem: the checker rejects a generic word whose effect takes [ ^t -- ] when t binds to a type of more than one cell: E-MISMATCH 't in WITH's effect is one cell; row is 2 cells', though ^row is one cell (reproducer: a package with STRUCTURE tbl<t> OPAQUE and : WITH ( ^tbl<t> n [ ^t -- ] -- bool ), called with tbl<row> where row has two n fields). vector.f's AT ( ^vector<t> n -- ^t ) admits the same t. Acceptance: such a call checks and runs; a checker test with a two-cell t passes and fails before the fix. Depends: none. Claim: unassigned.
+Problem: a definition rejected in a multi-error load is recorded for its callers with its type variables left ANY (src/core/check-walk.f:651 derives kinds only for a body left at a token), so a caller binding t to a wide type where t appears only under ^ gets a second, false E-MISMATCH "`t` in `W`'s effect is one cell" after the body's own diagnostic. Acceptance: the caller gets no second error; a load-reject-diag case with a two-cell t passes and fails before the fix. Depends: none. Claim: unassigned.
