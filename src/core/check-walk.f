@@ -648,7 +648,8 @@ EXPORT CHECKER-PREFLIGHT:BODY-TOK?
    SGBAD-CLEAR
    PENDING-SIG {: din:n dout:n rin:n rout:n :}
    DVERD @ VERDICT-DEFERRED = {: left:bool :}
-   left IF din dout rin rout SGHASR @ RES-TRUE STORED-DERIVE-ROWS THEN
+   \ MOVED kinds need a body left at a token: a rejected walk proves no move.
+   din dout rin rout SGHASR @ left STORED-DERIVE-ROWS
    SGA @ SGU @ >str  at
    din dout rin rout external  left IF NS-LEFT ELSE 0 THEN  USIG-ADD-ROWS drop
    DL-TAKE ;

@@ -605,6 +605,17 @@ undefine include
       BODY-REJECT-AT
    ERR$ s" = range: a cell holds `-9223372036854775808` to `9223372036854775807`" STR:CONTAINS? TTRUE ;
 
+\ A rejected generic word keeps `t` under `^` storing any type, so a caller
+\ binding it to a two-cell record is not rejected too. Only
+\ `tools/check.f --all-errors` goes on to check the caller.
+: TEST-REJECTED-STORED ( -- )
+   s" a rejected word's caller binds its stored variable wide" T-LABEL
+   BODY$ S\" package LRD-GQ\nSTRUCTURE lrd-tbl<t> OPAQUE DERIVE addr FIELD one n ;STRUCTURE\n: LRD-W ( ^lrd-tbl<t> -- ) 0 ;\nSTRUCTURE lrd-row DERIVE addr FIELD a n FIELD b n ;STRUCTURE\n: LRD-U ( ^lrd-tbl<lrd-row> -- ) LRD-W ;\n;package\n" FS:WRITE-ALL
+   BODY$ CHECK-ALL-RUN
+   s" error[E-MISMATCH]: LRD-W ends with ^lrd-tbl<t> n on the stack" s" :3:28"
+      BODY-REJECT-AT
+   ERR$ s" is one cell" STR:CONTAINS? TFALSE ;
+
 \ A top-level `target` beside the program's own TARGET could mean either, and is rejected by name.
 : TEST-SECTION-CLASH ( -- )
    s" a section word beside a word of its name is rejected" T-LABEL
@@ -1754,6 +1765,7 @@ variable LONG-U
    TEST-IMM-TRUSTED
    TEST-UNSOURCED-RECORD
    TEST-BIG-LITERAL
+   TEST-REJECTED-STORED
    TEST-SECTION-CLASH
    TEST-CONSTRUCT-WIDE-AT
    HB-TARGET-ARM64? if
