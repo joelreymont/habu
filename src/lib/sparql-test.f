@@ -1743,7 +1743,7 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" {'head':{'vars':['s']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:4'}}]}}"
    ON-VALUES
    s" SELECT ?l WHERE { ?s rdfs:label ?l FILTER(?s IN (t:1, t:2)) }"
-   s"  OR t1.id = sparql_test.id(" 1
+   s" sparql_test.id(" 2
    s" {'head':{'vars':['l']},'results':{'bindings':[{'l':{'type':'literal','value':'Lathe'}},{'l':{'type':'literal','value':'Mill'}}]}}"
    ON-NODES
    s" SELECT ?l WHERE { ?s rdfs:label ?l FILTER(STRLEN(?l) < 6 && (?s = t:1 && ?l != 'Mill')) }"
@@ -2863,7 +2863,7 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    false RELATION-CALL TYPED
    s" SELECT ?s ?x WHERE { ?s t:96 ?x FILTER(?x > 'z') }"
    false RELATION-CALL TYPED
-   s" SELECT ?s ?x WHERE { ?s t:96 ?x FILTER(?x IN ('b', '', '😀')) }"
+   s" SELECT ?s ?x WHERE { ?s t:96 ?x FILTER(?x IN ('b', '', '😀') || ?x = 'zz') }"
    false IN-CALL TYPED
    s" SELECT ?s ?x WHERE { ?s t:96 ?x FILTER(?x NOT IN ('B')) }"
    false IN-CALL TYPED

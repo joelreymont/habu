@@ -1860,6 +1860,16 @@ HEAVY-SLICE-READ
    d2 in STR:COUNT-SUB 1 T=  d2 um STR:COUNT-SUB 1 T=
    d2 s"  = ANY(" STR:COUNT-SUB 1 T= ;
 
+\ An IN list of IRIs on a binding with no key, a VALUES of one variable here,
+\ writes each member once: its implied IN states the test.
+: TEST-IN-ONCE ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   al 0 [type] u8 VEC:NEW 4 [: HEAVY-COLUMN ;] HEAVY-SOURCES {: src:str :}
+   s" an IN list on a binding with no key is written once" T-LABEL
+   s" SELECT ?s WHERE { VALUES ?o { <urn:a> <urn:b> <urn:c> } ?s <urn:p:1> ?o }"
+   src al PAIR-SQL {: a:str :}
+   a s" t.id($" STR:COUNT-SUB 3 T=  a s"  OR " STR:COUNT-SUB 0 T= ;
+
 \ A VALUES column meets a keyed slot by its key column, `= ANY(` where a term
 \ has two keys, `=` where each has one; by `in` where the shape lacks a term.
 : TEST-VALUES-KEYS ( ^ARENA:arena -- ) {: arena:^ :}
@@ -4238,9 +4248,8 @@ HEAVY-SLICE-READ
    s" a VALUES binds the part's column only to what it lists" T-LABEL
    s\" SELECT ?s ?o WHERE { VALUES ?o { \"known\" \"C-100\" } ?s <urn:state> ?o }"
    VALUES-STORE al PAIR-SQL {: d:str :}
-   d s" .st = t.txt($1)" STR:COUNT-SUB 1 T=
-   d s" .st = t.txt($2)" STR:COUNT-SUB 0 T=
-   d s"  OR false" STR:COUNT-SUB 0 T=
+   d s" .st IN (t.txt($1))" STR:COUNT-SUB 1 T=
+   d s" t.txt($2)" STR:COUNT-SUB 0 T=
    s" a VALUES of only an unlisted text writes its clause as false alone"
    T-LABEL
    s\" SELECT ?s ?o WHERE { VALUES ?o { \"C-100\" } ?s <urn:state> ?o }"
@@ -4416,7 +4425,7 @@ HEAVY-SLICE-READ
    [: TEST-HEAVY ;] ARENA:WITH [: TEST-PAIR ;] ARENA:WITH
    [: TEST-READ-ONCE ;] ARENA:WITH [: TEST-ONE-GRAPH ;] ARENA:WITH
    [: TEST-IN-SCOPE ;] ARENA:WITH [: TEST-IN-REBUILD ;] ARENA:WITH
-   [: TEST-VALUES-KEYS ;] ARENA:WITH
+   [: TEST-IN-ONCE ;] ARENA:WITH [: TEST-VALUES-KEYS ;] ARENA:WITH
    [: TEST-UNION-WALK ;] ARENA:WITH [: TEST-IN-ROW ;] ARENA:WITH
    [: TEST-SCOPE-JOIN ;] ARENA:WITH [: TEST-SCOPE-TERM ;] ARENA:WITH
    [: TEST-SCOPE-SHARED ;] ARENA:WITH [: TEST-TWO-SPELLINGS ;] ARENA:WITH

@@ -59,8 +59,9 @@
 \ f(column) <= f(value) where the column is the lesser side, else >=, a
 \ float or double's value the edge its compare meets; a lowered `=` of
 \ one and a float or double adds both edges'. Each conjunct of the test
-\ stays and decides, except such an `=` that is not lowered, which its
-\ implied equality states exactly.
+\ stays and decides, except such an `=` that is not lowered, and such an IN
+\ that is not lowered of a binding with no key, which its implied equality
+\ states exactly.
 
 require src/lib/sparql/store.f
 require src/lib/sparql/syntax.f
@@ -398,27 +399,21 @@ private
    v k +BINDING v s"  = " +SQL
    plan v plan k BINDING-SHAPE @ SHAPE@ SHAPE-IN @ c +CALL-TERM ;
 
-\ Appends ` OR ` after a disjunct, else the list's `(`.
-: +OR ( ^rel bool -- ) {: v:^ before:bool :}
-   before if v s"  OR " +SQL else v s" (" +SQL then ;
-
-\ Appends +OR of before, then that native binding k is constant c, where k
-\ can hold c; else only numbers c's parameter. Answers whether it appended.
-: +FIXED-TERM ( ^plan ^rel ^binding n bool -- bool )
-   {: plan v:^ k:^ c:n before:bool :}
-   plan k c HOLDS-CONSTANT? 0= if plan c TERM-PARAMETER drop false exit then
-   v before +OR plan v k c true +HELD-TERM true ;
-
-\ Appends that binding k is a member of the list, `(<fixed> OR ...)` of
-\ the members k can hold, `false` for none.
-: +FIXED-OR ( ^plan ^binding n ^rel -- )
+\ Appends that native binding k, which no key fits, is a member of the list:
+\ `k IN (in(c1),...)` over the members k holds, else `false`.
+: +FIXED-IN ( ^plan ^binding n ^rel -- )
    {: plan k:^ list:n v:^ :}
-   false list begin dup 0<> while
-      {: any:bool each:n :}
-      plan v k plan TREE each NODE-A@ any +FIXED-TERM any or
+   plan k BINDING-SHAPE @ SHAPE@ SHAPE-IN @ {: f:str :}
+   plan NEW-SQL {: ins:^ :}
+   list begin dup 0<> while
+      {: each:n :}
+      plan TREE each NODE-A@ {: c:n :}
+      plan c TERM-PARAMETER drop
+      plan k c HOLDS-CONSTANT? if ins s" ," +SEP plan ins f c +CALL-TERM then
       plan TREE each NODE-B@
    repeat drop
-   if v s" )" +SQL else v s" false" +SQL then ;
+   ins EMPTY? if v s" false" +SQL exit then
+   v k +BINDING v s"  IN (" +SQL v ins +SPLICE v s" )" +SQL ;
 
 \ Appends `d(x)` for operand x of class c.
 : +DIGEST-NATIVE ( ^plan ^rel str n ^binding n -- )
@@ -520,8 +515,18 @@ private
    repeat drop
    plan k d ins where +IN-DIGEST ;
 
+\ Whether IN node e is not lowered and of a native variable whose binding has
+\ no key and an ALL-UNTYPED? list, so that +FIXED-IN states its test exactly.
+: FIXED-IN? ( ^plan n -- bool )
+   {: plan e:n :} plan TREE {: state :}
+   plan state e NODE-A@ NATIVE-VAR {: k:^ :}
+   k NULL-PTR = if false exit then
+   k BINDING-KEY @ NULL-PTR <> if false exit then
+   plan state e NODE-B@ ALL-UNTYPED? 0= if false exit then
+   plan e IN-CLASS 0= ;
+
 \ Adds what a IN constants implies: d(a) IN for a typed list lowered but by day;
-\ an untyped one's key match if keyed, else +FIXED-OR unless lowered, d(a) IN.
+\ an untyped one's key match if keyed, else +FIXED-IN unless lowered, d(a) IN.
 : +IN-FIXED ( ^plan n ^clause -- )
    {: plan e:n where:^ :}
    plan TREE {: state :}
@@ -539,8 +544,8 @@ private
       plan key shape k BINDING-ALIAS @ list v +KEYED-IN
       plan where v k +STRICT-ON exit
    then
-   plan e IN-CLASS 0= if
-      plan NEW-SQL {: v:^ :} plan k list v +FIXED-OR
+   plan e FIXED-IN? if
+      plan NEW-SQL {: v:^ :} plan k list v +FIXED-IN
       plan where v k +STRICT-ON
    then plan k list where +DIGEST-IN ;
 
@@ -714,10 +719,11 @@ private
    plan c UNTYPED? 0= if false exit then
    plan e NATIVE-VAR NULL-PTR <> ;
 
-\ Whether `=` node e is not lowered and of a native variable and an UNTYPED?
-\ constant, so that the equality +EQUAL-FIXED adds is its test exactly.
+\ Whether node e is an `=` not lowered of a native variable and an UNTYPED?
+\ constant, or a FIXED-IN? IN, so that its implied equality is its test exactly.
 : EXACT-FIXED? ( ^plan n -- bool )
    {: plan e:n :} plan TREE {: state :}
+   state e s" IN" INFIX? if plan e FIXED-IN? exit then
    state e s" =" INFIX? 0= if false exit then
    plan e PAIR-CLASS 0<> if false exit then
    state e NODE-A@ state e NODE-B@ {: a:n b:n :}
