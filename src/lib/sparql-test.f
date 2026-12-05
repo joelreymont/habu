@@ -3691,17 +3691,25 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    a TEXT-VEC {: out:^ :}
    x out VEC:APPEND y out VEC:APPEND z out VEC:APPEND out $ ;
 
+\ Whether the statement tests a split spread as an OR of its columns' arms,
+\ with no CASE.
+: ORED? ( ^VEC:vector<u8> -- bool )
+   {: sql:^ :}
+   sql $ s" (CASE WHEN" STR:COUNT-SUB 0= sql $ s" ) OR (" STR:CONTAINS? and ;
+
 \ Test t of ?o, t:84's object on held, over o_num and o_text, answers w in
-\ a FILTER, v in an OPTIONAL's and u after the OPTIONAL, ?o maybe unbound.
+\ a FILTER, v in an OPTIONAL's and u after the OPTIONAL, ?o maybe unbound;
+\ split, w's and u's FILTERs are ORED?.
 : SPREAD-TEST ( str bool str str str ^texts ^ARENA:arena -- )
    {: t:str split:bool w:str v:str u:str store:^ a:^ :}
    s" SELECT ?s ?o WHERE { ?s t:84 ?o FILTER(" t s" ) }" a THREE$
    w store a EXPECT-ON {: sql:^ :}
-   split if sql $ s" (CASE WHEN" STR:COUNT-SUB 0<> TTRUE then
+   split if sql ORED? TTRUE then
    s" SELECT ?s ?o WHERE { VALUES ?s { t:40 t:42 t:43 } OPTIONAL { ?s t:84 ?o FILTER("
    t s" ) } }" a THREE$ v store a EXPECT-ON drop
    s" SELECT ?s ?o WHERE { VALUES ?s { t:40 t:42 t:43 } OPTIONAL { ?s t:84 ?o } FILTER("
-   t s" ) }" a THREE$ u store a EXPECT-ON drop ;
+   t s" ) }" a THREE$ u store a EXPECT-ON {: after:^ :}
+   split if after ORED? TTRUE then ;
 
 : SPREAD-USES-IN ( ^ARENA:arena -- )
    {: a:^ :} false false a HELD-STORE {: store:^ :}

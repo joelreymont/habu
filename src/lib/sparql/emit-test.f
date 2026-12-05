@@ -3963,16 +3963,17 @@ HEAVY-SLICE-READ
    T-LABEL
    s" SELECT ?o WHERE { { SELECT DISTINCT ?o WHERE { ?s <urn:p> ?o } } FILTER(?o != <urn:a>) }"
    IRI-OBJECT al OBJECT-QUERY-SQL {: ne:str :}
-   ne s" THEN coalesce(t5.v2_0 <> k.id($1),true)" STR:COUNT-SUB 1 T=
-   ne s" ELSE (t5.v2_1 <> $1)" STR:COUNT-SUB 1 T=
+   ne s" (t5.v2_0 IS NOT NULL AND coalesce(t5.v2_0 <> k.id($1),true))"
+   STR:COUNT-SUB 1 T=
+   ne s" (t5.v2_0 IS NULL AND (t5.v2_1 <> $1))" STR:COUNT-SUB 1 T=
    s" =, IN and sameTerm split a spread alike" T-LABEL
    s" SELECT ?o WHERE { { SELECT DISTINCT ?o WHERE { ?s <urn:p> ?o } } FILTER(?o = <urn:a> || ?o IN (<urn:b>, <urn:c>) || sameTerm(?o, <urn:d>)) }"
    IRI-OBJECT al OBJECT-QUERY-SQL {: got:str :}
-   got s" THEN (t5.v2_0 = k.id($1)) ELSE (t5.v2_1 = $1) END"
+   got s" ((t5.v2_0 IS NOT NULL AND (t5.v2_0 = k.id($1))) OR (t5.v2_0 IS NULL AND (t5.v2_1 = $1)))"
    STR:COUNT-SUB 1 T=
-   got s" THEN (t5.v2_0 IN (k.id($2),k.id($3))) ELSE (t5.v2_1 IN ($2,$3)) END"
+   got s" ((t5.v2_0 IS NOT NULL AND (t5.v2_0 IN (k.id($2),k.id($3)))) OR (t5.v2_0 IS NULL AND (t5.v2_1 IN ($2,$3))))"
    STR:COUNT-SUB 1 T=
-   got s" THEN (t5.v2_0 = k.id($4)) ELSE sparql.sameterm(t5.v2_1,$4) END"
+   got s" ((t5.v2_0 IS NOT NULL AND (t5.v2_0 = k.id($4))) OR (t5.v2_0 IS NULL AND sparql.sameterm(t5.v2_1,$4)))"
    STR:COUNT-SUB 1 T=
    s" != of a native id column is native" T-LABEL
    s" SELECT ?o WHERE { ?s <urn:p> ?o FILTER(?o != <urn:a>) }"

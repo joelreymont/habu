@@ -81,7 +81,10 @@
 \ columns' terms, none where no column is left. It reads a column natively
 \ where its text with the column differs from its text with the column's
 \ term; a use that reads none natively is written over the COALESCE of
-\ every term. BOUND of the variable tests the columns.
+\ every term. A test a condition's root reaches through `&&` and `||` alone
+\ is instead the OR of the CASE's arms, each guarded as the CASE guards it,
+\ since PostgreSQL estimates an OR's arms and not a CASE. BOUND of the
+\ variable tests the columns.
 
 require src/lib/sparql/store.f
 require src/lib/sparql/emit-plan.f
@@ -1150,10 +1153,41 @@ defer VALUE-AT ( ^plan n ^form -- ^binding )
       flags i VEC:AT @ if true unloop exit then
    loop false ;
 
-\ `(CASE WHEN c IS NOT NULL THEN e ... ELSE e END)`: an arm per column whose
-\ flag is set, the ELSE over the other columns' terms where any is left.
-: CASE+ ( ^plan n [ ^plan n -- ] ^layer ^spread ^VEC:vector<bool> -- )
+\ Appends `c IS NULL AND ` of each column whose flag is set.
+: +NONE-SET ( ^plan ^spread ^VEC:vector<bool> -- )
+   {: plan sp:^ natives:^ :}
+   sp PART-COUNT 0 ?do
+      natives i VEC:AT @ if
+         plan sp i SPREAD-PART nip {: v:^ :}
+         plan PLAN-OUT @ v +SPLICE plan s"  IS NULL AND " SQL+
+      then
+   loop ;
+
+\ CASE+'s arms ORed, each ANDed with its guard: equal to the CASE where
+\ false and NULL drop a row alike.
+: ORED+ ( ^plan n [ ^plan n -- ] ^layer ^spread ^VEC:vector<bool> -- )
    {: plan e:n q l:^ sp:^ natives:^ :}
+   plan s" (" SQL+ 0
+   sp PART-COUNT 0 ?do
+      natives i VEC:AT @ if
+         0<> if plan s"  OR " SQL+ then
+         plan sp i SPREAD-PART {: shape:n v:^ :}
+         plan s" (" SQL+ plan PLAN-OUT @ v +SPLICE
+         plan s"  IS NOT NULL AND " SQL+ plan e q l shape v ARM+
+         plan s" )" SQL+ 1
+      then
+   loop drop
+   plan sp [: natives swap VEC:AT @ 0= ;] TERM-COLUMNS {: rest:^ :}
+   rest EMPTY? 0= if
+      plan s"  OR (" SQL+ plan sp natives +NONE-SET
+      plan e q l GENERIC rest ARM+ plan s" )" SQL+
+   then plan s" )" SQL+ ;
+
+\ `(CASE WHEN c IS NOT NULL THEN e ... ELSE e END)`, an arm per flagged
+\ column, the ELSE over the rest's terms; held, in a condition, ORED+.
+: CASE+ ( ^plan n [ ^plan n -- ] ^layer ^spread ^VEC:vector<bool> bool -- )
+   {: plan e:n q l:^ sp:^ natives:^ held:bool :}
+   held if plan e q l sp natives ORED+ exit then
    plan s" (CASE" SQL+
    sp PART-COUNT 0 ?do
       natives i VEC:AT @ if
@@ -1168,15 +1202,16 @@ defer VALUE-AT ( ^plan n ^form -- ^binding )
    then plan s"  END)" SQL+ ;
 
 \ CASE+ over the columns of b's spread that e, written by q, reads
-\ natively; e as q writes it where it reads none natively.
-: SPREAD+ ( ^plan n ^binding [ ^plan n -- ] -- )
-   {: plan e:n b:^ q :}
+\ natively, held where e is a test in a condition; else e as q writes it.
+: SPREAD+ ( ^plan n ^binding [ ^plan n -- ] bool -- )
+   {: plan e:n b:^ q held:bool :}
    b BINDING-SPREAD @ {: sp:^ :}
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
    plan e b ARM-LAYER {: l:^ :}
    plan WORK-AL sp PART-COUNT [type] bool VEC:NEW {: natives:^ :}
    sp PART-COUNT 0 ?do plan e q l sp i natives i VEC:AT MARK-NATIVE loop
-   natives ANY-SET? if plan e q l sp natives CASE+ else plan e q execute then
+   natives ANY-SET? if plan e q l sp natives held CASE+
+   else plan e q execute then
    work mark ARENA:CUT ;
 
 : BOOLEAN-CALL? ( ^plan n -- bool )
@@ -1569,7 +1604,8 @@ defer VALUE-AT ( ^plan n ^form -- ^binding )
    {: plan node:n f:^ :}
    plan node f SPLIT-OF {: b:^ :}
    b NULL-PTR <> if
-      plan node b [: 2dup FORM-OF BOOLEAN-FORM+ ;] SPREAD+ exit
+      plan node b [: 2dup FORM-OF BOOLEAN-FORM+ ;] plan node CONDITION?
+      SPREAD+ exit
    then plan node f BOOLEAN-FORM+ ;
 
 \ The expression's effective boolean value; a native boolean binding's is
@@ -1791,7 +1827,7 @@ defer VALUE-AT ( ^plan n ^form -- ^binding )
    f FORM-TEST @ 0= if
       plan node f SPLIT-OF {: b:^ :}
       b NULL-PTR <> if
-         plan node b [: 2dup FORM-OF VALUE+ ;] SPREAD+ exit
+         plan node b [: 2dup FORM-OF VALUE+ ;] false SPREAD+ exit
       then
    then plan node f VALUE+ ;
 
