@@ -23,10 +23,7 @@ variable RUNV  variable BESTO  variable BESTN
 variable XTBASE
 variable HN  variable ISZ
 variable A-N  variable CMP-NAME-LEN-DIFF  variable CMP-OFF-DIFF  variable CMP-IDX
-TYPED-VARIABLE CMP-B0-P ^u8
-variable CMP-B0-U  variable CMP-B0-S  variable CMP-B0-L
-TYPED-VARIABLE CMP-BAD-P ^u8
-variable CMP-BAD-IDX  variable CMP-BAD-U  variable CMP-BAD-L
+variable CMP-BAD-IDX
 variable PCV
 variable NUM-I  variable NUM-ACC  variable NUM-DIG
 
@@ -44,10 +41,17 @@ $12 constant ELF-MACHINE-OFF
 $18 constant ELF-ENTRY-OFF
 $40 constant ELF-EHDR-BYTES
 
-DICT-CAP TYPED-BUFFER A-NAME-P-SLOT ^u8   \ one dictionary name start per row
-create A-NAME-U DICT-CAP cells allot
-create A-START DICT-CAP cells allot
-create A-LEN DICT-CAP cells allot
+STRUCTURE dict-entry DERIVE addr
+   FIELD name str
+   FIELD start n
+   FIELD size len
+;STRUCTURE
+DICT-CAP TYPED-BUFFER ENTRIES dict-entry   \ image A's entries
+\ Image B's first entry, and its first entry whose name or size differs
+\ from A's; CMP-BAD-HELD says whether CMP-BAD holds one.
+TYPED-VARIABLE CMP-B0 dict-entry
+TYPED-VARIABLE CMP-BAD dict-entry
+TYPED-VARIABLE CMP-BAD-HELD bool
 
 : IB@ ( -- ^u8 )
    IB @ ;
@@ -276,14 +280,6 @@ variable OKV
    READ-XTBASE XTBASE !
    FIND-DICT ;
 
-: A-NAME-U! ( n n -- ) cells A-NAME-U + ! ;
-: A-START! ( n n -- ) cells A-START + ! ;
-: A-LEN! ( n n -- ) cells A-LEN + ! ;
-: A-NAME-P@ ( n -- ^u8 ) A-NAME-P-SLOT @ ;
-: A-NAME-U@ ( n -- n ) cells A-NAME-U + @ ;
-: A-START@ ( n -- n ) cells A-START + @ ;
-: A-LEN@ ( n -- n ) cells A-LEN + @ ;
-
 : IMG-HEX-DIGIT? ( n -- option<n> ) {: c:n :}   \ SOME hex digit value, else NONE
    c 48 >= c 57 <= and if c 48 - OPTION:SOME exit then
    c 65 >= c 70 <= and if c 55 - OPTION:SOME exit then
@@ -339,12 +335,15 @@ variable OKV
    HEX-BODY if PARSE-HEX exit then
    PARSE-DEC ;
 
+: DECODE ( n ^dict-entry -- )
+   {: o:n e:^ :}
+   o E-NAME e DICT-ENTRY-NAME !
+   o E-S e DICT-ENTRY-START !
+   o E-CODE-BYTES >LEN e DICT-ENTRY-SIZE ! ;
+
 : CAPTURE-A-ENTRY {: o idx :} ( n n -- )
    idx DICT-CAP >= if s" imgdump: too many dict entries" EXIT-STATUS:FULL die then
-   o E-NAME {: name:str :}
-   name STR:LEN idx A-NAME-U!  name STR:DATA idx A-NAME-P-SLOT !
-   o E-S idx A-START!
-   o E-CODE-BYTES idx A-LEN! ;
+   o idx ENTRIES DECODE ;
 
 : CAPTURE-A ( -- )
    0 A-N !
@@ -356,57 +355,40 @@ variable OKV
       DREC +
    repeat drop ;
 
-: PRINT-A-ENTRY {: idx :} ( n -- )
-   idx A-NAME-P@ idx A-NAME-U@ >str type 32 EMITC
-   idx A-START@ h. 32 EMITC
-   idx A-LEN@ h. 10 EMITC ;
+: PRINT-ENTRY ( ^dict-entry -- )
+   {: e:^ :}
+   e DICT-ENTRY-NAME @ type 32 EMITC
+   e DICT-ENTRY-START @ h. 32 EMITC
+   e DICT-ENTRY-SIZE @ LEN>N h. 10 EMITC ;
 
-: PRINT-B0 ( -- )
-   CMP-B0-P @ CMP-B0-U @ >str type 32 EMITC
-   CMP-B0-S @ h. 32 EMITC
-   CMP-B0-L @ h. 10 EMITC ;
-
-: PRINT-A-NL {: idx :} ( n -- )
-   idx A-NAME-P@ idx A-NAME-U@ >str type 32 EMITC
-   idx A-LEN@ h. 10 EMITC ;
-
-
-: PRINT-BAD-NL ( -- )
-   CMP-BAD-P @ CMP-BAD-U @ >str type 32 EMITC
-   CMP-BAD-L @ h. 10 EMITC ;
+: PRINT-NAME-SIZE ( ^dict-entry -- )
+   {: e:^ :}
+   e DICT-ENTRY-NAME @ type 32 EMITC
+   e DICT-ENTRY-SIZE @ LEN>N h. 10 EMITC ;
 
 : CMP-NAME-LEN? {: o idx :} ( n n -- bool )
-   idx A-NAME-P@ idx A-NAME-U@ >str o E-NAME STR:=
-   idx A-LEN@ o E-CODE-BYTES = and ;
+   idx ENTRIES {: e:^ :}
+   e DICT-ENTRY-NAME @ o E-NAME STR:=
+   e DICT-ENTRY-SIZE @ LEN>N o E-CODE-BYTES = and ;
+
+: CAPTURE-BAD ( n n -- )
+   {: o idx :}
+   o CMP-BAD DECODE  true CMP-BAD-HELD !
+   idx CMP-BAD-IDX !
+   -1 CMP-NAME-LEN-DIFF ! ;
 
 : CMP-ENTRY {: o idx :} ( n n -- )
-   idx 0= if
-      o E-NAME dup STR:LEN CMP-B0-U ! STR:DATA CMP-B0-P !
-
-      o E-S CMP-B0-S !
-      o E-CODE-BYTES CMP-B0-L !
-   then
+   idx 0= if o CMP-B0 DECODE then
    CMP-NAME-LEN-DIFF @ if exit then
-   idx A-N @ >= if
-      o E-NAME dup STR:LEN CMP-BAD-U ! STR:DATA CMP-BAD-P !
-      o E-CODE-BYTES CMP-BAD-L !
-      idx CMP-BAD-IDX !
-      -1 CMP-NAME-LEN-DIFF !
-      exit
-   then
-   o idx CMP-NAME-LEN? 0= if
-      o E-NAME dup STR:LEN CMP-BAD-U ! STR:DATA CMP-BAD-P !
-      o E-CODE-BYTES CMP-BAD-L !
-      -1 CMP-NAME-LEN-DIFF !
-      idx CMP-BAD-IDX !
-      exit
-   then
-   idx A-START@ o E-S <> if -1 CMP-OFF-DIFF ! then ;
+   idx A-N @ >= if o idx CAPTURE-BAD exit then
+   o idx CMP-NAME-LEN? 0= if o idx CAPTURE-BAD exit then
+   idx ENTRIES DICT-ENTRY-START @ o E-S <> if -1 CMP-OFF-DIFF ! then ;
 
 : COMPARE-B ( -- )
    0 CMP-NAME-LEN-DIFF !
    0 CMP-OFF-DIFF !
    0 CMP-IDX !
+   false CMP-BAD-HELD !
    DICT-START
    begin dup DICT-END < while
       dup ENT? 0= if s" imgdump: corrupt dict entry" EXIT-STATUS:DATAERR die then
@@ -417,9 +399,6 @@ variable OKV
    CMP-NAME-LEN-DIFF @ 0= if
       CMP-IDX @ A-N @ <> if
          CMP-IDX @ CMP-BAD-IDX !
-         NULL-PTR CMP-BAD-P !
-         0 CMP-BAD-U !
-         0 CMP-BAD-L !
          -1 CMP-NAME-LEN-DIFF !
       then
    then ;
@@ -427,14 +406,16 @@ variable OKV
 : REPORT-COMPARE ( -- )
    CMP-NAME-LEN-DIFF @ if
       s" word size/name differences (name len):" type cr
-      CMP-BAD-IDX @ A-N @ < if 60 EMITC 32 EMITC CMP-BAD-IDX @ PRINT-A-NL then
-      CMP-BAD-P @ 0= 0= if 62 EMITC 32 EMITC PRINT-BAD-NL then
+      CMP-BAD-IDX @ A-N @ < if
+         60 EMITC 32 EMITC CMP-BAD-IDX @ ENTRIES PRINT-NAME-SIZE
+      then
+      CMP-BAD-HELD @ if 62 EMITC 32 EMITC CMP-BAD PRINT-NAME-SIZE then
       s" imgdump: dictionaries differ" EXIT-STATUS:FAILURE die
    then
    CMP-OFF-DIFF @ if
       s" word sizes identical; offsets shifted (first entry):" type cr
-      0 PRINT-A-ENTRY
-      PRINT-B0
+      0 ENTRIES PRINT-ENTRY
+      CMP-B0 PRINT-ENTRY
       exit
    then
    s" identical dicts" type cr ;
