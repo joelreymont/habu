@@ -432,29 +432,35 @@ SINK-LEN SCRATCH-BUFFER: SINK
    then
    construct return-input clean ;
 
+\ The borrow lets its connection go, owned by no task until the next ADOPT, so
+\ a body that kept it can no longer run statements on it or close it.
+: LET-GO ( ^borrow -- n ) {: b:^ :}
+   b BORROW-CONN @ {: id:n :}
+   0 b BORROW-CONN !
+   id NO-OWNER ADOPT
+   id ;
+
 \ With nobody waiting, a connection the idle list cannot grow to hold closes
 \ as ABANDON closes it, and the borrow ends with the allocation's fault.
 : GIVE-BACK ( ^borrow -- ) {: b:^ :}
    b POOL-OF {: p:^ :}
-   b BORROW-CONN @ {: id:n :}
-   0 b BORROW-CONN !
+   b LET-GO {: id:n :}
    p WAITING? if id p HAND-ON  p UNLOCK  exit then
    [: id p PUSH-IDLE ;] catch {: code:n :}
    code 0= if p UNLOCK exit then
    p LOSE  p UNLOCK
-   id >CONNECTION ABANDON
+   id FINISH
    code throw ;
 
 \ A connection left mid-session goes to the head waiter marked, for it to
 \ reset; with nobody waiting it is dropped.
 : GIVE-DIRTY ( ^borrow -- ) {: b:^ :}
    b POOL-OF {: p:^ :}
-   b BORROW-CONN @ {: id:n :}
-   0 b BORROW-CONN !
    p WAITING? if
-      1 id >CONNECTION CONN-SLOT DIRTY!
-      id p HAND-ON  p UNLOCK  exit
+      1 b HELD CONN-SLOT DIRTY!
+      b LET-GO p HAND-ON  p UNLOCK  exit
    then
+   b LET-GO {: id:n :}
    id HALF-CLOSE  id p SHELVE ;
 
 \ pg.f closed the connection, so its room is free.
@@ -503,8 +509,7 @@ SINK-LEN SCRATCH-BUFFER: SINK
 : DISCARD ( ^borrow -- ) {: b:^ :}
    b HELD LIVE? 0= if b DROP-HELD exit then
    b POOL-OF {: p:^ :}
-   b BORROW-CONN @ {: id:n :}
-   0 b BORROW-CONN !
+   b LET-GO {: id:n :}
    id HALF-CLOSE  p LOCK  id p SHELVE ;
 
 \ A marked connection is reset and set up again as a new one; `failed` is a

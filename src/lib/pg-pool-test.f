@@ -37,6 +37,7 @@ variable SETUPS
 variable FIRST-PID                        \ backend of the case's first borrow
 variable SEEN-PID                         \ backend the waiter's body ran on, 0 none
 TYPED-VARIABLE SEEN-IDLE bool             \ the waiter's connection was IDLE?
+TYPED-VARIABLE KEPT PG:connection          \ the connection a body kept past its borrow
 5000000000 constant DRAIN-NS              \ a dropped session's end, at the latest
 
 TASK:MIN-STACK TASK:TASK SERVED-WAITER
@@ -384,6 +385,15 @@ TASK:MIN-STACK TASK:TASK STREAMER
    AWAIT-GONE ;
 
 
+\ Once its borrow ends, a connection the body kept is no task's: closing it
+\ throws, and the pool lends it again.
+: KEPT-CASES ( -- )
+   s" a connection kept past its borrow cannot be closed by its body" T-LABEL
+   ONE @ [: KEPT ! ;] WITH-CONNECTION
+   [: KEPT @ PG:CLOSE ;] PG:E-HANDLE TTHROWSQ
+   ONE @ [: PID ;] WITH-CONNECTION 0 > TTRUE ;
+
+
 \ The BORROW-MACHINE table is spec/PgPoolTable.tla whole, so the table
 \ spec/PgPoolFollows.tla ties to the model spec/PgPool.tla is the code's.
 : TABLE-CASES ( -- )
@@ -410,6 +420,7 @@ TASK:MIN-STACK TASK:TASK STREAMER
    LONE-CASES
    DRAIN-CASES
    CLOSE-DRAIN-CASES
+   KEPT-CASES
    s" application_name=habu_pool_slow" INFO SLOW-INFO !
    [: SLOW-CONNECT ;] [: SLOW-SET-UP ;] POOL-OPEN SLOW !
    SETUP-CASES

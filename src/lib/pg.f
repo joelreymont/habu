@@ -207,6 +207,7 @@ $7FFFFFFF constant BINARY-MAX             \ libpq takes a value's or a copy piec
 30000 constant USER-TIMEOUT-MS            \ tcp_user_timeout, Linux only: ms the peer may go unheard while data or a probe is out
 7 constant LOGIN-N                        \ the four liveness settings, dbname, password and the NULL ending each array
 -1 constant NO-CONN                       \ RES-CONN of a free or half-claimed slot
+-1 constant NO-OWNER                      \ CONN-OWNER of a connection no task holds
 -1 constant NO-RES                        \ a pipeline statement's result slot once handed over
 1 constant CANCEL-BUSY                    \ CONN-CANCEL's bit: a task dispatches through it
 -1 constant CANCEL-RACED                  \ a CONN-CANCEL swap another task's change beat
