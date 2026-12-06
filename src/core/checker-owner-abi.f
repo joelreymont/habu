@@ -54,8 +54,8 @@ $188 constant VERIFY-USES-OFF
 \ The verifier scopes its prospective compiler ordering answer to one body.
 $190 constant WITH-TICK-ORDER-OFF
 \ The source verifier's registrar: TRUST-DECL's registration, answering whether
-\ it retained the row, so the verifier reports only the declarations whose
-\ rows were kept.
+\ it retained the entry, so the verifier reports only the declarations whose
+\ entries were kept.
 $198 constant VERIFY-DECL-OFF
 \ The shadow rule a published colon definition meets, which VERIFY-DECL-OFF's
 \ registrar skips, asked of a declared one ( name len sig len -- ).
@@ -65,8 +65,8 @@ $1D8 constant VERIFY-SHADOW-OFF
 1 constant BOUND-KIND
 2 constant BOUND-SYM
 3 constant BOUND-EFFECT
-\ A BOUND-DICT row's record index, where every index from 0 names a record; a
-\ row of any other kind holds -1.
+\ A BOUND-DICT entry's record index, where every index from 0 names a record; an
+\ entry of any other kind holds -1.
 4 constant BOUND-RECORD
 5 constant BOUND-WID
 6 constant BOUND-ENTRY
@@ -95,7 +95,7 @@ $C0 constant OWNER-MARK-SIZE
 \ rolls back.
 $1B0 constant HELD-END-OFF
 \ The does> clause record a replayed TRUSTED: definer publishes at its `;`: its
-\ clause was checked before its row was declared, so VERIFY-SOURCE-DOES-OFF,
+\ clause was checked before its entry was declared, so VERIFY-SOURCE-DOES-OFF,
 \ which checks one first, is not this.
 $1B8 constant VERIFY-SOURCE-CLAUSE-OFF
 \ Completion: the verifier arms the cursor the next body check fires at, and
@@ -109,8 +109,8 @@ $1C8 constant VERIFY-EACH-VISIBLE-OFF
 \ visible effect record's offset + 1: 0 0 0 if nothing live binds it, 0 0 BINDING-REJECTED if rejected.
 $1D0 constant VERIFY-TOP-BINDING-OFF
 \ The control word's facts its reader tests: the word may read the source after
-\ it, it is deferred, its string operand names a word (a `names:` row), a
-\ `generates:` row states the words it creates, it may move the source root, its
+\ it, it is deferred, its string operand names a word (a `names:` declaration), a
+\ `generates:` declaration states the words it creates, it may move the source root, its
 \ record's facts text says `core-op`, and the field holding the id of an engine
 \ word, with the ids of `parses:` and `parses-through:`, the declarers of what
 \ such a word reads, and of `names:`.
@@ -141,7 +141,7 @@ CHECKER-OWNER-EXT:RECORD-PUBLISHED-OFF constant RECORD-PUBLISHED-OFF      \ ( n 
 CHECKER-OWNER-EXT:DP-CUT-OFF constant DP-CUT-OFF                         \ ( n -- )
 CHECKER-OWNER-EXT:PUBLICATION-USE-OFF constant PUBLICATION-USE-OFF \ ( [ n -- ] -- )
 CHECKER-OWNER-EXT:VERIFY-CTOR-DECL-OFF constant VERIFY-CTOR-DECL-OFF \ ( n n n n -- )
-CHECKER-OWNER-EXT:DECL-ROW-OFF constant DECL-ROW-OFF \ ( ^u8 n ^u8 n -- bool )
+CHECKER-OWNER-EXT:TRUST-DECL-OFF constant TRUST-DECL-OFF \ ( ^u8 n ^u8 n -- bool )
 
 \ These cells precede the record; callable offsets count from the record
 \ pointer, after them.

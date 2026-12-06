@@ -41,8 +41,8 @@ INSTALL
 : PREPARES ( -- )
    CHECKER-DECL-FRAME:PART-PREPARE ;
 
-\ DECL-EVENT commits first: it advances PF-COMMIT-N over the declaration's field
-\ rows, which the constructor and address-surface commits read.
+\ DECL-EVENT commits first: it advances PF-COMMIT-N over the declaration's
+\ fields, which the constructor and address-surface commits read.
 : COMMITS ( -- )
    DECL-EVENT:PART-COMMIT
    GENERATED-DECL-CTOR:PART-COMMIT

@@ -2,7 +2,7 @@
 \ (package DECL-EVENT); the front ends only recognise tokens. Both emit the same
 \ DEV-K-FIELD event; only the variant selector, held here, differs. The runner
 \ opens one declaration at a time: PART-SNAPSHOT starts an empty log, and the
-\ checker frame's rollback rewinds the declaration's field rows.
+\ checker frame's rollback rewinds the declaration's fields.
 
 package TYPE-DECL
 private
@@ -16,7 +16,7 @@ EXPORT SCHEMA-REG:SCHEMA-ROW-COUNT@
 EXPORT SCHEMA-REG:SCHEMA-ROW-ELEM@
 EXPORT SCHEMA-REG:SCHEMA-ROW-OK?
 
-\ --- syntax-event kinds (record tag values). Each event row holds a kind, VAR
+\ --- syntax-event kinds (record tag values). Each event holds a kind, VAR
 \ and FLD; their meaning by kind:
 \   DEV-K-POLICY       VAR = policy code   FLD = none      (header clause)
 \   DEV-K-DERIVE       VAR = feature code  FLD = none      (header clause)
@@ -85,15 +85,15 @@ variable DEV-CUR-VAR  \ current-variant selector: open variant id, else DEV-NO-V
    DEV-N @ DEV-CAP-V @ < IF exit THEN
    DEV-N @ 1 + DEV-GROW ;
 
-: DEV-ROW ( n -- ^n ) DEV-REC * DEV-BASE + ;
+: DEV-AT ( n -- ^n ) DEV-REC * DEV-BASE + ;
 : DEV-EMIT ( n n n -- ) {: k:n var:n fld:n :}
    DEV-ENSURE
-   DEV-N @ DEV-ROW {: r:^ :}
+   DEV-N @ DEV-AT {: r:^ :}
    k r DEV.KIND !   var r DEV.VAR !   fld r DEV.FLD !
    DEV-N @ 1 + DEV-N ! ;
-: DEV-PROV-KIND@ ( n -- n ) DEV-ROW DEV.KIND @ ;
-: DEV-PROV-VAR@ ( n -- n ) DEV-ROW DEV.VAR @ ;
-: DEV-PROV-FLD@ ( n -- n ) DEV-ROW DEV.FLD @ ;
+: DEV-PROV-KIND@ ( n -- n ) DEV-AT DEV.KIND @ ;
+: DEV-PROV-VAR@ ( n -- n ) DEV-AT DEV.VAR @ ;
+: DEV-PROV-FLD@ ( n -- n ) DEV-AT DEV.FLD @ ;
 : DEV-CUR-HAS-KIND? ( n -- bool ) {: k:n :}
    0
    DEV-N @ DEV-FROM @ ?do
@@ -165,7 +165,7 @@ public
    DEV-K-OPAQUE DEV-NO-VARIANT DEV-NO-FIELD DEV-EMIT ;
 
 \ Named-field variants carry no positional payload schema (ss=sc=pc=0); their
-\ field rows are found downstream by (family, variant id).
+\ fields are found downstream by (family, variant id).
 : VARIANT ( n str -- ) {: fam:n ns:str :}
    ns TYPE-NAME:VARIANT-REQUIRE
    fam ns DEV-VAR-ORD @ 0 0 0 SUMV-ADD {: vid:n :}
@@ -177,7 +177,7 @@ public
    DEV-NO-VARIANT DEV-CUR-VAR ! ;
 
 \ PF-ADD throws before the event (E-TFAM-DUP, E-PF-NAME, E-TFAM-CASE), so a malformed
-\ field emits none and leaves the ordinal untouched; the event carries the row's id.
+\ field emits none and leaves the ordinal untouched; the event carries the field's id.
 : FIELD ( n str n n n n n n n -- )
    {: fam:n ns:str sch:n slot:n cellsn:n boff:n bytesn:n al:n flags:n :}
    fam DEV-CUR-VAR @ ns sch slot cellsn boff bytesn al flags PF-ADD

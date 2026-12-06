@@ -9,7 +9,7 @@
 \ The reason and fix are TYPE-DECL's armed reason (TDECL-ARM), the one store
 \ every declaration catcher reads; a front end arms it with REJECT or EXPECT. A
 \ code raised with no reason armed for it arrives bare, and PICK-REASON reads the
-\ rows each code's owner lays with EXPLAIN. Declarations never nest, so the
+\ entries each code's owner lays with EXPLAIN. Declarations never nest, so the
 \ record is one frame.
 using TYPE-DECL
 
@@ -97,12 +97,12 @@ private
 : TOKEN-SPAN@ ( -- str )
    S-TOKEN SRC@  S-TOKEN SLOT@  REJECTION:KEPT ;
 
-\ A reason row is the explaining file's data, laid by EXPLAIN where it runs:
-\ the previous row, the code, the reason's and the fix's lengths, then
+\ A reason entry is the explaining file's data, laid by EXPLAIN where it runs:
+\ the previous entry, the code, the reason's and the fix's lengths, then
 \ the reason padded to a cell, then the fix. Each
 \ owner explains its codes reading its own constants, so a renumbered code
 \ keeps its text: owners loaded before this file are explained at the end of
-\ this package, later ones beside their constants. NEWEST and each row's first
+\ this package, later ones beside their constants. NEWEST and each entry's first
 \ cell are declared address cells, NULL-PTR for none, so the linker relocates
 \ them.
 PERSISTED-PTR-VARIABLE NEWEST
@@ -111,34 +111,34 @@ PERSISTED-PTR-VARIABLE NEWEST
 
 : NOTHING$ ( -- str ) s" " ;
 
-\ The bytes a text of n bytes takes in a row.
+\ The bytes a text of n bytes takes in an entry.
 : PADDED ( n -- n ) 1 cells 1- + 1 cells / cells ;
 
-: ROW-PREV ( ^n -- ^n ) 0 ptr-field @ ;
-: ROW-CODE ( ^n -- n ) cell+ @ ;
-: ROW-REASON$ ( ^n -- str ) {: r:^ :}
+: ENTRY-PREV ( ^n -- ^n ) 0 ptr-field @ ;
+: ENTRY-CODE ( ^n -- n ) cell+ @ ;
+: ENTRY-REASON$ ( ^n -- str ) {: r:^ :}
    r 4 cells + BYTE-VIEW  r 2 cells + @ >str ;
-: ROW-FIX$ ( ^n -- str ) {: r:^ :}
+: ENTRY-FIX$ ( ^n -- str ) {: r:^ :}
    r 4 cells +  r 2 cells + @ PADDED +  BYTE-VIEW  r 3 cells + @ >str ;
 
-\ The newest row that explains a code, NULL-PTR when none does.
-: REASON-ROW ( n -- ^n ) {: code:n :}
+\ The newest entry that explains a code, NULL-PTR when none does.
+: REASON-ENTRY ( n -- ^n ) {: code:n :}
    NEWEST @
    BEGIN dup NULL-PTR <> WHILE
-      dup ROW-CODE code = IF EXIT THEN
-      ROW-PREV
+      dup ENTRY-CODE code = IF EXIT THEN
+      ENTRY-PREV
    REPEAT ;
 
-\ Whether a reason explains the code: one armed for it, or its row.
+\ Whether a reason explains the code: one armed for it, or its entry.
 : REASON? ( n -- bool ) {: code:n :}
-   TDECL-ARMED code =  code REASON-ROW NULL-PTR <>  or ;
+   TDECL-ARMED code =  code REASON-ENTRY NULL-PTR <>  or ;
 
-\ The reason and fix for the code: the armed ones, else its row's, else empty.
+\ The reason and fix for the code: the armed ones, else its entry's, else empty.
 : PICK-REASON ( n -- str str ) {: code:n :}
    TDECL-ARMED code = IF TDECL-WHY@ EXIT THEN
-   code REASON-ROW {: r:^ :}
+   code REASON-ENTRY {: r:^ :}
    r NULL-PTR = IF NOTHING$ NOTHING$ EXIT THEN
-   r ROW-REASON$  r ROW-FIX$ ;
+   r ENTRY-REASON$  r ENTRY-FIX$ ;
 
 public
 
@@ -224,10 +224,10 @@ public
 \ reading its own constant. Each copy follows its allot: allot zeroes reused
 \ space it hands out, padding included.
 : EXPLAIN ( str str n -- ) {: s:str fs:str code:n :}
-   code REASON-ROW NULL-PTR <> IF E-REASON-DUP throw THEN
-   datum here CELL-VIEW {: row:^ :}
+   code REASON-ENTRY NULL-PTR <> IF E-REASON-DUP throw THEN
+   datum here CELL-VIEW {: e:^ :}
    here ptr-cell-mark 0 ,
-   NEWEST @ row 0 ptr-field !
+   NEWEST @ e 0 ptr-field !
    code ,  s STR:LEN ,  fs STR:LEN ,
    here BYTE-VIEW {: d:^ :}
    s STR:LEN PADDED allot
@@ -235,7 +235,7 @@ public
    here BYTE-VIEW {: fd:^ :}
    fs STR:LEN PADDED allot
    fs fd COPY-BYTES
-   row NEWEST ! ;
+   e NEWEST ! ;
 
 private
 
@@ -291,7 +291,7 @@ TFAM:E-TDECL-DEF-NAME EXPLAIN
 \ word. One state carries both facts, so no caller can ask for a replay that
 \ generates or a live declaration that does not. The front ends' grammar,
 \ registry calls and records are those of a live declaration, so a replay
-\ registers the same rows.
+\ registers the same entries.
 \ The stream is HEAD (the family name the callers lexed first) and BODY (the
 \ space-separated rest). A zero-length HEAD reaches the front end's "missing
 \ name" gate instead of promoting the first body token.

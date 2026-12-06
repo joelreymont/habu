@@ -17,7 +17,7 @@ package CORE-PREFIX
 public
 
 : FIRST-RECORD ( -- n )
-   \ A replayed prefix can hold another marker; the earliest row in hb's own
+   \ A replayed prefix can hold another marker; the earliest record in hb's own
    \ CORE-PREFIX private wordlist is the original boundary.
    OWN-WL {: wl:n :}
    ndict@ 0 ?do

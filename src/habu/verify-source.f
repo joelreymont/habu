@@ -4908,10 +4908,10 @@ private
 : COMPOSE-SUBJ! ( str -- n )
    SOURCE-ROOT:CANONICAL drop {: p:str :}
    p SOURCE-ROOT:ENGINE$ SOURCE-ROOT:RELATIVE {: q:str :}
-   q REQUIRE-REG:ROW-OF 0 < IF p ELSE q THEN {: path:str :}
+   q REQUIRE-REG:ENTRY-OF 0 < IF p ELSE q THEN {: path:str :}
    path STR:DATA COMPOSE-SUBJ-PATH path STR:LEN BYTE-COPY
    path STR:LEN COMPOSE-SUBJ-PATH-U !
-   COMPOSE-SUBJ-PATH path STR:LEN >str REQUIRE-REG:ROW-OF ;
+   COMPOSE-SUBJ-PATH path STR:LEN >str REQUIRE-REG:ENTRY-OF ;
 
 \ The registry suffix and the caller's checker scope survive the composition's
 \ success and throw.

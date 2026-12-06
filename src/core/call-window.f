@@ -7,7 +7,7 @@ PTR-VARIABLE STATE  variable STATE-N  variable STATE-CAP
 
 EXPORT CHECK:CWIN-STATE
 \ The owner can record calls before this checked header is loaded. Transfer
-\ that allocation with its rows, then clear the retired header so capture has
+\ that allocation with its entries, then clear the retired header so capture has
 \ only one live store to prepare. Reinstalling the current header is harmless.
 : INSTALL ( -- )
    CWIN-STATE {: prior:^ prior-n:^ prior-cap:^ :}

@@ -39,8 +39,8 @@
 \ blank is spelled for `required`.
 \
 \ The edges, (requirer, required) pairs, are an open-addressed set of cells
-\ at most half full: each pair is one key, the requirer's id above bit 32. A
-\ row per edge holds its key and, in EDGE-TEXTS, the require's spelling.
+\ at most half full: each pair is one key, the requirer's id above bit 32. An
+\ entry per edge holds its key and, in EDGE-TEXTS, the require's spelling.
 \
 \ CHECK records each record it judges, with ASKS, the requires files made so
 \ far, as a compile read, so a link can judge the part's calls again.
@@ -59,15 +59,15 @@ SCRATCH-VARIABLE EDGE-CAP            \ in cells, a power of 2
 SCRATCH-VARIABLE EDGE-N
 PTR-VARIABLE EDGE-KEYS               \ per edge, its key
 SCRATCH-VARIABLE EDGE-KEYS-CAP       \ in cells
-PTR-VARIABLE EDGE-TEXTS              \ per edge, its spelling's, as PATH-ROWS
+PTR-VARIABLE EDGE-TEXTS              \ per edge, its spelling's, as PATHS
 SCRATCH-VARIABLE EDGE-TEXTS-CAP      \ in cells
 SCRATCH-VARIABLE ASKED               \ the requires files made so far (EDGE)
-PTR-VARIABLE PATH-ROWS               \ per id, its path's offset and length
-SCRATCH-VARIABLE PATH-ROWS-CAP       \ in cells
-PTR-VARIABLE ROOT-ROWS               \ per id, its root's, as PATH-ROWS
-SCRATCH-VARIABLE ROOT-ROWS-CAP       \ in cells
-PTR-VARIABLE HOME-ROWS               \ per id, its home root's, as PATH-ROWS
-SCRATCH-VARIABLE HOME-ROWS-CAP       \ in cells
+PTR-VARIABLE PATHS                   \ per id, its path's offset and length
+SCRATCH-VARIABLE PATHS-CAP           \ in cells
+PTR-VARIABLE ROOTS                   \ per id, its root's, as PATHS
+SCRATCH-VARIABLE ROOTS-CAP           \ in cells
+PTR-VARIABLE HOMES                   \ per id, its home root's, as PATHS
+SCRATCH-VARIABLE HOMES-CAP           \ in cells
 PTR-VARIABLE PATH-TEXT               \ the paths', roots' and spellings' bytes
 SCRATCH-VARIABLE PATH-TEXT-CAP       \ in cells
 SCRATCH-VARIABLE PATH-TEXT-U         \ in bytes
@@ -85,14 +85,14 @@ PTR-VARIABLE NAMED-F                 \ the bytes of UNREQUIRED's f
 SCRATCH-VARIABLE NAMED-F-CAP         \ in bytes
 PTR-VARIABLE KEPT                    \ the bytes of KEPT$
 SCRATCH-VARIABLE KEPT-CAP            \ in bytes
-\ The image's: PATH-ROWS for ids to IMAGE-N, then their path bytes; and SPAN-N
+\ The image's: PATHS for ids to IMAGE-N, then their path bytes; and SPAN-N
 \ spans of records, each its first, its end and their file's id.
 PERSISTED-PTR-VARIABLE IMAGE-PATHS
 variable IMAGE-N
 PERSISTED-PTR-VARIABLE IMAGE-SPANS
 variable SPAN-N
-PTR-VARIABLE SPAN-ROWS               \ the spans an end file states
-SCRATCH-VARIABLE SPAN-ROWS-CAP       \ in cells
+PTR-VARIABLE SPANS                   \ the spans an end file states
+SCRATCH-VARIABLE SPANS-CAP           \ in cells
 
 : UNMAP-CELLS ( ^n n -- ) {: t:^ n:n :}
    t n cells ARENA-UNMAP ;
@@ -184,13 +184,13 @@ private
    EDGE-SET @ {: t:^ :}
    t  t EDGE-CAP @ key EDGE-PROBE cells +  @ key = ;
 
-: TEXT! ( str n ^^n ^n -- ) {: s:str id:n rows:^ cap:^ :}
-   rows cap id 1 + 2 * GROW-CELLS
+: TEXT! ( str n ^^n ^n -- ) {: s:str id:n t:^ cap:^ :}
+   t cap id 1 + 2 * GROW-CELLS
    PATH-TEXT PATH-TEXT-CAP PATH-TEXT-U @ s STR:LEN + CELL / 1 + GROW-CELLS
    PATH-TEXT-U @ {: off:n :}
    s STR:DATA  PATH-TEXT @ BYTE-VIEW off +  s STR:LEN >span ARENA-COPY
-   off rows @ id 2 * cells + !
-   s STR:LEN rows @ id 2 * 1 + cells + !
+   off t @ id 2 * cells + !
+   s STR:LEN t @ id 2 * 1 + cells + !
    off s STR:LEN + PATH-TEXT-U ! ;
 
 : IMAGE-PATH$ ( n -- str ) {: id:n :}
@@ -199,17 +199,17 @@ private
    t IMAGE-N @ 1 + 2 * cells + BYTE-VIEW off +
    t id 2 * 1 + cells + @ >str ;
 
-: TEXT$ ( n ^n -- str ) {: id:n rows:^ :}
-   rows id 2 * cells + @ {: off:n :}
-   PATH-TEXT @ BYTE-VIEW off +  rows id 2 * 1 + cells + @ >str ;
+: TEXT$ ( n ^n -- str ) {: id:n t:^ :}
+   t id 2 * cells + @ {: off:n :}
+   PATH-TEXT @ BYTE-VIEW off +  t id 2 * 1 + cells + @ >str ;
 
 : PATH$ ( n -- str ) {: id:n :}
    id IMAGE-N @ <= if id IMAGE-PATH$ exit then
-   id PATH-ROWS @ TEXT$ ;
+   id PATHS @ TEXT$ ;
 
 : ROOT$ ( n -- str ) {: id:n :}
    id IMAGE-N @ <= if s" " exit then
-   id ROOT-ROWS @ TEXT$ ;
+   id ROOTS @ TEXT$ ;
 
 : SLASH? ( n str -- bool ) {: k:n s:str :}
    k s STR:LEN >= if 0 0= 0= exit then
@@ -263,7 +263,7 @@ private
 \ built-in file, else the root it was minted under.
 : HOME$ ( n -- str ) {: id:n :}
    id IMAGE-N @ <= if ENGINE$ exit then
-   id HOME-ROWS @ TEXT$ {: h:str :}
+   id HOMES @ TEXT$ {: h:str :}
    h STR:LEN 0= if ENGINE$ exit then
    h ;
 
@@ -487,7 +487,7 @@ private
    id NAMED-D NAMED-D-CAP NAME$ {: d:str :}
    cur NAMED-F NAMED-F-CAP NAME$ {: f:str :}
    \ Spelled before OPEN, as SPELLED's search may build a record; the REJECTION
-   \ words after it move neither the path rows nor UNDER's bytes it is in.
+   \ words after it move neither the paths nor UNDER's bytes it is in.
    id cur SPELLED {: ups:n s:str :}
    s" E-UNREQUIRED" REJECTION:OPEN
    t TICKS  s"  is defined in " REJECTION:EMIT-STR  d TICKS
@@ -517,13 +517,13 @@ public
 \ root, and its own requires resolve under the engine root's.
 : MINT ( str str -- n ) {: p:str root:str :}
    MINTED @ IMAGE-N @ max 1 + {: id:n :}
-   p id PATH-ROWS PATH-ROWS-CAP TEXT!
+   p id PATHS PATHS-CAP TEXT!
    p PORTABLE? if
-      s" " id ROOT-ROWS ROOT-ROWS-CAP TEXT!
-      root id HOME-ROWS HOME-ROWS-CAP TEXT!
+      s" " id ROOTS ROOTS-CAP TEXT!
+      root id HOMES HOMES-CAP TEXT!
    else
-      root id ROOT-ROWS ROOT-ROWS-CAP TEXT!
-      s" " id HOME-ROWS HOME-ROWS-CAP TEXT!
+      root id ROOTS ROOTS-CAP TEXT!
+      s" " id HOMES HOMES-CAP TEXT!
    then
    id MINTED !
    id ;
@@ -623,25 +623,25 @@ public
 \ The image's records [first, end) are file id's: a build's end file states
 \ each run of one file's records.
 : SPAN ( n n n -- ) {: first:n end:n id:n :}
-   SPAN-ROWS SPAN-ROWS-CAP SPAN-N @ 1 + 3 * GROW-CELLS
-   SPAN-N @ 3 * cells SPAN-ROWS @ + {: s:^ :}
+   SPANS SPANS-CAP SPAN-N @ 1 + 3 * GROW-CELLS
+   SPAN-N @ 3 * cells SPANS @ + {: s:^ :}
    first s !  end s CELL + !  id s 2 cells + !
    SPAN-N @ 1 + SPAN-N ! ;
 
 \ A build's end file keeps the ids it minted, with their paths, and the spans
 \ it stated where the image keeps DATA.
 : PERSIST ( -- )
-   MINTED @ 1 + 2 * {: rows:n :}
+   MINTED @ 1 + 2 * {: ps:n :}
    align here CELL-VIEW {: t:^ :}
-   rows cells PATH-TEXT-U @ + allot
-   PATH-ROWS @ t rows ARENA-CELLS-COPY
+   ps cells PATH-TEXT-U @ + allot
+   PATHS @ t ps ARENA-CELLS-COPY
    PATH-TEXT @ BYTE-VIEW
-   t rows cells + BYTE-VIEW  PATH-TEXT-U @ >span  ARENA-COPY
+   t ps cells + BYTE-VIEW  PATH-TEXT-U @ >span  ARENA-COPY
    t IMAGE-PATHS !  MINTED @ IMAGE-N !
    align here CELL-VIEW {: s:^ :}
    SPAN-N @ 3 * {: cs:n :}
    cs cells allot
-   SPAN-ROWS @ s cs ARENA-CELLS-COPY
+   SPANS @ s cs ARENA-CELLS-COPY
    s IMAGE-SPANS ! ;
 
 ;package

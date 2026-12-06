@@ -1,15 +1,15 @@
 \ include.f: checked source loading. SOURCE-ROOT resolves paths against the owner
-\ root, REQUIRE-REG records loaded files (engine rows frozen at boot), the event
+\ root, REQUIRE-REG records loaded files (engine entries frozen at boot), the event
 \ log feeds a discovery pass, and the frames hold each open file. `include` only
 \ composes source; package reopening owns shared namespace.
 \
 \ The engine's own source root: the working directory when it carries the
-\ engine's first row; else the executable's tree when that does (`%`, two
+\ engine's first entry; else the executable's tree when that does (`%`, two
 \ levels above <tree>/bin/hb); else the working directory. The working
 \ directory comes first because a stdin session's requires search it before
-\ the root and only the root's physical copy of a row is frozen: with `%`
+\ the root and only the root's physical copy of an entry is frozen: with `%`
 \ first, a copied tree there would load as application source. A build's fresh
-\ registry holds no row, so its rows are relative to the working directory.
+\ registry holds no entry, so its entries are relative to the working directory.
 \ Derived on first need from the executable's path and realpath, not through
 \ SOURCE-INPUT: it is a fact of this process. Deriving touches only JOIN, WORK,
 \ Z and CANON scratch, so NORMAL-BUF and CANDIDATE-BUF survive.
@@ -27,12 +27,12 @@ private
 
 \ A DATA block of (offset, length, file id) triples followed by path bytes.
 PERSISTED-PTR-VARIABLE FROZEN
-\ One movable mapping: row i's path pointer, ROW-CAP cells on (ROW-LENS) its
-\ length, ROW-CAP further (ROW-IDS) its file id; path chunks never move.
-PERSISTED-PTR-U8-TABLE-VARIABLE ROWS
-PERSISTED-PTR-VARIABLE ROW-LENS
-PERSISTED-PTR-VARIABLE ROW-IDS
-variable ROW-CAP
+\ One movable mapping: entry i's path pointer, ENTRY-CAP cells on (ENTRY-LENS) its
+\ length, ENTRY-CAP further (ENTRY-IDS) its file id; path chunks never move.
+PERSISTED-PTR-U8-TABLE-VARIABLE ENTRIES
+PERSISTED-PTR-VARIABLE ENTRY-LENS
+PERSISTED-PTR-VARIABLE ENTRY-IDS
+variable ENTRY-CAP
 PERSISTED-PTR-U8-TABLE-VARIABLE CHUNK
 variable PREFIX-N
 
@@ -65,11 +65,11 @@ variable REQUIRE-SAVE-BASE
 
 public
 
-\ Rows recorded while the boot registry is open describe what the ENGINE
-\ carries; every other row, what a process loaded. Only the boot prefix opens
+\ Entries recorded while the boot registry is open describe what the ENGINE
+\ carries; every other entry, what a process loaded. Only the boot prefix opens
 \ it. Loading this file is not the signal: a build
 \ re-loads it into a booted engine, which would then record every later require
-\ portably and stop recognising its own canonical rows.
+\ portably and stop recognising its own canonical entries.
 : BOOT-OPEN ( -- )
    INCLUDE-TRUE REQUIRE-BOOT-V ! ;
 
@@ -78,7 +78,7 @@ private
 : REQUIRE-BOOT-OPEN? ( -- bool )
    REQUIRE-BOOT-V @ 0= 0= ;
 
-\ While the registry is open every row so far is the engine's, because only the
+\ While the registry is open every entry so far is the engine's, because only the
 \ prefix records there; once closed, the frozen count says.
 : REQUIRE-BOOT-LIMIT ( -- n )
    REQUIRE-BOOT-OPEN? if REQUIRE-N @ exit then
@@ -454,7 +454,7 @@ private
    repeat ;
 
 
-\ The program file `hb prog.f` runs. No registry row names it: one appended on
+\ The program file `hb prog.f` runs. No registry entry names it: one appended on
 \ first use would vanish as a failed require or a discovery pass rolls back.
 PROGRAM-FILE-CELL RESERVED-PTR-U8-CELL PROGRAM-ARG
 create PROGRAM-BUF PATH-BYTES allot
@@ -474,7 +474,7 @@ SCRATCH-VARIABLE PROGRAM-ID
    n PROGRAM-U ! ;
 
 \ Whether a canonical path is the program file. A fresh discovery registry
-\ (REQUIRE-REG:SNAPSHOT) hides it, as it hides every row recorded before it.
+\ (REQUIRE-REG:SNAPSHOT) hides it, as it hides every entry recorded before it.
 : PROGRAM? ( str -- bool ) {: s:str :}
    REQUIRE-BASE @ 0= 0= if INCLUDE-FALSE exit then
    PROGRAM-INIT
@@ -613,7 +613,7 @@ public
 
 \ The resolver does not reject: RESOLVE loads nothing, and in a build it
 \ searches the process's current root, so a word may ask where a file lies.
-\ Each loading word rejects before it writes a row: a row a caught rejection
+\ Each loading word rejects before it writes an entry: an entry a caught rejection
 \ left would lie outside the build's space. Public for provided, which this
 \ file defines outside SOURCE-ROOT. w is the word the program called.
 : BUILD-REJECT ( str str -- ) {: w:str path:str :}
@@ -1065,7 +1065,7 @@ EXPORT BOOT:data-base
 EXPORT LOADER:INCLUDE-DIE
 
 $7FFFFFFFFFFFFFFF constant MAX-BYTES
-$7FFFFFFFFFFFFFFF 3 cells / constant ROW-LIMIT
+$7FFFFFFFFFFFFFFF 3 cells / constant ENTRY-LIMIT
 3 cells constant CHUNK-HEAD
 MAX-BYTES CHUNK-HEAD - constant CHUNK-LIMIT
 
@@ -1082,42 +1082,42 @@ CAST: CHUNK-COUNTS ( ^^u8 -- ^n )
 : FROZEN-SLOT ( n -- ^u8 ) {: idx:n :}
    FROZEN @ idx FROZEN-REC @ + ;
 
-: ROW-PTR ( n -- ^^u8 )
-   ROWS @ swap ptr-field ;
+: ENTRY-PTR ( n -- ^^u8 )
+   ENTRIES @ swap ptr-field ;
 
-: ROW-PTR@ ( n -- ^u8 )
-   ROW-PTR @ ;
+: ENTRY-PTR@ ( n -- ^u8 )
+   ENTRY-PTR @ ;
 
-: ROW-LEN-ADDR ( n -- ^n )
-   ROW-LENS @ swap cells + ;
+: ENTRY-LEN-ADDR ( n -- ^n )
+   ENTRY-LENS @ swap cells + ;
 
-: ROW-LEN@ ( n -- n )
-   ROW-LEN-ADDR @ ;
+: ENTRY-LEN@ ( n -- n )
+   ENTRY-LEN-ADDR @ ;
 
-: ROW-ID-ADDR ( n -- ^n )
-   ROW-IDS @ swap cells + ;
+: ENTRY-ID-ADDR ( n -- ^n )
+   ENTRY-IDS @ swap cells + ;
 
 : FROZEN-BYTES ( n -- n )
    3 * cells ;
 
-: ROW-NEW-CAP ( n -- n ) {: need:n :}
+: ENTRY-NEW-CAP ( n -- n ) {: need:n :}
    need $40 max
-   ROW-CAP @ ROW-LIMIT 2 / <= if ROW-CAP @ 2 * max then ;
+   ENTRY-CAP @ ENTRY-LIMIT 2 / <= if ENTRY-CAP @ 2 * max then ;
 
 : COLS-MAP ( n -- ^^u8 )
    3 * cells {: bytes:n :}
    bytes map-anon 0 <> if
-      drop bytes s" the loader's row table" s" " REJECTION:MAP-PASS-FILE
+      drop bytes s" the loader's entry table" s" " REJECTION:MAP-PASS-FILE
    then ;
 
-: COLS-UNMAP ( ^^u8 n -- ) {: rows:^ cap:n :}
-   rows cap 3 * cells munmap 0 < if
-      s" require: cannot release the row table" INCLUDE-DIE
+: COLS-UNMAP ( ^^u8 n -- ) {: t:^ cap:n :}
+   t cap 3 * cells munmap 0 < if
+      s" require: cannot release the entry table" INCLUDE-DIE
    then ;
 
-: ROW-GROW ( n -- ) {: need:n :}
-   need ROW-NEW-CAP {: cap:n :}
-   ROWS @ ROW-LENS @ ROW-IDS @ ROW-CAP @
+: ENTRY-GROW ( n -- ) {: need:n :}
+   need ENTRY-NEW-CAP {: cap:n :}
+   ENTRIES @ ENTRY-LENS @ ENTRY-IDS @ ENTRY-CAP @
    {: old:^ oldlens:^ oldids:^ oldcap:n :}
    cap COLS-MAP {: base:^ :}
    base BYTE-VIEW cap cells + CELL-VIEW {: lens:^ :}
@@ -1127,22 +1127,22 @@ CAST: CHUNK-COUNTS ( ^^u8 -- ^n )
       oldlens i cells + @ lens i cells + !
       oldids i cells + @ ids i cells + !
    loop
-   base ROWS !
-   lens ROW-LENS !
-   ids ROW-IDS !
-   cap ROW-CAP !
+   base ENTRIES !
+   lens ENTRY-LENS !
+   ids ENTRY-IDS !
+   cap ENTRY-CAP !
    oldcap 0 > if old oldcap COLS-UNMAP then ;
 
-: ROW-ENSURE ( n -- ) {: need:n :}
-   need ROW-CAP @ > if need ROW-GROW then ;
+: ENTRY-ENSURE ( n -- ) {: need:n :}
+   need ENTRY-CAP @ > if need ENTRY-GROW then ;
 
-: ROWS-RELEASE ( -- )
-   ROW-CAP @ 0= if exit then
-   ROWS @ ROW-CAP @ COLS-UNMAP
-   NULL-PTR ROWS !
-   NULL-PTR ROW-LENS !
-   NULL-PTR ROW-IDS !
-   0 ROW-CAP ! ;
+: ENTRIES-RELEASE ( -- )
+   ENTRY-CAP @ 0= if exit then
+   ENTRIES @ ENTRY-CAP @ COLS-UNMAP
+   NULL-PTR ENTRIES !
+   NULL-PTR ENTRY-LENS !
+   NULL-PTR ENTRY-IDS !
+   0 ENTRY-CAP ! ;
 
 : CHUNK-PREV@ ( ^^u8 -- ^^u8 )
    0 ptr-field @ ;
@@ -1224,7 +1224,7 @@ CAST: CHUNK-COUNTS ( ^^u8 -- ^n )
 
 : LIVE-BYTES ( -- n )
    0 REQUIRE-N @ 0 ?do
-      i PREFIX-N @ < if i FROZEN-LEN else i ROW-LEN@ then +
+      i PREFIX-N @ < if i FROZEN-LEN else i ENTRY-LEN@ then +
    loop ;
 
 : PACK-BYTES ( n -- n ) REQUIRE-N @ FROZEN-BYTES + ;
@@ -1237,42 +1237,42 @@ CAST: CHUNK-COUNTS ( ^^u8 -- ^n )
 public
 
 : SLOT ( n -- ^u8 ) {: idx:n :}
-   idx PREFIX-N @ < if idx FROZEN-SLOT else idx ROW-PTR@ then ;
+   idx PREFIX-N @ < if idx FROZEN-SLOT else idx ENTRY-PTR@ then ;
 
 : LEN ( n -- n ) {: idx:n :}
-   idx PREFIX-N @ < if idx FROZEN-LEN else idx ROW-LEN@ then ;
+   idx PREFIX-N @ < if idx FROZEN-LEN else idx ENTRY-LEN@ then ;
 
-\ Row idx's file id: 0 for a row no require or end file minted one for.
+\ Entry idx's file id: 0 for an entry no require or end file minted one for.
 : ID ( n -- n ) {: idx:n :}
    idx PREFIX-N @ < if idx FROZEN-REC 2 cells + @ exit then
-   idx ROW-ID-ADDR @ ;
+   idx ENTRY-ID-ADDR @ ;
 
 : APPEND ( str -- ) {: s:str :}
    REQUIRE-N @ {: idx:n :}
-   idx 1+ ROW-ENSURE
+   idx 1+ ENTRY-ENSURE
    s STR:LEN CHUNK-SPACE {: path:^ :}
    s STR:DATA path s STR:LEN BYTE-COPY
-   path idx ROW-PTR !
-   s STR:LEN idx ROW-LEN-ADDR !
-   0 idx ROW-ID-ADDR !
+   path idx ENTRY-PTR !
+   s STR:LEN idx ENTRY-LEN-ADDR !
+   0 idx ENTRY-ID-ADDR !
    idx 1+ REQUIRE-N ! ;
 
 \ APPEND of a file the image carries, which a build's end file mints its id
-\ for: the rows' order is their ids'.
+\ for: the entries' order is their ids'.
 : APPEND-FILE ( str -- ) {: s:str :}
    s APPEND
-   s NULL$ REQUIRES:MINT  REQUIRE-N @ 1- ROW-ID-ADDR ! ;
+   s NULL$ REQUIRES:MINT  REQUIRE-N @ 1- ENTRY-ID-ADDR ! ;
 
 : REWIND ( n -- ) {: keep:n :}
    keep PREFIX-N @ <= if
       CHUNKS-RELEASE
    else
-      keep 1- dup ROW-PTR@ swap ROW-LEN@ >str CHUNKS-TRIM
+      keep 1- dup ENTRY-PTR@ swap ENTRY-LEN@ >str CHUNKS-TRIM
    then
    keep REQUIRE-N !
    CLAMP ;
 
-\ Four other cells are cursors into rows; a bare REQUIRE-N ! would leave them
+\ Four other cells are cursors into the entries; a bare REQUIRE-N ! would leave them
 \ past the new end.
 : TRUNCATE ( n -- )
    {: keep:n :}
@@ -1289,16 +1289,16 @@ public
 
 \ A failed require may have loaded a child in a reader or unit callback before
 \ entering evaluation. Those child definitions survive that failure; remove
-\ only the parent's provisional row and keep later rows in order.
+\ only the parent's provisional entry and keep later entries in order.
 : REMOVE ( n -- )
    {: idx:n :}
    idx REQUIRE-N @ 1- = if
       idx REWIND
    else
       REQUIRE-N @ idx 1+ ?do
-         i ROW-PTR@ i 1- ROW-PTR !
-         i ROW-LEN@ i 1- ROW-LEN-ADDR !
-         i ROW-ID-ADDR @ i 1- ROW-ID-ADDR !
+         i ENTRY-PTR@ i 1- ENTRY-PTR !
+         i ENTRY-LEN@ i 1- ENTRY-LEN-ADDR !
+         i ENTRY-ID-ADDR @ i 1- ENTRY-ID-ADDR !
       loop
       -1 REQUIRE-N +!
    then
@@ -1307,12 +1307,12 @@ public
    REQUIRE-SAVE-N @ idx > if -1 REQUIRE-SAVE-N +! then
    REQUIRE-SAVE-BASE @ idx > if -1 REQUIRE-SAVE-BASE +! then ;
 
-\ Capture packs the live rows once; no process pointer enters the DATA block.
+\ Capture packs the live entries once; no process pointer enters the DATA block.
 \ An unchanged or discarded suffix keeps the prior block and DATA extent.
 : PERSIST ( -- )
    REQUIRE-N @ PREFIX-N @ <= if
       CHUNKS-RELEASE
-      ROWS-RELEASE
+      ENTRIES-RELEASE
       CLAMP
       REQUIRE-N @ 0= if NULL-PTR FROZEN ! then
       exit
@@ -1334,7 +1334,7 @@ public
       cursor u +
    loop drop
    CHUNKS-RELEASE
-   ROWS-RELEASE
+   ENTRIES-RELEASE
    fresh FROZEN !
    REQUIRE-N @ PREFIX-N ! ;
 
@@ -1352,8 +1352,8 @@ private
 
 public
 
-\ The known row holding path a u, or -1.
-: ROW-OF ( str -- n ) {: s:str :}
+\ The known entry holding path a u, or -1.
+: ENTRY-OF ( str -- n ) {: s:str :}
    REQUIRE-BASE @ begin dup REQUIRE-N @ < while
       dup s rot REQUIRE-PATH= if exit then
       1+
@@ -1361,7 +1361,7 @@ public
 
 private
 
-: REQUIRE-KNOWN? ( str -- bool ) ROW-OF 0 >= ;
+: REQUIRE-KNOWN? ( str -- bool ) ENTRY-OF 0 >= ;
 
 ;package
 
@@ -1463,9 +1463,9 @@ private
 
 : REQUEST$ ( -- str ) REQUEST-BUF REQUEST-U @ >str ;
 
-\ The boot row from `first` on holding a u, or -1; a boot row is its portable
+\ The boot entry from `first` on holding a u, or -1; a boot entry is its portable
 \ name, so this reads the registry itself.
-: BOOT-ROW-OF ( str n -- n ) {: s:str first:n :}
+: BOOT-ENTRY-OF ( str n -- n ) {: s:str first:n :}
    first begin dup REQUIRE-BOOT-LIMIT < while
       dup s rot REQUIRE-PATH= if exit then
       1+
@@ -1480,16 +1480,16 @@ private
    j j STR:LEN 1+ NORMALIZE-LIMIT
    NORMAL-BUF NORMAL-U @ >str ;
 
-\ The frozen row from `first` on whose engine-root copy the candidate is, or -1;
+\ The frozen entry from `first` on whose engine-root copy the candidate is, or -1;
 \ the request spelled under the root counts only if it resolves to the candidate.
 : BOOT-MATCH ( str str str n -- str n )
    {: s:str root:str req:str first:n :}
    first REQUIRE-BOOT-LIMIT >= if s -1 exit then
-   s root RELATIVE first BOOT-ROW-OF {: row:n :}
-   row 0 >= if s row exit then
+   s root RELATIVE first BOOT-ENTRY-OF {: entry:n :}
+   entry 0 >= if s entry exit then
    s STR:LEN CANDIDATE-U ! s STR:DATA CANDIDATE-BUF s STR:LEN BYTE-COPY
    root req UNDER root BELOW? if
-      NORMAL-BUF NORMAL-U @ >str root RELATIVE first BOOT-ROW-OF {: under:n :}
+      NORMAL-BUF NORMAL-U @ >str root RELATIVE first BOOT-ENTRY-OF {: under:n :}
       under 0 >= if
          NORMAL-BUF NORMAL-U @ >str CANONICAL drop
          CANDIDATE$ STR:= if CANDIDATE$ under exit then
@@ -1498,14 +1498,14 @@ private
    then
    CANDIDATE$ -1 ;
 
-\ Whether a selected candidate is the engine root's own copy of a frozen row.
+\ Whether a selected candidate is the engine root's own copy of a frozen entry.
 : BOOT-CANDIDATE ( str str str n -- str bool )
    BOOT-MATCH 0 >= ;
 
 \ One root's candidate for REQUEST$: its canonical path, whether it is known,
 \ and whether a search stops there (known, or on disk). Under any root the
-\ candidate can be the engine root's physical copy of a frozen row, counted
-\ from row `first`: the root's files reached through its parent directory or a
+\ candidate can be the engine root's physical copy of a frozen entry, counted
+\ from entry `first`: the root's files reached through its parent directory or a
 \ symlinked working directory are still the engine's, and BOOT-CANDIDATE's
 \ physical test keeps another directory's file with an engine file's name its
 \ own.
@@ -1551,7 +1551,7 @@ private
    exists 0= if CURRENT$ OWNER! exit then
    s DIRNAME OWNER! ;
 
-\ The file a require of REQUEST$ selects, with frozen rows counted from row
+\ The file a require of REQUEST$ selects, with frozen entries counted from entry
 \ `first`, whether it is known and whether it was found.
 : SELECT ( n -- str bool bool )
    {: first:n :}
@@ -1566,7 +1566,7 @@ private
    then
    first SEARCH-ROOTS ;
 
-\ Frozen rows count from REQUIRE-BASE, as a require's do; a spelling too long
+\ Frozen entries count from REQUIRE-BASE, as a require's do; a spelling too long
 \ once resolved, or one a supplied canon answers badly, selects nothing.
 : SELECT-UNDER ( str str -- str bool ) {: r:str s:str :}
    CURRENT@ {: cur:str :}
@@ -1885,8 +1885,8 @@ public
    path DIRNAME OWNER!
    path CONFINE known ;
 
-\ The selection counts every frozen row whatever REQUIRE-BASE is, so a frozen
-\ row is the engine's even where its file is missing. RESOLVED-ROOT$ stays as
+\ The selection counts every frozen entry whatever REQUIRE-BASE is, so a frozen
+\ entry is the engine's even where its file is missing. RESOLVED-ROOT$ stays as
 \ the caller's own RESOLVE left it.
 : ENGINE-KNOWN? ( str -- bool )
    OWNER-BUF OWNER-SAVE OWNER-U @ BYTE-COPY
@@ -1906,14 +1906,14 @@ public
    root REJECTION:EMIT-STR  96 REJECTION:EMIT1
    EXIT-STATUS:REJECTED REJECTION:STOP ;
 
-\ The row a boot file is recorded as: the spelling BOOT-CANDIDATE asks for. That
+\ The name a boot file is recorded as: the spelling BOOT-CANDIDATE asks for. That
 \ is its path below the engine root, or, for a file a directory symlink inside
 \ the root carries from outside it, the request spelled under the root when that
 \ resolves to this very file.
-\ Any other file is rejected by name: its row could only be its canonical path,
+\ Any other file is rejected by name: its name could only be its canonical path,
 \ and an engine carrying one takes that file for a stranger under every other
 \ root.
-: BOOT-ROW ( str -- str str ) {: s:str :}
+: BOOT-NAME ( str -- str str ) {: s:str :}
    s STR:LEN CANDIDATE-U ! s STR:DATA CANDIDATE-BUF s STR:LEN BYTE-COPY
    ENGINE$ {: root:str :}
    CANDIDATE$ root BELOW? if
@@ -1931,25 +1931,25 @@ package REQUIRE-REG
 EXPORT SOURCE-ROOT:FILE-ID
 public
 
-\ Mints row idx's file id, its requires resolved under root; the id leaves with
-\ its row.
+\ Mints entry idx's file id, its requires resolved under root; the id leaves with
+\ its entry.
 : MINT ( n str -- n ) {: idx:n root:str :}
    idx SLOT idx LEN >str root FILE-ID {: id:n :}
-   id idx ROW-ID-ADDR !
+   id idx ENTRY-ID-ADDR !
    id ;
 
-\ A boot row is recorded portably, in the one spelling BOOT-ROW-OF asks for,
+\ A boot entry is recorded portably, in the one spelling BOOT-ENTRY-OF asks for,
 \ relative to the engine root; a build's fresh registry makes that root the
 \ working directory. Against the load's own owner root a require issued by a
 \ boot file would shorten to a bare basename no query spells, naming a
 \ different file in every directory. A canonical absolute spelling would bake
 \ the build directory into the engine, so two builds of one revision from two
-\ directories would differ. An application row keeps its canonical identity;
+\ directories would differ. An application entry keeps its canonical identity;
 \ the two cannot collide, as a canonical name begins with `/` and a portable
 \ one never does. The path comes back in storage the store did not reuse, for
 \ the caller's load.
 : STORE ( str -- str )
-   REQUIRE-BOOT-OPEN? if BOOT-ROW else dup then
+   REQUIRE-BOOT-OPEN? if BOOT-NAME else dup then
    APPEND ;
 
 ;package
@@ -2551,7 +2551,7 @@ private
       then
    then ;
 
-\ A failed fragment rolls back the require rows it added whichever loop read
+\ A failed fragment rolls back the require entries it added whichever loop read
 \ it; the residue check stays outside, on the unit's stack.
 : RUN-RANGE ( n n -- ) {: first:n end:n :}
    TOP@ {: frame:^ :}
@@ -2609,10 +2609,10 @@ variable OPENER-U
 PTR-VARIABLE CLOSER-A
 variable CLOSER-U
 TYPED-VARIABLE ABANDON-XT [ -- ]
-\ Counts the rows OPENED records: the open row is always the newest.
+\ Counts the declarations OPENED records: the open one is always the newest.
 variable DECL-SERIAL
 
-\ A row is open that the text whose mark is n opened.
+\ A declaration is open that the text whose mark is n opened.
 : OPEN-SINCE? ( n -- bool )
    DECL-SERIAL @ <  CLOSER-U @ 0 <> and ;
 
@@ -2745,21 +2745,21 @@ CAST: CLOSE-ACTION ( n -- [ -- ] )
    [: CALL-UNIT ;] source-file-run
    align ;
 
-\ No registry row to remove.
--1 constant NO-ROW
+\ No registry entry to remove.
+-1 constant NO-ENTRY
 
 \ Loads the frame read by reader id. A throw before its source range completes
-\ removes the registry row, unless it is NO-ROW, so a later require loads the
+\ removes the registry entry, unless it is NO-ENTRY, so a later require loads the
 \ file again.
 : LOAD-CURRENT ( n n -- )
-   {: id:n row:n :}
+   {: id:n entry:n :}
    data-base SECTION-CELL + @ {: sec:n :}
    id PUSH
    [: LOAD-UNIT ;] catch {: rc:n :}
    sec data-base SECTION-CELL + !
    rc 0 <> if
-      TOP@ FR-EVAL-OK + CELL-VIEW @ 0=  row NO-ROW <>  and if
-         row REQUIRE-REG:REMOVE
+      TOP@ FR-EVAL-OK + CELL-VIEW @ 0=  entry NO-ENTRY <>  and if
+         entry REQUIRE-REG:REMOVE
       then
    then
    POP
@@ -2798,11 +2798,11 @@ CAST: CLOSE-ACTION ( n -- [ -- ] )
    rc 0= 0= if rc throw then
    s id q ;
 
-: LOAD-RAW ( str str n n -- ) {: w:str s:str id:n row:n :}
+: LOAD-RAW ( str str n n -- ) {: w:str s:str id:n entry:n :}
    s CONFINE
    INCLUDE-PATH0 drop
    w RESOLVED-ROOT$ ROOT-ENTER {: old:str base:n :}
-   [: id row LOAD-CURRENT ;] catch {: rc:n :}
+   [: id entry LOAD-CURRENT ;] catch {: rc:n :}
    old base ROOT-LEAVE
    rc 0= 0= if rc throw then ;
 
@@ -2829,12 +2829,12 @@ public
 private
 
 \ Loads a u, read by reader id, for w, the word the program called; an open of a
-\ u that fails stands at the request token t tu, or nowhere when it is empty; row
-\ is the one a load that throws before it commits removes, or NO-ROW.
+\ u that fails stands at the request token t tu, or nowhere when it is empty; entry
+\ is the one a load that throws before it commits removes, or NO-ENTRY.
 : LOAD-RUN ( str str str n n -- )
-   {: t:str w:str s:str id:n row:n :}
+   {: t:str w:str s:str id:n entry:n :}
    REQUEST-AT$ {: ra:str :}  t REQUEST-AT!
-   [: w s id row LOAD-RAW ;] catch {: rc:n :}
+   [: w s id entry LOAD-RAW ;] catch {: rc:n :}
    ra REQUEST-AT!
    rc 0 <> if rc throw then ;
 
@@ -2900,12 +2900,12 @@ private
 
 public
 
-\ The file id of the program file, or of the registry row or the frozen row, a
+\ The file id of the program file, or of the registry entry or the frozen entry, a
 \ require of a u selected as path; 0 for none of them.
 : REQUIRED-ID ( str str -- n ) {: s:str path:str :}
    path PROGRAM? if PROGRAM-ID @ exit then
-   path REQUIRE-REG:ROW-OF {: row:n :}
-   row 0 >= if row REQUIRE-REG:ID exit then
+   path REQUIRE-REG:ENTRY-OF {: entry:n :}
+   entry 0 >= if entry REQUIRE-REG:ID exit then
    s REQUEST!
    path ENGINE$ REQUEST$ REQUIRE-BASE @ BOOT-MATCH nip {: boot:n :}
    boot 0 < if 0 exit then
@@ -2917,7 +2917,7 @@ public
    {: s:str path:str :}
    s  s path REQUIRED-ID  REQUIRES:EDGE ;
 
-\ Row, which a require of a u just stored, gets a new file id, its requires
+\ Entry, which a require of a u just stored, gets a new file id, its requires
 \ resolved under root, and the current text requires it; answers the id.
 : REQUIRE-STORED ( str n str -- n )
    REQUIRE-REG:MINT {: s:str id:n :}
@@ -2939,17 +2939,17 @@ private
    s path REQUIRED-KIND known REQUIRE-STATE EVENT-RECORD
    known if s path REQUIRE-HELD exit then
    w path BUILD-REJECT
-   REQUIRE-REG:MARK {: row:n :}
-   path REQUIRE-REG:STORE {: row-path:str :}
+   REQUIRE-REG:MARK {: entry:n :}
+   path REQUIRE-REG:STORE {: entry-path:str :}
    DISCOVERY? if exit then
-   s row RESOLVED-ROOT$ REQUIRE-STORED {: id:n :}
-   s SRCLOC:ORIGIN$ w row-path id row LOAD-RUN ;
+   s entry RESOLVED-ROOT$ REQUIRE-STORED {: id:n :}
+   s SRCLOC:ORIGIN$ w entry-path id entry LOAD-RUN ;
 
 public
 
 \ `included` of a u for loader word w, the word the program called. Its text is
 \ its includer's, even when a program provided the file. A path new to the
-\ registry gets a row with no id, so a later require of the file loads nothing.
+\ registry gets an entry with no id, so a later require of the file loads nothing.
 : INCLUDED-AS ( str str -- )
    {: w:str s:str :}
    w s [: LOADER-FIND ;] LOADER:RESOLVE {: path:str known:bool :}
@@ -2957,10 +2957,10 @@ public
    s path SOURCE-EVENT:KIND-INCLUDED SOURCE-EVENT:STATE-FRESH EVENT-RECORD
    DISCOVERY? if exit then
    s SRCLOC:ORIGIN$ {: t:str :}
-   known if t w path REQUIRES:CURRENT@ NO-ROW LOAD-RUN exit then
-   REQUIRE-REG:MARK {: row:n :}
-   path REQUIRE-REG:STORE {: row-path:str :}
-   t w row-path REQUIRES:CURRENT@ row LOAD-RUN ;
+   known if t w path REQUIRES:CURRENT@ NO-ENTRY LOAD-RUN exit then
+   REQUIRE-REG:MARK {: entry:n :}
+   path REQUIRE-REG:STORE {: entry-path:str :}
+   t w entry-path REQUIRES:CURRENT@ entry LOAD-RUN ;
 
 \ `required` of a u for loader word w, the word the program called.
 : REQUIRED-AS ( str str -- )
@@ -2993,7 +2993,7 @@ global
    s" required" LOAD-BEGINS
    s" required" s REQUIRED-AS ;
 
-\ The `--load` argv row.
+\ The `--load` argument.
 : script-required ( str -- ) ENTRY-REQUIRED ;
 
 : provided ( str -- )
@@ -3152,7 +3152,7 @@ public
 : COUNT ( -- n )
    REQUIRE-N @ ;
 
-\ The first row the registry counts as known; SNAPSHOT sets it to the count.
+\ The first entry the registry counts as known; SNAPSHOT sets it to the count.
 : BASE ( -- n )
    REQUIRE-BASE @ ;
 

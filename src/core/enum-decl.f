@@ -1,7 +1,7 @@
 \ enum-decl.f: the ENUM front end (package ENUM-DECL), grammar loop and reject
 \ dispatch only. DECL-FRONT (generated-declaration.f) owns the token source and
-\ the guarded run; DECL-EVENT (decl-event.f) owns the events, field and variant
-\ rows and the current-variant selector. The constructor participant
+\ the guarded run; DECL-EVENT (decl-event.f) owns the events, fields, variants
+\ and the current-variant selector. The constructor participant
 \ (generated-declaration.f) builds constructors at commit, so a reject publishes
 \ none. Loads after decl-event.f and structure-decl.f.
 
@@ -139,7 +139,7 @@ ED-RESET
 
 : ED-FIELD-FIX$ ( -- str ) s" give each field of the variant its own name" ;
 
-\ Full mode: DECL-EVENT:VARIANT registers the SUMV row and pins the current-variant
+\ Full mode: DECL-EVENT:VARIANT registers the SUMV entry and pins the current-variant
 \ selector the FIELD events carry; END-VARIANT clears it. Each variant's payload
 \ restarts at slot 0 (VCELLS); the family width is the widest variant (MAXSLOTS).
 : EMIT-FIELD ( str n -- )
@@ -280,7 +280,7 @@ ED-RESET
    E-TDECL-DERIVE DECL-REJECT:REJECT throw ;
 
 \ ED-CLOSE builds nothing: it arms the constructor participant, which generates
-\ at commit after DECL-EVENT has promoted this declaration's TYPE-FIELD rows to
+\ at commit after DECL-EVENT has promoted this declaration's TYPE-FIELD entries to
 \ the committed watermark the generator reads. GENERATED-DECL-CTOR:OWNS? is the
 \ one gate for arming here; both modes pass it, since a compact payloadless enum
 \ publishes constructors too.
