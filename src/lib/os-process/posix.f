@@ -1,4 +1,4 @@
-\ os-process/posix.f - OS-PROCESS on macOS and Linux: the process rows,
+\ os-process/posix.f - OS-PROCESS on macOS and Linux: the process primitives,
 \ libc's process calls and src/lib/process-tree.f's walks.
 \ STORAGE CLASS. PROCESS-WIDE: SA-ACT and SA-OLD, scratch each signal call
 \ fills.
@@ -47,14 +47,14 @@ FUNCTION: MAIN-HEADER _NSGetMachExecuteHeader ( -- n ) ;FUNCTION
 FUNCTION: MAPPED-INFO proc_pidinfo ( n n n ^u8 n -- i32 ) ;FUNCTION
 FUNCTION: OPENED-INFO proc_pidfdinfo ( n n n ^u8 n -- i32 ) ;FUNCTION
 
-\ The row spawn-fds over a SPAWN-ABI request, this process's group given to a
+\ The primitive spawn-fds over a SPAWN-ABI request, this process's group given to a
 \ CALLER-GROUP one whose PGROUP is 0: the pid, or the negated errno.
 : SPAWN ( ^n -- n ) {: req:^ :}
    req SPAWN-ABI:PLACE + @ SPAWN-ABI:CALLER-GROUP =
    req PGROUP-CELL @ 0= and if GETPGRP req PGROUP-CELL ! then
    req spawn-fds ;
 
-\ The row wait-status: the child's wait status, negative on failure.
+\ The primitive wait-status: the child's wait status, negative on failure.
 : WAIT-STATUS ( n -- n ) wait-status ;
 
 private
@@ -86,14 +86,14 @@ public
    use RU-MAXRSS + LE:U64@
    HB-TARGET-MACOS? if 1023 + 1024 / then ;
 
-\ The row kill: pid, signal.
+\ The primitive kill: pid, signal.
 : KILL ( n n -- n ) kill ;
 
-\ The row kill-errno with signal 0: 0 while the pid names a process, else the
+\ The primitive kill-errno with signal 0: 0 while the pid names a process, else the
 \ negated errno.
 : ALIVE? ( n -- n ) 0 kill-errno ;
 
-\ The row proc-watch-open: a descriptor that reads ready once the pid ends, or
+\ The primitive proc-watch-open: a descriptor that reads ready once the pid ends, or
 \ the negated errno.
 : WATCH ( n -- n ) proc-watch-open ;
 

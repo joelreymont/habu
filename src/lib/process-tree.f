@@ -11,7 +11,7 @@ split-str
 \ process whose group a member leads (a forked orphan keeps its group). A zombie
 \ is a member: the group it led may hold what it forked and nothing else names.
 \ Never the caller or another child of the caller, zombie or not: a pool's
-\ reaper joins its row's group and is the pool's to end. Out of reach: a
+\ reaper joins its entry's group and is the pool's to end. Out of reach: a
 \ process whose parent is outside the tree and whose group names no member,
 \ such as a daemon that called setsid.
 \ A PEER WALK (KILL-PEERS) has no named pid: every process in the group the
@@ -356,7 +356,7 @@ ENUM load DERIVE eq loaded gone rejected ;ENUM
    GROUP @ 0 > pgid GROUP @ = and or
    if pid MEMBER+ then ;
 
-: PROCESS-ROW ( str n -- ) {: name:^ nameu:n pid:n :}
+: VISIT-STAT ( str n -- ) {: name:^ nameu:n pid:n :}
    name nameu STAT-PATHZ LOAD-STAT LOAD-LOADED LOAD-EQ 0= if exit then
    TAKE-STATE drop
    TAKE-INT TAKE-INT {: ppid:n pgid:n :}
@@ -365,7 +365,7 @@ ENUM load DERIVE eq loaded gone rejected ;ENUM
 : VISIT-LINUX ( str -- ) {: name:^ nameu:n :}
    name nameu STR:>NUMBER? MATCH option
       none OF ENDOF
-      some OF name nameu rot PROCESS-ROW ENDOF
+      some OF name nameu rot VISIT-STAT ENDOF
    ;MATCH ;
 
 : SETTLED-STATE? ( n -- bool ) {: c:n :}
@@ -705,7 +705,7 @@ FUNCTION: TIMEBASE-INFO mach_timebase_info ( ^u8 -- i32 ) ;FUNCTION
    s" /proc" [: LIST-VISIT-LINUX ;] FS-LIST:EACH ;
 
 \ TRUE when pid joined its parent's tree; its times come from the same stat line.
-: CPU-ROW-LINUX ( n -- bool ) {: pid:n :}
+: CPU-JOIN-LINUX ( n -- bool ) {: pid:n :}
    pid STAT-OF LOAD-LOADED LOAD-EQ 0= if false exit then
    TAKE-STATE drop
    TAKE-INT MEMBER-AT {: parent:n :}
@@ -715,7 +715,7 @@ FUNCTION: TIMEBASE-INFO mach_timebase_info ( ^u8 -- i32 ) ;FUNCTION
    TAKE-TIMES root TIMES+
    true ;
 
-: CPU-ROW-MACOS ( n -- bool ) {: pid:n :}
+: CPU-JOIN-MACOS ( n -- bool ) {: pid:n :}
    pid BORN? 0= if false exit then
    SHORT SHORT-PPID + LE:U32@ MEMBER-AT {: parent:n :}
    parent 0 < if false exit then
@@ -729,7 +729,7 @@ FUNCTION: TIMEBASE-INFO mach_timebase_info ( ^u8 -- i32 ) ;FUNCTION
    off LIST LE:U32@ {: pid:n :}
    pid 0= if exit then
    pid MEMBER? if 0 off LIST LE:U32! exit then
-   HB-TARGET-MACOS? if pid CPU-ROW-MACOS else pid CPU-ROW-LINUX then
+   HB-TARGET-MACOS? if pid CPU-JOIN-MACOS else pid CPU-JOIN-LINUX then
    if 0 off LIST LE:U32! then ;
 
 : CPU-PASS ( -- bool )

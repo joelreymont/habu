@@ -8,7 +8,7 @@
 \ RUN-DONE keeps every throw. CHECK-PLACED also runs before CAPTURE opens the
 \ capture pipes, which could take a closed placed fd's number and hand the
 \ child a capture pipe in its place. RUNNING is cleared on every path out of a
-\ run, so no task row keeps a context's address past it.
+\ run, so no task entry keeps a context's address past it.
 \ STORAGE CLASS. TASK-LOCAL.
 require src/lib/error.f
 require src/lib/memory.f
@@ -89,7 +89,7 @@ CAST: >VECTORS ( ^n -- ^vectors )
 \ NUL-terminated arguments, back to back
 : ARG-BYTES ( ^n -- ^^VEC:vector<u8> )
    16 cells + >VECTORS VECTORS-ARG-BYTES ;
-\ NUL-terminated caller rows, back to back
+\ NUL-terminated caller entries, back to back
 : ENV-BYTES ( ^n -- ^^VEC:vector<u8> )
    16 cells + >VECTORS VECTORS-ENV-BYTES ;
 : IN-BYTES ( ^n -- ^^VEC:vector<u8> )
@@ -106,7 +106,7 @@ CAST: >VECTORS ( ^n -- ^vectors )
 \ each argument's offset in ARG-BYTES
 : ARG-OFF ( ^n -- ^^VEC:vector<n> )
    16 cells + >VECTORS VECTORS-ARG-OFF ;
-\ each caller row's offset in ENV-BYTES
+\ each caller entry's offset in ENV-BYTES
 : ENV-OFF ( ^n -- ^^VEC:vector<n> )
    16 cells + >VECTORS VECTORS-ENV-OFF ;
 \ FD+'s child/parent pairs, back to back
@@ -115,7 +115,7 @@ CAST: >VECTORS ( ^n -- ^vectors )
 \ each unset name's offset in UNSET-BYTES
 : UNSET-OFF ( ^n -- ^^VEC:vector<n> )
    16 cells + >VECTORS VECTORS-UNSET-OFF ;
-\ a MAP indexing envp rows by name during PREPARE
+\ a MAP indexing envp entries by name during PREPARE
 : ENV-NAMES ( ^n -- ^^VEC:vector<n> )
    16 cells + >VECTORS VECTORS-ENV-NAMES ;
 16 VECTORS-CELLS + constant HEAD-CELLS
@@ -227,7 +227,7 @@ public
    OPEN
    [: RUN-BODY ;] [: CLOSE ;] finally ;
 
-\ Forget the arguments, rows, unset names, stdin, directory, placements, lent
+\ Forget the arguments, entries, unset names, stdin, directory, placements, lent
 \ descriptor and last outcome; the storage stays for reuse.
 : RESET ( CMD:command -- CMD:command )
    CTX CLEAR-BUILD ;
@@ -277,7 +277,7 @@ public
    CTX {: h:^ :}
    h ENV-BYTES @ h ENV-OFF @
    [: name val
-      [: h ENV-BYTES @ swap GROW SPAN:$ STR:DATA ;] PROC-ENV-ROW drop ;]
+      [: h ENV-BYTES @ swap GROW SPAN:$ STR:DATA ;] PROC-ENV-ENTRY drop ;]
    ENTRY ;
 
 \ A run inherits this process's environment and the PROC-ENV defaults unless
@@ -287,7 +287,7 @@ public
 
 
 \ The next runs' child inherits no variable of this name, neither from this
-\ process's environment nor from the PROC-ENV defaults, until RESET. A caller row
+\ process's environment nor from the PROC-ENV defaults, until RESET. A caller entry
 \ with the same name (ENV+, ENV-ENTRY+) still reaches the child: explicit beats
 \ unset. Under ENV-HERMETIC nothing is inherited, so UNSETENV changes nothing.
 \ An empty name, a name holding `=` or NUL, or a negative length: E-PROC-ENV.
@@ -350,11 +350,11 @@ private
 
 : NAMES ( ^n -- ^n ) ENV-NAMES @ 0 VEC:AT ;
 
-: ROW-NAME ( ^u8 -- str ) {: z:^ :}
+: ENTRY-NAME ( ^u8 -- str ) {: z:^ :}
    z  z z ZLEN >str PROC-ENV-NAME-LEN >str ;
 
 : NAMED-PUSH ( ^n ^u8 -- ) {: h:^ z:^ :}
-   h ENVP-VEC @ VEC:COUNT h NAMES z ROW-NAME MAP:SET
+   h ENVP-VEC @ VEC:COUNT h NAMES z ENTRY-NAME MAP:SET
    z h ENVP-VEC @ VEC:PUSH ! ;
 
 : UNSET-NAME ( ^n n -- str )
@@ -370,11 +370,11 @@ private
    repeat drop PROC-ENV-FALSE ;
 
 
-\ Pushes the row's address, never a copy: a default is read where
-\ PROC-ENV-DEFAULT+ wrote it and a parent row in this process's environment.
+\ Pushes the entry's address, never a copy: a default is read where
+\ PROC-ENV-DEFAULT+ wrote it and a parent entry in this process's environment.
 : INHERIT-Z ( ^n ^u8 -- )
    {: h:^ z:^ :}
-   h NAMES z ROW-NAME MAP:HAS? if exit then
+   h NAMES z ENTRY-NAME MAP:HAS? if exit then
    h z UNSET? if exit then
    h z NAMED-PUSH ;
 
@@ -391,20 +391,20 @@ private
       1 +
    repeat drop ;
 
-: ENV-ROWS ( ^n -- n ) {: h:^ :}
+: ENV-COUNT ( ^n -- n ) {: h:^ :}
    h ENV-OFF @ VEC:COUNT
    h INHERIT @ 0= if exit then
    PROC-ENV-DEF-N @ COUNT>N +
    0 begin dup ENVP 0= 0= while 1 + repeat + ;
 
-\ Twice the rows keeps the table at most half full. Keys point at the rows
-\ themselves; ENV-BYTES does not grow in PREPARE and inherited rows never move.
+\ Twice the entries keeps the table at most half full. Keys point at the entries
+\ themselves; ENV-BYTES does not grow in PREPARE and inherited entries never move.
 : NAMES-INIT ( ^n -- ) {: h:^ :}
-   h ENV-ROWS 2 * >COUNT {: cap :}
+   h ENV-COUNT 2 * >COUNT {: cap :}
    h ENV-NAMES @ cap MAP:CELL-COUNT COUNT>N VEC:ENSURE
    h ENV-NAMES @ 0 VEC:AT cap MAP:INIT ;
 
-\ argv: the path, each argument, the NULL. envp: the caller's rows, one per name
+\ argv: the path, each argument, the NULL. envp: the caller's entries, one per name
 \ with its last value, then the inherited ones, the NULL; both rebuilt every run.
 : PREPARE ( ^n str -- )
    {: h:^ path:str :}
@@ -419,7 +419,7 @@ private
    h ENVP-VEC @ 0 VEC:RESIZE
    h ENV-OFF @ VEC:COUNT 0 ?do
       h ENV-BYTES @ VEC-BASE  h ENV-OFF @ i VEC:AT @ +  {: z:^ :}
-      h NAMES z ROW-NAME MAP:GET MATCH option
+      h NAMES z ENTRY-NAME MAP:GET MATCH option
          none OF h z NAMED-PUSH ENDOF
          some OF z swap h ENVP-VEC @ swap VEC:AT ! ENDOF
       ;MATCH
@@ -464,8 +464,8 @@ private
 : REQUEST ( ^n -- PROCESS:request )
    {: h:^ :}
    h PATHZ dup ZLEN >str PROCESS:NEW PROCESS:HERMETIC
-   h ARGV-VEC @ 0 VEC:AT PROCESS:ARGV-ROWS
-   h ENVP-VEC @ 0 VEC:AT PROCESS:ENV-ROWS
+   h ARGV-VEC @ 0 VEC:AT PROCESS:ARGV
+   h ENVP-VEC @ 0 VEC:AT PROCESS:ENVP
    h CWD-LEN @ 0 > if h CWDZ h CWD-LEN @ >str PROCESS:CWD then
    STDIO
    h PLACE ;

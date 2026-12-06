@@ -949,8 +949,8 @@ false GT-POOL-CATCHING !
    path PROC-ARGV-PREPARE {: pathz:^ argv:^ :}
    PROC-ENV-PREPARE {: envp:^ :}
    pathz dup ZLEN >str PROCESS:NEW PROCESS:HERMETIC
-   argv PROCESS:ARGV-ROWS
-   envp PROCESS:ENV-ROWS
+   argv PROCESS:ARGV
+   envp PROCESS:ENVP
    stdin FD>N 0 >= if 0 >FD stdin PROCESS:FD then
    1 >FD idx GT-POOL-OUT-W-PTR @ PROCESS:FD
    2 >FD idx GT-POOL-ERR-W-PTR @ PROCESS:FD

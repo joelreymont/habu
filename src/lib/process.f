@@ -1,6 +1,6 @@
 \ process.f - spawn, capture, poll and reap child processes.
 \ The path buffer, pollfd table, probe byte and capture record are TASK:+USER
-\ rows per task, so any number of tasks run children at once; the STOP vector is
+\ storage per task, so any number of tasks run children at once; the STOP vector is
 \ a process-wide policy. Spawn requests
 \ are src/lib/spawn.f's, tree kills OS-PROCESS's; process-argv.f,
 \ process-env.f and process-cwd.f add spawn shapes.
@@ -43,7 +43,7 @@ require src/lib/vector.f
 s" src/lib/error.f" required
 s" src/lib/memory.f" required                \ MEM-MAX-N bounds DEADLINE-AT
 s" src/lib/adt/result.f" required            \ result<n,n> for RUN-IO-RC
-s" src/lib/task.f" required                  \ TASK:+USERS carries the per-call row
+s" src/lib/task.f" required                  \ TASK:+USERS carries the per-task buffers
 s" src/lib/fd-lock.f" required               \ FD-LOCK:WITH orders descriptor creation against spawns
 s" src/lib/fd.f" required                    \ FD:PIPE, the capture pipes
 s" src/lib/os-file.f" required               \ OS-FILE:POLL and the descriptor marks
@@ -111,18 +111,18 @@ public
 -1 constant NO-PID                       \ no child
 
 private
-\ The rows are per task: a poll table shared by two tasks hands each the
-\ other's descriptors. A fresh task's rows read 0: every entry point resets
+\ These buffers are per task: a poll table shared by two tasks hands each the
+\ other's descriptors. A fresh task's buffers read 0: every entry point resets
 \ them through CAPTURE-RESET before any word reads a descriptor, and every pid
 \ guard is `0 >`, treating 0 like NO-PID. KILL-CAPTURE also runs outside a
-\ capture (tools/check-core.f answering a stop), where the rows can read 0, and
+\ capture (tools/check-core.f answering a stop), where they can read 0, and
 \ kill(0) or wait4(0) would reach the caller's whole process group.
 5 constant PFD-SLOTS                     \ stdout, stderr, stdin, stop, per-call cancellation
 
-PATHZ-CAP TASK:+USERS PATHZ-ROW u8
-PFD-SLOTS TASK:+USERS PFD-ROW FD:pollfd
-1 TASK:+USERS PROBE-ROW u8
-OS-PROCESS:USAGE-CAP TASK:+USERS USAGE-ROW u8
+PATHZ-CAP TASK:+USERS PATHZ-BYTES u8
+PFD-SLOTS TASK:+USERS PFD-TABLE FD:pollfd
+1 TASK:+USERS PROBE-BYTE u8
+OS-PROCESS:USAGE-CAP TASK:+USERS USAGE-BYTES u8
 
 STRUCTURE capture DERIVE addr
   FIELD pid n
@@ -147,10 +147,10 @@ STRUCTURE capture DERIVE addr
 
 TASK:+USER CAPTURE capture
 
-: PATHZ-BUF ( -- ^u8 ) 0 PATHZ-ROW ;
-: PFD ( -- ^FD:pollfd ) 0 PFD-ROW ;
-: PROBE ( -- ^u8 ) 0 PROBE-ROW ;
-: USAGE ( -- ^u8 ) 0 USAGE-ROW ;
+: PATHZ-BUF ( -- ^u8 ) 0 PATHZ-BYTES ;
+: PFD ( -- ^FD:pollfd ) 0 PFD-TABLE ;
+: PROBE ( -- ^u8 ) 0 PROBE-BYTE ;
+: USAGE ( -- ^u8 ) 0 USAGE-BYTES ;
 
 public
 \ The record's cells are `^n`: the fd, pid, rc, len and off roles are converted
@@ -183,13 +183,13 @@ public
 ;package
 
 \ The spawn of each shape: a HERMETIC request, so the child's environment is
-\ only the rows it is given; answers the pid.
+\ only the entries it is given; answers the pid.
 package PROC-RAW
 private
 
-CAST: >ROWS ( n -- ^^u8 )
+CAST: >STRINGS ( n -- ^^u8 )
 
-: ROWS ( ^a -- ^^u8 ) NULL-PTR - >ROWS ;
+: STRINGS ( ^a -- ^^u8 ) NULL-PTR - >STRINGS ;
 
 : FD ( PROCESS:request n fd -- PROCESS:request ) {: child parent :}
    parent FD>N 0 >= if child >FD parent PROCESS:FD then ;
@@ -309,7 +309,7 @@ public
 
 private
 \ A slot runs from 0 to PFD-SLOTS - 1; nothing checks it.
-: PFD-SLOT ( idx -- ^FD:pollfd ) IDX>N PFD-ROW ;
+: PFD-SLOT ( idx -- ^FD:pollfd ) IDX>N PFD-TABLE ;
 
 public
 : PFD-AT! ( fd n idx -- ) {: fd events idx :}

@@ -83,8 +83,8 @@ public
    s PROC-ARGV-PREPARE {: pathz:^ argv :}
    PROC-ENV-PREPARE {: envp :}
    pathz dup ZLEN >str PROCESS:NEW PROCESS:HERMETIC
-   argv PROCESS:ARGV-ROWS
-   envp PROCESS:ENV-ROWS
+   argv PROCESS:ARGV
+   envp PROCESS:ENVP
    0 in SLOT
    1 out SLOT
    2 err SLOT

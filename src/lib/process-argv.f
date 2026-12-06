@@ -1,7 +1,7 @@
 \ process-argv.f - checked argv process helpers; how they spawn is src/lib/process.f
 \ "SPAWN". These spawns pass the child no variables: to inherit, prepare an
 \ environment (src/lib/process-env.f) and spawn through its *-ARGV-ENV-* words.
-\ STORAGE CLASS. PROCESS-WIDE: one argv table and row bytes for the image, held by
+\ STORAGE CLASS. PROCESS-WIDE: one argv table and argument bytes for the image, held by
 \ the task preparing a spawn until the spawn resets them; a reset keeps the storage.
 \ It is scratch, so a build leaves it out. An owned CMD run (process-command.f)
 \ touches none of it.
@@ -19,7 +19,7 @@ SCRATCH-VARIABLE PROC-ARGV-N
 \ The argv table holds the address of every zero-terminated argument, so it is
 \ declared pointer storage: a pointer stored in or fetched from an undeclared
 \ `create`d cell is rejected (E-RAW-CELL-PTR).
-package PROC-ARGV-ROWS
+package PROC-ARGV-TABLE
 private
 
 DYNAMIC-BUFFER TABLE ^u8
@@ -50,17 +50,17 @@ public
 : SPAWN-ARGV ( ^u8 ^a fd fd fd -- pid )
    {: pathz:^ argv:^ infd outfd errfd :}
    pathz dup ZLEN >str PROCESS:NEW PROCESS:HERMETIC
-   argv ROWS PROCESS:ARGV-ROWS
+   argv STRINGS PROCESS:ARGV
    infd outfd errfd LAUNCH ;
 
 ;package
 
 : PROC-ARGV-RESET ( -- )
    0 >COUNT PROC-ARGV-N !
-   PROC-ARGV-ROWS:REWIND ;
+   PROC-ARGV-TABLE:REWIND ;
 
 : PROC-ARGV-SLOT ( idx -- ^^u8 )
-   PROC-ARGV-ROWS:SLOT ;
+   PROC-ARGV-TABLE:SLOT ;
 
 \ A length below zero or one whose NUL would not fit a cell is rejected.
 : PROC-ARGV+ ( str -- )
@@ -68,7 +68,7 @@ public
    s STR:LEN 0 < if E-PROC-OUTPUT throw then
    s STR:LEN MEM-MAX-N >= if E-PROC-OUTPUT throw then
    s STR:LEN 1+ {: need:n :}
-   s need PROC-ARGV-ROWS:BYTES need >LEN PROCESS:ZCOPY
+   s need PROC-ARGV-TABLE:BYTES need >LEN PROCESS:ZCOPY
    PROC-ARGV-N @ COUNT>N 1+ >IDX PROC-ARGV-SLOT !
    PROC-ARGV-N @ COUNT>N 1+ >COUNT PROC-ARGV-N ! ;
 

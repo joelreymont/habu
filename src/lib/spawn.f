@@ -43,7 +43,7 @@ TASK:+USER ERRNO-CELL n
 LINEAR: MINT ( ^n -- PROCESS:request )
 LINEAR: ERASE ( PROCESS:request -- ^n )
 
-\ The byte that ends an environment row's name.
+\ The byte that ends an environment entry's name.
 $3D constant EQUAL-BYTE
 
 STRUCTURE vectors DERIVE addr
@@ -122,7 +122,7 @@ HERM-AT 1+ constant RECORD-CELLS
 
 
 \ A C-string copy of the bytes in the request's own chunks. This and ADD-ENV's
-\ FFI:CSTR! reject a path, argument, row or directory holding a 0 byte:
+\ FFI:CSTR! reject a path, argument, entry or directory holding a 0 byte:
 \ E-FFI-NUL.
 : CHUNK-ZCOPY ( str ^n -- ^u8 )
    {: src:str h:^ :}
@@ -131,9 +131,9 @@ HERM-AT 1+ constant RECORD-CELLS
 
 
 \ Pushes a copy of every string before the array's NULL.
-: ROWS+ ( ^^u8 ^n ^VEC:vector<^u8> -- )
-   {: rows:^ h:^ vec:^ :}
-   0 begin rows over cells + @ dup NULL-PTR <> while
+: STRINGS+ ( ^^u8 ^n ^VEC:vector<^u8> -- )
+   {: arr:^ h:^ vec:^ :}
+   0 begin arr over cells + @ dup NULL-PTR <> while
       dup ZLEN >str h CHUNK-ZCOPY vec VEC:PUSH !
       1+
    repeat 2drop ;
@@ -152,7 +152,7 @@ HERM-AT 1+ constant RECORD-CELLS
    h path ;
 
 
-\ argv[0] is the path unless the first rows came from ARGV-ROWS.
+\ argv[0] is the path unless the first arguments came from ARGV.
 : ADD-ARG ( ^n str -- ^n str )
    {: h:^ s:str :}
    s STR:LEN 0 < if E-PROC-OUTPUT throw then
@@ -186,11 +186,11 @@ HERM-AT 1+ constant RECORD-CELLS
    h name val ;
 
 
-: ADD-ARGV-ROWS ( ^n ^^u8 -- ^n ^^u8 )
-   2dup swap dup ARGS @ ROWS+ ;
+: ADD-ARGV ( ^n ^^u8 -- ^n ^^u8 )
+   2dup swap dup ARGS @ STRINGS+ ;
 
-: ADD-ENV-ROWS ( ^n ^^u8 -- ^n ^^u8 )
-   2dup swap dup ENVS @ ROWS+ ;
+: ADD-ENVP ( ^n ^^u8 -- ^n ^^u8 )
+   2dup swap dup ENVS @ STRINGS+ ;
 
 
 : SET-CWD ( ^n str -- ^n str )
@@ -276,8 +276,8 @@ HB-TARGET-WINDOWS? [if]
    -1 h slot MAP! ;
 
 
-\ The length of a NUL-terminated row's name: the bytes before its first `=`
-\ after byte 0, or the whole row.
+\ The length of a NUL-terminated entry's name: the bytes before its first `=`
+\ after byte 0, or the whole entry.
 : NAME-LEN ( ^u8 -- n )
    {: z:^ :}
    z c@ 0= if 0 exit then
@@ -290,9 +290,9 @@ HB-TARGET-WINDOWS? [if]
    alen blen <> if false exit then
    a alen >str b blen >str STR:= ;
 
-\ A request row names the variable of z. The vector is re-read each turn, as
-\ PUSH may move it. It holds the rows already inherited too, so an inherited
-\ name that the parent holds twice reaches the child once, as its first row.
+\ A request entry names the variable of z. The vector is re-read each turn, as
+\ PUSH may move it. It holds the entries already inherited too, so an inherited
+\ name that the parent holds twice reaches the child once, as its first entry.
 : HAS-NAME? ( ^n ^u8 -- bool )
    {: h:^ z:^ :}
    h ENVS @ VEC:COUNT 0 ?do
@@ -300,9 +300,9 @@ HB-TARGET-WINDOWS? [if]
    loop false ;
 
 
-\ Inheritance appends the address of this process's own row, which never moves,
-\ and skips a row whose name a request row already gives.
-: INHERIT-ROW ( ^n ^u8 -- )
+\ Inheritance appends the address of this process's own entry, which never moves,
+\ and skips an entry whose name a request entry already gives.
+: INHERIT-ENTRY ( ^n ^u8 -- )
    {: h:^ z:^ :}
    h z HAS-NAME? if exit then
    z h ENVS @ VEC:PUSH ! ;
@@ -310,7 +310,7 @@ HB-TARGET-WINDOWS? [if]
 : INHERIT-PARENT ( ^n -- )
    {: h:^ :}
    0 begin dup ENVP NULL-PTR <> while
-      h over ENVP INHERIT-ROW
+      h over ENVP INHERIT-ENTRY
       1+
    repeat drop ;
 
@@ -319,11 +319,11 @@ HB-TARGET-WINDOWS? [if]
 
 \ Windows' system libraries find their files through SystemRoot: a child without
 \ it cannot bind a socket (errno 5). So a HERMETIC child keeps this process's
-\ row unless a request row names it.
+\ entry unless a request entry names it.
 : KEEP-ROOT ( ^n -- )
    {: h:^ :}
    0 begin dup ENVP NULL-PTR <> while
-      dup ENVP ROOT? if h over ENVP INHERIT-ROW then
+      dup ENVP ROOT? if h over ENVP INHERIT-ENTRY then
       1+
    repeat drop ;
 [then]
@@ -415,7 +415,7 @@ public
    h MINT ;
 
 
-\ The child gets only the rows the request adds and, on Windows, SystemRoot.
+\ The child gets only the entries the request adds and, on Windows, SystemRoot.
 : HERMETIC ( PROCESS:request -- PROCESS:request )
    ERASE {: h:^ :}
    1 h HERM !
@@ -464,9 +464,9 @@ HB-TARGET-WINDOWS? [if]
    h MINT ;
 
 
-\ Appends a copy of the row name=value. The child gets the request's rows in
-\ order, then, unless HERMETIC, this process's rows read at SPAWN, skipping a name
-\ a request row gives. A negative length, an empty name or one holding `=`:
+\ Appends a copy of the entry name=value. The child gets the request's entries in
+\ order, then, unless HERMETIC, this process's entries read at SPAWN, skipping a name
+\ a request entry gives. A negative length, an empty name or one holding `=`:
 \ E-PROC-ENV.
 : ENV ( PROCESS:request str str -- PROCESS:request )
    {: name:str val:str :}
@@ -516,20 +516,20 @@ HB-TARGET-WINDOWS? [if]
 
 
 \ Appends a copy of each string of a NULL-terminated array to argv, argv[0]
-\ included, so a request whose first rows come from one takes its argv[0] from
+\ included, so a request whose first arguments come from one takes its argv[0] from
 \ it. A RAW-family bridge.
-: ARGV-ROWS ( PROCESS:request ^^u8 -- PROCESS:request )
-   swap ERASE {: rows:^ h:^ :}
-   h rows [: ADD-ARGV-ROWS ;] catch {: rc :} drop drop
+: ARGV ( PROCESS:request ^^u8 -- PROCESS:request )
+   swap ERASE {: argv:^ h:^ :}
+   h argv [: ADD-ARGV ;] catch {: rc :} drop drop
    rc h SETTLE
    h MINT ;
 
 
-\ Appends a copy of each row of a NULL-terminated array to the environment,
+\ Appends a copy of each entry of a NULL-terminated array to the environment,
 \ unchecked. A RAW-family bridge.
-: ENV-ROWS ( PROCESS:request ^^u8 -- PROCESS:request )
-   swap ERASE {: rows:^ h:^ :}
-   h rows [: ADD-ENV-ROWS ;] catch {: rc :} drop drop
+: ENVP ( PROCESS:request ^^u8 -- PROCESS:request )
+   swap ERASE {: envp:^ h:^ :}
+   h envp [: ADD-ENVP ;] catch {: rc :} drop drop
    rc h SETTLE
    h MINT ;
 

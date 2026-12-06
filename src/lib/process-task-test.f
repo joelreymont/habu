@@ -1,4 +1,4 @@
-\ process-task-test.f - two tasks through the per-task process row.
+\ process-task-test.f - two tasks through the per-task process buffers.
 
 require src/lib/error.f
 require src/lib/string.f
@@ -20,9 +20,9 @@ package PROCESS-TASK-TEST
 
 \ One task captures children through CMD:RUN-OUTCOME while this thread polls its
 \ own always-ready pipe through PROCESS:POLL-IN; both reach src/lib/process.f's per-task
-\ row. With one shared pollfd slot the capture loop reads a descriptor that is
+\ buffers. With one shared pollfd slot the capture loop reads a descriptor that is
 \ not ready and blocks: this program ran past 90 s without finishing one capture,
-\ against under a second with per-task rows.
+\ against under a second with per-task buffers.
 \ A shared slot spoils a capture only when a poll lands inside it: four children
 \ passed one run in nine and twelve failed or hung in each of twelve runs, so
 \ twelve miss it about once in 700 runs.
@@ -42,7 +42,7 @@ variable PTT-PIPE-W
 TASK:MIN-STACK TASK:TASK PTT-CAPTOR
 
 \ Each child program's path, its leading arguments staged: hello echoed, the
-\ arguments after it said, the environment row HABU_CMD_TASK listed and stdin
+\ arguments after it said, the environment entry HABU_CMD_TASK listed and stdin
 \ copied. Windows runs cmd.exe builtins and more.com, which end with CRLF.
 HB-TARGET-WINDOWS? 0= [if]
 : PTT-HELLO ( CMD:command -- CMD:command str )
@@ -241,7 +241,7 @@ variable PTT-B-DONE                      \ rounds task B has run its own command
    ['] PTT-B-BODY PTT-B TASK:ACTIVATE
    PTT-A PTT-B PTT-JOIN-PAIR drop ;      \ each answers its rounds whose capture was not its own
 
-\ Each task holds its own environment row and its own stdin across a run, so
+\ Each task holds its own environment entry and its own stdin across a run, so
 \ every part of a context the tasks could have shared is read back per task.
 TASK:MIN-STACK TASK:TASK PTT-T0
 TASK:MIN-STACK TASK:TASK PTT-T1
@@ -600,7 +600,7 @@ create PTT-CANCEL-BYTE 99 c,
 : PTT-CANCEL-SIGNAL ( -- )
    PTT-CANCEL-W @ PTT-CANCEL-BYTE 1 >str write 1 T= ;
 
-\ Inspect only this live task's process row, before JOIN releases its region.
+\ Inspect only this live task's process buffers, before JOIN releases its region.
 \ Copied bytes establish the capture state, rather than assuming a scheduler
 \ delay is long enough. The tree child starts before those bytes are printed.
 \ Closed owned descriptors additionally establish the EOF/reap boundary.
@@ -728,7 +728,7 @@ public
    PTT-CONCURRENT-CAPTURE-AND-POLL
    s" a task's own command arguments survive another task's" T-LABEL
    PTT-TWO-COMMANDS
-   s" four tasks keep their own environment row and stdin" T-LABEL
+   s" four tasks keep their own environment entry and stdin" T-LABEL
    PTT-FOUR-COMMANDS
    PTT-SHELL-CASES
    T-REPORT

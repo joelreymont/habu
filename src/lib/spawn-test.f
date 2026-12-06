@@ -2,7 +2,7 @@
 \ Run: bin/hb --load src/lib/spawn-test.f
 \ A script names a child's fd as /dev/fd/N, which dash and macOS sh open for any
 \ N, so a test places a pipe on any closed parent fd and patches its number in.
-\ Environment cases use the first inherited row not named DYLD_* (macOS strips
+\ Environment cases use the first inherited entry not named DYLD_* (macOS strips
 \ those from env and printenv) nor starting with = (cmd.exe's set hides those);
 \ without one, each fails. Windows runs cmd.exe builtins, whose lines end with
 \ CRLF.
@@ -41,8 +41,8 @@ FUNCTION: GETPGRP getpgrp ( -- i32 ) ;FUNCTION
 $1000 constant READ-CHUNK
 DYNAMIC-BUFFER OUT u8
 variable OUT-LEN
-$1000 constant ROW-CAP
-ROW-CAP BUFFER: ROW-BYTES
+$1000 constant FILL-CAP
+FILL-CAP BUFFER: FILL-BYTES
 $100 constant SCRIPT-CAP
 SCRIPT-CAP BUFFER: SCRIPT-BYTES
 variable SCRIPT-LEN
@@ -56,8 +56,8 @@ variable SCRIPT-LEN
 
 : FILL$ ( n n -- str )
    {: len c :}
-   len 0 ?do c ROW-BYTES i + c! loop
-   ROW-BYTES len >str ;
+   len 0 ?do c FILL-BYTES i + c! loop
+   FILL-BYTES len >str ;
 
 
 : SCRIPT! ( str -- )
@@ -160,17 +160,17 @@ HB-TARGET-WINDOWS? 0= [if]
    z STR:LEN 0= if 0 exit then
    1 begin dup z STR:LEN < if dup z STR:DATA + c@ EQUAL-BYTE <> else false then while 1+ repeat ;
 
-: SAFE-ROW? ( n -- bool )
+: SAFE-ENTRY? ( n -- bool )
    ENVP dup ZLEN >str {: z:str :}
    z NAME-LEN {: nu :}
    nu 0 > nu z STR:LEN < and
    z STR:DATA nu >str s" DYLD_" STR:STARTS-WITH? 0= and
    z STR:DATA nu >str s" =" STR:STARTS-WITH? 0= and ;
 
-: PARENT-ROW ( -- n )
+: PARENT-ENTRY ( -- n )
    0 begin
       dup ENVP 0= if drop -1 exit then
-      dup SAFE-ROW? 0= while 1+ repeat ;
+      dup SAFE-ENTRY? 0= while 1+ repeat ;
 
 : PARENT-NAME$ ( n -- str )
    ENVP dup ZLEN >str {: z:str :}
@@ -199,7 +199,7 @@ HB-TARGET-WINDOWS? 0= [if]
    at OUT-LEN @ < if at OUT c@ EQUAL-BYTE = if at 1+ exit then then
    -1 ;
 
-: ROW-LINE? ( n str str -- bool )
+: ENTRY-LINE? ( n str str -- bool )
    {: pos name:str val:str :}
    pos name PAST-NAME dup 0< if drop false exit then
    val LINE-IS? ;
@@ -215,10 +215,10 @@ HB-TARGET-WINDOWS? 0= [if]
       NEXT-LINE
    repeat drop ;
 
-: ROW-LINES ( str str -- n )
+: ENTRY-LINES ( str str -- n )
    {: name:str val:str :}
    0 0 begin dup OUT-LEN @ < while
-      dup name val ROW-LINE? if swap 1+ swap then
+      dup name val ENTRY-LINE? if swap 1+ swap then
       NEXT-LINE
    repeat drop ;
 
@@ -334,14 +334,14 @@ HB-TARGET-WINDOWS? [if]
    0 0 begin dup OUT-LEN @ < while swap 1+ swap NEXT-LINE repeat drop ;
 
 : HERMETIC-OUT ( -- )
-   s" SPAWNT" s" one" ROW-LINES 1 T=
-   s" SystemRoot" ROOT$ ROW-LINES 1 T=
+   s" SPAWNT" s" one" ENTRY-LINES 1 T=
+   s" SystemRoot" ROOT$ ENTRY-LINES 1 T=
    LINE-COUNT 5 T= ;
 [then]
 
 \ 6: the value bytes are rewritten before the spawn; the request keeps a copy.
 : TEST-HERMETIC ( -- )
-   s" HERMETIC gives the child only the request's rows, copied" T-LABEL
+   s" HERMETIC gives the child only the request's entries, copied" T-LABEL
    FD:PIPE-PAIR {: r:fd w:fd :}
    s" one" SCRIPT!
    ENV-LIST
@@ -360,51 +360,51 @@ HB-TARGET-WINDOWS? [if]
 HB-TARGET-WINDOWS? 0= [if]
 : TEST-INHERIT ( -- )
    s" a request inherits this process's environment" T-LABEL
-   PARENT-ROW {: row :}
-   row 0 >= dup TTRUE 0= if exit then
+   PARENT-ENTRY {: at :}
+   at 0 >= dup TTRUE 0= if exit then
    FD:PIPE-PAIR {: r:fd w:fd :}
    s" /usr/bin/printenv" PROCESS:NEW
-   row PARENT-NAME$ PROCESS:ARG
+   at PARENT-NAME$ PROCESS:ARG
    1 >FD w PROCESS:FD
    PROCESS:SPAWN {: pid :}
    w FD>N close
    r DRAIN
-   row PARENT-VALUE$ {: val:str :}
+   at PARENT-VALUE$ {: val:str :}
    OUT-LEN @ val STR:LEN 1+ T=
    0 val LINE-IS? TTRUE
    pid WAIT 0 T= ;
 [then]
-\ cmd.exe's set lists every row, so the row's line is looked for.
+\ cmd.exe's set lists every entry, so the entry's line is looked for.
 HB-TARGET-WINDOWS? [if]
 : TEST-INHERIT ( -- )
    s" a request inherits this process's environment" T-LABEL
-   PARENT-ROW {: row :}
-   row 0 >= dup TTRUE 0= if exit then
+   PARENT-ENTRY {: at :}
+   at 0 >= dup TTRUE 0= if exit then
    FD:PIPE-PAIR {: r:fd w:fd :}
    ENV-LIST
    1 >FD w PROCESS:FD
    PROCESS:SPAWN {: pid :}
    w FD>N close
    r DRAIN
-   row PARENT-NAME$ row PARENT-VALUE$ ROW-LINES 1 T=
+   at PARENT-NAME$ at PARENT-VALUE$ ENTRY-LINES 1 T=
    pid WAIT 0 T= ;
 [then]
 
 
-\ 8: one row of the name reaches the child, the request's.
+\ 8: one entry of the name reaches the child, the request's.
 : TEST-OVERRIDE ( -- )
-   s" an ENV row replaces the inherited row of its name" T-LABEL
-   PARENT-ROW {: row :}
-   row 0 >= dup TTRUE 0= if exit then
+   s" an ENV entry replaces the inherited entry of its name" T-LABEL
+   PARENT-ENTRY {: at :}
+   at 0 >= dup TTRUE 0= if exit then
    FD:PIPE-PAIR {: r:fd w:fd :}
    ENV-LIST
-   row PARENT-NAME$ s" over" PROCESS:ENV
+   at PARENT-NAME$ s" over" PROCESS:ENV
    1 >FD w PROCESS:FD
    PROCESS:SPAWN {: pid :}
    w FD>N close
    r DRAIN
-   row PARENT-NAME$ NAME-LINES 1 T=
-   row PARENT-NAME$ s" over" ROW-LINES 1 T=
+   at PARENT-NAME$ NAME-LINES 1 T=
+   at PARENT-NAME$ s" over" ENTRY-LINES 1 T=
    pid WAIT 0 T= ;
 
 
@@ -419,12 +419,12 @@ HB-TARGET-WINDOWS? [if]
    s" f" PROCESS:ARG ;
 
 
-\ 9: five 3000-byte rows need five 4 KiB chunks, so the request's chunk table
+\ 9: five 3000-byte arguments need five 4 KiB chunks, so the request's chunk table
 \ grows and copies its entries more than once. cmd.exe reads a line of at most
-\ 8191 characters, under these rows.
+\ 8191 characters, under these arguments.
 HB-TARGET-WINDOWS? 0= [if]
 : TEST-ARGV-CHUNKS ( -- )
-   s" argv rows past one chunk reach the child whole" T-LABEL
+   s" argv arguments past one chunk reach the child whole" T-LABEL
    FD:PIPE-PAIR {: r:fd w:fd :}
    s" /bin/sh" PROCESS:NEW
    ARGV-CHUNKS

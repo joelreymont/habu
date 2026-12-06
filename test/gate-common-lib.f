@@ -61,8 +61,8 @@ variable GE-ARGV-U
 : GE-LAUNCH ( ^u8 ^^u8 ^^u8 fd -- ^u8 ^^u8 ^^u8 fd )
    {: pathz:^ argv:^ envp:^ in:fd :}
    pathz dup ZLEN >str PROCESS:NEW
-   argv PROCESS:ARGV-ROWS
-   envp PROCESS:ENV-ROWS
+   argv PROCESS:ARGV
+   envp PROCESS:ENVP
    0 >FD in PROCESS:FD
    1 >FD PROCESS:OUT-W @ >FD PROCESS:FD
    2 >FD PROCESS:ERR-W @ >FD PROCESS:FD

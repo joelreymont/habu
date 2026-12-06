@@ -1,5 +1,5 @@
-\ process-chunks.f - row bytes that stay put while a list of rows grows. Chunks
-\ never move until freed; chunks past the one being filled hold no live row, so
+\ process-chunks.f - entry bytes that stay put while a list of entries grows. Chunks
+\ never move until freed; chunks past the one being filled hold no live entry, so
 \ a rewind reuses them. ROOM and FREE reach the chunk table through a quotation:
 \ a static list keeps it in a DYNAMIC-BUFFER, an owned one beside its control.
 \ OWNED-CELLS adds the table's address and capacity; zeroed cells are empty.
@@ -24,7 +24,7 @@ $1000 constant CHUNK-BYTES
 
 
 \ A fresh chunk takes the current slot; the one it displaces, too small for
-\ this row, moves to the end.
+\ this entry, moves to the end.
 : GROW ( n ^n [ n ^n -- ^SPAN:span<u8> ] [ n ^n -- ] -- )
    {: need state chunks reserve :}
    state HELD-OFF + @ {: held:n :}

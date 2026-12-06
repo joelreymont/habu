@@ -264,7 +264,7 @@ TASK:SEMAPHORE PET-ENV-START
    PET-OUT outu >str s" HABU_PROC_ENV_TEST=wrong" STR:CONTAINS? TFALSE
    outu PET-INHERIT-ENV-OUT ;
 
-\ PROC-ENV-SET replaces an existing row in place and appends an absent name;
+\ PROC-ENV-SET replaces an existing entry in place and appends an absent name;
 \ PROC-ENV+ appends and never deduplicates.
 : PET-SET-REPLACES ( -- )
    PET-RESET
@@ -613,31 +613,31 @@ public
 : PET-BAD-ENV-EMPTY-THROWS ( -- )
    [: PET-BAD-ENV-EMPTY ;] E-PROC-ENV TTHROWSQ ;
 
-\ Windows keeps hidden rows such as `=C:=C:\x` in every environment.
+\ Windows keeps hidden entries such as `=C:=C:\x` in every environment.
 : PET-EQ-ENTRY ( -- )
-   s" a row named from a leading `=` to its next `=` passes" T-LABEL
-   s" =C:=C:\x" {: row:str :}
-   [: row PROC-ENV-CHECK-ENTRY ;] 0 TTHROWSQ
-   row STR:DATA row PROC-ENV-NAME-LEN >str s" =C:" T$=
+   s" an entry named from a leading `=` to its next `=` passes" T-LABEL
+   s" =C:=C:\x" {: entry:str :}
+   [: entry PROC-ENV-CHECK-ENTRY ;] 0 TTHROWSQ
+   entry STR:DATA entry PROC-ENV-NAME-LEN >str s" =C:" T$=
    s" and one with no `=` after byte 0 is rejected" T-LABEL
    [: s" =" PROC-ENV-CHECK-ENTRY ;] E-PROC-ENV TTHROWSQ
    [: s" =x" PROC-ENV-CHECK-ENTRY ;] E-PROC-ENV TTHROWSQ ;
 
-\ The child prints each row it inherits that starts with `=`, then its value
+\ The child prints each entry it inherits that starts with `=`, then its value
 \ of the empty name in brackets.
 : PET-EQ-CHILD$ ( -- str )
    SB-RESET
    S\" require src/lib/process-env.f\n" SB-APPEND
-   S\" : ROW ( ^u8 -- ) dup c@ 61 <> if drop exit then\n" SB-APPEND
+   S\" : ENTRY ( ^u8 -- ) dup c@ 61 <> if drop exit then\n" SB-APPEND
    S\"    dup ZLEN >str type cr ;\n" SB-APPEND
-   S\" : ROWS ( -- ) PROC-ENV-N @ COUNT>N 0 ?do\n" SB-APPEND
-   S\"    i >IDX PROC-ENV-SLOT @ ROW loop ;\n" SB-APPEND
-   S\" : MAIN ( -- ) PROC-ENV-RESET PROC-ENV-INHERIT-MISSING ROWS\n" SB-APPEND
+   S\" : ENTRIES ( -- ) PROC-ENV-N @ COUNT>N 0 ?do\n" SB-APPEND
+   S\"    i >IDX PROC-ENV-SLOT @ ENTRY loop ;\n" SB-APPEND
+   S\" : MAIN ( -- ) PROC-ENV-RESET PROC-ENV-INHERIT-MISSING ENTRIES\n" SB-APPEND
    S\"    [char] [ emit s\" \" GETENV type [char] ] emit cr ;\n" SB-APPEND
    S\" MAIN\n" SB-APPEND
    SB$ ;
 
-\ Rows `=C:` and `=D:` are two names, so the child keeps both; a lookup of
+\ Entries `=C:` and `=D:` are two names, so the child keeps both; a lookup of
 \ the empty name matches neither.
 : PET-EQ-CHILD ( -- )
    PET-RESET
@@ -699,7 +699,7 @@ public
 
 \ A length is checked before a byte of the caller's text is read. The text holds
 \ no `=` and ends at an inaccessible page, so a scan that runs first reads past
-\ it; a negative length, or one whose row would not fit a cell, is rejected unread.
+\ it; a negative length, or one whose entry would not fit a cell, is rejected unread.
 7 constant PET-READABLE                  \ bytes of `x` before the inaccessible page
 
 : PET-UNREAD ( -- ^u8 )
@@ -708,7 +708,7 @@ public
 : PET-ENTRY-UNREAD ( n -- ) {: u:n :}
    PET-RESET PET-UNREAD u >str PROC-ENV-ENTRY+ ;
 
-: PET-ROW-UNREAD ( n -- ) {: nameu:n :}
+: PET-APPEND-UNREAD ( n -- ) {: nameu:n :}
    PET-RESET PET-UNREAD nameu >str s" " PROC-ENV+ ;
 
 : PET-SET-UNREAD ( n -- ) {: nameu:n :}
@@ -718,7 +718,7 @@ public
    PET-RESET PET-UNREAD nameu >str s" " PROC-ENV-DEFAULT+ ;
 
 \ The same rejections for a value after the readable name AB.
-: PET-VAL-ROW-UNREAD ( n -- ) {: valu:n :}
+: PET-VAL-APPEND-UNREAD ( n -- ) {: valu:n :}
    PET-RESET s" AB" PET-UNREAD valu >str PROC-ENV+ ;
 
 : PET-VAL-SET-UNREAD ( n -- ) {: valu:n :}
@@ -727,7 +727,7 @@ public
 : PET-VAL-DEF-UNREAD ( n -- ) {: valu:n :}
    PET-RESET s" AB" PET-UNREAD valu >str PROC-ENV-DEFAULT+ ;
 
-\ A rejected row leaves nothing staged in either table.
+\ A rejected entry leaves nothing staged in either table.
 : PET-NONE-STAGED ( -- )
    PROC-ENV-N @ COUNT>N 0 T=
    PROC-ENV-DEF-N @ COUNT>N 0 T= ;
@@ -748,20 +748,20 @@ public
    [: MEM-MAX-N PET-ENTRY-UNREAD ;] E-PROC-ENV TTHROWSQ
    [: -1 PET-ENTRY-UNREAD ;] E-PROC-ENV TTHROWSQ
    [: STR:MIN-I64 PET-ENTRY-UNREAD ;] E-PROC-ENV TTHROWSQ
-   s" and so is a row's name, appended, set or defaulted" T-LABEL
-   [: MEM-MAX-N PET-ROW-UNREAD ;] E-PROC-ENV TTHROWSQ
-   [: -1 PET-ROW-UNREAD ;] E-PROC-ENV TTHROWSQ
-   [: STR:MIN-I64 PET-ROW-UNREAD ;] E-PROC-ENV TTHROWSQ
+   s" and so is an entry's name, appended, set or defaulted" T-LABEL
+   [: MEM-MAX-N PET-APPEND-UNREAD ;] E-PROC-ENV TTHROWSQ
+   [: -1 PET-APPEND-UNREAD ;] E-PROC-ENV TTHROWSQ
+   [: STR:MIN-I64 PET-APPEND-UNREAD ;] E-PROC-ENV TTHROWSQ
    [: MEM-MAX-N PET-SET-UNREAD ;] E-PROC-ENV TTHROWSQ
    [: -1 PET-SET-UNREAD ;] E-PROC-ENV TTHROWSQ
    [: STR:MIN-I64 PET-SET-UNREAD ;] E-PROC-ENV TTHROWSQ
    [: MEM-MAX-N PET-DEF-UNREAD ;] E-PROC-ENV TTHROWSQ
    [: -1 PET-DEF-UNREAD ;] E-PROC-ENV TTHROWSQ
    [: STR:MIN-I64 PET-DEF-UNREAD ;] E-PROC-ENV TTHROWSQ
-   s" and so is a row's value, appended, set or defaulted" T-LABEL
-   [: -1 PET-VAL-ROW-UNREAD ;] E-PROC-ENV TTHROWSQ PET-NONE-STAGED
-   [: MEM-MAX-N PET-VAL-ROW-UNREAD ;] E-PROC-ENV TTHROWSQ PET-NONE-STAGED
-   [: STR:MIN-I64 PET-VAL-ROW-UNREAD ;] E-PROC-ENV TTHROWSQ PET-NONE-STAGED
+   s" and so is an entry's value, appended, set or defaulted" T-LABEL
+   [: -1 PET-VAL-APPEND-UNREAD ;] E-PROC-ENV TTHROWSQ PET-NONE-STAGED
+   [: MEM-MAX-N PET-VAL-APPEND-UNREAD ;] E-PROC-ENV TTHROWSQ PET-NONE-STAGED
+   [: STR:MIN-I64 PET-VAL-APPEND-UNREAD ;] E-PROC-ENV TTHROWSQ PET-NONE-STAGED
    [: -1 PET-VAL-SET-UNREAD ;] E-PROC-ENV TTHROWSQ PET-NONE-STAGED
    [: MEM-MAX-N PET-VAL-SET-UNREAD ;] E-PROC-ENV TTHROWSQ PET-NONE-STAGED
    [: STR:MIN-I64 PET-VAL-SET-UNREAD ;] E-PROC-ENV TTHROWSQ PET-NONE-STAGED
@@ -770,11 +770,11 @@ public
    [: STR:MIN-I64 PET-VAL-DEF-UNREAD ;] E-PROC-ENV TTHROWSQ PET-NONE-STAGED
    PET-RESET ;
 
-\ More rows and bytes than a fixed table holds reach /usr/bin/env whole and in
-\ order: $1000 rows of 135 bytes prepared directly, far past a table of $400
-\ rows plus the parent's and still under macOS's 1 MiB spawn size, or $44C
+\ More entries and bytes than a fixed table holds reach /usr/bin/env whole and in
+\ order: $1000 entries of 135 bytes prepared directly, far past a table of $400
+\ entries plus the parent's and still under macOS's 1 MiB spawn size, or $44C
 \ inherited as defaults.
-\ Each row's digits name it, so a lost, repeated, reordered or overwritten row
+\ Each entry's digits name it, so a lost, repeated, reordered or overwritten entry
 \ is a mismatch at its own place.
 package PET-MANY
 private
@@ -784,7 +784,7 @@ $44C constant DEF-N
 4 constant DIGITS
 9 constant PREFIX-U                      \ HABU_ENV_ or HABU_DEF_
 PREFIX-U DIGITS + constant NAME-U
-DIGITS $1E * constant VAL-U              \ the row's digits, 30 times
+DIGITS $1E * constant VAL-U              \ the entry's digits, 30 times
 NAME-U 1 + VAL-U + 1 + constant LINE-U   \ name=value and the newline env prints
 create LINE LINE-U allot
 DYNAMIC-BUFFER OUT u8
@@ -802,8 +802,8 @@ DYNAMIC-BUFFER OUT u8
    VAL-U DIGITS / 0 ?do k LINE NAME-U 1 + + i DIGITS * + DIGITS! loop
    $0A LINE LINE-U 1 - + c! ;
 
-: ADD ( n ^u8 [ str str -- ] -- ) {: rows:n prefix:^ q :}
-   rows 0 ?do
+: ADD ( n ^u8 [ str str -- ] -- ) {: entries:n prefix:^ q :}
+   entries 0 ?do
       i prefix LINE!
       LINE NAME-U >str LINE NAME-U 1 + + VAL-U >str q execute
    loop ;
@@ -818,8 +818,8 @@ DYNAMIC-BUFFER OUT u8
    oc PROCESS:ENDING>RC RC>N 0 T=
    outu LEN>N ;
 
-: MISMATCHES ( n n ^u8 -- n ) {: rows:n outu:n prefix:^ :}
-   0 rows 0 ?do
+: MISMATCHES ( n n ^u8 -- n ) {: entries:n outu:n prefix:^ :}
+   0 entries 0 ?do
       i prefix LINE!
       i 1+ LINE-U * outu > if
          1+
@@ -830,7 +830,7 @@ DYNAMIC-BUFFER OUT u8
 
 public
 
-: ENV-ROWS ( -- )
+: ENV-ENTRIES ( -- )
    PET-RESET
    ENV-N s" HABU_ENV_" STR:DATA [: PROC-ENV+ ;] ADD
    RUN {: outu:n :}
@@ -839,8 +839,8 @@ public
    PET-RESET OUT-RELEASE ;
 
 \ Defaults come first in an inheriting child's environment, ahead of the
-\ parent's own rows.
-: DEFAULT-ROWS ( -- )
+\ parent's own entries.
+: DEFAULT-ENTRIES ( -- )
    PET-RESET
    DEF-N s" HABU_DEF_" STR:DATA [: PROC-ENV-DEFAULT+ ;] ADD
    PROC-ENV-INHERIT-MISSING
@@ -863,8 +863,8 @@ HB-TARGET-WINDOWS? 0= [if]
    s" set-appends-new" [: PET-SET-APPENDS-NEW ;] PET-CASE
    s" append-keeps-dup" [: PET-APPEND-KEEPS-DUP ;] PET-CASE
    s" big-inherit-child" [: PET-BIG-INHERIT-CHILD ;] PET-CASE
-   s" env-many-rows" [: PET-MANY:ENV-ROWS ;] PET-CASE
-   s" default-many-rows" [: PET-MANY:DEFAULT-ROWS ;] PET-CASE
+   s" env-many-entries" [: PET-MANY:ENV-ENTRIES ;] PET-CASE
+   s" default-many-entries" [: PET-MANY:DEFAULT-ENTRIES ;] PET-CASE
    s" argv-env-capture-result" [: PET-RUN-ARGV-ENV-CAPTURE-RESULT ;] PET-CASE
    s" rejected-resets" [: PET-REJECTED-RESETS ;] PET-CASE
    s" env-outcome-false" [: PET-RUN-ENV-OUTCOME-FALSE ;] PET-CASE

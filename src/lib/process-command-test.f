@@ -93,8 +93,8 @@ create NUL-NAME 74 c, 74 c, 0 c, 88 c,      \ J J NUL X
    CMD:OUT$ ENTRY-OUT 8 >str T$=
    CMD:ERR$ STR:LEN 0 T= ;
 
-\ Hermetic, so env prints only the caller's rows: one row for the name.
-: REPEATED-ENV-ROWS ( CMD:command -- CMD:command )
+\ Hermetic, so env prints only the caller's entries: one entry for the name.
+: REPEATED-ENTRIES ( CMD:command -- CMD:command )
    CMD:ENV-HERMETIC
    s" HABU_PROC_ENV_TEST" s" alpha" CMD:ENV+
    s" HABU_PROC_ENV_TEST=entry" CMD:ENV-ENTRY+
@@ -135,7 +135,7 @@ create NUL-NAME 74 c, 74 c, 0 c, 88 c,      \ J J NUL X
    STR:LEN 0 T= ;
 
 
-\ A caller row of an unset name still reaches the child.
+\ A caller entry of an unset name still reaches the child.
 : UNSET-EXPLICIT ( CMD:command -- CMD:command )
    s" test/process-env-child.f" CMD:ARG+
    s" HABU_PROC_ENV_TEST" CMD:UNSETENV
@@ -148,7 +148,7 @@ create NUL-NAME 74 c, 74 c, 0 c, 88 c,      \ J J NUL X
    STR:LEN 0 T= ;
 
 
-\ A caller row hides an inherited row of its name, a default's or this process's.
+\ A caller entry hides an inherited entry of its name, a default's or this process's.
 : CALLER-OVER-INHERITED ( CMD:command -- CMD:command )
    s" HABU_PROC_ENV_TEST" s" alpha" CMD:ENV+
    s" HOME" s" /caller" CMD:ENV+
@@ -214,7 +214,7 @@ create NUL-NAME 74 c, 74 c, 0 c, 88 c,      \ J J NUL X
 
 \ CMD:RUN: a clean exit returns with the command still usable; an exit of 3
 \ throws the caller's code with the child's stderr on this process's stderr, so
-\ that row runs in a child hb (test/process-command-run-child.f); a deadline
+\ that case runs in a child hb (test/process-command-run-child.f); a deadline
 \ throws E-PROC-TIMEOUT.
 : RUN-OK ( CMD:command -- CMD:command )
    s" run-ok" CMD:ARG+
@@ -400,8 +400,8 @@ create IN IN-BYTES allot
    out STR:LEN ARGS 2 * T=
    out LF-COUNT ARGS T= ;
 
-\ 3000 distinct rows reach a hermetic child, which prints exactly them.
-3000 constant ROWS
+\ 3000 distinct entries reach a hermetic child, which prints exactly them.
+3000 constant ENTRIES
 create NAME 5 allot                      \ V and four digits
 
 : NAME! ( n -- ) {: k:n :}
@@ -411,16 +411,16 @@ create NAME 5 allot                      \ V and four digits
    k 10 / 10 mod 48 + NAME 3 + c!
    k 10 mod 48 + NAME 4 + c! ;
 
-: MANY-ROWS ( CMD:command -- CMD:command )
+: MANY-ENTRIES ( CMD:command -- CMD:command )
    CMD:ENV-HERMETIC
-   ROWS 0 do
+   ENTRIES 0 do
       i NAME!
       NAME 5 >str s" x" CMD:ENV+
    loop
    s" /usr/bin/env" PROCESS:WAIT-FOREVER MS>N RUN# 0 T=
    CMD:OUT$ {: out:str :}
-   out STR:LEN ROWS 8 * T=               \ "Vdddd=x\n" per row
-   out LF-COUNT ROWS T= ;
+   out STR:LEN ENTRIES 8 * T=            \ "Vdddd=x\n" per entry
+   out LF-COUNT ENTRIES T= ;
 
 \ An inner scope is its own command.
 : SAY ( CMD:command str -- CMD:command ) {: s:str :}
@@ -648,11 +648,11 @@ TASK:MIN-STACK TASK:TASK TASK-B
    A-RC @ 0 T=   A-LEN @ TASK-BYTES T=   A-BAD @ 0 T=
    B-RC @ 0 T=   B-LEN @ TASK-BYTES T=   B-BAD @ 0 T= ;
 
-\ An inheriting run keeps the default rows' addresses from its prepare to its
+\ An inheriting run keeps the default entries' addresses from its prepare to its
 \ spawn. This thread holds the spawn lock, so the worker stops between the two:
 \ its capture reset, right after the prepare, sets its RC cell to -1 before the
-\ capture's descriptors wait for the lock. A default added then, larger than a
-\ row chunk, must leave the prepared rows where they were, and the child sees
+\ capture's descriptors wait for the lock. A default added then, larger than an
+\ entry chunk, must leave the prepared entries where they were, and the child sees
 \ the environment as prepared.
 $21000 constant LATE-U
 create LATE LATE-U allot
@@ -798,7 +798,7 @@ public
    [: STDIN ;] CMD:WITH-COMMAND
    [: HERMETIC-ENV ;] CMD:WITH-COMMAND
    [: ENTRY-ENV ;] CMD:WITH-COMMAND
-   [: REPEATED-ENV-ROWS ;] CMD:WITH-COMMAND
+   [: REPEATED-ENTRIES ;] CMD:WITH-COMMAND
    [: INHERITED-ENV ;] CMD:WITH-COMMAND
    UNSET-ENV
    [: RC-ARMS ;] CMD:WITH-COMMAND
@@ -827,7 +827,7 @@ public
    IN-FILL
    [: BIG-STDIN ;] CMD:WITH-COMMAND
    [: MANY-ARGS ;] CMD:WITH-COMMAND
-   [: MANY-ROWS ;] CMD:WITH-COMMAND
+   [: MANY-ENTRIES ;] CMD:WITH-COMMAND
    [: NESTED ;] CMD:WITH-COMMAND
    FD-PLACEMENT
    TWO-TASKS

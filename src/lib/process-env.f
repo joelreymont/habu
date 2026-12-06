@@ -1,6 +1,6 @@
 \ process-env.f - checked argv/env process helpers and PATH lookup. The prepared
-\ environment and the inherited defaults are tables of row addresses plus row
-\ bytes in chunks of max(row size, $1000), grown without a ceiling.
+\ environment and the inherited defaults are tables of entry addresses plus entry
+\ bytes in chunks of max(entry size, $1000), grown without a ceiling.
 \ STORAGE CLASS. PROCESS-WIDE: both tables are one set for the image, held by
 \ the task preparing a spawn until the spawn resets them; a reset keeps the
 \ storage. It is scratch, so a build leaves it out. An owned CMD run reads only
@@ -11,7 +11,7 @@
 \ then each candidate with `.com` and `.exe`: Windows marks no file executable,
 \ and SPAWN names the program to CreateProcessW, which appends no extension.
 
-\ A row's bytes never move once added: process-command.f INHERIT-Z holds them
+\ An entry's bytes never move once added: process-command.f INHERIT-Z holds them
 \ from PREPARE to spawn.
 
 require src/lib/error.f
@@ -38,7 +38,7 @@ SCRATCH-VARIABLE PROC-ENV-I
 SCRATCH-VARIABLE PROC-PATH-I
 SCRATCH-VARIABLE PROC-ENV-DEF-N
 
-package PROC-ENV-ROWS
+package PROC-ENV-TABLES
 private
 
 DYNAMIC-BUFFER TABLE ^u8
@@ -88,15 +88,15 @@ public
 : SPAWN-ARGV-ENV ( ^u8 ^a ^a fd fd fd -- pid )
    {: pathz:^ argv:^ envp:^ infd outfd errfd :}
    pathz dup ZLEN >str PROCESS:NEW PROCESS:HERMETIC
-   argv ROWS PROCESS:ARGV-ROWS
-   envp ROWS PROCESS:ENV-ROWS
+   argv STRINGS PROCESS:ARGV
+   envp STRINGS PROCESS:ENVP
    infd outfd errfd LAUNCH ;
 
 : SPAWN-ARGV-ENV-CWD ( ^u8 ^a ^a ^u8 fd fd fd -- pid )
    {: pathz:^ argv:^ envp:^ cwdz:^ infd outfd errfd :}
    pathz dup ZLEN >str PROCESS:NEW PROCESS:HERMETIC
-   argv ROWS PROCESS:ARGV-ROWS
-   envp ROWS PROCESS:ENV-ROWS
+   argv STRINGS PROCESS:ARGV
+   envp STRINGS PROCESS:ENVP
    cwdz dup ZLEN >str PROCESS:CWD
    infd outfd errfd LAUNCH ;
 
@@ -104,17 +104,17 @@ public
 
 : PROC-ENV-RESET ( -- )
    0 >COUNT PROC-ENV-N !
-   PROC-ENV-ROWS:REWIND ;
+   PROC-ENV-TABLES:REWIND ;
 
 : PROC-ENV-DEFAULT-RESET ( -- )
    0 >COUNT PROC-ENV-DEF-N !
-   PROC-ENV-ROWS:DEF-REWIND ;
+   PROC-ENV-TABLES:DEF-REWIND ;
 
 : PROC-ENV-SLOT ( idx -- ^^u8 )
-   PROC-ENV-ROWS:SLOT ;
+   PROC-ENV-TABLES:SLOT ;
 
 : PROC-ENV-DEF-SLOT ( idx -- ^^u8 )
-   PROC-ENV-ROWS:DEF-SLOT ;
+   PROC-ENV-TABLES:DEF-SLOT ;
 
 \ Held at the maximum cell instead of wrapping: nothing bounds a string's
 \ length, and a plain sum near that maximum would come back small. Both
@@ -123,18 +123,18 @@ public
    u MEM-MAX-N used - >= if MEM-MAX-N exit then
    used u + 1 + ;
 
-\ The size of one name=value row and its terminator, each length rejected when
+\ The size of one name=value entry and its terminator, each length rejected when
 \ negative before it is summed and the sum rejected when it would not fit a
-\ cell. Every row writer checks it before a byte of the name is read.
-: PROC-ENV-ROW-NEED ( n n -- n ) {: nameu valu :}
+\ cell. Every entry writer checks it before a byte of the name is read.
+: PROC-ENV-ENTRY-NEED ( n n -- n ) {: nameu valu :}
    nameu 0 < if E-PROC-ENV throw then
    valu 0 < if E-PROC-ENV throw then
    0 nameu PROC-ENV-NEED valu PROC-ENV-NEED {: need:n :}
    need MEM-MAX-N >= if E-PROC-ENV throw then
    need ;
 
-\ A row's name runs to its first `=` after byte 0, as Windows reads it: its
-\ hidden rows such as `=C:=C:\dir` name a drive's directory.
+\ An entry's name runs to its first `=` after byte 0, as Windows reads it: its
+\ hidden entries such as `=C:=C:\dir` name a drive's directory.
 : PROC-ENV-HAS-EQUAL? ( str -- bool ) {: s:str :}
    1 begin dup s STR:LEN < while
       dup s STR:DATA + c@ PROC-ENV-EQUAL = if drop PROC-ENV-TRUE exit then
@@ -142,7 +142,7 @@ public
    repeat drop PROC-ENV-FALSE ;
 
 
-\ A name is rejected empty or holding `=` or NUL: every reader of a row stops at
+\ A name is rejected empty or holding `=` or NUL: every reader of an entry stops at
 \ its first NUL, so a NUL would make a shorter name of it.
 : PROC-ENV-CHECK-NAME ( str -- )
    {: s:str :}
@@ -164,7 +164,7 @@ public
    0 s STR:LEN PROC-ENV-NEED {: need:n :}
    need MEM-MAX-N >= if E-PROC-ENV throw then
    s PROC-ENV-CHECK-ENTRY
-   s need PROC-ENV-ROWS:BYTES need >LEN PROCESS:ZCOPY ;
+   s need PROC-ENV-TABLES:BYTES need >LEN PROCESS:ZCOPY ;
 
 : PROC-ENV-INSTALL-Z ( ^u8 -- )
    PROC-ENV-N @ COUNT>N >IDX PROC-ENV-SLOT !
@@ -193,8 +193,8 @@ public
    i cells tab + @ {: z:^ :}
    s z z ZLEN >str PROC-ENV-SAME-NAME? ;
 
-: PROC-ENV-VEC-NAME-IDX ( str ^^u8 n -- n ) {: s:str tab:^ rows:n :}
-   0 begin dup rows < while
+: PROC-ENV-VEC-NAME-IDX ( str ^^u8 n -- n ) {: s:str tab:^ entries:n :}
+   0 begin dup entries < while
       dup s tab PROC-ENV-VEC-NAME? if exit then
       1+
    repeat drop -1 ;
@@ -224,10 +224,10 @@ public
    repeat drop
    s" " PROC-ENV-FALSE ;
 
-\ One name=value row in the bytes BYTES answers for its size.
-: PROC-ENV-ROW ( str str [ n -- ^u8 ] -- ^u8 )
+\ One name=value entry in the bytes BYTES answers for its size.
+: PROC-ENV-ENTRY ( str str [ n -- ^u8 ] -- ^u8 )
    {: name:str val:str bytes :}
-   name STR:LEN val STR:LEN PROC-ENV-ROW-NEED {: need:n :}
+   name STR:LEN val STR:LEN PROC-ENV-ENTRY-NEED {: need:n :}
    name PROC-ENV-CHECK-NAME
    need bytes execute {: dst:^ :}
    val dst name STR:LEN + 1 +
@@ -236,23 +236,23 @@ public
    PROC-ENV-EQUAL dst name STR:LEN + c!
    dst ;
 
-: PROC-ENV-ROW-Z ( str str -- ^u8 )
-   [: PROC-ENV-ROWS:BYTES ;] PROC-ENV-ROW ;
+: PROC-ENV-ENTRY-Z ( str str -- ^u8 )
+   [: PROC-ENV-TABLES:BYTES ;] PROC-ENV-ENTRY ;
 
 : PROC-ENV+ ( str str -- )
-   PROC-ENV-ROW-Z PROC-ENV-INSTALL-Z ;
+   PROC-ENV-ENTRY-Z PROC-ENV-INSTALL-Z ;
 
-\ Exactly one row for the name survives: an existing row (one copied by
+\ Exactly one entry for the name survives: an existing entry (one copied by
 \ PROC-ENV-INHERIT-MISSING, say) is overwritten in place. PROC-ENV+ appends and
 \ leaves duplicate keys to the child's getenv.
 : PROC-ENV-SET ( str str -- ) {: name:str val:str :}
-   name STR:LEN val STR:LEN PROC-ENV-ROW-NEED drop
+   name STR:LEN val STR:LEN PROC-ENV-ENTRY-NEED drop
    name PROC-ENV-NAME-IDX {: i:n :}
    i 0 < if name val PROC-ENV+ exit then
-   name val PROC-ENV-ROW-Z i >IDX PROC-ENV-SLOT ! ;
+   name val PROC-ENV-ENTRY-Z i >IDX PROC-ENV-SLOT ! ;
 
 : PROC-ENV-DEFAULT+ ( str str -- )
-   [: PROC-ENV-ROWS:DEF-BYTES ;] PROC-ENV-ROW PROC-ENV-DEF-INSTALL-Z ;
+   [: PROC-ENV-TABLES:DEF-BYTES ;] PROC-ENV-ENTRY PROC-ENV-DEF-INSTALL-Z ;
 
 \ The envp array the child receives ends at a null entry; the declared null
 \ pointer spells it, because the table holds `^u8` and not a bare cell. The

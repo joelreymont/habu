@@ -23,7 +23,7 @@ create PAT-CAP-ERR 32 allot
 7 constant PAT-WC-COUNT-U
 create PAT-WC-COUNT 49 c, 51 c, 49 c, 48 c, 55 c, 50 c, 10 c,
 \ Each long argument spans more than one 4096-byte chunk and stays under Linux's
-\ 128 KiB single-argument limit; together they outgrow $100 rows that each hold
+\ 128 KiB single-argument limit; together they outgrow $100 entries that each hold
 \ a PATH-CAP path and its NUL.
 100000 constant PAT-LONG-CAP
 3 constant PAT-LONG-N
