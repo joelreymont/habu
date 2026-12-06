@@ -51,7 +51,7 @@ CAST: >METERS ( n -- meters )
    ARM
    [: s" : NEWEQ-R1 ( NEWEQ:ticket NEWEQ:seat -- bool ) = ;" evaluate-closed ;]
       70 TTHROWSQ
-   S\" \"message\":\"`=` takes n n or ^b ^b or b b; the stack holds neweq:ticket neweq:seat\"" HAS?
+   S\" \"message\":\"`=` takes n n or ^a ^a or a a; the stack holds neweq:ticket neweq:seat\"" HAS?
    DISARM ;
 
 : CASE-BASE ( -- )
