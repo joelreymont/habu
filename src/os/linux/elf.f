@@ -79,7 +79,7 @@ TYPED-VARIABLE ARCH CTARGET:arch
    s" elf: no ELF machine for the architecture" EXIT-STATUS:IMAGE die ;
 
 \ The architecture's loader path, e_machine, GOT relocation type and page bytes.
-: ROW ( CTARGET:arch -- str n n n )
+: ARCH-ENTRY ( CTARGET:arch -- str n n n )
    MATCH CTARGET:arch
       aarch64 OF s" /lib/ld-linux-aarch64.so.1" EM-AARCH64
          ELF-R-AARCH64-GLOB-DAT PROT-PAGE-MAX ENDOF
@@ -91,9 +91,9 @@ TYPED-VARIABLE ARCH CTARGET:arch
       c66x OF NO-MACHINE ENDOF
       wasm OF NO-MACHINE ENDOF
    ;MATCH ;
-: INTERPRETER$ ( -- str ) ARCH @ ROW 2drop drop ;
-: E-MACHINE ( -- n ) ARCH @ ROW 2drop nip ;
-: GOT-RELOC ( -- n ) ARCH @ ROW drop nip nip ;
+: INTERPRETER$ ( -- str ) ARCH @ ARCH-ENTRY 2drop drop ;
+: E-MACHINE ( -- n ) ARCH @ ARCH-ENTRY 2drop nip ;
+: GOT-RELOC ( -- n ) ARCH @ ARCH-ENTRY drop nip nip ;
 : ELF-INTERP-SZ ( -- n ) INTERPRETER$ STR:LEN 1+ ;
 $1B0 constant ELF-HASH-OFF
 24 constant ELF-SYM-SZ
@@ -119,7 +119,7 @@ public
 \ carried DATA pages hold: the base page of an x86-64 kernel, the largest one
 \ of an ARM64 kernel.
 : PAGE-BYTES ( CTARGET:arch -- n )
-   ROW nip nip nip ;
+   ARCH-ENTRY nip nip nip ;
 
 \ The libc symbols the loader binds into the GOT of the tree's kernel, in slot
 \ order, by C name; the kernel object carries them to the link.
@@ -136,14 +136,14 @@ public
    endcase ;
 7 constant IMPORTS
 
-\ The row whose C name this is; the build dies on a name the table lacks.
-: IMPORT-ROW ( str -- n )
+\ The slot whose C name this is; the build dies on a name the table lacks.
+: IMPORT-SLOT ( str -- n )
    {: s:str :}
    IMPORTS 0 ?do i IMPORT$ s STR:= if i unloop exit then loop
    SB-RESET  s" elf: no such import " SB-APPEND  s SB-APPEND
    SB$ EXIT-STATUS:IMAGE die ;
 
-\ Import row n's cell, as a byte offset from the read-write tail's start.
+\ Slot n's cell, as a byte offset from the read-write tail's start.
 : SLOT-OFF ( n -- n ) 8 * ELF-GOT-OFF + ;
 private
 

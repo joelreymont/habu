@@ -750,7 +750,7 @@ private
 \ text address RBASE-CELL holds. The image's header names the read-write
 \ tail's address.
 : GOT-ENTRY, ( str -- )
-   ELF:IMPORT-ROW ELF:SLOT-OFF {: slot:n :}
+   ELF:IMPORT-SLOT ELF:SLOT-OFF {: slot:n :}
    RAX FIXED-LAYOUT:CODE-OFF >IMM32 ASM-SINK ENC-SUB-RI32
    RAX RAX FIXED-LAYOUT:IMAGE-TAIL-VA-OFF MEM-OFF ASM-SINK ENC-MOV-RM
    RAX RAX slot MEM-OFF ASM-SINK ENC-MOV-RM ;

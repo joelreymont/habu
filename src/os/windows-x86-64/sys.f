@@ -39,7 +39,7 @@ $8000 constant MEM-RELEASE
 \ ---- the call ----------------------------------------------------------------
 \ rax = KERNEL32 import `name`'s address, read from its IAT slot; r11 is spent.
 : IMPORT-ADDR, ( str -- ) {: name:str :}
-   name PE:IMPORT-ROW PE:SLOT-OFF {: slot:n :}
+   name PE:IMPORT-SLOT PE:SLOT-OFF {: slot:n :}
    11 >R32 FIXED-LAYOUT:IMAGE-VA >IMM32 ASM-SINK ENC-MOV32-RI32
    0 >R32 R11 PE:IAT-RVA-OFF MEM-OFF ASM-SINK ENC-MOV32-RM
    RAX R11 ASM-SINK ENC-ADD-RR

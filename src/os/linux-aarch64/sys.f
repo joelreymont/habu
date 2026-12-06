@@ -128,7 +128,7 @@ $100 constant AT-SYMLINK-NOFOLLOW
 : SLOT-AT, ( str -- ) {: name:str :}
    15 CODE-OFF LIT64,  16 16 15 SUB,
    16 16 IMAGE-TAIL-VA-OFF LDR,
-   16 16 name ELF:IMPORT-ROW ELF:SLOT-OFF LDR, ;
+   16 16 name ELF:IMPORT-SLOT ELF:SLOT-OFF LDR, ;
 
 private
 \ OS-TIMER-NOW's frame: the timespec, then x0-x18 and x30, the registers a C

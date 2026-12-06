@@ -69,14 +69,14 @@ public
    endcase ;
 9 constant IMPORTS
 
-\ The row whose C name this is; the build dies on a name the table lacks.
-: IMPORT-ROW ( str -- n )
+\ The slot whose C name this is; the build dies on a name the table lacks.
+: IMPORT-SLOT ( str -- n )
    {: s:str :}
    IMPORTS 0 ?do i IMPORT$ s STR:= if i unloop exit then loop
    SB-RESET  s" macho: no such import " SB-APPEND  s SB-APPEND
    SB$ EXIT-STATUS:IMAGE die ;
 
-\ Import row n's cell, as a byte offset from the GOT's start.
+\ Slot n's cell, as a byte offset from the GOT's start.
 : SLOT-OFF ( n -- n ) 8 * ;
 private
 
@@ -242,14 +242,14 @@ variable NCMDS
    M-HERE LE-OFF !
    s" __LINKEDIT" linkoff VA+ MACHO-PAGE linkoff MACHO-FIXUPS-BYTES 1 0 0 SEG, ;
 
-\ Whether row n's chain goes on to the next row, which it does only within
+\ Whether slot n's chain goes on to the next slot, which it does only within
 \ a page: a chain never crosses one.
 : NEXT-IN-PAGE? ( n -- bool )
    1 + {: next:n :}
    next IMPORT-NAMES:COUNT <  next SLOT-OFF MACHO-PAGE mod 0<>  and ;
 
-\ A bind per row: the import's ordinal, the bind bit and, while the next row is
-\ in its page, a next of two 4-byte strides.
+\ A bind per slot: the import's ordinal, the bind bit and, while the next slot
+\ is in its page, a next of two 4-byte strides.
 : MACHO-GOT, ( -- )
    IMPORT-NAMES:COUNT 0 ?do
       i IMG-M32
@@ -257,7 +257,7 @@ variable NCMDS
    loop ;
 
 \ Page n's chain start. The GOT opens the segment and its cells tile a page, so
-\ a page holding a row starts at offset 0; one without has none ($FFFF).
+\ a page holding a slot starts at offset 0; one without has none ($FFFF).
 : PAGE-START ( n -- n ) MACHO-PAGE * MACHO-GOT-BYTES < if 0 else $FFFF then ;
 
 \ Each import names libSystem (ordinal 1) and its name's offset.

@@ -21,8 +21,8 @@
 \ THE IAT IS FOUND IN THE HEADER. The IAT data directory's RVA is the u32 at
 \ file offset IAT-RVA-OFF, $128 since e_lfanew is $40. A slot's address is the
 \ image base, plus that RVA, plus SLOT-OFF. The loader writes each import's
-\ address there. A kernel's code reads row n of the IMPORT$ it was built with;
-\ its kernel object carries those names in row order, and BUILD is given them.
+\ address there. A kernel's code reads slot n of the IMPORT$ it was built with;
+\ its kernel object carries those names in slot order, and BUILD is given them.
 \
 \ .idata holds, in order: KERNEL32.dll's descriptor and the null one, the
 \ lookup table, the IAT, the hint/name entries and the DLL's name. Both
@@ -106,14 +106,14 @@ public
    endcase ;
 31 constant IMPORTS
 
-\ The row whose name this is; the build dies on a name the table lacks.
-: IMPORT-ROW ( str -- n )
+\ The slot whose name this is; the build dies on a name the table lacks.
+: IMPORT-SLOT ( str -- n )
    {: s:str :}
    IMPORTS 0 ?do i IMPORT$ s STR:= if i unloop exit then loop
    SB-RESET  s" pe: no such import " SB-APPEND  s SB-APPEND
    SB$ EXIT-STATUS:IMAGE die ;
 
-\ Import row n's cell, as a byte offset from the IAT's start.
+\ Slot n's cell, as a byte offset from the IAT's start.
 : SLOT-OFF ( n -- n ) 8 * ;
 
 \ The u32 holding the IAT's RVA: the IAT data directory, among the directories
