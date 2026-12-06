@@ -46,7 +46,7 @@ HB-TARGET-WINDOWS? 0= [if] 0 constant CPU-TICK-NS [then]
 $7FFFFFFFFFFFFFFF constant CELL-NS-MAX
 \ The clock's advance between reading DEADLINE-LAST-MS and the call it bounds:
 \ the call takes its own mono-ns, so the last value it accepts is only known to
-\ within this. The rejected row one past the bound needs no slack.
+\ within this. The rejected value one past the bound needs no slack.
 1000 constant DEADLINE-SLACK-MS
 
 \ The last duration whose deadline past mono-ns fits a cell. It only falls as
@@ -71,7 +71,7 @@ variable SLEEP-TICKS
 variable SLEEP-DONE-CELL
 
 TASK:+USER TASK-USER-CELL n
-2 TASK:+USERS TASK-USER-ROW n
+2 TASK:+USERS TASK-USER-CELLS n
 TASK:+USER TASK-USER-TEXT ^u8
 STRUCTURE task-pair DERIVE addr FIELD first n FIELD second n ;STRUCTURE
 TASK:+USER TASK-USER-PAIR task-pair
@@ -178,7 +178,7 @@ variable BUILD-FMT-READY
 
 : TASK-WORK-A ( -- )
    11 TASK-USER-CELL !
-   11 1 TASK-USER-ROW !
+   11 1 TASK-USER-CELLS !
    s" a" STR:DATA TASK-USER-TEXT !
    11 TASK-USER-PAIR TASK-PAIR-FIRST !
    12 TASK-USER-PAIR TASK-PAIR-SECOND !
@@ -188,7 +188,7 @@ variable BUILD-FMT-READY
 
 : TASK-WORK-B ( -- )
    22 TASK-USER-CELL !
-   22 1 TASK-USER-ROW !
+   22 1 TASK-USER-CELLS !
    s" b" STR:DATA TASK-USER-TEXT !
    22 TASK-USER-PAIR TASK-PAIR-FIRST !
    23 TASK-USER-PAIR TASK-PAIR-SECOND !
@@ -491,7 +491,7 @@ FUNCTION: TASK-STRLEN strlen ( ^u8 -- n ) ;FUNCTION
    s" variable GOT  variable CTX  variable DIST  variable REGU" SB-APPEND TASK-LF
    s" : REGION-U ( ^n -- n ) BYTE-VIEW TASK-ABI:REGION-U-OFF + CELL-VIEW @ ;" SB-APPEND TASK-LF ;
 
-\ A row of count cells.
+\ A slot of count cells.
 : TASK-USER-SLOT ( n -- ) {: count:n :}
    count FMT:SB-INT s"  TASK:+USERS BIG n" SB-APPEND TASK-LF
    s" : LAST ( -- ^n ) " SB-APPEND count 1 - FMT:SB-INT s"  BIG ;" SB-APPEND TASK-LF
@@ -526,7 +526,7 @@ FUNCTION: TASK-STRLEN strlen ( ^u8 -- n ) ;FUNCTION
    s" ;package" SB-APPEND TASK-LF
    SB$ ;
 
-\ The largest row the ceiling admits alone, $20000 under MEM-MAX-N: past the
+\ The largest slot the ceiling admits alone, $20000 under MEM-MAX-N: past the
 \ slots before it, its end is rejected.
 : TASK-USER-WRAP$ ( -- str )
    SB-RESET
@@ -534,7 +534,7 @@ FUNCTION: TASK-STRLEN strlen ( ^u8 -- n ) ;FUNCTION
    s" $7FFFFFFFFFFDFFFF TASK:+USERS PW u8" SB-APPEND TASK-LF
    SB$ ;
 
-\ A row under the ceiling that the data space cannot hold, a count below one, a
+\ A slot under the ceiling that the data space cannot hold, a count below one, a
 \ count whose bytes wrap, a rejected type, then SCRATCH-ALLOT's own huge and
 \ negative sizes: each prints its rejection, and the slots declared around them
 \ lie next to each other in a task's region.
@@ -763,9 +763,9 @@ TASK:MIN-STACK TASK:TASK TYPES-WL-WORKER
    s" export TASK:+USER  export TASK:+USERS" SB-APPEND TASK-LF
    s" ;package" SB-APPEND TASK-LF
    s" TASK-RX:+USER TASK-RX-SLOT n" SB-APPEND TASK-LF
-   s" 2 TASK-RX:+USERS TASK-RX-ROW n" SB-APPEND TASK-LF
-   s" : TASK-RX-SUM ( -- n ) TASK-RX-SLOT @ 1 TASK-RX-ROW @ + ;" SB-APPEND TASK-LF
-   s" 5 TASK-RX-SLOT !  7 1 TASK-RX-ROW !  TASK-RX-SUM ." SB-APPEND TASK-LF
+   s" 2 TASK-RX:+USERS TASK-RX-CELLS n" SB-APPEND TASK-LF
+   s" : TASK-RX-SUM ( -- n ) TASK-RX-SLOT @ 1 TASK-RX-CELLS @ + ;" SB-APPEND TASK-LF
+   s" 5 TASK-RX-SLOT !  7 1 TASK-RX-CELLS !  TASK-RX-SUM ." SB-APPEND TASK-LF
    SB$ ;
 
 \ A re-export of a TASK definer is that definer: the pre-run check certifies
@@ -928,7 +928,7 @@ TASK:MIN-STACK TASK:TASK TYPES-WL-WORKER
    c TASK:FREE-SEMAPHORE
    d TASK:FREE-SEMAPHORE ;
 
-\ Records given back are handed out again before a row never used.
+\ Records given back are handed out again before a record never used.
 : TASK-TEST-SEM-POOL ( -- )
    0 POOL-N ! 0 POOL-RC !
    POOL-FILL
@@ -1103,7 +1103,7 @@ variable JOIN-WITH-B
    JOIN-CHAIN TASK:JOIN JOIN-AGAIN-N JOIN-OK= ;
 
 \ The same quotation is one registration however often it is made: the chain
-\ holds it once, so the mark counts one run and the storage takes one row.
+\ holds it once, so the mark counts one run and the storage takes one entry.
 : TASK-TEST-EXIT-SAME ( -- )
    ['] JOIN-MARK JOIN-SAME TASK:AT-EXIT
    ['] JOIN-MARK JOIN-SAME TASK:AT-EXIT
@@ -2087,10 +2087,11 @@ TASK-TEST-ALIGN8
 variable CTX-GATE
 variable CTX-BUSY-CTX
 
-\ Declare these bare rows before the suite starts tasks; callback declarations
-\ would make the same rows and native entries in an FFI consumer.
-: TEST-DECLARE-ROWS ( -- ) CB-POOL 0 ?do i TASK:DECLARE-CALLBACK loop ;
-TEST-DECLARE-ROWS
+\ Declare these bare callback entries before the suite starts tasks; callback
+\ declarations would make the same table entries and native entries in an FFI
+\ consumer.
+: TEST-DECLARE-ENTRIES ( -- ) CB-POOL 0 ?do i TASK:DECLARE-CALLBACK loop ;
+TEST-DECLARE-ENTRIES
 
 CB-POOL 1 - constant BIND-SLOT
 CB-POOL 2 - constant BIND-SLOT-B
@@ -2100,7 +2101,7 @@ CB-POOL 2 - constant BIND-SLOT-B
    begin CTX-GATE atomic@ 0= while TASK:PAUSE repeat ;
 
 \ Slot k's owner cell, reached as the engine's thunk reaches it: through the
-\ row table the main region's CB-ROWS publishes.
+\ callback table the main region's CB-ROWS publishes.
 : SLOT-OWNER ( n -- ^n ) {: k:n :}
    TASK:MAIN-BASE {: base :}
    base CB-ROWS + atomic@ base FFI:>CELL - {: table:n :}
@@ -2118,8 +2119,8 @@ CB-POOL 2 - constant BIND-SLOT-B
    TASK:SELF-CONTEXT BIND-SLOT TASK:CONTEXT-BIND
    s" binding a slot to the context it names is a no-op" T-LABEL
    [: TASK:SELF-CONTEXT BIND-SLOT TASK:CONTEXT-BIND ;] catch 0 T=
-   \ The row as a binder leaves it between naming the context and handing the
-   \ row back: that binder can still drop it, so the binding is not final.
+   \ The entry as a binder leaves it between naming the context and handing the
+   \ entry back: that binder can still drop it, so the binding is not final.
    s" CONTEXT-BIND of a slot a bind holds BUSY, though it names the context" T-LABEL
    CB-ROW-BUSY BIND-SLOT SLOT-OWNER atomic!
    [: TASK:SELF-CONTEXT BIND-SLOT TASK:CONTEXT-BIND ;] E-TASK-STATE TTHROWSQ
@@ -2284,9 +2285,9 @@ variable HALT-RACE-ROUND
    s" the race leaves no task live" T-LABEL
    NO-TASK-LIVE? TTRUE ;
 
-\ CONTEXT-BIND reads the row free and only then moves it to BUSY, so a bind that
-\ read it before another bind named it, and moved it after that bind handed it
-\ back, would rename the other's binding with both answering 0. Each binder
+\ CONTEXT-BIND reads the entry free and only then moves it to BUSY, so a bind
+\ that read it before another bind named it, and moved it after that bind handed
+\ it back, would rename the other's binding with both answering 0. Each binder
 \ must win rounds alone, so a case whose offset stopped sweeping both ways
 \ fails instead of passing untested.
 TASK:MIN-STACK TASK:TASK BIND-PAIR-P
@@ -2321,7 +2322,7 @@ variable BIND-PAIR-Q-WON
       i 1 + BIND-PAIR-P-DONE atomic!
    loop ;
 
-\ Q binds its own region, and its end drops every row naming that region, so
+\ Q binds its own region, and its end drops every entry naming that region, so
 \ it outlives P's last bind: ending first, it would hand P a free slot in the
 \ final round and both binds would succeed.
 : BIND-PAIR-Q-BODY ( -- )
@@ -2402,12 +2403,12 @@ variable BIND-PAIR-Q-WON
 
 $30 constant NEW-N                   \ past one pool chunk of 42 records
 300 constant NEW-ROUNDS
-400 constant NEW-HOLD-N              \ tasks held at once, two AT-EXIT rows each
-NEW-HOLD-N 2 * constant NEW-HELD-ROWS  \ run rows, past ROWS's first chunks
+400 constant NEW-HOLD-N              \ tasks held at once, two AT-EXIT entries each
+NEW-HOLD-N 2 * constant NEW-HELD-ENTRIES  \ run entries, past RUN-ENTRIES's first chunks
 TASK:SEMAPHORE NEW-GATE
 TASK:MIN-STACK TASK:TASK NEW-MAKER
 NEW-HOLD-N TYPED-BUFFER NEW-TASKS ^n
-NEW-HELD-ROWS TYPED-BUFFER NEW-RAN n
+NEW-HELD-ENTRIES TYPED-BUFFER NEW-RAN n
 200 constant NEW-RACE-ROUNDS         \ enough for a racy TCB claim to fail nearly every run
 20 constant NEW-RACE-N               \ tasks each racer holds per round
 TASK:MIN-STACK TASK:TASK NEW-RACER-0
@@ -2528,9 +2529,9 @@ variable NEW-STRAY
 : NEW-EXIT-B ( -- ) 1 NEW-SLOT-RAN ;
 
 \ The first cleanup is registered again after the second; the chain holds it, so
-\ it takes no second row.
+\ it takes no second entry.
 : EXIT-HOLD-ROUND ( -- n )
-   NEW-HELD-ROWS 0 ?do 0 i NEW-RAN ! loop
+   NEW-HELD-ENTRIES 0 ?do 0 i NEW-RAN ! loop
    0 NEW-STRAY !
    NEW-HOLD-N 0 ?do
       TASK:MIN-STACK TASK:NEW dup i NEW-TASKS !
@@ -2543,14 +2544,14 @@ variable NEW-STRAY
       ['] NEW-SELF-BODY i NEW-TASKS @ TASK:ACTIVATE
       i NEW-RACE-WRONG? if 1 + then
    loop
-   NEW-HELD-ROWS 0 ?do i NEW-RAN @ 1 <> if 1 + then loop
+   NEW-HELD-ENTRIES 0 ?do i NEW-RAN @ 1 <> if 1 + then loop
    NEW-STRAY @ +
    NEW-HOLD-N 0 ?do i NEW-TASKS @ TASK:FREE loop ;
 
 : TASK-TEST-EXIT-GROW ( -- )
-   s" tasks holding many AT-EXIT rows run each cleanup once" T-LABEL
+   s" tasks holding many AT-EXIT entries run each cleanup once" T-LABEL
    EXIT-HOLD-ROUND 0 T=
-   s" rows given back serve the next round" T-LABEL
+   s" entries given back serve the next round" T-LABEL
    EXIT-HOLD-ROUND 0 T= ;
 
 : NEW-HELD ( -- ^n )
@@ -2772,7 +2773,7 @@ HB-TARGET-LINUX? 0= [if]
    0 TASK-SELF-A !
    0 TASK-SELF-B !
    99 TASK-USER-CELL !
-   99 1 TASK-USER-ROW !
+   99 1 TASK-USER-CELLS !
    TASK-LOCK TASK:FACILITY-INIT
    TASK-TEST-FACILITY-SWIFT
    ['] TASK-WORK-A WORKER-A TASK:ACTIVATE
@@ -2782,9 +2783,9 @@ HB-TARGET-LINUX? 0= [if]
    TASK-USER-CELL @ 99 T=
    WORKER-A TASK-USER-CELL TASK:HIS @ 11 T=
    WORKER-B TASK-USER-CELL TASK:HIS @ 22 T=
-   1 TASK-USER-ROW @ 99 T=
-   WORKER-A 1 TASK-USER-ROW TASK:HIS @ 11 T=
-   WORKER-B 1 TASK-USER-ROW TASK:HIS @ 22 T=
+   1 TASK-USER-CELLS @ 99 T=
+   WORKER-A 1 TASK-USER-CELLS TASK:HIS @ 11 T=
+   WORKER-B 1 TASK-USER-CELLS TASK:HIS @ 22 T=
    WORKER-A TASK-USER-TEXT TASK:HIS @ 1 >str s" a" T$=
    WORKER-B TASK-USER-TEXT TASK:HIS @ 1 >str s" b" T$=
    WORKER-A TASK-USER-PAIR TASK:HIS TASK-PAIR-FIRST @ 11 T=

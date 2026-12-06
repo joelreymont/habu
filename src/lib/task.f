@@ -24,47 +24,48 @@
 \ appends build the hash index, so main's in-place compaction of the index
 \ never meets a task's probe; every probe on main bounds each slot's index by
 \ NDICT. A word published after a task started is not found by name in it. A
-\ rollback while tasks are live retires each row, a package row included, by one
-\ store of its wordlist cell, so a lookup that began before the store finds
-\ only words whose code is kept.
+\ rollback while tasks are live retires each record, a package record included,
+\ by one store of its wordlist cell, so a lookup that began before the store
+\ finds only words whose code is kept.
 \ TASK:NEW defines nothing. Task-local storage: a band in src/habu/layout.f for
 \ a module the engine bakes, else TASK:+USER and TASK:+USERS slots.
 \ STORAGE CLASS. TASK-LOCAL: REJECTION's block. PROCESS-WIDE: semaphore pool,
-\ AT-EXIT rows, TCB chain and pool, callback rows; a CAS per move.
+\ AT-EXIT entries, TCB chain and pool, callback entries; a CAS per move.
 \
 \ CLEANUPS. A registration is declared when the main thread makes it on a
-\ defined task that is EMPTY, and a program carries its row. Every other is a
-\ run registration, whose row is this process's, so a program is the same
+\ defined task that is EMPTY, and a program carries its entry. Every other is a
+\ run registration, whose entry is this process's, so a program is the same
 \ whatever order its load's tasks registered in. A task's cleanups are two
-\ chains of rows, the run ones and the declared ones. Each quotation is stored
-\ AS a quotation into storage declared to hold one: the checker's
-\ proven-quotation store, never a cell cast back to code. A row's link holds the
-\ next row of its chain plus one, and TCB.EXIT-RUN and TCB.EXIT-SLOT the head
-\ row of the run and the declared chain plus one; zero ends a chain or means no
-\ cleanup. A row belongs to one (task, quotation) pair until TASK:FREE gives the
-\ task back: a registration serves later activations and a quotation held in
-\ either chain never gets a second row, so a defined task's rows cannot leak. A
-\ declared registration of a quotation a run row holds takes a table row while
-\ the table has room, and the run row keeps its link with the empty quotation.
-\ A row's owed mark, 1 or 0, says its cleanup is owed a run in this task's
-\ ending; every change to a row or its mark is made under TASK-EXIT-LOCK.
-\ AT-EXIT of a quotation marks its row owed, taking a row when it has none. The
-\ cleanups run in the task's own thread, after the body has returned or its
-\ throw has been recorded. The ending marks every row of both chains owed, then
-\ clears the mark of the first owed row and runs it, until none is owed: the run
-\ rows come first, newest first, then the declared ones, newest first. A cleanup
-\ registered while they run runs in this ending, one registered again after it
-\ ran runs again, and a registration runs once. Every one of them runs, whatever
-\ the ones before it did. TASK:FREE leaves each row it frees not owed.
+\ chains of entries, the run ones and the declared ones. Each quotation is
+\ stored AS a quotation into storage declared to hold one: the checker's
+\ proven-quotation store, never a cell cast back to code. An entry's link holds
+\ the next entry of its chain plus one, and TCB.EXIT-RUN and TCB.EXIT-SLOT the
+\ head entry of the run and the declared chain plus one; zero ends a chain or
+\ means no cleanup. An entry belongs to one (task, quotation) pair until
+\ TASK:FREE gives the task back: a registration serves later activations and a
+\ quotation held in either chain never gets a second entry, so a defined task's
+\ entries cannot leak. A declared registration of a quotation a run entry holds
+\ takes a table entry while the table has room, and the run entry keeps its link
+\ with the empty quotation. An entry's owed mark, 1 or 0, says its cleanup is
+\ owed a run in this task's ending; every change to an entry or its mark is made
+\ under TASK-EXIT-LOCK. AT-EXIT of a quotation marks its entry owed, taking an
+\ entry when it has none. The cleanups run in the task's own thread, after the
+\ body has returned or its throw has been recorded. The ending marks every entry
+\ of both chains owed, then clears the mark of the first owed entry and runs it,
+\ until none is owed: the run entries come first, newest first, then the
+\ declared ones, newest first. A cleanup registered while they run runs in this
+\ ending, one registered again after it ran runs again, and a registration runs
+\ once. Every one of them runs, whatever the ones before it did. TASK:FREE
+\ leaves each entry it frees not owed.
 \
-\ CALLBACK ROWS. The engine's thunk claims a row before it reads the region,
-\ so a region stays mapped while a row names it: TASK-END, the only word that
-\ releases a named region, drops its rows first. A call that
+\ CALLBACK ENTRIES. The engine's thunk claims an entry before it reads the
+\ region, so a region stays mapped while an entry names it: TASK-END, the only
+\ word that releases a named region, drops its entries first. A call that
 \ meets BUSY waits in the thunk, so a mover holds BUSY only for steps that
-\ call, wait on and throw nothing: every row word hands its rows back before
-\ it throws. A declaration grows the row table before a task can run. No C
-\ entry embeds a row address: the main region's CB-ROWS publishes the current
-\ base for the thunk on every call.
+\ call, wait on and throw nothing: every entry word hands its entries back
+\ before it throws. A declaration grows the entry table before a task can run.
+\ No C entry embeds an entry's address: the main region's CB-ROWS publishes the
+\ current base for the thunk on every call.
 \
 \ HALT UNWIND. A halted task starts its unwind once, from PAUSE or from a
 \ scope's end (TASK:HALT-UNWIND): the stop mark goes first, so every cleanup the
@@ -174,7 +175,7 @@ CAST: TASK-N>PTR ( n -- ^n )
 
 CAST: TASK-CELL>PTR-SLOT ( ^n -- ^^n )
 
-\ TCB.XT and an AT-EXIT row's EXIT-QT hold [ -- ] in every store and load, and
+\ TCB.XT and an AT-EXIT entry's EXIT-QT hold [ -- ] in every store and load, and
 \ TCB.USER-XT-CELL does for a run TASK-RUNNER enters.
 CAST: TASK-CELL>XT-SLOT ( ^n -- ^[ -- ] )
 
@@ -464,18 +465,18 @@ HB-TARGET-LINUX? HB-TARGET-WINDOWS? or 0= [if]
 \ the answer survives the join's release, as TASK:THROW@ does after TASK:KILL.
 
 \ THE RUN ENTRIES GROW WITH THE TASKS THAT USE THEM. The first
-\ TASK-EXIT-TABLE-N rows are this package's storage, for declared
+\ TASK-EXIT-TABLE-N entries are this package's storage, for declared
 \ registrations: TASK-EXIT-QT and TASK-EXIT-LINK, which a program carries, and
 \ TASK-EXIT-OWED, scratch. Index TASK-EXIT-TABLE-N + k is entry number k of the
 \ pool RUN-ENTRIES. A declared registration past the table takes a run entry,
-\ runs as one, and no program carries it (EXIT-SPILL). Rows and entries never
-\ move while the process runs, so an index a chain holds stays valid under a
-\ reader.
+\ runs as one, and no program carries it (EXIT-SPILL). The table and the entries
+\ never move while the process runs, so an index a chain holds stays valid under
+\ a reader.
 $80 constant TASK-EXIT-TABLE-N
 TASK-EXIT-TABLE-N TYPED-BUFFER TASK-EXIT-QT [ -- ]
 create TASK-EXIT-LINK TASK-EXIT-TABLE-N TASK-ZERO-CELLS,
 create TASK-EXIT-OWED TASK-EXIT-TABLE-N cells SCRATCH-ALLOT
-\ The table rows handed out.
+\ The table entries handed out.
 variable TASK-EXIT-N
 SCRATCH-VARIABLE TASK-EXIT-LOCK
 \ A run entry's address once one serves a declared registration, else 0: an
@@ -527,12 +528,12 @@ TYPED-VARIABLE TASK-EXIT-SCRATCH [ -- ] SCRATCH-ONLY
    0 tcb TCB.JOINER atomic! ;
 
 \ The heads of the task's run and declared chains, read and written under
-\ TASK-EXIT-LOCK, which orders a head and its rows, but by TCB-CLEAR, where no
-\ other task reaches the record.
+\ TASK-EXIT-LOCK, which orders a head and its entries, but by TCB-CLEAR, where
+\ no other task reaches the record.
 : EXIT-HEADS ( ^n -- n n ) {: tcb:^ :}
    tcb TCB.EXIT-RUN @ tcb TCB.EXIT-SLOT @ ;
 
-\ The head of the row's chain.
+\ The head of the entry's chain.
 : EXIT-HEAD ( n ^n -- ^n ) {: idx:n tcb:^ :}
    idx TASK-EXIT-TABLE-N < if tcb TCB.EXIT-SLOT else tcb TCB.EXIT-RUN then ;
 
@@ -563,7 +564,7 @@ TYPED-VARIABLE TASK-EXIT-SCRATCH [ -- ] SCRATCH-ONLY
 : TASK-EXIT-QT-CELL ( n -- n )
    EXIT-QT BYTE-VIEW CELL-VIEW @ ;
 
-\ Registration, giving rows back, the owed marks and the scratch cell above:
+\ Registration, giving entries back, the owed marks and the scratch cell above:
 \ TASK-RUN-EXIT reads its chains under it and runs a cleanup outside it.
 : TASK-EXIT-LOCK-GET ( -- )
    begin 0 1 TASK-EXIT-LOCK atomic-cas 0= until ;
@@ -580,16 +581,17 @@ TYPED-VARIABLE TASK-EXIT-SCRATCH [ -- ] SCRATCH-ONLY
    dup 0= if drop exit then
    RUN-ENTRIES swap POOL:RELEASE ;
 
-\ The flag is true for a declared registration, n a run row number
-\ EXIT-RUN-CLAIM answered, or 0. The row the registration takes and true: a
-\ table row while the table has room, else run row n; false when n is 0.
+\ The flag is true for a declared registration, n a run entry number
+\ EXIT-RUN-CLAIM answered, or 0. The entry the registration takes and true: a
+\ table entry while the table has room, else run entry n; false when n is 0.
 : TASK-EXIT-NEXT ( n bool -- n bool ) {: run:n declared:bool :}
    declared TASK-EXIT-N @ TASK-EXIT-TABLE-N < and if
       TASK-EXIT-N @ dup 1 + TASK-EXIT-N ! true exit
    then
    run TASK-EXIT-TABLE-N + run 0<> ;
 
-\ The first row of the chain the test takes, and true; false when it takes none.
+\ The first entry of the chain the test takes, and true; false when it takes
+\ none.
 : EXIT-CHAIN-FIND ( n [ n -- bool ] -- n bool ) {: q :}
    begin dup 0 <> while
       1 -
@@ -606,29 +608,30 @@ TYPED-VARIABLE TASK-EXIT-SCRATCH [ -- ] SCRATCH-ONLY
 : EXIT-WANTED? ( n -- bool )
    TASK-EXIT-QT-CELL TASK-EXIT-SCRATCH BYTE-VIEW CELL-VIEW @ = ;
 
-\ The task's row that holds the scratch quotation, and true; false when none
+\ The task's entry that holds the scratch quotation, and true; false when none
 \ does.
 : TASK-EXIT-HELD ( ^n -- n bool )
    EXIT-HEADS [: EXIT-WANTED? ;] EXIT-FIND ;
 
-\ The run chain's row that holds the scratch quotation, if any, holds the empty
-\ one instead. It stays linked: TASK-RUN-EXIT-ONE reads EXIT-QT outside the lock.
+\ The run chain's entry that holds the scratch quotation, if any, holds the
+\ empty one instead. It stays linked: TASK-RUN-EXIT-ONE reads EXIT-QT outside
+\ the lock.
 : EXIT-BLANK ( ^n -- )
    TCB.EXIT-RUN @ [: EXIT-WANTED? ;] EXIT-CHAIN-FIND {: idx:n held:bool :}
    held if [: ;] idx EXIT-QT ! then ;
 
-\ The row serves a registration, declared where the flag is true, and owes it.
+\ The entry serves a registration, declared where the flag is true, and owes it.
 : EXIT-SERVE ( n bool -- ) {: idx:n declared:bool :}
    declared idx TASK-EXIT-TABLE-N >= and if
       idx EXIT-RUN-ENTRY PTR>N EXIT-SPILL !
    then
    idx EXIT-OWE ;
 
-\ Gives every row of a NEW task, all in its run chain, back to RUN-ENTRIES,
+\ Gives every entry of a NEW task, all in its run chain, back to RUN-ENTRIES,
 \ not owed, for TASK:FREE. The task has ended and been released, so no
 \ thread runs the chain; the lock orders this against a registration on any
 \ task.
-: EXIT-ROWS-FREE ( ^n -- ) {: tcb:^ :}
+: EXIT-ENTRIES-FREE ( ^n -- ) {: tcb:^ :}
    TASK-EXIT-LOCK-GET
    tcb TCB.EXIT-RUN @
    begin dup 0 <> while
@@ -655,8 +658,8 @@ TYPED-VARIABLE TASK-EXIT-SCRATCH [ -- ] SCRATCH-ONLY
    tcb EXIT-HEADS [: EXIT-OWE false ;] EXIT-FIND 2drop
    TASK-EXIT-UNLOCK ;
 
-\ The task's first row still owed, its mark cleared, and true; false when no row
-\ is owed.
+\ The task's first entry still owed, its mark cleared, and true; false when no
+\ entry is owed.
 : EXIT-TAKE ( ^n -- n bool ) {: tcb:^ :}
    TASK-EXIT-LOCK-GET
    tcb EXIT-HEADS [: EXIT-OWED? ;] EXIT-FIND
@@ -702,129 +705,131 @@ SCRATCH-VARIABLE CALLER-KEY
    key data-base FFI:>CELL OS-TASK:KEY! KEY-RC0 ;
 
 
-\ A row names the region a C call through its slot enters (CB-ROW-REGION, 0
+\ An entry names the region a C call through its slot enters (CB-ROW-REGION, 0
 \ unbound or bound to the caller's context), who is inside through it
-\ (CB-ROW-OWNER) and the count of region stores. A caller row's region is 0, so
-\ ROW-END never matches it.
-\ The rows are scratch, so a program starts with every row unbound and idle.
-2 cells constant ROW-MOVES-OFF
-PERSISTED-PTR-VARIABLE ROW-TABLE
-variable ROW-CAP
-variable ROW-N
+\ (CB-ROW-OWNER) and the count of region stores. A caller entry's region is 0,
+\ so ENTRY-END never matches it.
+\ The entries are scratch, so a program starts with every entry unbound and
+\ idle.
+2 cells constant ENTRY-MOVES-OFF
+PERSISTED-PTR-VARIABLE ENTRY-TABLE
+variable ENTRY-CAP
+variable ENTRY-N
 
-: ROW-ALLOC ( n -- ^u8 ) {: size:n :}
+: ENTRY-ALLOC ( n -- ^u8 ) {: size:n :}
    align
-   here BYTE-VIEW {: rows:^ :}
+   here BYTE-VIEW {: entries:^ :}
    size SCRATCH-ALLOT
-   rows ;
+   entries ;
 
-: ROW-GROW ( -- )
+: ENTRY-GROW ( -- )
    data-base TASKS-LIVE-CELL + atomic@ 0<> if E-TASK-STATE throw then
    data-base CB-FRAME + @ 0<> if E-TASK-STATE throw then
-   ROW-TABLE @ {: old:^ :}
-   ROW-CAP @ {: oldcap:n :}
+   ENTRY-TABLE @ {: old:^ :}
+   ENTRY-CAP @ {: oldcap:n :}
    oldcap dup 0= if drop 1 else 2 * then {: cap:n :}
-   cap CB-ROW-BYTES * ROW-ALLOC {: rows:^ :}
+   cap CB-ROW-BYTES * ENTRY-ALLOC {: entries:^ :}
    \ No rollback cuts a grown table.
    DATA-FLOOR:RAISE
-   ROW-N @ 0 > if old rows ROW-N @ CB-ROW-BYTES * BYTE-COPY then
-   rows ROW-TABLE !
-   cap ROW-CAP !
-   rows FFI:>CELL data-base CB-ROWS + atomic!
-   \ No task or callback is running. After publication the former rows are
+   ENTRY-N @ 0 > if old entries ENTRY-N @ CB-ROW-BYTES * BYTE-COPY then
+   entries ENTRY-TABLE !
+   cap ENTRY-CAP !
+   entries FFI:>CELL data-base CB-ROWS + atomic!
+   \ No task or callback is running. After publication the former entries are
    \ unreachable, including their per-process region-store counters.
    oldcap CB-ROW-BYTES * CELL / 0 ?do 0 old i cells + CELL-VIEW ! loop ;
 
-: ROW ( n -- ^n )
-   CB-ROW-BYTES * ROW-TABLE @ + CELL-VIEW ;
+: ENTRY-AT ( n -- ^n )
+   CB-ROW-BYTES * ENTRY-TABLE @ + CELL-VIEW ;
 
-: ROW-REGION ( ^n -- ^n )
+: ENTRY-REGION ( ^n -- ^n )
    CB-ROW-REGION + ;
 
-: ROW-OWNER ( ^n -- ^n )
+: ENTRY-OWNER ( ^n -- ^n )
    CB-ROW-OWNER + ;
 
-: ROW-MOVES ( n -- ^n )
-   ROW ROW-MOVES-OFF + ;
+: ENTRY-MOVES ( n -- ^n )
+   ENTRY-AT ENTRY-MOVES-OFF + ;
 
-\ Names region r in row k, then counts the store, each a release store. Every
-\ region store goes through here, by a mover that holds the row BUSY and hands
+\ Names region r in entry k, then counts the store, each a release store. Every
+\ region store goes through here, by a mover that holds the entry BUSY and hands
 \ it back only after both.
-: ROW-NAME! ( n n -- ) {: r:n k:n :}
-   r k ROW ROW-REGION atomic!
-   k ROW-MOVES atomic@ 1 + k ROW-MOVES atomic! ;
+: ENTRY-NAME! ( n n -- ) {: r:n k:n :}
+   r k ENTRY-AT ENTRY-REGION atomic!
+   k ENTRY-MOVES atomic@ 1 + k ENTRY-MOVES atomic! ;
 
-: ROW-DECLARE ( n -- ) {: k:n :}
-   k ROW-N @ <> if E-TASK-STATE throw then
-   k ROW-CAP @ >= if ROW-GROW then
-   0 k ROW-NAME!
-   0 k ROW ROW-OWNER atomic!
-   1 ROW-N +! ;
+: ENTRY-DECLARE ( n -- ) {: k:n :}
+   k ENTRY-N @ <> if E-TASK-STATE throw then
+   k ENTRY-CAP @ >= if ENTRY-GROW then
+   0 k ENTRY-NAME!
+   0 k ENTRY-AT ENTRY-OWNER atomic!
+   1 ENTRY-N +! ;
 
-: ROW-NAMES? ( n n -- bool ) {: k:n reg:n :}
-   k ROW ROW-REGION atomic@ reg = ;
+: ENTRY-NAMES? ( n n -- bool ) {: k:n reg:n :}
+   k ENTRY-AT ENTRY-REGION atomic@ reg = ;
 
-\ Whether the thread a rejected claim saw is inside row k by region reg. A
+\ Whether the thread a rejected claim saw is inside entry k by region reg. A
 \ thread value comes only from that thread's own claim, and the thread entered
-\ by the region the row named then, which nothing moves until it leaves: bind,
-\ unbind and another task's end all take the row from 0, and the thunk only
+\ by the region the entry named then, which nothing moves until it leaves: bind,
+\ unbind and another task's end all take the entry from 0, and the thunk only
 \ reads the region.
-\ Every region store is counted before its mover hands the row back, and a
+\ Every region store is counted before its mover hands the entry back, and a
 \ claim acquires that hand-back, so an unchanged count leaves no store between
 \ the one the thread entered by and the one read here: they are the same. The
-\ row alone cannot tell: a thread that left and entered again by another
+\ entry alone cannot tell: a thread that left and entered again by another
 \ region between the two reads, past a bind that named this region while it
-\ held the row BUSY, reads as inside it. A thread entering again by the same
+\ held the entry BUSY, reads as inside it. A thread entering again by the same
 \ region stores nothing, so the thunk takes no part.
-: ROW-INSIDE? ( n n n -- bool ) {: k:n reg:n seen:n :}
-   k ROW-MOVES atomic@ {: before:n :}
-   k reg ROW-NAMES?
-   k ROW ROW-OWNER atomic@ seen = and
-   k ROW-MOVES atomic@ before = and ;
+: ENTRY-INSIDE? ( n n n -- bool ) {: k:n reg:n seen:n :}
+   k ENTRY-MOVES atomic@ {: before:n :}
+   k reg ENTRY-NAMES?
+   k ENTRY-AT ENTRY-OWNER atomic@ seen = and
+   k ENTRY-MOVES atomic@ before = and ;
 
-\ A task's rows die with it, before its one DONE signal, so a DONE region is
-\ never named and no release path has to reject. A thread inside a row naming
+\ A task's entries die with it, before its one DONE signal, so a DONE region is
+\ never named and no release path has to reject. A thread inside an entry naming
 \ the region is a contract breach the process ends on: a foreign thread that
 \ entered while this task ran is already dying 106 in the thunk (the context is
-\ busy, or outside any foreign call) and never releases the row. The task's
+\ busy, or outside any foreign call) and never releases the entry. The task's
 \ own thread is never inside a callback here - its body returns only after C
 \ has, and PAUSE does not end a task while its region holds a callback frame -
 \ so for that thread the die is a backstop: an ending beneath C's frames would
 \ leave C's call undrained.
-\ A rejected claim is not that breach until ROW-INSIDE? finds the thread it saw
-\ inside by this region: the row may have moved since the first read, and the
-\ thread may have left it and entered again by another. A BUSY row is held by
-\ a mover for a few steps that wait on nothing, so the task yields and reads it
-\ again.
-: ROW-END ( n n -- ) {: k:n reg:n :}
-   begin k reg ROW-NAMES? while
-      0 CB-ROW-BUSY k ROW ROW-OWNER atomic-cas {: seen:n :}
+\ A rejected claim is not that breach until ENTRY-INSIDE? finds the thread it
+\ saw inside by this region: the entry may have moved since the first read, and
+\ the thread may have left it and entered again by another. A BUSY entry is held
+\ by a mover for a few steps that wait on nothing, so the task yields and reads
+\ it again.
+: ENTRY-END ( n n -- ) {: k:n reg:n :}
+   begin k reg ENTRY-NAMES? while
+      0 CB-ROW-BUSY k ENTRY-AT ENTRY-OWNER atomic-cas {: seen:n :}
       seen 0 = if
-         k reg ROW-NAMES? if 0 k ROW-NAME! then
-         0 k ROW ROW-OWNER atomic!
+         k reg ENTRY-NAMES? if 0 k ENTRY-NAME! then
+         0 k ENTRY-AT ENTRY-OWNER atomic!
          exit
       then
       seen CB-ROW-BUSY = if
          OS-TASK:YIELD TASK-RC0
       else
-         k reg seen ROW-INSIDE? if
+         k reg seen ENTRY-INSIDE? if
             s" task: a callback slot naming the ending task is in flight"
             EXIT-STATUS:CALLBACK die
          then
       then
    repeat ;
 
-: ROWS-END ( n -- ) {: reg:n :}
-   ROW-N @ 0 ?do i reg ROW-END loop ;
+: ENTRIES-END ( n -- ) {: reg:n :}
+   ENTRY-N @ 0 ?do i reg ENTRY-END loop ;
 
 \ Stop mark first, so a cleanup's PAUSE only yields (TCB-HALT-PENDING?); signal
-\ last, so a woken joiner finds cleanups run, outcome final, no row on its region.
+\ last, so a woken joiner finds cleanups run, outcome final, no entry on its
+\ region.
 : TASK-END ( -- )
    1 TASK-SELF TCB.STOP !
    TASK-RUN-EXIT
    REASON:RELEASE
    REJECTION:FREE
-   data-base FFI:>CELL ROWS-END
+   data-base FFI:>CELL ENTRIES-END
    TASK-SELF TASK-DONE-SEM SEM-SIGNAL ;
 
 \ No clamp below zero: a negative count is a pairing defect, which must
@@ -938,7 +943,7 @@ CAST: TCB>ENTRY ( ^n -- ^tcb-entry )
    loop ;
 
 \ Read with no lock: another thread's activation or release of the task meanwhile
-\ only changes which chain the row joins.
+\ only changes which chain the entry joins.
 : EXIT-DECLARED? ( ^n -- bool ) {: tcb:^ :}
    TASK-SELF-N 0 <> if false exit then
    tcb TASK-STATE@ TASK-EMPTY <> if false exit then
@@ -946,7 +951,7 @@ CAST: TCB>ENTRY ( ^n -- ^tcb-entry )
 
 \ The ending scans its chains under the lock, so a registration from another
 \ thread lands before a scan or after it; one landing after the last scan found
-\ no row owed stays owed for the task's next activation. The lock covers the
+\ no entry owed stays owed for the task's next activation. The lock covers the
 \ scratch cell, so two threads registering on one task at once (AIO from the
 \ task, the program from its starter) both land.
 : TASK-AT-EXIT ( [ -- ] ^n -- ) {: q tcb:^ :}
@@ -1074,7 +1079,7 @@ CAST: TCB>ENTRY ( ^n -- ^tcb-entry )
       rc throw
    then ;
 
-\ No thread is inside a CONSTRUCTED TCB's region and no row names it.
+\ No thread is inside a CONSTRUCTED TCB's region and no entry names it.
 : TASK-REGION-FIT ( ^n -- ) {: tcb:^ :}
    tcb TCB.REGION-U @ TASK-REGION-BYTES - TASK-USER-NEXT @ >= if exit then
    tcb TCB.REGION @ {: old:^ :}
@@ -1265,7 +1270,7 @@ CAST: TCB>ENTRY ( ^n -- ^tcb-entry )
    E-TASK-STATE throw ;
 
 : SLOT-CHECK ( n -- ) {: k:n :}
-   k 0 < k ROW-N @ >= or if E-TASK-STATE throw then ;
+   k 0 < k ENTRY-N @ >= or if E-TASK-STATE throw then ;
 
 \ The key and getter are stored before the owner, each a release store, so a
 \ thunk that acquires a caller owner finds both.
@@ -1273,15 +1278,15 @@ CAST: TCB>ENTRY ( ^n -- ^tcb-entry )
    k SLOT-CHECK
    KEY-ENSURE {: key:n :}
    key CALLER-REGISTER
-   k ROW ROW-OWNER atomic@ 3 and CB-ROW-CALLER = if exit then
-   ROW-TABLE @ FFI:>CELL MAIN-BASE CB-ROWS + atomic!
+   k ENTRY-AT ENTRY-OWNER atomic@ 3 and CB-ROW-CALLER = if exit then
+   ENTRY-TABLE @ FFI:>CELL MAIN-BASE CB-ROWS + atomic!
    key MAIN-BASE CB-TLS-KEY + atomic!
    OS-TASK:KEY-GETTER {: get:n :}
    get 0= if E-TASK-STATE throw then
    get MAIN-BASE CB-TLS-GET + atomic!
    begin
-      k ROW ROW-OWNER atomic@
-      dup 0= if drop 0 CB-ROW-BUSY k ROW ROW-OWNER atomic-cas then
+      k ENTRY-AT ENTRY-OWNER atomic@
+      dup 0= if drop 0 CB-ROW-BUSY k ENTRY-AT ENTRY-OWNER atomic-cas then
       dup 3 and CB-ROW-CALLER = if drop exit then
       dup 0<>
    while
@@ -1289,43 +1294,43 @@ CAST: TCB>ENTRY ( ^n -- ^tcb-entry )
       OS-TASK:YIELD TASK-RC0
    repeat
    drop
-   k ROW ROW-REGION atomic@ 0 <> if
-      0 k ROW ROW-OWNER atomic!
+   k ENTRY-AT ENTRY-REGION atomic@ 0 <> if
+      0 k ENTRY-AT ENTRY-OWNER atomic!
       E-TASK-STATE throw
    then
-   CB-ROW-CALLER k ROW ROW-OWNER atomic! ;
+   CB-ROW-CALLER k ENTRY-AT ENTRY-OWNER atomic! ;
 
-\ The row moves 0 -> BUSY before it is read, and the bind decides on what it
-\ reads under BUSY, where nothing else moves the row. A row that is not idle - a
-\ thread inside, or another bind, unbind or task end moving it - rejects
-\ the bind, even when it names this context: a mover can still drop the row it
-\ holds, so its binding is not final.
+\ The entry moves 0 -> BUSY before it is read, and the bind decides on what it
+\ reads under BUSY, where nothing else moves the entry. An entry that is not
+\ idle - a thread inside, or another bind, unbind or task end moving it -
+\ rejects the bind, even when it names this context: a mover can still drop the
+\ entry it holds, so its binding is not final.
 : CONTEXT-BIND ( n n -- ) {: ctx:n k:n :}
    ctx CALLER = if k CALLER-BIND exit then
    ctx CONTEXT-CHECK
    k SLOT-CHECK
-   ROW-TABLE @ FFI:>CELL MAIN-BASE CB-ROWS + atomic!
-   0 CB-ROW-BUSY k ROW ROW-OWNER atomic-cas 0 <> if E-TASK-STATE throw then
-   k ROW ROW-REGION atomic@ {: held:n :}
+   ENTRY-TABLE @ FFI:>CELL MAIN-BASE CB-ROWS + atomic!
+   0 CB-ROW-BUSY k ENTRY-AT ENTRY-OWNER atomic-cas 0 <> if E-TASK-STATE throw then
+   k ENTRY-AT ENTRY-REGION atomic@ {: held:n :}
    held 0 <> if
-      0 k ROW ROW-OWNER atomic!
+      0 k ENTRY-AT ENTRY-OWNER atomic!
       held ctx = if exit then
       E-TASK-STATE throw
    then
-   ctx k ROW-NAME!
-   0 k ROW ROW-OWNER atomic! ;
+   ctx k ENTRY-NAME!
+   0 k ENTRY-AT ENTRY-OWNER atomic! ;
 
 : CONTEXT-UNBIND ( n -- ) {: k:n :}
    k SLOT-CHECK
-   0 CB-ROW-BUSY k ROW ROW-OWNER atomic-cas {: seen:n :}
+   0 CB-ROW-BUSY k ENTRY-AT ENTRY-OWNER atomic-cas {: seen:n :}
    seen CB-ROW-CALLER = if
-      CB-ROW-CALLER CB-ROW-BUSY k ROW ROW-OWNER atomic-cas
+      CB-ROW-CALLER CB-ROW-BUSY k ENTRY-AT ENTRY-OWNER atomic-cas
       CB-ROW-CALLER <> if E-TASK-STATE throw then
    else
       seen 0 <> if E-TASK-STATE throw then
    then
-   0 k ROW-NAME!
-   0 k ROW ROW-OWNER atomic! ;
+   0 k ENTRY-NAME!
+   0 k ENTRY-AT ENTRY-OWNER atomic! ;
 
 \ ONE read of the state decides: the state moves while the owner reads it, and
 \ re-reading per arm can find every arm false, leaving the task unjoined and
@@ -1394,7 +1399,7 @@ CAST: TCB>ENTRY ( ^n -- ^tcb-entry )
 
 \ Of two TASK:FREEs on one task only one proceeds and the other is rejected; a
 \ task in any state but EMPTY is rejected. The record is cleared before its claim
-\ says FREE, so TASK:NEW never takes a record holding the last task's rows.
+\ says FREE, so TASK:NEW never takes a record holding the last task's entries.
 : TASK-FREE ( ^n -- ) {: tcb:^ :}
    TCBS tcb TCB>ENTRY POOL:NUMBER-OF {: n:n :}
    n 0= if E-TASK-STATE throw then
@@ -1405,7 +1410,7 @@ CAST: TCB>ENTRY ( ^n -- ^tcb-entry )
       CLAIM-HELD tcb TCB-CLAIM atomic!
       E-TASK-STATE throw
    then
-   tcb EXIT-ROWS-FREE
+   tcb EXIT-ENTRIES-FREE
    tcb TCB-CLEAR
    CLAIM-FREE tcb TCB-CLAIM atomic!
    TCBS n POOL:RELEASE ;
@@ -1484,7 +1489,7 @@ CAST: AS-SLOTS-ENTRY ( [ n ^n -- ^n ] -- n )
 
 \ Every rejection comes before the child word exists. The child's body calls the
 \ routine at entry.
-: USER-ROW ( n n n str -- )
+: USER-SLOT ( n n n str -- )
    {: count:n shape:n entry:n ds:str :}
    ds STORAGE-LINE {: ns:str ts:str bytes:n :}
    bytes 0= if exit then
@@ -1502,13 +1507,13 @@ public
 \ Accessor ( -- ^t ): the calling thread's copy.
 : +USER ( -- )
    1 CHILD-ABI:SLOT ['] SLOT AS-SLOT-ENTRY
-   s" TASK:+USER" USER-ROW ;
+   s" TASK:+USER" USER-SLOT ;
 INTRINSIC-TOP-ONLY INTRINSIC
 
 \ Accessor ( n -- ^t ): element n of the calling thread's copy.
 : +USERS ( n -- )
    CHILD-ABI:SLOTS ['] SLOT-AT AS-SLOTS-ENTRY
-   s" TASK:+USERS" USER-ROW ;
+   s" TASK:+USERS" USER-SLOT ;
 INTRINSIC-TOP-ONLY INTRINSIC
 
 private
@@ -1667,10 +1672,10 @@ TASK-MIN-STACK constant MIN-STACK
 : CONTEXT-UNBIND ( n -- )
    CONTEXT-UNBIND ;
 
-\ Called by a CALLBACK: declaration, before any C pointer to this new row is
+\ Called by a CALLBACK: declaration, before any C pointer to this new entry is
 \ exposed. The table may grow while earlier idle bindings already exist.
 : DECLARE-CALLBACK ( n -- )
-   ROW-DECLARE ;
+   ENTRY-DECLARE ;
 
 \ Yields the processor. In a task whose run a TASK:HALT has reached, outside a
 \ callback and outside DEFER-ENTER, it unwinds the body through every finally

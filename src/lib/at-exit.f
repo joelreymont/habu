@@ -6,7 +6,7 @@
 \ exits it runs the actions not yet taken, even when it forked while another
 \ thread ran them. A build's space loads a second copy, whose RUN goes to the
 \ space's own vector cell, which only the linker calls.
-\ STORAGE CLASS. PROCESS-WIDE: one list of action rows.
+\ STORAGE CLASS. PROCESS-WIDE: one list of actions.
 
 require src/lib/prelude.f
 require src/lib/error.f
@@ -16,25 +16,26 @@ require src/lib/arena.f
 package AT-EXIT
 private
 
-\ An action's row: the address of the row added before it, 0 for none, and
+\ An action's entry: the address of the entry added before it, 0 for none, and
 \ the action.
-STRUCTURE row DERIVE addr
+STRUCTURE entry DERIVE addr
    FIELD older n
    FIELD run [ -- ]
 ;STRUCTURE
-ARENA ROWS row
+ARENA ENTRIES entry
 
-CAST: >ROW ( n -- ^row )
-CAST: ROW>N ( ^row -- n )
+CAST: >ENTRY ( n -- ^entry )
+CAST: ENTRY>N ( ^entry -- n )
 CAST: >ARENA ( n -- ^ARENA:arena )
 CAST: ARENA>N ( ^ARENA:arena -- n )
 
-\ The rows' arena, 0 until an ADD makes one, never released: its growth only
-\ maps, so nothing under the lock can die, and no row moves under a TAKE.
+\ The entries' arena, 0 until an ADD makes one, never released: its growth only
+\ maps, so nothing under the lock can die, and no entry moves under a TAKE.
 SCRATCH-VARIABLE POOL
 
-\ NEWEST is the newest row not yet taken, 0 for none. Both are scratch numbers,
-\ so a built program starts with no actions: a typed address cell is never scratch.
+\ NEWEST is the newest entry not yet taken, 0 for none. Both are scratch
+\ numbers, so a built program starts with no actions: a typed address cell is
+\ never scratch.
 SCRATCH-VARIABLE NEWEST
 variable MUTEX
 
@@ -56,9 +57,9 @@ CAST: XT>N ( [ -- ] -- n )
    LOCK
    NEWEST @ {: at:n :}
    at 0= if UNLOCK [: ;] false exit then
-   at >ROW {: r:^ :}
-   r ROW-OLDER @ NEWEST !
-   r ROW-RUN @
+   at >ENTRY {: r:^ :}
+   r ENTRY-OLDER @ NEWEST !
+   r ENTRY-RUN @
    UNLOCK true ;
 
 \ RUNNER holds RUN, which the vector calls: a typed cell, so the native
@@ -87,18 +88,18 @@ RUNNER-INIT
    RUNNER @ VECTOR xt! ;
 VECTOR-INIT
 
-\ The row is written before NEWEST admits it with a store-release, so a child
+\ The entry is written before NEWEST admits it with a store-release, so a child
 \ forked mid-ADD has the whole action or none of it.
 : APPEND ( [ -- ] -- ) {: q :}
    NEWEST @ begin dup 0<> while
-      >ROW dup ROW-RUN @ XT>N q XT>N = if drop exit then
-      ROW-OLDER @
+      >ENTRY dup ENTRY-RUN @ XT>N q XT>N = if drop exit then
+      ENTRY-OLDER @
    repeat drop
    POOL @ 0= if ARENA:NEW ARENA>N POOL ! then
-   POOL @ >ARENA ROWS-NEW {: r:^ :}
-   q r ROW-RUN !
-   NEWEST @ r ROW-OLDER !
-   r ROW>N NEWEST atomic! ;
+   POOL @ >ARENA ENTRIES-NEW {: r:^ :}
+   q r ENTRY-RUN !
+   NEWEST @ r ENTRY-OLDER !
+   r ENTRY>N NEWEST atomic! ;
 
 public
 
