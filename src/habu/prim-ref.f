@@ -1,7 +1,7 @@
 \ prim-ref.f - reference implementations for the engine primitive table: a
-\ src/habu/prims.f row's `REF` clause names one and test/prim-parity.f runs it
+\ src/habu/prims.f entry's `REF` clause names one and test/prim-parity.f runs it
 \ beside the backend's body. A reference never uses the primitive it answers for;
-\ a row no composition reproduces (`0=`, pointer difference, memory, float) has
+\ an entry no composition reproduces (`0=`, pointer difference, memory, float) has
 \ no `REF`. Names never shadow a primitive spelling (`S-DUP`, `ABSOLUTE`). Not
 \ baked; loop cursors are package variables, so no word here is reentrant.
 
@@ -33,7 +33,7 @@ public
 \ that exists.
 get-current constant WID
 
-\ Each shuffler is the row's effect written with typed locals, which name the cells the
+\ Each shuffler is the entry's effect written with typed locals, which name the cells the
 \ primitive moves instead of moving them.
 : S-DUP ( a -- a a ) {: x:a :}
    x x ;
@@ -85,7 +85,7 @@ get-current constant WID
 : BXOR ( n n -- n ) {: a:n b:n :}       \ xor = (a or b) and not (a and b)
    a b or  a b and invert  and ;
 
-\ The boolean overloads of the same three rows: `invert` is a numeric row, so
+\ The boolean overloads of the same three entries: `invert` is a numeric entry, so
 \ the complement of a flag is `0=`.
 : BAND-F ( bool bool -- bool ) {: a:bool b:bool :}
    a 0= b 0= or 0= ;
@@ -241,7 +241,7 @@ public
 : GE ( n n -- bool ) {: a:n b:n :}      \ >=
    a b LT 0= ;
 
-\ The numeric rows of `cells`, `chars`, `cell+` and `char+`; their pointer rows
+\ The numeric entries of `cells`, `chars`, `cell+` and `char+`; their pointer entries
 \ have no reference, because only `+` moves a pointer.
 : CELL-BYTES ( n -- n )                 \ cells
    CELL * ;

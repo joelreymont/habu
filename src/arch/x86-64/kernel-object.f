@@ -199,7 +199,7 @@ HB-TARGET-WINDOWS? 0= [if]
    0 U64+                      \ no Mach-O imports
    ELF:IMPORTS ['] ELF:IMPORT$ IMPORTS+
    PE-IMPORTS+
-   CHECK-ROWS+
+   CHECK-ENTRIES+
    SUM 0 OUT OUT-U @ >str sink execute ;
 
 : RELEASE ( -- ) OUT-RELEASE NAME-OFF-RELEASE X64CODE:SINK-CLOSE ;

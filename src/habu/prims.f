@@ -1,9 +1,9 @@
 \ prims.f - the engine primitive specification, one machine-independent table.
-\ Each row names one primitive and states its checker effect once: a build
+\ Each entry names one primitive and states its checker effect once: a build
 \ states the table, as the kernel object carries it, onto checker.f's `PE-*`
 \ constructors (src/habu/link-kernel.f STATE-PRIMS), each backend
-\ registers a body under the row's name (src/habu/primitive-registry.f
-\ SPEC-CHECK rejects a body with no row, COMPLETE a row with no body), and a
+\ registers a body under the entry's name (src/habu/primitive-registry.f
+\ SPEC-CHECK rejects a body with no entry, COMPLETE an entry with no body), and a
 \ REF names its checked reference. Loads ahead of src/core/checker.f, over
 \ engine primitives only.
 
@@ -12,9 +12,9 @@ package PRIM-SPEC
 public
 
 \ K-ELAB carries no effect: a primitive whose checker elaborates its effect has a
-\ body and an explicit row, so the completeness gate passes by a row, not silence.
-0 constant K-PRIM            \ a global row
-1 constant K-PKG-PRIVATE     \ a package row closed by ECLOSE-PRIVATE: only the
+\ body and an explicit entry, so the completeness gate passes by an entry, not silence.
+0 constant K-PRIM            \ a global entry
+1 constant K-PKG-PRIVATE     \ a package entry closed by ECLOSE-PRIVATE: only the
                              \ owning package's checked bodies resolve it
 2 constant K-ELAB            \ the checker elaborates this primitive's effect
 
@@ -40,9 +40,9 @@ public
 19 constant A-QUOT-IN
 20 constant A-QUOT-OUT
 21 constant A-C2-INVOKE
-22 constant A-BASE           \ the pending pointee binds only a base address's own pointee: a distance row's base operand
+22 constant A-BASE           \ the pending pointee binds only a base address's own pointee: a distance entry's base operand
 23 constant A-NULL           \ NULL-kind the pending pointee: the null, a pointer to no element, permissive inside a pointee
-\ ADDR-kind the pending pointee: any type, any family, for a row that reads,
+\ ADDR-kind the pending pointee: any type, any family, for an entry that reads,
 \ writes and sizes nothing through it.
 24 constant A-ADDR
 \ A quotation input whose input and output rows are independent: [ R -- S ].
@@ -63,13 +63,13 @@ public
 
 private
 
-\ Each row is a datum laid where it is declared: an aligned header of ROW-CELLS
-\ cells, its first an address cell holding the row declared before it, NULL-PTR
+\ Each entry is a datum laid where it is declared: an aligned header of ENTRY-CELLS
+\ cells, its first an address cell holding the entry declared before it, NULL-PTR
 \ for the first, then its package and name bytes, its atoms and its REF's
-\ bytes, each offset taken from the row's own start. LAST-ROW holds the newest
-\ row; ROWS-INDEX lays the index, a datum whose address cell i holds row i, so
+\ bytes, each offset taken from the entry's own start. LAST-ENTRY holds the newest
+\ entry; ENTRIES-INDEX lays the index, a datum whose address cell i holds entry i, so
 \ any consumer walks the table by index through INDEX.
-11 constant ROW-CELLS
+11 constant ENTRY-CELLS
 
 0 constant F-PREV
 1 constant F-KIND
@@ -87,42 +87,42 @@ private
 2 constant FL-FIXED-ABI
 4 constant FL-IMMEDIATE
 
-variable ROW-N
-PERSISTED-PTR-VARIABLE LAST-ROW
+variable ENTRY-N
+PERSISTED-PTR-VARIABLE LAST-ENTRY
 PERSISTED-PTR-VARIABLE INDEX
 
 : HEADER-FIELD ( ^n n -- ^n )
    cells + ;
 
 : OPEN-FIELD ( n -- ^n )
-   LAST-ROW @ swap HEADER-FIELD ;
+   LAST-ENTRY @ swap HEADER-FIELD ;
 
-\ The offset of `here` from the open row's start.
-: ROW-HERE ( -- n )
-   here LAST-ROW @ BYTE-VIEW - ;
+\ The offset of `here` from the open entry's start.
+: ENTRY-HERE ( -- n )
+   here LAST-ENTRY @ BYTE-VIEW - ;
 
-: ROW-PREV ( ^n -- ^n )
+: ENTRY-PREV ( ^n -- ^n )
    F-PREV ptr-field @ ;
 
 : INDEX-BASE ( -- ^n )
    INDEX @ ;
 
-: ROW-AT ( n -- ^n )
+: ENTRY-AT ( n -- ^n )
    INDEX-BASE swap ptr-field @ ;
 
-\ SLOT addresses a row the caller has already bounded.
-: SLOT ( n n -- ^n ) {: row:n field:n :}
-   row ROW-AT field HEADER-FIELD ;
+\ SLOT addresses an entry the caller has already bounded.
+: SLOT ( n n -- ^n ) {: entry:n field:n :}
+   entry ENTRY-AT field HEADER-FIELD ;
 
-: ROW-FIELD ( n n -- ^n ) SLOT ;
+: ENTRY-FIELD ( n n -- ^n ) SLOT ;
 
 : NAME-SPAN, ( str -- ) {: s:str :}
    s STR:LEN 0 ?do s STR:DATA i + c@ c, loop ;
 
 : CODE, ( n -- ) {: code:n :}
    F-REF-LEN OPEN-FIELD @ 0 <> IF
-      s" prims: an atom follows REF in row " ERROR-TEXT:TYPE
-      LAST-ROW @ BYTE-VIEW F-NAME-OFF OPEN-FIELD @ + F-NAME-LEN OPEN-FIELD @ >str
+      s" prims: an atom follows REF in entry " ERROR-TEXT:TYPE
+      LAST-ENTRY @ BYTE-VIEW F-NAME-OFF OPEN-FIELD @ + F-NAME-LEN OPEN-FIELD @ >str
       EXIT-STATUS:INTERNAL die
    THEN
    code c,
@@ -171,122 +171,122 @@ PERSISTED-PTR-VARIABLE INDEX
 : PE-STOW-LAYOUT A-STOW-LAYOUT CODE, ;
 : PE-QANY        A-QUOT-ANY CODE, ;
 
-: ROW-OPEN ( n -- ) {: kind:n :}
+: ENTRY-OPEN ( n -- ) {: kind:n :}
    datum
    here CELL-VIEW {: at:^ :}
    here ptr-cell-mark 0 ,
-   LAST-ROW @ at 0 ptr-field !
+   LAST-ENTRY @ at 0 ptr-field !
    kind ,
-   ROW-CELLS 2 - 0 ?do 0 , loop
-   at LAST-ROW ! ;
+   ENTRY-CELLS 2 - 0 ?do 0 , loop
+   at LAST-ENTRY ! ;
 
-\ The name is the last token an opener parses; the row's atoms follow it.
-: ROW-NAME ( -- )
-   ROW-HERE F-NAME-OFF OPEN-FIELD !
+\ The name is the last token an opener parses; the entry's atoms follow it.
+: ENTRY-NAME ( -- )
+   ENTRY-HERE F-NAME-OFF OPEN-FIELD !
    parse-name dup STR:LEN F-NAME-LEN OPEN-FIELD ! NAME-SPAN,
-   ROW-HERE F-CODE-OFF OPEN-FIELD !
+   ENTRY-HERE F-CODE-OFF OPEN-FIELD !
    0 F-CODE-LEN OPEN-FIELD ! ;
 
-: ROW-WRITE ( -- )
-   ROW-N @ 1 + ROW-N ! ;
+: ENTRY-CLOSE ( -- )
+   ENTRY-N @ 1 + ENTRY-N ! ;
 
-\ A row body holds only atoms, `PE-...` or `;PE-...`, and flag words, which
+\ An entry body holds only atoms, `PE-...` or `;PE-...`, and flag words, which
 \ parse nothing, and `REF name` clauses, so the first closer outside a REF
-\ clause ends the row. An atom after REF would put the REF's bytes inside the
-\ row's atoms, so CODE, rejects it.
+\ clause ends the entry. An atom after REF would put the REF's bytes inside the
+\ entry's atoms, so CODE, rejects it.
 : EPRIM: ( -- )
-   K-PRIM ROW-OPEN ROW-NAME ;
+   K-PRIM ENTRY-OPEN ENTRY-NAME ;
 
 : EPRIM; ( -- )
-   ROW-WRITE ;
+   ENTRY-CLOSE ;
 
 : EPPRIM: ( -- )
-   K-PKG-PRIVATE ROW-OPEN
-   ROW-HERE F-PKG-OFF OPEN-FIELD !
+   K-PKG-PRIVATE ENTRY-OPEN
+   ENTRY-HERE F-PKG-OFF OPEN-FIELD !
    parse-name dup STR:LEN F-PKG-LEN OPEN-FIELD ! NAME-SPAN,
-   ROW-NAME ;
+   ENTRY-NAME ;
 
 : ECLOSE-PRIVATE ( -- )
-   ROW-WRITE ;
+   ENTRY-CLOSE ;
 
 \ REF names the reference implementation in checked Habu that runs beside each
 \ backend's body over the same cases. A reference never shadows a
-\ primitive spelling, so the clause spells `PRIM-REF:ADD`, not `PRIM-REF:+`. A
-\ row carries one only where the semantics can be written WITHOUT the primitive
+\ primitive spelling, so the clause spells `PRIM-REF:ADD`, not `PRIM-REF:+`. An
+\ entry carries one only where the semantics can be written WITHOUT the primitive
 \ it answers for and where the gate exercises it; the overloads of a name state
-\ it on the row whose instantiation the gate runs.
+\ it on the entry whose instantiation the gate runs.
 : REF ( -- )
-   ROW-HERE F-REF-OFF OPEN-FIELD !
+   ENTRY-HERE F-REF-OFF OPEN-FIELD !
    parse-name dup STR:LEN F-REF-LEN OPEN-FIELD ! NAME-SPAN, ;
 
-\ Marks the open row's checker row a trust boundary: a CHECKED caller is
+\ Marks the open entry's checker row a trust boundary: a CHECKED caller is
 \ rejected, while a TRUSTED: body may use it.
 : ETRUSTED-ONLY ( -- )
    F-FLAGS OPEN-FIELD dup @ FL-TRUSTED-ONLY or swap ! ;
 
-\ Marks the open row's primitive immediate.
+\ Marks the open entry's primitive immediate.
 : EIMMEDIATE ( -- )
    F-FLAGS OPEN-FIELD dup @ FL-IMMEDIATE or swap ! ;
 
-\ Marks the open row's machine body as using the row's widths and glue
+\ Marks the open entry's machine body as using the entry's widths and glue
 \ without instantiating them.
 : EFIXED-ABI ( -- )
    F-FLAGS OPEN-FIELD dup @ FL-FIXED-ABI or swap ! ;
 
 : ELAB: ( -- )
-   K-ELAB ROW-OPEN ROW-NAME ROW-WRITE ;
+   K-ELAB ENTRY-OPEN ENTRY-NAME ENTRY-CLOSE ;
 
-\ Run once after the last row: index cell i holds row i, filled from the last
-\ row back through F-PREV.
-: ROWS-INDEX ( -- )
+\ Run once after the last entry: index cell i holds entry i, filled from the last
+\ entry back through F-PREV.
+: ENTRIES-INDEX ( -- )
    datum
    here CELL-VIEW {: at:^ :}
-   ROW-N @ 0 ?do here ptr-cell-mark 0 , loop
-   LAST-ROW @
-   ROW-N @ 0 ?do
-      dup at ROW-N @ 1 - i - ptr-field !
-      ROW-PREV
+   ENTRY-N @ 0 ?do here ptr-cell-mark 0 , loop
+   LAST-ENTRY @
+   ENTRY-N @ 0 ?do
+      dup at ENTRY-N @ 1 - i - ptr-field !
+      ENTRY-PREV
    loop drop
    at INDEX ! ;
 
 public
 
 : COUNT ( -- n )
-   ROW-N @ ;
+   ENTRY-N @ ;
 
 : KIND@ ( n -- n )
-   F-KIND ROW-FIELD @ ;
+   F-KIND ENTRY-FIELD @ ;
 
-: NAME$ ( n -- str ) {: row:n :}
-   row ROW-AT BYTE-VIEW row F-NAME-OFF ROW-FIELD @ +  row F-NAME-LEN ROW-FIELD @ >str ;
+: NAME$ ( n -- str ) {: entry:n :}
+   entry ENTRY-AT BYTE-VIEW entry F-NAME-OFF ENTRY-FIELD @ +  entry F-NAME-LEN ENTRY-FIELD @ >str ;
 
-: PKG$ ( n -- str ) {: row:n :}
-   row ROW-AT BYTE-VIEW row F-PKG-OFF ROW-FIELD @ +  row F-PKG-LEN ROW-FIELD @ >str ;
+: PKG$ ( n -- str ) {: entry:n :}
+   entry ENTRY-AT BYTE-VIEW entry F-PKG-OFF ENTRY-FIELD @ +  entry F-PKG-LEN ENTRY-FIELD @ >str ;
 
-: REF$ ( n -- str ) {: row:n :}
-   row ROW-AT BYTE-VIEW row F-REF-OFF ROW-FIELD @ +  row F-REF-LEN ROW-FIELD @ >str ;
+: REF$ ( n -- str ) {: entry:n :}
+   entry ENTRY-AT BYTE-VIEW entry F-REF-OFF ENTRY-FIELD @ +  entry F-REF-LEN ENTRY-FIELD @ >str ;
 
 : TRUSTED-ONLY? ( n -- bool )
-   F-FLAGS ROW-FIELD @ FL-TRUSTED-ONLY and 0 <> ;
+   F-FLAGS ENTRY-FIELD @ FL-TRUSTED-ONLY and 0 <> ;
 
 : FIXED-ABI? ( n -- bool )
-   F-FLAGS ROW-FIELD @ FL-FIXED-ABI and 0 <> ;
+   F-FLAGS ENTRY-FIELD @ FL-FIXED-ABI and 0 <> ;
 
 : IMMEDIATE? ( n -- bool )
-   F-FLAGS ROW-FIELD @ FL-IMMEDIATE and 0 <> ;
+   F-FLAGS ENTRY-FIELD @ FL-IMMEDIATE and 0 <> ;
 
 : CODE-LEN@ ( n -- n )
-   F-CODE-LEN ROW-FIELD @ ;
+   F-CODE-LEN ENTRY-FIELD @ ;
 
-: CODE@ ( n n -- n ) {: row:n idx:n :}
-   row ROW-AT BYTE-VIEW row F-CODE-OFF ROW-FIELD @ + idx + c@ ;
+: CODE@ ( n n -- n ) {: entry:n idx:n :}
+   entry ENTRY-AT BYTE-VIEW entry F-CODE-OFF ENTRY-FIELD @ + idx + c@ ;
 
-\ Exact spelling: a body registered under a different case is a different row
+\ Exact spelling: a body registered under a different case is a different entry
 \ and must say so. The index lives on the stack: a lookup leaves no state in
 \ the image.
 : FIND ( str -- n ) {: s:str :}
    0
-   BEGIN dup ROW-N @ < WHILE
+   BEGIN dup ENTRY-N @ < WHILE
       dup NAME$ s STR:= IF EXIT THEN
       1 +
    REPEAT
@@ -314,31 +314,31 @@ private
    8 0 ?do  0 OUT-CELL i + c!  loop
    OUT-CELL pad >str sink execute ;
 
-: ROW-OUT ( n [ str -- ] -- )
-   {: row:n sink :}
-   row KIND@ sink N-OUT
-   row TRUSTED-ONLY? sink FLAG-OUT
-   row FIXED-ABI? sink FLAG-OUT
-   row NAME$ sink NAME-OUT
-   row PKG$ sink NAME-OUT
-   row CODE-LEN@ dup sink N-OUT
-   0 ?do  row i CODE@ sink N-OUT  loop ;
+: ENTRY-OUT ( n [ str -- ] -- )
+   {: entry:n sink :}
+   entry KIND@ sink N-OUT
+   entry TRUSTED-ONLY? sink FLAG-OUT
+   entry FIXED-ABI? sink FLAG-OUT
+   entry NAME$ sink NAME-OUT
+   entry PKG$ sink NAME-OUT
+   entry CODE-LEN@ dup sink N-OUT
+   0 ?do  entry i CODE@ sink N-OUT  loop ;
 
 public
 
-\ The row count, then each row in table order, which overloads keep: kind, trusted-only, fixed-ABI, name, package, atom
+\ The entry count, then each entry in table order, which overloads keep: kind, trusted-only, fixed-ABI, name, package, atom
 \ count and atoms, each number eight bytes low byte first. The sink takes them in pieces.
 : ROWS-WRITE ( [ str -- ] -- )
    {: sink :}
-   ROW-N @ sink N-OUT
-   ROW-N @ 0 ?do  i sink ROW-OUT  loop ;
+   ENTRY-N @ sink N-OUT
+   ENTRY-N @ 0 ?do  i sink ENTRY-OUT  loop ;
 
 private
 
-\ THE ROWS ARE THE CHECKER'S AXIOMS: a primitive has no Habu body to infer an
-\ effect from. A row with a REF is held to its reference; a row with none
-\ (every syscall, control, defining-word, image, FFI and atomic row) is held
-\ only by the engine rebuilding itself through these rows and by the programs
+\ THE ENTRIES ARE THE CHECKER'S AXIOMS: a primitive has no Habu body to infer an
+\ effect from. An entry with a REF is held to its reference; an entry with none
+\ (every syscall, control, defining-word, image, FFI and atomic entry) is held
+\ only by the engine rebuilding itself through these entries and by the programs
 \ the gate runs on it.
 EPRIM: finally PE-FINALLY EPRIM;
 \ The C2 runtime's scoped invocation is package C2-MEM's.
@@ -378,7 +378,7 @@ EPRIM: 2over PE-A PE-IN PE-B PE-IN PE-C PE-IN PE-D PE-IN
             REF PRIM-REF:S-2OVER EPRIM;
 
 EPRIM: +      PE-N PE-IN PE-N PE-IN  PE-N PE-OUT REF PRIM-REF:ADD EPRIM;
-\ The PE-PTR-B-BASE rows precede `^a ^a`, so `X NULL-PTR -` matches the
+\ The PE-PTR-B-BASE entries precede `^a ^a`, so `X NULL-PTR -` matches the
 \ null's pointee alone and publishes no null kind.
 EPRIM: +      PE-PTR-A-OFF PE-IN PE-N PE-IN  PE-PTR-A PE-OUT EPRIM;
 EPRIM: +      PE-N PE-IN PE-PTR-A-OFF PE-IN  PE-PTR-A PE-OUT EPRIM;
@@ -439,8 +439,8 @@ EPRIM: @          PE-PTR-A PE-IN  PE-A PE-OUT EPRIM;
 EPRIM: !          PE-A PE-IN PE-PTR-A PE-IN EPRIM;
 \ `xt!` is `!` plus the declaration that the cell it writes holds a code-region
 \ address, for a persisted cell whose address the caller works out at run time
-\ from a table base and a row index.
-\ What the row still cannot say is that the pointee MUST be an execution token:
+\ from a table base and an entry index.
+\ What the entry still cannot say is that the pointee MUST be an execution token:
 \ there is no quotation-kinded type variable (no TVK kind admits only
 \ quotations), so `xt!` into a plain integer cell type-checks today and would
 \ have the loader shift an ordinary integer.
@@ -488,7 +488,7 @@ EPRIM: atomic-cas PE-A PE-IN PE-A PE-IN PE-PTR-A PE-IN  PE-A PE-OUT EPRIM;
 EPRIM: fence      EPRIM;
 \ `evaluate-closed` runs its text on a data stack of its own and rejects a text
 \ that leaves or takes cells with a record and 70, so whatever the text does
-\ its net effect is ( -- ) and the row states the string alone. `evaluate`,
+\ its net effect is ( -- ) and the entry states the string alone. `evaluate`,
 \ whose effect is the text's, stays elaborated below and unsafe in a body.
 EPRIM: evaluate-closed PE-STR PE-IN EPRIM;
 EPPRIM: SOURCE-ROOT evaluate-range
@@ -621,8 +621,8 @@ EPPRIM: DEF-OCC def-occ-resolve PE-N PE-IN PE-N PE-IN PE-PTR-N PE-OUT ECLOSE-PRI
 \ and `defer` change is sealed state after the seal: CUR, WIDN, DEF-WL, TSIG,
 \ TCSIG, PKG-*, the body text, COMP-LATCH-CELL and the records behind the
 \ PROT window.
-\ These rows are how an interpreter written in Habu writes it. A rejection exits
-\ and never throws: 79 on a task's thread (the four dictionary rows), 84 for a
+\ These entries are how an interpreter written in Habu writes it. A rejection exits
+\ and never throws: 79 on a task's thread (the four dictionary entries), 84 for a
 \ protected wid after the seal (`alias-record`, `def-open`) and 83 for every
 \ other rejection. A caller checks first and prints the engine's own text. While a
 \ checker overlay is open, `namespace-private`, `alias-record` and `def-open`
@@ -635,28 +635,28 @@ EPPRIM: DEF-OCC def-occ-resolve PE-N PE-IN PE-N PE-IN PE-PTR-N PE-OUT ECLOSE-PRI
 \ $4000 above DBASE, compared unsigned) and a pending definition, whose record
 \ occupies slot NDICT.
 \
-\ namespace-record ( ^u8 n bool -- n ): publish a namespace row at NDICT and
+\ namespace-record ( ^u8 n bool -- n ): publish a namespace record at NDICT and
 \ answer its index: [0] a fresh wid, [8] a second fresh wid when the flag is
 \ set and else 0, [40] WL:NAMESPACE. It rejects a colon at an edge of the
 \ name and a second colon: a name with one is a part's path, `A:B`.
 EPPRIM: CHECKER-OVERLAY namespace-record PE-STR PE-IN PE-F PE-IN  PE-N PE-OUT ECLOSE-PRIVATE
 EPPRIM: INTERPRETER namespace-record PE-STR PE-IN PE-F PE-IN  PE-N PE-OUT ECLOSE-PRIVATE
-\ namespace-private ( n -- ): give namespace row n, whose [8] is 0, a fresh
-\ private wid. It rejects an index at or above NDICT, unsigned, a row that is
-\ not a namespace row and one that already has a private wid.
+\ namespace-private ( n -- ): give namespace record n, whose [8] is 0, a fresh
+\ private wid. It rejects an index at or above NDICT, unsigned, a record that is
+\ not a namespace record and one that already has a private wid.
 EPPRIM: INTERPRETER namespace-private PE-N PE-IN ECLOSE-PRIVATE
 \ alias-record ( ^u8 n n n -- ) name, source index, wid: a record for the source's code, as
 \ `export` makes. It rejects a negative wid and a source at or above NDICT, unsigned.
 EPPRIM: INTERPRETER alias-record PE-STR PE-IN PE-N PE-IN PE-N PE-IN ECLOSE-PRIVATE
 \ package-scope! ( n n -- ) namespace index, parent wid: PKG-PUB and PKG-PRI
-\ from the row's [0] and [8], PKG-REC the row's address and PKG-PARENT the
-\ wid. A row whose name holds a colon is a part, which first moves the four
-\ open cells into ENCLOSING; any other row clears ENCLOSING, and
+\ from the record's [0] and [8], PKG-REC the record's address and PKG-PARENT the
+\ wid. A record whose name holds a colon is a part, which first moves the four
+\ open cells into ENCLOSING; any other record clears ENCLOSING, and
 \ `-1 0` clears all eight. It rejects any other index at or above NDICT,
-\ unsigned, a row that is not a namespace row, one without a private wid, and
+\ unsigned, a record that is not a namespace record, one without a private wid, and
 \ a part when no package or a part is open.
 \ It has no task guard of its own: the package keywords reject one, and a throw
-\ puts the scope back through this row.
+\ puts the scope back through this primitive.
 EPPRIM: CHECKER-OVERLAY package-scope! PE-N PE-IN PE-N PE-IN ECLOSE-PRIVATE
 EPPRIM: INTERPRETER package-scope! PE-N PE-IN PE-N PE-IN ECLOSE-PRIVATE
 \ def-open ( ^u8 n n n -- ) name, wid, kind: write record NDICT unpublished,
@@ -723,13 +723,13 @@ EPPRIM: INTERPRETER imm-mark ECLOSE-PRIVATE
 \ three record writers above reject.
 \ record-wid! ( n n -- ) wid, index: retire a record (-2) or give it back its
 \ wid. It rejects no overlay, an index at or above NDICT, unsigned, a live
-\ package row and any negative wid but -2 and -3. A seeded primitive's record
+\ package record and any negative wid but -2 and -3. A seeded primitive's record
 \ retires as the live `undefine` retires it.
-\ replay-private ( n bool -- ) namespace index, flag: give a row with no
-\ private wid a fresh one (true), as `package` does for a row a qualified
+\ replay-private ( n bool -- ) namespace index, flag: give a record with no
+\ private wid a fresh one (true), as `package` does for a record a qualified
 \ definition made, or take back the one given (false). It rejects no overlay,
-\ an index at or above NDICT, unsigned, and a row not a live package row; true
-\ a row with a private wid, false one whose private wid is 0 or older than the
+\ an index at or above NDICT, unsigned, and a record not a live package record; true
+\ a record with a private wid, false one whose private wid is 0 or older than the
 \ overlay.
 \ replay-close ( -- ): zero the records from NDICT up to the highest count
 \ reached, put the saved state back, a saved pending definition included, and
@@ -870,14 +870,14 @@ EPRIM: env-match PE-PTR-U8 PE-IN PE-STR PE-IN  PE-N PE-OUT EPRIM;
 \ data stack below its base. When it did, the stack is reset to the base before
 \ the true flag is pushed, so no cell is written to the stack's low guard page.
 \ `depth` and `catch` both push, so this is the one word an interpreter loop
-\ written in Habu can use to observe a token that underflowed. The row states
+\ written in Habu can use to observe a token that underflowed. The entry states
 \ no effect for the xt, so the xt travels as a number: outside package
 \ INTERPRETER, that loop, a checked caller is rejected.
 EPPRIM: INTERPRETER execute-floor PE-N PE-IN  PE-F PE-OUT ECLOSE-PRIVATE
 
 \ Primitives whose effect the checker elaborates.
-\ These have engine bodies and deliberately no row: their effect depends on the
-\ call site. A row here
+\ These have engine bodies and deliberately no effect: their effect depends on the
+\ call site. An entry here
 \ states that, so the completeness gate accepts the body without an effect.
 ELAB: execute
 ELAB: catch
@@ -886,6 +886,6 @@ ELAB: 2>r
 ELAB: 2r>
 ELAB: 2r@
 
-ROWS-INDEX
+ENTRIES-INDEX
 
 ;package

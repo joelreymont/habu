@@ -1,7 +1,7 @@
 \ xref.f - live dictionary inspection words for the REPL and debug path, read
 \ through dbase@/ndict@; load after boot-cells.f, wl.f and layout.f. It requires
 \ none: the arm64 cold prefix loads it before it records the files it loaded,
-\ so a require would load one twice. A cold-prefix row (boot-files.f
+\ so a require would load one twice. A cold-prefix file (boot-files.f
 \ BOOT-FILES) loaded after check-hook.f with no `0 set-check` span, so the
 \ engine build checks it. tools/check.f rejects it alone: every engine already
 \ holds its words (E-DUPLICATE-DEFINITION).
@@ -78,7 +78,7 @@ public
 : XREF-WORDLIST ( ^n -- n )
    XREF-WORDLIST-SLOT XREF-CELL@ ;
 
-\ A namespace row has no code, so it reuses a word's two code-span cells for its
+\ A namespace record has no code, so it reuses a word's two code-span cells for its
 \ two wordlist ids: the public wid where a word keeps its start, the private wid
 \ where a word keeps its length. A private wid of 0 means the package has opened
 \ no private section.
@@ -110,7 +110,7 @@ public
    wid OWNER-API-PUB-WID = wid OWNER-API-PRI-WID = or if XREF-TRUE exit then
    XREF-FALSE ;
 
-\ A code row's byte count.
+\ A code record's byte count.
 : XREF-LEN ( ^n -- n )
    XREF-LEN-SLOT XREF-CELL@ ;
 
@@ -220,7 +220,7 @@ EXPORT BOOT:data-base
    data-base PKG-PRI-CELL + @
    LIVE-PKG ;
 
-\ The package whose public wordlist wid is: the live namespace row that
+\ The package whose public wordlist wid is: the live namespace record that
 \ publishes it.
 : NS-PUB? ( ^n n -- bool ) {: rec:^ wid:n :}
    rec XREF-WORDLIST BOOT:NAMESPACE-WL =  rec XREF-PKG-PUBLIC wid =  and ;
@@ -247,7 +247,7 @@ INSTALL
 ;package
 
 : XREF-FIND-WL ( str n -- ^n ) {: s:str wid:n :}
-   \ A retired row stays indexed under the wordlist it left, so WL:RETIRED takes
+   \ A retired record stays indexed under the wordlist it left, so WL:RETIRED takes
    \ the descending scan.
    wid 0 >= wid BOOT:NAMESPACE-WL = or if
       s wid CHECKER-RESOLVE:WL-PROBE exit
@@ -328,7 +328,7 @@ EXPORT CHECKER-RESOLVE:HEAD-ROW
 ;package
 
 \ FLAG-SET rewrites a write-protected record cell through patch32, which this
-\ package's row in src/habu/prims.f (EPPRIM: XREF patch32) types for it.
+\ package's entry in src/habu/prims.f (EPPRIM: XREF patch32) types for it.
 package XREF
 private
 
@@ -402,8 +402,8 @@ public
    loop
    -1 ;
 
-\ The live namespace row whose public or private wordlist is wid.
-: NS-ROW ( n -- ^n bool ) {: wid:n :}
+\ The live namespace record whose public or private wordlist is wid.
+: NS-RECORD ( n -- ^n bool ) {: wid:n :}
    wid WORDLIST-PACKAGE {: ix:n hit:bool :}
    hit 0= if XREF-NULL XREF-FALSE exit then
    ix XREF-REC XREF-TRUE ;
@@ -411,7 +411,7 @@ public
 \ Whether wid is the public or private wordlist of a live package whose record
 \ is SEALED?.
 : WID-SEALED? ( n -- bool )
-   NS-ROW if SEALED? else drop XREF-FALSE then ;
+   NS-RECORD if SEALED? else drop XREF-FALSE then ;
 
 private
 : PKG-OPEN-SEALED? ( -- bool )
@@ -456,11 +456,11 @@ public
       s" the public words of package " REJECTION:EMIT-STR  s STR:DATA q >str XREF-EMIT-TICKS exit
    then
    wid BOOT:GLOBAL-WL = if s" the global words" REJECTION:EMIT-STR exit then
-   wid XREF:NS-ROW 0= if drop s" the current wordlist" REJECTION:EMIT-STR exit then
-   {: row:^ :}
-   row XREF-PKG-PUBLIC wid = if s" the public words of package "
+   wid XREF:NS-RECORD 0= if drop s" the current wordlist" REJECTION:EMIT-STR exit then
+   {: ns:^ :}
+   ns XREF-PKG-PUBLIC wid = if s" the public words of package "
    else s" the private words of package " then REJECTION:EMIT-STR
-   row XREF-NAME$ XREF-EMIT-TICKS ;
+   ns XREF-NAME$ XREF-EMIT-TICKS ;
 
 package GENERATED-DECL-NAME-PREFLIGHT
 
@@ -542,7 +542,7 @@ DOES-COMPANION-INSTALL
 \ original spelling remains the checker-side symbol identity below.
 \ A definer's clause goes with it, as a record rather than by name. The AOT seed
 \ finds the clause under the definer's derived name, a redefinition publishes a
-\ new clause under that same name, and a wordlist holding two live rows for one
+\ new clause under that same name, and a wordlist holding two live records for one
 \ name answers the older (habu1.f WLFIND), so a clause left live would go on
 \ answering for the new definer's words. Retiring moves no code: a word the old
 \ definer made still branches to the old clause.
@@ -620,7 +620,7 @@ global
 \ A selected record is borrowed from the resolver at SELECT. The slot alone is
 \ never identity: lowering and re-exposing the count issues another occurrence.
 \ These references stay in this process and carry no checker effect or code lease.
-\ The resolver's primitive rows belong to DEF-OCC; the checker also selects
+\ The resolver's primitive records belong to DEF-OCC; the checker also selects
 \ occurrences when it binds an exported contract (src/habu/prims.f).
 package DEF-OCC
 private
@@ -666,8 +666,8 @@ private
    dbase@ DICT-SIZE + ;
 
 \ Where a record's routine begins, or 0 for a record that has no routine in the
-\ arena: a package namespace row carries a wordlist id in that cell and a
-\ primitive row carries an address in the engine's text.
+\ arena: a package namespace record carries a wordlist id in that cell and a
+\ primitive record carries an address in the engine's text.
 : REC-CODE ( n -- n ) {: k:n :}
    k XREF-REC XREF-START {: s:n :}
    s ARENA-LO < if 0 exit then

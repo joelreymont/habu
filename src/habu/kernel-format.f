@@ -15,11 +15,11 @@
 \   scope sites n, then the label of scope-kind?'s chain for each kind from 2
 \   symbols     n, then each one's name and value
 \   presets     n, then each header cell's offset and the value the link writes
-\   Mach-O imports their length in bytes, then the C names the GOT binds in row
+\   Mach-O imports their length in bytes, then the C names the GOT binds in entry
 \               order, each ending in a NUL, padded as a name's
 \   ELF imports    the same for an ELF image's GOT
 \   PE imports     the same for a PE image's IAT, empty off windows-x86-64
-\   checker rows their length in bytes, then n, then each row's kind,
+\   checker entries their length in bytes, then n, then each entry's kind,
 \               trusted-only, fixed-ABI, name, package name, atom count and
 \               atoms
 \ A position counts words on arm64 and bytes on x86-64.
@@ -82,7 +82,7 @@ SHA256-CTX-BYTES BUFFER: SHA-CTX
    PAD+ ;
 
 
-: CHECK-ROWS+ ( -- )
+: CHECK-ENTRIES+ ( -- )
    OUT-U @ {: at:n :}
    0 U64+
    [: BYTES+ ;] PRIM-SPEC:ROWS-WRITE

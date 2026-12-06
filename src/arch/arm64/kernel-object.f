@@ -202,7 +202,7 @@ variable K0                          \ the kernel's first word position
    engine SCOPES+  engine SYMBOLS+  engine PRESETS+
    MACHO:IMPORTS ['] MACHO:IMPORT$ IMPORTS+  ELF:IMPORTS ['] ELF:IMPORT$ IMPORTS+
    0 U64+                        \ no PE imports
-   CHECK-ROWS+
+   CHECK-ENTRIES+
    SUM
    0 OUT OUT-U @ >str sink execute ;
 

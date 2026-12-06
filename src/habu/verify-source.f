@@ -2138,7 +2138,7 @@ ENGINE-TARGET-INIT
          1 PRIM-OPEN-READY !
          src prim PRIM-SOURCE:TARGET-IN
       else
-         prim PRIM-SOURCE:TARGET-ROW
+         prim PRIM-SOURCE:TARGET-ENTRY
       then
       {: at:n end:n found:bool :}
       path at end found exit

@@ -144,9 +144,9 @@ public
    s" C called a callback before any callback was bound" ;
 : CB-NO-TABLE-HELP$ ( -- str )
    s" bind it with `FFI-CB:ENTRY` before C can call it" ;
-: CB-ROW-BUSY$ ( -- str )
+: CB-BUSY$ ( -- str )
    s" C called the callback on a second thread while another thread runs it" ;
-: CB-ROW-BUSY-HELP$ ( -- str )
+: CB-BUSY-HELP$ ( -- str )
    s" bind it to `TASK:CALLER-CONTEXT` for calls from many threads at once" ;
 : CB-UNBOUND$ ( -- str ) s" C called a callback whose slot is not bound" ;
 : CB-UNBOUND-HELP$ ( -- str )

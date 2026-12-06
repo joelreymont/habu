@@ -171,7 +171,7 @@ Every native build types the primitives by the tree's rows, not by the
 running hb's: the engine and program builds by the rows the kernel object
 carries (src/habu/link-kernel.f STATE-PRIMS), the kernel build by the rows a
 short link before it writes from the tree's src/habu/prims.f
-(tools/hb-build-core.f ROWS-BODY), so a row may change its types in one build
+(tools/hb-build-core.f PRIMS-BODY), so a row may change its types in one build
 and an engine carries the facts of a primitive its tree adds. A primitive with a
 package row is the exception: the link takes its record from the running hb's
 kernel (src/habu/linker.f OWNED+), and a build whose hb lacks the primitive lays

@@ -282,10 +282,10 @@ host
 \ maps an ordinal to its ID, -1 for none, and RECS holds each ID's owner,
 \ copied name and code span, so a row keeps its name after the record goes.
 \ SNAPSHOT gives an ID to every ordinal below ndict with none and copies its
-\ name as "QUAL:NAME", QUAL the name of the package row whose public or
+\ name as "QUAL:NAME", QUAL the name of the package record whose public or
 \ private wid is the record's wordlist. To find it, the sort scratch first
-\ maps each wid to its first package row, open-addressed from the low bits
-\ of wid * PROF-HASH: a cell packs wid, low 32 bits, and row + 1, high, and
+\ maps each wid to its first package record, open-addressed from the low bits
+\ of wid * PROF-HASH: a cell packs wid, low 32 bits, and its index + 1, high, and
 \ zero is empty. Names go into mmap chunks of PROF-NAME-CHUNK bytes, or one
 \ big enough for a longer name. INDEX-BUILD makes one entry per ID with code;
 \ INDEX-SORT then merges runs of 1, 2, 4, ... entries by start, between the
@@ -341,25 +341,25 @@ target
    wid QUAL-HASH
    begin dup QUAL-SLOT @ wid QUAL-OTHER? while QUAL-NEXT repeat ;
 
-\ Map wid to row, unless an earlier row holds it.
+\ Map wid to package record q, unless an earlier record holds it.
 : QUAL-PUT ( n n -- )
-   {: wid:n row:n :}
+   {: wid:n q:n :}
    wid 0= if exit then
    wid QUAL-PROBE QUAL-SLOT dup @ 0<> if drop exit then
-   row 1+ PROF-QUAL-BITS lshift wid or swap ! ;
+   q 1+ PROF-QUAL-BITS lshift wid or swap ! ;
 
 : QUAL-ADD ( n -- )
-   {: row:n :}
-   row XREF-REC {: rec:^ :}
+   {: q:n :}
+   q XREF-REC {: rec:^ :}
    rec XREF-WORDLIST WL:NAMESPACE <> if exit then
-   rec XREF-PKG-PUBLIC row QUAL-PUT
-   rec XREF-PKG-PRIVATE row QUAL-PUT ;
+   rec XREF-PKG-PUBLIC q QUAL-PUT
+   rec XREF-PKG-PRIVATE q QUAL-PUT ;
 
 : QUAL-INDEX ( -- )
    ARN-SCR dup ARN-IDX-BYTES + CELLS-CLEAR
    ndict@ 0 ?do i QUAL-ADD loop ;
 
-\ The package row a record's wordlist belongs to, else -1.
+\ The package record a record's wordlist belongs to, else -1.
 : QUAL-OF ( ^n -- n )
    XREF-WORDLIST dup 0 <= if drop -1 exit then
    QUAL-PROBE QUAL-SLOT @ dup 0= if drop -1 exit then
@@ -399,7 +399,7 @@ target
    rec XREF-NAME-A  dst N>BYTES  rec XREF-NAME-LEN BYTE-COPY
    dst rec XREF-NAME-LEN + ;
 
-\ Copy package row q's name and a colon to dst, none for q -1; the byte after.
+\ Copy package record q's name and a colon to dst, none for q -1; the byte after.
 : QUAL-COPY ( n n -- n )
    {: q:n dst:n :}
    q 0< if dst exit then
@@ -452,7 +452,7 @@ target
    start ARN-LO ARENA@ U< if start ARN-LO ARENA! then
    end ARN-HI ARENA@ > if end ARN-HI ARENA! then ;
 
-\ A retired ID, a package row and a record with no code have no entry.
+\ A retired ID, a package record and a record with no code have no entry.
 : ID-SPAN ( n -- )
    {: id:n :}
    id RID-OWNER ID-CELL @ {: owner:n :}

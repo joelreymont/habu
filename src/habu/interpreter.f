@@ -2288,7 +2288,7 @@ CAST: QUOT-ENTRY ( [ R -- S ] -- n )
    r XREF-WORDLIST {: wid:n :}
    wid XREF-RETIRED-WL = if r XREF-NAME$ UNDEFINED-NAME then
    wid WL:GLOBAL? if exit then
-   wid XREF:NS-ROW nip if exit then
+   wid XREF:NS-RECORD nip if exit then
    E-COMP-STATE throw ;
 
 \ Appends a call of the word at record index R, spelled S, which the checker

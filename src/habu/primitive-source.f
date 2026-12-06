@@ -1,7 +1,7 @@
 \ primitive-source.f - locate engine primitive names in the raw source of the
-\ specification the running checker retained. The lexer keeps registry rows
-\ whole, so the name is read from each row's header after matching the ordered
-\ source rows to PRIM-SPEC's kind, package and name.
+\ specification the running checker retained. The lexer keeps registry entries
+\ whole, so the name is read from each entry's header after matching the ordered
+\ source entries to PRIM-SPEC's kind, package and name.
 
 require src/habu/prims.f
 require src/lib/source-lex.f
@@ -19,7 +19,7 @@ DYNAMIC-BUFFER SOURCE-B u8
 variable SOURCE-U
 DYNAMIC-BUFFER STARTS n
 DYNAMIC-BUFFER ENDS n
-variable ROW
+variable ENTRY
 variable READY
 variable VALID
 
@@ -73,42 +73,42 @@ variable VALID
    repeat ;
 
 : MATCH-NAME ( n n n -- bool )
-   {: token:n row:n after:n :}
+   {: token:n entry:n after:n :}
    token LINT-LEX:TOKEN {: s:str :}
    s after FIELD {: name:n name-end:n :}
    name-end name <= if false exit then
-   s STR:DATA name + name-end name - >str row PRIM-SPEC:NAME$ STR:= 0= if false exit then
-   token LINT-LEX:BYTE@ name + row STARTS !
-   token LINT-LEX:BYTE@ name-end + row ENDS !
+   s STR:DATA name + name-end name - >str entry PRIM-SPEC:NAME$ STR:= 0= if false exit then
+   token LINT-LEX:BYTE@ name + entry STARTS !
+   token LINT-LEX:BYTE@ name-end + entry ENDS !
    true ;
 
-: MATCH-ROW ( n n -- bool )
-   {: token:n row:n :}
+: MATCH-ENTRY ( n n -- bool )
+   {: token:n entry:n :}
    token LINT-LEX:TOKEN {: s:str :}
    s 0 FIELD {: opener:n after:n :}
    after opener <= if false exit then
    s STR:DATA opener + after opener - >str {: op:str :}
-   row PRIM-SPEC:KIND@ {: kind:n :}
+   entry PRIM-SPEC:KIND@ {: kind:n :}
    kind PRIM-SPEC:K-PRIM = if
       op s" EPRIM:" STR:=CI 0= if false exit then
-      token row after MATCH-NAME exit
+      token entry after MATCH-NAME exit
    then
    kind PRIM-SPEC:K-PKG-PRIVATE <> if false exit then
    op s" EPPRIM:" STR:=CI 0= if false exit then
    s after FIELD {: pkg:n pkg-end:n :}
-   s STR:DATA pkg + pkg-end pkg - >str row PRIM-SPEC:PKG$ STR:= 0= if false exit then
-   token row pkg-end MATCH-NAME ;
+   s STR:DATA pkg + pkg-end pkg - >str entry PRIM-SPEC:PKG$ STR:= 0= if false exit then
+   token entry pkg-end MATCH-NAME ;
 
 : MATCH-ELAB ( n n -- bool )
-   {: token:n row:n :}
-   row PRIM-SPEC:KIND@ PRIM-SPEC:K-ELAB <> if false exit then
+   {: token:n entry:n :}
+   entry PRIM-SPEC:KIND@ PRIM-SPEC:K-ELAB <> if false exit then
    token 1+ LINT-LEX:COUNT >= if false exit then
    token 1+ LINT-LEX:KIND@ LINT-LEX:WORD <> if false exit then
-   token 1+ LINT-LEX:TOKEN row PRIM-SPEC:NAME$ STR:= 0= if false exit then
+   token 1+ LINT-LEX:TOKEN entry PRIM-SPEC:NAME$ STR:= 0= if false exit then
    token 1+ LINT-LEX:BYTE@ {: start:n :}
    token 1+ LINT-LEX:TOKEN STR:LEN start + {: end:n :}
-   start row STARTS !
-   end row ENDS !
+   start entry STARTS !
+   end entry ENDS !
    true ;
 
 : SCAN-IN ( str -- bool )
@@ -117,37 +117,37 @@ variable VALID
    PRIM-SPEC:COUNT STARTS-RESERVE
    PRIM-SPEC:COUNT ENDS-RESERVE
    PRIM-SPEC:COUNT 0 ?do 0 i STARTS ! 0 i ENDS ! loop
-   0 ROW !
+   0 ENTRY !
    LINT-LEX:COUNT 0 ?do
       i LINT-LEX:KIND@ LINT-LEX:REGISTRY = if
-         ROW @ SPEC-NEXT {: row:n :}
-         row PRIM-SPEC:COUNT >= if false unloop exit then
-         i row MATCH-ROW 0= if false unloop exit then
-         row 1+ ROW !
+         ENTRY @ SPEC-NEXT {: entry:n :}
+         entry PRIM-SPEC:COUNT >= if false unloop exit then
+         i entry MATCH-ENTRY 0= if false unloop exit then
+         entry 1+ ENTRY !
       else
-         ROW @ 0 > if
+         ENTRY @ 0 > if
             i LINT-LEX:TOKEN s" ELAB:" STR:=CI if
-               ROW @ SPEC-NEXT {: row:n :}
-               row PRIM-SPEC:COUNT >= if false unloop exit then
-               i row MATCH-ELAB 0= if false unloop exit then
-               row 1+ ROW !
+               ENTRY @ SPEC-NEXT {: entry:n :}
+               entry PRIM-SPEC:COUNT >= if false unloop exit then
+               i entry MATCH-ELAB 0= if false unloop exit then
+               entry 1+ ENTRY !
             then
          then
       then
    loop
-   ROW @ SPEC-NEXT PRIM-SPEC:COUNT = ;
+   ENTRY @ SPEC-NEXT PRIM-SPEC:COUNT = ;
 
 : AT ( n -- n n bool )
-   {: row:n :}
-   row 0 < row PRIM-SPEC:COUNT >= or if 0 0 false exit then
-   row STARTS @ row ENDS @ {: start:n end:n :}
+   {: entry:n :}
+   entry 0 < entry PRIM-SPEC:COUNT >= or if 0 0 false exit then
+   entry STARTS @ entry ENDS @ {: start:n end:n :}
    start end end start > ;
 
-: CANON-ROW ( n -- n )
-   {: row:n :}
-   row PRIM-SPEC:PKG$ {: pkg:str :}
-   row PRIM-SPEC:NAME$ {: name:str :}
-   row 0 ?do
+: CANON-ENTRY ( n -- n )
+   {: entry:n :}
+   entry PRIM-SPEC:PKG$ {: pkg:str :}
+   entry PRIM-SPEC:NAME$ {: name:str :}
+   entry 0 ?do
       i PRIM-SPEC:KIND@ {: kind:n :}
       kind PRIM-SPEC:K-PRIM = kind PRIM-SPEC:K-PKG-PRIVATE = or
       kind PRIM-SPEC:K-ELAB = or if
@@ -155,7 +155,7 @@ variable VALID
          i PRIM-SPEC:NAME$ name STR:=CI and if i unloop exit then
       then
    loop
-   row ;
+   entry ;
 
 public
 
@@ -170,18 +170,18 @@ public
 
 \ Match the entire raw specification before trusting a target in it.
 : TARGET-IN ( str n -- n n bool )
-   {: s:str row:n :}
+   {: s:str entry:n :}
    0 READY ! 0 VALID !
    s SCAN-IN VALID !
    VALID @ 0= if 0 0 false exit then
-   row AT ;
+   entry AT ;
 
-: TARGET-ROW ( n -- n n bool )
+: TARGET-ENTRY ( n -- n n bool )
    VALID @ 0= if drop 0 0 false exit then
    AT ;
 
 \ Reverse lookup in raw or supplied source, after validating the whole table.
-\ Overload names map to the first row, the same marker a checker use carries.
+\ Overload names map to the first entry, the same marker a checker use carries.
 : MARKER-IN ( str n -- n n n bool )
    {: s:str byte:n :}
    0 READY ! 0 VALID !
@@ -189,17 +189,17 @@ public
    PRIM-SPEC:COUNT 0 ?do
       i AT {: start:n end:n found:bool :}
       found byte start >= and byte end <= and if
-         i CANON-ROW {: canonical:n :}
+         i CANON-ENTRY {: canonical:n :}
          canonical AT {: at:n to:n located:bool :}
          -2 canonical - at to located unloop exit
       then
    loop
    0 0 0 false ;
 
-\ The engine path and its matched row offsets are read once per verifier
+\ The engine path and its matched entry offsets are read once per verifier
 \ child. A missing or changed source has no location for any primitive.
 : TARGET ( n -- str n n bool )
-   {: row:n :}
+   {: entry:n :}
    READY @ 0= if
       1 READY !
       ENGINE-PATH if
@@ -209,6 +209,6 @@ public
       then
    then
    VALID @ 0= if PATH$ 0 0 false exit then
-   PATH$ row AT ;
+   PATH$ entry AT ;
 
 ;package

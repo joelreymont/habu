@@ -4,7 +4,7 @@
 \ profiler's SIGALRM entry, which BSAMPLE-SIGNAL installs. Encoders are package
 \ A64ASM (src/arch/arm64/asm.f).
 \
-\ The crash handler gives a SIGSEGV or SIGBUS the first of these rows that
+\ The crash handler gives a SIGSEGV or SIGBUS the first of these cases that
 \ holds:
 \ 0. a fault in the crash handler itself: death by the signal, no dump;
 \ 1. the fault within MACHINE-REACH of sp: the machine stack's record, `at`
@@ -294,7 +294,7 @@ private
 \ LFAULT-OWNER ( x3 = an address, x4 = the dictionary's base or 0, x6 = its
 \ record count -- x7 = the name of the word whose code holds the address, 0
 \ for none, x6 = its length ): a scan of the records, as many as DICT-CAP.
-\ Package rows hold wordlist ids where a word's span is. Leaf; clobbers x10..x12.
+\ Package records hold wordlist ids where a word's span is. Leaf; clobbers x10..x12.
 : EMIT-FAULT-OWNER ( -- )
    LBL LBL LBL LBL LBL {: scan:label code:label next:label hit:label done:label :}
    LFAULT-OWNER LABEL@ LBL,
@@ -568,7 +568,7 @@ variable CRS-THROW
    {: msg:str hit:label :}
    hit A64ICODE:LBL,  C-CRASH-OWNER>R3  msg C-CRASH-GUARD-RECORD ;
 
-\ Row 1's record, whose pc may be C's: it names no word.
+\ Case 1's record, whose pc may be C's: it names no word.
 : C-CRASH-MACHINE-REPORT ( -- )
    CRS-MACHINE-H LABEL@ LBL,
    C-CRASH-PC>R9  3 9 0 ADDI,  4 0 MOVZ,
@@ -608,7 +608,7 @@ variable CRS-THROW
    off LBL,
    SP SP SIGSTK-FRAME ADDI, ;
 
-\ Row 2, from the ucontext, the saved registers and DBASE-CELL, reading through
+\ Case 2, from the ucontext, the saved registers and DBASE-CELL, reading through
 \ none of the registers; falls through when Habu code faulted. A fetch's pc is
 \ the jump's target and says nothing of the code that ran. The signal handlers
 \ are the band [LCRASHH, LHANDLERS-END): the trap handler runs off the signal
@@ -632,7 +632,7 @@ variable CRS-THROW
    11 REGION LIT64,  10 10 11 ADD,  9 10 CMP,  C-CS CRS-SKIP LABEL@ BCOND,
    habu LBL, ;
 
-\ Row 4: a word reached below the data stack's base -- `dup` on an empty
+\ Case 4: a word reached below the data stack's base -- `dup` on an empty
 \ stack, `1 ' W execute` handing a two-cell word one cell, a closed text's xt
 \ reaching under its floor. The thread resumes at FLOORREC-CELL's entry, the
 \ underdepth throw. A zero entry and a sigreturn that comes back take the named
@@ -642,7 +642,7 @@ variable CRS-THROW
    14 24 FLOORREC-CELL LDR,  14 CRS-DATA-H LABEL@ CBZ,
    C-CRASH-RESUME ;
 
-\ Row 6, x24 = DATA and x25 = the fault address: set the mark, write the
+\ Case 6, x24 = DATA and x25 = the fault address: set the mark, write the
 \ record, store the code in the saved x9 and resume at the fault entry. x26
 \ keeps macOS's infostyle across the write, and the record keeps x5, its token.
 : C-CRASH-THROW ( -- )
@@ -663,7 +663,7 @@ variable CRS-THROW
    HB-TARGET-LINUX? 0= IF 1 26 0 ADDI, THEN
    C-CRASH-RESUME ;
 
-\ Rows 1 to 6 of the file header's list.
+\ Cases 1 to 6 of the file header's list.
 : C-CRASH-STACK-GUARDS ( -- )
    LBL CRS-SKIP !  LBL CRS-FAULT !  LBL CRS-THROW !
    LBL CRS-DATA-H !  LBL CRS-RET-H !  LBL CRS-LOOP-H !  LBL CRS-DATA-LOW-H !
@@ -755,7 +755,7 @@ private
    21 C-CRASH-LR>R30
    s" E-SIGRETURN habu: sigreturn failed in the crash handler" EXIT-STATUS:SYSTEM DIE-LINE, ;
 
-\ Row 0: a saved pc in [LCRASHH, LSIGH), the crash handler's own code, goes
+\ Case 0: a saved pc in [LCRASHH, LSIGH), the crash handler's own code, goes
 \ straight to the re-raise. On macOS x1 is still the trampoline's infostyle.
 : C-CRASH-NESTED ( -- )
    LBL {: outside:label :}
@@ -774,7 +774,7 @@ public
       27 20 0 ADDI,                                 \ x27 = the signal; the dump reuses x20
       C-CRASH-MCTX>R21
       C-CRASH-NESTED
-      C-CRASH-STACK-GUARDS                          \ rows 2 and 3 fall through
+      C-CRASH-STACK-GUARDS                          \ cases 2 and 3 fall through
       HB-TARGET-LINUX? 0= IF                        \ x24 = the trampoline's infostyle:
          24 1 0 ADDI,                               \ the dump's writes clobber x1
       THEN

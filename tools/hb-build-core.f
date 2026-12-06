@@ -3,7 +3,7 @@
 \ it with its map beside it. A native build first compiles the target's
 \ kernel writer and writes the kernel object the build then links
 \ (KERNEL-BUILD) after a prims link that hands the linker the tree's primitive
-\ rows (ROWS-BODY); a Wasm program builds none. Each loads hb's startup files in
+\ entries (PRIMS-BODY); a Wasm program builds none. Each loads hb's startup files in
 \ hb's own order (STARTUP); hb and --repl then load the runtime's files. Every
 \ build loads the engine-library list (ENGINE-LIB-FILES) and seals every package
 \ it holds (SEAL-ENGINE); then --repl loads the program's source, hb and --repl
@@ -177,7 +177,7 @@ TYPED-VARIABLE RECORD-CELL ^VEC:vector<u8>   \ an inputs file's bytes while KERN
    endcase ;
 
 
-\ A file the build includes is a provided row or the build's own glue: read as
+\ A file the build includes is a provided file or the build's own glue: read as
 \ no file's, its calls are not checked.
 : INCLUDE-FILE ( str -- )
    {: s:str :}
@@ -186,7 +186,7 @@ TYPED-VARIABLE RECORD-CELL ^VEC:vector<u8>   \ an inputs file's bytes while KERN
    BETWEEN ;
 
 
-: ROW ( n n str -- )
+: LOAD-BOOT ( n n str -- )
    {: idx:n kind:n s:str :}
    kind LOAD? 0= if exit then
    s INCLUDE-FILE
@@ -211,24 +211,24 @@ TYPED-VARIABLE RECORD-CELL ^VEC:vector<u8>   \ an inputs file's bytes while KERN
    BETWEEN ;
 
 
-\ The provide rows go to the build's registry, which `provided` writes inside a
+\ The provided files go to the build's registry, which `provided` writes inside a
 \ build. They come before the loads, so the first boot file is the registry's
-\ first row, by which hb finds its tree, not a file a startup file requires.
+\ first entry, by which hb finds its tree, not a file a startup file requires.
 : STARTUP ( -- )
    BOOT-FILES:CHECKER ['] PROVIDE BOOT-FILES:EACH
    BOOT-FILES:DECL ['] PROVIDE BOOT-FILES:EACH
    BOOT-FILES:CORE BOOT-FILES:DYNAMIC or BOOT-FILES:ARGV or
       BOOT-FILES:INTERNAL or BOOT-FILES:TOPROW or ['] PROVIDE BOOT-FILES:EACH
-   BOOT-FILES:CHECKER ['] ROW BOOT-FILES:EACH
-   BOOT-FILES:DECL ['] ROW BOOT-FILES:EACH
-   BOOT-FILES:CORE BOOT-FILES:DYNAMIC or ['] ROW BOOT-FILES:EACH
+   BOOT-FILES:CHECKER ['] LOAD-BOOT BOOT-FILES:EACH
+   BOOT-FILES:DECL ['] LOAD-BOOT BOOT-FILES:EACH
+   BOOT-FILES:CORE BOOT-FILES:DYNAMIC or ['] LOAD-BOOT BOOT-FILES:EACH
    BOOT-FILES:OWNER ['] PROVIDE BOOT-FILES:EACH
-   BOOT-FILES:OWNER ['] ROW BOOT-FILES:EACH
+   BOOT-FILES:OWNER ['] LOAD-BOOT BOOT-FILES:EACH
    BOOT-FILES:BASELIB BOOT-FILES:RESTLIB or ['] PROVIDE BOOT-FILES:EACH
-   BOOT-FILES:BASELIB BOOT-FILES:RESTLIB or ['] ROW BOOT-FILES:EACH
-   BOOT-FILES:ARGV ['] ROW BOOT-FILES:EACH
-   BOOT-FILES:INTERNAL ['] ROW BOOT-FILES:EACH
-   BOOT-FILES:TOPROW ['] ROW BOOT-FILES:EACH
+   BOOT-FILES:BASELIB BOOT-FILES:RESTLIB or ['] LOAD-BOOT BOOT-FILES:EACH
+   BOOT-FILES:ARGV ['] LOAD-BOOT BOOT-FILES:EACH
+   BOOT-FILES:INTERNAL ['] LOAD-BOOT BOOT-FILES:EACH
+   BOOT-FILES:TOPROW ['] LOAD-BOOT BOOT-FILES:EACH
    LINKER:STARTED ;
 
 
@@ -249,20 +249,20 @@ TYPED-VARIABLE RECORD-CELL ^VEC:vector<u8>   \ an inputs file's bytes while KERN
    s STR:DATA TEXT-U @ TEXT s STR:LEN BYTE-COPY
    s STR:LEN TEXT-U +! ;
 
-\ A row's bytes inside the end file's s\" literal: `"` and `\` take a backslash.
-: ROW+ ( str -- )
+\ A path's bytes inside the end file's s\" literal: `"` and `\` take a backslash.
+: PATH+ ( str -- )
    {: s:str :}
    s STR:LEN 0 ?do
       s STR:DATA i + c@ dup 34 = swap 92 = or if s" \" TEXT+ then
       s STR:DATA i + 1 >str TEXT+
    loop ;
 
-\ A registry row below the engine's source root, which the build reads hb's
+\ A registry entry below the engine's source root, which the build reads hb's
 \ files from, by its name under it: the built program matches a require
-\ against its rows under its own engine root, a Habu tree. A program's row
-\ outside the root keeps its canonical path; an hb's is rejected. A file's row
+\ against its entries under its own engine root, a Habu tree. A program's entry
+\ outside the root keeps its canonical path; an hb's is rejected. A file's entry
 \ mints its id.
-: REG-ROW ( str bool bool -- )
+: REG-ENTRY ( str bool bool -- )
    {: s:str engine:bool file:bool :}
    SOURCE-ROOT:ENGINE$ {: c:str :}
    c STR:LEN {: cu:n :}
@@ -273,15 +273,15 @@ TYPED-VARIABLE RECORD-CELL ^VEC:vector<u8>   \ an inputs file's bytes while KERN
    below 0= engine and if s LOADING  E-BUILD-PATH throw then
    s\" s\\\" " TEXT+
    below if
-      s STR:DATA cu + 1 + s STR:LEN cu - 1 - >str ROW+
-   else s ROW+ then
+      s STR:DATA cu + 1 + s STR:LEN cu - 1 - >str PATH+
+   else s PATH+ then
    file if s\" \" REQUIRE-REG:APPEND-FILE\n" else s\" \" REQUIRE-REG:APPEND\n" then
    TEXT+ ;
 
-: ROW-FILE? ( n -- bool ) REQUIRE-REG:ID 0<> ;
+: REG-FILE? ( n -- bool ) REQUIRE-REG:ID 0<> ;
 
-\ The id the end file gives the file of id h: the rank of its row among the
-\ rows that mint one; 0 for a file of no row.
+\ The id the end file gives the file of id h: the rank of its entry among the
+\ entries that mint one; 0 for a file of no entry.
 : TARGET-ID ( n -- n ) {: h:n :}
    h 0= if 0 exit then
    0 REQUIRE-REG:COUNT REQUIRE-REG:BASE ?do
@@ -336,14 +336,14 @@ TYPED-VARIABLE RECORD-CELL ^VEC:vector<u8>   \ an inputs file's bytes while KERN
    END-DIR diru >str s" end.f" END-PATH FS:JOIN-PATH END-U ! ;
 
 
-\ The end file states the build's registry rows and each file's run of records,
+\ The end file states the build's registry entries and each file's run of records,
 \ then the installs and, under --repl, MAIN as hb's entry.
 : END-WRITE ( n bool -- )
    {: app:n entry:bool :}
    0 TEXT-U !
    s\" REQUIRE-REG:BOOT-OPEN\n" TEXT+
    REQUIRE-REG:COUNT REQUIRE-REG:BASE ?do
-      i REQUIRE-REG:SLOT i REQUIRE-REG:LEN >str i app < i ROW-FILE? REG-ROW
+      i REQUIRE-REG:SLOT i REQUIRE-REG:LEN >str i app < i REG-FILE? REG-ENTRY
    loop
    s\" REQUIRE-REG:BOOT-FREEZE\nREQUIRE-REG:PERSIST\n" TEXT+
    SPANS+
@@ -474,25 +474,25 @@ CAST: >WRITER ( n -- [ bool [ str -- ] -- ] )
 : WRITER ( -- [ bool [ str -- ] -- ] )
    s" KERNEL-OBJECT" s" WRITE" TREE-WORD >WRITER ;
 
-\ The tree's PRIM-SPEC:ROWS-WRITE, which the rows build compiled.
-CAST: >ROWS-WRITER ( n -- [ [ str -- ] -- ] )
+\ The tree's PRIM-SPEC:ROWS-WRITE, which the `rows` link compiled.
+CAST: >ENTRIES-WRITER ( n -- [ [ str -- ] -- ] )
 
-TYPED-VARIABLE PRIMS-LOADED? bool       \ ROWS-BODY's walk has loaded src/habu/prims.f
+TYPED-VARIABLE PRIMS-LOADED? bool       \ PRIMS-BODY's walk has loaded src/habu/prims.f
 
-: ROW-TO-PRIMS ( n n str -- )
+: LOAD-TO-PRIMS ( n n str -- )
    {: idx:n kind:n s:str :}
    PRIMS-LOADED? @ if exit then
-   idx kind s ROW
+   idx kind s LOAD-BOOT
    s s" src/habu/prims.f" STR:= PRIMS-LOADED? ! ;
 
-\ Loads the start-up files through the tree's prims.f and hands its rows to
+\ Loads the start-up files through the tree's prims.f and hands its entries to
 \ the linker, which the kernel build after it states.
-: ROWS-BODY ( -- )
+: PRIMS-BODY ( -- )
    BETWEEN
    false PRIMS-LOADED? !
-   BOOT-FILES:CHECKER ['] ROW-TO-PRIMS BOOT-FILES:EACH
+   BOOT-FILES:CHECKER ['] LOAD-TO-PRIMS BOOT-FILES:EACH
    [: LINKER:PRIM-SPECS ;]
-   s" PRIM-SPEC" s" ROWS-WRITE" TREE-WORD >ROWS-WRITER execute ;
+   s" PRIM-SPEC" s" ROWS-WRITE" TREE-WORD >ENTRIES-WRITER execute ;
 
 \ An inputs file is the object's checksum (its bytes 8-40), the object's stamp
 \ after its write (change time seconds, nanoseconds, size), the length of the
@@ -661,7 +661,7 @@ public
    PATHS  KERNEL-PATHS
    SOURCE-ROOT:ENGINE$ [:
       ADOPT? 0= if
-         s" prims" target ['] ROWS-BODY LINK
+         s" prims" target ['] PRIMS-BODY LINK
          s" kernel" target ['] KERNEL-BODY LINK
       then
    ;] SOURCE-ROOT:WITH
