@@ -46,6 +46,7 @@
 require src/lib/sparql/store.f
 require src/lib/sparql/syntax.f
 require src/lib/sparql/iri.f
+require src/lib/sparql/expression.f
 require src/lib/vector.f
 require src/lib/sparql/statement.f
 require src/lib/sparql/write.f
@@ -698,29 +699,42 @@ ENUM row-test scoped unscoped untested ;ENUM
       if true unloop exit then
    loop false ;
 
-\ The list of a conjunct of test e, through `&&` alone, that is `v IN
-\ (list)` and ALL-UNTYPED?; 0 for none.
-: CONJUNCT-IN ( ^plan n n -- n )
-   {: plan e:n v:n :}
+\ Whether node a is the variable v, or an IF whose test asks about v and
+\ chooses, where v has shape k, an argument that SETTLES-TO? v.
+: SETTLES-TO? ( ^plan n n n -- bool )
+   {: plan a:n v:n k:n :} plan TREE {: state :}
+   state a v ONE-NAME? if true exit then
+   state a NODE-K N-CALL <> if false exit then
+   state a s" IF" CALL-IS? 0= if false exit then
+   state a 0 ARGUMENT@ {: t:n :}
+   plan t TEST-CALL {: call:n :}
+   call 0= if false exit then
+   state state call 0 ARGUMENT@ v ONE-NAME? 0= if false exit then
+   plan t k SHAPE-TEST$ ANSWER-CHOICE {: c:n :}
+   c 0= if false exit then
+   plan state a c ARGUMENT@ v k RECURSE ;
+
+\ The list of a conjunct of test e, through `&&` alone, that is `a IN
+\ (list)`, a SETTLES-TO? v of shape k, and ALL-UNTYPED?; 0 for none.
+: CONJUNCT-IN ( ^plan n n n -- n )
+   {: plan e:n v:n k:n :}
    plan TREE {: state :}
    state e s" &&" INFIX? if
-      plan state e NODE-A@ v RECURSE
+      plan state e NODE-A@ v k RECURSE
       dup 0<> if exit then drop
-      plan state e NODE-B@ v RECURSE exit
+      plan state e NODE-B@ v k RECURSE exit
    then
    state e s" IN" INFIX? 0= if 0 exit then
-   state e NODE-A@ {: a:n :}
-   state a VARIABLE? 0= if 0 exit then
-   state a v ONE-NAME? 0= if 0 exit then
+   plan state e NODE-A@ v k SETTLES-TO? 0= if 0 exit then
    state e NODE-B@ {: list:n :}
    plan list ALL-UNTYPED? if list else 0 then ;
 
 \ The list of CONJUNCT-IN in a FILTER of the folding group, 0 for none.
-: GROUP-IN ( ^plan n -- n )
-   {: plan v:n :}
+: GROUP-IN ( ^plan n n -- n )
+   {: plan v:n k:n :}
    plan PLAN-COLLECTED @ {: fs:^ :}
    fs LEN 0 ?do
-      plan plan TREE fs i VEC:AT @ NODE-A@ v CONJUNCT-IN
+      plan plan TREE fs i VEC:AT @ NODE-A@ v k CONJUNCT-IN
       dup 0<> if unloop exit then drop
    loop 0 ;
 
@@ -734,7 +748,7 @@ ENUM row-test scoped unscoped untested ;ENUM
       state rd READER-TRIPLE @ i PART {: v:n :}
       state v VARIABLE? plan rd i ONE-SLOT? and
       plan r i RECORD-SLOT HAS-KEY? and if
-         plan v GROUP-IN {: list:n :}
+         plan v plan r i RECORD-SLOT SLOT-KIND drop GROUP-IN {: list:n :}
          list 0<> if i list unloop exit then
       then
    loop -1 0 ;

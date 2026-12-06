@@ -2055,6 +2055,26 @@ HEAVY-SLICE-READ
    d2 in STR:COUNT-SUB 1 T=  d2 um STR:COUNT-SUB 1 T=
    d2 s"  = ANY(" STR:COUNT-SUB 1 T= ;
 
+\ An IN of an IF whose test the column's shape settles to its variable
+\ reads F where c is true with the variable's key match.
+: TEST-IN-SETTLED ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   IN-STORE {: store:str :}  IN-KEYS {: keys:str :}
+   s" an IN of an IF its shape settles reads as its variable's IN" T-LABEL
+   s" SELECT ?f WHERE { ?f <http://www.w3.org/1999/02/22-rdf-syntax-ns#predicate> ?p FILTER (IF(ISIRI(?p), ?p, <urn:z>) IN (<urn:a>, <urn:b>)) }"
+   store keys al PAIR-KEYED-SQL {: a:str :}
+   a s" (SELECT u.p AS c1, u.predicate AS c2, u.id AS c3 FROM k.fact_rows AS u WHERE u.ok) AS t1 WHERE "
+   STR:COUNT-SUB 1 T=
+   a s" t1.c1 = ANY(E'{1,2,3}'::bigint[])" STR:COUNT-SUB 1 T=
+   a s"  = ANY(" STR:COUNT-SUB 1 T=
+   s" an IN of a nested IF its shape settles reads as its variable's IN" T-LABEL
+   s" SELECT ?f WHERE { ?f <http://www.w3.org/1999/02/22-rdf-syntax-ns#predicate> ?p FILTER (IF(ISLITERAL(?p), <urn:z>, IF(ISIRI(?p), ?p, <urn:y>)) IN (<urn:a>, <urn:b>)) }"
+   store keys al PAIR-KEYED-SQL {: b:str :}
+   b s" (SELECT u.p AS c1, u.predicate AS c2, u.id AS c3 FROM k.fact_rows AS u WHERE u.ok) AS t1 WHERE "
+   STR:COUNT-SUB 1 T=
+   b s" t1.c1 = ANY(E'{1,2,3}'::bigint[])" STR:COUNT-SUB 1 T=
+   b s"  = ANY(" STR:COUNT-SUB 1 T= ;
+
 \ An IN list of IRIs on a binding with no key, a VALUES of one variable here,
 \ writes each member once: its implied IN states the test.
 : TEST-IN-ONCE ( ^ARENA:arena -- ) {: arena:^ :}
@@ -5060,6 +5080,7 @@ HEAVY-SLICE-READ
    [: TEST-PAIR ;] ARENA:WITH
    [: TEST-READ-ONCE ;] ARENA:WITH [: TEST-ONE-GRAPH ;] ARENA:WITH
    [: TEST-IN-SCOPE ;] ARENA:WITH [: TEST-IN-REBUILD ;] ARENA:WITH
+   [: TEST-IN-SETTLED ;] ARENA:WITH
    [: TEST-IN-ONCE ;] ARENA:WITH [: TEST-VALUES-KEYS ;] ARENA:WITH
    [: TEST-UNION-WALK ;] ARENA:WITH [: TEST-IN-ROW ;] ARENA:WITH
    [: TEST-SCOPE-JOIN ;] ARENA:WITH [: TEST-SCOPE-TERM ;] ARENA:WITH
