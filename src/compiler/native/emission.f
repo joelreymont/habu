@@ -1,8 +1,8 @@
 \ emission.f - one sealed transient emission: bytes, function starts, call and
 \ address sites, in no machine's terms. publish.f reads
-\ the rows while they stand sealed and decodes nothing; the backend decodes its
+\ them while they stand sealed and decodes nothing; the backend decodes its
 \ own forms when sealing. Offsets are bytes from the emission's first byte;
-\ targets are absolute addresses. Rows answer from SEAL until CLEAR.
+\ targets are absolute addresses. The readers answer from SEAL until CLEAR.
 
 require src/lib/prelude.f
 require src/lib/error.f
@@ -52,12 +52,12 @@ DYNAMIC-BUFFER ADDR-VALUE-BUF n      \ the address, or its own function's offset
    ;MATCH ;
 
 
-: ROW-CK ( n n -- n ) {: i:n count:n :}
+: IDX-CK ( n n -- n ) {: i:n count:n :}
    i 0 <  i count >= or if E-NEMIT-ROW throw then
    i ;
 
 : OFFSET-CK ( n -- n )
-   CODE-N @ ROW-CK ;
+   CODE-N @ IDX-CK ;
 
 public
 
@@ -87,7 +87,7 @@ ADDR-CODE constant ADDR-KIND-MAX
    SEAL-CK N-FUNS @ ;
 
 : FUNCTION-OFFSET@ ( n -- n )
-   SEAL-CK N-FUNS @ ROW-CK FUN-OFF-BUF @ ;
+   SEAL-CK N-FUNS @ IDX-CK FUN-OFF-BUF @ ;
 
 : PLACED? ( -- bool )
    SEAL-CK HAS-PLACE @ 0<> ;
@@ -101,34 +101,34 @@ ADDR-CODE constant ADDR-KIND-MAX
    SEAL-CK N-CALLS @ ;
 
 : CALL-SITE@ ( n -- n )
-   SEAL-CK N-CALLS @ ROW-CK CALL-OFF-BUF @ ;
+   SEAL-CK N-CALLS @ IDX-CK CALL-OFF-BUF @ ;
 
 : CALL-KIND@ ( n -- n )
-   SEAL-CK N-CALLS @ ROW-CK CALL-KIND-BUF @ ;
+   SEAL-CK N-CALLS @ IDX-CK CALL-KIND-BUF @ ;
 
 : CALL-TARGET@ ( n -- n )
-   SEAL-CK N-CALLS @ ROW-CK CALL-TGT-BUF @ ;
+   SEAL-CK N-CALLS @ IDX-CK CALL-TGT-BUF @ ;
 
 : CALL-IMPL@ ( n -- n )
-   SEAL-CK N-CALLS @ ROW-CK CALL-IMPL-BUF @ ;
+   SEAL-CK N-CALLS @ IDX-CK CALL-IMPL-BUF @ ;
 
 : CALL-LOC@ ( n -- n )
-   SEAL-CK N-CALLS @ ROW-CK CALL-LOC-BUF @ ;
+   SEAL-CK N-CALLS @ IDX-CK CALL-LOC-BUF @ ;
 
 : ADDR-SITES ( -- n )
    SEAL-CK N-ADDRS @ ;
 
 : ADDR-SITE@ ( n -- n )
-   SEAL-CK N-ADDRS @ ROW-CK ADDR-OFF-BUF @ ;
+   SEAL-CK N-ADDRS @ IDX-CK ADDR-OFF-BUF @ ;
 
 : ADDR-SITE-KIND@ ( n -- n )
-   SEAL-CK N-ADDRS @ ROW-CK ADDR-KIND-BUF @ ;
+   SEAL-CK N-ADDRS @ IDX-CK ADDR-KIND-BUF @ ;
 
 : ADDR-SITE-VALUE@ ( n -- n )
-   SEAL-CK N-ADDRS @ ROW-CK ADDR-VALUE-BUF @ ;
+   SEAL-CK N-ADDRS @ IDX-CK ADDR-VALUE-BUF @ ;
 
-\ ---- filling the rows, which only a backend's emission row does --------------
-\ Nonthrowing: the backend's RETIRE runs it on both paths, the rejecting one
+\ ---- filling the tables, which only a backend does ---------------------------
+\ Nonthrowing: the backend runs it on both paths, the rejecting one
 \ included.
 : CLEAR ( -- )
    construct state empty ST !
@@ -138,9 +138,9 @@ ADDR-CODE constant ADDR-KIND-MAX
    0 HAS-PLACE !  0 PLACE-N !
    0 N-FUNS !  0 N-CALLS !  0 N-ADDRS ! ;
 
-\ The bytes stay the backend's: they are read in place until CLEAR. OPEN over
-\ uncleared rows is rejected, and the architecture it names makes a reader for
-\ another machine reject before copying a byte.
+\ The bytes stay the backend's: they are read in place until CLEAR. OPEN over an
+\ uncleared emission is rejected, and the architecture it names makes a reader
+\ for another machine reject before copying a byte.
 : OPEN ( str CTARGET:arch -- ) {: s:str a:CTARGET:arch :}
    ST @
    MATCH state

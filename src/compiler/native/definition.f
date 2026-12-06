@@ -26,7 +26,7 @@ public
 
 \ Everything the run needs, parked in cells: the whole run is one quotation under catch (compiler.f RUN).
 0 CWORK-VARIABLE M-VERDICT n                   \ the verdict the recorded scan reached
-0 CWORK-VARIABLE M-ROW-REJECTED bool           \ the checker rejected a TRUSTED: definition's row
+0 CWORK-VARIABLE M-SIG-REJECTED bool           \ the checker rejected a TRUSTED: definition's signature
 0 CWORK-VARIABLE M-DOES-FRAME n                \ checker-owned transaction spans a split compilation
 0 CWORK-VARIABLE M-DOES n                      \ byte split after `does> `, or zero
 0 CWORK-VARIABLE M-DOES-SIG ^u8
@@ -73,8 +73,8 @@ EXPORT CHECK:CHECKER-NATIVE-DOES-COMMIT
 
 0 CWORK-VARIABLE M-SRC ^u8
 0 CWORK-VARIABLE M-SRC-U n
-0 CWORK-VARIABLE M-ROWS n                      \ where the checker store ended at STAGE-UNIT
-0 CWORK-VARIABLE M-HEAD-RECOVERY bool          \ a split definition's head bound a recovery row
+0 CWORK-VARIABLE M-STORE-END n                 \ where the checker store ended at STAGE-UNIT
+0 CWORK-VARIABLE M-HEAD-RECOVERY bool          \ a split definition's head bound a recovery record
 -1 CWORK-VARIABLE M-CB-SLOT n                   \ -1 outside a callback accessor definition
 0 CWORK-VARIABLE M-CB-THUNK n
 0 CWORK-VARIABLE M-CB-ENTRY n
@@ -196,10 +196,11 @@ public
 
 public
 
-\ A TRUSTED: definition's row, which no scan certified, and whether the checker
-\ rejected it. Run once the scan has recorded the name's exact spelling from
-\ the tape: the pending dictionary record holds only a qualified name's tail.
-: DECLARE-ROW ( -- bool )
+\ A TRUSTED: definition's signature, which no scan certified, and whether the
+\ checker rejected it. Run once the scan has recorded the name's exact spelling
+\ from the tape: the pending dictionary record holds only a qualified name's
+\ tail.
+: DECLARE-SIG ( -- bool )
    TRUSTED? 0= if false exit then
    NAME$ TRUST-SIG$ ROW-DECLARED ;
 
@@ -218,7 +219,7 @@ EXPORT CHECK:MULTI-ERR?
 public
 
 \ A recovering reader takes E-COMP-RECOVERY for a rejected or uncheckable body
-\ without does>, a recovery-row binding, or a rejected TRUSTED: row.
+\ without does>, a recovery-record binding, or a rejected TRUSTED: signature.
 : VERDICT-CK ( -- )
    TRUSTED? 0= if M-VERDICT @ -1 <> if
       M-DOES @ 0= M-VERDICT @ 0 = M-VERDICT @ 1 = or and if
@@ -229,7 +230,7 @@ public
    RECOVERING? if
       RECOVERY-USED? M-HEAD-RECOVERY @ or
       if E-COMP-RECOVERY throw then
-      M-ROW-REJECTED @ if E-COMP-RECOVERY throw then
+      M-SIG-REJECTED @ if E-COMP-RECOVERY throw then
    then ;
 
 private
@@ -286,7 +287,7 @@ public
 \ certified scan nothing reaches it either: a package opened and closed by the source is
 \ E-COMP-NAME, an unsigned body answers its inferred effect, and one whose
 \ effect is unrecorded (W-EFFECT-NOT-RECORDED) answers the checker's
-\ unrecorded input and output cells; no row carries them for callers.
+\ unrecorded input and output cells; no checker record carries them for callers.
 : ARITY-CK ( -- )
    NAME$ NDICT:SPELL-ARITY drop NDICT:ARITY-NONE <> if exit then
    CHECK-UNRECORDED-DIN 0 <  CHECK-UNRECORDED-DOUT 0 <  or
@@ -317,8 +318,8 @@ public
 
 private
 
-\ Drops a rejected definition's rows from M-ROWS on, or its does> frame, so a
-\ redefinition is no duplicate.
+\ Drops a rejected definition's checker records from M-STORE-END on, or its
+\ does> frame, so a redefinition is no duplicate.
 : RETRACT ( -- )
    M-DOES @ 0<> if
       M-DOES-FRAME @ 0<> if
@@ -327,7 +328,7 @@ private
       then
       exit
    then
-   M-ROWS @ CHECKER-RETRACT-ROWS ;
+   M-STORE-END @ CHECKER-RETRACT-ROWS ;
 
 EXPORT POINTER-STORAGE:RESERVED-PTR-U8-CELL
 TKA-CELL RESERVED-PTR-U8-CELL READ-AT
@@ -358,7 +359,7 @@ public
 private
 
 \ A recovery-bound head's scan marks its record (checker.f RECOVERY-RECORD)
-\ unless deferred; a TRUSTED: head's newer TRUST-DECL row has none.
+\ unless deferred; a TRUSTED: head's newer TRUST-DECL record has none.
 : HEAD-MARKED? ( -- bool )
    M-HEAD-RECOVERY @ TRUSTED? 0= and ;
 
@@ -369,8 +370,8 @@ public
 : SETTLE-UNIT ( n -- )
    {: rc:n :}
    rc E-COMP-RECOVERY = if
-      \ A HEAD-MARKED? definer keeps its rows, as a withheld colon word does;
-      \ every other withheld definer is rolled back.
+      \ A HEAD-MARKED? definer keeps its checker records, as a withheld colon
+      \ word does; every other withheld definer is rolled back.
       M-DOES-FRAME @ 0<> if
          NULL-PTR 0 >str HEAD-MARKED? DOES-PUBLISHED
          HEAD-MARKED? if CHECKER-NATIVE-DOES-COMMIT then
@@ -385,8 +386,8 @@ public
    0 CHECKER-OWNER:BIND-REGIME!
    ss STR:DATA M-SRC ! ss STR:LEN M-SRC-U !
    0 M-VERDICT !
-   false M-ROW-REJECTED !
-   CHECKER-ROWS-END M-ROWS !
+   false M-SIG-REJECTED !
+   CHECKER-ROWS-END M-STORE-END !
    0 M-DOES-FRAME !
    DOES-BYTE@ M-DOES !
    DOES-SIG-FIELD @ M-DOES-SIG !

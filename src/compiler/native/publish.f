@@ -150,7 +150,7 @@ create TRAILER TRAILER-BYTES allot
 : PENDING-CK ( n -- ) {: idx:n :}
    idx PENDING-IDX <> if E-NPUB-PENDING throw then
    idx XREF-REC XREF-WORDLIST {: wid:n :}
-   wid 0 < if E-NPUB-PENDING throw then           \ a package or retired row
+   wid 0 < if E-NPUB-PENDING throw then           \ a package or retired record
    idx XREF-REC XREF-FLAGS {: f:n :}
    f DNAME-INT and 0<> if E-NPUB-PENDING throw then
    f DNAME-IMM and 0<> if E-NPUB-PENDING throw then ;
@@ -245,7 +245,7 @@ private
 : IMPORT-ALIGNED? ( n -- bool )
    HOST-X64? if drop true else 3 and 0= then ;
 
-\ Place a prepared body after the pending row's checks; `pad` is room the
+\ Place a prepared body after the pending record's checks; `pad` is room the
 \ caller writes past the body.
 : IMPORT-CODE ( str n -- n n ) {: code:str pad:n :}
    code STR:LEN {: size:n :}
@@ -262,7 +262,7 @@ private
 
 public
 
-\ A prepared definition reuses the interpreter's pending row, whose name and
+\ A prepared definition reuses the interpreter's pending record, whose name and
 \ wordlist the source definition wrote. All references are prepared before
 \ this call.
 : IMPORT-PENDING ( str bool -- n )
@@ -306,7 +306,7 @@ public
    wide IMPORT-MARKS
    idx ;
 
-\ A record for code already in place, a kernel primitive's: the pending row
+\ A record for code already in place, a kernel primitive's: the pending record
 \ takes its entry and recorded span, and nothing is placed.
 : IMPORT-ENTRY ( n n -- n )
    {: entry:n size:n :}

@@ -3041,7 +3041,7 @@ EXPORT CHECKER-TAPE:DISARM
    ARM
    [: CHECK-UNIT M-VERDICT ! ;] [: DISARM ;] finally
    M-VERDICT @ 0<> if SCAN-VERDICT @ M-VERDICT ! then
-   DECLARE-ROW M-ROW-REJECTED ! ;
+   DECLARE-SIG M-SIG-REJECTED ! ;
 
 \ ---- the walks ---------------------------------------------------------------
 \ THE WALKS. While a shadow is open (src/compiler/native/shadow.f), SHADOWED

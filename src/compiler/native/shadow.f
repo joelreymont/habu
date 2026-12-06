@@ -41,11 +41,11 @@ variable CODE-N
 variable N-EMS
 DYNAMIC-BUFFER EM-AT n               \ where an emission starts in CODE-BUF
 DYNAMIC-BUFFER EM-SIZE n             \ how many bytes it is
-DYNAMIC-BUFFER EM-FUN0 n             \ its first function row
+DYNAMIC-BUFFER EM-FUN0 n             \ index of its first function
 DYNAMIC-BUFFER EM-FUNS n             \ and how many it has
-DYNAMIC-BUFFER EM-CALL0 n            \ its first call row
+DYNAMIC-BUFFER EM-CALL0 n            \ index of its first call site
 DYNAMIC-BUFFER EM-CALLS n
-DYNAMIC-BUFFER EM-ADDR0 n            \ its first address row
+DYNAMIC-BUFFER EM-ADDR0 n            \ index of its first address site
 DYNAMIC-BUFFER EM-ADDRS n
 DYNAMIC-BUFFER EM-PATCH n            \ created-word does> jump, or -1
 DYNAMIC-BUFFER EM-PATCH-TGT n        \ later clause entry, or zero
@@ -150,14 +150,14 @@ private
 : OPEN-CK ( -- )
    OPEN? 0= if E-NSHADOW-STATE throw then ;
 
-: ROW-CK ( n n -- n ) {: i:n count:n :}
+: IDX-CK ( n n -- n ) {: i:n count:n :}
    i 0 <  i count >= or if E-NSHADOW-ROW throw then
    i ;
 
 \ ---- taking a sealed emission -------------------------------------------------
 \ A shadow routine is a sealed NEMIT emission: every call, branch and address
-\ leaving it is a row whose field the linker writes. NEMIT holds one emission and the engine's own
-\ opens it next, so TAKE copies the bytes and rows before the nested context
+\ leaving it is a site whose field the linker writes. NEMIT holds one emission and the engine's own
+\ opens it next, so TAKE copies the bytes and sites before the nested context
 \ leaves, and TAKE-HOST the host's after the engine's own walk seals them.
 \
 \ A target copy holds only bytes of the machine the shadow's binding names, a
@@ -174,7 +174,7 @@ private
 : TARGET-CK ( -- )
    SH-BIND @ ARCH-CK ;
 
-\ The copy words write emission e where COPY-ROW placed it.
+\ The copy words write emission e where PLACE-EM placed it.
 : COPY-BYTES ( n -- )
    {: e:n :}
    e EM-AT @ {: at:n :}
@@ -226,9 +226,9 @@ private
    n EM-ADDR0-RESERVE  n EM-ADDRS-RESERVE
    n EM-PATCH-RESERVE  n EM-PATCH-TGT-RESERVE  n EM-HOST-RESERVE ;
 
-\ Emission e's row: a target or native copy starts at the counts, a host copy
-\ past the pending target's bytes and rows.
-: COPY-ROW ( n -- )
+\ Where emission e starts in each buffer: a target or native copy at the counts,
+\ a host copy past the pending target's bytes, functions and sites.
+: PLACE-EM ( n -- )
    {: e:n :}
    e 1+ EM-RESERVE
    N-EMS @ {: t:n :}
@@ -271,14 +271,14 @@ private
 : COPY ( n -- )
    {: e:n :}
    NATIVE? NEMIT:PLACED? and if E-NSHADOW-STATE throw then
-   e COPY-ROW
+   e PLACE-EM
    e COPY-BYTES
    e COPY-FUNS
    e COPY-CALLS
    e COPY-ADDRS
    REC-RESERVE ;
 
-\ The first row of the tail whose records are at or above ndict@.
+\ The first index of the trailing records, those at or above ndict@.
 : GIVEN-BACK ( -- n )
    N-RECS @ begin
       dup 0 > if dup 1 - REC-IDX @ ndict@ >= else false then
@@ -298,7 +298,7 @@ private
    e N-EMS !  e PATCHES-BELOW
    SOURCE-N @ e > if 0 SOURCE-CAP ! then ;
 
-\ Drop the rows of the records a rollback gave back, those at or above ndict@,
+\ Forget the records a rollback gave back, those at or above ndict@,
 \ and their emissions on.
 : TRIM ( -- )
    GIVEN-BACK {: k:n :}
@@ -314,14 +314,14 @@ private
    TRIM
    N-EMS @ COPY ;
 
-: SUB-ROW ( n n n -- n ) {: k:n first:n count:n :}
-   k count ROW-CK first + ;
+: SUB-IDX ( n n n -- n ) {: k:n first:n count:n :}
+   k count IDX-CK first + ;
 
 \ Where function fun of emission e, a definer's clause, starts; the clause
 \ cannot be where the definer itself enters.
 : CLAUSE-AT ( n n -- n )
    {: e:n fun:n :}
-   fun  e EM-FUN0 @  e EM-FUNS @  SUB-ROW  FUN-OFF @ {: off:n :}
+   fun  e EM-FUN0 @  e EM-FUNS @  SUB-IDX  FUN-OFF @ {: off:n :}
    off 0 <= if E-NSHADOW-ROW throw then
    off ;
 
@@ -344,7 +344,7 @@ private
    0 CODE-N !  0 N-EMS !  0 N-FUNS !  0 N-CALLS !  0 N-ADDRS !  0 N-RECS !
    0 SOURCE-CAP !  0 SOURCE-N !  0 N-PATCHES ! ;
 
-: RELEASE-ROWS ( -- )
+: RELEASE-BUFS ( -- )
    CODE-BUF-RELEASE
    EM-AT-RELEASE  EM-SIZE-RELEASE
    EM-FUN0-RELEASE  EM-FUNS-RELEASE
@@ -357,17 +357,17 @@ private
    SOURCE-KEYS-RELEASE  SOURCE-USED-RELEASE  SOURCE-EM-RELEASE  SOURCE-FUN-RELEASE
    REC-IDX-RELEASE  REC-EM-RELEASE  REC-ENTRY-RELEASE  PATCHED-RELEASE ;
 
-: FUN-ROW ( n n -- n ) {: e:n k:n :}
+: FUN-IDX ( n n -- n ) {: e:n k:n :}
    e EM-FUN0 @ k + ;
 
-: CALL-ROW ( n n -- n ) {: e:n k:n :}
+: CALL-IDX ( n n -- n ) {: e:n k:n :}
    e EM-CALL0 @ k + ;
 
-: ADDR-ROW ( n n -- n ) {: e:n k:n :}
+: ADDR-IDX ( n n -- n ) {: e:n k:n :}
    e EM-ADDR0 @ k + ;
 
-\ Whether a clause has been patched into emission e's jump slot: the tail
-\ call CALL-SITES reports past its rows. An emission with no slot carries none.
+\ Whether a clause has been patched into emission e's jump slot: the tail call
+\ CALL-SITES reports past its call sites. An emission with no slot carries none.
 : SLOT-CALL? ( n -- bool ) {: e:n :}
    e EM-PATCH @ 0 >=  e EM-PATCH-TGT @ 0<>  and ;
 
@@ -378,7 +378,7 @@ private
 
 : SOURCE-FILE ( n n -- )
    {: e:n f:n :}
-   e f FUN-ROW FUN-SOURCE @ {: key:n :}
+   e f FUN-IDX FUN-SOURCE @ {: key:n :}
    \ A host copy's functions have no source address: it is the source.
    key 0= if exit then
    key SOURCE-SLOT {: s:n :}
@@ -397,8 +397,9 @@ private
    0 SOURCE-N ! ;
 
 
-\ Files new emissions, refiling all into a larger table past half full. Filed rows
-\ change only where CLEAR or TRIM empty the table, so the first filed one stays.
+\ Files new emissions, refiling all into a larger table past half full. Filed
+\ emissions change only where CLEAR or TRIM empty the table, so the first filed
+\ one stays.
 : SOURCE-INDEX ( -- )
    N-FUNS @ {: funs:n :}
    SOURCE-CAP @ 0=  funs 2 * SOURCE-CAP @ >  or if funs SOURCE-EMPTY then
@@ -432,14 +433,14 @@ public
    MAIN-CK
    construct state closed SH-STATE !
    CLEAR
-   RELEASE-ROWS ;
+   RELEASE-BUFS ;
 
 : BINDING ( -- CBIND:binding )
    OPEN-CK SH-BIND @ ;
 
 \ ---- what the driver and publication do --------------------------------------
 \ Copy the target's emission of the definition being compiled while it stands
-\ sealed in NEMIT, before its backend's RETIRE row clears it.
+\ sealed in NEMIT, before its backend clears it.
 : TAKE ( -- )
    TAKE-TARGET
    construct pending plain PENDING ! ;
@@ -510,12 +511,12 @@ public
 
 \ The host's does> primitive patches its created ARM body after CREATE has
 \ published, passing the clause's ARM entry, or zero for an empty replacement
-\ that restores the body `create` made; record it as the jump slot's
-\ relocation target of the record's emission and of its host emission. The x86
-\ body holds a five-byte slot and the capture resolves the tail call through
-\ the clause companion's row like any other tail site. An emission with no slot
-\ cannot carry the clause; its target is kept all the same. Each patched
-\ emission joins PATCHES.
+\ that restores the body `create` made; record it as the jump slot's relocation
+\ target of the record's emission and of its host emission. The x86 body holds a
+\ five-byte slot and the capture resolves the tail call through the clause
+\ companion's record like any other tail site. An emission with no slot cannot
+\ carry the clause; its target is kept all the same. Each patched emission joins
+\ PATCHES.
 : PATCH-DOES ( n n -- ) {: idx:n target:n :}
    OPEN? 0= if exit then
    N-RECS @ 0 ?do
@@ -581,11 +582,11 @@ EXPORT TRIM
    EM-FUNS @ ;
 
 : FUNCTION-OFFSET@ ( n n -- n )
-   FUN-ROW FUN-OFF @ ;
+   FUN-IDX FUN-OFF @ ;
 
 \ Its published host entry, or zero when publication filed none.
 : FUNCTION-SOURCE@ ( n n -- n )
-   FUN-ROW FUN-SOURCE @ ;
+   FUN-IDX FUN-SOURCE @ ;
 
 \ A quotation has no dictionary record. An exact published host function entry
 \ still identifies its sibling function in the shadow emission; no interior
@@ -608,17 +609,17 @@ EXPORT TRIM
 : CALL-SITE@ ( n n -- n )
    {: e:n k:n :}
    e k PATCH-CALL? if e EM-PATCH @ exit then
-   e k CALL-ROW CALL-OFF @ ;
+   e k CALL-IDX CALL-OFF @ ;
 
 : CALL-KIND@ ( n n -- n )
    {: e:n k:n :}
    e k PATCH-CALL? if NEMIT:TAIL exit then
-   e k CALL-ROW CALL-KIND @ ;
+   e k CALL-IDX CALL-KIND @ ;
 
 : CALL-TARGET@ ( n n -- n )
    {: e:n k:n :}
    e k PATCH-CALL? if e EM-PATCH-TGT @ exit then
-   e k CALL-ROW CALL-TGT @ ;
+   e k CALL-IDX CALL-TGT @ ;
 
 \ Emission e's does> jump slot, or -1, whether or not a clause has patched it.
 : PATCH-SITE@ ( n -- n )
@@ -628,13 +629,13 @@ EXPORT TRIM
    EM-ADDRS @ ;
 
 : ADDR-SITE@ ( n n -- n )
-   ADDR-ROW ADDR-OFF @ ;
+   ADDR-IDX ADDR-OFF @ ;
 
 : ADDR-SITE-KIND@ ( n n -- n )
-   ADDR-ROW ADDR-KIND @ ;
+   ADDR-IDX ADDR-KIND @ ;
 
 : ADDR-SITE-VALUE@ ( n n -- n )
-   ADDR-ROW ADDR-VALUE @ ;
+   ADDR-IDX ADDR-VALUE @ ;
 
 seal-package
 

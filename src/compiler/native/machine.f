@@ -23,11 +23,11 @@ ENUM offscale DERIVE eq
 ;ENUM
 
 \ ---- one machine -------------------------------------------------------------
-\ A nominal record over the ordinal of the row holding its facts: the words that
-\ read a description already bind a dozen typed locals, and a multi-cell value
-\ cannot be bound to one. Every reader bounds-checks the ordinal, so a forged
-\ record rejects. MACHINE answers the existing row for facts already declared,
-\ so two descriptions of one machine are the same value.
+\ A nominal record over the ordinal of the entry holding its facts: the words
+\ that read a description already bind a dozen typed locals, and a multi-cell
+\ value cannot be bound to one. Every reader bounds-checks the ordinal, so a
+\ forged record rejects. MACHINE answers the existing entry for facts already
+\ declared, so two descriptions of one machine are the same value.
 
 STRUCTURE mach DERIVE eq
    FIELD id n
@@ -36,12 +36,12 @@ STRUCTURE mach DERIVE eq
 private
 
 \ ---- the table the ordinals index --------------------------------------------
-\ One row per DISTINCT machine. The capacity is not a bound on architectures: a
-\ backend declares its machine once and a test declaring variants of one declares
-\ few. Reaching it means something is describing a machine per call, which is a
-\ defect in that caller, so it is rejected rather than grown around.
+\ One entry per DISTINCT machine. The capacity is not a bound on architectures:
+\ a backend declares its machine once and a test declaring variants of one
+\ declares few. Reaching it means something is describing a machine per call,
+\ which is a defect in that caller, so it is rejected rather than grown around.
 
-15 constant ROW-N
+15 constant FACT-N
 0 constant F-GPR-SIZE
 1 constant F-GPR-RES
 2 constant F-GPR-CLOB
@@ -60,7 +60,7 @@ private
 
 16 constant MACH-MAX
 
-create MACH-T MACH-MAX ROW-N * cells allot
+create MACH-T MACH-MAX FACT-N * cells allot
 variable MACH-N
 0 MACH-N !
 
@@ -76,21 +76,21 @@ variable MACH-N
       by-byte  OF SCALE-BYTE ENDOF
    ;MATCH ;
 
-\ ---- reading a row -----------------------------------------------------------
-: ROW@ ( n n -- n )
-   {: row:n fld:n :}
-   row ROW-N * fld + cells MACH-T + @ ;
+\ ---- reading an entry --------------------------------------------------------
+: FACT@ ( n n -- n )
+   {: ord:n fld:n :}
+   ord FACT-N * fld + cells MACH-T + @ ;
 
-: ROW! ( n n n -- )
-   {: row:n fld:n v:n :}
-   v  row ROW-N * fld + cells MACH-T + ! ;
+: FACT! ( n n n -- )
+   {: ord:n fld:n v:n :}
+   v  ord FACT-N * fld + cells MACH-T + ! ;
 
-: ROW-CK ( n -- n )
+: ORD-CK ( n -- n )
    dup 0 < over MACH-N @ >= or if E-NMACH throw then ;
 
 : F@ ( NMACH:mach n -- n )
    {: fld:n :}
-   NMACH-MACH:UNMAKE ROW-CK fld ROW@ ;
+   NMACH-MACH:UNMAKE ORD-CK fld FACT@ ;
 
 \ ---- per-field rules ---------------------------------------------------------
 
@@ -167,44 +167,44 @@ public
    bk 0 < if E-NMACH throw then
    wd w WIDTHS-CK
    \ Compare every fact before reserving storage: an existing description needs
-   \ no free row, even when the table is full.
+   \ no free entry, even when the table is full.
    MACH-N @ 0 ?do
-      i F-GPR-SIZE ROW@ gn =
-      i F-GPR-RES ROW@ gr NREGFILE:REGS-BITS = and
-      i F-GPR-CLOB ROW@ gc NREGFILE:REGS-BITS = and
-      i F-FPR-SIZE ROW@ fn = and
-      i F-FPR-RES ROW@ fr NREGFILE:REGS-BITS = and
-      i F-FPR-CLOB ROW@ fc NREGFILE:REGS-BITS = and
-      i F-SLOT-WIDTH ROW@ w = and
-      i F-LINK ROW@ lb = and
-      i F-SP ROW@ sp = and
-      i F-SP-ALIGN ROW@ al = and
-      i F-FRAME-MAX ROW@ fm = and
-      i F-OFF-MAX ROW@ om = and
-      i F-SCALE ROW@ os SCALE-CODE = and
-      i F-WIDTHS ROW@ wd = and
-      i F-SLOT-BACK ROW@ bk = and
+      i F-GPR-SIZE FACT@ gn =
+      i F-GPR-RES FACT@ gr NREGFILE:REGS-BITS = and
+      i F-GPR-CLOB FACT@ gc NREGFILE:REGS-BITS = and
+      i F-FPR-SIZE FACT@ fn = and
+      i F-FPR-RES FACT@ fr NREGFILE:REGS-BITS = and
+      i F-FPR-CLOB FACT@ fc NREGFILE:REGS-BITS = and
+      i F-SLOT-WIDTH FACT@ w = and
+      i F-LINK FACT@ lb = and
+      i F-SP FACT@ sp = and
+      i F-SP-ALIGN FACT@ al = and
+      i F-FRAME-MAX FACT@ fm = and
+      i F-OFF-MAX FACT@ om = and
+      i F-SCALE FACT@ os SCALE-CODE = and
+      i F-WIDTHS FACT@ wd = and
+      i F-SLOT-BACK FACT@ bk = and
       if i NMACH-MACH:MAKE unloop exit then
    loop
-   MACH-N @ {: row:n :}
-   row MACH-MAX >= if E-NMACH throw then
-   row F-GPR-SIZE gn ROW!
-   row F-GPR-RES gr NREGFILE:REGS-BITS ROW!
-   row F-GPR-CLOB gc NREGFILE:REGS-BITS ROW!
-   row F-FPR-SIZE fn ROW!
-   row F-FPR-RES fr NREGFILE:REGS-BITS ROW!
-   row F-FPR-CLOB fc NREGFILE:REGS-BITS ROW!
-   row F-SLOT-WIDTH w ROW!
-   row F-LINK lb ROW!
-   row F-SP sp ROW!
-   row F-SP-ALIGN al ROW!
-   row F-FRAME-MAX fm ROW!
-   row F-OFF-MAX om ROW!
-   row F-SCALE os SCALE-CODE ROW!
-   row F-WIDTHS wd ROW!
-   row F-SLOT-BACK bk ROW!
-   row 1+ MACH-N !
-   row NMACH-MACH:MAKE ;
+   MACH-N @ {: ord:n :}
+   ord MACH-MAX >= if E-NMACH throw then
+   ord F-GPR-SIZE gn FACT!
+   ord F-GPR-RES gr NREGFILE:REGS-BITS FACT!
+   ord F-GPR-CLOB gc NREGFILE:REGS-BITS FACT!
+   ord F-FPR-SIZE fn FACT!
+   ord F-FPR-RES fr NREGFILE:REGS-BITS FACT!
+   ord F-FPR-CLOB fc NREGFILE:REGS-BITS FACT!
+   ord F-SLOT-WIDTH w FACT!
+   ord F-LINK lb FACT!
+   ord F-SP sp FACT!
+   ord F-SP-ALIGN al FACT!
+   ord F-FRAME-MAX fm FACT!
+   ord F-OFF-MAX om FACT!
+   ord F-SCALE os SCALE-CODE FACT!
+   ord F-WIDTHS wd FACT!
+   ord F-SLOT-BACK bk FACT!
+   ord 1+ MACH-N !
+   ord NMACH-MACH:MAKE ;
 
 \ ---- the ordinal, for a caller that has to keep one in a cell -----------------
 \ A backend describes its machine once at load and reports it from a constant,
@@ -212,8 +212,8 @@ public
 \ a pass names. A constant holds a number, so the number is here - and BY-ID
 \ rejects one no machine was declared under, so what comes back is a description
 \ or nothing.
-: ID ( NMACH:mach -- n )              NMACH-MACH:UNMAKE ROW-CK ;
-: BY-ID ( n -- NMACH:mach )           ROW-CK NMACH-MACH:MAKE ;
+: ID ( NMACH:mach -- n )              NMACH-MACH:UNMAKE ORD-CK ;
+: BY-ID ( n -- NMACH:mach )           ORD-CK NMACH-MACH:MAKE ;
 
 \ ---- the register files, for the allocator that asks only about them ----------
 : REGFILE ( NMACH:mach -- NREGFILE:file )
@@ -304,15 +304,15 @@ public
 \ ---- identity ----------------------------------------------------------------
 \ A number that differs when any fact of the machine differs, for a consumer
 \ that has to record WHICH machine a value is about - a routine contract's
-\ digest preimage is the one that does. It folds the stored row and not the
-\ row's ordinal, because an ordinal is a fact about the order backends loaded in
+\ digest preimage is the one that does. It folds the stored facts and not their
+\ ordinal, because an ordinal is a fact about the order backends loaded in
 \ and this has to mean the same in every build of the compiler. It is a fold and
 \ not a hash: what it separates is the handful of machines a build declares, and
 \ the contract digest it feeds is what carries cryptographic identity.
 : MARK ( NMACH:mach -- n )
    {: m:NMACH:mach :}
    FNV:BASIS32
-   ROW-N 0 ?do
+   FACT-N 0 ?do
       m i F@ FNV:STEP32
    loop ;
 

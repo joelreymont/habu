@@ -66,9 +66,9 @@ public
    rec XREF-FOUND? 0= if flags SCOPE-FIND-AMBIGUOUS and 0<> exit then
    rec XREF-WORDLIST WL:GLOBAL?  used XREF-FOUND?  and ;
 
-\ Whether an operator row may stand for the spelling: the lookup binds the
-\ seeded primitive of that spelling, or nothing at all (a keyword such as `>r`
-\ has no record). A package word, an EXPORT alias and a redefinition after
+\ Whether the spelling's primitive operator may stand for it: the lookup binds
+\ the seeded primitive of that spelling, or nothing at all (a keyword such as
+\ `>r` has no record). A package word, an EXPORT alias and a redefinition after
 \ `undefine` each bind a record of their own, and the call path reaches it.
 : SPELL-PRIM? ( str -- bool )
    scope-find {: rec:^ used:^ used2:^ flags:n :}
@@ -317,8 +317,8 @@ public
 
 \ A deferred word's code record carries the trailer's exact location, retired
 \ or not: retirement leaves the cell and the code that dispatches through it.
-\ A data word cannot qualify by putting the magic in its body, and a row with
-\ no code bytes, a package row live or retired, has no trailer.
+\ A data word cannot qualify by putting the magic in its body, and a record
+\ with no code bytes, a package record live or retired, has no trailer.
 : TRAILER-CELL ( ^n -- n )
    {: rec:^ :}
    rec XREF-FOUND? 0= if 0 exit then
