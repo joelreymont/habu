@@ -349,8 +349,7 @@ private
    plan TREE node VARIABLE? 0= if true exit then
    plan node OUTER-ALWAYS NULL-PTR <> ;
 
-\ Whether the item is a source union, or a UNION of groups that may join by
-\ arms.
+\ Whether the item is a source union, or a group union that may join by arms.
 : LATE-UNION? ( ^item -- bool )
    {: it:^ :}
    it ITEM-KIND @ KIND-UNION KIND-EQ it ITEM-PROBES @ NULL-PTR <> or ;

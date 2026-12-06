@@ -601,9 +601,8 @@ private
    plan it bs r DISTRIBUTE
    work mark ARENA:CUT rg END-REGION ;
 
-\ Joins the union item into r, by arms where DISTRIBUTED? holds, else as
-\ one derived table; a UNION of groups whose branches no later step reads
-\ first writes the tables they read whole, which its table's text names.
+\ Joins the union item into r, by arms where DISTRIBUTED? holds, else as one
+\ table, which names the tables a group union's branches read whole.
 : UNION-STEP ( ^plan ^item ^relation -- )
    {: plan it:^ r:^ :}
    plan it r DISTRIBUTED? if plan it r ARMS-STEP exit then
@@ -648,8 +647,8 @@ ENUM fold-on unlinked end ;ENUM
       then
    loop {: last:^ :} plan r last KEEP-COLUMNS ;
 
-\ Folds each union, and each UNION of groups that may join by arms, among
-\ items from..to that READY? takes on the input, then WALKS on it.
+\ Folds each union among items from..to that READY? takes on the input, then
+\ WALKS on it.
 : LATE ( ^plan ^VEC:vector<item> n n fold-on ^relation -- )
    {: plan items:^ from:n to:n input:fold-on r:^ :}
    to from ?do

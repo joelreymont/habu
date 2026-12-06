@@ -159,6 +159,13 @@ STRUCTURE texts DERIVE addr
    s\" select jsonb_set(s,'{sources,3,graph}','{\"type\":\"uri\",\"value\":\"urn:test:values\"}')::text from sparql_test.store($1::bigint) s"
    s" 1048576" a KEYED-STORE ;
 
+\ The store's description with its value source in the mark source's graph
+\ urn:test:7.
+: SHARED-GRAPH-STORE ( ^ARENA:arena -- ^texts )
+   {: a:^ :}
+   s\" select jsonb_set(s,'{sources,3,graph}','{\"type\":\"uri\",\"value\":\"urn:test:7\"}')::text from sparql_test.store($1::bigint) s"
+   s" 1048576" a KEYED-STORE ;
+
 \ The store's description whose fact source gives `rows` with `scope`, F
 \ holding also a row outside it: subject 99, predicate 72 keyed 720.
 : SCOPE-STORE ( ^ARENA:arena -- ^texts )
@@ -1841,6 +1848,13 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" {'head':{'vars':['l']},'results':{'bindings':[]}}"
    ON-NODES ;
 
+: ON-SHARED-IN ( str str ^ARENA:arena -- )
+   {: q:str w:str a:^ :}
+   q a SHARED-GRAPH-STORE a ANSWER-ON nip $ w a UNQUOTE $ a false SAME? TTRUE ;
+
+\ On SHARED-GRAPH-STORE the query answers the expected document.
+: ON-SHARED ( str str -- ) [: ON-SHARED-IN ;] ARENA:WITH ;
+
 : GRAPHS ( -- )
    s" SELECT * WHERE { GRAPH <urn:test:notes> { t:1 rdfs:comment ?c } }"
    s" {'head':{'vars':['c']},'results':{'bindings':[{'c':{'type':'literal','value':'oiled'}}]}}"
@@ -1853,7 +1867,21 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    EXPECT
    s" SELECT ?g WHERE { GRAPH ?g { ?s rdfs:label ?l } }"
    s" {'head':{'vars':['g']},'results':{'bindings':[]}}"
-   EXPECT ;
+   EXPECT
+   \ An outer triple binds the subject each graph reads.
+   s" SELECT ?g ?s ?p ?o WHERE { ?s a t:10 . GRAPH ?g { ?s ?p ?o } }"
+   s" {'head':{'vars':['g','s','p','o']},'results':{'bindings':[{'g':{'type':'uri','value':'urn:test:notes'},'s':{'type':'uri','value':'urn:test:1'},'p':{'type':'uri','value':'http://www.w3.org/2000/01/rdf-schema#comment'},'o':{'type':'literal','value':'oiled'}},{'g':{'type':'uri','value':'urn:test:7'},'s':{'type':'uri','value':'urn:test:1'},'p':{'type':'uri','value':'urn:test:23'},'o':{'type':'uri','value':'urn:test:7'}},{'g':{'type':'uri','value':'urn:test:7'},'s':{'type':'uri','value':'urn:test:2'},'p':{'type':'uri','value':'urn:test:23'},'o':{'type':'uri','value':'urn:test:8'}}]}}"
+   EXPECT
+   s" SELECT ?g ?s ?o WHERE { ?s a t:10 ; rdfs:label ?l GRAPH ?g { ?s ?p ?o FILTER(!BOUND(?l)) } }"
+   s" {'head':{'vars':['g','s','o']},'results':{'bindings':[{'g':{'type':'uri','value':'urn:test:notes'},'s':{'type':'uri','value':'urn:test:1'},'o':{'type':'literal','value':'oiled'}},{'g':{'type':'uri','value':'urn:test:7'},'s':{'type':'uri','value':'urn:test:1'},'o':{'type':'uri','value':'urn:test:7'}},{'g':{'type':'uri','value':'urn:test:7'},'s':{'type':'uri','value':'urn:test:2'},'o':{'type':'uri','value':'urn:test:8'}}]}}"
+   EXPECT
+   s" SELECT ?g ?s WHERE { ?s a t:10 . GRAPH ?g { ?s t:23 ?g } }"
+   s" {'head':{'vars':['g','s']},'results':{'bindings':[{'g':{'type':'uri','value':'urn:test:7'},'s':{'type':'uri','value':'urn:test:1'}}]}}"
+   EXPECT
+   \ A graph of two sources answers every row of each.
+   s" SELECT ?g ?s ?p ?o WHERE { ?s a t:10 . GRAPH ?g { ?s ?p ?o } }"
+   s" {'head':{'vars':['g','s','p','o']},'results':{'bindings':[{'g':{'type':'uri','value':'urn:test:notes'},'s':{'type':'uri','value':'urn:test:1'},'p':{'type':'uri','value':'http://www.w3.org/2000/01/rdf-schema#comment'},'o':{'type':'literal','value':'oiled'}},{'g':{'type':'uri','value':'urn:test:7'},'s':{'type':'uri','value':'urn:test:1'},'p':{'type':'uri','value':'urn:test:23'},'o':{'type':'uri','value':'urn:test:7'}},{'g':{'type':'uri','value':'urn:test:7'},'s':{'type':'uri','value':'urn:test:2'},'p':{'type':'uri','value':'urn:test:23'},'o':{'type':'uri','value':'urn:test:8'}},{'g':{'type':'uri','value':'urn:test:7'},'s':{'type':'uri','value':'urn:test:1'},'p':{'type':'uri','value':'urn:test:30'},'o':{'type':'literal','value':'1200','datatype':'http://www.w3.org/2001/XMLSchema#integer'}},{'g':{'type':'uri','value':'urn:test:7'},'s':{'type':'uri','value':'urn:test:2'},'p':{'type':'uri','value':'urn:test:30'},'o':{'type':'literal','value':'950.5','datatype':'http://www.w3.org/2001/XMLSchema#decimal'}},{'g':{'type':'uri','value':'urn:test:7'},'s':{'type':'uri','value':'urn:test:1'},'p':{'type':'uri','value':'urn:test:31'},'o':{'type':'literal','value':'2','datatype':'http://www.w3.org/2001/XMLSchema#integer'}}]}}"
+   ON-SHARED ;
 
 \ GRAPH ?g { P } is P in each named graph, ?g bound after P to that graph.
 : NAMED-GRAPHS ( -- )

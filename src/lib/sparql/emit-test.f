@@ -2830,6 +2830,51 @@ HEAVY-SLICE-READ
    leaf s" FROM k.n AS u" STR:COUNT-SUB 1 T=
    leaf s" k.name($1)" STR:COUNT-SUB 0 T= ;
 
+\ LATE-STORE with urn:d's source of k.d1 in graph urn:g1, of k.d2 in urn:g2.
+: GRAPH-LATE-STORE ( ^ALLOC:allocator -- str )
+   {: al:^ :}
+   al 0 [type] u8 VEC:NEW {: half:^ :}
+   al 0 [type] u8 VEC:NEW {: out:^ :}
+   LATE-STORE s\" \"k.d1\", \"graph\": null"
+   s\" \"k.d1\", \"graph\": {\"type\": \"uri\", \"value\": \"urn:g1\"}"
+   half PAIR-REPLACE
+   half VEC:BYTES s\" \"k.d2\", \"graph\": null"
+   s\" \"k.d2\", \"graph\": {\"type\": \"uri\", \"value\": \"urn:g2\"}"
+   out PAIR-REPLACE out VEC:BYTES ;
+
+\ LATE-STORE with urn:d's sources of k.d1 and k.d2 both in graph urn:g1.
+: SHARED-GRAPH-STORE ( ^ALLOC:allocator -- str )
+   {: al:^ :}
+   al 0 [type] u8 VEC:NEW {: out:^ :}
+   LATE-STORE s\" \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:d\""
+   s\" \"graph\": {\"type\": \"uri\", \"value\": \"urn:g1\"}, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:d\""
+   out PAIR-REPLACE out VEC:BYTES ;
+
+\ A GRAPH joins by arms, one per graph and source, as a union of groups does.
+: TEST-GRAPH-ARMS ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   al GRAPH-LATE-STORE {: src:str :}
+   s" a GRAPH over the bindings so far is joined by arms" T-LABEL
+   s" SELECT ?g ?q ?o WHERE { ?p <urn:t> <urn:k> . GRAPH ?g { ?p ?q ?o } }"
+   src al PAIR-SQL {: arms:str :}
+   arms s" AS NOT MATERIALIZED" STR:COUNT-SUB 1 T=
+   arms s" CROSS JOIN k.d1 AS t" STR:COUNT-SUB 1 T=
+   arms s" CROSS JOIN k.d2 AS t" STR:COUNT-SUB 1 T=
+   s" a FILTER of a variable its group leaves unbound keeps one table" T-LABEL
+   s" SELECT ?g ?q ?o WHERE { ?p <urn:t> <urn:k> ; <urn:a> ?k GRAPH ?g { ?p ?q ?o FILTER(!BOUND(?k)) } }"
+   src al PAIR-SQL s" MATERIALIZED" STR:COUNT-SUB 0 T=
+   s" a GRAPH whose group binds its graph meets it in each arm" T-LABEL
+   s" SELECT ?g ?q WHERE { ?p <urn:t> <urn:k> . GRAPH ?g { ?p ?q ?g } }"
+   src al PAIR-SQL {: met:str :}
+   met s" AS NOT MATERIALIZED" STR:COUNT-SUB 1 T=
+   met s\" .d = k.name(E'{\"type\":\"uri\",\"value\":\"urn:g" STR:COUNT-SUB 2 T=
+   s" a graph whose group reads two sources joins an arm per source" T-LABEL
+   s" SELECT ?g ?q ?o WHERE { ?p <urn:t> <urn:k> . GRAPH ?g { ?p ?q ?o } }"
+   al SHARED-GRAPH-STORE al PAIR-SQL {: two:str :}
+   two s" CROSS JOIN (SELECT" STR:COUNT-SUB 0 T=
+   two s" CROSS JOIN k.d1 AS u" STR:COUNT-SUB 1 T=
+   two s" CROSS JOIN k.d2 AS u" STR:COUNT-SUB 1 T= ;
+
 \ A source whose p slot is keyed on column pid, its value column label of
 \ t.pl's row whose id is pid.
 : LOOKUP-STORE ( -- str )
@@ -4588,7 +4633,7 @@ HEAVY-SLICE-READ
    [: TEST-CARRIER-READ ;] ARENA:WITH
    [: TEST-ORDERED-BOUND ;] ARENA:WITH
    [: TEST-AFTER-SLICE ;] ARENA:WITH [: TEST-SLICED-SUBQUERY ;] ARENA:WITH
-   [: TEST-UNION-ARMS ;] ARENA:WITH
+   [: TEST-UNION-ARMS ;] ARENA:WITH [: TEST-GRAPH-ARMS ;] ARENA:WITH
    [: TEST-LOOKUP-OPTIONAL ;] ARENA:WITH [: TEST-LOOKUP-JOIN ;] ARENA:WITH
    [: TEST-ROW-OPTIONAL ;] ARENA:WITH
    [: TEST-ROW-PATTERN ;] ARENA:WITH

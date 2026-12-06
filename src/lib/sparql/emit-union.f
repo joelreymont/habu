@@ -25,9 +25,9 @@
 \ or a union whose runs fuse, built a branch at a time in two passes. Its
 \ first pass folds its columns. A step after its fold may read its branches
 \ only where it is its group's one joined item: the group is an OPTIONAL's, or
-\ has no FILTER and is a walk's steps, a group of a UNION that may join by
-\ arms, or, where the query groups and may group per branch, its WHERE or a
-\ union, GRAPH or path member in the WHERE or in nested groups the WHERE
+\ has no FILTER and is a walk's steps, a group of a UNION or GRAPH that may
+\ join by arms, or, where the query groups and may group per branch, its WHERE
+\ or a union, GRAPH or path member in the WHERE or in nested groups the WHERE
 \ joins. There the fold joins the union's table empty, and each step that
 \ reads the relation whole, not branch by branch, writes it first; one that
 \ reads only the branches leaves it empty and unread. Elsewhere its fold
@@ -219,16 +219,19 @@ private
    repeat drop
    work mark ARENA:CUT ;
 
-\ Sets the top level's cell to list, and its arms to EXACT-ARMS? of the
-\ list's node where that is a UNION, so a chain is walked once.
+\ Sets the top level's cell to list and its arms, which the list's UNION or
+\ GRAPH item and PART-READ? both read, so a UNION chain is walked once.
 : TOP-CELL! ( n ^plan -- )
    {: list:n plan :}
    plan TREE {: state :}
    state list NODE-A@ {: node:n :}
    plan TOP-LEVEL {: l:^ :}
    list l LEVEL-CELL !
-   state node NODE-K N-UNION = if plan node EXACT-ARMS? else false then
-   l LEVEL-ARMS ! ;
+   state node NODE-K case
+      N-UNION of plan node EXACT-ARMS? endof
+      N-GRAPH of plan state node NODE-B@ EXACT-ARM? endof
+      false swap
+   endcase l LEVEL-ARMS ! ;
 
 \ How many branches b has, 0 for NULL-PTR: its source union item's sources
 \ where it has one, else its kept branches.

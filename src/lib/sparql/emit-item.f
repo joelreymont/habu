@@ -467,18 +467,18 @@ STRUCTURE leaf DERIVE addr
       else plan it r +PROBES then
    loop ;
 
-\ The branches, none statically empty, as one UNION ALL derived table
-\ and as the item's branches.
-: UNION-CHILD ( ^plan ^VEC:vector<item> ^VEC:vector<relation> -- )
-   {: plan items:^ branches:^ :}
+\ The branches, none statically empty, as one UNION ALL derived table and
+\ as the item's branches; with exact, its leaves' probes: it may join by arms.
+: UNION-CHILD ( ^plan ^VEC:vector<item> ^VEC:vector<relation> bool -- )
+   {: plan items:^ branches:^ exact:bool :}
    branches VEC:COUNT 0= if
       plan items plan NEW-SQL plan 0 NEW-BINDINGS true CHILD-ITEM exit
    then plan items plan branches false UNION-TABLE false CHILD-ITEM
    plan AL branches NULL-PTR NEW-BRANCHES
-   items dup VEC:COUNT 1- VEC:AT ITEM-BRANCHES ! ;
+   items dup VEC:COUNT 1- VEC:AT {: it:^ :} it ITEM-BRANCHES !
+   exact if plan it LEAF-PROBES then ;
 
-\ A chain of UNIONs: one UNION ALL derived table of its groups, with its
-\ leaves' probes where exact says it may join by arms.
+\ A chain of UNIONs: one UNION ALL derived table of its groups.
 : UNION-ITEM ( ^plan ^VEC:vector<item> n bool -- )
    {: plan items:^ node:n exact:bool :}
    plan TREE {: state :}
@@ -492,10 +492,7 @@ STRUCTURE leaf DERIVE addr
       plan branches state at LINK-NODE @ NODE-B@ items +GROUP
       at LINK-NEXT @
    repeat drop
-   plan items branches UNION-CHILD
-   branches VEC:COUNT 0= if exit then
-   exact 0= if exit then
-   plan items dup VEC:COUNT 1- VEC:AT LEAF-PROBES ;
+   plan items branches exact UNION-CHILD ;
 
 \ Whether a row of the one-variable VALUES holds the term.
 : HOLDS-TERM? ( ^plan n str -- bool )
@@ -542,18 +539,17 @@ STRUCTURE leaf DERIVE addr
       plan r RELATION-BINDINGS @ own r RELATION-WHERE @ false MEET-ALL
    then plan branches r +RELATION ;
 
-\ GRAPH g { P } (SPARQL 1.1 section 18.5): P with each named graph g can be
-\ active, a variable g bound to it; a branch keeps its columns' forms.
-\ picks, unless 0, is the VALUES whose graphs alone g can be.
-: GRAPH-ITEM ( ^plan ^VEC:vector<item> n n -- )
-   {: plan items:^ node:n picks:n :}
+\ GRAPH g { P } (SPARQL 1.1 section 18.5), each branch keeping its columns'
+\ forms; picks, unless 0, is the VALUES whose graphs alone g can be.
+: GRAPH-ITEM ( ^plan ^VEC:vector<item> n n bool -- )
+   {: plan items:^ node:n picks:n exact:bool :}
    plan TREE node NODE-A@ {: g:n :}
    plan AL 0 [type] relation VEC:NEW {: branches:^ :}
    plan PLAN-STORE @ STORE-GRAPHS @ {: firsts:^ :}
    firsts VEC:COUNT 0 ?do
       firsts i VEC:AT @ {: k:n :}
       plan g picks k READS? if plan branches node k items +GRAPH then
-   loop plan items branches UNION-CHILD ;
+   loop plan items branches exact UNION-CHILD ;
 
 \ An OPTIONAL's group as a derived table.
 : SIDE-ITEM ( ^plan ^VEC:vector<item> ^relation -- ^item )
@@ -1247,7 +1243,8 @@ STRUCTURE leaf DERIVE addr
          N-GRAPH of
             plan node JOINED-GRAPH {: k:n :}
             k 0< if
-               plan items node plan top group node GRAPH-PICKS GRAPH-ITEM
+               plan items node plan top group node GRAPH-PICKS
+               plan TOP-LEVEL LEVEL-ARMS @ GRAPH-ITEM
             else
                plan k SOURCE@ SOURCE-ORIGIN @ ORIGIN-GRAPH @
                plan PLAN-GRAPH !
