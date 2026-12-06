@@ -49,8 +49,7 @@ PATH-CAP BUFFER: MAP  variable MAP-U
 DOS-SZ BUFFER: DOS
 HEAD-SZ BUFFER: HEAD
 SHA256-FILE-CTX-BYTES BUFFER: HASH
-$40000 constant IMAGE-CAP
-IMAGE-CAP BUFFER: IMAGE
+HEADERS-PAGE BUFFER: IMAGE
 \ The program's and its map's digests.
 64 BUFFER: COLD
 64 BUFFER: WARM
@@ -164,6 +163,12 @@ IMAGE-CAP BUFFER: IMAGE
    s" a cut program's size report exits DATAERR" T-LABEL
    rc EXIT-STATUS:DATAERR T= ;
 
+\ The bytes of the file at the path, in storage its size makes.
+: FILE-BYTES ( str -- str )
+   {: p:str :}
+   p FS:FILE-SIZE MEM-ALLOC-BYTES {: b:^ bu:n :}
+   b  p b bu FS:READ-ALL >str ;
+
 : VERSIONED-SRC ( -- str )
    s\" require src/lib/ffi-abi.f\nVERSIONED-LIBRARY curl 4\nFUNCTION: CURL-VERSION curl_version ( -- ^u8 ) ;FUNCTION\n: MAIN ( -- ) CURL-VERSION dup ZLEN >str type ;" ;
 
@@ -171,8 +176,7 @@ IMAGE-CAP BUFFER: IMAGE
    VERSIONED-SRC s" versioned.f" s" versioned.exe" CASE!
    BUILD BUILT
    s" VERSIONED-LIBRARY curl 4 names libcurl-4.dll" T-LABEL
-   EXE$ IMAGE IMAGE-CAP FS:READ-ALL {: got :}
-   IMAGE got >str s" libcurl-4.dll" STR:CONTAINS? TTRUE ;
+   EXE$ FILE-BYTES s" libcurl-4.dll" STR:CONTAINS? TTRUE ;
 
 : REJECTED ( CMD:command str -- CMD:command )
    {: want:str :}
@@ -222,12 +226,6 @@ IMAGE-CAP BUFFER: IMAGE
 : ENGINE ( CMD:command -- CMD:command )
    s" hb.exe" EXE!
    HB-BUILD s" --engine" CMD:ARG+ OUTCOME BUILT ;
-
-\ The bytes of the file at the path, in storage its size makes.
-: FILE-BYTES ( str -- str )
-   {: p:str :}
-   p FS:FILE-SIZE MEM-ALLOC-BYTES {: b:^ bu:n :}
-   b  p b bu FS:READ-ALL >str ;
 
 \ The start of the field after the one at start; fields stand between
 \ single spaces.
