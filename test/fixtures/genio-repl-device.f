@@ -47,7 +47,7 @@ public
    XS-LEN 0 ?do CH-X XS i + c! loop
    [: NO-EMIT ;] [: NO-KEY ;] [: NO-READY? ;] [: NO-READ ;]
    [: NO-WRITE ;] [: LINE-ACCEPT ;] [: NOTHING ;] [: NOTHING ;]
-   0 GENIO:DEVICE GENIO:INPUT! ;
+   [: NOTHING ;] 0 GENIO:DEVICE GENIO:INPUT! ;
 
 ;package
 

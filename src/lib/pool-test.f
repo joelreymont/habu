@@ -1,14 +1,16 @@
-\ pool-test.f - POOL: a retired handle finds nothing and its entry's next
-\ fill answers another handle; RETIRE of a stale handle answers 0; USE on a
-\ miss gives its count back, so RETIRE does not wait for it; FIND answers
+\ pool-test.f - POOL: RETIRE runs its hit and then last, and gives the entry
+\ back; a retired handle finds nothing and its entry's next fill answers
+\ another handle; USE and RETIRE of a stale handle run miss; FIND answers
 \ none for 0, a number never claimed and a generation made even; entries
 \ past the first chunk keep their own marks; NUMBER-OF answers an entry's
 \ number from its address, in the first chunk and later ones, and 0 for an
 \ address one cell into an entry or of another pool's entry; BOUNDS spans
 \ every number claimed, released ones included, and no more; tasks claiming
-\ and releasing at once never hold one entry twice; RETIRE returns only
-\ after a USE it raced ends, and a throw inside USE ends the use and reaches
-\ USE's caller.
+\ and releasing at once never hold one entry twice; RETIRE returns while a
+\ USE is inside, and the last use to end runs last once, after which the
+\ entry is claimable; a throw inside USE wins over the throw of a last run
+\ after it and reaches USE's caller; a throw out of last reaches its caller
+\ and the entry is given back.
 \ Run: bin/hb --load src/lib/pool-test.f </dev/null
 require src/lib/test/assert.f
 require src/lib/task.f
@@ -21,6 +23,7 @@ package POOL-TEST
 private
 
 -9963 constant E-HOLDER   \ this file's own fixture rejection, outside every lib block
+-9964 constant E-LAST     \ this file's own fixture rejection, outside every lib block
 1 32 lshift constant GEN-ONE
 
 STRUCTURE item DERIVE addr
@@ -46,6 +49,19 @@ TYPED-VARIABLE USED POOL:pool<item> SCRATCH-ONLY
       some OF ITEM-MARK @ ENDOF
    ;MATCH ;
 
+\ last of every USE and RETIRE here: counts its runs, keeps the mark.
+variable LASTS
+variable LAST-MARK
+
+: COUNT-LAST ( ^item -- )
+   ITEM-MARK @ LAST-MARK !  1 LASTS atomic-add drop ;
+
+: LAST-THROW ( ^item -- )
+   COUNT-LAST  E-LAST throw ;
+
+: RETIRE ( ^POOL:pool<item> n -- n )
+   [: drop 1 ;] [: 0 ;] [: COUNT-LAST ;] POOL:RETIRE ;
+
 : JOIN-OK ( ^n -- )
    TASK:JOIN MATCH result
       ok OF 0 T= ENDOF
@@ -53,27 +69,35 @@ TYPED-VARIABLE USED POOL:pool<item> SCRATCH-ONLY
    ;MATCH ;
 
 \ ---- one task -------------------------------------------------------------
+: STALE-USE ( n -- n )
+   ONE swap [: drop 1 ;] [: 0 ;] [: COUNT-LAST ;] POOL:USE ;
+
 : T-CYCLE ( -- )
    s" a retired handle finds nothing; the entry's next fill has another handle"
    T-LABEL
+   0 LASTS !  0 LAST-MARK !
    ONE CLAIM {: n:n :}
    7 ONE n POOL:AT ITEM-MARK !
    ONE n POOL:OPEN {: h:n :}
    ONE h MARK-OF 7 T=
-   ONE h POOL:RETIRE n T=
+   ONE h RETIRE 1 T=
+   LASTS @ 1 T=
+   LAST-MARK @ 7 T=
    ONE h FOUND? TFALSE
-   ONE n POOL:RELEASE
    ONE CLAIM {: m:n :}
    m n T=
    8 ONE m POOL:AT ITEM-MARK !
    ONE m POOL:OPEN {: h2:n :}
    h2 h T<>
    ONE h FOUND? TFALSE
-   ONE h POOL:RETIRE 0 T=
-   ONE h [: drop 1 ;] [: 0 ;] POOL:USE 0 T=
-   ONE h2 [: ITEM-MARK @ ;] [: -1 ;] POOL:USE 8 T=
-   ONE h2 POOL:RETIRE m T=
-   ONE m POOL:RELEASE ;
+   ONE h RETIRE 0 T=
+   h STALE-USE 0 T=
+   LASTS @ 1 T=
+   ONE h2 [: ITEM-MARK @ ;] [: -1 ;] [: COUNT-LAST ;] POOL:USE 8 T=
+   LASTS @ 1 T=
+   ONE h2 RETIRE 1 T=
+   LASTS @ 2 T=
+   LAST-MARK @ 8 T= ;
 
 \ A number past every chunk linked faults unless FIND bounds it first.
 : T-FIND-NONE ( -- )
@@ -81,11 +105,10 @@ TYPED-VARIABLE USED POOL:pool<item> SCRATCH-ONLY
    T-LABEL
    ONE CLAIM {: n:n :}
    ONE n POOL:OPEN {: h:n :}
-   ONE h POOL:RETIRE n T=
+   ONE h RETIRE 1 T=
    ONE 0 FOUND? TFALSE
    ONE  n 100000 + GEN-ONE or  FOUND? TFALSE
-   ONE  h GEN-ONE +  FOUND? TFALSE
-   ONE n POOL:RELEASE ;
+   ONE  h GEN-ONE +  FOUND? TFALSE ;
 
 \ 10000 entries fill eight chunks; an entry placed outside its chunk or
 \ over another entry faults or loses its mark.
@@ -186,32 +209,33 @@ TASK:MIN-STACK TASK:TASK CLAIMER-D
    CLASHES @ 0 T= ;
 
 \ ---- a use that races RETIRE --------------------------------------------
-\ The holder's use ends only after it saw RETIRE close the entry, so a RETIRE
-\ that did not wait for it returns before ENDED is set.
+\ A holder's use ends only once LET-GO is set after RETIRE returned, so a
+\ RETIRE that waited for it never returns and the holder's use ends last.
 variable HANDLE
 variable ENTERED
+variable LET-GO
 variable ENDED
 TASK:MIN-STACK TASK:TASK HOLDER
 TASK:MIN-STACK TASK:TASK THROWER
 
-: AWAIT-CLOSE ( -- )
-   [: USED HANDLE @ FOUND? 0= ;] TEST-WAIT:POLL ;
+: AWAIT-LET-GO ( -- )
+   [: LET-GO atomic@ 0<> ;] TEST-WAIT:POLL ;
 
 : HOLD ( ^item -- )
    drop  1 ENTERED atomic!
-   AWAIT-CLOSE
+   AWAIT-LET-GO
    1 ENDED atomic! ;
 
 : HOLDER-BODY ( -- )
-   USED HANDLE @ [: HOLD ;] [: ;] POOL:USE
+   USED HANDLE @ [: HOLD ;] [: ;] [: COUNT-LAST ;] POOL:USE
    0 TASK:RETURN ;
 
 : HOLD-THROW ( ^item -- )
    drop  1 ENTERED atomic!
-   AWAIT-CLOSE  E-HOLDER throw ;
+   AWAIT-LET-GO  E-HOLDER throw ;
 
 : THROWER-USE ( -- )
-   USED HANDLE @ [: HOLD-THROW ;] [: ;] POOL:USE ;
+   USED HANDLE @ [: HOLD-THROW ;] [: ;] [: LAST-THROW ;] POOL:USE ;
 
 : THROWER-BODY ( -- )
    [: THROWER-USE ;] catch TASK:RETURN ;
@@ -220,29 +244,51 @@ TASK:MIN-STACK TASK:TASK THROWER
 : OPEN-USED ( -- n )
    USED CLAIM {: n:n :}
    USED n POOL:OPEN HANDLE !
-   0 ENTERED !  0 ENDED !
+   0 ENTERED !  0 LET-GO !  0 ENDED !  0 LASTS !
    n ;
 
 : T-USE-WAIT ( -- )
-   s" RETIRE returns only after the USE it raced ends" T-LABEL
+   s" RETIRE returns while a USE is inside; the last use to end runs last"
+   T-LABEL
    OPEN-USED {: n:n :}
    ['] HOLDER-BODY HOLDER TASK:ACTIVATE
    ENTERED 1 HOLDER TEST-WAIT:FOR-CELL
-   USED HANDLE @ POOL:RETIRE n T=
-   ENDED atomic@ 1 T=
+   USED HANDLE @ RETIRE 1 T=
+   ENDED atomic@ 0 T=
+   LASTS atomic@ 0 T=
+   USED CLAIM {: other:n :}
+   other n T<>
+   1 LET-GO atomic!
    HOLDER JOIN-OK
-   USED n POOL:RELEASE ;
+   LASTS @ 1 T=
+   USED CLAIM n T=
+   USED n POOL:RELEASE
+   USED other POOL:RELEASE ;
 
 : T-USE-THROW ( -- )
-   s" a throw inside USE ends the use and reaches USE's caller" T-LABEL
+   s" a throw inside USE wins over last's and reaches USE's caller" T-LABEL
    OPEN-USED {: n:n :}
    ['] THROWER-BODY THROWER TASK:ACTIVATE
    ENTERED 1 THROWER TEST-WAIT:FOR-CELL
-   USED HANDLE @ POOL:RETIRE n T=
+   USED HANDLE @ RETIRE 1 T=
+   LASTS atomic@ 0 T=
+   1 LET-GO atomic!
    THROWER TASK:JOIN MATCH result
       ok OF ENDOF
       err OF drop 0 ENDOF
    ;MATCH E-HOLDER T=
+   LASTS @ 1 T=
+   USED CLAIM n T=
+   USED n POOL:RELEASE ;
+
+: T-LAST-THROW ( -- )
+   s" a throw out of last reaches its caller and the entry is given back"
+   T-LABEL
+   OPEN-USED {: n:n :}
+   [: USED HANDLE @ [: drop 1 ;] [: 0 ;] [: LAST-THROW ;] POOL:RETIRE drop ;]
+   catch E-LAST T=
+   LASTS @ 1 T=
+   USED CLAIM n T=
    USED n POOL:RELEASE ;
 
 public
@@ -257,6 +303,7 @@ public
    T-TASKS
    T-USE-WAIT
    T-USE-THROW
+   T-LAST-THROW
    T-REPORT ;
 
 ;package

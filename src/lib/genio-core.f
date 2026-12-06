@@ -17,11 +17,20 @@
 \ runs afterwards still sees itself as SELF. An operation that may throw runs
 \ under `catch`. EMIT and WRITE skip that catch: their operations throw only a
 \ memory fault, and the catch that takes it puts ACTIVE-CELL back itself.
-\ Every operation but close, the funnel's write included, runs counted as a
-\ user of its device's entry (POOL:USE). Another task's CLOSE waits, yielding,
-\ until each returns, a blocked KEY or READ included, and runs the close
-\ operation only then, so closing cannot be what wakes one. A CLOSE of a
-\ device whose operation runs further up the closing task waits on itself.
+\ Every operation but close, the funnel's write and shutdown included, runs
+\ counted as a user of its device's entry (POOL:USE; shutdown by POOL:RETIRE).
+\ CLOSE waits for no operation. It ends the device's generation, so later
+\ operations go to the terminal, and runs the shutdown operation once, in the
+\ closing task, while other tasks may be inside the device's operations.
+\ Shutdown makes each blocked operation return, waits for none and releases
+\ nothing; a device whose operations never block passes `[: ;]`, a socket
+\ device calls TCP4:SHUTDOWN. The close operation runs once, after the
+\ device's last operation returned, in the task whose return that was;
+\ nothing of the device runs with or after it. Its throw leaves that task's
+\ CLOSE or operation, unless the operation threw first. A shutdown that wakes
+\ no reader only delays that device's close operation until the read returns.
+\ An operation may close its own device; CLOSE inside the device's shutdown
+\ or close operation is E-GENIO-STATE.
 require src/lib/error.f
 require src/lib/prelude.f
 require src/lib/type/deftype.f
@@ -59,7 +68,7 @@ $541B constant FIONREAD-LINUX
 $4004667F constant FIONREAD-MACOS
 
 \ One device: its own data (a socket, an fd), a latched write failure
-\ (0 = healthy) and its eight operations.
+\ (0 = healthy) and its nine operations.
 STRUCTURE entry DERIVE addr
    FIELD state n
    FIELD fault n
@@ -70,6 +79,7 @@ STRUCTURE entry DERIVE addr
    FIELD write [ str -- ]
    FIELD accept [ ^u8 n -- n ]
    FIELD flush [ -- ]
+   FIELD shutdown [ -- ]
    FIELD close [ -- ]
 ;STRUCTURE
 
@@ -210,6 +220,7 @@ HB-TARGET-WINDOWS? 0= [if]
    [: TERMINAL-WRITE ;] r ENTRY-WRITE !
    [: TERMINAL-ACCEPT ;] r ENTRY-ACCEPT !
    [: TERMINAL-NOTHING ;] r ENTRY-FLUSH !
+   [: TERMINAL-NOTHING ;] r ENTRY-SHUTDOWN !
    [: TERMINAL-NOTHING ;] r ENTRY-CLOSE !
    0 r ENTRY-STATE !
    0 r ENTRY-FAULT !
@@ -218,10 +229,10 @@ HB-TARGET-WINDOWS? 0= [if]
 public
 
 
-\ The operations in order -- emit, key, key?, read, write, accept, flush, close --
-\ then the device's own data. A close moves only the closing task's routing.
-: DEVICE ( [ n -- ] [ -- n ] [ -- bool ] [ ^u8 n -- n ] [ str -- ] [ ^u8 n -- n ] [ -- ] [ -- ] n -- device )
-   {: qemit qkey qready qread qwrite qaccept qflush qclose state:n :}
+\ The nine operations in order -- emit, key, key?, read, write, accept,
+\ flush, shutdown, close -- then the device's own data.
+: DEVICE ( [ n -- ] [ -- n ] [ -- bool ] [ ^u8 n -- n ] [ str -- ] [ ^u8 n -- n ] [ -- ] [ -- ] [ -- ] n -- device )
+   {: qemit qkey qready qread qwrite qaccept qflush qshutdown qclose state:n :}
    INSTALL-TERMINAL
    DEVICES [type] entry POOL:CLAIM {: n:n :}
    DEVICES n POOL:AT {: r:^entry :}
@@ -232,6 +243,7 @@ public
    qwrite r ENTRY-WRITE !
    qaccept r ENTRY-ACCEPT !
    qflush r ENTRY-FLUSH !
+   qshutdown r ENTRY-SHUTDOWN !
    qclose r ENTRY-CLOSE !
    state r ENTRY-STATE !
    0 r ENTRY-FAULT !
@@ -242,6 +254,22 @@ public
    TERMINAL-HANDLE >DEVICE ;
 
 private
+
+\ Runs one of a device's operations with ACTIVE-CELL on the device, and puts
+\ the caller's back also when it throws.
+: ON-DEVICE ( n [ -- ] -- ) {: h:n op :}
+   ACTIVE-PTR @ {: prev:n :}
+   h ACTIVE-PTR !
+   op catch {: code:n :}
+   prev ACTIVE-PTR !
+   code 0<> if code throw then ;
+
+: SHUTDOWN-ON ( n ^entry -- ) {: h:n r:^entry :}
+   h [: r ENTRY-SHUTDOWN @ execute ;] ON-DEVICE ;
+
+\ The `last` of every POOL:USE and POOL:RETIRE of a device.
+: CLOSE-ON ( n ^entry -- ) {: h:n r:^entry :}
+   h [: r ENTRY-CLOSE @ execute ;] ON-DEVICE ;
 
 \ A cell kept past its device's close answers the terminal.
 : CURRENT ( n -- device ) {: h:n :}
@@ -256,8 +284,9 @@ private
 \ The handler OUTPUT! stores: the funnel routed ACTIVE-CELL's handle. A closed
 \ device's bytes go to the terminal, and so does the task's later output.
 : OUT-WRITE ( str -- )
-   DEVICES ACTIVE [: ENTRY-WRITE @ execute ;]
-   [: TERMINAL-WRITE OUT-TERMINAL ;] POOL:USE ;
+   ACTIVE {: h:n :}
+   DEVICES h [: ENTRY-WRITE @ execute ;]
+   [: TERMINAL-WRITE OUT-TERMINAL ;] [: h swap CLOSE-ON ;] POOL:USE ;
 
 : STORE-OUT ( device -- )
    DEVICE>N {: h:n :}
@@ -304,7 +333,8 @@ private
    {: h:n body :}
    h TERMINAL-HANDLE = if TERMINAL-HANDLE TERMINAL-ENTRY body execute exit then
    DEVICES h [: h swap body execute ;]
-   [: TERMINAL-HANDLE TERMINAL-ENTRY body execute ;] POOL:USE ;
+   [: TERMINAL-HANDLE TERMINAL-ENTRY body execute ;]
+   [: h swap CLOSE-ON ;] POOL:USE ;
 
 : USE-OUT ( R [ R n ^entry -- S ] -- S )
    INSTALL-TERMINAL
@@ -313,15 +343,6 @@ private
 : USE-IN ( R [ R n ^entry -- S ] -- S )
    INSTALL-TERMINAL
    IN-PTR @ swap USE-ENTRY ;
-
-\ Everything the entry was, undone, ending with the release.
-: RETIRE-ENTRY ( n n -- ) {: h:n n:n :}
-   OUT-PTR @ h = if OUT-TERMINAL then
-   IN-PTR @ h = if 0 IN-PTR ! then
-   DEVICES n POOL:AT {: r:^entry :}
-   0 r ENTRY-STATE !
-   0 r ENTRY-FAULT !
-   DEVICES n POOL:RELEASE ;
 
 \ EMIT and WRITE raise the funnel's guard for the same reason the funnel does:
 \ while a device's write runs, an `emit` or `type` INSIDE it must reach the
@@ -348,11 +369,7 @@ private
 
 : FLUSH-ON ( n ^entry -- )
    {: h:n r:^entry :}
-   ACTIVE-PTR @ {: prev:n :}
-   h ACTIVE-PTR !
-   [: r ENTRY-FLUSH @ execute ;] catch {: code:n :}
-   prev ACTIVE-PTR !
-   code 0<> if code throw then
+   h [: r ENTRY-FLUSH @ execute ;] ON-DEVICE
    r FAULT-CHECK ;
 
 : KEY-ON ( n ^entry -- n )
@@ -405,20 +422,13 @@ public
 : READ ( ^u8 n -- n )
    [: READ-ON ;] USE-IN ;
 
-\ E-GENIO-STATE for a closed handle, whatever its entry holds now, and for the
-\ device of the operation that calls it. A throwing close still frees the entry.
+\ E-GENIO-STATE for a closed handle, whatever its entry holds now. A
+\ throwing close operation still frees the entry.
 : CLOSE ( device -- )
    DEVICE>N {: h:n :}
    h TERMINAL-HANDLE = if exit then
-   h ACTIVE = if E-STATE throw then
-   DEVICES h POOL:RETIRE {: n:n :}
-   n 0= if E-STATE throw then
-   ACTIVE-PTR @ {: prev:n :}
-   h ACTIVE-PTR !
-   [: n ENTRY-OF ENTRY-CLOSE @ execute ;] catch {: code:n :}
-   prev ACTIVE-PTR !
-   h n RETIRE-ENTRY
-   code 0 <> if code throw then ;
+   DEVICES h [: h swap SHUTDOWN-ON ;] [: E-STATE throw ;]
+   [: h swap CLOSE-ON ;] POOL:RETIRE ;
 
 private
 

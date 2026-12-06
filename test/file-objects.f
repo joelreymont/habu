@@ -2390,7 +2390,8 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
    s\" : NO-ACCEPT ( ^u8 n -- n ) {: a:^ u:n :} -1 ;\n" SRC+
    s\" : ADD-BYTES ( str -- ) str> nip N +! ;\n: BUILD ( -- GENIO:device )\n" SRC+
    s\"    [: ADD-CHAR ;] [: NO-KEY ;] [: NOT-READY ;] [: NO-READ ;]\n" SRC+
-   s\"    [: ADD-BYTES ;] [: NO-ACCEPT ;] [: NOTHING ;] [: NOTHING ;] 0 GENIO:DEVICE ;\n" SRC+
+   s\"    [: ADD-BYTES ;] [: NO-ACCEPT ;] [: NOTHING ;] [: NOTHING ;] [: NOTHING ;]\n" SRC+
+   s\"    0 GENIO:DEVICE ;\n" SRC+
    s\" BUILD D !  D @ GENIO:OUTPUT!  s\" xyz\" type  7 U !\n;package\n" SRC+  s" f.f" NEST-WRITE
    s" f.f" REQUIRE+  s\" require src/lib/genio-core.f\n" SRC+
    s\" : TO-D ( -- ) FILE-OBJECTS-ROUTE:D @ GENIO:OUTPUT!  s\" abc\" type ;\n" SRC+

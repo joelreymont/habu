@@ -2,20 +2,22 @@
 \ an entry, fill it, open it to other tasks by a handle and give it back.
 \ No lock: each step is one atomic operation on one cell.
 \
-\ CONTRACT. An entry is in one of four states.
+\ CONTRACT. An entry is in one of five states.
 \ FREE: on the free stack; nobody writes it.
-\ HELD: CLAIM or RETIRE answered its number; POOL hands it to no other
-\ caller, so its holder may share it, and passes it to OPEN or RELEASE.
+\ HELD: CLAIM answered its number; POOL hands it to no other caller, so its
+\ holder may share it, and passes it to OPEN or RELEASE.
 \ OPEN: OPEN answered its handle; a task holding the handle reaches it by
-\ FIND, uncounted, or by USE, counted as a user until its quotation ends.
-\ Any holder of the handle may RETIRE it; the one call that wins holds the
-\ entry again, once no user is left.
+\ FIND, uncounted, or by USE, counted as a user until its hit ends. Any
+\ holder of the handle may RETIRE it; the one call that wins closes it.
+\ CLOSED: FIND, USE and RETIRE miss it; the uses inside it, the winning
+\ RETIRE's own included, run on and nobody waits for them. The last of them
+\ to end runs its `last` on the entry, which is that task's alone by then
+\ and which `last` neither opens nor releases: POOL gives the entry back
+\ whether `last` returns or throws.
 \ SPENT: RELEASE found that its next generation would pass GEN-MAX;
 \ nobody writes it again.
-\ OPEN is called at most once per CLAIM: an entry RETIRE answers is torn
-\ down and RELEASEd, never opened again. A task inside a USE of an entry
-\ must not RETIRE it: RETIRE would wait for that use to end. CLAIM does not
-\ zero an entry: the claimer fills what it later reads.
+\ OPEN is called at most once per CLAIM. CLAIM does not zero an entry: the
+\ claimer fills what it later reads.
 \
 \ STORAGE CLASS. CALLER-OWNED: a pool's header lives where its declarer
 \ puts it, normally `TYPED-VARIABLE NAME POOL:pool<t> SCRATCH-ONLY`; all
@@ -40,7 +42,6 @@ require src/lib/error.f
 require src/lib/memory.f
 require src/lib/span.f
 require src/lib/adt/nullable.f
-require src/lib/os-task.f
 
 package POOL
 private
@@ -216,43 +217,21 @@ CAST: CHUNK>N ( ^u8 -- n )
    cell atomic@ h OPEN-GEN? 0= if NULLABLE:NONE exit then
    pl h HANDLE-ENTRY NULLABLE:SOME ;
 
-\ Moves an open cell to its next generation; false when the handle's
-\ generation was closed first. A change of users makes it try again.
-: CLOSE ( ^n n -- bool ) {: cell:^ h:n :}
+\ Adds step while the cell shows the handle's open generation; false,
+\ writing nothing, once it shows another.
+: STEP ( ^n n n -- bool ) {: cell:^ h:n step:n :}
    cell atomic@
    begin dup h OPEN-GEN? while
-      dup dup GEN-ONE + cell atomic-cas
+      dup dup step + cell atomic-cas
       tuck = if drop true exit then
    repeat
    drop false ;
 
-\ A yield has no failure to act on, so its answer is dropped.
-: WAIT-USERS ( ^n -- ) {: cell:^ :}
-   begin cell atomic@ USERS 0<> while OS-TASK:YIELD drop repeat ;
-
-: RETIRE-AT ( ^n n -- n ) {: cell:^ h:n :}
-   cell h CLOSE 0= if 0 exit then
-   cell WAIT-USERS
-   h NUMBER-MASK and ;
-
-\ The cell of the entry a handle names, its user count raised, or none and
-\ the count left as it was.
-: ENTER ( ^n n -- nullable<n> ) {: cell:^ h:n :}
-   1 cell atomic-add h OPEN-GEN? if cell NULLABLE:SOME exit then
-   -1 cell atomic-add drop
-   NULLABLE:NONE ;
-
-: DONE ( ^n -- )
-   -1 swap atomic-add drop ;
-
-: ENTER-OF ( ^pool<t> n -- nullable<n> ) {: pl:^ h:n :}
-   pl h STATE-OF MATCH nullable
-      none OF NULLABLE:NONE ENDOF
-      some OF h ENTER ENDOF
-   ;MATCH ;
-
-: RUN-USE ( R ^n ^t [ R ^t -- S ] -- S ) {: cell:^ entry:^ hit :}
-   [: entry hit execute ;] [: cell DONE ;] finally ;
+\ Whether a leave's old state is the last use of a closed entry: a closed
+\ generation's count only falls, so exactly one leave reads it.
+: LAST? ( n -- bool ) {: s:n :}
+   s GEN-OF 1 and 0<> if false exit then
+   s USERS 1 = ;
 
 \ The number of slot k's entry whose t starts at address a, 0 when slot k's
 \ chunk holds none. One unsigned compare bounds the offset both ways.
@@ -302,8 +281,7 @@ public
    pl n STATE atomic@ GEN-OF 1+ GEN-MAX > if exit then
    pl n FREE-PUSH ;
 
-\ Makes a held, filled entry findable and answers its handle. An add, not a
-\ store: a stale USE may be moving the users half.
+\ Makes a held, filled entry findable and answers its handle.
 : OPEN ( ^pool<t> n -- n ) {: pl:^ n:n :}
    n RAISE-START
    GEN-ONE pl n STATE atomic-add GEN-OF 1+
@@ -326,21 +304,40 @@ public
       some OF OPEN-CELL? ENDOF
    ;MATCH ;
 
-\ Closes the handle's generation and answers its entry's number, held again
-\ once no user is left; 0, touching nothing, for a handle of no open entry.
-: RETIRE ( ^pool<t> n -- n ) {: pl:^ h:n :}
+private
+
+\ Whether step was added to the state of the open entry a handle names.
+: ENTERED? ( ^pool<t> n n -- bool ) {: pl:^ h:n step:n :}
    pl h STATE-OF MATCH nullable
-      none OF 0 ENDOF
-      some OF h RETIRE-AT ENDOF
+      none OF false ENDOF
+      some OF h step STEP ENDOF
    ;MATCH ;
 
+: END-USE ( ^pool<t> n [ ^t -- ] -- ) {: pl:^ h:n last :}
+   h NUMBER-MASK and {: n:n :}
+   -1 pl n STATE atomic-add LAST? 0= if exit then
+   [: pl n AT last execute ;] [: pl n RELEASE ;] finally ;
+
+: RUN-USE ( R ^pool<t> n [ R ^t -- S ] [ ^t -- ] -- S )
+   {: pl:^ h:n hit last :}
+   [: pl h AT hit execute ;] [: pl h last END-USE ;] finally ;
+
+: ENTER-RUN ( R ^pool<t> n n [ R ^t -- S ] [ R -- S ] [ ^t -- ] -- S )
+   {: pl:^ h:n step:n hit miss last :}
+   pl h step ENTERED? if pl h hit last RUN-USE else miss execute then ;
+
+public
+
 \ Runs hit on the open entry a handle names, counted as a user until hit
-\ returns or throws, so RETIRE waits for it; else runs miss.
-: USE ( R ^pool<t> n [ R ^t -- S ] [ R -- S ] -- S )
-   {: pl:^ h:n hit miss :}
-   pl h ENTER-OF MATCH nullable
-      none OF miss execute ENDOF
-      some OF pl h HANDLE-ENTRY hit RUN-USE ENDOF
-   ;MATCH ;
+\ ends, else miss, writing nothing; last as the header's CLOSED says.
+: USE ( R ^pool<t> n [ R ^t -- S ] [ R -- S ] [ ^t -- ] -- S )
+   {: pl:^ h:n hit miss last :}
+   pl h 1 hit miss last ENTER-RUN ;
+
+\ Closes the handle's generation and runs hit as a use of its entry, else
+\ miss, writing nothing, for a handle of no open entry; last as for USE.
+: RETIRE ( R ^pool<t> n [ R ^t -- S ] [ R -- S ] [ ^t -- ] -- S )
+   {: pl:^ h:n hit miss last :}
+   pl h GEN-ONE 1+ hit miss last ENTER-RUN ;
 
 ;package

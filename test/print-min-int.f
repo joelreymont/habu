@@ -56,7 +56,7 @@ variable SINK-DEV
 : SINK-BUILD ( -- GENIO:device )
    [: SINK-PUT ;] [: SINK-KEY ;] [: SINK-READY? ;] [: SINK-READ ;]
    [: SINK-WRITE ;] [: SINK-ACCEPT ;] [: SINK-NOTHING ;] [: SINK-NOTHING ;]
-   SINK-MARK GENIO:DEVICE ;
+   [: SINK-NOTHING ;] SINK-MARK GENIO:DEVICE ;
 
 : SINK@ ( -- GENIO:device )
    SINK-DEV @ GENIO:>DEVICE ;

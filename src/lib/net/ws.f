@@ -691,10 +691,7 @@ LOCK TASK:FACILITY-INIT
    LOG:;LINE ;
 
 
-\ Under LOCK: the slot free, its handles stale, its mappings given back and its
-\ entry back in SLOTS.
-: VACATE ( n -- ) {: idx:n :}
-   SLOTS idx HANDLE POOL:RETIRE drop
+: CLEAR-SLOT ( n -- ) {: idx:n :}
    DELIVERY-FREE idx DELIVERY !
    ROW-FREE idx ROW-STATE !
    0 idx ARMED !
@@ -702,8 +699,12 @@ LOCK TASK:FACILITY-INIT
    0 idx OUT-AT !
    0 idx OUT-U !
    idx REGION @ DROP-SPAN idx REGION !
-   idx IN @ DROP-SPAN idx IN !
-   SLOTS idx POOL:RELEASE ;
+   idx IN @ DROP-SPAN idx IN ! ;
+
+\ Under LOCK: the slot free, its handles stale and its entry back in SLOTS.
+\ No task enters a slot by POOL:USE, so the RETIRE's own use is the last.
+: VACATE ( n -- ) {: idx:n :}
+   SLOTS idx HANDLE [: drop ;] [: ;] [: drop idx CLEAR-SLOT ;] POOL:RETIRE ;
 
 
 : CLOSE-SHUT ( n n -- bool ) {: h:n code:n :}

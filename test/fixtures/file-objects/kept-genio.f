@@ -20,7 +20,7 @@ private
 : BUILD ( -- GENIO:device )
    [: DROP-CHAR ;] [: NO-KEY ;] [: READY? ;] [: NO-READ ;]
    [: DROP-BYTES ;] [: NO-ACCEPT ;] [: NOTHING ;] [: NOTHING ;]
-   0 GENIO:DEVICE ;
+   [: NOTHING ;] 0 GENIO:DEVICE ;
 
 TYPED-VARIABLE OLD GENIO:device
 TYPED-VARIABLE FAR GENIO:device

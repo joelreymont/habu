@@ -1,26 +1,29 @@
 -------------------------------- MODULE Pool --------------------------------
 \* The pool of entries (src/lib/pool.f) as tasks claim, open, find, use,
 \* retire and release entries. An entry is FREE (on the free stack or never
-\* claimed), HELD (by one task), OPEN (findable by its handle) or SPENT.
-\* CLAIM pops the free stack or, with the stack empty, takes the entry
-\* numbered `unused`; OPEN, at most once per CLAIM, makes the claimed entry
-\* OPEN; RETIRE makes an OPEN entry HELD by the task whose atomic-cas wins,
-\* which only RELEASEs it; RELEASE makes a HELD entry FREE and pushes it, or
-\* leaves it SPENT when its next odd generation would pass GenMax, GEN-MAX
-\* in the code, so no handle has a generation past GenMax. OPEN once per
-\* CLAIM is the callers' contract, which no step checks.
+\* claimed), HELD (by one task), OPEN (findable by its handle), CLOSED
+\* (retired, its last users still inside) or SPENT. CLAIM pops the free stack
+\* or, with the stack empty, takes the entry numbered `unused`; OPEN, at most
+\* once per CLAIM, makes the claimed entry OPEN; RETIRE makes an OPEN entry
+\* CLOSED and runs as one of its users; the last use of a CLOSED entry to
+\* end holds the entry, runs `last` on it and RELEASEs it; RELEASE makes a
+\* HELD entry FREE and pushes it, or leaves it SPENT when its next odd
+\* generation would pass GenMax, GEN-MAX in the code, so no handle has a
+\* generation past GenMax. OPEN once per CLAIM is the callers' contract,
+\* which no step checks.
 \*
 \* An entry's state is one cell, its generation times Half (2^32 in the code)
-\* plus its count of users. The generation is even while the entry is FREE or
-\* HELD and odd while it is OPEN; a handle is an entry and an odd generation.
-\* OPEN adds Half; FIND loads the cell and answers the entry when its
-\* generation is the handle's; USE adds 1 and, when the value the add
-\* answers shows the handle's generation, counts the task a user until DONE
-\* adds -1, else adds -1 at once; RETIRE loads the cell, atomic-cas's it to
-\* the next generation while the generation is the handle's, and the winner
-\* waits until the users read 0. A stale USE thus only moves the users up
-\* and back down, and the RETIRE that wins returns only once no user of its
-\* generation is left.
+\* plus its count of users. The generation is even while the entry is FREE,
+\* HELD or CLOSED and odd while it is OPEN; a handle is an entry and an odd
+\* generation. OPEN adds Half; FIND loads the cell and answers the entry when
+\* its generation is the handle's. USE loads the cell and, while the
+\* generation is the handle's, atomic-cas's it to one more user; RETIRE
+\* atomic-cas's it to the next generation and one more user. A lost
+\* atomic-cas tries again while the generation is the handle's. A load that
+\* finds another generation writes nothing, so a stale USE or RETIRE leaves
+\* the cell alone and a CLOSED entry's users only fall. A use ends with
+\* DONE's atomic-add of -1; the one DONE whose add answers an even generation
+\* and one user holds the entry.
 \*
 \* Entries sit in chunks that are only ever linked, chunk c holding
 \* ChunkEntries * 2^(c-1) entries. A fresh take reads `unused`, links the
@@ -41,9 +44,11 @@
 \* plain, released by its atomic-cas, and joins its read of the head; no
 \* reader of the entry's next can tell. RELEASE's load of its own cell joins
 \* the push's first step, since only OPEN and RETIRE move a generation and
-\* neither moves a HELD entry's. FIND's compare of the entry with `unused`
-\* joins its load of the cell, since `unused` only grows. What an entry holds
-\* beyond its state cell, a library's fill and teardown, is left out.
+\* neither moves a HELD entry's; `last`, which touches only what the entry
+\* holds beyond its cell, joins it too. FIND's compare of the entry with
+\* `unused` joins its load of the cell, since `unused` only grows. What an
+\* entry holds beyond its state cell, a library's fill and teardown, is left
+\* out.
 EXTENDS Naturals, FiniteSets
 
 \* Tasks: the tasks. ChunkEntries: the entries of the first chunk. Chunks:
@@ -74,12 +79,12 @@ ChunkOf == [r \in Entries |->
 \* head, below before it reads the top's next, take before its atomic-cas;
 \* fresh before a fresh take reads `unused`, link before it links the
 \* chunk, bump before its atomic-cas of `unused`; pushcas before a push's
-\* atomic-cas; unuse before a USE that found another generation adds -1;
-\* work between a USE that counted the task and its work, done before its
-\* DONE; rcas before RETIRE's atomic-cas, wait while the winner waits for
-\* the users.
+\* atomic-cas; ucas before USE's atomic-cas, rcas before RETIRE's; work
+\* between the atomic-cas that counted the task and its work, done before
+\* its DONE; last while the task that held a CLOSED entry runs `last` and
+\* RELEASE.
 Claiming == {"claim", "below", "take", "fresh", "link", "bump"}
-Places == {"idle", "pushcas", "unuse", "work", "done", "rcas", "wait"}
+Places == {"idle", "pushcas", "ucas", "rcas", "work", "done", "last"}
               \cup Claiming
 
 \* dir: each chunk's directory cell, 1 once linked. cell: each entry's state
@@ -90,17 +95,19 @@ Places == {"idle", "pushcas", "unuse", "work", "done", "rcas", "wait"}
 \* opened since; seq, the claims of each entry; opened, the
 \* generation each entry's last OPEN answered; issued, the handles OPEN
 \* answered, any of which any task may hold; retd, the handles whose
-\* RETIRE returned an entry; claims, the claims of all entries.
+\* RETIRE closed their generation; kept, the handles whose closed generation
+\* a DONE held; claims, the claims of all entries.
 \* pc: each task's place. tgt: the entry a fresh take reads or a push
 \* pushes. seen, below: the head a pop or push read and the next a pop
 \* read. hd: the handle a USE or RETIRE works on, with the entry's claims
-\* when a USE counted the task. rv: the cell RETIRE last read.
+\* once its atomic-cas counted the task. rv: the cell USE or RETIRE last
+\* read.
 VARIABLES dir, cell, next, head, unused,
-          status, held, unopened, seq, opened, issued, retd, claims,
+          status, held, unopened, seq, opened, issued, retd, kept, claims,
           pc, tgt, seen, below, hd, rv
 
 pool == <<dir, cell, next, head, unused>>
-ghost == <<status, held, unopened, seq, opened, issued, retd, claims>>
+ghost == <<status, held, unopened, seq, opened, issued, retd, kept, claims>>
 task == <<pc, tgt, seen, below, hd, rv>>
 vars == <<pool, ghost, task>>
 
@@ -112,13 +119,14 @@ TypeOK ==
     /\ next \in [Entries -> 0..MaxEntry]
     /\ head \in Heads
     /\ unused \in 1..(MaxEntry + 1)
-    /\ status \in [Entries -> {"FREE", "HELD", "OPEN", "SPENT"}]
+    /\ status \in [Entries -> {"FREE", "HELD", "OPEN", "CLOSED", "SPENT"}]
     /\ held \in [Tasks -> SUBSET Entries]
     /\ unopened \subseteq Entries
     /\ seq \in [Entries -> 0..Claims]
     /\ opened \in [Entries -> Nat]
     /\ issued \subseteq [entry : Entries, gen : Nat]
     /\ retd \subseteq issued
+    /\ kept \subseteq retd
     /\ claims \in 0..Claims
     /\ pc \in [Tasks -> Places]
     /\ tgt \in [Tasks -> 0..(MaxEntry + 1)]
@@ -140,6 +148,7 @@ Init ==
     /\ opened = [r \in Entries |-> 0]
     /\ issued = {}
     /\ retd = {}
+    /\ kept = {}
     /\ claims = 0
     /\ pc = [t \in Tasks |-> "idle"]
     /\ tgt = [t \in Tasks |-> 0]
@@ -196,7 +205,7 @@ Take(t) ==
             /\ UNCHANGED <<head, status, held, unopened, seq, claims>>
     /\ seen' = [seen EXCEPT ![t] = Empty]
     /\ below' = [below EXCEPT ![t] = 0]
-    /\ UNCHANGED <<dir, cell, next, unused, opened, issued, retd,
+    /\ UNCHANGED <<dir, cell, next, unused, opened, issued, retd, kept,
                    tgt, hd, rv>>
 
 \* A fresh take reads `unused`; past the last entry CLAIM throws E-FULL.
@@ -226,7 +235,7 @@ FreshCas(t) ==
        ELSE /\ Go(t, "fresh")
             /\ UNCHANGED <<unused, status, held, unopened, seq, claims>>
     /\ tgt' = [tgt EXCEPT ![t] = 0]
-    /\ UNCHANGED <<dir, cell, next, head, opened, issued, retd,
+    /\ UNCHANGED <<dir, cell, next, head, opened, issued, retd, kept,
                    seen, below, hd, rv>>
 
 \* The bound: no claim is left. Stands for a claim that goes on into
@@ -244,7 +253,7 @@ ClaimStep(t) ==
         \/ FreshCas(t) \/ Bound(t)
 
 -----------------------------------------------------------------------------
-\* OPEN, USE and DONE
+\* OPEN
 
 \* OPEN's atomic-add of one generation on an entry t claimed and has not
 \* opened since; it answers the handle.
@@ -257,28 +266,65 @@ Open(t, r) ==
     /\ unopened' = unopened \ {r}
     /\ opened' = [opened EXCEPT ![r] = g]
     /\ issued' = issued \cup {[entry |-> r, gen |-> g]}
-    /\ UNCHANGED <<dir, next, head, unused, seq, retd, claims, task>>
+    /\ UNCHANGED <<dir, next, head, unused, seq, retd, kept, claims, task>>
 
-\* USE's atomic-add of 1; the value it answers shows the generation.
-Use(t, h) ==
+-----------------------------------------------------------------------------
+\* USE, RETIRE and DONE. A load that finds another generation runs the miss
+\* and writes nothing, so only a load that finds the handle's is a step.
+
+\* USE's or RETIRE's load of the cell, before its atomic-cas at place p.
+Load(t, h, p) ==
     /\ pc[t] = "idle" /\ h \in issued
-    /\ cell' = [cell EXCEPT ![h.entry] = @ + 1]
-    /\ IF Gen(cell[h.entry]) = h.gen
-       THEN /\ hd' = [hd EXCEPT ![t] = [entry |-> h.entry, gen |-> h.gen,
-                                        n |-> seq[h.entry]]]
-            /\ Go(t, "work")
-       ELSE /\ hd' = [hd EXCEPT ![t] = [entry |-> h.entry, gen |-> h.gen,
-                                        n |-> 0]]
-            /\ Go(t, "unuse")
-    /\ UNCHANGED <<dir, next, head, unused, ghost, tgt, seen, below, rv>>
+    /\ Gen(cell[h.entry]) = h.gen
+    /\ rv' = [rv EXCEPT ![t] = cell[h.entry]]
+    /\ hd' = [hd EXCEPT ![t] = [entry |-> h.entry, gen |-> h.gen, n |-> 0]]
+    /\ Go(t, p)
+    /\ UNCHANGED <<pool, ghost, tgt, seen, below>>
 
-\* USE's atomic-add of -1 when the generation was not the handle's.
-Unuse(t) ==
-    /\ pc[t] = "unuse"
-    /\ cell' = [cell EXCEPT ![hd[t].entry] = @ - 1]
-    /\ hd' = [hd EXCEPT ![t] = NoHandle]
-    /\ Go(t, "idle")
-    /\ UNCHANGED <<dir, next, head, unused, ghost, tgt, seen, below, rv>>
+Use(t, h) == Load(t, h, "ucas")
+
+Retire(t, h) == Load(t, h, "rcas")
+
+\* The atomic-cas wins, writing c: the task is counted and goes to work.
+Enter(t, c) ==
+    LET r == hd[t].entry IN
+    /\ cell' = [cell EXCEPT ![r] = c]
+    /\ hd' = [hd EXCEPT ![t].n = seq[r]]
+    /\ rv' = [rv EXCEPT ![t] = 0]
+    /\ Go(t, "work")
+
+\* A lost atomic-cas reads the cell again: it tries again while the
+\* generation is the handle's, else the miss runs.
+Lost(t) ==
+    LET r == hd[t].entry IN
+    /\ IF Gen(cell[r]) = hd[t].gen
+       THEN /\ rv' = [rv EXCEPT ![t] = cell[r]]
+            /\ UNCHANGED <<pc, hd>>
+       ELSE /\ rv' = [rv EXCEPT ![t] = 0]
+            /\ hd' = [hd EXCEPT ![t] = NoHandle]
+            /\ Go(t, "idle")
+    /\ UNCHANGED <<pool, ghost, tgt, seen, below>>
+
+\* USE's atomic-cas of the cell read to one more user.
+UseCas(t) ==
+    /\ pc[t] = "ucas"
+    /\ IF cell[hd[t].entry] = rv[t]
+       THEN /\ Enter(t, rv[t] + 1)
+            /\ UNCHANGED <<dir, next, head, unused, ghost, tgt, seen, below>>
+       ELSE Lost(t)
+
+\* RETIRE's atomic-cas of the cell read to the next generation and one more
+\* user: the entry is CLOSED and RETIRE runs as its user.
+RetireCas(t) ==
+    LET r == hd[t].entry IN
+    /\ pc[t] = "rcas"
+    /\ IF cell[r] = rv[t]
+       THEN /\ Enter(t, rv[t] + Half + 1)
+            /\ status' = [status EXCEPT ![r] = "CLOSED"]
+            /\ retd' = retd \cup {[entry |-> r, gen |-> hd[t].gen]}
+            /\ UNCHANGED <<dir, next, head, unused, held, unopened, seq,
+                           opened, issued, kept, claims, tgt, seen, below>>
+       ELSE Lost(t)
 
 \* A user's work on the entry and generation in hd.
 Work(t) ==
@@ -286,78 +332,51 @@ Work(t) ==
     /\ Go(t, "done")
     /\ UNCHANGED <<pool, ghost, tgt, seen, below, hd, rv>>
 
-\* DONE's atomic-add of -1.
+\* DONE's atomic-add of -1. The add that answers an even generation and one
+\* user was the CLOSED entry's last: its task holds the entry.
 Done(t) ==
+    LET r == hd[t].entry
+        c == cell[r] IN
     /\ pc[t] = "done"
-    /\ cell' = [cell EXCEPT ![hd[t].entry] = @ - 1]
-    /\ hd' = [hd EXCEPT ![t] = NoHandle]
-    /\ Go(t, "idle")
-    /\ UNCHANGED <<dir, next, head, unused, ghost, tgt, seen, below, rv>>
-
------------------------------------------------------------------------------
-\* RETIRE. A load that finds another generation answers 0 and changes
-\* nothing, so only a load that finds the handle's is a step.
-
-Retire(t, h) ==
-    /\ pc[t] = "idle" /\ h \in issued
-    /\ Gen(cell[h.entry]) = h.gen
-    /\ rv' = [rv EXCEPT ![t] = cell[h.entry]]
-    /\ hd' = [hd EXCEPT ![t] = [entry |-> h.entry, gen |-> h.gen, n |-> 0]]
-    /\ Go(t, "rcas")
-    /\ UNCHANGED <<pool, ghost, tgt, seen, below>>
-
-\* The atomic-cas of the cell read to the next generation. A lost one
-\* tries again while the generation is the handle's, else answers 0.
-RetireCas(t) ==
-    LET r == hd[t].entry IN
-    /\ pc[t] = "rcas"
-    /\ IF cell[r] = rv[t]
-       THEN /\ cell' = [cell EXCEPT ![r] = @ + Half]
-            /\ status' = [status EXCEPT ![r] = "HELD"]
+    /\ cell' = [cell EXCEPT ![r] = @ - 1]
+    /\ IF ~Odd(Gen(c)) /\ Users(c) = 1
+       THEN /\ status' = [status EXCEPT ![r] = "HELD"]
             /\ held' = [held EXCEPT ![t] = @ \cup {r}]
-            /\ Go(t, "wait")
-            /\ UNCHANGED <<unopened, hd, rv>>
-       ELSE /\ UNCHANGED <<cell, status, held, unopened>>
-            /\ IF Gen(cell[r]) = hd[t].gen
-               THEN /\ rv' = [rv EXCEPT ![t] = cell[r]]
-                    /\ UNCHANGED <<pc, hd>>
-               ELSE /\ rv' = [rv EXCEPT ![t] = 0]
-                    /\ hd' = [hd EXCEPT ![t] = NoHandle]
-                    /\ Go(t, "idle")
-    /\ UNCHANGED <<dir, next, head, unused, seq, opened, issued, retd,
-                   claims, tgt, seen, below>>
-
-\* The winner's wait: a load that reads users is a step only when they are
-\* 0, and RETIRE then answers the entry.
-RetireEnd(t) ==
-    LET r == hd[t].entry IN
-    /\ pc[t] = "wait" /\ Users(cell[r]) = 0
-    /\ retd' = retd \cup {[entry |-> r, gen |-> hd[t].gen]}
-    /\ hd' = [hd EXCEPT ![t] = NoHandle]
-    /\ rv' = [rv EXCEPT ![t] = 0]
-    /\ Go(t, "idle")
-    /\ UNCHANGED <<pool, status, held, unopened, seq, opened, issued,
-                   claims, tgt, seen, below>>
+            /\ kept' = kept \cup {[entry |-> r, gen |-> hd[t].gen]}
+            /\ Go(t, "last")
+            /\ UNCHANGED hd
+       ELSE /\ hd' = [hd EXCEPT ![t] = NoHandle]
+            /\ Go(t, "idle")
+            /\ UNCHANGED <<status, held, kept>>
+    /\ UNCHANGED <<dir, next, head, unused, unopened, seq, opened, issued,
+                   retd, claims, tgt, seen, below, rv>>
 
 -----------------------------------------------------------------------------
 \* RELEASE
 
 \* SPENT when the next odd generation would pass GenMax; else FREE, and the
 \* push reads the head and stores its top as the entry's next.
-Release(t, r) ==
-    /\ pc[t] = "idle" /\ r \in held[t]
+Give(t, r) ==
     /\ held' = [held EXCEPT ![t] = @ \ {r}]
     /\ unopened' = unopened \ {r}
+    /\ hd' = [hd EXCEPT ![t] = NoHandle]
     /\ IF Gen(cell[r]) + 1 > GenMax
        THEN /\ status' = [status EXCEPT ![r] = "SPENT"]
-            /\ UNCHANGED <<next, pc, tgt, seen>>
+            /\ Go(t, "idle")
+            /\ UNCHANGED <<next, tgt, seen>>
        ELSE /\ status' = [status EXCEPT ![r] = "FREE"]
             /\ next' = [next EXCEPT ![r] = head.top]
             /\ seen' = [seen EXCEPT ![t] = head]
             /\ tgt' = [tgt EXCEPT ![t] = r]
             /\ Go(t, "pushcas")
-    /\ UNCHANGED <<dir, cell, head, unused, seq, opened, issued, retd,
-                   claims, below, hd, rv>>
+    /\ UNCHANGED <<dir, cell, head, unused, seq, opened, issued, retd, kept,
+                   claims, below, rv>>
+
+\* RELEASE of an entry the task claimed.
+Release(t, r) == pc[t] = "idle" /\ r \in held[t] /\ Give(t, r)
+
+\* `last` on the CLOSED entry the task's DONE held, then RELEASE.
+Last(t) == pc[t] = "last" /\ Give(t, hd[t].entry)
 
 \* The push's atomic-cas of the head it read to the entry; a lost one reads
 \* the head again and stores its top as the entry's next.
@@ -387,13 +406,19 @@ Next ==
     \/ Ended
     \/ \E t \in Tasks :
            \/ ClaimStep(t)
-           \/ Unuse(t) \/ Work(t) \/ Done(t) \/ RetireCas(t) \/ RetireEnd(t)
+           \/ UseCas(t) \/ RetireCas(t) \/ Work(t) \/ Done(t) \/ Last(t)
            \/ PushCas(t)
            \/ \E r \in Entries : Open(t, r) \/ Release(t, r)
            \/ \E h \in issued : Use(t, h) \/ Retire(t, h)
 
-\* A claim's steps are weakly fair; a task's other steps are not.
-Spec == Init /\ [][Next]_vars /\ \A t \in Tasks : WF_vars(ClaimStep(t))
+\* A counted use's steps to the entry's give-back.
+Leave(t) == Work(t) \/ Done(t) \/ Last(t)
+
+\* A claim's steps and a leave's are weakly fair; a task's other steps are
+\* not.
+Spec ==
+    /\ Init /\ [][Next]_vars
+    /\ \A t \in Tasks : WF_vars(ClaimStep(t)) /\ WF_vars(Leave(t))
 
 -----------------------------------------------------------------------------
 \* Properties
@@ -415,20 +440,31 @@ HandleNamesOne ==
 \* An entry's generation is odd exactly while it is OPEN.
 OddIsOpen == \A r \in Entries : Odd(Gen(cell[r])) <=> status[r] = "OPEN"
 
-\* At most one RETIRE answers an entry for each handle.
+\* At most one RETIRE closes each handle's generation.
 RetireOnce ==
     [][\A t \in Tasks :
-           pc[t] = "wait" /\ pc'[t] = "idle"
+           pc[t] = "rcas" /\ pc'[t] = "work"
                => [entry |-> hd[t].entry, gen |-> hd[t].gen] \notin retd]_vars
 
-\* Between a USE that counted the task and its DONE, no RETIRE of that
-\* handle has returned, and the entry is neither released nor claimed again.
+\* Between the atomic-cas that counted the task and its DONE, the entry is
+\* OPEN or CLOSED, never held, released or claimed again.
 UseOpen ==
     \A t \in Tasks :
         pc[t] \in {"work", "done"} =>
-            /\ [entry |-> hd[t].entry, gen |-> hd[t].gen] \notin retd
-            /\ status[hd[t].entry] \in {"OPEN", "HELD"}
+            /\ status[hd[t].entry] \in {"OPEN", "CLOSED"}
             /\ seq[hd[t].entry] = hd[t].n
+
+\* A DONE holds an entry only for a closed generation, and at most one DONE
+\* each; GivenBack says one does.
+OneLeaver ==
+    [][\A t \in Tasks :
+           pc[t] = "done" /\ pc'[t] = "last"
+               => LET h == [entry |-> hd[t].entry, gen |-> hd[t].gen] IN
+                  h \in retd /\ h \notin kept]_vars
+
+\* With leaves weakly fair, every CLOSED entry is given back.
+GivenBack ==
+    \A r \in Entries : status[r] = "CLOSED" ~> status[r] \in {"FREE", "SPENT"}
 
 \* Entries are only ever added, and a chunk's entries are FREE and unclaimed
 \* until it is linked.
