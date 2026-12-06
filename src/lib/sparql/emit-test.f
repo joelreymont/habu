@@ -904,15 +904,15 @@ STRUCTURE scoped DERIVE addr FIELD store ^store FIELD keys str ;STRUCTURE
 : HEAVY-OPT-PATTERN ( ^VEC:vector<u8> n n -- ) {: q:^ i:n pad:n :}
    s" ?s ?p " q VEC:APPEND  q i pad HEAVY-OPT-VAR ;
 
-: HEAVY-OPT-BIND ( ^VEC:vector<u8> n n -- ) {: q:^ i:n pad:n :}
-   q i pad HEAVY-OPT-PATTERN  s"  BIND(" q VEC:APPEND
-   q i pad HEAVY-OPT-VAR  s"  AS ?b" q VEC:APPEND
-   i FMT:INT$ q VEC:APPEND  s" )" q VEC:APPEND ;
-
 \ A stated predicate: `?s ?p` in each group matches every source, more
 \ than a query may match.
-: HEAVY-HAS-PATTERN ( ^VEC:vector<u8> n -- ) {: q:^ i:n :}
-   s" ?s <zen:has> " q VEC:APPEND  q i 0 HEAVY-OPT-VAR ;
+: HEAVY-HAS-PATTERN ( ^VEC:vector<u8> n n -- ) {: q:^ i:n pad:n :}
+   s" ?s <zen:has> " q VEC:APPEND  q i pad HEAVY-OPT-VAR ;
+
+: HEAVY-OPT-BIND ( ^VEC:vector<u8> n n -- ) {: q:^ i:n pad:n :}
+   q i pad HEAVY-HAS-PATTERN  s"  BIND(" q VEC:APPEND
+   q i pad HEAVY-OPT-VAR  s"  AS ?b" q VEC:APPEND
+   i FMT:INT$ q VEC:APPEND  s" )" q VEC:APPEND ;
 
 \ k OPTIONALs, each inside the one before it: body appends group i's
 \ pattern, tail what follows the outermost group.
@@ -924,10 +924,10 @@ STRUCTURE scoped DERIVE addr FIELD store ^store FIELD keys str ;STRUCTURE
    q s"  }" k HEAVY-REPEAT  q tail execute  s"  }" q VEC:APPEND ;
 
 : HEAVY-OPT-NESTED ( ^VEC:vector<u8> n -- ) {: q:^ k:n :}
-   q k [: HEAVY-HAS-PATTERN ;] [: drop ;] HEAVY-OPT-NEST ;
+   q k [: 0 HEAVY-HAS-PATTERN ;] [: drop ;] HEAVY-OPT-NEST ;
 
-: HEAVY-OPT-NESTED-BIND ( ^VEC:vector<u8> n -- ) {: q:^ pad:n :}
-   q 126 [: pad HEAVY-OPT-BIND ;] [: drop ;] HEAVY-OPT-NEST ;
+: HEAVY-OPT-NESTED-BIND ( ^VEC:vector<u8> n -- ) {: q:^ k:n :}
+   q k [: 0 HEAVY-OPT-BIND ;] [: drop ;] HEAVY-OPT-NEST ;
 
 : HEAVY-FILTER-SUM ( ^VEC:vector<u8> n -- ) {: q:^ k:n :}
    s"  FILTER(" q VEC:APPEND  q k s" ?a" HEAVY-SUM
@@ -939,7 +939,7 @@ STRUCTURE scoped DERIVE addr FIELD store ^store FIELD keys str ;STRUCTURE
 : HEAVY-OPT-SIBLING ( ^VEC:vector<u8> n -- ) {: q:^ k:n :}
    s" SELECT * WHERE { ?s ?p ?o" q VEC:APPEND
    k 1+ 1 ?do
-      s"  OPTIONAL { " q VEC:APPEND  q i HEAVY-HAS-PATTERN
+      s"  OPTIONAL { " q VEC:APPEND  q i 0 HEAVY-HAS-PATTERN
       s"  }" q VEC:APPEND
    loop  s"  }" q VEC:APPEND ;
 
@@ -1619,7 +1619,9 @@ HEAVY-SLICE-READ
    s" str-keys" store q sql [: HEAVY-STR-KEYS ;] HEAVY-FAMILY
    s" concat" store q sql [: HEAVY-CONCAT ;] HEAVY-FAMILY
    s" opt-nested" store q sql [: HEAVY-OPT-NESTED ;] HEAVY-FAMILY
-   s" opt-nested-bind" store q sql [: HEAVY-OPT-NESTED-BIND ;] HEAVY-SHAPE
+   \ 81 groups of a BIND each are rejected: more than 512 patterns, sources
+   \ they match and variables.
+   s" opt-nested-bind" store q sql [: HEAVY-OPT-NESTED-BIND ;] HEAVY-FAMILY
    s" opt-nested-sum" store q sql [: HEAVY-OPT-NESTED-SUM ;] HEAVY-SHAPE
    s" opt-sibling" store q sql [: HEAVY-OPT-SIBLING ;] HEAVY-FAMILY
    s" values-int" store q sql [: HEAVY-VALUES-INT ;] HEAVY-SHAPE
