@@ -4,9 +4,10 @@
 (* socket, and each socket's calls, `opened`, its messages and `closed`,   *)
 (* run in order on the task that ACCEPTed it.                              *)
 (*                                                                         *)
-(* ACCEPT, on the connection's task, RESERVEs the first slot that is none, *)
-(* of an arena of records that never move, so a slot a socket held earlier *)
-(* is taken again; the handle is slot and generation. Under LOCK it then   *)
+(* ACCEPT, on the connection's task, RESERVEs a slot that is none: an      *)
+(* entry of a POOL, whose entries never move and which holds no count, so  *)
+(* Slots has one for every socket and a slot a socket held earlier may be  *)
+(* taken again; the handle is slot and generation. Under LOCK it then      *)
 (* takes the connection, opens the slot, names itself the slot's runner    *)
 (* and queues `opened` in the slot's one row, or, with WS stopping or its  *)
 (* I/O task left, gives the slot back. The route handler that called       *)
@@ -48,7 +49,8 @@
 EXTENDS Naturals, Sequences, FiniteSets
 
 Socks == 1..2
-Slots == 1..2
+(* A slot for every socket: SLOTS holds no count.                          *)
+Slots == Socks
 Msgs == 2
 MaxStarts == 2
 (* The sockets whose task a halt may end.                                  *)
@@ -146,14 +148,13 @@ Cleanup ==
 
 (* ---- ACCEPT and the socket's task                                       *)
 
-(* RESERVE: the first slot that is none, while the run runs and is not     *)
-(* stopping.                                                               *)
+(* RESERVE: any slot that is none, as POOL gives its free stack's top or   *)
+(* an entry never claimed, while the run runs and is not stopping.         *)
 Reserve(s) ==
     /\ pc[s] = "new"
     /\ IF run = "running" /\ ~stopping /\ ~left
        THEN \E k \in Slots :
                /\ phase[k] = "none"
-               /\ \A j \in 1..(k - 1) : phase[j] /= "none"
                /\ phase' = [phase EXCEPT ![k] = "reserved"]
                /\ owner' = [owner EXCEPT ![k] = s]
                /\ slot' = [slot EXCEPT ![s] = k]

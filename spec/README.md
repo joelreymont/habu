@@ -1034,9 +1034,10 @@ between the read and the park.
 `WsSocket.tla` models WebSocket handler calls running on each socket's own
 connection task (`src/lib/net/ws.f`), with WS's one I/O task, a sender, the
 peer, ACCEPT, START and STOP, and a halt of a socket's task. ACCEPT, on the
-connection's task, reserves the first free slot, opens it, names its task the
-slot's runner and queues `opened` in the slot's one row, or gives the slot
-back while WS stops. The route handler that called ACCEPT runs on; once it
+connection's task, reserves a free slot, whichever entry the slots' POOL
+gives, which holds no count, so every socket finds one; it opens the slot,
+names its task the slot's runner and queues `opened` in the slot's one row,
+or gives the slot back while WS stops. The route handler that called ACCEPT runs on; once it
 returns the task loops: under LOCK it ends once its slot has been retired,
 takes the queued row, copying the slot's handler, argument and message, or
 else waits, and it re-checks after every wait. A halt, such as HTTP:STOP's,

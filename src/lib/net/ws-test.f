@@ -48,10 +48,6 @@ package WS
    idx 0 < if answer 503 REJECT exit then
    stall execute
    asked answer q arg idx OPEN-SOCKET ;
-: WS-TEST:LAST-GEN ( n -- ) {: idx:n :}
-   LOCK TASK:GET
-   GEN-MASK idx GEN !
-   LOCK TASK:RELEASE ;
 \ WS's task halted, as STOP's kill halts it past its deadline; a stop's
 \ sockets give up before that deadline, so only this leaves one idle.
 : WS-TEST:HALT-TASK ( -- )
@@ -60,11 +56,17 @@ package WS
    LOCK TASK:GET
    LEFT @
    LOCK TASK:RELEASE ;
-\ 1 while the socket's slot has a call queued or running, else 0.
+\ 1 while the socket's slot is in use and has a call queued or running,
+\ else 0.
 : WS-TEST:OUT ( socket -- n )
    SOCKET>N >SLOT {: idx:n :}
    LOCK TASK:GET
-   idx ROW-STATE @ ROW-FREE <> bool>n
+   idx IN-USE? if idx ROW-STATE @ ROW-FREE <> bool>n else 0 then
+   LOCK TASK:RELEASE ;
+\ 1 while a handshake inside ACCEPT holds a slot, else 0.
+: WS-TEST:RESERVED ( -- n )
+   LOCK TASK:GET
+   RESERVED? bool>n
    LOCK TASK:RELEASE ;
 \ 1 while the handle names its slot's socket, else 0.
 : WS-TEST:CURRENT ( socket -- n )
@@ -103,8 +105,8 @@ $1000 constant PEER-RCVBUF       \ the stalled peer's receive buffer, fixed befo
 $1000 constant SERVER-SNDBUF     \ the stalled peer's server end's send buffer
 $10 constant SOCKADDR-N          \ sockaddr_in
 $2000000 constant FLOOD-PUSH      \ what the overflow case may push: QUEUE-MAX and every kernel buffer, many times over
-$101 constant CROWD               \ the run's sockets: one past a one-byte slot field
-$400 constant LOG-CAP             \ the sockets one run may close
+$200 constant CROWD               \ the sockets CROWD-CASE holds open at once, past SLOTS's first three chunks (448 entries)
+$800 constant LOG-CAP             \ the sockets one run may close
 8 constant STRAYS                 \ the wake pipe's two, the only ones a stale send's POKE writes, with room to spare
 $12000 constant BUF-CAP           \ the longest frame a case sends or is sent, with its header
 $11170 constant BIG               \ 70000 bytes: past the 16-bit length form
@@ -238,7 +240,7 @@ variable ERR-PATH-U
 create SCRIPT-PATH-BUF PATH-CAP allot
 variable SCRIPT-PATH-U
 STRAYS TYPED-BUFFER STRAY-FD n    \ descriptors on one file, taking the numbers a stop gave back
-CROWD 1+ TYPED-BUFFER CONNS TCP4:connection  \ the client connections a case holds open at once
+CROWD TYPED-BUFFER CONNS TCP4:connection    \ the client connections a case holds open at once
 TASK:SEMAPHORE ACCEPTED           \ the route has kept its outcome
 variable ROUTE-CODE               \ what the route threw before it posted ACCEPTED
 TASK:SEMAPHORE UNHELD             \ lets the handler of `hold` return
@@ -246,17 +248,16 @@ TASK:SEMAPHORE RELEASED           \ lets the handler of `wait` return
 TASK:SEMAPHORE LATE-GO            \ lets the route of `late` return
 TASK:MIN-STACK TASK:TASK STOP-TASK \ runs WS:STOP while this task answers a close
 
-: SIZED ( n -- ^WS:config )
+: DEFAULT-CFG ( -- ^WS:config )
    CFG WS:DEFAULTS
-   CFG WS-CONFIG:SOCKETS !
    CFG ;
 
-: STALL-SHORT ( n -- ^WS:config )
-   SIZED
+: STALL-SHORT ( -- ^WS:config )
+   DEFAULT-CFG
    SHORT-MS >MS CFG WS-CONFIG:STALL ! ;
 
-: PING-SHORT ( n -- ^WS:config )
-   SIZED
+: PING-SHORT ( -- ^WS:config )
+   DEFAULT-CFG
    SHORT-MS >MS CFG WS-CONFIG:PING !
    SHORT-MS >MS CFG WS-CONFIG:PONG ! ;
 
@@ -1322,7 +1323,7 @@ TASK:MIN-STACK TASK:TASK STOP-TASK \ runs WS:STOP while this task answers a clos
    conn FAREWELL
    sock 1000 CLOSED-WITH
    s" the rejected accept keeps no slot" T-LABEL
-   OPEN-ALL CLOSE-ALL ;
+   WS-TEST:RESERVED 0 T= ;
 
 \ WS reports each handler fault on fd 2. For THROW-CASE fd 2 is a file, read
 \ back after it.
@@ -1548,7 +1549,7 @@ TASK:MIN-STACK TASK:TASK STOP-TASK \ runs WS:STOP while this task answers a clos
 
 : STALL-CASE ( -- )
    s" a stalled peer" SECTION
-   2 STALL-SHORT RESTART
+   STALL-SHORT RESTART
    DIAL-SMALL OPENS-OVER {: still:TCP4:connection stuck:WS:socket :}
    OPENS {: conn:TCP4:connection sock:WS:socket :}
    stuck STALL-PUSH PUSH-BYTES / PUSHES 0 T=
@@ -1566,7 +1567,7 @@ TASK:MIN-STACK TASK:TASK STOP-TASK \ runs WS:STOP while this task answers a clos
 \ the stream, and its handler is told `closed` 1006.
 : SILENT-CASE ( -- )
    s" a peer that falls silent" SECTION
-   1 PING-SHORT RESTART
+   PING-SHORT RESTART
    OPENS {: conn:TCP4:connection sock:WS:socket :}
    mono-ns {: began:n :}
    sock LOST CLOSED-WITH
@@ -1603,7 +1604,7 @@ TASK:MIN-STACK TASK:TASK STOP-TASK \ runs WS:STOP while this task answers a clos
    s" a socket lost with a call out" SECTION
    HANDLER-RESET
    -1 CLOSE-SAW atomic!
-   2 SIZED
+   DEFAULT-CFG
    2000 >MS CFG WS-CONFIG:PING !
    RESTART
    DIAL-SMALL OPENS-OVER {: still:TCP4:connection stuck:WS:socket :}
@@ -1633,18 +1634,12 @@ TASK:MIN-STACK TASK:TASK STOP-TASK \ runs WS:STOP while this task answers a clos
    conn FAREWELL
    still TCP4:CLOSE DROP-STATUS ;
 
-\ The socket past START's limit is rejected with 503, and no socket exists for
-\ it; the body read behind its head is dropped with its connection.
-: CAPACITY-CASE ( -- )
-   s" the socket past capacity" SECTION
+\ CROWD sockets open at once: each is accepted, the first and the last
+\ answer, and each handler is told `closed`.
+: CROWD-CASE ( -- )
+   s" many sockets at once" SECTION
    OPEN-ALL
-   s" GET" s" /ws" REQ-START GOOD-LINES S\" \r\n" REQ+
-   REQ-SEND {: conn:TCP4:connection :}
-   AWAIT-ROUTE
-   HEAD$ s" HTTP/1.1 503 " STR:STARTS-WITH? TTRUE
-   REJECTED-WITH @ 503 T=
-   conn TCP4:CLOSE DROP-STATUS
-   0 STREAM-AT ! 0 STREAM-U !
+   0 CONNS @ WS-OPCODE:TEXT s" first" EXCHANGE
    CROWD 1- CONNS @ WS-OPCODE:TEXT s" last" EXCHANGE
    CLOSE-ALL ;
 
@@ -1670,14 +1665,19 @@ TASK:MIN-STACK TASK:TASK STOP-TASK \ runs WS:STOP while this task answers a clos
 : SEND-STALE ( -- )
    0 HELD @ s" stale" WS:SEND-TEXT ;
 
+: CLOSE-STALE ( -- )
+   0 HELD @ 1000 WS:CLOSE ;
+
 \ Once WS has stopped, a send through a socket kept from before the stop is
-\ E-WS-CLOSED and writes nothing to a descriptor the stop gave back, the wake
-\ pipe's among them, now another file's.
+\ E-WS-CLOSED, a close through it leaves it as it is, and neither writes to a
+\ descriptor the stop gave back, the wake pipe's among them, now another
+\ file's.
 : STALE-CASE ( -- )
-   s" a send after the stop" T-LABEL
+   s" a send and a close after the stop" T-LABEL
    STRAY$ s" " FS:WRITE-ALL
    STRAYS 0 ?do STRAY$ FS:OPEN-APPEND-FD i STRAY-FD ! loop
    [: SEND-STALE ;] E-WS-CLOSED TTHROWSQ
+   [: CLOSE-STALE ;] catch 0 T=
    STRAY$ FS:FILE-SIZE 0 T=
    STRAYS 0 ?do i STRAY-FD @ OS-FILE:CLOSE loop
    STRAY$ FS:REMOVE-FILE ;
@@ -1686,9 +1686,7 @@ TASK:MIN-STACK TASK:TASK STOP-TASK \ runs WS:STOP while this task answers a clos
 \ everything back, never waiting out STOP-BOUND-MS.
 : IDLE-STOP-CASE ( -- )
    s" a stop of an idle socket" T-LABEL
-   [: 0 SIZED WS:START ;] E-WS-LIMIT TTHROWSQ
-   [: $100000000 SIZED WS:START ;] E-WS-LIMIT TTHROWSQ
-   CROWD SIZED WS:START
+   DEFAULT-CFG WS:START
    OPENS drop {: conn:TCP4:connection :}
    mono-ns {: began:n :}
    WS:STOP
@@ -1707,7 +1705,7 @@ TASK:MIN-STACK TASK:TASK STOP-TASK \ runs WS:STOP while this task answers a clos
 \ reaches the handler. WS:STOP runs on its own task while this one answers.
 : CLOSING-STOP-CASE ( -- )
    s" a stop while a socket closes" SECTION
-   CROWD SIZED WS:START
+   DEFAULT-CFG WS:START
    OPENS {: conn:TCP4:connection sock:WS:socket :}
    OPENS drop {: other:TCP4:connection :}
    conn true WS-OPCODE:TEXT s" bye" SAY
@@ -1721,29 +1719,10 @@ TASK:MIN-STACK TASK:TASK STOP-TASK \ runs WS:STOP while this task answers a clos
    s" the closing socket took its peer's answer" T-LABEL
    sock CLOSED-OF 4000 T= ;
 
-: CLOSE-STALE ( -- )
-   0 HELD @ 1000 WS:CLOSE ;
-
-\ A restart with a smaller limit leaves a socket kept from before it, in a slot
-\ past the new limit, gone: a send through it is E-WS-CLOSED, and a close leaves
-\ it as it is.
-: SHRINK-CASE ( -- )
-   s" a restart with a smaller limit" T-LABEL
-   2 SIZED WS:START
-   OPENS drop {: first:TCP4:connection :}
-   OPENS drop {: second:TCP4:connection :}
-   WS:STOP
-   first TCP4:CLOSE DROP-STATUS
-   second TCP4:CLOSE DROP-STATUS
-   1 SIZED WS:START
-   [: SEND-STALE ;] E-WS-CLOSED TTHROWSQ
-   [: CLOSE-STALE ;] catch 0 T=
-   WS:STOP ;
-
-\ WS started for two sockets, one of them open, and a handshake on /stall that
-\ holds the other's slot: the open socket's connection, then the handshake's.
+\ WS started with one socket open and a handshake on /stall that holds a
+\ slot: the open socket's connection, then the handshake's.
 : HOLD-SLOT ( -- TCP4:connection TCP4:connection )
-   2 SIZED WS:START
+   DEFAULT-CFG WS:START
    OPENS drop {: first:TCP4:connection :}
    0 STALLING !
    0 REJECTED-WITH !
@@ -1754,13 +1733,12 @@ TASK:MIN-STACK TASK:TASK STOP-TASK \ runs WS:STOP while this task answers a clos
    first conn ;
 
 \ A handshake that holds a slot until WS's task has left is answered 503 by
-\ the stop, which waits for it: it never joins the next run, here one whose
-\ limit leaves its slot out.
+\ the stop, which waits for it, so it never joins the next run.
 : STRAGGLER-CASE ( -- )
    s" a stop while a handshake holds its slot" T-LABEL
    HOLD-SLOT {: first:TCP4:connection conn:TCP4:connection :}
    WS:STOP
-   1 SIZED WS:START
+   DEFAULT-CFG WS:START
    AWAIT-ROUTE
    REJECTED-WITH @ 503 T=
    conn READ-HEAD
@@ -1799,7 +1777,7 @@ TASK:MIN-STACK TASK:TASK STOP-TASK \ runs WS:STOP while this task answers a clos
    s" two starts at once" T-LABEL
    0 GATE-READY atomic!
    0 GATE-OPEN atomic!
-   2 SIZED drop
+   DEFAULT-CFG drop
    [: GATED-START ;] STOP-TASK TASK:ACTIVATE
    [: GATE-READY atomic@ ;] AWAITED drop
    1 GATE-OPEN atomic!
@@ -1816,14 +1794,14 @@ TASK:MIN-STACK TASK:TASK STOP-TASK \ runs WS:STOP while this task answers a clos
 : HANDLER-STOP-CASE ( -- )
    s" a stop from a handler" SECTION
    -1 HANDLER-STOP atomic!
-   2 SIZED WS:START
+   DEFAULT-CFG WS:START
    OPENS drop {: conn:TCP4:connection :}
    conn true WS-OPCODE:TEXT s" stop" SAY
    conn HEAR 1001 GOT-CLOSE
    conn ENDS
    s" a handler's stop returns" T-LABEL
    HANDLER-STOP atomic@ 0 T=
-   [: 1 SIZED WS:START ;] catch 0 T=
+   [: DEFAULT-CFG WS:START ;] catch 0 T=
    [: WS:STOP ;] catch 0 T= ;
 
 \ A stop while a handler call blocks past its bound returns within the bound,
@@ -1833,7 +1811,7 @@ TASK:MIN-STACK TASK:TASK STOP-TASK \ runs WS:STOP while this task answers a clos
 : BLOCKED-STOP-CASE ( -- )
    s" a stop while a handler call blocks" SECTION
    0 HOLDING atomic!
-   2 SIZED WS:START
+   DEFAULT-CFG WS:START
    OPENS {: conn:TCP4:connection sock:WS:socket :}
    conn true WS-OPCODE:TEXT s" hold" SAY
    [: HOLDING atomic@ ;] AWAITED drop
@@ -1843,18 +1821,18 @@ TASK:MIN-STACK TASK:TASK STOP-TASK \ runs WS:STOP while this task answers a clos
    mono-ns began - STOP-BOUND-MS GRACE-MS + NS-PER-MS * < TTRUE
    conn HEAR 1001 GOT-CLOSE
    s" a start while that call is out" T-LABEL
-   [: 1 SIZED WS:START ;] E-WS-STATE TTHROWSQ
+   [: DEFAULT-CFG WS:START ;] E-WS-STATE TTHROWSQ
    UNHELD TASK:SIGNAL-SEM
    conn ENDS
    s" a start once that call has retired its slot" T-LABEL
    sock CLOSED-OF 0 T=
-   [: 1 SIZED WS:START ;] catch 0 T=
+   [: DEFAULT-CFG WS:START ;] catch 0 T=
    [: WS:STOP ;] catch 0 T= ;
 
 \ WS started again, 1, or 0 while a call a stop passed its bound still holds
 \ its slot (E-WS-STATE), so the next case starts on a WS no call holds.
 : RESTARTED ( -- n )
-   [: 1 SIZED WS:START ;] catch {: code:n :}
+   [: DEFAULT-CFG WS:START ;] catch {: code:n :}
    code E-WS-STATE = if 0 exit then
    code 0<> if code throw then
    1 ;
@@ -1868,7 +1846,7 @@ TASK:MIN-STACK TASK:TASK STOP-TASK \ runs WS:STOP while this task answers a clos
    s" a stop while a handler call runs briefly" SECTION
    0 PROBING atomic!
    0 PROBE-END atomic!
-   2 SIZED WS:START
+   DEFAULT-CFG WS:START
    OPENS {: conn:TCP4:connection sock:WS:socket :}
    conn true WS-OPCODE:TEXT s" brief" SAY
    [: PROBING atomic@ ;] AWAITED drop
@@ -1887,25 +1865,6 @@ TASK:MIN-STACK TASK:TASK STOP-TASK \ runs WS:STOP while this task answers a clos
    ['] RESTARTED AWAITED drop
    WS:STOP ;
 
-: SEND-HELD ( -- )
-   0 HELD @ s" wrapped" WS:SEND-TEXT ;
-
-\ A slot's generation wraps within a handle's upper half: the socket after the
-\ one that carried the last generation is current, and a send through it is
-\ queued.
-: WRAP-CASE ( -- )
-   s" a slot whose generation wraps" T-LABEL
-   1 SIZED WS:START
-   0 WS-TEST:LAST-GEN
-   OPENS {: conn:TCP4:connection sock:WS:socket :}
-   conn TCP4:CLOSE DROP-STATUS
-   sock LOST CLOSED-WITH
-   OPENS drop {: next:TCP4:connection :}
-   [: SEND-HELD ;] catch 0 T=
-   next TCP4:CLOSE DROP-STATUS
-   WS:STOP ;
-
-
 \ WS's task ending under an idle socket retires the socket's slot and wakes
 \ its task, which ends at once, its handler untold, while the server serves
 \ on. A stop then finds WS's task gone.
@@ -1913,7 +1872,7 @@ TASK:MIN-STACK TASK:TASK STOP-TASK \ runs WS:STOP while this task answers a clos
    s" WS's task ended under an idle socket" SECTION
    0 TASKS-ENDED atomic!
    CLOSED-N atomic@ {: told:n :}
-   2 SIZED WS:START
+   DEFAULT-CFG WS:START
    s" /counted" UPGRADE OPENED drop {: conn:TCP4:connection :}
    WS-TEST:HALT-TASK
    conn ENDS
@@ -1930,7 +1889,7 @@ TASK:MIN-STACK TASK:TASK STOP-TASK \ runs WS:STOP while this task answers a clos
    0 TASKS-ENDED atomic!
    0 CALL-N atomic!
    0 LATE-READY atomic!
-   2 SIZED WS:START
+   DEFAULT-CFG WS:START
    s" GET" s" /late" REQ-START GOOD-LINES S\" \r\n" REQ+
    DIAL {: conn:TCP4:connection :}
    conn REQ$ SEND-RAW
@@ -1958,7 +1917,7 @@ TASK:MIN-STACK TASK:TASK STOP-TASK \ runs WS:STOP while this task answers a clos
    s" the server's stop under an open socket" SECTION
    0 TASKS-ENDED atomic!
    CLOSED-N atomic@ {: told:n :}
-   2 SIZED WS:START
+   DEFAULT-CFG WS:START
    s" /counted" UPGRADE OPENED drop {: conn:TCP4:connection :}
    HTTP:STOP
    s" the socket's task ended at the stop, unkilled" T-LABEL
@@ -1977,7 +1936,7 @@ TASK:MIN-STACK TASK:TASK STOP-TASK \ runs WS:STOP while this task answers a clos
 : KILLED-ROUTE-CASE ( -- )
    s" the server's kill of a route that accepted" SECTION
    0 PAUSED-READY atomic!
-   2 SIZED WS:START
+   DEFAULT-CFG WS:START
    s" GET" s" /paused" REQ-START GOOD-LINES S\" \r\n" REQ+
    DIAL {: conn:TCP4:connection :}
    conn REQ$ SEND-RAW
@@ -2016,7 +1975,9 @@ TASK:MIN-STACK TASK:TASK STOP-TASK \ runs WS:STOP while this task answers a clos
 
 : WANT-TRANSCRIPT ( -- )
    0 WANT-U !
-   s" == the socket past capacity" W
+   s" == many sockets at once" W
+   s" > text 5 6669727374" W
+   s" < text 5 6669727374" W
    s" > text 4 6c617374" W
    s" < text 4 6c617374" W
    s" == handshake" W
@@ -2330,9 +2291,8 @@ TASK:MIN-STACK TASK:TASK STOP-TASK \ runs WS:STOP while this task answers a clos
    $C3 NOT-UTF8 0 SPAN:U8!
    $28 NOT-UTF8 1 SPAN:U8! ;
 
-\ The table full first, while no other socket holds a slot.
 : CASES ( -- )
-   CAPACITY-CASE
+   CROWD-CASE
    HANDSHAKE-CASE REJECTION-CASES TOLERANT-CASE
    ECHO-CASE BAD-TEXT-CASE LENGTH-CASES FRAGMENT-CASES PING-CASES EARLY-CASE
    FIRST-CALL-CASE TASK-CASE
@@ -2358,13 +2318,12 @@ public
    0 LATE-GO TASK:SEMAPHORE-INIT
    INSTALL-ROUTES
    SERVER-CONFIG HTTP:START
-   CROWD SIZED WS:START
+   DEFAULT-CFG WS:START
    CASES
-   CROWD SIZED RESTART
+   DEFAULT-CFG RESTART
    STOP-CASE STALE-CASE IDLE-STOP-CASE CLOSING-STOP-CASE
-   SHRINK-CASE STRAGGLER-CASE STOP-TWICE-CASE START-RACE-CASE HANDLER-STOP-CASE
+   STRAGGLER-CASE STOP-TWICE-CASE START-RACE-CASE HANDLER-STOP-CASE
    BLOCKED-STOP-CASE BRIEF-STOP-CASE
-   WRAP-CASE
    TASK-END-CASE DROPPED-CALL-CASE HTTP-STOP-CASE KILLED-ROUTE-CASE
    HTTP:STOP
    s" every handler returned" T-LABEL

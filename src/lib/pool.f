@@ -199,6 +199,10 @@ CAST: CHUNK>N ( ^u8 -- n )
    o pl POOL-UNUSED atomic@ >= if NULLABLE:NONE exit then
    pl n STATE NULLABLE:SOME ;
 
+\ Whether a state cell shows an open generation: odd, as OPEN leaves it.
+: OPEN-CELL? ( ^n -- bool ) {: cell:^ :}
+   cell atomic@ GEN-OF 1 and 0<> ;
+
 \ Whether state s shows handle h's generation, and that it is open.
 : OPEN-GEN? ( n n -- bool ) {: s:n h:n :}
    h GEN-OF {: g:n :}
@@ -302,6 +306,16 @@ public
    pl h STATE-OF MATCH nullable
       none OF NULLABLE:NONE ENDOF
       some OF pl h rot FIND-AT ENDOF
+   ;MATCH ;
+
+\ Whether the entry a number names is open: OPEN answered a handle of it
+\ that no RETIRE has closed since; false for a number no claim took. The
+\ answer lasts only while nothing opens or retires the entry: a caller that
+\ does both under one lock reads it under that lock.
+: OPEN? ( ^pool<t> n -- bool ) {: pl:^ n:n :}
+   pl n STATE-OF MATCH nullable
+      none OF false ENDOF
+      some OF OPEN-CELL? ENDOF
    ;MATCH ;
 
 \ Closes the handle's generation and answers its entry's number, held again

@@ -10,8 +10,8 @@
 \ found by ping (config). STOP waits for handler calls at most GOODBYE-MS and
 \ STOP-MARGIN-MS: a call it leaves running retires the slot as it ends, and
 \ START is E-WS-STATE until then.
-\ STORAGE CLASS. PROCESS-WIDE tables indexed by socket slot; the handshake's
-\ scratch is TASK-LOCAL.
+\ STORAGE CLASS. PROCESS-WIDE: the slots, a POOL of one entry per socket;
+\ the handshake's scratch is TASK-LOCAL.
 
 require src/lib/error.f
 require src/lib/string.f
@@ -20,6 +20,7 @@ require src/lib/memory.f
 require src/lib/span.f
 require src/lib/task.f
 require src/lib/adt/nullable.f
+require src/lib/pool.f
 require src/lib/aio.f
 require src/lib/utf8-scalar.f
 require src/lib/base64.f
@@ -34,8 +35,8 @@ require src/lib/net/http-response.f
 package WS
 public
 
-\ One accepted connection: its slot and the count of retirements that slot had
-\ seen when it opened, so a handle kept past its socket names no later one.
+\ One accepted connection: its slot's handle, so a handle kept past its socket
+\ names no later one.
 NEWTYPE socket
 
 \ What a handler is handed, with the socket and the value ACCEPT was given:
@@ -72,11 +73,10 @@ ENUM accepted
 
 $100000 constant MESSAGE-MAX
 
-\ How a WS run is sized and bounded; WS:START reads it once.
-\ sockets bounds open sockets (past it, 503); each maps REGION-BYTES, queues
-\ up to QUEUE-MAX and costs one AIO record, its poll, beside the task's two,
-\ the wake's and the timer's. Size it from memory and descriptors: a socket is
-\ one, beside the run's four, its waker's pipe and its task's queue's two.
+\ How a WS run is bounded; WS:START reads it once. A socket maps REGION-BYTES,
+\ queues up to QUEUE-MAX and costs one AIO record, its poll, beside the task's
+\ two, the wake's and the timer's, and one descriptor, beside the run's four,
+\ its waker's pipe and its task's queue's two.
 \ An open socket from which no byte has arrived for ping ms is pinged, and
 \ lost under 1006 once pong ms more pass with none, counted from when the
 \ ping left the queue for the kernel. The count runs only while its read is
@@ -87,7 +87,6 @@ $100000 constant MESSAGE-MAX
 \ stall is how many ms a peer may take no byte of a waiting queue, or leave
 \ this end's close unanswered, before its socket closes under 1006.
 STRUCTURE config DERIVE addr
-   FIELD sockets n
    FIELD ping ms
    FIELD pong ms
    FIELD stall ms
@@ -101,15 +100,12 @@ CAST: >SOCKET ( n -- socket )
 CAST: SOCKET>N ( socket -- n )
 CAST: BLEN>N ( NUM:byte-len -- n )
 
-SCRATCH-VARIABLE CAP                        \ START's limit: the slots the tables hold
-
 \ The numbers the wake's wait and the timer's carry in WAITERS; a slot's wait
 \ carries its index.
 -1 constant WAKE-WAIT
 -2 constant TIMER-WAIT
 
 \ Every change of phase is made under LOCK.
-0 constant PHASE-NONE             \ a free slot
 1 constant PHASE-OPEN             \ frames go both ways
 2 constant PHASE-CLOSING          \ this end has sent its close frame and awaits the peer's
 3 constant PHASE-CLOSED           \ the status is final; the socket ends once its queue is written
@@ -168,11 +164,11 @@ SCRATCH-VARIABLE CAP                        \ START's limit: the slots the table
 1009 constant STATUS-TOO-BIG
 1011 constant STATUS-INTERNAL
 
-\ The slot is the low 32 bits of a handle and the slot's retirement count the
-\ rest, so sockets past SLOT-MASK is E-WS-LIMIT; the count wraps at GEN-MASK.
-32 constant GEN-SHIFT
+\ A handle is its slot's POOL handle: the slot's number in the low 32 bits
+\ and the generation OPEN gave the entry above them. An entry whose
+\ generations run out is spent, never claimed again, so no two sockets share
+\ a handle.
 $FFFFFFFF constant SLOT-MASK
-$FFFFFFFF constant GEN-MASK
 
 1000000 constant NS-PER-MS
 $C8 constant GOODBYE-MS           \ how long a stop waits for the 1001 frames to be written
@@ -213,86 +209,101 @@ ENUM pinging
    VARIANT sent FIELD at n ;VARIANT
 ;ENUM
 
-DYNAMIC-BUFFER LINK TCP4:connection
-\ The tables: CAP slots, mapped by START under LOCK while WS's task is not
-\ running. Nothing moves a slot while any task may read one, since START is
-\ E-WS-STATE while a handler call holds one (CLAIM-START), and STOP never
-\ releases them: the next START keeps them or grows them under LOCK. A socket's
-\ message buffer and scratch are one mapping (REGION), its input and outgoing
-\ queue two more; ACCEPT makes them and the task gives them back as the socket
-\ ends.
-DYNAMIC-BUFFER HANDLER [ socket n message -- ]
-DYNAMIC-BUFFER HANDLER-ARG n          \ the value ACCEPT was given, passed to every call
-DYNAMIC-BUFFER RUNNER nullable<n>     \ the socket's task; none once it has ended
-DYNAMIC-BUFFER REGION SPAN:span<u8>
-DYNAMIC-BUFFER IN SPAN:span<u8>       \ bytes read and not yet parsed
-DYNAMIC-BUFFER IN-AT n
-DYNAMIC-BUFFER IN-U n
-DYNAMIC-BUFFER OUT SPAN:span<u8>      \ the outgoing queue
-DYNAMIC-BUFFER OUT-AT n               \ its first byte not yet written
-DYNAMIC-BUFFER OUT-U n                \ its bytes queued
-DYNAMIC-BUFFER SINCE n                \ when the queue last moved, or was first filled
-DYNAMIC-BUFFER CLOSE-BY n             \ when a CLOSE gives up on the peer's answer
-DYNAMIC-BUFFER HEARD n                \ when the quiet spell began: bytes read or read armed
-DYNAMIC-BUFFER PINGED pinging         \ where that spell's ping is
-DYNAMIC-BUFFER GEN n                  \ retirements
-DYNAMIC-BUFFER PHASE n
-DYNAMIC-BUFFER STATUS n               \ the status a closed socket reports
-DYNAMIC-BUFFER TICKET AIO:ticket
-DYNAMIC-BUFFER ARMED n                \ the mask TICKET polls for; 0 when no poll is in the group
-DYNAMIC-BUFFER HEAD-U n               \ header bytes held of the frame being read
-DYNAMIC-BUFFER HEAD-WANT n            \ header bytes to hold before decoding again
-DYNAMIC-BUFFER HEAD-DONE n            \ set once the header is decoded
-DYNAMIC-BUFFER F-FIN n
-DYNAMIC-BUFFER F-WIRE n               \ the frame's opcode, as on the wire
-DYNAMIC-BUFFER F-LEN n
-DYNAMIC-BUFFER F-KEY n
-DYNAMIC-BUFFER PAY-U n                \ payload bytes of it read
-DYNAMIC-BUFFER FAILING n              \ the status a faulty frame closes under
-DYNAMIC-BUFFER MSG-U n                \ bytes of the message being reassembled
-DYNAMIC-BUFFER MSG-WIRE n             \ its opcode; 0 while there is none
-DYNAMIC-BUFFER DELIVERY n             \ DELIVERY-FREE, -OPENING, -TAKING or -CLOSING
-DYNAMIC-BUFFER ROW-STATE n            \ ROW-FREE, ROW-QUEUED or ROW-RUNNING
-DYNAMIC-BUFFER ROW-MSG message        \ what the row's call is handed
+\ The slots: one entry each of SLOTS, claimed and opened by RESERVE and
+\ retired and given back by VACATE, both under LOCK, so under LOCK a number
+\ is in use (IN-USE?) exactly while it holds a socket, reserved or published.
+\ Entries never move, so a task may keep a slot's number across a release of
+\ LOCK. Every number a claim has answered lies from LOW up to HIGH; the scans
+\ walk them all and read only the slots in use. A socket's message buffer and
+\ scratch are one mapping (REGION), its input and outgoing queue two more;
+\ ACCEPT makes them and the task gives them back as the socket ends.
+STRUCTURE slot DERIVE addr
+   FIELD link TCP4:connection
+   FIELD handler [ socket n message -- ]
+   FIELD handler-arg n                  \ the value ACCEPT was given, passed to every call
+   FIELD runner nullable<n>             \ the socket's task; none once it has ended
+   FIELD region SPAN:span<u8>
+   FIELD in SPAN:span<u8>               \ bytes read and not yet parsed
+   FIELD in-at n
+   FIELD in-u n
+   FIELD out SPAN:span<u8>              \ the outgoing queue
+   FIELD out-at n                       \ its first byte not yet written
+   FIELD out-u n                        \ its bytes queued
+   FIELD since n                        \ when the queue last moved, or was first filled
+   FIELD close-by n                     \ when a CLOSE gives up on the peer's answer
+   FIELD heard n                        \ when the quiet spell began: bytes read or read armed
+   FIELD pinged pinging                 \ where that spell's ping is
+   FIELD handle n                       \ the socket's handle, which OPEN answered
+   FIELD phase n
+   FIELD status n                       \ the status a closed socket reports
+   FIELD ticket AIO:ticket
+   FIELD armed n                        \ the mask TICKET polls for; 0 when no poll is in the group
+   FIELD head-u n                       \ header bytes held of the frame being read
+   FIELD head-want n                    \ header bytes to hold before decoding again
+   FIELD head-done n                    \ set once the header is decoded
+   FIELD f-fin n
+   FIELD f-wire n                       \ the frame's opcode, as on the wire
+   FIELD f-len n
+   FIELD f-key n
+   FIELD pay-u n                        \ payload bytes of it read
+   FIELD failing n                      \ the status a faulty frame closes under
+   FIELD msg-u n                        \ bytes of the message being reassembled
+   FIELD msg-wire n                     \ its opcode; 0 while there is none
+   FIELD delivery n                     \ DELIVERY-FREE, -OPENING, -TAKING or -CLOSING
+   FIELD row-state n                    \ ROW-FREE, ROW-QUEUED or ROW-RUNNING
+   FIELD row-msg message                \ what the row's call is handed
+;STRUCTURE
 
-\ Every column holds n slots. A column that already holds them is left as it
-\ is; fresh pages are zero, a free slot (PHASE-NONE) and row (ROW-FREE). A
-\ failed mapping throws with CAP unchanged.
-: TABLES-RESERVE ( n -- ) {: n:n :}
-   n LINK-RESERVE
-   n HANDLER-RESERVE
-   n HANDLER-ARG-RESERVE
-   n RUNNER-RESERVE
-   n REGION-RESERVE
-   n IN-RESERVE
-   n IN-AT-RESERVE
-   n IN-U-RESERVE
-   n OUT-RESERVE
-   n OUT-AT-RESERVE
-   n OUT-U-RESERVE
-   n SINCE-RESERVE
-   n CLOSE-BY-RESERVE
-   n HEARD-RESERVE
-   n PINGED-RESERVE
-   n GEN-RESERVE
-   n PHASE-RESERVE
-   n STATUS-RESERVE
-   n TICKET-RESERVE
-   n ARMED-RESERVE
-   n HEAD-U-RESERVE
-   n HEAD-WANT-RESERVE
-   n HEAD-DONE-RESERVE
-   n F-FIN-RESERVE
-   n F-WIRE-RESERVE
-   n F-LEN-RESERVE
-   n F-KEY-RESERVE
-   n PAY-U-RESERVE
-   n FAILING-RESERVE
-   n MSG-U-RESERVE
-   n MSG-WIRE-RESERVE
-   n DELIVERY-RESERVE
-   n ROW-STATE-RESERVE
-   n ROW-MSG-RESERVE ;
+TYPED-VARIABLE SLOTS POOL:pool<slot> SCRATCH-ONLY
+\ Under LOCK: the first number a claim answered, 0 before any, and one past
+\ the highest.
+SCRATCH-VARIABLE LOW
+SCRATCH-VARIABLE HIGH
+
+: SLOT-OF ( n -- ^slot )
+   SLOTS swap POOL:AT ;
+
+\ Each column of the slot a number names.
+: LINK ( n -- ^TCP4:connection ) SLOT-OF SLOT-LINK ;
+: HANDLER ( n -- ^[ socket n message -- ] ) SLOT-OF SLOT-HANDLER ;
+: HANDLER-ARG ( n -- ^n ) SLOT-OF SLOT-HANDLER-ARG ;
+: RUNNER ( n -- ^nullable<n> ) SLOT-OF SLOT-RUNNER ;
+: REGION ( n -- ^SPAN:span<u8> ) SLOT-OF SLOT-REGION ;
+: IN ( n -- ^SPAN:span<u8> ) SLOT-OF SLOT-IN ;
+: IN-AT ( n -- ^n ) SLOT-OF SLOT-IN-AT ;
+: IN-U ( n -- ^n ) SLOT-OF SLOT-IN-U ;
+: OUT ( n -- ^SPAN:span<u8> ) SLOT-OF SLOT-OUT ;
+: OUT-AT ( n -- ^n ) SLOT-OF SLOT-OUT-AT ;
+: OUT-U ( n -- ^n ) SLOT-OF SLOT-OUT-U ;
+: SINCE ( n -- ^n ) SLOT-OF SLOT-SINCE ;
+: CLOSE-BY ( n -- ^n ) SLOT-OF SLOT-CLOSE-BY ;
+: HEARD ( n -- ^n ) SLOT-OF SLOT-HEARD ;
+: PINGED ( n -- ^pinging ) SLOT-OF SLOT-PINGED ;
+: PHASE ( n -- ^n ) SLOT-OF SLOT-PHASE ;
+: STATUS ( n -- ^n ) SLOT-OF SLOT-STATUS ;
+: TICKET ( n -- ^AIO:ticket ) SLOT-OF SLOT-TICKET ;
+: ARMED ( n -- ^n ) SLOT-OF SLOT-ARMED ;
+: HEAD-U ( n -- ^n ) SLOT-OF SLOT-HEAD-U ;
+: HEAD-WANT ( n -- ^n ) SLOT-OF SLOT-HEAD-WANT ;
+: HEAD-DONE ( n -- ^n ) SLOT-OF SLOT-HEAD-DONE ;
+: F-FIN ( n -- ^n ) SLOT-OF SLOT-F-FIN ;
+: F-WIRE ( n -- ^n ) SLOT-OF SLOT-F-WIRE ;
+: F-LEN ( n -- ^n ) SLOT-OF SLOT-F-LEN ;
+: F-KEY ( n -- ^n ) SLOT-OF SLOT-F-KEY ;
+: PAY-U ( n -- ^n ) SLOT-OF SLOT-PAY-U ;
+: FAILING ( n -- ^n ) SLOT-OF SLOT-FAILING ;
+: MSG-U ( n -- ^n ) SLOT-OF SLOT-MSG-U ;
+: MSG-WIRE ( n -- ^n ) SLOT-OF SLOT-MSG-WIRE ;
+: DELIVERY ( n -- ^n ) SLOT-OF SLOT-DELIVERY ;
+: ROW-STATE ( n -- ^n ) SLOT-OF SLOT-ROW-STATE ;
+: ROW-MSG ( n -- ^message ) SLOT-OF SLOT-ROW-MSG ;
+
+\ Under LOCK: the number names a slot RESERVE claimed and VACATE has not
+\ given back. SLOTS holds every other number from LOW up to HIGH free or
+\ spent, so the scans read only these.
+: IN-USE? ( n -- bool )
+   SLOTS swap POOL:OPEN? ;
+
 
 \ The handshake's scratch, the task's own.
 TASK:+USER KEY-AT ^u8                 \ Sec-WebSocket-Key as it was sent
@@ -338,18 +349,24 @@ LOCK TASK:FACILITY-INIT
    SLOT-MASK and ;
 
 
-: HANDLE ( n -- n ) {: idx:n :}
-   idx GEN @ GEN-SHIFT lshift idx or ;
+: HANDLE ( n -- n )
+   SLOT-OF SLOT-HANDLE @ ;
 
 
-\ A handle names its slot's socket while the slot is within START's limit and
-\ has not been retired since the socket opened. A slot past the limit is one
-\ an earlier run held, whose socket is gone.
+\ Under LOCK: the slot holds a published socket.
+: PHASE-SET? ( n -- bool ) {: idx:n :}
+   idx IN-USE? 0= if false exit then
+   idx PHASE @ PHASE-RESERVED <> ;
+
+
+\ A handle names its slot's socket while the slot has not been retired since
+\ the socket opened and holds it published.
 : CURRENT? ( n -- bool ) {: h:n :}
-   h >SLOT {: idx:n :}
-   idx CAP @ >= if false exit then
-   idx PHASE @ {: phase:n :}
-   h GEN-SHIFT rshift idx GEN @ = phase PHASE-NONE <> and phase PHASE-RESERVED <> and ;
+   SLOTS h POOL:FIND
+   MATCH nullable
+      none OF false ENDOF
+      some OF drop h >SLOT PHASE-SET? ENDOF
+   ;MATCH ;
 
 
 \ Each narrows a slot's mapping (REGION), made by FILL and given back by VACATE.
@@ -678,10 +695,10 @@ LOCK TASK:FACILITY-INIT
    LOG:;LINE ;
 
 
-\ Under LOCK: the slot free, its handles stale and its mappings given back.
+\ Under LOCK: the slot free, its handles stale, its mappings given back and its
+\ entry back in SLOTS.
 : VACATE ( n -- ) {: idx:n :}
-   idx GEN @ 1+ GEN-MASK and idx GEN !
-   PHASE-NONE idx PHASE !
+   SLOTS idx HANDLE POOL:RETIRE drop
    DELIVERY-FREE idx DELIVERY !
    ROW-FREE idx ROW-STATE !
    0 idx ARMED !
@@ -689,7 +706,8 @@ LOCK TASK:FACILITY-INIT
    0 idx OUT-AT !
    0 idx OUT-U !
    idx REGION @ DROP-SPAN idx REGION !
-   idx IN @ DROP-SPAN idx IN ! ;
+   idx IN @ DROP-SPAN idx IN !
+   SLOTS idx POOL:RELEASE ;
 
 
 : CLOSE-SHUT ( n n -- bool ) {: h:n code:n :}
@@ -1059,11 +1077,6 @@ LOCK TASK:FACILITY-INIT
    ;MATCH ;
 
 
-: PHASE-SET? ( n -- bool ) {: idx:n :}
-   idx PHASE @ {: phase:n :}
-   phase PHASE-NONE <> phase PHASE-RESERVED <> and ;
-
-
 : WANTED ( n -- n ) {: idx:n :}
    idx QUEUED 0 > if AIO:READABLE AIO:WRITABLE or exit then
    AIO:READABLE ;
@@ -1184,10 +1197,17 @@ ENUM course
    again ;
 
 
+\ The numbers every claim so far has answered, as a loop takes them.
+: CLAIMED ( -- n n )
+   LOCK TASK:GET
+   HIGH @ LOW @
+   UNLOCK ;
+
+
 \ Every slot taken through its course, and the timer bounding the earliest
 \ due among them.
 : SYNC-ALL ( -- )
-   0 CAP @ 0 ?do i SYNC SOONER loop BOUND ;
+   0 CLAIMED ?do i SYNC SOONER loop BOUND ;
 
 
 \ The timer fired, so none is outstanding: the slots now due give up, are
@@ -1242,14 +1262,15 @@ ENUM course
 : ANY-SET? ( -- bool )
    LOCK TASK:GET
    false
-   CAP @ 0 ?do i PHASE @ PHASE-NONE <> if drop true leave then loop
+   HIGH @ LOW @ ?do i IN-USE? if drop true leave then loop
    LOCK TASK:RELEASE ;
 
 
 \ Under LOCK: a slot that holds a socket and no handler call is closed and
 \ retired, and its task, waiting for a call, is woken to find it retired.
 : DISCARD ( n -- ) {: idx:n :}
-   idx PHASE-SET? idx READING? and 0= if exit then
+   idx PHASE-SET? 0= if exit then
+   idx READING? 0= if exit then
    idx RUNNER @ {: runner :}
    idx LINK @ TCP4:CLOSE drop
    idx VACATE
@@ -1271,8 +1292,9 @@ ENUM course
    0 TIMER-DUE !
    LOCK TASK:GET
    1 LEFT !
+   HIGH @ LOW @
    LOCK TASK:RELEASE
-   CAP @ 0 ?do
+   ?do
       LOCK TASK:GET
       i [: DISCARD ;] [: UNLOCK ;] finally
    loop
@@ -1365,7 +1387,7 @@ ENUM course
 
 : REJECT ( HTTP:response n -- accepted ) {: answer:HTTP:response status:n :}
    status 503 = if
-      answer 503 s" websocket_unavailable" s" this server has no room for another WebSocket" HTTP:ERROR!
+      answer 503 s" websocket_unavailable" s" this server is not accepting WebSockets now" HTTP:ERROR!
       503 WS-ACCEPTED:REJECTED exit
    then
    status 426 = if
@@ -1404,15 +1426,23 @@ ENUM course
    idx S\" \r\n\r\n" QUEUE ;
 
 
+\ Under LOCK: a slot claimed for a handshake and opened at once, so its handle
+\ is known before ADOPT publishes it; the scans' numbers reach it.
+: CLAIM ( -- n )
+   SLOTS [type] slot POOL:CLAIM {: idx:n :}
+   SLOTS idx POOL:OPEN idx SLOT-OF SLOT-HANDLE !
+   PHASE-RESERVED idx PHASE !
+   LOW @ 0= if idx LOW ! then
+   idx 1+ HIGH @ max HIGH !
+   idx ;
+
+
+\ A reserved slot, or -1 while WS is not running, is stopping or its task has
+\ given everything back. A claim SLOTS rejects throws.
 : RESERVE ( -- n )
    LOCK TASK:GET
-   -1
-   RUNNING? STOP-FLAG? 0= and LEFT @ 0= and if
-      CAP @ 0 ?do
-         i PHASE @ PHASE-NONE = if drop i PHASE-RESERVED i PHASE ! leave then
-      loop
-   then
-   LOCK TASK:RELEASE ;
+   [: RUNNING? STOP-FLAG? 0= and LEFT @ 0= and if CLAIM else -1 then ;]
+   [: UNLOCK ;] finally ;
 
 
 \ A mapping that fails throws with the ones before it in the slot, for
@@ -1595,14 +1625,20 @@ ENUM turn
 \ Under LOCK: a handshake inside ACCEPT holds a slot.
 : RESERVED? ( -- bool )
    false
-   CAP @ 0 ?do i PHASE @ PHASE-RESERVED = if drop true leave then loop ;
+   HIGH @ LOW @ ?do
+      i IN-USE? if
+         i PHASE @ PHASE-RESERVED = if drop true leave then
+      then
+   loop ;
 
 
-\ Under LOCK: a slot's row is not free.
+\ Under LOCK: a slot's call is queued or running.
 : CALLING? ( -- bool )
    false
-   CAP @ 0 ?do
-      i ROW-STATE @ ROW-FREE <> if drop true leave then
+   HIGH @ LOW @ ?do
+      i IN-USE? if
+         i ROW-STATE @ ROW-FREE <> if drop true leave then
+      then
    loop ;
 
 
@@ -1615,7 +1651,7 @@ ENUM turn
 
 
 \ Each handshake inside ACCEPT finds WS stopping and gives its slot back, so
-\ none fills a slot once STOP has returned and a START may move the tables.
+\ none fills a slot once STOP has returned and a START may begin a run.
 \ Each handler call ends, retiring its slot once WS's task has left, or is
 \ still out at the deadline: a running one holds START off until it ends
 \ (CLAIM-START), and STOP drops a queued one (DROP-QUEUED). Only a handshake
@@ -1639,8 +1675,10 @@ ENUM turn
 \ socket's task, woken when the call was queued, finds its slot retired and
 \ ends.
 : DROP-QUEUED ( -- )
-   CAP @ 0 ?do
-      i ROW-STATE @ ROW-QUEUED = if i false END-CALL then
+   HIGH @ LOW @ ?do
+      i IN-USE? if
+         i ROW-STATE @ ROW-QUEUED = if i false END-CALL then
+      then
    loop ;
 
 
@@ -1662,11 +1700,9 @@ ENUM turn
    true ;
 
 
-\ START's part under LOCK: the tables mapped for n sockets, then the limit,
-\ the config's bounds and the stop's state set for the new run.
-: SET-UP ( ^config n -- ) {: cfg:^ n:n :}
-   n TABLES-RESERVE
-   n CAP !
+\ START's part under LOCK: the config's bounds and the stop's state set for
+\ the new run.
+: SET-UP ( ^config -- ) {: cfg:^ :}
    cfg WS-CONFIG:PING @ MS>N NS-PER-MS * PING-NS !
    cfg WS-CONFIG:PONG @ MS>N NS-PER-MS * PONG-NS !
    cfg WS-CONFIG:STALL @ MS>N NS-PER-MS * STALL-NS !
@@ -1676,8 +1712,8 @@ ENUM turn
 
 
 \ Under LOCK: this START claims the run, or false when WS is not idle, or
-\ when a handler call from an earlier run is still out, reading the tables
-\ SET-UP may move; every row is then free.
+\ when a handler call from an earlier run is still out, so a run holds only
+\ its own sockets; no slot then has a call queued or running.
 : CLAIM-START ( -- bool )
    CALLING? if false exit then
    RUN @
@@ -1698,16 +1734,9 @@ ENUM turn
    [: SERVE ;] WS-TASK TASK:ACTIVATE ;
 
 
-\ At least one socket, and no slot past SLOT-MASK.
-: LIMITS? ( n -- bool ) {: n:n :}
-   n 1 >= n SLOT-MASK <= and ;
-
-
 : LAUNCH ( ^config -- ^config ) {: cfg:^ :}
-   cfg WS-CONFIG:SOCKETS @ {: n:n :}
-   n LIMITS? 0= if E-WS-LIMIT throw then
    LOCK TASK:GET
-   cfg n [: SET-UP ;] [: UNLOCK ;] finally
+   cfg [: SET-UP ;] [: UNLOCK ;] finally
    TASK:SELF 0 STOPPER !
    PIPE-OPEN
    [: ACTIVATE-TASK ;] catch {: code:n :}
@@ -1717,7 +1746,7 @@ ENUM turn
 
 public
 
-\ Ping, pong and stall. Leaves sockets as it is.
+\ Ping, pong and stall.
 : DEFAULTS ( ^config -- ) {: cfg:^ :}
    30000 >MS cfg WS-CONFIG:PING !
    10000 >MS cfg WS-CONFIG:PONG !
@@ -1778,11 +1807,10 @@ public
 \ passes its bound or this task's end (message), each call with n, so
 \ whatever the handler does for `opened`, such as recording the socket under
 \ n, precedes every message. A peer gone without a close is found by ping
-\ (config). A handshake
-\ that does not pass is answered 400, or 426 naming version 13, and one past
-\ the config's sockets, or while WS is stopping, 503, through the response
-\ once the route handler returns, and `rejected` carries that status: no
-\ socket exists for it, and n is not kept.
+\ (config). A handshake that does not pass is answered 400, or 426 naming
+\ version 13, and one while WS is stopping or after its task has ended, 503,
+\ through the response once the route handler returns, and `rejected`
+\ carries that status: no socket exists for it, and n is not kept.
 \ Origin is the route handler's to check before it accepts. Outside a run or
 \ while START still starts it, it is E-WS-STATE.
 : ACCEPT ( HTTP:request HTTP:response [ socket n message -- ] n -- accepted )
