@@ -55,6 +55,7 @@ require src/lib/sparql/emit-narrow.f
 require src/lib/sparql/emit-table.f
 require src/lib/sparql/emit-union.f
 require src/lib/sparql/emit-filter.f
+require src/lib/sparql/emit-reads.f
 
 package SPARQL
 private
@@ -645,8 +646,45 @@ STRUCTURE leaf DERIVE addr
    plan group r ROW-SUBJECT {: s:n :} s it ITEM-SUBJECT !
    s 0<> if r RELATION-TRIPLE @ else NULL-PTR then it ITEM-TRIPLE ! ;
 
+\ Whether a name is marked both in m and in the plan's marks; a blank
+\ node shares nothing, as its label is its group's alone.
+: MET? ( ^plan ^marks -- bool )
+   {: plan m:^ :}
+   m MARKS-NAMES @ {: a:^ :} plan PLAN-MARKS @ MARKS-NAMES @ {: b:^ :}
+   plan TREE VAR-COUNT 1+ 0 ?do
+      a i + c@ 0<> b i + c@ 0<> and if true unloop exit then
+   loop false ;
+
+\ Unmarks each name whose variable of this frame the substitution binds
+\ on every row: no fold's bindings hold it.
+: -SUBSTITUTED ( ^plan -- )
+   {: plan :}
+   plan PLAN-MARKS @ MARKS-NAMES @ {: names:^ :}
+   plan PLAN-OUTER @ begin dup NULL-PTR <> while
+      {: l:^ :} l LAYER-BINDINGS @ {: bs:^ :}
+      bs VEC:COUNT 0 ?do
+         bs i VEC:AT BINDING-VAR @ {: var:n :}
+         plan var SUBSTITUTED? plan var BLANK-VAR? 0= and
+         plan PLAN-VARIABLES @ var VEC:AT NAME-FRAME @ plan PLAN-FRAME @ = and
+         if 0 names plan var NAME-NUMBER + c! then
+      loop l LAYER-UNDER @
+   repeat drop ;
+
+\ Whether the MINUS's group binds a name the items before it bind and the
+\ substitution does not; a MINUS that shares none removes nothing.
+: MINUS-SHARES? ( ^plan n -- bool )
+   {: plan node:n :}
+   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
+   plan NEW-MARKS plan PLAN-MARKS @ {: built:^ :}
+   plan plan TOP-LEVEL +ITEMS-BUILT
+   plan -SUBSTITUTED
+   plan NEW-MARKS plan plan TREE node NODE-A@ +SCOPE-READS
+   plan built MET?
+   work mark ARENA:CUT ;
+
 : MINUS-ITEM ( ^plan ^VEC:vector<item> n -- )
    {: plan items:^ node:n :}
+   plan node MINUS-SHARES? 0= if exit then
    plan EDGE-MINUS node NULL-PTR NULL-PTR PUSH-LEVEL
    plan plan TREE node NODE-A@ items CLOSED {: r:^ :}
    plan POP-LEVEL

@@ -4374,16 +4374,30 @@ HEAVY-SLICE-READ
 
 : TEST-EXISTS-CONSTANT ( ^ARENA:arena -- ) {: arena:^ :}
    arena ARENA:ALLOCATOR {: al:^ :}
-   s" a MINUS sharing only an outer variable in a NOT EXISTS is dropped"
-   T-LABEL
-   s" SELECT ?n WHERE { VALUES ?n { <urn:x> <urn:y> } FILTER NOT EXISTS { ?h <urn:p> ?n MINUS { ?n <urn:q> ?z } } }"
-   SLOTS-STORE al PAIR-SQL s" NOT EXISTS (" TEXT-AFTER {: m:str :}
-   m s" NOT EXISTS (" STR:COUNT-SUB 0 T=
-   m s" IS NULL" STR:COUNT-SUB 0 T=
    s" a union in an EXISTS projects no outer variable" T-LABEL
    s" SELECT ?n WHERE { VALUES ?n { <urn:x> <urn:y> } FILTER EXISTS { { ?h <urn:p> ?n } UNION { ?n <urn:q> ?h } } }"
    SLOTS-STORE al PAIR-SQL s" EXISTS (" TEXT-AFTER
    s"  AS v0" STR:COUNT-SUB 0 T= ;
+
+\ A MINUS sharing no variable with the patterns before it removes nothing:
+\ it compiles as the query without it, taking no alias.
+: TEST-MINUS-UNSHARED ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   s" a MINUS sharing no variable compiles as the query without it" T-LABEL
+   s" SELECT * WHERE { MINUS { ?h <urn:p> ?n } ?s <urn:q> ?z }"
+   SLOTS-STORE al PAIR-SQL {: m:str :}
+   m s" SELECT * WHERE { ?s <urn:q> ?z }" SLOTS-STORE al PAIR-SQL T$=
+   m al ALIASES-NAMED? TTRUE
+   s" a MINUS sharing only an outer variable compiles as the query without it"
+   T-LABEL
+   s" SELECT ?n WHERE { VALUES ?n { <urn:x> <urn:y> } FILTER NOT EXISTS { ?h <urn:p> ?n MINUS { ?n <urn:q> ?z } } }"
+   SLOTS-STORE al PAIR-SQL {: e:str :}
+   e s" SELECT ?n WHERE { VALUES ?n { <urn:x> <urn:y> } FILTER NOT EXISTS { ?h <urn:p> ?n } }"
+   SLOTS-STORE al PAIR-SQL T$=
+   e al ALIASES-NAMED? TTRUE
+   s" a MINUS sharing a sub-select's own ?n is kept" T-LABEL
+   s" SELECT ?n WHERE { VALUES ?n { <urn:x> <urn:y> } FILTER EXISTS { { SELECT ?h WHERE { ?h <urn:p> ?n MINUS { ?n <urn:q> ?z } } } } }"
+   SLOTS-STORE al PAIR-SQL s" NOT EXISTS (" STR:COUNT-SUB 1 T= ;
 
 : TEST-EXISTS-OPTIONAL ( ^ARENA:arena -- ) {: arena:^ :}
    arena ARENA:ALLOCATOR {: al:^ :}
@@ -4791,7 +4805,8 @@ HEAVY-SLICE-READ
    [: TEST-LOOKUP-PRESENT ;] ARENA:WITH [: TEST-LOOKUP-WALK ;] ARENA:WITH
    [: TEST-KEPT ;] ARENA:WITH
    [: TEST-PART-VALUES ;] ARENA:WITH [: TEST-EXISTS-SLOTS ;] ARENA:WITH
-   [: TEST-EXISTS-CONSTANT ;] ARENA:WITH [: TEST-EXISTS-OPTIONAL ;] ARENA:WITH
+   [: TEST-EXISTS-CONSTANT ;] ARENA:WITH [: TEST-MINUS-UNSHARED ;] ARENA:WITH
+   [: TEST-EXISTS-OPTIONAL ;] ARENA:WITH
    [: TEST-OPTIONAL-OWN ;] ARENA:WITH [: TEST-REACH ;] ARENA:WITH
    [: TEST-DEAD-FILTERS ;] ARENA:WITH ;
 
