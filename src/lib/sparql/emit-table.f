@@ -840,10 +840,26 @@ STRUCTURE chain DERIVE addr
       plan scope b r RELATION-WHERE @ false MEET
    loop r done FORGET-ALL alias ;
 
-\ The derived table's rows whose columns meet the substitution.
+\ Whether the bindings hold the variable of one of cols.
+: HOLDS-ANY? ( ^VEC:vector<binding> ^VEC:vector<binding> -- bool )
+   {: bs:^ cols:^ :}
+   cols VEC:COUNT 0 ?do
+      bs cols i VEC:AT BINDING-VAR @ FIND-VAR -1 > if true unloop exit then
+   loop false ;
+
+\ Whether a layer of the substitution binds the variable of one of cols.
+: OUTER-BINDS? ( ^plan ^VEC:vector<binding> -- bool )
+   {: plan cols:^ :}
+   plan PLAN-OUTER @ begin dup NULL-PTR <> while
+      dup LAYER-BINDINGS @ cols HOLDS-ANY? if drop true exit then
+      LAYER-UNDER @
+   repeat drop false ;
+
+\ The derived table's rows whose columns meet the substitution; t itself
+\ where the substitution binds no column's variable, so +OUTER meets none.
 : SUBSTITUTED ( ^plan ^rel ^VEC:vector<binding> -- ^rel )
    {: plan t:^ cols:^ :}
-   plan PLAN-OUTER @ BINDS-ANY? 0= if t exit then
+   plan cols OUTER-BINDS? 0= if t exit then
    plan NEW-SQL {: from:^ :} plan NEW-CLAUSE {: where:^ :}
    plan t cols from +TABLE {: occs:^ :}
    occs VEC:COUNT 0 ?do plan occs i VEC:AT where +OUTER loop
