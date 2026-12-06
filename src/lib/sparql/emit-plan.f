@@ -586,6 +586,8 @@ defer SQL-TEST ( ^plan n -- )
 defer FORM-OF ( ^plan n -- ^form )
 \ The expression's value, a binding outside any scope.
 defer VALUE-OF ( ^plan n -- ^binding )
+\ An expression's value, written by its form, FORM-OF's.
+defer VALUE-AT ( ^plan n ^form -- ^binding )
 \ A group's `{ SELECT ... }`, the node, as a joined item.
 defer SUBQUERY-ITEM ( ^plan ^VEC:vector<item> n -- )
 \ A group's relation before its FILTERs, and the FILTER nodes; the
@@ -603,6 +605,13 @@ defer GROUP-SQL ( ^plan n ^VEC:vector<item> -- ^relation ^VEC:vector<n> )
    {: plan e:n :}
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
    plan e FORM-OF FORM-SHAPE @ work mark ARENA:CUT ;
+
+\ Cuts the work arena back to m0 where it stands at m1: the forms lie
+\ between, and the writing left nothing above them.
+: DROP-FORMS ( ^plan n n -- )
+   {: plan m0:n m1:n :}
+   plan WORK-ARENA {: work:^ :}
+   work ARENA:MARK m1 = if work m0 ARENA:CUT then ;
 
 \ Whether VALUE-OF a form is native or has a spread.
 : VALUED? ( ^form -- bool )

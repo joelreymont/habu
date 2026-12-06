@@ -108,10 +108,9 @@ require src/lib/sparql/expression.f
 package SPARQL
 private
 
-\ An expression's term, test and value, written by its form, FORM-OF's.
+\ An expression's term and test, written by its form, FORM-OF's.
 defer TERM-OF+ ( ^plan n ^form -- )
 defer TEST-OF+ ( ^plan n ^form -- )
-defer VALUE-AT ( ^plan n ^form -- ^binding )
 
 : EACH+ ( ^plan n ^form n [ ^plan n ^form -- ] -- )
    {: plan expressions:n f:^ at:n q :} plan TREE {: state :}
@@ -753,13 +752,13 @@ defer VALUE-AT ( ^plan n ^form -- ^binding )
    negated 0= plan e CONDITION? and if
       plan PLAN-OUT @ {: out:^ :} k BINDING-SQL @ {: ks:^ :}
       plan s" (" SQL+ plan out ks +OPEN-GUARD plan out ks +BARE
-      plan s"  = " SQL+ plan out 0 k BINDING-SHAPE @ c +NATIVE
+      plan s"  = " SQL+ plan out 0 k BINDING-SHAPE @ c NULL-PTR +NATIVE
       plan out ks +CLOSE-GUARD plan s" )" SQL+ true exit
    then
    negated if s"  <> " else s"  = " then {: op:str :}
    plan k [:
       plan s" coalesce(" SQL+ plan PLAN-OUT @ k +BINDING plan op SQL+
-      plan plan PLAN-OUT @ 0 k BINDING-SHAPE @ c +NATIVE
+      plan plan PLAN-OUT @ 0 k BINDING-SHAPE @ c NULL-PTR +NATIVE
       plan negated MISSED+
    ;] ANSWER+ true ;
 
@@ -783,13 +782,6 @@ defer VALUE-AT ( ^plan n ^form -- ^binding )
    {: plan e:n :}
    plan TREE e NODE-K N-BINARY <> if false exit then
    plan e s" &&" INFIX-IS? plan e s" ||" INFIX-IS? or ;
-
-\ Cuts the work arena back to m0 where it stands at m1: the forms lie
-\ between, and the writing left nothing above them.
-: DROP-FORMS ( ^plan n n -- )
-   {: plan m0:n m1:n :}
-   plan WORK-ARENA {: work:^ :}
-   work ARENA:MARK m1 = if work m0 ARENA:CUT then ;
 
 \ e's test by its form f; for f NULL-PTR, by one made here and dropped
 \ after.
@@ -822,87 +814,95 @@ defer VALUE-AT ( ^plan n ^form -- ^binding )
    plan node negative INFIX-IS?
    dup if plan s" (NOT " SQL+ then ;
 
-\ +NATIVE into the statement: operand e of class c beside native shape y.
-: NATIVE+ ( ^plan n n n -- )
-   {: plan c:n y:n e:n :} plan plan PLAN-OUT @ c y e +NATIVE ;
+\ +NATIVE into the statement: operand e of form fe in class c beside native
+\ shape y, a native e written from fe.
+: NATIVE+ ( ^plan n n n ^form -- )
+   {: plan c:n y:n e:n fe:^ :}
+   fe FORM-SHAPE @ 0< if NULL-PTR else plan e fe VALUE-AT then {: b:^ :}
+   plan plan PLAN-OUT @ c y e b +NATIVE ;
 
 \ Appends `x <= e AND x <> o`, `>=` for op `>` or `>=`, of the edges of
-\ `x op d`, x a number and d a float or double literal, y the native shape.
-: EDGE+ ( ^plan n n n str -- )
-   {: plan y:n x:n d:n op:str :}
-   plan NUMERIC y x NATIVE+
+\ `x op d`, x a number of form fx and d a float or double literal, y the
+\ native shape.
+: EDGE+ ( ^plan n n ^form n str -- )
+   {: plan y:n x:n fx:^ d:n op:str :}
+   plan NUMERIC y x fx NATIVE+
    op s" <" STR:STARTS-WITH? if s"  <= " else s"  >= " then {: test:str :}
    plan test SQL+ plan plan PLAN-OUT @ s" sparql.promoted_edge" d op +EDGE-CALL
-   plan s"  AND " SQL+ plan NUMERIC y x NATIVE+ plan s"  <> " SQL+
+   plan s"  AND " SQL+ plan NUMERIC y x fx NATIVE+ plan s"  <> " SQL+
    plan plan PLAN-OUT @ s" sparql.promoted_open" d op +EDGE-CALL ;
 
-\ Appends `(x op d)` for op = <> < <= > or >=, x a number and d a float or
-\ double literal, x promoted to d's type as SPARQL does; y the native shape.
-: PROMOTED+ ( ^plan n n n str -- )
-   {: plan y:n x:n d:n op:str :}
+\ Appends `(x op d)`, number x of form fx promoted as SPARQL does to the
+\ type of float or double literal d; y the native shape.
+: PROMOTED+ ( ^plan n n ^form n str -- )
+   {: plan y:n x:n fx:^ d:n op:str :}
    op s" <>" STR:= if
-      plan s" (NOT " SQL+ plan y x d s" =" RECURSE plan s" )" SQL+ exit
+      plan s" (NOT " SQL+ plan y x fx d s" =" RECURSE plan s" )" SQL+ exit
    then
    plan s" (" SQL+
    op s" =" STR:= if
-      plan y x d s" >=" EDGE+ plan s"  AND " SQL+ plan y x d s" <=" EDGE+
-   else plan y x d op EDGE+ then
+      plan y x fx d s" >=" EDGE+ plan s"  AND " SQL+
+      plan y x fx d s" <=" EDGE+
+   else plan y x fx d op EDGE+ then
    plan s" )" SQL+ ;
 
-\ Appends `(a = m)` of operands a and m in class c, y the native shape, by
-\ PROMOTED+ where one is a float or double literal.
-: IN-MEMBER+ ( ^plan n n n n -- )
-   {: plan c:n y:n a:n m:n :}
-   plan m FLOATING? if plan y a m s" =" PROMOTED+ exit then
-   plan a FLOATING? if plan y m a s" =" PROMOTED+ exit then
-   plan s" (" SQL+ plan c y a NATIVE+ plan s"  = " SQL+
-   plan c y m NATIVE+ plan s" )" SQL+ ;
+\ Appends `(a = m)` of operands a and m of forms fa and fm in class c, y
+\ the native shape, by PROMOTED+ where one is a float or double literal.
+: IN-MEMBER+ ( ^plan n n n ^form n ^form -- )
+   {: plan c:n y:n a:n fa:^ m:n fm:^ :}
+   plan m FLOATING? if plan y a fa m s" =" PROMOTED+ exit then
+   plan a FLOATING? if plan y m fm a s" =" PROMOTED+ exit then
+   plan s" (" SQL+ plan c y a fa NATIVE+ plan s"  = " SQL+
+   plan c y m fm NATIVE+ plan s" )" SQL+ ;
 
-\ `(a = m1 OR ...)`, under NOT for NOT IN, of `a IN (list)` in class c, y
-\ the native shape.
-: IN-MEMBERS+ ( ^plan n n n -- )
-   {: plan node:n c:n y:n :} plan TREE {: state :}
+\ `(a = m1 OR ...)`, under NOT for NOT IN, of `a IN (list)` of form f in
+\ class c, y the native shape.
+: IN-MEMBERS+ ( ^plan n ^form n n -- )
+   {: plan node:n f:^ c:n y:n :} plan TREE {: state :}
    plan node s" NOT IN" NEGATED+ {: negated:bool :}
-   state node NODE-A@ {: a:n :}
+   state node NODE-A@ {: a:n :} f 0 ARG-FORM {: fa:^ :}
    state node NODE-B@ {: list:n :}
    plan s" (" SQL+
-   list begin dup 0<> while
-      {: each:n :}
+   1 list begin dup 0<> while
+      {: i:n each:n :}
       each list <> if plan s"  OR " SQL+ then
-      plan c y a state each NODE-A@ IN-MEMBER+
-      state each NODE-B@
-   repeat drop plan s" )" SQL+
+      plan c y a fa state each NODE-A@ f i ARG-FORM IN-MEMBER+
+      i 1+ state each NODE-B@
+   repeat 2drop plan s" )" SQL+
    negated if plan s" )" SQL+ then ;
 
-\ `(a IN (list))` or NOT IN of the node's native operands in class c;
-\ IN-MEMBERS+ where one is a float or double literal.
-: NATIVE-IN+ ( ^plan n n -- )
-   {: plan node:n c:n :} plan TREE {: state :}
-   plan node IN-SHAPE {: y:n :}
+\ `(a IN (list))` or NOT IN of the node's native operands in class c, f
+\ its form; IN-MEMBERS+ where one is a float or double literal.
+: NATIVE-IN+ ( ^plan n ^form n -- )
+   {: plan node:n f:^ c:n :} plan TREE {: state :}
+   f IN-SHAPE {: y:n :}
    plan state node NODE-A@ FLOATING? plan node FLOATING-MEMBER? or if
-      plan node c y IN-MEMBERS+ exit
+      plan node f c y IN-MEMBERS+ exit
    then
-   plan s" (" SQL+ plan c y state node NODE-A@ NATIVE+
+   plan s" (" SQL+ plan c y state node NODE-A@ f 0 ARG-FORM NATIVE+
    plan node s" NOT IN" INFIX-IS? if plan s"  NOT" SQL+ then
    plan s"  IN (" SQL+
    state node NODE-B@ {: list:n :}
-   list begin dup 0<> while
-      {: each:n :}
+   1 list begin dup 0<> while
+      {: i:n each:n :}
       each list <> if plan s" ," SQL+ then
-      plan c y state each NODE-A@ NATIVE+
-      state each NODE-B@
-   repeat drop plan s" ))" SQL+ ;
+      plan c y state each NODE-A@ f i ARG-FORM NATIVE+
+      i 1+ state each NODE-B@
+   repeat 2drop plan s" ))" SQL+ ;
 
 \ Appends `(k IN (in(c1),...))` in a condition, else coalesced to false, NOT
-\ IN and `true` where negated, of `a IN (list)`, k IRI-bound; whether it did.
-: +IRI-IN ( ^plan n -- bool )
-   {: plan node:n :}
+\ IN and `true` where negated, of `a IN (list)` of form f, k IRI-bound;
+\ whether it did.
+: +IRI-IN ( ^plan n ^form -- bool )
+   {: plan node:n f:^ :}
    plan node IRI-IN-VAR {: k:^ :}
    k NULL-PTR = if false exit then
    plan node s" NOT IN" INFIX-IS? {: negated:bool :}
-   negated 0= plan node CONDITION? and if plan node 0 NATIVE-IN+ true exit then
+   negated 0= plan node CONDITION? and if
+      plan node f 0 NATIVE-IN+ true exit
+   then
    plan k [:
-      plan s" coalesce(" SQL+ plan node 0 NATIVE-IN+ plan negated MISSED+
+      plan s" coalesce(" SQL+ plan node f 0 NATIVE-IN+ plan negated MISSED+
    ;] ANSWER+ true ;
 
 : +TERM-IN ( ^plan n ^form -- bool )
@@ -915,13 +915,13 @@ defer VALUE-AT ( ^plan n ^form -- ^binding )
 
 : IN+ ( ^plan n ^form -- )
    {: plan node:n f:^ :} plan TREE {: state :}
-   plan node IN-CLASS {: c:n :}
-   c 0<> if plan node c NATIVE-IN+ exit then
+   plan node f IN-CLASS {: c:n :}
+   c 0<> if plan node f c NATIVE-IN+ exit then
    plan node KEYED-NOT-IN {: k:^ :}
    k NULL-PTR <> if
       plan plan PLAN-OUT @ k state node NODE-B@ +KEYED-NOT-IN exit
    then
-   plan node +IRI-IN if exit then
+   plan node f +IRI-IN if exit then
    plan node f +TERM-IN if exit then
    plan node s" NOT IN" NEGATED+ {: negated:bool :}
    plan s" sparql.in(" SQL+
@@ -937,23 +937,24 @@ defer VALUE-AT ( ^plan n ^form -- ^binding )
    plan state node NODE-A@ f 0 ARG-FORM TERM-OF+ plan s" ," SQL+
    plan state node NODE-B@ f 1 ARG-FORM TERM-OF+ plan s" )" SQL+ ;
 
-: COMPUTED? ( ^plan n -- bool )
-   {: plan e:n :}
-   plan TREE e VARIABLE? if false exit then plan e NATIVE-VALUE? ;
+: COMPUTED? ( ^plan n ^form -- bool )
+   {: plan e:n fe:^ :}
+   plan TREE e VARIABLE? if false exit then fe FORM-SHAPE @ 0< 0= ;
 
 \ Both ordered operands need COLLATE "C": computed case conversions
 \ carry an explicit "pg_unicode_fast" collation.
-: NATIVE-PAIR+ ( ^plan n n str bool -- )
-   {: plan node:n c:n op:str ordered:bool :} plan TREE {: state :}
-   plan node PAIR-SHAPE {: y:n :}
+: NATIVE-PAIR+ ( ^plan n ^form n str bool -- )
+   {: plan node:n f:^ c:n op:str ordered:bool :} plan TREE {: state :}
+   f PAIR-SHAPE {: y:n :}
    state node NODE-A@ {: a:n :} state node NODE-B@ {: b:n :}
-   plan b FLOATING? if plan y a b op PROMOTED+ exit then
-   plan a FLOATING? if plan y b a op MIRRORED PROMOTED+ exit then
+   f 0 ARG-FORM {: fa:^ :} f 1 ARG-FORM {: fb:^ :}
+   plan b FLOATING? if plan y a fa b op PROMOTED+ exit then
+   plan a FLOATING? if plan y b fb a op MIRRORED PROMOTED+ exit then
    ordered c TEXTUAL = and {: text:bool :}
-   plan s" (" SQL+ plan c y a NATIVE+
+   plan s" (" SQL+ plan c y a fa NATIVE+
    text if plan s\"  COLLATE \"C\"" SQL+ then
-   plan s"  " SQL+ plan op SQL+ plan s"  " SQL+ plan c y b NATIVE+
-   text plan b COMPUTED? and if plan s\"  COLLATE \"C\"" SQL+ then
+   plan s"  " SQL+ plan op SQL+ plan s"  " SQL+ plan c y b fb NATIVE+
+   text plan b fb COMPUTED? and if plan s\"  COLLATE \"C\"" SQL+ then
    plan s" )" SQL+ ;
 
 : +TERM-EQUAL ( ^plan n ^form -- bool )
@@ -969,10 +970,10 @@ defer VALUE-AT ( ^plan n ^form -- ^binding )
 : EQUAL+ ( ^plan n ^form -- )
    {: plan node:n f:^ :} plan TREE {: state :}
    plan node +DATATYPE-EQUAL if exit then
-   plan node PAIR-CLASS {: c:n :}
+   plan node f PAIR-CLASS {: c:n :}
    c 0<> if
       plan node s" !=" INFIX-IS? if s" <>" else s" =" then {: op:str :}
-      plan node c op false NATIVE-PAIR+ exit
+      plan node f c op false NATIVE-PAIR+ exit
    then
    plan node KEYED-UNEQUAL {: k:^ x:n :}
    k NULL-PTR <> if plan plan PLAN-OUT @ k x +KEYED-UNEQUAL exit then
@@ -985,9 +986,9 @@ defer VALUE-AT ( ^plan n ^form -- ^binding )
 
 : ORDERED+ ( ^plan n ^form -- )
    {: plan node:n f:^ :}
-   plan node PAIR-CLASS {: c:n :}
+   plan node f PAIR-CLASS {: c:n :}
    c 0<> if
-      plan node c plan TREE node TEXT$ true NATIVE-PAIR+ exit
+      plan node f c plan TREE node TEXT$ true NATIVE-PAIR+ exit
    then
    plan s" sparql.relation('" SQL+
    plan node s" <" INFIX-IS? if plan s" <" SQL+ then
@@ -1805,14 +1806,10 @@ defer VALUE-AT ( ^plan n ^form -- ^binding )
    plan e f TEXT+ ;
 
 : COMPUTE-VALUE ( ^plan n ^form -- ^binding )
-   {: plan e:n f:^ :} plan TREE {: state :}
-   state e VARIABLE? if
-      plan plan PLAN-SCOPE @ plan e VAR LOOKUP {: b:^ :}
-      b NULL-PTR <> if b exit then
-   then
+   {: plan e0:n f0:^ :} plan e0 f0 RESOLVED {: e:n f:^ b:^ :}
+   b NULL-PTR <> if b exit then
+   plan TREE {: state :}
    state e CONSTANT? if plan e CONSTANT-VALUE exit then
-   f FORM-CHOSEN @ {: k:n :}
-   k 0<> if plan state e k ARGUMENT@ f k ARG-FORM recurse exit then
    state e NODE-K N-CALL = if
       state e s" IF COALESCE" CALL-IN? f VALUED? and if
          plan e f SELECT-VALUE exit

@@ -3370,6 +3370,13 @@ HEAVY-SLICE-READ
    s" SELECT ?s WHERE { ?s <urn:n> ?n FILTER(?n IN (5, 6)) }" typed al PAIR-SQL
    s" hash_numeric(t1.n) IN (hash_numeric(sparql.numeric($1)),hash_numeric(sparql.numeric($2)))"
    STR:COUNT-SUB 1 T=
+   s" a settled IF's chosen variable meets a column through its digest" T-LABEL
+   al 0 [type] u8 VEC:NEW {: held:^ :}
+   typed s\" \"digest\": \"hash_numeric\"}"
+   s\" \"digest\": \"hash_numeric\", \"notnull\": true}" held PAIR-REPLACE
+   s" SELECT ?s WHERE { ?s <urn:n> ?n FILTER(IF(ISLITERAL(?n), ?n, 0) = 5) }"
+   held VEC:BYTES al PAIR-SQL
+   s" hash_numeric(t1.n) = hash_numeric(sparql.numeric($1))" STR:COUNT-SUB 1 T=
    s" a double compares with a number natively, without the number's digest"
    T-LABEL
    s" SELECT ?s WHERE { ?s <urn:n> ?n FILTER(?n = 1e0) }" typed al PAIR-SQL
@@ -3403,6 +3410,12 @@ HEAVY-SLICE-READ
    high STR:COUNT-SUB 1 T=
    s" SELECT ?s WHERE { ?s <urn:n> ?n FILTER(5 <= ?n) }" ord al PAIR-SQL
    low STR:COUNT-SUB 1 T=
+   s" a settled IF's chosen variable meets a column through its bound" T-LABEL
+   al 0 [type] u8 VEC:NEW {: held:^ :}
+   ord s\" \"digest\": \"hash_numeric\"}"
+   s\" \"digest\": \"hash_numeric\", \"notnull\": true}" held PAIR-REPLACE
+   s" SELECT ?s WHERE { ?s <urn:n> ?n FILTER(IF(ISLITERAL(?n), ?n, 0) > 5) }"
+   held VEC:BYTES al PAIR-SQL low STR:COUNT-SUB 1 T=
    s" a double's bound is its edge, both edges' for `=`" T-LABEL
    s" SELECT ?s WHERE { ?s <urn:n> ?n FILTER(?n = 2933137e0) }" ord al
    PAIR-SQL {: eq:str :}
@@ -3567,6 +3580,9 @@ HEAVY-SLICE-READ
 : IN-NEST-SQL ( -- str )
    s" SELECT $3||coalesce(string_agg(r.b,',' ORDER BY r.n),'')||']}}' FROM (SELECT q.b,sparql.within(48+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1048576) AS n FROM (SELECT (jsonb_build_object($4,t.term(t2.v0)))::text AS b FROM (SELECT t1.s AS v0 FROM t.w AS t1 WHERE ((((((((((((t1.o IN (sparql.numeric($1))) IN (t.flag($2))) IN (t.flag($2))) IN (t.flag($2))) IN (t.flag($2))) IN (t.flag($2))) IN (t.flag($2))) IN (t.flag($2))) IN (t.flag($2))) IN (t.flag($2))) IN (t.flag($2))) IN (t.flag($2))) AND t1.s IS NOT NULL) AS t2 OFFSET 0) AS q) AS r" ;
 
+: GENERIC-NEST-SQL ( -- str )
+   s" SELECT $3||coalesce(string_agg(r.b,',' ORDER BY r.n),'')||']}}' FROM (SELECT q.b,sparql.within(48+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1048576) AS n FROM (SELECT (jsonb_build_object($4,t.term(t2.v0)))::text AS b FROM (SELECT t1.s AS v0 FROM t.w AS t1 WHERE sparql.equal(sparql.boolean(sparql.equal(sparql.boolean(sparql.equal(sparql.boolean(sparql.equal(sparql.boolean(sparql.equal(sparql.boolean(sparql.equal(sparql.boolean(sparql.equal(sparql.boolean(sparql.equal(sparql.boolean(sparql.equal(sparql.boolean(sparql.equal(sparql.boolean(sparql.equal(sparql.boolean((t1.o = sparql.numeric($1))),$2)),$2)),$2)),$2)),$2)),$2)),$2)),$2)),$2)),$2)),$2) AND t1.s IS NOT NULL) AS t2 OFFSET 0) AS q) AS r" ;
+
 \ 12 nested comparisons compile to want within a quarter of HEAVY-MAP: a
 \ level that wrote its native operand twice would write the innermost 2^12
 \ times.
@@ -3578,15 +3594,33 @@ HEAVY-SLICE-READ
    q VEC:BYTES store sql HEAVY-COMPILE {: ok:bool peak:n :}
    ok TTRUE  sql VEC:BYTES want T$=  peak HEAVY-MAP 4 / <= TTRUE ;
 
+\ 48 nested comparisons compile within a quarter of HEAVY-MAP: a level that
+\ formed its operands again would map more with each level around it.
+: NEST-BOUNDED ( str str ^scoped ^ALLOC:allocator -- )
+   {: inner:str outer:str store:^ al:^ :}
+   al 0 [type] u8 VEC:NEW {: q:^ :}
+   al 0 [type] u8 VEC:NEW {: sql:^ :}
+   inner outer 48 q COMPARE-NEST
+   q VEC:BYTES store sql HEAVY-COMPILE {: ok:bool peak:n :}
+   ok TTRUE  peak HEAVY-MAP 4 / <= TTRUE ;
+
 \ Nests of `=` and of IN on SPREAD-STORE, whose boolean root makes each
-\ comparison a native operand of the one around it.
+\ comparison a native operand of the one around it, and of `=` on
+\ TYPED-STORE, which has none.
 : TEST-COMPARE-NEST ( ^ARENA:arena -- ) {: arena:^ :}
    arena ARENA:ALLOCATOR {: al:^ :}
    SPREAD-STORE s" {}" arena SCOPED-READ {: store:^ :}
    s" a nest of = writes each level's native operand once" T-LABEL
    s" ?x = 1" s" ) = true" EQUAL-NEST-SQL store al NEST-COMPILES
    s" a nest of IN writes each level's native operand once" T-LABEL
-   s" ?x IN (1)" s" ) IN (true)" IN-NEST-SQL store al NEST-COMPILES ;
+   s" ?x IN (1)" s" ) IN (true)" IN-NEST-SQL store al NEST-COMPILES
+   s" a nest of 48 = forms each level's operands once" T-LABEL
+   s" ?x = 1" s" ) = true" store al NEST-BOUNDED
+   s" a nest of 48 IN forms each level's operands once" T-LABEL
+   s" ?x IN (1)" s" ) IN (true)" store al NEST-BOUNDED
+   TYPED-STORE s" {}" arena SCOPED-READ {: typed:^ :}
+   s" a nest of = with no boolean root compiles generically" T-LABEL
+   s" ?x = 1" s" ) = true" GENERIC-NEST-SQL typed al NEST-COMPILES ;
 
 \ A statement writes each key twice, in its row_number and its ORDER BY.
 : TEST-ORDER-SPREAD ( ^ARENA:arena -- ) {: arena:^ :}

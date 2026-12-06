@@ -167,12 +167,6 @@ private
    b NULL-PTR = if b exit then
    b BINDING-SHAPE @ 0< if NULL-PTR else b then ;
 
-: NATIVE-VALUE? ( ^plan n -- bool ) FORM-SHAPE-OF 0< 0= ;
-
-: NATIVE-VALUE ( ^plan n -- ^binding )
-   {: plan e:n :}
-   plan e NATIVE-VALUE? if plan e VALUE-OF else NULL-PTR then ;
-
 \ The expression's binding where it is a variable bound natively to a
 \ boolean shape, else NULL-PTR.
 : BOOLEAN-VAR ( ^plan n -- ^binding )
@@ -244,9 +238,9 @@ private
    d XSD-TIME$ STR:=
    plan TREE e TEXT$ UTC-TIME? and if TIME else 0 then ;
 
-: OPERAND-CLASS ( ^plan n -- n )
-   {: plan e:n :}
-   plan e FORM-SHAPE-OF {: y:n :}
+\ The class of operand e, whose form has shape y.
+: OPERAND-CLASS ( ^plan n n -- n )
+   {: plan e:n y:n :}
    y 0< if plan e LITERAL-CLASS exit then
    plan y NUMBERS? if NUMERIC exit then
    plan y STRINGS? if TEXTUAL exit then
@@ -255,53 +249,78 @@ private
    plan y TIMES? if TIME exit then
    plan y BOOLEANS? if BOOLEAN else 0 then ;
 
-\ Folds operand e into class c of the operands before it, -1 before the
+\ Folds class x into class c of the operands before it, -1 before the
 \ first: 0 once two differ or one has none.
-: JOIN-CLASS ( ^plan n n -- n )
-   {: plan c:n e:n :}
-   plan e OPERAND-CLASS {: x:n :}
+: JOIN-CLASS ( n n -- n )
+   {: c:n x:n :}
    c 0< if x exit then
    c x = if c else 0 then ;
 
-: PAIR-NATIVE ( ^plan n -- ^binding )
-   {: plan e:n :} plan TREE {: state :}
-   plan state e NODE-A@ NATIVE-VALUE dup NULL-PTR <> if exit then drop
-   plan state e NODE-B@ NATIVE-VALUE ;
+\ Operand e of form f followed through the arms settled IFs choose: the
+\ operand reached, its form, and its binding where the scope binds it.
+: RESOLVED ( ^plan n ^form -- n ^form ^binding )
+   {: plan e:n f:^ :} plan TREE {: state :}
+   state e VARIABLE? if
+      plan plan PLAN-SCOPE @ plan e VAR LOOKUP {: b:^ :}
+      b NULL-PTR <> if e f b exit then
+   then
+   f FORM-CHOSEN @ {: k:n :}
+   k 0= if e f NULL-PTR exit then
+   plan state e k ARGUMENT@ f k ARG-FORM RECURSE ;
 
-\ The shape of the operand PAIR-NATIVE writes, else -1; it writes nothing.
-: PAIR-SHAPE ( ^plan n -- n )
-   {: plan e:n :} plan TREE {: state :}
-   plan state e NODE-A@ FORM-SHAPE-OF dup 0< 0= if exit then drop
-   plan state e NODE-B@ FORM-SHAPE-OF -1 max ;
+\ The digest operand e's value of form f has, without writing it.
+: VALUE-DIGEST ( ^plan n ^form -- str )
+   RESOLVED nip nip {: b:^ :}
+   b NULL-PTR = if s" " else b BINDING-DIGEST @ then ;
 
-: PAIR-CLASS ( ^plan n -- n )
-   {: plan e:n :} plan TREE {: state :}
-   plan state e NODE-A@ NATIVE-VALUE? {: a:bool :}
-   plan state e NODE-B@ NATIVE-VALUE? {: b:bool :}
-   a b or 0= if 0 exit then
-   plan plan -1 state e NODE-A@ JOIN-CLASS state e NODE-B@ JOIN-CLASS
-   {: c:n :}
+\ Operand i, 0 or 1, of binary node e.
+: PAIR-OPERAND ( ^syntax n n -- n )
+   {: state e:n i:n :}
+   i 0= if state e NODE-A@ else state e NODE-B@ then ;
+
+\ The index of the first native operand of the pair of form f, else -1.
+: FIRST-NATIVE ( ^form -- n )
+   {: f:^ :}
+   f 0 ARG-FORM FORM-SHAPE @ 0< 0= if 0 exit then
+   f 1 ARG-FORM FORM-SHAPE @ 0< 0= if 1 else -1 then ;
+
+\ The digest of the first native operand of comparison e of form f; it
+\ writes nothing.
+: PAIR-DIGEST ( ^plan n ^form -- str )
+   {: plan e:n f:^ :} f FIRST-NATIVE {: i:n :}
+   i 0< if s" " exit then
+   plan plan TREE e i PAIR-OPERAND f i ARG-FORM VALUE-DIGEST ;
+
+\ The shape of the first native operand of the comparison of form f, else
+\ -1.
+: PAIR-SHAPE ( ^form -- n )
+   {: f:^ :} f FIRST-NATIVE {: i:n :}
+   i 0< if -1 else f i ARG-FORM FORM-SHAPE @ then ;
+
+\ The class comparison e of form f compares its operands in, else 0.
+: PAIR-CLASS ( ^plan n ^form -- n )
+   {: plan e:n f:^ :} plan TREE {: state :}
+   f 0 ARG-FORM FORM-SHAPE @ {: ya:n :}
+   f 1 ARG-FORM FORM-SHAPE @ {: yb:n :}
+   ya 0< yb 0< and if 0 exit then
+   plan state e NODE-A@ ya OPERAND-CLASS
+   plan state e NODE-B@ yb OPERAND-CLASS JOIN-CLASS {: c:n :}
    c DAY <> if c exit then
-   a b and if 0 else c then ;
+   ya 0< yb 0< or if c else 0 then ;
 
-\ The shape of the first native operand of `a IN (list)`, else -1.
-: IN-SHAPE ( ^plan n -- n )
-   {: plan e:n :} plan TREE {: state :}
-   plan state e NODE-A@ FORM-SHAPE-OF dup 0< 0= if exit then drop
-   state e NODE-B@ begin dup 0<> while
-      {: each:n :}
-      plan state each NODE-A@ FORM-SHAPE-OF dup 0< 0= if exit then
-      drop state each NODE-B@
-   repeat drop -1 ;
+\ PAIR-CLASS of comparison e, formed here.
+: PAIR-CLASS-OF ( ^plan n -- n )
+   {: plan e:n :}
+   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
+   plan e plan e FORM-OF PAIR-CLASS work mark ARENA:CUT ;
 
-: NATIVES ( ^plan n -- n )
-   {: plan e:n :} plan TREE {: state :}
-   plan state e NODE-A@ NATIVE-VALUE? if 1 else 0 then
-   state e NODE-B@ begin dup 0<> while
-      {: c:n each:n :}
-      plan state each NODE-A@ NATIVE-VALUE?
-      if c 1 + else c then state each NODE-B@
-   repeat drop ;
+\ The shape of the first native operand of `a IN (list)` of form f, else
+\ -1.
+: IN-SHAPE ( ^form -- n )
+   {: f:^ :}
+   f ARG-COUNT 0 ?do
+      f i ARG-FORM FORM-SHAPE @ dup 0< 0= if unloop exit then drop
+   loop -1 ;
 
 \ Whether a member of `a IN (list)` is an xsd:float or xsd:double literal.
 : FLOATING-MEMBER? ( ^plan n -- bool )
@@ -312,19 +331,34 @@ private
       state each NODE-B@
    repeat drop false ;
 
-\ The class `a IN (list)`'s operands share, else 0: none native, an empty list
-\ (SQL's IN takes none), two for DAY, or a float or double left and in the list.
-: IN-CLASS ( ^plan n -- n )
-   {: plan e:n :} plan TREE {: state :}
+\ Folds operand e of form fe into class c of the operands before it, as
+\ JOIN-CLASS, and into the count of their native ones.
+: JOIN-OPERAND ( ^plan n n n ^form -- n n )
+   {: plan c:n natives:n e:n fe:^ :}
+   fe FORM-SHAPE @ {: y:n :}
+   c plan e y OPERAND-CLASS JOIN-CLASS
+   y 0< if natives else natives 1+ then ;
+
+\ The class `a IN (list)` of form f compares its operands in, else 0, as
+\ for an empty list: SQL's IN takes none.
+: IN-CLASS ( ^plan n ^form -- n )
+   {: plan e:n f:^ :} plan TREE {: state :}
    state e NODE-B@ 0= if 0 exit then
-   plan e NATIVES 0= if 0 exit then
    plan state e NODE-A@ FLOATING? plan e FLOATING-MEMBER? and if 0 exit then
-   plan -1 state e NODE-A@ JOIN-CLASS
-   state e NODE-B@ begin dup 0<> while
-      {: c:n each:n :}
-      plan c state each NODE-A@ JOIN-CLASS state each NODE-B@
-   repeat drop {: c:n :}
-   c DAY = plan e NATIVES 1 > and if 0 else c then ;
+   plan -1 0 state e NODE-A@ f 0 ARG-FORM JOIN-OPERAND
+   1 state e NODE-B@ begin dup 0<> while
+      {: c:n natives:n i:n each:n :}
+      plan c natives state each NODE-A@ f i ARG-FORM JOIN-OPERAND
+      i 1+ state each NODE-B@
+   repeat 2drop {: c:n natives:n :}
+   natives 0= if 0 exit then
+   c DAY = natives 1 > and if 0 else c then ;
+
+\ IN-CLASS of `a IN (list)` e, formed here.
+: IN-CLASS-OF ( ^plan n -- n )
+   {: plan e:n :}
+   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
+   plan e plan e FORM-OF IN-CLASS work mark ARENA:CUT ;
 
 \ Operand e's native binding where its shape holds IRIs alone, else
 \ NULL-PTR.
@@ -366,12 +400,10 @@ private
    v f +SQL v s" (" +SQL plan v e +TERM-ARG v s" ->>'value'," +SQL
    plan v e +TERM-ARG v s" ->>'datatype')" +SQL ;
 
-\ Appends operand e of class c beside native shape y: its native value or
-\ its `day`; a number through sparql.numeric, as y's `in` is NULL for a
-\ term y lacks.
-: +NATIVE ( ^plan ^rel n n n -- )
-   {: plan v:^ c:n y:n e:n :}
-   plan e NATIVE-VALUE {: b:^ :}
+\ Appends operand e of class c, native value b or NULL-PTR, beside shape y;
+\ a number reads through sparql.numeric: y's `in` is NULL for a term y lacks.
+: +NATIVE ( ^plan ^rel n n n ^binding -- )
+   {: plan v:^ c:n y:n e:n b:^ :}
    b NULL-PTR <> c DAY = and if
       v plan b BINDING-SHAPE @ SHAPE@ SHAPE-DAY @ b +CALL-OF exit
    then
@@ -433,15 +465,22 @@ private
 : +DIGEST-NATIVE ( ^plan ^rel str n ^binding n -- )
    {: plan v:^ d:str c:n k:^ x:n :}
    v d +SQL v s" (" +SQL
-   plan v c k BINDING-SHAPE @ x +NATIVE v s" )" +SQL ;
+   plan v c k BINDING-SHAPE @ x NULL-PTR +NATIVE
+   v s" )" +SQL ;
 
-\ Adds `d(k) = d(x)` for native k's digest d, x of class c; none for a float
-\ or double x compared as a number: 0.1 = 0.1e0, yet their digests differ.
+\ Whether digest d meets constant x of class c: a float or double x can
+\ equal a number of another digest, as 0.1 = 0.1e0.
+: DIGEST-READ? ( ^plan str n n -- bool )
+   {: plan d:str c:n x:n :}
+   d STR:LEN 0= if false exit then
+   c NUMERIC = plan x FLOATING? and 0= ;
+
+\ Adds `d(k) = d(x)` for native k's digest d, x of class c, where
+\ DIGEST-READ?.
 : +VALUE-DIGEST ( ^plan ^binding n n ^clause -- )
    {: plan k:^ c:n x:n where:^ :}
    k BINDING-DIGEST @ {: d:str :}
-   d STR:LEN 0= if exit then
-   c NUMERIC = plan x FLOATING? and if exit then
+   plan d c x DIGEST-READ? 0= if exit then
    k BINDING-SQL @ {: ks:^ :}
    plan NEW-SQL {: v:^ :} plan v ks +OPEN-GUARD plan v d ks +APPLY-BARE
    v s"  = " +SQL plan v d c k x +DIGEST-NATIVE plan v ks +CLOSE-GUARD
@@ -472,16 +511,21 @@ private
 \ A lowered `=` is its own native equality: with an untyped constant it adds
 \ +FIXED's key match or digest compare, with a typed one but a DAY the latter.
 : +EQUAL-FIXED ( ^plan n ^clause -- )
-   {: plan e:n where:^ :}
-   plan TREE e NODE-A@ {: a:n :} plan TREE e NODE-B@ {: b:n :}
-   plan e PAIR-CLASS {: c:n :}
+   {: plan e:n where:^ :} plan TREE {: state :}
+   state e NODE-A@ {: a:n :} state e NODE-B@ {: b:n :}
+   state b CONSTANT? if b else a then {: x:n :}
+   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: m0:n :}
+   plan e FORM-OF {: f:^ :}
+   plan e f PAIR-CLASS {: c:n :} plan e f PAIR-DIGEST {: d:str :}
    plan a UNTYPED? plan b UNTYPED? or if
-      plan a b c 0<> where +FIXED-EITHER exit
+      work m0 ARENA:CUT plan a b c 0<> where +FIXED-EITHER exit
    then
-   c 0= c DAY = or if exit then
-   plan TREE b CONSTANT? if b else a then {: x:n :}
-   plan TREE x CONSTANT? 0= if exit then
-   plan plan e PAIR-NATIVE c x where +VALUE-DIGEST ;
+   c 0= c DAY = or state x CONSTANT? 0= or plan d c x DIGEST-READ? 0= or if
+      work m0 ARENA:CUT exit
+   then
+   f FIRST-NATIVE {: i:n :} work ARENA:MARK {: m1:n :}
+   plan state e i PAIR-OPERAND f i ARG-FORM VALUE-AT {: k:^ :}
+   plan m0 m1 DROP-FORMS plan k c x where +VALUE-DIGEST ;
 
 : +SAME-FIXED ( ^plan n ^clause -- )
    {: plan call:n where:^ :}
@@ -541,7 +585,7 @@ private
    k NULL-PTR = if false exit then
    k BINDING-KEY @ NULL-PTR <> if false exit then
    plan state e NODE-B@ ALL-UNTYPED? 0= if false exit then
-   plan e IN-CLASS 0= ;
+   plan e IN-CLASS-OF 0= ;
 
 \ Adds what a IN constants implies: d(a) IN for a typed list lowered but by day;
 \ an untyped one's key match if keyed, else +FIXED-IN unless lowered, d(a) IN.
@@ -552,7 +596,7 @@ private
    plan state e NODE-A@ NATIVE-VAR {: k:^ :}
    k NULL-PTR = if exit then
    plan list ALL-UNTYPED? 0= if
-      plan e IN-CLASS {: c:n :}
+      plan e IN-CLASS-OF {: c:n :}
       c 0= c DAY = or if exit then
       plan k c list where +VALUES-DIGEST exit
    then
@@ -632,10 +676,9 @@ private
    op s" >" STR:= if s" <" exit then
    op s" >=" STR:= if s" <=" else op then ;
 
-\ Whether native k's digest is one the store lists in `ordered`.
-: ORDERED-DIGEST? ( ^plan ^binding -- bool )
-   {: plan k:^ :}
-   plan PLAN-STORE @ STORE-ORDERED @ k BINDING-DIGEST @ LISTED? ;
+\ Whether digest d is one the store lists in `ordered`.
+: ORDERED-DIGEST? ( ^plan str -- bool )
+   {: plan d:str :} plan PLAN-STORE @ STORE-ORDERED @ d LISTED? ;
 
 \ Appends `f(x,'op')`, f a function of a float or double literal x and
 \ comparison op.
@@ -673,14 +716,16 @@ private
    {: plan e:n where:^ :} plan TREE {: state :}
    state e NODE-K N-BINARY <> if exit then
    state e s" = < <= > >=" CALL-IN? 0= if exit then
-   plan e PAIR-CLASS {: c:n :}
-   c NUMERIC <> c INSTANT <> and c TIME <> and if exit then
-   plan e PAIR-NATIVE {: k:^ :}
-   plan k ORDERED-DIGEST? 0= if exit then
+   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: m0:n :}
+   plan e FORM-OF {: f:^ :}
+   plan e f PAIR-CLASS {: c:n :} plan e f PAIR-DIGEST {: d:str :}
+   c NUMERIC <> c INSTANT <> and c TIME <> and plan d ORDERED-DIGEST? 0= or
+   if work m0 ARENA:CUT exit then
+   f FIRST-NATIVE {: i:n :} work ARENA:MARK {: m1:n :}
+   plan state e i PAIR-OPERAND f i ARG-FORM VALUE-AT {: k:^ :}
+   plan m0 m1 DROP-FORMS
    state e NODE-A@ state e NODE-B@ state e TEXT$ {: a:n b:n op:str :}
-   plan a NATIVE-VAR NULL-PTR <> if
-      plan k c b op where +BOUNDS-OF exit
-   then
+   i 0= if plan k c b op where +BOUNDS-OF exit then
    plan k c a op MIRRORED where +BOUNDS-OF ;
 
 : +OPERAND-READ ( ^plan n ^clause -- )
@@ -744,12 +789,12 @@ private
    plan e PATTERN-TEST? if state state e NODE-A@ NODE-A@ 0 exit then
    state e NODE-K N-BINARY <> if 0 0 exit then
    state e IN? if
-      plan e IN-CLASS {: c:n :}
+      plan e IN-CLASS-OF {: c:n :}
       c 0= c DAY = or if 0 0 exit then
       state e NODE-A@ 0 exit
    then
    state e s" = != < <= > >=" CALL-IN? 0= if 0 0 exit then
-   plan e PAIR-CLASS {: c:n :}
+   plan e PAIR-CLASS-OF {: c:n :}
    c 0= c DAY = or if 0 0 exit then
    state e NODE-A@ state e NODE-B@ ;
 
@@ -846,7 +891,7 @@ private
    {: plan e:n :} plan TREE {: state :}
    state e s" IN" INFIX? if plan e FIXED-IN? exit then
    state e s" =" INFIX? 0= if false exit then
-   plan e PAIR-CLASS 0<> if false exit then
+   plan e PAIR-CLASS-OF 0<> if false exit then
    state e NODE-A@ state e NODE-B@ {: a:n b:n :}
    plan a b FIXED-PAIR? plan b a FIXED-PAIR? or ;
 
