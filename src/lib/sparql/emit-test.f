@@ -2075,6 +2075,25 @@ HEAVY-SLICE-READ
    b s" t1.c1 = ANY(E'{1,2,3}'::bigint[])" STR:COUNT-SUB 1 T=
    b s"  = ANY(" STR:COUNT-SUB 1 T= ;
 
+\ The query testing ISLITERAL(Ed) on IN-STORE's urn:word source, E0 ?w and
+\ Ed IF(ISLITERAL(E(d-1)), ?w, 0).
+: SETTLED-NEST ( n ^VEC:vector<u8> -- str )
+   {: d:n q:^ :}
+   q 0 VEC:RESIZE
+   s" SELECT ?f WHERE { ?f <urn:word> ?w FILTER (ISLITERAL(" q VEC:APPEND
+   d 0 ?do s" IF(ISLITERAL(" q VEC:APPEND loop
+   s" ?w" q VEC:APPEND
+   d 0 ?do s" ), ?w, 0)" q VEC:APPEND loop
+   s" )) }" q VEC:APPEND  q VEC:BYTES ;
+
+\ IFs nested 32 deep in each other's tests settle as their variable; one
+\ formed again by each parent would make 2^32 forms, and the test hang.
+: TEST-SETTLED-NEST ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   s" IFs nested 32 deep in their tests settle as their variable" T-LABEL
+   32 al 0 [type] u8 VEC:NEW SETTLED-NEST IN-STORE IN-KEYS al PAIR-KEYED-SQL
+   0 al 0 [type] u8 VEC:NEW SETTLED-NEST IN-STORE IN-KEYS al PAIR-KEYED-SQL T$= ;
+
 \ An IN list of IRIs on a binding with no key, a VALUES of one variable here,
 \ writes each member once: its implied IN states the test.
 : TEST-IN-ONCE ( ^ARENA:arena -- ) {: arena:^ :}
@@ -3545,6 +3564,22 @@ HEAVY-SLICE-READ
    held VEC:BYTES al PAIR-SQL
    s" hash_numeric(t1.n) IN (hash_numeric(sparql.numeric($1)),hash_numeric(sparql.numeric($2)))"
    STR:COUNT-SUB 1 T=
+   s" a settled IF compares natively as the variable it chooses" T-LABEL
+   s\" SELECT ?s WHERE { ?s <urn:a> ?o FILTER(IF(ISLITERAL(?o), ?o, 0) = \"a\") }"
+   typed al PAIR-SQL
+   s\" SELECT ?s WHERE { ?s <urn:a> ?o FILTER(?o = \"a\") }" typed al PAIR-SQL T$=
+   s" SELECT ?f WHERE { ?f <http://www.w3.org/1999/02/22-rdf-syntax-ns#predicate> ?p FILTER(IF(ISIRI(?p), ?p, <urn:z>) = <urn:a>) }"
+   IN-STORE IN-KEYS al PAIR-KEYED-SQL
+   s" SELECT ?f WHERE { ?f <http://www.w3.org/1999/02/22-rdf-syntax-ns#predicate> ?p FILTER(?p = <urn:a>) }"
+   IN-STORE IN-KEYS al PAIR-KEYED-SQL T$=
+   s" SELECT ?f WHERE { ?f <http://www.w3.org/1999/02/22-rdf-syntax-ns#predicate> ?p FILTER(IF(ISIRI(?p), ?p, <urn:z>) IN (<urn:a>, <urn:b>)) }"
+   IN-STORE IN-KEYS al PAIR-KEYED-SQL {: got:str :}
+   got s" (t1.c2 IN (k.name($1),k.name($2)))" STR:COUNT-SUB 1 T=
+   got s"  = ANY(E'{1,2,3}'::bigint[])" STR:COUNT-SUB 1 T=
+   s" SELECT ?f WHERE { ?f <http://www.w3.org/1999/02/22-rdf-syntax-ns#predicate> ?p FILTER(IF(ISIRI(?p), ?p, <urn:z>) != <urn:a>) }"
+   IN-STORE IN-KEYS al PAIR-KEYED-SQL
+   s" SELECT ?f WHERE { ?f <http://www.w3.org/1999/02/22-rdf-syntax-ns#predicate> ?p FILTER(?p != <urn:a>) }"
+   IN-STORE IN-KEYS al PAIR-KEYED-SQL T$=
    s" a double compares with a number natively, without the number's digest"
    T-LABEL
    s" SELECT ?s WHERE { ?s <urn:n> ?n FILTER(?n = 1e0) }" typed al PAIR-SQL
@@ -5080,7 +5115,7 @@ HEAVY-SLICE-READ
    [: TEST-PAIR ;] ARENA:WITH
    [: TEST-READ-ONCE ;] ARENA:WITH [: TEST-ONE-GRAPH ;] ARENA:WITH
    [: TEST-IN-SCOPE ;] ARENA:WITH [: TEST-IN-REBUILD ;] ARENA:WITH
-   [: TEST-IN-SETTLED ;] ARENA:WITH
+   [: TEST-IN-SETTLED ;] ARENA:WITH [: TEST-SETTLED-NEST ;] ARENA:WITH
    [: TEST-IN-ONCE ;] ARENA:WITH [: TEST-VALUES-KEYS ;] ARENA:WITH
    [: TEST-UNION-WALK ;] ARENA:WITH [: TEST-IN-ROW ;] ARENA:WITH
    [: TEST-SCOPE-JOIN ;] ARENA:WITH [: TEST-SCOPE-TERM ;] ARENA:WITH

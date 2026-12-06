@@ -25,11 +25,13 @@
 \ as UTC's, where a cast reads it in the session's zone; a time literal
 \ by sparql.time_of_day. A date compares as date with timestamp, never
 \ timestamptz, which reads the session's zone; a year's or month's `day`
-\ is NULL, as the generic call is. Strings order by code point, as
-\ SPARQL's do: COLLATE "C", which only an index COLLATE "C" serves; `=`,
-\ `!=`, IN and NOT IN take the columns' one deterministic collation,
-\ under which strings are equal exactly when their code points are, so
-\ an index on the column serves them. NOT IN of a keyed native binding
+\ is NULL, as the generic call is. A settled IF, one whose test the
+\ operand shapes answer, stands for the variable it chooses wherever this
+\ names a native binding or a natively bound variable. Strings order by
+\ code point, as SPARQL's do: COLLATE "C", which only an index COLLATE "C"
+\ serves; `=`, `!=`, IN and NOT IN take the columns' one deterministic
+\ collation, under which strings are equal exactly when their code points
+\ are, so an index on the column serves them. NOT IN of a keyed native binding
 \ and IRIs alone, one with a key, and `!=` of one and an IRI with a key,
 \ either way round, lower to the negation of the binding's key match: a
 \ row that holds an IRI has one of its keys, so the match is NULL only
@@ -46,13 +48,11 @@
 \ float or double literal d meets a number x as SPARQL promotes x to d's
 \ type: x is compared with the edges of the decimals that round to d, and
 \ an IN or NOT IN with one is the OR, or its negation, of each member's
-\ `=`. Each
-\ other conjunct of such a test that is `=` of a natively bound variable
-\ and an IRI or a plain or language-tagged string, either way round, IN a
-\ list of only those of it or of a settled IF that chooses it, or sameTerm
-\ of it and any constant also adds the native equality it implies. A keyed
-\ native binding's implied equality
-\ with an IRI or a plain string is its key match, one for an IN list,
+\ `=`. Each other conjunct of such a test that is `=` of a natively bound
+\ variable and an IRI or a plain or language-tagged string, either way
+\ round, IN a list of only those, or sameTerm of it and any constant also
+\ adds the native equality it implies. A keyed native binding's implied
+\ equality with an IRI or a plain string is its key match, one for an IN list,
 \ which a lowered `=` or IN of it adds too. Each other native equality or
 \ IN of a column with a `digest` f, implied or lowered, but a `day`
 \ compare or one with a float or double compared as a number, also adds
@@ -135,17 +135,36 @@ private
       literals OF drop false ENDOF
    ;MATCH ;
 
-\ The expression's binding, a variable's in the plan's scope, when
-\ native; else NULL-PTR.
+\ Operand e of form f followed through the arms settled IFs choose: the
+\ operand reached, its form, and its binding where the scope binds it.
+: RESOLVED ( ^plan n ^form -- n ^form ^binding )
+   {: plan e:n f:^ :} plan TREE {: state :}
+   state e VARIABLE? if
+      plan plan PLAN-SCOPE @ plan e VAR LOOKUP {: b:^ :}
+      b NULL-PTR <> if e f b exit then
+   then
+   f FORM-CHOSEN @ {: k:n :}
+   k 0= if e f NULL-PTR exit then
+   plan state e k ARGUMENT@ f k ARG-FORM RECURSE ;
+
+\ The native binding of a variable, or of the one a settled IF chooses, else
+\ NULL-PTR; looked up after the IF's forms are cut, so no cut frees a join.
 : NATIVE-VAR ( ^plan n -- ^binding )
-   {: plan e:n :}
-   plan TREE e NODE-K N-VAR <> if NULL-PTR exit then
+   {: plan e:n :} plan TREE {: state :}
+   state e NODE-K N-CALL = if
+      state e s" IF" CALL-IS? 0= if NULL-PTR exit then
+      plan WORK-ARENA {: work:^ :} work ARENA:MARK {: m0:n :}
+      plan e plan e FORM-OF RESOLVED 2drop work m0 ARENA:CUT {: v:n :}
+      state v NODE-K N-CALL = if NULL-PTR exit then
+      plan v RECURSE exit
+   then
+   state e NODE-K N-VAR <> if NULL-PTR exit then
    plan plan PLAN-SCOPE @ plan e VAR LOOKUP {: b:^ :}
    b NULL-PTR = if b exit then
    b BINDING-SHAPE @ 0< if NULL-PTR else b then ;
 
-\ The expression's binding where it is a variable bound natively to a
-\ boolean shape, else NULL-PTR.
+\ The expression's NATIVE-VAR binding where its shape is boolean, else
+\ NULL-PTR.
 : BOOLEAN-VAR ( ^plan n -- ^binding )
    {: plan node:n :}
    plan node NATIVE-VAR {: b:^ :}
@@ -214,18 +233,6 @@ private
    {: c:n x:n :}
    c 0< if x exit then
    c x = if c else 0 then ;
-
-\ Operand e of form f followed through the arms settled IFs choose: the
-\ operand reached, its form, and its binding where the scope binds it.
-: RESOLVED ( ^plan n ^form -- n ^form ^binding )
-   {: plan e:n f:^ :} plan TREE {: state :}
-   state e VARIABLE? if
-      plan plan PLAN-SCOPE @ plan e VAR LOOKUP {: b:^ :}
-      b NULL-PTR <> if e f b exit then
-   then
-   f FORM-CHOSEN @ {: k:n :}
-   k 0= if e f NULL-PTR exit then
-   plan state e k ARGUMENT@ f k ARG-FORM RECURSE ;
 
 \ The digest operand e's value of form f has, without writing it.
 : VALUE-DIGEST ( ^plan n ^form -- str )
@@ -445,7 +452,7 @@ private
    v s"  = " +SQL plan v d c k x +DIGEST-NATIVE plan v ks +CLOSE-GUARD
    plan where v k +STRICT-ON ;
 
-\ Adds that variable e, native as k, is constant c: its key match where k's
+\ Adds that operand e, native as k, is constant c: its key match where k's
 \ key fits c, else +HELD-TERM unless lowered; if c is held, the digest compare.
 : +FIXED ( ^plan n n bool ^clause -- )
    {: plan e:n c:n lowered:bool where:^ :}
@@ -536,24 +543,12 @@ private
    repeat drop
    plan k d ins where +IN-DIGEST ;
 
-\ Operand e's native binding: a variable's, or that of the variable a settled
-\ IF chooses, else NULL-PTR.
-: CHOSEN-VAR ( ^plan n -- ^binding )
-   {: plan e:n :} plan TREE {: state :}
-   state e VARIABLE? if plan e NATIVE-VAR exit then
-   state e NODE-K N-CALL <> if NULL-PTR exit then
-   state e s" IF" CALL-IS? 0= if NULL-PTR exit then
-   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: m0:n :}
-   plan e plan e FORM-OF RESOLVED nip nip work m0 ARENA:CUT {: b:^ :}
-   b NULL-PTR = if b exit then
-   b BINDING-SHAPE @ 0< if NULL-PTR else b then ;
-
-\ Whether IN node e is not lowered and of a CHOSEN-VAR whose binding has no
+\ Whether IN node e is not lowered and of a NATIVE-VAR whose binding has no
 \ key and an ALL-UNTYPED? list, so that +FIXED-IN states its test exactly.
 : FIXED-IN? ( ^plan n -- bool )
    {: plan e:n :} plan TREE {: state :}
    plan state e NODE-B@ ALL-UNTYPED? 0= if false exit then
-   plan state e NODE-A@ CHOSEN-VAR {: k:^ :}
+   plan state e NODE-A@ NATIVE-VAR {: k:^ :}
    k NULL-PTR = if false exit then
    k BINDING-KEY @ NULL-PTR <> if false exit then
    plan e IN-CLASS-OF 0= ;
@@ -564,7 +559,7 @@ private
    {: plan e:n where:^ :}
    plan TREE {: state :}
    state e NODE-B@ {: list:n :}
-   plan state e NODE-A@ CHOSEN-VAR {: k:^ :}
+   plan state e NODE-A@ NATIVE-VAR {: k:^ :}
    k NULL-PTR = if exit then
    plan list ALL-UNTYPED? 0= if
       plan e IN-CLASS-OF {: c:n :}
@@ -582,7 +577,7 @@ private
       plan where v k +STRICT-ON
    then plan k list where +DIGEST-IN ;
 
-\ Variable e's native binding where it has a key, else NULL-PTR.
+\ Operand e's native binding where it has a key, else NULL-PTR.
 : KEYED-VAR ( ^plan n -- ^binding )
    NATIVE-VAR {: b:^ :}
    b NULL-PTR = if b exit then
@@ -850,14 +845,14 @@ private
 \ arguments; its query's aggregate calls are columns of the grouped SELECT.
 : BUILT? ( ^syntax n -- bool ) NODE-FLAGS@ F-BUILDS and 0<> ;
 
-\ Whether e is a native variable and c an UNTYPED? constant.
+\ Whether e has a NATIVE-VAR binding and c is an UNTYPED? constant.
 : FIXED-PAIR? ( ^plan n n -- bool )
    {: plan e:n c:n :}
    plan c UNTYPED? 0= if false exit then
    plan e NATIVE-VAR NULL-PTR <> ;
 
-\ Whether node e is an `=` not lowered of a native variable and an UNTYPED?
-\ constant, or a FIXED-IN? IN, so that its implied equality is its test exactly.
+\ Whether node e is an `=` not lowered of a FIXED-PAIR? or a FIXED-IN? IN, so
+\ that its implied equality is its test exactly.
 : EXACT-FIXED? ( ^plan n -- bool )
    {: plan e:n :} plan TREE {: state :}
    state e s" IN" INFIX? if plan e FIXED-IN? exit then

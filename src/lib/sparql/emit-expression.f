@@ -305,12 +305,14 @@ defer TEST-OF+ ( ^plan n ^form -- )
    plan s" ," SQL+ plan state call 0 ARGUMENT@ f 0 ARG-FORM TERM-OF+
    plan s" )" SQL+ ;
 
-\ The binding of the call's one argument where it is native, else
-\ NULL-PTR.
-: NATIVE-ARGUMENT ( ^plan n -- ^binding )
-   {: plan call:n :}
-   plan TREE call CALL-COUNT 1 <> if NULL-PTR exit then
-   plan plan TREE call 0 ARGUMENT@ NATIVE-VAR ;
+\ The binding of the call's one argument where it is native, followed
+\ through the arms settled IFs choose by f, the call's form; else NULL-PTR.
+: NATIVE-ARGUMENT ( ^plan n ^form -- ^binding )
+   {: plan call:n f:^ :} plan TREE {: state :}
+   state call CALL-COUNT 1 <> if NULL-PTR exit then
+   plan state call 0 ARGUMENT@ f 0 ARG-FORM RESOLVED nip nip {: b:^ :}
+   b NULL-PTR = if b exit then
+   b BINDING-SHAPE @ 0< if NULL-PTR else b then ;
 
 : HOLDS@ ( ^plan ^binding -- holds )
    BINDING-SHAPE @ SHAPE@ SHAPE-HOLDS @ ;
@@ -338,11 +340,11 @@ defer TEST-OF+ ( ^plan n ^form -- )
 
 \ Appends isIRI's, isURI's, isBlank's, isLiteral's or isNumeric's
 \ answer where its native argument's holds settle it; whether it did.
-: +KIND ( ^plan n -- bool )
-   {: plan call:n :}
+: +KIND ( ^plan n ^form -- bool )
+   {: plan call:n f:^ :}
    plan TREE call s" ISIRI ISURI ISBLANK ISLITERAL ISNUMERIC" CALL-IN?
    0= if false exit then
-   plan call NATIVE-ARGUMENT {: b:^ :}
+   plan call f NATIVE-ARGUMENT {: b:^ :}
    b NULL-PTR = if false exit then
    plan b plan call b BINDING-SHAPE @ KIND-ANSWER$ ANSWERED+ ;
 
@@ -382,10 +384,10 @@ defer TEST-OF+ ( ^plan n ^form -- )
 
 \ Appends DATATYPE's or LANG's term where its native argument's holds
 \ settle it; whether it did.
-: +KIND-TERM ( ^plan n -- bool )
-   {: plan call:n :}
+: +KIND-TERM ( ^plan n ^form -- bool )
+   {: plan call:n f:^ :}
    plan TREE call s" DATATYPE LANG" CALL-IN? 0= if false exit then
-   plan call NATIVE-ARGUMENT {: b:^ :}
+   plan call f NATIVE-ARGUMENT {: b:^ :}
    b NULL-PTR = if false exit then
    plan b HOLDS@ MATCH holds
       any OF false ENDOF
@@ -399,11 +401,12 @@ defer TEST-OF+ ( ^plan n ^form -- )
 
 \ Appends DATATYPE = or != an IRI where the native argument's holds
 \ settle it; whether it did.
-: +DATATYPE-EQUAL ( ^plan n -- bool )
-   {: plan node:n :}
+: +DATATYPE-EQUAL ( ^plan n ^form -- bool )
+   {: plan node:n f:^ :}
    plan node DATATYPE-PAIR {: call:n c:n :}
    call 0= if false exit then
-   plan call NATIVE-ARGUMENT {: b:^ :}
+   plan TREE node NODE-A@ call = if 0 else 1 then {: i:n :}
+   plan call f i ARG-FORM NATIVE-ARGUMENT {: b:^ :}
    b NULL-PTR = if false exit then
    plan TREE c WHOLE-IRI$ {: iri:str :}
    plan node s" !=" INFIX-IS? {: negated:bool :}
@@ -415,25 +418,27 @@ defer TEST-OF+ ( ^plan n ^form -- )
       ENDOF
    ;MATCH ;
 
-: SURE-ARGUMENT ( ^plan n -- ^binding )
-   {: plan call:n :}
-   plan call NATIVE-ARGUMENT {: b:^ :}
+: SURE-ARGUMENT ( ^plan n ^form -- ^binding )
+   {: plan call:n f:^ :}
+   plan call f NATIVE-ARGUMENT {: b:^ :}
    b NULL-PTR = if b exit then
    b BINDING-ALWAYS @ if b else NULL-PTR then ;
 
-: STATIC-TEST$ ( ^plan n -- str )
-   {: plan t:n :}
+: STATIC-TEST$ ( ^plan n ^form -- str )
+   {: plan t:n ft:^ :}
    plan t TEST-CALL {: call:n :}
    call 0= if s" " exit then
-   plan call SURE-ARGUMENT {: b:^ :}
+   ft call t <> if plan TREE t NODE-A@ call = if 0 else 1 then ARG-FORM then
+   {: fc:^ :}
+   plan call fc SURE-ARGUMENT {: b:^ :}
    b NULL-PTR = if s" " exit then
    plan t b BINDING-SHAPE @ SHAPE-TEST$ ;
 
-: STATIC-CHOICE ( ^plan n -- n )
-   {: plan e:n :} plan TREE {: state :}
+: STATIC-CHOICE ( ^plan n ^form -- n )
+   {: plan e:n f:^ :} plan TREE {: state :}
    state e NODE-K N-CALL <> if 0 exit then
    state e s" IF" CALL-IS? 0= if 0 exit then
-   plan state e 0 ARGUMENT@ STATIC-TEST$ ANSWER-CHOICE ;
+   plan state e 0 ARGUMENT@ f 0 ARG-FORM STATIC-TEST$ ANSWER-CHOICE ;
 
 : +CHOSEN ( ^plan n ^form -- bool )
    {: plan call:n f:^ :}
@@ -443,7 +448,7 @@ defer TEST-OF+ ( ^plan n ^form -- )
 
 : CALL-TERM+ ( ^plan n ^form -- )
    {: plan call:n f:^ :} plan TREE {: state :}
-   plan call +KIND-TERM if exit then
+   plan call f +KIND-TERM if exit then
    plan call f +CHOSEN if exit then
    state call TEXT$ BUILTIN? 0= if plan call f CONSTRUCTOR+ exit then
    state call s" IF" CALL-IS? if plan call f IF+ exit then
@@ -696,7 +701,7 @@ defer TEST-OF+ ( ^plan n ^form -- )
    {: plan call:n f:^ :} plan TREE {: state :}
    state call EXISTS-CALL? if plan call EXISTS+ exit then
    state call s" BOUND" CALL-IS? if plan call BOUND+ exit then
-   plan call +KIND if exit then
+   plan call f +KIND if exit then
    plan call f TEXT-TEST? if plan call f TEXT-TEST+ exit then
    plan call f REGEX-TEST? if plan call f REGEX-TEST+ exit then
    plan call +SAME-TERM if exit then
@@ -893,7 +898,7 @@ defer TEST-OF+ ( ^plan n ^form -- )
 
 : EQUAL+ ( ^plan n ^form -- )
    {: plan node:n f:^ :} plan TREE {: state :}
-   plan node +DATATYPE-EQUAL if exit then
+   plan node f +DATATYPE-EQUAL if exit then
    plan node f PAIR-CLASS {: c:n :}
    c 0<> if
       plan node s" !=" INFIX-IS? if s" <>" else s" =" then {: op:str :}
@@ -1445,7 +1450,7 @@ defer TEST-OF+ ( ^plan n ^form -- )
 : CALL-FORM ( ^plan n ^form -- )
    {: plan e:n f:^ :} plan TREE {: state :}
    state e s" IF COALESCE" CALL-IN? if
-      plan e STATIC-CHOICE {: k:n :}
+      plan e f STATIC-CHOICE {: k:n :}
       k 0<> if f k CHOSEN-FORM else plan e f CHOICE-FORM then exit
    then
    state e s" STR" CALL-IS? if
