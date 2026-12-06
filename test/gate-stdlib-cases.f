@@ -585,7 +585,7 @@ SUITE tls
 [then]
 
 \ The HTTP/1.1 server on a loopback port, answered by CURL and by raw TCP4;
-\ writes build/http-transcript.txt and compares it whole.
+\ writes a transcript file and compares it whole.
 SUITE http
    src/lib/net/http-test.f
 ;SUITE

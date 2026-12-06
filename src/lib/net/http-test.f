@@ -1,7 +1,7 @@
 \ http-test.f - the HTTP/1.1 server answered over a real loopback port.
 \ CURL is the client for ordinary responses; raw TCP4 sends what a well-behaved
 \ client cannot and reads heads CURL does not hand back. A pinned raw head is
-\ compared whole through build/http-transcript.txt.
+\ compared whole through a file in a temporary directory.
 \ HOST-PROPERTY and CHUNK-SIZE-PROPERTY draw Host values and chunk-size lines,
 \ each part well formed or broken in one way, send each over a fresh
 \ connection and check the answer against a model of the grammar built here:
@@ -1289,16 +1289,16 @@ $32 constant SPLIT-MS             \ long enough for the server to read the first
    s" " W ;
 
 
-: WRITE-TRANSCRIPT ( -- )
-   s" build" FS:MAKE-DIRS
-   s" build/http-transcript.txt" SCRIPT$ FS:WRITE-ALL ;
-
-
 \ The artifact as another reader will find it: read back from its file and
-\ compared whole with the transcript this file expects.
+\ compared whole with the transcript this file expects. The file is in a
+\ directory of this run's own, as runs of this file may overlap.
 : TRANSCRIPT-CASE ( -- )
-   WRITE-TRANSCRIPT
-   s" build/http-transcript.txt" BACK-BUF SPAN:$ str> FS:READ-ALL
+   s" http-transcript" FS:MKTEMP-DIR {: dir:str :}
+   dir FS:CLEANUP-TREE+
+   dir s" http-transcript.txt" PATH-BUF FS:JOIN-PATH {: len:n :}
+   PATH-BUF len >str {: path:str :}
+   path SCRIPT$ FS:WRITE-ALL
+   path BACK-BUF SPAN:$ str> FS:READ-ALL
    {: got:n :}
    WANT-TRANSCRIPT
    BACK-BUF got SPAN:TAKE SPAN:$ WANT$ T$= ;
