@@ -195,7 +195,10 @@ HERM-AT 1+ constant RECORD-CELLS
 
 : SET-CWD ( ^n str -- ^n str )
    {: h:^ dir:str :}
-   dir STR:LEN 0 <= if E-PROC-PATH throw then
+   dir STR:LEN 0 <= if
+      REASON:OPEN  s" the child's working directory path is empty" REASON:APPEND
+      E-PROC-PATH REASON:STOP
+   then
    dir h CHUNK-ZCOPY h CWD-CELL !
    h dir ;
 
@@ -403,10 +406,9 @@ public
 
 
 \ A request for path: map [0 1 2], no argument, this process's environment and
-\ directory, on Linux its first open-file limit. A negative length: E-PROC-PATH.
+\ directory, on Linux its first open-file limit.
 : NEW ( str -- PROCESS:request )
    {: path:str :}
-   path STR:LEN 0 < if E-PROC-PATH throw then
    RECORD-CELLS MEM:CELLS-ALLOC-COUNT MEM:ALLOC-CELLS {: h:^ :}
    h path [: START ;] catch {: rc :} drop drop
    rc h SETTLE

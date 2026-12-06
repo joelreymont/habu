@@ -307,6 +307,24 @@ create REL PATH-CAP allot   variable REL-U
 : CWD-MISSING ( CMD:command -- CMD:command )
    s" /nonexistent-hb-cmd-dir" CMD:CWD! ;
 
+: CWD-EMPTY ( CMD:command -- CMD:command )
+   s" " CMD:CWD! ;
+
+: CWD-EMPTY-TEXT ( -- )
+   [: [: CWD-EMPTY ;] CMD:WITH-COMMAND ;] catch {: code:n :}
+   code REASON:TEXT$ {: t:str :}
+   t s" the working directory path is empty" T$=
+   code E-PROC-PATH T= ;
+
+: CWD-FILE ( CMD:command -- CMD:command )
+   s" /bin/sh" CMD:CWD! ;
+
+: CWD-FILE-TEXT ( -- )
+   [: [: CWD-FILE ;] CMD:WITH-COMMAND ;] catch {: code:n :}
+   code REASON:TEXT$ {: t:str :}
+   t s" the working directory `/bin/sh` is not a directory" T$=
+   code E-PROC-PATH T= ;
+
 : BAD-ENV-NAME ( CMD:command -- CMD:command )
    s" BAD=NAME" s" x" CMD:ENV+ ;
 
@@ -794,6 +812,8 @@ public
    [: REJECTED-KEEPS ;] CMD:WITH-COMMAND
    CWD
    [: [: CWD-MISSING ;] CMD:WITH-COMMAND ;] E-PROC-PATH TTHROWSQ
+   CWD-EMPTY-TEXT
+   CWD-FILE-TEXT
    [: [: BAD-ENV-NAME ;] CMD:WITH-COMMAND ;] E-PROC-ENV TTHROWSQ
    [: [: NUL-ENV-NAME ;] CMD:WITH-COMMAND ;] E-PROC-ENV TTHROWSQ
    [: [: BAD-ENV-ENTRY ;] CMD:WITH-COMMAND ;] E-PROC-ENV TTHROWSQ

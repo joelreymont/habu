@@ -24,6 +24,8 @@ require src/lib/process-argv.f
 require src/lib/process-env.f
 require src/lib/process-cwd.f
 require src/lib/spawn.f
+require src/lib/reason.f
+require src/lib/fmt.f
 require src/lib/map-core.f
 require src/lib/adt/result.f
 
@@ -299,9 +301,21 @@ private
 
 : CWD-CHECK ( str -- )
    {: s:str :}
-   s STR:LEN 0 <= if E-PROC-PATH throw then
-   s STR:LEN PATHZ-CAP 1 - > if E-PROC-PATH throw then
-   s FS:DIR? 0= if E-PROC-PATH throw then ;
+   s STR:LEN 0 <= if
+      REASON:OPEN  s" the working directory path is empty" REASON:APPEND
+      E-PROC-PATH REASON:STOP
+   then
+   s STR:LEN PATHZ-CAP 1 - > if
+      REASON:OPEN  s" the working directory path " REASON:APPEND
+      s REASON:SHOWN REASON:QUOTE  s"  is longer than " REASON:APPEND
+      PATHZ-CAP 1 - FMT:INT$ REASON:APPEND  s"  bytes" REASON:APPEND
+      E-PROC-PATH REASON:STOP
+   then
+   s FS:DIR? 0= if
+      REASON:OPEN  s" the working directory " REASON:APPEND
+      s REASON:SHOWN REASON:QUOTE  s"  is not a directory" REASON:APPEND
+      E-PROC-PATH REASON:STOP
+   then ;
 
 public
 

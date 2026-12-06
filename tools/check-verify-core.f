@@ -26,6 +26,7 @@ require src/lib/process.f
 require src/lib/process-argv.f
 require src/lib/process-env.f
 require src/lib/process-command.f
+require src/lib/reason.f
 require src/lib/task.f
 require src/lib/engine-candidate.f
 require src/lib/json.f
@@ -212,7 +213,12 @@ variable VFY-EXE-U
 
 : VFY-EXE! ( -- )
    CHK-ENGINE$ {: p:str :}
-   p STR:LEN PATH-CAP > if E-PROC-PATH throw then
+   p STR:LEN PATH-CAP > if
+      REASON:OPEN  s" the engine path " REASON:APPEND
+      p REASON:SHOWN REASON:QUOTE  s"  is longer than " REASON:APPEND
+      PATH-CAP FMT:INT$ REASON:APPEND  s"  bytes" REASON:APPEND
+      E-PROC-PATH REASON:STOP
+   then
    p STR:DATA VFY-EXE p STR:LEN BYTE-COPY
    p STR:LEN VFY-EXE-U ! ;
 
@@ -918,7 +924,6 @@ public
    0 VFY-LANE-META-TOP !
    VFY-LANES-CLEAR
    VFY-EXE! VFY-EXE$ {: p:str :}
-   p STR:LEN PATH-CAP > if E-PROC-PATH throw then
    p STR:DATA VFY-LANE-ENGINE p STR:LEN BYTE-COPY
    p STR:LEN VFY-LANE-ENGINE-U ! ;
 

@@ -28,6 +28,7 @@ require src/lib/adt/option.f
 require src/lib/adt/result.f
 require src/lib/process-chunks.f
 require src/lib/spawn.f
+require src/lib/reason.f
 
 61 constant PROC-ENV-EQUAL
 HB-TARGET-WINDOWS? [if] 59 constant PROC-PATH-SEP [then]
@@ -487,14 +488,26 @@ public
 
 : FIND-EXECUTABLE ( str ^u8 -- option<n> ) {: cmd:str dst:^ :}
    s" PATH" GETENV {: path:str :}
-   path STR:LEN 0= if OPTION:NONE exit then
+   path STR:LEN 0= cmd PROC-PATH-NAME? 0= and if OPTION:NONE exit then
    cmd path dst FIND-EXECUTABLE-IN-PATH ;
 
-: RESOLVE-EXECUTABLE ( str ^u8 -- n )
-   FIND-EXECUTABLE MATCH option
-     none OF E-PROC-PATH throw ENDOF
-     some OF ENDOF
-   ;MATCH ;
+: RESOLVE-EXECUTABLE ( str ^u8 -- n ) {: cmd:str dst:^ :}
+   cmd dst FIND-EXECUTABLE MATCH option
+     none OF ENDOF
+     some OF exit ENDOF
+   ;MATCH
+   s" PATH" GETENV STR:LEN 0= {: unset:bool :}
+   REASON:OPEN
+   cmd PROC-PATH-NAME? if
+      cmd false REASON:QUOTE  s"  names no executable" REASON:APPEND
+   else unset if
+      s" cannot look up " REASON:APPEND  cmd false REASON:QUOTE
+      s" : PATH is empty or unset" REASON:APPEND
+   else
+      s" no executable " REASON:APPEND  cmd false REASON:QUOTE
+      s"  on PATH" REASON:APPEND
+   then then
+   E-PROC-PATH REASON:STOP ;
 
 \ RESOLVE-EXECUTABLE's path appended to the vector; a rejection leaves it as it was.
 : RESOLVE-EXECUTABLE+ ( str ^VEC:vector<u8> -- )

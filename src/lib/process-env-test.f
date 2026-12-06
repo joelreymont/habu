@@ -594,6 +594,15 @@ public
 : PET-RESOLVE-MISSING ( -- )
    s" no-habu-process-env-test" PET-PATH PET-RESOLVE drop ;
 
+: PET-RESOLVE-NO-FILE ( -- )
+   s" /no/such/habu-process-env-test" PET-PATH PET-RESOLVE drop ;
+
+\ The code a quotation throws and the text it states.
+: PET-STATED ( [ -- ] -- n str )
+   catch {: code:n :}
+   code REASON:TEXT$ {: t:str :}
+   code t ;
+
 : PET-BAD-ENV-NAME-THROWS ( -- )
    [: PET-BAD-ENV-NAME ;] E-PROC-ENV TTHROWSQ ;
 
@@ -642,7 +651,12 @@ public
    out S\" \n[]" STR:CONTAINS? TTRUE ;
 
 : PET-RESOLVE-MISSING-THROWS ( -- )
-   [: PET-RESOLVE-MISSING ;] E-PROC-PATH TTHROWSQ ;
+   [: PET-RESOLVE-MISSING ;] PET-STATED
+   s" no executable `no-habu-process-env-test` on PATH" T$=
+   E-PROC-PATH T=
+   [: PET-RESOLVE-NO-FILE ;] PET-STATED
+   s" `/no/such/habu-process-env-test` names no executable" T$=
+   E-PROC-PATH T= ;
 
 \ RESOLVE-EXECUTABLE+ appends what RESOLVE-EXECUTABLE answers, and a missing
 \ command leaves the vector as it was.
@@ -656,9 +670,31 @@ public
    b STR:LEN n 1+ T=
    b STR:DATA 1+ n >str PET-PATH n >str T$=
    s" and a missing command throws, the vector as it was" T-LABEL
-   [: s" no-habu-process-env-test" v RESOLVE-EXECUTABLE+ ;] E-PROC-PATH TTHROWSQ
+   [: s" no-habu-process-env-test" v RESOLVE-EXECUTABLE+ ;] PET-STATED
+   s" no executable `no-habu-process-env-test` on PATH" T$=
+   E-PROC-PATH T=
    v VEC:COUNT n 1+ T=
    v VEC:DELETE ;
+
+\ The child, its PATH empty, prints what RESOLVE-EXECUTABLE+ answers for
+\ `/bin/sh`: a name with a path is found without PATH.
+: PET-PATH-EMPTY-CHILD$ ( -- str )
+   SB-RESET
+   S\" require src/lib/process-env.f\n" SB-APPEND
+   S\" : MAIN ( -- ) HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: v:^ :}\n" SB-APPEND
+   S\"    s\" /bin/sh\" v RESOLVE-EXECUTABLE+ v VEC:BYTES type cr\n" SB-APPEND
+   S\"    v VEC:DELETE ;\n" SB-APPEND
+   S\" MAIN\n" SB-APPEND
+   SB$ ;
+
+: PET-RESOLVE-PATH-EMPTY ( -- )
+   PET-RESET
+   s" PATH" s" " PET-ENV+
+   PROC-ENV-INHERIT-MISSING
+   ENGINE-CANDIDATE:PATH$ PET-PATH-EMPTY-CHILD$ PET-OUT PET-CAP PET-ERR PET-CAP
+   PROCESS:WAIT-FOREVER MS>N PET-STDIN-CAPTURE
+   0 T= 0 T= {: outu:n :}
+   PET-OUT outu >str S\" /bin/sh\n" T$= ;
 
 \ A length is checked before a byte of the caller's text is read. The text holds
 \ no `=` and ends at an inaccessible page, so a scan that runs first reads past
@@ -850,7 +886,8 @@ HB-TARGET-WINDOWS? 0= [if]
    s" path-skips-dir" [: PET-PATH-SKIPS-DIR ;] PET-CASE
    s" path-missing" [: PET-PATH-MISSING ;] PET-CASE
    s" resolve-missing" [: PET-RESOLVE-MISSING-THROWS ;] PET-CASE
-   s" resolve-append" [: PET-RESOLVE-APPEND ;] PET-CASE ;
+   s" resolve-append" [: PET-RESOLVE-APPEND ;] PET-CASE
+   s" resolve-path-empty" [: PET-RESOLVE-PATH-EMPTY ;] PET-CASE ;
 [then]
 
 \ The other cases run programs under /usr/bin and /bin.
