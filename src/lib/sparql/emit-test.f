@@ -853,6 +853,11 @@ STRUCTURE scoped DERIVE addr FIELD store ^store FIELD keys str ;STRUCTURE
    q HEAVY-BRANCHES  s"  FILTER(" q VEC:APPEND
    q k s" ||" [: HEAVY-IS ;] HEAVY-LIST  s" )}" q VEC:APPEND ;
 
+\ HEAVY-UNION-OR's chain bound by BIND, under a node, not a condition's root.
+: HEAVY-BIND-OR ( ^VEC:vector<u8> n -- ) {: q:^ k:n :}
+   q HEAVY-BRANCHES  s"  BIND((" q VEC:APPEND
+   q k s" ||" [: HEAVY-IS ;] HEAVY-LIST  s" ) AS ?b)}" q VEC:APPEND ;
+
 \ An IRI of 1,000 characters.
 : HEAVY-LONG ( ^VEC:vector<u8> -- ) {: q:^ :}
    s" <http://example.org/" q VEC:APPEND  q s" x" 981 HEAVY-REPEAT
@@ -1600,6 +1605,8 @@ HEAVY-SLICE-READ
    al 0 [type] u8 VEC:NEW 400 [: HEAVY-CONSTANT ;] HEAVY-SOURCES
    s" {}" arena SCOPED-READ {: constants:^ :}
    s" 400 constants union-or" constants q sql [: HEAVY-UNION-OR ;]
+   HEAVY-SHAPE
+   s" 400 constants bind-or" constants q sql [: HEAVY-BIND-OR ;]
    HEAVY-SHAPE
    s" 400 constants subject filters" constants q sql
    [: HEAVY-SUBJECT-FILTERS ;] HEAVY-FAMILY

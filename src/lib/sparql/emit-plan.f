@@ -369,8 +369,14 @@ STRUCTURE aggregate DERIVE addr
 -1 constant NO-ROOT
 -2 constant SOME-ROOT
 
-\ What an expression is in a scope, decided once from its operands'
-\ forms; it holds no SQL.
+ENUM form-kind DERIVE eq
+   compound  \ neither atomic nor connective
+   atomic  \ a variable's or a constant's
+   connective  \ an `&&`'s or `||`'s, or holding one
+;ENUM
+
+\ What an expression is in a scope, decided from its operands' forms; it
+\ holds no SQL.
 STRUCTURE form DERIVE addr
    FIELD shape n  \ its value's store shape, GENERIC or KNOWN
    \ A spread's part shapes, a term part's GENERIC last; else NULL-PTR.
@@ -391,9 +397,11 @@ STRUCTURE form DERIVE addr
    \ Its operands': a call's or an IN's in args, an operator's in first and
    \ second; NULL-PTR for none or where it stands for each of them.
    FIELD args ^VEC:vector<^form>
+   \ An `&&`'s or `||`'s is NULL-PTR for an arm it holds no form of, which
+   \ ARG-FORM and ARG-COUNT misread.
    FIELD first ^form
    FIELD second ^form
-   FIELD leaf bool  \ a variable's or a constant's
+   FIELD kind form-kind
 ;STRUCTURE
 
 \ The form of the parent's operand i; a form that holds none stands for

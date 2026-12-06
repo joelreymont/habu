@@ -29,8 +29,12 @@
 \ Native texts carry no language tag, so the two are compatible; a tagged
 \ argument stays generic.
 \
-\ An expression's form is decided once in a scope, from its operands'
-\ forms, and its writers take each operand's form from its parent's.
+\ An expression's form is decided in a scope from its operands' forms, and
+\ its writers take each operand's form from its parent's. An `&&` or `||`
+\ holds an arm's form only where the arm holds an `&&` or `||`; any other
+\ arm's form is cut once its spread is read and decided again, in the same
+\ scope, when the arm is written. A run of them at a condition's root has
+\ no forms of its own.
 \ An expression's value is a binding: a variable's own, a constant's, or
 \ a computed one. STR of a value whose shape holds IRIs alone or literals
 \ alone, or of one bound to several columns, and LCASE, UCASE or CONCAT
@@ -104,8 +108,7 @@ require src/lib/sparql/expression.f
 package SPARQL
 private
 
-\ An expression's term, test and value written by its form, FORM-OF's,
-\ whose operands' forms its own holds.
+\ An expression's term, test and value, written by its form, FORM-OF's.
 defer TERM-OF+ ( ^plan n ^form -- )
 defer TEST-OF+ ( ^plan n ^form -- )
 defer VALUE-AT ( ^plan n ^form -- ^binding )
@@ -775,17 +778,42 @@ defer VALUE-AT ( ^plan n ^form -- ^binding )
    plan call +SAME-TERM if exit then
    plan call f NAMED+ ;
 
-\ The arms of `&&` or `||` in a condition are in it too.
+: LOGICAL? ( ^plan n -- bool )
+   {: plan e:n :}
+   plan TREE e NODE-K N-BINARY <> if false exit then
+   plan e s" &&" INFIX-IS? plan e s" ||" INFIX-IS? or ;
+
+\ Cuts the work arena back to m0 where it stands at m1: the forms lie
+\ between, and the writing left nothing above them.
+: DROP-FORMS ( ^plan n n -- )
+   {: plan m0:n m1:n :}
+   plan WORK-ARENA {: work:^ :}
+   work ARENA:MARK m1 = if work m0 ARENA:CUT then ;
+
+\ e's test by its form f; for f NULL-PTR, by one made here and dropped
+\ after.
+: ARM-TEST+ ( ^plan n ^form -- )
+   {: plan e:n f:^ :}
+   f NULL-PTR <> if plan e f TEST-OF+ exit then
+   plan WORK-ARENA {: work:^ :}
+   work ARENA:MARK {: m0:n :} plan e FORM-OF {: g:^ :}
+   work ARENA:MARK {: m1:n :} plan e g TEST-OF+ plan m0 m1 DROP-FORMS ;
+
+\ The test of node by its form f, NULL-PTR where none is held. The arms of `&&`
+\ or `||` in a condition are in it too.
 : LOGICAL+ ( ^plan n ^form -- )
    {: plan node:n f:^ :} plan TREE {: state :}
+   plan node LOGICAL? 0= if plan node f ARM-TEST+ exit then
+   f NULL-PTR = if NULL-PTR NULL-PTR else f FORM-FIRST @ f FORM-SECOND @ then
+   {: fa:^ fb:^ :}
    plan node CONDITION? {: held:bool :}
    state node NODE-A@ {: a:n :} state node NODE-B@ {: b:n :}
    held if a plan PLAN-CONDITION ! then
-   plan s" (" SQL+ plan a f 0 ARG-FORM TEST-OF+
+   plan s" (" SQL+ plan a fa recurse
    plan node s" &&" INFIX-IS? if plan s"  AND " SQL+
    else plan s"  OR " SQL+ then
    held if b plan PLAN-CONDITION ! then
-   plan b f 1 ARG-FORM TEST-OF+ plan s" )" SQL+ ;
+   plan b fb recurse plan s" )" SQL+ ;
 
 \ Appends `(NOT ` when the operator is the negative one.
 : NEGATED+ ( ^plan n str -- bool )
@@ -1204,7 +1232,7 @@ defer VALUE-AT ( ^plan n ^form -- ^binding )
    false f FORM-UNBOUND ! 0 f FORM-CHOSEN ! 0 f FORM-TEXT !
    false f FORM-TEST ! -1 f FORM-SPREAD ! false f FORM-NULLS !
    NULL-PTR f FORM-ARGS ! NULL-PTR f FORM-FIRST !
-   NULL-PTR f FORM-SECOND ! false f FORM-LEAF ! f ;
+   NULL-PTR f FORM-SECOND ! FORM-KIND-COMPOUND f FORM-KIND ! f ;
 
 : ROOT-HOLDS? ( ^plan ^known-term -- bool )
    {: plan term:^ :} plan [: term HOLDS? ;] ROOT-OF 0< 0= ;
@@ -1221,10 +1249,10 @@ defer VALUE-AT ( ^plan n ^form -- ^binding )
    plan plan PLAN-SCOPE @ plan e VAR LOOKUP {: b:^ :}
    b NULL-PTR = if
       plan GENERIC BLANK-FORM {: u:^ :}
-      true u FORM-UNBOUND ! true u FORM-LEAF ! u exit
+      true u FORM-UNBOUND ! FORM-KIND-ATOMIC u FORM-KIND ! u exit
    then
    plan b BINDING-SHAPE @ BLANK-FORM {: f:^ :}
-   true f FORM-LEAF ! plan f +NATIVE-TEXT
+   FORM-KIND-ATOMIC f FORM-KIND ! plan f +NATIVE-TEXT
    b BINDING-SHAPE @ KNOWN = if
       plan plan b BINDING-TERM @ TEXT-KNOWN ROOT-HOLDS? if
          SOME-ROOT f FORM-HELD !
@@ -1257,7 +1285,7 @@ defer VALUE-AT ( ^plan n ^form -- ^binding )
 \ term, a string's, a canonical xsd:integer's or a boolean's.
 : CONSTANT-FORM ( ^plan n -- ^form )
    {: plan e:n :}
-   plan KNOWN BLANK-FORM {: f:^ :} true f FORM-LEAF !
+   plan KNOWN BLANK-FORM {: f:^ :} FORM-KIND-ATOMIC f FORM-KIND !
    plan e LITERAL-CLASS {: c:n :}
    c TEXTUAL = if 1 f FORM-TEXT ! plan STRING-ROOT f FORM-HELD ! then
    c BOOLEAN = if plan BOOLEAN-ROOT f FORM-HELD ! then
@@ -1271,7 +1299,8 @@ defer VALUE-AT ( ^plan n ^form -- ^binding )
 \ Whether a and b are forms of constants alike.
 : SAME-CONSTANT? ( ^form ^form -- bool )
    {: a:^ b:^ :}
-   a FORM-LEAF @ b FORM-LEAF @ and 0= if false exit then
+   a FORM-KIND @ FORM-KIND-ATOMIC FORM-KIND-EQ
+   b FORM-KIND @ FORM-KIND-ATOMIC FORM-KIND-EQ and 0= if false exit then
    a FORM-SHAPE @ KNOWN = b FORM-SHAPE @ KNOWN = and 0= if false exit then
    a FORM-HELD @ b FORM-HELD @ = a FORM-TEXT @ b FORM-TEXT @ = and ;
 
@@ -1372,8 +1401,9 @@ defer VALUE-AT ( ^plan n ^form -- ^binding )
 \ a form itself.
 : TERM-PLAIN? ( ^form -- bool )
    {: fa:^ :}
-   fa FORM-LEAF @ if true exit then
-   fa DEFAULT? fa ARG-COUNT 0= and ;
+   fa FORM-KIND @ FORM-KIND-ATOMIC FORM-KIND-EQ if true exit then
+   fa DEFAULT? 0= if false exit then
+   fa ARG-COUNT 0= ;
 
 \ Whether f, holding operand forms, needs none of them: it is DEFAULT? and
 \ each operand TERM-PLAIN?, so every writer writes its operands' terms
@@ -1419,7 +1449,8 @@ defer VALUE-AT ( ^plan n ^form -- ^binding )
    plan e CHOICES {: limit:n start:n :}
    limit 1- start ?do
       f i ARG-FORM {: c:^ :}
-      c FORM-ROOTS @ NULL-PTR <> c FORM-LEAF @ 0= and if
+      c FORM-ROOTS @ NULL-PTR <>
+      c FORM-KIND @ FORM-KIND-ATOMIC FORM-KIND-EQ 0= and if
          true unloop exit
       then
    loop false ;
@@ -1501,13 +1532,36 @@ defer VALUE-AT ( ^plan n ^form -- ^binding )
    state e s" SUBSTR" CALL-IS? if plan e f SUBSTR-FORM exit then
    state e INTEGER-CAST? if plan f CAST-FORM then ;
 
-\ The expression's form in the scope, of its operands', each decided once.
-\ An ALL-PLAIN? form is cut from the work arena with its operands' and
-\ stands for them, so a generic nest holds one form.
+\ Arm e's form, NULL-PTR where e holds no `&&` or `||`, and its spread.
+\ Forming leaves only forms in the work arena, so the cut frees nothing else.
+: OPERAND-OF ( ^plan n -- ^form n )
+   {: plan e:n :} plan WORK-ARENA {: work:^ :}
+   work ARENA:MARK {: mark:n :} plan e FORM-OF {: f:^ :}
+   f FORM-SPREAD @ {: v:n :}
+   plan e LOGICAL? if
+      f FORM-FIRST @ NULL-PTR <> f FORM-SECOND @ NULL-PTR <> or
+   else f FORM-KIND @ FORM-KIND-CONNECTIVE FORM-KIND-EQ then
+   if f v exit then
+   work mark ARENA:CUT NULL-PTR v ;
+
+\ The form of `&&` or `||` e, made after its arms' are decided and any cut,
+\ so no cut frees it.
+: LOGICAL-FORM ( ^plan n -- ^form )
+   {: plan e:n :} plan TREE {: state :}
+   plan state e NODE-A@ OPERAND-OF {: fa:^ va:n :}
+   plan state e NODE-B@ OPERAND-OF {: fb:^ vb:n :}
+   plan plan BOOLEAN-ROOT BLANK-FORM {: f:^ :}
+   true f FORM-TEST ! FORM-KIND-CONNECTIVE f FORM-KIND !
+   va vb ONE-OF f FORM-SPREAD !
+   fa f FORM-FIRST ! fb f FORM-SECOND ! plan f +NATIVE-TEXT f ;
+
+\ The expression's form in the scope, of its operands'; an ALL-PLAIN? one
+\ is cut with theirs and stands for them, so a generic nest holds one form.
 : NODE-FORM ( ^plan n -- ^form )
    {: plan e:n :} plan TREE {: state :}
    state e VARIABLE? if plan e VAR-FORM exit then
    state e CONSTANT? if plan e CONSTANT-FORM exit then
+   plan e LOGICAL? if plan e LOGICAL-FORM exit then
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
    plan e OPERANDS-FORM {: f:^ :}
    state e NODE-K N-CALL = f ARG-COUNT 0= and
@@ -1517,6 +1571,9 @@ defer VALUE-AT ( ^plan n ^form -- ^binding )
    else
       -1 f ARG-COUNT 0 ?do f i ARG-FORM FORM-SPREAD @ ONE-OF loop
       f FORM-SPREAD !
+      false f ARG-COUNT 0 ?do
+         f i ARG-FORM FORM-KIND @ FORM-KIND-CONNECTIVE FORM-KIND-EQ or
+      loop if FORM-KIND-CONNECTIVE f FORM-KIND ! then
       plan e f ARGS-NULL? f FORM-NULLS !
       state e NODE-K N-CALL = if plan e f CALL-FORM then
    then
@@ -1778,13 +1835,6 @@ defer VALUE-AT ( ^plan n ^form -- ^binding )
       then
    then plan node f VALUE+ ;
 
-\ Cuts the work arena back to m0 where it stands at m1: the forms lie
-\ between, and the writing left nothing above them.
-: DROP-FORMS ( ^plan n n -- )
-   {: plan m0:n m1:n :}
-   plan WORK-ARENA {: work:^ :}
-   work ARENA:MARK m1 = if work m0 ARENA:CUT then ;
-
 : WHOLE-TERM+ ( ^plan n -- )
    {: plan e:n :} plan WORK-ARENA {: work:^ :}
    work ARENA:MARK {: m0:n :} plan e FORM-OF {: f:^ :}
@@ -1792,11 +1842,9 @@ defer VALUE-AT ( ^plan n ^form -- ^binding )
 
 \ e is a condition's root.
 : WHOLE-TEST+ ( ^plan n -- )
-   {: plan e:n :} plan WORK-ARENA {: work:^ :}
+   {: plan e:n :}
    plan PLAN-CONDITION @ {: was:n :} e plan PLAN-CONDITION !
-   work ARENA:MARK {: m0:n :} plan e FORM-OF {: f:^ :}
-   work ARENA:MARK {: m1:n :} plan e f TEST-OF+ plan m0 m1 DROP-FORMS
-   was plan PLAN-CONDITION ! ;
+   plan e NULL-PTR LOGICAL+ was plan PLAN-CONDITION ! ;
 
 : WHOLE-VALUE ( ^plan n -- ^binding )
    {: plan e:n :} plan WORK-ARENA {: work:^ :}
