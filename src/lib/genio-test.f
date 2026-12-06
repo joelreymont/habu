@@ -6,6 +6,8 @@
 \ so the next write reaches its device rather than fd 1.
 \ WITH-IO puts its caller back on the terminal when the body closed the
 \ caller's device and a device it opened took that row.
+\ WITH-IO onto a closed device throws E-STATE and leaves its caller on the
+\ devices it was on.
 \ A task whose region was made before a device opened sends `type` to that
 \ device once it selects it.
 \ Three tasks each open two devices and close both 1,000,000 times while the
@@ -391,6 +393,20 @@ variable E-WRITES
    [: LIVE-DEV GENIO:TERMINAL [: ;] GENIO:WITH-IO ;] catch
    GENIO:E-STATE = ;
 
+: T-CLOSED-SELECT ( -- )
+   s" WITH-IO onto a closed device leaves its caller on its devices" T-LABEL
+   [: NO-WRITE ;] OUT-DEVICE {: dev:GENIO:device :}
+   [: NO-WRITE ;] OUT-DEVICE {: shut:GENIO:device :}
+   shut GENIO:CLOSE
+   dev GENIO:INPUT!
+   GENIO:INPUT@ GENIO:DEVICE>N {: in:n :}
+   GENIO:OUTPUT@ GENIO:DEVICE>N {: out:n :}
+   [: GENIO:TERMINAL shut [: ;] GENIO:WITH-IO ;] catch
+   GENIO:E-STATE T=
+   GENIO:INPUT@ GENIO:DEVICE>N in T=
+   GENIO:OUTPUT@ GENIO:DEVICE>N out T=
+   dev GENIO:CLOSE ;
+
 : LIVE-OPEN ( -- )
    [: NO-EMIT ;] [: NO-KEY ;] [: NO-READY? ;] [: NO-READ ;]
    [: D-WRITE ;] [: NO-ACCEPT ;] [: NOTHING ;] [: D-CLOSE ;] 0 GENIO:DEVICE
@@ -508,6 +524,7 @@ public
    T-STALE-CLOSE
    T-CLOSE-STATE
    T-WRITE-LIVE
+   T-CLOSED-SELECT
    T-CLOSE-SELF
    T-REPL-DEVICE
    T-REPORT ;

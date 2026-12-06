@@ -259,6 +259,12 @@ private
    DEVICES ACTIVE [: ROW-WRITE @ execute ;]
    [: TERMINAL-WRITE OUT-TERMINAL ;] ROWS:USE ;
 
+: STORE-OUT ( device -- )
+   DEVICE>N {: h:n :}
+   h TERMINAL-ROW = if OUT-TERMINAL exit then
+   [: OUT-WRITE ;] WRITE>N WRITE-PTR !
+   h OUT-PTR ! ;
+
 public
 
 : OUTPUT@ ( -- device )
@@ -269,38 +275,22 @@ public
    INSTALL-TERMINAL
    IN-PTR @ CURRENT ;
 
-: OUTPUT! ( device -- )
-   DEVICE>N {: h:n :}
-   h TERMINAL-ROW = if OUT-TERMINAL exit then
-   h >DEVICE OPEN? 0= if E-STATE throw then
-   [: OUT-WRITE ;] WRITE>N WRITE-PTR !
-   h OUT-PTR ! ;
+: OUTPUT! ( device -- ) {: dev:device :}
+   dev OPEN? 0= if E-STATE throw then
+   dev STORE-OUT ;
 
 : INPUT! ( device -- ) {: dev:device :}
    dev OPEN? 0= if E-STATE throw then
    dev DEVICE>N IN-PTR ! ;
 
-private
-
-\ Restoring cannot fail over the body's own result: if the body closed the
-\ device the caller was on, that task goes back to the terminal, exactly as it
-\ would have if the close had happened with no WITH-IO in the picture.
-: RESTORE-IN ( device -- ) {: dev:device :}
-   dev OPEN? 0= if 0 IN-PTR ! exit then
-   dev INPUT! ;
-
-: RESTORE-OUT ( device -- ) {: dev:device :}
-   dev OPEN? 0= if OUT-TERMINAL exit then
-   dev OUTPUT! ;
-
-public
-
+\ The caller's devices go back unchecked, so the body's result is never lost:
+\ a cell left on a device closed meanwhile answers the terminal.
 : WITH-IO ( device device [ -- ] -- ) {: in:device out:device body :}
    INPUT@ {: previn:device :}
    OUTPUT@ {: prevout:device :}
-   in INPUT!  out OUTPUT!
-   body catch {: code:n :}
-   previn RESTORE-IN  prevout RESTORE-OUT
+   [: in INPUT!  out OUTPUT!  body execute ;] catch
+   {: code:n :}
+   previn DEVICE>N IN-PTR !  prevout STORE-OUT
    code 0 <> if code throw then ;
 
 private
