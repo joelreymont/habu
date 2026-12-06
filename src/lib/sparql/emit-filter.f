@@ -89,14 +89,6 @@ private
    al [type] layer ALLOC:NEW {: l:^ :}
    scope l LAYER-BINDINGS ! plan PLAN-OUTER @ l LAYER-UNDER ! l ;
 
-\ Whether the datatypes are iri and other alone.
-: ONLY$? ( ^VEC:vector<datatype> str str -- bool )
-   {: list:^ iri:str other:str :}
-   list VEC:COUNT 0 ?do
-      list i VEC:AT DATATYPE-IRI @ {: d:str :}
-      d iri STR:= d other STR:= or 0= if false unloop exit then
-   loop list iri LISTED$? list other LISTED$? and ;
-
 \ Whether the datatypes are xsd:date, xsd:gYear and xsd:gYearMonth alone.
 : DATES$? ( ^VEC:vector<datatype> -- bool )
    {: list:^ :}
@@ -107,22 +99,6 @@ private
       d s" http://www.w3.org/2001/XMLSchema#gYearMonth" STR:= or
       0= if false unloop exit then
    loop true ;
-
-\ Whether shape k has type t and holds iri and other literals alone.
-: CLASS? ( ^plan n str str str -- bool )
-   {: plan k:n t:str iri:str other:str :}
-   plan k SHAPE@ {: y:^ :}
-   y SHAPE-TYPE @ t STR:=CI 0= if false exit then
-   y SHAPE-HOLDS @ MATCH holds
-      any OF false ENDOF
-      uris OF false ENDOF
-      literals OF iri other ONLY$? ENDOF
-   ;MATCH ;
-
-\ Whether shape k holds xsd:integer and xsd:decimal; a float or double stays
-\ generic: its sum raises on overflow, and its min and max tie -0 with 0.
-: NUMBERS? ( ^plan n -- bool )
-   s" numeric" XSD-INTEGER$ XSD-DECIMAL$ CLASS? ;
 
 \ Whether shape k holds strings, its values text.
 : STRINGS? ( ^plan n -- bool )
@@ -198,24 +174,6 @@ private
 \ take: its `in` of `1` or `0` is NULL, which the generic call finds equal.
 : BOOLEAN-TEXT? ( str -- bool )
    {: t:str :} t s" true" STR:= t s" false" STR:= or ;
-
-\ Whether d is xsd:decimal or a type derived from it.
-: DECIMAL-TYPE? ( str -- bool )
-   {: d:str :} s" http://www.w3.org/2001/XMLSchema#" {: xsd:str :}
-   d xsd STR:STARTS-WITH? 0= if false exit then
-   d xsd STR:LEN d STR:LEN xsd STR:LEN - STR:SLICE {: name:str :}
-   name STR:LEN 0= if false exit then
-   s" decimal integer nonPositiveInteger negativeInteger long int short byte nonNegativeInteger unsignedLong unsignedInt unsignedShort unsignedByte positiveInteger"
-   name LISTED name STR:= ;
-
-: FLOAT-TYPE? ( str -- bool )
-   {: d:str :}
-   d XSD-FLOAT$ STR:=
-   d XSD-DOUBLE$ STR:= or ;
-
-\ Whether d is a datatype sparql.numeric's CASE lists.
-: NUMERIC-TYPE? ( str -- bool )
-   {: d:str :} d DECIMAL-TYPE? d FLOAT-TYPE? or ;
 
 : FLOATING? ( ^plan n -- bool )
    {: plan e:n :}

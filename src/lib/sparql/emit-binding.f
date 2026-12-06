@@ -17,6 +17,7 @@ require src/lib/vector.f
 require src/lib/sparql/iri.f
 require src/lib/sparql/pattern.f
 require src/lib/sparql/validate.f
+require src/lib/sparql/expression.f
 require src/lib/sparql/statement.f
 require src/lib/sparql/write.f
 require src/lib/sparql/emit-plan.f
@@ -330,6 +331,139 @@ private
    list VEC:COUNT 0 ?do
       list i VEC:AT DATATYPE-IRI @ w STR:= if true unloop exit then
    loop false ;
+
+\ Whether the datatypes are iri and other alone.
+: ONLY$? ( ^VEC:vector<datatype> str str -- bool )
+   {: list:^ iri:str other:str :}
+   list VEC:COUNT 0 ?do
+      list i VEC:AT DATATYPE-IRI @ {: d:str :}
+      d iri STR:= d other STR:= or 0= if false unloop exit then
+   loop list iri LISTED$? list other LISTED$? and ;
+
+\ Whether shape k has type t and holds iri and other literals alone.
+: CLASS? ( ^plan n str str str -- bool )
+   {: plan k:n t:str iri:str other:str :}
+   plan k SHAPE@ {: y:^ :}
+   y SHAPE-TYPE @ t STR:=CI 0= if false exit then
+   y SHAPE-HOLDS @ MATCH holds
+      any OF false ENDOF
+      uris OF false ENDOF
+      literals OF iri other ONLY$? ENDOF
+   ;MATCH ;
+
+\ Whether shape k holds xsd:integer and xsd:decimal; a float or double stays
+\ generic: its sum raises on overflow, and its min and max tie -0 with 0.
+: NUMBERS? ( ^plan n -- bool )
+   s" numeric" XSD-INTEGER$ XSD-DECIMAL$ CLASS? ;
+
+\ Whether d is xsd:decimal or a type derived from it.
+: DECIMAL-TYPE? ( str -- bool )
+   {: d:str :} s" http://www.w3.org/2001/XMLSchema#" {: xsd:str :}
+   d xsd STR:STARTS-WITH? 0= if false exit then
+   d xsd STR:LEN d STR:LEN xsd STR:LEN - STR:SLICE {: name:str :}
+   name STR:LEN 0= if false exit then
+   s" decimal integer nonPositiveInteger negativeInteger long int short byte nonNegativeInteger unsignedLong unsignedInt unsignedShort unsignedByte positiveInteger"
+   name LISTED name STR:= ;
+
+: FLOAT-TYPE? ( str -- bool )
+   {: d:str :}
+   d XSD-FLOAT$ STR:=
+   d XSD-DOUBLE$ STR:= or ;
+
+\ Whether d is a datatype sparql.numeric's CASE lists.
+: NUMERIC-TYPE? ( str -- bool )
+   {: d:str :} d DECIMAL-TYPE? d FLOAT-TYPE? or ;
+
+: BOOL>SQL ( bool -- str ) if s" true" else s" false" then ;
+
+\ Whether sparql.numeric reads none of the datatypes.
+: NO-NUMBERS? ( ^VEC:vector<datatype> -- bool )
+   {: list:^ :}
+   list VEC:COUNT 0 ?do
+      list i VEC:AT DATATYPE-IRI @ NUMERIC-TYPE? if false unloop exit then
+   loop true ;
+
+\ isNumeric's answer, SQL, of a value of shape k; empty where the
+\ shape's holds settle none.
+: NUMERIC-ANSWER$ ( ^plan n -- str )
+   {: plan k:n :}
+   plan k NUMBERS? if s" true" exit then
+   plan k SHAPE@ SHAPE-HOLDS @ MATCH holds
+      any OF s" " ENDOF
+      uris OF s" false" ENDOF
+      literals OF NO-NUMBERS? if s" false" else s" " then ENDOF
+   ;MATCH ;
+
+\ The kind test's answer, SQL, of a value of shape k; empty where the
+\ shape's holds settle none.
+: KIND-ANSWER$ ( ^plan n n -- str )
+   {: plan call:n k:n :} plan TREE {: state :}
+   state call s" ISNUMERIC" CALL-IS? if plan k NUMERIC-ANSWER$ exit then
+   state call s" ISIRI ISURI" CALL-IN? {: iri:bool :}
+   state call s" ISLITERAL" CALL-IS? {: literal:bool :}
+   plan k SHAPE@ SHAPE-HOLDS @ MATCH holds
+      any OF s" " ENDOF
+      uris OF iri BOOL>SQL ENDOF
+      literals OF drop literal BOOL>SQL ENDOF
+   ;MATCH ;
+
+: INFIX-IS? ( ^plan n str -- bool )
+   {: plan node:n text:str :}
+   plan TREE node TEXT$ text STR:=CI ;
+
+: DATATYPE-CALL? ( ^syntax n -- bool )
+   {: state e:n :}
+   state e NODE-K N-CALL <> if false exit then
+   state e s" DATATYPE" CALL-IS? ;
+
+\ The comparison's DATATYPE operand and IRI operand, either way round;
+\ 0 0 where it has none.
+: DATATYPE-PAIR ( ^plan n -- n n )
+   {: plan node:n :} plan TREE {: state :}
+   state node NODE-A@ {: a:n :}  state node NODE-B@ {: b:n :}
+   state a DATATYPE-CALL? state b NODE-K N-IRI = and if a b exit then
+   state b DATATYPE-CALL? state a NODE-K N-IRI = and if b a exit then
+   0 0 ;
+
+\ DATATYPE = c's answer, SQL, of a literal of the datatypes, `!=`'s
+\ where negated; empty where they settle none.
+: DATATYPE-EQUAL$ ( ^VEC:vector<datatype> str bool -- str )
+   {: list:^ c:str negated:bool :}
+   list c LISTED$? 0= if negated BOOL>SQL exit then
+   list c c ONLY$? if negated 0= BOOL>SQL else s" " then ;
+
+\ The call whose one argument test t asks about: t for a kind test, the
+\ DATATYPE operand of `=` or `!=` with an IRI; 0 for another test.
+: TEST-CALL ( ^plan n -- n )
+   {: plan t:n :} plan TREE {: state :}
+   state t NODE-K N-CALL = if
+      state t s" ISIRI ISURI ISBLANK ISLITERAL ISNUMERIC" CALL-IN?
+      if t else 0 then exit
+   then
+   state t NODE-K N-BINARY <> if 0 exit then
+   plan t s" =" INFIX-IS? plan t s" !=" INFIX-IS? or 0= if 0 exit then
+   plan t DATATYPE-PAIR drop ;
+
+\ Test t's answer, SQL, where the argument of its TEST-CALL has shape k;
+\ empty where k's holds settle none.
+: SHAPE-TEST$ ( ^plan n n -- str )
+   {: plan t:n k:n :} plan TREE {: state :}
+   state t NODE-K N-CALL = if plan t k KIND-ANSWER$ exit then
+   plan t DATATYPE-PAIR nip {: c:n :}
+   plan k SHAPE@ SHAPE-HOLDS @ MATCH holds
+      any OF s" " ENDOF
+      uris OF s" " ENDOF
+      literals OF {: list:^ :}
+         list state c WHOLE-IRI$ plan t s" !=" INFIX-IS? DATATYPE-EQUAL$
+      ENDOF
+   ;MATCH ;
+
+\ The argument, 1 or 2, an IF chooses by its test's answer a; 0 for an
+\ empty a.
+: ANSWER-CHOICE ( str -- n )
+   {: a:str :}
+   a s" true" STR:= if 1 exit then
+   a s" false" STR:= if 2 else 0 then ;
 
 \ The place of the `"` closing the JSON string t opens at at.
 : STRING-END ( str n -- n )

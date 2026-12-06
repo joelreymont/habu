@@ -305,10 +305,6 @@ defer TEST-OF+ ( ^plan n ^form -- )
    plan s" ," SQL+ plan state call 0 ARGUMENT@ f 0 ARG-FORM TERM-OF+
    plan s" )" SQL+ ;
 
-: INFIX-IS? ( ^plan n str -- bool )
-   {: plan node:n text:str :}
-   plan TREE node TEXT$ text STR:=CI ;
-
 \ The binding of the call's one argument where it is native, else
 \ NULL-PTR.
 : NATIVE-ARGUMENT ( ^plan n -- ^binding )
@@ -318,8 +314,6 @@ defer TEST-OF+ ( ^plan n ^form -- )
 
 : HOLDS@ ( ^plan ^binding -- holds )
    BINDING-SHAPE @ SHAPE@ SHAPE-HOLDS @ ;
-
-: BOOL>SQL ( bool -- str ) if s" true" else s" false" then ;
 
 \ Runs q, which appends an answer about b's term; where b may be
 \ unbound, the answer is NULL there, as a function's of a NULL term is.
@@ -341,37 +335,6 @@ defer TEST-OF+ ( ^plan n ^form -- )
    {: plan b:^ t:str :}
    t STR:LEN 0= if false exit then
    plan b [: plan PLAN-OUT @ t +TERM-LITERAL ;] ANSWER+ true ;
-
-\ Whether sparql.numeric reads none of the datatypes.
-: NO-NUMBERS? ( ^VEC:vector<datatype> -- bool )
-   {: list:^ :}
-   list VEC:COUNT 0 ?do
-      list i VEC:AT DATATYPE-IRI @ NUMERIC-TYPE? if false unloop exit then
-   loop true ;
-
-\ isNumeric's answer, SQL, of a value of shape k; empty where the
-\ shape's holds settle none.
-: NUMERIC-ANSWER$ ( ^plan n -- str )
-   {: plan k:n :}
-   plan k NUMBERS? if s" true" exit then
-   plan k SHAPE@ SHAPE-HOLDS @ MATCH holds
-      any OF s" " ENDOF
-      uris OF s" false" ENDOF
-      literals OF NO-NUMBERS? if s" false" else s" " then ENDOF
-   ;MATCH ;
-
-\ The kind test's answer, SQL, of a value of shape k; empty where the
-\ shape's holds settle none.
-: KIND-ANSWER$ ( ^plan n n -- str )
-   {: plan call:n k:n :} plan TREE {: state :}
-   state call s" ISNUMERIC" CALL-IS? if plan k NUMERIC-ANSWER$ exit then
-   state call s" ISIRI ISURI" CALL-IN? {: iri:bool :}
-   state call s" ISLITERAL" CALL-IS? {: literal:bool :}
-   plan k SHAPE@ SHAPE-HOLDS @ MATCH holds
-      any OF s" " ENDOF
-      uris OF iri BOOL>SQL ENDOF
-      literals OF drop literal BOOL>SQL ENDOF
-   ;MATCH ;
 
 \ Appends isIRI's, isURI's, isBlank's, isLiteral's or isNumeric's
 \ answer where its native argument's holds settle it; whether it did.
@@ -434,27 +397,6 @@ defer TEST-OF+ ( ^plan n ^form -- )
       ENDOF
    ;MATCH ;
 
-: DATATYPE-CALL? ( ^syntax n -- bool )
-   {: state e:n :}
-   state e NODE-K N-CALL <> if false exit then
-   state e s" DATATYPE" CALL-IS? ;
-
-\ The comparison's DATATYPE operand and IRI operand, either way round;
-\ 0 0 where it has none.
-: DATATYPE-PAIR ( ^plan n -- n n )
-   {: plan node:n :} plan TREE {: state :}
-   state node NODE-A@ {: a:n :}  state node NODE-B@ {: b:n :}
-   state a DATATYPE-CALL? state b NODE-K N-IRI = and if a b exit then
-   state b DATATYPE-CALL? state a NODE-K N-IRI = and if b a exit then
-   0 0 ;
-
-\ DATATYPE = c's answer, SQL, of a literal of the datatypes, `!=`'s
-\ where negated; empty where they settle none.
-: DATATYPE-EQUAL$ ( ^VEC:vector<datatype> str bool -- str )
-   {: list:^ c:str negated:bool :}
-   list c LISTED$? 0= if negated BOOL>SQL exit then
-   list c c ONLY$? if negated 0= BOOL>SQL else s" " then ;
-
 \ Appends DATATYPE = or != an IRI where the native argument's holds
 \ settle it; whether it did.
 : +DATATYPE-EQUAL ( ^plan n -- bool )
@@ -480,36 +422,18 @@ defer TEST-OF+ ( ^plan n ^form -- )
    b BINDING-ALWAYS @ if b else NULL-PTR then ;
 
 : STATIC-TEST$ ( ^plan n -- str )
-   {: plan t:n :} plan TREE {: state :}
-   state t NODE-K N-CALL = if
-      state t s" ISIRI ISURI ISBLANK ISLITERAL ISNUMERIC" CALL-IN?
-      0= if s" " exit then
-      plan t SURE-ARGUMENT {: b:^ :}
-      b NULL-PTR = if s" " exit then
-      plan t b BINDING-SHAPE @ KIND-ANSWER$ exit
-   then
-   state t NODE-K N-BINARY <> if s" " exit then
-   plan t s" =" INFIX-IS? plan t s" !=" INFIX-IS? or
-   0= if s" " exit then
-   plan t DATATYPE-PAIR {: call:n c:n :}
+   {: plan t:n :}
+   plan t TEST-CALL {: call:n :}
    call 0= if s" " exit then
    plan call SURE-ARGUMENT {: b:^ :}
    b NULL-PTR = if s" " exit then
-   plan b HOLDS@ MATCH holds
-      any OF s" " ENDOF
-      uris OF s" " ENDOF
-      literals OF {: list:^ :}
-         list state c WHOLE-IRI$ plan t s" !=" INFIX-IS? DATATYPE-EQUAL$
-      ENDOF
-   ;MATCH ;
+   plan t b BINDING-SHAPE @ SHAPE-TEST$ ;
 
 : STATIC-CHOICE ( ^plan n -- n )
    {: plan e:n :} plan TREE {: state :}
    state e NODE-K N-CALL <> if 0 exit then
    state e s" IF" CALL-IS? 0= if 0 exit then
-   plan state e 0 ARGUMENT@ STATIC-TEST$ {: a:str :}
-   a s" true" STR:= if 1 exit then
-   a s" false" STR:= if 2 else 0 then ;
+   plan state e 0 ARGUMENT@ STATIC-TEST$ ANSWER-CHOICE ;
 
 : +CHOSEN ( ^plan n ^form -- bool )
    {: plan call:n f:^ :}
