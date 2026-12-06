@@ -91,11 +91,12 @@ private
 : NAMES ( ^plan n -- ^VEC:vector<n> )
    {: plan query:n :}
    plan TREE {: state :}
-   plan AL 0 [type] n VEC:NEW {: names:^ :}
-   state query QUERY-NAMES begin dup 0<> while
-      {: list:n :} state list NODE-A@ names VEC:PUSH !
-      state list NODE-B@
-   repeat drop names ;
+   state query QUERY-NAMES {: list:n :}
+   plan AL state list LIST-LENGTH [type] n VEC:NEW {: names:^ :}
+   list names VEC:COUNT 0 ?do
+      {: l:n :} state l NODE-A@ names i VEC:AT !
+      state l NODE-B@
+   loop drop names ;
 
 \ The document before its first binding.
 : HEAD-JSON ( ^plan ^VEC:vector<n> -- str )

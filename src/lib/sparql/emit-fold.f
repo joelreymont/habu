@@ -1240,6 +1240,8 @@ STRUCTURE unshared DERIVE addr FIELD var n FIELD terms ^n ;STRUCTURE
    plan PLAN-COLLECTED @ {: outer:^ :}
    NULL-PTR plan PLAN-COLLECTED !
    plan AL 0 [type] item VEC:NEW {: items:^ :}
+   \ Exact when each pattern makes one item; else the vector grows on.
+   items  plan TREE dup group NODE-A@ PATTERNS-LENGTH  VEC:RESERVE
    plan AL 0 [type] n VEC:NEW {: filters:^ :}
    plan EDGE-GROUP group items filters PUSH-LEVEL
    given plan TOP-LEVEL LEVEL-GIVEN !

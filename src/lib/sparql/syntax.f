@@ -729,6 +729,15 @@ STRUCTURE syntax DERIVE addr
       state swap NODE-B@ swap 1+ swap
    repeat drop ;
 
+\ The list's elements that are not FILTERs.
+: PATTERNS-LENGTH ( ^syntax n -- n )
+   {: state list:n :}
+   0 list begin dup 0<> while
+      {: count:n l:n :}
+      state state l NODE-A@ NODE-K N-FILTER <> if count 1+ else count then
+      state l NODE-B@
+   repeat drop ;
+
 : UNARY-NODE ( ^syntax n n -- n )
    {: state kind:n operand:n :}
    state kind ADD-NODE {: index:n :}
