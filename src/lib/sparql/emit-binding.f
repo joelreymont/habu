@@ -231,7 +231,7 @@ private
    {: al:^ kept:^ u:^ :}
    al [type] branches ALLOC:NEW {: b:^ :}
    kept b BRANCHES-KEPT ! u b BRANCHES-ITEM ! NULL-PTR b BRANCHES-COLUMNS !
-   NULL-PTR b BRANCHES-JOINED ! b ;
+   NULL-PTR b BRANCHES-JOINED ! NULL-PTR b BRANCHES-MEETS ! b ;
 
 : RELATION-OF ( ^plan ^rel ^clause ^VEC:vector<binding>
       -- ^relation )

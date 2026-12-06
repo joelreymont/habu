@@ -3145,7 +3145,19 @@ HEAVY-SLICE-READ
    al SHARED-GRAPH-STORE al PAIR-SQL {: two:str :}
    two s" CROSS JOIN (SELECT" STR:COUNT-SUB 0 T=
    two s" CROSS JOIN k.d1 AS u" STR:COUNT-SUB 1 T=
-   two s" CROSS JOIN k.d2 AS u" STR:COUNT-SUB 1 T= ;
+   two s" CROSS JOIN k.d2 AS u" STR:COUNT-SUB 1 T=
+   s" a graph whose group reads two sources and binds the graph meets it in an arm per source" T-LABEL
+   s" SELECT ?g ?q WHERE { ?p <urn:t> <urn:k> . GRAPH ?g { ?p ?q ?g } }"
+   al SHARED-GRAPH-STORE al PAIR-SQL {: own:str :}
+   own s" CROSS JOIN (SELECT" STR:COUNT-SUB 0 T=
+   own s" CROSS JOIN k.d1 AS u" STR:COUNT-SUB 1 T=
+   own s" CROSS JOIN k.d2 AS u" STR:COUNT-SUB 1 T=
+   own s\" .d = k.name(E'{\"type\":\"uri\",\"value\":\"urn:g1" STR:COUNT-SUB 2 T=
+   s" a lone graph whose group reads two sources and binds the graph, read whole, meets it after the join" T-LABEL
+   s" SELECT ?g (COUNT(*) AS ?n) WHERE { GRAPH ?g { ?p ?q ?g } } GROUP BY ?g"
+   al SHARED-GRAPH-STORE al PAIR-SQL
+   s\" AS t1 WHERE t1.v2 = k.name(E'{\"type\":\"uri\",\"value\":\"urn:g1\"}'::jsonb)"
+   STR:COUNT-SUB 1 T= ;
 
 \ A source whose p slot is keyed on column pid, its value column label of
 \ t.pl's row whose id is pid.

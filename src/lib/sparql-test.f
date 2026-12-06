@@ -1881,6 +1881,10 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    \ A graph of two sources answers every row of each.
    s" SELECT ?g ?s ?p ?o WHERE { ?s a t:10 . GRAPH ?g { ?s ?p ?o } }"
    s" {'head':{'vars':['g','s','p','o']},'results':{'bindings':[{'g':{'type':'uri','value':'urn:test:notes'},'s':{'type':'uri','value':'urn:test:1'},'p':{'type':'uri','value':'http://www.w3.org/2000/01/rdf-schema#comment'},'o':{'type':'literal','value':'oiled'}},{'g':{'type':'uri','value':'urn:test:7'},'s':{'type':'uri','value':'urn:test:1'},'p':{'type':'uri','value':'urn:test:23'},'o':{'type':'uri','value':'urn:test:7'}},{'g':{'type':'uri','value':'urn:test:7'},'s':{'type':'uri','value':'urn:test:2'},'p':{'type':'uri','value':'urn:test:23'},'o':{'type':'uri','value':'urn:test:8'}},{'g':{'type':'uri','value':'urn:test:7'},'s':{'type':'uri','value':'urn:test:1'},'p':{'type':'uri','value':'urn:test:30'},'o':{'type':'literal','value':'1200','datatype':'http://www.w3.org/2001/XMLSchema#integer'}},{'g':{'type':'uri','value':'urn:test:7'},'s':{'type':'uri','value':'urn:test:2'},'p':{'type':'uri','value':'urn:test:30'},'o':{'type':'literal','value':'950.5','datatype':'http://www.w3.org/2001/XMLSchema#decimal'}},{'g':{'type':'uri','value':'urn:test:7'},'s':{'type':'uri','value':'urn:test:1'},'p':{'type':'uri','value':'urn:test:31'},'o':{'type':'literal','value':'2','datatype':'http://www.w3.org/2001/XMLSchema#integer'}}]}}"
+   ON-SHARED
+   \ Its group binding the graph meets it in each source: t:1 t:23 t:7 alone.
+   s" SELECT ?g ?s ?p WHERE { ?s a t:10 . GRAPH ?g { ?s ?p ?g } }"
+   s" {'head':{'vars':['g','s','p']},'results':{'bindings':[{'g':{'type':'uri','value':'urn:test:7'},'s':{'type':'uri','value':'urn:test:1'},'p':{'type':'uri','value':'urn:test:23'}}]}}"
    ON-SHARED ;
 
 \ GRAPH ?g { P } is P in each named graph, ?g bound after P to that graph.

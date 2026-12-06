@@ -184,6 +184,9 @@ STRUCTURE branches DERIVE addr
    \ Where the fold left a source union unjoined, the item's columns a join
    \ meets; else NULL-PTR.
    FIELD joined ^VEC:vector<binding>
+   \ While columns is set, the constants a whole read meets once it joins
+   \ the table, kept out of the WHERE until then; else NULL-PTR.
+   FIELD meets ^VEC:vector<binding>
 ;STRUCTURE
 
 \ rows are NULL-PTR until the first is kept; branches are NULL-PTR unless

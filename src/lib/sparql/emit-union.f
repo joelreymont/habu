@@ -1023,8 +1023,8 @@ STRUCTURE from-run DERIVE addr
    out s" )" +TEXT
    work mark ARENA:CUT ;
 
-\ Joins the union r's fold left unjoined, its kept branches' first, under
-\ a new alias; r's bindings of its columns become that table's.
+\ Joins the union r's fold left unjoined, its kept branches' first, under a
+\ new alias; r's bindings of its columns become its table's and meet its meets.
 : WRITE-WHOLE ( ^plan ^relation -- )
    {: plan r:^ :}
    r RELATION-BRANCHES @ {: b:^ :}
@@ -1045,7 +1045,11 @@ STRUCTURE from-run DERIVE addr
       cols i VEC:AT {: c:^ :}
       scope c BINDING-VAR @ FIND-VAR {: k:n :}
       k -1 > if plan scope k VEC:AT alias c SET-COLUMN then
-   loop ;
+   loop
+   b BRANCHES-MEETS @ {: ms:^ :}
+   ms NULL-PTR = if exit then
+   NULL-PTR b BRANCHES-MEETS !
+   plan scope ms r RELATION-WHERE @ false MEET-ALL ;
 
 \ Joins the unions b's kept branches left unjoined.
 : WRITE-KEPT ( ^plan ^branches -- )

@@ -232,8 +232,8 @@ STRUCTURE leaf DERIVE addr
       bs own i VEC:AT BINDING-VAR @ FIND-VAR -1 > if 1 bound i VEC:AT c! then
    loop ;
 
-\ The bindings of r that bound does not mark, in the work arena; NULL-PTR
-\ for none.
+\ The bindings of r that bound does not mark, then its branches' meets, in
+\ the work arena; NULL-PTR for none.
 : CONSTANTS ( ^plan ^relation ^VEC:vector<u8> -- ^VEC:vector<binding> )
    {: plan r:^ bound:^ :}
    r RELATION-BINDINGS @ {: own:^ :}
@@ -243,7 +243,13 @@ STRUCTURE leaf DERIVE addr
          dup NULL-PTR = if drop plan WORK-AL 0 BINDINGS-IN then
          c over COPY-BINDING
       then
-   loop ;
+   loop
+   r RELATION-BRANCHES @ {: b:^ :}
+   b NULL-PTR = if exit then
+   b BRANCHES-MEETS @ {: ms:^ :}
+   ms NULL-PTR = if exit then
+   dup NULL-PTR = if drop plan WORK-AL 0 BINDINGS-IN then
+   ms VEC:COUNT 0 ?do ms i VEC:AT over COPY-BINDING loop ;
 
 \ No binding of r marked, in the work arena.
 : NEW-BOUND ( ^plan ^relation -- ^VEC:vector<u8> )
@@ -258,17 +264,24 @@ STRUCTURE leaf DERIVE addr
    bs VEC:COUNT 0 ?do r bs i VEC:AT bound MARK-BOUND loop
    plan r bound CONSTANTS ;
 
-\ Branch b binding constants cs too: b itself where cs is NULL-PTR, else a
-\ relation in the work arena.
+\ b with constants cs: b itself for NULL-PTR, else a work-arena relation; a
+\ constant whose variable is bound meets it in a copy of b's WHERE, else shared.
 : CARRIED ( ^plan ^relation ^VEC:vector<binding> -- ^relation )
    {: plan b:^ cs:^ :}
    cs NULL-PTR = if b exit then
    plan WORK-AL {: al:^ :} al 0 BINDINGS-IN {: list:^ :}
    b RELATION-BINDINGS @ {: bs:^ :}
    bs VEC:COUNT 0 ?do bs i VEC:AT list COPY-BINDING loop
-   cs VEC:COUNT 0 ?do cs i VEC:AT list COPY-BINDING loop
+   b RELATION-WHERE @ {: own:^ :}
+   false cs VEC:COUNT 0 ?do
+      cs i VEC:AT BINDING-VAR @ {: v:n :}
+      bs v FIND-VAR -1 > or
+   loop
+   if plan al CLAUSE-IN dup plan swap own ABSORB else own then
+   {: where:^ :}
+   plan list cs where false MEET-ALL
    al [type] relation ALLOC:NEW {: c:^ :}
-   b RELATION-FROM @ b RELATION-WHERE @ list c INIT-RELATION
+   b RELATION-FROM @ where list c INIT-RELATION
    b RELATION-JOINED? c RELATION-JOINED! c ;
 
 : +LEAF ( ^VEC:vector<leaf> ^relation ^VEC:vector<binding> -- )
@@ -584,14 +597,20 @@ STRUCTURE leaf DERIVE addr
    state node NODE-A@ {: g:n :}
    state g VARIABLE? if
       plan g VAR {: v:n :}
-      \ Meeting a g that r binds adds to r's WHERE.
-      r RELATION-BINDINGS @ v FIND-VAR -1 > if
-         NULL-PTR r RELATION-TRIPLE ! plan r WRITE-WHOLE
-      then
+      \ Meeting a g that r binds adds to r's WHERE, or while r's union is
+      \ unjoined to its branches' meets.
+      r RELATION-BINDINGS @ v FIND-VAR -1 > {: binds:bool :}
+      binds if NULL-PTR r RELATION-TRIPLE ! then
       plan 0 NEW-BINDINGS {: own:^ :}
       own v KNOWN plan t TERM-LITERAL t BIND
       plan own LAST r RELATION-WHERE @ +OUTER
-      plan r RELATION-BINDINGS @ own r RELATION-WHERE @ false MEET-ALL
+      r RELATION-BRANCHES @ {: b:^ :}
+      binds b NULL-PTR <> and
+      if b BRANCHES-COLUMNS @ NULL-PTR <> else false then
+      {: pending:bool :}
+      pending if own b BRANCHES-MEETS ! then
+      plan r RELATION-BINDINGS @ own
+      pending if NULL-PTR else r RELATION-WHERE @ then false MEET-ALL
    then plan branches r +RELATION ;
 
 \ GRAPH g { P } (SPARQL 1.1 section 18.5), each branch keeping its columns'

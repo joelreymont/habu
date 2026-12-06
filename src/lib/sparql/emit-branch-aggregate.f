@@ -1092,9 +1092,8 @@ STRUCTURE grouping DERIVE addr
    combines if plan query r b NULL-PTR COMBINED exit then
    NULL-PTR ;
 
-\ COMBINED of SCANNED's counts of r's branches b, their kept texts in a
-\ region; else the groups EACH-GROUPED answers from b's branches, a source
-\ union's built in that region with `rows` F shared.
+\ COMBINED of SCANNED's counts of r's branches b, texts kept in a region; else
+\ EACH-GROUPED's of b's own two or more, a source union's sharing `rows` F.
 : SCAN-GROUPED ( ^plan n ^relation ^branches -- ^relation )
    {: plan query:n r:^ b:^ :}
    plan query PER-BRANCH plan b FLAT-COUNT * MOST > if NULL-PTR exit then
@@ -1107,6 +1106,7 @@ STRUCTURE grouping DERIVE addr
       plan query r b ks COMBINED work mark ARENA:CUT rg END-REGION exit
    then
    work mark ARENA:CUT
+   plan b BRANCH-COUNT 2 < if rg END-REGION NULL-PTR exit then
    b BRANCHES-ITEM @ NULL-PTR = if b
    else ts TEXTS-AL @ plan b ts true BRANCHES-OF NULL-PTR NEW-BRANCHES then
    {: given:^ :}
@@ -1114,13 +1114,15 @@ STRUCTURE grouping DERIVE addr
    work mark ARENA:CUT rg END-REGION ;
 
 \ The groups of r's branches b, each on its own, where that answers as
-\ grouping the whole union does; else NULL-PTR.
+\ grouping the whole union does, of a lone branch by its scan; else NULL-PTR.
 : BRANCH-GROUPED ( ^plan n ^relation ^branches -- ^relation )
    {: plan query:n r:^ b:^ :}
    plan query COMBINES? plan query COUNTS-ONLY? and if
       plan query r b SCAN-GROUPED {: g:^ :}
       g NULL-PTR <> if g exit then
-   then plan query r b plan query b SPLIT? EACH-GROUPED ;
+   then
+   plan b BRANCH-COUNT 2 < if NULL-PTR exit then
+   plan query r b plan query b SPLIT? EACH-GROUPED ;
 
 \ Whether r, grouped whole, regroups partials it groups on a key.
 : LOOKUP-WHOLE? ( ^plan n ^relation -- bool )
