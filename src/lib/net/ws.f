@@ -213,10 +213,10 @@ ENUM pinging
 \ retired and given back by VACATE, both under LOCK, so under LOCK a number
 \ is in use (IN-USE?) exactly while it holds a socket, reserved or published.
 \ Entries never move, so a task may keep a slot's number across a release of
-\ LOCK. Every number a claim has answered lies from LOW up to HIGH; the scans
-\ walk them all and read only the slots in use. A socket's message buffer and
-\ scratch are one mapping (REGION), its input and outgoing queue two more;
-\ ACCEPT makes them and the task gives them back as the socket ends.
+\ LOCK. The scans walk every number POOL:BOUNDS spans and read only the
+\ slots in use. A socket's message buffer and scratch are one mapping
+\ (REGION), its input and outgoing queue two more; ACCEPT makes them and the
+\ task gives them back as the socket ends.
 STRUCTURE slot DERIVE addr
    FIELD link TCP4:connection
    FIELD handler [ socket n message -- ]
@@ -255,10 +255,6 @@ STRUCTURE slot DERIVE addr
 ;STRUCTURE
 
 TYPED-VARIABLE SLOTS POOL:pool<slot> SCRATCH-ONLY
-\ Under LOCK: the first number a claim answered, 0 before any, and one past
-\ the highest.
-SCRATCH-VARIABLE LOW
-SCRATCH-VARIABLE HIGH
 
 : SLOT-OF ( n -- ^slot )
    SLOTS swap POOL:AT ;
@@ -299,8 +295,8 @@ SCRATCH-VARIABLE HIGH
 : ROW-MSG ( n -- ^message ) SLOT-OF SLOT-ROW-MSG ;
 
 \ Under LOCK: the number names a slot RESERVE claimed and VACATE has not
-\ given back. SLOTS holds every other number from LOW up to HIGH free or
-\ spent, so the scans read only these.
+\ given back. Every other number POOL:BOUNDS spans is free or spent, so the
+\ scans read only these.
 : IN-USE? ( n -- bool )
    SLOTS swap POOL:OPEN? ;
 
@@ -1200,7 +1196,7 @@ ENUM course
 \ The numbers every claim so far has answered, as a loop takes them.
 : CLAIMED ( -- n n )
    LOCK TASK:GET
-   HIGH @ LOW @
+   SLOTS POOL:BOUNDS
    UNLOCK ;
 
 
@@ -1262,7 +1258,7 @@ ENUM course
 : ANY-SET? ( -- bool )
    LOCK TASK:GET
    false
-   HIGH @ LOW @ ?do i IN-USE? if drop true leave then loop
+   SLOTS POOL:BOUNDS ?do i IN-USE? if drop true leave then loop
    LOCK TASK:RELEASE ;
 
 
@@ -1292,7 +1288,7 @@ ENUM course
    0 TIMER-DUE !
    LOCK TASK:GET
    1 LEFT !
-   HIGH @ LOW @
+   SLOTS POOL:BOUNDS
    LOCK TASK:RELEASE
    ?do
       LOCK TASK:GET
@@ -1432,8 +1428,6 @@ ENUM course
    SLOTS [type] slot POOL:CLAIM {: idx:n :}
    SLOTS idx POOL:OPEN idx SLOT-OF SLOT-HANDLE !
    PHASE-RESERVED idx PHASE !
-   LOW @ 0= if idx LOW ! then
-   idx 1+ HIGH @ max HIGH !
    idx ;
 
 
@@ -1625,7 +1619,7 @@ ENUM turn
 \ Under LOCK: a handshake inside ACCEPT holds a slot.
 : RESERVED? ( -- bool )
    false
-   HIGH @ LOW @ ?do
+   SLOTS POOL:BOUNDS ?do
       i IN-USE? if
          i PHASE @ PHASE-RESERVED = if drop true leave then
       then
@@ -1635,7 +1629,7 @@ ENUM turn
 \ Under LOCK: a slot's call is queued or running.
 : CALLING? ( -- bool )
    false
-   HIGH @ LOW @ ?do
+   SLOTS POOL:BOUNDS ?do
       i IN-USE? if
          i ROW-STATE @ ROW-FREE <> if drop true leave then
       then
@@ -1675,7 +1669,7 @@ ENUM turn
 \ socket's task, woken when the call was queued, finds its slot retired and
 \ ends.
 : DROP-QUEUED ( -- )
-   HIGH @ LOW @ ?do
+   SLOTS POOL:BOUNDS ?do
       i IN-USE? if
          i ROW-STATE @ ROW-QUEUED = if i false END-CALL then
       then
