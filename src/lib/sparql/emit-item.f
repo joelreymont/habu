@@ -706,13 +706,27 @@ STRUCTURE leaf DERIVE addr
       loop
    then work mark ARENA:CUT ;
 
-\ An OPTIONAL's or MINUS's group as it is: its FROM, its bindings and its
-\ WHERE.
+\ The item becomes r as it is: its FROM, its bindings and its WHERE.
+: AS-IS! ( ^relation ^item -- )
+   {: r:^ it:^ :}
+   r RELATION-FROM @ it ITEM-TABLE ! r RELATION-WHERE @ it ITEM-WHERE !
+   r RELATION-BINDINGS @ it ITEM-COLUMNS ! ;
+
+\ An OPTIONAL's or MINUS's group as it is.
 : AS-IS-ITEM ( ^plan ^VEC:vector<item> ^relation kind -- ^item )
    {: plan items:^ r:^ k:kind :}
-   plan items 0 k NEW-ITEM {: it:^ :}
-   r RELATION-FROM @ it ITEM-TABLE ! r RELATION-WHERE @ it ITEM-WHERE !
-   r RELATION-BINDINGS @ it ITEM-COLUMNS ! it ;
+   plan items 0 k NEW-ITEM {: it:^ :} r it AS-IS! it ;
+
+\ The OPTIONAL of the unfolded group r, its columns the variables r keeps
+\ once folded.
+: UNFOLDED-ITEM ( ^plan ^VEC:vector<item> ^relation ^VEC:vector<n> -- )
+   {: plan items:^ r:^ filters:^ :}
+   r RELATION-TRIPLE @ {: x:^ :}
+   plan items 0 KIND-OPTIONAL NEW-ITEM {: it:^ :}
+   plan x ITEM-COLUMNS @ UNSUBSTITUTED it ITEM-COLUMNS !
+   filters it ITEM-FILTERS !
+   plan TREE x ITEM-NODE @ 0 PART it ITEM-SUBJECT !
+   r it ITEM-UNFOLDED ! ;
 
 \ r's FROM in parentheses, which make its items one table reference.
 : JOINED-TABLE ( ^plan ^relation -- ^rel )
@@ -755,6 +769,7 @@ STRUCTURE leaf DERIVE addr
    plan group items GROUP-SQL {: r:^ filters:^ :}
    outer plan PLAN-OPTIONAL !
    r RELATION-EMPTY? if exit then
+   r RELATION-UNFOLDED? if plan items r filters UNFOLDED-ITEM exit then
    r RELATION-BRANCHES @ NULL-PTR <> if
       plan items r KIND-OPTIONAL AS-IS-ITEM
    else items r AS-IS? if
@@ -764,8 +779,7 @@ STRUCTURE leaf DERIVE addr
    else plan items r SIDE-ITEM then then
    {: it:^ :} filters it ITEM-FILTERS !
    r RELATION-BRANCHES @ it ITEM-BRANCHES !
-   plan group r ROW-SUBJECT {: s:n :} s it ITEM-SUBJECT !
-   s 0<> if r RELATION-TRIPLE @ else NULL-PTR then it ITEM-TRIPLE ! ;
+   plan group r ROW-SUBJECT it ITEM-SUBJECT ! ;
 
 \ Whether a name is marked both in m and in the plan's marks; a blank
 \ node shares nothing, as its label is its group's alone.

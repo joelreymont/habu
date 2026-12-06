@@ -201,10 +201,12 @@ STRUCTURE relation DERIVE addr
    FIELD subjects ^VEC:vector<n>
    FIELD branches ^branches
    \ Bit 0: empty; bit 1: joined, from holds more than one FROM item;
-   \ bit 2: bind, a BIND bound a variable here.
+   \ bit 2: bind, a BIND bound a variable here; bit 3: unfolded, an
+   \ OPTIONAL's group whose one triple is not yet folded into it.
    FIELD flags n
    \ The triple item of one description source whose solutions, each with
-   \ the other bindings, all KNOWN, are these; else NULL-PTR.
+   \ the other bindings, all KNOWN, are these, or that an unfolded group
+   \ folds; else NULL-PTR.
    FIELD triple ^item
 ;STRUCTURE
 
@@ -242,9 +244,9 @@ STRUCTURE item DERIVE addr
    FIELD lookup bool
    \ An OPTIONAL's subject variable read by a unique slot, else 0.
    FIELD subject n
-   \ An OPTIONAL's group's one triple where subject is set and the group
-   \ has no FILTER, else NULL-PTR.
-   FIELD triple ^item
+   \ An OPTIONAL's unfolded group, which FOLD reads from the row or
+   \ folds; else NULL-PTR.
+   FIELD unfolded ^relation
    \ A triple's: the part holding column k's variable, in bits 2k and 2k+1.
    FIELD parts n
 ;STRUCTURE
@@ -276,6 +278,8 @@ STRUCTURE joined DERIVE addr
 : RELATION-JOINED! ( bool ^relation -- ) 2 RELATION-FLAG! ;
 : RELATION-BIND? ( ^relation -- bool ) 4 RELATION-FLAG? ;
 : RELATION-BIND! ( bool ^relation -- ) 4 RELATION-FLAG! ;
+: RELATION-UNFOLDED? ( ^relation -- bool ) 8 RELATION-FLAG? ;
+: RELATION-UNFOLDED! ( bool ^relation -- ) 8 RELATION-FLAG! ;
 
 \ Whether the item joins its group's relation.
 : JOINED-ITEM? ( ^item -- bool )

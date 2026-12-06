@@ -338,6 +338,15 @@ private
    r vars FORGET-ALL
    work mark ARENA:CUT ;
 
+\ The bindings whose variables UNSUBSTITUTE keeps, in a new list.
+: UNSUBSTITUTED ( ^plan ^VEC:vector<binding> -- ^VEC:vector<binding> )
+   {: plan bs:^ :}
+   plan bs VEC:COUNT NEW-BINDINGS {: kept:^ :}
+   bs VEC:COUNT 0 ?do
+      bs i VEC:AT {: b:^ :}
+      plan b BINDING-VAR @ SUBSTITUTED? 0= if b kept COPY-BINDING then
+   loop kept ;
+
 \ Appends ` FROM ` with r's FROM as it is now, since it may grow.
 : +FROM-OF ( ^rel ^relation -- )
    {: out:^ r:^ :}

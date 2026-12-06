@@ -865,7 +865,7 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    \ An OPTIONAL group joined as it is puts its WHERE in the ON unwrapped,
    \ less the null test of the column the ON's `=` reads.
    s" SELECT * WHERE { ?s rdfs:label 'Lathe' OPTIONAL { ?s a ?k OPTIONAL { ?k rdfs:label ?m } } }"
-   s" = t2.id AND t2.kind IS NOT NULL WHERE" 1
+   s" = t1.id AND t1.kind IS NOT NULL WHERE" 1
    s" {'head':{'vars':['s','k','m']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:1'},'k':{'type':'uri','value':'urn:test:10'},'m':{'type':'literal','value':'Machine'}}]}}"
    ON-NODES
    \ A met branch drops the null test of the column the meet's `=` reads;

@@ -20,8 +20,10 @@
 \ the bindings so far read a row of by the unique subject slot the triple
 \ reads, p a constant at a term and ?o a variable they do not bind, at a
 \ column slot with no `key` (a key column may hold a key where the slot has
-\ no value, which a negated key test would read as a value), joins no table: ?o is that column of the row,
-\ NULL where it holds none, as the row is the triple's one match. Another
+\ no value, which a negated key test would read as a value), joins no
+\ table: ?o is that column of the row, NULL where it holds none, as the row
+\ is the triple's one match. A group that may be so read stays unfolded
+\ until the OPTIONAL's fold, which folds it where it is not. Another
 \ OPTIONAL of the statement's WHERE whose group is one triple, no path,
 \ reading one row by a unique subject slot of a variable the solutions so
 \ far bind always, and FILTERs reading only its variables and theirs bound
@@ -201,16 +203,10 @@ private
    sl SLOT-KIND drop 0< if false exit then
    sl KEY-OF NULL-PTR = ;
 
-\ Whether neither r nor the outer layers bind variable var.
-: UNBOUND? ( ^plan ^relation n -- bool )
-   {: plan r:^ var:n :}
-   r RELATION-BINDINGS @ var FIND-VAR -1 > if false exit then
-   plan plan PLAN-OUTER @ var LOOKUP NULL-PTR = ;
-
-\ Whether the reader's triple has a constant predicate and an object
-\ UNBOUND? in r, and its one record is OBJECT-SLOT?.
-: OBJECT-COLUMN? ( ^plan ^reader ^relation -- bool )
-   {: plan rd:^ r:^ :}
+\ Whether the reader's triple has a constant predicate and a variable object
+\ the outer layers do not bind, and its one record is OBJECT-SLOT?.
+: OBJECT-COLUMN? ( ^plan ^reader -- bool )
+   {: plan rd:^ :}
    plan TREE {: state :} rd READER-TRIPLE @ {: triple:n :}
    state triple 2 PART {: o:n :}
    state o VARIABLE? 0= if false exit then
@@ -218,7 +214,7 @@ private
    rd READER-RECS @ {: recs:^ :}
    recs LEN 1 <> if false exit then
    plan recs 0 VEC:AT @ OBJECT-SLOT? 0= if false exit then
-   plan r plan o VAR UNBOUND? ;
+   plan plan PLAN-OUTER @ plan o VAR LOOKUP NULL-PTR = ;
 
 \ Binds the reader's object, maybe, to its column of r's row k.
 : +ROW-OBJECT ( ^plan ^reader ^relation n -- )
@@ -228,16 +224,18 @@ private
    plan rd alias NULL-PTR occs NULL-PTR 1 SLOTS-SQL
    plan r RELATION-BINDINGS @ occs NULL-PTR true MEET-ALL ;
 
-\ LeftJoin of the OPTIONAL read from r's row as the file header says;
-\ answers whether it was.
+\ LeftJoin of the unfolded OPTIONAL read from r's row, where r does not
+\ bind its object, as the file header says; answers whether it was.
 : ROW-OPTIONAL ( ^plan ^item ^relation -- bool )
    {: plan it:^ r:^ :}
-   it ITEM-TRIPLE @ {: x:^ :}
-   x NULL-PTR = if false exit then
+   it ITEM-UNFOLDED @ RELATION-TRIPLE @ {: x:^ :}
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
    plan x ITEM-NODE @ plan x LIVE-RECS NEW-READER {: rd:^ :}
    plan rd r FIND-ROW {: k:n :}
-   k -1 > if plan rd r OBJECT-COLUMN? else false then {: read:bool :}
+   k -1 > if
+      plan plan TREE x ITEM-NODE @ 2 PART VAR {: o:n :}
+      r RELATION-BINDINGS @ o FIND-VAR -1 =
+   else false then {: read:bool :}
    read if plan rd r k +ROW-OBJECT then
    work mark ARENA:CUT read ;
 
@@ -378,24 +376,6 @@ private
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
    plan it r FILTERS-HELD? if plan it r ADDED-UNREAD? else false then
    work mark ARENA:CUT ;
-
-\ Whether r joined the item: an OPTIONAL is read from r's row where
-\ ROW-OPTIONAL can, else set aside to join after the slice where
-\ AFTER-SLICE? holds.
-: FOLD ( ^plan ^item ^relation ^VEC:vector<n> -- bool )
-   {: plan it:^ r:^ filters:^ :}
-   it ITEM-KIND @ {: k:kind :}
-   k KIND-OPTIONAL KIND-EQ if
-      plan it r ROW-OPTIONAL if true exit then
-      plan it r AFTER-SLICE? if
-         it plan PLAN-AFTER-SLICE @ VEC:PUSH ! false exit
-      then plan it r OPTIONAL-STEP true exit
-   then
-   k KIND-MINUS KIND-EQ if plan it r MINUS-STEP true exit then
-   k KIND-BIND KIND-EQ if
-      plan it r it ITEM-NODE @ filters +ALIAS
-      true r RELATION-BIND!
-   then true ;
 
 \ Whether the walk item has an end r binds always.
 : BOUND-END? ( ^plan ^item ^relation -- bool )
@@ -971,6 +951,44 @@ STRUCTURE unshared DERIVE addr FIELD var n FIELD terms ^n ;STRUCTURE
    plan items from to FOLD-ON-END r LATE
    plan r UNSUBSTITUTE ;
 
+\ Folds the OPTIONAL's unfolded group under none of the enclosing group's
+\ FILTERs and makes the item that group as it is.
+: FOLD-UNFOLDED ( ^plan ^item -- )
+   {: plan it:^ :}
+   it ITEM-UNFOLDED @ {: g:^ :}
+   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
+   plan WORK-AL 0 [type] item VEC:NEW {: one:^ :}
+   g RELATION-TRIPLE @ one VEC:PUSH COPY-ITEM
+   plan PLAN-COLLECTED @ {: outer:^ :}
+   it ITEM-FILTERS @ plan PLAN-COLLECTED !
+   plan one 0 1 g RUN
+   outer plan PLAN-COLLECTED !
+   work mark ARENA:CUT
+   g it AS-IS!
+   g RELATION-JOINED? if plan g JOINED-TABLE it ITEM-TABLE ! then
+   false g RELATION-UNFOLDED!  NULL-PTR it ITEM-UNFOLDED ! ;
+
+\ Whether r joined the item: an unfolded OPTIONAL is read from r's row
+\ where ROW-OPTIONAL can, else folded; an OPTIONAL is set aside to join
+\ after the slice where AFTER-SLICE? holds.
+: FOLD ( ^plan ^item ^relation ^VEC:vector<n> -- bool )
+   {: plan it:^ r:^ filters:^ :}
+   it ITEM-KIND @ {: k:kind :}
+   k KIND-OPTIONAL KIND-EQ if
+      it ITEM-UNFOLDED @ NULL-PTR <> if
+         plan it r ROW-OPTIONAL if true exit then
+         plan it FOLD-UNFOLDED
+      then
+      plan it r AFTER-SLICE? if
+         it plan PLAN-AFTER-SLICE @ VEC:PUSH ! false exit
+      then plan it r OPTIONAL-STEP true exit
+   then
+   k KIND-MINUS KIND-EQ if plan it r MINUS-STEP true exit then
+   k KIND-BIND KIND-EQ if
+      plan it r it ITEM-NODE @ filters +ALIAS
+      true r RELATION-BIND!
+   then true ;
+
 \ Folds the items run by run: joins commute; a left join, a minus and an
 \ Extend read the solutions so far, so each ends a run.
 : FOLD-ALL ( ^plan ^VEC:vector<item> ^relation ^VEC:vector<n>
@@ -1195,8 +1213,28 @@ STRUCTURE unshared DERIVE addr FIELD var n FIELD terms ^n ;STRUCTURE
    CHILD-ITEM
    items LAST-FIRST ;
 
+\ The OPTIONAL's group's one triple where ROW-OPTIONAL may read it from
+\ the enclosing row: no FILTER, one triple of one description source, its
+\ subject a variable at a unique slot and its object OBJECT-COLUMN?; else
+\ NULL-PTR.
+: ROW-TRIPLE ( ^plan n ^VEC:vector<item> ^VEC:vector<n> -- ^item )
+   {: plan group:n items:^ filters:^ :}
+   plan TREE {: state :}
+   plan PLAN-OPTIONAL @ group <> filters VEC:COUNT 0<> or
+   if NULL-PTR exit then
+   state group ONE-TRIPLE? 0= if NULL-PTR exit then
+   items LONE-TRIPLE {: x:^ :}
+   x NULL-PTR = if NULL-PTR exit then
+   plan x ORIGIN-COUNT 1 <> if NULL-PTR exit then
+   state state x ITEM-NODE @ 0 PART NODE-K N-VAR <> if NULL-PTR exit then
+   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
+   plan x ITEM-NODE @ plan x LIVE-RECS NEW-READER {: rd:^ :}
+   plan rd UNIQUE-SUBJECT? if plan rd OBJECT-COLUMN? else false then
+   work mark ARENA:CUT if x else NULL-PTR then ;
+
 \ The group's items folded in order, and its FILTERs the fold has not
-\ applied; a group of one triple under no FILTER records that triple.
+\ applied; a group of one triple under no FILTER records that triple, and
+\ an OPTIONAL's group ROW-TRIPLE answers stays unfolded until FOLD.
 : GROUP ( ^plan n ^VEC:vector<item> -- ^relation ^VEC:vector<n> )
    {: plan group:n given:^ :}
    plan PLAN-COLLECTED @ {: outer:^ :}
@@ -1211,13 +1249,18 @@ STRUCTURE unshared DERIVE addr FIELD var n FIELD terms ^n ;STRUCTURE
    plan NEW-RELATION {: r:^ :}
    items DEAD? r RELATION-EMPTY!
    r RELATION-EMPTY? 0= if
-      plan items +REACH
-      filters VEC:COUNT 0= {: bare:bool :}
-      \ The fold only drops FILTERs, so an empty list stays as collected.
-      bare if filters else plan AL filters [type] n COPY-VEC then
-      plan PLAN-COLLECTED !
-      plan items r filters FOLD-ALL items r KEEP-BRANCHES
-      bare if items LONE-TRIPLE r RELATION-TRIPLE ! then
+      plan group items filters ROW-TRIPLE {: x:^ :}
+      x NULL-PTR <> if
+         x r RELATION-TRIPLE ! true r RELATION-UNFOLDED!
+      else
+         plan items +REACH
+         filters VEC:COUNT 0= {: bare:bool :}
+         \ The fold only drops FILTERs, so an empty list stays as collected.
+         bare if filters else plan AL filters [type] n COPY-VEC then
+         plan PLAN-COLLECTED !
+         plan items r filters FOLD-ALL items r KEEP-BRANCHES
+         bare if items LONE-TRIPLE r RELATION-TRIPLE ! then
+      then
    then
    outer plan PLAN-COLLECTED !
    plan POP-LEVEL r filters ;
