@@ -5,9 +5,9 @@
 \ this file holds only Wasm encodings and local choices. The callback stub and
 \ fused multiply-add cells stay unset.
 \
-\ THE ROWS. A call or tail site is `call` and a padded five-byte u32 function
+\ THE SITES. A call or tail site is `call` and a padded five-byte u32 function
 \ index, zero here; an address site is `i64.const` and a padded ten-byte s64
-\ holding the host value; each field starts one byte past the row's offset. A
+\ holding the host value; each field starts one byte past the site's offset. A
 \ Wasm body is never placed at a host address, so a site naming a function of
 \ its own emission, a quotation's address or a self call, holds that function's
 \ offset from byte 0; no host address is that small. The does> patch slot is six
@@ -267,7 +267,7 @@ LEB-MOST BUFFER: LEB-ROOM             \ a shortest LEB before it is appended
    d SET-V ;
 
 : ADDR ( n vreg n -- ) {: v:n d:vreg kind:n :}
-   HERE-OFF kind v EMIT-ADDR-ROW+
+   HERE-OFF kind v EMIT-ADDR-SITE+
    OP-I64-CONST B,  v PAD64,  d SET-REG ;
 
 : ADDR-DATA ( n vreg -- ) NEMIT:ADDR-DATA ADDR ;
@@ -277,7 +277,7 @@ LEB-MOST BUFFER: LEB-ROOM             \ a shortest LEB before it is appended
 \ The site's field holds 0 until QUOT-OPEN writes unit n's offset.
 : ADDR-QUOT ( n vreg -- ) {: n:n d:vreg :}
    n 1 + UNIT-REF-RESERVE
-   HERE-OFF ADDR-QUOT-KIND n EMIT-ADDR-ROW+
+   HERE-OFF ADDR-QUOT-KIND n EMIT-ADDR-SITE+
    OP-I64-CONST B,  HERE-OFF n UNIT-REF !  0 PAD64,  d SET-REG ;
 
 : SPILL ( vreg n -- ) {: s:vreg k:n :}
@@ -488,7 +488,7 @@ LEB-MOST BUFFER: LEB-ROOM             \ a shortest LEB before it is appended
 \ ---- calls -------------------------------------------------------------------
 : CALL-SITE ( n n n -- ) {: kind:n to:n loc:n :}
    SYNC  L-CTX GET,
-   HERE-OFF kind to loc EMIT-CALL-ROW+
+   HERE-OFF kind to loc EMIT-CALL-SITE+
    OP-CALL B,  0 PAD32, ;
 
 \ A nonzero status propagates the throw with the context's top where the

@@ -240,7 +240,7 @@ DYNAMIC-BUFFER BR-AHEAD n             \ the AHEAD each forward branch carries
 \ ---- the body ----------------------------------------------------------------
 \ A reading quotation receives its record in rdi.
 \
-\ The rows (t0-emit.f "THE ROWS"): a call or tail site is E8 or E9 rel32, zero
+\ The sites (t0-emit.f "THE SITES"): a call or tail site is E8 or E9 rel32, zero
 \ until PATCH measures it from its placed end; an address site is a mov r,
 \ imm whose first byte is at the row's offset (ADDR). A quotation's
 \ RIP-relative lea names its unit inside the emission and needs no row.
@@ -261,7 +261,7 @@ DYNAMIC-BUFFER BR-AHEAD n             \ the AHEAD each forward branch carries
    OUT-OFF {: at:n :}
    NCBSTUB:SLOT@ R10 OUT @ LIT-IN
    NCBSTUB:THUNK@ {: thunk:n :}
-   PLACE:OUT-OFF NEMIT:ADDR-CODE thunk EMIT-ADDR-ROW+
+   PLACE:OUT-OFF NEMIT:ADDR-CODE thunk EMIT-ADDR-SITE+
    X64ASM:RAX X64ASM:R64>N X64ASM:>R32 0 X64ASM:>IMM32 PLACE:OUT @ X64ASM:ENC-MOV32-RI32
    X64ASM:RAX PLACE:OUT @ X64ASM:ENC-JMP-REG
    at ;
@@ -271,12 +271,12 @@ DYNAMIC-BUFFER BR-AHEAD n             \ the AHEAD each forward branch carries
    to at off + 5 + - off 1+ REL32! ;
 
 : PATCH ( n -- ) {: at:n :}
-   EMIT-CALL-ROWS 0 ?do
-      i EMIT-CALL-ROW {: off:n kind:n to:n :}
+   EMIT-CALL-SITES 0 ?do
+      i EMIT-CALL-SITE {: off:n kind:n to:n :}
       at off to PATCH-CALL
    loop
-   EMIT-ADDR-ROWS 0 ?do
-      i EMIT-ADDR-ROW {: off:n kind:n to:n :}
+   EMIT-ADDR-SITES 0 ?do
+      i EMIT-ADDR-SITE {: off:n kind:n to:n :}
       to  PLACE:OUT @ off VEC:AT  X64ASM:MOV-IMM!
    loop ;
 

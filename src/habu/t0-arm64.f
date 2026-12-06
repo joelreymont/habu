@@ -19,7 +19,7 @@
 \ and `add` relative to where the code runs, `adrp d, 0; add d, d, 0` until
 \ PATCH writes it for a placed emission or the link for any other. A
 \ quotation's address is an `adr` relative to its own site and `recurse` a
-\ `bl` to byte 0: neither files a row.
+\ `bl` to byte 0: neither files a site.
 \
 \ x29 holds the innermost open loop's index wherever its level is open, and
 \ every body preserves x29: LOOP-PUSH saves the x29 it finds in the frame it
@@ -290,21 +290,21 @@ variable LINKED                       \ nonzero once this unit calls
    OUT-OFF {: at:n :}
    NCBSTUB:SLOT@ CB-ID OUT @ LIT-IN
    NCBSTUB:THUNK@ {: thunk:n :}
-   OUT-OFF NEMIT:ADDR-CODE thunk EMIT-ADDR-ROW+
+   OUT-OFF NEMIT:ADDR-CODE thunk EMIT-ADDR-SITE+
    TMP 0 ENC-ADRP OUT @ W32+  TMP TMP 0 ENC-ADDI OUT @ W32+
    TMP ENC-BR OUT @ W32+
    at ;
 
-\ Every call row's `bl` or `b`, and every code address row's `adrp` and `add`
+\ Every call site's `bl` or `b`, and every code address site's `adrp` and `add`
 \ in the site's register, from its site placed at place to its target.
 : PATCH ( n -- )
    {: place:n :}
-   EMIT-CALL-ROWS 0 ?do
-      i EMIT-CALL-ROW {: at:n kind:n to:n :}
+   EMIT-CALL-SITES 0 ?do
+      i EMIT-CALL-SITE {: at:n kind:n to:n :}
       to place at + -  kind NEMIT:CALL = if ENC-BL else ENC-B then  at W32!
    loop
-   EMIT-ADDR-ROWS 0 ?do
-      i EMIT-ADDR-ROW {: at:n kind:n to:n :}
+   EMIT-ADDR-SITES 0 ?do
+      i EMIT-ADDR-SITE {: at:n kind:n to:n :}
       kind NEMIT:ADDR-CODE = if
          OUT @ at VEC:AT c@ 31 and  to  place at +  ENC-ADRP-ADD
          at INSN + W32!  at W32!

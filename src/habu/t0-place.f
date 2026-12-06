@@ -66,11 +66,11 @@ variable REC-CELLS                    \ this unit's record cells
 variable BODY-AT                      \ OUT offset of the closing unit's raw offset 0
 variable NUNIT                        \ units begun in this emission
 variable NPEND
-DYNAMIC-BUFFER PEND-AT n              \ the open unit's address rows: raw first
+DYNAMIC-BUFFER PEND-AT n              \ the open unit's address sites: raw first
 DYNAMIC-BUFFER PEND-KIND n            \ byte, kind, target
 DYNAMIC-BUFFER PEND-TO n
 variable NPCALL
-DYNAMIC-BUFFER PCALL-AT n             \ the open unit's call and tail rows: raw
+DYNAMIC-BUFFER PCALL-AT n             \ the open unit's call and tail sites: raw
 DYNAMIC-BUFFER PCALL-KIND n           \ first byte, kind, target, loc
 DYNAMIC-BUFFER PCALL-TO n
 DYNAMIC-BUFFER PCALL-LOC n
@@ -192,7 +192,7 @@ private
       to 0= if at 0 ADR-PUT exit then
       to 1 + QUOT-SITE-RESERVE  at to QUOT-SITE ! exit
    then
-   at kind to EMIT-ADDR-ROW+ ;
+   at kind to EMIT-ADDR-SITE+ ;
 
 : FILE-ADDRS ( -- )
    NPEND @ 0 ?do
@@ -202,7 +202,7 @@ private
 : FILE-CALLS ( -- )
    NPCALL @ 0 ?do
       i PCALL-AT @ PLACED  i PCALL-KIND @  i PCALL-TO @  i PCALL-LOC @
-      EMIT-CALL-ROW+
+      EMIT-CALL-SITE+
    loop ;
 
 : PUT-SELVES ( -- ) NSELF @ 0 ?do i SELF-AT @ PLACED SELF-PUT loop ;

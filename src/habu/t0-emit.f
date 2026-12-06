@@ -120,14 +120,14 @@ TYPED-VARIABLE CUR-ABI CTARGET:abi
 \ The ABI of the binding EMIT-SELECT selected the emission for.
 : EMIT-ABI ( -- CTARGET:abi ) CUR-ABI @ ;
 
-\ ---- the rows ----------------------------------------------------------------
-\ THE ROWS. EMIT-CALL-ROW+ files a call or tail site ( at kind target loc ),
+\ ---- the sites ---------------------------------------------------------------
+\ THE SITES. EMIT-CALL-SITE+ files a call or tail site ( at kind target loc ),
 \ kind NEMIT:CALL or NEMIT:TAIL, loc the calling token's byte offset in the body
-\ text. EMIT-ADDR-ROW+ files an address site ( at kind target ), kind
+\ text. EMIT-ADDR-SITE+ files an address site ( at kind target ), kind
 \ NEMIT:ADDR-DATA, NEMIT:ADDR-CODE or ADDR-QUOT-KIND. at is the instruction's
 \ first byte from the emission's byte 0. A quotation's target is its unit
 \ number. An emitter whose quotation address is relative to its own site
-\ (arm64's `adr`, x86-64's RIP-relative `lea`) files no row for it.
+\ (arm64's `adr`, x86-64's RIP-relative `lea`) files no site for it.
 variable N-UNITS
 DYNAMIC-BUFFER UNIT-AT n
 variable N-CALLS
@@ -148,7 +148,7 @@ ENUM emission shut open placed ;ENUM
 TYPED-VARIABLE PHASE emission
 variable PLACED-AT
 
-: ROWS-CLEAR ( -- )
+: SITES-CLEAR ( -- )
    0 N-UNITS !  0 N-CALLS !  0 N-ADDRS !  -1 SLOT-AT !  -1 STUB-AT ! ;
 : SLOT? ( -- bool ) SLOT-AT @ 0 >= ;
 
@@ -158,14 +158,14 @@ variable PLACED-AT
    at k UNIT-AT !
    k 1+ N-UNITS ! ;
 
-: EMIT-CALL-ROW+ ( n n n n -- ) {: at:n kind:n to:n loc:n :}
+: EMIT-CALL-SITE+ ( n n n n -- ) {: at:n kind:n to:n loc:n :}
    N-CALLS @ {: k:n :}
    k 1+ CALL-AT-RESERVE  k 1+ CALL-KIND-AT-RESERVE
    k 1+ CALL-TO-RESERVE  k 1+ CALL-LOC-RESERVE
    at k CALL-AT !  kind k CALL-KIND-AT !  to k CALL-TO !  loc k CALL-LOC !
    k 1+ N-CALLS ! ;
 
-: EMIT-ADDR-ROW+ ( n n n -- ) {: at:n kind:n to:n :}
+: EMIT-ADDR-SITE+ ( n n n -- ) {: at:n kind:n to:n :}
    N-ADDRS @ {: k:n :}
    k 1+ ADDR-AT-RESERVE  k 1+ ADDR-KIND-AT-RESERVE  k 1+ ADDR-TO-RESERVE
    at k ADDR-AT !  kind k ADDR-KIND-AT !  to k ADDR-TO !
@@ -174,11 +174,11 @@ variable PLACED-AT
 : EMIT-PATCH-SLOT! ( n -- ) SLOT-AT ! ;
 
 : EMIT-UNIT ( n -- n ) UNIT-AT @ ;
-: EMIT-CALL-ROWS ( -- n ) N-CALLS @ ;
-: EMIT-CALL-ROW ( n -- n n n ) {: k:n :}
+: EMIT-CALL-SITES ( -- n ) N-CALLS @ ;
+: EMIT-CALL-SITE ( n -- n n n ) {: k:n :}
    k CALL-AT @  k CALL-KIND-AT @  k CALL-TO @ ;
-: EMIT-ADDR-ROWS ( -- n ) N-ADDRS @ ;
-: EMIT-ADDR-ROW ( n -- n n n ) {: k:n :}
+: EMIT-ADDR-SITES ( -- n ) N-ADDRS @ ;
+: EMIT-ADDR-SITE ( n -- n n n ) {: k:n :}
    k ADDR-AT @  k ADDR-KIND-AT @  k ADDR-TO @ ;
 
 ARCHES TYPED-BUFFER EMIT-VREGS-N n
@@ -198,14 +198,14 @@ ARCHES TYPED-BUFFER EMIT-IREGS-N n
 \ unit's start: every vreg is unknown; a branch's fallthrough changes none.
 \
 \ These are the facts. Any other label's facts are those all its live arrivals
-\ share: a branch's are the facts where it leaves, which a row keeps, and no
-\ emitter writes a vreg at a label. EMIT-ELSE, EMIT-THEN, EMIT-REPEAT,
+\ share: a branch's are the facts where it leaves, which an entry keeps, and
+\ no emitter writes a vreg at a label. EMIT-ELSE, EMIT-THEN, EMIT-REPEAT,
 \ EMIT-ENDOF, and EMIT-ENDCASE, leave the facts to their caller.
 variable CACHED                       \ bit v set: vreg v holds the cell v CACHE-KEY
 DYNAMIC-BUFFER CACHE-KEY n            \ reserved to EMIT-VREGS by EMIT-OPEN
-DYNAMIC-BUFFER CACHE-MASK n           \ row k's CACHED, or NO-ARRIVAL
-DYNAMIC-BUFFER CACHE-KEYS n           \ row k's CACHE-KEY from k*EMIT-VREGS
--1 constant NO-ARRIVAL                \ a row no arrival has reached
+DYNAMIC-BUFFER CACHE-MASK n           \ entry k's CACHED, or NO-ARRIVAL
+DYNAMIC-BUFFER CACHE-KEYS n           \ entry k's CACHE-KEY from k*EMIT-VREGS
+-1 constant NO-ARRIVAL                \ an entry no arrival has reached
 
 : CACHE-CLEAR ( -- ) 0 CACHED ! ;
 
@@ -235,12 +235,12 @@ DYNAMIC-BUFFER CACHE-KEYS n           \ row k's CACHE-KEY from k*EMIT-VREGS
    CACHED @ k CACHE-MASK !
    EMIT-VREGS 0 ?do i CACHE-KEY @ k i KEPT-KEY ! loop ;
 
-\ The facts are row k's, none without an arrival.
+\ The facts are entry k's, none without an arrival.
 : CACHE-TAKE ( n -- ) {: k:n :}
    k CACHE-MASK @ 0 max CACHED !
    EMIT-VREGS 0 ?do k i KEPT-KEY @ i CACHE-KEY ! loop ;
 
-\ The facts are those row k shares; one without an arrival adds no limit.
+\ The facts are those entry k shares; one without an arrival adds no limit.
 : CACHE-MEET ( n -- ) {: k:n :}
    k CACHE-MASK @ {: m:n :}
    m NO-ARRIVAL = if exit then
@@ -254,8 +254,8 @@ DYNAMIC-BUFFER CACHE-KEYS n           \ row k's CACHE-KEY from k*EMIT-VREGS
    EMIT-VREGS 0 ?do from i KEPT-KEY @ to i KEPT-KEY ! loop ;
 
 \ ---- the body ----------------------------------------------------------------
-\ THE SINK. EMIT-OPEN empties the emitter's sink and the seam's rows; EMIT-CLOSE
-\ ends a unit; EMIT-SEAL hands the emission to NEMIT. The caller runs
+\ THE SINK. EMIT-OPEN empties the emitter's sink and the seam's sites;
+\ EMIT-CLOSE ends a unit; EMIT-SEAL hands the emission to NEMIT. The caller runs
 \ NEMIT:CLEAR before the next EMIT-OPEN, on the accepting and the rejecting path
 \ alike. NEMIT reads the bytes in place, so they stay the emitter's until the
 \ next EMIT-OPEN.
@@ -265,7 +265,7 @@ DYNAMIC-BUFFER CACHE-KEYS n           \ row k's CACHE-KEY from k*EMIT-VREGS
 \ begins where the previous EMIT-CLOSE left off. A `does>` clause is a later
 \ unit too, begun by EMIT-QUOT-OPEN when the parent pushed its address, else by
 \ EMIT-UNIT-OPEN. Sealing files one NEMIT function per unit. `recurse` in any
-\ unit calls byte 0 and files no row.
+\ unit calls byte 0 and files no site.
 \
 \ THE PATCH SLOT. EMIT-SLOT-CLOSE closes a unit whose return is the does> patch
 \ slot (EMIT-PATCH-SLOT!). The kernel finds the slot from the record's length,
@@ -290,11 +290,11 @@ CAST: CALLABLE>N ( [ R -- S ] -- n )
 \ The finished emission, once the last unit is closed.
 : EMIT-BYTES ( -- str ) CUR @ EMIT-BYTES-XT @ execute ;
 
-\ Write every call row's displacement and each address row the emitter leaves for placement, for the emission placed at address n.
+\ Write every call site's displacement and each address site the emitter leaves for placement, for the emission placed at address n.
 : EMIT-PATCH ( n -- ) CUR @ EMIT-PATCH-XT @ execute ;
 
 : EMIT-OPEN ( -- )
-   ROWS-CLEAR  0 PLACED-AT !  construct emission open PHASE !
+   SITES-CLEAR  0 PLACED-AT !  construct emission open PHASE !
    EMIT-VREGS CACHE-KEY-RESERVE  CACHE-CLEAR
    CUR @ EMIT-OPEN-XT @ execute ;
 
@@ -469,14 +469,14 @@ ARCHES TYPED-BUFFER EMIT-F>S-XT [ vreg vreg -- ]
    over CACHE-DROP  CUR @ EMIT-MUL-LIT-XT @ execute ;
 
 \ DIVISION. `/` and `mod` by a literal divisor other than 0 and -1 are
-\ EMIT-DIV-LIT and EMIT-MOD-LIT. A zero divisor stays a call of the kernel row,
+\ EMIT-DIV-LIT and EMIT-MOD-LIT. A zero divisor stays a kernel call,
 \ so no fold divides by it on the host; -1 stays a call because x86-64 idiv
 \ faults on MIN-N -1 (arm64 sdiv answers MIN-N), and one rule holds for every
 \ target. A register divisor and `/mod` stay calls too.
 \
 \ EMIT-DIV-LIT and EMIT-MOD-LIT replace the dividend in d with its quotient by
 \ n, truncated toward zero, or the remainder that carries the dividend's sign,
-\ as the kernel's `/` and `mod` rows compute them; n is neither 0 nor -1. Every
+\ as the kernel's `/` and `mod` compute them; n is neither 0 nor -1. Every
 \ other vreg keeps its value.
 : EMIT-DIV-LIT ( vreg n -- )
    over CACHE-DROP  CUR @ EMIT-DIV-LIT-XT @ execute ;
@@ -556,7 +556,7 @@ ARCHES TYPED-BUFFER EMIT-LOAD-XT [ vreg vreg width -- ]
 ARCHES TYPED-BUFFER EMIT-STORE-XT [ vreg vreg width -- ]
 
 \ EMIT-LOAD sets d to the w bytes at a, zero-extended. EMIT-STORE puts s's low w
-\ bytes at a and sets no vreg. Neither checks a, nor do kernel rows.
+\ bytes at a and sets no vreg. Neither checks a, nor do kernel primitives.
 : EMIT-LOAD ( vreg vreg width -- ) {: d:vreg a:vreg w:width :}
    d CACHE-DROP  d a w CUR @ EMIT-LOAD-XT @ execute ;
 : EMIT-STORE ( vreg vreg width -- ) CUR @ EMIT-STORE-XT @ execute ;
@@ -760,7 +760,7 @@ ARCHES TYPED-BUFFER EMIT-LOOP-CLOSE-XT [ -- ]
 
 : NEMIT-OPEN ( -- ) EMIT-BYTES CUR-ARCH @ NEMIT:OPEN ;
 
-: NEMIT-ROWS ( n -- ) {: stub:n :}
+: NEMIT-SITES ( n -- ) {: stub:n :}
    N-UNITS @ 0 ?do i UNIT-AT @ NEMIT:FUNCTION+ loop
    stub 0 >= if stub NEMIT:FUNCTION+ then
    SLOT? if SLOT-AT @ NEMIT:PATCH-SLOT! then
@@ -768,7 +768,7 @@ ARCHES TYPED-BUFFER EMIT-LOOP-CLOSE-XT [ -- ]
       i CALL-AT @  i CALL-KIND-AT @  i CALL-TO @  0  i CALL-LOC @  NEMIT:CALL-SITE+
    loop
    N-ADDRS @ 0 ?do
-      i EMIT-ADDR-ROW {: at:n kind:n to:n :}
+      i EMIT-ADDR-SITE {: at:n kind:n to:n :}
       at  kind NEMIT-KIND  to kind NEMIT-VALUE  NEMIT:ADDR-SITE+
    loop
    NEMIT:SEAL ;
@@ -781,12 +781,12 @@ ARCHES TYPED-BUFFER EMIT-LOOP-CLOSE-XT [ -- ]
    at EMIT-PATCH
    at NEMIT:PLACE
    stub 0 >= if at stub + NCBSTUB:ENTRY! then
-   stub NEMIT-ROWS ;
+   stub NEMIT-SITES ;
 
 : SEAL-OPEN ( -- )
    EMIT-CB-STUB {: stub:n :}
    NEMIT-OPEN
-   stub NEMIT-ROWS ;
+   stub NEMIT-SITES ;
 
 \ Shuts and clears PLACED-AT before anything can throw, so no image carries
 \ this process's code address.

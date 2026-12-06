@@ -43,35 +43,35 @@ EXPORT CHECK:UNDEFINED-RECORD
 
 \ ---- the tape ----------------------------------------------------------------
 \ THE ORDINALS. The checker files what it proved about a token under that
-\ token's ordinal (src/core/checker.f SCAN-REPORT), and the tape holds one row
+\ token's ordinal (src/core/checker.f SCAN-REPORT), and the tape holds one entry
 \ per ordinal: the name is 0, the signature reports nothing, a string literal
 \ with its opener is one, `[char]` with its operand is one, and a
 \ tick's or `is`'s operand is one after its keyword. A quotation's first
 \ ordinal is recorded where it is skipped; the does> clause's follows its
 \ `does>`.
 \
-\ THE TAPE. Row k is the token the checker's scan reported as ordinal k (the
+\ THE TAPE. Entry k is the token the checker's scan reported as ordinal k (the
 \ runtime compiler's observer lays it): its span, an offset and a length in
 \ the definition's text, and the event the checker filed for it, a kind of
-\ CHECKER-TAPE's and its two arguments. A string row keeps its body's length,
+\ CHECKER-TAPE's and its two arguments. A string token keeps its body's length,
 \ and an escaped one a copy of its decoded body in BODIES, since the checker's
 \ buffer outlives no token.
 PTR-VARIABLE TXT
-DYNAMIC-BUFFER ROW-OFF n
-DYNAMIC-BUFFER ROW-LEN n
-DYNAMIC-BUFFER ROW-KIND n
-DYNAMIC-BUFFER ROW-A0 n
-DYNAMIC-BUFFER ROW-A1 n
-DYNAMIC-BUFFER ROW-U n               \ a string's body length
-DYNAMIC-BUFFER ROW-AT n              \ where an escaped string's body starts in BODIES, else -1
-DYNAMIC-BUFFER ROW-LOST n            \ the family of a width its token lost (-1 for none), or NO-LOSS
+DYNAMIC-BUFFER TOKEN-OFF n
+DYNAMIC-BUFFER TOKEN-LEN n
+DYNAMIC-BUFFER TOKEN-KIND n
+DYNAMIC-BUFFER TOKEN-A0 n
+DYNAMIC-BUFFER TOKEN-A1 n
+DYNAMIC-BUFFER TOKEN-U n               \ a string's body length
+DYNAMIC-BUFFER TOKEN-AT n              \ where an escaped string's body starts in BODIES, else -1
+DYNAMIC-BUFFER TOKEN-LOST n            \ the family of a width its token lost (-1 for none), or NO-LOSS
 DYNAMIC-BUFFER BODIES u8
 variable BODIES-N
-variable ROWS                        \ the rows laid
-variable SPLIT                       \ a does> definer's `does>` row, or -1
--1 constant K-NONE                   \ a row the checker filed no event for: the `does>`
--2 constant NO-LOSS                  \ a row whose token lost no width
-0 constant CF-QUOT-OPEN              \ a K-CONTROL row's a0 for `[:` (src/core/checker.f CF-CODE)
+variable TOKENS                        \ the tokens laid
+variable SPLIT                       \ a does> definer's `does>` token, or -1
+-1 constant K-NONE                   \ a token the checker filed no event for: the `does>`
+-2 constant NO-LOSS                  \ a token that lost no width
+0 constant CF-QUOT-OPEN              \ a K-CONTROL token's a0 for `[:` (src/core/checker.f CF-CODE)
 1 constant CF-QUOT-CLOSE             \ and for `;]`
 2 constant CF-IF                     \ `if`, and so on in the checker's list
 3 constant CF-ELSE
@@ -98,29 +98,29 @@ variable SPLIT                       \ a does> definer's `does>` row, or -1
 25 constant CF-TOR                   \ `>r`, then `r>` and `r@` (RS-KEYWORD)
 26 constant CF-RFROM
 27 constant CF-RFETCH
-variable ORD                         \ the ordinal of the row the walk reads next
+variable ORD                         \ the ordinal of the token the walk reads next
 variable CUT                         \ the byte just past `does> `, or 0
 
 : TXT$ ( -- ^u8 ) TXT @ ;
 
-\ Row k's span, empty past the tape.
-: ROW$ ( n -- str ) {: k:n :}
-   k ROWS @ >= if TXT$ 0 >str exit then
-   TXT$ k ROW-OFF @ +  k ROW-LEN @ >str ;
+\ Token k's span, empty past the tape.
+: TOKEN$ ( n -- str ) {: k:n :}
+   k TOKENS @ >= if TXT$ 0 >str exit then
+   TXT$ k TOKEN-OFF @ +  k TOKEN-LEN @ >str ;
 
-\ The row the walk reads next, which it then passes.
+\ The token the walk reads next, which it then passes.
 : NEXT$ ( -- str )
-   ORD @ ROW$
-   ORD @ ROWS @ < if 1 ORD +! then ;
+   ORD @ TOKEN$
+   ORD @ TOKENS @ < if 1 ORD +! then ;
 
 EXPORT CHECKER-TAPE:K-CONTROL
 
 : QUOT-END? ( n -- bool ) {: k:n :}
-   k ROW-KIND @ K-CONTROL =  k ROW-A0 @ CF-QUOT-CLOSE =  and ;
+   k TOKEN-KIND @ K-CONTROL =  k TOKEN-A0 @ CF-QUOT-CLOSE =  and ;
 
-\ Whether the unit ends at the next row: the tape does, or a quotation's `;]`.
+\ Whether the unit ends at the next token: the tape does, or a quotation's `;]`.
 : AT-END? ( -- bool )
-   ORD @ ROWS @ >= if true exit then
+   ORD @ TOKENS @ >= if true exit then
    ORD @ QUOT-END? ;
 
 \ ---- rejections --------------------------------------------------------------
@@ -143,7 +143,7 @@ EXPORT CHECKER-TAPE:K-CONTROL
    s"  belongs to before it, and close the structures inside that one first" SAY
    REJECT ;
 
-: CONTROL-FAULT ( -- ) ORD @ 1- ROW$ STRAY ;
+: CONTROL-FAULT ( -- ) ORD @ 1- TOKEN$ STRAY ;
 
 \ A loop word outside the loops it reads.
 : NO-LOOP ( str -- ) {: s:str :}
@@ -284,7 +284,7 @@ EXPORT CHECKER-TAPE:K-CONTROL
 \ loops it needs, is E-T0-CONTROL, rejected before the emitter is called: the
 \ EMIT- structured words trust this nesting. The rejection names the closer,
 \ or the token that ended a unit with a structure still open: the stack keeps
-\ no opener's row.
+\ no opener's token.
 0 constant CS-IF
 1 constant CS-ELSE
 2 constant CS-BEGIN
@@ -317,7 +317,7 @@ variable DEAD                        \ nonzero: the fallthrough is unreachable
 \ ---- the virtual stack -------------------------------------------------------
 \ THE VIRTUAL STACK. The top of the data stack lives in at most VS-MAX
 \ entries, each a vreg or a constant, and one more for DO-LOCAL's stand-in until
-\ the next row drops it; below them it is in memory. Paths that
+\ the next token drops it; below them it is in memory. Paths that
 \ meet at an `else` or `then`, a `begin` loop's head and exits and a counted
 \ loop's head and exit keep their values in registers: the opener records a
 \ layout (SNAPSHOT, every entry in a vreg of its own) and each joining path
@@ -663,9 +663,9 @@ variable SLOT-FL-N                   \ the slots SLOT-FL holds
    v 0 <> v -1 <> and ;
 
 \ The flag: whether a literal divisor other than 0 and -1 claimed the token
-\ (t0-emit.f DIVISION); any other divisor is left to the kernel row's call. The
+\ (t0-emit.f DIVISION); any other divisor stays a kernel call. The
 \ fold runs the engine's own `/` or `mod`, which truncates toward zero as every
-\ kernel's rows do.
+\ kernel's primitives do.
 : DIV2 ( [ n n -- n ] [ vreg n -- ] -- bool )
    DIVISOR? 0= if 2drop false exit then
    2 ENSURE
@@ -778,7 +778,7 @@ variable STEPS-LEFT
 \ E-T0-BUNDLE.
 \
 \ ON-DONE keeps each scan's measures because a does> definer's clause scan
-\ replaces the head's facts before the walk. A row: the token's offset in the
+\ replaces the head's facts before the walk. An entry: the token's offset in the
 \ whole text, the operand position, its cells. Binds: the head's or the body's
 \ first, then the clause's.
 DYNAMIC-BUFFER MEASURE-AT n
@@ -902,7 +902,7 @@ variable WS-K                        \ operands the word moves
 \ structure it binds in, as the checker's CF-LOC-REST ends it; `while` keeps
 \ the loop's names. A dead local's slots go to the
 \ next group. A local is its bind sequence, the checker's number for it in the
-\ unit's scan: a K-LOCAL-DECL row names the next one, a K-LOCAL-REF row the
+\ unit's scan: a K-LOCAL-DECL token names the next one, a K-LOCAL-REF token the
 \ one it reads. The locals' slots follow the throw counts the unit keeps (THE
 \ THROW ON).
 DYNAMIC-BUFFER L-SLOT n              \ by sequence: the first of its frame slots
@@ -978,15 +978,15 @@ variable CLAUSE                      \ a does> definer's clause unit, else -1
 \ in the condition codes, 0 none. A compare leaves it only when the next token
 \ is `if`, `while` or `until`, whose DO-IF, DO-WHILE or DO-UNTIL takes it, so
 \ no other word ever finds it set. Of a replay's steps only the last may leave
-\ it: the row after the mention is the branch.
+\ it: the token after the mention is the branch.
 variable PENDING
 
 : BRANCH-NEXT? ( -- bool )
    STEPS-LEFT @ 0 > if false exit then
    ORD @ {: k:n :}
-   k ROWS @ >= if false exit then
-   k ROW-KIND @ K-CONTROL <> if false exit then
-   k ROW-A0 @ {: code:n :}
+   k TOKENS @ >= if false exit then
+   k TOKEN-KIND @ K-CONTROL <> if false exit then
+   k TOKEN-A0 @ {: code:n :}
    code CF-IF =  code CF-WHILE = or  code CF-UNTIL = or ;
 
 : PEND ( cc -- ) CC>N 1+ PENDING ! ;
@@ -1233,7 +1233,7 @@ variable PENDING
    d 0 < if k d negate RAISE then
    k ADOPT ;
 
-\ The facts where row k's branches land: the row's alone when the code before
+\ The facts where entry k's branches land: its facts alone when the code before
 \ is dead, else those it shares with the current ones.
 : ARRIVE ( bool n -- ) swap if CACHE-TAKE else CACHE-MEET then ;
 
@@ -1352,7 +1352,7 @@ variable PENDING
 \ outside it, and the emitter's loop words touch no other vreg.
 variable DO-N                       \ the open levels
 
-: LEVELS ( n -- ) DO-N @ > if ORD @ 1- ROW$ NO-LOOP then ;
+: LEVELS ( n -- ) DO-N @ > if ORD @ 1- TOKEN$ NO-LOOP then ;
 
 \ The body, the back edge, the `?do` entry's skip and every `leave` meet in the
 \ level's layout.
@@ -1460,7 +1460,7 @@ variable DO-N                       \ the open levels
    ARMS-AT CS-KIND @ CS-CASE <> if CONTROL-FAULT then
    OF-TEST ;
 
-\ The facts every live arm so far shares, in the row of the case or MATCH.
+\ The facts every live arm so far shares, in the entry of the case or MATCH.
 : ARM-END ( -- )
    DEAD @ if exit then
    ARMS-AT {: k:n :}
@@ -1549,7 +1549,7 @@ DYNAMIC-BUFFER RS-V vreg     \ reserved to EMIT-VREGS by RESET-STATE: one
    rec XREF-START ;
 
 : DO-TICK ( n -- ) {: r:n :}
-   ORD @ ROW$ {: tok:str :}
+   ORD @ TOKEN$ {: tok:str :}
    r XREF-REC {: rec:^ :}
    rec NDICT:TICK-REJECTED? if tok NO-TICK then
    rec REC-START {: xt:n :}
@@ -1558,9 +1558,9 @@ DYNAMIC-BUFFER RS-V vreg     \ reserved to EMIT-VREGS by RESET-STATE: one
    xt r EMIT-ADDR-CODE
    r PUSH-REG ;
 
-\ Character row k: its operand's first byte, the row's a0: `[char] é` is the
+\ Character token k: its operand's first byte, the token's a0: `[char] é` is the
 \ 195 that begins its UTF-8.
-: DO-CHAR ( n -- ) ROW-A0 @ PUSH-CONST ;
+: DO-CHAR ( n -- ) TOKEN-A0 @ PUSH-CONST ;
 
 \ A call spills first. A body's last token outside every structure tail-calls a callee in the code
 \ region; a unit that built a record calls instead, since a tail call would free the record's frame.
@@ -1609,7 +1609,7 @@ DYNAMIC-BUFFER RS-V vreg     \ reserved to EMIT-VREGS by RESET-STATE: one
    0 w 1+ NIP-CELLS ;
 
 \ ---- strings -----------------------------------------------------------------
-\ A string is one row whose span is the payload; the checker reports its body,
+\ A string is one token whose span is the payload; the checker reports its body,
 \ decoded for an escaped literal (src/core/checker.f CHECKER-TAPE:STRING), and
 \ the tape copies it. Bytes are interned (INTERN:STRING), so equal bodies
 \ share an address.
@@ -1624,11 +1624,11 @@ EXPORT CHECKER-TAPE:K-PRINTED-STRING
    kind K-STRING =  kind K-COUNTED-STRING = or
    kind K-PRINTED-STRING = or ;
 
-\ String row k's interned address and its length.
+\ String token k's interned address and its length.
 : INTERN-BODY ( n bool -- n n ) {: k:n counted:bool :}
-   TXT$ k ROW-OFF @ + {: s:^ :}
-   k ROW-AT @ {: body:n :}
-   k ROW-U @ {: u:n :}
+   TXT$ k TOKEN-OFF @ + {: s:^ :}
+   k TOKEN-AT @ {: body:n :}
+   k TOKEN-U @ {: u:n :}
    body 0< u 0= or counted 0= and if s u >str INTERN:STRING u exit then
    counted if 1 else 0 then {: at:n :}
    at u + STR-BUF-RESERVE
@@ -1642,20 +1642,20 @@ CAST: XT>N ( xt -- n )
 
 \ The payload's offset is the call's for `."`.
 : DO-STRING ( n -- ) {: k:n :}
-   k ROW-KIND @ {: kind:n :}
+   k TOKEN-KIND @ {: kind:n :}
    kind K-COUNTED-STRING = {: counted:bool :}
    k counted INTERN-BODY {: v:n u:n :}
    v PUSH-ADDR
    counted if exit then
    u PUSH-CONST
-   kind K-PRINTED-STRING = if ['] type XT>N k ROW-OFF @ DO-CALL then ;
+   kind K-PRINTED-STRING = if ['] type XT>N k TOKEN-OFF @ DO-CALL then ;
 
 \ ---- is ----------------------------------------------------------------------
 \ `is W` pushes W's cell (NDICT:REC-DEFER-CELL) and calls `xt!`; a W that is missing or no deferred word is E-T0-DEFER.
 
 : DO-IS ( n n -- ) {: r:n loc:n :}
-   ORD @ ROWS @ >= if ORD @ 1- ROW$ IS-ALONE then
-   ORD @ ROW$ {: tok:str :}        \ the operand
+   ORD @ TOKENS @ >= if ORD @ 1- TOKEN$ IS-ALONE then
+   ORD @ TOKEN$ {: tok:str :}        \ the operand
    r 0< if tok NO-DEFER then
    r XREF-REC NDICT:REC-DEFER-CELL {: cell:n :}
    cell 0= if tok NOT-DEFER then
@@ -1664,9 +1664,9 @@ CAST: XT>N ( xt -- n )
 
 \ ---- quotations --------------------------------------------------------------
 \ A quotation is a unit of its own in the same emission (src/habu/t0-emit.f
-\ THE UNITS). At `[:` the body pushes the unit's address and skips the rows
+\ THE UNITS). At `[:` the body pushes the unit's address and skips the tokens
 \ through the matching `;]`; once the definition is compiled each quotation is
-\ compiled from its first row (QORD), in the order the `[:` tokens were met,
+\ compiled from its first token (QORD), in the order the `[:` tokens were met,
 \ nested ones after their parent. Each unit starts with an empty virtual
 \ stack, no structure, loop level or local, as the checker reads a quotation.
 \
@@ -1674,7 +1674,7 @@ CAST: XT>N ( xt -- n )
 \ (MAKE-RECORD): the unit's address, then the cells of each local read, in first-read order.
 variable NQ                         \ units met so far, the definition's included
 DYNAMIC-BUFFER QORD n               \ each quotation's first ordinal
-variable NESTED                     \ the `[:` rows skipped inside quotations so far
+variable NESTED                     \ the `[:` tokens skipped inside quotations so far
 DYNAMIC-BUFFER QR-AT n              \ each quotation's first entry in READS
 DYNAMIC-BUFFER QR-N n               \ each quotation's locals read, 0 for a plain one
 DYNAMIC-BUFFER READS n              \ the quotations' read lists end to end, by sequence
@@ -1682,49 +1682,49 @@ variable READS-N                    \ the entries READS holds
 variable READER                     \ the unit being compiled if it reads locals, else -1
 
 \ 1 at a `[:`, -1 at a `;]`, else 0.
-: ROW-NEST ( n -- n ) {: k:n :}
-   k ROW-KIND @ K-CONTROL <> if 0 exit then
-   k ROW-A0 @ CF-QUOT-OPEN = if 1 exit then
+: TOKEN-NEST ( n -- n ) {: k:n :}
+   k TOKEN-KIND @ K-CONTROL <> if 0 exit then
+   k TOKEN-A0 @ CF-QUOT-OPEN = if 1 exit then
    k QUOT-END? if -1 exit then
    0 ;
 
-\ The ordinal of the `;]` closing the quotation whose body starts at row lo.
+\ The ordinal of the `;]` closing the quotation whose body starts at token lo.
 : SPAN-END ( n -- n )
-   1 swap begin over 0 >  over ROWS @ <  and while
-      dup ROW-NEST rot + swap 1+
+   1 swap begin over 0 >  over TOKENS @ <  and while
+      dup TOKEN-NEST rot + swap 1+
    repeat nip 1- ;
 
 EXPORT CHECKER-TAPE:K-LOCAL-REF
 
-\ Whether row j is the first read of its local in rows lo .. j.
+\ Whether token j is the first read of its local in tokens lo .. j.
 : FIRST-READ? ( n n -- bool ) {: lo:n j:n :}
-   j ROW-KIND @ K-LOCAL-REF <> if false exit then
+   j TOKEN-KIND @ K-LOCAL-REF <> if false exit then
    j lo ?do
-      i ROW-KIND @ K-LOCAL-REF =  i ROW-A0 @ j ROW-A0 @ =  and if
+      i TOKEN-KIND @ K-LOCAL-REF =  i TOKEN-A0 @ j TOKEN-A0 @ =  and if
          false unloop exit
       then
    loop
    true ;
 
-\ How many locals the quotation whose body starts at row lo reads, and their
+\ How many locals the quotation whose body starts at token lo reads, and their
 \ cells.
 : READS-OF ( n -- n n ) {: lo:n :}
-   lo 1- ROW-OFF @ {: at:n :}
+   lo 1- TOKEN-OFF @ {: at:n :}
    0 0  lo SPAN-END lo ?do
-      lo i FIRST-READ? if  swap 1+ swap  i ROW-A0 @ at LOCAL-CELLS +  then
+      lo i FIRST-READ? if  swap 1+ swap  i TOKEN-A0 @ at LOCAL-CELLS +  then
    loop ;
 
-\ Whether row j belongs to the unit being opened: short of the tape's end, the
+\ Whether token j belongs to the unit being opened: short of the tape's end, the
 \ split's `does>` and the unit's `;]`.
-: UNIT-ROW? ( n -- bool ) {: j:n :}
-   j ROWS @ >= if false exit then
+: UNIT-TOKEN? ( n -- bool ) {: j:n :}
+   j TOKENS @ >= if false exit then
    j SPLIT @ <>  j QUOT-END? 0=  and ;
 
-\ The record cells of the open unit, whose rows start at from: for each reading
+\ The open unit's record cells, its tokens starting at from: for each reading
 \ quotation written directly in it, its address and its locals' cells.
 : OPEN-RECORD ( n -- )
-   0 swap begin dup UNIT-ROW? while
-      dup ROW-NEST 1 = if
+   0 swap begin dup UNIT-TOKEN? while
+      dup TOKEN-NEST 1 = if
          1+ dup READS-OF swap 0 > if 1+ rot + swap else drop then
          SPAN-END
       then
@@ -1732,14 +1732,14 @@ EXPORT CHECKER-TAPE:K-LOCAL-REF
    repeat drop
    dup 0 > if EMIT-REC-CELLS else drop then ;
 
-\ Append the reads of the quotation whose body starts at row lo to READS: how
+\ Append the reads of the quotation whose body starts at token lo to READS: how
 \ many.
 : KEEP-READS ( n -- n ) {: lo:n :}
    READS-N @ {: at:n :}
    lo SPAN-END lo ?do
       lo i FIRST-READ? if
          READS-N @ 1+ READS-RESERVE
-         i ROW-A0 @ READS-N @ READS !
+         i TOKEN-A0 @ READS-N @ READS !
          1 READS-N +!
       then
    loop
@@ -1771,21 +1771,21 @@ EXPORT CHECKER-TAPE:K-LOCAL-REF
 : LOCAL-CELL ( n n n -- vreg ) {: seq:n i:n at:n :}
    READER @ 0< if seq L-SLOT @ i + KEY-CELL exit then
    seq at ENV-CELL {: c:n :}
-   c 0< if ORD @ 1- ROW$ NO-LOCAL then
+   c 0< if ORD @ 1- TOKEN$ NO-LOCAL then
    c i + invert KEY-CELL ;
 
 EXPORT CHECKER-TAPE:K-UNREACHED
 
-: SKIP-ROW ( n -- n ) {: k:n :}
-   k ROWS @ >= if NDEFINITION:CLOSE$ UNCLOSED then
-   k ROW-KIND @ K-UNREACHED = if k ROW$ UNREACHED then
-   k ROW-KIND @ K-CONTROL <> if 0 exit then
-   k ROW-A0 @ CF-QUOT-OPEN = if 1 NESTED +! 1 exit then
+: SKIP-TOKEN ( n -- n ) {: k:n :}
+   k TOKENS @ >= if NDEFINITION:CLOSE$ UNCLOSED then
+   k TOKEN-KIND @ K-UNREACHED = if k TOKEN$ UNREACHED then
+   k TOKEN-KIND @ K-CONTROL <> if 0 exit then
+   k TOKEN-A0 @ CF-QUOT-OPEN = if 1 NESTED +! 1 exit then
    k QUOT-END? if -1 exit then
    0 ;
 
 : SKIP-QUOT ( -- )
-   1 begin dup 0 > while ORD @ SKIP-ROW +  1 ORD +! repeat drop ;
+   1 begin dup 0 > while ORD @ SKIP-TOKEN +  1 ORD +! repeat drop ;
 
 : PUSH-UNIT ( n -- ) {: k:n :}
    ROOM false ALLOC {: r:vreg :}
@@ -1793,9 +1793,9 @@ EXPORT CHECKER-TAPE:K-UNREACHED
    r PUSH-REG ;
 
 \ At the open unit's next free record cell, the record of reading quotation k,
-\ whose body starts at row lo; its value pushed.
+\ whose body starts at token lo; its value pushed.
 : MAKE-RECORD ( n n -- ) {: k:n lo:n :}
-   lo 1- ROW-OFF @ {: at:n :}
+   lo 1- TOKEN-OFF @ {: at:n :}
    REC-NEXT @ {: base:n :}
    false ALLOC {: r:vreg :}
    k r EMIT-ADDR-QUOT  r base EMIT-REC-STORE  r RELEASE
@@ -1829,10 +1829,10 @@ EXPORT CHECKER-TAPE:K-UNREACHED
 \ clause) and the clause's interned signature, then returns. The clause is the
 \ unit after every quotation of the parent text, nested ones included; its own quotations follow it, and an empty clause's unit is still
 \ built. The clause binds locals of its own, whose cells its own scan measured.
-variable EMPTY-CLAUSE               \ whether no row follows the split: the clause is empty
+variable EMPTY-CLAUSE               \ whether no token follows the split: the clause is empty
 variable CLAUSE-ORD                 \ the checker's ordinal of the clause's first token
 
-: CLAUSE-EMPTY? ( -- bool ) CLAUSE-ORD @ ROWS @ >= ;
+: CLAUSE-EMPTY? ( -- bool ) CLAUSE-ORD @ TOKENS @ >= ;
 
 \ The clause's patch.
 : DOES-TAIL ( -- )
@@ -1859,11 +1859,11 @@ variable CLAUSE-ORD                 \ the checker's ordinal of the clause's firs
 \ cells proved under its tag; DO-ARM names the token in place of a missing `of`.
 \ The facts are the checker's, filed under the ordinal of the token that holds
 \ them.
-: MATCH-CK ( bool -- ) 0= if ORD @ 1- ROW$ NO-FACTS then ;
+: MATCH-CK ( bool -- ) 0= if ORD @ 1- TOKEN$ NO-FACTS then ;
 
 \ `;MATCH` closes the MATCH its arms' `endof`s sit on: the last arm falls
-\ through to it, and every other `endof` lands with it. Its row holds the facts
-\ all of them share.
+\ through to it, and every other `endof` lands with it. Its entry holds
+\ the facts all of them share.
 : CLOSE-MATCH ( -- )
    CS-TOP-KIND CS-MATCH <> MATCH-CK
    begin CS-TOP-KIND CS-ENDOF = while CS-ENDOF CS-POP repeat
@@ -1874,21 +1874,21 @@ variable CLAUSE-ORD                 \ the checker's ordinal of the clause's firs
 EXPORT CHECKER-TAPE:K-MATCH
 EXPORT CHECKER-TAPE:K-MATCH-END
 
-\ Row j's change to the MATCH nesting depth d.
+\ Token j's change to the MATCH nesting depth d.
 : NEST ( n n -- n ) {: d:n j:n :}
-   j ROW-KIND @ K-MATCH = if d 1+ exit then
-   j ROW-KIND @ K-MATCH-END = if d 1- exit then
+   j TOKEN-KIND @ K-MATCH = if d 1+ exit then
+   j TOKEN-KIND @ K-MATCH-END = if d 1- exit then
    d ;
 
 EXPORT CHECKER-TAPE:K-MATCH-ARM
 
-\ Whether the arm whose `of` is row k is its MATCH's last: its `;MATCH` comes
+\ Whether the arm whose `of` is token k is its MATCH's last: its `;MATCH` comes
 \ before another arm of its own.
 : LAST-ARM? ( n -- bool ) {: k:n :}
-   0  ROWS @ k 1+ ?do
+   0  TOKENS @ k 1+ ?do
       dup 0= if
-         i ROW-KIND @ K-MATCH-ARM = if drop false unloop exit then
-         i ROW-KIND @ K-MATCH-END = if drop true unloop exit then
+         i TOKEN-KIND @ K-MATCH-ARM = if drop false unloop exit then
+         i TOKEN-KIND @ K-MATCH-END = if drop true unloop exit then
       then
       i NEST
    loop
@@ -1913,7 +1913,7 @@ EXPORT CHECKER-TAPE:K-MATCH-ARM
    pads 0 ?do DROP1 loop ;
 
 \ A niche cell's tag, 0 for a zero cell and else 1, pushed above the cell. The
-\ row after a MATCH's family is an arm or `;MATCH`, so CMP0 leaves its flag.
+\ token after a MATCH's family is an arm or `;MATCH`, so CMP0 leaves its flag.
 : NICHE-TAG ( -- )
    DUP1
    [: 0<> bool>n ;] CC-NE CMP0
@@ -1943,8 +1943,8 @@ EXPORT CHECKER-TAPE:K-NAME
 \ ending here lacks.
 : DO-ARM ( n -- ) {: tag:n :}
    tag 0 >= MATCH-CK
-   ORD @ ROWS @ >= if NDEFINITION:CLOSE$ NO-OF then
-   ORD @ ROW-KIND @ K-MATCH-OF <> if ORD @ ROW$ NO-OF then
+   ORD @ TOKENS @ >= if NDEFINITION:CLOSE$ NO-OF then
+   ORD @ TOKEN-KIND @ K-MATCH-OF <> if ORD @ TOKEN$ NO-OF then
    tag PUSH-CONST ;
 
 \ The family is the token before the variant. A niche
@@ -1952,7 +1952,7 @@ EXPORT CHECKER-TAPE:K-NAME
 : DO-CONSTRUCT ( n n n -- ) {: tag:n pads:n at:n :}
    tag 0 >= MATCH-CK
    at CHECKER-OWNER:CALL-CELLS drop 0 >= MATCH-CK
-   at 1- ROW$ TFL-CON-FAM? MATCH-CK {: fam:n :}
+   at 1- TOKEN$ TFL-CON-FAM? MATCH-CK {: fam:n :}
    pads at NDICT:CON-PADS +  0 ?do 0 PUSH-CONST loop
    fam TFAM-NICHE? if exit then
    tag PUSH-CONST ;
@@ -2062,23 +2062,23 @@ variable THROW-REC                   \ throw's
    r OP-N @ >= if r DECIDE then
    r OP-OF @ ;
 
-\ The cell of a str that row j's `data` (0) or `len` (1) keeps, else -1.
+\ The cell of a str that token j's `data` (0) or `len` (1) keeps, else -1.
 : STR-HALF ( n -- n ) {: j:n :}
-   j ROWS @ >= if -1 exit then
-   j ROW-KIND @ {: kind:n :}
+   j TOKENS @ >= if -1 exit then
+   j TOKEN-KIND @ {: kind:n :}
    kind K-NAME =  kind K-CALL =  or 0= if -1 exit then
-   j ROW-A0 @ {: r:n :}
+   j TOKEN-A0 @ {: r:n :}
    r 0< if -1 exit then
    r OP-CODE {: code:n :}
    code 45 = if 0 exit then
    code 46 = if 1 exit then
    -1 ;
 
-\ A two-cell local before `data` or `len` loads only the cell that row keeps; a
-\ constant stands for the other, which the row's DROP1 or NIP1 removes. That
+\ A two-cell local before `data` or `len` loads only the cell the token keeps; a
+\ constant stands for the other, which the token's DROP1 or NIP1 removes. That
 \ entry holds no register and lives only until then.
 : DO-LOCAL ( n -- ) {: k:n :}
-   ORD @ 1- ROW-OFF @ {: at:n :}
+   ORD @ 1- TOKEN-OFF @ {: at:n :}
    k at LOCAL-CELLS {: c:n :}
    c 2 = if ORD @ STR-HALF else -1 then {: h:n :}
    h 0< if c 0 ?do ROOM k i at LOCAL-CELL PUSH-REG loop exit then
@@ -2114,53 +2114,53 @@ variable THROW-REC                   \ throw's
 \ A reader reads a stamp only while it equals THROWS. So a cleanup that catches
 \ throws of its own between loses neither the record nor the text, and a
 \ rejection or text kept since stays.
-\ The checker files on a `throw` row the catch whose code it throws, and on a
+\ The checker files on a `throw` token the catch whose code it throws, and on a
 \ hop call the catch whose code it pops: a call of a word that may throw, with
 \ the caught cell among its inputs. A catch either names is a counted catch.
 \ A `throw` or hop call in a quotation of a code its parent caught is a plain
 \ one.
 
-\ By row: on a counted catch and on each `throw` or hop call of its code, the
+\ By token: on a counted catch and on each `throw` or hop call of its code, the
 \ slot of the catch's count, else -1.
 DYNAMIC-BUFFER COUNT-SLOT n
 
-\ By row: on a counted catch a hop call names, the slot of the code it kept,
+\ By token: on a counted catch a hop call names, the slot of the code it kept,
 \ else -1.
 DYNAMIC-BUFFER HOP-SLOT n
 
-\ The unit's row after its row j, past a quotation that opens there.
+\ The unit's token after its token j, past a quotation that opens there.
 : NEXT-OWN ( n -- n ) {: j:n :}
-   j ROW-NEST 1 = if j 1+ SPAN-END 1+ exit then
+   j TOKEN-NEST 1 = if j 1+ SPAN-END 1+ exit then
    j 1+ ;
 
-\ Whether row c is a row of the unit whose rows start at lo.
-: OWN-ROW? ( n n -- bool ) {: lo:n c:n :}
-   lo begin dup UNIT-ROW? over c < and while NEXT-OWN repeat
-   dup UNIT-ROW? swap c = and ;
+\ Whether token c is a token of the unit whose tokens start at lo.
+: OWN-TOKEN? ( n n -- bool ) {: lo:n c:n :}
+   lo begin dup UNIT-TOKEN? over c < and while NEXT-OWN repeat
+   dup UNIT-TOKEN? swap c = and ;
 
-\ Whether row k, which names a catch, is a hop call rather than a `throw`.
-: HOP-ROW? ( n -- bool ) MAP-OPS  ROW-A0 @ THROW-REC @ <> ;
+\ Whether token k, which names a catch, is a hop call rather than a `throw`.
+: HOP-TOKEN? ( n -- bool ) MAP-OPS  TOKEN-A0 @ THROW-REC @ <> ;
 
-\ Whether row k is a hop call of the code of a catch its unit counts.
+\ Whether token k is a hop call of the code of a catch its unit counts.
 : HOP? ( n -- bool ) {: k:n :}
-   k ROW-A1 @ 0<>  k COUNT-SLOT @ 0< 0= and  k HOP-ROW? and ;
+   k TOKEN-A1 @ 0<>  k COUNT-SLOT @ 0< 0= and  k HOP-TOKEN? and ;
 
 \ The unit at lo keeps its counts and kept codes in its first frame slots,
 \ which no local reuses: a code may leave its catch's block.
 : KEEP-COUNTS ( n -- ) {: lo:n :}
-   ROWS @ COUNT-SLOT-RESERVE  ROWS @ HOP-SLOT-RESERVE
-   lo begin dup UNIT-ROW? while
+   TOKENS @ COUNT-SLOT-RESERVE  TOKENS @ HOP-SLOT-RESERVE
+   lo begin dup UNIT-TOKEN? while
       -1 over COUNT-SLOT !  -1 over HOP-SLOT !  NEXT-OWN
    repeat drop
-   lo begin dup UNIT-ROW? while
-      dup ROW-KIND @ {: kind:n :}
-      dup ROW-A1 @ {: c:n :}
+   lo begin dup UNIT-TOKEN? while
+      dup TOKEN-KIND @ {: kind:n :}
+      dup TOKEN-A1 @ {: c:n :}
       kind K-NAME =  kind K-CALL =  or
       c 0<> and  if
-         lo c OWN-ROW? if
+         lo c OWN-TOKEN? if
             c COUNT-SLOT @ 0< if  L-N @ c COUNT-SLOT !  1 L-N +!  then
             c COUNT-SLOT @ over COUNT-SLOT !
-            dup HOP-ROW?  c HOP-SLOT @ 0<  and if
+            dup HOP-TOKEN?  c HOP-SLOT @ 0<  and if
                L-N @ c HOP-SLOT !  1 L-N +!
             then
          then
@@ -2195,10 +2195,10 @@ DYNAMIC-BUFFER HOP-SLOT n
    then
    SPILL-ALL  rec REC-START loc EMIT-CALL ;
 
-\ Hop call row k of the word at to: its `catch`, then the header's landing for
+\ Hop call token k of the word at to: its `catch`, then the header's landing for
 \ a code d it threw; the landing never returns, so nothing under d is evened.
 : HOP-CALL ( n n n -- ) {: to:n loc:n k:n :}
-   k COUNT-SLOT @  k ROW-A1 @ HOP-SLOT @ {: s:n cs:n :}
+   k COUNT-SLOT @  k TOKEN-A1 @ HOP-SLOT @ {: s:n cs:n :}
    ROOM false ALLOC {: x:vreg :}  to x EMIT-ADDR-CODE  x PUSH-REG
    SPILL-ALL  CATCH-REC @ XREF-REC REC-START loc EMIT-CALL
    1 ENSURE  TOP MAT 0 EMIT-CMP-LIT  CC-NE PEND  DO-IF
@@ -2208,15 +2208,15 @@ DYNAMIC-BUFFER HOP-SLOT n
    DROP1 ;
 
 \ ---- the throw path's depth ---------------------------------------------------
-\ A throw leaves a catch's inputs under its code where its row states the
+\ A throw leaves a catch's inputs under its code where its token states the
 \ body's outputs; only a throw lands a nonzero code.
 
-\ Out cells less in cells of the catch at row k, record r, as the checker
+\ Out cells less in cells of the catch at token k, record r, as the checker
 \ filed them; 0 for any other call.
 : CATCH-SHIFT ( n n -- n ) {: r:n k:n :}
    r CATCH-REC @ <> if 0 exit then
    k CHECKER-OWNER:CALL-CELLS {: in:n out:n :}
-   in 0<  out 0< or if k ROW$ NO-DEPTH then
+   in 0<  out 0< or if k TOKEN$ NO-DEPTH then
    out in - ;
 
 \ The call of the catch at offset loc, then on a throw d cells under the code
@@ -2348,7 +2348,7 @@ DYNAMIC-BUFFER HOP-SLOT n
 \ names the mentioning word's own output (SETTLE-OPEN). An offset, index,
 \ element or movable child's fixed body publishes its steps, up to five. A
 \ mention lowers the steps in the caller's registers instead of a call (REPLAY);
-\ one whose last step is a comparison stays a call unless the caller's next row
+\ one whose last step is a compare stays a call unless the caller's next token
 \ branches on it, since a flag costs more than a call. The publisher places the
 \ steps after the word's code (CODED$); their byte count is one byte, so a word
 \ whose steps take more than 255 bytes (STEPS-FIT?) stays a call. COPY-MAX
@@ -2359,12 +2359,12 @@ DYNAMIC-BUFFER HOP-SLOT n
 \ replay binds them into fresh frame slots of the caller above its locals in
 \ scope, and frees the slots at its end.
 \
-\ The recorder reads the definition's rows as the walk lowers them and is
+\ The recorder reads the definition's tokens as the walk lowers them and is
 \ RECORDING or LOST. Its inputs: a literal (LIT+), a data address (ADDR-STEP+),
 \ an operation (OP+), a `{: ... :}` group's bind (BIND-STEP) or a local's read
 \ (LOCAL-STEP) adds a step, a replayed mention (REPLAY) adds its steps, a
 \ one-cell local's name (DECL-STEP), a cast of any width (CAST-OP?), a `CAST:`
-\ word and a keyword's operand add none, and any other row, a wide operand or
+\ word and a keyword's operand add none, and any other token, a wide operand or
 \ local, a group of more than 62 locals, an operation of UNSTEPPED? or a step
 \ past COPY-MAX (LOSE) goes to LOST, which no input leaves. A walk starts
 \ RECORDING, a `does>` definer's and a `define-word` product's LOST. PUBLISH-IT
@@ -2452,7 +2452,7 @@ DYNAMIC-BUFFER GIVEN-VAL n
    code 5 = if at FETCH-STEP+ exit then
    code 0 STEP+ ;
 
-\ A K-LOCAL-DECL row of bind sequence seq at text offset at, after DECLARE: a
+\ A K-LOCAL-DECL token of bind sequence seq at text offset at, after DECLARE: a
 \ one-cell local takes the number after the steps' binds so far and its
 \ group's names before it.
 : DECL-STEP ( n n -- ) {: seq:n at:n :}
@@ -2469,7 +2469,7 @@ DYNAMIC-BUFFER GIVEN-VAL n
       q 0 >= if NDICT:STEP-OPEN  q i NDICT:OPEN-VALUE  STEP+ then
    loop ;
 
-\ A K-LOCAL-CLOSE row, before CLOSE-GROUP: its group's names, one cell each.
+\ A K-LOCAL-CLOSE token, before CLOSE-GROUP: its group's names, one cell each.
 \ A group of more than 62 stays a call: its value's mark bit would be the sign.
 : BIND-STEP ( -- )
    G-CELLS @ {: n:n :}
@@ -2479,7 +2479,7 @@ DYNAMIC-BUFFER GIVEN-VAL n
    NDICT:STEP-BIND  n mask NDICT:BIND-VALUE  STEP+
    n STEP-LOCALS +! ;
 
-\ A K-LOCAL-REF row of bind sequence seq.
+\ A K-LOCAL-REF token of bind sequence seq.
 : LOCAL-STEP ( n -- ) {: seq:n :}
    RECORDER @ LOST = if exit then
    NDICT:STEP-LOCAL  seq LOCAL-NUM @  STEP+ ;
@@ -2605,7 +2605,7 @@ variable FLOAT-NEXT          \ SETTLE-OPEN: bit k for a float name k of the next
    STEP-LOCALS @ {: off:n :}
    GIVEN-N @ 0 ?do i GIVEN-OP @ i GIVEN-VAL @ off RE-STEP loop ;
 
-\ A K-CONTROL row at a: code is the marker's place in the checker's list
+\ A K-CONTROL token at a: code is the marker's place in the checker's list
 \ (src/core/checker.f CF-CODE, then RS-KEYWORD's `>r` `r>` `r@`). The `;]`
 \ ends its unit before it is compiled (BODY), and a stray `;MATCH` (9) never
 \ certifies.
@@ -2712,13 +2712,13 @@ EXPORT CHECK:WF-N@
    to 0= if tok NO-CODE then
    ORD @ 1- {: k:n :}
    k COUNT-SLOT @ {: s:n :}
-   k ROW-A1 @ 0<>  s 0< 0= and  k HOP-ROW? 0= and if
+   k TOKEN-A1 @ 0<>  s 0< 0= and  k HOP-TOKEN? 0= and if
       s PUSH-SLOT  s" THROW-ON" loc STAMPS-CALL
    then
    r k CATCH-SHIFT {: d:n :}
    d 0<> if LOSE to loc d EVEN-CALL
    else to flags DKIND:MASK and r loc WORD-CALL then
-   k ROW-A1 @ 0=  s 0< 0= and if s k HOP-SLOT @ KEEP-COUNT then ;
+   k TOKEN-A1 @ 0=  s 0< 0= and if s k HOP-SLOT @ KEEP-COUNT then ;
 
 : NAME-TOKEN ( str n n -- )
    {: s:str r:n loc:n :}
@@ -2737,22 +2737,22 @@ EXPORT CHECKER-TAPE:K-TICK
 EXPORT CHECKER-TAPE:K-IS
 EXPORT CHECKER-TAPE:K-CONSTRUCT
 
-\ A tick row holds its operand's record; the next row spells the operand.
+\ A tick token holds its operand's record; the next token spells the operand.
 : BOUND-CK ( n -- ) {: k:n :}
-   k ROW-A0 @ 0< 0= if exit then
-   k ROW-KIND @ {: kind:n :}
-   kind K-NAME =  kind K-CALL =  or if k ROW$ NDEFINITION:NAME$ NOT-FOUND then
-   kind K-TICK = if k 1+ ROW$ NULL$ NOT-FOUND then ;
+   k TOKEN-A0 @ 0< 0= if exit then
+   k TOKEN-KIND @ {: kind:n :}
+   kind K-NAME =  kind K-CALL =  or if k TOKEN$ NDEFINITION:NAME$ NOT-FOUND then
+   kind K-TICK = if k 1+ TOKEN$ NULL$ NOT-FOUND then ;
 
 EXPORT TFAM:TFAM-NAME$
 
 \ A token that lost a width fact leaves no cells to place its wide value from.
 : LOST-WIDTH ( n -- ) {: k:n :}
-   k ROW-LOST @ {: fam:n :}
+   k TOKEN-LOST @ {: fam:n :}
    s" E-NELAB-BUNDLE" REJECTION:OPEN
    s" the body of " SAY  NDEFINITION:NAME$ TICKS
    s"  loses the width of a multi-cell value, so its cells cannot be placed" SAY
-   k ROW$ REJECTION:AT  s" the value's width is lost here" SAY
+   k TOKEN$ REJECTION:AT  s" the value's width is lost here" SAY
    fam 0< 0= if
       s" family" REJECTION:NOTE  fam TFAM-NAME$ SAY
    then
@@ -2762,26 +2762,26 @@ EXPORT TFAM:TFAM-NAME$
    REJECT ;
 
 : LOST-CK ( n -- ) {: k:n :}
-   k ROW-LOST @ NO-LOSS <> if k LOST-WIDTH then ;
+   k TOKEN-LOST @ NO-LOSS <> if k LOST-WIDTH then ;
 
-\ A K-CALL row is a postponed call, which no copy word holds.
-: STEP-ROW? ( n -- bool ) {: event:n :}
+\ A K-CALL token is a postponed call, which no copy word holds.
+: STEP-TOKEN? ( n -- bool ) {: event:n :}
    event K-NAME =  event K-INT = or  event K-REAL = or  event K-CHAR = or
    event K-LOCAL-DECL = or  event K-LOCAL-REF = or  event K-LOCAL-CLOSE = or
    event K-OPERAND = or ;
 
-\ The row at the cursor, which the walk then passes, by the event the checker
+\ The token at the cursor, which the walk then passes, by the event the checker
 \ filed for it (THE EVENTS). A string or character literal's span is its
 \ payload; a name lowers from its record.
 : COMPILE-TOKEN ( -- )
    ORD @ {: k:n :}
-   k ROW-KIND @ {: event:n :}
-   k ROW-A0 @ {: a0:n :}
+   k TOKEN-KIND @ {: event:n :}
+   k TOKEN-A0 @ {: a0:n :}
    NEXT$ {: tok:str :}
    tok STR:DATA TXT$ - {: loc:n :}
    k BOUND-CK
    k LOST-CK   \ after BOUND-CK: a width an unbound name lost rejects the name
-   event STEP-ROW? 0= if LOSE then
+   event STEP-TOKEN? 0= if LOSE then
    event STRING-KIND? if k DO-STRING exit then
    event case
       K-NAME of tok a0 loc NAME-TOKEN endof
@@ -2801,16 +2801,16 @@ EXPORT TFAM:TFAM-NAME$
       K-MATCH-ARM of a0 DO-ARM endof
       K-MATCH-OF of k ARM-OF endof
       K-MATCH-END of CLOSE-MATCH endof
-      K-CONSTRUCT of a0 k ROW-A1 @ k DO-CONSTRUCT endof
+      K-CONSTRUCT of a0 k TOKEN-A1 @ k DO-CONSTRUCT endof
       tok NO-EVENT
    endcase ;
 
 \ ---- one unit ----------------------------------------------------------------
-\ Compile rows to the end of the unit: whether a `;]` ended it rather than
+\ Compile tokens to the end of the unit: whether a `;]` ended it rather than
 \ the end of the tape or the split's `does>`.
 : BODY ( -- bool )
    begin
-      ORD @ ROWS @ >= if false exit then
+      ORD @ TOKENS @ >= if false exit then
       ORD @ SPLIT @ = if false exit then
       ORD @ QUOT-END? if ORD @ LOST-CK  1 ORD +! true exit then
       COMPILE-TOKEN
@@ -2823,10 +2823,10 @@ EXPORT TFAM:TFAM-NAME$
    0 SLOT-FL-N ! ;
 
 \ The token that ended a body short of a `;]`: the split's `does>`, or `;` past
-\ the last row.
+\ the last token.
 : END$ ( -- str )
-   ORD @ ROWS @ >= if NDEFINITION:CLOSE$ exit then
-   ORD @ ROW$ ;
+   ORD @ TOKENS @ >= if NDEFINITION:CLOSE$ exit then
+   ORD @ TOKEN$ ;
 
 : FINISH ( str -- ) {: s:str :}
    CS-N @ 0<> if s UNCLOSED then
@@ -2841,7 +2841,7 @@ EXPORT TFAM:TFAM-NAME$
    k QORD @ KEEP-COUNTS
    k QR-N @ 0 > if k READER !  EMIT-ENV-OPEN else -1 READER ! then
    BODY 0= if END$ UNCLOSED then
-   ORD @ 1- ROW$ FINISH ;
+   ORD @ 1- TOKEN$ FINISH ;
 
 : BINDS-CK ( n -- ) {: base:n :}
    BINDS @ 0= if exit then
@@ -2862,7 +2862,7 @@ EXPORT TFAM:TFAM-NAME$
    END$ FINISH
    CUT @ BINDS-CK ;
 
-\ The name is row 0, so the body starts at row 1.
+\ The name is token 0, so the body starts at token 1.
 : WALK ( -- )
    NDEFINITION:SRC$ STR:DATA TXT !
    NDEFINITION:M-DOES @ {: cut:n :}
@@ -2877,14 +2877,14 @@ EXPORT TFAM:TFAM-NAME$
    1 KEEP-COUNTS
    BODY if CONTROL-FAULT then
    cut 0<> if
-      ORD @ SPLIT @ <> if SPLIT @ ROW$ SPLIT-AWAY then
+      ORD @ SPLIT @ <> if SPLIT @ TOKEN$ SPLIT-AWAY then
       DOES-TAIL
    then
    END$ FINISH
    0 BINDS-CK
    1 UNITS
    cut 0= if drop exit then
-   CLAUSE @ <> if SPLIT @ ROW$ SPLIT-AWAY then
+   CLAUSE @ <> if SPLIT @ TOKEN$ SPLIT-AWAY then
    CLAUSE @ DO-CLAUSE
    CLAUSE @ 1+ UNITS drop ;
 
@@ -2911,34 +2911,36 @@ variable FIXED-ENTRY
 \
 \ The scan's recording unit latches the facts the capture and the call targets
 \ read. T0's observer keeps the verdict the scan reached, and lays the tape the walk reads (THE
-\ TAPE): a row per token the scan reports, as it reports it, and at the scan's
-\ end each row's event, which the checker answers only then.
+\ TAPE): each token the scan reports, as it reports it, and at the scan's
+\ end each token's event, which the checker answers only then.
 \ A does> definer is scanned twice: its head (CHECK-DOES-HEAD) from the
 \ definition's start, then its clause (CHECK-DOES-CLAUSE) from M-DOES. The
 \ clause's ordinals go on from the head's, one past for the `does>` between
 \ them, which the checker files nothing for, and
 \ its token offsets count from the clause's start; the clause's scan first lays
-\ the `does>` row, so the tape is in text order with the checker's ordinals.
+\ the `does>` token, so the tape is in text order with the checker's ordinals.
 variable SCAN-VERDICT
 PTR-VARIABLE SCAN-TXT                \ the text the scan reads
 variable SCAN-BASE                   \ its offset in the definition's text
-variable SCAN-LO                     \ the ordinal of its first row
+variable SCAN-LO                     \ the ordinal of its first token
 
-: LAY-ROW ( n n -- n ) {: off:n u:n :}
-   ROWS @ {: k:n :}
+: LAY-TOKEN ( n n -- n ) {: off:n u:n :}
+   TOKENS @ {: k:n :}
    k 1+ {: m:n :}
-   m ROW-OFF-RESERVE  m ROW-LEN-RESERVE  m ROW-KIND-RESERVE  m ROW-A0-RESERVE
-   m ROW-A1-RESERVE  m ROW-U-RESERVE  m ROW-AT-RESERVE  m ROW-LOST-RESERVE
-   off k ROW-OFF !  u k ROW-LEN !  K-NONE k ROW-KIND !  0 k ROW-A0 !  0 k ROW-A1 !
-   0 k ROW-U !  -1 k ROW-AT !  NO-LOSS k ROW-LOST !
-   m ROWS !
+   m TOKEN-OFF-RESERVE  m TOKEN-LEN-RESERVE  m TOKEN-KIND-RESERVE
+   m TOKEN-A0-RESERVE  m TOKEN-A1-RESERVE  m TOKEN-U-RESERVE
+   m TOKEN-AT-RESERVE  m TOKEN-LOST-RESERVE
+   off k TOKEN-OFF !  u k TOKEN-LEN !  K-NONE k TOKEN-KIND !
+   0 k TOKEN-A0 !  0 k TOKEN-A1 !  0 k TOKEN-U !
+   -1 k TOKEN-AT !  NO-LOSS k TOKEN-LOST !
+   m TOKENS !
    k ;
 
 : KEEP-BODY ( str n -- ) {: s:str k:n :}
    BODIES-N @ {: at:n :}
    at s STR:LEN + BODIES-RESERVE
    s STR:DATA at BODIES s STR:LEN BYTE-COPY
-   at k ROW-AT !
+   at k TOKEN-AT !
    at s STR:LEN + BODIES-N ! ;
 
 : ON-SCAN ( str -- )
@@ -2947,34 +2949,34 @@ variable SCAN-LO                     \ the ordinal of its first row
    a SRC$ STR:DATA - {: base:n :}
    base SCAN-BASE !
    base 0= if
-      0 ROWS !  0 BODIES-N !  -1 SPLIT !
+      0 TOKENS !  0 BODIES-N !  -1 SPLIT !
       0 MEASURES !  0 BIND-COUNT !  0 HEAD-BINDS !
    else
-      base DOES-SPAN -  DOES-SPAN 1-  LAY-ROW SPLIT !
-      ROWS @ CLAUSE-ORD !
+      base DOES-SPAN -  DOES-SPAN 1-  LAY-TOKEN SPLIT !
+      TOKENS @ CLAUSE-ORD !
    then
-   ROWS @ SCAN-LO ! ;
+   TOKENS @ SCAN-LO ! ;
 
-\ An escaped string's body is copied: it is not the text at its offset. Row 0,
+\ An escaped string's body is copied: it is not the text at its offset. Token 0,
 \ the definition's name, names the unit from here on.
 : ON-TOKEN ( str n n n n -- )
    drop {: s:str off:n ru:n kind:n :}
    SCAN-TXT @ off + {: at:^ :}
-   SCAN-BASE @ off + ru LAY-ROW {: k:n :}
+   SCAN-BASE @ off + ru LAY-TOKEN {: k:n :}
    kind STRING-KIND? if
-      s STR:LEN k ROW-U !
+      s STR:LEN k TOKEN-U !
       s STR:DATA at <> if s k KEEP-BODY then
    then
    k 0= if at NAME-A !  ru NAME-U ! then ;
 
 : KEEP-MEASURES ( -- )
    SCAN-BASE @ {: base:n :}
-   WF-N@ {: rows:n :}
+   WF-N@ {: facts:n :}
    MEASURES @ {: m:n :}
-   m rows + {: total:n :}
+   m facts + {: total:n :}
    total MEASURE-AT-RESERVE  total MEASURE-POS-RESERVE  total MEASURE-CELLS-RESERVE
    total MEASURE-FAM-RESERVE
-   rows 0 ?do
+   facts 0 ?do
       i WF-FACT@ {: off:n pos:n w:n :}
       m i + {: k:n :}
       off base + k MEASURE-AT !  pos k MEASURE-POS !  w k MEASURE-CELLS !
@@ -2996,15 +2998,15 @@ EXPORT CHECK:LOST-ORD@
 EXPORT CHECK:LOST-FAM@
 
 : MARK-LOST ( -- )
-   LOST-N@ 0 ?do  i LOST-FAM@  i LOST-ORD@ ROW-LOST !  loop ;
+   LOST-N@ 0 ?do  i LOST-FAM@  i LOST-ORD@ TOKEN-LOST !  loop ;
 
 EXPORT CHECKER-TAPE:EVENT
 
 \ Offsets are made whole by the scan's base.
 : ON-DONE ( str n -- )
    SCAN-VERDICT !  drop
-   ROWS @ SCAN-LO @ ?do
-      i EVENT  i ROW-A1 !  i ROW-A0 !  i ROW-KIND !
+   TOKENS @ SCAN-LO @ ?do
+      i EVENT  i TOKEN-A1 !  i TOKEN-A0 !  i TOKEN-KIND !
    loop
    MARK-LOST
    KEEP-MEASURES ;
@@ -3052,7 +3054,7 @@ EXPORT CHECKER-TAPE:DISARM
 \ for any other a T0 colon definition has no shadow routine, and the capture
 \ rejects one a shadow routine reaches. A rejection in either walk rejects the
 \ definition. Each walk starts clean: WALK and FIXED-BODY
-\ set their own cells and RESET-STATE's, EMIT-OPEN clears the seam's rows and the
+\ set their own cells and RESET-STATE's, EMIT-OPEN clears the seam's sites and the
 \ selected emitter's sink and LABEL state; the tape and the measures are only
 \ read.
 \ INTERN:STRING finds before it adds, so a string gets one address in both
