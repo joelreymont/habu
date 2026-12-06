@@ -521,6 +521,22 @@ undefine include
    ERR$ S\" = expected: ^a\n" STR:CONTAINS? TTRUE
    ERR$ S\" = found: ^u8\n" STR:CONTAINS? TTRUE ;
 
+\ `!` binds its pointee before its value pair fails, so expected and found name
+\ one pointee.
+: TEST-RAW-CELL-BINDS ( -- )
+   s" a nominal value stored through an untyped cell shows the bound pointee" T-LABEL
+   S\" variable LRD-RV : LRD-RX ( -- ) s\" hi\" LRD-RV ! ;"
+      s" error[E-MISMATCH]: raw storage cell" s" :1:47" CF-RUN
+   ERR$ S\" = expected: a ^a\n  = found: str ^a\n" STR:CONTAINS? TTRUE ;
+
+\ The failing pair rewrites a slot an earlier pair bound; found shows that slot
+\ as it stood when the failing pair began, so the free pointee stays free.
+: TEST-FAILING-PAIR-BINDS ( -- )
+   s" a failing pair's binds stay out of found" T-LABEL
+   s" STRUCTURE pr<a,b> FIELD x a FIELD y b ;STRUCTURE defer LRD-MK ( ^a -- ^pr<^a,n> ^a ) defer LRD-F ( ^pr<^str,a> ^a -- ) : LRD-X ( -- ) NULL-PTR LRD-MK LRD-F ;"
+      s" error[E-MISMATCH]: `LRD-F` takes" s" :1:151" CF-RUN
+   ERR$ S\" = expected: ^pr<^str,a> ^a\n  = found: ^pr<^a,n> ^a\n" STR:CONTAINS? TTRUE ;
+
 \ body.f holding the one line SRC is rejected with this whole record: MSG, the
 \ token at column COL marked by MARK (its carets and label), then TAIL (notes
 \ and help).
@@ -1713,6 +1729,8 @@ variable LONG-U
    TEST-PARAMETRIC
    TEST-BYTE-PTR-STORE
    TEST-BYTE-PTR-FETCH
+   TEST-RAW-CELL-BINDS
+   TEST-FAILING-PAIR-BINDS
    TEST-CONTROL-FLOW
    TEST-STORAGE
    TEST-MISSING-SIGNATURE

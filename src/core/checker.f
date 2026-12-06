@@ -16,7 +16,9 @@
 \ they stood at the pin; ;AT-PIN takes back the view's own compression stores
 \ before it restores. An unwind below the pin takes back bindings the pin saw,
 \ so the pin falls with it, and AT-PIN still takes back every binding made
-\ after the rejection.
+\ after the rejection. A unify that fails records the binds it made before its
+\ failing pair; at a call's rejection PIN-BINDS keeps that record for the pin,
+\ and AT-PIN puts it back on top of the view.
 \
 \ Recursive calls: RECURSE instantiates the effect SIG-EFF-CACHE! built
 \ before the body ran, so the kind and restrictions the body later gives a
@@ -1367,6 +1369,8 @@ SCRATCH{
 PTR-VARIABLE TRAIL-P   variable TRAIL-CAP   variable TRAIL-N
 PTR-VARIABLE TRAIL-OLD-P   \ by trail index: the value a kind, scope, link or provenance entry replaced
 variable TRAIL-PIN   \ trail height + 1 where the rejection's rows were pinned (ROWS-PIN), 0 none
+variable FAIL-MARK   \ 1 + the height the latest failed unify unwound to, 0 none
+variable PIN-FAIL-N  \ how many FAIL-REC entries AT-PIN puts back on top of the view
 variable LEFT-CALL   \ 1 + the start of the first token only the run can judge, 0 none
 variable LEFT-END    \ that token's end
 variable LEFT-WHY    \ its DW- code
@@ -1376,7 +1380,9 @@ variable TAKES-LEFT  \ -1 once a token is left for DW-TAKES, though LEFT-CALL ho
 }SCRATCH
 : TRAIL ( -- ^n ) TRAIL-P @ ;
 : TRAIL-OLD ( -- ^n ) TRAIL-OLD-P @ ;
-: TRAIL-RESET ( -- ) 0 TRAIL-N !  0 TRAIL-PIN ! ;
+: PIN-AT ( n -- ) 1 + TRAIL-PIN !  0 PIN-FAIL-N ! ;
+: UNPIN ( -- ) 0 TRAIL-PIN !  0 PIN-FAIL-N ! ;
+: TRAIL-RESET ( -- ) 0 TRAIL-N !  UNPIN  0 FAIL-MARK ! ;
 : TRAIL-ENSURE ( n -- ) {: need:n :}
    need TRAIL-CAP @ <= IF exit THEN
    need TRAIL-CAP @ 2 * max TRAIL-INIT max {: nc:n :}
@@ -1443,7 +1449,7 @@ variable TAKES-LEFT  \ -1 once a token is left for DW-TAKES, though LEFT-CALL ho
 
 
 : TRAIL-UNWIND ( n -- ) {: mark:n :}
-   TRAIL-PIN @ mark 1 + > IF mark 1 + TRAIL-PIN ! THEN
+   TRAIL-PIN @ mark 1 + > IF mark PIN-AT THEN
    BEGIN TRAIL-N @ mark > WHILE
       TRAIL-N @ 1 - TRAIL-N !
       TRAIL-N @ TRAIL-UNDO
@@ -1460,7 +1466,42 @@ PTR-VARIABLE PIN-SAVE-P   variable PIN-SAVE-CAP   variable PIN-TOP
    PIN-SAVE-P @ PIN-SAVE-CAP @ cells nc cells SR-GROW PIN-SAVE-P !
    nc PIN-SAVE-CAP ! ;
 
-: ROWS-PIN ( -- ) TRAIL-N @ 1 + TRAIL-PIN ! ;
+\ A failed unify's trail entries, three cells each: the entry, its TRAIL-OLD
+\ cell and its slot's value when the failing step began (unused for a record).
+SCRATCH{
+PTR-VARIABLE FAIL-REC-P   variable FAIL-REC-CAP   variable FAIL-N
+}SCRATCH
+: FAIL-REC-ENSURE ( n -- ) {: need:n :}
+   need FAIL-REC-CAP @ <= IF EXIT THEN
+   need FAIL-REC-CAP @ 2 * max TRAIL-INIT max {: nc:n :}
+   FAIL-REC-P @ FAIL-REC-CAP @ 3 * cells nc 3 * cells SR-GROW FAIL-REC-P !
+   nc FAIL-REC-CAP ! ;
+
+: FAIL-REC! ( n n -- ) {: t:n i:n :}
+   t cells TRAIL + @ {: e:n :}
+   i 3 * cells FAIL-REC-P @ + {: rec:^ :}
+   e rec !
+   t cells TRAIL-OLD + @  rec cell+ !
+   e TRAIL-RECORD? 0= IF e TRAIL-SLOT @  rec 2 cells + ! THEN ;
+
+\ Takes back the trail above mark; with no pin held it first records the
+\ entries from mark below top, as they stood at top. A held pin keeps its record.
+: FAIL-UNWIND ( n n -- ) {: mark:n top:n :}
+   TRAIL-PIN @ IF 0 FAIL-MARK ! ELSE
+      top TRAIL-UNWIND
+      top mark - {: n:n :}
+      n FAIL-REC-ENSURE
+      n 0 ?do mark i + i FAIL-REC! loop
+      n FAIL-N !  mark 1 + FAIL-MARK !
+   THEN
+   mark TRAIL-UNWIND ;
+
+: ROWS-PIN ( -- ) TRAIL-N @ PIN-AT ;
+
+\ A call's rejection: the pin's view also shows the binds its failed input
+\ unify recorded, when that unify failed at the pin's height.
+: PIN-BINDS ( -- )
+   FAIL-MARK @ TRAIL-PIN @ = IF FAIL-N @ PIN-FAIL-N ! THEN ;
 
 \ Undoes trail entry i of the view at mark, saving its slot in PIN-SAVE at
 \ i - mark; a record has no slot, so its cell keeps what KEEPS-HELD notes there.
@@ -1487,7 +1528,15 @@ PTR-VARIABLE PIN-SAVE-P   variable PIN-SAVE-CAP   variable PIN-TOP
       1 +
    REPEAT drop ;
 
-: AT-PIN ( -- ) TRAIL-PIN @ 0= IF EXIT THEN  TRAIL-PIN @ 1 - AT-MARK ;
+: AT-PIN ( -- )
+   TRAIL-PIN @ 0= IF EXIT THEN  TRAIL-PIN @ 1 - AT-MARK
+   PIN-FAIL-N @ 0 ?do
+      i 3 * cells FAIL-REC-P @ + {: rec:^ :}
+      rec @ {: e:n :}
+      e 4 rshift  e 15 and TRAIL-PUSH
+      rec cell+ @  TRAIL-N @ 1 - cells TRAIL-OLD + !
+      e TRAIL-RECORD? 0= IF rec 2 cells + @  e TRAIL-SLOT ! THEN
+   loop ;
 : ;AT-PIN ( -- ) TRAIL-PIN @ 0= IF EXIT THEN  TRAIL-PIN @ 1 - ;AT-MARK ;
 
 : TVK-RAISE-TO ( n n -- ) {: id:n kind:n :}
@@ -5999,10 +6048,15 @@ variable KEPT-ROLE   variable KEPT-WANT   variable KEPT-RUN   variable KEPT-RUN-
    U-ROW-DESCEND ;
 
 
+\ The trail height where the root-spine step being drained began.
+variable STEP-MARK
+: STEP-NOTE ( -- ) CUR-UPOS @ -2 <= IF TRAIL-N @ STEP-MARK ! THEN ;
+
+\ Stops at the first failure, so STEP-MARK then holds the failing step's start.
 : U-DRAIN ( n -- )
    {: base:n :}
    BEGIN USP @ base > UOK @ and WHILE
-     UNPAIR  over ROW-NODE? over ROW-NODE? or IF U-ROW ELSE U-TYPE THEN
+     UNPAIR STEP-NOTE  over ROW-NODE? over ROW-NODE? or IF U-ROW ELSE U-TYPE THEN
    REPEAT ;
 
 
@@ -6010,7 +6064,8 @@ variable KEPT-ROLE   variable KEPT-WANT   variable KEPT-RUN   variable KEPT-RUN-
 U-DRAIN-INSTALL
 
 
-\ A unify that fails takes back its binds, so nothing after a rejection sees them.
+\ A unify that fails takes back its binds and records those made before its
+\ failing root-spine step for the view of a call's rejection.
 : UNIFY ( n n -- bool )
    TRAIL-N @ {: mark:n :}
    over FORALL-INPUT-ROOT !
@@ -6024,7 +6079,7 @@ U-DRAIN-INSTALL
    0 KEPT-ROLE !
    -2 CUR-UPOS !  -1 UF-POSN !   \ root row pair opens the spine at cursor 0
    PAIR  0 U-DRAIN
-   UOK @ 0= IF mark TRAIL-UNWIND THEN
+   UOK @ 0= IF mark STEP-MARK @ FAIL-UNWIND ELSE 0 FAIL-MARK ! THEN
    UOK @ ;
 
 
@@ -6032,18 +6087,21 @@ U-DRAIN-INSTALL
    UK-EXACT UNIFY-KIND !
    UNIFY ;
 
+\ A unify that held but left a binder open takes back and records every bind.
+: OPEN-UNWIND ( bool bool n -- bool ) {: ok:bool closed:bool mark:n :}
+   ok closed 0= and IF mark TRAIL-N @ FAIL-UNWIND THEN
+   ok closed and ;
+
 : UNIFY-IN ( n n -- bool )
    TRAIL-N @ {: mark:n :}
    UK-INPUT UNIFY-KIND !
-   UNIFY FORALL-OPEN-CHECK and
-   dup 0= IF mark TRAIL-UNWIND THEN
+   UNIFY FORALL-OPEN-CHECK mark OPEN-UNWIND
    UK-EXACT UNIFY-KIND ! ;
 
 : UNIFY-CALL ( n n -- bool )
    TRAIL-N @ {: mark:n :}
    UK-CALL UNIFY-KIND !
-   UNIFY FORALL-OPEN-CHECK and
-   dup 0= IF mark TRAIL-UNWIND THEN
+   UNIFY FORALL-OPEN-CHECK mark OPEN-UNWIND
    UK-EXACT UNIFY-KIND ! ;
 
 : UNIFY-COERCE ( n n -- bool )
@@ -6557,7 +6615,7 @@ variable QDEPTH
    dup HIDDEN-PARAM? IF MK-LOGICAL THEN ;
 
 : CAPTURE-CLEAR ( -- )
-   0 DF-ACT !  0 DF-EXP !  0 DEXP !  0 DACT !  0 DEND !  -1 DVAR !  -1 DPOS !  0 TRAIL-PIN ! ;
+   0 DF-ACT !  0 DF-EXP !  0 DEXP !  0 DACT !  0 DEND !  -1 DVAR !  -1 DPOS !  UNPIN ;
 
 : C2-REJECT ( n n -- ) {: actual:n reason:n :}
    MDIAG @ 0 <> FAILSET @ 0 <> or IF 0 OK ! -1 FAILSET ! EXIT THEN
@@ -6749,8 +6807,12 @@ variable RSR-EXP   variable RSR-ACT
 : RSUNI-LOOP ( n -- ) {: s:n :}
    RCUR @ s UNIFY-JOIN  s 6 RSUNI-END ;
 
+\ A call's return input.
 : RSUNI-IN {: s:n :}
-   RCUR @ s UNIFY-IN  s 7 RSUNI-END ;
+   RCUR @ s UNIFY-IN
+   dup 0=  FAILSET @ 0=  and  OK @ and {: cap:bool :}
+   s 7 RSUNI-END
+   cap IF PIN-BINDS THEN ;
 
 : RSUNI-COERCE {: s:n :}
    RCUR @ s UNIFY-COERCE  s 8 RSUNI-END ;
@@ -6790,7 +6852,7 @@ variable UF-NEED   variable UF-HAVE
    pre din UNIFY-CALL {: fit:bool :}
    \ The fit may widen an open argument below.
    short fit and IF din STEP-BORROWS? ELSE short THEN {: borrows:bool :}
-   fit 0=  FAILSET @ 0=  and  OK @ and  IF din pre UF-CAPTURE THEN
+   fit 0=  FAILSET @ 0=  and  OK @ and  IF din pre UF-CAPTURE  PIN-BINDS THEN
    fit OK @ and OK !
    open  SGDBASE @ R-RES TAG S-ROW <>  and  borrows or  OK @ and {: under:bool :}
    under IF pre ROW-CELLS UF-NEED !  have UF-HAVE !  STEP-UNDERFLOW! THEN
@@ -7233,7 +7295,7 @@ $10 constant LOST-INIT
    0 OK ! ;
 
 : RS-READ-UNDER! ( n n n -- ) {: mark:n rin:n pre:n :}   \ r> r@ 2r> 2r@ : the read's rejection
-   FAILSET @ 0= IF  rin RSR-EXP !  pre RSR-ACT !  mark 1 + TRAIL-PIN !  THEN
+   FAILSET @ 0= IF  rin RSR-EXP !  pre RSR-ACT !  mark PIN-AT  THEN
    RS-UNDERFLOW!
    UNJ-ARMED? IF -1 UNJ-SPLICED ! THEN ;
 : RS->R
@@ -7244,7 +7306,7 @@ $10 constant LOST-INIT
    DCUR @ {: pre:n :}
    pre din UNIFY {: fit:bool :}
    \ a cell that does not fit names the mismatch as a data stack word's step does
-   fit 0=  FAILSET @ 0=  and  OK @ and  IF din pre UF-CAPTURE THEN
+   fit 0=  FAILSET @ 0=  and  OK @ and  IF din pre UF-CAPTURE  PIN-BINDS THEN
    fit OK @ and OK !
    OK @ borrows and IF
       STEP-UNDERFLOW!
@@ -7295,7 +7357,7 @@ $10 constant LOST-INIT
    din STEP-BORROWS? {: borrows:bool :}
    DCUR @ {: pre:n :}
    pre din UNIFY {: fit:bool :}
-   fit 0=  FAILSET @ 0=  and  OK @ and  IF din pre UF-CAPTURE THEN
+   fit 0=  FAILSET @ 0=  and  OK @ and  IF din pre UF-CAPTURE  PIN-BINDS THEN
    fit OK @ and OK !
    OK @ borrows and IF
       STEP-UNDERFLOW!
@@ -7777,7 +7839,8 @@ variable QUOT-LOSS
         fits 0= IF 0 UNJ-SPLICED ! THEN   \ the rows did not apply: an unjudged scan splices
         fits OK @ and OK !
      THEN THEN THEN
-     noret 0= IF QTT @ Q>ROUT RSUNI-IN THEN
+     \ the body's return output, no call's input: its view keeps no failed binds
+     noret 0= IF RCUR @ QTT @ Q>ROUT UNIFY-IN  QTT @ Q>ROUT 7 RSUNI-END THEN
      CWIN-LIVE
      DCUR @ CWIN-DTERMS @ ROW-TOP-LOST
      RCUR @ CWIN-RTERMS @ ROW-TOP-LOST or QUOT-LOSS !
@@ -20509,7 +20572,7 @@ variable SV-SGSEEN  variable SV-SGHASR  variable SV-SGIN  variable SV-SGOUT
 variable SV-SGRIN   variable SV-SGROUT
 variable SV-SGWIN  variable SV-SGWOUT  variable SV-SGWRIN  variable SV-SGWROUT
 variable SV-THDMASK  variable SV-THRMASK  variable SV-THSET
-variable SV-TRAIL   variable SV-PIN
+variable SV-TRAIL   variable SV-PIN   variable SV-PIN-FAIL
 variable SV-RAWFENCE  variable SV-CELLHIT  variable SV-CELLTYPE  variable SV-CELLVAR
 variable SV-FACT  variable SV-FTERM  variable SV-FKIND
 variable SV-BASEPTR  variable SV-STALE  variable SV-STALE-SELF  variable SV-SCOPE
@@ -20519,7 +20582,7 @@ variable TCLOSE  variable TBEST  variable TREACH
 }SCRATCH
 
 : TRIAL-SAVE
-   FV @ SV-FV !  TRAIL-N @ SV-TRAIL !  TRAIL-PIN @ SV-PIN !
+   FV @ SV-FV !  TRAIL-N @ SV-TRAIL !  TRAIL-PIN @ SV-PIN !  PIN-FAIL-N @ SV-PIN-FAIL !
    SPN @ SV-SPN !  CATCH-PF-N @ SV-PFN !  FACTS @ SV-FACTS !
    QEN @ SV-QEN !  PTRN @ SV-PTRN !  STLN @ SV-STLN !
    OK @ SV-OK !  DCUR @ SV-DCUR !  RCUR @ SV-RCUR !  UNCK @ SV-UNCK !
@@ -20553,7 +20616,8 @@ variable TCLOSE  variable TBEST  variable TREACH
 
 : TRIAL-REST
    SV-TRAIL @ TRAIL-UNWIND       \ undo speculative binds in both pools
-   SV-PIN @ TRAIL-PIN !          \ a pin the trial made goes with its rows
+   \ a pin the trial made goes with its rows
+   SV-PIN @ 0= IF UNPIN ELSE SV-PIN @ 1 - PIN-AT THEN  SV-PIN-FAIL @ PIN-FAIL-N !
    SV-FV @ TV-CLEAR-FROM         \ new-var backstop (cells never bound via TV!/RV!)
    SV-FV @ FV !
    SV-SPN @ SPN !  SV-PFN @ CATCH-PF-N !  SV-FACTS @ FACTS !
@@ -23471,7 +23535,7 @@ PTR-VARIABLE OWNB-P   variable OWNB-CAP   variable OWNB-N   \ (id, term) pairs, 
 : IS-PIN ( n n -- ) {: want:n mark:n :}
    MDIAG @ 0=  FAILSET @ 0= and IF
       want DEXP !  DCUR @ R-RES P>TYPE FRESH MK-ROW MK-PUSH DACT !
-      mark 1 + TRAIL-PIN !
+      mark PIN-AT
    THEN ;
 
 \ A keep the next pass makes fails its judgment: expected is the defer's
@@ -26768,7 +26832,7 @@ EXPORT CHECKER-QUOT-FRESH:CLEAR
    0 MDIAG-LITV !  0 MDIAG-LITT !  0 MDIAG-LOCAL !  0 MDIAG-ZIN !  0 MDIAG-CELL !  0 MDIAG-CELL-VAR !
    0 UNFIT !
    FENCE-OK RAW-FENCE !  0 CELL-HIT !  0 FACT-HIT !  0 BASE-PTR-HIT !  0 SCOPE-HIT !  0 XT-DECL !
-   0 FAILSET !  0 DEXP !  0 DEND !  0 DACT !  0 TRAIL-PIN !  0 RSBAD !  0 RSR-EXP !  0 DF-ACT !  0 DF-EXP !  -1 DVAR !  -1 CVLIVE !  -1 DPOS !  0 FAILTU !  0 SGSEEN !  0 SGDECL-BAD !  0 SGHASR !
+   0 FAILSET !  0 DEXP !  0 DEND !  0 DACT !  UNPIN  0 RSBAD !  0 RSR-EXP !  0 DF-ACT !  0 DF-EXP !  -1 DVAR !  -1 CVLIVE !  -1 DPOS !  0 FAILTU !  0 SGSEEN !  0 SGDECL-BAD !  0 SGHASR !
    0 SGIN !  0 SGOUT !  0 SGRIN !  0 SGROUT !  0 SGDBASE !
    0 SGWIN !  0 SGWOUT !  0 SGWRIN !  0 SGWROUT !
    RBROW @ SGRBASE !   \ a definition with no signature reads only what it pushed too
