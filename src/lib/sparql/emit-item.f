@@ -419,7 +419,7 @@ STRUCTURE leaf DERIVE addr
 
 \ The item's kept branches, each that CARRIES? as its union's branches
 \ with its constants, in the work arena; a source union's branches built
-\ into tx.
+\ into tx. Writes the union tables the leaves read whole.
 : LEAVES ( ^plan ^item ^texts -- ^VEC:vector<relation> )
    {: plan it:^ tx:^ :}
    it ITEM-BRANCHES @ {: b:^ :} b BRANCHES-KEPT @ {: given:^ :}
@@ -428,7 +428,8 @@ STRUCTURE leaf DERIVE addr
    given VEC:COUNT 0 ?do
       given i VEC:AT {: r:^ :}
       plan r CARRIES? if
-         plan r RELATION-BRANCHES @ tx true BRANCHES-OF {: us:^ :}
+         r RELATION-BRANCHES @ {: rb:^ :} plan rb WRITE-KEPT
+         plan rb tx true BRANCHES-OF {: us:^ :}
          plan r us UNBOUND {: cs:^ :}
          us VEC:COUNT 0 ?do plan bs plan us i VEC:AT cs CARRIED +RELATION loop
       else plan r WRITE-WHOLE plan bs r +RELATION then

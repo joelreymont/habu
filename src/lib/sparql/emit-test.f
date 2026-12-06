@@ -2858,6 +2858,21 @@ HEAVY-SLICE-READ
    written s" CROSS JOIN LATERAL (VALUES " STR:COUNT-SUB 1 T=
    path written T$= ;
 
+\ An arms join reads urn:p1's arm from its sources, so their union's table
+\ is not written and takes no alias; through a carried path it is read.
+: TEST-PATH-UNREAD ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   s" a union joined by arms writes the tables its arms read alone" T-LABEL
+   s" SELECT * WHERE { ?s (<urn:p1>|<urn:p2>) ?o . ?s <urn:q> ?x }"
+   PATH-FUSED-STORE al PAIR-SQL {: path:str :}
+   s" SELECT * WHERE { { ?s <urn:p1> ?o } UNION { ?s <urn:p2> ?o } ?s <urn:q> ?x }"
+   PATH-FUSED-STORE al PAIR-SQL {: written:str :}
+   written s" AS t9 OFFSET 0" STR:COUNT-SUB 1 T=
+   path written T$=
+   s" SELECT * WHERE { { ?s <urn:q> ?x } UNION { ?s (<urn:p1>|<urn:p2>) ?x } ?s <urn:q> ?o }"
+   PATH-FUSED-STORE al PAIR-SQL
+   s" CROSS JOIN LATERAL (VALUES " STR:COUNT-SUB 1 T= ;
+
 \ LATE-STORE with urn:d's source of k.d1 in graph urn:g1, of k.d2 in urn:g2.
 : GRAPH-LATE-STORE ( ^ALLOC:allocator -- str )
    {: al:^ :}
@@ -4663,6 +4678,7 @@ HEAVY-SLICE-READ
    [: TEST-AFTER-SLICE ;] ARENA:WITH [: TEST-SLICED-SUBQUERY ;] ARENA:WITH
    [: TEST-UNION-ARMS ;] ARENA:WITH [: TEST-GRAPH-ARMS ;] ARENA:WITH
    [: TEST-PATH-ARMS ;] ARENA:WITH [: TEST-PATH-FUSED ;] ARENA:WITH
+   [: TEST-PATH-UNREAD ;] ARENA:WITH
    [: TEST-LOOKUP-OPTIONAL ;] ARENA:WITH [: TEST-LOOKUP-JOIN ;] ARENA:WITH
    [: TEST-ROW-OPTIONAL ;] ARENA:WITH
    [: TEST-ROW-PATTERN ;] ARENA:WITH

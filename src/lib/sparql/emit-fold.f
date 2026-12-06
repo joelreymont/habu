@@ -589,7 +589,8 @@ private
    plan it r PROBED-ALWAYS? ;
 
 \ Joins the union item into r by arms over a source union's branches or a
-\ group union's leaves; r then drops the variables it settles.
+\ group union's leaves; r then drops the variables it settles. The arms
+\ read none of the item's union tables, so it keeps no branches to write.
 : ARMS-STEP ( ^plan ^item ^relation -- )
    {: plan it:^ r:^ :}
    plan TREE SYNTAX-ARENA @ ARENA:ALLOCATOR plan PLAN-SPARE NEW-REGION
@@ -599,7 +600,8 @@ private
    it ITEM-KIND @ KIND-UNION KIND-EQ if plan it ts NULL-PTR BRANCHES
    else plan it ts LEAVES then {: bs:^ :}
    plan it bs r DISTRIBUTE
-   work mark ARENA:CUT rg END-REGION ;
+   work mark ARENA:CUT rg END-REGION
+   NULL-PTR it ITEM-BRANCHES ! ;
 
 \ Joins the union item into r, by arms where DISTRIBUTED? holds, else as one
 \ table, which names the tables a group union's branches read whole.
