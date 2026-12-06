@@ -4368,6 +4368,14 @@ HEAVY-SLICE-READ
    s" SELECT * WHERE { ?x <urn:t> ?w . OPTIONAL { ?x <urn:a> ?v . ?x <urn:d> ?u . ?x <urn:none> ?n } }"
    LATE-STORE al PAIR-SQL s" MATERIALIZED" STR:COUNT-SUB 0 T= ;
 
+\ A group no source can match compiles none of its FILTERs.
+: TEST-DEAD-FILTERS ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   s" a group with a triple no source holds compiles no FILTER EXISTS" T-LABEL
+   s" SELECT * WHERE { ?s <urn:none> ?o FILTER EXISTS { ?o <urn:a> ?x FILTER EXISTS { ?x <urn:a> ?y } } }"
+   LATE-STORE al PAIR-SQL
+   s" SELECT * WHERE { ?s <urn:none> ?o }" LATE-STORE al PAIR-SQL T$= ;
+
 : TEST-PART-VALUES ( ^ARENA:arena -- ) {: arena:^ :}
    arena ARENA:ALLOCATOR {: al:^ :}
    s" a constant a part's values do not list meets none of its columns"
@@ -4693,7 +4701,8 @@ HEAVY-SLICE-READ
    [: TEST-KEPT ;] ARENA:WITH
    [: TEST-PART-VALUES ;] ARENA:WITH [: TEST-EXISTS-SLOTS ;] ARENA:WITH
    [: TEST-EXISTS-CONSTANT ;] ARENA:WITH [: TEST-EXISTS-OPTIONAL ;] ARENA:WITH
-   [: TEST-OPTIONAL-OWN ;] ARENA:WITH [: TEST-REACH ;] ARENA:WITH ;
+   [: TEST-OPTIONAL-OWN ;] ARENA:WITH [: TEST-REACH ;] ARENA:WITH
+   [: TEST-DEAD-FILTERS ;] ARENA:WITH ;
 
 TEST-EMIT
 

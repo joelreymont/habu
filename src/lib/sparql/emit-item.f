@@ -85,13 +85,14 @@ STRUCTURE leaf DERIVE addr
 ;STRUCTURE
 
 \ The group with its FILTERs on all its bindings; a FILTER leaves its
-\ solutions no union's.
+\ solutions no union's. An empty group compiles no FILTER: its SQL holds none.
 : CLOSED ( ^plan n ^VEC:vector<item> -- ^relation )
    {: plan group:n given:^ :}
    plan group given GROUP-SQL {: r:^ filters:^ :}
    filters VEC:COUNT 0<> if
       plan r WRITE-WHOLE NULL-PTR r RELATION-BRANCHES !
    then
+   r RELATION-EMPTY? if r exit then
    plan r RELATION-BINDINGS @ filters r RELATION-WHERE @ +FILTERS r ;
 
 \ A copy of the spread and its parts in the allocator.
