@@ -362,7 +362,7 @@ private
    S\" \"message\":\"`a` is stepped by an offset; `stored:turn` is not a plain cell type\"" HAS?
    S\" \"label\":\"steps by an offset\"" HAS?
    S\" \"expected\":\"^a n\",\"found\":\"^stored:turn n\",\"family\":\"stored:turn\"" HAS?
-   S\" \"help\":\"declare the word for the plain cell type it steps, or step `stored:turn` by its size\"" HAS?
+   S\" \"help\":\"declare the word for the plain cell type it steps, or step `stored:turn` with `record-at`, which counts in cells\"" HAS?
    S\" \"note\":\"`-` takes n n or ^b n or ^b ^c or ^b ^b\"" HAS?
    DISARM ;
 
