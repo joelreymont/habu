@@ -82,26 +82,8 @@ package HTTP
    LIVE @ {: rec:^conn :}
    rec NULL-PTR = if 0 exit then
    rec IN-U@ ;
-\ No connection live and nothing left for the listener to arm before it waits:
-\ its accept and wake polls armed.
-: HTTP-TEST:QUIET? ( -- bool )
-   LIVE @ NULL-PTR =
-   ACCEPT-ARMED @ 0<> and WAKE-ARMED @ 0<> and ;
-\ Whether the connection's last request found a route: a new record's zero
-\ does, and READ-REQUEST clears it once the next request's deadline has started.
-: HTTP-TEST:ROUTED? ( -- bool )
-   LIVE @ {: rec:^conn :}
-   rec NULL-PTR = if true exit then
-   rec ROUTE-AT@ 0 >= ;
 \ LOG has no public undoing: the cases after ACCESS-LOG-CASE run without it.
 : HTTP-TEST:UNLOG ( -- ) 0 LOGGING ! ;
-;package
-
-\ A claim takes AIO-LOCK, so holding it stalls every new POLL, as a loaded host
-\ stalls a connection's task, while bytes still reach the socket.
-package AIO
-: HTTP-TEST:AIO-HOLD ( -- ) AIO-LOCK TASK:GET ;
-: HTTP-TEST:AIO-FREE ( -- ) AIO-LOCK TASK:RELEASE ;
 ;package
 
 package HTTP-TEST
@@ -110,6 +92,7 @@ private
 
 $7F000001 constant LOOPBACK
 $1F4 constant IDLE-MS             \ short, so a keep-alive case ends the test
+1000000 constant NS-PER-MS
 $4000 constant RES-CAP
 $3000 constant REQ-CAP
 $2800 constant BIG-HEADER-BYTES
@@ -160,7 +143,6 @@ variable SCRIPT-U
 variable WANT-U
 variable BOOM-HITS
 variable FAILED-PORT
-variable HEAD-UNTAKEN              \ nonzero: LATE-PING's head took no late budget
 TASK:SEMAPHORE GATE               \ holds the handler of /api/gate
 TASK:MIN-STACK TASK:TASK GATE-OPENER
 variable PARKED
@@ -685,21 +667,32 @@ $12C constant SHORT-GRACE-MS      \ the grace of a case that waits it out
    answer 200 HTTP:STATUS! ;
 
 
-\ Notes whether the head was read from the late budget, then answers.
-: LATE-PING ( HTTP:request HTTP:response -- ) {: asked:HTTP:request answer:HTTP:response :}
-   HTTP-TEST:OWN-LATE-UNTAKEN? bool>n HEAD-UNTAKEN !
-   asked answer PING ;
-
-
 : ADD-ERROR-HOOK ( -- )
    [: JSON-ERROR ;] HTTP:ON-ERROR ;
+
+
+variable LATE-BODY-AT              \ mono-ns as LATE-BODY starts
+variable LATE-BODY-SENT
+variable BODY-UNTAKEN              \ nonzero: LATE-BODY's read took no late budget
+
+
+\ Reads its body only once the peer has sent it and the request's deadline,
+\ which started before the handler did, has passed; then answers the body.
+: LATE-BODY ( HTTP:request HTTP:response -- )
+   {: asked:HTTP:request answer:HTTP:response :}
+   mono-ns LATE-BODY-AT !
+   [: LATE-BODY-SENT @ 0<> ;] TEST-WAIT:POLL
+   [: LATE-BODY-AT @ IDLE-MS NS-PER-MS * + mono-ns <= ;] TEST-WAIT:POLL
+   asked HTTP:BODY$ {: bytes:str :}
+   HTTP-TEST:OWN-LATE-UNTAKEN? bool>n BODY-UNTAKEN !
+   answer bytes HTTP:BODY!
+   answer 200 HTTP:STATUS! ;
 
 
 : INSTALL-ROUTES ( -- )
    HTTP:ROUTES-RESET
    s" GET" s" /api/ping" [: PING ;] HTTP:ROUTE
    s" GET" s" /api/twice" [: TWICE ;] HTTP:ROUTE
-   s" GET" s" /api/late-ping" [: LATE-PING ;] HTTP:ROUTE
    s" GET" s" /api/unauthorized" [: UNAUTHORIZED ;] HTTP:ROUTE
    s" GET" s" /api/unregistered" [: UNREGISTERED ;] HTTP:ROUTE
    s" GET" s" /api/unavailable" [: UNAVAILABLE ;] HTTP:ROUTE
@@ -724,6 +717,7 @@ $12C constant SHORT-GRACE-MS      \ the grace of a case that waits it out
    s" GET" s" /api/boom" [: BOOM ;] HTTP:ROUTE
    s" GET" s" /api/boom-json" [: BOOM-JSON ;] HTTP:ROUTE
    s" POST" s" /api/answer" [: ANSWER-TEXT ;] HTTP:ROUTE
+   s" POST" s" /api/late-body" [: LATE-BODY ;] HTTP:ROUTE
    s" GET" s" /api/big-json" [: BIG-JSON ;] HTTP:ROUTE
    s" GET" s" /api/huge-json" [: HUGE-JSON ;] HTTP:ROUTE
    s" GET" s" /api/many-headers" [: MANY-HEADERS ;] HTTP:ROUTE
@@ -898,9 +892,6 @@ $12C constant SHORT-GRACE-MS      \ the grace of a case that waits it out
    conn bytes RAW-SEND
    conn RAW-DRAIN
    conn TCP4:CLOSE DROP-TCP-STATUS ;
-
-
-1000000 constant NS-PER-MS
 
 
 : RAW-AWAIT ( TCP4:connection -- )
@@ -2619,34 +2610,23 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
    kept TCP4:CLOSE DROP-TCP-STATUS ;
 
 
-: PING-CLOSE$ ( -- str )
-   s\" GET /api/ping HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n" ;
-
-
-\ ROUTED? turns false once the head's deadline has started. IDLE-MS past that,
-\ the task has read nothing, and with AIO-LOCK held its next read waits on a
-\ POLL, so the head sent now is queued when it first reads past the deadline.
-: STALL-PAST-DEADLINE ( TCP4:connection -- )
-   {: conn:TCP4:connection :}
-   [: HTTP-TEST:ROUTED? 0= ;] TEST-WAIT:POLL
-   mono-ns IDLE-MS NS-PER-MS * +
-   [: dup mono-ns < ;] TEST-WAIT:POLL drop
-   conn s\" GET /api/late-ping HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n" RAW-SEND ;
-
-
-\ The lock is taken before the connection opens, so its task reads nothing of
-\ it until the head's deadline has passed; the late budget then takes the head.
-: LATE-HEAD-CASE ( -- )
-   PING-CLOSE$ RAW-ONE
-   [: HTTP-TEST:QUIET? ;] TEST-WAIT:POLL
-   -1 HEAD-UNTAKEN !
-   HTTP-TEST:AIO-HOLD
+\ The body is sent only once its handler has started, so the head read cannot
+\ take it; with no body timeout the body reads against the head's deadline.
+: LATE-BODY-CASE ( -- )
+   0 LATE-BODY-AT !
+   0 LATE-BODY-SENT !
+   -1 BODY-UNTAKEN !
    RAW-OPEN {: late:TCP4:connection :}
-   [: late STALL-PAST-DEADLINE ;] [: HTTP-TEST:AIO-FREE ;] finally
-   s" a head queued when its deadline has passed is served from the late budget" T-LABEL
-   late S\" {\qservice\q:\qhttp-test\q}" RAW-COLLECT TTRUE
-   HEAD-UNTAKEN @ 0 T=
-   late TCP4:CLOSE DROP-TCP-STATUS ;
+   late s\" POST /api/late-body HTTP/1.1\r\nHost: x\r\nContent-Length: 9\r\nConnection: close\r\n\r\n" RAW-SEND
+   [: LATE-BODY-AT @ 0<> ;] TEST-WAIT:POLL
+   late s" late body" RAW-SEND
+   1 LATE-BODY-SENT !
+   late RAW-DRAIN
+   late TCP4:CLOSE DROP-TCP-STATUS
+   s" a body queued when its deadline has passed is served from the late budget" T-LABEL
+   s" HTTP/1.1 200 OK" BEGINS? TTRUE
+   RES$ S\" \r\n\r\nlate body" STR:ENDS-WITH? TTRUE
+   BODY-UNTAKEN @ 0 T= ;
 
 
 : HEAD-CASE ( -- )
@@ -2980,42 +2960,14 @@ TASK:MIN-STACK TASK:TASK SENDER-TASK
 
 $1B58 constant FLOOD-EXTENSION    \ most of the input window
 $3E8 constant FLOOD-IDLE-MS       \ far past the read of a flood's head
-\ The first flood's late reading: its socket's queue at the deadline, up to a
+\ The flood's late reading: its socket's queue at the deadline, up to a
 \ 4 MiB macOS buffer at about 2 MB/s; under 160 KB measured on Linux arm64.
 $BB8 constant FLOOD-MARGIN-MS
-variable FLOOD-ENTERED            \ mono-ns as the flood's handler starts
-variable FLOOD-GO
-variable LOCK-HELD
-variable EXIT-UNTAKEN             \ nonzero: the second flood's task took no late budget
-variable NOTE-EXIT                \ nonzero: the flood's handler registers NOTE-LATE
 TASK:MIN-STACK TASK:TASK FLOOD-TASK
-TASK:MIN-STACK TASK:TASK HOLD-TASK
-
-
-\ An exit cleanup of the second flood's task, run while it still holds its
-\ record.
-: NOTE-LATE ( -- )
-   HTTP-TEST:OWN-LATE-UNTAKEN? bool>n EXIT-UNTAKEN ! ;
-
-
-\ Reads its body only once FLOOD-GO is set, so a held AIO-LOCK stalls that
-\ read at its first fill, before it reads from the socket.
-: FLOOD-READ ( HTTP:request HTTP:response -- )
-   {: asked:HTTP:request answer:HTTP:response :}
-   NOTE-EXIT @ 0<> if [: NOTE-LATE ;] TASK:SELF TASK:AT-EXIT then
-   mono-ns FLOOD-ENTERED !
-   [: FLOOD-GO @ 0<> ;] TEST-WAIT:POLL
-   asked answer ECHO ;
 
 
 : FLOOD-ROUTE ( -- )
-   s" POST" s" /api/flood" [: FLOOD-READ ;] HTTP:ROUTE ;
-
-
-: HOLD-UNTIL-STOP ( -- )
-   HTTP-TEST:AIO-HOLD
-   1 LOCK-HELD !
-   [: [: HTTP:STOPPING? ;] TEST-WAIT:POLL ;] [: HTTP-TEST:AIO-FREE ;] finally ;
+   s" POST" s" /api/flood" [: ECHO ;] HTTP:ROUTE ;
 
 
 \ Waits until the flooding peer has ended, which the server's close does, then
@@ -3024,17 +2976,6 @@ TASK:MIN-STACK TASK:TASK HOLD-TASK
    FLOOD-TASK [: dup TASK:DONE? ;] TEST-WAIT:POLL drop
    mono-ns began -
    FLOOD-IDLE-MS FLOOD-MARGIN-MS + NS-PER-MS * < TTRUE ;
-
-
-\ Leaves the flood's body read stalled behind the held AIO-LOCK past its
-\ deadline, with nothing read late, until a stop frees the lock.
-: STALL-LATE ( -- )
-   [: FLOOD-ENTERED @ 0<> ;] TEST-WAIT:POLL
-   [: HOLD-UNTIL-STOP ;] HOLD-TASK TASK:ACTIVATE
-   [: LOCK-HELD @ 0<> ;] TEST-WAIT:POLL
-   1 FLOOD-GO !
-   \ the request's deadline started before its handler did
-   [: FLOOD-ENTERED @ FLOOD-IDLE-MS NS-PER-MS * + mono-ns <= ;] TEST-WAIT:POLL ;
 
 
 \ Opens a connection and floods it: a chunked head, then FLOOD-TASK writing
@@ -3050,39 +2991,20 @@ TASK:MIN-STACK TASK:TASK HOLD-TASK
    conn began ;
 
 
-\ The second flood, stalled past its deadline, ends at the stop: its task
-\ ends itself, reads nothing late and closes with no answer.
 : FLOOD-CASE ( -- )
    FLOOD-ROUTE
-   0 EXIT-UNTAKEN !
-   0 NOTE-EXIT !
    LOOPBACK 0 FLOOD-IDLE-MS SERVE-ON
    REQ-RESET
    s" 1;" REQ+
    [char] a FLOOD-EXTENSION REQ-FILL
    s\" \r\nx\r\n" REQ+
-   1 FLOOD-GO !
    FLOOD {: first:TCP4:connection began:n :}
    s" the flooded connection closes once it has read what arrived by its deadline" T-LABEL
    began FLOOD-AWAIT
    first TCP4:CLOSE DROP-TCP-STATUS
-   0 FLOOD-GO !
-   0 FLOOD-ENTERED !
-   0 LOCK-HELD !
-   1 NOTE-EXIT !
-   FLOOD drop {: second:TCP4:connection :}
-   STALL-LATE
    HTTP:STOP
-   s" a stop ends the stalled flood unanswered, with nothing read late" T-LABEL
    HTTP:KILLED-TASKS 0 T=
-   EXIT-UNTAKEN @ 0<> TTRUE
-   FLOOD-TASK TASK-AWAIT
-   HOLD-TASK TASK-AWAIT
-   second RAW-DRAIN
-   RES @ VEC:COUNT 0 T=
-   FLOOD-TASK TASK:KILL
-   HOLD-TASK TASK:KILL
-   second TCP4:CLOSE DROP-TCP-STATUS ;
+   FLOOD-TASK TASK:KILL ;
 
 
 : START-ANY-PORT ( -- )
@@ -4097,7 +4019,7 @@ HB-TARGET-LINUX? 0= [if]
    HEAD-CASE
    IDLE-CASE
    KEPT-REQUEST-CASE
-   LATE-HEAD-CASE
+   LATE-BODY-CASE
    WRITER-RECOVERY-CASE
    SPLIT-HEAD-CASE
    HOOK-LIVE-CASES

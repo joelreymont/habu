@@ -4,7 +4,8 @@
 \ none for 0, a number never claimed and a generation made even; entries
 \ past the first chunk keep their own marks; NUMBER-OF answers an entry's
 \ number from its address, in the first chunk and later ones, and 0 for an
-\ address one cell into an entry or of another pool's entry; tasks claiming
+\ address one cell into an entry or of another pool's entry; BOUNDS spans
+\ every number claimed, released ones included, and no more; tasks claiming
 \ and releasing at once never hold one entry twice; RETIRE returns only
 \ after a USE it raced ends, and a throw inside USE ends the use and reaches
 \ USE's caller.
@@ -127,6 +128,25 @@ CAST: >ITEM ( ^n -- ^item )
    ONE k POOL:RELEASE
    WIDE m POOL:RELEASE ;
 
+TYPED-VARIABLE BOUNDED POOL:pool<item> SCRATCH-ONLY
+
+: SPANNED? ( n n n -- bool ) {: n:n lim:n start:n :}
+   n start >= n lim < and ;
+
+: T-BOUNDS ( -- )
+   s" BOUNDS spans every number claimed, released ones too"
+   T-LABEL
+   BOUNDED POOL:BOUNDS 0 T= 0 T=
+   BOUNDED CLAIM BOUNDED CLAIM {: a:n b:n :}
+   BOUNDED b POOL:RELEASE
+   BOUNDED CLAIM b T=
+   BOUNDED CLAIM {: c:n :}
+   BOUNDED c POOL:RELEASE
+   BOUNDED POOL:BOUNDS {: lim:n start:n :}
+   a lim start SPANNED? TTRUE
+   b lim start SPANNED? TTRUE
+   c lim start SPANNED? TTRUE
+   lim start - 3 T= ;
 \ ---- tasks claiming at once ------------------------------------------------
 100000 constant ROUNDS
 variable NEXT-MARK
@@ -233,6 +253,7 @@ public
    T-FIND-NONE
    T-GROW
    T-NUMBER-OF
+   T-BOUNDS
    T-TASKS
    T-USE-WAIT
    T-USE-THROW

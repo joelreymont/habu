@@ -10,7 +10,10 @@ require src/lib/fd.f
 require src/lib/os-file.f
 require src/lib/fs-mutate.f
 require src/lib/task.f
+require src/lib/pool.f
 require src/lib/memory.f
+require src/lib/heap.f
+require src/lib/vector.f
 require src/lib/num-types.f
 require src/lib/ffi-abi.f
 require src/lib/le.f
@@ -23,24 +26,22 @@ require src/lib/aio.f
 \ each qualified name lands in AIO-TEST, so AIO's public surface gains nothing.
 package AIO
 
-\ A ticket's record index, so a case can say two handles share a record.
-: AIO-TEST:TICKET>N ( ticket -- n ) TICKET>REC REC.IDX @ ;
+\ One past the last entry RECS has handed out.
+: AIO-TEST:REC-END ( -- n ) RECS POOL:BOUNDS drop ;
+: AIO-TEST:REC-COUNT ( -- n ) RECS POOL:BOUNDS - ;
 
 : AIO-TEST:FREE? ( ticket -- bool )
-   TICKET>REC REC.STATE atomic@ STATE-FREE = ;
+   TICKET>REC RECORD-STATE atomic@ STATE-FREE = ;
 
-: AIO-TEST:FREE-COUNT ( -- n )
-   0 REC-CAP 0 ?do i REC REC.STATE atomic@ STATE-FREE = if 1 + then loop ;
+\ The records not FREE: a fresh entry claimed and given back leaves it as it was.
+: AIO-TEST:HELD-COUNT ( -- n )
+   0 RECS POOL:BOUNDS ?do i REC RECORD-STATE atomic@ STATE-FREE <> if 1 + then loop ;
 
 \ The rows of the calling task's descriptor table.
 : AIO-TEST:FD-CAP ( -- n ) FD-CAP @ ;
 
 : AIO-TEST:ARMED? ( ticket -- bool )
    TICKET>REC ARMED? ;
-
-\ A claim takes AIO-LOCK, so holding it stalls a POLL as a loaded host does.
-: AIO-TEST:LOCK-HOLD ( -- ) AIO-LOCK TASK:GET ;
-: AIO-TEST:LOCK-FREE ( -- ) AIO-LOCK TASK:RELEASE ;
 
 ;package
 
@@ -52,8 +53,6 @@ package AIO-TEST
 0 constant F-DUPFD
 20 constant TIMER-MS
 30 constant SILENT-MS
-300 constant STALL-MS
-1000 constant STALL-MARGIN-MS      \ past any stall between the flag and the poll's call
 8 constant FAN-TASKS
 8 constant FAN-EACH
 FAN-TASKS FAN-EACH * constant FAN-N
@@ -99,13 +98,11 @@ variable STARVE-RC
 variable STARVE-BEFORE
 variable STARVE-AFTER
 variable SAVED-LIMIT
-variable STALL-ASKED
-variable STALL-GOT
 variable WAKE-PARKED
 variable WAKE-STEP
 variable WAKE-FIRST
 variable WAKE-SECOND
-variable WAKE-FREE
+variable WAKE-HELD
 create MONO-SPEC 16 allot             \ a timespec: seconds, then nanoseconds
 2 TYPED-BUFFER HALVES n
 
@@ -126,7 +123,6 @@ FAN-N TYPED-BUFFER FAN-TICKETS AIO:ticket SCRATCH-ONLY
 ANY-N TYPED-BUFFER ANY-TICKETS AIO:ticket SCRATCH-ONLY
 GROW-N TYPED-BUFFER GROW-TICKETS AIO:ticket SCRATCH-ONLY
 AIO-TEST-ALIGN8
-create GROW-IDX GROW-N cells allot
 GROW-N TYPED-BUFFER WIDE-SEEN n
 TYPED-VARIABLE ANY-CUR AIO:ticket SCRATCH-ONLY
 TYPED-VARIABLE LONE-TICKET AIO:ticket SCRATCH-ONLY
@@ -173,7 +169,6 @@ TASK:MIN-STACK TASK:TASK REUSE-TASK
 TASK:MIN-STACK TASK:TASK LISTEN-TASK
 TASK:MIN-STACK TASK:TASK CLEAN-TASK
 TASK:MIN-STACK TASK:TASK STARVE-TASK
-TASK:MIN-STACK TASK:TASK STALL-TASK
 TASK:MIN-STACK TASK:TASK WAKE-TASK
 TASK:MIN-STACK TASK:TASK FAN0
 TASK:MIN-STACK TASK:TASK FAN1
@@ -292,42 +287,6 @@ TASK:MIN-STACK TASK:TASK FAN7
    LONE-TICKET @ AWAIT>N AIO:READABLE T=
    P-R P-W PIPE-CLOSE ;
 
-\ A POLL that stalls on AIO-LOCK counts its ms from the call: once the stall
-\ has outlasted them, the poll's first wait finds its deadline passed and ends
-\ timed-out. The pipe turns readable once that wait has blocked or ended, as an
-\ event already there when a wait starts wins over a passed deadline.
-: STALL-WORK ( -- )
-   1 STALL-ASKED atomic!
-   P-R @ >FD AIO:READABLE STALL-MS >MS AIO:POLL AWAIT>N STALL-GOT ! ;
-
-\ Holds AIO-LOCK from before the poll is asked for until its ms and a margin
-\ have passed since it was.
-: STALL-HELD ( -- )
-   ['] STALL-WORK STALL-TASK TASK:ACTIVATE
-   STALL-ASKED 1 REACH
-   mono-ns [: dup mono-ns swap - STALL-MS STALL-MARGIN-MS + NS-PER-MS * >= ;]
-   TEST-WAIT:POLL drop ;
-
-\ Waits until the poller is blocked in its kernel wait, the want-th thread in
-\ one, or has ended.
-: STALL-WAITING ( n -- )
-   [: dup TEST-WAIT:EPOLL-BLOCKED <= STALL-TASK TASK:DONE? or ;]
-   TEST-WAIT:POLL drop ;
-
-: CASE-STALLED-POLL ( -- )
-   0 STALL-ASKED !  0 STALL-GOT !
-   P-R P-W PIPE-OPEN
-   TEST-WAIT:EPOLL-BLOCKED {: blocked:n :}
-   AIO-TEST:LOCK-HOLD
-   [: STALL-HELD ;] [: AIO-TEST:LOCK-FREE ;] finally
-   blocked 1+ STALL-WAITING
-   P-W @ POKE
-   STALL-TASK AWAIT-END
-   STALL-TASK TASK:THROW@ 0 T=
-   STALL-GOT @ MARK-TIMED-OUT T=
-   STALL-TASK TASK:KILL
-   P-R P-W PIPE-CLOSE ;
-
 : CASE-CANCEL ( -- )
    P-R P-W PIPE-OPEN
    P-R @ >FD AIO:READABLE -1 >MS AIO:POLL LONE-TICKET !
@@ -348,20 +307,20 @@ TASK:MIN-STACK TASK:TASK FAN7
    {: r:AIO:readiness woke:bool :}
    r READINESS>N woke ;
 
-\ The free count is read before the task ends, as its exit frees what it holds.
+\ The held count is read before the task ends, as its exit frees what it holds.
 : WAKE-WORK ( -- )
    1 WAKE-PARKED atomic!
    WAKE-ONCE WAKE-FIRST-WOKE ! WAKE-FIRST !
    1 WAKE-STEP atomic!
    WAKE-ONCE WAKE-SECOND-WOKE ! WAKE-SECOND !
-   AIO-TEST:FREE-COUNT WAKE-FREE ! ;
+   AIO-TEST:HELD-COUNT WAKE-HELD ! ;
 
 \ A wake ends a parked wait, which gives its record back: the next wait on the
 \ descriptor ends ready on its byte, and no record stays taken.
 : CASE-WAKE-ENDS ( -- )
    0 WAKE-PARKED !  0 WAKE-STEP !
    P-R P-W PIPE-OPEN
-   AIO-TEST:FREE-COUNT {: free:n :}
+   AIO-TEST:HELD-COUNT {: held:n :}
    TEST-WAIT:EPOLL-BLOCKED {: blocked:n :}
    ['] WAKE-WORK WAKE-TASK TASK:ACTIVATE
    WAKE-PARKED 1 WAKE-TASK TEST-WAIT:FOR-CELL
@@ -375,7 +334,7 @@ TASK:MIN-STACK TASK:TASK FAN7
    WAKE-FIRST-WOKE @ TTRUE
    WAKE-SECOND @ AIO:READABLE T=
    WAKE-SECOND-WOKE @ TFALSE
-   WAKE-FREE @ free T=
+   WAKE-HELD @ held T=
    WAKE-TASK TASK:KILL
    P-R P-W PIPE-CLOSE ;
 
@@ -539,9 +498,9 @@ HB-TARGET-WINDOWS? 0= [if]
    fd ;
 
 : STARVE-POLL ( -- )
-   AIO-TEST:FREE-COUNT STARVE-BEFORE !
+   AIO-TEST:HELD-COUNT STARVE-BEFORE !
    [: P-R @ >FD AIO:READABLE -1 >MS AIO:POLL drop ;] catch STARVE-RC !
-   AIO-TEST:FREE-COUNT STARVE-AFTER ! ;
+   AIO-TEST:HELD-COUNT STARVE-AFTER ! ;
 
 : STARVE-WORK ( -- )
    FD-LIMIT:SOFT SAVED-LIMIT !
@@ -616,21 +575,18 @@ HB-TARGET-WINDOWS? [if]
    loop
    FAN-READY @ GROW-N T= ;
 
-: GROW-IDX@ ( n -- n )
-   GROW-TICKETS @ AIO-TEST:TICKET>N ;
-
 \ More operations in flight than the first record chunks hold: the records
-\ grow, every operation completes, and a second round lands on the same
-\ records, so the grown ones are reused and not grown again.
+\ grow, every operation completes, and a second round reuses them, so RECS
+\ hands out no fresh entry.
 : CASE-GROW ( -- )
    P-R P-W PIPE-OPEN
    GROW-SUBMIT
    GROW-COMPLETE
    P-R P-W PIPE-CLOSE
-   GROW-N 0 ?do i GROW-IDX@ GROW-IDX CELL-VIEW i SLOT ! loop
+   AIO-TEST:REC-END {: end:n :}
    P-R P-W PIPE-OPEN
    GROW-SUBMIT
-   GROW-N 0 ?do i GROW-IDX@ GROW-IDX CELL-VIEW i SLOT @ T= loop
+   AIO-TEST:REC-END end T=
    GROW-COMPLETE
    P-R P-W PIPE-CLOSE ;
 
@@ -1037,9 +993,9 @@ TASK:MIN-STACK TASK:TASK HOLDER-TASK
 \ No task holds the group: the record claimed goes back.
 : CASE-INTO-EMPTY ( -- )
    P-R P-W PIPE-OPEN
-   AIO-TEST:FREE-COUNT {: before:n :}
+   AIO-TEST:HELD-COUNT {: before:n :}
    [: INTO-EMPTY ;] E-AIO-GROUP TTHROWSQ
-   AIO-TEST:FREE-COUNT before T=
+   AIO-TEST:HELD-COUNT before T=
    P-R P-W PIPE-CLOSE ;
 
 \ Holds the group, then ends without a wait once main has armed into it.
@@ -1061,6 +1017,22 @@ TASK:MIN-STACK TASK:TASK HOLDER-TASK
    HOLDER-TASK TASK:THROW@ 0 T=
    HOLDER-TASK TASK:KILL
    INTO-TICKET @ AIO-TEST:FREE? TTRUE
+   P-R P-W PIPE-CLOSE ;
+
+\ Last, once every earlier task has ended: as many polls as entries read FREE
+\ claim no fresh entry unless some path left an entry FREE without giving it
+\ back.
+: CASE-FREE-REUSE ( -- )
+   AIO-TEST:REC-COUNT AIO-TEST:HELD-COUNT - {: n:n :}
+   AIO-TEST:REC-END {: end:n :}
+   HEAP:ALLOCATOR 0 [type] AIO:ticket VEC:NEW {: held:^VEC:vector<AIO:ticket> :}
+   P-R P-W PIPE-OPEN
+   n 0 ?do P-R @ >FD AIO:READABLE -1 >MS AIO:POLL held VEC:PUSH ! loop
+   s" every FREE entry is claimed again before a fresh one" T-LABEL
+   AIO-TEST:REC-END end T=
+   n 0 ?do held i VEC:AT @ AIO:CANCEL loop
+   n 0 ?do held i VEC:AT @ AWAIT>N MARK-CANCELLED T= loop
+   held VEC:DELETE
    P-R P-W PIPE-CLOSE ;
 
 : AIO-TEST-TYPES ( -- )
@@ -1088,7 +1060,6 @@ TASK:MIN-STACK TASK:TASK HOLDER-TASK
    CASE-TIMER
    CASE-POLL-DEADLINE
    CASE-READY-PAST-DEADLINE
-   CASE-STALLED-POLL
    CASE-CANCEL
    CASE-WAKE-ENDS
    CASE-WAKE-EARLY
@@ -1118,6 +1089,7 @@ TASK:MIN-STACK TASK:TASK HOLDER-TASK
    CASE-INTO-REJECTED
    CASE-INTO-DEADLINE
    CASE-INTO-EXIT
+   CASE-FREE-REUSE
    T-REPORT ;
 
 AIO-TEST-RUN

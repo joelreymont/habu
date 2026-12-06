@@ -20,13 +20,13 @@
 \ ONE REGISTRATION PER DESCRIPTOR. The queue keeps one registration per
 \ descriptor, so a task's armed records on one descriptor share it: they form
 \ a chain, its first in the task's descriptor table and each next in
-\ REC.FD-NEXT, and the registration is armed one-shot for the union of the
+\ RECORD-FD-NEXT, and the registration is armed one-shot for the union of the
 \ chain's events under event id descriptor plus 1. An arm joins the chain and
 \ re-arms the union; a regular file is ready at once and any other failure
 \ rejects the record, which stays off the chain. A disarm leaves the chain and
 \ re-arms the rest's union, or drops the registration when none is left.
 \ FORGET, before a descriptor closes, empties its chain and drops its
-\ registration; the records stay armed with REC.FD -1, as a TIMEOUT's is.
+\ registration; the records stay armed with RECORD-FD -1, as a TIMEOUT's is.
 \ THE OWNER'S WAIT. It hands out a DONE record if its target is one: the
 \ record, or for AWAIT-ANY the group's done list. Else it waits in the queue
 \ until the earliest deadline the task has armed, a min-heap per task, rounded
@@ -42,8 +42,8 @@
 \ GROUPS. A group's entry holds its ticket count, the task that holds it, that
 \ task's queue and sleep end, its inbox and its done list. The entries live in a
 \ chain of chunks of GROUPS-FIRST each, the first static; a chunk is appended
-\ when a group past the chain is first used, without the facility, so the chunks
-\ are one size and an append that loses a race is only spare room. A group is
+\ when a group past the chain is first used, with no lock, so the chunks are
+\ one size and an append that loses a race is only spare room. A group is
 \ held while its count is above zero: the task whose GROUP+ finds it at zero
 \ takes G.OWNER and links it on its HELD list, and holds it until the count is
 \ back to zero; until then only it may GROUP+, GROUP- or AWAIT-ANY on it.
@@ -54,9 +54,10 @@
 \ sleep end in G.END, fences, then reads its inboxes again; a POLL-INTO pushes,
 \ arms, fences and reads G.END, so one of the two sees the other, and it wakes
 \ the holder only when its arm failed or its deadline is earlier than G.END.
-\ STORAGE CLASS. PROCESS-WIDE: the record and group chunks, a record claimed
-\ under AIO-LOCK; G.INBOX, written by any task, lock-free; G.END, written by
-\ its holder only; SINK, which every waker's task writes and none reads.
+\ STORAGE CLASS. PROCESS-WIDE: RECS, whose entry a record holds from its claim
+\ to its FREE, and the group chunks; G.INBOX, written by any task, lock-free;
+\ G.END, written by its holder only; SINK, which every waker's task writes and
+\ none reads.
 \ TASK-LOCAL: AIO-REGISTERED, AIO-PARKED, HELD, FLOOR, the deadline heap and
 \ the descriptor table (TASK:+USER rows), and the host layer's event buffers.
 
@@ -67,6 +68,7 @@ require src/lib/heap.f
 require src/lib/ffi-abi.f
 require src/lib/num-types.f
 require src/lib/task.f
+require src/lib/pool.f
 require src/lib/fd.f
 require src/lib/os-file.f
 HB-TARGET-LINUX? [if] require src/lib/aio/linux.f [then]
@@ -94,12 +96,10 @@ SUMTYPE outcome
 
 private
 
-CAST: >TICKET ( ^n -- ticket )
-CAST: TICKET>REC ( ticket -- ^n )
 CAST: >GROUP ( n -- group )
 CAST: GROUP>N ( group -- n )
 
-\ A record, a chunk, a heap row, a table or a task's TCB, which this module
+\ A chunk, a heap row, a table or a task's TCB, which this module
 \ names by address as n: 0 is none, or for a TCB the main thread.
 CAST: AIO-N>PTR ( n -- ^n )
 
@@ -107,7 +107,7 @@ CAST: AIO-N>PTR ( n -- ^n )
 4 constant EV-WRITABLE              \ POLLOUT
 $7D constant ERR-CANCELED
 
-\ REC.OWNER of a POLL-INTO record whose worker's arm held, until adopted.
+\ RECORD-OWNER of a POLL-INTO record whose worker's arm held, until adopted.
 -1 constant OWNER-CONFIRMED
 
 \ The end of a wait with no deadline.
@@ -120,34 +120,36 @@ $7FFFFFFFFFFFFFFF constant END-NEVER
 1 constant STATE-ARMED
 2 constant STATE-DONE
 
-\ REC.OUT: which outcome a DONE record answers, with REC.RES.
+\ RECORD-OUT: which outcome a DONE record answers, with RECORD-RES.
 0 constant OUT-READY
 1 constant OUT-TIMED-OUT
 2 constant OUT-CANCELLED
 3 constant OUT-REJECTED
 
-BEGIN-STRUCTURE REC-BYTES
-   CELL +FIELD REC.STATE
-   CELL +FIELD REC.IDX              \ set when its chunk is made
-   CELL +FIELD REC.OWNER            \ the arming task's TASK:SELF-N; below 0
+STRUCTURE record DERIVE addr
+   FIELD state n
+   FIELD idx n                      \ its number in RECS
+   FIELD owner n                    \ the arming task's TASK:SELF-N; below 0
                                     \ for a POLL-INTO record until adopted
-   CELL +FIELD REC.FD               \ -1 for none
-   CELL +FIELD REC.EVENTS
-   CELL +FIELD REC.FD-NEXT          \ its chain's next record, index plus 1, or 0
-   CELL +FIELD REC.DEADLINE         \ mono-ns, while REC.HEAP-POS is a row; a
+   FIELD fd n                       \ -1 for none
+   FIELD events n
+   FIELD fd-next n                  \ its chain's next record, index plus 1, or 0
+   FIELD deadline n                 \ mono-ns, while RECORD-HEAP-POS is a row; a
                                     \ POLL-INTO record's from its claim, or -1
-   CELL +FIELD REC.HEAP-POS         \ its row in the owner's heap, or -1
-   CELL +FIELD REC.GROUP            \ its group plus 1, 0 for none
-   CELL +FIELD REC.TAG
-   CELL +FIELD REC.NEXT             \ the next on its group's done list or
+   FIELD heap-pos n                 \ its row in the owner's heap, or -1
+   FIELD group n                    \ its group plus 1, 0 for none
+   FIELD group-tag n                \ the tag it joined its group with
+   FIELD next n                     \ the next on its group's done list or
                                     \ inbox, or 0
-   CELL +FIELD REC.OUT
-   CELL +FIELD REC.RES
-END-STRUCTURE
+   FIELD out n
+   FIELD res n
+;STRUCTURE
 
-\ A chain of mapped chunks, a link cell then the records, each holding as many
-\ as all before it plus RECS-FIRST. None moves or goes back in the process.
-$40 constant RECS-FIRST
+CAST: >TICKET ( ^record -- ticket )
+CAST: TICKET>REC ( ticket -- ^record )
+\ A record named by address as n, as a list or the heap holds it.
+CAST: N>REC ( n -- ^record )
+
 CELL constant CHUNK-HEAD
 
 \ A group's entry; only its holder writes it, but for a POLL-INTO's raise of
@@ -167,19 +169,12 @@ BEGIN-STRUCTURE G-BYTES
 END-STRUCTURE
 
 \ SCRATCH-BUFFER: rounds the address to a cell, as the atomic words need for a
-\ link cell and an entry's cells. AIO-RECS is the chain's link cell, 0 with no
-\ chunk.
-CHUNK-HEAD SCRATCH-BUFFER: AIO-RECS
+\ link cell and an entry's cells.
 CHUNK-HEAD GROUPS-FIRST G-BYTES * + SCRATCH-BUFFER: AIO-GROUPS
 
-\ The records the chunks hold: grown under the facility, after the chunk's link.
-SCRATCH-VARIABLE REC-GROWN
-
-: REC-CAP ( -- n ) REC-GROWN atomic@ ;
+TYPED-VARIABLE RECS POOL:pool<record> SCRATCH-ONLY
 
 variable GROUP-N                    \ the groups GROUP defined, which a build keeps
-
-TASK:FACILITY AIO-LOCK
 
 \ Set at a task's first submission, when its cleanup registers, so a program
 \ that never submits registers nothing; the cell keeps a submitting task from
@@ -190,7 +185,7 @@ TASK:+USER AIO-REGISTERED n
 \ the kernel wait leaves it set for the finally to cancel.
 TASK:+USER AIO-PARKED n
 
-\ The task's armed deadlines: a min-heap of records by REC.DEADLINE, HEAP-LEN
+\ The task's armed deadlines: a min-heap of records by RECORD-DEADLINE, HEAP-LEN
 \ rows of the HEAP-CAP at HEAP-BASE.
 TASK:+USER HEAP-BASE n
 TASK:+USER HEAP-LEN n
@@ -208,37 +203,17 @@ TASK:+USER HELD n
 \ POLL-INTO's deadline is past it, so a holder that sleeps to it is not woken.
 TASK:+USER FLOOR n
 
-: CHAIN-HEAD ( -- n )
-   AIO-RECS CELL-VIEW FFI:>CELL ;
-
 : CHUNK-NEXT ( n -- n )
    AIO-N>PTR atomic@ ;
 
-: CHUNK-FIRST ( -- n )
-   CHAIN-HEAD CHUNK-NEXT ;
+: REC ( n -- ^record )
+   RECS swap POOL:AT ;
 
-: CHUNK-REC ( n n -- ^n ) {: c:n k:n :}
-   c CHUNK-HEAD + k REC-BYTES * + AIO-N>PTR ;
+: ARMED? ( ^record -- bool )
+   RECORD-STATE atomic@ STATE-ARMED = ;
 
-: CHUNK-LEN ( n -- NUM:alloc-byte-len )
-   REC-BYTES * CHUNK-HEAD + MEM:BYTES-ALLOC-LEN ;
-
-: CHUNK-LAST ( -- n )
-   CHAIN-HEAD begin dup CHUNK-NEXT dup 0<> while nip repeat drop ;
-
-: REC ( n -- ^n ) {: idx:n :}
-   CHUNK-FIRST idx RECS-FIRST
-   begin 2dup >= while
-      swap over - swap 2 *
-      rot CHUNK-NEXT -rot
-   repeat
-   drop CHUNK-REC ;
-
-: ARMED? ( ^n -- bool )
-   REC.STATE atomic@ STATE-ARMED = ;
-
-: DONE? ( ^n -- bool )
-   REC.STATE atomic@ STATE-DONE = ;
+: DONE? ( ^record -- bool )
+   RECORD-STATE atomic@ STATE-DONE = ;
 
 \ ---- group entries -----------------------------------------------------------
 : GROUPS-HEAD ( -- n )
@@ -276,33 +251,33 @@ TASK:+USER FLOOR n
    G-AT ;
 
 \ A record's group entry; the record is in a group.
-: REC-G ( ^n -- ^n )
-   REC.GROUP @ 1 - G-ENTRY ;
+: REC-G ( ^record -- ^n )
+   RECORD-GROUP @ 1 - G-ENTRY ;
 
-: DONE-PUSH ( ^n ^n -- ) {: e:^ r:^ :}
+: DONE-PUSH ( ^n ^record -- ) {: e:^ r:^ :}
    r FFI:>CELL {: rn:n :}
-   0 r REC.NEXT !
+   0 r RECORD-NEXT !
    e G.TAIL @ {: t:n :}
-   t 0= if rn e G.HEAD ! else rn t AIO-N>PTR REC.NEXT ! then
+   t 0= if rn e G.HEAD ! else rn t N>REC RECORD-NEXT ! then
    rn e G.TAIL ! ;
 
 \ The record before r on e's done list as n, 0 when r is first, or -1 when r
 \ is not on it.
-: DONE-PREV ( ^n ^n -- n ) {: e:^ r:^ :}
+: DONE-PREV ( ^n ^record -- n ) {: e:^ r:^ :}
    r FFI:>CELL {: rn:n :}
    e G.HEAD @ rn = if 0 exit then
    e G.HEAD @
    begin dup 0<> while
-      dup AIO-N>PTR REC.NEXT @ rn = if exit then
-      AIO-N>PTR REC.NEXT @
+      dup N>REC RECORD-NEXT @ rn = if exit then
+      N>REC RECORD-NEXT @
    repeat
    drop -1 ;
 
-: DONE-UNLINK ( ^n ^n -- ) {: e:^ r:^ :}
+: DONE-UNLINK ( ^n ^record -- ) {: e:^ r:^ :}
    e r DONE-PREV {: p:n :}
    p -1 = if exit then
-   r REC.NEXT @ {: nx:n :}
-   p 0= if nx e G.HEAD ! else nx p AIO-N>PTR REC.NEXT ! then
+   r RECORD-NEXT @ {: nx:n :}
+   p 0= if nx e G.HEAD ! else nx p N>REC RECORD-NEXT ! then
    e G.TAIL @ r FFI:>CELL = if p e G.TAIL ! then ;
 
 : HELD-LINK ( n ^n -- ) {: g:n e:^ :}
@@ -322,25 +297,25 @@ TASK:+USER FLOOR n
    drop ;
 
 \ The record leaves its group, and its done list if it is on it.
-: G-LEAVE ( ^n -- ) {: r:^ :}
+: G-LEAVE ( ^record -- ) {: r:^ :}
    r REC-G {: e:^ :}
-   r REC.GROUP @ 1 - {: g:n :}
+   r RECORD-GROUP @ 1 - {: g:n :}
    e r DONE-UNLINK
-   0 r REC.GROUP !
+   0 r RECORD-GROUP !
    e G.HELD @ {: nx:n :}
    -1 e G.COUNT atomic-add 1 = if g nx HELD-UNLINK then ;
 
 \ Owner, queue and the HELD link are stored before the count makes the group
 \ held, so a POLL-INTO that raises the count reads them.
-: G-ADD ( n ^n n -- ) {: g:n r:^ tag:n :}
+: G-ADD ( n ^record n -- ) {: g:n r:^ tag:n :}
    g G-ENTRY {: e:^ :}
    e G.COUNT atomic@ 0= if
       TASK:SELF-N e G.OWNER atomic!
       TASK:QUEUE e G.QUEUE atomic!
       g e HELD-LINK
    then
-   g 1 + r REC.GROUP !
-   tag r REC.TAG !
+   g 1 + r RECORD-GROUP !
+   tag r RECORD-GROUP-TAG !
    1 e G.COUNT atomic-add drop
    r DONE? if e r DONE-PUSH then ;
 
@@ -356,11 +331,11 @@ TASK:+USER FLOOR n
    2drop true ;
 
 \ A retry follows a push or a take that changed the head since it was read.
-: INBOX-PUSH ( ^n ^n -- ) {: e:^ r:^ :}
+: INBOX-PUSH ( ^n ^record -- ) {: e:^ r:^ :}
    r FFI:>CELL {: rn:n :}
    e G.INBOX atomic@
    begin
-      dup r REC.NEXT !
+      dup r RECORD-NEXT !
       dup rn e G.INBOX atomic-cas
       2dup <> while nip
    repeat
@@ -380,76 +355,44 @@ TASK:+USER FLOOR n
    GROUP-N @ dup 1 + GROUP-N ! ;
 
 \ ---- claim and give back ------------------------------------------------------
-\ A fresh mapping is zero, every record free. The chunk is linked before
-\ REC-GROWN counts it.
-: REC-GROW ( -- )
-   REC-CAP {: base:n :}
-   base RECS-FIRST + {: len:n :}
-   len CHUNK-LEN MEM:ALLOC-BYTES drop FFI:>CELL {: c:n :}
-   len 0 ?do base i + c i CHUNK-REC REC.IDX ! loop
-   c CHUNK-LAST AIO-N>PTR atomic!
-   base len + REC-GROWN atomic! ;
-
 \ FREE->ARMED. The owner is written before the store that makes the record
 \ ARMED, so a reader that sees ARMED sees its owner.
-: REC-OPEN ( ^n -- ) {: r:^ :}
-   TASK:SELF-N r REC.OWNER !
-   STATE-ARMED r REC.STATE atomic! ;
-
-\ The first free record of the chunk at c, whose records start at index base,
-\ opened, or -1. The caller holds AIO-LOCK.
-: CHUNK-CLAIM ( n n n -- n ) {: c:n base:n len:n :}
-   len 0 ?do
-      c i CHUNK-REC REC.STATE atomic@ STATE-FREE = if
-         c i CHUNK-REC REC-OPEN
-         base i + unloop exit
-      then
-   loop
-   -1 ;
-
-: REC-FIND ( -- n )
-   CHUNK-FIRST dup 0= if drop -1 exit then
-   0 RECS-FIRST
-   begin
-      >r 2dup r@ CHUNK-CLAIM r> swap
-      dup 0 >= if nip nip nip exit then drop
-      >r r@ + r> 2 *
-      rot CHUNK-NEXT dup 0= if drop 2drop -1 exit then -rot
-   again ;
-
-\ A record opened, grown into when all are taken: 0 and its index, or a code
-\ and -1. The caller holds AIO-LOCK, which serializes REC-GROW.
-: REC-TAKE ( -- n n )
-   REC-FIND dup 0 >= if 0 swap exit then drop
-   [: REC-GROW ;] catch dup 0<> if -1 exit then drop
-   0 REC-FIND ;
+: REC-OPEN ( ^record -- ) {: r:^ :}
+   TASK:SELF-N r RECORD-OWNER !
+   STATE-ARMED r RECORD-STATE atomic! ;
 
 \ The rest of an opened record's fields; only its owner reads them.
-: REC-INIT ( ^n -- ) {: r:^ :}
-   -1 r REC.FD !  0 r REC.EVENTS !  0 r REC.FD-NEXT !  -1 r REC.HEAP-POS !
-   0 r REC.GROUP !  0 r REC.TAG !  0 r REC.NEXT !
-   OUT-READY r REC.OUT !  0 r REC.RES ! ;
+: REC-INIT ( ^record -- ) {: r:^ :}
+   -1 r RECORD-FD !  0 r RECORD-EVENTS !  0 r RECORD-FD-NEXT !  -1 r RECORD-HEAP-POS !
+   0 r RECORD-GROUP !  0 r RECORD-GROUP-TAG !  0 r RECORD-NEXT !
+   OUT-READY r RECORD-OUT !  0 r RECORD-RES ! ;
 
-: REC-CLAIM ( -- ^n )
-   AIO-LOCK TASK:GET
-   REC-TAKE {: rc:n idx:n :}
-   AIO-LOCK TASK:RELEASE
-   rc 0<> if rc throw then
-   idx REC dup REC-INIT ;
+\ An entry of RECS, opened; a fresh entry is zero, which is STATE-FREE.
+: REC-CLAIM ( -- ^record )
+   RECS [type] record POOL:CLAIM {: n:n :}
+   n REC {: r:^ :}
+   n r RECORD-IDX !
+   r REC-OPEN
+   r dup REC-INIT ;
+
+\ Any->FREE: the entry goes back to RECS once the record reads FREE.
+: REC-FREE ( ^record -- ) {: r:^ :}
+   STATE-FREE r RECORD-STATE atomic!
+   RECS r RECORD-IDX @ POOL:RELEASE ;
 
 \ ---- the deadline heap --------------------------------------------------------
 : H-SLOT ( n -- ^n )
    cells HEAP-BASE @ + AIO-N>PTR ;
 
-: H-REC ( n -- ^n )
-   H-SLOT @ AIO-N>PTR ;
+: H-REC ( n -- ^record )
+   H-SLOT @ N>REC ;
 
 : H-KEY ( n -- n )
-   H-REC REC.DEADLINE @ ;
+   H-REC RECORD-DEADLINE @ ;
 
-: H-PUT ( ^n n -- ) {: r:^ i:n :}
+: H-PUT ( ^record n -- ) {: r:^ i:n :}
    r FFI:>CELL i H-SLOT !
-   i r REC.HEAP-POS ! ;
+   i r RECORD-HEAP-POS ! ;
 
 : H-LESS? ( n n -- bool ) {: i:n j:n :}
    i H-KEY j H-KEY < ;
@@ -491,14 +434,14 @@ TASK:+USER FLOOR n
    ALLOC:RESIZE drop FFI:>CELL HEAP-BASE !
    cap HEAP-CAP ! ;
 
-: H-PUSH ( ^n -- ) {: r:^ :}
+: H-PUSH ( ^record -- ) {: r:^ :}
    r HEAP-LEN @ H-PUT
    HEAP-LEN @ 1 + HEAP-LEN !
    HEAP-LEN @ 1 - H-UP ;
 
-: H-REMOVE ( ^n -- ) {: r:^ :}
-   r REC.HEAP-POS @ {: i:n :}
-   -1 r REC.HEAP-POS !
+: H-REMOVE ( ^record -- ) {: r:^ :}
+   r RECORD-HEAP-POS @ {: i:n :}
+   -1 r RECORD-HEAP-POS !
    HEAP-LEN @ 1 - {: last:n :}
    last HEAP-LEN !
    i last = if exit then
@@ -545,30 +488,30 @@ TASK:+USER FLOOR n
    0 ;
 
 \ ---- the record's transitions ------------------------------------------------
-: REC-OF ( n -- ^n )
+: REC-OF ( n -- ^record )
    1 - REC ;
 
-: REC-LINK ( ^n -- n )
-   REC.IDX @ 1 + ;
+: REC-LINK ( ^record -- n )
+   RECORD-IDX @ 1 + ;
 
 : CHAIN-EVENTS ( n -- n )
    0 swap
    begin dup 0<> while
-      REC-OF dup REC.EVENTS @ rot or swap REC.FD-NEXT @
+      REC-OF dup RECORD-EVENTS @ rot or swap RECORD-FD-NEXT @
    repeat
    drop ;
 
 \ ARMED->DONE, onto its group's done list.
-: FINISH ( ^n n n -- ) {: r:^ out:n res:n :}
-   out r REC.OUT !
-   res r REC.RES !
-   STATE-DONE r REC.STATE atomic!
-   r REC.GROUP @ 0<> if r REC-G r DONE-PUSH then ;
+: FINISH ( ^record n n -- ) {: r:^ out:n res:n :}
+   out r RECORD-OUT !
+   res r RECORD-RES !
+   STATE-DONE r RECORD-STATE atomic!
+   r RECORD-GROUP @ 0<> if r REC-G r DONE-PUSH then ;
 
 \ A failed arm leaves the heap and ends the record at once.
-: ARM-FAILED ( ^n n -- ) {: r:^ rc:n :}
-   r REC.HEAP-POS @ 0 >= if r H-REMOVE then
-   rc Q-READY-NOW = if r OUT-READY r REC.EVENTS @ FINISH exit then
+: ARM-FAILED ( ^record n -- ) {: r:^ rc:n :}
+   r RECORD-HEAP-POS @ 0 >= if r H-REMOVE then
+   rc Q-READY-NOW = if r OUT-READY r RECORD-EVENTS @ FINISH exit then
    r OUT-REJECTED rc FINISH ;
 
 \ A re-arm that failed ends the whole chain as a failed arm.
@@ -576,8 +519,8 @@ TASK:+USER FLOOR n
    fd FD-HEAD
    0 fd FD-SLOT !
    begin dup 0<> while
-      REC-OF dup REC.FD-NEXT @ swap
-      0 over REC.FD-NEXT !
+      REC-OF dup RECORD-FD-NEXT @ swap
+      0 over RECORD-FD-NEXT !
       rc ARM-FAILED
    repeat
    drop ;
@@ -590,46 +533,46 @@ TASK:+USER FLOOR n
    fd 0 FD-ARM {: rc:n :}
    rc 0<> if fd rc CHAIN-FAIL then ;
 
-: CHAIN-UNLINK ( ^n -- ) {: r:^ :}
-   r REC.FD @ {: fd:n :}
+: CHAIN-UNLINK ( ^record -- ) {: r:^ :}
+   r RECORD-FD @ {: fd:n :}
    r REC-LINK {: me:n :}
-   r REC.FD-NEXT @ {: nx:n :}
-   0 r REC.FD-NEXT !
+   r RECORD-FD-NEXT @ {: nx:n :}
+   0 r RECORD-FD-NEXT !
    fd FD-HEAD me = if nx fd FD-SLOT ! exit then
    fd FD-HEAD
    begin dup 0<> while
-      REC-OF dup REC.FD-NEXT @ me = if REC.FD-NEXT nx swap ! exit then
-      REC.FD-NEXT @
+      REC-OF dup RECORD-FD-NEXT @ me = if RECORD-FD-NEXT nx swap ! exit then
+      RECORD-FD-NEXT @
    repeat
    drop ;
 
 \ An armed record with a descriptor is on its chain.
-: DISARM ( ^n -- ) {: r:^ :}
-   r REC.FD @ {: fd:n :}
-   r REC.HEAP-POS @ 0 >= if r H-REMOVE then
+: DISARM ( ^record -- ) {: r:^ :}
+   r RECORD-FD @ {: fd:n :}
+   r RECORD-HEAP-POS @ 0 >= if r H-REMOVE then
    fd 0 < if exit then
    r CHAIN-UNLINK
    fd FD-HEAD 0= if fd Q-DISARM exit then
    fd CHAIN-REARM ;
 
-: CANCEL-REC ( ^n -- ) {: r:^ :}
+: CANCEL-REC ( ^record -- ) {: r:^ :}
    r DISARM
    r OUT-CANCELLED 0 FINISH ;
 
 \ The deadline is ms after start, the mono-ns its submission was called at, so
-\ a submission that stalls on AIO-LOCK spends its own ms. -1 ms arms none.
-: DEADLINE! ( ^n n n -- ) {: r:^ ms:n start:n :}
+\ a submission that stalls before its arm spends its own ms. -1 ms arms none.
+: DEADLINE! ( ^record n n -- ) {: r:^ ms:n start:n :}
    ms 0 < if exit then
-   start ms NS-PER-MS * + r REC.DEADLINE !
+   start ms NS-PER-MS * + r RECORD-DEADLINE !
    r H-PUSH ;
 
-: CHAIN-JOIN ( ^n -- ) {: r:^ :}
-   r REC.FD @ {: fd:n :}
-   fd FD-HEAD r REC.FD-NEXT !
+: CHAIN-JOIN ( ^record -- ) {: r:^ :}
+   r RECORD-FD @ {: fd:n :}
+   fd FD-HEAD r RECORD-FD-NEXT !
    r REC-LINK fd FD-SLOT ! ;
 
-: ARM-FD ( ^n -- ) {: r:^ :}
-   r REC.FD @ r REC.EVENTS @ FD-ARM {: rc:n :}
+: ARM-FD ( ^record -- ) {: r:^ :}
+   r RECORD-FD @ r RECORD-EVENTS @ FD-ARM {: rc:n :}
    rc 0<> if r rc ARM-FAILED exit then
    r CHAIN-JOIN ;
 
@@ -638,35 +581,35 @@ TASK:+USER FLOOR n
 \ it was still pushed, so the worker's arm had not held when the CAS won. The
 \ worker's arm may hold after all, so both arm: waiting for its verdict would
 \ put the worker's system call in the holder's path.
-: ADOPT-OWNER ( ^n -- bool ) {: r:^ :}
+: ADOPT-OWNER ( ^record -- bool ) {: r:^ :}
    TASK:SELF-N {: me:n :}
-   r REC.OWNER atomic@ {: o:n :}
+   r RECORD-OWNER atomic@ {: o:n :}
    o OWNER-CONFIRMED <> if
-      o me r REC.OWNER atomic-cas o = if true exit then
+      o me r RECORD-OWNER atomic-cas o = if true exit then
    then
-   me r REC.OWNER atomic!
+   me r RECORD-OWNER atomic!
    false ;
 
 \ Only the holder can grow its own tables, so the room is made here: 0, or
 \ FD-ROOM's errno for a number that names no open descriptor.
-: ADOPT-ROOM ( ^n -- n ) {: r:^ :}
+: ADOPT-ROOM ( ^record -- n ) {: r:^ :}
    H-ROOM
-   r REC.FD @ FD-ROOM ;
+   r RECORD-FD @ FD-ROOM ;
 
-\ One record of a taken inbox, answering the next: REC.NEXT is read first, as
+\ One record of a taken inbox, answering the next: RECORD-NEXT is read first, as
 \ FINISH rewrites it. A failed room ends it rejected, out of the queue. One
 \ ended here wakes the task's queue: its wait looked for a done record before.
 : ADOPT-ONE ( n -- n ) {: rn:n :}
-   rn AIO-N>PTR {: r:^ :}
-   r REC.NEXT @ {: nx:n :}
+   rn N>REC {: r:^ :}
+   r RECORD-NEXT @ {: nx:n :}
    r ADOPT-OWNER {: arm:bool :}
    [: r ADOPT-ROOM ;] catch {: code:n :}
    code 0<> if drop ERR-NOMEM then {: rc:n :}
    rc 0<> if
-      r REC.FD @ Q-DISARM
+      r RECORD-FD @ Q-DISARM
       r OUT-REJECTED rc FINISH
    else
-      r REC.DEADLINE @ 0 >= if r H-PUSH then
+      r RECORD-DEADLINE @ 0 >= if r H-PUSH then
       arm if r ARM-FD else r CHAIN-JOIN then
    then
    r DONE? if TASK:SELF TASK:QUEUE-WAKE then
@@ -684,22 +627,22 @@ TASK:+USER FLOOR n
    repeat
    drop ;
 
-: ADOPT-OF ( ^n -- ) {: r:^ :}
-   r REC.OWNER atomic@ 0 < if r REC-G G-ADOPT then ;
+: ADOPT-OF ( ^record -- ) {: r:^ :}
+   r RECORD-OWNER atomic@ 0 < if r REC-G G-ADOPT then ;
 
-: OUTCOME-OF ( ^n -- outcome ) {: r:^ :}
-   r REC.RES @ {: res:n :}
-   r REC.OUT @ {: k:n :}
+: OUTCOME-OF ( ^record -- outcome ) {: r:^ :}
+   r RECORD-RES @ {: res:n :}
+   r RECORD-OUT @ {: k:n :}
    k OUT-READY = if res AIO-OUTCOME:READY exit then
    k OUT-TIMED-OUT = if AIO-OUTCOME:TIMED-OUT exit then
    k OUT-CANCELLED = if AIO-OUTCOME:CANCELLED exit then
    res AIO-OUTCOME:REJECTED ;
 
 \ DONE->FREE.
-: TAKE ( ^n -- outcome ) {: r:^ :}
-   r REC.GROUP @ 0<> if r G-LEAVE then
+: TAKE ( ^record -- outcome ) {: r:^ :}
+   r RECORD-GROUP @ 0<> if r G-LEAVE then
    r OUTCOME-OF
-   STATE-FREE r REC.STATE atomic! ;
+   r REC-FREE ;
 
 \ ---- the owner's wait ---------------------------------------------------------
 \ The end of the next kernel wait, END-NEVER with no deadline armed.
@@ -744,16 +687,16 @@ TASK:+USER FLOOR n
 \ answers no POLLNVAL.
 $18 constant EV-FAULT
 
-: EV-MEETS? ( ^n n -- bool ) {: r:^ revents:n :}
+: EV-MEETS? ( ^record n -- bool ) {: r:^ revents:n :}
    revents EV-FAULT and 0<> if true exit then
-   r REC.EVENTS @ revents and 0<> ;
+   r RECORD-EVENTS @ revents and 0<> ;
 
 \ Whether the record's armed deadline lies in the kernel wait from start to
 \ end, mono-ns.
-: LAPSED? ( ^n n n -- bool )
+: LAPSED? ( ^record n n -- bool )
    {: r:^ start:n end:n :}
-   r REC.HEAP-POS @ 0 < if false exit then
-   r REC.DEADLINE @ {: dl:n :}
+   r RECORD-HEAP-POS @ 0 < if false exit then
+   r RECORD-DEADLINE @ {: dl:n :}
    dl start > dl end <= and ;
 
 \ A record of the chain the event took in the kernel wait from start to end:
@@ -761,13 +704,13 @@ $18 constant EV-FAULT
 : EV-ONE ( n n n n n -- n )
    {: fd:n revents:n link:n start:n end:n :}
    link REC-OF {: r:^ :}
-   r REC.FD-NEXT @ {: nx:n :}
+   r RECORD-FD-NEXT @ {: nx:n :}
    r revents EV-MEETS? r start end LAPSED? 0= and if
-      0 r REC.FD-NEXT !
-      r REC.HEAP-POS @ 0 >= if r REC.DEADLINE @ FLOOR ! r H-REMOVE then
+      0 r RECORD-FD-NEXT !
+      r RECORD-HEAP-POS @ 0 >= if r RECORD-DEADLINE @ FLOOR ! r H-REMOVE then
       r OUT-READY revents FINISH
    else
-      fd FD-HEAD r REC.FD-NEXT !
+      fd FD-HEAD r RECORD-FD-NEXT !
       link fd FD-SLOT !
    then
    nx ;
@@ -801,7 +744,7 @@ $18 constant EV-FAULT
 : EXPIRE-TOP ( n -- bool ) {: now:n :}
    HEAP-LEN @ 0= if false exit then
    0 H-REC {: r:^ :}
-   r REC.DEADLINE @ now > if false exit then
+   r RECORD-DEADLINE @ now > if false exit then
    r DISARM
    r OUT-TIMED-OUT 0 FINISH
    true ;
@@ -874,8 +817,8 @@ $18 constant EV-FAULT
 : GIVE-BACK-IF ( n n n -- ) {: idx:n gid:n me:n :}
    idx REC {: r:^ :}
    r ARMED? 0= if exit then
-   r REC.OWNER @ me <> if exit then
-   r REC.GROUP @ gid <> if exit then
+   r RECORD-OWNER @ me <> if exit then
+   r RECORD-GROUP @ gid <> if exit then
    r CANCEL-REC ;
 
 \ Cancels the group's armed records; only the owner writes them, so no lock.
@@ -883,14 +826,14 @@ $18 constant EV-FAULT
    AIO-PARKED @ {: g:n :}
    g 0 < if exit then
    TASK:SELF-N {: me:n :}
-   REC-CAP 0 ?do i g 1 + me GIVE-BACK-IF loop ;
+   RECS POOL:BOUNDS ?do i g 1 + me GIVE-BACK-IF loop ;
 
 : AWAIT-GROUP ( n -- n outcome ) {: g:n :}
    g G-ENTRY G.COUNT atomic@ 0= if E-AIO-GROUP throw then
    -1 AIO-PARKED !
    g [: GROUP-WAIT ;] [: GROUP-GIVE-BACK ;] finally
-   g G-ENTRY G.HEAD @ AIO-N>PTR {: r:^ :}
-   r REC.TAG @ r TAKE ;
+   g G-ENTRY G.HEAD @ N>REC {: r:^ :}
+   r RECORD-GROUP-TAG @ r TAKE ;
 
 \ ---- the cleanup a submitting task registers ---------------------------------
 \ The group's unadopted records become the ending task's, for SCRUB-ONE to
@@ -899,7 +842,7 @@ $18 constant EV-FAULT
    TASK:SELF-N {: me:n :}
    INBOX-TAKE
    begin dup 0<> while
-      AIO-N>PTR me over REC.OWNER atomic! REC.NEXT @
+      N>REC me over RECORD-OWNER atomic! RECORD-NEXT @
    repeat
    drop ;
 
@@ -920,10 +863,10 @@ $18 constant EV-FAULT
 
 : SCRUB-ONE ( n n -- ) {: idx:n me:n :}
    idx REC {: r:^ :}
-   r REC.STATE atomic@ STATE-FREE = if exit then
-   r REC.OWNER @ me <> if exit then
-   r ARMED? r REC.FD @ 0 >= and if r REC.FD @ Q-DISARM then
-   STATE-FREE r REC.STATE atomic! ;
+   r RECORD-STATE atomic@ STATE-FREE = if exit then
+   r RECORD-OWNER @ me <> if exit then
+   r ARMED? r RECORD-FD @ 0 >= and if r RECORD-FD @ Q-DISARM then
+   r REC-FREE ;
 
 \ The ending task's records go free, its armed ones disarmed first.
 : SCRUB ( -- )
@@ -932,7 +875,7 @@ $18 constant EV-FAULT
    FD-RELEASE
    Q-RELEASE
    TASK:SELF-N {: me:n :}
-   REC-CAP 0 ?do i me SCRUB-ONE loop ;
+   RECS POOL:BOUNDS ?do i me SCRUB-ONE loop ;
 
 : ENSURE-SCRUB ( -- )
    TASK:SELF-N 0= if exit then
@@ -948,25 +891,25 @@ $18 constant EV-FAULT
 \ ---- arming into another task's group ----------------------------------------
 \ FREE->ARMED, unpublished. The owner is pushed, -2 minus the worker's id, so
 \ its CAS cannot match the record once freed and claimed again.
-: INTO-CLAIM ( n n n n n n -- ^n )
+: INTO-CLAIM ( n n n n n n -- ^record )
    {: fd:n events:n ms:n gn:n tag:n start:n :}
    REC-CLAIM {: r:^ :}
-   fd r REC.FD !  events r REC.EVENTS !
-   gn 1 + r REC.GROUP !  tag r REC.TAG !
-   ms 0 < if -1 else start ms NS-PER-MS * + then r REC.DEADLINE !
-   -2 TASK:SELF-N - r REC.OWNER !
+   fd r RECORD-FD !  events r RECORD-EVENTS !
+   gn 1 + r RECORD-GROUP !  tag r RECORD-GROUP-TAG !
+   ms 0 < if -1 else start ms NS-PER-MS * + then r RECORD-DEADLINE !
+   -2 TASK:SELF-N - r RECORD-OWNER !
    r ;
 
 \ Pushed before armed, as the holder drops an event of a descriptor with no
 \ chain; all it needs of the record is read first, as the holder may free it.
-: INTO-PUBLISH ( ^n ^n n n -- ) {: e:^ r:^ fd:n events:n :}
+: INTO-PUBLISH ( ^n ^record n n -- ) {: e:^ r:^ fd:n events:n :}
    e G.QUEUE atomic@ {: q:n :}
    e G.OWNER atomic@ AIO-N>PTR {: h:^ :}
-   r REC.OWNER @ {: pushed:n :}
-   r REC.DEADLINE @ {: due:n :}
+   r RECORD-OWNER @ {: pushed:n :}
+   r RECORD-DEADLINE @ {: due:n :}
    e r INBOX-PUSH
    q fd events fd 1 + Q-ARM {: rc:n :}
-   rc 0= if pushed OWNER-CONFIRMED r REC.OWNER atomic-cas drop then
+   rc 0= if pushed OWNER-CONFIRMED r RECORD-OWNER atomic-cas drop then
    fence
    rc 0<>  due 0 >= due e G.END atomic@ < and  or if h TASK:QUEUE-WAKE then ;
 
@@ -990,8 +933,8 @@ public
    TASK:QUEUE drop
    f FD-INT FD-ROOM {: rc:n :}
    REC-CLAIM {: r:^ :}
-   f FD-INT r REC.FD !
-   events r REC.EVENTS !
+   f FD-INT r RECORD-FD !
+   events r RECORD-EVENTS !
    r timeout MS>N start DEADLINE!
    rc 0<> if r rc ARM-FAILED else r ARM-FD then
    r >TICKET ;
@@ -1019,9 +962,9 @@ public
    f FD-INT {: fd:n :}
    fd FD-HEAD dup 0<> if 0 fd FD-SLOT ! then
    begin dup 0<> while
-      REC-OF dup REC.FD-NEXT @ swap
-      0 over REC.FD-NEXT !
-      -1 swap REC.FD !
+      REC-OF dup RECORD-FD-NEXT @ swap
+      0 over RECORD-FD-NEXT !
+      -1 swap RECORD-FD !
    repeat
    drop
    fd Q-DISARM ;
@@ -1030,7 +973,7 @@ public
 \ record. Only the task that submitted the ticket may await it, and only once.
 \ The main thread may await too.
 : AWAIT ( ticket -- outcome ) {: t:ticket :}
-   t TICKET>REC dup ADOPT-OF REC.IDX @ AWAIT-ONE ;
+   t TICKET>REC dup ADOPT-OF RECORD-IDX @ AWAIT-ONE ;
 
 \ What a wait for readiness ended as: the revents the kernel reported, the
 \ deadline, or the errno of a failed poll.
@@ -1060,7 +1003,7 @@ public
 \ WAIT-READY, answering false, that a wake of the calling task's queue ends
 \ as `timed-out true`; a wake may be stale, so re-check what the waker changes.
 : WAIT-READY-WAKE ( fd n ms -- readiness bool )
-   POLL TICKET>REC dup ADOPT-OF REC.IDX @ AWAIT-WAKE
+   POLL TICKET>REC dup ADOPT-OF RECORD-IDX @ AWAIT-WAKE
    {: o:outcome woke:bool :}
    woke if AIO-READINESS:TIMED-OUT true exit then
    o >READINESS false ;
@@ -1145,7 +1088,7 @@ public
    gn G-ENTRY {: e:^ :}
    f FD-INT {: fd:n :}
    fd events timeout MS>N gn tag start INTO-CLAIM {: r:^ :}
-   e G-PIN 0= if STATE-FREE r REC.STATE atomic! E-AIO-GROUP throw then
+   e G-PIN 0= if r REC-FREE E-AIO-GROUP throw then
    e r fd events INTO-PUBLISH
    r >TICKET ;
 
@@ -1154,7 +1097,7 @@ public
 : GROUP- ( ticket group -- ) {: t:ticket g:group :}
    t TICKET>REC {: r:^ :}
    r ADOPT-OF
-   r REC.GROUP @ g GROUP>N 1 + <> if E-AIO-GROUP throw then
+   r RECORD-GROUP @ g GROUP>N 1 + <> if E-AIO-GROUP throw then
    r G-LEAVE ;
 
 \ The number GROUP+ was given with the first wait of the group whose operation

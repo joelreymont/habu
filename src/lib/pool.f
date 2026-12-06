@@ -3,7 +3,7 @@
 \ No lock: each step is one atomic operation on one cell.
 \
 \ CONTRACT. An entry is in one of four states.
-\ FREE: on the free stack; nobody touches it.
+\ FREE: on the free stack; nobody writes it.
 \ HELD: CLAIM or RETIRE answered its number; POOL hands it to no other
 \ caller, so its holder may share it, and passes it to OPEN or RELEASE.
 \ OPEN: OPEN answered its handle; a task holding the handle reaches it by
@@ -11,7 +11,7 @@
 \ Any holder of the handle may RETIRE it; the one call that wins holds the
 \ entry again, once no user is left.
 \ SPENT: RELEASE found that its next generation would pass GEN-MAX;
-\ nobody touches it again.
+\ nobody writes it again.
 \ OPEN is called at most once per CLAIM: an entry RETIRE answers is torn
 \ down and RELEASEd, never opened again. A task inside a USE of an entry
 \ must not RETIRE it: RETIRE would wait for that use to end. CLAIM does not
@@ -275,7 +275,7 @@ public
    pl FREE-POP dup 0<> if exit then
    drop pl FRESH ;
 
-\ The entry of a number the caller holds, or of a handle of it; no check.
+\ The entry of a number the caller holds or scans, or of its handle; no check.
 : AT ( ^pool<t> n -- ^t )
    HANDLE-ENTRY ;
 
@@ -287,6 +287,14 @@ public
       pl i a NUMBER-IN dup 0<> if unloop exit then drop
    loop
    0 ;
+
+\ The limit and start of a ?do over every number the pool ever claimed,
+\ each mapped; the caller tells used entries by their own state.
+: BOUNDS ( ^pool<t> -- n n ) {: pl:^ :}
+   \ The count first: a claim sets the first number before it counts.
+   pl POOL-UNUSED atomic@ {: o:n :}
+   pl POOL-FIRST atomic@ {: first:n :}
+   first o +  first ;
 
 \ Gives back a held entry, unless its next odd generation would pass
 \ GEN-MAX: then no handle could name its next fill, and it is spent.
