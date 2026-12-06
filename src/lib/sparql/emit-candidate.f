@@ -134,17 +134,21 @@ private
 \ order, the order the constants first appear; the slots are in hash order.
 : EACH-TERM ( ^syntax [ n -- ] -- )
    {: state each :}
-   state SYNTAX-INTERNS {: table:^ :}
-   table INTERNS-SLOTS @ {: slots :}
-   slots NULL-PTR = if exit then
+   state SYNTAX-INTERNS INTERNS-NEWEST @ {: newest:^ :}
+   newest NULL-PTR = if exit then
    state SYNTAX-NODES @ SEG-COUNT {: nodes:n :}
    state SYNTAX-WORK @ ARENA:ALLOCATOR nodes 7 + 3 rshift ALLOC:BYTES drop
    {: seen :}
-   table INTERNS-MASK @ 1+ 0 ?do
-      slots i INTERN-SLOT LE:U32@ {: node:n :}
-      seen node 3 rshift + {: at :}
-      at c@ 1 node 7 and lshift or at c!
-   loop
+   newest begin dup NULL-PTR <> while
+      {: t:^ :}
+      t TABLE-SLOTS {: slots :}
+      t INTERN-TABLE-MASK @ 1+ 0 ?do
+         slots i INTERN-SLOT LE:U32@ {: node:n :}
+         seen node 3 rshift + {: at :}
+         at c@ 1 node 7 and lshift or at c!
+      loop
+      t INTERN-TABLE-OLDER @
+   repeat drop
    nodes 1 ?do
       seen i 3 rshift + c@ i 7 and rshift 1 and 0<> if i each execute then
    loop ;

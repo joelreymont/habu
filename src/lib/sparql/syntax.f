@@ -203,12 +203,19 @@ STRUCTURE iri DERIVE addr
    FIELD flags n
 ;STRUCTURE
 
-\ Node indexes by key, linearly probed: slot i is a four-byte node index,
-\ 0 for none, then its key's eight-byte hash; slots double past half load.
-STRUCTURE interns DERIVE addr
-   FIELD slots ^u8
+\ A table's record is followed by its slots, linearly probed: slot i is a
+\ four-byte node index, 0 for none, then its key's eight-byte hash.
+STRUCTURE intern-table DERIVE addr
+   FIELD older ^intern-table
    FIELD mask n
-   FIELD count n
+   FIELD count n  \ the entries it holds
+;STRUCTURE
+
+\ Node indexes by key, in tables newest first. A table takes entries up to
+\ half its slots; the next has as many slots as all before it together, the
+\ first 16, so no entry is copied and no table is left unread.
+STRUCTURE interns DERIVE addr
+   FIELD newest ^intern-table
    FIELD k0 n
    FIELD k1 n
    FIELD arena ^ARENA:arena
@@ -628,12 +635,17 @@ STRUCTURE syntax DERIVE addr
 : INTERN-SLOT ( ^u8 n -- ^u8 )
    INTERN-BYTES * + ;
 
-\ The node index under the hash that the quotation finds equal, 0 for none.
-: INTERNED ( ^interns n [ n -- bool ] -- n )
-   {: table:^ hash:n same :}
-   table INTERNS-SLOTS @ {: slots :}
-   slots NULL-PTR = if 0 exit then
-   table INTERNS-MASK @ {: mask:n :}
+CAST: >TABLE ( ^u8 -- ^intern-table )
+
+: TABLE-SLOTS ( ^intern-table -- ^u8 )
+   BYTE-VIEW [type] intern-table width>n + ;
+
+\ The node index in the table under the hash that the quotation finds
+\ equal, 0 for none.
+: PROBE ( ^intern-table n [ n -- bool ] -- n )
+   {: t:^ hash:n same :}
+   t TABLE-SLOTS {: slots :}
+   t INTERN-TABLE-MASK @ {: mask:n :}
    hash mask and begin
       slots over INTERN-SLOT dup LE:U32@ dup 0<> if
          {: at:n slot index:n :}
@@ -644,62 +656,68 @@ STRUCTURE syntax DERIVE addr
       else 2drop false then
    while repeat drop 0 ;
 
-: PLACE ( ^interns n n -- )
-   {: table:^ hash:n index:n :}
-   table INTERNS-SLOTS @ {: slots :}
-   table INTERNS-MASK @ {: mask:n :}
+\ The node index under the hash that the quotation finds equal, 0 for none.
+: INTERNED ( ^interns n [ n -- bool ] -- n )
+   {: interns:^ hash:n same :}
+   interns INTERNS-NEWEST @ begin dup NULL-PTR <> while
+      {: t:^ :}
+      t hash same PROBE dup 0<> if exit then drop
+      t INTERN-TABLE-OLDER @
+   repeat drop 0 ;
+
+\ Puts node index n under the hash in the table, which has an empty slot.
+: PLACE ( ^intern-table n n -- )
+   {: t:^ hash:n index:n :}
+   t TABLE-SLOTS {: slots :}
+   t INTERN-TABLE-MASK @ {: mask:n :}
    hash mask and begin
       slots over INTERN-SLOT LE:U32@ 0<>
    while 1+ mask and repeat
    slots swap INTERN-SLOT {: at :}
-   index at LE:U32!  hash at 4 + LE:U64! ;
+   index at LE:U32!  hash at 4 + LE:U64!
+   1 t INTERN-TABLE-COUNT +! ;
 
-\ n slots in place of the table's, holding its node indexes under their
-\ hashes.
-: RESIZE ( ^interns n -- )
-   {: table:^ size:n :}
-   table INTERNS-SLOTS @ {: old :}
-   table INTERNS-MASK @ 1+ {: before:n :}
-   table INTERNS-ARENA @ size INTERN-BYTES * ARENA:ALLOC drop
-      table INTERNS-SLOTS !
-   size 1- table INTERNS-MASK !
-   old NULL-PTR = if exit then
-   before 0 ?do
-      old i INTERN-SLOT {: at :}
-      at LE:U32@ {: index:n :}
-      index 0<> if table at 4 + LE:U64@ index PLACE then
-   loop ;
+: FULL? ( ^intern-table -- bool )
+   {: t:^ :} t INTERN-TABLE-COUNT @ 2 * t INTERN-TABLE-MASK @ 1+ >= ;
 
-\ Adds node index n under the hash; the first table has 16 slots.
+\ A new newest table.
+: ADD-TABLE ( ^interns -- ^intern-table )
+   {: interns:^ :}
+   0 interns INTERNS-NEWEST @ begin dup NULL-PTR <> while
+      {: total:n t:^ :}
+      total t INTERN-TABLE-MASK @ 1+ +  t INTERN-TABLE-OLDER @
+   repeat drop 16 max {: size:n :}
+   interns INTERNS-ARENA @ [type] intern-table width>n size INTERN-BYTES * +
+      ARENA:ALLOC drop >TABLE {: t:^ :}
+   size 1- t INTERN-TABLE-MASK !
+   interns INTERNS-NEWEST @ t INTERN-TABLE-OLDER !
+   t interns INTERNS-NEWEST ! t ;
+
+\ Adds node index n under the hash.
 : +INTERN ( ^interns n n -- )
-   {: table:^ hash:n index:n :}
-   table INTERNS-SLOTS @ NULL-PTR = if
-      table 16 RESIZE
-   else
-      table INTERNS-MASK @ 1+ {: size:n :}
-      table INTERNS-COUNT @ 1+ 2 * size > if
-         table size 2 * RESIZE
-      then
-   then
-   table hash index PLACE
-   1 table INTERNS-COUNT +! ;
+   {: interns:^ hash:n index:n :}
+   interns INTERNS-NEWEST @
+   dup NULL-PTR = if drop interns ADD-TABLE then
+   dup FULL? if drop interns ADD-TABLE then
+   hash index PLACE ;
 
-\ The table's SipHash key, k0 then k1.
+\ The interns' SipHash key, k0 then k1.
 : INTERNS-KEY ( ^interns -- n n )
    {: table:^ :} table INTERNS-K0 @ table INTERNS-K1 @ ;
 
-\ The SipHash state, keyed for the table and reset.
+\ The SipHash state, keyed for the interns and reset.
 : INTERNS-HASH ( ^interns -- ^SIPHASH:state )
    {: table:^ :}
    table INTERNS-SIP {: sip :}
    sip table INTERNS-KEY SIPHASH:INIT sip ;
 
-\ An empty table whose slots the arena holds.
+\ Empty interns whose tables the arena holds.
 : INTERNS-INIT ( ^interns ^ARENA:arena -- )
-   {: table:^ arena :}
-   arena table INTERNS-ARENA !
-   ENTROPY:RANDOM table INTERNS-K0 !
-   ENTROPY:RANDOM table INTERNS-K1 ! ;
+   {: interns:^ arena :}
+   NULL-PTR interns INTERNS-NEWEST !
+   arena interns INTERNS-ARENA !
+   ENTROPY:RANDOM interns INTERNS-K0 !
+   ENTROPY:RANDOM interns INTERNS-K1 ! ;
 
 : COPY$ ( ^syntax str -- str )
    {: state source:str :}
