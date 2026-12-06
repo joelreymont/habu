@@ -1682,6 +1682,7 @@ public
 \ a positive integer expires_in, a number or a digit string, or any other
 \ status. Each of those failures first logs one line tagged bearer, never a
 \ 2xx answer's text. A scope or assertion must not lie in the vector.
+\ Callable from any task, many at once, each with its own vector.
 \ E-HTTP-STATE before CLIENT!.
 : TOKEN ( str grant ^VEC:vector<u8> -- str n )
    {: scope:str g buf:^ :}
