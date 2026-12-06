@@ -1,4 +1,4 @@
-\ boot-cells.f - the header cells the boot writes. Its startup row loads it
+\ boot-cells.f - the header cells the boot writes. The startup list loads it
 \ before checker.f, which reads it.
 package BOOT
 public
@@ -8,7 +8,7 @@ $47E0 constant HEAP-START-CELL
 \ DATA + DATA-START and DATA + DATA-SIZE - PROF-CNT-BYTES.
 $7E0 constant DP-FLOOR-CELL
 $7E8 constant DP-CEILING-CELL
-\ The global wordlist and a package row's marker the lookups use: every boot
+\ The global wordlist and a package record's marker the lookups use: every boot
 \ writes 0 and WL:NAMESPACE.
 $7F0 constant GLOBAL-WL-CELL
 $7F8 constant NAMESPACE-WL-CELL

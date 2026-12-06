@@ -1,5 +1,5 @@
 \ address-carrier.f - the arm64 data address chain shape and its writer. A matching
-\ shape grants no provenance: callers still need an address site row or a
+\ shape grants no provenance: callers still need an address-cell entry or a
 \ created-owner record. Its own package, not RELOC: the engine bakes
 \ layout.f, which owns RELOC, and the image tools that load this file on a
 \ target engine may not reopen it (docs/forth-card.md § 6).

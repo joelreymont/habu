@@ -1641,7 +1641,7 @@ public
    6 4 ADDRESS-CELLS:MAGIC-FIELD LDR,
    7 ADDRESS-CELLS:MAGIC LIT64, 6 7 CMP, C-NE shape BCOND,
    13 4 0 LDR, 10 4 ADDRESS-CELLS:CAP-FIELD LDR,
-   7 ADDRESS-CELLS:MAX-ROWS LIT64,
+   7 ADDRESS-CELLS:MAX-ENTRIES LIT64,
    10 shape CBZ, 10 7 CMP, C-HI shape BCOND,
    13 10 CMP, C-HI shape BCOND,
    5 4 ADDRESS-CELLS:BASE-FIELD LDR,
@@ -1681,7 +1681,7 @@ public
    grow LBL,
       \ Overflow checks precede doubling and the byte product. mmap and copying
       \ complete before publication; failure preserves the old header and rows.
-      7 ADDRESS-CELLS:MAX-ROWS 2 / LIT64,
+      7 ADDRESS-CELLS:MAX-ENTRIES 2 / LIT64,
       10 7 CMP, C-HI full BCOND,
       10 10 1 LSLI, 10 SP 144 STR,
       0 0 MOVZ, 1 10 3 LSLI, 2 3 MOVZ,

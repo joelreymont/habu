@@ -20,7 +20,7 @@ DATA-START $20000 + constant ARGS
 ARGS 8 CELL * + constant VALUES
 VALUES 3 CELL * + constant XTS
 XTS CELL + constant ROWS
-ROWS CB-ROW-BYTES + constant INNER-ARGS
+ROWS CB-BINDING-BYTES + constant INNER-ARGS
 INNER-ARGS 8 CELL * + constant INNER-VALUES
 INNER-VALUES 2 CELL * + constant NEST-DEPTH
 NEST-DEPTH CELL + constant QSORT-FN
@@ -78,7 +78,7 @@ QSORT-FN CELL + constant THUNK
 : SORT-CASE ( -- )
    [: COMPARE, ;] X64HARNESS:ROUTINE, XTS X64HARNESS:LABEL-CELL!,
    XTS CB-XTS X64HARNESS:DATA-ADDR!,
-   ROWS CB-ROWS X64HARNESS:DATA-ADDR!,
+   ROWS CB-BINDINGS X64HARNESS:DATA-ADDR!,
    0 ROWS X64HARNESS:DATA-ADDR!,
    3 VALUES X64HARNESS:CELL!,
    1 VALUES CELL + X64HARNESS:CELL!,
@@ -115,13 +115,13 @@ QSORT-FN CELL + constant THUNK
 : UNBOUND-CASE ( -- )
    s\" error[E-CALLBACK]: C called a callback whose slot is not bound\n  = slot: 0\n  = caller: 0xADDR\n  = help: keep the callback bound until the C library drops the pointer\n\n"
       X64HARNESS:EXPECT-ERR
-   ROWS CB-ROWS X64HARNESS:DATA-ADDR!,
+   ROWS CB-BINDINGS X64HARNESS:DATA-ADDR!,
    CALL-ENTRY, ;
 
 : NO-FRAME-CASE ( -- )
    s\" error[E-CALLBACK]: C called the callback outside the foreign call that passed it\n  = slot: 0\n  = caller: 0xADDR\n  = help: call it only while that foreign call runs\n\n"
       X64HARNESS:EXPECT-ERR
-   ROWS CB-ROWS X64HARNESS:DATA-ADDR!,
+   ROWS CB-BINDINGS X64HARNESS:DATA-ADDR!,
    0 ROWS X64HARNESS:DATA-ADDR!,
    CALL-ENTRY, ;
 

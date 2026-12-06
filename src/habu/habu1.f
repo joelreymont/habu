@@ -2248,7 +2248,7 @@ $58 constant CBT-LR                     \ C's x30
 
 \ Entered from a stub with the slot in x9. The row is claimed before the region
 \ it names is read: LDAR the row owner; a thread already nested through this
-\ slot claims nothing; 0 is CASAL'd 0 -> self; another thread dies. CB-ROW-BUSY
+\ slot claims nothing; 0 is CASAL'd 0 -> self; another thread dies. CB-BINDING-BUSY
 \ (read, or answered by a lost CAS) is a mover holding the row for a few steps
 \ that call and wait on nothing, so the thunk spins on LDAR with YIELD until the
 \ row is handed back and claims it as left; a row dropped meanwhile reads
@@ -2287,27 +2287,27 @@ $58 constant CBT-LR                     \ C's x30
    10 SP CBT-BYTES ADDI,  10 SP CBT-STACK STR,
    9 SP CBT-SLOT STR,
    10 DATA-VA VA>N LIT64,                              \ x10 = the main region
-   11 CB-ROWS MOVZ,  11 10 11 ADD,  11 11 LDAR,
+   11 CB-BINDINGS MOVZ,  11 10 11 ADD,  11 11 LDAR,
    11 no-table CBZ,
-   12 CB-ROW-BYTES MOVZ,  12 9 12 MUL,  11 11 12 ADD,  \ x11 = the row
+   12 CB-BINDING-BYTES MOVZ,  12 9 12 MUL,  11 11 12 ADD,  \ x11 = the row
    11 SP CBT-ROW STR,
    12 CB-SELF,
-   13 11 CB-ROW-OWNER ADDI,
+   13 11 CB-BINDING-OWNER ADDI,
    15 0 MOVZ,
    row-read LBL,
    14 13 LDAR,
-   16 14 3 ANDI,  16 CB-ROW-CALLER CMPI,  C-EQ caller-row BCOND,
+   16 14 3 ANDI,  16 CB-BINDING-CALLER CMPI,  C-EQ caller-row BCOND,
    14 12 CMP,  C-EQ row-held BCOND,
-   14 CB-ROW-BUSY CMPI,  C-EQ row-wait BCOND,
+   14 CB-BINDING-BUSY CMPI,  C-EQ row-wait BCOND,
    14 row-busy CBNZ,
    14 12 13 CASAL,
-   16 14 3 ANDI,  16 CB-ROW-CALLER CMPI,  C-EQ row-read BCOND,
-   14 CB-ROW-BUSY CMPI,  C-EQ row-wait BCOND,
+   16 14 3 ANDI,  16 CB-BINDING-CALLER CMPI,  C-EQ row-read BCOND,
+   14 CB-BINDING-BUSY CMPI,  C-EQ row-wait BCOND,
    14 row-busy CBNZ,
    15 1 MOVZ,
    row-held LBL,
    15 SP CBT-ROW-CLAIM STR,
-   14 11 LDAR,                                         \ x14 = CB-ROW-REGION, offset 0
+   14 11 LDAR,                                         \ x14 = CB-BINDING-REGION, offset 0
    14 unbound CBZ,
    region-found LBL,
    14 SP CBT-REGION STR,
@@ -2358,7 +2358,7 @@ $58 constant CBT-LR                     \ C's x30
       13 CB-OWNER MOVZ,  13 14 13 ADD,  10 13 STLR,
    owner-kept LBL,
    12 SP CBT-ROW-CLAIM LDR,  12 row-kept CBZ,
-      13 SP CBT-ROW LDR,  13 13 CB-ROW-OWNER ADDI,
+      13 SP CBT-ROW LDR,  13 13 CB-BINDING-OWNER ADDI,
       12 1 CMPI,  C-NE caller-leave BCOND,
       10 13 STLR,
    row-kept LBL,
@@ -4317,7 +4317,7 @@ package ENGINE-EMIT
       5 12 15 ADD,  5 5 0 LDRB,  6 11 15 ADD,  5 6 0 STRB,
       15 15 1 ADDI,  tloop B,
    tdone LBL,
-   7 XREG-RBASE BODY-TEXT:ROWS-CELL LDR,  7 7 4 LSLI,
+   7 XREG-RBASE BODY-TEXT:COUNT-CELL LDR,  7 7 4 LSLI,
    15 0 MOVZ,
    rloop LBL,
       15 7 CMP,  C-CS rdone BCOND,
@@ -4368,14 +4368,14 @@ package ENGINE-EMIT
    BCAP-OK LABEL@ LBL,
    17 rowed CBZ,
    15 XREG-RBASE BODY-TEXT:BASE-CELL LDR,  13 XREG-RBASE BODY-TEXT:CAP-CELL LDR,  15 15 13 ADD,
-   16 XREG-RBASE BODY-TEXT:ROWS-CELL LDR,
+   16 XREG-RBASE BODY-TEXT:COUNT-CELL LDR,
    pop LBL,  16 put CBZ,
       13 16 1 SUBI,  13 13 4 LSLI,  13 15 13 ADD,  5 13 0 LDR,
       5 14 CMP,  C-CC put BCOND,
       16 16 1 SUBI,  pop B,
    put LBL,
    13 16 4 LSLI,  13 15 13 ADD,  14 13 0 STR,
-   16 16 1 ADDI,  16 XREG-RBASE BODY-TEXT:ROWS-CELL STR,
+   16 16 1 ADDI,  16 XREG-RBASE BODY-TEXT:COUNT-CELL STR,
    15 XREG-RBASE SRCLOC:INB-CELL LDR,  5 XREG-RBASE INE-CELL LDR,
    \ The name and the run lie in [INB, INE); the first run is the name, seeded
    \ before PENDTKA-CELL is set.

@@ -21621,7 +21621,7 @@ EXPORT BOOT:data-base
 EXPORT POINTER-STORAGE:RESERVED-PTR-U8-CELL
 BODY-ITEMS:BASE-CELL RESERVED-PTR-U8-CELL ITEM-BLOCK
 : ITEM-CELL@ ( n n -- n ) {: i:n f:n :}
-   ITEM-BLOCK @  i BODY-ITEMS:ROW * f + cells +  cell-view @ ;
+   ITEM-BLOCK @  i BODY-ITEMS:ITEM-CELLS * f + cells +  cell-view @ ;
 
 : ITEM-COUNT ( -- n ) data-base BODY-ITEMS:COUNT-CELL + @ ;
 

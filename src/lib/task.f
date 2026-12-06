@@ -64,7 +64,7 @@
 \ meets BUSY waits in the thunk, so a mover holds BUSY only for steps that
 \ call, wait on and throw nothing: every entry word hands its entries back
 \ before it throws. A declaration grows the entry table before a task can run.
-\ No C entry embeds an entry's address: the main region's CB-ROWS publishes the
+\ No C entry embeds an entry's address: the main region's CB-BINDINGS publishes the
 \ current base for the thunk on every call.
 \
 \ HALT UNWIND. A halted task starts its unwind once, from PAUSE or from a
@@ -705,9 +705,9 @@ SCRATCH-VARIABLE CALLER-KEY
    key data-base FFI:>CELL OS-TASK:KEY! KEY-RC0 ;
 
 
-\ An entry names the region a C call through its slot enters (CB-ROW-REGION, 0
+\ An entry names the region a C call through its slot enters (CB-BINDING-REGION, 0
 \ unbound or bound to the caller's context), who is inside through it
-\ (CB-ROW-OWNER) and the count of region stores. A caller entry's region is 0,
+\ (CB-BINDING-OWNER) and the count of region stores. A caller entry's region is 0,
 \ so ENTRY-END never matches it.
 \ The entries are scratch, so a program starts with every entry unbound and
 \ idle.
@@ -728,25 +728,25 @@ variable ENTRY-N
    ENTRY-TABLE @ {: old:^ :}
    ENTRY-CAP @ {: oldcap:n :}
    oldcap dup 0= if drop 1 else 2 * then {: cap:n :}
-   cap CB-ROW-BYTES * ENTRY-ALLOC {: entries:^ :}
+   cap CB-BINDING-BYTES * ENTRY-ALLOC {: entries:^ :}
    \ No rollback cuts a grown table.
    DATA-FLOOR:RAISE
-   ENTRY-N @ 0 > if old entries ENTRY-N @ CB-ROW-BYTES * BYTE-COPY then
+   ENTRY-N @ 0 > if old entries ENTRY-N @ CB-BINDING-BYTES * BYTE-COPY then
    entries ENTRY-TABLE !
    cap ENTRY-CAP !
-   entries FFI:>CELL data-base CB-ROWS + atomic!
+   entries FFI:>CELL data-base CB-BINDINGS + atomic!
    \ No task or callback is running. After publication the former entries are
    \ unreachable, including their per-process region-store counters.
-   oldcap CB-ROW-BYTES * CELL / 0 ?do 0 old i cells + CELL-VIEW ! loop ;
+   oldcap CB-BINDING-BYTES * CELL / 0 ?do 0 old i cells + CELL-VIEW ! loop ;
 
 : ENTRY-AT ( n -- ^n )
-   CB-ROW-BYTES * ENTRY-TABLE @ + CELL-VIEW ;
+   CB-BINDING-BYTES * ENTRY-TABLE @ + CELL-VIEW ;
 
 : ENTRY-REGION ( ^n -- ^n )
-   CB-ROW-REGION + ;
+   CB-BINDING-REGION + ;
 
 : ENTRY-OWNER ( ^n -- ^n )
-   CB-ROW-OWNER + ;
+   CB-BINDING-OWNER + ;
 
 : ENTRY-MOVES ( n -- ^n )
    ENTRY-AT ENTRY-MOVES-OFF + ;
@@ -802,13 +802,13 @@ variable ENTRY-N
 \ it again.
 : ENTRY-END ( n n -- ) {: k:n reg:n :}
    begin k reg ENTRY-NAMES? while
-      0 CB-ROW-BUSY k ENTRY-AT ENTRY-OWNER atomic-cas {: seen:n :}
+      0 CB-BINDING-BUSY k ENTRY-AT ENTRY-OWNER atomic-cas {: seen:n :}
       seen 0 = if
          k reg ENTRY-NAMES? if 0 k ENTRY-NAME! then
          0 k ENTRY-AT ENTRY-OWNER atomic!
          exit
       then
-      seen CB-ROW-BUSY = if
+      seen CB-BINDING-BUSY = if
          OS-TASK:YIELD TASK-RC0
       else
          k reg seen ENTRY-INSIDE? if
@@ -1278,19 +1278,19 @@ CAST: TCB>ENTRY ( ^n -- ^tcb-entry )
    k SLOT-CHECK
    KEY-ENSURE {: key:n :}
    key CALLER-REGISTER
-   k ENTRY-AT ENTRY-OWNER atomic@ 3 and CB-ROW-CALLER = if exit then
-   ENTRY-TABLE @ FFI:>CELL MAIN-BASE CB-ROWS + atomic!
+   k ENTRY-AT ENTRY-OWNER atomic@ 3 and CB-BINDING-CALLER = if exit then
+   ENTRY-TABLE @ FFI:>CELL MAIN-BASE CB-BINDINGS + atomic!
    key MAIN-BASE CB-TLS-KEY + atomic!
    OS-TASK:KEY-GETTER {: get:n :}
    get 0= if E-TASK-STATE throw then
    get MAIN-BASE CB-TLS-GET + atomic!
    begin
       k ENTRY-AT ENTRY-OWNER atomic@
-      dup 0= if drop 0 CB-ROW-BUSY k ENTRY-AT ENTRY-OWNER atomic-cas then
-      dup 3 and CB-ROW-CALLER = if drop exit then
+      dup 0= if drop 0 CB-BINDING-BUSY k ENTRY-AT ENTRY-OWNER atomic-cas then
+      dup 3 and CB-BINDING-CALLER = if drop exit then
       dup 0<>
    while
-      CB-ROW-BUSY <> if E-TASK-STATE throw then
+      CB-BINDING-BUSY <> if E-TASK-STATE throw then
       OS-TASK:YIELD TASK-RC0
    repeat
    drop
@@ -1298,7 +1298,7 @@ CAST: TCB>ENTRY ( ^n -- ^tcb-entry )
       0 k ENTRY-AT ENTRY-OWNER atomic!
       E-TASK-STATE throw
    then
-   CB-ROW-CALLER k ENTRY-AT ENTRY-OWNER atomic! ;
+   CB-BINDING-CALLER k ENTRY-AT ENTRY-OWNER atomic! ;
 
 \ The entry moves 0 -> BUSY before it is read, and the bind decides on what it
 \ reads under BUSY, where nothing else moves the entry. An entry that is not
@@ -1309,8 +1309,8 @@ CAST: TCB>ENTRY ( ^n -- ^tcb-entry )
    ctx CALLER = if k CALLER-BIND exit then
    ctx CONTEXT-CHECK
    k SLOT-CHECK
-   ENTRY-TABLE @ FFI:>CELL MAIN-BASE CB-ROWS + atomic!
-   0 CB-ROW-BUSY k ENTRY-AT ENTRY-OWNER atomic-cas 0 <> if E-TASK-STATE throw then
+   ENTRY-TABLE @ FFI:>CELL MAIN-BASE CB-BINDINGS + atomic!
+   0 CB-BINDING-BUSY k ENTRY-AT ENTRY-OWNER atomic-cas 0 <> if E-TASK-STATE throw then
    k ENTRY-AT ENTRY-REGION atomic@ {: held:n :}
    held 0 <> if
       0 k ENTRY-AT ENTRY-OWNER atomic!
@@ -1322,10 +1322,10 @@ CAST: TCB>ENTRY ( ^n -- ^tcb-entry )
 
 : CONTEXT-UNBIND ( n -- ) {: k:n :}
    k SLOT-CHECK
-   0 CB-ROW-BUSY k ENTRY-AT ENTRY-OWNER atomic-cas {: seen:n :}
-   seen CB-ROW-CALLER = if
-      CB-ROW-CALLER CB-ROW-BUSY k ENTRY-AT ENTRY-OWNER atomic-cas
-      CB-ROW-CALLER <> if E-TASK-STATE throw then
+   0 CB-BINDING-BUSY k ENTRY-AT ENTRY-OWNER atomic-cas {: seen:n :}
+   seen CB-BINDING-CALLER = if
+      CB-BINDING-CALLER CB-BINDING-BUSY k ENTRY-AT ENTRY-OWNER atomic-cas
+      CB-BINDING-CALLER <> if E-TASK-STATE throw then
    else
       seen 0 <> if E-TASK-STATE throw then
    then

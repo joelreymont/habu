@@ -168,17 +168,17 @@ CALLBACK: PAD-D ( -- ) ;CALLBACK
    CMP-CALLER UNBIND ;
 
 \ Slot k's cell at offset off of its row, reached as the thunk reaches it:
-\ through the table the main region's CB-ROWS publishes.
+\ through the table the main region's CB-BINDINGS publishes.
 : SLOT-CELL ( n n -- ^n ) {: k:n off:n :}
    TASK:MAIN-BASE {: base :}
-   base CB-ROWS + atomic@ base FFI:>CELL - {: table:n :}
-   base table + k CB-ROW-BYTES * + off + ;
+   base CB-BINDINGS + atomic@ base FFI:>CELL - {: table:n :}
+   base table + k CB-BINDING-BYTES * + off + ;
 
 \ CMP-CALLER's slot: the one idle caller row while it is bound; -1 if none is.
 : CALLER-SLOT ( -- n )
    CMP-CALLER TASK:CALLER-CONTEXT ENTRY drop
    -1 CB-POOL 0 ?do
-      i CB-ROW-OWNER SLOT-CELL atomic@ CB-ROW-CALLER = if drop i then
+      i CB-BINDING-OWNER SLOT-CELL atomic@ CB-BINDING-CALLER = if drop i then
    loop
    CMP-CALLER UNBIND ;
 
@@ -191,17 +191,17 @@ CALLBACK: PAD-D ( -- ) ;CALLBACK
    s" == a caller bind that meets a row a mover holds" SAY
    CALLER-SLOT {: k:n :}
    k 0 >= if
-      0 CB-ROW-BUSY k CB-ROW-OWNER SLOT-CELL atomic-cas 0=
+      0 CB-BINDING-BUSY k CB-BINDING-OWNER SLOT-CELL atomic-cas 0=
    else false then
    s" CMP-CALLER's idle row is held BUSY" FACT
    k 0 < if exit then
    ['] WORK-CALLER-BIND WORKER-A TASK:ACTIVATE
    HELD-MS >MS TASK:SLEEP
    WORKER-A TASK:DONE? 0= s" the binding task waits there" FACT
-   0 k CB-ROW-OWNER SLOT-CELL atomic!
+   0 k CB-BINDING-OWNER SLOT-CELL atomic!
    WORKER-A TASK:JOIN JOINED 1 =
       s" handed back, the row binds and the task does not throw" FACT
-   k CB-ROW-OWNER SLOT-CELL atomic@ CB-ROW-CALLER =
+   k CB-BINDING-OWNER SLOT-CELL atomic@ CB-BINDING-CALLER =
       s" and the row is a caller row" FACT
    CMP-CALLER UNBIND ;
 

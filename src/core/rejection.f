@@ -831,7 +831,7 @@ private
    data-base PEND-CELL + @ 0=  base NULL-PTR = or IF t 0 0 0= 0= EXIT THEN
    t base - {: x:n :}
    x 0 <  x data-base BODYLEN-CELL + @ >= or IF t 0 0 0= 0= EXIT THEN
-   data-base BODY-TEXT:ROWS-CELL + @ {: count:n :}
+   data-base BODY-TEXT:COUNT-CELL + @ {: count:n :}
    count 0 <=  INPUT$ PEND-NAME @ 1 >str HOLDS? 0= or IF t 0 0 0= 0= EXIT THEN
    base data-base BODY-TEXT:CAP-CELL + @ + cell-view {: rows:^ :}
    rows count x ROW-AT {: r:n :}

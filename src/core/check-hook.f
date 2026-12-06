@@ -67,7 +67,7 @@ BODY-TEXT:BASE-CELL RESERVED-PTR-U8-CELL BODY-BASE
    BODY-BASE @ {: base:^ :}
    base NULL-PTR = if RES-FALSE exit then
    s STR:DATA base - 0 <> if RES-FALSE exit then
-   data-base BODY-TEXT:ROWS-CELL + @ {: rows:n :}
+   data-base BODY-TEXT:COUNT-CELL + @ {: rows:n :}
    rows 0 <= if RES-FALSE exit then
    SRC-NAME @ {: nm:^ :}
    REJECTION:INPUT$ {: in:str :}

@@ -167,7 +167,7 @@ $4000 constant MEM-DECOMMIT
 \ the space's table and its index and grown entries are released unlocked.
 : UNMAP ( -- )
    ADDRESS-CELLS:INDEX-CELL SPACE-AT ADDRESS-CELLS:INDEX-RELEASE
-   RELOC:XTCELL-N-CELL SPACE-AT ADDRESS-CELLS:ROWS-RELEASE
+   RELOC:XTCELL-N-CELL SPACE-AT ADDRESS-CELLS:ENTRIES-RELEASE
    BASE @ ROUTED-BYTES -  SPACE-SIZE @ ROUTED-BYTES +  RENEW 0= if E-MEM-UNMAP throw then ;
 
 \ A build for another target than hb's own.

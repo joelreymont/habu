@@ -2101,11 +2101,11 @@ CB-POOL 2 - constant BIND-SLOT-B
    begin CTX-GATE atomic@ 0= while TASK:PAUSE repeat ;
 
 \ Slot k's owner cell, reached as the engine's thunk reaches it: through the
-\ callback table the main region's CB-ROWS publishes.
+\ callback table the main region's CB-BINDINGS publishes.
 : SLOT-OWNER ( n -- ^n ) {: k:n :}
    TASK:MAIN-BASE {: base :}
-   base CB-ROWS + atomic@ base FFI:>CELL - {: table:n :}
-   base table + k CB-ROW-BYTES * + CB-ROW-OWNER + ;
+   base CB-BINDINGS + atomic@ base FFI:>CELL - {: table:n :}
+   base table + k CB-BINDING-BYTES * + CB-BINDING-OWNER + ;
 
 : TASK-TEST-CONTEXT-BINDS ( -- )
    s" CONTEXT-BIND of a running task's region from another task" T-LABEL
@@ -2122,7 +2122,7 @@ CB-POOL 2 - constant BIND-SLOT-B
    \ The entry as a binder leaves it between naming the context and handing the
    \ entry back: that binder can still drop it, so the binding is not final.
    s" CONTEXT-BIND of a slot a bind holds BUSY, though it names the context" T-LABEL
-   CB-ROW-BUSY BIND-SLOT SLOT-OWNER atomic!
+   CB-BINDING-BUSY BIND-SLOT SLOT-OWNER atomic!
    [: TASK:SELF-CONTEXT BIND-SLOT TASK:CONTEXT-BIND ;] E-TASK-STATE TTHROWSQ
    0 BIND-SLOT SLOT-OWNER atomic!
    s" CONTEXT-BIND of a slot naming another context" T-LABEL

@@ -1,5 +1,5 @@
 \ layout.f - shared native image and dictionary layout constants.
-\ A start-up row loaded before require exists, so it requires nothing.
+\ A start-up file loaded before require exists, so it requires nothing.
 
 20 constant XREG-RBASE
 26 constant DBASE
@@ -308,7 +308,7 @@ $3C90 constant TASKS-LIVE-CELL
 $3C98 constant HIDXP-CELL
 \ REMAP-LOCK-CELL: src/core/dynamic-storage.f's remap lock, main's region only.
 $3CA8 constant REMAP-LOCK-CELL
-\ HIDX:CLAIMS: hash-index slots ever claimed, live rows plus the stale slots
+\ HIDX:CLAIMS: hash-index slots ever claimed, live entries plus the stale slots
 \ rollback leaves. C-HIDX-INS raises it only when it claims an EMPTY slot, only
 \ the rebuild (from live [0,NDICT)) lowers it, and LHIDXADD compacts the table
 \ when it crosses HIDX:LOAD-MAX. Engine-emitted code is its only writer.
@@ -389,12 +389,12 @@ $40C0 constant UNCGH-CELL
 \   CB-OWNER       the thread pointer of the one thread allowed on this region;
 \                  0 = free.
 \   CB-FRAME       the live marshal frame of the innermost callback.
-\   CB-XTS/ROWS    growable descriptor and binding tables, read through the
+\   CB-XTS/BINDINGS growable descriptor and binding tables, read through the
 \                  main region at absolute address DATA-VA.
-\ A binding row holds region, owner and move count. The owner is
-\ 0 idle, a thread pointer inside the slot, CB-ROW-BUSY while a mover holds it,
-\ or 4*n + CB-ROW-CALLER for a row bound to the caller's context with n threads
-\ inside; such a row's region is 0.
+\ A binding holds region, owner and move count. The owner is
+\ 0 idle, a thread pointer inside the slot, CB-BINDING-BUSY while a mover holds it,
+\ or 4*n + CB-BINDING-CALLER for a binding to the caller's context with n
+\ threads inside; such a binding's region is 0.
 $41C8 constant CB-XDS
 $41D0 constant CB-DBASE
 $41D8 constant CB-NDICT
@@ -402,15 +402,15 @@ $41E0 constant CB-CP
 $41E8 constant CB-OWNER
 $41F0 constant CB-FRAME
 $41F8 constant CB-XTS
-$4200 constant CB-ROWS
+$4200 constant CB-BINDINGS
 $4208 constant CB-END
 CB-END CB-XDS - constant CB-BAND-BYTES
 16 constant CB-POOL                \ boot callback stubs
-24 constant CB-ROW-BYTES
-0 constant CB-ROW-REGION
-8 constant CB-ROW-OWNER
-1 constant CB-ROW-BUSY
-2 constant CB-ROW-CALLER
+24 constant CB-BINDING-BYTES
+0 constant CB-BINDING-REGION
+8 constant CB-BINDING-OWNER
+1 constant CB-BINDING-BUSY
+2 constant CB-BINDING-CALLER
 \ The host's key getter's address and the key, in the main region only.
 $4330 constant CB-TLS-GET
 $4338 constant CB-TLS-KEY
@@ -630,16 +630,16 @@ CHECKER-OWNER-ABI:VERIFY-SOURCE-CLAUSE-OFF constant DECL-VERIFY-SOURCE-CLAUSE-OF
 
 
 \ The open definition's body text lives in one mapped block the engine grows:
-\ text at [base, base+cap), then the BODY-SOURCE rows from base+cap, at most cap
-\ of them, since every run appends at least its separator and rows at or past
-\ BODYLEN drop first. A linked image holds 0 in the four cells, as the engine
-\ stores them only in the running hb's header.
+\ text at [base, base+cap), then the BODY-SOURCE entries from base+cap, at most
+\ cap of them, since every run appends at least its separator and entries at or
+\ past BODYLEN drop first. A linked image holds 0 in the four cells, as the
+\ engine stores them only in the running hb's header.
 package BODY-TEXT
 public
 $800 constant BASE-CELL     \ the block's address, 0 before the first capture
 $808 constant CAP-CELL      \ the text capacity in bytes, 0 before
 $810 constant SIZE-CELL     \ the block's length in bytes, 17 * cap, 0 before; guards read BASE and SIZE
-$818 constant ROWS-CELL     \ the BODY-SOURCE row count
+$818 constant COUNT-CELL    \ the BODY-SOURCE entry count
 8192 constant FIRST-CAP     \ the capacity mapped at the first capture, doubled as it grows
 ;package
 
@@ -648,20 +648,20 @@ $818 constant ROWS-CELL     \ the BODY-SOURCE row count
 package BODY-ITEMS
 public
 $4340 constant BASE-CELL     \ the block's address
-$4348 constant CAP-CELL      \ the capacity in rows
-$4350 constant COUNT-CELL    \ the rows held
+$4348 constant CAP-CELL      \ the capacity in items
+$4350 constant COUNT-CELL    \ the items held
 $4358 constant EFFECT-CELL   \ the effect's schema node, read for the signature
 $4360 constant LOCALS-CELL   \ the LOCAL items so far: the next one's index
-5 constant ROW               \ cells per row
+5 constant ITEM-CELLS        \ cells per item
 0 constant KIND
 1 constant A
 2 constant B
 3 constant OFF
 4 constant LEN
-64 constant FIRST-CAP        \ rows at the first item, doubled as it grows
+64 constant FIRST-CAP        \ items at the first item, doubled as it grows
 ;package
 
-\ The kinds of an item row. NAME spans the definition's name and SIG its
+\ The kinds of an item. NAME spans the definition's name and SIG its
 \ signature with its parentheses; CALL's a is a record index; INT's a is the
 \ value; TYPE's a is the schema node of the family `match` or `construct`
 \ takes. A KEYWORD or OPERAND item is its spelling alone.
@@ -831,7 +831,7 @@ $2CF8 constant SHA256-CELL
 2 constant SHA256-NO
 \ DATA-FLOOR-CELL: the lowest DATA offset a rewind of DATA may return DP to, 0
 \ for none. Storage published inside whatever is running (a literal segment, a
-\ grown callback or task-row table) raises the floor to its end, so it and every
+\ grown callback or task table) raises the floor to its end, so it and every
 \ address into it outlive a failed evaluation and a rolled-back generated
 \ declaration: each puts DP at the higher of its saved value and the floor. An
 \ offset rather than an address, so nothing relocates it: a native or stripped
@@ -1199,11 +1199,11 @@ public
 \ addresses in the DATA heap. Membership is recorded where
 \ the cell's kind is decided, never inferred from its contents (an integer can
 \ hold any value).
-\ A scratch pointer cell is a DATA-pointer row that also carries bit 62: the
+\ A scratch pointer cell is a DATA-pointer entry that also carries bit 62: the
 \ link writes it as null and never reads it, so a reader that knows only bit 63
 \ treats it as a DATA pointer, never as an xt.
 \ The engine appends an identical declaration only once and rejects one cell
-\ declared with two kinds. ADDRESS-CELLS' header and inline boot rows use this
+\ declared with two kinds. ADDRESS-CELLS' header and inline boot entries use this
 \ band, then grow into mmap.
 65536 constant XTCELL-CAP
 $8000000000000000 constant XTCELL-DATA-TAG
@@ -1212,9 +1212,9 @@ $3FFFFFFFFFFFFFFF constant XTCELL-OFF-MASK
 \ The bytes below the table hold nothing. A link lays its target's table at the
 \ running engine's offset, below the target's DATA-START, so a target that
 \ moves the table down is rejected with LINKER:E-HEAP-STORE.
-USE-BAND-END REGION 16 / + constant XTCELL-N-CELL        \ live count of used rows
-XTCELL-N-CELL 8 + constant XTCELL-ROWS-OFF
-XTCELL-ROWS-OFF XTCELL-CAP cells + constant XTCELL-END
+USE-BAND-END REGION 16 / + constant XTCELL-N-CELL        \ live count of used entries
+XTCELL-N-CELL 8 + constant XTCELL-TABLE-OFF
+XTCELL-TABLE-OFF XTCELL-CAP cells + constant XTCELL-END
 
 \ The largest offset from DATA's base, or the open image's, at which a declared
 \ cell lies whole; a cell after byte-sized data from `allot` may be unaligned.
@@ -1261,13 +1261,13 @@ $4368 constant PEND
 PEND CELL + constant PEND-REC
 ;package
 
-\ Counts the kernel writes that can change which live package row holds a wid:
+\ Counts the kernel writes that can change which live package record holds a wid:
 \ a lowered NDICT, namespace-private and replay-private add one. record-wid!
 \ never moves a record to or from a live package marker, so it adds none.
 $42E8 constant DICT-CHANGES-CELL
 
 \ While a part is open, the package it is a part of: that package's public
-\ wid, private wid, parent wid and row, as PKG-PUB-CELL..PKG-REC-CELL held
+\ wid, private wid, parent wid and record, as PKG-PUB-CELL..PKG-REC-CELL held
 \ them before the part opened; all four are 0 when no part is open. Only the
 \ engine's own code and package-scope! write them.
 package ENCLOSING
@@ -1289,17 +1289,18 @@ $4DD8 constant SECTION-CELL
 RELOC:XTCELL-END constant PD-TABLE-OFF
 PD-TABLE-OFF PD-SLOTS-REL + PD-CAP PD-SLOT * + constant PD-TABLE-END
 
-\ Rows (text offset, source) for the runs EMIT-BCAP appends, ascending: a run
-\ first drops the rows at or past BODYLEN. The source is the input-buffer offset
+\ Entries (text offset, source) for the runs EMIT-BCAP appends, ascending: a run
+\ first drops the entries at or past BODYLEN. The source is the input-buffer offset
 \ of the bytes a run copies, NONE for a run the buffer read lacks, or BUILT of
 \ the offset of the token that built the run.
-\ The rows live in the body text block after its text: row i at
-\ BODY-TEXT:BASE-CELL's base + cap + i * ROW, the count at BODY-TEXT:ROWS-CELL.
+\ The entries live in the body text block after its text: entry i at
+\ BODY-TEXT:BASE-CELL's base + cap + i * ENTRY-BYTES, the count at
+\ BODY-TEXT:COUNT-CELL.
 package BODY-SOURCE
 public
-16 constant ROW                     \ bytes per row
+16 constant ENTRY-BYTES             \ bytes per entry
 -1 constant NONE
-\ Its own inverse: BUILT of a built row's source gives the offset back.
+\ Its own inverse: BUILT of a built entry's source gives the offset back.
 : BUILT ( n -- n ) -2 swap - ;
 : BUILT? ( n -- bool ) NONE < ;
 ;package

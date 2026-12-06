@@ -1450,10 +1450,10 @@ DYNAMIC-BUFFER ITEM-CELLS n
    0 BODY-ITEMS:LOCALS-CELL CELL! ;
 
 : ITEM@ ( n n -- n ) {: i:n f:n :}
-   i BODY-ITEMS:ROW * f + ITEM-CELLS @ ;
+   i BODY-ITEMS:ITEM-CELLS * f + ITEM-CELLS @ ;
 
 : ITEM! ( n n n -- ) {: v:n i:n f:n :}
-   v i BODY-ITEMS:ROW * f + ITEM-CELLS ! ;
+   v i BODY-ITEMS:ITEM-CELLS * f + ITEM-CELLS ! ;
 
 \ Drops the rows of runs at or past offset at, as a rolled-back token's
 \ capture drops its text.
@@ -1537,7 +1537,7 @@ private
    BODY-ITEMS:CAP-CELL CELL@ {: cap:n :}
    BODY-ITEMS:COUNT-CELL CELL@ cap < if exit then
    cap 0= if BODY-ITEMS:FIRST-CAP else cap 2 * then {: grown:n :}
-   grown BODY-ITEMS:ROW * ITEM-CELLS-RESERVE
+   grown BODY-ITEMS:ITEM-CELLS * ITEM-CELLS-RESERVE
    grown BODY-ITEMS:CAP-CELL CELL!
    0 ITEM-CELLS NULL-PTR - BODY-ITEMS:BASE-CELL CELL! ;
 
@@ -1546,10 +1546,10 @@ private
 \ (off 0).
 : PLACE-RUN ( n -- )
    {: off:n :}
-   BODY-TEXT:ROWS-CELL CELL@ 1 - {: i:n :}
+   BODY-TEXT:COUNT-CELL CELL@ 1 - {: i:n :}
    i 0 < if exit then
    BODY-TEXT:BASE-CELL ADDR@ BODY-TEXT:CAP-CELL CELL@ +
-   i BODY-SOURCE:ROW * + {: row:^ :}
+   i BODY-SOURCE:ENTRY-BYTES * + {: row:^ :}
    row 0 FR@ off <> if exit then
    row 8 FR@ BODY-SOURCE:NONE <> if exit then
    TKA-CELL ADDR@ SRCLOC:INB-CELL ADDR@ INE-CELL ADDR@

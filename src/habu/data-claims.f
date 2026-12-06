@@ -15,9 +15,9 @@ require src/habu/prof-abi.f
 \ build's FIXED-LAYOUT:DATA-SIZE, so kernel-x64.f places the band again through
 \ BAND-ASSERT.
 \
-\ Deliberate aliases are one row: VVAL-STACK of VSMAX cells, inside which
+\ Deliberate aliases are one claim: VVAL-STACK of VSMAX cells, inside which
 \ DEF-TKA-CELL and DEF-TKL-CELL live at $250/$258 because they are live only while the virtual stack is empty (the
-\ note at CMM-CELL). Separate rows would assert a conflict the engine takes on
+\ note at CMM-CELL). Separate claims would assert a conflict the engine takes on
 \ purpose.
 package DATA-CLAIMS
 private
@@ -31,9 +31,9 @@ private
    EXIT-STATUS:REJECTED REJECTION:STOP ;
 
 public
-\ Each claim is one line, `<offset> <length> CLAIM <display name>`. A row in
+\ Each claim is one line, `<offset> <length> CLAIM <display name>`. A claim in
 \ TAB is the offset, the length and the name's byte count, then the name,
-\ padded to a cell. A row is named by its byte offset from TAB.
+\ padded to a cell. A claim is named by its byte offset from TAB.
 : CLAIM ( n n -- ) {: off len :}
    parse-name {: name:str :}
    name STR:LEN {: u:n :}
@@ -212,43 +212,43 @@ create TAB
    CLAUSE-CELL                        1 cells                 CLAIM CLAUSE-CELL
    PKG-OUTSIDE-CELL                   1 cells                 CLAIM PKG-OUTSIDE-CELL
    SECTION-CELL                       1 cells                 CLAIM SECTION-CELL
-   \ The profiler band stays the last row, where BAND-ASSERT places it again.
+   \ The profiler band stays the last claim, where BAND-ASSERT places it again.
    0 DATA-SIZE PROF-ABI:PROF-BAND-AT  PROF-CNT-BYTES          CLAIM PROF-BAND
    0 ,  0 ,  0 ,
 
-: ROW-OFF ( n -- n )
+: CLAIM-OFF ( n -- n )
    TAB + @ ;
 
-: ROW-LEN ( n -- n )
+: CLAIM-LEN ( n -- n )
    TAB + 1 cells + @ ;
 
-: NAME-AT ( n -- str ) {: row :}
-   TAB row + 3 cells +  TAB row + 2 cells + @ >str ;
+: NAME-AT ( n -- str ) {: off :}
+   TAB off + 3 cells +  TAB off + 2 cells + @ >str ;
 
 private
-: NEXT-ROW ( n -- n ) {: row :}
-   TAB row + 2 cells + @  1 cells 1- +  1 cells / cells
-   row 3 cells + + ;
+: NEXT-CLAIM ( n -- n ) {: off :}
+   TAB off + 2 cells + @  1 cells 1- +  1 cells / cells
+   off 3 cells + + ;
 
-: END-ROW? ( n -- bool )
-   ROW-LEN 0 = ;
+: END-CLAIM? ( n -- bool )
+   CLAIM-LEN 0 = ;
 
-: LAST-ROW ( -- n )
-   0 begin dup NEXT-ROW END-ROW? 0= while NEXT-ROW repeat ;
+: LAST-CLAIM ( -- n )
+   0 begin dup NEXT-CLAIM END-CLAIM? 0= while NEXT-CLAIM repeat ;
 
-: EXTENT ( n -- ) {: row :}
-   row NAME-AT REJECTION:NOTE
-   s" offset " REJECTION:EMIT-STR  row ROW-OFF REJECTION:EMIT-U
-   s" , length " REJECTION:EMIT-STR  row ROW-LEN REJECTION:EMIT-U ;
+: EXTENT ( n -- ) {: off :}
+   off NAME-AT REJECTION:NOTE
+   s" offset " REJECTION:EMIT-STR  off CLAIM-OFF REJECTION:EMIT-U
+   s" , length " REJECTION:EMIT-STR  off CLAIM-LEN REJECTION:EMIT-U ;
 
 public
-\ Half-open [off, off+len) intersection. A zero-length row cannot exist: the
+\ Half-open [off, off+len) intersection. A zero-length claim cannot exist: the
 \ walk stops on one, so a claim declared with no extent ends the table early
-\ instead of being silently skipped - which is why every row states `1 cells`
+\ instead of being silently skipped - which is why every claim states `1 cells`
 \ rather than nothing.
 : OVERLAP? ( n n -- bool ) {: a b :}
-   a ROW-OFF b ROW-OFF b ROW-LEN + < 
-   b ROW-OFF a ROW-OFF a ROW-LEN + < and ;
+   a CLAIM-OFF b CLAIM-OFF b CLAIM-LEN + < 
+   b CLAIM-OFF a CLAIM-OFF a CLAIM-LEN + < and ;
 
 : OVERLAP-REJECT ( n n -- ) {: a b :}
    s" E-DATA-CLAIM" REJECTION:OPEN
@@ -261,33 +261,33 @@ public
    EXIT-STATUS:REJECTED REJECTION:STOP ;
 
 : CLAIMS-ASSERT ( -- )
-   0 begin dup END-ROW? 0= while
-      dup NEXT-ROW begin dup END-ROW? 0= while
+   0 begin dup END-CLAIM? 0= while
+      dup NEXT-CLAIM begin dup END-CLAIM? 0= while
          2dup OVERLAP? if 2dup OVERLAP-REJECT then
-         NEXT-ROW
+         NEXT-CLAIM
       repeat drop
-      NEXT-ROW
+      NEXT-CLAIM
    repeat drop ;
 
-LAST-ROW constant PROF-ROW
+LAST-CLAIM constant PROF-CLAIM
 
-\ The last row is the band PROF-BAND-AT placed for the global DATA-SIZE; a row
-\ added after it would be the one BAND-ASSERT moves instead.
-: PROF-ROW-ASSERT ( -- )
-   PROF-ROW ROW-OFF 0 DATA-SIZE PROF-ABI:PROF-BAND-AT <> if
+\ The last claim is the band PROF-BAND-AT placed for the global DATA-SIZE; a
+\ claim added after it would be the one BAND-ASSERT moves instead.
+: PROF-CLAIM-ASSERT ( -- )
+   PROF-CLAIM CLAIM-OFF 0 DATA-SIZE PROF-ABI:PROF-BAND-AT <> if
       s" E-DATA-CLAIM" REJECTION:OPEN
-      s" the last row is not `PROF-BAND`" REJECTION:EMIT-STR
-      PROF-ROW EXTENT
-      REJECTION:HELP  s" keep `PROF-BAND` the last row" REJECTION:EMIT-STR
+      s" the last claim is not `PROF-BAND`" REJECTION:EMIT-STR
+      PROF-CLAIM EXTENT
+      REJECTION:HELP  s" keep `PROF-BAND` the last claim" REJECTION:EMIT-STR
       EXIT-STATUS:REJECTED REJECTION:STOP
    then ;
-PROF-ROW-ASSERT
+PROF-CLAIM-ASSERT
 
 \ Place the profiler band for a target whose DATA is n bytes and check the
 \ table again, for a build whose target's DATA-SIZE is not the global one.
 : BAND-ASSERT ( n -- )
    {: size :}
-   0 size PROF-ABI:PROF-BAND-AT  TAB PROF-ROW + !
+   0 size PROF-ABI:PROF-BAND-AT  TAB PROF-CLAIM + !
    CLAIMS-ASSERT ;
 
 CLAIMS-ASSERT

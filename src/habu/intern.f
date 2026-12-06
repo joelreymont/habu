@@ -3,11 +3,11 @@
 \ same after a snapshot restore and an mmap one does not. Tier 0 interns
 \ through STRING. A build's data space keeps its strings at `here`.
 \
-\ A segment is an owner record, its row tables and an arena. The store opens the
-\ next segment at `here` when the last cannot take a body, and a capture opens
-\ one before its window's source. A body larger than an arena gets a segment
-\ whose arena is its own size. A body interned again after its segment filled
-\ is copied into the next one.
+\ A segment is an owner record, its offset and length tables and an arena. The
+\ store opens the next segment at `here` when the last cannot take a body, and a
+\ capture opens one before its window's source. A body larger than an arena gets
+\ a segment whose arena is its own size. A body interned again after its segment
+\ filled is copied into the next one.
 
 require src/lib/prelude.f
 require src/lib/error.f
@@ -22,8 +22,8 @@ private
 
 \ ---- the store ---------------------------------------------------------------
 $80000 constant ARENA-CAP            \ 512 KB of bodies, unless one body is larger
-8192 constant ROWS-MAX               \ distinct bodies per segment
-ROWS-MAX 2 * constant SLOTS          \ a power of two
+8192 constant BODIES-MAX             \ distinct bodies per segment
+BODIES-MAX 2 * constant SLOTS        \ a power of two
 
 3 cells constant OWNER-BYTES
 
@@ -35,10 +35,10 @@ ROWS-MAX 2 * constant SLOTS          \ a power of two
 \ native build moves the captured window as one block and relocates no raw
 \ cell, and a rewind of DATA has no pointer mark to drop.
 : ARENA-FIELD ( ^u8 -- ^n ) CELL-VIEW ;
-: ROWS-FIELD ( ^u8 -- ^n ) 1 cells + CELL-VIEW ;
+: BODIES-FIELD ( ^u8 -- ^n ) 1 cells + CELL-VIEW ;
 : USED-FIELD ( ^u8 -- ^n ) 2 cells + CELL-VIEW ;
 : OFFSETS ( ^u8 -- ^n ) OWNER-BYTES + CELL-VIEW ;
-: LENGTHS ( ^u8 -- ^n ) OFFSETS ROWS-MAX cells + ;
+: LENGTHS ( ^u8 -- ^n ) OFFSETS BODIES-MAX cells + ;
 
 : LINK@ ( ^n -- ^u8 ) {: cell:^ :}
    cell BYTE-VIEW cell @ + ;
@@ -48,21 +48,21 @@ ROWS-MAX 2 * constant SLOTS          \ a power of two
 
 : ARENA@ ( ^u8 -- ^u8 ) ARENA-FIELD LINK@ ;
 
-ROWS-MAX cells 2 * OWNER-BYTES + constant OWNER-SIZE
+BODIES-MAX cells 2 * OWNER-BYTES + constant OWNER-SIZE
 
 : CLEAR-CELLS ( SPAN:span<u8> -- )
    span> {: buf:^ bytes:n :}
    bytes CELL / 0 ?do 0 buf i cells + CELL-VIEW ! loop ;
 
 : OWNER-INIT ( ^u8 ^u8 n -- ) {: owner:^ arena:^ cap:n :}
-   \ Allot leaves old bytes intact. Unused rows and arena capacity belong to
+   \ Allot leaves old bytes intact. Unused entries and arena capacity belong to
    \ this new owner too, and must not retain the build host's scratch values.
    owner OWNER-SIZE SPAN:MAKE CLEAR-CELLS
    arena cap CELL + SPAN:MAKE CLEAR-CELLS
    arena owner ARENA-FIELD LINK! ;
 
 create BOOT-OWNER OWNER-SIZE allot
-\ The separate empty-row byte gives it an address no nonempty row can own,
+\ The separate empty-body byte gives it an address no nonempty body can own,
 \ without counting a byte in USED or reducing the arena's body capacity.
 create BOOT-ARENA ARENA-CAP CELL + allot
 BOOT-OWNER BOOT-ARENA ARENA-CAP OWNER-INIT
@@ -74,22 +74,22 @@ BOOT-OWNER WRITE-P !
 : R-OFF ( -- ^n ) WRITE-P @ OFFSETS ;
 : R-LEN ( -- ^n ) WRITE-P @ LENGTHS ;
 : USED ( -- ^n ) WRITE-P @ USED-FIELD ;
-: ROWS ( -- ^n ) WRITE-P @ ROWS-FIELD ;
+: BODIES ( -- ^n ) WRITE-P @ BODIES-FIELD ;
 
-create SLOT SLOTS cells allot       \ the last segment's hash slots: row index plus one
+create SLOT SLOTS cells allot       \ the last segment's hash slots: body index plus one
 variable PROBE
 
 : BASE ( -- n )
    STRING-ARENA PTR>N ;
 
-: ROW-OFF ( n -- n ) {: k:n :}
+: BODY-OFF ( n -- n ) {: k:n :}
    k cells R-OFF + @ ;
 
-: ROW-LEN ( n -- n ) {: k:n :}
+: BODY-LEN ( n -- n ) {: k:n :}
    k cells R-LEN + @ ;
 
-: ROW$ ( n -- str ) {: k:n :}
-   STRING-ARENA k ROW-OFF +  k ROW-LEN >str ;
+: STORED$ ( n -- str ) {: k:n :}
+   STRING-ARENA k BODY-OFF +  k BODY-LEN >str ;
 
 \ ---- finding a body that is already here --------------------------------------
 \ Masked by an `and` against a positive constant so a hash whose top bit ran
@@ -102,16 +102,16 @@ variable PROBE
 : SLOT@ ( -- n )
    PROBE @ cells SLOT + @ ;
 
-: ROW-FIND ( str -- n ) {: s:str :}
+: BODY-FIND ( str -- n ) {: s:str :}
    s HASH PROBE !
    begin SLOT@ 0<> while
-      SLOT@ 1- ROW$ s STR:= if SLOT@ 1- exit then
+      SLOT@ 1- STORED$ s STR:= if SLOT@ 1- exit then
       PROBE-NEXT
    repeat
    -1 ;
 
 \ Ends at an empty slot: a body is placed only while the segment holds fewer
-\ than ROWS-MAX rows (ROOM?), and SLOTS is twice ROWS-MAX.
+\ than BODIES-MAX bodies (ROOM?), and SLOTS is twice BODIES-MAX.
 : FREE-SLOT ( str -- n )
    HASH PROBE !
    begin SLOT@ 0= 0= while PROBE-NEXT repeat
@@ -142,7 +142,7 @@ private
    SLOT-CLEAR ;
 
 : ROOM? ( n -- bool ) {: u:n :}
-   ROWS @ ROWS-MAX <  u ARENA-CAP USED @ - <=  and ;
+   BODIES @ BODIES-MAX <  u ARENA-CAP USED @ - <=  and ;
 
 \ A body larger than ARENA-CAP gets a segment of its own size; its USED then
 \ exceeds ARENA-CAP, so ROOM? sends the next body to a new segment.
@@ -153,12 +153,12 @@ private
    USED @ {: off:n :}
    u 0= if ARENA-CAP else off then {: stored:n :}
    body STR:DATA  STRING-ARENA stored +  u BYTE-COPY
-   stored ROWS @ cells R-OFF + !
-   u ROWS @ cells R-LEN + !
-   ROWS @ 1+ s cells SLOT + !
+   stored BODIES @ cells R-OFF + !
+   u BODIES @ cells R-LEN + !
+   BODIES @ 1+ s cells SLOT + !
    USED @ u + USED !
-   ROWS @ 1+ ROWS !
-   ROWS @ 1- ;
+   BODIES @ 1+ BODIES !
+   BODIES @ 1- ;
 
 public
 
@@ -166,14 +166,14 @@ public
 \ its source, so the window's bodies land inside it.
 : WINDOW-OPEN ( -- ) ARENA-CAP NEW-SEGMENT ;
 
-\ `s" "` is a body: it gets a row and an address like any other.
+\ `s" "` is a body: it gets an entry and an address like any other.
 : STRING ( str -- n )
    {: s:str :}
    SPACE? if s SPACE-STRING exit then
-   s ROW-FIND {: k:n :}
-   k 0 >= if BASE k ROW-OFF + exit then
-   s ADD {: row:n :}
-   BASE row ROW-OFF + ;
+   s BODY-FIND {: k:n :}
+   k 0 >= if BASE k BODY-OFF + exit then
+   s ADD {: idx:n :}
+   BASE idx BODY-OFF + ;
 
 seal-package
 
