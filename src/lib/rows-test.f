@@ -2,9 +2,12 @@
 \ fill answers another handle; RETIRE of a stale handle answers 0; USE on a
 \ miss gives its count back, so RETIRE does not wait for it; FIND answers
 \ none for 0, a number never claimed and a generation made even; rows past
-\ the first chunk keep their own marks; tasks claiming and releasing at once
-\ never hold one row twice; RETIRE returns only after a USE it raced ends,
-\ and a throw inside USE ends the use and reaches USE's caller.
+\ the first chunk keep their own marks; NUMBER-OF answers a row's number
+\ from its address, in the first chunk and later ones, and 0 for an address
+\ one cell into a row or of another table's row; tasks claiming and
+\ releasing at once never hold one row twice; RETIRE returns only after a
+\ USE it raced ends, and a throw inside USE ends the use and reaches USE's
+\ caller.
 \ Run: bin/hb --load src/lib/rows-test.f </dev/null
 require src/lib/test/assert.f
 require src/lib/task.f
@@ -105,6 +108,24 @@ variable LOST
    GROWN 1 ?do MARKED drop loop
    GROWN 0 ?do n i + KEPT loop
    LOST @ 0 T= ;
+
+\ An address inside a row, for NUMBER-OF to reject.
+CAST: >ITEM ( ^n -- ^item )
+
+\ After T-GROW: WIDE's next number is GROWN past its first.
+: T-NUMBER-OF ( -- )
+   s" NUMBER-OF answers a row's number from its address" T-LABEL
+   WIDE CLAIM {: m:n :}
+   m GROWN - {: n:n :}
+   WIDE  WIDE n ROWS:AT  ROWS:NUMBER-OF n T=
+   WIDE  WIDE n 64 + ROWS:AT  ROWS:NUMBER-OF n 64 + T=
+   WIDE  WIDE m ROWS:AT  ROWS:NUMBER-OF m T=
+   WIDE  WIDE m ROWS:AT ITEM-MARK CELL + >ITEM
+   ROWS:NUMBER-OF 0 T=
+   ONE CLAIM {: k:n :}
+   WIDE  ONE k ROWS:AT  ROWS:NUMBER-OF 0 T=
+   ONE k ROWS:RELEASE
+   WIDE m ROWS:RELEASE ;
 
 \ ---- tasks claiming at once ------------------------------------------------
 100000 constant ROUNDS
@@ -211,6 +232,7 @@ public
    T-CYCLE
    T-FIND-NONE
    T-GROW
+   T-NUMBER-OF
    T-TASKS
    T-USE-WAIT
    T-USE-THROW

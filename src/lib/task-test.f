@@ -133,7 +133,7 @@ $80000000 constant SEM-OVER-MAX      \ SEM_VALUE_MAX + 1
 20000 constant BUILD-FMT-ITERS
 111111 constant BUILD-A-V
 222222 constant BUILD-B-V
-$80 constant POOL-CAP                \ handles this fixture holds: two of the pool's chunks
+$80 constant POOL-CAP                \ handles this fixture holds at once
 
 POOL-CAP TYPED-BUFFER POOL-SEMS TASK:sem
 
@@ -903,8 +903,8 @@ TASK:MIN-STACK TASK:TASK TYPES-WL-WORKER
    [: s TASK:TRY-WAIT-SEM TTRUE ;] catch {: rc:n :}
    rc 0 T= ;
 
-\ One record from the first chunk and the last one taken, in a further chunk,
-\ go back; the next two handles are those two records again, not new ones.
+\ An early record and the last one taken go back; the next two handles are
+\ those two records again, not new ones.
 : POOL-REUSE-ACROSS ( -- )
    POOL-CAP 1 - {: last:n :}
    3 POOL-SEMS @ last POOL-SEMS @ {: early late :}
@@ -917,8 +917,18 @@ TASK:MIN-STACK TASK:TASK TYPES-WL-WORKER
    early POOL-REUSED
    late POOL-REUSED ;
 
-\ The pool grows past its first chunk of $40 records: records given back are
-\ handed out again from whichever chunk holds them before the pool grows.
+\ A record given back twice goes back once: no two live handles share it.
+: POOL-FREE-TWICE ( -- )
+   TASK:NEW-SEMAPHORE TASK:NEW-SEMAPHORE {: a b :}
+   a TASK:FREE-SEMAPHORE
+   [: a TASK:FREE-SEMAPHORE ;] E-TASK-SEM-POOL TTHROWSQ
+   TASK:NEW-SEMAPHORE TASK:NEW-SEMAPHORE {: c d :}
+   b c <> TTRUE  b d <> TTRUE  c d <> TTRUE
+   b TASK:FREE-SEMAPHORE
+   c TASK:FREE-SEMAPHORE
+   d TASK:FREE-SEMAPHORE ;
+
+\ Records given back are handed out again before a row never used.
 : TASK-TEST-SEM-POOL ( -- )
    0 POOL-N ! 0 POOL-RC !
    POOL-FILL
@@ -929,7 +939,8 @@ TASK:MIN-STACK TASK:TASK TYPES-WL-WORKER
    POOL-REUSE-ACROSS
    POOL-FREE-ALL
    POOL-N @ 0 T=
-   [: SEM-COLD TASK:FREE-SEMAPHORE ;] E-TASK-SEM-POOL TTHROWSQ ;
+   [: SEM-COLD TASK:FREE-SEMAPHORE ;] E-TASK-SEM-POOL TTHROWSQ
+   POOL-FREE-TWICE ;
 
 \ A pooled semaphore counts like a defined one.
 : TASK-TEST-SEM-POOL-USE ( -- )
@@ -2884,8 +2895,7 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
    [: SEM-COLD TASK:WAIT-SEM ;] E-TASK-SEM-STATE TTHROWSQ
    [: SEM-COLD TASK:SIGNAL-SEM ;] E-TASK-SEM-STATE TTHROWSQ ;
 
-\ Freeing a pooled semaphore destroys it: the handle crosses the quotation on
-\ the stack because a quotation reads no local.
+\ Freeing a pooled semaphore destroys it.
 : TASK-TEST-SEM-POOL-FREED ( -- )
    TASK:NEW-SEMAPHORE {: s :}
    1 s TASK:SEMAPHORE-INIT

@@ -259,6 +259,17 @@ CAST: CHUNK>N ( ^u8 -- n )
 : RUN-USE ( R ^n ^t [ R ^t -- S ] -- S ) {: cell:^ row:^ hit :}
    [: row hit execute ;] [: cell DONE ;] finally ;
 
+\ The number of slot k's row whose t starts at address a, 0 when slot k's
+\ chunk holds none. One unsigned compare bounds the offset both ways.
+: NUMBER-IN ( ^table<t> n n -- n ) {: tb:^ k:n a:n :}
+   tb k DIR atomic@ {: c:n :}
+   c 0= if 0 exit then
+   tb TABLE-WIDTH @ {: w:n :}
+   a c - HIDDEN-BYTES - {: d:n :}
+   d  k SLOT-ROWS w *  u< 0= if 0 exit then
+   d w mod 0<> if 0 exit then
+   d w /  k SLOT-BASE +  tb TABLE-FIRST @ + ;
+
 public
 
 \ A number that is the caller's alone: the free stack's top, else the next
@@ -272,6 +283,15 @@ public
 \ The row of a number the caller holds, or of a handle of it; no check.
 : AT ( ^table<t> n -- ^t )
    HANDLE-ROW ;
+
+\ The number of the row at an address, or 0 when no row of the table
+\ starts there.
+: NUMBER-OF ( ^table<t> ^t -- n ) {: tb:^ row:^ :}
+   row PTR>N {: a:n :}
+   DIR-BYTES CELL / 0 ?do
+      tb i a NUMBER-IN dup 0<> if unloop exit then drop
+   loop
+   0 ;
 
 \ Gives back a held row, unless its next odd generation would pass GEN-MAX:
 \ then no handle could name its next fill, and it is spent.

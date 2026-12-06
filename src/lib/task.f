@@ -92,6 +92,7 @@ require src/habu/layout.f
 require src/core/layout-buffer.f
 require src/lib/reason.f
 require src/lib/heap.f
+require src/lib/rows.f
 require src/lib/vector.f
 
 package TASK
@@ -170,7 +171,7 @@ USER-BAND:AREA-OFF constant TASK-AREA-OFF
 : TASK-NULL ( -- ^n )
    NULL$ STR:DATA CELL-VIEW ;
 
-\ An address this module keeps as a number: a TCB, DATA or a semaphore record.
+\ An address this module keeps as a number, such as a TCB or a chunk.
 CAST: TASK-N>PTR ( n -- ^n )
 
 CAST: TASK-CELL>PTR-SLOT ( ^n -- ^^n )
@@ -310,104 +311,35 @@ host
    SEM-OBJ OS-TASK:SEM-TRY-WAIT ;
 
 \ ---- the semaphore pool ------------------------------------------------------
-\ A chunk is a mapping of a link, TASK-SEM-POOL-N used cells and as many
-\ records. None moves, since a handle is its record's address.
-$40 constant TASK-SEM-POOL-N
-
-BEGIN-STRUCTURE TASK-SEM-CHUNK-SIZE
-   CELL +FIELD SEM-CHUNK.LINK
-   TASK-SEM-POOL-N cells +FIELD SEM-CHUNK.USED
-   TASK-SEM-POOL-N SEMAPHORE-BYTES * +FIELD SEM-CHUNK.RECS
-END-STRUCTURE
-
-NULL-PTR SEM-CHUNK.USED NULL-PTR - constant TASK-SEM-CHUNK-USED-OFF
-NULL-PTR SEM-CHUNK.RECS NULL-PTR - constant TASK-SEM-CHUNK-RECS-OFF
-TASK-SEM-CHUNK-SIZE constant TASK-SEM-CHUNK-BYTES
 
 : TASK-ZERO-CELLS, ( n -- )
    0 ?do 0 , loop ;
 
-\ The chain's link cell alone, scratch, so a program starts with no chunk
-\ mapped.
-create TASK-SEM-POOL CELL SCRATCH-ALLOT
+\ A row's record comes first, so the row's address is its handle's.
+STRUCTURE sem-row DERIVE addr
+   BUFFER rec SEMAPHORE-BYTES
+   FIELD handle n
+;STRUCTURE
 
-\ Chunks are named by address, as n; 0 ends the chain.
-: SEM-CHAIN-HEAD ( -- n )
-   TASK-SEM-POOL CELL-VIEW FFI:>CELL ;
+TYPED-VARIABLE SEMS ROWS:table<sem-row> SCRATCH-ONLY
 
-: SEM-CHUNK-LINK ( n -- ^n )
-   TASK-N>PTR ;
-
-: SEM-CHUNK-NEXT ( n -- n )
-   SEM-CHUNK-LINK atomic@ ;
-
-: SEM-POOL-FIRST ( -- n )
-   SEM-CHAIN-HEAD SEM-CHUNK-NEXT ;
-
-: SEM-CHUNK-USED ( n n -- ^n ) {: c:n idx:n :}
-   c TASK-SEM-CHUNK-USED-OFF + idx cells + TASK-N>PTR ;
-
-: SEM-CHUNK-REC ( n n -- n ) {: c:n idx:n :}
-   c TASK-SEM-CHUNK-RECS-OFF + idx SEMAPHORE-BYTES * + ;
-
-\ The used cell moves 0 -> 1 in one step, so racing claimers get different
-\ records. Answers the record, or 0 when the chunk has none free.
-: SEM-CHUNK-CLAIM ( n -- n ) {: c:n :}
-   TASK-SEM-POOL-N 0 ?do
-      0 1 c i SEM-CHUNK-USED atomic-cas 0= if c i SEM-CHUNK-REC unloop exit then
-   loop
-   0 ;
-
-\ The used cell of the record that handle names, or 0 for a handle from
-\ anywhere else: a defined semaphore and a task's own are not the pool's to
-\ hand back out.
-: SEM-CHUNK-SLOT ( sem n -- n ) {: s:sem c:n :}
-   s SEM>N c 0 SEM-CHUNK-REC - {: off:n :}
-   off 0 < if 0 exit then
-   off TASK-SEM-POOL-N SEMAPHORE-BYTES * >= if 0 exit then
-   off SEMAPHORE-BYTES mod 0 <> if 0 exit then
-   c off SEMAPHORE-BYTES / SEM-CHUNK-USED FFI:>CELL ;
-
-: SEM-POOL-SLOT ( sem -- n ) {: s:sem :}
-   SEM-POOL-FIRST
-   begin dup 0<> while
-      s over SEM-CHUNK-SLOT dup 0<> if nip exit then drop
-      SEM-CHUNK-NEXT
-   repeat ;
-
-\ Two tasks growing at once each append their own chunk; the loser walks on to
-\ the new last.
-: SEM-CHUNK-APPEND ( n -- ) {: c:n :}
-   SEM-CHAIN-HEAD
-   begin
-      dup 0 c rot SEM-CHUNK-LINK atomic-cas
-      dup 0<>
-   while nip repeat
-   2drop ;
-
-\ A fresh mapping is zero: no record used, none live. Its first record is the
-\ caller's before the chunk is published.
-: SEM-GROW ( -- n )
-   TASK-SEM-CHUNK-BYTES MEM:BYTES-ALLOC-LEN MEM:ALLOC-BYTES drop FFI:>CELL {: c:n :}
-   1 c 0 SEM-CHUNK-USED !
-   c SEM-CHUNK-APPEND
-   c 0 SEM-CHUNK-REC ;
+CAST: SEM>ROW ( sem -- ^sem-row )
 
 : SEM-NEW ( -- sem )
-   SEM-POOL-FIRST
-   begin dup 0<> while
-      dup SEM-CHUNK-CLAIM dup 0<> if nip TASK-N>PTR >SEM exit then drop
-      SEM-CHUNK-NEXT
-   repeat
-   drop SEM-GROW TASK-N>PTR >SEM ;
+   SEMS [type] sem-row ROWS:CLAIM {: n:n :}
+   SEMS n ROWS:AT {: r:^sem-row :}
+   SEMS n ROWS:OPEN r SEM-ROW-HANDLE !
+   r BYTE-VIEW CELL-VIEW >SEM ;
 
-\ Destroys the semaphore if it is still live, so a recycled record never carries
-\ a POSIX object into its next owner; the caller has already ended its waiters.
+\ The caller has ended its waiters. One RETIRE of the row's handle wins, so a
+\ record is destroyed and given back once, before a next owner can claim it;
+\ it is given back even when the destroy throws.
 : SEM-FREE ( sem -- ) {: s:sem :}
-   s SEM-POOL-SLOT {: slot:n :}
-   slot 0= if E-TASK-SEM-POOL throw then
-   s SEM-DESTROY
-   0 slot TASK-N>PTR atomic! ;
+   s SEM>ROW {: r:^sem-row :}
+   SEMS r ROWS:NUMBER-OF 0= if E-TASK-SEM-POOL throw then
+   SEMS r SEM-ROW-HANDLE @ ROWS:RETIRE {: n:n :}
+   n 0= if E-TASK-SEM-POOL throw then
+   [: s SEM-DESTROY ;] [: SEMS n ROWS:RELEASE ;] finally ;
 
 : TASK-PARK-SEM ( ^n -- sem )
    TCB.PARK >SEM ;
@@ -2049,8 +1981,8 @@ TASK-FACILITY-BYTES constant FACILITY-BYTES
 : NEW-SEMAPHORE ( -- sem )
    SEM-NEW ;
 
-\ Destroys it if it is still live and returns the record to the pool. A handle
-\ that did not come from the pool is E-TASK-SEM-POOL.
+\ Destroys it if it is still live and gives the record back. A handle that
+\ names no pooled record in use is E-TASK-SEM-POOL.
 : FREE-SEMAPHORE ( sem -- )
    SEM-FREE ;
 

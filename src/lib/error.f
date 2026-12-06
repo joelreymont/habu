@@ -687,7 +687,7 @@ generates: FAULT ( -- n )
 -3606 s" a semaphore initialized twice" ERROR:CODE E-TASK-SEM-STATE
 -3607 s" a semaphore count out of range" ERROR:CODE E-TASK-SEM-COUNT
 -3609 s" a join of a task never activated or already joined" ERROR:CODE E-TASK-JOIN
--3611 s" a pooled semaphore handle that is not a pooled record" ERROR:CODE E-TASK-SEM-POOL
+-3611 s" a semaphore handle that is not a pooled record in use" ERROR:CODE E-TASK-SEM-POOL
 -3612 s" the task ended without storing a result; carried by the err arm of a join" ERROR:CODE E-TASK-NO-RESULT
 -3614 s" a TASK:SLEEP or TASK:WAIT-MS duration below zero or past the last deadline a cell holds" ERROR:CODE E-TASK-SLEEP-MS
 -3800 s" the engine's own executable path cannot be resolved" ERROR:FAULT E-ENGINE-PATH
