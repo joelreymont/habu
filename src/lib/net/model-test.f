@@ -1237,10 +1237,16 @@ variable KEPT-U
       response [: S\" {\qobject\q:\qlist\q,\qdata\q:[{\qembedding\q:[0.1,0.2,0.3],\qindex\q:1}]}" JSON:WRITE-RAW ;] HTTP:JSON!
       exit
    then
-   \ OpenAI's embeddings rejection names its cause only by the message.
+   \ OpenAI's embeddings rejections for size name their cause only by the
+   \ message: too-large in its older wording, too-long in its current one.
    i s" too-large" STR:= if
       response 400 HTTP:STATUS!
       response [: S\" {\qerror\q:{\qmessage\q:\qThis model's maximum context length is 8192 tokens, however you requested 9000 tokens (9000 in your prompt; 0 for the completion). Please reduce your prompt; or completion length.\q,\qtype\q:\qinvalid_request_error\q,\qparam\q:null,\qcode\q:null}}" JSON:WRITE-RAW ;] HTTP:JSON!
+      exit
+   then
+   i s" too-long" STR:= if
+      response 400 HTTP:STATUS!
+      response [: S\" {\qerror\q:{\qmessage\q:\qInvalid 'input[0]': maximum input length is 8192 tokens.\q,\qtype\q:\qinvalid_request_error\q,\qparam\q:null,\qcode\q:null}}" JSON:WRITE-RAW ;] HTTP:JSON!
       exit
    then
    response 400 HTTP:STATUS! ;
@@ -2509,6 +2515,8 @@ variable LANDED
    s" too-large" INPUTS
    EMBED-CODE MODEL:E-CAPACITY = ASSERT
    M MODEL:HTTP-STATUS 400 = ASSERT
+   s" too-long" INPUTS
+   EMBED-CODE MODEL:E-CAPACITY = ASSERT
    0 [: s" " INPUTS ;] CODE-OF MODEL:E-CONFIG = ASSERT
    M MODEL:HTTP-STATUS 0= ASSERT ;
 

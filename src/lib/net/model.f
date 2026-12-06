@@ -2609,8 +2609,13 @@ private
    v s" context_length_exceeded" JSON:STRING=
    v s" string_above_max_length" JSON:STRING= or ;
 
+\ OpenAI's messages for an embeddings input past the model's size, sent with a
+\ null code: its earlier wording, which starts the message, and its current
+\ one, which follows the input's name.
 : SIZE-TEXT? ( str -- bool )
-   s" This model's maximum context length" STR:STARTS-WITH? ;
+   {: s:str :}
+   s s" This model's maximum context length" STR:STARTS-WITH?
+   s s" maximum input length is" STR:CONTAINS? or ;
 
 : SIZE-MESSAGE? ( JSON:value -- bool )
    {: v :}
