@@ -545,7 +545,7 @@ variable HEAD-ROW-CELL
    RAX RAX ASM-SINK ENC-TEST-RR  C-E FIND-SCAN-LBL JCC,
    HASH-PROBE,  SCAN, ;
 
-\ LHEADROW's twin ( rdi = head, rsi = its length ): rax = the namespace row
+\ LHEADREC's twin ( rdi = head, rsi = its length ): rax = the namespace row
 \ the head names, or 0. Inside package A, or a part of it, that is A's part
 \ `A:head` first, then a top-level package. It keeps rdi and rsi and clobbers
 \ rcx, rdx and r8-r11.

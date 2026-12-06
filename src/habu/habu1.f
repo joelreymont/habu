@@ -1437,7 +1437,7 @@ private
 \ NPUB proves the emission and record shape; this sink owns the live count and
 \ index and checks pending ownership before changing either. DOES> publishes
 \ its parent, then its one prepared companion, which CLAUSE-CELL admits; no
-\ other row is eligible.
+\ other record is eligible.
 : BNDAPPEND ( -- )                                  \ ( expected-index -- )
    s" E-TASK-COMPILE" s" ndict-append" B-TASK-GUARD  A G-POP
    LBL LBL LBL {: owner:label bad:label done:label :}
@@ -2000,7 +2000,7 @@ private
    4 15 32 LDR,   5 15 40 LDR,   6 15 48 LDR,   7 15 56 LDR, ;
 
 public
-\ This thread's pointer, compared with CB-OWNER and a slot row: one value for a
+\ This thread's pointer, compared with CB-OWNER and a slot: one value for a
 \ thread's life, distinct across live threads. Linux: TPIDR_EL0, the TLS base
 \ clone gives each thread. macOS: TPIDRRO_EL0, the kernel's current cthread
 \ pointer. The low three bits are cleared anyway, for kernels that kept the
@@ -2225,9 +2225,9 @@ private
 $A0 constant CBT-MARSHAL
 CBT-MARSHAL CB-FRAME-FLOATS + constant CBT-FLOATS
 CBT-MARSHAL CB-FRAME-STACK + constant CBT-STACK
-$128 constant CBT-ROW                   \ the slot row's address
-$130 constant CBT-REGION                \ the region the row named
-$138 constant CBT-ROW-CLAIM             \ 0 none, 1 the row, 2 a caller count
+$128 constant CBT-SLOT-PTR              \ the slot's address
+$130 constant CBT-REGION                \ the region the slot named
+$138 constant CBT-SLOT-CLAIM            \ 0 none, 1 the slot, 2 a caller count
 $140 constant CBT-OWNER-CLAIM           \ 1 when this entry claimed CB-OWNER
 $148 constant CBT-OUTER                 \ the CB-FRAME this entry replaced
 $150 constant CBT-SLOT
@@ -2246,22 +2246,22 @@ $58 constant CBT-LR                     \ C's x30
    s" caller" 4 CRASH:FAULT-ADDRESS,
    help EXIT-STATUS:CALLBACK CRASH:FAULT-STOP, ;
 
-\ Entered from a stub with the slot in x9. The row is claimed before the region
-\ it names is read: LDAR the row owner; a thread already nested through this
+\ Entered from a stub with the slot in x9. The slot is claimed before the region
+\ it names is read: LDAR the slot's owner; a thread already nested through this
 \ slot claims nothing; 0 is CASAL'd 0 -> self; another thread dies. CB-BINDING-BUSY
-\ (read, or answered by a lost CAS) is a mover holding the row for a few steps
+\ (read, or answered by a lost CAS) is a mover holding the slot for a few steps
 \ that call and wait on nothing, so the thunk spins on LDAR with YIELD until the
-\ row is handed back and claims it as left; a row dropped meanwhile reads
-\ unbound and dies unless a bind took it. A caller row names no region: the
+\ slot is handed back and claims it as left; a slot dropped meanwhile reads
+\ unbound and dies unless a bind took it. A caller slot names no region: the
 \ region is this thread's own, mapped while the thread runs. A region stays
-\ mapped while a row names it, so the region is read only then: its CB-OWNER
+\ mapped while a slot names it, so the region is read only then: its CB-OWNER
 \ claimed as BCB-ENTER claims it, a live frame (CB-XDS <> 0) and the slot's xt,
 \ a ( -- ) dispatch that reads its arguments through CB-FRAME and leaves its
 \ result in the x0 or d0 slot.
 \ A body whose NDICT or CP differs from the frame's dies: the way out restores
 \ C's callee-saved registers, the caller's VM among them, and would drop what a
 \ definition added. Otherwise CB-FRAME, then the owner if claimed, then the
-\ row are restored, each by STLR.
+\ slot are restored, each by STLR.
 \ A C-started thread has no alternate signal stack. Only an owner-claiming
 \ entry can be on one (an owner already its own means a registered thread), so
 \ it queries before the branch and carves one below the frame when none is
@@ -2270,10 +2270,10 @@ $58 constant CBT-LR                     \ C's x30
 : BCALLBACK-THUNK ( -- )
    LBL LBL LBL LBL LBL LBL LBL LBL LBL LBL LBL LBL LBL LBL LBL
    LBL LBL LBL LBL
-   {: row-read:label row-wait:label row-held:label owner-held:label
-      owner-kept:label row-kept:label no-table:label row-busy:label
+   {: slot-read:label slot-wait:label slot-held:label owner-held:label
+      owner-kept:label slot-kept:label no-table:label slot-busy:label
       unbound:label owner-busy:label no-frame:label no-xt:label
-      defined:label signal-had:label signal-kept:label caller-row:label
+      defined:label signal-had:label signal-kept:label caller-slot:label
       region-found:label caller-leave:label no-region:label :}
    SP SP CBT-BYTES SUBI,
    \ C's callee-saved set is saved and restored in this body.
@@ -2289,24 +2289,24 @@ $58 constant CBT-LR                     \ C's x30
    10 DATA-VA VA>N LIT64,                              \ x10 = the main region
    11 CB-BINDINGS MOVZ,  11 10 11 ADD,  11 11 LDAR,
    11 no-table CBZ,
-   12 CB-BINDING-BYTES MOVZ,  12 9 12 MUL,  11 11 12 ADD,  \ x11 = the row
-   11 SP CBT-ROW STR,
+   12 CB-BINDING-BYTES MOVZ,  12 9 12 MUL,  11 11 12 ADD,  \ x11 = the slot
+   11 SP CBT-SLOT-PTR STR,
    12 CB-SELF,
    13 11 CB-BINDING-OWNER ADDI,
    15 0 MOVZ,
-   row-read LBL,
+   slot-read LBL,
    14 13 LDAR,
-   16 14 3 ANDI,  16 CB-BINDING-CALLER CMPI,  C-EQ caller-row BCOND,
-   14 12 CMP,  C-EQ row-held BCOND,
-   14 CB-BINDING-BUSY CMPI,  C-EQ row-wait BCOND,
-   14 row-busy CBNZ,
+   16 14 3 ANDI,  16 CB-BINDING-CALLER CMPI,  C-EQ caller-slot BCOND,
+   14 12 CMP,  C-EQ slot-held BCOND,
+   14 CB-BINDING-BUSY CMPI,  C-EQ slot-wait BCOND,
+   14 slot-busy CBNZ,
    14 12 13 CASAL,
-   16 14 3 ANDI,  16 CB-BINDING-CALLER CMPI,  C-EQ row-read BCOND,
-   14 CB-BINDING-BUSY CMPI,  C-EQ row-wait BCOND,
-   14 row-busy CBNZ,
+   16 14 3 ANDI,  16 CB-BINDING-CALLER CMPI,  C-EQ slot-read BCOND,
+   14 CB-BINDING-BUSY CMPI,  C-EQ slot-wait BCOND,
+   14 slot-busy CBNZ,
    15 1 MOVZ,
-   row-held LBL,
-   15 SP CBT-ROW-CLAIM STR,
+   slot-held LBL,
+   15 SP CBT-SLOT-CLAIM STR,
    14 11 LDAR,                                         \ x14 = CB-BINDING-REGION, offset 0
    14 unbound CBZ,
    region-found LBL,
@@ -2357,11 +2357,11 @@ $58 constant CBT-LR                     \ C's x30
    12 SP CBT-OWNER-CLAIM LDR,  12 owner-kept CBZ,
       13 CB-OWNER MOVZ,  13 14 13 ADD,  10 13 STLR,
    owner-kept LBL,
-   12 SP CBT-ROW-CLAIM LDR,  12 row-kept CBZ,
-      13 SP CBT-ROW LDR,  13 13 CB-BINDING-OWNER ADDI,
+   12 SP CBT-SLOT-CLAIM LDR,  12 slot-kept CBZ,
+      13 SP CBT-SLOT-PTR LDR,  13 13 CB-BINDING-OWNER ADDI,
       12 1 CMPI,  C-NE caller-leave BCOND,
       10 13 STLR,
-   row-kept LBL,
+   slot-kept LBL,
    0 SP CBT-MARSHAL LDR,
    0 SP CBT-FLOATS ENC-LDRD EMITW
    16 8 do i SP i 8 - cells $60 + ENC-LDRD EMITW loop
@@ -2370,10 +2370,10 @@ $58 constant CBT-LR                     \ C's x30
    SP SP CBT-BYTES ADDI,
    RET,
    \ x14 is the owner read, x13 its cell.
-   caller-row LBL,
+   caller-slot LBL,
       16 14 4 ADDI,  17 14 0 ADDI,  17 16 13 CASAL,
-      17 14 CMP,  C-NE row-read BCOND,
-      16 2 MOVZ,  16 SP CBT-ROW-CLAIM STR,
+      17 14 CMP,  C-NE slot-read BCOND,
+      16 2 MOVZ,  16 SP CBT-SLOT-CLAIM STR,
       11 CB-TLS-GET MOVZ,  11 10 11 ADD,  11 11 LDAR,
       11 unbound CBZ,
       0 10 CB-TLS-KEY LDR,
@@ -2388,10 +2388,10 @@ $58 constant CBT-LR                     \ C's x30
       14 13 LDAR,
       15 14 4 SUBI,  16 14 0 ADDI,  16 15 13 CASAL,
       16 14 CMP,  C-NE caller-leave BCOND,
-      row-kept B,
-   row-wait LBL,  YIELD,  row-read B,
+      slot-kept B,
+   slot-wait LBL,  YIELD,  slot-read B,
    FAULT-RECORD:CB-NO-TABLE$ FAULT-RECORD:CB-NO-TABLE-HELP$ no-table CBT-DIE,
-   FAULT-RECORD:CB-ROW-BUSY$ FAULT-RECORD:CB-ROW-BUSY-HELP$ row-busy CBT-DIE,
+   FAULT-RECORD:CB-ROW-BUSY$ FAULT-RECORD:CB-ROW-BUSY-HELP$ slot-busy CBT-DIE,
    FAULT-RECORD:CB-UNBOUND$ FAULT-RECORD:CB-UNBOUND-HELP$ unbound CBT-DIE,
    FAULT-RECORD:CB-NO-REGION$ FAULT-RECORD:CB-NO-REGION-HELP$ no-region CBT-DIE,
    FAULT-RECORD:CB-OWNER-BUSY$ FAULT-RECORD:CB-OWNER-BUSY-HELP$
@@ -2652,7 +2652,7 @@ public
          10 2 CMP,  C-CS scanned BCOND,
          11 DREC MOVZ,  11 10 11 MUL,  11 DBASE 11 ADD,
          13 11 40 LDR,  14 WL:RETIRED invert MOVN,  13 14 CMP,  C-EQ span BCOND,
-         13 0 CMPI,  C-LT next BCOND,                      \ a package row, live or retired
+         13 0 CMPI,  C-LT next BCOND,                      \ a package record, live or retired
       span LBL,
          13 11 0 LDR,  14 11 8 LDR,
          15 13 14 ADD,  15 9 CMP,  C-LS next BCOND,  9 15 0 ADDI,
@@ -2843,7 +2843,7 @@ public
 : BXREFRETARGET ( -- )
    LBL LBL LBL LBL LBL {: checked:label pending:label done:label bad:label badlen:label :}
    A G-POP  B G-POP  C G-POP     \ x9 = record index, x10 = len, x11 = start
-   \ The index names a live row or the one pending row, record[NDICT]; one
+   \ The index names a live record or the one pending record, record[NDICT]; one
    \ unsigned compare also rejects a negative index.
    9 NDICT CMP,  C-HI bad BCOND,
    14 CODE-SPAN:MAX LIT64,  10 14 CMP,  C-HI badlen BCOND,  10 badlen CBZ,
@@ -3143,7 +3143,7 @@ private
    30 SP 144 LDR,  SP SP 160 ADDI,  RET, ;
 
 \ A permitted CP rewind can release the tail of a still published code span.
-\ Retire each affected slot before those bytes are reusable. Namespace rows
+\ Retire each affected slot before those bytes are reusable. Namespace records
 \ contain WIDs in their first two cells and have no code span.
 : EMIT-DEF-OCC-RECLAIM ( -- )
    LBL LBL LBL LBL {: loop:label next:label span:label done:label :}
@@ -3157,7 +3157,7 @@ private
       11 DREC MOVZ,  11 10 11 MUL,  11 DBASE 11 ADD,
       12 11 40 LDR,  13 WL:RETIRED invert MOVN,
       12 13 CMP,  C-EQ span BCOND,
-      12 0 CMPI,  C-LT next BCOND,                          \ a package row, live or retired
+      12 0 CMPI,  C-LT next BCOND,                          \ a package record, live or retired
    span LBL,
       13 11 0 LDR,  13 CP CMP,  C-CS next BCOND,
       14 11 8 LDR,
@@ -3308,8 +3308,8 @@ private
    FINALLY-DONE LABEL@ LBL, ;
 
 \ c2-invoke ( body cleanup finish -- ): both calls have independent handlers.
-\ The finisher sees the selected code while the body's result row is still live;
-\ a nonzero code is rethrown before compiled code reloads that row.
+\ The finisher sees the selected code while the body's results are still live;
+\ a nonzero code is rethrown before compiled code reloads them.
 \ Frame: [0] cleanup | [8] finisher | [16] code | [24] halt | [32] the throw count
 \ when [16] was stored | [40] unused. The cleanup's nonzero code goes to [16] only
 \ when [16] is 0. A halt is taken and resumed as BFINALLY does, one begun inside
@@ -3691,7 +3691,7 @@ private
    1 G-POP  0 G-POP                                  \ x1 = name length, x0 = name
    13 0 0 ADDI,                                      \ the name, for the records: the lookup leaves x13 and x1 alone
    2 XREG-RBASE BOOT:NAMESPACE-WL-CELL LDR,
-   WLFIND:LENTRY LABEL@ BL,                          \ x11 = public wid, x12 = the row or 0
+   WLFIND:LENTRY LABEL@ BL,                          \ x11 = public wid, x12 = the record or 0
    14 1 0 ADDI,                                      \ the kernel's writes keep x13/x14
    12 found CBNZ,
       4 13 0 ADDI,  5 14 0 ADDI,  POLICY-LR,
@@ -3774,22 +3774,22 @@ public
    dr dr 64 HIDX-BITS - LSRI, ;
 ;package
 
-\ WLFIND:LENTRY is the name's row in one wordlist and the whole of
-\ `bare-search-wl`'s body: in x0 = name, x1 = length, x2 = wid; out x11 = the row's
-\ code cell or 0, x12 = the row or 0. The AOT seed's call-site pass shares it
-\ and needs the row for the sealed-WID gate. WLFIND:LPAIR looks up the
+\ WLFIND:LENTRY is the name's record in one wordlist and the whole of
+\ `bare-search-wl`'s body: in x0 = name, x1 = length, x2 = wid; out x11 = the record's
+\ code cell or 0, x12 = the record or 0. The AOT seed's call-site pass shares it
+\ and needs the record for the sealed-WID gate. WLFIND:LPAIR looks up the
 \ two-part name `first:second` without composing it: x9 = first, x10 = its
 \ length (not 0), x0/x1 = second. Both keep x0, x1, x2 and x13.
 \ Names compare exactly in the types wordlist and folded in every other; the
 \ hash folds them everywhere, so names alike but for case share a chain.
-\ The scan answers the last matching row; the hash probe, insert-once with one
-\ slot per (name, wid), answers the first validated row. They agree only where
-\ a wid holds one live row per name as it compares names:
+\ The scan answers the last matching record; the hash probe, insert-once with one
+\ slot per (name, wid), answers the first validated record. They agree only where
+\ a wid holds one live record per name as it compares names:
 \   - a real wordlist (the global wid, a package's private or public wid, a
-\     package-row marker) is guarded by duplicate walls at its definers;
-\   - WL:RETIRED is not a wordlist: xref.f XREF:RETIRE stamps it onto rows
+\     package-record marker) is guarded by duplicate walls at its definers;
+\   - WL:RETIRED is not a wordlist: xref.f XREF:RETIRE stamps it onto records
 \     still keyed under their published wid, and retiring one name twice puts
-\     two rows under the key, so that wid always takes the scan.
+\     two records under the key, so that wid always takes the scan.
 \ The scan also answers for no table and for a chain with no empty slot. An
 \ empty slot means absent: every record below NDICT is in the table and slots
 \ only go empty -> occupied.
@@ -4345,7 +4345,7 @@ package ENGINE-EMIT
    SP SP 144 ADDI,  RET, ;
 
 \ LBCS ( x11=a x12=u ) appends a run and a space to the body text, with a
-\ BODY-SOURCE row at base + cap. A map that fails throws E-BODY-TEXT at
+\ BODY-SOURCE entry at base + cap. A map that fails throws E-BODY-TEXT at
 \ LBGROWFAIL before anything is stored.
 : EMIT-BCAP ( -- )
    LBL LBL LBL LBL LBL LBL {: pop put seed none src rowed :}
@@ -4657,7 +4657,7 @@ private
       12 SP 32 STR,  13 SP 40 STR,  14 SP 48 STR,  15 SP 56 STR,
       16 SP 64 STR,  17 SP 72 STR,
       9 NDICT 1 ADDI,  EM-DEF-OCC:LCOUNT LABEL@ BL,
-      \ Only APPEND publishes a new record. COUNT also restores old rows.
+      \ Only APPEND publishes a new record. COUNT also restores old records.
       11 XREG-RBASE NCOMP-DISPATCH:DECL-CELL LDR,
       11 append-done CBZ,
       12 11 CHECKER-OWNER-ABI:HEADER-BYTES SUBI,
@@ -4698,7 +4698,7 @@ private
       9 miss CBZ,
       15 11 40 LDR,  16 WL:RETIRED invert MOVN,
       15 16 CMP,  C-EQ span BCOND,
-      15 0 CMPI,  C-LT miss BCOND,                          \ a package row, live or retired
+      15 0 CMPI,  C-LT miss BCOND,                          \ a package record, live or retired
    span LBL,
       15 11 0 LDR,  15 9 CMP,  C-HI miss BCOND,
       16 11 8 LDR,
@@ -4757,17 +4757,17 @@ variable FIND-HCMP
 variable FIND-HMATCH
 
 public
-\ LHEADROW: the package row a qualifier's head names, read by LFIND, a
+\ LHEADREC: the package record a qualifier's head names, read by LFIND, a
 \ qualified definition and `using`. Inside package A, or a part of it, the
 \ head names A's part `A:head` first, then a top-level package. In: x9 =
-\ head, x17 = its length. Out: x12 = the row or 0. It preserves x0, x1, x9,
+\ head, x17 = its length. Out: x12 = the record or 0. It preserves x0, x1, x9,
 \ x10, x13 and x17 and clobbers x2-x8, x11, x14-x16.
-variable LHEADROW
+variable LHEADREC
 private
-: EMIT-HEAD-ROW ( -- )
+: EMIT-HEAD-REC ( -- )
    LBL LBL LBL LBL
    {: top:label inline:label bare:label done:label :}
-   LHEADROW LABEL@ LBL,
+   LHEADREC LABEL@ LBL,
    SP SP 64 SUBI,
    30 SP 0 STR,  0 SP 8 STR,  1 SP 16 STR,  9 SP 24 STR,
    10 SP 32 STR,  13 SP 40 STR,  17 SP 48 STR,
@@ -4844,7 +4844,7 @@ private
       14 14 1 ADDI,  FIND-QTAIL LABEL@ B,
    FIND-QTAILOK LABEL@ LBL,
       SP SP 16 SUBI,  30 SP 0 STR,
-      LHEADROW LABEL@ BL,
+      LHEADREC LABEL@ BL,
       30 SP 0 LDR,  SP SP 16 ADDI,
       12 FIND-NEND LABEL@ CBZ,
       5 12 0 ADDI,

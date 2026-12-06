@@ -199,14 +199,14 @@ public
 
 ;package
 
-\ FIND answers the row the engine's lookup binds a token to whatever its flags:
-\ the interpreter must see an internal row in order to reject it.
+\ FIND answers the record the engine's lookup binds a token to whatever its flags:
+\ the interpreter must see an internal record in order to reject it.
 
 package INTERPRETER
 
 private
 
-\ Not the lookup: the row one wordlist holds under a name, whatever its flags.
+\ Not the lookup: the record one wordlist holds under a name, whatever its flags.
 : WL-PROBE ( str n -- ^n ) CHECKER-RESOLVE:WL-PROBE ;
 
 : COLON-AT ( str n -- n )
@@ -429,7 +429,7 @@ variable ANSWERED
 : SEALED-FAIL ( str str -- )
    REJECTION:SEALED  EXIT-STATUS:REJECTED KEEP-DIE ;
 
-\ While a checker overlay is open a definer head, a new package row or private
+\ While a checker overlay is open a definer head, a new package record or private
 \ wid, or an export throws by name: the overlay's close would drop what it
 \ wrote.
 : OVERLAY-GUARD ( -- )
@@ -713,7 +713,7 @@ variable MOVE-AT
 
 \ A keyword is matched before the token is read as a number or a word, and it
 \ reads the input after it itself. Each keyword table is a word that runs the
-\ token when it is one of its rows and answers whether it was.
+\ token when it is one of its keywords and answers whether it was.
 
 \ The input ended after keyword kw: the token cells still hold the keyword, and
 \ the text names kw lowercase whatever the token's case.
@@ -958,7 +958,7 @@ public
 
 ;package
 
-\ Rows, scope and aliases go through their primitive writers. A writer rejects
+\ Records, scope and aliases go through their primitive writers. A writer rejects
 \ silently, so the words here reject first where they can.
 
 package INTERPRETER
@@ -1054,7 +1054,7 @@ CAST: PKG-AS-PACKAGE-ACTION ( n -- [ str str -- ] )
    TOKEN$ target PKG-AS-NAME-ACTION execute ;
 
 \ An actual export names the source checker's declaration callback. A direct
-\ call only adds a checker row and has no engine alias to bind.
+\ call only adds a checker symbol and has no engine alias to bind.
 : PKG-CHECK-EXPORT ( -- )
    SOURCE-OWNER-A @ NCOMP-DISPATCH:DECL-EXPORT-OFF PKG-OPERATION
       {: xt:n :}
@@ -1067,15 +1067,15 @@ CAST: PKG-AS-PACKAGE-ACTION ( n -- [ str str -- ] )
    then
    TOKEN$ xt PKG-AS-NAME-ACTION execute ;
 
-: PKG-ROW ( -- ^n )
+: PKG-REC ( -- ^n )
    TOKEN$ BOOT:NAMESPACE-WL WL-PROBE ;
 
 \ A sealed package ends the process when named again; a package is sealed only
 \ by the last file that opens it.
 : PKG-SEALED? ( -- bool )
-   PKG-ROW {: row:^ :}
-   row XREF-FOUND? 0= if false exit then
-   row XREF:SEALED? ;
+   PKG-REC {: rec:^ :}
+   rec XREF-FOUND? 0= if false exit then
+   rec XREF:SEALED? ;
 
 : PKG-SEAL-GUARD ( -- )
    PKG-SEALED? 0= if exit then
@@ -1084,9 +1084,9 @@ CAST: PKG-AS-PACKAGE-ACTION ( n -- [ str str -- ] )
 : PKG-POLICY-GUARD ( -- )
    POLICY-NDICT-CELL CELL@ {: seal:n :}
    seal 0= if exit then
-   PKG-ROW {: row:^ :}
-   row XREF-FOUND? 0= if exit then
-   row PKG-INDEX seal >= if exit then
+   PKG-REC {: rec:^ :}
+   rec XREF-FOUND? 0= if exit then
+   rec PKG-INDEX seal >= if exit then
    s" E-POLICY" REJECTION:OPEN
    s" package " SAY  TOKEN$ TICKS
    s"  predates the seal, so sealed source cannot reopen it" SAY
@@ -1095,9 +1095,9 @@ CAST: PKG-AS-PACKAGE-ACTION ( n -- [ str str -- ] )
    s" give the sealed source's package a name of its own" SAY
    EXIT-STATUS:REJECTED REJECTION:STOP ;
 
-: PKG-REOPEN ( ^n -- n ) {: row:^ :}
-   row PKG-INDEX {: ix:n :}
-   row XREF-PKG-PRIVATE 0= if ix namespace-private then
+: PKG-REOPEN ( ^n -- n ) {: rec:^ :}
+   rec PKG-INDEX {: ix:n :}
+   rec XREF-PKG-PRIVATE 0= if ix namespace-private then
    ix ;
 
 public
@@ -1111,11 +1111,11 @@ public
    ix namespace-private ;
 private
 
-\ The index of the row `package` opens; a new row takes a public and a private
+\ The index of the record `package` opens; a new record takes a public and a private
 \ wid.
 : PKG-ENSURE ( -- n )
-   PKG-ROW {: row:^ :}
-   row XREF-FOUND? if row PKG-REOPEN exit then
+   PKG-REC {: rec:^ :}
+   rec XREF-FOUND? if rec PKG-REOPEN exit then
    OVERLAY-GUARD
    TOKEN$ TOKEN$ PKG-DICT-ROOM
    TOKEN$ TOKEN$ PKG-CODE-ROOM
@@ -1223,11 +1223,11 @@ EXPORT CHECKER-RESOLVE:HEAD-ROW
    TOKEN$ 0 COLON-AT 0 >= if
       TOKEN$ REJECTION:USING-BAD-NAME  EXIT-STATUS:REJECTED REJECTION:STOP
    then
-   TOKEN$ HEAD-ROW {: row:^ :}
-   row XREF-FOUND? 0= if
+   TOKEN$ HEAD-ROW {: rec:^ :}
+   rec XREF-FOUND? 0= if
       TOKEN$ USING-UNKNOWN-REJECT  EXIT-STATUS:REJECTED REJECTION:STOP
    then
-   row XREF-PKG-PUBLIC ;
+   rec XREF-PKG-PUBLIC ;
 
 \ The using depth the buffer may close down to: its entry depth.
 variable USE-FLOOR
@@ -1455,7 +1455,7 @@ DYNAMIC-BUFFER ITEM-CELLS n
 : ITEM! ( n n n -- ) {: v:n i:n f:n :}
    v i BODY-ITEMS:ITEM-CELLS * f + ITEM-CELLS ! ;
 
-\ Drops the rows of runs at or past offset at, as a rolled-back token's
+\ Drops the items of runs at or past offset at, as a rolled-back token's
 \ capture drops its text.
 : ITEMS-CUT ( n -- ) {: at:n :}
    BODY-ITEMS:COUNT-CELL CELL@
@@ -1465,7 +1465,7 @@ DYNAMIC-BUFFER ITEM-CELLS n
    BODY-ITEMS:COUNT-CELL CELL! ;
 
 public
-\ INTERPRETER's bare DEF-CLOSE is its private def-close row: only a qualified
+\ INTERPRETER's bare DEF-CLOSE is its private def-close word: only a qualified
 \ call reaches this. x86-64's def-close leaves the locals count, cleared here.
 : DEF-CLOSE ( -- )
    def-close  0 LOCN-CELL CELL!  ITEMS-RESET ;
@@ -1549,17 +1549,17 @@ private
    BODY-TEXT:COUNT-CELL CELL@ 1 - {: i:n :}
    i 0 < if exit then
    BODY-TEXT:BASE-CELL ADDR@ BODY-TEXT:CAP-CELL CELL@ +
-   i BODY-SOURCE:ENTRY-BYTES * + {: row:^ :}
-   row 0 FR@ off <> if exit then
-   row 8 FR@ BODY-SOURCE:NONE <> if exit then
+   i BODY-SOURCE:ENTRY-BYTES * + {: run:^ :}
+   run 0 FR@ off <> if exit then
+   run 8 FR@ BODY-SOURCE:NONE <> if exit then
    TKA-CELL ADDR@ SRCLOC:INB-CELL ADDR@ INE-CELL ADDR@
    {: t:^ b:^ e:^ :}
    PENDTKA-CELL ADDR@ {: p:^ :}
    off 0 >  p b - 0 <  e p - 0 <= or  and if exit then
    t b - 0 <  e t - 0 <= or if exit then
-   t b - BODY-SOURCE:BUILT row 8 FR! ;
+   t b - BODY-SOURCE:BUILT run 8 FR! ;
 
-\ Appends an item and captures its spelling, which the row's off and len span.
+\ Appends an item and captures its spelling, which the item's off and len span.
 : ITEM+ ( n n n str -- ) {: kind:n a:n b:n s:str :}
    BODYLEN-CELL CELL@ {: off:n :}
    ITEM-ROOM
@@ -1578,11 +1578,11 @@ private
    TOKEN 0= if kw NAME-MISSING then
    kw TOKEN$ REJECTION:NOT-A-NAME ;
 
-\ A head with no row makes a top-level package with a public wordlist
+\ A head with no record makes a top-level package with a public wordlist
 \ and no private one.
 : DEF-NAMESPACE ( str -- n ) {: s:str :}
-   s HEAD-ROW {: row:^ :}
-   row XREF-FOUND? if row XREF-PKG-PUBLIC exit then
+   s HEAD-ROW {: rec:^ :}
+   rec XREF-FOUND? if rec XREF-PKG-PUBLIC exit then
    s TOKEN$ PKG-DICT-ROOM
    s s PKG-CODE-ROOM
    s false namespace-record XREF-REC XREF-PKG-PUBLIC ;
@@ -1594,14 +1594,14 @@ private
    wid ;
 
 \ A storage definer's written name is rejected at itself where
-\ DEF-QUALIFY-NAME would reject the words it names; no namespace row is made.
+\ DEF-QUALIFY-NAME would reject the words it names; no namespace record is made.
 \ A second colon is left to DEF-QUALIFY-NAME.
 : DEF-SEAL-NAME ( str -- ) {: s:str :}
    s 0 COLON-AT {: q:n :}
    q 1 <  q 1+ s STR:LEN >=  or if get-current s DEF-SEAL-GUARD drop exit then
    s q 1+ COLON-AT 0 >= if exit then
-   s STR:DATA q >str HEAD-ROW {: row:^ :}
-   row XREF-FOUND? if row XREF-PKG-PUBLIC else 0 then
+   s STR:DATA q >str HEAD-ROW {: rec:^ :}
+   rec XREF-FOUND? if rec XREF-PKG-PUBLIC else 0 then
    XREF:SEALED-TARGET? if s s SEALED-FAIL then ;
 
 \ Records are placed at the name when a source holds it, since the definer may
@@ -1650,12 +1650,12 @@ private
    repeat
    drop false ;
 
-: DEF-ROW-KEYWORD? ( str -- bool ) {: s:str :}
+: DEF-DISPATCH-KEYWORD? ( str -- bool ) {: s:str :}
    s DEF-OP-KEYWORDS DEF-IN-TABLE? if true exit then
    s DEF-P2-KEYWORDS DEF-IN-TABLE? ;
 
 : DEF-NAME-KEYWORD? ( str -- bool ) {: s:str :}
-   s DEF-ROW-KEYWORD? if true exit then
+   s DEF-DISPATCH-KEYWORD? if true exit then
    s DEF-NAME-ONLY-KEYWORDS DEF-IN-TABLE? ;
 
 \ Every engine's policy writer asks this captured interpreter once per package,
@@ -1666,7 +1666,7 @@ public
       i XREF-REC {: rec:^ :}
       rec XREF-WORDLIST wid = if
          rec XREF-NAME$ {: name:str :}
-         name NAME-KEYWORD? name DEF-ROW-KEYWORD? or if
+         name NAME-KEYWORD? name DEF-DISPATCH-KEYWORD? or if
             name true unloop exit
          then
       then
@@ -1678,7 +1678,7 @@ public
 private
 
 \ No definition takes a keyword's name; a sealed design also keeps every
-\ other dispatch-row name out, before the dictionary's duplicate checks.
+\ other name the dispatch handles out, before the dictionary's duplicate checks.
 : DEF-WALL ( str str -- ) {: s:str t:str :}
    s t DEF-NAME-REJECT? if EXIT-STATUS:REJECTED REJECTION:STOP then
    POLICY-NDICT-CELL CELL@ 0<> if
@@ -1897,7 +1897,7 @@ TYPED-VARIABLE GROUP-OPEN ^u8
    repeat
    at GROUP-OPEN ! ;
 
-\ A later rejected token can restore the count without reconstructing any row.
+\ A later rejected token can restore the count without reconstructing any local.
 : BODY-BLOCK-DROP ( -- )
    begin
       LOCN-CELL CELL@ 0 > if
@@ -2000,9 +2000,9 @@ TYPED-VARIABLE GROUP-OPEN ^u8
    parent XREF-WORDLIST {: wid:n :}
    DOES-CLAUSE:SUFFIX$ {: suffix:str :}
    ndict@ 0 ?do
-      i XREF-REC {: row:^ :}
-      row XREF-WORDLIST wid = if
-         row XREF-NAME$ {: name:str :}
+      i XREF-REC {: rec:^ :}
+      rec XREF-WORDLIST wid = if
+         rec XREF-NAME$ {: name:str :}
          name STR:LEN stemu suffix STR:LEN + = if
             name STR:DATA stemu >str stem STR:=CI
             name STR:DATA stemu + suffix STR:LEN >str suffix STR:=CI
@@ -2223,10 +2223,10 @@ EXPORT TFAM:TFAM-DECL-PARAM-COUNT
 \ section, or its private one.
 : HOME-REC ( str bool str -- ^n )
    {: ps:str pub:bool t:str :}
-   ps BOOT:NAMESPACE-WL WL-PROBE {: row:^ :}
-   row XREF-FOUND? 0= if ps UNDEFINED-NAME then
-   pub if t row XREF-PKG-PUBLIC HANDLE-PROBE exit then
-   t row XREF-PKG-PRIVATE HANDLE-PROBE ;
+   ps BOOT:NAMESPACE-WL WL-PROBE {: rec:^ :}
+   rec XREF-FOUND? 0= if ps UNDEFINED-NAME then
+   pub if t rec XREF-PKG-PUBLIC HANDLE-PROBE exit then
+   t rec XREF-PKG-PRIVATE HANDLE-PROBE ;
 
 \ The record a handle names in this dictionary: `global TAIL`, or `public` or
 \ `private` then the package's path and TAIL.
@@ -2396,7 +2396,7 @@ variable LIT-AT
 \ A string item's text: `s" `, its bytes and the closing quote.
 DYNAMIC-BUFFER STRING-TEXT u8
 
-\ No item row: the body walk reads the run as source, the literal a body's
+\ No item: the body walk reads the run as source, the literal a body's
 \ s" ..." text is.
 : STRING-ITEM ( str -- ) {: s:str :}
    s STR:LEN 4 + STRING-TEXT-RESERVE
@@ -2526,21 +2526,21 @@ DYNAMIC-BUFFER STRING-TEXT u8
    DEF-CLOSE ;
 
 \ No record slot or code space left is rejected after the name, naming it.
-: DEF-ADDR-ROW ( str bool -- ) {: kw:str cell?:bool :}
+: DEF-ADDR-START ( str bool -- ) {: kw:str cell?:bool :}
    kw OPERAND  kw TOKEN$ REJECTION:NOT-A-NAME
    DKIND:ADDR DNAME-ALLOC or cell? if DNAME-CELL or then DEF-START
    DEF-ADDR-TAIL ;
 
 \ A compiled defining word reaches `create` through the engine primitive,
-\ which calls the row through CREATEP-CELL. The keyword's hook belongs to the
+\ which calls this word through CREATEP-CELL. The keyword's hook belongs to the
 \ interpreting `create` only; `-- ^a` is published at both, or the word
 \ made is E-UNDEFINED where it is next read.
-: DEF-CREATE-ROW ( -- )
-   s" create" false DEF-ADDR-ROW
+: DEF-CREATE ( -- )
+   s" create" false DEF-ADDR-START
    DEF-ADDR-PUBLISH ;
 
 : DEF-ADDR ( str bool -- )
-   DEF-ADDR-ROW
+   DEF-ADDR-START
    DEF-ADDR-HOOK
    DEF-ADDR-PUBLISH ;
 
@@ -2580,7 +2580,7 @@ variable DEF-VALUE
    name TOKEN$ wid DKIND:CAST DEF-RECORD
    s end DEF-SIG-INNER ;
 
-\ A row the checker rejects throws before DEF-FIXED counts the record, so no
+\ A name the checker rejects throws before DEF-FIXED counts the record, so no
 \ callable name is left.
 : DEF-REGISTER-IDENTITY ( str str n -- ) {: s:str sig:str off:n :}
    SOURCE-OWNER-A @ off PKG-OPERATION {: own:n :}
@@ -2600,7 +2600,7 @@ EXPORT CHECK:REC-WIDE-PUBLISH
 : DEF-CAST-FACTS ( -- )
    REC-WIDE-PUBLISH ;
 
-: DEF-CAST-ROW ( -- )
+: DEF-CAST ( -- )
    TOKEN$ {: kw:str :}
    DEF-CAST-NAME  kw TOKEN$ REJECTION:NOT-A-NAME
    DEF-CAST-HEAD
@@ -2923,7 +2923,7 @@ EXPORT CHECK:KW-IMMEDIATE
       KW-VARIABLE of s" variable" true DEF-ADDR 1 cells allot endof
       KW-CONSTANT of DEF-CONSTANT endof
       KW-DEFER of DEF-DEFER endof
-      KW-CAST of DEF-CAST-ROW endof
+      KW-CAST of DEF-CAST endof
       KW-LINEAR of DEF-LINEAR endof
       KW-IMMEDIATE of imm-mark endof
    endcase
@@ -2932,7 +2932,7 @@ EXPORT CHECK:KW-IMMEDIATE
 public
 
 : INSTALL-CREATE ( -- )
-   ['] DEF-CREATE-ROW data-base CREATEP-CELL + xt! ;
+   ['] DEF-CREATE data-base CREATEP-CELL + xt! ;
 
 ;package
 
@@ -2950,7 +2950,7 @@ EXPORT SOURCE-ROOT:TEXT-MARK
 EXPORT SOURCE-ROOT:TEXT-UNWOUND
 
 \ A number is pushed and a word run, each under the floor: the token's effect
-\ on the stack is the program's, so this row, and every row here that
+\ on the stack is the program's, so this word, and every word here that
 \ runs program code, states none of it.
 : PUSH-NUM ( -- )
    [: VALUE @ TOP-EV-NUM HOOK ;] CELL-LITERAL RUN-LITERAL ;
@@ -3001,14 +3001,14 @@ EXPORT SOURCE-ROOT:TEXT-UNWOUND
    s" required" TOKEN-IS? if true exit then
    s" provided" TOKEN-IS? ;
 
-\ A row's private wid of 0 means no private section, not hb's global wordlist.
+\ A package record's private wid of 0 means no private section, not hb's global wordlist.
 : HOST-PKG-REC ( n -- ^n ) {: src:n :}
-   src SYM-PKG$ WL:NAMESPACE WL-PROBE {: row:^ :}
-   row XREF-FOUND? 0= if XREF-NULL exit then
+   src SYM-PKG$ WL:NAMESPACE WL-PROBE {: rec:^ :}
+   rec XREF-FOUND? 0= if XREF-NULL exit then
    src SYM-ROW SYM.VIS @ SYM-PUBLIC = if
-      src SYM-NAME$ row XREF-PKG-PUBLIC XREF-FIND-WL exit
+      src SYM-NAME$ rec XREF-PKG-PUBLIC XREF-FIND-WL exit
    then
-   row XREF-PKG-PRIVATE {: wid:n :}
+   rec XREF-PKG-PRIVATE {: wid:n :}
    wid 0= if XREF-NULL exit then
    src SYM-NAME$ wid XREF-FIND-WL ;
 

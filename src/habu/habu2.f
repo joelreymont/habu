@@ -15,7 +15,7 @@
 \ its word. Its slot is &dict[NDICT+1], above the parent's pending slot; one
 \ publish counts both and every abandon path leaves both uncounted.
 \
-\ The replay overlay: six rows typed only for package CHECKER-OVERLAY.
+\ The replay overlay: six primitives typed only for package CHECKER-OVERLAY.
 \ replay-open saves the scope into the REPLAY-SCOPE band and replay-close puts
 \ it back, so no caller hands the engine a state to restore; the one mark a
 \ caller hands, replay-widn!'s, the band bounds below. A pending definition is
@@ -320,7 +320,7 @@ public
 
 \ Push the pending definition's name, the body text's first token (DEF-TKA
 \ is stale once a multi-line body refills the reader); x11 is left alone.
-\ The token is PKG:tail, so the checker's row is ( pkg, tail ) PUBLIC.
+\ The token is PKG:tail, so the checker's symbol is ( pkg, tail ) PUBLIC.
 : C-PUSH-DREC-NAME ( -- )
    LBL LBL {: scan:label done:label :}
    9 XREG-RBASE BODY-TEXT:BASE-CELL LDR,      \ x9 = name start (body text base)
@@ -746,7 +746,7 @@ public
 ;package
 
 \ The bodies of the definition and replay writers: each checks before it writes
-\ a row, so no reader sees a half-written one. FPRIM frames x30 around each.
+\ a record, so no reader sees a half-written one. FPRIM frames x30 around each.
 package DEFWRITE
 
 \ The rejection at the label: the text and the primitive's lr, which BLs in the
@@ -887,7 +887,7 @@ variable LREPLAYTRAP
    15 11 8 STR,  14 XREG-RBASE WIDN-CELL STR,
    15 XREG-RBASE BOOT:NAMESPACE-WL-CELL LDR,  15 11 40 STR,
    PUBLISH,
-   HW-RAISE,                                          \ an overlay's row dies at replay-close
+   HW-RAISE,                                          \ an overlay's record dies at replay-close
    9 NDICT 1 SUBI,  9 G-PUSH
    done B,
    s" E-SEAL-VIOLATION habu: namespace-record with a definition pending, no record room, an empty name or one reaching the code ceiling, a colon at an edge or twice, or a name already recorded"
@@ -902,7 +902,7 @@ variable LREPLAYTRAP
    0 G-POP
    0 NDICT CMP,  C-CS bad BCOND,
    9 0 REC-AT,
-   14 9 40 LDR,  14 0 CMPI,  C-GE bad BCOND,             \ a live package row
+   14 9 40 LDR,  14 0 CMPI,  C-GE bad BCOND,             \ a live package record
    15 WL:RETIRED invert MOVN,  14 15 CMP,  C-EQ bad BCOND,
    15 WL:RETIRED-NAMESPACE invert MOVN,  14 15 CMP,  C-EQ bad BCOND,
    14 9 8 LDR,  14 bad CBNZ,
@@ -926,7 +926,7 @@ variable LREPLAYTRAP
    bad NOT-PENDING,
    4 NDICT CMP,  C-CS bad BCOND,
    5 4 REC-AT,
-   14 5 40 LDR,  14 0 CMPI,  C-LT bad BCOND,           \ a package row or a retired record has no live body
+   14 5 40 LDR,  14 0 CMPI,  C-LT bad BCOND,           \ a package record or a retired one has no live body
    14 5 16 LDR,  14 14 DNAME-INT ANDI,  14 bad CBNZ,  \ an internal body: the alias would drop its gate
    bad DICT-ROOM,
    bad NAME-SIZE,
@@ -958,7 +958,7 @@ variable LREPLAYTRAP
 \ package-scope! ( n n -- )
 : PACKAGE-SCOPE ( -- )
    LBL LBL LBL LBL LBL LBL LBL LBL {: bad set inline scan part top store done :}
-   1 G-POP  0 G-POP                                   \ x1 = the parent wid, x0 = the row
+   1 G-POP  0 G-POP                                   \ x1 = the parent wid, x0 = the record
    15 0 MOVN,  0 15 CMP,  C-NE set BCOND,
       1 bad CBNZ,                                     \ only `-1 0` clears
       9 0 MOVZ,
@@ -970,7 +970,7 @@ variable LREPLAYTRAP
    set LBL,
    0 NDICT CMP,  C-CS bad BCOND,
    9 0 REC-AT,
-   14 9 40 LDR,  14 0 CMPI,  C-GE bad BCOND,             \ a live package row
+   14 9 40 LDR,  14 0 CMPI,  C-GE bad BCOND,             \ a live package record
    15 WL:RETIRED invert MOVN,  14 15 CMP,  C-EQ bad BCOND,
    15 WL:RETIRED-NAMESPACE invert MOVN,  14 15 CMP,  C-EQ bad BCOND,
    12 9 8 LDR,  12 bad CBZ,
@@ -1092,10 +1092,10 @@ variable LREPLAYTRAP
 : RECORD-REKEY ( -- )
    3 G-POP  HIDX-EMIT:LREKEY LABEL@ BL, ;
 
-\ replay-private ( n bool -- ) namespace index, flag: true gives the row a
-\ fresh private wid, as `package` gives one to a row a qualified definition
+\ replay-private ( n bool -- ) namespace index, flag: true gives the record a
+\ fresh private wid, as `package` gives one to a record a qualified definition
 \ made; false takes back the one it gave. replay-close puts WIDN back but
-\ nothing of a row below the saved NDICT, so the owner logs each grant and
+\ nothing of a record below the saved NDICT, so the owner logs each grant and
 \ takes it back before the close.
 : REPLAY-PRIVATE ( -- )
    LBL LBL LBL {: bad give done :}
@@ -1105,7 +1105,7 @@ variable LREPLAYTRAP
    14 8 REPLAY-SCOPE:LATCH BAND-OFF LDR,  14 bad CBZ,   \ no overlay
    3 NDICT CMP,  C-CS bad BCOND,
    9 3 REC-AT,
-   14 9 40 LDR,  14 0 CMPI,  C-GE bad BCOND,             \ a live package row
+   14 9 40 LDR,  14 0 CMPI,  C-GE bad BCOND,             \ a live package record
    15 WL:RETIRED invert MOVN,  14 15 CMP,  C-EQ bad BCOND,
    15 WL:RETIRED-NAMESPACE invert MOVN,  14 15 CMP,  C-EQ bad BCOND,
    15 XREG-RBASE DICT-CHANGES-CELL LDR,  15 15 1 ADDI,  15 XREG-RBASE DICT-CHANGES-CELL STR,
@@ -1312,7 +1312,7 @@ package ENGINE-EMIT
 
 public
 \ `immediate` writes one flag cell of the record just published and emits
-\ nothing, through the alias. The imm-mark row's body is this word too.
+\ nothing, through the alias. The imm-mark primitive's body is this word too.
 : C-IMMEDIATE ( -- )
    9 NDICT 0 ADDI,  9 9 1 SUBI,  10 DREC MOVZ,  9 9 10 MUL,  9 DBASE 9 ADD,
    11 XREG-RBASE REGION-ALIAS:DELTA-CELL LDR,  11 9 11 ADD,   \ x11 = the record through the alias
@@ -1502,9 +1502,9 @@ public
    17 16 ADDRESS-CELLS:LOCK-CELL ADDI,
    6 0 MOVZ, 6 17 STLR, ;
 
-\ Reacquire the row backing after SYS,. Only ordinals live in the index, so
+\ Reacquire the entries' backing after SYS,. Only ordinals live in the index, so
 \ moving this backing does not invalidate any entry.
-: MARK-ROWS ( -- )
+: MARK-ENTRIES ( -- )
    5 4 ADDRESS-CELLS:BASE-FIELD LDR,
    11 4 ADDRESS-CELLS:MODE-FIELD LDR,
    LBL {: mapped:label :}
@@ -1526,9 +1526,9 @@ public
    7 10 3 LSLI, 7 7 ADDRESS-CELLS:INDEX-HEADER ADDI,
    7 6 CMP, C-HI bad BCOND, ;
 
-\ x8 = index, x10 = slots, x5 = current rows, x13 = row count, x12 = key.
-\ A slot holds ordinal+1; compare the exact offset in that authoritative row.
-\ Return x7 = tagged row on a hit, or x6 = empty slot / x11 = its bucket.
+\ x8 = index, x10 = slots, x5 = current entries, x13 = entry count, x12 = key.
+\ A slot holds ordinal+1; compare the exact offset in that authoritative entry.
+\ Return x7 = tagged entry on a hit, or x6 = empty slot / x11 = its bucket.
 \ Probe at most the capacity even if a malformed derived table has no hole.
 : INDEX-PROBE ( label label label -- ) {: hit:label miss:label bad:label :}
    LBL {: probe:label :}
@@ -1546,13 +1546,13 @@ public
       11 11 1 ADDI, 11 11 17 AND,
       14 14 1 SUBI, probe B, ;
 
-\ Build a replacement solely from the ordered rows. It is complete before the
-\ old index is unmapped; failure leaves authoritative rows/header untouched.
+\ Build a replacement solely from the ordered entries. It is complete before the
+\ old index is unmapped; failure leaves authoritative entries/header untouched.
 \ Existing duplicate keys retain their first ordinal.
 \ Stack scratch: 144 new slots, 152 new map, 160 incoming key, 168 old map.
 : INDEX-BUILD ( label label label -- ) {: lookup:label full:label bad:label :}
    LBL LBL LBL LBL LBL LBL LBL LBL LBL
-   {: size:label sized:label mapped:label rows:label hole:label next:label
+   {: size:label sized:label mapped:label entries:label hole:label next:label
       built:label publish:label released:label :}
    8 SP 168 STR, 12 SP 160 STR,
    7 ADDRESS-CELLS:INDEX-MAX-SLOTS 2 / 1- LIT64,
@@ -1572,17 +1572,17 @@ public
       NR-MUNMAP SYS, full B,
    mapped LBL,
    0 SP 152 STR, 8 0 0 ADDI,
-   MARK-HEADER MARK-ROWS
+   MARK-HEADER MARK-ENTRIES
    10 SP 144 LDR,
    10 8 ADDRESS-CELLS:INDEX-SLOTS STR,
    13 8 ADDRESS-CELLS:INDEX-COUNT STR,
    3 0 MOVZ,
-   rows LBL, 3 13 CMP, C-CS built BCOND,
+   entries LBL, 3 13 CMP, C-CS built BCOND,
       7 3 3 LSLI, 7 5 7 ADD, 12 7 0 LDR,
       7 RELOC:XTCELL-OFF-MASK LIT64, 12 12 7 AND,
       next hole bad INDEX-PROBE
    hole LBL, 7 3 1 ADDI, 7 6 0 STR,
-   next LBL, 3 3 1 ADDI, rows B,
+   next LBL, 3 3 1 ADDI, entries B,
    built LBL,
    0 SP 168 LDR, 0 publish CBZ,
    1 0 ADDRESS-CELLS:INDEX-SLOTS LDR,
@@ -1596,10 +1596,10 @@ public
    publish LBL,
    8 SP 152 LDR, 8 16 ADDRESS-CELLS:INDEX-CELL STR,
    12 SP 160 LDR,
-   MARK-ROWS
+   MARK-ENTRIES
    lookup B, ;
 
-\ The row was written and every fallible allocation/release is over. Publish
+\ The entry was written and every fallible allocation/release is over. Publish
 \ its derived entry and finally the live count while still holding the mutex.
 : MARK-COMMIT-INDEX ( -- )
    8 16 ADDRESS-CELLS:INDEX-CELL LDR,
@@ -1633,7 +1633,7 @@ public
    6 SP 184 STR,
    host LBL,
    MARK-HEADER
-   \ A cell outside DATA and the open image stops the process: a dropped row
+   \ A cell outside DATA and the open image stops the process: a dropped entry
    \ would leave a stale address in a saved image.
    12 9 16 SUB,
    6 RELOC:XTCELL-OFF-MAX LIT64, 12 6 CMP, C-HI band BCOND,
@@ -1665,7 +1665,7 @@ public
    8 16 ADDRESS-CELLS:INDEX-CELL LDR,
    10 8 ADDRESS-CELLS:INDEX-SLOTS LDR,
    hit missing shape INDEX-PROBE
-   \ A cell declared again keeps one row, since a second would relocate it
+   \ A cell declared again keeps one entry, since a second would relocate it
    \ twice; a second kind stops the process.
    hit LBL,
       6 12 15 ORR, 7 6 CMP, C-EQ ret BCOND, kind B,
@@ -1680,7 +1680,7 @@ public
       lookup full shape INDEX-BUILD
    grow LBL,
       \ Overflow checks precede doubling and the byte product. mmap and copying
-      \ complete before publication; failure preserves the old header and rows.
+      \ complete before publication; failure preserves the old header and entries.
       7 ADDRESS-CELLS:MAX-ENTRIES 2 / LIT64,
       10 7 CMP, C-HI full BCOND,
       10 10 1 LSLI, 10 SP 144 STR,
@@ -1719,7 +1719,7 @@ public
       11 1 MOVZ, 11 4 ADDRESS-CELLS:MODE-FIELD STR,
       MARK-COMMIT-INDEX ret B,
    full LBL,
-      \ Every branch here leaves the header, rows and index whole, so the throw is
+      \ Every branch here leaves the header, entries and index whole, so the throw is
       \ safe to catch.
       MARK-HEADER MARK-UNLOCK
       9 -9855 A64ICODE:LIT64,  CRASH:LFAULTREC A64ICODE:LABEL@ A64ICODE:B,
@@ -2099,7 +2099,7 @@ package LABELS
    LBL LBCS !
    LBL LHIDXADD !  LBL LHIDXBUILD !
    LBL HIDX-EMIT:LREBUILD !  LBL HIDX-EMIT:LFULL !  LBL HIDX-EMIT:LREKEY !
-   LBL WLFIND:LENTRY !  LBL WLFIND:LPAIR !  LBL LHEADROW !
+   LBL WLFIND:LENTRY !  LBL WLFIND:LPAIR !  LBL LHEADREC !
    LBL EM-DEF-OCC:LCOUNT !  LBL EM-DEF-OCC:LAPPEND !
    LBL EM-DEF-OCC:LISSUE !  LBL EM-DEF-OCC:LINIT !
    LBL EM-DEF-OCC:LBEFORE !  LBL EM-DEF-OCC:LAFTER !  LBL EM-DEF-OCC:LMATCH !
@@ -2249,7 +2249,7 @@ package ENGINE-EMIT
    EMIT-FLUSH
    EMIT-FIND
    WLFIND:EMIT
-   EMIT-HEAD-ROW
+   EMIT-HEAD-REC
    EMIT-FIND-USED
    EMIT-SCOPE-REC
    DEFWRITE:EMIT-REPLAY-TRAP
