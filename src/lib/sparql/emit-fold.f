@@ -110,8 +110,20 @@ private
    r s"  CROSS JOIN " +JOIN
    plan it ITEM-TABLE @ it ITEM-COLUMNS @ r JOIN-TABLE drop ;
 
-\ Joins item at, a derived table or a triple of one description source, into
-\ r less settled variables; the drivers after it before index to join this r.
+\ Joins the group union item into r: unjoined where BRANCHES-READ?, else as
+\ the UNION ALL of its kept branches, each joining what it left unjoined.
+: GROUP-UNION-STEP ( ^plan ^item ^relation -- )
+   {: plan it:^ r:^ :}
+   it ITEM-BRANCHES @ {: b:^ :} it ITEM-COLUMNS @ {: cols:^ :}
+   plan it BRANCHES-READ? if b cols r UNJOINED exit then
+   plan b WRITE-KEPT
+   plan NEW-SQL {: t:^ :} plan t b BRANCHES-KEPT @ cols false +UNION-TEXT
+   r s"  CROSS JOIN " +JOIN
+   plan t cols r JOIN-TABLE drop ;
+
+\ Joins item at, a triple of one description source, a group union or
+\ another derived table, into r less settled variables; the drivers after
+\ it before index to join this r.
 : JOIN-STEP ( ^plan ^VEC:vector<item> n n ^relation -- )
    {: plan items:^ at:n to:n r:^ :}
    items at VEC:AT {: it:^ :}
@@ -126,6 +138,7 @@ private
       r done FORGET-ALL
       work mark ARENA:CUT exit
    then
+   it ITEM-BRANCHES @ NULL-PTR <> if plan it r GROUP-UNION-STEP exit then
    plan it r TABLE-STEP ;
 
 \ The scope the OPTIONAL's FILTERs read: LeftJoin tests them on the rows the
@@ -136,26 +149,37 @@ private
    plan scope COPY-SCOPE {: seen:^ :}
    plan seen it ITEM-COLUMNS @ NULL-PTR false MEET-ALL seen ;
 
+\ The OPTIONAL's derived table; of a group of a union's branches, its SELECT,
+\ which joins the union's table where the group left it unjoined.
+: SIDE-TABLE ( ^plan ^item -- ^rel )
+   {: plan it:^ :}
+   it ITEM-BRANCHES @ NULL-PTR = if it ITEM-TABLE @ exit then
+   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
+   plan WORK-AL [type] relation ALLOC:NEW {: u:^ :}
+   it ITEM-TABLE @ it ITEM-WHERE @ it ITEM-COLUMNS @ u INIT-RELATION
+   it ITEM-BRANCHES @ u RELATION-BRANCHES !
+   plan u WRITE-WHOLE plan u SUBSELECT drop
+   work mark ARENA:CUT ;
+
 \ Appends the OPTIONAL's table to r's FROM, its columns meeting r's bindings
 \ in on: a group's FROM as it is, its WHERE in on, else a derived table.
 : +OPTIONAL-TABLE ( ^plan ^item ^relation ^clause -- ^VEC:vector<binding> )
    {: plan it:^ r:^ on:^ :}
    it ITEM-WHERE @ {: where:^ :} it ITEM-COLUMNS @ {: cols:^ :}
    r RELATION-FROM @ {: from:^ :}
-   where NULL-PTR = if
-      plan plan it ITEM-TABLE @ from +AS cols RELABEL
-   else from it ITEM-TABLE @ +VIEW then
+   it ITEM-BRANCHES @ NULL-PTR = where NULL-PTR <> and {: view:bool :}
+   view if from it ITEM-TABLE @ +VIEW
+   else plan plan plan it SIDE-TABLE from +AS cols RELABEL then
    \ Before ADOPT-ALL, which consumes a list longer than the scope.
    plan it r RELATION-BINDINGS @ FILTER-SCOPE {: seen:^ :}
    plan r cols on ADOPT-ALL
-   where NULL-PTR <> if plan on where ABSORB then seen ;
+   view if plan on where ABSORB then seen ;
 
 \ LeftJoin: P LEFT JOINs the FROM, ON P meeting the scope and P's FILTERs,
 \ unless it joins branch by branch. An empty FROM is one empty row.
 : OPTIONAL-STEP ( ^plan ^item ^relation -- )
    {: plan it:^ r:^ :}
    plan it r RELATION-BINDINGS @ BY-BRANCH? if plan it r BY-BRANCH exit then
-   plan it ITEM-BRANCHES @ WRITE-UNION
    r RELATION-FROM @ {: from:^ :}
    from EMPTY? if
       plan plan TEXTS s" (SELECT)" TEXT-REL from +AS drop
@@ -604,15 +628,14 @@ private
    NULL-PTR it ITEM-BRANCHES ! ;
 
 \ Joins the union item into r, by arms where DISTRIBUTED? holds, else as one
-\ table, which names the tables a group union's branches read whole.
+\ table.
 : UNION-STEP ( ^plan ^item ^relation -- )
    {: plan it:^ r:^ :}
    plan it r DISTRIBUTED? if plan it r ARMS-STEP exit then
    it ITEM-KIND @ KIND-UNION KIND-EQ if
       plan it plan it ROWS-UNION? r UNION-SQL exit
    then
-   plan it BRANCHES-READ? 0= if plan it ITEM-BRANCHES @ WRITE-KEPT then
-   plan it r TABLE-STEP ;
+   plan it r GROUP-UNION-STEP ;
 
 \ The inputs a run's waiting unions and walks fold on: before a driver
 \ UNLINKED? holds of, and at the run's end.
@@ -963,15 +986,12 @@ STRUCTURE unshared DERIVE addr FIELD var n FIELD terms ^n ;STRUCTURE
    loop
    plan items rot items VEC:COUNT r RUN ;
 
-\ r's solutions are a union's when r folded that one joined item alone;
-\ else r reads the items' branches whole.
-: KEEP-BRANCHES ( ^plan ^VEC:vector<item> ^relation -- )
-   {: plan items:^ r:^ :}
-   items VEC:COUNT 1 = if items 0 VEC:AT JOINED-ITEM? else false then
-   if
-      items 0 VEC:AT ITEM-BRANCHES @ r RELATION-BRANCHES ! exit
-   then
-   items VEC:COUNT 0 ?do plan items i VEC:AT ITEM-BRANCHES @ WRITE-KEPT loop ;
+\ r's solutions are a union's when r folded that one joined item alone.
+: KEEP-BRANCHES ( ^VEC:vector<item> ^relation -- )
+   {: items:^ r:^ :}
+   items VEC:COUNT 1 <> if exit then
+   items 0 VEC:AT {: it:^ :}
+   it JOINED-ITEM? if it ITEM-BRANCHES @ r RELATION-BRANCHES ! then ;
 
 \ The items' one item where it is a triple, else NULL-PTR.
 : LONE-TRIPLE ( ^VEC:vector<item> -- ^item )
@@ -1196,7 +1216,7 @@ STRUCTURE unshared DERIVE addr FIELD var n FIELD terms ^n ;STRUCTURE
       \ The fold only drops FILTERs, so an empty list stays as collected.
       bare if filters else plan AL filters [type] n COPY-VEC then
       plan PLAN-COLLECTED !
-      plan items r filters FOLD-ALL plan items r KEEP-BRANCHES
+      plan items r filters FOLD-ALL items r KEEP-BRANCHES
       bare if items LONE-TRIPLE r RELATION-TRIPLE ! then
    then
    outer plan PLAN-COLLECTED !

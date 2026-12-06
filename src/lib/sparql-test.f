@@ -4738,7 +4738,7 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    \ A path union's branch walks after a step: it keeps the step's fresh
    \ `/` variable and drops ?s, which nothing reads.
    s" SELECT ?o WHERE { ?s (t:22|t:20/t:21+) ?o }"
-   s" t3r AS (SELECT t2.v2 AS v2 FROM" s" t2.v0 AS v0"
+   s" t2r AS (SELECT t1.v2 AS v2 FROM" s" t1.v0 AS v0"
    s" {'head':{'vars':['o']},'results':{'bindings':[{'o':{'type':'uri','value':'urn:test:4'}},{'o':{'type':'uri','value':'urn:test:2'}},{'o':{'type':'uri','value':'urn:test:2'}}]}}"
    ALONE
    \ GRAPH ?g reads the ?g its group binds.
@@ -4749,8 +4749,8 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    \ A union joined branch by branch: c keeps ?c, which only a branch's
    \ meeting reads, and m drops it.
    s" SELECT ?s ?w ?l WHERE { ?s t:20 ?c OPTIONAL { { ?s t:30 ?w } UNION { ?c rdfs:label ?l } } }"
-   s" t5 AS MATERIALIZED (SELECT t4.v0 AS v0, t4.v1 AS v1, row_number() OVER () AS rn FROM"
-   s" t7.v1 AS v1"
+   s" t2 AS MATERIALIZED (SELECT t1.v0 AS v0, t1.v1 AS v1, row_number() OVER () AS rn FROM"
+   s" t6.v1 AS v1"
    s" {'head':{'vars':['s','w','l']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:3'},'w':{'type':'literal','value':'12','datatype':'http://www.w3.org/2001/XMLSchema#integer'}},{'s':{'type':'uri','value':'urn:test:3'},'l':{'type':'literal','value':'Lathe'}},{'s':{'type':'uri','value':'urn:test:4'},'w':{'type':'literal','value':'0.25','datatype':'http://www.w3.org/2001/XMLSchema#decimal'}},{'s':{'type':'uri','value':'urn:test:4'},'l':{'type':'literal','value':'Mill'}},{'s':{'type':'uri','value':'urn:test:5'},'l':{'type':'literal','value':'Lathe'}}]}}"
    ALONE
    \ c's rows carry the FILTER on the ?c they bind.

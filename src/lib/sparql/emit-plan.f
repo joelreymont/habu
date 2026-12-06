@@ -172,10 +172,11 @@ MUTUAL relation item branches
 STRUCTURE branches DERIVE addr
    FIELD kept ^VEC:vector<relation>  \ NULL-PTR where item builds them
    FIELD item ^item  \ the source union item, else NULL-PTR
-   \ The source union's table the fold joined empty, until a step writes it;
-   \ NULL-PTR where the fold joined none.
-   FIELD table ^rel
-   \ With table, the item's columns a join meets; else NULL-PTR.
+   \ The union's columns while the fold leaves its table unjoined, until a
+   \ whole read joins it; else NULL-PTR.
+   FIELD columns ^VEC:vector<binding>
+   \ Where the fold left a source union unjoined, the item's columns a join
+   \ meets; else NULL-PTR.
    FIELD joined ^VEC:vector<binding>
 ;STRUCTURE
 

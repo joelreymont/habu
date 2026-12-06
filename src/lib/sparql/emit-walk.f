@@ -969,6 +969,7 @@ STRUCTURE term-list DERIVE addr
    w WALK-ROOTED @ 0= b NULL-PTR = or if
       plan rp WRITE-WHOLE plan w v rp av bv +PAIRS
    else
+      plan b WRITE-KEPT
       plan b [: >r 0<> if v s"  UNION ALL " +SQL then
          plan w v r> av bv +PAIRS false ;] ANY-OF drop
    then v s" )" +TEXT ;

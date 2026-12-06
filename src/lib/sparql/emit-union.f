@@ -28,10 +28,10 @@
 \ has no FILTER and is a walk's steps, a group of a UNION or GRAPH that may
 \ join by arms, or, where the query groups and may group per branch, its WHERE
 \ or a union, GRAPH or path member in the WHERE or in nested groups the WHERE
-\ joins. There the fold joins the union's table empty, and each step that
-\ reads the relation whole, not branch by branch, writes it first; one that
-\ reads only the branches leaves it empty and unread. Elsewhere its fold
-\ builds its branches again, to write its table or to join by arms.
+\ joins. There the fold leaves the union's table unjoined, and each step
+\ that reads the relation whole, not branch by branch, joins it first; one
+\ that reads only the branches never builds it. Elsewhere its fold builds
+\ its branches again, to write its table or to join by arms.
 
 require src/lib/sparql/store.f
 require src/lib/sparql/parse.f
@@ -1021,28 +1021,31 @@ STRUCTURE from-run DERIVE addr
    out s" )" +TEXT
    work mark ARENA:CUT ;
 
-\ Writes b's source union table by +UNION-OF unless b is NULL-PTR or the
-\ table is NULL-PTR or written.
-: WRITE-UNION ( ^plan ^branches -- )
-   {: plan b:^ :}
-   b NULL-PTR = if exit then
-   b BRANCHES-TABLE @ {: t:^ :}
-   t NULL-PTR = if exit then
-   t EMPTY? 0= if exit then
-   b BRANCHES-ITEM @ {: u:^ :}
-   plan t u u ITEM-UNION-COLUMNS @ false +UNION-OF ;
-
-\ Writes the union tables r reads whole, its branches' before its own,
-\ which reads them.
+\ Joins the union r's fold left unjoined, its kept branches' first, under
+\ a new alias; r's bindings of its columns become that table's.
 : WRITE-WHOLE ( ^plan ^relation -- )
    {: plan r:^ :}
    r RELATION-BRANCHES @ {: b:^ :}
    b NULL-PTR = if exit then
+   b BRANCHES-COLUMNS @ {: cols:^ :}
+   cols NULL-PTR = if exit then
+   NULL-PTR b BRANCHES-COLUMNS !
    b BRANCHES-KEPT @ {: bs:^ :}
    bs LEN 0 ?do plan bs i VEC:AT RECURSE loop
-   plan b WRITE-UNION ;
+   plan NEW-SQL {: t:^ :}
+   b BRANCHES-ITEM @ {: u:^ :}
+   u NULL-PTR <> if plan t u cols false +UNION-OF
+   else plan t bs cols false +UNION-TEXT then
+   plan t r RELATION-FROM @ +AS {: alias:str :}
+   \ r may have dropped a column's variable, and may bind others.
+   r RELATION-BINDINGS @ {: scope:^ :}
+   cols VEC:COUNT 0 ?do
+      cols i VEC:AT {: c:^ :}
+      scope c BINDING-VAR @ FIND-VAR {: k:n :}
+      k -1 > if plan scope k VEC:AT alias c SET-COLUMN then
+   loop ;
 
-\ Writes the union tables b's kept branches read whole.
+\ Joins the unions b's kept branches left unjoined.
 : WRITE-KEPT ( ^plan ^branches -- )
    {: plan b:^ :}
    b NULL-PTR = if exit then
@@ -1072,20 +1075,28 @@ STRUCTURE from-run DERIVE addr
       i bs i VEC:AT q execute if true unloop exit then
    loop false ;
 
-\ Joins a union item: empty where BRANCHES-READ?, its branches keeping its
-\ JOINED-VARS, else their union; the group tests a rows union's ok column.
+\ Leaves the union's table unjoined, b keeping its columns cols, which r,
+\ binding nothing yet, binds as copies until a whole read joins it.
+: UNJOINED ( ^branches ^VEC:vector<binding> ^relation -- )
+   {: b:^ cols:^ r:^ :}
+   cols b BRANCHES-COLUMNS !
+   r RELATION-BINDINGS @ {: scope:^ :}
+   cols VEC:COUNT 0 ?do cols i VEC:AT scope COPY-BINDING loop ;
+
+\ Joins a union item: unjoined where BRANCHES-READ?, its branches keeping
+\ its JOINED-VARS, else their union; the group tests a rows union's ok
+\ column.
 : UNION-SQL ( ^plan ^item bool ^relation -- )
    {: plan it:^ rows:bool group:^ :}
-   group s"  CROSS JOIN " +JOIN
    it ITEM-UNION-COLUMNS @ {: cols:^ :}
    plan it BRANCHES-READ? if
       it ITEM-BRANCHES @ {: b:^ :}
-      plan NEW-SQL {: t:^ :} t b BRANCHES-TABLE !
       plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
       plan plan it JOINED-VARS COPY-SCOPE b BRANCHES-JOINED !
       work mark ARENA:CUT
-      plan t cols group JOIN-TABLE drop exit
+      b cols group UNJOINED exit
    then
+   group s"  CROSS JOIN " +JOIN
    plan NEW-SQL {: t:^ :} plan t it cols rows +UNION-OF
    plan t cols group JOIN-TABLE {: alias:str :}
    rows 0= if exit then

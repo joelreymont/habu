@@ -488,7 +488,7 @@ private
    plan NEXT-ALIAS {: name:str :} plan NEXT-ALIAS {: met:str :}
    plan AL 0 [type] relation VEC:NEW {: arms:^ :}
    plan AL 0 [type] str VEC:NEW {: nums:^ :}
-   it ITEM-BRANCHES @ {: b:^ :}
+   it ITEM-BRANCHES @ {: b:^ :} plan b WRITE-KEPT
    b BRANCHES-ITEM @ NULL-PTR <> if
       plan TREE SYNTAX-ARENA @ ARENA:ALLOCATOR plan PLAN-SPARE NEW-REGION
    else NULL-PTR then {: rg:^ :}

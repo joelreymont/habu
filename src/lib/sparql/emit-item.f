@@ -514,13 +514,14 @@ STRUCTURE leaf DERIVE addr
       else plan it r +PROBES then
    loop ;
 
-\ The branches, none statically empty, as one UNION ALL derived table and
-\ as the item's branches; with exact, its leaves' probes: it may join by arms.
+\ The branches, none statically empty, as the item's branches and the
+\ columns of their UNION ALL; with exact, its leaves' probes: it may join by
+\ arms.
 : UNION-CHILD ( ^plan ^VEC:vector<item> ^VEC:vector<relation> bool -- )
    {: plan items:^ branches:^ exact:bool :}
    branches VEC:COUNT 0= if
       plan items plan NEW-SQL plan 0 NEW-BINDINGS true CHILD-ITEM exit
-   then plan items plan branches false UNION-TABLE false CHILD-ITEM
+   then plan items NULL-PTR plan branches COLUMNS false CHILD-ITEM
    plan AL branches NULL-PTR NEW-BRANCHES
    items dup VEC:COUNT 1- VEC:AT {: it:^ :} it ITEM-BRANCHES !
    exact if plan it LEAF-PROBES then ;
@@ -582,8 +583,9 @@ STRUCTURE leaf DERIVE addr
    state g VARIABLE? if
       plan g VAR {: v:n :}
       \ Meeting a g that r binds adds to r's WHERE.
-      r RELATION-BINDINGS @ v FIND-VAR -1 >
-      if NULL-PTR r RELATION-TRIPLE ! then
+      r RELATION-BINDINGS @ v FIND-VAR -1 > if
+         NULL-PTR r RELATION-TRIPLE ! plan r WRITE-WHOLE
+      then
       plan 0 NEW-BINDINGS {: own:^ :}
       own v KNOWN plan t TERM-LITERAL t BIND
       plan own LAST r RELATION-WHERE @ +OUTER
@@ -602,7 +604,7 @@ STRUCTURE leaf DERIVE addr
       plan g picks k READS? if plan branches node k items +GRAPH then
    loop plan items branches exact UNION-CHILD ;
 
-\ An OPTIONAL's group as a derived table.
+\ An OPTIONAL's group of no union's branches as a derived table.
 : SIDE-ITEM ( ^plan ^VEC:vector<item> ^relation -- ^item )
    {: plan items:^ r:^ :}
    plan items 0 KIND-OPTIONAL NEW-ITEM {: it:^ :}
@@ -683,10 +685,12 @@ STRUCTURE leaf DERIVE addr
    plan group items GROUP-SQL {: r:^ filters:^ :}
    outer plan PLAN-OPTIONAL !
    r RELATION-EMPTY? if exit then
-   items r AS-IS? if
+   r RELATION-BRANCHES @ NULL-PTR <> if
+      plan items r KIND-OPTIONAL AS-IS-ITEM
+   else items r AS-IS? if
       plan items r KIND-OPTIONAL AS-IS-ITEM
       r RELATION-JOINED? if plan r JOINED-TABLE over ITEM-TABLE ! then
-   else plan items r SIDE-ITEM then
+   else plan items r SIDE-ITEM then then
    {: it:^ :} filters it ITEM-FILTERS !
    r RELATION-BRANCHES @ it ITEM-BRANCHES !
    plan group r ROW-SUBJECT {: s:n :} s it ITEM-SUBJECT !

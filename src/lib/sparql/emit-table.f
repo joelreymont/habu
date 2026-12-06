@@ -685,15 +685,6 @@ STRUCTURE chain DERIVE addr
    {: plan out:^ branches:^ cols:^ ok:bool :}
    out s" (" +TEXT plan out branches cols ok +UNION-ALL out s" )" +TEXT ;
 
-\ The branches as one UNION ALL derived table, as +UNION-ALL writes them,
-\ and its columns.
-: UNION-TABLE ( ^plan ^VEC:vector<relation> bool
-      -- ^rel ^VEC:vector<binding> )
-   {: plan branches:^ ok:bool :}
-   plan branches COLUMNS {: cols:^ :}
-   plan NEW-SQL {: out:^ :}
-   plan out branches cols ok +UNION-TEXT out cols ;
-
 \ The relation as a derived table, and its columns.
 : SUBSELECT ( ^plan ^relation -- ^rel ^VEC:vector<binding> )
    {: plan r:^ :}
