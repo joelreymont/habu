@@ -999,11 +999,12 @@ TASK:MIN-STACK TASK:TASK HOLDER-TASK
 
 \ Holds the group, then ends without a wait once main has armed into it.
 : HOLDER-WORK ( -- )
-   HOLD-MS >MS AIO:TIMEOUT HOLD-TAG INTO-GROUP AIO:GROUP+
+   HOLD-MS >MS AIO:TIMEOUT dup HOLD-TICKET ! HOLD-TAG INTO-GROUP AIO:GROUP+
    1 HOLDER-HELD atomic!
    [: HOLDER-GO atomic@ 0<> ;] TEST-WAIT:POLL ;
 
-\ The holder never adopts main's record; its exit cleanup frees it.
+\ The holder never adopts main's record; its exit cleanup frees it and the
+\ holder's own timer behind it.
 : CASE-INTO-EXIT ( -- )
    0 HOLDER-HELD !  0 HOLDER-GO !
    P-R P-W PIPE-OPEN
@@ -1016,6 +1017,7 @@ TASK:MIN-STACK TASK:TASK HOLDER-TASK
    HOLDER-TASK TASK:THROW@ 0 T=
    HOLDER-TASK TASK:KILL
    INTO-TICKET @ AIO-TEST:FREE? TTRUE
+   HOLD-TICKET @ AIO-TEST:FREE? TTRUE
    P-R P-W PIPE-CLOSE ;
 
 \ Last, once every earlier task has ended: as many polls as entries read FREE

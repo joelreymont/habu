@@ -58,8 +58,9 @@
 \ to its FREE, and the group chunks; G.INBOX, written by any task, lock-free;
 \ G.END, written by its holder only; SINK, which every waker's task writes and
 \ none reads.
-\ TASK-LOCAL: AIO-REGISTERED, AIO-PARKED, HELD, FLOOR, the deadline heap and
-\ the descriptor table (TASK:+USER rows), and the host layer's event buffers.
+\ TASK-LOCAL: AIO-REGISTERED, AIO-PARKED, HELD, OWNED, FLOOR, the deadline
+\ heap and the descriptor table (TASK:+USER rows), and the host layer's event
+\ buffers.
 
 require src/lib/error.f
 require src/lib/memory.f
@@ -142,6 +143,8 @@ STRUCTURE record DERIVE addr
                                     \ inbox, or 0
    FIELD out n
    FIELD res n
+   FIELD owned-prev n               \ its OWNED neighbours, index plus 1, or 0
+   FIELD owned-next n
 ;STRUCTURE
 
 CAST: >TICKET ( ^record -- ticket )
@@ -197,6 +200,10 @@ TASK:+USER FD-CAP n
 
 \ The first group the task holds, plus 1, or 0; each next in G.HELD.
 TASK:+USER HELD n
+
+\ The first record the task owns and is not FREE, index plus 1, or 0; each
+\ next in RECORD-OWNED-NEXT. Only the task writes the list and its cells.
+TASK:+USER OWNED n
 
 \ The deadline of the record whose event last ended a wait, mono-ns: a later
 \ POLL-INTO's deadline is past it, so a holder that sleeps to it is not woken.
@@ -354,10 +361,9 @@ TASK:+USER FLOOR n
    GROUP-N @ dup 1 + GROUP-N ! ;
 
 \ ---- claim and give back ------------------------------------------------------
-\ FREE->ARMED. The owner is written before the store that makes the record
-\ ARMED, so a reader that sees ARMED sees its owner.
-: REC-OPEN ( ^record -- ) {: r:^ :}
-   TASK:SELF-N r RECORD-OWNER !
+\ FREE->ARMED.
+: REC-OPEN ( n ^record -- ) {: o:n r:^ :}
+   o r RECORD-OWNER !
    STATE-ARMED r RECORD-STATE atomic! ;
 
 \ The rest of an opened record's fields; only its owner reads them.
@@ -366,16 +372,18 @@ TASK:+USER FLOOR n
    0 r RECORD-GROUP !  0 r RECORD-GROUP-TAG !  0 r RECORD-NEXT !
    OUT-READY r RECORD-OUT !  0 r RECORD-RES ! ;
 
-\ An entry of RECS, opened; a fresh entry is zero, which is STATE-FREE.
-: REC-CLAIM ( -- ^record )
+\ An entry of RECS, opened for the owner; a fresh entry is zero, which is
+\ STATE-FREE.
+: REC-CLAIM ( n -- ^record ) {: o:n :}
    RECS [type] record POOL:CLAIM {: n:n :}
    n REC {: r:^ :}
    n r RECORD-IDX !
-   r REC-OPEN
+   o r REC-OPEN
    r dup REC-INIT ;
 
-\ Any->FREE: the entry goes back to RECS once the record reads FREE.
-: REC-FREE ( ^record -- ) {: r:^ :}
+\ Any->FREE of a record on no OWNED list: the entry goes back to RECS once
+\ the record reads FREE.
+: REC-GIVE ( ^record -- ) {: r:^ :}
    STATE-FREE r RECORD-STATE atomic!
    RECS r RECORD-IDX @ POOL:RELEASE ;
 
@@ -493,6 +501,28 @@ TASK:+USER FLOOR n
 : REC-LINK ( ^record -- n )
    RECORD-IDX @ 1 + ;
 
+: OWNED-PUSH ( ^record -- ) {: r:^ :}
+   OWNED @ {: hd:n :}
+   0 r RECORD-OWNED-PREV !
+   hd r RECORD-OWNED-NEXT !
+   hd 0<> if r REC-LINK hd REC-OF RECORD-OWNED-PREV ! then
+   r REC-LINK OWNED ! ;
+
+: OWNED-UNLINK ( ^record -- ) {: r:^ :}
+   r RECORD-OWNED-PREV @ {: pv:n :}
+   r RECORD-OWNED-NEXT @ {: nx:n :}
+   nx 0<> if pv nx REC-OF RECORD-OWNED-PREV ! then
+   pv 0= if nx OWNED ! exit then
+   nx pv REC-OF RECORD-OWNED-NEXT ! ;
+
+\ Any->FREE, in the task whose OWNED list holds the record.
+: REC-FREE ( ^record -- ) {: r:^ :}
+   r OWNED-UNLINK
+   r REC-GIVE ;
+
+: OWN-CLAIM ( -- ^record )
+   TASK:SELF-N REC-CLAIM dup OWNED-PUSH ;
+
 : CHAIN-EVENTS ( n -- n )
    0 swap
    begin dup 0<> while
@@ -584,9 +614,10 @@ TASK:+USER FLOOR n
    TASK:SELF-N {: me:n :}
    r RECORD-OWNER atomic@ {: o:n :}
    o OWNER-CONFIRMED <> if
-      o me r RECORD-OWNER atomic-cas o = if true exit then
+      o me r RECORD-OWNER atomic-cas o = if r OWNED-PUSH true exit then
    then
    me r RECORD-OWNER atomic!
+   r OWNED-PUSH
    false ;
 
 \ Only the holder can grow its own tables, so the room is made here: 0, or
@@ -813,19 +844,21 @@ $18 constant EV-FAULT
       -1 AIO-PARKED !
    repeat ;
 
-: GIVE-BACK-IF ( n n n -- ) {: idx:n gid:n me:n :}
-   idx REC {: r:^ :}
+: GIVE-BACK-IF ( ^record n -- ) {: r:^ gid:n :}
    r ARMED? 0= if exit then
-   r RECORD-OWNER @ me <> if exit then
    r RECORD-GROUP @ gid <> if exit then
    r CANCEL-REC ;
 
-\ Cancels the group's armed records; only the owner writes them, so no lock.
+\ Cancels the group's armed records among the task's own; only the owner
+\ writes them, so no lock.
 : GROUP-GIVE-BACK ( -- )
    AIO-PARKED @ {: g:n :}
    g 0 < if exit then
-   TASK:SELF-N {: me:n :}
-   RECS POOL:BOUNDS ?do i g 1 + me GIVE-BACK-IF loop ;
+   OWNED @
+   begin dup 0<> while
+      REC-OF dup RECORD-OWNED-NEXT @ swap g 1 + GIVE-BACK-IF
+   repeat
+   drop ;
 
 : AWAIT-GROUP ( n -- n outcome ) {: g:n :}
    g G-ENTRY G.COUNT atomic@ 0= if E-AIO-GROUP throw then
@@ -841,7 +874,7 @@ $18 constant EV-FAULT
    TASK:SELF-N {: me:n :}
    INBOX-TAKE
    begin dup 0<> while
-      N>REC me over RECORD-OWNER atomic! RECORD-NEXT @
+      N>REC me over RECORD-OWNER atomic! dup OWNED-PUSH RECORD-NEXT @
    repeat
    drop ;
 
@@ -860,21 +893,21 @@ $18 constant EV-FAULT
    drop
    0 HELD ! ;
 
-: SCRUB-ONE ( n n -- ) {: idx:n me:n :}
-   idx REC {: r:^ :}
-   r RECORD-STATE atomic@ STATE-FREE = if exit then
-   r RECORD-OWNER @ me <> if exit then
+: SCRUB-ONE ( ^record -- ) {: r:^ :}
    r ARMED? r RECORD-FD @ 0 >= and if r RECORD-FD @ Q-DISARM then
    r REC-FREE ;
 
-\ The ending task's records go free, its armed ones disarmed first.
+\ The ending task's own records go free, its armed ones disarmed first.
 : SCRUB ( -- )
    GROUPS-RELEASE
    HEAP-RELEASE
    FD-RELEASE
    Q-RELEASE
-   TASK:SELF-N {: me:n :}
-   RECS POOL:BOUNDS ?do i me SCRUB-ONE loop ;
+   OWNED @
+   begin dup 0<> while
+      REC-OF dup RECORD-OWNED-NEXT @ swap SCRUB-ONE
+   repeat
+   drop ;
 
 : ENSURE-SCRUB ( -- )
    TASK:SELF-N 0= if exit then
@@ -892,11 +925,10 @@ $18 constant EV-FAULT
 \ its CAS cannot match the record once freed and claimed again.
 : INTO-CLAIM ( n n n n n n -- ^record )
    {: fd:n events:n ms:n gn:n tag:n start:n :}
-   REC-CLAIM {: r:^ :}
+   -2 TASK:SELF-N - REC-CLAIM {: r:^ :}
    fd r RECORD-FD !  events r RECORD-EVENTS !
    gn 1 + r RECORD-GROUP !  tag r RECORD-GROUP-TAG !
    ms 0 < if -1 else start ms TIME:NS-PER-MS * + then r RECORD-DEADLINE !
-   -2 TASK:SELF-N - r RECORD-OWNER !
    r ;
 
 \ Pushed before armed, as the holder drops an event of a descriptor with no
@@ -931,7 +963,7 @@ public
    H-ROOM
    TASK:QUEUE drop
    f FD-INT FD-ROOM {: rc:n :}
-   REC-CLAIM {: r:^ :}
+   OWN-CLAIM {: r:^ :}
    f FD-INT r RECORD-FD !
    events r RECORD-EVENTS !
    r timeout MS>N start DEADLINE!
@@ -945,7 +977,7 @@ public
    ENSURE-SCRUB
    H-ROOM
    TASK:QUEUE drop
-   REC-CLAIM {: r:^ :}
+   OWN-CLAIM {: r:^ :}
    r timeout MS>N start DEADLINE!
    r >TICKET ;
 
@@ -1073,13 +1105,14 @@ public
    g GROUP>N t TICKET>REC tag G-ADD ;
 
 \ POLL from any task into a group another task holds, with POLL's outcome; the
-\ ticket joins the group with the tag as GROUP+ would, and only the holder
-\ AWAIT-ANYs it. A group no task holds is E-AIO-GROUP. The caller keeps that
-\ (a) the call returns before the holder ends, else the record outlives it
-\ and its arm may reach a descriptor reused after the holder's queue closed,
-\ and (b) until the call returns, and while the ticket is armed, the holder
-\ arms nothing else on that descriptor, else the one registration's events
-\ are replaced.
+\ ticket joins the group with the tag as GROUP+ would; the ticket is the
+\ holder's, as if the holder had submitted it, so only the holder CANCELs,
+\ AWAITs or AWAIT-ANYs it. A group no task holds is E-AIO-GROUP. The caller
+\ keeps that (a) the call returns before the holder ends, else the record
+\ outlives it and its arm may reach a descriptor reused after the holder's
+\ queue closed, and (b) until the call returns, and while the ticket is armed,
+\ the holder arms nothing else on that descriptor, else the one registration's
+\ events are replaced.
 : POLL-INTO ( fd n ms n group -- ticket )
    {: f:fd events:n timeout:ms tag:n g:group :}
    mono-ns {: start:n :}
@@ -1087,7 +1120,7 @@ public
    gn G-ENTRY {: e:^ :}
    f FD-INT {: fd:n :}
    fd events timeout MS>N gn tag start INTO-CLAIM {: r:^ :}
-   e G-PIN 0= if r REC-FREE E-AIO-GROUP throw then
+   e G-PIN 0= if r REC-GIVE E-AIO-GROUP throw then
    e r fd events INTO-PUBLISH
    r >TICKET ;
 
