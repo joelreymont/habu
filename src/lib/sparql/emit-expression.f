@@ -751,9 +751,10 @@ defer VALUE-AT ( ^plan n ^form -- ^binding )
    plan a b IRI-PAIR {: k:^ c:n :}
    k NULL-PTR = if false exit then
    negated 0= plan e CONDITION? and if
-      plan s" (" SQL+ plan PLAN-OUT @ k +BINDING plan s"  = " SQL+
-      plan plan PLAN-OUT @ 0 k BINDING-SHAPE @ c +NATIVE
-      plan s" )" SQL+ true exit
+      plan PLAN-OUT @ {: out:^ :} k BINDING-SQL @ {: ks:^ :}
+      plan s" (" SQL+ plan out ks +OPEN-GUARD plan out ks +BARE
+      plan s"  = " SQL+ plan out 0 k BINDING-SHAPE @ c +NATIVE
+      plan out ks +CLOSE-GUARD plan s" )" SQL+ true exit
    then
    negated if s"  <> " else s"  = " then {: op:str :}
    plan k [:
@@ -1138,16 +1139,19 @@ defer VALUE-AT ( ^plan n ^form -- ^binding )
       then
    loop ;
 
-\ CASE+'s arms ORed, each ANDed with its guard: equal to the CASE where
-\ false and NULL drop a row alike.
+\ CASE+'s arms ORed, each ANDed with its WHEN test, a guarded part's on its
+\ bare column after its guard: equal where false and NULL drop a row alike.
 : ORED+ ( ^plan n [ ^plan n -- ] ^layer ^spread ^VEC:vector<bool> -- )
    {: plan e:n q l:^ sp:^ natives:^ :}
    plan s" (" SQL+ 0
    sp PART-COUNT 0 ?do
       natives i VEC:AT @ if
          0<> if plan s"  OR " SQL+ then
-         plan sp i SPREAD-PART {: shape:n v:^ :}
-         plan s" (" SQL+ plan PLAN-OUT @ v +SPLICE
+         plan sp i BARE-SPREAD-PART {: shape:n v:^ :}
+         plan s" (" SQL+
+         plan plan PLAN-OUT @ plan sp i PART-AT SPREAD-PART-SQL @ GUARD-OF
+         +GUARDED-AND
+         plan PLAN-OUT @ v +SPLICE
          plan s"  IS NOT NULL AND " SQL+ plan e q l shape v ARM+
          plan s" )" SQL+ 1
       then

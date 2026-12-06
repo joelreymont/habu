@@ -483,7 +483,7 @@ private
 \ The column's shape and no term, or known and the term's text.
 : SLOT-KIND ( slot -- n str )
    MATCH slot
-      column OF {: c:str shape:n k o r u:bool nn:bool d:str pc:str ca :} shape s" " ENDOF
+      column OF {: c:str shape:n k o r u:bool nn:bool d:str pc:str ca g:str :} shape s" " ENDOF
       term OF {: t:str :} KNOWN t ENDOF
    ;MATCH ;
 
@@ -568,16 +568,33 @@ private
    plan j k alias +LOOKUP-JOIN {: idx:n :}
    v k alias idx +JOIN-ALIAS v s" ." +SQL v c +SQL ;
 
-\ Appends the slot under the alias: its column, as +COLUMN-SQL reads it
-\ through j, or its term's reference.
-: +SLOT-SQL ( ^plan ^rel slot str ^joins -- )
+\ Appends the slot under the alias, its `guard` aside: its column, as
+\ +COLUMN-SQL reads it through j, or its term's reference.
+: +UNGUARDED-SQL ( ^plan ^rel slot str ^joins -- )
    {: plan v:^ sl alias:str j:^ :}
    sl MATCH slot
-      column OF {: c:str shape:n k o r u:bool nn:bool d:str pc:str ca :}
+      column OF {: c:str shape:n k o r u:bool nn:bool d:str pc:str ca g:str :}
          plan v c k LOOKUP-OF alias j +COLUMN-SQL
       ENDOF
       term OF {: t:str :} v t +TERM-LITERAL ENDOF
    ;MATCH ;
+
+\ Appends `<guard> AND ` under the alias for a guarded `cols` entry,
+\ nothing for another slot.
+: +GUARD-AND ( ^plan ^rel slot str -- )
+   {: plan v:^ sl alias:str :}
+   sl SLOT-GUARD {: g:str :}
+   g STR:LEN 0= if exit then
+   plan v alias g +COL v s"  AND " +SQL ;
+
+\ Appends the slot's value under the alias: +UNGUARDED-SQL's, NULL in a
+\ row where a guarded entry's guard is not true.
+: +SLOT-SQL ( ^plan ^rel slot str ^joins -- )
+   {: plan v:^ sl alias:str j:^ :}
+   sl SLOT-GUARD {: g:str :}
+   g STR:LEN 0= if plan v sl alias j +UNGUARDED-SQL exit then
+   v s" CASE WHEN " +SQL plan v alias g +COL v s"  THEN " +SQL
+   plan v sl alias j +UNGUARDED-SQL v s"  END" +SQL ;
 
 : RECORD-SLOT ( ^plan n n -- slot )
    {: plan r:n k:n :} plan r SOURCE@ k SLOT@ ;
@@ -612,10 +629,64 @@ private
    plan v alias p SPREAD-PART-TEXT @ +COL
    p SPREAD-PART-COPIES @ v REL-COPIES +! ;
 
+\ The guarded entry whose value is the rel, NULL-PTR for another rel.
+: GUARD-OF ( ^plan ^rel -- ^guarded )
+   {: plan r:^ :}
+   plan PLAN-GUARDS @ {: gs:^ :}
+   gs VEC:COUNT 0 ?do
+      gs i VEC:AT {: e:^ :}
+      e GUARDED-VALUE @ r = if e unloop exit then
+   loop NULL-PTR ;
+
+\ Appends `<guard> AND ` of the entry, nothing for NULL-PTR.
+: +GUARDED-AND ( ^plan ^rel ^guarded -- )
+   {: plan v:^ e:^ :}
+   e NULL-PTR = if exit then
+   plan v e GUARDED-ALIAS @ e GUARDED-GUARD @ +COL v s"  AND " +SQL ;
+
+\ Appends `(<guard> AND ` where the value is a guarded entry's, nothing
+\ for another.
+: +OPEN-GUARD ( ^plan ^rel ^rel -- )
+   {: plan v:^ x:^ :}
+   plan x GUARD-OF {: e:^ :}
+   e NULL-PTR = if exit then
+   v s" (" +SQL plan v e +GUARDED-AND ;
+
+\ Appends the `)` of +OPEN-GUARD.
+: +CLOSE-GUARD ( ^plan ^rel ^rel -- )
+   {: plan v:^ x:^ :}
+   plan x GUARD-OF NULL-PTR <> if v s" )" +SQL then ;
+
+\ Appends the value, a guarded entry's as its bare column, which an index
+\ finds: only inside +OPEN-GUARD, in a test that drops false and NULL alike.
+: +BARE ( ^plan ^rel ^rel -- )
+   {: plan v:^ x:^ :}
+   plan x GUARD-OF {: e:^ :}
+   e NULL-PTR = if v x +SPLICE exit then
+   plan v e GUARDED-ALIAS @ e GUARDED-COL @ +COL ;
+
+\ +APPLY of f to x, x as +BARE writes it.
+: +APPLY-BARE ( ^plan ^rel str ^rel -- )
+   {: plan v:^ f:str x:^ :}
+   v f +SQL v s" (" +SQL plan v x +BARE v s" )" +SQL ;
+
+\ +PART-UNDER, a guarded entry's part as +BARE writes its value.
+: +BARE-PART ( ^plan ^rel ^spread-part str -- )
+   {: plan v:^ p:^ alias:str :}
+   plan p SPREAD-PART-SQL @ GUARD-OF {: e:^ :}
+   e NULL-PTR = if plan v p alias +PART-UNDER exit then
+   plan v e GUARDED-ALIAS @ e GUARDED-COL @ +COL ;
+
 \ Column i of the spread: its shape and its SQL.
 : SPREAD-PART ( ^plan ^spread n -- n ^rel )
    {: plan sp:^ i:n :} sp i PART-AT {: p:^ :}
    plan NEW-SQL {: v:^ :} plan v p sp SPREAD-ALIAS @ +PART-UNDER
+   p SPREAD-PART-SHAPE @ v ;
+
+\ SPREAD-PART with +BARE-PART's SQL.
+: BARE-SPREAD-PART ( ^plan ^spread n -- n ^rel )
+   {: plan sp:^ i:n :} sp i PART-AT {: p:^ :}
+   plan NEW-SQL {: v:^ :} plan v p sp SPREAD-ALIAS @ +BARE-PART
    p SPREAD-PART-SHAPE @ v ;
 
 \ The spread's columns whose number keep chooses, each written by put:
@@ -684,7 +755,8 @@ private
    {: plan v:^ x:^ y:^ f:str :}
    x BINDING-DIGEST @ {: d:str :}
    d STR:LEN 0= if exit then
-   v s"  AND " +SQL v d x BINDING-SQL @ +APPLY v s"  = " +SQL
+   v s"  AND " +SQL v d +SQL v s" (" +SQL
+   plan v x BINDING-SQL @ +BARE v s" ) = " +SQL
    v d +SQL v s" (" +SQL v f y +CALL-OF v s" )" +SQL ;
 
 \ The term in column k of the data block's row.
@@ -742,16 +814,37 @@ private
    plan v e DATA-KEY-KEY @ y BINDING-ALIAS @ +KEY-COL
    one 0= if v s" )" +SQL then v ;
 
-\ Appends what a native value of shape t equals in spread sp: its columns
-\ of t's root, else t's input function of sp's term part; answers false
-\ for neither, as no other column holds a term of t.
-: +SPREAD-SAME ( ^plan ^rel n ^spread -- bool )
-   {: plan v:^ t:n sp:^ :}
+\ The index of the spread's one part of shape t's root, -1 for none or
+\ several.
+: LONE-ROOT ( ^plan n ^spread -- n )
+   {: plan t:n sp:^ :}
+   -1 sp PART-COUNT 0 ?do
+      plan sp i PART-AT SPREAD-PART-SHAPE @ t ONE-ROOT? if
+         0< if i else -1 unloop exit then
+      then
+   loop ;
+
+\ Appends that native x equals spread sp: in its columns of x's root, else
+\ by x's input function of its term part; false for neither, holding no x.
+: +SPREAD-SAME ( ^plan ^rel ^binding ^spread -- bool )
+   {: plan v:^ x:^ sp:^ :}
+   x BINDING-SHAPE @ {: t:n :} x BINDING-SQL @ {: xs:^ :}
+   sp SPREAD-ALIAS @ {: alias:str :}
+   plan t sp LONE-ROOT {: k:n :}
+   k -1 > if
+      sp k PART-AT {: p:^ :} p SPREAD-PART-SQL @ {: ps:^ :}
+      plan v xs +OPEN-GUARD plan v ps +OPEN-GUARD
+      plan v xs +BARE v s"  = " +SQL plan v p alias +BARE-PART
+      plan v ps +CLOSE-GUARD plan v xs +CLOSE-GUARD true exit
+   then
    plan t sp ROOT-COLUMNS {: cs:^ :}
-   cs EMPTY? 0= if v cs +REL true exit then
-   sp TERM-PART? 0= if false exit then
-   v plan t SHAPE@ SHAPE-IN @ +SQL v s" (" +SQL
-   plan v sp LAST-PART sp SPREAD-ALIAS @ +PART-UNDER v s" )" +SQL true ;
+   cs EMPTY? 0= sp TERM-PART? or 0= if false exit then
+   plan v xs +OPEN-GUARD plan v xs +BARE v s"  = " +SQL
+   cs EMPTY? if
+      v plan t SHAPE@ SHAPE-IN @ +SQL v s" (" +SQL
+      plan v sp LAST-PART alias +PART-UNDER v s" )" +SQL
+   else v cs +REL then
+   plan v xs +CLOSE-GUARD true ;
 
 \ The condition that bindings a and o, higher-ranked first, hold one term:
 \ empty if one, `false` if none fits; native meets generic by its root.
@@ -767,19 +860,22 @@ private
    a RANK o RANK < if o a else a o then {: x:^ y:^ :}
    plan x y DATA-KEY-OF {: e:^ :}
    e NULL-PTR <> if plan x y e KEY-SAME exit then
-   x BINDING-SHAPE @ {: shape:n :}
+   x BINDING-SHAPE @ {: shape:n :} x BINDING-SQL @ {: xs:^ :}
    plan NEW-SQL {: v:^ :}
-   v x +BINDING v s"  = " +SQL
    shape -1 > y BINDING-SHAPE @ 0< and if
       y BINDING-SPREAD @ {: sp:^ :}
-      sp NULL-PTR = if
-         plan shape SHAPE@ SHAPE-IN @ {: f:str :}
-         v f y +CALL-OF plan v x y f +DIGEST-OF v exit
-      then
-      plan v shape sp +SPREAD-SAME 0= if
+      sp NULL-PTR <> if
+         plan v x sp +SPREAD-SAME if v exit then
          plan TEXTS s" false" TEXT-REL exit
       then
-   else v y +BINDING then v ;
+      plan shape SHAPE@ SHAPE-IN @ {: f:str :}
+      plan v xs +OPEN-GUARD plan v xs +BARE v s"  = " +SQL
+      v f y +CALL-OF plan v x y f +DIGEST-OF plan v xs +CLOSE-GUARD v exit
+   then
+   y BINDING-SQL @ {: ys:^ :}
+   plan v xs +OPEN-GUARD plan v ys +OPEN-GUARD
+   plan v xs +BARE v s"  = " +SQL plan v ys +BARE
+   plan v ys +CLOSE-GUARD plan v xs +CLOSE-GUARD v ;
 
 \ The constant's value, a binding outside any scope.
 : CONSTANT-VALUE ( ^plan n -- ^binding )

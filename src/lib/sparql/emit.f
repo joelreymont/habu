@@ -429,6 +429,7 @@ private
    al 0 [type] ^walk VEC:NEW plan PLAN-WALKS !
    al 0 [type] ^item VEC:NEW plan PLAN-AFTER-SLICE !
    al 0 [type] merged VEC:NEW plan PLAN-MERGES !
+   al 0 [type] guarded VEC:NEW plan PLAN-GUARDS !
    al 0 [type] bool VEC:NEW plan PLAN-BOUND !
    INDEXES plan PLAN-FRESH !
    al NEW-CURSORS plan PLAN-CURSORS !

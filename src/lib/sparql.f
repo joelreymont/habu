@@ -54,7 +54,7 @@
 \ pass its share and not raise. The host runs it on PostgreSQL 18 or
 \ later, in a transaction where the sources are scoped and schema sparql
 \ holds src/lib/sparql/runtime.sql from this tree. Each source row whose
-\ slot columns are non-null, for a `cols` slot the one holding its value,
+\ slot columns are non-null, for a `cols` slot the entry holding its value,
 \ is one triple of its graph, none twice within a graph.
 \ A shape's `in` and `day` are strict and immutable, `in` NULL for every
 \ term outside its `holds`, its `out` canonical, the two inverse, native
@@ -66,9 +66,10 @@
 \ literal by its lexical form, exactly in the rows whose key column is one
 \ of its keys in the key set, and a constant the set does not list in none.
 \ The keys text lists in each key set at least the members whose constant
-\ PARSE named. At most one of a `cols` slot's columns is non-null in a
-\ row, and it holds the slot's value. `from`, `in`, `out`, `day`, every
-\ `col` and a key set's `type` are host SQL, emitted as written; query
+\ PARSE named. At most one of a `cols` slot's entries holds a value in a
+\ row, its column non-null and, for a `guard`ed entry, its guard true, and
+\ it holds the slot's value. `from`, `in`, `out`, `day`, every `col`, a
+\ `guard` and a key set's `type` are host SQL, emitted as written; query
 \ text reaches SQL only inside parameters.
 \ STORAGE CLASS. CALLER-OWNED: the host owns the store's arena; PARSE
 \ releases all it and COMPILE allocate when its second quotation returns.

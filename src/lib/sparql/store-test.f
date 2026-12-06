@@ -294,6 +294,18 @@ package SPARQL
    s\" {\"from\": \"f\", \"graph\": null, \"s\": {\"cols\": [], \"pair\": {\"col\": \"c\", \"call\": \"f\"}}}"
    s" 1:123: expected no `pair` beside `cols`, found `{`; remove `pair`: it belongs on a column of `cols`"
    arena ST-SOURCE-REJECTS
+   s" a column of an s slot's cols has no guard" T-LABEL
+   s\" {\"from\": \"f\", \"graph\": null, \"s\": {\"cols\": [{\"col\": \"a\", \"shape\": \"id\", \"guard\": \"g\"}, {\"col\": \"b\", \"shape\": \"id\"}]}}"
+   s\" 1:149: expected no `guard` in a column of an `s` or `p` slot, found `\"g\"`; remove `guard`: it belongs on a column of an `o` slot's `cols`"
+   arena ST-SOURCE-REJECTS
+   s" cols has no guard beside it" T-LABEL
+   s\" {\"from\": \"f\", \"graph\": null, \"s\": {\"cols\": [], \"guard\": \"g\"}}"
+   s\" 1:124: expected no `guard` beside `cols`, found `\"g\"`; remove `guard`: it belongs on a column of an `o` slot's `cols`"
+   arena ST-SOURCE-REJECTS
+   s" a column slot has no guard" T-LABEL
+   s\" {\"from\": \"f\", \"graph\": null, \"s\": {\"col\": \"c\", \"shape\": \"id\", \"guard\": \"g\"}}"
+   s\" 1:139: expected no `guard` outside a column of `cols`, found `\"g\"`; remove `guard`: it belongs on a column of an `o` slot's `cols`"
+   arena ST-SOURCE-REJECTS
    s" a column's only names a declared key set" T-LABEL
    s\" {\"bytes\": 1, \"shapes\": {\"id\": {\"in\": \"i\", \"out\": \"o\"}}, \"keys\": {\"k\": \"t\"}, \"sources\": [{\"from\": \"f\", \"graph\": null, \"s\": {\"cols\": [{\"col\": \"a\", \"shape\": \"id\", \"only\": {\"col\": \"k\", \"set\": \"no\"}}, {\"col\": \"b\", \"shape\": \"id\"}]}}]}"
    s\" 1:189: expected the name of a key set in `keys`, found `\"no\"`; declare the key set in `keys` or name a declared one"
@@ -368,7 +380,7 @@ package SPARQL
 \ The `from` and `on` of the column slot's key's lookup, empty for none.
 : ST-LOOKUP ( slot -- str str )
    MATCH slot
-      column OF {: c:str shape:n k o r u:bool nn:bool d:str pc:str ca :}
+      column OF {: c:str shape:n k o r u:bool nn:bool d:str pc:str ca g:str :}
          k MATCH nullable
             none OF s" " s" " ENDOF
             some OF {: x:^ :} x KEY-FROM @ x KEY-ON @ ENDOF
@@ -741,7 +753,7 @@ package SPARQL
    arena ST-SOURCE-REJECTS
    s" an unknown slot member is rejected" T-LABEL
    s\" {\"from\": \"f\", \"graph\": null, \"s\": {\"col\": \"c\", \"shape\": \"id\", \"uniq\": true}}"
-   s\" 1:130: expected `col`, `shape`, `term`, `cols`, `key`, `only`, `pair`, `unique`, `notnull`, `digest`, `present` or `carries`, found `\"uniq\"`; remove the member: a slot has no other"
+   s\" 1:130: expected `col`, `shape`, `term`, `cols`, `key`, `only`, `pair`, `unique`, `notnull`, `digest`, `present`, `carries` or `guard`, found `\"uniq\"`; remove the member: a slot has no other"
    arena ST-SOURCE-REJECTS
    s" sources comes after shapes" T-LABEL
    s\" {\"bytes\": 1, \"sources\": [], \"shapes\": {}}"

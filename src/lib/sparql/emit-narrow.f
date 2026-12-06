@@ -71,7 +71,7 @@ STRUCTURE pinned DERIVE addr
 \ The column slot's `only`, none for a term slot.
 : SLOT-ONLY ( slot -- nullable<key> )
    MATCH slot
-      column OF {: c:str shape:n k o r u:bool nn:bool d:str pc:str ca :} o ENDOF
+      column OF {: c:str shape:n k o r u:bool nn:bool d:str pc:str ca g:str :} o ENDOF
       term OF drop NULLABLE:NONE ENDOF
    ;MATCH ;
 
@@ -742,7 +742,7 @@ INSTALL-NARROW
    {: plan x:^ sl :}
    x FIX-TERM @ {: e:n :}
    sl MATCH slot
-      column OF {: c:str shape:n k o r u:bool nn:bool d:str pc:str ca :}
+      column OF {: c:str shape:n k o r u:bool nn:bool d:str pc:str ca g:str :}
          plan x plan SHAPES VERDICTS shape VEC:AT
          [: plan e shape VALUES-OUT? ;] CACHED?
       ENDOF

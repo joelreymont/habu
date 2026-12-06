@@ -5309,6 +5309,47 @@ REWRITE-KINDS TYPED-BUFFER SITE-COUNTS n
       else c out VEC:PUSH c! then
    loop drop out ;
 
+\ t:86's objects in one `cols`: o_id under object_ok, o_name under
+\ measure_ok; 42 holds o_id 1 outside its guard, 43 holds no value.
+: GUARD-STORE ( ^ARENA:arena -- ^texts )
+   {: a:^ :}
+   s\" select jsonb_set(s,'{sources}',jsonb_path_query_array(s,'$.sources[0 to 1]')||'[{\"from\": \"(SELECT * FROM (VALUES (40::bigint,2::bigint,NULL::text,true,false),(42,1,''weight'',false,true),(43,2,''x'',false,false)) v(s,o_id,o_name,object_ok,measure_ok))\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:test:86\"}}, \"o\": {\"cols\": [{\"col\": \"o_id\", \"shape\": \"thing\", \"guard\": \"object_ok\"}, {\"col\": \"o_name\", \"shape\": \"string\", \"guard\": \"measure_ok\"}]}}]'::jsonb)::text from sparql_test.store($1::bigint) s"
+   s" 1048576" a KEYED-STORE ;
+
+: GUARDED-IN ( str str ^ARENA:arena -- )
+   {: q:str w:str a:^ :} q w a GUARD-STORE a EXPECT-ON drop ;
+
+\ The query answers the expected document on GUARD-STORE.
+: GUARDED ( str str -- ) [: GUARDED-IN ;] ARENA:WITH ;
+
+\ A guarded entry holds its column's value only where its guard is true,
+\ read by a variable, a constant, a FILTER and a subquery.
+: GUARDED-COLS ( -- )
+   s" SELECT ?s ?o WHERE { ?s t:86 ?o }"
+   s" {'head':{'vars':['s','o']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:40'},'o':{'type':'uri','value':'urn:test:2'}},{'s':{'type':'uri','value':'urn:test:42'},'o':{'type':'literal','value':'weight'}}]}}"
+   GUARDED
+   s" SELECT ?s WHERE { ?s t:86 t:2 }"
+   s" {'head':{'vars':['s']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:40'}}]}}"
+   GUARDED
+   s" SELECT ?s WHERE { ?s t:86 t:1 }"
+   s" {'head':{'vars':['s']},'results':{'bindings':[]}}"
+   GUARDED
+   s" SELECT ?s WHERE { ?s t:86 'weight' }"
+   s" {'head':{'vars':['s']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:42'}}]}}"
+   GUARDED
+   s" SELECT ?s WHERE { ?s t:86 'x' }"
+   s" {'head':{'vars':['s']},'results':{'bindings':[]}}"
+   GUARDED
+   s" SELECT ?s ?o WHERE { ?s t:86 ?o FILTER(isIRI(?o)) }"
+   s" {'head':{'vars':['s','o']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:40'},'o':{'type':'uri','value':'urn:test:2'}}]}}"
+   GUARDED
+   s" SELECT ?s ?k WHERE { ?s t:86 ?o . ?o a ?k }"
+   s" {'head':{'vars':['s','k']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:40'},'k':{'type':'uri','value':'urn:test:10'}}]}}"
+   GUARDED
+   s" SELECT ?s ?k WHERE { { SELECT ?s ?o WHERE { ?s t:86 ?o } } ?o a ?k }"
+   s" {'head':{'vars':['s','k']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:40'},'k':{'type':'uri','value':'urn:test:10'}}]}}"
+   GUARDED ;
+
 \ A drawn query compiles, and less one of its brackets or quotes is
 \ rejected.
 : UNBALANCED? ( ^ARENA:arena -- bool )
@@ -5360,7 +5401,7 @@ TYPED-VARIABLE DRAWS PROP:config
    STAR-COUNTS SUBQUERIES
    BINDS GROWTHS SHARES BUILT-ONCE CHAINS LEVELS UUIDS VOLATILE-BINDS VOLATILE-CHOICE FENCES
    DATA-BLOCKS RESTRICTING-VALUES PATHS NODE-READS NODE-LISTS CTE-COLUMNS
-   TYPE-CARRIES
+   TYPE-CARRIES GUARDED-COLS
    REWRITES UNBALANCED ;
 
 T-RESET

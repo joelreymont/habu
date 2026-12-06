@@ -406,8 +406,10 @@ private
    {: plan v:^ k:^ c:n held:bool :}
    plan c TERM-PARAMETER drop
    held 0= if v s" false" +SQL exit then
-   v k +BINDING v s"  = " +SQL
-   plan v plan k BINDING-SHAPE @ SHAPE@ SHAPE-IN @ c +CALL-TERM ;
+   k BINDING-SQL @ {: ks:^ :}
+   plan v ks +OPEN-GUARD plan v ks +BARE v s"  = " +SQL
+   plan v plan k BINDING-SHAPE @ SHAPE@ SHAPE-IN @ c +CALL-TERM
+   plan v ks +CLOSE-GUARD ;
 
 \ Appends that native binding k, which no key fits, is a member of the list:
 \ `k IN (in(c1),...)` over the members k holds, else `false`.
@@ -423,7 +425,9 @@ private
       plan TREE each NODE-B@
    repeat drop
    ins EMPTY? if v s" false" +SQL exit then
-   v k +BINDING v s"  IN (" +SQL v ins +SPLICE v s" )" +SQL ;
+   k BINDING-SQL @ {: ks:^ :}
+   plan v ks +OPEN-GUARD plan v ks +BARE v s"  IN (" +SQL v ins +SPLICE
+   v s" )" +SQL plan v ks +CLOSE-GUARD ;
 
 \ Appends `d(x)` for operand x of class c.
 : +DIGEST-NATIVE ( ^plan ^rel str n ^binding n -- )
@@ -438,8 +442,10 @@ private
    k BINDING-DIGEST @ {: d:str :}
    d STR:LEN 0= if exit then
    c NUMERIC = plan x FLOATING? and if exit then
-   plan NEW-SQL {: v:^ :} v d k BINDING-SQL @ +APPLY v s"  = " +SQL
-   plan v d c k x +DIGEST-NATIVE plan where v k +STRICT-ON ;
+   k BINDING-SQL @ {: ks:^ :}
+   plan NEW-SQL {: v:^ :} plan v ks +OPEN-GUARD plan v d ks +APPLY-BARE
+   v s"  = " +SQL plan v d c k x +DIGEST-NATIVE plan v ks +CLOSE-GUARD
+   plan where v k +STRICT-ON ;
 
 \ Adds that variable e, native as k, is constant c: its key match where k's
 \ key fits c, else +HELD-TERM unless lowered; if c is held, the digest compare.
@@ -487,8 +493,9 @@ private
 \ Adds `d(k) IN (` ins `)` for native k's digest d, a condition on k.
 : +IN-DIGEST ( ^plan ^binding str ^rel ^clause -- )
    {: plan k:^ d:str ins:^ where:^ :}
-   plan NEW-SQL {: v:^ :} v d k BINDING-SQL @ +APPLY
-   v s"  IN (" +SQL v ins +SPLICE v s" )" +SQL
+   k BINDING-SQL @ {: ks:^ :}
+   plan NEW-SQL {: v:^ :} plan v ks +OPEN-GUARD plan v d ks +APPLY-BARE
+   v s"  IN (" +SQL v ins +SPLICE v s" )" +SQL plan v ks +CLOSE-GUARD
    plan where v k +STRICT-ON ;
 
 \ Adds `d(k) IN (d(in(c)), ...)` over the members c k's shape holds, if any.
@@ -641,14 +648,15 @@ private
 \ digest d, x a constant of class c, a float or double by its edge.
 : +BOUND ( ^plan ^binding n n str ^clause -- )
    {: plan k:^ c:n x:n op:str where:^ :}
-   k BINDING-DIGEST @ {: d:str :}
+   k BINDING-DIGEST @ {: d:str :} k BINDING-SQL @ {: ks:^ :}
    op s" <" STR:STARTS-WITH? if s"  <= " else s"  >= " then {: test:str :}
-   plan NEW-SQL {: v:^ :} v d k BINDING-SQL @ +APPLY v test +SQL
+   plan NEW-SQL {: v:^ :} plan v ks +OPEN-GUARD
+   plan v d ks +APPLY-BARE v test +SQL
    plan x FLOATING? if
       v d +SQL v s" (" +SQL plan v s" sparql.promoted_edge" x op +EDGE-CALL
       v s" )" +SQL
    else plan v d c k x +DIGEST-NATIVE then
-   plan where v k +STRICT-ON ;
+   plan v ks +CLOSE-GUARD plan where v k +STRICT-ON ;
 
 \ Adds +BOUND of `k op x` where x is a constant: for `=`, of both edges
 \ where x is a float or double, else none.

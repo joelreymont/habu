@@ -102,6 +102,14 @@ STRUCTURE merged DERIVE addr
    FIELD binding ^binding
 ;STRUCTURE
 
+\ A guarded `cols` entry's value, and the alias, column and guard it reads.
+STRUCTURE guarded DERIVE addr
+   FIELD value ^rel
+   FIELD alias str
+   FIELD col str
+   FIELD guard str
+;STRUCTURE
+
 \ A row the FROM reads once under the alias: of the FROM item `from`, by
 \ a unique column slot, for the subject node.
 STRUCTURE subject-row DERIVE addr
@@ -527,6 +535,9 @@ STRUCTURE plan DERIVE addr
    \ The merged bindings of maybe binding pairs; a frame's close drops those
    \ made in it, since a cut rel's address may be reused.
    FIELD merges ^VEC:vector<merged>
+   \ The guarded entries' values, each in the statement's texts, so no other
+   \ rel takes its address.
+   FIELD guards ^VEC:vector<guarded>
    \ The statement's texts, or while a union's branches build in a region,
    \ that region's transient texts.
    FIELD texts ^texts

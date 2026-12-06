@@ -7,8 +7,9 @@
 \ for COUNT(STR(?o)), COUNT(UCASE(STR(?o))), COUNT(?s) of
 \ `?s ?p <urn:x:1>` and COUNT(?o) of
 \ `?s ?p ?s`, on ones of 400 sources whose objects are constants or `cols`
-\ of seven columns, on ones of 292 sources of such `cols` with and without
-\ an `only` and a `pair` on each entry, and on
+\ of seven columns, with and without a `guard` on each entry, on ones of
+\ 292 sources of such `cols` with and without an `only` and a `pair` on each
+\ entry, and on
 \ ones whose keyed predicate's key set has 2,000 members or each name of
 \ the longest IN list of short names, the latter also beside two more sets
 \ that list the same, on DIGEST-ONE-STORE and TYPED-DIGEST-STORE, whose
@@ -55,6 +56,10 @@
 \ A column slot or `cols` entry stating `present` c is tested by c where
 \ the same store without it tests the column IS NOT NULL on the slot's own
 \ row, and otherwise compiles to the same text.
+\ A `cols` whose entries state a `guard` is read in its one FROM item, each
+\ entry's value under its guard: a statement of its triples holds as many
+\ within the bound on reads as one of a single column's, and more than one
+\ of two sources of the entries.
 \ Where a fact source states `carries` on its subject and object, or beside
 \ its object's `cols`, a type triple with a constant object on either reads
 \ no type source: the fact row matches the type's keys; one with a variable
@@ -427,6 +432,10 @@ STRUCTURE scoped DERIVE addr FIELD store ^store FIELD keys str ;STRUCTURE
 : HEAVY-KEYED-COLS ( ^VEC:vector<u8> n -- ) drop
    s\" , \"only\": {\"col\": \"k\", \"set\": \"ks\"}, \"pair\": {\"col\": \"k\", \"call\": \"f\"}"
    HEAVY-COLS-WITH ;
+
+\ HEAVY-COLS, each entry under guard g.
+: HEAVY-GUARDED-COLS ( ^VEC:vector<u8> n -- ) drop
+   s\" , \"guard\": \"g\"" HEAVY-COLS-WITH ;
 
 : HEAVY-CONSTANT ( ^VEC:vector<u8> n -- ) {: d:^ k:n :}
    s\" {\"term\": {\"type\": \"uri\", \"value\": \"urn:c:" d VEC:APPEND
@@ -1566,6 +1575,9 @@ HEAVY-SLICE-READ
    al 0 [type] u8 VEC:NEW 400 [: HEAVY-COLS ;] HEAVY-SOURCES
    s" {}" arena SCOPED-READ {: cols:^ :}
    s" 400 cols" cols q sql [: HEAVY-STATED ;] HEAVY-FAMILY
+   al 0 [type] u8 VEC:NEW 400 [: HEAVY-GUARDED-COLS ;] HEAVY-SOURCES
+   s" {}" arena SCOPED-READ {: guarded:^ :}
+   s" 400 guarded cols" guarded q sql [: HEAVY-STATED ;] HEAVY-FAMILY
    \ A negated path matches every source: 292 sources of seven `cols` are
    \ the most whose choices one pattern may have.
    al 0 [type] u8 VEC:NEW 292 [: HEAVY-COLS ;] HEAVY-SOURCES
@@ -4634,6 +4646,67 @@ HEAVY-SLICE-READ
    s" SELECT ?s ?l WHERE { ?s <urn:x> ?o OPTIONAL { ?s <urn:label> ?l } }"
    s" u.label IS NOT NULL" 1 al PRESENT-SAME ;
 
+\ urn:p's object in t.f: kind 0 a `cols` of o_ref under object_ok and
+\ o_name under measure_ok, 1 o_ref alone, 2 the two in two sources.
+: GUARD-STORE ( n -- str )
+   {: kind:n :}
+   kind 0= if
+      s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}, \"str\": {\"in\": \"t.txt\", \"out\": \"t.txt_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#string\"]}}, \"sources\": [{\"from\": \"t.f\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p\"}}, \"o\": {\"cols\": [{\"col\": \"o_ref\", \"shape\": \"id\", \"guard\": \"object_ok\"}, {\"col\": \"o_name\", \"shape\": \"str\", \"guard\": \"measure_ok\"}]}}]}" exit
+   then
+   kind 1 = if
+      s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}, \"str\": {\"in\": \"t.txt\", \"out\": \"t.txt_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#string\"]}}, \"sources\": [{\"from\": \"t.f\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p\"}}, \"o\": {\"col\": \"o_ref\", \"shape\": \"id\"}}]}" exit
+   then
+   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}, \"str\": {\"in\": \"t.txt\", \"out\": \"t.txt_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#string\"]}}, \"sources\": [{\"rows\": {\"from\": \"t.f\", \"where\": \"object_ok\"}, \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p\"}}, \"o\": {\"col\": \"o_ref\", \"shape\": \"id\"}}, {\"rows\": {\"from\": \"t.f\", \"where\": \"measure_ok\"}, \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p\"}}, \"o\": {\"col\": \"o_name\", \"shape\": \"str\"}}]}" ;
+
+\ k triples of urn:p, each of its own subject and object.
+: GUARD-TRIPLES ( ^VEC:vector<u8> n -- ) {: q:^ k:n :}
+   s" SELECT * WHERE {" q VEC:APPEND
+   k 0 ?do
+      s"  ?s" q VEC:APPEND  i FMT:INT$ q VEC:APPEND
+      s"  <urn:p> ?o" q VEC:APPEND  i FMT:INT$ q VEC:APPEND  s"  ." q VEC:APPEND
+   loop s"  }" q VEC:APPEND ;
+
+\ The most GUARD-TRIPLES a statement on the store of kind holds within its
+\ bound on reads, below 200.
+: GUARD-MOST ( n ^VEC:vector<u8> ^VEC:vector<u8> ^ARENA:arena -- n )
+   {: kind:n q:^ sql:^ arena:^ :}
+   kind GUARD-STORE s" {}" arena SCOPED-READ {: store:^ :}
+   200 store q sql [: GUARD-TRIPLES ;] HEAVY-ACCEPTS? TFALSE
+   0 200 [: store q sql [: GUARD-TRIPLES ;] HEAVY-ACCEPTS? ;] HEAVY-UPTO ;
+
+\ A guarded `cols` is read in its one source: a triple of it costs the reads
+\ of a triple of one column, where two sources of the entries cost more.
+: TEST-GUARDED ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   al 0 [type] u8 VEC:NEW {: q:^ :}  al 0 [type] u8 VEC:NEW {: sql:^ :}
+   s" a guarded cols reads as many as one column" T-LABEL
+   0 q sql arena GUARD-MOST {: guarded:n :}
+   1 q sql arena GUARD-MOST {: one:n :}
+   2 q sql arena GUARD-MOST {: two:n :}
+   guarded one T=
+   s" two sources of the entries read more than a guarded cols" T-LABEL
+   two guarded < TTRUE
+   s" a guarded cols reads its entries under their guards in one FROM item"
+   T-LABEL
+   1 q [: GUARD-TRIPLES ;] HEAVY-TEXT
+   0 GUARD-STORE s" {}" arena SCOPED-READ sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES {: text:str :}
+   text s" UNION" STR:COUNT-SUB 0 T=
+   text s" CASE WHEN t1.object_ok THEN t1.o_ref END" STR:CONTAINS? TTRUE
+   text s" CASE WHEN t1.measure_ok THEN t1.o_name END" STR:CONTAINS? TTRUE
+   s" a meet on a guarded value compares its bare column under its guard"
+   T-LABEL
+   s" SELECT * WHERE { ?s <urn:p> ?o . ?o <urn:p> ?x }"
+   0 GUARD-STORE s" {}" arena SCOPED-READ sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES s" (t1.object_ok AND t1.o_ref = t2.s)" STR:CONTAINS? TTRUE
+   s" a FILTER = or IN on a guarded value tests its bare column" T-LABEL
+   s" SELECT * WHERE { ?s <urn:p> ?o . ?o <urn:p> ?x FILTER(?o = <urn:a>) }"
+   0 GUARD-STORE s" {}" arena SCOPED-READ sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES s" (t1.object_ok AND t1.o_ref = t.id(" STR:CONTAINS? TTRUE
+   s" SELECT * WHERE {?s <urn:p> ?o.?o <urn:p> ?x FILTER(?o IN (<urn:a>,<urn:b>))}"
+   0 GUARD-STORE s" {}" arena SCOPED-READ sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES s" (t1.object_ok AND t1.o_ref IN (t.id(" STR:CONTAINS? TTRUE ;
+
 \ t.node's kinds by rdf:type through key set kinds; t.facts keyed on p
 \ through preds, stating `carries` rdf:type on s by s_kind, on o by o_kind.
 : KIND-STORE ( -- str )
@@ -4831,7 +4904,7 @@ HEAVY-SLICE-READ
    [: TEST-IRI-COMPARE ;] ARENA:WITH
    [: TEST-DIGEST ;] ARENA:WITH [: TEST-UNION-DIGEST ;] ARENA:WITH
    [: TEST-BOUND-DIGEST ;] ARENA:WITH [: TEST-DIGEST-HEAVY ;] ARENA:WITH
-   [: TEST-PRESENT ;] ARENA:WITH
+   [: TEST-PRESENT ;] ARENA:WITH [: TEST-GUARDED ;] ARENA:WITH
    [: TEST-TYPE-CARRIES ;] ARENA:WITH [: TEST-TYPE-IMPLIES ;] ARENA:WITH
    [: TEST-CARRIER-READ ;] ARENA:WITH
    [: TEST-ORDERED-BOUND ;] ARENA:WITH

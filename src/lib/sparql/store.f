@@ -86,11 +86,17 @@
 \ or a term's value, or `column IN` a list of constants' values, and no key or
 \ pair match tests it, it also compares f(column) with f(v), so an index on
 \ f(column) finds the rows. A slot `{"cols": [e1, e2, ...]}` lists two or more
-\ column slots without `key`, `carries` or `notnull`: at most one of their
-\ columns is non-null in a row, and it holds the slot's value; a row where
-\ all are null holds no triple. Its optional `"notnull"`, a boolean, is true
-\ where every row of `from` holds a value in one of its columns. A `carries`
-\ beside `cols` holds for the slot's value, whichever column holds it.
+\ column slots without `key`, `carries` or `notnull`, its entries: at most
+\ one of them holds a value in a row, and it holds the slot's value; a row
+\ where none does holds no triple. An entry holds its column's value, NULL
+\ being none; an entry of an `o` slot's `cols` with the optional `"guard": g`,
+\ g a boolean column of `from`, holds it only in the rows where g is true, so
+\ its column may hold a value where g is not and another entry holds the
+\ slot's: a statement reads the entry's value as `CASE WHEN g THEN c END`, c
+\ its column, in the source's one FROM item, and matches a constant there as
+\ `g AND c = v`. Its optional `"notnull"`, a boolean, is true where every row
+\ of `from` holds a value in one of its entries. A `carries` beside `cols`
+\ holds for the slot's value, whichever entry holds it.
 \ An entry's optional `"only": {"col": k, "set": name}` names a key set in
 \ `keys`, whose keys go unread: in a row of `from` that holds an IRI i in
 \ a slot keyed on column k, of this source or another of the same `from`,
@@ -191,6 +197,7 @@ ENUM slot
       FIELD digest str  \ empty for none
       FIELD present str  \ empty for none
       FIELD carries nullable<carry>
+      FIELD guard str  \ a `cols` entry's `guard`, empty for none
    ;VARIANT
    VARIANT term FIELD text str ;VARIANT
 ;ENUM
@@ -198,7 +205,7 @@ ENUM slot
 : SLOT-NOTNULL? ( slot -- bool )
    MATCH slot
       column OF
-         {: c:str shape:n k o r u:bool nn:bool d:str pc:str ca :} nn
+         {: c:str shape:n k o r u:bool nn:bool d:str pc:str ca g:str :} nn
       ENDOF
       term OF drop false ENDOF
    ;MATCH ;
@@ -206,7 +213,7 @@ ENUM slot
 : SLOT-UNIQUE? ( slot -- bool )
    MATCH slot
       column OF
-         {: c:str shape:n k o r u:bool nn:bool d:str pc:str ca :} u
+         {: c:str shape:n k o r u:bool nn:bool d:str pc:str ca g:str :} u
       ENDOF
       term OF drop false ENDOF
    ;MATCH ;
@@ -215,7 +222,7 @@ ENUM slot
 : SLOT-KEY ( slot -- nullable<key> )
    MATCH slot
       column OF
-         {: c:str shape:n k o r u:bool nn:bool d:str pc:str ca :} k
+         {: c:str shape:n k o r u:bool nn:bool d:str pc:str ca g:str :} k
       ENDOF
       term OF drop NULLABLE:NONE ENDOF
    ;MATCH ;
@@ -224,7 +231,7 @@ ENUM slot
 : SLOT-DIGEST ( slot -- str )
    MATCH slot
       column OF
-         {: c:str shape:n k o r u:bool nn:bool d:str pc:str ca :} d
+         {: c:str shape:n k o r u:bool nn:bool d:str pc:str ca g:str :} d
       ENDOF
       term OF drop s" " ENDOF
    ;MATCH ;
@@ -233,7 +240,7 @@ ENUM slot
 : SLOT-PRESENT ( slot -- str )
    MATCH slot
       column OF
-         {: c:str shape:n k o r u:bool nn:bool d:str pc:str ca :} pc
+         {: c:str shape:n k o r u:bool nn:bool d:str pc:str ca g:str :} pc
       ENDOF
       term OF drop s" " ENDOF
    ;MATCH ;
@@ -242,9 +249,18 @@ ENUM slot
 : SLOT-CARRIES ( slot -- nullable<carry> )
    MATCH slot
       column OF
-         {: c:str shape:n k o r u:bool nn:bool d:str pc:str ca :} ca
+         {: c:str shape:n k o r u:bool nn:bool d:str pc:str ca g:str :} ca
       ENDOF
       term OF drop NULLABLE:NONE ENDOF
+   ;MATCH ;
+
+\ The `cols` entry's `guard`, empty for none and for a term slot.
+: SLOT-GUARD ( slot -- str )
+   MATCH slot
+      column OF
+         {: c:str shape:n k o r u:bool nn:bool d:str pc:str ca g:str :} g
+      ENDOF
+      term OF drop s" " ENDOF
    ;MATCH ;
 
 \ A description source; its records are from first to before end in the
@@ -324,6 +340,7 @@ STRUCTURE slot-read DERIVE addr
    FIELD digest str
    FIELD present str
    FIELD carries nullable<carry>
+   FIELD guard str
    FIELD col-at JSON:place
    FIELD shape-at JSON:place
    FIELD term-at JSON:place
@@ -336,6 +353,7 @@ STRUCTURE slot-read DERIVE addr
    FIELD digest-at JSON:place
    FIELD present-at JSON:place
    FIELD carries-at JSON:place
+   FIELD guard-at JSON:place
 ;STRUCTURE
 
 \ A term while it is read; its `}`, where its type is known, checks
@@ -1274,6 +1292,10 @@ STRUCTURE reading DERIVE addr
    at want s" remove `pair`: it belongs on a column of `cols`"
    JSON:REJECT-PLACE ;
 
+: REJECT-GUARD ( JSON:place str -- ) {: at want:str :}
+   at want s" remove `guard`: it belongs on a column of an `o` slot's `cols`"
+   JSON:REJECT-PLACE ;
+
 : ENTRY-REJECT ( JSON:reader -- )
    s" a column with `col` and `shape`"
    s\" write the column as {\"col\": c, \"shape\": name}" JSON:READ-REJECT ;
@@ -1406,6 +1428,7 @@ STRUCTURE reading DERIVE addr
    name s" digest" STR:= if 9 exit then
    name s" present" STR:= if 10 exit then
    name s" carries" STR:= if 11 exit then
+   name s" guard" STR:= if 12 exit then
    -1 ;
 
 : AT! ( JSON:place ^slot-read n -- ) {: at r:^ k:n :}
@@ -1420,15 +1443,16 @@ STRUCTURE reading DERIVE addr
    k 8 = if at r SLOT-READ-NOTNULL-AT ! exit then
    k 9 = if at r SLOT-READ-DIGEST-AT ! exit then
    k 10 = if at r SLOT-READ-PRESENT-AT ! exit then
-   k 11 = if at r SLOT-READ-CARRIES-AT ! then ;
+   k 11 = if at r SLOT-READ-CARRIES-AT ! exit then
+   k 12 = if at r SLOT-READ-GUARD-AT ! then ;
 
 : SLOT-UNKNOWN ( JSON:reader ^slot-read -- ) {: r:^ :}
    r SLOT-READ-ENTRY @ if
-      s" `col`, `shape`, `only`, `pair`, `unique`, `digest` or `present`"
+      s" `col`, `shape`, `only`, `pair`, `unique`, `digest`, `present` or `guard`"
       s" remove the member: a column of `cols` has no other"
       JSON:READ-REJECT
    then
-   s" `col`, `shape`, `term`, `cols`, `key`, `only`, `pair`, `unique`, `notnull`, `digest`, `present` or `carries`"
+   s" `col`, `shape`, `term`, `cols`, `key`, `only`, `pair`, `unique`, `notnull`, `digest`, `present`, `carries` or `guard`"
    s" remove the member: a slot has no other" JSON:READ-REJECT ;
 
 \ A slot member's value, `cols` aside.
@@ -1457,6 +1481,11 @@ STRUCTURE reading DERIVE addr
       NAME$ r SLOT-READ-PRESENT ! exit
    then
    k 11 = if rd READ-CARRIES NULLABLE:SOME r SLOT-READ-CARRIES ! exit then
+   k 12 = if
+      rd s" a SQL column name"
+      s" name the boolean column of `from` true where the entry holds the slot's value"
+      NAME$ r SLOT-READ-GUARD ! exit
+   then
    FLAG k 7 = if r SLOT-READ-UNIQUE ! exit then
    r SLOT-READ-NOTNULL ! ;
 
@@ -1483,13 +1512,15 @@ STRUCTURE reading DERIVE addr
    false r SLOT-READ-NOTNULL !
    s" " r SLOT-READ-DIGEST !
    s" " r SLOT-READ-PRESENT !
-   NULLABLE:NONE r SLOT-READ-CARRIES ! ;
+   NULLABLE:NONE r SLOT-READ-CARRIES !
+   s" " r SLOT-READ-GUARD ! ;
 
 : COLUMN ( ^slot-read -- slot ) {: r:^ :}
    r SLOT-READ-COL @ r SLOT-READ-SHAPE @
    r SLOT-READ-KEY @ r SLOT-READ-ONLY @ r SLOT-READ-PAIR @
    r SLOT-READ-UNIQUE @ r SLOT-READ-NOTNULL @ r SLOT-READ-DIGEST @
-   r SLOT-READ-PRESENT @ r SLOT-READ-CARRIES @ SLOT-COLUMN ;
+   r SLOT-READ-PRESENT @ r SLOT-READ-CARRIES @ r SLOT-READ-GUARD @
+   SLOT-COLUMN ;
 
 \ At a column of `cols`'s `}`.
 : ENTRY-END ( JSON:reader ^slot-read ^VEC:vector<slot> -- JSON:reader )
@@ -1530,6 +1561,10 @@ STRUCTURE reading DERIVE addr
    rd READING-ENTRY @ {: r:^ :}
    r SLOT-START
    begin JSON:READ-NEXT JSON:T-KEY = while rd r ENTRY-MEMBER repeat
+   iri r SLOT-READ-SEEN @ 12 BIT? and if
+      r SLOT-READ-GUARD-AT @ s" no `guard` in a column of an `s` or `p` slot"
+      REJECT-GUARD
+   then
    r alts ENTRY-END
    iri if rd r CHECK-IRI-SHAPE then ;
 
@@ -1569,14 +1604,17 @@ STRUCTURE reading DERIVE addr
    then
    seen 6 BIT? if
       r SLOT-READ-PAIR-AT @ s" no `pair` beside `cols`" REJECT-PAIR
+   then
+   seen 12 BIT? if
+      r SLOT-READ-GUARD-AT @ s" no `guard` beside `cols`" REJECT-GUARD
    then ;
 
 \ The column slot with `carries` ca, a term slot as it is.
 : SLOT-CARRYING ( slot nullable<carry> -- slot ) {: ca :}
    MATCH slot
       column OF
-         {: c:str shape:n k o r u:bool nn:bool d:str pc:str old :}
-         c shape k o r u nn d pc ca SLOT-COLUMN
+         {: c:str shape:n k o r u:bool nn:bool d:str pc:str old g:str :}
+         c shape k o r u nn d pc ca g SLOT-COLUMN
       ENDOF
       term OF SLOT-TERM ENDOF
    ;MATCH ;
@@ -1680,6 +1718,10 @@ STRUCTURE reading DERIVE addr
       r SLOT-READ-PAIR-AT @ s" no `pair` outside a column of `cols`"
       REJECT-PAIR
    then
+   seen 12 BIT? if
+      r SLOT-READ-GUARD-AT @ s" no `guard` outside a column of `cols`"
+      REJECT-GUARD
+   then
    term if r TERM-CHECK r SLOT-READ-TEXT @ SLOT-TERM alts VEC:PUSH ! exit then
    rd r CHECK-KEY-SHAPE
    r COLUMN alts VEC:PUSH ! ;
@@ -1752,7 +1794,7 @@ STRUCTURE reading DERIVE addr
 
 : TERM-SLOT? ( slot -- bool )
    MATCH slot
-      column OF 2drop 2drop 2drop 2drop 2drop false ENDOF
+      column OF 2drop 2drop 2drop 2drop 2drop drop false ENDOF
       term OF drop true ENDOF
    ;MATCH ;
 
@@ -1847,15 +1889,15 @@ STRUCTURE reading DERIVE addr
 \ Whether the slot is a column equal in every field to the one given.
 : COLUMN=
       ( str n nullable<key> nullable<key> nullable<pair> bool bool str
-        str nullable<carry> slot -- bool )
-   {: c:str sh:n k o r u:bool nn:bool d:str pc:str ca sl :}
+        str nullable<carry> str slot -- bool )
+   {: c:str sh:n k o r u:bool nn:bool d:str pc:str ca g:str sl :}
    sl MATCH slot
       column OF
-         {: c2:str sh2:n k2 o2 r2 u2:bool nn2:bool d2:str pc2:str ca2 :}
+         {: c2:str sh2:n k2 o2 r2 u2:bool nn2:bool d2:str pc2:str ca2 g2:str :}
          c c2 STR:= sh sh2 = and
          k k2 KEY= and  o o2 KEY= and  r r2 PAIR= and
          u u2 BOOL= and  nn nn2 BOOL= and  d d2 STR:= and
-         pc pc2 STR:= and  ca ca2 CARRY= and
+         pc pc2 STR:= and  ca ca2 CARRY= and  g g2 STR:= and
       ENDOF
       term OF drop false ENDOF
    ;MATCH ;
@@ -1863,7 +1905,7 @@ STRUCTURE reading DERIVE addr
 : TERM= ( str slot -- bool )
    {: t:str sl :}
    sl MATCH slot
-      column OF 2drop 2drop 2drop 2drop 2drop false ENDOF
+      column OF 2drop 2drop 2drop 2drop 2drop drop false ENDOF
       term OF t STR:= ENDOF
    ;MATCH ;
 
@@ -2078,7 +2120,7 @@ STRUCTURE reading DERIVE addr
 \ The term slot's text, empty for a column.
 : SLOT-TEXT ( slot -- str )
    MATCH slot
-      column OF 2drop 2drop 2drop 2drop 2drop s" " ENDOF
+      column OF 2drop 2drop 2drop 2drop 2drop drop s" " ENDOF
       term OF ENDOF
    ;MATCH ;
 

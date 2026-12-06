@@ -343,17 +343,24 @@ private
    x KEY-FROM @ y KEY-FROM @ STR:= and
    x KEY-ON @ y KEY-ON @ STR:= and ;
 
-\ Whether two slots of one FROM item read one column: of one name and
-\ one lookup.
+\ Whether two slots of one FROM item read one column: of one name, one
+\ `guard` and one lookup.
 : SAME-COL? ( slot slot -- bool )
    {: a b :}
    a SLOT-COL b SLOT-COL STR:= 0= if false exit then
+   a SLOT-GUARD b SLOT-GUARD STR:= 0= if false exit then
    a SLOT-KEY LOOKUP-OF b SLOT-KEY LOOKUP-OF ONE-LOOKUP? ;
 
 \ Slot sl's column as a walk tells it apart, in the work arena: its `col`,
-\ or a `lookup`'s scalar subquery, which no column name equals.
+\ else the guard's CASE or the `lookup`'s subquery around it.
 : READ-COL$ ( ^plan slot -- str )
    {: plan sl :}
+   sl SLOT-GUARD {: g:str :}
+   g STR:LEN 0<> if
+      plan WORK-AL 0 [type] u8 VEC:NEW {: v:^ :}
+      s" CASE WHEN " v VEC:APPEND g v VEC:APPEND s"  THEN " v VEC:APPEND
+      sl SLOT-COL v VEC:APPEND s"  END" v VEC:APPEND v VEC:BYTES exit
+   then
    sl SLOT-KEY LOOKUP-OF {: k:^ :}
    k NULL-PTR = if sl SLOT-COL exit then
    plan WORK-AL 0 [type] u8 VEC:NEW {: v:^ :}
