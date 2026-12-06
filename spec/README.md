@@ -1121,3 +1121,66 @@ for the message queued after it; Cleanup retiring a slot without waking its
 runner violates TaskEnds, the task waiting for ever on a retired slot; and
 a halted task ending with its slot left as it was violates NoWakeToEnded,
 the slot naming an ended task.
+
+## AioRecords
+
+`AioRecords.tla` models AIO's records as they move between tasks
+(`src/lib/aio.f`). A record is FREE, ARMED or DONE, and its owner is a task,
+pushed by a POLL-INTO worker, or OWNER-CONFIRMED once the worker's arm held. A
+task claims its own records (POLL, TIMEOUT: OWN-CLAIM, onto its OWNED list by
+OWNED-PUSH), takes a group by GROUP+ of its own record while the group's count
+is 0 (G-ADD, onto its HELD list), leaves it (GROUP-: G-LEAVE), ends its records
+(its wait, CANCEL, GROUP-GIVE-BACK) and frees them (AWAIT, AWAIT-ANY: TAKE,
+G-LEAVE then REC-FREE). A worker's POLL-INTO into a group another task holds
+claims the record with the owner pushed (INTO-CLAIM), raises the count only
+while it is above 0, else gives the record back (G-PIN, REC-GIVE), pushes it
+onto the group's inbox (INBOX-PUSH), then, when its arm held, CASes the owner
+from pushed to OWNER-CONFIRMED; that CAS and each step before it are steps of
+their own, so they race the holder. The holder adopts its inbox in its waits,
+CANCEL, AWAIT, GROUP- and AWAIT-ANY (G-ADOPT: INBOX-TAKE, then ADOPT-ONE per
+record), where ADOPT-OWNER makes the owner the holder by its CAS or, after it
+read OWNER-CONFIRMED or its CAS lost to the worker's, by its store, then
+OWNED-PUSH. A task's exit (SCRUB) drains each held group's inbox onto its own
+OWNED list (GROUPS-RELEASE, INBOX-DRAIN) and sets the count to 0, then frees
+every record on its OWNED list (SCRUB-ONE). POLL-INTO's caller keeps that one
+task holds the group from the call until it returns, and that the call returns
+before that task's exit begins: a holder's exit begins only while no POLL-INTO
+into a group it holds is between its claim and its return, and no POLL-INTO
+begins into a group whose holder is exiting or has ended. It proves that a
+record not FREE is on its owner's OWNED list, once, and on no other OWNED list
+and on no inbox, unless it is a POLL-INTO record not yet adopted, which is on
+its group's inbox and on no OWNED list, or in the worker's hands before its
+push or the holder's between INBOX-TAKE and ADOPT-OWNER (OnOwnersList); that
+no record is freed twice in one claim (FreedOnce); that once every task has
+ended every record is FREE and every inbox empty (NoneHeldAtEnd); and that a
+record whose owner is OWNER-CONFIRMED had the arm of the worker that claimed
+it hold, as else the holder never arms it and it never ends (ConfirmedArmed).
+Descriptors, chains, the deadline heap, events, the done list and the queue
+are left out: none moves a record between tasks (an event the worker armed in
+the holder's queue names a descriptor the holder looks up in its own chains);
+an end is one step of the owner. The bounds are three tasks, two records and
+one group. Two tasks make the worker and the holder; the third is a second
+worker, so two POLL-INTOs into one group run at once: it claims a record again
+by its own POLL-INTO after the holder adopted and freed it while the first
+worker's CAS is still to come, and ConfirmedArmed checks that late CAS on a
+record another worker claimed again. Two records put two on one OWNED list at
+an exit, and the holder's own record beside a POLL-INTO one in a group;
+nothing crosses groups, so one group suffices. No liveness property is
+checked, so the tasks and the records are taken as symmetric.
+
+Check it from the repository root:
+
+```sh
+tlc -workers auto -metadir /tmp/habu-tlc -config spec/AioRecords.cfg spec/AioRecords.tla
+```
+
+A pass ends "Model checking completed. No error has been found."
+
+Three mutants, each a copy of `AioRecords.tla` with one change, must fail:
+INBOX-DRAIN setting the owner without OWNED-PUSH violates OnOwnersList, a
+record the exit drained owned by the task and on no list; an exit walk that
+frees only the list's head and ends violates NoneHeldAtEnd, a record not
+FREE left on the OWNED list of an ended task; and
+`Pushed(w) == [k |-> "pushed", t |-> None]`, every worker pushing one value,
+violates ConfirmedArmed, the first worker's late CAS confirming a record the
+second worker claimed again before that worker's arm held.

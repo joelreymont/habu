@@ -1097,9 +1097,11 @@ public
    does> ( -- AIO:group ) @ >GROUP ;
 
 \ A group belongs to the task that adds to it while empty until it is empty
-\ again; no other task may GROUP+, GROUP- or AWAIT-ANY on it meanwhile. When
-\ the holder ends, AIO's exit cleanup empties every group it holds, so a cleanup
-\ of the caller's that runs after AIO's finds them empty.
+\ again; no other task may GROUP+, GROUP- or AWAIT-ANY on it meanwhile. The
+\ caller keeps that a ticket is in at most one group, and that no two tasks
+\ GROUP+ into one empty group at once. When the holder ends, AIO's exit
+\ cleanup empties every group it holds, so a cleanup of the caller's that runs
+\ after AIO's finds them empty.
 \ The number is the caller's, any value; AWAIT-ANY hands it back for this wait.
 : GROUP+ ( ticket n group -- ) {: t:ticket tag:n g:group :}
    g GROUP>N t TICKET>REC tag G-ADD ;
@@ -1108,11 +1110,13 @@ public
 \ ticket joins the group with the tag as GROUP+ would; the ticket is the
 \ holder's, as if the holder had submitted it, so only the holder CANCELs,
 \ AWAITs or AWAIT-ANYs it. A group no task holds is E-AIO-GROUP. The caller
-\ keeps that (a) the call returns before the holder ends, else the record
-\ outlives it and its arm may reach a descriptor reused after the holder's
-\ queue closed, and (b) until the call returns, and while the ticket is armed,
-\ the holder arms nothing else on that descriptor, else the one registration's
-\ events are replaced.
+\ keeps that (a) one task holds the group from the call until it returns, and
+\ the call returns before that task's exit begins, else the ticket may be
+\ another task's than the caller meant, or the record be pushed after the exit
+\ drained the group and never be freed, or its arm reach a descriptor reused
+\ after the holder's queue closed, and (b) until the call returns, and while
+\ the ticket is armed, the holder arms nothing else on that descriptor, else
+\ the one registration's events are replaced.
 : POLL-INTO ( fd n ms n group -- ticket )
    {: f:fd events:n timeout:ms tag:n g:group :}
    mono-ns {: start:n :}
