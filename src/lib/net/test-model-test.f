@@ -9,9 +9,9 @@
 \ numbers to a request that names no encoding and in base64 to one that asks
 \ for it, as MODEL:EMBED reads it; a completed reply with cache writes
 \ gives the same text and counts and records its cache writes;
-\ a halt in the recorder leaves the call free to close. Every
-\ key item reads as one key from a store the test binds with SECRET:STORE!, so
-\ none reaches the desktop store.
+\ a halt in the recorder leaves the call free to close, which runs it again.
+\ Every key item reads as one key from a store the test binds with
+\ SECRET:STORE!, so none reaches the desktop store.
 \ Run: bin/hb --load src/lib/net/test-model-test.f
 
 require src/lib/net/http-router.f
@@ -306,11 +306,19 @@ TYPED-VARIABLE KEPT ^VEC:vector<u8>
    [: v WRITTEN-IN ;] [: v VEC:DELETE ;] finally ;
 
 
+variable RECORDS   \ the recorder's runs begun
+
+
+\ The first run waits where the halt cuts it; CLOSE's run again of the cut
+\ recorder returns at once.
 : RECORD ( n str -- n )
    drop drop
-   IN-REC TASK:SIGNAL-SEM
-   GO TASK:WAIT-SEM
-   TASK:PAUSE
+   1 RECORDS +!
+   RECORDS @ 1 = if
+      IN-REC TASK:SIGNAL-SEM
+      GO TASK:WAIT-SEM
+      TASK:PAUSE
+   then
    7 ;
 
 
@@ -323,12 +331,13 @@ TYPED-VARIABLE KEPT ^VEC:vector<u8>
 
 
 : HALTED ( -- )
-   s" a halt in the recorder leaves the call free to close" T-LABEL
+   s" a halt in the recorder leaves the call free to close, which runs it again" T-LABEL
    s" /completed" AT
    0 [: RECORD ;] [: 2drop ;] M MODEL:RECORDER!
    s" probe" M MODEL:PURPOSE!
    0 IN-REC TASK:SEMAPHORE-INIT
    0 GO TASK:SEMAPHORE-INIT
+   0 RECORDS !
    ['] WORK WORK-TASK TASK:ACTIVATE
    IN-REC TASK:WAIT-SEM
    WORK-TASK TASK:HALT
@@ -338,6 +347,7 @@ TYPED-VARIABLE KEPT ^VEC:vector<u8>
       err OF E-TASK-NO-RESULT T= ENDOF
    ;MATCH
    [: M MODEL:CLOSE ;] catch 0 T=
+   RECORDS @ 2 T=
    [: M MODEL:CLOSE ;] MODEL:E-STATE TTHROWSQ
    IN-REC TASK:SEMAPHORE-DESTROY
    GO TASK:SEMAPHORE-DESTROY ;

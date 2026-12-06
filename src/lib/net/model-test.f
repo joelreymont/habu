@@ -2797,13 +2797,35 @@ create HASH 64 allot
    until ;
 
 
-: LOCKED-PUT ( n str str -- ) drop drop drop LOCK-WAIT ;
-: LOCKED-RECORD ( n str -- n ) drop drop LOCK-WAIT 1 ;
+variable LOCK-RUNS    \ the runs of a locked callback begun
+variable LOCK-ENDS    \ the runs of a locked callback ended
+
+
+\ A locked callback's first run waits as LOCK-WAIT does, where a halt cuts
+\ it; a later one halts its own task, the worker, and pauses, where only a
+\ deferred halt lets it end.
+: LOCK-ONCE ( -- )
+   1 LOCK-RUNS +!
+   LOCK-RUNS @ 1 = if LOCK-WAIT else WORK-TASK TASK:HALT TASK:PAUSE then
+   1 LOCK-ENDS +! ;
+
+
+: LOCKED-PUT ( n str str -- ) drop drop drop LOCK-ONCE ;
+: LOCKED-RECORD ( n str -- n ) drop drop LOCK-ONCE 1 ;
+
+
+\ The locked callback ran twice, the second run to its end.
+: RAN-OWED ( -- )
+   LOCK-RUNS @ 2 = ASSERT
+   LOCK-ENDS @ 1 = ASSERT ;
 
 
 \ A halt of the worker's chat while a locked callback waits ends it within
-\ PROMPT-NS, the call landed E-CANCELLED; another task then ends and closes it.
-: LOCK-HALTED ( -- )
+\ PROMPT-NS, the callback cut; the call still owes that run; the worker then
+\ runs next, the call's AWAIT or CLOSE.
+: LOCK-HALTED ( [ -- ] -- )
+   {: next :}
+   0 LOCK-RUNS ! 0 LOCK-ENDS !
    ['] CHAT-WORK WORK-TASK TASK:ACTIVATE
    LOCK-ENTERED TASK:WAIT-SEM
    mono-ns {: t0:n :}
@@ -2813,25 +2835,120 @@ create HASH 64 allot
       err OF drop ENDOF
    ;MATCH
    mono-ns t0 - PROMPT-NS < ASSERT
-   AWAIT-CODE MODEL:E-CANCELLED = ASSERT
-   M MODEL:CLOSE ;
+   LOCK-RUNS @ 1 = ASSERT
+   LOCK-ENDS @ 0= ASSERT
+   next WORK-TASK TASK:ACTIVATE ;
 
 
-\ A halt while the journal put waits.
+\ AWAIT, halted while it runs the owed callback, ends the run, then throws
+\ E-CANCELLED; CLOSE runs nothing more.
+: AWAITED ( -- )
+   ['] AWAIT-WORK LOCK-HALTED
+   CANCELLED
+   RAN-OWED
+   M MODEL:CLOSE
+   RAN-OWED ;
+
+
+: CLOSE-WORK ( -- ) M MODEL:CLOSE 0 TASK:RETURN ;
+
+
+\ CLOSE with no AWAIT, halted while it runs the owed callback, ends the run.
+: CLOSED ( -- )
+   ['] CLOSE-WORK LOCK-HALTED
+   WORK-TASK TASK:JOIN MATCH result
+      ok OF drop ENDOF
+      err OF drop ENDOF
+   ;MATCH
+   RAN-OWED ;
+
+
+\ A halt while the journal put waits, the recorder having returned: the owed
+\ run puts again and records nothing more.
 : PUT-HALT ( -- )
    0 LOCK-ENTERED TASK:SEMAPHORE-INIT
    0 [: CAPTURE-GET ;] [: LOCKED-PUT ;] M MODEL:JOURNAL!
-   s" valid" PREP
-   LOCK-HALTED
+   TEST-RECORDER
+   RECORDS-MADE @ {: records:n :}
+   PURPOSE s" valid" PREP
+   AWAITED
+   RECORDS-MADE @ records 1+ = ASSERT
    LOCK-ENTERED TASK:SEMAPHORE-DESTROY ;
+
+
+: LOCKED-RECORDER ( -- )
+   0 [: LOCKED-RECORD ;] [: TEST-REJECT ;] M MODEL:RECORDER! ;
 
 
 \ A halt while the recorder waits.
 : RECORD-HALT ( -- )
    0 LOCK-ENTERED TASK:SEMAPHORE-INIT
-   0 [: LOCKED-RECORD ;] [: TEST-REJECT ;] M MODEL:RECORDER!
+   LOCKED-RECORDER
    PURPOSE s" valid" PREP
-   LOCK-HALTED
+   AWAITED
+   LOCK-ENTERED TASK:SEMAPHORE-DESTROY ;
+
+
+\ A halt while the recorder waits, the call then closed with no AWAIT.
+: RECORD-HALT-CLOSED ( -- )
+   0 LOCK-ENTERED TASK:SEMAPHORE-INIT
+   LOCKED-RECORDER
+   PURPOSE s" valid" PREP
+   CLOSED
+   LOCK-ENTERED TASK:SEMAPHORE-DESTROY ;
+
+
+: LOCKED-CAPTURE ( n str str -- ) CAPTURE-PUT LOCK-ONCE ;
+
+
+\ A halt while a rejection's journal put waits: the owed put journals the
+\ send's rejection, not the cut.
+: REJECTION-PUT-HALT ( -- )
+   0 LOCK-ENTERED TASK:SEMAPHORE-INIT
+   0 [: CAPTURE-GET ;] [: LOCKED-CAPTURE ;] M MODEL:JOURNAL!
+   PURPOSE s" too-large" PREP
+   AWAITED
+   RECORD$ s" rejection" MEMBER s" capacity" STR-IS
+   LOCK-ENTERED TASK:SEMAPHORE-DESTROY ;
+
+
+\ A locked recorder whose run again after the cut throws E-RECORDER.
+: FAILING-RECORD ( n str -- n )
+   drop drop
+   LOCK-RUNS @ 0<> if E-RECORDER throw then
+   LOCK-ONCE 1 ;
+
+
+\ Starts a served call whose recorder a halt cuts, its run again failing,
+\ then runs the worker's next.
+: RECORD-FAILED ( [ -- ] -- )
+   {: next :}
+   0 [: FAILING-RECORD ;] [: TEST-REJECT ;] M MODEL:RECORDER!
+   PURPOSE s" valid" PREP
+   next LOCK-HALTED ;
+
+
+\ AWAIT, its recorder failing when run again, still throws E-CANCELLED;
+\ RECORD-FAULT holds the recorder's fault.
+: RECORD-FAULT-AWAITED ( -- )
+   0 LOCK-ENTERED TASK:SEMAPHORE-INIT
+   ['] AWAIT-WORK RECORD-FAILED
+   CANCELLED
+   M MODEL:RECORD-FAULT E-RECORDER = ASSERT
+   M MODEL:CLOSE
+   LOCK-ENTERED TASK:SEMAPHORE-DESTROY ;
+
+
+\ CLOSE with no AWAIT, its recorder failing when run again, frees the call,
+\ then throws the recorder's fault.
+: RECORD-FAULT-CLOSED ( -- )
+   0 LOCK-ENTERED TASK:SEMAPHORE-INIT
+   ['] CLOSE-WORK RECORD-FAILED
+   WORK-TASK TASK:JOIN MATCH result
+      ok OF drop FAIL ENDOF
+      err OF E-RECORDER = ASSERT ENDOF
+   ;MATCH
+   M MODEL:OPEN M MODEL:CLOSE
    LOCK-ENTERED TASK:SEMAPHORE-DESTROY ;
 
 
@@ -2840,7 +2957,7 @@ variable PAUSED-RECORDS
 
 
 \ A halt that came during the transfer ends the recorder at its first pause;
-\ the call lands E-CANCELLED and unrecorded.
+\ the call lands E-CANCELLED, and its AWAIT runs the recorder again.
 : PENDING-HALT ( -- )
    0 PAUSED-RECORDS !
    0 [: PAUSE-RECORD ;] [: TEST-REJECT ;] M MODEL:RECORDER!
@@ -2855,6 +2972,7 @@ variable PAUSED-RECORDS
    mono-ns t0 - PROMPT-NS < ASSERT
    PAUSED-RECORDS @ 0= ASSERT
    AWAIT-CODE MODEL:E-CANCELLED = ASSERT
+   PAUSED-RECORDS @ 1 = ASSERT
    M MODEL:CLOSE ;
 
 
@@ -6293,7 +6411,9 @@ $2000000 constant STALL-U
    M MODEL:CLOSE
    SETUP s" parts" DURATION-AT-END
    M MODEL:CLOSE
-   SETUP PUT-HALT SETUP RECORD-HALT SETUP PENDING-HALT
+   SETUP PUT-HALT SETUP RECORD-HALT SETUP RECORD-HALT-CLOSED
+   SETUP REJECTION-PUT-HALT SETUP RECORD-FAULT-AWAITED
+   SETUP RECORD-FAULT-CLOSED SETUP PENDING-HALT
    SETUP RECORDED-CALLS REPLAYED-CALLS REJECTION-PUT-FAULT CALLER-JOURNAL
    RECORDED-RESEND RESTS LANDED-CANCEL KEY-RESTS
    CUT-REST HALT-AT-DUE CANCELLED-TWICE

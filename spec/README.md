@@ -292,9 +292,14 @@ answered meanwhile, since NEXT-TAKE checks the halt first; a halted owner's
 SERVE gives the record up and lands the call when its read is answered, and
 leaves the call started and the owner unwinding when it is not. A landed
 call's recorder and journal put (ACCOUNT) run after the deferred section: a
-halt pending while they wait unwinds the owner there, and the call still ends
-landed. OwnerEnds, with the put's end fair only while no halt is pending,
-shows that a halt does not wait for the recorder or put to end. Each owner
+halt pending while they wait unwinds the owner there, and the call ends landed
+E-CANCELLED, owing the recorder or put the halt cut (Owed): its AWAIT or
+CLOSE, in the owner's finally or on another task once the owner has ended
+(LateSettle), runs it again inside DEFER-ENTER, to its end (RunOwed), so a
+recorder or put runs twice for one send only when a halt cut it. OwnerEnds,
+with the put's end fair only while no halt is pending, shows that a halt's
+unwind does not wait for a recorder or put it cuts; an AWAIT or CLOSE in the
+owner's finally runs that again. Each owner
 step is one hold of a call's gate, or a step another task cannot tell from
 one, so another task's CANCEL or stop may come between any two; a machine's
 next state is stored only once its transition's action has returned, so a
@@ -337,14 +342,14 @@ comes while TIER-STANDARD waits for the gate is served once the send has
 begun, as one just after it is. A CANCEL
 or stop during a rest or a hold posts the owner's park, and RestStops shows that it
 lands the call E-CANCELLED unless the owner ends first; CancelLands shows the
-same of a CANCEL that answered true. As AWAIT makes a call idle, CancelEnds
-checks what it shows: a CANCEL that answered true ends the call E-CANCELLED;
-an E-CANCELLED call's last CANCEL answered true, or it was stopped with no
-CANCEL answered, or a halt
-cut its recorder; and unless a halt cut it, an E-CANCELLED call whose last
-send is recorded (RECORDS?: its request was dispatched, or the recorder ran
-for an earlier send of the start, thrown or not) has exactly one cancelled
-record, any other none. Once a CANCEL
+same of a CANCEL that answered true. As AWAIT makes a call idle, or CLOSE frees
+a landed one, CancelEnds checks what it shows: a CANCEL that answered true ends
+the call E-CANCELLED; an E-CANCELLED call's last CANCEL answered true, or it
+was stopped with no CANCEL answered, or a halt cut its recorder or journal put;
+and an E-CANCELLED call whose last send is recorded (RECORDS?: its request was
+dispatched, or the recorder ran for an earlier send of the start, thrown or
+not) has exactly one record run to its end, a cut call's counted when its AWAIT
+or CLOSE runs what it owes, any other none. Once a CANCEL
 has run since a call's START, NoSendAfterCancel shows that no send of it begins
 until the next START: a resend that lands at once is to be sent again
 (RESEND-NEXT?) while its machine is still resuming, so a CANCEL then marks it
@@ -369,10 +374,12 @@ AWAIT. MODEL puts no cap on resends, so an AWAIT on a call whose
 provider stays away never returns; the spec bounds a start's rests, past which
 every send lands outside the class. Whether the owner follows the caller rule
 is fixed for a run: one that does unwinds through a finally that CANCELs, then
-AWAITs, each call still started, catching each AWAIT's fault; one that does
+AWAITs, each call still started, catching each AWAIT's fault, and may AWAIT
+or CLOSE each landed one; one that does
 not may end with calls still started, whose records are abandoned and freed by
-the loop. It leaves out another task's SERVE or AWAIT, which REQUIRE-STARTER
-rejects with the call unchanged, a later task on an ended owner's TCB, whose
+the loop. It leaves out another task's SERVE, or AWAIT of a started call,
+which REQUIRE-STARTER rejects with the call unchanged, a later task on an ended
+owner's TCB, whose
 OWNED-INDEX rejects that owner's record, and a dispatch fault after the
 transfer has started (ARM's): a send lands at once only before START-LOCKED.
 With PACE!, a send of a paced call (Paced) whose journal lookup missed may be
@@ -413,7 +420,9 @@ LandCut for a cut send SEND-AGAIN or SEND-HELD began: LAND-CUT, its return,
 RESEND-MOVE and SENT-SENSE's settle; the takes and
 re-arms in Serve and Await for CURL's NEXT-ARM, NEXT-READY? and NEXT-TAKE, the
 halted wait and CleanupStep for ABANDON, PutDone and PutCut for ACCOUNT's
-recorder and journal put ending or cut by a halt (LANDING-END), PutDone's end
+recorder and journal put ending or cut by a halt (LANDING-END), RunOwed for
+AWAIT's and CLOSE's ACCOUNT-OWED, LateSettle for another task's AWAIT or CLOSE
+of a landed call after the owner ended, PutDone's end
 for TIER-STEP's first TIER-MOVE (TIER-SENSE, TIER-REPORT) and SENT-SENSE
 after a receive, for the TIER-MACHINE's move from resuming to done and the
 RESEND-MACHINE's settling of a send that never went out after
@@ -440,7 +449,7 @@ Check it from the repository root with its three configurations:
 
 - `ModelCall.cfg` checks one call whole, its new and tier sends free to be held
   and resting once, its owner free to wait for its transfer's end, with every
-  invariant and property: 1,720,728 distinct states.
+  invariant and property: 2,148,951 distinct states.
 - `ModelCall-two.cfg` checks what needs two calls: two calls whose replies have
   no chunk and which neither rest nor are held, the first's send free to end
   E-TIER and be sent again, the second sent once. It shows that one call's
@@ -453,7 +462,7 @@ Check it from the repository root with its three configurations:
   ChargeDispatched, IdleUncharged and OwnerEndUncharged, which hold at once
   with no call paced,
   and SilentEnds, which holds at once with neither ending silent:
-  8,796,950 distinct states. Its owner never waits for a transfer's end
+  11,802,434 distinct states. Its owner never waits for a transfer's end
   (EndWaits): with that wait the run had found 3,081,714 distinct states in 16
   minutes, its queue still growing. One rest more, for the first
   call, makes 26 million distinct states before any property is checked, too
@@ -461,7 +470,7 @@ Check it from the repository root with its three configurations:
   streaming, resting or held at once are checked by no run.
 - `ModelCall-rests.cfg` runs one call through two rests, which a resend that
   rests again needs (NoSendAfterCancel), its rests' resends free to be held and
-  its owner free to wait for its transfer's end: 3,460,796 distinct states.
+  its owner free to wait for its transfer's end: 4,349,622 distinct states.
 
 ```sh
 tlc -workers 4 -metadir /tmp/habu-tlc -config spec/ModelCall.cfg spec/ModelCall.tla

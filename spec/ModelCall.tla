@@ -70,12 +70,16 @@ ASSUME Silent \subseteq Calls
 (* dispatch fault or at SEND-HELD's halt check.                            *)
 (* What the caller sees of a call's start: ecan, whether its outcome is    *)
 (* E-CANCELLED; said, the answer of the last CANCEL since START; crecs,    *)
-(* how many cancelled accounting records ACCOUNT has written; sent,        *)
-(* whether its last send is recorded (RECORDS?): its request was           *)
-(* dispatched (LEDGER-DISPATCHED), or the recorder ran for an earlier send *)
-(* of the start, thrown or not (LEDGER-RECORDED), so a resend that never   *)
-(* goes out is recorded too; hcut, whether a halt cut its recorder, which  *)
-(* may or may not have written the record.                                 *)
+(* how many records of the start's last send ACCOUNT has run to their end  *)
+(* for an E-CANCELLED call, a halt-cut call's counted when its AWAIT or    *)
+(* CLOSE runs what it owes (Owed), whether its recorder runs again or only *)
+(* its put, the recorder having ended before the cut; sent, whether its    *)
+(* last send is recorded (RECORDS?): its request was dispatched            *)
+(* (LEDGER-DISPATCHED), or the recorder ran for an earlier send of the     *)
+(* start, thrown or not (LEDGER-RECORDED), so a resend that never goes out *)
+(* is recorded too; hcut, whether a halt cut its recorder or journal put;  *)
+(* a cut recorder may have written the record before the cut, so the       *)
+(* record may be written twice, which the recorder's key takes once.       *)
 (* What the owner knows of a started call: quiet, whether it has SERVEd    *)
 (* the call, that SERVE answering false, since the call's START, its own   *)
 (* last park, its last AWAIT and its last SERVE that left its call landed; *)
@@ -867,23 +871,43 @@ EndWaitStep(c) ==
                    wroteFreed, wokeEnded, rule, tier, tierOut, resend, due,
                    seen, begunIn, charged>>
 
-(* AWAIT: a landed call goes idle; a started one enters RECEIVE-STARTED.   *)
+(* A landed call whose recorder or journal put a halt cut (PutCut) owes    *)
+(* them until its AWAIT or CLOSE runs them.                                *)
+Owed(c) == hcut[c] /\ lc[c] = "landed"
+
+(* AWAIT's or CLOSE's ACCOUNT-OWED: the recorder or journal put a halt cut *)
+(* runs again inside DEFER-ENTER, where no halt is served, to its end, on  *)
+(* the task that calls AWAIT or CLOSE. The call's one record (crecs) is    *)
+(* counted there, whether the recorder runs again or only the put, whose   *)
+(* recorder ended before the cut. A call that owes nothing runs nothing.   *)
+OwedRecord(c) ==
+    crecs' = [crecs EXCEPT ![c] = IF Owed(c) THEN @ + 1 ELSE @]
+
+(* The owner's ACCOUNT-OWED, whose waits take none or all of its hints, as *)
+(* PutDone's do.                                                           *)
+RunOwed(c) ==
+    /\ OwedRecord(c)
+    /\ hints' \in IF Owed(c) THEN {hints, 0} ELSE {hints}
+
+(* AWAIT: a landed call runs what it owes (RunOwed) and goes idle; a      *)
+(* started one enters RECEIVE-STARTED.                                     *)
 (* REQUIRE-STARTER passes: the one owner starts every call.                *)
 (* OWNED-INDEX's rejection of a left owner's record never fires: no TCB is   *)
 (* reused.                                                                 *)
 Await(c) ==
     /\ Free
     /\ \/ /\ lc[c] = "landed"
+          /\ RunOwed(c)
           /\ lc' = [lc EXCEPT ![c] = "idle"]
           /\ UNCHANGED opc
        \/ /\ lc[c] = "started"
           /\ opc' = <<"await", c>>
-          /\ UNCHANGED lc
+          /\ UNCHANGED <<lc, crecs, hints>>
     /\ quiet' = [d \in Calls |-> FALSE]
-    /\ UNCHANGED <<rest, cancelled, stopped, transport, span, starts, hints,
+    /\ UNCHANGED <<rest, cancelled, stopped, transport, span, starts,
                    halted, deferred, unwound, rec, req, left, held, ends,
                    wroteFreed, wokeEnded, rule, tier, tierOut, resend, due,
-                   seen, begunIn, charged>>
+                   ecan, said, sent, hcut, begunIn, charged>>
 
 (* AWAIT's started arm, deferred, as NEXT-TAKE's loop runs it: a halt      *)
 (* whose unwind has not begun (TASK:HALT-PENDING?) gives the record up     *)
@@ -1068,9 +1092,11 @@ TierStandard(c) ==
                        wokeEnded, rule, due, said, crecs, sent, hcut, charged>>
 
 (* A halt served while the recorder or put waits: the task unwinds there,  *)
-(* and LANDING-END leaves the call landed E-CANCELLED (LAND-CUT); the      *)
-(* record may or may not have been written. The machine whose action ran   *)
-(* ACCOUNT keeps its state. ACCOUNT waits only on a recorded send's.       *)
+(* and LANDING-END leaves the call landed E-CANCELLED (LAND-CUT), owing    *)
+(* the recorder or put it cut (Owed), which its AWAIT or CLOSE runs again  *)
+(* (RunOwed, LateSettle); a cut recorder may have written the record.      *)
+(* The machine whose action ran ACCOUNT keeps its state. ACCOUNT waits     *)
+(* only on a recorded send's.                                              *)
 PutCut(c) ==
     \E f \in Takers, k \in Accounts :
         /\ opc = <<"account", c, f, k>>
@@ -1201,20 +1227,21 @@ HoldServe(c) == opc = <<"free">> /\ HoldStep(c, "serve")
 
 HoldAwait(c) == opc = <<"await", c>> /\ HoldStep(c, "await")
 
-(* CLOSE (model.f) frees an idle or landed call's arena; a started one is  *)
-(* rejected.                                                                *)
+(* CLOSE (model.f) frees an idle or landed call's arena, a landed one once *)
+(* it has run what it owes (RunOwed); a started one is rejected.           *)
 CloseBody(c) ==
     /\ lc[c] \in {"idle", "landed"}
+    /\ RunOwed(c)
     /\ lc' = [lc EXCEPT ![c] = "closed"]
     /\ span' = [span EXCEPT ![c] = "freed"]
 
 Close(c) ==
     /\ Free
     /\ CloseBody(c)
-    /\ UNCHANGED <<rest, cancelled, stopped, transport, starts, opc, hints,
+    /\ UNCHANGED <<rest, cancelled, stopped, transport, starts, opc,
                    halted, deferred, unwound, rec, req, left, held, ends,
                    wroteFreed, wokeEnded, rule, tier, tierOut, resend, due,
-                   seen, quiet, begunIn, charged>>
+                   ecan, said, sent, hcut, quiet, begunIn, charged>>
 
 (* An owner that does not follow the rule ends its body with calls still   *)
 (* started (a fault no cleanup awaits): CLOSE rejects those, so their      *)
@@ -1243,18 +1270,19 @@ HaltEnter ==
 
 (* One step of the owner's cleanup of its calls, in halt handling or in   *)
 (* the unwind: cancel a started call, await a cancelled one, await a       *)
-(* landed one.                                                             *)
+(* landed one, which runs what it owes (RunOwed).                          *)
 Settle(c) ==
     \/ /\ lc[c] = "started"
        /\ ~cancelled[c] \/ transport[c]
        /\ CancelBody(c)
        /\ Answer(c)
-       /\ UNCHANGED <<lc, opc>>
+       /\ UNCHANGED <<lc, opc, crecs, hints>>
     \/ /\ lc[c] = "started"
        /\ cancelled[c] /\ ~transport[c]
        /\ opc' = <<"await", c>>
-       /\ UNCHANGED <<lc, cancelled, transport, rec, said>>
+       /\ UNCHANGED <<lc, cancelled, transport, rec, said, crecs, hints>>
     \/ /\ lc[c] = "landed"
+       /\ RunOwed(c)
        /\ lc' = [lc EXCEPT ![c] = "idle"]
        /\ UNCHANGED <<opc, cancelled, transport, rec, said>>
 
@@ -1268,10 +1296,10 @@ HaltStep ==
           /\ deferred' = FALSE                \* DEFER-LEAVE
           /\ unwound' = TRUE                  \* PAUSE starts the unwind
           /\ opc' = Unwind
-          /\ UNCHANGED <<lc, cancelled, transport, rec, said>>
-    /\ UNCHANGED <<rest, stopped, span, starts, hints, halted, req, left, held,
+          /\ UNCHANGED <<lc, cancelled, transport, rec, said, crecs, hints>>
+    /\ UNCHANGED <<rest, stopped, span, starts, halted, req, left, held,
                    ends, wroteFreed, wokeEnded, rule, tier, tierOut, resend,
-                   due, ecan, crecs, sent, hcut, quiet, begunIn, charged>>
+                   due, ecan, sent, hcut, quiet, begunIn, charged>>
 
 (* The unwind's cleanups of an owner that does not follow the rule (their *)
 (* PAUSE only yields): settle every call, close every call, then          *)
@@ -1285,31 +1313,57 @@ UnwindStep ==
           /\ UNCHANGED <<opc, cancelled, transport, rec, said, charged>>
        \/ /\ \A c \in Calls : lc[c] = "closed"
           /\ OwnerEnd
-          /\ UNCHANGED <<lc, cancelled, transport, span, said>>
-    /\ UNCHANGED <<rest, stopped, starts, hints, halted, deferred, unwound,
+          /\ UNCHANGED <<lc, cancelled, transport, span, said, crecs, hints>>
+    /\ UNCHANGED <<rest, stopped, starts, halted, deferred, unwound,
                    req, left, held, ends, wroteFreed, wokeEnded, rule, tier,
-                   tierOut, resend, due, ecan, crecs, sent, hcut, quiet,
+                   tierOut, resend, due, ecan, sent, hcut, quiet,
                    begunIn>>
 
 (* The unwind of an owner that follows the rule runs its finally: for each *)
 (* call still started, CANCEL (CANCEL-LOCKED), then AWAIT, catching        *)
 (* AWAIT's fault (E-CANCELLED for a call it just cancelled), whose started *)
-(* arm (AwaitStep) runs inside the unwind; then OWNER-END.                 *)
+(* arm (AwaitStep) runs inside the unwind; it may AWAIT or CLOSE a landed  *)
+(* call, which runs what the call owes (RunOwed) on the owner, where the   *)
+(* unwind serves no halt; then OWNER-END.                                  *)
 FinallyStep ==
     /\ opc = <<"finally">>
-    /\ \/ \E c \in Calls :
-             /\ lc[c] = "started"
-             /\ CancelBody(c)
-             /\ Answer(c)
-             /\ opc' = <<"await", c>>
-             /\ UNCHANGED charged
+    /\ \/ /\ \E c \in Calls :
+                /\ lc[c] = "started"
+                /\ CancelBody(c)
+                /\ Answer(c)
+                /\ opc' = <<"await", c>>
+          /\ UNCHANGED <<lc, span, crecs, hints, charged>>
+       \/ /\ \E c \in Calls :
+                /\ lc[c] = "landed"
+                /\ \/ /\ RunOwed(c)
+                      /\ lc' = [lc EXCEPT ![c] = "idle"]
+                      /\ UNCHANGED span
+                   \/ CloseBody(c)
+          /\ UNCHANGED <<opc, cancelled, transport, rec, said, charged>>
        \/ /\ \A c \in Calls : lc[c] /= "started"
           /\ OwnerEnd
-          /\ UNCHANGED <<cancelled, transport, said>>
-    /\ UNCHANGED <<lc, rest, stopped, span, starts, hints, halted, deferred,
+          /\ UNCHANGED <<lc, cancelled, transport, span, said, crecs, hints>>
+    /\ UNCHANGED <<rest, stopped, starts, halted, deferred,
                    unwound, req, left, held, ends, wroteFreed, wokeEnded,
-                   rule, tier, tierOut, resend, due, ecan, crecs, sent, hcut,
+                   rule, tier, tierOut, resend, due, ecan, sent, hcut,
                    quiet, begunIn>>
+
+(* Another task's AWAIT or CLOSE of a landed call once its owner has       *)
+(* ended: AWAIT of a landed call receives nothing, so REQUIRE-STARTER does *)
+(* not reject it. It runs what the call owes on that task (OwedRecord),    *)
+(* whose waits take that task's hints, not the owner's.                    *)
+LateSettle(c) ==
+    /\ opc = <<"ended">>
+    /\ lc[c] = "landed"
+    /\ OwedRecord(c)
+    /\ \/ /\ lc' = [lc EXCEPT ![c] = "idle"]
+          /\ UNCHANGED span
+       \/ /\ lc' = [lc EXCEPT ![c] = "closed"]
+          /\ span' = [span EXCEPT ![c] = "freed"]
+    /\ UNCHANGED <<rest, cancelled, stopped, transport, starts, opc, hints,
+                   halted, deferred, unwound, rec, req, left, held, ends,
+                   wroteFreed, wokeEnded, rule, tier, tierOut, resend, due,
+                   ecan, said, sent, hcut, quiet, begunIn, charged>>
 
 -----------------------------------------------------------------------------
 (* The environment and another task *)
@@ -1484,7 +1538,7 @@ Next ==
     \/ OwnerStep
     \/ LoopStep
     \/ Halt
-    \/ \E c \in Calls : Cancel(c) \/ Stop(c) \/ Last(c)
+    \/ \E c \in Calls : Cancel(c) \/ Stop(c) \/ Last(c) \/ LateSettle(c)
     \/ Ended
 
 Fairness ==
@@ -1551,28 +1605,30 @@ RestIdle ==
 
 (* A closed call has no transfer out and no record in use. *)
 ClosedFreed ==
-    \A c \in Calls : lc[c] = "closed" => ~transport[c] /\ rec[c] = "none"
+    \A c \in Calls :
+        lc[c] = "closed" => ~transport[c] /\ rec[c] = "none"
 
 (* An owner that follows the rule ends with no call started. *)
 RuleLands ==
     (rule /\ opc = <<"ended">>) => \A c \in Calls : lc[c] /= "started"
 
-(* What AWAIT returns or throws, as it makes the call idle: a CANCEL that  *)
-(* answered true ends the call E-CANCELLED; an E-CANCELLED call had its    *)
-(* last CANCEL answer true, was stopped with no CANCEL answered, or had a  *)
-(* halt cut its recorder; and unless a halt cut it, an E-CANCELLED call    *)
-(* whose last send is recorded (sent) has exactly one cancelled record,    *)
-(* any other none.                                                         *)
+(* What AWAIT returns or throws, as it makes the call idle, and what a     *)
+(* landed call holds as CLOSE frees it: a CANCEL that answered true ends   *)
+(* the call E-CANCELLED; an E-CANCELLED call had its last CANCEL answer    *)
+(* true, was stopped with no CANCEL answered, or had a halt cut its        *)
+(* recorder or journal put; and an E-CANCELLED call whose last send is     *)
+(* recorded (sent) has exactly one record run to its end, a cut call's     *)
+(* counted when its AWAIT or CLOSE runs what it owes, any other none.      *)
 Verdict(c) ==
     /\ said[c] = "yes" => ecan[c]
     /\ ecan[c] =>
           said[c] = "yes" \/ (said[c] = "none" /\ stopped[c]) \/ hcut[c]
-    /\ ~hcut[c] => crecs[c] = IF ecan[c] /\ sent[c] THEN 1 ELSE 0
-    /\ crecs[c] <= 1
+    /\ crecs[c] = IF ecan[c] /\ sent[c] THEN 1 ELSE 0
 
 CancelEnds ==
     [][\A c \in Calls :
-          (lc[c] /= "idle" /\ lc'[c] = "idle") => Verdict(c)']_vars
+          (   (lc[c] /= "idle" /\ lc'[c] = "idle")
+           \/ (lc[c] = "landed" /\ lc'[c] = "closed")) => Verdict(c)']_vars
 
 (* The owner begins a send of c: START's, the tier machine's or a rest's.  *)
 Sends(c) == opc \in {"dispatch"} \X {c} \X Froms \X Kinds

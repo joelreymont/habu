@@ -122,7 +122,13 @@ require src/lib/adt/result.f
 \ call that otherwise succeeded; RECORD-FAULT keeps record's either way. A halt
 \ of the starter pending while put or record runs, one that came during the
 \ transfer included, ends it at its first TASK:PAUSE, the call landed
-\ E-CANCELLED.
+\ E-CANCELLED and still owing it: the call's next AWAIT or CLOSE runs the cut
+\ record or put again first, with halts deferred, on the task that calls it,
+\ which need not be the starter once the starter no longer uses the call; a
+\ put cut after record returned runs alone. record or put may so run twice
+\ for one send, its first run perhaps having written before the halt, and
+\ each takes a record sent again once. CLOSE frees the call, then throws a
+\ failure of the record or put it ran.
 
 package MODEL
 
@@ -314,8 +320,11 @@ STRUCTURE served-by DERIVE addr
 CAST: >SERVED-BY ( ^u8 -- ^served-by )
 
 \ The land machine's steps: settling ends the call's transfer and lands it;
-\ recording runs the recorder; serving and rejecting run it, then the put.
-ENUM land-step settling recording serving rejecting landed ;ENUM
+\ recording, serving and rejecting run the recorder; putting puts a served
+\ reply, putting-rejection a rejection.
+ENUM land-step
+   settling recording serving rejecting putting putting-rejection landed
+;ENUM
 \ How a run ended: cut by a CANCEL, alone or after an unsent or a sent
 \ send's failure; or replayed, replay-failed, served, unsent, rejected or
 \ failed.
@@ -1314,19 +1323,6 @@ public
    false c MODEL-CALL:GATE-READY !
    c [: OPEN-PREP ;] catch {: code:n :} drop
    code 0<> if c RELEASE-OPEN code throw then ;
-
-
-\ Frees the open call, a landed one included; a started one is E-STATE.
-: CLOSE ( ^call -- )
-   {: c :}
-   c REQUIRE-OPEN
-   c MODEL-CALL:STATE @ MATCH call-state
-      idle OF ENDOF
-      prepared OF ENDOF
-      started OF E-STATE throw ENDOF
-      landed OF ENDOF
-   ;MATCH
-   c RELEASE-OPEN ;
 
 
 \ Installs the journal, which resumes completed calls from the caller's
@@ -5210,6 +5206,7 @@ private
    code c BODY-LINE ;
 
 ENUM record-event kept faulted ;ENUM
+ENUM put-event put ;ENUM
 
 \ Keeps n as the call's outcome unless one is kept.
 : KEEP-FAULT ( n ^call -- )
@@ -5397,21 +5394,30 @@ variable LOGGING
    c [: dup JOURNAL-PUT ;] catch {: put:n :} drop
    put 0<> if put c OUTCOME! then ;
 
+: PUT-SERVED ( ^call -- put-event )
+   LAND-SERVED construct put-event put ;
+
 \ A served call whose recorder failed keeps the recorder's fault and its text
-\ as its outcome and is journaled as served.
+\ as its outcome, unless a halt's cut left it E-CANCELLED; the put step that
+\ follows journals it as served.
 : LAND-UNRECORDED ( ^call -- )
    {: c :}
+   c RECEIPT RECEIPT-OUTCOME @ 0<> if exit then
    c LEDGER LEDGER-FAULT @ c RECEIPT RECEIPT-OUTCOME !
-   c RECORD-TEXT-BUF BUF:SPAN$ c OUTCOME-TEXT-BUF BUF:REPLACE
-   c LAND-SERVED ;
+   c RECORD-TEXT-BUF BUF:SPAN$ c OUTCOME-TEXT-BUF BUF:REPLACE ;
 
 \ Journals a live rejection so a replay meets it at the same step and asks for
-\ less with no request. A put fault replaces the outcome.
+\ less with no request. The rejection is the send's code, read from the
+\ ledger, which a cut does not change when it makes the outcome E-CANCELLED.
+\ A put fault replaces the outcome.
 : LAND-REJECTED ( ^call -- )
    {: c :}
    c MODEL-CALL:JOURNAL-READY @ 0= if exit then
-   c RECEIPT RECEIPT-OUTCOME @ c [: 2dup REJECTION-PUT ;] catch {: put:n :} 2drop
+   c LEDGER LEDGER-CODE @ c [: 2dup REJECTION-PUT ;] catch {: put:n :} 2drop
    put 0<> if put c OUTCOME! then ;
+
+: PUT-REJECTED ( ^call -- put-event )
+   LAND-REJECTED construct put-event put ;
 
 : REPORT-OUTCOME ( ^call -- ) dup RECEIPT RECEIPT-OUTCOME @ swap REPORT ;
 
@@ -5459,7 +5465,9 @@ variable LOGGING
    code c BODY-LINE ;
 
 \ Lands a call once its run ends: what each ending reports, records, saves and
-\ leaves as the outcome. Settling runs in SETTLE, the rest in ACCOUNT.
+\ leaves as the outcome. Settling runs in SETTLE, the rest in ACCOUNT. The
+\ recorder and the put are steps of their own, so a halt that cuts the put
+\ leaves only the put owed.
 FSM:DEFINE LAND-MACHINE ( ^call ) land-step ending
    IN settling  SETTLE-SENSE
       cut            LAND-CUT        >recording
@@ -5475,11 +5483,15 @@ FSM:DEFINE LAND-MACHINE ( ^call ) land-step ending
       kept     -  >landed
       faulted  -  >landed
    IN serving  RECORD-SENSE ( record-event )
-      kept     LAND-SERVED      >landed
-      faulted  LAND-UNRECORDED  >landed
+      kept     -                >putting
+      faulted  LAND-UNRECORDED  >putting
    IN rejecting  RECORD-SENSE ( record-event )
-      kept     LAND-REJECTED  >landed
-      faulted  LAND-REJECTED  >landed
+      kept     -  >putting-rejection
+      faulted  -  >putting-rejection
+   IN putting  PUT-SERVED ( put-event )
+      put  -  >landed
+   IN putting-rejection  PUT-REJECTED ( put-event )
+      put  -  >landed
    FINAL landed  -
 ;DEFINE
 
@@ -5642,6 +5654,8 @@ CAST: N>CALL ( n -- ^call )
       recording OF true ENDOF
       serving OF true ENDOF
       rejecting OF true ENDOF
+      putting OF true ENDOF
+      putting-rejection OF true ENDOF
       landed OF false ENDOF
    ;MATCH ;
 
@@ -5661,18 +5675,18 @@ CAST: N>CALL ( n -- ^call )
    rc c LAND-THREW ;
 
 \ Restores the landing this task held before; a halt's unwind out of the
-\ recorder or put leaves the call cut.
+\ recorder or put leaves the call cut, its step kept for ACCOUNT-OWED.
 : LANDING-END ( -- )
    LANDING @ N>CALL {: c :}
    c RECEIPT {: r :}
    r RECEIPT-OUTER @ LANDING !
    r RECEIPT-STEP @ ACCOUNTING? 0= if exit then
    c REPORT-SENT
-   c LAND-CUT
-   construct land-step landed c STEP! ;
+   c LAND-CUT ;
 
 \ Runs a settled call's recorder and journal put after SETTLE's deferred
-\ section: a halt served while they wait leaves the call landed E-CANCELLED.
+\ section: a halt served while they wait leaves the call landed E-CANCELLED,
+\ owing the one it cut.
 : ACCOUNT ( ^call -- )
    {: c :}
    c RECEIPT {: r :}
@@ -5680,6 +5694,40 @@ CAST: N>CALL ( n -- ^call )
    LANDING @ r RECEIPT-OUTER !
    c CALL>N LANDING !
    c [: ACCOUNT-CAUGHT ;] [: LANDING-END ;] finally ;
+
+\ Whether the step runs the recorder.
+: RECORDER-STEP? ( land-step -- bool )
+   MATCH land-step
+      settling OF false ENDOF
+      recording OF true ENDOF
+      serving OF true ENDOF
+      rejecting OF true ENDOF
+      putting OF false ENDOF
+      putting-rejection OF false ENDOF
+      landed OF false ENDOF
+   ;MATCH ;
+
+\ The fault an owed run left on the call, E-CANCELLED before it: the fault
+\ of a put, or one the run threw, that replaced the outcome, else that of
+\ the recorder when it ran again, else 0.
+: OWED-FAULT ( bool ^call -- n )
+   {: rerun:bool c :}
+   c RECEIPT RECEIPT-OUTCOME @ {: code:n :}
+   code E-CANCELLED <> if code exit then
+   rerun 0= if 0 exit then
+   c LEDGER LEDGER-FAULT @ ;
+
+\ Runs the recorder or journal put a halt cut, deferred, on the calling task,
+\ so it ends before the call goes idle or is freed. Only a landed call owes it.
+\ Answers the fault the run left, 0 when the call owed nothing or the run
+\ succeeded.
+: ACCOUNT-OWED ( ^call -- n )
+   {: c :}
+   c RECEIPT RECEIPT-STEP @ {: step:land-step :}
+   step ACCOUNTING? 0= if 0 exit then
+   TASK:DEFER-ENTER
+   c [: ACCOUNT ;] [: TASK:DEFER-LEAVE ;] finally
+   step RECORDER-STEP? c OWED-FAULT ;
 
 \ Settles the call, then runs its recorder and journal put.
 : LAND ( ^call -- )
@@ -6469,7 +6517,9 @@ CAST: N>TASK ( n -- ^n )
 public
 
 \ Makes a started call end E-CANCELLED, cutting any transfer at once, unknown
-\ to the provider, which may bill it; answers whether it ends E-CANCELLED.
+\ to the provider, which may bill it; answers whether it ends E-CANCELLED,
+\ which a journal put a halt cut can still change by failing when AWAIT or
+\ CLOSE runs it again.
 : CANCEL ( ^call -- bool )
    {: c :}
    c REQUIRE-OPEN
@@ -6558,7 +6608,7 @@ public
 \ embed keep theirs, and PURPOSE! then START or CHAT sends it again. It waits
 \ through a resend TIER-RESEND! makes, and through each rest RESEND-WAIT!
 \ makes or hold PACE! makes, parked until it is due or a CANCEL or stop wakes
-\ it.
+\ it. A landed call first runs the recorder and journal put a halt cut.
 : AWAIT ( ^call -- )
    {: c :}
    c REQUIRE-OPEN
@@ -6566,7 +6616,7 @@ public
       idle OF E-STATE throw ENDOF
       prepared OF E-STATE throw ENDOF
       started OF ENDOF
-      landed OF ENDOF
+      landed OF c ACCOUNT-OWED drop ENDOF
    ;MATCH
    begin c STARTED? while
       [: dup RECEIVE ;] c RECEIVE-STARTED
@@ -6580,6 +6630,21 @@ public
       tally OF construct call-result none ENDOF
       compaction OF construct call-result none ENDOF
    ;MATCH c MODEL-CALL:RESULT ! ;
+
+\ Frees the open call, a landed one included, once it has run the recorder
+\ and journal put a halt cut, then throws a failure of what it ran; a
+\ started one is E-STATE.
+: CLOSE ( ^call -- )
+   {: c :}
+   c REQUIRE-OPEN
+   c MODEL-CALL:STATE @ MATCH call-state
+      idle OF 0 ENDOF
+      prepared OF 0 ENDOF
+      started OF E-STATE throw ENDOF
+      landed OF c ACCOUNT-OWED ENDOF
+   ;MATCH {: owed:n :}
+   c RELEASE-OPEN
+   owed 0<> if owed throw then ;
 
 \ The content of the chat AWAIT last ended, read on an idle call and borrowed
 \ until the next CHAT, START, COUNT-INPUT, COMPACT, EMBED, START-EMBED, REPLAY or
