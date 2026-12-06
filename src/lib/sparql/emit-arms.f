@@ -87,7 +87,7 @@ private
    r RELATION-WHERE @ {: where:^ :} r RELATION-BINDINGS @ {: scope:^ :}
    plan where b RELATION-WHERE @ ABSORB
    plan scope b RELATION-BINDINGS @ where false MEET-ALL
-   plan scope filters where +OPTIONAL-FILTERS ;
+   plan scope filters where +FILTERS ;
 
 \ Branch b joined to CTE name of columns cols, under alias c, under the
 \ FILTERs; the relation, WHERE and bindings of the allocator.
@@ -472,7 +472,7 @@ private
       plan occs VEC:PUSH a added i VEC:AT SET-COLUMN
    loop work mark ARENA:CUT
    plan NEW-CLAUSE {: where:^ :}
-   plan occs it ITEM-FILTERS @ where +OPTIONAL-FILTERS
+   plan occs it ITEM-FILTERS @ where +FILTERS
    plan arms plan from where occs RELATION-OF +RELATION
    plan TREE a s" .rn" JOIN$ nums VEC:PUSH ! ;
 

@@ -92,10 +92,7 @@ STRUCTURE leaf DERIVE addr
    filters VEC:COUNT 0<> if
       plan r WRITE-WHOLE NULL-PTR r RELATION-BRANCHES !
    then
-   filters VEC:COUNT 0 ?do
-      plan r RELATION-BINDINGS @ filters i VEC:AT @ r RELATION-WHERE @
-         +FILTER
-   loop r ;
+   plan r RELATION-BINDINGS @ filters r RELATION-WHERE @ +FILTERS r ;
 
 \ A copy of the spread and its parts in the allocator.
 : COPY-SPREAD ( ^ALLOC:allocator ^spread -- ^spread )

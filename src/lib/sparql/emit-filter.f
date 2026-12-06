@@ -861,9 +861,8 @@ private
    {: plan scope:^ filter:n where:^ :}
    plan scope plan TREE filter NODE-A@ where +TEST ;
 
-\ Adds to where the FILTERs, an OPTIONAL's, on the scope's bindings.
-: +OPTIONAL-FILTERS ( ^plan ^VEC:vector<binding> ^VEC:vector<n> ^clause
-      -- )
+\ Adds to where the FILTERs on the scope's bindings.
+: +FILTERS ( ^plan ^VEC:vector<binding> ^VEC:vector<n> ^clause -- )
    {: plan scope:^ filters:^ where:^ :}
    filters LEN 0 ?do
       plan scope filters i VEC:AT @ where +FILTER

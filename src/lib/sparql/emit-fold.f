@@ -163,7 +163,7 @@ private
    r s"  LEFT JOIN " +JOIN
    plan NEW-CLAUSE {: on:^ :}
    plan it r on +OPTIONAL-TABLE {: seen:^ :}
-   plan seen it ITEM-FILTERS @ on +OPTIONAL-FILTERS
+   plan seen it ITEM-FILTERS @ on +FILTERS
    from s"  ON " +TEXT
    on CLAUSE-EMPTY? if from s" true" +TEXT exit then
    plan from on +CLAUSE ;
