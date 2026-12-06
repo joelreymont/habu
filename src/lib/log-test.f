@@ -314,8 +314,9 @@ TASK:MIN-STACK TASK:TASK RELEASER
    at CONTROL-REST$ LINE-OK STR:LEN 0 T= ;
 
 
-\ A JSON text with each of its escapes, then a raw $01.
-: JSON$ ( -- str )  S\" {\"a\":\"b\\\"c\\\\d\\u0001\"}\x01" ;
+\ A JSON text with each of its escapes, a raw $7F and $01 inside a string, and
+\ a LF and a TAB between tokens.
+: JSON$ ( -- str )  S\" {\"a\":\"b\\\"c\\\\d\\u0001\x7f\x01\",\n\"e\":\t1}" ;
 
 
 : JSON-LINES ( -- )
@@ -323,13 +324,14 @@ TASK:MIN-STACK TASK:TASK RELEASER
    LOG:ERROR s" t" LOG:LINE JSON$ LOG:TEXT+ LOG:;LINE ;
 
 
-: JSON-REST$ ( -- str )  S\"  error t: {\"a\":\"b\\\"c\\\\d\\u0001\"}\\x01\n" ;
+: JSON-REST$ ( -- str )
+   S\"  error t: {\"a\":\"b\\\"c\\\\d\\u0001\\u007f\\u0001\", \"e\": 1}\n" ;
 : JSON-TEXT-REST$ ( -- str )
-   S\"  error t: {\"a\":\"b\\x5c\"c\\x5c\\x5cd\\x5cu0001\"}\\x01\n" ;
+   S\"  error t: {\"a\":\"b\\x5c\"c\\x5c\\x5cd\\x5cu0001\\x7f\\x01\",\\x0a\"e\":\\x091}\n" ;
 
 
 : JSON-CASE ( -- )
-   s" JSON+ keeps a JSON text's escapes and escapes a control byte" T-LABEL
+   s" JSON+ writes a JSON text as the same JSON in printable bytes" T-LABEL
    [: JSON-LINES ;] CAPTURED
    FILE$ {: at:str :}
    at STR:LEN DATE:TIME-LEN 2 * JSON-REST$ STR:LEN + JSON-TEXT-REST$ STR:LEN + T=

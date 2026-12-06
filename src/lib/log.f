@@ -12,8 +12,11 @@
 \ it as `<YYYY-MM-DDTHH:MM:SSZ> <level> <tag>: <text>` and LF, the stamp UTC.
 \ The tag is the caller's package name in lower case; LOG does not check it.
 \ TEXT+ writes a byte below $20, $7F and `\` as `\xHH`, so a line stays one
-\ line and reads one way. JSON+ escapes the same bytes but writes `\` as
-\ written, so a JSON text, which holds no raw byte below $20, passes unchanged.
+\ line and reads one way. JSON+ keeps a valid JSON text the same JSON: it
+\ writes a TAB, LF or CR, which such a text holds only between tokens, as a
+\ space; $7F, which it holds raw only inside a string, as `\u007f`; and any
+\ other byte below $20, which it never holds raw, as `\u00HH`, visible in an
+\ invalid text. `\` and every other byte pass as written.
 \ A line fd 2 takes only in part is cut: a lone LF ends it, at once or before
 \ the next line, which is lost while fd 2 rejects that LF.
 \ A log call never throws for LOG's own failure: a line fd 2 rejects is lost,
@@ -58,7 +61,9 @@ private
 1 constant WARN-N
 2 constant INFO-N
 3 constant DEBUG-N
+$9 constant TAB-B
 $A constant LF
+$D constant CR-B
 \ The bytes each logging task keeps between lines: the row's starting capacity
 \ and the most SHED leaves it.
 $1000 constant START-CAP
@@ -182,15 +187,33 @@ NOTICE-TEXT$ STR:LEN BYTE-COPY
    b CONTROL? b BACKSLASH = or ;
 
 
-: HEX+ ( n -- )  s" 0123456789abcdef" STR:DATA + c@ ROW @ VEC:PUSH c! ;
+: WHITESPACE? ( n -- bool )
+   {: b:n :}
+   b TAB-B = b LF = or b CR-B = or ;
+
+
+: BYTE+ ( n -- )  ROW @ VEC:PUSH c! ;
+
+
+: HEX+ ( n -- )  s" 0123456789abcdef" STR:DATA + c@ BYTE+ ;
+
+
+: HEXES+ ( n -- )
+   {: b:n :}
+   b 4 rshift HEX+
+   b $F and HEX+ ;
 
 
 : ESCAPE+ ( n -- )
+   S\" \\x" ROW @ VEC:APPEND
+   HEXES+ ;
+
+
+: JSON-ESCAPE+ ( n -- )
    {: b:n :}
-   BACKSLASH ROW @ VEC:PUSH c!
-   [char] x ROW @ VEC:PUSH c!
-   b 4 rshift HEX+
-   b $F and HEX+ ;
+   b WHITESPACE? if SPACE-B BYTE+ exit then
+   S\" \\u00" ROW @ VEC:APPEND
+   b HEXES+ ;
 
 
 \ Appends at[from, to).
@@ -199,17 +222,17 @@ NOTICE-TEXT$ STR:LEN BYTE-COPY
    at from + to from - >str ROW @ VEC:APPEND ;
 
 
-\ Appends the text, each byte the test answers true for as `\xHH`.
+\ Appends the text, writing each byte the test answers true for by the escape.
 \ TEXT+'s contract: the row's first growth, to hold the text unescaped, comes
 \ before any byte of the text is read. The text must not lie in the row: that
 \ growth and each escape's can move the block before the text is read.
-: ESCAPED+ ( str [ n -- bool ] -- )
-   {: at:str escape :}
+: ESCAPED+ ( str [ n -- bool ] [ n -- ] -- )
+   {: at:str test escape :}
    ROW @ dup VEC:COUNT at STR:LEN + VEC:RESERVE
    0 at STR:LEN 0 ?do
-      at STR:DATA i + c@ escape execute if
+      at STR:DATA i + c@ test execute if
          at STR:DATA over i RUN+
-         at STR:DATA i + c@ ESCAPE+
+         at STR:DATA i + c@ escape execute
          drop i 1+
       then
    loop
@@ -301,14 +324,14 @@ public
 : TEXT+ ( str -- )
    {: s:str :}
    PHASE @ OPENED <> if exit then
-   [: s [: ESCAPE? ;] ESCAPED+ ;] catch MAP-REJECTED ;
+   [: s [: ESCAPE? ;] [: ESCAPE+ ;] ESCAPED+ ;] catch MAP-REJECTED ;
 
 
-\ Appends a JSON text as written, a control byte escaped as TEXT+ does.
+\ Appends a JSON text on one line of printable bytes.
 : JSON+ ( str -- )
    {: s:str :}
    PHASE @ OPENED <> if exit then
-   [: s [: CONTROL? ;] ESCAPED+ ;] catch MAP-REJECTED ;
+   [: s [: CONTROL? ;] [: JSON-ESCAPE+ ;] ESCAPED+ ;] catch MAP-REJECTED ;
 
 
 : INT+ ( n -- )  FMT:INT$ TEXT+ ;
