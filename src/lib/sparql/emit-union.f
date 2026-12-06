@@ -636,7 +636,8 @@ private
    false ;
 
 \ Whether a pattern after level l's cell binds var, where the cell is a part
-\ of its group the patterns after it join: a nested group, GRAPH or UNION.
+\ of its group the patterns after it join: a triple, a nested group, GRAPH or
+\ UNION.
 : BOUND-AFTER? ( ^plan ^level n -- bool )
    {: plan l:^ var:n :}
    plan TREE {: state :}
@@ -649,7 +650,8 @@ private
    ;MATCH 0= if false exit then
    l LEVEL-CELL @ {: cell:n :}
    state state cell NODE-A@ NODE-K {: kind:n :}
-   kind N-GROUP <> kind N-GRAPH <> and kind N-UNION <> and if false exit then
+   kind N-TRIPLE = kind N-OBJECTS = or kind N-GROUP = or kind N-GRAPH = or
+   kind N-UNION = or 0= if false exit then
    state cell NODE-B@ begin dup 0<> while
       {: list:n :} plan state list NODE-A@ var PATTERN-BINDS?
       if true exit then

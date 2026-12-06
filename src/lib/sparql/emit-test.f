@@ -2841,6 +2841,23 @@ HEAVY-SLICE-READ
    written s" AS NOT MATERIALIZED" STR:COUNT-SUB 1 T=
    path written T$= ;
 
+\ urn:p1's two sources read columns o1 and o2 of t.facts; urn:p2's and
+\ urn:q's read tables of their own.
+: PATH-FUSED-STORE ( -- str )
+   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}}, \"sources\": [{\"from\": \"t.facts\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p1\"}}, \"o\": {\"col\": \"o1\", \"shape\": \"id\"}}, {\"from\": \"t.facts\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p1\"}}, \"o\": {\"col\": \"o2\", \"shape\": \"id\"}}, {\"from\": \"t.other\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p2\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}, {\"from\": \"t.qs\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:q\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}]}" ;
+
+\ A path alternative's arm of sources sharing one FROM keeps outside VALUES
+\ what a later pattern binds, as the written union of its triples does.
+: TEST-PATH-FUSED ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   s" a path alternative before an OPTIONAL fuses as its written union" T-LABEL
+   s" SELECT * WHERE { ?s (<urn:p1>|<urn:p2>) ?o OPTIONAL { ?s <urn:q> ?x } }"
+   PATH-FUSED-STORE al PAIR-SQL {: path:str :}
+   s" SELECT * WHERE { { ?s <urn:p1> ?o } UNION { ?s <urn:p2> ?o } OPTIONAL { ?s <urn:q> ?x } }"
+   PATH-FUSED-STORE al PAIR-SQL {: written:str :}
+   written s" CROSS JOIN LATERAL (VALUES " STR:COUNT-SUB 1 T=
+   path written T$= ;
+
 \ LATE-STORE with urn:d's source of k.d1 in graph urn:g1, of k.d2 in urn:g2.
 : GRAPH-LATE-STORE ( ^ALLOC:allocator -- str )
    {: al:^ :}
@@ -4645,7 +4662,7 @@ HEAVY-SLICE-READ
    [: TEST-ORDERED-BOUND ;] ARENA:WITH
    [: TEST-AFTER-SLICE ;] ARENA:WITH [: TEST-SLICED-SUBQUERY ;] ARENA:WITH
    [: TEST-UNION-ARMS ;] ARENA:WITH [: TEST-GRAPH-ARMS ;] ARENA:WITH
-   [: TEST-PATH-ARMS ;] ARENA:WITH
+   [: TEST-PATH-ARMS ;] ARENA:WITH [: TEST-PATH-FUSED ;] ARENA:WITH
    [: TEST-LOOKUP-OPTIONAL ;] ARENA:WITH [: TEST-LOOKUP-JOIN ;] ARENA:WITH
    [: TEST-ROW-OPTIONAL ;] ARENA:WITH
    [: TEST-ROW-PATTERN ;] ARENA:WITH
