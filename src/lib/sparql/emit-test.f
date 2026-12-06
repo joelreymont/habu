@@ -3482,6 +3482,41 @@ HEAVY-SLICE-READ
 : SPREAD-STORE ( -- str )
    s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}, \"num\": {\"in\": \"t.num\", \"out\": \"t.num_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#integer\", \"http://www.w3.org/2001/XMLSchema#decimal\"], \"type\": \"numeric\"}, \"txt\": {\"in\": \"t.txt\", \"out\": \"t.txt_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#string\"], \"type\": \"text\"}, \"ts\": {\"in\": \"t.ts\", \"out\": \"t.ts_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#dateTime\"], \"type\": \"timestamptz\"}, \"flag\": {\"in\": \"t.flag\", \"out\": \"t.flag_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#boolean\"], \"type\": \"boolean\"}, \"day\": {\"in\": \"t.day\", \"out\": \"t.day_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#date\"], \"day\": \"t.day_of\"}}, \"sources\": [{\"from\": \"t.w\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:w\"}}, \"o\": {\"col\": \"o\", \"shape\": \"num\", \"notnull\": true}}, {\"from\": \"t.n\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:n\"}}, \"o\": {\"col\": \"o\", \"shape\": \"txt\", \"notnull\": true}}, {\"from\": \"t.i\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:i\"}}, \"o\": {\"col\": \"o\", \"shape\": \"ts\", \"notnull\": true}}, {\"from\": \"t.b\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:b\"}}, \"o\": {\"col\": \"o\", \"shape\": \"flag\", \"notnull\": true}}, {\"from\": \"t.d\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:d\"}}, \"o\": {\"col\": \"o\", \"shape\": \"day\", \"notnull\": true}}, {\"from\": \"t.c\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:c\"}}, \"o\": {\"col\": \"o\", \"shape\": \"num\", \"notnull\": true}}, {\"from\": \"t.k\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:c\"}}, \"o\": {\"term\": {\"type\": \"literal\", \"value\": \"a\", \"xml:lang\": \"en\"}}}]}" ;
 
+\ k comparisons, each the left operand of the one around it: inner, then
+\ outer k-1 times.
+: COMPARE-NEST ( str str n ^VEC:vector<u8> -- )
+   {: inner:str outer:str k:n q:^ :}
+   s" SELECT ?s WHERE { ?s <urn:w> ?x FILTER(" q VEC:APPEND
+   q s" (" k 1- HEAVY-REPEAT  inner q VEC:APPEND
+   q outer k 1- HEAVY-REPEAT  s" ) }" q VEC:APPEND ;
+
+: EQUAL-NEST-SQL ( -- str )
+   s" SELECT $3||coalesce(string_agg(r.b,',' ORDER BY r.n),'')||']}}' FROM (SELECT q.b,sparql.within(48+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1048576) AS n FROM (SELECT (jsonb_build_object($4,t.term(t2.v0)))::text AS b FROM (SELECT t1.s AS v0 FROM t.w AS t1 WHERE ((((((((((((t1.o = sparql.numeric($1)) = t.flag($2)) = t.flag($2)) = t.flag($2)) = t.flag($2)) = t.flag($2)) = t.flag($2)) = t.flag($2)) = t.flag($2)) = t.flag($2)) = t.flag($2)) = t.flag($2)) AND t1.s IS NOT NULL) AS t2 OFFSET 0) AS q) AS r" ;
+
+: IN-NEST-SQL ( -- str )
+   s" SELECT $3||coalesce(string_agg(r.b,',' ORDER BY r.n),'')||']}}' FROM (SELECT q.b,sparql.within(48+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1048576) AS n FROM (SELECT (jsonb_build_object($4,t.term(t2.v0)))::text AS b FROM (SELECT t1.s AS v0 FROM t.w AS t1 WHERE ((((((((((((t1.o IN (sparql.numeric($1))) IN (t.flag($2))) IN (t.flag($2))) IN (t.flag($2))) IN (t.flag($2))) IN (t.flag($2))) IN (t.flag($2))) IN (t.flag($2))) IN (t.flag($2))) IN (t.flag($2))) IN (t.flag($2))) IN (t.flag($2))) AND t1.s IS NOT NULL) AS t2 OFFSET 0) AS q) AS r" ;
+
+\ 12 nested comparisons compile to want within a quarter of HEAVY-MAP: a
+\ level that wrote its native operand twice would write the innermost 2^12
+\ times.
+: NEST-COMPILES ( str str str ^scoped ^ALLOC:allocator -- )
+   {: inner:str outer:str want:str store:^ al:^ :}
+   al 0 [type] u8 VEC:NEW {: q:^ :}
+   al 0 [type] u8 VEC:NEW {: sql:^ :}
+   inner outer 12 q COMPARE-NEST
+   q VEC:BYTES store sql HEAVY-COMPILE {: ok:bool peak:n :}
+   ok TTRUE  sql VEC:BYTES want T$=  peak HEAVY-MAP 4 / <= TTRUE ;
+
+\ Nests of `=` and of IN on SPREAD-STORE, whose boolean root makes each
+\ comparison a native operand of the one around it.
+: TEST-COMPARE-NEST ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   SPREAD-STORE s" {}" arena SCOPED-READ {: store:^ :}
+   s" a nest of = writes each level's native operand once" T-LABEL
+   s" ?x = 1" s" ) = true" EQUAL-NEST-SQL store al NEST-COMPILES
+   s" a nest of IN writes each level's native operand once" T-LABEL
+   s" ?x IN (1)" s" ) IN (true)" IN-NEST-SQL store al NEST-COMPILES ;
+
 \ A statement writes each key twice, in its row_number and its ORDER BY.
 : TEST-ORDER-SPREAD ( ^ARENA:arena -- ) {: arena:^ :}
    arena ARENA:ALLOCATOR {: al:^ :}
@@ -4704,6 +4739,7 @@ HEAVY-SLICE-READ
    [: TEST-ROOTED ;] ARENA:WITH [: TEST-WALK-FOLD ;] ARENA:WITH
    [: TEST-ORDER-NATIVE ;] ARENA:WITH
    [: TEST-BOOLEAN-NATIVE ;] ARENA:WITH [: TEST-ORDER-SPREAD ;] ARENA:WITH
+   [: TEST-COMPARE-NEST ;] ARENA:WITH
    [: TEST-TEXT-NATIVE ;] ARENA:WITH [: TEST-TEXT-NEST ;] ARENA:WITH
    [: TEST-GENERIC-NEST ;] ARENA:WITH [: TEST-NATIVE-NEST ;] ARENA:WITH
    [: TEST-STR-NATIVE ;] ARENA:WITH

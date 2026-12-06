@@ -749,12 +749,14 @@ defer VALUE-AT ( ^plan n ^form -- ^binding )
    k NULL-PTR = if false exit then
    negated 0= plan e CONDITION? and if
       plan s" (" SQL+ plan PLAN-OUT @ k +BINDING plan s"  = " SQL+
-      plan plan PLAN-OUT @ 0 k c +NATIVE plan s" )" SQL+ true exit
+      plan plan PLAN-OUT @ 0 k BINDING-SHAPE @ c +NATIVE
+      plan s" )" SQL+ true exit
    then
    negated if s"  <> " else s"  = " then {: op:str :}
    plan k [:
       plan s" coalesce(" SQL+ plan PLAN-OUT @ k +BINDING plan op SQL+
-      plan plan PLAN-OUT @ 0 k c +NATIVE plan negated MISSED+
+      plan plan PLAN-OUT @ 0 k BINDING-SHAPE @ c +NATIVE
+      plan negated MISSED+
    ;] ANSWER+ true ;
 
 \ Appends sameTerm of an IRI-PAIR as +IRI-EQUAL does; whether it did.
@@ -791,44 +793,46 @@ defer VALUE-AT ( ^plan n ^form -- ^binding )
    plan node negative INFIX-IS?
    dup if plan s" (NOT " SQL+ then ;
 
-: NATIVE+ ( ^plan n ^binding n -- )
-   {: plan c:n k:^ e:n :} plan plan PLAN-OUT @ c k e +NATIVE ;
+\ +NATIVE into the statement: operand e of class c beside native shape y.
+: NATIVE+ ( ^plan n n n -- )
+   {: plan c:n y:n e:n :} plan plan PLAN-OUT @ c y e +NATIVE ;
 
 \ Appends `x <= e AND x <> o`, `>=` for op `>` or `>=`, of the edges of
-\ `x op d`, x a number and d a float or double literal.
-: EDGE+ ( ^plan ^binding n n str -- )
-   {: plan k:^ x:n d:n op:str :}
-   plan NUMERIC k x NATIVE+
+\ `x op d`, x a number and d a float or double literal, y the native shape.
+: EDGE+ ( ^plan n n n str -- )
+   {: plan y:n x:n d:n op:str :}
+   plan NUMERIC y x NATIVE+
    op s" <" STR:STARTS-WITH? if s"  <= " else s"  >= " then {: test:str :}
    plan test SQL+ plan plan PLAN-OUT @ s" sparql.promoted_edge" d op +EDGE-CALL
-   plan s"  AND " SQL+ plan NUMERIC k x NATIVE+ plan s"  <> " SQL+
+   plan s"  AND " SQL+ plan NUMERIC y x NATIVE+ plan s"  <> " SQL+
    plan plan PLAN-OUT @ s" sparql.promoted_open" d op +EDGE-CALL ;
 
 \ Appends `(x op d)` for op = <> < <= > or >=, x a number and d a float or
-\ double literal, x promoted to d's type as SPARQL does.
-: PROMOTED+ ( ^plan ^binding n n str -- )
-   {: plan k:^ x:n d:n op:str :}
+\ double literal, x promoted to d's type as SPARQL does; y the native shape.
+: PROMOTED+ ( ^plan n n n str -- )
+   {: plan y:n x:n d:n op:str :}
    op s" <>" STR:= if
-      plan s" (NOT " SQL+ plan k x d s" =" RECURSE plan s" )" SQL+ exit
+      plan s" (NOT " SQL+ plan y x d s" =" RECURSE plan s" )" SQL+ exit
    then
    plan s" (" SQL+
    op s" =" STR:= if
-      plan k x d s" >=" EDGE+ plan s"  AND " SQL+ plan k x d s" <=" EDGE+
-   else plan k x d op EDGE+ then
+      plan y x d s" >=" EDGE+ plan s"  AND " SQL+ plan y x d s" <=" EDGE+
+   else plan y x d op EDGE+ then
    plan s" )" SQL+ ;
 
-\ Appends `(a = m)` of operands a and m in class c, by PROMOTED+ where one
-\ is a float or double literal.
-: IN-MEMBER+ ( ^plan n ^binding n n -- )
-   {: plan c:n k:^ a:n m:n :}
-   plan m FLOATING? if plan k a m s" =" PROMOTED+ exit then
-   plan a FLOATING? if plan k m a s" =" PROMOTED+ exit then
-   plan s" (" SQL+ plan c k a NATIVE+ plan s"  = " SQL+
-   plan c k m NATIVE+ plan s" )" SQL+ ;
+\ Appends `(a = m)` of operands a and m in class c, y the native shape, by
+\ PROMOTED+ where one is a float or double literal.
+: IN-MEMBER+ ( ^plan n n n n -- )
+   {: plan c:n y:n a:n m:n :}
+   plan m FLOATING? if plan y a m s" =" PROMOTED+ exit then
+   plan a FLOATING? if plan y m a s" =" PROMOTED+ exit then
+   plan s" (" SQL+ plan c y a NATIVE+ plan s"  = " SQL+
+   plan c y m NATIVE+ plan s" )" SQL+ ;
 
-\ `(a = m1 OR ...)`, under NOT for NOT IN, of `a IN (list)` in class c.
-: IN-MEMBERS+ ( ^plan n n ^binding -- )
-   {: plan node:n c:n k:^ :} plan TREE {: state :}
+\ `(a = m1 OR ...)`, under NOT for NOT IN, of `a IN (list)` in class c, y
+\ the native shape.
+: IN-MEMBERS+ ( ^plan n n n -- )
+   {: plan node:n c:n y:n :} plan TREE {: state :}
    plan node s" NOT IN" NEGATED+ {: negated:bool :}
    state node NODE-A@ {: a:n :}
    state node NODE-B@ {: list:n :}
@@ -836,7 +840,7 @@ defer VALUE-AT ( ^plan n ^form -- ^binding )
    list begin dup 0<> while
       {: each:n :}
       each list <> if plan s"  OR " SQL+ then
-      plan c k a state each NODE-A@ IN-MEMBER+
+      plan c y a state each NODE-A@ IN-MEMBER+
       state each NODE-B@
    repeat drop plan s" )" SQL+
    negated if plan s" )" SQL+ then ;
@@ -845,18 +849,18 @@ defer VALUE-AT ( ^plan n ^form -- ^binding )
 \ IN-MEMBERS+ where one is a float or double literal.
 : NATIVE-IN+ ( ^plan n n -- )
    {: plan node:n c:n :} plan TREE {: state :}
-   plan node IN-NATIVE {: k:^ :}
+   plan node IN-SHAPE {: y:n :}
    plan state node NODE-A@ FLOATING? plan node FLOATING-MEMBER? or if
-      plan node c k IN-MEMBERS+ exit
+      plan node c y IN-MEMBERS+ exit
    then
-   plan s" (" SQL+ plan c k state node NODE-A@ NATIVE+
+   plan s" (" SQL+ plan c y state node NODE-A@ NATIVE+
    plan node s" NOT IN" INFIX-IS? if plan s"  NOT" SQL+ then
    plan s"  IN (" SQL+
    state node NODE-B@ {: list:n :}
    list begin dup 0<> while
       {: each:n :}
       each list <> if plan s" ," SQL+ then
-      plan c k state each NODE-A@ NATIVE+
+      plan c y state each NODE-A@ NATIVE+
       state each NODE-B@
    repeat drop plan s" ))" SQL+ ;
 
@@ -912,14 +916,14 @@ defer VALUE-AT ( ^plan n ^form -- ^binding )
 \ carry an explicit "pg_unicode_fast" collation.
 : NATIVE-PAIR+ ( ^plan n n str bool -- )
    {: plan node:n c:n op:str ordered:bool :} plan TREE {: state :}
-   plan node PAIR-NATIVE {: k:^ :}
+   plan node PAIR-SHAPE {: y:n :}
    state node NODE-A@ {: a:n :} state node NODE-B@ {: b:n :}
-   plan b FLOATING? if plan k a b op PROMOTED+ exit then
-   plan a FLOATING? if plan k b a op MIRRORED PROMOTED+ exit then
+   plan b FLOATING? if plan y a b op PROMOTED+ exit then
+   plan a FLOATING? if plan y b a op MIRRORED PROMOTED+ exit then
    ordered c TEXTUAL = and {: text:bool :}
-   plan s" (" SQL+ plan c k a NATIVE+
+   plan s" (" SQL+ plan c y a NATIVE+
    text if plan s\"  COLLATE \"C\"" SQL+ then
-   plan s"  " SQL+ plan op SQL+ plan s"  " SQL+ plan c k b NATIVE+
+   plan s"  " SQL+ plan op SQL+ plan s"  " SQL+ plan c y b NATIVE+
    text plan b COMPUTED? and if plan s\"  COLLATE \"C\"" SQL+ then
    plan s" )" SQL+ ;
 

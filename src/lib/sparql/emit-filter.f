@@ -268,6 +268,12 @@ private
    plan state e NODE-A@ NATIVE-VALUE dup NULL-PTR <> if exit then drop
    plan state e NODE-B@ NATIVE-VALUE ;
 
+\ The shape of the operand PAIR-NATIVE writes, else -1; it writes nothing.
+: PAIR-SHAPE ( ^plan n -- n )
+   {: plan e:n :} plan TREE {: state :}
+   plan state e NODE-A@ FORM-SHAPE-OF dup 0< 0= if exit then drop
+   plan state e NODE-B@ FORM-SHAPE-OF -1 max ;
+
 : PAIR-CLASS ( ^plan n -- n )
    {: plan e:n :} plan TREE {: state :}
    plan state e NODE-A@ NATIVE-VALUE? {: a:bool :}
@@ -278,14 +284,15 @@ private
    c DAY <> if c exit then
    a b and if 0 else c then ;
 
-: IN-NATIVE ( ^plan n -- ^binding )
+\ The shape of the first native operand of `a IN (list)`, else -1.
+: IN-SHAPE ( ^plan n -- n )
    {: plan e:n :} plan TREE {: state :}
-   plan state e NODE-A@ NATIVE-VALUE dup NULL-PTR <> if exit then drop
+   plan state e NODE-A@ FORM-SHAPE-OF dup 0< 0= if exit then drop
    state e NODE-B@ begin dup 0<> while
       {: each:n :}
-      plan state each NODE-A@ NATIVE-VALUE dup NULL-PTR <> if exit then
+      plan state each NODE-A@ FORM-SHAPE-OF dup 0< 0= if exit then
       drop state each NODE-B@
-   repeat drop NULL-PTR ;
+   repeat drop -1 ;
 
 : NATIVES ( ^plan n -- n )
    {: plan e:n :} plan TREE {: state :}
@@ -359,10 +366,11 @@ private
    v f +SQL v s" (" +SQL plan v e +TERM-ARG v s" ->>'value'," +SQL
    plan v e +TERM-ARG v s" ->>'datatype')" +SQL ;
 
-\ Appends operand e of class c: its native value or its `day`; a number
-\ through sparql.numeric, as k's `in` is NULL for a term k's shape lacks.
-: +NATIVE ( ^plan ^rel n ^binding n -- )
-   {: plan v:^ c:n k:^ e:n :}
+\ Appends operand e of class c beside native shape y: its native value or
+\ its `day`; a number through sparql.numeric, as y's `in` is NULL for a
+\ term y lacks.
+: +NATIVE ( ^plan ^rel n n n -- )
+   {: plan v:^ c:n y:n e:n :}
    plan e NATIVE-VALUE {: b:^ :}
    b NULL-PTR <> c DAY = and if
       v plan b BINDING-SHAPE @ SHAPE@ SHAPE-DAY @ b +CALL-OF exit
@@ -375,7 +383,7 @@ private
       v s" timezone('UTC'," +SQL plan v s" sparql.instant" e +READ-LITERAL
       v s" )" +SQL exit
    then
-   plan v plan k BINDING-SHAPE @ SHAPE@ SHAPE-IN @ e +CALL-TERM ;
+   plan v plan y SHAPE@ SHAPE-IN @ e +CALL-TERM ;
 
 \ Whether native binding k's shape holds constant c.
 : HOLDS-CONSTANT? ( ^plan ^binding n -- bool )
@@ -420,7 +428,8 @@ private
 \ Appends `d(x)` for operand x of class c.
 : +DIGEST-NATIVE ( ^plan ^rel str n ^binding n -- )
    {: plan v:^ d:str c:n k:^ x:n :}
-   v d +SQL v s" (" +SQL plan v c k x +NATIVE v s" )" +SQL ;
+   v d +SQL v s" (" +SQL
+   plan v c k BINDING-SHAPE @ x +NATIVE v s" )" +SQL ;
 
 \ Adds `d(k) = d(x)` for native k's digest d, x of class c; none for a float
 \ or double x compared as a number: 0.1 = 0.1e0, yet their digests differ.
