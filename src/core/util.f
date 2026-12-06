@@ -30,8 +30,6 @@ CAST: >I64 ( n -- i64 )
 \ The scope-find flag bit set when two used publics hold the tail.
 2 constant SCOPE-FIND-AMBIGUOUS
 
-variable RDP
-
 : RD32 {: p:^ :} ( ^u8 -- n )
    p c@  p 1 + c@ 8 lshift or  p 2 + c@ 16 lshift or  p 3 + c@ 24 lshift or ;
 

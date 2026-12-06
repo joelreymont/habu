@@ -1,9 +1,10 @@
 ---
 title: Delete dead engine words
-status: open
+status: closed
 priority: 2
 issue-type: task
 created-at: "2026-10-15T17:16:30.800206+03:00"
+closed-at: "2026-12-06T21:49:06.553335+01:00"
 ---
 
 Problem: the variable RDP (src/core/util.f:56) has no caller in src, tools, test, zen, tender or maki (rg on master). src/core/roles.f VRDEF-FOLD-C and VRDEF-STR=CI (:184-195) duplicate src/core/util.f:47-54 CORE-FOLD-C and CORE-STR=CI, which load first. Words in habu1.f and habu2.f are left out: they are machinery being replaced (docs/design.md "Machinery being replaced").
