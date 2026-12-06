@@ -640,7 +640,8 @@ holds an address**.
   logged once, with its text, by the library that saw it, just before it
   throws: `LOG:ERROR s" model" LOG:LINE … LOG:TEXT+ … LOG:;LINE`
   (`src/lib/log.f`), the tag its package name in lower case. `LOG:CODE+`
-  appends a code with its declared name and text. A failure its callers catch
+  appends a code with its declared name and text, `LOG:JSON+` a JSON text with
+  its escapes as written. A failure its callers catch
   to go on is stated on the throw instead, with `REASON:STOP`, and not logged
   (`src/lib/fs.f`, `src/lib/spawn.f`).
 - `throw` is catchable and belongs to the checker's exception edge. `die`

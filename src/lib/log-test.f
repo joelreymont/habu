@@ -314,6 +314,28 @@ TASK:MIN-STACK TASK:TASK RELEASER
    at CONTROL-REST$ LINE-OK STR:LEN 0 T= ;
 
 
+\ A JSON text with each of its escapes, then a raw $01.
+: JSON$ ( -- str )  S\" {\"a\":\"b\\\"c\\\\d\\u0001\"}\x01" ;
+
+
+: JSON-LINES ( -- )
+   LOG:ERROR s" t" LOG:LINE JSON$ LOG:JSON+ LOG:;LINE
+   LOG:ERROR s" t" LOG:LINE JSON$ LOG:TEXT+ LOG:;LINE ;
+
+
+: JSON-REST$ ( -- str )  S\"  error t: {\"a\":\"b\\\"c\\\\d\\u0001\"}\\x01\n" ;
+: JSON-TEXT-REST$ ( -- str )
+   S\"  error t: {\"a\":\"b\\x5c\"c\\x5c\\x5cd\\x5cu0001\"}\\x01\n" ;
+
+
+: JSON-CASE ( -- )
+   s" JSON+ keeps a JSON text's escapes and escapes a control byte" T-LABEL
+   [: JSON-LINES ;] CAPTURED
+   FILE$ {: at:str :}
+   at STR:LEN DATE:TIME-LEN 2 * JSON-REST$ STR:LEN + JSON-TEXT-REST$ STR:LEN + T=
+   at JSON-REST$ LINE-OK JSON-TEXT-REST$ LINE-OK STR:LEN 0 T= ;
+
+
 \ The text's span is HUGE-U bytes from a one-byte string, so this case relies on
 \ TEXT+ growing the row before it reads a byte of the text.
 : LOST-LINES ( -- )
@@ -803,6 +825,7 @@ HB-TARGET-WINDOWS? [if]
    SHED-CASE
    STRAY-CASE
    CONTROL-CASE
+   JSON-CASE
    ABANDON-CASE
    UNPAIRED-CASE
    LINE-IN-LINE-CASE

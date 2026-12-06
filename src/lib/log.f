@@ -8,12 +8,14 @@
 \ process's start, info when it is unset or empty. The first LINE reads it, and
 \ the process keeps that answer. Any other value is written as one warn line,
 \ tag log, and reads as info. A LINE above the threshold writes nothing.
-\ LINE opens a line, TEXT+, INT+ and CODE+ append to it, ;LINE writes it as
-\ `<YYYY-MM-DDTHH:MM:SSZ> <level> <tag>: <text>` and LF, the stamp UTC. The tag
-\ is the caller's package name in lower case; LOG does not check it.
+\ LINE opens a line, TEXT+, JSON+, INT+ and CODE+ append to it, ;LINE writes
+\ it as `<YYYY-MM-DDTHH:MM:SSZ> <level> <tag>: <text>` and LF, the stamp UTC.
+\ The tag is the caller's package name in lower case; LOG does not check it.
 \ TEXT+ writes a byte below $20, $7F and `\` as `\xHH`, so a line stays one
-\ line and reads one way. A line fd 2 takes only in part is cut: a lone LF ends
-\ it, at once or before the next line, which is lost while fd 2 rejects that LF.
+\ line and reads one way. JSON+ escapes the same bytes but writes `\` as
+\ written, so a JSON text, which holds no raw byte below $20, passes unchanged.
+\ A line fd 2 takes only in part is cut: a lone LF ends it, at once or before
+\ the next line, which is lost while fd 2 rejects that LF.
 \ A log call never throws for LOG's own failure: a line fd 2 rejects is lost,
 \ and a rejected allocation loses the line, which ;LINE replaces with NOTICE. A
 \ LINE while a line is open abandons that line, as a throw does: once the new
@@ -168,9 +170,16 @@ NOTICE-TEXT$ STR:LEN BYTE-COPY
    s" debug" ;
 
 
+\ JSON+'s escape test: a control byte.
+: CONTROL? ( n -- bool )
+   {: b:n :}
+   b SPACE-B < b DEL-B = or ;
+
+
+\ TEXT+'s escape test: a control byte or `\`.
 : ESCAPE? ( n -- bool )
    {: b:n :}
-   b SPACE-B < b DEL-B = or b BACKSLASH = or ;
+   b CONTROL? b BACKSLASH = or ;
 
 
 : HEX+ ( n -- )  s" 0123456789abcdef" STR:DATA + c@ ROW @ VEC:PUSH c! ;
@@ -190,14 +199,15 @@ NOTICE-TEXT$ STR:LEN BYTE-COPY
    at from + to from - >str ROW @ VEC:APPEND ;
 
 
+\ Appends the text, each byte the test answers true for as `\xHH`.
 \ TEXT+'s contract: the row's first growth, to hold the text unescaped, comes
 \ before any byte of the text is read. The text must not lie in the row: that
 \ growth and each escape's can move the block before the text is read.
-: ESCAPED+ ( str -- )
-   {: at:str :}
+: ESCAPED+ ( str [ n -- bool ] -- )
+   {: at:str escape :}
    ROW @ dup VEC:COUNT at STR:LEN + VEC:RESERVE
    0 at STR:LEN 0 ?do
-      at STR:DATA i + c@ ESCAPE? if
+      at STR:DATA i + c@ escape execute if
          at STR:DATA over i RUN+
          at STR:DATA i + c@ ESCAPE+
          drop i 1+
@@ -291,7 +301,14 @@ public
 : TEXT+ ( str -- )
    {: s:str :}
    PHASE @ OPENED <> if exit then
-   [: s ESCAPED+ ;] catch MAP-REJECTED ;
+   [: s [: ESCAPE? ;] ESCAPED+ ;] catch MAP-REJECTED ;
+
+
+\ Appends a JSON text as written, a control byte escaped as TEXT+ does.
+: JSON+ ( str -- )
+   {: s:str :}
+   PHASE @ OPENED <> if exit then
+   [: s [: CONTROL? ;] ESCAPED+ ;] catch MAP-REJECTED ;
 
 
 : INT+ ( n -- )  FMT:INT$ TEXT+ ;
