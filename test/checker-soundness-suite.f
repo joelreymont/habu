@@ -253,7 +253,12 @@ CAST: >WIDE ( n -- wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww
    s" error[E-MISMATCH]: `execute` takes nothing; the stack holds n" SUBJECT:REJECTED? TTRUE
    s" a literal's run renames its tail inside its cells too" T-LABEL
    s" : CS-EXEC ( R [ R -- R ] -- R [ R -- R ] ) dup >r execute r> ; : CS-K125 ( R [ R -- R ] -- R ) 5 swap [: CS-EXEC ;] execute drop drop ;" 70
-   s" error[E-MISMATCH]: `execute` takes [ -- ]; the stack holds n [ -- ]" SUBJECT:REJECTED? TTRUE
+   s" error[E-MISMATCH]: `execute` takes [ R -- R ]; the stack holds n [ R -- R ]" SUBJECT:REJECTED? TTRUE
+   s" : CS-EXEC ( R [ R -- R ] -- R [ R -- R ] ) dup >r execute r> ; : CS-K125 ( R [ R -- R ] -- R ) 5 swap [: CS-EXEC ;] execute drop drop ;" 70
+   s\" = expected: [ R -- R ]\n" SUBJECT:REJECTED? TTRUE
+   s" : CS-EXEC ( R [ R -- R ] -- R [ R -- R ] ) dup >r execute r> ; : CS-K125 ( R [ R -- R ] -- R ) 5 swap [: CS-EXEC ;] execute drop drop ;" 70
+   s\" = help: give `execute` [ R -- R ]: convert or replace the value before it\n"
+      SUBJECT:REJECTED? TTRUE
    s" and the copy of a literal's tail stays extensible to the caller's window" T-LABEL
    s" CS-K126 ( R [ R -- S ] -- S ) [: CHECKER-SOUNDNESS:TAIL-NAMED ;] execute" CHECK-QUIET-CANDIDATE! -1 T=
    s" and a stale tail a binding made a push is renamed with the push's tail" T-LABEL

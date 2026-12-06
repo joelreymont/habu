@@ -1776,8 +1776,8 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    s" c a a b" s" a a" s" a -- a a"
    s" leave c a a b after `dup`, or declare ( a -- a a )" END-SHORT ;
 
-\ The help is one line: its leave part letters a row the declaration holds, and counts
-\ its rows alone once that is cut; one quotation shown twice is one holder of its row.
+\ The help is one line: its leave part letters a row the declaration or the
+\ rejection's rows hold; one quotation shown twice is one holder of its row.
 : TEST-END-HELP-ROWS ( -- )
    s" a help whose declaration holds the row its leave part holds" T-LABEL
    s" : Y ( [ R -- R ] -- [ R -- R ] n ) ;" s" end-help-rows.f" LINE-FIXTURE
@@ -1787,7 +1787,7 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    s" defer T-NEST7 ( -- [ -- [ -- [ -- [ -- [ -- [ -- [ -- ] ] ] ] ] ] ] ) : Y ( [ R -- R ] -- [ R -- R ] n ) T-NEST7 ;"
       s" end-help-cut.f" LINE-FIXTURE
    s" E-MISMATCH" s" T-NEST7" 1 106 105 112 REJECTED-AT
-   0 s" help" s" leave [ -- ] n after `T-NEST7`" FIELD=
+   0 s" help" s" leave [ R -- R ] n after `T-NEST7`" FIELD=
    s" a quotation shown twice" T-LABEL
    s" : Z ( n -- n ) drop [: ;] dup ;" s" end-help-twice.f" LINE-FIXTURE
    s" E-MISMATCH" s" dup" 1 27 26 29 REJECTED-AT
@@ -1820,8 +1820,8 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    s" : X ( R ^[ R -- R ] -- R ) @ execute ; : Y ( R ^[ R -- R ] -- R ) 5 swap X drop ;"
       s" run-row-ptr.f" LINE-FIXTURE
    s" E-MISMATCH" s" X" 1 74 73 74 REJECTED-AT
-   0 s" expected" s" ^[ -- ]" NOTE=
-   0 s" found" s" n ^[ -- ]" NOTE= ;
+   0 s" expected" s" ^[ R -- R ]" NOTE=
+   0 s" found" s" n ^[ R -- R ]" NOTE= ;
 
 \ A stack word moves or drops an open layout whatever else is among its
 \ operands, a proof or an expanded layout included; the layout is one cell, so

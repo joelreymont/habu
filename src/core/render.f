@@ -471,12 +471,27 @@ variable RLQ-N   0 RLQ-N !   variable RLQ-BASE   0 RLQ-BASE !
 : RHIT ( n -- ^n ) 3 * cells RHIT-P @ + ;
 : RLQ ( n -- ^n ) cells RLQ-P @ + ;
 
-\ Row id's entry in the open line, -1 for none.
-: HIT-AT ( n -- n ) {: id:n :}
-   RHIT-BASE @ BEGIN dup RHIT-N @ < WHILE
+\ RROWS-HB to RROWS-HN in RHIT, and RROWS-QB to RROWS-QN in RLQ, hold the
+\ open rejection's count of its expected and found rows.
+variable RROWS-HB   0 RROWS-HB !   variable RROWS-HN   0 RROWS-HN !
+variable RROWS-QB   0 RROWS-QB !   variable RROWS-QN   0 RROWS-QN !
+
+\ Row id's entry from k below n, -1 for none.
+: HIT-IN ( n n n -- n ) {: id:n k:n n:n :}
+   k BEGIN dup n < WHILE
       dup RHIT @ id = IF EXIT THEN
       1 +
    REPEAT drop -1 ;
+\ Row id's entry in the open line, -1 for none.
+: HIT-AT ( n -- n ) RHIT-BASE @ RHIT-N @ HIT-IN ;
+\ The hits of RHIT entry k, 0 for none.
+: HITS-OF ( n -- n ) dup 0 < IF drop 0 EXIT THEN RHIT cell+ @ ;
+\ Whether quotation q is in RLQ from k below n.
+: QUOT-IN? ( n n n -- bool ) {: q:n k:n n:n :}
+   k BEGIN dup n < WHILE
+      dup RLQ @ q = IF drop RES-TRUE EXIT THEN
+      1 +
+   REPEAT drop RES-FALSE ;
 
 : HIT-NEW ( n -- n ) {: id:n :}
    RHIT-P RHIT-CAP RHIT-N @ 1 + 3 ARENA-ROWS-ENSURE
@@ -495,7 +510,7 @@ variable RLQ-N   0 RLQ-N !   variable RLQ-BASE   0 RLQ-BASE !
    RNAMES @ 1 = IF c cell+ @ 1 + c cell+ ! THEN ;
 
 \ The open line's hits on row id, and those outside its effect passes.
-: LINE-HITS ( n -- n ) HIT-AT dup 0 < IF drop 0 EXIT THEN RHIT cell+ @ ;
+: LINE-HITS ( n -- n ) HIT-AT HITS-OF ;
 : LINE-OTHER ( n -- n )
    HIT-AT dup 0 < IF drop 0 EXIT THEN RHIT cell+ {: c:^n :}  c @  c cell+ @ - ;
 
@@ -503,35 +518,40 @@ variable RLQ-N   0 RLQ-N !   variable RLQ-BASE   0 RLQ-BASE !
 \ twice holds its rows once.
 : LINE-VISIT ( n -- ) {: q:n :}
    COUNTING? 0= IF EXIT THEN
-   RLQ-BASE @ BEGIN dup RLQ-N @ < WHILE
-      dup RLQ @ q = IF drop EXIT THEN
-      1 +
-   REPEAT drop
+   q RLQ-BASE @ RLQ-N @ QUOT-IN? IF EXIT THEN
    RLQ-P RLQ-CAP RLQ-N @ 1 + 1 ARENA-ROWS-ENSURE
    q RLQ-N @ RLQ !  RLQ-N @ 1 + RLQ-N !
    q Q>DIN STALE-TAIL ISROW IF q Q>DIN LINE-HIT THEN
    q Q>DOUT STALE-TAIL ISROW IF q Q>DOUT LINE-HIT THEN ;
 
-\ With RTAILS 0 a quotation leaves out its tails only when they are one row its
-\ line shows nowhere else.
+\ With RTAILS 0 a quotation hides its tails only when they are one row shown
+\ nowhere else: in its rejection's rows where they hold it, else in its line.
 : QTAILS? ( n -- bool ) {: q:n :}
    RTAILS @ 0 <> IF RES-TRUE EXIT THEN
    RNAMES @ 0 <> IF RES-FALSE EXIT THEN
    q Q>DIN q Q>DOUT SAME-ROW? 0= IF RES-TRUE EXIT THEN
-   q Q>DIN STALE-TAIL PAY LINE-HITS 2 > ;
+   q Q>DIN STALE-TAIL PAY {: id:n :}
+   q RROWS-QB @ RROWS-QN @ QUOT-IN? IF
+      id RROWS-HB @ RROWS-HN @ HIT-IN HITS-OF 2 > EXIT
+   THEN
+   id LINE-HITS 2 > ;
 
-\ Runs q, which writes one line, twice: the count pass writes into TEXT and then
-\ gives back the text and every name and flag it set; the write pass writes it.
-: LINE ( [ -- ] -- ) {: q :}
-   RLINE @ RLINE-MUTE @ RHIT-BASE @ RLQ-BASE @ {: on:n mute:n hb:n qb:n :}
-   RHIT-N @ RHIT-BASE !  RLQ-N @ RLQ-BASE !  0 RLINE-MUTE !
+\ Runs q as a count pass: it writes into TEXT and then gives back the text and
+\ every name and flag it set.
+: LINE-COUNT ( [ -- ] -- ) {: q :}
    DEST @ TEXT-MARK RQM @ RORDINAL @ RROW-UNSAID @ RBIND-FULL @ RATOM-N @
    {: dst:n at:n part:n utf:n qm:n ord:n unsaid:n full:n atoms:n :}
    NAMES-MARK
    1 DEST !  1 RLINE !  q execute
    NAMES-BACK
    dst DEST !  at part utf TEXT-BACK  qm RQM !  ord RORDINAL !  unsaid RROW-UNSAID !
-   full RBIND-FULL !  atoms RATOM-N !
+   full RBIND-FULL !  atoms RATOM-N ! ;
+
+\ Runs q, which writes one line, twice: a count pass, then the write pass.
+: LINE ( [ -- ] -- ) {: q :}
+   RLINE @ RLINE-MUTE @ RHIT-BASE @ RLQ-BASE @ {: on:n mute:n hb:n qb:n :}
+   RHIT-N @ RHIT-BASE !  RLQ-N @ RLQ-BASE !  0 RLINE-MUTE !
+   q LINE-COUNT
    2 RLINE !  q execute
    RHIT-BASE @ RHIT-N !  hb RHIT-BASE !  RLQ-BASE @ RLQ-N !  qb RLQ-BASE !
    mute RLINE-MUTE !  on RLINE ! ;
@@ -1995,6 +2015,22 @@ s" immediate" TOP-KEYWORD-ID constant KW-IMMEDIATE
 : ROW-WORD ( n -- ) s" nothing" ROW-OR ;
 : ROW-NOTE ( n -- ) s" (nothing)" ROW-OR ;
 
+\ Runs q, a rejection showing rows e and a, 0 for none, with their hits counted
+\ once at the pin for QTAILS?; q runs unpinned, as AT-PIN does not nest.
+: ROWS-COUNTED ( n n [ -- ] -- ) {: e:n a:n q :}
+   RHIT-BASE @ RLQ-BASE @ RLINE @ RLINE-MUTE @ {: hb:n qb:n on:n mute:n :}
+   RROWS-HB @ RROWS-HN @ RROWS-QB @ RROWS-QN @ {: h0:n h1:n q0:n q1:n :}
+   RHIT-N @ RHIT-BASE !  RLQ-N @ RLQ-BASE !  0 RLINE-MUTE !
+   AT-PIN
+   [: e 0 <> IF e DROW THEN  a 0 <> IF a DROW THEN ;] LINE-COUNT
+   ;AT-PIN
+   RHIT-BASE @ RROWS-HB !  RHIT-N @ RROWS-HN !
+   RLQ-BASE @ RROWS-QB !  RLQ-N @ RROWS-QN !
+   hb RHIT-BASE !  qb RLQ-BASE !  on RLINE !  mute RLINE-MUTE !
+   q execute
+   RROWS-HB @ RHIT-N !  RROWS-QB @ RLQ-N !
+   h0 RROWS-HB !  h1 RROWS-HN !  q0 RROWS-QB !  q1 RROWS-QN ! ;
+
 \ Primitive row i's inputs, its variables named after the record's; the names
 \ are given back, so every row starts from the same ones.
 : PE-INPUTS ( n -- ) {: i:n :}
@@ -3049,8 +3085,7 @@ PTR-VARIABLE HOLDER-FIRST
    DIAG-NOTES
    REJECTION:HELP  DIAG-HELP ;
 
-: DIAG-PRINT
-   0 RQM !  SEEN-RESET 0 NLET !  0 RROW-N !  AT-PIN DECLARED-NAMES ;AT-PIN
+: DIAG-RECORD ( -- )
    DKIND RF-REASON =  MDIAG @ MD-LITERAL-RANGE =  and IF
       DIAG-TOKEN REJECTION:LITERAL-RANGE  REJECTION:KEEP EXIT
    THEN
@@ -3062,6 +3097,11 @@ PTR-VARIABLE HOLDER-FIRST
    DIAG-LABEL
    DIAG-ADVICE
    REJECTION:KEEP ;
+\ A return-stack rejection shows its return rows, any other its stack rows.
+: DIAG-PRINT
+   0 RQM !  SEEN-RESET 0 NLET !  0 RROW-N !  AT-PIN DECLARED-NAMES ;AT-PIN
+   DKIND RF-RETURN = IF RS-ROWS ELSE DEXP @ DACT @ THEN
+   [: DIAG-RECORD ;] ROWS-COUNTED ;
 
 
 
