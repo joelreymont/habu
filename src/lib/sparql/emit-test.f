@@ -826,7 +826,7 @@ STRUCTURE scoped DERIVE addr FIELD store ^store FIELD keys str ;STRUCTURE
 
 \ k filtered groups, each inside the one before and begun by opener.
 : HEAVY-GROUPS-NESTED ( ^VEC:vector<u8> n str -- ) {: q:^ k:n opener:str :}
-   s" SELECT * WHERE{?s<urn:p:0>?o0" q VEC:APPEND
+   s" SELECT * WHERE{?s<urn:seed>?o0" q VEC:APPEND
    k 0 ?do
       opener q VEC:APPEND  s" ?o" q VEC:APPEND  i FMT:INT$ q VEC:APPEND
       s" <urn:p:" q VEC:APPEND  i 1+ FMT:INT$ q VEC:APPEND
