@@ -82,31 +82,31 @@ EXPORT CHECK:PRIM-CLOSE
 EXPORT CHECK:PRIM-CELLS
 EXPORT CHECK:PRIMS-END
 
-\ Every row source, hb's own table and the bytes STATE-PRIMS reads, reaches the checker through these STATE- words into ROWS-CTX; each
-\ tag fixes the fields after it and a text carries its length, so equal rows digest alike and different rows apart.
-SHA256-CTX-BYTES BUFFER: ROWS-CTX
-8 BUFFER: ROWS-NUM
+\ Every source of primitive specs, hb's own table and the bytes STATE-PRIMS reads, reaches the checker through these STATE- words into BASIS-CTX; each
+\ tag fixes the fields after it and a text carries its length, so equal specs digest alike and different specs apart.
+SHA256-CTX-BYTES BUFFER: BASIS-CTX
+8 BUFFER: BASIS-NUM
 
-: ROWS-BEGIN ( -- ) ROWS-CTX SHA256-BEGIN ;
-: ROW-N+ ( n -- ) ROWS-NUM LE:U64!  ROWS-CTX ROWS-NUM 8 >str SHA256-FEED ;
-: ROW-STR+ ( str -- ) {: s:str :}  s STR:LEN ROW-N+  ROWS-CTX s SHA256-FEED ;
-: ROW-FLAG+ ( bool -- ) if 1 else 0 then ROW-N+ ;
+: BASIS-BEGIN ( -- ) BASIS-CTX SHA256-BEGIN ;
+: BASIS-N+ ( n -- ) BASIS-NUM LE:U64!  BASIS-CTX BASIS-NUM 8 >str SHA256-FEED ;
+: BASIS-STR+ ( str -- ) {: s:str :}  s STR:LEN BASIS-N+  BASIS-CTX s SHA256-FEED ;
+: BASIS-FLAG+ ( bool -- ) if 1 else 0 then BASIS-N+ ;
 
-: STATE-NAME ( str -- ) dup 0 ROW-N+ ROW-STR+  PRIM-NAME ;
-: STATE-OPEN ( str -- ) dup 1 ROW-N+ ROW-STR+  PRIM-OPEN ;
-: STATE-ATOM ( n -- ) dup 2 ROW-N+ ROW-N+  PRIM-ATOM ;
+: STATE-NAME ( str -- ) dup 0 BASIS-N+ BASIS-STR+  PRIM-NAME ;
+: STATE-OPEN ( str -- ) dup 1 BASIS-N+ BASIS-STR+  PRIM-OPEN ;
+: STATE-ATOM ( n -- ) dup 2 BASIS-N+ BASIS-N+  PRIM-ATOM ;
 
 : STATE-CLOSE ( str bool bool -- )
    {: pkg:str trusted:bool fixed:bool :}
-   3 ROW-N+  pkg ROW-STR+  trusted ROW-FLAG+  fixed ROW-FLAG+
+   3 BASIS-N+  pkg BASIS-STR+  trusted BASIS-FLAG+  fixed BASIS-FLAG+
    pkg trusted fixed PRIM-CLOSE ;
 
 package NATIVE
 
 \ The host-entry table, ascending by host entry: HOSTS[i] is where a running
-\ hb's kernel primitive enters, ROWS[i] the product kernel row of that primitive.
+\ hb's kernel primitive enters, KERNEL-PRIMS[i] that primitive's index in the product kernel.
 DYNAMIC-BUFFER HOSTS n
-DYNAMIC-BUFFER ROWS n
+DYNAMIC-BUFFER KERNEL-PRIMS n
 variable N-HOSTS
 
 
@@ -114,7 +114,7 @@ variable N-HOSTS
 \ this hb does not read, so the readers index it unchecked.
 
 TYPED-VARIABLE KOBJ-CELL ^VEC:vector<u8> SCRATCH-ONLY
-PTR-VARIABLE PARSED                  \ the bytes NEXT parses: READ's object, or the rows STATE-PRIMS states
+PTR-VARIABLE PARSED                  \ the bytes NEXT parses: READ's object, or the specs STATE-PRIMS states
 variable PARSED-U                    \ their length
 variable AT                          \ NEXT's offset in them
 variable CODE-AT
@@ -127,7 +127,7 @@ variable SPANS-AT
 variable SPANS-N
 variable FIXUPS-AT
 variable FIXUPS-N
-DYNAMIC-BUFFER PRIM-AT n             \ primitive row k's offset in KOBJ
+DYNAMIC-BUFFER PRIM-AT n             \ primitive k's offset in KOBJ
 variable PRIMS-N
 variable SCOPES-AT
 variable SCOPES-N
@@ -143,10 +143,10 @@ variable ELF-AT                      \ the ELF import names' bytes in KOBJ
 variable ELF-U
 variable PE-AT                       \ the PE import names' bytes in KOBJ
 variable PE-U
-variable CHECK-ROWS-AT               \ the checker rows' bytes in KOBJ
-variable CHECK-ROWS-U
-DYNAMIC-BUFFER OWNED-AT n            \ each package-private row's package, then name: offset in PARSED, length
-variable OWNED-ROWS
+variable SPECS-AT                    \ the primitive specs' bytes in KOBJ
+variable SPECS-U
+DYNAMIC-BUFFER OWNED-AT n            \ each package-private primitive's package, then name: offset in PARSED, length
+variable OWNED-COUNT
 PATH-CAP BUFFER: PATH                \ READ's path, for its error lines
 variable PATH-U
 
@@ -188,8 +188,8 @@ variable PATH-U
    count 0<  count PARSED-U @ > or if BAD then
    AT @  count each * 8 * SKIP  count ;
 
-\ Each primitive row's offset: three cells, then its name.
-: PRIM-ROWS ( -- )
+\ Each primitive's offset: three cells, then its name.
+: PRIM-TABLE ( -- )
    NEXT {: count:n :}
    count 0<  count PARSED-U @ > or if BAD then
    count PRIMS-N !
@@ -221,15 +221,15 @@ variable PATH-U
    3 TABLE REFS-N ! REFS-AT !
    2 TABLE SPANS-N ! SPANS-AT !
    3 TABLE FIXUPS-N ! FIXUPS-AT !
-   PRIM-ROWS
+   PRIM-TABLE
    1 TABLE SCOPES-N ! SCOPES-AT !
    SYMBOLS
    2 TABLE PRESETS-N ! PRESETS-AT !
    IMPORTS MACHO-U ! MACHO-AT !
    IMPORTS ELF-U ! ELF-AT !
    IMPORTS PE-U ! PE-AT !
-   NEXT {: rowsu:n :}
-   AT @ CHECK-ROWS-AT !  rowsu CHECK-ROWS-U !  rowsu SKIP
+   NEXT {: specsu:n :}
+   AT @ SPECS-AT !  specsu SPECS-U !  specsu SKIP
    AT @ PARSED-U @ <> if BAD then ;
 
 : CHECK ( -- )
@@ -249,7 +249,7 @@ variable PATH-U
    u SKIP
    PARSED-BASE at +  u >str ;
 
-\ Cells 0-3 hold hb's row's cells, 4-7 the tree's: data in, data out, return
+\ Cells 0-3 hold hb's spec's cells, 4-7 the tree's: data in, data out, return
 \ in, return out.
 8 TYPED-BUFFER COUNTS n
 
@@ -269,7 +269,7 @@ variable PATH-U
 
 : CELLS-DIFFER ( str -- ) {: name:str :}
    s" E-PRIM-CELLS" REJECTION:OPEN
-   s" the row of primitive `" REJECTION:EMIT-STR  name REJECTION:EMIT-STR
+   s" the prim of primitive `" REJECTION:EMIT-STR  name REJECTION:EMIT-STR
    s" ` in src/habu/prims.f takes other cells than the running hb's body" REJECTION:EMIT-STR
    s" expected" REJECTION:NOTE  0 s" , the running hb's row" EMIT-COUNTS
    s" found" REJECTION:NOTE  4 s" , the tree's row" EMIT-COUNTS
@@ -282,14 +282,14 @@ variable PATH-U
    k PRIM-SPEC:CODE-LEN@ 0 ?do  k i PRIM-SPEC:CODE@ PRIM-ATOM  loop
    PRIM-CELLS ;
 
-\ The cells of the tree's row of the name, whose n atoms start at AT, left there.
+\ The cells of the tree's spec of the name, whose n atoms start at AT, left there.
 : TREE-CELLS ( str n -- n n n n ) {: name:str atoms:n :}
    AT @ {: at:n :}
    name PRIM-OPEN  atoms 0 ?do NEXT PRIM-ATOM loop  PRIM-CELLS
    at AT ! ;
 
-\ Stops the build when hb's row of the name takes other cells than the tree's, whose n atoms start at AT: build-time code
-\ typed by the tree's row runs hb's body. A name hb lacks is a new primitive; a row hb elaborates has no cells to compare.
+\ Stops the build when hb's spec of the name takes other cells than the tree's, whose n atoms start at AT: build-time code
+\ typed by the tree's spec runs hb's body. A name hb lacks is a new primitive; a primitive hb elaborates has no cells to compare.
 : SAME-CELLS ( str n -- ) {: name:str atoms:n :}
    name PRIM-SPEC:FIND {: k:n :}
    k 0< if exit then
@@ -298,9 +298,9 @@ variable PATH-U
    name atoms TREE-CELLS 4 COUNTS!
    SAME-COUNTS? 0= if name CELLS-DIFFER then ;
 
-\ One row, stated by kind: a package's private row on its package's private
+\ One spec, stated by kind: a package-private primitive's on its package's private
 \ symbol, kept for the record linker.f OWNED+ lays of it.
-: STATE-ROW ( -- )
+: STATE-SPEC ( -- )
    NEXT NEXT NEXT {: kind:n trusted:n fixed:n :}
    AT @ 8 + {: name-at:n :}
    NAME-NEXT {: name:str :}
@@ -310,11 +310,11 @@ variable PATH-U
    atoms 0<  atoms PARSED-U @ > or if BAD then
    kind PRIM-SPEC:K-PKG-PRIVATE = {: owned:bool :}
    owned if
-      OWNED-ROWS @ 4 * {: o:n :}
+      OWNED-COUNT @ 4 * {: o:n :}
       o 4 + OWNED-AT-RESERVE
       pkg-at o OWNED-AT !  pkg STR:LEN o 1 + OWNED-AT !
       name-at o 2 + OWNED-AT !  name STR:LEN o 3 + OWNED-AT !
-      1 OWNED-ROWS +!
+      1 OWNED-COUNT +!
    then
    kind PRIM-SPEC:K-PRIM =  owned or if
       name atoms SAME-CELLS
@@ -359,27 +359,27 @@ public
 \ The address the target maps its DATA at, from the kernel object.
 : DATA-VA ( -- n ) KDATA-VA @ ;
 
-\ The object's primitive rows, as the tree's writer registered them.
-: ROW-N ( -- n ) PRIMS-N @ ;
-: ROW-FIRST ( n -- label ) PRIM-AT @ KOBJ@ LABEL-REF ;
-: ROW-LAST ( n -- label ) PRIM-AT @ 8 + KOBJ@ LABEL-REF ;
-: ROW-WID ( n -- n ) PRIM-AT @ 16 + KOBJ@ ;
+\ The object's primitives, as the tree's writer registered them.
+: PRIM-N ( -- n ) PRIMS-N @ ;
+: PRIM-FIRST ( n -- label ) PRIM-AT @ KOBJ@ LABEL-REF ;
+: PRIM-LAST ( n -- label ) PRIM-AT @ 8 + KOBJ@ LABEL-REF ;
+: PRIM-WID ( n -- n ) PRIM-AT @ 16 + KOBJ@ ;
 
-: ROW-NAME$ ( n -- str )
+: PRIM-NAME$ ( n -- str )
    PRIM-AT @ 24 + {: at:n :}
    0 KOBJ at 8 + +  at KOBJ@ >str ;
 
-\ The object's row of the primitive with the name, or -1. Seed names are
-\ unique across wordlists, and an owned row's wordlist differs between hbs.
-: ROW-OF ( str -- n )
+\ The object's index of the primitive with the name, or -1. Seed names are
+\ unique across wordlists, and an owned primitive's wordlist differs between hbs.
+: PRIM-OF ( str -- n )
    {: s:str :}
-   ROW-N 0 ?do
-      i ROW-NAME$ s STR:=CI if i unloop exit then
+   PRIM-N 0 ?do
+      i PRIM-NAME$ s STR:=CI if i unloop exit then
    loop
    -1 ;
 
-\ The package-private rows STATE-PRIMS stated: row k's package and name.
-: OWNED-N ( -- n ) OWNED-ROWS @ ;
+\ The package-private primitives STATE-PRIMS stated: primitive k's package and name.
+: OWNED-N ( -- n ) OWNED-COUNT @ ;
 : OWNED-PKG$ ( n -- str ) 4 * {: o:n :}  PARSED-BASE o OWNED-AT @ +  o 1 + OWNED-AT @ >str ;
 : OWNED-NAME$ ( n -- str ) 4 * {: o:n :}  PARSED-BASE o 2 + OWNED-AT @ +  o 3 + OWNED-AT @ >str ;
 
@@ -438,18 +438,18 @@ public
    then
    s" TEXT-VA" SYM KTEXT-VA !  s" DATA-VA" SYM KDATA-VA ! ;
 
-\ READ's object's checker rows: the count, then the rows.
-: CHECK-ROWS$ ( -- str ) 0 KOBJ CHECK-ROWS-AT @ +  CHECK-ROWS-U @ >str ;
+\ READ's object's primitive specs: the count, then the specs.
+: SPECS$ ( -- str ) 0 KOBJ SPECS-AT @ +  SPECS-U @ >str ;
 
-\ States the rows in the bytes, a count then the rows, to the open build's checker in table order, which overloads
+\ States the specs in the bytes, a count then the specs, to the open build's checker in table order, which overloads
 \ keep. OWNED-PKG$ and OWNED-NAME$ read the bytes, so the caller keeps them until it has read those.
 : STATE-PRIMS ( str -- )
    {: s:str :}
    s STR:DATA PARSED !  s STR:LEN PARSED-U !  0 AT !
    NEXT {: count:n :}
    count 0<  count PARSED-U @ > or if BAD then
-   0 OWNED-ROWS !
-   count 0 ?do STATE-ROW loop
+   0 OWNED-COUNT !
+   count 0 ?do STATE-SPEC loop
    AT @ PARSED-U @ <> if BAD then
    PRIMS-END ;
 
@@ -462,34 +462,34 @@ private
 : SHIFT-UP ( n -- )
    {: j:n :}
    j 1 - HOSTS @ j HOSTS !
-   j 1 - ROWS @ j ROWS ! ;
+   j 1 - KERNEL-PRIMS @ j KERNEL-PRIMS ! ;
 
 
 : INSERT ( n n -- )
-   {: host:n row:n :}
+   {: host:n prim:n :}
    N-HOSTS @ {: k:n :}
    k 1 + HOSTS-RESERVE
-   k 1 + ROWS-RESERVE
+   k 1 + KERNEL-PRIMS-RESERVE
    k begin dup 0 > if dup 1 - HOSTS @ host > else false then while
       dup SHIFT-UP 1 -
    repeat {: at:n :}
    host at HOSTS !
-   row at ROWS !
+   prim at KERNEL-PRIMS !
    k 1 + N-HOSTS ! ;
 
 
-\ The running hb's primitive table; its row count is the cell before it.
+\ The running hb's primitive table; its entry count is the cell before it.
 : HOST-TABLE ( -- n )
    data-base PRIM-TABLE-CELL + @ {: off:n :}
    rbase off + ;
 
-: HOST-ROW ( n n -- ^u8 )
+: HOST-ENTRY ( n n -- ^u8 )
    {: table:n k:n :}
    table k DREC * +  DREC CODE-BYTES:AT STR:DATA ;
 
 
-\ A table row enters at rbase plus [0] and keeps an out-of-line name at rbase
-\ plus [24]; a package row, wordlist -1, holds its wid
+\ A table entry enters at rbase plus [0] and keeps an out-of-line name at rbase
+\ plus [24]; a package entry, wordlist -1, holds its wid
 \ in [0], never code.
 : KEEP ( ^u8 -- )
    {: rec:^ :}
@@ -502,16 +502,16 @@ private
    else
       rec 24 +  len >str
    then
-   ROW-OF {: row:n :}
-   row 0 < if exit then
-   rbase rec LE:U64@ +  row INSERT ;
+   PRIM-OF {: prim:n :}
+   prim 0 < if exit then
+   rbase rec LE:U64@ +  prim INSERT ;
 
 
 : HOST-ENTRIES ( -- )
    0 N-HOSTS !
    HOST-TABLE {: table:n :}
    table 8 - 8 CODE-BYTES:AT STR:DATA LE:U64@
-   0 ?do table i HOST-ROW KEEP loop ;
+   0 ?do table i HOST-ENTRY KEEP loop ;
 
 
 \ The table index whose host entry is a, or -1.
@@ -726,9 +726,9 @@ public
    LABEL-POS  X64? if exit then  4 * ;
 
 
-\ The entry of a product kernel row the link kept, in bytes from the start of the
-\ code buffer; negative for a row CUT removed.
-: PRIM-OFFSET ( n -- n ) ROW-FIRST OFFSET ;
+\ The entry of a product kernel primitive the link kept, in bytes from the start of the
+\ code buffer; negative for one CUT removed.
+: PRIM-OFFSET ( n -- n ) PRIM-FIRST OFFSET ;
 
 
 private
@@ -786,15 +786,15 @@ public
 : KERNEL-AT ( -- n ) K0 @ X64? if exit then 4 * ;
 
 
-\ The product kernel row of the primitive that enters the running hb at the
-\ host address, or -1 when no host-entry row enters exactly there.
-: KERNEL-ROW ( n -- n )
+\ The product kernel's index of the primitive that enters the running hb at the
+\ host address, or -1 when no host-entry primitive enters exactly there.
+: KERNEL-PRIM ( n -- n )
    FIND dup 0 < if exit then
-   ROWS @ ;
+   KERNEL-PRIMS @ ;
 
 \ That primitive's product kernel offset, or -1.
 : KERNEL-ENTRY ( n -- n )
-   KERNEL-ROW dup 0 < if exit then
+   KERNEL-PRIM dup 0 < if exit then
    PRIM-OFFSET ;
 
 
@@ -809,7 +809,7 @@ public
 \ keeps.
 : ROOT-ENTRY ( n -- bool )
    FIND dup 0 < if drop false exit then
-   ROWS @ ROW-FIRST ROOT-LABEL true ;
+   KERNEL-PRIMS @ PRIM-FIRST ROOT-LABEL true ;
 
 
 private
@@ -829,12 +829,12 @@ private
 
 : OLD-END ( n -- n ) PRIM-AT @ 8 + KOBJ@ LABEL-AT ;
 
-\ A row ends where the next node starts, and the icode CUT unbinds a label
-\ whose position it cuts: this binds each kept row's end from the label table.
+\ A primitive's code ends where the next node starts, and the icode CUT unbinds a label
+\ whose position it cuts: this binds each kept primitive's end from the label table.
 : BIND-ENDS ( -- )
-   ROW-N 0 ?do
-      i ROW-FIRST LABEL-POS 0 >= if
-         i OLD-END KEPT-BELOW  i ROW-LAST LABEL-POS!
+   PRIM-N 0 ?do
+      i PRIM-FIRST LABEL-POS 0 >= if
+         i OLD-END KEPT-BELOW  i PRIM-LAST LABEL-POS!
       then
    loop ;
 

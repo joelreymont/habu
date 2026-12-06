@@ -127,26 +127,26 @@ DYNAMIC-BUFFER PRIM-FACTS-AT n
    EXIT-STATUS:REJECTED REJECTION:STOP ;
 
 
-: COPY-ROW ( n -- )
-   {: row:n :}
-   row IMAGE-OFF {: off:n :}
+: COPY-ENTRY ( n -- )
+   {: entry:n :}
+   entry IMAGE-OFF {: off:n :}
    off CELL-FITS
-   row CELL-VALUE {: v:n :}
-   row SCRATCH-ROW? if 0 off COPY-AT LE:U64! exit then
-   row DATA-ROW? if
+   entry CELL-VALUE {: v:n :}
+   entry SCRATCH-ROW? if 0 off COPY-AT LE:U64! exit then
+   entry DATA-ROW? if
       v 0<> if v DATA-ADDRESS off COPY-AT LE:U64! then exit
    then
    off v XT-VALUE off COPY-AT LE:U64! ;
 
 
 \ A cell holding 0 holds no code address and is not listed. LIST, sorts the list
-\ and SORT-ROWS the copied rows by cell: neither follows the build's mark order.
-: LIST-ROW ( n -- )
-   {: row:n :}
-   row XT-ROW? 0= if exit then
-   row CELL-VALUE 0= if exit then
+\ and SORT-ENTRIES the copied entries by cell: neither follows the build's mark order.
+: LIST-ENTRY ( n -- )
+   {: entry:n :}
+   entry XT-ROW? 0= if exit then
+   entry CELL-VALUE 0= if exit then
    LISTED-N @ 1 + LISTED-RESERVE
-   row IMAGE-OFF LISTED-N @ LISTED !  1 LISTED-N +! ;
+   entry IMAGE-OFF LISTED-N @ LISTED !  1 LISTED-N +! ;
 
 : LIST, ( -- )
    LISTED-N @ {: n:n :}
@@ -232,7 +232,7 @@ DYNAMIC-BUFFER PRIM-FACTS-AT n
    flags DNAME-LEN-MASK and >str ;
 
 
-\ A built-in primitive's facts text, laid in the space; 0 for a package row, an
+\ A built-in primitive's facts text, laid in the space; 0 for a package entry, an
 \ owned primitive or a primitive no text says.
 : PRIM-TEXT ( n -- n )
    {: k:n :}
@@ -259,7 +259,7 @@ DYNAMIC-BUFFER PRIM-FACTS-AT n
 : PRIM-LEN ( n -- n )
    dup 1 PRIM@ swap 0 PRIM@ - ;
 
-\ A primitive's record: [8] the body's length, a package row's
+\ A primitive's record: [8] the body's length, a package entry's
 \ [0] and [8] its wordlist ids; [32] the facts text PRIM-TEXTS laid.
 : PRIM-REC, ( n -- )
    {: k:n :}
@@ -296,7 +296,7 @@ DYNAMIC-BUFFER PRIM-FACTS-AT n
    {: r:n :}
    r XREF-REC {: rec:^ :}
    rec XREF-START {: a:n :}
-   a NATIVE:KERNEL-ROW {: k:n :}
+   a NATIVE:KERNEL-PRIM {: k:n :}
    k 0 >= if k PRIM-LEN exit then
    a 0<> if
       a LINK-REC {: s:n :}
@@ -554,7 +554,7 @@ variable COPY-RUN-AT
 
 \ The cells holding a code address, the code header cells last.
 : DATA-LIST ( -- )
-   0 LISTED-N !  ['] LIST-ROW EACH-KEPT
+   0 LISTED-N !  ['] LIST-ENTRY EACH-KEPT
    LIST,
    LIST-HEADER ;
 
@@ -577,7 +577,7 @@ variable COPY-RUN-AT
    PAD8
    LIMAGE NATIVE:LABEL@ NATIVE:BIND
    KEPT-COPY
-   ['] COPY-ROW EACH-KEPT
+   ['] COPY-ENTRY EACH-KEPT
    HEADER-CELLS
    ENGINE? @ if ENGINE-CELLS RECOVERY-CELLS then
    TOUCH-RUNS
@@ -756,8 +756,8 @@ public
 : FIRST-RECORD ( -- n ) FIRST-REC @ ;
 
 \ The index the target gives build record r: its kernel's primitives come
-\ first, as many as the kernel object's rows (RECORD-IMAGE).
-: TARGET-INDEX ( n -- n ) NATIVE:ROW-N +  FIRST-REC @ - ;
+\ first, as many as the kernel object's primitives (RECORD-IMAGE).
+: TARGET-INDEX ( n -- n ) NATIVE:PRIM-N +  FIRST-REC @ - ;
 
 \ Link the open space's program and write it to the path: a Wasm target's as a
 \ module, a Mach-O, ELF or PE target's as WRITE-PROGRAM does. GOING comes

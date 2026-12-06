@@ -709,8 +709,8 @@ PTR-VARIABLE OBJ-BASE
 64 BUFFER: BASIS-HEX
 
 : BASIS! ( -- )
-   LAYOUT-START ROW-N+  LAYOUT-SIZE ROW-N+  LAYOUT-CEILING ROW-N+
-   ROWS-CTX BASIS-SUM SHA256-END
+   LAYOUT-START BASIS-N+  LAYOUT-SIZE BASIS-N+  LAYOUT-CEILING BASIS-N+
+   BASIS-CTX BASIS-SUM SHA256-END
    BASIS-SUM BASIS-HEX SHA256>HEX ;
 
 \ The object of FILE-KEY's part FILE-PART. A source named a.f.2 or a.f+1 shares the name of a.f's second load or
@@ -1997,7 +1997,7 @@ EXPORT CHECKER-RESOLVE:REC>INDEX
 : HB-CODE? ( n bool -- bool )
    {: a:n host:bool :}
    a NATIVE:HOST-KERNEL? if true exit then
-   a PROVIDED-ROW 0 >= if true exit then
+   a PROVIDED-OF 0 >= if true exit then
    host if a HB-ENTRY? else false then ;
 
 \ The reference of emission e's site holding v: a function of e itself (OWN-FUNCTION) as a
@@ -5643,7 +5643,7 @@ EXPORT CHECK:DROP-FACTS
    {: ps:str ns:str :}
    ns OWNER-API-PRI-WID CHECKER-RESOLVE:WL-PROBE {: src:^ :}
    src XREF-FOUND? 0= if exit then
-   OBJECT-ROWS? if  ns NATIVE:ROW-OF 0 < if exit then  then
+   OBJECT-ROWS? if  ns NATIVE:PRIM-OF 0 < if exit then  then
    ps ns OWNED-FACTS {: a:str :}
    a STR:LEN 0= if
       s" E-COMP-STATE" REJECTION:OPEN
@@ -5743,8 +5743,8 @@ EXPORT CHECK:DROP-FACTS
 \ The primitives' rows: the object's, a kernel build's held ones, or else hb's own.
 : PRIMS-IN ( -- )
    0 OWNED-N !  0 OWNED-TEXT-N !
-   ROWS-BEGIN
-   OBJECT-ROWS? if  NATIVE:CHECK-ROWS$ STATE-ROWS
+   BASIS-BEGIN
+   OBJECT-ROWS? if  NATIVE:SPECS$ STATE-ROWS
    else KERNEL? @ ROWS? @ 0= and if  STATE-HELD
    else  STATE-HB-ROWS  then then
    PROVIDED-N 0 ?do i PROVIDED+ loop

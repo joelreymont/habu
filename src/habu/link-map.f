@@ -68,11 +68,11 @@ TYPED-VARIABLE MAP-TEXT ^VEC:vector<u8>
 TYPED-VARIABLE MAP-PATH ^VEC:vector<u8>
 DYNAMIC-BUFFER MAP-START n           \ row k's code offset, -1 for none
 DYNAMIC-BUFFER MAP-BYTES n           \ its length
-DYNAMIC-BUFFER MAP-FILE n            \ build row k's BUILT row, -1 for one the build's body made
+DYNAMIC-BUFFER MAP-FILE n            \ build row k's BUILT file, -1 for one the build's body made
 DYNAMIC-BUFFER MAP-ORDER n           \ the rows with code, by start, a run word's aliases last, then by row
 variable MAP-ORDER-N
 DYNAMIC-BUFFER MAP-ALIAS n           \ 1 where a row before it spans the same code
-variable MAP-WALK                    \ the BUILT row the record walk has reached
+variable MAP-WALK                    \ the BUILT file the record walk has reached
 variable MAP-REC                     \ the next map row's rec
 variable MAP-AT                      \ the first byte no row so far spans
 
@@ -90,21 +90,21 @@ variable REGION-N
 4 constant RECORD-LIST-KIND          \ an engine's record list
 
 \ Kernel primitive k is row k, build record r row P + (r - FIRST-REC).
-: MAP-N ( -- n ) NATIVE:ROW-N  ndict@ +  FIRST-REC @ - ;
+: MAP-N ( -- n ) NATIVE:PRIM-N  ndict@ +  FIRST-REC @ - ;
 
 
-\ Kernel row k's code, -1 0 when CUT removed it.
+\ Kernel primitive k's code, -1 0 when CUT removed it.
 : KERNEL-SPAN ( n -- n n )
    {: k:n :}
-   k NATIVE:ROW-FIRST {: first:label :}
+   k NATIVE:PRIM-FIRST {: first:label :}
    first NATIVE:BOUND? 0= if -1 0 exit then
    first NATIVE:OFFSET {: at:n :}
-   k NATIVE:ROW-LAST {: last:label :}
+   k NATIVE:PRIM-LAST {: last:label :}
    at last NATIVE:OFFSET at - ;
 
 
 \ Build record r's code: a placed shadow record's [entry, RANGE-END), else the
-\ kernel row it enters, else none. Not for a package row, whose cells hold wids.
+\ kernel primitive it enters, else none. Not for a package row, whose cells hold wids.
 : RECORD-SPAN ( n -- n n )
    {: r:n :}
    r XREF-REC XREF-START {: a:n :}
@@ -115,13 +115,13 @@ variable REGION-N
       off 0 < if -1 0 exit then
       off s NSHADOW:ENTRY@ +  s RANGE-END s NSHADOW:ENTRY@ - exit
    then
-   a NATIVE:KERNEL-ROW {: k:n :}
+   a NATIVE:KERNEL-PRIM {: k:n :}
    k 0 < if -1 0 exit then
    k MAP-START @  k MAP-BYTES @ ;
 
 
-\ Build record r's BUILT row, -1 for a record the build's body made. Records
-\ ascend through BUILT's rows, so the walk keeps its row in MAP-WALK.
+\ Build record r's BUILT file, -1 for a record the build's body made. Records
+\ ascend through BUILT's files, so the walk keeps its file in MAP-WALK.
 : REC-FILE ( n -- n )
    {: r:n :}
    begin
@@ -135,10 +135,10 @@ variable REGION-N
 
 : MAP-FILL ( -- )
    MAP-N MAP-START-RESERVE  MAP-N MAP-BYTES-RESERVE  MAP-N MAP-FILE-RESERVE
-   NATIVE:ROW-N 0 ?do i KERNEL-SPAN i MAP-BYTES ! i MAP-START !  -1 i MAP-FILE ! loop
+   NATIVE:PRIM-N 0 ?do i KERNEL-SPAN i MAP-BYTES ! i MAP-START !  -1 i MAP-FILE ! loop
    0 MAP-WALK !
    ndict@ FIRST-REC @ ?do
-      i FIRST-REC @ - NATIVE:ROW-N + {: k:n :}
+      i FIRST-REC @ - NATIVE:PRIM-N + {: k:n :}
       i XREF-REC XREF-WORDLIST XREF:PACKAGE-WL? if -1 0 else i RECORD-SPAN then
       k MAP-BYTES !  k MAP-START !
       i REC-FILE k MAP-FILE !
@@ -149,8 +149,8 @@ variable REGION-N
 \ record of it or an `EXPORT` of that, which load before the tree's word.
 : RUN-ALIAS? ( n -- bool )
    {: k:n :}
-   k NATIVE:ROW-N < if false exit then
-   k NATIVE:ROW-N - FIRST-REC @ + XREF-REC XREF-START PROVIDED-ROW 0 >= ;
+   k NATIVE:PRIM-N < if false exit then
+   k NATIVE:PRIM-N - FIRST-REC @ + XREF-REC XREF-START PROVIDED-OF 0 >= ;
 
 \ By start; at one start a run word's aliases after the tree's word.
 : MAP-BEFORE? ( n n -- bool )
@@ -229,23 +229,23 @@ variable REGION-N
 \ are loaded on the kernel's.
 : ORIGIN$ ( -- str ) ENGINE? @ if s" baked " else s" loaded " then ;
 
-\ BUILT row's path below the root that resolved its file; none for -1.
+\ A BUILT file's path below the root that resolved it; none for -1.
 : FILE-PATH$ ( n -- str )
-   {: row:n :}
-   row 0 < if s" " exit then
-   LOAD-PATHS @ BYTES$ STR:DATA  row BUILT-PATHS @ + {: at:^ :}
+   {: file:n :}
+   file 0 < if s" " exit then
+   LOAD-PATHS @ BYTES$ STR:DATA  file BUILT-PATHS @ + {: at:^ :}
    at 8 +  at LE:U64@ >str ;
 
 
 : KERNEL-ROW+ ( n -- )
    {: k:n :}
-   REC+ NAMED  k MAP-START @  k MAP-LEN  k NATIVE:ROW-WID MAP-WID  MAP-HEAD
-   k NATIVE:ROW-NAME$ MAP-NAME+  k MAP-KIND$ MAP+  s" baked -" MAP+  MAP-NL ;
+   REC+ NAMED  k MAP-START @  k MAP-LEN  k NATIVE:PRIM-WID MAP-WID  MAP-HEAD
+   k NATIVE:PRIM-NAME$ MAP-NAME+  k MAP-KIND$ MAP+  s" baked -" MAP+  MAP-NL ;
 
 \ Row k, a build record with code.
 : RECORD-ROW+ ( n -- )
    {: k:n :}
-   k NATIVE:ROW-N - FIRST-REC @ + {: r:n :}
+   k NATIVE:PRIM-N - FIRST-REC @ + {: r:n :}
    r XREF-REC {: rec:^ :}
    REC+ NAMED  k MAP-START @  k MAP-LEN  rec XREF-WORDLIST r WID-MAP MAP-WID  MAP-HEAD
    rec XREF-NAME$ MAP-NAME+  k MAP-KIND$ MAP+  ORIGIN$ MAP+
@@ -254,13 +254,13 @@ variable REGION-N
 \ Row k, a package: its public and private wid in the start and len columns.
 : PACKAGE-ROW+ ( n -- )
    {: k:n :}
-   k NATIVE:ROW-N - FIRST-REC @ + {: r:n :}
+   k NATIVE:PRIM-N - FIRST-REC @ + {: r:n :}
    r XREF-REC {: rec:^ :}
    REC+ NAMED  rec XREF-PKG-PUBLIC r WID-MAP  rec XREF-PKG-PRIVATE r WID-MAP  -1 MAP-HEAD
    rec XREF-NAME$ MAP-NAME+  s"  namespace " MAP+  ORIGIN$ MAP+
    k MAP-FILE @ FILE-PATH$ MAP-ESC+  MAP-NL ;
 
-: CODE-ROW+ ( n -- ) dup NATIVE:ROW-N < if KERNEL-ROW+ else RECORD-ROW+ then ;
+: CODE-ROW+ ( n -- ) dup NATIVE:PRIM-N < if KERNEL-ROW+ else RECORD-ROW+ then ;
 
 
 \ The code bytes [at, end) the link wrote for no record, if any.
@@ -337,7 +337,7 @@ variable REGION-N
 : PACKAGE-ROWS ( -- )
    ndict@ FIRST-REC @ ?do
       i XREF-REC XREF-WORDLIST XREF:PACKAGE-WL? if
-         i FIRST-REC @ - NATIVE:ROW-N + PACKAGE-ROW+
+         i FIRST-REC @ - NATIVE:PRIM-N + PACKAGE-ROW+
       then
    loop ;
 

@@ -66,11 +66,11 @@ DYNAMIC-BUFFER UNSAFE-RECS n
 variable UNSAFE-COUNT
 
 \ The run words: a definer's call of one runs hb's word in a build and the
-\ tree's in the image. Per row hb's entry and record, 0 and -1 when hb lacks it.
+\ tree's in the image. Per run word, hb's entry and record, 0 and -1 when hb lacks it.
 9 constant PROVIDED-N
 PROVIDED-N TYPED-BUFFER PROVIDED-ENTRY n
 PROVIDED-N TYPED-BUFFER PROVIDED-REC n
-\ Per row, the engine link's shadow record of the tree's word, else -1:
+\ Per run word, the engine link's shadow record of the tree's word, else -1:
 \ ROUTINES clears it, so a stripped link resolves none.
 PROVIDED-N TYPED-BUFFER PROVIDED-TO n
 
@@ -231,7 +231,7 @@ NOTES TYPED-BUFFER NOTE-ENTRY n
    s" CELL-LINE" ;
 
 \ The run word whose hb entry is a, or -1.
-: PROVIDED-ROW ( n -- n )
+: PROVIDED-OF ( n -- n )
    {: a:n :}
    a 0= if -1 exit then
    PROVIDED-N 0 ?do
@@ -308,7 +308,7 @@ NOTES TYPED-BUFFER NOTE-ENTRY n
 
 
 
-\ The address site at site, a row of kind's, in machine a's emission bytes b, s
+\ The address site at site of kind kind, in machine a's emission bytes b, s
 \ of them, loads v, or 0 where the machine's writer says it cannot use v.
 : ADDRESS! ( n CTARGET:arch ^u8 n n n -- )
    {: v:n a:CTARGET:arch b:^ s:n site:n kind:n :}
@@ -530,7 +530,7 @@ NOTES TYPED-BUFFER NOTE-ENTRY n
    {: a:n :}
    a REC-AT {: r:n :}
    r 0 >= if r exit then
-   a PROVIDED-ROW {: k:n :}
+   a PROVIDED-OF {: k:n :}
    k 0< if -1 exit then
    k PROVIDED-TO @ ;
 

@@ -1,11 +1,11 @@
 \ link-copy.f - the data a program reaches and the link's copy of the open
-\ space: REACH-DATA marks the units and address rows a stripped program reads
-\ and lays its data out; the copy is that data, its kept rows listed in cell
+\ space: REACH-DATA marks the units and address entries a stripped program reads
+\ and lays its data out; the copy is that data, its kept entries listed in cell
 \ order. A machine's writer gives each kept cell its image value.
 \
 \ THE DATA A STRIPPED PROGRAM REACHES.
 \ A stripped program keeps the extents of the build's data it reaches: unit b,
-\ b < BUILT-EXTS-N, is BUILT-EXTS row b; unit BUILT-EXTS-N the header data
+\ b < BUILT-EXTS-N, is BUILT-EXTS extent b; unit BUILT-EXTS-N the header data
 \ [BASE, OPEN-DP); unit BUILT-EXTS-N + 1 the data no piece holds, the build
 \ body's. A piece's extents tile its data but for the cell LAY sets apart
 \ before its first laid text: no unit holds it, and a build whose cell holds an
@@ -39,7 +39,7 @@
 \ extent (above), so segments that touch may lie in different regions. The
 \ alignment bytes no unit holds are not laid. An address cell not read and a
 \ scratch cell hold zeros where they are laid, and the list names neither: a
-\ scratch row only tells a link to write its cell zero, which this copy has
+\ scratch entry only tells a link to write its cell zero, which this copy has
 \ done. The list lies in the band when it fits, else from the first cell past
 \ the data, where the image's data then ends. An engine's is the space as is,
 \ its list and header written as a stripped program's.
@@ -64,16 +64,16 @@ require src/os/linux/elf.f
 package LINKER
 private
 
-DYNAMIC-BUFFER ROW-REACHED n         \ 1 once BUILT row r's piece is reached
+DYNAMIC-BUFFER PIECE-REACHED n       \ 1 once BUILT file r's piece is reached
 DYNAMIC-BUFFER UNIT-LIVE n           \ 1 once unit u is live
-DYNAMIC-BUFFER CELL-UNIT n           \ address row i's cell's unit
-DYNAMIC-BUFFER CELL-READ n           \ 1 once address row i is read
-DYNAMIC-BUFFER CELL-OFF n            \ address row i's cell's offset
-DYNAMIC-BUFFER BY-OFF n              \ the address rows in offset order
-\ UNIT-ROWS holds the address rows by unit, each unit's in offset order;
+DYNAMIC-BUFFER CELL-UNIT n           \ address entry i's cell's unit
+DYNAMIC-BUFFER CELL-READ n           \ 1 once address entry i is read
+DYNAMIC-BUFFER CELL-OFF n            \ address entry i's cell's offset
+DYNAMIC-BUFFER BY-OFF n              \ the address entries in offset order
+\ UNIT-ENTRIES holds the address entries by unit, each unit's in offset order;
 \ unit u's run starts at UNIT-AT slot u and ends at slot u + 1.
 DYNAMIC-BUFFER UNIT-AT n
-DYNAMIC-BUFFER UNIT-ROWS n
+DYNAMIC-BUFFER UNIT-ENTRIES n
 DYNAMIC-BUFFER UNIT-Q n              \ the units gone live, in order
 variable UNIT-QN
 variable UNIT-I                      \ UNIT-Q's next unit to read
@@ -81,12 +81,12 @@ DYNAMIC-BUFFER PIECE-Q n             \ the pieces reached, in order
 variable PIECE-QN
 variable PIECE-I                     \ PIECE-Q's next piece to read
 variable REC-I                       \ LIVE-WORK's next record to read
-DYNAMIC-BUFFER BY-START n            \ the BUILT rows in data order
-DYNAMIC-BUFFER HELD-BY n             \ BY-START's rows holding data, in order
+DYNAMIC-BUFFER BY-START n            \ the BUILT files in data order
+DYNAMIC-BUFFER HELD-BY n             \ BY-START's files holding data, in order
 variable HELD-N
-DYNAMIC-BUFFER BY-EXT n              \ the BUILT-EXTS rows in data order
-variable CELLS-N                     \ the address rows UNITS saw
-variable KEPT-N                      \ the rows the program keeps
+DYNAMIC-BUFFER BY-EXT n              \ the BUILT-EXTS extents in data order
+variable CELLS-N                     \ the address entries UNITS saw
+variable KEPT-N                      \ the address entries the program keeps
 variable LIST-OFF                    \ the list's byte offset in the image's data
 DYNAMIC-BUFFER STR-AT n              \ the build's string bodies, ascending
 DYNAMIC-BUFFER STR-KEPT n            \ 1 once body k is kept
@@ -99,10 +99,10 @@ variable SEG-N
 variable LAID-END                    \ where LAY-DATA lays next; then the laid length
 variable STORED-START                \ the stored region's image offset
 variable STORED-END                  \ the offset past its last laid byte
-variable EXT-I                       \ BY-EXT's next row to lay
+variable EXT-I                       \ BY-EXT's next extent to lay
 variable BODY-I                      \ STR-AT's next body to lay
 variable RUN-I                       \ the first SPACE-RUNS run a forward walk has not passed
-variable WEAK-ROW                    \ APP-END's REAPER cell's address row, -1 for none
+variable WEAK-ENTRY                  \ APP-END's REAPER cell's address entry, -1 for none
 variable WEAK-GUARD                  \ PROCESS:REAPER-START's shadow record, -1 for none
 
 : HEADER-UNIT ( -- n ) BUILT-EXTS-N @ ;
@@ -110,32 +110,32 @@ variable WEAK-GUARD                  \ PROCESS:REAPER-START's shadow record, -1 
 : UNIT-LIVE? ( n -- bool ) UNIT-LIVE @ 0<> ;
 
 
-\ BUILT row r's data span, the data pointer as its piece starts and ends.
+\ BUILT file r's data span, the data pointer as its piece starts and ends.
 : PIECE-SPAN ( n -- n n )
    BUILT-AT BUILT-DP + {: at:^ :}
    at LE:U64@  at 8 + LE:U64@ ;
 
 
-\ BUILT-EXTS row b's data, the address it starts at and its length.
+\ BUILT-EXTS extent b's data, the address it starts at and its length.
 : EXT-SPAN ( n -- n n ) {: b:n :}  b 4 BUILT-EXT @  b 5 BUILT-EXT @ ;
 
-\ BUILT row row's extent holding the byte at v, -1 for none.
+\ BUILT file file's extent holding the byte at v, -1 for none.
 : EXT-HOLDING ( n n -- n )
-   {: v:n row:n :}
-   v row ROW-EXT-OF {: b:n :}
+   {: v:n file:n :}
+   v file ROW-EXT-OF {: b:n :}
    b 0< if -1 exit then
    b EXT-SPAN {: start:n len:n :}
    v start len + < if b else -1 then ;
 
-\ The BUILT row whose data holds v, -1 for none: pieces' spans do not overlap,
+\ The BUILT file whose data holds v, -1 for none: pieces' spans do not overlap,
 \ so the last held span starting at or below v is the only candidate.
 : PIECE-OF ( n -- n )
    {: v:n :}
    0 HELD-N @ [: HELD-BY @ PIECE-SPAN drop v <= ;] SORT:PARTITION-POINT
    1 - {: k:n :}
    k 0< if -1 exit then
-   k HELD-BY @ {: row:n :}
-   row PIECE-SPAN nip v > if row else -1 then ;
+   k HELD-BY @ {: file:n :}
+   file PIECE-SPAN nip v > if file else -1 then ;
 
 \ The unit holding the byte at data address v, -1 outside the space or in a
 \ piece's alignment bytes.
@@ -144,15 +144,15 @@ variable WEAK-GUARD                  \ PROCESS:REAPER-START's shadow record, -1 
    v BASE @ - {: off:n :}
    off 0<  off SPACE-SIZE @ >= or if -1 exit then
    v OPEN-DP @ < if HEADER-UNIT exit then
-   v PIECE-OF {: row:n :}
-   row 0< if REST-UNIT else v row EXT-HOLDING then ;
+   v PIECE-OF {: file:n :}
+   file 0< if REST-UNIT else v file EXT-HOLDING then ;
 
 
-: ROW-REACH ( n -- )
-   {: row:n :}
-   row ROW-REACHED @ 0<> if exit then
-   1 row ROW-REACHED !
-   row PIECE-QN @ PIECE-Q !  1 PIECE-QN +! ;
+: PIECE-REACH ( n -- )
+   {: file:n :}
+   file PIECE-REACHED @ 0<> if exit then
+   1 file PIECE-REACHED !
+   file PIECE-QN @ PIECE-Q !  1 PIECE-QN +! ;
 
 : REACH-UNIT ( n -- )
    {: u:n :}
@@ -160,7 +160,7 @@ variable WEAK-GUARD                  \ PROCESS:REAPER-START's shadow record, -1 
    u UNIT-LIVE? if exit then
    1 u UNIT-LIVE !
    u UNIT-QN @ UNIT-Q !  1 UNIT-QN +!
-   u BUILT-EXTS-N @ < if u 0 BUILT-EXT @ ROW-REACH then ;
+   u BUILT-EXTS-N @ < if u 0 BUILT-EXT @ PIECE-REACH then ;
 
 
 : STR+ ( n -- )
@@ -200,7 +200,7 @@ variable WEAK-GUARD                  \ PROCESS:REAPER-START's shadow record, -1 
    v UNIT-OF REACH-UNIT ;
 
 
-\ BY-START, and HELD-BY its rows whose span holds a byte.
+\ BY-START, and HELD-BY its files whose span holds a byte.
 : SORT-PIECES ( -- )
    BUILT-N {: n:n :}
    n BY-START-RESERVE
@@ -210,12 +210,12 @@ variable WEAK-GUARD                  \ PROCESS:REAPER-START's shadow record, -1 
    then
    n HELD-BY-RESERVE  0 HELD-N !
    n 0 ?do
-      i BY-START @ {: row:n :}
-      row PIECE-SPAN < if  row HELD-N @ HELD-BY !  1 HELD-N +!  then
+      i BY-START @ {: file:n :}
+      file PIECE-SPAN < if  file HELD-N @ HELD-BY !  1 HELD-N +!  then
    loop ;
 
-\ UNIT-AT slot u + 1 counts unit u's address rows.
-: COUNT-ROWS ( n -- )
+\ UNIT-AT slot u + 1 counts unit u's address entries.
+: COUNT-ENTRIES ( n -- )
    {: units:n :}
    units 1 + UNIT-AT-RESERVE
    units 1 + 0 ?do 0 i UNIT-AT ! loop
@@ -229,14 +229,14 @@ variable WEAK-GUARD                  \ PROCESS:REAPER-START's shadow record, -1 
    {: units:n :}
    units 0 ?do  i UNIT-AT @  i 1 + UNIT-AT +!  loop ;
 
-\ Each address row in offset order at its unit's next slot, which leaves
-\ slot u where unit u's rows end.
-: PLACE-ROWS ( -- )
-   CELLS-N @ UNIT-ROWS-RESERVE
+\ Each address entry in offset order at its unit's next slot, which leaves
+\ slot u where unit u's entries end.
+: PLACE-ENTRIES ( -- )
+   CELLS-N @ UNIT-ENTRIES-RESERVE
    CELLS-N @ 0 ?do
       i BY-OFF @ {: k:n :}
       k CELL-UNIT @ {: u:n :}
-      u 0 >= if  k u UNIT-AT @ UNIT-ROWS !  1 u UNIT-AT +!  then
+      u 0 >= if  k u UNIT-AT @ UNIT-ENTRIES !  1 u UNIT-AT +!  then
    loop ;
 
 \ Each end moved up a slot, so slot u is unit u's first slot again.
@@ -245,29 +245,29 @@ variable WEAK-GUARD                  \ PROCESS:REAPER-START's shadow record, -1 
    units 0 ?do  units i - 1 - UNIT-AT @  units i - UNIT-AT !  loop
    0 0 UNIT-AT ! ;
 
-\ UNIT-ROWS from BY-OFF: each unit's rows, counted, then placed past the
+\ UNIT-ENTRIES from BY-OFF: each unit's entries, counted, then placed past the
 \ units before it.
 : BUCKETS ( n -- )
    {: units:n :}
-   units COUNT-ROWS  units SUM-COUNTS
-   PLACE-ROWS  units SHIFT-STARTS ;
+   units COUNT-ENTRIES  units SUM-COUNTS
+   PLACE-ENTRIES  units SHIFT-STARTS ;
 
-\ Each address row's cell's unit and UNIT-ROWS; no unit live, no piece
+\ Each address entry's cell's unit and UNIT-ENTRIES; no unit live, no piece
 \ reached.
 : UNITS ( -- )
    SORT-PIECES
-   BUILT-N ROW-REACHED-RESERVE
+   BUILT-N PIECE-REACHED-RESERVE
    BUILT-N PIECE-Q-RESERVE  0 PIECE-QN !
-   BUILT-N 0 ?do 0 i ROW-REACHED ! loop
+   BUILT-N 0 ?do 0 i PIECE-REACHED ! loop
    BUILT-EXTS-N @ 2 + {: units:n :}
    units UNIT-LIVE-RESERVE
    units UNIT-Q-RESERVE  0 UNIT-QN !
    units 0 ?do 0 i UNIT-LIVE ! loop
-   CELL-ROWS {: rows:^ count:n :}
+   CELL-ROWS {: entries:^ count:n :}
    count CELLS-N !
    count CELL-UNIT-RESERVE  count CELL-READ-RESERVE  count CELL-OFF-RESERVE
    count 0 ?do
-      rows i cells + @ ROW-OFF {: off:n :}
+      entries i cells + @ ROW-OFF {: off:n :}
       off i CELL-OFF !
       off BASE @ + UNIT-OF  i CELL-UNIT !
       0 i CELL-READ !
@@ -280,12 +280,12 @@ variable WEAK-GUARD                  \ PROCESS:REAPER-START's shadow record, -1 
    units BUCKETS ;
 
 
-: READ-ROW ( n -- )
-   {: row:n :}
-   row SCRATCH-ROW? if exit then
-   row CELL-VALUE {: v:n :}
+: READ-ENTRY ( n -- )
+   {: entry:n :}
+   entry SCRATCH-ROW? if exit then
+   entry CELL-VALUE {: v:n :}
    v 0= if exit then
-   row DATA-ROW? if v REACH-ADDRESS exit then
+   entry DATA-ROW? if v REACH-ADDRESS exit then
    v ROOT ;
 
 \ Whether a reached piece stored into header cell off; whether any piece did.
@@ -293,7 +293,7 @@ variable WEAK-GUARD                  \ PROCESS:REAPER-START's shadow record, -1 
    {: off:n :}
    HSTORES-N @ 0 ?do
       i HSTORE-AT @ off = if
-         i HSTORE-ROW @ ROW-REACHED @ 0<> if true unloop exit then
+         i HSTORE-ROW @ PIECE-REACHED @ 0<> if true unloop exit then
       then
    loop
    false ;
@@ -304,37 +304,37 @@ variable WEAK-GUARD                  \ PROCESS:REAPER-START's shadow record, -1 
    false ;
 
 
-: ROW-LIVE? ( n n -- bool )
-   {: i:n row:n :}
-   i WEAK-ROW @ = if false exit then
+: ENTRY-LIVE? ( n n -- bool )
+   {: i:n entry:n :}
+   i WEAK-ENTRY @ = if false exit then
    i CELL-UNIT @ {: u:n :}
    u UNIT-LIVE? 0= if false exit then
    u HEADER-UNIT <> if true exit then
-   row ROW-OFF {: off:n :}
+   entry ROW-OFF {: off:n :}
    off APP-ENTRY:XT-CELL = if true exit then
    off STORED? 0= if true exit then
    off STORED-LIVE? ;
 
-\ Unit u's rows not yet read that are live, each read. A unit's rows are read
-\ in offset order: a cold build lists them in mark order and an object in
+\ Unit u's entries not yet read that are live, each read. A unit's entries are
+\ read in offset order: a cold build lists them in mark order and an object in
 \ extent order.
 : READ-UNIT ( n -- )
    {: u:n :}
-   CELL-ROWS {: rows:^ count:n :}
+   CELL-ROWS {: entries:^ count:n :}
    count CELLS-N @ <> if E-COMP-STATE throw then
    u 1 + UNIT-AT @  u UNIT-AT @ ?do
-      i UNIT-ROWS @ {: k:n :}
-      rows k cells + @ {: row:n :}
+      i UNIT-ENTRIES @ {: k:n :}
+      entries k cells + @ {: entry:n :}
       k CELL-READ @ 0= if
-         k row ROW-LIVE? if  1 k CELL-READ !  row READ-ROW  then
+         k entry ENTRY-LIVE? if  1 k CELL-READ !  entry READ-ENTRY  then
       then
    loop ;
 
 \ A reached piece may make header cells it stored live (STORED-LIVE?).
 : READ-STORED ( n -- )
-   {: row:n :}
+   {: file:n :}
    HSTORES-N @ 0 ?do
-      i HSTORE-ROW @ row = if  HEADER-UNIT READ-UNIT  unloop exit  then
+      i HSTORE-ROW @ file = if  HEADER-UNIT READ-UNIT  unloop exit  then
    loop ;
 
 
@@ -347,9 +347,9 @@ variable WEAK-GUARD                  \ PROCESS:REAPER-START's shadow record, -1 
    rec XREF-FOUND? 0= if -1 exit then
    rec XREF-START REC-AT ;
 
-\ The address row of the first data address package p's private word w's
+\ The address entry of the first data address package p's private word w's
 \ code holds, -1 for none.
-: PRIVATE-ROW ( str str -- n )
+: PRIVATE-ENTRY ( str str -- n )
    {: p:str w:str :}
    p XREF-PRIVATE-WL {: wid:n :}
    wid 0= if -1 exit then
@@ -367,18 +367,18 @@ variable WEAK-GUARD                  \ PROCESS:REAPER-START's shadow record, -1 
 : WEAK-FIND ( -- )
    s" PROCESS" s" REAPER-START" PUBLIC-REC {: g:n :}
    g WEAK-GUARD !
-   g 0< if -1 else s" APP-END" s" REAPER" PRIVATE-ROW then WEAK-ROW ! ;
+   g 0< if -1 else s" APP-END" s" REAPER" PRIVATE-ENTRY then WEAK-ENTRY ! ;
 
 \ The REAPER cell read, true, once its unit and REAPER-START are live.
 : WEAK-WORK ( -- bool )
-   WEAK-ROW @ {: k:n :}
+   WEAK-ENTRY @ {: k:n :}
    WEAK-GUARD @ {: g:n :}
    k 0< if false exit then
    k CELL-READ @ 0<> if false exit then
    k CELL-UNIT @ UNIT-LIVE? 0= if false exit then
    g LIVE @ 0= if false exit then
    1 k CELL-READ !
-   CELL-ROWS drop k cells + @ READ-ROW  true ;
+   CELL-ROWS drop k cells + @ READ-ENTRY  true ;
 
 
 \ Each data address emission e holds at an offset in [from, to), handed to visit.
@@ -398,7 +398,7 @@ variable WEAK-GUARD                  \ PROCESS:REAPER-START's shadow record, -1 
    {: r:n :}
    r NSHADOW:EMISSION@  r NSHADOW:ENTRY@  r RANGE-END
    ['] REACH-ADDRESS EACH-DATA
-   r NSHADOW:RECORD@ REC-ROW@ if ROW-REACH else drop then ;
+   r NSHADOW:RECORD@ REC-ROW@ if PIECE-REACH else drop then ;
 
 
 \ The build's DP, where the space's data ends.
@@ -429,7 +429,7 @@ variable WEAK-GUARD                  \ PROCESS:REAPER-START's shadow record, -1 
    start len  SPACE-RUNS @ RUN-I BASE @  ZEROS? if 0 else 1 then  s 3 SEG !
    1 SEG-N +! ;
 
-\ BUILT-EXTS row b, laid when live.
+\ BUILT-EXTS extent b, laid when live.
 : LAY-EXT ( n -- )
    {: b:n :}
    b UNIT-LIVE? if b EXT-SPAN SEG+ then ;
@@ -638,21 +638,21 @@ variable WEAK-GUARD                  \ PROCESS:REAPER-START's shadow record, -1 
    ENGINE? @ if off exit then
    v LAID-OFFSET ;
 
-\ Address row n's cell's offset in the image, and the row with that offset.
+\ Address entry n's cell's offset in the image, and the entry with that offset.
 : IMAGE-OFF ( n -- n ) ROW-OFF BASE @ + DATA-OFFSET ;
-: IMAGE-ROW ( n -- n )
+: IMAGE-ENTRY ( n -- n )
    dup RELOC:XTCELL-OFF-MASK invert and  swap IMAGE-OFF or ;
 
 
-: ROW-KEPT? ( n -- bool )
+: ENTRY-KEPT? ( n -- bool )
    {: i:n :}
    ENGINE? @ if true exit then
    i CELL-READ @ 0= if false exit then
    CELL-ROWS drop i cells + @ SCRATCH-ROW? 0= ;
 
-\ The rows the program keeps, and where their list lies.
+\ The address entries the program keeps, and where their list lies.
 : PLACE-LIST ( -- )
-   0  CELL-ROWS nip 0 ?do i ROW-KEPT? if 1 + then loop  KEPT-N !
+   0  CELL-ROWS nip 0 ?do i ENTRY-KEPT? if 1 + then loop  KEPT-N !
    DATA-LEN CELL 1- +  CELL negate and
    IN-BAND? if drop ADDRESS-CELLS:BOOT-OFF then
    LIST-OFF ! ;
@@ -673,8 +673,8 @@ variable WEAK-GUARD                  \ PROCESS:REAPER-START's shadow record, -1 
 
 : EACH-KEPT ( [ n -- ] -- )
    {: visit :}
-   CELL-ROWS {: rows:^ count:n :}
-   count 0 ?do i ROW-KEPT? if rows i cells + @ visit execute then loop ;
+   CELL-ROWS {: entries:^ count:n :}
+   count 0 ?do i ENTRY-KEPT? if entries i cells + @ visit execute then loop ;
 
 
 : COPY-N ( -- n ) DATA-IMAGE-LEN CELL 1- + CELL / ;
@@ -730,10 +730,10 @@ variable WEAK-GUARD                  \ PROCESS:REAPER-START's shadow record, -1 
    loop ;
 
 
-\ The rows list's cell index in the copy.
+\ The entry list's cell index in the copy.
 : LIST-AT ( -- n ) LIST-OFF @ CELL / ;
 
-\ Whether address row i's cell lies in a live unit, whose bytes the image lays.
+\ Whether address entry i's cell lies in a live unit, whose bytes the image lays.
 : CELL-LAID? ( n -- bool )
    CELL-UNIT @ {: u:n :}
    u 0< if false exit then
@@ -753,32 +753,32 @@ variable WEAK-GUARD                  \ PROCESS:REAPER-START's shadow record, -1 
    ADDRESS-CELLS:CAP-FIELD HEADER-FIELD!
    0 ADDRESS-CELLS:MODE-FIELD HEADER-FIELD! ;
 
-\ The cell of the row holds 0 in the copy.
+\ The cell of the entry holds 0 in the copy.
 : ZERO-CELL ( n -- )
    IMAGE-OFF {: off:n :}
    off CELL-FITS
    0 off COPY-AT LE:U64! ;
 
-\ The copy lists only the kept rows, at their image offsets; a dropped row's laid
+\ The copy lists only the kept entries, at their image offsets; a dropped entry's laid
 \ cell holds 0.
 : KEEP-LIST ( -- )
    ADDRESS-CELLS:BOOT-OFF RELOC:XTCELL-END ZERO-COPY
    LIST-AT
-   CELL-ROWS {: rows:^ count:n :}
+   CELL-ROWS {: entries:^ count:n :}
    count 0 ?do
-      rows i cells + @ {: row:n :}
-      i ROW-KEPT? if
-         row IMAGE-ROW over COPY-CELLS !  1 +
+      entries i cells + @ {: entry:n :}
+      i ENTRY-KEPT? if
+         entry IMAGE-ENTRY over COPY-CELLS !  1 +
       else
-         i CELL-LAID? if row ZERO-CELL then
+         i CELL-LAID? if entry ZERO-CELL then
       then
    loop
    drop  COPY-HEADER ;
 
 
-\ The copy's rows in cell order, not the build's mark order: the target's first
+\ The copy's entries in cell order, not the build's mark order: the target's first
 \ MARK rebuilds the index HEADER-CELLS zeroes.
-: SORT-ROWS ( -- )
+: SORT-ENTRIES ( -- )
    LIST-AT {: at:n :}
    RELOC:XTCELL-N-CELL COPY-AT LE:U64@ {: n:n :}
    n 0 > if at COPY-CELLS n [: ROW-OFF swap ROW-OFF swap < ;] SORT:SORT! then ;
@@ -787,6 +787,6 @@ variable WEAK-GUARD                  \ PROCESS:REAPER-START's shadow record, -1 
 : KEPT-COPY ( -- )
    PLACE-LIST FILL-COPY
    ENGINE? @ 0= if CUT-HEADER-STRINGS then
-   KEEP-LIST SORT-ROWS ;
+   KEEP-LIST SORT-ENTRIES ;
 
 ;package
