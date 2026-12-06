@@ -52,7 +52,7 @@
 \ libcurl waits on is ready, one of its timers is due or curl_multi_wakeup was
 \ called.
 \
-\ A stream's pace is a machine whose state, R.PAUSED, is flowing or held. A
+\ A stream's pace is a machine whose state, RECORD-PAUSED, is flowing or held. A
 \ piece arriving while flowing is appended whole if the vector holds fewer than
 \ STREAM-HOLD-BYTES; otherwise the callback answers CURL_WRITEFUNC_PAUSE,
 \ libcurl keeps the piece, and the stream is held. Once the owner has copied
@@ -84,6 +84,7 @@ require src/lib/adt/result.f
 require src/lib/vector.f
 require src/lib/allocator.f
 require src/lib/heap.f
+require src/lib/pool.f
 require src/lib/reason.f
 require src/os/env-base.f
 
@@ -993,9 +994,9 @@ $08 constant MSG.EASY
 $10 constant MSG.RESULT
 $18 constant MSG-BYTES
 
-\ Only the submitter moves FREE -> CLAIMING, and only with one
-\ atomic-cas; every other move is made under the facility below.
-0 constant STATE-FREE                     \ nobody owns this record
+\ Every move is made under the facility below; the submitter moves FREE ->
+\ CLAIMING on the entry POOL:CLAIM answered it.
+0 constant STATE-FREE                     \ no submitter holds this entry
 1 constant STATE-CLAIMING                 \ a submitter owns it and is filling it
 2 constant STATE-CLAIMED                  \ filled; the loop has not added it yet
 3 constant STATE-RUNNING                  \ the loop added its handle to the multi handle
@@ -1025,47 +1026,35 @@ $18 constant MSG-BYTES
 3 constant REQUEST-RESPONSE
 4 constant REQUEST-FAILED
 
-BEGIN-STRUCTURE REC-BYTES
-   CELL +FIELD R.STATE
-   CELL +FIELD R.EASY
-   CELL +FIELD R.CAP                      \ the limit, or the armed span's length
-   CELL +FIELD R.ADDED                    \ the handle is in the multi handle
-   CELL +FIELD R.KIND
-   CELL +FIELD R.STATUS
-   CELL +FIELD R.LEN                      \ a whole body's bytes appended
-   CELL +FIELD R.CODE
-   CELL +FIELD R.MODE
-   CELL +FIELD R.REQUEST
-   CELL +FIELD R.OFFSET
-   CELL +FIELD R.BODY                     \ a streamed body's vector
-   CELL +FIELD R.DELIVERED
-   CELL +FIELD R.PAUSED                   \ the pace machine: 0 flowing, 1 held
-   CELL +FIELD R.OWNER                    \ the TCB pointer
-   CELL +FIELD R.TARGET                   \ the span NEXT-ARM armed
-   CELL +FIELD R.VEC                      \ a whole body's vector
-   CELL +FIELD R.WINDOW                   \ a WINDOW- state
-   CELL +FIELD R.WANTED                   \ the room a full window waits for
-   CELL +FIELD R.THROW                    \ what the callback's append threw
-   CELL +FIELD R.TEXT                     \ the text it stated, a vector or NULL-PTR
-   CELL +FIELD R.PRIVATE                  \ the handle's state record
-END-STRUCTURE
+STRUCTURE record DERIVE addr
+   FIELD state n
+   FIELD easy n
+   FIELD cap n                      \ the limit, or the armed span's length
+   FIELD added n                    \ the handle is in the multi handle
+   FIELD kind n
+   FIELD status n
+   FIELD len n                      \ a whole body's bytes appended
+   FIELD code n
+   FIELD mode n
+   FIELD request n
+   FIELD offset n
+   FIELD body n                     \ a streamed body's vector
+   FIELD delivered n
+   FIELD paused n                   \ the pace machine: 0 flowing, 1 held
+   FIELD owner n                    \ the TCB pointer
+   FIELD target n                   \ the span NEXT-ARM armed
+   FIELD vec n                      \ a whole body's vector
+   FIELD window n                   \ a WINDOW- state
+   FIELD wanted n                   \ the room a full window waits for
+   FIELD throw n                    \ what the callback's append threw
+   FIELD text n                     \ the text it stated, a vector or NULL-PTR
+   FIELD private n                  \ the handle's state record
+;STRUCTURE
 
-\ One record per transfer, in cells the loop reads with atomic@ and atomic!.
-\ The records live in a chain of chunks: a link cell, then the
-\ records. The first chunk is static and each grown one holds as many records
-\ as all before it plus RECS-FIRST, so REC passes at most log2 links. A chunk
-\ never moves or goes back, so a record's index is stable for the loop and for
-\ the owners that read a record without the facility.
-$20 constant RECS-FIRST
-CELL constant CHUNK-HEAD
-
-\ Zeroed, cell-aligned storage, as the atomic fields and libcurl's aligned C
-\ objects need; a program starts with no grown chunk and every record free.
-CHUNK-HEAD RECS-FIRST REC-BYTES * + SCRATCH-BUFFER: CURL-RECS
-
-\ The records the grown chunks hold, so zero is the first chunk alone. Grown
-\ under the facility, after the chunk's link; read with atomic@ by REC-COUNT.
-SCRATCH-VARIABLE REC-GROWN
+\ One record per transfer, in cells the loop reads with atomic@ and atomic!: an
+\ entry of CURL-RECS, whose number stays its while it is held. A fresh entry
+\ is zero, which is STATE-FREE.
+TYPED-VARIABLE CURL-RECS POOL:pool<record> SCRATCH-ONLY
 
 CELL BUFFER: COUNT-CELL
 MSG-BYTES BUFFER: MSG-BUF
@@ -1081,120 +1070,91 @@ TASK:FACILITY CURL-LOCK
 TASK:MIN-STACK TASK:TASK LOOP-TASK
 
 
-\ A record chunk, which this module names by address as n: 0 ends the chain.
-CAST: CURL-N>PTR ( n -- ^n )
+\ The record a callback's data cell names by address.
+CAST: N>RECORD ( n -- ^record )
 
 CAST: OWNER-SLOT ( ^n -- ^^n )
 CAST: TARGET-SLOT ( ^n -- ^^u8 )
 
-: CHUNK-FIRST ( -- n )
-   CURL-RECS CELL-VIEW FFI:>CELL ;
-
-: CHUNK-NEXT ( n -- n )
-   CURL-N>PTR atomic@ ;
-
-: CHUNK-REC ( n n -- ^n ) {: c:n k:n :}
-   c CHUNK-HEAD + k REC-BYTES * + CURL-N>PTR ;
-
-: CHUNK-LEN ( n -- NUM:alloc-byte-len )
-   REC-BYTES * CHUNK-HEAD + MEM:BYTES-ALLOC-LEN ;
-
-: CHUNK-LAST ( -- n )
-   CHUNK-FIRST begin dup CHUNK-NEXT dup 0<> while nip repeat drop ;
-
-: REC-COUNT ( -- n ) REC-GROWN atomic@ RECS-FIRST + ;
+: REC ( n -- ^record )
+   CURL-RECS swap POOL:AT ;
 
 
-: REC-CHECK ( n -- n ) {: idx:n :}
-   idx 0 < idx REC-COUNT >= or if E-OPERAND throw then
-   idx ;
-
-
-\ The walk carries the chunk, the index left and the chunk's record count.
-: REC ( n -- ^n ) REC-CHECK
-   CHUNK-FIRST swap RECS-FIRST
-   begin 2dup >= while
-      swap over - swap 2 *
-      rot CHUNK-NEXT -rot
-   repeat
-   drop CHUNK-REC ;
-
-
-: REC-STATE@ ( n -- n )     REC R.STATE atomic@ ;
-: REC-EASY@ ( n -- n )      REC R.EASY @ ;
-: REC-CAP@ ( n -- n )       REC R.CAP @ ;
-: REC-MODE@ ( n -- n )      REC R.MODE @ ;
-: REC-TARGET@ ( n -- ^u8 ) REC R.TARGET TARGET-SLOT @ ;
-: REC-OWNER@ ( n -- ^n ) REC R.OWNER OWNER-SLOT @ ;
+: REC-STATE@ ( n -- n )     REC RECORD-STATE atomic@ ;
+: REC-EASY@ ( n -- n )      REC RECORD-EASY @ ;
+: REC-CAP@ ( n -- n )       REC RECORD-CAP @ ;
+: REC-MODE@ ( n -- n )      REC RECORD-MODE @ ;
+: REC-TARGET@ ( n -- ^u8 ) REC RECORD-TARGET TARGET-SLOT @ ;
+: REC-OWNER@ ( n -- ^n ) REC RECORD-OWNER OWNER-SLOT @ ;
 
 
 : REC-TARGET! ( ^u8 n -- ) {: target idx:n :}
-   target idx REC R.TARGET TARGET-SLOT ! ;
+   target idx REC RECORD-TARGET TARGET-SLOT ! ;
 
 
 : REC-STATE! ( n n -- ) {: state:n idx:n :}
-   state idx REC R.STATE atomic! ;
+   state idx REC RECORD-STATE atomic! ;
 
 
-: WINDOW@ ( ^n -- n ) R.WINDOW atomic@ ;
+: WINDOW@ ( ^record -- n ) RECORD-WINDOW atomic@ ;
 
-: WINDOW! ( n ^n -- ) {: w:n r:^ :}
-   w r R.WINDOW atomic! ;
+: WINDOW! ( n ^record -- ) {: w:n r:^ :}
+   w r RECORD-WINDOW atomic! ;
 
-: CLOSED? ( ^n -- bool ) WINDOW@ WINDOW-CLOSED = ;
+: CLOSED? ( ^record -- bool ) WINDOW@ WINDOW-CLOSED = ;
 
-: VEC@ ( ^n -- ^VEC:vector<u8> ) R.VEC VEC-SLOT @ ;
-: BODY@ ( ^n -- ^VEC:vector<u8> ) R.BODY VEC-SLOT @ ;
+: VEC@ ( ^record -- ^VEC:vector<u8> ) RECORD-VEC VEC-SLOT @ ;
+: BODY@ ( ^record -- ^VEC:vector<u8> ) RECORD-BODY VEC-SLOT @ ;
 
 : ROOM ( ^VEC:vector<u8> -- n ) dup VEC:CAP swap VEC:COUNT - ;
 
 
 \ An open window onto v that takes at most limit bytes.
-: WINDOW-INIT ( ^n n ^VEC:vector<u8> -- ) {: r:^ limit:n v:^ :}
-   v r R.VEC VEC-SLOT !
-   limit r R.CAP !
-   0 r R.LEN !
-   0 r R.WANTED !
-   0 r R.THROW !
-   NULL-PTR r R.TEXT VEC-SLOT !
+: WINDOW-INIT ( ^record n ^VEC:vector<u8> -- ) {: r:^ limit:n v:^ :}
+   v r RECORD-VEC VEC-SLOT !
+   limit r RECORD-CAP !
+   0 r RECORD-LEN !
+   0 r RECORD-WANTED !
+   0 r RECORD-THROW !
+   NULL-PTR r RECORD-TEXT VEC-SLOT !
    WINDOW-OPEN r WINDOW! ;
 
 
 \ The record's text, which it no longer holds.
-: TEXT-TAKE ( ^n -- ^VEC:vector<u8> ) {: r:^ :}
-   r R.TEXT VEC-SLOT @  NULL-PTR r R.TEXT VEC-SLOT ! ;
+: TEXT-TAKE ( ^record -- ^VEC:vector<u8> ) {: r:^ :}
+   r RECORD-TEXT VEC-SLOT @  NULL-PTR r RECORD-TEXT VEC-SLOT ! ;
 
 
 \ The loop's callback, under CURL-LOCK: only the owner moves a full window.
-: WINDOW-WAIT ( ^n n -- n ) {: r:^ k:n :}
-   k r R.WANTED !
+: WINDOW-WAIT ( ^record n -- n ) {: r:^ k:n :}
+   k r RECORD-WANTED !
    WINDOW-FULL r WINDOW!
-   r R.OWNER OWNER-SLOT @ TASK:WAKE
+   r RECORD-OWNER OWNER-SLOT @ TASK:WAKE
    WRITE-PAUSE ;
 
 
 \ An owner that left is never woken for room, and its vector never touched.
-: GONE? ( ^n -- bool )
-   R.STATE atomic@ dup STATE-ABANDONED = swap STATE-LEAVING = or ;
+: GONE? ( ^record -- bool )
+   RECORD-STATE atomic@ dup STATE-ABANDONED = swap STATE-LEAVING = or ;
 
 
 \ The loop's record waits for room; PERFORM's grows the vector itself.
-: WAITS? ( ^n n -- bool ) {: r:^ k:n :}
-   r R.MODE @ MODE-CALLER <>  k r VEC@ ROOM >  and ;
+: WAITS? ( ^record n -- bool ) {: r:^ k:n :}
+   r RECORD-MODE @ MODE-CALLER <>  k r VEC@ ROOM >  and ;
 
 
 \ What libcurl hears back for the bytes of src: all of them, fewer when the
 \ limit cuts them, which ends the transfer, or a pause until the block has
 \ room.
-: PIECE-PUT ( str ^n -- n ) {: src:str r:^ :}
+: PIECE-PUT ( str ^record -- n ) {: src:str r:^ :}
    r GONE? if 0 exit then
    r WINDOW@ {: w:n :}
    w WINDOW-CLOSED = if 0 exit then
    w WINDOW-OPEN <> if WRITE-PAUSE exit then
-   r R.CAP @ r R.LEN @ - src STR:LEN min {: k:n :}
+   r RECORD-CAP @ r RECORD-LEN @ - src STR:LEN min {: k:n :}
    r k WAITS? if r k WINDOW-WAIT exit then
    src STR:DATA k >str r VEC@ VEC:APPEND
-   r R.LEN @ k + r R.LEN !
+   r RECORD-LEN @ k + r RECORD-LEN !
    k src STR:LEN < if WINDOW-CLOSED r WINDOW! then
    k ;
 
@@ -1204,29 +1164,29 @@ CAST: TARGET-SLOT ( ^n -- ^^u8 )
 CALLBACK: PIECE-WRITE ( ^u8 n n n -- n ) 0 FALLBACK ;CALLBACK
 
 : PIECE-BODY ( ^u8 n n n -- n ) {: src:^ size:n count:n data:n :}
-   data CURL-N>PTR {: r:^ :}
+   data N>RECORD {: r:^ :}
    [: src size count * >str r PIECE-PUT ;] catch {: code:n :}
    code 0= if exit then
    code REASON:KEEP {: why:^ :}
-   drop code r R.THROW !
+   drop code r RECORD-THROW !
    r TEXT-TAKE VEC:DELETE
-   why r R.TEXT VEC-SLOT !
+   why r RECORD-TEXT VEC-SLOT !
    0 ;
 ' PIECE-BODY PIECE-WRITE-BODY !
 
 
 \ libcurl calls PIECE-WRITE on whichever task drives the handle.
-: BODY-SINK ( n ^n -- n ) {: easy:n r:^ :}
+: BODY-SINK ( n ^record -- n ) {: easy:n r:^ :}
    PIECE-WRITE TASK:CALLER-CONTEXT FFI-CB:ENTRY {: entry:n :}
    easy OPT-WRITE-FUNCTION entry SETOPT-NUM dup CURLE-OK <> if exit then drop
    easy OPT-WRITE-DATA r FFI:>CELL SETOPT-NUM ;
 
 
 \ The pace machine's piece arriving, on the loop task.
-: STREAM-PUT ( str ^n -- n ) {: src:str r:^ :}
+: STREAM-PUT ( str ^record -- n ) {: src:str r:^ :}
    r BODY@ {: v:^ :}
    v VEC:COUNT STREAM-HOLD-BYTES >= if
-      1 r R.PAUSED !
+      1 r RECORD-PAUSED !
       WRITE-PAUSE exit
    then
    src v VEC:APPEND
@@ -1238,7 +1198,7 @@ CALLBACK: PIECE-WRITE ( ^u8 n n n -- n ) 0 FALLBACK ;CALLBACK
 CALLBACK: STREAM-WRITE ( ^u8 n n n -- n ) 0 FALLBACK ;CALLBACK
 
 : STREAM-BODY ( ^u8 n n n -- n ) {: src:^ size:n count:n data:n :}
-   data CURL-N>PTR {: r:^ :}
+   data N>RECORD {: r:^ :}
    [: src size count * >str r STREAM-PUT ;] catch 0= if exit then
    drop 0 ;
 ' STREAM-BODY STREAM-WRITE-BODY !
@@ -1251,73 +1211,40 @@ CALLBACK: STREAM-WRITE ( ^u8 n n n -- n ) 0 FALLBACK ;CALLBACK
    easy OPT-HEADER-DATA state SETOPT-NUM ;
 
 
-: TRANSFER ( n ^n n -- n ) {: easy:n r:^ state:n :}
+: TRANSFER ( n ^record n -- n ) {: easy:n r:^ state:n :}
    easy r BODY-SINK dup CURLE-OK <> if exit then drop
    easy state TRANSFER-SINK dup CURLE-OK <> if exit then drop
    easy EASY-PERFORM ;
 
 
-\ A fresh mapping is zero: every record free. The chunk is linked once it is
-\ whole, and REC-GROWN grows after the link, so a reader that sees the count
-\ finds the chunk.
-: REC-GROW ( -- )
-   REC-COUNT RECS-FIRST + {: len:n :}
-   len CHUNK-LEN MEM:ALLOC-BYTES drop FFI:>CELL {: c:n :}
-   c CHUNK-LAST CURL-N>PTR atomic!
-   REC-GROWN @ len + REC-GROWN atomic! ;
-
-
-\ The first free record of the chunk at c, whose records start at index base,
-\ claimed, or -1. CLAIMING is a state the loop passes over, so a record is
-\ never added to the multi handle before the submitter has finished filling it.
-: CHUNK-CLAIM ( n n n -- n ) {: c:n base:n len:n :}
-   len 0 ?do
-      STATE-FREE STATE-CLAIMING c i CHUNK-REC R.STATE atomic-cas STATE-FREE = if
-         base i + unloop exit
-      then
-   loop
-   -1 ;
-
-
-\ The walk carries the chunk, its first index and its record count.
-: FREE-CLAIM ( -- n )
-   CHUNK-FIRST 0 RECS-FIRST
-   begin
-      >r 2dup r@ CHUNK-CLAIM r> swap
-      dup 0 >= if nip nip nip exit then drop
-      >r r@ + r> 2 *
-      rot CHUNK-NEXT dup 0= if drop 2drop -1 exit then -rot
-   again ;
-
-
-\ Every claim runs under CURL-LOCK, which is what lets REC-GROW append without
-\ a race. Answers a code and the index: 0 and the record, or the code the
-\ growth threw and -1, which the claim answers because it holds the facility.
+\ Under CURL-LOCK: 0 and an entry the caller holds, CLAIMING, or the code the
+\ claim threw and -1, which the claim answers because it holds the facility.
 : REC-CLAIM ( -- n n )
-   FREE-CLAIM dup 0 < if
-      drop [: REC-GROW ;] catch dup 0<> if -1 exit then drop
-      FREE-CLAIM
-   then
-   0 swap ;
+   [: CURL-RECS [type] record POOL:CLAIM ;] catch {: code:n :}
+   code 0<> if drop code -1 exit then
+   {: idx:n :}
+   STATE-CLAIMING idx REC-STATE!
+   0 idx ;
 
 
-\ A record is free again only after its handle is cleared, so a scan can never
-\ match a record whose transfer is over.
+\ A record goes back to CURL-RECS only after its handle is cleared and it reads
+\ FREE, so a scan can never match a record whose transfer is over.
 : REC-RELEASE ( n -- ) {: idx:n :}
-   0 idx REC R.EASY !
-   0 idx REC R.BODY !
-   MODE-WHOLE idx REC R.MODE !
-   REQUEST-NONE idx REC R.REQUEST atomic!
-   0 idx REC R.ADDED !
+   0 idx REC RECORD-EASY !
+   0 idx REC RECORD-BODY !
+   MODE-WHOLE idx REC RECORD-MODE !
+   REQUEST-NONE idx REC RECORD-REQUEST atomic!
+   0 idx REC RECORD-ADDED !
    idx REC TEXT-TAKE VEC:DELETE
-   STATE-FREE idx REC-STATE! ;
+   STATE-FREE idx REC-STATE!
+   CURL-RECS idx POOL:RELEASE ;
 
 
 \ A whole body's vector keeps what it was given; a streamed body is the
 \ record's own and is freed.
 : BODY-DROP ( n -- ) {: idx:n :}
    idx REC BODY@ VEC:DELETE
-   0 idx REC R.BODY ! ;
+   0 idx REC RECORD-BODY ! ;
 
 
 \ Under CURL-LOCK, out of the multi handle; no owner collects this response.
@@ -1336,16 +1263,12 @@ CALLBACK: STREAM-WRITE ( ^u8 n n n -- n ) 0 FALLBACK ;CALLBACK
 : LEAVING? ( n -- bool ) REC GONE? ;
 
 
-: TABLE-CLEAR ( -- )
-   REC-COUNT 0 ?do i REC-RELEASE loop ;
-
-
 \ A handle is in at most one record at a time - START rejects a second one - so
 \ the first match is the only match. This is how a task finds its own transfer:
 \ asking libcurl about a handle the loop may be driving is exactly what it must
 \ not do.
 : REC-FIND ( n -- n ) {: easy:n :}
-   REC-COUNT 0 ?do
+   CURL-RECS POOL:BOUNDS ?do
       i REC-STATE@ STATE-FREE <> if
          i REC-EASY@ easy = if i unloop exit then
       then
@@ -1354,27 +1277,27 @@ CALLBACK: STREAM-WRITE ( ^u8 n n n -- n ) 0 FALLBACK ;CALLBACK
 
 
 : ANY-BUSY? ( -- bool )
-   REC-COUNT 0 ?do
+   CURL-RECS POOL:BOUNDS ?do
       i REC-STATE@ STATE-FREE <> if true unloop exit then
    loop
    false ;
 
 
 : REC-FILL ( n n n -- ) {: idx:n easy:n mode:n :}
-   easy idx REC R.EASY !
-   0 idx REC R.CAP !
-   0 idx REC R.ADDED !
-   TASK:SELF idx REC R.OWNER OWNER-SLOT !
-   KIND-FAILED idx REC R.KIND !
-   0 idx REC R.STATUS !
-   0 idx REC R.LEN !
-   CURLE-ABORTED idx REC R.CODE !
-   mode idx REC R.MODE !
-   REQUEST-NONE idx REC R.REQUEST atomic!
-   0 idx REC R.OFFSET !
-   0 idx REC R.BODY !
-   0 idx REC R.DELIVERED !
-   0 idx REC R.PAUSED ! ;
+   easy idx REC RECORD-EASY !
+   0 idx REC RECORD-CAP !
+   0 idx REC RECORD-ADDED !
+   TASK:SELF idx REC RECORD-OWNER OWNER-SLOT !
+   KIND-FAILED idx REC RECORD-KIND !
+   0 idx REC RECORD-STATUS !
+   0 idx REC RECORD-LEN !
+   CURLE-ABORTED idx REC RECORD-CODE !
+   mode idx REC RECORD-MODE !
+   REQUEST-NONE idx REC RECORD-REQUEST atomic!
+   0 idx REC RECORD-OFFSET !
+   0 idx REC RECORD-BODY !
+   0 idx REC RECORD-DELIVERED !
+   0 idx REC RECORD-PAUSED ! ;
 
 
 \ The handle forgets the record, so it keeps no pointer to one that is freed.
@@ -1388,15 +1311,15 @@ CALLBACK: STREAM-WRITE ( ^u8 n n n -- n ) 0 FALLBACK ;CALLBACK
 
 
 : FAILED-STORE ( n n -- ) {: idx:n rc:n :}
-   KIND-FAILED idx REC R.KIND !
-   rc idx REC R.CODE ! ;
+   KIND-FAILED idx REC RECORD-KIND !
+   rc idx REC RECORD-CODE ! ;
 
 
 \ FETCH-RESULT's decision, stored as fields because the value belongs to the
 \ task that waits.
 : RESULT-STORE ( n n bool -- ) {: idx:n status:n full:bool :}
-   status idx REC R.STATUS !
-   full if KIND-TRUNCATED else KIND-RESPONSE then idx REC R.KIND ! ;
+   status idx REC RECORD-STATUS !
+   full if KIND-TRUNCATED else KIND-RESPONSE then idx REC RECORD-KIND ! ;
 
 
 \ The state store is the barrier: every field above is written before it, and
@@ -1410,24 +1333,24 @@ CALLBACK: STREAM-WRITE ( ^u8 n n n -- n ) 0 FALLBACK ;CALLBACK
 \ buffered bytes. Answer a read NEXT-ARM left waiting before waking its owner.
 : SETTLE-FAILED ( n -- ) {: idx:n :}
    idx REC-MODE@ MODE-STREAM =
-   idx REC R.REQUEST atomic@ REQUEST-WAITING = and if
-      REQUEST-FAILED idx REC R.REQUEST atomic!
+   idx REC RECORD-REQUEST atomic@ REQUEST-WAITING = and if
+      REQUEST-FAILED idx REC RECORD-REQUEST atomic!
    then
    idx SETTLE ;
 
 
 : ADD-ONE ( n -- n ) {: idx:n :}
    MULTI-CELL atomic@ idx REC-EASY@ MULTI-ADD dup CURLM-OK <> if exit then drop
-   1 idx REC R.ADDED !
+   1 idx REC RECORD-ADDED !
    STATE-RUNNING idx REC-STATE!
    CURLM-OK ;
 
 
 : REMOVE-ONE ( n -- n ) {: idx:n :}
-   idx REC R.PRIVATE @ ENDED-NOW
-   idx REC R.ADDED @ 0= if CURLM-OK exit then
+   idx REC RECORD-PRIVATE @ ENDED-NOW
+   idx REC RECORD-ADDED @ 0= if CURLM-OK exit then
    MULTI-CELL atomic@ idx REC-EASY@ MULTI-REMOVE dup CURLM-OK <> if exit then drop
-   0 idx REC R.ADDED !
+   0 idx REC RECORD-ADDED !
    CURLM-OK ;
 
 
@@ -1498,13 +1421,13 @@ CALLBACK: STREAM-WRITE ( ^u8 n n n -- n ) 0 FALLBACK ;CALLBACK
 : STREAM-FINISH ( n n -- n ) {: idx:n rc:n :}
    idx SINKS-CLEAR {: clear-rc:n :}
    idx LEAVING? if idx LEAVE-DONE CURLM-OK exit then
-   idx REC R.PRIVATE @ {: state:n :}
+   idx REC RECORD-PRIVATE @ {: state:n :}
    rc clear-rc FIRST-ERROR
    state CAPTURE-RC FIRST-ERROR {: outcome:n :}
    idx REC BODY@ VEC:COUNT {: u:n :}
-   u idx REC R.LEN !
+   u idx REC RECORD-LEN !
    idx REC-EASY@ STATUS-TRY {: status:n valid:bool :}
-   status idx REC R.STATUS !
+   status idx REC RECORD-STATUS !
    outcome CURLE-OK <> if
       \ Before a body byte, the last block may be a 1xx or a followed 3xx.
       u 0 > state STATE-HEADERS@ VEC:BYTES FINAL-BLOCK? and if
@@ -1513,7 +1436,7 @@ CALLBACK: STREAM-WRITE ( ^u8 n n n -- n ) 0 FALLBACK ;CALLBACK
       idx outcome FAILED-STORE
    else
       valid 0= if E-RESULT throw then
-      KIND-RESPONSE idx REC R.KIND !
+      KIND-RESPONSE idx REC RECORD-KIND !
       VALID-WHOLE state STATE-VALID!
    then
    idx SETTLE
@@ -1524,7 +1447,7 @@ CALLBACK: STREAM-WRITE ( ^u8 n n n -- n ) 0 FALLBACK ;CALLBACK
 : WHOLE-FINISH ( n n -- n ) {: idx:n rc:n :}
    idx SINKS-CLEAR {: clear-rc:n :}
    idx LEAVING? if idx LEAVE-DONE CURLM-OK exit then
-   idx REC R.PRIVATE @ {: state:n :}
+   idx REC RECORD-PRIVATE @ {: state:n :}
    idx REC CLOSED? {: rejected:bool :}
    rc rejected BODY-RC clear-rc FIRST-ERROR
    state CAPTURE-RC FIRST-ERROR {: outcome:n :}
@@ -1558,39 +1481,39 @@ CALLBACK: STREAM-WRITE ( ^u8 n n n -- n ) 0 FALLBACK ;CALLBACK
 \ libcurl ends the final block before the first body byte, so the first chunk
 \ publishes the capture; STREAM-FINISH publishes it again once it is whole.
 : HEADERS-PUBLISH ( n -- ) {: idx:n :}
-   idx REC R.PRIVATE @ {: state:n :}
+   idx REC RECORD-PRIVATE @ {: state:n :}
    state STATE-VALID@ 0<> if exit then
    VALID-EARLY state STATE-VALID! ;
 
 
 \ The copy holds CURL-LOCK until REQUEST-CHUNK, then the loop leaves the span
-\ until NEXT-ARM. An ended stream keeps R.LEN bytes until BODY-DROP frees them.
+\ until NEXT-ARM. An ended stream keeps RECORD-LEN bytes until BODY-DROP frees them.
 : STREAM-DELIVER ( n -- n ) {: idx:n :}
    idx REC-MODE@ MODE-STREAM <> if CURLM-OK exit then
-   idx REC R.REQUEST atomic@ REQUEST-WAITING <> if CURLM-OK exit then
-   idx REC-STATE@ STATE-DONE = if idx REC R.LEN @
+   idx REC RECORD-REQUEST atomic@ REQUEST-WAITING <> if CURLM-OK exit then
+   idx REC-STATE@ STATE-DONE = if idx REC RECORD-LEN @
    else idx REC BODY@ VEC:COUNT then {: u:n :}
-   u idx REC R.OFFSET @ > if
+   u idx REC RECORD-OFFSET @ > if
       idx REC-STATE@ STATE-DONE <> if idx HEADERS-PUBLISH then
-      idx REC-CAP@ u idx REC R.OFFSET @ - min {: count:n :}
+      idx REC-CAP@ u idx REC RECORD-OFFSET @ - min {: count:n :}
       idx REC-STATE@ STATE-DONE = if
-         idx REC R.STATUS @
+         idx REC RECORD-STATUS @
       else
          idx REC-EASY@ STATUS-TRY 0= if drop E-RESULT throw then
       then
-      idx REC R.STATUS !
-      idx REC BODY@ VEC:BYTES STR:DATA idx REC R.OFFSET @ +
+      idx REC RECORD-STATUS !
+      idx REC BODY@ VEC:BYTES STR:DATA idx REC RECORD-OFFSET @ +
          idx REC-TARGET@ count BYTE-COPY
-      idx REC R.OFFSET @ count + idx REC R.OFFSET !
-      count idx REC R.DELIVERED !
-      REQUEST-CHUNK idx REC R.REQUEST atomic!
+      idx REC RECORD-OFFSET @ count + idx REC RECORD-OFFSET !
+      count idx REC RECORD-DELIVERED !
+      REQUEST-CHUNK idx REC RECORD-REQUEST atomic!
       idx REC-OWNER@ TASK:WAKE
       CURLM-OK exit
    then
    idx REC-STATE@ STATE-DONE = if
-      idx REC R.KIND @ KIND-FAILED = if REQUEST-FAILED
+      idx REC RECORD-KIND @ KIND-FAILED = if REQUEST-FAILED
       else REQUEST-RESPONSE then
-      idx REC R.REQUEST atomic!
+      idx REC RECORD-REQUEST atomic!
       idx REC-OWNER@ TASK:WAKE
    then
    CURLM-OK ;
@@ -1601,12 +1524,12 @@ CALLBACK: STREAM-WRITE ( ^u8 n n n -- n ) 0 FALLBACK ;CALLBACK
 : PACE-STEP ( n -- n ) {: idx:n :}
    idx REC {: r:^ :}
    r BODY@ {: v:^ :}
-   v VEC:COUNT r R.OFFSET @ > if CURLE-OK exit then
+   v VEC:COUNT r RECORD-OFFSET @ > if CURLE-OK exit then
    v 0 VEC:RESIZE
-   0 r R.OFFSET !
-   r R.PAUSED @ 0= if CURLE-OK exit then
-   0 r R.PAUSED !
-   r R.EASY @ CURLPAUSE-CONT EASY-PAUSE ;
+   0 r RECORD-OFFSET !
+   r RECORD-PAUSED @ 0= if CURLE-OK exit then
+   0 r RECORD-PAUSED !
+   r RECORD-EASY @ CURLPAUSE-CONT EASY-PAUSE ;
 
 
 : STREAM-PACE ( n -- n ) {: idx:n :}
@@ -1652,7 +1575,7 @@ CALLBACK: STREAM-WRITE ( ^u8 n n n -- n ) 0 FALLBACK ;CALLBACK
 
 
 : SERVICE-RECORDS ( -- n )
-   REC-COUNT 0 ?do
+   CURL-RECS POOL:BOUNDS ?do
       i SERVICE-ONE dup CURLM-OK <> if unloop exit then drop
    loop
    CURLM-OK ;
@@ -1667,7 +1590,7 @@ CALLBACK: STREAM-WRITE ( ^u8 n n n -- n ) 0 FALLBACK ;CALLBACK
    MSG-BUF MSG.RESULT + LE:U32@ {: rc:n :}
    easy REC-FIND dup 0 < if drop CURLM-OK exit then
    rc easy ERRNO-SETTLE
-   dup REC R.PRIVATE @ rc REJECTED-RC FINISH ;
+   dup REC RECORD-PRIVATE @ rc REJECTED-RC FINISH ;
 
 
 : REAP ( -- n )
@@ -1710,10 +1633,10 @@ CALLBACK: STREAM-WRITE ( ^u8 n n n -- n ) 0 FALLBACK ;CALLBACK
    st STATE-DONE = if
       idx REC-MODE@ MODE-WHOLE = if exit then
       idx BODY-DROP
-      idx REC R.OFFSET @ idx REC R.LEN !
+      idx REC RECORD-OFFSET @ idx REC RECORD-LEN !
       idx CURLE-ABORTED FAILED-STORE
-      idx REC R.REQUEST atomic@ REQUEST-WAITING = if
-         REQUEST-FAILED idx REC R.REQUEST atomic!
+      idx REC RECORD-REQUEST atomic@ REQUEST-WAITING = if
+         REQUEST-FAILED idx REC RECORD-REQUEST atomic!
          idx REC-OWNER@ TASK:WAKE
       then
       exit
@@ -1728,7 +1651,7 @@ CALLBACK: STREAM-WRITE ( ^u8 n n n -- n ) 0 FALLBACK ;CALLBACK
 : FAIL-ALL ( -- )
    CURL-LOCK TASK:GET
    1 STOP-FLAG atomic!
-   REC-COUNT 0 ?do i FAIL-ONE loop
+   CURL-RECS POOL:BOUNDS ?do i FAIL-ONE loop
    CURL-LOCK TASK:RELEASE ;
 
 
@@ -1754,7 +1677,7 @@ CALLBACK: STREAM-WRITE ( ^u8 n n n -- n ) 0 FALLBACK ;CALLBACK
    easy REC-FIND 0 >= if E-STATE -1 exit then
    REC-CLAIM {: rc:n idx:n :}
    rc 0<> if rc -1 exit then
-   easy idx REC R.EASY !
+   easy idx REC RECORD-EASY !
    0 idx ;
 
 
@@ -1794,8 +1717,8 @@ CALLBACK: STREAM-WRITE ( ^u8 n n n -- n ) 0 FALLBACK ;CALLBACK
 
 : RESULT-TAKE ( n -- fetch-result ) {: idx:n :}
    CURL-LOCK TASK:GET
-   idx REC R.KIND @ idx REC R.STATUS @ idx REC R.LEN @ idx REC R.CODE @
-   idx REC R.THROW @ {: fault:n :}
+   idx REC RECORD-KIND @ idx REC RECORD-STATUS @ idx REC RECORD-LEN @ idx REC RECORD-CODE @
+   idx REC RECORD-THROW @ {: fault:n :}
    idx REC TEXT-TAKE {: why:^ :}
    idx REC-RELEASE
    CURL-LOCK TASK:RELEASE
@@ -1845,7 +1768,7 @@ CALLBACK: STREAM-WRITE ( ^u8 n n n -- n ) 0 FALLBACK ;CALLBACK
 : OWNER-END ( -- )
    TASK:SELF {: owner:^ :}
    CURL-LOCK TASK:GET
-   false REC-COUNT 0 ?do owner i OWNER-MARK or loop
+   false CURL-RECS POOL:BOUNDS ?do owner i OWNER-MARK or loop
    if MULTI-CELL atomic@ MULTI-WAKEUP drop then
    CURL-LOCK TASK:RELEASE ;
 
@@ -1904,7 +1827,6 @@ public
    MULTI-CELL atomic!
    MULTI-CELL atomic@ MULTI-WAKEUP {: wrc:n :}
    wrc CURLM-OK <> if LOOP-RELEASE drop wrc WAKE-FAILED then
-   TABLE-CLEAR
    0 LOOP-THROW !
    0 STOP-FLAG atomic!
    FS:CAUSE-CLEAR [: ['] LOOP-BODY LOOP-TASK TASK:ACTIVATE ;] catch FS:ERRNO {: tcode:n te:n :}
@@ -1951,9 +1873,9 @@ private
 \ STREAM-WRITE on the loop task.
 : STREAM-SINK ( n -- n ) {: idx:n :}
    idx REC {: r:^ :}
-   [: HEAP:WIPING 0 [type] u8 VEC:NEW r R.BODY VEC-SLOT ! ;] catch
+   [: HEAP:WIPING 0 [type] u8 VEC:NEW r RECORD-BODY VEC-SLOT ! ;] catch
    0<> if CURLE-OUT-OF-MEMORY exit then
-   r R.EASY @ {: easy:n :}
+   r RECORD-EASY @ {: easy:n :}
    STREAM-WRITE TASK:CALLER-CONTEXT FFI-CB:ENTRY {: entry:n :}
    easy OPT-WRITE-FUNCTION entry SETOPT-NUM dup CURLE-OK <> if exit then drop
    easy OPT-WRITE-DATA r FFI:>CELL SETOPT-NUM ;
@@ -1969,7 +1891,7 @@ private
    state STATE-BEGIN
    easy ERRNO-MARK
    idx easy mode REC-FILL
-   state idx REC R.PRIVATE !
+   state idx REC RECORD-PRIVATE !
    idx sink execute
    [: easy state TRANSFER-SINK ;] OK-THEN dup CURLE-OK <> if
       idx STREAM-DROP drop
@@ -2002,11 +1924,11 @@ private
 
 : STREAM-RESULT-TAKE ( n -- chunk-result ) {: idx:n :}
    CURL-LOCK TASK:GET
-   idx REC R.REQUEST atomic@ {: kind:n :}
-   idx REC R.STATUS @ idx REC R.DELIVERED @ idx REC R.CODE @
+   idx REC RECORD-REQUEST atomic@ {: kind:n :}
+   idx REC RECORD-STATUS @ idx REC RECORD-DELIVERED @ idx REC RECORD-CODE @
       {: status:n u:n rc:n :}
    kind REQUEST-CHUNK = if
-      REQUEST-NONE idx REC R.REQUEST atomic!
+      REQUEST-NONE idx REC RECORD-REQUEST atomic!
    else
       idx BODY-DROP
       idx REC-RELEASE
@@ -2019,7 +1941,7 @@ private
 : WINDOW-GROW ( n -- ) {: idx:n :}
    idx REC {: r:^ :}
    r VEC@ {: v:^ :}
-   [: v  v VEC:COUNT r R.WANTED @ +  VEC:RESERVE ;] catch {: code:n :}
+   [: v  v VEC:COUNT r RECORD-WANTED @ +  VEC:RESERVE ;] catch {: code:n :}
    code 0<> if idx ABANDON code throw then
    CURL-LOCK TASK:GET
    WINDOW-READY r WINDOW!
@@ -2058,18 +1980,18 @@ public
    idx REC-MODE@ MODE-STREAM <> if E-STATE throw then
    capacity LEN>N 1 AT-LEAST
    CURL-LOCK TASK:GET
-   idx REC R.REQUEST atomic@ REQUEST-NONE <> if
+   idx REC RECORD-REQUEST atomic@ REQUEST-NONE <> if
       CURL-LOCK TASK:RELEASE E-STATE throw
    then
    target idx REC-TARGET!
-   capacity LEN>N idx REC R.CAP !
+   capacity LEN>N idx REC RECORD-CAP !
    idx REC-STATE@ STATE-DONE =
-      idx REC R.OFFSET @ idx REC R.LEN @ >= and if
-      idx REC R.KIND @ KIND-FAILED = if REQUEST-FAILED else REQUEST-RESPONSE then
+      idx REC RECORD-OFFSET @ idx REC RECORD-LEN @ >= and if
+      idx REC RECORD-KIND @ KIND-FAILED = if REQUEST-FAILED else REQUEST-RESPONSE then
       true
    else REQUEST-WAITING false then
    {: request:n ready:bool :}
-   request idx REC R.REQUEST atomic!
+   request idx REC RECORD-REQUEST atomic!
    CURL-LOCK TASK:RELEASE
    ready if exit then
    MULTI-CELL atomic@ MULTI-WAKEUP drop ;
@@ -2079,7 +2001,7 @@ public
 : NEXT-READY? ( handle -- bool )
    {: subject:handle :}
    subject HANDLE-CELL OWNED-INDEX {: idx:n :}
-   idx REC R.REQUEST atomic@ {: request:n :}
+   idx REC RECORD-REQUEST atomic@ {: request:n :}
    request REQUEST-NONE = if E-STATE throw then
    request REQUEST-WAITING <> ;
 
@@ -2096,11 +2018,11 @@ public
 : NEXT-TAKE ( handle -- chunk-result )
    {: subject:handle :}
    subject HANDLE-CELL OWNED-INDEX {: idx:n :}
-   idx REC R.REQUEST atomic@ {: request:n :}
+   idx REC RECORD-REQUEST atomic@ {: request:n :}
    request REQUEST-NONE = if E-STATE throw then
    begin
       idx HALT-LEFT? if CURLE-ABORTED >CODE CURL-CHUNK--RESULT:FAILED exit then
-      idx REC R.REQUEST atomic@ REQUEST-WAITING <> if
+      idx REC RECORD-REQUEST atomic@ REQUEST-WAITING <> if
          idx STREAM-RESULT-TAKE exit
       then
       TASK:WAIT
@@ -2215,7 +2137,7 @@ private
    easy REC-FIND {: idx:n :}
    idx 0 < if easy v IDLE-HEADERS exit then
    idx OWN-STREAM? 0= if E-STATE throw then
-   idx REC R.PRIVATE @ {: state:n :}
+   idx REC RECORD-PRIVATE @ {: state:n :}
    state STATE-VALID@ 0= if E-STATE throw then
    state v HEADER-BLOCK ;
 
@@ -2356,17 +2278,17 @@ private
 
 \ PERFORM's record is its own, outside the table, and the callback appends on
 \ this task, growing the vector; what that growth throws is rethrown here.
-: PERFORM-IN ( ^n n n ^VEC:vector<u8> -- fetch-result )
+: PERFORM-IN ( ^record n n ^VEC:vector<u8> -- fetch-result )
    {: r:^ easy:n limit:n v:^ :}
    r limit v WINDOW-INIT
-   MODE-CALLER r R.MODE !
+   MODE-CALLER r RECORD-MODE !
    easy STATE-GET {: state:n :}
    easy r state TRANSFER {: code:n :}
    code easy ERRNO-SETTLE
    state code REJECTED-RC {: rc:n :}
    state ENDED-NOW
    easy DATA-CLEAR {: clear-rc:n :}
-   r R.THROW @ {: fault:n :}
+   r RECORD-THROW @ {: fault:n :}
    fault 0<> if r TEXT-TAKE fault REASON:THROW-KEPT then
    rc r CLOSED? BODY-RC clear-rc FIRST-ERROR
    state CAPTURE-RC FIRST-ERROR {: outcome:n :}
@@ -2374,7 +2296,7 @@ private
    easy STATUS-TRY {: status:n valid:bool :}
    valid 0= if E-RESULT throw then
    VALID-WHOLE state STATE-VALID!
-   status r R.LEN @ r CLOSED? FETCH-RESULT ;
+   status r RECORD-LEN @ r CLOSED? FETCH-RESULT ;
 
 public
 
@@ -2387,8 +2309,7 @@ public
    easy HANDLE-BUSY? if E-STATE throw then
    easy STATE-GET STATE-BEGIN
    easy ERRNO-MARK
-   REC-BYTES MEM:BYTES-ALLOC-LEN
-   [: drop CELL-VIEW easy limit LEN>N v PERFORM-IN ;] MEM:WITH-BYTES ;
+   [type] record [: easy limit LEN>N v PERFORM-IN ;] MEM:WITH-RECORD ;
 
 
 \ Gives up the caller's uncollected transfer as a halted owner does; another

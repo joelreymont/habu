@@ -44,13 +44,15 @@ require src/lib/test/stderr.f
 require src/lib/test/fd-limit.f
 require src/lib/adt/result.f
 require src/lib/time.f
+require src/lib/pool.f
 
 \ White-box: reopens CURL; CURL-TEST: words land in CURL-TEST, the rest in
 \ CURL.
 package CURL
 
+\ The records CURL-RECS ever claimed.
 : CURL-TEST:RECORDS ( -- n )
-   REC-COUNT ;
+   CURL-RECS POOL:BOUNDS - ;
 
 
 \ The bytes the handle's record's body vector holds, read under the lock the
@@ -58,7 +60,7 @@ package CURL
 : CURL-TEST:HELD ( CURL:handle -- n ) {: subject:CURL:handle :}
    subject HANDLE-CELL OWNED-INDEX {: idx:n :}
    CURL-LOCK TASK:GET
-   idx REC R.BODY @ 0= if 0 else idx REC BODY@ VEC:COUNT then
+   idx REC RECORD-BODY @ 0= if 0 else idx REC BODY@ VEC:COUNT then
    CURL-LOCK TASK:RELEASE ;
 
 
