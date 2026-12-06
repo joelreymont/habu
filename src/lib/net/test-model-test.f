@@ -1,5 +1,6 @@
 \ test-model-test.f - MODEL's calls against a loopback HTTP server whose
-\ routes answer through TEST-MODEL: a completed reply gives its text,
+\ routes answer through TEST-MODEL: a completed reply gives its text, and
+\ COMPLETED+ appends to a vector the body COMPLETED! answers;
 \ JSON escapes included; an incomplete one MODEL:E-INCOMPLETE with its reason;
 \ a stream cut before its reply MODEL:E-TRANSPORT; a refusal MODEL:E-REFUSED;
 \ a tool reply answers its output array whole; a
@@ -193,15 +194,15 @@ TASK:SEMAPHORE GO
    S\" {\qmodel\q:\qtest-embedding\q,\qinput\q:[\qone\q,\qtwo\q]}" ;
 
 
-\ The status of a POST /embeddings of the body, the reply's body appended to v.
-: POSTED ( str ^VEC:vector<u8> -- n )
-   {: body:str v:^ :}
+\ The status of a POST of the body to the path, the reply's body appended to v.
+: POSTED ( str str ^VEC:vector<u8> -- n )
+   {: path:str body:str v:^ :}
    CURL:INIT MATCH CURL:init-result
       ready OF ENDOF
       failed OF drop CURL:EMPTY-HANDLE ENDOF
    ;MATCH {: h:CURL:handle :}
    SB-RESET s" http://127.0.0.1:" SB-APPEND HTTP:PORT FMT:SB-U
-   s" /embeddings" SB-APPEND
+   path SB-APPEND
    h SB$ CURL:URL! OK
    h s" Content-Type: application/json" CURL:HEADER+ OK
    h body CURL:BODY! OK
@@ -224,7 +225,7 @@ TASK:SEMAPHORE GO
 
 : NUMBERED-IN ( ^VEC:vector<u8> -- )
    {: v:^ :}
-   NUMBERS-BODY$ v POSTED {: status:n :}
+   s" /embeddings" NUMBERS-BODY$ v POSTED {: status:n :}
    status 200 T=
    status 200 <> if exit then
    v VEC:BYTES s" /data/1/index" AT$ s" 1" T$=
@@ -243,7 +244,7 @@ TASK:SEMAPHORE GO
 
 : PACKED-IN ( ^VEC:vector<u8> -- )
    {: v:^ :}
-   PACKED-BODY$ v POSTED {: status:n :}
+   s" /embeddings" PACKED-BODY$ v POSTED {: status:n :}
    status 200 T=
    status 200 <> if exit then
    v VEC:BYTES s" /data/0/embedding" AT$ S\" \qAACAPwAAAAAAAAAA\q" T$=
@@ -254,6 +255,22 @@ TASK:SEMAPHORE GO
    s" a string input asking for base64 answers one base64 vector" T-LABEL
    HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: v:^ :}
    [: v PACKED-IN ;] [: v VEC:DELETE ;] finally ;
+
+
+\ Each vector starts with the same bytes, so the comparison shows an append.
+: APPENDED-IN ( ^VEC:vector<u8> ^VEC:vector<u8> -- )
+   {: sent:^ made:^ :}
+   s" head" sent VEC:APPEND  s" head" made VEC:APPEND
+   s" /completed/responses" s" {}" sent POSTED 200 T=
+   TEXT$ made TEST-MODEL:COMPLETED+
+   sent VEC:BYTES made VEC:BYTES T$= ;
+
+
+: APPENDED ( -- )
+   s" COMPLETED+ appends the body COMPLETED! answers" T-LABEL
+   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: sent:^ :}
+   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: made:^ :}
+   [: sent made APPENDED-IN ;] [: sent VEC:DELETE  made VEC:DELETE ;] finally ;
 
 
 \ The vector the recorder copies the call's record row into.
@@ -332,7 +349,7 @@ TYPED-VARIABLE KEPT ^VEC:vector<u8>
       SERVER-CONFIG HTTP:START
       SETUP
       COMPLETED INCOMPLETE CUT REFUSAL TOOLS COUNTED COMPACTED
-      NUMBERED PACKED EMBEDDED WRITTEN HALTED
+      NUMBERED PACKED APPENDED EMBEDDED WRITTEN HALTED
       HTTP:STOP ;] CURL:WITH-LOOP ;
 
 T-RESET

@@ -3,7 +3,9 @@
 \ does. COMPLETED!, WRITTEN!, INCOMPLETE!, REFUSAL! and OUTPUT! answer a
 \ POST /responses as it streams it, an event stream of response resp_1's
 \ created and in_progress events and then the terminal event carrying the
-\ reply; CUT! sends those two events alone. Each terminal reply carries
+\ reply; CUT! sends those two events alone. COMPLETED+, WRITTEN+,
+\ INCOMPLETE+, REFUSAL+, OUTPUT+ and CUT+ append the stream each sends to a
+\ vector, for a server other than Habu's. Each terminal reply carries
 \ fixed usage, input 11 tokens (4 cached), output 6 (2 reasoning), total 17,
 \ so a test may assert them; WRITTEN!'s adds 3 tokens written to the cache,
 \ 1 kept for 30 minutes and 2 for 12 hours. RATE-LIMIT! adds a rate-limit
@@ -14,8 +16,9 @@
 \ STORAGE CLASS. TASK-LOCAL: a reply body and its writer, whose vector a task's
 \ first reply makes and its end releases, the main thread's kept by the
 \ process; a body stays there, as HTTP:BODY! borrows it, until the task's
-\ next reply. A rate-limit header's name, and an embeddings reply's binary32
-\ bytes and their base64, are made on the heap and released on return or throw.
+\ next reply. A stream a + word appends, a rate-limit header's name, and an
+\ embeddings reply's binary32 bytes and their base64, are made on the heap and
+\ released on return or throw.
 \ https://platform.openai.com/docs/api-reference/responses-streaming
 
 require src/lib/string.f
@@ -157,25 +160,37 @@ TASK:+USER WRITER JSON:writer
    s" }" JSON:WRITE-RAW ;
 
 
-: OPENED ( -- ^JSON:writer )
-   READY
-   WRITER ROW JSON:OPEN
+\ Empties the vector and writes into it the events before the terminal one.
+: OPENED ( ^VEC:vector<u8> -- ^JSON:writer )
+   WRITER swap JSON:OPEN
    s" response.created" 0 RESPONSE-OPEN s" queued" PENDING EVENT-CLOSE
    s" response.in_progress" 1 RESPONSE-OPEN s" in_progress" PENDING EVENT-CLOSE ;
 
 
-: SENT ( ^JSON:writer HTTP:response -- )
-   {: answer:HTTP:response :}
-   JSON:CLOSE
+\ Appends to the vector what the quotation writes into an empty one.
+: APPENDED ( ^VEC:vector<u8> [ ^VEC:vector<u8> -- ] -- )
+   {: dest:^ write :}
+   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: v:^ :}
+   [: v write execute  v VEC:BYTES dest VEC:APPEND ;]
+   [: v VEC:DELETE ;] finally ;
+
+
+\ Appends the stream whose terminal event, of the type, carries the reply the
+\ quotation writes with the text.
+: STREAMED+ ( str [ ^JSON:writer str -- ^JSON:writer ] str ^VEC:vector<u8> -- )
+   {: text:str body type:str dest:^ :}
+   dest [: OPENED type 2 RESPONSE-OPEN text body execute EVENT-CLOSE JSON:CLOSE ;]
+   APPENDED ;
+
+
+\ Answers with the bytes the quotation appends to an empty vector.
+: SENT ( HTTP:response [ ^VEC:vector<u8> -- ] -- )
+   {: answer:HTTP:response write :}
+   READY
+   ROW 0 VEC:RESIZE  ROW write execute
    answer s" Content-Type" s" text/event-stream" HTTP:HEADER!
    answer ROW$ HTTP:BODY! ;
 
-
-: STREAMED ( HTTP:response str [ ^JSON:writer str -- ^JSON:writer ] str -- )
-   {: answer:HTTP:response text:str body type:str :}
-   OPENED
-   type 2 RESPONSE-OPEN text body execute EVENT-CLOSE
-   answer SENT ;
 
 \ The header x-ratelimit-<part>-<meter> with the value.
 : METER-HEADER! ( HTTP:response str str str -- )
@@ -259,37 +274,66 @@ TASK:+USER WRITER JSON:writer
 
 public
 
-\ A stream ending in a completed reply whose message holds the text.
+\ Appends a stream ending in a completed reply whose message holds the text.
+: COMPLETED+ ( str ^VEC:vector<u8> -- )
+   {: text:str dest:^ :}
+   text [: COMPLETED-REPLY ;] s" response.completed" dest STREAMED+ ;
+
+
+\ Appends a stream ending in a completed reply whose message holds the text,
+\ as COMPLETED+ appends it, whose usage adds cache writes.
+: WRITTEN+ ( str ^VEC:vector<u8> -- )
+   {: text:str dest:^ :}
+   text [: WRITTEN-REPLY ;] s" response.completed" dest STREAMED+ ;
+
+
+\ Appends a stream ending in an incomplete reply with the reason.
+: INCOMPLETE+ ( str ^VEC:vector<u8> -- )
+   {: reason:str dest:^ :}
+   reason [: INCOMPLETE-REPLY ;] s" response.incomplete" dest STREAMED+ ;
+
+
+\ Appends a stream cut before its reply: it ends cleanly with no terminal event.
+: CUT+ ( ^VEC:vector<u8> -- )
+   [: OPENED JSON:CLOSE ;] APPENDED ;
+
+
+\ Appends a stream ending in a completed reply whose message part is a
+\ refusal with the text.
+: REFUSAL+ ( str ^VEC:vector<u8> -- )
+   {: text:str dest:^ :}
+   text [: REFUSAL-REPLY ;] s" response.completed" dest STREAMED+ ;
+
+
+\ Appends a stream ending in a completed reply whose output is exactly the
+\ JSON array.
+: OUTPUT+ ( str ^VEC:vector<u8> -- )
+   {: items:str dest:^ :}
+   items [: OUTPUT-REPLY ;] s" response.completed" dest STREAMED+ ;
+
+
 : COMPLETED! ( HTTP:response str -- )
-   [: COMPLETED-REPLY ;] s" response.completed" STREAMED ;
+   {: text:str :} [: text swap COMPLETED+ ;] SENT ;
 
 
-\ A stream ending in a completed reply whose message holds the text, as
-\ COMPLETED! sends it, whose usage adds cache writes.
 : WRITTEN! ( HTTP:response str -- )
-   [: WRITTEN-REPLY ;] s" response.completed" STREAMED ;
+   {: text:str :} [: text swap WRITTEN+ ;] SENT ;
 
 
-\ A stream ending in an incomplete reply with the reason.
 : INCOMPLETE! ( HTTP:response str -- )
-   [: INCOMPLETE-REPLY ;] s" response.incomplete" STREAMED ;
+   {: reason:str :} [: reason swap INCOMPLETE+ ;] SENT ;
 
 
-\ A stream cut before its reply: its body ends cleanly with no terminal event.
 : CUT! ( HTTP:response -- )
-   {: answer:HTTP:response :}
-   OPENED answer SENT ;
+   [: CUT+ ;] SENT ;
 
 
-\ A stream ending in a completed reply whose message part is a refusal with
-\ the text.
 : REFUSAL! ( HTTP:response str -- )
-   [: REFUSAL-REPLY ;] s" response.completed" STREAMED ;
+   {: text:str :} [: text swap REFUSAL+ ;] SENT ;
 
 
-\ A stream ending in a completed reply whose output is exactly the JSON array.
 : OUTPUT! ( HTTP:response str -- )
-   [: OUTPUT-REPLY ;] s" response.completed" STREAMED ;
+   {: items:str :} [: items swap OUTPUT+ ;] SENT ;
 
 
 \ A count of the request's input tokens, the reply OpenAI gives at
