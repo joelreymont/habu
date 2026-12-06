@@ -59,14 +59,13 @@ STRUCTURE cte DERIVE addr
    \ else NULL-PTR.
    FIELD set ^VEC:vector<set-col>
 ;STRUCTURE
-\ A rel's open text is len bytes from start in a chunk of its texts, none
-\ when len is 0. Its digest is 0 until taken.
+\ A rel's open text lies in a chunk of its texts, none when empty. Its
+\ digest is 0 until taken.
 STRUCTURE rel DERIVE addr
    FIELD with ^cte  \ NULL-PTR for no CTE
    FIELD first ^piece  \ NULL-PTR for no piece, as last is
    FIELD last ^piece
-   FIELD start ^u8
-   FIELD len n
+   FIELD open str
    FIELD texts ^texts
    FIELD copies n
    FIELD digest n
@@ -142,13 +141,12 @@ STRUCTURE ctes DERIVE addr
    ts TEXTS-AL @ [type] rel ALLOC:NEW {: r:^ :}
    NULL-PTR r REL-WITH !
    NULL-PTR r REL-FIRST ! NULL-PTR r REL-LAST !
-   NULL-PTR r REL-START ! 0 r REL-LEN ! ts r REL-TEXTS !
+   NULL-PTR 0 SPAN:MAKE SPAN:$ r REL-OPEN ! ts r REL-TEXTS !
    0 r REL-COPIES ! 0 r REL-DIGEST ! r ;
 
-: OPEN? ( ^rel -- bool ) REL-LEN @ 0<> ;
+: OPEN$ ( ^rel -- str ) REL-OPEN @ ;
 
-: OPEN$ ( ^rel -- str )
-   {: r:^ :} r REL-START @ r REL-LEN @ SPAN:MAKE SPAN:$ ;
+: OPEN? ( ^rel -- bool ) OPEN$ STR:LEN 0<> ;
 
 : LINK-PIECE ( ^rel str ^rel -- )
    {: r:^ t:str c:^ :}
@@ -161,7 +159,8 @@ STRUCTURE ctes DERIVE addr
 \ Leaves the rel with no open text, so its next byte starts a new range.
 : CLEAR-OPEN ( ^rel -- )
    {: r:^ :}
-   0 r REL-LEN ! r REL-TEXTS @ {: ts:^ :}
+   r OPEN$ STR:DATA 0 SPAN:MAKE SPAN:$ r REL-OPEN !
+   r REL-TEXTS @ {: ts:^ :}
    ts TEXTS-LAST @ r = if NULL-PTR ts TEXTS-LAST ! then ;
 
 \ Links one piece of the rel's open text and the child, NULL-PTR for
@@ -187,16 +186,17 @@ STRUCTURE ctes DERIVE addr
 
 \ Whether the rel's open text takes no more bytes than the text piece
 \ it would end as.
-: SHORT? ( ^rel -- bool ) REL-LEN @ [type] piece width>n <= ;
+: SHORT? ( ^rel -- bool ) OPEN$ STR:LEN [type] piece width>n <= ;
 
 \ Copies the rel's open text to the used end, in a new chunk when it and
 \ n more bytes do not fit, and goes on there; its old bytes stay unused.
 : COPY-OPEN ( ^rel n -- )
    {: r:^ k:n :}
-   r REL-TEXTS @ {: ts:^ :} r REL-LEN @ {: m:n :}
+   r REL-TEXTS @ {: ts:^ :} r OPEN$ {: t:str :} t STR:LEN {: m:n :}
    ts m k + ROOM? 0= if ts m k + NEW-CHUNK then
-   r REL-START @ ts USED-END m BYTE-COPY
-   ts USED-END r REL-START ! m ts TEXTS-USED +! r ts TEXTS-LAST ! ;
+   t STR:DATA ts USED-END m BYTE-COPY
+   ts USED-END m SPAN:MAKE SPAN:$ r REL-OPEN !
+   m ts TEXTS-USED +! r ts TEXTS-LAST ! ;
 
 \ Goes on with the rel's open text at the used end, room for n more bytes.
 : MOVE-OPEN ( ^rel n -- )
@@ -208,7 +208,8 @@ STRUCTURE ctes DERIVE addr
    {: r:^ k:n :}
    r REL-TEXTS @ {: ts:^ :}
    ts TEXTS-LAST @ r = ts k ROOM? and 0= if r k MOVE-OPEN then
-   ts USED-END k ts TEXTS-USED +! k r REL-LEN +! ;
+   r OPEN$ {: t:str :} t STR:DATA t STR:LEN k + SPAN:MAKE SPAN:$ r REL-OPEN !
+   ts USED-END k ts TEXTS-USED +! ;
 
 \ Copies the bytes onto the end of the rel's open text; none leaves it
 \ as it is.
@@ -235,7 +236,7 @@ STRUCTURE ctes DERIVE addr
 
 : LONG? ( ^rel -- bool )
    {: r:^ :}
-   r REL-LEN @ r REL-FIRST @ begin dup NULL-PTR <> while
+   r OPEN$ STR:LEN r REL-FIRST @ begin dup NULL-PTR <> while
       {: p:^ :} p PIECE-TEXT @ STR:LEN + r p NEXT-PIECE
    repeat drop [type] piece width>n 2 * > ;
 

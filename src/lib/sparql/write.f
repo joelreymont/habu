@@ -98,7 +98,7 @@ STRUCTURE sink DERIVE addr
       ch NULL-PTR <> if ch RECURSE + then
       r p NEXT-PIECE
    repeat drop
-   r REL-LEN @ + ;
+   r OPEN$ STR:LEN + ;
 
 \ The rel's copies and those of each CTE body and child rel it holds, as
 \ SQL-LEN walks them, counted without writing or allocating.
