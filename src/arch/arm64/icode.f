@@ -23,7 +23,7 @@ public
 $1E00000 constant AOT-SECTION-CAP  \ aggregate payload budget, including framing/alignment
 ADR-HI AOT-SECTION-CAP + constant CODE-CAP-BYTES
 CODE-CAP-BYTES 4 / constant CODE-CAP-WORDS
-\ The fixup tables FXS, FXN and FXK hold $2000 rows each: the native recovery
+\ The fixup tables FXS, FXN and FXK hold $2000 entries each: the native recovery
 \ build's identity shadow branches pass 4096 labels, and their pending fixups
 \ share these tables. LBLP and FXH grow on demand.
 $2000 constant ICODE-TAB-CELLS
@@ -147,7 +147,7 @@ PTR-VARIABLE EP
 \ LBLP[label] is the label's word position, or -1 while unbound.
 DYNAMIC-BUFFER LBLP n
 variable NLBL
-\ Fixup rows: FXS site word, FXN next slot (pending chain or free list), FXK
+\ Fixups: FXS site word, FXN next slot (pending chain or free list), FXK
 \ kind; FXH[label] heads its pending chain. A kind is checked before any change.
 0 constant FX-B26                              \ B/BL: 26-bit word delta
 1 constant FX-B19                              \ cond/CBZ/CBNZ: 19-bit word delta

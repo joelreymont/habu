@@ -1,10 +1,10 @@
 \ link.f - WLINK, the Wasm backend's linker: encoded functions, a data image and
-\ table slots written as one Wasm module (docs/xcomp.md "Linking"); the rows come
-\ from LINKER's Wasm writer (src/arch/wasm/link-module.f). The image's byte at
-\ offset off is memory's byte at WPROF:DATA-VA + off. LINK checks every row
+\ table slots written as one Wasm module (docs/xcomp.md "Linking"); the entries
+\ come from LINKER's Wasm writer (src/arch/wasm/link-module.f). The image's byte
+\ at offset off is memory's byte at WPROF:DATA-VA + off. LINK checks every entry
 \ before it writes, stores the data cells into its copy of the image and patches
 \ only the module, so LINK can run again.
-\ STORAGE CLASS. MODULE-OWNED: the rows, bodies and image live in this package's
+\ STORAGE CLASS. MODULE-OWNED: the tables, bodies and image live in this package's
 \ buffers until RESET, and the module LINK answers until the next LINK.
 \
 \ THE WRAPPERS. The exports are memory and the wrappers. run initializes the
@@ -95,7 +95,7 @@ DATA-START PAGE-BYTES 1- + PAGE-BYTES / PAGE-BYTES * constant DATA-BYTES
 10 constant LEB-MOST                 \ the widest LEB, a 64-bit one
 8 constant CELL-BYTES                \ a data cell
 
-\ ---- the signatures an emission row states -------------------------------------
+\ ---- the signatures an emission states -----------------------------------------
 1 constant FRAME-ALIGNED             \ the lanes are in the aligned frame
 8 constant WRAPPERS                  \ the wrappers before reserve
 SCRATCH-VARIABLE RESERVES            \ 1 once RESERVE! named reserve's callee, else 0
@@ -109,7 +109,7 @@ SCRATCH-VARIABLE RES-FN              \ that callee
       adapter OF 2 ENDOF
    ;MATCH ;
 
-\ ---- the rows -------------------------------------------------------------------
+\ ---- the tables -----------------------------------------------------------------
 DYNAMIC-BUFFER BODIES u8             \ every body, in the order added
 SCRATCH-VARIABLE BODIES-U
 SCRATCH-VARIABLE NF                  \ functions
@@ -158,9 +158,9 @@ DYNAMIC-BUFFER IND-AT n              \ its field, from the start of the body
 DYNAMIC-BUFFER OUT u8                \ the module
 SCRATCH-VARIABLE AT                  \ where the next byte goes
 SCRATCH-VARIABLE DRY                 \ nonzero while the writer only measures
-create LEB-ROW LEB-MOST SCRATCH-ALLOT
+create LEB-BUF LEB-MOST SCRATCH-ALLOT
 \ One LEB, before it is put.
-: LEB ( -- SPAN:span<u8> ) LEB-ROW LEB-MOST SPAN:MAKE ;
+: LEB ( -- SPAN:span<u8> ) LEB-BUF LEB-MOST SPAN:MAKE ;
 
 \ Never empty: a name, a type, a body or the image.
 : PUT-BYTES ( str -- )
@@ -519,7 +519,7 @@ SCRATCH-VARIABLE WR-DYN              \ (i32) -> (i32): an indirect call's
    SEC-DATA [: DATA-SEC ;] SECTION
    NNAMED @ 0 > if  SEC-CUSTOM [: NAME-SEC ;] SECTION  then ;
 
-\ ---- reading the rows ------------------------------------------------------------
+\ ---- reading the tables ----------------------------------------------------------
 \ An entry, site, cell or slot naming no function, image byte or slot, and an
 \ address of kind NONE, are E-WLINK-UNRESOLVED; a kind outside NONE, DATA and
 \ CODE is E-WLINK-KIND. A reserve callee naming no function is E-WLINK-UNRESOLVED,
@@ -583,7 +583,7 @@ SCRATCH-VARIABLE WR-DYN              \ (i32) -> (i32): an indirect call's
    RES-FN @ RESOLVED {: f:n :}
    f FN-VAR @ FRAME-ALIGNED <> if E-WLINK-ARITY throw then ;
 
-: ROWS-CK ( n -- )
+: TABLES-CK ( n -- )
    ENTRY-CK
    RESERVE-CK
    NSLOTS @ 0 ?do  i SLOT-FN @ RESOLVED drop  loop
@@ -675,7 +675,7 @@ SCRATCH-VARIABLE RUN-LAST            \ its last non-zero byte's offset
    k 1+ FN-TYPE-RESERVE  k 1+ FN-POS-RESERVE
    k 1+ FN-NAME-AT-RESERVE  k 1+ FN-NAME-LEN-RESERVE ;
 
-: CALL-ROW+ ( n n n n -- )
+: CALL-SITE+ ( n n n n -- )
    {: f:n at:n t:n slot:n :}
    NCALLS @ {: k:n :}
    k 1+ CALL-FN-RESERVE  k 1+ CALL-AT-RESERVE  k 1+ CALL-TGT-RESERVE
@@ -690,7 +690,7 @@ public
    0 NINDS !  0 RESERVES !  0 NRUNS !  0 NAMES-U !  0 NNAMED ! ;
 
 \ A body as a code entry holds it (local declarations, code, end), the lanes in and out
-\ its emission row states, its frame variant and its origin; answers its handle,
+\ its emission states, its frame variant and its origin; answers its handle,
 \ the order it was added in. Every lane is an i64 at a word boundary: a function
 \ in its lanes has type (i32 ctx, inputs x i64) -> (i32 status, outputs x i64),
 \ one in the aligned frame (i32) -> (i32).
@@ -709,13 +709,13 @@ public
 
 \ Function f's call field at offset at of its body calls the function t.
 : CALL+ ( n n n -- )
-   0 CALL-ROW+ ;
+   0 CALL-SITE+ ;
 
 \ Function f's does> slot, six bytes at offset at of its body, becomes a call of
 \ the function t, which takes the context the slot holds and answers the status.
 : SLOT-CALL+ ( n n n -- )
    {: f:n at:n t:n :}
-   f at 1+ t 1 CALL-ROW+ ;
+   f at 1+ t 1 CALL-SITE+ ;
 
 \ Function f's call site, six bytes at offset at of its body, calls nothing: it
 \ drops the context `call` would take and answers status 0 in its place.
@@ -803,7 +803,7 @@ public
 \ The module, run calling the function e.
 : LINK ( n -- str )
    {: e:n :}
-   e ROWS-CK
+   e TABLES-CK
    NCELLS @ 0 ?do  i IMAGE-CELL!  loop
    FIND-RUNS
    0 NEXT !  [: NUMBER ;] IN-ORDER

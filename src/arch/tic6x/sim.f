@@ -115,67 +115,67 @@ variable F-IDLE
 \ A packet's instructions read the registers and memory as they stand; their
 \ results queue here and land together when the packet ends, loads later.
 
-: COMMIT-ROW ( n -- ^n ) COMMIT-BYTES * COMMITS + CELL-VIEW ;
-: PENDING-ROW ( n -- ^n ) PENDING-BYTES * PENDING + CELL-VIEW ;
-: STORE-ROW ( n -- ^n ) STORE-BYTES * STORES + CELL-VIEW ;
+: COMMIT-AT ( n -- ^n ) COMMIT-BYTES * COMMITS + CELL-VIEW ;
+: PENDING-AT ( n -- ^n ) PENDING-BYTES * PENDING + CELL-VIEW ;
+: STORE-AT ( n -- ^n ) STORE-BYTES * STORES + CELL-VIEW ;
 
 : RESULT ( n n -- ) {: value:n reg:n :}
    COMMIT-COUNT @ COMMIT-MAX >= if E-LIMIT throw then
-   COMMIT-COUNT @ COMMIT-ROW {: row:^ :}
-   reg row COMMIT.REG ! value >U32 row COMMIT.VALUE !
+   COMMIT-COUNT @ COMMIT-AT {: commit:^ :}
+   reg commit COMMIT.REG ! value >U32 commit COMMIT.VALUE !
    1 COMMIT-COUNT +! ;
 
 : STORE ( n n n -- ) {: value:n address:n size:n :}
    STORE-COUNT @ STORE-MAX >= if E-LIMIT throw then
-   STORE-COUNT @ STORE-ROW {: row:^ :}
-   address row STORE.ADDRESS ! size row STORE.SIZE ! value row STORE.VALUE !
+   STORE-COUNT @ STORE-AT {: store:^ :}
+   address store STORE.ADDRESS ! size store STORE.SIZE ! value store STORE.VALUE !
    1 STORE-COUNT +! ;
 
 : SCHEDULE ( n n n -- ) {: reg:n value:n delay:n :}
    PENDING-COUNT @ PENDING-MAX >= if E-LIMIT throw then
-   PENDING-COUNT @ PENDING-ROW {: row:^ :}
-   reg row PENDING.REG ! value >U32 row PENDING.VALUE ! delay 1+ row PENDING.LEFT !
+   PENDING-COUNT @ PENDING-AT {: pending:^ :}
+   reg pending PENDING.REG ! value >U32 pending PENDING.VALUE ! delay 1+ pending PENDING.LEFT !
    1 PENDING-COUNT +! ;
 
 \ A load landing on a register another write reached in the same cycle is
 \ undefined on the chip: E-CONFLICT.
-: LAND ( ^n -- ) {: row:^ :}
-   row PENDING.REG @ {: reg:n :}
+: LAND ( ^n -- ) {: pending:^ :}
+   pending PENDING.REG @ {: reg:n :}
    LANDED @ reg MASK-BIT and 0 <> WRITTEN-LAST @ reg MASK-BIT and 0 <> or if E-CONFLICT throw then
    LANDED @ reg MASK-BIT or LANDED !
-   row PENDING.VALUE @ reg REG! ;
+   pending PENDING.VALUE @ reg REG! ;
 
 : SETTLE ( -- )
    0 LANDED ! 0 SCAN !
    begin SCAN @ PENDING-COUNT @ < while
-      SCAN @ PENDING-ROW {: row:^ :}
-      row PENDING.LEFT @ 1- dup row PENDING.LEFT !
+      SCAN @ PENDING-AT {: pending:^ :}
+      pending PENDING.LEFT @ 1- dup pending PENDING.LEFT !
       0= if
-         row LAND
-         PENDING-COUNT @ 1- PENDING-ROW {: last:^ :}
-         last PENDING.REG @ row PENDING.REG ! last PENDING.VALUE @ row PENDING.VALUE !
-         last PENDING.LEFT @ row PENDING.LEFT !
+         pending LAND
+         PENDING-COUNT @ 1- PENDING-AT {: last:^ :}
+         last PENDING.REG @ pending PENDING.REG ! last PENDING.VALUE @ pending PENDING.VALUE !
+         last PENDING.LEFT @ pending PENDING.LEFT !
          -1 PENDING-COUNT +!
       else 1 SCAN +! then
    repeat ;
 
 : LAND-COMMIT ( n -- ) {: idx:n :}
-   idx COMMIT-ROW {: row:^ :}
-   row COMMIT.REG @ {: reg:n :}
+   idx COMMIT-AT {: commit:^ :}
+   commit COMMIT.REG @ {: reg:n :}
    WRITTEN-LAST @ reg MASK-BIT and 0 <> if E-CONFLICT throw then
    WRITTEN-LAST @ reg MASK-BIT or WRITTEN-LAST !
-   row COMMIT.VALUE @ reg REG! ;
+   commit COMMIT.VALUE @ reg REG! ;
 
 : OVERLAP? ( n n -- bool ) {: a:n b:n :}
-   a STORE-ROW {: first:^ :} b STORE-ROW {: second:^ :}
+   a STORE-AT {: first:^ :} b STORE-AT {: second:^ :}
    first STORE.ADDRESS @ {: start:n :} start first STORE.SIZE @ + {: limit:n :}
    second STORE.ADDRESS @ {: other:n :} other second STORE.SIZE @ + {: other-limit:n :}
    start other-limit < other limit < and ;
 
 : LAND-STORE ( n -- ) {: idx:n :}
    idx 0 ?do idx i OVERLAP? if E-CONFLICT throw then loop
-   idx STORE-ROW {: row:^ :}
-   row STORE.SIZE @ 1 = if row STORE.VALUE @ row STORE.ADDRESS @ BYTE! else row STORE.VALUE @ row STORE.ADDRESS @ WORD! then ;
+   idx STORE-AT {: store:^ :}
+   store STORE.SIZE @ 1 = if store STORE.VALUE @ store STORE.ADDRESS @ BYTE! else store STORE.VALUE @ store STORE.ADDRESS @ WORD! then ;
 
 \ Two writes on one register in one cycle, or overlapping stores, are undefined
 \ on the chip: E-CONFLICT.

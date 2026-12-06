@@ -23,15 +23,15 @@ using C6XFACTS
 16 constant FIXUP-MAX
 256 constant PENDING-MAX
 2048 constant CYCLE-MAX
-BEGIN-STRUCTURE ROW-BYTES                   \ a pending instruction and its facts
-   CELL +FIELD ROW.WORD
-   CELL +FIELD ROW.UNIT
-   CELL +FIELD ROW.CROSS
-   CELL +FIELD ROW.READS
-   CELL +FIELD ROW.WRITES
-   CELL +FIELD ROW.LOADS
-   CELL +FIELD ROW.MEMORY
-   CELL +FIELD ROW.SIDE
+BEGIN-STRUCTURE PENDING-BYTES               \ a pending instruction and its facts
+   CELL +FIELD PENDING.WORD
+   CELL +FIELD PENDING.UNIT
+   CELL +FIELD PENDING.CROSS
+   CELL +FIELD PENDING.READS
+   CELL +FIELD PENDING.WRITES
+   CELL +FIELD PENDING.LOADS
+   CELL +FIELD PENDING.MEMORY
+   CELL +FIELD PENDING.SIDE
 END-STRUCTURE
 BEGIN-STRUCTURE SLOT-BYTES                  \ one cycle's resources
    CELL +FIELD SLOT.UNITS                   \ units used
@@ -48,8 +48,8 @@ END-STRUCTURE
 create WORDS WORDS-MAX cells allot
 create FIXUPS FIXUP-MAX FIXUP-BYTES * allot
 create PERMITTED HELPER-COUNT cells allot   \ register bit masks: A0..A31 bits 0..31, B0..B31 bits 32..63
-create PENDING PENDING-MAX ROW-BYTES * allot
-create CYCLE-OF PENDING-MAX cells allot     \ the cycle each pending row issues in
+create PENDING PENDING-MAX PENDING-BYTES * allot
+create CYCLE-OF PENDING-MAX cells allot     \ the cycle each pending instruction issues in
 create SLOTS CYCLE-MAX SLOT-BYTES * allot
 variable LEN
 variable FIXUP-COUNT
@@ -80,25 +80,26 @@ variable PACKET-START
 \ enough that its five delay slots hold the rest of the block and every load
 \ has landed when the target runs, so no successor needs to know the block.
 
-: ROW ( n -- ^n ) ROW-BYTES * PENDING + CELL-VIEW ;
-: P-WORD ( n -- n ) ROW ROW.WORD @ ;
-: P-UNIT ( n -- n ) ROW ROW.UNIT @ ;
-: P-CROSS ( n -- n ) ROW ROW.CROSS @ ;
-: P-READS ( n -- n ) ROW ROW.READS @ ;
-: P-WRITES ( n -- n ) ROW ROW.WRITES @ ;
-: P-LOADS ( n -- n ) ROW ROW.LOADS @ ;
-: P-MEMORY ( n -- n ) ROW ROW.MEMORY @ ;
-: P-SIDE ( n -- n ) ROW ROW.SIDE @ ;
+: PENDING-AT ( n -- ^n ) PENDING-BYTES * PENDING + CELL-VIEW ;
+: P-WORD ( n -- n ) PENDING-AT PENDING.WORD @ ;
+: P-UNIT ( n -- n ) PENDING-AT PENDING.UNIT @ ;
+: P-CROSS ( n -- n ) PENDING-AT PENDING.CROSS @ ;
+: P-READS ( n -- n ) PENDING-AT PENDING.READS @ ;
+: P-WRITES ( n -- n ) PENDING-AT PENDING.WRITES @ ;
+: P-LOADS ( n -- n ) PENDING-AT PENDING.LOADS @ ;
+: P-MEMORY ( n -- n ) PENDING-AT PENDING.MEMORY @ ;
+: P-SIDE ( n -- n ) PENDING-AT PENDING.SIDE @ ;
 : P-CYCLE ( n -- n ) cells CYCLE-OF + @ ;
 : SLOT ( n -- ^n ) SLOT-BYTES * SLOTS + CELL-VIEW ;
 : FIXUP ( n -- ^n ) FIXUP-BYTES * FIXUPS + CELL-VIEW ;
 
-: FILL-ROW ( n n -- ) {: w:n idx:n :}
+: FILL-PENDING ( n n -- ) {: w:n idx:n :}
    w CLASSIFY C6XFACTS-FACTS:UNMAKE
    {: unit:n cross:n reads:n writes:n loads:n memory:n side:n branch:bool idle:n :}
-   idx ROW {: row:^ :}
-   w row ROW.WORD ! unit row ROW.UNIT ! cross row ROW.CROSS ! reads row ROW.READS !
-   writes row ROW.WRITES ! loads row ROW.LOADS ! memory row ROW.MEMORY ! side row ROW.SIDE ! ;
+   idx PENDING-AT {: pending:^ :}
+   w pending PENDING.WORD ! unit pending PENDING.UNIT ! cross pending PENDING.CROSS !
+   reads pending PENDING.READS ! writes pending PENDING.WRITES ! loads pending PENDING.LOADS !
+   memory pending PENDING.MEMORY ! side pending PENDING.SIDE ! ;
 
 : EMIT ( instruction -- )
    PENDING-COUNT @ PENDING-MAX >= if E-CAPACITY throw then
@@ -106,11 +107,11 @@ variable PACKET-START
    w CLASSIFY C6XFACTS-FACTS:UNMAKE
    {: unit:n cross:n reads:n writes:n loads:n memory:n side:n branch:bool idle:n :}
    idle 0 <> branch or if E-OPERAND throw then              \ idles and branches belong to the scheduler
-   w PENDING-COUNT @ FILL-ROW 1 PENDING-COUNT +! ;
+   w PENDING-COUNT @ FILL-PENDING 1 PENDING-COUNT +! ;
 
 : RAISE ( n -- ) READY @ max READY ! ;
 
-\ Raises READY so row idx keeps its sequential meaning after the placed row j.
+\ Raises READY so instruction idx keeps its sequential meaning after the placed instruction j.
 : AFTER ( n n -- ) {: idx:n j:n :}
    j P-CYCLE {: c:n :}
    idx P-READS {: reads:n :} idx P-WRITES {: writes:n :} idx P-LOADS {: loads:n :}
@@ -126,7 +127,7 @@ variable PACKET-START
    j P-LOADS loads and 0 <> if c 1+ RAISE then
    j P-MEMORY 0 <> idx P-MEMORY 0 <> and j P-MEMORY 1 = idx P-MEMORY 1 = and 0= and if c 1+ RAISE then ;
 
-\ Whether cycle has room for row idx: its unit, its cross path (one register
+\ Whether cycle has room for instruction idx: its unit, its cross path (one register
 \ per path per cycle) and, for a memory access, its data path.
 : FREE? ( n n -- bool ) {: idx:n cycle:n :}
    cycle SLOT {: slot:^ :}
@@ -145,7 +146,7 @@ variable PACKET-START
    idx P-MEMORY 0 <> if slot SLOT.SIDES @ idx P-SIDE MASK-BIT or slot SLOT.SIDES ! then
    cycle idx cells CYCLE-OF + ! ;
 
-\ Places row idx in the earliest legal cycle after rows 0 to idx-1.
+\ Places instruction idx in the earliest legal cycle after instructions 0 to idx-1.
 : PLACE ( n -- ) {: idx:n :}
    0 READY !
    idx 0 ?do idx i AFTER loop
@@ -169,9 +170,9 @@ variable PACKET-START
       i P-LOADS 0 <> if i P-CYCLE LOAD-LATENCY + DRAIN @ max DRAIN ! then
    loop ;
 
-: BRANCH-UNIT! ( n -- ) PENDING-COUNT @ ROW ROW.UNIT ! ;
+: BRANCH-UNIT! ( n -- ) PENDING-COUNT @ PENDING-AT PENDING.UNIT ! ;
 
-\ Places the branch row, index PENDING-COUNT, after the block; a relative
+\ Places the branch instruction, index PENDING-COUNT, after the block; a relative
 \ branch takes whichever .S unit is free first.
 : PLACE-BRANCH ( n -- ) {: flexible:n :}
    PENDING-COUNT @ {: b:n :}
@@ -200,7 +201,7 @@ variable PACKET-START
       IDLE-RUN @ n - IDLE-RUN !
    repeat ;
 
-\ Lays out one cycle: its rows chained by the p bit, or one more idle cycle.
+\ Lays out one cycle: its instructions chained by the p bit, or one more idle cycle.
 : LAYOUT-CYCLE ( n n -- ) {: cycle:n count:n :}
    -1 PACKET-START !
    count 0 ?do
@@ -213,7 +214,7 @@ variable PACKET-START
    loop
    PACKET-START @ 0 < if 1 IDLE-RUN +! then ;
 
-\ Lays out total cycles of count rows; the branch row, when present, is the last.
+\ Lays out total cycles of count instructions; the branch instruction, when present, is the last.
 : LAYOUT ( n n -- ) {: total:n count:n :}
    -1 BRANCH-AT ! 0 IDLE-RUN !
    total 0 ?do i count LAYOUT-CYCLE loop
@@ -228,7 +229,7 @@ variable PACKET-START
 \ returns the word index the branch landed at, for patching.
 : CLOSE ( n n -- n ) {: w:n flexible:n :}
    PENDING-COUNT @ PENDING-MAX >= if E-CAPACITY throw then
-   w PENDING-COUNT @ FILL-ROW
+   w PENDING-COUNT @ FILL-PENDING
    SCHEDULE-BLOCK flexible PLACE-BRANCH
    READY @ 6 + PENDING-COUNT @ 1+ LAYOUT
    BRANCH-AT @ ;
@@ -265,17 +266,17 @@ variable PACKET-START
 : FORWARD ( n n -- n ) {: guard:n inverted:n :}
    FIXUP-COUNT @ FIXUP-MAX >= if E-CAPACITY throw then
    0 0 guard inverted REL INSTRUCTION>N 1 CLOSE {: at:n :}
-   FIXUP-COUNT @ FIXUP {: row:^ :}
-   at row FIXUP.AT ! guard row FIXUP.GUARD ! inverted row FIXUP.INVERTED ! BRANCH-SIDE @ row FIXUP.SIDE !
+   FIXUP-COUNT @ FIXUP {: fixup:^ :}
+   at fixup FIXUP.AT ! guard fixup FIXUP.GUARD ! inverted fixup FIXUP.INVERTED ! BRANCH-SIDE @ fixup FIXUP.SIDE !
    FIXUP-COUNT @ 1 FIXUP-COUNT +! ;
 
 : RESOLVE ( n -- ) {: ref:n :}
-   ref FIXUP {: row:^ :}
-   row FIXUP.AT @ 0 < if E-OPERAND throw then               \ resolved twice
+   ref FIXUP {: fixup:^ :}
+   fixup FIXUP.AT @ 0 < if E-OPERAND throw then               \ resolved twice
    HERE {: target:n :}
-   row FIXUP.AT @ {: at:n :}
-   at row FIXUP.SIDE @ at target DISPLACEMENT row FIXUP.GUARD @ row FIXUP.INVERTED @ REL PATCH
-   -1 row FIXUP.AT ! ;
+   fixup FIXUP.AT @ {: at:n :}
+   at fixup FIXUP.SIDE @ at target DISPLACEMENT fixup FIXUP.GUARD @ fixup FIXUP.INVERTED @ REL PATCH
+   -1 fixup FIXUP.AT ! ;
 
 : RETURN ( -- ) 3 B ENC-B-REG INSTRUCTION>N 0 CLOSE drop ;
 

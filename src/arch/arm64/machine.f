@@ -83,12 +83,12 @@ WIDEST constant SLOT-WIDTH-N
    NMACH-OFFSCALE:BY-WIDTH WIDTHS-N BACK-MAX-N
    NMACH:MACHINE NMACH:ID ;
 
-DESCRIBE constant ROW
+DESCRIBE constant MACHINE-ID
 
 public
 
 \ ---- the description ---------------------------------------------------------
-: MACHINE ( -- NMACH:mach )   ROW NMACH:BY-ID ;
+: MACHINE ( -- NMACH:mach )   MACHINE-ID NMACH:BY-ID ;
 
 \ ---- the register files -------------------------------------------------------
 : FILE-SIZE ( -- n )      FILE-N ;

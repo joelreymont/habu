@@ -195,15 +195,15 @@ variable KERNEL-N                    \ the kernel routines this link added
    e NSHADOW:ADDR-SITES 0 ?do e i ADDR-SITE+ loop ;
 
 
-\ A kept address row: a data cell's image offset, or an xt cell's function's
+\ A kept address cell: a data cell's image offset, or an xt cell's function's
 \ table slot.
-: ROW+ ( n -- )
-   {: row:n :}
-   row IMAGE-OFF {: off:n :}
+: KEPT-CELL+ ( n -- )
+   {: entry:n :}
+   entry IMAGE-OFF {: off:n :}
    off CELL-FITS
-   row CELL-VALUE {: v:n :}
+   entry CELL-VALUE {: v:n :}
    v 0= if exit then
-   row DATA-ENTRY? if off NEMIT:ADDR-DATA  v DATA-OFFSET  WLINK:DATA-CELL+ exit then
+   entry DATA-ENTRY? if off NEMIT:ADDR-DATA  v DATA-OFFSET  WLINK:DATA-CELL+ exit then
    v CALLEE {: h:n :}
    h 0< if exit then
    off NEMIT:ADDR-CODE  h SLOT  WLINK:DATA-CELL+ ;
@@ -266,11 +266,11 @@ variable KERNEL-N                    \ the kernel routines this link added
    loop ;
 
 
-\ The copy's kept rows; the index mapping address is zeroed, as link-data.f
+\ The copy's kept cells; the index mapping address is zeroed, as link-data.f
 \ HEADER-CELLS zeroes it.
 : DATA+ ( -- )
    KEPT-COPY
-   ['] ROW+ EACH-KEPT
+   ['] KEPT-CELL+ EACH-KEPT
    0 ADDRESS-CELLS:INDEX-CELL COPY-AT LE:U64! ;
 
 \ The copy's bytes [from, to) at the same offsets of WLINK's image.

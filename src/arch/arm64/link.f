@@ -64,7 +64,7 @@ public
    loop ;
 
 
-\ v written as the address value at site of a row of kind in emission bytes b, s of them;
+\ v written as the address value of kind at site in emission bytes b, s of them;
 \ a code site, whose value depends on where it runs, becomes `adrp rd, 0; add rd, rd, 0`.
 : ADDRESS! ( n ^u8 n n n -- )
    {: v:n b:^ s:n site:n kind:n :}
