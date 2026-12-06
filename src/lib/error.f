@@ -803,7 +803,6 @@ generates: FAULT ( -- n )
 -9173 s" the listed names do not fit the buffer given" ERROR:CODE E-FS-LIST-CAPACITY
 -9180 s" a TCP argument out of range: a length, port, timeout, address or backlog" ERROR:CODE E-TCP4-OPERAND
 -9183 s" the OS answered a socket call with a result it cannot give: a send of no bytes, a cancelled wait, a failed fcntl or a failed poll" ERROR:FAULT E-TCP4-RESULT
--9220 s" a device index out of range, or a terminal line longer than the buffer" ERROR:CODE E-GENIO-OPERAND
 -9221 s" a device handle that is stale or closing, or a host with no FIONREAD" ERROR:CODE E-GENIO-STATE
 -9222 s" a device read or write failed, or the device faulted earlier" ERROR:CODE E-GENIO-IO
 -9230 s" CURL's transfer loop did not start: curl_global_init or curl_multi_init failed, the loop could not be woken, or the loop's thread did not start" ERROR:FAULT E-CURL-LOOP

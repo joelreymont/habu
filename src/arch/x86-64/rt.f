@@ -51,12 +51,12 @@ public
 
 \ The label of the output funnel's device arm (GENIO-OUT), the twin of habu2.f's
 \ LGENIOOUT; X64KERNEL:HELPERS, makes it and emits the arm (src/habu/kernel-x64.f).
-\ Entered with rdi the OUT-CELL index, rsi the span and rdx its length.
+\ Entered with rdi the OUT-CELL handle, rsi the span and rdx its length.
 variable LGENIOOUT
 
 \ Write the span rsi, rdx to the current output device: the twin of G-OUT.
 \ THE TERMINAL PATH PAYS ONE LOAD AND ONE COMPARE: OUT-CELL zero writes fd 1
-\ in place, and any other index leaves for LGENIOOUT with the index in rdi,
+\ in place, and any other handle leaves for LGENIOOUT with the handle in rdi,
 \ where the write would have put its descriptor. It clobbers rax rcx rdx rsi
 \ rdi r8-r11 and no VM register, since the device arm calls a compiled xt.
 : G-OUT ( -- )

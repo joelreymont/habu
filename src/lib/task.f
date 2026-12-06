@@ -1121,8 +1121,9 @@ TCB-CHUNK-BYTES CELL - TCB-REC-BYTES / constant TCB-POOL-N
    \ at the region's zero reads the engine's and loses argument 0.
    data-base reg APP-ENTRY:XT-CELL TASK-COPY-CELL
    data-base reg POLICY-ABI:KEYWORD-CELL TASK-COPY-CELL
-   \ A task starts on its creator's devices; row indices and a code address need
-   \ no relocation. It is inside no operation: the guard and active cell start 0.
+   \ A task starts on its creator's devices; device handles and a code
+   \ address need no relocation. It is inside no operation: the guard and
+   \ active cell start 0.
    data-base reg GENIO-ABI:OUT-CELL TASK-COPY-CELL
    data-base reg GENIO-ABI:IN-CELL TASK-COPY-CELL
    data-base reg GENIO-ABI:WRITE-CELL TASK-COPY-CELL

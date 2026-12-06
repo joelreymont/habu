@@ -214,11 +214,8 @@ CAST: CHUNK>N ( ^u8 -- n )
    g 1 and 0= if false exit then
    s GEN-OF g = ;
 
-: ROW-OF ( ^table<t> n -- ^t )
-   SLOT HIDDEN-BYTES + >ROW ;
-
 : HANDLE-ROW ( ^table<t> n -- ^t )
-   NUMBER-MASK and ROW-OF ;
+   NUMBER-MASK and SLOT HIDDEN-BYTES + >ROW ;
 
 : FIND-AT ( ^table<t> n ^n -- nullable<t> ) {: tb:^ h:n cell:^ :}
    cell atomic@ h OPEN-GEN? 0= if NULLABLE:NONE exit then
@@ -272,9 +269,9 @@ public
    tb FREE-POP dup 0<> if exit then
    drop tb FRESH ;
 
-\ The row of a number the caller holds; no check.
+\ The row of a number the caller holds, or of a handle of it; no check.
 : AT ( ^table<t> n -- ^t )
-   ROW-OF ;
+   HANDLE-ROW ;
 
 \ Gives back a held row, unless its next odd generation would pass GEN-MAX:
 \ then no handle could name its next fill, and it is spent.

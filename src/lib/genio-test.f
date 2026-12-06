@@ -12,6 +12,9 @@
 \ main task holds three; the next open takes one of the first nine rows.
 \ One task opens 300 devices, types to each and closes each; a device opened
 \ after takes a row one of them held, and the old handle is stale.
+\ Three tasks close one shared handle 1,000,000 times each, the winner opening
+\ the next; a stale handle's close never closes a later open of its row.
+\ A device's close operation reads its own state.
 \ The REPL reads the current input device's lines, an empty one and one a word
 \ reads included, and ends at its end of input.
 \ Run: bin/hb --load src/lib/genio-test.f </dev/null
@@ -290,6 +293,60 @@ TASK:MIN-STACK TASK:TASK CHURN-C
    [: old GENIO:>DEVICE GENIO:CLOSE ;] catch GENIO:E-STATE T=
    [: fresh GENIO:>DEVICE GENIO:CLOSE ;] catch 0 T= ;
 
+\ ---- closes racing on one handle ---------------------------------------------
+\ Each handle published is closed once, but the last: were a stale handle's
+\ close to close a later open of its row, the sums would differ by a multiple
+\ of 2^32, that open's handle never counted won. Correct code never fails it;
+\ a two-step close fails it by chance, hence the rounds.
+1000000 constant RACE-ROUNDS
+TASK:MIN-STACK TASK:TASK RACE-A
+TASK:MIN-STACK TASK:TASK RACE-B
+TASK:MIN-STACK TASK:TASK RACE-C
+variable RACE-H                        \ the shared handle
+variable RACE-PUB                      \ the sum of the handles published
+variable RACE-WON                      \ the sum of the handles whose close won
+variable RACE-ODD                      \ closes failed with a code but E-STATE
+
+: RACE-PUBLISH ( -- )
+   QUIET GENIO:DEVICE>N {: new:n :}
+   new RACE-PUB atomic-add drop
+   new RACE-H atomic! ;
+
+: RACE-ROUND ( -- )
+   RACE-H atomic@ {: h:n :}
+   [: h GENIO:>DEVICE GENIO:CLOSE ;] catch {: code:n :}
+   code 0= if h RACE-WON atomic-add drop RACE-PUBLISH exit then
+   code GENIO:E-STATE <> if 1 RACE-ODD atomic-add drop then ;
+
+: RACE-BODY ( -- )
+   RACE-ROUNDS 0 ?do RACE-ROUND loop
+   0 TASK:RETURN ;
+
+: T-STALE-CLOSE ( -- )
+   s" a stale handle's close never closes a later open of its row" T-LABEL
+   0 RACE-PUB !  0 RACE-WON !  0 RACE-ODD !
+   RACE-PUBLISH
+   ['] RACE-BODY RACE-A TASK:ACTIVATE
+   ['] RACE-BODY RACE-B TASK:ACTIVATE
+   ['] RACE-BODY RACE-C TASK:ACTIVATE
+   RACE-A CHURN-JOIN  RACE-B CHURN-JOIN  RACE-C CHURN-JOIN
+   RACE-ODD @ 0 T=
+   RACE-PUB @ RACE-WON @ - RACE-H @ - 0 T=
+   RACE-H @ GENIO:>DEVICE GENIO:CLOSE ;
+
+\ ---- a close operation's own state -------------------------------------------
+variable CLOSE-STATE
+
+: CLOSE-SEES ( -- ) GENIO:SELF-STATE CLOSE-STATE ! ;
+
+: T-CLOSE-STATE ( -- )
+   s" a device's close operation reads its own state" T-LABEL
+   0 CLOSE-STATE !
+   [: NO-EMIT ;] [: NO-KEY ;] [: NO-READY? ;] [: NO-READ ;]
+   [: NO-WRITE ;] [: NO-ACCEPT ;] [: NOTHING ;] [: CLOSE-SEES ;] 77 GENIO:DEVICE
+   GENIO:CLOSE
+   CLOSE-STATE @ 77 T= ;
+
 \ ---- the worker ---------------------------------------------------------------
 \ The worker's line is released on its exit chain, which TASK:JOIN has run.
 : READER-BODY ( -- )
@@ -361,6 +418,8 @@ public
    T-RESTORE-REUSED
    T-EARLY-TASK
    T-MANY-DEVICES
+   T-STALE-CLOSE
+   T-CLOSE-STATE
    T-REPL-DEVICE
    T-REPORT ;
 

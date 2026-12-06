@@ -247,7 +247,7 @@ CELL 4 * constant DIAG-BYTES
    colon s" : " X64CODE:DATA-AFTER
    done X64CODE:LBL, ;
 
-\ (GENIO-OUT) ( rdi = device row, rsi = span, rdx = length ): a busy funnel
+\ (GENIO-OUT) ( rdi = device handle, rsi = span, rdx = length ): a busy funnel
 \ writes fd 1, so a device's own output reaches the terminal.
 : GENIO-HELPER, ( -- )
    LGENIOOUT @ >LABEL {: start:label :}

@@ -262,7 +262,7 @@ package ENGINE-EMIT
 
 private
 
-\ (GENIO-OUT) ( x0 = device row, x1 = span address, x2 = length ): a busy funnel
+\ (GENIO-OUT) ( x0 = device handle, x1 = span address, x2 = length ): a busy funnel
 \ writes fd 1. A throw out of the write is restored by its catch frame, not here.
 : EMIT-GENIO-OUT ( -- )
    LBL LBL LBL {: term:label done:label end:label :}

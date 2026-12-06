@@ -105,7 +105,7 @@ public
 \ write to fd 2 directly, so a failing engine reports on the descriptor it
 \ started with however a program routed its output.
 \
-\ THE TERMINAL PATH PAYS ONE LOAD AND ONE COMPARE: only a non-zero device index
+\ THE TERMINAL PATH PAYS ONE LOAD AND ONE COMPARE: only a non-zero device handle
 \ leaves for LGENIOOUT, and only that branch frames the call. x0 is the scratch
 \ because every caller loads the descriptor into it next, so no site has to say
 \ which of its registers are live.

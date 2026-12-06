@@ -367,10 +367,10 @@ $680 constant FD-PTR-CELL
 \ $7FF8 (the funnel's first instruction is `DATA <off> LDR`) and DATA-START.
 package GENIO-ABI
 public
-$600 constant OUT-CELL             \ output device row, 0 = the built-in terminal
-$608 constant IN-CELL              \ input device row, 0 = the built-in terminal
+$600 constant OUT-CELL             \ output device's handle, 0 = the built-in terminal
+$608 constant IN-CELL              \ input device's handle, 0 = the built-in terminal
 $610 constant BUSY-CELL            \ output-funnel re-entrancy guard (0 = idle)
-$618 constant ACTIVE-CELL          \ device index an operation is running for (0 = none)
+$618 constant ACTIVE-CELL          \ handle of the device an operation runs for (0 = the terminal)
 $620 constant WRITE-CELL           \ OUT-CELL's write handler, stored undeclared: no image holds one
 WRITE-CELL 8 + constant END
 ;package
