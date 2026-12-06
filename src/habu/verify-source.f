@@ -19,9 +19,9 @@
 \ throws on keeps the record its throw carried.
 \
 \ A skipped top-level string literal is kept in one slot so the string the
-\ scanner would otherwise discard reaches the row that replays it: a string
-\ loader's path and a name before a call of a word a names: row marks. The
-\ slot holds the bytes the engine's literal makes: a plain literal's source
+\ scanner would otherwise discard reaches the reader that replays it: a string
+\ loader's path and a name before a call of a word a names: declaration marks.
+\ The slot holds the bytes the engine's literal makes: a plain literal's source
 \ span, an escaped one's decoded payload. It resets per NEXT-SCAN call, so at a
 \ token it holds the literal before it in the same statement, if any. The
 \ literal's kind is kept too, 0 when there
@@ -37,7 +37,7 @@
 \ reads an older answer after the next decode. A top-level literal's answer
 \ goes to the slot, which the handlers of the tokens after it read before the
 \ next NEXT-SCAN resets it. Only the string loaders and a call of a word a
-\ names: row marks read the slot; a body literal keeps only its kind.
+\ names: declaration marks read the slot; a body literal keeps only its kind.
 \
 \ A composition rejects the top-level loader forms discovery rejects, where it
 \ meets them, so that walk need not run first: a path that is no literal, a
@@ -51,23 +51,23 @@
 \ A composition loads no file a definition names: a word's run is no part of
 \ the check, so the ordinary effect checker judges its runtime loader calls.
 \
-\ Definer rows: a `create … does>` definition is a definer, and every word it
+\ Definers: a `create … does>` definition is a definer, and every word it
 \ creates takes the clause's declared effect, a `TRUSTED:` definer's included,
-\ whose head is asserted but whose clause is checked. The rows are
+\ whose head is asserted but whose clause is checked. The definers are
 \ learned from the source, not listed, so library definers put no names in the
 \ engine; a definer that makes definitions at load, built or from evaluated text,
 \ marks the statement's wordlist instead, leaving what it defines to the run,
-\ while a `generates:` row and a FUNCTION: or CALLBACK: group are still read. A
-\ row is keyed by the checker's symbol id for the definer's name, so every
-\ spelling resolves through the checker's scope chain. A rewound scope
-\ truncates those ids, so the row count is one of the marks the checker's
-\ rollback frame rewinds: every scope releases the rows recorded inside it, and
-\ no row outlives the ids it names. `undefine` appends a row with no effect,
-\ DEFINER-FIND reads the newest row for a name, and a rewound scope releases a
-\ retirement with the rest of its rows. Each row's effect lies in DEFINER-SIG,
-\ a byte row: a newer effect is appended, so the bytes past the last effect a
-\ live row holds are free. Growth may move DEFINER-SIG, so an effect is read
-\ where it lies only until the next one is recorded.
+\ while a `generates:` declaration and a FUNCTION: or CALLBACK: group are still
+\ read. A definer's entry is keyed by the checker's symbol id for its name, so
+\ every spelling resolves through the checker's scope chain. A rewound scope
+\ truncates those ids, so the entry count is one of the marks the checker's
+\ rollback frame rewinds: every scope releases the entries recorded inside it,
+\ and no entry outlives the ids it names. `undefine` appends an entry with no
+\ effect, DEFINER-FIND reads the newest entry for a name, and a rewound scope
+\ releases a retirement with the rest of its entries. Each entry's effect lies
+\ in DEFINER-SIG, a byte buffer: a newer effect is appended, so the bytes past
+\ the last effect a live entry holds are free. Growth may move DEFINER-SIG, so
+\ an effect is read where it lies only until the next one is recorded.
 \
 \ Straight-line wrappers: a body whose tokens hold exactly one definer call and
 \ no control flow, quotation or bracket creates whatever that definer creates.
@@ -75,8 +75,8 @@
 \ record nothing, and the created word then stays unknown. Only a definer this
 \ pre-pass read is counted: the checker's body walk learns a wrapper of a
 \ resident definer, while a definer read here leaves the checker no created
-\ effect, so only the definer rows know what it makes. Only a certified body is
-\ learned: one deferred to the run names a word only the run can see, which may
+\ effect, so only the definer table knows what it makes. Only a certified body
+\ is learned: one deferred to the run names a word only the run can see, which may
 \ itself be a definer.
 \
 \ A storage definer's declaration is read as its definer reads it, on one line:
@@ -90,15 +90,16 @@
 \
 \ `parses: W n` bounds W to n raw tokens; `parses-through: W n ( E1 E2 )` to n
 \ and then every token through the first one equal byte for byte to a listed
-\ terminator, inclusive. A row is trusted and never compared with W's body: the
-\ call stays the run's, but the scan goes on after it. For a binding none of
-\ this scan's rows names, it reads the row the load kept for the symbol the
-\ find selects, which a word's facts text gives back: an engine-provided file,
-\ which it never reads, states its rows there. A row of this scan is keyed by
-\ the checker owner whose scope selected it and by the binding the top-level find selects
-\ for W, its symbol and visible record's offset + 1, never by spelling or
-\ symbol alone: a redefinition, an `undefine` or another owner selects a
-\ binding no row names. A later row for a binding wins.
+\ terminator, inclusive. A declaration is trusted and never compared with W's
+\ body: the call stays the run's, but the scan goes on after it. For a binding
+\ none of this scan's declarations names, it reads the one the load kept for
+\ the symbol the find selects, which a word's facts text gives back: an
+\ engine-provided file, which it never reads, states its declarations there. A
+\ declaration this scan reads is keyed by the checker owner whose scope
+\ selected it and by the binding the top-level find selects for W, its symbol
+\ and visible record's offset + 1, never by spelling or symbol alone: a
+\ redefinition, an `undefine` or another owner selects a binding no
+\ declaration names. A later declaration for a binding wins.
 \
 \ A top-level loader's load in the subject's first visit arms its operand span
 \ right before it runs; the load takes the span before it descends, and
@@ -116,8 +117,8 @@
 \ `EPRIM:` and `EPPRIM:` rows end at the first `EPRIM;` or `ECLOSE-PRIVATE`
 \ that is not a `REF` operand. A row is known by its opener's spelling: a
 \ binding cannot tell prims.f's opener from its own definition when the scan
-\ reads prims.f. No `parses-through:` row can bound an engine row: prims.f
-\ loads before that word is defined.
+\ reads prims.f. No `parses-through:` declaration can bound an engine row:
+\ prims.f loads before that word is defined.
 \
 \ A top-level token no arm acts on is one the load runs; `'` ticks its operand.
 \ Under composition (the verifier's child, --all-errors and the check tool's
@@ -129,7 +130,7 @@
 \ define is the run's: from it to the next token the scan acts on (a
 \ definition, a loader, a definer) the stretch is deferred and nothing in it
 \ resolves. A renderer opens no stretch: it reads only its own text and is
-\ reported at its token when no row or group declares that text. The
+\ reported at its token when no declaration or group declares that text. The
 \ verifier's child reports each stop and stretch once, at its token, and
 \ answers `deferred` when nothing is rejected. A rejection opens a stretch too,
 \ unreported: the load stops at it, so the operands of a misspelt parsing word
@@ -256,12 +257,12 @@ TYPED-VARIABLE TOP-DEF def-state
 : DEF-CLOSED ( -- ) construct def-state closed TOP-DEF ! ;
 DEF-CLOSED
 DYNAMIC-BUFFER BODY-BUF u8
-\ Each run BODY-APPEND copies into BODY-BUF is a row of two cells: the body
+\ Each run BODY-APPEND copies into BODY-BUF has two cells in BODY-MAP: the body
 \ offset it starts at and the source offset it was read from. BODY$ hands the
-\ rows to the checker, so a record places its token at the file bytes the
+\ map to the checker, so a record places its token at the file bytes the
 \ scanner read.
-DYNAMIC-BUFFER BODY-ROW n
-variable BODY-ROWS
+DYNAMIC-BUFFER BODY-MAP n
+variable BODY-MAP-N
 
 \ The subject stays pinned across nested loads so a require back to it observes
 \ these bytes, and an include of it scans these bytes again.
@@ -743,13 +744,13 @@ variable LOCAL-DEPTH                          \ blocks open, counted while a loc
 : BODY-RESET ( -- )
    CSR-STATE @ CSR-PLACED = IF CSR-DONE CSR-STATE ! THEN
    0 BODY-U !
-   0 BODY-ROWS ! ;
+   0 BODY-MAP-N ! ;
 
-: BODY-ROW! ( n -- ) {: src:n :}
-   BODY-ROWS @ 2 * {: at:n :}
-   BODY-U @  at BODY-ROW !
-   src  at 1 + BODY-ROW !
-   BODY-ROWS @ 1 + BODY-ROWS ! ;
+: BODY-MAP! ( n -- ) {: src:n :}
+   BODY-MAP-N @ 2 * {: at:n :}
+   BODY-U @  at BODY-MAP !
+   src  at 1 + BODY-MAP !
+   BODY-MAP-N @ 1 + BODY-MAP-N ! ;
 
 \ The buffers grow to hold every run, so a body is never truncated: a dropped
 \ token would make a well-formed, wrong declaration. Both are reserved before
@@ -759,9 +760,9 @@ variable LOCAL-DEPTH                          \ blocks open, counted while a loc
    s STR:DATA SOURCE@ - {: src:n :}
    BODY-U @ s STR:LEN + 1 + {: end:n :}
    end BODY-BUF-RESERVE
-   BODY-ROWS @ 1 + 2 * BODY-ROW-RESERVE
+   BODY-MAP-N @ 1 + 2 * BODY-MAP-RESERVE
    src CSR-PLACE
-   src BODY-ROW!
+   src BODY-MAP!
    s STR:DATA  0 BODY-BUF BODY-U @ +  s STR:LEN BYTE-COPY
    32  BODY-U @ s STR:LEN + BODY-BUF c!
    end BODY-U ! ;
@@ -770,8 +771,8 @@ variable LOCAL-DEPTH                          \ blocks open, counted while a loc
 \ buffers; every check calls BODY$ again before it reads them.
 : BODY$ ( -- str )
    BODY-U @ 1 max BODY-BUF-RESERVE
-   BODY-ROWS @ 2 * 1 max BODY-ROW-RESERVE
-   0 BODY-BUF BODY-U @ >str 0 BODY-ROW BODY-ROWS @ REJECTION:MAP!
+   BODY-MAP-N @ 2 * 1 max BODY-MAP-RESERVE
+   0 BODY-BUF BODY-U @ >str 0 BODY-MAP BODY-MAP-N @ REJECTION:MAP!
    0 BODY-BUF BODY-U @ >str ;
 
 \ The body holds no closer, so the checker is told where it stands and rejects
@@ -1012,15 +1013,15 @@ EXPORT CHECKER-RESOLVE:HEAD-ROW
 : SEALED-NAME ( str n n -- ) {: s:str at:n tu:n :}
    s XREF-QUAL-INDEX {: q:n :}
    q 0 < IF s at tu SEALED-OPEN EXIT THEN
-   s STR:DATA q >str HEAD-ROW {: row:^ :}
-   row NULL-PTR = IF s STR:DATA q >str ELSE row XREF-NAME$ THEN SOURCE-SEALED? IF s at tu SEAL-STOP THEN
-   row NULL-PTR <> IF row XREF:SEALED? IF s at tu SEAL-STOP THEN THEN
+   s STR:DATA q >str HEAD-ROW {: entry:^ :}
+   entry NULL-PTR = IF s STR:DATA q >str ELSE entry XREF-NAME$ THEN SOURCE-SEALED? IF s at tu SEAL-STOP THEN
+   entry NULL-PTR <> IF entry XREF:SEALED? IF s at tu SEAL-STOP THEN THEN
    OPEN-SEALED? IF s at tu SEAL-STOP THEN
-   row NULL-PTR = IF false ELSE row XREF-PKG-PUBLIC data-base PKG-PUB-CELL + @ = THEN
+   entry NULL-PTR = IF false ELSE entry XREF-PKG-PUBLIC data-base PKG-PUB-CELL + @ = THEN
    0=  OWNER-SEALED?  and IF s at tu SEAL-STOP THEN
    SEALED-LOAD? 0= IF EXIT THEN
-   row NULL-PTR = IF EXIT THEN
-   row XREF-PKG-PUBLIC XREF-WID-PROTECTED? IF s at tu SEAL-STOP THEN ;
+   entry NULL-PTR = IF EXIT THEN
+   entry XREF-PKG-PUBLIC XREF-WID-PROTECTED? IF s at tu SEAL-STOP THEN ;
 
 \ The family name a declaration writes at byte AT: its token up to the
 \ first `<`, rejected as SEALED-NAME rejects a name. An empty one is left to
@@ -1111,8 +1112,8 @@ CAST: BINDING-ACTION ( n -- [ str -- n n n ] )
 
 \ The rest starts with the opener's one delimiter, which the blank BODY-APPEND
 \ writes after the opener stands for, so it joins past that delimiter: the
-\ checker reads the literal's bytes as the engine makes them, and a names: row
-\ binds the word they name.
+\ checker reads the literal's bytes as the engine makes them, and a names:
+\ declaration binds the word they name.
 : APPEND-STRING ( str -- ) {: t:str :}
    t BODY-APPEND
    t STRING-REST {: r:str :}
@@ -1299,7 +1300,7 @@ variable VISIT-FIRST
 variable VISIT-N
 DYNAMIC-BUFFER VISIT-PATHS u8           \ their paths, end to end
 variable VISIT-PATHS-U
-DYNAMIC-BUFFER VISIT-ROWS n             \ per visit, its path's offset and length
+DYNAMIC-BUFFER VISIT-SPANS n             \ per visit, its path's offset and length
 
 : VISIT-OPEN ( str -- )
    {: path:str :}
@@ -1308,24 +1309,24 @@ DYNAMIC-BUFFER VISIT-ROWS n             \ per visit, its path's offset and lengt
    off path STR:LEN + 1 + VISIT-PATHS-RESERVE
    path STR:DATA off VISIT-PATHS path STR:LEN BYTE-COPY
    off path STR:LEN + VISIT-PATHS-U !
-   VISIT-N @ 1 + 2 * VISIT-ROWS-RESERVE
-   off VISIT-N @ 2 * VISIT-ROWS !
-   path STR:LEN VISIT-N @ 2 * 1 + VISIT-ROWS !
+   VISIT-N @ 1 + 2 * VISIT-SPANS-RESERVE
+   off VISIT-N @ 2 * VISIT-SPANS !
+   path STR:LEN VISIT-N @ 2 * 1 + VISIT-SPANS !
    VISIT-N @ 1 + VISIT-N !
    VISIT-NEXT @ 1 + VISIT-NEXT !
    VISIT-NEXT @ VISIT-CUR ! ;
 
 : VISIT-IN? ( n -- bool )
-   VISIT-FIRST @ - {: row:n :}
-   row 0 >= row VISIT-N @ < and ;
+   VISIT-FIRST @ - {: idx:n :}
+   idx 0 >= idx VISIT-N @ < and ;
 
 \ The path visit V's file was resolved to, for a visit this composition made.
 : VISIT-PATH ( n -- str )
-   VISIT-FIRST @ - 2 * {: row:n :}
-   row VISIT-ROWS @ VISIT-PATHS  row 1 + VISIT-ROWS @ >str ;
+   VISIT-FIRST @ - 2 * {: idx:n :}
+   idx VISIT-SPANS @ VISIT-PATHS  idx 1 + VISIT-SPANS @ >str ;
 
 : VISITS-DROP ( -- )
-   VISIT-PATHS-RELEASE  VISIT-ROWS-RELEASE
+   VISIT-PATHS-RELEASE  VISIT-SPANS-RELEASE
    0 VISIT-PATHS-U !  0 VISIT-N !  0 VISIT-CUR ! ;
 
 \ Arm the checker with NAME, declared by the token from byte AT, U long, in the
@@ -1480,13 +1481,13 @@ CTL-RENDERS CTL-NOMINAL or constant MARK-NOMINAL
    NCOMP-DISPATCH:DECL-VERIFY-SOURCE-CLAUSE-OFF OWNER-XT CLAUSE-ACTION execute ;
 
 DYNAMIC-BUFFER DEFINER-SYM n
-DYNAMIC-BUFFER DEFINER-LEN n               \ its effect's length, 0 for a retired row
+DYNAMIC-BUFFER DEFINER-LEN n               \ its effect's length, 0 for a retired entry
 DYNAMIC-BUFFER DEFINER-AT n
-DYNAMIC-BUFFER DEFINER-GEN bool            \ its own `generates:` row states it
+DYNAMIC-BUFFER DEFINER-GEN bool            \ its own `generates:` declaration states it
 DYNAMIC-BUFFER DEFINER-SIG u8
 
-: DEFINER-SIG@ ( n -- str ) {: row:n :}
-   row DEFINER-AT @ DEFINER-SIG  row DEFINER-LEN @ >str ;
+: DEFINER-SIG@ ( n -- str ) {: idx:n :}
+   idx DEFINER-AT @ DEFINER-SIG  idx DEFINER-LEN @ >str ;
 
 : DEFINER-SIG-END ( -- n )
    0 VERIFY-DEFINER-N @
@@ -1495,7 +1496,7 @@ DYNAMIC-BUFFER DEFINER-SIG u8
       dup DEFINER-AT @ over DEFINER-LEN @ +  rot max swap
    REPEAT drop ;
 
-: DEFINER-FIND ( n -- n ) {: sym:n :}         \ sym's row + 1, 0 = no such definer
+: DEFINER-FIND ( n -- n ) {: sym:n :}         \ sym's entry + 1, 0 = no such definer
    sym 0= IF 0 EXIT THEN
    VERIFY-DEFINER-N @ BEGIN dup 0 > WHILE
       1 -
@@ -1508,14 +1509,14 @@ DYNAMIC-BUFFER DEFINER-SIG u8
 : DEFINER-APPEND ( n -- n )
    {: sym:n :}
    VERIFY-DEFINER-N @
-   {: row:n :}
-   row 1 + DEFINER-SYM-RESERVE  row 1 + DEFINER-LEN-RESERVE  row 1 + DEFINER-AT-RESERVE
-   row 1 + DEFINER-GEN-RESERVE
-   sym row DEFINER-SYM !  0 row DEFINER-LEN !  0 row DEFINER-AT !  false row DEFINER-GEN !
-   row 1 + VERIFY-DEFINER-N !
-   row ;
+   {: idx:n :}
+   idx 1 + DEFINER-SYM-RESERVE  idx 1 + DEFINER-LEN-RESERVE  idx 1 + DEFINER-AT-RESERVE
+   idx 1 + DEFINER-GEN-RESERVE
+   sym idx DEFINER-SYM !  0 idx DEFINER-LEN !  0 idx DEFINER-AT !  false idx DEFINER-GEN !
+   idx 1 + VERIFY-DEFINER-N !
+   idx ;
 
-: DEFINER-ROW ( n -- n ) {: sym:n :}
+: DEFINER-ENTRY ( n -- n ) {: sym:n :}
    sym DEFINER-FIND dup 0<> IF 1 - EXIT THEN drop
    sym DEFINER-APPEND ;
 
@@ -1526,40 +1527,41 @@ DYNAMIC-BUFFER DEFINER-SIG u8
    at u + DEFINER-SIG-RESERVE
    at ;
 
-\ A name with a live row keeps that row and takes the newer effect, which is
+\ A name with a live entry keeps that entry and takes the newer effect, which is
 \ what the run time does: a replacement clause replaces the old created-word
-\ effect. An empty effect holds no byte: its row's length is 0, which
+\ effect. An empty effect holds no byte: its entry's length is 0, which
 \ DEFINER-FIND reads as retired, and no place in DEFINER-SIG, which may hold no
 \ byte yet, is formed for it.
 : DEFINER-ADD ( str bool n -- ) {: sig:str gen:bool sym:n :}
    sym 0= IF EXIT THEN                        \ never recorded: nothing to hang it on
-   sym DEFINER-ROW
-   {: row:n :}
-   gen row DEFINER-GEN !
-   sig STR:LEN 0= IF 0 row DEFINER-AT !  0 row DEFINER-LEN !  EXIT THEN
+   sym DEFINER-ENTRY
+   {: idx:n :}
+   gen idx DEFINER-GEN !
+   sig STR:LEN 0= IF 0 idx DEFINER-AT !  0 idx DEFINER-LEN !  EXIT THEN
    sig STR:LEN DEFINER-ROOM
    {: at:n :}
    sig STR:DATA  at DEFINER-SIG  sig STR:LEN BYTE-COPY
-   at row DEFINER-AT !  sig STR:LEN row DEFINER-LEN ! ;
+   at idx DEFINER-AT !  sig STR:LEN idx DEFINER-LEN ! ;
 
-\ Give sym the effect row FROM holds, read where it lies once the room is made.
+\ Give sym the effect entry FROM holds, read where it lies once the room is
+\ made.
 : DEFINER-INHERIT ( n n -- ) {: from:n sym:n :}
    sym 0= IF EXIT THEN
-   sym DEFINER-ROW
-   {: row:n :}
+   sym DEFINER-ENTRY
+   {: idx:n :}
    from DEFINER-LEN @
    {: u:n :}
    u DEFINER-ROOM
    {: at:n :}
    from DEFINER-SIG@ STR:DATA  at DEFINER-SIG  u BYTE-COPY
-   at row DEFINER-AT !  u row DEFINER-LEN ! ;
+   at idx DEFINER-AT !  u idx DEFINER-LEN ! ;
 
 : DEFINER-RETIRE ( n -- )
    {: sym:n :}
    sym DEFINER-FIND 0= IF EXIT THEN
    sym DEFINER-APPEND drop ;
 
-\ The row of a token's definer + 1, 0 when it is no learned definer.
+\ The entry of a token's definer + 1, 0 when it is no learned definer.
 : DEFINER-OF ( str -- n ) {: s:str :}
    VERIFY-DEFINER-N @ 0= IF 0 EXIT THEN
    s FIND-SYM DEFINER-FIND ;
@@ -1699,9 +1701,9 @@ variable TICK-DOES-VERDICT
 \ does> clause, then checks the clause before the parent's closing check.
 \ Keep the parent's collected text and source map while judging the clause.
 DYNAMIC-BUFFER DOES-PARENT-BUF u8
-DYNAMIC-BUFFER DOES-PARENT-ROW n
+DYNAMIC-BUFFER DOES-PARENT-MAP n
 variable DOES-PARENT-U
-variable DOES-PARENT-ROWS
+variable DOES-PARENT-MAP-N
 PTR-VARIABLE DOES-CLOSER-A
 variable DOES-CLOSER-U
 variable DOES-DEF-VERDICT
@@ -1713,22 +1715,22 @@ variable DOES-CLAUSE-WHY
 PTR-VARIABLE DOES-CLAUSE-NAME-A
 variable DOES-CLAUSE-NAME-U
 
-\ The rows move cell by cell as the cells they are.
+\ The maps move cell by cell as the cells they are.
 : DOES-PARENT-ROOM ( n n -- ) {: u:n c:n :}
    u 1 max BODY-BUF-RESERVE  u 1 max DOES-PARENT-BUF-RESERVE
-   c 2 * 1 max BODY-ROW-RESERVE  c 2 * 1 max DOES-PARENT-ROW-RESERVE ;
+   c 2 * 1 max BODY-MAP-RESERVE  c 2 * 1 max DOES-PARENT-MAP-RESERVE ;
 
 : DOES-PARENT-KEEP ( -- )
-   BODY-U @ DOES-PARENT-U !  BODY-ROWS @ DOES-PARENT-ROWS !
-   DOES-PARENT-U @ DOES-PARENT-ROWS @ DOES-PARENT-ROOM
+   BODY-U @ DOES-PARENT-U !  BODY-MAP-N @ DOES-PARENT-MAP-N !
+   DOES-PARENT-U @ DOES-PARENT-MAP-N @ DOES-PARENT-ROOM
    0 BODY-BUF 0 DOES-PARENT-BUF DOES-PARENT-U @ BYTE-COPY
-   DOES-PARENT-ROWS @ 2 * 0 ?do i BODY-ROW @ i DOES-PARENT-ROW ! loop ;
+   DOES-PARENT-MAP-N @ 2 * 0 ?do i BODY-MAP @ i DOES-PARENT-MAP ! loop ;
 
 : DOES-PARENT-BACK ( -- )
-   DOES-PARENT-U @ DOES-PARENT-ROWS @ DOES-PARENT-ROOM
+   DOES-PARENT-U @ DOES-PARENT-MAP-N @ DOES-PARENT-ROOM
    0 DOES-PARENT-BUF 0 BODY-BUF DOES-PARENT-U @ BYTE-COPY
-   DOES-PARENT-ROWS @ 2 * 0 ?do i DOES-PARENT-ROW @ i BODY-ROW ! loop
-   DOES-PARENT-U @ BODY-U !  DOES-PARENT-ROWS @ BODY-ROWS ! ;
+   DOES-PARENT-MAP-N @ 2 * 0 ?do i DOES-PARENT-MAP @ i BODY-MAP ! loop
+   DOES-PARENT-U @ BODY-U !  DOES-PARENT-MAP-N @ BODY-MAP-N ! ;
 
 : REPORT-DOES-CLAUSE ( -- )
    DOES-CLAUSE-U @ 0= IF EXIT THEN
@@ -1762,7 +1764,7 @@ PTR-VARIABLE DEF-SIG-A                        \ its signature, inside the parens
 variable DEF-SIG-U
 variable WRAP-DEFINERS                        \ definer calls in this body …
 variable WRAP-CTL                             \ … and whether the line ever bent
-variable WRAP-ROW                             \ the definer row the last call names
+variable WRAP-DEFINER                             \ the definer the last call names
 variable WRAP-MAKES                           \ a `create` or definer call before any bend
 
 : DEF-NAME! ( -- )
@@ -1779,7 +1781,7 @@ variable WRAP-MAKES                           \ a `create` or definer call befor
    VERIFY-NAMED-BODY DOES-DEF-VERDICT ! ;
 
 : WRAP-RESET ( -- )
-   0 WRAP-DEFINERS !  0 WRAP-CTL !  0 WRAP-ROW !  0 WRAP-MAKES ! ;
+   0 WRAP-DEFINERS !  0 WRAP-CTL !  0 WRAP-DEFINER !  0 WRAP-MAKES ! ;
 
 : DEFINER-RECORD-AS ( str str -- ) {: sig:str ns:str :}
    sig false ns RECORD-SYM? DEFINER-ADD ;
@@ -1794,7 +1796,7 @@ variable WRAP-MAKES                           \ a `create` or definer call befor
    s WRAP-CTL-TOK? IF -1 WRAP-CTL ! EXIT THEN
    s s" create" STR:=CI IF -1 WRAP-MAKES ! EXIT THEN
    s DEFINER-OF dup 0<> IF
-      1 - WRAP-ROW !
+      1 - WRAP-DEFINER !
       WRAP-DEFINERS @ 1 + WRAP-DEFINERS !  -1 WRAP-MAKES !  EXIT
    THEN
    drop
@@ -1810,7 +1812,7 @@ variable WRAP-MAKES                           \ a `create` or definer call befor
 : VERIFY-WRAPPER ( -- )
    WRAP-CTL @ IF EXIT THEN
    WRAP-DEFINERS @ 1 <> IF EXIT THEN
-   WRAP-ROW @  DEF-NAME-A @ DEF-NAME-U @ >str RECORD-SYM?  DEFINER-INHERIT ;
+   WRAP-DEFINER @  DEF-NAME-A @ DEF-NAME-U @ >str RECORD-SYM?  DEFINER-INHERIT ;
 
 \ The live probe follows interpreter syntax. A selected public word can be
 \ probed by its qualified spelling even when the verifier's using mirror does
@@ -1951,7 +1953,8 @@ DYNAMIC-BUFFER TICK-QUAL u8
 \ compiled, so a definer it replays names a word that does not exist in this
 \ process and cannot be asked to prove otherwise.
 \ The registrar's CHECKER-ROW outcome, which alone tells a kept redeclaration
-\ from a rejected one. A quiet row's word is left to the run: it marks its name.
+\ from a rejected one. A quiet outcome leaves the word to the run: it marks its
+\ name.
 : DECL-SIGNATURE ( str str -- n ) {: name:str sig:str :}
    name sig
    NCOMP-DISPATCH:DECL-VERIFY-DECL-OFF OWNER-XT DECL-ACTION execute
@@ -1965,8 +1968,8 @@ DYNAMIC-BUFFER TICK-QUAL u8
 \ The checker's own guard rejects a colon definition, a cast, a typed storage
 \ definition and a re-export whose name its scope already holds, but a colon
 \ definition only once its body is checked, a storage definition once its type
-\ is read, and it keeps no place. Those rows ask the guard's question as soon as
-\ they have scanned the name, as the engine's wall and the check hook reject it
+\ is read, and it keeps no place. Those readers ask the guard's question as soon
+\ as they have scanned the name, as the engine's wall and the check hook reject it
 \ under --load, a name only the checker holds included.
 \ A definer the checker only trusts (variable, defer, TRUSTED:, ...) is left to
 \ the run, which names its duplicate as --load does, or first rejects an
@@ -2007,7 +2010,7 @@ defer ON-DEFINITION ( str str n str n n n n -- )
 
 \ Per read file, each bound use: span, resolved declaration path (borrowed) and
 \ span, symbol, visit; spans at the source's base; a primitive's visit is -2
-\ minus its PRIM-SPEC row, its declaration span 0 0 when unplaced; any other
+\ minus its PRIM-SPEC index, its declaration span 0 0 when unplaced; any other
 \ unplaced use: "", 0 0, visit -1.
 defer ON-USE ( n n str n n n n -- )
 
@@ -2126,21 +2129,21 @@ defer ENGINE-TARGET ( n -- str n n bool )
 ENGINE-TARGET-INIT
 
 : PRIM-TARGET ( n -- str n n bool )
-   {: row:n :}
+   {: prim:n :}
    PRIM-SOURCE:ENGINE-PATH$ {: path:str ready:bool :}
    ready 0= if NULL$ 0 0 false exit then
    path SUPPLIED {: src:str open:bool :}
    open if
       PRIM-OPEN-READY @ 0= if
          1 PRIM-OPEN-READY !
-         src row PRIM-SOURCE:TARGET-IN
+         src prim PRIM-SOURCE:TARGET-IN
       else
-         row PRIM-SOURCE:TARGET-ROW
+         prim PRIM-SOURCE:TARGET-ROW
       then
       {: at:n end:n found:bool :}
       path at end found exit
    then
-   row PRIM-SOURCE:TARGET ;
+   prim PRIM-SOURCE:TARGET ;
 
 \ The checker replays a colon's header while checking its body. Its name can
 \ still bind an older word there, but that token declares the new word; it is
@@ -2220,20 +2223,20 @@ ENGINE-TARGET-INIT
    true ;
 
 : PUBLIC-WID ( str -- n )
-   BOOT:NAMESPACE-WL XREF-FIND-WL {: row:^ :}
-   row XREF-FOUND? 0= IF -1 EXIT THEN
-   row XREF-PKG-PUBLIC ;
+   BOOT:NAMESPACE-WL XREF-FIND-WL {: entry:^ :}
+   entry XREF-FOUND? 0= IF -1 EXIT THEN
+   entry XREF-PKG-PUBLIC ;
 
-: ROW-SEALED? ( str -- bool )
-   BOOT:NAMESPACE-WL XREF-FIND-WL {: row:^ :}
-   row XREF-FOUND? 0= IF false EXIT THEN
-   row XREF:SEALED? ;
+: PATH-SEALED? ( str -- bool )
+   BOOT:NAMESPACE-WL XREF-FIND-WL {: entry:^ :}
+   entry XREF-FOUND? 0= IF false EXIT THEN
+   entry XREF:SEALED? ;
 
 \ The package path a u, named NAME as written at byte AT.
 : SEALED-PACKAGE ( str str n -- )
    {: s:str name:str at:n :}
    s SOURCE-SEALED? IF name at name STR:LEN SEAL-STOP THEN
-   s ROW-SEALED? IF name at name STR:LEN SEAL-STOP THEN
+   s PATH-SEALED? IF name at name STR:LEN SEAL-STOP THEN
    SEALED-LOAD? 0= IF EXIT THEN
    s PUBLIC-WID XREF-WID-PROTECTED? IF name at name STR:LEN SEAL-STOP THEN ;
 
@@ -2351,12 +2354,12 @@ EXPORT CHECKER-OVERLAY:UNSTATED!
    name at name STR:LEN ARM
    -1 SIG-STATES-FACTS !
    name sig [: DECL-SIGNATURE ;] [: 0 SIG-STATES-FACTS ! ;] finally
-   {: row:n :}
-   row CHECKER-ROW:KEPT = {: kept:bool :}
+   {: outcome:n :}
+   outcome CHECKER-ROW:KEPT = {: kept:bool :}
    kept IF name CHECKER-DEFER THEN
    DISARM
    kept IF name sig at DEF-WORD DEFINED-HERE THEN
-   row CHECKER-ROW:QUIET = IF QUIET-TYPE-REPORT THEN ;
+   outcome CHECKER-ROW:QUIET = IF QUIET-TYPE-REPORT THEN ;
 
 : TRUST-DEFER ( -- )
    NAME-TOKEN {: name:str :}
@@ -2425,7 +2428,7 @@ variable TRUSTED-SIG-U
    CHECKER-TRUSTED-DOES! BODY-VERDICT ;
 
 \ The verdict on NAME's clause, after the head's require checks, as the load
-\ makes both before it declares NAME's row: 0 for a second does>, -1 for no
+\ makes both before it declares NAME: 0 for a second does>, -1 for no
 \ clause or in an index. The scan ends where it stood, since the body is read
 \ again.
 : TRUSTED-TEXT-CHECK ( str str -- n )
@@ -2441,7 +2444,7 @@ variable TRUSTED-SIG-U
 
 \ A `does>` outside a string declares the clause. No judgement is made of the
 \ tokens here, but what those before it may do when run, the word may do: KEPT
-\ says whether its row stands.
+\ says whether its declaration stands.
 : SCAN-TRUSTED-BODY ( str bool -- ) {: ns:str kept:bool :}
    BODY-PREV-CLEAR
    LOCALS-RESET
@@ -2484,10 +2487,10 @@ variable TRUSTED-SIG-U
    THEN
    name at name STR:LEN ARM
    name sig DECL-SIGNATURE
-   {: row:n :}
-   row CHECKER-ROW:KEPT = {: kept:bool :}
+   {: outcome:n :}
+   outcome CHECKER-ROW:KEPT = {: kept:bool :}
    DISARM
-   row CHECKER-ROW:QUIET = IF QUIET-TYPE-REPORT THEN
+   outcome CHECKER-ROW:QUIET = IF QUIET-TYPE-REPORT THEN
    name kept SCAN-TRUSTED-BODY
    TICK-REMAINDER @ IF EXIT THEN
    name at TRUSTED-DOES @ 0<> REJECT-SHAPE IF EXIT THEN
@@ -2509,8 +2512,8 @@ variable TRUSTED-SIG-U
    DISARM
    name sig at DEF-WORD DEFINED-HERE ;
 
-\ A `linear:` row is certified by the engine's own registrar, so a mint or
-\ erase this pre-pass accepts is exactly one the engine accepts.
+\ A `linear:` declaration is certified by the engine's own registrar, so a mint
+\ or erase this pre-pass accepts is exactly one the engine accepts.
 : LINEAR-DECLARATION ( -- )
    NAME-TOKEN {: name:str :}
    name STR:LEN 0= IF NAME-STOP THEN
@@ -2554,7 +2557,7 @@ variable TRUSTED-SIG-U
    s UNSEEN-COVERS? IF s DW-RENDERED DEFER-AT  false EXIT THEN
    s INTERPRETER:PKG-CONTEXT-REJECT  EXIT-STATUS:REJECTED REJECTION:STOP ;
 
-: SEAL-ROW ( -- )
+: RECORD-SEAL ( -- )
    PACKAGE-KEYWORD-GUARD IF CHECKER-AUTH-PACKAGE$ SOURCE-SEAL THEN ;
 
 EXPORT CHECKER-RESOLVE:PART-GUARD
@@ -2594,9 +2597,9 @@ EXPORT CHECK:CHECKER-COLON-SCAN
    name INTERPRETER:USING-UNKNOWN-REJECT  EXIT-STATUS:REJECTED REJECTION:STOP ;
 
 \ `using NAME` and `;using` are source events like `package` and `;package`:
-\ without these rows a replayed file's own
+\ without these readers a replayed file's own
 \ imports do nothing and a name it imports is rejected E-UNDEFINED. The checker
-\ owns the replay's using depth, so these two rows are the only thing that
+\ owns the replay's using depth, so these two readers are the only thing that
 \ moves it.
 : RECORD-USING ( -- )
    NAME-TOKEN {: name:str :}
@@ -2940,8 +2943,8 @@ variable STG-TYPE-U
    name at DEF-STORAGE DEFINED-MADE ;
 
 \ DEFER-LAYOUT-BUFFER publishes its accessor and NAME-BIND and NAME-GROW from
-\ one line, so a later definition calling one is E-UNDEFINED without this row,
-\ and a type it cannot size goes unreported until the run. No count token: the
+\ one line, so a later definition calling one is E-UNDEFINED without this
+\ reader, and a type it cannot size goes unreported until the run. No count token: the
 \ count arrives at the bind.
 : RECORD-DEFER-LAYOUT-BUFFER ( -- )
    SCAN-STORAGE-NAME TOKEN-BYTE @ {: name:str at:n :}
@@ -3026,7 +3029,7 @@ variable STG-TYPE-U
 
 \ DYNAMIC-BUFFER publishes THREE words from one line - the accessor,
 \ NAME-RESERVE and NAME-RELEASE. Certification never runs the definer, and
-\ without this row a later definition in the same source calling one of the
+\ without this reader a later definition in the same source calling one of the
 \ three is E-UNDEFINED. No count token: a dynamic buffer's extent is set at run
 \ time.
 : RECORD-DYNAMIC-BUFFER ( -- )
@@ -3059,7 +3062,7 @@ variable STG-TYPE-U
    name sfx CHECKER-LBUF-SUFFIXED$
    SOURCE@ at + name STR:LEN >str DUPLICATE-AT!  false ;
 
-\ ARENA's row asks the definer's questions in the order its run asks them and
+\ ARENA's reader asks the definer's questions in the order its run asks them and
 \ registers both words; without it the rest of the source defers to the run.
 : RECORD-ARENA ( -- )
    0 NEWEST-SYM !
@@ -3094,7 +3097,7 @@ variable STG-TYPE-U
    type name CHECKER-DEFARENA
    DISARM ;
 
-\ HEAP's row asks the definer's questions in the order its run asks them and
+\ HEAP's reader asks the definer's questions in the order its run asks them and
 \ registers both words; without it the rest of the source defers to the run.
 : RECORD-HEAP ( -- )
    0 NEWEST-SYM !
@@ -3166,16 +3169,17 @@ variable STG-TYPE-U
    rc E-CHECKER-RECORD-UNRESOLVED <> IF rc throw THEN
    QUIET-TYPE-REPORT ;
 
-\ The row count is a checker cell the rollback frame rewinds, so a rewound
-\ scope releases its rows. PRS-TERMS holds each row's terminators, each followed
-\ by a blank, copied as the row is read, before its source can be released;
-\ bytes past the last live row's are free. Growth may move PRS-TERMS.
+\ The entry count is a checker cell the rollback frame rewinds, so a rewound
+\ scope releases its entries. PRS-TERMS holds each entry's terminators, each
+\ followed by a blank, copied as the declaration is read, before its source can
+\ be released; bytes past the last live entry's are free. Growth may move
+\ PRS-TERMS.
 DYNAMIC-BUFFER PRS-OWNER n                 \ the checker owner whose scope keyed it
 DYNAMIC-BUFFER PRS-SYM n                   \ the binding's symbol
 DYNAMIC-BUFFER PRS-EFF n                   \ and its visible record's offset + 1
 DYNAMIC-BUFFER PRS-COUNT n                 \ the tokens it reads first
 DYNAMIC-BUFFER PRS-AT n                    \ where its terminators start in PRS-TERMS
-DYNAMIC-BUFFER PRS-LEN n                   \ their bytes; 0 for a `parses:` row
+DYNAMIC-BUFFER PRS-LEN n                   \ their bytes; 0 for a `parses:` declaration
 DYNAMIC-BUFFER PRS-TERMS u8
 
 : PRS-OWNER-BASE ( -- n )
@@ -3193,15 +3197,15 @@ CAST: TOP-ACTION ( n -- [ str bool -- n ] )
    {: path:str start:n end:n name:str found:bool :}
    found IF at dup s STR:LEN + sym 0 0 0 USE-SEEN THEN ;
 
-\ A definer's own `generates:` row declares the text its calls render: the row
-\ this scan read or, for a definer it never read, the engine's. A wrapper has
-\ none: it states nothing about the rest of its body.
+\ A definer's own `generates:` declaration states the text its calls render:
+\ the one this scan read or, for a definer it never read, the engine's. A
+\ wrapper has none: it states nothing about the rest of its body.
 : DECLARED-RENDER? ( str -- bool )
    {: s:str :}
    s DEFINER-OF dup 0<> IF 1 - DEFINER-GEN @ EXIT THEN drop
    s TOP-BINDING nip nip CHECKER-OWNER-ABI:BINDING-GENERATES and 0<> ;
 
-\ Rendered text no row declares is source this scan never reads.
+\ Rendered text no declaration states is source this scan never reads.
 : RENDER-GAP ( str -- )
    {: s:str :}
    \ `;` is reserved: it ends a definition its opener began, and its gap is the opener's.
@@ -3253,7 +3257,7 @@ private
       dup PRS-AT @ over PRS-LEN @ +  rot max swap
    REPEAT drop ;
 
-\ The newest row of this owner for the binding, + 1; 0 when none.
+\ The newest entry of this owner for the binding, + 1; 0 when none.
 : PRS-FIND ( n n -- n )
    {: sym:n eff1:n :}
    sym 0=  eff1 0=  or IF 0 EXIT THEN
@@ -3290,27 +3294,27 @@ private
    len  end 2 =  len 0=  or ;
 
 \ Known by the identity of the word the token selects, never by its spelling.
-\ The row is read as the engine word reads it and checked by the engine's own
-\ checks. The scan knows every token the declarer reads, so none of it is the
-\ run's.
-: PARSES-ROW ( str bool -- )
+\ The declaration is read as the engine word reads it and checked by the
+\ engine's own checks. The scan knows every token the declarer reads, so none of
+\ it is the run's.
+: RECORD-PARSES ( str bool -- )
    {: ks:str through:bool :}
    NEXT-RAW {: ts:str :}
    NEXT-RAW {: cs:str :}
    through IF PRS-LIST-READ ELSE 0 0 0= 0= THEN {: len:n bad:bool :}
    ks ts cs bad CHECKER-PARSES-ROW {: sym:n eff1:n count:n :}
    sym 0= IF EXIT THEN
-   VERIFY-PARSES-N @ {: row:n :}
-   row 1 + PRS-OWNER-RESERVE  row 1 + PRS-SYM-RESERVE  row 1 + PRS-EFF-RESERVE
-   row 1 + PRS-COUNT-RESERVE  row 1 + PRS-AT-RESERVE  row 1 + PRS-LEN-RESERVE
-   PRS-TERMS-END row PRS-AT !
-   PRS-OWNER-BASE row PRS-OWNER !  sym row PRS-SYM !  eff1 row PRS-EFF !
-   count row PRS-COUNT !  len row PRS-LEN !
-   row 1 + VERIFY-PARSES-N !
-   sym count  row PRS-AT @ PRS-TERMS  len >str PROW-ADD-TEXT ;
+   VERIFY-PARSES-N @ {: idx:n :}
+   idx 1 + PRS-OWNER-RESERVE  idx 1 + PRS-SYM-RESERVE  idx 1 + PRS-EFF-RESERVE
+   idx 1 + PRS-COUNT-RESERVE  idx 1 + PRS-AT-RESERVE  idx 1 + PRS-LEN-RESERVE
+   PRS-TERMS-END idx PRS-AT !
+   PRS-OWNER-BASE idx PRS-OWNER !  sym idx PRS-SYM !  eff1 idx PRS-EFF !
+   count idx PRS-COUNT !  len idx PRS-LEN !
+   idx 1 + VERIFY-PARSES-N !
+   sym count  idx PRS-AT @ PRS-TERMS  len >str PROW-ADD-TEXT ;
 
 \ Read and checked as the engine word does.
-: NAMES-ROW ( str -- )
+: RECORD-NAMES ( str -- )
    NEXT-RAW CHECKER-NAMES-ROW ;
 
 : PRS-TERM-END ( n str -- n )
@@ -3332,10 +3336,11 @@ private
       nip 1 +
    REPEAT drop 0 0= 0= ;
 
-\ A row of this scan as a kept row reads: its count and terminators' bytes.
-: PRS-ROW ( n -- n str )
-   {: row:n :}
-   row PRS-COUNT @  row PRS-AT @ PRS-TERMS  row PRS-LEN @ >str ;
+\ An entry of this scan as a kept declaration reads: its count and terminators'
+\ bytes.
+: PRS-ENTRY ( n -- n str )
+   {: idx:n :}
+   idx PRS-COUNT @  idx PRS-AT @ PRS-TERMS  idx PRS-LEN @ >str ;
 
 \ Consumed as the run reads it. The source's end ends it: what is there is
 \ consumed, and the word stays the run's.
@@ -3345,12 +3350,12 @@ private
    t STR:LEN 0= IF EXIT THEN
    BEGIN NEXT-RAW dup STR:LEN 0= IF drop EXIT THEN t PRS-TERM? UNTIL ;
 
-\ The binding's `parses:` row, this scan's before a kept one: its count and
-\ terminators, and true; false when it has none.
+\ The binding's `parses:` declaration, this scan's before a kept one: its count
+\ and terminators, and true; false when it has none.
 : PARSES-OF ( n n -- n str bool )
    {: sym:n eff1:n :}
-   sym eff1 PRS-FIND {: row:n :}
-   row 0 <> IF row 1 - PRS-ROW 0 0= EXIT THEN
+   sym eff1 PRS-FIND {: idx:n :}
+   idx 0 <> IF idx 1 - PRS-ENTRY 0 0= EXIT THEN
    sym PROW-FIND ;
 
 \ Structure bodies take this path too.
@@ -3358,9 +3363,9 @@ private
    {: s:str :}
    s TOP-BINDING {: sym:n eff1:n ctl:n :}
    ctl BINDING-ID {: id:n :}
-   id CHECKER-OWNER-ABI:BINDING-PARSES-ID = IF s 0 0= 0= PARSES-ROW EXIT THEN
-   id CHECKER-OWNER-ABI:BINDING-THROUGH-ID = IF s 0 0= PARSES-ROW EXIT THEN
-   id CHECKER-OWNER-ABI:BINDING-NAMES-ID = IF s NAMES-ROW EXIT THEN
+   id CHECKER-OWNER-ABI:BINDING-PARSES-ID = IF s 0 0= 0= RECORD-PARSES EXIT THEN
+   id CHECKER-OWNER-ABI:BINDING-THROUGH-ID = IF s 0 0= RECORD-PARSES EXIT THEN
+   id CHECKER-OWNER-ABI:BINDING-NAMES-ID = IF s RECORD-NAMES EXIT THEN
    ctl CHECKER-OWNER-ABI:BINDING-DEFER and 0<> IF s DW-DEFER TOP-OPAQUE EXIT THEN
    sym eff1 PARSES-OF {: cnt:n t:str kept:bool :}
    kept 0= IF s DW-PARSER TOP-OPAQUE EXIT THEN
@@ -3376,11 +3381,11 @@ private
    THEN
    s ;
 
-\ An export is the same word under another tail, so it takes the row of the
-\ word it re-exports, FROM (its row + 1, 0 for none), under the binding the
+\ An export is the same word under another tail, so it takes the entry of the
+\ word it re-exports, FROM (its entry + 1, 0 for none), under the binding the
 \ top-level find selects by package and tail. The bare tail is no such
 \ selection: in the package it can name the package's own private word. A word
-\ that only calls a bounded word takes no row.
+\ that only calls a bounded word takes no entry.
 : EXPORT-PARSES ( n str -- )
    {: from:n s:str :}
    from 0= IF EXIT THEN
@@ -3389,14 +3394,14 @@ private
    rec SYM-IDENTITY drop QUAL-SPELLING TOP-BINDING drop {: sym:n eff1:n :}
    sym rec <>  eff1 0=  or IF EXIT THEN
    from 1 - {: src:n :}
-   VERIFY-PARSES-N @ {: row:n :}
-   row 1 + PRS-OWNER-RESERVE  row 1 + PRS-SYM-RESERVE  row 1 + PRS-EFF-RESERVE
-   row 1 + PRS-COUNT-RESERVE  row 1 + PRS-AT-RESERVE  row 1 + PRS-LEN-RESERVE
-   PRS-OWNER-BASE row PRS-OWNER !  sym row PRS-SYM !  eff1 row PRS-EFF !
-   src PRS-COUNT @ row PRS-COUNT !
-   src PRS-AT @ row PRS-AT !  src PRS-LEN @ row PRS-LEN !
-   row 1 + VERIFY-PARSES-N !
-   sym row PRS-ROW PROW-ADD-TEXT ;
+   VERIFY-PARSES-N @ {: idx:n :}
+   idx 1 + PRS-OWNER-RESERVE  idx 1 + PRS-SYM-RESERVE  idx 1 + PRS-EFF-RESERVE
+   idx 1 + PRS-COUNT-RESERVE  idx 1 + PRS-AT-RESERVE  idx 1 + PRS-LEN-RESERVE
+   PRS-OWNER-BASE idx PRS-OWNER !  sym idx PRS-SYM !  eff1 idx PRS-EFF !
+   src PRS-COUNT @ idx PRS-COUNT !
+   src PRS-AT @ idx PRS-AT !  src PRS-LEN @ idx PRS-LEN !
+   idx 1 + VERIFY-PARSES-N !
+   sym idx PRS-ENTRY PROW-ADD-TEXT ;
 
 \ The export's record is the open section's, under the tail the checker
 \ recorded; its declaring token is the name as written, from byte at.
@@ -3509,7 +3514,7 @@ variable LOAD-END
 
 \ The loads loader word w, the token the source wrote, makes of the path a u:
 \ the resolver's answer comes through the loader's, which writes its records.
-\ A path new to the registry gets a row with no id, so a later require of the
+\ A path new to the registry gets an entry with no id, so a later require of the
 \ file composes nothing.
 : COMPOSE-INCLUDED ( str str -- )
    {: w:str s:str :}
@@ -3524,9 +3529,9 @@ variable LOAD-END
 : COMPOSE-REQUIRE ( str str bool str -- )
    {: s:str path:str held:bool root:str :}
    held IF s path SOURCE-ROOT:REQUIRE-HELD  path LOAD-HELD LOADED EXIT THEN
-   REQUIRE-REG:MARK {: row:n :}
+   REQUIRE-REG:MARK {: idx:n :}
    path REQUIRE-REG:STORE {: rp:str :}
-   s row root SOURCE-ROOT:REQUIRE-STORED {: id:n :}
+   s idx root SOURCE-ROOT:REQUIRE-STORED {: id:n :}
    s rp root id COMPOSE-OPEN ;
 
 : COMPOSE-REQUIRED ( str str -- )
@@ -3832,9 +3837,9 @@ private
 
 \ `generates: D ( effect )`, read as the engine word reads it: the name by
 \ parse-name, the effect as a definition head's signature. The registrar
-\ resolves D and raises the rejections FIND-SYM defers; a row this scan's table
-\ already holds for D, its clause or an earlier row, counts as D already stating
-\ what it makes.
+\ resolves D and raises the rejections FIND-SYM defers; an entry this scan's
+\ table already holds for D, its clause or an earlier declaration, counts as D
+\ already stating what it makes.
 : RECORD-GENERATES ( -- )
    NAME-TOKEN
    {: name:str :}
@@ -4095,7 +4100,7 @@ ENUM definer-arm DERIVE eq
    byte-buffer user-slot dynamic-buffer arena-def heap-def
    cwork-span cwork-variable
    constant-def address-def defer-def prim-row pprim-row trusted-def
-   cast-decl linear-decl undefine-name generates-row immediate-mark export-def
+   cast-decl linear-decl undefine-name generates-decl immediate-mark export-def
    function-open callback-open function-clause function-close callback-close
    unread learned created
 ;ENUM
@@ -4127,7 +4132,7 @@ ENUM definer-arm DERIVE eq
    s s" newtype" STR:=CI IF construct definer-arm newtype-decl EXIT THEN
    s s" sumtype" STR:=CI IF construct definer-arm sumtype-decl EXIT THEN
    s s" enum" STR:=CI IF construct definer-arm enum-decl EXIT THEN
-   s s" generates:" STR:=CI IF construct definer-arm generates-row EXIT THEN
+   s s" generates:" STR:=CI IF construct definer-arm generates-decl EXIT THEN
    s s" FUNCTION:" STR:=CI IF construct definer-arm function-open EXIT THEN
    s s" CALLBACK:" STR:=CI IF construct definer-arm callback-open EXIT THEN
    \ `;FUNCTION` defines only the word the `FUNCTION:` arm recorded, so it marks
@@ -4234,8 +4239,9 @@ ENUM definer-arm DERIVE eq
    CHECKER-SPLIT-STR @ 0<> IF drop EXIT THEN
    INTERPRETER:SPLIT-STR-REJECT  EXIT-STATUS:REJECTED REJECTION:STOP ;
 
-\ The effect is the `does>` clause's or the `generates:` row's. A definer that
-\ renders may leave a definition open for a later top-level `;` to close.
+\ The effect is the `does>` clause's or the `generates:` declaration's. A
+\ definer that renders may leave a definition open for a later top-level `;` to
+\ close.
 : RUN-LEARNED ( str -- )
    {: s:str :}
    s CALL-RENDERS? {: renders:bool :}
@@ -4260,7 +4266,7 @@ ENUM definer-arm DERIVE eq
       global-section OF RECORD-GLOBAL ENDOF
       target-section OF ENDOF
       package-close OF RECORD-END-PACKAGE ENDOF
-      package-seal OF SEAL-ROW ENDOF
+      package-seal OF RECORD-SEAL ENDOF
       using-open OF RECORD-USING ENDOF
       using-close OF s RECORD-END-USING ENDOF
       split-mark OF s SPLIT-MARK ENDOF
@@ -4295,7 +4301,7 @@ ENUM definer-arm DERIVE eq
       cast-decl OF [: CAST-DECLARATION ;] IDENTITY-OUTCOME ENDOF
       linear-decl OF [: LINEAR-DECLARATION ;] IDENTITY-OUTCOME ENDOF
       undefine-name OF TICK-CONTEXT-UNKNOWN UNDEFINE-WORD ENDOF
-      generates-row OF RECORD-GENERATES ENDOF
+      generates-decl OF RECORD-GENERATES ENDOF
       immediate-mark OF
          TICK-CONTEXT-UNKNOWN  NEWEST-SYM @ CHECKER-IMMEDIATE
       ENDOF
@@ -4472,8 +4478,8 @@ ENUM definer-arm DERIVE eq
    THEN
    s true renders TOP-RESOLVE ;
 
-\ The name a learned or created arm read is the first operand its `parses:` row
-\ counts; the rest are the run's.
+\ The name a learned or created arm read is the first operand its `parses:`
+\ declaration counts; the rest are the run's.
 : DEFINER-OPERANDS ( str n n definer-arm -- )
    {: s:str sym:n eff1:n arm:definer-arm :}
    arm construct definer-arm learned DEFINER-ARM-EQ
@@ -4705,8 +4711,8 @@ COMPOSE-INIT
 \ The owner's start opens the checker's engine overlay, so every name the
 \ action replays binds through the engine dictionary; the done closes it and
 \ restores the caller's scope on the clean and the throwing path alike. With no
-\ overlay open before, the done also takes back every checker row the action
-\ recorded; inside an open one the rows stay in the caller's scope.
+\ overlay open before, the done also takes back every checker entry the action
+\ recorded; inside an open one the entries stay in the caller's scope.
 : RUN-IN-SCOPE ( [ -- ] -- )
    CHECKER-SPLIT-STR @ {: split:n :}
    TICK-CONTEXT-RESET
@@ -4897,8 +4903,8 @@ private
    s"  bytes" REJECTION:EMIT-STR
    EXIT-STATUS:REJECTED REJECTION:STOP ;
 
-\ Copies the subject's path and answers its registry row, or -1: the path is
-\ the row's name for an engine file the registry holds, else canonical.
+\ Copies the subject's path and answers its registry entry, or -1: the path is
+\ the entry's name for an engine file the registry holds, else canonical.
 : COMPOSE-SUBJ! ( str -- n )
    SOURCE-ROOT:CANONICAL drop {: p:str :}
    p SOURCE-ROOT:ENGINE$ SOURCE-ROOT:RELATIVE {: q:str :}
@@ -4913,18 +4919,18 @@ private
    {: src:str path:str label:str :}
    path STR:LEN 0= path STR:LEN PATH-CAP > or IF path COMPOSE-PATH-STOP THEN
    label STR:LEN PATH-CAP > IF label COMPOSE-PATH-STOP THEN
-   path COMPOSE-SUBJ! {: row:n :}
+   path COMPOSE-SUBJ! {: idx:n :}
    label STR:DATA COMPOSE-SUBJ-LABEL label STR:LEN BYTE-COPY
    label STR:LEN COMPOSE-SUBJ-LABEL-U !
    src STR:DATA COMPOSE-SUBJ-A !  src STR:LEN COMPOSE-SUBJ-U !
    NULL-PTR COMPOSE-CUR-PATH-A !  0 COMPOSE-CUR-PATH-U !
    0 PRIM-OPEN-READY !
    REQUIRE-REG:COUNT COMPOSE-REQ0 !
-   row 0 < IF
+   idx 0 < IF
       COMPOSE-SUBJ-PATH COMPOSE-SUBJ-PATH-U @ >str REQUIRE-REG:STORE drop
       COMPOSE-REQ0 @ SOURCE-ROOT:CURRENT$ REQUIRE-REG:MINT
    ELSE
-      row REQUIRE-REG:ID
+      idx REQUIRE-REG:ID
    THEN {: subj:n :}
    \ Entry text is no file's, as on the load.
    ENTRY-TEXT @ IF 0 ELSE subj THEN {: id:n :}
@@ -4995,7 +5001,8 @@ public
    CAND-VERDICT @ ;
 
 \ Verify a source in a candidate scope of its own: what it defines, and the
-\ definer rows it learns, go when CHECKER-CANDIDATE-SCOPE-DONE rewinds the scope.
+\ definers it learns, go when CHECKER-CANDIDATE-SCOPE-DONE rewinds the scope.
+
 : SOURCE-BUF ( str -- )
    SOURCE!
    CHECKER-CANDIDATE-SCOPE-START

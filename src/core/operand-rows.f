@@ -4,7 +4,7 @@ package CHECK
 
 global
 \ `parses: W n` and `parses-through: W n ( E1 E2 )`, at top level after W's
-\ definition, read as src/habu/verify-source.f PARSES-ROW reads them, checked
+\ definition, read as src/habu/verify-source.f RECORD-PARSES reads them, checked
 \ by the checker and kept in it by W's symbol and in W's facts text, for the
 \ source pre-verifier, which never reads an engine-provided file. The keyword is the
 \ last token the engine read when the word starts (TKA-CELL). Their intrinsic id
@@ -24,7 +24,7 @@ INTRINSIC-PARSES-THROUGH INTRINSIC
 \ `names: W`, at top level after W's definition: W looks its string operand up
 \ as a name, so a string literal before a call of W is a use of the word it
 \ names. Read as the source pre-verifier reads it (src/habu/verify-source.f
-\ NAMES-ROW), checked by the checker, which marks W's symbol,
+\ RECORD-NAMES), checked by the checker, which marks W's symbol,
 \ barred from checked bodies and
 \ tagged as the two above are.
 TRUSTED: names: ( -- )
