@@ -7,16 +7,10 @@
 \     bin/hb --load test/db/pg-cluster.f
 \
 \ Loaded without the argument, the file dies naming the harness. There is no
-\ skip. The main task reads records whose spans must outlive their result's
-\ scope, every NULL arm and every rejection, and runs EXEC and QUERY with the
-\ rejection text each leaves; two worker tasks then read at the same time and
-\ each must keep its own bytes and rejection text, and a third worker is one
-\ reader past the declaration, whose EXEC must send nothing.
-\
-\ Both sides are connected at once. The second reads only while the first holds
-\ its record, and each looks at its bytes again only after both have read: with
-\ one arena between them the second read would have copied its name over the
-\ first's.
+\ skip. The main task reads every column reader, every NULL arm and every
+\ rejection, and runs EXEC and QUERY with the rejection text each leaves; two
+\ worker tasks, connected at once, then each read a row, and one's rejection
+\ text stays its own and leaves the main task's.
 
 require src/core/exit-status.f
 require src/lib/test/assert.f
@@ -36,11 +30,9 @@ package PG-TEST
 
 4 constant CONNECTIONS            \ the most this file holds at once
 64 constant RESULTS               \ live results across every connection
-3 constant READERS                \ the main task and two workers
 \ More reads than RESULTS, so a rejection that left its result behind would
 \ end in PG:E-CAPACITY before the loop does.
 70 constant OVER-RESULTS
-$5000 constant LONG-TEXT          \ a text longer than an arena's first chunk
 
 TYPED-VARIABLE CONN PG:connection
 
@@ -70,34 +62,9 @@ TYPED-VARIABLE CONN PG:connection
    s" insert into person values (1, 'Ada', 'ada', 0.5, null, true), (2, 'Grace', null, null, 1, false)" RUN ;
 
 
-: NAMES-ROW ( PG:result -- str str bool PG:result )
-   1 PG:COL-TEXT swap
-   2 PG:COL-TEXT? {: k:str given:bool :}
-   k swap given swap ;
-
-
-: NAMES-OF ( PG:connection n -- str str bool )
-   PERSON-SQL$ [: NAMES-ROW ;] PG:BY-ID ;
-
-
-: CHURNED ( str str bool PG:result -- PG:result )
-   >r {: n:str k:str given:bool :}
-   s" name after clear" T-LABEL
-   n s" Ada" T$=
-   s" nick after clear" T-LABEL
-   k s" ada" T$=
-   given TTRUE
-   r> ;
-
-
-\ BY-ID's scope has cleared the result before the spans are read. A second
-\ result of the same shape is held while they are compared, so a span still
-\ pointing into the freed one would read that result's bytes.
-: OUTLIVES-CASES ( -- )
-   CONN @ 1 NAMES-OF
-   CONN @ PG:PARAMS
-   CONN @ s" select 1::bigint, 'Zed', 'zed', 0.25::float8, null::bigint, false"
-   [: CHURNED ;] PG:WITH-RESULT ;
+\ Answers the id of the person row n names.
+: ID-OF ( PG:connection n -- n )
+   PERSON-SQL$ [: 0 PG:COL-INT swap ;] PG:BY-ID ;
 
 
 : ON-PERSON ( n [ PG:result -- PG:result ] -- ) {: id:n body :}
@@ -106,8 +73,6 @@ TYPED-VARIABLE CONN PG:connection
 
 : ADA-ROW ( PG:result -- PG:result )
    0 PG:COL-INT 1 T=
-   1 PG:COL-TEXT s" Ada" T$=
-   2 PG:COL-TEXT? TTRUE s" ada" T$=
    3 PG:COL-REAL 0.5 f= TTRUE
    s" a NULL reference reads as zero" T-LABEL
    4 PG:COL-ID 0 T=
@@ -119,8 +84,6 @@ TYPED-VARIABLE CONN PG:connection
 
 
 : GRACE-ROW ( PG:result -- PG:result )
-   s" a NULL nullable text is empty and false" T-LABEL
-   2 PG:COL-TEXT? TFALSE STR:LEN 0 T=
    s" a NULL real is zero" T-LABEL
    3 PG:COL-REAL 0.0 f= TTRUE
    4 PG:COL-ID 1 T=
@@ -128,9 +91,6 @@ TYPED-VARIABLE CONN PG:connection
 
 
 \ Each rejection throws out of its own scope, which clears the result.
-: NULL-TEXT ( -- )
-   2 [: 2 PG:COL-TEXT drop ;] ON-PERSON ;
-
 : NULL-BOOL ( -- )
    2 [: 2 PG:COL-BOOL drop ;] ON-PERSON ;
 
@@ -140,8 +100,6 @@ TYPED-VARIABLE CONN PG:connection
 
 : GRACE-CASES ( -- )
    2 [: GRACE-ROW ;] ON-PERSON
-   s" COL-TEXT rejects NULL" T-LABEL
-   [: NULL-TEXT ;] PG:E-ROW TTHROWSQ
    s" COL-BOOL rejects NULL" T-LABEL
    [: NULL-BOOL ;] PG:E-ROW TTHROWSQ
    s" COL-INT of NULL is PG's rejection" T-LABEL
@@ -167,49 +125,12 @@ TYPED-VARIABLE CONN PG:connection
    CONN @ s" select count(*) from person" PG:ONE-INT 2 T= ;
 
 
-: LONG-SQL$ ( -- str )
-   s" select $1::int, 'head', repeat('a', $1::int), repeat('b', 3 * $1::int)" ;
-
-
-: LONG-ROW ( PG:result -- str str str PG:result )
-   1 PG:COL-TEXT swap
-   2 PG:COL-TEXT swap
-   3 PG:COL-TEXT swap ;
-
-
-\ The short text stays in the arena's first chunk while each long one chains
-\ another.
-: LONG-CHURNED ( str str str PG:result -- PG:result )
-   >r {: h:str a:str b:str :}
-   s" a short text beside long ones" T-LABEL
-   h s" head" T$=
-   s" a text longer than the first chunk reads whole" T-LABEL
-   r> 0 2 PG:AT$ a T$=
-   a STR:LEN LONG-TEXT T=
-   s" a text of several chunks reads whole" T-LABEL
-   0 3 PG:AT$ b T$=
-   b STR:LEN LONG-TEXT 3 * T= ;
-
-
-: LONG-READ ( -- )
-   CONN @ LONG-TEXT LONG-SQL$ [: LONG-ROW ;] PG:BY-ID
-   CONN @ PG:PARAMS
-   CONN @ LONG-TEXT PG:INT+
-   CONN @ LONG-SQL$ [: LONG-CHURNED ;] PG:WITH-RESULT ;
-
-
-\ The second read gives up the first one's chunks and chains its own.
-: LONG-CASES ( -- )
-   LONG-READ
-   LONG-READ ;
-
-
 : EACH-REJECTS ( [ -- ] n -- ) {: q want:n :}
    OVER-RESULTS 0 ?do q want TTHROWSQ loop ;
 
 
 : NO-SUCH ( -- )
-   CONN @ 99 NAMES-OF drop drop drop ;
+   CONN @ 99 ID-OF drop ;
 
 
 : REJECTED-QUERY ( -- )
@@ -668,41 +589,15 @@ TYPED-VARIABLE LOST-C PG:connection
    CLOSE-LOST ;
 
 
-: DECLARATION-CASES ( -- )
-   s" the same reader count again is harmless" T-LABEL
-   [: READERS PG:CONFIGURE-READERS ;] 0 TTHROWSQ
-   s" a different reader count" T-LABEL
-   [: READERS 1 + PG:CONFIGURE-READERS ;] PG:E-CAPACITY TTHROWSQ ;
-
-
 2 TYPED-BUFFER SIDE-CONN PG:connection
 2 TYPED-BUFFER SIDE-ARRIVED n
-2 TYPED-BUFFER SIDE-KEPT n
+2 TYPED-BUFFER SIDE-READ n
 2 TYPED-BUFFER SIDE-CODE n
-TYPED-VARIABLE THIRD-CONN PG:connection
 variable SIDE-REJECTED
-variable THIRD-CODE
-variable THIRD-EXEC-CODE
-variable THIRD-FAIL
 variable ARRIVED
 variable FINISHED
 TASK:MIN-STACK TASK:TASK SIDE-A
 TASK:MIN-STACK TASK:TASK SIDE-B
-TASK:MIN-STACK TASK:TASK THIRD-TASK
-
-
-: NAME-ROW ( PG:result -- str PG:result )
-   1 PG:COL-TEXT swap ;
-
-
-: NAME-OF ( PG:connection n -- str )
-   PERSON-SQL$ [: NAME-ROW ;] PG:BY-ID ;
-
-
-: SIDE-NAME$ ( n -- str )
-   0= if s" Ada" exit then
-   s" Grace" ;
-
 
 : ARRIVE ( n -- ) {: k:n :}
    k SIDE-ARRIVED @ 0= if
@@ -719,7 +614,7 @@ TASK:MIN-STACK TASK:TASK THIRD-TASK
 : SIDE ( n -- ) {: k:n :}
    CONNINFO$ OPEN k SIDE-CONN !
    k 0<> if begin ARRIVED atomic@ 1 < while TASK:PAUSE repeat then
-   k SIDE-CONN @ k 1 + NAME-OF {: name:str :}
+   k SIDE-CONN @ k 1 + ID-OF k 1 + = if 1 else 0 then k SIDE-READ !
    k 0= if
       [: 0 SIDE-MISSING ;] catch PG:E-QUERY =
       PG:REJECTED$ s" side_missing_q" STR:CONTAINS? and
@@ -727,7 +622,6 @@ TASK:MIN-STACK TASK:TASK THIRD-TASK
    then
    k ARRIVE
    begin ARRIVED atomic@ 2 < while TASK:PAUSE repeat
-   name k SIDE-NAME$ STR:= if 1 else 0 then k SIDE-KEPT !
    k SIDE-CONN @ PG:CLOSE ;
 
 
@@ -744,27 +638,6 @@ TASK:MIN-STACK TASK:TASK THIRD-TASK
    1 FINISHED atomic-add drop ;
 
 
-: THIRD-READ ( -- )
-   THIRD-CONN @ 1 NAME-OF drop ;
-
-
-: THIRD-DDL ( -- )
-   THIRD-CONN @ PG:PARAMS
-   THIRD-CONN @ s" create table third_ddl_q (id bigint)" PG:EXEC ;
-
-
-: THIRD-SIDE ( -- )
-   CONNINFO$ OPEN THIRD-CONN !
-   [: THIRD-READ ;] catch THIRD-CODE !
-   [: THIRD-DDL ;] catch THIRD-EXEC-CODE !
-   THIRD-CONN @ PG:CLOSE ;
-
-
-: THIRD-WORK ( -- )
-   [: THIRD-SIDE ;] catch THIRD-FAIL !
-   1 FINISHED atomic-add drop ;
-
-
 : AWAIT-FINISHED ( n -- ) {: want:n :}
    begin FINISHED atomic@ want < while TASK:PAUSE repeat ;
 
@@ -773,7 +646,7 @@ TASK:MIN-STACK TASK:TASK THIRD-TASK
    [: s" select * from main_missing_q" QUERY-ON ;] PG:E-QUERY TTHROWSQ
    0 SIDE-REJECTED !
    0 ARRIVED ! 0 FINISHED !
-   2 0 ?do 0 i SIDE-ARRIVED ! 0 i SIDE-KEPT ! 0 i SIDE-CODE ! loop
+   2 0 ?do 0 i SIDE-ARRIVED ! 0 i SIDE-READ ! 0 i SIDE-CODE ! loop
    ['] SIDE-A-WORK SIDE-A TASK:ACTIVATE
    ['] SIDE-B-WORK SIDE-B TASK:ACTIVATE
    2 AWAIT-FINISHED
@@ -781,25 +654,13 @@ TASK:MIN-STACK TASK:TASK THIRD-TASK
    SIDE-B TASK:KILL
    0 SIDE-CODE @ 0 T=
    1 SIDE-CODE @ 0 T=
-   s" the first reader kept its bytes" T-LABEL
-   0 SIDE-KEPT @ 1 T=
-   s" the second reader kept its bytes" T-LABEL
-   1 SIDE-KEPT @ 1 T=
+   s" each side read its own row" T-LABEL
+   0 SIDE-READ @ 1 T=
+   1 SIDE-READ @ 1 T=
    s" a worker's rejection text is its own" T-LABEL
    SIDE-REJECTED @ 1 T=
    s" a worker's rejection leaves the main task's text" T-LABEL
-   s" main_missing_q" REJECTION-NAMES
-   \ Both workers keep their rows; a third task is one reader too many.
-   ['] THIRD-WORK THIRD-TASK TASK:ACTIVATE
-   3 AWAIT-FINISHED
-   THIRD-TASK TASK:KILL
-   THIRD-FAIL @ 0 T=
-   s" E-READERS past the declared readers" T-LABEL
-   THIRD-CODE @ PG:E-READERS T=
-   s" EXEC past the declared readers sends nothing" T-LABEL
-   THIRD-EXEC-CODE @ PG:E-READERS T=
-   CONN @ PG:PARAMS
-   CONN @ s" select count(*) from pg_tables where tablename = 'third_ddl_q'" PG:ONE-INT 0 T= ;
+   s" main_missing_q" REJECTION-NAMES ;
 
 
 -77 constant COPY-THROW
@@ -1343,11 +1204,9 @@ variable LEN-STEP                 \ the pieces LEN-PIECE has answered
 : SESSION ( -- )
    CONNINFO$ OPEN CONN !
    SEED
-   OUTLIVES-CASES
    ADA-CASES
    GRACE-CASES
    PAGE-CASES
-   LONG-CASES
    REJECTION-CASES
    STATEMENT-CASES
    LOST-CASES
@@ -1363,7 +1222,6 @@ variable LEN-STEP                 \ the pieces LEN-PIECE has answered
    COMMIT-REJECTED
    SUCCESS-EMPTIES
    COPY-CASES
-   DECLARATION-CASES
    TASK-CASES
    CONN @ PG:CLOSE ;
 
@@ -1383,11 +1241,6 @@ variable LEN-STEP                 \ the pieces LEN-PIECE has answered
       EXIT-STATUS:USAGE die
    then
    TABLE-CASES
-   s" a read before the declaration" T-LABEL
-   [: PG:READ-RESET ;] PG:E-READERS TTHROWSQ
-   s" a declaration of no readers" T-LABEL
-   [: 0 PG:CONFIGURE-READERS ;] PG:E-CAPACITY TTHROWSQ
-   READERS PG:CONFIGURE-READERS
    SESSION ;
 
 T-RESET

@@ -1,8 +1,4 @@
 \ pg-rows.f - package PG's statements and row readers.
-\ Before the first read or query: `n PG:CONFIGURE-READERS` once for the tasks
-\ that read rows or run queries. Span lifetimes: above NO-TASK.
-\ STORAGE CLASS. TASK-LOCAL arenas, one row per reading task;
-\ the declared reader count is PROCESS-WIDE.
 
 require src/lib/error.f
 require src/lib/string.f
@@ -14,14 +10,12 @@ require src/lib/aio.f
 require src/lib/fsm.f
 require src/lib/pg.f
 require src/lib/vector.f
-require src/lib/heap.f
 require src/lib/reason.f
 require src/lib/be.f
 require src/lib/adt/result.f
 
 \ PG's row readers: -9320..-9329. Minted
-\ here, beside the words that throw them (docs/forth-card.md § 6). A reader
-\ declaration out of range or changed is E-CAPACITY, PG's own code.
+\ here, beside the words that throw them (docs/forth-card.md § 6).
 -9320 constant E-DB-FIRST
 -9329 constant E-DB-LAST
 
@@ -32,7 +26,6 @@ public
 -9321 s" the server rejected a query, a statement answered no rows where rows were read, rows where EXEC expects none, or no copy where a copy word expects one"
    ERROR:CODE E-QUERY
 -9322 s" the query answered no row, or a column its reader cannot read" ERROR:CODE E-ROW
--9323 s" more tasks read rows or run queries than the declared readers" ERROR:CODE E-READERS
 -9324 s" an int4 COPY field outside -2147483648..2147483647: give a value in that range, or an int8 column and COPY-INT8+"
    ERROR:CODE E-INT4
 -9325 s" a COPY field over PostgreSQL's 1073741823-byte limit: give a shorter value, or split it across rows"
@@ -40,113 +33,12 @@ public
 
 private
 
-$4000 constant READ-CAP           \ an arena's first chunk, and the least a later one maps
 $74 constant TRUE-BYTE            \ PostgreSQL renders a boolean as 't' or 'f'
-
-\ A record outlives the result it was read from, so every span it carries is
-\ copied into the reading task's own arena first, and the result's scope clears
-\ the result before the record is returned. A server reads rows from many tasks
-\ at once: one shared arena would let another task's copy overwrite a span
-\ between its lookup and its use. A record's spans are valid until the task
-\ that read them reads again (READ-RESET, which BY-ID runs), and no longer.
-\ COL- readers copy; AT readers answer libpq's bytes in place.
-\
-\ A row is taken on a task's first read or query and stays that
-\ task's: a TCB is declared once (TASK:TASK) and reused for every body that runs
-\ on it, so the rows are bounded by the tasks the image declares and never by
-\ the jobs that pass through them. An untaken row costs a few cells; its bytes
-\ are mapped only when its task first reads.
-\
-\ An arena is a chain of chunks, newest first. A record holds pointers into
-\ them, so a chunk never moves: a span the newest cannot hold maps another of
-\ READ-CAP bytes or of the span's own length behind it, whichever is larger,
-\ whose header names the chunk before. The first chunk's header names none.
-0 constant NO-TASK                \ a row no task has taken; also the main task's TCB
-0 constant MAIN-ARENA             \ the arena of the main task, which has no TCB
-1 constant FIRST-CLAIMED          \ the rows tasks take, MAIN-ARENA being taken already
-
-SCRATCH-VARIABLE READER-N         \ the declared rows, zero until CONFIGURE-READERS
-
-STRUCTURE chunk DERIVE addr
-   FIELD prev ^u8
-   FIELD prev-len n
-;STRUCTURE
-
-CAST: >CHUNK ( ^u8 -- ^chunk )
-
-CHUNK-CELLS cells constant HEADER-BYTES
-
-DYNAMIC-BUFFER READ-CHUNK SPAN:span<u8>   \ the newest chunk, empty until the first read
-DYNAMIC-BUFFER READ-TASK n
-DYNAMIC-BUFFER READ-USED n                \ the newest chunk's bytes taken, its header among them
-
-
-\ The scan may pass rows another task takes while it runs: only this task ever
-\ takes this task's row.
-: MY-ARENA ( -- n )
-   READER-N @ {: readers:n :}
-   readers 0= if E-READERS throw then
-   TASK:SELF-N {: me:n :}
-   me NO-TASK = if MAIN-ARENA exit then
-   readers FIRST-CLAIMED ?do
-      i READ-TASK @ me = if i unloop exit then
-      NO-TASK me i READ-TASK atomic-cas NO-TASK = if i unloop exit then
-   loop
-   E-READERS throw ;
-
-
-: CHUNK+ ( n n -- ) {: at:n len:n :}
-   len MEM:BYTES-ALLOC-LEN MEM:ALLOC-SPAN {: fresh :}
-   at READ-CHUNK @ SPAN:$ {: before:str :}
-   fresh SPAN:$ STR:DATA >CHUNK {: c :}
-   before STR:DATA c CHUNK-PREV !
-   before STR:LEN c CHUNK-PREV-LEN !
-   fresh at READ-CHUNK !
-   HEADER-BYTES at READ-USED ! ;
-
-
-\ False when row at's newest chunk is its first.
-: POP-CHUNK? ( n -- bool ) {: at:n :}
-   at READ-CHUNK @ {: newest :}
-   newest SPAN:$ STR:DATA >CHUNK {: c :}
-   c CHUNK-PREV-LEN @ 0= if false exit then
-   c CHUNK-PREV @ c CHUNK-PREV-LEN @ SPAN:MAKE at READ-CHUNK !
-   newest MEM:FREE-SPAN
-   true ;
-
-
-: TRIM ( n -- ) {: at:n :}
-   begin at POP-CHUNK? 0= until ;
-
-
-\ The newest chunk of row at, with room for u more bytes. A row's first chunk
-\ is mapped here on its first read, by the only task that ever asks for it -
-\ so the map needs no lock, and main's row is mapped the same way as a
-\ worker's. Its bytes live until the process ends.
-: ROOM ( n n -- SPAN:span<u8> ) {: at:n u:n :}
-   at READ-CHUNK @ SPAN:LEN 0= if at READ-CAP CHUNK+ then
-   at READ-USED @ u + at READ-CHUNK @ SPAN:LEN > if
-      at READ-CAP u HEADER-BYTES + max CHUNK+
-   then
-   at READ-CHUNK @ ;
-
-
-: ARENA+ ( str -- str ) {: s:str :}
-   MY-ARENA {: at:n :}
-   at s STR:LEN ROOM {: chunk :}
-   at READ-USED @ {: used:n :}
-   s chunk used SPAN:SKIP SPAN:COPY
-   used s STR:LEN + at READ-USED !
-   chunk used s STR:LEN SPAN:SUB SPAN:$ ;
 
 
 : REJECTED ( str str -- )
    KEEP-FAILED
    E-QUERY throw ;
-
-
-: TAKE-READER ( -- )
-   MY-ARENA drop ;
 
 
 \ E-TYPE on a column BINARY-RESULT made binary, INT's check, for the readers
@@ -167,36 +59,9 @@ DYNAMIC-BUFFER READ-USED n                \ the newest chunk's bytes taken, its 
 
 public
 
-\ Declares how many tasks read rows or run queries, the main task among them,
-\ and maps the table of their rows. It is one decision for the process:
-\ repeating the same count is harmless, a different one is E-CAPACITY.
-\ A read or query before it is E-READERS, and so is one from one task
-\ more than the count.
-: CONFIGURE-READERS ( n -- ) {: readers:n :}
-   readers 1 < if E-CAPACITY throw then
-   READER-N @ {: had:n :}
-   had readers = if exit then
-   had 0<> if E-CAPACITY throw then
-   readers READ-CHUNK-RESERVE
-   readers READ-TASK-RESERVE
-   readers READ-USED-RESERVE
-   readers READER-N ! ;
-
-
-\ Starts a read on this task: the spans of its previous read are given up, and
-\ every chunk they took but the first.
-: READ-RESET ( -- )
-   MY-ARENA {: at:n :}
-   at READ-CHUNK @ SPAN:LEN 0<> if at TRIM then
-   HEADER-BYTES at READ-USED ! ;
-
-
 \ A result that answered rows, or E-QUERY. It runs inside the caller's result
-\ scope, after the statement ran, so the caller takes the task's reader row
-\ first (READ-RESET): an undeclared task would be E-READERS only once the
-\ server had acted.
+\ scope.
 : ROWS-OR-THROW ( PG:result -- PG:result )
-   TAKE-READER
    OUTCOME MATCH outcome
       ok OF OP-START E-QUERY throw ENDOF
       rows OF ENDOF
@@ -205,8 +70,7 @@ public
 
 
 \ A reader answers the row it was asked for or a named failure; it never
-\ invents fields for an id that names nothing. Like ROWS-OR-THROW, it runs once
-\ the statement ran, so the task's reader row is taken first.
+\ invents fields for an id that names nothing.
 : FIRST-ROW ( PG:result -- PG:result )
    ROWS-OR-THROW
    ROWS COUNT>N 0= if OP-START E-ROW throw then ;
@@ -239,11 +103,8 @@ public
 
 \ A statement that answers no rows, run on the parameters the caller staged:
 \ DDL, or a command without RETURNING. Rows answered, even none, are E-QUERY.
-\ The task's reader row is taken before the statement is sent, so an undeclared
-\ task sends nothing.
 : EXEC ( PG:connection str -- )
    OP-START
-   TAKE-READER
    [: NO-ROWS ;] WITH-RESULT ;
 
 
@@ -253,7 +114,6 @@ public
 : QUERY ( R PG:connection str [ R PG:result -- S PG:result ] -- S )
    {: c s:str body :}
    OP-START
-   READ-RESET
    body c s [: RUN-ROWS ;] WITH-RESULT ;
 
 
@@ -263,24 +123,12 @@ public
 : BY-ID ( R PG:connection n str [ R PG:result -- S PG:result ] -- S )
    {: c id:n s:str body :}
    OP-START
-   READ-RESET
    c PARAMS
    c id INT+
    body c s [: RUN-FIRST ;] WITH-RESULT ;
 
 
-\ The first row's columns, copied into the task's arena.
-
-\ SQL NULL is E-ROW; COL-TEXT? is the nullable reader.
-: COL-TEXT ( PG:result n -- PG:result str )
-   CELL$ ARENA+ ;
-
-
-\ A nullable text: false means SQL NULL, and the span is then empty.
-: COL-TEXT? ( PG:result n -- PG:result str bool ) {: c:n :}
-   0 >ROW c >COL NULL? if s" " ARENA+ false exit then
-   c COL-TEXT true ;
-
+\ The first row's columns.
 
 \ SQL NULL is E-TYPE; COL-ID is the nullable reader.
 : COL-INT ( PG:result n -- PG:result n ) {: c:n :}
@@ -351,10 +199,8 @@ public
 \ The one integer a count or an aggregate answers, run in its own scope on
 \ the parameters the caller staged. A NULL, a fraction or no row is E-ROW; a
 \ result BINARY-RESULT made binary is E-TYPE.
-\ Like EXEC, it takes the task's reader row before the statement is sent.
 : ONE-INT ( PG:connection str -- n )
    OP-START
-   TAKE-READER
    [: FIRST-INT ;] WITH-RESULT ;
 
 private
