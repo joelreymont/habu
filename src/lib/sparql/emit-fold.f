@@ -1194,7 +1194,7 @@ STRUCTURE unshared DERIVE addr FIELD var n FIELD terms ^n ;STRUCTURE
       plan items +REACH
       filters VEC:COUNT 0= {: bare:bool :}
       \ The fold only drops FILTERs, so an empty list stays as collected.
-      bare if filters else plan filters KEEP-LIST then
+      bare if filters else plan AL filters [type] n COPY-VEC then
       plan PLAN-COLLECTED !
       plan items r filters FOLD-ALL plan items r KEEP-BRANCHES
       bare if items LONE-TRIPLE r RELATION-TRIPLE ! then
@@ -1211,29 +1211,64 @@ STRUCTURE unshared DERIVE addr FIELD var n FIELD terms ^n ;STRUCTURE
    v s" EXISTS (SELECT 1" +SQL
    plan v r +FROM-WHERE v s" )" +SQL v ;
 
-\ [NOT] EXISTS (SELECT 1 ...) of the call's group, the scope its
-\ substitution, written in the statement's texts; its records in a region.
+\ Whether a FILTER calls EXISTS in the group or in the groups below it,
+\ each the only pattern but FILTERs of the one before.
+: FILTER-CALLS-EXISTS? ( ^syntax n -- bool )
+   {: state group:n :}
+   group begin dup 0<> while
+      {: g:n :} state g NODE-A@ begin dup 0<> while
+         {: list:n :} state list NODE-A@ {: part:n :}
+         state part NODE-K N-FILTER = if
+            false state state part NODE-A@ [: EXISTS-LEAF ;] WALK
+            if true exit then
+         then
+         state list NODE-B@
+      repeat drop
+      state g SOLE-GROUP
+   repeat drop false ;
+
+\ The FILTERs compiled over r's copy in a new region, enclosing's child
+\ where there is one; a ends first, so no deeper EXISTS keeps its records.
+: FILTER-COPY ( ^plan ^relation ^VEC:vector<n> ^region ^region
+      -- ^relation ^region )
+   {: plan r:^ filters:^ a:^ enclosing:^ :}
+   enclosing NULL-PTR = if
+      plan TREE SYNTAX-ARENA @ ARENA:ALLOCATOR plan PLAN-SPARE NEW-REGION
+   else enclosing SUB-REGION then {: b:^ :}
+   b REGION-ALLOCATOR plan PLAN-AL !
+   plan AL r COPY-FILTERED {: c:^ :}
+   plan AL filters [type] n COPY-VEC {: fs:^ :}
+   a END-REGION b plan PLAN-REGION !
+   plan c RELATION-BINDINGS @ fs c RELATION-WHERE @ +FILTERS c b ;
+
+\ [NOT] EXISTS (SELECT 1 ...) of the call's group, the scope its substitution,
+\ in the statement's texts; the group in a new region if a FILTER calls EXISTS.
 : EXISTS+ ( ^plan n -- )
    {: plan call:n :}
    plan PLAN-OUT @ {: out:^ :}
    plan PLAN-OUTER @ {: outer:^ :}
    plan PLAN-REGION @ {: enclosing:^ :}
-   enclosing NULL-PTR = if
+   plan TREE call NODE-A@ {: group:n :}
+   plan TREE group FILTER-CALLS-EXISTS? {: copy:bool :}
+   copy enclosing NULL-PTR = or if
       plan TREE SYNTAX-ARENA @ ARENA:ALLOCATOR plan PLAN-SPARE NEW-REGION
-   else enclosing SUB-REGION then {: rg:^ :}
-   rg plan PLAN-REGION !
+   else enclosing SUB-REGION then {: a:^ :}
+   a plan PLAN-REGION !
    plan PLAN-SCOPE @ plan PLAN-OUTER !
    plan TREE call s" NOT EXISTS" CALL-IS? {: negated:bool :}
    plan AL {: al:^ :} plan TEXTS {: was:^ :}
-   rg REGION-ALLOCATOR plan PLAN-AL ! plan PLAN-STATEMENT @ plan PLAN-TEXTS !
+   a REGION-ALLOCATOR plan PLAN-AL ! plan PLAN-STATEMENT @ plan PLAN-TEXTS !
    plan EDGE-EXISTS call NULL-PTR NULL-PTR PUSH-LEVEL
-   plan plan TREE call NODE-A@ NULL-PTR CLOSED
+   copy if
+      plan plan group NULL-PTR FILTERED-GROUP
+      over RELATION-EMPTY? if drop nip a else a enclosing FILTER-COPY then
+   else plan group NULL-PTR CLOSED a then
+   {: r:^ rg:^ :}
    plan POP-LEVEL
    outer plan PLAN-OUTER !
-   dup RELATION-EMPTY? {: empty:bool :}
-   empty if
-      drop negated if out s" true" +SQL else out s" false" +SQL then
-   else plan swap negated EXISTS-REL out swap +REL then
+   r RELATION-EMPTY? if
+      negated if out s" true" +SQL else out s" false" +SQL then
+   else out plan r negated EXISTS-REL +REL then
    al plan PLAN-AL ! was plan PLAN-TEXTS !
    enclosing plan PLAN-REGION !
    rg END-REGION ;

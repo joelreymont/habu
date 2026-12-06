@@ -296,6 +296,31 @@ STRUCTURE scoped DERIVE addr FIELD store ^store FIELD keys str ;STRUCTURE
    loop
    q s"  }" k HEAVY-REPEAT  s"  }" q VEC:APPEND ;
 
+\ k EXISTS, each the FILTER of an OPTIONAL in the one before.
+: HEAVY-OPTIONAL-EXISTS ( ^VEC:vector<u8> n -- ) {: q:^ k:n :}
+   s\" PREFIX zen: <zen:>\nSELECT * WHERE { ?s zen:has ?o0" q VEC:APPEND
+   k 0 ?do
+      q s" FILTER EXISTS" i 2 * HEAVY-LEVEL
+      q s" OPTIONAL" i 2 * 1+ HEAVY-LEVEL
+   loop
+   q s"  }" k 2 * HEAVY-REPEAT  s"  }" q VEC:APPEND ;
+
+: HEAVY-TEN-FILTERS ( ^VEC:vector<u8> n -- ) {: q:^ v:n :}
+   10 0 ?do
+      s"  FILTER(?o" q VEC:APPEND  v FMT:INT$ q VEC:APPEND
+      s" !=" q VEC:APPEND  i FMT:INT$ q VEC:APPEND  s" )" q VEC:APPEND
+   loop ;
+
+\ k EXISTS, each a lone group: triple, OPTIONAL of ten FILTERs, next.
+: HEAVY-SOLE-EXISTS ( ^VEC:vector<u8> n -- ) {: q:^ k:n :}
+   s\" PREFIX zen: <zen:>\nSELECT * WHERE { ?s zen:has ?o0" q VEC:APPEND
+   k 0 ?do
+      q s" FILTER EXISTS {" i 2 * HEAVY-LEVEL
+      q s" OPTIONAL" i 2 * 1+ HEAVY-LEVEL
+      q i 2 * 2 + HEAVY-TEN-FILTERS  s"  }" q VEC:APPEND
+   loop
+   q s"  } }" k HEAVY-REPEAT  s"  }" q VEC:APPEND ;
+
 \ One EXISTS whose OPTIONAL binds ?x as the outer one does, then k tests
 \ of ?x.
 : HEAVY-OPTIONAL-TESTS ( ^VEC:vector<u8> n -- ) {: q:^ k:n :}
@@ -1568,6 +1593,9 @@ HEAVY-SLICE-READ
    s" exists-filtered" store q sql [: HEAVY-FILTERED-NEST ;] HEAVY-FAMILY
    s" exists-filters" store q sql [: HEAVY-FILTERS-IN ;] HEAVY-FAMILY
    s" exists-optional" store q sql [: HEAVY-OPTIONAL-NEST ;] HEAVY-FAMILY
+   s" exists-optional-filter" store q sql [: HEAVY-OPTIONAL-EXISTS ;]
+   HEAVY-FAMILY
+   s" exists-sole" store q sql [: HEAVY-SOLE-EXISTS ;] HEAVY-FAMILY
    s" minus-filters" store q sql [: HEAVY-MINUS-FILTERS ;] HEAVY-FAMILY
    s" minus" store q sql [: s" MINUS" HEAVY-NEST ;] HEAVY-FAMILY
    s" opt" store q sql [: s" OPTIONAL" HEAVY-NEST ;] HEAVY-FAMILY
@@ -4478,13 +4506,18 @@ HEAVY-SLICE-READ
    s" SELECT * WHERE { ?x <urn:t> ?w . OPTIONAL { ?x <urn:a> ?v . ?x <urn:d> ?u . ?x <urn:none> ?n } }"
    LATE-STORE al PAIR-SQL s" MATERIALIZED" STR:COUNT-SUB 0 T= ;
 
-\ A group no source can match compiles none of its FILTERs.
+\ A group, or an EXISTS group, no source can match compiles none of its FILTERs.
 : TEST-DEAD-FILTERS ( ^ARENA:arena -- ) {: arena:^ :}
    arena ARENA:ALLOCATOR {: al:^ :}
    s" a group with a triple no source holds compiles no FILTER EXISTS" T-LABEL
    s" SELECT * WHERE { ?s <urn:none> ?o FILTER EXISTS { ?o <urn:a> ?x FILTER EXISTS { ?x <urn:a> ?y } } }"
    LATE-STORE al PAIR-SQL
-   s" SELECT * WHERE { ?s <urn:none> ?o }" LATE-STORE al PAIR-SQL T$= ;
+   s" SELECT * WHERE { ?s <urn:none> ?o }" LATE-STORE al PAIR-SQL T$=
+   s" an EXISTS group no source can match compiles no FILTER EXISTS" T-LABEL
+   s" SELECT * WHERE { ?s <urn:a> ?o FILTER EXISTS { ?o <urn:none> ?x FILTER EXISTS { ?x <urn:a> ?y } } }"
+   LATE-STORE al PAIR-SQL
+   s" SELECT * WHERE { ?s <urn:a> ?o FILTER EXISTS { ?o <urn:none> ?x } }"
+   LATE-STORE al PAIR-SQL T$= ;
 
 : TEST-PART-VALUES ( ^ARENA:arena -- ) {: arena:^ :}
    arena ARENA:ALLOCATOR {: al:^ :}

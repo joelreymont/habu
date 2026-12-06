@@ -464,12 +464,6 @@ STRUCTURE reader DERIVE addr
       plan node sl alias v +COLUMN-COND
    loop v s" )" +SQL plan where v +CONDITION ;
 
-\ The list copied by the plan's allocator.
-: KEEP-LIST ( ^plan ^VEC:vector<n> -- ^VEC:vector<n> )
-   {: plan list:^ :}
-   plan AL list LEN [type] n VEC:NEW {: out:^ :}
-   list LEN 0 ?do list i VEC:AT @ out i VEC:AT ! loop out ;
-
 : SLOT-PART ( slot ^spread-part -- )
    {: sl p:^ :}
    sl SLOT-KIND drop p SPREAD-PART-SHAPE ! sl SLOT-COL p SPREAD-PART-TEXT ! ;

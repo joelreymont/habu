@@ -648,6 +648,35 @@ defer GROUP-SQL ( ^plan n ^VEC:vector<item> -- ^relation ^VEC:vector<n> )
    al 0 [type] col VEC:NEW c CLAUSE-COLS !
    al c CLAUSE-AL ! c ;
 
+\ A copy of the vector in the allocator, its elements w bytes each.
+: COPY-VEC ( ^ALLOC:allocator ^VEC:vector<t> width<t>
+      -- ^VEC:vector<t> )
+   {: al:^ v:^ w :}
+   al v VEC:COUNT w VEC:NEW {: c:^ :}
+   v VEC:COUNT 0 ?do
+      v i VEC:AT BYTE-VIEW c i VEC:AT BYTE-VIEW w width>n BYTE-COPY
+   loop c ;
+
+\ d's table a copy in the allocator of x's, where x has one.
+: COPY-DIGESTS ( ^ALLOC:allocator ^digests ^digests -- )
+   {: al:^ x:^ d:^ :}
+   x DIGESTS-SLOTS @ 4 * {: bytes:n :}
+   bytes 0= if exit then
+   al bytes ALLOC:BYTES drop {: t:^ :}
+   x DIGESTS-TABLE @ t bytes BYTE-COPY t d DIGESTS-TABLE ! ;
+
+\ A copy of the clause in the allocator, its text the same rel.
+: COPY-CLAUSE ( ^ALLOC:allocator ^clause -- ^clause )
+   {: al:^ c:^ :}
+   al [type] clause ALLOC:NEW {: d:^ :}
+   c BYTE-VIEW d BYTE-VIEW [type] clause width>n BYTE-COPY
+   al c CLAUSE-CONDITIONS @ [type] condition COPY-VEC
+   d CLAUSE-CONDITIONS !
+   al c CLAUSE-COLS @ [type] col COPY-VEC d CLAUSE-COLS !
+   al c CLAUSE-INDEX d CLAUSE-INDEX COPY-DIGESTS
+   al c CLAUSE-COL-INDEX d CLAUSE-COL-INDEX COPY-DIGESTS
+   al d CLAUSE-AL ! d ;
+
 : NEW-CLAUSE ( ^plan -- ^clause ) dup AL CLAUSE-IN ;
 
 : CLAUSE-EMPTY? ( ^clause -- bool )

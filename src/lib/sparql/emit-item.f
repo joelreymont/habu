@@ -85,14 +85,21 @@ STRUCTURE leaf DERIVE addr
    FIELD runs ^runs  FIELD first n
 ;STRUCTURE
 
-\ The group with its FILTERs on all its bindings; a FILTER leaves its
-\ solutions no union's. An empty group compiles no FILTER: its SQL holds none.
-: CLOSED ( ^plan n ^VEC:vector<item> -- ^relation )
+\ The group before its FILTERs, and the FILTERs; with any, the union tables
+\ it reads whole are written, since a FILTER leaves its solutions no union's.
+: FILTERED-GROUP ( ^plan n ^VEC:vector<item>
+      -- ^relation ^VEC:vector<n> )
    {: plan group:n given:^ :}
    plan group given GROUP-SQL {: r:^ filters:^ :}
    filters VEC:COUNT 0<> if
       plan r WRITE-WHOLE NULL-PTR r RELATION-BRANCHES !
-   then
+   then r filters ;
+
+\ The group with its FILTERs on all its bindings. An empty group compiles no
+\ FILTER: its SQL holds none.
+: CLOSED ( ^plan n ^VEC:vector<item> -- ^relation )
+   {: plan group:n given:^ :}
+   plan group given FILTERED-GROUP {: r:^ filters:^ :}
    r RELATION-EMPTY? if r exit then
    plan r RELATION-BINDINGS @ filters r RELATION-WHERE @ +FILTERS r ;
 
@@ -110,6 +117,22 @@ STRUCTURE leaf DERIVE addr
    al [type] spread ALLOC:NEW {: c:^ :}
    sp SPREAD-ALIAS @ c SPREAD-ALIAS ! ps c SPREAD-PARTS ! c ;
 
+\ A copy of the data keys, their vector and their key records in the
+\ allocator.
+: COPY-DATA ( ^ALLOC:allocator ^data-keys -- ^data-keys )
+   {: al:^ d:^ :}
+   d DATA-KEYS-KEYS @ {: ks:^ :}
+   al ks [type] data-key COPY-VEC {: cs:^ :}
+   cs VEC:COUNT 0 ?do
+      cs i VEC:AT {: e:^ :}
+      al [type] key ALLOC:NEW {: k:^ :}
+      e DATA-KEY-KEY @ BYTE-VIEW k BYTE-VIEW [type] key width>n BYTE-COPY
+      k e DATA-KEY-KEY !
+   loop
+   al [type] data-keys ALLOC:NEW {: c:^ :}
+   d BYTE-VIEW c BYTE-VIEW [type] data-keys width>n BYTE-COPY
+   cs c DATA-KEYS-KEYS ! c ;
+
 \ A copy of the columns in the allocator: a sql rel not lasting the compile
 \ in the texts, a spread copied, no VALUES keys, the rest as is.
 : COPY-COLUMNS ( ^VEC:vector<binding> ^ALLOC:allocator ^texts
@@ -126,6 +149,29 @@ STRUCTURE leaf DERIVE addr
       b BINDING-SPREAD @ {: sp:^ :}
       sp NULL-PTR <> if al sp COPY-SPREAD b BINDING-SPREAD ! then
    loop copy ;
+
+\ A copy of the bindings in the allocator, each spread and VALUES column's
+\ keys copied, the rels and the slots' keys as they are.
+: COPY-BINDINGS ( ^VEC:vector<binding> ^ALLOC:allocator
+      -- ^VEC:vector<binding> )
+   {: bs:^ al:^ :}
+   al bs VEC:COUNT BINDINGS-IN {: copy:^ :}
+   bs VEC:COUNT 0 ?do
+      bs i VEC:AT copy COPY-BINDING copy LAST {: b:^ :}
+      b BINDING-SPREAD @ {: sp:^ :}
+      sp NULL-PTR <> if al sp COPY-SPREAD b BINDING-SPREAD ! then
+      b BINDING-DATA @ {: d:^ :}
+      d NULL-PTR <> if al d COPY-DATA b BINDING-DATA ! then
+   loop copy ;
+
+\ A relation of the allocator: r's FROM and flags, copies of its WHERE and
+\ bindings; all its FILTERs and its EXISTS read, none of the rest of r.
+: COPY-FILTERED ( ^ALLOC:allocator ^relation -- ^relation )
+   {: al:^ r:^ :}
+   al r RELATION-WHERE @ COPY-CLAUSE {: where:^ :}
+   r RELATION-BINDINGS @ al COPY-BINDINGS {: bs:^ :}
+   al r RELATION-FROM @ where bs RELATION-IN {: c:^ :}
+   r RELATION-FLAGS @ c RELATION-FLAGS ! c ;
 
 \ A nested group as a derived table, its columns and whether it is empty,
 \ in a frame ended once the columns are copied out via the work arena.
