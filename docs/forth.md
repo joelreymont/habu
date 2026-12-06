@@ -2656,8 +2656,12 @@ sections above.
   variable or different tails, at any depth of the type, would mint the token
   for any package that writes the cell. `TYPED-VARIABLE HK [ -- Q:tok ]` is
   rejected `E-BAD-STORAGE`, as `^a`, `[ -- a ]`, `[ ^t ^t -- ]` and
-  `[ R -- S ]` are; `[ n -- n ]` and `[ R -- R ]` load, and a `defer` names a
-  quotation over a token or a type variable.
+  `[ R -- S ]` are; `[ n -- n ]` loads, and a `defer` names a quotation over a
+  token or a type variable. Nor does a stored quotation type name a row:
+  `TYPED-VARIABLE HK [ R -- R ]`, `[ R [ R -- R ] -- R ]` and a family
+  argument `hook<[ R -- R ]>` are rejected `E-BAD-STORAGE` ("names a row");
+  `[ -- ]` and `[ n -- n ]` run on any stack, and a `defer` names a callable
+  that shares a row with its callback.
 - **A saved cell holds one kind in every variant.** A build relocates each
   address cell of saved storage by its type, so a sum whose variants put an
   address in one variant's cell and a number or quotation in another's at the

@@ -47,7 +47,7 @@ TAIL-MKT TAIL-T1
 : TAIL-MKU ( -- ) create does> ( R [ -- ] -- R ) drop >r 9 r> execute drop ;
 TAIL-MKU TAIL-U1
 TYPED-VARIABLE TAIL-QA [ -- n ]
-TYPED-VARIABLE TAIL-QR [ R [ R -- R ] -- R ]
+defer TAIL-QR ( R [ R -- R ] -- R )
 defer TAIL-DF ( R [ R -- S ] -- S )
 \ A family argument is read and written, as a pointee is.
 STRUCTURE tailvals<a> OPAQUE FIELD data ^a ;STRUCTURE
@@ -366,8 +366,8 @@ CAST: >WIDE ( n -- wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww
    s" callable row escape" SUBJECT:REJECTED? TTRUE
    s" a store or an install demands the declared callable" T-LABEL
    s" CS-K39 ( ^[ R [ R -- S ] -- S ] -- ) ['] CHECKER-SOUNDNESS:TAIL-G swap !" CHECK-QUIET-CANDIDATE! 0 T=
-   s" CS-K48 ( -- ) ['] CHECKER-SOUNDNESS:TAIL-UNDER CHECKER-SOUNDNESS:TAIL-QR !" CHECK-QUIET-CANDIDATE! 0 T=
-   s" ' CHECKER-SOUNDNESS:TAIL-UNDER CHECKER-SOUNDNESS:TAIL-QR !" 70
+   s" CS-K48 ( -- ) ['] CHECKER-SOUNDNESS:TAIL-UNDER is CHECKER-SOUNDNESS:TAIL-QR" CHECK-QUIET-CANDIDATE! 0 T=
+   s" : CS-K48 ( -- ) ['] CHECKER-SOUNDNESS:TAIL-UNDER is CHECKER-SOUNDNESS:TAIL-QR ;" 70
    s" callable row escape" SUBJECT:REJECTED? TTRUE
    s" CS-K41 ( -- ) ['] CHECKER-SOUNDNESS:TAIL-G is CHECKER-SOUNDNESS:TAIL-DF" CHECK-QUIET-CANDIDATE! 0 T=
    s" an install with is names the escape" T-LABEL
@@ -399,7 +399,31 @@ CAST: >WIDE ( n -- wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww
    s" TYPED-VARIABLE CS-QV CHECKER-SOUNDNESS:tailvals<[ -- S ]>" 70
    s" error[E-BAD-STORAGE]: the type of `CS-QV` may hold a linear value" SUBJECT:REJECTED? TTRUE
    s" TYPED-VARIABLE CS-QVV CHECKER-SOUNDNESS:tailvals<CHECKER-SOUNDNESS:tailvals<[ -- S ]>>" 70
-   s" error[E-BAD-STORAGE]: the type of `CS-QVV` may hold a linear value" SUBJECT:REJECTED? TTRUE ;
+   s" error[E-BAD-STORAGE]: the type of `CS-QVV` may hold a linear value" SUBJECT:REJECTED? TTRUE
+   s" a cell over a callable that names a row is rejected at its declaration" T-LABEL
+   s" TYPED-VARIABLE CS-QR [ R -- R ]" 70
+   s" error[E-BAD-STORAGE]: the type of `CS-QR` names a row" SUBJECT:REJECTED? TTRUE
+   SUBJECT:ERR$ s" ^^^^^^^^^^ stored type names row `R`" STR:CONTAINS? TTRUE
+   SUBJECT:ERR$ s" = help: write the quotation without row names, such as `[ n -- n ]`: it runs on any stack; name a callable that shares a row with its callback with `defer`" STR:CONTAINS? TTRUE
+   s" require src/lib/task.f TASK:+USER CS-QU [ R -- R ]" 70
+   s" error[E-BAD-STORAGE]: the type of `CS-QU` names a row" SUBJECT:REJECTED? TTRUE
+   s" TYPED-VARIABLE CS-QM [ R [ R -- R ] -- R ]" 70
+   s" error[E-BAD-STORAGE]: the type of `CS-QM` names a row" SUBJECT:REJECTED? TTRUE
+   s" TYPED-VARIABLE CS-QS [ R [ S -- S ] -- R ]" 70
+   s" stored type names row `R`" SUBJECT:REJECTED? TTRUE
+   s" 2 TYPED-BUFFER CS-QT [ R -- R ]" 70
+   s" error[E-BAD-STORAGE]: the type of `CS-QT` names a row" SUBJECT:REJECTED? TTRUE
+   s" TYPED-VARIABLE CS-QH CHECKER-SOUNDNESS:tailhook<[ R -- R ]>" 70
+   s" error[E-BAD-STORAGE]: the type of `CS-QH` names a row" SUBJECT:REJECTED? TTRUE
+   \ Admitted, the second callback would reach the minted token and print 4.
+   s" TYPED-VARIABLE CS-QF [ R [ R -- R ] [ S -- S ] -- R ] : CS-BOTH ( R [ R -- R ] [ R -- R ] -- R ) >r execute r> execute ; : CS-STB ( ^[ R [ R -- R ] [ R -- R ] -- R ] -- ) ['] CS-BOTH swap ! ; CS-QF CS-STB : CS-T ( -- ) 3 CSLN:SOME [: ;] [: swap 1 + swap ;] CS-QF @ execute CSLN:TAKE . ; CS-T" 70
+   s" error[E-BAD-STORAGE]: the type of `CS-QF` names a row" SUBJECT:REJECTED? TTRUE
+   s" a cell another rule rejects reports that rule, not its rows" T-LABEL
+   s" TYPED-VARIABLE CS-QP ^[ R -- R ]" 70
+   s" error[E-BAD-STORAGE]: the type of `CS-QP` is one its definer cannot store" SUBJECT:REJECTED? TTRUE
+   s" a cell over a callable with implicit rows still loads" T-LABEL
+   s" NEWTYPE cs-coll n NEWTYPE cs-item n TYPED-VARIABLE CS-QC [ cs-coll [ cs-item -- ] -- ]" 0
+      SUBJECT:EXITED? TTRUE ;
 
 
 : CALLABLE-SOUND ( -- )

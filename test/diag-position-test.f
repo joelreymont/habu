@@ -1797,11 +1797,11 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
 \ A quotation's row that a quotation inside it also holds is lettered in both, and a
 \ quotation is lettered alike however often its line shows it.
 : TEST-FOUND-SHARED-ROW ( -- )
-   s" a found cell whose quotations share one row" T-LABEL
-   s" TYPED-VARIABLE T-QR [ R [ R -- R ] -- R ] : Y ( -- n ) T-QR ;"
+   s" an inferred callable whose quotations share one row" T-LABEL
+   s" defer T-QR ( R [ R -- R ] -- R ) : Y ( -- n ) ['] T-QR ;"
       s" found-shared-row.f" LINE-FIXTURE
-   s" E-MISMATCH" s" T-QR" 1 56 55 59 REJECTED-AT
-   0 s" found" s" ^[ A [ A -- A ] -- A ]" NOTE=
+   s" E-MISMATCH" s" T-QR" 1 51 50 54 REJECTED-AT
+   0 s" found" s" [ A [ A -- A ] -- A ]" NOTE=
    s" a quotation shown twice, cut at its first showing" T-LABEL
    s" defer W ( a -- [ -- a ] ) : Y ( [ R [ R -- R ] -- R ] -- n ) dup W W W W W swap ;"
       s" found-shared-cut.f" LINE-FIXTURE

@@ -600,7 +600,9 @@ quotation over a token, a type variable or different tails, at any depth
 (`TYPED-VARIABLE HK [ -- PKG:tok ]`, `^a`, `[ ^t ^t -- ]`,
 `[ R -- S ]`). A cell's type is believed at every read, so such a cell would
 hand any package the token; a token stays on the stack and a `defer` names
-such a quotation.
+such a quotation. Nor does a stored quotation type name a row (`E-BAD-STORAGE`,
+`names a row`): `[ R -- R ]`, `hook<[ R -- R ]>`; write `[ -- ]`, which runs
+on any stack, and name a callable that shares its callback's row with `defer`.
 
 forth.md: **Structures And Enums**; the rule is forth.md **Raw storage never
 holds an address**.

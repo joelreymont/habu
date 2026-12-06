@@ -21,8 +21,8 @@ public
    s" defer C2V-PASS-T ( ^t ^t -- ) : C2V-PASS ( ^t ^t -- ) 2drop ; : C2V-INSTALL ( -- ) [: C2V-PASS ;] is C2V-PASS-T ; C2V-INSTALL : C2V-CALL-ONE ( ^n ^n -- ) C2V-PASS-T ;" 0 SUBJECT:EXITED? TTRUE
    s" a defer cannot retain a fixed-row implementation as a generic row" T-LABEL
    s" defer C2V-D ( R -- R ) : C2V-INC ( n -- n ) 1+ ; : C2V-INSTALL ( -- ) [: C2V-INC ;] is C2V-D ; C2V-INSTALL : C2V-EMPTY ( -- ) C2V-D ;" 70 SUBJECT:EXITED? TTRUE
-   s" a typed quotation cell cannot retain a fixed-row implementation as a generic row" T-LABEL
-   s" TYPED-VARIABLE C2V-SLOT [ R -- R ] : C2V-INC ( n -- n ) 1+ ; : C2V-INSTALL ( -- ) [: C2V-INC ;] C2V-SLOT ! ; C2V-INSTALL : C2V-EMPTY ( -- ) C2V-SLOT @ execute ;" 70 SUBJECT:EXITED? TTRUE
+   s" a callable cell takes no narrower implementation" T-LABEL
+   s" TYPED-VARIABLE C2V-SLOT [ -- ] : C2V-INC ( n -- n ) 1+ ; : C2V-INSTALL ( -- ) [: C2V-INC ;] C2V-SLOT ! ; C2V-INSTALL : C2V-EMPTY ( -- ) C2V-SLOT @ execute ;" 70 SUBJECT:EXITED? TTRUE
    s" generic row implementations still fit retained contracts" T-LABEL
    s" defer C2V-D ( R -- R ) : C2V-ID ( R -- R ) ; : C2V-INSTALL ( -- ) [: C2V-ID ;] is C2V-D ; C2V-INSTALL : C2V-EMPTY ( -- ) C2V-D ;" 0 SUBJECT:EXITED? TTRUE
    s" a retained contract admits 33 independent record field variables" T-LABEL

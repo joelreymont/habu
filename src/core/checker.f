@@ -10419,6 +10419,7 @@ variable LBI-XT       \ the rejected stored type parsed and names `xt`
 variable LBI-WIDTH    \ the rejected stored type parsed and holds a `width<t>` or `width-in<q,t>`
 variable LBI-EFFECT   \ the rejected stored type parsed and holds an EFFECT:type
 variable LBI-LINEAR   \ the rejected stored type parsed and may hold a linear value
+variable LBI-ROW      \ the rejected stored type parsed and names a row: the row's letter
 
 \ A stored `xt` would be an engine code address, which no image relocation kind
 \ follows across a restore. A quotation's rows hold no cell.
@@ -10475,11 +10476,43 @@ variable LBI-LINEAR   \ the rejected stored type parsed and may hold a linear va
       RES-TRUE EXIT THEN
    s" " s" " RES-FALSE ;
 
+\ The letter of the first row a quotation in t names, 0 for none; ROWMAP holds
+\ only rows the text names. Every read believes a cell's type: one row for all.
+: ROW-NAMED* ( n -- n ) {: t0:n :}
+   t0 R-RES {: r:n :}
+   \ The tail and deeper cells first, in the order the text writes them.
+   r TAG S-PUSH = IF
+      r P>REST TWALK-DEEPER RECURSE TWALK-SHALLOWER dup 0 <> IF EXIT THEN drop
+      r P>TYPE TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT
+   THEN
+   r ISROW IF
+      26 0 ?do i cells ROWMAP + @ r PAY = IF i 65 + unloop EXIT THEN loop
+      0 EXIT
+   THEN
+   t0 T-RES {: t:n :}
+   t TAG T-STALE = IF t STALE>INNER TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
+   t TAG T-PTR = IF t PTR>INNER TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
+   t TAG T-QUOT = IF
+      t Q>DIN TWALK-DEEPER RECURSE TWALK-SHALLOWER dup 0 <> IF EXIT THEN drop
+      t Q>DOUT TWALK-DEEPER RECURSE TWALK-SHALLOWER dup 0 <> IF EXIT THEN drop
+      t Q>RIN TWALK-DEEPER RECURSE TWALK-SHALLOWER dup 0 <> IF EXIT THEN drop
+      t Q>ROUT TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT
+   THEN
+   t TAG T-PARAM = IF
+      0 BEGIN dup t PARAM>ARGC < WHILE
+         t over PARAM>ARG TWALK-DEEPER RECURSE TWALK-SHALLOWER
+         dup 0 <> IF nip EXIT THEN drop
+         1 +
+      REPEAT drop
+   THEN
+   0 ;
+: ROW-NAMED ( n -- n ) TWALK-RESET ROW-NAMED* ;
+
 \ The state a stored type's read starts from, whether its text is parsed or
 \ its node read.
 : STORAGE-RESET ( -- )
    0 LBI-SCHEME !  0 LBI-XT !  0 LBI-WIDTH !  0 LBI-EFFECT !
-   0 LBI-LINEAR !
+   0 LBI-LINEAR !  0 LBI-ROW !
    NEW
    SGBAD-CLEAR SIG-UNRES-CLEAR
    PKRESET FAM-RESET ;
@@ -10503,6 +10536,15 @@ variable LBI-LINEAR   \ the rejected stored type parsed and may hold a linear va
    LBI-T @ STORED-TERM-HIT 4 = IF -1 LBI-LINEAR ! RES-FALSE EXIT THEN
    LBI-T @ HIDDEN-PARAM? 0= ;
 
+\ A definer tests a type's rows after its own rules, so a type that fails one
+\ reports that rule, which dropping its rows would not cure.
+: ROW-FREE? ( -- bool ) LBI-T @ ROW-NAMED dup LBI-ROW !  0= ;
+\ A definer's answer n ok, failed if the type names a row.
+: ROW-FREE ( n bool -- n bool ) {: n:n ok:bool :}
+   ok 0= IF 0 RES-FALSE EXIT THEN
+   ROW-FREE? 0= IF 0 RES-FALSE EXIT THEN
+   n RES-TRUE ;
+
 : STORAGE-RESOLVE? ( str -- bool )
    STORAGE-PARSE? 0= IF RES-FALSE EXIT THEN
    STORAGE-TERM-OK? ;
@@ -10511,9 +10553,11 @@ variable LBI-LINEAR   \ the rejected stored type parsed and may hold a linear va
 \ authority.
 : CHECKER-LAYOUT-INFO ( str -- n n bool )
    STORAGE-RESOLVE? 0= IF 0 0 RES-FALSE EXIT THEN
-   LBI-T @ NOM-SCALAR? IF LBI-T @ PARAM>FAM  LBI-T @ T-WIDTH  RES-TRUE EXIT THEN
-   LBI-T @ LAYOUT-PARAM? 0= IF 0 0 RES-FALSE EXIT THEN
-   LBI-T @ LAYOUT-MEM-OK? 0= IF 0 0 RES-FALSE EXIT THEN
+   LBI-T @ NOM-SCALAR? 0= IF
+      LBI-T @ LAYOUT-PARAM? 0= IF 0 0 RES-FALSE EXIT THEN
+      LBI-T @ LAYOUT-MEM-OK? 0= IF 0 0 RES-FALSE EXIT THEN
+   THEN
+   ROW-FREE? 0= IF 0 0 RES-FALSE EXIT THEN
    LBI-T @ PARAM>FAM  LBI-T @ T-WIDTH  RES-TRUE ;
 
 \ A sub-cell integer con is rejected as the direct stored type: a stored `u8`
@@ -10551,7 +10595,7 @@ variable LBI-LINEAR   \ the rejected stored type parsed and may hold a linear va
 \ The cells the type read into LBI-T takes, if it may be stored.
 : LBI-CELLS ( -- n bool )
    STORAGE-TERM-OK? 0= IF 0 RES-FALSE EXIT THEN
-   STORAGE-CELL-W ;
+   STORAGE-CELL-W ROW-FREE ;
 
 : CHECKER-STORAGE-INFO ( str -- n bool )
    STORAGE-PARSE? 0= IF 0 RES-FALSE EXIT THEN
@@ -10577,7 +10621,7 @@ variable LBI-LINEAR   \ the rejected stored type parsed and may hold a linear va
 
 : CHECKER-DYNAMIC-INFO ( str -- n bool )
    STORAGE-RESOLVE? 0= IF 0 RES-FALSE EXIT THEN
-   DYNAMIC-BYTES ;
+   DYNAMIC-BYTES ROW-FREE ;
 
 \ LBI-T, if the type read into it may be stored as DYNAMIC stores it. The term
 \ is live until the next checker parse; its family name alone loses the
@@ -10586,7 +10630,7 @@ variable LBI-LINEAR   \ the rejected stored type parsed and may hold a linear va
 : LBI-TERM ( -- n bool )
    STORAGE-TERM-OK? 0= IF 0 RES-FALSE EXIT THEN
    DYNAMIC-BYTES 0= IF drop 0 RES-FALSE EXIT THEN
-   drop LBI-T @ RES-TRUE ;
+   drop LBI-T @ RES-TRUE ROW-FREE ;
 
 : CHECKER-STORAGE-TERM ( str -- n bool )
    STORAGE-PARSE? 0= IF 0 RES-FALSE EXIT THEN
@@ -10598,7 +10642,7 @@ variable LBI-LINEAR   \ the rejected stored type parsed and may hold a linear va
    STORAGE-TERM-OK? 0= IF 0 RES-FALSE EXIT THEN
    DYNAMIC-BYTES 0= IF RES-FALSE EXIT THEN
    LBI-T @ STORED-TERM-HIT 0 <> IF drop 0 RES-FALSE EXIT THEN
-   RES-TRUE ;
+   RES-TRUE ROW-FREE ;
 
 : CHECKER-ARENA-INFO ( str -- n bool )
    STORAGE-PARSE? 0= IF 0 RES-FALSE EXIT THEN
@@ -16620,6 +16664,7 @@ private
 15 constant STG-WIDTH-TYPE      \ the type parses and holds a `width<t>` or `width-in<q,t>`, which no storage holds
 16 constant STG-LINEAR-TYPE     \ the type parses and may hold a linear value, which no storage holds
 17 constant STG-EFFECT-TYPE     \ the type parses and holds a definer's type, which no storage holds
+20 constant STG-ROW-TYPE        \ the type parses and a quotation in it names a row, which no storage holds
 18 constant STG-LAYOUT-TYPE     \ the type parses but a layout buffer cannot hold it: no nominal scalar, and no layout family whose members it lays out
 
 \ The message names the declared word: the definer for STG-NO-NAME, the name
@@ -16668,6 +16713,7 @@ private
    why STG-EFFECT-TYPE = IF
       s"  holds a definer's type, which no storage holds" REJECTION:EMIT-STR EXIT
    THEN
+   why STG-ROW-TYPE = IF s"  names a row" REJECTION:EMIT-STR EXIT THEN
    why STG-LAYOUT-TYPE = IF
       s"  is no type a layout buffer can lay out" REJECTION:EMIT-STR EXIT
    THEN
@@ -16765,6 +16811,11 @@ private
    why STG-EFFECT-TYPE = IF
       EFFECT-TYPE-FAM @ UNSTORED-REASON drop nip REJECTION:EMIT-STR EXIT
    THEN
+   why STG-ROW-TYPE = IF
+      s" write the quotation without row names, such as `[ n -- n ]`: it runs on any stack;"
+      REJECTION:EMIT-STR
+      s"  name a callable that shares a row with its callback with `defer`" REJECTION:EMIT-STR EXIT
+   THEN
    why STG-LAYOUT-TYPE = IF
       s" give " REJECTION:EMIT-STR  ns CODE-SPAN
       s"  a declared family: a NEWTYPE or DEFTYPE with no arguments, or a non-empty"
@@ -16779,11 +16830,19 @@ private
    MULTI-ERR? IF REJECTION:KEEP EXIT THEN
    EXIT-STATUS:REJECTED REJECTION:STOP ;
 
+\ The label at the type: STGR-REASON$, or the row the type names.
+: STGR-LABEL ( n -- ) {: why:n :}
+   why STG-ROW-TYPE = IF
+      s" stored type names row `" REJECTION:EMIT-STR  LBI-ROW @ REJECTION:EMIT1
+      96 REJECTION:EMIT1 EXIT
+   THEN
+   why STGR-REASON$ REJECTION:EMIT-STR ;
+
 \ The declared name, the rejected token and the STG- reason.
 : CHECKER-STORAGE-REJECT ( str str n -- )
    {: ns:str ts:str why:n :}
    s" E-BAD-STORAGE" REJECTION:OPEN  ns why STGR-MESSAGE
-   ts REJECTION:AT  why STGR-REASON$ REJECTION:EMIT-STR
+   ts REJECTION:AT  why STGR-LABEL
    REJECTION:HELP  ns ts why STGR-HELP
    STGR-END ;
 
@@ -17397,8 +17456,9 @@ SCRATCH-VARIABLE MARK-NAME-CAP  \ MARK-NAME-P's room, in bytes
    LBI-XT @ IF STG-XT-TYPE ELSE
    LBI-WIDTH @ IF STG-WIDTH-TYPE ELSE
    LBI-EFFECT @ IF STG-EFFECT-TYPE ELSE
-   LBI-LINEAR @ IF STG-LINEAR-TYPE ELSE STG-UNSTORABLE-TYPE
-   THEN THEN THEN THEN THEN {: why:n :}
+   LBI-LINEAR @ IF STG-LINEAR-TYPE ELSE
+   LBI-ROW @ IF STG-ROW-TYPE ELSE STG-UNSTORABLE-TYPE
+   THEN THEN THEN THEN THEN THEN {: why:n :}
    ns ts
    why STG-XT-TYPE =  LBI-T @ LAYOUT-PARAM? 0= and
    why STG-UNSTORABLE-TYPE = or  lay and
@@ -25915,7 +25975,7 @@ EXPORT CHECKER-TAPE:K-CONSTRUCT
    SIG-UNRES @ SIG-UNRES-A @ SIG-UNRES-U @ {: un:n una:^ unu:n :}
    SGBAD-CLEAR SIG-UNRES-CLEAR
    0 LBI-SCHEME !  0 LBI-XT !  0 LBI-WIDTH !  0 LBI-EFFECT !
-   0 LBI-LINEAR !
+   0 LBI-LINEAR !  0 LBI-ROW !
    s TYPE-SPAN-READ swap T-RES {: one:bool t:n :}
    t LBI-T !  one 0= LBI-BAD !
    SGBAD @ 0= one and {: parsed:bool :}
