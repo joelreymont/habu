@@ -90,7 +90,7 @@ require src/habu/layout.f
 require src/core/layout-buffer.f
 require src/lib/reason.f
 require src/lib/heap.f
-require src/lib/rows.f
+require src/lib/pool.f
 require src/lib/vector.f
 
 package TASK
@@ -313,31 +313,32 @@ host
 : TASK-ZERO-CELLS, ( n -- )
    0 ?do 0 , loop ;
 
-\ A row's record comes first, so the row's address is its handle's.
-STRUCTURE sem-row DERIVE addr
+\ An entry's record comes first, so the entry's address is its handle's.
+STRUCTURE sem-entry DERIVE addr
    BUFFER rec SEMAPHORE-BYTES
    FIELD live n
 ;STRUCTURE
 
-\ A row stays HELD, shared by its semaphore's tasks, from SEM-NEW to SEM-FREE.
-TYPED-VARIABLE SEMS ROWS:table<sem-row> SCRATCH-ONLY
+\ An entry stays HELD, shared by its semaphore's tasks, from SEM-NEW to
+\ SEM-FREE.
+TYPED-VARIABLE SEMS POOL:pool<sem-entry> SCRATCH-ONLY
 
-CAST: SEM>ROW ( sem -- ^sem-row )
+CAST: SEM>ENTRY ( sem -- ^sem-entry )
 
 : SEM-NEW ( -- sem )
-   SEMS [type] sem-row ROWS:CLAIM {: n:n :}
-   SEMS n ROWS:AT {: r:^sem-row :}
-   1 r SEM-ROW-LIVE !
+   SEMS [type] sem-entry POOL:CLAIM {: n:n :}
+   SEMS n POOL:AT {: r:^sem-entry :}
+   1 r SEM-ENTRY-LIVE !
    r BYTE-VIEW CELL-VIEW >SEM ;
 
 \ The caller has ended its waiters. The live cell's atomic-cas lets one free
 \ of a record destroy it and give it back, before a next owner can claim it.
 : SEM-FREE ( sem -- ) {: s:sem :}
-   s SEM>ROW {: r:^sem-row :}
-   SEMS r ROWS:NUMBER-OF {: n:n :}
+   s SEM>ENTRY {: r:^sem-entry :}
+   SEMS r POOL:NUMBER-OF {: n:n :}
    n 0= if E-TASK-SEM-POOL throw then
-   1 0 r SEM-ROW-LIVE atomic-cas 1 <> if E-TASK-SEM-POOL throw then
-   [: s SEM-DESTROY ;] [: SEMS n ROWS:RELEASE ;] finally ;
+   1 0 r SEM-ENTRY-LIVE atomic-cas 1 <> if E-TASK-SEM-POOL throw then
+   [: s SEM-DESTROY ;] [: SEMS n POOL:RELEASE ;] finally ;
 
 : TASK-PARK-SEM ( ^n -- sem )
    TCB.PARK >SEM ;
@@ -462,13 +463,14 @@ HB-TARGET-LINUX? HB-TARGET-WINDOWS? or 0= [if]
 \ The outcome lives in the TCB, which outlives the thread and its memory, so
 \ the answer survives the join's release, as TASK:THROW@ does after TASK:KILL.
 
-\ THE ROWS GROW WITH THE TASKS THAT USE THEM. The first TASK-EXIT-TABLE-N rows
-\ are this package's storage, for declared registrations: TASK-EXIT-QT and
-\ TASK-EXIT-LINK, which a program carries, and TASK-EXIT-OWED, scratch. Index
-\ TASK-EXIT-TABLE-N + k is row number k of the ROWS table RUN-ROWS. A declared
-\ registration past the table takes a run row, runs as one, and no program
-\ carries it (EXIT-SPILL). Rows never move while the process runs, so an index
-\ a chain holds stays valid under a reader.
+\ THE RUN ENTRIES GROW WITH THE TASKS THAT USE THEM. The first
+\ TASK-EXIT-TABLE-N rows are this package's storage, for declared
+\ registrations: TASK-EXIT-QT and TASK-EXIT-LINK, which a program carries, and
+\ TASK-EXIT-OWED, scratch. Index TASK-EXIT-TABLE-N + k is entry number k of the
+\ pool RUN-ENTRIES. A declared registration past the table takes a run entry,
+\ runs as one, and no program carries it (EXIT-SPILL). Rows and entries never
+\ move while the process runs, so an index a chain holds stays valid under a
+\ reader.
 $80 constant TASK-EXIT-TABLE-N
 TASK-EXIT-TABLE-N TYPED-BUFFER TASK-EXIT-QT [ -- ]
 create TASK-EXIT-LINK TASK-EXIT-TABLE-N TASK-ZERO-CELLS,
@@ -476,17 +478,17 @@ create TASK-EXIT-OWED TASK-EXIT-TABLE-N cells SCRATCH-ALLOT
 \ The table rows handed out.
 variable TASK-EXIT-N
 SCRATCH-VARIABLE TASK-EXIT-LOCK
-\ A run row's address once one serves a declared registration, else 0: an
+\ A run entry's address once one serves a declared registration, else 0: an
 \ address cell, so the linker rejects a file whose top level left one here.
 variable EXIT-SPILL   EXIT-SPILL ptr-cell-mark
 
-STRUCTURE run-row DERIVE addr
+STRUCTURE run-entry DERIVE addr
    FIELD qt [ -- ]
    FIELD link n
    FIELD owed n
 ;STRUCTURE
 
-TYPED-VARIABLE RUN-ROWS ROWS:table<run-row> SCRATCH-ONLY
+TYPED-VARIABLE RUN-ENTRIES POOL:pool<run-entry> SCRATCH-ONLY
 
 \ The one cell a registration compares against. The checker rejects `=` on two
 \ quotations (E-MISMATCH, "expected n n actual [ -- ] [ -- ]"), but a quotation
@@ -534,16 +536,16 @@ TYPED-VARIABLE TASK-EXIT-SCRATCH [ -- ] SCRATCH-ONLY
 : EXIT-HEAD ( n ^n -- ^n ) {: idx:n tcb:^ :}
    idx TASK-EXIT-TABLE-N < if tcb TCB.EXIT-SLOT else tcb TCB.EXIT-RUN then ;
 
-: EXIT-RUN-ROW ( n -- ^run-row )
-   TASK-EXIT-TABLE-N - RUN-ROWS swap ROWS:AT ;
+: EXIT-RUN-ENTRY ( n -- ^run-entry )
+   TASK-EXIT-TABLE-N - RUN-ENTRIES swap POOL:AT ;
 
 : TASK-EXIT-LINK-AT ( n -- ^n ) {: idx:n :}
    idx TASK-EXIT-TABLE-N < if TASK-EXIT-LINK CELL-VIEW idx cells + exit then
-   idx EXIT-RUN-ROW RUN-ROW-LINK ;
+   idx EXIT-RUN-ENTRY RUN-ENTRY-LINK ;
 
 : EXIT-OWED-AT ( n -- ^n ) {: idx:n :}
    idx TASK-EXIT-TABLE-N < if TASK-EXIT-OWED CELL-VIEW idx cells + exit then
-   idx EXIT-RUN-ROW RUN-ROW-OWED ;
+   idx EXIT-RUN-ENTRY RUN-ENTRY-OWED ;
 
 : EXIT-OWE ( n -- )
    1 swap EXIT-OWED-AT ! ;
@@ -556,7 +558,7 @@ TYPED-VARIABLE TASK-EXIT-SCRATCH [ -- ] SCRATCH-ONLY
 
 : EXIT-QT ( n -- ^[ -- ] ) {: idx:n :}
    idx TASK-EXIT-TABLE-N < if idx TASK-EXIT-QT exit then
-   idx EXIT-RUN-ROW RUN-ROW-QT ;
+   idx EXIT-RUN-ENTRY RUN-ENTRY-QT ;
 
 : TASK-EXIT-QT-CELL ( n -- n )
    EXIT-QT BYTE-VIEW CELL-VIEW @ ;
@@ -571,12 +573,12 @@ TYPED-VARIABLE TASK-EXIT-SCRATCH [ -- ] SCRATCH-ONLY
 
 \ Never under the lock: a claim may map a chunk, which may block or throw.
 : EXIT-RUN-CLAIM ( -- n )
-   RUN-ROWS [type] run-row ROWS:CLAIM ;
+   RUN-ENTRIES [type] run-entry POOL:CLAIM ;
 
-\ Gives back run row number n; 0 is none.
+\ Gives back run entry number n; 0 is none.
 : EXIT-RUN-RELEASE ( n -- )
    dup 0= if drop exit then
-   RUN-ROWS swap ROWS:RELEASE ;
+   RUN-ENTRIES swap POOL:RELEASE ;
 
 \ The flag is true for a declared registration, n a run row number
 \ EXIT-RUN-CLAIM answered, or 0. The row the registration takes and true: a
@@ -618,13 +620,14 @@ TYPED-VARIABLE TASK-EXIT-SCRATCH [ -- ] SCRATCH-ONLY
 \ The row serves a registration, declared where the flag is true, and owes it.
 : EXIT-SERVE ( n bool -- ) {: idx:n declared:bool :}
    declared idx TASK-EXIT-TABLE-N >= and if
-      idx EXIT-RUN-ROW PTR>N EXIT-SPILL !
+      idx EXIT-RUN-ENTRY PTR>N EXIT-SPILL !
    then
    idx EXIT-OWE ;
 
-\ Gives every row of a NEW task, all in its run chain, back to RUN-ROWS, not
-\ owed, for TASK:FREE. The task has ended and been released, so no thread
-\ runs the chain; the lock orders this against a registration on any task.
+\ Gives every row of a NEW task, all in its run chain, back to RUN-ENTRIES,
+\ not owed, for TASK:FREE. The task has ended and been released, so no
+\ thread runs the chain; the lock orders this against a registration on any
+\ task.
 : EXIT-ROWS-FREE ( ^n -- ) {: tcb:^ :}
    TASK-EXIT-LOCK-GET
    tcb TCB.EXIT-RUN @

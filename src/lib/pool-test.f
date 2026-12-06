@@ -1,22 +1,22 @@
-\ rows-test.f - ROWS: a retired handle finds nothing and its row's next
+\ pool-test.f - POOL: a retired handle finds nothing and its entry's next
 \ fill answers another handle; RETIRE of a stale handle answers 0; USE on a
 \ miss gives its count back, so RETIRE does not wait for it; FIND answers
-\ none for 0, a number never claimed and a generation made even; rows past
-\ the first chunk keep their own marks; NUMBER-OF answers a row's number
-\ from its address, in the first chunk and later ones, and 0 for an address
-\ one cell into a row or of another table's row; tasks claiming and
-\ releasing at once never hold one row twice; RETIRE returns only after a
-\ USE it raced ends, and a throw inside USE ends the use and reaches USE's
-\ caller.
-\ Run: bin/hb --load src/lib/rows-test.f </dev/null
+\ none for 0, a number never claimed and a generation made even; entries
+\ past the first chunk keep their own marks; NUMBER-OF answers an entry's
+\ number from its address, in the first chunk and later ones, and 0 for an
+\ address one cell into an entry or of another pool's entry; tasks claiming
+\ and releasing at once never hold one entry twice; RETIRE returns only
+\ after a USE it raced ends, and a throw inside USE ends the use and reaches
+\ USE's caller.
+\ Run: bin/hb --load src/lib/pool-test.f </dev/null
 require src/lib/test/assert.f
 require src/lib/task.f
 require src/lib/test/wait.f
 require src/lib/adt/result.f
 require src/lib/adt/nullable.f
-require src/lib/rows.f
+require src/lib/pool.f
 
-package ROWS-TEST
+package POOL-TEST
 private
 
 -9963 constant E-HOLDER   \ this file's own fixture rejection, outside every lib block
@@ -26,21 +26,21 @@ STRUCTURE item DERIVE addr
    FIELD mark n
 ;STRUCTURE
 
-TYPED-VARIABLE ONE ROWS:table<item> SCRATCH-ONLY
-TYPED-VARIABLE SHARED ROWS:table<item> SCRATCH-ONLY
-TYPED-VARIABLE USED ROWS:table<item> SCRATCH-ONLY
+TYPED-VARIABLE ONE POOL:pool<item> SCRATCH-ONLY
+TYPED-VARIABLE SHARED POOL:pool<item> SCRATCH-ONLY
+TYPED-VARIABLE USED POOL:pool<item> SCRATCH-ONLY
 
-: CLAIM ( ^ROWS:table<item> -- n )
-   [type] item ROWS:CLAIM ;
+: CLAIM ( ^POOL:pool<item> -- n )
+   [type] item POOL:CLAIM ;
 
-: FOUND? ( ^ROWS:table<item> n -- bool )
-   ROWS:FIND MATCH nullable
+: FOUND? ( ^POOL:pool<item> n -- bool )
+   POOL:FIND MATCH nullable
       none OF false ENDOF
       some OF drop true ENDOF
    ;MATCH ;
 
-: MARK-OF ( ^ROWS:table<item> n -- n )
-   ROWS:FIND MATCH nullable
+: MARK-OF ( ^POOL:pool<item> n -- n )
+   POOL:FIND MATCH nullable
       none OF -1 ENDOF
       some OF ITEM-MARK @ ENDOF
    ;MATCH ;
@@ -53,79 +53,79 @@ TYPED-VARIABLE USED ROWS:table<item> SCRATCH-ONLY
 
 \ ---- one task -------------------------------------------------------------
 : T-CYCLE ( -- )
-   s" a retired handle finds nothing; the row's next fill has another handle"
+   s" a retired handle finds nothing; the entry's next fill has another handle"
    T-LABEL
    ONE CLAIM {: n:n :}
-   7 ONE n ROWS:AT ITEM-MARK !
-   ONE n ROWS:OPEN {: h:n :}
+   7 ONE n POOL:AT ITEM-MARK !
+   ONE n POOL:OPEN {: h:n :}
    ONE h MARK-OF 7 T=
-   ONE h ROWS:RETIRE n T=
+   ONE h POOL:RETIRE n T=
    ONE h FOUND? TFALSE
-   ONE n ROWS:RELEASE
+   ONE n POOL:RELEASE
    ONE CLAIM {: m:n :}
    m n T=
-   8 ONE m ROWS:AT ITEM-MARK !
-   ONE m ROWS:OPEN {: h2:n :}
+   8 ONE m POOL:AT ITEM-MARK !
+   ONE m POOL:OPEN {: h2:n :}
    h2 h T<>
    ONE h FOUND? TFALSE
-   ONE h ROWS:RETIRE 0 T=
-   ONE h [: drop 1 ;] [: 0 ;] ROWS:USE 0 T=
-   ONE h2 [: ITEM-MARK @ ;] [: -1 ;] ROWS:USE 8 T=
-   ONE h2 ROWS:RETIRE m T=
-   ONE m ROWS:RELEASE ;
+   ONE h POOL:RETIRE 0 T=
+   ONE h [: drop 1 ;] [: 0 ;] POOL:USE 0 T=
+   ONE h2 [: ITEM-MARK @ ;] [: -1 ;] POOL:USE 8 T=
+   ONE h2 POOL:RETIRE m T=
+   ONE m POOL:RELEASE ;
 
 \ A number past every chunk linked faults unless FIND bounds it first.
 : T-FIND-NONE ( -- )
    s" FIND answers none for 0, a number never claimed, an even generation"
    T-LABEL
    ONE CLAIM {: n:n :}
-   ONE n ROWS:OPEN {: h:n :}
-   ONE h ROWS:RETIRE n T=
+   ONE n POOL:OPEN {: h:n :}
+   ONE h POOL:RETIRE n T=
    ONE 0 FOUND? TFALSE
    ONE  n 100000 + GEN-ONE or  FOUND? TFALSE
    ONE  h GEN-ONE +  FOUND? TFALSE
-   ONE n ROWS:RELEASE ;
+   ONE n POOL:RELEASE ;
 
-\ 10000 rows fill eight chunks; a row placed outside its chunk or over
-\ another row faults or loses its mark.
+\ 10000 entries fill eight chunks; an entry placed outside its chunk or
+\ over another entry faults or loses its mark.
 10000 constant GROWN
-TYPED-VARIABLE WIDE ROWS:table<item> SCRATCH-ONLY
+TYPED-VARIABLE WIDE POOL:pool<item> SCRATCH-ONLY
 variable LOST
 
 : MARKED ( -- n )
    WIDE CLAIM {: n:n :}
-   n WIDE n ROWS:AT ITEM-MARK !
+   n WIDE n POOL:AT ITEM-MARK !
    n ;
 
 : KEPT ( n -- ) {: n:n :}
-   WIDE n ROWS:AT ITEM-MARK @ n = if exit then
+   WIDE n POOL:AT ITEM-MARK @ n = if exit then
    1 LOST +! ;
 
 : T-GROW ( -- )
-   s" rows of later chunks keep their own marks" T-LABEL
+   s" entries of later chunks keep their own marks" T-LABEL
    0 LOST !
    MARKED {: n:n :}
    GROWN 1 ?do MARKED drop loop
    GROWN 0 ?do n i + KEPT loop
    LOST @ 0 T= ;
 
-\ An address inside a row, for NUMBER-OF to reject.
+\ An address inside an entry, for NUMBER-OF to reject.
 CAST: >ITEM ( ^n -- ^item )
 
 \ After T-GROW: WIDE's next number is GROWN past its first.
 : T-NUMBER-OF ( -- )
-   s" NUMBER-OF answers a row's number from its address" T-LABEL
+   s" NUMBER-OF answers an entry's number from its address" T-LABEL
    WIDE CLAIM {: m:n :}
    m GROWN - {: n:n :}
-   WIDE  WIDE n ROWS:AT  ROWS:NUMBER-OF n T=
-   WIDE  WIDE n 64 + ROWS:AT  ROWS:NUMBER-OF n 64 + T=
-   WIDE  WIDE m ROWS:AT  ROWS:NUMBER-OF m T=
-   WIDE  WIDE m ROWS:AT ITEM-MARK CELL + >ITEM
-   ROWS:NUMBER-OF 0 T=
+   WIDE  WIDE n POOL:AT  POOL:NUMBER-OF n T=
+   WIDE  WIDE n 64 + POOL:AT  POOL:NUMBER-OF n 64 + T=
+   WIDE  WIDE m POOL:AT  POOL:NUMBER-OF m T=
+   WIDE  WIDE m POOL:AT ITEM-MARK CELL + >ITEM
+   POOL:NUMBER-OF 0 T=
    ONE CLAIM {: k:n :}
-   WIDE  ONE k ROWS:AT  ROWS:NUMBER-OF 0 T=
-   ONE k ROWS:RELEASE
-   WIDE m ROWS:RELEASE ;
+   WIDE  ONE k POOL:AT  POOL:NUMBER-OF 0 T=
+   ONE k POOL:RELEASE
+   WIDE m POOL:RELEASE ;
 
 \ ---- tasks claiming at once ------------------------------------------------
 100000 constant ROUNDS
@@ -137,16 +137,16 @@ TASK:MIN-STACK TASK:TASK CLAIMER-C
 TASK:MIN-STACK TASK:TASK CLAIMER-D
 
 : CHECK-MARK ( n n -- ) {: n:n mark:n :}
-   SHARED n ROWS:AT ITEM-MARK @ mark = if exit then
+   SHARED n POOL:AT ITEM-MARK @ mark = if exit then
    1 CLASHES atomic-add drop ;
 
-\ Two rows held at once, so pops and pushes meet a stack of any depth.
+\ Two entries held at once, so pops and pushes meet a stack of any depth.
 : ROUND ( n -- ) {: mark:n :}
    SHARED CLAIM SHARED CLAIM {: a:n b:n :}
-   mark SHARED a ROWS:AT ITEM-MARK !
-   mark SHARED b ROWS:AT ITEM-MARK !
+   mark SHARED a POOL:AT ITEM-MARK !
+   mark SHARED b POOL:AT ITEM-MARK !
    a mark CHECK-MARK  b mark CHECK-MARK
-   SHARED a ROWS:RELEASE  SHARED b ROWS:RELEASE ;
+   SHARED a POOL:RELEASE  SHARED b POOL:RELEASE ;
 
 : CLAIMER-BODY ( -- )
    1 NEXT-MARK atomic-add 1+ {: mark:n :}
@@ -154,7 +154,7 @@ TASK:MIN-STACK TASK:TASK CLAIMER-D
    0 TASK:RETURN ;
 
 : T-TASKS ( -- )
-   s" tasks claiming and releasing at once never hold one row twice"
+   s" tasks claiming and releasing at once never hold one entry twice"
    T-LABEL
    0 CLASHES !
    ['] CLAIMER-BODY CLAIMER-A TASK:ACTIVATE
@@ -166,7 +166,7 @@ TASK:MIN-STACK TASK:TASK CLAIMER-D
    CLASHES @ 0 T= ;
 
 \ ---- a use that races RETIRE --------------------------------------------
-\ The holder's use ends only after it saw RETIRE close the row, so a RETIRE
+\ The holder's use ends only after it saw RETIRE close the entry, so a RETIRE
 \ that did not wait for it returns before ENDED is set.
 variable HANDLE
 variable ENTERED
@@ -183,7 +183,7 @@ TASK:MIN-STACK TASK:TASK THROWER
    1 ENDED atomic! ;
 
 : HOLDER-BODY ( -- )
-   USED HANDLE @ [: HOLD ;] [: ;] ROWS:USE
+   USED HANDLE @ [: HOLD ;] [: ;] POOL:USE
    0 TASK:RETURN ;
 
 : HOLD-THROW ( ^item -- )
@@ -191,15 +191,15 @@ TASK:MIN-STACK TASK:TASK THROWER
    AWAIT-CLOSE  E-HOLDER throw ;
 
 : THROWER-USE ( -- )
-   USED HANDLE @ [: HOLD-THROW ;] [: ;] ROWS:USE ;
+   USED HANDLE @ [: HOLD-THROW ;] [: ;] POOL:USE ;
 
 : THROWER-BODY ( -- )
    [: THROWER-USE ;] catch TASK:RETURN ;
 
-\ A row of USED opened, its handle in HANDLE; answers its number.
+\ An entry of USED opened, its handle in HANDLE; answers its number.
 : OPEN-USED ( -- n )
    USED CLAIM {: n:n :}
-   USED n ROWS:OPEN HANDLE !
+   USED n POOL:OPEN HANDLE !
    0 ENTERED !  0 ENDED !
    n ;
 
@@ -208,26 +208,26 @@ TASK:MIN-STACK TASK:TASK THROWER
    OPEN-USED {: n:n :}
    ['] HOLDER-BODY HOLDER TASK:ACTIVATE
    ENTERED 1 HOLDER TEST-WAIT:FOR-CELL
-   USED HANDLE @ ROWS:RETIRE n T=
+   USED HANDLE @ POOL:RETIRE n T=
    ENDED atomic@ 1 T=
    HOLDER JOIN-OK
-   USED n ROWS:RELEASE ;
+   USED n POOL:RELEASE ;
 
 : T-USE-THROW ( -- )
    s" a throw inside USE ends the use and reaches USE's caller" T-LABEL
    OPEN-USED {: n:n :}
    ['] THROWER-BODY THROWER TASK:ACTIVATE
    ENTERED 1 THROWER TEST-WAIT:FOR-CELL
-   USED HANDLE @ ROWS:RETIRE n T=
+   USED HANDLE @ POOL:RETIRE n T=
    THROWER TASK:JOIN MATCH result
       ok OF ENDOF
       err OF drop 0 ENDOF
    ;MATCH E-HOLDER T=
-   USED n ROWS:RELEASE ;
+   USED n POOL:RELEASE ;
 
 public
 
-: ROWS-TEST-RUN ( -- )
+: POOL-TEST-RUN ( -- )
    T-RESET
    T-CYCLE
    T-FIND-NONE
@@ -240,4 +240,4 @@ public
 
 ;package
 
-ROWS-TEST:ROWS-TEST-RUN
+POOL-TEST:POOL-TEST-RUN

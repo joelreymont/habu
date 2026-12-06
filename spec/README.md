@@ -662,127 +662,128 @@ a result row another task has claimed and not filled; a retire storing
 generation 0, not the next, violates HandleNamesOne, the row's next open
 handing out generation 1 again.
 
-## GenioRows
+## GenioPool
 
-`GenioRows.tla` models GENIO's routing (`src/lib/genio-core.f`) over the rows
-of its ROWS table, as tasks open, route, write to and close devices. A device
-is its row's handle, a row, the generation its open made and the claim it came
-from; the terminal's handle is 0, which no OPEN answers. Each ROWS call is one
-step, but ROWS:RETIRE is two, its atomic step and the end of its wait, since
-`Rows.tla` checks the races inside them. A row is FREE, CLAIMED or CLOSING
-(ROWS's HELD, split by whether a claim or a RETIRE holds it, which is the
-model's alone), OPEN or SPENT, and its generation is odd while OPEN and never
-wraps. DEVICE claims a FREE row (ROWS:CLAIM), then fills and opens it
-(ROWS:OPEN) in one step, making its generation odd and issuing the handle.
-CLOSE claims the close by ROWS:RETIRE, which compares the handle's generation
-and makes the row CLOSING in the next generation in one step, then waits until
-the row's users read 0; RETIRE-ROW then clears the closing task's OUT-CELL and
-WRITE-CELL where they hold the handle and gives the row back by ROWS:RELEASE,
-FREE, or SPENT when its next generation would pass GenMax, GEN-MAX in the
-code. OUTPUT! checks its handle (ROWS:FIND), then stores GENIO's write word in
-WRITE-CELL and the handle in OUT-CELL; RESTORE-OUT of a closed handle routes
-to the terminal. The output funnel calls WRITE-CELL, which runs the routed
-device's write under ROWS:USE: one step checks that the handle's generation is
-open and counts the task as a user of the row, and the count drops when the
-row's write handler returns; on a miss the bytes go to the terminal and the
-task's OUT-CELL and WRITE-CELL are cleared. Any task may close or route to any
-handle DEVICE issued, a stale one included. It proves that a CLAIMED or OPEN
-row belongs to one open and no other row to any (OneOpen); that a handle OPEN?
-passes names the open that holds its row (OpenNamesOpen); that a close holds
-the row of the open its handle names, so a stale handle never closes a later
-open of its row (CloseOwn); and that while a write runs, the row its handle
-names is neither released nor claimed again and its handler is the one the
-handle's open stored, though another task's RETIRE may make it CLOSING
-meanwhile (WriteLive). A device's own operations,
-input routing, BUSY-CELL, WRITE-CELL (which changes only with OUT-CELL), the
-terminal's fd 1 and a build's rows are left out;
-`test/fixtures/file-objects/kept-genio.f` tests a build's rows. The bounds are
-three tasks, two rows and four claims in all, two tasks' opens each closed and
-claimed again, which every property's race needs, and GenMax 3, so a row opens
-twice and is then SPENT: 29,415 distinct states, the tasks taken as symmetric.
+`GenioPool.tla` models GENIO's routing (`src/lib/genio-core.f`) over the
+entries of its pool, as tasks open, route, write to and close devices. A
+device is its entry's handle, an entry, the generation its open made and the
+claim it came from; the terminal's handle is 0, which no OPEN answers. Each
+POOL call is one step, but POOL:RETIRE is two, its atomic step and the end of
+its wait, since `Pool.tla` checks the races inside them. An entry is FREE,
+CLAIMED or CLOSING (POOL's HELD, split by whether a claim or a RETIRE holds
+it, which is the model's alone), OPEN or SPENT, and its generation is odd
+while OPEN and never wraps. DEVICE claims a FREE entry (POOL:CLAIM), then
+fills and opens it (POOL:OPEN) in one step, making its generation odd and
+issuing the handle. CLOSE claims the close by POOL:RETIRE, which compares the
+handle's generation and makes the entry CLOSING in the next generation in one
+step, then waits until the entry's users read 0; RETIRE-ENTRY then clears the
+closing task's OUT-CELL and WRITE-CELL where they hold the handle and gives
+the entry back by POOL:RELEASE, FREE, or SPENT when its next generation would
+pass GenMax, GEN-MAX in the code. OUTPUT! checks its handle (POOL:FIND), then
+stores GENIO's write word in WRITE-CELL and the handle in OUT-CELL; WITH-IO
+puts its caller's handle back unchecked, so a closed one routes to the
+terminal. The output funnel calls WRITE-CELL, which runs the routed device's
+write under POOL:USE: one step checks that the handle's generation is open and
+counts the task as a user of the entry, and the count drops when the entry's
+write handler returns; on a miss the bytes go to the terminal and the task's
+OUT-CELL and WRITE-CELL are cleared. Any task may close or route to any handle
+DEVICE issued, a stale one included. It proves that a CLAIMED or OPEN entry
+belongs to one open and no other entry to any (OneOpen); that a handle OPEN?
+passes names the open that holds its entry (OpenNamesOpen); that a close holds
+the entry of the open its handle names, so a stale handle never closes a later
+open of its entry (CloseOwn); and that while a write runs, the entry its
+handle names is neither released nor claimed again and its handler is the one
+the handle's open stored, though another task's RETIRE may make it CLOSING
+meanwhile (WriteLive). A device's own operations, input routing, BUSY-CELL,
+WRITE-CELL (which changes only with OUT-CELL), the terminal's fd 1 and a
+build's entries are left out; `test/fixtures/file-objects/kept-genio.f` tests
+a build's entries. The bounds are three tasks, two entries and four claims in
+all, two tasks' opens each closed and claimed again, which every property's
+race needs, and GenMax 3, so an entry opens twice and is then SPENT: 29,415
+distinct states, the tasks taken as symmetric.
 
 Check it from the repository root:
 
 ```sh
-tlc -workers 4 -metadir /tmp/habu-tlc -config spec/GenioRows.cfg spec/GenioRows.tla
+tlc -workers 4 -metadir /tmp/habu-tlc -config spec/GenioPool.cfg spec/GenioPool.tla
 ```
 
 A pass ends "Model checking completed. No error has been found."
 
-Three mutants, each a copy of `GenioRows.tla` with one change, must fail:
-CLOSE as a check of the handle, then a later step that closes the row while
+Three mutants, each a copy of `GenioPool.tla` with one change, must fail:
+CLOSE as a check of the handle, then a later step that closes the entry while
 it is OPEN in any generation, violates CloseOwn, a stale handle closing a
-later open of its row; a fill that opens the row in generation 1, not the
-next, violates OpenNamesOpen, the row's first handle naming its second open;
+later open of its entry; a fill that opens the entry in generation 1, not the
+next, violates OpenNamesOpen, the entry's first handle naming its second open;
 a write as a check that the handle is open, then a later step that calls the
 handler, with no count of users, violates WriteLive, another task's close
-releasing the row while the write runs.
+releasing the entry while the write runs.
 
-## Rows
+## Pool
 
-`Rows.tla` models the table of rows (`src/lib/rows.f`), kept in chunks that
-are only ever linked, each twice the rows of the one before, as tasks claim,
-open, find, use, retire and release rows. A row is FREE, HELD by one task,
-OPEN or SPENT; its state is one cell, a generation, even while FREE or HELD
-and odd while OPEN, times Half, the code's 2^32, plus a count of users. CLAIM
-pops the free stack (read the head, read the top's next, atomic-cas the head
-to that next with its count one more) or, with the stack empty, reads
-`unused`, links the chunk holding that row by atomic-cas when none is
-linked, and atomic-cas's `unused` one up; a lost atomic-cas of the head
-starts the pop again, and a lost one of `unused` reads `unused` again. OPEN
-adds one generation, at most once per CLAIM, and answers the handle.
-FIND loads the cell and answers the row for an odd generation equal to the
-handle's. USE adds 1 and counts the task a user when the value the add
-answers shows the handle's generation, else adds -1; DONE adds -1. RETIRE
-loads the cell, atomic-cas's it to the next generation while the generation
-is the handle's, and the winner waits until the users read 0, then answers
-the row, which it only releases. RELEASE pushes the row (read the head,
-store its top as the row's next, atomic-cas the head with its count one
-more), or leaves it SPENT when its next odd generation would pass GenMax,
-GEN-MAX in the code. Any task may use or retire any handle OPEN ever
-answered, a stale one included; a user's work between USE and DONE is one
-step. It proves that a HELD row has one holder (OneHolder); that FIND
-answers a row only for the generation of its current OPEN, and no OPEN
-row's generation passes GenMax (HandleNamesOne); that a row's generation
-is odd exactly while it is OPEN (OddIsOpen); that at most one RETIRE answers
-a row for each handle (RetireOnce); that between a USE that counted the
-task and its DONE no RETIRE of that handle has returned and the row is
-neither released nor claimed again (UseOpen); that rows are only ever added,
-a chunk's rows FREE until it is linked (RowsAdded, UnlinkedFree); that
-every row on the stack is FREE (StackFree); that every row taken and FREE is
-on the stack or in a push that has not won (FreeKept); that every row below
-`unused` is in a linked chunk (MappedReads); and that every CLAIM returns
-(ClaimEnds). A claim's steps are weakly fair; a task's other steps are
-not. The header says why one atomic step per atomic-add, atomic-cas or load
-is sound on arm64 and x86-64, and which steps join. What a row holds beyond
-its state cell, a library's fill and teardown, and a build's rows are left
-out. The bounds are two tasks, two chunks, of one row and of two, and four
-claims in all, which a pop overtaken by another task's pop and push of the
-row it read needs; GenMax 3, so a row opened twice is SPENT; Half 4, above
-the users two tasks make; and TagMod 9, above every pop and push the claims
-allow: 723,844 distinct states.
+`Pool.tla` models the pool of entries (`src/lib/pool.f`), kept in chunks that
+are only ever linked, each twice the entries of the one before, as tasks
+claim, open, find, use, retire and release entries. An entry is FREE, HELD by
+one task, OPEN or SPENT; its state is one cell, a generation, even while FREE
+or HELD and odd while OPEN, times Half, the code's 2^32, plus a count of
+users. CLAIM pops the free stack (read the head, read the top's next,
+atomic-cas the head to that next with its count one more) or, with the stack
+empty, reads `unused`, links the chunk holding that entry by atomic-cas when
+none is linked, and atomic-cas's `unused` one up; a lost atomic-cas of the
+head starts the pop again, and a lost one of `unused` reads `unused` again.
+OPEN adds one generation, at most once per CLAIM, and answers the handle. FIND
+loads the cell and answers the entry for an odd generation equal to the
+handle's. USE adds 1 and counts the task a user when the value the add answers
+shows the handle's generation, else adds -1; DONE adds -1. RETIRE loads the
+cell, atomic-cas's it to the next generation while the generation is the
+handle's, and the winner waits until the users read 0, then answers the entry,
+which it only releases. RELEASE pushes the entry (read the head, store its top
+as the entry's next, atomic-cas the head with its count one more), or leaves
+it SPENT when its next odd generation would pass GenMax, GEN-MAX in the code.
+Any task may use or retire any handle OPEN ever answered, a stale one
+included; a user's work between USE and DONE is one step. It proves that a
+HELD entry has one holder (OneHolder); that FIND answers an entry only for the
+generation of its current OPEN, and no OPEN entry's generation passes GenMax
+(HandleNamesOne); that an entry's generation is odd exactly while it is OPEN
+(OddIsOpen); that at most one RETIRE answers an entry for each handle
+(RetireOnce); that between a USE that counted the task and its DONE no RETIRE
+of that handle has returned and the entry is neither released nor claimed
+again (UseOpen); that entries are only ever added, a chunk's entries FREE
+until it is linked (EntriesAdded, UnlinkedFree); that every entry on the stack
+is FREE (StackFree); that every entry taken and FREE is on the stack or in a
+push that has not won (FreeKept); that every entry below `unused` is in a
+linked chunk (MappedReads); and that every CLAIM returns (ClaimEnds). A
+claim's steps are weakly fair; a task's other steps are not. The header says
+why one atomic step per atomic-add, atomic-cas or load is sound on arm64 and
+x86-64, and which steps join. What an entry holds beyond its state cell, a
+library's fill and teardown, and a build's entries are left out. The bounds
+are two tasks, two chunks, of one entry and of two, and four claims in all,
+which a pop overtaken by another task's pop and push of the entry it read
+needs; GenMax 3, so an entry opened twice is SPENT; Half 4, above the users
+two tasks make; and TagMod 9, above every pop and push the claims allow:
+723,844 distinct states.
 
 Check it from the repository root:
 
 ```sh
-tlc -workers 4 -metadir /tmp/habu-tlc -config spec/Rows.cfg spec/Rows.tla
+tlc -workers 4 -metadir /tmp/habu-tlc -config spec/Pool.cfg spec/Pool.tla
 ```
 
 A pass ends "Model checking completed. No error has been found."
 
-Eight mutants, each a copy of `Rows.tla` with one change, must fail: RETIRE
-as a load then a store violates UseOpen, the store dropping the count of a
-USE between them and the wait passing at once; RETIRE not waiting for users
+Eight mutants, each a copy of `Pool.tla` with one change, must fail: RETIRE as
+a load then a store violates UseOpen, the store dropping the count of a USE
+between them and the wait passing at once; RETIRE not waiting for users
 violates UseOpen; USE as a load then an add violates UseOpen, a RETIRE
 returning between them; OPEN as a store of the odd generation violates
-HandleNamesOne, the store dropping a stale USE's 1 so that its -1 borrows
-from the generation and FIND passes a HELD row; RELEASE pushing a SPENT row
-violates HandleNamesOne, its next OPEN passing GenMax; a pop and a push
-that keep the head's count violate FreeKept, a pop whose top was popped and
-pushed again since its read losing the row pushed below; FIND accepting an
-even generation violates HandleNamesOne, FIND passing a row just claimed;
-OPEN of a row RETIRE answered violates HandleNamesOne, a row opened again
-and again within one CLAIM passing GenMax.
+HandleNamesOne, the store dropping a stale USE's 1 so that its -1 borrows from
+the generation and FIND passes a HELD entry; RELEASE pushing a SPENT entry
+violates HandleNamesOne, its next OPEN passing GenMax; a pop and a push that
+keep the head's count violate FreeKept, a pop whose top was popped and pushed
+again since its read losing the entry pushed below; FIND accepting an even
+generation violates HandleNamesOne, FIND passing an entry just claimed; OPEN
+of an entry RETIRE answered violates HandleNamesOne, an entry opened again and
+again within one CLAIM passing GenMax.
 
 ## GatePool
 

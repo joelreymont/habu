@@ -239,8 +239,8 @@ SUITE genio
    src/lib/genio-test.f
 ;SUITE
 
-SUITE rows
-   src/lib/rows-test.f
+SUITE pool
+   src/lib/pool-test.f
 ;SUITE
 
 SUITE loop-obligations
