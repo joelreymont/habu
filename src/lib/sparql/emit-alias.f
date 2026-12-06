@@ -289,13 +289,14 @@ STRUCTURE hashed DERIVE addr FIELD node n FIELD digest n ;STRUCTURE
    r RELATION-BINDINGS @ {: cols:^ :}
    cols var o o BINDING-SQL @ BIND-VALUE
    plan r grouped CTE-TABLE plan NEW-SQL {: t:^ from:^ :}
-   plan t cols from +TABLE-ALIAS {: bs:^ alias:str :}
-   bs VEC:COUNT 0 ?do
-      bs i VEC:AT {: b:^ :}
+   plan t from +AS {: alias:str :}
+   plan alias cols RELABEL
+   cols VEC:COUNT 0 ?do
+      cols i VEC:AT {: b:^ :}
       0 b BINDING-SQL @ REL-COPIES ! 0 b BINDING-SPREAD @ SET-PART-COPIES
    loop
    grouped if plan alias RENAME-AGGREGATES then
-   from plan NEW-CLAUSE bs r INIT-RELATION ;
+   from plan NEW-CLAUSE cols r INIT-RELATION ;
 
 \ +EVALUATED of r's bindings read after item it, NULL-PTR an Extend step;
 \ false, binding nothing, where no later reader or the substitution reads.

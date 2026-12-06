@@ -55,12 +55,24 @@ private
       then state list NODE-B@
    repeat drop ;
 
+\ How many of SELECT's items are expressions, `(e AS ?x)`.
+: EXPRESSION-COUNT ( ^plan n -- n )
+   {: plan query:n :}
+   plan TREE {: state :}
+   0 state query NODE-A@ begin dup 0<> while
+      {: list:n :} state list NODE-A@ {: e:n :}
+      state e NODE-K N-ALIAS = if 1+ then
+      state list NODE-B@
+   repeat drop ;
+
 \ SELECT's expressions in order, so a later one reads an earlier one's
-\ variable.
+\ variable; r's bindings get room for them first, so no BIND moves them.
 : EXTEND ( ^plan n ^relation -- )
    {: plan query:n r:^ :}
    plan TREE {: state :}
    plan AL 0 [type] n VEC:NEW {: filters:^ :}
+   r RELATION-BINDINGS @ {: bs:^ :}
+   bs  bs VEC:COUNT plan query EXPRESSION-COUNT +  MOST min  VEC:RESERVE
    state query NODE-A@ begin dup 0<> while
       {: list:n :} state list NODE-A@ {: e:n :}
       list plan TOP-CELL!
@@ -277,7 +289,8 @@ private
    plan query r plan PLAN-FRAME @ late SELECTED
       {: t:^ cols:^ ranked:bool :}
    plan NEW-SQL {: from:^ :} plan NEW-CLAUSE {: where:^ :}
-   plan from where plan t cols from +TABLE RELATION-OF {: p:^ :}
+   plan plan t from +AS cols RELABEL
+   plan from where cols RELATION-OF {: p:^ :}
    late VEC:COUNT 0 ?do plan late i VEC:AT @ p OPTIONAL-STEP loop
    v s" SELECT " +SQL v ha +PARAMETER
    v s" ||coalesce(string_agg(r.b,',' ORDER BY r.n),'')||']}}'" +SQL

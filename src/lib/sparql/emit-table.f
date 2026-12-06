@@ -754,16 +754,11 @@ STRUCTURE chain DERIVE addr
    RELATION-IN {: r:^ :} true r RELATION-JOINED! r ;
 
 \ Appends the derived table under a new alias to from and answers its
-\ columns as bindings there, and the alias.
-: +TABLE-ALIAS ( ^plan ^rel ^VEC:vector<binding> ^rel
-      -- ^VEC:vector<binding> str )
-   {: plan t:^ cols:^ from:^ :}
-   plan t from +AS {: alias:str :}
-   plan alias cols ALIASED alias ;
-
+\ columns as bindings there.
 : +TABLE ( ^plan ^rel ^VEC:vector<binding> ^rel
       -- ^VEC:vector<binding> )
-   +TABLE-ALIAS drop ;
+   {: plan t:^ cols:^ from:^ :}
+   plan plan t from +AS cols ALIASED ;
 
 \ b's variable may be missing on a row.
 : MAY-MISS ( ^binding -- ) false swap BINDING-ALWAYS ! ;
