@@ -1865,15 +1865,18 @@ variable NOTE-U
    s" answer-other" MODEL:E-RESPONSE FAILS
    s" failed-server" MODEL:E-UNAVAILABLE FAILS
    s" error" CHAT-ID-LINE
-   s" MODEL:E-UNAVAILABLE status 200: The server had an error. in # ms" SB-APPEND
+   s" MODEL:E-UNAVAILABLE status 200 code server_error: The server had an error. in # ms" SB-APPEND
    s" response.failed" STREAMED-LOGGED
    s" failed-size" MODEL:E-CAPACITY FAILS
    s" failed-other" MODEL:E-HTTP FAILS
    M MODEL:ERROR$ s" bad prompt" STR:= ASSERT
+   s" error" CHAT-ID-LINE
+   s" MODEL:E-HTTP status 200 code invalid_prompt: bad prompt in # ms" SB-APPEND
+   s" response.failed" STREAMED-LOGGED
    s" error-event" MODEL:E-UNAVAILABLE FAILS
    M MODEL:ERROR$ s" The server had an error." STR:= ASSERT
    s" error" CHAT-ID-LINE
-   s" MODEL:E-UNAVAILABLE status 200: The server had an error." SB-APPEND
+   s" MODEL:E-UNAVAILABLE status 200 code server_error: The server had an error." SB-APPEND
    MODEL-PEER:FLAT-ERROR$ BODY+ s"  in # ms" SB-APPEND
    s" ; events response.created=1 response.in_progress=1 error=1; no output" SB-APPEND
    PLACE+ SB-LOGGED
@@ -1911,7 +1914,7 @@ variable NOTE-U
    SCHEMA$ M MODEL:SCHEMA!
    s" too-large" MODEL:E-CAPACITY FAILS
    M MODEL:HTTP-STATUS 400 = ASSERT
-   s" warn" s" MODEL:E-CAPACITY status 400: Your input exceeds the context window of this model." CHAT-LOGGED
+   s" warn" s" MODEL:E-CAPACITY status 400 code context_length_exceeded: Your input exceeds the context window of this model." CHAT-LOGGED
    s" oversized" MODEL:E-CAPACITY FAILS
    M MODEL:HTTP-STATUS 413 = ASSERT
    M MODEL:ERROR$ STR:LEN 0= ASSERT ;
@@ -3221,7 +3224,7 @@ variable LOOKUPS    \ COUNT-GET's lookups
 \ again with no tier.
 : TIER-OUT-LINE ( -- )
    s" warn" CHAT-ID-LINE
-   s" MODEL:E-TIER status 200: Flex processing is temporarily unavailable. Please try again later or use standard processing." SB-APPEND
+   s" MODEL:E-TIER status 200 code flex_unavailable: Flex processing is temporarily unavailable. Please try again later or use standard processing." SB-APPEND
    MODEL-PEER:FLEX-OUT$ BODY+ s"  in # ms" SB-APPEND
    s" ; events response.created=1 response.in_progress=1 error=1; no output" SB-APPEND
    PLACE+ s" ; sent again with no tier" SB-APPEND ;
@@ -3405,7 +3408,7 @@ variable LOOKUPS    \ COUNT-GET's lookups
    PURPOSE s" flex-out" MODEL:E-TIER FAILS
    M MODEL:ERROR$ s" Flex processing is temporarily unavailable. Please try again later or use standard processing." STR:= ASSERT
    s" error" CHAT-ID-LINE
-   s" MODEL:E-TIER status 200: Flex processing is temporarily unavailable. Please try again later or use standard processing." SB-APPEND
+   s" MODEL:E-TIER status 200 code flex_unavailable: Flex processing is temporarily unavailable. Please try again later or use standard processing." SB-APPEND
    MODEL-PEER:FLEX-OUT$ BODY+ s"  in # ms" SB-APPEND
    s" ; events response.created=1 response.in_progress=1 error=1; no output" SB-APPEND
    PLACE+ SB-LOGGED
@@ -4622,7 +4625,7 @@ variable GET-CANCELLED   \ CANCEL-GET's CANCEL answer
    true M MODEL:TIER-RESEND!
    s" flex" M MODEL:SERVICE-TIER!
    NOTE$ M MODEL:LOG-NOTE!
-   s" warn" s" MODEL:E-TIER status 200: Flex processing is temporarily unavailable. Please try again later or use standard processing."
+   s" warn" s" MODEL:E-TIER status 200 code flex_unavailable: Flex processing is temporarily unavailable. Please try again later or use standard processing."
    ID-NOTED MODEL-PEER:FLEX-OUT$ BODY+ s"  in # ms" SB-APPEND
    s" ; events response.created=1 response.in_progress=1 error=1; no output" SB-APPEND
    PLACE+ s" ; sent again with no tier" SB-APPEND

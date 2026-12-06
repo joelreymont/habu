@@ -480,7 +480,8 @@ JOURNAL-OUT-HDR-AT BUF:HDR-BYTES + constant REPLAY-CONTENT-HDR-AT
 REPLAY-CONTENT-HDR-AT BUF:HDR-BYTES + constant RESPONSE-HDR-AT
 RESPONSE-HDR-AT BUF:HDR-BYTES + constant CONTENT-HDR-AT
 CONTENT-HDR-AT BUF:HDR-BYTES + constant ERROR-HDR-AT
-ERROR-HDR-AT BUF:HDR-BYTES + constant KEY-LINE-AT
+ERROR-HDR-AT BUF:HDR-BYTES + constant ERROR-CODE-AT
+ERROR-CODE-AT 1 cells + constant KEY-LINE-AT
 KEY-LINE-AT 1 cells + constant VECTORS-HDR-AT
 VECTORS-HDR-AT BUF:HDR-BYTES + constant PURPOSE-HDR-AT
 PURPOSE-HDR-AT BUF:HDR-BYTES + constant ROWS-HDR-AT
@@ -568,6 +569,7 @@ CAST: >VEC-CELL ( ^u8 -- ^^VEC:vector<u8> )
    base RESPONSE-HDR-AT + CELL-VIEW SCRATCH-INITIAL BUF:N>BLEN BUF:INIT
    base CONTENT-HDR-AT + CELL-VIEW SCRATCH-INITIAL BUF:N>BLEN BUF:INIT
    base ERROR-HDR-AT + CELL-VIEW 64 BUF:N>BLEN BUF:INIT
+   base ERROR-CODE-AT + BYTES-MAKE
    HEAP:WIPING 0 [type] u8 VEC:NEW base KEY-LINE-AT + >VEC-CELL !
    base VECTORS-HDR-AT + CELL-VIEW SCRATCH-INITIAL BUF:N>BLEN BUF:INIT
    base PURPOSE-HDR-AT + CELL-VIEW 64 BUF:N>BLEN BUF:INIT
@@ -613,6 +615,7 @@ CAST: >VEC-CELL ( ^u8 -- ^^VEC:vector<u8> )
    base RESPONSE-HDR-AT + CELL-VIEW BUF:DISPOSE
    base CONTENT-HDR-AT + CELL-VIEW BUF:DISPOSE
    base ERROR-HDR-AT + CELL-VIEW BUF:DISPOSE
+   base ERROR-CODE-AT + BYTES-DELETE
    base KEY-LINE-AT + BYTES-DELETE
    base VECTORS-HDR-AT + CELL-VIEW BUF:DISPOSE
    base PURPOSE-HDR-AT + CELL-VIEW BUF:DISPOSE
@@ -688,6 +691,9 @@ CAST: >VEC-CELL ( ^u8 -- ^^VEC:vector<u8> )
 : CONTENT-BUF ( ^call -- ^n ) CONTENT-HDR-AT HEADER ;
 \ The last failed reply's provider message.
 : ERROR-BUF ( ^call -- ^n ) ERROR-HDR-AT HEADER ;
+\ The last failed reply's error code, empty when the reply named none.
+: ERROR-CODE-BYTES ( ^call -- ^VEC:vector<u8> )
+   ERROR-CODE-AT BYTES-AT ;
 \ The KEY-LINE-AT cell holds the key line's vector, NULL-PTR until it is made.
 : KEY-LINE-BUF ( ^call -- ^VEC:vector<u8> )
    KEY-LINE-AT 1 cells REGION SPAN:$ STR:DATA >VEC-CELL @ ;
@@ -2592,6 +2598,20 @@ private
    m JSON:STRING? 0= if exit then
    m [: c ERROR-BUF REPLACE$ ;] JSON:WITH-STRING ;
 
+\ Keeps the reply's error object's code when it is a string, else empties
+\ the call's error code.
+: ERROR-CODE ( JSON:value ^call -- )
+   {: v c :}
+   c ERROR-CODE-BYTES {: b:^ :}
+   b 0 VEC:RESIZE
+   v JSON:OBJECT? 0= if exit then
+   v s" code" JSON:FIND MATCH option
+      none OF exit ENDOF
+      some OF ENDOF
+   ;MATCH {: m :}
+   m JSON:STRING? 0= if exit then
+   m [: b VEC:APPEND ;] JSON:WITH-STRING ;
+
 TYPED-VARIABLE WINDOW-LIST ^window SCRATCH-ONLY
 \ Held for the list and a row's arithmetic only.
 TASK:FACILITY WINDOW-LOCK
@@ -3058,6 +3078,7 @@ TASK:+USER CHARGES ^charge
       some OF ENDOF
    ;MATCH {: e :}
    e c ERROR-TEXT
+   e c ERROR-CODE
    e JSON:OBJECT? if e c KEEP-BACKOFF then ;
 
 \ A failed reply's body, none when it is not JSON.
@@ -3317,12 +3338,13 @@ TASK:+USER CHARGES ^charge
    v s" flex_unavailable" JSON:STRING= if E-TIER exit then
    E-HTTP ;
 
-\ Keeps a failed reply's error message as the call's error text, the wait it
-\ asks for and whether its code says the send was throttled; answers the
-\ fault it names.
+\ Keeps a failed reply's error message as the call's error text, its code,
+\ the wait it asks for and whether its code says the send was throttled;
+\ answers the fault it names.
 : KEEP-FAILURE ( JSON:value ^call -- n )
    {: e c :}
    e c ERROR-TEXT
+   e c ERROR-CODE
    e c KEEP-BACKOFF
    e CODE-FAULT ;
 
@@ -3718,6 +3740,7 @@ TASK:+USER CHARGES ^charge
    c CONTENT-BUF c MODEL-CALL:CONTENT-U @ c MODEL-CALL:INCOMPLETE-U @ max c RESET-SIZED
    c RESPONSE-BUF c MODEL-CALL:RESPONSE-U @ c RESET-SIZED
    c ERROR-BUF c RESET-SCRATCH
+   c ERROR-CODE-BYTES c RESET-BYTES
    c CLEAR-SERVED-BY
    c RESPONSE-ID-BUF BUF:CLEAR
    0 c STREAM STREAM-FAULT !
@@ -4875,11 +4898,13 @@ private
    told event 0= and if false exit then
    c RESPONSE$ STR:LEN 0<> ;
 
-\ The reply's status and provider message, and its body's size when BODY?
-\ names it: the body is customer text, written only on BODY-LINE's debug line.
+\ The reply's status, the error code and provider message it names, and its
+\ body's size when BODY? names it: the body is customer text, written only on
+\ BODY-LINE's debug line.
 : REPLY+ ( n ^call -- )
    {: code:n c :}
    c MODEL-CALL:HTTP-STATUS @ {: status:n :}
+   c ERROR-CODE-BYTES VEC:BYTES {: named:str :}
    code E-RESPONSE = code E-REFUSED = or
    code E-TRANSPORT = status 200 = and or {: unusable:bool :}
    c ERROR$ STR:LEN 0<> unusable 0= and {: told:bool :}
@@ -4888,6 +4913,7 @@ private
       status 200 = told 0= and c STREAM STREAM-FAULT @ 0= and if exit then
    then
    s"  status " LOG:TEXT+ status LOG:INT+
+   named STR:LEN 0<> if s"  code " LOG:TEXT+ named LOG:TEXT+ then
    told if s" : " LOG:TEXT+ c ERROR$ LOG:TEXT+ then
    code c BODY? 0= if exit then
    s"  body " LOG:TEXT+ c RESPONSE$ STR:LEN LOG:INT+ s"  B" LOG:TEXT+ ;
