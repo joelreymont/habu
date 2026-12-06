@@ -1,13 +1,14 @@
 \ Every compile of a query of at most 16,384 characters maps at most 1 MiB,
 \ the arenas made in its arena included, on test/sparql/wide-store.json,
 \ on descriptions of 100 and of 400 sources of one table whose objects are
-\ a column, on ones of 2 and of 400 each with `rows` and a subject shape of
-\ its own, on one of 504 sources sharing one `rows` F and c, each with a d
-\ of its own, their subjects and objects nullable, for COUNT(STR(?o)),
-\ COUNT(UCASE(STR(?o))), COUNT(?s) of `?s ?p <urn:x:1>` and COUNT(?o) of
+\ a column, on ones of 2 and of 400 each with `rows` and a shape of its own
+\ for its subject and object, on one of 504 sources sharing one `rows` F
+\ and c, each with a d of its own, their subjects and objects nullable,
+\ for COUNT(STR(?o)), COUNT(UCASE(STR(?o))), COUNT(?s) of
+\ `?s ?p <urn:x:1>` and COUNT(?o) of
 \ `?s ?p ?s`, on ones of 400 sources whose objects are constants or `cols`
-\ of seven columns, with and without an `only` and a `pair` on each entry,
-\ and on
+\ of seven columns, on ones of 292 sources of such `cols` with and without
+\ an `only` and a `pair` on each entry, and on
 \ ones whose keyed predicate's key set has 2,000 members or each name of
 \ the longest IN list of short names, the latter also beside two more sets
 \ that list the same, on DIGEST-ONE-STORE and TYPED-DIGEST-STORE, whose
@@ -432,8 +433,10 @@ STRUCTURE scoped DERIVE addr FIELD store ^store FIELD keys str ;STRUCTURE
 : HEAVY-SOURCES ( ^VEC:vector<u8> n [ ^VEC:vector<u8> n -- ] -- str )
    s" " HEAVY-SOURCES-AFTER ;
 
-\ n sources, the i-th of predicate urn:p:<i>, `rows` t.rows_<i> where ok
-\ and a unique subject column of its own shape s<i> over t.id_<i>, t.term_<i>.
+\ n sources, the i-th of predicate urn:p:<i>, `rows` t.rows_<i> where ok,
+\ a unique subject column and an object column of its own shape s<i> over
+\ t.id_<i>, t.term_<i>: a walk's step meets an object only with a subject
+\ of its shape.
 : HEAVY-OWN-ROWS ( ^VEC:vector<u8> n -- str )
    {: d:^ k:n :}
    s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", "
@@ -453,7 +456,8 @@ STRUCTURE scoped DERIVE addr FIELD store ^store FIELD keys str ;STRUCTURE
       d VEC:APPEND  s\" \"shape\": \"s" d VEC:APPEND  n d VEC:APPEND
       s\" \", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", "
       d VEC:APPEND  s\" \"value\": \"urn:p:" d VEC:APPEND  n d VEC:APPEND
-      s\" \"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}" d VEC:APPEND
+      s\" \"}}, \"o\": {\"col\": \"o\", \"shape\": \"s" d VEC:APPEND
+      n d VEC:APPEND  s\" \"}}" d VEC:APPEND
    loop  s" ]}" d VEC:APPEND  d VEC:BYTES ;
 
 \ n sources, the i-th of predicate urn:p:<i> and `rows` t.r, c c1 and d
@@ -549,6 +553,16 @@ STRUCTURE scoped DERIVE addr FIELD store ^store FIELD keys str ;STRUCTURE
 
 : HEAVY-WALKS ( ^VEC:vector<u8> n -- ) {: q:^ k:n :}
    q k HEAVY-WALK-LIST  s"  }" q VEC:APPEND ;
+
+\ k triples ?s <urn:p:<i+1>> ?o<i>: over 400 sources of seven `cols`, one
+\ pattern of an unstated predicate has more choices than a pattern may.
+: HEAVY-STATED ( ^VEC:vector<u8> n -- ) {: q:^ k:n :}
+   s" SELECT * WHERE{" q VEC:APPEND
+   k 0 ?do
+      i 0<> if s"  . " q VEC:APPEND then
+      s" ?s <urn:p:" q VEC:APPEND  i 1+ FMT:INT$ q VEC:APPEND
+      s" > ?o" q VEC:APPEND  i FMT:INT$ q VEC:APPEND
+   loop  s" }" q VEC:APPEND ;
 
 \ k triples <urn:c> !<urn:q>+ ?y<i>, each a negated path from one subject.
 : HEAVY-NEGATED ( ^VEC:vector<u8> n -- ) {: q:^ k:n :}
@@ -856,32 +870,37 @@ STRUCTURE scoped DERIVE addr FIELD store ^store FIELD keys str ;STRUCTURE
    q i pad HEAVY-OPT-VAR  s"  AS ?b" q VEC:APPEND
    i FMT:INT$ q VEC:APPEND  s" )" q VEC:APPEND ;
 
-\ 126 OPTIONALs, each inside the one before it: body appends group i's
+\ A stated predicate: `?s ?p` in each group matches every source, more
+\ than a query may match.
+: HEAVY-HAS-PATTERN ( ^VEC:vector<u8> n -- ) {: q:^ i:n :}
+   s" ?s <zen:has> " q VEC:APPEND  q i 0 HEAVY-OPT-VAR ;
+
+\ k OPTIONALs, each inside the one before it: body appends group i's
 \ pattern, tail what follows the outermost group.
 : HEAVY-OPT-NEST
-   ( ^VEC:vector<u8> [ ^VEC:vector<u8> n -- ] [ ^VEC:vector<u8> -- ] -- )
-   {: q:^ body tail :}
+   ( ^VEC:vector<u8> n [ ^VEC:vector<u8> n -- ] [ ^VEC:vector<u8> -- ] -- )
+   {: q:^ k:n body tail :}
    s" SELECT * WHERE { ?s ?p ?o" q VEC:APPEND
-   127 1 ?do  s"  OPTIONAL { " q VEC:APPEND  q i body execute  loop
-   q s"  }" 126 HEAVY-REPEAT  q tail execute  s"  }" q VEC:APPEND ;
+   k 1+ 1 ?do  s"  OPTIONAL { " q VEC:APPEND  q i body execute  loop
+   q s"  }" k HEAVY-REPEAT  q tail execute  s"  }" q VEC:APPEND ;
 
-: HEAVY-OPT-NESTED ( ^VEC:vector<u8> n -- ) {: q:^ pad:n :}
-   q [: pad HEAVY-OPT-PATTERN ;] [: drop ;] HEAVY-OPT-NEST ;
+: HEAVY-OPT-NESTED ( ^VEC:vector<u8> n -- ) {: q:^ k:n :}
+   q k [: HEAVY-HAS-PATTERN ;] [: drop ;] HEAVY-OPT-NEST ;
 
 : HEAVY-OPT-NESTED-BIND ( ^VEC:vector<u8> n -- ) {: q:^ pad:n :}
-   q [: pad HEAVY-OPT-BIND ;] [: drop ;] HEAVY-OPT-NEST ;
+   q 126 [: pad HEAVY-OPT-BIND ;] [: drop ;] HEAVY-OPT-NEST ;
 
 : HEAVY-FILTER-SUM ( ^VEC:vector<u8> n -- ) {: q:^ k:n :}
    s"  FILTER(" q VEC:APPEND  q k s" ?a" HEAVY-SUM
    s"  = 0)" q VEC:APPEND ;
 
 : HEAVY-OPT-NESTED-SUM ( ^VEC:vector<u8> n -- ) {: q:^ k:n :}
-   q [: 0 HEAVY-OPT-PATTERN ;] [: k HEAVY-FILTER-SUM ;] HEAVY-OPT-NEST ;
+   q 126 [: 0 HEAVY-OPT-PATTERN ;] [: k HEAVY-FILTER-SUM ;] HEAVY-OPT-NEST ;
 
-: HEAVY-OPT-SIBLING ( ^VEC:vector<u8> n -- ) {: q:^ pad:n :}
+: HEAVY-OPT-SIBLING ( ^VEC:vector<u8> n -- ) {: q:^ k:n :}
    s" SELECT * WHERE { ?s ?p ?o" q VEC:APPEND
-   127 1 ?do
-      s"  OPTIONAL { " q VEC:APPEND  q i pad HEAVY-OPT-PATTERN
+   k 1+ 1 ?do
+      s"  OPTIONAL { " q VEC:APPEND  q i HEAVY-HAS-PATTERN
       s"  }" q VEC:APPEND
    loop  s"  }" q VEC:APPEND ;
 
@@ -930,10 +949,11 @@ STRUCTURE scoped DERIVE addr FIELD store ^store FIELD keys str ;STRUCTURE
    s" (" q VEC:APPEND  call q VEC:APPEND  s" (?o) AS ?c" q VEC:APPEND
    i FMT:INT$ q VEC:APPEND  s" )" q VEC:APPEND ;
 
-\ SELECT with k calls of the aggregate over ?o.
+\ SELECT with k+1 calls of the aggregate over ?o: a SELECT names at least
+\ one.
 : HEAVY-SELECT ( ^VEC:vector<u8> n str -- ) {: q:^ k:n call:str :}
    s" SELECT " q VEC:APPEND
-   q k s"  " [: call HEAVY-AGGREGATE ;] HEAVY-LIST ;
+   q k 1+ s"  " [: call HEAVY-AGGREGATE ;] HEAVY-LIST ;
 
 : HEAVY-COUNTS ( ^VEC:vector<u8> n -- ) {: q:^ k:n :}
    q k s" COUNT" HEAVY-SELECT  s"  WHERE { ?s ?p ?o }" q VEC:APPEND ;
@@ -977,7 +997,7 @@ STRUCTURE scoped DERIVE addr FIELD store ^store FIELD keys str ;STRUCTURE
    q k s" SAMPLE" HEAVY-SELECT
    s"  WHERE { ?s ?p ?o } GROUP BY ?s" q VEC:APPEND ;
 
-\ k MINs of the predicate.
+\ MINs of the predicate.
 : HEAVY-P-MINS ( ^VEC:vector<u8> n -- ) {: q:^ k:n :}
    q k s" MIN" HEAVY-SELECT  s"  WHERE { ?s ?o ?v }" q VEC:APPEND ;
 
@@ -1476,7 +1496,7 @@ HEAVY-SLICE-READ
    al 0 [type] u8 VEC:NEW 100 [: HEAVY-COLUMN ;] HEAVY-SOURCES
    s" {}" arena SCOPED-READ {: sources:^ :}
    s" seeded" sources q sql [: HEAVY-SEEDED ;] HEAVY-FAMILY
-   100 s" sources join" sources q sql [: HEAVY-JOIN ;] HEAVY-CHECK
+   s" sources join" sources q sql [: HEAVY-JOIN ;] HEAVY-FAMILY
    s" sources optional" sources q sql [: HEAVY-OPTIONALS ;] HEAVY-FAMILY
    al 0 [type] u8 VEC:NEW {: buf:^ :}
    al 0 [type] u8 VEC:NEW 400 [: HEAVY-COLUMN ;] HEAVY-SOURCES
@@ -1515,12 +1535,16 @@ HEAVY-SLICE-READ
    HEAVY-ACCEPTED
    al 0 [type] u8 VEC:NEW 400 [: HEAVY-COLS ;] HEAVY-SOURCES
    s" {}" arena SCOPED-READ {: cols:^ :}
-   s" 400 cols" cols q sql [: HEAVY-ONE-SUBJECT ;] HEAVY-FAMILY
-   s" 400 cols negated" cols q sql [: HEAVY-NEGATED ;] HEAVY-FAMILY
-   al 0 [type] u8 VEC:NEW 400 [: HEAVY-KEYED-COLS ;]
+   s" 400 cols" cols q sql [: HEAVY-STATED ;] HEAVY-FAMILY
+   \ A negated path matches every source: 292 sources of seven `cols` are
+   \ the most whose choices one pattern may have.
+   al 0 [type] u8 VEC:NEW 292 [: HEAVY-COLS ;] HEAVY-SOURCES
+   s" {}" arena SCOPED-READ {: fewer:^ :}
+   s" 292 cols negated" fewer q sql [: HEAVY-NEGATED ;] HEAVY-FAMILY
+   al 0 [type] u8 VEC:NEW 292 [: HEAVY-KEYED-COLS ;]
    s\" \"keys\": {\"ks\": \"text[]\"}, " HEAVY-SOURCES-AFTER
    s\" {\"ks\": {\"urn:a\": \"{a}\"}}" arena SCOPED-READ {: keyed:^ :}
-   s" 400 keyed cols negated" keyed q sql [: HEAVY-NEGATED ;] HEAVY-FAMILY
+   s" 292 keyed cols negated" keyed q sql [: HEAVY-NEGATED ;] HEAVY-FAMILY
    al 0 [type] u8 VEC:NEW 2 HEAVY-OWN-ROWS
    s" {}" arena SCOPED-READ {: two:^ :}
    s" 2 own rows" two q sql [: HEAVY-ONE-SUBJECT ;] HEAVY-FAMILY
@@ -1549,10 +1573,10 @@ HEAVY-SLICE-READ
    s" count-keys" store q sql [: HEAVY-COUNT-KEYS ;] HEAVY-FAMILY
    s" str-keys" store q sql [: HEAVY-STR-KEYS ;] HEAVY-FAMILY
    s" concat" store q sql [: HEAVY-CONCAT ;] HEAVY-FAMILY
-   s" opt-nested" store q sql [: HEAVY-OPT-NESTED ;] HEAVY-SHAPE
+   s" opt-nested" store q sql [: HEAVY-OPT-NESTED ;] HEAVY-FAMILY
    s" opt-nested-bind" store q sql [: HEAVY-OPT-NESTED-BIND ;] HEAVY-SHAPE
    s" opt-nested-sum" store q sql [: HEAVY-OPT-NESTED-SUM ;] HEAVY-SHAPE
-   s" opt-sibling" store q sql [: HEAVY-OPT-SIBLING ;] HEAVY-SHAPE
+   s" opt-sibling" store q sql [: HEAVY-OPT-SIBLING ;] HEAVY-FAMILY
    s" values-int" store q sql [: HEAVY-VALUES-INT ;] HEAVY-SHAPE
    s" in-int" store q sql [: HEAVY-IN-INT ;] HEAVY-SHAPE
    s" equals" store q sql [: HEAVY-EQUALS ;] HEAVY-SHAPE
