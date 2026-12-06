@@ -1332,15 +1332,24 @@ variable PARTS
    m v s\" \"PT0S\"" s\" \"00:00:00\"" TIME-READS
    m v s\" \"PT9H5M\"" s\" \"09:05:00\"" TIME-READS
    m v s\" \"PT10H29M27.5S\"" s\" \"10:29:27.5\"" TIME-READS
+   m v s\" \"PT24H00M00S\"" s\" \"24:00:00\"" TIME-READS
+   m v s\" \"PT24H0M0.00S\"" s\" \"24:00:00.00\"" TIME-READS
+   m v s\" \"PT0 H  M  S\"" s" null" TIME-READS
+   m v s\" \"PT H M S\"" s" null" TIME-READS
    m v s" null" s" null" TIME-READS
+   m v s\" \"PT24H0M1S\"" TIME-REJECTS
+   m v s\" \"PT24H0M0.5S\"" TIME-REJECTS
+   m v s\" \"PT1 H  M  S\"" TIME-REJECTS
+   m v s\" \"PT0 H  M\"" TIME-REJECTS
+   m v s\" \"PTHMS\"" TIME-REJECTS
    m v s\" \"P1DT1H\"" TIME-REJECTS
    m v s\" \"-PT1H\"" TIME-REJECTS
    m v s\" \"PT\"" TIME-REJECTS
    m v s\" \"10:29:27\"" TIME-REJECTS
    m v s" 5" TIME-REJECTS
    m v s" {}" TIME-REJECTS
-   [: m v s\" \"PT24H\"" TIMED-RECORD drop ;] ODATA:E-RESPONSE TTHROWSQ
-   s\" 1:21: expected PThhHmmMssS or null for member `At` of type Edm.Time, found `\"PT24H\"`; write the value as a duration below 24 hours, such as PT10H29M27S, or null"
+   [: m v s\" \"PT25H\"" TIMED-RECORD drop ;] ODATA:E-RESPONSE TTHROWSQ
+   s\" 1:21: expected PThhHmmMssS or null for member `At` of type Edm.Time, found `\"PT25H\"`; write the value as a duration of 24 hours at most, such as PT10H29M27S, or null"
    SAID
    v VEC:DELETE
    a ARENA:RELEASE ;
@@ -1416,8 +1425,12 @@ variable PARTS
    a KEYED-V2$ ODATA:METADATA V2-KEY-OBJECTS
    a TIME-KEYED-V2$ ODATA:METADATA {: tm:^ :}
    tm s\" {\"At\":\"PT10H29M27S\"}" KEY-OBJECT$ s\" {\"At\":\"10:29:27\"}" T$=
-   tm s\" {\"At\":\"PT24H\"}"
-   s\" 1:7: expected PThhHmmMssS for member `At` of type Edm.Time, found `\"PT24H\"`; write the value as a duration below 24 hours, such as PT10H29M27S"
+   tm s\" {\"At\":\"PT24H\"}" KEY-OBJECT$ s\" {\"At\":\"24:00:00\"}" T$=
+   tm s\" {\"At\":\"PT25H\"}"
+   s\" 1:7: expected PThhHmmMssS for member `At` of type Edm.Time, found `\"PT25H\"`; write the value as a duration of 24 hours at most, such as PT10H29M27S"
+   KEY-REJECTS
+   tm s\" {\"At\":\"PT0 H  M  S\"}"
+   s\" 1:7: expected PThhHmmMssS for member `At` of type Edm.Time, found `\"PT0 H  M  S\"`; write the value as a duration of 24 hours at most, such as PT10H29M27S"
    KEY-REJECTS
    a KEYED-V4$ ODATA:METADATA
    s\" {\"Name\":\"x\",\"Id\":42}" KEY-OBJECT$

@@ -73,23 +73,25 @@
 \ reform calendar (Julian before 1582-10-15, Gregorian from it), as SAP writes
 \ it, `.fff` before the Z when ms is no whole second, the offset's minutes taken
 \ off; such a member holding anything else but null is rejected. In a member
-\ the type declares Edm.Time, `PT[nH][nM][n[.f]S]`, one part at least, below
-\ 24 hours, becomes V4's Edm.TimeOfDay `hh:mm:ss`, the seconds' fraction as
-\ given; such a member holding anything else but null is rejected. V4: every
-\ member whose name holds `@` is dropped. An expanded record is written by its
-\ navigation's target type, and a complex value, or each of a collection of
-\ them, by its complex type; a complex member holding anything else but null is
-\ rejected. Members the type does not declare are copied as they stand.
-\ A record that is no object is rejected. V2 and V4 bodies of the same
-\ records give the same members; a value both versions write in one JSON form
-\ gives the same bytes.
+\ the type declares Edm.Time, `PT[nH][nM][n[.f]S]`, one part at least, 24
+\ hours at most, becomes the time of day `hh:mm:ss`, the seconds' fraction as
+\ given, and the end of the day `24:00:00`; SAP's blank time, hours, minutes
+\ and seconds in spaces and zeros with a space among them (`PT0 H  M  S`),
+\ becomes null; such a member holding anything else but null is rejected.
+\ V4: every member whose name holds `@` is dropped. An expanded record is
+\ written by its navigation's target type, and a complex value, or each of a
+\ collection of them, by its complex type; a complex member holding anything
+\ else but null is rejected. Members the type does not declare are copied as
+\ they stand. A record that is no object is rejected. V2 and V4 bodies of the
+\ same records give the same members; a value both versions write in one JSON
+\ form gives the same bytes.
 \ COPY-KEY writes one record's key object, each key property of its type
 \ once, in key order, with a string of the text KEY reads for it: a V2
 \ Edm.DateTime, Edm.DateTimeOffset or Edm.Time member's text as COPY-ENTITY
 \ writes it, another string decoded, a number or boolean as its JSON text;
 \ other members are read past, and a record that is no object, a key member it
 \ lacks or holds as null, an object or an array, and such a V2 member holding
-\ a value COPY-ENTITY rejects are rejected.
+\ a value COPY-ENTITY rejects or reads as null are rejected.
 \ EACH-EXPANDED calls a quotation with each record a record's expanded
 \ navigation holds, in order: none for an absent or null member or a V2
 \ `{"__deferred":...}`, the object of a to-one navigation, and each element of

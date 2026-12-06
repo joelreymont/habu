@@ -481,10 +481,10 @@ CAST: >FRAMES ( ^u8 -- ^frame )
 
 : TIME-FIX$ ( bool -- str )
    if
-      s" write the value as a duration below 24 hours, such as PT10H29M27S, or null"
+      s" write the value as a duration of 24 hours at most, such as PT10H29M27S, or null"
       exit
    then
-   s" write the value as a duration below 24 hours, such as PT10H29M27S" ;
+   s" write the value as a duration of 24 hours at most, such as PT10H29M27S" ;
 
 \ NULL is true where the member may be null.
 : TIME-REJECT ( JSON:value ^property bool -- )
@@ -534,28 +534,8 @@ CAST: >FRAMES ( ^u8 -- ^frame )
    s STR:DATA at + end at - >str CAPPED unit * total + {: sum:n :}
    s stop 1+ sum ;
 
-\ The whole seconds into the day of `PT[nH][nM][n[.f]S]`, one part at least,
-\ below 24 hours; none for any other text.
-: TIME-SECONDS ( str -- option<n> )
-   {: s:str :}
-   s s" PT" STR:STARTS-WITH? 0= if OPTION:NONE exit then
-   s 2 0 [char] H 3600 TIME-PART [char] M 60 TIME-PART [char] S 1 TIME-PART
-   {: rest:str at:n sum:n :}
-   at 2 > at rest STR:LEN = and sum DATE:SECONDS-DAY < and 0= if
-      OPTION:NONE exit
-   then
-   sum OPTION:SOME ;
-
-\ `hh:mm:ss` of N seconds into the day, written into OUT.
-: HMS-TEXT ( n ^u8 -- str )
-   {: n:n out:^ :}
-   n 3600 / 2 out 0 DATE:WIDTH!  [char] : out 2 + c!
-   n 3600 mod 60 / 2 out 3 DATE:WIDTH!  [char] : out 5 + c!
-   n 60 mod 2 out 6 DATE:WIDTH!
-   out 8 >str ;
-
 \ The seconds' fraction with its point, before the closing `S`, of a text
-\ TIME-SECONDS reads; empty for none.
+\ TIME-PART reads; empty for none.
 : FRACTION$ ( str -- str )
    {: s:str :}
    s STR:LEN 0 ?do
@@ -565,11 +545,85 @@ CAST: >FRAMES ( ^u8 -- ^frame )
    loop
    s STR:DATA 0 >str ;
 
-\ A V2 Edm.Time's duration text as V4's Edm.TimeOfDay, its fraction as given.
+\ Whether a digit is 1 to 9.
+: NONZERO? ( u8 -- bool )
+   {: c:u8 :}
+   c [char] 1 >= c [char] 9 <= and ;
+
+\ Whether a text holds no digit but 0.
+: ZEROS? ( str -- bool )
+   {: s:str :}
+   s STR:LEN 0 ?do
+      s STR:DATA i + c@ NONZERO? if false unloop exit then
+   loop
+   true ;
+
+\ The whole seconds into the day of `PT[nH][nM][n[.f]S]`, one part at least,
+\ 24 hours at most, the end of the day with no fraction past it; none for any
+\ other text.
+: TIME-SECONDS ( str -- option<n> )
+   {: s:str :}
+   s s" PT" STR:STARTS-WITH? 0= if OPTION:NONE exit then
+   s 2 0 [char] H 3600 TIME-PART [char] M 60 TIME-PART [char] S 1 TIME-PART
+   {: rest:str at:n sum:n :}
+   at 2 > at rest STR:LEN = and 0= if OPTION:NONE exit then
+   sum DATE:SECONDS-DAY < if sum OPTION:SOME exit then
+   sum DATE:SECONDS-DAY = s FRACTION$ ZEROS? and 0= if
+      OPTION:NONE exit
+   then
+   sum OPTION:SOME ;
+
+: BLANK-DIGIT? ( u8 -- bool )
+   {: c:u8 :}
+   c [char] 0 = c STR:SPACE = or ;
+
+\ The index after the spaces and zeros from AT on.
+: BLANKS-END ( str n -- n )
+   {: s:str at:n :}
+   at begin
+      dup s STR:LEN < if dup s STR:DATA + c@ BLANK-DIGIT? else false then
+   while 1+ repeat ;
+
+\ The index after spaces and zeros ending in C at AT, or -1 for none or for
+\ AT -1.
+: BLANK-PART ( str n u8 -- str n )
+   {: s:str at:n c:u8 :}
+   at 0 < if s -1 exit then
+   s at BLANKS-END {: end:n :}
+   end s STR:LEN < if s STR:DATA end + c@ c = else false then
+   if s end 1+ exit then
+   s -1 ;
+
+\ SAP's blank time, such as `PT0 H  M  S`: hours, minutes and seconds in
+\ spaces and zeros, a space among them, as SAP writes a time field of spaces.
+: BLANK-TIME? ( str -- bool )
+   {: s:str :}
+   s s" PT" STR:STARTS-WITH? 0= if false exit then
+   s 2 [char] H BLANK-PART [char] M BLANK-PART [char] S BLANK-PART
+   {: rest:str at:n :}
+   at rest STR:LEN = 0= if false exit then
+   s STR:SPACE STR:INDEX-OF MATCH option
+      none OF false ENDOF
+      some OF drop true ENDOF
+   ;MATCH ;
+
+\ `hh:mm:ss` of N seconds into the day, written into OUT.
+: HMS-TEXT ( n ^u8 -- str )
+   {: n:n out:^ :}
+   n 3600 / 2 out 0 DATE:WIDTH!  [char] : out 2 + c!
+   n 3600 mod 60 / 2 out 3 DATE:WIDTH!  [char] : out 5 + c!
+   n 60 mod 2 out 6 DATE:WIDTH!
+   out 8 >str ;
+
+\ A V2 Edm.Time's duration text as a time of day `hh:mm:ss`, its fraction as
+\ given, `24:00:00` the end of the day; SAP's blank time as null where NULL.
 : TIME-TEXT ( ^JSON:writer str JSON:value ^property ^u8 bool -- ^JSON:writer )
    {: text:str v p:^ out:^ null:bool :}
    text TIME-SECONDS MATCH option
-      none OF v p null TIME-REJECT ENDOF
+      none OF
+         text BLANK-TIME? null and 0= if v p null TIME-REJECT then
+         JSON:WRITE-NULL
+      ENDOF
       some OF
          out HMS-TEXT {: hms:str :}
          JSON:WRITE-STRING-START hms JSON:WRITE-STRING-PART
