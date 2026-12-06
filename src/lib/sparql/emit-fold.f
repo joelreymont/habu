@@ -214,7 +214,7 @@ private
    rd READER-RECS @ {: recs:^ :}
    recs LEN 1 <> if false exit then
    plan recs 0 VEC:AT @ OBJECT-SLOT? 0= if false exit then
-   plan plan PLAN-OUTER @ plan o VAR LOOKUP NULL-PTR = ;
+   plan plan PLAN-OUTER @ plan o VAR BOUND-IN NULL-PTR = ;
 
 \ Binds the reader's object, maybe, to its column of r's row k.
 : +ROW-OBJECT ( ^plan ^reader ^relation n -- )
@@ -248,7 +248,7 @@ private
       scope o BINDING-VAR @ FIND-VAR {: k:n :}
       k -1 > if
          scope k VEC:AT BINDING-ALWAYS @ o BINDING-ALWAYS @ and
-         plan plan PLAN-OUTER @ o BINDING-VAR @ LOOKUP NULL-PTR = and
+         plan plan PLAN-OUTER @ o BINDING-VAR @ BOUND-IN NULL-PTR = and
          if drop 2 unloop exit then drop 1
       then
    loop ;

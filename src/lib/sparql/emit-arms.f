@@ -338,7 +338,7 @@ private
 : OUTER-ALWAYS ( ^plan n -- ^binding )
    {: plan node:n :}
    plan TREE node VARIABLE? 0= if NULL-PTR exit then
-   plan plan PLAN-OUTER @ plan node VAR LOOKUP {: b:^ :}
+   plan plan PLAN-OUTER @ plan node VAR BOUND-IN {: b:^ :}
    b NULL-PTR = if b exit then
    b BINDING-ALWAYS @ if b else NULL-PTR then ;
 

@@ -1015,39 +1015,46 @@ private
    e MERGED-BINDING @ ;
 
 \ b's variable's binding once o joins it, as MERGE would leave b: o where
-\ b would take it, b where b stays, else COALESCED-PAIR's.
-: JOINED ( ^plan ^binding ^binding -- ^binding )
-   {: plan b:^ o:^ :}
+\ b would take it, b where b stays, else COALESCED-PAIR's where merges,
+\ b where not.
+: JOINED ( ^plan ^binding ^binding bool -- ^binding )
+   {: plan b:^ o:^ merges:bool :}
    o BINDING-ALWAYS @ if
       b BINDING-ALWAYS @ 0= o RANK b RANK > or if o else b then exit
    then
-   b BINDING-ALWAYS @ if b exit then
+   b BINDING-ALWAYS @ merges 0= or if b exit then
    plan b o COALESCED-PAIR ;
 
 \ Variable n's binding in the scope, NULL-PTR where no layer binds it; the
-\ first layer binding it joins its bindings into the under's answer.
-: LOOKUP ( ^plan ^layer n -- ^binding )
-   {: plan scope:^ var:n :}
+\ first layer binding it JOINED its bindings into the under's answer.
+: SCOPE-BINDING ( ^plan ^layer n bool -- ^binding )
+   {: plan scope:^ var:n merges:bool :}
    scope begin dup NULL-PTR <> while
       {: l:^ :}
       l LAYER-BINDINGS @ {: bs:^ :}
       bs var FIND-VAR {: k:n :}
       k -1 > if
-         plan l LAYER-UNDER @ var RECURSE {: b:^ :}
+         plan l LAYER-UNDER @ var merges RECURSE {: b:^ :}
          b NULL-PTR = if bs k VEC:AT exit then
          b bs VEC:COUNT k ?do
             bs i VEC:AT {: o:^ :}
-            o BINDING-VAR @ var = if plan swap o JOINED then
+            o BINDING-VAR @ var = if plan swap o merges JOINED then
          loop exit
       then
       l LAYER-UNDER @
    repeat drop NULL-PTR ;
 
+: LOOKUP ( ^plan ^layer n -- ^binding ) true SCOPE-BINDING ;
+
+\ LOOKUP's answer, but the lower of two maybe bindings where LOOKUP would
+\ merge them: NULL-PTR and BINDING-ALWAYS as LOOKUP's, with no merge built.
+: BOUND-IN ( ^plan ^layer n -- ^binding ) false SCOPE-BINDING ;
+
 \ Whether the substitution binds variable n on every row: SPARQL 18.6 makes
 \ it a constant of the group, not one of its variables.
 : SUBSTITUTED? ( ^plan n -- bool )
    {: plan var:n :}
-   plan plan PLAN-OUTER @ var LOOKUP {: o:^ :}
+   plan plan PLAN-OUTER @ var BOUND-IN {: o:^ :}
    o NULL-PTR = if false exit then o BINDING-ALWAYS @ ;
 
 \ Joins o into the scope, its condition to where unless that is NULL-PTR;

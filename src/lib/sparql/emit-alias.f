@@ -305,7 +305,7 @@ STRUCTURE hashed DERIVE addr FIELD node n FIELD digest n ;STRUCTURE
    plan WORK-ARENA {: work:^ :}
    work ARENA:MARK {: mark:n :}
    plan it NEEDED
-   plan var LIVE? plan plan PLAN-OUTER @ var LOOKUP NULL-PTR <> or
+   plan var LIVE? plan plan PLAN-OUTER @ var BOUND-IN NULL-PTR <> or
    {: kept:bool :}
    kept if plan r DROP-DEAD then
    work mark ARENA:CUT
