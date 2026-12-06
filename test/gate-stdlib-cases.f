@@ -1424,6 +1424,10 @@ SUITE include-rejection
    test/include-rejection-e2e.f
 ;SUITE
 
+SUITE argv-path
+   test/argv-path-e2e.f
+;SUITE
+
 SUITE whole-source-read
    test/whole-source-read-test.f
 ;SUITE
