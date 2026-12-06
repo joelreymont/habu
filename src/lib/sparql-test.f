@@ -2309,6 +2309,65 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    {: sql:str a:^ :}
    a TEXT-VEC {: out:^ :} sql out RUN TFALSE out VEC:COUNT 0 T= ;
 
+\ UNMET-ROWS's check of the document, its parameter: how many rows the bindings
+\ hold, how many of those are not expected and how many expected are missing.
+: UNMET-CHECK ( -- str )
+   s" with got as (select b->'s'->>'value' s, b->'m'->>'value' m, b->'w'->>'value' w from jsonb_array_elements($1::jsonb->'results'->'bindings') b), o as (select i, 'urn:test:'||(100000+i) s, case when i%2=0 then 'urn:test:'||(100000+i) end m from generate_series(1,10000) i), want as (select s, m, i::text w from o where i%4=0 union all select s, s, null from o where i%3=0 and i<>6 union all select s, m, null from o where i%4<>0 and (i%3<>0 or i=6)) select concat_ws(' ', (select count(*) from got), (select count(*) from (select * from got except all select * from want) x), (select count(*) from (select * from want except all select * from got) y))" ;
+
+\ 10,000 nodes PostgreSQL estimates as one row (two equalities, 0.005 each) over
+\ indexed branches: a scan of met per outer row takes over 5 s; the deadline 2 s.
+: UNMET-ROWS-IN ( ^ARENA:arena -- )
+   {: a:^ :}
+   s" optional union of an underestimated outer set" T-LABEL
+   s" begin" a SETTING
+   s" insert into sparql_test.node select 100000+i, 'Unit', 12 from generate_series(1,10000) i"
+   a SETTING
+   s" insert into sparql_test.edge select 100000+i, 22, 100000+i from generate_series(2,10000,2) i"
+   a SETTING
+   s" insert into sparql_test.value select 100000+i, 30, i from generate_series(4,10000,4) i"
+   a SETTING
+   s" insert into sparql_test.edge select 100000+i, 21, 100000+i from generate_series(3,10000,3) i"
+   a SETTING
+   s" create index on sparql_test.edge (s)" a SETTING
+   s" create index on sparql_test.value (s)" a SETTING
+   s" analyze sparql_test.edge, sparql_test.value" a SETTING
+   s" set local statement_timeout = '2s'" a SETTING
+   s" SELECT ?s ?m ?w WHERE { ?s rdfs:label 'Unit' ; a t:12 OPTIONAL { ?s t:22 ?m } OPTIONAL { { ?s t:30 ?w } UNION { ?s t:21 ?m } FILTER(?s != t:100006) } }"
+   s" 16777216" a ANSWER nip {: doc:^ :}
+   doc $ s" {" STR:STARTS-WITH? dup TTRUE 0= if doc $ type cr then
+   a TEXT-VEC {: out:^ :}
+   UNMET-CHECK doc $ out RUN-TEXT TTRUE
+   out $ s" 10833 0 0" T$=
+   s" rollback" a SETTING
+   s" vacuum sparql_test.node, sparql_test.edge, sparql_test.value" a SETTING ;
+
+\ The store, its label source read from a view with a column n.
+: SHADOW-STORE ( ^ARENA:arena -- ^texts )
+   {: a:^ :}
+   s" select jsonb_set(s,'{sources,0,from}',to_jsonb('sparql_test.shadow'::text))::text from sparql_test.store($1::bigint) s"
+   s" 1048576" a KEYED-STORE ;
+
+\ An OPTIONAL union inside FILTER EXISTS, under a FROM item with a column n.
+: SHADOWED-ROWS-IN ( ^ARENA:arena -- )
+   {: a:^ :}
+   s" begin" a SETTING
+   s" create view sparql_test.shadow as select id, label, kind, id as n from sparql_test.node"
+   a SETTING
+   s" insert into sparql_test.node values (200001,'Shadowed',12),(200002,'Shadowed',12),(200003,'Shadowed',12)"
+   a SETTING
+   s" insert into sparql_test.edge select 200000+i, 24, 200010+i from generate_series(1,3) i"
+   a SETTING
+   s" insert into sparql_test.value values (200011,30,5)" a SETTING
+   s" insert into sparql_test.edge values (200012,21,200012)" a SETTING
+   s" SELECT ?s WHERE { ?s rdfs:label 'Shadowed' FILTER EXISTS { ?s t:24 ?o OPTIONAL { { ?o t:30 ?w } UNION { ?o t:21 ?m } } FILTER(!BOUND(?w)) } }"
+   a SHADOW-STORE a ANSWER-ON nip {: doc:^ :}
+   doc $ s" {'head':{'vars':['s']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:200002'}},{'s':{'type':'uri','value':'urn:test:200003'}}]}}"
+   a UNQUOTE $ a false SAME? dup TTRUE 0= if doc $ type cr then
+   s" rollback" a SETTING ;
+
+: UNMET-ROWS ( -- )
+   [: UNMET-ROWS-IN ;] ARENA:WITH [: SHADOWED-ROWS-IN ;] ARENA:WITH ;
+
 \ The query answers ?v30 1; a server that plans 2^30 copies stops after 5 s.
 : CHAIN ( ^VEC:vector<u8> ^ARENA:arena -- )
    {: q:^ a:^ :}
@@ -5252,7 +5311,7 @@ TYPED-VARIABLE DRAWS PROP:config
    NULL-TESTS PRESENT-TESTS SUBJECT-ROWS FILTERS FILTER-EQUALITIES DECIDED-EQUALS DECIDED-INS
    DECIDED-SAMETERMS DECIDED-KINDS DECIDED-STRS DECIDED-STARTS DECIDED-ENDS
    DECIDED-CONTAINS DECIDED-LOGIC ID-KINDS TEXT-KINDS NUMBER-KINDS
-   GRAPHS NAMED-GRAPHS PICKED-GRAPHS OPTIONALS
+   GRAPHS NAMED-GRAPHS PICKED-GRAPHS OPTIONALS UNMET-ROWS
    UNIONS MINUSES FILTER-EXISTS
    SUBSTITUTIONS MANY BRANCHED DISTINCT-CONSTANTS WIDE FORMS
    PROJECTIONS GROUPING AGGREGATES ORDERED-CONCATS ONCE-CONCATS

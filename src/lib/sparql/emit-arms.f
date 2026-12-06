@@ -171,19 +171,19 @@ private
       then
    loop plan from m RELATION-WHERE @ cols true VALUES-RELATION ;
 
-\ The outer rows, CTE name of columns cols, that meet no branch: those
-\ whose row number rn no row of CTE met carries.
+\ The rows of CTE name, columns cols, whose rn CTE met lacks, in rn order, by a
+\ count per rn: no join to misplan; whole rows as n.*, which no column shadows.
 : UNMET ( ^plan str str ^VEC:vector<binding> -- ^relation )
    {: plan name:str met:str cols:^ :}
-   plan NEW-SQL {: from:^ :} plan NEW-CLAUSE {: where:^ :}
-   plan plan TEXTS name TEXT-REL cols from +TABLE-ALIAS {: scope:^ c:str :}
-   plan NEXT-ALIAS {: m:str :}
-   plan NEW-SQL {: v:^ :}
-   v s" NOT EXISTS (SELECT 1 FROM " +SQL v met +SQL
-   v s"  AS " +SQL v m +SQL v s"  WHERE " +SQL
-   v m +SQL v s" .rn = " +SQL v c +SQL v s" .rn)" +SQL
-   plan where v +CONDITION
-   plan from where scope RELATION-OF ;
+   plan NEXT-ALIAS {: c:str :} plan NEXT-ALIAS {: m:str :}
+   plan NEW-SQL {: t:^ :}
+   t s" (SELECT (w.r).* FROM (SELECT u.r, count(*) OVER (PARTITION BY u.rn)"
+   +SQL t s"  AS k FROM (SELECT n.*::record AS r, n.rn FROM " +SQL t name +SQL
+   t s"  AS n UNION ALL SELECT NULL, " +SQL t m +SQL t s" .rn FROM " +SQL
+   t met +SQL t s"  AS " +SQL t m +SQL
+   t s" ) AS u) AS w WHERE w.k = 1)" +SQL
+   plan NEW-SQL {: from:^ :} t from c +AS-OF
+   plan from plan NEW-CLAUSE plan c cols ALIASED RELATION-OF ;
 
 \ Whether the list binds variable n always.
 : BINDS-ALWAYS? ( ^VEC:vector<binding> n -- bool )
