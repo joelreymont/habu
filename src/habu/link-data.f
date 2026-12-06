@@ -132,8 +132,8 @@ DYNAMIC-BUFFER PRIM-FACTS-AT n
    entry IMAGE-OFF {: off:n :}
    off CELL-FITS
    entry CELL-VALUE {: v:n :}
-   entry SCRATCH-ROW? if 0 off COPY-AT LE:U64! exit then
-   entry DATA-ROW? if
+   entry SCRATCH-ENTRY? if 0 off COPY-AT LE:U64! exit then
+   entry DATA-ENTRY? if
       v 0<> if v DATA-ADDRESS off COPY-AT LE:U64! then exit
    then
    off v XT-VALUE off COPY-AT LE:U64! ;
@@ -143,7 +143,7 @@ DYNAMIC-BUFFER PRIM-FACTS-AT n
 \ and SORT-ENTRIES the copied entries by cell: neither follows the build's mark order.
 : LIST-ENTRY ( n -- )
    {: entry:n :}
-   entry XT-ROW? 0= if exit then
+   entry XT-ENTRY? 0= if exit then
    entry CELL-VALUE 0= if exit then
    LISTED-N @ 1 + LISTED-RESERVE
    entry IMAGE-OFF LISTED-N @ LISTED !  1 LISTED-N +! ;
@@ -329,7 +329,7 @@ DYNAMIC-BUFFER PRIM-FACTS-AT n
    {: r:n :}
    r XREF-REC {: rec:^ :}
    rec CK-REC-FACTS-SLOT XREF-CELL@ 0<> if -1 exit then
-   r SHADOW-ROW  rec XREF-WORDLIST  KIND  KIND-ALIAS <> if -1 exit then
+   r SHADOW-ENTRY  rec XREF-WORDLIST  KIND  KIND-ALIAS <> if -1 exit then
    r SAME-START {: src:n :}
    src 0 < if -1 exit then
    src 1 - XREF-DOES-COMPANION? if -1 exit then

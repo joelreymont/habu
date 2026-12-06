@@ -122,7 +122,7 @@ variable WEAK-GUARD                  \ PROCESS:REAPER-START's shadow record, -1 
 \ BUILT file file's extent holding the byte at v, -1 for none.
 : EXT-HOLDING ( n n -- n )
    {: v:n file:n :}
-   v file ROW-EXT-OF {: b:n :}
+   v file ENTRY-EXT-OF {: b:n :}
    b 0< if -1 exit then
    b EXT-SPAN {: start:n len:n :}
    v start len + < if b else -1 then ;
@@ -263,11 +263,11 @@ variable WEAK-GUARD                  \ PROCESS:REAPER-START's shadow record, -1 
    units UNIT-LIVE-RESERVE
    units UNIT-Q-RESERVE  0 UNIT-QN !
    units 0 ?do 0 i UNIT-LIVE ! loop
-   CELL-ROWS {: entries:^ count:n :}
+   CELL-ENTRIES {: entries:^ count:n :}
    count CELLS-N !
    count CELL-UNIT-RESERVE  count CELL-READ-RESERVE  count CELL-OFF-RESERVE
    count 0 ?do
-      entries i cells + @ ROW-OFF {: off:n :}
+      entries i cells + @ ENTRY-OFF {: off:n :}
       off i CELL-OFF !
       off BASE @ + UNIT-OF  i CELL-UNIT !
       0 i CELL-READ !
@@ -282,10 +282,10 @@ variable WEAK-GUARD                  \ PROCESS:REAPER-START's shadow record, -1 
 
 : READ-ENTRY ( n -- )
    {: entry:n :}
-   entry SCRATCH-ROW? if exit then
+   entry SCRATCH-ENTRY? if exit then
    entry CELL-VALUE {: v:n :}
    v 0= if exit then
-   entry DATA-ROW? if v REACH-ADDRESS exit then
+   entry DATA-ENTRY? if v REACH-ADDRESS exit then
    v ROOT ;
 
 \ Whether a reached piece stored into header cell off; whether any piece did.
@@ -293,7 +293,7 @@ variable WEAK-GUARD                  \ PROCESS:REAPER-START's shadow record, -1 
    {: off:n :}
    HSTORES-N @ 0 ?do
       i HSTORE-AT @ off = if
-         i HSTORE-ROW @ PIECE-REACHED @ 0<> if true unloop exit then
+         i HSTORE-ENTRY @ PIECE-REACHED @ 0<> if true unloop exit then
       then
    loop
    false ;
@@ -310,7 +310,7 @@ variable WEAK-GUARD                  \ PROCESS:REAPER-START's shadow record, -1 
    i CELL-UNIT @ {: u:n :}
    u UNIT-LIVE? 0= if false exit then
    u HEADER-UNIT <> if true exit then
-   entry ROW-OFF {: off:n :}
+   entry ENTRY-OFF {: off:n :}
    off APP-ENTRY:XT-CELL = if true exit then
    off STORED? 0= if true exit then
    off STORED-LIVE? ;
@@ -320,7 +320,7 @@ variable WEAK-GUARD                  \ PROCESS:REAPER-START's shadow record, -1 
 \ extent order.
 : READ-UNIT ( n -- )
    {: u:n :}
-   CELL-ROWS {: entries:^ count:n :}
+   CELL-ENTRIES {: entries:^ count:n :}
    count CELLS-N @ <> if E-COMP-STATE throw then
    u 1 + UNIT-AT @  u UNIT-AT @ ?do
       i UNIT-ENTRIES @ {: k:n :}
@@ -334,7 +334,7 @@ variable WEAK-GUARD                  \ PROCESS:REAPER-START's shadow record, -1 
 : READ-STORED ( n -- )
    {: file:n :}
    HSTORES-N @ 0 ?do
-      i HSTORE-ROW @ file = if  HEADER-UNIT READ-UNIT  unloop exit  then
+      i HSTORE-ENTRY @ file = if  HEADER-UNIT READ-UNIT  unloop exit  then
    loop ;
 
 
@@ -378,7 +378,7 @@ variable WEAK-GUARD                  \ PROCESS:REAPER-START's shadow record, -1 
    k CELL-UNIT @ UNIT-LIVE? 0= if false exit then
    g LIVE @ 0= if false exit then
    1 k CELL-READ !
-   CELL-ROWS drop k cells + @ READ-ENTRY  true ;
+   CELL-ENTRIES drop k cells + @ READ-ENTRY  true ;
 
 
 \ Each data address emission e holds at an offset in [from, to), handed to visit.
@@ -398,7 +398,7 @@ variable WEAK-GUARD                  \ PROCESS:REAPER-START's shadow record, -1 
    {: r:n :}
    r NSHADOW:EMISSION@  r NSHADOW:ENTRY@  r RANGE-END
    ['] REACH-ADDRESS EACH-DATA
-   r NSHADOW:RECORD@ REC-ROW@ if PIECE-REACH else drop then ;
+   r NSHADOW:RECORD@ REC-BUILT@ if PIECE-REACH else drop then ;
 
 
 \ The build's DP, where the space's data ends.
@@ -639,7 +639,7 @@ variable WEAK-GUARD                  \ PROCESS:REAPER-START's shadow record, -1 
    v LAID-OFFSET ;
 
 \ Address entry n's cell's offset in the image, and the entry with that offset.
-: IMAGE-OFF ( n -- n ) ROW-OFF BASE @ + DATA-OFFSET ;
+: IMAGE-OFF ( n -- n ) ENTRY-OFF BASE @ + DATA-OFFSET ;
 : IMAGE-ENTRY ( n -- n )
    dup RELOC:XTCELL-OFF-MASK invert and  swap IMAGE-OFF or ;
 
@@ -648,11 +648,11 @@ variable WEAK-GUARD                  \ PROCESS:REAPER-START's shadow record, -1 
    {: i:n :}
    ENGINE? @ if true exit then
    i CELL-READ @ 0= if false exit then
-   CELL-ROWS drop i cells + @ SCRATCH-ROW? 0= ;
+   CELL-ENTRIES drop i cells + @ SCRATCH-ENTRY? 0= ;
 
 \ The address entries the program keeps, and where their list lies.
 : PLACE-LIST ( -- )
-   0  CELL-ROWS nip 0 ?do i ENTRY-KEPT? if 1 + then loop  KEPT-N !
+   0  CELL-ENTRIES nip 0 ?do i ENTRY-KEPT? if 1 + then loop  KEPT-N !
    DATA-LEN CELL 1- +  CELL negate and
    IN-BAND? if drop ADDRESS-CELLS:BOOT-OFF then
    LIST-OFF ! ;
@@ -673,7 +673,7 @@ variable WEAK-GUARD                  \ PROCESS:REAPER-START's shadow record, -1 
 
 : EACH-KEPT ( [ n -- ] -- )
    {: visit :}
-   CELL-ROWS {: entries:^ count:n :}
+   CELL-ENTRIES {: entries:^ count:n :}
    count 0 ?do i ENTRY-KEPT? if entries i cells + @ visit execute then loop ;
 
 
@@ -764,7 +764,7 @@ variable WEAK-GUARD                  \ PROCESS:REAPER-START's shadow record, -1 
 : KEEP-LIST ( -- )
    ADDRESS-CELLS:BOOT-OFF RELOC:XTCELL-END ZERO-COPY
    LIST-AT
-   CELL-ROWS {: entries:^ count:n :}
+   CELL-ENTRIES {: entries:^ count:n :}
    count 0 ?do
       entries i cells + @ {: entry:n :}
       i ENTRY-KEPT? if
@@ -781,7 +781,7 @@ variable WEAK-GUARD                  \ PROCESS:REAPER-START's shadow record, -1 
 : SORT-ENTRIES ( -- )
    LIST-AT {: at:n :}
    RELOC:XTCELL-N-CELL COPY-AT LE:U64@ {: n:n :}
-   n 0 > if at COPY-CELLS n [: ROW-OFF swap ROW-OFF swap < ;] SORT:SORT! then ;
+   n 0 > if at COPY-CELLS n [: ENTRY-OFF swap ENTRY-OFF swap < ;] SORT:SORT! then ;
 
 
 : KEPT-COPY ( -- )

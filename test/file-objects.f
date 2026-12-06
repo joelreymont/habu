@@ -79,7 +79,7 @@ package FILE-OBJECTS-TEST
 256 constant HEADER-BYTES                \ an object's header, INPUT right after it (linker.f)
 240 constant PIECES-FIELD               \ the header's PIECES offset (linker.f WRITE-OBJECT)
 104 constant FILES-LEN-FIELD             \ the header's FILES length offset (linker.f WRITE-OBJECT)
-32 constant FILES-ROW                    \ a FILES row's bytes (linker.f FILES-ROW-BYTES)
+32 constant FILES-ROW                    \ a FILES row's bytes (linker.f FILES-ENTRY-BYTES)
 24 constant STAMP-BYTES                  \ the stamp an object's INPUT starts with
 16384 constant CAP                       \ an object's bytes
 16384 constant STATE-CAP                 \ a build's output before its last line

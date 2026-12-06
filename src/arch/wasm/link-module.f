@@ -203,7 +203,7 @@ variable KERNEL-N                    \ the kernel routines this link added
    off CELL-FITS
    row CELL-VALUE {: v:n :}
    v 0= if exit then
-   row DATA-ROW? if off NEMIT:ADDR-DATA  v DATA-OFFSET  WLINK:DATA-CELL+ exit then
+   row DATA-ENTRY? if off NEMIT:ADDR-DATA  v DATA-OFFSET  WLINK:DATA-CELL+ exit then
    v CALLEE {: h:n :}
    h 0< if exit then
    off NEMIT:ADDR-CODE  h SLOT  WLINK:DATA-CELL+ ;

@@ -2,7 +2,7 @@
 \ (--repl), or a stripped program, as a cross-build in the running hb and writes
 \ it with its map beside it. A native build first compiles the target's
 \ kernel writer and writes the kernel object the build then links
-\ (KERNEL-BUILD) after a rows link that hands the linker the tree's primitive
+\ (KERNEL-BUILD) after a prims link that hands the linker the tree's primitive
 \ rows (ROWS-BODY); a Wasm program builds none. Each loads hb's startup files in
 \ hb's own order (STARTUP); hb and --repl then load the runtime's files. Every
 \ build loads the engine-library list (ENGINE-LIB-FILES) and seals every package
@@ -491,7 +491,7 @@ TYPED-VARIABLE PRIMS-LOADED? bool       \ ROWS-BODY's walk has loaded src/habu/p
    BETWEEN
    false PRIMS-LOADED? !
    BOOT-FILES:CHECKER ['] ROW-TO-PRIMS BOOT-FILES:EACH
-   [: LINKER:ROWS ;]
+   [: LINKER:PRIM-SPECS ;]
    s" PRIM-SPEC" s" ROWS-WRITE" TREE-WORD >ROWS-WRITER execute ;
 
 \ An inputs file is the object's checksum (its bytes 8-40), the object's stamp
@@ -661,7 +661,7 @@ public
    PATHS  KERNEL-PATHS
    SOURCE-ROOT:ENGINE$ [:
       ADOPT? 0= if
-         s" rows" target ['] ROWS-BODY LINK
+         s" prims" target ['] ROWS-BODY LINK
          s" kernel" target ['] KERNEL-BODY LINK
       then
    ;] SOURCE-ROOT:WITH
