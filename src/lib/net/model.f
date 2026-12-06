@@ -485,14 +485,14 @@ ERROR-HDR-AT BUF:HDR-BYTES + constant ERROR-CODE-AT
 ERROR-CODE-AT 1 cells + constant KEY-LINE-AT
 KEY-LINE-AT 1 cells + constant VECTORS-HDR-AT
 VECTORS-HDR-AT BUF:HDR-BYTES + constant PURPOSE-HDR-AT
-PURPOSE-HDR-AT BUF:HDR-BYTES + constant ROWS-HDR-AT
-ROWS-HDR-AT BUF:HDR-BYTES + constant ROW-TEXT-HDR-AT
-ROW-TEXT-HDR-AT BUF:HDR-BYTES + constant CACHE-KEY-HDR-AT
+PURPOSE-HDR-AT BUF:HDR-BYTES + constant PURPOSES-HDR-AT
+PURPOSES-HDR-AT BUF:HDR-BYTES + constant PURPOSE-TEXT-HDR-AT
+PURPOSE-TEXT-HDR-AT BUF:HDR-BYTES + constant CACHE-KEY-HDR-AT
 CACHE-KEY-HDR-AT BUF:HDR-BYTES + constant CACHE-MODE-AT
 CACHE-MODE-AT 1 cells + constant RESPONSE-ID-HDR-AT
 RESPONSE-ID-HDR-AT BUF:HDR-BYTES + constant CHUNK-HDR-AT
-CHUNK-HDR-AT BUF:HDR-BYTES + constant EVENT-ROWS-HDR-AT
-EVENT-ROWS-HDR-AT BUF:HDR-BYTES + constant EVENT-TEXT-HDR-AT
+CHUNK-HDR-AT BUF:HDR-BYTES + constant EVENT-TYPES-HDR-AT
+EVENT-TYPES-HDR-AT BUF:HDR-BYTES + constant EVENT-TEXT-HDR-AT
 EVENT-TEXT-HDR-AT BUF:HDR-BYTES + constant NOTE-HDR-AT
 NOTE-HDR-AT BUF:HDR-BYTES + constant OUTCOME-TEXT-HDR-AT
 OUTCOME-TEXT-HDR-AT BUF:HDR-BYTES + constant RECORD-TEXT-HDR-AT
@@ -503,18 +503,18 @@ ACCOUNTS-AT LEDGER-BYTES + constant EVENTS-AT
 EVENTS-AT STREAM-BYTES + constant ENDING-AT
 ENDING-AT RECEIPT-BYTES + constant REPLY-AT
 REPLY-AT SERVED-BY-BYTES + constant HASH-AT
-\ A purpose row: the offset and length in the row text of its purpose, model,
+\ A purpose entry: the offset and length in the purpose text of its purpose, model,
 \ effort and service tier.
-8 cells constant ROW-BYTES
-\ An event row: the offset and length in the event text of an event type, and
+8 cells constant PURPOSE-BYTES
+\ An event type entry: the offset and length in the event text of an event type, and
 \ how many events of it the stream carried.
-3 cells constant EVENT-ROW-BYTES
-\ The row the call in progress uses, plus one, the chat output limit, then a
-\ row being added.
+3 cells constant EVENT-TYPE-BYTES
+\ The purpose entry the call in progress uses, plus one, the chat output limit, then an
+\ entry being added.
 HASH-AT SHA256-CTX-BYTES + 96 + 7 + 7 invert and constant PICK-AT
 PICK-AT 1 cells + constant MAX-OUTPUT-AT
-MAX-OUTPUT-AT 1 cells + constant ROW-NEW-AT
-ROW-NEW-AT ROW-BYTES + constant INPUT-OFF-AT
+MAX-OUTPUT-AT 1 cells + constant PURPOSE-NEW-AT
+PURPOSE-NEW-AT PURPOSE-BYTES + constant INPUT-OFF-AT
 INPUT-OFF-AT INPUT-MAX cells + constant INPUT-LEN-AT
 INPUT-LEN-AT INPUT-MAX cells + constant VECTOR-OFF-AT
 VECTOR-OFF-AT INPUT-MAX cells + constant VECTOR-LEN-AT
@@ -574,13 +574,13 @@ CAST: >VEC-CELL ( ^u8 -- ^^VEC:vector<u8> )
    HEAP:WIPING 0 [type] u8 VEC:NEW base KEY-LINE-AT + >VEC-CELL !
    base VECTORS-HDR-AT + CELL-VIEW SCRATCH-INITIAL BUF:N>BLEN BUF:INIT
    base PURPOSE-HDR-AT + CELL-VIEW 64 BUF:N>BLEN BUF:INIT
-   base ROWS-HDR-AT + CELL-VIEW ROW-BYTES BUF:N>BLEN BUF:INIT
-   base ROW-TEXT-HDR-AT + CELL-VIEW 64 BUF:N>BLEN BUF:INIT
+   base PURPOSES-HDR-AT + CELL-VIEW PURPOSE-BYTES BUF:N>BLEN BUF:INIT
+   base PURPOSE-TEXT-HDR-AT + CELL-VIEW 64 BUF:N>BLEN BUF:INIT
    base CACHE-KEY-HDR-AT + CELL-VIEW 64 BUF:N>BLEN BUF:INIT
    base CACHE-MODE-AT + BYTES-MAKE
    base RESPONSE-ID-HDR-AT + CELL-VIEW 64 BUF:N>BLEN BUF:INIT
    base CHUNK-HDR-AT + CELL-VIEW CHUNK-BYTES BUF:N>BLEN BUF:INIT
-   base EVENT-ROWS-HDR-AT + CELL-VIEW EVENT-ROW-BYTES BUF:N>BLEN BUF:INIT
+   base EVENT-TYPES-HDR-AT + CELL-VIEW EVENT-TYPE-BYTES BUF:N>BLEN BUF:INIT
    base EVENT-TEXT-HDR-AT + CELL-VIEW 64 BUF:N>BLEN BUF:INIT
    base NOTE-HDR-AT + CELL-VIEW 64 BUF:N>BLEN BUF:INIT
    base OUTCOME-TEXT-HDR-AT + CELL-VIEW SCRATCH-INITIAL BUF:N>BLEN BUF:INIT
@@ -620,13 +620,13 @@ CAST: >VEC-CELL ( ^u8 -- ^^VEC:vector<u8> )
    base KEY-LINE-AT + BYTES-DELETE
    base VECTORS-HDR-AT + CELL-VIEW BUF:DISPOSE
    base PURPOSE-HDR-AT + CELL-VIEW BUF:DISPOSE
-   base ROWS-HDR-AT + CELL-VIEW BUF:DISPOSE
-   base ROW-TEXT-HDR-AT + CELL-VIEW BUF:DISPOSE
+   base PURPOSES-HDR-AT + CELL-VIEW BUF:DISPOSE
+   base PURPOSE-TEXT-HDR-AT + CELL-VIEW BUF:DISPOSE
    base CACHE-KEY-HDR-AT + CELL-VIEW BUF:DISPOSE
    base CACHE-MODE-AT + BYTES-DELETE
    base RESPONSE-ID-HDR-AT + CELL-VIEW BUF:DISPOSE
    base CHUNK-HDR-AT + CELL-VIEW BUF:DISPOSE
-   base EVENT-ROWS-HDR-AT + CELL-VIEW BUF:DISPOSE
+   base EVENT-TYPES-HDR-AT + CELL-VIEW BUF:DISPOSE
    base EVENT-TEXT-HDR-AT + CELL-VIEW BUF:DISPOSE
    base NOTE-HDR-AT + CELL-VIEW BUF:DISPOSE
    base OUTCOME-TEXT-HDR-AT + CELL-VIEW BUF:DISPOSE
@@ -672,7 +672,7 @@ CAST: >VEC-CELL ( ^u8 -- ^^VEC:vector<u8> )
 : INPUT-BUF ( ^call -- ^n ) INPUT-HDR-AT HEADER ;
 : URI-BUF ( ^call -- ^n ) URI-HDR-AT HEADER ;
 : EFFORT-BUF ( ^call -- ^n ) EFFORT-HDR-AT HEADER ;
-\ The service tier generation requests without a purpose row name.
+\ The service tier generation requests without a purpose entry name.
 : TIER-BUF ( ^call -- ^n ) TIER-HDR-AT HEADER ;
 : ENDPOINT-BUF ( ^call -- ^n ) ENDPOINT-HDR-AT HEADER ;
 : IDENTITY-BUF ( ^call -- ^n ) IDENTITY-HDR-AT HEADER ;
@@ -700,10 +700,10 @@ CAST: >VEC-CELL ( ^u8 -- ^^VEC:vector<u8> )
    KEY-LINE-AT 1 cells REGION SPAN:$ STR:DATA >VEC-CELL @ ;
 : VECTORS-BUF ( ^call -- ^n ) VECTORS-HDR-AT HEADER ;
 : PURPOSE-BUF ( ^call -- ^n ) PURPOSE-HDR-AT HEADER ;
-: ROWS-BUF ( ^call -- ^n ) ROWS-HDR-AT HEADER ;
-: ROW-TEXT-BUF ( ^call -- ^n ) ROW-TEXT-HDR-AT HEADER ;
-\ The event types the call's stream carried, one row each in first-seen order.
-: EVENT-ROWS-BUF ( ^call -- ^n ) EVENT-ROWS-HDR-AT HEADER ;
+: PURPOSES-BUF ( ^call -- ^n ) PURPOSES-HDR-AT HEADER ;
+: PURPOSE-TEXT-BUF ( ^call -- ^n ) PURPOSE-TEXT-HDR-AT HEADER ;
+\ The event types the call's stream carried, one entry each in first-seen order.
+: EVENT-TYPES-BUF ( ^call -- ^n ) EVENT-TYPES-HDR-AT HEADER ;
 : EVENT-TEXT-BUF ( ^call -- ^n ) EVENT-TEXT-HDR-AT HEADER ;
 : CACHE-KEY-BUF ( ^call -- ^n ) CACHE-KEY-HDR-AT HEADER ;
 \ The prompt cache mode chat requests name, empty for none.
@@ -790,72 +790,72 @@ CAST: >VEC-CELL ( ^u8 -- ^^VEC:vector<u8> )
    {: c idx:n :}
    c VECTOR-LEN-AT idx cells + 1 cells REGION SPAN:$ STR:DATA CELL-VIEW ;
 
-: ROW-COUNT ( ^call -- n ) ROWS-BUF BUF:LEN@ BUF:BLEN>N ROW-BYTES / ;
-\ The row the call in progress uses, plus one; 0 is none.
+: PURPOSE-COUNT ( ^call -- n ) PURPOSES-BUF BUF:LEN@ BUF:BLEN>N PURPOSE-BYTES / ;
+\ The purpose entry the call in progress uses, plus one; 0 is none.
 : PICK-CELL ( ^call -- ^n )
    PICK-AT 1 cells REGION SPAN:$ STR:DATA CELL-VIEW ;
 \ The most output tokens a chat request asks for; 0 asks for no limit.
 : MAX-OUTPUT-CELL ( ^call -- ^n )
    MAX-OUTPUT-AT 1 cells REGION SPAN:$ STR:DATA CELL-VIEW ;
-\ Cell k of the row being added.
-: ROW-NEW ( n ^call -- ^n )
+\ Cell k of the purpose entry being added.
+: PURPOSE-NEW ( n ^call -- ^n )
    {: k:n c :}
-   c ROW-NEW-AT k cells + 1 cells REGION SPAN:$ STR:DATA CELL-VIEW ;
-\ Cell k of row idx.
-: ROW-CELL ( n n ^call -- n )
+   c PURPOSE-NEW-AT k cells + 1 cells REGION SPAN:$ STR:DATA CELL-VIEW ;
+\ Cell k of purpose entry idx.
+: PURPOSE-CELL ( n n ^call -- n )
    {: idx:n k:n c :}
-   c ROWS-BUF BUF:SPAN idx ROW-BYTES * k cells + 1 cells SPAN:SUB
+   c PURPOSES-BUF BUF:SPAN idx PURPOSE-BYTES * k cells + 1 cells SPAN:SUB
    SPAN:$ STR:DATA CELL-VIEW @ ;
-\ Field 0, 1, 2 or 3 of row idx: its purpose, model, effort or service tier.
-: ROW$ ( n n ^call -- str )
+\ Field 0, 1, 2 or 3 of purpose entry idx: its purpose, model, effort or service tier.
+: PURPOSE$ ( n n ^call -- str )
    {: idx:n field:n c :}
-   c ROW-TEXT-BUF BUF:SPAN
-   idx field 2 * c ROW-CELL idx field 2 * 1+ c ROW-CELL SPAN:SUB SPAN:$ ;
-\ Adds field k of the row being added to the row text.
-: ROW-TEXT+ ( str n ^call -- )
+   c PURPOSE-TEXT-BUF BUF:SPAN
+   idx field 2 * c PURPOSE-CELL idx field 2 * 1+ c PURPOSE-CELL SPAN:SUB SPAN:$ ;
+\ Adds field k of the entry being added to the purpose text.
+: PURPOSE-TEXT+ ( str n ^call -- )
    {: s:str k:n c :}
-   c ROW-TEXT-BUF BUF:LEN@ BUF:BLEN>N k 2 * c ROW-NEW !
-   s STR:LEN k 2 * 1+ c ROW-NEW !
-   s c ROW-TEXT-BUF APPEND$ ;
-\ The row of the purpose, plus one; 0 is none.
-: ROW-OF ( str ^call -- n )
+   c PURPOSE-TEXT-BUF BUF:LEN@ BUF:BLEN>N k 2 * c PURPOSE-NEW !
+   s STR:LEN k 2 * 1+ c PURPOSE-NEW !
+   s c PURPOSE-TEXT-BUF APPEND$ ;
+\ The entry of the purpose, plus one; 0 is none.
+: FIND-PURPOSE ( str ^call -- n )
    {: s:str c :}
-   c ROW-COUNT 0 ?do
-      i 0 c ROW$ s STR:= if i 1+ unloop exit then
+   c PURPOSE-COUNT 0 ?do
+      i 0 c PURPOSE$ s STR:= if i 1+ unloop exit then
    loop 0 ;
 
-: EVENT-ROW-COUNT ( ^call -- n )
-   EVENT-ROWS-BUF BUF:LEN@ BUF:BLEN>N EVENT-ROW-BYTES / ;
-\ Cell k of event row idx.
+: EVENT-TYPE-COUNT ( ^call -- n )
+   EVENT-TYPES-BUF BUF:LEN@ BUF:BLEN>N EVENT-TYPE-BYTES / ;
+\ Cell k of event type entry idx.
 : EVENT-CELL ( n n ^call -- ^n )
    {: idx:n k:n c :}
-   c EVENT-ROWS-BUF BUF:SPAN idx EVENT-ROW-BYTES * k cells + 1 cells SPAN:SUB
+   c EVENT-TYPES-BUF BUF:SPAN idx EVENT-TYPE-BYTES * k cells + 1 cells SPAN:SUB
    SPAN:$ STR:DATA CELL-VIEW ;
 : EVENT-TYPE$ ( n ^call -- str )
    {: idx:n c :}
    c EVENT-TEXT-BUF BUF:SPAN idx 0 c EVENT-CELL @ idx 1 c EVENT-CELL @ SPAN:SUB
    SPAN:$ ;
-\ Counts one event of the type, adding its row the first time it is seen.
+\ Counts one event of the type, adding its entry the first time it is seen.
 : COUNT-EVENT ( str ^call -- )
    {: s:str c :}
-   c EVENT-ROW-COUNT {: rows:n :}
-   rows rows 0 ?do i c EVENT-TYPE$ s STR:= if drop i leave then loop {: idx:n :}
-   idx rows = if
+   c EVENT-TYPE-COUNT {: seen:n :}
+   seen seen 0 ?do i c EVENT-TYPE$ s STR:= if drop i leave then loop {: idx:n :}
+   idx seen = if
       c EVENT-TEXT-BUF BUF:LEN@ BUF:BLEN>N {: off:n :}
       s c EVENT-TEXT-BUF APPEND$
-      c EVENT-ROWS-BUF EVENT-ROW-BYTES BUF:N>BLEN BUF:GROW SPAN:$ STR:DATA CELL-VIEW
-      {: row:^ :}
-      off row !  s STR:LEN row 1 cells + !  0 row 2 cells + !
+      c EVENT-TYPES-BUF EVENT-TYPE-BYTES BUF:N>BLEN BUF:GROW SPAN:$ STR:DATA CELL-VIEW
+      {: entry:^ :}
+      off entry !  s STR:LEN entry 1 cells + !  0 entry 2 cells + !
    then
    1 idx 2 c EVENT-CELL +! ;
 
 : BUFFER$ ( ^n -- str ) BUF:SPAN$ BUF:BLEN>N >str ;
-\ The generation model, effort and tier: the purpose row's when the latest call
+\ The generation model, effort and tier: the purpose entry's when the latest call
 \ or JOURNAL-INPUT$ selected one, else the call's own.
 : GEN$ ( ^call -- str )
    {: c :}
    c PICK-CELL @ {: r:n :}
-   r 0<> if r 1- 1 c ROW$ exit then
+   r 0<> if r 1- 1 c PURPOSE$ exit then
    c GEN-BUF BUFFER$ ;
 : EMBED-MODEL$ ( ^call -- str ) EMBED-BUF BUFFER$ ;
 : KEY-SPEC$ ( ^call -- str ) KEY-SPEC-BUF BUFFER$ ;
@@ -868,7 +868,7 @@ CAST: >VEC-CELL ( ^u8 -- ^^VEC:vector<u8> )
 : EFFORT$ ( ^call -- str )
    {: c :}
    c PICK-CELL @ {: r:n :}
-   r 0<> if r 1- 2 c ROW$ exit then
+   r 0<> if r 1- 2 c PURPOSE$ exit then
    c EFFORT-BUF BUFFER$ ;
 : CACHE-KEY$ ( ^call -- str ) CACHE-KEY-BUF BUFFER$ ;
 : CACHE-MODE$ ( ^call -- str ) CACHE-MODE-BYTES VEC:BYTES ;
@@ -887,7 +887,7 @@ CAST: >VEC-CELL ( ^u8 -- ^^VEC:vector<u8> )
    {: c :}
    c TIER-NAMED? 0= if s" " exit then
    c PICK-CELL @ {: r:n :}
-   r 0<> if r 1- 3 c ROW$ exit then
+   r 0<> if r 1- 3 c PURPOSE$ exit then
    c TIER-BUF BUFFER$ ;
 : ENDPOINT$ ( ^call -- str ) ENDPOINT-BUF BUFFER$ ;
 : IDENTITY$ ( ^call -- str ) IDENTITY-BUF BUFFER$ ;
@@ -1402,7 +1402,7 @@ public
    s s" GENERATION-MODEL!'s model" c GEN-BUF REPLACE-SOME
    c FORGET-GEN-REPLAY ;
 
-\ The reasoning effort of every chat and count without a purpose row; empty
+\ The reasoning effort of every chat and count without a purpose entry; empty
 \ sends none.
 : EFFORT! ( str ^call -- )
    {: s:str c :}
@@ -1442,7 +1442,7 @@ public
    then
    n c MAX-OUTPUT-CELL ! ;
 
-\ The service tier every generation request without a purpose row names,
+\ The service tier every generation request without a purpose entry names,
 \ such as flex; empty sends none, so the provider serves its default.
 \ Embedding requests carry none. The tier changes no content, so replay does
 \ not depend on it.
@@ -1488,7 +1488,7 @@ public
 
 \ The generation model, effort and service tier of every later call for the
 \ purpose, in place of the call's own; empty effort or tier sends none, even
-\ when SERVICE-TIER! set one. A purpose takes one row: a repeated purpose is
+\ when SERVICE-TIER! set one. A purpose takes one entry: a repeated purpose is
 \ E-CONFIG.
 : PURPOSE-MODEL! ( str str str str ^call -- )
    {: p:str m:str e:str t:str c :}
@@ -1501,25 +1501,25 @@ public
    m s" PURPOSE-MODEL!'s model" REQUIRE-SOME
    e s" PURPOSE-MODEL!'s effort" REQUIRE-LENGTH
    t s" PURPOSE-MODEL!'s service tier" REQUIRE-LENGTH
-   p c ROW-OF 0<> if
+   p c FIND-PURPOSE 0<> if
       s" a purpose with no row yet" p
       s" give each purpose one PURPOSE-MODEL! row" CONFIG-REJECT
    then
-   p 0 c ROW-TEXT+
-   m 1 c ROW-TEXT+
-   e 2 c ROW-TEXT+
-   t 3 c ROW-TEXT+
-   c ROW-NEW-AT ROW-BYTES REGION SPAN:$ {: row:str :}
-   row c ROWS-BUF APPEND$
+   p 0 c PURPOSE-TEXT+
+   m 1 c PURPOSE-TEXT+
+   e 2 c PURPOSE-TEXT+
+   t 3 c PURPOSE-TEXT+
+   c PURPOSE-NEW-AT PURPOSE-BYTES REGION SPAN:$ {: entry:str :}
+   entry c PURPOSES-BUF APPEND$
    c FORGET-GEN-REPLAY ;
 
-\ The effort a later chat for the purpose sends: its PURPOSE-MODEL! row's when
+\ The effort a later chat for the purpose sends: its PURPOSE-MODEL! entry's when
 \ it has one, else EFFORT!'s; empty when it sends none. The text lasts until
-\ the call's rows or effort change.
+\ the call's purposes or effort change.
 : PURPOSE-EFFORT$ ( str ^call -- str )
    {: p:str c :}
-   p c ROW-OF {: r:n :}
-   r 0<> if r 1- 2 c ROW$ exit then
+   p c FIND-PURPOSE {: r:n :}
+   r 0<> if r 1- 2 c PURPOSE$ exit then
    c EFFORT-BUF BUFFER$ ;
 
 \ The embedding model, its dimensions and the deadline in milliseconds that
@@ -2673,7 +2673,7 @@ private
    m [: b VEC:APPEND ;] JSON:WITH-STRING ;
 
 TYPED-VARIABLE WINDOW-LIST ^window SCRATCH-ONLY
-\ Held for the list and a row's arithmetic only.
+\ Held for the list and a window's arithmetic only.
 TASK:FACILITY WINDOW-LOCK
 WINDOW-LOCK TASK:FACILITY-INIT
 
@@ -2713,8 +2713,8 @@ WINDOW-LOCK TASK:FACILITY-INIT
    w w SHA256-CTX-BYTES + SHA256-END
    w SHA256-CTX-BYTES + 32 >str ;
 
-\ Under WINDOW-LOCK: the row keyed so, NULL-PTR for none.
-: KEYED-ROW ( str -- ^window )
+\ Under WINDOW-LOCK: the window keyed so, NULL-PTR for none.
+: KEYED-WINDOW ( str -- ^window )
    {: key:str :}
    WINDOW-LIST @
    begin dup NULL-PTR <> while
@@ -2722,11 +2722,11 @@ WINDOW-LOCK TASK:FACILITY-INIT
       WINDOW-NEXT @
    repeat ;
 
-\ Under WINDOW-LOCK: the row keyed so, a new one with zero meters when none
+\ Under WINDOW-LOCK: the window keyed so, a new one with zero meters when none
 \ is.
-: WINDOW-ROW ( str -- ^window )
+: WINDOW-FOR ( str -- ^window )
    {: key:str :}
-   key KEYED-ROW dup NULL-PTR <> if exit then
+   key KEYED-WINDOW dup NULL-PTR <> if exit then
    drop HEAP:ALLOCATOR [type] window ALLOC:NEW {: r:^ :}
    key r WINDOW-KEY SPAN:COPY
    WINDOW-LIST @ r WINDOW-NEXT !
@@ -2760,8 +2760,8 @@ STRUCTURE gauge
       limit left - m METER-GAIN !  reset m METER-SPAN !
    then ;
 
-\ Under WINDOW-LOCK: WINDOW-TAKE's part, on the row at the TIME:MONO-NS.
-: ROW-TAKE ( gauge gauge gauge n ^window -- n n n bool )
+\ Under WINDOW-LOCK: WINDOW-TAKE's part, on the window at the TIME:MONO-NS.
+: TAKE-GAUGES ( gauge gauge gauge n ^window -- n n n bool )
    {: rq:gauge tk:gauge pj:gauge now:n r :}
    rq now r WINDOW-REQUESTS METER-TAKE
    tk now r WINDOW-TOKENS METER-TAKE or
@@ -2771,11 +2771,11 @@ STRUCTURE gauge
    r WINDOW-PROJECT SEEN-LIMIT
    changed ;
 
-\ Takes a head's requests, tokens and project tokens gauges into the row
-\ keyed so. Answers the row's three SEEN-LIMITs and whether one is new.
+\ Takes a head's requests, tokens and project tokens gauges into the window
+\ keyed so. Answers the window's three SEEN-LIMITs and whether one is new.
 : WINDOW-TAKE ( gauge gauge gauge str n -- n n n bool )
    {: rq:gauge tk:gauge pj:gauge key:str now:n :}
-   [: rq tk pj now key WINDOW-ROW ROW-TAKE ;] WITH-WINDOW-LOCK ;
+   [: rq tk pj now key WINDOW-FOR TAKE-GAUGES ;] WITH-WINDOW-LOCK ;
 
 \ The index past the bytes of the text from at on that pass the test.
 : RUN-END ( str n [ n -- bool ] -- n )
@@ -2896,7 +2896,7 @@ STRUCTURE gauge
    {: v:n cell:^ :}
    cell @ v max cell ! ;
 
-\ A throttled call's row takes no send for the wait its reply asked so far,
+\ A throttled call's window takes no send for the wait its reply asked so far,
 \ or for the later wait it keeps.
 : THROTTLE-WINDOW ( ^call -- )
    {: c :}
@@ -2904,13 +2904,13 @@ STRUCTURE gauge
    c RECEIPT RECEIPT-RETRY-AFTER @ RETRY-SECONDS-MAX min
    1000 * TIME:NS-PER-MS * {: wait:n :}
    TIME:MONO-NS {: now:n :}
-   [: now wait + key WINDOW-ROW WINDOW-UNTIL MAX! ;]
+   [: now wait + key WINDOW-FOR WINDOW-UNTIL MAX! ;]
    WITH-WINDOW-LOCK ;
 
 : WINDOW-WAIT ( ^call -- )
    dup WINDOWED? if THROTTLE-WINDOW else drop then ;
 
-\ Keeps that the provider throttled the send; a WINDOWED? call's row takes the
+\ Keeps that the provider throttled the send; a WINDOWED? call's window takes the
 \ wait its reply asked so far: an error object's, or a 429's Retry-After.
 : THROTTLED! ( ^call -- )
    {: c :}
@@ -2918,7 +2918,7 @@ STRUCTURE gauge
    c WINDOW-WAIT ;
 
 \ Keeps the longest wait, in seconds, the send's reply asked for; a WINDOWED?
-\ call throttled before it came takes it into its row too.
+\ call throttled before it came takes it into its window too.
 : RETRY-AFTER! ( n ^call -- )
    {: seconds:n c :}
    c RECEIPT RECEIPT-RETRY-AFTER {: kept:^ :}
@@ -2960,7 +2960,7 @@ STRUCTURE gauge
    want m METER-LEFT @ - m METER-SPAN @ * gain 1- + gain /
    TIME:NS-PER-MS * m METER-TOLD @ + ;
 
-\ The amounts a send of so many tokens charges a row's requests, tokens and
+\ The amounts a send of so many tokens charges a window's requests, tokens and
 \ project tokens meters.
 : AMOUNTS ( n ^window -- n n n )
    {: tokens:n r :}
@@ -2968,9 +2968,9 @@ STRUCTURE gauge
    tokens r WINDOW-TOKENS CAPPED
    tokens r WINDOW-PROJECT CAPPED ;
 
-\ When the row has room for the amounts: the latest of its until and each
+\ When the window has room for the amounts: the latest of its until and each
 \ meter's ROOM-AT, now when it has room now.
-: ROW-DUE ( n n n n ^window -- n )
+: WINDOW-ROOM ( n n n n ^window -- n )
    {: rq:n tk:n pj:n now:n r :}
    rq now r WINDOW-REQUESTS ROOM-AT
    tk now r WINDOW-TOKENS ROOM-AT max
@@ -2988,7 +2988,7 @@ TASK:+USER CHARGES ^charge
    begin dup @ g <> while @ CHARGE-NEXT repeat
    g CHARGE-NEXT @ swap ! ;
 
-\ Gives the charge back to its row's meters, once.
+\ Gives the charge back to its window's meters, once.
 : GIVE-BACK ( ^charge -- )
    {: g :}
    g CHARGE-WINDOW @ {: r:^ :}
@@ -3004,7 +3004,7 @@ TASK:+USER CHARGES ^charge
 : OWNER-END ( -- )
    begin CHARGES @ dup NULL-PTR <> while GIVE-BACK repeat drop ;
 
-\ Adds the amounts to the row's meters' out and keeps them, with the row, as
+\ Adds the amounts to the window's meters' out and keeps them, with the window, as
 \ the call's charge, on the calling task's charges out.
 : TAKE-CHARGE ( n n n ^window ^call -- )
    {: rq:n tk:n pj:n r:^ c :}
@@ -3029,28 +3029,28 @@ TASK:+USER CHARGES ^charge
       compaction OF input ENDOF
    ;MATCH ;
 
-\ Under WINDOW-LOCK: 0 when the row has room for the call's send at now and
+\ Under WINDOW-LOCK: 0 when the window has room for the call's send at now and
 \ has taken its charge, else the TIME:MONO-NS it has room at.
-: ROW-SENSE ( ^window n ^call -- n )
+: TRY-CHARGE ( ^window n ^call -- n )
    {: r:^ now:n c :}
    c SEND-TOKENS r AMOUNTS {: rq:n tk:n pj:n :}
-   rq tk pj now r ROW-DUE {: due:n :}
+   rq tk pj now r WINDOW-ROOM {: due:n :}
    due now > if due exit then
    rq tk pj r c TAKE-CHARGE
    0 ;
 
 \ 0 when the call's window has room for its send and took its charge, else
-\ the TIME:MONO-NS it has room at; a key with no row holds nothing.
-\ Under WINDOW-LOCK: WINDOW-DUE's part, on the row keyed so.
-: ROW-DUE-AT ( ^window ^call -- n )
+\ the TIME:MONO-NS it has room at; a key with no window holds nothing.
+\ Under WINDOW-LOCK: WINDOW-DUE's part, on the window keyed so.
+: DUE-AT ( ^window ^call -- n )
    {: r:^ c :}
    r NULL-PTR = if 0 exit then
-   r TIME:MONO-NS c ROW-SENSE ;
+   r TIME:MONO-NS c TRY-CHARGE ;
 
 : WINDOW-DUE ( ^call -- n )
    {: c :}
    c WINDOW-KEY$ {: key:str :}
-   [: key KEYED-ROW c ROW-DUE-AT ;] WITH-WINDOW-LOCK ;
+   [: key KEYED-WINDOW c DUE-AT ;] WITH-WINDOW-LOCK ;
 
 : UNCHARGE ( ^call -- ) RECEIPT RECEIPT-CHARGE GIVE-BACK ;
 
@@ -3062,9 +3062,9 @@ TASK:+USER CHARGES ^charge
    m METER-LEFT @ m METER-LIMIT @ ;
 
 \ The call's window as lines show it: tokens left and limit, requests left
-\ and limit, and tokens out; -1 each and 0 out for a key with no row.
-\ Under WINDOW-LOCK: WINDOW-SHOWN's part, on the row keyed so.
-: ROW-SHOWN ( ^window -- n n n n n )
+\ and limit, and tokens out; -1 each and 0 out for a key with no window.
+\ Under WINDOW-LOCK: WINDOW-SHOWN's part, on the window keyed so.
+: METERS-SHOWN ( ^window -- n n n n n )
    {: r:^ :}
    r NULL-PTR = if -1 -1 -1 -1 0 exit then
    r WINDOW-TOKENS SHOWN r WINDOW-REQUESTS SHOWN
@@ -3073,7 +3073,7 @@ TASK:+USER CHARGES ^charge
 : WINDOW-SHOWN ( ^call -- n n n n n )
    {: c :}
    c WINDOW-KEY$ {: key:str :}
-   [: key KEYED-ROW ROW-SHOWN ;] WITH-WINDOW-LOCK ;
+   [: key KEYED-WINDOW METERS-SHOWN ;] WITH-WINDOW-LOCK ;
 
 : METER+ ( str n n -- )
    {: unit:str left:n limit:n :}
@@ -3812,7 +3812,7 @@ TASK:+USER CHARGES ^charge
    false c STREAM STREAM-HEARD !
    0 c STREAM STREAM-OUTPUT-NS !
    OPTION:NONE c STREAM STREAM-DECODER !
-   c EVENT-ROWS-BUF BUF:CLEAR
+   c EVENT-TYPES-BUF BUF:CLEAR
    c EVENT-TEXT-BUF BUF:CLEAR
    TASK:SELF-N c MODEL-CALL:STARTER !
    construct call-state started c MODEL-CALL:STATE !
@@ -4809,13 +4809,13 @@ ENUM head-poll none fed spoiled answered failed ;ENUM
    l LEDGER-CALL-ID !
    c ;
 
-\ The row of the purpose PURPOSE! left pending, plus one; 0 is none.
-: PENDING-ROW ( ^call -- n )
+\ The entry of the purpose PURPOSE! left pending, plus one; 0 is none.
+: PENDING-PURPOSE ( ^call -- n )
    {: c :}
-   c PURPOSE-BUF HELD c LEDGER LEDGER-PENDING-U @ SPAN:TAKE SPAN:$ c ROW-OF ;
+   c PURPOSE-BUF HELD c LEDGER LEDGER-PENDING-U @ SPAN:TAKE SPAN:$ c FIND-PURPOSE ;
 
 \ A call starts: its pending purpose becomes its label, required when a
-\ recorder is installed, and selects the purpose's row. A fault before it
+\ recorder is installed, and selects the purpose's entry. A fault before it
 \ sends reports no HTTP status, as PARTS-RESET and INPUT-RESET ensure for the
 \ builders.
 : START-LEDGER ( ^call -- )
@@ -4825,7 +4825,7 @@ ENUM head-poll none fed spoiled answered failed ;ENUM
    c LEDGER {: l :}
    l LEDGER-PENDING-U @ {: u:n :}
    u l LEDGER-LABEL-U !
-   c PENDING-ROW c PICK-CELL !
+   c PENDING-PURPOSE c PICK-CELL !
    0 l LEDGER-PENDING-U !
    false l LEDGER-DISPATCHED !
    0 l LEDGER-CALL-ID !
@@ -5053,10 +5053,10 @@ private
 \ event came; nothing when it carried none.
 : EVENTS+ ( ^call -- )
    {: c :}
-   c EVENT-ROW-COUNT {: rows:n :}
-   rows 0= if exit then
+   c EVENT-TYPE-COUNT {: seen:n :}
+   seen 0= if exit then
    s" ; events" LOG:TEXT+
-   rows 0 ?do
+   seen 0 ?do
       s"  " LOG:TEXT+ i c EVENT-TYPE$ LOG:TEXT+
       s" =" LOG:TEXT+ i 2 c EVENT-CELL @ LOG:INT+
    loop
@@ -5933,7 +5933,7 @@ FSM:DEFINE SEND-MACHINE ( ^call ) send-step lookup-event
 : TIER-STANDARD ( ^call -- begin-event )
    [: RESEND-LOCKED ;] BEGIN-AGAIN ;
 
-\ Sends the begun call's request again under its label and purpose row,
+\ Sends the begun call's request again under its label and purpose entry,
 \ naming no tier: the send reads that from the state, so the state moves
 \ first.
 : SEND-STANDARD ( ^call -- )
@@ -6682,7 +6682,7 @@ public
    c REQUIRE-OPEN
    c MODEL-CALL:STATE @ MATCH call-state
       idle OF
-         c PENDING-ROW c PICK-CELL !
+         c PENDING-PURPOSE c PICK-CELL !
          c PREP-JOURNAL-CHAT
          construct call-state prepared c MODEL-CALL:STATE !
       ENDOF
@@ -6817,13 +6817,13 @@ public
 : EMBEDDING-MODEL$ ( ^call -- str ) EMBED-MODEL$ ;
 : HTTP-STATUS ( ^call -- n ) MODEL-CALL:HTTP-STATUS @ ;
 : INPUT-TOKENS ( ^call -- n ) MODEL-CALL:INPUT-TOKENS @ ;
-\ The last call's recorded id: its own row, or for a replayed reply the row
+\ The last call's recorded id: its own record, or for a replayed reply the record
 \ its live call recorded; 0 when none.
 : CALL-ID ( ^call -- n ) LEDGER LEDGER-CALL-ID @ ;
 \ The recorder's fault from the last call, 0 when recording succeeded or did
 \ not run. A caller that rethrows the call's own fault reports this one too.
 : RECORD-FAULT ( ^call -- n ) LEDGER LEDGER-FAULT @ ;
-\ The library rejected the last call's reply: mark its recorded row. A recorder
+\ The library rejected the last call's reply: mark its record. A recorder
 \ fault is thrown, kept with its text for RECORD-FAULT unless one already is.
 : REJECTED ( ^call -- )
    {: c :}

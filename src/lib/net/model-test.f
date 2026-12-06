@@ -2709,35 +2709,35 @@ variable LANDED
 : NO-USAGE ( -- ) RECORD$ JSON:PARSE OBJECT s" usage" HAS? 0= ASSERT ;
 
 
-\ A recorder that numbers the rows it records from 1, keeps the last record
-\ and the last rejected id; with ROW-FAIL set, recording throws E-RECORDER.
+\ A recorder that numbers what it records from 1, keeps the last record
+\ and the last rejected id; with RECORDER-FAIL set, recording throws E-RECORDER.
 -9960 constant E-RECORDER        \ this file's own fixture rejection, outside every lib block
-create ROW-TEXT 65536 allot
-variable ROW-U
-variable ROWS-MADE
-variable REJECTED-ROW
-variable ROW-FAIL
+create RECORDER-TEXT 65536 allot
+variable RECORDER-U
+variable RECORDS-MADE
+variable REJECTED-ID
+variable RECORDER-FAIL
 
 
 : TEST-RECORD ( n str -- n )
    {: ctx:n record:str :}
-   ROW-FAIL @ if E-RECORDER throw then
+   RECORDER-FAIL @ if E-RECORDER throw then
    record STR:LEN 65536 <= ASSERT
-   record ROW-TEXT 65536 SPAN:MAKE SPAN:COPY
-   record STR:LEN ROW-U !
-   1 ROWS-MADE +!
-   ROWS-MADE @ ;
+   record RECORDER-TEXT 65536 SPAN:MAKE SPAN:COPY
+   record STR:LEN RECORDER-U !
+   1 RECORDS-MADE +!
+   RECORDS-MADE @ ;
 
 
-: TEST-REJECT ( n n -- ) nip REJECTED-ROW ! ;
+: TEST-REJECT ( n n -- ) nip REJECTED-ID ! ;
 : TEST-RECORDER ( -- ) 0 [: TEST-RECORD ;] [: TEST-REJECT ;] M MODEL:RECORDER! ;
-: ROW$ ( -- str ) ROW-TEXT ROW-U @ >str ;
-\ The value of the last recorded row's member `key`.
-: ROW ( str -- JSON:value ) {: key:str :} ROW$ key MEMBER ;
+: RECORDER$ ( -- str ) RECORDER-TEXT RECORDER-U @ >str ;
+\ The value of the last record's member `key`.
+: RECORDED ( str -- JSON:value ) {: key:str :} RECORDER$ key MEMBER ;
 : BLANK-PURPOSE ( n -- n ) s"  " M MODEL:PURPOSE! ;
 : NEGATIVE-PURPOSE ( n -- n ) s" x" STR:DATA -1 >str M MODEL:PURPOSE! ;
 : PURPOSE ( -- ) s" assemble" M MODEL:PURPOSE! ;
-\ The first generation row's prefix hash, 64 hex digits.
+\ The first generation record's prefix hash, 64 hex digits.
 create HASH 64 allot
 : KEEP-HASH ( str -- )
    {: s:str :}
@@ -2797,14 +2797,14 @@ create HASH 64 allot
    LOCK-ENTERED TASK:SEMAPHORE-DESTROY ;
 
 
-variable PAUSED-ROWS
-: PAUSE-RECORD ( n str -- n ) drop drop TASK:PAUSE 1 PAUSED-ROWS +! 1 ;
+variable PAUSED-RECORDS
+: PAUSE-RECORD ( n str -- n ) drop drop TASK:PAUSE 1 PAUSED-RECORDS +! 1 ;
 
 
 \ A halt that came during the transfer ends the recorder at its first pause;
 \ the call lands E-CANCELLED and unrecorded.
 : PENDING-HALT ( -- )
-   0 PAUSED-ROWS !
+   0 PAUSED-RECORDS !
    0 [: PAUSE-RECORD ;] [: TEST-REJECT ;] M MODEL:RECORDER!
    PURPOSE
    HOLD
@@ -2815,7 +2815,7 @@ variable PAUSED-ROWS
       err OF drop ENDOF
    ;MATCH
    mono-ns t0 - PROMPT-NS < ASSERT
-   PAUSED-ROWS @ 0= ASSERT
+   PAUSED-RECORDS @ 0= ASSERT
    AWAIT-CODE MODEL:E-CANCELLED = ASSERT
    M MODEL:CLOSE ;
 
@@ -2838,7 +2838,7 @@ variable PAUSED-ROWS
    1 SETUP-CALL
    TEST-RECORDER
    0 [: TEST-RECORD ;] [: TEST-REJECT ;] 1 CALL MODEL:RECORDER!
-   false ROW-FAIL !
+   false RECORDER-FAIL !
    s" assemble" 1 CALL MODEL:PURPOSE!
    TIME:MONO-NS {: t0:n :}
    text 1 CALL START-CHAT
@@ -2846,8 +2846,8 @@ variable PAUSED-ROWS
    TIME:MONO-NS {: t1:n :}
    LATE-MS >MS TASK:SLEEP
    1 CALL MODEL:AWAIT
-   1 CALL MODEL:CALL-ID ROWS-MADE @ = ASSERT
-   s" duration_ms" ROW JSON:>N dup 0 >= ASSERT
+   1 CALL MODEL:CALL-ID RECORDS-MADE @ = ASSERT
+   s" duration_ms" RECORDED JSON:>N dup 0 >= ASSERT
    t0 t1 SPAN-MS <= ASSERT
    1 CALL MODEL:CLOSE ;
 
@@ -2856,14 +2856,14 @@ variable PAUSED-ROWS
 \ under the purpose set for it; a call rejected before dispatch is not. Its
 \ journal record names the call's kind, configured model and the reply's usage
 \ counts, null for each the reply omits, and no usage when the reply has none.
-\ Generation rows share a prefix hash across user text; another system text
+\ Generation records share a prefix hash across user text; another system text
 \ changes it. A recording fault fails a successful call after its reply is
 \ journaled, so the same call then replays with no provider call, and it stays
 \ behind the fault of a failed one.
 : RECORDED-CALLS ( -- )
    CAPTURE
    TEST-RECORDER
-   0 ROWS-MADE ! 0 REJECTED-ROW ! false ROW-FAIL !
+   0 RECORDS-MADE ! 0 REJECTED-ID ! false RECORDER-FAIL !
    0 [: BLANK-PURPOSE ;]
    s" expected a purpose with a byte other than a blank or a control, found ` `; name what the call is for"
    CONFIG-SAYS
@@ -2873,32 +2873,32 @@ variable PAUSED-ROWS
    MODEL-PEER:CALLS@ {: calls:n :}
    [: s" valid" MODEL:E-STATE FAILS ;] QUIET
    MODEL-PEER:CALLS@ calls = ASSERT
-   ROWS-MADE @ 0= ASSERT
+   RECORDS-MADE @ 0= ASSERT
    SERVICE$ s" missing" M MODEL:API-KEY!
    PURPOSE s" valid" MODEL:E-KEY FAILS
    MODEL-PEER:CALLS@ calls = ASSERT
-   ROWS-MADE @ 0= ASSERT
+   RECORDS-MADE @ 0= ASSERT
    FIXTURE-KEY
    PURPOSE
    s" usage" PREP M MODEL:CHAT TRUE-CONTENT$ STR:= ASSERT
-   ROWS-MADE @ 1 = ASSERT
+   RECORDS-MADE @ 1 = ASSERT
    M MODEL:CALL-ID 1 = ASSERT
-   s" kind" ROW s" generation" STR-IS
-   s" backend" ROW s" openai" STR-IS
-   s" model" ROW s" test-generation" STR-IS
-   s" purpose" ROW s" assemble" STR-IS
-   s" outcome" ROW s" ok" STR-IS
-   s" fault" ROW NULL-IS
-   s" http_status" ROW 200 INT-IS
-   s" incomplete_reason" ROW NULL-IS
-   s" input_tokens" ROW 11 INT-IS
-   s" cached_tokens" ROW 4 INT-IS
-   s" cache_write_tokens" ROW 3 INT-IS
-   s" cache_write_30m_tokens" ROW 1 INT-IS
-   s" cache_write_12h_tokens" ROW 2 INT-IS
-   s" output_tokens" ROW 6 INT-IS
-   s" reasoning_tokens" ROW 2 INT-IS
-   s" prefix_hash" ROW [: KEEP-HASH ;] JSON:WITH-STRING
+   s" kind" RECORDED s" generation" STR-IS
+   s" backend" RECORDED s" openai" STR-IS
+   s" model" RECORDED s" test-generation" STR-IS
+   s" purpose" RECORDED s" assemble" STR-IS
+   s" outcome" RECORDED s" ok" STR-IS
+   s" fault" RECORDED NULL-IS
+   s" http_status" RECORDED 200 INT-IS
+   s" incomplete_reason" RECORDED NULL-IS
+   s" input_tokens" RECORDED 11 INT-IS
+   s" cached_tokens" RECORDED 4 INT-IS
+   s" cache_write_tokens" RECORDED 3 INT-IS
+   s" cache_write_30m_tokens" RECORDED 1 INT-IS
+   s" cache_write_12h_tokens" RECORDED 2 INT-IS
+   s" output_tokens" RECORDED 6 INT-IS
+   s" reasoning_tokens" RECORDED 2 INT-IS
+   s" prefix_hash" RECORDED [: KEEP-HASH ;] JSON:WITH-STRING
    RECORD$ s" call_id" MEMBER 1 INT-IS
    s" kind" USAGE s" generation" STR-IS
    s" model" USAGE s" test-generation" STR-IS
@@ -2914,25 +2914,25 @@ variable PAUSED-ROWS
    s" http-error" MODEL:E-UNAVAILABLE FAILS
    M MODEL:HTTP-STATUS 429 = ASSERT
    s" error" s" MODEL:E-UNAVAILABLE status 429: rate limit" CHAT-LOGGED
-   ROWS-MADE @ 2 = ASSERT
-   s" purpose" ROW s" read-pdf" STR-IS
-   s" outcome" ROW s" failed" STR-IS
-   s" fault" ROW MODEL:E-UNAVAILABLE INT-IS
-   s" http_status" ROW 429 INT-IS
-   s" incomplete_reason" ROW NULL-IS
-   s" prefix_hash" ROW HASH 64 >str STR-IS
+   RECORDS-MADE @ 2 = ASSERT
+   s" purpose" RECORDED s" read-pdf" STR-IS
+   s" outcome" RECORDED s" failed" STR-IS
+   s" fault" RECORDED MODEL:E-UNAVAILABLE INT-IS
+   s" http_status" RECORDED 429 INT-IS
+   s" incomplete_reason" RECORDED NULL-IS
+   s" prefix_hash" RECORDED HASH 64 >str STR-IS
    M MODEL:RECORD-FAULT 0= ASSERT
    \ A call that got no reply records no HTTP status, not zero.
    PURPOSE REJECTED
-   ROWS-MADE @ 3 = ASSERT
-   s" fault" ROW MODEL:E-TRANSPORT INT-IS
-   s" http_status" ROW NULL-IS
+   RECORDS-MADE @ 3 = ASSERT
+   s" fault" RECORDED MODEL:E-TRANSPORT INT-IS
+   s" http_status" RECORDED NULL-IS
    s" embed" M MODEL:PURPOSE!
    s" one" INPUTS s" two" M MODEL:INPUT+ M MODEL:EMBED
-   ROWS-MADE @ 4 = ASSERT
-   s" kind" ROW s" embedding" STR-IS
-   s" purpose" ROW s" embed" STR-IS
-   s" incomplete_reason" ROW NULL-IS
+   RECORDS-MADE @ 4 = ASSERT
+   s" kind" RECORDED s" embedding" STR-IS
+   s" purpose" RECORDED s" embed" STR-IS
+   s" incomplete_reason" RECORDED NULL-IS
    s" kind" USAGE s" embedding" STR-IS
    s" model" USAGE s" test-embedding" STR-IS
    s" input_tokens" USAGE 2 INT-IS
@@ -2944,12 +2944,12 @@ variable PAUSED-ROWS
    s" reasoning_tokens" USAGE NULL-IS
    s" Read other evidence." M MODEL:SYSTEM!
    PURPOSE CHAT
-   s" prefix_hash" ROW HASH 64 >str JSON:STRING= 0= ASSERT
+   s" prefix_hash" RECORDED HASH 64 >str JSON:STRING= 0= ASSERT
    s" Read source evidence." M MODEL:SYSTEM!
    NO-USAGE
    M MODEL:REJECTED
-   REJECTED-ROW @ 5 = ASSERT
-   true ROW-FAIL !
+   REJECTED-ID @ 5 = ASSERT
+   true RECORDER-FAIL !
    false JOURNAL-READY !
    0 [: JOURNAL-GET ;] [: JOURNAL-PUT ;] M MODEL:JOURNAL!
    PURPOSE s" valid" E-RECORDER FAILS
@@ -2960,17 +2960,17 @@ variable PAUSED-ROWS
    CAPTURE
    PURPOSE s" http-error" MODEL:E-UNAVAILABLE FAILS
    M MODEL:RECORD-FAULT E-RECORDER = ASSERT
-   false ROW-FAIL !
+   false RECORDER-FAIL !
    PURPOSE CHAT
    M MODEL:RECORD-FAULT 0= ASSERT
    PURPOSE s" length" MODEL:E-INCOMPLETE FAILS
-   s" incomplete_reason" ROW s" max_output_tokens" STR-IS
+   s" incomplete_reason" RECORDED s" max_output_tokens" STR-IS
    \ A reply whose vectors fail records its usage counts.
    s" embed" M MODEL:PURPOSE!
    s" bad-data" INPUTS
    EMBED-CODE MODEL:E-RESPONSE = ASSERT
-   s" fault" ROW MODEL:E-RESPONSE INT-IS
-   s" input_tokens" ROW 2 INT-IS ;
+   s" fault" RECORDED MODEL:E-RESPONSE INT-IS
+   s" input_tokens" RECORDED 2 INT-IS ;
 
 
 \ The value of the last request's member `key`.
@@ -2994,18 +2994,18 @@ variable PAUSED-ROWS
    s" instructions" SENT s" Read source evidence." STR-IS
    s" text" SENT s" format" FOUND
    s" type" FOUND s" json_schema" STR-IS ;
-create ROW-NAME 1 allot
-\ A one-letter purpose row from "a"; its model and effort do not matter.
-: NTH-ROW ( n -- )
-   [char] a + ROW-NAME c!
-   ROW-NAME 1 >str s" row-model" s" " s" " M MODEL:PURPOSE-MODEL! ;
-: SAME-ROW ( n -- n ) s" extract" s" again" s" " s" " M MODEL:PURPOSE-MODEL! ;
+create PURPOSE-NAME 1 allot
+\ A one-letter purpose from "a"; its model and effort do not matter.
+: NTH-PURPOSE ( n -- )
+   [char] a + PURPOSE-NAME c!
+   PURPOSE-NAME 1 >str s" row-model" s" " s" " M MODEL:PURPOSE-MODEL! ;
+: SAME-PURPOSE ( n -- n ) s" extract" s" again" s" " s" " M MODEL:PURPOSE-MODEL! ;
 : EMPTY-MODEL ( n -- n ) s" y" s" " s" " s" " M MODEL:PURPOSE-MODEL! ;
 
 
 \ An effort reaches the request, the journal input and the record only when
-\ set. A purpose's row sets the model and effort of that purpose's calls
-\ alone, however many rows there are; a repeated purpose is rejected.
+\ set. A purpose's entry sets the model and effort of that purpose's calls
+\ alone, however many purposes there are; a repeated purpose is rejected.
 : EFFORTS ( -- )
    CAPTURE
    TEST-RECORDER
@@ -3013,28 +3013,28 @@ create ROW-NAME 1 allot
    PURPOSE CHAT
    SENT-EFFORT s" high" STR-IS
    s" effort" CONFIG s" high" STR-IS
-   s" effort" ROW s" high" STR-IS
+   s" effort" RECORDED s" high" STR-IS
    s" " M MODEL:EFFORT!
    PURPOSE CHAT
    NO-EFFORT
-   s" effort" ROW NULL-IS
+   s" effort" RECORDED NULL-IS
    s" extract" s" other-model" s" low" s" " M MODEL:PURPOSE-MODEL!
    s" extract" M MODEL:PURPOSE! CHAT
    s" model" SENT s" other-model" STR-IS
    SENT-EFFORT s" low" STR-IS
    s" model" CONFIG s" other-model" STR-IS
    s" effort" CONFIG s" low" STR-IS
-   s" model" ROW s" other-model" STR-IS
-   s" effort" ROW s" low" STR-IS
+   s" model" RECORDED s" other-model" STR-IS
+   s" effort" RECORDED s" low" STR-IS
    PURPOSE CHAT
    s" model" SENT s" test-generation" STR-IS
    NO-EFFORT
-   s" model" ROW s" test-generation" STR-IS
-   0 [: SAME-ROW ;]
+   s" model" RECORDED s" test-generation" STR-IS
+   0 [: SAME-PURPOSE ;]
    s" expected a purpose with no row yet, found `extract`; give each purpose one PURPOSE-MODEL! row"
    CONFIG-SAYS
    0 [: EMPTY-MODEL ;] CODE-OF MODEL:E-CONFIG = ASSERT
-   16 0 ?do i NTH-ROW loop
+   16 0 ?do i NTH-PURPOSE loop
    s" z" s" last-model" s" " s" " M MODEL:PURPOSE-MODEL!
    s" z" M MODEL:PURPOSE! CHAT
    s" model" SENT s" last-model" STR-IS
@@ -3042,7 +3042,7 @@ create ROW-NAME 1 allot
    s" model" SENT s" row-model" STR-IS ;
 
 
-\ A purpose's effort is its row's, an empty one included, else the call's.
+\ A purpose's effort is its entry's, an empty one included, else the call's.
 : PURPOSE-EFFORTS ( -- )
    s" extract" s" row-model" s" xhigh" s" " M MODEL:PURPOSE-MODEL!
    s" plain" s" row-model" s" " s" " M MODEL:PURPOSE-MODEL!
@@ -3158,55 +3158,55 @@ variable KEYLESS-U
 
 
 variable SENDS-AT    \ MODEL-PEER:CALLS@ at RESEND-MARK
-variable ROWS-AT     \ ROWS-MADE at RESEND-MARK
-: RESEND-MARK ( -- ) MODEL-PEER:CALLS@ SENDS-AT ! ROWS-MADE @ ROWS-AT ! ;
+variable RECORDS-AT     \ RECORDS-MADE at RESEND-MARK
+: RESEND-MARK ( -- ) MODEL-PEER:CALLS@ SENDS-AT ! RECORDS-MADE @ RECORDS-AT ! ;
 : SENDS-SINCE ( -- n ) MODEL-PEER:CALLS@ SENDS-AT @ - ;
-: ROWS-SINCE ( -- n ) ROWS-MADE @ ROWS-AT @ - ;
-50 constant NAP-MS    \ how long NAP-RECORD holds a tier-out's row
-\ A recorder that holds the first row since RESEND-MARK, a tier-out's, NAP-MS
+: RECORDS-SINCE ( -- n ) RECORDS-MADE @ RECORDS-AT @ - ;
+50 constant NAP-MS    \ how long NAP-RECORD holds a tier-out's record
+\ A recorder that holds the first record since RESEND-MARK, a tier-out's, NAP-MS
 \ before the resend begins.
 : NAP-RECORD ( n str -- n )
    TEST-RECORD
-   ROWS-SINCE 1 = if NAP-MS >MS TASK:SLEEP then ;
-\ A recorder that stops the call as it records; the first row since
+   RECORDS-SINCE 1 = if NAP-MS >MS TASK:SLEEP then ;
+\ A recorder that stops the call as it records; the first record since
 \ RESEND-MARK is a FLEX-FAILED tier-out's, with its served tier and usage.
 : STOP-RECORD ( n str -- n )
    NAP-RECORD
-   ROWS-SINCE 1 = if
-      s" outcome" ROW s" tier_unavailable" STR-IS
-      s" service_tier" ROW s" flex" STR-IS
-      s" input_tokens" ROW 11 INT-IS
+   RECORDS-SINCE 1 = if
+      s" outcome" RECORDED s" tier_unavailable" STR-IS
+      s" service_tier" RECORDED s" flex" STR-IS
+      s" input_tokens" RECORDED 11 INT-IS
    then
    M MODEL:REQUEST-STOP ;
-\ The last row is of a resend that never went out: no HTTP status, tier,
+\ The last record is of a resend that never went out: no HTTP status, tier,
 \ bytes, usage or incomplete reason, timed from its own begin, after
 \ NAP-RECORD's hold.
-: UNSENT-ROW ( -- )
-   s" http_status" ROW NULL-IS
-   s" requested_tier" ROW NULL-IS
-   s" service_tier" ROW NULL-IS
-   s" request_bytes" ROW 0 INT-IS
-   s" input_tokens" ROW NULL-IS
-   s" cached_tokens" ROW NULL-IS
-   s" cache_write_tokens" ROW NULL-IS
-   s" cache_write_30m_tokens" ROW NULL-IS
-   s" cache_write_12h_tokens" ROW NULL-IS
-   s" output_tokens" ROW NULL-IS
-   s" reasoning_tokens" ROW NULL-IS
-   s" incomplete_reason" ROW NULL-IS
-   s" duration_ms" ROW JSON:>N NAP-MS < ASSERT ;
-\ A recorder that makes every key read after the tier-out's row, the first
+: UNSENT-RECORD ( -- )
+   s" http_status" RECORDED NULL-IS
+   s" requested_tier" RECORDED NULL-IS
+   s" service_tier" RECORDED NULL-IS
+   s" request_bytes" RECORDED 0 INT-IS
+   s" input_tokens" RECORDED NULL-IS
+   s" cached_tokens" RECORDED NULL-IS
+   s" cache_write_tokens" RECORDED NULL-IS
+   s" cache_write_30m_tokens" RECORDED NULL-IS
+   s" cache_write_12h_tokens" RECORDED NULL-IS
+   s" output_tokens" RECORDED NULL-IS
+   s" reasoning_tokens" RECORDED NULL-IS
+   s" incomplete_reason" RECORDED NULL-IS
+   s" duration_ms" RECORDED JSON:>N NAP-MS < ASSERT ;
+\ A recorder that makes every key read after the tier-out's record, the first
 \ since RESEND-MARK, fail SECRET:E-ACCESS.
 : DENY-RECORD ( n str -- n )
    NAP-RECORD
-   ROWS-SINCE 1 = if
-      s" outcome" ROW s" tier_unavailable" STR-IS
+   RECORDS-SINCE 1 = if
+      s" outcome" RECORDED s" tier_unavailable" STR-IS
       SECRET:E-ACCESS READ-FAULT!
    then ;
 variable CUT-RAN       \ whether CUT-RECORD has CANCELled
 variable CUT-ANSWER    \ CUT-RECORD's CANCEL answer
 \ A recorder that CANCELs M and throws E-RECORDER as it records the first
-\ row, a tier-out's, with its CANCEL's answer, then records every row after.
+\ record, a tier-out's, with its CANCEL's answer, then records every record after.
 : CUT-RECORD ( n str -- n )
    CUT-RAN @ 0= if
       true CUT-RAN !
@@ -3214,18 +3214,18 @@ variable CUT-ANSWER    \ CUT-RECORD's CANCEL answer
       E-RECORDER throw
    then
    TEST-RECORD ;
-\ A recorder that records one row and fails every one after it.
-: ONCE-RECORD ( n str -- n ) TEST-RECORD true ROW-FAIL ! ;
+\ A recorder that records one call and fails every one after it.
+: ONCE-RECORD ( n str -- n ) TEST-RECORD true RECORDER-FAIL ! ;
 variable LOOKUPS    \ COUNT-GET's lookups
 \ A journal that never hits and counts its lookups.
 : COUNT-GET ( n str ^n -- bool ) CAPTURE-GET 1 LOOKUPS +! ;
 \ A journal that never hits and stops the call at its second lookup, a
-\ resend's after its tier-out's row.
+\ resend's after its tier-out's record.
 : STOP-GET ( n str ^n -- bool )
    COUNT-GET
    LOOKUPS @ 2 = if
-      ROWS-SINCE 1 = ASSERT
-      s" outcome" ROW s" tier_unavailable" STR-IS
+      RECORDS-SINCE 1 = ASSERT
+      s" outcome" RECORDED s" tier_unavailable" STR-IS
       M MODEL:REQUEST-STOP
    then ;
 \ A new call in place of a stopped one, recording, its tier flex.
@@ -3260,13 +3260,13 @@ variable LOOKUPS    \ COUNT-GET's lookups
 \ With TIER-RESEND! a call that ends E-TIER at a tier it named is sent once
 \ more naming none, after TIER-OUT-LINE's warning, each send recorded and
 \ looked up in the journal: CHAT and AWAIT give the second send's reply,
-\ CALL-ID names its row, 0 when it has none, and SERVE answers false while it
-\ is out, the tier the call's or a purpose row's. A CANCEL then ends the call
+\ CALL-ID names its record, 0 when it has none, and SERVE answers false while it
+\ is out, the tier the call's or a purpose's. A CANCEL then ends the call
 \ E-CANCELLED. A second E-TIER, a failed recorder or a stopped call ends it, a
 \ failed key read or a stop before the resend goes out with a failed or
-\ cancelled row after the tier_unavailable one that describes that unsent
+\ cancelled record after the tier_unavailable one that describes that unsent
 \ resend. A CANCEL as the tier-out's recorder runs and throws ends it
-\ E-CANCELLED with a cancelled row. Off, or with no tier named, E-TIER ends
+\ E-CANCELLED with a cancelled record. Off, or with no tier named, E-TIER ends
 \ the call after one request. It leaves the call open with the setting off
 \ and its tier flex, recording as TIERS does.
 : TIER-RESENDS ( -- )
@@ -3278,21 +3278,21 @@ variable LOOKUPS    \ COUNT-GET's lookups
    PURPOSE s" flex-then" PREP M MODEL:CHAT TRUE-CONTENT$ STR:= ASSERT
    SENDS-SINCE 2 = ASSERT
    SB-LOGGED
-   ROWS-SINCE 2 = ASSERT
+   RECORDS-SINCE 2 = ASSERT
    LOOKUPS @ 2 = ASSERT
-   M MODEL:CALL-ID ROWS-MADE @ = ASSERT
-   s" outcome" ROW s" ok" STR-IS
-   s" requested_tier" ROW NULL-IS
+   M MODEL:CALL-ID RECORDS-MADE @ = ASSERT
+   s" outcome" RECORDED s" ok" STR-IS
+   s" requested_tier" RECORDED NULL-IS
    NO-TIER
    CAPTURE
    0 [: ONCE-RECORD ;] [: TEST-REJECT ;] M MODEL:RECORDER!
    RESEND-MARK
    PURPOSE s" flex-then" E-RECORDER FAILS
    SENDS-SINCE 2 = ASSERT
-   ROWS-SINCE 1 = ASSERT
+   RECORDS-SINCE 1 = ASSERT
    M MODEL:CALL-ID 0= ASSERT
    M MODEL:RECORD-FAULT E-RECORDER = ASSERT
-   false ROW-FAIL !
+   false RECORDER-FAIL !
    TEST-RECORDER
    RESEND-MARK
    PURPOSE s" flex-gate" PREP M MODEL:START
@@ -3300,54 +3300,54 @@ variable LOOKUPS    \ COUNT-GET's lookups
    MODEL-PEER:AWAIT-HOLD
    M MODEL:SERVE 0= ASSERT
    SENDS-SINCE 2 = ASSERT
-   ROWS-SINCE 1 = ASSERT
-   s" outcome" ROW s" tier_unavailable" STR-IS
+   RECORDS-SINCE 1 = ASSERT
+   s" outcome" RECORDED s" tier_unavailable" STR-IS
    MODEL-PEER:LET-GO
    M MODEL:AWAIT
    M MODEL:CONTENT$ TRUE-CONTENT$ STR:= ASSERT
    SENDS-SINCE 2 = ASSERT
-   ROWS-SINCE 2 = ASSERT
-   s" outcome" ROW s" ok" STR-IS
+   RECORDS-SINCE 2 = ASSERT
+   s" outcome" RECORDED s" ok" STR-IS
    RESEND-MARK
    PURPOSE s" flex-hold" PREP M MODEL:START
    2 SERVE-TO
    MODEL-PEER:AWAIT-HOLD
-   ROWS-SINCE 1 = ASSERT
-   s" outcome" ROW s" tier_unavailable" STR-IS
+   RECORDS-SINCE 1 = ASSERT
+   s" outcome" RECORDED s" tier_unavailable" STR-IS
    M MODEL:CANCEL ASSERT
    AWAIT-CODE MODEL:E-CANCELLED = ASSERT
    SENDS-SINCE 2 = ASSERT
-   ROWS-SINCE 2 = ASSERT
-   s" outcome" ROW s" cancelled" STR-IS
+   RECORDS-SINCE 2 = ASSERT
+   s" outcome" RECORDED s" cancelled" STR-IS
    RESEND-MARK
    PURPOSE s" flex-out" MODEL:E-TIER FAILS
    SENDS-SINCE 2 = ASSERT
-   s" outcome" ROW s" tier_unavailable" STR-IS
-   s" requested_tier" ROW NULL-IS
+   s" outcome" RECORDED s" tier_unavailable" STR-IS
+   s" requested_tier" RECORDED NULL-IS
    s" flexed" s" test-generation" s" " s" flex" M MODEL:PURPOSE-MODEL!
    s" " M MODEL:SERVICE-TIER!
    RESEND-MARK
    s" flexed" M MODEL:PURPOSE!
    s" flex-then" PREP M MODEL:CHAT TRUE-CONTENT$ STR:= ASSERT
    SENDS-SINCE 2 = ASSERT
-   ROWS-SINCE 2 = ASSERT
-   s" outcome" ROW s" ok" STR-IS
-   s" requested_tier" ROW NULL-IS
-   s" purpose" ROW s" flexed" STR-IS
+   RECORDS-SINCE 2 = ASSERT
+   s" outcome" RECORDED s" ok" STR-IS
+   s" requested_tier" RECORDED NULL-IS
+   s" purpose" RECORDED s" flexed" STR-IS
    NO-TIER
    RESEND-MARK
    PURPOSE s" flex-out" MODEL:E-TIER FAILS
    SENDS-SINCE 1 = ASSERT
-   ROWS-SINCE 1 = ASSERT
-   s" outcome" ROW s" tier_unavailable" STR-IS
-   s" requested_tier" ROW NULL-IS
+   RECORDS-SINCE 1 = ASSERT
+   s" outcome" RECORDED s" tier_unavailable" STR-IS
+   s" requested_tier" RECORDED NULL-IS
    s" flex" M MODEL:SERVICE-TIER!
-   true ROW-FAIL !
+   true RECORDER-FAIL !
    RESEND-MARK
    PURPOSE s" flex-then" MODEL:E-TIER FAILS
    SENDS-SINCE 1 = ASSERT
    M MODEL:RECORD-FAULT E-RECORDER = ASSERT
-   false ROW-FAIL !
+   false RECORDER-FAIL !
    \ A CANCEL as the tier-out's recorder runs, which then throws, records
    \ cancelled.
    0 [: CUT-RECORD ;] [: TEST-REJECT ;] M MODEL:RECORDER!
@@ -3358,15 +3358,15 @@ variable LOOKUPS    \ COUNT-GET's lookups
    CUT-RAN @ 0<> ASSERT
    CUT-ANSWER @ 0<> ASSERT
    SENDS-SINCE 1 = ASSERT
-   ROWS-SINCE 1 = ASSERT
-   s" outcome" ROW s" cancelled" STR-IS
-   M MODEL:CALL-ID ROWS-MADE @ = ASSERT
+   RECORDS-SINCE 1 = ASSERT
+   s" outcome" RECORDED s" cancelled" STR-IS
+   M MODEL:CALL-ID RECORDS-MADE @ = ASSERT
    TEST-RECORDER
    false M MODEL:TIER-RESEND!
    RESEND-MARK
    PURPOSE s" flex-then" MODEL:E-TIER FAILS
    SENDS-SINCE 1 = ASSERT
-   ROWS-SINCE 1 = ASSERT
+   RECORDS-SINCE 1 = ASSERT
    \ A resend whose key read fails records tier_unavailable, then failed.
    true M MODEL:TIER-RESEND!
    0 [: DENY-RECORD ;] [: TEST-REJECT ;] M MODEL:RECORDER!
@@ -3374,11 +3374,11 @@ variable LOOKUPS    \ COUNT-GET's lookups
    PURPOSE s" flex-failed" SECRET:E-ACCESS FAILS
    0 READ-FAULT!
    SENDS-SINCE 1 = ASSERT
-   ROWS-SINCE 2 = ASSERT
-   s" outcome" ROW s" failed" STR-IS
-   s" fault" ROW SECRET:E-ACCESS INT-IS
-   UNSENT-ROW
-   M MODEL:CALL-ID ROWS-MADE @ = ASSERT
+   RECORDS-SINCE 2 = ASSERT
+   s" outcome" RECORDED s" failed" STR-IS
+   s" fault" RECORDED SECRET:E-ACCESS INT-IS
+   UNSENT-RECORD
+   M MODEL:CALL-ID RECORDS-MADE @ = ASSERT
    \ A stop after the tier-out lands and before the resend begins records
    \ tier_unavailable, then cancelled. A stop stays with the call: RENEW gives
    \ the next case and the rest of TIERS a new one.
@@ -3387,10 +3387,10 @@ variable LOOKUPS    \ COUNT-GET's lookups
    RESEND-MARK
    PURPOSE s" flex-failed" MODEL:E-CANCELLED FAILS
    SENDS-SINCE 1 = ASSERT
-   ROWS-SINCE 2 = ASSERT
-   s" outcome" ROW s" cancelled" STR-IS
-   UNSENT-ROW
-   M MODEL:CALL-ID ROWS-MADE @ = ASSERT
+   RECORDS-SINCE 2 = ASSERT
+   s" outcome" RECORDED s" cancelled" STR-IS
+   UNSENT-RECORD
+   M MODEL:CALL-ID RECORDS-MADE @ = ASSERT
    RENEW
    \ So does a stop after the resend begins and before it is sent.
    true M MODEL:TIER-RESEND!
@@ -3401,10 +3401,10 @@ variable LOOKUPS    \ COUNT-GET's lookups
    PURPOSE s" flex-failed" MODEL:E-CANCELLED FAILS
    SENDS-SINCE 1 = ASSERT
    LOOKUPS @ 2 = ASSERT
-   ROWS-SINCE 2 = ASSERT
-   s" outcome" ROW s" cancelled" STR-IS
-   UNSENT-ROW
-   M MODEL:CALL-ID ROWS-MADE @ = ASSERT
+   RECORDS-SINCE 2 = ASSERT
+   s" outcome" RECORDED s" cancelled" STR-IS
+   UNSENT-RECORD
+   M MODEL:CALL-ID RECORDS-MADE @ = ASSERT
    RENEW ;
 
 
@@ -3413,7 +3413,7 @@ variable LOOKUPS    \ COUNT-GET's lookups
 \ tier a generation request sent, NULL when it sent none; an embedding sends
 \ none whatever tier generation requests, and names none after a tiered reply. An
 \ empty or non-string reply tier is rejected. A tier with no room fails E-TIER
-\ and records tier_unavailable. A purpose's row sets the tier of that
+\ and records tier_unavailable. A purpose's entry sets the tier of that
 \ purpose's calls in place of the call's, an empty one sending none; a
 \ negative tier length is rejected. The record names the model and creation
 \ time a reply names, and NULL for each after a reply that names neither.
@@ -3422,16 +3422,16 @@ variable LOOKUPS    \ COUNT-GET's lookups
    TEST-RECORDER
    PURPOSE CHAT
    NO-TIER
-   s" service_tier" ROW NULL-IS
-   s" requested_tier" ROW NULL-IS
+   s" service_tier" RECORDED NULL-IS
+   s" requested_tier" RECORDED NULL-IS
    s" flex" M MODEL:SERVICE-TIER!
    PURPOSE CHAT
    s" service_tier" SENT s" flex" STR-IS
-   s" service_tier" ROW NULL-IS
-   s" requested_tier" ROW s" flex" STR-IS
+   s" service_tier" RECORDED NULL-IS
+   s" requested_tier" RECORDED s" flex" STR-IS
    PURPOSE s" http-error" MODEL:E-UNAVAILABLE FAILS
-   s" service_tier" ROW NULL-IS
-   s" requested_tier" ROW s" flex" STR-IS
+   s" service_tier" RECORDED NULL-IS
+   s" requested_tier" RECORDED s" flex" STR-IS
    PURPOSE s" flex-out" MODEL:E-TIER FAILS
    M MODEL:ERROR$ s" Flex processing is temporarily unavailable. Please try again later or use standard processing." STR:= ASSERT
    s" error" CHAT-ID-LINE
@@ -3439,48 +3439,48 @@ variable LOOKUPS    \ COUNT-GET's lookups
    MODEL-PEER:FLEX-OUT$ BODY+ s"  in # ms" SB-APPEND
    s" ; events response.created=1 response.in_progress=1 error=1; no output" SB-APPEND
    PLACE+ SB-LOGGED
-   s" outcome" ROW s" tier_unavailable" STR-IS
-   s" fault" ROW MODEL:E-TIER INT-IS
-   s" http_status" ROW 200 INT-IS
-   s" requested_tier" ROW s" flex" STR-IS
-   s" service_tier" ROW NULL-IS
+   s" outcome" RECORDED s" tier_unavailable" STR-IS
+   s" fault" RECORDED MODEL:E-TIER INT-IS
+   s" http_status" RECORDED 200 INT-IS
+   s" requested_tier" RECORDED s" flex" STR-IS
+   s" service_tier" RECORDED NULL-IS
    TIER-RESENDS
    s" auto" M MODEL:SERVICE-TIER!
    PURPOSE s" tiered" PREP M MODEL:CHAT TRUE-CONTENT$ STR:= ASSERT
    s" service_tier" SENT s" auto" STR-IS
-   s" service_tier" ROW s" flex" STR-IS
-   s" requested_tier" ROW s" auto" STR-IS
-   s" served_model" ROW s" test-generation-1127" STR-IS
-   s" served_at" ROW 1764201600 INT-IS
+   s" service_tier" RECORDED s" flex" STR-IS
+   s" requested_tier" RECORDED s" auto" STR-IS
+   s" served_model" RECORDED s" test-generation-1127" STR-IS
+   s" served_at" RECORDED 1764201600 INT-IS
    s" embed" M MODEL:PURPOSE!
    s" one" INPUTS s" two" M MODEL:INPUT+ M MODEL:EMBED
-   s" kind" ROW s" embedding" STR-IS
-   s" service_tier" ROW NULL-IS
-   s" requested_tier" ROW NULL-IS
+   s" kind" RECORDED s" embedding" STR-IS
+   s" service_tier" RECORDED NULL-IS
+   s" requested_tier" RECORDED NULL-IS
    PURPOSE s" tier-null" PREP M MODEL:CHAT TRUE-CONTENT$ STR:= ASSERT
-   s" service_tier" ROW NULL-IS
-   s" requested_tier" ROW s" auto" STR-IS
+   s" service_tier" RECORDED NULL-IS
+   s" requested_tier" RECORDED s" auto" STR-IS
    PURPOSE s" tier-number" MODEL:E-RESPONSE FAILS
    PURPOSE s" tier-empty" MODEL:E-RESPONSE FAILS
    s" " M MODEL:SERVICE-TIER!
    PURPOSE CHAT
    NO-TIER
-   s" service_tier" ROW NULL-IS
-   s" requested_tier" ROW NULL-IS
-   s" served_model" ROW NULL-IS
-   s" served_at" ROW NULL-IS
+   s" service_tier" RECORDED NULL-IS
+   s" requested_tier" RECORDED NULL-IS
+   s" served_model" RECORDED NULL-IS
+   s" served_at" RECORDED NULL-IS
    s" flex" M MODEL:SERVICE-TIER!
    s" reason" s" test-generation" s" " s" priority" M MODEL:PURPOSE-MODEL!
    s" translate" s" test-generation" s" " s" " M MODEL:PURPOSE-MODEL!
    s" reason" M MODEL:PURPOSE! CHAT
    s" service_tier" SENT s" priority" STR-IS
-   s" requested_tier" ROW s" priority" STR-IS
+   s" requested_tier" RECORDED s" priority" STR-IS
    s" translate" M MODEL:PURPOSE! CHAT
    NO-TIER
-   s" requested_tier" ROW NULL-IS
+   s" requested_tier" RECORDED NULL-IS
    PURPOSE CHAT
    s" service_tier" SENT s" flex" STR-IS
-   s" requested_tier" ROW s" flex" STR-IS
+   s" requested_tier" RECORDED s" flex" STR-IS
    0 [: NEGATIVE-TIER ;] CODE-OF MODEL:E-CONFIG = ASSERT ;
 
 
@@ -3501,7 +3501,7 @@ variable LOOKUPS    \ COUNT-GET's lookups
 
 \ A journal hit, here of a journal input past 16 KiB, returns the stored
 \ content; it sends nothing and records nothing, and restores the call id its
-\ live call recorded, so a rejection of the replayed reply marks that row. A
+\ live call recorded, so a rejection of the replayed reply marks that record. A
 \ service tier set after the live call is not journal input, so the call
 \ still replays.
 : REPLAYED-CALLS ( -- )
@@ -3512,22 +3512,22 @@ variable LOOKUPS    \ COUNT-GET's lookups
    0 [: JOURNAL-GET ;] [: JOURNAL-PUT ;] M MODEL:JOURNAL!
    LONG-CHAT
    M MODEL:CALL-ID {: id:n :}
-   ROWS-MADE @ {: rows:n :}
+   RECORDS-MADE @ {: made:n :}
    MODEL-PEER:CALLS@ {: calls:n :}
    s" flex" M MODEL:SERVICE-TIER!
    LONG-CHAT
    MODEL-PEER:CALLS@ calls = ASSERT
-   ROWS-MADE @ rows = ASSERT
+   RECORDS-MADE @ made = ASSERT
    M MODEL:CALL-ID id = ASSERT
-   0 REJECTED-ROW !
+   0 REJECTED-ID !
    M MODEL:REJECTED
-   REJECTED-ROW @ id = ASSERT
-   \ START lands a journal hit at once: no request, no row, the live call's id.
+   REJECTED-ID @ id = ASSERT
+   \ START lands a journal hit at once: no request, no record, the live call's id.
    PURPOSE JOURNAL-TEXT JOURNAL-U >str PREP M MODEL:START
    M MODEL:CANCEL 0= ASSERT
    M MODEL:AWAIT
    MODEL-PEER:CALLS@ calls = ASSERT
-   ROWS-MADE @ rows = ASSERT
+   RECORDS-MADE @ made = ASSERT
    M MODEL:CONTENT$ TRUE-CONTENT$ STR:= ASSERT
    M MODEL:CALL-ID id = ASSERT
    \ A rejection its live call journaled replays with no request and no line.
@@ -3615,7 +3615,7 @@ variable ASKED-U
 \ finished request with no request sent, then either sends exactly that
 \ request with CHAT or restores a saved record with REPLAY, which sends and
 \ records nothing and restores the call id the record was saved from. The
-\ pending purpose's row reaches that input. REPLAY needs a request
+\ pending purpose's entry reaches that input. REPLAY needs a request
 \ JOURNAL-INPUT$ finished and not yet consumed or discarded by a builder; a
 \ record of negative length is rejected before it takes that request.
 : CALLER-JOURNAL ( -- )
@@ -3629,7 +3629,7 @@ variable ASKED-U
    MODEL-PEER:CALLS@ before 1+ = ASSERT
    INPUT$ ASKED$ STR:= ASSERT
    M MODEL:CALL-ID {: id:n :}
-   ROWS-MADE @ {: rows:n :}
+   RECORDS-MADE @ {: made:n :}
    MODEL-PEER:CALLS@ {: calls:n :}
    PURPOSE s" valid" ASK
    0 [: NEGATIVE-REPLAY ;]
@@ -3637,7 +3637,7 @@ variable ASKED-U
    CONFIG-SAYS
    RECORD$ M MODEL:REPLAY TRUE-CONTENT$ STR:= ASSERT
    MODEL-PEER:CALLS@ calls = ASSERT
-   ROWS-MADE @ rows = ASSERT
+   RECORDS-MADE @ made = ASSERT
    M MODEL:CALL-ID id = ASSERT
    M [: dup MODEL:JOURNAL-INPUT$ drop ;] catch {: code:n :} drop code MODEL:E-STATE = ASSERT
    PURPOSE s" valid" PREP
@@ -3649,7 +3649,7 @@ variable ASKED-U
    s" reason" M MODEL:PURPOSE! s" valid" ASK
    ASKED$ s" configuration" MEMBER s" effort" FOUND s" low" STR-IS
    M MODEL:CHAT TRUE-CONTENT$ STR:= ASSERT
-   s" effort" ROW s" low" STR-IS
+   s" effort" RECORDED s" low" STR-IS
    \ A record that is not JSON replays as E-RESPONSE.
    PURPOSE s" valid" ASK
    M [: OPEN-REPLAY ;] catch {: bad:n :} drop
@@ -3677,29 +3677,29 @@ variable GOT-NS           \ TIME:MONO-NS as KEEP-GET last ran
    false ;
 
 
-\ A recorded, journaled chat that faults records a failed row; PURPOSE! and
+\ A recorded, journaled chat that faults records a failed record; PURPOSE! and
 \ CHAT then send the same body, which the journal looks up and puts under the
-\ same input it looked the first try up under, and record an ok row.
+\ same input it looked the first try up under, and record an ok record.
 : RECORDED-RESEND ( -- )
    TEST-RECORDER
    0 [: KEEP-GET ;] [: CAPTURE-PUT ;] M MODEL:JOURNAL!
-   ROWS-MADE @ {: rows:n :}
+   RECORDS-MADE @ {: made:n :}
    MODEL-PEER:CALLS@ {: calls:n :}
    PURPOSE s" valid" ASK
    s" http-error" MODEL-PEER:FAIL-NEXT
    CHAT-CODE MODEL:E-UNAVAILABLE = ASSERT
    MODEL-PEER:CALLS@ calls 1+ = ASSERT
-   ROWS-MADE @ rows 1+ = ASSERT
-   s" purpose" ROW s" assemble" STR-IS
-   s" outcome" ROW s" failed" STR-IS
+   RECORDS-MADE @ made 1+ = ASSERT
+   s" purpose" RECORDED s" assemble" STR-IS
+   s" outcome" RECORDED s" failed" STR-IS
    GOT$ ASKED$ STR:= ASSERT
    KEEP-SENT
    0 GOT-U ! 0 JOURNAL-INPUT-U !
    PURPOSE M MODEL:CHAT TRUE-CONTENT$ STR:= ASSERT
    MODEL-PEER:CALLS@ calls 2 + = ASSERT
-   ROWS-MADE @ rows 2 + = ASSERT
-   s" purpose" ROW s" assemble" STR-IS
-   s" outcome" ROW s" ok" STR-IS
+   RECORDS-MADE @ made 2 + = ASSERT
+   s" purpose" RECORDED s" assemble" STR-IS
+   s" outcome" RECORDED s" ok" STR-IS
    GOT$ ASKED$ STR:= ASSERT
    INPUT$ ASKED$ STR:= ASSERT
    SENT-AGAIN ;
@@ -3869,9 +3869,9 @@ variable REST-NTH    \ and the resend it names
    tail SB-APPEND ;
 
 
-\ The last recorded row's send was throttled, or holds no throttled member.
-: THROTTLED ( -- ) s" throttled" ROW JSON:TEXT$ s" true" STR:= ASSERT ;
-: UNTHROTTLED ( -- ) ROW$ JSON:PARSE OBJECT s" throttled" HAS? 0= ASSERT ;
+\ The last record's send was throttled, or holds no throttled member.
+: THROTTLED ( -- ) s" throttled" RECORDED JSON:TEXT$ s" true" STR:= ASSERT ;
+: UNTHROTTLED ( -- ) RECORDER$ JSON:PARSE OBJECT s" throttled" HAS? 0= ASSERT ;
 
 
 \ Starts M's chat, which the provider answers 503 with a minute's Retry-After:
@@ -3888,8 +3888,8 @@ variable REST-NTH    \ and the resend it names
    PURPOSE s" valid" PREP M MODEL:START
    SERVE-TO-REST
    SENDS-SINCE 1 = ASSERT
-   ROWS-SINCE 1 = ASSERT
-   s" outcome" ROW s" failed" STR-IS
+   RECORDS-SINCE 1 = ASSERT
+   s" outcome" RECORDED s" failed" STR-IS
    UNTHROTTLED
    M MODEL:RESEND-DUE {: due:n :}
    M MODEL:SERVE 0= ASSERT
@@ -3911,8 +3911,8 @@ variable REST-NTH    \ and the resend it names
    60000 61000 1 REST-IS
    [: CANCELLED-REST ;] WAKE-TRIES {: same:n before:n :}
    SENDS-SINCE 1 = ASSERT
-   ROWS-SINCE 2 = ASSERT
-   s" outcome" ROW s" cancelled" STR-IS
+   RECORDS-SINCE 2 = ASSERT
+   s" outcome" RECORDED s" cancelled" STR-IS
    M MODEL:RESEND-DUE 0= ASSERT
    same before ONE-REST ;
 
@@ -3942,9 +3942,9 @@ variable REST-NTH    \ and the resend it names
    GOT-NS @ due >= ASSERT
    M MODEL:CONTENT$ TRUE-CONTENT$ STR:= ASSERT
    SENDS-SINCE 2 = ASSERT
-   ROWS-SINCE 2 = ASSERT
-   s" outcome" ROW s" ok" STR-IS
-   s" purpose" ROW s" assemble" STR-IS
+   RECORDS-SINCE 2 = ASSERT
+   s" outcome" RECORDED s" ok" STR-IS
+   s" purpose" RECORDED s" assemble" STR-IS
    SENT-AGAIN
    GOT$ ASKED$ STR:= ASSERT
    INPUT$ ASKED$ STR:= ASSERT
@@ -3961,8 +3961,8 @@ variable REST-NTH    \ and the resend it names
    s" http-busy" MODEL-PEER:FAIL-NEXT
    PURPOSE s" valid" MODEL:E-UNAVAILABLE FAILS
    SENDS-SINCE 1 = ASSERT
-   ROWS-SINCE 1 = ASSERT
-   s" outcome" ROW s" failed" STR-IS
+   RECORDS-SINCE 1 = ASSERT
+   s" outcome" RECORDED s" failed" STR-IS
    same before ONE-LINE
    M MODEL:RESEND-DUE 0= ASSERT ;
 
@@ -3975,19 +3975,19 @@ variable REST-NTH    \ and the resend it names
    s" " M MODEL:LOG-NOTE! ;
 
 
-variable LANDED-CANCELLED   \ CANCEL-ROW's CANCEL answer
-\ A recorder that records the row, then CANCELs M after the first row since
+variable LANDED-CANCELLED   \ CANCELLING-RECORD's CANCEL answer
+\ A recorder that records the call, then CANCELs M after the first record since
 \ RESEND-MARK: it runs in ACCOUNT, after the send has landed and before the
 \ tier and resend machines sense it.
-: CANCEL-ROW ( n str -- n )
+: CANCELLING-RECORD ( n str -- n )
    TEST-RECORD
-   ROWS-SINCE 1 = if M MODEL:CANCEL LANDED-CANCELLED ! then ;
+   RECORDS-SINCE 1 = if M MODEL:CANCEL LANDED-CANCELLED ! then ;
 
 
-\ Starts the chat PREP built and serves it to AWAIT, M's recorder CANCEL-ROW;
+\ Starts the chat PREP built and serves it to AWAIT, M's recorder CANCELLING-RECORD;
 \ the AWAIT's fault, at once.
 : CANCELLED-LANDING ( -- n )
-   0 [: CANCEL-ROW ;] [: TEST-REJECT ;] M MODEL:RECORDER!
+   0 [: CANCELLING-RECORD ;] [: TEST-REJECT ;] M MODEL:RECORDER!
    false LANDED-CANCELLED !
    M MODEL:START
    mono-ns {: t0:n :}
@@ -3998,7 +3998,7 @@ variable LANDED-CANCELLED   \ CANCEL-ROW's CANCEL answer
 
 \ A CANCEL of a send that landed with a 503, RESEND-WAIT! on, before the call
 \ rests answers true and keeps it from resting: AWAIT throws E-CANCELLED at
-\ once, the failed row followed by a cancelled one, nothing is sent again,
+\ once, the failed record followed by a cancelled one, nothing is sent again,
 \ and the send's failure line, naming the note, is written once. With
 \ RESEND-WAIT! off the send would not be sent again: the CANCEL answers false
 \ and AWAIT throws the send's own fault, with the same one line.
@@ -4012,8 +4012,8 @@ variable LANDED-CANCELLED   \ CANCEL-ROW's CANCEL answer
    PURPOSE s" valid" PREP CANCELLED-LANDING MODEL:E-CANCELLED = ASSERT
    LANDED-CANCELLED @ 0<> ASSERT
    SENDS-SINCE 1 = ASSERT
-   ROWS-SINCE 2 = ASSERT
-   s" outcome" ROW s" cancelled" STR-IS
+   RECORDS-SINCE 2 = ASSERT
+   s" outcome" RECORDED s" cancelled" STR-IS
    M MODEL:RESEND-DUE 0= ASSERT
    same before ONE-LINE
    0 M MODEL:RESEND-WAIT!
@@ -4023,8 +4023,8 @@ variable LANDED-CANCELLED   \ CANCEL-ROW's CANCEL answer
    PURPOSE s" valid" PREP CANCELLED-LANDING MODEL:E-UNAVAILABLE = ASSERT
    LANDED-CANCELLED @ 0= ASSERT
    SENDS-SINCE 1 = ASSERT
-   ROWS-SINCE 1 = ASSERT
-   s" outcome" ROW s" failed" STR-IS
+   RECORDS-SINCE 1 = ASSERT
+   s" outcome" RECORDED s" failed" STR-IS
    again after ONE-LINE
    s" " M MODEL:LOG-NOTE! ;
 
@@ -4057,12 +4057,12 @@ variable LANDED-CANCELLED   \ CANCEL-ROW's CANCEL answer
    next 0<> next due <> and ASSERT
    0 1 2 REST-IS again before 1+ ONE-REST
    SENDS-SINCE 0= ASSERT
-   ROWS-SINCE 0= ASSERT
+   RECORDS-SINCE 0= ASSERT
    0 READ-FAULT!
    M MODEL:AWAIT
    M MODEL:CONTENT$ TRUE-CONTENT$ STR:= ASSERT
    SENDS-SINCE 1 = ASSERT
-   ROWS-SINCE 1 = ASSERT
+   RECORDS-SINCE 1 = ASSERT
    LINES before 2 + = ASSERT
    0 M MODEL:RESEND-WAIT!
    s" " M MODEL:LOG-NOTE!
@@ -4166,8 +4166,8 @@ variable SAVED-ERR   \ fd 2's capture file while the pipe holds fd 2
    landed ASSERT
    AWAIT-CODE MODEL:E-CANCELLED = ASSERT
    SENDS-SINCE 1 = ASSERT
-   ROWS-SINCE 2 = ASSERT
-   s" outcome" ROW s" cancelled" STR-IS
+   RECORDS-SINCE 2 = ASSERT
+   s" outcome" RECORDED s" cancelled" STR-IS
    M MODEL:RESEND-DUE 0= ASSERT
    s" " M MODEL:LOG-NOTE!
    0 M MODEL:RESEND-WAIT! ;
@@ -4216,15 +4216,15 @@ variable SAVED-ERR   \ fd 2's capture file while the pipe holds fd 2
    M MODEL:RESEND-DUE due = ASSERT
    GOT-U @ 0= ASSERT
    SENDS-SINCE 1 = ASSERT
-   ROWS-SINCE 1 = ASSERT
+   RECORDS-SINCE 1 = ASSERT
    ['] CANCEL-AWAIT-WORK WORK-TASK TASK:ACTIVATE
    WORK-TASK TASK:JOIN MATCH result
       ok OF MODEL:E-CANCELLED = ASSERT ENDOF
       err OF drop FAIL ENDOF
    ;MATCH
    SENDS-SINCE 1 = ASSERT
-   ROWS-SINCE 2 = ASSERT
-   s" outcome" ROW s" cancelled" STR-IS
+   RECORDS-SINCE 2 = ASSERT
+   s" outcome" RECORDED s" cancelled" STR-IS
    0 M MODEL:RESEND-WAIT!
    STOP-READY TASK:SEMAPHORE-DESTROY
    STOP-GO TASK:SEMAPHORE-DESTROY ;
@@ -4244,8 +4244,8 @@ variable SAVED-ERR   \ fd 2's capture file while the pipe holds fd 2
    M MODEL:CANCEL ASSERT
    AWAIT-CODE MODEL:E-CANCELLED = ASSERT
    SENDS-SINCE 1 = ASSERT
-   ROWS-SINCE 2 = ASSERT
-   s" outcome" ROW s" cancelled" STR-IS
+   RECORDS-SINCE 2 = ASSERT
+   s" outcome" RECORDED s" cancelled" STR-IS
    0 M MODEL:RESEND-WAIT! ;
 
 
@@ -4432,14 +4432,14 @@ variable GET-CANCELLED   \ CANCEL-GET's CANCEL answer
    NOTE$ M MODEL:LOG-NOTE!
    s" error" s" MODEL:E-UNAVAILABLE status 503: overloaded in # ms" NOTED PLACE+
    SB-COUNT LINES {: same:n before:n :}
-   true ROW-FAIL !
+   true RECORDER-FAIL !
    RESEND-MARK
    s" http-busy" MODEL-PEER:FAIL-NEXT
    PURPOSE s" valid" PREP M MODEL:START
    SERVE-SETTLED ASSERT
    M MODEL:RESEND-DUE 0= ASSERT
    AWAIT-CODE MODEL:E-UNAVAILABLE = ASSERT
-   false ROW-FAIL !
+   false RECORDER-FAIL !
    M MODEL:RECORD-FAULT E-RECORDER = ASSERT
    SENDS-SINCE 1 = ASSERT
    same before ONE-LINE
@@ -4447,18 +4447,18 @@ variable GET-CANCELLED   \ CANCEL-GET's CANCEL answer
    s" " M MODEL:LOG-NOTE! ;
 
 
-\ A recorder that records the row, then has the peer answer the next send
-\ 503 after the first row since RESEND-MARK.
-: BUSY-ROW ( n str -- n )
+\ A recorder that records the call, then has the peer answer the next send
+\ 503 after the first record since RESEND-MARK.
+: BUSY-RECORD ( n str -- n )
    TEST-RECORD
-   ROWS-SINCE 1 = if s" http-busy" MODEL-PEER:FAIL-NEXT then ;
+   RECORDS-SINCE 1 = if s" http-busy" MODEL-PEER:FAIL-NEXT then ;
 
 
 \ With RESEND-WAIT! a resend the provider answers 503 again rests again:
 \ each failed send writes its one rest line, naming its resend, and no failure
 \ line, and the third send is served.
 : RESTS-AGAIN ( -- )
-   0 [: BUSY-ROW ;] [: TEST-REJECT ;] M MODEL:RECORDER!
+   0 [: BUSY-RECORD ;] [: TEST-REJECT ;] M MODEL:RECORDER!
    1 M MODEL:RESEND-WAIT!
    NOTE$ M MODEL:LOG-NOTE!
    s" warn" s" MODEL:E-UNAVAILABLE status 503: overloaded in # ms, unavailable" NOTED
@@ -4470,8 +4470,8 @@ variable GET-CANCELLED   \ CANCEL-GET's CANCEL answer
    AWAIT-CODE 0= ASSERT
    M MODEL:CONTENT$ TRUE-CONTENT$ STR:= ASSERT
    SENDS-SINCE 3 = ASSERT
-   ROWS-SINCE 3 = ASSERT
-   s" outcome" ROW s" ok" STR-IS
+   RECORDS-SINCE 3 = ASSERT
+   s" outcome" RECORDED s" ok" STR-IS
    REST-COUNT same 1+ = ASSERT
    0 1 2 REST-IS again before 1+ ONE-REST
    TEST-RECORDER
@@ -4498,18 +4498,18 @@ variable GET-CANCELLED   \ CANCEL-GET's CANCEL answer
 
 
 \ CANCELs the resting M, which lands E-CANCELLED with one send since
-\ RESEND-MARK, its cancelled row not throttled.
+\ RESEND-MARK, its cancelled record not throttled.
 : REST-CUT ( -- )
    M MODEL:CANCEL ASSERT
    AWAIT-CODE MODEL:E-CANCELLED = ASSERT
    SENDS-SINCE 1 = ASSERT
-   s" outcome" ROW s" cancelled" STR-IS
+   s" outcome" RECORDED s" cancelled" STR-IS
    UNTHROTTLED
    0 M MODEL:RESEND-WAIT!
    s" " M MODEL:LOG-NOTE! ;
 
 
-\ A 429 with the Retry-After rests ms to a second more, and its row is
+\ A 429 with the Retry-After rests ms to a second more, and its record is
 \ throttled.
 : RETRY-RESTS ( str n -- )
    {: seconds:str ms:n :}
@@ -4541,10 +4541,10 @@ variable GET-CANCELLED   \ CANCEL-GET's CANCEL answer
    M MODEL:RESEND-DUE {: due:n :}
    due t0 - ms 1000000 * >= ASSERT
    due mono-ns - ms 1000 + 1000000 * <= ASSERT
-   s" fault" ROW MODEL:E-UNAVAILABLE INT-IS ;
+   s" fault" RECORDED MODEL:E-UNAVAILABLE INT-IS ;
 
 
-\ RESTS-FROM, its row not throttled.
+\ RESTS-FROM, its record not throttled.
 : EVENT-RESTS ( str str n -- ) RESTS-FROM UNTHROTTLED REST-CUT ;
 
 
@@ -4557,7 +4557,7 @@ variable GET-CANCELLED   \ CANCEL-GET's CANCEL answer
 
 
 \ A 503 whose body's error is coded slow_down rests the wait its headers ask,
-\ and its row is throttled.
+\ and its record is throttled.
 : SLOW-BODY ( -- )
    s" http-slow" s" " 4000 RESTS-FROM
    THROTTLED
@@ -4573,8 +4573,8 @@ variable GET-CANCELLED   \ CANCEL-GET's CANCEL answer
    REST-CUT ;
 
 
-\ A failed response coded slow_down rests, its row throttled, and is sent
-\ again; the served resend's row is not. The rows name each send's resend,
+\ A failed response coded slow_down rests, its record throttled, and is sent
+\ again; the served resend's record is not. The records name each send's resend,
 \ neither held, and the call answers its one resend.
 : SLOW-DOWN ( -- )
    1 M MODEL:RESEND-WAIT!
@@ -4582,18 +4582,18 @@ variable GET-CANCELLED   \ CANCEL-GET's CANCEL answer
    s" failed-slow" MODEL-PEER:FAIL-NEXT
    PURPOSE s" valid" PREP M MODEL:START
    SERVE-TO-REST
-   ROWS-SINCE 1 = ASSERT
-   s" outcome" ROW s" failed" STR-IS
-   s" http_status" ROW 200 INT-IS
-   s" resend" ROW 0 INT-IS
+   RECORDS-SINCE 1 = ASSERT
+   s" outcome" RECORDED s" failed" STR-IS
+   s" http_status" RECORDED 200 INT-IS
+   s" resend" RECORDED 0 INT-IS
    THROTTLED
    AWAIT-CODE 0= ASSERT
    M MODEL:CONTENT$ TRUE-CONTENT$ STR:= ASSERT
    SENDS-SINCE 2 = ASSERT
-   ROWS-SINCE 2 = ASSERT
-   s" outcome" ROW s" ok" STR-IS
-   s" resend" ROW 1 INT-IS
-   s" held_ms" ROW 0 INT-IS
+   RECORDS-SINCE 2 = ASSERT
+   s" outcome" RECORDED s" ok" STR-IS
+   s" resend" RECORDED 1 INT-IS
+   s" held_ms" RECORDED 0 INT-IS
    M MODEL:RESENDS 1 = ASSERT
    M MODEL:HELD-MS 0= ASSERT
    UNTHROTTLED
@@ -4638,14 +4638,14 @@ variable GET-CANCELLED   \ CANCEL-GET's CANCEL answer
    60000 61000 1 REST-IS
    [: STOPPED-REST ;] WAKE-TRIES {: same:n before:n :}
    SENDS-SINCE 1 = ASSERT
-   ROWS-SINCE 2 = ASSERT
-   s" outcome" ROW s" cancelled" STR-IS
+   RECORDS-SINCE 2 = ASSERT
+   s" outcome" RECORDED s" cancelled" STR-IS
    same before ONE-REST ;
 
 
 \ With TIER-RESEND! on, a CANCEL of a send that landed E-TIER at the flex
 \ tier, before the tier machine senses it, answers true and keeps it from
-\ being sent again: AWAIT throws E-CANCELLED, the tier_unavailable row
+\ being sent again: AWAIT throws E-CANCELLED, the tier_unavailable record
 \ followed by a cancelled one, and the send's warning that it goes again,
 \ naming the note, is written once and stands, as a rest's line does.
 : LANDED-TIER-CANCEL ( -- )
@@ -4661,8 +4661,8 @@ variable GET-CANCELLED   \ CANCEL-GET's CANCEL answer
    PURPOSE s" flex-then" PREP CANCELLED-LANDING MODEL:E-CANCELLED = ASSERT
    LANDED-CANCELLED @ 0<> ASSERT
    SENDS-SINCE 1 = ASSERT
-   ROWS-SINCE 2 = ASSERT
-   s" outcome" ROW s" cancelled" STR-IS
+   RECORDS-SINCE 2 = ASSERT
+   s" outcome" RECORDED s" cancelled" STR-IS
    same before ONE-LINE
    s" " M MODEL:LOG-NOTE!
    false M MODEL:TIER-RESEND! ;
@@ -4677,7 +4677,7 @@ variable GET-CANCELLED   \ CANCEL-GET's CANCEL answer
    s" flex" M MODEL:SERVICE-TIER!
    1 M MODEL:RESEND-WAIT!
    NOTE$ M MODEL:LOG-NOTE!
-   0 [: BUSY-ROW ;] [: TEST-REJECT ;] M MODEL:RECORDER!
+   0 [: BUSY-RECORD ;] [: TEST-REJECT ;] M MODEL:RECORDER!
    s" warn" s" MODEL:E-UNAVAILABLE status 503: overloaded in # ms, unavailable" NOTED
    0 1 1 REST-IS
    REST-COUNT LINES {: same:n before:n :}
@@ -4686,9 +4686,9 @@ variable GET-CANCELLED   \ CANCEL-GET's CANCEL answer
    AWAIT-CODE 0= ASSERT
    M MODEL:CONTENT$ TRUE-CONTENT$ STR:= ASSERT
    SENDS-SINCE 3 = ASSERT
-   ROWS-SINCE 3 = ASSERT
-   s" outcome" ROW s" ok" STR-IS
-   s" requested_tier" ROW NULL-IS
+   RECORDS-SINCE 3 = ASSERT
+   s" outcome" RECORDED s" ok" STR-IS
+   s" requested_tier" RECORDED NULL-IS
    NO-TIER
    LINES before 2 + = ASSERT
    REST-COUNT same 1+ = ASSERT
@@ -4710,19 +4710,19 @@ variable GET-CANCELLED   \ CANCEL-GET's CANCEL answer
    AWAIT-CODE 0= ASSERT
    M MODEL:CONTENT$ TRUE-CONTENT$ STR:= ASSERT
    SENDS-SINCE 2 = ASSERT
-   ROWS-SINCE 2 = ASSERT
-   s" outcome" ROW s" ok" STR-IS
-   s" requested_tier" ROW s" flex" STR-IS
+   RECORDS-SINCE 2 = ASSERT
+   s" outcome" RECORDED s" ok" STR-IS
+   s" requested_tier" RECORDED s" flex" STR-IS
    s" service_tier" SENT s" flex" STR-IS
    0 M MODEL:RESEND-WAIT! ;
 
 
-\ A recorder that records the row, then, at the first row since RESEND-MARK,
+\ A recorder that records the call, then, at the first record since RESEND-MARK,
 \ signals STOP-READY and waits for STOP-GO in the kernel, where a halt is not
 \ served: the starter's halt is pending as ACCOUNT returns.
-: HALT-ROW ( n str -- n )
+: HALT-RECORD ( n str -- n )
    TEST-RECORD
-   ROWS-SINCE 1 = if STOP-READY TASK:SIGNAL-SEM STOP-GO TASK:WAIT-SEM then ;
+   RECORDS-SINCE 1 = if STOP-READY TASK:SIGNAL-SEM STOP-GO TASK:WAIT-SEM then ;
 
 
 \ With TIER-RESEND! on, a halt of the starter pending once a send that landed
@@ -4732,7 +4732,7 @@ variable GET-CANCELLED   \ CANCEL-GET's CANCEL answer
 : TIER-HALT ( -- )
    true M MODEL:TIER-RESEND!
    s" flex" M MODEL:SERVICE-TIER!
-   0 [: HALT-ROW ;] [: TEST-REJECT ;] M MODEL:RECORDER!
+   0 [: HALT-RECORD ;] [: TEST-REJECT ;] M MODEL:RECORDER!
    0 STOP-READY TASK:SEMAPHORE-INIT
    0 STOP-GO TASK:SEMAPHORE-INIT
    RESEND-MARK
@@ -4746,7 +4746,7 @@ variable GET-CANCELLED   \ CANCEL-GET's CANCEL answer
       err OF drop ENDOF
    ;MATCH
    SENDS-SINCE 1 = ASSERT
-   ROWS-SINCE 1 = ASSERT
+   RECORDS-SINCE 1 = ASSERT
    M MODEL:CANCEL 0= ASSERT
    AWAIT-CODE MODEL:E-TIER = ASSERT
    TEST-RECORDER
@@ -4794,7 +4794,7 @@ variable GATE-OPENED   \ whether the gate let call 1's reply go
 : GATE-RECORD ( n str -- n ) GATE-WAIT TEST-RECORD ;
 : TIER-LOST-WAKE ( -- )
    1 SETUP-CALL
-   false ROW-FAIL !
+   false RECORDER-FAIL !
    false GATE-OPENED !
    true M MODEL:TIER-RESEND!
    s" flex" M MODEL:SERVICE-TIER!
@@ -4830,7 +4830,7 @@ variable GATE-OPENED   \ whether the gate let call 1's reply go
 \ rests: the round's park returns at once.
 : REST-LOST-WAKE ( -- )
    1 SETUP-CALL
-   false ROW-FAIL !
+   false RECORDER-FAIL !
    false GATE-OPENED !
    60000 M MODEL:RESEND-WAIT!
    0 [: GATE-RECORD ;] [: TEST-REJECT ;] M MODEL:RECORDER!
@@ -5257,18 +5257,18 @@ variable COUNTED-U
 \ A count's journal input is a generation input's with kind input_tokens and
 \ the count endpoint; its record holds empty content and the recorder records
 \ it as kind input_tokens. The same count again replays from the journal with
-\ no request and no row and answers the same count. A journaled CHAT then sends
+\ no request and no record and answers the same count. A journaled CHAT then sends
 \ the counted request unrebuilt, under the journal input a fresh build gives.
 \ The recorder stays until OPEN, so the call is opened again for the cases after.
 : COUNT-JOURNAL ( -- )
    CAPTURE
    TEST-RECORDER
-   0 ROWS-MADE ! false ROW-FAIL !
+   0 RECORDS-MADE ! false RECORDER-FAIL !
    PURPOSE s" valid" PREP
    M MODEL:COUNT-INPUT {: tokens:n :}
    tokens MODEL-PEER:SENT$ STR:LEN = ASSERT
-   ROWS-MADE @ 1 = ASSERT
-   s" kind" ROW s" input_tokens" STR-IS
+   RECORDS-MADE @ 1 = ASSERT
+   s" kind" RECORDED s" input_tokens" STR-IS
    RECORD$ s" content" MEMBER s" " STR-IS
    SB-RESET
    S\" {\qkind\q:\qinput_tokens\q,\qconfiguration\q:{\qbackend\q:\qopenai-responses\q," SB-APPEND
@@ -5284,7 +5284,7 @@ variable COUNTED-U
    PURPOSE s" valid" PREP
    M MODEL:COUNT-INPUT tokens = ASSERT
    MODEL-PEER:CALLS@ calls = ASSERT
-   ROWS-MADE @ 1 = ASSERT
+   RECORDS-MADE @ 1 = ASSERT
    CAPTURE
    PURPOSE M MODEL:CHAT TRUE-CONTENT$ STR:= ASSERT
    PURPOSE s" valid" ASK
@@ -5427,16 +5427,16 @@ variable COUNTED-U
 : COMPACT-JOURNAL ( -- )
    CAPTURE
    TEST-RECORDER
-   0 ROWS-MADE ! false ROW-FAIL !
+   0 RECORDS-MADE ! false RECORDER-FAIL !
    s" high" M MODEL:EFFORT!
    PURPOSE s" valid" PREP CALLED$ ITEM
    M MODEL:COMPACT
    MODEL-PEER:SENT$ STR:LEN {: body-u:n :}
-   ROWS-MADE @ 1 = ASSERT
-   s" kind" ROW s" compaction" STR-IS
-   s" effort" ROW NULL-IS
+   RECORDS-MADE @ 1 = ASSERT
+   s" kind" RECORDED s" compaction" STR-IS
+   s" effort" RECORDED NULL-IS
    RECORD$ s" configuration" MEMBER s" effort" HAS? 0= ASSERT
-   s" input_tokens" ROW 11 INT-IS
+   s" input_tokens" RECORDED 11 INT-IS
    s" kind" USAGE s" compaction" STR-IS
    s" input_tokens" USAGE 11 INT-IS
    RECORD$ s" content" MEMBER s" " STR-IS
@@ -5541,16 +5541,16 @@ variable COUNTED-U
 : COMPACT-REPLY ( -- )
    CAPTURE
    TEST-RECORDER
-   0 ROWS-MADE ! false ROW-FAIL !
+   0 RECORDS-MADE ! false RECORDER-FAIL !
    s" auto" M MODEL:SERVICE-TIER!
    PURPOSE s" bad-compact" PREP
    M COMPACT-CODE MODEL:E-RESPONSE = ASSERT
-   ROWS-MADE @ 1 = ASSERT
-   s" input_tokens" ROW 11 INT-IS
-   s" requested_tier" ROW s" auto" STR-IS
-   s" service_tier" ROW s" flex" STR-IS
-   s" served_model" ROW s" test-compaction-1127" STR-IS
-   s" served_at" ROW 0 INT-IS
+   RECORDS-MADE @ 1 = ASSERT
+   s" input_tokens" RECORDED 11 INT-IS
+   s" requested_tier" RECORDED s" auto" STR-IS
+   s" service_tier" RECORDED s" flex" STR-IS
+   s" served_model" RECORDED s" test-compaction-1127" STR-IS
+   s" served_at" RECORDED 0 INT-IS
    PURPOSE s" bad-compact" UNTOUCHED
    M MODEL:CLOSE SETUP ;
 
@@ -5845,7 +5845,7 @@ $2000000 constant STALL-U
    s" 1000 tokens, tokens 0 of 1000, requests 499 of 500" SB-APPEND
    SB-LOGGED ;
 
-\ A held chat's row and call answer the ms it was held, at least from its
+\ A held chat's record and call answer the ms it was held, at least from its
 \ start to the time it was due, as its first send.
 : HELD-RECORDED ( -- )
    s" window-empty" REPORTS
@@ -5858,10 +5858,10 @@ $2000000 constant STALL-U
    c MODEL:RESEND-DUE {: due:n :}
    due 0<> ASSERT
    c MODEL:AWAIT
-   s" held_ms" ROW JSON:>N {: held:n :}
+   s" held_ms" RECORDED JSON:>N {: held:n :}
    held due t1 - 1000000 / >= ASSERT
    c MODEL:HELD-MS held = ASSERT
-   s" resend" ROW 0 INT-IS
+   s" resend" RECORDED 0 INT-IS
    c MODEL:CLOSE ;
 
 \ A paced chat its window is short for is held, unsent, until the window
@@ -6010,7 +6010,7 @@ $2000000 constant STALL-U
    1 PACED-CALL
    1 CALL {: c:^ :}
    0 [: TEST-RECORD ;] [: TEST-REJECT ;] c MODEL:RECORDER!
-   ROWS-MADE @ {: rows:n :}
+   RECORDS-MADE @ {: made:n :}
    MODEL-PEER:CALLS@ {: calls:n :}
    PURPOSE s" valid" PREP M MODEL:START
    M MODEL:RESEND-DUE 0<> ASSERT
@@ -6023,21 +6023,21 @@ $2000000 constant STALL-U
    c MODEL:REQUEST-STOP
    AWAIT-CODE-1 MODEL:E-CANCELLED = ASSERT
    mono-ns t0 - PROMPT-NS < ASSERT
-   ROWS-MADE @ rows = ASSERT
+   RECORDS-MADE @ made = ASSERT
    MODEL-PEER:CALLS@ calls = ASSERT
    c MODEL:CLOSE ;
 
 \ How long a held chat is held before CANCEL lands it.
 50 constant CANCEL-AFTER-MS
 
-\ A held chat CANCELled after CANCEL-AFTER-MS lands with no row and answers
+\ A held chat CANCELled after CANCEL-AFTER-MS lands with no record and answers
 \ the ms it was held, at least that; window-empty's 3 s refill keeps it held.
 : CANCELLED-HOLD-MS ( -- )
    PURPOSE s" window-empty" REPORTS
    1 PACED-CALL
    1 CALL {: c:^ :}
    0 [: TEST-RECORD ;] [: TEST-REJECT ;] c MODEL:RECORDER!
-   ROWS-MADE @ {: rows:n :}
+   RECORDS-MADE @ {: made:n :}
    s" assemble" c MODEL:PURPOSE!
    s" valid" c START-CHAT
    c MODEL:RESEND-DUE 0<> ASSERT
@@ -6045,7 +6045,7 @@ $2000000 constant STALL-U
    begin mono-ns ends >= until
    c MODEL:CANCEL ASSERT
    AWAIT-CODE-1 MODEL:E-CANCELLED = ASSERT
-   ROWS-MADE @ rows = ASSERT
+   RECORDS-MADE @ made = ASSERT
    c MODEL:HELD-MS CANCEL-AFTER-MS >= ASSERT
    c MODEL:CLOSE ;
 
