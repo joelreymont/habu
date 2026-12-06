@@ -25,7 +25,7 @@ EXPORT TFAM:PF-REC@
    THEN
    idx fs SM-FIELD-SCHEMA@ SCHEMA-ROOT@ SCHEMA-ROOT+ drop ;
 
-: SM-EMIT-ROWS ( n n n -- )
+: SM-EMIT-VARIANTS ( n n n -- )
    {: fam:n fs:n fc:n :}
    SCHEMA-ROOT-N@ {: rstart:n :}
    0 BEGIN dup fc < WHILE
@@ -49,7 +49,7 @@ public
 \ dictionary entries.
 : GENERATE ( n -- ) {: fam:n :}
    fam TFAM-FLD-COUNT@ {: fc:n :}
-   fam  fam TFAM-FLD-START@  fc  SM-EMIT-ROWS
+   fam  fam TFAM-FLD-START@  fc  SM-EMIT-VARIANTS
    DECL-REPLAY:RP-ACTIVE? IF fam TDECL-CTOR-REPLAY EXIT THEN
    fam TDECL-PROD-WORDS ;
 

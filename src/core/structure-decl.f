@@ -21,9 +21,9 @@ EXPORT SCHEMA-REG:SCHEMA-PARAM?
 \ Transient parse state, not declaration state: STRUCTURE is top-level
 \ interpret-only, so one declaration runs at a time.
 variable FAM        \ family id of the open member
-variable FLDBASE    \ the open member's first field row (field range start)
+variable FLDBASE    \ the open member's first field (field range start)
 variable NFLD       \ field count of the open member
-variable SD-FLDS    \ field rows the declaration's closed members added
+variable SD-FLDS    \ fields the declaration's closed members added
 variable SD-CELLS      \ running field cell width (next field's slot / byte offset)
 variable SD-ITEMS   \ MAKE's inputs so far: one per FIELD, one per buffer cell
 variable SEEN-FIELD \ a FIELD has appeared (header clauses must precede fields)
@@ -31,24 +31,24 @@ variable POINTEE    \ resolving the pointee of `^`: the declared family may be n
 PTR-VARIABLE BASE-A   variable BASE-U   \ a wrap's base token
 PTR-VARIABLE NAME-A   variable NAME-U   \ a wrap's name as written
 
-\ The members of the open declaration, one row each: a MUTUAL lists several, a
+\ The members of the open declaration, one record each: a MUTUAL lists several, a
 \ plain STRUCTURE is one member and no list. A member is listed, open or closed:
-\   listed: its family row added, no fields; a row whose flag is set. It is named
+\   listed: its family record added, no fields; a record whose flag is set. It is named
 \     only beneath `^` (FIELD-FAM?), a STRUCTURE for it opens it (MEMBER) and
 \     ;MUTUAL rejects it (UNDECLARED).
 \   open: the family FAM holds, its STRUCTURE body being read; named only beneath
 \     `^` as its owner (FIELD-FAM?).
 \   closed: neither; its ;STRUCTURE set its field range and width in its family
-\     row, it is any family, and a second STRUCTURE for it is a duplicate (MEMBER).
+\     record, it is any family, and a second STRUCTURE for it is a duplicate (MEMBER).
 \ The close judges and generates every member in the order their `;STRUCTURE`
 \ was read: at ;MUTUAL, or at a plain STRUCTURE's ;STRUCTURE. A member may hold
 \ another by value only once that one is closed, so close order generates a held
-\ member before its holder. A row holds the name as listed (its span in
+\ member before its holder. A record holds the name as listed (its span in
 \ MEM-NAMES), the family, the listed flag, the first pointee naming it while
 \ listed (its span in MEM-PTEES, M.PTEE-U 0 for none: SD-REACH), its close
 \ rank (M.CLOSE: the members closed before it, 0 until its ;STRUCTURE) and
 \ whether it is OPAQUE (M.OPAQUE, set as the declaration ends: MEM-END-DECL);
-\ arity and field range are the family row's.
+\ arity and field range are the family record's.
 0 constant M.NAME-U
 1 constant M.FAM
 2 constant M.LISTED
@@ -61,7 +61,7 @@ SCRATCH-VARIABLE MEM-NAMES-CAP
 PTR-U8-TABLE-VARIABLE MEM-PTEES
 SCRATCH-VARIABLE MEM-PTEES-CAP
 PTR-VARIABLE MEM-P
-SCRATCH-VARIABLE MEM-CAP              \ in rows
+SCRATCH-VARIABLE MEM-CAP              \ in records
 variable MEM-N                        \ members of the open declaration
 0 MEM-N !
 variable MEM-CLOSED                   \ its members closed so far: the next rank
@@ -101,12 +101,12 @@ variable MEM-LAST                     \ members of the declaration last ended
    MEM-OF {: i:n :}  i 0 < IF NO EXIT THEN  i MEM-LISTED@ ;
 
 PTR-VARIABLE SD-ARGS
-SCRATCH-VARIABLE SD-ARGS-CAP          \ in rows
+SCRATCH-VARIABLE SD-ARGS-CAP          \ in entries
 variable SD-ARG-N
 
 \ The first pointee naming the open member while it takes no scope or region,
 \ as written; a later scope or region parameter is rejected there. Each member
-\ has its own: one named while the member is listed waits in its row (SD-REACH)
+\ has its own: one named while the member is listed waits in its record (SD-REACH)
 \ and MEM-BEGIN loads it here; one named while its family is open, in any
 \ declaration, is set here as it is read.
 PTR-VARIABLE SELF-A   variable SELF-U
@@ -618,7 +618,7 @@ variable SD-QUOT-AT
 \ Beneath a `^`, judges the family fam named s before its arguments, which
 \ a scope or region slot would reject first. A pointee naming a member that
 \ takes no scope or region is that member's first pointee when it has none: the
-\ open member's in SELF-A, a listed member's in its row.
+\ open member's in SELF-A, a listed member's in its record.
 : SD-REACH ( str n -- ) {: s:str fam:n :}
    POINTEE @ 0= IF EXIT THEN
    fam FAM @ = {: self:bool :}
@@ -1010,7 +1010,7 @@ EXPORT CHECK:UNSEEN-COVERS?
    s" duplicate family" SD-DUP-FIX$ TFAM:E-TFAM-DUP DECL-REJECT:EXPECT
    TFAM-ACTIVE-PKG$ TDECL-VIS ns
    ar TK-PRODUCT TFAM-DECL ;
-\ Opens family fam's fields: they follow the committed rows and the rows of the
+\ Opens family fam's fields: they follow the committed fields and the fields of the
 \ members closed before it.
 : SD-OPEN ( n -- )
    FAM !
@@ -1063,7 +1063,7 @@ EXPORT CHECK:UNSEEN-COVERS?
    SD-ADDR-ARM ;
 
 \ Opens member i: its fields follow, its header clauses and a replay's field
-\ names repeat only within it, and SELF-A holds the first pointee its row
+\ names repeat only within it, and SELF-A holds the first pointee its record
 \ recorded while it was listed, none if it has none.
 : MEM-BEGIN ( n -- ) {: i:n :}
    i M.FAM MEM-CELL @ SD-OPEN
@@ -1075,7 +1075,7 @@ EXPORT CHECK:UNSEEN-COVERS?
    0 i M.LISTED MEM-CELL !
    DECL-EVENT:MEMBER ;
 \ ;STRUCTURE: the open member is closed, its field range and width set, its
-\ row given the next close rank.
+\ record given the next close rank.
 : MEM-END ( -- )
    SD-SHAPE
    SD-FLDS @ NFLD @ + SD-FLDS !
@@ -1138,7 +1138,7 @@ EXPORT CHECK:UNSEEN-COVERS?
    CLAUSES
    ns CLOSE-ALL ;
 
-\ A header in the MUTUAL list: the member is listed, its family row added.
+\ A header in the MUTUAL list: the member is listed, its family record added.
 : LIST-ENTRY ( str -- )
    dup DECL-REJECT:FAMILY!
    dup DECL-FAMILY-NAME STR:LEN 0= IF
@@ -1208,7 +1208,7 @@ EXPORT CHECK:UNSEEN-COVERS?
 : MUTUAL-DRIVE ( -- ) LIST BEGIN MUTUAL-STEP UNTIL ;
 
 \ Both exits clear the member table: a later family may reuse a rejected
-\ member's id. Each row first keeps its OPAQUE flag for MEMBERS-LEFT.
+\ member's id. Each record first keeps its OPAQUE flag for MEMBERS-LEFT.
 : MEM-END-DECL ( -- )
    MEM-N @ 0 ?do
       i M.FAM MEM-CELL @ TFAM-OPAQUE? IF -1 ELSE 0 THEN

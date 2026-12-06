@@ -394,7 +394,7 @@ variable TF-PK-N   0 TF-PK-N !
 13 cells constant TF.FLD-COUNT-OFF
 14 cells constant TF.SCHEMA-ROOT-OFF
 15 cells constant TF.DERIVE-OFF
-\ TF.TAILNEXT: next family id (+1) in this row's tail bucket, 0 at the end of the
+\ TF.TAILNEXT: next family id (+1) in this family's tail bucket, 0 at the end of the
 \ chain. It is the registry's own lookup index (TFX-* below), which is why it
 \ lives in the record rather than in a side table that could drift from it.
 16 cells constant TF.TAILNEXT-OFF
@@ -497,7 +497,7 @@ private
 : TFAM-LAYOUT? ( n -- bool ) {: id:n :}
    id TFAM-PRODUCT? id TFAM-SUM? or id TFAM-ENUM? or ;
 
-\ --- opt-in derived words: a DERIVE clause marks the family row; the sumtype
+\ --- opt-in derived words: a DERIVE clause marks the family record; the sumtype
 \ generator emits the derived words and the ctor-word predicate below recognizes
 \ their fixed tails like generated constructors.
 1 constant DRV-EQ
@@ -565,8 +565,8 @@ private
 
 \ TFM-EPOCH dates the family facts memo (TFM, further down). Every event that can
 \ change a memoized answer moves it: the four mutators below, a variant or field
-\ row appended, the field commit watermark moving, and any rewind that retires a
-\ family, variant or field row. Rows never change in place otherwise, so an
+\ record appended, the field commit watermark moving, and any rewind that retires a
+\ family, variant or field record. Records never change in place otherwise, so an
 \ answer stamped with the current epoch is still the answer a walk would give.
 \ It starts at 1 so a zeroed memo cell never looks current.
 
@@ -584,7 +584,7 @@ variable TFM-EPOCH   1 TFM-EPOCH !
 : TFAM-KIND! ( n n -- ) swap TF-REC@ TF.KIND !  TFM-EPOCH+ ;
 
 \ An empty range (count 0) is stored as start 0 count 0, never at the
-\ store's high-water: it names no row, so its start is the same whatever
+\ store's high-water: it names no record, so its start is the same whatever
 \ an earlier file left in the store.
 : TFAM-VAR-RANGE! ( n n n -- ) {: id:n s:n c:n :}
    c 0= IF 0 ELSE s THEN id TF-REC@ TF.VAR-START !
@@ -615,9 +615,9 @@ variable PF-GEN   variable PF-GEN-N
 : TFAM-NAME-MATCH? ( str n -- bool ) {: ns:str id:n :}
    id TFAM-NAME$ ns STR:= ;
 
-\ --- tail index (TFX). TFAM-FIND-IN asks about one tail, so it walks the rows
-\ sharing its hash bucket instead of [0, TFAM-N). Rows are pushed on their
-\ bucket in id order and retired newest-first, so a retired row is always at its
+\ --- tail index (TFX). TFAM-FIND-IN asks about one tail, so it walks the records
+\ sharing its hash bucket instead of [0, TFAM-N). Records are pushed on their
+\ bucket in id order and retired newest-first, so a retired record is always at its
 \ bucket head and rewinding TFAM-N is the chain's retirement. The bucket count
 \ follows the record arena's capacity; a capacity change or a rewind outside the
 \ retire seam rebuilds the whole index.
@@ -648,16 +648,16 @@ variable TFX-CUR              \ private bucket-walk cursor
 : TFX-HASH ( str -- n ) {: ns:str :}
    FNV:BASIS ns FNV:BYTES TFX-SLOTS 1 - and ;
 
-: TFX-ROW-BKT ( n -- ^n ) {: id:n :}
+: TFX-ID-BKT ( n -- ^n ) {: id:n :}
    id TFAM-NAME$ TFX-HASH TFX-BKT ;
 
 : TFX-PUSH ( n -- ) {: id:n :}
-   id TFX-ROW-BKT {: b:^ :}
+   id TFX-ID-BKT {: b:^ :}
    b @ id TF-REC@ TF.TAILNEXT !
    id 1 + b ! ;
 
 : TFX-POP ( n -- ) {: id:n :}
-   id TFX-ROW-BKT {: b:^ :}
+   id TFX-ID-BKT {: b:^ :}
    id TF-REC@ TF.TAILNEXT @ b ! ;
 
 : TFX-BKTS-CLEAR ( -- )
@@ -667,7 +667,7 @@ variable TFX-CUR              \ private bucket-walk cursor
    REPEAT drop ;
 
 \ Keep the load factor at or below one half, so a bucket walk stays a handful of
-\ rows however many families the program declares.
+\ records however many families the program declares.
 : TFX-SLOTS-NEED ( -- n )
    TFX-SLOTS-INIT
    BEGIN dup TF-CAP 2 * < WHILE 2 * REPEAT ;
@@ -698,8 +698,8 @@ variable TFX-CUR              \ private bucket-walk cursor
    TFAM-N @ TFX-HI @ < or
    TFX-CAP @ TF-CAP <> or IF TFX-BUILD THEN ;
 
-\ Pops rows [newn, TFAM-N) before TFAM-N rewinds to newn, newest first so each
-\ popped row is at its bucket head.
+\ Pops records [newn, TFAM-N) before TFAM-N rewinds to newn, newest first so each
+\ popped record is at its bucket head.
 : TFX-RETIRE ( n -- ) {: newn:n :}
    TFX-READY @ 0= IF EXIT THEN
    TFAM-N @ 1 -
@@ -709,9 +709,9 @@ variable TFX-CUR              \ private bucket-walk cursor
    REPEAT drop
    newn TFX-HI ! ;
 
-\ The row is already inside [0, TFAM-N) by the time its fields are written, so
+\ The record is already inside [0, TFAM-N) by the time its fields are written, so
 \ the caller runs TFX-ENSURE BEFORE committing the slot — a rebuild here would
-\ chain the new row once and this push would chain it a second time.
+\ chain the new record once and this push would chain it a second time.
 : TFX-ADD ( n -- ) {: id:n :}
    id TFX-PUSH
    TFAM-N @ TFX-HI ! ;
@@ -769,7 +769,7 @@ variable TFX-CUR              \ private bucket-walk cursor
    0 r TF.AT-SYM !
    REQUIRES:FILE@ r TF.FILE !
    REQUIRES:SEAL@ r TF.SEAL !
-   id TFX-ADD                             \ the row's tail is written: it can be found now
+   id TFX-ADD                             \ the record's tail is written: it can be found now
    arity TFAM-PK-RESERVE
    id ;
 NOMINAL-PROVIDER
@@ -846,8 +846,8 @@ variable SUMV-N   0 SUMV-N !
 \ call token and answers no for almost all, so it must not walk the variant
 \ store. It answers the lowest variant id carrying the symbol; a symbol is
 \ written once per variant, so a per-symbol head that keeps its first writer
-\ reproduces it. Variant rows leave only by SUMV-N rewinding, lowest id first,
-\ so a head at a retired row means the symbol has no row left and SVX-TRUNCATE
+\ reproduces it. Variant records leave only by SUMV-N rewinding, lowest id first,
+\ so a head at a retired record means the symbol has no record left and SVX-TRUNCATE
 \ needs no back-link. SVX-HI is the SUMV-N the index covers; every seam that
 \ moves SUMV-N moves it (SUMV-ADD, SVX-TRUNCATE, TFAM-RESET), so a difference
 \ catches a rewind outside those seams. SVX-GEN catches the shared mapping being
@@ -867,7 +867,7 @@ variable SVX-HI
    SUMV-N @ SVX-HI @ < IF 0 SVX-GEN ! THEN ;
 
 \ First writer wins, so the head stays the lowest id the SVX header promises
-\ even if two rows ever carried one symbol.
+\ even if two records ever carried one symbol.
 : SVX-LINK ( n n -- ) {: vid:n sym:n :}
    sym 0= IF EXIT THEN
    sym SVX@ 0 <> IF EXIT THEN
@@ -908,15 +908,15 @@ variable SVX-HI
 \ --- variant indexes (VNX, CPX). SUMV-FIND wants one tail in one family and the
 \ qualified constructor recognizer one tail under one constructor package;
 \ generating an ENUM's constructors asks each once per variant, so a store walk
-\ makes the declaration quadratic in its variants. VNX chains rows by the hash
+\ makes the declaration quadratic in its variants. VNX chains records by the hash
 \ of their family and folded tail: the family is in the key because every
 \ structure has the tails `make` and `unmake`, which by the tail alone put a
-\ row per structure in one bucket. CPX chains the rows that have a constructor
+\ record per structure in one bucket. CPX chains the records that have a constructor
 \ package by the hash of the folded package and folded tail. The exact
 \ comparisons still reject a non-canonical spelling, and every
-\ case-insensitive match sits in one bucket. Rows join VNX in id order in
+\ case-insensitive match sits in one bucket. Records join VNX in id order in
 \ SUMV-ADD and CPX in id order as SUMV-CTOR-PKG! records their packages, and
-\ TFAM-REWIND retires them newest first, so a retired row is always its
+\ TFAM-REWIND retires them newest first, so a retired record is always its
 \ buckets' head. Buckets and links are process-local: a capture drops them and
 \ a capacity change rebuilds them. A store that moved outside those seams is
 \ rebuilt by the next lookup.
@@ -932,7 +932,7 @@ create CPX-B-BOOT   VNX-SLOTS-INIT cells allot
 PERSISTED-PTR-VARIABLE CPX-B-P   CPX-B-BOOT CPX-B-P !
 create CPX-L-BOOT   SUMV-CAP-INIT cells allot
 PERSISTED-PTR-VARIABLE CPX-L-P   CPX-L-BOOT CPX-L-P !
-variable VNX-LCAP   SUMV-CAP-INIT VNX-LCAP !   \ rows each link array holds
+variable VNX-LCAP   SUMV-CAP-INIT VNX-LCAP !   \ records each link array holds
 variable VNX-READY   0 VNX-READY !
 
 variable VNX-HI      0 VNX-HI !      \ SUMV-N the chains cover
@@ -940,9 +940,9 @@ variable VNX-HI      0 VNX-HI !      \ SUMV-N the chains cover
 variable VNX-CAP     0 VNX-CAP !     \ SUMV-CAP the buckets were sized for
 variable VNX-CUR              \ private bucket-walk cursor
 
-: VNX-BKT ( n -- ^n ) {: slot:n :}   \ bucket head: row id + 1, 0 = empty
+: VNX-BKT ( n -- ^n ) {: slot:n :}   \ bucket head: record id + 1, 0 = empty
    slot cells VNX-B-P @ + ;
-: VNX-LINK ( n -- ^n ) {: id:n :}    \ next row id + 1 in the row's bucket
+: VNX-LINK ( n -- ^n ) {: id:n :}    \ next record id + 1 in the record's bucket
    id cells VNX-L-P @ + ;
 : CPX-BKT ( n -- ^n ) {: slot:n :}
    slot cells CPX-B-P @ + ;
@@ -963,11 +963,11 @@ variable VNX-CUR              \ private bucket-walk cursor
    FNV:BASIS ps VNX-FOLD  ts VNX-FOLD
    VNX-SLOTS 1 - and ;
 
-: VNX-ROW-BKT ( n -- ^n ) {: id:n :}
+: VNX-ID-BKT ( n -- ^n ) {: id:n :}
    id SUMV-FAM@ id SUMV-NAME$ VNX-HASH VNX-BKT ;
-: CPX-ROW-BKT ( n -- ^n ) {: id:n :}
+: CPX-ID-BKT ( n -- ^n ) {: id:n :}
    id SUMV-CTOR-PKG$ id SUMV-NAME$ CPX-HASH CPX-BKT ;
-: CPX-ROW? ( n -- bool )   \ has a package, so a CPX chain holds it
+: CPX-CHAINED? ( n -- bool )   \ has a package, so a CPX chain holds it
    SUMV-REC@ SV.CTOR-PKG-U @ 0 <> ;
 
 : CHAIN-PUSH ( n ^n ^n -- ) {: id:n b:^ l:^ :}   \ l: id's link
@@ -976,16 +976,16 @@ variable VNX-CUR              \ private bucket-walk cursor
    l @ b ! ;
 
 : VNX-PUSH ( n -- ) {: id:n :}
-   id  id VNX-ROW-BKT  id VNX-LINK  CHAIN-PUSH ;
+   id  id VNX-ID-BKT  id VNX-LINK  CHAIN-PUSH ;
 : CPX-PUSH ( n -- ) {: id:n :}
-   id  id CPX-ROW-BKT  id CPX-LINK  CHAIN-PUSH ;
+   id  id CPX-ID-BKT  id CPX-LINK  CHAIN-PUSH ;
 
-: VNX-JOIN ( n -- ) {: id:n :}   \ chain a row in both indexes
+: VNX-JOIN ( n -- ) {: id:n :}   \ chain a record in both indexes
    id VNX-PUSH
-   id CPX-ROW? IF id CPX-PUSH THEN ;
-: VNX-LEAVE ( n -- ) {: id:n :}   \ unchain a row from both
-   id CPX-ROW? IF  id CPX-ROW-BKT  id CPX-LINK  CHAIN-POP THEN
-   id VNX-ROW-BKT  id VNX-LINK  CHAIN-POP ;
+   id CPX-CHAINED? IF id CPX-PUSH THEN ;
+: VNX-LEAVE ( n -- ) {: id:n :}   \ unchain a record from both
+   id CPX-CHAINED? IF  id CPX-ID-BKT  id CPX-LINK  CHAIN-POP THEN
+   id VNX-ID-BKT  id VNX-LINK  CHAIN-POP ;
 
 \ The links follow the variant store's capacity and the buckets keep the load
 \ factor at or below one half. Both only ever grow: SUMV-CAP never shrinks.
@@ -1010,15 +1010,15 @@ variable VNX-CUR              \ private bucket-walk cursor
    SUMV-N @ VNX-HI !
    -1 VNX-READY ! ;
 
-\ Three cell reads on every lookup: built, covering exactly the live rows, and
+\ Three cell reads on every lookup: built, covering exactly the live records, and
 \ sized for the store's current capacity.
 : VNX-ENSURE ( -- )
    VNX-READY @ 0=
    SUMV-N @ VNX-HI @ <> or
    VNX-CAP @ SUMV-CAP <> or IF VNX-BUILD THEN ;
 
-\ Pops rows [newn, SUMV-N) before SUMV-N rewinds to newn, newest first, so each
-\ popped row is at its buckets' head.
+\ Pops records [newn, SUMV-N) before SUMV-N rewinds to newn, newest first, so each
+\ popped record is at its buckets' head.
 : VNX-RETIRE ( n -- ) {: newn:n :}
    VNX-READY @ 0= IF EXIT THEN
    SUMV-N @ 1 -
@@ -1072,9 +1072,9 @@ EXPORT CHECKER-RESOLVE:HEAD-ROW
 \ open package's part first, then a top-level package; a head no record holds
 \ stays as given.
 : TFQ-HEAD$ ( str -- str ) {: s:str :}
-   s HEAD-ROW {: row:^ :}
-   row NULL-PTR = IF s EXIT THEN
-   row CK-REC-NAME$ ;
+   s HEAD-ROW {: rec:^ :}
+   rec NULL-PTR = IF s EXIT THEN
+   rec CK-REC-NAME$ ;
 
 : TF-CW-SPLIT? ( str -- bool ) {: s:str :}   \ first non-edge ':' -> TF-CW-COL
    -1 TF-CW-COL !
@@ -1117,8 +1117,8 @@ EXPORT CHECKER-RESOLVE:HEAD-ROW
 \ recognizers that join them, sit beside TF-CTOR-PRIV$ below: a recognizer must
 \ read the spelling from the derivation that generates it, never restate it.
 \ A constructor word's head and tail are its variant's package and tail, so
-\ only the rows in their CPX bucket can be one. A derived word is recognized
-\ from its family, not a row, so only the derived tails still walk the store.
+\ only the records in their CPX bucket can be one. A derived word is recognized
+\ from its family, not a record, so only the derived tails still walk the store.
 : TF-CTOR-QUAL-FIND ( str -- n bool ) {: s:str :}   \ family, found
    s TF-CW-TAIL$ {: t:str :}
    VNX-ENSURE
@@ -1142,7 +1142,7 @@ private
    id SUMV-FAM@ fam = 0= IF RES-FALSE EXIT THEN
    id SUMV-NAME$ ns STR:= ;
 
-\ The lowest matching row: a chain runs newest first, so the last match it meets
+\ The lowest matching record: a chain runs newest first, so the last match it meets
 \ is the lowest.
 : SUMV-FIND ( n str -- n bool ) {: fam:n ns:str :}
    VNX-ENSURE
@@ -1174,7 +1174,7 @@ private
    sc r SV.SCH-COUNT !   pc r SV.PAYCELLS !
    0 r SV.CTOR-SYM !   0 r SV.CTOR-PKG-OFF !   0 r SV.CTOR-PKG-U !
    id VNX-PUSH   SUMV-N @ VNX-HI !
-   SVX-STAMP                              \ a new row has no constructor symbol, so no head
+   SVX-STAMP                              \ a new record has no constructor symbol, so no head
    TFM-EPOCH+
    id ;
 
@@ -1217,12 +1217,12 @@ variable TF-CTOR-U               \ derived-name length
    ms TF-CTOR-TAIL
    TF-CTOR-BUF TF-CTOR-U @ >str ;
 
-\ A private family's generated words are its rows' private spellings, a
-\ product's make and unmake rows included, and its derived words: the
+\ A private family's generated words are its records' private spellings, a
+\ product's make and unmake records included, and its derived words: the
 \ family's private prefix and a tail TFAM-DERIVED-KIND-TAIL? accepts, the
-\ qualified half's rule. A name no row or derived tail spells is the package's
+\ qualified half's rule. A name no record or derived tail spells is the package's
 \ own word: beside a private `SUMTYPE colour`, `undefine COLOUR-MAKE` succeeds.
-: TF-PRIV-NAME? ( str n -- bool ) {: s:str fam:n :}   \ = a row of THIS family?
+: TF-PRIV-NAME? ( str n -- bool ) {: s:str fam:n :}   \ = a record of THIS family?
    fam TFAM-VAR-START@ {: vstart:n :}
    fam TFAM-VAR-COUNT@ 0 ?do
       s  fam TFAM-NAME$ vstart i + SUMV-NAME$ TF-CTOR-PRIV$  STR:=CI
@@ -1294,11 +1294,11 @@ private
    h TFAM-CTOR-PKG? ;
 
 \ shared fields, keyed by (family-id, optional-variant-id, field tail).
-\ PF-N includes the open declaration's provisional rows; PF-COMMIT-N is the
-\ reflection high-water. PF-ADD returns no row id, so an id becomes observable
+\ PF-N includes the open declaration's provisional records; PF-COMMIT-N is the
+\ reflection high-water. PF-ADD returns no record id, so an id becomes observable
 \ only after PF-COMMIT.
 -1 constant PF-NO-VARIANT
-\ A buffer row (STRUCTURE `BUFFER name N`) holds N bytes inline from a whole-cell
+\ A buffer field (STRUCTURE `BUFFER name N`) holds N bytes inline from a whole-cell
 \ slot: its schema is the element, u8, and its cells, ceil(N / CELL), its width.
 1 constant PF-FLAG-BUFFER
 
@@ -1347,8 +1347,8 @@ variable PF-COMMIT-N   0 PF-COMMIT-N !
 
 PF-REC CELL / constant PF-REC-CELLS   \ product-field record stride, in cells
 
-\ Zeroes the product-field records [lo,hi): rows hold only scalar ids and
-\ offsets, so a zeroed row is the canonical absent row and retired rows leave no
+\ Zeroes the product-field records [lo,hi): records hold only scalar ids and
+\ offsets, so a zeroed record is the canonical absent record and retired records leave no
 \ bytes in reflection or snapshot/fixpoint identity.
 
 : PF-SCRUB ( n n -- ) {: lo:n hi:n :}
@@ -1384,11 +1384,11 @@ PF-REC CELL / constant PF-REC-CELLS   \ product-field record stride, in cells
 
 \ --- field owner index (FVX). Every question about one owner's fields (is this
 \ name taken, does this layout overlap, what is this variant's payload) wants
-\ the rows of one (family, variant) pair; an ENUM asks once per field or
-\ variant, so a store walk is quadratic. Rows chain by the hash of their owner;
-\ a bucket can hold other owners' rows, so a reader keeps only its owner's.
-\ Chains run newest first. VNX's discipline: PF-ADD pushes each row in id order,
-\ PF-REWIND pops retired rows newest first while their owner cells are intact.
+\ the records of one (family, variant) pair; an ENUM asks once per field or
+\ variant, so a store walk is quadratic. Records chain by the hash of their owner;
+\ a bucket can hold other owners' records, so a reader keeps only its owner's.
+\ Chains run newest first. VNX's discipline: PF-ADD pushes each record in id order,
+\ PF-REWIND pops retired records newest first while their owner cells are intact.
 \ Buckets and links are process-local: a capture drops them, and a capacity
 \ change or a store moved outside those seams rebuilds them.
 
@@ -1399,34 +1399,34 @@ create FVX-B-BOOT   FVX-SLOTS-INIT cells allot
 PERSISTED-PTR-VARIABLE FVX-B-P   FVX-B-BOOT FVX-B-P !
 create FVX-L-BOOT   PF-CAP-INIT cells allot
 PERSISTED-PTR-VARIABLE FVX-L-P   FVX-L-BOOT FVX-L-P !
-variable FVX-LCAP   PF-CAP-INIT FVX-LCAP !   \ rows the link array holds
+variable FVX-LCAP   PF-CAP-INIT FVX-LCAP !   \ records the link array holds
 variable FVX-READY   0 FVX-READY !
 variable FVX-HI      0 FVX-HI !      \ PF-N the chains cover
 variable FVX-CAP     0 FVX-CAP !     \ PF-CAP the buckets were sized for
 
-: FVX-BKT ( n -- ^n ) {: slot:n :}   \ bucket head: row id + 1, 0 = empty
+: FVX-BKT ( n -- ^n ) {: slot:n :}   \ bucket head: record id + 1, 0 = empty
    slot cells FVX-B-P @ + ;
-: FVX-LINK ( n -- ^n ) {: id:n :}    \ next row id + 1 in the row's bucket
+: FVX-LINK ( n -- ^n ) {: id:n :}    \ next record id + 1 in the record's bucket
    id cells FVX-L-P @ + ;
 
 : FVX-HASH ( n n -- n ) {: fam:n var:n :}
    FNV:BASIS fam FNV:STEP var FNV:STEP
    FVX-SLOTS 1 - and ;
 
-: PF-ROW-OWNER? ( n n ^n -- bool ) {: fam:n var:n r:^ :}
+: PF-OWNER? ( n n ^n -- bool ) {: fam:n var:n r:^ :}
    r PF.FAM @ fam = r PF.VAR @ var = and ;
 
-: FVX-ROW-BKT ( n -- ^n ) {: id:n :}
+: FVX-ID-BKT ( n -- ^n ) {: id:n :}
    id PF-REC@ {: r:^ :}
    r PF.FAM @ r PF.VAR @ FVX-HASH FVX-BKT ;
 
 : FVX-PUSH ( n -- ) {: id:n :}
-   id FVX-ROW-BKT {: b:^ :}
+   id FVX-ID-BKT {: b:^ :}
    b @ id FVX-LINK !
    id 1 + b ! ;
 
 : FVX-POP ( n -- ) {: id:n :}
-   id FVX-ROW-BKT {: b:^ :}
+   id FVX-ID-BKT {: b:^ :}
    id FVX-LINK @ b ! ;
 
 \ The links follow the field store's capacity and the buckets keep the load
@@ -1449,15 +1449,15 @@ variable FVX-CAP     0 FVX-CAP !     \ PF-CAP the buckets were sized for
    PF-N @ FVX-HI !
    -1 FVX-READY ! ;
 
-\ Three cell reads on every lookup: built, covering exactly the live rows, and
+\ Three cell reads on every lookup: built, covering exactly the live records, and
 \ sized for the store's current capacity.
 : FVX-ENSURE ( -- )
    FVX-READY @ 0=
    PF-N @ FVX-HI @ <> or
    FVX-CAP @ PF-CAP <> or IF FVX-BUILD THEN ;
 
-\ Pops rows [newn, PF-N) before PF-N rewinds to newn, newest first. Chains that
-\ no longer cover exactly the live rows are dropped for a rebuild instead.
+\ Pops records [newn, PF-N) before PF-N rewinds to newn, newest first. Chains that
+\ no longer cover exactly the live records are dropped for a rebuild instead.
 \ Scopes and loads restore last saved first, so newn never lies above PF-N.
 : FVX-RETIRE ( n -- ) {: newn:n :}
    FVX-READY @ 0= IF EXIT THEN
@@ -1466,8 +1466,8 @@ variable FVX-CAP     0 FVX-CAP !     \ PF-CAP the buckets were sized for
    BEGIN dup newn >= WHILE dup FVX-POP 1 - REPEAT drop
    newn FVX-HI ! ;
 
-\ One owner's rows, newest first: FVX-FIRST answers the cursor of its bucket's
-\ newest row and FVX-NEXT the cursor after a cursor's row, each a row id + 1
+\ One owner's records, newest first: FVX-FIRST answers the cursor of its bucket's
+\ newest record and FVX-NEXT the cursor after a cursor's record, each a record id + 1
 \ with 0 for the end. The cursor lives on the stack, so a reader may recurse
 \ into another owner's walk.
 : FVX-FIRST ( n n -- n ) {: fam:n var:n :}
@@ -1475,21 +1475,21 @@ variable FVX-CAP     0 FVX-CAP !     \ PF-CAP the buckets were sized for
    fam var FVX-HASH FVX-BKT @ ;
 : FVX-NEXT ( n -- n ) 1 - FVX-LINK @ ;
 
-\ PF-LINK ( n -- ) : chain row id, which PF-ADD has written and is about to
+\ PF-LINK ( n -- ) : chain record id, which PF-ADD has written and is about to
 \ publish as PF-N's next value.
 : PF-LINK ( n -- ) {: id:n :}
    FVX-ENSURE                             \ covers [0, id) and fits the capacity
    id FVX-PUSH
    id 1 + FVX-HI ! ;
 
-\ THE field store rewind: every restore puts the rows back to a saved mark
+\ THE field store rewind: every restore puts the records back to a saved mark
 \ through here.
-\ The index pops the retired rows before the scrub clears the owner cells it
+\ The index pops the retired records before the scrub clears the owner cells it
 \ finds their buckets by.
 : PF-REWIND ( n n -- ) {: pfn:n commitn:n :}
    pfn FVX-RETIRE
    pfn PF-N @ <>  commitn PF-COMMIT-N @ <> or IF TFM-EPOCH+ THEN
-   pfn PF-N @ PF-SCRUB                    \ scrub the rows this rewind retires
+   pfn PF-N @ PF-SCRUB                    \ scrub the records this rewind retires
    pfn PF-N !
    commitn PF-COMMIT-N ! ;
 
@@ -1508,7 +1508,7 @@ create TFM-BOOT   TF-CAP-INIT TFM-REC * allot
 PERSISTED-PTR-VARIABLE TFM-P   TFM-BOOT TFM-P !
 variable TFM-CAP   TF-CAP-INIT TFM-CAP !   \ families TFM-P holds
 
-\ Grown with the family store. The new rows are zeroed, and zero is never a
+\ Grown with the family store. The new records are zeroed, and zero is never a
 \ current stamp.
 : TFM-ENSURE ( -- )
    TFM-CAP @ TF-CAP >= IF EXIT THEN
@@ -1535,26 +1535,26 @@ variable TFM-CAP   TF-CAP-INIT TFM-CAP !   \ families TFM-P holds
    b IF 1 ELSE 0 THEN fam k TFM! ;
 
 \ A variant has one declared-payload source: SUMTYPE stores positional roots in
-\ the SUMV schema range; ENUM stores named rows in TYPE-FIELD and leaves that
+\ the SUMV schema range; ENUM stores named records in TYPE-FIELD and leaves that
 \ range empty. The accessors below are the one seam for both. A sum/enum family
 \ with a nonzero declared field count uses TYPE-FIELD for every variant. A
 \ product family keeps positional schemas
 \ for its make/unmake variants. An all-empty family has no payload either way.
 
-\ A variant's named payload is the rows of its owner chain (FVX) that sit inside
-\ its family's field slice. The chain can also hold the owner's rows outside the
+\ A variant's named payload is the records of its owner chain (FVX) that sit inside
+\ its family's field slice. The chain can also hold the owner's records outside the
 \ slice, provisional ones included, which no reader counts; it runs newest
 \ first, so declaration order is counted back from its far end.
-: SUMV-SLICE-ROW? ( n n n -- bool ) {: fam:n vid:n id:n :}
+: SUMV-SLICE-FIELD? ( n n n -- bool ) {: fam:n vid:n id:n :}
    fam TFAM-FLD-START@ {: base:n :}
    id base <  id base fam TFAM-FLD-COUNT@ + >=  or IF RES-FALSE EXIT THEN
-   fam vid id PF-REC@ PF-ROW-OWNER? ;
+   fam vid id PF-REC@ PF-OWNER? ;
 
-: SUMV-SLICE-N ( n n -- n ) {: fam:n vid:n :}    \ the variant's rows in the slice
+: SUMV-SLICE-N ( n n -- n ) {: fam:n vid:n :}    \ the variant's records in the slice
    0  fam vid FVX-FIRST
    BEGIN dup 0 <> WHILE
       dup 1 - {: id:n :}
-      fam vid id SUMV-SLICE-ROW? IF swap 1 + swap THEN
+      fam vid id SUMV-SLICE-FIELD? IF swap 1 + swap THEN
       FVX-NEXT
    REPEAT drop ;
 
@@ -1567,12 +1567,12 @@ variable TFM-CAP   TF-CAP-INIT TFM-CAP !   \ families TFM-P holds
    count 0 < IF 0 RES-FALSE EXIT THEN
    base PF-COMMIT-N @ > IF 0 RES-FALSE EXIT THEN
    count PF-COMMIT-N @ base - > IF 0 RES-FALSE EXIT THEN
-   fam vid SUMV-SLICE-N wanted - 1 -             \ the variant's rows newer than the wanted one
+   fam vid SUMV-SLICE-N wanted - 1 -             \ the variant's records newer than the wanted one
    dup 0 < IF drop 0 RES-FALSE EXIT THEN
    fam vid FVX-FIRST
    BEGIN dup 0 <> WHILE
       dup 1 - {: id:n :}
-      fam vid id SUMV-SLICE-ROW? IF
+      fam vid id SUMV-SLICE-FIELD? IF
          over 0= IF 2drop id RES-TRUE EXIT THEN
          swap 1 - swap
       THEN
@@ -1606,7 +1606,7 @@ variable TFM-CAP   TF-CAP-INIT TFM-CAP !   \ families TFM-P holds
    0  fam vid FVX-FIRST
    BEGIN dup 0 <> WHILE
       dup 1 - {: id:n :}
-      fam vid id SUMV-SLICE-ROW? IF swap id PF-CELLS@ + swap THEN
+      fam vid id SUMV-SLICE-FIELD? IF swap id PF-CELLS@ + swap THEN
       FVX-NEXT
    REPEAT drop ;
 
@@ -1615,7 +1615,7 @@ variable TFM-CAP   TF-CAP-INIT TFM-CAP !   \ families TFM-P holds
 \ width; at declaration (TFAM-SCH-WIDTH) it counts as one cell. So a closed
 \ family's declared width equals its instantiated width, and opt<res<n,n>> is as
 \ wide as its arguments make it, never its family's registry width. A walk reads
-\ argument widths from a frame [base, top) of the TFW scratch row, cell base+i
+\ argument widths from a frame [base, top) of the TFW scratch array, cell base+i
 \ holding argument i's width. An application measures its arguments into the
 \ frame above top, so frames never overlap and every cell is written before it
 \ is read; base and top are passed explicitly, so a throw leaks nothing. T-WIDTH
@@ -1653,7 +1653,7 @@ defer TFW-FAM ( n n n -- n )   \ ( fam base top -- width ) forward ref for a nes
    THEN
    1 ;
 
-\ A buffer's width is its row's cells: its schema names only the element.
+\ A buffer's width is its record's cells: its schema names only the element.
 : TFW-FIELD ( n n n -- n ) {: id:n base:n top:n :}
    id PF-REC@ {: r:^ :}
    r PF.FLAGS @ PF-FLAG-BUFFER = IF r PF.CELLS @ EXIT THEN
@@ -1678,14 +1678,14 @@ defer TFW-FAM ( n n n -- n )   \ ( fam base top -- width ) forward ref for a nes
       1 +
    REPEAT drop ;
 
-\ Called after validating the family once. It reads only this variant's rows,
+\ Called after validating the family once. It reads only this variant's records,
 \ and the cursor stays on the stack while a field's width recurses.
 : TFW-SUMV-NAMED ( n n n -- n ) {: vid:n base:n top:n :}
    vid SUMV-FAM@ {: fam:n :}
    0  fam vid FVX-FIRST
    BEGIN dup 0 <> WHILE
       dup 1 - {: id:n :}
-      fam vid id SUMV-SLICE-ROW? IF
+      fam vid id SUMV-SLICE-FIELD? IF
          swap id PF-SCH@ SCHEMA-ROOT@ base top TFW-NODE + swap
       THEN
       FVX-NEXT
@@ -1868,7 +1868,7 @@ TFAM-STORE-MASK-INSTALL
 
 : PF-MATCH? ( n n str n -- bool ) {: fam:n var:n ns:str id:n :}
    id PF-REC@ {: r:^ :}
-   fam var r PF-ROW-OWNER? 0= IF RES-FALSE EXIT THEN
+   fam var r PF-OWNER? 0= IF RES-FALSE EXIT THEN
    r PF.NAME-OFF @ r PF.NAME-U @ TF-OFF$ ns STR:= ;
 
 : PF-FIND ( n n str -- n bool ) {: fam:n var:n ns:str :}
@@ -1879,7 +1879,7 @@ TFAM-STORE-MASK-INSTALL
    REPEAT drop
    0 RES-FALSE ;
 
-\ The most bytes a field row reaches.
+\ The most bytes a field reaches.
 $7FFFFFFFFFFFFFFF constant PF-MAX-N
 
 0 constant PF-FLAGS-NONE
@@ -1985,9 +1985,9 @@ public
 \ atom-shaped tail as an atom wherever the family does not resolve; its other
 \ readings (`[`, stack syntax, row variables, split characters) are never
 \ canonical tails. A package may shadow a global family, so without the `ptr`
-\ row a package's `ptr` registered and its CAST: converter `( n -- ptr )` died
+\ family a package's `ptr` registered and its CAST: converter `( n -- ptr )` died
 \ as an unknown type, a family no effect could name; without the value record
-\ row `ENUM vr` loaded in a package after `VALUE-RECORD vr`, one name naming
+\ family `ENUM vr` loaded in a package after `VALUE-RECORD vr`, one name naming
 \ two kinds.
 : FAMILY-RESERVED? ( str -- bool ) {: s:str :}
    s SIG-PTR-TOK? IF RES-TRUE EXIT THEN
@@ -2010,7 +2010,7 @@ package TFAM
 private
 
 \ A field tail may not spell a declaration word (TF-GRAMMAR-KEYWORD?) or a
-\ generated-operation name, on every path that registers a field row: the
+\ generated-operation name, on every path that registers a field record: the
 \ STRUCTURE and ENUM front ends, through PF-ADD.
 : PF-RESERVED? ( str -- bool ) {: s:str :}
    s TF-GRAMMAR-KEYWORD? IF RES-TRUE EXIT THEN
@@ -2068,8 +2068,8 @@ defer PF-QUOT-ROW-OK? ( n n -- bool )   \ ( owner rownode -- bool )
 SCRATCH{
 PTR-VARIABLE PF-MEMO-P   variable PF-MEMO-CAP
 }SCRATCH
-4 constant PF-MEMO-ROW
-: PF-MEMO-SLOT ( n -- ^n ) PF-MEMO-ROW * cells PF-MEMO-P @ + ;
+4 constant PF-MEMO-CELLS
+: PF-MEMO-SLOT ( n -- ^n ) PF-MEMO-CELLS * cells PF-MEMO-P @ + ;
 \ Transient ids are reused after a release: never memoized.
 : PF-MEMO-ID? ( n -- bool ) {: node:n :} node 0 > node SCH-N @ < and ;
 
@@ -2086,7 +2086,7 @@ PTR-VARIABLE PF-MEMO-P   variable PF-MEMO-CAP
 \ Stores node's answer while a generation is current, and answers it.
 : PF-KEEP ( n bool n n -- n bool ) {: kind:n ok:bool owner:n node:n :}
    PF-GEN @ 0 <>  node PF-MEMO-ID? and IF
-      PF-MEMO-P PF-MEMO-CAP node 1 + PF-MEMO-ROW ARENA-ROWS-ENSURE
+      PF-MEMO-P PF-MEMO-CAP node 1 + PF-MEMO-CELLS ARENA-ROWS-ENSURE
       node PF-MEMO-SLOT {: s:^ :}
       PF-GEN @ s !  owner s CELL + !  kind s 2 cells + !  ok IF 1 ELSE 0 THEN s 3 cells + !
    THEN kind ok ;
@@ -2238,7 +2238,7 @@ TFAM-SCH-ROW-ARITY-INSTALL
    fam var FVX-FIRST
    BEGIN dup 0 <> WHILE
       dup 1 - PF-REC@ {: r:^ :}
-      fam var r PF-ROW-OWNER? IF
+      fam var r PF-OWNER? IF
          r PF.NAME-OFF @ r PF.NAME-U @ TF-OFF$ ns STR:= IF drop RES-TRUE EXIT THEN
       THEN
       FVX-NEXT
@@ -2259,17 +2259,17 @@ TFAM-SCH-ROW-ARITY-INSTALL
    slot r PF.SLOT !   cellsn r PF.CELLS !
    boff r PF.BYTE-OFF !   bytesn r PF.BYTES !
    al r PF.ALIGN !   flags r PF.FLAGS !   0 r PF.ACCESSOR-SYM !
-   id PF-LINK                       \ chain the row under its owner before publishing it
+   id PF-LINK                       \ chain the record under its owner before publishing it
    id 1 + PF-N !
    TFM-EPOCH+ ;
 
 : PF-COMMIT ( -- ) WRITE-WINDOW-CK  PF-N @ PF-COMMIT-N !  TFM-EPOCH+ ;
 
-\ --- generic member symbols (MBX). A field row holds its generated accessor's
-\ symbol and a family row its AT's. A symbol's head is the row it was last
+\ --- generic member symbols (MBX). A field record holds its generated accessor's
+\ symbol and a family record its AT's. A symbol's head is the record it was last
 \ written to, field id * 2 + 2 or family id * 2 + 1, and is believed only
-\ while that row is live and still holds the symbol: a retired row is out of
-\ range and a row added again starts with none, so a rewind unlinks nothing.
+\ while that record is live and still holds the symbol: a retired record is out of
+\ range and a record added again starts with none, so a rewind unlinks nothing.
 
 variable MBX-GEN   0 MBX-GEN !
 
@@ -2354,9 +2354,9 @@ seal-package
 \ reserved constructor package, which TFAM-CTOR-EXTEND? would otherwise reject,
 \ and an undefine of one must answer E-CTOR-PROTECTED. This block follows the
 \ field registry because a field tail is the member name. Only committed field
-\ rows are read, the range the generator reads, so a name asked about while the
+\ records are read, the range the generator reads, so a name asked about while the
 \ declaration is provisional (MAKE/UNMAKE generation in the body phase) sees no
-\ uncommitted row.
+\ uncommitted record.
 package TFAM
 private
 
@@ -2408,7 +2408,7 @@ private
    s fam TFAM-ADDR-PRIV-FIXED? IF RES-TRUE EXIT THEN
    s fam TFAM-ADDR-PRIV-FIELD? ;
 
-\ Both spellings, over the variant rows every addr family owns (a STRUCTURE with
+\ Both spellings, over the variant records every addr family owns (a STRUCTURE with
 \ fields always has its make/unmake pair; visiting a family twice is free).
 : TFAM-ADDR-QUAL-FIND ( str -- n bool ) {: s:str :}
    0 BEGIN dup SUMV-N @ < WHILE
@@ -2653,7 +2653,7 @@ variable LAY-N   0 LAY-N !
    pay tw PACKED-ALIGN {: al:n :}
    pay tw + al PACKED-ALIGN-UP  al  tw ;
 
-\ The committed init field carries T's schema and stack width. Its field row is
+\ The committed init field carries T's schema and stack width. Its field record is
 \ canonical cell storage, while the value being initialized may have a narrower
 \ packed memory descriptor.
 : INIT-ELEM-LAYOUT? ( n -- n n bool ) {: term:n :}   \ T -> bytes, alignment, known?
@@ -2680,14 +2680,14 @@ variable LAY-N   0 LAY-N !
    loop ;
 
 : TFAM-RESET ( -- )
-   0 SVX-GEN !                           \ every variant row the index points at is going
-   0 TFX-READY !                         \ ... and every family row the tail index chains
-   0 VNX-READY !                         \ ... and every row the variant tail index chains
-   0 FVX-READY !                         \ ... and every row the field owner index chains
+   0 SVX-GEN !                           \ every variant record the index points at is going
+   0 TFX-READY !                         \ ... and every family record the tail index chains
+   0 VNX-READY !                         \ ... and every record the variant tail index chains
+   0 FVX-READY !                         \ ... and every record the field owner index chains
    TFM-EPOCH+                            \ ... and every family a memoized fact describes
    0 TFAM-N @ ENTRIES-RETIRED
    0 TFAM-N @ TF-SCRUB   0 TF-STR-U @ TF-STR-SCRUB   0 TF-PK-N @ TF-PK-SCRUB
-   0 SUMV-N @ SUMV-SCRUB   0 PF-N @ PF-SCRUB   0 LAY-N @ LAY-SCRUB   \ scrub the rows it retires
+   0 SUMV-N @ SUMV-SCRUB   0 PF-N @ PF-SCRUB   0 LAY-N @ LAY-SCRUB   \ scrub the records it retires
    0 TFAM-N !   0 TF-STR-U !   0 TF-PK-N !
    0 SUMV-N !   0 SVX-HI !   0 PF-N !   0 PF-COMMIT-N !   0 LAY-N !
    -1 FIELD-FAM !  -1 LOAN-FIELD-FAM ! ;
@@ -2695,21 +2695,21 @@ TFAM-RESET
 
 \ The registry rewind: every caller that puts the family and variant stores or
 \ the name pool back to an earlier mark goes through here. Four indexes chain
-\ rows by id (TFAM-FIND-IN's tail index, SUMV-FROM-CTOR-SYM's symbol index,
-\ SUMV-FIND's and TF-CTOR-QUAL-FIND's variant indexes); a chained row whose id
+\ records by id (TFAM-FIND-IN's tail index, SUMV-FROM-CTOR-SYM's symbol index,
+\ SUMV-FIND's and TF-CTOR-QUAL-FIND's variant indexes); a chained record whose id
 \ is out of range is found by the next lookup, which reads past the store.
-\ So rows are unchained before the counters move.
-\ The retired family, variant, param-kind and layout rows and pool bytes are
-\ scrubbed to zero, as PF-SCRUB does for field rows, after the indexes pop: the
+\ So records are unchained before the counters move.
+\ The retired family, variant, param-kind and layout records and pool bytes are
+\ scrubbed to zero, as PF-SCRUB does for field records, after the indexes pop: the
 \ pops read the tail links and constructor symbols the scrub clears.
-\ Product-field rows and schema nodes have marks of their own, which a caller
-\ that owns them rewinds (field rows after this, through PF-REWIND).
+\ Product-field records and schema nodes have marks of their own, which a caller
+\ that owns them rewinds (field records after this, through PF-REWIND).
 : TFAM-REWIND ( n n n n n -- ) {: tfamn:n stru:n pkn:n sumvn:n layn:n :}
    tfamn TFAM-N @ ENTRIES-RETIRED
-   tfamn TFX-RETIRE                      \ unchain the rows before their ids go out of range
-   sumvn SVX-TRUNCATE                    \ and the constructor heads those rows own
+   tfamn TFX-RETIRE                      \ unchain the records before their ids go out of range
+   sumvn SVX-TRUNCATE                    \ and the constructor heads those records own
    sumvn VNX-RETIRE                      \ and the tail chains
-   tfamn TFAM-N @ TF-SCRUB               \ then scrub the rows this rewind retires
+   tfamn TFAM-N @ TF-SCRUB               \ then scrub the records this rewind retires
    sumvn SUMV-N @ SUMV-SCRUB
    pkn TF-PK-N @ TF-PK-SCRUB
    layn LAY-N @ LAY-SCRUB
@@ -2722,7 +2722,7 @@ TFAM-RESET
    layn LAY-N ! ;
 
 \ A family mark: the counts a scope's or a load's cut moves back. A count moved
-\ back retires the rows past it from PF-FIND and LAY-FIND, which scan [0,N).
+\ back retires the records past it from PF-FIND and LAY-FIND, which scan [0,N).
 
 0 cells constant TFRB.TFAMN-OFF
 1 cells constant TFRB.STRU-OFF
@@ -2754,7 +2754,7 @@ TFAM-RESET
 : TF-REWIND ( ^n -- ) {: r:^ :}
    r TFRB.TFAMN @  r TFRB.STRU @  r TFRB.PKN @  r TFRB.SUMVN @  r TFRB.LAYN @
    TFAM-REWIND                        \ retires the three indexes, then moves the counters
-   r TFRB.PFN @ r TFRB.PFCOMMITN @ PF-REWIND ;   \ the field rows added since the mark
+   r TFRB.PFN @ r TFRB.PFCOMMITN @ PF-REWIND ;   \ the field records added since the mark
 
 : REG-EXT-AOT-INSTALL ( -- )
    [: TFAM-NAME$ ;] is REG-EXT-AOT-FAMILY-NAME-XT ;
@@ -3010,10 +3010,10 @@ REGISTER-ROOT
 
 \ --- type entries. Inside a build each family a file declares gets a record,
 \ its type entry, named `pkg:tail` (a global's `tail`) in the program's types
-\ wordlist BOOT:TYPES-WL; its facts text is the family's rows written out
+\ wordlist BOOT:TYPES-WL; its facts text is the family's records written out
 \ (ENTRY-TEXT$). A lookup that misses reads the entry into the registry
 \ (TFAM-FIND). A declaration first reads every entry the registry lacks
-\ (READ-PENDING): a read inside one would land among its own rows.
+\ (READ-PENDING): a read inside one would land among its own records.
 \
 \ The text is tokens split by one blank, `-` for an empty name, a family
 \ written `pkg:tail`:
@@ -3184,7 +3184,7 @@ create ET-CH 8 allot
 : ENTRY-NAME$ ( n -- str ) {: id:n :} id TFAM-PKG$ id TFAM-NAME$ EN-NAME ;
 
 
-\ Family id's rows as its entry's text, held until the next text is written.
+\ Family id's records as its entry's text, held until the next text is written.
 : ENTRY-TEXT$ ( n -- str ) {: id:n :}
    id ED-COLLECT
    0 ET-N !
@@ -3349,7 +3349,7 @@ PTR-VARIABLE ER-P   variable ER-U          \ the rest of the text being read
    fid sym FIELD-SYM! ;
 
 
-\ The family's declaration and its scalar rows, before the families it names.
+\ The family's declaration and its scalar records, before the families it names.
 : ER-HEAD ( str str n -- n ) {: ps:str ts:str ix:n :}
    ER-NUM {: kind:n :}
    ER-NUM {: vis:n :}
@@ -3368,9 +3368,9 @@ PTR-VARIABLE ER-P   variable ER-U          \ the rest of the text being read
    id ;
 
 
-\ The slots family id's committed rows give: a product's field cells, a sum's
+\ The slots family id's committed records give: a product's field cells, a sum's
 \ or an enum's widest variant payload; any other kind keeps its own.
-: ROW-SLOTS ( n -- n ) {: id:n :}
+: FAM-SLOTS ( n -- n ) {: id:n :}
    id TFAM-PRODUCT? IF
       0  id TFAM-FLD-START@ dup id TFAM-FLD-COUNT@ + swap ?do i PF-CELLS@ + loop
       EXIT
@@ -3381,7 +3381,7 @@ PTR-VARIABLE ER-P   variable ER-U          \ the rest of the text being read
    THEN
    id TFAM-SLOTS@ ;
 
-\ One layout row: policy, size, alignment, tag width.
+\ One layout record: policy, size, alignment, tag width.
 : ER-LAYOUT ( n -- ) {: id:n :}
    id ER-NUM ER-NUM ER-NUM ER-NUM LAY-ADD drop ;
 
@@ -3398,7 +3398,7 @@ PTR-VARIABLE ER-P   variable ER-U          \ the rest of the text being read
       PF-COMMIT
       id base nf TFAM-FLD-RANGE!
    THEN
-   id id ROW-SLOTS TFAM-SLOTS!
+   id id FAM-SLOTS TFAM-SLOTS!
    ER-NUM 0 ?do id ER-LAYOUT loop ;
 
 EXPORT CHECKER-RESOLVE:REC>INDEX
@@ -3509,9 +3509,9 @@ EXPORT BOOT:TYPES-WL
       i ns TFAM-USED-FIND nip IF 1 i lshift or THEN
    LOOP ;
 
-\ A bare tail resolves as a bare word does: the active package's exact row
-\ (private or public), inside a part `A:B` the row of its package A, the exact
-\ global row, then the `using` imports; another package's family needs
+\ A bare tail resolves as a bare word does: the active package's exact record
+\ (private or public), inside a part `A:B` the record of its package A, the exact
+\ global record, then the `using` imports; another package's family needs
 \ `PKG:tail` or an import. At top level the first exact lookup is already
 \ global. Compaction-hidden `@name` tokens never resolve.
 : TFAM-RESOLVE ( str str -- n bool )
@@ -3580,7 +3580,7 @@ variable TFQ-COLON
    qs TFQ-TA @ TFQ-TU @ >str TFAM-FIND 0= IF drop 0 SR-ABSENT EXIT THEN
    {: id:n :}
    id TFAM-PUBLIC? IF id SR-FOUND EXIT THEN
-   qs ps STR:=CI IF id SR-FOUND EXIT THEN   \ own private rows
+   qs ps STR:=CI IF id SR-FOUND EXIT THEN   \ own private records
    0 SR-HIDDEN ;
 
 : TFAM-QUAL-RESOLVE ( str -- n n ) {: ps:str :}
@@ -3648,7 +3648,7 @@ variable TFQ-COLON
    [: TFAM-MAY-ARRIVE? ;] is TYPE-MAY-ARRIVE-XT ;
 TFAM-MAY-ARRIVE-INSTALL
 
-\ The row's package is the qualifier, or a part `A:<qualifier>`.
+\ The record's package is the qualifier, or a part `A:<qualifier>`.
 : TFAM-QUAL-PKG? ( str n -- bool ) {: qs:str id:n :}
    id TFAM-PKG$ {: p:str :}
    p qs STR:=CI IF RES-TRUE EXIT THEN
@@ -4579,9 +4579,9 @@ EXPORT CHECK:OK
    sym SVX@ dup 0= IF RES-FALSE EXIT THEN          \ 0 head = no variant with this symbol
    1 - RES-TRUE ;
 
-\ A product's two generated rows are make then unmake, the order sumtype.f
+\ A product's two generated variants are make then unmake, the order sumtype.f
 \ TDECL-PROD-PLAN generates their words in.
-: TFAM-UNMAKE-ROW? ( n n -- bool ) {: fam:n vid:n :}
+: TFAM-UNMAKE? ( n n -- bool ) {: fam:n vid:n :}
    fam TFAM-PRODUCT? 0= IF RES-FALSE EXIT THEN
    vid fam TFAM-VAR-START@ 1 + = ;
 
@@ -4605,7 +4605,7 @@ EXPORT CHECK:OK
    sym SUMV-FROM-CTOR-SYM 0= IF drop RES-FALSE EXIT THEN
    {: vid:n :}
    vid SUMV-FAM@ {: fam:n :}
-   fam vid TFAM-UNMAKE-ROW? IF fam vid TFAM-UNMAKE-STEP? EXIT THEN
+   fam vid TFAM-UNMAKE? IF fam vid TFAM-UNMAKE-STEP? EXIT THEN
    fam vid TFC-SEED {: dt:n seeded:bool :}
    seeded 0= IF RES-FALSE EXIT THEN
    fam vid dt seeded TFC-CONSTRUCT-STEP-VID
@@ -4771,7 +4771,7 @@ EXPORT CHECK:OK
    RES-FALSE ;
 
 \ What tier 0's construct and MATCH resolve: the checker's registry and scope
-\ rules, but no diagnostic latch or checker row; the checker judges at `;`.
+\ rules, but no diagnostic latch or checker record; the checker judges at `;`.
 
 : TFL-SUMKIND? ( n -- bool ) {: id:n :}   \ constructible/matchable kind
    id TFAM-SUM? id TFAM-ENUM? or ;
@@ -4800,7 +4800,7 @@ EXPORT CHECK:OK
 : TFAM-HOOK-INSTALL ( -- )
    [: TFAM-PARSE-RESOLVE ;] is TFAM-RESOLVE-XT
    [: TFAM-CLAIMED? ;] is TFAM-CLAIMED?-XT
-   \ The constructor checks answer from the rows read: a linked family is read first.
+   \ The constructor checks answer from the records read: a linked family is read first.
    [: READ-PENDING TFAM-CTOR-OWNER ;]   is CTOR-OWNER-XT    \ package reopen
    [: READ-PENDING TFAM-CTOR-WORD? ;]   is CTOR-WORD?-XT    \ generated-word undefine
    [: READ-PENDING TFAM-CTOR-EXTEND? ;] is CTOR-EXTEND?-XT  \ closed-package extra tail
@@ -4816,7 +4816,7 @@ EXPORT CHECK:OK
    [: TFAM-PK@ PK-REGION = ;] is TFAM-REGION-SLOT-XT
    [: 2dup TFAM-PK@ PK-TYPE = >r TFAM-WIDTH-SLOT? 0= r> and ;] is TFAM-TYPE-SLOT-XT
    [: TFAM-STORE-SLOT? ;] is TFAM-STORE-SLOT-XT   \ which argument slots reach storage: a pair of one demands both sides
-   [: SUMV-FROM-CTOR-SYM nip ;] is CTOR-ROW?-XT ;   \ a generated constructor row moves exactly its payload (checker.f LIN-EFF-PASS)
+   [: SUMV-FROM-CTOR-SYM nip ;] is CTOR-ROW?-XT ;   \ a generated constructor moves exactly its payload (checker.f LIN-EFF-PASS)
 TFAM-HOOK-INSTALL
 
 ;package

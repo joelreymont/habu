@@ -67,8 +67,8 @@ variable SCH-N   \ next node id; 1 leaves node 0 as the nil sentinel
 variable SCH-ROOT-N   \ next schema-root index
 
 \ Retiring a node or root scrubs it back to canonical zero, as PF-SCRUB
-\ (src/core/type-family.f) does for field rows: a zeroed row is the canonical
-\ absent row, so retired rows leave no bytes in reflection or snapshot identity.
+\ (src/core/type-family.f) does for field records: a zeroed record is the canonical
+\ absent record, so retired records leave no bytes in reflection or snapshot identity.
 : SCH-SCRUB ( n n -- ) {: lo:n hi:n :}      \ zero the nodes [lo,hi)
    SCH-BASE  lo SCH-REC CELL / *  hi SCH-REC CELL / *  ARENA-CELLS-ZERO ;
 : SCH-ROOT-SCRUB ( n n -- ) {: lo:n hi:n :} \ zero the roots [lo,hi)
@@ -107,7 +107,7 @@ SCHEMA-RESET
 \ persistent count; transient mode sends SCHEMA-NEW and SCHEMA-ROOT+ there.
 \ Its cells are scratch, so a written image starts with an empty region.
 $10000000000 constant TRANSIENT-BASE
-PTR-VARIABLE SCH-T-P   SCRATCH-VARIABLE SCH-T-CAP   SCRATCH-VARIABLE SCH-T-N  \ nodes, in rows
+PTR-VARIABLE SCH-T-P   SCRATCH-VARIABLE SCH-T-CAP   SCRATCH-VARIABLE SCH-T-N  \ nodes, in records
 PTR-VARIABLE SCH-T-ROOT-P   SCRATCH-VARIABLE SCH-T-ROOT-CAP   SCRATCH-VARIABLE SCH-T-ROOT-N
 SCRATCH-VARIABLE SCH-T-PARAM-N   \ parameter indices handed out
 SCRATCH-VARIABLE SCH-MODE        \ 0 persistent, 1 transient
@@ -241,7 +241,7 @@ EXPORT CHECK:WRITE-WINDOW-CK
 \ those its loader made stay live through it.
 : TRANSIENT-MARK ( -- n n n ) SCH-T-N @  SCH-T-ROOT-N @  SCH-T-PARAM-N @ ;
 
-\ An empty region gives its rows back.
+\ An empty region gives its records back.
 : TRANSIENT-RELEASE ( n n n -- ) {: nodes:n roots:n params:n :}
    nodes SCH-T-N !  roots SCH-T-ROOT-N !  params SCH-T-PARAM-N !
    nodes 0= IF SCH-T-P SCH-T-CAP SCH-REC CELL / ARENA-ROWS-RELEASE THEN

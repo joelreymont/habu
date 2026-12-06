@@ -357,7 +357,7 @@ EXPORT CHECK:WRITE-WINDOW-CK
    s STR:DATA tail >str count RES-TRUE ;
 
 \ Keep names already parsed so a later duplicate still rejects when an earlier
-\ missing type prevented a row.
+\ missing type prevented a record.
 PTR-U8-TABLE-VARIABLE TDECL-SEEN-A
 PTR-VARIABLE TDECL-SEEN-U
 SCRATCH-VARIABLE TDECL-SEEN-A-CAP
@@ -498,8 +498,8 @@ variable LABEL-U
 
 \ --- transactional mark/restore over every store a declaration can grow.
 \ The family and variant stores go back through TFAM-REWIND, not here: their
-\ indexes chain rows by id, so unchaining must precede lowering the counters, or
-\ a chain keeps a row past the store's end. The schema store's marks go back
+\ indexes chain records by id, so unchaining must precede lowering the counters, or
+\ a chain keeps a record past the store's end. The schema store's marks go back
 \ through SCHEMA-REG:REWIND, which scrubs what it retires.
 
 variable TDM-TFAM   variable TDM-STR   variable TDM-PK
@@ -512,7 +512,7 @@ variable TDV-QUOT-MISS
 
 variable TDECL-FAM-REG   \ family id the LAST successful NEWTYPE or DEFTYPE registered (-1 = none)
 
-\ PF-N and PF-COMMIT-N are not marked: SUMTYPE and NEWTYPE make no field row.
+\ PF-N and PF-COMMIT-N are not marked: SUMTYPE and NEWTYPE make no field record.
 
 : TDECL-MARK ( -- )
    TFAM-N @ TDM-TFAM !   TF-STR-U @ TDM-STR !   TF-PK-N @ TDM-PK !
@@ -523,7 +523,7 @@ variable TDECL-FAM-REG   \ family id the LAST successful NEWTYPE or DEFTYPE regi
    TDM-SCH @ TDM-ROOT @ REWIND
    QUOT-ROLLBACK ;
 
-\ One row per token copied into TDECL-BUF: its offset there and the address it
+\ One entry per token copied into TDECL-BUF: its offset there and the address it
 \ was copied from.
 PTR-VARIABLE TDECL-TOK-OFF
 PTR-U8-TABLE-VARIABLE TDECL-TOK-SRC
@@ -533,8 +533,8 @@ variable TDECL-TOK-N
 : TDECL-OFF ( n -- ^n ) cells TDECL-TOK-OFF @ + ;
 : TDECL-ORIGIN ( n -- ^^u8 ) TDECL-TOK-SRC @ swap ptr-field ;
 
-\ The last row whose token starts at or before offset off; -1 for an empty table.
-: TDECL-ROW ( n -- n ) {: off:n :}
+\ The last entry whose token starts at or before offset off; -1 for an empty table.
+: TDECL-TOK ( n -- n ) {: off:n :}
    TDECL-TOK-N @ 1 -
    BEGIN dup 0 > WHILE
       dup TDECL-OFF @ off <= IF EXIT THEN
@@ -547,7 +547,7 @@ variable TDECL-TOK-N
 : TDECL-ORIGIN-SPAN ( str -- str bool ) {: s:str :}
    s STR:DATA TDECL-BUF - {: off:n :}
    off 0 <  off TDECL-U @ > or IF s RES-FALSE EXIT THEN
-   off TDECL-ROW {: r:n :}
+   off TDECL-TOK {: r:n :}
    r 0 < IF s RES-FALSE EXIT THEN
    r TDECL-ORIGIN @  off r TDECL-OFF @ - +  s STR:LEN >str RES-TRUE ;
 
@@ -881,7 +881,7 @@ defer TDV-ELEM-XT ( str -- n nominal )   \ forward ref for the ELEM<->ARGS<->QUO
    base TDV-ARG-N !
    fam argbase cnt SCHEMA-APP ;
 
-\ A qualified or applied self-reference resolves to the just-registered row, so
+\ A qualified or applied self-reference resolves to the just-registered record, so
 \ recursion is rejected by id. The end is the address just past the closing `>`.
 : TDECL-VPAY-ARGS ( str n -- n ^u8 ) {: fs:str fam:n :}
    fam TDECL-CUR-FAM @ = IF
@@ -1401,8 +1401,8 @@ EXPORT CHECKER-RESOLVE:HOLDER-WORD$
       E-TDECL-POLICY TDECL-THROW ;
 \ Bake the packed memory descriptor at declaration close, when the variant /
 \ field counts that PACKED-DESC reads are final. stack-cell-tag families bake
-\ no LAY row (nothing consumes one). Runs inside TDECL-RUN's transaction, so a
-\ later close-stage reject rolls LAY-N back with the family row.
+\ no LAY record (nothing consumes one). Runs inside TDECL-RUN's transaction, so a
+\ later close-stage reject rolls LAY-N back with the family record.
 
 : TDECL-LAYOUT-DESC ( n -- ) {: fam:n :}
    fam TFAM-LAYOUT-POLICY@ TL-PACKED-TAG = 0= IF EXIT THEN
@@ -1588,15 +1588,15 @@ variable TDGEN-U
 : TDGEN-BUF ( -- ^u8 ) TDGEN-P @ ;
 
 \ TDGEN-BUF holds the name being made. This plan arena grows before publication,
-\ so a large family cannot fail halfway through. Each row keeps relocation-safe
+\ so a large family cannot fail halfway through. Each entry keeps relocation-safe
 \ offsets for its name. The symbol table rejects collisions within the plan;
 \ post-xref name and capacity hooks validate live visibility and every
 \ plan-determined fixed registry.
 $1000 constant TDPLAN-CAP-INIT
-4 constant TDPLAN-ROW-CAP-INIT
+4 constant TDPLAN-ENTRY-CAP-INIT
 6 cells constant TDPLAN-REC
 $7FFFFFFFFFFFFFFF constant TDPLAN-BYTE-MAX
-TDPLAN-BYTE-MAX TDPLAN-REC / constant TDPLAN-ROW-MAX
+TDPLAN-BYTE-MAX TDPLAN-REC / constant TDPLAN-ENTRY-MAX
 0 cells constant TDPLAN.SYM-OFF
 1 cells constant TDPLAN.NAME-OFF-OFF
 2 cells constant TDPLAN.NAME-U-OFF
@@ -1613,15 +1613,15 @@ TDPLAN-BYTE-MAX TDPLAN-REC / constant TDPLAN-ROW-MAX
 7 constant TDPLAN-FROM-TAG
 8 constant TDPLAN-VARIANT-NAME
 create TDPLAN-BOOT TDPLAN-CAP-INIT allot
-create TDPLAN-ROW-BOOT TDPLAN-ROW-CAP-INIT TDPLAN-REC * allot
+create TDPLAN-ENTRY-BOOT TDPLAN-ENTRY-CAP-INIT TDPLAN-REC * allot
 PERSISTED-PTR-VARIABLE TDPLAN-P       TDPLAN-BOOT TDPLAN-P !
-PERSISTED-PTR-VARIABLE TDPLAN-ROW-P   TDPLAN-ROW-BOOT TDPLAN-ROW-P !
+PERSISTED-PTR-VARIABLE TDPLAN-ENTRY-P   TDPLAN-ENTRY-BOOT TDPLAN-ENTRY-P !
 variable TDPLAN-CAP         TDPLAN-CAP-INIT TDPLAN-CAP !
-variable TDPLAN-ROW-CAP     TDPLAN-ROW-CAP-INIT TDPLAN-ROW-CAP !
+variable TDPLAN-ENTRY-CAP     TDPLAN-ENTRY-CAP-INIT TDPLAN-ENTRY-CAP !
 variable TDPLAN-U
 variable TDPLAN-N
 
-variable TDPLAN-SYM-HI        \ the largest symbol a row of this plan holds
+variable TDPLAN-SYM-HI        \ the largest symbol an entry of this plan holds
 
 : TDPLAN-BYTE-NEED ( n -- n ) TDPLAN-U @ + ;
 
@@ -1635,21 +1635,21 @@ variable TDPLAN-SYM-HI        \ the largest symbol a row of this plan holds
    TDPLAN-P TDPLAN-CAP @ cap REG-GROW1
    cap TDPLAN-CAP ! ;
 
-: TDPLAN-ROWS>BYTES ( n -- n ) TDPLAN-REC * ;
+: TDPLAN-ENTRIES>BYTES ( n -- n ) TDPLAN-REC * ;
 
-: TDPLAN-NEXT-ROW-CAP ( -- n )
+: TDPLAN-NEXT-ENTRY-CAP ( -- n )
    TDPLAN-N @ 1 + {: need:n :}
-   TDPLAN-ROW-CAP @ TDPLAN-ROW-MAX 2 / <= IF
-      TDPLAN-ROW-CAP @ 2 * need max EXIT
+   TDPLAN-ENTRY-CAP @ TDPLAN-ENTRY-MAX 2 / <= IF
+      TDPLAN-ENTRY-CAP @ 2 * need max EXIT
    THEN
    need ;
 
-: TDPLAN-ROW-ENSURE ( -- )
-   TDPLAN-N @ TDPLAN-ROW-CAP @ < IF EXIT THEN
-   TDPLAN-NEXT-ROW-CAP {: cap:n :}
-   TDPLAN-ROW-P TDPLAN-ROW-CAP @ TDPLAN-ROWS>BYTES
-      cap TDPLAN-ROWS>BYTES REG-GROW1
-   cap TDPLAN-ROW-CAP ! ;
+: TDPLAN-ENTRY-ENSURE ( -- )
+   TDPLAN-N @ TDPLAN-ENTRY-CAP @ < IF EXIT THEN
+   TDPLAN-NEXT-ENTRY-CAP {: cap:n :}
+   TDPLAN-ENTRY-P TDPLAN-ENTRY-CAP @ TDPLAN-ENTRIES>BYTES
+      cap TDPLAN-ENTRIES>BYTES REG-GROW1
+   cap TDPLAN-ENTRY-CAP ! ;
 
 
 : TDPLAN-BEGIN ( -- )
@@ -1665,8 +1665,8 @@ variable TDPLAN-SYM-HI        \ the largest symbol a row of this plan holds
    s STR:LEN 0 ?do s STR:DATA i + c@ TDPLAN-P @ off + i + c! loop
    need TDPLAN-U ! ;
 
-: TDPLAN-ROW ( n -- ^n )
-   TDPLAN-REC * TDPLAN-ROW-P @ + ;
+: TDPLAN-ENTRY ( n -- ^n )
+   TDPLAN-REC * TDPLAN-ENTRY-P @ + ;
 
 : TDPLAN.SYM ( ^a -- ^a ) TDPLAN.SYM-OFF + ;
 : TDPLAN.NAME-OFF ( ^a -- ^a ) TDPLAN.NAME-OFF-OFF + ;
@@ -1676,11 +1676,11 @@ variable TDPLAN-SYM-HI        \ the largest symbol a row of this plan holds
 : TDPLAN.VID ( ^a -- ^a ) TDPLAN.VID-OFF + ;
 
 : TDPLAN-SYM@ ( n -- n )
-   TDPLAN-ROW TDPLAN.SYM @ ;
+   TDPLAN-ENTRY TDPLAN.SYM @ ;
 
 \ A symbol above every planned one cannot repeat one, and a freshly interned
 \ name always is, so the duplicate walk runs only for a symbol at or below the
-\ plan's largest; a plan of fresh names is checked in constant time per row.
+\ plan's largest; a plan of fresh names is checked in constant time per entry.
 : TDPLAN-SYM+ ( n -- ) {: sym:n :}
    sym TDPLAN-SYM-HI @ <= IF
       0
@@ -1695,8 +1695,8 @@ variable TDPLAN-SYM-HI        \ the largest symbol a row of this plan holds
       drop
    THEN
    sym TDPLAN-SYM-HI @ max TDPLAN-SYM-HI !
-   TDPLAN-ROW-ENSURE
-   sym TDPLAN-N @ TDPLAN-ROW TDPLAN.SYM !
+   TDPLAN-ENTRY-ENSURE
+   sym TDPLAN-N @ TDPLAN-ENTRY TDPLAN.SYM !
    TDPLAN-N @ 1 + TDPLAN-N ! ;
 
 : TDPLAN-NAME+ ( -- n )
@@ -1706,7 +1706,7 @@ variable TDPLAN-SYM-HI        \ the largest symbol a row of this plan holds
          TDECL-GEN-FIX$ E-TDECL-NAME TDECL-THROW-AT
    THEN
    ns CHECKER-RECORD-SYM dup TDPLAN-SYM+
-   TDPLAN-N @ 1 - TDPLAN-ROW {: r:^ :}
+   TDPLAN-N @ 1 - TDPLAN-ENTRY {: r:^ :}
    TDPLAN-U @ r TDPLAN.NAME-OFF !
    ns STR:LEN r TDPLAN.NAME-U !
    ns TDPLAN-APP ;
@@ -1714,17 +1714,17 @@ variable TDPLAN-SYM-HI        \ the largest symbol a row of this plan holds
 : TDPLAN-CTOR-NAME+ ( n -- n ) {: vid:n :}
    TDPLAN-NAME+ dup vid swap SUMV-CTOR-SYM! ;
 
-\ A built row records its name, family and kind; its kind's builder makes the
+\ A built entry records its name, family and kind; its kind's builder makes the
 \ word at evaluation.
 : TDPLAN-BUILT+ ( n n -- ) {: fam:n kind:n :}
    TDPLAN-NAME+ drop
-   TDPLAN-N @ 1 - TDPLAN-ROW {: r:^ :}
+   TDPLAN-N @ 1 - TDPLAN-ENTRY {: r:^ :}
    kind r TDPLAN.BUILT !  fam r TDPLAN.FAM !  0 r TDPLAN.VID ! ;
 
-\ A built row whose name is variant VID's constructor symbol.
+\ A built entry whose name is variant VID's constructor symbol.
 : TDPLAN-CTOR-BUILT+ ( n n n -- ) {: vid:n fam:n kind:n :}
    vid TDPLAN-CTOR-NAME+ drop
-   TDPLAN-N @ 1 - TDPLAN-ROW {: r:^ :}
+   TDPLAN-N @ 1 - TDPLAN-ENTRY {: r:^ :}
    kind r TDPLAN.BUILT !  fam r TDPLAN.FAM !  vid r TDPLAN.VID ! ;
 
 : TDPLAN-SPAN$ ( n n -- str ) {: off:n u:n :}
@@ -1732,35 +1732,35 @@ variable TDPLAN-SYM-HI        \ the largest symbol a row of this plan holds
 
 
 : TDPLAN-NAME$ ( n -- str )
-   TDPLAN-ROW {: r:^ :}
+   TDPLAN-ENTRY {: r:^ :}
    r TDPLAN.NAME-OFF @ r TDPLAN.NAME-U @ TDPLAN-SPAN$ ;
 
 
-: TDPLAN-KIND@ ( n -- n ) TDPLAN-ROW TDPLAN.BUILT @ ;
-: TDPLAN-FAM@ ( n -- n ) TDPLAN-ROW TDPLAN.FAM @ ;
-: TDPLAN-VID@ ( n -- n ) TDPLAN-ROW TDPLAN.VID @ ;
+: TDPLAN-KIND@ ( n -- n ) TDPLAN-ENTRY TDPLAN.BUILT @ ;
+: TDPLAN-FAM@ ( n -- n ) TDPLAN-ENTRY TDPLAN.FAM @ ;
+: TDPLAN-VID@ ( n -- n ) TDPLAN-ENTRY TDPLAN.VID @ ;
 
 : TDPLAN-PROD? ( n -- bool ) {: kind:n :}
    kind TDPLAN-MAKE =  kind TDPLAN-UNMAKE = or ;
 
-\ Whether row N's word is a cast: a product's MAKE or UNMAKE, or the TAG of a
+\ Whether entry N's word is a cast: a product's MAKE or UNMAKE, or the TAG of a
 \ payload-free family, whose stack cell is its tag.
-: TDPLAN-CAST? ( n -- bool ) {: row:n :}
-   row TDPLAN-KIND@ {: kind:n :}
+: TDPLAN-CAST? ( n -- bool ) {: entry:n :}
+   entry TDPLAN-KIND@ {: kind:n :}
    kind TDPLAN-PROD? IF RES-TRUE EXIT THEN
-   kind TDPLAN-TAG =  row TDPLAN-FAM@ TFAM-SLOTS@ 0=  and ;
+   kind TDPLAN-TAG =  entry TDPLAN-FAM@ TFAM-SLOTS@ 0=  and ;
 
-\ The CHILD-ABI shape of cast row N's word: a TAG is its family's NOMINAL-OUT.
+\ The CHILD-ABI shape of cast entry N's word: a TAG is its family's NOMINAL-OUT.
 : TDPLAN-SHAPE ( n -- n ) TDPLAN-KIND@ {: kind:n :}
    kind TDPLAN-MAKE = IF CHILD-ABI:MAKE EXIT THEN
    kind TDPLAN-UNMAKE = IF CHILD-ABI:UNMAKE EXIT THEN
    CHILD-ABI:NOMINAL-OUT ;
 
-\ Registers cast row N's effect, as CHILD-RUN would.
-: TDPLAN-CAST-REG ( n -- ) {: row:n :}
-   row TDPLAN-SHAPE  row TDPLAN-FAM@
+\ Registers cast entry N's effect, as CHILD-RUN would.
+: TDPLAN-CAST-REG ( n -- ) {: entry:n :}
+   entry TDPLAN-SHAPE  entry TDPLAN-FAM@
    TFAM-CHILD-ROWS {: din:n dout:n val:n :}
-   row TDPLAN-NAME$ din dout RES-FALSE CHECKER-CHILD-ROWS drop ;
+   entry TDPLAN-NAME$ din dout RES-FALSE CHECKER-CHILD-ROWS drop ;
 
 : TDPLAN-PREFLIGHT-NAMES ( -- )
    TDPLAN-N @ 0 ?do i TDPLAN-NAME$ TDECL-NAME-PREFLIGHT-XT loop ;
@@ -1799,16 +1799,16 @@ variable TDPLAN-SYM-HI        \ the largest symbol a row of this plan holds
    loop
    fam TDECL-FAM-NODE EFFECT-OUT ;
 
-\ The effect built row ROW's word takes, a transient node.
-: TDECL-DRV-EFFECT ( n -- n ) {: row:n :}
-   row TDPLAN-FAM@  row TDPLAN-KIND@ {: fam:n kind:n :}
+\ The effect built entry ENTRY's word takes, a transient node.
+: TDECL-DRV-EFFECT ( n -- n ) {: entry:n :}
+   entry TDPLAN-FAM@  entry TDPLAN-KIND@ {: fam:n kind:n :}
    TRANSIENT-ON
-   [: kind TDPLAN-CTOR = IF fam row TDPLAN-VID@ TDECL-CTOR-EFFECT
+   [: kind TDPLAN-CTOR = IF fam entry TDPLAN-VID@ TDECL-CTOR-EFFECT
       ELSE fam kind TDECL-KIND-EFFECT THEN ;]
    [: TRANSIENT-OFF ;] finally ;
 
-\ Each row registers the effect its kind gives.
-: TDPLAN-PREFLIGHT-ROWS ( -- )
+\ Each entry registers the effect its kind gives.
+: TDPLAN-PREFLIGHT-ENTRIES ( -- )
    TDPLAN-N @ 0 ?do
       i TDPLAN-CAST? IF
          i TDPLAN-CAST-REG
@@ -1822,7 +1822,7 @@ variable TDPLAN-SYM-HI        \ the largest symbol a row of this plan holds
 \ with the declaring registrar's latch paused (NAV-PAUSE).
 : TDPLAN-PREFLIGHT-DEFINITIONS ( -- )
    NAV-PAUSE {: on:n new:n :}
-   [: TDPLAN-PREFLIGHT-ROWS ;] catch {: rc:n :}
+   [: TDPLAN-PREFLIGHT-ENTRIES ;] catch {: rc:n :}
    on new NAV-RESUME
    rc 0 <> IF rc throw THEN ;
 
@@ -2051,68 +2051,68 @@ variable TDPLAN-SYM-HI        \ the largest symbol a row of this plan holds
    fam TFAM-DERIVE-TAG? IF fam TDECL-FROM-TAG-WORD THEN
    fam TFAM-DERIVE-NAME? IF fam TDECL-NAME-WORD THEN ;
 
-: TDECL-BUILT-OPEN ( n -- ) {: row:n :}
-   row TDPLAN-NAME$  row TDECL-DRV-EFFECT
+: TDECL-BUILT-OPEN ( n -- ) {: entry:n :}
+   entry TDPLAN-NAME$  entry TDECL-DRV-EFFECT
    DEFINE-RUN ;
 : TDECL-BUILT-END ( -- ) postpone ; ;
-: TDECL-TAG-BUILD ( n n -- ) {: fam:n row:n :}
-   row TDECL-BUILT-OPEN
+: TDECL-TAG-BUILD ( n n -- ) {: fam:n entry:n :}
+   entry TDECL-BUILT-OPEN
    fam [: SUMV-TAG@ literal ;] TDGEN-MATCH-BODY
    TDECL-BUILT-END ;
-: TDECL-EQ-BUILD ( n n -- ) {: fam:n row:n :}
-   row TDECL-BUILT-OPEN
+: TDECL-EQ-BUILD ( n n -- ) {: fam:n entry:n :}
+   entry TDECL-BUILT-OPEN
    fam TFAM-PRODUCT? IF fam TDGEN-EQ-PROD ELSE
    fam TFAM-SLOTS@ 0= IF fam TDGEN-EQ-TAGS ELSE fam TDGEN-EQ-DIAG THEN THEN
    TDECL-BUILT-END ;
-: TDECL-HASH-BUILD ( n n -- ) {: fam:n row:n :}
-   row TDECL-BUILT-OPEN
+: TDECL-HASH-BUILD ( n n -- ) {: fam:n entry:n :}
+   entry TDECL-BUILT-OPEN
    fam TFAM-PRODUCT? IF fam TDGEN-HASH-PROD ELSE fam TDGEN-HASH-BODY THEN
    TDECL-BUILT-END ;
-: TDECL-FROM-TAG-BUILD ( n n -- ) {: fam:n row:n :}
-   row TDECL-BUILT-OPEN
+: TDECL-FROM-TAG-BUILD ( n n -- ) {: fam:n entry:n :}
+   entry TDECL-BUILT-OPEN
    fam TDGEN-FROM-TAG-BODY
    TDECL-BUILT-END ;
 \ Each arm answers the variant's name as the declaration spells it.
-: TDECL-NAME-BUILD ( n n -- ) {: fam:n row:n :}
-   row TDECL-BUILT-OPEN
+: TDECL-NAME-BUILD ( n n -- ) {: fam:n entry:n :}
+   entry TDECL-BUILT-OPEN
    fam [: SUMV-NAME$ 0 ITEM-ABI:STRING ITEM-RUN ;] TDGEN-MATCH-BODY
    TDECL-BUILT-END ;
-: TDECL-CTOR-BUILD ( n n -- ) {: fam:n row:n :}
-   row TDECL-BUILT-OPEN
+: TDECL-CTOR-BUILD ( n n -- ) {: fam:n entry:n :}
+   entry TDECL-BUILT-OPEN
    s" construct" TDGEN-KW
    fam TFAM-NAME$  fam TDGEN-SELF-NODE  ITEM-ABI:TYPE ITEM-RUN
-   row TDPLAN-VID@ SUMV-NAME$ 0 ITEM-ABI:OPERAND ITEM-RUN
+   entry TDPLAN-VID@ SUMV-NAME$ 0 ITEM-ABI:OPERAND ITEM-RUN
    TDECL-BUILT-END ;
-: TDECL-DRV-BUILD ( n n -- ) {: fam:n row:n :}
-   row TDPLAN-CAST? IF row TDPLAN-NAME$ row TDPLAN-SHAPE fam TDECL-CHILD EXIT THEN
-   row TDPLAN-KIND@ {: kind:n :}
-   kind TDPLAN-CTOR = IF fam row TDECL-CTOR-BUILD EXIT THEN
-   kind TDPLAN-TAG = IF fam row TDECL-TAG-BUILD EXIT THEN
-   kind TDPLAN-EQ = IF fam row TDECL-EQ-BUILD EXIT THEN
-   kind TDPLAN-HASH = IF fam row TDECL-HASH-BUILD EXIT THEN
-   kind TDPLAN-FROM-TAG = IF fam row TDECL-FROM-TAG-BUILD EXIT THEN
-   kind TDPLAN-VARIANT-NAME = IF fam row TDECL-NAME-BUILD EXIT THEN
-   s" sumtype: no builder for this plan row" EXIT-STATUS:INTERNAL die ;
+: TDECL-DRV-BUILD ( n n -- ) {: fam:n entry:n :}
+   entry TDPLAN-CAST? IF entry TDPLAN-NAME$ entry TDPLAN-SHAPE fam TDECL-CHILD EXIT THEN
+   entry TDPLAN-KIND@ {: kind:n :}
+   kind TDPLAN-CTOR = IF fam entry TDECL-CTOR-BUILD EXIT THEN
+   kind TDPLAN-TAG = IF fam entry TDECL-TAG-BUILD EXIT THEN
+   kind TDPLAN-EQ = IF fam entry TDECL-EQ-BUILD EXIT THEN
+   kind TDPLAN-HASH = IF fam entry TDECL-HASH-BUILD EXIT THEN
+   kind TDPLAN-FROM-TAG = IF fam entry TDECL-FROM-TAG-BUILD EXIT THEN
+   kind TDPLAN-VARIANT-NAME = IF fam entry TDECL-NAME-BUILD EXIT THEN
+   s" sumtype: no builder for this plan entry" EXIT-STATUS:INTERNAL die ;
 
 : TDECL-GEN-EVAL ( n -- ) {: fam:n :}
    TDPLAN-PREFLIGHT
    TDPLAN-N @ 0 ?do fam i TDECL-DRV-BUILD loop ;
 
-\ A product's MAKE or UNMAKE row of KIND for variant VID. Its word is a cast: a
+\ A product's MAKE or UNMAKE entry of KIND for variant VID. Its word is a cast: a
 \ product value is its field cells in slot order, with no pads and no tag.
-: TDECL-PROD-ROW ( n n n -- ) {: fam:n vid:n kind:n :}
+: TDECL-PROD-ENTRY ( n n n -- ) {: fam:n vid:n kind:n :}
    fam vid SUMV-NAME$ TDGEN-DRV-NAME
    vid fam kind TDPLAN-CTOR-BUILT+ ;
 
-\ Variant VID's constructor row.
-: TDECL-CTOR-ROW ( n n -- ) {: fam:n vid:n :}
-   fam vid TDPLAN-CTOR TDECL-PROD-ROW ;
+\ Variant VID's constructor entry.
+: TDECL-CTOR-ENTRY ( n n -- ) {: fam:n vid:n :}
+   fam vid TDPLAN-CTOR TDECL-PROD-ENTRY ;
 
-: TDECL-PROD-PLAN ( n -- ) {: fam:n :}   \ make (row 0) + unmake (row 1)
+: TDECL-PROD-PLAN ( n -- ) {: fam:n :}   \ make (entry 0) + unmake (entry 1)
    fam TFAM-VAR-START@ {: vstart:n :}
    TDPLAN-BEGIN
-   fam vstart TDPLAN-MAKE TDECL-PROD-ROW
-   fam vstart 1 + TDPLAN-UNMAKE TDECL-PROD-ROW
+   fam vstart TDPLAN-MAKE TDECL-PROD-ENTRY
+   fam vstart 1 + TDPLAN-UNMAKE TDECL-PROD-ENTRY
    fam TDECL-DRV-WORDS ;
 
 EXPORT CHECKER-RESOLVE:PRIVATE-SECTION
@@ -2135,8 +2135,8 @@ EXPORT CHECKER-RESOLVE:PUBLIC-SECTION
    replay IF CHECKER-PUBLIC EXIT THEN
    PUBLIC-SECTION ;
 
-\ Q plans, preflights and builds (or replays) a family's generated rows. A
-\ private or OPAQUE family's rows (not TFAM-GEN-PUBLIC?) go into the declaring
+\ Q plans, preflights and builds (or replays) a family's generated words. A
+\ private or OPAQUE family's words (not TFAM-GEN-PUBLIC?) go into the declaring
 \ package's private wordlist, so Q runs between a switch to private and a
 \ restore of the section the declaration runs in, on either exit. Everything
 \ that interns a name runs inside the switch. Q takes and returns the family,
@@ -2155,7 +2155,7 @@ EXPORT CHECKER-RESOLVE:PUBLIC-SECTION
    fam RES-FALSE [: dup TDECL-PROD-PLAN dup TDECL-GEN-EVAL ;] TDECL-GEN-PLACED ;
 
 \ The ( fam -- ) product generator structure-make.f calls: it declares its
-\ variant rows through SUMV-ADD before generating, so the committed view is its
+\ variant records through SUMV-ADD before generating, so the committed view is its
 \ own view.
 
 : TDECL-PROD-WORDS ( n -- ) {: fam:n :}
@@ -2169,7 +2169,7 @@ EXPORT CHECKER-RESOLVE:PUBLIC-SECTION
 \ and any other's a FIELD; AT's parameter is the family id; BYTES and
 \ CELLS are numbers, and a family whose width reads a parameter has neither,
 \ since its width is the instance's. Generation runs at commit: a field id is
-\ an authority only once TYPE-FIELD has committed the row, which the runner's
+\ an authority only once TYPE-FIELD has committed the record, which the runner's
 \ commit order (DECL-EVENT before the address surface) guarantees.
 
 : TDECL-ADDR-NAME ( n str -- str ) {: fam:n ts:str :}
@@ -2266,7 +2266,7 @@ EXPORT CHECKER-RESOLVE:PUBLIC-SECTION
 
 : TDINIT-TERM ( n -- n ) TFAM-FRESH-TERM ;
 
-\ Names the family by its committed row: TDN is the SUMTYPE front end's, which
+\ Names the family by its committed record: TDN is the SUMTYPE front end's, which
 \ a STRUCTURE never sets.
 : TDINIT-REJECT ( n -- ) {: fam:n :}
    fam TFAM-NAME$ s" derive init requires a canonical fixed-cell record"
@@ -2275,7 +2275,7 @@ EXPORT CHECKER-RESOLVE:PUBLIC-SECTION
 
 \ INIT-RECORD? proves the whole fixed canonical layout; INIT-FIELD? then proves
 \ every id and field extent against that same instantiation. These queries read
-\ committed rows, so this runs only after PF-COMMIT.
+\ committed records, so this runs only after PF-COMMIT.
 : TDINIT-REQUIRE ( n -- ) {: fam:n :}
    fam TFAM-DERIVE-INIT? 0= fam TFAM-PRODUCT? 0= or IF fam TDINIT-REJECT THEN
    fam TFAM-ARITY@ TFAM-DECL-PARAM-COUNT 4 - > IF fam TDINIT-REJECT THEN
@@ -2330,7 +2330,7 @@ EXPORT CHECKER-RESOLVE:PUBLIC-SECTION
    \ open argument.
    TDPLAN-BEGIN
    fam TFAM-VAR-COUNT@ 0 ?do
-      fam  fam TFAM-VAR-START@ i +  TDECL-CTOR-ROW
+      fam  fam TFAM-VAR-START@ i +  TDECL-CTOR-ENTRY
    loop
    fam TDECL-DRV-WORDS
    fam ;
@@ -2359,7 +2359,7 @@ EXPORT CHECKER-RESOLVE:PUBLIC-SECTION
    need TDECL-U ! ;
 : TDECL-APP ( str -- ) {: s:str :}
    s STR:LEN 0 ?do s STR:DATA i + c@ TDECL-C, loop ;
-: TDECL-ROW+ ( ^u8 n -- ) {: a:^ off:n :}
+: TDECL-TOK+ ( ^u8 n -- ) {: a:^ off:n :}
    TDECL-TOK-N @ 1 + {: need:n :}
    TDECL-TOK-OFF TDECL-TOK-OFF-CAP need 1 ARENA-ROWS-ENSURE
    TDECL-TOK-SRC TDECL-TOK-SRC-CAP need 1 ARENA-ROWS-ENSURE
@@ -2368,7 +2368,7 @@ EXPORT CHECKER-RESOLVE:PUBLIC-SECTION
    need TDECL-TOK-N ! ;
 : TDECL-TOKEN+ ( str -- ) {: s:str :}
    TDECL-U @ 0 > IF 32 TDECL-C, THEN
-   s STR:DATA TDECL-U @ TDECL-ROW+
+   s STR:DATA TDECL-U @ TDECL-TOK+
    s TDECL-APP ;
 
 : CHECKER-DEFFAMILY ( str str str -- ) TDECL-DEFFAMILY ;
