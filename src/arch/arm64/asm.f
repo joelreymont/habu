@@ -14,7 +14,6 @@ public
 
 1  5 lshift constant REG-LIM
 1 16 lshift constant IMM16-LIM   \ move-wide immediate, SVC number
-1  8 lshift constant IMM8-LIM    \ floating move immediate
 1 12 lshift constant IMM12-LIM   \ add/sub/compare immediate, load/store offset field
 1  4 lshift constant COND-LIM
 1  2 lshift constant HW-LIM      \ move-wide shifted-half selector
@@ -64,9 +63,6 @@ private
 
 : ?IMM16 ( n -- n )
    dup IMM16-LIM OUT? IF s" asm: 16-bit immediate out of range" EXIT-STATUS:ENCODE die THEN ;
-
-: ?IMM8 ( n -- n )
-   dup IMM8-LIM OUT? IF s" asm: 8-bit immediate out of range" EXIT-STATUS:ENCODE die THEN ;
 
 : ?IMM12 ( n -- n )
    dup IMM12-LIM OUT? IF s" asm: 12-bit immediate out of range" EXIT-STATUS:ENCODE die THEN ;
@@ -311,20 +307,6 @@ public
 
 : ENC-STR ( n n n -- n ) XRDI 8 SCALE/ ?IMM12 $F9000000 RRI ;
 
-: ENC-LDP ( n n n n -- n )
-   {: rt:n rt2:n rn:n off:n :}
-   rt rt2 = IF s" asm: load pair repeats a destination" EXIT-STATUS:ENCODE die THEN
-   rt rt2 rn off $A9400000 PAIR-WORD ;
-
-: ENC-LDPPRE ( n n n n -- n )
-   {: rt:n rt2:n rn:n off:n :}
-   rt rt2 = IF s" asm: load pair repeats a destination" EXIT-STATUS:ENCODE die THEN
-   \ Register 31 is SP as a base and XZR as a destination.
-   rn 31 <> rt rn = rt2 rn = or and IF
-      s" asm: pair writeback overlaps a destination" EXIT-STATUS:ENCODE die
-   THEN
-   rt rt2 rn off $A9C00000 PAIR-WORD ;
-
 : ENC-STP ( n n n n -- n ) $A9000000 PAIR-WORD ;
 
 \ Writeback first, then transfer at the new base; 31 is SP as a base, XZR as a source.
@@ -409,10 +391,6 @@ public
 : ENC-FMOVXD ( n n -- n ) DR2 XREG? $9E670000 RR ;   \ X->D bits
 
 : ENC-FMOVDX ( n n -- n ) DR2 XR2ND $9E660000 RR ;   \ D->X bits
-
-: ENC-FMOVDI ( n n -- n )
-   {: rd:n imm:n :}
-   $1E601000 rd ?REG or imm ?IMM8 13 lshift or MSK ;
 
 : ENC-FADD ( n n n -- n ) DR3 $1E602800 RRR ;
 
