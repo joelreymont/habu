@@ -216,7 +216,8 @@ STRUCTURE hashed DERIVE addr FIELD node n FIELD digest n ;STRUCTURE
    {: plan r:^ e:n :}
    plan PLAN-SCOPE @ {: outer:^ :}
    plan AL plan r RELATION-BINDINGS @ SEEN plan PLAN-SCOPE !
-   plan e FORM-OF VALUED?
+   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
+   plan e FORM-OF VALUED? work mark ARENA:CUT
    if plan e VALUE-OF else NULL-PTR then {: o:^ :}
    outer plan PLAN-SCOPE !
    plan AL [type] binding ALLOC:NEW {: b:^ :}

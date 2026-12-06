@@ -252,7 +252,8 @@ private
    plan PLAN-SCOPE @ {: outer:^ :}
    v REL-TEXTS @ TEXTS-AL @ plan r RELATION-BINDINGS @ SEEN
    plan PLAN-SCOPE !
-   plan e FORM-OF FORM-ROOTS @ NULL-PTR <>
+   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
+   plan e FORM-OF FORM-ROOTS @ NULL-PTR <> work mark ARENA:CUT
    if plan e VALUE-OF BINDING-SPREAD @
    else NULL-PTR then outer plan PLAN-SCOPE ! ;
 
