@@ -21,8 +21,7 @@
 \ planned: its read's own alias after it decides an earlier digest or
 \ comparison, and an earlier length counts it empty, an estimate.
 \ Lasting texts last the whole compile; framed and scratch texts' rels
-\ end before the rels of other texts they are spliced or linked into,
-\ which copy them in.
+\ end before the rels of other texts they are appended to, which copy them in.
 \ Records are made one by one and never move.
 \ STORAGE CLASS. CALLER-OWNED: every record lives in the allocator its
 \ caller passes.
@@ -234,19 +233,6 @@ STRUCTURE ctes DERIVE addr
    {: r:^ p:^ :}
    p r REL-LAST @ = if NULL-PTR else p PIECE-NEXT @ then ;
 
-: LONG? ( ^rel -- bool )
-   {: r:^ :}
-   r OPEN$ STR:LEN r REL-FIRST @ begin dup NULL-PTR <> while
-      {: p:^ :} p PIECE-TEXT @ STR:LEN + r p NEXT-PIECE
-   repeat drop [type] piece width>n 2 * > ;
-
-: NESTED? ( ^rel -- bool )
-   {: r:^ :}
-   r REL-WITH @ NULL-PTR <> if true exit then
-   r REL-FIRST @ begin dup NULL-PTR <> while
-      {: p:^ :} p PIECE-REL @ NULL-PTR <> if true exit then r p NEXT-PIECE
-   repeat drop false ;
-
 \ Whether the rel lasts the compile: its texts are lasting.
 : LASTING? ( ^rel -- bool )
    REL-TEXTS @ TEXTS-LIFETIME @ MATCH lifetime
@@ -291,7 +277,7 @@ STRUCTURE ctes DERIVE addr
    ;MATCH ;
 
 \ Copies the child's WITH, text and copies in, each CTE body and piece's
-\ child appended as +REL appends it.
+\ child linked when it LASTS?, else copied in.
 : COPY-IN ( ^rel ^rel -- )
    {: r:^ c:^ :}
    c REL-COPIES @ r REL-COPIES +!
@@ -310,19 +296,14 @@ STRUCTURE ctes DERIVE addr
    repeat drop
    c OPEN? if r c OPEN$ +SQL then ;
 
-\ Appends the child rel, its WITH and text: linked as a piece when it
-\ LASTS?, else copied in.
+\ Appends the child, its WITH and text: copied in when it does not last or is
+\ SHORT? open text alone and r's is empty or ends at the used end, else linked.
 : +REL ( ^rel ^rel -- )
    {: r:^ c:^ :}
-   r c LASTS? if r c END-OPEN exit then
-   r c COPY-IN ;
-
-\ Appends the child, linked as a piece when NESTED? or LONG? and LASTS?,
-\ else copied in: equal children splice alike.
-: +SPLICE ( ^rel ^rel -- )
-   {: r:^ c:^ :}
-   c NESTED? c LONG? or r c LASTS? and if r c +REL exit then
-   r c COPY-IN ;
+   r c LASTS? 0= if r c COPY-IN exit then
+   c REL-WITH @ NULL-PTR = c REL-FIRST @ NULL-PTR = and c SHORT? and
+   r OPEN? 0= r REL-TEXTS @ TEXTS-LAST @ r = or and
+   if r c COPY-IN else r c END-OPEN then ;
 
 : EMPTY? ( ^rel -- bool )
    {: r:^ :} r REL-FIRST @ NULL-PTR = r OPEN? 0= and ;

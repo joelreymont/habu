@@ -289,10 +289,10 @@ private
 \ Appends `f(` the rel `)`.
 : +APPLY ( ^rel str ^rel -- )
    {: v:^ f:str a:^ :}
-   v f +SQL v s" (" +SQL v a +SPLICE v s" )" +SQL ;
+   v f +SQL v s" (" +SQL v a +REL v s" )" +SQL ;
 
 \ Appends the binding's value.
-: +BINDING ( ^rel ^binding -- ) BINDING-SQL @ +SPLICE ;
+: +BINDING ( ^rel ^binding -- ) BINDING-SQL @ +REL ;
 
 \ Appends `f(` the binding's value `)`.
 : +CALL-OF ( ^rel str ^binding -- )
@@ -625,7 +625,7 @@ private
 : +PART-UNDER ( ^plan ^rel ^spread-part str -- )
    {: plan v:^ p:^ alias:str :}
    p SPREAD-PART-SQL @ {: sql:^ :}
-   sql NULL-PTR <> if v sql +SPLICE exit then
+   sql NULL-PTR <> if v sql +REL exit then
    plan v alias p SPREAD-PART-TEXT @ +COL
    p SPREAD-PART-COPIES @ v REL-COPIES +! ;
 
@@ -662,7 +662,7 @@ private
 : +BARE ( ^plan ^rel ^rel -- )
    {: plan v:^ x:^ :}
    plan x GUARD-OF {: e:^ :}
-   e NULL-PTR = if v x +SPLICE exit then
+   e NULL-PTR = if v x +REL exit then
    plan v e GUARDED-ALIAS @ e GUARDED-COL @ +COL ;
 
 \ +APPLY of f to x, x as +BARE writes it.
@@ -701,7 +701,7 @@ private
       then
    loop 2 < if cs exit then
    plan NEW-SQL {: v:^ :} v s" COALESCE(" +SQL
-   v cs +SPLICE v s" )" +SQL v ;
+   v cs +REL v s" )" +SQL v ;
 
 \ The spread's columns whose shape is one root with shape x.
 : ROOT-COLUMNS ( ^plan n ^spread -- ^rel )
@@ -924,7 +924,7 @@ private
    plan alias b BINDING-VAR @ sp COLUMN-SPREAD {: c:^ :}
    plan PLAN-LEAVES @ {: ls:^ :} ls NEW-REL {: v:^ :}
    plan ls
-   [: v plan c [: drop true ;] TERM-COLUMNS +SPLICE ;] IN-TEXTS
+   [: v plan c [: drop true ;] TERM-COLUMNS +REL ;] IN-TEXTS
    GENERIC b BINDING-SHAPE ! s" " b BINDING-TERM !
    v b false SET-SQL c b BINDING-SPREAD ! ;
 
@@ -943,7 +943,7 @@ private
    b BINDING-VAR @ {: var:n :} b BINDING-SPREAD @ {: sp:^ :}
    sp NULL-PTR = if v alias var +NAME-OF exit then
    plan alias var sp COLUMN-SPREAD {: c:^ :}
-   v plan c [: drop true ;] TERM-COLUMNS +SPLICE ;
+   v plan c [: drop true ;] TERM-COLUMNS +REL ;
 
 \ Appends b's value, or each part's of its spread, `,` between two.
 : +PART-VALUES ( ^plan ^rel ^binding -- )

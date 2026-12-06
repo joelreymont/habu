@@ -218,7 +218,7 @@ defer TEST-OF+ ( ^plan n ^form -- )
    {: plan call:n :}
    plan call AGGREGATE-OF {: a:^ :}
    a AGGREGATE-NATIVE @ {: k:n :} plan PLAN-OUT @ {: v:^ :}
-   k 0< if v a AGGREGATE-SQL @ +SPLICE exit then
+   k 0< if v a AGGREGATE-SQL @ +REL exit then
    v plan k SHAPE@ SHAPE-OUT @ a AGGREGATE-SQL @ +APPLY ;
 
 : LOWER+ ( ^plan str -- )
@@ -597,7 +597,7 @@ defer TEST-OF+ ( ^plan n ^form -- )
       plan sp i SPREAD-PART {: shape:n v:^ :}
       plan AL [type] binding ALLOC:NEW {: b:^ :}
       b -1 shape v s" " SET-BINDING
-      plan s"  WHEN " SQL+ plan PLAN-OUT @ v +SPLICE
+      plan s"  WHEN " SQL+ plan PLAN-OUT @ v +REL
       plan s"  IS NOT NULL THEN " SQL+ plan b STR-LEAF+
    loop plan s"  END)" SQL+ ;
 
@@ -1136,7 +1136,7 @@ defer TEST-OF+ ( ^plan n ^form -- )
    sp PART-COUNT 0 ?do
       natives i VEC:AT @ if
          plan sp i SPREAD-PART nip {: v:^ :}
-         plan PLAN-OUT @ v +SPLICE plan s"  IS NULL AND " SQL+
+         plan PLAN-OUT @ v +REL plan s"  IS NULL AND " SQL+
       then
    loop ;
 
@@ -1152,7 +1152,7 @@ defer TEST-OF+ ( ^plan n ^form -- )
          plan s" (" SQL+
          plan plan PLAN-OUT @ plan sp i PART-AT SPREAD-PART-SQL @ GUARD-OF
          +GUARDED-AND
-         plan PLAN-OUT @ v +SPLICE
+         plan PLAN-OUT @ v +REL
          plan s"  IS NOT NULL AND " SQL+ plan e q l shape v ARM+
          plan s" )" SQL+ 1
       then
@@ -1172,7 +1172,7 @@ defer TEST-OF+ ( ^plan n ^form -- )
    sp PART-COUNT 0 ?do
       natives i VEC:AT @ if
          plan sp i SPREAD-PART {: shape:n v:^ :}
-         plan s"  WHEN " SQL+ plan PLAN-OUT @ v +SPLICE
+         plan s"  WHEN " SQL+ plan PLAN-OUT @ v +REL
          plan s"  IS NOT NULL THEN " SQL+ plan e q l shape v ARM+
       then
    loop
@@ -1720,7 +1720,7 @@ defer TEST-OF+ ( ^plan n ^form -- )
       then
       plan r sp ROOT-COLUMNS {: v:^ :}
       v EMPTY? if plan s" NULL" SQL+ exit then
-      plan PLAN-OUT @ v +SPLICE exit
+      plan PLAN-OUT @ v +REL exit
    then
    b BINDING-SHAPE @ {: x:n :}
    r 0< if
@@ -1798,7 +1798,7 @@ defer TEST-OF+ ( ^plan n ^form -- )
    {: plan e:n f:^ :} plan TREE {: state :}
    f FORM-SHAPE @ 0< if plan e f GENERIC-TERM+ exit then
    state e AGGREGATE? if
-      plan PLAN-OUT @ plan e AGGREGATE-OF AGGREGATE-SQL @ +SPLICE exit
+      plan PLAN-OUT @ plan e AGGREGATE-OF AGGREGATE-SQL @ +REL exit
    then
    f FORM-TEST @ if plan e f BOOLEAN+ exit then
    state e s" SUBSTR" CALL-IS? if plan e f SUBSTR+ exit then

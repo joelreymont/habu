@@ -492,7 +492,7 @@ private
    bs k VEC:AT {: y:^ :}
    sp NULL-PTR = if NULL-PTR else plan ts y sp PRESENTED-SPREAD then {: p:^ :}
    p NULL-PTR = if plan v y shape +VALUE else
-      plan ts [: v plan p [: drop true ;] TERM-COLUMNS +SPLICE ;] IN-TEXTS
+      plan ts [: v plan p [: drop true ;] TERM-COLUMNS +REL ;] IN-TEXTS
    then
    list var shape v s" " BIND
    y BINDING-ALWAYS @ list LAST BINDING-ALWAYS !

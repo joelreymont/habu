@@ -250,7 +250,7 @@ STRUCTURE hashed DERIVE addr FIELD node n FIELD digest n ;STRUCTURE
    plan PLAN-AGGREGATES @ {: as:^ :}
    as VEC:COUNT 0 ?do
       more i 0<> or if out s" ," +SQL then
-      out s"  " +SQL out as i VEC:AT AGGREGATE-SQL @ +SPLICE
+      out s"  " +SQL out as i VEC:AT AGGREGATE-SQL @ +REL
       out s"  AS a" +SQL out i +INT
    loop ;
 

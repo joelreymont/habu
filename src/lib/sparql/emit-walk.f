@@ -317,11 +317,12 @@ private
    w PLUS? w WALK-REST @ 0= and
    plan w WALK-SEED @ GIVEN? 0= and ;
 
+\ Links the pairs, which WRITE-STEPS may yet fill.
 : PAIR-SEEDS ( ^walk ^rel -- )
    {: w:^ out:^ :}
    w WALK-START @ w WALK-KIND !
    out s" p.a AS k FROM " +TEXT
-   out w WALK-PAIRS @ +REL out s"  AS p" +TEXT ;
+   out w WALK-PAIRS @ END-OPEN out s"  AS p" +TEXT ;
 
 \ Triples n q x and x q n of fresh variables at the walk's node, and n's
 \ variable: a node of a source is n in either.

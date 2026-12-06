@@ -458,7 +458,7 @@ private
    repeat drop
    ins EMPTY? if v s" false" +SQL exit then
    k BINDING-SQL @ {: ks:^ :}
-   plan v ks +OPEN-GUARD plan v ks +BARE v s"  IN (" +SQL v ins +SPLICE
+   plan v ks +OPEN-GUARD plan v ks +BARE v s"  IN (" +SQL v ins +REL
    v s" )" +SQL plan v ks +CLOSE-GUARD ;
 
 \ Appends `d(x)` for operand x of class c.
@@ -539,7 +539,7 @@ private
    {: plan k:^ d:str ins:^ where:^ :}
    k BINDING-SQL @ {: ks:^ :}
    plan NEW-SQL {: v:^ :} plan v ks +OPEN-GUARD plan v d ks +APPLY-BARE
-   v s"  IN (" +SQL v ins +SPLICE v s" )" +SQL plan v ks +CLOSE-GUARD
+   v s"  IN (" +SQL v ins +REL v s" )" +SQL plan v ks +CLOSE-GUARD
    plan where v k +STRICT-ON ;
 
 \ Adds `d(k) IN (d(in(c)), ...)` over the members c k's shape holds, if any.

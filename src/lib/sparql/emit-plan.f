@@ -930,8 +930,8 @@ defer GROUP-SQL ( ^plan n ^VEC:vector<item> -- ^relation ^VEC:vector<n> )
 : +NULL-TEST ( ^rel ^col -- )
    {: out:^ n:^ :}
    n COL-PRESENT @ {: p:^ :}
-   p NULL-PTR <> if out p +SPLICE exit then
-   out n COL-SQL @ +SPLICE out s"  IS NOT NULL" +SQL ;
+   p NULL-PTR <> if out p +REL exit then
+   out n COL-SQL @ +REL out s"  IS NOT NULL" +SQL ;
 
 \ Appends to out the null test of each need the clause writes, each after
 \ ` AND ` but the first where first.

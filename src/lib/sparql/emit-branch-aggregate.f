@@ -958,14 +958,14 @@ STRUCTURE grouping DERIVE addr
    plan NEW-SQL {: v:^ :}
    state call s" COUNT" CALL-IS? if
       k 0< if v s" sparql.number(" +SQL then
-      v s" coalesce(sum(" +SQL v c +SPLICE v s" ),0)" +SQL
+      v s" coalesce(sum(" +SQL v c +REL v s" ),0)" +SQL
       k 0< if v s" ,'integer')" +SQL else v s" ::numeric" +SQL then
       v exit
    then
    k -1 > state call s" MIN MAX" CALL-IN? and if
       plan call k c EXTREME-SQL exit
    then
-   v state call FOLD$ +SQL v c +SPLICE v s" )" +SQL v ;
+   v state call FOLD$ +SQL v c +REL v s" )" +SQL v ;
 
 \ Points each aggregate at its combination over the partials it names.
 : COMBINE ( ^plan -- )

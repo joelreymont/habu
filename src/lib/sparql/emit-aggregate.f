@@ -173,11 +173,11 @@ private
    plan NEW-SQL {: cnt:^ :} cnt s" count" c +APPLY
    plan NEW-SQL {: total:^ :} total s" sum" c +APPLY
    plan NEW-SQL {: v:^ :}
-   v s" sparql.number(CASE WHEN " +SQL v cnt +SPLICE
+   v s" sparql.number(CASE WHEN " +SQL v cnt +REL
    v s" =0 THEN 0 WHEN octet_length(" +SQL
    v s" sparql.format_decimal" total +APPLY
    v s" )<=16383 THEN " +SQL v s" trim_scale" total +APPLY
-   v s" /" +SQL v cnt +SPLICE v s"  END,CASE WHEN " +SQL v cnt +SPLICE
+   v s" /" +SQL v cnt +REL v s"  END,CASE WHEN " +SQL v cnt +REL
    v s" =0 THEN 'integer' ELSE 'decimal' END)" +SQL v ;
 
 \ The call's min or max of column c of shape k, text by code point.
@@ -186,7 +186,7 @@ private
    plan NEW-SQL {: v:^ :}
    plan TREE call s" MIN" CALL-IS? {: least:bool :}
    least if v s" min(" +SQL else v s" max(" +SQL then
-   v c +SPLICE
+   v c +REL
    plan k STRINGS? if v s\"  COLLATE \"C\"" +SQL then
    v s" )" +SQL v ;
 
