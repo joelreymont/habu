@@ -211,27 +211,31 @@ STRUCTURE hashed DERIVE addr FIELD node n FIELD digest n ;STRUCTURE
 
 : SURE? ( ^plan ^relation n -- bool ) -1 SURE-GIVEN? ;
 
-\ Answers a binding of its own: VALUE-OF's may be in r's bindings.
+\ Answers a binding of its own: VALUE-OF's may be in r's bindings. It and
+\ its scope are in the work arena; mark before the call, cut once it is read.
 : VALUE-OVER ( ^plan ^relation n -- ^binding )
    {: plan r:^ e:n :}
    plan PLAN-SCOPE @ {: outer:^ :}
-   plan AL plan r RELATION-BINDINGS @ SEEN plan PLAN-SCOPE !
+   plan WORK-AL plan r RELATION-BINDINGS @ SEEN plan PLAN-SCOPE !
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
    plan e FORM-OF VALUED? work mark ARENA:CUT
    if plan e VALUE-OF else NULL-PTR then {: o:^ :}
    outer plan PLAN-SCOPE !
-   plan AL [type] binding ALLOC:NEW {: b:^ :}
+   plan WORK-AL [type] binding ALLOC:NEW {: b:^ :}
    o NULL-PTR <> if
       b o TAKE o BINDING-ALWAYS @ b BINDING-ALWAYS ! b exit
    then
    b -1 GENERIC plan r e EXPRESSION-SQL s" " SET-BINDING b ;
 
+: BIND-SPREAD ( ^VEC:vector<binding> n n ^spread ^rel -- )
+   {: list:^ var:n shape:n sp:^ x:^ :}
+   list var shape x s" " BIND sp list LAST BINDING-SPREAD ! ;
+
 \ Appends a binding of var to x, of o's value's shape and spread; o may
 \ be list's, which the append can move.
 : BIND-VALUE ( ^VEC:vector<binding> n ^binding ^rel -- )
    {: list:^ var:n o:^ x:^ :}
-   o BINDING-SHAPE @ {: shape:n :} o BINDING-SPREAD @ {: sp:^ :}
-   list var shape x s" " BIND sp list LAST BINDING-SPREAD ! ;
+   list var o BINDING-SHAPE @ o BINDING-SPREAD @ x BIND-SPREAD ;
 
 : +COPIED ( ^plan ^relation n ^binding -- )
    {: plan r:^ var:n o:^ :}
@@ -313,12 +317,14 @@ STRUCTURE hashed DERIVE addr FIELD node n FIELD digest n ;STRUCTURE
    plan TREE {: state :}
    plan state e NODE-B@ VAR {: var:n :}
    state e NODE-A@ {: value:n :}
+   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
    plan r value VALUE-OVER {: o:^ :} o BINDING-SQL @ {: x:^ :}
    state value VOLATILE? state value BUILT? or
    x SQL-LEN x COPIES + MOST-COPIED > or if
       plan r filters +EARLY-FILTERS
-      plan it r var o +LIVE-EVALUATED 0= if exit then
-   else plan r var o +COPIED then
+      plan it r var o +LIVE-EVALUATED
+   else plan r var o +COPIED true then
+   work mark ARENA:CUT 0= if exit then
    r RELATION-BINDINGS @ LAST {: b:^ :}
    plan r value SURE? b BINDING-ALWAYS !
    plan b r RELATION-WHERE @ +OUTER ;

@@ -600,8 +600,11 @@ private
       concat if
          gs var plan r x FORM-OVER plan r x true KEY-TERM s" " BIND
       else
+         plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
          plan r x VALUE-OVER {: o:^ :}
-         gs var o o BINDING-SQL @ BIND-VALUE
+         o BINDING-SHAPE @ o BINDING-SPREAD @ o BINDING-SQL @
+         {: shape:n sp:^ sql:^ :}
+         work mark ARENA:CUT gs var shape sp sql BIND-SPREAD
       then plan r x SURE? gs LAST BINDING-ALWAYS ! exit
    then
    state e NODE-K N-VAR <> if

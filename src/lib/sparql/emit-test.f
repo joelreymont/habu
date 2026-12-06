@@ -3736,6 +3736,11 @@ HEAVY-SLICE-READ
    s" a GROUP BY key of a numeric variable groups by its column" T-LABEL
    s" SELECT ?y (COUNT(*) AS ?c) WHERE { ?s <urn:w> ?x } GROUP BY (?x AS ?y)"
    TYPED-STORE al PAIR-SQL s" GROUP BY t1.o)" STR:COUNT-SUB 1 T=
+   s" each branch of a union groups by its two expression keys" T-LABEL
+   s" SELECT ?k ?j (COUNT(*) AS ?c) WHERE { { ?s <urn:w> ?x } UNION { ?s <urn:n> ?y } } GROUP BY (STR(?s) AS ?k) (COALESCE(?x, ?y) AS ?j)"
+   TYPED-STORE al PAIR-SQL
+   s" SELECT $1||coalesce(string_agg(r.b,',' ORDER BY r.n),'')||']}}' FROM (SELECT q.b,sparql.within(56+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1048576) AS n FROM (SELECT jsonb_strip_nulls(jsonb_build_object($2,t.txt_term(t5.v3),$3,COALESCE(t.num_term(t5.v4_0),t.txt_term(t5.v4_1)),$4,t.num_term(t5.v5)))::text AS b FROM (SELECT t4.v3 AS v3, t4.v4_0 AS v4_0, t4.v4_1 AS v4_1, (t4.a0) AS v5 FROM (SELECT t3.v3 AS v3, t3.v4_0 AS v4_0, t3.v4_1 AS v4_1, coalesce(sum(t3.a0),0)::numeric AS a0 FROM (SELECT ((t.term(t1.s))->>'value') AS v3, (CASE WHEN (t1.o IS NOT NULL) THEN t1.o ELSE NULL END) AS v4_0, (CASE WHEN (t1.o IS NOT NULL) THEN NULL ELSE t.txt(NULL::jsonb) END) AS v4_1, count(*) AS a0 FROM t.w AS t1 WHERE t1.s IS NOT NULL GROUP BY ((t.term(t1.s))->>'value'),(CASE WHEN (t1.o IS NOT NULL) THEN t1.o ELSE NULL END),(CASE WHEN (t1.o IS NOT NULL) THEN NULL ELSE t.txt(NULL::jsonb) END) UNION ALL SELECT ((t.term(t2.s))->>'value') AS v3, (CASE WHEN (t.num(NULL::jsonb) IS NOT NULL) THEN t.num(NULL::jsonb) ELSE NULL END) AS v4_0, (CASE WHEN (t.num(NULL::jsonb) IS NOT NULL) THEN NULL ELSE t2.o END) AS v4_1, count(*) AS a0 FROM t.n AS t2 WHERE t2.s IS NOT NULL GROUP BY ((t.term(t2.s))->>'value'),(CASE WHEN (t.num(NULL::jsonb) IS NOT NULL) THEN t.num(NULL::jsonb) ELSE NULL END),(CASE WHEN (t.num(NULL::jsonb) IS NOT NULL) THEN NULL ELSE t2.o END)) AS t3 GROUP BY t3.v3,t3.v4_0,t3.v4_1) AS t4) AS t5 OFFSET 0) AS q) AS r"
+   T$=
    s" xsd:integer of a text column reads its trimmed digits" T-LABEL
    s" SELECT ?s WHERE { ?s <urn:n> ?x FILTER(<http://www.w3.org/2001/XMLSchema#integer>(?x) > 3) }"
    TYPED-STORE al PAIR-SQL {: cast:str :}
