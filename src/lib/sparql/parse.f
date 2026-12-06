@@ -66,8 +66,9 @@ private
       state 0 follows EXPRESSION {: expression:n :}
       state s" AS" ACCEPT$ if
          state T-VAR s" a variable" [: s" )" IS$ ;] REQUIRE-KIND
-         state N-ALIAS expression state READ-VAR BINARY-NODE
-         state s" " follows CLOSE-PAREN exit
+         state N-ALIAS expression state READ-VAR BINARY-NODE {: alias:n :}
+         state alias start NODE-TOKEN!
+         state s" " follows CLOSE-PAREN alias exit
       then
       state follows CLOSE-OPERATION
       state start WHOLE-CONDITION expression exit

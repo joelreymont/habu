@@ -89,10 +89,11 @@ private
    uri if s" " else state node NODE-DATATYPE$ then
    term KNOWN-TERM-DATATYPE ! node term KNOWN-TERM-NODE ! term ;
 
-\ Rejects the whole query: what it may have at most, and the fix.
+\ Rejects the query at the node whose compile runs: what it may have at
+\ most, and the fix.
 : TOO-MANY ( ^plan str str -- )
    {: plan most:str fix:str :}
-   plan TREE dup SYNTAX-SOURCE @ str> nip most fix REJECT-TOKEN ;
+   plan TREE plan PLAN-NODE @ most fix REJECT-NODE ;
 
 : PARAMETER@ ( ^plan n -- ^n )
    {: plan k:n :} plan PLAN-ARGUMENTS @ k 1- SEG-AT ;

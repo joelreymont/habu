@@ -385,7 +385,7 @@ STRUCTURE part-test DERIVE addr
 : PUSH-ITEM ( ^plan ^VEC:vector<item> n kind -- ^item )
    {: plan items:^ node:n k:kind :}
    items VEC:PUSH {: it:^ :}
-   node it ITEM-NODE ! 0 it ITEM-DATA ! k it ITEM-KIND !
+   node it ITEM-NODE ! k it ITEM-KIND !
    NULL-PTR it ITEM-COLUMNS !
    plan PLAN-GRAPH @ it ITEM-GRAPH !
    NULL-PTR it ITEM-BRANCHES ! NULL-PTR it ITEM-COLLECTED !
@@ -446,9 +446,10 @@ STRUCTURE part-test DERIVE addr
    plan parts terms lo hi columns from to MERGED-FITTING ;
 
 \ Each record is tested once, its index kept in the work arena until the
-\ choices are made.
+\ choices are made; the triple's read and sources are counted at its node.
 : TRIPLE-ITEM ( ^plan ^VEC:vector<item> n -- )
    {: plan items:^ triple:n :}
+   plan PLAN-NODE @ {: was:n :}  triple plan PLAN-NODE !
    plan items triple KIND-TRIPLE NEW-ITEM {: it:^ :}
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
    plan triple PART-TESTS {: parts:^ :}
@@ -458,13 +459,14 @@ STRUCTURE part-test DERIVE addr
    else plan parts ALL-FITTING then {: recs:^ :}
    it ITEM-CHOICES @ recs LEN VEC:RESERVE
    recs LEN 0 ?do plan it recs i VEC:AT @ TRIPLE-CHOICE loop
-   work mark ARENA:CUT ;
+   work mark ARENA:CUT  was plan PLAN-NODE ! ;
 
-\ A joined derived table with its columns, the item's one choice.
-: CHILD-ITEM ( ^plan ^VEC:vector<item> ^rel ^VEC:vector<binding> bool
+\ A joined derived table of the node with its columns, the item's one
+\ choice.
+: CHILD-ITEM ( ^plan ^VEC:vector<item> n ^rel ^VEC:vector<binding> bool
       -- )
-   {: plan items:^ t:^ cols:^ empty:bool :}
-   plan items 0 KIND-TABLE NEW-ITEM {: it:^ :}
+   {: plan items:^ node:n t:^ cols:^ empty:bool :}
+   plan items node KIND-TABLE NEW-ITEM {: it:^ :}
    t it ITEM-TABLE ! cols it ITEM-COLUMNS !
    empty 0= it -1 NEW-CHOICE CHOICE-ALIVE ! ;
 

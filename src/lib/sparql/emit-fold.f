@@ -634,36 +634,44 @@ ENUM fold-on unlinked end ;ENUM
       end OF true ENDOF
    ;MATCH ;
 
+: AT-ITEM ( ^plan ^item -- ) ITEM-NODE @ swap PLAN-NODE ! ;
+
 \ Folds each walk among items from..to that READY? takes on the input,
 \ under its item's graph; nothing else changes r's columns between two folds.
 : WALKS ( ^plan ^VEC:vector<item> n n fold-on ^relation -- )
    {: plan items:^ from:n to:n input:fold-on r:^ :}
    plan PLAN-GRAPH @ {: outer:str :}
+   plan PLAN-NODE @ {: was:n :}
    NULL-PTR to from ?do
       items i VEC:AT {: it:^ :}
       it ITEM-KIND @ KIND-PATH KIND-EQ if
          plan it input r READY? if
             {: held:^ :}
+            plan it AT-ITEM
             it ITEM-GRAPH @ plan PLAN-GRAPH !
             plan items i to r held WALK-STEP
             outer plan PLAN-GRAPH !
             true it ITEM-FOLDED !
          then
       then
-   loop {: last:^ :} plan r last KEEP-COLUMNS ;
+   loop {: last:^ :} was plan PLAN-NODE !
+   plan r last KEEP-COLUMNS ;
 
 \ Folds each union among items from..to that READY? takes on the input, then
 \ WALKS on it.
 : LATE ( ^plan ^VEC:vector<item> n n fold-on ^relation -- )
    {: plan items:^ from:n to:n input:fold-on r:^ :}
+   plan PLAN-NODE @ {: was:n :}
    to from ?do
       items i VEC:AT {: it:^ :}
       it LATE-UNION? if
          plan it input r READY? if
+            plan it AT-ITEM
             plan it r UNION-STEP true it ITEM-FOLDED !
          then
       then
    loop
+   was plan PLAN-NODE !
    plan items from to input r WALKS ;
 
 \ Marks each variable the list binds always.
@@ -929,17 +937,19 @@ STRUCTURE unshared DERIVE addr FIELD var n FIELD terms ^n ;STRUCTURE
 \ its unions started: LATE before each driver UNLINKED? holds of, and at end.
 : RUN ( ^plan ^VEC:vector<item> n n ^relation -- )
    {: plan items:^ from:n to:n r:^ :}
+   plan PLAN-NODE @ {: was:n :}
    plan items from to r CONNECT
    plan items from to JOIN-ROWS
    to from ?do
       items i VEC:AT {: it:^ :}
       it ITEM-KIND @ KIND-UNION KIND-EQ it ITEM-FOLDED @ 0= and if
-         plan it UNION-START
+         plan it AT-ITEM  plan it UNION-START
       then
    loop
    to from ?do
       items i VEC:AT {: it:^ :}
       it DRIVER? if
+         plan it AT-ITEM
          plan it r UNLINKED? if
             plan items from to FOLD-ON-UNLINKED r LATE
          then
@@ -948,6 +958,7 @@ STRUCTURE unshared DERIVE addr FIELD var n FIELD terms ^n ;STRUCTURE
          true it ITEM-FOLDED !
       then
    loop
+   was plan PLAN-NODE !
    plan items from to FOLD-ON-END r LATE
    plan r UNSUBSTITUTE ;
 
@@ -994,12 +1005,14 @@ STRUCTURE unshared DERIVE addr FIELD var n FIELD terms ^n ;STRUCTURE
 : FOLD-ALL ( ^plan ^VEC:vector<item> ^relation ^VEC:vector<n>
       -- )
    {: plan items:^ r:^ filters:^ :}
+   plan PLAN-NODE @ {: was:n :}
    0 items VEC:COUNT 0 ?do
       items i VEC:AT {: it:^ :}
       plan it UNION? if KIND-UNION it ITEM-KIND ! then
       it JOINED-ITEM? 0= it ITEM-KIND @ KIND-PATH KIND-EQ 0= and if
          plan items rot i r RUN
-         plan it r filters FOLD it ITEM-FOLDED ! i 1+
+         plan it AT-ITEM  plan it r filters FOLD it ITEM-FOLDED !
+         was plan PLAN-NODE !  i 1+
       then
    loop
    plan items rot items VEC:COUNT r RUN ;
@@ -1117,8 +1130,8 @@ STRUCTURE unshared DERIVE addr FIELD var n FIELD terms ^n ;STRUCTURE
    plan PLAN-LEVELS @ owner VEC:AT {: l:^ :}
    l LEVEL-REACH @ {: cols:^ :}
    plan given cols GIVEN-SHARES? 0= if exit then
-   plan items plan TEXTS l LEVEL-REACH-NAME @ TEXT-REL cols false
-   CHILD-ITEM ;
+   plan items l LEVEL-NODE @ plan TEXTS l LEVEL-REACH-NAME @ TEXT-REL cols
+   false CHILD-ITEM ;
 
 \ Adds to the items each replayed item of given, under its graph.
 : +REPLAYS ( ^plan ^VEC:vector<item> ^VEC:vector<item> -- )
@@ -1209,8 +1222,8 @@ STRUCTURE unshared DERIVE addr FIELD var n FIELD terms ^n ;STRUCTURE
    plan PLAN-LEVELS @ k VEC:AT {: l:^ :}
    l LEVEL-REACH @ {: cols:^ :}
    cols VEC:COUNT 0= if exit then
-   plan items plan TEXTS l LEVEL-REACH-NAME @ TEXT-REL cols false
-   CHILD-ITEM
+   plan items l LEVEL-NODE @ plan TEXTS l LEVEL-REACH-NAME @ TEXT-REL cols
+   false CHILD-ITEM
    items LAST-FIRST ;
 
 \ The OPTIONAL's group's one triple where ROW-OPTIONAL may read it from
@@ -1238,7 +1251,8 @@ STRUCTURE unshared DERIVE addr FIELD var n FIELD terms ^n ;STRUCTURE
 : GROUP ( ^plan n ^VEC:vector<item> -- ^relation ^VEC:vector<n> )
    {: plan group:n given:^ :}
    plan PLAN-COLLECTED @ {: outer:^ :}
-   NULL-PTR plan PLAN-COLLECTED !
+   plan PLAN-NODE @ {: was:n :}
+   NULL-PTR plan PLAN-COLLECTED !  group plan PLAN-NODE !
    plan AL 0 [type] item VEC:NEW {: items:^ :}
    \ Exact when each pattern makes one item; else the vector grows on.
    items  plan TREE dup group NODE-A@ PATTERNS-LENGTH  VEC:RESERVE
@@ -1264,7 +1278,7 @@ STRUCTURE unshared DERIVE addr FIELD var n FIELD terms ^n ;STRUCTURE
          bare if items LONE-TRIPLE r RELATION-TRIPLE ! then
       then
    then
-   outer plan PLAN-COLLECTED !
+   outer plan PLAN-COLLECTED !  was plan PLAN-NODE !
    plan POP-LEVEL r filters ;
 
 \ [NOT] EXISTS (SELECT 1 ...) of the relation in a new rel of the

@@ -1669,6 +1669,125 @@ HEAVY-SLICE-READ
    15000 s" graph walk seed" graphs q sql [: HEAVY-GRAPH-WALK ;]
    HEAVY-ACCEPTED ;
 
+\ SELECT * of n lines ` ?sK ?p ?vK .`, patterns every source matches.
+: SCAN-LINES ( n ^VEC:vector<u8> -- str )
+   {: n:n q:^ :}
+   q 0 VEC:RESIZE  s" SELECT * WHERE {" q VEC:APPEND
+   n 0 ?do
+      s\" \n ?s" q VEC:APPEND  i FMT:INT$ q VEC:APPEND
+      s"  ?p ?v" q VEC:APPEND  i FMT:INT$ q VEC:APPEND
+      s"  ." q VEC:APPEND
+   loop  s\" \n}" q VEC:APPEND  q VEC:BYTES ;
+
+\ The query's rejection on the store into out, else its statement.
+: REJECTION-IN ( str ^scoped ^VEC:vector<u8> ^ARENA:arena -- )
+   {: query:str sc:^ out:^ arena:^ :}
+   out 0 VEC:RESIZE
+   [: query arena PARSE-IN dup [: drop ;] TERM-NAMES
+      sc SCOPED-STORE @ sc SCOPED-KEYS @ out [: 2drop ;] COMPILE-IN ;] catch
+   {: rc:n :}
+   rc 0= if exit then
+   rc E-QUERY <> if rc throw then
+   out 0 VEC:RESIZE  E-QUERY REASON:TEXT$ out VEC:APPEND  REASON:RELEASE ;
+
+\ The compile of n SCAN-LINES on the store is rejected with the text.
+: SCANS-REJECTED ( n ^scoped str ^VEC:vector<u8> ^VEC:vector<u8> -- )
+   {: n:n sc:^ want:str q:^ out:^ :}
+   n q SCAN-LINES sc out [: REJECTION-IN ;] ARENA:WITH
+   out VEC:BYTES want T$= ;
+
+\ SELECT * of `?s`, a path of n `<urn:p:1>` steps, one a line, and `?o`.
+: PATH-LINES ( n ^VEC:vector<u8> -- str )
+   {: n:n q:^ :}
+   q 0 VEC:RESIZE  s\" SELECT * WHERE {\n ?s <urn:p:1>" q VEC:APPEND
+   n 1 ?do s\" \n /<urn:p:1>" q VEC:APPEND loop
+   s\"  ?o .\n}" q VEC:APPEND  q VEC:BYTES ;
+
+\ SELECT * of `?s <urn:p:1>` and a collection of n members `?mK`, one a
+\ line.
+: MEMBER-LINES ( n ^VEC:vector<u8> -- str )
+   {: n:n q:^ :}
+   q 0 VEC:RESIZE  s\" SELECT * WHERE {\n ?s <urn:p:1> (" q VEC:APPEND
+   n 0 ?do s\" \n ?m" q VEC:APPEND  i FMT:INT$ q VEC:APPEND loop
+   s\" \n ) .\n}" q VEC:APPEND  q VEC:BYTES ;
+
+\ SELECT of n lines ` (e AS ?xK)`, x the prefix, over `?s <urn:p:1> ?v`.
+: EXPRESSION-LINES ( n str str ^VEC:vector<u8> -- str )
+   {: n:n e:str x:str q:^ :}
+   q 0 VEC:RESIZE  s" SELECT" q VEC:APPEND
+   n 0 ?do
+      s\" \n (" q VEC:APPEND  e q VEC:APPEND  s"  AS ?" q VEC:APPEND
+      x q VEC:APPEND  i FMT:INT$ q VEC:APPEND  s" )" q VEC:APPEND
+   loop  s\" \nWHERE {\n ?s <urn:p:1> ?v .\n}" q VEC:APPEND  q VEC:BYTES ;
+
+\ SELECT ?s over `?s <urn:p:1> ?v`, GROUP BY ?s and n lines ` (?v AS ?gK)`.
+: GROUP-KEY-LINES ( n ^VEC:vector<u8> -- str )
+   {: n:n q:^ :}
+   q 0 VEC:RESIZE
+   s" SELECT ?s WHERE { ?s <urn:p:1> ?v } GROUP BY ?s" q VEC:APPEND
+   n 0 ?do
+      s\" \n (?v AS ?g" q VEC:APPEND  i FMT:INT$ q VEC:APPEND
+      s" )" q VEC:APPEND
+   loop  q VEC:BYTES ;
+
+\ Each bound's rejection points at the pattern, object, name or expression
+\ crossing it: the 7th of 15 on the wide store, the 6th on 400 sources.
+: TEST-MOST ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   al 0 [type] u8 VEC:NEW {: file:^ :}
+   s" test/sparql/wide-store.json" file FS:READ-FILE+ TTRUE
+   file VEC:BYTES s" {}" arena SCOPED-READ {: wide:^ :}
+   al 0 [type] u8 VEC:NEW {: q:^ :}  al 0 [type] u8 VEC:NEW {: out:^ :}
+   s" past MOST at the pattern whose fold crosses it" T-LABEL
+   15 wide
+   s\" 8:2: expected at most 512 patterns, sources they match and variables, found `?s6`; split the query, or state predicates so that fewer sources match\n8 |  ?s6 ?p ?v6 .\n     ^"
+   q out SCANS-REJECTED
+   s" past MOST-CHOICES at the pattern whose sources cross it" T-LABEL
+   al 0 [type] u8 VEC:NEW 400 [: HEAVY-COLUMN ;] HEAVY-SOURCES
+   s" {}" arena SCOPED-READ {: many:^ :}
+   6 many
+   s\" 7:2: expected at most 2048 sources matched, counted once per pattern, found `?s5`; state predicates so that fewer sources match\n7 |  ?s5 ?p ?v5 .\n     ^"
+   q out SCANS-REJECTED
+   s" past MOST-CHOICES at the pattern, not an earlier one of its subject IRI"
+   T-LABEL
+   s\" SELECT * WHERE {\n <urn:a> <urn:p:1> ?x .\n <urn:a> ?p ?v0 .\n <urn:a> ?p ?v1 .\n <urn:a> ?p ?v2 .\n <urn:a> ?p ?v3 .\n <urn:a> ?p ?v4 .\n <urn:a> ?p ?v5 .\n}"
+   many out [: REJECTION-IN ;] ARENA:WITH
+   out VEC:BYTES
+   s\" 8:2: expected at most 2048 sources matched, counted once per pattern, found `<urn:a>`; state predicates so that fewer sources match\n8 |  <urn:a> ?p ?v5 .\n     ^"
+   T$=
+   s" past MOST-CHOICES at the object, not its list's first" T-LABEL
+   s\" SELECT * WHERE {\n ?s ?p ?v0 ,\n ?v1 ,\n ?v2 ,\n ?v3 ,\n ?v4 ,\n ?v5 ,\n ?v6 .\n}"
+   many out [: REJECTION-IN ;] ARENA:WITH
+   out VEC:BYTES
+   s\" 7:2: expected at most 2048 sources matched, counted once per pattern, found `?v5`; state predicates so that fewer sources match\n7 |  ?v5 ,\n     ^"
+   T$=
+   s" past MOST at a path's pattern, not a step's blank node" T-LABEL
+   200 q PATH-LINES many out [: REJECTION-IN ;] ARENA:WITH
+   out VEC:BYTES
+   s\" 2:2: expected at most 512 patterns, sources they match and variables, found `?s`; split the query, or state predicates so that fewer sources match\n2 |  ?s <urn:p:1>\n     ^"
+   T$=
+   s" past MOST at the name `*` projects, not the query" T-LABEL
+   250 q MEMBER-LINES many out [: REJECTION-IN ;] ARENA:WITH
+   out VEC:BYTES
+   s\" 12:2: expected at most 512 patterns, sources they match and variables, found `?m9`; split the query, or state predicates so that fewer sources match\n12 |  ?m9\n      ^"
+   T$=
+   s" past MOST at the expression SELECT names, not the query" T-LABEL
+   600 s" ?v" s" x" q EXPRESSION-LINES many out [: REJECTION-IN ;] ARENA:WITH
+   out VEC:BYTES
+   s\" 510:2: expected at most 512 patterns, sources they match and variables, found `(`; split the query, or state predicates so that fewer sources match\n510 |  (?v AS ?x508)\n       ^"
+   T$=
+   s" past MOST at the aggregate SELECT names, not the query" T-LABEL
+   600 s" COUNT(?v)" s" c" q EXPRESSION-LINES many out
+   [: REJECTION-IN ;] ARENA:WITH
+   out VEC:BYTES
+   s\" 509:2: expected at most 512 patterns, sources they match and variables, found `(`; split the query, or state predicates so that fewer sources match\n509 |  (COUNT(?v) AS ?c507)\n       ^"
+   T$=
+   s" past MOST at the GROUP BY key, not the query" T-LABEL
+   600 q GROUP-KEY-LINES many out [: REJECTION-IN ;] ARENA:WITH
+   out VEC:BYTES
+   s\" 510:2: expected at most 512 patterns, sources they match and variables, found `(`; split the query, or state predicates so that fewer sources match\n510 |  (?v AS ?g508)\n       ^"
+   T$= ;
+
 \ text with each `from` replaced by `to`, appended to out.
 : PAIR-REPLACE ( str str str ^VEC:vector<u8> -- )
    {: text:str from:str to:str out:^ :}
@@ -4921,7 +5040,8 @@ HEAVY-SLICE-READ
    al COVERED-SQL 1 ROW-TESTED ;
 
 : TEST-EMIT ( -- )
-   [: TEST-HEAVY ;] ARENA:WITH [: TEST-PAIR ;] ARENA:WITH
+   [: TEST-HEAVY ;] ARENA:WITH [: TEST-MOST ;] ARENA:WITH
+   [: TEST-PAIR ;] ARENA:WITH
    [: TEST-READ-ONCE ;] ARENA:WITH [: TEST-ONE-GRAPH ;] ARENA:WITH
    [: TEST-IN-SCOPE ;] ARENA:WITH [: TEST-IN-REBUILD ;] ARENA:WITH
    [: TEST-IN-ONCE ;] ARENA:WITH [: TEST-VALUES-KEYS ;] ARENA:WITH

@@ -620,11 +620,12 @@ private
    {: plan exprs:n r:^ g:^ keys:^ concat:bool :}
    plan TREE {: state :}
    plan exprs NEW-SEEN {: seen:^ :}
+   plan PLAN-NODE @ {: was:n :}
    exprs begin dup 0<> while
       {: list:n :} state list NODE-A@ {: e:n :}
-      plan r g seen e keys concat GROUP-KEY
+      e plan PLAN-NODE !  plan r g seen e keys concat GROUP-KEY
       state list NODE-B@
-   repeat drop ;
+   repeat drop  was plan PLAN-NODE ! ;
 
 \ Points g's bindings and the plan's aggregates at their columns under
 \ the alias.

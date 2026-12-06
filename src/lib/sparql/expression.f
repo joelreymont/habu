@@ -705,6 +705,7 @@ defer ORDER-CONDITION ( ^syntax [ ^syntax -- bool ] -- n )
 \ last.
 : ALIAS ( ^syntax [ ^syntax -- bool ] -- n )
    {: state follows :}
+   state SYNTAX-CURSOR @ {: open:n :}
    state s" (" EXPECT$
    state SYNTAX-CURRENT TOKEN-TEXT @ str> drop {: from :}
    state 0 follows EXPRESSION {: value:n :}
@@ -714,6 +715,7 @@ defer ORDER-CONDITION ( ^syntax [ ^syntax -- bool ] -- n )
    state READ-VAR {: name:n :}
    state s" " follows CLOSE-PAREN
    state N-ALIAS value name BINARY-NODE {: alias:n :}
+   state alias open NODE-TOKEN!
    state alias  from past from - >str  TEXT!  alias ;
 
 : INSTALL-EXPRESSION ( -- )

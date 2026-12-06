@@ -517,22 +517,21 @@ STRUCTURE leaf DERIVE addr
       else plan it r +PROBES then
    loop ;
 
-\ The branches, none statically empty, as the item's branches and the
-\ columns of their UNION ALL; with exact, its leaves' probes: it may join by
-\ arms.
-: UNION-CHILD ( ^plan ^VEC:vector<item> ^VEC:vector<relation> bool -- )
-   {: plan items:^ branches:^ exact:bool :}
+\ The node's branches, none statically empty, as the item's branches and their
+\ UNION ALL's columns; with exact, its leaves' probes: it may join by arms.
+: UNION-CHILD ( ^plan ^VEC:vector<item> n ^VEC:vector<relation> bool -- )
+   {: plan items:^ node:n branches:^ exact:bool :}
    branches VEC:COUNT 0= if
-      plan items plan NEW-SQL plan 0 NEW-BINDINGS true CHILD-ITEM exit
-   then plan items NULL-PTR plan branches COLUMNS false CHILD-ITEM
+      plan items node plan NEW-SQL plan 0 NEW-BINDINGS true CHILD-ITEM exit
+   then plan items node NULL-PTR plan branches COLUMNS false CHILD-ITEM
    plan AL branches NULL-PTR NEW-BRANCHES
    items dup VEC:COUNT 1- VEC:AT {: it:^ :} it ITEM-BRANCHES !
    exact if plan it LEAF-PROBES then ;
 
-\ A chain of UNIONs: one UNION ALL derived table of its groups, which compile
-\ with exact as the level's arms, since a path's chain is no cell's node.
-: UNION-ITEM ( ^plan ^VEC:vector<item> n bool -- )
-   {: plan items:^ node:n exact:bool :}
+\ A chain of UNIONs as one UNION ALL table at node at, its groups compiled with
+\ exact as the level's arms, since a path's chain is no cell's node.
+: UNION-ITEM ( ^plan ^VEC:vector<item> n n bool -- )
+   {: plan items:^ at:n node:n exact:bool :}
    plan TREE {: state :}
    plan TOP-LEVEL LEVEL-ARMS @ {: arms:bool :}
    exact plan TOP-LEVEL LEVEL-ARMS !
@@ -547,7 +546,7 @@ STRUCTURE leaf DERIVE addr
       at LINK-NEXT @
    repeat drop
    arms plan TOP-LEVEL LEVEL-ARMS !
-   plan items branches exact UNION-CHILD ;
+   plan items at branches exact UNION-CHILD ;
 
 \ Whether a row of the one-variable VALUES holds the term.
 : HOLDS-TERM? ( ^plan n str -- bool )
@@ -605,12 +604,12 @@ STRUCTURE leaf DERIVE addr
    firsts VEC:COUNT 0 ?do
       firsts i VEC:AT @ {: k:n :}
       plan g picks k READS? if plan branches node k items +GRAPH then
-   loop plan items branches exact UNION-CHILD ;
+   loop plan items node branches exact UNION-CHILD ;
 
 \ An OPTIONAL's group of no union's branches as a derived table.
-: SIDE-ITEM ( ^plan ^VEC:vector<item> ^relation -- ^item )
-   {: plan items:^ r:^ :}
-   plan items 0 KIND-OPTIONAL NEW-ITEM {: it:^ :}
+: SIDE-ITEM ( ^plan ^VEC:vector<item> n ^relation -- ^item )
+   {: plan items:^ node:n r:^ :}
+   plan items node KIND-OPTIONAL NEW-ITEM {: it:^ :}
    plan r SUBSELECT it ITEM-COLUMNS ! it ITEM-TABLE ! it ;
 
 \ Whether an OPTIONAL of the items binds b's variable, which b reads
@@ -712,17 +711,17 @@ STRUCTURE leaf DERIVE addr
    r RELATION-FROM @ it ITEM-TABLE ! r RELATION-WHERE @ it ITEM-WHERE !
    r RELATION-BINDINGS @ it ITEM-COLUMNS ! ;
 
-\ An OPTIONAL's or MINUS's group as it is.
-: AS-IS-ITEM ( ^plan ^VEC:vector<item> ^relation kind -- ^item )
-   {: plan items:^ r:^ k:kind :}
-   plan items 0 k NEW-ITEM {: it:^ :} r it AS-IS! it ;
+\ The OPTIONAL's or MINUS's group as it is.
+: AS-IS-ITEM ( ^plan ^VEC:vector<item> n ^relation kind -- ^item )
+   {: plan items:^ node:n r:^ k:kind :}
+   plan items node k NEW-ITEM {: it:^ :} r it AS-IS! it ;
 
 \ The OPTIONAL of the unfolded group r, its columns the variables r keeps
 \ once folded.
-: UNFOLDED-ITEM ( ^plan ^VEC:vector<item> ^relation ^VEC:vector<n> -- )
-   {: plan items:^ r:^ filters:^ :}
+: UNFOLDED-ITEM ( ^plan ^VEC:vector<item> n ^relation ^VEC:vector<n> -- )
+   {: plan items:^ node:n r:^ filters:^ :}
    r RELATION-TRIPLE @ {: x:^ :}
-   plan items 0 KIND-OPTIONAL NEW-ITEM {: it:^ :}
+   plan items node KIND-OPTIONAL NEW-ITEM {: it:^ :}
    plan x ITEM-COLUMNS @ UNSUBSTITUTED it ITEM-COLUMNS !
    filters it ITEM-FILTERS !
    plan TREE x ITEM-NODE @ 0 PART it ITEM-SUBJECT !
@@ -769,14 +768,14 @@ STRUCTURE leaf DERIVE addr
    plan group items GROUP-SQL {: r:^ filters:^ :}
    outer plan PLAN-OPTIONAL !
    r RELATION-EMPTY? if exit then
-   r RELATION-UNFOLDED? if plan items r filters UNFOLDED-ITEM exit then
+   r RELATION-UNFOLDED? if plan items node r filters UNFOLDED-ITEM exit then
    r RELATION-BRANCHES @ NULL-PTR <> if
-      plan items r KIND-OPTIONAL AS-IS-ITEM
+      plan items node r KIND-OPTIONAL AS-IS-ITEM
    else items r AS-IS? if
       plan group r LATERAL-BINDS
-      plan items r KIND-OPTIONAL AS-IS-ITEM
+      plan items node r KIND-OPTIONAL AS-IS-ITEM
       r RELATION-JOINED? if plan r JOINED-TABLE over ITEM-TABLE ! then
-   else plan items r SIDE-ITEM then then
+   else plan items node r SIDE-ITEM then then
    {: it:^ :} filters it ITEM-FILTERS !
    r RELATION-BRANCHES @ it ITEM-BRANCHES !
    plan group r ROW-SUBJECT it ITEM-SUBJECT ! ;
@@ -824,7 +823,7 @@ STRUCTURE leaf DERIVE addr
    plan plan TREE node NODE-A@ items CLOSED {: r:^ :}
    plan POP-LEVEL
    r RELATION-EMPTY? if exit then
-   plan items r KIND-MINUS AS-IS-ITEM drop ;
+   plan items node r KIND-MINUS AS-IS-ITEM drop ;
 
 \ BIND: an item whose place in the fold is its Extend.
 : BIND-ITEM ( ^plan ^VEC:vector<item> n -- )
@@ -970,21 +969,20 @@ STRUCTURE leaf DERIVE addr
    {: plan items:^ node:n :}
    plan node DATA-COLUMNS {: cols:^ :}
    plan TREE node NODE-B@ 0= if
-      plan items plan NEW-SQL cols true CHILD-ITEM
+      plan items node plan NEW-SQL cols true CHILD-ITEM
    else
       plan plan node cols DATA-TABLE cols SUBSTITUTED {: t:^ :}
-      plan items t cols false CHILD-ITEM
+      plan items node t cols false CHILD-ITEM
    then items dup VEC:COUNT 1- VEC:AT {: it:^ :}
-   node it ITEM-DATA ! KIND-VALUES it ITEM-KIND ! ;
+   KIND-VALUES it ITEM-KIND ! ;
 
 \ A VALUES its IN filter lowers, as an item that only narrows: columns would
 \ number its variable before later triples' and rename the SQL's columns.
 : NARROWING-ITEM ( ^plan ^VEC:vector<item> n -- )
    {: plan items:^ node:n :}
-   plan items 0 KIND-NARROWING PUSH-ITEM {: it:^ :}
+   plan items node KIND-NARROWING PUSH-ITEM {: it:^ :}
    NULL-PTR it ITEM-TABLE ! plan 0 NEW-BINDINGS it ITEM-COLUMNS !
-   true it -1 NEW-CHOICE CHOICE-ALIVE !
-   node it ITEM-DATA ! ;
+   true it -1 NEW-CHOICE CHOICE-ALIVE ! ;
 
 \ Drops the narrowing items, the others kept in order.
 : DROP-NARROWING ( ^VEC:vector<item> -- )
@@ -1275,12 +1273,12 @@ STRUCTURE leaf DERIVE addr
    state N-GROUP ADD-NODE {: g:n :}
    state triple 0 CONS state g rot NODE-A! g ;
 
-\ The two triples' groups as a UNION item.
-: ALTERNATIVE ( ^plan ^VEC:vector<item> n n -- )
-   {: plan items:^ left:n right:n :}
+\ The two triples' groups as a UNION item at node at.
+: ALTERNATIVE ( ^plan ^VEC:vector<item> n n n -- )
+   {: plan items:^ at:n left:n right:n :}
    plan TREE N-UNION plan left GROUP-NODE plan right GROUP-NODE
       BINARY-NODE {: u:n :}
-   plan items u plan u EXACT-ARMS? UNION-ITEM ;
+   plan items at u plan u EXACT-ARMS? UNION-ITEM ;
 
 \ s !(...) o: the forward members' triple, the inverse members' with s
 \ and o swapped, or a UNION of the two (SPARQL 1.1 section 18.2.2.9).
@@ -1294,7 +1292,7 @@ STRUCTURE leaf DERIVE addr
    state N-PATH s" !" back 0 OPERATOR-NODE {: inv:n :}
    back 0= if plan items plan at s fwd o TRIPLE-NODE TRIPLE-ITEM exit then
    ahead 0= if plan items plan at o inv s TRIPLE-NODE TRIPLE-ITEM exit then
-   plan items plan at s fwd o TRIPLE-NODE plan at o inv s TRIPLE-NODE
+   plan items at plan at s fwd o TRIPLE-NODE plan at o inv s TRIPLE-NODE
    ALTERNATIVE ;
 
 \ The members of path's `|` chain.
@@ -1341,7 +1339,7 @@ STRUCTURE leaf DERIVE addr
       \ Each member reads at least once: reject a long chain before it is built.
       plan state path CHAIN-MEMBERS CHECK-READS
       plan 0 at s path o PATH-UNION {: u:n :}
-      plan items u plan u EXACT-ARMS? UNION-ITEM exit
+      plan items at u plan u EXACT-ARMS? UNION-ITEM exit
    then
    state path NEGATED? if plan items at s path o NEGATED-ITEM exit then
    plan items plan at s path o TRIPLE-NODE WALK-ITEM ;
@@ -1398,9 +1396,10 @@ STRUCTURE leaf DERIVE addr
    {: plan top:n group:n items:^ filters:^ :}
    plan TREE {: state :}
    plan PLAN-GRAPH @ {: outer:str :}
+   plan PLAN-NODE @ {: was:n :}
    state group NODE-A@ begin dup 0<> while
       {: list:n :} state list NODE-A@ {: node:n :}
-      list plan TOP-CELL!
+      list plan TOP-CELL!  node plan PLAN-NODE !
       state node NODE-K case
          N-TRIPLE of plan items node PATTERN-ITEM endof
          N-OBJECTS of plan items node OBJECTS-ITEMS endof
@@ -1410,10 +1409,10 @@ STRUCTURE leaf DERIVE addr
                plan EDGE-GROUP node items filters PUSH-LEVEL
                plan top node items filters RECURSE
                plan POP-LEVEL
-            else plan items plan node items GROUP-FRAME CHILD-ITEM then
+            else plan items node plan node items GROUP-FRAME CHILD-ITEM then
          endof
          N-UNION of
-            plan items node plan TOP-LEVEL LEVEL-ARMS @ UNION-ITEM
+            plan items node node plan TOP-LEVEL LEVEL-ARMS @ UNION-ITEM
          endof
          N-OPTIONAL of plan items node OPTIONAL-ITEM endof
          N-MINUS of plan items node MINUS-ITEM endof
@@ -1439,6 +1438,6 @@ STRUCTURE leaf DERIVE addr
          node filters VEC:PUSH !
       endcase
       state list NODE-B@
-   repeat drop ;
+   repeat drop  was plan PLAN-NODE ! ;
 
 ;package

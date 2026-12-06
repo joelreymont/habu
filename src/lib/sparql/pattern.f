@@ -25,7 +25,7 @@ private
 23 constant N-COLLECTION
 defer PATH ( ^syntax n bool -- n )
 defer GRAPH-NODE ( ^syntax [ ^syntax -- bool ] -- n )
-defer PROPERTY-LIST ( ^syntax n bool -- )
+defer PROPERTY-LIST ( ^syntax n n bool -- )
 defer SUBQUERY ( ^syntax -- n )
 
 : APPEND-PATTERN ( ^syntax n -- )
@@ -41,10 +41,10 @@ defer SUBQUERY ( ^syntax -- n )
    k state SYNTAX-PATTERNS +!
    state SYNTAX-PATTERNS @ MOST > if state MOST-TEXT REJECT then ;
 
-: TRIPLE+ ( ^syntax n n n -- n )
-   {: state subject:n predicate:n object:n :}
+: TRIPLE+ ( ^syntax n n n n -- n )
+   {: state subject:n predicate:n object:n at:n :}
    state N-TRIPLE subject predicate BINARY-NODE {: node:n :}
-   state node object NODE-C!
+   state node object NODE-C!  state node at NODE-TOKEN!
    state node APPEND-PATTERN node ;
 
 \ Whether pattern n is the group's last.
@@ -278,16 +278,15 @@ defer SUBQUERY ( ^syntax -- n )
 : RDF-NIL ( ^syntax -- n )
    s" http://www.w3.org/1999/02/22-rdf-syntax-ns#nil" IRI-NODE ;
 
-\ Adds the member, its blank node's serial given, to the run while that
-\ is the group's last pattern, else to a new run; answers the run and the
-\ member's list cell.
-: MEMBER+ ( ^syntax n n n n -- n n )
-   {: state run:n first:n cell:n member:n :}
+\ Adds the member, at token at, to the run while that is the group's last
+\ pattern, else to a new run at token open; answers the run and its list node.
+: MEMBER+ ( ^syntax n n n n n n -- n n )
+   {: state run:n first:n cell:n open:n at:n member:n :}
    state member 0 CONS {: list:n :}
-   state list cell NODE-VALUE!
+   state list cell NODE-VALUE!  state list at NODE-TOKEN!
    state run LAST? if state run list LINK-LAST run list exit then
    state N-COLLECTION list first BINARY-NODE {: new:n :}
-   state new list NODE-VALUE!
+   state new list NODE-VALUE!  state new open NODE-TOKEN!
    state new APPEND-PATTERN new list ;
 
 \ Rejects a token that starts no member of a list in ( ): ) is written
@@ -303,6 +302,7 @@ defer SUBQUERY ( ^syntax -- n )
 \ the list, else the token is replaced with a term.
 : COLLECTION ( ^syntax -- n )
    {: state :}
+   state PREVIOUS-AT {: open:n :}
    state s" )" ACCEPT$ if state RDF-NIL exit then
    state ANONYMOUS {: head:n :}
    0 state head NODE-VALUE@ begin
@@ -315,7 +315,7 @@ defer SUBQUERY ( ^syntax -- n )
             state AFTER-OBJECT? state VERB? or CLOSE-OR-REPLACE
       then
       state 2 +PATTERNS
-      state run state RDF-FIRST cell
+      state run state RDF-FIRST cell open state SYNTAX-CURSOR @
          state [: dup GRAPH-NODE? swap s" )" IS$ or ;] GRAPH-NODE MEMBER+
       {: last:n list:n :}
       state s" )" ACCEPT$ if
@@ -334,7 +334,8 @@ defer SUBQUERY ( ^syntax -- n )
    state s" [" ACCEPT$ if
       state ANONYMOUS {: blank:n :}
       state s" ]" ACCEPT$ 0= if
-         state blank true PROPERTY-LIST state s" ]" EXPECT$
+         state blank state SYNTAX-CURSOR @ true PROPERTY-LIST
+         state s" ]" EXPECT$
       then blank exit
    then
    state s" (" ACCEPT$ if state COLLECTION exit then
@@ -346,30 +347,31 @@ defer SUBQUERY ( ^syntax -- n )
    {: state follows :} state NEST
    state follows GRAPH-NODE-BODY state UNNEST ;
 
-\ Adds the object to the run, a triple or N-OBJECTS.
-: MORE-OBJECTS ( ^syntax n n -- )
-   {: state run:n object:n :}
-   state object 0 CONS {: list:n :}
+\ Adds the object to the run, a triple or N-OBJECTS, its list cell placed
+\ at token at.
+: MORE-OBJECTS ( ^syntax n n n -- )
+   {: state run:n object:n at:n :}
+   state object 0 CONS {: list:n :}  state list at NODE-TOKEN!
    state run NODE-K N-TRIPLE <> if state run list LINK-LAST exit then
    state run N-OBJECTS NODE-KIND!
    state run list NODE-D!
    state run list NODE-VALUE! ;
 
-\ The objects of one predicate. Where none starts, a term is written
-\ before a token that may follow an object, else replaces the token.
-: OBJECT-LIST ( ^syntax n n -- )
-   {: state subject:n predicate:n :}
+\ The objects of one predicate, each placed at its first token (the first at
+\ start); a missing one goes before a token that may follow, else replaces it.
+: OBJECT-LIST ( ^syntax n n n -- )
+   {: state subject:n predicate:n start:n :}
    [: AFTER-OBJECT? ;] {: follows :}
-   0 begin
+   start 0 begin
       state GRAPH-NODE? 0= if
          state ANY-TERM TERM-EXAMPLE state follows execute MISSING
       then
       state 1 +PATTERNS
-      state follows GRAPH-NODE {: run:n object:n :}
-      state run LAST? if state run object MORE-OBJECTS run
-      else state subject predicate object TRIPLE+ then
-      state s" ," ACCEPT$ 0=
-   until drop ;
+      state follows GRAPH-NODE {: at:n run:n object:n :}
+      state run LAST? if state run object at MORE-OBJECTS run
+      else state subject predicate object at TRIPLE+ then {: next:n :}
+      state s" ," ACCEPT$ state SYNTAX-CURSOR @ next rot 0=
+   until 2drop ;
 
 \ Rejects a subject with no predicate: the fix writes a predicate and an
 \ object before a token that may follow an object, else in its place.
@@ -381,17 +383,19 @@ defer SUBQUERY ( ^syntax -- n )
          REJECT
    then state x s" a predicate and an object" REPLACE-WITH ;
 
-: READ-PROPERTIES ( ^syntax n bool -- )
-   {: state subject:n required:bool :}
+\ The subject's predicates and objects, the first triple placed at token
+\ start, the first after each `;` at its predicate.
+: READ-PROPERTIES ( ^syntax n n bool -- )
+   {: state subject:n start:n required:bool :}
    state VERB? 0= if
       required if state REQUIRE-PROPERTY then exit
    then
-   begin
+   start begin {: at:n :}
       state VERB? if
-         state subject state VERB OBJECT-LIST
+         state subject state VERB at OBJECT-LIST
       then
-      state s" ;" ACCEPT$ 0=
-   until ;
+      state s" ;" ACCEPT$ 0= state SYNTAX-CURSOR @ swap
+   until drop ;
 
 \ Rejects a UNION where a pattern starts, keeping the query a union: the
 \ triples or the OPTIONAL, MINUS or GRAPH pattern right before it in its
@@ -486,9 +490,10 @@ defer SUBQUERY ( ^syntax -- n )
       then state ANY-TERM TERM-EXAMPLE state VERB? MISSING
    then
    state state SYNTAX-GROUP @ NODE-A@ {: before:n :}
+   state SYNTAX-CURSOR @ {: start:n :}
    state [: VERB? ;] GRAPH-NODE {: subject:n :}
-   state state SYNTAX-GROUP @ NODE-A@ before =
-      state subject rot PROPERTY-LIST ;
+   state state SYNTAX-GROUP @ NODE-A@ before = {: required:bool :}
+   state subject start required PROPERTY-LIST ;
 
 : VALUE-START? ( ^syntax -- bool )
    {: state :} state TOKEN-K {: kind:n :}
@@ -721,6 +726,7 @@ defer SUBQUERY ( ^syntax -- n )
    state s" {" EXPECT$
    state SYNTAX-GROUP @ {: outer:n :}
    state N-GROUP ADD-NODE {: group:n :}
+   state group state PREVIOUS-AT NODE-TOKEN!
    group state SYNTAX-GROUP !
    state GROUP-BODY
    state state group NODE-A@ REVERSE

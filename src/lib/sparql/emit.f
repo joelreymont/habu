@@ -73,14 +73,15 @@ private
    plan AL 0 [type] n VEC:NEW {: filters:^ :}
    r RELATION-BINDINGS @ {: bs:^ :}
    bs  bs VEC:COUNT plan query EXPRESSION-COUNT +  MOST min  VEC:RESERVE
+   plan PLAN-NODE @ {: was:n :}
    state query NODE-A@ begin dup 0<> while
       {: list:n :} state list NODE-A@ {: e:n :}
       list plan TOP-CELL!
       state e NODE-K N-ALIAS = if
-         plan NULL-PTR r e filters +ALIAS
+         e plan PLAN-NODE !  plan NULL-PTR r e filters +ALIAS
       then
       state list NODE-B@
-   repeat drop ;
+   repeat drop  was plan PLAN-NODE ! ;
 
 \ ORDER BY's keys over the scope; empty without ORDER BY.
 : ORDER-KEYS ( ^plan n ^relation -- ^rel )
@@ -185,15 +186,17 @@ private
    plan NEW-SQL {: c:^ :}
    keys EMPTY? 0= if c alias +SQL c s" .i" +SQL then d c ;
 
-\ Appends ` x AS vK` for each projected variable r binds, K the variable
-\ of its name in frame into, and answers them as columns.
+\ Appends ` x AS vK` for each projected variable r binds, K its name's
+\ variable in frame into, counted a read at the name's node; answers them.
 : +PROJECTED ( ^plan ^relation ^VEC:vector<n> n ^rel
       -- ^VEC:vector<binding> )
    {: plan r:^ names:^ into:n v:^ :}
    r RELATION-BINDINGS @ {: bs:^ :}
    plan names VEC:COUNT NEW-BINDINGS {: cols:^ :}
+   plan PLAN-NODE @ {: was:n :}
    names VEC:COUNT 0 ?do
       names i VEC:AT @ {: node:n :}
+      node plan PLAN-NODE !
       bs plan node VAR FIND-VAR {: k:n :}
       k -1 > if
          bs k VEC:AT cols COPY-BINDING cols LAST {: c:^ :}
@@ -201,7 +204,7 @@ private
          cols VEC:COUNT 1 > if v s" ," +SQL then
          plan v c c BINDING-SHAPE @ +COLUMN
       then
-   loop cols ;
+   loop  was plan PLAN-NODE !  cols ;
 
 \ Appends ` x AS vK` for each binding of r the items read that cols
 \ lacks, and adds it to cols: the items join after the slice.
@@ -292,7 +295,10 @@ private
    plan NEW-SQL {: from:^ :} plan NEW-CLAUSE {: where:^ :}
    plan plan t from +AS cols RELABEL
    plan from where cols RELATION-OF {: p:^ :}
-   late VEC:COUNT 0 ?do plan late i VEC:AT @ p OPTIONAL-STEP loop
+   plan PLAN-NODE @ {: was:n :}
+   late VEC:COUNT 0 ?do
+      late i VEC:AT @ {: it:^ :} plan it AT-ITEM  plan it p OPTIONAL-STEP
+   loop  was plan PLAN-NODE !
    v s" SELECT " +SQL v ha +PARAMETER
    v s" ||coalesce(string_agg(r.b,',' ORDER BY r.n),'')||']}}'" +SQL
    v s"  FROM (SELECT q.b,sparql.within(" +SQL v fixed 1- +INT
@@ -353,7 +359,7 @@ private
    plan POP-LEVEL
    outer plan PLAN-FRAME ! scope plan PLAN-SCOPE !
    out plan PLAN-OUT ! as plan PLAN-AGGREGATES !
-   plan items plan table cols SUBSTITUTED cols false CHILD-ITEM ;
+   plan items query plan table cols SUBSTITUTED cols false CHILD-ITEM ;
 
 \ The statement: the plan's CTEs, then the query's text.
 : STATEMENT ( ^plan -- ^rel )
@@ -361,6 +367,7 @@ private
    plan TREE {: state :}
    state SYNTAX-ROOT @ {: query:n :}
    state query NODE-K {: kind:n :}
+   query plan PLAN-NODE !
    plan EDGE-SELECT query NULL-PTR NULL-PTR PUSH-LEVEL
    plan query SOLUTIONS {: r:^ :}
    kind N-SELECT = if plan query r SELECT-SQL

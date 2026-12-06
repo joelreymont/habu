@@ -2180,8 +2180,8 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" a query of 600 reads" T-LABEL
    q $ a QUERY-SQL {: sql:^ ok:bool :}
    ok TFALSE
-   sql $ s" : expected at most 512 patterns, sources they match and variables, found the end of the query; split the query, or state predicates so that fewer sources match"
-   STR:CONTAINS? TTRUE ;
+   sql $ s" 1:3816: expected at most 512 patterns, sources they match and variables, found `?s`; split the query, or state predicates so that fewer sources match"
+   STR:STARTS-WITH? TTRUE ;
 
 \ 300 triples and their variables pass what a statement may read.
 : MANY ( -- ) [: MANY-IN ;] ARENA:WITH ;
@@ -2204,8 +2204,8 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    {: a:^ :}
    s" 100 patterns of every source" T-LABEL
    100 a SCANS {: sql:^ ok:bool :} ok TFALSE
-   sql $ s" : expected at most 512 patterns, sources they match and variables, found the end of the query; split the query, or state predicates so that fewer sources match"
-   STR:CONTAINS? TTRUE
+   sql $ s" 1:671: expected at most 512 patterns, sources they match and variables, found `?s`; split the query, or state predicates so that fewer sources match"
+   STR:STARTS-WITH? TTRUE
    s" 10 patterns of every source" T-LABEL
    10 a SCANS nip TTRUE ;
 

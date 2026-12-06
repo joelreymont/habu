@@ -371,7 +371,7 @@ STRUCTURE fixes DERIVE addr
 : +DATA-FIXES ( ^plan ^fixes ^item -- )
    {: plan fx:^ f:^ :}
    plan TREE {: state :}
-   f ITEM-DATA @ {: node:n :}
+   f ITEM-NODE @ {: node:n :}
    0 state node NODE-A@ begin dup 0<> while
       {: k:n list:n :}
       plan state list NODE-A@ FOUND-VAR {: v:n :}
@@ -693,7 +693,7 @@ INSTALL-NARROW
 : COLUMN-HOLDS? ( ^plan ^fix n slot -- bool )
    {: plan x:^ at:n sl :}
    plan x plan SLOTS VERDICTS at VEC:AT [:
-      plan x FIX-ITEM @ ITEM-DATA @ x FIX-COLUMN @ sl COLUMN-FITS?
+      plan x FIX-ITEM @ ITEM-NODE @ x FIX-COLUMN @ sl COLUMN-FITS?
    ;] CACHED? ;
 
 \ Whether shape sh holds IRIs, and whether it holds plain strings.

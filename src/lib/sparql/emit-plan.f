@@ -211,8 +211,7 @@ STRUCTURE relation DERIVE addr
 \ A group's item. A triple's columns are its variables by part, made with
 \ its first choice.
 STRUCTURE item DERIVE addr
-   FIELD node n  \ a triple's, walk's or BIND's node, else 0
-   FIELD data n  \ a VALUES's node, else 0
+   FIELD node n  \ the node of the construct it stands for
    FIELD kind kind
    FIELD table ^rel  \ NULL-PTR for a narrowing item
    FIELD columns ^VEC:vector<binding>
@@ -570,6 +569,8 @@ STRUCTURE plan DERIVE addr
    \ outside a group's fold.
    FIELD collected ^VEC:vector<n>
    FIELD optional n  \ the OPTIONAL's group being compiled, else 0
+   \ The node whose compile runs.
+   FIELD node n
    \ The OPTIONALs set aside to join after the slice, in fold order.
    FIELD after-slice ^VEC:vector<^item>
    \ The kept rows' `lookup` joins, NULL-PTR until a reader of a `lookup`
