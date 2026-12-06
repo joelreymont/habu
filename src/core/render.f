@@ -1301,6 +1301,7 @@ variable MDV-I   variable MDV-F
       MD-NO-LOOP      of s" E-NO-LOOP" endof
       MD-LOOP-CARRIED of s" E-LOOP-CARRIED" endof
       MD-LOOP-NARROWED of s" E-LOOP-CARRIED" endof
+      MD-KEEP-CARRIED of s" E-LOOP-CARRIED" endof
       MD-INPUT-NARROWED of s" E-MISMATCH" endof
       MD-CLOSES-NOTHING of s" E-CONTROL-ORPHAN" endof
       MD-NO-CASE      of s" E-CONTROL-ORPHAN" endof
@@ -1400,6 +1401,7 @@ variable MDV-I   variable MDV-F
       MD-LOOP-RDEPTH  of s" pop with `r>` in the loop body every cell it pushes with `>r`" endof
       MD-LOOP-CARRIED of s" make each pass leave the cells it carries with the types and facts it entered with, and keep a value that changes per pass in a variable" endof
       MD-LOOP-NARROWED of s" carry the quotation with the type it entered with, or give it the narrower type before the loop" endof
+      MD-KEEP-CARRIED of s" install before the loop, or make the callable inside the pass" endof
       MD-INPUT-NARROWED of s" narrow the input before the body runs it, or state the word's effect in a signature" endof
       MD-NO-LOOP      of s" write this word only inside a `do` or `?do` loop this definition opened and has not closed" endof
       MD-NO-OUTER-LOOP of s" write `i` for a single loop's index, and `j` only inside a `do` loop nested in another" endof
@@ -1519,6 +1521,7 @@ variable MDV-I   variable MDV-F
       MD-LOOP-RDEPTH  of s" the loop body changes the return stack's depth" endof
       MD-LOOP-CARRIED of s" the loop body leaves a carried cell different from the one it entered with" endof
       MD-LOOP-NARROWED of s" this pass narrows a quotation the body ran on any stack" endof
+      MD-KEEP-CARRIED of s" the next pass installs in " endof
       MD-INPUT-NARROWED of s" the body narrows an input quotation after running it on any stack" endof
       MD-NO-LOOP      of s" no loop is open here" endof
       MD-NO-OUTER-LOOP of s" no outer loop is open here" endof
@@ -1659,6 +1662,7 @@ variable MDV-I   variable MDV-F
       MD-LOOP-RDEPTH  of s" return depth unlike the start" endof
       MD-LOOP-CARRIED of s" carried cell changed" endof
       MD-LOOP-NARROWED of s" the next pass runs the narrower quotation" endof
+      MD-KEEP-CARRIED of s" the next pass installs it" endof
       MD-INPUT-NARROWED of s" callers would pass the narrower quotation" endof
       MD-NO-LOOP      of s" no open `do` in this body" endof
       MD-NO-OUTER-LOOP of s" fewer than two loops open" endof
@@ -2207,7 +2211,7 @@ PTR-VARIABLE DOES-NA   variable DOES-NU
    MDIAG @ MD-STALE-READ =  MDIAG-CELL @ STALE-ROW?  and
    DEND @ 0 <>  MDIAG-CELL-VAR @ 0 <>  or  and ;
 
-\ The defer a callable rejected at `is` goes into (MDIAG-CELL), 0 at a store.
+\ The defer in MDIAG-CELL, as a code span.
 : DEFER-SPAN ( -- ) MDIAG-CELL @ SYM-SPELLING$ CODE-SPAN ;
 : NARROW-AT-IS? ( -- bool ) MDIAG @ MD-CALLABLE-NARROW =  MDIAG-CELL @ 0 <> and ;
 \ Who chose a caller-typed install's types (MD-CALLABLE-CHOSEN): a quotation's
@@ -2246,6 +2250,10 @@ PTR-VARIABLE DOES-NA   variable DOES-NU
       s" the callable works on fewer types than " EMIT-STR  DEFER-SPAN  s"  runs on" EMIT-STR
    ELSE MDIAG @ MD-REASON$ EMIT-STR THEN
    MDIAG @ MD-CALLABLE-CHOSEN = IF DEFER-SPAN  s"  runs on" EMIT-STR THEN
+   MDIAG @ MD-KEEP-CARRIED = IF
+      DEFER-SPAN  s"  a callable that no longer works for every type " EMIT-STR
+      DEFER-SPAN  s"  runs on" EMIT-STR
+   THEN
    MDIAG @ MD-NONEXH = IF MDIAG-MISSING-PROSE THEN
    MDIAG-COUNTS ;
 

@@ -499,6 +499,36 @@ CAST: >WIDE ( n -- wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww
    s" a word that only runs its quotation parameter takes a narrower one" T-LABEL
    s" : CS-RUNQ ( [ c -- c ] c -- c ) swap execute ; : CS-K167 ( -- n ) [: drop 5 ;] 3 CS-RUNQ ;" 0 RUNS ;
 
+\ Source src, run as the subject, is rejected for a callable the next pass
+\ installs in CS-DN, with caret line at under the back edge.
+: NEXT-PASS ( str str -- ) {: src:str at:str :}
+   src 70
+   s" error[E-LOOP-CARRIED]: the next pass installs in `CS-DN` a callable that no longer works for every type `CS-DN` runs on"
+   SUBJECT:REJECTED? TTRUE
+   SUBJECT:ERR$ at STR:CONTAINS? TTRUE
+   SUBJECT:ERR$ s" = help: install before the loop, or make the callable inside the pass" STR:CONTAINS? TTRUE ;
+
+: CARRIED-KEEPS ( -- )
+   s" a keep the next pass makes with a callable the back edge narrowed is rejected there" T-LABEL
+   s" defer CS-DN ( c -- c ) : CS-MKC ( -- [ c -- c ] ) [: ;] ; : CS-K177 ( [ c -- c ] n -- ) CS-MKC swap 0 ?do is CS-DN dup loop 2drop ;" s" ^^^^ the next pass installs it" NEXT-PASS
+   SUBJECT:ERR$ s" = expected: [ a -- a ]" STR:CONTAINS? TTRUE
+   SUBJECT:ERR$ s" = found: [ c -- c ]" STR:CONTAINS? TTRUE
+   s" defer CS-DN ( c -- c ) : CS-MKC ( -- [ c -- c ] ) [: ;] ; : CS-K178 ( [ c -- c ] n -- ) CS-MKC swap begin >r is CS-DN dup r> 1- dup 0= until drop 2drop ;" s" ^^^^^ the next pass installs it" NEXT-PASS
+   s" defer CS-DN ( c -- c ) : CS-MKC ( -- [ c -- c ] ) [: ;] ; : CS-K179 ( n -- ) CS-MKC swap 0 ?do dup is CS-DN 3 over execute drop drop [: drop 5 ;] loop drop ;" s" ^^^^ the next pass installs it" NEXT-PASS
+   SUBJECT:ERR$ s" = found: [ n -- n ]" STR:CONTAINS? TTRUE
+   s" a keep the next pass makes with a callable the pass itself ran is rejected, though sound" T-LABEL
+   s" defer CS-DN ( c -- c ) : CS-MKC ( -- [ c -- c ] ) [: ;] ; : CS-K180 ( n -- ) CS-MKC swap 0 ?do dup is CS-DN 3 over execute drop loop drop ;" s" ^^^^ the next pass installs it" NEXT-PASS
+   s" a keep narrowed in a nested loop, a while loop, a loop left by exit or a +loop is rejected at its back edge" T-LABEL
+   s" defer CS-DN ( c -- c ) : CS-MKC ( -- [ c -- c ] ) [: ;] ; : CS-K183 ( n -- ) CS-MKC swap 0 ?do 1 0 ?do dup is CS-DN drop [: 1 + ;] loop loop drop ;" s" ^^^^ the next pass installs it" NEXT-PASS
+   s" defer CS-DN ( c -- c ) : CS-MKC ( -- [ c -- c ] ) [: ;] ; : CS-K184 ( n -- ) CS-MKC swap begin dup 0 > while 1- swap dup is CS-DN drop [: 1 + ;] swap repeat 2drop ;" s" ^^^^^^ the next pass installs it" NEXT-PASS
+   s" defer CS-DN ( c -- c ) : CS-MKC ( -- [ c -- c ] ) [: ;] ; : CS-K185 ( n -- ) CS-MKC swap begin dup 0= if 2drop exit then 1- swap dup is CS-DN drop [: 1 + ;] swap again ;" s" ^^^^^ the next pass installs it" NEXT-PASS
+   s" defer CS-DN ( c -- c ) : CS-MKC ( -- [ c -- c ] ) [: ;] ; : CS-K186 ( n -- ) CS-MKC swap 0 ?do dup is CS-DN drop [: 1 + ;] 2 +loop drop ;" s" ^^^^^ the next pass installs it" NEXT-PASS
+   s" defer CS-DN ( -- ) : CS-MK0 ( -- [ R -- R ] ) [: ;] ; : CS-K187 ( n -- ) CS-MK0 swap 0 ?do dup is CS-DN drop [: 1 + ;] loop drop ; 2 CS-K187 3 CS-DN ." s" ^^^^ the next pass installs it" NEXT-PASS
+   s" a keep carried unnarrowed, or made inside the pass, loads" T-LABEL
+   s" defer CS-DN ( c -- c ) : CS-MKC ( -- [ c -- c ] ) [: ;] ; : CS-K181 ( n -- ) CS-MKC swap 0 ?do dup is CS-DN loop drop ; : CS-K182 ( n -- ) 0 ?do CS-MKC dup is CS-DN 3 swap execute drop loop ; 2 CS-K181 7 CS-DN . 2 CS-K182 8 CS-DN ."
+      0 RUNS
+   SUBJECT:OUT$ s\" 7\n8\n" T$= ;
+
 
 
 : RETURN-ROW ( -- )
@@ -670,6 +700,7 @@ public
    CALLABLE-HOLDS
    CALLABLE-SOUND
    CALLER-INSTALLS
+   CARRIED-KEEPS
    RETURN-ROW
    ROW-QUANTIFIERS
    OPEN-WIDTH-LOCALS

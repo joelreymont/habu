@@ -2576,7 +2576,12 @@ sections above.
   with `defer D ( c -- c )`, `: K ( [ c -- c ] -- ) is D ;` is
   `E-CALLABLE-NARROW` at `is`: install a quotation or word made in `K`, or
   declare `D` with the types `K` takes. A parameter `[ R -- R ]` is chosen the
-  same way; written `[ -- ]`, it runs on any stack.
+  same way; written `[ -- ]`, it runs on any stack. An unsigned word that
+  installs its parameter takes `[ -- ]`, so a narrower callable is
+  `E-MISMATCH` at the call. A loop installs again, on each pass, the callable
+  the back edge leaves it, so a pass that leaves a narrower one,
+  `[: drop 5 ;]` for `D` above, is `E-LOOP-CARRIED` at the back edge: install
+  before the loop, or make the callable inside the pass.
 
 - **`n` and `r` in a family argument are the integer and float types.**
   `: IN-FLOAT ( ALLOC:region<r> -- ) drop ;` takes no fresh region: the

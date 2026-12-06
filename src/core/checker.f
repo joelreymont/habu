@@ -197,7 +197,10 @@
 \ quotation its entry rows held at the use (RUNS-CHECK): a loop at each live
 \ back edge, a literal at `;]`, an unsigned definition at `;`. A recorded tail
 \ the entry rows still reach there, still free, becomes a declared callback
-\ tail (RUNS-PROMOTE), so callers are held to the type the body ran.
+\ tail (RUNS-PROMOTE), so callers are held to the type the body ran. An
+\ accepted `is` records its callable and defer too (tag 7); at each live back
+\ edge a callable the entry rows held then is judged again at the types the
+\ edge left (KEEPS-CHECK), since the next pass installs it at those.
 \
 \ Logical and hidden layout cells: a stored effect keeps a layout value as one
 \ logical cell only when its width reads an open argument. At a boundary, a
@@ -1383,7 +1386,8 @@ variable TAKES-LEFT  \ -1 once a token is left for DW-TAKES, though LEFT-CALL ho
 
 
 \ Tags: 0 TVT, 1 RVT, 2 kind, 3 NLINEAR, 4 run record (TRAIL-RAN), 5 a run's
-\ first record, 6 LEFT-CALL, 8 NSCOPE, 12 TVT link, 13 RVT link, 14 TVP.
+\ first record, 6 LEFT-CALL, 7 keep record (TRAIL-KEPT), 8 NSCOPE, 12 TVT link,
+\ 13 RVT link, 14 TVP.
 : TRAIL-PUSH ( n n -- )
    {: id:n tag:n :}
    TRAIL-N @ 1 + TRAIL-ENSURE
@@ -1398,6 +1402,12 @@ variable TAKES-LEFT  \ -1 once a token is left for DW-TAKES, though LEFT-CALL ho
 
 \ Quotation term q was run or handed on at a copy of its tail var id.
 : TRAIL-RAN ( n n -- ) 4 TRAIL-LINK ;
+
+\ Value type t was installed in defer sym.
+: TRAIL-KEPT ( n n -- ) 7 TRAIL-LINK ;
+
+\ Whether trail entry e is a record, which has no slot: a run or a keep.
+: TRAIL-RECORD? ( n -- bool ) 15 and {: tag:n :}  tag 4 =  tag 5 = or  tag 7 = or ;
 
 \ Retags the first run record at or above trail index mark as its run's first.
 : TRAIL-RAN-FIRST ( n -- )
@@ -1420,13 +1430,12 @@ variable TAKES-LEFT  \ -1 once a token is left for DW-TAKES, though LEFT-CALL ho
    TVK off + ;
 
 
-\ Restores a raise's old kind, not ANY, so fences survive; a run record has no
-\ slot to restore.
+\ Restores a raise's old kind, not ANY, so fences survive.
 : TRAIL-UNDO ( n -- )
    {: i:n :}
    i cells TRAIL + @ {: e:n :}
+   e TRAIL-RECORD? IF EXIT THEN
    e 15 and {: tag:n :}
-   tag 4 =  tag 5 = or IF EXIT THEN
    tag 2 =  tag 3 = or  tag 8 = or  tag 12 = or  tag 13 = or  tag 14 = or IF
       i cells TRAIL-OLD + @  e TRAIL-SLOT !  EXIT
    THEN
@@ -1453,24 +1462,28 @@ PTR-VARIABLE PIN-SAVE-P   variable PIN-SAVE-CAP   variable PIN-TOP
 
 : ROWS-PIN ( -- ) TRAIL-N @ 1 + TRAIL-PIN ! ;
 
+\ Undoes trail entry i of the view at mark, saving its slot in PIN-SAVE at
+\ i - mark; a record has no slot, so its cell keeps what KEEPS-HELD notes there.
+: MARK-UNDO ( n n -- )
+   {: i:n mark:n :}
+   i cells TRAIL + @ {: e:n :}
+   e TRAIL-RECORD? 0= IF e TRAIL-SLOT @  i mark - cells PIN-SAVE + ! THEN
+   i TRAIL-UNDO ;
+
 \ A view of the bindings before trail index mark: undo the entries at or above
 \ it, saving their slots; ;AT-MARK drops the view's entries and puts them back.
 : AT-MARK ( n -- )
    {: mark:n :}
    TRAIL-N @ PIN-TOP !
    PIN-TOP @ mark - PIN-SAVE-ENSURE
-   PIN-TOP @ BEGIN dup mark > WHILE
-      1 -
-      dup cells TRAIL + @ {: e:n :}
-      e TRAIL-SLOT @  over mark - cells PIN-SAVE + !
-      dup TRAIL-UNDO
-   REPEAT drop ;
+   PIN-TOP @ BEGIN dup mark > WHILE  1 -  dup mark MARK-UNDO  REPEAT drop ;
 
 : ;AT-MARK ( n -- )
    {: mark:n :}
    PIN-TOP @ TRAIL-UNWIND
    mark BEGIN dup PIN-TOP @ < WHILE
-      dup mark - cells PIN-SAVE + @  over cells TRAIL + @ TRAIL-SLOT !
+      dup cells TRAIL + @ {: e:n :}
+      e TRAIL-RECORD? 0= IF dup mark - cells PIN-SAVE + @  e TRAIL-SLOT ! THEN
       1 +
    REPEAT drop ;
 
@@ -6338,6 +6351,7 @@ private
 49 constant MD-LOOP-RDEPTH   \ a loop's back edge or leave holds another return depth than its start (CF-CARRIED=)
 50 constant MD-LOOP-CARRIED  \ a loop's back edge or leave carries a cell whose lineage differs or whose proof does not carry the entry's (CP-CARRIES?), at the same depths (CF-CARRIED=)
 108 constant MD-LOOP-NARROWED \ a loop's back edge narrows a quotation the body ran on any stack while the entry rows held it (RUNS-CHECK)
+123 constant MD-KEEP-CARRIED  \ a loop's back edge leaves a callable the body installed, while the entry rows held it, failing the defer's judgment (KEEPS-CHECK)
 109 constant MD-INPUT-NARROWED \ a literal's or an unsigned definition's body narrows an input quotation it ran on any stack while the entry rows held it (RUNS-CHECK)
 51 constant MD-NO-LOOP       \ i, leave, unloop, loop or +loop with no loop open
 52 constant MD-NO-OUTER-LOOP \ j with fewer than two loops open
@@ -6377,7 +6391,7 @@ variable MDIAG-LOCAL  \ ended or unbound local: the built local's index
 variable MDIAG-ZIN    \ literal 0: the callee's input it reached, its index from the top
 variable MDIAG-WIDE   \ wide value: the logical type depth or .s met
 variable MDIAG-OPEN   \ wide value: -1 when its width is open where it was met
-variable MDIAG-CELL   \ one-cell, step and moved-linear rules: the layout type a variable met; open width in memory: the layout `@` or `!` met; linear stored types: the layout holding the field; fact rules: FACT-HIT; stale reads: the stale term; `[type]`: the type found; a callable rejected at `is`: the defer's symbol
+variable MDIAG-CELL   \ one-cell, step and moved-linear rules: the layout type a variable met; open width in memory: the layout `@` or `!` met; linear stored types: the layout holding the field; fact rules: FACT-HIT; stale reads: the stale term; `[type]`: the type found; a callable rejected at `is` or a back edge: the defer's symbol
 variable MDIAG-CELL-VAR   \ one-cell, step and moved-linear rules: that variable's id; open width in memory: MEMBERS-OPEN's answer; a linear layout, stored or after `[type]`: MEMBERS-LINEAR's answer; any other `[type]`: TYPE-LIT-MEMBER's answer; fact rules: FACT-TERM; stale reads: STALE-SELF; a caller-typed install: 0 the word's caller (a does> clause's: its created word's) chose it, 1 a quotation's runner, 2 it is a parameter's named tail
 variable DEFER-WHY    \ the next deferral warning's cause (a DW- code; 0 = none)
 variable DEFER-STOP   \ -1 when the next deferral warning is where the check stops
@@ -23321,6 +23335,130 @@ PTR-VARIABLE OWNB-P   variable OWNB-CAP   variable OWNB-N   \ (id, term) pairs, 
    THEN
    why CF-FAIL ;
 
+: IS-FAIL ( -- )
+   0 OK !
+   -1 FAILSET ! ;
+
+\ Whether contract root r, a var or a row, occurs in row x.
+: ROOT-OCC? ( n n -- bool ) {: r:n x:n :}
+   r ISROW IF r x ROW-OCC? ELSE r PAY x TY-OCC? THEN ;
+
+\ The frame of the outermost open literal, which saved the definition's rows.
+: OUTER-QUOT ( -- n )
+   0 BEGIN dup CF-ROW CF.KND @ 6 <> WHILE 1 + REPEAT ;
+
+\ Whether the definition's entry rows hold root r: a signed one's declared
+\ rows, else its BROW and RBROW.
+: DEF-HELD? ( n -- bool ) {: r:n :}
+   SGSEEN @ IF r SGIN @ ROOT-OCC?  r SGRBASE @ ROOT-OCC? or EXIT THEN
+   QDEPTH @ 0= IF r BROW @ ROOT-OCC?  r RBROW @ ROOT-OCC? or EXIT THEN
+   OUTER-QUOT CF-ROW {: f:^ :}
+   r f CF.SB @ ROOT-OCC?  r f CF.RB @ ROOT-OCC? or ;
+
+\ Whether an open literal's entry rows hold root r: the innermost's are BROW
+\ and RBROW, each enclosing one's the frame of the literal inside it saved.
+: LIT-HELD? ( n -- bool ) {: r:n :}
+   QDEPTH @ 0= IF RES-FALSE EXIT THEN
+   r BROW @ ROOT-OCC?  r RBROW @ ROOT-OCC? or IF RES-TRUE EXIT THEN
+   #CFC @ OUTER-QUOT 1 + ?do
+      i CF-ROW {: f:^ :}
+      f CF.KND @ 6 = IF
+         r f CF.SB @ ROOT-OCC?  r f CF.RB @ ROOT-OCC? or IF RES-TRUE unloop EXIT THEN
+      THEN
+   loop RES-FALSE ;
+
+\ Who picked contract root r: 0 nobody, 1 an inferred region (a literal or an
+\ unsigned definition) whose entry holds it, 2 a signed definition's caller.
+: ROOT-HOLDER ( n -- n ) {: r:n :}
+   r DEF-HELD? IF SGSEEN @ IF 2 ELSE 1 THEN EXIT THEN
+   r LIT-HELD? IF 1 ELSE 0 THEN ;
+
+\ Whether row root r is the contract quotation's own data or return tail and
+\ occurs in none of its cells.
+: OWN-TAIL? ( n -- bool ) {: r:n :}
+   r ISROW 0= IF RES-FALSE EXIT THEN
+   QCON-TERM @ T-RES {: q:n :}
+   r q Q>DIN ROW-TAIL =  r q Q>RIN ROW-TAIL = or 0= IF RES-FALSE EXIT THEN
+   r q Q>DIN 0 CELL-OCC?  r q Q>DOUT 0 CELL-OCC? or
+   r q Q>RIN 0 CELL-OCC? or  r q Q>ROUT 0 CELL-OCC? or 0= ;
+
+\ The first contract root someone else picked, 0 for none. An own tail only an
+\ inferred region holds becomes a callback tail, as RUNS-PROMOTE makes one.
+: ROOT-CHOSEN ( -- n )
+   0 BEGIN dup QCON-N @ < WHILE
+      dup cells QCON-IDS + @ MK-VAR T-RES {: r:n :}
+      r ROOT-HOLDER 0 <> IF drop r EXIT THEN
+      1 +
+   REPEAT drop
+   0 BEGIN dup QCON-RN @ < WHILE
+      dup cells QCON-RIDS + @ MK-ROW R-RES {: r:n :}
+      r PAY TVK@ TVK-ANY = IF
+         r ROOT-HOLDER {: h:n :}
+         h 1 =  r OWN-TAIL? and IF r PAY RVK-QUOT TVK-LOWER-TO
+         ELSE h 0 <> IF drop r EXIT THEN THEN
+      THEN
+      1 +
+   REPEAT drop 0 ;
+
+\ Rejects the install with code, naming the defer sym when it is the first
+\ rejection.
+: IS-REJECT ( n n -- ) {: sym:n code:n :}
+   MDIAG @ 0=  FAILSET @ 0= and IF sym MDIAG-CELL ! THEN
+   code MDIAG!  IS-FAIL ;
+
+\ For the first rejection: expected is want, found the callable atop DCUR, both
+\ shown in the trail's view at mark.
+: IS-PIN ( n n -- ) {: want:n mark:n :}
+   MDIAG @ 0=  FAILSET @ 0= and IF
+      want DEXP !  DCUR @ R-RES P>TYPE FRESH MK-ROW MK-PUSH DACT !
+      mark 1 + TRAIL-PIN !
+   THEN ;
+
+\ A keep the next pass makes fails its judgment: expected is the defer's
+\ effect, found the callable as the back edge left it, before the judgment.
+: KEEP-REJECT ( n n n -- ) {: want:n mark:n sym:n :}
+   MDIAG @ 0=  FAILSET @ 0= and IF CAPTURE-CLEAR THEN
+   want mark IS-PIN
+   sym MD-KEEP-CARRIED IS-REJECT ;
+
+\ Judges the callable atop DCUR against defer sym's contract q, as `is` does,
+\ and drops it. At a loop's back edge (edge) every failure is MD-KEEP-CARRIED.
+: IS-JUDGE ( n n bool -- ) {: q:n sym:n edge:bool :}
+   q QCON-BEGIN
+   FRESH MK-ROW {: rest :}   q rest MK-PUSH {: want:n :}
+   TRAIL-N @ {: mark:n :}
+   want SUNI-IN   \ the callable meets the defer's effect as a call's argument does
+   edge IF
+      OK @ IF QCON-OK? IF ROOT-CHOSEN 0= IF rest DCUR ! EXIT THEN THEN THEN
+      want mark sym KEEP-REJECT  rest DCUR ! EXIT
+   THEN
+   OK @ IF QCON-OK? 0= IF
+      want mark IS-PIN
+      sym MD-CALLABLE-NARROW IS-REJECT
+   THEN THEN
+   OK @ IF
+      ROOT-CHOSEN {: r:n :}
+      r 0 <> IF
+         MDIAG @ 0=  FAILSET @ 0= and IF
+            \ 2 only where a declared input cell names the tail: a tail only the
+            \ word's own stack rows hold is no parameter's.
+            r DEF-HELD? 0= IF 1 ELSE
+               r OWN-TAIL? IF r SGIN @ 0 CELL-OCC? IF 2 ELSE 0 THEN ELSE 0 THEN
+            THEN MDIAG-CELL-VAR !
+         THEN
+         want mark IS-PIN
+         sym MD-CALLABLE-CHOSEN IS-REJECT
+      THEN
+   THEN
+   rest DCUR ! ;
+
+\ Defer sym's contract from its effect in FEP; the term states the defer's
+\ facts, which a stored callable must not exceed.
+: DEFER-QUOT ( n -- n ) {: sym:n :}
+   FEP @ EFF-QUOT {: q:n :}
+   sym CTL-WORD-SYM CTL-STATABLE and CTL-THROW or q Q-FACTS!
+   q ;
+
 : RAN? ( n -- bool )
    cells TRAIL + @ 15 and {: tag:n :}
    tag 4 =  tag 5 = or ;
@@ -23377,6 +23515,94 @@ PTR-VARIABLE OWNB-P   variable OWNB-CAP   variable OWNB-N   \ (id, term) pairs, 
    TRAIL-N @ mark ?do
       i RAN? IF
          i data ret why RAN-NARROWED? IF unloop EXIT THEN
+      THEN
+   loop ;
+
+\ Whether value type t shares a var or a declared row with entry rows data or
+\ ret, as the bindings stand.
+: KEPT-HELD? ( n n n -- bool ) {: t:n data:n ret:n :}
+   0 QCON-N !  0 QCON-RN !  TWALK-RESET  t QCON-WALK
+   0 BEGIN dup QCON-N @ < WHILE
+      dup cells QCON-IDS + @ MK-VAR T-RES {: r:n :}
+      r data ROOT-OCC?  r ret ROOT-OCC? or IF drop RES-TRUE EXIT THEN
+      1 +
+   REPEAT drop
+   0 BEGIN dup QCON-RN @ < WHILE
+      dup cells QCON-RIDS + @ MK-ROW R-RES {: r:n :}
+      r data ROOT-OCC?  r ret ROOT-OCC? or IF drop RES-TRUE EXIT THEN
+      1 +
+   REPEAT drop RES-FALSE ;
+
+\ Notes in each keep record's PIN-SAVE cell whether the entry rows held its
+\ callable just after the record; the next AT-MARK may overwrite the notes.
+: KEEPS-HELD ( n n n -- )
+   {: data:n ret:n mark:n :}
+   TRAIL-N @ PIN-TOP !
+   PIN-TOP @ mark - PIN-SAVE-ENSURE
+   PIN-TOP @ BEGIN dup mark > WHILE
+      1 -
+      dup cells TRAIL + @ 15 and 7 = IF
+         dup cells TRAIL-OLD + @ data ret KEPT-HELD? Q-FLAG>N  over mark - cells PIN-SAVE + !
+         PIN-TOP @ TRAIL-UNWIND
+      THEN
+      dup mark MARK-UNDO
+   REPEAT drop
+   mark ;AT-MARK ;
+
+\ Resolves every variable in t, compressing its chain: a judgment inside a
+\ quotation pair compresses none, and each judgment of t adds a link.
+: TYPE-COMPRESS ( n -- ) {: t:n :}
+   t R-RES dup TAG S-PUSH = IF
+      BEGIN dup TAG S-PUSH = WHILE
+         dup P>TYPE TWALK-DEEPER RECURSE TWALK-SHALLOWER
+         P>REST R-RES
+      REPEAT TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT
+   THEN
+   dup ISROW IF drop EXIT THEN drop
+   t T-RES {: x:n :}
+   x TAG T-SCOPE = IF
+      x SCOPE-PARENT@ TWALK-DEEPER RECURSE TWALK-SHALLOWER
+      x SCOPE-SECOND@ TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
+   x TAG T-STALE = IF x STALE>INNER TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
+   x TAG T-PTR = IF x PTR>INNER TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
+   x TAG T-FORALL = IF
+      x F>PARENT TWALK-DEEPER RECURSE TWALK-SHALLOWER
+      x F>SECOND TWALK-DEEPER RECURSE TWALK-SHALLOWER
+      x F>BODY TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
+   x TAG T-QUOT = IF
+      x Q>BLOCK T-RES drop
+      x Q>DIN TWALK-DEEPER RECURSE TWALK-SHALLOWER
+      x Q>DOUT TWALK-DEEPER RECURSE TWALK-SHALLOWER
+      x Q>RIN TWALK-DEEPER RECURSE TWALK-SHALLOWER
+      x Q>ROUT TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT
+   THEN
+   x TAG T-PARAM = IF
+      0 BEGIN dup x PARAM>ARGC < WHILE
+         x over PARAM>ARG TWALK-DEEPER RECURSE TWALK-SHALLOWER
+         1 +
+      REPEAT drop
+   THEN ;
+
+\ The next pass installs again each callable the body kept while the entry
+\ rows held it, at the types the back edge left: each keep is judged again.
+: KEEPS-CHECK ( n n n -- )
+   {: data:n ret:n mark:n :}
+   OK @ 0= IF EXIT THEN
+   TRAIL-N @ {: top:n :}
+   data ret mark KEEPS-HELD
+   top mark ?do
+      i cells TRAIL + @ 15 and 7 =  i mark - cells PIN-SAVE + @ 0 <>  and IF
+         i cells TRAIL-OLD + @ {: t:n :}
+         i cells TRAIL + @ 4 rshift {: sym:n :}
+         DCUR @ {: saved:n :}
+         FEP-CLEAR  sym CHECKER-FIND-USIG-SYM drop
+         FEP-HIT? 0= IF IS-FAIL ELSE
+            TWALK-RESET  t TYPE-COMPRESS
+            t FRESH MK-ROW MK-PUSH DCUR !
+            sym DEFER-QUOT sym RES-TRUE IS-JUDGE
+         THEN
+         saved DCUR !
+         OK @ 0= IF unloop EXIT THEN
       THEN
    loop ;
 
@@ -23641,7 +23867,10 @@ PTR-VARIABLE OWNB-P   variable OWNB-CAP   variable OWNB-N   \ (id, term) pairs, 
         CF@A DCUR @ CF@RA RCUR @ CFM-LOOP CF-MEET
         CF@A DCUR @ CF@RA RCUR @ CF-CARRIED=
         CF@A SUNI-JOIN  CF@RA RSUNI-LOOP
-        OK @ IF CF@A CF@RA CF-TOP CF.TM @ MD-LOOP-NARROWED RUNS-CHECK THEN
+        OK @ IF
+           CF@A CF@RA CF-TOP CF.TM @ MD-LOOP-NARROWED RUNS-CHECK
+           CF@A CF@RA CF-TOP CF.TM @ KEEPS-CHECK
+        THEN
      THEN
      CF@A DCUR !  CF@RA RCUR !  CF-LOOP-FACTS
      CF@LA CF-LOOPS=
@@ -23653,7 +23882,10 @@ PTR-VARIABLE OWNB-P   variable OWNB-CAP   variable OWNB-N   \ (id, term) pairs, 
    CF@A DCUR @ CF@RA RCUR @ CFM-LOOP CF-MEET
    CF@A DCUR @ CF@RA RCUR @ CF-CARRIED=
    CF@A SUNI-JOIN  CF@RA RSUNI-LOOP
-   OK @ IF CF@A CF@RA CF-TOP CF.TM @ MD-LOOP-NARROWED RUNS-CHECK THEN
+   OK @ IF
+      CF@A CF@RA CF-TOP CF.TM @ MD-LOOP-NARROWED RUNS-CHECK
+      CF@A CF@RA CF-TOP CF.TM @ KEEPS-CHECK
+   THEN
    loops CF-LOOPS= ;
 
 : CF-AGAIN ( -- )
@@ -25176,10 +25408,6 @@ variable IS-PEND-U                   \ and its length
    REPEAT
    IS-TA@ IS-TU @ >str RES-TRUE ;
 
-: IS-FAIL ( -- )
-   0 OK !
-   -1 FAILSET ! ;
-
 \ The operand IS-NEXT-TOKEN read takes the pin.
 : TARGET-PIN! ( -- )
    IS-TA@ IS-TU @ >str FAIL-PIN!  0 PIN-BODY-CALL !
@@ -25196,109 +25424,14 @@ variable IS-PEND-U                   \ and its length
    sym 0= IF MD-IS-UNKNOWN ELSE MD-IS-NOT-DEFER THEN MDIAG!
    TICK-PIN  IS-FAIL ;
 
-\ Whether contract root r, a var or a row, occurs in row x.
-: ROOT-OCC? ( n n -- bool ) {: r:n x:n :}
-   r ISROW IF r x ROW-OCC? ELSE r PAY x TY-OCC? THEN ;
-
-\ The frame of the outermost open literal, which saved the definition's rows.
-: OUTER-QUOT ( -- n )
-   0 BEGIN dup CF-ROW CF.KND @ 6 <> WHILE 1 + REPEAT ;
-
-\ Whether the definition's entry rows hold root r: a signed one's declared
-\ rows, else its BROW and RBROW.
-: DEF-HELD? ( n -- bool ) {: r:n :}
-   SGSEEN @ IF r SGIN @ ROOT-OCC?  r SGRBASE @ ROOT-OCC? or EXIT THEN
-   QDEPTH @ 0= IF r BROW @ ROOT-OCC?  r RBROW @ ROOT-OCC? or EXIT THEN
-   OUTER-QUOT CF-ROW {: f:^ :}
-   r f CF.SB @ ROOT-OCC?  r f CF.RB @ ROOT-OCC? or ;
-
-\ Whether an open literal's entry rows hold root r: the innermost's are BROW
-\ and RBROW, each enclosing one's the frame of the literal inside it saved.
-: LIT-HELD? ( n -- bool ) {: r:n :}
-   QDEPTH @ 0= IF RES-FALSE EXIT THEN
-   r BROW @ ROOT-OCC?  r RBROW @ ROOT-OCC? or IF RES-TRUE EXIT THEN
-   #CFC @ OUTER-QUOT 1 + ?do
-      i CF-ROW {: f:^ :}
-      f CF.KND @ 6 = IF
-         r f CF.SB @ ROOT-OCC?  r f CF.RB @ ROOT-OCC? or IF RES-TRUE unloop EXIT THEN
-      THEN
-   loop RES-FALSE ;
-
-\ Who picked contract root r: 0 nobody, 1 an inferred region (a literal or an
-\ unsigned definition) whose entry holds it, 2 a signed definition's caller.
-: ROOT-HOLDER ( n -- n ) {: r:n :}
-   r DEF-HELD? IF SGSEEN @ IF 2 ELSE 1 THEN EXIT THEN
-   r LIT-HELD? IF 1 ELSE 0 THEN ;
-
-\ Whether row root r is the contract quotation's own data or return tail and
-\ occurs in none of its cells.
-: OWN-TAIL? ( n -- bool ) {: r:n :}
-   r ISROW 0= IF RES-FALSE EXIT THEN
-   QCON-TERM @ T-RES {: q:n :}
-   r q Q>DIN ROW-TAIL =  r q Q>RIN ROW-TAIL = or 0= IF RES-FALSE EXIT THEN
-   r q Q>DIN 0 CELL-OCC?  r q Q>DOUT 0 CELL-OCC? or
-   r q Q>RIN 0 CELL-OCC? or  r q Q>ROUT 0 CELL-OCC? or 0= ;
-
-\ The first contract root someone else picked, 0 for none. An own tail only an
-\ inferred region holds becomes a callback tail, as RUNS-PROMOTE makes one.
-: ROOT-CHOSEN ( -- n )
-   0 BEGIN dup QCON-N @ < WHILE
-      dup cells QCON-IDS + @ MK-VAR T-RES {: r:n :}
-      r ROOT-HOLDER 0 <> IF drop r EXIT THEN
-      1 +
-   REPEAT drop
-   0 BEGIN dup QCON-RN @ < WHILE
-      dup cells QCON-RIDS + @ MK-ROW R-RES {: r:n :}
-      r PAY TVK@ TVK-ANY = IF
-         r ROOT-HOLDER {: h:n :}
-         h 1 =  r OWN-TAIL? and IF r PAY RVK-QUOT TVK-LOWER-TO
-         ELSE h 0 <> IF drop r EXIT THEN THEN
-      THEN
-      1 +
-   REPEAT drop 0 ;
-
-\ Rejects the install with code, naming the defer sym when it is the first
-\ rejection.
-: IS-REJECT ( n n -- ) {: sym:n code:n :}
-   MDIAG @ 0=  FAILSET @ 0= and IF sym MDIAG-CELL ! THEN
-   code MDIAG!  IS-FAIL ;
-
-\ For the first rejection: expected is want, found the callable atop DCUR, both
-\ shown in the trail's view at mark.
-: IS-PIN ( n n -- ) {: want:n mark:n :}
-   MDIAG @ 0=  FAILSET @ 0= and IF
-      want DEXP !  DCUR @ R-RES P>TYPE FRESH MK-ROW MK-PUSH DACT !
-      mark 1 + TRAIL-PIN !
-   THEN ;
-
 : IS-APPLY ( n n -- )
    {: q:n sym:n :}
    q NO-SCOPE? 0= IF
       QUOT-HIT @ IF MD-LOCAL-ESCAPE ELSE MD-SCOPE-STORE THEN MDIAG! IS-FAIL EXIT
    THEN
-   q QCON-BEGIN
-   FRESH MK-ROW {: rest :}   q rest MK-PUSH {: want:n :}
-   TRAIL-N @ {: mark:n :}
-   want SUNI-IN   \ the callable meets the defer's effect as a call's argument does
-   OK @ IF QCON-OK? 0= IF
-      want mark IS-PIN
-      sym MD-CALLABLE-NARROW IS-REJECT
-   THEN THEN
-   OK @ IF
-      ROOT-CHOSEN {: r:n :}
-      r 0 <> IF
-         MDIAG @ 0=  FAILSET @ 0= and IF
-            \ 2 only where a declared input cell names the tail: a tail only the
-            \ word's own stack rows hold is no parameter's.
-            r DEF-HELD? 0= IF 1 ELSE
-               r OWN-TAIL? IF r SGIN @ 0 CELL-OCC? IF 2 ELSE 0 THEN ELSE 0 THEN
-            THEN MDIAG-CELL-VAR !
-         THEN
-         want mark IS-PIN
-         sym MD-CALLABLE-CHOSEN IS-REJECT
-      THEN
-   THEN
-   rest DCUR ! ;
+   DCUR @ {: row:n :}
+   q sym RES-FALSE IS-JUDGE
+   OK @ IF row R-RES P>TYPE sym TRAIL-KEPT THEN ;
 
 
 \ The named operand IS-NEXT-TOKEN read, after the gap from GAP: a tick or `is`
@@ -25352,10 +25485,7 @@ EXPORT CHECKER-TAPE:K-IS
    sym DFER-FIND-SYM 0= IF sym IS-TARGET-FAIL EXIT THEN
    TKF TKFU @ >str CHECKER-FIND-ACTIVE-SIG
    FEP-HIT? 0= IF IS-FAIL EXIT THEN
-   \ The defer's term states the defer's facts, which a stored callable must not exceed.
-   FEP @ EFF-QUOT {: q:n :}
-   sym CTL-WORD-SYM CTL-STATABLE and CTL-THROW or q Q-FACTS!
-   q sym IS-APPLY ;
+   sym DEFER-QUOT sym IS-APPLY ;
 
 \ A tick retains the target effect through calls, locals and typed storage.
 : BTICK-CAND? ( str -- bool )
