@@ -1718,14 +1718,14 @@ EXPORT CHECKER-QUOT-FRESH:FITS?
       MULTI-REJECTED
    THEN ;
 
-\ The source pre-pass learns definers in rows keyed by this checker's symbol ids
-\ and appends each new row at this count.
+\ The source pre-pass learns definers in entries keyed by this checker's symbol
+\ ids and appends each new entry at this count.
 variable VERIFY-DEFINER-N   0 VERIFY-DEFINER-N !
-\ Its `parses:` rows are keyed by the same ids; their terminators' bytes lie
-\ past the rows that hold them, so the count bounds those bytes too.
+\ Its `parses:` entries are keyed by the same ids; their terminators' bytes lie
+\ past the entries that hold them, so the count bounds those bytes too.
 variable VERIFY-PARSES-N   0 VERIFY-PARSES-N !
 
-\ The row stores a scope's restore and a failed load's cut both take back; an
+\ The stores a scope's restore and a failed load's cut both take back; an
 \ RM-REC holds their ends.
 $0 constant RM.UEND
 $8 constant RM.NEND
@@ -1741,10 +1741,10 @@ $50 constant RM.VDEFN
 $58 constant RM.VPRSN
 $60 constant RM.PROWE                      \ the kept parses rows' end
 $68 constant RM.DFEREND
-$70 constant RM.SIMMN                      \ the source-immediate table's row count
+$70 constant RM.SIMMN                      \ the source-immediate table's size
 $78 constant RM-REC
 
-: ROW-MARK ( ^n -- ) {: r:^ :}
+: STORE-MARK ( ^n -- ) {: r:^ :}
    UEND @ r RM.UEND + !
    NORET-END @ r RM.NEND + !
    CTN @ r RM.CTN + !
@@ -1762,7 +1762,7 @@ $78 constant RM-REC
    SIMM-N @ r RM.SIMMN + ! ;
 
 \ A scope's cut too can take the record the live window names.
-: ROW-CUT ( ^n -- ) {: r:^ :}
+: STORE-CUT ( ^n -- ) {: r:^ :}
    r RM.UEND + @ CHECKER-RETRACT-ROWS
    r RM.NEND + @ NORET-RESTORE-END
    r RM.CTN + @ r RM.CTU + @ CT-REWIND
@@ -1796,8 +1796,8 @@ $50 constant RBF.OVWIDN-OFF
 $58 constant RBF.FLOOR-OFF
 $60 constant RBF.NDICT-OFF                 \ the dictionary's record count
 $68 constant RBF.PKGA-OFF                  \ the open package's name offset
-$70 constant RBF.ROWS-OFF                  \ the row stores' mark (ROW-MARK)
-RBF.ROWS-OFF RM-REC + constant RBF.SCH-OFF
+$70 constant RBF.STORES-OFF                \ the stores' mark (STORE-MARK)
+RBF.STORES-OFF RM-REC + constant RBF.SCH-OFF
 RBF.SCH-OFF SCH-RBF-REC + constant RBF.TF-OFF
 RBF.TF-OFF TF-RBF-REC + constant RBF.USE-OFF   \ the import rows (CK-USE-SAVE)
 RBF.USE-OFF CK-USE-SNAP-BYTES + constant RBF-REC
@@ -1812,7 +1812,7 @@ RBF.USE-OFF CK-USE-SNAP-BYTES + constant RBF-REC
 : RBF.PKGMODE ( ^a -- ^a ) RBF.PKGMODE-OFF + ;
 : RBF.PKGU ( ^a -- ^a ) RBF.PKGU-OFF + ;
 : RBF.PKGA ( ^a -- ^a ) RBF.PKGA-OFF + ;
-: RBF.ROWS ( ^a -- ^a ) RBF.ROWS-OFF + ;
+: RBF.STORES ( ^a -- ^a ) RBF.STORES-OFF + ;
 : RBF.SCH ( ^a -- ^a ) RBF.SCH-OFF + ;
 : RBF.TF ( ^a -- ^a ) RBF.TF-OFF + ;
 : RBF.USE ( ^a -- ^a ) RBF.USE-OFF + ;
@@ -1841,9 +1841,10 @@ variable RBF-DEPTH   0 RBF-DEPTH !
 : RBF-CUR ( -- ^n )       RBF-DEPTH @ RBF-REC * RBF-BASE + ;
 : RBF-TOP ( -- ^n )       RBF-DEPTH @ 1 - RBF-REC * RBF-BASE + ;
 
-\ An import savepoint: the row count, then the reachable rows. Nested neutral
-\ scopes may overwrite any prefix, not just append imports. The names the rows
-\ point at lie below the scope's SYM-STR mark, which the rollback keeps.
+\ An import savepoint: the entry count, then the reachable entries. Nested
+\ neutral scopes may overwrite any prefix, not just append imports. The names
+\ the entries point at lie below the scope's SYM-STR mark, which the rollback
+\ keeps.
 : CK-USE-SAVE ( ^n n -- ) {: dst:^ u:n :}
    u dst !
    CK-USE-NAMES dst CELL + u 2 * ARENA-CELLS-COPY ;
@@ -1854,7 +1855,7 @@ variable RBF-DEPTH   0 RBF-DEPTH !
 EXPORT CHECKER-OVERLAY:MARKS
 
 : RBF-SAVE-INTO ( ^n -- ) {: r:^ :}
-   r RBF.ROWS ROW-MARK
+   r RBF.STORES STORE-MARK
    r RBF.SCH SCH-MARK
    r RBF.TF TF-MARK
    SYM-N @ r RBF.SYMN !
@@ -1884,7 +1885,7 @@ EXPORT CHECKER-OVERLAY:ROLLBACK
    r RBF.USE CK-USE-RESTORE
    r RBF.OVNDICT @  r RBF.OVLOG @  r RBF.OVCP @  r RBF.OVWIDN @
    ROLLBACK
-   r RBF.ROWS ROW-CUT
+   r RBF.STORES STORE-CUT
    r RBF.SYMN @ r RBF.SYMU @ SYM-REWIND
    r RBF.CAND @ CHK-CAND !
    r RBF.VSIG @ VSIG !
@@ -1892,7 +1893,7 @@ EXPORT CHECKER-OVERLAY:ROLLBACK
    r RBF.PKGU @ CHECKER-PACKAGE-U !
    r RBF.FLOOR @ PASS-FLOOR ! ;
 
-\ A load's mark leaves out the symbol table: a row holds only a package,
+\ A load's mark leaves out the symbol table: an entry holds only a package,
 \ visibility and name, which a later load interns to the same id.
 RM-REC constant LM.SCH
 LM.SCH SCH-RBF-REC + constant LM.TF
@@ -1901,14 +1902,14 @@ LM.TF TF-RBF-REC + CHECKER-OWNER-ABI:OWNER-MARK-SIZE <> [if]
 [then]
 
 : LOAD-MARK ( ^u8 -- ) CELL-VIEW {: r:^ :}
-   r ROW-MARK
+   r STORE-MARK
    r LM.SCH + SCH-MARK
    r LM.TF + TF-MARK ;
 
 : LOAD-CUT ( ^u8 -- ) CELL-VIEW {: r:^ :}
    r LM.SCH + SCH-CUT
    r LM.TF + TF-REWIND
-   r ROW-CUT ;
+   r STORE-CUT ;
 
 : RBF-PUSH ( -- )
    RBF-ENSURE
@@ -3175,13 +3176,13 @@ NAMED-OPERAND-INSTALL
    {: s:str :}
    s NAMED-SYM s NAV-USE-NOW ;
 
-\ ---- the interpret row: saved between top-level events -----------------------
+\ ---- the interpret state: saved between top-level events ---------------------
 0 constant TS.BASE   1 constant TS.RP    2 constant TS.RC   3 constant TS.WP
 4 constant TS.WC     5 constant TS.OFF   6 constant TS.TV   7 constant TS.RV
 8 constant TS.ENTRY  9 constant TS.LEVEL  10 constant TS.END  11 constant TS.CELLS
 12 constant TS.ROFF
 13 constant TS.LEFT-A  14 constant TS.LEFT-U
-15 constant TS-ROW
+15 constant TS-REC
 PTR-VARIABLE TOP-SEG-P   variable TOP-SEG-CAP   variable TOP-SEG-N
 variable TOP-BASE   variable TOP-ENTRY   variable TOP-EVAL-LEVEL   variable TOP-LIVE
 NULL-PTR TOP-SEG-P !  0 TOP-SEG-CAP !  0 TOP-SEG-N !  0 TOP-BASE !  0 TOP-LIVE !
@@ -3191,7 +3192,7 @@ NULL-PTR TOP-SEG-P !  0 TOP-SEG-CAP !  0 TOP-SEG-N !  0 TOP-BASE !  0 TOP-LIVE !
 PTR-VARIABLE TOP-LEFT-A   variable TOP-LEFT-U
 NULL-PTR TOP-LEFT-A !  0 TOP-LEFT-U !
 
-: TS-AT ( n n -- ^n ) {: ix:n fld:n :} TOP-SEG-P ix TS-ROW NAV-CELL fld cells + ;
+: TS-AT ( n n -- ^n ) {: ix:n fld:n :} TOP-SEG-P ix TS-REC NAV-CELL fld cells + ;
 ;package
 package CHECKER-REG                       \ REG-PTR-CELLS is CHECKER-REG's private cast
 EXPORT CHECK:TS-AT
@@ -3212,7 +3213,7 @@ EXPORT CHECKER-REG:TS-PTR
    0 TOP-ROW-OFF !  0 TOP-ROW-CELLS !  0 TOP-RROW-OFF !  TOP-LEFT-CLEAR ;
 
 : TOP-SEG-PARK ( -- )
-   TOP-SEG-P TOP-SEG-CAP TOP-SEG-N @ 1 + TS-ROW ARENA-ROWS-ENSURE
+   TOP-SEG-P TOP-SEG-CAP TOP-SEG-N @ 1 + TS-REC ARENA-ROWS-ENSURE
    TOP-SEG-N @ {: ix:n :}
    TOP-BASE @ ix TS.BASE TS-AT !
    TOP-ENTRY @ ix TS.ENTRY TS-AT !  TOP-EVAL-LEVEL @ ix TS.LEVEL TS-AT !
@@ -4166,7 +4167,7 @@ PTR-VARIABLE GUEST-NMAP-P   variable GUEST-NMAP-CAP
    sym ctl dm rm creates src CHECKER-SYM-SOURCE src NORET-NONZERO@ NORET-APPEND ;
 
 \ The effect an export of sym takes: its newest signature, else its first
-\ primitive row, which lies below the user records USIG-NEWEST indexes.
+\ primitive effect, which lies below the user records USIG-NEWEST indexes.
 : ALIAS-EFF ( n -- ^u8 ) {: from:n :}
    from USIG-NEWEST {: eff:n :}
    eff 0 <> IF eff 1 - E-PTR EXIT THEN
@@ -4250,9 +4251,9 @@ variable READ-VREC                   \ the id READ-RECORD answers
 FACTS-READ-INSTALL
 
 : WORDLIST-PACKAGE ( n -- n bool )
-   NS-FIND {: row:n :}
-   row 0= IF 0 RES-FALSE EXIT THEN
-   row 1 - RES-TRUE ;
+   NS-FIND {: ent:n :}
+   ent 0= IF 0 RES-FALSE EXIT THEN
+   ent 1 - RES-TRUE ;
 
 \ Export record ix of record src, as a compile of its file recorded it: an
 \ export the file retired has no facts, since its `undefine` removed them.

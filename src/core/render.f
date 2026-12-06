@@ -1036,9 +1036,9 @@ LOCSHOW-INSTALL
    qm 0 <> IF 1 RQM ! THEN ;
 
 
-\ `overload `, primitive row k's effect and its tags, appended at TEXT-LEN;
-\ checker.f SIG-TAGS reads the rest of the text as the primitive's next row, so
-\ the row needs no `primitive`.
+\ `overload `, primitive entry k's effect and its tags, appended at TEXT-LEN;
+\ checker.f SIG-TAGS reads the rest of the text as the primitive's next effect,
+\ so the effect needs no `primitive`.
 : REND-OVERLOAD ( n -- str )
    {: k:n :}
    1 DEST !  s" overload " EMIT-STR
@@ -2031,8 +2031,8 @@ s" immediate" TOP-KEYWORD-ID constant KW-IMMEDIATE
    RROWS-HB @ RHIT-N !  RROWS-QB @ RLQ-N !
    h0 RROWS-HB !  h1 RROWS-HN !  q0 RROWS-QB !  q1 RROWS-QN ! ;
 
-\ Primitive row i's inputs, its variables named after the record's; the names
-\ are given back, so every row starts from the same ones.
+\ Primitive effect i's inputs, its variables named after the record's; the names
+\ are given back, so every effect starts from the same ones.
 : PE-INPUTS ( n -- ) {: i:n :}
    NLET @ RLETS @ RNAMED @ {: nlet:n lets:n named:n :}
    i PE-EFF@ E-PTR {: h:^ :}
@@ -2042,21 +2042,21 @@ s" immediate" TOP-KEYWORD-ID constant KW-IMMEDIATE
    0 RFRESH !
    nlet NLET !  lets RLETS !  named RNAMED ! ;
 
-: SYM-ROW? ( n n -- bool ) {: i:n sym:n :}
+: SYM-EFFECT? ( n n -- bool ) {: i:n sym:n :}
    i PE-TAKES?  i PE-SYM@ sym =  and ;
-: SYM-ROWS ( n -- n ) {: sym:n :}
+: SYM-EFFECTS ( n -- n ) {: sym:n :}
    sym PRIM-FIRST-IDX dup 0= IF EXIT THEN
    0 swap 1 - BEGIN dup #PE @ < WHILE
-      dup sym SYM-ROW? IF swap 1 + swap THEN
+      dup sym SYM-EFFECT? IF swap 1 + swap THEN
       1 +
    REPEAT drop ;
 
-\ The start and length in TEXT of each row text TAKES-ROW kept.
+\ The start and length in TEXT of each input text TAKES-EFFECT kept.
 SCRATCH{
 PTR-VARIABLE TAKEN-P   variable TAKEN-CAP   variable TAKEN-N
 }SCRATCH
 : TAKEN-AT ( n -- ^n ) 2 * cells TAKEN-P @ + ;
-: TAKEN$ ( n -- str ) TAKEN-AT {: row:^ :}  TEXT row @ +  row cell+ @ >str ;
+: TAKEN$ ( n -- str ) TAKEN-AT {: ent:^ :}  TEXT ent @ +  ent cell+ @ >str ;
 : TAKEN? ( n n -- bool ) {: at:n len:n :}
    0 BEGIN dup TAKEN-N @ < WHILE
       dup TAKEN$  TEXT at + len >str  STR:= IF drop RES-TRUE EXIT THEN
@@ -2064,13 +2064,13 @@ PTR-VARIABLE TAKEN-P   variable TAKEN-CAP   variable TAKEN-N
    REPEAT drop RES-FALSE ;
 : TAKEN+ ( n n -- ) {: at:n len:n :}
    TAKEN-P TAKEN-CAP TAKEN-N @ 1 + 2 ARENA-ROWS-ENSURE
-   TAKEN-N @ TAKEN-AT {: row:^ :}
-   at row !  len row cell+ !
+   TAKEN-N @ TAKEN-AT {: ent:^ :}
+   at ent !  len ent cell+ !
    TAKEN-N @ 1 + TAKEN-N ! ;
 
-\ Row i's inputs after ` or ` unless no row was written, taken back when an
-\ earlier row wrote the same text.
-: TAKES-ROW ( n -- ) {: i:n :}
+\ Effect i's inputs after ` or ` unless no effect was written, taken back when
+\ an earlier effect wrote the same text.
+: TAKES-EFFECT ( n -- ) {: i:n :}
    TEXT-LEN @ {: at:n :}
    TAKEN-N @ 0 <> IF s"  or " EMIT-STR THEN
    TEXT-LEN @ {: from:n :}
@@ -2089,14 +2089,14 @@ PTR-VARIABLE TAKEN-P   variable TAKEN-CAP   variable TAKEN-N
    mute RLINE-MUTE !  at TEXT-LEN !  qm RQM ! ;
 
 \ What the pinned token takes: the expected row, or, when the token's word has
-\ more than one row, each row's inputs in table order.
+\ more than one effect, each effect's inputs in table order.
 : TAKES-WORD ( -- )
    PIN-TOK$ CHECKER-FIND-ACTIVE-SYM {: sym:n :}
-   sym SYM-ROWS 2 < IF DEXP @ ROW-WORD EXIT THEN
+   sym SYM-EFFECTS 2 < IF DEXP @ ROW-WORD EXIT THEN
    RECORD-NAMES
    0 TAKEN-N !
    sym PRIM-FIRST-IDX 1 - BEGIN dup #PE @ < WHILE
-      dup sym SYM-ROW? IF dup TAKES-ROW THEN
+      dup sym SYM-EFFECT? IF dup TAKES-EFFECT THEN
       1 +
    REPEAT drop ;
 
@@ -2563,9 +2563,10 @@ PTR-VARIABLE DOES-NA   variable DOES-NU
    qm RQM !  dst REJECTION:DEST !
    s"  )" EMIT-STR ;
 
-\ A reason one row of a many-row word gave still names every form the word takes.
+\ A reason one effect of a word with many effects gave still names every form
+\ the word takes.
 : FORMS-NOTE ( -- )
-   PIN-TOK$ CHECKER-FIND-ACTIVE-SYM SYM-ROWS 2 < IF EXIT THEN
+   PIN-TOK$ CHECKER-FIND-ACTIVE-SYM SYM-EFFECTS 2 < IF EXIT THEN
    s" note" REJECTION:NOTE  TOK-SPAN  s"  takes " EMIT-STR  AT-PIN TAKES-WORD ;AT-PIN ;
 
 : TYPE-LIT-MD? ( n -- bool ) {: md:n :}

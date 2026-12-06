@@ -57,9 +57,9 @@ EXPORT TYPE-DECL:READ-TYPE
 
 BODY-TEXT:BASE-CELL RESERVED-PTR-U8-CELL BODY-BASE
 
-\ Arms the source map from the capture's rows when a u is the pending
+\ Arms the source map from the capture's runs when a u is the pending
 \ definition's text and its name lies in file text; answers whether it did.
-: ROWS-ARM ( str -- bool )
+: RUNS-ARM ( str -- bool )
    {: s:str :}
    REJECTION:SOURCE$ STR:LEN 0 <> if RES-FALSE exit then
    REJECTION:FILE-BUFFER? 0= if RES-FALSE exit then
@@ -67,14 +67,14 @@ BODY-TEXT:BASE-CELL RESERVED-PTR-U8-CELL BODY-BASE
    BODY-BASE @ {: base:^ :}
    base NULL-PTR = if RES-FALSE exit then
    s STR:DATA base - 0 <> if RES-FALSE exit then
-   data-base BODY-TEXT:COUNT-CELL + @ {: rows:n :}
-   rows 0 <= if RES-FALSE exit then
+   data-base BODY-TEXT:COUNT-CELL + @ {: runs:n :}
+   runs 0 <= if RES-FALSE exit then
    SRC-NAME @ {: nm:^ :}
    REJECTION:INPUT$ {: in:str :}
    in STR:DATA in STR:LEN + {: e:^ :}
    nm in STR:DATA - 0 <  e nm - 0 <= or if RES-FALSE exit then
    nm  e nm - >str  nm FILE-POS  REJECTION:SOURCE!
-   s  base data-base BODY-TEXT:CAP-CELL + @ + CELL-VIEW  rows  REJECTION:MAP!
+   s  base data-base BODY-TEXT:CAP-CELL + @ + CELL-VIEW  runs  REJECTION:MAP!
    nm in STR:DATA - REJECTION:MAP-BIAS!
    RES-TRUE ;
 
@@ -83,7 +83,7 @@ BODY-TEXT:BASE-CELL RESERVED-PTR-U8-CELL BODY-BASE
 \ it as the load rejects it. Only text of the pending definition's body text is
 \ closed: text that ends where the body text ends closes at the `;` the engine
 \ read last; text that ends sooner is a definer's head, closed by the `does>`
-\ just past it, placed in the armed source by the rows, else in the body text.
+\ just past it, placed in the armed source by the runs, else in the body text.
 : CLOSER-ARM ( str -- )
    {: s:str :}
    REJECTION:CLOSER-OFF
@@ -99,12 +99,12 @@ BODY-TEXT:BASE-CELL RESERVED-PTR-U8-CELL BODY-BASE
    off 0 <  off 5 + REJECTION:SOURCE$ STR:LEN > or if exit then
    REJECTION:SOURCE$ STR:DATA off + 5 >str s STR:DATA REJECTION:CLOSER! ;
 
-\ ROWS-ARM, then CLOSER-ARM whatever ROWS-ARM answered.
+\ RUNS-ARM, then CLOSER-ARM whatever RUNS-ARM answered.
 : BODY-ARM ( str -- bool )
    {: s:str :}
-   s ROWS-ARM  s CLOSER-ARM ;
+   s RUNS-ARM  s CLOSER-ARM ;
 
-\ The cleanup that takes back what BODY-ARM or ROWS-ARM armed, and the closer.
+\ The cleanup that takes back what BODY-ARM or RUNS-ARM armed, and the closer.
 : DISARMER ( bool -- [ -- ] )
    if [: REJECTION:SOURCE-OFF ;] else [: REJECTION:CLOSER-OFF ;] then ;
 
@@ -114,7 +114,7 @@ BODY-TEXT:BASE-CELL RESERVED-PTR-U8-CELL BODY-BASE
    drop
    {: bs:str ts:str :}
    ts NAME-IMM-READS 0 >= if exit then
-   bs ts [: CHECK-TARGET! ;]  bs ROWS-ARM DISARMER
+   bs ts [: CHECK-TARGET! ;]  bs RUNS-ARM DISARMER
    finally 0 <> if
       s" checker: preflight did not reject unmodeled immediate" EXIT-STATUS:INTERNAL die
    then
@@ -637,19 +637,19 @@ private
       then
    loop ;
 
-\ The active primitive rows of sym after row k: whether one is, and whether
+\ The active primitive effects of sym after entry k: whether one is, and whether
 \ each survives its facts text (FACTS-SAME-AT?).
-: ROW-OF? ( n n -- bool ) {: sym:n k:n :} k PE-ACTIVE?  k PE-SYM@ sym =  and ;
+: EFFECT-OF? ( n n -- bool ) {: sym:n k:n :} k PE-ACTIVE?  k PE-SYM@ sym =  and ;
 
-: MORE-ROWS? ( n n -- bool )
+: MORE-EFFECTS? ( n n -- bool )
    {: sym:n k:n :}
-   #PE @ k 1 + ?do sym i ROW-OF? if RES-TRUE unloop exit then loop
+   #PE @ k 1 + ?do sym i EFFECT-OF? if RES-TRUE unloop exit then loop
    RES-FALSE ;
 
-: ROWS-SAY? ( n n -- bool )
+: EFFECTS-SAY? ( n n -- bool )
    {: sym:n k:n :}
    #PE @ k 1 + ?do
-      sym i ROW-OF? if
+      sym i EFFECT-OF? if
          sym i PE-EFF@ FACTS-SAME-AT? 0= if RES-FALSE unloop exit then
       then
    loop
@@ -665,9 +665,10 @@ private
    REJECTION:TEXT-LEN @ 0 >  RQM @ 0=  and ;
 
 
-\ Stops the build at primitive sym, whose rows REJECTION:TEXT cannot say in part
-\ pa pu: an engine without that text would reject every call of it as undefined.
-: ROWS-UNSAID ( str n -- )
+\ Stops the build at primitive sym, whose effects REJECTION:TEXT cannot say in
+\ part pa pu: an engine without that text would reject every call of it as
+\ undefined.
+: EFFECTS-UNSAID ( str n -- )
    {: ps:str sym:n :}
    s" checker: facts text does not say " ERROR-TEXT:TYPE  ps ERROR-TEXT:TYPE
    s"  of primitive " ERROR-TEXT:TYPE
@@ -676,43 +677,45 @@ private
    s" : " ERROR-TEXT:TYPE
    REJECTION:TEXT REJECTION:TEXT-LEN @ >str EXIT-STATUS:INTERNAL die ;
 
-\ Sym's first row and tags in REJECTION:TEXT, each further row after `overload`;
-\ no row: its tags, false if none it says. False for rows a created effect ends.
-: ROWS-TEXT? ( n -- bool )
+\ Sym's first effect and tags in REJECTION:TEXT, each further effect after
+\ `overload`; no effect: its tags, false if none it says. False for effects a
+\ created effect ends.
+: EFFECTS-TEXT? ( n -- bool )
    {: sym:n :}
    sym PRIM-FIRST-IDX {: first:n :}
    first 0= if sym TAGS-TEXT? exit then
    first 1 - {: k:n :}
-   sym k MORE-ROWS? {: more:bool :}
+   sym k MORE-EFFECTS? {: more:bool :}
    more  sym NORET-CREATES@ 0 <>  and if RES-FALSE exit then
-   sym k ROWS-SAY? 0= if s" a row" sym ROWS-UNSAID then
-   sym k PE-EFF@ FACTS-SAME-AT? 0= if s" a row" sym ROWS-UNSAID then
+   sym k EFFECTS-SAY? 0= if s" a row" sym EFFECTS-UNSAID then
+   sym k PE-EFF@ FACTS-SAME-AT? 0= if s" a row" sym EFFECTS-UNSAID then
    sym FACTS-TAGS
-   RQM @ 0 <> if s" the tags" sym ROWS-UNSAID then
+   RQM @ 0 <> if s" the tags" sym EFFECTS-UNSAID then
    more 0= if RES-TRUE exit then
-   #PE @ k 1 + ?do sym i ROW-OF? if i REND-OVERLOAD drop then loop
-   RQM @ 0 <> if s" the overloads" sym ROWS-UNSAID then
+   #PE @ k 1 + ?do sym i EFFECT-OF? if i REND-OVERLOAD drop then loop
+   RQM @ 0 <> if s" the overloads" sym EFFECTS-UNSAID then
    RES-TRUE ;
 
 
-\ Sym's rows as one facts text (ROWS-TEXT?), empty for sym 0 or when no text
-\ can say them. The text lies in REJECTION:TEXT, which the next render reuses.
-: ROWS-FACTS ( n -- str )
+\ Sym's effects as one facts text (EFFECTS-TEXT?), empty for sym 0 or when no
+\ text can say them. The text lies in REJECTION:TEXT, which the next render
+\ reuses.
+: EFFECTS-FACTS ( n -- str )
    {: sym:n :}
    sym 0= if NULL-PTR 0 >str exit then
-   sym ROWS-TEXT? if REJECTION:TEXT REJECTION:TEXT-LEN @ >str else NULL-PTR 0 >str then ;
+   sym EFFECTS-TEXT? if REJECTION:TEXT REJECTION:TEXT-LEN @ >str else NULL-PTR 0 >str then ;
 
-\ A linked engine's facts text for primitive na nu: what the open build's rows
-\ say of its global symbol, empty when no text can.
+\ A linked engine's facts text for primitive na nu: what the open build's
+\ effects say of its global symbol, empty when no text can.
 : PRIMITIVE-FACTS ( str -- str )
-   CHECKER-GLOBAL-SYM? ROWS-FACTS ;
+   CHECKER-GLOBAL-SYM? EFFECTS-FACTS ;
 
-\ The facts text the open build's rows give the primitive named na nu that
+\ The facts text the open build's effects give the primitive named na nu that
 \ package pa pu owns (src/habu/prims.f EPPRIM:), for the record a build lays
 \ for it in that package's private wordlist; empty when no text can.
 : OWNED-FACTS ( str str -- str )
    {: ps:str ns:str :}
-   ps SYM-PRIVATE ns CHECKER-PKG-SYM? ROWS-FACTS ;
+   ps SYM-PRIVATE ns CHECKER-PKG-SYM? EFFECTS-FACTS ;
 
 \ Only the engine reads the two cells; inside a build the builder's own checker
 \ checks, so a target's never replaces it.

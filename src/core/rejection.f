@@ -66,9 +66,9 @@ dup constant SOURCE-COLUMN-OFF  1 cells +
 dup constant SOURCE-BYTE-OFF  1 cells +
 dup constant MAP-A-OFF  1 cells +
 dup constant MAP-U-OFF  1 cells +
-dup constant ROW-A-OFF  1 cells +
-dup constant ROW-N-OFF  1 cells +
-dup constant ROW-BIAS-OFF  1 cells +
+dup constant RUN-A-OFF  1 cells +
+dup constant RUN-N-OFF  1 cells +
+dup constant RUN-BIAS-OFF  1 cells +
 dup constant CLOSER-A-OFF  1 cells +
 dup constant CLOSER-U-OFF  1 cells +
 dup constant CLOSER-BASE-OFF  1 cells +
@@ -511,11 +511,11 @@ public
 private
 : MAP-A ( -- ^^u8 ) MAP-A-OFF PTR-AT ;
 : MAP-U ( -- ^n ) MAP-U-OFF CELL-AT ;
-: ROW-A ( -- ^^n ) BLOCK ROW-A-OFF + 0 ptr-field ;
-: ROW-N ( -- ^n ) ROW-N-OFF CELL-AT ;
-\ The rows' source offset of the armed source's first byte, subtracted from
-\ each row's: the engine's rows count from the input buffer's start.
-: ROW-BIAS ( -- ^n ) ROW-BIAS-OFF CELL-AT ;
+: RUN-A ( -- ^^n ) BLOCK RUN-A-OFF + 0 ptr-field ;
+: RUN-N ( -- ^n ) RUN-N-OFF CELL-AT ;
+\ The runs' source offset of the armed source's first byte, subtracted from
+\ each run's: the engine's runs count from the input buffer's start.
+: RUN-BIAS ( -- ^n ) RUN-BIAS-OFF CELL-AT ;
 : CLOSER-A ( -- ^^u8 ) CLOSER-A-OFF PTR-AT ;
 : CLOSER-U ( -- ^n ) CLOSER-U-OFF CELL-AT ;
 : CLOSER-BASE ( -- ^^u8 ) CLOSER-BASE-OFF PTR-AT ;
@@ -524,7 +524,7 @@ public
    NULL-PTR CLOSER-A !  0 CLOSER-U !  NULL-PTR CLOSER-BASE ! ;
 private
 : MAP-OFF ( -- )
-   NULL-PTR MAP-A !  0 MAP-U !  NULL-PTR ROW-A !  0 ROW-N !  0 ROW-BIAS !
+   NULL-PTR MAP-A !  0 MAP-U !  NULL-PTR RUN-A !  0 RUN-N !  0 RUN-BIAS !
    CLOSER-OFF ;
 public
 : SOURCE-OFF ( -- )
@@ -536,12 +536,12 @@ public
    line SOURCE-LINE !  col SOURCE-COLUMN !  byte SOURCE-BYTE !
    MAP-OFF ;
 : MAP! ( str ^n n -- )
-   {: s:str rows:^ count:n :}
-   s STR:DATA MAP-A !  s STR:LEN MAP-U !  rows ROW-A !  count ROW-N !  0 ROW-BIAS !
+   {: s:str runs:^ count:n :}
+   s STR:DATA MAP-A !  s STR:LEN MAP-U !  runs RUN-A !  count RUN-N !  0 RUN-BIAS !
    CLOSER-OFF ;
 \ Set after MAP!, which clears it.
 : MAP-BIAS! ( n -- )
-   ROW-BIAS ! ;
+   RUN-BIAS ! ;
 \ The token a u that closes the text whose first byte is base, which the text
 \ does not hold: a structure still open there is rejected at it, as the load
 \ rejects it.
@@ -553,23 +553,23 @@ public
 : CLOSES? ( ^u8 -- bool ) CLOSER-BASE @ - 0= CLOSER-U @ 0 > and ;
 : CLOSER$ ( -- str ) CLOSER-A @ CLOSER-U @ >str ;
 private
-: ROW@ ( n -- n )
-   ROW-A @ {: i:n rows:^ :}
-   i cells rows + @ ;
-\ The first cell of the last of count two-cell rows at or before text offset x,
-\ row 0 when none is. The rows ascend by text offset.
-: ROW-AT ( ^n n n -- n )
-   {: rows:^ count:n x:n :}
-   1 count [: 2 * cells rows + @ x <= ;] KERNEL-SEARCH:PARTITION-POINT 1 - 2 * ;
-: MAP-ROW ( n -- n )
+: RUN@ ( n -- n )
+   RUN-A @ {: i:n runs:^ :}
+   i cells runs + @ ;
+\ The first cell of the last of count two-cell runs at or before text offset x,
+\ run 0 when none is. The runs ascend by text offset.
+: RUN-AT ( ^n n n -- n )
+   {: runs:^ count:n x:n :}
+   1 count [: 2 * cells runs + @ x <= ;] KERNEL-SEARCH:PARTITION-POINT 1 - 2 * ;
+: RUN-IDX ( n -- n )
    {: x:n :}
-   ROW-A @ ROW-N @ x ROW-AT ;
+   RUN-A @ RUN-N @ x RUN-AT ;
 \ The length of the token at s: its bytes up to a blank or e.
 : TOKEN-LEN ( ^u8 ^u8 -- n ) {: s:^ e:^ :}
    0 BEGIN dup s + e - 0 < IF dup s + c@ 32 > ELSE 0 0= 0= THEN WHILE 1 + REPEAT ;
 \ The source of the run text offset x lies in (layout.f BODY-SOURCE).
 : MAP-RUN ( n -- n )
-   MAP-ROW 1 + ROW@ ;
+   RUN-IDX 1 + RUN@ ;
 \ Whether a run of that source copies no text: it has none, or a definer built
 \ it.
 : UNSPELLED? ( n -- bool )
@@ -583,14 +583,14 @@ private
 : MAP-BUILDER ( n -- str )
    MAP-RUN {: src:n :}
    src BODY-SOURCE:BUILT? 0= IF NULL-PTR 0 >str EXIT THEN
-   SOURCE-A @ src BODY-SOURCE:BUILT + ROW-BIAS @ - {: s:^ :}
+   SOURCE-A @ src BODY-SOURCE:BUILT + RUN-BIAS @ - {: s:^ :}
    s  s SOURCE-A @ SOURCE-U @ + TOKEN-LEN >str ;
 \ The separator after a run maps to the byte after the run, where its last
 \ token ends.
 : MAP>SOURCE ( n -- n )
    {: x:n :}
-   x MAP-ROW {: row:n :}
-   row 1 + ROW@  x +  row ROW@ -  ROW-BIAS @ - ;
+   x RUN-IDX {: idx:n :}
+   idx 1 + RUN@  x +  idx RUN@ -  RUN-BIAS @ - ;
 : IN-SPAN? ( n n -- bool )  \ an end pointer sits at len
    {: off:n len:n :}
    off 0 >=  off len <= and ;
@@ -602,7 +602,7 @@ public
 : >SOURCE ( ^u8 -- n bool )
    {: p:^ :}
    SOURCE-U @ 0 = IF 0 0 0= 0= EXIT THEN
-   ROW-N @ 0 >  p MAP-A @ -  MAP-U @ IN-SPAN?  and IF
+   RUN-N @ 0 >  p MAP-A @ -  MAP-U @ IN-SPAN?  and IF
       p MAP-A @ - MAP-NONE? IF 0 0 0= 0= EXIT THEN
       p MAP-A @ - MAP>SOURCE 0 0= EXIT
    THEN
@@ -792,7 +792,7 @@ private
 \ run it does not copy, else its own bytes.
 : ARMED? ( str -- bool ) {: s:str :}
    SOURCE-U @ 0 = IF 0 0= 0= EXIT THEN
-   ROW-N @ 0 >  MAP-A @ MAP-U @ >str s HOLDS?  and IF s STR:DATA MAP-A @ - MAP-NONE? 0= EXIT THEN
+   RUN-N @ 0 >  MAP-A @ MAP-U @ >str s HOLDS?  and IF s STR:DATA MAP-A @ - MAP-NONE? 0= EXIT THEN
    SOURCE$ s HOLDS? ;
 \ The line of b's bu bytes that holds t: from the byte after the last LF before
 \ t up to the next LF, or the buffer's edge.
@@ -821,10 +821,10 @@ private
    b STR:DATA t STR:DATA 1 1 0 POSITION POSITION!
    AT-BYTE @ t STR:LEN + AT-END !
    b t STR:DATA LINE! ;
-\ The run of the pending definition's body text that t lies in, by the rows
+\ The run of the pending definition's body text that t lies in, by the runs
 \ the copy records (layout.f BODY-SOURCE): its first byte and its source;
-\ false when t is in no run with a row there.
-\ Rows count from the buffer's first byte, and they name this buffer only
+\ false when t is in no recorded run.
+\ Runs count from the buffer's first byte, and they name this buffer only
 \ while the definition's name lies in it: each REPL line is a copy of its own.
 : INPUT-RUN ( ^u8 -- ^u8 n bool ) {: t:^ :}
    BODY-BASE @ {: base:^ :}
@@ -833,9 +833,9 @@ private
    x 0 <  x data-base BODYLEN-CELL + @ >= or IF t 0 0 0= 0= EXIT THEN
    data-base BODY-TEXT:COUNT-CELL + @ {: count:n :}
    count 0 <=  INPUT$ PEND-NAME @ 1 >str HOLDS? 0= or IF t 0 0 0= 0= EXIT THEN
-   base data-base BODY-TEXT:CAP-CELL + @ + cell-view {: rows:^ :}
-   rows count x ROW-AT {: r:n :}
-   base r cells rows + @ +  r 1 + cells rows + @  0 0= ;
+   base data-base BODY-TEXT:CAP-CELL + @ + cell-view {: runs:^ :}
+   runs count x RUN-AT {: r:n :}
+   base r cells runs + @ +  r 1 + cells runs + @  0 0= ;
 \ The bytes of the buffer read that the pending definition's body text
 \ copied the token t tu from; else t.
 : BODY>INPUT ( str -- ^u8 ) {: t:str :}
@@ -853,7 +853,7 @@ private
 \ The token that built the run t lies in, in the armed source or the buffer
 \ read; empty when no definer built the run.
 : BUILDER ( ^u8 -- str ) {: t:^ :}
-   SOURCE-U @ 0 >  ROW-N @ 0 > and  t MAP-A @ - MAP-U @ IN-SPAN? and IF
+   SOURCE-U @ 0 >  RUN-N @ 0 > and  t MAP-A @ - MAP-U @ IN-SPAN? and IF
       t MAP-A @ - MAP-BUILDER EXIT
    THEN
    t INPUT-RUN 0= IF 2drop NULL-PTR 0 >str EXIT THEN nip {: src:n :}
