@@ -436,7 +436,6 @@ STRUCTURE receipt DERIVE addr
 CAST: >RECEIPT ( ^u8 -- ^receipt )
 
 256 constant SCRATCH-INITIAL
-1000000 constant NS-PER-MS
 1000 constant US-PER-MS
 \ The first rest's bound, doubled with each resend; 33 doublings of it in ns
 \ are the most a cell holds.
@@ -2898,7 +2897,7 @@ STRUCTURE gauge
    {: c :}
    c WINDOW-KEY$ {: key:str :}
    c RECEIPT RECEIPT-RETRY-AFTER @ RETRY-SECONDS-MAX min
-   1000 * NS-PER-MS * {: wait:n :}
+   1000 * TIME:NS-PER-MS * {: wait:n :}
    TIME:MONO-NS {: now:n :}
    [: now wait + key WINDOW-ROW WINDOW-UNTIL MAX! ;]
    WITH-WINDOW-LOCK ;
@@ -2936,7 +2935,7 @@ STRUCTURE gauge
 : LEVEL ( n ^meter -- n )
    {: now:n m :}
    m METER-SPAN @ 0= if m METER-LIMIT @ exit then
-   now m METER-TOLD @ - NS-PER-MS /
+   now m METER-TOLD @ - TIME:NS-PER-MS /
    m METER-GAIN @ * m METER-SPAN @ /
    m METER-LEFT @ +  m METER-LIMIT @ min ;
 
@@ -2951,10 +2950,10 @@ STRUCTURE gauge
    m PACING? 0= if now exit then
    m METER-OUT @ amount + {: want:n :}
    now m LEVEL want >= if now exit then
-   want m METER-LIMIT @ > if HEADS-WAIT-MS NS-PER-MS * now + exit then
+   want m METER-LIMIT @ > if HEADS-WAIT-MS TIME:NS-PER-MS * now + exit then
    m METER-GAIN @ {: gain:n :}
    want m METER-LEFT @ - m METER-SPAN @ * gain 1- + gain /
-   NS-PER-MS * m METER-TOLD @ + ;
+   TIME:NS-PER-MS * m METER-TOLD @ + ;
 
 \ The amounts a send of so many tokens charges a row's requests, tokens and
 \ project tokens meters.
@@ -4704,7 +4703,7 @@ ENUM head-poll none fed spoiled answered failed ;ENUM
 \ The ms from the send's dispatch to its transfer's end.
 : SENT-MS ( ^ledger -- n )
    {: l :}
-   l LEDGER-ENDED-NS @ l LEDGER-STARTED-NS @ - NS-PER-MS / ;
+   l LEDGER-ENDED-NS @ l LEDGER-STARTED-NS @ - TIME:NS-PER-MS / ;
 
 \ The ms from the start of the send's transfer to its reply's first byte,
 \ none when no byte came.
@@ -5059,7 +5058,7 @@ private
    c STREAM STREAM-OUTPUT-NS @ {: at:n :}
    at 0= if s" ; no output" LOG:TEXT+ exit then
    s" ; first output after " LOG:TEXT+
-   at c LEDGER LEDGER-STARTED-NS @ - NS-PER-MS / LOG:INT+ s"  ms" LOG:TEXT+ ;
+   at c LEDGER LEDGER-STARTED-NS @ - TIME:NS-PER-MS / LOG:INT+ s"  ms" LOG:TEXT+ ;
 
 
 \ The call's kind and model.
@@ -5552,7 +5551,7 @@ ENUM dispatch-event armed faulted ;ENUM
 
 \ The ms a held send has been held since HOLD.
 : HOLD-MS ( ^call -- n )
-   RECEIPT RECEIPT-HELD @ TIME:MONO-NS swap - NS-PER-MS / ;
+   RECEIPT RECEIPT-HELD @ TIME:MONO-NS swap - TIME:NS-PER-MS / ;
 
 \ Sends the built request on a fresh handle the land machine cleans up; the
 \ key is read once and wiped once libcurl copies it.
@@ -6100,7 +6099,7 @@ private
    1 r RECEIPT-BEGUN +!
    r RECEIPT-REPORT @ {: code:n :}
    code 0<> if 0 r RECEIPT-REPORT ! ms code c REST-REPORT then
-   TIME:MONO-NS ms NS-PER-MS * + {: due:n :}
+   TIME:MONO-NS ms TIME:NS-PER-MS * + {: due:n :}
    c MODEL-CALL:GATE @ TASK:WAIT-SEM
    due r RECEIPT-DUE !
    construct call-state started c MODEL-CALL:STATE !
@@ -6368,7 +6367,7 @@ FSM:DEFINE RESEND-MACHINE ( ^call ) resend-step sent-event
    c STOP-ASKED? if exit then
    c RECEIPT RECEIPT-DUE @ TIME:MONO-NS - {: left:n :}
    left 0 <= if exit then
-   left NS-PER-MS 1- + NS-PER-MS / >MS TASK:WAIT-MS drop ;
+   left TIME:NS-PER-MS 1- + TIME:NS-PER-MS / >MS TASK:WAIT-MS drop ;
 
 CAST: N>TASK ( n -- ^n )
 

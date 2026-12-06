@@ -34,6 +34,7 @@ require src/lib/heap.f
 require src/lib/vector.f
 require src/lib/memory.f
 require src/lib/os-memory.f
+require src/lib/time.f
 HB-TARGET-LINUX? [if] require src/lib/os-limit.f [then]
 HB-TARGET-LINUX? [if] require src/lib/fs-list.f [then]
 require src/lib/net/http.f
@@ -92,7 +93,6 @@ private
 
 $7F000001 constant LOOPBACK
 $1F4 constant IDLE-MS             \ short, so a keep-alive case ends the test
-1000000 constant NS-PER-MS
 $4000 constant RES-CAP
 $3000 constant REQ-CAP
 $2800 constant BIG-HEADER-BYTES
@@ -682,7 +682,7 @@ variable BODY-UNTAKEN              \ nonzero: LATE-BODY's read took no late budg
    {: asked:HTTP:request answer:HTTP:response :}
    mono-ns LATE-BODY-AT !
    [: LATE-BODY-SENT @ 0<> ;] TEST-WAIT:POLL
-   [: LATE-BODY-AT @ IDLE-MS NS-PER-MS * + mono-ns <= ;] TEST-WAIT:POLL
+   [: LATE-BODY-AT @ IDLE-MS TIME:NS-PER-MS * + mono-ns <= ;] TEST-WAIT:POLL
    asked HTTP:BODY$ {: bytes:str :}
    HTTP-TEST:OWN-LATE-UNTAKEN? bool>n BODY-UNTAKEN !
    answer bytes HTTP:BODY!
@@ -2222,7 +2222,7 @@ variable V6-TARGET
    RAW-OPEN {: conn:TCP4:connection :}
    conn s\" POST /api/admit HTTP/1.1\r\nHost: x\r\nContent-Length: 1000000\r\n\r\n" RAW-SEND
    conn S\" \r\n\r\n" RAW-COLLECT TTRUE
-   mono-ns began - IDLE-MS NS-PER-MS * < TTRUE
+   mono-ns began - IDLE-MS TIME:NS-PER-MS * < TTRUE
    s" HTTP/1.1 401" BEGINS? TTRUE
    s" Connection: close" HAS? TTRUE
    conn CLOSED-WITHIN? TTRUE
@@ -2319,7 +2319,7 @@ $3E8 constant STALL-STOP-MS       \ how long a stop may take with a body or head
    mono-ns {: began:n :}
    HTTP:STOP
    s" a stop ends a head read its stalled peer holds" T-LABEL
-   mono-ns began - STALL-STOP-MS NS-PER-MS * < TTRUE
+   mono-ns began - STALL-STOP-MS TIME:NS-PER-MS * < TTRUE
    HTTP:KILLED-TASKS 0 T=
    HTTP:RUNNING? TFALSE
    part CLOSED-WITHIN? TTRUE
@@ -2347,7 +2347,7 @@ $3E8 constant STALL-STOP-MS       \ how long a stop may take with a body or head
    mono-ns {: began:n :}
    HTTP:STOP
    s" a stop ends a body read its stalled peer holds" T-LABEL
-   mono-ns began - STALL-STOP-MS NS-PER-MS * < TTRUE
+   mono-ns began - STALL-STOP-MS TIME:NS-PER-MS * < TTRUE
    HTTP:KILLED-TASKS 0 T=
    HTTP:RUNNING? TFALSE
    held CLOSED-WITHIN? TTRUE
@@ -2541,7 +2541,7 @@ $3E8 constant STALL-STOP-MS       \ how long a stop may take with a body or head
    idle S\" {\qservice\q:\qhttp-test\q}" RAW-COLLECT TTRUE
    mono-ns {: began:n :}
    s" GET" s" /api/ping" FETCH 200 T=
-   mono-ns began - 900 NS-PER-MS * < TTRUE
+   mono-ns began - 900 TIME:NS-PER-MS * < TTRUE
    idle CLOSED-WITHIN? TTRUE
    idle TCP4:CLOSE DROP-TCP-STATUS
    HTTP:STOP
@@ -2589,7 +2589,7 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
    quiet S\" {\qservice\q:\qhttp-test\q}" RAW-COLLECT TTRUE
    s" a kept connection idle past IDLE-MS is closed" T-LABEL
    quiet CLOSED-WITHIN? TTRUE
-   mono-ns began - IDLE-MS NS-PER-MS * >= TTRUE
+   mono-ns began - IDLE-MS TIME:NS-PER-MS * >= TTRUE
    quiet TCP4:CLOSE DROP-TCP-STATUS ;
 
 
@@ -2785,8 +2785,8 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
    HTTP:STOP
    s" a stop waits out a running handler's grace, then kills it" T-LABEL
    mono-ns began - {: took:n :}
-   took HTTP-TEST:STOP-GRACE NS-PER-MS * >= TTRUE
-   took STOP-CEILING-MS NS-PER-MS * < TTRUE
+   took HTTP-TEST:STOP-GRACE TIME:NS-PER-MS * >= TTRUE
+   took STOP-CEILING-MS TIME:NS-PER-MS * < TTRUE
    HTTP:RUNNING? TFALSE
    HTTP:KILLED-TASKS 1 T=
    held CLOSED-WITHIN? TTRUE
@@ -2815,7 +2815,7 @@ $3E8 constant IDLE-STOP-MS        \ accept wait and slack: LARGE-IDLE-MS / 5
    mono-ns {: began:n :}
    HTTP:STOP
    s" STOP closes an idle kept connection within its bound" T-LABEL
-   mono-ns began - IDLE-STOP-MS NS-PER-MS * < TTRUE
+   mono-ns began - IDLE-STOP-MS TIME:NS-PER-MS * < TTRUE
    HTTP:KILLED-TASKS 0 T=
    held CLOSED-WITHIN? TTRUE
    held TCP4:CLOSE DROP-TCP-STATUS ;
@@ -2901,7 +2901,7 @@ variable OPENED
    mono-ns {: began:n :}
    HTTP:STOP
    s" a stop with a held handler and idle peers ends within its bound" T-LABEL
-   mono-ns began - STOP-CEILING-MS NS-PER-MS * < TTRUE
+   mono-ns began - STOP-CEILING-MS TIME:NS-PER-MS * < TTRUE
    HTTP:KILLED-TASKS 1 T=
    s" and every peer reads the end of its stream" T-LABEL
    CLOSED-PEERS PEERS T=
@@ -2975,7 +2975,7 @@ TASK:MIN-STACK TASK:TASK FLOOD-TASK
 : FLOOD-AWAIT ( n -- ) {: began:n :}
    FLOOD-TASK [: dup TASK:DONE? ;] TEST-WAIT:POLL drop
    mono-ns began -
-   FLOOD-IDLE-MS FLOOD-MARGIN-MS + NS-PER-MS * < TTRUE ;
+   FLOOD-IDLE-MS FLOOD-MARGIN-MS + TIME:NS-PER-MS * < TTRUE ;
 
 
 \ Opens a connection and floods it: a chunked head, then FLOOD-TASK writing
@@ -3798,7 +3798,7 @@ variable WATCH-ENTERED
 variable BODY-SENT
 
 : WATCH ( HTTP:request -- n ) {: asked:HTTP:request :}
-   mono-ns WATCH-MS @ NS-PER-MS * + {: deadline:n :}
+   mono-ns WATCH-MS @ TIME:NS-PER-MS * + {: deadline:n :}
    begin
       asked HTTP:CLIENT-GONE? if SAW-GONE exit then
       WATCH-MS @ 0<> mono-ns deadline >= and if SAW-THERE exit then

@@ -23,12 +23,11 @@ require src/lib/error.f
 require src/lib/ffi-abi.f
 require src/lib/le.f
 require src/lib/memory.f
+require src/lib/time.f
 
 package PROC-CPU
 
 private
-
-1000000000 constant NS-PER-S
 
 HB-TARGET-LINUX? [if]
 PROCESS-SYMBOLS
@@ -47,7 +46,7 @@ FUNCTION: CLOCK-GET clock_gettime ( n ^u8 -- i32 ) ;FUNCTION
 : READ ( n ^u8 NUM:alloc-byte-len -- n )
    drop {: pid:n buf:^ :}
    pid buf CLOCK buf CLOCK-GET 0<> if E-PROC-OUTPUT throw then
-   buf LE:U64@ NS-PER-S * buf 8 + LE:U64@ + ;
+   buf LE:U64@ TIME:NS-PER-S * buf 8 + LE:U64@ + ;
 [then]
 
 HB-TARGET-MACOS? [if]

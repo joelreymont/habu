@@ -18,6 +18,7 @@ require src/lib/le.f
 require src/lib/fd.f
 require src/lib/vector.f
 require src/lib/os-socket.f
+require src/lib/time.f
 
 -9240 constant E-DATAGRAM-FIRST
 -9249 constant E-DATAGRAM-LAST
@@ -48,8 +49,6 @@ SUMTYPE receive-result
    ERROR:CODE E-RESULT
 
 private
-
-1000000 constant NS-PER-MS
 
 CAST: BLEN>N ( NUM:byte-len -- n )
 \ Each caller has shown the cell nonnegative.
@@ -116,7 +115,7 @@ HB-TARGET-LINUX? 0= [if]
 \ negative timeout has no deadline and waits as itself.
 : LEFT ( ms n -- ms ) {: timeout:ms start:n :}
    timeout MS>N 0 < if timeout exit then
-   timeout MS>N mono-ns start - NS-PER-MS / -
+   timeout MS>N mono-ns start - TIME:NS-PER-MS / -
    dup 0 < if drop 0 then >MS ;
 
 

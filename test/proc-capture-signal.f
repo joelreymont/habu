@@ -16,6 +16,7 @@ require src/lib/test/ending.f
 require test/pcap-result.f
 require src/lib/fd.f
 require src/habu/profiler.f
+require src/lib/time.f
 
 package PROC-CAPTURE-SIGNAL
 
@@ -87,7 +88,7 @@ create PCS-ERR PCS-ERR-CAP allot
    pid PROCESS:WAIT PROCESS:STATUS>ENDING {: done :}
    prof-off
    held T-ENDING-TIMEOUT
-   elapsed PCS-HOLD-MS PROCESS:NS-PER-MS * >= TTRUE
+   elapsed PCS-HOLD-MS TIME:NS-PER-MS * >= TTRUE
    elapsed PCS-HOLD-MAX-NS < TTRUE
    PCS-HOLD-SCRIPT s" " s" " done 3 T-ENDING-EXITED= ;
 

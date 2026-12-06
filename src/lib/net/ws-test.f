@@ -35,6 +35,7 @@ require src/lib/date.f
 require src/lib/os-file.f
 require src/lib/fmt.f
 require src/lib/adt/result.f
+require src/lib/time.f
 
 \ ACCEPT-STALLED is ACCEPT with a stall run once the handshake holds its slot,
 \ as a task the OS keeps off the processor would.
@@ -126,7 +127,6 @@ $18 constant HEX-MAX              \ the longest payload a transcript line spells
 $37FA213D constant MASK-KEY       \ the masking key of RFC 6455 section 5.7's examples
 1006 constant LOST                \ the status of a socket that ended with no close frame
 $1F4 constant SHORT-MS            \ a bound a case waits out, far under its other waits
-1000000 constant NS-PER-MS
 13 constant CR
 10 constant LF
 32 constant SP
@@ -276,7 +276,7 @@ TASK:MIN-STACK TASK:TASK STOP-TASK \ runs WS:STOP while this task answers a clos
 \ True, with the case failed, once WAIT-BOUND-MS has passed since the given
 \ mono-ns.
 : GIVEN-UP? ( n -- bool ) {: began:n :}
-   mono-ns began - WAIT-BOUND-MS NS-PER-MS * < if false exit then
+   mono-ns began - WAIT-BOUND-MS TIME:NS-PER-MS * < if false exit then
    T-NEXT
    s" no answer within WAIT-BOUND-MS" T-ASSERT-DETAIL
    true ;
@@ -1545,7 +1545,7 @@ TASK:MIN-STACK TASK:TASK STOP-TASK \ runs WS:STOP while this task answers a clos
    repeat
    LOST T=
    s" closed within the stall bound of the peer's last move" T-LABEL
-   mono-ns PEER-MOVED @ - STALL-MS GRACE-MS + NS-PER-MS * < TTRUE ;
+   mono-ns PEER-MOVED @ - STALL-MS GRACE-MS + TIME:NS-PER-MS * < TTRUE ;
 
 : STALL-CASE ( -- )
    s" a stalled peer" SECTION
@@ -1572,7 +1572,7 @@ TASK:MIN-STACK TASK:TASK STOP-TASK \ runs WS:STOP while this task answers a clos
    mono-ns {: began:n :}
    sock LOST CLOSED-WITH
    s" lost within its quiet bound" T-LABEL
-   mono-ns began - SILENT-MS GRACE-MS + NS-PER-MS * < TTRUE
+   mono-ns began - SILENT-MS GRACE-MS + TIME:NS-PER-MS * < TTRUE
    conn HEAR WS-OPCODE:PING s" " GOT
    conn ENDS ;
 
@@ -1654,7 +1654,7 @@ TASK:MIN-STACK TASK:TASK STOP-TASK \ runs WS:STOP while this task answers a clos
    mono-ns {: began:n :}
    WS:STOP
    stuck CLOSED-OF {: told:n :}
-   mono-ns began - STOP-BOUND-MS GRACE-MS + NS-PER-MS * < TTRUE
+   mono-ns began - STOP-BOUND-MS GRACE-MS + TIME:NS-PER-MS * < TTRUE
    conn HEAR 1001 GOT-CLOSE
    conn ENDS
    sock CLOSED-OF 1001 T=
@@ -1690,7 +1690,7 @@ TASK:MIN-STACK TASK:TASK STOP-TASK \ runs WS:STOP while this task answers a clos
    OPENS drop {: conn:TCP4:connection :}
    mono-ns {: began:n :}
    WS:STOP
-   mono-ns began - IDLE-STOP-MS NS-PER-MS * < TTRUE
+   mono-ns began - IDLE-STOP-MS TIME:NS-PER-MS * < TTRUE
    conn TCP4:CLOSE DROP-STATUS ;
 
 : TASK-CODE ( -- n )
@@ -1818,7 +1818,7 @@ TASK:MIN-STACK TASK:TASK STOP-TASK \ runs WS:STOP while this task answers a clos
    mono-ns {: began:n :}
    WS:STOP
    s" a stop past a blocked call returns within its bound" T-LABEL
-   mono-ns began - STOP-BOUND-MS GRACE-MS + NS-PER-MS * < TTRUE
+   mono-ns began - STOP-BOUND-MS GRACE-MS + TIME:NS-PER-MS * < TTRUE
    conn HEAR 1001 GOT-CLOSE
    s" a start while that call is out" T-LABEL
    [: DEFAULT-CFG WS:START ;] E-WS-STATE TTHROWSQ
@@ -1861,7 +1861,7 @@ TASK:MIN-STACK TASK:TASK STOP-TASK \ runs WS:STOP while this task answers a clos
    PROBE-END atomic@ E-WS-CLOSED T=
    s" the handler told `closed` after its call, or the stop passed its bound" T-LABEL
    sock CLOSED-OF {: code:n :}
-   code 1001 = code 0= took STOP-BOUND-MS NS-PER-MS * >= and or TTRUE
+   code 1001 = code 0= took STOP-BOUND-MS TIME:NS-PER-MS * >= and or TTRUE
    ['] RESTARTED AWAITED drop
    WS:STOP ;
 
@@ -1896,7 +1896,7 @@ TASK:MIN-STACK TASK:TASK STOP-TASK \ runs WS:STOP while this task answers a clos
    [: LATE-READY atomic@ ;] AWAITED drop
    mono-ns {: began:n :}
    WS:STOP
-   mono-ns began - STOP-BOUND-MS GRACE-MS + NS-PER-MS * < TTRUE
+   mono-ns began - STOP-BOUND-MS GRACE-MS + TIME:NS-PER-MS * < TTRUE
    s" the queued call dropped and its slot retired" T-LABEL
    0 HELD @ WS-TEST:CURRENT 0 T=
    LATE-GO TASK:SIGNAL-SEM
@@ -1925,7 +1925,7 @@ TASK:MIN-STACK TASK:TASK STOP-TASK \ runs WS:STOP while this task answers a clos
    mono-ns {: began:n :}
    WS:STOP
    s" WS:STOP had no socket to wait for" T-LABEL
-   mono-ns began - IDLE-STOP-MS NS-PER-MS * < TTRUE
+   mono-ns began - IDLE-STOP-MS TIME:NS-PER-MS * < TTRUE
    conn ENDS
    s" the socket's task ended, its handler untold" T-LABEL
    TASKS-ENDED atomic@ 1 T=
@@ -1950,7 +1950,7 @@ TASK:MIN-STACK TASK:TASK STOP-TASK \ runs WS:STOP while this task answers a clos
    mono-ns {: began:n :}
    WS:STOP
    s" WS:STOP had no socket to wait for" T-LABEL
-   mono-ns began - IDLE-STOP-MS NS-PER-MS * < TTRUE
+   mono-ns began - IDLE-STOP-MS TIME:NS-PER-MS * < TTRUE
    conn TCP4:CLOSE DROP-STATUS
    SERVER-CONFIG HTTP:START ;
 

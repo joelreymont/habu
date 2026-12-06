@@ -28,6 +28,7 @@ require src/lib/test/stderr.f
 require src/lib/pg.f
 require src/lib/pg-rows.f
 require src/lib/adt/result.f
+require src/lib/time.f
 
 package PG-TEST
 
@@ -793,7 +794,7 @@ variable SEEN-U
 
 
 : ELAPSED-MS ( n -- n )
-   mono-ns swap - PROCESS:NS-PER-MS / ;
+   mono-ns swap - TIME:NS-PER-MS / ;
 
 
 : DESCRIBED$ ( -- str )

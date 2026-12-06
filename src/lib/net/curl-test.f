@@ -43,6 +43,7 @@ require src/lib/vector.f
 require src/lib/test/stderr.f
 require src/lib/test/fd-limit.f
 require src/lib/adt/result.f
+require src/lib/time.f
 
 \ White-box: reopens CURL; CURL-TEST: words land in CURL-TEST, the rest in
 \ CURL.
@@ -157,7 +158,6 @@ DRIBBLE-GAP-MS 3 * constant CEILING-MS  \ several gaps in: a per-read limit neve
 $61 constant DRIBBLE-BYTE               \ the body's filler, never the sentinel
 8 constant TRICKLE-STEP                 \ the dribble's body in 96 short writes: the
 2 constant TRICKLE-GAP-MS               \ transfer is in flight whenever its waiter is halted
-1000000 constant NS-PER-MS
 10 constant LOW-RATE                    \ bytes a second, far under the dribble's own
 1 constant LOW-SECONDS                  \ the shortest window libcurl measures
 5000 constant STALL-MOST-MS             \ the bound on a stall the low-speed test ends
@@ -2521,7 +2521,7 @@ HB-TARGET-WINDOWS? [if]
    subject CURL:CLEANUP
    LAST-KIND @ KIND-FAILED = if
       s" curl low-speed code: " type LAST-CODE @ .
-      s" elapsed ms: " type mono-ns started - NS-PER-MS / . cr
+      s" elapsed ms: " type mono-ns started - TIME:NS-PER-MS / . cr
    then
    s" a low-speed limit under the dribble's rate lets it finish whole" T-LABEL
    LAST-KIND @ KIND-RESPONSE T=
@@ -2531,7 +2531,7 @@ HB-TARGET-WINDOWS? [if]
 
 
 : ELAPSED-MS ( n -- n ) {: started:n :}
-   mono-ns started - NS-PER-MS / ;
+   mono-ns started - TIME:NS-PER-MS / ;
 
 
 \ The stall path never moves a byte, so only the stall test can end the transfer.

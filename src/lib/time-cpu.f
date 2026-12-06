@@ -11,6 +11,7 @@
 require src/lib/error.f
 require src/lib/ffi-abi.f
 require src/lib/task.f
+require src/lib/time.f
 
 package TIME
 
@@ -53,8 +54,6 @@ public
 private
 
 HB-TARGET-WINDOWS? 0= [if]
-1000000000 constant NS-PER-S
-
 \ CLOCK_THREAD_CPUTIME_ID is a different number on each host.
 3 constant THREAD-CPU-LINUX
 16 constant THREAD-CPU-MACOS

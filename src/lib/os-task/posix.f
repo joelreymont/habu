@@ -9,6 +9,7 @@ require src/lib/le.f
 require src/lib/memory.f
 require src/habu/layout.f
 require src/habu/task-abi.f
+require src/lib/time.f
 
 package OS-TASK
 EXPORT BOOT:data-base
@@ -18,7 +19,6 @@ $04 constant EINTR
 $0B constant EAGAIN
 $6E constant ETIMEDOUT                   \ Linux
 1 constant CLOCK-MONOTONIC               \ Linux clockid_t
-1000000000 constant NS-PER-S
 \ The latest mono-ns deadline a cell holds.
 $7FFFFFFFFFFFFFFF constant NS-MAX
 
@@ -105,11 +105,11 @@ private
    data-base OS-TASK-ABI:REM-OFF + ;
 
 : SPEC! ( n ^n -- ) {: ns:n spec:^ :}
-   ns NS-PER-S /   spec !
-   ns NS-PER-S mod spec 1 cells + ! ;
+   ns TIME:NS-PER-S /   spec !
+   ns TIME:NS-PER-S mod spec 1 cells + ! ;
 
 : SPEC@ ( ^n -- n ) {: spec:^ :}
-   spec @ NS-PER-S *
+   spec @ TIME:NS-PER-S *
    spec 1 cells + @ + ;
 
 : LEFT-NS ( n -- n ) {: deadline:n :}
@@ -216,8 +216,8 @@ private
 \ A wait longer than tv_sec can hold asks for the most it can and leaves the
 \ rest to the caller's next turn.
 : MACH-SPEC ( n -- n ) {: ns:n :}
-   ns NS-PER-S / MACH-SEC-MAX > if MACH-SEC-MAX exit then
-   ns NS-PER-S /   ns NS-PER-S mod 32 lshift or ;
+   ns TIME:NS-PER-S / MACH-SEC-MAX > if MACH-SEC-MAX exit then
+   ns TIME:NS-PER-S /   ns TIME:NS-PER-S mod 32 lshift or ;
 
 : MACH-WAIT-NS ( n ^u8 -- bool ) {: ns:n obj:^ :}
    obj LE:U32@ ns MACH-SPEC MACH-SEM-TIMEDWAIT

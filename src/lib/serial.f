@@ -16,6 +16,7 @@ require src/lib/memory.f
 require src/lib/aio.f
 require src/lib/span.f
 require src/lib/vector.f
+require src/lib/time.f
 
 package SERIAL
 public
@@ -52,7 +53,6 @@ private
 : SET-TERM ( -- n ) HB-TARGET-LINUX? if $402C542B else $80487414 then ;   \ TIOCSETA / TCSETS2, no queue flush.
 $100F100F constant BAUD-MASK
 $100018B0 constant RAW-CONTROL   \ BOTHER both ways, CS8 | CREAD | CLOCAL.
-1000000 constant NS-PER-MS
 
 \ The port's new and saved settings, raw bytes ioctl fills: Darwin's 72-byte
 \ termios or Linux's 44-byte termios2.
@@ -191,13 +191,13 @@ FUNCTION: CLOSE-CALL close ( n -- i32 ) ;FUNCTION
 \ A wait longer than $7FFFFFFF ms, poll(2)'s widest, waits that long.
 : DEADLINE ( ms -- ns )
    MS>N dup 0 < if drop -1 >NS exit then
-   $7FFFFFFF min NS-PER-MS * mono-ns + >NS ;
+   $7FFFFFFF min TIME:NS-PER-MS * mono-ns + >NS ;
 
 
 : REMAINING ( ns -- ms )
    NS>N dup 0 < if drop -1 >MS exit then
    mono-ns - dup 0 <= if drop 0 >MS exit then
-   NS-PER-MS 1 - + NS-PER-MS / >MS ;
+   TIME:NS-PER-MS 1 - + TIME:NS-PER-MS / >MS ;
 
 
 : RETRY? ( errno -- bool )

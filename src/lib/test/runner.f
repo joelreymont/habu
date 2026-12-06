@@ -23,6 +23,7 @@ require src/lib/os-file.f
 require src/lib/test/record.f
 require src/lib/fmt.f
 require src/core/exit-status.f
+require src/lib/time.f
 
 128 constant GT-FAIL-NAME-CAP
 \ The longest name GT-PATH joins. GT-START keeps that much room below the root
@@ -306,7 +307,7 @@ create GT-CAP-PATH PATH-CAP allot     \ a file's path while GT-CAP-FILE opens it
    s" RUN: " type label type cr ;
 
 : GT-PROGRESS-ELAPSED-MS ( -- n )
-   mono-ns GT-PROGRESS-START-NS @ - PROCESS:NS-PER-MS / ;
+   mono-ns GT-PROGRESS-START-NS @ - TIME:NS-PER-MS / ;
 
 : GT-U-TYPE ( n -- ) {: n :}
    n 0 < if E-TBL-FIELD throw then

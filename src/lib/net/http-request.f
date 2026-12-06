@@ -27,6 +27,7 @@ require src/lib/span.f
 require src/lib/task.f
 require src/lib/uri.f
 require src/lib/vector.f
+require src/lib/time.f
 
 package HTTP
 
@@ -76,7 +77,6 @@ CAST: BLEN>N ( NUM:byte-len -- n )
 59 constant SEMICOLON
 61 constant EQUALS
 38 constant AMPERSAND
-1000000 constant NS-PER-MS
 16 constant HEX-BASE
 
 
@@ -142,8 +142,8 @@ private
 
 : DEADLINE-AT ( n -- n ) {: ms:n :}
    mono-ns {: now:n :}
-   ms MEM-MAX-N now - NS-PER-MS / > if MEM-MAX-N exit then
-   now ms NS-PER-MS * + ;
+   ms MEM-MAX-N now - TIME:NS-PER-MS / > if MEM-MAX-N exit then
+   now ms TIME:NS-PER-MS * + ;
 
 
 -1 constant UNTAKEN                 \ the late budget before a read finds the deadline passed
@@ -161,7 +161,7 @@ private
 : REMAINING ( n -- ms ) {: deadline:n :}
    deadline mono-ns - {: left:n :}
    left 0 <= if 0 >MS exit then
-   left NS-PER-MS /mod {: part:n whole:n :}
+   left TIME:NS-PER-MS /mod {: part:n whole:n :}
    part 0 > if whole 1+ >MS exit then
    whole >MS ;
 

@@ -24,6 +24,7 @@ require src/lib/engine-candidate.f
 require src/lib/test/runner.f
 require src/lib/test/fifo.f
 require src/lib/fd.f
+require src/lib/time.f
 
 package GATE-SIGNAL-TEST
 
@@ -342,7 +343,7 @@ variable STAT-PATH-U
    mono-ns {: began:n :}
    ROOT-WATCH @ -1 READY-WITHIN? drop
    s" signal: the root ended within EXIT-MS" T-LABEL
-   mono-ns began - EXIT-MS PROCESS:NS-PER-MS * < TTRUE ;
+   mono-ns began - EXIT-MS TIME:NS-PER-MS * < TTRUE ;
 
 : ROOT-REAP ( -- PROCESS:status )
    ROOT-PID @ >PID PROCESS:WAIT

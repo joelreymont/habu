@@ -21,6 +21,7 @@ require src/lib/test/fd-limit.f
 require test/host-threads.f
 require src/lib/net/tcp4.f
 require src/lib/aio.f
+require src/lib/time.f
 
 \ White-box helpers, compiled in package AIO to reach its private plumbing;
 \ each qualified name lands in AIO-TEST, so AIO's public surface gains nothing.
@@ -47,8 +48,6 @@ package AIO
 
 package AIO-TEST
 
-1000000 constant NS-PER-MS
-1000000000 constant NS-PER-S
 1 constant CLOCK-MONO                 \ Linux's CLOCK_MONOTONIC
 0 constant F-DUPFD
 20 constant TIMER-MS
@@ -247,7 +246,7 @@ TASK:MIN-STACK TASK:TASK FAN7
 : CASE-MONO-CLOCK ( -- )
    mono-ns {: t0:n :}
    CLOCK-MONO MONO-SPEC CLOCK-CALL 0 T=
-   MONO-SPEC LE:U64@ NS-PER-S *  MONO-SPEC 8 + LE:U64@ + {: mid:n :}
+   MONO-SPEC LE:U64@ TIME:NS-PER-S *  MONO-SPEC 8 + LE:U64@ + {: mid:n :}
    mono-ns {: t1:n :}
    t0 mid <= TTRUE
    mid t1 <= TTRUE ;
@@ -267,13 +266,13 @@ TASK:MIN-STACK TASK:TASK FAN7
    TASK:SELF-N 0 T=                        \ the main thread has no TCB
    mono-ns {: t0:n :}
    TIMER-MS >MS AIO:TIMEOUT AWAIT>N MARK-TIMED-OUT T=
-   mono-ns t0 - TIMER-MS NS-PER-MS * >= TTRUE ;
+   mono-ns t0 - TIMER-MS TIME:NS-PER-MS * >= TTRUE ;
 
 : CASE-POLL-DEADLINE ( -- )
    P-R P-W PIPE-OPEN
    mono-ns {: t0:n :}
    P-R @ >FD AIO:READABLE SILENT-MS >MS AIO:POLL AWAIT>N MARK-TIMED-OUT T=
-   mono-ns t0 - SILENT-MS NS-PER-MS * >= TTRUE
+   mono-ns t0 - SILENT-MS TIME:NS-PER-MS * >= TTRUE
    P-R P-W PIPE-CLOSE ;
 
 \ An event and a deadline passed by the wait's start: the event is taken
@@ -283,7 +282,7 @@ TASK:MIN-STACK TASK:TASK FAN7
    P-W @ POKE
    P-R @ >FD AIO:READABLE 1 >MS AIO:POLL LONE-TICKET !
    mono-ns {: t0:n :}
-   begin mono-ns t0 - 2 NS-PER-MS * >= until
+   begin mono-ns t0 - 2 TIME:NS-PER-MS * >= until
    LONE-TICKET @ AWAIT>N AIO:READABLE T=
    P-R P-W PIPE-CLOSE ;
 
@@ -984,7 +983,7 @@ TASK:MIN-STACK TASK:TASK HOLDER-TASK
    P-R @ INTO-DUE-MS INTO-RUN
    MARK-TIMED-OUT T=
    INTO-TAG T=
-   INTO-T1 @ INTO-T0 @ - HOLD-MS 2 / NS-PER-MS * <= TTRUE
+   INTO-T1 @ INTO-T0 @ - HOLD-MS 2 / TIME:NS-PER-MS * <= TTRUE
    P-R P-W PIPE-CLOSE ;
 
 : INTO-EMPTY ( -- )

@@ -2526,8 +2526,6 @@ DYNAMIC-BUFFER ROW-GEN n            \ an open row's generation, 0 for a free one
    buf BUF:LEN@ BUF:BLEN>N 1 > if 44 buf BUF:APPEND-BYTE then
    inner buf BUF+ ;
 
-1000000 constant NS-PER-MS
-
 \ What is left of a TOOLS limit taken at the MONO-NS reading, rounded down to
 \ whole ms; E-TRANSFER when none is. No limit (0), and a negative one that
 \ TIMEOUT! rejects, pass through.
@@ -2535,7 +2533,7 @@ DYNAMIC-BUFFER ROW-GEN n            \ an open row's generation, 0 for a free one
    {: limit:ms start:n :}
    limit MS>N {: total:n :}
    total 0 <= if limit exit then
-   TIME:MONO-NS start - NS-PER-MS 1 - + NS-PER-MS / {: spent:n :}
+   TIME:MONO-NS start - TIME:NS-PER-MS 1 - + TIME:NS-PER-MS / {: spent:n :}
    total spent - dup 0 <= if E-TRANSFER throw then >MS ;
 
 \ One page of tools/list from the cursor, its transfer within ms, the time its

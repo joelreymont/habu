@@ -61,13 +61,13 @@ require src/lib/fs.f
 require src/lib/fs-list.f
 require src/lib/fs-identity.f
 require src/lib/task.f
+require src/lib/time.f
 
 package PROC-TREE
 
 private
 
 2000 constant SETTLE-MS             \ the walk's whole window; a tree that will not settle is killed as it stands
-1000000 constant NS-PER-MS
 2 constant QUIET-PASSES
 
 DYNAMIC-BUFFER MEMBERS n
@@ -445,7 +445,7 @@ ENUM load DERIVE eq loaded gone rejected ;ENUM
    2 SB$ write drop ;
 
 : SETTLE ( -- )
-   mono-ns SETTLE-MS NS-PER-MS * + {: deadline:n :}
+   mono-ns SETTLE-MS TIME:NS-PER-MS * + {: deadline:n :}
    0 begin dup QUIET-PASSES < while
       PASS if 1+ else drop 0 then
       mono-ns deadline >= if drop CUT-OFF exit then
@@ -618,7 +618,6 @@ FUNCTION: SYSCTL sysctl ( ^u8 n ^u8 ^u8 str -- i32 ) ;FUNCTION
 104 constant RU-CHILD-SYSTEM
 8 constant TIMEBASE-BYTES           \ u32 numer, then u32 denom
 100 constant USER-HZ
-1000000000 constant NS-PER-S
 
 create RUSAGE RUSAGE-BYTES SCRATCH-ALLOT
 create TIMEBASE TIMEBASE-BYTES SCRATCH-ALLOT
@@ -672,7 +671,7 @@ FUNCTION: TIMEBASE-INFO mach_timebase_info ( ^u8 -- i32 ) ;FUNCTION
    HB-TARGET-MACOS? if UNITS-MACOS else ROOT-TICKS-LINUX then ;
 
 : TIMES>NS ( n -- n )
-   HB-TARGET-MACOS? if UNITS>NS else NS-PER-S USER-HZ / * then ;
+   HB-TARGET-MACOS? if UNITS>NS else TIME:NS-PER-S USER-HZ / * then ;
 
 : TIMES+ ( n n -- ) {: t:n root:n :}
    root TIMES @ t + root TIMES ! ;

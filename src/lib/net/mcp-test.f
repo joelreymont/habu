@@ -94,6 +94,7 @@ require src/lib/process-env.f
 require src/lib/engine-candidate.f
 require src/lib/num-types.f
 require src/lib/json/read.f
+require src/lib/time.f
 
 package MCP-TEST
 private
@@ -102,7 +103,6 @@ $7F000001 constant LOOPBACK
 500 constant IDLE-MS
 $4000 constant CAP
 TYPED-VARIABLE BODY ^VEC:vector<u8>
-1000000 constant NS-PER-MS
 50 constant PAGE-MS                 \ /endless's delay before each page
 300 constant LIST-MS                \ the TOOLS limit /endless runs past
 \ The pages /endless sends before its last: the fewest whose delays alone pass
@@ -1335,7 +1335,7 @@ $4000000 constant HUGE-BYTES
       answer S\" {\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"tools\":[]}}" HTTP:BODY! exit
    then
    1 PAGES-SENT atomic-add drop
-   mono-ns PAGE-MS NS-PER-MS * +
+   mono-ns PAGE-MS TIME:NS-PER-MS * +
    [: dup mono-ns <= ;] TEST-WAIT:POLL drop
    answer S\" {\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"tools\":[],\"nextCursor\":\"more\"}}"
    HTTP:BODY! ;
@@ -1346,13 +1346,13 @@ $4000000 constant HUGE-BYTES
    {: asked:HTTP:request answer:HTTP:response :}
    answer JSON-HEADER
    asked HTTP:BODY$ S\" \"cursor\":\"late\"" STR:CONTAINS? if
-      mono-ns LATE-PAGE-MS NS-PER-MS * +
+      mono-ns LATE-PAGE-MS TIME:NS-PER-MS * +
       1 ENTERED atomic!
       [: dup mono-ns <= RELEASED atomic@ 0<> and ;] TEST-WAIT:POLL drop
       1 LEFT atomic!
       answer S\" {\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"tools\":[]}}" HTTP:BODY! exit
    then
-   mono-ns FIRST-PAGE-MS NS-PER-MS * +
+   mono-ns FIRST-PAGE-MS TIME:NS-PER-MS * +
    [: dup mono-ns <= ;] TEST-WAIT:POLL drop
    answer S\" {\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"tools\":[],\"nextCursor\":\"late\"}}"
    HTTP:BODY! ;

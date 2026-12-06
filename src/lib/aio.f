@@ -71,6 +71,7 @@ require src/lib/task.f
 require src/lib/pool.f
 require src/lib/fd.f
 require src/lib/os-file.f
+require src/lib/time.f
 HB-TARGET-LINUX? [if] require src/lib/aio/linux.f [then]
 HB-TARGET-WINDOWS? [if] require src/lib/aio/windows.f [then]
 
@@ -112,8 +113,6 @@ $7D constant ERR-CANCELED
 
 \ The end of a wait with no deadline.
 $7FFFFFFFFFFFFFFF constant END-NEVER
-
-1000000 constant NS-PER-MS
 
 \ ---- records -----------------------------------------------------------------
 0 constant STATE-FREE
@@ -563,7 +562,7 @@ TASK:+USER FLOOR n
 \ a submission that stalls before its arm spends its own ms. -1 ms arms none.
 : DEADLINE! ( ^record n n -- ) {: r:^ ms:n start:n :}
    ms 0 < if exit then
-   start ms NS-PER-MS * + r RECORD-DEADLINE !
+   start ms TIME:NS-PER-MS * + r RECORD-DEADLINE !
    r H-PUSH ;
 
 : CHAIN-JOIN ( ^record -- ) {: r:^ :}
@@ -681,7 +680,7 @@ TASK:+USER FLOOR n
    end END-NEVER = if -1 exit then
    end now - {: left:n :}
    left 0 <= if 0 exit then
-   left NS-PER-MS 1 - + NS-PER-MS / $7FFFFFFF min ;
+   left TIME:NS-PER-MS 1 - + TIME:NS-PER-MS / $7FFFFFFF min ;
 
 \ POLLERR and POLLHUP. epoll polls the open file, never the number, so it
 \ answers no POLLNVAL.
@@ -896,7 +895,7 @@ $18 constant EV-FAULT
    REC-CLAIM {: r:^ :}
    fd r RECORD-FD !  events r RECORD-EVENTS !
    gn 1 + r RECORD-GROUP !  tag r RECORD-GROUP-TAG !
-   ms 0 < if -1 else start ms NS-PER-MS * + then r RECORD-DEADLINE !
+   ms 0 < if -1 else start ms TIME:NS-PER-MS * + then r RECORD-DEADLINE !
    -2 TASK:SELF-N - r RECORD-OWNER !
    r ;
 

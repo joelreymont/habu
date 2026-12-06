@@ -24,6 +24,7 @@ require src/lib/fd.f
 require src/lib/test/fd-limit.f
 require src/lib/adt/result.f
 require src/lib/engine-candidate.f
+require src/lib/time.f
 
 variable PT-R
 variable PT-W
@@ -652,7 +653,7 @@ variable PT-HOLD-OUT                     \ the read end its stdout and stderr sh
 \ The first window whose nanoseconds carry mono-ns past the largest cell. The
 \ wait reads mono-ns after this does, so its own bound is no larger.
 : PT-PAST-CELL-MS ( -- n )
-   MEM-MAX-N mono-ns - PROCESS:NS-PER-MS / 1 + ;
+   MEM-MAX-N mono-ns - TIME:NS-PER-MS / 1 + ;
 
 \ The largest window WAIT-BOUNDED takes: a case waiting for an exit passes it.
 : PT-LONGEST-MS ( -- n )
@@ -676,7 +677,7 @@ variable PT-HOLD-OUT                     \ the read end its stdout and stderr sh
    {: eof:n waited:n oc :}
    s" wait-bounded: read " type eof FMT:.INT
    s"  at EOF; ms 0 -> timeout; ms " type PT-HOLD-MS FMT:.INT
-   s"  -> timeout after " type waited PROCESS:NS-PER-MS / FMT:.INT
+   s"  -> timeout after " type waited TIME:NS-PER-MS / FMT:.INT
    s"  ms; released, ms 0 -> rc " type oc PROCESS:ENDING>RC RC>N FMT:.INT cr ;
 
 \ EOF is not exit. The held child has closed stdout and stderr, yet ms 0 probes
@@ -695,7 +696,7 @@ variable PT-HOLD-OUT                     \ the read end its stdout and stderr sh
    eof 0 T=
    probed T-ENDING-TIMEOUT
    held T-ENDING-TIMEOUT
-   waited PT-HOLD-MS PROCESS:NS-PER-MS * >= TTRUE
+   waited PT-HOLD-MS TIME:NS-PER-MS * >= TTRUE
    done PT-HOLD-EXITED=
    eof waited done PT-HOLD-EVIDENCE ;
 
@@ -844,7 +845,7 @@ create PT-SPAWN-ERR PT-SPAWN-ERR-CAP allot
    PROCESS:CLOSE-ALL-CAPTURE-FDS ;
 
 : PT-SINCE-MS ( n -- n )
-   mono-ns swap - PROCESS:NS-PER-MS / ;
+   mono-ns swap - TIME:NS-PER-MS / ;
 
 : PT-TERM-ENDED= ( str n -- ) {: what:str sig:n :}
    what s" " s" " PROCESS:CAPTURE-ENDING sig T-ENDING-SIGNALED= ;

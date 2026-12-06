@@ -19,6 +19,7 @@ require src/lib/task.f
 require src/lib/adt/result.f
 require src/lib/engine-candidate.f
 require src/lib/reason.f
+require src/lib/time.f
 
 $8000 constant PET-CAP
 $20000 constant PET-EARLY-IN-CAP
@@ -142,7 +143,7 @@ TASK:SEMAPHORE PET-ENV-START
    mono-ns PET-START-NS !
    q execute
    T-FAILURES before = if s" PASS: " else s" FAIL: " then type label type
-   s"  (" type mono-ns PET-START-NS @ - PROCESS:NS-PER-MS / PET-U-TYPE s" ms)" type cr ;
+   s"  (" type mono-ns PET-START-NS @ - TIME:NS-PER-MS / PET-U-TYPE s" ms)" type cr ;
 
 : PET-RUN-ENV-CHILD ( -- )
    PET-RESET

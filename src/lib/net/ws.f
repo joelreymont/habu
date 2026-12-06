@@ -31,6 +31,7 @@ require src/lib/net/ws-frame.f
 require src/lib/net/http-arena.f
 require src/lib/net/http-request.f
 require src/lib/net/http-response.f
+require src/lib/time.f
 
 package WS
 public
@@ -170,7 +171,6 @@ CAST: BLEN>N ( NUM:byte-len -- n )
 \ a handle.
 $FFFFFFFF constant SLOT-MASK
 
-1000000 constant NS-PER-MS
 $C8 constant GOODBYE-MS           \ how long a stop waits for the 1001 frames to be written
 $C8 constant STOP-MARGIN-MS       \ scheduling slack over GOODBYE-MS
 
@@ -1083,7 +1083,7 @@ LOCK TASK:FACILITY-INIT
 : REMAINING ( n -- ms ) {: deadline:n :}
    deadline mono-ns - {: left:n :}
    left 0 <= if 0 >MS exit then
-   left NS-PER-MS /mod {: part:n whole:n :}
+   left TIME:NS-PER-MS /mod {: part:n whole:n :}
    part 0 > if whole 1+ >MS exit then
    whole >MS ;
 
@@ -1244,7 +1244,7 @@ ENUM course
 \ is stopping is still heard.
 : WOKEN ( -- )
    WAKER AIO:WOKE
-   STOP-FLAG? STOP-AT @ 0= and if mono-ns GOODBYE-MS NS-PER-MS * + STOP-AT ! then
+   STOP-FLAG? STOP-AT @ 0= and if mono-ns GOODBYE-MS TIME:NS-PER-MS * + STOP-AT ! then
    WAKE-ARM
    SYNC-ALL ;
 
@@ -1607,7 +1607,7 @@ ENUM turn
 
 \ When STOP gives up waiting for WS's task and the handler calls.
 : STOP-DEADLINE ( -- n )
-   GOODBYE-MS STOP-MARGIN-MS + NS-PER-MS * mono-ns + ;
+   GOODBYE-MS STOP-MARGIN-MS + TIME:NS-PER-MS * mono-ns + ;
 
 
 \ CLEANUP's hint wakes this, or the deadline ends it; the other hints a stop
@@ -1697,9 +1697,9 @@ ENUM turn
 \ START's part under LOCK: the config's bounds and the stop's state set for
 \ the new run.
 : SET-UP ( ^config -- ) {: cfg:^ :}
-   cfg WS-CONFIG:PING @ MS>N NS-PER-MS * PING-NS !
-   cfg WS-CONFIG:PONG @ MS>N NS-PER-MS * PONG-NS !
-   cfg WS-CONFIG:STALL @ MS>N NS-PER-MS * STALL-NS !
+   cfg WS-CONFIG:PING @ MS>N TIME:NS-PER-MS * PING-NS !
+   cfg WS-CONFIG:PONG @ MS>N TIME:NS-PER-MS * PONG-NS !
+   cfg WS-CONFIG:STALL @ MS>N TIME:NS-PER-MS * STALL-NS !
    0 STOPPING !
    0 STOP-AT !
    0 LEFT ! ;

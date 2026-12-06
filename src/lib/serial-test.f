@@ -15,6 +15,7 @@ require src/lib/heap.f
 require src/lib/vector.f
 require src/lib/pty.f
 require src/lib/serial.f
+require src/lib/time.f
 
 package SERIAL-TEST
 private
@@ -22,7 +23,6 @@ private
 CAST: BLEN>N ( NUM:byte-len -- n )
 
 115200 constant SPEED
-1000000 constant NS-PER-MS
 30 constant IDLE-MS                \ the window an idle port waits out
 50 constant PARK-MS                \ how long the parked task waits before bytes arrive
 
@@ -142,7 +142,7 @@ TASK:MIN-STACK TASK:TASK READER
    answer K-TIMEOUT 0 WANT
 
    s" ... after waiting out the window it was given" T-LABEL
-   elapsed IDLE-MS NS-PER-MS * >= TTRUE ;
+   elapsed IDLE-MS TIME:NS-PER-MS * >= TTRUE ;
 
 \ Blocks until the port is readable. Any other outcome leaves its bytes
 \ missing, which the zero-window read after it reports.

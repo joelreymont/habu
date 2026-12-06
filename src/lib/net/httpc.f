@@ -77,6 +77,7 @@ require src/lib/ffi-abi.f
 require src/lib/adt/option.f
 require src/lib/fsm.f
 require src/lib/net/tls.f
+require src/lib/time.f
 
 package HTTPC
 public
@@ -204,7 +205,6 @@ $04 constant POLLOUT
 48 constant AI-BYTES
 1 constant SOCK-STREAM
 $7FFFFFFF constant MAX-TIMEOUT     \ poll(2) takes an int of milliseconds.
-1000000 constant NS-PER-MS
 $7FFFFFFFFFFFFFFF constant NO-DEADLINE   \ a mono-ns deadline that never passes.
 
 \ An addrinfo node's address, which getaddrinfo answers as a cell.
@@ -257,7 +257,7 @@ FUNCTION: CLOSE-CALL close ( n -- i32 ) ;FUNCTION
 
 : STALL-END ( ^conn -- n ) {: c :}
    c CONN-STALL @ 0= if NO-DEADLINE exit then
-   c CONN-STALL @ NS-PER-MS * mono-ns + ;
+   c CONN-STALL @ TIME:NS-PER-MS * mono-ns + ;
 
 \ When a single wait begins: the stall from now, within the exchange's total.
 : WAIT-END ( ^conn -- n ) dup STALL-END swap CONN-ENDS @ min ;
@@ -268,7 +268,7 @@ FUNCTION: CLOSE-CALL close ( n -- i32 ) ;FUNCTION
    deadline NO-DEADLINE = if -1 exit then
    deadline mono-ns - {: left:n :}
    left 0 <= if 0 exit then
-   left NS-PER-MS 1- + NS-PER-MS / MAX-TIMEOUT min ;
+   left TIME:NS-PER-MS 1- + TIME:NS-PER-MS / MAX-TIMEOUT min ;
 
 \ One poll(2) of the socket, and of the wake descriptor while one is set:
 \ how many are ready, 0 after the timeout, or the errno negated.
@@ -1062,7 +1062,7 @@ FSM:DEFINE LIFECYCLE ( ^conn ) phase intake
 
 : ENDS! ( ^conn -- ) {: c :}
    c CONN-TOTAL @ 0= if NO-DEADLINE c CONN-ENDS ! exit then
-   c CONN-TOTAL @ NS-PER-MS * mono-ns + c CONN-ENDS ! ;
+   c CONN-TOTAL @ TIME:NS-PER-MS * mono-ns + c CONN-ENDS ! ;
 
 \ Hangs up, frees the address list and rests `down`, holding nothing, with
 \ fault `send` and no cause: a NEXT before the next SEND fails `send`.

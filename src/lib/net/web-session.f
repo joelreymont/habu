@@ -99,6 +99,7 @@ require src/lib/net/http-request.f
 require src/lib/net/http-response.f
 require src/lib/net/http-router.f
 require src/lib/net/bearer.f
+require src/lib/time.f
 
 package WEB-SESSION
 private
@@ -115,7 +116,6 @@ EXPORT HTTP:COOKIE-NEXT
 $20 constant RAW-BYTES              \ a secret's random bytes; a SHA-256 digest
 43 constant SECRET-LEN              \ RAW-BYTES in unpadded base64url
 48 constant SECRET-ROOM             \ SECRET-LEN rounded up to cells
-1000000 constant NS-PER-MS
 $7B constant LBRACE
 $7D constant RBRACE
 
@@ -349,7 +349,7 @@ TASK:+USER RENEWAL-CELL ^VEC:vector<u8>
 \ overflows.
 : IDLE? ( ^session -- bool )
    {: row:^ :}
-   mono-ns row SESSION-USED @ - 1- NS-PER-MS /
+   mono-ns row SESSION-USED @ - 1- TIME:NS-PER-MS /
    SETTINGS WEB--SESSION-CONFIG:IDLE @ MS>N >= ;
 
 \ Under TABLE-LOCK: the session used now and its access token appended to

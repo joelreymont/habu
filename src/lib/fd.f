@@ -29,6 +29,7 @@ require src/lib/fd-lock.f
 require src/lib/fs.f
 require src/lib/adt/option.f
 require src/lib/ffi-abi.f
+require src/lib/time.f
 
 package FD
 using SPAN
@@ -125,9 +126,6 @@ public
 
 private
 
-1000000 constant NS-PER-MS
-1000000000 constant NS-PER-S
-
 0 constant SEEK-SET                  \ the same number on every host
 
 
@@ -169,7 +167,7 @@ TASK:+USER POLL-ROW pollfd
    begin
       deadline mono-ns - {: left:n :}
       left 0 <= if E-FS-TIMEOUT throw then
-      left NS-PER-MS / left NS-PER-MS mod 0<> if 1+ then
+      left TIME:NS-PER-MS / left TIME:NS-PER-MS mod 0<> if 1+ then
       OS-FILE:MAX-POLL-MS min {: ms:n :}
       f POLLOUT >POLLFD POLL-ROW !
       POLL-ROW BYTE-VIEW 1 ms OS-FILE:POLL {: rc:n :}
@@ -178,7 +176,7 @@ TASK:+USER POLL-ROW pollfd
    again ;
 
 \ The whole ms since mono-ns time n.
-: MS-SINCE ( n -- n ) mono-ns swap - NS-PER-MS / ;
+: MS-SINCE ( n -- n ) mono-ns swap - TIME:NS-PER-MS / ;
 
 public
 
@@ -331,7 +329,7 @@ public
 \ epoch and leaves its access time as it was.
 : MTIME! ( fd n n -- )
    {: f:fd sec:n ns:n :}
-   ns 0 <  ns NS-PER-S >= or if E-FS-IO throw then
+   ns 0 <  ns TIME:NS-PER-S >= or if E-FS-IO throw then
    sec ns TIMES!
    f FD>N 0 TIMES BYTE-VIEW OS-FILE:FUTIMENS 0<> if E-FS-IO ERRNO-FAIL then ;
 

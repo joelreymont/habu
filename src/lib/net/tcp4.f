@@ -12,6 +12,7 @@ require src/lib/aio.f
 require src/lib/le.f
 require src/lib/fd.f
 require src/lib/os-socket.f
+require src/lib/time.f
 
 package TCP4
 public
@@ -124,7 +125,6 @@ $04 constant POLLOUT               \ a send will not block, on both.
 : HANG-EVENTS ( -- n ) HB-TARGET-LINUX? if $2001 else $01 then ;   \ POLLIN, with POLLRDHUP on Linux.
 : HANG-BITS ( -- n ) HB-TARGET-LINUX? if $2038 else $38 then ;   \ POLLERR|POLLHUP|POLLNVAL, with POLLRDHUP on Linux.
 -1 constant NO-TIMEOUT             \ poll(2) waits until ready; Darwin takes no other negative one.
-1000000 constant NS-PER-MS
 $7FFFFFFFFFFFFFFF constant NO-DEADLINE   \ a mono-ns deadline that never passes.
 \ Errno values the same on macOS and Linux (asm-generic/errno-base.h).
 12 constant ENOMEM
@@ -381,7 +381,7 @@ HB-TARGET-WINDOWS? [if]
 : LEFT-MS ( n -- n ) {: deadline:n :}
    deadline mono-ns - {: left:n :}
    left 0 <= if 0 exit then
-   left NS-PER-MS 1- + NS-PER-MS / ;
+   left TIME:NS-PER-MS 1- + TIME:NS-PER-MS / ;
 
 
 \ Blocks until a send on the descriptor will not wait - there is room, or an
@@ -562,7 +562,7 @@ public
    {: conn:connection bytes:str :}
    bytes STR:LEN SEND-SPAN {: span:n :}
    conn CONNECTION>N {: fd:n :}
-   mono-ns SEND-SLICE-MS NS-PER-MS * + {: deadline:n :}
+   mono-ns SEND-SLICE-MS TIME:NS-PER-MS * + {: deadline:n :}
    fd bytes STR:DATA span >str deadline SEND-BY
    MATCH slice-result
       moved OF TCP4-SLICE--RESULT:MOVED ENDOF

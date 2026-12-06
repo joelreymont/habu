@@ -22,6 +22,7 @@ require src/lib/fs.f
 require src/lib/fs-mutate.f
 require src/lib/at-exit.f
 require src/habu/layout.f
+require src/lib/time.f
 
 package SIGNAL-TEST
 private
@@ -70,7 +71,6 @@ $FFFFFFFF constant INT-MASK        \ sa_flags is an int; the cell read carries i
 65 constant SIG-ABOVE              \ one above the highest
 
 40 constant QUIET-MS               \ the window a WAIT with nothing raised waits out
-1000000 constant NS-PER-MS
 10 constant TASK-RAISE-MS          \ the raiser waits this long, inside the main task's sleep
 120 constant TASK-SLEEP-MS
 
@@ -160,7 +160,7 @@ FUNCTION: WAITPID-CALL waitpid ( n ^u8 n -- i32 )
    flags FD:O-NONBLOCK and 0 <> ;
 
 : ELAPSED-MS ( n -- n ) {: started:n :}
-   mono-ns started - NS-PER-MS / ;
+   mono-ns started - TIME:NS-PER-MS / ;
 
 \ Hands back the disposition a signal is carrying, by installing the one it is
 \ expected to hold over it: the record sigaction returns in oldact is the
@@ -462,7 +462,7 @@ FUNCTION: WAITPID-CALL waitpid ( n ^u8 n -- i32 )
    \ main was starved past them: the row's deadline. A signal raised inside a
    \ window that neither answers was lost, and fails below.
    A-KIND @ RACE-TIMEOUT =  B-KIND @ RACE-TIMEOUT =  and
-   raised A-START @ B-START @ max RACE-WINDOW-MS NS-PER-MS * + >=  and
+   raised A-START @ B-START @ max RACE-WINDOW-MS TIME:NS-PER-MS * + >=  and
    if s" signal-test RACE-RUN" TEST-WAIT:EXPIRED then
 
    s" one of the two answered the signal and the other a timeout" T-LABEL

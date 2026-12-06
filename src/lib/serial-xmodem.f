@@ -9,6 +9,7 @@ require src/lib/span.f
 require src/lib/vector.f
 require src/lib/xmodem.f
 require src/lib/serial.f
+require src/lib/time.f
 
 package SERIAL-XMODEM
 public
@@ -50,7 +51,6 @@ E-SXMODEM-OPERAND constant E-OPERAND
 private
 using XMODEM
 
-1000000 constant NS-PER-MS
 10 constant MAX-TRIES
 
 : PACKET ( ^session -- ^VEC:vector<u8> ) SESSION-PACKET @ ;
@@ -68,7 +68,7 @@ CAST: BLEN>N ( NUM:byte-len -- n )
 
 : REMAINING ( ns -- ms )
    NS>N mono-ns - dup 0 <= if drop 0 >MS exit then
-   NS-PER-MS 1 - + NS-PER-MS / >MS ;
+   TIME:NS-PER-MS 1 - + TIME:NS-PER-MS / >MS ;
 
 
 : CHECK-TIME ( ^session -- )
@@ -77,7 +77,7 @@ CAST: BLEN>N ( NUM:byte-len -- n )
 
 : WINDOW ( ms ^session -- ns ) {: wait:ms session:^ :}
    session CHECK-TIME
-   wait MS>N NS-PER-MS * mono-ns + session SESSION-DEADLINE @ NS>N min >NS ;
+   wait MS>N TIME:NS-PER-MS * mono-ns + session SESSION-DEADLINE @ NS>N min >NS ;
 
 
 : CONTROL-WINDOW ( ^session -- ns )
@@ -210,7 +210,7 @@ CAST: BLEN>N ( NUM:byte-len -- n )
 
 : START ( ms ^session -- ) {: timeout:ms session:^ :}
    timeout CHECK-MS session PACKET 0 VEC:RESIZE
-   timeout MS>N NS-PER-MS * mono-ns + >NS session SESSION-DEADLINE !
+   timeout MS>N TIME:NS-PER-MS * mono-ns + >NS session SESSION-DEADLINE !
    0 SERIAL:>ERRNO session SESSION-IO-ERROR ! 0 session SESSION-PROGRESS ! 0 session SESSION-TRIES !
    1 session SESSION-NEXT ! CRC session SESSION-KIND ! FALSE session SESSION-NEGOTIATED ! ;
 

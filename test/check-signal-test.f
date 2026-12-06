@@ -22,6 +22,7 @@ require src/lib/test/runner.f
 require src/lib/test/fifo.f
 require src/core/include.f               \ SOURCE-ROOT:CANON-OS, the name --json-errors gives a file
 require src/lib/fd.f
+require src/lib/time.f
 
 package CHECK-SIGNAL-TEST
 
@@ -272,7 +273,7 @@ PROCESS:NO-FD FEED-WR !
    CHECK-WATCH @ -1 READY-WITHIN {: ready:n :}
    ready 0 < if E-PROC-OUTPUT throw then
    s" check.f ended within its bound" T-LABEL
-   mono-ns began - ms PROCESS:NS-PER-MS * < TTRUE ;
+   mono-ns began - ms TIME:NS-PER-MS * < TTRUE ;
 
 \ Returns once check.f has ended, inside the EXIT-MS a signal's answer gets.
 : CHECK-ENDED ( -- )

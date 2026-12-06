@@ -69,6 +69,7 @@ require src/lib/heap.f
 require src/lib/span.f
 require src/lib/vector.f
 require src/lib/os-file.f
+require src/lib/time.f
 
 5000 constant GT-HEARTBEAT-MS
 3 constant GT-POOL-FDS                    \ stdout, stderr and the exit watch
@@ -825,7 +826,7 @@ false GT-POOL-CATCHING !
    idx ;
 
 : GT-POOL-ELAPSED-MS ( idx -- n ) {: idx :}
-   mono-ns idx GT-POOL-START-PTR @ - PROCESS:NS-PER-MS / ;
+   mono-ns idx GT-POOL-START-PTR @ - TIME:NS-PER-MS / ;
 
 : GT-POOL-PASS-LINE ( idx -- )
    {: idx :}
@@ -879,7 +880,7 @@ false GT-POOL-CATCHING !
 : GT-POOL-WAIT. ( n -- ) {: at:n :}
    at GT-POOL-READ-ROW {: idx:idx :}
    idx GT-POOL-CPU-USED-PTR @ {: was:n :}
-   GT-POOL-READ-NS @ at VEC:AT @ PROCESS:NS-PER-MS / {: cur:n :}
+   GT-POOL-READ-NS @ at VEC:AT @ TIME:NS-PER-MS / {: cur:n :}
    cur idx GT-POOL-CPU-USED-PTR !
    s" WAIT: " type
    idx GT-POOL-LABEL$ type
@@ -895,7 +896,7 @@ false GT-POOL-CATCHING !
    idx GT-POOL-READ+ ;
 
 : GT-POOL-BEAT? ( -- bool )
-   mono-ns GT-POOL-READ-AT @ - PROCESS:NS-PER-MS /
+   mono-ns GT-POOL-READ-AT @ - TIME:NS-PER-MS /
    GT-HEARTBEAT-MS >= ;
 
 : GT-POOL-LINE$ ( str str -- ) {: name:str val:str :}

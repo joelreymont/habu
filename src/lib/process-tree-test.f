@@ -27,6 +27,7 @@ require src/lib/task.f
 require src/lib/adt/result.f
 require src/lib/arena.f
 require src/lib/test/stderr.f
+require src/lib/time.f
 
 package PROC-TREE-TEST
 
@@ -389,7 +390,7 @@ variable IDLE-COPY-U
 : SPUN ( -- )
    begin
       1 NESTED-PIDS @ >PID PROC-TREE:CPU-NS
-      SPIN-MS PROCESS:NS-PER-MS * <
+      SPIN-MS TIME:NS-PER-MS * <
    while
       10 >MS TASK:SLEEP
    repeat ;

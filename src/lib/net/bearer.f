@@ -83,6 +83,7 @@ require src/lib/json/read.f
 require src/lib/json/value.f
 require src/lib/json/write.f
 require src/lib/net/http-router.f
+require src/lib/time.f
 
 package BEARER
 public
@@ -105,7 +106,6 @@ SHA256-CTX-BYTES DIGEST-BYTES + constant HASH-BYTES  \ its context, then it
 $10000 constant KEYS-CAP            \ the largest key set text accepted
 5000 constant KEYS-TIMEOUT-MS
 1000 constant REFETCH-MS
-1000000 constant NS-PER-MS
 8 constant EXPONENT-CAP
 
 0 constant ADMITTED
@@ -500,7 +500,7 @@ TASK:+USER FROM n
 \ Under KEYS-LOCK.
 : DUE? ( -- bool )
    KEYS-AT @ 0= if true exit then
-   mono-ns KEYS-AT @ - REFETCH-MS NS-PER-MS * >= ;
+   mono-ns KEYS-AT @ - REFETCH-MS TIME:NS-PER-MS * >= ;
 
 \ Under KEYS-LOCK: the token's key from the set as it stands, into the task's
 \ scratch: ADMITTED, INVALID for a kid the set lacks, UNAVAILABLE for no set.

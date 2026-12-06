@@ -14,6 +14,7 @@ require src/lib/test/assert.f
 require src/lib/test/eval.f
 require src/lib/process.f
 require src/lib/process-argv.f
+require src/lib/time.f
 HB-TARGET-WINDOWS? 0= [if] require src/lib/process-fork.f [then]
 require src/lib/engine-candidate.f
 require src/lib/task.f
@@ -32,9 +33,8 @@ package TASK-TEST
 : TASK-TEST-ALIGN8 ( -- )
    here FFI:>CELL 7 and 8 swap - 7 and allot ;
 
-1000000 constant NS-PER-MS
 50 constant SLEEP-MS
-SLEEP-MS NS-PER-MS * constant SLEEP-LEAST-NS
+SLEEP-MS TIME:NS-PER-MS * constant SLEEP-LEAST-NS
 \ nanosleep promises a minimum duration. Scheduling and Darwin timer coalescing
 \ can delay the return; the suite timeout bounds liveness, not this measurement.
 5000000 constant SLEEP-CPU-NS
@@ -52,7 +52,7 @@ $7FFFFFFFFFFFFFFF constant CELL-NS-MAX
 \ The last duration whose deadline past mono-ns fits a cell. It only falls as
 \ mono-ns grows, so one past it is rejected by any later call.
 : DEADLINE-LAST-MS ( -- n )
-   CELL-NS-MAX mono-ns - NS-PER-MS / ;
+   CELL-NS-MAX mono-ns - TIME:NS-PER-MS / ;
 \ The concurrent case sleeps longer than the timed ones: a gate host running
 \ twenty suites at once hands a freshly started thread its first slice tens of
 \ milliseconds late, so the claim is a tick INSIDE the sleep, never a tick rate.
@@ -1786,7 +1786,7 @@ variable STOP-FOR-SEEN
    mono-ns {: t1:n :}
    ['] STOP-WAKER-WORK STOP-FOR-WAKER TASK:ACTIVATE
    STOP-FOR-LONG-MS >MS TASK:WAIT-MS TTRUE
-   mono-ns t1 - STOP-FOR-LONG-MS NS-PER-MS * < TTRUE
+   mono-ns t1 - STOP-FOR-LONG-MS TIME:NS-PER-MS * < TTRUE
    STOP-WAKED @ 1 T=
    STOP-FOR-WAKER APP-WAIT-DONE
    STOP-FOR-WAKER TASK:THROW@ 0 T=
@@ -1827,7 +1827,7 @@ variable STOP-FOR-SEEN
    STOP-PARK-MS TASK:SLEEP
    STOP-FOR-HALTED TASK:HALT
    STOP-FOR-HALTED APP-WAIT-DONE
-   mono-ns t0 - STOP-FOR-LONG-MS NS-PER-MS * < TTRUE
+   mono-ns t0 - STOP-FOR-LONG-MS TIME:NS-PER-MS * < TTRUE
    STOP-FOR-WOKEN @ 1 T=
    STOP-FOR-SEEN @ 1 T=
    STOP-FOR-HALTED TASK:KILL ;

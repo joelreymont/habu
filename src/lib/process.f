@@ -51,6 +51,7 @@ s" src/lib/fs.f" required                    \ FS:O-RDONLY and O-WRONLY
 s" src/lib/span.f" required
 s" src/lib/ffi-abi.f" required
 s" src/lib/spawn.f" required                 \ PROCESS:request and PROCESS:SPAWN, the spawn every PROC-RAW word makes
+s" src/lib/time.f" required
 
 \ pcap - a bounded capture's two output lengths: captured on a clean exit, failed
 \ on a nonzero completion with its code (a nonzero exit code or 128+signal, never
@@ -97,7 +98,6 @@ ENUM stdio
 ;ENUM
 
 PATH-CAP 1 + constant PATHZ-CAP          \ a path of PATH-CAP bytes and its NUL
-1000000 constant NS-PER-MS
 3 constant ESRCH#                        \ process unavailable (Linux/macOS)
 9 constant SIGKILL
 private
@@ -327,7 +327,7 @@ public
    deadline mono-ns - dup 0 <= if
       drop 0 >MS
    else
-      NS-PER-MS 1- + NS-PER-MS / >MS
+      TIME:NS-PER-MS 1- + TIME:NS-PER-MS / >MS
    then ;
 
 \ A negative ms names no window: its deadline is the reading itself, and a poll
@@ -337,8 +337,8 @@ public
 : DEADLINE-AT ( ms -- n ) {: timeout:ms :}
    mono-ns {: now:n :}
    timeout MS>N 0 < if now exit then
-   timeout MS>N MEM-MAX-N now - NS-PER-MS / > if E-PROC-TIMEOUT throw then
-   timeout MS>N NS-PER-MS * now + ;
+   timeout MS>N MEM-MAX-N now - TIME:NS-PER-MS / > if E-PROC-TIMEOUT throw then
+   timeout MS>N TIME:NS-PER-MS * now + ;
 
 private
 \ The one call of OS-FILE:POLL: from POLL on, a bare poll here is POLL.

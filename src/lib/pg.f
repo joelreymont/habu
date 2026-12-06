@@ -65,6 +65,7 @@ require src/lib/fork-child.f
 require src/lib/ffi-callback.f
 require src/lib/log.f
 require src/lib/fsm.f
+require src/lib/time.f
 
 -9250 constant E-PG-FIRST
 -9259 constant E-PG-LAST
@@ -212,7 +213,6 @@ $7FFFFFFF constant BINARY-MAX             \ libpq takes a value's or a copy piec
 10 constant DEC-BASE
 $30 constant DIGIT-ZERO
 0 constant NO-DEADLINE                    \ an operation on a connection with no bound
-1000000 constant NS-PER-MS
 $7FFFFFFF constant WAIT-MAX               \ the longest one NOTIFIED? or NOTIFIED poll waits, in ms; BOUND>N's largest bound
 65535 constant PARAM-MAX                  \ a Bind message counts its parameters in 16 bits
 \ CANCEL's interval between requests: PostgreSQL drops a cancel that reaches a
@@ -1621,7 +1621,7 @@ CALLBACK: NOTICE ( ^u8 ^u8 -- ) ;CALLBACK
 : DEADLINE-AFTER ( n -- n )
    {: bound:n :}
    bound 0= if NO-DEADLINE exit then
-   mono-ns bound NS-PER-MS * + ;
+   mono-ns bound TIME:NS-PER-MS * + ;
 
 
 \ An operation's deadline on the monotonic clock, fixed when it starts so one
@@ -1636,7 +1636,7 @@ CALLBACK: NOTICE ( ^u8 ^u8 -- ) ;CALLBACK
    {: deadline:n :}
    deadline mono-ns - {: left:n :}
    left 0 <= if 0 exit then
-   left NS-PER-MS 1- + NS-PER-MS / ;
+   left TIME:NS-PER-MS 1- + TIME:NS-PER-MS / ;
 
 
 : REMAINING ( n -- ms )
@@ -2338,7 +2338,7 @@ SUMTYPE hold
 
 \ The next dispatch's time: CANCEL-REPEAT-MS from now, or the deadline first.
 : NEXT-DISPATCH ( n -- n ) {: deadline:n :}
-   mono-ns CANCEL-REPEAT-MS NS-PER-MS * + {: next:n :}
+   mono-ns CANCEL-REPEAT-MS TIME:NS-PER-MS * + {: next:n :}
    deadline NO-DEADLINE = if next exit then
    next deadline min ;
 
@@ -2971,7 +2971,7 @@ private
    status TRANS-INTRANS = status TRANS-INERROR = or if E-TRANSACTION throw then
    mono-ns {: now:n :}
    MEM-MAX-N {: latest:n :}
-   limit latest now - NS-PER-MS / > if latest else now limit NS-PER-MS * + then
+   limit latest now - TIME:NS-PER-MS / > if latest else now limit TIME:NS-PER-MS * + then
    {: deadline:n :}
    slot act TAKE-NOTIFIES if true exit then
    slot deadline act NOTIFY-WAIT ;

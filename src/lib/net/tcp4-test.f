@@ -13,6 +13,7 @@ require src/lib/fmt.f
 require src/lib/task.f
 require test/host-threads.f
 require src/lib/net/tcp4.f
+require src/lib/time.f
 
 package TCP4-TEST
 
@@ -27,7 +28,6 @@ $20 constant EPIPE
 : EADDRINUSE ( -- n ) HB-TARGET-MACOS? if 48 else 98 then ;
 $20 constant BUF-CAP
 
-1000000 constant NS-PER-MS
 \ The lower bounds allow a scheduler's slack while still failing a wait that
 \ did not happen at all.
 500 constant WAIT-MS               \ a ready answer to the peer comes within this
@@ -268,7 +268,7 @@ TASK:MIN-STACK TASK:TASK WRITER-TASK
 
 
 : ELAPSED-MS ( n -- n ) {: start:n :}
-   mono-ns start - NS-PER-MS / ;
+   mono-ns start - TIME:NS-PER-MS / ;
 
 
 : THREADS ( -- n ) TEST-HOST:THREADS ;

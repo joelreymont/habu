@@ -43,6 +43,7 @@ require src/lib/net/bearer.f
 require src/lib/reason.f
 require src/lib/json/write.f
 require src/lib/adt/result.f
+require src/lib/time.f
 
 \ White-box words no public word provides, defined into BEARER-TEST so BEARER's
 \ public surface gains nothing.
@@ -50,7 +51,7 @@ package BEARER
 : BEARER-TEST:WAITERS ( -- n ) [: WAITERS @ ;] LOCKED ;
 \ Holds the refetch window open while the quotation runs.
 : BEARER-TEST:IN-WINDOW ( [ -- ] -- )
-   [: KEYS-AT @ mono-ns 60000 NS-PER-MS * + KEYS-AT ! ;] LOCKED
+   [: KEYS-AT @ mono-ns 60000 TIME:NS-PER-MS * + KEYS-AT ! ;] LOCKED
    {: was:n :}
    [: was [: KEYS-AT ! ;] LOCKED ;] finally ;
 ;package
@@ -61,7 +62,6 @@ EXPORT BEARER:ADMIT-SESSION?
 
 $7F000001 constant LOOPBACK
 500 constant IDLE-MS
-1000000 constant NS-PER-MS
 1000 constant REFETCH-MS            \ BEARER's window between fetches
 600 constant LIFE-S                 \ how far past now a current token's exp lies
 
@@ -465,7 +465,7 @@ TASK:MIN-STACK TASK:TASK CLAIMER
 
 
 : WAIT-WINDOW ( -- )
-   FETCHED-BY @ REFETCH-MS NS-PER-MS * + DUE !
+   FETCHED-BY @ REFETCH-MS TIME:NS-PER-MS * + DUE !
    [: DUE @ mono-ns <= ;] TEST-WAIT:POLL ;
 
 : UNAVAILABLE ( -- )

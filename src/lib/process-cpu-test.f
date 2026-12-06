@@ -15,10 +15,10 @@ require src/lib/task.f
 require src/lib/process.f
 require src/lib/process-argv.f
 require src/lib/process-cpu.f
+require src/lib/time.f
 
 package PROC-CPU-TEST
 
-1000000 constant NS-PER-MS
 10000000 constant NS-PER-TICK       \ USER_HZ is 100 on every Linux target
 200 constant GAP-MS
 10 constant RISE-SLACK-MS
@@ -95,7 +95,7 @@ PROCESS:NO-PID IDLE !
 : AGREES ( n -- ) {: pid:n :}
    pid CPU {: ns:n :}
    pid STAT-NS {: stat:n :}
-   ns stat - abs STAT-SLACK-MS NS-PER-MS * <= TTRUE ;
+   ns stat - abs STAT-SLACK-MS TIME:NS-PER-MS * <= TTRUE ;
 
 : AGREES-ON-LINUX ( n -- )
    HB-TARGET-LINUX? if AGREES exit then drop ;
@@ -112,7 +112,7 @@ PROCESS:NO-PID IDLE !
    s" spin: a spinning child's time rises" T-LABEL
    second first > TTRUE
    s" spin: and by no more than the wall time between the reads" T-LABEL
-   second first - t1 t0 - RISE-SLACK-MS NS-PER-MS * + <= TTRUE
+   second first - t1 t0 - RISE-SLACK-MS TIME:NS-PER-MS * + <= TTRUE
    s" spin: each read agrees with /proc/<pid>/stat" T-LABEL
    SPIN @ AGREES-ON-LINUX
    SPIN @ AGREES-ON-LINUX ;
@@ -120,7 +120,7 @@ PROCESS:NO-PID IDLE !
 : IDLES ( -- )
    IDLE-START
    s" idle: a sleeping child has run under 50 ms" T-LABEL
-   IDLE @ CPU IDLE-MS NS-PER-MS * < TTRUE ;
+   IDLE @ CPU IDLE-MS TIME:NS-PER-MS * < TTRUE ;
 
 : GONE-READ ( -- ) GONE @ CPU drop ;
 : PID0-READ ( -- ) 0 CPU drop ;

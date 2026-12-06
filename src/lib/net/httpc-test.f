@@ -44,6 +44,7 @@ require src/lib/net/httpc.f
 require src/lib/test-fsm.f
 require src/lib/net/test-tls-peer.f
 require src/lib/ffi-abi.f
+require src/lib/time.f
 
 \ White-box: the conn's socket, so a case waits for the server's FIN to reach
 \ it before it sends again.
@@ -76,7 +77,6 @@ $40 constant ORIGIN-CAP
 $40 constant WIDE-SPAN
 $01 constant POLLIN
 $42 constant PEEK-FLAGS                 \ MSG_DONTWAIT | MSG_PEEK
-1000000 constant NS-PER-MS
 100 constant PAST-MS                    \ the total deadline a case outlives
 5 constant RECORD-HEAD                  \ a TLS record's header
 22 constant HANDSHAKE-TYPE              \ the content type of a ClientHello
@@ -1036,7 +1036,7 @@ variable TRUST-U
 
 \ True once TICKETED? is, false at INPUT-MS from now.
 : AWAIT-TICKETED ( -- bool )
-   INPUT-MS NS-PER-MS * mono-ns + {: end:n :}
+   INPUT-MS TIME:NS-PER-MS * mono-ns + {: end:n :}
    begin
       TICKETED? if true exit then
       mono-ns end < while
