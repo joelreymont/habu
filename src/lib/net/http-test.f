@@ -2822,6 +2822,9 @@ $3E8 constant IDLE-STOP-MS        \ accept wait and slack: LARGE-IDLE-MS / 5
 
 
 200 constant KEPT-COUNT            \ connections kept open at once
+\ Far past the time the case's 400 round trips take under load, 5.4 s at a load
+\ of 93 on 20 cores, so no kept connection reaches its idle close.
+60000 constant KEPT-IDLE-MS
 KEPT-COUNT TYPED-BUFFER KEPT-CONN TCP4:connection
 
 
@@ -2834,7 +2837,7 @@ KEPT-COUNT TYPED-BUFFER KEPT-CONN TCP4:connection
 \ Its own server: each kept connection waits on its own task, under an idle
 \ bound far past the case's, and every one of them answers again.
 : MANY-KEPT-CASE ( -- )
-   LOOPBACK 0 LARGE-IDLE-MS SERVE-ON
+   LOOPBACK 0 KEPT-IDLE-MS SERVE-ON
    KEPT-COUNT 0 ?do i KEEP-ONE loop
    s" every kept connection stays open" T-LABEL
    s" Connection: keep-alive" HAS? TTRUE
