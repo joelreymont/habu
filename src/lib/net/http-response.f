@@ -276,6 +276,25 @@ public
    1 rec CONN-JSON-TYPED ! ;
 
 
+\ A body appended by `body` into the record's own vector, emptied first, and
+\ sent from there: unlike BODY!, nothing the quotation read need outlive this
+\ call. It shares JSON!'s vector: a later BYTES! replaces the body, and an
+\ answer is built by BYTES! or by JSON!, never both, since JSON! adds its own
+\ Content-Type and BYTES! adds none: the caller states it. Only the task that
+\ owns the record may build its response. A body that did not finish is no
+\ answer at all, the body an earlier BYTES! or JSON! wrote dropped too. Once
+\ an answer has grown the vector past JSON-START (1 MiB), the record gives it
+\ back after the send and makes it again at that size for the next request.
+: BYTES! ( response [ ^VEC:vector<u8> -- ] -- )
+   {: subject:response body :}
+   subject CONN-OF-RESPONSE {: rec:^conn :}
+   rec DROP-BODY
+   rec CONN-JSON-OUT @ {: out:^VEC:vector<u8> :}
+   out 0 VEC:RESIZE
+   out body execute
+   out VEC:BYTES rec RESPONSE-BODY! ;
+
+
 private
 
 \ The whole error answer as text in the record's JSON vector: the code, the

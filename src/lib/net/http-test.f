@@ -261,6 +261,20 @@ TYPED-VARIABLE PARAM-VEC ^VEC:vector<u8>
    answer 200 HTTP:STATUS! ;
 
 
+\ The body BYTES! appends from a vector the handler overwrites and deletes
+\ before it returns, so a body borrowed from it would answer other bytes.
+: OWNED-BYTES ( HTTP:request HTTP:response -- )
+   {: asked:HTTP:request answer:HTTP:response :}
+   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: src:^VEC:vector<u8> :}
+   s" kept by the record" src VEC:APPEND
+   answer [: src VEC:BYTES swap VEC:APPEND ;] HTTP:BYTES!
+   src 0 VEC:RESIZE
+   s" overwritten source" src VEC:APPEND
+   src VEC:DELETE
+   answer s" Content-Type" s" text/plain" HTTP:HEADER!
+   answer 200 HTTP:STATUS! ;
+
+
 PTR-VARIABLE VERSION-A
 variable VERSION-N
 
@@ -698,6 +712,7 @@ variable BODY-UNTAKEN              \ nonzero: LATE-BODY's read took no late budg
    s" GET" s" /api/unavailable" [: UNAVAILABLE ;] HTTP:ROUTE
    s" GET" s" /api/items/{id}" [: ITEM ;] HTTP:ROUTE
    s" GET" s" /api/params" [: PARAMS ;] HTTP:ROUTE
+   s" GET" s" /api/owned-bytes" [: OWNED-BYTES ;] HTTP:ROUTE
    s" GET" s" /api/version" [: ASKED-VERSION ;] HTTP:ROUTE
    s" POST" s" /api/echo" [: ECHO ;] HTTP:ROUTE
    s" POST" s" /api/chat" [: ECHO ;] HTTP:ROUTE
@@ -1361,6 +1376,11 @@ ERR-CAP SPAN-BUFFER: ERR-BUF
    s" GET" s" /api/params?a=1&session=4f2c%2Dx+y&b&session=2" FETCH 200 T=
    RES$ s" session=[4f2c-x y] true, b=[] true, missing=[] false" T$=
    PARAM-VEC @ VEC:DELETE  NULL-PTR PARAM-VEC ! ;
+
+
+: OWNED-BYTES-CASE ( -- )
+   s" GET" s" /api/owned-bytes" FETCH 200 T=
+   RES$ s" kept by the record" T$= ;
 
 
 \ The first cookie of the asked name answers, as sent; a pair with no "=" is
@@ -4033,6 +4053,7 @@ HB-TARGET-LINUX? 0= [if]
    CURRENT-ID-CASES
    PARAM-CASES
    COOKIE-CASE
+   OWNED-BYTES-CASE
    \ Last: their requests would lengthen the ids the transcript pins.
    HOST-PROPERTY
    CHUNK-SIZE-PROPERTY
