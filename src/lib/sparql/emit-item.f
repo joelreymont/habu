@@ -400,6 +400,7 @@ STRUCTURE leaf DERIVE addr
 \ item's branches by +RUN-LEAVES; else each kept branch's, where it
 \ CARRIES? its union's branches with its constants, by +RUN-LEAVES where a
 \ source union item builds them, else +CARRIED; any other +KEPT adds.
+\ Writes the union tables the leaves read whole.
 : FLAT ( ^plan ^branches ^texts bool -- ^VEC:vector<leaf> )
    {: plan b:^ tx:^ shared:bool :}
    plan WORK-AL 0 [type] leaf VEC:NEW {: flat:^ :}
@@ -413,7 +414,7 @@ STRUCTURE leaf DERIVE addr
       plan r CARRIES? if
          r RELATION-BRANCHES @ {: rb:^ :} rb BRANCHES-ITEM @ {: ru:^ :}
          ru NULL-PTR <> if plan flat ru r tx +RUN-LEAVES
-         else plan flat r rb BRANCHES-KEPT @ +CARRIED then
+         else plan rb WRITE-KEPT plan flat r rb BRANCHES-KEPT @ +CARRIED then
       else plan r WRITE-WHOLE plan flat r pool tx +KEPT then
    loop flat ;
 

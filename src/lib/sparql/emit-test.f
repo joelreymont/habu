@@ -2871,7 +2871,14 @@ HEAVY-SLICE-READ
    path written T$=
    s" SELECT * WHERE { { ?s <urn:q> ?x } UNION { ?s (<urn:p1>|<urn:p2>) ?x } ?s <urn:q> ?o }"
    PATH-FUSED-STORE al PAIR-SQL
-   s" CROSS JOIN LATERAL (VALUES " STR:COUNT-SUB 1 T= ;
+   s" CROSS JOIN LATERAL (VALUES " STR:COUNT-SUB 1 T=
+   s" a carried path's union tables are written where an aggregate reads them" T-LABEL
+   s" SELECT (COUNT(*) AS ?n) WHERE { { ?s <urn:p1> ?x } UNION { ?s (<urn:p1>|<urn:q>) ?x } }"
+   PATH-FUSED-STORE al PAIR-SQL {: carried:str :}
+   s" SELECT (COUNT(*) AS ?n) WHERE { { ?s <urn:p1> ?x } UNION { { ?s <urn:p1> ?x } UNION { ?s <urn:q> ?x } } }"
+   PATH-FUSED-STORE al PAIR-SQL {: spelled:str :}
+   carried s" FROM  AS" STR:COUNT-SUB 0 T=
+   carried spelled T$= ;
 
 \ LATE-STORE with urn:d's source of k.d1 in graph urn:g1, of k.d2 in urn:g2.
 : GRAPH-LATE-STORE ( ^ALLOC:allocator -- str )
