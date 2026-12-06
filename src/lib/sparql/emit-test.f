@@ -2830,6 +2830,17 @@ HEAVY-SLICE-READ
    leaf s" FROM k.n AS u" STR:COUNT-SUB 1 T=
    leaf s" k.name($1)" STR:COUNT-SUB 0 T= ;
 
+\ A path alternative joins by arms as the written union of its triples does.
+: TEST-PATH-ARMS ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   s" a path alternative over the bindings so far is joined by arms" T-LABEL
+   s" SELECT * WHERE { ?p <urn:t> <urn:k> . ?p (<urn:a>|<urn:d>) ?o }"
+   LATE-STORE al PAIR-SQL {: path:str :}
+   s" SELECT * WHERE { ?p <urn:t> <urn:k> . { ?p <urn:a> ?o } UNION { ?p <urn:d> ?o } }"
+   LATE-STORE al PAIR-SQL {: written:str :}
+   written s" AS NOT MATERIALIZED" STR:COUNT-SUB 1 T=
+   path written T$= ;
+
 \ LATE-STORE with urn:d's source of k.d1 in graph urn:g1, of k.d2 in urn:g2.
 : GRAPH-LATE-STORE ( ^ALLOC:allocator -- str )
    {: al:^ :}
@@ -4634,6 +4645,7 @@ HEAVY-SLICE-READ
    [: TEST-ORDERED-BOUND ;] ARENA:WITH
    [: TEST-AFTER-SLICE ;] ARENA:WITH [: TEST-SLICED-SUBQUERY ;] ARENA:WITH
    [: TEST-UNION-ARMS ;] ARENA:WITH [: TEST-GRAPH-ARMS ;] ARENA:WITH
+   [: TEST-PATH-ARMS ;] ARENA:WITH
    [: TEST-LOOKUP-OPTIONAL ;] ARENA:WITH [: TEST-LOOKUP-JOIN ;] ARENA:WITH
    [: TEST-ROW-OPTIONAL ;] ARENA:WITH
    [: TEST-ROW-PATTERN ;] ARENA:WITH

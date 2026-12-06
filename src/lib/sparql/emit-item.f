@@ -478,10 +478,13 @@ STRUCTURE leaf DERIVE addr
    items dup VEC:COUNT 1- VEC:AT {: it:^ :} it ITEM-BRANCHES !
    exact if plan it LEAF-PROBES then ;
 
-\ A chain of UNIONs: one UNION ALL derived table of its groups.
+\ A chain of UNIONs: one UNION ALL derived table of its groups, which compile
+\ with exact as the level's arms, since a path's chain is no cell's node.
 : UNION-ITEM ( ^plan ^VEC:vector<item> n bool -- )
    {: plan items:^ node:n exact:bool :}
    plan TREE {: state :}
+   plan TOP-LEVEL LEVEL-ARMS @ {: arms:bool :}
+   exact plan TOP-LEVEL LEVEL-ARMS !
    plan AL 0 [type] relation VEC:NEW {: branches:^ :}
    state node N-UNION N-UNION SPINE {: spine:^ leaf:n :}
    1 spine begin dup NULL-PTR <> while swap 1+ swap LINK-NEXT @ repeat drop
@@ -492,6 +495,7 @@ STRUCTURE leaf DERIVE addr
       plan branches state at LINK-NODE @ NODE-B@ items +GROUP
       at LINK-NEXT @
    repeat drop
+   arms plan TOP-LEVEL LEVEL-ARMS !
    plan items branches exact UNION-CHILD ;
 
 \ Whether a row of the one-variable VALUES holds the term.
