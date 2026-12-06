@@ -2848,7 +2848,7 @@ PTR-VARIABLE HOLDER-FIRST
       s" declare `" EMIT-STR  sym SYM-SPELLING$ EMIT-STR  s" `" EMIT-STR
    ELSE s" declare the word" EMIT-STR THEN
    s"  for the plain cell type it steps, or step `" EMIT-STR
-   AT-PIN  CELL-TYPE REND-TYPE  ;AT-PIN  s" ` by its size" EMIT-STR ;
+   AT-PIN  CELL-TYPE REND-TYPE  ;AT-PIN  s" ` with `record-at`, which counts in cells" EMIT-STR ;
 
 \ A word whose effect names the type is checked as linear; a mover's var is not.
 : MOVED-LIN-HELP ( -- )
