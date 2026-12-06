@@ -3521,6 +3521,10 @@ HEAVY-SLICE-READ
    s" SELECT ?s WHERE { ?s <urn:n> ?n FILTER(IF(ISLITERAL(?n), ?n, 0) = 5) }"
    held VEC:BYTES al PAIR-SQL
    s" hash_numeric(t1.n) = hash_numeric(sparql.numeric($1))" STR:COUNT-SUB 1 T=
+   s" SELECT ?s WHERE { ?s <urn:n> ?n FILTER(IF(ISLITERAL(?n), ?n, 0) IN (5, 6)) }"
+   held VEC:BYTES al PAIR-SQL
+   s" hash_numeric(t1.n) IN (hash_numeric(sparql.numeric($1)),hash_numeric(sparql.numeric($2)))"
+   STR:COUNT-SUB 1 T=
    s" a double compares with a number natively, without the number's digest"
    T-LABEL
    s" SELECT ?s WHERE { ?s <urn:n> ?n FILTER(?n = 1e0) }" typed al PAIR-SQL

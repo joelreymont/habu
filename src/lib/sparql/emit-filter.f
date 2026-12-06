@@ -49,8 +49,9 @@
 \ `=`. Each
 \ other conjunct of such a test that is `=` of a natively bound variable
 \ and an IRI or a plain or language-tagged string, either way round, IN a
-\ list of only those, or sameTerm of it and any constant also adds the
-\ native equality it implies. A keyed native binding's implied equality
+\ list of only those of it or of a settled IF that chooses it, or sameTerm
+\ of it and any constant also adds the native equality it implies. A keyed
+\ native binding's implied equality
 \ with an IRI or a plain string is its key match, one for an IN list,
 \ which a lowered `=` or IN of it adds too. Each other native equality or
 \ IN of a column with a `digest` f, implied or lowered, but a `day`
@@ -577,14 +578,26 @@ private
    repeat drop
    plan k d ins where +IN-DIGEST ;
 
-\ Whether IN node e is not lowered and of a native variable whose binding has
-\ no key and an ALL-UNTYPED? list, so that +FIXED-IN states its test exactly.
+\ Operand e's native binding: a variable's, or that of the variable a settled
+\ IF chooses, else NULL-PTR.
+: CHOSEN-VAR ( ^plan n -- ^binding )
+   {: plan e:n :} plan TREE {: state :}
+   state e VARIABLE? if plan e NATIVE-VAR exit then
+   state e NODE-K N-CALL <> if NULL-PTR exit then
+   state e s" IF" CALL-IS? 0= if NULL-PTR exit then
+   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: m0:n :}
+   plan e plan e FORM-OF RESOLVED nip nip work m0 ARENA:CUT {: b:^ :}
+   b NULL-PTR = if b exit then
+   b BINDING-SHAPE @ 0< if NULL-PTR else b then ;
+
+\ Whether IN node e is not lowered and of a CHOSEN-VAR whose binding has no
+\ key and an ALL-UNTYPED? list, so that +FIXED-IN states its test exactly.
 : FIXED-IN? ( ^plan n -- bool )
    {: plan e:n :} plan TREE {: state :}
-   plan state e NODE-A@ NATIVE-VAR {: k:^ :}
+   plan state e NODE-B@ ALL-UNTYPED? 0= if false exit then
+   plan state e NODE-A@ CHOSEN-VAR {: k:^ :}
    k NULL-PTR = if false exit then
    k BINDING-KEY @ NULL-PTR <> if false exit then
-   plan state e NODE-B@ ALL-UNTYPED? 0= if false exit then
    plan e IN-CLASS-OF 0= ;
 
 \ Adds what a IN constants implies: d(a) IN for a typed list lowered but by day;
@@ -593,7 +606,7 @@ private
    {: plan e:n where:^ :}
    plan TREE {: state :}
    state e NODE-B@ {: list:n :}
-   plan state e NODE-A@ NATIVE-VAR {: k:^ :}
+   plan state e NODE-A@ CHOSEN-VAR {: k:^ :}
    k NULL-PTR = if exit then
    plan list ALL-UNTYPED? 0= if
       plan e IN-CLASS-OF {: c:n :}
@@ -606,7 +619,7 @@ private
       plan key shape k BINDING-ALIAS @ list v +KEYED-IN
       plan where v k +STRICT-ON exit
    then
-   plan e FIXED-IN? if
+   plan e IN-CLASS-OF 0= if
       plan NEW-SQL {: v:^ :} plan k list v +FIXED-IN
       plan where v k +STRICT-ON
    then plan k list where +DIGEST-IN ;
