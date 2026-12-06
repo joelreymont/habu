@@ -169,7 +169,7 @@ USER-BAND:AREA-OFF constant TASK-AREA-OFF
 : TASK-NULL ( -- ^n )
    NULL$ STR:DATA CELL-VIEW ;
 
-\ An address this module keeps as a number, such as a TCB or a chunk.
+\ An address this module keeps as a number, such as a TCB.
 CAST: TASK-N>PTR ( n -- ^n )
 
 CAST: TASK-CELL>PTR-SLOT ( ^n -- ^^n )
@@ -895,44 +895,30 @@ TASK-CHAIN-PUBLISH
 : TASK-LINK@ ( ^n -- n )
    TASK-TCB-BYTES + 0 ptr-field @ FFI:>CELL ;
 
-\ A record is a TCB, its pool link where a chain link sits (the next record as a
-\ number, 0 ends), and its claim: CLAIM-FREE, CLAIM-HELD while TASK:NEW has
-\ handed it out, CLAIM-FREEING while a TASK:FREE moves it back. A chunk is the
-\ link to the next chunk and TCB-POOL-N records, the growth unit and not a cap.
-\ THE POOL ONLY GROWS while the process runs: TASK:FREE hands a record back by
-\ its claim and TASK:NEW takes a free record before it maps another chunk, so
-\ nothing is unlinked or unmapped under TCB-POOLED?, which walks it with no
-\ lock, and a WAKE or HALT that read a TCB before TASK:FREE still
-\ posts a live park. The heads are scratch, so a program starts with an empty
-\ pool. The x86-64 crash handler walks TASK-CHAIN only, so
-\ a guard-page fetch in a NEW task's stack reaches its generic dump instead of
-\ the stack-bounds report.
-SCRATCH-VARIABLE TCB-POOL
-SCRATCH-VARIABLE TCB-CHUNKS
-TASK-TCB-BYTES 2 cells + constant TCB-REC-BYTES
-$4000 constant TCB-CHUNK-BYTES
-TCB-CHUNK-BYTES CELL - TCB-REC-BYTES / constant TCB-POOL-N
+\ A TASK:NEW task's record is an entry of TCBS: its TCB, then its claim:
+\ CLAIM-FREE, CLAIM-HELD while TASK:NEW has handed it out, CLAIM-FREEING while
+\ a TASK:FREE moves it back. POOL never unmaps an entry, so a WAKE or HALT that
+\ read a TCB before TASK:FREE still posts a live park. TCBS is scratch, so a
+\ program starts with an empty pool. The x86-64 crash handler walks TASK-CHAIN
+\ only, so a guard-page fetch in a NEW task's stack reaches its generic dump
+\ instead of the stack-bounds report.
+STRUCTURE tcb-entry DERIVE addr
+   BUFFER tcb TASK-TCB-BYTES
+   FIELD claim n
+;STRUCTURE
+
+TYPED-VARIABLE TCBS POOL:pool<tcb-entry> SCRATCH-ONLY
 0 constant CLAIM-FREE
 1 constant CLAIM-HELD
 2 constant CLAIM-FREEING
 
-: TCB-REC ( n n -- n ) {: c:n idx:n :}
-   c CELL + idx TCB-REC-BYTES * + ;
-
-: TCB-POOL-LINK ( n -- ^n )
-   TASK-TCB-BYTES + TASK-N>PTR ;
+CAST: TCB>ENTRY ( ^n -- ^tcb-entry )
 
 : TCB-CLAIM ( ^n -- ^n )
-   TASK-TCB-BYTES + CELL + ;
+   TCB>ENTRY TCB-ENTRY-CLAIM ;
 
-: TCB-POOLED? ( ^n -- bool ) {: tcb:^ :}
-   tcb FFI:>CELL {: want:n :}
-   TCB-POOL atomic@
-   begin dup 0 <> while
-      dup want = if drop true exit then
-      TASK-N>PTR TASK-LINK@
-   repeat
-   drop false ;
+: TCB-POOLED? ( ^n -- bool )
+   TCB>ENTRY TCBS swap POOL:NUMBER-OF 0<> ;
 
 : CHAIN-QUEUES-FORGET ( n -- )
    begin dup 0 <> while
@@ -946,7 +932,10 @@ TCB-CHUNK-BYTES CELL - TCB-REC-BYTES / constant TCB-POOL-N
 : QUEUES-FORGET ( -- )
    0 MAIN-QUEUE !
    TASK-CHAIN@ FFI:>CELL CHAIN-QUEUES-FORGET
-   TCB-POOL atomic@ CHAIN-QUEUES-FORGET ;
+   TCBS POOL:BOUNDS ?do
+      TCBS i POOL:AT BYTE-VIEW CELL-VIEW
+      0 over TCB.QUEUE ! 0 swap TCB.WAKERS !
+   loop ;
 
 \ Read with no lock: another thread's activation or release of the task meanwhile
 \ only changes which chain the row joins.
@@ -1388,40 +1377,12 @@ TCB-CHUNK-BYTES CELL - TCB-REC-BYTES / constant TCB-POOL-N
    tcb TASK-JOIN-RELEASE ;
 
 \ ---- making and giving back pool tasks ---------------------------------------
-\ The link takes the head before the head moves to the first entry, so a
-\ walker reading the new head finds the whole run and the old list behind it.
-: LIST-PUSH ( n ^n ^n -- ) {: first:n link:^ head:^ :}
-   begin
-      head atomic@ dup link !
-      dup first head atomic-cas =
-   until ;
-
-\ A fresh mapping is zero: every record EMPTY and CLAIM-FREE. Its first record
-\ is the caller's before the chunk is published.
-: TCB-GROW ( -- n )
-   TCB-CHUNK-BYTES MEM:BYTES-ALLOC-LEN MEM:ALLOC-BYTES drop FFI:>CELL {: c:n :}
-   TCB-POOL-N 1 - 0 ?do
-      c i 1 + TCB-REC c i TCB-REC TCB-POOL-LINK !
-   loop
-   CLAIM-HELD c 0 TCB-REC TASK-N>PTR TCB-CLAIM !
-   c c TASK-N>PTR TCB-CHUNKS LIST-PUSH
-   c 0 TCB-REC c TCB-POOL-N 1 - TCB-REC TCB-POOL-LINK TCB-POOL LIST-PUSH
-   c 0 TCB-REC ;
-
-: TCB-TAKE? ( n -- bool ) {: rec:n :}
-   CLAIM-FREE CLAIM-HELD rec TASK-N>PTR TCB-CLAIM atomic-cas CLAIM-FREE = ;
-
-: TCB-TAKE ( -- n )
-   TCB-POOL atomic@
-   begin dup 0 <> while
-      dup TCB-TAKE? if exit then
-      TASK-N>PTR TASK-LINK@
-   repeat ;
-
 : TASK-NEW ( n -- ^n ) {: size:n :}
    size TASK-CHECK-SIZE
-   TCB-TAKE dup 0= if drop TCB-GROW then
-   TASK-N>PTR {: tcb:^ :}
+   TCBS [type] tcb-entry POOL:CLAIM {: n:n :}
+   TCBS n POOL:AT {: r:^tcb-entry :}
+   CLAIM-HELD r TCB-ENTRY-CLAIM atomic!
+   r BYTE-VIEW CELL-VIEW {: tcb:^ :}
    size tcb TCB.SIZE !
    tcb ;
 
@@ -1435,7 +1396,8 @@ TCB-CHUNK-BYTES CELL - TCB-REC-BYTES / constant TCB-POOL-N
 \ task in any state but EMPTY is rejected. The record is cleared before its claim
 \ says FREE, so TASK:NEW never takes a record holding the last task's rows.
 : TASK-FREE ( ^n -- ) {: tcb:^ :}
-   tcb TCB-POOLED? 0= if E-TASK-STATE throw then
+   TCBS tcb TCB>ENTRY POOL:NUMBER-OF {: n:n :}
+   n 0= if E-TASK-STATE throw then
    CLAIM-HELD CLAIM-FREEING tcb TCB-CLAIM atomic-cas CLAIM-HELD <> if
       E-TASK-STATE throw
    then
@@ -1445,7 +1407,8 @@ TCB-CHUNK-BYTES CELL - TCB-REC-BYTES / constant TCB-POOL-N
    then
    tcb EXIT-ROWS-FREE
    tcb TCB-CLEAR
-   CLAIM-FREE tcb TCB-CLAIM atomic! ;
+   CLAIM-FREE tcb TCB-CLAIM atomic!
+   TCBS n POOL:RELEASE ;
 
 \ ---- the three storage definers -----------------------------------------------
 \ A `create ... does> ( -- ^n ) ;` word, as TASK and FACILITY make, answers
