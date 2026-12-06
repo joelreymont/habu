@@ -113,26 +113,32 @@ A pass ends "Model checking completed. No error has been found."
 
 ## PgCancel
 
-`PgCancel.tla` models a PG connection row's cancel cell (`src/lib/pg.f`):
+`PgCancel.tla` models a PG connection's cancel cell (`src/lib/pg.f`):
 the PGcancelConn its owner makes at connect, which any task's CANCEL takes to
-dispatch through and gives back. The cell holds 0, obj, or obj|BUSY while a
-task dispatches. The owner makes the object into the cell once connected,
-or finishes one that cannot complete at once; at FINISH-SLOT, before or after
+dispatch through and gives back. The connection is an entry of the CONNS pool,
+free, held, open with a generation or closed: the owner claims it
+(CLAIM-CONN-SLOT), opens it once its PGconn is stored (CONNECT-START), and
+retires it at FINISH-SLOT (RETIRE-CONN-SLOT, whose hit vacates it and whose
+end releases it), or releases it unopened when the connect fails before its
+PGconn (RELEASE-CONN-SLOT); each POOL word is one step, with the meaning
+`Pool.tla` proves. The cell holds 0, obj, or obj|BUSY while a task
+dispatches. The owner makes the object into the cell once connected, or
+finishes one that cannot complete at once; at FINISH-SLOT, before or after
 the make, it empties the cell by atomic-cas and finishes what it took unless
-that was BUSY. A dispatcher names the row by a handle (NAMED-SLOT's reads of
-CONN-LIVE and CONN-GEN), takes the object by atomic-cas obj to obj|BUSY,
-dispatches and resets through it, and gives it back by atomic-cas obj|BUSY to
-obj, finishing it when that loses. The row may close and reopen for the
-owner's next connect between a dispatcher's naming and its take, and a
-finished object's address may be made again, so a take that read one object
-may win on the next. It proves that no object is finished twice
-(FinishedOnce), that no take wins and no dispatch or reset runs on a finished
-object (NoUseAfterFinish), and that every object made is finished (Finished).
-Every step is weakly fair. The header says why one atomic step per atomic@,
-atomic-cas or atomic! is sound. CANCEL-PENDING's own object, which never
-enters the cell, is left out. The bounds are two dispatchers making two
-CANCELs each and one owner connecting twice on one row, at two addresses:
-377,198 distinct states.
+that was BUSY. A dispatcher names the connection by a handle (NAMED-SLOT's
+POOL:FIND), takes the object by atomic-cas obj to obj|BUSY, dispatches and
+resets through it, and gives it back by atomic-cas obj|BUSY to obj, finishing
+it when that loses. The entry may close and reopen for the owner's next
+connect between a dispatcher's naming and its take, and a finished object's
+address may be made again, so a take that read one object may win on the
+next. It proves that no object is finished twice (FinishedOnce), that no take
+wins and no dispatch or reset runs on a finished object (NoUseAfterFinish),
+and that every object made is finished (Finished). Every step is weakly fair.
+The header says why one atomic step per atomic@, atomic-cas or atomic! and
+per POOL word is sound. CANCEL-PENDING's own object, which never enters the
+cell, is left out. The bounds are two dispatchers making two CANCELs each and
+one owner connecting twice on one entry, at two addresses: 286,878 distinct
+states.
 
 Check it from the repository root:
 
@@ -145,7 +151,7 @@ A pass ends "Model checking completed. No error has been found."
 Two mutants, each a copy of `PgCancel.tla` with one change, must fail: a drop
 that finishes the object even when it was BUSY violates NoUseAfterFinish, the
 dispatcher still holding it; a give-back that stores obj with no atomic-cas
-violates Finished, the object put back into a closed row's cell and never
+violates Finished, the object put back into a closed entry's cell and never
 finished.
 
 ## CopyExchange
@@ -612,39 +618,44 @@ fail: it violates Collected.
 
 ## PgRegistry
 
-`PgRegistry.tla` models PG's connection and result tables (`src/lib/pg.f`) as
-tasks claim, open, look up, finish and retire their rows; the two tables have
-one shape, so a row stands for a row of either, and `tab` says which table
-claimed it. A table is a run of segment cells, segment s holding
-ROWS_FIRST·2^s rows; a claim scans every installed segment, CASes the first
-free row's live, and maps and installs a segment by atomic-cas when it finds
-the cell empty, the loser freeing its own; past the last segment it throws
-E-CAPACITY, the end of the handle's row space. An open stores the owner, then
-the row's next generation, then a result's connection; a retire stores the
-exchange closed, the connection NoConn and the next generation, then frees
-live, unless the generation passed GMAX, which leaves the row spent. A result
-claimed and never filled is released with its generation kept. Lookups take
-any handle up to GMAX, forged ones included: CONN-SLOT's reads of live,
-generation and owner, each a step, after the handle's even-generation test and
-ROW-ADDR's read of the segment cell; NAMED-SLOT's reads are the first two.
-CLOSE's FINISH-SLOT scans the result rows, reading live and then the
-connection. It proves that no atomic-cas wins a row another task holds
-(OneClaimer); that an installed segment stays installed (RowsStay); that a
-row's generation is odd exactly while it is open (OddIsOpen); that no open
-hands out a generation the row handed out before (HandleNamesOne); that
-CONN-SLOT accepts a handle only for the task holding its row open with its
-generation (AcceptOwn) and no lookup accepts an even or spent generation
-(AcceptOdd); that every claimed row's exchange reads `closed` (ClaimedClosed),
-the premise Pg.tla's Claim takes; that FINISH-SLOT retires only its own task's
-filled results of the connection it closes (FinishOwn); that no step reads a
-row of a segment not installed (MappedReads); and that every claim ends
-(ClaimEnds). A claim's steps are weakly fair; a task's other steps are not.
-The header says why one atomic step per atomic-cas, release store or acquire
-load is sound on arm64 and x86-64, and which steps join. A scoped result's
-detach and CANCEL's use of the row NAMED-SLOT answers are left out. The bounds
-are two tasks, ROWS_FIRST = 1 and SEGMENTS = 2, three rows, and GMAX = 3, so a
-row opened twice is spent: 1,946,907 distinct states in 2 min 58 s on neubau
-with four workers.
+`PgRegistry.tla` models PG's connection and result records as entries of two
+POOL pools, CONNS and RESULTS (`src/lib/pg.f`), while tasks connect, run
+statements, fill, scope, clear and look up results, and close. CONNECT-START
+claims a connection entry, FILL-CONN-SLOT stores its owner and fields, and
+CONNECT-START opens it once its PGconn is stored, or RELEASE-CONN-SLOT vacates
+it and gives it back. A statement claims a result entry (CLAIM-RES-SLOT), which
+ARM-QUERY marks with its connection; QUERY-DONE's FILL-RES-SLOT stores the
+owner and connection, opens it and stores its handle; SCOPE-ENTER scopes it;
+CLEAR-SLOT and SCOPE-LEAVE retire it (RETIRE-RES-SLOT, whose hit is
+VACATE-RES); a failed send's CONN-LOST closes the connection, which gives it
+back. FINISH-SLOT reads POOL:BOUNDS and each entry's RES-CONN, and DROP-RESULT
+gives back a held result, detaches a scoped one and retires the rest;
+RETIRE-CONN-SLOT then retires the connection, VACATE-CONN in its hit.
+CONN-SLOT, LIVE? and RESULT-SLOT run POOL:FIND and then read the owner, on any
+handle, forged or stale. Each POOL word is one atomic step with the meaning
+`Pool.tla` proves, which proves the pool's own claims: one holder per held
+entry, FIND answering only the current open generation, a generation odd
+exactly while open, one RETIRE per generation, every entry mapped; they are not
+checked again here. PG's own steps are one step per shared read or write. It
+proves that CONN-SLOT, LIVE? and RESULT-SLOT accept a handle only for the task
+holding that entry open with that generation (AcceptOwn); that every claimed
+connection entry's exchange reads `closed` (ClaimedClosed), the premise
+Pg.tla's Claim takes; that FINISH-SLOT drops only results the closing task
+holds for the connection it closes, and leaves none of them held or open but a
+detached scoped one, the statement's held result included, and that its
+DROP-RESULT and RETIRE-CONN-SLOT retires hit, a miss there leaving another
+task's lookups running where TLC sees no deadlock (FinishOwn); that a
+scope's result stays open with its generation until SCOPE-LEAVE retires it
+(ScopeOpen); and that once every task is idle with its connection closed and no
+scope open, no connection or result entry is held or open (NoLeak). No step is
+fair and no liveness is checked: no PG step loops, and POOL's claim loop is
+`Pool.tla`'s. The header says why one step per POOL word and per plain read or
+store is sound on arm64 and x86-64, and which steps join. A task's second
+connection, NAMED-SLOT (whose answer CANCEL and the pipeline use), the
+pipeline, RES-PG and nested scopes are left out. The bounds are two tasks, two
+connection entries, three result entries, enough for one connection's open,
+scoped and in-flight results at once, and GenMax 3, so an entry opened twice is
+spent; the tasks' symmetry is used: 36,824,949 distinct states.
 
 Check it from the repository root:
 
@@ -654,13 +665,23 @@ Check it from the repository root:
 
 A pass ends "Model checking completed. No error has been found."
 
-Three mutants, each a copy of `PgRegistry.tla` with one change, must fail:
-an open storing the generation before the owner violates AcceptOwn, a task
-accepting its own handle on a row another task is opening; a fresh segment
-whose rows' connection is 0, not NoConn, violates FinishOwn, a close retiring
-a result row another task has claimed and not filled; a retire storing
-generation 0, not the next, violates HandleNamesOne, the row's next open
-handing out generation 1 again.
+Eight mutants, each a copy of `PgRegistry.tla` with one change, must fail.
+reg-owner: FILL-RES-SLOT opening before its owner store violates AcceptOwn,
+another task whose result the entry held before accepting a handle of the new
+generation. reg-noconn: VACATE-RES not storing NO-CONN before the release
+violates FinishOwn, a close dropping a result entry already given back, which
+another task may since hold. reg-held: DROP-RESULT skipping a held result
+violates FinishOwn, the closed connection's in-flight result left held, which
+NoLeak also forbids. reg-scoped: DROP-RESULT retiring a scoped result instead
+of detaching it violates ScopeOpen, the scope's result gone before SCOPE-LEAVE.
+reg-scope: SCOPE-LEAVE giving up its scope without retiring its result violates
+NoLeak, the result left open after its connection closes. reg-connleak: a
+failed connect's RELEASE-CONN-SLOT not giving its entry back violates NoLeak,
+the connection entry left held. reg-dropretire: DROP-RESULT taking a held
+result for an open one violates FinishOwn, its retire missing on the stale
+RES-HANDLE of an entry not open. reg-retireconn: RETIRE-CONN-SLOT leaving the
+task its handle violates FinishOwn, a second FINISH-SLOT retiring a generation
+the first already moved.
 
 ## GenioPool
 
