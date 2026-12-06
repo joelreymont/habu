@@ -1,8 +1,9 @@
 \ model.f - package MODEL, a Habu library: a client for model providers over
 \ CURL. Chat speaks OpenAI's Responses protocol; embeddings go to an
 \ OpenAI-shaped provider or Ollama's native route. A chat call answers a
-\ schema with one JSON object (CONTENT$) or offers tools and answers one tool
-\ call (OUTPUT$); COUNT-INPUT counts a chat request's input tokens without
+\ schema with one JSON object (CONTENT$), with WEB-SEARCH! after the
+\ provider's web searches (SEARCHES, SOURCES), or offers tools and answers one
+\ tool call (OUTPUT$); COUNT-INPUT counts a chat request's input tokens without
 \ generating, and COMPACT replaces its input with the provider's compacted
 \ window. The client's API key is read from the native credential store
 \ through SECRET, with a caller's journal and recorder and bounded inputs.
@@ -139,8 +140,9 @@ ENUM receive-rest reading dropping heading ;ENUM
 \ compaction replaces its parts and items with the window and keeps it
 \ finished).
 ENUM input-state none building broken finished ;ENUM
-\ What a call's reply answers: nothing set yet, its schema or its tools.
-ENUM reply-form none schema tools ;ENUM
+\ What a call's reply answers: nothing set yet, its schema, its schema after
+\ the provider's web searches (WEB-SEARCH!) or its tools.
+ENUM reply-form none schema search tools ;ENUM
 public
 \ HTTP-STATUS keeps the status of a 404, 401 or 403. E-CONFIG's REASON:TEXT$
 \ is `expected <e>, found <f>; <fix>`, or `<argument> L:C: …` for JSON or base64.
@@ -1572,6 +1574,27 @@ public
    s s" SCHEMA!'s schema" c FORM-BUF REPLACE-SOME
    construct reply-form schema c MODEL-CALL:FORM ! ;
 
+\ Rejects WEB-SEARCH! on a call whose form, named by the text, is no schema.
+: SEARCH-REJECT ( str -- )
+   {: fs:str :}
+   s" a schema set by SCHEMA!" fs
+   s" pass the reply's JSON schema to SCHEMA! before WEB-SEARCH!" CONFIG-REJECT ;
+
+\ The SCHEMA! call also offers the provider's hosted web search, which the
+\ model may use before it answers, and asks for the URLs its searches consulted
+\ (SOURCES). The next SCHEMA! or TOOLS! sets the form without it. A call with
+\ no schema set is E-CONFIG.
+: WEB-SEARCH! ( ^call -- )
+   {: c :}
+   c UNPREPARE drop
+   c MODEL-CALL:FORM @ MATCH reply-form
+      none OF s" " SEARCH-REJECT ENDOF
+      schema OF ENDOF
+      search OF ENDOF
+      tools OF s" TOOLS!'s tools" SEARCH-REJECT ENDOF
+   ;MATCH
+   construct reply-form search c MODEL-CALL:FORM ! ;
+
 \ The tools a call offers, a JSON array of OpenAI function tools checked when
 \ the request is finished; the last of SCHEMA! and TOOLS! decides its form.
 : TOOLS! ( str ^call -- )
@@ -2066,6 +2089,7 @@ private
    c MODEL-CALL:FORM @ MATCH reply-form
       none OF NO-FORM ENDOF
       schema OF c FORM$ s" SCHEMA!'s schema" CHECK-OBJECT ENDOF
+      search OF c FORM$ s" SCHEMA!'s schema" CHECK-OBJECT ENDOF
       tools OF c FORM$ s" TOOLS!'s tools" CHECK-TOOLS ENDOF
    ;MATCH ;
 
@@ -2103,6 +2127,23 @@ private
    JSON:WRITE-COMMA s" tools" c FORM$ JSON:WRITE-FIELD-RAW
    JSON:WRITE-COMMA s" tool_choice" s" required" JSON:WRITE-FIELD-S
    JSON:WRITE-COMMA s" parallel_tool_calls" false JSON:WRITE-FIELD-BOOL ;
+
+\ The provider's hosted web search as the call's one tool.
+: SEARCH-TOOL ( ^JSON:writer -- ^JSON:writer )
+   JSON:WRITE-COMMA s" tools" JSON:WRITE-KEY
+   JSON:WRITE-ARRAY-START
+   JSON:WRITE-OBJECT-START
+   s" type" s" web_search" JSON:WRITE-FIELD-S
+   JSON:WRITE-OBJECT-END
+   JSON:WRITE-ARRAY-END ;
+
+\ The web search tool, and the sources of its searches asked for in the reply.
+: SEARCH-MEMBERS ( ^JSON:writer -- ^JSON:writer )
+   SEARCH-TOOL
+   JSON:WRITE-COMMA s" include" JSON:WRITE-KEY
+   JSON:WRITE-ARRAY-START
+   s" web_search_call.action.sources" JSON:WRITE-STRING
+   JSON:WRITE-ARRAY-END ;
 
 \ The effort member, when the call sends one.
 : EFFORT-MEMBER ( ^JSON:writer ^call -- ^JSON:writer )
@@ -2196,6 +2237,7 @@ private
    c MODEL-CALL:FORM @ MATCH reply-form
       none OF NO-FORM ENDOF
       schema OF c SCHEMA-TAIL ENDOF
+      search OF c SCHEMA-TAIL SEARCH-MEMBERS ENDOF
       tools OF
          \ The reasoning items a later turn sends back.
          c TOOL-MEMBERS
@@ -2210,7 +2252,7 @@ private
 
 \ A count's body: the chat body's members the count endpoint takes, without
 \ store, stream, include, prompt_cache_key, prompt_cache_options, service_tier
-\ or max_output_tokens.
+\ or max_output_tokens; a search call's tool is counted with its schema.
 : COUNT-BODY ( ^call -- )
    {: c :}
    c BODY-OPEN
@@ -2222,6 +2264,7 @@ private
    c MODEL-CALL:FORM @ MATCH reply-form
       none OF NO-FORM ENDOF
       schema OF c SCHEMA-TAIL ENDOF
+      search OF c SCHEMA-TAIL SEARCH-TOOL ENDOF
       tools OF c TOOL-MEMBERS ENDOF
    ;MATCH
    JSON:WRITE-OBJECT-END drop
@@ -2326,7 +2369,17 @@ private
    MODEL-CALL:FORM @ MATCH reply-form
       none OF NO-FORM ENDOF
       schema OF s" schema" ENDOF
+      search OF s" schema" ENDOF
       tools OF s" tools" ENDOF
+   ;MATCH ;
+
+\ Whether the call's reply follows the provider's web searches.
+: SEARCHED? ( ^call -- bool )
+   MODEL-CALL:FORM @ MATCH reply-form
+      none OF false ENDOF
+      schema OF false ENDOF
+      search OF true ENDOF
+      tools OF false ENDOF
    ;MATCH ;
 
 \ A generation kind's journal kind and its endpoint; an embedding's is
@@ -2361,6 +2414,9 @@ private
    JSON:WRITE-OBJECT-END
    JSON:WRITE-COMMA s" instructions" c SYSTEM$ JSON:WRITE-FIELD-S
    shaped if JSON:WRITE-COMMA c FORM-KEY$ c FORM$ JSON:WRITE-FIELD-RAW then
+   shaped c SEARCHED? and if
+      JSON:WRITE-COMMA s" web_search" true JSON:WRITE-FIELD-BOOL
+   then
    JSON:WRITE-COMMA s" parts" c JOURNAL-PARTS$ JSON:WRITE-FIELD-RAW
    c ITEMS$ STR:LEN 0<> if
       JSON:WRITE-COMMA s" items" JSON:WRITE-KEY
@@ -3360,17 +3416,21 @@ TASK:+USER CHARGES ^charge
    st s" failed" JSON:STRING= if v c READ-FAILURE then
    st s" completed" JSON:STRING= 0= if E-RESPONSE throw then ;
 
+\ A schema reply's answer: its content, one JSON object.
+: READ-ANSWER ( JSON:value ^call -- )
+   {: v c :}
+   v c READ-OUTPUT
+   c CONTENT-BUF HELD c MODEL-CALL:CONTENT-U @ SPAN:TAKE SPAN:$
+   JSON:PARSE JSON:OBJECT? 0= if E-RESPONSE throw then ;
+
 : ACCEPT-CHAT ( JSON:value ^call -- )
    {: v c :}
    v JSON:OBJECT? 0= if E-RESPONSE throw then
    v c REPLY-STATUS
    c MODEL-CALL:FORM @ MATCH reply-form
       none OF E-RESPONSE throw ENDOF
-      schema OF
-         v c READ-OUTPUT
-         c CONTENT-BUF HELD c MODEL-CALL:CONTENT-U @ SPAN:TAKE SPAN:$
-         JSON:PARSE JSON:OBJECT? 0= if E-RESPONSE throw then
-      ENDOF
+      schema OF v c READ-ANSWER ENDOF
+      search OF v c READ-ANSWER ENDOF
       tools OF v c READ-TOOLS ENDOF
    ;MATCH ;
 
@@ -4608,8 +4668,9 @@ ENUM head-poll none fed spoiled answered failed ;ENUM
    ;MATCH ;
 
 
-\ The sha256 hex of the model, system text and schema or tools every
-\ generation request of a purpose starts with, NUL-separated.
+\ The sha256 hex of the model, system text, schema or tools and, on a
+\ WEB-SEARCH! call, the hosted search tool, which every generation request of
+\ a purpose starts with, NUL-separated.
 : PREFIX-HASH$ ( ^call -- str )
    {: c :}
    c HASH-WORK {: w :}
@@ -4619,6 +4680,7 @@ ENUM head-poll none fed spoiled answered failed ;ENUM
    w c SYSTEM$ SHA256-FEED
    w s\" \x00" SHA256-FEED
    w c FORM$ SHA256-FEED
+   c SEARCHED? if w s\" \x00web_search" SHA256-FEED then
    w w SHA256-CTX-BYTES + SHA256-END
    w SHA256-CTX-BYTES + w SHA256-CTX-BYTES + 32 + SHA256>HEX
    w SHA256-CTX-BYTES + 32 + 64 >str ;
@@ -6507,14 +6569,95 @@ public
    ;MATCH
    c CONTENT-BUF HELD c MODEL-CALL:CONTENT-U @ SPAN:TAKE SPAN:$ ;
 
-\ The output array of the chat reply last awaited or replayed, its own bytes,
-\ read and borrowed as CONTENT$ is; ITEM+ takes each item for the next turn.
-: OUTPUT$ ( ^call -- str )
+private
+
+\ The output array of the chat reply last awaited or replayed.
+: REPLY-OUTPUT ( ^call -- JSON:value )
    {: c :}
    c CONTENT$ drop
    c RESPONSE$ JSON:PARSE {: v :}
    v JSON:OBJECT? 0= if E-RESPONSE throw then
-   v s" output" MEMBER JSON:TEXT$ ;
+   v s" output" ARRAY-MEMBER ;
+
+public
+
+\ The output array of the chat reply last awaited or replayed, its own bytes,
+\ read and borrowed as CONTENT$ is; ITEM+ takes each item for the next turn.
+: OUTPUT$ ( ^call -- str ) REPLY-OUTPUT JSON:TEXT$ ;
+
+private
+
+: SEARCH-CALL? ( JSON:value -- bool )
+   TYPE-OF s" web_search_call" JSON:STRING= ;
+
+\ Whether seen, URLs each followed by a NUL byte, holds the URL.
+: SEEN? ( str str -- bool )
+   {: url:str seen:str :}
+   0 begin seen 0 rot STR:SPLIT-NEXT while
+      swap url STR:= if drop true exit then
+   repeat 2drop false ;
+
+\ Hands q the URL unless seen holds it, then keeps it in seen. An empty URL,
+\ or one holding a NUL byte, is E-RESPONSE.
+: HAND-URL ( str ^VEC:vector<u8> [ str -- ] -- )
+   {: url:str seen:^ q :}
+   url STR:LEN 0= if E-RESPONSE throw then
+   url 0 STR:INDEX-OF MATCH option
+      none OF ENDOF
+      some OF drop E-RESPONSE throw ENDOF
+   ;MATCH
+   url seen VEC:BYTES SEEN? if exit then
+   url seen VEC:APPEND
+   s\" \x00" seen VEC:APPEND
+   url q execute ;
+
+\ A source of type url hands its URL; a source of another type names none.
+: SOURCE ( JSON:value ^VEC:vector<u8> [ str -- ] -- )
+   {: v seen:^ q :}
+   v TYPE-OF s" url" JSON:STRING= 0= if exit then
+   v s" url" STRING-MEMBER [: seen q HAND-URL ;] JSON:WITH-STRING ;
+
+\ The URLs a web search call's action names: a search's sources, or the page
+\ an open_page or find action read.
+: ITEM-SOURCES ( JSON:value ^VEC:vector<u8> [ str -- ] -- )
+   {: v seen:^ q :}
+   v SEARCH-CALL? 0= if exit then
+   v s" /action/url" JSON:AT MATCH option
+      none OF ENDOF
+      some OF
+         dup JSON:STRING? 0= if E-RESPONSE throw then
+         [: seen q HAND-URL ;] JSON:WITH-STRING
+      ENDOF
+   ;MATCH
+   v s" /action/sources" JSON:AT MATCH option
+      none OF ENDOF
+      some OF
+         dup JSON:ARRAY? 0= if E-RESPONSE throw then
+         [: seen q SOURCE ;] JSON:EACH
+      ENDOF
+   ;MATCH ;
+
+: EACH-SOURCE ( JSON:value ^VEC:vector<u8> [ str -- ] -- )
+   {: out seen:^ q :}
+   out [: seen q ITEM-SOURCES ;] JSON:EACH ;
+
+public
+
+\ Hands q each URL the web search calls of the chat reply last awaited or
+\ replayed consulted: a search's sources and the page an open_page or find
+\ action read, once each, in reply order, read as CONTENT$ is. A source the
+\ reply names by no URL is skipped.
+: SOURCES ( ^call [ str -- ] -- )
+   {: c q :}
+   c REPLY-OUTPUT {: out :}
+   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: seen:^ :}
+   [: out seen q EACH-SOURCE ;] [: seen VEC:DELETE ;] finally ;
+
+\ The count of web search calls in the chat reply last awaited or replayed,
+\ read as CONTENT$ is.
+: SEARCHES ( ^call -- n )
+   {: c :}
+   0 c REPLY-OUTPUT [: SEARCH-CALL? if 1+ then ;] JSON:EACH ;
 
 \ Finishes the chat request built since PARTS-RESET as CHAT does before its
 \ journal lookup and answers the journal input a journal's get and put receive
@@ -6524,8 +6667,8 @@ public
 \ The next CHAT or START sends that request, or REPLAY restores a saved reply
 \ for it. Until then a call that changes the chat request (PARTS-RESET, TEXT+,
 \ CACHE-TEXT+, IMAGE+, ITEM+, PURPOSE!, PURPOSE-MODEL! and the generation
-\ model, base URL, system, schema, tools, effort, service tier, cache key,
-\ cache mode and output limit setters) or EMBED or START-EMBED discards it,
+\ model, base URL, system, schema, web search, tools, effort, service tier,
+\ cache key, cache mode and output limit setters) or EMBED or START-EMBED discards it,
 \ and it is built again from PARTS-RESET. Once CHAT, START or REPLAY takes it,
 \ one that faults leaves it finished and only PARTS-RESET discards it:
 \ PURPOSE! then JOURNAL-INPUT$, CHAT or START answer or send it again under

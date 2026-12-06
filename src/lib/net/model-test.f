@@ -608,6 +608,15 @@ $300000 constant BIG-U
    S\" {\qtype\q:\qmessage\q,\qid\q:\qmsg_1\q,\qrole\q:\qassistant\q,\qcontent\q:[{\qtype\q:\qrefusal\q,\qrefusal\q:\qcannot comply\q}]}" ;
 : OTHER-ITEM$ ( -- str )
    S\" {\qtype\q:\qweb_search_call\q,\qid\q:\qws_1\q,\qstatus\q:\qcompleted\q}" ;
+\ Two web search calls with the sources they consulted, the second repeating
+\ one of the first's and the first naming one by no URL.
+: SEARCH-1$ ( -- str )
+   S\" {\qtype\q:\qweb_search_call\q,\qid\q:\qws_1\q,\qstatus\q:\qcompleted\q,\qaction\q:{\qtype\q:\qsearch\q,\qquery\q:\qbeds\q,\qsources\q:[{\qtype\q:\qurl\q,\qurl\q:\qhttps://a.example/1\q},{\qtype\q:\qapi\q,\qname\q:\qoai-weather\q},{\qtype\q:\qurl\q,\qurl\q:\qhttps://b.example/2\q}]}}" ;
+: SEARCH-2$ ( -- str )
+   S\" {\qtype\q:\qweb_search_call\q,\qid\q:\qws_2\q,\qstatus\q:\qcompleted\q,\qaction\q:{\qtype\q:\qsearch\q,\qquery\q:\qbed maker\q,\qsources\q:[{\qtype\q:\qurl\q,\qurl\q:\qhttps://b.example/2\q},{\qtype\q:\qurl\q,\qurl\q:\qhttps://c.example/3\q}]}}" ;
+\ A web search call that opened a page, naming it by its action's URL.
+: SEARCH-3$ ( -- str )
+   S\" {\qtype\q:\qweb_search_call\q,\qid\q:\qws_3\q,\qstatus\q:\qcompleted\q,\qaction\q:{\qtype\q:\qopen_page\q,\qurl\q:\qhttps://d.example/4\q}}" ;
 
 
 \ A completed reply's members through its first output item, REASONING$.
@@ -696,6 +705,10 @@ $300000 constant BIG-U
    then
    s s" tool-other" STR:= if
       response [: TOOL-HEAD OTHER-ITEM$ NEXT-ITEM FUNCTION-CALL$ NEXT-ITEM REPLY-TAIL ;]
+      COMPLETED$ STREAMED true exit
+   then
+   s s" web-search" STR:= if
+      response [: TOOL-HEAD SEARCH-1$ NEXT-ITEM SEARCH-2$ NEXT-ITEM SEARCH-3$ NEXT-ITEM TEXT-ITEM$ NEXT-ITEM REPLY-TAIL ;]
       COMPLETED$ STREAMED true exit
    then
    false ;
@@ -4894,13 +4907,17 @@ variable GATE-OPENED   \ whether the gate let call 1's reply go
    s SB-APPEND S\" \q}]}" SB-APPEND ;
 
 
-\ The body of a schema call of the part "valid", into SB.
-: SCHEMA-REQUEST ( -- )
-   s" valid" REQUEST-HEAD
+\ A schema call's members from the end of its input up to its last, into SB.
+: SCHEMA-FORMAT ( -- )
    S\" ],\qtext\q:{\qformat\q:{\qtype\q:\qjson_schema\q,\qname\q:\qanswer\q," SB-APPEND
    S\" \qstrict\q:true,\qschema\q:" SB-APPEND
    SCHEMA$ SB-APPEND
-   s" }}}" SB-APPEND ;
+   s" }}" SB-APPEND ;
+
+
+\ The body of a schema call of the part "valid", into SB.
+: SCHEMA-REQUEST ( -- )
+   s" valid" REQUEST-HEAD SCHEMA-FORMAT s" }" SB-APPEND ;
 
 
 \ A call with parts and no items: its journal input, by which a saved record
@@ -5091,6 +5108,59 @@ variable GATE-OPENED   \ whether the gate let call 1's reply go
    a SB$ STR:= ASSERT ;
 
 
+\ A web search call's body: its schema, the provider's web search and the
+\ sources asked for, into SB.
+: SEARCH-REQUEST ( -- )
+   s" web-search" REQUEST-HEAD SCHEMA-FORMAT
+   S\" ,\qtools\q:[{\qtype\q:\qweb_search\q}]," SB-APPEND
+   S\" \qinclude\q:[\qweb_search_call.action.sources\q]}" SB-APPEND ;
+
+
+: SEARCH-ON ( n -- n ) M MODEL:WEB-SEARCH! ;
+: SOURCE+ ( str -- ) SB-APPEND s" |" SB-APPEND ;
+
+
+\ WEB-SEARCH! offers the provider's web search with the schema, asks for its
+\ searches' sources and names it in the journal input; SEARCHES counts the
+\ reply's web search calls and SOURCES hands each URL they consulted once, in
+\ order: a search's sources and the page an open_page action read.
+: SEARCH-BODY ( -- )
+   SCHEMA$ M MODEL:SCHEMA! M MODEL:WEB-SEARCH!
+   s" web-search" PREP
+   M MODEL:JOURNAL-INPUT$ {: a:str :}
+   s" schema" INPUT-HEAD SCHEMA$ SB-APPEND
+   S\" ,\qweb_search\q:true,\qparts\q:[{\qtype\q:\qinput_text\q,\qtext\q:\qweb-search\q}]}" SB-APPEND
+   a SB$ STR:= ASSERT
+   M MODEL:CHAT TRUE-CONTENT$ STR:= ASSERT
+   SEARCH-REQUEST MODEL-PEER:SENT$ SB$ STR:= ASSERT
+   M MODEL:SEARCHES 3 = ASSERT
+   SB-RESET M [: SOURCE+ ;] MODEL:SOURCES
+   SB$ s" https://a.example/1|https://b.example/2|https://c.example/3|https://d.example/4|" STR:= ASSERT ;
+
+
+\ SCHEMA! sets the form without web search, so a call sends neither member;
+\ WEB-SEARCH! after TOOLS! is E-CONFIG.
+: SEARCH-CLEARED ( -- )
+   M MODEL:WEB-SEARCH! SCHEMA$ M MODEL:SCHEMA!
+   CHAT
+   SCHEMA-REQUEST MODEL-PEER:SENT$ SB$ STR:= ASSERT
+   M MODEL:SEARCHES 0= ASSERT
+   TOOLS
+   0 [: SEARCH-ON ;]
+   s" expected a schema set by SCHEMA!, found `TOOLS!'s tools`; pass the reply's JSON schema to SCHEMA! before WEB-SEARCH!"
+   CONFIG-SAYS ;
+
+
+\ WEB-SEARCH! on a call with no schema set is E-CONFIG.
+: SEARCH-UNSET ( -- )
+   1 CALL {: c:^ :}
+   c MODEL:OPEN
+   0 [: drop 1 CALL MODEL:WEB-SEARCH! 0 ;]
+   s" expected a schema set by SCHEMA!, found an empty text; pass the reply's JSON schema to SCHEMA! before WEB-SEARCH!"
+   CONFIG-SAYS
+   c MODEL:CLOSE ;
+
+
 \ The record a tools call saved holds empty content and replays with no
 \ request and the same output.
 : TOOLS-REPLAY ( -- )
@@ -5123,8 +5193,9 @@ variable GATE-OPENED   \ whether the gate let call 1's reply go
 \ A count sends the members the count endpoint accepts in the chat body's
 \ order, with no store, stream, include, service_tier, prompt_cache_key,
 \ prompt_cache_options or max_output_tokens: a tools call its tools, one
-\ required call and no parallel calls, a schema call its text format. It
-\ answers the peer's count, the body's length.
+\ required call and no parallel calls, a schema call its text format, a
+\ search call its text format and the web search tool. It answers the peer's
+\ count, the body's length.
 : COUNT-BODY ( -- )
    TOOLS s" high" M MODEL:EFFORT!
    s" test:count" M MODEL:CACHE-KEY! s" flex" M MODEL:SERVICE-TIER!
@@ -5145,6 +5216,12 @@ variable GATE-OPENED   \ whether the gate let call 1's reply go
    S\" \qstrict\q:true,\qschema\q:" SB-APPEND SCHEMA$ SB-APPEND s" }}}" SB-APPEND
    MODEL-PEER:SENT$ SB$ STR:= ASSERT
    schema-n MODEL-PEER:SENT$ STR:LEN = ASSERT
+   M MODEL:WEB-SEARCH! s" valid" PREP
+   M MODEL:COUNT-INPUT drop
+   s" valid" COUNT-HEAD SCHEMA-FORMAT
+   S\" ,\qtools\q:[{\qtype\q:\qweb_search\q}]}" SB-APPEND
+   MODEL-PEER:SENT$ SB$ STR:= ASSERT
+   SCHEMA$ M MODEL:SCHEMA!
    s" " M MODEL:EFFORT! s" " M MODEL:CACHE-KEY! s" " M MODEL:SERVICE-TIER!
    s" " M MODEL:CACHE-MODE!
    0 M MODEL:MAX-OUTPUT! ;
@@ -6083,6 +6160,7 @@ $2000000 constant STALL-U
    SETUP ITEM-TURNS ITEM-ORDER ITEMS-ONLY ITEM-REJECTIONS PINNED
    M MODEL:CLOSE
    SETUP TOOLS-BODY FORM-LAST TOOLS-REJECTIONS TOOL-REPLIES TOOLS-JOURNAL TOOLS-REPLAY
+   SEARCH-BODY SEARCH-CLEARED SEARCH-UNSET
    M MODEL:CLOSE
    SETUP COUNT-BODY COUNT-THEN-CHAT COUNT-JOURNAL COUNT-PREPARED COUNT-TOO-LARGE COUNT-RESENT COUNT-RESULT
    M MODEL:CLOSE
