@@ -17,6 +17,11 @@
 \ runs afterwards still sees itself as SELF. An operation that may throw runs
 \ under `catch`. EMIT and WRITE skip that catch: their operations throw only a
 \ memory fault, and the catch that takes it puts ACTIVE-CELL back itself.
+\ Every operation but close, the funnel's write included, runs counted as a
+\ user of its device's row (ROWS:USE). Another task's CLOSE waits, yielding,
+\ until each returns, a blocked KEY or READ included, and runs the close
+\ operation only then, so closing cannot be what wakes one. A CLOSE of a
+\ device whose operation runs further up the closing task waits on itself.
 require src/lib/error.f
 require src/lib/prelude.f
 require src/lib/type/deftype.f
@@ -248,6 +253,12 @@ private
 : OUT-TERMINAL ( -- )
    0 OUT-PTR !  0 WRITE-PTR ! ;
 
+\ The handler OUTPUT! stores: the funnel routed ACTIVE-CELL's handle. A closed
+\ device's bytes go to the terminal, and so does the task's later output.
+: OUT-WRITE ( str -- )
+   DEVICES ACTIVE [: ROW-WRITE @ execute ;]
+   [: TERMINAL-WRITE OUT-TERMINAL ;] ROWS:USE ;
+
 public
 
 : OUTPUT@ ( -- device )
@@ -261,10 +272,8 @@ public
 : OUTPUT! ( device -- )
    DEVICE>N {: h:n :}
    h TERMINAL-ROW = if OUT-TERMINAL exit then
-   DEVICES h ROWS:FIND MATCH nullable
-      none OF E-STATE throw ENDOF
-      some OF ROW-WRITE @ WRITE>N WRITE-PTR ! ENDOF
-   ;MATCH
+   h >DEVICE OPEN? 0= if E-STATE throw then
+   [: OUT-WRITE ;] WRITE>N WRITE-PTR !
    h OUT-PTR ! ;
 
 : INPUT! ( device -- ) {: dev:device :}
@@ -299,22 +308,21 @@ private
 : BUSY-PTR ( -- ^n )
    data-base GENIO-ABI:BUSY-CELL + ;
 
-\ A cell whose device closed answers the terminal rather than throwing, as
-\ `type` does once the close cleared the task's routing cells.
-: LIVE-ROW ( n -- n ^row ) {: h:n :}
-   h TERMINAL-ROW = if TERMINAL-ROW TERMINAL-CELLS exit then
-   DEVICES h ROWS:FIND MATCH nullable
-      none OF TERMINAL-ROW TERMINAL-CELLS ENDOF
-      some OF h swap ENDOF
-   ;MATCH ;
+\ Runs body on the open row a handle names, counted as its user. A cell whose
+\ device closed runs it on the terminal rather than throwing, as `type` does.
+: USE-ROW ( R n [ R n ^row -- S ] -- S )
+   {: h:n body :}
+   h TERMINAL-ROW = if TERMINAL-ROW TERMINAL-CELLS body execute exit then
+   DEVICES h [: h swap body execute ;]
+   [: TERMINAL-ROW TERMINAL-CELLS body execute ;] ROWS:USE ;
 
-: OUT-ROW ( -- n ^row )
+: USE-OUT ( R [ R n ^row -- S ] -- S )
    INSTALL-TERMINAL
-   OUT-PTR @ LIVE-ROW ;
+   OUT-PTR @ swap USE-ROW ;
 
-: IN-ROW ( -- n ^row )
+: USE-IN ( R [ R n ^row -- S ] -- S )
    INSTALL-TERMINAL
-   IN-PTR @ LIVE-ROW ;
+   IN-PTR @ swap USE-ROW ;
 
 \ Everything the row was, undone, ending with the release.
 : RETIRE-ROW ( n n -- ) {: h:n n:n :}
@@ -325,15 +333,13 @@ private
    0 r ROW-FAULT !
    DEVICES n ROWS:RELEASE ;
 
-public
-
 \ EMIT and WRITE raise the funnel's guard for the same reason the funnel does:
 \ while a device's write runs, an `emit` or `type` INSIDE it must reach the
 \ terminal rather than call that write again. They do not read the guard --
 \ asking this layer for a device explicitly is not the implicit path the guard
 \ protects.
-: EMIT ( n -- ) {: c:n :}
-   OUT-ROW {: h:n r:^row :}
+: EMIT-ON ( n n ^row -- )
+   {: c:n h:n r:^row :}
    r FAULT-CHECK
    ACTIVE-PTR @ {: prev:n :}
    BUSY-PTR @ {: busy:n :}
@@ -341,8 +347,8 @@ public
    c r ROW-EMIT @ execute
    busy BUSY-PTR !  prev ACTIVE-PTR ! ;
 
-: WRITE ( str -- ) {: bytes:str :}
-   OUT-ROW {: h:n r:^row :}
+: WRITE-ON ( str n ^row -- )
+   {: bytes:str h:n r:^row :}
    r FAULT-CHECK
    ACTIVE-PTR @ {: prev:n :}
    BUSY-PTR @ {: busy:n :}
@@ -350,8 +356,8 @@ public
    bytes r ROW-WRITE @ execute
    busy BUSY-PTR !  prev ACTIVE-PTR ! ;
 
-: FLUSH ( -- )
-   OUT-ROW {: h:n r:^row :}
+: FLUSH-ON ( n ^row -- )
+   {: h:n r:^row :}
    ACTIVE-PTR @ {: prev:n :}
    h ACTIVE-PTR !
    [: r ROW-FLUSH @ execute ;] catch {: code:n :}
@@ -359,8 +365,8 @@ public
    code 0<> if code throw then
    r FAULT-CHECK ;
 
-: KEY ( -- n )
-   IN-ROW {: h:n r:^row :}
+: KEY-ON ( n ^row -- n )
+   {: h:n r:^row :}
    r FAULT-CHECK
    ACTIVE-PTR @ {: prev:n :}
    h ACTIVE-PTR !
@@ -368,8 +374,8 @@ public
    prev ACTIVE-PTR !
    code 0<> if code throw then ;
 
-: KEY? ( -- bool )
-   IN-ROW {: h:n r:^row :}
+: KEY?-ON ( n ^row -- bool )
+   {: h:n r:^row :}
    r FAULT-CHECK
    ACTIVE-PTR @ {: prev:n :}
    h ACTIVE-PTR !
@@ -377,8 +383,8 @@ public
    prev ACTIVE-PTR !
    code 0<> if code throw then ;
 
-: READ ( ^u8 n -- n ) {: bytes:^ cap:n :}
-   IN-ROW {: h:n r:^row :}
+: READ-ON ( ^u8 n n ^row -- n )
+   {: bytes:^ cap:n h:n r:^row :}
    r FAULT-CHECK
    ACTIVE-PTR @ {: prev:n :}
    h ACTIVE-PTR !
@@ -389,11 +395,32 @@ public
    code 0<> if code throw then
    nip ;
 
-\ A later device in the row has another generation, so this handle is then
-\ E-GENIO-STATE. The row is freed even when the close operation throws.
+public
+
+: EMIT ( n -- )
+   [: EMIT-ON ;] USE-OUT ;
+
+: WRITE ( str -- )
+   [: WRITE-ON ;] USE-OUT ;
+
+: FLUSH ( -- )
+   [: FLUSH-ON ;] USE-OUT ;
+
+: KEY ( -- n )
+   [: KEY-ON ;] USE-IN ;
+
+: KEY? ( -- bool )
+   [: KEY?-ON ;] USE-IN ;
+
+: READ ( ^u8 n -- n )
+   [: READ-ON ;] USE-IN ;
+
+\ E-GENIO-STATE for a closed handle, whatever its row holds now, and for the
+\ device of the operation that calls it. A throwing close still frees the row.
 : CLOSE ( device -- )
    DEVICE>N {: h:n :}
    h TERMINAL-ROW = if exit then
+   h ACTIVE = if E-STATE throw then
    DEVICES h ROWS:RETIRE {: n:n :}
    n 0= if E-STATE throw then
    ACTIVE-PTR @ {: prev:n :}
@@ -429,10 +456,8 @@ TASK:+USER IO-LINE ^VEC:vector<u8>
    [: LINE-REGISTER ;] catch {: code:n :}
    code 0<> if LINE-DISPOSE code throw then ;
 
-\ At most the buffer of one line, without its terminator. A filled buffer goes on
-\ at the next call, 0 when nothing is left; an empty line is 0, the end of input -1.
-: ACCEPT ( ^u8 n -- n ) {: bytes:^ cap:n :}
-   IN-ROW {: h:n r:^row :}
+: ACCEPT-ON ( ^u8 n n ^row -- n )
+   {: bytes:^ cap:n h:n r:^row :}
    r FAULT-CHECK
    ACTIVE-PTR @ {: prev:n :}
    h ACTIVE-PTR !
@@ -441,6 +466,11 @@ TASK:+USER IO-LINE ^VEC:vector<u8>
    prev ACTIVE-PTR !
    code 0<> if code throw then
    nip ;
+
+\ At most the buffer of one line, without its terminator. A filled buffer goes on
+\ at the next call, 0 when nothing is left; an empty line is 0, the end of input -1.
+: ACCEPT ( ^u8 n -- n )
+   [: ACCEPT-ON ;] USE-IN ;
 
 \ True when the line goes on past this chunk.
 : APPEND-CHUNK ( n -- bool ) {: got:n :}
@@ -460,7 +490,7 @@ public
 \ The terminal's line is the tty editor's own, with its history; another device's
 \ comes through its accept. NULL$ is the end of input, never an empty line.
 : READ-LINE ( -- str )
-   IN-ROW drop TERMINAL-ROW = if LINE-EDITOR:READ-LINE exit then
+   INPUT@ DEVICE>N TERMINAL-ROW = if LINE-EDITOR:READ-LINE exit then
    LINE-OPEN
    IO-LINE @ 0 VEC:RESIZE
    LINE-FILL 0= if NULL$ exit then

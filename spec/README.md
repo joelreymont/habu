@@ -656,40 +656,41 @@ handing out generation 1 again.
 ## GenioRows
 
 `GenioRows.tla` models GENIO's routing (`src/lib/genio-core.f`) over the rows
-of its ROWS table, as tasks open, route, write to and close devices. A
-device is its row's handle, a row, the generation its open made and the
-claim it came from; the terminal's handle is 0, which no OPEN answers. Each
-ROWS call is one step, since `Rows.tla` checks the races inside them. A row
-is FREE, CLAIMED or CLOSING (ROWS's HELD, split by whether a claim or a
-RETIRE holds it, which is the model's alone), OPEN or SPENT, and its
-generation is odd while OPEN and never wraps. DEVICE claims a FREE row
-(ROWS:CLAIM), then fills and opens it (ROWS:OPEN) in one step, making its
-generation odd and issuing the handle. CLOSE claims the close by ROWS:RETIRE,
-which compares the handle's generation and makes the row CLOSING in the next
-generation in one step; RETIRE-ROW then clears the closing task's OUT-CELL
-and WRITE-CELL where they hold the handle and gives the row back by
-ROWS:RELEASE, FREE, or SPENT when its next generation would pass GenMax,
-GEN-MAX in the code. OUTPUT! checks its handle (ROWS:FIND), then stores the
-row's write handler in WRITE-CELL and the handle in OUT-CELL; RESTORE-OUT of
-a closed handle routes to the terminal; and the output funnel calls
-WRITE-CELL. Any task may close or route to any handle DEVICE issued, a stale
-one included. It proves that a CLAIMED or OPEN row belongs to one open and
-no other row to any (OneOpen); that a handle OPEN? passes names the open
-that holds its row (OpenNamesOpen); that a close holds the row of the open
-its handle names, so a stale handle never closes a later open of its row
-(CloseOwn); and that a task with a device routed holds its write handler, so
-the funnel needs no fallback (RoutedHasHandler). WriteLive, that a write
-calls only an OPEN row's handler in the generation the task routed to, does
-not hold: a task routed to a device another task closes keeps calling the
-closed row's handler, since RETIRE-ROW clears only the closing task's cells
-and the funnel calls WRITE-CELL with no check of the handle. `GenioRows.cfg`
-leaves it out until the funnel checks the handle. A device's own operations, input
-routing, BUSY-CELL, the terminal's fd 1 and a build's rows are left out;
-`test/fixtures/file-objects/kept-genio.f` tests a build's rows. The bounds
-are three tasks, two rows and four claims in all, two tasks' opens each
-closed and claimed again, which every property's race needs, and GenMax 3,
-so a row opens twice and is then SPENT: 78,117 distinct states, the tasks
-taken as symmetric.
+of its ROWS table, as tasks open, route, write to and close devices. A device
+is its row's handle, a row, the generation its open made and the claim it came
+from; the terminal's handle is 0, which no OPEN answers. Each ROWS call is one
+step, but ROWS:RETIRE is two, its atomic step and the end of its wait, since
+`Rows.tla` checks the races inside them. A row is FREE, CLAIMED or CLOSING
+(ROWS's HELD, split by whether a claim or a RETIRE holds it, which is the
+model's alone), OPEN or SPENT, and its generation is odd while OPEN and never
+wraps. DEVICE claims a FREE row (ROWS:CLAIM), then fills and opens it
+(ROWS:OPEN) in one step, making its generation odd and issuing the handle.
+CLOSE claims the close by ROWS:RETIRE, which compares the handle's generation
+and makes the row CLOSING in the next generation in one step, then waits until
+the row's users read 0; RETIRE-ROW then clears the closing task's OUT-CELL and
+WRITE-CELL where they hold the handle and gives the row back by ROWS:RELEASE,
+FREE, or SPENT when its next generation would pass GenMax, GEN-MAX in the
+code. OUTPUT! checks its handle (ROWS:FIND), then stores GENIO's write word in
+WRITE-CELL and the handle in OUT-CELL; RESTORE-OUT of a closed handle routes
+to the terminal. The output funnel calls WRITE-CELL, which runs the routed
+device's write under ROWS:USE: one step checks that the handle's generation is
+open and counts the task as a user of the row, and the count drops when the
+row's write handler returns; on a miss the bytes go to the terminal and the
+task's OUT-CELL and WRITE-CELL are cleared. Any task may close or route to any
+handle DEVICE issued, a stale one included. It proves that a CLAIMED or OPEN
+row belongs to one open and no other row to any (OneOpen); that a handle OPEN?
+passes names the open that holds its row (OpenNamesOpen); that a close holds
+the row of the open its handle names, so a stale handle never closes a later
+open of its row (CloseOwn); and that while a write runs, the row its handle
+names is neither released nor claimed again and its handler is the one the
+handle's open stored, though another task's RETIRE may make it CLOSING
+meanwhile (WriteLive). A device's own operations,
+input routing, BUSY-CELL, WRITE-CELL (which changes only with OUT-CELL), the
+terminal's fd 1 and a build's rows are left out;
+`test/fixtures/file-objects/kept-genio.f` tests a build's rows. The bounds are
+three tasks, two rows and four claims in all, two tasks' opens each closed and
+claimed again, which every property's race needs, and GenMax 3, so a row opens
+twice and is then SPENT: 29,415 distinct states, the tasks taken as symmetric.
 
 Check it from the repository root:
 
@@ -699,11 +700,14 @@ tlc -workers 4 -metadir /tmp/habu-tlc -config spec/GenioRows.cfg spec/GenioRows.
 
 A pass ends "Model checking completed. No error has been found."
 
-Two mutants, each a copy of `GenioRows.tla` with one change, must fail:
+Three mutants, each a copy of `GenioRows.tla` with one change, must fail:
 CLOSE as a check of the handle, then a later step that closes the row while
 it is OPEN in any generation, violates CloseOwn, a stale handle closing a
 later open of its row; a fill that opens the row in generation 1, not the
-next, violates OpenNamesOpen, the row's first handle naming its second open.
+next, violates OpenNamesOpen, the row's first handle naming its second open;
+a write as a check that the handle is open, then a later step that calls the
+handler, with no count of users, violates WriteLive, another task's close
+releasing the row while the write runs.
 
 ## Rows
 

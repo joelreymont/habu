@@ -15,6 +15,9 @@
 \ Three tasks close one shared handle 1,000,000 times each, the winner opening
 \ the next; a stale handle's close never closes a later open of its row.
 \ A device's close operation reads its own state.
+\ A close waits for a write running on its device; the writer's next `type`
+\ reaches neither that device nor one opened in its row, but the terminal.
+\ A device's operation that closes its own device is E-GENIO-STATE.
 \ The REPL reads the current input device's lines, an empty one and one a word
 \ reads included, and ends at its end of input.
 \ Run: bin/hb --load src/lib/genio-test.f </dev/null
@@ -28,6 +31,7 @@ require src/lib/process.f
 require src/lib/pty-harness.f
 require src/lib/engine-candidate.f
 require src/lib/test/ending.f
+require src/lib/test/wait.f
 require src/lib/adt/result.f
 
 package GENIO-TEST
@@ -347,6 +351,89 @@ variable CLOSE-STATE
    GENIO:CLOSE
    CLOSE-STATE @ 77 T= ;
 
+\ ---- a close racing a write on its device -------------------------------------
+\ LIVE-A waits inside LIVE-D's write, reached by `type`, while LIVE-B closes
+\ LIVE-D; the free stack is last in, first out, so the next open takes its row.
+TASK:MIN-STACK TASK:TASK LIVE-A
+TASK:MIN-STACK TASK:TASK LIVE-B
+variable LIVE-D
+variable LIVE-STARTED
+variable LIVE-GO                       \ ends LIVE-A's first write
+variable LIVE-AGAIN                    \ lets LIVE-A write again
+variable D-WRITES
+variable D-CLOSES
+variable E-WRITES
+
+: LIVE-DEV ( -- GENIO:device )
+   LIVE-D @ GENIO:>DEVICE ;
+
+: D-WRITE ( str -- ) {: s:str :}
+   1 D-WRITES atomic-add drop
+   1 LIVE-STARTED atomic!
+   [: LIVE-GO atomic@ 0<> ;] TEST-WAIT:POLL ;
+
+: D-CLOSE ( -- ) 1 D-CLOSES atomic-add drop ;
+: E-WRITE ( str -- ) {: s:str :} 1 E-WRITES atomic-add drop ;
+
+: LIVE-A-BODY ( -- )
+   LIVE-DEV GENIO:OUTPUT!
+   s" " type
+   [: LIVE-AGAIN atomic@ 0<> ;] TEST-WAIT:POLL
+   s" " type
+   GENIO:OUTPUT@ GENIO:DEVICE>N TASK:RETURN ;
+
+: LIVE-B-BODY ( -- )
+   LIVE-DEV GENIO:CLOSE
+   0 TASK:RETURN ;
+
+\ WITH-IO selects its input first, so a closed device throws before the body.
+: LIVE-CLOSED? ( -- bool )
+   [: LIVE-DEV GENIO:TERMINAL [: ;] GENIO:WITH-IO ;] catch
+   GENIO:E-STATE = ;
+
+: LIVE-OPEN ( -- )
+   [: NO-EMIT ;] [: NO-KEY ;] [: NO-READY? ;] [: NO-READ ;]
+   [: D-WRITE ;] [: NO-ACCEPT ;] [: NOTHING ;] [: D-CLOSE ;] 0 GENIO:DEVICE
+   GENIO:DEVICE>N LIVE-D ! ;
+
+: T-WRITE-LIVE ( -- )
+   s" a close waits for a write on its device, whose writer goes on to the terminal" T-LABEL
+   0 LIVE-STARTED !  0 LIVE-GO !  0 LIVE-AGAIN !
+   0 D-WRITES !  0 D-CLOSES !  0 E-WRITES !
+   LIVE-OPEN
+   ['] LIVE-A-BODY LIVE-A TASK:ACTIVATE
+   LIVE-STARTED 1 LIVE-A TEST-WAIT:FOR-CELL
+   ['] LIVE-B-BODY LIVE-B TASK:ACTIVATE
+   [: LIVE-CLOSED? ;] TEST-WAIT:POLL
+   D-CLOSES atomic@ 0 T=
+   1 LIVE-GO atomic!
+   LIVE-B CHURN-JOIN
+   D-CLOSES @ 1 T=
+   [: E-WRITE ;] OUT-DEVICE {: e:GENIO:device :}
+   e ROW-OF LIVE-DEV ROW-OF T=
+   1 LIVE-AGAIN atomic!
+   LIVE-A TASK:JOIN MATCH result
+      ok OF GENIO:TERMINAL GENIO:DEVICE>N T= ENDOF
+      err OF 0 T= ENDOF
+   ;MATCH
+   D-WRITES @ 1 T=
+   E-WRITES @ 0 T=
+   e GENIO:CLOSE ;
+
+\ ---- an operation closing its own device -------------------------------------
+variable SELF-CODE
+
+: SELF-CLOSE ( str -- ) {: s:str :}
+   [: GENIO:SELF GENIO:CLOSE ;] catch SELF-CODE ! ;
+
+: T-CLOSE-SELF ( -- )
+   s" a device's operation that closes its own device is E-GENIO-STATE" T-LABEL
+   0 SELF-CODE !
+   [: SELF-CLOSE ;] OUT-DEVICE {: d:GENIO:device :}
+   GENIO:TERMINAL d [: s" " GENIO:WRITE ;] GENIO:WITH-IO
+   SELF-CODE @ GENIO:E-STATE T=
+   [: d GENIO:CLOSE ;] catch 0 T= ;
+
 \ ---- the worker ---------------------------------------------------------------
 \ The worker's line is released on its exit chain, which TASK:JOIN has run.
 : READER-BODY ( -- )
@@ -420,6 +507,8 @@ public
    T-MANY-DEVICES
    T-STALE-CLOSE
    T-CLOSE-STATE
+   T-WRITE-LIVE
+   T-CLOSE-SELF
    T-REPL-DEVICE
    T-REPORT ;
 
