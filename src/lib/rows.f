@@ -4,8 +4,8 @@
 \
 \ CONTRACT. A row is in one of four states.
 \ FREE: on the free stack; nobody touches it.
-\ HELD: CLAIM or RETIRE answered its number; only the task holding the
-\ number touches it, through AT, and passes it to OPEN or RELEASE.
+\ HELD: CLAIM or RETIRE answered its number; ROWS hands it to no other
+\ caller, so its holder may share it, and passes it to OPEN or RELEASE.
 \ OPEN: OPEN answered its handle; a task holding the handle reaches it by
 \ FIND, uncounted, or by USE, counted as a user until its quotation ends.
 \ Any holder of the handle may RETIRE it; the one call that wins holds the
@@ -23,9 +23,10 @@
 \ a table maps, never unlinked or unmapped, and START, which is saved.
 \
 \ A row's number counts on from its table's first number, set once at the
-\ table's first claim from START, which every fresh claim raises past its
-\ number; START is saved, so a built program's tables start past every
-\ number its build claimed and a handle kept from the build names no row.
+\ table's first claim from START, which every OPEN raises past its number;
+\ START is saved, so a built program's tables start past every number its
+\ build opened and a handle kept from the build names no row. A claim leaves
+\ START alone, so rows never opened leave a built program as it was.
 \ Rows are in chunks: chunk k holds 64 << k rows, as many as all the chunks
 \ before it and 64 more, and directory slot k holds chunk k. Offset o (the
 \ number less the first) is in slot k, the bit length of (o >> 6) + 1 less
@@ -195,7 +196,7 @@ CAST: CHUNK>N ( ^u8 -- n )
    begin tb TABLE-UNUSED atomic@ dup tb swap FRESH-AT 0= while
       drop
    repeat
-   tb TABLE-FIRST @ +  dup RAISE-START ;
+   tb TABLE-FIRST @ + ;
 
 \ The state cell of the row a handle's number names, none when no claim
 \ took the number.
@@ -302,6 +303,7 @@ public
 \ Makes a held, filled row findable and answers its handle. An add, not a
 \ store: a stale USE may be moving the users half.
 : OPEN ( ^table<t> n -- n ) {: tb:^ n:n :}
+   n RAISE-START
    GEN-ONE tb n STATE atomic-add GEN-OF 1+
    GEN-SHIFT lshift n or ;
 

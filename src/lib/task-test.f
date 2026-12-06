@@ -2403,7 +2403,7 @@ variable BIND-PAIR-Q-WON
 $30 constant NEW-N                   \ past one pool chunk of 42 records
 300 constant NEW-ROUNDS
 400 constant NEW-HOLD-N              \ tasks held at once, two AT-EXIT rows each
-NEW-HOLD-N 2 * constant NEW-HELD-ROWS  \ past one chunk of 682 run rows
+NEW-HOLD-N 2 * constant NEW-HELD-ROWS  \ run rows, past ROWS's first chunks
 TASK:SEMAPHORE NEW-GATE
 TASK:MIN-STACK TASK:TASK NEW-MAKER
 NEW-HOLD-N TYPED-BUFFER NEW-TASKS ^n
@@ -2548,7 +2548,7 @@ variable NEW-STRAY
    NEW-HOLD-N 0 ?do i NEW-TASKS @ TASK:FREE loop ;
 
 : TASK-TEST-EXIT-GROW ( -- )
-   s" tasks holding more AT-EXIT rows than a chunk run each cleanup once" T-LABEL
+   s" tasks holding many AT-EXIT rows run each cleanup once" T-LABEL
    EXIT-HOLD-ROUND 0 T=
    s" rows given back serve the next round" T-LABEL
    EXIT-HOLD-ROUND 0 T= ;

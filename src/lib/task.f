@@ -38,26 +38,24 @@
 \ whatever order its load's tasks registered in. A task's cleanups are two
 \ chains of rows, the run ones and the declared ones. Each quotation is stored
 \ AS a quotation into storage declared to hold one: the checker's
-\ proven-quotation store, never a cell cast back to code. A row's link holds
-\ the next row of its chain plus one, and TCB.EXIT-RUN and TCB.EXIT-SLOT the
-\ head row of the run and the declared chain plus one; zero ends a chain or
-\ means no cleanup. A row belongs to one (task, quotation) pair until TASK:FREE
-\ gives the task back: a registration serves later activations and a quotation
-\ held in either chain never gets a second row, so a defined task's rows cannot
-\ leak. A declared registration of a quotation a run row holds takes a table row
-\ while the table has room, and the run row keeps its link with the empty
-\ quotation. TASK:FREE moves a NEW task's rows, all run rows, onto
-\ TASK-EXIT-FREE, which a run registration takes from first. A row's owed mark,
-\ 1 or 0, says its cleanup is owed a run in this task's ending; every change to
-\ a row or its mark is made under TASK-EXIT-LOCK. AT-EXIT of a quotation marks
-\ its row owed, taking a row when it has none. The cleanups run in the task's
-\ own thread, after the body has returned or its throw has been recorded. The
-\ ending marks every row of both chains owed, then clears the mark of the first
-\ owed row and runs it, until none is owed: the run rows come first, newest
-\ first, then the declared ones, newest first. A cleanup registered while they
-\ run runs in this ending, one registered again after it ran runs again, and a
-\ registration runs once. Every one of them runs, whatever the ones before it
-\ did. TASK:FREE leaves each row it frees not owed.
+\ proven-quotation store, never a cell cast back to code. A row's link holds the
+\ next row of its chain plus one, and TCB.EXIT-RUN and TCB.EXIT-SLOT the head
+\ row of the run and the declared chain plus one; zero ends a chain or means no
+\ cleanup. A row belongs to one (task, quotation) pair until TASK:FREE gives the
+\ task back: a registration serves later activations and a quotation held in
+\ either chain never gets a second row, so a defined task's rows cannot leak. A
+\ declared registration of a quotation a run row holds takes a table row while
+\ the table has room, and the run row keeps its link with the empty quotation.
+\ A row's owed mark, 1 or 0, says its cleanup is owed a run in this task's
+\ ending; every change to a row or its mark is made under TASK-EXIT-LOCK.
+\ AT-EXIT of a quotation marks its row owed, taking a row when it has none. The
+\ cleanups run in the task's own thread, after the body has returned or its
+\ throw has been recorded. The ending marks every row of both chains owed, then
+\ clears the mark of the first owed row and runs it, until none is owed: the run
+\ rows come first, newest first, then the declared ones, newest first. A cleanup
+\ registered while they run runs in this ending, one registered again after it
+\ ran runs again, and a registration runs once. Every one of them runs, whatever
+\ the ones before it did. TASK:FREE leaves each row it frees not owed.
 \
 \ CALLBACK ROWS. The engine's thunk claims a row before it reads the region,
 \ so a region stays mapped while a row names it: TASK-END, the only word that
@@ -318,9 +316,10 @@ host
 \ A row's record comes first, so the row's address is its handle's.
 STRUCTURE sem-row DERIVE addr
    BUFFER rec SEMAPHORE-BYTES
-   FIELD handle n
+   FIELD live n
 ;STRUCTURE
 
+\ A row stays HELD, shared by its semaphore's tasks, from SEM-NEW to SEM-FREE.
 TYPED-VARIABLE SEMS ROWS:table<sem-row> SCRATCH-ONLY
 
 CAST: SEM>ROW ( sem -- ^sem-row )
@@ -328,17 +327,16 @@ CAST: SEM>ROW ( sem -- ^sem-row )
 : SEM-NEW ( -- sem )
    SEMS [type] sem-row ROWS:CLAIM {: n:n :}
    SEMS n ROWS:AT {: r:^sem-row :}
-   SEMS n ROWS:OPEN r SEM-ROW-HANDLE !
+   1 r SEM-ROW-LIVE !
    r BYTE-VIEW CELL-VIEW >SEM ;
 
-\ The caller has ended its waiters. One RETIRE of the row's handle wins, so a
-\ record is destroyed and given back once, before a next owner can claim it;
-\ it is given back even when the destroy throws.
+\ The caller has ended its waiters. The live cell's atomic-cas lets one free
+\ of a record destroy it and give it back, before a next owner can claim it.
 : SEM-FREE ( sem -- ) {: s:sem :}
    s SEM>ROW {: r:^sem-row :}
-   SEMS r ROWS:NUMBER-OF 0= if E-TASK-SEM-POOL throw then
-   SEMS r SEM-ROW-HANDLE @ ROWS:RETIRE {: n:n :}
+   SEMS r ROWS:NUMBER-OF {: n:n :}
    n 0= if E-TASK-SEM-POOL throw then
+   1 0 r SEM-ROW-LIVE atomic-cas 1 <> if E-TASK-SEM-POOL throw then
    [: s SEM-DESTROY ;] [: SEMS n ROWS:RELEASE ;] finally ;
 
 : TASK-PARK-SEM ( ^n -- sem )
@@ -466,34 +464,29 @@ HB-TARGET-LINUX? HB-TARGET-WINDOWS? or 0= [if]
 
 \ THE ROWS GROW WITH THE TASKS THAT USE THEM. The first TASK-EXIT-TABLE-N rows
 \ are this package's storage, for declared registrations: TASK-EXIT-QT and
-\ TASK-EXIT-LINK, which a program carries, and TASK-EXIT-OWED, scratch. The run
-\ rows follow them, in mapped chunks of EXIT-CHUNK-ROWS, the growth unit and not
-\ a cap: the next chunk's address, the index of its first row, then rows of a
-\ quotation cell, a link cell and an owed cell. A declared registration past the
-\ table takes a run row, runs as one, and no program carries it (EXIT-SPILL).
-\ Rows never move while the process runs, so an index a chain holds stays valid
-\ under a reader.
+\ TASK-EXIT-LINK, which a program carries, and TASK-EXIT-OWED, scratch. Index
+\ TASK-EXIT-TABLE-N + k is row number k of the ROWS table RUN-ROWS. A declared
+\ registration past the table takes a run row, runs as one, and no program
+\ carries it (EXIT-SPILL). Rows never move while the process runs, so an index
+\ a chain holds stays valid under a reader.
 $80 constant TASK-EXIT-TABLE-N
 TASK-EXIT-TABLE-N TYPED-BUFFER TASK-EXIT-QT [ -- ]
 create TASK-EXIT-LINK TASK-EXIT-TABLE-N TASK-ZERO-CELLS,
 create TASK-EXIT-OWED TASK-EXIT-TABLE-N cells SCRATCH-ALLOT
 \ The table rows handed out.
 variable TASK-EXIT-N
-\ The run rows ever handed out, freed rows included.
-SCRATCH-VARIABLE RUN-N
-\ The first run row TASK:FREE gave back, plus one; 0 is none. A free row's link
-\ names the next free row the same way.
-SCRATCH-VARIABLE TASK-EXIT-FREE
 SCRATCH-VARIABLE TASK-EXIT-LOCK
-\ The newest chunk, as a number; 0 is none.
-SCRATCH-VARIABLE EXIT-CHUNKS
-\ A chunk's address once a run row serves a declared registration, else 0: an
+\ A run row's address once one serves a declared registration, else 0: an
 \ address cell, so the linker rejects a file whose top level left one here.
 variable EXIT-SPILL   EXIT-SPILL ptr-cell-mark
-$4000 constant EXIT-CHUNK-BYTES
-3 cells constant EXIT-ROW-BYTES
-2 cells constant EXIT-CHUNK-HEAD
-EXIT-CHUNK-BYTES EXIT-CHUNK-HEAD - EXIT-ROW-BYTES / constant EXIT-CHUNK-ROWS
+
+STRUCTURE run-row DERIVE addr
+   FIELD qt [ -- ]
+   FIELD link n
+   FIELD owed n
+;STRUCTURE
+
+TYPED-VARIABLE RUN-ROWS ROWS:table<run-row> SCRATCH-ONLY
 
 \ The one cell a registration compares against. The checker rejects `=` on two
 \ quotations (E-MISMATCH, "expected n n actual [ -- ] [ -- ]"), but a quotation
@@ -541,29 +534,16 @@ TYPED-VARIABLE TASK-EXIT-SCRATCH [ -- ] SCRATCH-ONLY
 : EXIT-HEAD ( n ^n -- ^n ) {: idx:n tcb:^ :}
    idx TASK-EXIT-TABLE-N < if tcb TCB.EXIT-SLOT else tcb TCB.EXIT-RUN then ;
 
-: EXIT-CHUNK-FIRST ( n -- n )
-   CELL + TASK-N>PTR @ ;
-
-: EXIT-ROWS-END ( -- n )
-   EXIT-CHUNKS atomic@ dup 0= if drop TASK-EXIT-TABLE-N exit then
-   EXIT-CHUNK-FIRST EXIT-CHUNK-ROWS + ;
-
-\ The address of a row past the table. Chunks are newest first and each starts
-\ where the one before it ended, so the first chunk starting at or below the
-\ index holds it.
-: EXIT-ROW-AT ( n -- n ) {: idx:n :}
-   EXIT-CHUNKS atomic@
-   begin dup EXIT-CHUNK-FIRST idx > while TASK-N>PTR @ repeat
-   {: c:n :}
-   c EXIT-CHUNK-HEAD + idx c EXIT-CHUNK-FIRST - EXIT-ROW-BYTES * + ;
+: EXIT-RUN-ROW ( n -- ^run-row )
+   TASK-EXIT-TABLE-N - RUN-ROWS swap ROWS:AT ;
 
 : TASK-EXIT-LINK-AT ( n -- ^n ) {: idx:n :}
    idx TASK-EXIT-TABLE-N < if TASK-EXIT-LINK CELL-VIEW idx cells + exit then
-   idx EXIT-ROW-AT CELL + TASK-N>PTR ;
+   idx EXIT-RUN-ROW RUN-ROW-LINK ;
 
 : EXIT-OWED-AT ( n -- ^n ) {: idx:n :}
    idx TASK-EXIT-TABLE-N < if TASK-EXIT-OWED CELL-VIEW idx cells + exit then
-   idx EXIT-ROW-AT 2 cells + TASK-N>PTR ;
+   idx EXIT-RUN-ROW RUN-ROW-OWED ;
 
 : EXIT-OWE ( n -- )
    1 swap EXIT-OWED-AT ! ;
@@ -576,43 +556,36 @@ TYPED-VARIABLE TASK-EXIT-SCRATCH [ -- ] SCRATCH-ONLY
 
 : EXIT-QT ( n -- ^[ -- ] ) {: idx:n :}
    idx TASK-EXIT-TABLE-N < if idx TASK-EXIT-QT exit then
-   idx EXIT-ROW-AT TASK-N>PTR TASK-CELL>XT-SLOT ;
+   idx EXIT-RUN-ROW RUN-ROW-QT ;
 
 : TASK-EXIT-QT-CELL ( n -- n )
    EXIT-QT BYTE-VIEW CELL-VIEW @ ;
 
-\ Registration, growth, giving rows back, the owed marks and the scratch cell
-\ above: TASK-RUN-EXIT reads its chains under it and runs a cleanup outside it.
+\ Registration, giving rows back, the owed marks and the scratch cell above:
+\ TASK-RUN-EXIT reads its chains under it and runs a cleanup outside it.
 : TASK-EXIT-LOCK-GET ( -- )
    begin 0 1 TASK-EXIT-LOCK atomic-cas 0= until ;
 
 : TASK-EXIT-UNLOCK ( -- )
    0 TASK-EXIT-LOCK atomic! ;
 
-\ The caller holds the lock, so the row it is handed is its own.
-: EXIT-ROW-POP ( -- n )
-   TASK-EXIT-FREE @ dup 0 <> if
-      1 - dup TASK-EXIT-LINK-AT @ TASK-EXIT-FREE ! exit
-   then
-   drop
-   RUN-N @ dup 1 + RUN-N !  TASK-EXIT-TABLE-N + ;
+\ Never under the lock: a claim may map a chunk, which may block or throw.
+: EXIT-RUN-CLAIM ( -- n )
+   RUN-ROWS [type] run-row ROWS:CLAIM ;
 
-\ A run row no chain holds, and true; false when every row the chunks hold is in
-\ a chain, the caller's cue to grow. The count is checked before it moves, so
-\ RUN-N never counts a row past the chunks.
-: EXIT-RUN-NEXT ( -- n bool )
-   TASK-EXIT-FREE @ 0= RUN-N @ TASK-EXIT-TABLE-N + EXIT-ROWS-END >= and if
-      0 false exit
-   then
-   EXIT-ROW-POP true ;
+\ Gives back run row number n; 0 is none.
+: EXIT-RUN-RELEASE ( n -- )
+   dup 0= if drop exit then
+   RUN-ROWS swap ROWS:RELEASE ;
 
-\ The flag is true for a declared registration. A row and true, or false, the
-\ caller's cue to grow.
-: TASK-EXIT-NEXT ( bool -- n bool ) {: declared:bool :}
+\ The flag is true for a declared registration, n a run row number
+\ EXIT-RUN-CLAIM answered, or 0. The row the registration takes and true: a
+\ table row while the table has room, else run row n; false when n is 0.
+: TASK-EXIT-NEXT ( n bool -- n bool ) {: run:n declared:bool :}
    declared TASK-EXIT-N @ TASK-EXIT-TABLE-N < and if
       TASK-EXIT-N @ dup 1 + TASK-EXIT-N ! true exit
    then
-   EXIT-RUN-NEXT ;
+   run TASK-EXIT-TABLE-N + run 0<> ;
 
 \ The first row of the chain the test takes, and true; false when it takes none.
 : EXIT-CHAIN-FIND ( n [ n -- bool ] -- n bool ) {: q :}
@@ -644,11 +617,13 @@ TYPED-VARIABLE TASK-EXIT-SCRATCH [ -- ] SCRATCH-ONLY
 
 \ The row serves a registration, declared where the flag is true, and owes it.
 : EXIT-SERVE ( n bool -- ) {: idx:n declared:bool :}
-   declared idx TASK-EXIT-TABLE-N >= and if EXIT-CHUNKS @ EXIT-SPILL ! then
+   declared idx TASK-EXIT-TABLE-N >= and if
+      idx EXIT-RUN-ROW PTR>N EXIT-SPILL !
+   then
    idx EXIT-OWE ;
 
-\ Gives every row of a NEW task, all in its run chain, back to TASK-EXIT-FREE,
-\ not owed, for TASK:FREE. The task has ended and been released, so no thread
+\ Gives every row of a NEW task, all in its run chain, back to RUN-ROWS, not
+\ owed, for TASK:FREE. The task has ended and been released, so no thread
 \ runs the chain; the lock orders this against a registration on any task.
 : EXIT-ROWS-FREE ( ^n -- ) {: tcb:^ :}
    TASK-EXIT-LOCK-GET
@@ -657,8 +632,7 @@ TYPED-VARIABLE TASK-EXIT-SCRATCH [ -- ] SCRATCH-ONLY
       1 -
       dup EXIT-PAY
       dup TASK-EXIT-LINK-AT @ swap
-      TASK-EXIT-FREE @ over TASK-EXIT-LINK-AT !
-      1 + TASK-EXIT-FREE !
+      TASK-EXIT-TABLE-N - EXIT-RUN-RELEASE
    repeat
    drop
    0 tcb TCB.EXIT-RUN !
@@ -971,19 +945,6 @@ TCB-CHUNK-BYTES CELL - TCB-REC-BYTES / constant TCB-POOL-N
    TASK-CHAIN@ FFI:>CELL CHAIN-QUEUES-FORGET
    TCB-POOL atomic@ CHAIN-QUEUES-FORGET ;
 
-\ Maps outside the lock, since a mapping may block or throw, and appends under
-\ it: the chunk starts where the rows end, and its header (first row index, link
-\ to the chunk before) is stored before the release store that publishes it to
-\ EXIT-ROW-AT, which TASK-RUN-EXIT-ONE calls outside the lock.
-\ Two registrations growing at once append two chunks.
-: EXIT-GROW ( -- )
-   EXIT-CHUNK-BYTES MEM:BYTES-ALLOC-LEN MEM:ALLOC-BYTES drop FFI:>CELL {: c:n :}
-   TASK-EXIT-LOCK-GET
-   EXIT-ROWS-END c CELL + TASK-N>PTR !
-   EXIT-CHUNKS @ c TASK-N>PTR !
-   c EXIT-CHUNKS atomic!
-   TASK-EXIT-UNLOCK ;
-
 \ Read with no lock: another thread's activation or release of the task meanwhile
 \ only changes which chain the row joins.
 : EXIT-DECLARED? ( ^n -- bool ) {: tcb:^ :}
@@ -998,17 +959,20 @@ TCB-CHUNK-BYTES CELL - TCB-REC-BYTES / constant TCB-POOL-N
 \ task, the program from its starter) both land.
 : TASK-AT-EXIT ( [ -- ] ^n -- ) {: q tcb:^ :}
    tcb EXIT-DECLARED? {: declared:bool :}
+   0
    begin
       TASK-EXIT-LOCK-GET
       q TASK-EXIT-SCRATCH !
       declared TASK-EXIT-N @ TASK-EXIT-TABLE-N < and if tcb EXIT-BLANK then
-      tcb TASK-EXIT-HELD if declared EXIT-SERVE TASK-EXIT-UNLOCK exit then
+      tcb TASK-EXIT-HELD if
+         declared EXIT-SERVE TASK-EXIT-UNLOCK EXIT-RUN-RELEASE exit
+      then
       drop
-      declared TASK-EXIT-NEXT 0=
+      dup declared TASK-EXIT-NEXT 0=
    while
-      drop TASK-EXIT-UNLOCK EXIT-GROW
+      2drop TASK-EXIT-UNLOCK EXIT-RUN-CLAIM
    repeat
-   {: idx:n :}
+   nip {: idx:n :}
    q idx EXIT-QT !
    idx declared EXIT-SERVE
    idx tcb EXIT-HEAD {: head:^ :}
