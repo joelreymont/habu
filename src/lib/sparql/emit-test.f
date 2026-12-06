@@ -3300,6 +3300,17 @@ HEAVY-SLICE-READ
    s\" SELECT ?s WHERE { ?s <urn:a> ?o FILTER(?o IN (\"\"" s\" ,\"\""
    s" )) }" HEAVY-REPEATED ;
 
+\ An OPTIONAL's BIND of no copy is a column of a lateral table on the
+\ group's FROM, so a FILTER after the OPTIONAL reads it strictly.
+: TEST-OPTIONAL-BIND ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   s" an OPTIONAL's BIND is a lateral column" T-LABEL
+   s\" SELECT ?s WHERE { ?t <urn:a> ?u OPTIONAL { ?s <urn:a> ?o BIND(STR(?o) AS ?k) } FILTER(?k = \"x\") }"
+   al DIGEST-STORE al PAIR-SQL {: sql:str :}
+   sql s" AS t1 CROSS JOIN LATERAL (SELECT (sparql.str(t.txt_term(t1.v3))) AS v4) AS t2) ON true WHERE sparql.equal(t2.v4,$2)"
+   STR:COUNT-SUB 1 T=
+   sql s" CASE WHEN" STR:COUNT-SUB 0 T= ;
+
 \ A constant met through a column's digest, of each lowered and unlowered
 \ form, IN and `=`.
 : TEST-DIGEST-HEAVY ( ^ARENA:arena -- ) {: arena:^ :}
@@ -3326,14 +3337,14 @@ HEAVY-SLICE-READ
    s\" SELECT ?s WHERE { ?s <urn:a> ?o FILTER(?o = \"x\") }" one al PAIR-SQL
    s" t1.o = t.txt($1) AND md5(t1.o) = md5(t.txt($1))" STR:COUNT-SUB 1 T=
    s" a column renamed through a derived table keeps its digest" T-LABEL
-   s\" SELECT ?s WHERE { VALUES ?o {\"x\"} OPTIONAL { ?s <urn:a> ?o BIND(?s AS ?k) } }"
-   one al PAIR-SQL s" AND md5(t3.v0) = md5(t.txt(t2.v0))" STR:COUNT-SUB 1 T=
+   s\" SELECT ?s WHERE { VALUES ?o {\"x\"} OPTIONAL { { SELECT ?s ?o WHERE { ?s <urn:a> ?o } } } }"
+   one al PAIR-SQL s" AND md5(t3.v0) = md5(t.txt(t4.v0))" STR:COUNT-SUB 1 T=
    s\" SELECT ?s WHERE { VALUES ?o {\"x\"} MINUS { ?s <urn:a> ?o } }"
    one al PAIR-SQL s" AND md5(t3.v0) = md5(t.txt(t2.v0))" STR:COUNT-SUB 1 T=
-   s\" SELECT ?s WHERE { ?t <urn:a> ?u OPTIONAL { ?s <urn:a> ?o BIND(?s AS ?k) FILTER(?o = \"x\") } }"
-   one al PAIR-SQL s" AND md5(t3.v3) = md5(t.txt($1))" STR:COUNT-SUB 1 T=
-   s\" SELECT ?s WHERE { ?t <urn:a> ?u OPTIONAL { ?s <urn:a> ?o BIND(?s AS ?k) } FILTER(?o = \"x\") }"
-   one al PAIR-SQL s" AND md5(t3.v3) = md5(t.txt($1))" STR:COUNT-SUB 1 T=
+   s\" SELECT ?s WHERE { ?t <urn:a> ?u OPTIONAL { { SELECT ?s ?o WHERE { ?s <urn:a> ?o } } FILTER(?o = \"x\") } }"
+   one al PAIR-SQL s" AND md5(t3.v5) = md5(t.txt($1))" STR:COUNT-SUB 1 T=
+   s\" SELECT ?s WHERE { ?t <urn:a> ?u OPTIONAL { { SELECT ?s ?o WHERE { ?s <urn:a> ?o } } } FILTER(?o = \"x\") }"
+   one al PAIR-SQL s" AND md5(t3.v5) = md5(t.txt($1))" STR:COUNT-SUB 1 T=
    s\" SELECT ?s WHERE { { SELECT ?s ?o WHERE { ?s <urn:a> ?o } } FILTER(?o = \"x\") }"
    one al PAIR-SQL s" AND md5(t3.v3) = md5(t.txt($1))" STR:COUNT-SUB 1 T=
    s\" SELECT ?s WHERE { { SELECT DISTINCT ?s ?o WHERE { ?s <urn:a> ?o } } FILTER(?o = \"x\") }"
@@ -4943,6 +4954,7 @@ HEAVY-SLICE-READ
    [: TEST-IRI-COMPARE ;] ARENA:WITH
    [: TEST-DIGEST ;] ARENA:WITH [: TEST-UNION-DIGEST ;] ARENA:WITH
    [: TEST-BOUND-DIGEST ;] ARENA:WITH [: TEST-DIGEST-HEAVY ;] ARENA:WITH
+   [: TEST-OPTIONAL-BIND ;] ARENA:WITH
    [: TEST-PRESENT ;] ARENA:WITH [: TEST-GUARDED ;] ARENA:WITH
    [: TEST-TYPE-CARRIES ;] ARENA:WITH [: TEST-TYPE-IMPLIES ;] ARENA:WITH
    [: TEST-CARRIER-READ ;] ARENA:WITH

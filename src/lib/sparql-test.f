@@ -932,8 +932,8 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" {'head':{'vars':['y']},'results':{'bindings':[{'y':{'type':'uri','value':'urn:test:10'}},{'y':{'type':'uri','value':'urn:test:10'}},{'y':{'type':'uri','value':'urn:test:11'}},{'y':{'type':'uri','value':'urn:test:11'}},{'y':{'type':'uri','value':'urn:test:11'}}]}}"
    ON-NODES
    \ An EXISTS reading a maybe bound outer variable tests its column once.
-   s" SELECT ?s ?o WHERE { ?s rdfs:label ?l OPTIONAL { ?s t:94 ?o BIND(?s AS ?b) } FILTER EXISTS { ?o t:94 ?z } }"
-   s" t4.id IS NOT NULL" 1
+   s" SELECT ?s ?o WHERE { ?s rdfs:label ?l OPTIONAL { { SELECT ?s ?o WHERE { ?s t:94 ?o } } } FILTER EXISTS { ?o t:94 ?z } }"
+   s" t5.id IS NOT NULL" 1
    s" {'head':{'vars':['s','o']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:1'}},{'s':{'type':'uri','value':'urn:test:2'}},{'s':{'type':'uri','value':'urn:test:3'}},{'s':{'type':'uri','value':'urn:test:4'}},{'s':{'type':'uri','value':'urn:test:10'}},{'s':{'type':'uri','value':'urn:test:11'}},{'s':{'type':'uri','value':'urn:test:20'}},{'s':{'type':'uri','value':'urn:test:30'}},{'s':{'type':'uri','value':'urn:test:40'}},{'s':{'type':'uri','value':'urn:test:41'}},{'s':{'type':'uri','value':'urn:test:42'}},{'s':{'type':'uri','value':'urn:test:43'}}]}}"
    SPELLED-TIMES
    \ The FILTER reads ?f, bound maybe by the first OPTIONAL and always by the
@@ -1792,8 +1792,8 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s"  AND t2.id = sparql_test.id(" 1
    s" {'head':{'vars':['l','m']},'results':{'bindings':[{'l':{'type':'literal','value':'Lathe'},'m':{'type':'literal','value':'Lathe'}},{'l':{'type':'literal','value':'Mill'}}]}}"
    ON-NODES
-   s" SELECT ?l WHERE { ?s rdfs:label ?l OPTIONAL { ?s a ?k BIND(?s AS ?b) } FILTER(?k = t:10) }"
-   s" t3.v2 = sparql_test.id(" 1
+   s" SELECT ?l WHERE { ?s rdfs:label ?l OPTIONAL { { SELECT ?s ?k WHERE { ?s a ?k } } } FILTER(?k = t:10) }"
+   s" t3.v4 = sparql_test.id(" 1
    s" {'head':{'vars':['l']},'results':{'bindings':[{'l':{'type':'literal','value':'Lathe'}},{'l':{'type':'literal','value':'Mill'}}]}}"
    ON-NODES
    s" SELECT ?l WHERE { ?s rdfs:label ?l FILTER EXISTS { ?s a ?k FILTER(?s = t:1) } }"
@@ -2003,6 +2003,20 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s"  IS NULL OR "
    s" {'head':{'vars':['s','l']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:1'},'l':{'type':'literal','value':'Mill'}},{'s':{'type':'uri','value':'urn:test:2'},'l':{'type':'literal','value':'Mill'}}]}}"
    WITHOUT
+   \ A BIND in an OPTIONAL binds only where its group matched: 1 is next to
+   \ 2, 2 to none, so 2 leaves ?k unbound whatever the BIND's value.
+   s" SELECT ?s ?k WHERE { ?s a t:10 OPTIONAL { ?s t:21 ?o BIND('c' AS ?k) } }"
+   s" {'head':{'vars':['s','k']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:1'},'k':{'type':'literal','value':'c'}},{'s':{'type':'uri','value':'urn:test:2'}}]}}"
+   EXPECT
+   s" SELECT ?s ?k WHERE { ?s a t:10 OPTIONAL { ?s t:21 ?o BIND(COALESCE(?o, 'c') AS ?k) } }"
+   s" {'head':{'vars':['s','k']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:1'},'k':{'type':'uri','value':'urn:test:2'}},{'s':{'type':'uri','value':'urn:test:2'}}]}}"
+   EXPECT
+   s" SELECT ?s ?k WHERE { ?s a t:10 OPTIONAL { ?s t:21 ?o BIND(BOUND(?o) AS ?k) } }"
+   s" {'head':{'vars':['s','k']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:1'},'k':{'type':'literal','value':'true','datatype':'http://www.w3.org/2001/XMLSchema#boolean'}},{'s':{'type':'uri','value':'urn:test:2'}}]}}"
+   EXPECT
+   s" SELECT ?s ?k WHERE { ?s a t:10 OPTIONAL { ?s t:21 ?o BIND(IF(BOUND(?o), ?o, 'c') AS ?k) } }"
+   s" {'head':{'vars':['s','k']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:1'},'k':{'type':'uri','value':'urn:test:2'}},{'s':{'type':'uri','value':'urn:test:2'}}]}}"
+   EXPECT
    \ A union each of whose branches binds always a variable the left side
    \ binds always: 1 and 3 meet both branches, 4 the first alone, 5 the
    \ second alone, 2 neither.
@@ -3730,8 +3744,8 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" SELECT (MIN(?w) AS ?lo) WHERE { ?s t:83 ?w }" true s" sparql.min(" ONLY
    s" SELECT (MIN(?w) AS ?lo) WHERE { ?s t:84 ?w }" true s" sparql.min(" ONLY
    s" SELECT ?s ?w WHERE { ?s t:84 ?w }" true s" o_text" SUBJECT-ONLY
-   s" SELECT ?s ?x WHERE { ?s t:82 ?w OPTIONAL { ?x rdfs:label ?w BIND(?x AS ?b) } }"
-   s" ON t3.v1 = t2.o_text WHERE" s" sparql_test.string(COALESCE("
+   s" SELECT ?s ?x WHERE { ?s t:82 ?w OPTIONAL { { SELECT ?x ?w WHERE { ?x rdfs:label ?w } } } }"
+   s" ON t3.v1 = t4.o_text WHERE" s" sparql_test.string(COALESCE("
    s" {'head':{'vars':['s','x']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:40'},'x':{'type':'uri','value':'urn:test:40'}},{'s':{'type':'uri','value':'urn:test:41'},'x':{'type':'uri','value':'urn:test:42'}}]}}"
    ONLY-ALONE
    s" SELECT ?s ?p ?w WHERE { ?s ?p ?w }" ONLY-SAME
@@ -3937,7 +3951,12 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    store a EXPECT-ON drop
    s" SELECT * WHERE { VALUES ?s { t:40 t:42 t:43 } OPTIONAL { ?s t:84 ?o } BIND(?o >= 2 AS ?b20) BIND(?o IN ('d', 2) AS ?b21) BIND(?o NOT IN ('d') AS ?b22) BIND(DATATYPE(?o) AS ?b23) BIND(LANG(?o) AS ?b24) BIND(STR(?o) AS ?b25) BIND(LCASE(?o) AS ?b26) BIND(UCASE(?o) AS ?b27) BIND(CONCAT(?o, 'b') AS ?b28) }"
    s" {'head':{'vars':['s','o','b20','b21','b22','b23','b24','b25','b26','b27','b28']},'results':{'bindings':[{'o': {'type': 'literal', 'value': '2', 'datatype': 'http://www.w3.org/2001/XMLSchema#integer'}, 's': {'type': 'uri', 'value': 'urn:test:42'}, 'b20': {'type': 'literal', 'value': 'true', 'datatype': 'http://www.w3.org/2001/XMLSchema#boolean'}, 'b21': {'type': 'literal', 'value': 'true', 'datatype': 'http://www.w3.org/2001/XMLSchema#boolean'}, 'b23': {'type': 'uri', 'value': 'http://www.w3.org/2001/XMLSchema#integer'}, 'b24': {'type': 'literal', 'value': ''}, 'b25': {'type': 'literal', 'value': '2'}},{'o': {'type': 'literal', 'value': 'd'}, 's': {'type': 'uri', 'value': 'urn:test:43'}, 'b21': {'type': 'literal', 'value': 'true', 'datatype': 'http://www.w3.org/2001/XMLSchema#boolean'}, 'b22': {'type': 'literal', 'value': 'false', 'datatype': 'http://www.w3.org/2001/XMLSchema#boolean'}, 'b23': {'type': 'uri', 'value': 'http://www.w3.org/2001/XMLSchema#string'}, 'b24': {'type': 'literal', 'value': ''}, 'b25': {'type': 'literal', 'value': 'd'}, 'b26': {'type': 'literal', 'value': 'd'}, 'b27': {'type': 'literal', 'value': 'D'}, 'b28': {'type': 'literal', 'value': 'db'}},{'s': {'type': 'uri', 'value': 'urn:test:40'}}]}}"
-   store a EXPECT-ON drop ;
+   store a EXPECT-ON drop
+   \ A BIND in an OPTIONAL spread over a number and a text part reads both
+   \ through its lateral columns: 42's value is a number, 43's a text.
+   s" SELECT ?s ?k WHERE { VALUES ?s { t:40 t:42 t:43 } OPTIONAL { ?s t:84 ?o BIND(COALESCE(?o, ?s) AS ?k) } }"
+   s" {'head':{'vars':['s','k']},'results':{'bindings':[{'k': {'type': 'literal', 'value': '2', 'datatype': 'http://www.w3.org/2001/XMLSchema#integer'}, 's': {'type': 'uri', 'value': 'urn:test:42'}},{'k': {'type': 'literal', 'value': 'd'}, 's': {'type': 'uri', 'value': 'urn:test:43'}},{'s': {'type': 'uri', 'value': 'urn:test:40'}}]}}"
+   store a EXPECT-ON $ s" CROSS JOIN LATERAL (SELECT" STR:COUNT-SUB 1 T= ;
 
 \ Each kind test, comparison and term of a variable bound to several
 \ columns answers as its generic form does, the variable bound or not.

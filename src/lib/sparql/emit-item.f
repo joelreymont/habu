@@ -23,9 +23,12 @@
 \ terms are distinct, so the join is that restriction. Else one that a
 \ triple reading the variable from one slot meets is `?v IN (terms)`.
 \
-\ An OPTIONAL's group with a FROM item, no BIND, no union's branches and no
-\ known binding joins as its FROM, in parentheses when it holds several items,
-\ its WHERE in the ON; any other is a derived table.
+\ An OPTIONAL's group with a FROM item, no union's branches and no known
+\ binding joins as its FROM, in parentheses when it holds several items, its
+\ WHERE in the ON; any other is a derived table, unless its union's branches
+\ join branch by branch. Each of its BINDs' values but a copy of a variable
+\ it binds always, by no BIND, is a column of a lateral table on that FROM,
+\ so NULL on the rows the LEFT JOIN extends.
 \
 \ A triple whose verb is a path expands before shape inference: `^p`
 \ swaps subject and object, `p/q` is two triples joined on a fresh
@@ -623,11 +626,12 @@ STRUCTURE leaf DERIVE addr
       then
    loop false ;
 
-\ Whether r joins as it is: no BIND, no union's branches, a FROM item, and
-\ each binding NULL on rows a LEFT JOIN extends, none MET-SPREAD? in items.
+\ Whether r joins as it is: no union's branches, a FROM item, and each
+\ binding but a BIND's NULL on rows a LEFT JOIN extends, none MET-SPREAD?
+\ in items.
 : AS-IS? ( ^VEC:vector<item> ^relation -- bool )
    {: items:^ r:^ :}
-   r RELATION-BIND? r RELATION-BRANCHES @ NULL-PTR <> or if false exit then
+   r RELATION-BRANCHES @ NULL-PTR <> if false exit then
    r RELATION-FROM @ EMPTY? if false exit then
    r RELATION-BINDINGS @ {: bs:^ :}
    bs VEC:COUNT 0 ?do
@@ -635,6 +639,72 @@ STRUCTURE leaf DERIVE addr
       b BINDING-SHAPE @ KNOWN = if false unloop exit then
       items b MET-SPREAD? if false unloop exit then
    loop true ;
+
+\ Appends to binds each BIND of the group: one in a nested group or GRAPH
+\ is a derived table's column.
+: +BINDS ( ^plan n ^VEC:vector<n> -- )
+   {: plan group:n binds:^ :}
+   plan TREE {: state :}
+   state group NODE-A@ begin dup 0<> while
+      {: list:n :} state list NODE-A@ {: part:n :}
+      state part NODE-K N-BIND = if part binds VEC:PUSH ! then
+      state list NODE-B@
+   repeat drop ;
+
+\ Whether BIND node bind's value is NULL wherever the group matched
+\ nothing: a copy of a variable r binds always and none of the binds binds.
+: NULL-COPY? ( ^plan ^VEC:vector<n> ^relation n -- bool )
+   {: plan binds:^ r:^ bind:n :}
+   plan TREE {: state :}
+   state bind NODE-A@ {: e:n :}
+   state e VARIABLE? 0= if false exit then
+   plan e VAR {: var:n :}
+   r RELATION-BINDINGS @ {: bs:^ :}
+   bs var FIND-VAR {: k:n :}
+   k 0< if false exit then
+   bs k VEC:AT BINDING-ALWAYS @ 0= if false exit then
+   binds VEC:COUNT 0 ?do
+      plan state binds i VEC:AT @ NODE-B@ VAR var = if false unloop exit then
+   loop true ;
+
+\ r's bindings of the group's BINDs but a NULL-COPY?, as their indexes.
+: LATERAL-PICKS ( ^plan n ^relation -- ^VEC:vector<n> )
+   {: plan group:n r:^ :}
+   plan TREE {: state :}
+   plan WORK-AL 0 [type] n VEC:NEW {: binds:^ :}
+   plan group binds +BINDS
+   r RELATION-BINDINGS @ {: bs:^ :}
+   plan WORK-AL 0 [type] n VEC:NEW {: picks:^ :}
+   binds VEC:COUNT 0 ?do
+      binds i VEC:AT @ {: bind:n :}
+      bs plan state bind NODE-B@ VAR FIND-VAR {: k:n :}
+      k -1 > if
+         plan binds r bind NULL-COPY? 0= if k picks VEC:PUSH ! then
+      then
+   loop picks ;
+
+\ r reads its group's BIND values but a NULL-COPY? as columns of a lateral
+\ table on its FROM, NULL with it on rows a LEFT JOIN extends.
+: LATERAL-BINDS ( ^plan n ^relation -- )
+   {: plan group:n r:^ :}
+   r RELATION-BIND? 0= if exit then
+   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
+   plan group r LATERAL-PICKS {: picks:^ :}
+   r RELATION-BINDINGS @ {: bs:^ :}
+   picks VEC:COUNT 0<> if
+      plan NEW-SQL {: t:^ :}
+      t s" (SELECT" +SQL
+      picks VEC:COUNT 0 ?do
+         i 0<> if t s" ," +SQL then
+         bs picks i VEC:AT @ VEC:AT {: b:^ :}
+         plan t b b BINDING-SHAPE @ +COLUMN
+      loop t s" )" +SQL
+      r s"  CROSS JOIN LATERAL " +JOIN
+      plan t r RELATION-FROM @ +AS {: alias:str :}
+      picks VEC:COUNT 0 ?do
+         bs picks i VEC:AT @ VEC:AT {: b:^ :} plan b alias b SET-COLUMN
+      loop
+   then work mark ARENA:CUT ;
 
 \ An OPTIONAL's or MINUS's group as it is: its FROM, its bindings and its
 \ WHERE.
@@ -688,6 +758,7 @@ STRUCTURE leaf DERIVE addr
    r RELATION-BRANCHES @ NULL-PTR <> if
       plan items r KIND-OPTIONAL AS-IS-ITEM
    else items r AS-IS? if
+      plan group r LATERAL-BINDS
       plan items r KIND-OPTIONAL AS-IS-ITEM
       r RELATION-JOINED? if plan r JOINED-TABLE over ITEM-TABLE ! then
    else plan items r SIDE-ITEM then then
