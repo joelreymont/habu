@@ -25,14 +25,29 @@ require src/lib/test-fsm.f
 require src/lib/pg.f
 require src/lib/pg-rows.f
 require src/lib/adt/result.f
+require src/lib/pool.f
+
+\ White-box: reopens PG; PG-TEST: words land in PG-TEST, the rest in PG.
+package PG
+
+\ The free stack's length, given the end of its pool's BOUNDS: claim until a
+\ claim answers a fresh entry, at or past end, then give every claim back.
+: FREE-ENTRIES ( n [ -- n ] [ n -- ] -- n ) {: end:n claim give :}
+   claim execute {: entry:n :}
+   entry end >= if entry give execute 0 exit then
+   end claim give RECURSE 1+
+   entry give execute ;
+
+\ The entries of RESULTS in use, read while no other task claims or gives back.
+: PG-TEST:RESULTS-IN-USE ( -- n )
+   RESULTS POOL:BOUNDS {: end:n start:n :}
+   end [: RESULTS [type] res-row POOL:CLAIM ;] [: RESULTS swap POOL:RELEASE ;]
+   FREE-ENTRIES {: free:n :}
+   end start - free - ;
+
+;package
 
 package PG-TEST
-
-4 constant CONNECTIONS            \ the most this file holds at once
-64 constant RESULTS               \ live results across every connection
-\ More reads than RESULTS, so a rejection that left its result behind would
-\ end in PG:E-CAPACITY before the loop does.
-70 constant OVER-RESULTS
 
 TYPED-VARIABLE CONN PG:connection
 
@@ -42,7 +57,6 @@ TYPED-VARIABLE CONN PG:connection
 
 
 : OPEN ( str -- PG:connection )
-   CONNECTIONS RESULTS PG:CONFIGURE
    s" " PG:CONNECT MATCH PG:connect-result
       connected OF ENDOF
       rejected OF drop PG:E-CONNECT throw ENDOF
@@ -126,7 +140,9 @@ TYPED-VARIABLE CONN PG:connection
 
 
 : EACH-REJECTS ( [ -- ] n -- ) {: q want:n :}
-   OVER-RESULTS 0 ?do q want TTHROWSQ loop ;
+   RESULTS-IN-USE {: before:n :}
+   q want TTHROWSQ
+   RESULTS-IN-USE before T= ;
 
 
 : NO-SUCH ( -- )

@@ -29,6 +29,34 @@ require src/lib/pg.f
 require src/lib/pg-rows.f
 require src/lib/adt/result.f
 require src/lib/time.f
+require src/lib/pool.f
+
+\ White-box: reopens PG; PG-TEST: words land in PG-TEST, the rest in PG.
+package PG
+
+\ The free stack's length, given the end of its pool's BOUNDS: claim until a
+\ claim answers a fresh entry, at or past end, then give every claim back.
+: FREE-ENTRIES ( n [ -- n ] [ n -- ] -- n ) {: end:n claim give :}
+   claim execute {: entry:n :}
+   entry end >= if entry give execute 0 exit then
+   end claim give RECURSE 1+
+   entry give execute ;
+
+\ The entries of CONNS in use, read while no other task claims or gives back.
+: PG-TEST:CONNS-IN-USE ( -- n )
+   CONNS POOL:BOUNDS {: end:n start:n :}
+   end [: CONNS [type] conn-row POOL:CLAIM ;] [: CONNS swap POOL:RELEASE ;]
+   FREE-ENTRIES {: free:n :}
+   end start - free - ;
+
+\ The entries of RESULTS in use, read while no other task claims or gives back.
+: PG-TEST:RESULTS-IN-USE ( -- n )
+   RESULTS POOL:BOUNDS {: end:n start:n :}
+   end [: RESULTS [type] res-row POOL:CLAIM ;] [: RESULTS swap POOL:RELEASE ;]
+   FREE-ENTRIES {: free:n :}
+   end start - free - ;
+
+;package
 
 package PG-TEST
 
@@ -45,7 +73,6 @@ using PG
 
 -77 constant BOOM
 20 constant CONNECTIONS
-64 constant RESULTS
 
 CONNECTIONS TYPED-BUFFER HELD-CONNS PG:connection
 
@@ -59,7 +86,6 @@ CONNECTIONS TYPED-BUFFER HELD-CONNS PG:connection
 
 
 : OPEN ( -- PG:connection )
-   CONNECTIONS RESULTS CONFIGURE
    CONNINFO$ s" " CONNECT MATCH PG:connect-result
       connected OF ENDOF
       rejected OF type cr E-CONNECT throw ENDOF
@@ -142,10 +168,13 @@ CONNECTIONS TYPED-BUFFER HELD-CONNS PG:connection
 
 
 : CONNECT-TEXT-CASES ( -- )
+   CONNS-IN-USE {: before:n :}
    s" rejected connection text releases its claimed slot" T-LABEL
    CONNECTIONS 1+ 0 ?do [: CONNECT-NUL ;] E-FFI-NUL TTHROWSQ loop
+   CONNS-IN-USE before T=
    s" a rejected password releases its claimed slot" T-LABEL
    CONNECTIONS 1+ 0 ?do [: PASSWORD-NUL ;] E-FFI-NUL TTHROWSQ loop
+   CONNS-IN-USE before T=
    OPEN PG:CLOSE ;
 
 
@@ -236,8 +265,8 @@ TASK:MIN-STACK TASK:TASK LONG-REJECTED-WORKER
    loop ;
 
 
-\ An attempt libpq rejects at once keeps its slot until closed, so attempts fill
-\ more than one chunk of the registry's records with no server connection.
+\ An attempt libpq rejects at once keeps its entry until closed, so the attempts
+\ grow CONNS past its first chunk with no server connection.
 120 constant ATTEMPTS-HELD
 ATTEMPTS-HELD TYPED-BUFFER HELD-ATTEMPTS PG:connection
 
@@ -335,13 +364,15 @@ TYPED-VARIABLE HELD-ID n
    holder s" select pg_advisory_unlock(987654)::int" POLL-EXEC
    0 >ROW 0 >COL INT 1 T= CLEAR
    waiter RESULT-POLL OUTCOME-TAG TAG-ROWS T= CLEAR
-   \ Closing with a query in flight releases its reserved result as well.
+   s" a close with a query in flight gives back its result" T-LABEL
+   RESULTS-IN-USE {: before:n :}
    holder s" select pg_advisory_lock(987654)" SEND
    holder PG:CLOSE
+   RESULTS-IN-USE before T=
    waiter s" select pg_advisory_unlock(987654)::int" POLL-EXEC CLEAR
    waiter PG:CLOSE ;
 
-\ More live results than one chunk of the registry's records holds.
+\ More live results than RESULTS' first two chunks hold.
 300 constant RESULTS-HELD
 
 : HOLD-RESULTS ( PG:connection n -- PG:connection ) {: c k:n :}
@@ -412,10 +443,11 @@ variable SEEN-U
    SEEN-RESET [: SEEN ;] WITH-PIPELINE ;
 
 : RESULT-CAPACITY-CASES ( -- )
-   s" results held past a chunk of records stay readable" T-LABEL
+   s" results held across several of RESULTS' chunks stay readable" T-LABEL
+   RESULTS-IN-USE {: before:n :}
    OPEN-POLL RESULTS-HELD HOLD-RESULTS
-   s" cleared results leave their records for the next round" T-LABEL
-   RESULTS-HELD HOLD-RESULTS
+   s" held results are all given back" T-LABEL
+   RESULTS-IN-USE before T=
    PG:CLOSE ;
 
 
@@ -1275,8 +1307,6 @@ variable SEEN-U
    c ;
 
 
-\ Each repeated case runs one more scope than the registry has result slots, so
-\ a slot a scope failed to retire ends the run in E-CAPACITY.
 : THROW-BODY ( PG:connection -- PG:connection )
    dup s" select 1" [: BOOM throw ;] WITH-RESULT ;
 
@@ -1325,18 +1355,15 @@ variable CLEAR-RETURNED
 
 
 : SCOPE-CASES ( PG:connection -- PG:connection ) {: c :}
-   s" a body that throws leaves its result slot free" T-LABEL
-   RESULTS 1+ 0 ?do
-      c [: THROW-BODY ;] catch {: stale code:n :}
-      code BOOM T=
-   loop
+   RESULTS-IN-USE {: before:n :}
+   s" a body's throw passes out of its scope" T-LABEL
+   c [: THROW-BODY ;] catch nip BOOM T=
    s" nested scopes each retire their own result, an inner throw included" T-LABEL
-   RESULTS 1+ 0 ?do c NESTED-RUN drop loop
+   c NESTED-RUN drop
    s" an inner body handing back the outer token is E-HANDLE and both retire" T-LABEL
-   RESULTS 1+ 0 ?do
-      c [: OUTER-HANDED ;] catch {: stale code:n :}
-      code E-HANDLE T=
-   loop
+   c [: OUTER-HANDED ;] catch nip E-HANDLE T=
+   s" scopes that throw, nest or hand back give back every result" T-LABEL
+   RESULTS-IN-USE before T=
    c s" select 5" [: 0 >ROW 0 >COL INT 5 T= ;] WITH-RESULT
    s" CLEAR of a scope's token is E-HANDLE" T-LABEL
    0 CLEAR-RETURNED !
@@ -1611,34 +1638,22 @@ variable STMT-U
    c ;
 
 
-\ More statements than the registry has result slots: every scope must hand its
-\ slot back or the run ends in PG:E-CAPACITY rather than an assertion.
-: RECYCLE-CASES ( PG:connection -- PG:connection ) {: c :}
-   64 0 ?do
-      c PARAMS
-      c s" select 1" [: ;] WITH-RESULT
-   loop
-   c PARAMS
-   c s" select count(*) from pqt" [: OUTCOME-TAG TAG-ROWS T= ;] WITH-RESULT
-   c ;
-
-
-\ CLOSE owns whatever results the connection still holds, so libpq keeps no
-\ orphan PGresult and the body's token is rejected afterwards. The scope still
-\ retires the slot, so the case runs one more time than there are slots.
+\ CLOSE clears the results its connection holds, so no PGresult is orphaned
+\ and the body's token is then E-CLEARED; the scope still gives back its entry.
 : CLOSE-UNDER ( PG:connection -- PG:connection )
    dup dup s" select 1" [: swap PG:CLOSE ROWS drop ;] WITH-RESULT ;
 
 
 : CLOSE-CLEARS-CASES ( -- )
    s" a close in the body clears its token and leaves the slot to the scope" T-LABEL
-   RESULTS 1+ 0 ?do
-      OPEN {: c :}
-      c PARAMS
-      c [: CLOSE-UNDER ;] catch {: stale code:n :}
-      code E-CLEARED T=
-      c PG:LIVE? TFALSE
-   loop ;
+   RESULTS-IN-USE {: before:n :}
+   OPEN {: c :}
+   c PARAMS
+   c [: CLOSE-UNDER ;] catch {: stale code:n :}
+   code E-CLEARED T=
+   c PG:LIVE? TFALSE
+   s" a close in the body and its scope give back every result" T-LABEL
+   RESULTS-IN-USE before T= ;
 
 
 \ A backend terminating its own session may fail the terminating query or the
@@ -2020,6 +2035,7 @@ TYPED-VARIABLE WORKER-PIPE ^VEC:vector<PG:statement>
 \ the closed connection leaves the sleep to TERMINATE.
 : PIPE-HALT-CASES ( PG:connection -- PG:connection ) {: c :}
    s" a halt while a pipeline drains closes its connection at once" T-LABEL
+   RESULTS-IN-USE {: before:n :}
    STATEMENTS {: v :}
    v s" select pg_sleep(30)" SQL+
    v s" select 1" SQL+
@@ -2038,12 +2054,14 @@ TYPED-VARIABLE WORKER-PIPE ^VEC:vector<PG:statement>
    0 EXIT-CONN @ PG:LIVE? TFALSE
    c EXIT-BACKEND atomic@ TERMINATE
    v FREE-STATEMENTS
-   s" a pipeline halted while it drains leaves every result slot free" T-LABEL
-   c RESULTS HOLD-RESULTS ;
+   s" a pipeline halted while it drains gives back every result" T-LABEL
+   RESULTS-IN-USE before T=
+   c ;
 
 \ The task's own cleanup closes the connection the body left synchronized.
 : BODY-HALT-CASES ( PG:connection -- PG:connection ) {: c :}
    s" a halt in a pipeline's body clears the results not handed over" T-LABEL
+   RESULTS-IN-USE {: before:n :}
    THREE-SELECTS {: v :}
    v WORKER-PIPE !
    0 EXIT-STARTED !
@@ -2054,7 +2072,8 @@ TYPED-VARIABLE WORKER-PIPE ^VEC:vector<PG:statement>
    HALTED-JOIN
    v FREE-STATEMENTS
    EXIT-LIVE @ TTRUE
-   c RESULTS HOLD-RESULTS ;
+   RESULTS-IN-USE before T=
+   c ;
 
 : CANCEL-SLEEP ( -- )
    OPEN {: w :}
@@ -2210,9 +2229,12 @@ TASK:MIN-STACK TASK:TASK SILENT-WORKER
    s" a failed send throws E-LOST and closes the connection" T-LABEL
    peer PEER-BYTES STARTUP-LEN + 5 >str PEER-WRITE
    c RESULT-POLL CLEAR
+   RESULTS-IN-USE {: before:n :}
    c [: SEND-SELECT ;] catch {: held code:n :}
    code E-LOST T=
    c PG:LIVE? TFALSE
+   s" a failed send gives back its result" T-LABEL
+   RESULTS-IN-USE before T=
    peer TCP4:CLOSE STATUS-ERRNO 0 T=
    lis TCP4:CLOSE-LISTENER STATUS-ERRNO 0 T= ;
 
@@ -2471,15 +2493,13 @@ PIPE-MSG-CAP BUFFER: PIPE-MSG
    PIPE-FLUSH-BYTES 0 ?do $78 STMT-C+ loop
    STMT$ ;
 
-: RESULTS-FREE ( -- )
-   OPEN-POLL RESULTS HOLD-RESULTS PG:CLOSE ;
-
 \ libpq takes its first write to a closed peer as sent and fails the next, so
 \ the second long statement's send fails, before the Sync.
 : PIPE-LOST-CASES ( -- )
    FILL-KEYED
    LISTENER {: lis :}
    s" a pipeline whose peer closes with three results outstanding is E-LOST" T-LABEL
+   RESULTS-IN-USE {: before:n :}
    lis PEER-CONNECTED {: c peer :}
    peer 0 PIPE-PEER !
    ['] CLOSE-AT-SYNC SILENT-WORKER TASK:ACTIVATE
@@ -2489,8 +2509,8 @@ PIPE-MSG-CAP BUFFER: PIPE-MSG
    v FREE-STATEMENTS
    SEEN$ s" " T$=
    c PG:LIVE? TFALSE
-   s" a pipeline its peer cut leaves every result slot free" T-LABEL
-   RESULTS-FREE
+   s" a pipeline its peer cut gives back every result" T-LABEL
+   RESULTS-IN-USE before T=
    s" a send failing before the Sync is E-LOST and waits for nothing" T-LABEL
    lis PEER-CONNECTED {: d cut :}
    cut CLOSE-PEER
@@ -2504,8 +2524,8 @@ PIPE-MSG-CAP BUFFER: PIPE-MSG
    started ELAPSED-MS PROMPT-MS < TTRUE
    w FREE-STATEMENTS
    d PG:LIVE? TFALSE
-   s" a pipeline whose send failed leaves every result slot free" T-LABEL
-   RESULTS-FREE
+   s" a pipeline whose send failed gives back every result" T-LABEL
+   RESULTS-IN-USE before T=
    lis TCP4:CLOSE-LISTENER STATUS-ERRNO 0 T= ;
 
 : ROLLBACK-HELD ( -- )
@@ -2996,6 +3016,7 @@ PW-RIGHT!
 
 
 : PIPE-COPY-CASES ( -- )
+   RESULTS-IN-USE {: before:n :}
    s" a COPY in a pipeline is E-EXEC and closes the connection" T-LABEL
    OPEN {: c :}
    STATEMENTS {: v :}
@@ -3013,8 +3034,8 @@ PW-RIGHT!
    [: d w PIPE-RUN ;] E-EXEC TTHROWSQ
    w FREE-STATEMENTS
    d PG:LIVE? TFALSE
-   s" a pipeline's COPY leaves every result slot free" T-LABEL
-   RESULTS-FREE ;
+   s" a pipeline's COPY gives back every result" T-LABEL
+   RESULTS-IN-USE before T= ;
 
 
 : ONE-SEEN ( PG:origin PG:result -- PG:result )
@@ -3098,7 +3119,6 @@ PW-RIGHT!
    ENDED-CASES
    NOTICE-CASES
    ABANDON-CASES
-   RECYCLE-CASES
    PG:CLOSE
    CLOSE-CLEARS-CASES
    REUSE-CASES ;
@@ -3119,7 +3139,6 @@ PW-RIGHT!
       s" pg-test: no conninfo argument; test/db/pg-cluster.f runs this file" EXIT-STATUS:USAGE die
    then
    TABLE-CASES
-   CONNECTIONS RESULTS CONFIGURE
    PROGRESS-CASES
    RESULT-CAPACITY-CASES
    CONNECT-CASES REJECTION-TEXT-CASES SOCKET-REJECTION-CASES MALFORMED-CASES

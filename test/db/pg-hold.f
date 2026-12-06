@@ -47,7 +47,6 @@ variable HOLD                       \ the FIFO's write end
 using PG
 
 : OPEN ( -- PG:connection )
-   1 1 CONFIGURE
    0 SCRIPT-ARGV$ s" " CONNECT MATCH PG:connect-result
       connected OF ENDOF
       rejected OF type cr s" pg-hold: connect rejected" EXIT-STATUS:UNAVAILABLE die ENDOF

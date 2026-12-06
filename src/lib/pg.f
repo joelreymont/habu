@@ -2,11 +2,13 @@
 \ src/lib/pg-rows.f reopens PG with OPEN, EXEC, QUERY and the row readers, and
 \ with WITH-COPY-OUT and WITH-COPY-IN, which stream a COPY's data out of and into
 \ the server.
-\ A connection handle and a linear PG:result token name a slot in a process-wide
-\ registry that grows as connections and results open, holding the libpq
-\ pointer, the owning task and a generation: a stale handle is E-CLEARED,
-\ another task's E-HANDLE (docs/design.md "Models taken from other Forths"). A
-\ task that needs two databases opens two.
+\ A connection handle and a linear PG:result token are handles of entries in
+\ two POOL pools, CONNS and RESULTS, each entry holding the libpq pointer and
+\ the owning task. A stale token is E-CLEARED; a stale connection handle, and
+\ another task's handle or token, are E-HANDLE, save to LIVE?, which answers
+\ false for a stale handle, and CANCEL, which takes any
+\ (docs/design.md "Models taken from other Forths"). A task that needs two
+\ databases opens two.
 \ A transport failure libpq reports closes the connection and throws E-LOST.
 \ PG:REJECTED$ (src/lib/pg-rows.f) answers the text of the task's last
 \ operation's failure.
@@ -39,11 +41,11 @@
 \ CLOSE cancels it. Each WITH- word runs one operation and the body over its
 \ result, WITH-PIPELINE over each result it hands over, then clears it whether
 \ the body returns or throws; the body hands the token back. The token does not
-\ survive a throw out of the body, so the scope keeps its packed handle in the
-\ running task's SCOPE-HEAD cell, where the cleanup reads it. A nested scope
-\ saves the cell in RES-OUTER under its own slot and its cleanup puts it back,
-\ so each cleanup retires its own result. Zero is no scope: a packed handle is
-\ at least one HANDLE-STRIDE.
+\ survive a throw out of the body, so the scope keeps its handle in the running
+\ task's SCOPE-HEAD cell, where the cleanup reads it. A nested scope saves the
+\ cell in RES-OUTER under its own entry and its cleanup puts it back, so each
+\ cleanup retires its own result. Zero is no scope: a POOL handle's generation
+\ is odd, so the handle is at least 2^32.
 \ A close under the body leaves the token E-CLEARED; a halted task unwinds its
 \ open result scopes through their `finally` at TASK:PAUSE, as a throw does.
 
@@ -61,7 +63,7 @@ require src/lib/aio.f
 require src/lib/allocator.f
 require src/lib/heap.f
 require src/lib/vector.f
-require src/lib/fork-child.f
+require src/lib/pool.f
 require src/lib/ffi-callback.f
 require src/lib/log.f
 require src/lib/fsm.f
@@ -190,8 +192,6 @@ $6E constant PG-DIAG-CONSTRAINT-NAME      \ 'n'
 
 $10 constant VERB-CAP                     \ BEGIN / COMMIT / ROLLBACK, this module's own
 $1000 constant ARENA-MIN                  \ smallest call arena worth mapping
-$100000000 constant HANDLE-STRIDE         \ low 32 bits name the registry slot
-$7FFFFFFF constant GENERATION-MAX         \ positive signed handle, high 31 bits
 $FFFFFFFFFFFFFFF8 constant CELL-MASK      \ round an arena offset up to a cell
 -1 constant NO-OFFSET                     \ a NULL parameter has no arena bytes
 0 constant NO-TYPE                        \ PostgreSQL infers the parameter's type
@@ -206,7 +206,7 @@ $7FFFFFFF constant BINARY-MAX             \ libpq takes a value's or a copy piec
 3 constant PROBES                         \ keepalives_count: unanswered probes that end the link without tcp_user_timeout; Windows ignores it
 30000 constant USER-TIMEOUT-MS            \ tcp_user_timeout, Linux only: ms the peer may go unheard while data or a probe is out
 7 constant LOGIN-N                        \ the four liveness settings, dbname, password and the NULL ending each array
--1 constant NO-CONN                       \ RES-CONN of a free or half-claimed slot
+-1 constant NO-CONN                       \ no connection, where a connection handle goes
 -1 constant NO-OWNER                      \ CONN-OWNER of a connection no task holds
 -1 constant NO-RES                        \ a pipeline statement's result slot once handed over
 1 constant CANCEL-BUSY                    \ CONN-CANCEL's bit: a task dispatches through it
@@ -219,20 +219,6 @@ $7FFFFFFF constant WAIT-MAX               \ the longest one NOTIFIED? or NOTIFIE
 \ CANCEL's interval between requests: PostgreSQL drops a cancel that reaches a
 \ backend still reading its command.
 100 constant CANCEL-REPEAT-MS
-
-\ The registry: connection and result records in chunks that never move, so a
-\ record's address holds while other tasks claim records and add chunks. A
-\ chunk is its link (the next chunk as a number, 0 ends the chain), then its
-\ records; slot k is record k mod N of the chain's chunk k / N. A chain only
-\ grows, and a free record is claimed again. The cells are scratch, so a
-\ program starts with no chunk.
-SCRATCH-VARIABLE CONN-CHUNKS
-SCRATCH-VARIABLE CONN-TAIL
-SCRATCH-VARIABLE CONN-CAPACITY             \ records in the chain, after its link
-SCRATCH-VARIABLE RES-CHUNKS
-SCRATCH-VARIABLE RES-TAIL
-SCRATCH-VARIABLE RESULT-CAPACITY
-$4000 constant REG-CHUNK-BYTES             \ one chunk's mapping: the growth unit, not a cap
 
 \ A staged parameter: its arena offset, TEXT-LEN or its binary length, and
 \ its pg_type OID or NO-TYPE.
@@ -251,8 +237,6 @@ CAST: >PARAM ( ^u8 -- ^param )
 \ be reset before its next use (DIRTY!), until RESET-SESSION or its close.
 STRUCTURE conn-row DERIVE addr
    FIELD pg ^u8
-   FIELD gen n
-   FIELD live n
    FIELD owner n
    FIELD tx n
    FIELD param-n n
@@ -273,48 +257,27 @@ STRUCTURE conn-row DERIVE addr
    BUFFER verb VERB-CAP
 ;STRUCTURE
 
+\ `handle` is the handle POOL:OPEN answered, by which FINISH-SLOT retires it.
 STRUCTURE res-row DERIVE addr
    FIELD pg ^u8
-   FIELD gen n
-   FIELD live n
    FIELD owner n
    FIELD conn n
    FIELD outer n
    FIELD scoped n
    FIELD rows n
    FIELD cols n
+   FIELD handle n
 ;STRUCTURE
 
-REG-CHUNK-BYTES CELL - CONN-ROW-BYTES / constant CONN-CHUNK-N
-REG-CHUNK-BYTES CELL - RES-ROW-BYTES / constant RES-CHUNK-N
+\ The connection and result records, each an entry of its pool, named by the
+\ number POOL:CLAIM answered until its POOL:OPEN and by its handle from then on.
+TYPED-VARIABLE CONNS POOL:pool<conn-row> SCRATCH-ONLY
+TYPED-VARIABLE RESULTS POOL:pool<res-row> SCRATCH-ONLY
 
-CAST: N>CONN-ROW ( n -- ^conn-row )
-CAST: N>RES-ROW ( n -- ^res-row )
-CAST: N>LINK ( n -- ^n )
-
-: CHUNK-NEXT ( n -- n ) N>LINK atomic@ ;
-
-: NTH-CHUNK ( n n -- n ) {: k:n :}
-   k 0 ?do CHUNK-NEXT loop ;
-
-: CONN-ROW-IN ( n n -- ^conn-row ) {: c:n i:n :}
-   c CELL + i CONN-ROW-BYTES * + N>CONN-ROW ;
-
-: RES-ROW-IN ( n n -- ^res-row ) {: c:n i:n :}
-   c CELL + i RES-ROW-BYTES * + N>RES-ROW ;
-
-\ A slot's record; the slot is below its chain's capacity.
-: CONN-ROW ( n -- ^conn-row ) {: slot:n :}
-   CONN-CHUNKS atomic@ slot CONN-CHUNK-N / NTH-CHUNK
-   slot CONN-CHUNK-N mod CONN-ROW-IN ;
-
-: RES-ROW ( n -- ^res-row ) {: slot:n :}
-   RES-CHUNKS atomic@ slot RES-CHUNK-N / NTH-CHUNK
-   slot RES-CHUNK-N mod RES-ROW-IN ;
+: CONN-ROW ( n -- ^conn-row )   CONNS swap POOL:AT ;
+: RES-ROW ( n -- ^res-row )   RESULTS swap POOL:AT ;
 
 : CONN-PG ( n -- ^^u8 ) CONN-ROW CONN-ROW-PG ;
-: CONN-GEN ( n -- ^n ) CONN-ROW CONN-ROW-GEN ;
-: CONN-LIVE ( n -- ^n ) CONN-ROW CONN-ROW-LIVE ;
 : CONN-OWNER ( n -- ^n ) CONN-ROW CONN-ROW-OWNER ;
 : CONN-TX ( n -- ^n ) CONN-ROW CONN-ROW-TX ;
 : CONN-PARAM-N ( n -- ^n ) CONN-ROW CONN-ROW-PARAM-N ;
@@ -334,20 +297,17 @@ CAST: N>LINK ( n -- ^n )
 : CONN-DIRTY ( n -- ^n ) CONN-ROW CONN-ROW-DIRTY ;
 
 : RES-PG ( n -- ^^u8 ) RES-ROW RES-ROW-PG ;
-: RES-GEN ( n -- ^n ) RES-ROW RES-ROW-GEN ;
-: RES-LIVE ( n -- ^n ) RES-ROW RES-ROW-LIVE ;
 : RES-OWNER ( n -- ^n ) RES-ROW RES-ROW-OWNER ;
 : RES-CONN ( n -- ^n ) RES-ROW RES-ROW-CONN ;
 : RES-OUTER ( n -- ^n ) RES-ROW RES-ROW-OUTER ;
 : RES-SCOPED ( n -- ^n ) RES-ROW RES-ROW-SCOPED ;
 : RES-ROWS ( n -- ^n ) RES-ROW RES-ROW-ROWS ;
 : RES-COLS ( n -- ^n ) RES-ROW RES-ROW-COLS ;
+: RES-HANDLE ( n -- ^n ) RES-ROW RES-ROW-HANDLE ;
 
-variable GENERATION
-SCRATCH-VARIABLE GROW-MUTEX
-\ The packed handle of the running task's innermost result scope.
+\ The handle of the running task's innermost result scope.
 TASK:+USER SCOPE-HEAD n
-\ The packed handle of the attempt CONNECT waits on, 0 when none. Its cleanup
+\ The handle of the attempt CONNECT waits on, 0 when none. Its cleanup
 \ is a quotation, which cannot read CONNECT's locals.
 TASK:+USER CONNECT-HEAD n
 \ The task's record: its last operation's failure text, no bytes when that
@@ -359,10 +319,6 @@ TASK:+USER REJECTED-HOLD n
 \ The SQLSTATE of the task's last connect the server rejected, its five bytes
 \ little-endian in a cell; 0 for none, or for a rejection libpq made.
 TASK:+USER REJECTED-STATE n
-
-: CONN-CAP ( -- n ) CONN-CAPACITY atomic@ ;
-: RESULT-CAP ( -- n ) RESULT-CAPACITY atomic@ ;
-
 
 \ Every pointer is `^u8`, passed back or read at the width libpq states.
 HB-TARGET-WINDOWS? [if] LIBRARY libpq.dll [then]
@@ -442,13 +398,7 @@ FUNCTION: LIB-PUT-COPY-DATA PQputCopyData ( ^u8 str -- i32 ) ;FUNCTION
    dup ZLEN >str ;
 
 
-: CONN-CHECK ( n -- ) {: slot:n :}
-   slot 0 < if E-HANDLE throw then
-   slot CONN-CAP >= if E-HANDLE throw then ;
-
-
 : CONN-PG-CELL ( n -- ^^u8 ) {: slot:n :}
-   slot CONN-CHECK
    slot CONN-PG ;
 
 
@@ -456,15 +406,12 @@ FUNCTION: LIB-PUT-COPY-DATA PQputCopyData ( ^u8 str -- i32 ) ;FUNCTION
 : CONN-PG! ( ^u8 n -- ) {: p slot:n :}   p slot CONN-PG-CELL ! ;
 
 : ARENA-CELL ( n -- ^^u8 ) {: slot:n :}
-   slot CONN-CHECK
    slot CONN-ARENA ;
 
 : PARAMS-CELL ( n -- ^^param ) {: slot:n :}
-   slot CONN-CHECK
    slot CONN-PARAMS ;
 
 : DRAIN-LAST-CELL ( n -- ^^u8 ) {: slot:n :}
-   slot CONN-CHECK
    slot CONN-LAST-RESULT ;
 
 : DRAIN-LAST@ ( n -- ^u8 )   DRAIN-LAST-CELL @ ;
@@ -472,7 +419,6 @@ FUNCTION: LIB-PUT-COPY-DATA PQputCopyData ( ^u8 str -- i32 ) ;FUNCTION
 
 \ PQgetCopyData's char** out-parameter: the row libpq allocated.
 : COPY-ROW-CELL ( n -- ^^u8 ) {: slot:n :}
-   slot CONN-CHECK
    slot CONN-COPY-ROW ;
 
 : PENDING@ ( n -- n ) CONN-PENDING @ ;
@@ -591,35 +537,27 @@ FSM:DEFINE EXCHANGE ( exchange-event ) exchange exchange-event
 : PARAMS@ ( n -- ^param )   PARAMS-CELL @ ;
 : PARAMS! ( ^param n -- ) {: p slot:n :}   p slot PARAMS-CELL ! ;
 
-\ The generation publishes the slot's owner: written with release after the
-\ owner and read with acquire before it, so a reader that sees a generation
-\ sees the owner stored with it.
-: CONN-GEN@ ( n -- n ) {: slot:n :}   slot CONN-CHECK slot CONN-GEN atomic@ ;
-: CONN-GEN! ( n n -- ) {: v:n slot:n :}   slot CONN-CHECK v slot CONN-GEN atomic! ;
-: CONN-LIVE-CELL ( n -- ^n ) {: slot:n :}   slot CONN-CHECK slot CONN-LIVE ;
-: CONN-LIVE@ ( n -- n )   CONN-LIVE-CELL atomic@ ;
-: CONN-LIVE! ( n n -- ) {: v:n slot:n :}   v slot CONN-LIVE-CELL atomic! ;
-: CONN-OWNER@ ( n -- n ) {: slot:n :}   slot CONN-CHECK slot CONN-OWNER @ ;
-: CONN-OWNER! ( n n -- ) {: v:n slot:n :}   slot CONN-CHECK v slot CONN-OWNER ! ;
-: CONN-TX@ ( n -- n ) {: slot:n :}   slot CONN-CHECK slot CONN-TX @ ;
-: CONN-TX! ( n n -- ) {: v:n slot:n :}   slot CONN-CHECK v slot CONN-TX ! ;
-: PARAM-N@ ( n -- n ) {: slot:n :}   slot CONN-CHECK slot CONN-PARAM-N @ ;
-: PARAM-N! ( n n -- ) {: v:n slot:n :}   slot CONN-CHECK v slot CONN-PARAM-N ! ;
-: ARENA-CAP@ ( n -- n ) {: slot:n :}   slot CONN-CHECK slot CONN-ARENA-CAP @ ;
-: ARENA-CAP! ( n n -- ) {: v:n slot:n :}   slot CONN-CHECK v slot CONN-ARENA-CAP ! ;
-: ARENA-U@ ( n -- n ) {: slot:n :}   slot CONN-CHECK slot CONN-ARENA-U @ ;
-: ARENA-U! ( n n -- ) {: v:n slot:n :}   slot CONN-CHECK v slot CONN-ARENA-U ! ;
-: PARAM-CAP@ ( n -- n ) {: slot:n :}   slot CONN-CHECK slot CONN-PARAM-CAP @ ;
-: PARAM-CAP! ( n n -- ) {: v:n slot:n :}   slot CONN-CHECK v slot CONN-PARAM-CAP ! ;
-: BOUND@ ( n -- n ) {: slot:n :}   slot CONN-CHECK slot CONN-BOUND @ ;
-: DIRTY@ ( n -- n ) {: slot:n :}   slot CONN-CHECK slot CONN-DIRTY @ ;
-: DIRTY! ( n n -- ) {: v:n slot:n :}   slot CONN-CHECK v slot CONN-DIRTY ! ;
-: BOUND! ( n n -- ) {: v:n slot:n :}   slot CONN-CHECK v slot CONN-BOUND ! ;
-: FORMAT@ ( n -- n ) {: slot:n :}   slot CONN-CHECK slot CONN-RESULT-FORMAT @ ;
-: FORMAT! ( n n -- ) {: v:n slot:n :}   slot CONN-CHECK v slot CONN-RESULT-FORMAT ! ;
+: CONN-OWNER@ ( n -- n ) {: slot:n :}   slot CONN-OWNER @ ;
+: CONN-OWNER! ( n n -- ) {: v:n slot:n :}   v slot CONN-OWNER ! ;
+: CONN-TX@ ( n -- n ) {: slot:n :}   slot CONN-TX @ ;
+: CONN-TX! ( n n -- ) {: v:n slot:n :}   v slot CONN-TX ! ;
+: PARAM-N@ ( n -- n ) {: slot:n :}   slot CONN-PARAM-N @ ;
+: PARAM-N! ( n n -- ) {: v:n slot:n :}   v slot CONN-PARAM-N ! ;
+: ARENA-CAP@ ( n -- n ) {: slot:n :}   slot CONN-ARENA-CAP @ ;
+: ARENA-CAP! ( n n -- ) {: v:n slot:n :}   v slot CONN-ARENA-CAP ! ;
+: ARENA-U@ ( n -- n ) {: slot:n :}   slot CONN-ARENA-U @ ;
+: ARENA-U! ( n n -- ) {: v:n slot:n :}   v slot CONN-ARENA-U ! ;
+: PARAM-CAP@ ( n -- n ) {: slot:n :}   slot CONN-PARAM-CAP @ ;
+: PARAM-CAP! ( n n -- ) {: v:n slot:n :}   v slot CONN-PARAM-CAP ! ;
+: BOUND@ ( n -- n ) {: slot:n :}   slot CONN-BOUND @ ;
+: DIRTY@ ( n -- n ) {: slot:n :}   slot CONN-DIRTY @ ;
+: DIRTY! ( n n -- ) {: v:n slot:n :}   v slot CONN-DIRTY ! ;
+: BOUND! ( n n -- ) {: v:n slot:n :}   v slot CONN-BOUND ! ;
+: FORMAT@ ( n -- n ) {: slot:n :}   slot CONN-RESULT-FORMAT @ ;
+: FORMAT! ( n n -- ) {: v:n slot:n :}   v slot CONN-RESULT-FORMAT ! ;
 
 : VERB-BUF ( n -- ^u8 ) {: slot:n :}
-   slot CONN-CHECK slot CONN-ROW CONN-ROW-VERB SPAN:$ STR:DATA ;
+   slot CONN-ROW CONN-ROW-VERB SPAN:$ STR:DATA ;
 
 : PARAM-CHECK ( n n -- ) {: slot:n idx:n :}
    idx 0 < if E-CAPACITY throw then
@@ -631,13 +569,7 @@ FSM:DEFINE EXCHANGE ( exchange-event ) exchange exchange-event
    slot PARAMS@ idx PARAM-AT ;
 
 
-: RES-CHECK ( n -- ) {: slot:n :}
-   slot 0 < if E-HANDLE throw then
-   slot RESULT-CAP >= if E-HANDLE throw then ;
-
-
 : RES-PG-CELL ( n -- ^^u8 ) {: slot:n :}
-   slot RES-CHECK
    slot RES-PG ;
 
 
@@ -655,22 +587,17 @@ FSM:DEFINE EXCHANGE ( exchange-event ) exchange exchange-event
       p LIB-NFIELDS slot RES-COLS !
    then ;
 
-: RES-ROWS@ ( n -- n ) {: slot:n :}   slot RES-CHECK slot RES-ROWS @ ;
-: RES-COLS@ ( n -- n ) {: slot:n :}   slot RES-CHECK slot RES-COLS @ ;
+: RES-ROWS@ ( n -- n ) {: slot:n :}   slot RES-ROWS @ ;
+: RES-COLS@ ( n -- n ) {: slot:n :}   slot RES-COLS @ ;
 
-: RES-GEN@ ( n -- n ) {: slot:n :}   slot RES-CHECK slot RES-GEN @ ;
-: RES-GEN! ( n n -- ) {: v:n slot:n :}   slot RES-CHECK v slot RES-GEN ! ;
-: RES-LIVE-CELL ( n -- ^n ) {: slot:n :}   slot RES-CHECK slot RES-LIVE ;
-: RES-LIVE@ ( n -- n )   RES-LIVE-CELL atomic@ ;
-: RES-LIVE! ( n n -- ) {: v:n slot:n :}   v slot RES-LIVE-CELL atomic! ;
-: RES-OWNER@ ( n -- n ) {: slot:n :}   slot RES-CHECK slot RES-OWNER @ ;
-: RES-OWNER! ( n n -- ) {: v:n slot:n :}   slot RES-CHECK v slot RES-OWNER ! ;
-: RES-CONN@ ( n -- n ) {: slot:n :}   slot RES-CHECK slot RES-CONN @ ;
-: RES-CONN! ( n n -- ) {: v:n slot:n :}   slot RES-CHECK v slot RES-CONN ! ;
-: RES-OUTER@ ( n -- n ) {: slot:n :}   slot RES-CHECK slot RES-OUTER @ ;
-: RES-OUTER! ( n n -- ) {: v:n slot:n :}   slot RES-CHECK v slot RES-OUTER ! ;
-: RES-SCOPED@ ( n -- n ) {: slot:n :}   slot RES-CHECK slot RES-SCOPED @ ;
-: RES-SCOPED! ( n n -- ) {: v:n slot:n :}   slot RES-CHECK v slot RES-SCOPED ! ;
+: RES-OWNER@ ( n -- n ) {: slot:n :}   slot RES-OWNER @ ;
+: RES-OWNER! ( n n -- ) {: v:n slot:n :}   v slot RES-OWNER ! ;
+: RES-CONN@ ( n -- n ) {: slot:n :}   slot RES-CONN @ ;
+: RES-CONN! ( n n -- ) {: v:n slot:n :}   v slot RES-CONN ! ;
+: RES-OUTER@ ( n -- n ) {: slot:n :}   slot RES-OUTER @ ;
+: RES-OUTER! ( n n -- ) {: v:n slot:n :}   v slot RES-OUTER ! ;
+: RES-SCOPED@ ( n -- n ) {: slot:n :}   slot RES-SCOPED @ ;
+: RES-SCOPED! ( n n -- ) {: v:n slot:n :}   v slot RES-SCOPED ! ;
 
 
 : ALLOC-ARENA ( n -- ^u8 )
@@ -807,7 +734,7 @@ FSM:DEFINE EXCHANGE ( exchange-event ) exchange exchange-event
    PARAM-BYTES * MEM:BYTES-ALLOC-LEN ;
 
 
-\ The record mapping outlives CLOSE and goes with the registry.
+\ The record mapping outlives CLOSE: the entry's next connection reuses it.
 : PARAMS-RELEASE ( n -- )
    {: slot:n :}
    slot PARAM-CAP@ {: cap:n :}
@@ -927,151 +854,49 @@ FSM:DEFINE EXCHANGE ( exchange-event ) exchange exchange-event
    off lens binary WRITTEN fmts binary WRITTEN types typed WRITTEN ;
 
 
-: PACK-HANDLE ( n n -- n ) {: gen:n slot:n :}
-   gen HANDLE-STRIDE * slot + ;
+: CONN-FOUND? ( n -- bool ) {: raw:n :}
+   CONNS raw POOL:FIND MATCH nullable
+      none OF false ENDOF
+      some OF drop true ENDOF
+   ;MATCH ;
 
 
-: HANDLE-SLOT ( n -- n ) {: handle:n :}
-   handle HANDLE-STRIDE mod ;
+: RESULT-FOUND? ( n -- bool ) {: raw:n :}
+   RESULTS raw POOL:FIND MATCH nullable
+      none OF false ENDOF
+      some OF drop true ENDOF
+   ;MATCH ;
 
 
-: HANDLE-GEN ( n -- n ) {: handle:n :}
-   handle HANDLE-STRIDE / ;
-
-
-\ A process-wide generation survives registry release, so allocating the same
-\ slot after a release cannot revive an earlier handle.
-: NEXT-GENERATION ( -- n )
-   1 GENERATION atomic-add 1+ dup GENERATION-MAX > if E-CAPACITY throw then ;
-
-: BUMP-CONN-GEN ( n -- ) {: slot:n :}
-   NEXT-GENERATION slot CONN-GEN! ;
-
-
-: BUMP-RES-GEN ( n -- ) {: slot:n :}
-   NEXT-GENERATION slot RES-GEN! ;
-
-
-\ Generation 0 marks a slot no handle names: free, or claimed and not yet
-\ opened. OF-ID can build any raw cell, so a handle below one stride is rejected.
+\ The owner is stored before POOL:OPEN publishes the entry, so a found entry
+\ shows its owner.
 : CONN-SLOT ( connection -- n ) {: handle:connection :}
    handle CONNECTION>N {: raw:n :}
-   raw HANDLE-STRIDE < if E-HANDLE throw then
-   raw HANDLE-SLOT {: slot:n :}
-   slot CONN-LIVE@ 0= if E-HANDLE throw then
-   slot CONN-GEN@ raw HANDLE-GEN <> if E-HANDLE throw then
-   slot CONN-OWNER@ TASK:SELF-N <> if E-HANDLE throw then
-   slot ;
+   raw CONN-FOUND? 0= if E-HANDLE throw then
+   raw CONN-OWNER@ TASK:SELF-N <> if E-HANDLE throw then
+   raw ;
 
 
-\ The slot a handle names while its connection lives, whatever task owns it;
-\ NO-CONN for a closed connection or a handle no CONNECT-START made.
+\ The handle while its connection lives, whatever task owns it; NO-CONN for a
+\ closed connection or a handle no CONNECT-START made.
 : NAMED-SLOT ( connection -- n ) {: handle:connection :}
    handle CONNECTION>N {: raw:n :}
-   raw HANDLE-STRIDE < if NO-CONN exit then
-   raw HANDLE-SLOT {: slot:n :}
-   slot CONN-CAP >= if NO-CONN exit then
-   slot CONN-LIVE@ 0= if NO-CONN exit then
-   slot CONN-GEN@ raw HANDLE-GEN <> if NO-CONN exit then
-   slot ;
+   raw CONN-FOUND? 0= if NO-CONN exit then
+   raw ;
 
 
-\ A scoped result whose connection closed keeps its slot, with no PGresult,
-\ until its scope ends. The slot it answers has passed RES-CHECK, so a word
-\ given it reads the registry unchecked.
+\ A scoped result whose connection closed keeps its entry, with no PGresult,
+\ until its scope ends.
 : RESULT-SLOT ( n -- n ) {: raw:n :}
    raw 0 < if E-HANDLE throw then
-   raw HANDLE-SLOT {: slot:n :}
-   slot RES-CHECK
-   slot RES-LIVE atomic@ 0= if E-CLEARED throw then
-   slot RES-GEN @ raw HANDLE-GEN <> if E-CLEARED throw then
-   slot RES-OWNER @ TASK:SELF-N <> if E-HANDLE throw then
-   slot RES-PG @ NULL-ADDR? if E-CLEARED throw then
-   slot ;
+   raw RESULT-FOUND? 0= if E-CLEARED throw then
+   raw RES-OWNER@ TASK:SELF-N <> if E-HANDLE throw then
+   raw RES-PG@ NULL-ADDR? if E-CLEARED throw then
+   raw ;
 
 
-\ The registry is shared by every task, so a slot is claimed by winning the
-\ compare-and-swap on its live cell, never by a read-then-write a second task
-\ could interleave with. The claim is what publishes the slot as taken; the
-\ owner fills the rest afterwards; until it sets the generation no handle
-\ matches the slot. With every record taken the claimer adds a chunk; two
-\ claimers adding at once add two.
-: CLAIM-CONN-IN ( n n -- n ) {: c:n base:n :}
-   CONN-CHUNK-N 0 ?do
-      0 1 c i CONN-ROW-IN CONN-ROW-LIVE atomic-cas 0= if
-         base i + unloop exit
-      then
-   loop
-   -1 ;
-
-
-: CLAIM-RES-IN ( n n -- n ) {: c:n base:n :}
-   RES-CHUNK-N 0 ?do
-      0 1 c i RES-ROW-IN RES-ROW-LIVE atomic-cas 0= if
-         base i + unloop exit
-      then
-   loop
-   -1 ;
-
-
-: GROW-LOCK ( -- ) begin 0 1 GROW-MUTEX atomic-cas 0= until ;
-: GROW-UNLOCK ( -- ) 0 GROW-MUTEX atomic! ;
-
-
-\ A just-forked child frees the lock first: it inherits a growth another task
-\ was in, so its own would wait for ever.
-: REGISTER-CHILD-RESET ( -- )
-   [: GROW-UNLOCK ;] FORK-CHILD:REGISTER ;
-REGISTER-CHILD-RESET
-
-
-\ A chunk's mapping is zero-filled: its records read free.
-: NEW-CHUNK ( -- n )
-   REG-CHUNK-BYTES MEM:BYTES-ALLOC-LEN MEM:ALLOC-BYTES drop FFI:>CELL ;
-
-
-\ Links chunk c at the tail under the lock, mapped outside it; the capacity
-\ grows after the link, so a slot below it always reaches its chunk.
-: CONN-GROW ( -- )
-   NEW-CHUNK {: c:n :}
-   GROW-LOCK
-   CONN-TAIL @ 0= if c CONN-CHUNKS atomic! else c CONN-TAIL @ N>LINK atomic! then
-   c CONN-TAIL !
-   CONN-CAP CONN-CHUNK-N + CONN-CAPACITY atomic!
-   GROW-UNLOCK ;
-
-
-\ A free result record reads NO-CONN before its chunk is linked.
-: RES-GROW ( -- )
-   NEW-CHUNK {: c:n :}
-   RES-CHUNK-N 0 ?do NO-CONN c i RES-ROW-IN RES-ROW-CONN ! loop
-   GROW-LOCK
-   RES-TAIL @ 0= if c RES-CHUNKS atomic! else c RES-TAIL @ N>LINK atomic! then
-   c RES-TAIL !
-   RESULT-CAP RES-CHUNK-N + RESULT-CAPACITY atomic!
-   GROW-UNLOCK ;
-
-
-: CLAIM-CONN-SLOT ( -- n )
-   begin
-      CONN-CHUNKS atomic@ 0
-      begin over 0<> while
-         2dup CLAIM-CONN-IN dup 0 >= if nip nip exit then drop
-         CONN-CHUNK-N + swap CHUNK-NEXT swap
-      repeat
-      2drop CONN-GROW
-   again ;
-
-
-: CLAIM-RES-SLOT ( -- n )
-   begin
-      RES-CHUNKS atomic@ 0
-      begin over 0<> while
-         2dup CLAIM-RES-IN dup 0 >= if nip nip exit then drop
-         RES-CHUNK-N + swap CHUNK-NEXT swap
-      repeat
-      2drop RES-GROW
-   again ;
+: CLAIM-CONN-SLOT ( -- n )   CONNS [type] conn-row POOL:CLAIM ;
+: CLAIM-RES-SLOT ( -- n )   RESULTS [type] res-row POOL:CLAIM ;
 
 
 : FIELD$ ( ^u8 -- str ) {: p :}
@@ -1101,7 +926,6 @@ REGISTER-CHILD-RESET
 CAST: N>CANCEL ( n -- ^u8 )
 
 : CANCEL-CELL ( n -- ^n ) {: slot:n :}
-   slot CONN-CHECK
    slot CONN-CANCEL ;
 
 
@@ -1162,11 +986,9 @@ CAST: N>CANCEL ( n -- ^u8 )
    slot ;
 
 
-\ The owner is stored before the generation a handle must match (CONN-GEN!), so
-\ no handle matches the slot while the previous owner still stands.
-: OPEN-CONN-SLOT ( n -- ) {: slot:n :}
+\ CONNECT-START opens the entry once its PGconn is stored.
+: FILL-CONN-SLOT ( n -- ) {: slot:n :}
    TASK:SELF-N slot CONN-OWNER!
-   slot BUMP-CONN-GEN
    NULL-ARG slot DRAIN-LAST!
    0 slot CONN-TX!
    0 slot BOUND!
@@ -1174,39 +996,55 @@ CAST: N>CANCEL ( n -- ^u8 )
    slot RESET-STAGED ;
 
 
-: CONN-HANDLE ( n -- connection ) {: slot:n :}
-   slot CONN-GEN@ slot PACK-HANDLE >CONNECTION ;
-
-
-: RETIRE-CONN-SLOT ( n -- ) {: slot:n :}
+\ A released entry's exchange reads `closed`, as a fresh entry's zero does.
+: VACATE-CONN ( n -- ) {: slot:n :}
    slot ARENA-RELEASE
    NULL-ARG slot CONN-PG!
    NULL-ARG slot DRAIN-LAST!
    construct exchange-event close slot MOVE-EXCHANGE
-   0 slot CONN-GEN!
-   0 slot CONN-TX!
-   0 slot CONN-LIVE! ;
+   0 slot CONN-TX! ;
 
 
+\ PG enters no entry by POOL:USE, so a retire's own use is the last: POOL gives
+\ the entry back when the hit ends.
+: RETIRE-CONN-SLOT ( n -- ) {: slot:n :}
+   CONNS slot [: drop slot VACATE-CONN ;] [: ;] [: drop ;] POOL:RETIRE ;
+
+
+\ Gives back a claimed entry never opened.
+: RELEASE-CONN-SLOT ( n -- ) {: slot:n :}
+   slot VACATE-CONN
+   CONNS slot POOL:RELEASE ;
+
+
+\ Opens a claimed entry once its PGresult, owner and connection are stored.
 : FILL-RES-SLOT ( ^u8 n n -- n ) {: pg conn:n slot:n :}
    pg slot RES-PG!
-   slot BUMP-RES-GEN
    TASK:SELF-N slot RES-OWNER!
    conn slot RES-CONN!
-   slot RES-GEN@ slot PACK-HANDLE ;
+   RESULTS slot POOL:OPEN {: h:n :}
+   h slot RES-HANDLE !
+   h ;
 
 
-\ The owning connection is unset BEFORE the slot is published as free, so a
-\ concurrent CLOSE scanning for its own results can never match a slot another
-\ task has just claimed but not yet filled. NO-CONN is what a free or
-\ half-claimed slot reads, which is why the registry starts that way.
-: RETIRE-RES-SLOT ( n -- ) {: slot:n :}
+\ The owning connection is unset before the entry goes back to RESULTS, so a
+\ CLOSE scanning for its own results never matches an entry another task has
+\ claimed and not yet filled; a fresh entry's zero names no handle either.
+: VACATE-RES ( n -- ) {: slot:n :}
    NULL-ARG slot RES-PG!
-   0 slot RES-GEN!
    NO-CONN slot RES-CONN!
    0 slot RES-OUTER!
-   0 slot RES-SCOPED!
-   0 slot RES-LIVE! ;
+   0 slot RES-SCOPED! ;
+
+
+: RETIRE-RES-SLOT ( n -- ) {: slot:n :}
+   RESULTS slot [: drop slot VACATE-RES ;] [: ;] [: drop ;] POOL:RETIRE ;
+
+
+\ Gives back a claimed entry never opened.
+: RELEASE-RES-SLOT ( n -- ) {: slot:n :}
+   slot VACATE-RES
+   RESULTS slot POOL:RELEASE ;
 
 
 \ A scoped slot is retired only by its scope, which keeps the task's chain of
@@ -1218,20 +1056,23 @@ CAST: N>CANCEL ( n -- ^u8 )
    NO-CONN slot RES-CONN! ;
 
 
+\ A result of a closing connection: an open one is detached when scoped, else
+\ cleared and retired; the one claimed for the statement in flight, never
+\ opened, is given back.
+: DROP-RESULT ( n -- ) {: n:n :}
+   RESULTS n POOL:OPEN? 0= if n RELEASE-RES-SLOT exit then
+   n RES-SCOPED@ 0<> if n DETACH-RES-SLOT exit then
+   n RES-PG@ LIB-CLEAR
+   n RES-HANDLE @ RETIRE-RES-SLOT ;
+
+
 \ A pending statement gets no cancel here: CLOSE-SLOT sends one first; ABANDON
 \ never does, nor does ABANDON-SLOT on a bounded connection. A CANCEL another
 \ task is sending goes on to its end, and that task frees the cancel object.
 : FINISH-SLOT ( n -- )
    {: slot:n :}
-   RESULT-CAP 0 ?do
-      i RES-LIVE@ 0<> i RES-CONN@ slot = and if
-         i RES-SCOPED@ 0<> if
-            i DETACH-RES-SLOT
-         else
-            i RES-PG@ LIB-CLEAR
-            i RETIRE-RES-SLOT
-         then
-      then
+   RESULTS POOL:BOUNDS ?do
+      i RES-CONN@ slot = if i DROP-RESULT then
    loop
    slot DRAIN-LAST@ NULL-ADDR? 0= if slot DRAIN-LAST@ LIB-CLEAR then
    slot CANCEL-DROP
@@ -1497,7 +1338,7 @@ CALLBACK: NOTICE ( ^u8 ^u8 -- ) ;CALLBACK
       slot CONN-PG@ ERRORS-DEFAULT LIB-SET-ERROR-VERBOSITY drop
       slot CANCEL-MAKE
       construct exchange-event connected slot MOVE-EXCHANGE
-      slot CONN-HANDLE PG-PROGRESS:CONNECTED exit
+      slot >CONNECTION PG-PROGRESS:CONNECTED exit
    then
    slot CONNECT-REJECTED ;
 
@@ -1764,17 +1605,17 @@ CALLBACK: NOTICE ( ^u8 ^u8 -- ) ;CALLBACK
    drop false ;
 
 
-\ The result slot is claimed BEFORE libpq runs, so a full registry rejects
-\ without ever leaving a PGresult nobody can clear.
+\ The result entry is claimed before libpq runs, so a claim that throws leaves
+\ no PGresult nobody can clear.
 : CLAIM-STATEMENT ( n -- n n n n n )
    {: slot:n :}
    slot PARAM-ARRAY CLAIM-RES-SLOT ;
 
 
-\ A send libpq rejected is a transport failure: the connection goes with it.
-: SEND-FAILED ( n n -- ) {: slot:n res:n :}
+\ A send libpq rejected is a transport failure: the connection goes with it,
+\ and its close gives back the result entry ARM-QUERY tied to it.
+: SEND-FAILED ( n -- ) {: slot:n :}
    construct exchange-event unsent slot MOVE-EXCHANGE
-   res RETIRE-RES-SLOT
    slot CONN-LOST ;
 
 
@@ -1789,7 +1630,7 @@ CALLBACK: NOTICE ( ^u8 ^u8 -- ) ;CALLBACK
    base arr-off +
    slot lens-off ARENA-ARG slot fmts-off ARENA-ARG
    slot FORMAT@ LIB-SEND-QUERY-PARAMS {: sent:n :}
-   sent 0= if slot res SEND-FAILED then
+   sent 0= if slot SEND-FAILED then
    slot RESET-STAGED ;
 
 
@@ -1804,7 +1645,7 @@ CALLBACK: NOTICE ( ^u8 ^u8 -- ) ;CALLBACK
    slot CONN-PG@ base name-off + slot PARAM-N@ base arr-off +
    slot lens-off ARENA-ARG slot fmts-off ARENA-ARG
    slot FORMAT@ LIB-SEND-QUERY-PREPARED {: sent:n :}
-   sent 0= if slot res SEND-FAILED then
+   sent 0= if slot SEND-FAILED then
    slot RESET-STAGED ;
 
 
@@ -1818,7 +1659,7 @@ CALLBACK: NOTICE ( ^u8 ^u8 -- ) ;CALLBACK
    slot ARENA-BASE {: base :}
    slot res ARM-QUERY
    slot CONN-PG@ base name-off + base sql-off + 0 NULL-ARG LIB-SEND-PREPARE {: sent:n :}
-   sent 0= if slot res SEND-FAILED then
+   sent 0= if slot SEND-FAILED then
    slot RESET-STAGED ;
 
 
@@ -1835,7 +1676,7 @@ CALLBACK: NOTICE ( ^u8 ^u8 -- ) ;CALLBACK
    CLAIM-RES-SLOT {: res:n :}
    slot res ARM-QUERY
    slot CONN-PG@ slot ARENA-BASE name-off + LIB-SEND-DESCRIBE-PREPARED {: sent:n :}
-   sent 0= if slot res SEND-FAILED then
+   sent 0= if slot SEND-FAILED then
    slot RESET-STAGED ;
 
 
@@ -1846,7 +1687,7 @@ CALLBACK: NOTICE ( ^u8 ^u8 -- ) ;CALLBACK
    CLAIM-RES-SLOT {: res:n :}
    slot res ARM-QUERY
    slot CONN-PG@ slot ARENA-BASE off + LIB-SEND-QUERY {: sent:n :}
-   sent 0= if slot res SEND-FAILED then
+   sent 0= if slot SEND-FAILED then
    slot RESET-STAGED ;
 
 
@@ -1877,7 +1718,7 @@ CALLBACK: NOTICE ( ^u8 ^u8 -- ) ;CALLBACK
    slot res ARM-QUERY
    slot CONN-PG@ sql 0 NULL-ARG NULL-ARG NULL-ARG NULL-ARG TEXT-RESULT
    LIB-SEND-QUERY-PARAMS {: sent:n :}
-   sent 0= if slot res SEND-FAILED then
+   sent 0= if slot SEND-FAILED then
    deadline ;
 
 
@@ -1919,7 +1760,6 @@ CALLBACK: NOTICE ( ^u8 ^u8 -- ) ;CALLBACK
    slot s" ROLLBACK" VERB ;
 
 
-\ The slot is RESULT-SLOT's answer, so its fields are read unchecked.
 : CELL-AT ( n row col -- n n n ) {: slot:n r:row c:col :}
    r ROW>N {: ri:n :}
    c COL>N {: ci:n :}
@@ -1942,12 +1782,10 @@ CALLBACK: NOTICE ( ^u8 ^u8 -- ) ;CALLBACK
    slot RES-PG @ ri ci LIB-GETISNULL 0 <> ;
 
 
-\ The slot is RESULT-SLOT's answer, so its fields are read unchecked.
 : BINARY-COLUMN? ( n n -- bool ) {: slot:n ci:n :}
    slot RES-PG @ ci LIB-FFORMAT BINARY-FORMAT = ;
 
 
-\ The slot is RESULT-SLOT's answer, so its fields are read unchecked.
 : COLUMN-AT ( n col -- ^u8 n )
    {: slot:n c:col :}
    slot RES-PG @ {: res :}
@@ -1975,9 +1813,8 @@ CALLBACK: NOTICE ( ^u8 ^u8 -- ) ;CALLBACK
 
 
 : SCOPE-ENTER ( n -- n ) {: raw:n :}
-   raw HANDLE-SLOT {: slot:n :}
-   SCOPE-HEAD @ slot RES-OUTER!
-   1 slot RES-SCOPED!
+   SCOPE-HEAD @ raw RES-OUTER!
+   1 raw RES-SCOPED!
    raw SCOPE-HEAD !
    raw ;
 
@@ -1986,10 +1823,9 @@ CALLBACK: NOTICE ( ^u8 ^u8 -- ) ;CALLBACK
 : SCOPE-LEAVE ( -- )
    SCOPE-HEAD @ {: raw:n :}
    raw 0= if exit then
-   raw HANDLE-SLOT {: slot:n :}
-   slot RES-OUTER@ SCOPE-HEAD !
-   slot RES-PG@ LIB-CLEAR
-   slot RETIRE-RES-SLOT ;
+   raw RES-OUTER@ SCOPE-HEAD !
+   raw RES-PG@ LIB-CLEAR
+   raw RETIRE-RES-SLOT ;
 
 
 : RUN-SCOPED ( R PG:result [ R PG:result -- S PG:result ] -- S )
@@ -2081,7 +1917,7 @@ CALLBACK: NOTICE ( ^u8 ^u8 -- ) ;CALLBACK
    {: s:str slot:n step :}
    s slot step catch {: code:n :}
    drop drop
-   code 0<> if slot RETIRE-CONN-SLOT code throw then ;
+   code 0<> if slot RELEASE-CONN-SLOT code throw then ;
 
 
 : OPTION-FIELD ( ^u8 n n -- ^u8 ) {: opts idx:n cell:n :}
@@ -2123,9 +1959,6 @@ public
    [: MEM:ALLOCATION>SPAN FFI:CSTR act PARSE-EACH ;] MEM:WITH-BYTES ;
 
 
-\ CONFIGURE bounds nothing: the registry grows as connections and results open.
-: CONFIGURE ( n n -- ) 2drop ;
-
 \ CONNECT-START hands back an attempt owned by the calling task. An attempt
 \ libpq rejects at once is rejected at the first POLL or AWAIT. A rejection's
 \ text, like a result's report, has no final newline; it is PG:REJECTED$'s, so
@@ -2139,16 +1972,17 @@ public
    {: s:str ps:str :}
    OP-START
    NOTICE TASK:CALLER-CONTEXT FFI-CB:ENTRY {: proc:n :}
-   CLAIM-CONN-SLOT {: slot:n :}
-   slot OPEN-CONN-SLOT
-   s slot [: STAGE-CONNINFO ;] STAGE
-   ps slot [: STAGE-LOGIN ;] STAGE
-   slot LOGIN-ARRAYS 1 LIB-CONNECT-START-PARAMS {: pg :}
-   slot ARENA-RELEASE
-   pg NULL-ADDR? if slot RETIRE-CONN-SLOT E-CONNECT throw then
+   CLAIM-CONN-SLOT {: n:n :}
+   n FILL-CONN-SLOT
+   s n [: STAGE-CONNINFO ;] STAGE
+   ps n [: STAGE-LOGIN ;] STAGE
+   n LOGIN-ARRAYS 1 LIB-CONNECT-START-PARAMS {: pg :}
+   n ARENA-RELEASE
+   pg NULL-ADDR? if n RELEASE-CONN-SLOT E-CONNECT throw then
    \ PQconnectStartParams reads nothing: no notice comes before the processor.
-   pg proc slot CONN-EXCHANGE BYTE-VIEW LIB-SET-NOTICE-PROCESSOR drop
-   pg slot CONN-PG!
+   pg proc n CONN-EXCHANGE BYTE-VIEW LIB-SET-NOTICE-PROCESSOR drop
+   pg n CONN-PG!
+   CONNS n POOL:OPEN {: slot:n :}
    \ Verbose while connecting, so a rejection's text states its SQLSTATE.
    pg ERRORS-VERBOSE LIB-SET-ERROR-VERBOSITY drop
    pg LIB-STATUS CONNECTION-BAD <> if
@@ -2158,7 +1992,7 @@ public
       then
    then
    construct exchange-event open slot MOVE-EXCHANGE
-   slot CONN-HANDLE ;
+   slot >CONNECTION ;
 
 
 : POLL ( connection -- progress )
@@ -2170,16 +2004,11 @@ public
 
 
 \ A task retaining a CONNECT-START handle may need to clean it up after AWAIT
-\ or POLL retired it internally. Check the registry before reading a slot: a
-\ slot past its capacity has no record.
+\ or POLL retired it internally.
 : LIVE? ( connection -- bool ) {: handle:connection :}
    handle CONNECTION>N {: raw:n :}
-   raw HANDLE-STRIDE < if false exit then
-   raw HANDLE-SLOT {: slot:n :}
-   slot CONN-CAP >= if false exit then
-   slot CONN-LIVE@ 0= if false exit then
-   slot CONN-GEN@ raw HANDLE-GEN <> if false exit then
-   slot CONN-OWNER@ TASK:SELF-N <> if E-HANDLE throw then
+   raw CONN-FOUND? 0= if false exit then
+   raw CONN-OWNER@ TASK:SELF-N <> if E-HANDLE throw then
    true ;
 
 
@@ -2827,7 +2656,7 @@ FSM:DEFINE DRAIN-PIPE ( ^pipe ) drain drain-event
    p PIPE-STAGED @ NULL-PTR = if exit then
    p PIPE-COUNT 0 ?do
       p i PIPE-ENTRY STAGED-RES @ {: res:n :}
-      res NO-RES <> if res CLEAR-SLOT then
+      res NO-RES <> if res RES-PG@ LIB-CLEAR res RELEASE-RES-SLOT then
    loop ;
 
 

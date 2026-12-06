@@ -46,7 +46,6 @@ TYPED-VARIABLE COMPILE-OK bool
    ;MATCH swap ;
 
 : CONNECT ( -- )
-   1 4 PG:CONFIGURE
    0 SCRIPT-ARGV$ s" " PG:CONNECT MATCH PG:connect-result
       connected OF ENDOF
       rejected OF type cr PG:E-CONNECT throw ENDOF
