@@ -915,16 +915,16 @@ STRUCTURE from-run DERIVE addr
    plan p recs VEC:COUNT runs CLOSE-RUN runs ;
 
 \ Appends branch b as a VALUES row of v: its OWN clause where r's rows
-\ carry ok, then its columns cols; that clause, parenthesized, added to
-\ ors unless ors is NULL-PTR or writes it.
+\ carry ok, then its columns cols; that clause, parenthesized in a rel of
+\ ts, added to ors unless ors is NULL-PTR or writes it.
 : +OWN-ROW ( ^plan ^rel ^clause ^from-run ^relation ^VEC:vector<binding>
-      -- )
-   {: plan v:^ ors:^ r:^ b:^ cols:^ :}
+      ^texts -- )
+   {: plan v:^ ors:^ r:^ b:^ cols:^ ts:^ :}
    r FROM-RUN-OK @ if plan b r FROM-RUN-SHARED @ OWN else NULL-PTR then
    {: own:^ :}
    plan v own b cols +VALUES-ROW
    ors NULL-PTR = if exit then
-   ors CLAUSE-TEXT @ REL-TEXTS @ NEW-REL {: a:^ :}
+   ts NEW-REL {: a:^ :}
    a s" (" +SQL plan a own +CLAUSE a s" )" +SQL plan ors a +CONDITION ;
 
 \ Appends branch b, at record j of run r from record k, as +OWN-ROW of v,
@@ -934,7 +934,9 @@ STRUCTURE from-run DERIVE addr
    {: j:n b:^ plan v:^ ors:^ r:^ k:n cols:^ :}
    j k <> if v s" , " +SQL then
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
-   plan plan WORK-AL NEW-TRANSIENT [: plan v ors r b cols +OWN-ROW ;]
+   \ ors outlives the row's transient texts.
+   plan TEXTS {: ts:^ :}
+   plan plan WORK-AL NEW-TRANSIENT [: plan v ors r b cols ts +OWN-ROW ;]
    IN-TEXTS work mark ARENA:CUT ;
 
 \ Adds to the clause the OR of the conditions of ors.

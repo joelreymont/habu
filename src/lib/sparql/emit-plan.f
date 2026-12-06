@@ -141,8 +141,6 @@ STRUCTURE condition DERIVE addr FIELD sql ^rel  FIELD digest n ;STRUCTURE
 
 \ A WHERE, ON or HAVING.
 STRUCTURE clause DERIVE addr
-   \ A piece per condition, its separator then the condition as its child.
-   FIELD text ^rel
    FIELD conditions ^VEC:vector<condition>  \ oldest first
    FIELD index digests  \ its conditions'
    \ The columns it reads or tests, oldest first, each once.
@@ -664,11 +662,10 @@ defer GROUP-SQL ( ^plan n ^VEC:vector<item> -- ^relation ^VEC:vector<n> )
 
 : NEW-SQL ( ^plan -- ^rel ) TEXTS NEW-REL ;
 
-\ An empty clause of the allocator; its text is a rel of TEXTS.
+\ An empty clause of the allocator.
 : CLAUSE-IN ( ^plan ^ALLOC:allocator -- ^clause )
    {: plan al:^ :}
    al [type] clause ALLOC:NEW {: c:^ :}
-   plan NEW-SQL c CLAUSE-TEXT !
    al 0 [type] condition VEC:NEW c CLAUSE-CONDITIONS !
    al 0 [type] col VEC:NEW c CLAUSE-COLS !
    al c CLAUSE-AL ! c ;
@@ -690,7 +687,7 @@ defer GROUP-SQL ( ^plan n ^VEC:vector<item> -- ^relation ^VEC:vector<n> )
    al bytes ALLOC:BYTES drop {: t:^ :}
    x DIGESTS-TABLE @ t bytes BYTE-COPY t d DIGESTS-TABLE ! ;
 
-\ A copy of the clause in the allocator, its text the same rel.
+\ A copy of the clause in the allocator.
 : COPY-CLAUSE ( ^ALLOC:allocator ^clause -- ^clause )
    {: al:^ c:^ :}
    al [type] clause ALLOC:NEW {: d:^ :}
@@ -706,7 +703,7 @@ defer GROUP-SQL ( ^plan n ^VEC:vector<item> -- ^relation ^VEC:vector<n> )
 
 : CLAUSE-EMPTY? ( ^clause -- bool )
    {: c:^ :}
-   c CLAUSE-TEXT @ EMPTY? c CLAUSE-NEEDS @ 0= and ;
+   c CLAUSE-CONDITIONS @ VEC:COUNT 0= c CLAUSE-NEEDS @ 0= and ;
 
 : SET-COL ( ^col ^rel n -- )
    {: c:^ sql:^ h:n :}
@@ -781,8 +778,7 @@ defer GROUP-SQL ( ^plan n ^VEC:vector<item> -- ^relation ^VEC:vector<n> )
    c CLAUSE-CONDITIONS @ {: v:^ :}
    v VEC:PUSH {: e:^ :} a e CONDITION-SQL ! h e CONDITION-DIGEST !
    c CLAUSE-INDEX c CLAUSE-AL @ v VEC:COUNT h
-   [: c swap CONDITION-OF CONDITION-DIGEST @ ;] +INDEXED
-   c CLAUSE-TEXT @ {: t:^ :} t s"  AND " +SEP t a +REL ;
+   [: c swap CONDITION-OF CONDITION-DIGEST @ ;] +INDEXED ;
 
 \ Whether condition k of the clause has digest h and writes the rel's
 \ text.
@@ -946,13 +942,17 @@ defer GROUP-SQL ( ^plan n ^VEC:vector<item> -- ^relation ^VEC:vector<n> )
       then
    loop drop ;
 
-\ Appends to out `false` alone where the clause holds it, else the clause
-\ as it is now, then the null test of each need it writes.
+\ Appends to out `false` alone where the clause holds it, else its
+\ conditions so far, each after ` AND ` but the first, then the null test
+\ of each need it writes.
 : +CLAUSE ( ^plan ^rel ^clause -- )
    {: plan out:^ c:^ :}
    plan c HOLDS-FALSE? if out s" false" +TEXT exit then
-   c CLAUSE-TEXT @ {: t:^ :} out t +VIEW
-   out c t EMPTY? +NULL-TESTS ;
+   c CLAUSE-CONDITIONS @ VEC:COUNT {: k:n :}
+   k 1+ 1 ?do
+      i 1 > if out s"  AND " +SQL then
+      out c i CONDITION-OF CONDITION-SQL @ +REL
+   loop out c k 0= +NULL-TESTS ;
 
 \ Appends to out the clause's conditions from its second on, then its
 \ null tests, as +CLAUSE writes them.
