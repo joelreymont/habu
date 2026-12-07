@@ -605,6 +605,12 @@ $10000 constant CHUNK                   \ the bytes one read asks for
    REASON:OPEN  s" CHROME: pipe: the pipe broke earlier" REASON:APPEND
    E-CLOSED REASON:STOP ;
 
+\ WAIT-FOREVER's deadline is the largest cell, which mono-ns never reaches.
+: DEADLINE-AT ( ms -- n )
+   {: limit:ms :}
+   limit MS>N PROCESS:WAIT-FOREVER MS>N = if MEM-MAX-N exit then
+   limit PROCESS:DEADLINE-AT ;
+
 public
 
 \ Launches headless Chrome at the path, its profile and TMPDIR in a new /tmp
@@ -624,7 +630,7 @@ public
    {: c:chrome sid:str method:str params:str limit:ms :}
    c CHROME> {: s:^ :}
    s INTACT
-   limit PROCESS:DEADLINE-AT {: deadline:n :}
+   limit DEADLINE-AT {: deadline:n :}
    s params CHECK-PARAMS
    \ The session and params, which may be an earlier answer's, are copied
    \ before SETTLE.
@@ -642,7 +648,7 @@ public
    s INTACT
    s SETTLE
    s STATE-QUEUE @ VEC:COUNT 0= if
-      limit PROCESS:DEADLINE-AT {: deadline:n :}
+      limit DEADLINE-AT {: deadline:n :}
       begin
          s deadline RECEIVE 0= if s" " s" " s" " false exit then
          s STATE-REPLY-ID @ 0< 0=
