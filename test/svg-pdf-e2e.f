@@ -15,6 +15,7 @@ require src/lib/span.f
 require src/lib/process.f
 require src/lib/os-limit.f
 require src/lib/adt/result.f
+require src/lib/time.f
 
 package SVG-PDF-TEST
 private
@@ -137,7 +138,7 @@ FUNCTION: SIGNAL-CALL signal ( n n -- n ) ;FUNCTION
 : COMMAND ( str -- str )
    {: name:str :}
    name TOOL {: exeu:n :}
-   EXE exeu >str s" " OUTPUT CAP >LEN ERRORS CAP >LEN PROCESS:WAIT-FOREVER
+   EXE exeu >str s" " OUTPUT CAP >LEN ERRORS CAP >LEN TIME:FOREVER
    RUN-ARGV-ENV-STDIN-CAPTURE-OUTCOME PROCESS:ENDING>RC RC>N
    {: outu:len erru:len code:n :}
    code 0<> if OUTPUT outu LEN>N >str type ERRORS erru LEN>N >str type then

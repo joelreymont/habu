@@ -17,6 +17,7 @@ require src/lib/engine-candidate.f
 require test/pcap-result.f
 require src/lib/process.f
 require src/lib/adt/result.f
+require src/lib/time.f
 
 using SOURCE-ROOT
 package SOURCE-ROOT-EXE-TEST
@@ -275,14 +276,14 @@ variable DEEP-U
    {: exe:str cwd:str :}
    CHILD-ENV
    exe cwd
-   OUT IO-CAP >LEN ERR IO-CAP >LEN PROCESS:WAIT-FOREVER
+   OUT IO-CAP >LEN ERR IO-CAP >LEN TIME:FOREVER
    PROC-CWD:RUN-ARGV-ENV-CWD-CAPTURE RESULT! ;
 
 : RUN-EXE ( str str str -- )
    {: exe:str cwd:str in:str :}
    CHILD-ENV
    exe cwd in
-   OUT IO-CAP >LEN ERR IO-CAP >LEN PROCESS:WAIT-FOREVER
+   OUT IO-CAP >LEN ERR IO-CAP >LEN TIME:FOREVER
    PROC-CWD:RUN-ARGV-ENV-CWD-STDIN-CAPTURE RESULT! ;
 
 \ <tmp>/tree/bin/hb from <tmp>/foreign, the program on stdin.

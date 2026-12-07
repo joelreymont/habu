@@ -10,6 +10,7 @@ require src/lib/string.f
 require src/lib/test/ending.f
 require src/lib/test/subject.f
 require src/lib/process.f
+require src/lib/time.f
 
 package WASM-NUMERIC-TEST
 private
@@ -32,7 +33,7 @@ public
    src STR:DATA SRC-A !  src STR:LEN SRC-U !
    name STR:DATA NAME-A !  name STR:LEN NAME-U !
    s" WASM-NUMERIC-TEST:ROW-EVAL"
-   PROCESS:WAIT-FOREVER SUBJECT:RUN {: out:str err:str oc :}
+   TIME:FOREVER SUBJECT:RUN {: out:str err:str oc :}
    name T-LABEL  src out err oc 0 T-ENDING-EXITED=
    name T-LABEL  out want T$=
    name T-LABEL  err STR:LEN 0 T= ;

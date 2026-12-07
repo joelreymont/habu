@@ -23,6 +23,7 @@ require test/e2e-tree.f                \ the struct clauses' load children
 require tools/check-verify-core.f       \ LSP-CHECK:VERIFY-BYTES - the struct clauses' check
 require test/decl-diag-capture.f
 require src/lib/codegen.f
+require src/lib/time.f
 
 package FFI-TEST
 
@@ -344,7 +345,7 @@ create FFI-T-LONG-PATH PATH-CAP allot
    PROC-ARGV-RESET
    ENGINE-CANDIDATE:PATH$ src
    FFI-T-OUT FFI-T-CAP >LEN FFI-T-ERR FFI-T-CAP >LEN
-   PROCESS:WAIT-FOREVER RUN-ARGV-STDIN-CAPTURE-OUTCOME {: outu:len erru:len oc :}
+   TIME:FOREVER RUN-ARGV-STDIN-CAPTURE-OUTCOME {: outu:len erru:len oc :}
    src FFI-T-OUT outu LEN>N >str FFI-T-ERR erru LEN>N >str
    oc want T-ENDING-EXITED=
    outu erru ;

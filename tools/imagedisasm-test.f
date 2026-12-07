@@ -11,6 +11,7 @@ require src/lib/test/ending.f
 require src/lib/process-argv.f
 require src/arch/arm64/disasm.f
 require tools/imagedisasm.f
+require src/lib/time.f
 
 $4000 constant IMDT-CAP
 
@@ -116,7 +117,7 @@ variable IMDT-FORMS-U
    off IMDT-ARG+
    count IMDT-ARG+
    s" bin/hb" IMDT-OUT IMDT-CAP >LEN IMDT-ERR IMDT-CAP >LEN
-   PROCESS:WAIT-FOREVER RUN-ARGV-CAPTURE-OUTCOME ;
+   TIME:FOREVER RUN-ARGV-CAPTURE-OUTCOME ;
 
 : IMDT-EXPECT-EXIT ( len len PROCESS:ending n -- n n )
    {: outu:len erru:len oc expect:n :}

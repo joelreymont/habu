@@ -13,6 +13,7 @@ require src/lib/process-argv.f
 require src/lib/process-env.f
 require src/lib/engine-candidate.f
 require src/lib/test/ending.f
+require src/lib/time.f
 
 package FFI-ABI-TEST
 private
@@ -175,7 +176,7 @@ create FFI-T-NONE 1 allot
    s" --target" PROC-ARGV+  FFI-T-OTHER-TARGET$ PROC-ARGV+
    src PROC-ARGV+  s" -o" PROC-ARGV+  bin PROC-ARGV+
    ENGINE-CANDIDATE:PATH$  FFI-T-NONE 0 >str
-   FFI-T-COUT FFI-T-CAP >LEN  FFI-T-CERR FFI-T-CAP >LEN  PROCESS:WAIT-FOREVER
+   FFI-T-COUT FFI-T-CAP >LEN  FFI-T-CERR FFI-T-CAP >LEN  TIME:FOREVER
    RUN-ARGV-ENV-STDIN-CAPTURE-OUTCOME {: outu:len erru:len oc :}
    FFI-T-CERR erru LEN>N >str {: err:str :}
    src FFI-T-COUT outu LEN>N >str err oc 70 T-ENDING-EXITED=

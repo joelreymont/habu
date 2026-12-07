@@ -7,6 +7,7 @@ require src/lib/test/assert.f
 require src/lib/test/eval.f
 require src/lib/test/subject.f
 require src/lib/process.f
+require src/lib/time.f
 
 package NATIVE-EVAL-TEST
 
@@ -226,7 +227,7 @@ variable CAUGHT
 
 : OVERFLOW ( -- )
    s" an overflow inside a closed text exits STACK-BOUNDS" T-LABEL
-   OVERFLOW$ PROCESS:WAIT-FOREVER SUBJECT:RUN
+   OVERFLOW$ TIME:FOREVER SUBJECT:RUN
    {: out:str err:str oc :}
    oc PROCESS:ENDING>RC RC>N 102 T=
    s" and names the data stack" T-LABEL
@@ -236,7 +237,7 @@ variable CAUGHT
 \ RESIDUE's text with no catch around it.
 : RESIDUE-RECORD ( -- )
    s" an uncaught text that leaves cells exits 70" T-LABEL
-   S\" s\" 1 2\" evaluate-closed" PROCESS:WAIT-FOREVER SUBJECT:RUN
+   S\" s\" 1 2\" evaluate-closed" TIME:FOREVER SUBJECT:RUN
    {: out:str err:str oc :}
    oc PROCESS:ENDING>RC RC>N 70 T=
    s" and its record counts the cells it left" T-LABEL
@@ -250,7 +251,7 @@ variable CAUGHT
 
 : TOP-LEVEL ( -- )
    s" a word reaching below the base outside a closed text exits 85 uncaught" T-LABEL
-   TOP-LEVEL$ PROCESS:WAIT-FOREVER SUBJECT:RUN
+   TOP-LEVEL$ TIME:FOREVER SUBJECT:RUN
    {: out:str err:str oc :}
    oc PROCESS:ENDING>RC RC>N EXIT-STATUS:UNCAUGHT T=
    s" and the uncaught throw is E-UNDERFLOW's -9851" T-LABEL
@@ -265,7 +266,7 @@ variable CAUGHT
 
 : UNFINISHED-LINE ( -- )
    s" an uncaught unfinished text exits 70" T-LABEL
-   UNFINISHED-LINE$ PROCESS:WAIT-FOREVER SUBJECT:RUN
+   UNFINISHED-LINE$ TIME:FOREVER SUBJECT:RUN
    {: out:str err:str oc :}
    oc PROCESS:ENDING>RC RC>N 70 T=
    s" and names the definition and where the text ran" T-LABEL
@@ -286,7 +287,7 @@ variable TEXT-U
 : TEXT+ ( str -- ) TEXT IO-CAP TEXT-U BUF-APPEND ;
 
 : TEXT-RC ( -- n )
-   TEXT TEXT-U BUF-LEN@ >str PROCESS:WAIT-FOREVER SUBJECT:RUN
+   TEXT TEXT-U BUF-LEN@ >str TIME:FOREVER SUBJECT:RUN
    {: out:str err:str oc :}
    oc PROCESS:ENDING>RC RC>N ;
 

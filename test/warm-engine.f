@@ -24,6 +24,7 @@ require src/lib/process-command.f
 require src/lib/engine-candidate.f
 require src/lib/tree-copy.f
 require tools/chain-run.f
+require src/lib/time.f
 
 package WARM-ENGINE-TEST
 private
@@ -60,7 +61,7 @@ create PRIMS PRIMS-CAP allot                      \ the copy's src/habu/prims.f
    s" HABU_OUT" out AT$ CMD:ENV+
    s" TMPDIR" s" tmp" AT$ CMD:ENV+
    s" tree" AT$ CMD:CWD!
-   ENGINE-CANDIDATE:PATH$ PROCESS:WAIT-FOREVER CMD:RUN-OUTCOME
+   ENGINE-CANDIDATE:PATH$ TIME:FOREVER CMD:RUN-OUTCOME
    PROCESS:ENDING>RC RC>N ;
 
 : BUILD ( CMD:command str str -- CMD:command )

@@ -8,6 +8,7 @@ require src/lib/process.f
 require src/lib/test/assert.f
 require src/lib/test/subject.f
 require src/lib/test/ending.f
+require src/lib/time.f
 
 package SPLIT-STR-DEEP
 
@@ -63,13 +64,13 @@ TYPED-VARIABLE SRC-U len
 
 \ The text in SRC-BUF, run as the subject, exits 70 and names why on stderr.
 : REJECTS ( ^u8 n -- ) {: why:^ whyu:n :}
-   SRC$ PROCESS:WAIT-FOREVER SUBJECT:RUN
+   SRC$ TIME:FOREVER SUBJECT:RUN
    {: out:^ outu:n err:^ erru:n oc :}
    SRC$ out outu err erru oc 70 T-ENDING-EXITED=
    err erru why whyu STR:CONTAINS? TTRUE ;
 
 : LOADS ( -- )
-   SRC$ PROCESS:WAIT-FOREVER SUBJECT:RUN
+   SRC$ TIME:FOREVER SUBJECT:RUN
    {: out:^ outu:n err:^ erru:n oc :}
    SRC$ out outu err erru oc 0 T-ENDING-EXITED= ;
 

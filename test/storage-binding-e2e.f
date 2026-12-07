@@ -8,6 +8,7 @@ require src/lib/fs-mutate.f
 require src/lib/process.f
 require src/lib/process-command.f
 require src/lib/engine-candidate.f
+require src/lib/time.f
 
 package STORAGE-BIND-TEST
 
@@ -65,7 +66,7 @@ PATH-CAP BUFFER: OUT   variable OUT-U
    s" --load" CMD:ARG+  s" tools/hb-build.f" CMD:ARG+  s" --" CMD:ARG+
    SRC$ CMD:ARG+  s" -o" CMD:ARG+  PROG$ CMD:ARG+
    s" HABU_OUT" OUT$ CMD:ENV+
-   ENGINE-CANDIDATE:PATH$ PROCESS:WAIT-FOREVER CMD:RUN-OUTCOME
+   ENGINE-CANDIDATE:PATH$ TIME:FOREVER CMD:RUN-OUTCOME
    PROCESS:ENDING>RC RC>N ;
 
 : LINKED-CASE ( CMD:command -- CMD:command )
@@ -74,7 +75,7 @@ PATH-CAP BUFFER: OUT   variable OUT-U
    built 0<> if built SHOW then
    s" the typed-cell program builds" T-LABEL  built 0 T=
    built 0<> if exit then
-   CMD:RESET  PROG$ PROCESS:WAIT-FOREVER CMD:RUN-OUTCOME
+   CMD:RESET  PROG$ TIME:FOREVER CMD:RUN-OUTCOME
    PROCESS:ENDING>RC RC>N {: rc:n :}
    rc 0<> if rc SHOW then
    s" the linked program runs its build's quotation and reads its build's address" T-LABEL

@@ -27,6 +27,7 @@ require test/pcap-result.f
 require src/lib/engine-candidate.f
 require src/lib/engine-id.f
 require src/lib/build-out.f
+require src/lib/time.f
 
 package BUILD-OUT-TEST
 
@@ -106,7 +107,7 @@ variable LEFT-U
    s" HABU_OUT" OUT$ PROC-ENV+
    PROC-ENV-INHERIT-MISSING
    ENGINE-CANDIDATE:PATH$
-   OUT CAP >LEN ERR CAP >LEN PROCESS:WAIT-FOREVER
+   OUT CAP >LEN ERR CAP >LEN TIME:FOREVER
    RUN-ARGV-ENV-CAPTURE-OUTCOME PROCESS:ENDING>RC RC>N
    {: outl:len errl:len rc:n :}
    outl LEN>N {: outu:n :}
@@ -234,7 +235,7 @@ variable LEFT-U
    s" HABU_OUT" BUILD-OUT:BASE$ PROC-ENV+
    PROC-ENV-INHERIT-MISSING
    ENGINE-CANDIDATE:PATH$ BUILD-DIR$
-   OUT CAP >LEN ERR CAP >LEN PROCESS:WAIT-FOREVER
+   OUT CAP >LEN ERR CAP >LEN TIME:FOREVER
    PROC-CWD:RUN-ARGV-ENV-CWD-CAPTURE PCAP-RESULT:>N {: outu:n erru:n rc:n :}
    rc 0<> if OUT outu >str type ERR erru >str type cr then
    rc 0 T=

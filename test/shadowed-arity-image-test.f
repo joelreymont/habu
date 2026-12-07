@@ -10,6 +10,7 @@ require src/lib/fs-mutate.f
 require src/lib/process.f
 require src/lib/process-command.f
 require src/lib/engine-candidate.f
+require src/lib/time.f
 
 package SHADOWED-ARITY-IMAGE
 
@@ -35,12 +36,12 @@ PATH-CAP BUFFER: IMAGE   variable IMAGE-U
    CMD:RESET
    s" --load" CMD:ARG+  s" tools/hb-build.f" CMD:ARG+  s" --" CMD:ARG+
    s" --repl" CMD:ARG+  SOURCE$ CMD:ARG+  s" -o" CMD:ARG+  IMAGE$ CMD:ARG+
-   ENGINE-CANDIDATE:PATH$ PROCESS:WAIT-FOREVER CMD:RUN-OUTCOME
+   ENGINE-CANDIDATE:PATH$ TIME:FOREVER CMD:RUN-OUTCOME
    PROCESS:ENDING>RC RC>N ;
 
 : SESSION ( CMD:command str -- CMD:command n ) {: text:str :}
    CMD:RESET  text CMD:IN!
-   IMAGE$ PROCESS:WAIT-FOREVER CMD:RUN-OUTCOME
+   IMAGE$ TIME:FOREVER CMD:RUN-OUTCOME
    PROCESS:ENDING>RC RC>N ;
 
 : ERR-HAS ( CMD:command str -- CMD:command ) {: want:str :}

@@ -9,6 +9,7 @@ require src/lib/test/subject.f
 require src/lib/fmt.f
 require src/compiler/workspace.f
 require src/lib/process.f
+require src/lib/time.f
 
 T-RESET
 
@@ -65,7 +66,7 @@ create CWK-FOOB 1 allot
 \ A full default table ends the process, so CWK-FILL runs in a child.
 : CWK-FULL ( -- )
    s" CWKT:CWK-FILL" {: src:str :}
-   src PROCESS:WAIT-FOREVER SUBJECT:RUN {: out:str err:str oc :}
+   src TIME:FOREVER SUBJECT:RUN {: out:str err:str oc :}
    src out err oc 90 T-ENDING-EXITED=
    err
    s" compiler workspace: the default table is full at DEFAULT-CAP entries"

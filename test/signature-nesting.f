@@ -182,7 +182,7 @@ HB-TARGET-WINDOWS? 0= [if] : STRAY-CLOCK ( -- n ) TIME:THREAD-CPU-NS ; [then]
 \ The text in SRC-BUF, run as the subject, exits 70 and names why on stderr.
 : REJECTS ( str -- )
    {: why:str :}
-   SRC$ PROCESS:WAIT-FOREVER SUBJECT:RUN
+   SRC$ TIME:FOREVER SUBJECT:RUN
    {: out:str err:str oc :}
    SRC$ out err oc 70 T-ENDING-EXITED=
    err why STR:CONTAINS? TTRUE ;
@@ -190,7 +190,7 @@ HB-TARGET-WINDOWS? 0= [if] : STRAY-CLOCK ( -- n ) TIME:THREAD-CPU-NS ; [then]
 \ The text in SRC-BUF, run as the subject, exits 0: a facts text that cannot
 \ say an effect ends the load with status 89.
 : LOADS ( -- )
-   SRC$ PROCESS:WAIT-FOREVER SUBJECT:RUN
+   SRC$ TIME:FOREVER SUBJECT:RUN
    {: out:str err:str oc :}
    SRC$ out err oc 0 T-ENDING-EXITED= ;
 

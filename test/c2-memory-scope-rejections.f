@@ -8,6 +8,7 @@ require src/lib/adt/option.f
 require src/lib/memory.f
 require src/lib/c2-memory.f
 require src/lib/process.f
+require src/lib/time.f
 
 package C2-MEMORY-SCOPE-REJECTIONS
 private
@@ -16,7 +17,7 @@ private
 \ it exited with the expected status.
 : EXITED? ( str n -- str str bool )
    {: src:str expected:n :}
-   src PROCESS:WAIT-FOREVER SUBJECT:RUN {: out:str err:str oc :}
+   src TIME:FOREVER SUBJECT:RUN {: out:str err:str oc :}
    out err
    oc MATCH PROCESS:ending
       exited OF expected = ENDOF

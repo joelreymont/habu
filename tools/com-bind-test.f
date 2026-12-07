@@ -30,6 +30,7 @@ require src/lib/string.f
 require src/lib/vector.f
 require src/lib/test/assert.f
 require test/fixtures/com-bind-scripting.f
+require src/lib/time.f
 
 package COM-BIND-TEST
 private
@@ -122,7 +123,7 @@ GUID: UNKNOWN-IID {00000000-0000-0000-C000-000000000046}
    s" --package" CMD:ARG+ s" SCRIPTING" CMD:ARG+
    s" --strip" CMD:ARG+ strip CMD:ARG+
    s" -o" CMD:ARG+ out CMD:ARG+
-   ENGINE-CANDIDATE:PATH$ PROCESS:WAIT-FOREVER CMD:RUN-OUTCOME
+   ENGINE-CANDIDATE:PATH$ TIME:FOREVER CMD:RUN-OUTCOME
    PROCESS:ENDING>RC RC>N ;
 
 \ Loads the file in a fresh hb from the tree's root; answers its exit code.
@@ -130,7 +131,7 @@ GUID: UNKNOWN-IID {00000000-0000-0000-C000-000000000046}
    {: path:str :}
    CMD:RESET
    s" --load" CMD:ARG+ path CMD:ARG+
-   ENGINE-CANDIDATE:PATH$ PROCESS:WAIT-FOREVER CMD:RUN-OUTCOME
+   ENGINE-CANDIDATE:PATH$ TIME:FOREVER CMD:RUN-OUTCOME
    PROCESS:ENDING>RC RC>N ;
 
 \ The file's bytes, in the arena.

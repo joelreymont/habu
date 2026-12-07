@@ -9,6 +9,7 @@ require src/lib/process-command.f
 require src/lib/engine-candidate.f
 require src/core/sha256.f
 require src/lib/process.f
+require src/lib/time.f
 
 package X64-LINK-RUN
 private
@@ -37,14 +38,14 @@ SHA256-FILE-CTX-BYTES BUFFER: HASH
    s" linux-x86-64" CMD:ARG+ SOURCE$ CMD:ARG+
    s" -o" CMD:ARG+ EXE$ CMD:ARG+
    s" HABU_OUT" ROOT$ CMD:ENV+
-   ENGINE-CANDIDATE:PATH$ PROCESS:WAIT-FOREVER CMD:RUN-OUTCOME
+   ENGINE-CANDIDATE:PATH$ TIME:FOREVER CMD:RUN-OUTCOME
    PROCESS:ENDING>RC RC>N {: rc:n :}
    rc 0<> if rc SHOW then
    s" x86-64 build succeeds" T-LABEL rc 0 T= ;
 
 : RUN-IMAGE ( CMD:command -- CMD:command )
    CMD:RESET
-   EXE$ PROCESS:WAIT-FOREVER CMD:RUN-OUTCOME
+   EXE$ TIME:FOREVER CMD:RUN-OUTCOME
    PROCESS:ENDING>RC RC>N {: rc:n :}
    rc 0<> if rc SHOW then
    s" x86-64 program exits successfully" T-LABEL rc 0 T=

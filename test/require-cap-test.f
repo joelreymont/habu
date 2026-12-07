@@ -10,6 +10,7 @@ require src/lib/test/assert.f
 require src/lib/test/ending.f       \ T-TIMED-OUT - the report of a child past its deadline
 require src/lib/process.f            \ PROCESS:ending, the child completion
 require src/lib/test/subject.f       \ SUBJECT:RUN - isolated evaluation of the subject
+require src/lib/time.f
 
 package REQUIRE-CAP
 
@@ -62,7 +63,7 @@ variable EXITED?
 : RUN-CHILD ( n -- )
    FORGE-GEN {: src:str :}
    src
-   PROCESS:WAIT-FOREVER
+   TIME:FOREVER
    SUBJECT:RUN                          \ -- out err PROCESS:ending
    src STORE ;
 

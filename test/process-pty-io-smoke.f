@@ -20,6 +20,7 @@ require src/habu/profiler.f
 require src/lib/adt/result.f
 require src/lib/string.f
 require src/lib/string-option.f
+require src/lib/time.f
 
 package PTY-IO-SMOKE
 
@@ -225,7 +226,7 @@ defer NEST ( process-pty-handle -- process-pty-handle )
    PROC-ARGV-RESET
    s" /dev/fd" PROC-ARGV+
    s" /bin/ls" buf FDS-CAP >LEN FDS-ERR FDS-CAP >LEN
-   PROCESS:WAIT-FOREVER RUN-ARGV-CAPTURE
+   TIME:FOREVER RUN-ARGV-CAPTURE
    MATCH result
       ok OF PCAP-CAPTURED:UNMAKE drop LEN>N ENDOF
       err OF PCAP-FAILED:UNMAKE {: outu:len erru:len rc:rc :}

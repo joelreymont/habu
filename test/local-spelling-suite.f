@@ -10,6 +10,7 @@ require src/lib/test/assert.f
 require src/lib/test/ending.f
 require src/lib/test/subject.f
 require src/lib/process.f
+require src/lib/time.f
 
 \ ---- section 1: the three incidents, compiled by tier 0 -----------------------
 \ Each body once lost a word to a local of the same letters, which read as a
@@ -107,7 +108,7 @@ package LSP-CHILD
 public
 
 : RUN ( str -- n ) {: src:str :}   \ source -> child exit status (-1 = signal)
-   src PROCESS:WAIT-FOREVER SUBJECT:RUN {: out:str err:str oc :}
+   src TIME:FOREVER SUBJECT:RUN {: out:str err:str oc :}
    oc MATCH PROCESS:ending
      exited OF ENDOF
      signaled OF drop -1 ENDOF

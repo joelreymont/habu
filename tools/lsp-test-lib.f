@@ -739,6 +739,7 @@ require tools/lsp-workspace.f
 require tools/lsp-core.f
 require src/lib/json/read.f
 require src/lib/json/write.f
+require src/lib/time.f
 
 package LSP-TEST
 using BUF
@@ -1235,7 +1236,7 @@ TYPED-VARIABLE GATE-W fd                 \ the test's end of the gate's FIFO
    {: rc:n :}
    IN$ STR:LEN PROCESS:STDIN-CHUNK-CAP <= s" input past one write" HOLDS
    mono-ns {: t0:n :}
-   STAGED IN$ OUT-SPAN SPAN:$ dup STR:DATA swap STR:LEN >LEN ERR-SPAN SPAN:$ dup STR:DATA swap STR:LEN >LEN PROCESS:WAIT-FOREVER
+   STAGED IN$ OUT-SPAN SPAN:$ dup STR:DATA swap STR:LEN >LEN ERR-SPAN SPAN:$ dup STR:DATA swap STR:LEN >LEN TIME:FOREVER
    RUN-ARGV-ENV-STDIN-CAPTURE-OUTCOME {: o:len e:len r :}
    mono-ns t0 - TOOK
    o LEN>N OUT-LEN !

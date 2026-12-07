@@ -19,6 +19,7 @@ require src/lib/process-command.f
 require test/pcap-result.f
 require tools/image-names.f
 require tools/perf-map-core.f
+require src/lib/time.f
 
 package PERF-MAP-TEST
 private
@@ -147,7 +148,7 @@ variable COPY-U
 : T-OTHER-IMAGE-STOPS ( -- )
    STALE-COPY
    PROC-ARGV-RESET  s" --load" PROC-ARGV+  s" tools/perf-map.f" PROC-ARGV+
-   COPY$ OUT IO-CAP >LEN ERR IO-CAP >LEN PROCESS:WAIT-FOREVER
+   COPY$ OUT IO-CAP >LEN ERR IO-CAP >LEN TIME:FOREVER
    RUN-ARGV-CAPTURE PCAP-RESULT:>N {: outu:n erru:n rc:n :}
    s" a map of another image stops perf-map" T-LABEL
    rc EXIT-STATUS:NOINPUT T=
@@ -187,7 +188,7 @@ variable COPY-U
    CMD:RESET
    s" --load" CMD:ARG+  s" tools/engine-size.f" CMD:ARG+
    s" --" CMD:ARG+  img CMD:ARG+
-   ENGINE-ID:OWN-PATH PROCESS:WAIT-FOREVER CMD:RUN-OUTCOME
+   ENGINE-ID:OWN-PATH TIME:FOREVER CMD:RUN-OUTCOME
    PROCESS:ENDING>RC RC>N ;
 
 : SAID-OTHER? ( CMD:command -- CMD:command bool )

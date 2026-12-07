@@ -16,6 +16,7 @@ require src/lib/process.f
 require src/lib/process-argv.f
 require src/lib/test/ending.f
 require src/lib/engine-candidate.f
+require src/lib/time.f
 
 DECL-DIAG:PROSE
 
@@ -851,7 +852,7 @@ create EC-NONE 1 allot
    s" --" PROC-ARGV+  s" --all-errors" PROC-ARGV+
    s" --verify-only" PROC-ARGV+  EC-FILE PROC-ARGV+
    ENGINE-CANDIDATE:PATH$  EC-NONE 0 >str  EC-OUT EC-CAP >LEN
-   EC-ERR EC-CAP >LEN  PROCESS:WAIT-FOREVER
+   EC-ERR EC-CAP >LEN  TIME:FOREVER
    RUN-ARGV-STDIN-CAPTURE-OUTCOME {: outu:len erru:len oc :}
    erru LEN>N EC-ERR-U !
    EC-SRC$ EC-OUT outu LEN>N >str EC-ERR$ oc 70 T-ENDING-EXITED= ;

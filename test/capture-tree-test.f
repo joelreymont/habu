@@ -20,6 +20,7 @@ require src/lib/fd.f
 require src/lib/os-file.f
 require src/lib/adt/option.f
 require src/lib/adt/result.f
+require src/lib/time.f
 
 package CAPTURE-TREE-TEST
 
@@ -123,7 +124,7 @@ PROCESS:NO-FD IN-RD !
 : OVERFLOW-CAPTURE ( -- )
    SUBJECT-ARGS
    ENGINE-CANDIDATE:PATH$ OUT-BUF SHORT-CAP >LEN ERR-BUF CAP >LEN
-   PROCESS:WAIT-FOREVER RUN-ARGV-ENV-CAPTURE DROP-RESULT ;
+   TIME:FOREVER RUN-ARGV-ENV-CAPTURE DROP-RESULT ;
 
 \ The script opens the FIFO read and write as fd 3, which the holder keeps, so
 \ the FIFO's end of file says the holder is gone.
@@ -176,7 +177,7 @@ DYNAMIC-BUFFER HELD-ERR u8
    OPEN-FIFO
    s\" exec 3<>\"$CAPTURE_TREE_FIFO\"; read x <&3 & echo before-exit"
    HOLDER-ARGS
-   s" /bin/sh" OUT-BUF CAP >LEN ERR-BUF CAP >LEN PROCESS:WAIT-FOREVER
+   s" /bin/sh" OUT-BUF CAP >LEN ERR-BUF CAP >LEN TIME:FOREVER
    RUN-ARGV-ENV-CAPTURE-OUTCOME {: outu:len erru:len oc :}
    s" an idle holder: the child's line, whole" T-LABEL
    outu LEN>N LINE$ STR:LEN T=
@@ -193,7 +194,7 @@ DYNAMIC-BUFFER HELD-ERR u8
    OPEN-FIFO
    s\" exec 3<>\"$CAPTURE_TREE_FIFO\"; echo before-exit; /usr/bin/yes &"
    HOLDER-ARGS
-   s" /bin/sh" s" " [: HELD-OUT-ROOM ;] [: HELD-ERR-ROOM ;] PROCESS:WAIT-FOREVER
+   s" /bin/sh" s" " [: HELD-OUT-ROOM ;] [: HELD-ERR-ROOM ;] TIME:FOREVER
    RUN-ARGV-ENV-STDIN-GROWING-BOTH-CAPTURE-OUTCOME {: outu:len erru:len oc :}
    s" a writing holder: the child's line, first" T-LABEL
    outu LEN>N LINE$ STR:LEN >= TTRUE
@@ -213,7 +214,7 @@ DYNAMIC-BUFFER HELD-ERR u8
    OPEN-IN
    s\" exec 3<>\"$CAPTURE_TREE_FIFO\" 4<>\"$CAPTURE_TREE_IN\"; echo before-exit; exec >/dev/null 2>&1; read x <&4 &"
    HOLDER-ARGS
-   s" /bin/sh" OUT-BUF CAP >LEN ERR-BUF CAP >LEN PROCESS:WAIT-FOREVER
+   s" /bin/sh" OUT-BUF CAP >LEN ERR-BUF CAP >LEN TIME:FOREVER
    RUN-ARGV-ENV-CAPTURE-OUTCOME {: outu:len erru:len oc :}
    s" a detached reader: the child's line and status" T-LABEL
    outu LEN>N LINE$ STR:LEN T=
@@ -237,7 +238,7 @@ DYNAMIC-BUFFER HELD-ERR u8
    s" CAPTURE_TREE_FIFO" FIFO$ PROC-ENV+
    PROC-ENV-INHERIT-MISSING
    ENGINE-CANDIDATE:PATH$ s" " [: HELD-OUT-ROOM ;] [: HELD-ERR-ROOM ;]
-   PROCESS:WAIT-FOREVER
+   TIME:FOREVER
    RUN-ARGV-ENV-STDIN-GROWING-BOTH-CAPTURE-OUTCOME {: outu:len erru:len oc :}
    s" an outside writer: the child's line, first" T-LABEL
    outu LEN>N LINE$ STR:LEN >= TTRUE

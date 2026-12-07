@@ -13,6 +13,7 @@ require src/lib/process.f
 require src/lib/process-argv.f
 require src/lib/process-env.f
 require src/lib/engine-candidate.f
+require src/lib/time.f
 
 package TMP-PATH-TEST
 private
@@ -44,7 +45,7 @@ create ERR IO-CAP allot
    s" test/tmp-path-child.f" PROC-ARGV+
    s" --" PROC-ARGV+
    case PROC-ARGV+
-   engine s" " OUT IO-CAP >LEN ERR IO-CAP >LEN PROCESS:WAIT-FOREVER
+   engine s" " OUT IO-CAP >LEN ERR IO-CAP >LEN TIME:FOREVER
    RUN-ARGV-ENV-STDIN-CAPTURE-OUTCOME PROCESS:ENDING>RC RC>N
    {: outu:len erru:len rc:n :}
    outu LEN>N erru LEN>N rc ;

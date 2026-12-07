@@ -50,6 +50,7 @@ require src/lib/process-command.f
 require src/lib/engine-candidate.f
 require src/lib/codesign.f
 require tools/gate-json-assert-core.f
+require src/lib/time.f
 
 package BITEM-PKG
 public
@@ -670,7 +671,7 @@ PATH-CAP BUFFER: PATH
    s" --load" CMD:ARG+  s" tools/hb-build.f" CMD:ARG+  s" --" CMD:ARG+
    src CMD:ARG+  s" -o" CMD:ARG+  prog IN$ CMD:ARG+
    s" HABU_OUT" out IN$ CMD:ENV+
-   ENGINE-CANDIDATE:PATH$ PROCESS:WAIT-FOREVER CMD:RUN-OUTCOME
+   ENGINE-CANDIDATE:PATH$ TIME:FOREVER CMD:RUN-OUTCOME
    PROCESS:ENDING>RC RC>N ;
 
 \ A status other than the one expected shows the status and both streams.
@@ -711,7 +712,7 @@ PATH-CAP BUFFER: PATH
    s" test/fixtures/build-items/c2-bytes.f" s" c2-bytes" s" c2-bytes-warm" BUILD 0 SHOW {: warm:n :}
    warm 0 T=  warm 0<> if exit then
    s" c2-bytes-cold" s" c2-bytes-warm" SAME-PROGS
-   CMD:RESET  s" c2-bytes-cold" IN$ PROCESS:WAIT-FOREVER CMD:RUN-OUTCOME
+   CMD:RESET  s" c2-bytes-cold" IN$ TIME:FOREVER CMD:RUN-OUTCOME
    PROCESS:ENDING>RC RC>N 0 SHOW {: rc:n :}
    CMD:OUT$ S\" bitem-c2-bytes: a\n" STR:= TTRUE
    rc 0 T= ;
@@ -727,7 +728,7 @@ PATH-CAP BUFFER: PATH
    s" cap-grown-cold" CAP-BUILD 0= if exit then
    s" cap-grown-warm" CAP-BUILD 0= if exit then
    s" cap-grown-cold" s" cap-grown-warm" SAME-PROGS
-   CMD:RESET  s" cap-grown-cold" IN$ PROCESS:WAIT-FOREVER CMD:RUN-OUTCOME
+   CMD:RESET  s" cap-grown-cold" IN$ TIME:FOREVER CMD:RUN-OUTCOME
    PROCESS:ENDING>RC RC>N 0 SHOW {: rc:n :}
    CMD:OUT$ S\" 42\n-1\n1\n" STR:= TTRUE
    rc 0 T= ;
@@ -772,7 +773,7 @@ private
 : LONG ( CMD:command -- CMD:command )
    CMD:RESET
    s" --load" CMD:ARG+  s" test/fixtures/build-items/long-type.f" CMD:ARG+
-   ENGINE-CANDIDATE:PATH$ PROCESS:WAIT-FOREVER CMD:RUN-OUTCOME
+   ENGINE-CANDIDATE:PATH$ TIME:FOREVER CMD:RUN-OUTCOME
    PROCESS:ENDING>RC RC>N 70 T=
    CMD:ERR$ s" error[E-UNDEFINED]: `[ ^^" STR:CONTAINS? TTRUE
    CMD:ERR$ s" ^u8 -- ]` is a built local outside a `{:` group" STR:CONTAINS? TTRUE
@@ -792,14 +793,14 @@ private
 : LOAD ( CMD:command -- CMD:command )
    CMD:RESET
    s" --load" CMD:ARG+  s" test/fixtures/build-items/long-storage.f" CMD:ARG+
-   ENGINE-CANDIDATE:PATH$ PROCESS:WAIT-FOREVER CMD:RUN-OUTCOME
+   ENGINE-CANDIDATE:PATH$ TIME:FOREVER CMD:RUN-OUTCOME
    PROCESS:ENDING>RC RC>N 0 T= ;
 
 : CHECK ( CMD:command -- CMD:command )
    CMD:RESET
    s" --load" CMD:ARG+  s" tools/check.f" CMD:ARG+  s" --" CMD:ARG+
    s" test/fixtures/build-items/long-storage.f" CMD:ARG+
-   ENGINE-CANDIDATE:PATH$ PROCESS:WAIT-FOREVER CMD:RUN-OUTCOME
+   ENGINE-CANDIDATE:PATH$ TIME:FOREVER CMD:RUN-OUTCOME
    PROCESS:ENDING>RC RC>N 0 T= ;
 
 public

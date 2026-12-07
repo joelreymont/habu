@@ -61,6 +61,7 @@ require src/lib/process.f
 require src/lib/process-command.f
 require src/lib/engine-candidate.f
 require src/habu/verify-source.f
+require src/lib/time.f
 
 package RQC-TEST
 
@@ -390,7 +391,7 @@ PATH-CAP BUFFER: PROG  variable PROG-U
    f STR:LEN 0<> if f CMD:ARG+ then
    s" test/fixtures/require-check/program.f" CMD:ARG+
    s" -o" CMD:ARG+  PROG$ CMD:ARG+
-   ENGINE-CANDIDATE:PATH$ PROCESS:WAIT-FOREVER CMD:RUN-OUTCOME
+   ENGINE-CANDIDATE:PATH$ TIME:FOREVER CMD:RUN-OUTCOME
    PROCESS:ENDING>RC RC>N ;
 
 : BUILT-RUNS ( CMD:command str str -- CMD:command )
@@ -399,7 +400,7 @@ PATH-CAP BUFFER: PROG  variable PROG-U
    built 0<> if CMD:ERR$ type cr then
    w T-LABEL  built 0 T=
    built 0<> if exit then
-   CMD:RESET  PROG$ PROCESS:WAIT-FOREVER CMD:RUN-OUTCOME
+   CMD:RESET  PROG$ TIME:FOREVER CMD:RUN-OUTCOME
    PROCESS:ENDING>RC RC>N {: rc:n :}
    CMD:OUT$ s" ran" STR:CONTAINS? TTRUE  rc 0 T= ;
 
@@ -456,7 +457,7 @@ PATH-CAP BUFFER: JOINED   PATH-CAP BUFFER: FIX-PATH
    s" --load" CMD:ARG+  d CMD:ARG+  s" --" CMD:ARG+
    a IN-DIR CMD:ARG+  s" -o" CMD:ARG+  s" prog" IN-DIR CMD:ARG+
    s" HABU_OUT" s" out" IN-DIR CMD:ENV+
-   ENGINE-CANDIDATE:PATH$ PROCESS:WAIT-FOREVER CMD:RUN-OUTCOME
+   ENGINE-CANDIDATE:PATH$ TIME:FOREVER CMD:RUN-OUTCOME
    PROCESS:ENDING>RC RC>N ;
 
 : WARM-BUILD ( CMD:command str -- CMD:command n )
@@ -642,7 +643,7 @@ PATH-CAP BUFFER: FOUND   variable FOUND-U
    CMD:RESET
    w STR:LEN 0 > if w IN-DIR CMD:CWD! then
    s" --load" CMD:ARG+  f IN-DIR CMD:ARG+
-   ENGINE-CANDIDATE:PATH$ PROCESS:WAIT-FOREVER CMD:RUN-OUTCOME
+   ENGINE-CANDIDATE:PATH$ TIME:FOREVER CMD:RUN-OUTCOME
    PROCESS:ENDING>RC RC>N ;
 
 : LOAD-IN ( CMD:command str -- CMD:command n ) s" " LOAD-FROM ;
@@ -752,7 +753,7 @@ PATH-CAP BUFFER: FOUND   variable FOUND-U
    s" --load" CMD:ARG+  s" tools/check.f" CMD:ARG+  s" --" CMD:ARG+
    s" --verify-only" CMD:ARG+
    f CMD:ARG+
-   ENGINE-CANDIDATE:PATH$ PROCESS:WAIT-FOREVER CMD:RUN-OUTCOME
+   ENGINE-CANDIDATE:PATH$ TIME:FOREVER CMD:RUN-OUTCOME
    PROCESS:ENDING>RC RC>N ;
 
 : VERIFIES ( CMD:command str str -- CMD:command )
@@ -946,7 +947,7 @@ PATH-CAP BUFFER: FOUND   variable FOUND-U
    s" --" CMD:ARG+  s" test/fixtures/require-check/exists-bad.f" CMD:ARG+
    s" --index" CMD:ARG+
    s\" \n: RQC-INDEXED ( -- bool ) s\" .\" FS:EXISTS? ;\n" CMD:IN!
-   ENGINE-CANDIDATE:PATH$ PROCESS:WAIT-FOREVER CMD:RUN-OUTCOME
+   ENGINE-CANDIDATE:PATH$ TIME:FOREVER CMD:RUN-OUTCOME
    PROCESS:ENDING>RC RC>N 0 T=
    CMD:OUT$ s" check-verify: verified" STR:CONTAINS? TTRUE ;
 

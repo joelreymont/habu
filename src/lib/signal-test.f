@@ -433,9 +433,9 @@ FUNCTION: WAITPID-CALL waitpid ( n ^u8 n -- i32 )
    s" a signal raised while the main task slept is still answered" T-LABEL
    -1 >MS SIGNAL:WAIT SIGNAL:SIGUSR1 WANT-SIGNAL ;
 
-\ The signal WAIT-FOREVER's WAIT answered, 0 for a timeout.
+\ The signal TIME:FOREVER's WAIT answered, 0 for a timeout.
 : FOREVER-WORK ( -- )
-   PROCESS:WAIT-FOREVER SIGNAL:WAIT MATCH SIGNAL:signal-result
+   TIME:FOREVER SIGNAL:WAIT MATCH SIGNAL:signal-result
       signal OF ENDOF
       timeout OF 0 ENDOF
    ;MATCH TASK:RETURN ;
@@ -460,7 +460,7 @@ HB-TARGET-LINUX? 0= [if]
    blocked WAITER-BLOCKED
    SIGNAL:SIGUSR1 RAISE
 
-   s" WAIT-FOREVER waits for a signal raised after the wait began" T-LABEL
+   s" TIME:FOREVER waits for a signal raised after the wait began" T-LABEL
    WAITER TASK:JOIN MATCH result
       ok OF SIGNAL:SIGUSR1 T= ENDOF
       err OF throw ENDOF
@@ -684,7 +684,7 @@ HB-TARGET-LINUX? 0= [if]
 \ SUBJECT:RUN evaluates text with no package open, so the text reopens this
 \ package to name DIE-CHILD.
 : DIE-WAIT ( -- str str PROCESS:ending )
-   s" package SIGNAL-TEST DIE-CHILD ;package" PROCESS:WAIT-FOREVER SUBJECT:RUN ;
+   s" package SIGNAL-TEST DIE-CHILD ;package" TIME:FOREVER SUBJECT:RUN ;
 
 : DIE-OF-CASE ( -- )
    s" signal-test" FS:MKTEMP-DIR {: root:str :}
@@ -713,7 +713,7 @@ HB-TARGET-LINUX? 0= [if]
    s" signal-test: stopped" SIGNAL:SIGTERM SIGNAL:DIE-OF ;
 
 : BROKEN-DIE-CASE ( -- )
-   s" package SIGNAL-TEST BROKEN-DIE-CHILD ;package" PROCESS:WAIT-FOREVER
+   s" package SIGNAL-TEST BROKEN-DIE-CHILD ;package" TIME:FOREVER
    SUBJECT:RUN {: out:str err:str done :}
    s" a child whose drain read fails still dies of its signal" T-LABEL
    s" BROKEN-DIE-CHILD" out err done SIGNAL:SIGTERM T-ENDING-SIGNALED= ;
@@ -730,7 +730,7 @@ HB-TARGET-LINUX? 0= [if]
    SIGNAL:SIGUSR1 RAISE ;
 
 : RESEND-WAIT ( -- str str PROCESS:ending )
-   s" package SIGNAL-TEST RESEND-CHILD ;package" PROCESS:WAIT-FOREVER SUBJECT:RUN ;
+   s" package SIGNAL-TEST RESEND-CHILD ;package" TIME:FOREVER SUBJECT:RUN ;
 
 : RESEND-CASE ( -- )
    RESEND-WAIT {: out:str err:str done :}

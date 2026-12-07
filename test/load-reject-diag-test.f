@@ -23,6 +23,7 @@ require src/lib/argv.f
 require src/lib/test/ending.f
 require src/lib/engine-candidate.f
 require src/compiler/target/model.f
+require src/lib/time.f
 
 package LOAD-REJECT-TEST
 
@@ -353,7 +354,7 @@ undefine include
 \ environment variables, its whole stdout and stderr captured.
 : LAUNCH ( str -- ) {: path:str :}
    ENGINE-CANDIDATE:PATH$  EMPTY 0 >str  [: OUT-ROOM ;] [: ERR-ROOM ;]
-   PROCESS:WAIT-FOREVER  RUN-ARGV-ENV-STDIN-GROWING-BOTH-CAPTURE-OUTCOME
+   TIME:FOREVER  RUN-ARGV-ENV-STDIN-GROWING-BOTH-CAPTURE-OUTCOME
    path STORE! ;
 
 : RUN ( str -- ) {: path:str :}

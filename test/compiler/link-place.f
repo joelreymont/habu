@@ -33,6 +33,7 @@ require src/habu/linker.f
 require src/habu/link-data.f
 require tools/hb-build-core.f
 require src/lib/process.f
+require src/lib/time.f
 
 package LINK-PLACE
 
@@ -84,7 +85,7 @@ create PROG-BUF PATH-CAP allot
 
 : RUN-PROG ( CMD:command str str -- CMD:command )
    {: file:str out:str :}
-   file PROG$ PROCESS:WAIT-FOREVER CMD:RUN-OUTCOME PROCESS:ENDING>RC RC>N {: rc:n :}
+   file PROG$ TIME:FOREVER CMD:RUN-OUTCOME PROCESS:ENDING>RC RC>N {: rc:n :}
    CMD:OUT$ out STR:=  rc 0=  and 0= if
       s" link-place: " type file type s"  exited " type rc .
       s" stdout: " type CMD:OUT$ type cr  s" stderr: " type CMD:ERR$ type cr
@@ -153,7 +154,7 @@ create PROG-BUF PATH-CAP allot
 : UNSAFE-RUN ( CMD:command -- CMD:command )
    s" --load" CMD:ARG+  s" test/compiler/link-place-unsafe-bad.f" CMD:ARG+
    s" --" CMD:ARG+  HB-BUILD-CORE:KERNEL$ CMD:ARG+  s" make" PROG$ CMD:ARG+
-   ENGINE-CANDIDATE:PATH$ PROCESS:WAIT-FOREVER CMD:RUN-OUTCOME PROCESS:ENDING>RC RC>N {: rc:n :}
+   ENGINE-CANDIDATE:PATH$ TIME:FOREVER CMD:RUN-OUTCOME PROCESS:ENDING>RC RC>N {: rc:n :}
    s" rejection: the child arms before the link" T-LABEL
    CMD:OUT$ s\" LINK-PLACE-UNSAFE-ARMED\n" T$=
    s" rejection: the child names the caller and the word" T-LABEL
@@ -165,7 +166,7 @@ create PROG-BUF PATH-CAP allot
    s" --load" CMD:ARG+  s" tools/hb-build.f" CMD:ARG+
    s" --" CMD:ARG+  s" test/compiler/link-place-define-bad.f" CMD:ARG+
    s" -o" CMD:ARG+  s" define" PROG$ CMD:ARG+
-   ENGINE-CANDIDATE:PATH$ PROCESS:WAIT-FOREVER CMD:RUN-OUTCOME PROCESS:ENDING>RC RC>N {: rc:n :}
+   ENGINE-CANDIDATE:PATH$ TIME:FOREVER CMD:RUN-OUTCOME PROCESS:ENDING>RC RC>N {: rc:n :}
    s" define-word: the build names the caller and the run word" T-LABEL
    CMD:ERR$ s" error[E-CANNOT-RUN-STRIPPED]: `define-word` calls `DEFINE-RUN`" STR:CONTAINS? TTRUE
    s" define-word: the build exits 70 and writes no program" T-LABEL
@@ -175,7 +176,7 @@ create PROG-BUF PATH-CAP allot
    s" --load" CMD:ARG+  s" tools/hb-build.f" CMD:ARG+
    s" --" CMD:ARG+  s" test/compiler/link-place-probe.f" CMD:ARG+
    s" -o" CMD:ARG+  s" probe" PROG$ CMD:ARG+
-   ENGINE-CANDIDATE:PATH$ PROCESS:WAIT-FOREVER CMD:RUN-OUTCOME PROCESS:ENDING>RC RC>N {: rc:n :}
+   ENGINE-CANDIDATE:PATH$ TIME:FOREVER CMD:RUN-OUTCOME PROCESS:ENDING>RC RC>N {: rc:n :}
    s" probe: the build exits 0" T-LABEL  rc 0 T=
    CMD:RESET  s" probe" s" " RUN-PROG
    \ A map keeps the namespace row of every package the build loaded.

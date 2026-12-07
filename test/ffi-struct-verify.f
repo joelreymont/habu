@@ -55,7 +55,7 @@ variable FFI-SV-SRC-U
    src STR:LEN 1 max FFI-SV-SRC-RESERVE
    src STR:DATA 0 FFI-SV-SRC src STR:LEN BYTE-COPY
    src STR:LEN FFI-SV-SRC-U !
-   FFI-SV-SRC$ s" test/ffi-sv.f" E2E-TREE:AT-A [: drop ;] PROCESS:WAIT-FOREVER
+   FFI-SV-SRC$ s" test/ffi-sv.f" E2E-TREE:AT-A [: drop ;] TIME:FOREVER
    json LSP-CHECK:VERIFY-BYTES FFI-SV-KIND ;
 
 : FFI-SV-CHECK ( -- n )

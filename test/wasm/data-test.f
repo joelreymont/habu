@@ -15,6 +15,7 @@ require src/arch/wasm/profile.f
 require src/habu/stack-abi.f
 require test/wasm/harness.f
 require src/core/exit-status.f
+require src/lib/time.f
 
 package WASM-DATA-TEST
 private
@@ -52,7 +53,7 @@ DYNAMIC-BUFFER AFTER u8
 : SPAWN ( str -- n )
    {: exe:str :}
    exe EXE RESOLVE-EXECUTABLE {: xu:n :}
-   EXE xu >str OUT CAP >LEN ERR CAP >LEN PROCESS:WAIT-FOREVER
+   EXE xu >str OUT CAP >LEN ERR CAP >LEN TIME:FOREVER
    RUN-ARGV-CAPTURE-OUTCOME PROCESS:ENDING>RC RC>N
    {: ou:len er:len rc:n :}
    ou LEN>N OUT-U !

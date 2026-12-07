@@ -11,6 +11,7 @@ require src/lib/process.f
 require src/lib/process-argv.f
 require src/lib/process-env.f
 require src/lib/test/assert.f
+require src/lib/time.f
 
 package BROWSER-MEMORY-TEST
 private
@@ -49,7 +50,7 @@ private
    count 0 ?do steps execute loop
    s" --memory" ARG+
    s" bun" EXE RESOLVE-EXECUTABLE {: eu:n :}
-   EXE eu >str OUT CAP >LEN ERR CAP >LEN PROCESS:WAIT-FOREVER
+   EXE eu >str OUT CAP >LEN ERR CAP >LEN TIME:FOREVER
    RUN-ARGV-CAPTURE-OUTCOME PROCESS:ENDING>RC RC>N
    {: outu:len erru:len rc:n :}
    rc 0<> if ERR erru LEN>N >str type cr then

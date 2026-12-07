@@ -14,6 +14,7 @@ require src/lib/be.f
 require src/lib/process-env.f
 require src/lib/codesign.f
 require src/lib/adt/result.f
+require src/lib/time.f
 
 package CODESIGN-TEST
 
@@ -125,7 +126,7 @@ variable CST-ERR-U
    PROC-ENV-RESET
    tool in
    [: CST-OUT-ROOM ;] [: CST-ERR-ROOM ;]
-   PROCESS:WAIT-FOREVER RUN-ARGV-ENV-STDIN-GROWING-BOTH-CAPTURE-OUTCOME
+   TIME:FOREVER RUN-ARGV-ENV-STDIN-GROWING-BOTH-CAPTURE-OUTCOME
    {: o:len e:len oc :}
    e LEN>N CST-ERR-U !
    oc PROCESS:ENDING>RC RC>N ;

@@ -17,6 +17,7 @@ require src/lib/process-env.f
 require src/lib/process-cwd.f
 require src/lib/engine-candidate.f
 require test/pcap-result.f
+require src/lib/time.f
 
 package DEEP-CWD-E2E
 private
@@ -117,7 +118,7 @@ create TAIL TAIL-BYTES allot
    {: prog:str cwd:str :}
    PROC-ENV-INHERIT-MISSING
    prog cwd
-   OUT IO-CAP >LEN ERR IO-CAP >LEN PROCESS:WAIT-FOREVER
+   OUT IO-CAP >LEN ERR IO-CAP >LEN TIME:FOREVER
    PROC-CWD:RUN-ARGV-ENV-CWD-CAPTURE
    PCAP-RESULT:>N RC ! ERR-U ! OUT-U ! ;
 

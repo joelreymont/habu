@@ -13,6 +13,7 @@ require src/lib/process-env.f
 require src/lib/engine-candidate.f
 require test/pcap-result.f
 require src/lib/process.f
+require src/lib/time.f
 
 package ZIP-TEMP-E2E
 
@@ -48,7 +49,7 @@ variable RC
    s" test/zip-temp-source.f" PROC-ARGV+
    s" --" PROC-ARGV+
    ARCHIVE$ PROC-ARGV+
-   ENGINE-CANDIDATE:PATH$ OUT CAP >LEN ERR CAP >LEN PROCESS:WAIT-FOREVER
+   ENGINE-CANDIDATE:PATH$ OUT CAP >LEN ERR CAP >LEN TIME:FOREVER
    RUN-ARGV-ENV-CAPTURE PCAP-RESULT:>N RC ! ERR-U ! OUT-U !
    RC @ 0<> if OUT OUT-U @ >str type ERR ERR-U @ >str type then
    RC @ 0 T=

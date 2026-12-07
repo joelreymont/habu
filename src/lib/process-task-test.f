@@ -15,6 +15,7 @@ require src/lib/test/ending.f
 require src/lib/test/wait.f
 require src/lib/fd.f
 require src/lib/adt/result.f
+require src/lib/time.f
 
 package PROCESS-TASK-TEST
 
@@ -102,7 +103,7 @@ s" more.com" PTT-MORE-PATH PTT-MORE-U PTT-SYS!
 \ thread reads the counts after the join.
 : PTT-ONE-CAPTURE ( CMD:command -- CMD:command )
    CMD:RESET
-   PTT-HELLO PROCESS:WAIT-FOREVER CMD:RUN-OUTCOME
+   PTT-HELLO TIME:FOREVER CMD:RUN-OUTCOME
    PROCESS:ENDING>RC RC>N 0<> if PTT-CAP-BAD+ then
    CMD:OUT$ s" hello" PTT-EOL$ PTT-LINE? 0= if PTT-CAP-BAD+ then
    PTT-DID @ 1 + PTT-DID ! ;
@@ -189,7 +190,7 @@ variable PTT-B-DONE                      \ rounds task B has run its own command
 \ Runs INSIDE a worker, so it asserts nothing: a bad completion throws and the
 \ join reports the code; a wrong capture is counted and returned.
 : PTT-PRINT ( CMD:command str -- CMD:command )
-   PROCESS:WAIT-FOREVER CMD:RUN-OUTCOME
+   TIME:FOREVER CMD:RUN-OUTCOME
    MATCH PROCESS:ending
       exited OF 0<> if E-PROC-OUTPUT throw then ENDOF
       signaled OF drop E-PROC-OUTPUT throw ENDOF
@@ -267,7 +268,7 @@ TASK:MIN-STACK TASK:TASK PTT-T3
    s" stdin for three" ;
 
 : PTT-RUN-OK ( CMD:command str -- CMD:command )
-   PROCESS:WAIT-FOREVER CMD:RUN-OUTCOME PROCESS:ENDING>RC RC>N {: rc:n :}
+   TIME:FOREVER CMD:RUN-OUTCOME PROCESS:ENDING>RC RC>N {: rc:n :}
    rc 0<> if rc throw then ;
 
 : PTT-ENV-ROUND ( CMD:command n n -- CMD:command n )
@@ -400,7 +401,7 @@ TASK:MIN-STACK TASK:TASK PTT-GROW-TB
 \ The rc of /bin/sh run with the PTT-GROW-U bytes at in as its stdin.
 : PTT-GROW-RUN ( CMD:command ^u8 -- CMD:command n )
    PTT-GROW-U >str CMD:IN!
-   s" /bin/sh" PROCESS:WAIT-FOREVER CMD:RUN-OUTCOME PROCESS:ENDING>RC RC>N ;
+   s" /bin/sh" TIME:FOREVER CMD:RUN-OUTCOME PROCESS:ENDING>RC RC>N ;
 
 \ 0 when stdout is the mark line followed by the whole stdin at in, else 1.
 : PTT-GROW-BAD ( CMD:command str ^u8 -- CMD:command n )
@@ -479,7 +480,7 @@ variable PTT-FD-BASE-U
 : PTT-INHERIT-RUN ( CMD:command -- CMD:command )
    PTT-INHERIT-CAPTURES 0 ?do
       CMD:RESET
-      s" /usr/bin/true" PROCESS:WAIT-FOREVER CMD:RUN-OUTCOME
+      s" /usr/bin/true" TIME:FOREVER CMD:RUN-OUTCOME
       PTT-INHERIT-COUNT drop
    loop ;
 
@@ -488,7 +489,7 @@ variable PTT-FD-BASE-U
 : PTT-LIST-FDS ( CMD:command -- CMD:command PROCESS:ending )
    CMD:RESET
    s" /dev/fd" CMD:ARG+
-   s" /bin/ls" PROCESS:WAIT-FOREVER CMD:RUN-OUTCOME ;
+   s" /bin/ls" TIME:FOREVER CMD:RUN-OUTCOME ;
 
 : PTT-LS-RUN ( CMD:command -- CMD:command )
    begin
@@ -558,9 +559,9 @@ create PTT-CANCEL-BYTE 99 c,
    PTT-CANCEL-SCRIPT CMD:ARG+
    PTT-GROW-IN-A PTT-GROW-U >str CMD:IN!
    PTT-CANCEL-MODE @ 3 = if
-      s" /bin/sh" PROCESS:WAIT-FOREVER CMD:RUN-RC drop exit
+      s" /bin/sh" TIME:FOREVER CMD:RUN-RC drop exit
    then
-   s" /bin/sh" PROCESS:WAIT-FOREVER CMD:RUN-OUTCOME drop ;
+   s" /bin/sh" TIME:FOREVER CMD:RUN-OUTCOME drop ;
 
 : PTT-CANCEL-CLEANUP ( -- )
    1 PTT-CANCEL-CLEAN atomic! ;
@@ -628,7 +629,7 @@ variable PTT-CANCEL-MARK-U
    PTT-CANCEL-MARK PTT-CANCEL-MARK-U @ >str ;
 
 : PTT-CANCEL-PRE-RUN ( CMD:command -- CMD:command )
-   s" /bin/sh" PROCESS:WAIT-FOREVER CMD:RUN-OUTCOME drop ;
+   s" /bin/sh" TIME:FOREVER CMD:RUN-OUTCOME drop ;
 
 : PTT-CANCEL-PRE-SETUP ( CMD:command -- CMD:command )
    s" -c" CMD:ARG+

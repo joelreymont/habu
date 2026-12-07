@@ -23,6 +23,7 @@ require test/decl-diag-capture.f
 require tools/check-verify-core.f       \ LSP-CHECK:VERIFY-BYTES - the declaration's check
 require src/lib/ffi-callback.f
 require src/lib/ffi-abi.f
+require src/lib/time.f
 
 package FFI-CB-TEST
 using FFI-CB
@@ -527,7 +528,7 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
    name PROC-ARGV+
    PROC-ENV-INHERIT-MISSING
    ENGINE-CANDIDATE:PATH$
-   OUT CAP >LEN ERR CAP >LEN PROCESS:WAIT-FOREVER
+   OUT CAP >LEN ERR CAP >LEN TIME:FOREVER
    RUN-ARGV-ENV-CAPTURE-OUTCOME ;
 
 : CHILD-CASE ( str -- ) {: name:str :}
@@ -585,14 +586,14 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
    IMAGE$ PROC-ARGV+
    PROC-ENV-INHERIT-MISSING
    ENGINE-CANDIDATE:PATH$
-   OUT CAP >LEN ERR CAP >LEN PROCESS:WAIT-FOREVER
+   OUT CAP >LEN ERR CAP >LEN TIME:FOREVER
    RUN-ARGV-ENV-CAPTURE-OUTCOME ;
 
 : RUN-IMAGE ( -- len len PROCESS:ending )
    PROC-ARGV-ENV-RESET
    PROC-ENV-INHERIT-MISSING
    IMAGE$
-   OUT CAP >LEN ERR CAP >LEN PROCESS:WAIT-FOREVER
+   OUT CAP >LEN ERR CAP >LEN TIME:FOREVER
    RUN-ARGV-ENV-CAPTURE-OUTCOME ;
 
 : LINKED ( len len PROCESS:ending -- )
@@ -630,7 +631,7 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
 : VERIFY-BODY ( -- )
    s" ffi-callback-verify" GT-START
    s" subject.f" SUBJECT-BUF GT-PATH SUBJECT-U !
-   VERIFY$ SUBJECT$ [: drop ;] PROCESS:WAIT-FOREVER true LSP-CHECK:VERIFY-BYTES
+   VERIFY$ SUBJECT$ [: drop ;] TIME:FOREVER true LSP-CHECK:VERIFY-BYTES
    REJECTED? {: rejected:bool :}
    LSP-CHECK:VERIFY-OUT$ {: out:str :}
    rejected  out s" E-MISMATCH" STR:CONTAINS? and

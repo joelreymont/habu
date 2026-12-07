@@ -12,6 +12,7 @@ require src/lib/engine-candidate.f
 require src/lib/process.f
 require test/pcap-result.f
 require src/lib/xml.f
+require src/lib/time.f
 
 package XML-OWNER-E2E
 private
@@ -34,7 +35,7 @@ variable RC
    {: program:str input:str :}
    PROC-ENV-INHERIT-MISSING
    program SOURCE-ROOT:CWD$ input
-   OUT IO-CAP >LEN ERR IO-CAP >LEN PROCESS:WAIT-FOREVER
+   OUT IO-CAP >LEN ERR IO-CAP >LEN TIME:FOREVER
    PROC-CWD:RUN-ARGV-ENV-CWD-STDIN-CAPTURE
    PCAP-RESULT:>N RC ! ERR-U ! OUT-U ! ;
 

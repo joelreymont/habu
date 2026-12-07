@@ -8,6 +8,7 @@ require src/lib/test/eval.f
 require src/lib/test/ending.f
 require src/lib/test/subject.f
 require src/lib/process.f
+require src/lib/time.f
 
 package CRECL-TEST
 
@@ -60,7 +61,7 @@ variable U-NDICT
 \ records it made and an undefine retires one, so a definer run after either
 \ must act on its own word, not a retired one. Each program runs in a child.
 : LC-EXITS ( str n -- str str ) {: src:str want:n :}
-   src PROCESS:WAIT-FOREVER SUBJECT:RUN {: out:str err:str oc :}
+   src TIME:FOREVER SUBJECT:RUN {: out:str err:str oc :}
    src out err oc want T-ENDING-EXITED=
    out err ;
 

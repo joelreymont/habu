@@ -6,6 +6,7 @@ require src/lib/test/assert.f
 require src/lib/test/ending.f
 require src/lib/test/subject.f
 require src/lib/process.f
+require src/lib/time.f
 
 package NATIVE-LOCAL-AMBIGUITY
 
@@ -20,7 +21,7 @@ variable EXITED
    ;MATCH ;
 
 : RUN-SOURCE ( str -- ) {: src:str :}
-   src PROCESS:WAIT-FOREVER SUBJECT:RUN src STORE ;
+   src TIME:FOREVER SUBJECT:RUN src STORE ;
 
 : EXPECT-RC ( n -- ) {: want:n :}
    EXITED @ 0= RC @ want <> or if SUBJECT:ERR$ type SUBJECT:OUT$ type then

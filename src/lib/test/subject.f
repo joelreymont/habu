@@ -12,6 +12,7 @@ require src/lib/process.f
 require src/lib/process-fork.f
 require src/lib/fd.f
 require src/lib/test/subject-report.f
+require src/lib/time.f
 
 package SUBJECT
 
@@ -98,7 +99,7 @@ private
 \ A signal is not an exit.
 : STATUS ( str n -- str str bool )
    {: src:str want:n :}
-   src PROCESS:WAIT-FOREVER RUN {: out:str err:str oc :}
+   src TIME:FOREVER RUN {: out:str err:str oc :}
    out err
    oc MATCH PROCESS:ending
       exited OF want = ENDOF

@@ -8,13 +8,14 @@ require src/lib/c2-memory.f
 require test/c2-records-types.f
 require test/c2-forall-input.f
 require src/lib/process.f
+require src/lib/time.f
 
 package C2-DIAGNOSTICS
 private
 
 : REJECTION ( str str str str -- )
    {: source:str operation:str culprit:str reason:str :}
-   source PROCESS:WAIT-FOREVER SUBJECT:RUN {: out:str err:str oc :}
+   source TIME:FOREVER SUBJECT:RUN {: out:str err:str oc :}
    oc MATCH PROCESS:ending
       exited OF 70 = ENDOF
       signaled OF drop false ENDOF

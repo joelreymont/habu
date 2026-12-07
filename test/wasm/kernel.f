@@ -9,6 +9,7 @@ require src/lib/process.f
 require src/lib/ieee754.f
 require src/arch/wasm/kernel-words.f
 require src/arch/wasm/kernel-map.f
+require src/lib/time.f
 
 package WKERNEL-TEST
 private
@@ -28,7 +29,7 @@ DYNAMIC-BUFFER ERR-E u8
    {: a:str w:str t:str :}
    SB-RESET  a SB-APPEND  s"  " SB-APPEND  w SB-APPEND
    s"  " SB-APPEND  t SB-APPEND
-   SB$  PROCESS:WAIT-FOREVER  SUBJECT:RUN
+   SB$  TIME:FOREVER  SUBJECT:RUN
    PROCESS:ENDING>RC RC>N ;
 
 \ s copied to dst, which has room for it.

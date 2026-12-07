@@ -15,6 +15,7 @@ require src/lib/process-cwd.f
 require src/lib/engine-candidate.f
 require test/pcap-result.f
 require src/lib/process.f
+require src/lib/time.f
 
 package BOOT-RELOCATION-E2E
 private
@@ -84,7 +85,7 @@ variable RC
 : RUN-CHILD ( str -- ) {: exe:str :}
    PROC-ENV-INHERIT-MISSING
    exe ROOT$
-   OUT IO-CAP >LEN ERR IO-CAP >LEN PROCESS:WAIT-FOREVER
+   OUT IO-CAP >LEN ERR IO-CAP >LEN TIME:FOREVER
    PROC-CWD:RUN-ARGV-ENV-CWD-CAPTURE
    PCAP-RESULT:>N RC ! ERR-U ! OUT-U ! ;
 

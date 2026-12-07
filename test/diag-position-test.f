@@ -22,6 +22,7 @@ require tools/gate-json-assert-core.f
 require tools/check-core.f
 require src/lib/json/read.f
 require src/lib/ffi-abi.f
+require src/lib/time.f
 
 package DIAG-POSITION-TEST
 
@@ -2227,7 +2228,7 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    FX-PATH$
    PROC-ENV-RESET PROC-ENV-INHERIT-MISSING
    ENGINE-CANDIDATE:PATH$  in  [: GT-OUT-ROOM ;] [: GT-ERR-ROOM ;]
-   PROCESS:WAIT-FOREVER RUN-ARGV-ENV-STDIN-GROWING-BOTH-CAPTURE-OUTCOME
+   TIME:FOREVER RUN-ARGV-ENV-STDIN-GROWING-BOTH-CAPTURE-OUTCOME
    STORE!
    RC @ want T=
    text STR:LEN 0= IF GT-ERR-U @ 0 T= EXIT THEN

@@ -19,6 +19,7 @@ require src/lib/test/assert.f
 require src/arch/wasm/profile.f
 require test/wasm/harness.f
 require test/browser/memory.f
+require src/lib/time.f
 
 package BROWSER-STORAGE-TEST
 private
@@ -46,7 +47,7 @@ DYNAMIC-BUFFER PAYLOAD u8
    s" browser storage: module, payload and output in " type d type cr ;
 
 : SPAWN ( str -- n )
-   OUT CAP >LEN ERR CAP >LEN PROCESS:WAIT-FOREVER
+   OUT CAP >LEN ERR CAP >LEN TIME:FOREVER
    RUN-ARGV-CAPTURE-OUTCOME PROCESS:ENDING>RC RC>N
    {: outu:len erru:len rc:n :}
    outu LEN>N OUT-U !

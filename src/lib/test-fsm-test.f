@@ -6,6 +6,7 @@
 
 require src/lib/test/assert.f
 require src/lib/test/ending.f
+require src/lib/time.f
 HB-TARGET-WINDOWS? 0= [if] require src/lib/test/subject.f [then]
 require src/lib/arena.f
 require src/lib/fs.f
@@ -109,7 +110,7 @@ HB-TARGET-WINDOWS? 0= [if]
 \ The child src prints `test: 1 failure(s)` and exits FAILURE.
 : TFT-FAILS ( str -- )
    {: src:str :}
-   src PROCESS:WAIT-FOREVER SUBJECT:RUN {: out:str err:str oc :}
+   src TIME:FOREVER SUBJECT:RUN {: out:str err:str oc :}
    src out err oc EXIT-STATUS:FAILURE T-ENDING-EXITED=
    out s" test: 1 failure(s)" STR:CONTAINS? TTRUE ;
 

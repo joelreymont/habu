@@ -10,6 +10,7 @@ require src/lib/fs-mutate.f
 require src/lib/process.f
 require src/lib/process-argv.f
 require src/lib/test/ending.f
+require src/lib/time.f
 
 package CLI-CONTRACTS
 
@@ -180,7 +181,7 @@ create HCT-BIG HCT-BIG-CAP allot
 : HCT-EXPECT-LOAD-STDIN ( -- )
    HCT-STDIN-LOAD
    s" bin/hb" s" DATA" HCT-OUT HCT-CAP >LEN
-   HCT-ERR HCT-CAP >LEN PROCESS:WAIT-FOREVER RUN-ARGV-STDIN-CAPTURE-OUTCOME
+   HCT-ERR HCT-CAP >LEN TIME:FOREVER RUN-ARGV-STDIN-CAPTURE-OUTCOME
    HCT-CHILD HCT-STORE!
    HCT-EXITED @ TTRUE HCT-RC @ 0 T=
    HCT-ERR-U @ 0 T= HCT-OUT-U @ 7 T=
@@ -191,7 +192,7 @@ create HCT-BIG HCT-BIG-CAP allot
    HCT-BIG-FILL
    HCT-STDIN-LOAD
    s" bin/hb" HCT-BIG HCT-BIG-CAP >str HCT-OUT HCT-CAP >LEN
-   HCT-ERR HCT-CAP >LEN PROCESS:WAIT-FOREVER RUN-ARGV-STDIN-CAPTURE-OUTCOME
+   HCT-ERR HCT-CAP >LEN TIME:FOREVER RUN-ARGV-STDIN-CAPTURE-OUTCOME
    HCT-CHILD HCT-STORE!
    s" READ-STDIN-ALL grows the vector and appends after its bytes" T-LABEL
    HCT-EXITED @ TTRUE HCT-RC @ 0 T=
@@ -204,7 +205,7 @@ create HCT-BIG HCT-BIG-CAP allot
    PROC-ARGV-RESET
    s" --loadx"  PROC-ARGV+
    s" bin/hb"  HCT-EMPTY 0 >str  HCT-OUT HCT-CAP >LEN
-   HCT-ERR HCT-CAP >LEN PROCESS:WAIT-FOREVER RUN-ARGV-STDIN-CAPTURE-OUTCOME
+   HCT-ERR HCT-CAP >LEN TIME:FOREVER RUN-ARGV-STDIN-CAPTURE-OUTCOME
    s" bin/hb --loadx" HCT-STORE!
    s" unknown flag exits 64" T-LABEL
    HCT-EXITED @ TTRUE  HCT-RC @ 64 T=
@@ -219,7 +220,7 @@ create HCT-BIG HCT-BIG-CAP allot
    PROC-ARGV-RESET
    s" --nonsense"  PROC-ARGV+
    s" bin/hb"  s" 1 2 + . cr"  HCT-OUT HCT-CAP >LEN
-   HCT-ERR HCT-CAP >LEN PROCESS:WAIT-FOREVER RUN-ARGV-STDIN-CAPTURE-OUTCOME
+   HCT-ERR HCT-CAP >LEN TIME:FOREVER RUN-ARGV-STDIN-CAPTURE-OUTCOME
    s" bin/hb --nonsense" HCT-STORE!
    s" unknown flag rejected even with a piped program" T-LABEL
    HCT-EXITED @ TTRUE  HCT-RC @ 64 T=
@@ -236,7 +237,7 @@ create HCT-BIG HCT-BIG-CAP allot
    s" --deadline-ms"  PROC-ARGV+
    s" x"  PROC-ARGV+
    s" bin/hb"  HCT-EMPTY 0 >str  HCT-OUT HCT-CAP >LEN
-   HCT-ERR HCT-CAP >LEN PROCESS:WAIT-FOREVER RUN-ARGV-STDIN-CAPTURE-OUTCOME
+   HCT-ERR HCT-CAP >LEN TIME:FOREVER RUN-ARGV-STDIN-CAPTURE-OUTCOME
    json if s" bin/hb --load tools/check.f -- --json-errors --deadline-ms x"
    else s" bin/hb --load tools/check.f -- --deadline-ms x" then HCT-STORE!
    s" a bad --deadline-ms exits 64" T-LABEL
@@ -265,7 +266,7 @@ create HCT-BIG HCT-BIG-CAP allot
    s" --load"  PROC-ARGV+
    HCT-CHILD PROC-ARGV+
    s" bin/hb"  HCT-EMPTY 0 >str  HCT-OUT HCT-CAP >LEN
-   HCT-ERR HCT-CAP >LEN PROCESS:WAIT-FOREVER RUN-ARGV-STDIN-CAPTURE-OUTCOME
+   HCT-ERR HCT-CAP >LEN TIME:FOREVER RUN-ARGV-STDIN-CAPTURE-OUTCOME
    HCT-CHILD HCT-STORE!
    s" --load of an empty file exits 0" T-LABEL
    HCT-EXITED @ TTRUE  HCT-RC @ 0 T= ;
@@ -281,7 +282,7 @@ create HCT-BIG HCT-BIG-CAP allot
 : HCT-EXPECT-ARGV-NONE ( -- )
    HCT-ARGV-LOAD
    s" bin/hb" HCT-EMPTY 0 >str HCT-OUT HCT-CAP >LEN
-   HCT-ERR HCT-CAP >LEN PROCESS:WAIT-FOREVER RUN-ARGV-STDIN-CAPTURE-OUTCOME
+   HCT-ERR HCT-CAP >LEN TIME:FOREVER RUN-ARGV-STDIN-CAPTURE-OUTCOME
    HCT-CHILD HCT-STORE!
    s" zero script args reject negative and zero indexes" T-LABEL
    HCT-EXITED @ TTRUE HCT-RC @ 0 T=
@@ -296,7 +297,7 @@ create HCT-BIG HCT-BIG-CAP allot
    s" " PROC-ARGV+
    s" omega" PROC-ARGV+
    s" bin/hb" HCT-EMPTY 0 >str HCT-OUT HCT-CAP >LEN
-   HCT-ERR HCT-CAP >LEN PROCESS:WAIT-FOREVER RUN-ARGV-STDIN-CAPTURE-OUTCOME
+   HCT-ERR HCT-CAP >LEN TIME:FOREVER RUN-ARGV-STDIN-CAPTURE-OUTCOME
    HCT-CHILD HCT-STORE!
    s" script argv preserves first, last, and empty values and rejects bounds" T-LABEL
    HCT-EXITED @ TTRUE HCT-RC @ 0 T=

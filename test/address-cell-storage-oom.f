@@ -6,6 +6,7 @@ require src/lib/process-argv.f
 require src/lib/engine-candidate.f
 require src/lib/process.f
 require src/lib/adt/result.f
+require src/lib/time.f
 package ADDRESS-CELL-STORAGE-OOM
 create OUT 1024 allot
 create ERR 4096 allot
@@ -17,7 +18,7 @@ create ERR 4096 allot
       PROC-ARGV-RESET
       s" --load" PROC-ARGV+
       s" test/address-cell-oom-child.f" PROC-ARGV+
-      ENGINE-CANDIDATE:PATH$ OUT 1024 >LEN ERR 4096 >LEN PROCESS:WAIT-FOREVER
+      ENGINE-CANDIDATE:PATH$ OUT 1024 >LEN ERR 4096 >LEN TIME:FOREVER
       RUN-ARGV-CAPTURE
       MATCH result
          ok OF PCAP-CAPTURED:UNMAKE {: outu:len erru:len :}

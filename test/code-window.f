@@ -14,6 +14,7 @@ require src/lib/test/ending.f
 require src/lib/test/subject.f
 require src/lib/process.f
 require src/lib/string.f
+require src/lib/time.f
 
 package CODE-WINDOW-TEST
 
@@ -22,7 +23,7 @@ package CODE-WINDOW-TEST
    S\" error[E-MEMORY-FAULT]: a read or write faulted\n  = address: 0x" ;
 
 : CAPTURE ( str -- str str PROCESS:ending ) {: src:str :}
-   src PROCESS:WAIT-FOREVER SUBJECT:RUN ;
+   src TIME:FOREVER SUBJECT:RUN ;
 
 : EXPECT ( str n -- ) {: src:str want:n :}
    src CAPTURE {: out:str err:str oc :}

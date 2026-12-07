@@ -16,6 +16,7 @@ require src/lib/process-argv.f
 require src/lib/process-env.f
 require test/pcap-result.f
 require src/lib/engine-candidate.f
+require src/lib/time.f
 
 package CS-SHADOW
 public
@@ -275,7 +276,7 @@ variable CS-CHILD-ERR-U
    ENGINE-CANDIDATE:PATH$
    s" "
    CS-CHILD-OUT CS-CHILD-CAP >LEN CS-CHILD-ERR CS-CHILD-CAP >LEN
-   PROCESS:WAIT-FOREVER RUN-ARGV-ENV-STDIN-CAPTURE CS-IMAGE-RC 0 T=
+   TIME:FOREVER RUN-ARGV-ENV-STDIN-CAPTURE CS-IMAGE-RC 0 T=
    CS-IMAGE$ FS:EXECUTABLE? TTRUE ;
 
 : CS-IMAGE-RUN ( -- )
@@ -284,7 +285,7 @@ variable CS-CHILD-ERR-U
    CS-IMAGE$
    S\" s\" test/catch-success-image-consumer.f\" included\n"
    CS-CHILD-OUT CS-CHILD-CAP >LEN CS-CHILD-ERR CS-CHILD-CAP >LEN
-   PROCESS:WAIT-FOREVER RUN-ARGV-ENV-STDIN-CAPTURE CS-IMAGE-RC 0 T=
+   TIME:FOREVER RUN-ARGV-ENV-STDIN-CAPTURE CS-IMAGE-RC 0 T=
    CS-CHILD-OUT CS-CHILD-OUT-U @ >str s" catch-image: ok" STR:CONTAINS? TTRUE
    CS-CHILD-OUT CS-CHILD-OUT-U @ >str s" catch-image-fresh: ok" STR:CONTAINS? TTRUE ;
 
@@ -294,7 +295,7 @@ variable CS-CHILD-ERR-U
    CS-ENV!
    CS-IMAGE$ src
    CS-CHILD-OUT CS-CHILD-CAP >LEN CS-CHILD-ERR CS-CHILD-CAP >LEN
-   PROCESS:WAIT-FOREVER RUN-ARGV-ENV-STDIN-CAPTURE CS-IMAGE-RC 70 T=
+   TIME:FOREVER RUN-ARGV-ENV-STDIN-CAPTURE CS-IMAGE-RC 70 T=
    CS-CHILD-OUT CS-CHILD-OUT-U @ >str s" catch-image-load: began" STR:CONTAINS? TTRUE
    CS-CHILD-ERR CS-CHILD-ERR-U @ >str s" error[E-STALE-READ]: stale cell" STR:CONTAINS? TTRUE
    CS-CHILD-ERR CS-CHILD-ERR-U @ >str want STR:CONTAINS? TTRUE ;

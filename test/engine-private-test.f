@@ -9,6 +9,7 @@ require src/lib/process.f
 require src/lib/process-argv.f
 require src/lib/test/ending.f
 require src/lib/engine-candidate.f
+require src/lib/time.f
 
 package ENGINE-PRIVATE
 private
@@ -41,7 +42,7 @@ TCE-PATH!
    s" --load" PROC-ARGV+  s" tools/check.f" PROC-ARGV+
    s" --" PROC-ARGV+  TCE-FILE PROC-ARGV+
    ENGINE-CANDIDATE:PATH$  TCE-NONE 0 >str  TCE-OUT TCE-CAP >LEN
-   TCE-ERR TCE-CAP >LEN  PROCESS:WAIT-FOREVER
+   TCE-ERR TCE-CAP >LEN  TIME:FOREVER
    RUN-ARGV-STDIN-CAPTURE-OUTCOME {: outu:len erru:len oc :}
    TCE-ERR erru LEN>N >str ws STR:CONTAINS? TTRUE
    src TCE-OUT outu LEN>N >str TCE-ERR erru LEN>N >str oc 70

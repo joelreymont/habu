@@ -19,6 +19,7 @@ require src/lib/process.f
 require src/lib/process-env.f
 require src/lib/fs.f
 require src/lib/process-argv.f
+require src/lib/time.f
 
 \ Expected rejections are asserted, not printed.
 REJECTION:CAPTURE
@@ -317,7 +318,7 @@ REJECTION:BUFFER-OFF
 package LIN-CHILD
 public
 : RUN ( str -- n ) {: src:str :}   \ source -> child exit status (-1 = signal)
-   src PROCESS:WAIT-FOREVER SUBJECT:RUN {: out:str err:str oc :}
+   src TIME:FOREVER SUBJECT:RUN {: out:str err:str oc :}
    oc MATCH PROCESS:ending
      exited OF ENDOF
      signaled OF drop -1 ENDOF
@@ -371,7 +372,7 @@ variable PROG-U
 \ The caller stages the argv.
 : RUN ( str -- ) {: path:str :}
    PROC-ENV-INHERIT-MISSING
-   path  PROG$  OUT CAP >LEN  ERR CAP >LEN  PROCESS:WAIT-FOREVER
+   path  PROG$  OUT CAP >LEN  ERR CAP >LEN  TIME:FOREVER
    RUN-ARGV-ENV-STDIN-CAPTURE PCAP-RESULT:>N {: outu:n erru:n rc:n :}
    rc RC !  outu OUT-U !  erru ERR-U ! ;
 
@@ -408,7 +409,7 @@ variable PROG-U
    ROOT-BUF ROOT-U @ >str name PATH-BUF FS:JOIN-PATH PATH-U !
    PATH$ PROG$ FS:WRITE-ALL
    0 PROG-U !
-   child PROCESS:WAIT-FOREVER SUBJECT:RUN
+   child TIME:FOREVER SUBJECT:RUN
    PROCESS:ENDING>RC RC>N {: out:str err:str rc:n :}
    rc RC ! ;
 

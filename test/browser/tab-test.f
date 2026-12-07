@@ -23,6 +23,7 @@ require src/lib/heap.f
 require src/lib/vector.f
 require src/lib/xml/scalar.f
 require src/lib/browser/app.f
+require src/lib/time.f
 
 package BROWSER-TAB-TEST
 private
@@ -109,7 +110,7 @@ TYPED-VARIABLE PAGE ^VEC:vector<u8>
 : ARG+ ( str -- )  PROC-ARGV+ ;
 
 : SPAWN ( str -- n )
-   OUT CAP >LEN  ERR CAP >LEN  PROCESS:WAIT-FOREVER
+   OUT CAP >LEN  ERR CAP >LEN  TIME:FOREVER
    RUN-ARGV-CAPTURE-OUTCOME PROCESS:ENDING>RC RC>N {: outu:len erru:len rc:n :}
    outu LEN>N OUT-U !  erru LEN>N ERR-U !
    rc ;

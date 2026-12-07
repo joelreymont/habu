@@ -16,6 +16,7 @@ require src/lib/engine-candidate.f
 require src/lib/fs-mutate.f
 require test/e2e-tree.f
 require src/lib/fs.f
+require src/lib/time.f
 
 package NAME-LENGTH-TEST
 
@@ -59,7 +60,7 @@ variable LBL-U
 \ child.
 : RUN-AT ( str -- str str PROCESS:ending )
    {: src:str :}
-   src PROCESS:WAIT-FOREVER SUBJECT:RUN ;
+   src TIME:FOREVER SUBJECT:RUN ;
 
 \ The child ends with one rejection record: `rc`, a record that, its gutter
 \ dropped, starts with `head`, holds `note` and is followed by no other.

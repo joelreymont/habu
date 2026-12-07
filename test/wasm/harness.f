@@ -22,6 +22,7 @@ require src/lib/process-argv.f
 require src/lib/process-env.f
 require src/arch/wasm/profile.f
 require src/lib/engine-candidate.f
+require src/lib/time.f
 
 package WASM-HARNESS
 private
@@ -46,7 +47,7 @@ variable MEM-END
 \ The program at the path, run with the arguments staged; answers its exit
 \ status, or 128 plus the signal that ended it.
 : RUN-AT ( str -- n )
-   OUT OUT-BYTES >LEN  ERR ERR-BYTES >LEN  PROCESS:WAIT-FOREVER
+   OUT OUT-BYTES >LEN  ERR ERR-BYTES >LEN  TIME:FOREVER
    RUN-ARGV-CAPTURE-OUTCOME PROCESS:ENDING>RC RC>N {: outu:len erru:len rc:n :}
    outu LEN>N OUT-U !  erru LEN>N ERR-U !
    rc ;

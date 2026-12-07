@@ -12,6 +12,7 @@ require src/lib/test/ending.f
 require src/lib/test/subject.f
 require src/lib/test/assert.f
 require src/lib/process.f
+require src/lib/time.f
 
 package POSTPONE-REJECT
 private
@@ -90,7 +91,7 @@ public
 : RAW-CHILD ( -- )
    s\" : MAKE-RAW ( str -- ) EFFECT:EMPTY EFFECT:N EFFECT:OUT define-word  s\" [char]\" evaluate-closed  99 throw ;\n: RUN-RAW ( -- n ) [: s\" PR-RAW\" MAKE-RAW ;] catch ;\nRUN-RAW .  s\" raw: end\" type"
    {: src:str :}
-   src PROCESS:WAIT-FOREVER SUBJECT:RUN
+   src TIME:FOREVER SUBJECT:RUN
    {: out:str err:str oc :}
    out s\" 99\nraw: end" T$=
    src out err oc 0 T-ENDING-EXITED= ;

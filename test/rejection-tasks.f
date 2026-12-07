@@ -9,6 +9,7 @@ require src/lib/test/ending.f
 require src/lib/test/subject.f
 require src/lib/task.f
 require src/lib/process.f
+require src/lib/time.f
 
 package REJECTION-TASKS-TEST
 private
@@ -98,7 +99,7 @@ public
 : RUN ( -- )
    T-RESET
    s" REJECTION-TASKS-TEST:RACE"
-   PROCESS:WAIT-FOREVER SUBJECT:RUN {: out:str err:str oc :}
+   TIME:FOREVER SUBJECT:RUN {: out:str err:str oc :}
    s" REJECTION-TASKS-TEST:RACE" out err oc 0
    s" four tasks building rejection records at once exit 0" T-LABEL
    T-ENDING-EXITED=

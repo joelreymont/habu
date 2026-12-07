@@ -581,7 +581,7 @@ variable IDLE-COPY-U
    s" src/lib/process-tree-test.f" PROC-ARGV+
    s" --" PROC-ARGV+
    mode PROC-ARGV+
-   SANDBOX$ OUT CAP >LEN ERR CAP >LEN PROCESS:WAIT-FOREVER RUN-ARGV-CAPTURE
+   SANDBOX$ OUT CAP >LEN ERR CAP >LEN TIME:FOREVER RUN-ARGV-CAPTURE
    CAPTURE>RC ;
 
 \ A walker's own report is its verdict; on a failure it is printed here.

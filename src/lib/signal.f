@@ -343,8 +343,8 @@ public
    NEED-READY
    0 >MS READABLE-WITHIN? ;
 
-\ The next signal number, or `timeout` once ms has passed; a negative ms, as
-\ PROCESS:WAIT-FOREVER, waits without end.
+\ The next signal number, or `timeout` once ms has passed; a negative ms or
+\ TIME:FOREVER waits without end.
 : WAIT ( ms -- signal-result )
    {: window:ms :}
    NEED-READY

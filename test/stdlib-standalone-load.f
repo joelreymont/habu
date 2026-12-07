@@ -15,6 +15,7 @@ require src/lib/process-argv.f
 require src/lib/test/assert.f
 require src/lib/test/ending.f
 require src/lib/engine-candidate.f
+require src/lib/time.f
 
 package STDLIB-STANDALONE-LOAD
 
@@ -58,7 +59,7 @@ TYPED-VARIABLE JSON-SEEN bool
    s" --load" PROC-ARGV+
    p PROC-ARGV+
    ENGINE-CANDIDATE:PATH$  EMPTY 0 >str  OUT CAP >LEN
-   ERR CAP >LEN  PROCESS:WAIT-FOREVER RUN-ARGV-STDIN-CAPTURE-OUTCOME
+   ERR CAP >LEN  TIME:FOREVER RUN-ARGV-STDIN-CAPTURE-OUTCOME
    {: outu:len erru:len oc :}
    ERR erru LEN>N >str {: err:str :}
    p T-LABEL

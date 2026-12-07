@@ -31,6 +31,7 @@ require src/lib/heap.f
 require src/lib/ffi-abi.f
 require src/lib/fmt.f
 require src/lib/task.f
+require src/lib/time.f
 
 package OS-FILE-WINDOWS-E2E
 private
@@ -72,7 +73,7 @@ variable FIRST
 \ icacls's exit code for the path, the switch and its argument.
 : ICACLS ( str str str -- n ) {: path:str switch:str arg:str :}
    [: path CMD:ARG+ switch CMD:ARG+ arg CMD:ARG+
-      s" C:\Windows\System32\icacls.exe" PROCESS:WAIT-FOREVER CMD:RUN-RC
+      s" C:\Windows\System32\icacls.exe" TIME:FOREVER CMD:RUN-RC
       RESULT-CODE swap ;] CMD:WITH-COMMAND ;
 
 \ Adds the deny ACE the argument spells, SID:(rights), to the path.

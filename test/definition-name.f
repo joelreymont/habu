@@ -9,6 +9,7 @@ require src/lib/process.f
 require src/lib/process-argv.f
 require src/lib/engine-candidate.f
 require test/pcap-result.f
+require src/lib/time.f
 
 package DEFINITION-NAME-TEST
 private
@@ -34,7 +35,7 @@ variable ERR-U         \ bytes the last child wrote to fd 2
 : RUN-SOURCE ( str str -- n ) {: exe:str src:str :}
    PROC-ARGV-RESET
    exe src OUT CAP >LEN ERR CAP >LEN
-   PROCESS:WAIT-FOREVER
+   TIME:FOREVER
    RUN-ARGV-STDIN-CAPTURE
    PCAP-RESULT:>N {: outu:n erru:n rc:n :} outu OUT-U ! erru ERR-U ! rc ;
 

@@ -14,6 +14,7 @@ require src/lib/process-cwd.f
 require src/lib/process.f
 require test/pcap-result.f
 require src/lib/adt/result.f
+require src/lib/time.f
 
 package E2E-TREE
 private
@@ -63,14 +64,14 @@ public
    {: engine:str cwd:str :}
    PROC-ENV-INHERIT-MISSING
    engine cwd
-   OUT IO-CAP >LEN ERR IO-CAP >LEN PROCESS:WAIT-FOREVER
+   OUT IO-CAP >LEN ERR IO-CAP >LEN TIME:FOREVER
    PROC-CWD:RUN-ARGV-ENV-CWD-CAPTURE CAPTURE-RESULT ;
 
 : RUN-INPUT ( str str -- )
    {: engine:str input:str :}
    PROC-ENV-INHERIT-MISSING
    engine ROOT$ input
-   OUT IO-CAP >LEN ERR IO-CAP >LEN PROCESS:WAIT-FOREVER
+   OUT IO-CAP >LEN ERR IO-CAP >LEN TIME:FOREVER
    PROC-CWD:RUN-ARGV-ENV-CWD-STDIN-CAPTURE CAPTURE-RESULT ;
 
 : SAVE-LOG ( str str -- )

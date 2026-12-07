@@ -14,6 +14,7 @@ require src/lib/process-env.f
 require src/lib/test/assert.f
 require test/wasm/harness.f
 require test/browser/memory.f
+require src/lib/time.f
 
 package BROWSER-REQUEST-TEST
 private
@@ -90,7 +91,7 @@ PATH-CAP BUFFER: FILE
    FILE fu >str ARG+ ;
 
 : SPAWN ( str -- n )
-   OUT CAP >LEN  ERR CAP >LEN  PROCESS:WAIT-FOREVER
+   OUT CAP >LEN  ERR CAP >LEN  TIME:FOREVER
    RUN-ARGV-CAPTURE-OUTCOME PROCESS:ENDING>RC RC>N {: outu:len erru:len rc:n :}
    outu LEN>N OUT-U !  erru LEN>N ERR-U !
    rc ;

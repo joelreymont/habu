@@ -21,6 +21,7 @@ require src/lib/tree-copy.f
 require src/lib/process-argv.f
 require src/lib/process-env.f
 require src/lib/adt/result.f
+require src/lib/time.f
 
 package PRODUCT-HOST-TEST
 
@@ -127,7 +128,7 @@ variable RC
    path ARGV+
    ENV!
    engine tree
-   OUT CAP >LEN ERR CAP >LEN PROCESS:WAIT-FOREVER
+   OUT CAP >LEN ERR CAP >LEN TIME:FOREVER
    PROC-CWD:RUN-ARGV-ENV-CWD-CAPTURE CAPTURE-RESULT
    SUCCESS ;
 

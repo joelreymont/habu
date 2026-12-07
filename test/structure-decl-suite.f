@@ -18,6 +18,7 @@ require src/lib/process-command.f
 require src/lib/test/ending.f
 require src/lib/engine-candidate.f
 require src/lib/fmt.f
+require src/lib/time.f
 
 \ Capture every reject's declaration diagnostic from the start; the last
 \ section asserts the rendered lines.
@@ -1017,7 +1018,7 @@ TYPED-VARIABLE SC-WANT ^VEC:vector<u8>  \ a record's head and path lines, as lon
 
 \ The child's stdin is CMD's empty one.
 : SC-CHECK ( CMD:command -- CMD:command )
-   SC-ARGS  ENGINE-CANDIDATE:PATH$ PROCESS:WAIT-FOREVER
+   SC-ARGS  ENGINE-CANDIDATE:PATH$ TIME:FOREVER
    CMD:RUN-OUTCOME {: oc :}
    CMD:OUT$ {: out:str :}
    CMD:ERR$ {: err:str :}

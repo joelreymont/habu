@@ -14,6 +14,7 @@ require src/lib/process.f
 require src/lib/process-argv.f
 require src/lib/test/subject.f
 require src/lib/engine-candidate.f
+require src/lib/time.f
 
 package SEAL-SUITE
 
@@ -64,12 +65,12 @@ create SLV-EMPTY 1 allot            \ zero-length stdin
    s" --load" PROC-ARGV+
    SLV-CHILD PROC-ARGV+
    ENGINE-CANDIDATE:PATH$  SLV-EMPTY 0 >str  SLV-OUT SLV-CAP >LEN
-   SLV-ERR SLV-CAP >LEN  PROCESS:WAIT-FOREVER  RUN-ARGV-STDIN-CAPTURE-OUTCOME
+   SLV-ERR SLV-CAP >LEN  TIME:FOREVER  RUN-ARGV-STDIN-CAPTURE-OUTCOME
    SLV-CAPTURED src SLV-STORE! ;
 
 \ Fixtures run in SUBJECT forks of the sealed candidate.
 : SLV-SUBJECT ( str -- ) {: src:str :}
-   src PROCESS:WAIT-FOREVER SUBJECT:RUN src SLV-STORE! ;
+   src TIME:FOREVER SUBJECT:RUN src SLV-STORE! ;
 
 : SLV-ERR$ ( -- str )  SLV-ERR-TEXT @ ;
 

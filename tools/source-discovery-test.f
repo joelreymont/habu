@@ -16,6 +16,7 @@ require tools/source-discovery.f
 require tools/gate-json-assert-core.f
 require src/habu/verify-source.f
 require src/lib/process.f
+require src/lib/time.f
 
 package SD-TEST
 using SOURCE-ROOT
@@ -382,7 +383,7 @@ create SDT-WIDE SDT-WIDE-N SDT-WIDE-LINE * allot
    S\" package DEMO : structure ( -- ) ; structure require dep.f ;package\n"
    SDT-WRITE-ENTRY
    s" SD-TEST:SDT-ENTRY$ included"
-   PROCESS:WAIT-FOREVER SUBJECT:RUN {: out:str err:str oc :}
+   TIME:FOREVER SUBJECT:RUN {: out:str err:str oc :}
    s" SD-TEST:SDT-ENTRY$ included" out err oc 0 T-ENDING-EXITED=
    out s" LOADED" T$=
    E-DISC-SHADOW 34 9 SDT-STOPS-AT
@@ -390,7 +391,7 @@ create SDT-WIDE SDT-WIDE-N SDT-WIDE-LINE * allot
    S\" package DEMO : DEMO:structure ( -- ) ; structure require dep.f ;package\n"
    SDT-WRITE-ENTRY
    s" SD-TEST:SDT-ENTRY$ included"
-   PROCESS:WAIT-FOREVER SUBJECT:RUN {: qout:str qerr:str qoc :}
+   TIME:FOREVER SUBJECT:RUN {: qout:str qerr:str qoc :}
    s" SD-TEST:SDT-ENTRY$ included" qout qerr qoc 0 T-ENDING-EXITED=
    qout s" LOADED" T$=
    [: SDT-DISCOVER ;] E-DISC-SHADOW SDT-STOPS

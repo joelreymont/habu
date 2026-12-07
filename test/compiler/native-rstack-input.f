@@ -10,6 +10,7 @@ require src/lib/test/ending.f
 require src/lib/process.f
 require src/lib/process-argv.f
 require src/lib/engine-candidate.f
+require src/lib/time.f
 
 package NRS-INPUT-TEST
 private
@@ -27,7 +28,7 @@ variable ERR-U
 : EXEC ( str -- len len PROCESS:ending ) {: src:str :}
    PROC-ARGV-RESET
    ENGINE-CANDIDATE:PATH$  src  OUT CAP >LEN  ERR CAP >LEN
-   PROCESS:WAIT-FOREVER  RUN-ARGV-STDIN-CAPTURE-OUTCOME ;
+   TIME:FOREVER  RUN-ARGV-STDIN-CAPTURE-OUTCOME ;
 
 : SHOW ( str n -- ) {: src:str before:n :}
    T-FAILURES before = if exit then

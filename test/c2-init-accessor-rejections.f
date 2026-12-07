@@ -6,13 +6,14 @@ require src/lib/test/subject.f
 require src/lib/test/ending.f
 require test/c2-init-accessors.f
 require src/lib/process.f
+require src/lib/time.f
 
 package C2-INIT-ACCESSOR-REJECTIONS
 private
 
 : REJECTED? ( str n -- bool )
    {: src:str expected:n :}
-   src PROCESS:WAIT-FOREVER SUBJECT:RUN {: out:str err:str oc :}
+   src TIME:FOREVER SUBJECT:RUN {: out:str err:str oc :}
    oc MATCH PROCESS:ending
       exited OF expected = ENDOF
       signaled OF drop false ENDOF

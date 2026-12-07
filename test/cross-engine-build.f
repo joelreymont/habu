@@ -15,6 +15,7 @@ require src/lib/le.f
 require src/lib/process.f
 require src/lib/process-command.f
 require src/lib/engine-candidate.f
+require src/lib/time.f
 
 package CROSS-ENGINE-BUILD-TEST
 private
@@ -58,7 +59,7 @@ PATH-CAP BUFFER: PROG     variable PROG-U
    s" --target" CMD:ARG+  TARGET$ CMD:ARG+  w CMD:ARG+
    s" -o" CMD:ARG+  o CMD:ARG+
    s" HABU_OUT" OUT-DIR$ CMD:ENV+  s" TMPDIR" DIR$ CMD:ENV+
-   ENGINE-CANDIDATE:PATH$ PROCESS:WAIT-FOREVER CMD:RUN-OUTCOME
+   ENGINE-CANDIDATE:PATH$ TIME:FOREVER CMD:RUN-OUTCOME
    PROCESS:ENDING>RC RC>N ;
 
 : HEAD-READ ( fd -- bool )

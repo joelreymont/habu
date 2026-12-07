@@ -65,7 +65,7 @@ create NUL-NAME 74 c, 74 c, 0 c, 88 c,      \ J J NUL X
    s" %s:%s" CMD:ARG+
    s" left" CMD:ARG+
    s" right" CMD:ARG+
-   s" /usr/bin/printf" PROCESS:WAIT-FOREVER MS>N RUN# 0 T=
+   s" /usr/bin/printf" TIME:FOREVER MS>N RUN# 0 T=
    CMD:OUT$ s" left:right" T$=
    CMD:ERR$ STR:LEN 0 T=
    PROC-ARGV-N @ COUNT>N 0 T=            \ the scope writes no process-wide staging
@@ -73,7 +73,7 @@ create NUL-NAME 74 c, 74 c, 0 c, 88 c,      \ J J NUL X
 
 : STDIN ( CMD:command -- CMD:command )
    s" cmd-stdin" CMD:IN!
-   s" /bin/cat" PROCESS:WAIT-FOREVER MS>N RUN# 0 T=
+   s" /bin/cat" TIME:FOREVER MS>N RUN# 0 T=
    CMD:OUT$ s" cmd-stdin" T$=
    CMD:ERR$ STR:LEN 0 T= ;
 
@@ -81,7 +81,7 @@ create NUL-NAME 74 c, 74 c, 0 c, 88 c,      \ J J NUL X
    CMD:ENV-HERMETIC
    s" test/process-env-child.f" CMD:ARG+
    s" HABU_PROC_ENV_TEST" s" alpha" CMD:ENV+
-   ENGINE-CANDIDATE:PATH$ PROCESS:WAIT-FOREVER MS>N RUN# 0 T=
+   ENGINE-CANDIDATE:PATH$ TIME:FOREVER MS>N RUN# 0 T=
    CMD:OUT$ ENV-OUT 8 >str T$=
    CMD:ERR$ STR:LEN 0 T= ;
 
@@ -89,7 +89,7 @@ create NUL-NAME 74 c, 74 c, 0 c, 88 c,      \ J J NUL X
    CMD:ENV-HERMETIC
    s" test/process-env-child.f" CMD:ARG+
    s" HABU_PROC_ENV_TEST=entry" CMD:ENV-ENTRY+
-   ENGINE-CANDIDATE:PATH$ PROCESS:WAIT-FOREVER MS>N RUN# 0 T=
+   ENGINE-CANDIDATE:PATH$ TIME:FOREVER MS>N RUN# 0 T=
    CMD:OUT$ ENTRY-OUT 8 >str T$=
    CMD:ERR$ STR:LEN 0 T= ;
 
@@ -98,7 +98,7 @@ create NUL-NAME 74 c, 74 c, 0 c, 88 c,      \ J J NUL X
    CMD:ENV-HERMETIC
    s" HABU_PROC_ENV_TEST" s" alpha" CMD:ENV+
    s" HABU_PROC_ENV_TEST=entry" CMD:ENV-ENTRY+
-   s" /usr/bin/env" PROCESS:WAIT-FOREVER MS>N RUN# 0 T=
+   s" /usr/bin/env" TIME:FOREVER MS>N RUN# 0 T=
    CMD:OUT$
    s" HABU_PROC_ENV_TEST=entry" CHECK-LINE
    STR:LEN 0 T= ;
@@ -106,7 +106,7 @@ create NUL-NAME 74 c, 74 c, 0 c, 88 c,      \ J J NUL X
 : INHERITED-ENV ( CMD:command -- CMD:command )
    s" test/process-env-child.f" CMD:ARG+
    s" HABU_PROC_ENV_TEST" s" alpha" CMD:ENV+
-   ENGINE-CANDIDATE:PATH$ PROCESS:WAIT-FOREVER MS>N RUN# 0 T=
+   ENGINE-CANDIDATE:PATH$ TIME:FOREVER MS>N RUN# 0 T=
    CMD:OUT$
    s" alpha" CHECK-LINE
    s" HOME" GETENV CHECK-LINE
@@ -124,10 +124,10 @@ create NUL-NAME 74 c, 74 c, 0 c, 88 c,      \ J J NUL X
    s" HABU_CMD_NEVER_SET" CMD:UNSETENV
    s" -c" CMD:ARG+
    s" test x${HOME+1}${HABU_PROC_ENV_TEST+2} = x && test x${HABU_PROC_ENV_TEST_X+1} = x1" CMD:ARG+
-   s" /bin/sh" PROCESS:WAIT-FOREVER MS>N RUN# 0 T=
+   s" /bin/sh" TIME:FOREVER MS>N RUN# 0 T=
    CMD:RESET
    s" test/process-env-child.f" CMD:ARG+
-   ENGINE-CANDIDATE:PATH$ PROCESS:WAIT-FOREVER MS>N RUN# 0 T=
+   ENGINE-CANDIDATE:PATH$ TIME:FOREVER MS>N RUN# 0 T=
    CMD:OUT$
    s" default" CHECK-LINE
    s" HOME" GETENV CHECK-LINE
@@ -140,7 +140,7 @@ create NUL-NAME 74 c, 74 c, 0 c, 88 c,      \ J J NUL X
    s" test/process-env-child.f" CMD:ARG+
    s" HABU_PROC_ENV_TEST" CMD:UNSETENV
    s" HABU_PROC_ENV_TEST" s" alpha" CMD:ENV+
-   ENGINE-CANDIDATE:PATH$ PROCESS:WAIT-FOREVER MS>N RUN# 0 T=
+   ENGINE-CANDIDATE:PATH$ TIME:FOREVER MS>N RUN# 0 T=
    CMD:OUT$
    s" alpha" CHECK-LINE
    s" HOME" GETENV CHECK-LINE
@@ -154,7 +154,7 @@ create NUL-NAME 74 c, 74 c, 0 c, 88 c,      \ J J NUL X
    s" HOME" s" /caller" CMD:ENV+
    s" -c" CMD:ARG+
    s" test x$HABU_PROC_ENV_TEST:$HOME = xalpha:/caller" CMD:ARG+
-   s" /bin/sh" PROCESS:WAIT-FOREVER MS>N RUN# 0 T= ;
+   s" /bin/sh" TIME:FOREVER MS>N RUN# 0 T= ;
 
 
 : UNSET-ENV ( -- )
@@ -169,10 +169,10 @@ create NUL-NAME 74 c, 74 c, 0 c, 88 c,      \ J J NUL X
 \ Both arms of the result<n,n>: a clean exit MATCHes ok carrying 0, a nonzero
 \ exit MATCHes err carrying the code, and RC@ answers the stored outcome again.
 : RC-ARMS ( CMD:command -- CMD:command )
-   s" /usr/bin/true" PROCESS:WAIT-FOREVER CMD:RUN-RC
+   s" /usr/bin/true" TIME:FOREVER CMD:RUN-RC
    MATCH result ok OF 0 T= ENDOF err OF drop 1 0 T= ENDOF ;MATCH
    CMD:RESET
-   s" /usr/bin/false" PROCESS:WAIT-FOREVER CMD:RUN-RC
+   s" /usr/bin/false" TIME:FOREVER CMD:RUN-RC
    MATCH result ok OF drop 1 0 T= ENDOF err OF 1 T= ENDOF ;MATCH
    CMD:RC@ MATCH result ok OF drop 1 0 T= ENDOF err OF 1 T= ENDOF ;MATCH ;
 
@@ -195,7 +195,7 @@ create NUL-NAME 74 c, 74 c, 0 c, 88 c,      \ J J NUL X
    s" -c" CMD:ARG+
    s" dd if=/dev/zero of=/dev/null bs=67108864 count=1 2>/dev/null; ulimit -c 0; ulimit -S -t 1; while :; do :; done"
    CMD:ARG+
-   s" /bin/sh" PROCESS:WAIT-FOREVER CMD:RUN-OUTCOME {: o :}
+   s" /bin/sh" TIME:FOREVER CMD:RUN-OUTCOME {: o :}
    CMD:OUT$ {: out:str :}  CMD:ERR$ {: err:str :}
    s" sh" out err o SIGXCPU T-ENDING-SIGNALED=
    CMD:CPU-NS@ NS>N TIME:NS-PER-MS / {: cpu:n :}
@@ -218,12 +218,12 @@ create NUL-NAME 74 c, 74 c, 0 c, 88 c,      \ J J NUL X
 \ throws E-PROC-TIMEOUT.
 : RUN-OK ( CMD:command -- CMD:command )
    s" run-ok" CMD:ARG+
-   s" /usr/bin/printf" PROCESS:WAIT-FOREVER 7 CMD:RUN
+   s" /usr/bin/printf" TIME:FOREVER 7 CMD:RUN
    CMD:OUT$ s" run-ok" T$= ;
 
 : RUN-FAILS ( CMD:command -- CMD:command )
    s" test/process-command-run-child.f" CMD:ARG+
-   ENGINE-CANDIDATE:PATH$ PROCESS:WAIT-FOREVER MS>N RUN# {: rc:n :}
+   ENGINE-CANDIDATE:PATH$ TIME:FOREVER MS>N RUN# {: rc:n :}
    CMD:ERR$ s" child-err" T$=
    CMD:OUT$ s" test: ok" CHECK-LINE STR:LEN 0 T=
    rc 0 T= ;
@@ -246,7 +246,7 @@ create NUL-NAME 74 c, 74 c, 0 c, 88 c,      \ J J NUL X
 \ OUTCOME@ and RC@ throw it again. The catch sits inside the scope.
 : SPAWN-FAILS ( CMD:command -- CMD:command )
    SPAWN-STATES
-   s" /usr/bin/true" PROCESS:WAIT-FOREVER MS>N RUN# 0 T=
+   s" /usr/bin/true" TIME:FOREVER MS>N RUN# 0 T=
    [: s" /nonexistent-pcmdt-path" CMD-TIMEOUT-MS >MS CMD:RUN-OUTCOME drop ;]
    catch E-PROC-SPAWN T=
    [: CMD:OUTCOME@ drop ;] catch E-PROC-SPAWN T=
@@ -266,7 +266,7 @@ create NUL-NAME 74 c, 74 c, 0 c, 88 c,      \ J J NUL X
 : REJECTED-KEEPS ( CMD:command -- CMD:command )
    s" -c" CMD:ARG+
    EXIT3$ CMD:ARG+
-   s" /bin/sh" PROCESS:WAIT-FOREVER CMD:RUN-OUTCOME drop
+   s" /bin/sh" TIME:FOREVER CMD:RUN-OUTCOME drop
    [: s" /bin/sh" -1 >MS CMD:RUN-OUTCOME drop ;] catch E-PROC-TIMEOUT T=
    EXIT3-KEPT
    [: s" " CMD-TIMEOUT-MS >MS CMD:RUN-OUTCOME drop ;] catch E-PROC-OUTPUT T=
@@ -289,7 +289,7 @@ create REL PATH-CAP allot   variable REL-U
 : CWD-RUN ( CMD:command -- CMD:command )
    DIR DIR-U @ >str CMD:CWD!
    s" here.txt" CMD:ARG+
-   s" /bin/cat" PROCESS:WAIT-FOREVER MS>N RUN# 0 T=
+   s" /bin/cat" TIME:FOREVER MS>N RUN# 0 T=
    CMD:OUT$ CWD-BODY$ T$= ;
 
 : CWD ( -- )
@@ -334,7 +334,7 @@ create REL PATH-CAP allot   variable REL-U
 : NUL-REJECTED ( CMD:command -- CMD:command )
    s" kept" CMD:ARG+
    [: s\" a\zb" CMD:ARG+ ;] catch E-FFI-NUL T=
-   s" /bin/echo" PROCESS:WAIT-FOREVER MS>N RUN# 0 T=
+   s" /bin/echo" TIME:FOREVER MS>N RUN# 0 T=
    CMD:OUT$ s\" kept\n" T$= ;
 
 : NUL-ENV-REJECTED ( CMD:command -- CMD:command )
@@ -342,7 +342,7 @@ create REL PATH-CAP allot   variable REL-U
    s" K" s" v" CMD:ENV+
    [: s\" K=a\zb" CMD:ENV-ENTRY+ ;] catch E-FFI-NUL T=
    [: s" K" s\" a\zb" CMD:ENV+ ;] catch E-FFI-NUL T=
-   s" /usr/bin/env" PROCESS:WAIT-FOREVER MS>N RUN# 0 T=
+   s" /usr/bin/env" TIME:FOREVER MS>N RUN# 0 T=
    CMD:OUT$ s\" K=v\n" T$= ;
 
 : NUL-ENV-NAME ( CMD:command -- CMD:command )
@@ -373,7 +373,7 @@ create REL PATH-CAP allot   variable REL-U
 : BOTH-STREAMS ( CMD:command -- CMD:command )
    s" -c" CMD:ARG+
    s" head -c 100000 /dev/zero; head -c 70000 /dev/zero >&2" CMD:ARG+
-   s" /bin/sh" PROCESS:WAIT-FOREVER MS>N RUN# 0 T=
+   s" /bin/sh" TIME:FOREVER MS>N RUN# 0 T=
    CMD:OUT$ STR:LEN OUT-BYTES T=
    CMD:ERR$ STR:LEN ERR-BYTES T= ;
 
@@ -386,7 +386,7 @@ create IN IN-BYTES allot
 
 : BIG-STDIN ( CMD:command -- CMD:command )
    IN IN-BYTES >str CMD:IN!
-   s" /bin/cat" PROCESS:WAIT-FOREVER MS>N RUN# 0 T=
+   s" /bin/cat" TIME:FOREVER MS>N RUN# 0 T=
    CMD:OUT$ IN IN-BYTES >str T$= ;
 
 \ 300 arguments, each printed on its own line.
@@ -395,7 +395,7 @@ create IN IN-BYTES allot
 : MANY-ARGS ( CMD:command -- CMD:command )
    s\" %s\n" CMD:ARG+
    ARGS 0 do s" a" CMD:ARG+ loop
-   s" /usr/bin/printf" PROCESS:WAIT-FOREVER MS>N RUN# 0 T=
+   s" /usr/bin/printf" TIME:FOREVER MS>N RUN# 0 T=
    CMD:OUT$ {: out:str :}
    out STR:LEN ARGS 2 * T=
    out LF-COUNT ARGS T= ;
@@ -417,7 +417,7 @@ create NAME 5 allot                      \ V and four digits
       i NAME!
       NAME 5 >str s" x" CMD:ENV+
    loop
-   s" /usr/bin/env" PROCESS:WAIT-FOREVER MS>N RUN# 0 T=
+   s" /usr/bin/env" TIME:FOREVER MS>N RUN# 0 T=
    CMD:OUT$ {: out:str :}
    out STR:LEN ENTRIES 8 * T=            \ "Vdddd=x\n" per entry
    out LF-COUNT ENTRIES T= ;
@@ -425,7 +425,7 @@ create NAME 5 allot                      \ V and four digits
 \ An inner scope is its own command.
 : SAY ( CMD:command str -- CMD:command ) {: s:str :}
    s CMD:ARG+
-   s" /usr/bin/printf" PROCESS:WAIT-FOREVER MS>N RUN# 0 T= ;
+   s" /usr/bin/printf" TIME:FOREVER MS>N RUN# 0 T= ;
 
 : INNER ( CMD:command CMD:command -- CMD:command CMD:command )
    s" inner" SAY
@@ -468,7 +468,7 @@ create PIPE-BUF PIPE-CAP allot
 : FD3-RUN ( CMD:command -- CMD:command n )
    s" -c" CMD:ARG+
    s" printf placed 2>/dev/null >&3 || exit 7" CMD:ARG+
-   s" /bin/sh" PROCESS:WAIT-FOREVER MS>N RUN# ;
+   s" /bin/sh" TIME:FOREVER MS>N RUN# ;
 
 \ The run's child wrote `three` to its fd 3 and `four` to its fd 4, and the
 \ parent's fds stay open after.
@@ -485,9 +485,9 @@ create PIPE-BUF PIPE-CAP allot
    4 >FD W4 CMD:FD+
    s" -c" CMD:ARG+
    s" { printf three >&3 && printf four >&4; } 2>/dev/null || exit 7" CMD:ARG+
-   s" /bin/sh" PROCESS:WAIT-FOREVER MS>N RUN# BOTH-PLACED
+   s" /bin/sh" TIME:FOREVER MS>N RUN# BOTH-PLACED
    s" /" CMD:CWD!
-   s" /bin/sh" PROCESS:WAIT-FOREVER MS>N RUN# BOTH-PLACED ;
+   s" /bin/sh" TIME:FOREVER MS>N RUN# BOTH-PLACED ;
 
 : PLACED-RESET ( CMD:command -- CMD:command )
    3 >FD W CMD:FD+
@@ -510,7 +510,7 @@ create PIPE-BUF PIPE-CAP allot
    1 >FD W CMD:FD+
    s" -c" CMD:ARG+
    s" printf slot" CMD:ARG+
-   s" /bin/sh" PROCESS:WAIT-FOREVER MS>N RUN# 0 T=
+   s" /bin/sh" TIME:FOREVER MS>N RUN# 0 T=
    CMD:OUT$ s" " T$=
    PIPE$ s" slot|parent" T$= ;
 
@@ -535,7 +535,7 @@ create PIPE-BUF PIPE-CAP allot
    4 >FD W4 CMD:FD+
    s" -c" CMD:ARG+
    s" printf ran >&4; printf placed >&3" CMD:ARG+
-   s" /bin/sh" PROCESS:WAIT-FOREVER CMD:RUN-OUTCOME drop ;
+   s" /bin/sh" TIME:FOREVER CMD:RUN-OUTCOME drop ;
 
 : FD-PLACEMENT ( -- )
    FD:PIPE FD>N PIPE-W ! FD>N PIPE-R !
@@ -585,7 +585,7 @@ FUNCTION: SYNC-RANGE msync ( n n n -- i32 ) ;FUNCTION
    s" -c" CMD:ARG+
    s" 4194304" CMD:ARG+
    s" /dev/zero" CMD:ARG+
-   s" /usr/bin/head" PROCESS:WAIT-FOREVER MS>N RUN# 0 T=
+   s" /usr/bin/head" TIME:FOREVER MS>N RUN# 0 T=
    CMD:OUT$ STR:LEN FAT-BYTES T= ;
 
 : FAT ( CMD:command -- CMD:command )
@@ -616,7 +616,7 @@ TASK:MIN-STACK TASK:TASK TASK-B
 : YES ( CMD:command str -- CMD:command n ) {: s:str :}
    s" -c" CMD:ARG+
    s CMD:ARG+
-   s" /bin/sh" PROCESS:WAIT-FOREVER MS>N RUN# ;
+   s" /bin/sh" TIME:FOREVER MS>N RUN# ;
 
 : A-RUN ( CMD:command -- CMD:command )
    s" sleep 0.3; yes A | head -c 100000" YES A-RC !
@@ -662,7 +662,7 @@ variable LATE-SEEN                       \ 1 when the late default reached the c
 TASK:MIN-STACK TASK:TASK LATE-TASK
 
 : LATE-RUN ( CMD:command -- CMD:command )
-   s" /usr/bin/env" PROCESS:WAIT-FOREVER MS>N RUN# LATE-RC !
+   s" /usr/bin/env" TIME:FOREVER MS>N RUN# LATE-RC !
    CMD:OUT$ {: out:str :}
    S\" HABU_CMD_DEFAULT=orig\n" {: first:str :}
    0 LATE-FIRST !
@@ -715,7 +715,7 @@ TASK:MIN-STACK TASK:TASK PARKER
    s" -c" CMD:ARG+
    s" 1048576" CMD:ARG+
    s" /dev/zero" CMD:ARG+
-   s" /usr/bin/head" PROCESS:WAIT-FOREVER MS>N RUN# PARK-RC !
+   s" /usr/bin/head" TIME:FOREVER MS>N RUN# PARK-RC !
    CMD:OUT$ {: out:str :}
    out STR:LEN PARK-LEN !
    out STR:DATA NULL-PTR BYTE-VIEW - PARK-ADDR !

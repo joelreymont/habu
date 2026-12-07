@@ -15,6 +15,7 @@ require src/lib/fd.f
 require src/lib/fmt.f
 require src/lib/engine-candidate.f
 require src/core/exit-status.f
+require src/lib/time.f
 
 $40000 constant GE-SRC-CAP
 10 constant GE-LF
@@ -91,7 +92,7 @@ variable GE-ARGV-U
 : GE-RUN-STDIN ( str str -- ) {: path:str in:str :}
    path PROC-ARGV-PREPARE {: pathz:^ argv:^ :}
    PROC-ENV-PREPARE {: envp:^ :}
-   PROCESS:WAIT-FOREVER PROCESS:STDIN-CAPTURE-BEGIN
+   TIME:FOREVER PROCESS:STDIN-CAPTURE-BEGIN
    pathz argv envp GE-SPAWN-STDIN-CAPTURE
    in [: GT-OUT-ROOM ;] [: GT-ERR-ROOM ;]
    PROCESS:RUN-STDIN-GROWING-BOTH-CAPTURE-ENDING-LOOP
@@ -294,7 +295,7 @@ variable GE-ARGV-U
    outu erru rc PROCESS-ENDING:EXITED GE-STORE-OUTCOME ;
 
 : GE-EVAL-FORK-CAPTURE ( -- )
-   GE-SRC-BUF GE-SRC-U @ >str PROCESS:WAIT-FOREVER SUBJECT:RUN
+   GE-SRC-BUF GE-SRC-U @ >str TIME:FOREVER SUBJECT:RUN
    {: out:str err:str oc :}
    out STR:DATA  out STR:LEN GT-OUT-ROOM  out STR:LEN BYTE-COPY
    err STR:DATA  err STR:LEN GT-ERR-ROOM  err STR:LEN BYTE-COPY

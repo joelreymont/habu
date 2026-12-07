@@ -16,6 +16,7 @@ require src/arch/x86-64/icode.f
 require src/os/linux-x86-64/sys.f
 require src/arch/x86-64/rt.f
 require src/lib/vector.f
+require src/lib/time.f
 
 s" src/os/linux-x86-64/proc-watch.f" required
 s" src/os/linux-x86-64/proc-control.f" required
@@ -363,7 +364,7 @@ $401000 constant LINK-VA
 
 : REJECTS ( str str -- )
    {: source:str want:str :}
-   source PROCESS:WAIT-FOREVER SUBJECT:RUN {: out:str err:str oc :}
+   source TIME:FOREVER SUBJECT:RUN {: out:str err:str oc :}
    source out err oc EXIT-STATUS:ENCODE T-ENDING-EXITED=
    out STR:LEN 0 T=
    err want T$= ;

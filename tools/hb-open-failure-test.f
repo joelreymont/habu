@@ -16,6 +16,7 @@ require src/lib/process-argv.f
 require src/lib/process-env.f
 require src/lib/process-cwd.f
 require src/lib/adt/result.f
+require src/lib/time.f
 
 package HOF
 
@@ -56,7 +57,7 @@ variable HOF-EXE-U
 : HOF-RUN ( -- n n n )
    HOF-EXE$ HOF-ROOT$ HOF-IN 0 >str
 
-   HOF-OUT HOF-CAP >LEN HOF-ERR HOF-CAP >LEN PROCESS:WAIT-FOREVER
+   HOF-OUT HOF-CAP >LEN HOF-ERR HOF-CAP >LEN TIME:FOREVER
    PROC-CWD:RUN-ARGV-ENV-CWD-STDIN-CAPTURE
    HOF-CAPTURE>N ;
 

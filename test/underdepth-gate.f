@@ -21,6 +21,7 @@ require src/lib/process-argv.f
 require src/lib/test/subject.f
 require src/lib/engine-candidate.f
 require test/tail-parity.f
+require src/lib/time.f
 
 2048 constant UDG-CAP
 
@@ -87,7 +88,7 @@ TYPED-VARIABLE UDG-AT-U len
    s" --load" PROC-ARGV+
    UDG-CHILD PROC-ARGV+
    ENGINE-CANDIDATE:PATH$  UDG-EMPTY 0 >str  UDG-OUT UDG-CAP >LEN
-   UDG-ERR UDG-CAP >LEN  PROCESS:WAIT-FOREVER  RUN-ARGV-STDIN-CAPTURE-OUTCOME
+   UDG-ERR UDG-CAP >LEN  TIME:FOREVER  RUN-ARGV-STDIN-CAPTURE-OUTCOME
    UDG-CAPTURED src UDG-STORE! ;
 
 \ The other cold-prefix path: the program on stdin, no --load.
@@ -95,7 +96,7 @@ TYPED-VARIABLE UDG-AT-U len
    UDG-IN!
    PROC-ARGV-RESET
    ENGINE-CANDIDATE:PATH$  UDG-IN$  UDG-OUT UDG-CAP >LEN
-   UDG-ERR UDG-CAP >LEN  PROCESS:WAIT-FOREVER  RUN-ARGV-STDIN-CAPTURE-OUTCOME
+   UDG-ERR UDG-CAP >LEN  TIME:FOREVER  RUN-ARGV-STDIN-CAPTURE-OUTCOME
    UDG-CAPTURED UDG-IN$ UDG-STORE! ;
 
 package UDG-EXEC
@@ -103,7 +104,7 @@ package UDG-EXEC
 public
 
 : SUBJECT ( str -- ) {: src:str :}
-   src PROCESS:WAIT-FOREVER SUBJECT:RUN src UDG-STORE! ;
+   src TIME:FOREVER SUBJECT:RUN src UDG-STORE! ;
 
 ;package
 

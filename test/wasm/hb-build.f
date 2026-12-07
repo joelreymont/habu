@@ -20,6 +20,7 @@ require src/arch/wasm/profile.f
 require src/arch/wasm/leb.f
 require test/wasm/harness.f
 require src/lib/engine-candidate.f
+require src/lib/time.f
 
 package WASM-HB-BUILD-TEST
 private
@@ -43,7 +44,7 @@ variable MOD-U
 : ARG+ ( str -- )  PROC-ARGV+ ;
 
 : DRIVER ( -- n )
-   ENGINE-CANDIDATE:PATH$  OUT CAP >LEN  ERR CAP >LEN  PROCESS:WAIT-FOREVER
+   ENGINE-CANDIDATE:PATH$  OUT CAP >LEN  ERR CAP >LEN  TIME:FOREVER
    RUN-ARGV-CAPTURE-OUTCOME PROCESS:ENDING>RC RC>N {: outu:len erru:len rc:n :}
    erru LEN>N ERR-U !
    rc ;

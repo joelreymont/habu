@@ -7,6 +7,7 @@ require src/lib/test/assert.f
 require src/lib/test/ending.f
 require src/lib/test/subject.f
 require src/lib/process.f
+require src/lib/time.f
 
 package HOOKLESS-REJECT-TEST
 private
@@ -37,7 +38,7 @@ create TEXT CAP allot                  variable TEXT-U
    ;MATCH ;
 
 : SESSION ( str -- ) {: src:str :}
-   src PROCESS:WAIT-FOREVER SUBJECT:RUN
+   src TIME:FOREVER SUBJECT:RUN
    src SUBJECT-STORE! ;
 
 \ The checker's ambiguity rejection makes the native compiler exit with the

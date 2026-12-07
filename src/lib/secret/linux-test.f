@@ -30,6 +30,7 @@ require src/lib/vector.f
 require src/lib/heap.f
 require src/lib/ffi-abi.f
 require src/lib/adt/result.f
+require src/lib/time.f
 
 package SECRET-LINUX-TEST
 private
@@ -220,7 +221,7 @@ NO-PID KEY-PID !
    s" wait" CMD:ARG+ s" --session" CMD:ARG+
    s" org.freedesktop.secrets" CMD:ARG+
    KEY-WATCH @ >FD CMD:CANCEL-FD!
-   GDBUS$ PROCESS:WAIT-FOREVER CMD:RUN-RC RESULT-CODE
+   GDBUS$ TIME:FOREVER CMD:RUN-RC RESULT-CODE
    0 <> if
       CMD:ERR$ type s" gdbus wait failed" SAY E-PROC-OUTPUT throw
    then ;
@@ -261,7 +262,7 @@ NO-PID KEY-PID !
    ACCOUNT-KEY$ CMD:ARG+ account CMD:ARG+ ;
 
 : TOOL-RUN ( CMD:command -- CMD:command )
-   SECRET-TOOL$ PROCESS:WAIT-FOREVER CMD:RUN-RC
+   SECRET-TOOL$ TIME:FOREVER CMD:RUN-RC
    RESULT-CODE {: rc:n :} rc 0 <> if CMD:ERR$ type then rc 0 T= ;
 
 : LOOKUP ( CMD:command str str -- CMD:command )

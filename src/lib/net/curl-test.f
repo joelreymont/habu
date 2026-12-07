@@ -1537,7 +1537,7 @@ HB-TARGET-WINDOWS? [if]
    s" --load" CMD:ARG+  s" src/lib/net/curl-test.f" CMD:ARG+
    s" --" CMD:ARG+  mode CMD:ARG+  SERVER-PORT @ FMT:INT$ CMD:ARG+
    s" http_proxy" PROXY-URL$ CMD:ENV+
-   ENGINE-CANDIDATE:PATH$ PROCESS:WAIT-FOREVER CMD:RUN-RC RESULT-CODE
+   ENGINE-CANDIDATE:PATH$ TIME:FOREVER CMD:RUN-RC RESULT-CODE
    {: rc:n :}
    rc 0<> if CMD:OUT$ type CMD:ERR$ type then
    s" a child's proxy cases pass" T-LABEL

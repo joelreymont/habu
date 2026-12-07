@@ -30,6 +30,7 @@ require src/lib/test/assert.f
 require src/lib/test/fd-limit.f
 require src/lib/browser/chrome.f
 require test/browser/find-chrome.f
+require src/lib/time.f
 
 package CHROME-TEST
 private
@@ -100,19 +101,19 @@ TYPED-VARIABLE CUR2 JSON:cursor
 : ATTACH ( CHROME:chrome -- )
    {: c:CHROME:chrome :}
    c s" " s" Target.createTarget" s\" {\"url\":\"about:blank\"}"
-   PROCESS:WAIT-FOREVER CHROME:SEND
+   TIME:FOREVER CHROME:SEND
    s" targetId" CUR JSON:READ-MEMBER$ {: target:str :}
    PARAMS @ {: v:^ :}
    v 0 VEC:RESIZE
    s\" {\"targetId\":" v VEC:APPEND  target v VEC:APPEND
    s\" ,\"flatten\":true}" v VEC:APPEND
    c s" " s" Target.attachToTarget" v VEC:BYTES
-   PROCESS:WAIT-FOREVER CHROME:SEND s" sessionId" SID @ TEXT-MEMBER drop ;
+   TIME:FOREVER CHROME:SEND s" sessionId" SID @ TEXT-MEMBER drop ;
 
 : TWO ( CHROME:chrome -- )
    {: c:CHROME:chrome :}
    c SID @ VEC:BYTES s" Runtime.evaluate" s\" {\"expression\":\"1+1\"}"
-   PROCESS:WAIT-FOREVER CHROME:SEND s" result" CUR JSON:READ-MEMBER$
+   TIME:FOREVER CHROME:SEND s" result" CUR JSON:READ-MEMBER$
    s" value" CUR JSON:READ-MEMBER$ s" 2" T$= ;
 
 : EVALUATE ( CHROME:chrome -- )
@@ -124,7 +125,7 @@ TYPED-VARIABLE CUR2 JSON:cursor
    s" a 3 MB reply arrives whole" T-LABEL
    c SID @ VEC:BYTES s" Runtime.evaluate"
    s\" {\"expression\":\"'x'.repeat(3000000)\"}"
-   PROCESS:WAIT-FOREVER CHROME:SEND s" result" CUR JSON:READ-MEMBER$
+   TIME:FOREVER CHROME:SEND s" result" CUR JSON:READ-MEMBER$
    s" value" CUR JSON:READ-MEMBER$ STR:LEN 3000002 T= ;
 
 : HANG ( CHROME:chrome -- )
@@ -142,7 +143,7 @@ TYPED-VARIABLE CUR2 JSON:cursor
 
 : ATTACHED ( CHROME:chrome -- )
    {: c:CHROME:chrome :}
-   c PROCESS:WAIT-FOREVER CHROME:EVENT
+   c TIME:FOREVER CHROME:EVENT
    {: sid:str method:str params:str ok:bool :}
    s" EVENT answers the attach event SEND queued" T-LABEL
    ok TTRUE
@@ -154,7 +155,7 @@ TYPED-VARIABLE CUR2 JSON:cursor
 
 : UNKNOWN ( CHROME:chrome -- )
    {: c:CHROME:chrome :}
-   [: c s" " s" Habu.unknown" s" {}" PROCESS:WAIT-FOREVER CHROME:SEND drop ;]
+   [: c s" " s" Habu.unknown" s" {}" TIME:FOREVER CHROME:SEND drop ;]
    catch {: code:n :}
    code REASON:TEXT$ {: why:str :}
    s" an unknown method is E-COMMAND" T-LABEL
@@ -173,7 +174,7 @@ TYPED-VARIABLE CUR2 JSON:cursor
 : BODY ( CHROME:chrome -- )
    {: c:CHROME:chrome :}
    c s" " s" SystemInfo.getProcessInfo" s" {}"
-   PROCESS:WAIT-FOREVER CHROME:SEND BROWSER!
+   TIME:FOREVER CHROME:SEND BROWSER!
    s" Chrome leads its own process group" T-LABEL
    GROUP 0 T=
    c ATTACH
@@ -186,12 +187,12 @@ TYPED-VARIABLE CUR2 JSON:cursor
 
 : VERSION ( CHROME:chrome -- )
    s" " s" Browser.getVersion" s" {}"
-   PROCESS:WAIT-FOREVER CHROME:SEND drop ;
+   TIME:FOREVER CHROME:SEND drop ;
 
 \ Chrome's browser process, in BROWSER, and its whole group SIGKILLed.
 : SHOOT ( CHROME:chrome -- )
    s" " s" SystemInfo.getProcessInfo" s" {}"
-   PROCESS:WAIT-FOREVER CHROME:SEND BROWSER!
+   TIME:FOREVER CHROME:SEND BROWSER!
    KILL-BROWSER ;
 
 : SHOT ( CHROME:chrome -- )
@@ -206,12 +207,12 @@ TYPED-VARIABLE CUR2 JSON:cursor
    s" CHROME:FD is a read end" T-LABEL
    c CHROME:FD FD>N FD:F-GETFL 0 fcntl 3 and 0 T=
    s" a killed Chrome's FD turns readable" T-LABEL
-   c CHROME:FD PROCESS:WAIT-FOREVER MS>N FD:READABLE-WITHIN TTRUE ;
+   c CHROME:FD TIME:FOREVER MS>N FD:READABLE-WITHIN TTRUE ;
 
 : EVENTLESS ( CHROME:chrome -- )
    {: c:CHROME:chrome :}
    s" EVENT on a killed Chrome is E-CLOSED" T-LABEL
-   [: c PROCESS:WAIT-FOREVER CHROME:EVENT drop drop drop drop ;]
+   [: c TIME:FOREVER CHROME:EVENT drop drop drop drop ;]
    CHROME:E-CLOSED TTHROWSQ ;
 
 \ A Chrome of its own: the case kills it, while CASES' Chrome checks the clean

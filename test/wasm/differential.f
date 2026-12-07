@@ -21,6 +21,7 @@ require src/lib/property.f
 require test/wasm/harness.f
 require test/t0-spelling.f
 require src/lib/engine-candidate.f
+require src/lib/time.f
 
 package WASM-DIFFERENTIAL
 private
@@ -103,7 +104,7 @@ variable THROWN-U
 \ The engine under test run on the arguments staged after PROC-ARGV-RESET: the
 \ lengths of its stdout and stderr, and its exit status.
 : HB ( -- n n n )
-   ENGINE-CANDIDATE:PATH$  OUT CAP >LEN  ERR CAP >LEN  PROCESS:WAIT-FOREVER
+   ENGINE-CANDIDATE:PATH$  OUT CAP >LEN  ERR CAP >LEN  TIME:FOREVER
    RUN-ARGV-CAPTURE-OUTCOME PROCESS:ENDING>RC RC>N {: o:len e:len rc:n :}
    o LEN>N  e LEN>N  rc ;
 

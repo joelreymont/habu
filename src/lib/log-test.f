@@ -30,6 +30,7 @@ require src/lib/process-argv.f
 require src/lib/process-env.f
 require src/lib/engine-candidate.f
 require src/lib/num-types.f
+require src/lib/time.f
 
 \ LOG's line buffer, read to show a task's release disposed it.
 package LOG
@@ -745,7 +746,7 @@ HB-TARGET-WINDOWS? [if]
 : CHILD-ERR$ ( -- str )
    epoch-seconds T0 !
    ENGINE-CANDIDATE:PATH$ CHILD CODEGEN:CONTENTS
-   CHILD-OUT CHILD-CAP >LEN CHILD-ERR CHILD-CAP >LEN PROCESS:WAIT-FOREVER
+   CHILD-OUT CHILD-CAP >LEN CHILD-ERR CHILD-CAP >LEN TIME:FOREVER
    RUN-ARGV-ENV-STDIN-CAPTURE-OUTCOME PROCESS:ENDING>RC RC>N
    {: outu:len erru:len rc:n :}
    epoch-seconds T1 !

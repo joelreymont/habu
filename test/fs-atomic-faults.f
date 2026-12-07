@@ -24,6 +24,7 @@ require src/lib/process-argv.f
 require src/lib/process-env.f
 require src/lib/engine-candidate.f
 require src/lib/test/c-library.f
+require src/lib/time.f
 
 package ATOMIC-FAULTS-TEST
 private
@@ -263,7 +264,7 @@ variable STAGES
    then
    PROC-ENV-INHERIT-MISSING
    engine prog
-   OUT IO-CAP >LEN ERR IO-CAP >LEN PROCESS:WAIT-FOREVER
+   OUT IO-CAP >LEN ERR IO-CAP >LEN TIME:FOREVER
    RUN-ARGV-ENV-STDIN-CAPTURE-OUTCOME
    PROCESS:ENDING>RC RC>N
    {: outu:len erru:len rc:n :}

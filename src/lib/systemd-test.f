@@ -18,6 +18,7 @@ require src/lib/vector.f
 require src/lib/net/udp.f
 require src/core/exit-status.f
 require src/lib/systemd.f
+require src/lib/time.f
 
 package SYSTEMD-TEST
 private
@@ -112,7 +113,7 @@ variable ABSTRACT-FD
    s" NOTIFY_SOCKET" value PROC-ENV+
    PROC-ENV-INHERIT-MISSING
    engine prog
-   OUT IO-CAP >LEN ERR IO-CAP >LEN PROCESS:WAIT-FOREVER
+   OUT IO-CAP >LEN ERR IO-CAP >LEN TIME:FOREVER
    RUN-ARGV-ENV-STDIN-CAPTURE-OUTCOME PROCESS:ENDING>RC RC>N
    {: outu:len erru:len rc:n :}
    rc 0 <> if ERR erru LEN>N >str type cr then

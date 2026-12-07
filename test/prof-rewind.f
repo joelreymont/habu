@@ -8,6 +8,7 @@ require src/lib/process.f
 require src/lib/process-argv.f
 require src/lib/engine-candidate.f
 require test/pcap-result.f
+require src/lib/time.f
 
 package PROF-REWIND-TEST
 private
@@ -25,7 +26,7 @@ create ERR ERR-CAP allot
 : RUN ( -- )
    T-RESET
    CHILD-ARGV
-   ENGINE-CANDIDATE:PATH$ OUT OUT-CAP >LEN ERR ERR-CAP >LEN PROCESS:WAIT-FOREVER
+   ENGINE-CANDIDATE:PATH$ OUT OUT-CAP >LEN ERR ERR-CAP >LEN TIME:FOREVER
    RUN-ARGV-CAPTURE PCAP-RESULT:>N {: outu:n erru:n rc:n :}
    s" profiler rewind child exits successfully" T-LABEL  rc 0 T=
    s" a word after a failed text gets fresh counters" T-LABEL

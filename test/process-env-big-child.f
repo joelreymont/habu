@@ -12,6 +12,7 @@ require src/lib/process.f
 require src/lib/process-argv.f
 require src/lib/process-env.f
 require src/lib/adt/result.f
+require src/lib/time.f
 
 $20000 constant BIG-CAP
 
@@ -52,7 +53,7 @@ variable BIG-I
    PROC-ENV-RESET
    PROC-ENV-DEFAULT-RESET
    PROC-ENV-INHERIT-MISSING
-   s" /usr/bin/env" BIG-OUT BIG-CAP >LEN BIG-ERR BIG-CAP >LEN PROCESS:WAIT-FOREVER
+   s" /usr/bin/env" BIG-OUT BIG-CAP >LEN BIG-ERR BIG-CAP >LEN TIME:FOREVER
    RUN-ARGV-ENV-CAPTURE MATCH result
      ok  OF PCAP-CAPTURED:UNMAKE {: o:len e:len :} BIG-OUT o LEN>N >str BIG-SEEN ENDOF
      err OF PCAP-FAILED:UNMAKE 2drop drop 0 ENDOF

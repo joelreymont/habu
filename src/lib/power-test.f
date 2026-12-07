@@ -11,6 +11,7 @@ require src/lib/test/assert.f
 require src/lib/process.f
 require src/lib/process-command.f
 require src/lib/power.f
+require src/lib/time.f
 
 package POWER-TEST
 private
@@ -33,7 +34,7 @@ create BAD-NAME $FF c,
 : PMSET ( CMD:command -- CMD:command bool )
    CMD:RESET
    s" -g" CMD:ARG+ s" assertions" CMD:ARG+
-   s" /usr/bin/pmset" PROCESS:WAIT-FOREVER 1 CMD:RUN
+   s" /usr/bin/pmset" TIME:FOREVER 1 CMD:RUN
    CMD:OUT$ NAME$ STR:CONTAINS? ;
 
 : LISTED ( CMD:command -- CMD:command )

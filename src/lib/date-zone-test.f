@@ -15,6 +15,7 @@ require src/lib/process-command.f
 require src/lib/engine-candidate.f
 require src/lib/adt/result.f
 require src/lib/fs.f
+require src/lib/time.f
 
 package DATE-ZONE-TEST
 private
@@ -141,7 +142,7 @@ CODEGEN:BUFFER SAVED
 
 : COMPARE ( CMD:command -- CMD:command )
    PROG CODEGEN:CONTENTS CMD:IN!
-   ENGINE-CANDIDATE:PATH$ PROCESS:WAIT-FOREVER CMD:RUN-RC RESULT-CODE
+   ENGINE-CANDIDATE:PATH$ TIME:FOREVER CMD:RUN-RC RESULT-CODE
    {: rc:n :}
    CMD:ERR$ s" " T$=
    rc 0 T=
@@ -386,7 +387,7 @@ create REAL-BUF FS:PATHZ-CAP allot
    s" TZ" s" /etc/localtime" CMD:ENV+
    PRELUDE 2026 1 15 12 0 P-HOST 2026 7 1 12 0 P-HOST
    PROG CODEGEN:CONTENTS CMD:IN!
-   ENGINE-CANDIDATE:PATH$ PROCESS:WAIT-FOREVER CMD:RUN-RC RESULT-CODE
+   ENGINE-CANDIDATE:PATH$ TIME:FOREVER CMD:RUN-RC RESULT-CODE
    {: rc:n :}
    s" with TZ `/etc/localtime`, HOST-ZONE answers" T-LABEL
    CMD:ERR$ s" " T$=  rc 0 T=

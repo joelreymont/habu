@@ -11,6 +11,7 @@ require src/lib/test/subject-report.f
 require src/lib/test/assert.f
 require src/lib/test/rejection-text.f
 require src/lib/process.f
+require src/lib/time.f
 
 T-RESET
 
@@ -475,7 +476,7 @@ s" CNS1" get-current search-wl 0= TFALSE        \ ... and the cast published any
 package CN-CHILD
 public
 : RUN ( str -- n ) {: src :}   \ source -> child exit status (-1 = signal)
-   src PROCESS:WAIT-FOREVER SUBJECT:RUN {: out:str err:str oc :}
+   src TIME:FOREVER SUBJECT:RUN {: out:str err:str oc :}
    oc MATCH PROCESS:ending
      exited OF ENDOF
      signaled OF drop -1 ENDOF

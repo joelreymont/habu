@@ -15,6 +15,7 @@ require src/lib/fs-mutate.f
 require src/lib/process.f
 require src/lib/process-argv.f
 require src/lib/adt/result.f
+require src/lib/time.f
 
 package LOAD-ARGV-TEST
 
@@ -92,7 +93,7 @@ variable LA-DANGLING-LINK-U
 : LA-ARG ( str -- )   PROC-ARGV+ ;
 
 : LA-RUN ( -- n n n )                              \ -> outu erru rc
-   s" bin/hb" LA-OUT LA-CAP >LEN LA-ERR LA-CAP >LEN PROCESS:WAIT-FOREVER
+   s" bin/hb" LA-OUT LA-CAP >LEN LA-ERR LA-CAP >LEN TIME:FOREVER
    RUN-ARGV-CAPTURE
    MATCH result
      ok  OF PCAP-CAPTURED:UNMAKE {: o:len e:len :} o LEN>N e LEN>N 0 ENDOF

@@ -13,6 +13,7 @@ require src/lib/test/subject.f
 require src/lib/pty-harness.f
 require src/lib/engine-candidate.f
 require src/lib/process.f
+require src/lib/time.f
 
 \ File-global: the programs compile at run time in the scope a real program
 \ writes them in.
@@ -292,7 +293,7 @@ private
 \ ---- children -----------------------------------------------------------------
 
 : CHILD ( str -- PROCESS:ending ) {: src :}
-   src PROCESS:WAIT-FOREVER SUBJECT:RUN {: out:str err:str oc :}
+   src TIME:FOREVER SUBJECT:RUN {: out:str err:str oc :}
    oc ;
 
 : EXITS ( str n -- ) {: src want:n :}

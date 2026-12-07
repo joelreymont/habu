@@ -395,7 +395,7 @@ create PT-DRAIN-BUF PT-CHUNK allot
    1 >IDX PROCESS:PFD-REVENTS FD:POLLIN and FD:POLLIN T=
    0 >IDX PROCESS:PFD-REVENTS 0 T=
    a-w FD>N s" a" write 1 T=
-   2 PROCESS:WAIT-FOREVER PROCESS:POLL COUNT>N 2 T=
+   2 TIME:FOREVER PROCESS:POLL COUNT>N 2 T=
    5 2 ?do PROCESS:NO-FD >FD 0 i >IDX PROCESS:PFD-AT! loop
    5 0 >MS PROCESS:POLL COUNT>N 2 T=
    a-r FD>N close  a-w FD>N close  b-r FD>N close  b-w FD>N close ;
@@ -408,30 +408,30 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
 [then]
 
 : TEST-RUN-ARGV-CAPTURE-EXACT-CAP ( -- )
-   PT-CAPTURE-OK PT-OUT 3 PT-ERR 3 PROCESS:WAIT-FOREVER MS>N PT-RUN-HB-SCRIPT 7 T= 3 T= 3 T=
+   PT-CAPTURE-OK PT-OUT 3 PT-ERR 3 TIME:FOREVER MS>N PT-RUN-HB-SCRIPT 7 T= 3 T= 3 T=
    PT-OUT 3 >str s" out" T$=
    PT-ERR 3 >str s" err" T$= ;
 
 : TEST-RUN-CAPTURE-TRUNCATED ( -- )
-   s" /usr/bin/yes" PT-OUT 3 PT-ERR 32 PROCESS:WAIT-FOREVER MS>N PT-RUN-CAPTURE 2drop drop ;
+   s" /usr/bin/yes" PT-OUT 3 PT-ERR 32 TIME:FOREVER MS>N PT-RUN-CAPTURE 2drop drop ;
 
 : TEST-RUN-ARGV-CAPTURE-TRUNCATED ( -- )
-   PT-CAPTURE-LONG PT-OUT 3 PT-ERR 32 PROCESS:WAIT-FOREVER MS>N PT-RUN-HB-SCRIPT 2drop drop ;
+   PT-CAPTURE-LONG PT-OUT 3 PT-ERR 32 TIME:FOREVER MS>N PT-RUN-HB-SCRIPT 2drop drop ;
 
 : TEST-RUN-ARGV-CAPTURE-TIMEOUT ( -- )
    PT-CAPTURE-HANG PT-OUT 32 PT-ERR 32 PT-SHORT-TIMEOUT-MS PT-RUN-HB-SCRIPT 2drop drop ;
 
 : TEST-RUN-ARGV-CAPTURE-ERR-TRUNCATED ( -- )
-   PT-CAPTURE-ERR-LONG PT-OUT 32 PT-ERR 3 PROCESS:WAIT-FOREVER MS>N PT-RUN-HB-SCRIPT 2drop drop ;
+   PT-CAPTURE-ERR-LONG PT-OUT 32 PT-ERR 3 TIME:FOREVER MS>N PT-RUN-HB-SCRIPT 2drop drop ;
 
 : TEST-RUN-CAPTURE-FALSE ( -- )
-   s" /usr/bin/false" PT-OUT 32 PT-ERR 32 PROCESS:WAIT-FOREVER MS>N PT-RUN-CAPTURE 1 T= 0 T= 0 T= ;
+   s" /usr/bin/false" PT-OUT 32 PT-ERR 32 TIME:FOREVER MS>N PT-RUN-CAPTURE 1 T= 0 T= 0 T= ;
 
 : TEST-RUN-ARGV-CAPTURE-FALSE ( -- )
-   PT-CAPTURE-FALSE PT-OUT 32 PT-ERR 32 PROCESS:WAIT-FOREVER MS>N PT-RUN-HB-SCRIPT 1 T= 0 T= 0 T= ;
+   PT-CAPTURE-FALSE PT-OUT 32 PT-ERR 32 TIME:FOREVER MS>N PT-RUN-HB-SCRIPT 1 T= 0 T= 0 T= ;
 
 : TEST-RUN-ARGV-CAPTURE-OUTCOME-EXIT ( -- )
-   PT-CAPTURE-FALSE PT-OUT 32 PT-ERR 32 PROCESS:WAIT-FOREVER MS>N PT-RUN-HB-SCRIPT-OUTCOME
+   PT-CAPTURE-FALSE PT-OUT 32 PT-ERR 32 TIME:FOREVER MS>N PT-RUN-HB-SCRIPT-OUTCOME
    {: outu:len erru:len oc :}
    PT-CAPTURE-FALSE PT-OUT outu LEN>N >str PT-ERR erru LEN>N >str oc 1 T-ENDING-EXITED=
    erru LEN>N 0 T= outu LEN>N 0 T= ;
@@ -446,7 +446,7 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
    PROC-ARGV-RESET
    PT-CAPTURE-EOF PROC-ARGV+
    [: ENGINE-CANDIDATE:PATH$ PROC-ARGV-PREPARE
-      PROCESS:WAIT-FOREVER PROCESS:CAPTURE-BEGIN
+      TIME:FOREVER PROCESS:CAPTURE-BEGIN
       PROC-SPAWN-ARGV-CAPTURE ;]
    [: PROC-ARGV-RESET ;] finally
    PROCESS:OUT-R @ >FD -1 >MS PROCESS:POLL-IN COUNT>N 1 T=
@@ -478,7 +478,7 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
    PROC-ARGV-RESET
    s" -c" PROC-ARGV+
    s" kill -KILL $$" PROC-ARGV+
-   s" /bin/sh" PT-OUT 32 >LEN PT-ERR 32 >LEN PROCESS:WAIT-FOREVER RUN-ARGV-CAPTURE-OUTCOME
+   s" /bin/sh" PT-OUT 32 >LEN PT-ERR 32 >LEN TIME:FOREVER RUN-ARGV-CAPTURE-OUTCOME
    {: outu:len erru:len oc :}
    cmd PT-OUT outu LEN>N >str PT-ERR erru LEN>N >str oc PROCESS:SIGKILL T-ENDING-SIGNALED=
    erru LEN>N 0 T= outu LEN>N 0 T=
@@ -499,7 +499,7 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
 
 : TEST-RUN-CAPTURE-FD-CLEANUP ( -- )
    0 begin dup 80 < while
-      s" /usr/bin/true" PT-OUT 32 PT-ERR 32 PROCESS:WAIT-FOREVER MS>N PT-RUN-CAPTURE 0 T= 0 T= 0 T=
+      s" /usr/bin/true" PT-OUT 32 PT-ERR 32 TIME:FOREVER MS>N PT-RUN-CAPTURE 0 T= 0 T= 0 T=
       1+
    repeat drop ;
 
@@ -528,14 +528,14 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
 \ ok(captured) with the two lengths; a nonzero exit matches err(failed) with the
 \ same lengths and the code.
 : TEST-RUN-CAPTURE-RESULT-OK ( -- )                 \ /bin/pwd exits clean -> ok(captured)
-   s" /bin/pwd" PT-PWD-OUT PT-PWD-CAP >LEN PT-ERR 32 >LEN PROCESS:WAIT-FOREVER PROCESS:RUN-CAPTURE
+   s" /bin/pwd" PT-PWD-OUT PT-PWD-CAP >LEN PT-ERR 32 >LEN TIME:FOREVER PROCESS:RUN-CAPTURE
    MATCH result
      ok  OF PCAP-CAPTURED:UNMAKE {: o:len e:len :} o LEN>N 0 > TTRUE  e LEN>N 0 T= ENDOF
      err OF PCAP-FAILED:UNMAKE 2drop drop 1 0 T= ENDOF                \ pwd must exit clean
    ;MATCH ;
 
 : TEST-RUN-CAPTURE-RESULT-ERR ( -- )                \ /usr/bin/false exits 1 -> err(failed,code=1)
-   s" /usr/bin/false" PT-OUT 32 >LEN PT-ERR 32 >LEN PROCESS:WAIT-FOREVER PROCESS:RUN-CAPTURE
+   s" /usr/bin/false" PT-OUT 32 >LEN PT-ERR 32 >LEN TIME:FOREVER PROCESS:RUN-CAPTURE
    MATCH result
      ok  OF PCAP-CAPTURED:UNMAKE 2drop 1 0 T= ENDOF                  \ false must not exit clean
      err OF PCAP-FAILED:UNMAKE {: o:len e:len c:rc :} o LEN>N 0 T=  e LEN>N 0 T=  c RC>N 1 T= ENDOF
@@ -781,7 +781,7 @@ create PT-SPAWN-ERR PT-SPAWN-ERR-CAP allot
 \ left the close-on-exec flag on fd 0 hands cat a closed stdin.
 : TEST-SPAWN-SAME-NUMBER ( -- )
    s" test/process-stdin-zero-child.f" PT-OUT 32 PT-SPAWN-ERR PT-SPAWN-ERR-CAP
-   PROCESS:WAIT-FOREVER MS>N PT-RUN-HB-SCRIPT {: outn errn code :}
+   TIME:FOREVER MS>N PT-RUN-HB-SCRIPT {: outn errn code :}
    s" spawn-stdio: same-number stdin: rc " type code FMT:.INT
    s"  out " type PT-OUT outn >str type
    s"  err " type PT-SPAWN-ERR errn >str type cr
@@ -826,7 +826,7 @@ create PT-SPAWN-ERR PT-SPAWN-ERR-CAP allot
    E-PROC-PATH throw ;
 
 : PT-THROWING-CAPTURE ( -- )
-   PROCESS:WAIT-FOREVER PROCESS:CAPTURE-BEGIN
+   TIME:FOREVER PROCESS:CAPTURE-BEGIN
    [: PT-REJECTED-SPAWN ;] PROCESS:CAPTURE-ADOPT-SPAWN ;
 
 : TEST-CAPTURE-SPAWN-THROWS ( -- )
@@ -837,11 +837,11 @@ create PT-SPAWN-ERR PT-SPAWN-ERR-CAP allot
 
 \ Stands in for PROC-FORK:RAW when the host has no process to give.
 : PT-FORKLESS-CAPTURE ( -- )
-   PROCESS:WAIT-FOREVER PROCESS:CAPTURE-BEGIN
+   TIME:FOREVER PROCESS:CAPTURE-BEGIN
    [: PROCESS:NO-PID >PID ;] PROCESS:CAPTURE-ADOPT-SPAWN ;
 
 : PT-NO-FD-CAPTURE ( -- )
-   s" /usr/bin/true" PT-OUT 32 PT-ERR 32 PROCESS:WAIT-FOREVER MS>N
+   s" /usr/bin/true" PT-OUT 32 PT-ERR 32 TIME:FOREVER MS>N
    PT-RUN-CAPTURE drop 2drop ;
 
 \ The text E-PROC-SPAWN states from the quotation.
@@ -891,7 +891,7 @@ create PT-SPAWN-ERR PT-SPAWN-ERR-CAP allot
    PT-TERM-MARKER PROC-ARGV+
    mode PROC-ARGV+
    ENGINE-CANDIDATE:PATH$ PROC-ARGV-PREPARE {: pathz:^ argv:^ :}
-   PROCESS:WAIT-FOREVER PROCESS:CAPTURE-BEGIN
+   TIME:FOREVER PROCESS:CAPTURE-BEGIN
    pathz argv PROC-SPAWN-ARGV-CAPTURE
    PROCESS:OUT-R @ >FD -1 >MS PROCESS:POLL-IN COUNT>N
    {: ready:n :}
@@ -1056,7 +1056,7 @@ create PT-SPAWN-ERR PT-SPAWN-ERR-CAP allot
 
 : TEST-RUN-CLOSED-STDIN ( -- )
    s" PT-RUN-CLOSED-STDIN" {: src:str :}
-   src PROCESS:WAIT-FOREVER SUBJECT:RUN {: out:str err:str ending :}
+   src TIME:FOREVER SUBJECT:RUN {: out:str err:str ending :}
    s" run: a closed parent stdin stays closed in the child" T-LABEL
    out s" stdin-closed" T$=
    ending MATCH PROCESS:ending
@@ -1116,7 +1116,7 @@ create PT-SPAWN-ERR PT-SPAWN-ERR-CAP allot
    TEST-WAIT-BOUNDED-STATUS
    TEST-WAIT-BOUNDED-EOF
    TEST-WAIT-BOUNDED-REJECTIONS
-   PROCESS:WAIT-FOREVER MS>N TEST-WAIT-BOUNDED-FOREVER
+   TIME:FOREVER MS>N TEST-WAIT-BOUNDED-FOREVER
    PT-PAST-CELL-MS TEST-WAIT-BOUNDED-FOREVER
    TEST-WAIT-BOUNDED-EDGE
    TEST-DEADLINE-PAST-CELL

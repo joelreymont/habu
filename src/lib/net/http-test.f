@@ -1594,7 +1594,7 @@ HB-TARGET-WINDOWS? 0= [if]
 : PS-RSS ( CMD:command -- n CMD:command )
    s" -o" CMD:ARG+  s" rss=" CMD:ARG+
    s" -p" CMD:ARG+  getpid FMT:INT$ CMD:ARG+
-   s" /bin/ps" PROCESS:WAIT-FOREVER 1 CMD:RUN
+   s" /bin/ps" TIME:FOREVER 1 CMD:RUN
    CMD:OUT$ STR:TRIM STR:>NUMBER? MATCH option
       none OF E-PROC-OUTPUT throw ENDOF
       some OF ENDOF

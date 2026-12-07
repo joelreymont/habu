@@ -13,6 +13,7 @@ require src/lib/process.f
 require src/lib/process-argv.f
 require src/lib/engine-candidate.f
 require test/pcap-result.f
+require src/lib/time.f
 
 package CDR
 private
@@ -46,7 +47,7 @@ public
    TOP-SCAN$ {: src:str :}
    PROC-ARGV-RESET
    ENGINE-CANDIDATE:PATH$ src OUT $1000 >LEN ERR $1000 >LEN
-   PROCESS:WAIT-FOREVER
+   TIME:FOREVER
    RUN-ARGV-STDIN-CAPTURE
    PCAP-RESULT:>N {: outu:n erru:n rc:n :}
    ERR erru >str type

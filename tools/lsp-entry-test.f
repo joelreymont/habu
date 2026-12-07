@@ -14,6 +14,7 @@ require src/lib/process-env.f
 require src/lib/process-command.f
 require src/lib/engine-candidate.f
 require src/lib/adt/result.f
+require src/lib/time.f
 
 package LSP-ENTRY-TEST
 
@@ -127,7 +128,7 @@ create BODY 4096 allot
    entry STAGE
    CONVERSATION
    WIRE WIRE-U @ >str CMD:IN!
-   ENGINE-CANDIDATE:PATH$ PROCESS:WAIT-FOREVER CMD:RUN-RC RC>N {: rc:n :}
+   ENGINE-CANDIDATE:PATH$ TIME:FOREVER CMD:RUN-RC RC>N {: rc:n :}
    CMD:OUT$ {: out:str :}
    CMD:ERR$ {: err:str :}
    name s" .in" STREAM-PATH WIRE WIRE-U @ >str FS:WRITE-ALL
@@ -149,7 +150,7 @@ create BODY 4096 allot
    s" --" CMD:ARG+
    SUBJECT SUBJECT-U @ >str CMD:ARG+
    s\" \nrequire dep.f\n: A ( -- n ) DEP ;\n" CMD:IN!
-   ENGINE-CANDIDATE:PATH$ PROCESS:WAIT-FOREVER CMD:RUN-RC RC>N {: rc:n :}
+   ENGINE-CANDIDATE:PATH$ TIME:FOREVER CMD:RUN-RC RC>N {: rc:n :}
    rc 0 <> if CMD:ERR$ type cr then rc 0 T=
    CMD:OUT$ s" check-verify: verified" STR:CONTAINS? TTRUE ;
 

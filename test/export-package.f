@@ -15,6 +15,7 @@ require src/lib/process.f
 require src/lib/test/ending.f
 require src/lib/engine-candidate.f
 require src/lib/process-command.f
+require src/lib/time.f
 
 variable XPK-ROOT-U
 variable XPK-CHILD-U
@@ -737,7 +738,7 @@ DYNAMIC-BUFFER XPK-ERR u8
 : XPK-RUN ( [ CMD:command -- CMD:command ] str str -- )
    {: args in:str src:str :}
    [: args execute  in CMD:IN!
-      ENGINE-CANDIDATE:PATH$ PROCESS:WAIT-FOREVER CMD:RUN-OUTCOME
+      ENGINE-CANDIDATE:PATH$ TIME:FOREVER CMD:RUN-OUTCOME
       src XPK-STORE! ;] CMD:WITH-COMMAND ;
 
 : XPK-RUN-LOAD ( str -- )

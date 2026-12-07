@@ -1568,7 +1568,7 @@ HB-TARGET-WINDOWS? 0= [if]
 : JRT-TEST-SEALED ( -- )
    s" package JSON : FORGE ( ^JSON:cursor -- JSON:reader ) MINT-READER ; ;package"
    {: src:str :}
-   src PROCESS:WAIT-FOREVER SUBJECT:RUN {: out:str err:str oc :}
+   src TIME:FOREVER SUBJECT:RUN {: out:str err:str oc :}
    src out err oc 70 T-ENDING-EXITED= ;
 [then]
 HB-TARGET-WINDOWS? [if]

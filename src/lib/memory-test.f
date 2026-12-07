@@ -7,6 +7,7 @@ require src/lib/memory.f
 require src/lib/os-task.f
 require src/lib/test/ending.f
 require src/lib/process.f
+require src/lib/time.f
 HB-TARGET-WINDOWS? 0= [if]
 require src/lib/process-fork.f
 require src/lib/test/subject.f
@@ -215,7 +216,7 @@ HB-TARGET-WINDOWS? 0= [if]
 \ Runs the source in a subject child and asserts its exit code, leaving the
 \ stdout and stderr lengths.
 : RBT-EXITS ( str n -- n n ) {: src:str want:n :}
-   src PROCESS:WAIT-FOREVER SUBJECT:RUN {: out:str err:str oc :}
+   src TIME:FOREVER SUBJECT:RUN {: out:str err:str oc :}
    src out err oc want T-ENDING-EXITED=
    out STR:LEN err STR:LEN ;
 
@@ -274,7 +275,7 @@ HB-TARGET-WINDOWS? 0= [if]
 package MEM-FATAL-TEST
 
 : EXPECT-FATAL ( str -- ) {: src:str :}
-   src PROCESS:WAIT-FOREVER SUBJECT:RUN {: out:str err:str oc :}
+   src TIME:FOREVER SUBJECT:RUN {: out:str err:str oc :}
    src out err oc EXIT-STATUS:SYSTEM T-ENDING-EXITED=
    out STR:LEN 0 T=
    err S\" memory: unmap failed\n" T$= ;   \ die ends the message with one newline

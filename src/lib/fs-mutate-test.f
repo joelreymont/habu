@@ -30,6 +30,7 @@ require src/lib/heap.f
 require src/lib/vector.f
 require src/lib/fs-lock.f
 require src/lib/fs-list.f
+require src/lib/time.f
 
 variable FMT-ROOT-U
 variable FMT-REMOVE-U
@@ -1673,7 +1674,7 @@ variable WANT-U
 : CAPTURE ( str -- len len PROCESS:ending ) {: prog:str :}
    PROC-ENV-INHERIT-MISSING
    prog PROC-ARGV+
-   ENGINE-CANDIDATE:PATH$ OUT CAP >LEN ERR CAP >LEN PROCESS:WAIT-FOREVER
+   ENGINE-CANDIDATE:PATH$ OUT CAP >LEN ERR CAP >LEN TIME:FOREVER
    RUN-ARGV-ENV-CAPTURE-OUTCOME ;
 
 : WANT+ ( str -- ) {: s:str :}
@@ -1797,7 +1798,7 @@ variable PROG-U
 : CHILD ( str -- str ) {: cwd:str :}
    PROC-ARGV-ENV-RESET  PROC-ENV-INHERIT-MISSING  PROG$ PROC-ARGV+
    ENGINE-CANDIDATE:PATH$ cwd s" "
-   OUT CAP >LEN ERR CAP >LEN PROCESS:WAIT-FOREVER
+   OUT CAP >LEN ERR CAP >LEN TIME:FOREVER
    PROC-CWD:RUN-ARGV-ENV-CWD-STDIN-CAPTURE-OUTCOME {: outu:len erru:len oc :}
    PROG$ OUT outu LEN>N >str ERR erru LEN>N >str oc 0 T-ENDING-EXITED=
    OUT outu LEN>N >str ;

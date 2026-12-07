@@ -22,6 +22,7 @@ require src/lib/engine-candidate.f
 require src/lib/fmt.f
 require tools/chain-run.f
 require src/lib/build-out.f
+require src/lib/time.f
 
 package EXIT-HOOK-TEST
 
@@ -90,7 +91,7 @@ variable WANT-U
 : RUN-PATH ( str -- n n n ) {: path:str :}
    PROC-ENV-INHERIT-MISSING
    path
-   OUT CAP >LEN ERR CAP >LEN PROCESS:WAIT-FOREVER
+   OUT CAP >LEN ERR CAP >LEN TIME:FOREVER
    RUN-ARGV-ENV-CAPTURE-OUTCOME PROCESS:ENDING>RC RC>N
    {: outu:len erru:len rc:n :}
    outu LEN>N erru LEN>N rc ;
@@ -131,7 +132,7 @@ variable WANT-U
    s" HABU_OUT" BUILD-OUT:BASE$ PROC-ENV+
    PROC-ENV-INHERIT-MISSING
    ENGINE-CANDIDATE:PATH$ dir
-   OUT CAP >LEN ERR CAP >LEN PROCESS:WAIT-FOREVER
+   OUT CAP >LEN ERR CAP >LEN TIME:FOREVER
    PROC-CWD:RUN-ARGV-ENV-CWD-CAPTURE PCAP-RESULT:>N ;
 
 : RUN-BUILD ( -- n n n ) NULL$ RUN-BUILD-AS ;
@@ -214,7 +215,7 @@ variable WANT-U
    S\" require src/lib/error.f\nrequire src/lib/process.f\n" TEXT+
    S\" require src/lib/process-command.f\n" TEXT+
    S\" : CHILD-RUN ( CMD:command -- CMD:command )\n" TEXT+
-   S\"    s\q /nonexistent-exit-hook\q PROCESS:WAIT-FOREVER CMD:RUN-RC drop ;\n" TEXT+
+   S\"    s\q /nonexistent-exit-hook\q TIME:FOREVER CMD:RUN-RC drop ;\n" TEXT+
    S\" : CHILD-MAIN ( -- ) [: CHILD-RUN ;] CMD:WITH-COMMAND ;\n" TEXT+
    S\" : CHILD-CAUGHT ( -- ) [: CHILD-MAIN ;] catch\n" TEXT+
    S\"    E-PROC-SPAWN = if s\q caught\q type cr then ;\n" TEXT+

@@ -5,6 +5,7 @@
 require src/lib/test/assert.f
 require src/lib/process-command.f
 require src/lib/process.f
+require src/lib/time.f
 
 package PROCESS-COMMAND-RUN-CHILD
 
@@ -13,7 +14,7 @@ package PROCESS-COMMAND-RUN-CHILD
 : EXIT3 ( CMD:command -- CMD:command )
    s" -c" CMD:ARG+
    s" printf child-err >&2; exit 3" CMD:ARG+
-   s" /bin/sh" PROCESS:WAIT-FOREVER CODE CMD:RUN ;
+   s" /bin/sh" TIME:FOREVER CODE CMD:RUN ;
 
 public
 

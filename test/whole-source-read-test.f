@@ -13,6 +13,7 @@ require src/lib/process.f
 require src/lib/source.f
 require src/lib/test/subject.f
 require test/whole-source-read-child.f
+require src/lib/time.f
 
 package WHOLE-SOURCE-READ-TEST
 private
@@ -64,7 +65,7 @@ DYNAMIC-BUFFER READ-BUF u8
 : LSP-MISSING-CASE ( -- )
    SUBJECT$ MISSING$ WHOLE-SOURCE-READ-CHILD:CASE!
    s" WHOLE-SOURCE-READ-CHILD:MAIN"
-   PROCESS:WAIT-FOREVER SUBJECT:RUN
+   TIME:FOREVER SUBJECT:RUN
    PROCESS:ENDING>RC RC>N
    {: out:str err:str rc:n :}
    s" the language server counts a file it cannot read as empty" T-LABEL

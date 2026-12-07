@@ -347,10 +347,7 @@ public
       1- TIME:NS-PER-MS / 1+ >MS
    then ;
 
-\ The ms of a wait without end.
-: WAIT-FOREVER ( -- ms ) MEM-MAX-N >MS ;
-
-\ A window whose deadline no cell holds, WAIT-FOREVER's included, ends at the
+\ A window whose deadline no cell holds, TIME:FOREVER's included, ends at the
 \ largest cell, which mono-ns never reaches; a negative window's deadline is now.
 : DEADLINE-AT ( ms -- n )
    {: timeout:ms :}
@@ -428,7 +425,7 @@ public
    0 0= 0= ;
 
 \ pid must be a pid_t above zero (wait4's C int would narrow a wider one); a
-\ timeout, which WAIT-FOREVER never gives, leaves the child for the caller to reap.
+\ timeout, which TIME:FOREVER never gives, leaves the child for the caller to reap.
 : WAIT-BOUNDED ( pid ms -- ending )
    {: pid:pid timeout:ms :}
    pid PID>N 0 <= if E-PROC-WAIT throw then
@@ -1176,7 +1173,7 @@ public
    3 0 do h i INHERIT-SLOT loop
    [: in out err h CHECK-KEPT
       CAPTURE-RESET
-      WAIT-FOREVER CAPTURE-DEADLINE!
+      TIME:FOREVER CAPTURE-DEADLINE!
       in h OPEN-INPUT
       out h 1 OUT-R OUT-W OPEN-OUTPUT
       err h 2 ERR-R ERR-W OPEN-OUTPUT ;] catch {: code:n :}

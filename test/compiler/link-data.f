@@ -44,6 +44,7 @@ require src/compiler/target/model.f
 require src/habu/linker.f
 require src/habu/link-data.f
 require tools/hb-build-core.f
+require src/lib/time.f
 
 package LINK-DATA
 
@@ -193,7 +194,7 @@ HB-TARGET-LINUX? 0= [if]
 
 : RUN-PROG ( CMD:command str -- CMD:command n )
    {: file:str :}
-   file PROG$ PROCESS:WAIT-FOREVER CMD:RUN-OUTCOME PROCESS:ENDING>RC RC>N ;
+   file PROG$ TIME:FOREVER CMD:RUN-OUTCOME PROCESS:ENDING>RC RC>N ;
 
 : RUN-MAIN ( CMD:command -- CMD:command )
    s" main" RUN-PROG {: rc:n :}
@@ -230,7 +231,7 @@ HB-TARGET-LINUX? 0= [if]
    s" --load" CMD:ARG+  s" test/compiler/link-data-bad.f" CMD:ARG+
    s" --" CMD:ARG+  name CMD:ARG+  obj CMD:ARG+
    s" bad" PROG$ CMD:ARG+
-   ENGINE-CANDIDATE:PATH$ PROCESS:WAIT-FOREVER CMD:RUN-OUTCOME PROCESS:ENDING>RC RC>N ;
+   ENGINE-CANDIDATE:PATH$ TIME:FOREVER CMD:RUN-OUTCOME PROCESS:ENDING>RC RC>N ;
 
 \ name's child on the object at obj arms, its link is rejected for the reason
 \ err, and it exits with status want; label names the case.

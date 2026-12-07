@@ -9,6 +9,7 @@ require src/lib/process.f
 require src/lib/process-command.f
 require src/lib/engine-candidate.f
 require src/habu/address-cells.f
+require src/lib/time.f
 
 package ADDRESS-CELL-CAP-GROWN
 
@@ -38,7 +39,7 @@ PATH-CAP BUFFER: PATH
    s" stdout: " type CMD:OUT$ type cr  s" stderr: " type CMD:ERR$ type cr ;
 
 : RUN-RC ( CMD:command -- CMD:command n )
-   ENGINE-CANDIDATE:PATH$ PROCESS:WAIT-FOREVER CMD:RUN-OUTCOME
+   ENGINE-CANDIDATE:PATH$ TIME:FOREVER CMD:RUN-OUTCOME
    PROCESS:ENDING>RC RC>N ;
 
 : WRITE-PROG ( -- )
@@ -56,7 +57,7 @@ PATH-CAP BUFFER: PATH
    RUN-RC {: built:n :}
    built 0<> if built SHOW then
    built 0 T=  built 0<> if exit then
-   CMD:RESET  s" prog" IN$ PROCESS:WAIT-FOREVER CMD:RUN-OUTCOME
+   CMD:RESET  s" prog" IN$ TIME:FOREVER CMD:RUN-OUTCOME
    PROCESS:ENDING>RC RC>N {: rc:n :}
    rc 0<> if rc SHOW then
    CMD:OUT$ s\" 7\n" T$=

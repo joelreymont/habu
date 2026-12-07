@@ -25,6 +25,7 @@ require src/os/linux/elf.f
 require src/os/linux/sign.f
 require src/arch/x86-64/asm.f
 require src/os/image-bytes.f
+require src/lib/time.f
 
 package X64HARNESS
 using X64ASM
@@ -179,7 +180,7 @@ TYPED-VARIABLE ERR-WANT nullable<VEC:vector<u8>>
    {: path:str args :}
    CMD:RESET  args execute
    path SOURCE-ROOT:DIRNAME CMD:CWD!
-   path PROCESS:WAIT-FOREVER CMD:RUN-OUTCOME {: ended :}
+   path TIME:FOREVER CMD:RUN-OUTCOME {: ended :}
    CMD:OUT$ {: out:str :}  CMD:ERR$ {: err:str :}
    s" the image ends as its test states" T-LABEL
    path out err ended ENDED=

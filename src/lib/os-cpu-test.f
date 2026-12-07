@@ -17,6 +17,7 @@ require src/lib/ieee754.f
 require src/lib/f64-text.f
 require src/lib/os-cpu.f
 require src/lib/adt/result.f
+require src/lib/time.f
 
 package OS-CPU-TEST
 
@@ -31,7 +32,7 @@ create ERR OUT-CAP allot
 \ once.
 : CAPTURE$ ( str -- str )
    OUT OUT-CAP >LEN ERR OUT-CAP >LEN
-   PROCESS:WAIT-FOREVER RUN-ARGV-CAPTURE MATCH result
+   TIME:FOREVER RUN-ARGV-CAPTURE MATCH result
       ok OF PCAP-CAPTURED:UNMAKE drop LEN>N ENDOF
       err OF PCAP-FAILED:UNMAKE 2drop drop 0 ENDOF
    ;MATCH {: outu:n :}

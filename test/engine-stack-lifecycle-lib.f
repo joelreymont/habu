@@ -7,6 +7,7 @@ require src/lib/process-argv.f
 require src/lib/engine-candidate.f
 require test/pcap-result.f
 require src/lib/process.f
+require src/lib/time.f
 
 package STACK-LIFECYCLE-TEST
 
@@ -19,7 +20,7 @@ variable STATUS
 
 : CHILD-CAPTURE ( str -- ) {: src:str :}
    PROC-ARGV-RESET
-   ENGINE-CANDIDATE:PATH$ src OUT IO-CAP >LEN ERR IO-CAP >LEN PROCESS:WAIT-FOREVER
+   ENGINE-CANDIDATE:PATH$ src OUT IO-CAP >LEN ERR IO-CAP >LEN TIME:FOREVER
    RUN-ARGV-STDIN-CAPTURE PCAP-RESULT:>N STATUS ! ERRLEN ! OUTLEN ! ;
 
 \ A child's output past IO-CAP fails its case under its label: uncaught, the

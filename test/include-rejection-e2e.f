@@ -16,6 +16,7 @@ require src/lib/process-cwd.f
 require src/lib/engine-candidate.f
 require test/pcap-result.f
 require src/lib/adt/result.f
+require src/lib/time.f
 
 using SOURCE-ROOT
 package INCLUDE-REJECTION-E2E
@@ -77,7 +78,7 @@ variable RC
    name s" .f" NAMED PROC-ARGV+
    PROC-ENV-INHERIT-MISSING
    ENGINE-CANDIDATE:PATH$ CWD$
-   OUT IO-CAP >LEN ERR IO-CAP >LEN PROCESS:WAIT-FOREVER
+   OUT IO-CAP >LEN ERR IO-CAP >LEN TIME:FOREVER
    PROC-CWD:RUN-ARGV-ENV-CWD-CAPTURE RESULT!
    name KEEP ;
 

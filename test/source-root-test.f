@@ -12,6 +12,7 @@ require test/fixtures/source-root-count.f
 require src/lib/process-argv.f
 require src/lib/process-env.f
 require src/lib/process.f
+require src/lib/time.f
 
 using SOURCE-ROOT
 package SOURCE-ROOT-TEST
@@ -281,7 +282,7 @@ private
    s" test/source-root-alias-child.f" PROC-ARGV+
    s" --" PROC-ARGV+ ROOT$ PROC-ARGV+
    ENGINE-CANDIDATE:PATH$ CANONICAL TTRUE INVOCATION$
-   CHILD-OUT CHILD-CAP >LEN CHILD-ERR CHILD-CAP >LEN PROCESS:WAIT-FOREVER
+   CHILD-OUT CHILD-CAP >LEN CHILD-ERR CHILD-CAP >LEN TIME:FOREVER
    PROC-CWD:RUN-ARGV-ENV-CWD-CAPTURE
    PCAP-RESULT:>N {: outu:n erru:n rc:n :}
    rc 0 <> if CHILD-OUT outu >str type CHILD-ERR erru >str type then

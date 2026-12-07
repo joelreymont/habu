@@ -24,6 +24,7 @@ require tools/hb-build-core.f
 require src/lib/process.f
 require src/lib/le.f
 require src/lib/json/read.f
+require src/lib/time.f
 
 package FILE-OBJECTS-TEST
 
@@ -198,7 +199,7 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
    s" --" CMD:ARG+  HB-BUILD-CORE:KERNEL$ CMD:ARG+
    mode STR:LEN 0<> if mode CMD:ARG+ then
    s" HABU_OUT" out CMD:ENV+
-   ENGINE-CANDIDATE:PATH$ PROCESS:WAIT-FOREVER CMD:RUN-OUTCOME
+   ENGINE-CANDIDATE:PATH$ TIME:FOREVER CMD:RUN-OUTCOME
    PROCESS:ENDING>RC RC>N ;
 
 \ BUILD-RUN; dst gets the output before the given last line. Answers its
@@ -220,7 +221,7 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
 \ A's program, run in its own process: the boundary under test is the written file.
 : RUN-PROG ( CMD:command str -- CMD:command ) {: out:str :}
    CMD:RESET
-   out s" prog" IN$ PROCESS:WAIT-FOREVER CMD:RUN-OUTCOME PROCESS:ENDING>RC RC>N {: rc:n :}
+   out s" prog" IN$ TIME:FOREVER CMD:RUN-OUTCOME PROCESS:ENDING>RC RC>N {: rc:n :}
    CMD:OUT$ s\" Hi\nok\n" STR:=  rc 0 =  and 0= if rc SHOW then
    s" the program prints Hi and ok" LABEL  CMD:OUT$ s\" Hi\nok\n" T$=
    s" the program exits 0" LABEL  rc 0 T= ;
@@ -591,7 +592,7 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
    s" -o" CMD:ARG+  L$ s" prog" IN$ CMD:ARG+
    1 TMP-N +!  TMP$ FS:MAKE-DIR
    s" HABU_OUT" F$ CMD:ENV+  s" TMPDIR" TMP$ CMD:ENV+
-   ENGINE-CANDIDATE:PATH$ PROCESS:WAIT-FOREVER CMD:RUN-OUTCOME
+   ENGINE-CANDIDATE:PATH$ TIME:FOREVER CMD:RUN-OUTCOME
    PROCESS:ENDING>RC RC>N
    0 LEFT-N !
    TMP$ [: LEFT+ ;] FS-LIST:EACH
@@ -740,7 +741,7 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
 \ L's program, run in its own process: the boundary under test is the written file.
 : LOG-RUN ( CMD:command -- CMD:command )
    CMD:RESET
-   L$ s" prog" IN$ PROCESS:WAIT-FOREVER CMD:RUN-OUTCOME PROCESS:ENDING>RC RC>N {: rc:n :}
+   L$ s" prog" IN$ TIME:FOREVER CMD:RUN-OUTCOME PROCESS:ENDING>RC RC>N {: rc:n :}
    CMD:ERR$ s\"  warn main: ran\n" STR:ENDS-WITH? {: ran:bool :}
    ran  rc 0 =  and 0= if rc SHOW then
    s" the program logs MAIN's line" LABEL  ran TTRUE
@@ -806,7 +807,7 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
 \ file's, and the park it wakes is its own.
 : PATH-RUN ( CMD:command -- CMD:command )
    CMD:RESET
-   L$ s" prog" IN$ PROCESS:WAIT-FOREVER CMD:RUN-OUTCOME PROCESS:ENDING>RC RC>N {: rc:n :}
+   L$ s" prog" IN$ TIME:FOREVER CMD:RUN-OUTCOME PROCESS:ENDING>RC RC>N {: rc:n :}
    CMD:OUT$ s\" /prog\n" STR:ENDS-WITH? {: own:bool :}
    own  rc 0 =  and 0= if rc SHOW then
    s" the program reports its own path" LABEL  own TTRUE
@@ -816,7 +817,7 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
 \ own compiler files, so the build and the written file are the boundary under test.
 : BARE-RUN ( CMD:command -- CMD:command )
    CMD:RESET
-   L$ s" prog" IN$ PROCESS:WAIT-FOREVER CMD:RUN-OUTCOME PROCESS:ENDING>RC RC>N {: rc:n :}
+   L$ s" prog" IN$ TIME:FOREVER CMD:RUN-OUTCOME PROCESS:ENDING>RC RC>N {: rc:n :}
    CMD:OUT$ s\" valued\n" STR:= {: same:bool :}
    same  rc 0 =  and 0= if rc SHOW then
    s" the program prints the enum its MAIN fetched" LABEL  same TTRUE
@@ -825,14 +826,14 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
 \ scratch-main.f's program, run in its own process: the boundary under test is the written file.
 : SCRATCH-RUN ( CMD:command -- CMD:command )
    CMD:RESET
-   L$ s" prog" IN$ PROCESS:WAIT-FOREVER CMD:RUN-OUTCOME PROCESS:ENDING>RC RC>N {: rc:n :}
+   L$ s" prog" IN$ TIME:FOREVER CMD:RUN-OUTCOME PROCESS:ENDING>RC RC>N {: rc:n :}
    rc 0<> if rc SHOW then
    s" a file's scratch store ends with the file" LABEL  CMD:OUT$ s\" 0\n0\n0\n0\n0\n0\n0\n0\n0\n0\n" T$= ;
 
 \ kept-main.f's program, run in its own process: the boundary under test is the written file.
 : KEPT-RUN ( CMD:command -- CMD:command )
    CMD:RESET
-   L$ s" prog" IN$ PROCESS:WAIT-FOREVER CMD:RUN-OUTCOME PROCESS:ENDING>RC RC>N {: rc:n :}
+   L$ s" prog" IN$ TIME:FOREVER CMD:RUN-OUTCOME PROCESS:ENDING>RC RC>N {: rc:n :}
    rc 0<> if rc SHOW then
    s" a kept handle is rejected and word docs read at build and run time count 2 and 1" LABEL
    CMD:OUT$ s\" zip rejected\ndocs 2 1\n" T$= ;
@@ -902,7 +903,7 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
 \ kept-genio.f's program, run in its own process with empty stdin, which ends its REPL.
 : GENIO-RUN ( CMD:command -- CMD:command )
    CMD:RESET
-   L$ s" prog" IN$ PROCESS:WAIT-FOREVER CMD:RUN-OUTCOME PROCESS:ENDING>RC RC>N {: rc:n :}
+   L$ s" prog" IN$ TIME:FOREVER CMD:RUN-OUTCOME PROCESS:ENDING>RC RC>N {: rc:n :}
    rc 0<> if rc SHOW then
    s" a kept terminal closes and kept devices are rejected in the program" LABEL
    CMD:OUT$ s\" terminal kept\ngenio rejected\ngenio rejected\n" T$= ;
@@ -912,7 +913,7 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
 : PRINTS-RUN ( CMD:command str str -- CMD:command )
    {: want:str label:str :}
    CMD:RESET
-   L$ s" prog" IN$ PROCESS:WAIT-FOREVER CMD:RUN-OUTCOME PROCESS:ENDING>RC RC>N {: rc:n :}
+   L$ s" prog" IN$ TIME:FOREVER CMD:RUN-OUTCOME PROCESS:ENDING>RC RC>N {: rc:n :}
    rc 0<> if rc SHOW then
    label LABEL  CMD:OUT$ want T$= ;
 
@@ -962,7 +963,7 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
 \ R's program, run in its own process: its stderr is MAIN's record alone.
 : RECORD-RUN ( CMD:command -- CMD:command )
    CMD:RESET
-   L$ s" prog" IN$ PROCESS:WAIT-FOREVER CMD:RUN-OUTCOME PROCESS:ENDING>RC RC>N {: rc:n :}
+   L$ s" prog" IN$ TIME:FOREVER CMD:RUN-OUTCOME PROCESS:ENDING>RC RC>N {: rc:n :}
    CMD:ERR$ s\" error[E-MAIN]: ran\n\n" STR:= {: ran:bool :}
    ran  rc 0 =  and 0= if rc SHOW then
    s" the program prints MAIN's record" LABEL  ran TTRUE
@@ -978,7 +979,7 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
 \ E-THROW-ZERO's record and exits 85.
 : ZERO-RUN ( CMD:command -- CMD:command )
    CMD:RESET
-   L$ s" prog" IN$ PROCESS:WAIT-FOREVER CMD:RUN-OUTCOME PROCESS:ENDING>RC RC>N {: rc:n :}
+   L$ s" prog" IN$ TIME:FOREVER CMD:RUN-OUTCOME PROCESS:ENDING>RC RC>N {: rc:n :}
    CMD:ERR$ s" error[E-THROW-ZERO]" STR:STARTS-WITH? {: opened:bool :}
    CMD:ERR$ s" throw a computed code only when it is nonzero: `rc 0<> if rc throw then`" STR:CONTAINS?
    opened and {: said:bool :}
@@ -996,7 +997,7 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
 \ zero-extent-main.f's program, run in its own process: the boundary under test is the written file.
 : EXTENT-RUN ( CMD:command -- CMD:command )
    CMD:RESET
-   L$ s" prog" IN$ PROCESS:WAIT-FOREVER CMD:RUN-OUTCOME PROCESS:ENDING>RC RC>N {: rc:n :}
+   L$ s" prog" IN$ TIME:FOREVER CMD:RUN-OUTCOME PROCESS:ENDING>RC RC>N {: rc:n :}
    rc 0<> if rc SHOW then
    s" the program prints the stored 7 and the untouched 0" LABEL  CMD:OUT$ s\" 7\n0\n" T$= ;
 
@@ -1016,7 +1017,7 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
 \ four-stores-main.f's program, run in its own process.
 : FOUR-RUN ( CMD:command -- CMD:command )
    CMD:RESET
-   L$ s" prog" IN$ PROCESS:WAIT-FOREVER CMD:RUN-OUTCOME PROCESS:ENDING>RC RC>N {: rc:n :}
+   L$ s" prog" IN$ TIME:FOREVER CMD:RUN-OUTCOME PROCESS:ENDING>RC RC>N {: rc:n :}
    rc 0<> if rc SHOW then
    s" the program prints the four stores" LABEL  CMD:OUT$ s\" 0\n92\n9\n5\n" T$= ;
 
@@ -1047,7 +1048,7 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
 \ H's program, run in its own process: the trap ends it, so its exit code and stderr are what is checked.
 : PART-RUN ( CMD:command -- CMD:command )
    CMD:RESET
-   L$ s" prog" IN$ PROCESS:WAIT-FOREVER CMD:RUN-OUTCOME PROCESS:ENDING>RC RC>N {: rc:n :}
+   L$ s" prog" IN$ TIME:FOREVER CMD:RUN-OUTCOME PROCESS:ENDING>RC RC>N {: rc:n :}
    CMD:ERR$ s\" E-BAD-TAG habu: layout tag 7 outside 0..1\n" STR:= {: trapped:bool :}
    trapped  rc 85 =  and 0= if rc SHOW then
    s" the program dies with the bad-tag error" LABEL  trapped TTRUE
@@ -1443,7 +1444,7 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
    S\" 11 FILE-OBJECTS-EXP:CELLED FILE-OBJECTS-EXP-ELEVEN  FILE-OBJECTS-EXP-ELEVEN .\n" SB-APPEND
    S\" FILE-OBJECTS-EXP:GONE .\n" SB-APPEND
    SB$ CMD:IN!
-   L$ s" prog" IN$ PROCESS:WAIT-FOREVER CMD:RUN-OUTCOME PROCESS:ENDING>RC RC>N {: rc:n :}
+   L$ s" prog" IN$ TIME:FOREVER CMD:RUN-OUTCOME PROCESS:ENDING>RC RC>N {: rc:n :}
    rc 70 <> if rc SHOW then
    s" the image's definition and top level call the exports" LABEL
    CMD:OUT$ s\" 42\n5\n3\n9\n42\n5\n3\n9\n11\n" T$=
@@ -1503,7 +1504,7 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
    repl if s" --repl" CMD:ARG+ then
    src NEST-PATH$ CMD:ARG+
    s" -o" CMD:ARG+  L$ prog IN$ CMD:ARG+
-   ENGINE-CANDIDATE:PATH$ PROCESS:WAIT-FOREVER CMD:RUN-OUTCOME
+   ENGINE-CANDIDATE:PATH$ TIME:FOREVER CMD:RUN-OUTCOME
    PROCESS:ENDING>RC RC>N ;
 
 \ OUT-RC's build with L's directory as its out root.
@@ -1521,7 +1522,7 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
 : NEST-RUN ( CMD:command str str str -- CMD:command )
    {: prog:str want:str label:str :}
    CMD:RESET
-   L$ prog IN$ PROCESS:WAIT-FOREVER CMD:RUN-OUTCOME PROCESS:ENDING>RC RC>N {: rc:n :}
+   L$ prog IN$ TIME:FOREVER CMD:RUN-OUTCOME PROCESS:ENDING>RC RC>N {: rc:n :}
    CMD:OUT$ want STR:=  rc 0 =  and 0= if rc SHOW then
    label LABEL  CMD:OUT$ want T$= ;
 
@@ -2112,7 +2113,7 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
    s" 1" WRITE-DATA
    s\" require src/lib/process-command.f\nrequire src/lib/process.f\npackage FILE-OBJECTS-SPAWN\nvariable N\n" SRC+
    s\" : CAT ( CMD:command -- CMD:command ) s\" " SRC+  s" d.txt" NEST-PATH$ SRC+
-   s\" \" CMD:ARG+ s\" /bin/cat\" PROCESS:WAIT-FOREVER 1 CMD:RUN CMD:OUT$ str> drop c@ N ! ;\n" SRC+
+   s\" \" CMD:ARG+ s\" /bin/cat\" TIME:FOREVER 1 CMD:RUN CMD:OUT$ str> drop c@ N ! ;\n" SRC+
    s\" : RUN-CAT ( -- ) [: CAT ;] CMD:WITH-COMMAND ;\nRUN-CAT public N @ constant K ;package\n" SRC+
    s" f.f" NEST-WRITE
    s" f.f" REQUIRE+  s\" : MAIN ( -- ) FILE-OBJECTS-SPAWN:K . ;\n" SRC+  s" main.f" NEST-WRITE ;
@@ -2303,7 +2304,7 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
    s" --" CMD:ARG+  main NEST-PATH$ CMD:ARG+
    s" -o" CMD:ARG+  L$ s" prog-cold" IN$ CMD:ARG+
    s" HABU_OUT" R$ CMD:ENV+
-   ENGINE-CANDIDATE:PATH$ PROCESS:WAIT-FOREVER CMD:RUN-OUTCOME
+   ENGINE-CANDIDATE:PATH$ TIME:FOREVER CMD:RUN-OUTCOME
    PROCESS:ENDING>RC RC>N BUILT? ;
 
 \ Guards a warm build's read of type entries that name each other: MT2 links

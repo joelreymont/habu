@@ -15,6 +15,7 @@ require src/lib/process.f
 require src/lib/process-argv.f
 require src/lib/test/ending.f
 require src/lib/engine-candidate.f
+require src/lib/time.f
 
 package XT-EFFECT-TEST
 
@@ -58,7 +59,7 @@ create XE-EMPTY 1 allot
    s" --load" PROC-ARGV+
    XE-CHILD PROC-ARGV+
    ENGINE-CANDIDATE:PATH$  XE-EMPTY 0 >str  XE-OUT XE-CAP >LEN
-   XE-ERR XE-CAP >LEN  PROCESS:WAIT-FOREVER  RUN-ARGV-STDIN-CAPTURE-OUTCOME
+   XE-ERR XE-CAP >LEN  TIME:FOREVER  RUN-ARGV-STDIN-CAPTURE-OUTCOME
    src XE-STORE! ;
 
 : XE-LF ( -- ) 10 SB-APPEND-C ;

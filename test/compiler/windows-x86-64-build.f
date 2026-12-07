@@ -26,6 +26,7 @@ require src/lib/process-command.f
 require src/lib/engine-candidate.f
 require src/core/sha256.f
 require src/lib/process.f
+require src/lib/time.f
 
 package WINDOWS-BUILD
 private
@@ -82,7 +83,7 @@ HEADERS-PAGE BUFFER: IMAGE
 : OUTCOME ( CMD:command -- CMD:command n )
    s" -o" CMD:ARG+ EXE$ CMD:ARG+
    s" HABU_OUT" ROOT$ CMD:ENV+
-   ENGINE-CANDIDATE:PATH$ PROCESS:WAIT-FOREVER CMD:RUN-OUTCOME
+   ENGINE-CANDIDATE:PATH$ TIME:FOREVER CMD:RUN-OUTCOME
    PROCESS:ENDING>RC RC>N ;
 
 : BUILD ( CMD:command -- CMD:command n )
@@ -156,7 +157,7 @@ HEADERS-PAGE BUFFER: IMAGE
    CMD:RESET
    s" --load" CMD:ARG+ s" tools/engine-size.f" CMD:ARG+
    s" --" CMD:ARG+ EXE$ CMD:ARG+
-   ENGINE-CANDIDATE:PATH$ PROCESS:WAIT-FOREVER CMD:RUN-OUTCOME
+   ENGINE-CANDIDATE:PATH$ TIME:FOREVER CMD:RUN-OUTCOME
    PROCESS:ENDING>RC RC>N {: rc:n :}
    s" a cut program's size report names the extent past its end" T-LABEL
    CMD:ERR$ s\" pe: an extent passes the file's end\n" T$=
