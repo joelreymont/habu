@@ -79,6 +79,7 @@ EXPORT SOURCE-EVENT:EVENT-SPELLED@
 EXPORT SOURCE-EVENT:EVENT-TOK@
 EXPORT XREF:REVIVE-BELOW
 EXPORT XREF:RETIRE-IF-TASKS
+EXPORT XREF:XREF-REC-ADDR
 
 TYPED-VARIABLE ENGINE? bool          \ the mode is "engine"
 TYPED-VARIABLE KERNEL? bool          \ the mode is "kernel" or "prims": hb's own layout, no program

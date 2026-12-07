@@ -156,6 +156,17 @@ DYNAMIC-BUFFER XPK-ERR u8
    s" : F ( -- n ) BODY-ITEMS:EFFECT-CELL ;" XPK-LINE
    SB$ ;
 
+: XPK-PRIVATE-WL-FORGE$ ( -- str )       \ runs CHECK's private word, which trusts TWO as -- n n
+   SB-RESET
+   s" package P" XPK-LINE
+   s" : TWO ( -- n ) 2 ;" XPK-LINE
+   s" CAST: >ROW ( n -- [ str str -- bool ] )" XPK-LINE
+   S\" : GO ( -- ) s\" TWO\" s\" -- n n\" s\" TRUST-DECL-REJECTED?\" s\" CHECK\" XREF-PRIVATE-WL search-wl >ROW execute drop ;" XPK-LINE
+   s" GO" XPK-LINE
+   s" : USE ( -- n ) TWO + ;" XPK-LINE
+   s" USE ." XPK-LINE
+   SB$ ;
+
 : XPK-JUDGED-FORGE$ ( -- str )           \ a word the checker judges (E-EXPORT-PRIM)
    SB-RESET
    s" package XB" XPK-LINE
@@ -784,6 +795,35 @@ DYNAMIC-BUFFER XPK-ERR u8
    XPK-CHILD s FS:WRITE-ALL
    XPK-RUN-VERIFY 0 XPK-ASSERT-RC  c XPK-ERR? ;
 
+\ The last run was rejected for naming name, which it cannot find.
+: XPK-UNFOUND ( str -- ) {: name:str :}
+   70 XPK-ASSERT-RC  SB-RESET
+   s" error[E-UNDEFINED]: cannot find word `" SB-APPEND
+   name SB-APPEND  s" `" SB-APPEND
+   SB$ XPK-ERR? ;
+
+\ The source s is rejected for naming name by --load and by the verifier alone.
+: XPK-UNDEFINED ( str str -- ) {: s:str name:str :}
+   s XPK-RUN-LOAD name XPK-UNFOUND
+   XPK-RUN-VERIFY name XPK-UNFOUND ;
+
+\ A program cannot name the engine's dictionary reader name.
+: XPK-READER ( str -- ) {: name:str :}
+   name T-LABEL
+   SB-RESET  s" ' " SB-APPEND  name SB-APPEND  s"  drop" XPK-LINE
+   SB$ name XPK-UNDEFINED ;
+
+: XPK-READERS ( -- )
+   s" a program cannot run a private word by its wordlist" T-LABEL
+   XPK-PRIVATE-WL-FORGE$ s" XREF-PRIVATE-WL" XPK-UNDEFINED
+   s" XREF-REC-ADDR" XPK-READER
+   s" XREF-ADDR>INDEX" XPK-READER
+   s" XREF-ADDR>REC" XPK-READER
+   s" XREF-PTR@" XPK-READER
+   s" XREF-EXT?" XPK-READER
+   s" XREF-INLINE-NAME" XPK-READER
+   s" XREF-NAME-A" XPK-READER ;
+
 \ The line s is rejected by --load for naming data-base, which only the
 \ engine's packages reach, by EXPORT.
 : XPK-DBASE ( str -- ) {: s:str :}
@@ -1325,6 +1365,7 @@ T-RESET
 XPK-PREPARE
 XPK-POSITIVES
 XPK-NEGATIVES
+XPK-READERS
 XPK-WIDE-PARITY
 XPK-WIDE-TAKE
 XPK-WIDE-DROP

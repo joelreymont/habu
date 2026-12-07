@@ -309,6 +309,8 @@ host
 \ the old index named.
 private
 
+EXPORT XREF:XREF-NAME-A
+
 CAST: N>BYTES ( n -- ^u8 )
 
 target

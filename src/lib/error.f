@@ -416,6 +416,7 @@ package ERROR
 
 private
 EXPORT BOOT:data-base
+EXPORT XREF:XREF-ADDR>REC
 
 255 constant NAME-CAP
 

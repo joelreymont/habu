@@ -640,6 +640,8 @@ EXPORT CHECK:TYPE-SPAN-END?
 EXPORT CHECK:UNSEEN-COVERS?
 EXPORT CHECK:USIG-NEWEST
 EXPORT CHECK:VREC-TOKEN
+EXPORT XREF:XREF-ADDR>REC
+EXPORT XREF:XREF-PRIVATE-WL
 \ The bytes the engine's `s\"` makes of an escaped literal's payload, and
 \ whether every escape in it is one the engine reads. An escape is spelt
 \ with more bytes than it decodes to, so a decode as long as its payload met no

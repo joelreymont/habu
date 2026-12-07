@@ -31,12 +31,13 @@ WL:RETIRED constant XREF-RETIRED-WL
 : XREF-NULL ( -- ^n )
    NULL-PTR ;
 
-: XREF-REC-ADDR ( n -- n )
-   DREC * dbase@ + ;
-
 package XREF
 private
 EXPORT CHECK:DICT-CELL@
+
+: XREF-REC-ADDR ( n -- n )
+   DREC * dbase@ + ;
+
 global
 \ Every reader in this file reads a record's cells through this word, which
 \ rejects XREF-NULL.
@@ -45,12 +46,10 @@ private
 \ A dictionary record's address and a record cell's name address are integers.
 CAST: N>REC ( n -- ^n )
 CAST: N>U8 ( n -- ^u8 )
-public
-: REC ( n -- ^n ) XREF-REC-ADDR N>REC ;
-: PTR@ ( ^n n -- ^u8 ) XREF-CELL@ N>U8 ;
-;package
-
-: XREF-REC ( n -- ^n ) XREF:REC ;
+: XREF-PTR@ ( ^n n -- ^u8 ) XREF-CELL@ N>U8 ;
+global
+: XREF-REC ( n -- ^n ) XREF-REC-ADDR N>REC ;
+private
 
 \ The dictionary index of a record address an engine cell holds as an integer.
 \ n must be a live record's address; 0 and unaligned addresses are not
@@ -59,6 +58,7 @@ public
 
 \ The record at such an address, under the same precondition.
 : XREF-ADDR>REC ( n -- ^n ) XREF-ADDR>INDEX XREF-REC ;
+;package
 
 : LATEST ( -- ^n )
    ndict@ dup 0 <= if drop XREF-NULL exit then
@@ -66,8 +66,6 @@ public
 
 : XREF-FOUND? ( ^n -- bool )
    XREF-NULL <> ;
-
-: XREF-PTR@ ( ^n n -- ^u8 ) XREF:PTR@ ;
 
 : XREF-START ( ^n -- n )
    XREF-START-SLOT XREF-CELL@ ;
@@ -89,12 +87,15 @@ public
 : XREF-PKG-PRIVATE ( ^n -- n )
    XREF-LEN-SLOT XREF-CELL@ ;
 
+package XREF
+private
 \ The private wid of the package the string names, 0 for no such package or
 \ no private section.
 : XREF-PRIVATE-WL ( str -- n )
    BOOT:NAMESPACE-WL CHECKER-RESOLVE:WL-PROBE {: rec:^ :}
    rec NULL-PTR = if 0 exit then
    rec XREF-PKG-PRIVATE ;
+;package
 
 \ The host entry of public word t of the package named p, or 0 for none.
 : XREF-PUBLIC-ENTRY ( str str -- n )
@@ -124,6 +125,8 @@ public
 : XREF-NAME-LEN ( ^n -- n )
    XREF-FLAGS DNAME-LEN-MASK and ;
 
+package XREF
+private
 : XREF-EXT? ( ^n -- bool )
    XREF-FLAGS DNAME-EXT and 0= 0= ;
 
@@ -134,8 +137,10 @@ public
    dup XREF-EXT? if XREF-NAME-SLOT XREF-PTR@ exit then
    XREF-INLINE-NAME ;
 
+global
 : XREF-NAME$ ( ^n -- str )
    dup XREF-NAME-A swap XREF-NAME-LEN >str ;
+;package
 
 PTR-VARIABLE XREF-A
 variable XREF-U
@@ -171,6 +176,7 @@ variable XREF-NV
 package PKG-AUTH
 private
 EXPORT BOOT:data-base
+EXPORT XREF:XREF-ADDR>REC
 
 : NAME-OUT ( ^n -- str bool ) {: rec:^ :}
    rec XREF-NAME$ dup STR:LEN 0= if
@@ -647,6 +653,7 @@ public
 package CODE-RECLAIM
 
 private
+EXPORT XREF:XREF-EXT?
 
 \ A FLOOR IS A STATEMENT ABOUT CODE ORDER: the bytes from it upwards are handed
 \ back and rewritten, so no routine a surviving record points at may begin

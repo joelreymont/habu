@@ -54,6 +54,7 @@ using DRIVER
 
 package LINKER
 private
+EXPORT XREF:XREF-EXT?
 
 \ The kernel object's labels, which ADOPT-LABELS sets. The tail's, which the
 \ start-up reads: the DATA image's start and end, the DATA list's start and end.

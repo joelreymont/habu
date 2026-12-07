@@ -63,6 +63,7 @@ require src/os/linux/elf.f
 
 package LINKER
 private
+EXPORT XREF:XREF-PRIVATE-WL
 
 DYNAMIC-BUFFER PIECE-REACHED n       \ 1 once BUILT file r's piece is reached
 DYNAMIC-BUFFER UNIT-LIVE n           \ 1 once unit u is live

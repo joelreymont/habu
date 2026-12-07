@@ -41,6 +41,7 @@ EXPORT CHECK:DISARMER
 EXPORT CHECK:IMM-HELP
 EXPORT CHECK:IMM-MESSAGE
 EXPORT CHECK:UNDEFINED-RECORD
+EXPORT XREF:XREF-PRIVATE-WL
 
 \ ---- the tape ----------------------------------------------------------------
 \ THE ORDINALS. The checker files what it proved about a token under that
