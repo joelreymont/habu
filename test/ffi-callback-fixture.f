@@ -14,7 +14,7 @@ require src/lib/adt/result.f
 package FFI-CB-TEST
 using FFI-CB
 
-8 constant ROW-N
+8 constant ARRAY-N
 -9971 constant E-BOOM                \ the throwing comparator's code, outside every lib block
 $5EA1 constant SENTINEL-A
 $5EB2 constant SENTINEL-B
@@ -39,9 +39,9 @@ FUNCTION: THREAD-CREATE pthread_create ( ^u8 n n n -- i32 ) ;FUNCTION
 FUNCTION: SELF-THREAD pthread_self ( -- n ) ;FUNCTION
 [then]
 
-create OUTER ROW-N cells allot        \ the row the calling task sorts
-create INNER ROW-N cells allot        \ the row a comparator sorts, nested
-create THREAD-ROW ROW-N cells allot   \ the row a second thread sorts
+create OUTER ARRAY-N cells allot         \ the array the calling task sorts
+create INNER ARRAY-N cells allot         \ the array a comparator sorts, nested
+create THREAD-ARRAY ARRAY-N cells allot  \ the array a second thread sorts
 
 variable CMP-FN                       \ the C entry each ENTRY answered
 variable CMP-SELF-FN
@@ -67,28 +67,28 @@ variable CALLER-UNBIND-ON             \ non-zero: a comparison tries UNBIND
 variable CALLER-UNBIND-CODE
 create CALLER-REGIONS 3 cells allot   \ each sorter's region, by hundreds
 create CALLER-ENTERED 3 cells allot   \ 1 once that sorter reached CMP-CALLER
-create ROW-A ROW-N cells allot
-create ROW-B ROW-N cells allot
+create ARRAY-A ARRAY-N cells allot
+create ARRAY-B ARRAY-N cells allot
 
 TASK:MIN-STACK TASK:TASK WORKER-A
 TASK:MIN-STACK TASK:TASK WORKER-B
 
-\ High to low, so a sort has every pair to order: base+ROW-N .. base+1.
-: ROW-FILL ( ^n n -- ) {: row:^ base:n :}
-   ROW-N 0 ?do base ROW-N + i - row i cells + ! loop ;
+\ High to low, so a sort has every pair to order: base+ARRAY-N .. base+1.
+: ARRAY-FILL ( ^n n -- ) {: arr:^ base:n :}
+   ARRAY-N 0 ?do base ARRAY-N + i - arr i cells + ! loop ;
 
-: ROW-SORTED? ( ^n n -- bool ) {: row:^ base:n :}
-   true ROW-N 0 ?do row i cells + @ base 1 + i + = and loop ;
+: ARRAY-SORTED? ( ^n n -- bool ) {: arr:^ base:n :}
+   true ARRAY-N 0 ?do arr i cells + @ base 1 + i + = and loop ;
 
-: ROW-SUM ( ^n -- n ) {: row:^ :}
-   0 ROW-N 0 ?do row i cells + @ + loop ;
+: ARRAY-SUM ( ^n -- n ) {: arr:^ :}
+   0 ARRAY-N 0 ?do arr i cells + @ + loop ;
 
 : SIGN-OF ( n n -- n ) {: a:n b:n :}
    a b < if -1 exit then
    a b > if 1 exit then
    0 ;
 
-: ROW-ORDER ( ^u8 ^u8 -- n ) {: a b :}
+: CELL-ORDER ( ^u8 ^u8 -- n ) {: a b :}
    a CELL-VIEW @ b CELL-VIEW @ SIGN-OF ;
 
 CALLBACK: CMP ( ^u8 ^u8 -- i32 ) 0 FALLBACK ;CALLBACK
@@ -108,12 +108,12 @@ CALLBACK: CMP-CALLER ( ^u8 ^u8 -- i32 ) 0 FALLBACK ;CALLBACK
 10000 constant CALLER-WAIT-MS
 
 : NEST ( n -- ) {: fn:n :}
-   INNER 100 ROW-FILL
-   INNER BYTE-VIEW ROW-N CELL fn QSORT
-   INNER 100 ROW-SORTED? 0= if 1 BAD atomic-add drop then
+   INNER 100 ARRAY-FILL
+   INNER BYTE-VIEW ARRAY-N CELL fn QSORT
+   INNER 100 ARRAY-SORTED? 0= if 1 BAD atomic-add drop then
    1 NESTED atomic-add drop ;
 
-\ Nests through its own slot: the inner sort's comparisons arrive on the row
+\ Nests through its own slot: the inner sort's comparisons arrive on the slot
 \ this call already holds.
 : CMP-SELF-IMPL ( ^u8 ^u8 -- n ) {: a b :}
    SELF-DEPTH @ 0= if
@@ -121,12 +121,12 @@ CALLBACK: CMP-CALLER ( ^u8 ^u8 -- i32 ) 0 FALLBACK ;CALLBACK
       CMP-SELF-FN @ NEST
       0 SELF-DEPTH !
    then
-   a b ROW-ORDER ;
+   a b CELL-ORDER ;
 
 \ Nests through a second slot bound to the same context.
 : CMP-VIA-IMPL ( ^u8 ^u8 -- n ) {: a b :}
    CMP-FN @ NEST
-   a b ROW-ORDER ;
+   a b CELL-ORDER ;
 
 : BOOM ( -- )
    1 BOOMS atomic-add drop
@@ -134,11 +134,11 @@ CALLBACK: CMP-CALLER ( ^u8 ^u8 -- i32 ) 0 FALLBACK ;CALLBACK
 
 : CMP-BOOM-IMPL ( ^u8 ^u8 -- n ) {: a b :}
    BOOM
-   a b ROW-ORDER ;
+   a b CELL-ORDER ;
 
 : CMP-UNBIND-IMPL ( ^u8 ^u8 -- n ) {: a b :}
    [: CMP-UNBIND UNBIND ;] catch UNBIND-CODE !
-   a b ROW-ORDER ;
+   a b CELL-ORDER ;
 
 \ Holds a callback body until the owner opens GATE or halts the task it runs
 \ as. It pauses before it looks, so a body that parks here once a halt is
@@ -156,7 +156,7 @@ CALLBACK: CMP-CALLER ( ^u8 ^u8 -- i32 ) 0 FALLBACK ;CALLBACK
 \ A comparator that keeps the thread it runs on.
 : WHO-IMPL ( ^u8 ^u8 -- n ) {: a b :}
    SELF-THREAD WHO-THREAD !
-   a b ROW-ORDER ;
+   a b CELL-ORDER ;
 
 
 : CALLER-ENTER ( n -- ) {: band:n :}
@@ -175,7 +175,7 @@ CALLBACK: CMP-CALLER ( ^u8 ^u8 -- i32 ) 0 FALLBACK ;CALLBACK
 
 
 \ For a slot on TASK:CALLER-CONTEXT: a value's hundreds name the sorter whose
-\ row it is, and the call must run on that sorter's region.
+\ array it is, and the call must run on that sorter's region.
 : CMP-CALLER-IMPL ( ^u8 ^u8 -- n ) {: a b :}
    a CELL-VIEW @ 100 / {: band:n :}
    CALLER-REGIONS band cells + @ TASK:SELF-CONTEXT <> if
@@ -186,9 +186,9 @@ CALLBACK: CMP-CALLER ( ^u8 ^u8 -- i32 ) 0 FALLBACK ;CALLBACK
       0 CALLER-UNBIND-ON !
       [: CMP-CALLER UNBIND ;] catch CALLER-UNBIND-CODE !
    then
-   a b ROW-ORDER ;
+   a b CELL-ORDER ;
 
-' ROW-ORDER CMP-BODY !
+' CELL-ORDER CMP-BODY !
 ' CMP-SELF-IMPL CMP-SELF-BODY !
 ' CMP-VIA-IMPL CMP-VIA-BODY !
 ' CMP-BOOM-IMPL CMP-BOOM-BODY !
@@ -223,19 +223,19 @@ CALLBACK: CMP-CALLER ( ^u8 ^u8 -- i32 ) 0 FALLBACK ;CALLBACK
    SENTINEL-A {: keep:n :}
    true
    3 0 ?do
-      OUTER i ROW-FILL
+      OUTER i ARRAY-FILL
       SENTINEL-B
-      OUTER BYTE-VIEW ROW-N CELL CMP-FN @ QSORT
+      OUTER BYTE-VIEW ARRAY-N CELL CMP-FN @ QSORT
       SENTINEL-B = and
-      OUTER i ROW-SORTED? and
+      OUTER i ARRAY-SORTED? and
    loop
    keep SENTINEL-A = and ;
 
 : SORT-NESTED ( n -- bool ) {: fn:n :}
    0 NESTED !  0 BAD !  0 SELF-DEPTH !
-   OUTER 20 ROW-FILL
-   OUTER BYTE-VIEW ROW-N CELL fn QSORT
-   OUTER 20 ROW-SORTED?
+   OUTER 20 ARRAY-FILL
+   OUTER BYTE-VIEW ARRAY-N CELL fn QSORT
+   OUTER 20 ARRAY-SORTED?
    NESTED @ 0 > and
    BAD @ 0= and ;
 
@@ -244,23 +244,23 @@ CALLBACK: CMP-CALLER ( ^u8 ^u8 -- i32 ) 0 FALLBACK ;CALLBACK
 : SORT-BOOM ( -- bool )
    0 BOOMS !  1 BOOM-ON !
    CMP-BOOM CLEAR
-   OUTER 10 ROW-FILL
+   OUTER 10 ARRAY-FILL
    depth {: before:n :}
-   OUTER BYTE-VIEW ROW-N CELL CMP-BOOM-FN @ QSORT
+   OUTER BYTE-VIEW ARRAY-N CELL CMP-BOOM-FN @ QSORT
    depth before =
    0 BOOM-ON !
    CMP-BOOM FAULT@ E-BOOM = and
    BOOMS @ 0 > and
-   OUTER ROW-SUM 116 = and
+   OUTER ARRAY-SUM 116 = and
    CMP-BOOM CLEAR
    CMP-BOOM FAULT@ 0= and ;
 
 \ The comparator tries to unbind the slot it arrived through.
 : SORT-UNBIND ( -- bool )
    0 UNBIND-CODE !
-   OUTER 30 ROW-FILL
-   OUTER BYTE-VIEW ROW-N CELL CMP-UNBIND-FN @ QSORT
-   OUTER 30 ROW-SORTED?
+   OUTER 30 ARRAY-FILL
+   OUTER BYTE-VIEW ARRAY-N CELL CMP-UNBIND-FN @ QSORT
+   OUTER 30 ARRAY-SORTED?
    UNBIND-CODE @ E-TASK-STATE = and ;
 
 : MASK-BIT ( bool n -- n ) {: ok:bool b:n :}
@@ -304,14 +304,14 @@ HB-TARGET-WINDOWS? 0= [if]
 : WORK-ENDS ( -- )
    BIND-SELF SORTS TASK:RETURN ;
 
-: CALLER-SORT ( ^n n -- bool ) {: row:^ band:n :}
+: CALLER-SORT ( ^n n -- bool ) {: arr:^ band:n :}
    TASK:SELF-CONTEXT CALLER-REGIONS band cells + !
-   row band 100 * ROW-FILL
-   row BYTE-VIEW ROW-N CELL CMP-CALLER-FN @ QSORT
-   row band 100 * ROW-SORTED? ;
+   arr band 100 * ARRAY-FILL
+   arr BYTE-VIEW ARRAY-N CELL CMP-CALLER-FN @ QSORT
+   arr band 100 * ARRAY-SORTED? ;
 
-: WORK-CALLER-A ( -- ) ROW-A 1 CALLER-SORT 1 MASK-BIT TASK:RETURN ;
-: WORK-CALLER-B ( -- ) ROW-B 2 CALLER-SORT 1 MASK-BIT TASK:RETURN ;
+: WORK-CALLER-A ( -- ) ARRAY-A 1 CALLER-SORT 1 MASK-BIT TASK:RETURN ;
+: WORK-CALLER-B ( -- ) ARRAY-B 2 CALLER-SORT 1 MASK-BIT TASK:RETURN ;
 
 CODEGEN:BUFFER PAD-TEXT
 variable PADS

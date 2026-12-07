@@ -35,20 +35,21 @@ private
 2 constant CLEANUP-TREE
 $2D constant DASH
 
-\ The cleanup registry is one MEM:ALLOC-CELLS row the process owns. Slot i is
+\ The cleanup registry is one MEM:ALLOC-CELLS table the process owns. Slot i is
 \ CLEANUP-STRIDE cells at cell i * CLEANUP-STRIDE: the path's length, its kind,
 \ then PATH-CAP path bytes. CLEANUP-N slots are in use, oldest first, of
-\ CLEANUP-CAP mapped. A full row doubles (CLEANUP-FIRST slots the first time),
-\ and the new row and its capacity are published before the old row is released.
+\ CLEANUP-CAP mapped. A full table doubles (CLEANUP-FIRST slots the first time),
+\ and the new table and its capacity are published before the old table is
+\ released.
 \ CLEANUP-LOCK serializes registration, forgetting, growth and the run, and
 \ holds its owner: the address of that task's DATA region, unique per live task.
 \
 \ The process keeps its registrations and a built program starts with none:
-\ CLEANUP-N and CLEANUP-CAP are scratch cells and CLEANUP-ROW a PTR-VARIABLE,
+\ CLEANUP-N and CLEANUP-CAP are scratch cells and CLEANUP-TABLE a PTR-VARIABLE,
 \ each written as 0 in the product.
 PATH-CAP CELL 1- + CELL / 2 + constant CLEANUP-STRIDE
 8 constant CLEANUP-FIRST
-PTR-VARIABLE CLEANUP-ROW
+PTR-VARIABLE CLEANUP-TABLE
 SCRATCH-VARIABLE CLEANUP-CAP
 
 SCRATCH-VARIABLE CLEANUP-N
@@ -86,7 +87,7 @@ private
 : CLEANUP-AT ( n -- ^n ) {: idx :}
    idx 0 < if E-FS-CAPACITY throw then
    idx CLEANUP-CAP @ >= if E-FS-CAPACITY throw then
-   CLEANUP-ROW @ idx CLEANUP-STRIDE * cells + ;
+   CLEANUP-TABLE @ idx CLEANUP-STRIDE * cells + ;
 
 : CLEANUP-KIND ( n -- ^n ) CLEANUP-AT CELL + ;
 
@@ -96,17 +97,18 @@ private
 : CLEANUP-PATH ( n -- str ) {: idx :}
    idx CLEANUP-SLOT idx CLEANUP-AT @ SPAN:TAKE SPAN:$ ;
 
-\ Under the lock. A failed mapping leaves the row, its capacity and N as found.
+\ Under the lock. A failed mapping leaves the table, its capacity and N as
+\ found.
 : CLEANUP-GROW ( -- )
    CLEANUP-CAP @ {: cap :}
    cap 2 * CLEANUP-FIRST max {: grown :}
-   grown CLEANUP-STRIDE * MEM:CELLS-ALLOC-COUNT MEM:ALLOC-CELLS {: row:^ :}
-   CLEANUP-ROW @ {: old:^ :}
+   grown CLEANUP-STRIDE * MEM:CELLS-ALLOC-COUNT MEM:ALLOC-CELLS {: table:^ :}
+   CLEANUP-TABLE @ {: old:^ :}
    cap 0 > if
-      old BYTE-VIEW row BYTE-VIEW
+      old BYTE-VIEW table BYTE-VIEW
       CLEANUP-N @ CLEANUP-STRIDE * cells BYTE-COPY
    then
-   row CLEANUP-ROW !
+   table CLEANUP-TABLE !
    grown CLEANUP-CAP !
    cap 0 > if
       old cap CLEANUP-STRIDE * MEM:CELLS-ALLOC-COUNT MEM:RELEASE-CELLS
@@ -1221,13 +1223,13 @@ private
 public
 \ THE RUN HOLDS THE LOCK FROM ITS FIRST SLOT TO ITS LAST. A slot's path is read
 \ in place, and REMOVE-TREE reads its root's name again once the tree below is
-\ gone, so a registration that grew the row (releasing the old one) or a
+\ gone, so a registration that grew the table (releasing the old one) or a
 \ forget that shifted the slots while the run stood would hand it freed or
 \ moved bytes. The exit hook runs this on whichever task exits, and that task
 \ may already hold the lock: a `die` inside a registration, a forget or a run
 \ of its own. It then runs under the hold it has, which no other task can
 \ move: every counted slot is whole, since a registration counts its slot only
-\ once it is written and a growth publishes the new row before releasing the
+\ once it is written and a growth publishes the new table before releasing the
 \ old.
 : CLEANUP-RUN ( -- )
    CLEANUP-LOCK atomic@ CLEANUP-SELF = if
@@ -1264,10 +1266,10 @@ private
    code 0<> if why code EXIT-REPORT then ;
 
 \ REGISTRATION IS SAFE FROM ANY TASK although the table is the process's: it
-\ runs under CLEANUP-LOCK, which a rejection releases too. The row grows
+\ runs under CLEANUP-LOCK, which a rejection releases too. The table grows
 \ when it is full, the slot is written, and only then is it counted, so every
 \ counted slot names a path and a rejected registration - a path past PATH-CAP
-\ (E-FS-PATH) or a row that cannot grow - leaves the count it found.
+\ (E-FS-PATH) or a table that cannot grow - leaves the count it found.
 : CLEANUP-APPEND ( str n -- ) {: s:str kind :}
    CLEANUP-N @ {: idx :}
    s STR:LEN PATH-CAP > if E-FS-PATH throw then

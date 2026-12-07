@@ -101,7 +101,7 @@ public
 \ caller of NAME ever holds the base without the reach. The body is [reach][data]
 \ and the clause reads the reach it was built with; `create`'s raw pointee takes
 \ the byte con through `byte-view` and the cell con directly, so neither definer
-\ mints anything and neither needs a trusted row.
+\ mints anything and neither needs a trusted declaration.
 : SPAN-BUFFER: ( n -- )
    create dup , allot
    does> ( -- SPAN:span<u8> ) dup @ >r cell+ byte-view r> SPAN:MAKE ;

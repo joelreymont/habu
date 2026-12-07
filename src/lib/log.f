@@ -26,7 +26,7 @@
 \ STORAGE CLASS. TASK-LOCAL: the line, a per-task vector kept across lines and
 \ released once a line grows it past START-CAP; ARMED, set once this run
 \ has run REGISTER; PHASE, whether a line is closed, open or lost. A line
-\ logged from a TASK:AT-EXIT cleanup releases its row too: the release LINE
+\ logged from a TASK:AT-EXIT cleanup releases its buffer too: the release LINE
 \ registers then runs in the same ending.
 \ PROCESS-WIDE: LOCK, held for each line's write, which keeps this process's
 \ lines whole (another process writing the same fd can still split a line
@@ -64,15 +64,15 @@ private
 $9 constant TAB-B
 $A constant LF
 $D constant CR-B
-\ The bytes each logging task keeps between lines: the row's starting capacity
-\ and the most SHED leaves it.
+\ The bytes each logging task keeps between lines: the buffer's starting
+\ capacity and the most SHED leaves it.
 $1000 constant START-CAP
 $20 constant SPACE-B
 $7F constant DEL-B
 $5C constant BACKSLASH
 
-\ Null until a line makes the row, and again once it is released.
-TASK:+USER ROW ^VEC:vector<u8>
+\ Null until a line makes the buffer, and again once it is released.
+TASK:+USER BUF ^VEC:vector<u8>
 TASK:+USER ARMED n
 TASK:+USER PHASE n
 TASK:FACILITY LOCK
@@ -99,11 +99,11 @@ TYPED-VARIABLE THRESHOLD n SCRATCH-ONLY
 \ state it leaves:
 \   state    LINE              LINE above the threshold  TEXT+ INT+ CODE+  ;LINE             rejected block
 \   CLOSED   opens: OPENED     CLOSED                    nothing           nothing: CLOSED   -
-\   OPENED   abandons: OPENED  abandons: CLOSED          appends           the row: CLOSED   LOST
+\   OPENED   abandons: OPENED  abandons: CLOSED          appends           writes: CLOSED    LOST
 \   LOST     abandons: OPENED  abandons: CLOSED          nothing           NOTICE: CLOSED    LOST
-\ LINE leaves LOST when the row's block is rejected; ;LINE leaves CLOSED also
-\ when its write throws. An abandoned line is never written. The row's release
-\ leaves CLOSED.
+\ LINE leaves LOST when the buffer's block is rejected; ;LINE leaves CLOSED
+\ also when its write throws. An abandoned line is never written. The buffer's
+\ release leaves CLOSED.
 0 constant CLOSED
 1 constant OPENED
 2 constant LOST
@@ -117,20 +117,20 @@ NOTICE-TEXT$ STR:DATA NOTICE DATE:TIME-LEN +
 NOTICE-TEXT$ STR:LEN BYTE-COPY
 
 
-: ROW-FREE ( -- )  ROW @  NULL-PTR ROW !  VEC:DELETE ;
+: BUF-FREE ( -- )  BUF @  NULL-PTR BUF !  VEC:DELETE ;
 
 
-: ROW-RELEASE ( -- )
+: BUF-RELEASE ( -- )
    0 ARMED !
    CLOSED PHASE !
-   ROW-FREE ;
+   BUF-FREE ;
 
 
-\ A task's row is released at its exit; the main task has no exit chain, and its
-\ row lives as long as the process.
+\ A task's buffer is released at its exit; the main task has no exit chain, and
+\ its buffer lives as long as the process.
 : REGISTER ( -- )
    TASK:SELF-N 0= if exit then
-   [: ROW-RELEASE ;] TASK:SELF TASK:AT-EXIT ;
+   [: BUF-RELEASE ;] TASK:SELF TASK:AT-EXIT ;
 
 
 \ ARMED is set only after REGISTER completes, so a rejected one is retried.
@@ -147,14 +147,14 @@ NOTICE-TEXT$ STR:LEN BYTE-COPY
    code throw ;
 
 
-: ROW-READY ( -- )
-   ROW @ NULL-PTR <> if ROW @ 0 VEC:RESIZE exit then
-   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW ROW !
-   ROW @ START-CAP VEC:RESERVE ;
+: BUF-READY ( -- )
+   BUF @ NULL-PTR <> if BUF @ 0 VEC:RESIZE exit then
+   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW BUF !
+   BUF @ START-CAP VEC:RESERVE ;
 
 
 : STAMP ( -- )
-   ROW @ {: v:^ :}
+   BUF @ {: v:^ :}
    v VEC:COUNT {: old:n :}
    v old DATE:TIME-LEN + VEC:ENSURE
    v VEC:SPAN old SPAN:SKIP SPAN:$ {: s:str :}
@@ -163,7 +163,7 @@ NOTICE-TEXT$ STR:LEN BYTE-COPY
 
 : OPEN ( -- )
    ARM
-   ROW-READY
+   BUF-READY
    STAMP ;
 
 
@@ -192,7 +192,7 @@ NOTICE-TEXT$ STR:LEN BYTE-COPY
    b TAB-B = b LF = or b CR-B = or ;
 
 
-: BYTE+ ( n -- )  ROW @ VEC:PUSH c! ;
+: BYTE+ ( n -- )  BUF @ VEC:PUSH c! ;
 
 
 : HEX+ ( n -- )  s" 0123456789abcdef" STR:DATA + c@ BYTE+ ;
@@ -205,30 +205,30 @@ NOTICE-TEXT$ STR:LEN BYTE-COPY
 
 
 : ESCAPE+ ( n -- )
-   S\" \\x" ROW @ VEC:APPEND
+   S\" \\x" BUF @ VEC:APPEND
    HEXES+ ;
 
 
 : JSON-ESCAPE+ ( n -- )
    {: b:n :}
    b WHITESPACE? if SPACE-B BYTE+ exit then
-   S\" \\u00" ROW @ VEC:APPEND
+   S\" \\u00" BUF @ VEC:APPEND
    b HEXES+ ;
 
 
 \ Appends at[from, to).
 : RUN+ ( ^u8 n n -- )
    {: at:^ from:n to:n :}
-   at from + to from - >str ROW @ VEC:APPEND ;
+   at from + to from - >str BUF @ VEC:APPEND ;
 
 
 \ Appends the text, writing each byte the test answers true for by the escape.
-\ TEXT+'s contract: the row's first growth, to hold the text unescaped, comes
-\ before any byte of the text is read. The text must not lie in the row: that
+\ TEXT+'s contract: the buffer's first growth, to hold the text unescaped, comes
+\ before any byte of the text is read. The text must not lie in the buffer: that
 \ growth and each escape's can move the block before the text is read.
 : ESCAPED+ ( str [ n -- bool ] [ n -- ] -- )
    {: at:str test escape :}
-   ROW @ dup VEC:COUNT at STR:LEN + VEC:RESERVE
+   BUF @ dup VEC:COUNT at STR:LEN + VEC:RESERVE
    0 at STR:LEN 0 ?do
       at STR:DATA i + c@ test execute if
          at STR:DATA over i RUN+
@@ -266,9 +266,9 @@ NOTICE-TEXT$ STR:LEN BYTE-COPY
    ;MATCH ;
 
 
-: ROW-OUT ( -- )
+: BUF-OUT ( -- )
    FD:STDERR
-   [: MENDED? if FD:STDERR ROW @ VEC:BYTES FD:TRY-WRITE-FULL WROTE then ;]
+   [: MENDED? if FD:STDERR BUF @ VEC:BYTES FD:TRY-WRITE-FULL WROTE then ;]
    FD:WITH-NOSIGPIPE ;
 
 
@@ -298,9 +298,9 @@ NOTICE-TEXT$ STR:LEN BYTE-COPY
 
 \ The line, or NOTICE for a lost one; the caller holds LOCK.
 : SENT ( -- )
-   PHASE @ OPENED = if [: LF ROW @ VEC:PUSH c! ;] catch MAP-REJECTED then
+   PHASE @ OPENED = if [: LF BUF @ VEC:PUSH c! ;] catch MAP-REJECTED then
    PHASE @ LOST = if [: NOTICE-OUT ;] OUT exit then
-   [: ROW-OUT ;] OUT ;
+   [: BUF-OUT ;] OUT ;
 
 
 : FINISH ( -- )
@@ -309,9 +309,9 @@ NOTICE-TEXT$ STR:LEN BYTE-COPY
 
 
 : SHED ( -- )
-   ROW @ NULL-PTR = if exit then
-   ROW @ VEC:CAP START-CAP <= if exit then
-   ROW-FREE ;
+   BUF @ NULL-PTR = if exit then
+   BUF @ VEC:CAP START-CAP <= if exit then
+   BUF-FREE ;
 
 public
 
@@ -348,7 +348,7 @@ public
 
 private
 
-\ Opens the row: the stamp, the level and the tag.
+\ Opens the buffer: the stamp, the level and the tag.
 : HEAD ( level str -- )
    {: level:level tag:str :}
    [: OPEN  OPENED PHASE ! ;] catch MAP-REJECTED

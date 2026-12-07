@@ -1188,18 +1188,18 @@ CAST: >VM ( ^u8 -- ^vm )
 : RUN ( ^vm -- bool ) {: v:^ :}
    begin v VISIT swap 0= while drop repeat ;
 
-\ The scratch: the vm record, then four rows of a cell per instruction.
+\ The scratch: the vm record, then four arrays of a cell per instruction.
 : SCAN ( str regex ^u8 NUM:alloc-byte-len -- bool )
    drop {: t:str re base:^ :}
    re REGEX-UNMAKE {: code:^ size:n :}
    base >VM {: v:^ :}
-   base VM-BYTES + CELL-VIEW {: row:^ :}
+   base VM-BYTES + CELL-VIEW {: arrays:^ :}
    code v VM-CODE !
    t STR:DATA v VM-TEXT !  t STR:LEN v VM-LEN !
-   row v VM-NOW !
-   row size cells + v VM-WAS !
-   row size 2 * cells + v VM-MARKS !
-   row size 3 * cells + v VM-STACK !
+   arrays v VM-NOW !
+   arrays size cells + v VM-WAS !
+   arrays size 2 * cells + v VM-MARKS !
+   arrays size 3 * cells + v VM-STACK !
    v RUN ;
 
 public

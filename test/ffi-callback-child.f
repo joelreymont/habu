@@ -19,8 +19,8 @@ using FFI-CB
    wait 0 <> if
       begin TASK:MAIN-BASE CB-OWNER + atomic@ 0= while TASK:PAUSE repeat
    then
-   THREAD-ROW 200 ROW-FILL
-   THREAD-ROW BYTE-VIEW ROW-N CELL CMP-FN @ QSORT ;
+   THREAD-ARRAY 200 ARRAY-FILL
+   THREAD-ARRAY BYTE-VIEW ARRAY-N CELL CMP-FN @ QSORT ;
 
 : STARTED ( n -- )
    0 <> if s" ffi-callback-child: the C thread did not start" EXIT-STATUS:SYSTEM die then ;
@@ -44,8 +44,8 @@ using FFI-CB
    s" ffi-callback-child: sleeping was not rejected" EXIT-STATUS:FAILURE die ;
 
 : SORT-STALE ( -- )
-   OUTER 10 ROW-FILL
-   OUTER BYTE-VIEW ROW-N CELL CMP-FN @ QSORT ;
+   OUTER 10 ARRAY-FILL
+   OUTER BYTE-VIEW ARRAY-N CELL CMP-FN @ QSORT ;
 
 : UNBOUND ( -- )
    CMP TASK:SELF-CONTEXT ENTRY CMP-FN !
@@ -68,14 +68,14 @@ CALLBACK: CMP-PARK ( ^u8 ^u8 -- i32 ) 0 FALLBACK ;CALLBACK
 
 : CMP-PARK-IMPL ( ^u8 ^u8 -- n ) {: a b :}
    PARK
-   a b ROW-ORDER ;
+   a b CELL-ORDER ;
 
 ' CMP-PARK-IMPL CMP-PARK-BODY !
 
 : WORK-PARKS ( -- )
    CMP-PARK TASK:SELF-CONTEXT ENTRY {: fn:n :}
-   OUTER 10 ROW-FILL
-   OUTER BYTE-VIEW ROW-N CELL fn QSORT ;
+   OUTER 10 ARRAY-FILL
+   OUTER BYTE-VIEW ARRAY-N CELL fn QSORT ;
 
 : HALTED ( -- )
    ['] WORK-PARKS WORKER-A TASK:ACTIVATE
@@ -83,7 +83,7 @@ CALLBACK: CMP-PARK ( ^u8 ^u8 -- i32 ) 0 FALLBACK ;CALLBACK
    s" halted: the worker is parked inside its comparator" type cr
    WORKER-A TASK:HALT
    WORKER-A TASK:KILL
-   OUTER 10 ROW-SORTED? if
+   OUTER 10 ARRAY-SORTED? if
       s" halted: the comparator returned, qsort completed and KILL joined the worker"
       type cr
    then ;
@@ -99,15 +99,15 @@ variable PAST-PAUSE                  \ 1 if the worker ran past that TASK:PAUSE
 : CMP-YIELD-IMPL ( ^u8 ^u8 -- n ) {: a b :}
    INSIDE atomic@ 0= if 1 INSIDE atomic! TASK:WAIT then
    TASK:PAUSE
-   a b ROW-ORDER ;
+   a b CELL-ORDER ;
 
 ' CMP-YIELD-IMPL CMP-YIELD-BODY !
 
 : WORK-YIELDS ( -- )
    CMP-YIELD TASK:SELF-CONTEXT ENTRY {: fn:n :}
-   OUTER 40 ROW-FILL
-   OUTER BYTE-VIEW ROW-N CELL fn QSORT
-   OUTER 40 ROW-SORTED? if 1 SORTED atomic! then
+   OUTER 40 ARRAY-FILL
+   OUTER BYTE-VIEW ARRAY-N CELL fn QSORT
+   OUTER 40 ARRAY-SORTED? if 1 SORTED atomic! then
    TASK:PAUSE
    1 PAST-PAUSE atomic! ;
 
@@ -133,7 +133,7 @@ variable PAST-PAUSE                  \ 1 if the worker ran past that TASK:PAUSE
 
 \ Left unbound until a text that grows the tables binds it and throws.
 CALLBACK: CMP-GROWN ( ^u8 ^u8 -- i32 ) 0 FALLBACK ;CALLBACK
-' ROW-ORDER CMP-GROWN-BODY !
+' CELL-ORDER CMP-GROWN-BODY !
 variable GROWN-FN                     \ the C entry the thrown text answered
 
 : GROWN$ ( -- str )
@@ -144,9 +144,9 @@ variable GROWN-FN                     \ the C entry the thrown text answered
    [: GROWN$ evaluate-closed ;] catch 1 <> if
       s" ffi-callback-child: grown-bind's text did not throw 1" EXIT-STATUS:FAILURE die
    then
-   OUTER 10 ROW-FILL
-   OUTER BYTE-VIEW ROW-N CELL GROWN-FN @ QSORT
-   OUTER 10 ROW-SORTED? if s" grown-bind: sorted" type cr then ;
+   OUTER 10 ARRAY-FILL
+   OUTER BYTE-VIEW ARRAY-N CELL GROWN-FN @ QSORT
+   OUTER 10 ARRAY-SORTED? if s" grown-bind: sorted" type cr then ;
 
 : CASE? ( str -- bool )
    0 SCRIPT-ARGV$ STR:= ;

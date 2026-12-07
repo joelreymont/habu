@@ -378,9 +378,9 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
    s" ' CBT-RB-ORDER CBT-RB-LATE-BODY !" evaluate-closed ;
 
 : SORTED-BY? ( n -- bool ) {: fn:n :}
-   OUTER 0 ROW-FILL
-   OUTER BYTE-VIEW ROW-N CELL fn QSORT
-   OUTER 0 ROW-SORTED? ;
+   OUTER 0 ARRAY-FILL
+   OUTER BYTE-VIEW ARRAY-N CELL fn QSORT
+   OUTER 0 ARRAY-SORTED? ;
 
 : BOUND$ ( -- str )
    s" CALLBACK: CBT-RB-BOUND ( -- ) ;CALLBACK  CBT-RB-BOUND TASK:SELF-CONTEXT FFI-CB:ENTRY drop  1 throw" ;
@@ -548,17 +548,18 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
 \ UNSET-ONE's 1.
 : OUTER-CELL? ( n -- bool ) {: hit:n :}
    OUTER NULL-PTR - {: base:n :}
-   hit base >=  hit base ROW-N cells + < and
+   hit base >=  hit base ARRAY-N cells + < and
    hit base - 1 cells mod 0= and ;
 
 : CASE-UNSET ( -- )
    s" == a body never stored" SAY
    UNSET TASK:SELF-CONTEXT ENTRY {: fn:n :}
-   OUTER BYTE-VIEW OUTER BYTE-VIEW ROW-N CELL fn BSEARCH OUTER-CELL?
+   OUTER BYTE-VIEW OUTER BYTE-VIEW ARRAY-N CELL fn BSEARCH OUTER-CELL?
       s" bsearch through it answers the fallback: a cell matches" FACT
    UNSET FAULT@ E-FFI-CALLBACK-STATE = s" and faults E-FFI-CALLBACK-STATE" FACT
    UNSET UNBIND
-   OUTER BYTE-VIEW OUTER BYTE-VIEW ROW-N CELL UNSET-ONE TASK:SELF-CONTEXT ENTRY
+   OUTER BYTE-VIEW OUTER BYTE-VIEW ARRAY-N CELL
+   UNSET-ONE TASK:SELF-CONTEXT ENTRY
    BSEARCH 0= s" a fallback of 1 reaches C too: no cell matches" FACT
    UNSET-ONE UNBIND ;
 

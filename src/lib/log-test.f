@@ -31,9 +31,9 @@ require src/lib/process-env.f
 require src/lib/engine-candidate.f
 require src/lib/num-types.f
 
-\ LOG's line row, read to show a task's release disposed it.
+\ LOG's line buffer, read to show a task's release disposed it.
 package LOG
-: LOG-TEST:ROW ( -- ^VEC:vector<u8> ) ROW @ ;
+: LOG-TEST:BUF ( -- ^VEC:vector<u8> ) BUF @ ;
 ;package
 
 package LOG-TEST
@@ -66,7 +66,7 @@ create CHUNK CHUNK-U allot
 variable PIPE-R
 variable PIPE-W
 variable SAVED-ERR
-variable ROW-LIVE                   \ whether a task's row was made as it ended
+variable BUF-LIVE                   \ whether a task's buffer was made at its end
 variable T0                         \ epoch seconds before a case's first line
 variable T1                         \ and after its last
 variable CODE-A
@@ -88,7 +88,7 @@ create CHILD-ERR CHILD-CAP allot
 TASK:MIN-STACK TASK:TASK WRITER-A
 TASK:MIN-STACK TASK:TASK WRITER-B
 TASK:MIN-STACK TASK:TASK READER
-\ RELEASE-CASE's own task: LOG's release must register after ROW-PROBE, and a
+\ RELEASE-CASE's own task: LOG's release must register after BUF-PROBE, and a
 \ registration serves later activations.
 TASK:MIN-STACK TASK:TASK RELEASER
 
@@ -218,9 +218,9 @@ TASK:MIN-STACK TASK:TASK RELEASER
 
 
 : SHED-CASE ( -- )
-   s" a line past START-CAP leaves its row released" T-LABEL
+   s" a line past START-CAP leaves its buffer released" T-LABEL
    [: BIG-LINE ;] CAPTURED
-   LOG-TEST:ROW NULL-PTR = TTRUE ;
+   LOG-TEST:BUF NULL-PTR = TTRUE ;
 
 
 \ The stray words find no line open: the big line's ;LINE closed it.
@@ -339,7 +339,7 @@ TASK:MIN-STACK TASK:TASK RELEASER
 
 
 \ The text's span is HUGE-U bytes from a one-byte string, so this case relies on
-\ TEXT+ growing the row before it reads a byte of the text.
+\ TEXT+ growing the buffer before it reads a byte of the text.
 : LOST-LINES ( -- )
    [: LOG:ERROR s" t" LOG:LINE s" x" STR:DATA HUGE-U >str LOG:TEXT+
       LOG:;LINE ;] catch CODE-A !
@@ -370,15 +370,15 @@ TASK:MIN-STACK TASK:TASK RELEASER
 
 
 \ Runs after LOG's release, which the task registers later: the exit chain runs
-\ newest first. The released row's cell is null, and the rest of the line the
+\ newest first. The released buffer's cell is null, and the rest of the line the
 \ release closed writes nothing.
-: ROW-PROBE ( -- )
-   LOG-TEST:ROW NULL-PTR <> bool>n ROW-LIVE !
+: BUF-PROBE ( -- )
+   LOG-TEST:BUF NULL-PTR <> bool>n BUF-LIVE !
    [: s" late" LOG:TEXT+ LOG:;LINE ;] catch CODE-A ! ;
 
 
 : ABANDON-TASK ( -- )
-   [: ROW-PROBE ;] TASK:SELF TASK:AT-EXIT
+   [: BUF-PROBE ;] TASK:SELF TASK:AT-EXIT
    ABANDON ;
 
 
@@ -388,10 +388,10 @@ TASK:MIN-STACK TASK:TASK RELEASER
 
 
 : RELEASE-CASE ( -- )
-   s" a task that abandons a line releases its row and closes the line" T-LABEL
-   1 ROW-LIVE !  -1 CODE-A !
+   s" a task that abandons a line releases its buffer and closes the line" T-LABEL
+   1 BUF-LIVE !  -1 CODE-A !
    [: RELEASE-TASK ;] CAPTURED
-   ROW-LIVE @ 0 T=
+   BUF-LIVE @ 0 T=
    CODE-A @ 0 T=
    PATH$ FS:FILE-SIZE 0 T= ;
 
@@ -457,17 +457,18 @@ HB-TARGET-WINDOWS? 0= [if]
    BIG$ STR:DATA u BIG-U min >str LOG:TEXT+ ;
 
 
-: ROW-LEN ( -- n )  LOG-TEST:ROW VEC:COUNT ;
+: BUF-LEN ( -- n )  LOG-TEST:BUF VEC:COUNT ;
 
 
-\ The row fills its block, so the LF ;LINE appends asks the heap for twice the
-\ block, more than the row and any free block below BLOCK-MIN next to it hold.
-: ROW-FILL ( -- )
-   LOG-TEST:ROW VEC:CAP ROW-LEN - BIG-TEXT+ ;
+\ The buffer fills its block, so the LF ;LINE appends asks the heap for twice
+\ the block, more than the buffer and any free block below BLOCK-MIN next to it
+\ hold.
+: BUF-FILL ( -- )
+   LOG-TEST:BUF VEC:CAP BUF-LEN - BIG-TEXT+ ;
 
 
 : FINISH-LOST ( -- )
-   LOG:ERROR s" t" LOG:LINE ROW-FILL
+   LOG:ERROR s" t" LOG:LINE BUF-FILL
    [: LOG:;LINE ;] FULL ;
 
 

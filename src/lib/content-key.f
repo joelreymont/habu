@@ -39,7 +39,7 @@ FILE-DG-OFF DIGEST-LEN + constant BYTE-OFF
 BYTE-OFF 1+ constant DONE-OFF
 DONE-OFF 1+ constant SCOPE-LEN
 
-\ A fold token is its scope's base; only these rows cross it.
+\ A fold token is its scope's base; only these declarations cross it.
 LINEAR: MINT ( ^u8 -- CONTENT-KEY:fold )
 LINEAR: ERASE ( CONTENT-KEY:fold -- ^u8 )
 
