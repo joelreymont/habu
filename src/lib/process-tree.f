@@ -288,8 +288,8 @@ SCRATCH-VARIABLE CUR
 
 ENUM load DERIVE eq loaded gone rejected ;ENUM
 
-\ Called straight after the open-rd or read that failed, or the FS-LIST:E-OPEN
-\ catch, while FS:ERRNO is still that failure's.
+\ Called straight after the open-rd or read that failed, or the catch of an
+\ FS-LIST:E-OPEN or E-READ, while FS:ERRNO is still that failure's.
 : FAILURE ( -- load )
    FS:ERRNO FS:ENOENT = FS:ERRNO ESRCH = or
    if LOAD-GONE else LOAD-REJECTED then ;
@@ -487,8 +487,8 @@ FUNCTION: TGKILL-CALL syscall ( n n n n -- n ) 1 VARIADIC ;FUNCTION
 : THREADS-LIST ( n -- ) {: pid:n :}
    TASK-DIR TASK-DIR-U BUF-LEN@ [: pid THREAD-VISIT ;] FS-LIST:EACH ;
 
-\ A member whose task directory is gone has ended; one whose task directory is
-\ rejected stays awake.
+\ A member whose task directory is gone, at its open or at a later read, has
+\ ended; one whose task directory will not open stays awake.
 : MEMBER-SETTLE-LINUX ( n -- ) {: pid:n :}
    TASK-DIR-U BUF-RESET
    s" /proc/" TASK-DIR+
@@ -496,8 +496,9 @@ FUNCTION: TGKILL-CALL syscall ( n n n n -- n ) 1 VARIADIC ;FUNCTION
    s" /task" TASK-DIR+
    [: pid THREADS-LIST ;] catch {: code:n :}
    code 0= if exit then
-   code FS-LIST:E-OPEN <> if code throw then
+   code FS-LIST:E-OPEN <> code FS-LIST:E-READ <> and if code throw then
    FAILURE LOAD-GONE LOAD-EQ if exit then
+   code FS-LIST:E-READ = if code throw then
    AWAKE @ 1+ AWAKE !
    pid SIGSTOP kill drop ;
 
