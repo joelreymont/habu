@@ -2,11 +2,11 @@
 \ (src/lib/net/http.f): one record per accepted connection, holding its task,
 \ its socket and what its request parses and answers, with one OS-backed span
 \ carved into the input buffer, the fixed buffers and the headers of three
-\ growing ones; the JSON vector and the header and segment rows are held beside
-\ it, and the request body owns a block while a request is live.
+\ growing ones; the JSON vector and the header and segment vectors are held
+\ beside it, and the request body owns a block while a request is live.
 \ STORAGE CLASS. Records on the heap, made by the listener as it accepts and
 \ freed once the connection's task is joined; the running task's record is a
-\ TASK:+USER row.
+\ TASK:+USER slot.
 
 \ A region is SPAN-BYTES long and each buffer a constant offset and capacity in
 \ it, so every fixed narrowing stays in its record; an offset the parser records
@@ -135,10 +135,10 @@ STRUCTURE conn DERIVE addr
    FIELD query-n n
    FIELD version-at n
    FIELD version-n n
-   FIELD header-n n           \ headers parsed into the header rows
-   FIELD headers ^VEC:vector<header>  \ MAX-HEADERS rows
+   FIELD header-n n           \ headers parsed into the header vector
+   FIELD headers ^VEC:vector<header>  \ MAX-HEADERS entries
    FIELD segment-n n          \ segments the matched route bound
-   FIELD segments ^VEC:vector<segment> \ MAX-SEGMENTS rows
+   FIELD segments ^VEC:vector<segment> \ MAX-SEGMENTS entries
    FIELD route-at n           \ the matched route, -1 while none
    FIELD keep-alive n
    FIELD status n
@@ -253,15 +253,15 @@ private
    v JSON-START VEC:RESERVE ;
 
 
-: MAKE-ROWS ( ^conn -- ) {: rec:^conn :}
+: MAKE-VECTORS ( ^conn -- ) {: rec:^conn :}
    HEAP:ALLOCATOR MAX-HEADERS [type] header VEC:NEW
       rec CONN-HEADERS !
    HEAP:ALLOCATOR MAX-SEGMENTS [type] segment VEC:NEW
       rec CONN-SEGMENTS ! ;
 
 
-\ The record of a connection and its number, otherwise zeroed: no span,
-\ vector or row is made yet.
+\ The record of a connection and its number, otherwise zeroed: no span or
+\ vector is made yet.
 : NEW-RECORD ( TCP4:connection n -- ^conn ) {: conn:TCP4:connection number:n :}
    CONNS-NEW {: rec:^conn :}
    conn rec CONN-SERVING !
@@ -270,7 +270,7 @@ private
    rec ;
 
 
-\ A record's span, buffers and rows, taken before its task is live.
+\ A record's span, buffers and vectors, taken before its task is live.
 \ A record is live once carved, so ARENA-CLOSE gives back whatever an open
 \ that failed part way had taken: a header never opened is zero, which is a
 \ disposed one, and a vector never made is NULL.
@@ -279,7 +279,7 @@ private
    rec HDR-BUF HDR-START BUF:N>BLEN BUF:INIT
    rec REMAKE-JSON
    rec OUT-BUF OUT-START BUF:N>BLEN BUF:INIT
-   rec MAKE-ROWS ;
+   rec MAKE-VECTORS ;
 
 
 : BODY-CLOSE ( ^conn -- )
@@ -419,7 +419,7 @@ private
    rec ID-BUF rec ID-U@ SPAN:TAKE SPAN:$ ;
 
 
-: HEADER-ROW ( ^conn n -- ^header ) {: rec:^conn at:n :}
+: CONN-HEADER ( ^conn n -- ^header ) {: rec:^conn at:n :}
    at 0 < if E-CAPACITY throw then
    at MAX-HEADERS >= if E-CAPACITY throw then
    rec CONN-HEADERS @ at VEC:AT ;
@@ -428,25 +428,25 @@ private
 : HEADER+ ( n n n n ^conn -- ) {: name-at:n name-n:n value-at:n value-n:n rec:^conn :}
    rec HEADER-N@ {: at:n :}
    at MAX-HEADERS >= if E-CAPACITY throw then
-   rec at HEADER-ROW {: row:^header :}
-   name-at row HEADER-NAME-AT !
-   name-n row HEADER-NAME-N !
-   value-at row HEADER-VALUE-AT !
-   value-n row HEADER-VALUE-N !
+   rec at CONN-HEADER {: hdr:^header :}
+   name-at hdr HEADER-NAME-AT !
+   name-n hdr HEADER-NAME-N !
+   value-at hdr HEADER-VALUE-AT !
+   value-n hdr HEADER-VALUE-N !
    at 1+ rec HEADER-N! ;
 
 
 : HEADER-NAME$ ( ^conn n -- str ) {: rec:^conn at:n :}
-   rec at HEADER-ROW {: row:^header :}
-   rec IN-BUF row HEADER-NAME-AT @ row HEADER-NAME-N @ SPAN:SUB SPAN:$ ;
+   rec at CONN-HEADER {: hdr:^header :}
+   rec IN-BUF hdr HEADER-NAME-AT @ hdr HEADER-NAME-N @ SPAN:SUB SPAN:$ ;
 
 
 : HEADER-VALUE$ ( ^conn n -- str ) {: rec:^conn at:n :}
-   rec at HEADER-ROW {: row:^header :}
-   rec IN-BUF row HEADER-VALUE-AT @ row HEADER-VALUE-N @ SPAN:SUB SPAN:$ ;
+   rec at CONN-HEADER {: hdr:^header :}
+   rec IN-BUF hdr HEADER-VALUE-AT @ hdr HEADER-VALUE-N @ SPAN:SUB SPAN:$ ;
 
 
-: SEGMENT-ROW ( ^conn n -- ^segment ) {: rec:^conn at:n :}
+: CONN-SEGMENT ( ^conn n -- ^segment ) {: rec:^conn at:n :}
    at 0 < if E-CAPACITY throw then
    at MAX-SEGMENTS >= if E-CAPACITY throw then
    rec CONN-SEGMENTS @ at VEC:AT ;
@@ -466,15 +466,15 @@ private
 : SEGMENT-CLOSE ( n ^conn -- ) {: start:n rec:^conn :}
    rec SEGMENT-N@ {: count:n :}
    count MAX-SEGMENTS >= if E-CAPACITY throw then
-   rec count SEGMENT-ROW {: row:^segment :}
-   start row SEGMENT-OFFSET !
-   rec SEG-U@ start - row SEGMENT-LEN !
+   rec count CONN-SEGMENT {: seg:^segment :}
+   start seg SEGMENT-OFFSET !
+   rec SEG-U@ start - seg SEGMENT-LEN !
    count 1+ rec SEGMENT-N! ;
 
 
 : SEGMENT$ ( ^conn n -- str ) {: rec:^conn at:n :}
-   rec at SEGMENT-ROW {: row:^segment :}
-   rec SEG-BUF row SEGMENT-OFFSET @ row SEGMENT-LEN @ SPAN:SUB SPAN:$ ;
+   rec at CONN-SEGMENT {: seg:^segment :}
+   rec SEG-BUF seg SEGMENT-OFFSET @ seg SEGMENT-LEN @ SPAN:SUB SPAN:$ ;
 
 
 \ True when the buffer has grown past its first capacity n.

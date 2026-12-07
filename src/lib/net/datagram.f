@@ -5,7 +5,7 @@
 \ RECEIVE's timeout: zero makes one try and never reaches AIO; a
 \ negative one waits with no deadline; any other is the milliseconds the call
 \ may wait in all.
-\ STORAGE CLASS. TASK-LOCAL off Linux: two 4-byte TASK:+USERS rows hold
+\ STORAGE CLASS. TASK-LOCAL off Linux: two 4-byte TASK:+USERS slots hold
 \ getsockopt's answer and its length; none on Linux. The vector and the
 \ address buffers are caller-owned.
 require src/lib/error.f
@@ -80,10 +80,10 @@ HB-TARGET-LINUX? [if]
 
 HB-TARGET-LINUX? 0= [if]
 \ getsockopt's int answer and its socklen_t.
-4 TASK:+USERS VALUE-ROW u8
-4 TASK:+USERS LEN-ROW u8
-: OPTION-VALUE ( -- ^u8 ) 0 VALUE-ROW ;
-: OPTION-LEN ( -- ^u8 ) 0 LEN-ROW ;
+4 TASK:+USERS VALUE-SLOT u8
+4 TASK:+USERS LEN-SLOT u8
+: OPTION-VALUE ( -- ^u8 ) 0 VALUE-SLOT ;
+: OPTION-LEN ( -- ^u8 ) 0 LEN-SLOT ;
 
 \ SO_RCVBUF: the largest datagram the socket can queue.
 : PREPARE ( n -- n ) {: fd:n :}

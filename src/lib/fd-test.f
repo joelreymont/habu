@@ -113,7 +113,7 @@ variable FILLED                   \ FILLER's descriptors still open
 
 \ Reaps a held-back reader and answers its outcome. Its writer holds off
 \ SIGPIPE, closes its end and reaps the reader before it acts on its write, so
-\ a write into the pipe a failed reader left fails rather than ending the row
+\ a write into the pipe a failed reader left fails rather than ending the test
 \ before the reader's exit is read back.
 : REAP-READER ( pid -- PROCESS:ending )
    PROCESS:WAIT PROCESS:STATUS>ENDING ;

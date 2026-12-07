@@ -187,7 +187,7 @@ create STREAM-BUF STREAM-U allot
 create STREAM-GOT STREAM-U allot
 create STREAM-CHUNK STREAM-CAP allot
 create STREAM-CHUNK-TWO STREAM-CAP allot
-create RETRY-POLLS 16 allot             \ two pollfd rows: pooled socket and listener
+create RETRY-POLLS 16 allot             \ two pollfds: pooled socket and listener
 create CAPTURE-BUF PATH-CAP allot       \ the path the rejected start's stderr goes to
 create BORROWED-BUF 3 allot             \ FORM$'s length
 create ADDR-BUF 16 allot                \ an address's bytes, network order
@@ -1487,7 +1487,7 @@ HB-TARGET-WINDOWS? [if]
 
 
 \ libcurl answers CURLE_COULDNT_RESOLVE_HOST for a Unix-socket proxy path that
-\ does not fit sun_path, and a pool row's root leaves it no room: the socket
+\ does not fit sun_path, and a pool test's root leaves it no room: the socket
 \ goes under the short HB_SOCK_TMP the pool gives, else under the root.
 : ABSENT-DIR$ ( -- str )
    s" HB_SOCK_TMP" GETENV dup STR:LEN 0 > if exit then

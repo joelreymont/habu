@@ -2,7 +2,7 @@
 \ shared code: Q-ARM arms the epoll queue it is given, one-shot per descriptor;
 \ Q-DISARM and Q-WAIT use the calling task's (TASK:QUEUE), Q-WAIT into a
 \ task-local event buffer. Contract: src/lib/aio.f.
-\ STORAGE CLASS. TASK-LOCAL: the event buffers, TASK:+USERS rows.
+\ STORAGE CLASS. TASK-LOCAL: the event buffers, TASK:+USERS slots.
 HB-TARGET-LINUX? HB-TARGET-ARM64? HB-TARGET-X86-64? or and ?TARGET
 require src/lib/error.f
 require src/lib/le.f
@@ -81,7 +81,7 @@ EV-MAX 16 * TASK:+USERS EVENTS u8
 : Q-DISARM ( n -- ) {: fd:n :}
    TASK:QUEUE CTL-DEL fd CTL drop ;
 
-\ Nothing to free: the layer holds only TASK:+USERS rows.
+\ Nothing to free: the layer holds only TASK:+USERS slots.
 : Q-RELEASE ( -- ) ;
 
 \ Waits up to ms, -1 for no bound, and answers the events taken. A signal

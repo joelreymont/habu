@@ -546,7 +546,7 @@ $4000 constant RSS-SLACK-KIB      \ 16 MiB
 
 
 \ A caller's ON-ERROR hook: a JSON body of the code, the message and the request
-\ id, carried to the body quotation in rows of the connection's own task.
+\ id, carried to the body quotation in slots of the connection's own task.
 TASK:+USER ERR-ANSWER HTTP:response
 TASK:+USER ERR-CODE-A ^u8
 TASK:+USER ERR-CODE-N n

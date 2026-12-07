@@ -70,7 +70,7 @@ private
 
 $80000 constant SOCK-CLOEXEC       \ Linux's: socket(2)'s type flag for a socket no child inherits.
 $80800 constant ACCEPT-FLAGS       \ SOCK_CLOEXEC | SOCK_NONBLOCK on the accepted connection.
-TASK:+USER POLLFD-ROW FD:pollfd
+TASK:+USER POLLFD-SLOT FD:pollfd
 
 PROCESS-SYMBOLS
 
@@ -101,9 +101,9 @@ public
 \ Writes the header of a sockaddr of family n and length n: Linux's u16 family,
 \ or macOS's u8 length, then u8 family.
 : FAMILY! ( n n ^u8 -- )
-   {: family:n length:n row :}
-   HB-TARGET-LINUX? if family row LE:U16! exit then
-   length row c! family row 1+ c! ;
+   {: family:n length:n addr :}
+   HB-TARGET-LINUX? if family addr LE:U16! exit then
+   length addr c! family addr 1+ c! ;
 
 \ The errno of the calling thread's last failed socket call.
 : ERRNO ( -- n ) FFI:ERRNO ;
@@ -115,8 +115,8 @@ public
 \ revents, 0 unless the count is 1, then the count, 0 on timeout, or -errno.
 : POLL ( n n n -- n n )
    {: fd:n events:n timeout:n :}
-   fd >FD events FD:>POLLFD POLLFD-ROW !
-   POLLFD-ROW BYTE-VIEW 1 timeout OS-FILE:POLL {: count:n :}
-   count 1 = if POLLFD-ROW @ FD:REVENTS else 0 then count ;
+   fd >FD events FD:>POLLFD POLLFD-SLOT !
+   POLLFD-SLOT BYTE-VIEW 1 timeout OS-FILE:POLL {: count:n :}
+   count 1 = if POLLFD-SLOT @ FD:REVENTS else 0 then count ;
 
 ;package

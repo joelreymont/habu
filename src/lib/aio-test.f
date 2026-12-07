@@ -38,7 +38,7 @@ package AIO
 : AIO-TEST:HELD-COUNT ( -- n )
    0 RECS POOL:BOUNDS ?do i REC RECORD-STATE atomic@ STATE-FREE <> if 1 + then loop ;
 
-\ The rows of the calling task's descriptor table.
+\ The entry count of the calling task's descriptor table.
 : AIO-TEST:FD-CAP ( -- n ) FD-CAP @ ;
 
 : AIO-TEST:ARMED? ( ticket -- bool )
@@ -1118,7 +1118,7 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
 
 \ The task that adds to an empty group owns it until it is empty again, so a
 \ second task's GROUP+, GROUP- and AWAIT-ANY on it are rejected before they
-\ reach its row, and the second task's own ticket stays out of it.
+\ reach its entry, and the second task's own ticket stays out of it.
 : THIEF-WORK ( -- )
    P-R @ >FD AIO:READABLE -1 >MS AIO:POLL THIEF-TICKET !
    [: THIEF-TICKET @ 1 OWNED-GROUP AIO:GROUP+ ;] catch THIEF-ADD-RC !

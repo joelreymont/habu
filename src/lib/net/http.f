@@ -72,7 +72,7 @@ SCRATCH-VARIABLE ACCEPTING        \ set by START, cleared once an accept breaks
 
 TASK-STACK TASK:TASK LISTENER-TASK
 
-\ The task STOP runs on, in the row type tasks live in. Zero is the main
+\ The task STOP runs on, in the entry type tasks live in. Zero is the main
 \ thread's own record, which is the thread every caller of STOP is on, so a
 \ hint before the first stop still reaches a thread that re-checks.
 1 TYPED-BUFFER STOPPER-TCB ^n SCRATCH-ONLY

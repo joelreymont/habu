@@ -3,7 +3,7 @@
 \ datagram socket, so OPEN there fails. CLOSE does not remove a path's
 \ socket file.
 \ A name sun_path cannot hold throws E-SPAN-CAPACITY.
-\ STORAGE CLASS. TASK-LOCAL: the socket address is one TASK:+USERS row; the
+\ STORAGE CLASS. TASK-LOCAL: the socket address is one TASK:+USERS slot; the
 \ payload and the vector are caller-owned.
 require src/lib/ffi-abi.f
 require src/lib/span.f
@@ -57,8 +57,8 @@ HB-TARGET-MACOS? [if]
 : HEADER! ( n ^u8 -- ) AF-UNIX -rot OS-SOCKET:FAMILY! ;
 
 
-SOCKADDR-BYTES TASK:+USERS ADDRESS-ROW u8
-: SOCKADDR ( -- ^u8 ) 0 ADDRESS-ROW ;
+SOCKADDR-BYTES TASK:+USERS ADDRESS-SLOT u8
+: SOCKADDR ( -- ^u8 ) 0 ADDRESS-SLOT ;
 
 
 \ sun_path from byte skip on.

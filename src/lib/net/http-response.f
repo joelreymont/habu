@@ -299,7 +299,7 @@ private
    rec CONN-JSON-OUT @ VEC:BYTES rec RESPONSE-BODY! ;
 
 
-\ The quotation lives in a row declared to hold one, the checker's proven
+\ The quotation lives in a buffer declared to hold one, the checker's proven
 \ quotation store (src/lib/task.f): an xt in a plain cell would lose the effect.
 1 TYPED-BUFFER ERROR-HOOK [ response n str str -- ]
 

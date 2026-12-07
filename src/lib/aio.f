@@ -59,7 +59,7 @@
 \ G.END, written by its holder only; SINK, which every waker's task writes and
 \ none reads.
 \ TASK-LOCAL: AIO-REGISTERED, AIO-PARKED, HELD, OWNED, FLOOR, the deadline
-\ heap and the descriptor table (TASK:+USER rows), and the host layer's event
+\ heap and the descriptor table (TASK:+USER slots), and the host layer's event
 \ buffers.
 
 require src/lib/error.f
@@ -101,7 +101,7 @@ private
 CAST: >GROUP ( n -- group )
 CAST: GROUP>N ( group -- n )
 
-\ A chunk, a heap row, a table or a task's TCB, which this module
+\ A chunk, a heap entry, a table or a task's TCB, which this module
 \ names by address as n: 0 is none, or for a TCB the main thread.
 CAST: AIO-N>PTR ( n -- ^n )
 
@@ -134,9 +134,9 @@ STRUCTURE record DERIVE addr
    FIELD fd n                       \ -1 for none
    FIELD events n
    FIELD fd-next n                  \ its chain's next record, index plus 1, or 0
-   FIELD deadline n                 \ mono-ns, while RECORD-HEAP-POS is a row; a
+   FIELD deadline n                 \ mono-ns, while the record is in the heap; a
                                     \ POLL-INTO record's from its claim, or -1
-   FIELD heap-pos n                 \ its row in the owner's heap, or -1
+   FIELD heap-pos n                 \ its entry in the owner's heap, or -1
    FIELD group n                    \ its group plus 1, 0 for none
    FIELD group-tag n                \ the tag it joined its group with
    FIELD next n                     \ the next on its group's done list or
@@ -188,7 +188,7 @@ TASK:+USER AIO-REGISTERED n
 TASK:+USER AIO-PARKED n
 
 \ The task's armed deadlines: a min-heap of records by RECORD-DEADLINE, HEAP-LEN
-\ rows of the HEAP-CAP at HEAP-BASE.
+\ entries of the HEAP-CAP at HEAP-BASE.
 TASK:+USER HEAP-BASE n
 TASK:+USER HEAP-LEN n
 TASK:+USER HEAP-CAP n
@@ -411,7 +411,7 @@ TASK:+USER FLOOR n
 : H-PARENT ( n -- n )
    1 - 2 / ;
 
-\ Whether row i rose a level: its deadline is before its parent's.
+\ Whether entry i rose a level: its deadline is before its parent's.
 : H-RISE? ( n -- bool ) {: i:n :}
    i 0= if false exit then
    i i H-PARENT H-LESS? 0= if false exit then
@@ -421,7 +421,7 @@ TASK:+USER FLOOR n
 : H-UP ( n -- )
    begin dup H-RISE? while H-PARENT repeat drop ;
 
-\ Row i, or the child of i whose deadline is earliest when it is before i's.
+\ Entry i, or the child of i whose deadline is earliest when it is before i's.
 : H-LEAST ( n -- n ) {: i:n :}
    i 2 * 1 + {: l:n :}
    i
@@ -431,7 +431,7 @@ TASK:+USER FLOOR n
 : H-DOWN ( n -- )
    begin dup H-LEAST 2dup <> while 2dup H-SWAP nip repeat 2drop ;
 
-\ Room for one more row, made before a record is claimed, so an arm never
+\ Room for one more entry, made before a record is claimed, so an arm never
 \ fails half way.
 : H-ROOM ( -- )
    HEAP-LEN @ HEAP-CAP @ < if exit then
@@ -479,7 +479,7 @@ TASK:+USER FLOOR n
    FD-BASE @ AIO-N>PTR BYTE-VIEW FD-CAP @ FD-BYTES MEM:RELEASE-BYTES
    0 FD-BASE !  0 FD-CAP ! ;
 
-\ The descriptor's row, made before a record is claimed: 0, or the errno of a
+\ The descriptor's entry, made before a record is claimed: 0, or the errno of a
 \ number past the table that names no open descriptor. A fresh mapping is zero.
 : FD-ROOM ( n -- n ) {: fd:n :}
    fd FD-CAP @ < if 0 exit then

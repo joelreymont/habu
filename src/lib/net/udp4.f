@@ -1,8 +1,8 @@
 \ udp4.f - IPv4 datagrams through DATAGRAM and OS-SOCKET;
 \ no protocol, sequencing or retry policy. Calls must not nest within
 \ one task; close sockets before image capture: they are process resources.
-\ STORAGE CLASS. TASK-LOCAL: the endpoint storage is two TASK:+USERS rows
-\ (SOCKADDR-ROW, ADDRLEN-ROW); the payload is caller-owned.
+\ STORAGE CLASS. TASK-LOCAL: the endpoint storage is two TASK:+USERS slots
+\ (SOCKADDR-SLOT, ADDRLEN-SLOT); the payload is caller-owned.
 require src/lib/error.f
 require src/lib/type/deftype.f
 require src/lib/num-types.f
@@ -44,10 +44,10 @@ $FFFFFFFF constant MAX-ADDRESS
 
 \ Endpoint storage is per task: a sockaddr_in, the raw bytes the OS reads and
 \ fills, and its socklen_t.
-SOCKADDR-BYTES TASK:+USERS SOCKADDR-ROW u8
-4 TASK:+USERS ADDRLEN-ROW u8
-: SOCKADDR ( -- ^u8 ) 0 SOCKADDR-ROW ;
-: ADDRLEN ( -- ^u8 ) 0 ADDRLEN-ROW ;
+SOCKADDR-BYTES TASK:+USERS SOCKADDR-SLOT u8
+4 TASK:+USERS ADDRLEN-SLOT u8
+: SOCKADDR ( -- ^u8 ) 0 SOCKADDR-SLOT ;
+: ADDRLEN ( -- ^u8 ) 0 ADDRLEN-SLOT ;
 
 : WITHIN-RANGE ( n n n -- ) {: value:n minimum:n maximum:n :}
    value minimum < value maximum > or if E-OPERAND throw then ;

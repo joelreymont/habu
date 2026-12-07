@@ -2,8 +2,8 @@
 \ descriptor; the module knows nothing of what a body holds. NEXT-LENGTH reads a
 \ header block and BODY the body into the caller's span, so the module allocates
 \ nothing. Any rejection spends the reader: the stream has no boundary left.
-\ STORAGE CLASS. CALLER-OWNED reader record and buffer; SEND's header row is a
-\ TASK:+USERS row, TASK-LOCAL.
+\ STORAGE CLASS. CALLER-OWNED reader record and buffer; SEND's header buffer is
+\ a TASK:+USERS slot, TASK-LOCAL.
 
 require src/lib/error.f
 require src/lib/string.f
@@ -241,7 +241,7 @@ private
 \ SEND's header is `Content-Length: ` (16 bytes), at most the STR:I64-DIGITS
 \ digits of a cell, and CR LF CR LF.
 16 STR:I64-DIGITS + 4 + constant HEADER-CAP
-HEADER-CAP TASK:+USERS HEADER-ROW u8
+HEADER-CAP TASK:+USERS HEADER-SLOT u8
 
 \ u's decimal digits into h from index i on, most significant first; the index
 \ after them.
@@ -251,10 +251,10 @@ HEADER-CAP TASK:+USERS HEADER-ROW u8
    u 10 mod [char] 0 +  h j + c!
    j 1+ ;
 
-\ The header for a body of u bytes, built in this task's header row.
+\ The header for a body of u bytes, built in this task's header slot.
 : HEADER$ ( n -- str )
    {: u:n :}
-   0 HEADER-ROW {: h:^ :}
+   0 HEADER-SLOT {: h:^ :}
    s" Content-Length: " {: p:str :}
    p STR:DATA h p STR:LEN BYTE-COPY
    u h p STR:LEN DIGITS! {: i:n :}
@@ -308,7 +308,7 @@ public
 \ descriptor already, which a poll of the descriptor would not show.
 : PENDING? ( ^reader -- bool )  HELD 0 > ;
 
-\ One message, header then body. The header is built in a row of its own, so a
+\ One message, header then body. The header is built in a slot of its own, so a
 \ body built in the task's string builder (src/lib/string.f SB) goes out intact.
 : SEND ( fd str -- )
    {: f:fd s:str :}

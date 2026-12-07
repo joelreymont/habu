@@ -8,8 +8,8 @@
 \ The backend is os-socket/posix.f on macOS and Linux, os-socket/windows.f
 \ on Windows; it is included, not required, so a file that requires this one
 \ may call its words.
-\ STORAGE CLASS. PROCESS-WIDE: the backend's FUNCTION: rows, and on Windows
-\ whether Winsock started and the WSADATA it fills; TASK-LOCAL: the pollfd row
+\ STORAGE CLASS. PROCESS-WIDE: the backend's FUNCTION: entries, and on Windows
+\ whether Winsock started and the WSADATA it fills; TASK-LOCAL: the pollfd slot
 \ POLL waits through, and on Windows what NONBLOCK and SOCKET pass Winsock by
 \ address; CALLER-OWNED: every buffer and socket a word takes or answers.
 

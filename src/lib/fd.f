@@ -16,7 +16,7 @@
 \ a count past the asked one, a mark the host drops and nanoseconds out of
 \ range make no failed call, so FS:ERRNO holds no errno of theirs.
 \ Signals and descriptors stay the caller's.
-\ STORAGE CLASS. TASK-LOCAL: one pollfd row, MTIME!'s two timespecs, the new
+\ STORAGE CLASS. TASK-LOCAL: one pollfd slot, MTIME!'s two timespecs, the new
 \ handle of DUPLICATE on Windows, and src/lib/fs.f's task-local path and stat
 \ buffers for TRY-FIFO-WRITER; byte spans stay with the caller. PROCESS-WIDE:
 \ standard output and error, which STDOUT! and STDERR! replace.
@@ -133,7 +133,7 @@ private
 : ERRNO-FAIL ( n -- )
    OS-FILE:ERRNO FS:CAUSE! throw ;
 
-TASK:+USER POLL-ROW pollfd
+TASK:+USER POLL-SLOT pollfd
 2 TASK:+USERS TIMES TASK:timespec     \ futimens's access, then modification time
 
 : TIMES! ( n n -- )
@@ -169,8 +169,8 @@ TASK:+USER POLL-ROW pollfd
       left 0 <= if E-FS-TIMEOUT throw then
       left TIME:NS-PER-MS / left TIME:NS-PER-MS mod 0<> if 1+ then
       OS-FILE:MAX-POLL-MS min {: ms:n :}
-      f POLLOUT >POLLFD POLL-ROW !
-      POLL-ROW BYTE-VIEW 1 ms OS-FILE:POLL {: rc:n :}
+      f POLLOUT >POLLFD POLL-SLOT !
+      POLL-SLOT BYTE-VIEW 1 ms OS-FILE:POLL {: rc:n :}
       rc 0 > if exit then
       rc 0 < rc EINTR# negate <> and if rc E-FS-IO RC-FAIL then
    again ;
@@ -186,8 +186,8 @@ public
    {: f:fd ms:n :}
    mono-ns {: start:n :}
    begin
-      f POLLIN >POLLFD POLL-ROW !
-      POLL-ROW BYTE-VIEW 1
+      f POLLIN >POLLFD POLL-SLOT !
+      POLL-SLOT BYTE-VIEW 1
       ms start MS-SINCE - 0 max OS-FILE:MAX-POLL-MS min OS-FILE:POLL {: rc:n :}
       rc 0 > if true exit then
       rc 0 < rc EINTR# negate <> and if rc E-FS-IO RC-FAIL then
@@ -377,7 +377,7 @@ public
 HB-TARGET-WINDOWS? 0= [if]
 private
 PROCESS-SYMBOLS
-\ dup2(2) through libc: Linux's dup2 row is dup3, which rejects fd already
+\ dup2(2) through libc: Linux's dup2 entry is dup3, which rejects fd already
 \ being descriptor n; dup2 leaves it as it is.
 FUNCTION: DUP2-ERRNO dup2 ( n n -- i32 ) ;FUNCTION
 

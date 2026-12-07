@@ -24,9 +24,9 @@ $40 constant DIGEST-HEX-BYTES
 $20 constant DIGEST-BYTES
 $2E constant DOT-BYTE
 
-\ A row per file and per directory, reserved as each is found. Growth may move
-\ a row, so an entry keeps offsets into TEXT-ROW and a pointer into it is taken
-\ again after the next append.
+\ An entry per file and per directory, reserved as each is found. Growth may
+\ move an entry, so an entry keeps offsets into TEXT-BYTES and a pointer into
+\ it is taken again after the next append.
 DYNAMIC-BUFFER FILE-PATH-AT n
 DYNAMIC-BUFFER FILE-PATH-N n
 DYNAMIC-BUFFER FILE-ETAG-AT n
@@ -35,18 +35,18 @@ DYNAMIC-BUFFER FILE-BODY SPAN:span<u8>   \ the bytes one file was read into
 DYNAMIC-BUFFER FILE-BODY-N n
 DYNAMIC-BUFFER DIR-AT n
 DYNAMIC-BUFFER DIR-N n
-DYNAMIC-BUFFER DIR-UP n                  \ the parent's row; the root has none
+DYNAMIC-BUFFER DIR-UP n                  \ the parent's entry; the root has none
 DYNAMIC-BUFFER DIR-DEVICE n
 DYNAMIC-BUFFER DIR-INODE n
-DYNAMIC-BUFFER TEXT-ROW u8               \ the served paths and their ETags
+DYNAMIC-BUFFER TEXT-BYTES u8               \ the served paths and their ETags
 
-create PATH-ROW PATH-CAP SCRATCH-ALLOT
-create URL-ROW PATH-CAP SCRATCH-ALLOT
-create LIST-ROW PATH-CAP SCRATCH-ALLOT
-: PATH-BUF ( -- SPAN:span<u8> ) PATH-ROW PATH-CAP SPAN:MAKE ;
-: URL-BUF ( -- SPAN:span<u8> ) URL-ROW PATH-CAP SPAN:MAKE ;
+create PATH-BYTES PATH-CAP SCRATCH-ALLOT
+create URL-BYTES PATH-CAP SCRATCH-ALLOT
+create LIST-BYTES PATH-CAP SCRATCH-ALLOT
+: PATH-BUF ( -- SPAN:span<u8> ) PATH-BYTES PATH-CAP SPAN:MAKE ;
+: URL-BUF ( -- SPAN:span<u8> ) URL-BYTES PATH-CAP SPAN:MAKE ;
 \ The directory being listed.
-: LIST-BUF ( -- SPAN:span<u8> ) LIST-ROW PATH-CAP SPAN:MAKE ;
+: LIST-BUF ( -- SPAN:span<u8> ) LIST-BYTES PATH-CAP SPAN:MAKE ;
 \ SHA256-IN and SHA256>HEX write a digest of their own fixed size and take no
 \ capacity, so these two are the library's bound and not a span's.
 create DIGEST-RAW DIGEST-BYTES SCRATCH-ALLOT
@@ -57,8 +57,8 @@ SCRATCH-VARIABLE FILE-COUNT
 SCRATCH-VARIABLE DIR-HEAD
 SCRATCH-VARIABLE DIR-TAIL
 SCRATCH-VARIABLE ROOT-U
-create ROOT-ROW PATH-CAP SCRATCH-ALLOT
-: ROOT-BUF ( -- SPAN:span<u8> ) ROOT-ROW PATH-CAP SPAN:MAKE ;
+create ROOT-BYTES PATH-CAP SCRATCH-ALLOT
+: ROOT-BUF ( -- SPAN:span<u8> ) ROOT-BYTES PATH-CAP SPAN:MAKE ;
 
 
 : ROOT$ ( -- str )
@@ -68,8 +68,8 @@ create ROOT-ROW PATH-CAP SCRATCH-ALLOT
 : TEXT+ ( str -- n ) {: bytes:str :}
    TEXT-U @ {: at:n :}
    bytes STR:LEN 0= if at exit then
-   at bytes STR:LEN + TEXT-ROW-RESERVE
-   bytes at TEXT-ROW bytes STR:LEN SPAN:MAKE SPAN:COPY
+   at bytes STR:LEN + TEXT-BYTES-RESERVE
+   bytes at TEXT-BYTES bytes STR:LEN SPAN:MAKE SPAN:COPY
    at bytes STR:LEN + TEXT-U !
    at ;
 
@@ -77,7 +77,7 @@ create ROOT-ROW PATH-CAP SCRATCH-ALLOT
 \ The root directory's url is the one empty text, and it has no byte to point at.
 : TEXT$ ( n n -- str ) {: at:n len:n :}
    len 0= if s" " exit then
-   at TEXT-ROW len >str ;
+   at TEXT-BYTES len >str ;
 
 
 : FILE-PATH$ ( n -- str ) {: at:n :}
@@ -108,7 +108,7 @@ create ROOT-ROW PATH-CAP SCRATCH-ALLOT
    s" application/octet-stream" ;
 
 
-\ The rows hold quotations, the checker's proven-quotation store
+\ The buffers hold quotations, the checker's proven-quotation store
 \ (src/lib/task.f): an xt in a plain cell would lose the effect.
 1 TYPED-BUFFER CACHE-HOOK [ str -- str ]
 1 TYPED-BUFFER FALLBACK-HOOK [ str -- str ]
@@ -169,7 +169,7 @@ DEFAULT-RULES
    at DIGEST-HEX-BYTES 2 + ;
 
 
-: FILE-ROWS ( n -- ) {: count:n :}
+: FILE-RESERVE ( n -- ) {: count:n :}
    count FILE-PATH-AT-RESERVE
    count FILE-PATH-N-RESERVE
    count FILE-ETAG-AT-RESERVE
@@ -197,7 +197,7 @@ DEFAULT-RULES
 \ once and a failed read frees its own.
 : LOAD-FILE ( str -- ) {: url:str :}
    FILE-COUNT @ {: at:n :}
-   at 1+ FILE-ROWS
+   at 1+ FILE-RESERVE
    url UNDER-ROOT {: pathlen:n :}
    PATH-BUF pathlen SPAN:TAKE SPAN:$ FS:FILE-SIZE 1 max
       BYTES-ALLOC-LEN ALLOC-SPAN {: body :}
@@ -214,7 +214,7 @@ DEFAULT-RULES
    at DIR-UP @ device inode recurse ;
 
 
-\ A directory under row up. Symlinks are followed, so a linked directory is
+\ A directory under entry up. Symlinks are followed, so a linked directory is
 \ served under its link's path. One whose device and inode match an ancestor's
 \ is a cycle and rejects the root before it is walked; two links to one
 \ directory that is not an ancestor are both served.
@@ -258,7 +258,7 @@ DEFAULT-RULES
 
 
 \ One name in the directory DIR-HEAD names. Its url is taken again for every
-\ name, because the entry before may have grown TEXT-ROW and moved it.
+\ name, because the entry before may have grown TEXT-BYTES and moved it.
 : NAME-ENTRY ( str -- ) {: name:str :}
    DIR-HEAD @ DIR$ name ENTRY ;
 
@@ -372,7 +372,7 @@ public
    DIR-UP-RELEASE
    DIR-DEVICE-RELEASE
    DIR-INODE-RELEASE
-   TEXT-ROW-RELEASE
+   TEXT-BYTES-RELEASE
    0 FILE-COUNT !
    0 TEXT-U !
    0 ROOT-U ! ;

@@ -1,7 +1,7 @@
 \ tcp4.f - IPv4 stream sockets through OS-SOCKET's calls; no protocol,
 \ framing, name resolution or connection policy. Every connection this
 \ module makes is non-blocking.
-\ STORAGE CLASS. TASK-LOCAL: the endpoint storage is three task-local rows; the
+\ STORAGE CLASS. TASK-LOCAL: the endpoint storage is three task-local slots; the
 \ payload spans the transfers take are caller-owned.
 require src/lib/error.f
 require src/lib/type/deftype.f
@@ -135,12 +135,12 @@ $7FFFFFFFFFFFFFFF constant NO-DEADLINE   \ a mono-ns deadline that never passes.
 \ $04 int a socket option is set from, raw bytes the kernel reads and
 \ fills. Calls must not nest within one task; readers sharing a connection
 \ coordinate themselves.
-$10 TASK:+USERS SOCKADDR-ROW u8
-4 TASK:+USERS ADDRLEN-ROW u8
-4 TASK:+USERS OPTION-ROW u8
-: SOCKADDR ( -- ^u8 ) 0 SOCKADDR-ROW ;
-: ADDRLEN ( -- ^u8 ) 0 ADDRLEN-ROW ;
-: OPTION ( -- ^u8 ) 0 OPTION-ROW ;
+$10 TASK:+USERS SOCKADDR-SLOT u8
+4 TASK:+USERS ADDRLEN-SLOT u8
+4 TASK:+USERS OPTION-SLOT u8
+: SOCKADDR ( -- ^u8 ) 0 SOCKADDR-SLOT ;
+: ADDRLEN ( -- ^u8 ) 0 ADDRLEN-SLOT ;
+: OPTION ( -- ^u8 ) 0 OPTION-SLOT ;
 
 CAST: BLEN>N ( NUM:byte-len -- n )
 \ Each caller has shown the cell nonnegative.
