@@ -48,7 +48,7 @@ variable PRESS-MODS
    kind FIELD, a FIELD, b FIELD, c FIELD, ;
 
 : CHAR+ ( n -- )
-   TEXT TEXT-U @ + c! TEXT-U @ 1+ TEXT-U ! ;
+   >U8 TEXT TEXT-U @ + c! TEXT-U @ 1+ TEXT-U ! ;
 
 : SAY ( str -- )
    {: s:str :}
@@ -104,11 +104,11 @@ variable PRESS-MODS
 
 : U16! ( n ^u8 -- )
    {: bits:n dst:^ :}
-   2 0 do bits i 8 * rshift $FF and dst i + c! loop ;
+   2 0 do bits i 8 * rshift >U8 dst i + c! loop ;
 
 : U32! ( n ^u8 -- )
    {: bits:n dst:^ :}
-   4 0 do bits i 8 * rshift $FF and dst i + c! loop ;
+   4 0 do bits i 8 * rshift >U8 dst i + c! loop ;
 
 : VERTEX ( n n n n -- )
    \ Vertex k at x, y and z 16384 on the grid, of a face; its normal, +z, is
@@ -140,8 +140,8 @@ variable PRESS-MODS
    \ Instance r's colour $rrggbb, metallic and roughness.
    {: r:n rgb:n metal:n rough:n :}
    INSTANCE-BUF r 72 * + {: at:^ :}
-   rgb 16 rshift at 64 + c!  rgb 8 rshift $FF and at 65 + c!
-   rgb $FF and at 66 + c!  metal at 68 + U16!  rough at 70 + U16! ;
+   rgb 16 rshift >U8 at 64 + c!  rgb 8 rshift >U8 at 65 + c!
+   rgb >U8 at 66 + c!  metal at 68 + U16!  rough at 70 + U16! ;
 
 : INIT-GEOMETRY ( -- )
    \ Mesh 7: two separate front-facing triangles, faces 0 and 1. Instance 10

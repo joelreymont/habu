@@ -27,7 +27,7 @@ variable TEXT-U
    kind FIELD, a FIELD, b FIELD, c FIELD, ;
 
 : SAY-C ( n -- )
-   TEXT TEXT-U @ + c! TEXT-U @ 1+ TEXT-U ! ;
+   >U8 TEXT TEXT-U @ + c! TEXT-U @ 1+ TEXT-U ! ;
 
 : DIGITS ( n -- )
    {: n:n :}
@@ -38,11 +38,11 @@ variable TEXT-U
 : TEXT-RECORD ( -- )
    3 TEXT BYTES>N TEXT-U @ 0 RECORD ;
 
-: REQ-C ( n -- )
+: REQ-C ( u8 -- )
    REQ REQ-U @ + c! REQ-U @ 1+ REQ-U ! ;
 
 : REQ-CELL ( n -- )
-   8 0 do dup $FF and REQ-C 8 rshift loop drop ;
+   8 0 do dup >U8 REQ-C 8 rshift loop drop ;
 
 : REQ+ ( str -- )
    {: s:str :}

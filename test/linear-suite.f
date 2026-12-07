@@ -366,7 +366,7 @@ variable PROG-U
    s STR:DATA PROG PROG-U @ + s STR:LEN BYTE-COPY
    PROG-U @ s STR:LEN + PROG-U ! ;
 : PROG-C+ ( n -- )
-   PROG PROG-U @ + c!
+   >U8 PROG PROG-U @ + c!
    PROG-U @ 1 + PROG-U ! ;
 
 \ The caller stages the argv.

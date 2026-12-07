@@ -141,7 +141,7 @@ TYPED-VARIABLE TRUNC-RUN PROP:config
 : GEN-LEN@ ( n -- n ) cells GEN-LEN + CELL-VIEW @ ;
 
 : GEN-C+ ( n -- )
-   GEN-STREAM GEN-STREAM-U @ + c!  1 GEN-STREAM-U +! ;
+   >U8 GEN-STREAM GEN-STREAM-U @ + c!  1 GEN-STREAM-U +! ;
 
 : ADLER ( str -- n ) {: s:str :}
    1 0 s STR:LEN 0 ?do
@@ -225,7 +225,7 @@ TYPED-VARIABLE TRUNC-RUN PROP:config
 
 : TRUNCATION ( -- )
    GEN-BLOCK-MOST 2 * 0 ?do
-      i 7 *  i 9 rshift +  255 and  GEN-POOL i + c!
+      i 7 *  i 9 rshift +  >U8  GEN-POOL i + c!
    loop
    TRUNC-CASES TRUNC-RUN PROP-CONFIG:COUNT !
    PROP:DEFAULT-SEED TRUNC-RUN PROP-CONFIG:SEED !
@@ -294,7 +294,7 @@ $100000000 constant U32-OVER
    packed ;
 
 : SMALL-DEFLATE ( -- )
-   32 0 ?do 255 i 37 * - $FF and SMALL-IN i + c! loop
+   32 0 ?do 255 i 37 * - >U8 SMALL-IN i + c! loop
    s" empty plaintext round-trips, exactly in two bytes" T-LABEL
    0 SMALL-ROUND {: empty:^ :}
    empty VEC:BYTES EMPTY-STREAM$ T$=
@@ -357,9 +357,9 @@ $100000000 constant U32-OVER
    $2545F491 u 0 ?do
       $41C64E6D * $3039 + $FFFFFFFF and
       i run / 3 mod
-      dup 0= if drop i run 4 / / $FF and else
-      1 = if i 26 mod [char] a + else dup 16 rshift $FF and then then
-      p i + c!
+      dup 0= if drop i run 4 / / else
+      1 = if i 26 mod [char] a + else dup 16 rshift then then
+      >U8 p i + c!
    loop drop ;
 
 4096 constant STEP-BYTES

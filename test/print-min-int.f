@@ -33,7 +33,7 @@ variable SINK-DEV
 
 : SINK-PUT ( n -- ) {: c:n :}
    SINK-N @ SINK-CAP >= if 1 SINK-OVER ! exit then
-   c SINK SINK-N @ + c!
+   c >U8 SINK SINK-N @ + c!
    SINK-N @ 1+ SINK-N ! ;
 
 : SINK-WRITE ( str -- ) {: s:str :}

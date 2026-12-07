@@ -83,11 +83,11 @@ variable RC
 : PUT-UNIT ( n bool n -- n )
    {: unit:n little:bool at:n :}
    little if
-      unit $FF and EXPECTED at + c!
-      unit 8 rshift EXPECTED at 1+ + c!
+      unit >U8 EXPECTED at + c!
+      unit 8 rshift >U8 EXPECTED at 1+ + c!
    else
-      unit 8 rshift EXPECTED at + c!
-      unit $FF and EXPECTED at 1+ + c!
+      unit 8 rshift >U8 EXPECTED at + c!
+      unit >U8 EXPECTED at 1+ + c!
    then
    at 2 + ;
 

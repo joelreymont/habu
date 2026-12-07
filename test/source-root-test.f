@@ -396,7 +396,7 @@ create CHUNK LARGE-CHUNK allot
 
 : LARGE-MAKE ( -- )
    s" large" A-PATH FS:MAKE-DIRS
-   LARGE-CHUNK 0 ?do i LARGE-BYTE CHUNK i + c! loop
+   LARGE-CHUNK 0 ?do i LARGE-BYTE >U8 CHUNK i + c! loop
    s" large/small.f" A-PATH 1 BUMP-TEXT FS:WRITE-ALL
    s" large/big.f" A-PATH TARGET TARGET-U COPY!
    TARGET TARGET-U @ >str CHUNK LARGE-CHUNK >str FS:WRITE-ALL

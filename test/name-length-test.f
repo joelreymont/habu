@@ -76,8 +76,8 @@ variable LBL-U
 
 \ ---- a long name -------------------------------------------------------------
 \ `: <u bytes of c> ;`, in a fresh mapping.
-: DEF-SRC ( n n -- str )
-   {: u:n c:n :}
+: DEF-SRC ( n u8 -- str )
+   {: u:n c:u8 :}
    u 4 + MEM-ALLOC-BYTES drop {: p:^ :}
    58 p c!  32 p 1 + c!
    u 0 ?do c p 2 + i + c! loop
@@ -87,8 +87,8 @@ variable LBL-U
 \ `: <u bytes of c> ( -- ) 82 emit ; <u bytes of c>`, in a fresh mapping: a
 \ definition and its one call, which prints R.
 : RAN$ ( -- str ) s"  ( -- ) 82 emit ; " ;
-: RUN-SRC ( n n -- str )
-   {: u:n c:n :}
+: RUN-SRC ( n u8 -- str )
+   {: u:n c:u8 :}
    RAN$ {: b:str :}
    u 2 * b STR:LEN + 2 + {: su:n :}
    su MEM-ALLOC-BYTES drop {: p:^ :}
@@ -98,8 +98,8 @@ variable LBL-U
    u 0 ?do c p u 2 + b STR:LEN + + i + c! loop
    p su >str ;
 
-: LETTERS ( n n -- str )
-   {: u:n c:n :}
+: LETTERS ( n u8 -- str )
+   {: u:n c:u8 :}
    u MEM-ALLOC-BYTES drop {: p:^ :}
    u 0 ?do c p i + c! loop
    p u >str ;

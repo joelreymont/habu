@@ -2265,7 +2265,7 @@ variable BUF-N
 
 : C+ ( n -- )
    BUF-N @ BUF-CAP >= IF s" wide derive test source overflow" EXIT-STATUS:FAILURE die THEN
-   BUF BUF-N @ + c!  BUF-N @ 1 + BUF-N ! ;
+   >U8 BUF BUF-N @ + c!  BUF-N @ 1 + BUF-N ! ;
 : APPEND ( str -- ) str> {: a:^ u:n :}
    u 0 ?do  a i + c@ C+  loop ;
 : NUM+ ( n -- ) {: v:n :}   \ three decimal digits

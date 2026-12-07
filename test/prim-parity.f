@@ -338,7 +338,7 @@ $3A constant COLON-B
 \ `copy-forward`, private to BYTES, runs as BYTE-COPY: v bytes 1 and then 8 bytes
 \ on (arm64's byte and cell loops), answered as the fixture's FNV-1a hash.
 : COPY-FILL ( -- )
-   $40 0 DO I 1+ FIX-COPY I + c! LOOP ;
+   $40 0 DO I 1+ >U8 FIX-COPY I + c! LOOP ;
 
 : COPY-HASH ( -- n )
    $CBF29CE484222325  $40 0 DO FIX-COPY I + c@ xor $100000001B3 * LOOP ;
@@ -358,9 +358,9 @@ $3A constant COLON-B
    ns s" !" STR:= IF
       v FIX-CELLS ! FIX-CELLS @ EXIT THEN
    ns s" c!" STR:= IF
-      v FIX-BYTES c! FIX-BYTES c@ EXIT THEN
+      v >U8 FIX-BYTES c! FIX-BYTES c@ EXIT THEN
    ns s" +!"        STR:= IF v FIX-CELLS ! BUMP FIX-CELLS +! FIX-CELLS @ EXIT THEN
-   ns s" count"     STR:= IF v FIX-BYTES c! FIX-BYTES count STR:LEN EXIT THEN
+   ns s" count"     STR:= IF v >U8 FIX-BYTES c! FIX-BYTES count STR:LEN EXIT THEN
    ns s" byte-view" STR:= IF v FIX-CELLS ! FIX-CELLS byte-view c@ EXIT THEN
    ns s" cell-view" STR:= IF v FIX-BYTES cell-view ! FIX-BYTES cell-view @ EXIT THEN
    ns s" PTR>N"     STR:= IF FIX-CELLS v + PTR>N  FIX-CELLS NULL-PTR - - EXIT THEN
@@ -370,7 +370,7 @@ $3A constant COLON-B
 
 : MEM-REF ( n str -- n ) {: v:n ns:str :}
    ns s" +!"    STR:= IF v FIX-CELLS ! BUMP FIX-CELLS PRIM-REF:ADD-TO FIX-CELLS @ EXIT THEN
-   ns s" count" STR:= IF v FIX-BYTES c! FIX-BYTES PRIM-REF:COUNTED$ STR:LEN EXIT THEN
+   ns s" count" STR:= IF v >U8 FIX-BYTES c! FIX-BYTES PRIM-REF:COUNTED$ STR:LEN EXIT THEN
    ns s" copy-forward" STR:= IF COPY-FILL  FIX-COPY FIX-COPY 1+ v PRIM-REF:BYTEWISE-COPY  FIX-COPY $20 + FIX-COPY $28 + v PRIM-REF:BYTEWISE-COPY  COPY-HASH EXIT THEN
    ns s" fill-bytes" STR:= IF COPY-FILL  $A5 FIX-COPY 1+ v PRIM-REF:BYTEWISE-FILL  $5A FIX-COPY $20 + v PRIM-REF:BYTEWISE-FILL  COPY-HASH EXIT THEN
    s" memory reference" ns NO-ARM ;

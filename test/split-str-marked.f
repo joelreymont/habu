@@ -45,7 +45,7 @@ SPSTF 3 T= s" abc" T$=
 \ A MATCH arm takes a str payload split.
 SUMTYPE spj VARIANT text str ;VARIANT VARIANT none ;VARIANT ;SUMTYPE
 : SPJ-OF ( spj -- n u8 )
-   MATCH spj text OF swap c@ ENDOF none OF 0 0 ENDOF ;MATCH ;
+   MATCH spj text OF swap c@ ENDOF none OF 0 0 >U8 ENDOF ;MATCH ;
 : SPJ-RUN ( -- n u8 ) s" abc" SPJ:TEXT SPJ-OF ;
 SPJ-RUN char a T= 3 T=
 

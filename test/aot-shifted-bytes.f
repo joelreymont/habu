@@ -424,7 +424,7 @@ PATH-CAP 2 - constant LONG-ROOT
 
 \ C-REL: u bytes of 200-byte directory names under the case's directory.
 : REL! ( n -- ) {: u:n :}
-   u 0 ?do i 1 + 201 mod 0= if 47 else 100 then C-REL i + c! loop
+   u 0 ?do i 1 + 201 mod 0= if 47 else 100 then >U8 C-REL i + c! loop
    C-REL u 1 - + c@ 47 = if 100 C-REL u 1 - + c! then
    u C-REL-U ! ;
 

@@ -1029,7 +1029,7 @@ TYPED-VARIABLE SC-WANT ^VEC:vector<u8>  \ a record's head and path lines, as lon
    [: SC-CHECK ;] CMD:WITH-COMMAND ;
 
 : SC-WANT+ ( str -- ) SC-WANT @ VEC:APPEND ;
-: SC-WANT-C ( n -- ) SC-WANT @ VEC:PUSH c! ;
+: SC-WANT-C ( u8 -- ) SC-WANT @ VEC:PUSH c! ;
 \ The gutter before `-->` is as wide as PLACE's line number.
 : SC-GUTTER ( str -- ) {: p:str :}
    1 BEGIN p STR:DATA over + c@ $3A <> WHILE 32 SC-WANT-C 1 + REPEAT drop ;

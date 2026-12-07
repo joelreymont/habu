@@ -85,7 +85,7 @@ create TAIL TAIL-BYTES allot
 
 : TAIL! ( -- )
    TAIL-BYTES 0 ?do
-      [char] d i 1 + SEG-BYTES 1 + mod 0= if drop [char] / then TAIL i + c!
+      [char] d i 1 + SEG-BYTES 1 + mod 0= if drop [char] / then >U8 TAIL i + c!
    loop ;
 
 : SETUP ( -- )
@@ -171,7 +171,7 @@ create WANT IO-CAP allot variable WANT-U
 
 : DIGITS+ ( n -- ) {: v:n :}
    v 10 >= if v 10 / recurse then
-   v 10 mod [char] 0 + WANT WANT-U @ + c!  1 WANT-U +! ;
+   v 10 mod [char] 0 + >U8 WANT WANT-U @ + c!  1 WANT-U +! ;
 
 : GONE-WANT! ( -- )
    0 WANT-U !

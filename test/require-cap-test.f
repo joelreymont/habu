@@ -27,7 +27,7 @@ variable EXITED?
 
 : FORGE-C ( n -- ) {: c:n :}
    FORGE-U @ 1+ FORGE-CAP > if s" require-cap: forge overflow" EXIT-STATUS:FAILURE die then
-   c FORGE-BUF FORGE-U @ + c!
+   c >U8 FORGE-BUF FORGE-U @ + c!
    FORGE-U @ 1+ FORGE-U ! ;
 
 : FORGE-APPEND ( str -- ) {: s:str :}

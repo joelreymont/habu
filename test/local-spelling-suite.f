@@ -23,7 +23,7 @@ variable REV                   \ the variable the incident fetched through
 create OUT 64 allot
 variable OUT-N
 
-: PUTC ( n -- ) {: c:n :}
+: PUTC ( u8 -- ) {: c:u8 :}
    c OUT OUT-N @ + c!
    OUT-N @ 1 + OUT-N ! ;
 

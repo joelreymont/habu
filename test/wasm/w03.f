@@ -22,7 +22,7 @@ BODY-CAP BUFFER: BODY-BUF
 variable BODY-U
 
 : B, ( n -- )
-   BODY-BUF BODY-U @ + c!  1 BODY-U +! ;
+   >U8 BODY-BUF BODY-U @ + c!  1 BODY-U +! ;
 
 : ROOM ( -- SPAN:span<u8> )
    BODY-BUF BODY-U @ +  BODY-CAP BODY-U @ -  SPAN:MAKE ;

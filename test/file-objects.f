@@ -532,7 +532,7 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
 : FLIP ( -- bool )
    A$ s" A" 0 FOUND? 0= if false exit then
    FOUND$ BYTES-A CAP FS:READ-ALL {: u:n :}
-   BYTES-A HEADER-BYTES + dup c@ $FF xor swap c!
+   BYTES-A HEADER-BYTES + dup c@ $FF xor >U8 swap c!
    FOUND$ BYTES-A u >str FS:WRITE-ALL  true ;
 
 \ After FOUND$'s edit the build stops with DATAERR, its record naming the object, which stays; once deleted,

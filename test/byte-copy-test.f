@@ -7,7 +7,7 @@ create ACTUAL CAP allot
 create EXPECT CAP allot
 
 : INIT ( -- )
-   CAP 0 ?do i 251 mod dup ACTUAL i + c! EXPECT i + c! loop ;
+   CAP 0 ?do i 251 mod >U8 dup ACTUAL i + c! EXPECT i + c! loop ;
 
 \ Deliberately bytewise: pin forward overlap semantics independently of chunks.
 : REFERENCE ( ^u8 ^u8 n -- ) {: src dst count :}
@@ -37,7 +37,7 @@ create BIG-DST LARGE 16 + allot
 
 : LARGE-CASE ( n n -- ) {: src-offset dst-offset :}
    LARGE 16 + 0 ?do
-      i 251 mod BIG-SRC i + c! 253 BIG-DST i + c!
+      i 251 mod >U8 BIG-SRC i + c! 253 BIG-DST i + c!
    loop
    BIG-SRC src-offset + BIG-DST dst-offset + LARGE BYTE-COPY
    BIG-SRC src-offset + LARGE >str

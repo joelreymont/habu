@@ -98,7 +98,7 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
 
 : FX+C ( n -- ) {: c:n :}
    FX-U @ 1 + FX-CAP > IF E-STR-CAPACITY throw THEN
-   c FX FX-U @ + c!  FX-U @ 1 + FX-U ! ;
+   c >U8 FX FX-U @ + c!  FX-U @ 1 + FX-U ! ;
 
 \ PATH with every link resolved: the checker names a required file so, and
 \ --verify-only its subject too.

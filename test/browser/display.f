@@ -165,11 +165,11 @@ TYPED-VARIABLE SHOWN held
 
 : U16! ( n ^u8 -- )
    {: bits:n dst:^ :}
-   2 0 do bits i 8 * rshift $FF and dst i + c! loop ;
+   2 0 do bits i 8 * rshift >U8 dst i + c! loop ;
 
 : U32! ( n ^u8 -- )
    {: bits:n dst:^ :}
-   4 0 do bits i 8 * rshift $FF and dst i + c! loop ;
+   4 0 do bits i 8 * rshift >U8 dst i + c! loop ;
 
 : SECTION! ( -- )
    \ The plane 1, 0, 0, 0.5 as f32 bits, then the cap's colour c03060 and 0.
@@ -274,8 +274,8 @@ TYPED-VARIABLE SHOWN held
    \ Instance r's colour $rrggbb, metallic and roughness.
    {: r:n rgb:n metal:n rough:n :}
    INSTANCE-BUF r 72 * + {: at:^ :}
-   rgb 16 rshift at 64 + c!  rgb 8 rshift $FF and at 65 + c!
-   rgb $FF and at 66 + c!  metal at 68 + U16!  rough at 70 + U16! ;
+   rgb 16 rshift >U8 at 64 + c!  rgb 8 rshift >U8 at 65 + c!
+   rgb >U8 at 66 + c!  metal at 68 + U16!  rough at 70 + U16! ;
 
 : IDENTITY ( -- )
    $3F800000 MATRIX U32!  $3F800000 MATRIX 20 + U32!
@@ -463,7 +463,7 @@ TYPED-VARIABLE SHOWN held
 
 : CHAR+ ( n -- )
    ECHO-U @ ECHO-CAP >= if -1 throw then
-   ECHO-BUF ECHO-U @ + c!  1 ECHO-U +! ;
+   >U8 ECHO-BUF ECHO-U @ + c!  1 ECHO-U +! ;
 
 : HEX, ( n -- )
    dup 10 < if [char] 0 + else 10 - [char] a + then CHAR+ ;
@@ -556,9 +556,9 @@ TYPED-VARIABLE SHOWN held
    dup [char] a >= if [char] a - 10 + else [char] 0 - then ;
 
 \ Byte k of the hex digits after "fit ".
-: HEX-BYTE ( n -- n )
+: HEX-BYTE ( n -- u8 )
    {: k:n :}
-   k 2 * 4 + BYTE@ NIBBLE 4 lshift  k 2 * 5 + BYTE@ NIBBLE or ;
+   k 2 * 4 + BYTE@ NIBBLE 4 lshift  k 2 * 5 + BYTE@ NIBBLE or >U8 ;
 
 \ The matrix into VIEW, then the plane and casters' box into PLANE.
 : FIT-READ ( -- )

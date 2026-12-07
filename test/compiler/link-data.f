@@ -262,7 +262,7 @@ HB-TARGET-LINUX? 0= [if]
 \ The kernel object with a code byte flipped, written to flipped.
 : FLIPPED ( -- )
    HB-BUILD-CORE:KERNEL$ FILE-BYTES {: f:str :}
-   48 FIRST-LINK c@ $ff xor 48 FIRST-LINK c!
+   48 FIRST-LINK c@ $ff xor >U8 48 FIRST-LINK c!
    s" flipped" PROG$ f FS:WRITE-ALL  FIRST-LINK-RELEASE ;
 
 create SHA-CTX SHA256-CTX-BYTES allot

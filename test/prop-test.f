@@ -66,7 +66,7 @@ create CBUF PBUF-CAP allot  variable CBUF-U   \ the composition's three defs
    s STR:DATA CBUF CBUF-U @ + s STR:LEN BYTE-COPY
    CBUF-U @ s STR:LEN + CBUF-U ! ;
 : BD  ( n -- ) {: digit:n :}
-   digit 48 + BBUF BLEN @ + c!
+   digit 48 + >U8 BBUF BLEN @ + c!
    BLEN @ 1+ BLEN ! ;
 variable TFLAG                             \ sig element type: 0 = i64 (concrete), 1 = n (generic)
 : PTY  ( n -- ) {: count:n :}
@@ -75,7 +75,7 @@ variable TFLAG                             \ sig element type: 0 = i64 (concrete
       1+
    repeat drop ;
 : PC   ( n -- ) {: c:n :}
-   c PBUF PBUF-U @ + c!
+   c >U8 PBUF PBUF-U @ + c!
    PBUF-U @ 1+ PBUF-U ! ;
 : PBUF$ ( -- str )  PBUF PBUF-U @ >str ;
 
@@ -85,7 +85,7 @@ TYPED-VARIABLE LOC? bool                   \ inputs bound as locals a/b/c at the
 TYPED-VARIABLE VALID bool                  \ the model's merges, leaves and exits so far agree
 variable EXD                               \ the depth every exit leaves, or -1 before one
 : BLET  ( n -- ) {: idx:n :}
-   idx 97 + BBUF BLEN @ + c!
+   idx 97 + >U8 BBUF BLEN @ + c!
    BLEN @ 1+ BLEN !
    s"  " PROP-B+ ;
 \ Emit a mid-body local round-trip `{: zN :} zN` (net-0, needs DEP>=1).

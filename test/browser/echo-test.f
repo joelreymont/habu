@@ -153,7 +153,7 @@ DYNAMIC-BUFFER PAYLOAD u8
 : LARGE-CASE ( -- )
    PAGE-BYTES 8 * 13 + {: u:n :}
    u PAYLOAD-RESERVE
-   u 0 ?do  i  i 509 / +  $FF and  i PAYLOAD c!  loop
+   u 0 ?do  i  i 509 / +  >U8  i PAYLOAD c!  loop
    0 PAYLOAD u >str s" large.bin" FILE!
    HOST-OPEN  200 s" large.bin" ANSWER+  s" --pointer" 0 0 1 AT+  s" --pointer" 1279 719 1 AT+
    HOST SUCCEEDED

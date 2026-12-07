@@ -47,7 +47,7 @@ variable INFLATE-LIMIT
 
 
 : SAY-C ( n -- )
-   TEXT TEXT-U @ + c! TEXT-U @ 1+ TEXT-U ! ;
+   >U8 TEXT TEXT-U @ + c! TEXT-U @ 1+ TEXT-U ! ;
 
 
 : DIGITS ( n -- )
@@ -73,7 +73,7 @@ variable INFLATE-LIMIT
 : TEXT-RECORD ( -- )
    3 TEXT BYTES>N TEXT-U @ 0 RECORD ;
 
-: SPAN-C ( n -- )
+: SPAN-C ( u8 -- )
    SPAN SPAN-U @ + c! SPAN-U @ 1+ SPAN-U ! ;
 
 
@@ -83,7 +83,7 @@ variable INFLATE-LIMIT
 
 
 : SPAN-CELL ( n -- )
-   8 0 do dup $FF and SPAN-C 8 rshift loop drop ;
+   8 0 do dup >U8 SPAN-C 8 rshift loop drop ;
 
 
 \ An rpc's span: the method's u64 length, the method, then the params.

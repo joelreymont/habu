@@ -37,7 +37,7 @@ variable GE-ARGV-U
 
 : GE-ARGV-C ( n -- ) {: c:n :}
    GE-ARGV-U @ 1 + GE-SRC-CAP > if E-STR-CAPACITY throw then
-   c GE-ARGV-BUF GE-ARGV-U @ + c!
+   c >U8 GE-ARGV-BUF GE-ARGV-U @ + c!
    GE-ARGV-U @ 1+ GE-ARGV-U ! ;
 
 : GE-ARGV+ ( str -- ) {: s:str :}
@@ -213,7 +213,7 @@ variable GE-ARGV-U
    c 0 < if E-STR-BOUNDS throw then
    c STR:BYTE-MAX > if E-STR-BOUNDS throw then
    GE-SRC-U @ 1 + GE-SRC-CAP > if E-STR-CAPACITY throw then
-   c GE-SRC-BUF GE-SRC-U @ + c!
+   c >U8 GE-SRC-BUF GE-SRC-U @ + c!
    GE-SRC-U @ 1+ GE-SRC-U ! ;
 
 : GE-SRC-U+ ( n -- ) {: n:n :}

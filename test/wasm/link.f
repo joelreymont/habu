@@ -247,7 +247,7 @@ $7FFFFFFFFFFFFFFF constant MAX-N
 IMAGE-LEN BUFFER: IMAGE-BUF            \ byte i holds i
 
 : IMAGE-FILL ( -- )
-   IMAGE-LEN 0 do  i IMAGE-BUF i + c!  loop ;
+   IMAGE-LEN 0 do  i >U8 IMAGE-BUF i + c!  loop ;
 
 \ Kernels 0 and 1 hold a data and a code address, 2 and 3 are slots 2 and 1,
 \ and slot 0 holds none; the image's cells at 0 and at its last eight bytes

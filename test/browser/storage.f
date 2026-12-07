@@ -42,7 +42,7 @@ variable TYPED-N
    kind FIELD,  a FIELD,  b FIELD,  c FIELD, ;
 
 : CHAR+ ( n -- )
-   TEXT TEXT-U @ + c!  TEXT-U @ 1+ TEXT-U ! ;
+   >U8 TEXT TEXT-U @ + c!  TEXT-U @ 1+ TEXT-U ! ;
 
 : DIGITS ( n -- )
    {: n:n :}

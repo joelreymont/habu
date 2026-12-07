@@ -34,14 +34,14 @@ FUNCTION: PAGE-SIZE getpagesize ( -- i32 ) ;FUNCTION
 
 : U32! ( n ^u8 -- ) {: value:n at:^ :}
    4 0 do
-      value i 8 * rshift $FF and at i + c!
+      value i 8 * rshift >U8 at i + c!
    loop ;
 
 \ sock_filter is {u16 code, u8 jt, u8 jf, u32 k}.
-: INSN ( n n n n n -- ) {: idx:n code:n jt:n jf:n k:n :}
+: INSN ( n n u8 u8 n -- ) {: idx:n code:n jt:u8 jf:u8 k:n :}
    FILTER idx 8 * + {: at:^ :}
-   code $FF and at c!
-   code 8 rshift $FF and at 1 + c!
+   code >U8 at c!
+   code 8 rshift >U8 at 1 + c!
    jt at 2 + c!
    jf at 3 + c!
    k at 4 + U32! ;

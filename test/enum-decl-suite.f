@@ -927,7 +927,7 @@ variable LI
 : SRC$ ( -- str ) SRC-BUF SRC-U @ >str ;
 : PUT-C ( n -- ) {: c:n :}
    SRC-U @ SRC-CAP >= IF s" enum-decl-suite: long-enum buffer overflow" EXIT-STATUS:FAILURE die THEN
-   c SRC-BUF SRC-U @ + c!  SRC-U @ 1 + SRC-U ! ;
+   c >U8 SRC-BUF SRC-U @ + c!  SRC-U @ 1 + SRC-U ! ;
 : PUT$ ( str -- ) {: s:str :}
    0 LI !
    BEGIN LI @ s STR:LEN < WHILE  s STR:DATA LI @ + c@ PUT-C  LI @ 1 + LI !  REPEAT ;

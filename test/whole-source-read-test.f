@@ -44,7 +44,7 @@ DYNAMIC-BUFFER READ-BUF u8
    ROOT$ s" subject.f" SUBJECT FS:JOIN-PATH SUBJECT-U !
    ROOT$ s" missing.f" MISSING FS:JOIN-PATH MISSING-U !
    TEXT-LEN 0 ?do
-      i 64 mod 63 = if $0a else i 26 mod [char] a + then TEXT i + c!
+      i 64 mod 63 = if $0a else i 26 mod [char] a + then >U8 TEXT i + c!
    loop
    SUBJECT$ TEXT TEXT-LEN >str FS:WRITE-ALL ;
 

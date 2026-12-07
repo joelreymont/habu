@@ -67,14 +67,14 @@ WANT-CAP BUFFER: WANT-BUF
 variable WANT-N
 variable SKIP-AT
 
-: WANT-BYTE ( n -- ) {: b:n :}
+: WANT-BYTE ( u8 -- ) {: b:u8 :}
    WANT-N @ WANT-CAP >= if E-BUF-BOUNDS throw then
    b WANT-BUF WANT-N @ + c!
    WANT-N @ 1+ WANT-N ! ;
 
 : WANT-TEXT ( str -- ) {: s:str :}  s STR:LEN 0 ?do  s STR:DATA i + c@ WANT-BYTE  loop ;
 
-: HEX-CHAR ( n -- n ) {: d:n :}  s" 0123456789abcdef" STR:DATA d + c@ ;
+: HEX-CHAR ( n -- u8 ) {: d:n :}  s" 0123456789abcdef" STR:DATA d + c@ ;
 
 \ A value: sixteen lowercase digits, the most significant first.
 : VALUE-LINE ( n -- ) {: v:n :}

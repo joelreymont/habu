@@ -17,8 +17,8 @@ CAST: R>BITS ( r -- n )
 CAST: BITS>R ( n -- r )
 
 \ The byte FILL-ROOM puts at offset off from MID.
-: PATTERN ( n -- n ) {: off:n :}
-   off 167 * off 8 rshift xor 13 + $FF and ;
+: PATTERN ( n -- u8 ) {: off:n :}
+   off 167 * off 8 rshift xor 13 + >U8 ;
 
 : FILL-ROOM ( -- )
    BYTES {: a:^u8 :}
@@ -74,7 +74,7 @@ CAST: BITS>R ( n -- r )
    off 1- KEPT  off w + KEPT
    FILL-ROOM ;
 
-: STORES-1 ( n ^u8 -- ) {: v:n p:^u8 :}
+: STORES-1 ( u8 ^u8 -- ) {: v:u8 p:^u8 :}
    v p 0 + c!  v p 0 1 STORED
    v p 1 + c!  v p 1 1 STORED
    v p 4095 + c!  v p 4095 1 STORED

@@ -36,7 +36,7 @@ variable PST-LEVEL
    units 0 ?do s"  2 0 ?do loop" PST+ loop  s"  ;" PST+ ;
 
 : PST-DIGIT! ( n n -- ) {: k:n off:n :}
-   k 10 mod [char] 0 + PST-SRC off + c! ;
+   k 10 mod [char] 0 + >U8 PST-SRC off + c! ;
 
 : PST-DEF ( -- n )
    PST-N @ {: k:n :}

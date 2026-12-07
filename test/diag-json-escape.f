@@ -36,7 +36,7 @@ TYPED-VARIABLE READER-STORAGE JSON:cursor
    s STR:DATA WANT-BUF WANT-U @ + s STR:LEN BYTE-COPY
    WANT-U @ s STR:LEN + WANT-U ! ;
 : WANT-C ( n -- ) {: c:n :}
-   c WANT-BUF WANT-U @ + c!  WANT-U @ 1 + WANT-U ! ;
+   c >U8 WANT-BUF WANT-U @ + c!  WANT-U @ 1 + WANT-U ! ;
 : WANT$ ( -- str ) WANT-BUF WANT-U @ >str ;
 
 \ The byte sits between the type names n and jesc-nosuch, so an escape that

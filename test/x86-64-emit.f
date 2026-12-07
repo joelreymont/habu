@@ -69,7 +69,7 @@ variable WANT-N
 : E+ ( str -- ) {: es:str :}
    es STR:LEN 2 / 0 ?do
       WANT-N @ WANT-CAP >= if E-BUF-BOUNDS throw then
-      es STR:DATA i HEX-BYTE WANT WANT-N @ + c!
+      es STR:DATA i HEX-BYTE >U8 WANT WANT-N @ + c!
       WANT-N @ 1 + WANT-N !
    loop ;
 

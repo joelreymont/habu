@@ -7,7 +7,7 @@ SCRATCH-VARIABLE VAR
 TYPED-VARIABLE TVAR n SCRATCH-ONLY
 1 TYPED-BUFFER TBUF n SCRATCH-ONLY
 public
-: STORE ( n -- ) dup SLOT ! dup VAR ! dup BUF c! dup TVAR ! 0 TBUF ! ;
+: STORE ( n -- ) dup SLOT ! dup VAR ! dup >U8 BUF c! dup TVAR ! 0 TBUF ! ;
 : FETCH ( -- n ) SLOT @ ;
 : VAR-FETCH ( -- n ) VAR @ ;
 : BUF-FETCH ( -- n ) BUF c@ ;

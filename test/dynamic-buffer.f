@@ -140,7 +140,7 @@ variable DB-EVAL-U
    QUADS-RELEASE ;
 
 \ Element i of LETTERS read and written as a byte, apart from `@` and `!`.
-: LETTER ( n -- n ) $C1 + ;
+: LETTER ( n -- u8 ) $C1 + >U8 ;
 : LETTER-MISSES ( n n -- n ) {: from:n to:n :}
    0 to from ?do i LETTERS byte-view c@ i LETTER <> if 1+ then loop ;
 

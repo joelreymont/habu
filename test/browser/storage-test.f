@@ -64,7 +64,7 @@ DYNAMIC-BUFFER PAYLOAD u8
 : PAYLOAD! ( -- n )
    WPROF:PAGE-BYTES 8 * 13 + {: u:n :}
    u PAYLOAD-RESERVE
-   u 0 ?do i i 509 / + $FF and i PAYLOAD c! loop
+   u 0 ?do i i 509 / + >U8 i PAYLOAD c! loop
    FILE FILE-U @ >str 0 PAYLOAD u >str FS:WRITE-ALL
    0 PAYLOAD u >str SUM ;
 

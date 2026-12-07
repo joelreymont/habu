@@ -32,7 +32,7 @@ TASK:MIN-STACK TASK:TASK WORKER-C
 
 : FOREIGN-CELL ( n -- ^^u8 ) cells FOREIGN + 0 ptr-field ;
 
-: ACQUIRE ( n -- ) {: id:n :}
+: ACQUIRE ( u8 -- ) {: id:u8 :}
    8 MEM:BYTES-ALLOC-LEN MEM:ALLOC-BYTES {: p:^ size:NUM:alloc-byte-len :}
    id p c!
    p id FOREIGN-CELL !
@@ -86,7 +86,7 @@ TASK:MIN-STACK TASK:TASK WORKER-C
 : MARK ( C2-MEM:owner<p,i,a> mut-view<p,p,b,u8> n -- C2-MEM:owner<p,i,a> )
    >r
    0 C2-MEM:MUT-BYTE@ swap 0 T=
-   0 r> C2-MEM:MUT-BYTE! C2-MEM:PUBLISH drop ;
+   0 r> >U8 C2-MEM:MUT-BYTE! C2-MEM:PUBLISH drop ;
 
 : ALLOC-ID ( C2-MEM:owner<p,i,a> n -- C2-MEM:owner<p,i,a> )
    >r 16 MEM:BYTES-ALLOC-LEN [: DISPOSE ;] C2-MEM:ALLOC-DISPOSE r> MARK ;

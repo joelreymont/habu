@@ -387,7 +387,7 @@ $7FFFFFFFFFFFFFFF ZEQ 0 T=  $7FFFFFFFFFFFFFFF ZEQ-K 0 T=  $7FFFFFFFFFFFFFFF ZLT 
 1 2 3 4 2over 2 T= 1 T= 4 T= 3 T= 2 T= 1 T=
 depth 0 T=
 1 2 depth 2 T= 2 T= 1 T=
-: TDEPTH ( i64 i64 -- i64 i64 i64 ) depth ;
+: TDEPTH ( i64 i64 -- i64 i64 n ) depth ;
 3 4 TDEPTH 2 T= 4 T= 3 T=
 8 cell+ 16 T=
 8 char+ 9 T=
@@ -455,7 +455,7 @@ TRS2@ 6 T=
 : TEXIT ( n -- n ) dup 5 > if drop 99 exit then 1 + ;
 3 TEXIT 4 T=
 7 TEXIT 99 T=
-: FIB ( i64 -- i64 ) dup 2 < if drop 1 exit then dup 1- recurse swap 2 - recurse + ;
+: FIB ( n -- n ) dup 2 < if drop 1 exit then dup 1- recurse swap 2 - recurse + ;
 10 FIB 89 T=
 
 : TLOC ( n n -- n ) {: a:n b:n :} a b + ;
@@ -1006,7 +1006,7 @@ variable LOCG-U
    LOCG-U @ LOCG-CAP >= if
       s" engine-suite: generated definition too long" EXIT-STATUS:FAILURE die
    then
-   LOCG-BUF LOCG-U @ + c!  LOCG-U @ 1 + LOCG-U ! ;
+   >U8 LOCG-BUF LOCG-U @ + c!  LOCG-U @ 1 + LOCG-U ! ;
 : LOCG+ ( str -- )
    {: s:str :}
    0 begin dup s STR:LEN < while  dup s STR:DATA + c@ LOCG-C  1 + repeat drop ;
@@ -1676,7 +1676,7 @@ variable ES-FA  variable ES-FB
 : ES-SFZ! ( str n -- ) {: s:str off:n :}
    0 begin dup s STR:LEN < while  dup s STR:DATA + c@  over off + ES-SFZ + c!  1 + repeat drop
    0 ES-SFZ off s STR:LEN + + c! ;
-: ES-SFDIGIT ( n n -- ) {: fd:n off:n :}  fd 48 +  ES-SFZ ES-SF-SCRIPT off + + c! ;
+: ES-SFDIGIT ( n n -- ) {: fd:n off:n :}  fd 48 + >U8  ES-SFZ ES-SF-SCRIPT off + + c! ;
 : ES-SFSETUP ( -- )
    s" /bin/sh" 0 ES-SFZ!  s" -c" 8 ES-SFZ!
    ES-SFZ ES-ADDR ES-SFARGV !

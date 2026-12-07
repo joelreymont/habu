@@ -50,7 +50,7 @@ variable STAGED-LEN
    s STR:LEN 2 / {: k:n :}
    CANARY STAGED SPAN:FILL
    k 0 ?do
-      s STR:DATA i 2 * + c@ NIBBLE 4 lshift s STR:DATA i 2 * + 1+ c@ NIBBLE or STAGED i SPAN:U8!
+      s STR:DATA i 2 * + c@ NIBBLE 4 lshift s STR:DATA i 2 * + 1+ c@ NIBBLE or >U8 STAGED i SPAN:U8!
    loop
    k STAGED-LEN ! ;
 

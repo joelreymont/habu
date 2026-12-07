@@ -34,7 +34,7 @@ DYNAMIC-BUFFER ANSWER u8              \ the last answer's body
    kind FIELD,  a FIELD,  b FIELD,  c FIELD, ;
 
 : CHAR+ ( n -- )
-   TEXT TEXT-U @ + c!  TEXT-U @ 1+ TEXT-U ! ;
+   >U8 TEXT TEXT-U @ + c!  TEXT-U @ 1+ TEXT-U ! ;
 
 : SAY ( str -- )
    {: t:str :}
