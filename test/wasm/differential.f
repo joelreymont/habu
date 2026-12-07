@@ -397,8 +397,8 @@ S\" 2\ntwo 2\nthree 3\none 1\n" ROW
 \ Core byte copying is forward, including when the destination overlaps the
 \ source by less than a cell. A memmove-style provider prints different bytes.
 s" WBYTES:STEP"
-S\" package WBYTES\nprivate\n16 BUFFER: B\npublic\n: STEP ( -- )\n   s\" 0123456789\" str> drop B 10 BYTE-COPY\n   B B 2 + 8 BYTE-COPY\n   B 10 >str type cr ;\n;package\n"
-S\" 0101010101\n" ROW
+S\" package WBYTES\nprivate\n16 BUFFER: B\npublic\n: STEP ( -- )\n   s\" 0123456789\" str> drop B 10 BYTE-COPY\n   B B 2 + 8 BYTE-COPY\n   B 10 >str type cr\n   s\" 0123456789\" str> drop B 10 BYTE-COPY\n   B 2 + B 8 BYTE-COPY\n   B 10 >str type cr ;\n;package\n"
+S\" 0101010101\n2345678989\n" ROW
 
 \ Number text written, parsed and read from JSON answers alike on native and Wasm.
 s" WNUM:STEP"

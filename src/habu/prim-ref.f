@@ -261,4 +261,8 @@ public
 : COUNTED$ ( ^u8 -- str )       \ count
    dup char+ swap c@ >str ;
 
+: BYTEWISE-COPY ( ^u8 ^u8 n -- ) {: src:^ dst:^ count:n :}   \ copy-forward
+   count 0 <= if exit then
+   count 0 ?do  src i + c@  dst i + c!  loop ;
+
 ;package

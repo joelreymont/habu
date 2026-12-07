@@ -70,6 +70,13 @@ using WCODE
 4 constant L-QLEN
 5 constant L-IDX
 
+\ ---- byte copy
+\ Past sp, each an i64: the source, the destination, the count and the index.
+2 constant L-SRC
+3 constant L-DST
+4 constant L-COUNT-BYTES
+5 constant L-AT
+
 \ ---- emit, write and die
 \ Past the allocator's locals: the i64 bytes a stream must take, then its length
 \ and its address before it grows, each an i32.
@@ -559,6 +566,35 @@ variable BUF-U
    2 POP-CELLS,  DONE, ;
 
 
+\ ---- byte copy
+\ copy-forward ( ^u8 ^u8 n -- ). memory.copy copies as through a temporary, unlike
+\ the forward copy when 0 < dst - src < count: unsigned dst - src < count loops.
+: COPY-BODY ( -- )
+   2 U32,  1 U32,  I32 B,  4 U32,  I64 B,
+   0 SP-AT,
+   L-SP GET,  OP-I64-LOAD ALIGN-64 2 SCELL MEM,  L-SRC SET,
+   L-SP GET,  OP-I64-LOAD ALIGN-64 1 SCELL MEM,  L-DST SET,
+   L-SP GET,  OP-I64-LOAD ALIGN-64 0 SCELL MEM,  L-COUNT-BYTES SET,
+   BLOCK,
+      L-COUNT-BYTES GET,  0 I64,  OP-I64-LE-S B,  0 BR-IF,
+      L-DST GET,  L-SRC GET,  OP-I64-SUB B,  L-COUNT-BYTES GET,  OP-I64-LT-U B,  IF,
+         BLOCK,
+            LOOP,
+               L-AT GET,  L-COUNT-BYTES GET,  OP-I64-GE-S B,  1 BR-IF,
+               L-DST GET,  L-AT GET,  OP-I64-ADD B,  OP-I32-WRAP-I64 B,
+               L-SRC L-AT BYTE@,  OP-I64-STORE8 ALIGN-8 0 MEM,
+               L-AT GET,  1 I64,  OP-I64-ADD B,  L-AT SET,  0 BR,
+            OP-END B,
+         OP-END B,
+      OP-ELSE B,
+         L-DST GET,  OP-I32-WRAP-I64 B,  L-SRC GET,  OP-I32-WRAP-I64 B,
+         L-COUNT-BYTES GET,  OP-I32-WRAP-I64 B,
+         OP-MISC B,  MISC-MEMORY-COPY U32,  MEMORY-0 B,  MEMORY-0 B,
+      OP-END B,
+   OP-END B,
+   3 POP-CELLS,  DONE, ;
+
+
 \ ---- emit, write and die
 : STREAM-LOCALS, ( -- )  3 U32,  8 U32,  I32 B,  5 U32,  I64 B,  2 U32,  I32 B, ;
 
@@ -885,6 +921,8 @@ public
    name s" mremap" STR:=CI if REMAP-BODY BODY$ true exit then
    \ ---- env-match
    name s" env-match" STR:=CI if ENV-MATCH-BODY BODY$ true exit then
+   \ ---- byte copy
+   name s" copy-forward" STR:=CI if COPY-BODY BODY$ true exit then
    \ ---- throw, die and execute
    name s" throw" STR:=CI if THROW-BODY BODY$ true exit then
    name s" die" STR:=CI if DIE-BODY BODY$ true exit then

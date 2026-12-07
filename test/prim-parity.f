@@ -32,6 +32,7 @@ $8000000000000000 constant MIN-N
 
 create FIX-CELLS 4 cells allot
 $20 BUFFER: FIX-BYTES                   \ byte fixture for the offset entries
+$40 BUFFER: FIX-COPY                    \ byte fixture for the `copy-forward` entry
 4 PTR-U8-TABLE FIX-PTRS                 \ pointer table for the `ptr-field` entry
 create COVERED PRIM-SPEC:COUNT allot
 create SUBJ-BUF SUBJ-CAP allot
@@ -334,6 +335,14 @@ $3A constant COLON-B
 : ODD-BYTES ( n -- n ) {: u:n :}
    0 u 0 DO FIX-BYTES 1+ I + c@ I 8 * lshift or LOOP ;
 
+\ `copy-forward`, private to BYTES, runs as BYTE-COPY: v bytes 1 and then 8 bytes
+\ on (arm64's byte and cell loops), answered as the fixture's FNV-1a hash.
+: COPY-FILL ( -- )
+   $40 0 DO I 1+ FIX-COPY I + c! LOOP ;
+
+: COPY-HASH ( -- n )
+   $CBF29CE484222325  $40 0 DO FIX-COPY I + c@ xor $100000001B3 * LOOP ;
+
 \ A store/fetch pair round-trips the case value over the file's own fixtures and
 \ covers both entries. `PTR>N` reads no memory: the value is a byte offset into
 \ FIX-CELLS, answered back as the number less FIX-CELLS's own distance from
@@ -352,11 +361,13 @@ $3A constant COLON-B
    ns s" byte-view" STR:= IF v FIX-CELLS ! FIX-CELLS byte-view c@ EXIT THEN
    ns s" cell-view" STR:= IF v FIX-BYTES cell-view ! FIX-BYTES cell-view @ EXIT THEN
    ns s" PTR>N"     STR:= IF FIX-CELLS v + PTR>N  FIX-CELLS NULL-PTR - - EXIT THEN
+   ns s" copy-forward" STR:= IF COPY-FILL  FIX-COPY FIX-COPY 1+ v BYTE-COPY  FIX-COPY $20 + FIX-COPY $28 + v BYTE-COPY  COPY-HASH EXIT THEN
    s" memory" ns NO-ARM ;
 
 : MEM-REF ( n str -- n ) {: v:n ns:str :}
    ns s" +!"    STR:= IF v FIX-CELLS ! BUMP FIX-CELLS PRIM-REF:ADD-TO FIX-CELLS @ EXIT THEN
    ns s" count" STR:= IF v FIX-BYTES c! FIX-BYTES PRIM-REF:COUNTED$ STR:LEN EXIT THEN
+   ns s" copy-forward" STR:= IF COPY-FILL  FIX-COPY FIX-COPY 1+ v PRIM-REF:BYTEWISE-COPY  FIX-COPY $20 + FIX-COPY $28 + v PRIM-REF:BYTEWISE-COPY  COPY-HASH EXIT THEN
    s" memory reference" ns NO-ARM ;
 
 \ Pointer columns are offsets into FIX-BYTES, or into FIX-PTRS for `ptr-field`;

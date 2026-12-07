@@ -473,6 +473,9 @@ EPPRIM: LE u16@ PE-PTR-U8 PE-IN PE-N PE-OUT ECLOSE-PRIVATE
 EPPRIM: LE u32@ PE-PTR-U8 PE-IN PE-N PE-OUT ECLOSE-PRIVATE
 EPPRIM: LE u16! PE-N PE-IN PE-PTR-U8 PE-IN ECLOSE-PRIVATE
 EPPRIM: LE u32! PE-N PE-IN PE-PTR-U8 PE-IN ECLOSE-PRIVATE
+\ Source, destination, count: byte i is written after bytes 0..i-1, so a destination
+\ inside the source repeats written bytes, unlike memmove; a count <= 0 copies none.
+EPPRIM: BYTES copy-forward PE-PTR-U8 PE-IN PE-PTR-U8 PE-IN PE-N PE-IN REF PRIM-REF:BYTEWISE-COPY ECLOSE-PRIVATE
 \ The address as a number, for a distance or a hash; the way back is a
 \ package's private `CAST:`.
 EPRIM: PTR>N      PE-PTR-A-ADDR PE-IN PE-N PE-OUT EPRIM;

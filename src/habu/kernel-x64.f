@@ -3341,6 +3341,15 @@ SHA256-TABLE-FILL
    none X64CODE:LBL,  X64ASM:RDX ZERO-REG,
    done X64CODE:LBL,  X64ASM:RDX PUSH, ;
 
+\ copy-forward ( ^u8 ^u8 n -- ) source, destination, count. rep movsb moves
+\ upward byte by byte: the direction flag starts clear and nothing emits std.
+: COPY-FORWARD-BODY ( -- )
+   X64CODE:LBL {: done:label :}
+   RCX POP,  RDI POP,  RSI POP,
+   RCX RCX ASM-SINK ENC-TEST-RR  C-LE done JCC,
+   ASM-SINK ENC-REP-MOVSB
+   done X64CODE:LBL, ;
+
 : SCOPE-ROWS, ( -- )
    MARK-BODY,
    s" xt!" [:
@@ -3364,6 +3373,7 @@ SHA256-TABLE-FILL
       RAX RCX MEM-AT ASM-SINK ENC-MOV-MR ;] PRIM
    s" record-facts!" [: RECORD-FACTS-BODY ;] PRIM
    s" sha256-blocks" [: SHA256-BLOCKS-BODY ;] PRIM
+   s" copy-forward" [: COPY-FORWARD-BODY ;] PRIM
    s" tick-order@" [: RAX ZERO-REG,  RAX PUSH,  RAX PUSH, ;] PRIM ;
 
 public

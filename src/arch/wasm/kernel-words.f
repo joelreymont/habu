@@ -45,25 +45,6 @@ public
 
 : NIL ( -- ^n ) 0 ZERO>PTR ;
 
-\ src/core/bytes.f is below the rewind mark. Keep its forward-copy behavior,
-\ including a narrow overlap where written bytes become later source bytes.
-: COPY-LEN ( ^u8 ^u8 len -- ) {: src:^ dst:^ u:len :}
-   u LEN>N {: count:n :}
-   count 0 <= if exit then
-   0
-   dst src > dst src CELL + < and 0= if
-      count CELL / CELL * {: bulk:n :}
-      begin dup bulk < while
-         dup src + CELL-VIEW @ over dst + CELL-VIEW ! CELL +
-      repeat
-   then
-   begin dup count < while
-      dup src + c@ over dst + c! 1+
-   repeat drop ;
-
-: COPY-BYTES ( ^u8 ^u8 n -- )
-   >LEN COPY-LEN ;
-
 \ Wasm has no SHA-256 instructions, so no block is compressed here.
 : SHA-BLOCKS ( ^n ^u8 n -- n ) 2drop drop 0 ;
 

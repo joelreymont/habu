@@ -3633,6 +3633,19 @@ package ENGINE-EMIT
    none LBL,  15 0 MOVZ,
    done LBL,  15 G-PUSH ;
 
+\ copy-forward ( ^u8 ^u8 n -- ) source, destination, count. A cell step equals
+\ eight byte steps unless 0 < d < 8 for d = dst - src: unsigned d < 8 takes bytes.
+: BCOPYFORWARD ( -- )
+   LBL LBL LBL {: bulk:label tail:label done:label :}
+   C G-POP  B G-POP  A G-POP              \ x11 = count, x10 = destination, x9 = source
+   C 0 CMPI,  C-LE done BCOND,
+   12 B A SUB,  12 8 CMPI,  C-CC tail BCOND,
+   bulk LBL,  C 8 CMPI,  C-CC tail BCOND,
+   13 A 0 LDR,  13 B 0 STR,  A A 8 ADDI,  B B 8 ADDI,  C C 8 SUBI,  bulk B,
+   tail LBL,  C done CBZ,
+   13 A 0 LDRB,  13 B 0 STRB,  A A 1 ADDI,  B B 1 ADDI,  C C 1 SUBI,  tail B,
+   done LBL, ;
+
 \ macOS maps 16 KiB pages; Linux arm64 4, 16 or 64 KiB as AT_PAGESZ (6) says,
 \ the largest without it, so a count of pages never falls short.
 : BPAGEBYTES ( -- )
@@ -4062,6 +4075,7 @@ package ENGINE-EMIT
    s" wide-mark" ['] BWIDEMARK FPRIM
    s" record-facts!" ['] BRECFACTS FPRIM
    s" sha256-blocks" ['] BSHA256BLOCKS FPRIM
+   s" copy-forward" ['] BCOPYFORWARD FPRIM-L
    s" page-bytes" ['] BPAGEBYTES FPRIM-L
    s" policy-admit" ['] BPOLICYADMIT FPRIM
    s" policy-seal" ['] BPOLICYSEAL FPRIM
