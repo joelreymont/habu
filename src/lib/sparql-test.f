@@ -313,6 +313,18 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
 : ANSWER ( str str ^ARENA:arena -- ^VEC:vector<u8> ^VEC:vector<u8> )
    {: q:str bytes:str a:^ :} q bytes a STORE a ANSWER-ON ;
 
+\ The query's plan on the store as JSON, EXPLAIN given the options too.
+: PLAN-ON ( str str ^texts ^ARENA:arena -- ^VEC:vector<u8> )
+   {: options:str q:str store:^ a:^ :}
+   q T-LABEL
+   q a PREFIXED $ store a COMPILED TTRUE {: sql:^ :}
+   a TEXT-VEC {: text:^ :}
+   s" EXPLAIN (FORMAT JSON, " text VEC:APPEND
+   options text VEC:APPEND  s" ) " text VEC:APPEND
+   sql $ text VEC:APPEND
+   a TEXT-VEC {: plan:^ :}
+   text $ plan RUN TTRUE plan ;
+
 : EXPECT-IN ( str str ^ARENA:arena bool -- )
    {: q:str w:str a:^ ordered:bool :}
    q s" 1048576" a ANSWER {: sql:^ doc:^ :}
@@ -2388,8 +2400,8 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
 : UNMET-CHECK ( -- str )
    s" with got as (select b->'s'->>'value' s, b->'m'->>'value' m, b->'w'->>'value' w from jsonb_array_elements($1::jsonb->'results'->'bindings') b), o as (select i, 'urn:test:'||(100000+i) s, case when i%2=0 then 'urn:test:'||(100000+i) end m from generate_series(1,10000) i), want as (select s, m, i::text w from o where i%4=0 union all select s, s, null from o where i%3=0 and i<>6 union all select s, m, null from o where i%4<>0 and (i%3<>0 or i=6)) select concat_ws(' ', (select count(*) from got), (select count(*) from (select * from got except all select * from want) x), (select count(*) from (select * from want except all select * from got) y))" ;
 
-\ 10,000 nodes PostgreSQL estimates as one row (two equalities, 0.005 each) over
-\ indexed branches: a scan of met per outer row takes over 5 s; the deadline 2 s.
+\ PostgreSQL estimates the 10,000 nodes as one row (two equalities, 0.005 each),
+\ so it would find those with no row in met by a scan of met for each.
 : UNMET-ROWS-IN ( ^ARENA:arena -- )
    {: a:^ :}
    s" optional union of an underestimated outer set" T-LABEL
@@ -2405,13 +2417,19 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" create index on sparql_test.edge (s)" a SETTING
    s" create index on sparql_test.value (s)" a SETTING
    s" analyze sparql_test.edge, sparql_test.value" a SETTING
-   s" set local statement_timeout = '2s'" a SETTING
    s" SELECT ?s ?m ?w WHERE { ?s rdfs:label 'Unit' ; a t:12 OPTIONAL { ?s t:22 ?m } OPTIONAL { { ?s t:30 ?w } UNION { ?s t:21 ?m } FILTER(?s != t:100006) } }"
-   s" 16777216" a ANSWER nip {: doc:^ :}
+   s" 16777216" a STORE {: q:str store:^ :}
+   q store a ANSWER-ON nip {: doc:^ :}
    doc $ s" {" STR:STARTS-WITH? dup TTRUE 0= if doc $ type cr then
    a TEXT-VEC {: out:^ :}
    UNMET-CHECK doc $ out RUN-TEXT TTRUE
    out $ s" 10833 0 0" T$=
+   s" ANALYZE, TIMING OFF" q store a PLAN-ON {: plan:^ :}
+   a TEXT-VEC {: most:^ :}
+   \ The most rows a node of the plan makes and drops, over its loops.
+   s\" select ceil(max((select sum(v::numeric) from jsonb_each_text(n) e(k,v) where k='Actual Rows' or k like 'Rows Removed by %')*(n->>'Actual Loops')::numeric))::text from jsonb_path_query($1::jsonb,'strict $.** ? (exists(@.\"Actual Loops\"))') n"
+   plan $ most RUN-TEXT TTRUE
+   most $ JSON:PARSE JSON:>N 1000000 < dup TTRUE 0= if plan $ type cr then
    s" rollback" a SETTING
    s" vacuum sparql_test.node, sparql_test.edge, sparql_test.value" a SETTING ;
 
@@ -2442,26 +2460,29 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
 : UNMET-ROWS ( -- )
    [: UNMET-ROWS-IN ;] ARENA:WITH [: SHADOWED-ROWS-IN ;] ARENA:WITH ;
 
-\ The query answers ?v30 1; a server that plans 2^30 copies stops after 5 s.
+\ The query answers ?v14 1. PostgreSQL would copy a BIND it pulls up into each
+\ read, 2^14 in all, then fold them to a constant: only planning memory shows it.
 : CHAIN ( ^VEC:vector<u8> ^ARENA:arena -- )
    {: q:^ a:^ :}
-   s" set statement_timeout = '5s'" a SETTING
-   q $ s" {'head':{'vars':['v30']},'results':{'bindings':[{'v30':{'type':'literal','value':'1','datatype':'http://www.w3.org/2001/XMLSchema#integer'}}]}}"
+   q $ s" {'head':{'vars':['v14']},'results':{'bindings':[{'v14':{'type':'literal','value':'1','datatype':'http://www.w3.org/2001/XMLSchema#integer'}}]}}"
    a false EXPECT-IN
-   s" reset statement_timeout" a SETTING ;
+   s" MEMORY" q $ s" 1048576" a STORE a PLAN-ON {: plan:^ :}
+   a TEXT-VEC {: kb:^ :}
+   s" select $1::jsonb#>>'{0,Planning,Memory Used}'" plan $ kb RUN-TEXT TTRUE
+   kb $ JSON:PARSE JSON:>N 20000 < TTRUE ;
 
 \ BINDs of one group, and of groups each nested in the next.
 : CHAINS-IN ( ^ARENA:arena -- )
    {: a:^ :}
    a TEXT-VEC {: q:^ :}
-   s" SELECT ?v30 WHERE { VALUES ?v0 { 1 }" q VEC:APPEND
-   30 0 do q i +DOUBLE loop
+   s" SELECT ?v14 WHERE { VALUES ?v0 { 1 }" q VEC:APPEND
+   14 0 do q i +DOUBLE loop
    s"  }" q VEC:APPEND q a CHAIN
    a TEXT-VEC {: g:^ :}
-   s" SELECT ?v30 WHERE" g VEC:APPEND
-   30 0 do s"  {" g VEC:APPEND loop
+   s" SELECT ?v14 WHERE" g VEC:APPEND
+   14 0 do s"  {" g VEC:APPEND loop
    s"  VALUES ?v0 { 1 }" g VEC:APPEND
-   30 0 do g i +DOUBLE s"  }" g VEC:APPEND loop
+   14 0 do g i +DOUBLE s"  }" g VEC:APPEND loop
    g a CHAIN ;
 
 \ A chain of BINDs each reading the one before it twice.
@@ -4313,13 +4334,7 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
 \ The query's plan hashes an aggregate when hashed, else none.
 : HASHES-ON ( str bool ^texts ^ARENA:arena -- )
    {: q:str hashed:bool store:^ a:^ :}
-   q T-LABEL
-   q a PREFIXED $ store a COMPILED TTRUE {: sql:^ :}
-   a TEXT-VEC {: text:^ :}
-   s" EXPLAIN (COSTS OFF, FORMAT JSON) " text VEC:APPEND
-   sql $ text VEC:APPEND
-   a TEXT-VEC {: plan:^ :}
-   text $ plan RUN TTRUE
+   s" COSTS OFF" q store a PLAN-ON {: plan:^ :}
    plan $ s\" \"Hashed\"" STR:CONTAINS? hashed xor
    dup TFALSE if plan $ type cr then ;
 
