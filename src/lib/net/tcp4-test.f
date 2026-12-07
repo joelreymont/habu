@@ -63,6 +63,7 @@ variable ECHO-BAD
 variable ECHO-PEER
 variable ECHO-GOT
 variable ECHO-ERRNO
+variable PEER-WRITE-AT    \ mono-ns as the peer starts its write
 variable ECHO-LISTENER
 variable PROBE-LISTENER
 variable PROBE-CONNECTION
@@ -255,6 +256,7 @@ TASK:MIN-STACK TASK:TASK WRITER-TASK
 \ spinning peer would take a core away from the reader it is timing.
 : PEER-WORK ( -- )
    PEER-MS >MS TASK:SLEEP
+   mono-ns PEER-WRITE-AT !
    PEER-FD @ TCP4:>CONNECTION CHAT$ TCP4:WRITE ECHO-STATUS
    1 ECHO-DONE atomic-add drop ;
 
@@ -674,12 +676,19 @@ HB-TARGET-WINDOWS? [if]
    \ The widest deadline, so only the bound below can fail a late answer.
    PROBE-CONNECTION @ TCP4:>CONNECTION LONGEST-MS >MS TCP4:READABLE-WITHIN?
       SETTLED? TTRUE
+   mono-ns {: ready:n :}
    start ELAPSED-MS {: took:n :}
    s" and that wait covered the peer's delay" T-LABEL
    took LEAST-WAIT-MS >= TTRUE
-   s" and answered within 500 ms" T-LABEL
-   took WAIT-MS < TTRUE
    WAIT-DONE
+   \ Timed from the write, so the peer's own start and sleep, which TCP4 does
+   \ not control, are not charged to the wait.
+   ready PEER-WRITE-AT @ - TIME:NS-PER-MS / {: late:n :}
+   s" and answered within 500 ms of the peer's write" T-LABEL
+   late WAIT-MS < dup TTRUE 0= if
+      s" peer write at ms: " type PEER-WRITE-AT @ start - TIME:NS-PER-MS / .
+      s" answer at ms: " type took . cr
+   then
    PEER-TASK TASK:KILL
    ECHO-BAD @ 0 T=
    PROBE-CONNECTION @ TCP4:>CONNECTION SERVER-BUF BUF-CAP TCP4:TRANSFER-BYTES TCP4:READ
