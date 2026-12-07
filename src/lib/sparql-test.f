@@ -1438,7 +1438,7 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" {'head':{'vars':['x','m','y']},'results':{'bindings':[{'x':{'type':'uri','value':'urn:test:3'},'m':{'type':'uri','value':'urn:test:1'},'y':{'type':'uri','value':'urn:test:7'}},{'x':{'type':'uri','value':'urn:test:5'},'m':{'type':'uri','value':'urn:test:1'},'y':{'type':'uri','value':'urn:test:7'}},{'x':{'type':'uri','value':'urn:test:4'},'m':{'type':'uri','value':'urn:test:2'},'y':{'type':'uri','value':'urn:test:8'}}]}}"
    ALONE
    s" SELECT ?x ?m WHERE { { ?x t:20 ?m } UNION { GRAPH t:7 { ?x t:23 ?m } } }"
-   s" u.o IS NOT NULL" s" t2.s IS NOT NULL"
+   s" u.o IS NOT NULL" s" t1.s IS NOT NULL"
    s" {'head':{'vars':['x','m']},'results':{'bindings':[{'x':{'type':'uri','value':'urn:test:3'},'m':{'type':'uri','value':'urn:test:1'}},{'x':{'type':'uri','value':'urn:test:4'},'m':{'type':'uri','value':'urn:test:2'}},{'x':{'type':'uri','value':'urn:test:5'},'m':{'type':'uri','value':'urn:test:1'}},{'x':{'type':'uri','value':'urn:test:1'},'m':{'type':'uri','value':'urn:test:7'}},{'x':{'type':'uri','value':'urn:test:2'},'m':{'type':'uri','value':'urn:test:8'}}]}}"
    BOTH
    s" SELECT ?s ?l WHERE { ?s rdfs:label ?l . ?s rdfs:label ?l . ?s a t:10 }"
@@ -1962,6 +1962,25 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    EXPECT
    s" SELECT ?g ?s WHERE { ?s a t:10 . GRAPH ?g { ?s t:23 ?g } }"
    s" {'head':{'vars':['g','s']},'results':{'bindings':[{'g':{'type':'uri','value':'urn:test:7'},'s':{'type':'uri','value':'urn:test:1'}}]}}"
+   EXPECT
+   \ A union's branch that is a GRAPH, and a GRAPH whose group is a union,
+   \ join the bindings so far by arms and answer as the other spelling.
+   s" SELECT ?s ?o WHERE { ?s a t:10 . { ?s t:21 ?o } UNION { GRAPH t:7 { { ?s t:23 ?o } UNION { ?s t:23 ?o } } } UNION { GRAPH <urn:test:notes> { ?s rdfs:comment ?o } } }"
+   s" SELECT ?s ?o WHERE { ?s a t:10 . { ?s t:21 ?o } UNION { GRAPH t:7 { ?s t:23 ?o } } UNION { GRAPH t:7 { ?s t:23 ?o } } UNION { GRAPH <urn:test:notes> { ?s rdfs:comment ?o } } }"
+   s" {'head':{'vars':['s','o']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:1'},'o':{'type':'uri','value':'urn:test:2'}},{'s':{'type':'uri','value':'urn:test:1'},'o':{'type':'uri','value':'urn:test:7'}},{'s':{'type':'uri','value':'urn:test:2'},'o':{'type':'uri','value':'urn:test:8'}},{'s':{'type':'uri','value':'urn:test:1'},'o':{'type':'uri','value':'urn:test:7'}},{'s':{'type':'uri','value':'urn:test:2'},'o':{'type':'uri','value':'urn:test:8'}},{'s':{'type':'uri','value':'urn:test:1'},'o':{'type':'literal','value':'oiled'}}]}}"
+   BOTH-EXPECT
+   s" SELECT ?g ?s ?o WHERE { ?s a t:10 . GRAPH ?g { { ?s t:23 ?o } UNION { ?s rdfs:comment ?o } } }"
+   s" SELECT ?g ?s ?o WHERE { ?s a t:10 . { GRAPH ?g { ?s t:23 ?o } } UNION { GRAPH ?g { ?s rdfs:comment ?o } } }"
+   s" {'head':{'vars':['g','s','o']},'results':{'bindings':[{'g':{'type':'uri','value':'urn:test:7'},'s':{'type':'uri','value':'urn:test:1'},'o':{'type':'uri','value':'urn:test:7'}},{'g':{'type':'uri','value':'urn:test:7'},'s':{'type':'uri','value':'urn:test:2'},'o':{'type':'uri','value':'urn:test:8'}},{'g':{'type':'uri','value':'urn:test:notes'},'s':{'type':'uri','value':'urn:test:1'},'o':{'type':'literal','value':'oiled'}}]}}"
+   BOTH-EXPECT
+   \ Only the second branch's triple names ?g, which meets the graph: t:1 t:23 t:7.
+   s" SELECT ?g ?s ?o WHERE { ?s a t:10 . GRAPH ?g { { ?s t:23 ?o } UNION { ?s t:23 ?g } } }"
+   s" SELECT ?g ?s ?o WHERE { ?s a t:10 . { GRAPH ?g { ?s t:23 ?o } } UNION { GRAPH ?g { ?s t:23 ?g } } }"
+   s" {'head':{'vars':['g','s','o']},'results':{'bindings':[{'g':{'type':'uri','value':'urn:test:7'},'s':{'type':'uri','value':'urn:test:1'},'o':{'type':'uri','value':'urn:test:7'}},{'g':{'type':'uri','value':'urn:test:7'},'s':{'type':'uri','value':'urn:test:2'},'o':{'type':'uri','value':'urn:test:8'}},{'g':{'type':'uri','value':'urn:test:7'},'s':{'type':'uri','value':'urn:test:1'}}]}}"
+   BOTH-EXPECT
+   \ The GRAPH's FILTER reads its own ?o.
+   s" SELECT ?s ?o WHERE { ?s a t:10 ; rdfs:label ?l { ?s t:21 ?o } UNION { GRAPH t:7 { ?s t:23 ?o FILTER(?o != t:8) } } }"
+   s" {'head':{'vars':['s','o']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:1'},'o':{'type':'uri','value':'urn:test:2'}},{'s':{'type':'uri','value':'urn:test:1'},'o':{'type':'uri','value':'urn:test:7'}}]}}"
    EXPECT
    \ A graph of two sources answers every row of each.
    s" SELECT ?g ?s ?p ?o WHERE { ?s a t:10 . GRAPH ?g { ?s ?p ?o } }"

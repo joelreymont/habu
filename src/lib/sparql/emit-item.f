@@ -1534,8 +1534,8 @@ STRUCTURE leaf DERIVE addr
       then
    again ;
 
-\ Whether each branch +CHAIN makes of the chain of UNIONs at node is of an
-\ EXACT-ARM?, as a path's members, each a triple, are.
+\ Whether each branch +CHAIN makes of the chain of UNIONs, or the lone group,
+\ at node is of an EXACT-ARM?, as a path's members, each a triple, are.
 : EXACT-ARMS? ( ^plan n -- bool )
    {: plan node:n :}
    plan TREE {: state :}
@@ -1552,6 +1552,13 @@ STRUCTURE leaf DERIVE addr
    repeat
    work mark ARENA:CUT ;
 
+\ Whether a GRAPH item of node may join by arms. A JOINED-GRAPH is no item:
+\ nested ones would each test the group below for an answer nothing reads.
+: GRAPH-ARMS? ( ^plan n -- bool )
+   {: plan node:n :}
+   plan node JOINED-GRAPH 0< 0= if false exit then
+   plan plan TREE node NODE-B@ EXACT-ARMS? ;
+
 \ Sets the top level's cell to list and its arms, which the list's UNION or
 \ GRAPH item and PART-READ? both read, so a UNION chain is walked once.
 : TOP-CELL! ( n ^plan -- )
@@ -1562,7 +1569,7 @@ STRUCTURE leaf DERIVE addr
    list l LEVEL-CELL !
    state node NODE-K case
       N-UNION of plan node EXACT-ARMS? endof
-      N-GRAPH of plan state node NODE-B@ EXACT-ARM? endof
+      N-GRAPH of plan node GRAPH-ARMS? endof
       false swap
    endcase l LEVEL-ARMS ! ;
 

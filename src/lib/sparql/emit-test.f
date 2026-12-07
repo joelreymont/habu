@@ -3495,6 +3495,36 @@ HEAVY-SLICE-READ
    s\" AS t1 WHERE t1.v2 = k.name(E'{\"type\":\"uri\",\"value\":\"urn:g1\"}'::jsonb)"
    STR:COUNT-SUB 1 T= ;
 
+\ A union joins by arms where a branch is a GRAPH, and a GRAPH where its group
+\ is a union, as the other spelling does.
+: TEST-GRAPH-BRANCH-ARMS ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   al GRAPH-LATE-STORE {: src:str :}
+   s" a union whose branch is a GRAPH of an IRI is joined by arms" T-LABEL
+   s" SELECT * WHERE { ?p <urn:t> <urn:k> . { ?p <urn:a> ?o } UNION { GRAPH <urn:g1> { ?p <urn:d> ?o } } UNION { GRAPH <urn:g1> { ?p <urn:d> ?x } } }"
+   src al PAIR-SQL {: each:str :}
+   each s" AS NOT MATERIALIZED" STR:COUNT-SUB 1 T=
+   each s" CROSS JOIN k.d1 AS t" STR:COUNT-SUB 2 T=
+   s" SELECT * WHERE { ?p <urn:t> <urn:k> . { ?p <urn:a> ?o } UNION { GRAPH <urn:g1> { { ?p <urn:d> ?o } UNION { ?p <urn:d> ?x } } } }"
+   src al PAIR-SQL each T$=
+   s" a GRAPH of a variable whose group is a union is joined by arms" T-LABEL
+   s" SELECT * WHERE { ?p <urn:t> <urn:k> . GRAPH ?g { { ?p <urn:d> ?o } UNION { ?p <urn:d> ?x } } }"
+   src al PAIR-SQL {: inner:str :}
+   inner s" AS NOT MATERIALIZED" STR:COUNT-SUB 1 T=
+   inner s" CROSS JOIN k.d1 AS t" STR:COUNT-SUB 2 T=
+   inner s" CROSS JOIN k.d2 AS t" STR:COUNT-SUB 2 T=
+   s" SELECT * WHERE { ?p <urn:t> <urn:k> . { GRAPH ?g { ?p <urn:d> ?o } } UNION { GRAPH ?g { ?p <urn:d> ?x } } }"
+   src al PAIR-SQL {: outer:str :}
+   outer s" AS NOT MATERIALIZED" STR:COUNT-SUB 1 T=
+   inner STR:LEN outer STR:LEN T=
+   s" a FILTER of its GRAPH's own variables keeps the arms" T-LABEL
+   s" SELECT * WHERE { ?p <urn:t> <urn:k> ; <urn:b> ?k { ?p <urn:a> ?o } UNION { GRAPH <urn:g1> { ?p <urn:d> ?o FILTER(?o != <urn:z>) } } }"
+   src al PAIR-SQL s" MATERIALIZED" STR:COUNT-SUB 1 T=
+   s" a FILTER of a variable its GRAPH's group leaves unbound keeps one table"
+   T-LABEL
+   s" SELECT * WHERE { ?p <urn:t> <urn:k> ; <urn:b> ?k { ?p <urn:a> ?o } UNION { GRAPH <urn:g1> { ?p <urn:d> ?o FILTER(?o != ?k) } } }"
+   src al PAIR-SQL s" MATERIALIZED" STR:COUNT-SUB 0 T= ;
+
 \ before, the group and after as one query, on src.
 : AROUND-SQL ( str str str str ^ALLOC:allocator -- str )
    {: before:str group:str after:str src:str al:^ :}
@@ -6270,6 +6300,7 @@ HEAVY-SLICE-READ
    [: TEST-AFTER-SLICE ;] ARENA:WITH [: TEST-SLICED-SUBQUERY ;] ARENA:WITH
    [: TEST-DOCUMENT-ORDER ;] ARENA:WITH [: TEST-SLICED-ORDER ;] ARENA:WITH
    [: TEST-UNION-ARMS ;] ARENA:WITH [: TEST-GRAPH-ARMS ;] ARENA:WITH
+   [: TEST-GRAPH-BRANCH-ARMS ;] ARENA:WITH
    [: TEST-PATH-ARMS ;] ARENA:WITH [: TEST-PATH-FUSED ;] ARENA:WITH
    [: TEST-PATH-UNREAD ;] ARENA:WITH [: TEST-UNION-FLAT ;] ARENA:WITH
    [: TEST-LOOKUP-OPTIONAL ;] ARENA:WITH [: TEST-LOOKUP-JOIN ;] ARENA:WITH

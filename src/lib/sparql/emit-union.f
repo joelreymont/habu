@@ -187,23 +187,30 @@ private
       next
    repeat drop true ;
 
-\ Whether the group's member joins an arm as SPARQL joins the group: a
-\ triple, a BIND, or a FILTER reading only variables the group's triples
-\ and BINDs name.
+\ Whether the member joins an arm as SPARQL joins its group: a triple, a BIND,
+\ or a FILTER reading only variables that members other than FILTERs name.
 : EXACT-MEMBER? ( ^plan n n -- bool )
    {: plan group:n node:n :}
    plan TREE node NODE-K {: k:n :}
    k N-FILTER = if plan group plan TREE node NODE-A@ MEMBERS-HOLD? exit then
    k N-TRIPLE = k N-OBJECTS = or k N-COLLECTION = or k N-BIND = or ;
 
-: EXACT-ARM? ( ^plan n -- bool )
-   {: plan group:n :}
+\ Whether each member of the group is an EXACT-MEMBER? or, where graphs holds,
+\ a GRAPH whose group's members each are; a GRAPH of a variable also binds it.
+: EXACT-MEMBERS? ( ^plan n bool -- bool )
+   {: plan group:n graphs:bool :}
    plan TREE {: state :}
    state group NODE-A@ begin dup 0<> while
-      {: list:n :}
-      plan group state list NODE-A@ EXACT-MEMBER? 0= if false exit then
+      {: list:n :} state list NODE-A@ {: node:n :}
+      state node NODE-K N-GRAPH = graphs and
+      if plan state node NODE-B@ false RECURSE
+      else plan group node EXACT-MEMBER? then 0= if false exit then
       state list NODE-B@
    repeat drop true ;
+
+\ A GRAPH in a GRAPH is not exact: each nested GRAPH asks again, so a walk
+\ to the innermost would test its FILTERs once per GRAPH around it.
+: EXACT-ARM? ( ^plan n -- bool ) true EXACT-MEMBERS? ;
 
 \ How many branches b has, 0 for NULL-PTR: its source union item's sources
 \ where it has one, else its kept branches.
