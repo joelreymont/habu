@@ -363,6 +363,9 @@ LEB-MOST BUFFER: LEB-ROOM             \ a shortest LEB before it is appended
 : OP-LIT ( vreg n alu -- ) ALU-OP LIT-OP ;
 : SHIFT ( vreg vreg shifter -- ) SHIFT-OP REG-OP ;
 
+: ADD-LIT ( vreg vreg n -- ) {: d:vreg a:vreg v:n :}
+   a GET-REG  v I64,  OP-I64-ADD B,  d SET-REG ;
+
 : SHIFT-LIT ( vreg n shifter -- ) {: d:vreg v:n o:shifter :}
    d  v 63 and  o SHIFT-OP LIT-OP ;
 
@@ -436,24 +439,30 @@ LEB-MOST BUFFER: LEB-ROOM             \ a shortest LEB before it is appended
    s FGET,  OP-MISC B,  MISC-I64-TRUNC-SAT-F64-S U32,  d SET-REG ;
 
 \ ---- memory ------------------------------------------------------------------
+\ A load or store adds its offset to the base without wrapping at 32 bits, so a
+\ negative base would trap. Nothing lives below CTX-BASE, so a valid address less
+\ an offset under CTX-BASE is above 0.
+: DISP? ( n width -- bool ) drop {: off:n :}
+   off 0 >= off WPROF:CTX-BASE < and ;
+
 \ A cell's value vreg is of either class; a narrower one's is integer.
-: LOAD ( vreg vreg width -- ) {: d:vreg a:vreg w:width :}
+: LOAD ( vreg vreg n width -- ) {: d:vreg a:vreg off:n w:width :}
    a GET-REG  OP-I32-WRAP-I64 B,
    w WIDTH>N {: n:n :}
-   n 8 = if d FLOAT? 0 LD-AS  d SET-V exit then
-   n 1 = if OP-I64-LOAD8-U ALIGN-8 0 MEM, then
-   n 2 = if OP-I64-LOAD16-U ALIGN-8 0 MEM, then
-   n 4 = if OP-I64-LOAD32-U ALIGN-8 0 MEM, then
+   n 8 = if d FLOAT? off LD-AS  d SET-V exit then
+   n 1 = if OP-I64-LOAD8-U ALIGN-8 off MEM, then
+   n 2 = if OP-I64-LOAD16-U ALIGN-8 off MEM, then
+   n 4 = if OP-I64-LOAD32-U ALIGN-8 off MEM, then
    d SET-REG ;
 
-: STORE ( vreg vreg width -- ) {: s:vreg a:vreg w:width :}
+: STORE ( vreg vreg n width -- ) {: s:vreg a:vreg off:n w:width :}
    a GET-REG  OP-I32-WRAP-I64 B,
    w WIDTH>N {: n:n :}
-   n 8 = if s GET-V  s FLOAT? 0 ST-AS exit then
+   n 8 = if s GET-V  s FLOAT? off ST-AS exit then
    s GET-REG
-   n 1 = if OP-I64-STORE8 ALIGN-8 0 MEM, then
-   n 2 = if OP-I64-STORE16 ALIGN-8 0 MEM, then
-   n 4 = if OP-I64-STORE32 ALIGN-8 0 MEM, then ;
+   n 1 = if OP-I64-STORE8 ALIGN-8 off MEM, then
+   n 2 = if OP-I64-STORE16 ALIGN-8 off MEM, then
+   n 4 = if OP-I64-STORE32 ALIGN-8 off MEM, then ;
 
 \ A module runs one task: each atomic is the plain access, and a barrier is
 \ none.
@@ -740,6 +749,7 @@ LEB-MOST BUFFER: LEB-ROOM             \ a shortest LEB before it is appended
    ['] ENV-LOAD k EMIT-ENV-LOAD-XT !
    ['] OP k EMIT-OP-XT !
    ['] OP-LIT k EMIT-OP-LIT-XT !
+   ['] ADD-LIT k EMIT-ADD-XT !
    ['] SHIFT k EMIT-SHIFT-XT !
    ['] SHIFT-LIT k EMIT-SHIFT-LIT-XT !
    ['] MULX k EMIT-MULX-XT !
@@ -766,6 +776,7 @@ LEB-MOST BUFFER: LEB-ROOM             \ a shortest LEB before it is appended
    ['] FFLAG k EMIT-FFLAG-XT !
    ['] INT>FLOAT k EMIT-S>F-XT !
    ['] FLOAT>INT k EMIT-F>S-XT !
+   ['] DISP? k EMIT-DISP?-XT !
    ['] LOAD k EMIT-LOAD-XT !
    ['] STORE k EMIT-STORE-XT !
    ['] CALL k EMIT-CALL-XT !

@@ -425,6 +425,11 @@ DYNAMIC-BUFFER BR-AHEAD n             \ the AHEAD each forward branch carries
    v SHORT? if d REG v >IMM8 o OP-RI8 exit then
    d REG v >IMM32 o OP-RI32 ;
 
+\ A lea keeps the condition codes.
+: ADD-LIT ( vreg vreg n -- )
+   {: d:vreg a:vreg v:n :}
+   d REG a REG v MEM-OFF SINK ENC-LEA ;
+
 \ A shift by a register takes its count in cl, and cl is vreg 0's low byte;
 \ the hardware masks the count to six bits. SHIFT-LIT masks its count here.
 : SHIFT-CL ( r64 shifter -- )
@@ -713,24 +718,28 @@ DYNAMIC-BUFFER BR-AHEAD n             \ the AHEAD each forward branch carries
    d REG SINK ENC-NEG ;
 
 \ ---- memory ------------------------------------------------------------------
-: LOAD ( vreg vreg width -- )
-   {: d:vreg a:vreg w:width :}
-   w WIDTH>N {: n:n :}
-   n 1 = if d REG a REG MEM-AT SINK ENC-MOVZX-8-RM exit then
-   n 2 = if d REG a REG MEM-AT SINK ENC-MOVZX-16-RM exit then
-   n 4 = if d REG R64>N >R32 a REG MEM-AT SINK ENC-MOV32-RM exit then
-   d FLOAT? if d XREG a REG MEM-AT SINK ENC-MOVSD-RM exit then
-   d REG a REG MEM-AT SINK ENC-MOV-RM ;
+: DISP? ( n width -- bool ) drop IMM? ;
 
-: STORE ( vreg vreg width -- )
-   {: s:vreg a:vreg w:width :}
+: LOAD ( vreg vreg n width -- )
+   {: d:vreg a:vreg off:n w:width :}
+   a REG off MEM-OFF {: m:mem :}
    w WIDTH>N {: n:n :}
-   n 8 = s FLOAT? and if s XREG a REG MEM-AT SINK ENC-MOVSD-MR exit then
+   n 1 = if d REG m SINK ENC-MOVZX-8-RM exit then
+   n 2 = if d REG m SINK ENC-MOVZX-16-RM exit then
+   n 4 = if d REG R64>N >R32 m SINK ENC-MOV32-RM exit then
+   d FLOAT? if d XREG m SINK ENC-MOVSD-RM exit then
+   d REG m SINK ENC-MOV-RM ;
+
+: STORE ( vreg vreg n width -- )
+   {: s:vreg a:vreg off:n w:width :}
+   a REG off MEM-OFF {: m:mem :}
+   w WIDTH>N {: n:n :}
+   n 8 = s FLOAT? and if s XREG m SINK ENC-MOVSD-MR exit then
    s REG {: r:r64 :}
-   n 1 = if r R64>N >R8 a REG MEM-AT SINK ENC-MOV8-MR exit then
-   n 2 = if r R64>N >R16 a REG MEM-AT SINK ENC-MOV16-MR exit then
-   n 4 = if r R64>N >R32 a REG MEM-AT SINK ENC-MOV32-MR exit then
-   r a REG MEM-AT SINK ENC-MOV-MR ;
+   n 1 = if r R64>N >R8 m SINK ENC-MOV8-MR exit then
+   n 2 = if r R64>N >R16 m SINK ENC-MOV16-MR exit then
+   n 4 = if r R64>N >R32 m SINK ENC-MOV32-MR exit then
+   r m SINK ENC-MOV-MR ;
 
 \ The atomics, as the kernel's primitive bodies: a load is a plain mov, and a
 \ store an xchg, which leaves the cell's old value in rax, so s keeps its own.
@@ -977,6 +986,7 @@ DYNAMIC-BUFFER BR-AHEAD n             \ the AHEAD each forward branch carries
    ['] ENV-LOAD k EMIT-ENV-LOAD-XT !
    ['] OP k EMIT-OP-XT !
    ['] OP-LIT k EMIT-OP-LIT-XT !
+   ['] ADD-LIT k EMIT-ADD-XT !
    ['] SHIFT k EMIT-SHIFT-XT !
    ['] SHIFT-LIT k EMIT-SHIFT-LIT-XT !
    ['] MULX k EMIT-MULX-XT !
@@ -1003,6 +1013,7 @@ DYNAMIC-BUFFER BR-AHEAD n             \ the AHEAD each forward branch carries
    ['] FMUL-ADD k EMIT-FMA-XT !
    ['] INT>FLOAT k EMIT-S>F-XT !
    ['] FLOAT>INT k EMIT-F>S-XT !
+   ['] DISP? k EMIT-DISP?-XT !
    ['] LOAD k EMIT-LOAD-XT !
    ['] STORE k EMIT-STORE-XT !
    ['] CALL k EMIT-CALL-XT !

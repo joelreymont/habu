@@ -316,19 +316,25 @@ variable DEAD                        \ nonzero: the fallthrough is unreachable
 
 \ ---- the virtual stack -------------------------------------------------------
 \ THE VIRTUAL STACK. The top of the data stack lives in at most VS-MAX
-\ entries, each a vreg or a constant, and one more for DO-LOCAL's stand-in until
-\ the next token drops it; below them it is in memory. Paths that
+\ entries, each a vreg plus an offset or a constant, and one more for DO-LOCAL's
+\ stand-in until the next token drops it; below them it is in memory. Paths that
 \ meet at an `else` or `then`, a `begin` loop's head and exits and a counted
 \ loop's head and exit keep their values in registers: the opener records a
 \ layout (SNAPSHOT, every entry in a vreg of its own) and each joining path
 \ reconciles to it (RECONCILE). Every call that returns, and every `case` and
 \ MATCH join, spills the whole virtual stack, so those paths meet with it empty.
 \ Entries may share a vreg (`dup`, `over`, a wide move's cell), and a vreg is
-\ free only once no entry holds it (RELEASE). An in-place write takes the entry
-\ through OWN, which copies a shared vreg first; a whole overwrite takes it
-\ through WRITE-TARGET, which may relabel it to a fresh vreg. A comparison followed
-\ by `if`, `while` or `until` leaves its condition in the flags; otherwise it
-\ pushes its flag into a free vreg.
+\ free only once no entry holds it (RELEASE). An operation that writes in place
+\ takes the entry through OWN, which copies a shared vreg first; a whole overwrite
+\ takes it through WRITE-TARGET, which may relabel it to a fresh vreg. A comparison
+\ followed by `if`, `while` or `until` leaves its condition in the flags; otherwise
+\ it pushes its flag into a free vreg.
+\
+\ THE OFFSETS. Adding a literal to an entry in a vreg changes its offset and
+\ emits nothing, and a shuffle carries the offset. A fetch or store puts its
+\ address's offset in the instruction where the target encodes it (MAT-ADDR);
+\ every other use of the entry, a join's layout included, adds it first
+\ (ADD-OFF). Only an integer vreg has an offset other than 0.
 \
 \ A local's read takes the vreg that holds its cell, sharing one an entry
 \ holds, and loads only when none does.
@@ -353,6 +359,7 @@ variable DEAD                        \ nonzero: the fallthrough is unreachable
 
 DYNAMIC-BUFFER VS-KIND n            \ reserved to EMIT-VREGS 1+ by RESET-STATE
 DYNAMIC-BUFFER VS-VAL n
+DYNAMIC-BUFFER VS-OFF n             \ 0 for a constant
 variable VS-N
 variable FREE                       \ bit k set: no entry holds vreg k
 
@@ -391,31 +398,17 @@ variable FREE                       \ bit k set: no entry holds vreg k
    1 n lshift FREE @ or FREE ! ;
 
 : ENTRY! ( n n n -- ) {: kind:n val:n k:n :}
-   kind k VS-KIND !  val k VS-VAL ! ;
+   kind k VS-KIND !  val k VS-VAL !  0 k VS-OFF ! ;
 
 : COPY-ENTRY ( n n -- ) {: from:n to:n :}
-   from VS-KIND @ from VS-VAL @ to ENTRY! ;
+   from VS-KIND @ from VS-VAL @ to ENTRY!
+   from VS-OFF @ to VS-OFF ! ;
 
 : REMOVE ( n -- ) {: k:n :}
    k REG? k VS-VAL @ {: reg:bool v:n :}
    VS-N @ k 1+ ?do i i 1- COPY-ENTRY loop
    VS-N @ 1- VS-N !
    reg if v >VREG RELEASE then ;
-
-: SPILL-ENTRY ( n -- ) {: k:n :}
-   k REG? if k VREG@ k EMIT-SPILL exit then
-   k VS-VAL @ k EMIT-SPILL-LIT ;
-
-: PUSH-ENTRY ( n -- ) {: n:n :}
-   0 REG? if 0 VREG@ n EMIT-PUSH exit then
-   0 VS-VAL @ n EMIT-PUSH-LIT ;
-
-: EVICT ( -- )
-   1 PUSH-ENTRY
-   0 REMOVE ;
-
-: ROOM ( -- )
-   VS-N @ VS-MAX = if EVICT then ;
 
 \ Vreg n, which no entry holds, allocated.
 : CLAIM ( n -- vreg ) {: n:n :}
@@ -429,6 +422,58 @@ variable FREE                       \ bit k set: no entry holds vreg k
 : LOWEST ( n -- vreg ) {: m:n :}
    m SPARE dup 0= if drop m then {: pick:n :}
    0 begin 1 over lshift pick and 0= while 1+ repeat CLAIM ;
+
+\ Whether r holds a cell and a free vreg of r's class holds none.
+: KEEP-CELL? ( vreg -- bool ) {: r:vreg :}
+   1 r VREG>N lshift CACHED @ and 0<>
+   FREE @ r FLOAT? CLASS-MASK and SPARE 0<>  and ;
+
+\ How many entries hold vreg v at offset off.
+: AT-OFF ( n n -- n ) {: v:n off:n :}
+   0 VS-N @ 0 ?do
+      i REG? i VS-VAL @ v = and i VS-OFF @ off = and if 1+ then
+   loop ;
+
+\ The entries holding vreg v at offset off moved to vreg d at offset 0.
+: REBASE ( n n n -- ) {: v:n off:n d:n :}
+   VS-N @ 0 ?do
+      i REG? i VS-VAL @ v = and i VS-OFF @ off = and if K-REG d i ENTRY! then
+   loop ;
+
+\ Entry k's offset added, for it and the entries of the same vreg and offset: in
+\ place, or in another vreg when an entry holds the vreg at another offset or
+\ KEEP-CELL? keeps its cell. An integer vreg is then free: KEEP-CELL? saw one, or
+\ two entries share one and the entries and taken vregs are at most VS-MAX. So
+\ nothing is evicted and k stays put.
+: ADD-OFF ( n -- ) {: k:n :}
+   k VS-OFF @ {: off:n :}
+   off 0= if exit then
+   k VREG@ {: a:vreg :}
+   a VREG>N {: v:n :}
+   v NO-ENTRY HOLDERS  v off AT-OFF  <>  a KEEP-CELL?  or
+   if FREE @ INT-MASK and LOWEST else a then {: d:vreg :}
+   d a off EMIT-ADD
+   v off d VREG>N REBASE
+   a RELEASE ;
+
+: ADD-OFFS ( -- ) VS-N @ 0 ?do i ADD-OFF loop ;
+
+: SPILL-ENTRY ( n -- ) {: k:n :}
+   k ADD-OFF
+   k REG? if k VREG@ k EMIT-SPILL exit then
+   k VS-VAL @ k EMIT-SPILL-LIT ;
+
+: PUSH-ENTRY ( n -- ) {: n:n :}
+   0 ADD-OFF
+   0 REG? if 0 VREG@ n EMIT-PUSH exit then
+   0 VS-VAL @ n EMIT-PUSH-LIT ;
+
+: EVICT ( -- )
+   1 PUSH-ENTRY
+   0 REMOVE ;
+
+: ROOM ( -- )
+   VS-N @ VS-MAX = if EVICT then ;
 
 \ A vreg of class fl (CLASS) no entry or TAKE holds. A caller holding a taken
 \ vreg ALLOCs only for an entry with none, at most VS-MAX - 1 entries being
@@ -518,10 +563,10 @@ variable SLOT-FL-N                   \ the slots SLOT-FL holds
    k SLOT-FL @ 0<> ;
 
 \ Entry k, whose vreg is of the other class, copied into a vreg of class fl,
-\ and every entry holding the old vreg moved with it. The copy holds the cell
-\ the old vreg held (t0-emit.f THE CELLS VREGS HOLD), so a later read of that
-\ local takes the copy, and a frame slot reloads in fl. The entry holds no vreg
-\ of class fl, so ALLOC evicts nothing and k stays put.
+\ and every entry holding the old vreg at offset 0 moved with it. The copy holds
+\ the cell the old vreg held, so a later read of that local takes the copy, and a
+\ frame slot reloads in fl. The entry holds no vreg of class fl, so ALLOC evicts
+\ nothing and k stays put.
 : CROSS ( n bool -- vreg ) {: k:n fl:bool :}
    k VS-VAL @ {: rn:n :}
    fl ALLOC {: d:vreg :}
@@ -531,7 +576,7 @@ variable SLOT-FL-N                   \ the slots SLOT-FL holds
       d key CACHE-FILE
       key 0 >= if fl key SLOT-FL! then
    then
-   VS-N @ 0 ?do i REG? i VS-VAL @ rn = and if d VREG>N i VS-VAL ! then loop
+   rn 0 d VREG>N REBASE
    rn >VREG RELEASE
    d ;
 
@@ -540,6 +585,7 @@ variable SLOT-FL-N                   \ the slots SLOT-FL holds
 \ ALLOC evicts nothing and k stays put.
 : MAT-AS ( n bool -- vreg ) {: k:n fl:bool :}
    fl CLASS {: c:bool :}
+   k ADD-OFF
    k REG? if
       k VREG@ FLOAT? c xor 0= if k VREG@ exit then
       k c CROSS exit
@@ -554,15 +600,30 @@ variable SLOT-FL-N                   \ the slots SLOT-FL holds
 \ Entry k in a vreg of the class it has, a constant in an integer one, for a
 \ word that moves the whole cell.
 : MAT-ANY ( n -- vreg ) {: k:n :}
+   k ADD-OFF
    k REG? if k VREG@ exit then
    k MAT ;
 
+\ Entry k, an address, as a base vreg and the offset a w-byte access encodes; the
+\ entry then holds the base.
+: MAT-ADDR ( n width -- vreg n ) {: k:n w:width :}
+   k VS-OFF @ {: off:n :}
+   off w EMIT-DISP? 0= if k MAT 0 exit then
+   0 k VS-OFF !
+   k MAT off ;
+
+\ The offset of every entry that holds vreg r added.
+: ADD-HELD ( vreg -- ) VREG>N {: v:n :}
+   VS-N @ 0 ?do i REG? i VS-VAL @ v = and if i ADD-OFF then loop ;
+
 \ The top entry in a vreg, taken off the virtual stack. The vreg stays allocated
 \ until the caller's next SPILL-ALL or RELEASE, and an entry below may still
-\ hold it: the caller writes it only once no entry holds it.
+\ hold it: the caller writes it only once no entry holds it. No entry holds it at
+\ an offset, which ADD-OFF, seeing entries alone, would add in place.
 : TAKE ( -- vreg )
    1 ENSURE
    TOP MAT {: r:vreg :}
+   r ADD-HELD
    VS-N @ 1- VS-N !
    r ;
 
@@ -588,11 +649,6 @@ variable SLOT-FL-N                   \ the slots SLOT-FL holds
    d ;
 
 : OWN ( n n -- vreg ) false OWN-AS ;
-
-\ Whether r holds a cell and a free vreg of r's class holds none.
-: KEEP-CELL? ( vreg -- bool ) {: r:vreg :}
-   1 r VREG>N lshift CACHED @ and 0<>
-   FREE @ r FLOAT? CLASS-MASK and SPARE 0<>  and ;
 
 \ Entry k's vreg for an operation that overwrites it whole and reads the old
 \ value only as an input register: an entry that shares its vreg, or whose vreg
@@ -621,19 +677,39 @@ variable SLOT-FL-N                   \ the slots SLOT-FL holds
 : CONST2? ( -- bool ) TOP 1- CONST? TOP CONST? and ;
 
 : SWAP-AT ( n n -- ) {: a:n b:n :}
-   a VS-KIND @ a VS-VAL @ {: ka:n va:n :}
+   a VS-KIND @ a VS-VAL @ a VS-OFF @ {: ka:n va:n oa:n :}
    b a COPY-ENTRY
-   ka va b ENTRY! ;
+   ka va b ENTRY!
+   oa b VS-OFF ! ;
 
 \ The second entry, in a vreg no entry but the top one holds, holds the result;
 \ the top entry, which may share that vreg (`dup *`), goes.
 : INTO-SECOND ( -- vreg vreg )
    TOP 1- TOP OWN  TOP MAT ;
 
+\ Entry k, in a vreg, plus v as an offset: false, and k unchanged, when the sum is
+\ no immediate of the target.
+: OFF+? ( n n -- bool ) {: k:n v:n :}
+   k VS-OFF @ v + {: off:n :}
+   off EMIT-IMM? 0= if false exit then
+   k VREG@ FLOAT? if k MAT drop then
+   off k VS-OFF !
+   true ;
+
+\ Whether o is a `+` or `-` of a literal that became an offset (THE OFFSETS).
+: LIT-OFF? ( alu -- bool ) {: o:alu :}
+   o OP-ADD =  TOP 1- CONST? and if
+      TOP  TOP 1- VS-VAL @  OFF+? dup if TOP 1- REMOVE then exit
+   then
+   TOP CONST?  o OP-ADD = o OP-SUB = or  and 0= if false exit then
+   TOP VS-VAL @  o OP-SUB = if negate then {: v:n :}
+   TOP 1- v OFF+? dup if TOP REMOVE then ;
+
 : ALU2 ( [ n n -- n ] alu bool -- ) {: o:alu comm:bool :}
    2 ENSURE
    CONST2? if FOLD2 exit then
    drop
+   o LIT-OFF? if exit then
    TOP ENTRY-IMM? if
       TOP 1- NO-ENTRY OWN TOP VS-VAL @ o EMIT-OP-LIT
       TOP REMOVE exit
@@ -708,16 +784,16 @@ variable SLOT-FL-N                   \ the slots SLOT-FL holds
 \ The w bytes at the top's address, into a float vreg when fl (CLASS).
 : FETCH ( width bool -- ) {: w:width fl:bool :}
    1 ENSURE
-   TOP MAT {: a:vreg :}
+   TOP w MAT-ADDR {: a:vreg off:n :}
    fl CLASS if TOP true RELABEL  a RELEASE else TOP WRITE-TARGET then {: d:vreg :}
-   d a w EMIT-LOAD ;
+   d a off w EMIT-LOAD ;
 
 \ A whole cell's value stores from the class it is in.
 : STORE ( width -- ) {: w:width :}
    2 ENSURE
    w WIDTH>N CELL = if TOP 1- MAT-ANY else TOP 1- MAT then
-   TOP MAT {: s:vreg a:vreg :}
-   s a w EMIT-STORE
+   TOP w MAT-ADDR {: s:vreg a:vreg off:n :}
+   s a off w EMIT-STORE
    REMOVE2 ;
 
 \ An atomic load by q ( d a -- ) from the top's address.
@@ -749,7 +825,8 @@ variable SLOT-FL-N                   \ the slots SLOT-FL holds
 : PICK-ENTRY ( n -- ) {: k:n :}
    k CONST? if k VS-KIND @ k VS-VAL @ PUSH-KIND exit then
    VS-N @ VS-MAX = if EVICT k 1- else k then {: j:n :}
-   j VREG@ PUSH-REG ;
+   j VREG@ PUSH-REG
+   j VS-OFF @ TOP VS-OFF ! ;
 
 : DUP1 ( -- ) 1 ENSURE TOP PICK-ENTRY ;
 : OVER1 ( -- ) 2 ENSURE TOP 1- PICK-ENTRY ;
@@ -1150,11 +1227,12 @@ variable PENDING
    k VS-VAL @ {: v:n :}
    false k 0 ?do i REG? i VS-VAL @ v = and or loop ;
 
-\ FREE is exactly the vregs no entry holds (ADOPT), less the flag `if` took off
-\ the stack, so the entries and that flag, at most VS-MAX, leave ALLOC a
-\ free vreg each time and it evicts nothing. EMIT-LIT and EMIT-MOV keep the
+\ FREE is exactly the vregs no entry holds (ADOPT), less those the caller took
+\ (TAKE), so the entries and the taken vregs, at most VS-MAX, leave ALLOC a free
+\ vreg each time and it evicts nothing. EMIT-LIT, EMIT-ADD and EMIT-MOV keep the
 \ condition codes for a fused branch.
 : SETTLE ( -- )
+   ADD-OFFS
    VS-N @ 0 ?do
       i CONST? if i  i VS-KIND @ K-FCONST =  MAT-AS drop else
          i HELD-BELOW? if
@@ -1243,10 +1321,12 @@ variable PENDING
    loop ;
 
 \ An exact layout emits nothing; an unreachable fallthrough emits nothing and
-\ takes the layout. Only the layout's own vregs are written, so a vreg outside
-\ the layout keeps its value across it.
+\ takes the layout. The offsets are added first, so every move is of a whole vreg.
+\ Besides the layout's own vregs only ADD-OFF's are written, so a taken vreg
+\ outside the layout keeps its value across it (TAKE).
 : RECONCILE ( n -- ) {: k:n :}
    DEAD @ if k ADOPT exit then
+   ADD-OFFS
    VS-N @ k CS-LAY-N @ - {: d:n :}
    d 0 > if d SINK-ENTRIES then
    begin k FIRST-AWAY 0 >= while
@@ -2862,7 +2942,8 @@ EXPORT TFAM:TFAM-NAME$
    again ;
 
 : RESET-STATE ( -- )
-   EMIT-VREGS 1+ VS-KIND-RESERVE  EMIT-VREGS 1+ VS-VAL-RESERVE  EMIT-VREGS RS-V-RESERVE
+   EMIT-VREGS 1+ VS-KIND-RESERVE  EMIT-VREGS 1+ VS-VAL-RESERVE
+   EMIT-VREGS 1+ VS-OFF-RESERVE  EMIT-VREGS RS-V-RESERVE
    0 VS-N !  ALL-FREE FREE !  0 CS-N !  0 DO-N !  0 L-N !  0 TAILED !
    0 DEAD !  0 PENDING !  0 G-CELLS !  0 REC-NEXT !  -1 STEPS-LEFT !
    0 SLOT-FL-N ! ;

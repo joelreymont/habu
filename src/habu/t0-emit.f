@@ -419,6 +419,7 @@ ARCHES TYPED-BUFFER EMIT-ENV-LOAD-XT [ vreg n -- ]
 \ ---- arithmetic --------------------------------------------------------------
 ARCHES TYPED-BUFFER EMIT-OP-XT [ vreg vreg alu -- ]
 ARCHES TYPED-BUFFER EMIT-OP-LIT-XT [ vreg n alu -- ]
+ARCHES TYPED-BUFFER EMIT-ADD-XT [ vreg vreg n -- ]
 ARCHES TYPED-BUFFER EMIT-SHIFT-XT [ vreg vreg shifter -- ]
 ARCHES TYPED-BUFFER EMIT-SHIFT-LIT-XT [ vreg n shifter -- ]
 ARCHES TYPED-BUFFER EMIT-MULX-XT [ vreg vreg -- ]
@@ -447,14 +448,18 @@ ARCHES TYPED-BUFFER EMIT-FMA-XT [ vreg vreg vreg -- ]
 ARCHES TYPED-BUFFER EMIT-S>F-XT [ vreg vreg -- ]
 ARCHES TYPED-BUFFER EMIT-F>S-XT [ vreg vreg -- ]
 
-\ Whether EMIT-OP-LIT, EMIT-MUL-LIT, EMIT-CMP-LIT, EMIT-FLAG-LIT and EMIT-OF-LIT
-\ take n as their immediate; each of them requires n to answer true.
+\ Whether EMIT-OP-LIT, EMIT-ADD, EMIT-MUL-LIT, EMIT-CMP-LIT, EMIT-FLAG-LIT and
+\ EMIT-OF-LIT take n as their immediate; each of them requires n to answer true.
 : EMIT-IMM? ( n -- bool ) CUR @ EMIT-IMM?-XT @ execute ;
 
 : EMIT-OP ( vreg vreg alu -- ) {: d:vreg s:vreg o:alu :}
    d CACHE-DROP  d s o CUR @ EMIT-OP-XT @ execute ;
 : EMIT-OP-LIT ( vreg n alu -- ) {: d:vreg v:n o:alu :}
    d CACHE-DROP  d v o CUR @ EMIT-OP-LIT-XT @ execute ;
+
+\ d becomes a plus n; d may be a.
+: EMIT-ADD ( vreg vreg n -- ) {: d:vreg a:vreg v:n :}
+   d CACHE-DROP  d a v CUR @ EMIT-ADD-XT @ execute ;
 
 \ A shift count is masked to six bits, as Habu's `lshift` and `rshift` are (a
 \ count of 64 shifts by nothing); SH-RIGHT is logical.
@@ -512,9 +517,9 @@ ARCHES TYPED-BUFFER EMIT-F>S-XT [ vreg vreg -- ]
 \ EMIT-CMP and EMIT-CMP-LIT compare a with b (or with n) and set the condition
 \ codes, writing no vreg; EMIT-IF-CC,, EMIT-WHILE-CC, and EMIT-UNTIL-CC, branch
 \ on the codes. Between a compare and the word that reads its codes the front
-\ end emits only moves: EMIT-PUSH, EMIT-PUSH-LIT, EMIT-SPILL, EMIT-SPILL-LIT,
-\ EMIT-FILL, EMIT-POP, EMIT-LIT, EMIT-ADDR-DATA, EMIT-ADDR-CODE, EMIT-ADDR-QUOT,
-\ EMIT-DSP+, EMIT-MOV and EMIT-EXCHANGE. Every emitter keeps those
+\ end emits only EMIT-ADD and moves: EMIT-PUSH, EMIT-PUSH-LIT, EMIT-SPILL,
+\ EMIT-SPILL-LIT, EMIT-FILL, EMIT-POP, EMIT-LIT, EMIT-ADDR-DATA, EMIT-ADDR-CODE,
+\ EMIT-ADDR-QUOT, EMIT-DSP+, EMIT-MOV and EMIT-EXCHANGE. Every emitter keeps those
 \ condition-preserving.
 \
 \ EMIT-FLAG and EMIT-FLAG-LIT make d -1 when a c b (or a c n) holds, else 0: a
@@ -552,14 +557,20 @@ ARCHES TYPED-BUFFER EMIT-F>S-XT [ vreg vreg -- ]
    d CACHE-DROP  d s CUR @ EMIT-F>S-XT @ execute ;
 
 \ ---- memory ------------------------------------------------------------------
-ARCHES TYPED-BUFFER EMIT-LOAD-XT [ vreg vreg width -- ]
-ARCHES TYPED-BUFFER EMIT-STORE-XT [ vreg vreg width -- ]
+ARCHES TYPED-BUFFER EMIT-DISP?-XT [ n width -- bool ]
+ARCHES TYPED-BUFFER EMIT-LOAD-XT [ vreg vreg n width -- ]
+ARCHES TYPED-BUFFER EMIT-STORE-XT [ vreg vreg n width -- ]
 
-\ EMIT-LOAD sets d to the w bytes at a, zero-extended. EMIT-STORE puts s's low w
-\ bytes at a and sets no vreg. Neither checks a, nor do kernel primitives.
-: EMIT-LOAD ( vreg vreg width -- ) {: d:vreg a:vreg w:width :}
-   d CACHE-DROP  d a w CUR @ EMIT-LOAD-XT @ execute ;
-: EMIT-STORE ( vreg vreg width -- ) CUR @ EMIT-STORE-XT @ execute ;
+\ Whether EMIT-LOAD and EMIT-STORE of w bytes encode the offset n, which each of
+\ them requires; every target encodes 0.
+: EMIT-DISP? ( n width -- bool ) CUR @ EMIT-DISP?-XT @ execute ;
+
+\ EMIT-LOAD sets d to the w bytes at a plus n, zero-extended. EMIT-STORE puts s's
+\ low w bytes there and sets no vreg. Neither checks the address, nor do kernel
+\ primitives.
+: EMIT-LOAD ( vreg vreg n width -- ) {: d:vreg a:vreg off:n w:width :}
+   d CACHE-DROP  d a off w CUR @ EMIT-LOAD-XT @ execute ;
+: EMIT-STORE ( vreg vreg n width -- ) CUR @ EMIT-STORE-XT @ execute ;
 
 \ ---- calls -------------------------------------------------------------------
 ARCHES TYPED-BUFFER EMIT-CALL-XT [ n n -- ]

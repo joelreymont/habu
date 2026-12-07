@@ -455,6 +455,10 @@ variable LINKED                       \ nonzero once this unit calls
    v TMP LIT-R
    r r TMP k ALU-RR @ execute W ;
 
+: ADD-LIT ( vreg vreg n -- )
+   {: d:vreg a:vreg v:n :}
+   d REG a REG v ADD-IMM ;
+
 \ The hardware masks a register count to six bits; SHIFT-LIT masks its own.
 : SHIFT ( vreg vreg shifter -- )
    {: d:vreg s:vreg o:shifter :}
@@ -550,8 +554,8 @@ variable LINKED                       \ nonzero once this unit calls
    then
    a v CMP-LIT  d c FLAG-CC ;
 
-\ Every literal is admitted: OP-LIT, MUL-LIT, CMP-LIT, FLAG-LIT and OF-LIT load
-\ one no immediate field holds into x16.
+\ Every literal is admitted: OP-LIT, ADD-LIT, MUL-LIT, CMP-LIT, FLAG-LIT and OF-LIT
+\ load one no immediate field holds into x16.
 : IMM? ( n -- bool ) drop true ;
 
 \ ---- floats ------------------------------------------------------------------
@@ -591,23 +595,27 @@ variable LINKED                       \ nonzero once this unit calls
    d REG c FCC-COND ENC-CSETM W ;
 
 \ ---- memory ------------------------------------------------------------------
-: LOAD ( vreg vreg width -- )
-   {: d:vreg a:vreg w:width :}
-   w WIDTH>N {: n:n :}
-   n 1 = if d REG a REG 0 ENC-LDRB W exit then
-   n 2 = if d REG a REG 0 ENC-LDRH W exit then
-   n 4 = if d REG a REG 0 ENC-LDRW W exit then
-   d FLOAT? if d DREG a REG 0 ENC-LDRD W exit then
-   d REG a REG 0 ENC-LDR W ;
+\ The offset field counts widths, unsigned.
+: DISP? ( n width -- bool ) WIDTH>N {: off:n w:n :}
+   off 0 >=  off w 1- and 0= and  off w IMM12-LIM * < and ;
 
-: STORE ( vreg vreg width -- )
-   {: s:vreg a:vreg w:width :}
+: LOAD ( vreg vreg n width -- )
+   {: d:vreg a:vreg off:n w:width :}
    w WIDTH>N {: n:n :}
-   n 1 = if s REG a REG 0 ENC-STRB W exit then
-   n 2 = if s REG a REG 0 ENC-STRH W exit then
-   n 4 = if s REG a REG 0 ENC-STRW W exit then
-   s FLOAT? if s DREG a REG 0 ENC-STRD W exit then
-   s REG a REG 0 ENC-STR W ;
+   n 1 = if d REG a REG off ENC-LDRB W exit then
+   n 2 = if d REG a REG off ENC-LDRH W exit then
+   n 4 = if d REG a REG off ENC-LDRW W exit then
+   d FLOAT? if d DREG a REG off ENC-LDRD W exit then
+   d REG a REG off ENC-LDR W ;
+
+: STORE ( vreg vreg n width -- )
+   {: s:vreg a:vreg off:n w:width :}
+   w WIDTH>N {: n:n :}
+   n 1 = if s REG a REG off ENC-STRB W exit then
+   n 2 = if s REG a REG off ENC-STRH W exit then
+   n 4 = if s REG a REG off ENC-STRW W exit then
+   s FLOAT? if s DREG a REG off ENC-STRD W exit then
+   s REG a REG off ENC-STR W ;
 
 : ATOMIC-FETCH ( vreg vreg -- ) {: d:vreg a:vreg :}  d REG a REG ENC-LDAR W ;
 : ATOMIC-FETCH32 ( vreg vreg -- ) {: d:vreg a:vreg :}  d REG a REG ENC-LDARW W ;
@@ -806,6 +814,7 @@ variable LINKED                       \ nonzero once this unit calls
    ['] ENV-LOAD k EMIT-ENV-LOAD-XT !
    ['] OP k EMIT-OP-XT !
    ['] OP-LIT k EMIT-OP-LIT-XT !
+   ['] ADD-LIT k EMIT-ADD-XT !
    ['] SHIFT k EMIT-SHIFT-XT !
    ['] SHIFT-LIT k EMIT-SHIFT-LIT-XT !
    ['] MULX k EMIT-MULX-XT !
@@ -832,6 +841,7 @@ variable LINKED                       \ nonzero once this unit calls
    ['] FMUL-ADD k EMIT-FMA-XT !
    ['] INT>FLOAT k EMIT-S>F-XT !
    ['] FLOAT>INT k EMIT-F>S-XT !
+   ['] DISP? k EMIT-DISP?-XT !
    ['] LOAD k EMIT-LOAD-XT !
    ['] STORE k EMIT-STORE-XT !
    ['] TOR k EMIT-TOR-XT !

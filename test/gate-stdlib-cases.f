@@ -315,6 +315,10 @@ SUITE compiler-multiply-literal
    test/compiler/multiply-literal.f
 ;SUITE
 
+SUITE compiler-field-offset
+   test/compiler/field-offset.f
+;SUITE
+
 SUITE interpreter-number
    test/interpreter-number.f
 ;SUITE
