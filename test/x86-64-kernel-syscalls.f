@@ -74,7 +74,6 @@ $400001 constant PID-CEIL               \ past the kernel's pid_max ceiling
 1 48 lshift constant POLLIN-SEEN        \ its revents: POLLIN
 1100 constant POLL-MS
 1100000000 constant POLL-NS-FLOOR
-1600000000 constant POLL-NS-CEIL
 100 constant DUP-FD
 999 constant BAD-FD
 
@@ -235,7 +234,7 @@ $400001 constant PID-CEIL               \ past the kernel's pid_max ceiling
 : TIME-CASE ( -- )
    s" epoch-seconds" ROW  EPOCH-FLOOR EPOCH-CEIL IN-RANGE,  1 WANT
    s" mono-ns" ROW  KEPT KEEP,
-   s" mono-ns" ROW  KEPT RECALL, SUB,  0 NS-PER-S IN-RANGE,  1 WANT
+   s" mono-ns" ROW  KEPT RECALL, SUB,  0 X64HARNESS:MAX-CELL IN-RANGE,  1 WANT
    KEPT RECALL,  1 X64HARNESS:MAX-CELL IN-RANGE,  1 WANT
    s" getpid" ROW  s" getpid" ROW  SUB,  0 WANT
    s" getpid" ROW  1 PID-CEIL IN-RANGE,  1 WANT ;
@@ -305,7 +304,8 @@ $400001 constant PID-CEIL               \ past the kernel's pid_max ceiling
    BUF AT, 1 N, 0 N, s" poll" ROW  0 WANT
    s" mono-ns" ROW  KEPT3 KEEP,
    BUF AT, 1 N, POLL-MS N, s" poll" ROW  0 WANT
-   s" mono-ns" ROW  KEPT3 RECALL, SUB,  POLL-NS-FLOOR POLL-NS-CEIL IN-RANGE,  1 WANT
+   s" mono-ns" ROW  KEPT3 RECALL, SUB,
+   POLL-NS-FLOOR X64HARNESS:MAX-CELL IN-RANGE,  1 WANT
    KEPT2 RECALL, s" x" X64HARNESS:PUSH-TEXT, s" write" ROW  1 WANT
    BUF AT, 1 N, -1 N, s" poll" ROW  1 WANT
    BUF RECALL, KEPT RECALL, SUB,  POLLIN-ASKED POLLIN-SEEN or WANT

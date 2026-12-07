@@ -10,6 +10,7 @@ require src/core/exit-status.f
 require src/lib/vector.f
 require src/lib/heap.f
 require src/lib/time.f
+require src/lib/time-cpu.f
 
 64 constant STR-TEST-BUF-LEN
 44 constant STR-TEST-COMMA
@@ -374,23 +375,26 @@ variable STR-TEST-SEED
    tail if 98 v n 1- VEC:AT c! then
    v ;
 
-\ Repeated bytes cost a naive search time quadratic in the lengths, about
+\ Repeated bytes cost a naive search CPU time quadratic in the lengths, about
 \ 24 s for each search here and over ten minutes for the case-free one;
 \ 2 s is far above linear time.
+: STR-TEST-LINEAR ( n -- )
+   TIME:THREAD-CPU-NS swap - 2000 TIME:NS-PER-MS * < STR-ASSERT ;
+
 : STR-TEST-REPEATED ( -- )
    STR-TEST-MIB false STR-TEST-RUN-OF {: a:^VEC:vector<u8> :}
    STR-TEST-MIB true STR-TEST-RUN-OF {: ab:^VEC:vector<u8> :}
    STR-TEST-MIB 2 / true STR-TEST-RUN-OF {: t:^VEC:vector<u8> :}
-   TIME:MONO-NS {: t0:n :}
+   TIME:THREAD-CPU-NS {: t0:n :}
    a VEC:BYTES t VEC:BYTES STR-FIND-SUB>N -1 STR-ASSERT=
    ab VEC:BYTES t VEC:BYTES STR-FIND-SUB>N STR-TEST-MIB 2 / STR-ASSERT=
-   t0 TIME:ELAPSED-MS 2000 < STR-ASSERT
-   TIME:MONO-NS {: t1:n :}
+   t0 STR-TEST-LINEAR
+   TIME:THREAD-CPU-NS {: t1:n :}
    a VEC:BYTES t VEC:BYTES STR:COUNT-SUB 0 STR-ASSERT=
-   t1 TIME:ELAPSED-MS 2000 < STR-ASSERT
-   TIME:MONO-NS {: t2:n :}
+   t1 STR-TEST-LINEAR
+   TIME:THREAD-CPU-NS {: t2:n :}
    a VEC:BYTES t VEC:BYTES STR:CONTAINS-CI? 0= STR-ASSERT
-   t2 TIME:ELAPSED-MS 2000 < STR-ASSERT
+   t2 STR-TEST-LINEAR
    a VEC:DELETE  ab VEC:DELETE  t VEC:DELETE ;
 
 \ The end of readable memory: a word that reads a byte of a span it should have

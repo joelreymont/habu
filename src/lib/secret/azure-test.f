@@ -6,24 +6,24 @@
 \ vault route answers 401 unless that token comes as Bearer with api-version
 \ 7.4, then by account. Each case that expects a request reads an account
 \ no earlier read found. While the tasks read, the vault route holds each
-\ answer until two vault requests have been in flight at once, for 5 s at
-\ most. Fails on: a metadata origin with a trailing `/` bound; a vault URL
-\ with a trailing `/` rejected; a value with JSON escapes read wrong or not
-\ after the vector's bytes; a found item read again sending a request or
-\ answering other bytes; a 404 not a miss, changing the vector or not asked
-\ again; a 403, or a metadata 400 during a read, not E-ACCESS; a 503, or a
-\ metadata 410 during a read, not E-UNAVAILABLE; another service, an
-\ account with `/` or of 128 bytes not E-CONFIG, or sending a request; a
-\ malformed 200 vault or metadata answer's bytes in the JSON code's text; a
-\ write or erase admitted; an http URL to another host bound, or a rejected
-\ bind changing the bound store; tasks reading at once given another's
-\ value, or never two vault requests in flight at once.
+\ answer until two vault requests have been in flight at once, so tasks that
+\ never overlap hang there. Fails on: a metadata origin with a trailing `/`
+\ bound; a vault URL with a trailing `/` rejected; a value with JSON escapes
+\ read wrong or not after the vector's bytes; a found item read again sending a
+\ request or answering other bytes; a 404 not a miss, changing the vector or not
+\ asked again; a 403, or a metadata 400 during a read, not E-ACCESS; a 503, or a
+\ metadata 410 during a read, not E-UNAVAILABLE; another service, an account
+\ with `/` or of 128 bytes not E-CONFIG, or sending a request; a malformed 200
+\ vault or metadata answer's bytes in the JSON code's text; a write or erase
+\ admitted; an http URL to another host bound, or a rejected bind changing the
+\ bound store; tasks reading at once given another's value.
 require src/lib/secret/azure.f
 require src/lib/secret.f
 require src/lib/net/http-request.f
 require src/lib/net/http-response.f
 require src/lib/net/http-router.f
 require src/lib/test/assert.f
+require src/lib/test/wait.f
 require src/lib/fmt.f
 require src/lib/heap.f
 require src/lib/string.f
@@ -47,7 +47,6 @@ READERS ITEMS * constant SLOTS
 $20 constant SLOT-CAP
 128 constant LONG-U                 \ one past Key Vault's longest name
 2 constant OVERLAP                  \ vault requests in flight at once
-5000 constant HOLD-MS               \ the longest the vault route holds answers
 
 TYPED-VARIABLE CFG HTTP:config
 TYPED-VARIABLE OUT-VEC ^VEC:vector<u8>
@@ -57,7 +56,7 @@ variable IMDS-STATUS                \ the metadata route's status for a good ask
 variable IMDS-MALFORMED             \ nonzero: the metadata route's 200 is malformed
 variable IN-FLIGHT                  \ vault requests being answered
 variable PEAK                       \ the most IN-FLIGHT has been
-variable HOLD-DUE                   \ mono-ns the vault route holds until, or 0
+variable HOLDING                    \ nonzero: the vault route holds answers
 SLOT-CAP SLOTS * BUFFER: ACCOUNTS
 SLOTS TYPED-BUFFER ACCOUNT-U n
 SLOT-CAP SLOTS * BUFFER: BODIES
@@ -205,11 +204,8 @@ TASK:MIN-STACK TASK:TASK READER-7
    until ;
 
 : HOLD-ANSWER ( -- )
-   HOLD-DUE atomic@ {: due:n :}
-   due 0= if exit then
-   begin PEAK atomic@ OVERLAP < mono-ns due < and while
-      1 >MS TASK:SLEEP
-   repeat ;
+   HOLDING atomic@ 0= if exit then
+   [: PEAK atomic@ OVERLAP < 0= ;] TEST-WAIT:POLL ;
 
 : VAULT-ROUTE ( HTTP:request HTTP:response -- )
    {: asked:HTTP:request answer:HTTP:response :}
@@ -371,8 +367,8 @@ TASK:MIN-STACK TASK:TASK READER-7
    s" eight tasks reading eight items each at once read their own" T-LABEL
    READERS 0 ?do 0 i WRONG ! loop
    0 PEAK atomic!
-   mono-ns HOLD-MS 1000000 * + HOLD-DUE atomic!
-   [: READ-ALL ;] [: 0 HOLD-DUE atomic! ;] finally
+   1 HOLDING atomic!
+   [: READ-ALL ;] [: 0 HOLDING atomic! ;] finally
    READERS 0 ?do i WRONG @ 0 T= loop
    s" two of their vault requests are in flight at once" T-LABEL
    PEAK atomic@ OVERLAP >= TTRUE ;
