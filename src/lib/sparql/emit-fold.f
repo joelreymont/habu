@@ -868,7 +868,7 @@ STRUCTURE unshared DERIVE addr FIELD var n FIELD terms ^n ;STRUCTURE
       ^VEC:vector<unshared> -- )
    {: k:n b:^ plan it:^ cols:^ xs:^ :}
    plan it b +PROBES
-   plan cols k 0= b +BRANCH-COLUMNS
+   plan cols k 0= b plan TEXTS +BRANCH-COLUMNS
    xs NULL-PTR <> if
       xs b +UNSHARED
       xs b LOOKUP-IN? if true it ITEM-LOOKUP ! then

@@ -424,7 +424,7 @@ private
    r RELATION-BINDINGS @ {: scope:^ :}
    \ A column a branch leaves unbound is NULL in its arm; one the CTE binds
    \ is the CTE's, which a branch binding it meets.
-   plan plan WORK-AL bs COLUMNS-IN {: cols:^ :}
+   plan plan WORK-AL plan WORK-AL NEW-TRANSIENT bs COLUMNS-IN {: cols:^ :}
    plan it cols DROP-UNREAD
    plan scope cols SETTLED {: done:^ :}
    scope cols DROP-MET
@@ -494,7 +494,8 @@ private
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
    plan it r SHARED {: shared:^ :}
    plan bs shared LEADERS {: lead:^ :}
-   plan plan WORK-AL bs COLUMNS-IN {: added:^ :}
+   plan plan WORK-AL plan WORK-AL NEW-TRANSIENT bs COLUMNS-IN
+   {: added:^ :}
    plan it added DROP-UNREAD
    scope added DROP-MET
    plan bs lead name shared added ARMS-TABLE {: t:^ :}

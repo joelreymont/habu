@@ -181,11 +181,10 @@ private
    t -1 > if t exit then
    t KNOWN = first and if KNOWN else GENERIC then ;
 
-\ Folds branch b, the first where first holds, into the union's columns:
-\ one per variable some branch binds, always only where every branch's is,
-\ its term and parts copying the most a branch's binding copies.
-: +BRANCH-COLUMNS ( ^plan ^VEC:vector<binding> bool ^relation -- )
-   {: plan cols:^ first:bool b:^ :}
+\ Folds branch b, the first where first holds, into the union's columns; a
+\ new column's rel, of ts, is never written: it holds the column's copies.
+: +BRANCH-COLUMNS ( ^plan ^VEC:vector<binding> bool ^relation ^texts -- )
+   {: plan cols:^ first:bool b:^ ts:^ :}
    b RELATION-BINDINGS @ {: bs:^ :}
    cols VEC:COUNT 0 ?do
       cols i VEC:AT {: c:^ :}
@@ -209,7 +208,7 @@ private
       bs i VEC:AT {: y:^ :}
       cols y BINDING-VAR @ FIND-VAR 0< if
          y BINDING-SHAPE @ first NEW-FORM {: form:n :}
-         cols y BINDING-VAR @ form plan NEW-SQL s" " BIND
+         cols y BINDING-VAR @ form ts NEW-REL s" " BIND
          cols LAST {: c:^ :}
          first y BINDING-ALWAYS @ and c BINDING-ALWAYS !
          y BINDING-DIGEST @ c BINDING-DIGEST !
@@ -269,17 +268,17 @@ private
       then
    loop ;
 
-\ The union's columns, of the allocator.
-: COLUMNS-IN ( ^plan ^ALLOC:allocator ^VEC:vector<relation>
+\ The union's columns, of the allocator, their rels of ts.
+: COLUMNS-IN ( ^plan ^ALLOC:allocator ^texts ^VEC:vector<relation>
       -- ^VEC:vector<binding> )
-   {: plan al:^ branches:^ :}
+   {: plan al:^ ts:^ branches:^ :}
    al 0 BINDINGS-IN {: cols:^ :}
    branches VEC:COUNT 0 ?do
-      plan cols i 0= branches i VEC:AT +BRANCH-COLUMNS
+      plan cols i 0= branches i VEC:AT ts +BRANCH-COLUMNS
    loop cols END-COLUMNS cols ;
 
 : COLUMNS ( ^plan ^VEC:vector<relation> -- ^VEC:vector<binding> )
-   {: plan branches:^ :} plan plan AL branches COLUMNS-IN ;
+   {: plan branches:^ :} plan plan AL plan TEXTS branches COLUMNS-IN ;
 
 \ Leaves r the bindings of the listed variables it binds always.
 : KEEP-READ ( ^plan ^VEC:vector<n> ^relation -- )
