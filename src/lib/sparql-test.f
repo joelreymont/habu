@@ -2361,6 +2361,12 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" ASK { t:3 t:20 t:1 }" LIMITED
    s\" SELECT ?s WHERE { ?s rdfs:label ?l FILTER(REGEX(?l, '^\\\\p{Lu}')) }"
    s\" 0A000: expected an XPath escape PostgreSQL has, found `\\p`" FAILS
+   \ A constant pattern, or a value built from constants past its share,
+   \ fails while planning, in an arm no row takes.
+   s" SELECT ?l WHERE { ?s rdfs:label ?l VALUES ?x2 { '*' } BIND(IF(REGEX(?l, ?x2), ?l, 'c') AS ?r) FILTER(STRSTARTS(CONCAT(COALESCE(CONCAT(?l, 'b'), CONCAT(?r, 'd')), 'q'), 'b')) }"
+   s\" 0A000: expected a pattern that starts with no quantifier, found `*`; write an asterisk as \\*" FAILS
+   s" SELECT ?l ?v WHERE { ?s rdfs:label ?l BIND(COALESCE(CONCAT(?l, 'b'), REPLACE(REPLACE('xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx', '(x)', '$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1'), '(x)', '$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1')) AS ?v) }"
+   s" 54000: SPARQL value exceeds 1048576 bytes, its share of the byte limit; build a shorter value, or, in a query of more than 16 calls of CONCAT, REPLACE, UCASE, LCASE, ENCODE_FOR_URI, IRI, URI and GROUP_CONCAT, make fewer of them" FAILS
    s" SELECT ?s WHERE { ?s ?p }"
    s\" 1:25: expected a variable, IRI, prefixed name, literal or blank node, found `}`; write a term such as ?x or <iri> here\n"
    REJECTS ;
@@ -3798,7 +3804,7 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" ASK { t:2 t:86 ?x FILTER(CONTAINS(LCASE(IF(?x != 'q', CONCAT(?x, 'y', ?x), 'z')), 'q')) }"
    CONTAINS-CALL CASED TYPED-OVER
    \ An arm never taken raises nothing: a SUBSTR of a text past the limit, a
-   \ BIND of a REGEX whose pattern is an error.
+   \ BIND of a REGEX whose bad pattern is read from rows, not a constant.
    s" ASK { t:2 t:86 ?x FILTER(STRSTARTS(CONCAT(COALESCE(CONCAT('a', 'b'), CONCAT(SUBSTR(CONCAT(?x, 'y', ?x), 1, 3), 'z')), 'q'), 'a')) }"
    STARTS-CALL JOINED TYPED-KEEPS
    s" SELECT ?x WHERE { ?s t:96 ?x VALUES ?x2 { '*' '+' } BIND(IF(REGEX(?x, ?x2), ?x, 'c') AS ?r) FILTER(STRSTARTS(CONCAT(COALESCE(CONCAT(?x, 'b'), CONCAT(?r, 'd')), 'q'), 'b')) }"

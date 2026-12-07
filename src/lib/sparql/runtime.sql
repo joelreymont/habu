@@ -11,6 +11,10 @@
 -- their bodies call only immutable functions and are not STRICT: PostgreSQL
 -- inlines a STRICT function only when its body is strict, and CASE, AND and OR
 -- are not.
+-- The functions that raise are IMMUTABLE, so PostgreSQL raises while planning
+-- for constant arguments, wherever the call stands, and otherwise at a row it
+-- evaluates the call on. Only VOLATILE would wait for a row, and it bars
+-- subquery merges, semi and anti joins and pushdown.
 DROP TABLE IF EXISTS sparql.cases;
 DO $$
 DECLARE names text;
