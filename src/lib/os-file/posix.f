@@ -226,8 +226,19 @@ public
    tmp STR:DATA dst STR:DATA tmp STR:LEN BYTE-COPY
    tmp STR:LEN ;
 : CLOSE ( n -- ) close ;
-: READ ( n SPAN:span<u8> -- n ) read ;
-: WRITE ( n str -- n ) write ;
+
+private
+\ The most one read or write asks: macOS answers EINVAL to a count above INT_MAX,
+\ so a longer span is a short transfer.
+$7FFFFFFF constant IO-MAX
+: CAPPED ( str -- str ) {: bytes:str :}
+   bytes STR:DATA bytes STR:LEN IO-MAX min >str ;
+
+public
+: READ ( n SPAN:span<u8> -- n )
+   {: fd dst :}
+   fd dst dst SPAN:LEN IO-MAX min SPAN:TAKE read ;
+: WRITE ( n str -- n ) CAPPED write ;
 
 \ futimens(2)'s UTIME_OMIT, a tv_nsec that leaves that time as it is:
 \ (1 << 30) - 2 on Linux, -2 on macOS.
@@ -328,6 +339,13 @@ public
 : NOSIGPIPE! ( n bool -- n ) {: fd on:bool :}
    fd F-SETNOSIGPIPE on if 1 else 0 then fcntl ;
 
+private
+PROCESS-SYMBOLS
+FUNCTION: PREAD-CALL pread ( n ^u8 n n -- n ) ;FUNCTION
+FUNCTION: PWRITE-CALL pwrite ( n str n -- n ) ;FUNCTION
+FUNCTION: WRITE-CALL write ( n str -- n ) ;FUNCTION
+
+public
 PROCESS-SYMBOLS
 \ close(2) through libc: a failure's cause is in ERRNO.
 FUNCTION: CLOSE-ERRNO close ( n -- i32 ) ;FUNCTION
@@ -337,11 +355,15 @@ FUNCTION: FSTAT fstat ( n ^u8 -- i32 ) ;FUNCTION
 
 \ pread(fd, buf, count, offset), answering ssize_t: bytes read, 0 at end of
 \ file, or -1 with errno set.
-FUNCTION: PREAD pread ( n ^u8 n n -- n ) ;FUNCTION
+: PREAD ( n ^u8 n n -- n )
+   {: fd buf:^ len off :}
+   fd buf len IO-MAX min off PREAD-CALL ;
 
 \ pwrite(fd, bytes, offset), answering ssize_t: bytes written, or -1 with
 \ errno set.
-FUNCTION: PWRITE pwrite ( n str n -- n ) ;FUNCTION
+: PWRITE ( n str n -- n )
+   {: fd bytes:str off :}
+   fd bytes CAPPED off PWRITE-CALL ;
 
 \ `strerror_r` is the XSI form on macOS, copying the text into the buffer, and the
 \ GNU form on glibc, answering a static text or the buffer holding "Unknown error N".
@@ -363,7 +385,7 @@ FUNCTION: OPEN-AT openat ( n ^u8 n n -- i32 ) 3 VARIADIC ;FUNCTION
 FUNCTION: UNLINK-AT unlinkat ( n ^u8 n -- i32 ) ;FUNCTION
 
 \ write(2) through libc: a failure's cause is in ERRNO.
-FUNCTION: WRITE-ERRNO write ( n str -- n ) ;FUNCTION
+: WRITE-ERRNO ( n str -- n ) CAPPED WRITE-CALL ;
 \ open(2) through libc: a failure's cause is in ERRNO, where OPEN's primitive leaves
 \ it in the task's errno cell.
 FUNCTION: OPEN-ERRNO open ( ^u8 n n -- i32 ) 2 VARIADIC ;FUNCTION
