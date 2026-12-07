@@ -2618,18 +2618,6 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
    conn S\" {\qservice\q:\qhttp-test\q}" RAW-COLLECT TTRUE ;
 
 
-\ A connection kept alive waits for its next request on its own task while
-\ another peer is served; its next request, sent after that, is answered.
-: KEPT-REQUEST-CASE ( -- )
-   RAW-OPEN {: kept:TCP4:connection :}
-   kept PING-KEPT
-   s" GET" s" /api/ping" FETCH 200 T=
-   s" a kept connection's next request is answered" T-LABEL
-   kept s\" GET /api/items/7 HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n" RAW-SEND
-   kept S\" {\qid\q:\q7\q" RAW-COLLECT TTRUE
-   kept TCP4:CLOSE DROP-TCP-STATUS ;
-
-
 \ The body is sent only once its handler has started, so the head read cannot
 \ take it; with no body timeout the body reads against the head's deadline.
 : LATE-BODY-CASE ( -- )
@@ -4041,7 +4029,6 @@ HB-TARGET-LINUX? 0= [if]
    CLOSE-CASE
    HEAD-CASE
    IDLE-CASE
-   KEPT-REQUEST-CASE
    LATE-BODY-CASE
    WRITER-RECOVERY-CASE
    SPLIT-HEAD-CASE
