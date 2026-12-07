@@ -148,19 +148,8 @@ private
    ms >MS TIME:DEADLINE ;
 
 
-\ Waits in the task's own AIO queue until the peer speaks or the deadline
-\ passes.
-: WAIT-READABLE ( TCP4:connection n -- bool )
-   {: conn:TCP4:connection deadline:n :}
-   conn deadline TIME:LEFT TCP4:READABLE-WITHIN?
-   MATCH TCP4:ready-result
-      ready OF true ENDOF
-      idle OF false ENDOF
-      failed OF drop true ENDOF
-   ;MATCH ;
-
-
-\ WAIT-READABLE, which STOP's wake ends too, as false.
+\ Waits in the task's own AIO queue until the peer speaks; false when the
+\ deadline passes or STOP's wake ends the wait.
 : WAIT-READABLE-WAKE ( TCP4:connection n -- bool )
    {: conn:TCP4:connection deadline:n :}
    conn TCP4:CONNECTION-FD AIO:READABLE deadline TIME:LEFT

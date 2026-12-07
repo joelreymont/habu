@@ -4289,7 +4289,7 @@ $80000 constant AS-HEADROOM
 
 $100000 constant HOARD-MOST       \ bytes of a hoarded block, the answer vector's first room
 $400 constant HOARD-LEAST         \ under every buffer a request is read into
-$100 constant FULL-DEADLINES      \ a power of two fills AIO's doubling heap, whose next size in bytes is past HOARD-LEAST
+$400 constant FULL-DEADLINES      \ fills AIO's doubling heap; its next size is past the body block a request gives back
 70000 constant STARVED-BODY-BYTES \ past the 64 KiB from which a buffer is its own mapping
 
 STRUCTURE hoarded DERIVE addr
@@ -4336,17 +4336,27 @@ TYPED-VARIABLE HOARD ^hoarded
    STARVE ;
 
 
-\ STARVE-BODY, the task's heap of armed deadlines left full: its next wait
-\ needs a longer one.
+: ARM-DEADLINE ( -- )
+   FAR-MS >MS AIO:TIMEOUT drop ;
+
+
+\ Leaves the task's heap of armed deadlines full: its next AIO wait needs a
+\ longer one.
+: FILL-DEADLINES ( -- )
+   FULL-DEADLINES 0 ?do ARM-DEADLINE loop ;
+
+
 : STARVE-WAIT ( HTTP:request HTTP:response -- )
-   FULL-DEADLINES 0 ?do FAR-MS >MS AIO:TIMEOUT drop loop
+   FILL-DEADLINES
    STARVE-BODY ;
 
 
+\ Its fault is the first AIO wait there is no room for.
 : STARVE-FAULT ( HTTP:request HTTP:response -- )
    2drop
+   FILL-DEADLINES
    STARVE
-   HOARD-MOST HOARD+ ;
+   begin ARM-DEADLINE again ;
 
 
 \ So is the answer vector, longer than a thread's heap: the next has none.
@@ -4359,7 +4369,7 @@ TYPED-VARIABLE HOARD ^hoarded
 : STARVE-ROUTES ( -- )
    s" POST" s" /api/starve-body" [: STARVE-BODY ;] HTTP:ROUTE
    s" POST" s" /api/starve-wait" [: STARVE-WAIT ;] HTTP:ROUTE
-   s" GET" s" /api/starve-fault" [: STARVE-FAULT ;] HTTP:ROUTE
+   s" POST" s" /api/starve-fault" [: STARVE-FAULT ;] HTTP:ROUTE
    s" GET" s" /api/starve-answer" [: STARVE-ANSWER ;] HTTP:ROUTE ;
 
 
@@ -4388,34 +4398,18 @@ TYPED-VARIABLE HOARD ^hoarded
 
 \ The ping's access line makes the buffer the task logs its later lines in.
 \ RES holds what the server sends after the ping. The second quotation runs
-\ once the ask is sent.
+\ once the ask is sent. Room comes back once the task, which may linger after
+\ its half-close, has left.
 : STARVED-EXCHANGE ( [ ^VEC:vector<u8> -- ] [ TCP4:connection -- ] -- )
    {: fill sent :}
    HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: ask:^VEC:vector<u8> :}
    ask fill execute
    RAW-OPEN {: conn:TCP4:connection :}
    conn PING-KEPT
-   [: conn ask VEC:BYTES RAW-SEND  conn sent execute  conn RAW-DRAIN ;]
-   [: FEED ;] finally
-   conn TCP4:CLOSE DROP-TCP-STATUS
+   [: conn ask VEC:BYTES RAW-SEND  conn sent execute  conn RAW-DRAIN
+      conn TCP4:CLOSE DROP-TCP-STATUS ;]
+   [: [: HTTP-TEST:LEFT HTTP-TEST:TAKEN >= ;] TEST-WAIT:POLL  FEED ;] finally
    ask VEC:DELETE ;
-
-
-9 constant TCP-DEFER-ACCEPT
-create DEFER-SECONDS 60 c, 0 c, 0 c, 0 c,
-
-\ From here the listener is given a connection once its first bytes are in, so
-\ a task whose requests come in one segment waits for none of them.
-: ACCEPT-WITH-BYTES ( -- )
-   HTTP-TEST:LISTEN-FD FD>N OS-SOCKET:IPPROTO-TCP TCP-DEFER-ACCEPT
-   DEFER-SECONDS 4 >str OS-SOCKET:OPTION! 0 T= ;
-
-
-: UNWAITED-FAULT ( -- )
-   ACCEPT-WITH-BYTES
-   [: s\" GET /api/ping HTTP/1.1\r\nHost: x\r\n\r\nGET /api/starve-fault HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n" RAW-EXCHANGE ;]
-   \ The task lingers after its half-close: room comes back once it has left.
-   [: [: HTTP-TEST:LEFT HTTP-TEST:TAKEN >= ;] TEST-WAIT:POLL  FEED ;] finally ;
 
 
 : STARVED-READS ( -- )
@@ -4443,9 +4437,10 @@ create DEFER-SECONDS 60 c, 0 c, 0 c, 0 c,
    s" a failed wait for a request closes without an answer" T-LABEL
    RESPONSES 1 T=
    RES$ s" starved" STR:ENDS-WITH? TTRUE
-   UNWAITED-FAULT
-   s" a task that has waited for no byte answers 500 and lingers" T-LABEL
-   RESPONSES 2 T=
+   [: s" /api/starve-fault" swap STARVED-POST ;] [: drop ;] STARVED-EXCHANGE
+   s" a 500 for want of memory reaches a peer whose body is unread" T-LABEL
+   RESPONSES 1 T=
+   s" HTTP/1.1 500 Internal Server Error" BEGINS? TTRUE
    RES$ S\" \qrequest_id\q:\qr6-2\q}" STR:ENDS-WITH? TTRUE
    HTTP:STOP
    HTTP:KILLED-TASKS 0 T= ;
@@ -4466,7 +4461,7 @@ create DEFER-SECONDS 60 c, 0 c, 0 c, 0 c,
    s" req r0-3 - - 500 91 B " ACCESS? TTRUE
    s" req r2-2 GET /api/starve-answer 200 7 B " ACCESS? TTRUE
    s" req r2-3 - - unanswered " ACCESS? TTRUE
-   s" req r6-2 GET /api/starve-fault 500 91 B " ACCESS? TTRUE
+   s" req r6-2 POST /api/starve-fault 500 91 B " ACCESS? TTRUE
    s" each failure is one fault line and the linger after a 500 fails none" T-LABEL
    ERR$ s"  error " STR:COUNT-SUB 4 T=
    ERR$ s"  error http: request r0-3 failed, throw -3201 " STR:CONTAINS? TTRUE

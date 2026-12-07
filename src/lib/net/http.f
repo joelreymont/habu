@@ -18,6 +18,8 @@
 \ TASK-LOCAL: REPLY's connection and drain room.
 require src/lib/net/http-static.f
 require src/lib/task.f
+require src/lib/os-socket.f
+require src/lib/fd.f
 require src/lib/net/tcp4.f
 require src/lib/memory.f
 require src/lib/span.f
@@ -265,12 +267,25 @@ private
 
 
 : DISCARD ( TCP4:connection SPAN:span<u8> -- bool ) {: conn:TCP4:connection room :}
-   conn room SPAN:$ str> TCP4:TRANSFER-BYTES TCP4:READ
-   MATCH TCP4:read-result
+   conn room SPAN:$ str> TCP4:TRANSFER-BYTES TCP4:TRY-READ
+   MATCH TCP4:try-read-result
       data OF drop true ENDOF
       closed OF drop false ENDOF
+      empty OF true ENDOF
       failed OF drop false ENDOF
    ;MATCH ;
+
+
+\ Waits in poll(2): an AIO wait allocates, and a 500 for want of memory lingers
+\ too. A halt waits until the peer speaks or the mono-ns deadline passes.
+: LINGER-WAIT ( TCP4:connection n -- bool )
+   {: conn:TCP4:connection deadline:n :}
+   conn TCP4:CONNECTION>N {: sock:n :}
+   begin
+      sock AIO:READABLE deadline TIME:LEFT MS>N OS-SOCKET:POLL nip {: rc:n :}
+      rc negate FD:EINTR# <> if rc 0 > exit then
+      mono-ns deadline >= if false exit then
+   again ;
 
 
 \ Half-closes, then drains until the peer stops or LINGER-MS passes, so a peer
@@ -280,7 +295,7 @@ private
    LINGER-MS >MS TIME:DEADLINE {: deadline:n :}
    begin
       mono-ns deadline > if exit then   \ a sending peer is always readable
-      conn deadline WAIT-READABLE 0= if exit then
+      conn deadline LINGER-WAIT 0= if exit then
       conn room DISCARD 0= if exit then
    again ;
 
@@ -496,9 +511,6 @@ private
    [:
       [:
          TASK:QUEUE drop fence
-         \ Its waits' room is made before the first read: a linger after a
-         \ 500 for want of memory then claims only a record.
-         rec CONN-SERVING @ TCP4:CONNECTION-FD AIO:RESERVE
          rec SERVE-UNTIL-CLOSED
       ;] catch REPORT-FAILED
    ;]
