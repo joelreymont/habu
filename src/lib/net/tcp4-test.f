@@ -671,8 +671,9 @@ HB-TARGET-WINDOWS? [if]
    ECHO-RESET
    OPEN-PAIR
    CLIENT-FD @ PEER-FD !
-   ['] PEER-WORK PEER-TASK TASK:ACTIVATE
    mono-ns {: start:n :}
+   ['] PEER-WORK PEER-TASK TASK:ACTIVATE
+   mono-ns {: entered:n :}
    \ The widest deadline, so only the bound below can fail a late answer.
    PROBE-CONNECTION @ TCP4:>CONNECTION LONGEST-MS >MS TCP4:READABLE-WITHIN?
       SETTLED? TTRUE
@@ -681,9 +682,9 @@ HB-TARGET-WINDOWS? [if]
    s" and that wait covered the peer's delay" T-LABEL
    took LEAST-WAIT-MS >= TTRUE
    WAIT-DONE
-   \ Timed from the write, so the peer's own start and sleep, which TCP4 does
-   \ not control, are not charged to the wait.
-   ready PEER-WRITE-AT @ - TIME:NS-PER-MS / {: late:n :}
+   \ Timed from the write, or from the wait's start if the main thread came
+   \ later: TCP4 controls neither the peer's sleep nor what ran before the wait.
+   ready PEER-WRITE-AT @ entered max - TIME:NS-PER-MS / {: late:n :}
    s" and answered within 500 ms of the peer's write" T-LABEL
    late WAIT-MS < dup TTRUE 0= if
       s" peer write at ms: " type PEER-WRITE-AT @ start - TIME:NS-PER-MS / .
@@ -732,16 +733,17 @@ HB-TARGET-WINDOWS? [if]
    CLOSE-PAIR ;
 
 
+\ The port stays bound and never listens, so no other process can take it.
 : T-REJECTED ( -- )
    s" connecting where nothing listens fails with ECONNREFUSED" T-LABEL
-   NEW-LISTENER PROBE-LISTENER !
+   BIND-LISTENER dup 0 >= TTRUE PROBE-LISTENER !
    PROBE-LISTENER @ LISTENER-PORT PROBE-PORT !
-   PROBE-LISTENER @ TCP4:>LISTENER TCP4:CLOSE-LISTENER STATUS-ERRNO 0 T=
    LOOPBACK TCP4:ADDRESS PROBE-PORT @ TCP4:PORT TCP4:CONNECT
    MATCH TCP4:connect-result
       connected OF TCP4:CLOSE STATUS-ERRNO drop s" connect: unexpectedly opened" T-FAIL-AS ENDOF
       failed OF TCP4:ERRNO>N ECONNREFUSED T= ENDOF
-   ;MATCH ;
+   ;MATCH
+   PROBE-LISTENER @ TCP4:>LISTENER TCP4:CLOSE-LISTENER STATUS-ERRNO 0 T= ;
 
 
 \ No socket is opened between the close and the read, so the descriptor number
@@ -764,8 +766,8 @@ HB-TARGET-WINDOWS? [if]
    ECHO-RESET
    OPEN-PAIR
    CLIENT-FD @ PEER-FD !
-   ['] LATE-WORK PEER-TASK TASK:ACTIVATE
    mono-ns {: start:n :}
+   ['] LATE-WORK PEER-TASK TASK:ACTIVATE
    PROBE-CONNECTION @ TCP4:>CONNECTION SERVER-BUF BUF-CAP TCP4:TRANSFER-BYTES TCP4:READ
       CHAT-BYTES WANT-DATA
    start ELAPSED-MS LEAST-WAIT-MS >= TTRUE
