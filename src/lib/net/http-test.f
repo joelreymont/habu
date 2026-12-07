@@ -70,8 +70,12 @@ package HTTP
 : HTTP-TEST:STOP-GRACE ( -- n ) STOP-GRACE-MS @ ;
 \ The calling task's record: a handler or its task's exit cleanup reads it.
 : HTTP-TEST:OWN-LATE-UNTAKEN? ( -- bool ) SELF-CONN LATE-LEFT@ UNTAKEN = ;
-\ The rest read the newest live record while its peer holds the connection
-\ open, so the listener has not reaped it.
+\ Its request's deadline passed, and every body timeout from now on n ms.
+: HTTP-TEST:PART-DEADLINES ( n -- )
+   0 SELF-CONN CONN-REQUEST-DEADLINE !
+   BODY-TIMEOUT-MS ! ;
+\ The rest read the newest live record, which the listener gives back once its
+\ connection's task ends: the caller keeps that task from ending.
 : HTTP-TEST:BODY-TAKEN ( -- n )
    LIVE @ {: rec:^conn :}
    rec NULL-PTR = if 0 exit then
@@ -91,6 +95,9 @@ private
 
 $7F000001 constant LOOPBACK
 $1F4 constant IDLE-MS             \ short, so a keep-alive case ends the test
+\ The largest body timeout, as a head, body or idle deadline: past every stop's
+\ bound, so a read it would end is ended by the stop or killed, never by it.
+$7FFFFFFF constant FAR-MS
 $3000 constant REQ-CAP
 $2800 constant BIG-HEADER-BYTES
 64000 constant LONG-TARGET-BYTES
@@ -494,15 +501,26 @@ TASK:MIN-STACK TASK:TASK PROBE-TASK
    conn TCP4:CLOSE DROP-TCP-STATUS ;
 
 
-\ Waits longer than the body timeout BODY-TIMEOUT-CASES sets before asking for
-\ its body.
-$514 constant LATE-READ-MS        \ that timeout, 1000 ms, and a margin of 300
-variable LATE-ENTERED
+variable READ-BEGUN               \ nonzero: WATCHED-ECHO is about to ask for its body
+variable READ-OVER                \ mono-ns after its body read ended, 0 before
+variable UNWATCHED                \ nonzero: the client asks BODY-TAKEN no more
 
+\ ECHO, its task kept from ending while the client asks HTTP-TEST:BODY-TAKEN.
+: WATCHED-ECHO ( HTTP:request HTTP:response -- ) {: asked:HTTP:request answer:HTTP:response :}
+   1 READ-BEGUN !
+   [: asked answer ECHO ;] catch {: code:n :}
+   mono-ns READ-OVER !
+   [: UNWATCHED @ 0<> ;] TEST-WAIT:POLL
+   code 0<> if code throw then ;
+
+
+\ Asks for its body past both the request's deadline and the body timeout the
+\ server started with, counted from the head, under a body timeout far off.
 : LATE-READ ( HTTP:request HTTP:response -- ) {: asked:HTTP:request answer:HTTP:response :}
-   1 LATE-ENTERED !
-   LATE-READ-MS >MS TASK:SLEEP
-   asked answer ECHO ;
+   mono-ns HTTP:BODY-TIMEOUT TIME:NS-PER-MS * + {: expiry:n :}
+   [: mono-ns expiry > ;] TEST-WAIT:POLL
+   FAR-MS HTTP-TEST:PART-DEADLINES
+   asked answer WATCHED-ECHO ;
 
 
 \ Past 1 MiB: the writer's storage grows with the body.
@@ -724,6 +742,7 @@ variable BODY-UNTAKEN              \ nonzero: LATE-BODY's read took no late budg
    s" GET" s" /api/cookie" [: COOKIE ;] HTTP:ROUTE
    s" POST" s" /api/swallow" 3 [: SWALLOW ;] HTTP:ROUTE-CAPPED
    s" POST" s" /api/body-probe" [: BODY-PROBE ;] HTTP:ROUTE
+   s" POST" s" /api/watched-echo" [: WATCHED-ECHO ;] HTTP:ROUTE
    s" POST" s" /api/late-read" [: LATE-READ ;] HTTP:ROUTE
    s" POST" s" /api/large-echo" [: LARGE-ECHO ;] HTTP:ROUTE
    s" GET" s" /api/serving-keep" [: SERVING-KEEP ;] HTTP:ROUTE
@@ -2321,11 +2340,6 @@ variable V6-TARGET
    [: PARKED @ 0 <> ;] TEST-WAIT:POLL ;
 
 
-\ The largest body timeout, as a head, body or idle deadline: past every stop's
-\ bound, so a read it would end is ended by the stop or killed, never by it.
-$7FFFFFFF constant FAR-MS
-
-
 \ A head its peer never finishes, on the only live connection, so the wait is
 \ for exactly these bytes. The head's deadline is the idle one, set far off.
 : STALLED-HEAD ( -- str ) s" GET /x HT" ;
@@ -2586,78 +2600,133 @@ $7FFFFFFF constant FAR-MS
    $100000 HTTP:BODY-CAP! ;
 
 
-\ Headers and idle keep-alive use START's short deadline. A configured body
-\ gets one longer deadline from its handler's first BODY$, however long the
-\ handler waited before asking; progress cannot renew it.
-: BODY-TIMEOUT-CASES ( -- )
+\ With no body timeout, a body its peer never sends ends at the request's
+\ deadline.
+: SHARED-DEADLINE-CASE ( -- )
    s" default body deadline" T-LABEL
    0 ECHO-HITS atomic!
-   HTTP:BODY-TIMEOUT 0 T=
-   [: -1 HTTP:BODY-TIMEOUT! ;] HTTP:E-CAPACITY TTHROWSQ
-   HTTP:BODY-TIMEOUT 0 T=
-   $7FFFFFFF HTTP:BODY-TIMEOUT!
-   [: $80000000 HTTP:BODY-TIMEOUT! ;] HTTP:E-CAPACITY TTHROWSQ
-   HTTP:BODY-TIMEOUT $7FFFFFFF T=
-   0 HTTP:BODY-TIMEOUT!
    LOOPBACK 0 200 SERVE-ON
    RAW-OPEN {: old:TCP4:connection :}
    old s\" POST /api/echo HTTP/1.1\r\nHost: x\r\nContent-Length: 2\r\n\r\n" RAW-SEND
-   300 >MS TASK:SLEEP
    old CLOSED-WITHIN? TTRUE
    old TCP4:CLOSE DROP-TCP-STATUS
    ECHO-HITS atomic@ 0 T=
-   HTTP:STOP
-   s" separate body deadline" T-LABEL
-   1000 HTTP:BODY-TIMEOUT!
-   HTTP:BODY-TIMEOUT 1000 T=
-   LOOPBACK 0 200 SERVE-ON
-   [: -1 HTTP:BODY-TIMEOUT! ;] HTTP:E-STATE TTHROWSQ
-   HTTP:BODY-TIMEOUT 1000 T=
-   RAW-OPEN {: delayed:TCP4:connection :}
-   delayed s\" POST /api/echo HTTP/1.1\r\nHost: x\r\nContent-Length: 2\r\nConnection: close\r\n\r\n" RAW-SEND
-   300 >MS TASK:SLEEP
-   delayed s" ok" RAW-SEND
-   delayed RAW-DRAIN
-   s" HTTP/1.1 200 OK" BEGINS? TTRUE
-   delayed TCP4:CLOSE DROP-TCP-STATUS
-   ECHO-HITS atomic@ 1 T=
-   s" progressing body expires" T-LABEL
-   RAW-OPEN {: slow:TCP4:connection :}
-   slow s\" POST /api/echo HTTP/1.1\r\nHost: x\r\nContent-Length: 32\r\n\r\n" RAW-SEND
-   16 0 ?do
-      slow s" x" RAW-SEND
-      80 >MS TASK:SLEEP
-   loop
-   slow RAW-AWAIT
-   slow TCP4:CLOSE DROP-TCP-STATUS
-   ECHO-HITS atomic@ 1 T=
+   HTTP:STOP ;
+
+
+\ Sends the head of a request to a watched route and waits for its handler,
+\ whose record is then the newest.
+: WATCH-READ ( TCP4:connection str -- )
+   0 READ-BEGUN !
+   0 READ-OVER !
+   0 UNWATCHED !
+   RAW-SEND
+   [: READ-BEGUN @ 0<> ;] TEST-WAIT:POLL ;
+
+
+\ Waits until the server has read n bytes of the watched body, or no more of it.
+: READ-AWAIT ( n -- )
+   [: HTTP-TEST:BODY-TAKEN over >= READ-OVER @ 0<> or ;] TEST-WAIT:POLL
+   drop ;
+
+
+\ The second byte is sent after the first was read, so a body deadline already
+\ passed at BODY$, whose late budget is at most the first, never reads it.
+: OWN-DEADLINE-CASE ( -- )
    s" body deadline starts at BODY$" T-LABEL
-   \ The body's first byte waits in the socket until the handler asks, 1300 ms
-   \ after the head, past a deadline counted from the head; the second comes
-   \ only after the read took the first, so it is never inside a budget fixed
-   \ from the head.
-   0 LATE-ENTERED !
+   1 HTTP:BODY-TIMEOUT!
+   LOOPBACK 0 FAR-MS SERVE-ON
+   [: -1 HTTP:BODY-TIMEOUT! ;] HTTP:E-STATE TTHROWSQ
+   HTTP:BODY-TIMEOUT 1 T=
    RAW-OPEN {: late:TCP4:connection :}
-   late s\" POST /api/late-read HTTP/1.1\r\nHost: x\r\nContent-Length: 2\r\nConnection: close\r\n\r\n" RAW-SEND
-   [: LATE-ENTERED @ 0<> ;] TEST-WAIT:POLL
+   late s\" POST /api/late-read HTTP/1.1\r\nHost: x\r\nContent-Length: 2\r\nConnection: close\r\n\r\n" WATCH-READ
    late s" o" RAW-SEND
-   [: HTTP-TEST:BODY-TAKEN 0 > ;] TEST-WAIT:POLL
+   1 READ-AWAIT
    late s" k" RAW-SEND
+   1 UNWATCHED !
    late RAW-DRAIN
    late TCP4:CLOSE DROP-TCP-STATUS
    s" HTTP/1.1 200 OK" BEGINS? TTRUE
    S\" {\qbytes\q:2}" HAS? TTRUE
+   HTTP:STOP ;
+
+
+50 constant SLOW-MS
+20000 constant SLOW-BYTES         \ far more one-byte reads than SLOW-MS allows
+variable LAST-SENT                \ mono-ns before the send of the last byte seen read
+
+\ Each byte is sent once the one before was read, until the read is over.
+: SEND-SLOWLY ( TCP4:connection -- ) {: conn:TCP4:connection :}
+   0 LAST-SENT !
+   SLOW-BYTES 0 ?do
+      mono-ns {: began:n :}
+      conn s" x" RAW-SEND
+      i 1+ READ-AWAIT
+      READ-OVER @ 0<> if unloop exit then
+      began LAST-SENT !
+   loop
+   [: READ-OVER @ 0<> ;] TEST-WAIT:POLL ;
+
+
+\ Whether the server closed the body unanswered. Nagle is off, so that no byte
+\ waits for a delayed ACK.
+: SLOW-CLOSED? ( -- bool )
+   RAW-OPEN {: slow:TCP4:connection :}
+   slow true TCP4:NODELAY! DROP-TCP-STATUS
+   slow s\" POST /api/watched-echo HTTP/1.1\r\nHost: x\r\nContent-Length: 20000\r\n\r\n" WATCH-READ
+   slow SEND-SLOWLY
+   1 UNWATCHED !
+   slow CLOSED-WITHIN?
+   slow TCP4:CLOSE DROP-TCP-STATUS ;
+
+
+\ Whether a deadline renewed at each read could have ended the read too: the
+\ client or the server ran SLOW-MS late after the last byte.
+: STALLED? ( -- bool )
+   READ-OVER @ LAST-SENT @ - SLOW-MS TIME:NS-PER-MS * >= ;
+
+
+\ A body that stalled shows nothing of renewal, so another is sent.
+: SLOW-BODY-CASE ( -- )
+   s" progressing body expires" T-LABEL
+   0 ECHO-HITS atomic!
+   begin SLOW-CLOSED? STALLED? while drop repeat
+   TTRUE
+   ECHO-HITS atomic@ 0 T= ;
+
+
+: PING-KEPT ( TCP4:connection -- ) {: conn:TCP4:connection :}
+   conn s\" GET /api/ping HTTP/1.1\r\nHost: x\r\n\r\n" RAW-SEND
+   conn S\" {\qservice\q:\qhttp-test\q}" RAW-COLLECT TTRUE ;
+
+
+: IDLE-PEER-CASE ( -- )
    s" an idle kept connection holds up no other peer" T-LABEL
-   s" GET" s" /api/ping" FETCH 200 T=
    RAW-OPEN {: idle:TCP4:connection :}
-   idle s\" GET /api/ping HTTP/1.1\r\nHost: x\r\n\r\n" RAW-SEND
-   idle S\" {\qservice\q:\qhttp-test\q}" RAW-COLLECT TTRUE
+   idle PING-KEPT
    s" GET" s" /api/ping" FETCH 200 T=
-   idle CLOSED-WITHIN? TTRUE
-   idle TCP4:CLOSE DROP-TCP-STATUS
+   idle PING-KEPT
+   idle TCP4:CLOSE DROP-TCP-STATUS ;
+
+
+: BODY-TIMEOUT-CASES ( -- )
+   s" body timeout bounds" T-LABEL
+   HTTP:BODY-TIMEOUT 0 T=
+   [: -1 HTTP:BODY-TIMEOUT! ;] HTTP:E-CAPACITY TTHROWSQ
+   HTTP:BODY-TIMEOUT 0 T=
+   FAR-MS HTTP:BODY-TIMEOUT!
+   [: FAR-MS 1+ HTTP:BODY-TIMEOUT! ;] HTTP:E-CAPACITY TTHROWSQ
+   HTTP:BODY-TIMEOUT FAR-MS T=
+   0 HTTP:BODY-TIMEOUT!
+   SHARED-DEADLINE-CASE
+   OWN-DEADLINE-CASE
+   SLOW-MS HTTP:BODY-TIMEOUT!
+   LOOPBACK 0 FAR-MS SERVE-ON
+   SLOW-BODY-CASE
+   IDLE-PEER-CASE
    HTTP:STOP
    HTTP:KILLED-TASKS 0 T=
-   HTTP:BODY-TIMEOUT 1000 T=
+   HTTP:BODY-TIMEOUT SLOW-MS T=
    0 HTTP:BODY-TIMEOUT! ;
 
 
@@ -2702,11 +2771,6 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
    quiet CLOSED-WITHIN? TTRUE
    mono-ns began - IDLE-MS TIME:NS-PER-MS * >= TTRUE
    quiet TCP4:CLOSE DROP-TCP-STATUS ;
-
-
-: PING-KEPT ( TCP4:connection -- ) {: conn:TCP4:connection :}
-   conn s\" GET /api/ping HTTP/1.1\r\nHost: x\r\n\r\n" RAW-SEND
-   conn S\" {\qservice\q:\qhttp-test\q}" RAW-COLLECT TTRUE ;
 
 
 \ The body is sent only once its handler has started, so the head read cannot
