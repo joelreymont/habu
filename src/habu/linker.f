@@ -2994,7 +2994,7 @@ EXPORT CHECK:HELD-AMENDED
    \ The object appears when the build ends; a crash before then leaves the old one or none, as this build found.
    OBJECT$ {: obj:str :}
    obj OBJECT-DIR
-   obj OBJECT @ BYTES$ OBJ-GROUP @ FS:STAGE-CACHED ;
+   obj OBJECT @ BYTES$ BUILD-OUT:STAGE$ OBJ-GROUP @ FS:STAGE-CACHED ;
 
 \ The running part's extents (EXTS) into the build table as BUILT entry BUILT-N's, each also into
 \ PLACES under -3; lengths and times come from EXTS, since FILE-END by now may lie past laid texts.

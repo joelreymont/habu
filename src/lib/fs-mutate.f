@@ -792,9 +792,7 @@ private
    2drop 2drop drop
    published ;
 
-: RESERVE-MODE ( str n -- str n ) {: path:str mode :}
-   path STR:LEN 0 < if CAUSE-CLEAR E-FS-PATH throw then
-   path STR:DATA path ATOMIC-BASE-OFF >str {: pre:str :}
+: RESERVE-IN ( str n -- str n ) {: pre:str mode :}
    ATOMIC-SEED {: seed :}
    0 begin dup ATOMIC-RETRIES < while
       dup {: attempt:n :}
@@ -804,6 +802,16 @@ private
       drop 1+
    repeat drop
    E-FS-IO ERRNO-FAIL ;
+
+: RESERVE-MODE ( str n -- str n ) {: path:str mode :}
+   path STR:LEN 0 < if CAUSE-CLEAR E-FS-PATH throw then
+   path STR:DATA path ATOMIC-BASE-OFF >str mode RESERVE-IN ;
+
+\ A new `.tmp-*` file in dir, built in ATOMIC-PATH after dir's prefix there.
+: RESERVE-DIR ( str n -- str n ) {: dir:str mode :}
+   dir STR:LEN 0 <= if CAUSE-CLEAR E-FS-PATH throw then
+   dir s" " ATOMIC-PATH JOIN-PATH-INTO {: u:n :}
+   ATOMIC-PATH u SPAN:TAKE SPAN:$ mode RESERVE-IN ;
 
 public
 \ Opens a new `.tmp-*` sibling of path, the caller's to remove; this task's next
@@ -1466,22 +1474,14 @@ private
    sib sibu >str  sib sibu + dstu >str
    off sibu + dstu + 2 cells + ;
 
-\ Removes a sibling and forgets it; a failure is reported on fd 2, never
-\ thrown, so the error that called the cleanup stands.
+\ Removes a sibling; a failure is reported on fd 2, never thrown, so the error
+\ that called the cleanup stands.
 : STAGE-DROP ( str -- ) {: tmp:str :}
    CAUSE-CLEAR
    tmp [: STAGED-CLEAN ;] catch {: clean-code:n :}
    drop
-   clean-code 0<> if
-      s" staged group" s" cleanup" clean-code tmp s" " STAGED-REPORT
-      exit
-   then
-   CAUSE-CLEAR
-   tmp [: STAGED-FORGET ;] catch {: forget-code:n :}
-   drop
-   forget-code 0= if exit then
-   s" staged group" s" cleanup registration" forget-code
-   tmp s" " STAGED-REPORT ;
+   clean-code 0= if exit then
+   s" staged group" s" cleanup" clean-code tmp s" " STAGED-REPORT ;
 
 \ Removes each sibling from off on.
 : GROUP-DISCARD ( ^VEC:vector<u8> n -- ) {: group:^ off:n :}
@@ -1532,7 +1532,6 @@ private
 
 \ Stack-preserving under `catch`.
 : STAGE-FILL ( str n str -- str n str ) {: tmp:str fd src:str :}
-   tmp CLEANUP+
    fd src ATOMIC-WRITE-FD
    fd OS-FILE:WRITEBACK-HINT
    tmp fd src ;
@@ -1544,14 +1543,14 @@ private
    tmp STAGE-DROP
    E-FS-IO cause CAUSE-FAIL ;
 
-\ A group's states: EMPTY, STAGED(n), SYNCING, RENAMING(k), then EMPTY. FS runs nothing
-\ for it at exit: a die, die-closed, a kill or power loss leaves its staged siblings.
+\ A group, which only FS reads, goes EMPTY, STAGED(n), SYNCING, RENAMING(k), then
+\ EMPTY. FS runs nothing for it at exit.
 public
-\ Adds a new sibling of path holding src, umasked 0644, to group, a byte vector
-\ only FS reads. A throw leaves no sibling, group as it was, and FS:ERRNO set.
-: STAGE-CACHED ( str str ^VEC:vector<u8> -- )
-   {: path:str src:str group:^ :}
-   path MODE-0644 RESERVE-MODE {: tmp:str fd :}
+\ Adds to group a file holding src, umasked 0644, in dir, on path's file system, for
+\ PUBLISH-CACHED to rename over path; a throw adds none and sets FS:ERRNO.
+: STAGE-CACHED ( str str str ^VEC:vector<u8> -- )
+   {: path:str src:str dir:str group:^ :}
+   dir MODE-0644 RESERVE-DIR {: tmp:str fd :}
    tmp fd src [: STAGE-FILL ;] catch {: code:n :}
    drop drop drop
    code 0<> if
@@ -1561,8 +1560,7 @@ public
    then
    tmp fd STAGE-CLOSE
    [: tmp path group GROUP-ADD ;] catch {: add-code:n :}
-   add-code 0<> if  tmp STAGE-DROP  add-code throw  then
-   tmp CLEANUP-FORGET ;
+   add-code 0<> if  tmp STAGE-DROP  add-code throw  then ;
 
 \ Syncs every sibling, then renames each over its target in stage order with no directory
 \ sync, and empties group; a throw removes each sibling not renamed and sets FS:ERRNO.

@@ -1205,3 +1205,53 @@ FREE left on the OWNED list of an ended task; and
 `Pushed(w) == [k |-> "pushed", t |-> None]`, every worker pushing one value,
 violates ConfirmedArmed, the first worker's late CAS confirming a record the
 second worker claimed again before that worker's arm held.
+
+## OutRoot
+
+`OutRoot.tla` models an out root's reclaim machine (`src/lib/build-out.f`):
+processes that build into one out root, each running an
+hb whose stamp names its tree `<out>/obj/<stamp>`. A process moves OUT ->
+ENTERING (Enter: FS-LOCK:WAIT on `<out>/obj`) -> IN, and ends in any state,
+the kernel dropping its locks. While ENTERING it probes each stage directory
+(FS-LOCK:TRY) and removes one whose lock it obtained, and probes each tree
+but its own and removes a dead one: no stage directory in it held, and its
+`engine` record missing or naming no hb file of the tree's stamp. It then
+settles: makes its tree if absent, makes and locks its stage directory,
+writes the record through it if missing, and closes obj. An IN process stages siblings in
+its stage directory and publishes them into its tree. Each probe, each
+removal, each piece a tree removal takes (its record, a stage directory in
+it, objects) and each settle step is a step of its own, so an end cuts any of
+them short and leaves a half-removed tree; an hb file is deleted or replaced
+at any step and its stamp never returns. Trees earlier runs left start with
+or without a record and with their hb file present or gone. It proves that a
+stage directory is removed only once its process has ended
+(NoLiveStageRemoved); that an IN process has its tree and its HELD stage
+directory (InHasHome); that, from locking its stage directory until it closes
+obj, no other process's stage directory remains that was not found held at
+its probe, and no tree but its own remains that was not found live at its
+probe, each still holding a stage directory or a record (AfterEnter): what
+made a tree live may lapse after its probe, as its holder ends or its hb file
+goes, and the next entering removes it; and that an entering or IN process
+always has a step of its own, so only Enter waits (OneWait). No liveness
+property is checked: with one wait, on a lock the kernel drops at any end,
+there is no deadlock to look for. The record's bytes are left out: a write
+is staged and renamed, so one cut short leaves the record missing. What a stage directory
+holds and the objects in a tree are left out. The bounds are three
+processes, two engines; the space is finite with no constraint, 120246
+distinct states.
+
+Check it from the repository root:
+
+```sh
+tlc -workers auto -metadir /tmp/habu-tlc -config spec/OutRoot.cfg spec/OutRoot.tla
+```
+
+A pass ends "Model checking completed. No error has been found."
+
+Two mutants, each a copy of `OutRoot.tla` with one change, must fail: Enter
+without its line `/\ obj = None`, reclaim without the obj lock, violates
+AfterEnter, two processes entering at once and each locking its stage
+directory beside the other's, which its scan never probed; ProbeStage with
+`IF stage[q] = "held"` made `IF FALSE`, a stage directory removed without the
+probe, violates NoLiveStageRemoved, an IN process's HELD stage directory
+removed.

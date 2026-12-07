@@ -1304,6 +1304,10 @@ SUITE exit-hook
    test/exit-hook-test.f
 ;SUITE
 
+SUITE build-out
+   src/lib/build-out-test.f
+;SUITE
+
 SUITE fs-lock
    src/lib/fs-lock-test.f
 ;SUITE

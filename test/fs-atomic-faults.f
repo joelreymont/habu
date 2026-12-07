@@ -119,8 +119,9 @@ variable SIBLINGS
    s"    HEAP:ALLOCATOR VEC:NEW-BYTES {: g :}" P+
    S\"    s\" ATOMIC_PUB_A\" GETENV {: pa :}" P+
    S\"    s\" ATOMIC_PUB_B\" GETENV {: pb :}" P+
-   S\"    [: pa s\" group bytes\" g FS:STAGE-CACHED" P+
-   S\"       pb s\" group bytes\" g FS:STAGE-CACHED" P+
+   S\"    s\" ATOMIC_DIR\" GETENV {: pd :}" P+
+   S\"    [: pa s\" group bytes\" pd g FS:STAGE-CACHED" P+
+   S\"       pb s\" group bytes\" pd g FS:STAGE-CACHED" P+
    s"       g FS:PUBLISH-CACHED ;] catch SHOW" P+
    s"    g VEC:DELETE ;" P+
    s" GO" P+ ;
@@ -167,6 +168,7 @@ variable SIBLINGS
    s" ATOMIC_MANY" MANY$ PROC-ENV+
    s" ATOMIC_PUB_A" PUB-A$ PROC-ENV+
    s" ATOMIC_PUB_B" PUB-B$ PROC-ENV+
+   s" ATOMIC_DIR" ROOT$ PROC-ENV+
    fail-file? if
       s" ATOMIC_FAIL_FILE" s" 1" PROC-ENV+
    then

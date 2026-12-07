@@ -4,8 +4,9 @@
 \ to the running image (/proc/self/exe on Linux; on macOS one whose vnode
 \ matches the main executable's mapped vnode; on Windows a handle, sharing read,
 \ write and delete, that the image's mapping shows is its file), never from the
-\ pathname, which another file can take. The caches and query buffers are
-\ scratch, so a build leaves them out.
+\ pathname, which another file can take. PATH-KEY$ forms the same text for the
+\ regular file at a path. The caches and query buffers are scratch, so a build
+\ leaves them out.
 
 require src/lib/error.f
 require src/lib/string.f
@@ -101,26 +102,42 @@ EID-FD-BYTES SCRATCH-BUFFER: EID-OPENED
    HB-TARGET-MACOS? if VERIFY-MACOS else drop then ;
 [then]
 
-\ Appends a number, at least zero, to the key in decimal without padding.
-: DEC+ ( n -- ) {: v:n :}
+\ Appends a number, at least zero, in decimal without padding at the offset;
+\ answers the offset past it.
+: DEC+ ( ^u8 n n -- n ) {: dst:^u8 at:n v:n :}
    v 0 < if E-ENGINE-KEY throw then
    v FMT:INT$ {: digits:str :}
-   digits STR:DATA EID-KEY EID-KEY-U @ + digits STR:LEN BYTE-COPY
-   EID-KEY-U @ digits STR:LEN + EID-KEY-U ! ;
+   digits STR:DATA dst at + digits STR:LEN BYTE-COPY
+   at digits STR:LEN + ;
 
-: BYTE+ ( n -- )
-   EID-KEY EID-KEY-U @ + c!
-   EID-KEY-U @ 1+ EID-KEY-U ! ;
+\ `<sec>.<ns>-<size>` into the buffer, EID-KEY-LEN bytes; answers its length.
+: FORM ( n n n ^u8 -- n ) {: sec:n ns:n size:n dst:^u8 :}
+   dst 0 sec DEC+ {: a:n :}
+   $2E dst a + c!
+   dst a 1+ ns DEC+ {: b:n :}
+   $2D dst b + c!
+   dst b 1+ size DEC+ ;
 
 \ Preserve the descriptor across catch so KEY$ can close it even if a foreign
 \ identity query or the fstat throws. The returned descriptor keeps catch's
 \ stack effect preserving; KEY$ discards that output before using its own local.
 : STAMP-RUNNING ( n -- n ) {: fd:n :}
    fd VERIFY-RUNNING
-   fd >FD FS:FD-STAMP {: sec:n ns:n size:n :}
-   0 EID-KEY-U !
-   sec DEC+ $2E BYTE+ ns DEC+ $2D BYTE+ size DEC+
+   fd >FD FS:FD-STAMP EID-KEY FORM EID-KEY-U !
    fd ;
+
+EID-KEY-LEN SCRATCH-BUFFER: PATH-KEY
+SCRATCH-VARIABLE PATH-KEY-U
+
+\ The stamp of the regular file at the path into PATH-KEY, length 0 when the
+\ path names nothing; the descriptor is closed on every path.
+: STAMP-PATH ( str -- ) {: path:str :}
+   0 PATH-KEY-U !
+   path FS:OPEN-SIZED {: file:fd size:n found:bool :}
+   found 0= if exit then
+   [: file FS:FD-STAMP PATH-KEY FORM PATH-KEY-U ! ;] catch {: code:n :}
+   file FD>N OS-FILE:CLOSE
+   code 0<> if code throw then ;
 
 public
 
@@ -134,5 +151,12 @@ public
       -1 EID-KEY-DONE !
    then
    EID-KEY EID-KEY-U @ >str ;
+
+\ The stamp of the regular file at the path, formed as KEY$ forms it; empty
+\ when no regular file is there (missing, a directory, unreadable).
+: PATH-KEY$ ( str -- str ) {: path:str :}
+   [: path STAMP-PATH ;] catch {: code:n :}
+   code 0<> if 0 PATH-KEY-U ! then
+   PATH-KEY PATH-KEY-U @ >str ;
 
 ;package
