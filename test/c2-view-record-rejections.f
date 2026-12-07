@@ -23,7 +23,7 @@ public
    s" a raw pointer cannot hide a borrowed field" T-LABEL
    s" STRUCTURE c2ptrview<a,b> FIELD source ^read-view<a,b,u8> ;STRUCTURE" 70 SUBJECT:EXITED? TTRUE
    s" nested record cannot escape an owner callback" T-LABEL
-   s" true REJECTION:JSON ! : C2V-S ( read-view<p,l,u8> -- c2vinner<p,l> read-view<p,l,u8> ) dup 1 C2VINNER:MAKE swap ; : C2V-B ( mut-view<p,p,a,u8> -- mut-view<p,p,a,u8> ) [: C2V-S ;] C2-MEM:WITH-READ swap drop ;"
+   s" true REJECTION:JSON! : C2V-S ( read-view<p,l,u8> -- c2vinner<p,l> read-view<p,l,u8> ) dup 1 C2VINNER:MAKE swap ; : C2V-B ( mut-view<p,p,a,u8> -- mut-view<p,p,a,u8> ) [: C2V-S ;] C2-MEM:WITH-READ swap drop ;"
    70 S\" \"code\":\"E-C2-SCOPE-ESCAPE\"" SUBJECT:REJECTED? TTRUE
    s" raw global storage cannot retain a borrowed record" T-LABEL
    s" variable C2V-SLOT : C2V-STORE ( c2vinner<p,q> -- ) C2V-SLOT ! ;" 70 SUBJECT:EXITED? TTRUE
@@ -32,7 +32,7 @@ public
    s" raw pointer field access cannot expose a nested record's view" T-LABEL
    s" STRUCTURE c2vi<a,b> FIELD source read-view<a,b,u8> ;STRUCTURE STRUCTURE c2vo<a,b> DERIVE addr FIELD inner c2vi<a,b> ;STRUCTURE" 70 SUBJECT:EXITED? TTRUE
    s" a word cannot state a payloadless variant's unsupplied scopes" T-LABEL
-   s" true REJECTION:JSON ! : C2V-NONE ( -- c2vmaybe<p,q> ) C2VMAYBE:VACANT ;"
+   s" true REJECTION:JSON! : C2V-NONE ( -- c2vmaybe<p,q> ) C2VMAYBE:VACANT ;"
    70 S\" \"code\":\"E-BAD-SIGNATURE\"" SUBJECT:REJECTED? TTRUE
    C2-VIEW-RECORD-USE-REJECTIONS:CASES
    T-REPORT

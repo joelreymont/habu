@@ -280,14 +280,14 @@ s" MATCH-SCOPE" type cr
 \ Captured through the render diag buffer in JSON mode; one prose case pins the
 \ `bad match: missing variants` text.
 : MDG< ( str -- )   \ run one candidate with JSON diags into the buffer
-   REJECTION:CAPTURE  true REJECTION:JSON !
+   REJECTION:CAPTURE  true REJECTION:JSON!
    CHECK-CANDIDATE! 0 T= ;
 : MDG? ( str -- )
    T-NEXT
    REJECTION:BUFFER$ swap STR:CONTAINS? 0= if
       s" diag needle missing" T-ASSERT-DETAIL
    then ;
-: MDG-END ( -- ) false REJECTION:JSON ! REJECTION:BUFFER-OFF ;
+: MDG-END ( -- ) false REJECTION:JSON! REJECTION:BUFFER-OFF ;
 
 SUMTYPE mtri
   VARIANT aa n ;VARIANT

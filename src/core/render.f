@@ -20,6 +20,9 @@ EXPORT TFAM:PF-NAME$
 EXPORT TFAM:SUMV-PAY-FIELD
 EXPORT TFAM:SUMV-PAY-N
 EXPORT TFAM:SPLIT-NAME
+EXPORT REJECTION:DEST
+EXPORT REJECTION:TEXT
+EXPORT REJECTION:TEXT-LEN
 
 \ RQM: why the text cannot say the effect, 0 when it can, else the first cause
 \ met (UNSAID); REC-SIG records the effect only at 0.
@@ -2590,9 +2593,9 @@ PTR-VARIABLE DOES-NA   variable DOES-NU
    t CHECKER-FIND-ACTIVE-SYM USIG-NEWEST-VISIBLE {: rec1:n :}
    rec1 0= IF EXIT THEN
    s" found" REJECTION:NOTE  s" ( " EMIT-STR
-   RQM @ REJECTION:DEST @ {: qm:n dst:n :}
+   RQM @ DEST @ {: qm:n dst:n :}
    rec1 1 - REND-RECORD-EFFECT drop
-   qm RQM !  dst REJECTION:DEST !
+   qm RQM !  dst DEST !
    s"  )" EMIT-STR ;
 
 \ A reason one effect of a word with many effects gave still names every form

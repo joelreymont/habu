@@ -167,20 +167,24 @@ create MAIN-BLOCK BLOCK-BYTES SCRATCH-ALLOT
 : NUM-V ( -- ^n ) NUM-V-OFF CELL-AT ;
 : NUM-N ( -- ^n ) NUM-N-OFF CELL-AT ;
 
-public
 : DEST ( -- ^n ) DEST-OFF CELL-AT ;   \ 0 = stdout, 1 = TEXT (sig recording)
 : TEXT-LEN ( -- ^n ) TEXT-LEN-OFF CELL-AT ;
-private
 : SENT-CELL ( -- ^n ) MAIN-REGION REJECTION-SENT-CELL + cell-view ;
 : ENDED-CELL ( -- ^n ) data-base REJECTION-ENDED-CELL + cell-view ;
 : TALLY-CELL ( -- ^n ) TALLY-OFF CELL-AT ;
 CAST: >FLAG ( ^n -- ^bool )
-public
-\ True when rejections are written as JSON.
 : JSON ( -- ^bool )
    MAIN-REGION REJECTION-JSON-CELL + cell-view >FLAG ;
-\ QUIET counts nested quiet-check scopes.
 : QUIET ( -- ^n ) QUIET-OFF CELL-AT ;
+public
+\ True when every thread writes rejections as JSON.
+: JSON@ ( -- bool ) JSON @ ;
+\ Sets whether every thread writes rejections as JSON.
+: JSON! ( bool -- ) JSON ! ;
+\ The quiet-check scopes open in this task; a record ended in one is dropped.
+: QUIET@ ( -- n ) QUIET @ ;
+\ Sets the count of quiet-check scopes open in this task.
+: QUIET! ( n -- ) QUIET ! ;
 \ The error records KEEP ended outside QUIET, sent or captured, in this task.
 : TALLY ( -- n ) TALLY-CELL @ ;
 \ The error records this process wrote to a descriptor, from any thread.
@@ -191,11 +195,9 @@ private
    TEXT-BASE TEXT-P !  TEXT-FIRST TEXT-CAP ! ;
 
 
-public
 : TEXT ( -- ^u8 )
    TEXT-CAP @ 0= IF TEXT-MAP THEN
    TEXT-P @ ;
-private
 
 
 \ Moves the room of c bytes at p, whose first room is f, to nc fresh bytes that
@@ -508,9 +510,7 @@ private
 : SOURCE-U ( -- ^n ) SOURCE-U-OFF CELL-AT ;
 : SOURCE-LINE ( -- ^n ) SOURCE-LINE-OFF CELL-AT ;
 : SOURCE-COLUMN ( -- ^n ) SOURCE-COLUMN-OFF CELL-AT ;
-public
 : SOURCE-BYTE ( -- ^n ) SOURCE-BYTE-OFF CELL-AT ;
-private
 : MAP-A ( -- ^^u8 ) MAP-A-OFF PTR-AT ;
 : MAP-U ( -- ^n ) MAP-U-OFF CELL-AT ;
 : RUN-A ( -- ^^n ) BLOCK RUN-A-OFF + 0 ptr-field ;

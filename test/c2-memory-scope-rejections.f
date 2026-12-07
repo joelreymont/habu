@@ -63,7 +63,7 @@ private
    s\" STRUCTURE c2hook<a> DERIVE addr FIELD fn a ;STRUCTURE\nDEFER-LAYOUT-BUFFER C2-HOOKC c2hook<[ n -- n ]>\n: C2-H ( -- n ) 2 C2-HOOKC-BIND [: 2 + ;] C2HOOK:MAKE 1 C2-HOOKC ! 41 1 C2-HOOKC C2HOOK:FN @ execute ;\nC2-H ."
    0 s" " s" 43" REPORTED? TTRUE
    s" an xt in a layout family's argument is an xt in a stored type" T-LABEL
-   s\" true REJECTION:JSON !\nSTRUCTURE c2hook<a> DERIVE addr FIELD fn a ;STRUCTURE\n4 LAYOUT-BUFFER C2-XT-HOOKS c2hook<xt>"
+   s\" true REJECTION:JSON!\nSTRUCTURE c2hook<a> DERIVE addr FIELD fn a ;STRUCTURE\n4 LAYOUT-BUFFER C2-XT-HOOKS c2hook<xt>"
    70 s\" \"code\":\"E-BAD-STORAGE\",\"message\":\"the type of `C2-XT-HOOKS` holds an `xt`, which no storage holds"
    s\" \"help\":\"declare `C2-XT-HOOKS` with a quotation type such as `[ n -- n ]` in place of `xt`" JSON-REPORTED? TTRUE
    s" a layout pointer type is rejected whole" T-LABEL
@@ -72,7 +72,7 @@ private
    s" DEFER-LAYOUT-BUFFER C2-PTR-COLUMN ^n"
    70 s" error[E-BAD-STORAGE]: the type of `C2-PTR-COLUMN` is no type a layout buffer can lay out" s" " REPORTED? TTRUE
    s" an xt layout buffer's help is the layout help" T-LABEL
-   s\" true REJECTION:JSON !\n4 LAYOUT-BUFFER C2-XT-BUF xt"
+   s\" true REJECTION:JSON!\n4 LAYOUT-BUFFER C2-XT-BUF xt"
    70 s\" \"code\":\"E-BAD-STORAGE\",\"message\":\"the type of `C2-XT-BUF` is no type a layout buffer can lay out"
    s\" \"help\":\"give `C2-XT-BUF` a declared family: a NEWTYPE or DEFTYPE with no arguments" JSON-REPORTED? TTRUE
    s" a missing stored type is a named rejection" T-LABEL

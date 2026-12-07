@@ -37,7 +37,7 @@ TYPED-VARIABLE TDTE-A ^u8   variable TDTE-U
 REJECTION:CAPTURE
 \ The probes read prose, and a run under `tools/check.f --json-errors` starts in
 \ JSON; each JSON stretch ends in prose, and the format found returns before T-REPORT.
-TYPED-VARIABLE TD-JSON-WAS bool   REJECTION:JSON @ TD-JSON-WAS !   false REJECTION:JSON !
+TYPED-VARIABLE TD-JSON-WAS bool   REJECTION:JSON@ TD-JSON-WAS !   false REJECTION:JSON!
 \ TDT-REJ: SRC stops its load with status 70, and its record holds the HEAD
 \ and LABEL lines. TDT-AT: SRC stops with status 70, its record holds the
 \ HEAD line, and its evaluated note marks TOKEN under LABEL. TDT-HAS: the
@@ -1197,7 +1197,7 @@ REJECTION:CAPTURE
 s" TPC-RENDER ( TDPM:span<n,n,n,n,n,n> -- n )" CHECK-CANDIDATE! 0 T=
 REJECTION:BUFFER$ s\"   = found: tdpm:span<n,n,n,n,n,n>\n" STR:CONTAINS? TTRUE
 REJECTION:BUFFER$ s" found: TDPM:span<n,n,n,n,n,n>" STR:CONTAINS? TFALSE
-REJECTION:CAPTURE  true REJECTION:JSON !
+REJECTION:CAPTURE  true REJECTION:JSON!
 s" TPC-JSON-RENDER ( TDPM:span<n,n,n,n,n,n> -- n )" CHECK-CANDIDATE! 0 T=
 REJECTION:BUFFER$ s\" \"found\":\"tdpm:span<n,n,n,n,n,n>\"" STR:CONTAINS? TTRUE
 \ The body has no `;`: the record places an empty token at the text's end.
@@ -1206,7 +1206,7 @@ REJECTION:CAPTURE
 s" TPC-JSON-ARITY ( TDPM:span<n,n,n> -- ) drop" CHECK-CANDIDATE! 0 T=
 REJECTION:BUFFER$ s\" \"token\":\"TDPM:span\"" STR:CONTAINS? TTRUE
 REJECTION:BUFFER$ s" takes 6 type arguments, not 3" STR:CONTAINS? TTRUE
-false REJECTION:JSON !
+false REJECTION:JSON!
 REJECTION:CAPTURE
 
 \ negative declarations: each record names its reason.
@@ -1567,10 +1567,10 @@ variable BUF-N
    0 BUF-N !  P-HEAD$ APPEND  LONG-N NS
    P-TAIL$ APPEND  BUF BUF-N @ >str ;
 : SHORT-CTOR ( -- )
-   REJECTION:CAPTURE  true REJECTION:JSON !
+   REJECTION:CAPTURE  true REJECTION:JSON!
    s" TDPQ300-NO" LONG-N 1 - CTOR$ TDT-EVAL-CATCH 70 T=
    REJECTION:BUFFER$ s\" \"code\":\"E-MISMATCH\"" STR:CONTAINS? TTRUE
-   false REJECTION:JSON !  REJECTION:CAPTURE ;
+   false REJECTION:JSON!  REJECTION:CAPTURE ;
 public
 : RUN ( -- )
    DECL$ TDT-EVAL-CATCH 0 T=
@@ -1913,7 +1913,7 @@ s" tdqs:qselfp" s" unknown payload type" TDT-AT
 \ declaration rejection record: declaration-shaped, through the standard
 \ machinery — no fake declared stack effect, definition fields, or word entry.
 REJECTION:BUFFER-OFF
-REJECTION:CAPTURE  true REJECTION:JSON !
+REJECTION:CAPTURE  true REJECTION:JSON!
 s" NEWTYPE tdfoo<a,b>" 70 TDT-NEG
 REJECTION:BUFFER$ s\" \"code\":\"E-BAD-DECLARATION\"" STR:CONTAINS? TTRUE
 REJECTION:BUFFER$ s\" \"message\":\"bad newtype declaration `tdfoo`\"" STR:CONTAINS? TTRUE
@@ -1923,7 +1923,7 @@ REJECTION:BUFFER$ s\" \"help\":\"rename the family: this package already declare
 REJECTION:BUFFER$ s\" \"declared_effect\"" STR:CONTAINS? TFALSE
 REJECTION:BUFFER$ s\" \"definition_source\"" STR:CONTAINS? TFALSE
 REJECTION:BUFFER$ s\" \"return_stack\"" STR:CONTAINS? TFALSE
-REJECTION:BUFFER-OFF  false REJECTION:JSON !
+REJECTION:BUFFER-OFF  false REJECTION:JSON!
 \ prose form names the declaration kind and reason.
 s" SUMTYPE tdvd2<a> VARIANT ok a ;VARIANT VARIANT ok a ;VARIANT ;SUMTYPE"
 s\" error[E-BAD-DECLARATION]: bad sumtype declaration `tdvd2`\n"
@@ -2632,11 +2632,11 @@ REJECTION:BUFFER$ s\"   = expected: n\n  = found: tdlrpku:tdlrfamu\n" STR:CONTAI
 REJECTION:BUFFER$ s" found: TDLRPKU:tdlrfamu" STR:CONTAINS? TFALSE
 \ the folded qualifier still names the family back: a signature may spell it either way.
 s" TDLR6R ( tdlrpku:tdlrfamu -- TDLRPKU:tdlrfamu )" CHECK-QUIET-CANDIDATE! -1 T=
-REJECTION:CAPTURE  true REJECTION:JSON !
+REJECTION:CAPTURE  true REJECTION:JSON!
 s" TDLR7 ( n -- TDLRPKU:tdlrfamu )" CHECK-CANDIDATE! 0 T=
 REJECTION:BUFFER$ s\" \"expected\":\"tdlrpku:tdlrfamu\"" STR:CONTAINS? TTRUE
 REJECTION:BUFFER$ s\" \"expected\":\"TDLRPKU:tdlrfamu\"" STR:CONTAINS? TFALSE
-false REJECTION:JSON !
+false REJECTION:JSON!
 \ a package reopened under different capitalisation is the SAME package: the
 \ engine reports the first-registered spelling, so the family renders bare
 \ inside it rather than picking up a self-qualifier.
@@ -2658,14 +2658,14 @@ package tdlrjp
 public
 SUMTYPE tdlrjs VARIANT keep n ;VARIANT ;SUMTYPE
 ;package
-REJECTION:CAPTURE  true REJECTION:JSON !
+REJECTION:CAPTURE  true REJECTION:JSON!
 s" TDLRJ1 ( n -- tdlrjg )" CHECK-CANDIDATE! 0 T=
 REJECTION:BUFFER$ s\" \"family\":\"tdlrjg\"" STR:CONTAINS? TTRUE
 REJECTION:CAPTURE
 s" TDLRJ2 ( n -- tdlrjp:tdlrjs )" CHECK-CANDIDATE! 0 T=
 REJECTION:BUFFER$ s\" \"family\":\"tdlrjp:tdlrjs\"" STR:CONTAINS? TTRUE
 REJECTION:BUFFER$ s\" \"family\":\"tdlrjs\"" STR:CONTAINS? TFALSE
-false REJECTION:JSON !
+false REJECTION:JSON!
 REJECTION:BUFFER-OFF
 
 \ a single multi-cell family parameter (option<off len>, option<^u8 n>,
@@ -2697,11 +2697,11 @@ s" TDPN6 ( tdpbw2 -- tdpbres<tdpbw2,n> ) TDPBRES:OK" CHECK-QUIET-CANDIDATE! -1 T
 s" TDPN7 ( n -- tdpbres<tdpbw2,n> ) TDPBRES:ERR" CHECK-QUIET-CANDIDATE! -1 T=
 \ TDPA1: the payload makes a tdpbopt<n>; the declared output it meets is read at its laid
 \ width, so it prints as one tdpbopt<tdpbw2>.
-REJECTION:CAPTURE  true REJECTION:JSON !
+REJECTION:CAPTURE  true REJECTION:JSON!
 s" TDPA1 ( n -- tdpbopt<tdpbw2> ) TDPBOPT:SOME" CHECK-CANDIDATE! 0 T=
 REJECTION:BUFFER$ s\" \"code\":\"E-MISMATCH\"" STR:CONTAINS? TTRUE
 REJECTION:BUFFER$ s\" \"expected\":\"tdpbopt<tdpbw2>\"" STR:CONTAINS? TTRUE
-false REJECTION:JSON !
+false REJECTION:JSON!
 REJECTION:BUFFER-OFF
 s" TDPA2 ( tdpbw2 -- tdpbopt<n> ) TDPBOPT:SOME" CHECK-QUIET-CANDIDATE! 0 T=
 s" TDPA3 ( -- tdpbopt<tdpbw2> ) TDPBRES:OK" CHECK-QUIET-CANDIDATE! 0 T=
@@ -2727,13 +2727,13 @@ s" TDNEST4 ( tdnres<tdnw2,n> -- tdnopt<tdnres<tdnw2,n>> ) TDNOPT:SOME" CHECK-QUI
 \ cell, so a caller that binds it wider is rejected at the call.
 s" TDNOPEN ( tdnres<n,a> -- tdnopt<tdnres<n,a>> ) TDNOPT:SOME" CHECK-QUIET-CANDIDATE! -1 T=
 : TDNOPEN-W ( tdnres<n,a> -- tdnopt<tdnres<n,a>> ) TDNOPT:SOME ;
-REJECTION:CAPTURE  true REJECTION:JSON !
+REJECTION:CAPTURE  true REJECTION:JSON!
 s" TDNOPEN-WIDE ( tdnres<n,tdnw2> -- tdnopt<tdnres<n,tdnw2>> ) TDNOPEN-W" CHECK-CANDIDATE! 0 T=
 REJECTION:BUFFER$ s\" \"code\":\"E-MISMATCH\"" STR:CONTAINS? TTRUE
 REJECTION:BUFFER-OFF
 \ TDNA1's expected renders tdnopt<tdnres<tdnw2,n>> whole: its width-3 inner instance has its
 \ tag at slot 2, so the full run compacts to the sum types.
-REJECTION:CAPTURE  true REJECTION:JSON !
+REJECTION:CAPTURE  true REJECTION:JSON!
 s" TDNA1 ( tdnres<n,n> -- tdnopt<tdnres<tdnw2,n>> ) TDNOPT:SOME" CHECK-CANDIDATE! 0 T=
 REJECTION:BUFFER$ s\" \"code\":\"E-MISMATCH\"" STR:CONTAINS? TTRUE
 REJECTION:BUFFER$ s\" \"expected\":\"tdnopt<tdnres<tdnw2,n>>\"" STR:CONTAINS? TTRUE
@@ -2741,7 +2741,7 @@ REJECTION:CAPTURE
 s" TDNA2 ( tdnopt<n> -- tdnopt<tdnres<n,n>> ) TDNOPT:SOME" CHECK-CANDIDATE! 0 T=
 REJECTION:BUFFER$ s\" \"code\":\"E-MISMATCH\"" STR:CONTAINS? TTRUE
 REJECTION:BUFFER$ s\" \"family\":\"tdnres\"" STR:CONTAINS? TTRUE
-false REJECTION:JSON !
+false REJECTION:JSON!
 REJECTION:BUFFER-OFF
 s" TDNA3 ( n -- tdnopt<tdnres<n,n>> ) TDNOPT:SOME" CHECK-QUIET-CANDIDATE! 0 T=
 
@@ -2785,7 +2785,7 @@ s\"   = help: name a type declared before this declaration: `n`, `^u8`, a `STRUC
    s\" NEWTYPE tdvwrap str\n: TDWR-VUSE ( tdvwrap -- tdvwrap ) ;" VERIFY:SOURCE-BUF ;
 ' TDWR-VERIFY catch 0 T=
 REJECTION:BUFFER-OFF
-TD-JSON-WAS @ REJECTION:JSON !
+TD-JSON-WAS @ REJECTION:JSON!
 
 \ A failure prints F<index> + detail; T-REPORT exits 1.
 T-REPORT

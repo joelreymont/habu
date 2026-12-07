@@ -616,8 +616,8 @@ s" SUB2-GO - ;" evaluate-closed  10 3 BI-SUB2 7 T=
 \ A built definition's rejection, captured as JSON in place of its prose, is
 \ a record of the one form whose message leads with the read: no listing token.
 private
-: JSON-ON ( -- )  REJECTION:CAPTURE  true REJECTION:JSON ! ;
-: JSON-OFF ( -- )  false REJECTION:JSON !  REJECTION:BUFFER-OFF ;
+: JSON-ON ( -- )  REJECTION:CAPTURE  true REJECTION:JSON! ;
+: JSON-OFF ( -- )  false REJECTION:JSON!  REJECTION:BUFFER-OFF ;
 : UNREAD-JSON ( -- n ) [: s" UNREAD-GO 1 + ;" evaluate-closed ;] catch ;
 : JSON-HAS ( str -- ) REJECTION:BUFFER$ swap STR:CONTAINS? TTRUE ;
 JSON-ON  UNREAD-JSON 70 T=  JSON-OFF

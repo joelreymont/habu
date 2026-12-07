@@ -144,7 +144,7 @@ T-RESET
 \ (kept off stderr) so a reject's NAMED reason can be asserted.
 \ The cases read prose, and a run under `tools/check.f --json-errors` starts in
 \ JSON.
-TYPED-VARIABLE RR-JSON-WAS bool   REJECTION:JSON @ RR-JSON-WAS !   false REJECTION:JSON !
+TYPED-VARIABLE RR-JSON-WAS bool   REJECTION:JSON@ RR-JSON-WAS !   false REJECTION:JSON!
 : RR-CHECK ( str -- n ) REJECTION:CAPTURE CHECK-CANDIDATE! ;
 : RR-DIAG? ( str -- bool ) REJECTION:BUFFER$ swap STR:CONTAINS? ;
 
@@ -429,5 +429,5 @@ s" declare `fresh-region-c` in its place: each call makes a new region" RR-DIAG?
 T-REPORT
 \ Diagnostics leave the capture and take back the format found, so a file loaded
 \ after this one in the same process reports as usual.
-REJECTION:BUFFER-OFF  RR-JSON-WAS @ REJECTION:JSON !
+REJECTION:BUFFER-OFF  RR-JSON-WAS @ REJECTION:JSON!
 ;package

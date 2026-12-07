@@ -12,9 +12,9 @@ package INT-CONVERT-TEST
 \ SAYS reads; answers its throw code, 0 when the definition loaded.
 : DEF-RC ( str -- n )
    REJECTION:CAPTURE
-   REJECTION:JSON @ {: was:bool :}
-   false REJECTION:JSON !  TEST-EVAL:RC
-   was REJECTION:JSON ! ;
+   REJECTION:JSON@ {: was:bool :}
+   false REJECTION:JSON!  TEST-EVAL:RC
+   was REJECTION:JSON! ;
 
 : SAYS ( str str -- ) {: code:str note:str :}
    REJECTION:BUFFER$ code STR:CONTAINS? TTRUE

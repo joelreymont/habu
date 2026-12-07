@@ -4328,11 +4328,11 @@ HB-TARGET-LINUX? 0= [if]
 : TEST-HEAD-CLOSER ( -- )
    s" an if open at the does> ending a definer's head, after a comment" T-LABEL
    SB-RESET
-   s" true REJECTION:JSON !" SB-APPEND LF+
+   s" true REJECTION:JSON!" SB-APPEND LF+
    s" : CONST ( n -- ) ( a note ) create dup ," SB-APPEND LF+
    s"    0= if does> ( -- n ) @ ;" SB-APPEND LF+
    s" head-open-cmt.f" FIXTURE!
-   s\" \"line\":3,\"column\":10,\"byte_start\":72,\"byte_end\":77" 70 LOADED
+   s\" \"line\":3,\"column\":10,\"byte_start\":71,\"byte_end\":76" 70 LOADED
    GT-ERR$ s\" \"token\":\"does>\"" STR:CONTAINS? TTRUE ;
 
 : TEST-VARIANT-COLLIDE ( -- )

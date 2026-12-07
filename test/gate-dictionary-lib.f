@@ -517,7 +517,7 @@ variable LABEL-U
 : CHECK-BUF-RUN ( str -- ) {: label:str :}
    label GT-PROGRESS-RUN
    label LABEL!
-   false REJECTION:JSON !
+   false REJECTION:JSON!
    [: CHECK-BUF-ACT ;] GE-CAPTURE-ACTION ;
 
 : CHECK-BUF-BAD ( n str str -- )

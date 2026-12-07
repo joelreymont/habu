@@ -869,6 +869,22 @@ DYNAMIC-BUFFER XPK-ERR u8
    s" TASK:MAIN-BASE" XPK-SEALED-FORGE$
    s" error[E-SEALED-PACKAGE]: `TASK:MAIN-BASE` is private to `TASK`" XPK-BASE ;
 
+\ Each word below answers the address of a REJECTION cell or buffer, which a
+\ program never reaches; JSON's cell lies in the main region.
+: XPK-FLAG-CELLS ( -- )
+   S\" : Z ( -- ) REJECTION:JSON BYTE-VIEW REJECTION-JSON-CELL - CELL-VIEW drop ;\nZ\n"
+   s" error[E-UNDEFINED]: cannot find word `REJECTION:JSON`" XPK-BASE
+   S\" : Z ( -- ) REJECTION:QUIET drop ;\nZ\n"
+   s" error[E-UNDEFINED]: cannot find word `REJECTION:QUIET`" XPK-BASE
+   S\" : Z ( -- ) REJECTION:DEST drop ;\nZ\n"
+   s" error[E-UNDEFINED]: cannot find word `REJECTION:DEST`" XPK-BASE
+   S\" : Z ( -- ) REJECTION:TEXT-LEN drop ;\nZ\n"
+   s" error[E-UNDEFINED]: cannot find word `REJECTION:TEXT-LEN`" XPK-BASE
+   S\" : Z ( -- ) REJECTION:TEXT drop ;\nZ\n"
+   s" error[E-UNDEFINED]: cannot find word `REJECTION:TEXT`" XPK-BASE
+   S\" : Z ( -- ) REJECTION:SOURCE-BYTE drop ;\nZ\n"
+   s" error[E-UNDEFINED]: cannot find word `REJECTION:SOURCE-BYTE`" XPK-BASE ;
+
 : XPK-POSITIVES ( -- )
    s" dual-name execution + checked callers" T-LABEL
    XPK-OK-FORGE$ XPK-RUN-STDIN 0 XPK-ASSERT-RC s" 14" XPK-OUT? s" 10" XPK-OUT?
@@ -1392,6 +1408,7 @@ XPK-POSITIVES
 XPK-NEGATIVES
 XPK-READERS
 XPK-BASES
+XPK-FLAG-CELLS
 XPK-WIDE-PARITY
 XPK-WIDE-TAKE
 XPK-WIDE-DROP

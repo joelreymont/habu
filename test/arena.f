@@ -68,7 +68,7 @@ variable EVAL-U
 : EVAL ( str -- n ) {: s:str :} s STR:LEN EVAL-U ! s STR:DATA EVAL-A ! [: EVAL-RUN ;] catch ;
 
 \ EVAL with its rejection record unprinted.
-: QUIET-EVAL ( str -- n ) 1 REJECTION:QUIET +! EVAL -1 REJECTION:QUIET +! ;
+: QUIET-EVAL ( str -- n ) REJECTION:QUIET@ 1 + REJECTION:QUIET! EVAL REJECTION:QUIET@ 1 - REJECTION:QUIET! ;
 
 \ The rejections counted and the throw code when the text is evaluated under the
 \ multi-error load state.

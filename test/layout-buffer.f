@@ -101,7 +101,7 @@ PTR-VARIABLE LB-DP
    s" 1 LAYOUT-BUFFER LB-BUF lb-res<n,n>" evaluate-closed ;
 
 : LB-DUP-RC ( -- n )
-   1 REJECTION:QUIET +!  [: LB-DUPLICATE ;] catch  -1 REJECTION:QUIET +! ;
+   REJECTION:QUIET@ 1 + REJECTION:QUIET!  [: LB-DUPLICATE ;] catch  REJECTION:QUIET@ 1 - REJECTION:QUIET! ;
 
 here LB-DP 0 ptr-field !
 LB-DUP-RC 70 T=
@@ -168,7 +168,7 @@ s" LBTK-HERE-N ( n -- n ) here ! here @" CHECK-QUIET-CANDIDATE! -1 T=
 : LBTK-ZERO-RC ( -- n )  [: LBTK-ZERO-DECL ;] catch ;
 : LBTK-DUP-DECL ( -- )  s" 1 LAYOUT-BUFFER LBTK-AT lbtk" evaluate-closed ;
 : LBTK-DUP-RC ( -- n )
-   1 REJECTION:QUIET +!  [: LBTK-DUP-DECL ;] catch  -1 REJECTION:QUIET +! ;
+   REJECTION:QUIET@ 1 + REJECTION:QUIET!  [: LBTK-DUP-DECL ;] catch  REJECTION:QUIET@ 1 - REJECTION:QUIET! ;
 : LBTK-ZERO-ABSENT? ( -- bool )  s" LBTK-ZERO" 0 search-wl 0= ;
 here LB-DP 0 ptr-field !
 LBTK-ZERO-RC 70 T=

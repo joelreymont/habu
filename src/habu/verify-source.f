@@ -202,6 +202,8 @@ EXPORT FFI:LEAVE-FUNCTION
 EXPORT FFI:LEAVE-OPEN-FUNCTION
 EXPORT FFI:ABANDON-FUNCTION
 EXPORT FFI:DECLARED-TEXTS
+EXPORT REJECTION:DEST
+EXPORT REJECTION:TEXT-LEN
 
 public
 
@@ -2265,10 +2267,10 @@ ENGINE-TARGET-INIT
 \ cannot say it; it lies past TEXT-LEN, where the next TEXT write lands.
 : RECORD-EFFECT ( n -- str ) {: rec1:n :}
    rec1 0= IF s" " EXIT THEN
-   REJECTION:TEXT-LEN @ RQM @ REJECTION:DEST @ {: base:n qm:n dst:n :}
+   TEXT-LEN @ RQM @ DEST @ {: base:n qm:n dst:n :}
    rec1 1 - REND-RECORD-EFFECT {: e:str :}
    RQM @ {: unsaid:n :}
-   base REJECTION:TEXT-LEN !  qm RQM !  dst REJECTION:DEST !
+   base TEXT-LEN !  qm RQM !  dst DEST !
    unsaid 0<> IF s" " EXIT THEN
    e STR:DATA base +  e STR:LEN base - >str ;
 

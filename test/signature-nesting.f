@@ -200,18 +200,18 @@ HB-TARGET-WINDOWS? 0= [if] : STRAY-CLOCK ( -- n ) TIME:THREAD-CPU-NS ; [then]
    SUBJECT:ERR$ s REJECTION-TEXT:HAS? TTRUE ;
 
 
-: PACKET-OPEN ( -- )   REJECTION:CAPTURE  true REJECTION:JSON ! ;
+: PACKET-OPEN ( -- )   REJECTION:CAPTURE  true REJECTION:JSON! ;
 
 \ REJECTS reads prose from a fork that inherits the format, and a run under
 \ `tools/check.f --json-errors` starts in JSON; a packet sets prose back.
-TYPED-VARIABLE JSON-WAS bool   REJECTION:JSON @ JSON-WAS !   false REJECTION:JSON !
+TYPED-VARIABLE JSON-WAS bool   REJECTION:JSON@ JSON-WAS !   false REJECTION:JSON!
 
 
 \ The packet the text in SRC-BUF writes, checked in this process with JSON
 \ diagnostics captured; it stays in REJECTION's capture until the next one.
 : PACKET$ ( -- str )
    PACKET-OPEN  SRC$ CHECK-CANDIDATE! drop
-   false REJECTION:JSON ! REJECTION:BUFFER-OFF  REJECTION:BUFFER$ ;
+   false REJECTION:JSON! REJECTION:BUFFER-OFF  REJECTION:BUFFER$ ;
 
 
 : PACKET-PASSES ( -- )
@@ -225,7 +225,7 @@ TYPED-VARIABLE JSON-WAS bool   REJECTION:JSON @ JSON-WAS !   false REJECTION:JSO
    REJECTION:BUFFER$ code STR:CONTAINS? TTRUE
    REJECTION:BUFFER$ token STR:CONTAINS? TTRUE
    REJECTION:BUFFER$ why STR:CONTAINS? TTRUE
-   false REJECTION:JSON ! REJECTION:BUFFER-OFF ;
+   false REJECTION:JSON! REJECTION:BUFFER-OFF ;
 
 
 \ CHECK-CANDIDATE! also answers ANSWER: VERDICT-REJECTED or VERDICT-UNCHECKABLE.
@@ -365,7 +365,7 @@ public
    PACKET-OPEN  SRC$ CHECK-CANDIDATE! VERDICT-UNCHECKABLE T=
    REJECTION:BUFFER$ S\" \"code\":\"E-UNCHECKABLE\"" STR:CONTAINS? TTRUE
    REJECTION:BUFFER$ S\" \"declared\"" STR:CONTAINS? TFALSE
-   false REJECTION:JSON ! REJECTION:BUFFER-OFF
+   false REJECTION:JSON! REJECTION:BUFFER-OFF
    PACKET-PASSES
    s" a RECURSE in a does> clause is uncheckable for calling the defining word, and says where to recurse" T-LABEL
    RECURSE-DOES
@@ -503,7 +503,7 @@ public
    S\" \"message\":\"cannot find word `SIGNATURE-NESTING:MADE`\"" VERDICT-REJECTED PACKET-HAS ;
 
 : REPORT ( -- )
-   JSON-WAS @ REJECTION:JSON !
+   JSON-WAS @ REJECTION:JSON!
    T-REPORT
    s" signature-nesting: ok" type cr ;
 ;package

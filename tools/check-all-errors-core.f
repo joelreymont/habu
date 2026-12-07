@@ -1,7 +1,7 @@
 \ check-all-errors-core.f - the --all-errors checker core: checks sources as a
 \ load runs them, in one checker scope and one multi-error session, and reports
 \ every rejected definition and lexer defect, one record each through package
-\ REJECTION, in the mode REJECTION:JSON holds, to standard error or the file
+\ REJECTION, in its current mode (prose or JSON), to standard error or the file
 \ STREAM! names. A run's records are captured by REJECTION, which grows its
 \ capture to hold them, and handed to the report when the run ends.
 \

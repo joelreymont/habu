@@ -35,10 +35,10 @@ private
 
 
 : ARM ( -- )   \ capture the next diagnostic as JSON instead of printing it
-   REJECTION:CAPTURE  true REJECTION:JSON ! ;
+   REJECTION:CAPTURE  true REJECTION:JSON! ;
 
 : DISARM ( -- )
-   false REJECTION:JSON !  REJECTION:BUFFER-OFF ;
+   false REJECTION:JSON!  REJECTION:BUFFER-OFF ;
 
 : CODE$ ( -- str )
    S\" \"code\":\"E-RAW-CELL-PTR\"" ;

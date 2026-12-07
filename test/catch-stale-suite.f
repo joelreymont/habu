@@ -83,11 +83,11 @@ variable CS-TICK
 : ANY-ZERO? ( n -- bool ) drop true ;
 
 : CS-CODE< ( str -- )
-   REJECTION:CAPTURE  true REJECTION:JSON !
+   REJECTION:CAPTURE  true REJECTION:JSON!
    CHECK-CANDIDATE! 0 T= ;
 : CS-CODE? ( str -- )
    REJECTION:BUFFER$ swap STR:CONTAINS? TTRUE ;
-: CS-CODE-END ( -- ) false REJECTION:JSON ! REJECTION:BUFFER-OFF ;
+: CS-CODE-END ( -- ) false REJECTION:JSON! REJECTION:BUFFER-OFF ;
 \ A body's stale read is the catch's, never the interpret row's unknown cell,
 \ so its help keeps the value in a local before the catch.
 : CS-STALE? ( -- )
@@ -523,7 +523,7 @@ STRUCTURE cspt
    s\" \"code\":\"E-LINEAR-DROP\"" CS-CODE?
    s" open the handle inside the caught body" CS-CODE?  CS-CODE-END
    \ at top level the engine's catch gives back the depth the body took
-   REJECTION:CAPTURE  true REJECTION:JSON !
+   REJECTION:CAPTURE  true REJECTION:JSON!
    s" ' CATCH-STALE-TEST:WNUMBER-NEW catch 2drop" TEST-EVAL:RC 70 T=
    s\" \"code\":\"E-LAYOUT-VALUE\"" CS-CODE?
    s" move the catch inside a definition" CS-CODE?  CS-CODE-END ;

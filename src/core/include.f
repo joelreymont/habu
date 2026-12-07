@@ -1573,10 +1573,10 @@ private
 \ once resolved, or one a supplied canon answers badly, selects nothing.
 : SELECT-UNDER ( str str -- str bool ) {: r:str s:str :}
    CURRENT@ {: cur:str :}
-   1 REJECTION:QUIET +!
+   REJECTION:QUIET@ 1 + REJECTION:QUIET!
    [: r CURRENT!  s REQUEST!  REQUIRE-BASE @ SEARCH-ROOTS ;]
    catch {: rc:n :}
-   -1 REJECTION:QUIET +!
+   REJECTION:QUIET@ 1 - REJECTION:QUIET!
    cur CURRENT!
    rc 0= if nip exit then
    drop drop drop

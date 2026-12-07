@@ -629,11 +629,11 @@ RECORD-CAP BUFFER: WARM-RECORD   variable WARM-RECORD-U
 \ A build of the directory's a.f, free.f and b.f, the records it prints captured.
 : FULL-BUILD ( str -- n )
    SEQ-DIR!
-   REJECTION:QUIET @ {: q:n :}
-   0 REJECTION:QUIET !  REJECTION:CAPTURE
+   REJECTION:QUIET@ {: q:n :}
+   0 REJECTION:QUIET!  REJECTION:CAPTURE
    [: s" app" RTARGET:HOST-TARGET [: SEQ-DIR$ FULL-A$ included  SEQ-DIR$ FULL-FREE$ included  SEQ-DIR$ FULL-B$ included ;] LINKER:WITH ;]
    catch RESULT
-   REJECTION:BUFFER-OFF  q REJECTION:QUIET ! ;
+   REJECTION:BUFFER-OFF  q REJECTION:QUIET! ;
 
 \ Whether WARM-RECORD is the cold build's record, whose path names full-cold where the warm one's names full.
 : SAME-RECORD? ( -- bool )

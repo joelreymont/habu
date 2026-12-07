@@ -176,10 +176,10 @@ create SDT-WIDE SDT-WIDE-N SDT-WIDE-LINE * allot
 
 \ The entry is rejected as KIND, its record placed at the LEN bytes from byte OFF.
 : SDT-STOPS-AT ( n n n -- ) {: kind:n off:n len:n :}
-   REJECTION:JSON @ {: json:bool :}
-   REJECTION:CAPTURE  true REJECTION:JSON !
+   REJECTION:JSON@ {: json:bool :}
+   REJECTION:CAPTURE  true REJECTION:JSON!
    [: SDT-ARMED-RUN ;] kind SDT-STOPS
-   json REJECTION:JSON !  REJECTION:SOURCE-OFF
+   json REJECTION:JSON!  REJECTION:SOURCE-OFF
    REJECTION:BUFFER$ GJA-PARSE {: root:SPAN:span<u8> :}
    root s" byte_start" off GJA-ASSERT-INT-FIELD
    root s" byte_end" off len + GJA-ASSERT-INT-FIELD

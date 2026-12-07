@@ -1644,7 +1644,7 @@ EXPORT CHECKER-QUOT-FRESH:FITS?
    dup DVERD !
    dup 0= IF RIGID-DIAG-CLASSIFY THEN
    dup VERDICT-REJECTED =  over VERDICT-UNCHECKABLE =  or
-   REJECTION:QUIET @ 0= and BWIN-UNJUDGED @ 0= and IF DIAG-PRINT THEN
+   REJECTION:QUIET@ 0= and BWIN-UNJUDGED @ 0= and IF DIAG-PRINT THEN
    \ The declared effect's record outlives the body until the diagnostic above,
    \ which renders it.
    SIG-EFF-DROP
@@ -1716,7 +1716,7 @@ EXPORT CHECKER-QUOT-FRESH:FITS?
       NMA @ NMU @ >str  NMOFF @ TADDR NMU @ >str  RES-TRUE CHECKER-USIG-CERT-ADD-PENDING
    THEN
    dup 0 =  over 1 = or  MULTI-ERR? and  NMU @ 0 > and
-   REJECTION:QUIET @ 0= and BWIN-UNJUDGED @ 0= and IF
+   REJECTION:QUIET@ 0= and BWIN-UNJUDGED @ 0= and IF
       MULTI-REJECTED
    THEN ;
 
@@ -2170,9 +2170,9 @@ global
 \ asks here, so the render counter stays inside this file.
 : CHECK-QUIET-CANDIDATE! ( str -- n ) {: s:str :}
    WRITE-WINDOW-CK
-   1 REJECTION:QUIET +!
+   REJECTION:QUIET@ 1 + REJECTION:QUIET!
    [: s CHECK-CANDIDATE! ;] catch {: v rc:n :}
-   -1 REJECTION:QUIET +!
+   REJECTION:QUIET@ 1 - REJECTION:QUIET!
    rc 0= IF v EXIT THEN
    rc throw ;
 private
@@ -2562,7 +2562,7 @@ package CHECK
    v -1 = v 2 = or IF v EXIT THEN
    ns DOES-NAME!
    v DVERD !
-   REJECTION:QUIET @ 0= IF DIAG-PRINT THEN
+   REJECTION:QUIET@ 0= IF DIAG-PRINT THEN
    SIG-EFF-DROP
    v ;
 
@@ -3453,7 +3453,7 @@ PENDTKA-CELL RESERVED-PTR-U8-CELL SRC-NAME
    TOK-SPELL-A @ TOK-SPELL-U @ >str REJECTION-STEP
    CHECK-VERDICT dup DVERD ! {: v:n :}
    v VERDICT-CHECKED =  v VERDICT-DEFERRED =  or  RCOMPILE @ 0=  and IF EXIT THEN
-   REJECTION:QUIET @ 0= IF DIAG-PRINT THEN
+   REJECTION:QUIET@ 0= IF DIAG-PRINT THEN
    EXIT-STATUS:REJECTED throw ;
 
 \ A step is a guest in the term pools: an event fires between the tokens of a

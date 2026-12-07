@@ -352,9 +352,9 @@ variable CUR-ROOT                        \ and the root being walked
 \ Every node's loads, harvested then expanded. Discovery writes the record of
 \ each form it rejects; the workspace keeps the code (FAULT$) and no record.
 : DISCOVER-ALL ( -- )
-   1 REJECTION:QUIET +!
+   REJECTION:QUIET@ 1 + REJECTION:QUIET!
    [: HARVEST-ALL EXPAND-ALL ;] catch {: rc:n :}
-   -1 REJECTION:QUIET +!
+   REJECTION:QUIET@ 1 - REJECTION:QUIET!
    rc 0<> if rc throw then ;
 
 \ ---- what reaches F -------------------------------------------------------------

@@ -430,14 +430,14 @@ defer CDD-VSAME ( mut-view<p,q,a,u8> mut-view<p,q,a,u8> -- )
       s" error[E-UNKNOWN-SIGNATURE-TYPE]: unknown type `cdd-zz`" CDD-NOT-CERTIFIED
    s" compiled natively, the clause's unknown type is placed at that type in its text" T-LABEL
    REJECTION:CAPTURE
-   s" true REJECTION:JSON ! : CDD-UXJ ( n -- ) create , does> ( cdd-zz -- cdd-zz ) drop drop 5 ;"
+   s" true REJECTION:JSON! : CDD-UXJ ( n -- ) create , does> ( cdd-zz -- cdd-zz ) drop drop 5 ;"
       TEST-EVAL:RC  70 T=
    REJECTION:BUFFER$ s\" \"code\":\"E-UNKNOWN-SIGNATURE-TYPE\"" STR:CONTAINS? TTRUE
    REJECTION:BUFFER$ s\" \"label\":\"unknown type\"" STR:CONTAINS? TTRUE
    \ The `}` closes the evaluated object: the token is the text's, not the file's.
    REJECTION:BUFFER$ s\" \"token\":\"cdd-zz\"}" STR:CONTAINS? TTRUE
    REJECTION:BUFFER-OFF
-   s" false REJECTION:JSON !" TEST-EVAL:RC 0 T=
+   s" false REJECTION:JSON!" TEST-EVAL:RC 0 T=
    s" a clause that never returns owes no output" T-LABEL
    s" : CDD-NORET ( n -- ) create , does> ( n -- ^u8 ) drop 5 throw ;" TEST-EVAL:RC 0 T= ;
 

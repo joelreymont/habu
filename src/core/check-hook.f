@@ -121,8 +121,8 @@ BODY-TEXT:BASE-CELL RESERVED-PTR-U8-CELL BODY-BASE
    EXIT-STATUS:REJECTED throw ;
 
 
-\ Appends sym's tags at REJECTION:TEXT-LEN, after the effect FACTS-SAME? left
-\ in REJECTION:TEXT. A kept `parses:` declaration's tag carries CTL-PARSES, so
+\ Appends sym's tags at TEXT-LEN, after the effect FACTS-SAME? left
+\ in TEXT. A kept `parses:` declaration's tag carries CTL-PARSES, so
 \ the flag's own tag is left out.
 : FACTS-TAGS ( n -- )
    {: sym:n :}
@@ -137,29 +137,29 @@ BODY-TEXT:BASE-CELL RESERVED-PTR-U8-CELL BODY-BASE
    sym NORET-CREATES@ REND-CREATES drop ;
 
 
-\ Ends the process with the sentence REJECTION:TEXT holds from byte t on: a
+\ Ends the process with the sentence TEXT holds from byte t on: a
 \ facts text the checker cannot keep is an engine defect.
 : TEXT-DIE ( n -- ) {: t:n :}
-   REJECTION:TEXT t +  REJECTION:TEXT-LEN @ t - >str  EXIT-STATUS:INTERNAL die ;
+   TEXT t +  TEXT-LEN @ t - >str  EXIT-STATUS:INTERNAL die ;
 
 \ Dies naming na nu, a u saying what is wrong with the facts text written for
-\ it, which REJECTION:TEXT holds. The sentence goes after the text in TEXT,
+\ it, which TEXT holds. The sentence goes after that text in TEXT,
 \ which may move as it grows, so the text is copied by offset.
 : FACTS-DIE ( str str -- )
    {: ns:str s:str :}
-   REJECTION:TEXT-LEN @ {: t:n :}
-   1 REJECTION:DEST !
+   TEXT-LEN @ {: t:n :}
+   1 DEST !
    s" the facts text written for `" REJECTION:EMIT-STR
    ns REJECTION:EMIT-STR  s" ` " REJECTION:EMIT-STR
    s REJECTION:EMIT-STR  s" : " REJECTION:EMIT-STR
-   t 0 ?do REJECTION:TEXT i + c@ REJECTION:EMIT1 loop
+   t 0 ?do TEXT i + c@ REJECTION:EMIT1 loop
    t TEXT-DIE ;
 
 \ Dies naming na nu: its amended effect has no record, or no facts text that
 \ says it.
 : AMENDED-DIE ( str -- )
    {: ns:str :}
-   0 REJECTION:TEXT-LEN !  1 REJECTION:DEST !
+   0 TEXT-LEN !  1 DEST !
    s" no facts text says the amended effect of `" REJECTION:EMIT-STR
    ns REJECTION:EMIT-STR  96 REJECTION:EMIT1
    0 TEXT-DIE ;
@@ -178,15 +178,14 @@ BODY-TEXT:BASE-CELL RESERVED-PTR-U8-CELL BODY-BASE
       CK-LIVE-PEND? 0= if exit then
       DOES-SPLIT @ 0 <> if exit then
       sym FACTS-TAGS
-      RQM @ 0= if REJECTION:TEXT REJECTION:TEXT-LEN @ >str ndict@ FACTS! exit then
+      RQM @ 0= if TEXT TEXT-LEN @ >str ndict@ FACTS! exit then
    then
    NMB NMU @ >str
    RQM @ 0 <> if s" cannot say its effect" else s" reads back as another effect" then
    FACTS-DIE ;
 
 
-\ Whether sym's newest effect has a facts text that says it, left in
-\ REJECTION:TEXT.
+\ Whether sym's newest effect has a facts text that says it, left in TEXT.
 : FACTS-TEXT? ( n -- bool )
    {: sym:n :}
    sym 0= if RES-FALSE exit then
@@ -208,10 +207,10 @@ BODY-TEXT:BASE-CELL RESERVED-PTR-U8-CELL BODY-BASE
    sym FACTS-TEXT? 0= if exit then
    sym VIS-SYM-REC REC>INDEX {: ix:n :}
    ix ndict@ 1 - <> if exit then
-   REJECTION:TEXT REJECTION:TEXT-LEN @ >str ix FACTS!
+   TEXT TEXT-LEN @ >str ix FACTS!
    sym NORET-CREATES@ {: made:n :}
    made 0= if exit then
-   0 REJECTION:TEXT-LEN !  made 1 - REND-RECORD
+   0 TEXT-LEN !  made 1 - REND-RECORD
    RQM @ 0 <> if drop exit then
    LAY-FACTS ;
 
@@ -233,7 +232,7 @@ CAST: TRUST-XT ( n -- [ str str -- bool ] )
    rec REC>INDEX {: ix:n :}
    ix 0 < if exit then
    LASTC-LINK-SYM FACTS-TEXT? if
-      REJECTION:TEXT REJECTION:TEXT-LEN @ >str
+      TEXT TEXT-LEN @ >str
    else NULL-PTR 0 >str then
    ix FIND-FACTS! ;
 
@@ -254,7 +253,7 @@ CAST: TRUST-XT ( n -- [ str str -- bool ] )
    CK-CLOSED-SYM @ CK-CLOSED-IX @ CK-CLOSED-OFF@ CK-PEND-SYM {: sym:n :}
    sym 0= if exit then
    s CHECKER-RECORD-SYM? sym <> if exit then
-   sym FACTS-TEXT? if REJECTION:TEXT REJECTION:TEXT-LEN @ >str CK-CLOSED-IX @ FACTS!
+   sym FACTS-TEXT? if TEXT TEXT-LEN @ >str CK-CLOSED-IX @ FACTS!
    else NULL-PTR 0 >str CK-CLOSED-IX @ FIND-FACTS! then ;
 
 \ Declares a TRUSTED: definition's NAME SIG as DECLARED does and answers
@@ -578,9 +577,9 @@ variable DENSE-N
 \ buffer past its recorded text, where the next rendering replaces it.
 : EFFECT-TEXT ( n -- str ) {: node:n :}
    node EFFECT-ROWS 2drop {: din:n dout:n :}
-   REJECTION:TEXT-LEN @ {: at:n :}
+   TEXT-LEN @ {: at:n :}
    din dout 0 0 RES-FALSE REND-FACTS {: f:str :}
-   at REJECTION:TEXT-LEN !
+   at TEXT-LEN !
    f STR:DATA at +  f STR:LEN at - >str  THROUGH-CLOSE ;
 
 
@@ -637,7 +636,7 @@ private
          sym VIS-SYM-REC REC>INDEX {: now:n :}
          now ix <> if NULL-PTR 0 >str ix FACTS! then
          now 0 >=  sym FACTS-TEXT?  and 0= if sym SYM-NAME$ AMENDED-DIE then
-         REJECTION:TEXT REJECTION:TEXT-LEN @ >str now FACTS!
+         TEXT TEXT-LEN @ >str now FACTS!
       then
    loop ;
 
@@ -660,16 +659,16 @@ private
    RES-TRUE ;
 
 
-\ Sym's tags alone in REJECTION:TEXT, the facts of a primitive typed by what it
+\ Sym's tags alone in TEXT, the facts of a primitive typed by what it
 \ does (`execute`); false when it has none or a text cannot say them.
 : TAGS-TEXT? ( n -- bool )
    {: sym:n :}
-   0 REJECTION:TEXT-LEN !  0 RQM !
+   0 TEXT-LEN !  0 RQM !
    sym FACTS-TAGS
-   REJECTION:TEXT-LEN @ 0 >  RQM @ 0=  and ;
+   TEXT-LEN @ 0 >  RQM @ 0=  and ;
 
 
-\ Stops the build at primitive sym, whose effects REJECTION:TEXT cannot say in
+\ Stops the build at primitive sym, whose effects TEXT cannot say in
 \ part pa pu: an engine without that text would reject every call of it as
 \ undefined.
 : EFFECTS-UNSAID ( str n -- )
@@ -679,9 +678,9 @@ private
    sym SYM-PKG$ {: ks:str :} ks STR:LEN 0 <> if ks ERROR-TEXT:TYPE s" :" ERROR-TEXT:TYPE then
    sym SYM-NAME$ ERROR-TEXT:TYPE
    s" : " ERROR-TEXT:TYPE
-   REJECTION:TEXT REJECTION:TEXT-LEN @ >str EXIT-STATUS:INTERNAL die ;
+   TEXT TEXT-LEN @ >str EXIT-STATUS:INTERNAL die ;
 
-\ Sym's first effect and tags in REJECTION:TEXT, each further effect after
+\ Sym's first effect and tags in TEXT, each further effect after
 \ `overload`; no effect: its tags, false if none it says. False for effects a
 \ created effect ends.
 : EFFECTS-TEXT? ( n -- bool )
@@ -702,12 +701,12 @@ private
 
 
 \ Sym's effects as one facts text (EFFECTS-TEXT?), empty for sym 0 or when no
-\ text can say them. The text lies in REJECTION:TEXT, which the next render
+\ text can say them. The text lies in TEXT, which the next render
 \ reuses.
 : EFFECTS-FACTS ( n -- str )
    {: sym:n :}
    sym 0= if NULL-PTR 0 >str exit then
-   sym EFFECTS-TEXT? if REJECTION:TEXT REJECTION:TEXT-LEN @ >str else NULL-PTR 0 >str then ;
+   sym EFFECTS-TEXT? if TEXT TEXT-LEN @ >str else NULL-PTR 0 >str then ;
 
 \ A linked engine's facts text for primitive na nu: what the open build's
 \ effects say of its global symbol, empty when no text can.

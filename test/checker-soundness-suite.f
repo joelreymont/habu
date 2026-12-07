@@ -195,9 +195,9 @@ CAST: >WIDE ( n -- wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww
    s" : CS-K19 ( x -- x n n ) [: 1 ;] CHECKER-SOUNDNESS:TAIL-ONCE ;" 70
    s\" = found: [ C -- C n ]\n" SUBJECT:REJECTED? TTRUE
    s" its inferred effect is the body's up to the rejection, not the declared one" T-LABEL
-   s" true REJECTION:JSON ! : CS-K22 ( x -- x n n ) [: 1 ;] CHECKER-SOUNDNESS:TAIL-ONCE ;" 70
+   s" true REJECTION:JSON! : CS-K22 ( x -- x n n ) [: 1 ;] CHECKER-SOUNDNESS:TAIL-ONCE ;" 70
    s\" \"code\":\"E-MISMATCH\"" SUBJECT:REJECTED? TTRUE
-   s" true REJECTION:JSON ! : CS-K22 ( x -- x n n ) [: 1 ;] CHECKER-SOUNDNESS:TAIL-ONCE ;" 70
+   s" true REJECTION:JSON! : CS-K22 ( x -- x n n ) [: 1 ;] CHECKER-SOUNDNESS:TAIL-ONCE ;" 70
    s\" \"inferred\":\"x -- x [ -- n ]\"" SUBJECT:REJECTED? TTRUE
    s" a capture past the render buffers' first sizes grows them and leaves later renders without row tails" T-LABEL
    CAPTURE-PAST$ CHECK-QUIET-CANDIDATE! 0 T=
@@ -226,9 +226,9 @@ CAST: >WIDE ( n -- wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww
    s\" = held: B would escape into A\n" SUBJECT:REJECTED? TTRUE
    s" : CS-K27 ( R [ A -- A ] -- R ) CHECKER-SOUNDNESS:TAIL-KEEP ;" 70
    s\" = found: [ A -- A ]\n" SUBJECT:REJECTED? TTRUE
-   s" true REJECTION:JSON ! : CS-K28 ( R [ R -- B ] -- B ) CHECKER-SOUNDNESS:TAIL-ONCE ;" 70
+   s" true REJECTION:JSON! : CS-K28 ( R [ R -- B ] -- B ) CHECKER-SOUNDNESS:TAIL-ONCE ;" 70
    s\" \"help\":\"declare the callable `[ R -- S ]` from the word's input row" SUBJECT:REJECTED? TTRUE
-   s" true REJECTION:JSON ! : CS-K72 ( R [ R -- B ] -- B ) CHECKER-SOUNDNESS:TAIL-ONCE ;" 70
+   s" true REJECTION:JSON! : CS-K72 ( R [ R -- B ] -- B ) CHECKER-SOUNDNESS:TAIL-ONCE ;" 70
    s\" ; held row A would escape into R\"" SUBJECT:REJECTED? TTRUE
    s" and the declarations it names certify" T-LABEL
    s" CS-K29 ( R [ -- ] -- R ) CHECKER-SOUNDNESS:TAIL-KEEP" CHECK-QUIET-CANDIDATE! -1 T=
@@ -380,11 +380,11 @@ CAST: >WIDE ( n -- wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww
    s" error[E-MISMATCH]: callable row escape: a callable declared with an implicit input row cannot keep or name the stack it runs on; held row A would escape into C" SUBJECT:REJECTED? TTRUE
    s" : CS-K40 ( -- ) [: CHECKER-SOUNDNESS:TAIL-G ;] is CHECKER-SOUNDNESS:TAIL-DF ;" 70
    s\" = found: [ C -- D ]\n" SUBJECT:REJECTED? TTRUE
-   s" true REJECTION:JSON ! : CS-K73 ( -- ) [: CHECKER-SOUNDNESS:TAIL-G ;] is CHECKER-SOUNDNESS:TAIL-DF ;" 70
+   s" true REJECTION:JSON! : CS-K73 ( -- ) [: CHECKER-SOUNDNESS:TAIL-G ;] is CHECKER-SOUNDNESS:TAIL-DF ;" 70
    s\" \"code\":\"E-MISMATCH\",\"message\":\"callable row escape: a callable declared with an implicit input row cannot keep or name the stack it runs on; held row A would escape into C\"" SUBJECT:REJECTED? TTRUE
-   s" true REJECTION:JSON ! : CS-K73 ( -- ) [: CHECKER-SOUNDNESS:TAIL-G ;] is CHECKER-SOUNDNESS:TAIL-DF ;" 70
+   s" true REJECTION:JSON! : CS-K73 ( -- ) [: CHECKER-SOUNDNESS:TAIL-G ;] is CHECKER-SOUNDNESS:TAIL-DF ;" 70
    s\" \"token\":\"is\"" SUBJECT:REJECTED? TTRUE
-   s" true REJECTION:JSON ! : CS-K73 ( -- ) [: CHECKER-SOUNDNESS:TAIL-G ;] is CHECKER-SOUNDNESS:TAIL-DF ;" 70
+   s" true REJECTION:JSON! : CS-K73 ( -- ) [: CHECKER-SOUNDNESS:TAIL-G ;] is CHECKER-SOUNDNESS:TAIL-DF ;" 70
    s\" \"inferred\":\"-- [ E [ A -- F ] -- F ]\"" SUBJECT:REJECTED? TTRUE
    s" CS-K42 ( ^[ -- S ] -- ) [: ;] swap !" CHECK-QUIET-CANDIDATE! 0 T=
    s" CS-K43 ( R [ R -- S ] ^[ -- S ] -- R ) !" CHECK-QUIET-CANDIDATE! 0 T=
@@ -650,9 +650,9 @@ CAST: >WIDE ( n -- wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww
    s" error[E-DEPTH-WIDE]: cannot count `option<n>`: it is one value held in 2 cells" SUBJECT:REJECTED? TTRUE
    s\" ENUM csdone solo pair ;ENUM : CS-D6 ( -- csdone n ) CHECKER--SOUNDNESS-CSDONE:SOLO depth ; : CS-D7 ( -- ) CS-D6 nip 1 <> IF s\" depth counted a one-cell enum as other than 1\" 1 die THEN ; CS-D7" 0
       SUBJECT:EXITED? TTRUE
-   s" true REJECTION:JSON ! : CS-D4 ( -- option<n> ) 3 OPTION:SOME .s ;" 70
+   s" true REJECTION:JSON! : CS-D4 ( -- option<n> ) 3 OPTION:SOME .s ;" 70
    s\" \"code\":\"E-DEPTH-WIDE\",\"message\":\"cannot count `option<n>`: it is one value held in 2 cells\"" SUBJECT:REJECTED? TTRUE
-   s" true REJECTION:JSON ! : CS-D4 ( -- option<n> ) 3 OPTION:SOME .s ;" 70
+   s" true REJECTION:JSON! : CS-D4 ( -- option<n> ) 3 OPTION:SOME .s ;" 70
    s\" \"token\":\".s\"" SUBJECT:REJECTED? TTRUE
    s" : CS-D8 ( option<a> -- option<a> n ) depth ;" 70
    s" error[E-DEPTH-WIDE]: cannot count `option<a>`: it is one value, and how many cells it holds is not known here" SUBJECT:REJECTED? TTRUE ;
@@ -674,47 +674,47 @@ public
 
 : LINEAR-LATE-COPY ( -- )
    s" a copy of a value that turns linear only at the definition's end is rejected at the copy" T-LABEL
-   s" true REJECTION:JSON ! DEFLINEAR cslt : CS-L1 ( -- option<cslt> option<cslt> ) OPTION:NONE dup ;" 70
+   s" true REJECTION:JSON! DEFLINEAR cslt : CS-L1 ( -- option<cslt> option<cslt> ) OPTION:NONE dup ;" 70
    s\" \"code\":\"E-LINEAR-COPY\"" SUBJECT:REJECTED? TTRUE
    SUBJECT:ERR$ s\" \"token\":\"dup\"" STR:CONTAINS? TTRUE
-   s" true REJECTION:JSON ! DEFLINEAR cslt : CS-L8 ( -- [ cslt -- cslt cslt ] ) [: dup ;] ;" 70
+   s" true REJECTION:JSON! DEFLINEAR cslt : CS-L8 ( -- [ cslt -- cslt cslt ] ) [: dup ;] ;" 70
    s\" \"code\":\"E-LINEAR-COPY\"" SUBJECT:REJECTED? TTRUE
    SUBJECT:ERR$ s\" \"token\":\"dup\"" STR:CONTAINS? TTRUE
-   s" true REJECTION:JSON ! DEFLINEAR wlin : CS-L23 ( -- result<n,option<wlin>> result<n,option<wlin>> ) 5 RESULT:OK dup ;" 70
+   s" true REJECTION:JSON! DEFLINEAR wlin : CS-L23 ( -- result<n,option<wlin>> result<n,option<wlin>> ) 5 RESULT:OK dup ;" 70
    s\" \"code\":\"E-LINEAR-COPY\"" SUBJECT:REJECTED? TTRUE
    SUBJECT:ERR$ s\" \"token\":\"dup\"" STR:CONTAINS? TTRUE
    s" a drop of a value that turns linear only at the definition's end is rejected at the drop" T-LABEL
-   s" true REJECTION:JSON ! DEFLINEAR cslt : CS-L24 ( -- [ cslt -- ] ) [: drop ;] ;" 70
+   s" true REJECTION:JSON! DEFLINEAR cslt : CS-L24 ( -- [ cslt -- ] ) [: drop ;] ;" 70
    s\" \"code\":\"E-LINEAR-DROP\"" SUBJECT:REJECTED? TTRUE
    SUBJECT:ERR$ s\" \"token\":\"drop\"" STR:CONTAINS? TTRUE
    s" and one that turns linear at a later token is rejected at the copy too" T-LABEL
-   s" true REJECTION:JSON ! DEFLINEAR cslt : CS-L10 ( cslt -- cslt cslt ) [: dup ;] execute ;" 70
+   s" true REJECTION:JSON! DEFLINEAR cslt : CS-L10 ( cslt -- cslt cslt ) [: dup ;] execute ;" 70
    s\" \"code\":\"E-LINEAR-COPY\"" SUBJECT:REJECTED? TTRUE
    SUBJECT:ERR$ s\" \"token\":\"dup\"" STR:CONTAINS? TTRUE
    s" a copy read off the return stack is a copy too" T-LABEL
-   s" true REJECTION:JSON ! DEFLINEAR cslt : CS-L11 ( -- option<cslt> option<cslt> ) OPTION:NONE >r r@ r> ;" 70
+   s" true REJECTION:JSON! DEFLINEAR cslt : CS-L11 ( -- option<cslt> option<cslt> ) OPTION:NONE >r r@ r> ;" 70
    s\" \"code\":\"E-LINEAR-COPY\"" SUBJECT:REJECTED? TTRUE
    SUBJECT:ERR$ s\" \"token\":\"r@\"" STR:CONTAINS? TTRUE
-   s" true REJECTION:JSON ! DEFLINEAR cslt : CS-L12 ( -- option<cslt> n option<cslt> n ) OPTION:NONE 3 2>r 2r@ 2r> ;" 70
+   s" true REJECTION:JSON! DEFLINEAR cslt : CS-L12 ( -- option<cslt> n option<cslt> n ) OPTION:NONE 3 2>r 2r@ 2r> ;" 70
    s\" \"code\":\"E-LINEAR-COPY\"" SUBJECT:REJECTED? TTRUE
    SUBJECT:ERR$ s\" \"token\":\"2r@\"" STR:CONTAINS? TTRUE
-   s\" true REJECTION:JSON ! DEFLINEAR cslt : CS-L13 ( -- option<cslt> option<str> option<cslt> option<str> ) OPTION:NONE s\" ab\" OPTION:SOME 2>r 2r@ 2r> ;" 70
+   s\" true REJECTION:JSON! DEFLINEAR cslt : CS-L13 ( -- option<cslt> option<str> option<cslt> option<str> ) OPTION:NONE s\" ab\" OPTION:SOME 2>r 2r@ 2r> ;" 70
    s\" \"code\":\"E-LINEAR-COPY\"" SUBJECT:REJECTED? TTRUE
    SUBJECT:ERR$ s\" \"token\":\"2r@\"" STR:CONTAINS? TTRUE
-   s" true REJECTION:JSON ! DEFLINEAR cslt : CS-L14 ( -- [ cslt -- option<cslt> option<cslt> ] ) [: OPTION:SOME >r r@ r> ;] ; : CS-L15 ( cslt -- option<cslt> option<cslt> ) CS-L14 execute ;" 70
+   s" true REJECTION:JSON! DEFLINEAR cslt : CS-L14 ( -- [ cslt -- option<cslt> option<cslt> ] ) [: OPTION:SOME >r r@ r> ;] ; : CS-L15 ( cslt -- option<cslt> option<cslt> ) CS-L14 execute ;" 70
    s\" \"code\":\"E-LINEAR-COPY\"" SUBJECT:REJECTED? TTRUE
    SUBJECT:ERR$ s\" \"token\":\"r@\"" STR:CONTAINS? TTRUE
-   s" true REJECTION:JSON ! DEFLINEAR cslt : CS-L16 ( -- [ cslt -- cslt cslt ] ) [: >r r@ r> ;] ; : CS-L17 ( cslt -- cslt cslt ) CS-L16 execute ;" 70
+   s" true REJECTION:JSON! DEFLINEAR cslt : CS-L16 ( -- [ cslt -- cslt cslt ] ) [: >r r@ r> ;] ; : CS-L17 ( cslt -- cslt cslt ) CS-L16 execute ;" 70
    s\" \"code\":\"E-LINEAR-COPY\"" SUBJECT:REJECTED? TTRUE
    SUBJECT:ERR$ s\" \"token\":\"r@\"" STR:CONTAINS? TTRUE
-   s" true REJECTION:JSON ! DEFLINEAR cslt : CS-L18 ( -- [ cslt n -- cslt n cslt n ] ) [: 2>r 2r@ 2r> ;] ;" 70
+   s" true REJECTION:JSON! DEFLINEAR cslt : CS-L18 ( -- [ cslt n -- cslt n cslt n ] ) [: 2>r 2r@ 2r> ;] ;" 70
    s\" \"code\":\"E-LINEAR-COPY\"" SUBJECT:REJECTED? TTRUE
    SUBJECT:ERR$ s\" \"token\":\"2r@\"" STR:CONTAINS? TTRUE
    s" a quotation that copies or drops a closed linear group is rejected at that token" T-LABEL
-   s" true REJECTION:JSON ! DEFLINEAR cslt : CS-L19 ( option<cslt> -- option<cslt> option<cslt> ) [: dup ;] execute ;" 70
+   s" true REJECTION:JSON! DEFLINEAR cslt : CS-L19 ( option<cslt> -- option<cslt> option<cslt> ) [: dup ;] execute ;" 70
    s\" \"code\":\"E-LINEAR-COPY\"" SUBJECT:REJECTED? TTRUE
    SUBJECT:ERR$ s\" \"token\":\"dup\"" STR:CONTAINS? TTRUE
-   s" true REJECTION:JSON ! DEFLINEAR cslt : CS-L20 ( option<cslt> -- ) [: drop ;] execute ;" 70
+   s" true REJECTION:JSON! DEFLINEAR cslt : CS-L20 ( option<cslt> -- ) [: drop ;] execute ;" 70
    s\" \"code\":\"E-LINEAR-DROP\"" SUBJECT:REJECTED? TTRUE
    SUBJECT:ERR$ s\" \"token\":\"drop\"" STR:CONTAINS? TTRUE
    s" and one that only moves it is accepted, leaving what it moved" T-LABEL

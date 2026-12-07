@@ -11,11 +11,11 @@ package DECL-DIAG
 \ CAPTURE-ON captures declaration diagnostics, as JSON when its flag is true;
 \ CAPTURE-OFF restores prose mode; CAPTURED$ returns the production capture.
 : CAPTURE-ON ( bool -- )
-   REJECTION:JSON !
+   REJECTION:JSON!
    REJECTION:CAPTURE ;
 : CAPTURE-OFF ( -- )
    REJECTION:BUFFER-OFF
-   false REJECTION:JSON ! ;
+   false REJECTION:JSON! ;
 : CAPTURED$ ( -- str ) REJECTION:BUFFER$ ;
 
 \ Haystack tail, needle: does the needle start here?

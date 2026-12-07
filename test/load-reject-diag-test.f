@@ -4,7 +4,7 @@
 \ as it is read, before any compiler sees it. Covers the direct --load,
 \ require-chain and checked-body legs on generated fixtures; the child engine is
 \ HABU_UNDER_TEST when set, else the running engine. A file `?TARGET` stops is
-\ rejected in REJECTION's form: prose, or one JSON line under REJECTION:JSON.
+\ rejected in REJECTION's form: prose, or one JSON line in JSON mode.
 \ A rejected definition prints its one diagnostic and nothing else.
 \ A bare word a global and a used package both define is rejected in that form.
 \ A SOURCE-ROOT word's uncaught throw on a path prints the record it carries.
@@ -259,12 +259,12 @@ variable RC
    BPS$ s" TYPED-VARIABLE LRD-P ^u8 : LRD-BASE ( -- ^u8 ) LRD-P @ ; : LRD-BPS ( -- ) 0 LRD-BASE ! ;" FS:WRITE-ALL
    BPF$ s" TYPED-VARIABLE LRD-Q ^u8 : LRD-QBASE ( -- ^u8 ) LRD-Q @ ; : LRD-BPF ( -- n ) LRD-QBASE @ ;" FS:WRITE-ALL
    TARGET$ s" false ?TARGET" FS:WRITE-ALL
-   TARGET-JSON$ S\" true REJECTION:JSON !\nfalse ?TARGET" FS:WRITE-ALL
+   TARGET-JSON$ S\" true REJECTION:JSON!\nfalse ?TARGET" FS:WRITE-ALL
    TARGET-DEF$ S\" : LRD-T ( -- ) false ?TARGET ;\nLRD-T" FS:WRITE-ALL
    ONCE$ s" : F ( n -- n ) drop ;" FS:WRITE-ALL
    ONCE-UNDEF$ s" : H ( -- ) FOO ;" FS:WRITE-ALL
    CAPTURE$ S\" REJECTION:CAPTURE\nCP-NOPE" FS:WRITE-ALL
-   ONCE-JSON$ S\" true REJECTION:JSON !\n: F ( n -- n ) drop ;" FS:WRITE-ALL
+   ONCE-JSON$ S\" true REJECTION:JSON!\n: F ( n -- n ) drop ;" FS:WRITE-ALL
    SHADOW$ S\" : LRD-SHADOW ( -- ) ;\npackage LRD-SH\npublic\n: LRD-SHADOW ( -- ) ;\n;package\nusing LRD-SH\nLRD-SHADOW\n"
    FS:WRITE-ALL
    \ A loaded file is a closed program, so the fragment shows it ran by
@@ -277,16 +277,16 @@ variable RC
    OUTER$ SB$ FS:WRITE-ALL ;
 
 : IMM-FIXTURES! ( -- )
-   s" true REJECTION:JSON ! : LRD-IMM-I ( -- ) 73 include "
+   s" true REJECTION:JSON! : LRD-IMM-I ( -- ) 73 include "
    SIDE$ s"  . ;" INC$ FRAG-FIXTURE!
-   s" true REJECTION:JSON ! : LRD-IMM-R ( -- ) 73 require "
+   s" true REJECTION:JSON! : LRD-IMM-R ( -- ) 73 require "
    SIDE$ s"  . ;" REQ$ FRAG-FIXTURE!
    CALLER$ S" : RAW-IMM ( -- ) parse-name drop ; immediate
-true REJECTION:JSON !
+true REJECTION:JSON!
 : LRD-IMM-S ( mystery:foo -- n ) RAW-IMM 73 ;
 " FS:WRITE-ALL
    MISS$ s" : LRD-IMM-M ( -- ) include lrd-missing.f ;" FS:WRITE-ALL
-   REBOUND$ S" true REJECTION:JSON !
+   REBOUND$ S" true REJECTION:JSON!
 undefine include
 : include ( -- ) parse-name drop ; immediate
 : LRD-IMM-X ( -- ) include ;
@@ -316,7 +316,7 @@ undefine include
    s" require " FRAG$ s" " TOP-REQ$ FRAG-FIXTURE!
    RUNTIME-FIXTURE!
    MODELED$ S\" : PI ( -- ) ; immediate : PIM ( -- n ) PI 73 ; PIM ." FS:WRITE-ALL
-   TRUSTED$ S\" true REJECTION:JSON ! : LRD-TRUST-IMM ( -- ) parse-name drop ; immediate TRUSTED: LRD-TRUST-BODY ( -- n ) LRD-TRUST-IMM 73 ;" FS:WRITE-ALL ;
+   TRUSTED$ S\" true REJECTION:JSON! : LRD-TRUST-IMM ( -- ) parse-name drop ; immediate TRUSTED: LRD-TRUST-BODY ( -- n ) LRD-TRUST-IMM 73 ;" FS:WRITE-ALL ;
 
 : FIXTURES! ( -- )
    REJECT-FIXTURES!
@@ -1144,13 +1144,13 @@ undefine include
    S\"   = help: build this file only for a target its test admits, or widen the test\n\n"
    SB-APPEND
    ASSERT-TARGET
-   s" a ?TARGET stop prints one JSON line under REJECTION:JSON" T-LABEL
+   s" a ?TARGET stop prints one JSON line in JSON mode" T-LABEL
    TARGET-JSON$ RUN
    SB-RESET
    S\" {\"severity\":\"error\",\"code\":\"E-TARGET\",\"message\":\"this file does not build for "
    SB-APPEND  HOST-NAME$ SB-APPEND
    S\" \",\"file\":\"" SB-APPEND  TARGET-JSON$ SB-APPEND
-   S\" \",\"line\":2,\"column\":7,\"byte_start\":28,\"byte_end\":35" SB-APPEND
+   S\" \",\"line\":2,\"column\":7,\"byte_start\":27,\"byte_end\":34" SB-APPEND
    S\" ,\"token\":\"?TARGET\",\"source_line\":\"false ?TARGET\"" SB-APPEND
    S\" ,\"label\":\"the target test fails here\"" SB-APPEND
    S\" ,\"help\":\"build this file only for a target its test admits, or widen the test\"}\n"
@@ -1195,8 +1195,8 @@ undefine include
    S\" ,\"message\":\"F ends with nothing on the stack;" SB-APPEND
    S\"  its signature promises n\",\"file\":\"" SB-APPEND
    ONCE-JSON$ SB-APPEND
-   S\" \",\"line\":2,\"column\":16,\"byte_start\":37" SB-APPEND
-   S\" ,\"byte_end\":41,\"token\":\"drop\"" SB-APPEND
+   S\" \",\"line\":2,\"column\":16,\"byte_start\":36" SB-APPEND
+   S\" ,\"byte_end\":40,\"token\":\"drop\"" SB-APPEND
    S\" ,\"source_line\":\": F ( n -- n ) drop ;\"" SB-APPEND
    S\" ,\"label\":\"the stack is empty after this\"" SB-APPEND
    S\" ,\"notes\":{\"expected\":\"n\",\"found\":\"(nothing)\"" SB-APPEND
@@ -1595,14 +1595,14 @@ undefine include
    S\"   |      ^^^^^^^^ passes a path that is empty\n  = help: pass a path of 1 to " SB-APPEND
    PATH-CAP FMT:SB-INT  S\"  bytes\n\n" SB-APPEND
    70 ASSERT-REJECTED
-   s" an empty path is rejected in one JSON line under REJECTION:JSON" T-LABEL
-   BODY$ S\" true REJECTION:JSON !\ns\" \" included" FS:WRITE-ALL
+   s" an empty path is rejected in one JSON line in JSON mode" T-LABEL
+   BODY$ S\" true REJECTION:JSON!\ns\" \" included" FS:WRITE-ALL
    BODY$ RUN
    SB-RESET
    S\" {\"severity\":\"error\",\"code\":\"E-PATH-RANGE\"" SB-APPEND
    S\" ,\"message\":\"`included` got an empty path\",\"file\":\"" SB-APPEND
    BODY$ SB-APPEND
-   S\" \",\"line\":2,\"column\":6,\"byte_start\":27,\"byte_end\":35" SB-APPEND
+   S\" \",\"line\":2,\"column\":6,\"byte_start\":26,\"byte_end\":34" SB-APPEND
    S\" ,\"token\":\"included\",\"source_line\":\"s\\\" \\\" included\"" SB-APPEND
    S\" ,\"label\":\"passes a path that is empty\",\"help\":\"pass a path of 1 to " SB-APPEND
    PATH-CAP FMT:SB-INT  S\"  bytes\"}\n" SB-APPEND
@@ -1661,7 +1661,7 @@ variable LONG-U
    s" checked include rejects before executing its fragment" T-LABEL
    INC$ RUN
    s" E-UNMODELED-IMMEDIATE" ASSERT-NAMED
-   1 45 s" include"
+   1 44 s" include"
    S\" move `include` and its path out of the definition to top level, or load the file when the word runs with `s\" path\" included`"
    ASSERT-IMM-DIAG
    OUT$ s" LRD-FRAGMENT-EXECUTED" STR:CONTAINS? TFALSE ;
@@ -1670,7 +1670,7 @@ variable LONG-U
    s" checked require rejects before executing its fragment" T-LABEL
    REQ$ RUN
    s" E-UNMODELED-IMMEDIATE" ASSERT-NAMED
-   1 45 s" require"
+   1 44 s" require"
    S\" move `require` and its path out of the definition to top level, or load the file when the word runs with `s\" path\" required`"
    ASSERT-IMM-DIAG
    OUT$ s" LRD-FRAGMENT-EXECUTED" STR:CONTAINS? TFALSE ;
@@ -1692,8 +1692,8 @@ variable LONG-U
    ASSERT-IMM-DIAG
    ERR$ GJA-PARSE dup GJA-OBJ {: root:SPAN:span<u8> :}
    \ Bytes count from the file's start, not the definition's: RAW-IMM is on line 3.
-   root s" byte_start" 100 GJA-ASSERT-INT-FIELD
-   root s" byte_end" 107 GJA-ASSERT-INT-FIELD ;
+   root s" byte_start" 99 GJA-ASSERT-INT-FIELD
+   root s" byte_end" 106 GJA-ASSERT-INT-FIELD ;
 
 : TEST-IMM-REBOUND ( -- )
    s" an unmodeled immediate's help follows the word it binds, not its spelling" T-LABEL
@@ -1707,7 +1707,7 @@ variable LONG-U
    s" trusted body cannot bypass unmodeled immediate rejection" T-LABEL
    TRUSTED$ RUN
    s" E-UNMODELED-IMMEDIATE" ASSERT-NAMED
-   1 107 s" LRD-TRUST-IMM"
+   1 106 s" LRD-TRUST-IMM"
    s" state the count with `parses: LRD-TRUST-IMM n` after `LRD-TRUST-IMM`"
    ASSERT-IMM-DIAG ;
 
@@ -1715,7 +1715,7 @@ variable LONG-U
 \ the definition's `;`, where the check runs, with the token in a `word` note.
 : TEST-UNSOURCED-RECORD ( -- )
    s" a rejection at an evaluated token is placed where the check runs" T-LABEL
-   BODY$ S\" true REJECTION:JSON !\n: OPEN2 ( str -- ) EFFECT:EMPTY define-word s\" drop\" evaluate-closed ;\ns\" Q\" OPEN2 ( a comment ) ;\n" FS:WRITE-ALL
+   BODY$ S\" true REJECTION:JSON!\n: OPEN2 ( str -- ) EFFECT:EMPTY define-word s\" drop\" evaluate-closed ;\ns\" Q\" OPEN2 ( a comment ) ;\n" FS:WRITE-ALL
    BODY$ RUN
    s" E-INPUT-UNDERFLOW" ASSERT-NAMED
    ERR$ GJA-PARSE dup GJA-OBJ {: root:SPAN:span<u8> :}

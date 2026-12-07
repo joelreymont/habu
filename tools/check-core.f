@@ -195,7 +195,7 @@ variable CHK-EXP-OUT-U
 \ A rejected command line is one record with no place: no source holds an
 \ argument. CHK-USAGE-OPEN opens it and CHK-USAGE ends it, after any notes.
 : CHK-USAGE-OPEN ( -- )
-   CHK-JSON @ REJECTION:JSON !
+   CHK-JSON @ REJECTION:JSON!
    s" E-CHECK-USAGE" REJECTION:OPEN ;
 
 : CHK-USAGE-ARG ( str -- )
@@ -489,7 +489,7 @@ private
 : CHK-ALL-STREAM ( -- fd )
    CHK-REPORT-PATH FS:MODE-0644 FS:CREATE-NEW {: file:fd :}
    file CHECK-ALL-ERRORS:STREAM!
-   CHK-JSON @ REJECTION:JSON !
+   CHK-JSON @ REJECTION:JSON!
    file ;
 
 : CHK-WRITE-EXPANDED-SOURCE ( -- )
@@ -506,7 +506,7 @@ private
 \ A record of check.f's own stands in no source: it names the file NO-FILE$, as the loader
 \ names a missing entry, and is in the run's mode.
 : CHK-OPEN ( str -- ) {: code:str :}
-   CHK-JSON @ REJECTION:JSON !
+   CHK-JSON @ REJECTION:JSON!
    REJECTION:NO-FILE$ REJECTION:FILE!
    code REJECTION:OPEN ;
 
@@ -761,7 +761,7 @@ private
    else
       s"  REJECTION:LABEL!" CHK-RUN-SP
    then
-   CHK-JSON @ if s" true REJECTION:JSON !" CHK-RUN-SP then ;
+   CHK-JSON @ if s" true REJECTION:JSON!" CHK-RUN-SP then ;
 
 : CHK-RUN-SOURCE+ ( str -- )
    CHK-SRC-READ {: len:n :}
@@ -1004,7 +1004,7 @@ private
    rc 0<> if CHK-REPORT-SEND rc throw then ;
 
 : CHK-RUN-CURRENT ( -- )
-   CHK-JSON @ REJECTION:JSON !
+   CHK-JSON @ REJECTION:JSON!
    CHK-ALL @ if CHK-RUN-ALL-ERRORS else CHK-RUN-PREVERIFY then
    CHK-BUILD-RUN
    CHK-RUN-HB
@@ -1108,7 +1108,7 @@ private
 
 \ A record this process writes is in the run's mode.
 : CHK-RUN-INNER ( -- )
-   CHK-JSON @ REJECTION:JSON !
+   CHK-JSON @ REJECTION:JSON!
    CHK-VERIFY @ if CHK-RUN-VERIFY exit then
    CHK-STDIN-PATH-U @ 0<> if NULL$ s" --stdin-path" s"  is given without `--verify-only`" CHK-REJECT-ARG then
    CHK-MATERIALIZE
@@ -1175,7 +1175,7 @@ private
 : CHK-MAIN-UNCAUGHT ( n -- n )
    {: rc:n :}
    rc 0 >= rc 256 < and if rc exit then
-   s" --json-errors" CHK-OPT? REJECTION:JSON !
+   s" --json-errors" CHK-OPT? REJECTION:JSON!
    rc ERROR:UNCAUGHT
    rc ERROR:STATUS ;
 

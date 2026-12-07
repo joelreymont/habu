@@ -250,8 +250,7 @@ so the message names the mechanism that caught the fault
   and `in`: Habu code read or wrote unmapped or unwritable memory. It is thrown
   on the faulting thread, so `catch` receives 110 and a task ends with it; the
   record is written even when a catch takes the throw.
-- These records have REJECTION's form, and are JSON when `REJECTION:JSON` is
-  set.
+- These records have REJECTION's form, prose or JSON.
 - `habu-crash regs [...]` and one hex value per line: any other fault: a
   SIGSEGV or SIGBUS in C code or a signal handler, a jump to an address outside
   Habu code or into a guard page, a second fault while one is delivered, and

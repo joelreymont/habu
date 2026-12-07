@@ -115,7 +115,7 @@ TYPED-VARIABLE JSON? bool   true JSON? ! \ records are JSON, false after `--pros
 \ Places the record at the len bytes from IN's byte at. It goes to stderr:
 \ stdout is the subject's records.
 : FRAME-REJECT ( n n str -- ) {: at:n len:n want:str :}
-   false REJECTION:JSON !
+   false REJECTION:JSON!
    2 REJECTION:FD!
    NULL$ REJECTION:FILE!
    0 IN IN-U @ >str 1 1 0 REJECTION:SOURCE!
@@ -545,7 +545,7 @@ TYPED-VARIABLE JSON? bool   true JSON? ! \ records are JSON, false after `--pros
 
 : INDEX-SUBJECT ( -- )
    0 IDX-N !
-   true REJECTION:JSON !
+   true REJECTION:JSON!
    OUT-FD REJECTION:FD!
    ['] IDX-DEFINITION is VERIFY:ON-DEFINITION
    CHECK:MULTI-ERR-BEGIN
@@ -559,7 +559,7 @@ TYPED-VARIABLE JSON? bool   true JSON? ! \ records are JSON, false after `--pros
 \ Runs the verification in one neutral checker scope, diagnostics on stdout as
 \ JSON unless `--prose`: true when it threw, which STOP-RESULT has answered.
 : SCOPED ( [ -- ] -- bool ) {: q :}
-   JSON? @ REJECTION:JSON !
+   JSON? @ REJECTION:JSON!
    OUT-FD REJECTION:FD!
    [: q CHECK:SCOPED ;] catch {: rc:n :}
    rc 0<> if rc STOP-RESULT then

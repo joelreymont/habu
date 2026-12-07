@@ -62,10 +62,10 @@ private
 
 
 : ARM ( -- )   \ capture the next diagnostic as JSON instead of printing it
-   REJECTION:CAPTURE  true REJECTION:JSON ! ;
+   REJECTION:CAPTURE  true REJECTION:JSON! ;
 
 : DISARM ( -- )
-   false REJECTION:JSON !  REJECTION:BUFFER-OFF ;
+   false REJECTION:JSON!  REJECTION:BUFFER-OFF ;
 
 : HAS? ( str -- ) {: s :}
    REJECTION:BUFFER$ s STR:CONTAINS? TTRUE ;
@@ -311,7 +311,7 @@ private
    [: s" : TS-B12 ( -- ) ['] TS-F2 execute ;" evaluate-closed ;] 70 TTHROWSQ
    S\" \"code\":\"E-INPUT-UNDERFLOW\"" HAS?  S\" \"token\":\"execute\"" HAS?
    DISARM
-   s" true REJECTION:JSON ! ' TS-F2 execute" 70 EXITS
+   s" true REJECTION:JSON! ' TS-F2 execute" 70 EXITS
    S\" \"code\":\"E-INPUT-UNDERFLOW\"" ERR-HAS?  S\" \"token\":\"execute\"" ERR-HAS? ;
 
 : CASE-CATCH-NON-XT ( -- )
@@ -320,7 +320,7 @@ private
    [: s" : TS-B13 ( -- ) 0 0 catch ;" evaluate-closed ;] 70 TTHROWSQ
    S\" \"code\":\"E-MISMATCH\"" HAS?  S\" \"token\":\"catch\"" HAS?
    DISARM
-   s" true REJECTION:JSON ! 0 0 catch" 70 EXITS
+   s" true REJECTION:JSON! 0 0 catch" 70 EXITS
    S\" \"code\":\"E-MISMATCH\"" ERR-HAS?  S\" \"token\":\"catch\"" ERR-HAS?
    S\" \"found\":\"n\"" ERR-HAS? ;
 
@@ -328,14 +328,14 @@ private
 \ body left, which crashes the process.
 : CASE-EXECUTE-UNKNOWN ( -- )
    s" execute of a cell a TRUSTED: body left names the unknown cell" T-LABEL
-   s" true REJECTION:JSON ! TRUSTED: TS-L2 ( -- ) here ;  TS-L2 execute" 70 EXITS
+   s" true REJECTION:JSON! TRUSTED: TS-L2 ( -- ) here ;  TS-L2 execute" 70 EXITS
    S\" \"code\":\"E-STALE-READ\"" ERR-HAS?  S\" \"token\":\"execute\"" ERR-HAS? ;
 
 \ A child: unchecked, `evaluate` would read a string from whatever the stack
 \ holds. `'` of a word with no stack effect pushes an xt of no known effect.
 : CASE-EXECUTE-OPAQUE-TICK ( -- )
    s" execute of ' of a word with no stack effect names the opaque xt" T-LABEL
-   s" true REJECTION:JSON ! ' evaluate execute" 70 EXITS
+   s" true REJECTION:JSON! ' evaluate execute" 70 EXITS
    S\" \"code\":\"E-EXEC-OPAQUE-XT\"" ERR-HAS?  S\" \"token\":\"execute\"" ERR-HAS? ;
 
 \ A child: unchecked, the second `2r>` pops into the return frame of the code
@@ -367,7 +367,7 @@ private
    S\" \"code\":\"E-RETURN-STACK\"" HAS?  S\" \"token\":\"TS-U1\"" HAS?
    DISARM
    s" r@ over a return base a call bound is rejected by the seal, never run" T-LABEL
-   s" true REJECTION:JSON ! : TS-U2 ( U | U -- U | U ) ; : TS-B17 ( n -- n n ) TS-U2 r@ ; : TS-T7 ( -- n ) 5 TS-B17 drop ; TS-T7 . cr"
+   s" true REJECTION:JSON! : TS-U2 ( U | U -- U | U ) ; : TS-B17 ( n -- n n ) TS-U2 r@ ; : TS-T7 ( -- n ) 5 TS-B17 drop ; TS-T7 . cr"
    70 EXITS
    S\" \"code\":\"E-RETURN-STACK\"" ERR-HAS?  S\" \"token\":\"r@\"" ERR-HAS?
    s" a literal binding its return base with no read is rejected at ;]" T-LABEL
@@ -389,7 +389,7 @@ private
 \ evaluated note.
 : CASE-LABEL ( -- )
    s" a tool's file label names an evaluated step's rejection at the word that ran it" T-LABEL
-   S\" s\" /subject/label.f\" REJECTION:LABEL! true REJECTION:JSON ! here TS-V !"
+   S\" s\" /subject/label.f\" REJECTION:LABEL! true REJECTION:JSON! here TS-V !"
    70 EXITS
    S\" \"file\":\"/subject/label.f\"" ERR-HAS?
    S\" \"evaluated\":{\"source_line\":\"s\\\" /subject/label.f" ERR-HAS?
@@ -399,7 +399,7 @@ private
 \ is placed at <input>, never at the label.
 : CASE-LABEL-CANDIDATE ( -- )
    s" a tool's file label stays off a candidate text's rejection" T-LABEL
-   S\" s\" /subject/label.f\" REJECTION:LABEL! true REJECTION:JSON ! s\" TS-LC ( -- ) TS-LC-UNDEFINED\" CHECK-CANDIDATE! drop"
+   S\" s\" /subject/label.f\" REJECTION:LABEL! true REJECTION:JSON! s\" TS-LC ( -- ) TS-LC-UNDEFINED\" CHECK-CANDIDATE! drop"
    0 EXITS
    S\" \"file\":\"<input>\"" ERR-HAS?
    S\" \"code\":\"E-UNDEFINED\"" ERR-HAS? ;
@@ -408,7 +408,7 @@ private
 \ process. The literal pads TS-L3's cells as unknown (CHECKER-TOP-PUSH).
 : CASE-SHORT-ROW ( -- )
    s" a literal over a row shorter than the stack leaves the cells beneath unknown" T-LABEL
-   S\" true REJECTION:JSON ! TRUSTED: TS-EV2 ( str -- ) str> evaluate 2drop ; TRUSTED: TS-L3 ( -- ) 0 0 ; s\\\" TS-L3 s\\\" abc\\\"\" TS-EV2 drop c@ . cr"
+   S\" true REJECTION:JSON! TRUSTED: TS-EV2 ( str -- ) str> evaluate 2drop ; TRUSTED: TS-L3 ( -- ) 0 0 ; s\\\" TS-L3 s\\\" abc\\\"\" TS-EV2 drop c@ . cr"
    70 EXITS
    S\" \"code\":\"E-STALE-READ\"" ERR-HAS?  S\" \"token\":\"c@\"" ERR-HAS? ;
 
@@ -421,7 +421,7 @@ private
    s" package TS-AMB-B public : TS-AMB ( n -- ) drop ; undefine TS-AMB ;package " SB-APPEND
    s" using TS-AMB-A using TS-AMB-B 1 TS-AMB " SB-APPEND ;
 : AFTER ( -- )   S\" s\" AFTER\" type cr" SB-APPEND ;
-: P3 ( -- )   S\" true REJECTION:JSON ! s\" abc\" str> + . cr" SB-APPEND ;
+: P3 ( -- )   S\" true REJECTION:JSON! s\" abc\" str> + . cr" SB-APPEND ;
 
 : RUNS-AFTER ( str -- ) {: code :}
    SB$ 0 EXITS  s" AFTER" OUT-HAS?  code ERR-LACKS? ;

@@ -107,14 +107,14 @@ variable IMAGE-U
 \ The record REJECTION writes for a data-stack overflow in X, as JSON when json
 \ is set.
 : RECORD$ ( bool -- str ) {: json:bool :}
-   REJECTION:JSON @ {: was:bool :}
-   json REJECTION:JSON !  REJECTION:CAPTURE
+   REJECTION:JSON@ {: was:bool :}
+   json REJECTION:JSON!  REJECTION:CAPTURE
    s" E-STACK-BOUNDS" REJECTION:OPEN
    s" the data stack ran past its bounds" REJECTION:EMIT-STR
    s" in" REJECTION:NOTE  s" X" REJECTION:EMIT-STR
    REJECTION:HELP
    s" give a recursion an exit, or keep fewer values on the stack" REJECTION:EMIT-STR
-   REJECTION:KEEP  REJECTION:BUFFER-OFF  was REJECTION:JSON !
+   REJECTION:KEEP  REJECTION:BUFFER-OFF  was REJECTION:JSON!
    REJECTION:BUFFER$ ;
 
 : CONTROL ( str bool str -- )
@@ -125,27 +125,27 @@ variable IMAGE-U
 
 : CONTROLS ( -- )
    OVERFLOW$ false s" a data-stack overflow" CONTROL
-   SB-RESET  S\" true REJECTION:JSON !\n" SB-APPEND  OVERFLOW$ SB-APPEND
-   SB$ true s" a data-stack overflow under REJECTION:JSON" CONTROL
+   SB-RESET  S\" true REJECTION:JSON!\n" SB-APPEND  OVERFLOW$ SB-APPEND
+   SB$ true s" a data-stack overflow in JSON" CONTROL
    s" PASS: the data-stack control, in prose and in JSON" type cr ;
 
 : FAULT$ ( -- str )
-   S\" true REJECTION:JSON !\n: W ( -- ) NULL-PTR BYTE-VIEW c@ drop ;\nW\n" ;
+   S\" true REJECTION:JSON!\n: W ( -- ) NULL-PTR BYTE-VIEW c@ drop ;\nW\n" ;
 
 \ The JSON record REJECTION writes for a load from address 0 in W.
 : FAULT-RECORD$ ( -- str )
-   REJECTION:JSON @ {: was:bool :}
-   true REJECTION:JSON !  REJECTION:CAPTURE
+   REJECTION:JSON@ {: was:bool :}
+   true REJECTION:JSON!  REJECTION:CAPTURE
    s" E-MEMORY-FAULT" REJECTION:OPEN
    s" a read or write faulted" REJECTION:EMIT-STR
    s" address" REJECTION:NOTE  s" 0x0000000000000000" REJECTION:EMIT-STR
    s" in" REJECTION:NOTE  s" W" REJECTION:EMIT-STR
-   REJECTION:KEEP  REJECTION:BUFFER-OFF  was REJECTION:JSON !
+   REJECTION:KEEP  REJECTION:BUFFER-OFF  was REJECTION:JSON!
    REJECTION:BUFFER$ ;
 
 \ The record closes its notes and itself, so it parses.
 : FAULT-CONTROL ( -- )
-   s" a memory fault under REJECTION:JSON" {: label:str :}
+   s" a memory fault in JSON" {: label:str :}
    FAULT$ RUN-SRC
    110 label GE-EXPECT-RC
    FAULT-RECORD$ label GE-EXPECT-ERR

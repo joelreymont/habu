@@ -579,9 +579,9 @@ TFOLD 9 T=
    CHECK! -1 T= ;
 
 : TC-DIAG-OFF ( -- )
-   1 REJECTION:QUIET +! ;
+   REJECTION:QUIET@ 1 + REJECTION:QUIET! ;
 : TC-DIAG-ON ( -- )
-   -1 REJECTION:QUIET +! ;
+   REJECTION:QUIET@ 1 - REJECTION:QUIET! ;
 s" A ( n -- n ) 1+" CHECK-CANDIDATE! -1 T=
 s" A ( n -- n ) dup drop" CHECK-CANDIDATE! -1 T=
 TC-DIAG-OFF
@@ -692,17 +692,17 @@ public
 
 \ OUTCOME with the records it prints captured, however quiet the caller is.
 : CAPTURED ( str -- n ) {: src:str :}
-   REJECTION:QUIET @ {: q:n :}
-   0 REJECTION:QUIET !  REJECTION:CAPTURE
+   REJECTION:QUIET@ {: q:n :}
+   0 REJECTION:QUIET!  REJECTION:CAPTURE
    src OUTCOME
-   REJECTION:BUFFER-OFF  q REJECTION:QUIET ! ;
+   REJECTION:BUFFER-OFF  q REJECTION:QUIET! ;
 \ Whether the captured records hold the text.
 : HAS ( str -- ) {: want:str :}
    REJECTION:BUFFER$ want STR:CONTAINS? TTRUE ;
 
 ;package
 
-1 REJECTION:QUIET +!
+REJECTION:QUIET@ 1 + REJECTION:QUIET!
 s" engine resolution: an accepted source is the control" T-LABEL
 s" : ES-RES-CONTROL ( -- n ) ES-NAME-CAP ;" ES-RES-REJECT:OUTCOME 0 T=
 s" engine resolution: the control resolved the global entry" T-LABEL
@@ -720,10 +720,10 @@ s" engine resolution: an unknown package qualifier is rejected" T-LABEL
 s" : ES-RES-P4 ( -- n ) ES-NO-SUCH-PKG:ES-NAME-CAP ;" ES-RES-REJECT:CAPTURED ES-RES-REJECT:UNDEFINED T=
 s" error[E-UNDEFINED]" ES-RES-REJECT:HAS  REJECTION:BUFFER$ s" engine-suite.f" 55 s" : ES-RES-P4 ( -- n ) ES-NO-SUCH-PKG:ES-NAME-CAP ;" T-PLACED
 s" engine resolution: a duplicate tail is rejected case-folded" T-LABEL
--1 REJECTION:QUIET +!  REJECTION:CAPTURE
+REJECTION:QUIET@ 1 - REJECTION:QUIET!  REJECTION:CAPTURE
 s" 9 constant es-name-cap" ES-RES-REJECT:OUTCOME 70 T=
 REJECTION:BUFFER$ s" error[E-DUPLICATE-DEFINITION]" STR:CONTAINS? TTRUE
-REJECTION:BUFFER-OFF  1 REJECTION:QUIET +!
+REJECTION:BUFFER-OFF  REJECTION:QUIET@ 1 + REJECTION:QUIET!
 s" engine resolution: the global entry survived the rejections" T-LABEL
 ES-NAME-CAP 256 T=
 s" evaluate: a computed 0 throw is rejected as E-THROW-ZERO" T-LABEL
@@ -737,7 +737,7 @@ s" evaluate: a 0 throw skips the rest of the caller's quotation" T-LABEL
 ES-EVAL-SKIPS 0 T=
 s" evaluate: a throw after the 0 throws answers its code" T-LABEL
 s" 7 throw" ES-RES-REJECT:OUTCOME 7 T=
--1 REJECTION:QUIET +!
+REJECTION:QUIET@ 1 - REJECTION:QUIET!
 
 \ mid-body ( ... ) comments are comments, never a second signature.
 s" CBAD-SIG-TRAIL ( n -- n ) dup dup ( n -- n )" T-CHECK-REJECTS
@@ -943,7 +943,7 @@ s" edge-colon names stay ordinary" T-LABEL
 s" COK-QUAL-EDGE ( -- n n ) x: ::x" CHECK-QUIET-CANDIDATE! -1 T=
 s" single-colon qualified resolves" T-LABEL
 s" COK-QUAL-ONE ( -- n ) TQ:TAIL" CHECK-QUIET-CANDIDATE! -1 T=
-: ES-JSON-DIAGS! ( bool -- ) REJECTION:JSON ! ;
+: ES-JSON-DIAGS! ( bool -- ) REJECTION:JSON! ;
 REJECTION:CAPTURE
 0 0= ES-JSON-DIAGS!
 s" qualified diag verdict" T-LABEL
@@ -1294,13 +1294,13 @@ s" CBAD-LOC-BAR ( n n -- n ) {: a | :} a" CHECK-CANDIDATE! 0 T=
 s" | in a locals group names E-BAD-LOCAL-SHAPE and the reason" T-LABEL
 REJECTION:BUFFER$ s" error[E-BAD-LOCAL-SHAPE]: a locals group names only locals; Habu has no uninitialised locals" STR:CONTAINS? TTRUE
 REJECTION:BUFFER$ s" `|`" STR:CONTAINS? TTRUE
-REJECTION:CAPTURE  true REJECTION:JSON !
+REJECTION:CAPTURE  true REJECTION:JSON!
 s" -- in a locals group JSON packet" T-LABEL
 s" CBAD-LOC-DASH-JSON ( n -- n ) {: a -- b :} a" CHECK-CANDIDATE! 0 T=
 s" -- in a locals group JSON code and reason" T-LABEL
 REJECTION:BUFFER$ s\" \"code\":\"E-BAD-LOCAL-SHAPE\"" STR:CONTAINS? TTRUE
 REJECTION:BUFFER$ s\" \"message\":\"a locals group names only locals; the signature declares the outputs\"" STR:CONTAINS? TTRUE
-REJECTION:BUFFER-OFF  false REJECTION:JSON !
+REJECTION:BUFFER-OFF  false REJECTION:JSON!
 \ multi-error load mode: rejects do not abort the load; the declared sig is
 \ retained so later definitions keep checking.
 : TR-ME-BEGIN ( -- ) CHECK:MULTI-ERR-BEGIN ;
@@ -1324,13 +1324,13 @@ s" DNI-XCAST ( n -- exposure-us ) >frame-idx" T-CHECK-REJECTS
 \ The needles are the whole rendered fields: the packet also echoes the source
 \ text, so a bare 'frame-idx' would be found there even if the type renderer
 \ printed '?'.
-REJECTION:CAPTURE  true REJECTION:JSON !
+REJECTION:CAPTURE  true REJECTION:JSON!
 s" DNI-RENDER ( frame-idx -- n )" CHECK! drop
 s" nominal type renders by name in diagnostic" T-LABEL
 REJECTION:BUFFER$ s\" \"found\":\"frame-idx\"" STR:CONTAINS? TTRUE
 s" nominal declared effect renders bare" T-LABEL
 REJECTION:BUFFER$ s\" \"declared\":\"frame-idx -- n\"" STR:CONTAINS? TTRUE
-REJECTION:BUFFER-OFF  false REJECTION:JSON !
+REJECTION:BUFFER-OFF  false REJECTION:JSON!
 : T-SIGLESS-CERTIFIES ( -- )
    s" sigless nominal certifies" T-LABEL
    s" DNI-SIGLESS >frame-idx" CHECK-QUIET-CANDIDATE! -1 T=
@@ -1991,7 +1991,7 @@ TRUSTED: ES-CPX-BAD-EXT-EVAL ( -- ) ES-CPX-BAD-EXT$ str> evaluate ;
    ['] ES-CPX-BAD-EVAL catch 70 T= ;
 : ES-CPX-BAD-EXT-RUN ( -- )
    ['] ES-CPX-BAD-EXT-EVAL catch 70 T= ;
-1 REJECTION:QUIET +!
+REJECTION:QUIET@ 1 + REJECTION:QUIET!
 ndict@ ES-CPX-ND !
 ES-CPX-BAD-RUN
 ES-CPX-BAD-RUN
@@ -2002,7 +2002,7 @@ ES-CPX-BAD-EXT-RUN
 ES-CPX-BAD-EXT-RUN
 ES-CPX-BAD-EXT-RUN
 s" cpx-reject-ext-ndict" T-LABEL ndict@ ES-CPX-ND @ T=
--1 REJECTION:QUIET +!
+REJECTION:QUIET@ 1 - REJECTION:QUIET!
 : CPX-GOOD ( n -- n ) 1 + ;
 6 CPX-GOOD 7 T=
 : ES-CPX-GOOD-EXTENDED-NAME ( n -- n ) 2 + ;
@@ -2069,9 +2069,9 @@ s" row cells diag: names the row" T-LABEL
 REJECTION:BUFFER$ s" `S` is bound to fixed cells" STR:CONTAINS? TTRUE
 REJECTION:BUFFER-OFF
 REJECTION:CAPTURE
-true REJECTION:JSON !
+true REJECTION:JSON!
 s" ESNP-ROW-JSON ( R [ R -- S ] -- S ) drop" CHECK-CANDIDATE! 0 T=
-false REJECTION:JSON !
+false REJECTION:JSON!
 s" row alias JSON: the message names both rows" T-LABEL
 REJECTION:BUFFER$ s\" \"message\":\"declared row variable `R` and row `S` are unified" STR:CONTAINS? TTRUE
 REJECTION:BUFFER-OFF
@@ -2081,9 +2081,9 @@ s" row cells diag: names the unnamed row" T-LABEL
 REJECTION:BUFFER$ s" the unnamed row is bound to fixed cells" STR:CONTAINS? TTRUE
 REJECTION:BUFFER-OFF
 REJECTION:CAPTURE
-true REJECTION:JSON !
+true REJECTION:JSON!
 s" ESNP-ROW-UNNAMED-JSON ( R -- ) 1" CHECK-CANDIDATE! 0 T=
-false REJECTION:JSON !
+false REJECTION:JSON!
 s" row cells JSON: the message names the unnamed row, not a quantifier" T-LABEL
 REJECTION:BUFFER$ s\" \"code\":\"E-NONPARAMETRIC-EFFECT\"" STR:CONTAINS? TTRUE
 REJECTION:BUFFER$ s\" \"message\":\"the unnamed row is bound to fixed cells" STR:CONTAINS? TTRUE

@@ -403,7 +403,7 @@ TYPED-VARIABLE HBB-SAME-OUT bool
 \ in this process (tools/hb-build-core.f) into HBB-GOT$; under --json-errors
 \ the checker prints its rejections as JSON.
 : HBB-LINK ( -- )
-   HBB-JSON @ REJECTION:JSON !
+   HBB-JSON @ REJECTION:JSON!
    HBB-NAMES @ 0<> HBB-WASM? 0= and if HBB-NAMES-WASM-ONLY then
    HBB-NAMES @ 0<> LINKER:WASM-NAMES!
    HBB-ENGINE @ if

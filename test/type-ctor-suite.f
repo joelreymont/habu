@@ -512,9 +512,9 @@ public
 : SOME ( n -- option<xpglin> ) MINT OPTION:SOME ;
 ;package
 : XPGL-REJECTED ( str str -- ) {: src:str tok:str :}
-   REJECTION:CAPTURE  true REJECTION:JSON !
+   REJECTION:CAPTURE  true REJECTION:JSON!
    src TCE-CATCH 70 T=
-   false REJECTION:JSON !
+   false REJECTION:JSON!
    REJECTION:BUFFER$ s\" \"code\":\"E-LINEAR-MEMORY\"" STR:CONTAINS? TTRUE
    REJECTION:BUFFER$ tok STR:CONTAINS? TTRUE
    REJECTION:BUFFER-OFF ;
