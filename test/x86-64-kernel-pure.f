@@ -143,6 +143,14 @@ TYPED-VARIABLE FLOATS bool              \ set while the float sets run
    $20 AT, $28 AT, v N, s" copy-forward" CALL
    COPY-HASH, ;
 
+\ `fill-bytes` as prim-parity.f runs it: v bytes from 1 take $A5, given as $1A5,
+\ and v bytes from $20 take $5A.
+: FILLED ( n -- ) {: v:n :}
+   COPY-FILL,
+   $1A5 N, 1 AT, v N, s" fill-bytes" CALL
+   $5A N, $20 AT, v N, s" fill-bytes" CALL
+   COPY-HASH, ;
+
 : MEM-SCENARIO ( n -- ) {: v:n :}
    SUBJ$ s" u16@" STR:= if  v s" u16@" ODD-FETCH  exit then
    SUBJ$ s" u32@" STR:= if  v s" u32@" ODD-FETCH  exit then
@@ -162,6 +170,7 @@ TYPED-VARIABLE FLOATS bool              \ set while the float sets run
       0 AT, s" cell-view" CALL s" @" CALL  exit then
    SUBJ$ s" PTR>N" STR:= if v AT, s" PTR>N" CALL 0 AT, s" -" CALL exit then
    SUBJ$ s" copy-forward" STR:= if  v COPIED  exit then
+   SUBJ$ s" fill-bytes" STR:= if  v FILLED  exit then
    s" x64k-pure: no memory scenario for " type SUBJ$ type cr
    s" x64k-pure: unwired memory row" SETUP-RC die ;
 

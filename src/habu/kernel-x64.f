@@ -3276,6 +3276,14 @@ SHA256-TABLE-FILL
    ASM-SINK ENC-REP-MOVSB
    done X64CODE:LBL, ;
 
+\ fill-bytes ( u8 SPAN:span<u8> -- ) value, base, reach.
+: FILL-BYTES-BODY ( -- )
+   X64CODE:LBL {: done:label :}
+   RCX POP,  RDI POP,  RAX POP,
+   RCX RCX ASM-SINK ENC-TEST-RR  C-LE done JCC,
+   ASM-SINK ENC-REP-STOSB
+   done X64CODE:LBL, ;
+
 : SCOPE-ROWS, ( -- )
    MARK-BODY,
    s" xt!" [:
@@ -3300,6 +3308,7 @@ SHA256-TABLE-FILL
    s" record-facts!" [: RECORD-FACTS-BODY ;] PRIM
    s" sha256-blocks" [: SHA256-BLOCKS-BODY ;] PRIM
    s" copy-forward" [: COPY-FORWARD-BODY ;] PRIM
+   s" fill-bytes" [: FILL-BYTES-BODY ;] PRIM
    s" tick-order@" [: RAX ZERO-REG,  RAX PUSH,  RAX PUSH, ;] PRIM ;
 
 public

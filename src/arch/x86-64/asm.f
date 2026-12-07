@@ -795,6 +795,10 @@ public
 : ENC-REP-MOVSB ( ^VEC:vector<u8> -- ) {: s:^ :}
    $F3 s EMIT-B  $A4 s EMIT-B ;
 
+\ Writes al to rcx bytes from [rdi] upward, leaving rcx zero and rdi past them.
+: ENC-REP-STOSB ( ^VEC:vector<u8> -- ) {: s:^ :}
+   $F3 s EMIT-B  $AA s EMIT-B ;
+
 private
 
 \ mov r64, qword ptr seg:[disp32]: the segment's prefix byte, then a SIB with

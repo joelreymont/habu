@@ -352,6 +352,8 @@ TYPED-VARIABLE SINK-CELL ^VEC:vector<u8>
 : STRING-AND-SEGMENT ( -- )
    \ llvm-mc: rep movsb
    SINK X64ASM:ENC-REP-MOVSB   s" f3a4" X=
+   \ llvm-mc: rep stosb
+   SINK X64ASM:ENC-REP-STOSB   s" f3aa" X=
    \ llvm-mc: movq %fs:0, %rax
    X64ASM:RAX 0 SINK X64ASM:ENC-MOV-FS   s" 64488b042500000000" X=
    \ llvm-mc: movq %fs:0, %r12

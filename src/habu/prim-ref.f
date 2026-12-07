@@ -265,4 +265,8 @@ public
    count 0 <= if exit then
    count 0 ?do  src i + c@  dst i + c!  loop ;
 
+: BYTEWISE-FILL ( u8 ^u8 n -- ) {: v dst:^ count:n :}   \ fill-bytes
+   count 0 <= if exit then
+   count 0 ?do  v dst i + c!  loop ;
+
 ;package

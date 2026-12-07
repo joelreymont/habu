@@ -595,6 +595,22 @@ variable BUF-U
    3 POP-CELLS,  DONE, ;
 
 
+\ ---- byte fill
+\ fill-bytes ( u8 SPAN:span<u8> -- ). memory.fill takes base, value and reach and
+\ writes the value's low byte.
+: FILL-BODY ( -- )
+   1 U32,  1 U32,  I32 B,
+   0 SP-AT,
+   BLOCK,
+      L-SP GET,  OP-I64-LOAD ALIGN-64 0 SCELL MEM,  0 I64,  OP-I64-LE-S B,  0 BR-IF,
+      L-SP GET,  OP-I64-LOAD ALIGN-64 1 SCELL MEM,  OP-I32-WRAP-I64 B,
+      L-SP GET,  OP-I64-LOAD ALIGN-64 2 SCELL MEM,  OP-I32-WRAP-I64 B,
+      L-SP GET,  OP-I64-LOAD ALIGN-64 0 SCELL MEM,  OP-I32-WRAP-I64 B,
+      OP-MISC B,  MISC-MEMORY-FILL U32,  MEMORY-0 B,
+   OP-END B,
+   3 POP-CELLS,  DONE, ;
+
+
 \ ---- emit, write and die
 : STREAM-LOCALS, ( -- )  3 U32,  8 U32,  I32 B,  5 U32,  I64 B,  2 U32,  I32 B, ;
 
@@ -923,6 +939,8 @@ public
    name s" env-match" STR:=CI if ENV-MATCH-BODY BODY$ true exit then
    \ ---- byte copy
    name s" copy-forward" STR:=CI if COPY-BODY BODY$ true exit then
+   \ ---- byte fill
+   name s" fill-bytes" STR:=CI if FILL-BODY BODY$ true exit then
    \ ---- throw, die and execute
    name s" throw" STR:=CI if THROW-BODY BODY$ true exit then
    name s" die" STR:=CI if DIE-BODY BODY$ true exit then

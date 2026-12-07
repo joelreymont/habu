@@ -71,6 +71,8 @@ ENGINE-GPR:A64-DSTACK constant XDS  31 constant SP
 
 : LDR, ( n n n -- )  ENC-LDR EMITW ;
 
+: STP, ( n n n n -- )  ENC-STP EMITW ;
+
 : STPPRE, ( n n n n -- )  ENC-STPPRE EMITW ;
 
 : LDPPOST, ( n n n n -- )  ENC-LDPPOST EMITW ;

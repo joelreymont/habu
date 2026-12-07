@@ -3652,6 +3652,24 @@ package ENGINE-EMIT
    13 A 0 LDRB,  13 B 0 STRB,  A A 1 ADDI,  B B 1 ADDI,  C C 1 SUBI,  tail B,
    done LBL, ;
 
+\ fill-bytes ( u8 SPAN:span<u8> -- ) value, base, reach. Bytes up to a cell
+\ boundary, 64 bytes a step as pairs of cells, cells, then the bytes left.
+: BFILLBYTES ( -- )
+   LBL LBL LBL LBL LBL {: head:label wide:label cells:label tail:label done:label :}
+   C G-POP  B G-POP  A G-POP              \ x11 = reach, x10 = base, x9 = value
+   C 0 CMPI,  C-LE done BCOND,
+   A A $FF ANDI,  12 $0101010101010101 LIT64,  A A 12 MUL,
+   head LBL,  12 B 7 ANDI,  12 wide CBZ,
+   A B 0 STRB,  B B 1 ADDI,  C C 1 SUBI,  C head CBNZ,  done B,
+   wide LBL,  C 64 CMPI,  C-CC cells BCOND,
+   A A B 0 STP,  A A B 16 STP,  A A B 32 STP,  A A B 48 STP,
+   B B 64 ADDI,  C C 64 SUBI,  wide B,
+   cells LBL,  C 8 CMPI,  C-CC tail BCOND,
+   A B 0 STR,  B B 8 ADDI,  C C 8 SUBI,  cells B,
+   tail LBL,  C done CBZ,
+   A B 0 STRB,  B B 1 ADDI,  C C 1 SUBI,  tail B,
+   done LBL, ;
+
 \ macOS maps 16 KiB pages; Linux arm64 4, 16 or 64 KiB as AT_PAGESZ (6) says,
 \ the largest without it, so a count of pages never falls short.
 : BPAGEBYTES ( -- )
@@ -3997,6 +4015,7 @@ package ENGINE-EMIT
    s" record-facts!" ['] BRECFACTS FPRIM
    s" sha256-blocks" ['] BSHA256BLOCKS FPRIM
    s" copy-forward" ['] BCOPYFORWARD FPRIM-L
+   s" fill-bytes" ['] BFILLBYTES FPRIM-L
    s" page-bytes" ['] BPAGEBYTES FPRIM-L
    s" epoch-seconds" ['] BEPOCHSECONDS FPRIM-L
    s" epoch-ns" ['] BEPOCHNS FPRIM-L
