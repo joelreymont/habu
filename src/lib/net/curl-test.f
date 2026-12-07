@@ -4531,6 +4531,7 @@ HB-TARGET-WINDOWS? 0= [if]
 
 \ With the descriptor table full, libcurl makes no wake socket for the multi
 \ handle, the loop's first descriptor once an earlier test ran global init.
+\ libcurl 8.5 says so at curl_multi_wakeup, 8.23 at curl_multi_init.
 : TEST-WAKE-REJECTED ( -- )
    FD-LIMIT:SOFT SAVED-LIMIT !
    s" stderr.txt" CAPTURE-BUF UNDER-ROOT {: u:n :}
@@ -4539,9 +4540,11 @@ HB-TARGET-WINDOWS? 0= [if]
    [: STARVED-START ;] CAPTURE-BUF u >str a STDERR:CAPTURING
    {: text:str :}
    CURL:E-LOOP T=
-   s" CURL logs the rejected wake and the code it was rejected with" T-LABEL
+   s" CURL logs the call that failed, its answer and the cause" T-LABEL
    text s"  error curl: the loop cannot be woken: curl_multi_wakeup answered 9; 9 means libcurl made no wake socket for the multi handle, as a full descriptor table causes"
-   STR:CONTAINS? TTRUE
+   STR:CONTAINS?
+   text s"  error curl: the loop has no multi handle: curl_multi_init answered NULL, as a full descriptor table or no memory causes"
+   STR:CONTAINS? or TTRUE
    a ARENA:RELEASE ;
 [then]
 HB-TARGET-WINDOWS? [if]

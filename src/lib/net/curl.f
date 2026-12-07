@@ -692,6 +692,7 @@ CALLBACK: HEADER-WRITE ( ^u8 n n n -- n ) 0 FALLBACK ;CALLBACK
 1 constant SOCKOPT-ERROR                  \ CURL_SOCKOPT_ERROR
 2 constant AF-INET
 1 constant SOCK-STREAM
+15 constant SOCK-TYPE                     \ the bits below SOCK_CLOEXEC and SOCK_NONBLOCK
 
 : IP? ( n -- bool ) {: family:n :}
    family AF-INET = family OS-SOCKET:AF-INET6 = or ;
@@ -1036,7 +1037,7 @@ private
    at 4 + LE:U32@ {: kind:n :}
    family kind at 8 + LE:U32@ OS-SOCKET:SOCKET {: fd:n :}
    fd 0< if fd exit then
-   family IP? kind SOCK-STREAM = and 0= if fd exit then
+   family IP? kind SOCK-TYPE and SOCK-STREAM = and 0= if fd exit then
    fd LIMIT-SET SOCKOPT-OK = if fd exit then
    fd OS-SOCKET:CLOSE drop -1 ;
 ' SOCKET-MAKE OPEN-SOCKET-BODY !
@@ -1913,7 +1914,8 @@ CALLBACK: STREAM-WRITE ( ^u8 n n n -- n ) 0 FALLBACK ;CALLBACK
 
 
 : MULTI-FAILED ( -- )
-   s" curl_multi_init answered NULL" LOOP-LINE LOOP-FAILED ;
+   s" the loop has no multi handle: curl_multi_init answered NULL, as a full descriptor table or no memory causes"
+   LOOP-LINE LOOP-FAILED ;
 
 public
 
