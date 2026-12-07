@@ -3334,11 +3334,12 @@ variable RECORDS-AT     \ RECORDS-MADE at RESEND-MARK
       s" input_tokens" RECORDED 11 INT-IS
    then
    M MODEL:REQUEST-STOP ;
-\ The last record is of a resend that never went out: no HTTP status, tier,
-\ bytes, usage or incomplete reason, timed from its own begin, after
-\ NAP-RECORD's hold.
+\ The last record is of a resend that never went out: no HTTP status, first
+\ byte, tier, bytes, usage or incomplete reason, timed from its own begin,
+\ after NAP-RECORD's hold.
 : UNSENT-RECORD ( -- )
    s" http_status" RECORDED NULL-IS
+   s" first_byte_ms" RECORDED NULL-IS
    s" requested_tier" RECORDED NULL-IS
    s" service_tier" RECORDED NULL-IS
    s" request_bytes" RECORDED 0 INT-IS

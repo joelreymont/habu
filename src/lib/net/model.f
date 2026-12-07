@@ -5938,10 +5938,13 @@ FSM:DEFINE SEND-MACHINE ( ^call ) send-step lookup-event
 
 \ Ends a landed call whose resend never began, given the ms it was held for
 \ its window, its fault and whether it was cancelled; one with a record
-\ (RECORDS?) is recorded so, as a send that never went out.
+\ (RECORDS?) is recorded so, as a send that never went out: its receipt holds
+\ no connection, so neither the record nor the log line reports the previous
+\ send's first byte, bytes or status.
 : UNBEGUN-RECORD ( n n bool ^call -- )
    {: held:n code:n cancelled:bool c :}
    0 c MODEL-CALL:HTTP-STATUS !
+   c RECEIPT NO-CONNECTION
    false c LEDGER LEDGER-DISPATCHED !
    false c LEDGER LEDGER-THROTTLED !
    held c LEDGER LEDGER-HELD-MS !
