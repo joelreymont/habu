@@ -273,7 +273,7 @@ public
    SRC-RESET  s" SN-UNDEF ( -- ) SN-NO-SUCH-WORD" S+
    S\" \"code\":\"E-UNDEFINED\"" S\" \"token\":\"SN-NO-SUCH-WORD\""
    S\" \"message\":\"cannot find word `SN-NO-SUCH-WORD`\"" VERDICT-REJECTED PACKET-HAS
-   s" a word the engine holds that no row answers is rejected and writes a rejected packet" T-LABEL
+   s" a word the engine holds that no entry answers is rejected and writes a rejected packet" T-LABEL
    SRC-RESET  s" SN-PRIVPRIM ( -- ) 0 0 0 xref-retarget" S+
    S\" \"code\":\"E-UNDEFINED\"" S\" \"token\":\"xref-retarget\""
    S\" \"message\":\"cannot find word `xref-retarget`\"" VERDICT-REJECTED PACKET-HAS

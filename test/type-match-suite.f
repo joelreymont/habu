@@ -383,7 +383,7 @@ s" MN2 ( mnopt<mnres<n,n>> -- n ) MATCH mnopt none OF 0 ENDOF some OF drop drop 
 s" MN3 ( mnopt<mnres<n,n>> -- mnopt<mnres<n,n>> ) MATCH mnopt none OF MNOPT:NONE ENDOF some OF MNOPT:SOME ENDOF ;MATCH" CHECK-QUIET-CANDIDATE! -1 T=
 s" MATCH-NESTED" type cr
 
-\ Unified ENUM declarations store named payload rows in TYPE-FIELD: construct,
+\ Unified ENUM declarations store named payload entries in TYPE-FIELD: construct,
 \ MATCH, generic substitution, nested applications, payload order and
 \ diagnostics consume the same declared-payload accessors as linearity.
 ENUM nec red green blue ;ENUM

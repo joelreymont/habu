@@ -1,7 +1,7 @@
 \ t0-spelling.f - tier 0's binary operators in their four
 \ spellings, package T0-SPELLING: both operands in locals,
 \ the top one a literal, the second one a literal, and both
-\ literals, which tier 0 folds. ROWS holds each operator's
+\ literals, which tier 0 folds. TABLE holds each operator's
 \ spelling, its answer by src/habu/prim-ref.f and whether it
 \ answers a flag. OPERANDS draws the operands an emitter
 \ treats apart for an operator, DRAW the operator too; WANT
@@ -21,7 +21,7 @@ require src/habu/prim-ref.f
 package T0-SPELLING
 public
 
-16 constant OPS                 \ the operators ROWS holds
+16 constant OPS                 \ the operators TABLE holds
 
 private
 
@@ -35,41 +35,41 @@ variable NAMES
 
 \ An operator's spelling, its answer by PRIM-REF, a flag as
 \ -1 or 0, and whether it answers a flag.
-STRUCTURE row DERIVE addr
+STRUCTURE operator DERIVE addr
    FIELD spelling str
    FIELD ref [ n n -- n ]
    FIELD flag bool
 ;STRUCTURE
 
-OPS TYPED-BUFFER ROWS row
-variable ROWS-U
+OPS TYPED-BUFFER TABLE operator
+variable TABLE-U
 
 : B>N ( bool -- n ) if -1 else 0 then ;
 
-: ROW+ ( str [ n n -- n ] bool -- )
-   ROW-MAKE ROWS-U @ ROWS !  ROWS-U @ 1+ ROWS-U ! ;
+: OP+ ( str [ n n -- n ] bool -- )
+   OPERATOR-MAKE TABLE-U @ TABLE !  TABLE-U @ 1+ TABLE-U ! ;
 
 : ARITHMETIC ( -- )
-   s" +" ['] PRIM-REF:ADD false ROW+
-   s" -" ['] PRIM-REF:SUB false ROW+
-   s" *" ['] PRIM-REF:MUL false ROW+
-   s" /" ['] PRIM-REF:DIV false ROW+
-   s" mod" ['] PRIM-REF:REM false ROW+
-   s" and" ['] PRIM-REF:BAND false ROW+
-   s" or" ['] PRIM-REF:BOR false ROW+
-   s" xor" ['] PRIM-REF:BXOR false ROW+
-   s" lshift" ['] PRIM-REF:SHL false ROW+
-   s" rshift" ['] PRIM-REF:SHR false ROW+ ;
+   s" +" ['] PRIM-REF:ADD false OP+
+   s" -" ['] PRIM-REF:SUB false OP+
+   s" *" ['] PRIM-REF:MUL false OP+
+   s" /" ['] PRIM-REF:DIV false OP+
+   s" mod" ['] PRIM-REF:REM false OP+
+   s" and" ['] PRIM-REF:BAND false OP+
+   s" or" ['] PRIM-REF:BOR false OP+
+   s" xor" ['] PRIM-REF:BXOR false OP+
+   s" lshift" ['] PRIM-REF:SHL false OP+
+   s" rshift" ['] PRIM-REF:SHR false OP+ ;
 
 : COMPARISONS ( -- )
-   s" =" [: PRIM-REF:EQ B>N ;] true ROW+
-   s" <>" [: PRIM-REF:NEQ B>N ;] true ROW+
-   s" <" [: PRIM-REF:LT B>N ;] true ROW+
-   s" >" [: PRIM-REF:GT B>N ;] true ROW+
-   s" <=" [: PRIM-REF:LE B>N ;] true ROW+
-   s" >=" [: PRIM-REF:GE B>N ;] true ROW+ ;
+   s" =" [: PRIM-REF:EQ B>N ;] true OP+
+   s" <>" [: PRIM-REF:NEQ B>N ;] true OP+
+   s" <" [: PRIM-REF:LT B>N ;] true OP+
+   s" >" [: PRIM-REF:GT B>N ;] true OP+
+   s" <=" [: PRIM-REF:LE B>N ;] true OP+
+   s" >=" [: PRIM-REF:GE B>N ;] true OP+ ;
 
-0 ROWS-U !  ARITHMETIC  COMPARISONS
+0 TABLE-U !  ARITHMETIC  COMPARISONS
 
 : SMALL ( -- n ) SMALL-CAP PROP:RND% ;
 
@@ -117,9 +117,9 @@ public
    k 6 = if EDGE exit then
    ANY ;
 
-: OP$ ( n -- str ) ROWS ROW-SPELLING @ ;
+: OP$ ( n -- str ) TABLE OPERATOR-SPELLING @ ;
 
-: FLAG? ( n -- bool ) ROWS ROW-FLAG @ ;
+: FLAG? ( n -- bool ) TABLE OPERATOR-FLAG @ ;
 
 private
 : DIVIDES? ( n -- bool ) OP$ {: s:str :}
@@ -138,7 +138,7 @@ public
 
 \ `a b op` by PRIM-REF; a flag answers -1 or 0.
 : WANT ( n n n -- n ) {: op:n a:n b:n :}
-   a b op ROWS ROW-REF @ execute ;
+   a b op TABLE OPERATOR-REF @ execute ;
 
 private
 

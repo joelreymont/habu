@@ -18,7 +18,7 @@ SUMTYPE tlp-mix<a,b>
   VARIANT small a ;VARIANT
   VARIANT big a b n ;VARIANT
 ;SUMTYPE
-\ Constructor-produced bundles cross typed storage in the execution rows.
+\ Constructor-produced bundles cross typed storage in the execution tests.
 1 LAYOUT-BUFFER TLP-MEM2-BUF tlp-res<n,n>
 : TLP-MEM2-P ( -- ^tlp-res<n,n> ) 0 TLP-MEM2-BUF ;
 : TLP-STORE2 ( tlp-res<n,n> -- ) TLP-MEM2-P ! ;
@@ -28,7 +28,7 @@ SUMTYPE tlp-mix<a,b>
 : TLP-STORE4 ( tlp-mix<n,n> -- ) TLP-MEM4-P ! ;
 : TLP-FETCH4 ( -- tlp-mix<n,n> ) TLP-MEM4-P @ ;
 
-\ execution rows: whole-bundle transports at run time. The seeds are the real
+\ execution tests: whole-bundle transports at run time. The seeds are the real
 \ generated constructors (`tlp-res` derives package TLP--RES, `tlp-mix`
 \ TLP--MIX: a tail hyphen escapes as `--`), so the cells (payload, zero pads,
 \ tag) come from checked bodies. TLP-MK2 = (7, tag 1); TLP-MK4 = (91, 92, 93,

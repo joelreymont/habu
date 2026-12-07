@@ -55,7 +55,7 @@ variable PROBES
 
 \ The rule both answers state: the live or retired word with the greatest
 \ (start, record index) at or below the pc, reported only when the pc is below
-\ its end. Records with no code of their own (a package row, an empty body) are
+\ its end. Records with no code of their own (a package, an empty body) are
 \ in neither answer.
 : LINREF ( n -- n ) {: pc:n :}
    -1 BEST !  0 BESTS !

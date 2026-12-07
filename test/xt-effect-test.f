@@ -131,7 +131,7 @@ create XE-EMPTY 1 allot
 
 \ ---- `[']` of a using-imported bare name ------------------------------------
 \ A tick resolves its token as a call does. Each program runs in a child, so a
-\ regression is a red row, not a crashed suite.
+\ regression is a red test, not a crashed suite.
 
 : XE-USING-PRELUDE ( -- )
    SB-RESET
@@ -143,7 +143,7 @@ create XE-EMPTY 1 allot
    s" ;package" XE-LINE
    s" using XEU-P" XE-LINE ;
 
-\ Each row prints "<tag>:<value>".
+\ Each case prints "<tag>:<value>".
 : XE-USING-PROG$ ( -- str )
    XE-USING-PRELUDE
    s" package XEU-T" XE-LINE

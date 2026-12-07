@@ -1,6 +1,6 @@
 \ An operator spelling redefined after `undefine` is the new word at every
 \ operand, and the checker certifies that word, the one the compiler calls.
-\ `undefine` is process-global, so these rows have a file of their own.
+\ `undefine` is process-global, so these tests have a file of their own.
 
 require src/lib/test/assert.f
 
@@ -53,7 +53,7 @@ s" UB-STORE ( -- n ) 2 3 !" CHECK-QUIET-CANDIDATE! -1 T=
 s" UB-REC ( ^ubrec -- n ) 0 record-at" CHECK-QUIET-CANDIDATE! -1 T=
 s" UB-REC-STEP ( ^ubrec -- ^ubrec ) 0 record-at" CHECK-QUIET-CANDIDATE! 0 T=
 
-\ An operator row claims a token only when the lookup binds its own seeded
+\ An operator rule claims a token only when the lookup binds its own seeded
 \ primitive; the checker's intrinsic rules
 \ follow the identity registered on the symbol (src/core/checker.f
 \ CTL-INTRINSIC), never the spelling.

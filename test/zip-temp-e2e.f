@@ -38,7 +38,7 @@ variable RC
    ROOT$ s" temp.zip" ARCHIVE FS:JOIN-PATH ARCHIVE-U !
    BAD$ s" x" FS:WRITE-ALL ;
 
-\ TMPDIR is staged before the parent's rows are inherited, and inheriting skips
+\ TMPDIR is staged before the parent's variables are inherited, and inheriting skips
 \ a name already staged, so the child sees exactly one TMPDIR: BAD.
 : RUN-CHILD ( -- )
    PROC-ARGV-ENV-RESET

@@ -66,15 +66,15 @@ variable RC
    s" rebuilt-hb" REBUILT REBUILT-U ROOT-PATH! ;
 
 \ A variant with one additional ARM primitive, built from copied sources.
-\ The specification row and ARM body are both required by the kernel's
+\ The specification entry and ARM body are both required by the kernel's
 \ completeness check. The body reuses BCR because the new word is never run.
 : SPEC-ANCHOR$ ( -- str ) s" \ Primitives whose effect" ;
-: SPEC-ROW$ ( -- str ) S\" EPRIM: host-extra EPRIM;\n\n" ;
+: SPEC-ENTRY$ ( -- str ) S\" EPRIM: host-extra EPRIM;\n\n" ;
 : ARM-ANCHOR$ ( -- str ) S\" \n   s\" type\" ['] BTYPE  FPRIM-L ;" ;
-: ARM-ROW$ ( -- str ) S\" \n   s\" host-extra\" ['] BCR FPRIM-L" ;
+: ARM-BODY$ ( -- str ) S\" \n   s\" host-extra\" ['] BCR FPRIM-L" ;
 
-: INSERT-ROW ( str str str -- )
-   {: path:str anchor:str row:str :}
+: INSERT-TEXT ( str str str -- )
+   {: path:str anchor:str text:str :}
    VARIANT$ path DEST FS:JOIN-PATH DEST-U !
    DEST$ FS:FILE-SIZE {: size:n :}
    size MEM:BYTES-ALLOC-LEN MEM:ALLOC-BYTES {: buf:^ len :}
@@ -87,15 +87,15 @@ variable RC
       ENDOF
       some OF IDX>N {: at:n :}
          DEST$ buf at >str FS:WRITE-ALL
-         DEST$ row FS:APPEND-FILE
+         DEST$ text FS:APPEND-FILE
          DEST$ buf at + size at - >str FS:APPEND-FILE
       ENDOF
    ;MATCH
    buf len MEM:RELEASE-BYTES ;
 
 : ADD-PRIMITIVE ( -- )
-   s" src/habu/prims.f" SPEC-ANCHOR$ SPEC-ROW$ INSERT-ROW
-   s" src/habu/habu1.f" ARM-ANCHOR$ ARM-ROW$ INSERT-ROW ;
+   s" src/habu/prims.f" SPEC-ANCHOR$ SPEC-ENTRY$ INSERT-TEXT
+   s" src/habu/habu1.f" ARM-ANCHOR$ ARM-BODY$ INSERT-TEXT ;
 
 : CAPTURE-RESULT ( result<pcap:captured,pcap:failed> -- )
    MATCH result

@@ -240,7 +240,7 @@ s" CN11 ( -- zwv ) construct zwv swap" CHECK-QUIET-CANDIDATE! -1 T=
 s" CONSTRUCT-BAD" type cr
 
 \ qualified defs record only ( pkg, tail ) PUBLIC: no bare-global tail.
-\ 1) bare dup/swap bind the PRIMS, not zwv's ZWV:DUP/ZWV:SWAP rows.
+\ 1) bare dup/swap bind the PRIMS, not zwv's ZWV:DUP/ZWV:SWAP words.
 s" LK1 ( n n -- n n ) swap" CHECK-QUIET-CANDIDATE! -1 T=
 s" LK2 ( n -- n n ) dup"    CHECK-QUIET-CANDIDATE! -1 T=
 \ 2) a plain qualified colon def leaves bare `lkw` undefined (rejected 0).
@@ -825,26 +825,26 @@ RFB-PTR-RUN
 \ A sum one variant puts an address in and another a number, in the same cell,
 \ is rejected as stored: the build could not tell which the cell holds.
 SUMTYPE zaddrmix VARIANT ref ^n ;VARIANT VARIANT num n ;VARIANT ;SUMTYPE
-REJECTION:CAPTURE  s" 1 TYPED-BUFFER ZAM-ROW zaddrmix" TCE-CATCH 70 T=
+REJECTION:CAPTURE  s" 1 TYPED-BUFFER ZAM-BUF zaddrmix" TCE-CATCH 70 T=
 REJECTION:BUFFER$ s" error[E-BAD-STORAGE]" STR:CONTAINS? TTRUE
 REJECTION:BUFFER-OFF
 
 \ A sum's tag, its last cell, and an enum are numbers, so one in another
 \ variant's address cell is rejected the same.
 SUMTYPE zn VARIANT inner option<n> ;VARIANT VARIANT pair n ^n ;VARIANT ;SUMTYPE
-REJECTION:CAPTURE  s" 1 TYPED-BUFFER ZN-ROW zn" TCE-CATCH 70 T=
+REJECTION:CAPTURE  s" 1 TYPED-BUFFER ZN-BUF zn" TCE-CATCH 70 T=
 REJECTION:BUFFER$ s" in cell 1 of an element" STR:CONTAINS? TTRUE
 REJECTION:BUFFER-OFF
 ENUM zhue red green blue ;ENUM
 SUMTYPE zc VARIANT ref ^n ;VARIANT VARIANT tint zhue ;VARIANT ;SUMTYPE
-REJECTION:CAPTURE  s" 1 TYPED-BUFFER ZC-ROW zc" TCE-CATCH 70 T=
+REJECTION:CAPTURE  s" 1 TYPED-BUFFER ZC-BUF zc" TCE-CATCH 70 T=
 REJECTION:BUFFER$ s" error[E-BAD-STORAGE]" STR:CONTAINS? TTRUE
 REJECTION:BUFFER-OFF
 
 \ Every cell of a byte buffer is a number, not only its first.
 STRUCTURE zbb BUFFER bytes 16 ;STRUCTURE
 SUMTYPE zb VARIANT blob zbb ;VARIANT VARIANT pair n ^n ;VARIANT ;SUMTYPE
-REJECTION:CAPTURE  s" 1 TYPED-BUFFER ZB-ROW zb" TCE-CATCH 70 T=
+REJECTION:CAPTURE  s" 1 TYPED-BUFFER ZB-BUF zb" TCE-CATCH 70 T=
 REJECTION:BUFFER$ s" error[E-BAD-STORAGE]" STR:CONTAINS? TTRUE
 REJECTION:BUFFER-OFF
 

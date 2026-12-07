@@ -154,7 +154,7 @@ SUMTYPE tdmix<a,b>
 ;SUMTYPE
 \ ENUM: `ENUM name v0 v1 .. ;ENUM` registers a TK-ENUM
 \ family — a zero-payload sum (arity 0, slots 0) — one bare variant name per
-\ token becoming a payload-free SUMV row in declaration-tag order. It shares the
+\ token becoming a payload-free SUMV entry in declaration-tag order. It shares the
 \ SUMTYPE close/rollback/constructor path, so the family MATCHes and gets one
 \ generated constructor per variant just like an arity-0 zero-payload sum.
 ENUM tdcolor
@@ -1012,7 +1012,7 @@ s" WF6 ( tdres<n,n> -- ) ?dup drop drop" CHECK-QUIET-CANDIDATE! 0 T=
 s" WF7 ( n -- n )" CHECK-QUIET-CANDIDATE! -1 T=
 \ TFAM, TYPE and MATCH are reserved, so each accepting declaration also proves
 \ user source registers families without opening a reserved package.
-\ package-scoped declarations: family rows carry the active package and the
+\ package-scoped declarations: family entries carry the active package and the
 \ active visibility mode. Plain user packages — no reserved package is opened.
 package tdpa
 public
@@ -1031,8 +1031,8 @@ NEWTYPE tres<a>
 
 \ package-scoped SIG resolution: unqualified family tokens resolve through the
 \ ACTIVE package, then the globals and `using` imports; qualified PKG:tail folds
-\ the qualifier, requires a lowercase tail, and resolves public rows only (plus
-\ the active package's own private rows).
+\ the qualifier, requires a lowercase tail, and resolves public entries only (plus
+\ the active package's own private entries).
 package tdpa
 s" TPOK-LOCAL ( tres<n> -- tres<n> )" CHECK-QUIET-CANDIDATE! -1 T=
 s" TPOK-PRIV ( tpriv<n> -- tpriv<n> )" CHECK-QUIET-CANDIDATE! -1 T=
@@ -1064,7 +1064,7 @@ s" TQBAD-HIDDEN ( @tdres.tag<n,n> -- ) drop" CHECK-QUIET-CANDIDATE! 0 T=
 
 \ Inside tdpt and its parts a qualifier names tdpt's part before a top-level
 \ package of its name; outside tdpt it never reaches the part. The top-level
-\ tdpt-s:thing takes an argument and the part's none, so arity shows the row.
+\ tdpt-s:thing takes an argument and the part's none, so arity shows which entry answers.
 package tdpt-s
 public
 NEWTYPE thing<a>
@@ -1114,8 +1114,8 @@ s" TDPR-W 7 T=" TDT-EVAL-CATCH 0 T=
 ;package
 
 \ A package-owned family may share a tail with a global family. The exact
-\ identities keep separate arities: the owner gets its own row for a bare tail,
-\ while top level and unrelated packages keep the global row for that bare tail.
+\ identities keep separate arities: the owner gets its own entry for a bare tail,
+\ while top level and unrelated packages keep the global entry for that bare tail.
 package TDPM
 public
 NEWTYPE span<a,b,c,d,e,g>
@@ -1129,13 +1129,13 @@ s\" error[E-BAD-DECLARATION]: bad newtype declaration `span`\n"
 s" span" s" duplicate family" TDT-AT
 s\"   = help: rename the family: this package already declares a family with this name\n" TDT-HAS
 \ This failure creates a family and one variant before the duplicate variant
-\ rejects; the declaration transaction must retire every provisional row.
+\ rejects; the declaration transaction must retire every provisional entry.
 s" SUMTYPE rolled-span<a,b,c,d,e,g> VARIANT ok a ;VARIANT VARIANT ok b ;VARIANT ;SUMTYPE"
 s\" error[E-BAD-DECLARATION]: bad sumtype declaration `rolled-span`\n"
 s" ok" s" duplicate variant" TDT-AT
 s\"   = help: give each variant of this declaration its own name\n" TDT-HAS
-\ The name is free again: a stranded index row would make the bucket walk reach
-\ a row the store no longer holds, and this declaration would fail.
+\ The name is free again: a stranded index entry would make the bucket walk reach
+\ an entry the store no longer holds, and this declaration would fail.
 SUMTYPE rolled-span<a,b,c,d,e,g> VARIANT ok a ;VARIANT VARIANT other b ;VARIANT ;SUMTYPE
 ;package
 
@@ -1151,7 +1151,7 @@ s" TPC-GLOBAL-ARITY ( span<n,n,n,n,n,n> -- ) drop" CHECK-QUIET-CANDIDATE! 0 T=
 s" TPC-PKG-ARITY ( TDPM:span<n,n,n> -- ) drop" CHECK-QUIET-CANDIDATE! 0 T=
 s" TPC-CROSS-A ( span<n,n,n> -- TDPM:span<n,n,n,n,n,n> )" CHECK-QUIET-CANDIDATE! 0 T=
 s" TPC-CROSS-B ( TDPM:span<n,n,n,n,n,n> -- span<n,n,n> )" CHECK-QUIET-CANDIDATE! 0 T=
-\ A foreign private row is invisible, and a foreign public family needs its
+\ A foreign private entry is invisible, and a foreign public family needs its
 \ package named or imported: the one public `tier` does not resolve bare.
 s" TPC-PRIVATE-HIDDEN ( TDPM:tier<n> -- ) drop" CHECK-QUIET-CANDIDATE! 0 T=
 s" TPC-PUBLIC-BARE ( tier<n,n> -- OTHER:tier<n,n> )" CHECK-QUIET-CANDIDATE! 0 T=
@@ -1181,8 +1181,8 @@ STRUCTURE tfx-nest<a> FIELD a a FIELD b n ;STRUCTURE
 \ The record's `found` note, in prose and JSON, keeps the package qualifier and
 \ renders it case-folded: the declaring package was written `package TDPM`, but
 \ a rendered family name is spelled canonically, the way word names and the
-\ used-package row already are. `token` and the arity message echo what the
-\ author typed, so they keep `TDPM:span`. The folded row still names the family
+\ used-package entry already are. `token` and the arity message echo what the
+\ author typed, so they keep `TDPM:span`. The folded spelling still names the family
 \ back, because a signature's qualifier folds before lookup.
 REJECTION:CAPTURE
 s" TPC-RENDER ( TDPM:span<n,n,n,n,n,n> -- n )" CHECK-CANDIDATE! 0 T=
@@ -1790,7 +1790,7 @@ s" SUMTYPE tdrecbx1<a> POLICY boxed VARIANT node tdrecbx1<a> ;VARIANT ;SUMTYPE"
 s\" error[E-BAD-DECLARATION]: bad sumtype declaration `tdrecbx1`\n"
 s" boxed" s" layout policy not yet supported" TDT-AT
 \ mutual recursion is fail-closed: a forward reference to a not-yet-declared
-\ family is an unknown payload (no cycle can be expressed, no row leaks).
+\ family is an unknown payload (no cycle can be expressed, no entry leaks).
 s" SUMTYPE tdmuta VARIANT mk tdmutb ;VARIANT ;SUMTYPE"
 s\" error[E-BAD-DECLARATION]: bad sumtype declaration `tdmuta`\n"
 s" tdmutb" s" unknown payload type" TDT-AT
@@ -1901,7 +1901,7 @@ s" tdqs:qselfp" s" invalid layout policy for recursive sum" TDT-AT
 ;package
 
 \ declaration rejection record: declaration-shaped, through the standard
-\ machinery — no fake declared stack effect, definition fields, or word row.
+\ machinery — no fake declared stack effect, definition fields, or word entry.
 REJECTION:BUFFER-OFF
 REJECTION:CAPTURE  true REJECTION:JSON !
 s" NEWTYPE tdfoo<a,b>" 70 TDT-NEG
@@ -2022,11 +2022,11 @@ TWX-MULTI-ERR-END 2 T=
 s" TDOK-AFTER ( tdfoo<n,n> -- tdfoo<n,n> )" CHECK-QUIET-CANDIDATE! -1 T=
 \ unknown-family and wrong-arity SIGNATURES in multi-error mode: reported,
 \ counted, and the load continues — but the invalid declared signature must
-\ NOT be stored as a cert row (later checks stay sound).
+\ NOT be stored as a cert entry (later checks stay sound).
 TWX-MULTI-ERR-BEGIN
 s" : TDSME1 ( nope<n> -- nope<n> ) ; : TDSME2 ( tdfoo<n> -- tdfoo<n> ) ; : TDSME3 ( n -- n ) ;" evaluate
 TWX-MULTI-ERR-END 2 T=
-\ A stored row resolves the call (-1, or 0 on a mismatch); with none it is undefined (0).
+\ A stored entry resolves the call (-1, or 0 on a mismatch); with none it is undefined (0).
 s" TDSME1-USE ( n -- n ) TDSME1" CHECK-QUIET-CANDIDATE! 0 T=
 s" TDSME2-USE ( n -- n ) TDSME2" CHECK-QUIET-CANDIDATE! 0 T=
 s" TDSME3-USE ( n -- n ) TDSME3" CHECK-QUIET-CANDIDATE! -1 T=
@@ -2461,7 +2461,7 @@ s\" error[E-BAD-DECLARATION]: bad structure declaration `tdfb`\n"
 s" tdrv" s" field family must also derive hash" TDT-AT
 REJECTION:BUFFER$ s" field family must also derive hash" STR:CONTAINS? TTRUE
 
-\ A full-mode ENUM builds its derived words at commit, once its FIELD rows are
+\ A full-mode ENUM builds its derived words at commit, once its FIELD entries are
 \ committed, so the declaration below is the whole setup.
 ENUM tdnu DERIVE eq DERIVE hash
   VARIANT empty ;VARIANT
@@ -2566,7 +2566,7 @@ s" TDLB9 ( n -- tdlnom ) {: x:tdlnom :} x" CHECK-QUIET-CANDIDATE! 0 T=
 \ E-MISMATCH family-name render: a locals-annotation family term's stored name
 \ span points into the shared TKF token-fold buffer, which later body tokens
 \ overwrite before DIAG-PRINT runs; the renderer reads the interned registry
-\ name from the term's family id, so a locals-sourced term pins the same row as
+\ name from the term's family id, so a locals-sourced term pins the same entry as
 \ a signature-declared one, and a foreign-package family renders the qualified
 \ pkg:tail spelling.
 
@@ -2600,7 +2600,7 @@ s" TDLR4 ( tdlrpk:tdlrfam -- n ) {: q:tdlrpk:tdlrfam :} q dup drop" CHECK-CANDID
 REJECTION:BUFFER$ s\" error[E-MISMATCH]: TDLR4 ends with tdlrpk:tdlrfam on the stack; its signature promises n\n" STR:CONTAINS? TTRUE
 REJECTION:BUFFER$ s\"   = expected: n\n  = found: tdlrpk:tdlrfam\n" STR:CONTAINS? TTRUE
 
-\ Same row, but the package was declared in UPPER case (TDLR4's `tdlrpk` is
+\ Same test, but the package was declared in UPPER case (TDLR4's `tdlrpk` is
 \ already lowercase). A family stores the package name as the source `package`
 \ line typed it, while packages compare case-insensitively, so the rendered
 \ qualifier is folded and the verbatim spelling must NOT appear. A

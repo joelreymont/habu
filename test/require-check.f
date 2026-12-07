@@ -36,10 +36,10 @@
 \ A text a word evaluates and a body a definer renders are
 \ no file's: their calls are not judged and a require the text makes grants the
 \ file that evaluates it nothing, while the words they define are that file's.
-\ So are the types a definer's own text or its generates: row names. The file's
+\ So are the types a definer's own text or its generates: declaration names. The file's
 \ own tokens are judged after such a text, one that throws too, and in such a
 \ body. A scan that follows no requires, of a buffer or the child's --index, is
-\ judged as no file's. A `names:` row's target and a name in a literal are no
+\ judged as no file's. A `names:` declaration's target and a name in a literal are no
 \ call. A part's top-level call stays fresh warm while its file is required, and
 \ rejects warm once it is not. A file loads with the require its rejection
 \ suggests, of an engine file whose name its own root holds, of a file whose
@@ -205,7 +205,7 @@ private
       VERIFY:SOURCE-BUF-IN-SCOPE ;]
    catch ;
 
-: NAMES-ROW-RC ( -- n )
+: NAMES-DECL-RC ( -- n )
    [: s\" s\" test/fixtures/require-check/names-row.f\" required"
       evaluate-closed ;]
    catch ;
@@ -916,7 +916,7 @@ PATH-CAP BUFFER: FOUND   variable FOUND-U
    s" test/fixtures/require-check/type-pay.f" TYPE-PAY-HEAD
    s" require-check/type-pay.f:5:15" VERIFY-REJECTS
    s" test/fixtures/require-check/type-gen-use.f"
-   s" and passes a type a definer's generates: row names" VERIFIES
+   s" and passes a type a definer's generates: declaration names" VERIFIES
    s" test/fixtures/require-check/gen-end.f"
    s" and a `;` that closes what a generates: definer opened" VERIFIES
    s" test/fixtures/require-check/text-good.f"
@@ -932,11 +932,11 @@ PATH-CAP BUFFER: FOUND   variable FOUND-U
    s" test/fixtures/require-check/function-good.f"
    s" and FUNCTION: once its file is required" VERIFIES
    s" test/fixtures/require-check/names-row.f"
-   s" and passes a names: row's target, which is no call" VERIFIES
+   s" and passes a names: declaration's target, which is no call" VERIFIES
    s" test/fixtures/require-check/names-lit.f"
    s" and a name in a literal, which is no call" VERIFIES
    s" test/fixtures/require-check/definer-parses-use.f"
-   s" check.f --verify-only reads a definer's parses: row, in its file and another" VERIFIES ;
+   s" check.f --verify-only reads a definer's parses: declaration, in its file and another" VERIFIES ;
 
 \ The verifier child's --index of a source that calls a library word.
 : INDEX-CASE ( CMD:command -- CMD:command )
@@ -1072,8 +1072,8 @@ public
    s" and no call in a body" T-LABEL
    REJECTION:CAPTURE  BUFFER-BODY-RC  REJECTION:BUFFER-OFF
    0 T=  REJECTION:BUFFER$ STR:LEN 0 T=
-   s" a names: row's target is no call" T-LABEL
-   NAMES-ROW-RC 0 T=
+   s" a names: declaration's target is no call" T-LABEL
+   NAMES-DECL-RC 0 T=
    s" nor is a name in a literal" T-LABEL
    NAMES-LIT-RC 0 T= ;
 

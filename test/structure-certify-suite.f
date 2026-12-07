@@ -133,8 +133,8 @@ s" IPU ( scpkg:prow -- n n ) SCPKG-PROW:UNMAKE" CHECK-QUIET-CANDIDATE! -1 T=
 
 \ 9. Derived equality and hash. A declaration checks its whole generated plan in
 \    one candidate scope before one evaluate publishes it; HASH calls the
-\    structure's UNMAKE, which binds for the later rows of its scope
-\    (src/core/checker.f CK-PENDING-SYM). A scope whose rows did not bind
+\    structure's UNMAKE, which binds for the later definitions of its scope
+\    (src/core/checker.f CK-PENDING-SYM). A scope whose definitions did not bind
 \    rejects the declaration (`bad structure declaration`, 70).
 s" STRUCTURE scder DERIVE eq DERIVE hash FIELD x n ;STRUCTURE" TEST-EVAL:RC 0 T=
 : SCDEQ ( n n -- bool ) {: a:n b:n :} a SCDER:MAKE b SCDER:MAKE SCDER:EQ ;

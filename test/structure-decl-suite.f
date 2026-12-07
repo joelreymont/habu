@@ -1,6 +1,6 @@
 \ structure-decl-suite.f - behavior and rollback suite for the STRUCTURE
 \ declaration front end (src/core/structure-decl.f, package STRUCTURE-DECL).
-\ It asserts reject codes, rendered diagnostics, field-row counts and the
+\ It asserts reject codes, rendered diagnostics, field-entry counts and the
 \ generated words. A failure prints F<index> and detail; T-REPORT exits 1.
 
 require src/habu/verify-source.f
@@ -28,7 +28,7 @@ T-RESET
 variable PFB
 
 \ 6. A duplicate field name rejects through the field record (E-TFAM-DUP 7102)
-\    and the provisional field rows roll back. hb's own type entries are read
+\    and the provisional field entries roll back. hb's own type entries are read
 \    first: a declaration reads every pending one before it opens.
 STRUCTURE sdpend FIELD a n ;STRUCTURE
 TYPE-FIELD:COUNT PFB !
@@ -37,7 +37,7 @@ s" STRUCTURE dupf FIELD z n FIELD z n ;STRUCTURE" TEST-EVAL:RC 70 T=
 s\" error[E-BAD-DECLARATION]: bad structure declaration `dupf`\n" DECL-DIAG:HAS? TTRUE
 s" z" s" duplicate field name" DECL-DIAG:CAUSE? TTRUE
 s\"   = help: give each field of the structure its own name\n" DECL-DIAG:HAS? TTRUE
-TYPE-FIELD:COUNT PFB @ T=                             \ committed field rows retired
+TYPE-FIELD:COUNT PFB @ T=                             \ committed field entries retired
 
 \ 7. Grammar / name / arity / type / policy / derive / terminator rejects, each
 \    at the offending token with its reason.
@@ -271,7 +271,7 @@ public
 ;package
 
 \ A private SUM generates its variants' words into the declaring package's
-\ private wordlist; COLOUR-MAKE, a product's member spelling no row of colour
+\ private wordlist; COLOUR-MAKE, a product's member spelling no variant of colour
 \ names, stays the package's own.
 package SDPRIVSUM
 private
@@ -327,7 +327,7 @@ STRUCTURE outer DERIVE eq FIELD i BB:inner ;STRUCTURE
 4 4 SDPARTEQ:SAME? TTRUE
 4 5 SDPARTEQ:SAME? TFALSE
 
-\ A part's constructor package is judged by the part's row, not by a sealed
+\ A part's constructor package is judged by the part's entry, not by a sealed
 \ top-level package of the same name: BODY-ITEMS is an engine package.
 package SDPARTSEAL
 package BODY
@@ -461,7 +461,7 @@ package SDRESB-PT ;package
 s" : SDRESB-PT:Q ( -- n ) 1 ;" TEST-EVAL:RC 0 T=
 ;package
 
-\ 14. A rejected PRIVATE declaration rolls back its field rows and its words: the
+\ 14. A rejected PRIVATE declaration rolls back its field entries and its words: the
 \     same name declares again in the package.
 package SDPRIVROLL
 private
@@ -471,7 +471,7 @@ s" STRUCTURE roll FIELD z n FIELD z n ;STRUCTURE" TEST-EVAL:RC 70 T=
 s\" error[E-BAD-DECLARATION]: bad structure declaration `roll`\n" DECL-DIAG:HAS? TTRUE
 s" z" s" duplicate field name" DECL-DIAG:CAUSE? TTRUE
 s\"   = help: give each field of the structure its own name\n" DECL-DIAG:HAS? TTRUE
-TYPE-FIELD:COUNT PFB @ T=                             \ committed field rows retired
+TYPE-FIELD:COUNT PFB @ T=                             \ committed field entries retired
 STRUCTURE roll FIELD z n ;STRUCTURE                 \ the name is free again
 : RRT ( n -- n ) ROLL-MAKE ROLL-UNMAKE ;
 public
@@ -1559,7 +1559,7 @@ public
 SDACAPS:GO 2 T= 16 T= 11 T= 44 T=
 
 \ 16. OPAQUE is rejected after a field, twice, on a fieldless family, in an ENUM and
-\     outside a package; each reject keeps the field rows at their mark and renders.
+\     outside a package; each reject keeps the field entries at their mark and renders.
 : REJ-MARK ( -- ) TYPE-FIELD:COUNT PFB ! ;
 : REJ-SAME ( -- ) TYPE-FIELD:COUNT PFB @ T= ;
 package SDOPQ
@@ -1575,7 +1575,7 @@ s" STRUCTURE opriv OPAQUE FIELD x n ;STRUCTURE" TEST-EVAL:RC 0 T=
 public
 ;package
 
-\ The definer rejects, each at its token, each with the field rows at their mark.
+\ The definer rejects, each at its token, each with the field entries at their mark.
 package SDOPQREJ
 public
 DECL-DIAG:PROSE

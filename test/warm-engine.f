@@ -9,8 +9,8 @@
 \ so the first build keeps one object of it; they load icode.f after startup,
 \ where their loads differ, so the padded warm build, which reruns the kernel
 \ build, rewrites no object of icode.f the first build wrote. Last, the copy's
-\ realpath row gains a data cell, and its warm build is rejected: build-time
-\ code typed by the tree's row would run hb's body.
+\ realpath entry gains a data cell, and its warm build is rejected: build-time
+\ code typed by the tree's entry would run hb's body.
 
 require src/lib/error.f
 require src/core/exit-status.f
@@ -68,7 +68,7 @@ create PRIMS PRIMS-CAP allot                      \ the copy's src/habu/prims.f
    rc 0<> if rc SHOW then
    rc 0 T= ;
 
-\ The build is rejected for realpath's row.
+\ The build is rejected for realpath's entry.
 : REJECTED ( CMD:command str str -- CMD:command )
    RUN-BUILD {: rc:n :}
    rc EXIT-STATUS:DATAERR <> if rc SHOW then
@@ -84,22 +84,22 @@ create PRIMS PRIMS-CAP allot                      \ the copy's src/habu/prims.f
    s" tree/src/habu/linker.f" AT$
    s\" \n\\ warm-engine\n" FS:APPEND-FILE ;
 
-\ The copy's realpath row takes one more data cell.
+\ The copy's realpath entry takes one more data cell.
 : WIDEN ( -- )
    s" tree/src/habu/prims.f" AT$ {: p:str :}
    p PRIMS PRIMS-CAP FS:READ-ALL {: u:n :}
    PRIMS u >str {: text:str :}
-   s" EPRIM: realpath PE-PTR-U8 PE-IN PE-SPAN-U8 PE-IN " {: row:str :}
-   text row STR:FIND-SUB MATCH option
+   s" EPRIM: realpath PE-PTR-U8 PE-IN PE-SPAN-U8 PE-IN " {: entry:str :}
+   text entry STR:FIND-SUB MATCH option
       none OF -1 ENDOF
       some OF IDX>N ENDOF
    ;MATCH {: at:n :}
-   s" the copy's prims.f has the realpath row" T-LABEL
+   s" the copy's prims.f has the realpath entry" T-LABEL
    at 0 >= TTRUE
    at 0 < if exit then
-   p PRIMS at row STR:LEN + >str FS:WRITE-ALL
+   p PRIMS at entry STR:LEN + >str FS:WRITE-ALL
    p s" PE-N PE-IN " FS:APPEND-FILE
-   p text STR:DATA at + row STR:LEN +  u at - row STR:LEN -  >str FS:APPEND-FILE ;
+   p text STR:DATA at + entry STR:LEN +  u at - entry STR:LEN -  >str FS:APPEND-FILE ;
 
 \ The path below root.
 : BELOW$ ( str str -- str ) {: p:str root:str :}
@@ -172,7 +172,7 @@ create PRIMS PRIMS-CAP allot                      \ the copy's src/habu/prims.f
    s" the noted copy builds warm" T-LABEL
    s" out-warm" s" warm-hb-2" BUILD
    WIDEN
-   s" a row whose cells differ from hb's is rejected" T-LABEL
+   s" an entry whose cells differ from hb's is rejected" T-LABEL
    s" out-warm" s" wide-hb" REJECTED ;
 
 : CHECKS ( -- )

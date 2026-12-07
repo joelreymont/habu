@@ -141,7 +141,7 @@ ENUM load-result
 ;ENUM
 STRUCTURE via-load FIELD result load-result ;STRUCTURE       \ a structure reaching a linear ENUM
 private
-\ The token's mint and erase, rows only the declaring package may hold.
+\ The token's mint and erase, words only the declaring package may hold.
 LINEAR: N>TOK ( n -- TLIN:tok )
 LINEAR: TOK>N ( TLIN:tok -- n )
 public
@@ -186,7 +186,7 @@ cr
 \ TC18: opt<lone> is linear through its type argument, answered by walking the
 \ argument list. opt<lone> and opt<plain> share a width, so rejecting one and
 \ certifying the other answers linearity. Two generic layers pin the recursion;
-\ the store rows pin that `!` reaches the guard `@` does. Without the walk, `(
+\ the store tests pin that `!` reaches the guard `@` does. Without the walk, `(
 \ ^opt<lone> -- opt<lone> ) @` certified.
 ENUM opt<a>
   VARIANT none ;VARIANT
@@ -232,8 +232,8 @@ cr
 \ Atomic memory operations: a closed-surface tripwire, not a linearity proof.
 \ The layout-aware transport step is selected by token name and only `@` and `!`
 \ have it, so every layout value is rejected here, the non-linear control too;
-\ the `^n` rows prove the four words work. Opening layouts to the atomics
-\ turns the controls red; that change must add linearity rows.
+\ the `^n` tests prove the four words work. Opening layouts to the atomics
+\ turns the controls red; that change must add linearity tests.
 s" TA1=" type s" TA1 ( ^opt<lone> -- opt<lone> ) atomic@" CHECK-QUIET-CANDIDATE! 0 T=
 s" TA2=" type s" TA2 ( ^opt<plain> -- opt<plain> ) atomic@" CHECK-QUIET-CANDIDATE! 0 T=   \ control also rejected: surface closed
 s" TA3=" type s" TA3 ( opt<lone> ^opt<lone> -- ) atomic!" CHECK-QUIET-CANDIDATE! 0 T=

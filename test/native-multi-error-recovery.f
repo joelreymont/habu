@@ -28,7 +28,7 @@ START
 CHECK-RECOVERY
 
 : CHECK-STALE ( -- )
-   FINISH 1 <> if s" native stale recovery row" 1 die then
+   FINISH 1 <> if s" native stale recovery record" 1 die then
    s" STALE" get-current search-wl 0<> if s" native stale recovery published" 1 die then ;
 
 START
@@ -51,7 +51,7 @@ START
 : SHADOW-FOLLOW ( n -- n ) SHADOW-RECOVERY ;
 CHECK-SHADOW
 
-\ A trusted body is not judged, but its walk binds a recovery row all the same,
+\ A trusted body is not judged, but its walk binds a recovery record all the same,
 \ so it is withheld as a checked body is and the load reads on.
 : CHECK-TRUSTED ( -- )
    FINISH 1 <> if s" native trusted recovery count" 1 die then
@@ -62,7 +62,7 @@ START
 TRUSTED: TRUSTED-FOLLOW ( n -- n ) TRUSTED-BAD ;
 CHECK-TRUSTED
 
-\ A definer whose head binds a recovery row is withheld, though its clause binds
+\ A definer whose head binds a recovery record is withheld, though its clause binds
 \ none, and so is a word that calls it, with no second report.
 : CHECK-DEFINER ( -- )
    FINISH 1 <> if s" native definer recovery count" 1 die then
@@ -75,7 +75,7 @@ START
 : DEFINER-USE ( -- ) 3 DEFINER-FOLLOW ;
 CHECK-DEFINER
 
-\ A definer whose does> clause alone binds a recovery row is rolled back, so a
+\ A definer whose does> clause alone binds a recovery record is rolled back, so a
 \ word that calls it is reported undefined.
 : CHECK-CLAUSE-DEFINER ( -- )
    FINISH 2 <> if s" native clause definer recovery count" 1 die then
@@ -88,8 +88,8 @@ START
 : CLAUSE-USE ( -- ) 3 CLAUSE-DEFINER ;
 CHECK-CLAUSE-DEFINER
 
-\ A TRUSTED: definer whose head binds a recovery row is rolled back, as its
-\ declared row has no recovery mark; a word that calls it is reported undefined.
+\ A TRUSTED: definer whose head binds a recovery record is rolled back, as its
+\ declared record has no recovery mark; a word that calls it is reported undefined.
 : CHECK-TRUSTED-DEFINER ( -- )
    FINISH 2 <> if s" native trusted definer recovery count" 1 die then
    s" TRUSTED-DEFINER" get-current search-wl 0<> if s" native trusted definer published" 1 die then
@@ -109,12 +109,12 @@ CHECK-TRUSTED-DEFINER
 CHECK-DEFINER-FACTS
 
 \ A top-level step runs at once, so it is typed against the global word the
-\ engine runs, not the rejected definition's recovery row: `c@` on its cell is
+\ engine runs, not the rejected definition's recovery record: `c@` on its cell is
 \ rejected rather than admitted and run. The count holds the rejected definition
 \ and the step's rejection, one record each.
 : CHECK-TOP ( -- )
    [: s" 41 TOP-RECOVERY c@ drop" evaluate-closed ;] catch
-   70 <> if s" native top step bound a recovery row" 1 die then
+   70 <> if s" native top step bound a recovery record" 1 die then
    FINISH 2 <> if s" native top recovery count" 1 die then
    s" TOP-RECOVERY" get-current search-wl 0<> if s" native top rejection published" 1 die then ;
 
@@ -124,12 +124,12 @@ CHECK-TOP
 
 \ EXPORT runs at once too, so it publishes the global it finds under the
 \ rejected private definition's name with that global's effect, and a top-level
-\ step using the alias as the rejected row's type is rejected, and counted as
+\ step using the alias as the rejected record's type is rejected, and counted as
 \ CHECK-TOP's is. The check runs in the private section, where the rejection
 \ would have been published.
 : CHECK-EXPORT ( -- )
    [: s" 41 EXPORT-RECOVERY c@ drop" evaluate-closed ;] catch
-   70 <> if s" native export bound a recovery row" 1 die then
+   70 <> if s" native export bound a recovery record" 1 die then
    FINISH 2 <> if s" native export recovery count" 1 die then
    s" EXPORT-RECOVERY" get-current search-wl 0<> if s" native export rejection published" 1 die then ;
 
@@ -194,7 +194,7 @@ CHECK-CLOSED
 ;package
 
 \ A rejected public definition must not hide a live private word of the same
-\ name while the recovery run continues, or after its recovery rows expire.
+\ name while the recovery run continues, or after its recovery records expire.
 package NATIVE-RECOVERY-PENDING
 private
 : ACTUAL ( n -- n ) 1+ ;

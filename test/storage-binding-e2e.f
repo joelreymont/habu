@@ -13,29 +13,29 @@ package STORAGE-BIND-TEST
 
 T-RESET
 
-STRUCTURE plain-row
+STRUCTURE plain-rec
    FIELD first n
    FIELD second ^u8
 ;STRUCTURE
 
-4096 TYPED-BUFFER PLAIN plain-row
+4096 TYPED-BUFFER PLAIN plain-rec
 
 private
-TYPED-VARIABLE ROW [ n -- n ]
-: PRIVATE-STORE ( -- ) [: 1 + ;] ROW ! ;
-: PRIVATE-CALL ( n -- n ) ROW @ execute ;
+TYPED-VARIABLE ITEM [ n -- n ]
+: PRIVATE-STORE ( -- ) [: 1 + ;] ITEM ! ;
+: PRIVATE-CALL ( n -- n ) ITEM @ execute ;
 
 public
 \ The public accessor has the same tail as the private quote accessor.
-TYPED-VARIABLE ROW n
-: PUBLIC-STORE ( n -- ) STORAGE-BIND-TEST:ROW ! ;
-: PUBLIC-READ ( -- n ) STORAGE-BIND-TEST:ROW @ ;
+TYPED-VARIABLE ITEM n
+: PUBLIC-STORE ( n -- ) STORAGE-BIND-TEST:ITEM ! ;
+: PUBLIC-READ ( -- n ) STORAGE-BIND-TEST:ITEM @ ;
 
 : RUN ( -- )
    17 PUBLIC-STORE PUBLIC-READ 17 T=
    PRIVATE-STORE 5 PRIVATE-CALL 6 T=
-   3 s" abc" STR:DATA PLAIN-ROW-MAKE 4095 PLAIN !
-   4095 PLAIN @ PLAIN-ROW-UNMAKE 3 >str
+   3 s" abc" STR:DATA PLAIN-REC-MAKE 4095 PLAIN !
+   4095 PLAIN @ PLAIN-REC-UNMAKE 3 >str
    s" abc" T$= 3 T=
    5 PRIVATE-CALL 6 T= ;
 

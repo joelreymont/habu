@@ -17,7 +17,7 @@ package TASK-ALT-TEST
 STACK-ABI:SIGNAL-BYTES constant SS-SIZE
 2 constant SS-DISABLE
 
-create SS-ROW SS-BYTES allot
+create SS-BUF SS-BYTES allot
 variable SS-BEFORE
 variable SS-MAIN
 
@@ -26,29 +26,29 @@ FUNCTION: SIGALTSTACK-CALL sigaltstack ( ^u8 ^u8 -- i32 )
 ;FUNCTION
 
 : READ-SS ( -- )
-   NULL-PTR SS-ROW SIGALTSTACK-CALL 0 <> if
+   NULL-PTR SS-BUF SIGALTSTACK-CALL 0 <> if
       s" task-altstack: cannot query signal stack" EXIT-STATUS:SYSTEM die
    then ;
 
 : CHECK-SS ( -- )
    READ-SS
-   SS-ROW CELL-VIEW @ 0= if
+   SS-BUF CELL-VIEW @ 0= if
       s" task-altstack: no signal stack" EXIT-STATUS:FAILURE die
    then
-   SS-ROW CELL + CELL-VIEW @ SS-DISABLE and 0 <> if
+   SS-BUF CELL + CELL-VIEW @ SS-DISABLE and 0 <> if
       s" task-altstack: disabled signal stack" EXIT-STATUS:FAILURE die
    then
-   SS-ROW 2 CELL * + CELL-VIEW @ SS-SIZE <> if
+   SS-BUF 2 CELL * + CELL-VIEW @ SS-SIZE <> if
       s" task-altstack: wrong signal stack size" EXIT-STATUS:FAILURE die
    then ;
 
 : CHECK-PROF ( -- )
    CHECK-SS
-   SS-ROW CELL-VIEW @ SS-BEFORE !
+   SS-BUF CELL-VIEW @ SS-BEFORE !
    0 prof-on
    CHECK-SS
    prof-off
-   SS-ROW CELL-VIEW @ SS-BEFORE @ <> if
+   SS-BUF CELL-VIEW @ SS-BEFORE @ <> if
       s" task-altstack: profiler replaced signal stack" EXIT-STATUS:FAILURE die
    then ;
 
@@ -56,7 +56,7 @@ TASK:MIN-STACK TASK:TASK WORKER
 
 : CHECK-WORKER ( -- )
    CHECK-SS
-   SS-ROW CELL-VIEW @ SS-MAIN @ = if
+   SS-BUF CELL-VIEW @ SS-MAIN @ = if
       s" task-altstack: worker shares its creator's signal stack" EXIT-STATUS:FAILURE die
    then
    CHECK-PROF
@@ -64,7 +64,7 @@ TASK:MIN-STACK TASK:TASK WORKER
 
 : RUN ( -- )
    HB-TARGET-LINUX? HB-TARGET-X86-64? and if
-      READ-SS  SS-ROW CELL-VIEW @ SS-MAIN !
+      READ-SS  SS-BUF CELL-VIEW @ SS-MAIN !
       ['] CHECK-WORKER WORKER TASK:ACTIVATE
       WORKER TASK:JOIN MATCH result
          ok OF drop ENDOF

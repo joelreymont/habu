@@ -4,7 +4,7 @@ require src/lib/pty-harness.f
 require src/lib/engine-candidate.f
 require src/lib/test/ending.f
 
-package REPL-ROW-TEST
+package REPL-CELL-TEST
 using PTY-HARNESS
 
 \ The first prompt of a fresh child is the only one a plain wait may take: after
@@ -27,23 +27,23 @@ using PTY-HARNESS
 : KEPT-CASE ( str str -- ) {: bad:str next:str :}
    ENGINE-CANDIDATE:PATH$ SPAWN-ON-PTY PROMPT
    s" require test/repl-address-cell-probe.f" STEP
-   s" REPL-ROWS:SAVE" STEP
+   s" REPL-CELLS:SAVE" STEP
    BUF-CLEAR bad SEND-LINE
    s" error[E-UNDEFINED]" s" `NOSUCH-WORD`" WAIT-AFTER TTRUE
    s" `NOSUCH-WORD`" PROMPT-AFTER
-   s" REPL-ROWS:KEPT" STEP
-   s" rows-kept-pass" IN-BUF? {: kept:bool :}
+   s" REPL-CELLS:KEPT" STEP
+   s" cells-kept-pass" IN-BUF? {: kept:bool :}
    kept TTRUE
-   \ A failed precondition is already red: a later row count would only
+   \ A failed precondition is already red: a later cell count would only
    \ obscure it.
    kept if
       next STEP
-      s" REPL-ROWS:ADDED" STEP
-      s" rows-added-pass" IN-BUF? TTRUE
+      s" REPL-CELLS:ADDED" STEP
+      s" cells-added-pass" IN-BUF? TTRUE
    then
    STOP ;
 
-\ A failed line's definition loses its name, which redefines as a new row, and
+\ A failed line's definition loses its name, which redefines as a new address cell, and
 \ the slot it claimed stays claimed: the next slot is two cells past PA.
 : FAILED-LINE-CASE ( -- )
    ENGINE-CANDIDATE:PATH$ SPAWN-ON-PTY PROMPT

@@ -2,7 +2,7 @@
 \ (src/core/include.f SOURCE-ROOT:ENGINE$), with no environment variable: an
 \ editor starts a language server in a working directory it cannot choose. The
 \ root is the working directory when it is a Habu tree (it holds the engine's
-\ first boot row), else the tree two levels above the executable when that is
+\ first boot entry), else the tree two levels above the executable when that is
 \ one, else the working directory.
 
 require src/lib/test/assert.f
@@ -334,7 +334,7 @@ variable DEEP-U
    {: want:str :}
    ERR$ want STR:CONTAINS? dup 0= if SHOW then TTRUE ;
 
-\ The root, whether a frozen row answers, then a library only a root holds.
+\ The root, whether a frozen entry answers, then a library only a root holds.
 : ROOT-PROGRAM ( -- )
    PROG-RESET
    s" package SOURCE-ROOT-EXE-TREE" PLINE
@@ -387,7 +387,7 @@ variable DEEP-U
    SB-RESET FOREIGN$ LINE SB$ STDOUT
    FOREIGN$ s" test/fixtures/source-root-exe/inner.f" CANNOT-OPEN ;
 
-\ The tree's lib is missing, so its frozen rows answer by name, also under a
+\ The tree's lib is missing, so its frozen entries answer by name, also under a
 \ discovery base, and a library is rejected naming the owner's path.
 : PARTIAL ( -- )
    s" a tree without the library is the root, and nothing falls back" T-LABEL
@@ -421,7 +421,7 @@ variable DEEP-U
    s" q/bin/hb" HB-AT$ FOREIGN$ PROG$ RUN-EXE
    SB-RESET FOREIGN$ LINE s" yes" LINE SB$ 0 EXPECT ;
 
-\ q holds no first row, so the working directory is the root and q's
+\ q holds no first entry, so the working directory is the root and q's
 \ src/lib/error.f is an application file, by its absolute path and under CD.
 : NOT-TREE ( -- )
    s" a file beside an engine whose directory is not a tree is the application's"
@@ -449,7 +449,7 @@ variable DEEP-U
 
 \ A relative dependency searches its owner, the root, then the working
 \ directory; a relative --load entry is relative to the working directory only;
-\ only the root's own copy matches a frozen engine row.
+\ only the root's own copy matches a frozen engine entry.
 \ The entry lacks the fixture's outer.f, which the working directory holds, and
 \ holds its inner.f, which the root's outer.f requires: each decoy would print
 \ its package name, and leave SOURCE-ROOT-EXE-OUTER or -INNER undefined.

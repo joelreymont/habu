@@ -212,7 +212,7 @@ PTR-VARIABLE TS-DP
 \ The verifier classes an element at its type's own width, so a field past
 \ the first cell that mixes kinds is rejected as a load rejects it.
 : TS-VERIFY-WIDE ( -- )
-   s\" SUMTYPE tsamix VARIANT ref ^n ;VARIANT VARIANT num n ;VARIANT ;SUMTYPE\nSTRUCTURE tswide FIELD f1 n FIELD z tsamix ;STRUCTURE\n1 TYPED-BUFFER TSW-ROW tswide"
+   s\" SUMTYPE tsamix VARIANT ref ^n ;VARIANT VARIANT num n ;VARIANT ;SUMTYPE\nSTRUCTURE tswide FIELD f1 n FIELD z tsamix ;STRUCTURE\n1 TYPED-BUFFER TSW-BUF tswide"
    VERIFY:SOURCE-BUF-IN-SCOPE ;
 
 : TS-SECTION-VERIFY-MIXED ( -- )
@@ -246,29 +246,29 @@ PTR-VARIABLE TS-DP
    s" R5 ( tsk -- ) TSV !" CHECK-QUIET-CANDIDATE! -1 T=
    s" R6 ( -- tsk ) TSV @" CHECK-QUIET-CANDIDATE! -1 T= ;
 
-\ Declaration, including a null cell, owns the relocation row. Ordinary cells
-\ must not gain the code kind, and a later store must reuse the declared row.
-: TS-ADDRESS-ROWS ( -- n ) ADDRESS-CELLS:LIVE-SPAN nip ;
+\ Declaration, including a null cell, owns the relocation entry. Ordinary cells
+\ must not gain the code kind, and a later store must reuse the declared entry.
+: TS-ADDRESS-N ( -- n ) ADDRESS-CELLS:LIVE-SPAN nip ;
 
-TS-ADDRESS-ROWS constant TS-BEFORE-QUOT
+TS-ADDRESS-N constant TS-BEFORE-QUOT
 TYPED-VARIABLE TS-CALLBACK [ n -- n ]
-TS-ADDRESS-ROWS TS-BEFORE-QUOT - constant TS-QUOT-ROWS
-TS-ADDRESS-ROWS constant TS-BEFORE-QUOTS
+TS-ADDRESS-N TS-BEFORE-QUOT - constant TS-QUOT-N
+TS-ADDRESS-N constant TS-BEFORE-QUOTS
 3 TYPED-BUFFER TS-CALLBACKS [ n -- n ]
-TS-ADDRESS-ROWS TS-BEFORE-QUOTS - constant TS-QUOTS-ROWS
-TS-ADDRESS-ROWS constant TS-BEFORE-NUMBER
+TS-ADDRESS-N TS-BEFORE-QUOTS - constant TS-QUOTS-N
+TS-ADDRESS-N constant TS-BEFORE-NUMBER
 TYPED-VARIABLE TS-NUMBER n
-TS-ADDRESS-ROWS TS-BEFORE-NUMBER - constant TS-NUMBER-ROWS
+TS-ADDRESS-N TS-BEFORE-NUMBER - constant TS-NUMBER-N
 
 : TS-STORE-CALLBACK ( -- ) [: 1 + ;] TS-CALLBACK ! ;
 
 : TS-SECTION-QUOT-DECLARATION ( -- )
    s" typed quotation storage declares every zero code cell" T-LABEL
-   TS-QUOT-ROWS 1 T= TS-QUOTS-ROWS 3 T= TS-NUMBER-ROWS 0 T=
+   TS-QUOT-N 1 T= TS-QUOTS-N 3 T= TS-NUMBER-N 0 T=
    TS-CALLBACK BYTE-VIEW CELL-VIEW @ 0 T=
-   TS-ADDRESS-ROWS {: before:n :}
+   TS-ADDRESS-N {: before:n :}
    TS-STORE-CALLBACK
-   TS-ADDRESS-ROWS before T=
+   TS-ADDRESS-N before T=
    41 TS-CALLBACK @ execute 42 T= ;
 
 : RUN ( -- )

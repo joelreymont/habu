@@ -1,17 +1,17 @@
 \ Loaded inside the child REPL before a line deliberately fails.
 require src/habu/address-cells.f
-package REPL-ROWS
+package REPL-CELLS
 variable BASE-N
 variable BASE-DP
-: ROWS ( -- n ) ADDRESS-CELLS:LIVE-SPAN nip ;
+: LIVE-N ( -- n ) ADDRESS-CELLS:LIVE-SPAN nip ;
 public
-: SAVE ( -- ) ROWS BASE-N ! here NULL-PTR - BASE-DP ! ;
-\ The failed line's declaration keeps its row and its data.
+: SAVE ( -- ) LIVE-N BASE-N ! here NULL-PTR - BASE-DP ! ;
+\ The failed line's declaration keeps its address cell and its data.
 : KEPT ( -- )
-   ROWS BASE-N @ 1+ = here NULL-PTR - BASE-DP @ > and
-   if s" rows-kept-pass" else s" rows-kept-fail" then type cr ;
-\ A declaration made after the failed line adds one row more.
+   LIVE-N BASE-N @ 1+ = here NULL-PTR - BASE-DP @ > and
+   if s" cells-kept-pass" else s" cells-kept-fail" then type cr ;
+\ A declaration made after the failed line adds one address cell more.
 : ADDED ( -- )
-   ROWS BASE-N @ 2 + =
-   if s" rows-added-pass" else s" rows-added-fail" then type cr ;
+   LIVE-N BASE-N @ 2 + =
+   if s" cells-added-pass" else s" cells-added-fail" then type cr ;
 ;package

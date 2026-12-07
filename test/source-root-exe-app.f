@@ -48,7 +48,7 @@ variable PATH-U
    ENGINE-COPY$ required
    s" a library the engine does not bake is not engine-provided" T-LABEL
    s" test/fixtures/source-root-exe/inner.f" REQUIRE-REG:ENGINE-PROVIDES? TFALSE
-   s" a discovery base does not hide the frozen rows" T-LABEL
+   s" a discovery base does not hide the frozen entries" T-LABEL
    REQUIRE-REG:SNAPSHOT
    s" src/lib/string.f" REQUIRE-REG:ENGINE-PROVIDES? TTRUE
    REQUIRE-REG:RESTORE
