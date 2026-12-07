@@ -335,14 +335,13 @@ public
 \ The ms of a wait without end.
 : WAIT-FOREVER ( -- ms ) MEM-MAX-N >MS ;
 
-\ WAIT-FOREVER's deadline is the largest cell, which mono-ns never reaches, and
-\ a negative ms's is now; E-PROC-TIMEOUT for any other a cell cannot hold.
+\ A window whose deadline no cell holds, WAIT-FOREVER's included, ends at the
+\ largest cell, which mono-ns never reaches; a negative window's deadline is now.
 : DEADLINE-AT ( ms -- n )
    {: timeout:ms :}
-   timeout MS>N WAIT-FOREVER MS>N = if MEM-MAX-N exit then
    mono-ns {: now:n :}
    timeout MS>N 0 < if now exit then
-   timeout MS>N MEM-MAX-N now - TIME:NS-PER-MS / > if E-PROC-TIMEOUT throw then
+   timeout MS>N MEM-MAX-N now - TIME:NS-PER-MS / > if MEM-MAX-N exit then
    timeout MS>N TIME:NS-PER-MS * now + ;
 
 private

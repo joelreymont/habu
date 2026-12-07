@@ -47,6 +47,7 @@
 HB-TARGET-WINDOWS? ?TARGET
 require src/lib/ffi-abi.f
 require src/lib/le.f
+require src/lib/memory.f
 require src/lib/utf16.f
 
 package OS-FILE
@@ -2376,11 +2377,14 @@ CAST: >FLAG ( ^n -- ^bool )
 
 public
 \ poll(2) over n struct pollfd rows in its layout, waiting at most n ms, or
-\ without end for a negative n. A pipe's read end PIPE made, and a write end
-\ whose write is in flight, is waited on; a file or device is always ready.
+\ without end for a negative n or one whose deadline no cell holds. A pipe's
+\ read end PIPE made, and a write end whose write is in flight, is waited on; a
+\ file or device is always ready.
 : POLL ( ^u8 n n -- n ) {: fds:^ nfds ms :}
    REAP
-   ms 0 < if -1 else ms NS-PER-MS * mono-ns + then {: deadline :}
+   mono-ns {: now :}
+   ms 0 < ms MEM-MAX-N now - NS-PER-MS / > or if -1 else ms NS-PER-MS * now + then
+   {: deadline :}
    begin fds nfds deadline POLL-PASS 0= while drop repeat ;
 
 ;package

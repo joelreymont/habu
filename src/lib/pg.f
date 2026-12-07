@@ -1449,11 +1449,14 @@ CALLBACK: NOTICE ( ^u8 ^u8 -- ) ;CALLBACK
    v ;
 
 
-\ The deadline a bound of that many ms sets from now; 0 sets none.
+\ The deadline a bound of that many ms sets from now; 0, or a bound whose
+\ deadline no cell holds, sets none.
 : DEADLINE-AFTER ( n -- n )
    {: bound:n :}
    bound 0= if NO-DEADLINE exit then
-   mono-ns bound TIME:NS-PER-MS * + ;
+   mono-ns {: now:n :}
+   bound MEM-MAX-N now - TIME:NS-PER-MS / > if NO-DEADLINE exit then
+   now bound TIME:NS-PER-MS * + ;
 
 
 \ An operation's deadline on the monotonic clock, fixed when it starts so one

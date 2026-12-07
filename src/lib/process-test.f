@@ -704,8 +704,7 @@ variable PT-WAIT-OVER                    \ true once the main thread's wait has 
 
 \ Rejected before any waitpid, while the held child lives: pids 0 and -1, a pid
 \ whose low 32 bits are the child's and one whose C int is minus the child's,
-\ its process group; a negative window and the first window past the cell.
-\ Released, the child still exits 5 to us.
+\ its process group; a negative window. Released, the child still exits 5 to us.
 : TEST-WAIT-BOUNDED-REJECTIONS ( -- )
    PT-HOLD
    [: 0 PT-HOLD-MS PT-WAIT-AT drop ;] E-PROC-WAIT TTHROWSQ
@@ -713,7 +712,6 @@ variable PT-WAIT-OVER                    \ true once the main thread's wait has 
    [: PT-HOLD-PID @ PT-PID-WRAP + PT-HOLD-MS PT-WAIT-AT drop ;] E-PROC-WAIT TTHROWSQ
    [: PT-PID-WRAP PT-HOLD-PID @ - PT-HOLD-MS PT-WAIT-AT drop ;] E-PROC-WAIT TTHROWSQ
    [: -1 PT-WAIT-HOLD drop ;] E-PROC-TIMEOUT TTHROWSQ
-   [: PT-PAST-CELL-MS PT-WAIT-HOLD drop ;] E-PROC-TIMEOUT TTHROWSQ
    PT-HOLD-RELEASE
    PT-LONGEST-MS PT-WAIT-HOLD {: done :}
    PT-HOLD-OUT @ close
@@ -736,12 +734,14 @@ HB-TARGET-LINUX? 0= [if]
    PT-HOLD-RELEASE
    0 TASK:RETURN ;
 
-\ WAIT-FOREVER waits for the held child, released once the wait has begun.
-: TEST-WAIT-BOUNDED-FOREVER ( -- )
+\ A window with no end waits for the held child, released once the wait has
+\ begun.
+: TEST-WAIT-BOUNDED-FOREVER ( n -- )
+   {: window:n :}
    PT-HOLD
    false PT-WAIT-OVER !
    ['] PT-RELEASE-WORK PT-RELEASER TASK:ACTIVATE
-   PROCESS:WAIT-FOREVER MS>N PT-WAIT-HOLD {: done :}
+   window PT-WAIT-HOLD {: done :}
    true PT-WAIT-OVER !
    PT-RELEASER TASK:JOIN MATCH result
       ok OF drop ENDOF
@@ -755,10 +755,10 @@ HB-TARGET-LINUX? 0= [if]
 : TEST-WAIT-BOUNDED-EDGE ( -- )
    [: PT-NOT-A-CHILD PT-LONGEST-MS PT-WAIT-AT drop ;] E-PROC-WAIT TTHROWSQ ;
 
-\ The deadline every capture, poll and signal wait derives rejects the first
-\ window past the cell, rather than wrapping to a deadline already gone.
+\ The deadline every capture, poll and signal wait derives has no end for the
+\ first window past the cell, rather than wrapping to a deadline already gone.
 : TEST-DEADLINE-PAST-CELL ( -- )
-   [: PT-PAST-CELL-MS >MS PROCESS:DEADLINE-AT drop ;] E-PROC-TIMEOUT TTHROWSQ ;
+   PT-PAST-CELL-MS >MS PROCESS:DEADLINE-AT MEM-MAX-N T= ;
 
 \ Cut down to whole milliseconds, a wait for what is left of a 3 ms window
 \ wakes before its deadline in most rounds.
@@ -1116,7 +1116,8 @@ create PT-SPAWN-ERR PT-SPAWN-ERR-CAP allot
    TEST-WAIT-BOUNDED-STATUS
    TEST-WAIT-BOUNDED-EOF
    TEST-WAIT-BOUNDED-REJECTIONS
-   TEST-WAIT-BOUNDED-FOREVER
+   PROCESS:WAIT-FOREVER MS>N TEST-WAIT-BOUNDED-FOREVER
+   PT-PAST-CELL-MS TEST-WAIT-BOUNDED-FOREVER
    TEST-WAIT-BOUNDED-EDGE
    TEST-DEADLINE-PAST-CELL
    TEST-WAIT-REACHES-DEADLINE
