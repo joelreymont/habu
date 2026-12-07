@@ -28,26 +28,6 @@ require src/lib/memory.f
 package SPARQL
 private
 
-: VARIABLE? ( ^syntax n -- bool )
-   NODE-K dup N-VAR = swap N-BNODE = or ;
-
-\ A variable or blank node's name: a variable's number, at least 1, or minus
-\ a made blank node's serial, with no label; else 0 and the blank's label.
-: NODE-NAME ( ^syntax n -- n str )
-   {: state node:n :}
-   state node NODE-K N-VAR = if state node NODE-VALUE@ s" " exit then
-   state node NODE-FLAGS@ F-GENERATED and 0<> if
-      state node NODE-VALUE@ negate s" " exit
-   then 0 state node TEXT$ ;
-
-\ Whether nodes a and b are one variable or blank node's.
-: ONE-NAME? ( ^syntax n n -- bool )
-   {: state a:n b:n :}
-   state a NODE-K state b NODE-K <> if false exit then
-   state a VARIABLE? 0= if false exit then
-   state a NODE-NAME state b NODE-NAME {: ka:n la:str kb:n lb:str :}
-   ka kb = la lb STR:= and ;
-
 : NEGATED? ( ^syntax n -- bool ) s" !" OPERATOR? ;
 
 \ Rejects the query when n more reads pass a statement's bound on reads.

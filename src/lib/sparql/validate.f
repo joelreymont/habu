@@ -599,12 +599,6 @@ STRUCTURE link DERIVE addr FIELD node n FIELD next ^link ;STRUCTURE
       state list NODE-B@
    repeat drop false ;
 
-\ Whether node n is a call that gives a new value at each call.
-: VOLATILE-CALL? ( ^syntax n -- bool )
-   {: state node:n :}
-   state node NODE-K N-CALL <> if false exit then
-   state node s" RAND UUID STRUUID" CALL-IN? ;
-
 \ Whether leaf n may differ between solutions equal on the names.
 : GROUP-VARIES? ( ^syntax n -- bool )
    {: state leaf:n :}

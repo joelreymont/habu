@@ -180,10 +180,6 @@ private
    plan TREE plan node TERM-JSON COPY$ {: text:str :}
    plan node text +TEXTED plan k PARAMETER@ ! text ;
 
-: ABSORB-TEXT ( ^SIPHASH:state str -- )
-   {: sip text:str :}
-   sip text STR:LEN SIPHASH:ABSORB-WORD sip text SIPHASH:ABSORB$ ;
-
 : STRING-HASH ( ^plan str -- n )
    {: plan text:str :}
    plan PLAN-STRINGS INTERNS-HASH {: sip :}

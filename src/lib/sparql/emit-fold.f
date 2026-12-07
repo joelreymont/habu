@@ -490,7 +490,7 @@ private
 : SAME-ROW? ( ^plan ^item ^item ^VEC:vector<n> ^VEC:vector<n> -- bool )
    {: plan a:^ b:^ ha:^ hb:^ :}
    plan TREE {: state :}
-   plan state a ITEM-NODE @ 0 PART state b ITEM-NODE @ 0 PART SAME-NODE?
+   state state a ITEM-NODE @ 0 PART state b ITEM-NODE @ 0 PART SAME-NODE?
    0= if false exit then
    ha VEC:COUNT 0 ?do
       ha i VEC:AT @ {: x:n :}

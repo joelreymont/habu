@@ -65,67 +65,13 @@ STRUCTURE extension DERIVE addr
    FIELD settled bool
 ;STRUCTURE
 
-: HEADED? ( ^syntax n -- bool )
-   {: state node:n :}
-   state node NODE-K {: k:n :}
-   k N-CALL = k N-UNARY = or k N-BINARY = or
-   k N-LIST = or k N-ORDER = or 0= if false exit then
-   state node VOLATILE-CALL? 0= ;
-
-\ Whether nodes a and b of one kind are one head by text and flags; a node
-\ that is not HEADED? is one with no other.
-: SAME-HEAD? ( ^syntax n n -- bool )
-   {: state a:n b:n :}
-   state a HEADED? 0= if false exit then
-   state a TEXT$ state b TEXT$ STR:=
-   state a NODE-FLAGS@ state b NODE-FLAGS@ = and ;
-
-\ Whether expressions a and b are one: one term, or one head over parts that
-\ are one.
-: SAME-EXPRESSION? ( ^plan n n -- bool )
-   {: plan a:n b:n :}
-   a b = if true exit then
-   plan TREE {: state :}
-   a 0= b 0= or if false exit then
-   state a NODE-K {: k:n :}
-   state b NODE-K k <> if false exit then
-   k N-UNDEF <= if plan a b SAME-NODE? exit then
-   state a b SAME-HEAD? 0= if false exit then
-   plan state a NODE-A@ state b NODE-A@ RECURSE 0= if false exit then
-   plan state a NODE-B@ state b NODE-B@ RECURSE 0= if false exit then
-   plan state a NODE-C@ state b NODE-C@ RECURSE ;
-
-\ Absorbs expression e, or 0, so that expressions SAME-EXPRESSION? finds
-\ one absorb the same words.
-: ABSORB-EXPRESSION ( ^plan ^SIPHASH:state n -- )
-   {: plan sip e:n :}
-   e 0= if sip -1 SIPHASH:ABSORB-WORD exit then
-   plan TREE {: state :}
-   state e NODE-K {: k:n :}
-   k N-UNDEF <= if
-      sip k SIPHASH:ABSORB-WORD
-      state e VARIABLE? if sip state e TEXT$ ABSORB-TEXT exit then
-      sip e SIPHASH:ABSORB-WORD exit
-   then
-   state e HEADED? 0= if sip e SIPHASH:ABSORB-WORD exit then
-   sip k SIPHASH:ABSORB-WORD sip state e TEXT$ ABSORB-TEXT
-   sip state e NODE-FLAGS@ SIPHASH:ABSORB-WORD
-   plan sip state e NODE-A@ RECURSE
-   plan sip state e NODE-B@ RECURSE
-   plan sip state e NODE-C@ RECURSE ;
-
-: EXPRESSION-HASH ( ^plan n -- n )
-   {: plan e:n :}
-   plan PLAN-STRINGS INTERNS-HASH {: sip :}
-   plan sip e ABSORB-EXPRESSION sip SIPHASH:FINISH ;
-
 \ Whether seen holds an expression one with e; adds e if not.
 : SEEN? ( ^plan ^VEC:vector<hashed> n -- bool )
    {: plan seen:^ e:n :}
-   plan e EXPRESSION-HASH {: h:n :}
+   plan TREE e EXPRESSION-HASH {: h:n :}
    seen VEC:COUNT 0 ?do
       seen i VEC:AT HASHED-DIGEST @ h = if
-         plan seen i VEC:AT HASHED-NODE @ e SAME-EXPRESSION? if
+         plan TREE seen i VEC:AT HASHED-NODE @ e SAME-EXPRESSION? if
             true unloop exit
          then
       then
@@ -160,7 +106,7 @@ STRUCTURE extension DERIVE addr
    plan PLAN-AGGREGATES @ {: as:^ :}
    as VEC:COUNT 0 ?do
       as i VEC:AT AGGREGATE-DIGEST @ h = if
-         plan as i VEC:AT AGGREGATE-NODE @ call SAME-EXPRESSION? if
+         plan TREE as i VEC:AT AGGREGATE-NODE @ call SAME-EXPRESSION? if
             i unloop exit
          then
       then
@@ -170,7 +116,7 @@ STRUCTURE extension DERIVE addr
 : FIND-AGGREGATE ( ^plan n -- n )
    {: plan e:n :}
    plan TREE e AGGREGATE-CALL? 0= if -1 exit then
-   plan e plan e EXPRESSION-HASH HASHED-AGGREGATE ;
+   plan e plan TREE e EXPRESSION-HASH HASHED-AGGREGATE ;
 
 \ Whether shape k may hold a blank node: it holds any term.
 : BLANKS? ( ^plan n -- bool )

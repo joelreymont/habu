@@ -41,6 +41,7 @@ require src/lib/sparql/syntax.f
 require src/lib/sparql/iri.f
 require src/lib/fmt.f
 require src/lib/sparql/lex.f
+require src/lib/siphash.f
 
 package SPARQL
 private
@@ -83,6 +84,12 @@ defer ORDER-CONDITION ( ^syntax [ ^syntax -- bool ] -- n )
 : CALL-IN? ( ^syntax n str -- bool )
    {: state node:n list:str :}
    list state node TEXT$ LISTS? ;
+
+\ Whether node n is a call that gives a new value at each call.
+: VOLATILE-CALL? ( ^syntax n -- bool )
+   {: state node:n :}
+   state node NODE-K N-CALL <> if false exit then
+   state node s" RAND UUID STRUUID" CALL-IN? ;
 
 : CALL-ARITY ( ^syntax n -- n n )
    {: state call:n :}
@@ -717,6 +724,72 @@ defer ORDER-CONDITION ( ^syntax [ ^syntax -- bool ] -- n )
    state N-ALIAS value name BINARY-NODE {: alias:n :}
    state alias open NODE-TOKEN!
    state alias  from past from - >str  TEXT!  alias ;
+
+\ Whether the node is an infix expression of the operator.
+: INFIX? ( ^syntax n str -- bool )
+   {: state node:n op:str :}
+   state node NODE-K N-BINARY <> if false exit then
+   state node TEXT$ op STR:= ;
+
+\ Whether two nodes are one variable, or constants that are one term.
+: SAME-NODE? ( ^syntax n n -- bool )
+   {: state a:n b:n :}
+   state a VARIABLE? {: var:bool :}
+   state b VARIABLE? var xor if false exit then
+   var if state a b ONE-NAME? exit then
+   a b = ;
+
+: HEADED? ( ^syntax n -- bool )
+   {: state node:n :}
+   state node NODE-K {: k:n :}
+   k N-CALL = k N-UNARY = or k N-BINARY = or
+   k N-LIST = or k N-ORDER = or 0= if false exit then
+   state node VOLATILE-CALL? 0= ;
+
+\ Whether nodes a and b of one kind are one head by text and flags; a node
+\ that is not HEADED? is one with no other.
+: SAME-HEAD? ( ^syntax n n -- bool )
+   {: state a:n b:n :}
+   state a HEADED? 0= if false exit then
+   state a TEXT$ state b TEXT$ STR:=
+   state a NODE-FLAGS@ state b NODE-FLAGS@ = and ;
+
+\ Whether expressions a and b are one: one term, or one head over parts that
+\ are one.
+: SAME-EXPRESSION? ( ^syntax n n -- bool )
+   {: state a:n b:n :}
+   a b = if true exit then
+   a 0= b 0= or if false exit then
+   state a NODE-K {: k:n :}
+   state b NODE-K k <> if false exit then
+   k N-UNDEF <= if state a b SAME-NODE? exit then
+   state a b SAME-HEAD? 0= if false exit then
+   state state a NODE-A@ state b NODE-A@ RECURSE 0= if false exit then
+   state state a NODE-B@ state b NODE-B@ RECURSE 0= if false exit then
+   state state a NODE-C@ state b NODE-C@ RECURSE ;
+
+\ Absorbs expression e, or 0, so that expressions SAME-EXPRESSION? finds
+\ one absorb the same words.
+: ABSORB-EXPRESSION ( ^syntax ^SIPHASH:state n -- )
+   {: state sip e:n :}
+   e 0= if sip -1 SIPHASH:ABSORB-WORD exit then
+   state e NODE-K {: k:n :}
+   k N-UNDEF <= if
+      sip k SIPHASH:ABSORB-WORD
+      state e VARIABLE? if sip state e TEXT$ ABSORB-TEXT exit then
+      sip e SIPHASH:ABSORB-WORD exit
+   then
+   state e HEADED? 0= if sip e SIPHASH:ABSORB-WORD exit then
+   sip k SIPHASH:ABSORB-WORD sip state e TEXT$ ABSORB-TEXT
+   sip state e NODE-FLAGS@ SIPHASH:ABSORB-WORD
+   state sip state e NODE-A@ RECURSE
+   state sip state e NODE-B@ RECURSE
+   state sip state e NODE-C@ RECURSE ;
+
+: EXPRESSION-HASH ( ^syntax n -- n )
+   {: state e:n :}
+   state SYNTAX-NAMES INTERNS-HASH {: sip :}
+   state sip e ABSORB-EXPRESSION sip SIPHASH:FINISH ;
 
 : INSTALL-EXPRESSION ( -- )
    ['] READ-EXPRESSION is EXPRESSION

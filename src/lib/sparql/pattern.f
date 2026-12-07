@@ -15,7 +15,6 @@ require src/lib/sparql/lex.f
 package SPARQL
 private
 
-64 constant F-GENERATED
 \ s p o, o2, ...: a triple whose d is the list of the further objects.
 \ A run's value is its last list cell.
 22 constant N-OBJECTS

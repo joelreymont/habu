@@ -572,7 +572,7 @@ private
    as state calls LIST-LENGTH VEC:RESERVE  as plan PLAN-AGGREGATES !
    calls begin dup 0<> while
       {: list:n :} state list NODE-A@ {: call:n :}
-      plan call EXPRESSION-HASH {: h:n :}
+      state call EXPRESSION-HASH {: h:n :}
       plan call h HASHED-AGGREGATE 0< if plan query r call h +AGGREGATE then
       state list NODE-B@
    repeat drop ;

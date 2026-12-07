@@ -649,12 +649,6 @@ ENUM row-test scoped unscoped untested ;ENUM
    plan rd 0 ONE-SLOT? 0= if false exit then
    plan rd READER-RECS @ 0 VEC:AT @ 0 RECORD-SLOT SLOT-UNIQUE? ;
 
-\ Whether the node is an infix expression of the operator.
-: INFIX? ( ^syntax n str -- bool )
-   {: state node:n op:str :}
-   state node NODE-K N-BINARY <> if false exit then
-   state node TEXT$ op STR:= ;
-
 : IN? ( ^syntax n -- bool )
    {: state e:n :}
    state e s" IN" INFIX? state e s" NOT IN" INFIX? or ;
@@ -850,14 +844,6 @@ ENUM row-test scoped unscoped untested ;ENUM
    plan r src ROW-TEST-UNSCOPED alias +READ-FROM
    plan sr READER-TRIPLE @ src where +SUBJECT-EXISTS ;
 
-\ Whether two nodes are one variable, or constants that are one term.
-: SAME-NODE? ( ^plan n n -- bool )
-   {: plan a:n b:n :}
-   plan TREE a VARIABLE? {: var:bool :}
-   plan TREE b VARIABLE? var xor if false exit then
-   var if plan TREE a b ONE-NAME? exit then
-   a b = ;
-
 \ Whether the row is the source's by its subject slot for the node.
 : ROW-OF? ( ^plan ^subject-row n ^source -- bool )
    {: plan row:^ node:n src:^ :}
@@ -866,7 +852,7 @@ ENUM row-test scoped unscoped untested ;ENUM
    row SUBJECT-ROW-SLOT @ src SOURCE-S @ @ SAME-SLOT? 0= if
       false exit
    then
-   plan row SUBJECT-ROW-NODE @ node SAME-NODE? ;
+   plan TREE row SUBJECT-ROW-NODE @ node SAME-NODE? ;
 
 \ The group's row the reader's records read for its subject, else -1.
 : FIND-ROW ( ^plan ^reader ^relation -- n )
@@ -1026,7 +1012,7 @@ ENUM row-test scoped unscoped untested ;ENUM
    {: plan node:n r:^ :}
    r RELATION-SUBJECTS @ {: vs:^ :}
    vs LEN 0 ?do
-      plan vs i VEC:AT @ node SAME-NODE? if true unloop exit then
+      plan TREE vs i VEC:AT @ node SAME-NODE? if true unloop exit then
    loop false ;
 
 \ Whether a join step reads item x, a triple of a source with `scope`
@@ -1038,7 +1024,7 @@ ENUM row-test scoped unscoped untested ;ENUM
    recs NULL-PTR = if false exit then
    plan recs SCOPED? 0= if false exit then
    x ITEM-NODE @ {: triple:n :}
-   plan plan TREE triple 0 PART node SAME-NODE? 0= if false exit then
+   plan TREE plan TREE triple 0 PART node SAME-NODE? 0= if false exit then
    plan triple recs NEW-READER {: rd:^ :}
    plan rd COLUMN-SUBJECT? 0= if false exit then
    plan rd PINS-KEY? if true exit then
@@ -1096,7 +1082,7 @@ ENUM row-test scoped unscoped untested ;ENUM
    {: plan items:^ e:^ node:n f:str col:str c:str d:str :}
    e TYPE-MATCH-TRIPLE @ {: t:n :}
    items t TRIPLE-IN? 0= if false exit then
-   plan plan TREE t e TYPE-MATCH-PART @ PART node SAME-NODE? 0= if
+   plan TREE plan TREE t e TYPE-MATCH-PART @ PART node SAME-NODE? 0= if
       false exit
    then
    e TYPE-MATCH-TYPES @ {: types:^ :}

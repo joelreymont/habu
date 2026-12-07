@@ -102,6 +102,7 @@ private
 \ longer than any one of its arguments; set by PARSE.
 8 constant F-BUILDS
 32 constant F-DESC
+64 constant F-GENERATED
 
 \ A term (IRI, literal, variable, blank node, UNDEF) has no parts; its
 \ fields hold its head, datatype, language and number. Any other node's
@@ -795,5 +796,29 @@ CAST: >TABLE ( ^u8 -- ^intern-table )
    state SYNTAX-NODES @ al SEG-FORK fork SYNTAX-NODES !
    state SYNTAX-EXTRAS @ al SEG-FORK fork SYNTAX-EXTRAS !
    state SYNTAX-SIDE @ al SEG-FORK fork SYNTAX-SIDE ! fork ;
+
+: VARIABLE? ( ^syntax n -- bool )
+   NODE-K dup N-VAR = swap N-BNODE = or ;
+
+\ A variable or blank node's name: a variable's number, at least 1, or minus
+\ a made blank node's serial, with no label; else 0 and the blank's label.
+: NODE-NAME ( ^syntax n -- n str )
+   {: state node:n :}
+   state node NODE-K N-VAR = if state node NODE-VALUE@ s" " exit then
+   state node NODE-FLAGS@ F-GENERATED and 0<> if
+      state node NODE-VALUE@ negate s" " exit
+   then 0 state node TEXT$ ;
+
+\ Whether nodes a and b are one variable or blank node's.
+: ONE-NAME? ( ^syntax n n -- bool )
+   {: state a:n b:n :}
+   state a NODE-K state b NODE-K <> if false exit then
+   state a VARIABLE? 0= if false exit then
+   state a NODE-NAME state b NODE-NAME {: ka:n la:str kb:n lb:str :}
+   ka kb = la lb STR:= and ;
+
+: ABSORB-TEXT ( ^SIPHASH:state str -- )
+   {: sip text:str :}
+   sip text STR:LEN SIPHASH:ABSORB-WORD sip text SIPHASH:ABSORB$ ;
 
 ;package

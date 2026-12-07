@@ -155,7 +155,7 @@ STRUCTURE pinned DERIVE addr
    {: plan pins:^ ra:^ k:str iri:n :}
    pins VEC:COUNT 0 ?do
       pins i VEC:AT {: p:^ :}
-      plan p PIN-IRI @ iri SAME-NODE?
+      plan TREE p PIN-IRI @ iri SAME-NODE?
       p PIN-ROW @ ra p PIN-SLOT @ k ROW-SLOT? and
       if true unloop exit then
    loop false ;
@@ -165,7 +165,7 @@ STRUCTURE pinned DERIVE addr
    {: plan pinned:^ subj:n :}
    pinned VEC:COUNT 0 ?do
       pinned i VEC:AT {: g:^ :}
-      plan g PINNED-SUBJECT @ subj SAME-NODE? if
+      plan TREE g PINNED-SUBJECT @ subj SAME-NODE? if
          g NULLABLE:SOME unloop exit
       then
    loop NULLABLE:NONE ;
