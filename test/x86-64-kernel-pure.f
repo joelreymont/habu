@@ -128,6 +128,21 @@ TYPED-VARIABLE FLOATS bool              \ set while the float sets run
 : ODD-STORE ( n str n -- ) {: v:n row:str u:n :}
    0 N, u 1+ AT, s" c!" CALL  v N, 1 AT, row CALL  u 1+ ODD-BYTES, ;
 
+\ `copy-forward` as prim-parity.f runs it: the fixture's 64 bytes set to 1..64,
+\ v bytes copied 1 on and then 8 on from $20, answered as their FNV-1a hash.
+: COPY-FILL, ( -- )
+   $40 0 ?do  i 1+ N, i AT, s" c!" CALL  loop ;
+
+: COPY-HASH, ( -- )
+   $CBF29CE484222325 N,
+   $40 0 ?do  i AT, s" c@" CALL  s" xor" CALL  $100000001B3 N, s" *" CALL  loop ;
+
+: COPIED ( n -- ) {: v:n :}
+   COPY-FILL,
+   0 AT, 1 AT, v N, s" copy-forward" CALL
+   $20 AT, $28 AT, v N, s" copy-forward" CALL
+   COPY-HASH, ;
+
 : MEM-SCENARIO ( n -- ) {: v:n :}
    SUBJ$ s" u16@" STR:= if  v s" u16@" ODD-FETCH  exit then
    SUBJ$ s" u32@" STR:= if  v s" u32@" ODD-FETCH  exit then
@@ -146,6 +161,7 @@ TYPED-VARIABLE FLOATS bool              \ set while the float sets run
       v N, 0 AT, s" cell-view" CALL s" !" CALL
       0 AT, s" cell-view" CALL s" @" CALL  exit then
    SUBJ$ s" PTR>N" STR:= if v AT, s" PTR>N" CALL 0 AT, s" -" CALL exit then
+   SUBJ$ s" copy-forward" STR:= if  v COPIED  exit then
    s" x64k-pure: no memory scenario for " type SUBJ$ type cr
    s" x64k-pure: unwired memory row" SETUP-RC die ;
 
