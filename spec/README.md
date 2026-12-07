@@ -539,11 +539,11 @@ storing HELD.
 
 `BearerRows.tla` models BEARER's kept rows and its pool of CURL handles
 (`src/lib/net/bearer.f`) as tasks calling CURRENT move them. A task calls
-CURRENT on the own key or a person's key any number of times: ROW-FOR under
-ROWS-LOCK finds the key's row or links a new one, a person's new key first
+CURRENT on the own key or a person's key any number of times: ENTRY-FOR under
+ENTRIES-LOCK finds the key's row or links a new one, a person's new key first
 freeing every idle person row whose token is stale; GUARDED reads the row's
 asks count, takes the row's lock, and WAITED, FRESH and the quotation run
-under it; LET-GO under ROWS-LOCK takes the user away. An ask takes an idle
+under it; LET-GO under ENTRIES-LOCK takes the user away. An ask takes an idle
 handle under POOL-LOCK or makes one, the transfer answers or fails, and an
 answered handle is pushed back under POOL-LOCK unless RESET or growing the
 pool fails, when it is cleaned up, as a failed transfer's is. A kept token
@@ -552,7 +552,7 @@ clock and token life. It proves that no handle is held by two tasks and every
 handle is held, pooled or cleaned up (HandleOnce); that a handed-out row is
 linked and counts its users (RowsHeld); that a freed row has no users and no
 task holds, waits on or is about to take its lock (FreedIdle); that no task
-takes ROWS-LOCK while holding POOL-LOCK or a row's lock (LockOrder) and that
+takes ENTRIES-LOCK while holding POOL-LOCK or a row's lock (LockOrder) and that
 some running call can always step (NoDeadlock); that the quotation runs under
 the row's lock on a token kept for its own key, which FRESH found not stale
 or asked for (QuoteFresh, FreshFound); that WAITED throws only to a task an

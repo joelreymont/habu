@@ -1,24 +1,24 @@
 ----------------------------- MODULE BearerRows -----------------------------
 \* BEARER's kept rows and its pool of CURL handles (src/lib/net/bearer.f), as
 \* tasks calling CURRENT move them. A task calls CURRENT on a key, the
-\* client's own scope or a person's assertion, any number of times. ROW-FOR,
-\* under ROWS-LOCK, finds the key's row and hands it out, a user gained; a key
-\* no row has gets a new row, linked, with one user, and a person's new key
-\* first unlinks and frees every idle person row whose token STALE? finds
-\* stale (ADDED). GUARDED reads the row's asks count with atomic@, then takes
-\* the row's lock, and under it WAITED throws the failure of an ask that
-\* ended after that read, FRESH asks again when STALE?, and the quotation runs
-\* on the kept token. HELD's end releases the row's lock and runs LET-GO under
-\* ROWS-LOCK, the user lost. An ask is TOKEN's EXCHANGE: TAKEN pops an idle
-\* handle under POOL-LOCK (IDLE-HANDLE) or makes one (NEW-HANDLE), the
+\* client's own scope or a person's assertion, any number of times.
+\* ENTRY-FOR, under ENTRIES-LOCK, finds the key's row and hands it out, a user
+\* gained; a key no row has gets a new row, linked, with one user, and a
+\* person's new key first unlinks and frees every idle person row whose token
+\* STALE? finds stale (ADDED). GUARDED reads the row's asks count with atomic@,
+\* then takes the row's lock, and under it WAITED throws the failure of an ask
+\* that ended after that read, FRESH asks again when STALE?, and the quotation
+\* runs on the kept token. HELD's end releases the row's lock and runs LET-GO
+\* under ENTRIES-LOCK, the user lost. An ask is TOKEN's EXCHANGE: TAKEN pops an
+\* idle handle under POOL-LOCK (IDLE-HANDLE) or makes one (NEW-HANDLE), the
 \* transfer answers or fails, and GIVEN-BACK resets an answered handle and
-\* pushes it on the pool under POOL-LOCK, or cleans it up when RESET or
-\* growing the pool fails; a failed transfer's handle is cleaned up. KEEP and
-\* ENDED then record the ask's outcome under the row's lock.
+\* pushes it on the pool under POOL-LOCK, or cleans it up when RESET or growing
+\* the pool fails; a failed transfer's handle is cleaned up. KEEP and ENDED then
+\* record the ask's outcome under the row's lock.
 \*
 \* Each step below is one atomic step of an interleaving. A step under a lock
 \* that no other task's step reads apart from the lock is folded into the
-\* lock's take or release: ROW-FOR and LET-GO are each one step, ROWS-LOCK
+\* lock's take or release: ENTRY-FOR and LET-GO are each one step, ENTRIES-LOCK
 \* taken and released in it; IDLE-HANDLE is one step under POOL-LOCK; WAITED
 \* and FRESH's STALE? fold into the row lock's take, the quotation into its
 \* release, KEEP and ENDED into the step that ends EXCHANGE. A WAITED that
@@ -32,7 +32,7 @@
 \* passes, and a token may be stale when kept, its ask outlasting its life
 \* or the life LEEWAY-S or less: every clock and life does one of these, so
 \* neither is held. CLIENT!'s DROP-KEPT, the key set's fetch,
-\* IDENTITY-TOKEN's and USER-IDENTITY-TOKEN's rows, which ROW-FOR, GUARDED
+\* IDENTITY-TOKEN's and USER-IDENTITY-TOKEN's rows, which ENTRY-FOR, GUARDED
 \* and LET-GO treat as own rows, and the HTTP slot tables are left out.
 EXTENDS Naturals, FiniteSets
 
@@ -42,7 +42,7 @@ EXTENDS Naturals, FiniteSets
 \* failure, two pushes, two asks at once. Two handles let two asks on
 \* different rows hold one each. CURL:INIT may fail at any
 \* ask. Two person keys let one person's new key free another's idle stale
-\* row. A key has one row at most, linked under ROWS-LOCK, so the rows are
+\* row. A key has one row at most, linked under ENTRIES-LOCK, so the rows are
 \* indexed by key; a row freed while a task still held it would be one
 \* FreedIdle rejects at the step that frees it.
 Tasks == {"t1", "t2"}
@@ -55,18 +55,18 @@ Cells == 1..(Cardinality(Handles) + 1)
 Nobody == "none"
 NoRow == "no row"
 
-\* A task's place in a call: idle between calls; rows before ROW-FOR; read
+\* A task's place in a call: idle between calls; rows before ENTRY-FOR; read
 \* before GUARDED's atomic@ of asks; lock waiting on the row's lock; pop
 \* before IDLE-HANDLE; new in NEW-HANDLE; xfer in the transfer; push and
 \* push2 in GIVEN-BACK's push; quote in the quotation; letgo before LET-GO.
 Places == {"idle", "rows", "read", "lock", "pop", "new", "xfer", "push",
            "push2", "quote", "letgo"}
 
-\* The places where the next step takes ROWS-LOCK.
+\* The places where the next step takes ENTRIES-LOCK.
 RowsPlaces == {"rows", "letgo"}
 
-\* pc, key, row: each task's place, its call's key and the row ROW-FOR
-\* handed it, NoRow outside ROW-FOR..LET-GO. ended: an ask on its row ended
+\* pc, key, row: each task's place, its call's key and the row ENTRY-FOR
+\* handed it, NoRow outside ENTRY-FOR..LET-GO. ended: an ask on its row ended
 \* since GUARDED read the asks count. hand: the handle its ask holds. cnt:
 \* the pool count its push read.
 \* poolLock: POOL-LOCK's holder.
@@ -110,7 +110,7 @@ Stale(r) == state[r] # "kept" \/ ~fresh[r]
 \* The person rows ADDED frees for a person's new key: idle and stale.
 Swept == {r \in Persons : alloc[r] /\ users[r] = 0 /\ Stale(r)}
 
-\* ---- CURRENT, ROW-FOR and GUARDED
+\* ---- CURRENT, ENTRY-FOR and GUARDED
 
 Begin(t) ==
     /\ pc[t] = "idle"
@@ -118,8 +118,8 @@ Begin(t) ==
     /\ pc' = [pc EXCEPT ![t] = "rows"]
     /\ UNCHANGED <<row, ended, hand, cnt, rows, pool>>
 
-\* ROWS-LOCK taken, ROW-FOR run and ROWS-LOCK released: FOUND, else ADDED (a
-\* person's sweep, then LINKED), then HANDED.
+\* ENTRIES-LOCK taken, ENTRY-FOR run and ENTRIES-LOCK released: FOUND, else
+\* ADDED (a person's sweep, then LINKED), then HANDED.
 RowFor(t) ==
     LET k == key[t] IN
     /\ pc[t] = "rows"
@@ -170,7 +170,7 @@ Quote(t) ==
     /\ UNCHANGED <<key, row, ended, hand, cnt,
                    alloc, users, state, fresh, pool>>
 
-\* ROWS-LOCK taken, LET-GO run and ROWS-LOCK released: the row loses its
+\* ENTRIES-LOCK taken, LET-GO run and ENTRIES-LOCK released: the row loses its
 \* user.
 LetGo(t) ==
     /\ pc[t] = "letgo"
@@ -334,9 +334,9 @@ FreedIdle ==
            /\ lock[r] = Nobody
            /\ \A t \in Tasks : row[t] # r]_vars
 
-\* ROWS-LOCK and POOL-LOCK are never held by one task together, and a task
-\* takes ROWS-LOCK only while it holds no row's lock: ROW-FOR and LET-GO run
-\* outside GUARDED, EXCHANGE inside it. A task holds one row's lock at most.
+\* ENTRIES-LOCK and POOL-LOCK are never held by one task together, and a task
+\* takes ENTRIES-LOCK only while it holds no row's lock: ENTRY-FOR and LET-GO
+\* run outside GUARDED, EXCHANGE inside it. A task holds one row's lock at most.
 LockOrder ==
     /\ \A t \in Tasks : pc[t] \in RowsPlaces =>
            /\ poolLock # t

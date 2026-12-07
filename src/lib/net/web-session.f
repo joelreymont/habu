@@ -308,25 +308,25 @@ TASK:+USER RENEWAL-CELL ^VEC:vector<u8>
 
 \ Under TABLE-LOCK.
 : LINKED ( ^session -- )
-   {: row:^ :}
-   NEWEST @ row SESSION-NEXT !
-   row NEWEST ! ;
+   {: session:^ :}
+   NEWEST @ session SESSION-NEXT !
+   session NEWEST ! ;
 
 \ Frees a session whose vectors are made or null, wiping its tokens.
 : FREED ( ^session -- )
-   {: row:^ :}
-   row SESSION-ACCESS @ dup NULL-PTR <> if dup 0 VEC:RESIZE VEC:DELETE
+   {: session:^ :}
+   session SESSION-ACCESS @ dup NULL-PTR <> if dup 0 VEC:RESIZE VEC:DELETE
    else drop then
-   row SESSION-REFRESH @ dup NULL-PTR <> if dup 0 VEC:RESIZE VEC:DELETE
+   session SESSION-REFRESH @ dup NULL-PTR <> if dup 0 VEC:RESIZE VEC:DELETE
    else drop then
-   HEAP:ALLOCATOR row ALLOC:DELETE ;
+   HEAP:ALLOCATOR session ALLOC:DELETE ;
 
 \ Under TABLE-LOCK: the session the cell links taken out and freed.
 : UNLINKED ( ^^session -- )
    {: link:^ :}
-   link @ {: row:^ :}
-   row SESSION-NEXT @ link !
-   row FREED ;
+   link @ {: session:^ :}
+   session SESSION-NEXT @ link !
+   session FREED ;
 
 \ Under TABLE-LOCK: the cell linking the session of the digest, holding null
 \ when none has it.
@@ -342,46 +342,46 @@ TASK:+USER RENEWAL-CELL ^VEC:vector<u8>
    [: begin NEWEST @ NULL-PTR <> while NEWEST UNLINKED repeat ;] TABLED ;
 
 : STALE? ( ^session -- bool )
-   {: row:^ :}
-   epoch-seconds row SESSION-SINCE @ - row SESSION-LIFE @ >= ;
+   {: session:^ :}
+   epoch-seconds session SESSION-SINCE @ - session SESSION-LIFE @ >= ;
 
 \ Unused longer than idle, compared without idle × NS-PER-MS, which
 \ overflows.
 : IDLE? ( ^session -- bool )
-   {: row:^ :}
-   mono-ns row SESSION-USED @ - 1- TIME:NS-PER-MS /
+   {: session:^ :}
+   mono-ns session SESSION-USED @ - 1- TIME:NS-PER-MS /
    SETTINGS WEB--SESSION-CONFIG:IDLE @ MS>N >= ;
 
 \ Under TABLE-LOCK: the session used now and its access token appended to
 \ the vector.
 : USED ( ^session ^VEC:vector<u8> -- )
-   {: row:^ dest:^ :}
-   mono-ns row SESSION-USED !
-   row SESSION-ACCESS @ VEC:BYTES dest VEC:APPEND ;
+   {: session:^ dest:^ :}
+   mono-ns session SESSION-USED !
+   session SESSION-ACCESS @ VEC:BYTES dest VEC:APPEND ;
 
 \ Whether the access token is inside the expires_in it was answered with.
 : UNEXPIRED? ( ^session -- bool )
-   {: row:^ :}
-   epoch-seconds row SESSION-SINCE @ - row SESSION-LIFE @ LEEWAY-S + < ;
+   {: session:^ :}
+   epoch-seconds session SESSION-SINCE @ - session SESSION-LIFE @ LEEWAY-S + < ;
 
 \ Under TABLE-LOCK, a stale settled session the cell links: stale, its refresh
 \ token copied into RENEWAL, then asking; absent, dropped, with none.
 : CLAIMED ( ^^session -- found )
    {: link:^ :}
-   link @ {: row:^ :}
-   row SESSION-REFRESH @ VEC:COUNT 0= if
+   link @ {: session:^ :}
+   session SESSION-REFRESH @ VEC:COUNT 0= if
       link UNLINKED construct found absent exit
    then
-   row SESSION-REFRESH @ VEC:BYTES RENEWAL VEC:APPEND
-   construct renewal asking row SESSION-RENEWAL !
+   session SESSION-REFRESH @ VEC:BYTES RENEWAL VEC:APPEND
+   construct renewal asking session SESSION-RENEWAL !
    construct found stale ;
 
 \ Under TABLE-LOCK, a stale session another guard renews: fresh, used now,
 \ while its token is unexpired; renewing after.
 : WAITED ( ^session ^VEC:vector<u8> -- found )
-   {: row:^ dest:^ :}
-   row UNEXPIRED? 0= if construct found renewing exit then
-   row dest USED
+   {: session:^ dest:^ :}
+   session UNEXPIRED? 0= if construct found renewing exit then
+   session dest USED
    construct found fresh ;
 
 \ Under TABLE-LOCK, the session of the digest: fresh, used now; absent when
@@ -407,13 +407,13 @@ TASK:+USER RENEWAL-CELL ^VEC:vector<u8>
 \ the session of the digest, used now: admitted; absent when it is gone.
 : RENEWED ( str str n n SPAN:span<u8> ^VEC:vector<u8> -- guard )
    {: a:str r:str secs:n since:n d dest:^ :}
-   d LINK-OF @ {: row:^ :}
-   row NULL-PTR = if construct guard absent exit then
-   a row SESSION-ACCESS @ REPLACED
-   r STR:LEN 0 > if r row SESSION-REFRESH @ REPLACED then
-   since row SESSION-SINCE !
-   secs LEEWAY-S - row SESSION-LIFE !
-   row dest USED
+   d LINK-OF @ {: session:^ :}
+   session NULL-PTR = if construct guard absent exit then
+   a session SESSION-ACCESS @ REPLACED
+   r STR:LEN 0 > if r session SESSION-REFRESH @ REPLACED then
+   since session SESSION-SINCE !
+   secs LEEWAY-S - session SESSION-LIFE !
+   session dest USED
    construct guard admitted ;
 
 \ Under TABLE-LOCK: the session of the digest dropped when it is held.
@@ -442,8 +442,10 @@ TASK:+USER RENEWAL-CELL ^VEC:vector<u8>
 
 \ Under TABLE-LOCK.
 : SETTLED ( SPAN:span<u8> -- )
-   LINK-OF @ {: row:^ :}
-   row NULL-PTR <> if construct renewal settled row SESSION-RENEWAL ! then ;
+   LINK-OF @ {: session:^ :}
+   session NULL-PTR <> if
+      construct renewal settled session SESSION-RENEWAL !
+   then ;
 
 \ REFRESHED's answer, holding no lock; however it ends, ANSWER and RENEWAL cut
 \ to 0, then the session, when still held, settled.
@@ -716,23 +718,23 @@ TASK:+USER RENEWAL-CELL ^VEC:vector<u8>
 \ Fills a session whose vectors are null: the digest's room, the tokens and
 \ the times.
 : FILLED ( str str n n ^session -- )
-   {: a:str r:str since:n life:n row:^ :}
-   DIGEST SPAN:$ row SESSION-DIGEST SPAN:COPY
-   EMPTY row SESSION-ACCESS !  a row SESSION-ACCESS @ VEC:APPEND
-   EMPTY row SESSION-REFRESH !  r row SESSION-REFRESH @ VEC:APPEND
-   since row SESSION-SINCE !  life row SESSION-LIFE !
-   mono-ns row SESSION-USED ! ;
+   {: a:str r:str since:n life:n session:^ :}
+   DIGEST SPAN:$ session SESSION-DIGEST SPAN:COPY
+   EMPTY session SESSION-ACCESS !  a session SESSION-ACCESS @ VEC:APPEND
+   EMPTY session SESSION-REFRESH !  r session SESSION-REFRESH @ VEC:APPEND
+   since session SESSION-SINCE !  life session SESSION-LIFE !
+   mono-ns session SESSION-USED ! ;
 
 \ A session for the tokens; a throw leaves nothing allocated.
 : MADE ( str str n n -- ^session )
    {: a:str r:str since:n life:n :}
-   HEAP:ALLOCATOR [type] session ALLOC:NEW {: row:^ :}
-   NULL-PTR row SESSION-NEXT !
-   NULL-PTR row SESSION-ACCESS !  NULL-PTR row SESSION-REFRESH !
-   construct renewal settled row SESSION-RENEWAL !
-   [: a r since life row FILLED ;] catch {: code:n :}
-   code 0<> if row FREED code throw then
-   row ;
+   HEAP:ALLOCATOR [type] session ALLOC:NEW {: session:^ :}
+   NULL-PTR session SESSION-NEXT !
+   NULL-PTR session SESSION-ACCESS !  NULL-PTR session SESSION-REFRESH !
+   construct renewal settled session SESSION-RENEWAL !
+   [: a r since life session FILLED ;] catch {: code:n :}
+   code 0<> if session FREED code throw then
+   session ;
 
 \ REDEEM's answer kept as a session, linked under TABLE-LOCK after the idle
 \ ones are dropped; E-RESPONSE for a token stale at once with none to renew it.
@@ -742,8 +744,8 @@ TASK:+USER RENEWAL-CELL ^VEC:vector<u8>
    epoch-seconds since - life >= r STR:LEN 0= and if
       STALE-LINE BEARER:E-RESPONSE throw
    then
-   a r since life MADE {: row:^ :}
-   [: SWEPT row LINKED ;] TABLED ;
+   a r since life MADE {: session:^ :}
+   [: SWEPT session LINKED ;] TABLED ;
 
 \ The code redeemed with the verifier for the challenge as nonce, holding no
 \ lock, ANSWER cut to 0 however it ends.
@@ -761,7 +763,7 @@ TASK:+USER RENEWAL-CELL ^VEC:vector<u8>
    answer 302 HTTP:STATUS!
    answer s" Location" asked RETURN-URL HTTP:HEADER! ;
 
-\ A failed redeem's answer; a code no row names throws on.
+\ A failed redeem's answer; a code no branch names throws on.
 : FAILED ( HTTP:response str n -- )
    {: answer:HTTP:response c:str rc:n :}
    rc BEARER:E-TRANSFER = rc BEARER:E-UNAVAILABLE = or if

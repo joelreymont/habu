@@ -94,11 +94,11 @@ package HTTP
 : TEST-ISSUER-TEST:ACCEPTED ( -- n ) ACCEPTED-COUNT atomic@ ;
 ;package
 package BEARER
-: TEST-ISSUER-TEST:PERSON-ROWS ( -- n )
+: TEST-ISSUER-TEST:PERSON-ENTRIES ( -- n )
    [: 0 NEWEST @
       begin dup NULL-PTR <> while
-         dup ROW-DIGEST$ STR:LEN 0<> if swap 1+ swap then
-         ROW-NEXT @
+         dup ENTRY-DIGEST$ STR:LEN 0<> if swap 1+ swap then
+         ENTRY-NEXT @
       repeat drop ;] LISTED ;
 ;package
 
@@ -122,17 +122,17 @@ TYPED-VARIABLE CFG HTTP:config
 $2000 constant CAP
 TYPED-VARIABLE BODY ^VEC:vector<u8>
 TYPED-VARIABLE HEADS ^VEC:vector<u8>
-: ROW ( -- ^VEC:vector<u8> ) HEAP:ALLOCATOR 0 [type] u8 VEC:NEW ;
-TYPED-VARIABLE CODE-ROW ^VEC:vector<u8>   ROW CODE-ROW !
-TYPED-VARIABLE FORM ^VEC:vector<u8>       ROW FORM !
-TYPED-VARIABLE TOKEN ^VEC:vector<u8>      ROW TOKEN !
-TYPED-VARIABLE CLAIMS ^VEC:vector<u8>     ROW CLAIMS !
-TYPED-VARIABLE HEAD ^VEC:vector<u8>       ROW HEAD !
-TYPED-VARIABLE SIGNATURE ^VEC:vector<u8>  ROW SIGNATURE !
-TYPED-VARIABLE MODULUS ^VEC:vector<u8>    ROW MODULUS !
-TYPED-VARIABLE EXPONENT ^VEC:vector<u8>   ROW EXPONENT !
-TYPED-VARIABLE KID ^VEC:vector<u8>        ROW KID !
-TYPED-VARIABLE ASSERTION ^VEC:vector<u8>  ROW ASSERTION !
+: BUF ( -- ^VEC:vector<u8> ) HEAP:ALLOCATOR 0 [type] u8 VEC:NEW ;
+TYPED-VARIABLE CODE-BUF ^VEC:vector<u8>   BUF CODE-BUF !
+TYPED-VARIABLE FORM ^VEC:vector<u8>       BUF FORM !
+TYPED-VARIABLE TOKEN ^VEC:vector<u8>      BUF TOKEN !
+TYPED-VARIABLE CLAIMS ^VEC:vector<u8>     BUF CLAIMS !
+TYPED-VARIABLE HEAD ^VEC:vector<u8>       BUF HEAD !
+TYPED-VARIABLE SIGNATURE ^VEC:vector<u8>  BUF SIGNATURE !
+TYPED-VARIABLE MODULUS ^VEC:vector<u8>    BUF MODULUS !
+TYPED-VARIABLE EXPONENT ^VEC:vector<u8>   BUF EXPONENT !
+TYPED-VARIABLE KID ^VEC:vector<u8>        BUF KID !
+TYPED-VARIABLE ASSERTION ^VEC:vector<u8>  BUF ASSERTION !
 $100 BUFFER: LINE
 variable LINE-U
 variable CHILD-OUT                  \ the read end of the child's stdout, an fd number
@@ -142,13 +142,13 @@ TYPED-VARIABLE MINTED ^VEC:vector<u8>
 : MAKE-MINTED ( -- ) HEAP:ALLOCATOR 0 [type] u8 VEC:NEW MINTED ! ;
 MAKE-MINTED
 
-TYPED-VARIABLE ISSUER-URL ^VEC:vector<u8>  ROW ISSUER-URL !
-TYPED-VARIABLE KEYS-URL ^VEC:vector<u8>    ROW KEYS-URL !
-TYPED-VARIABLE ENDPOINT ^VEC:vector<u8>    ROW ENDPOINT !
-TYPED-VARIABLE FAULT-URL ^VEC:vector<u8>   ROW FAULT-URL !
-TYPED-VARIABLE COUNT-URL ^VEC:vector<u8>   ROW COUNT-URL !
+TYPED-VARIABLE ISSUER-URL ^VEC:vector<u8>  BUF ISSUER-URL !
+TYPED-VARIABLE KEYS-URL ^VEC:vector<u8>    BUF KEYS-URL !
+TYPED-VARIABLE ENDPOINT ^VEC:vector<u8>    BUF ENDPOINT !
+TYPED-VARIABLE FAULT-URL ^VEC:vector<u8>   BUF FAULT-URL !
+TYPED-VARIABLE COUNT-URL ^VEC:vector<u8>   BUF COUNT-URL !
 variable PORT-KEPT                  \ the server's port, across its restart and stop
-TYPED-VARIABLE AUTH ^VEC:vector<u8>        ROW AUTH !
+TYPED-VARIABLE AUTH ^VEC:vector<u8>        BUF AUTH !
 TYPED-VARIABLE GOT-VEC ^VEC:vector<u8>
 : GOT ( -- ^VEC:vector<u8> ) GOT-VEC @ ;
 : GOT-NEW ( -- ) HEAP:ALLOCATOR 0 [type] u8 VEC:NEW GOT-VEC ! ;
@@ -182,7 +182,7 @@ GOT-NEW
 14 constant REPEATED                \ access_token named twice
 15 constant LIFETIME-NOT-DIGITS
 variable FAULT-MODE
-TYPED-VARIABLE POSTED ^VEC:vector<u8>  ROW POSTED !
+TYPED-VARIABLE POSTED ^VEC:vector<u8>  BUF POSTED !
 $10001 constant PAST-CAP            \ one byte past BEARER's TOKEN-CAP
 TYPED-VARIABLE OVERSIZE ^VEC:vector<u8>
 
@@ -191,7 +191,7 @@ TYPED-VARIABLE OVERSIZE ^VEC:vector<u8>
 : CLAIMS$ ( -- str ) CLAIMS @ VEC:BYTES ;
 : ASSERTION$ ( -- str ) ASSERTION @ VEC:BYTES ;
 
-\ The row's bytes replaced by the text.
+\ The buffer's bytes replaced by the text.
 : COPY ( str ^VEC:vector<u8> -- ) dup 0 VEC:RESIZE VEC:APPEND ;
 
 
@@ -344,8 +344,8 @@ TYPED-VARIABLE OVERSIZE ^VEC:vector<u8>
    {: s:str from:n :}
    s STR:LEN from ?do s STR:DATA i + c@ [char] . = if i unloop exit then loop s STR:LEN ;
 
-\ The row's bytes replaced by the base64url text decoded, which is shorter than
-\ the text.
+\ The buffer's bytes replaced by the base64url text decoded, which is shorter
+\ than the text.
 : DECODED ( str ^VEC:vector<u8> -- )
    {: t:str v:^ :}
    v 0 VEC:RESIZE
@@ -555,7 +555,7 @@ TYPED-VARIABLE OVERSIZE ^VEC:vector<u8>
    at 0< if s" " exit then
    l STR:DATA at + l STR:LEN at - >str [char] & UPTO ;
 
-: CODE$ ( -- str ) CODE-ROW @ VEC:BYTES ;
+: CODE$ ( -- str ) CODE-BUF @ VEC:BYTES ;
 : BACK ( -- str ) s" http%3A%2F%2F127.0.0.1%3A9%2Fback" ;
 : VERIFIER ( -- str ) s" dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk" ;
 
@@ -583,7 +583,7 @@ TYPED-VARIABLE OVERSIZE ^VEC:vector<u8>
    s" user-7" SIGN-IN 302 T=
    LOCATION$ s" http://127.0.0.1:9/back?code=" STR:STARTS-WITH? TTRUE
    LOCATION$ s" &state=st-1" STR:ENDS-WITH? TTRUE
-   s" ?code=" SENT$ CODE-ROW @ COPY
+   s" ?code=" SENT$ CODE-BUF @ COPY
    s" the code and its verifier redeem for tokens and an ID token" T-LABEL
    BACK VERIFIER REDEEM s" app" ANSWERED
    CLAIMS$ s" oid" MEMBER$ s" user-7" T$=
@@ -650,7 +650,7 @@ TYPED-VARIABLE OVERSIZE ^VEC:vector<u8>
 
 \ A JSON token answer whose access_token runs past BEARER's TOKEN-CAP.
 : OVERSIZE-FILL ( -- )
-   ROW {: v:^ :}
+   BUF {: v:^ :}
    S\" {\"access_token\":\"" v VEC:APPEND
    [char] a v PAST-CAP 2 - v VEC:COUNT - VEC:EXTEND SPAN:FILL
    S\" \"}" v VEC:APPEND
@@ -697,10 +697,10 @@ variable FAIL
 variable LIFE
 $10 constant REPLY-SLOTS
 REPLY-SLOTS TYPED-BUFFER REPLIES ^VEC:vector<u8>
-: REPLIES! ( -- ) REPLY-SLOTS 0 ?do ROW i REPLIES ! loop ;
+: REPLIES! ( -- ) REPLY-SLOTS 0 ?do BUF i REPLIES ! loop ;
 REPLIES!
 
-\ The text appended to the row.
+\ The text appended to the buffer.
 : PUT ( ^VEC:vector<u8> str -- ^VEC:vector<u8> ) over VEC:APPEND ;
 
 \ The answer for the count, in a slot of its own, so answers in flight at
@@ -724,12 +724,12 @@ variable IMDS-ASKS
 variable IMDS-STATUS
 200 IMDS-STATUS !
 variable IMDS-OVERSIZED             \ while set, another status has a body past TOKEN-CAP
-TYPED-VARIABLE RESOURCE ^VEC:vector<u8>  ROW RESOURCE !
+TYPED-VARIABLE RESOURCE ^VEC:vector<u8>  BUF RESOURCE !
 : RESOURCE$ ( -- str ) RESOURCE @ VEC:BYTES ;
 : RESOURCE! ( str -- ) RESOURCE @ COPY ;
 variable CLIENT-SENT                \ the last admitted request's client_id presence, as bool>n
-TYPED-VARIABLE CLIENT-ROW ^VEC:vector<u8>  ROW CLIENT-ROW !
-: CLIENT-SENT$ ( -- str ) CLIENT-ROW @ VEC:BYTES ;
+TYPED-VARIABLE CLIENT-BUF ^VEC:vector<u8>  BUF CLIENT-BUF !
+: CLIENT-SENT$ ( -- str ) CLIENT-BUF @ VEC:BYTES ;
 
 \ The token answer for the count, expires_in as a digit string as IMDS
 \ sends it.
@@ -758,7 +758,7 @@ TYPED-VARIABLE CLIENT-ROW ^VEC:vector<u8>  ROW CLIENT-ROW !
    {: asked:HTTP:request v:^ :}
    v 0 VEC:RESIZE
    asked s" client_id" v HTTP:PARAM+ bool>n CLIENT-SENT !
-   v VEC:BYTES CLIENT-ROW @ COPY ;
+   v VEC:BYTES CLIENT-BUF @ COPY ;
 
 : IMDS-ROUTE ( HTTP:request HTTP:response -- )
    {: asked:HTTP:request answer:HTTP:response :}
@@ -882,7 +882,7 @@ variable LIFETIME
    ENDPOINT$ s" app" s" s3cr&t+1" BEARER:CLIENT!
    s" REDEEM in a request answers the person's access token, a refresh token and expires_in" T-LABEL
    s" user-8" SIGN-IN 302 T=
-   s" ?code=" SENT$ CODE-ROW @ COPY
+   s" ?code=" SENT$ CODE-BUF @ COPY
    0 WRONG !  REDEEM-ASKED
    REDEEM-RC @ 0 T=  LIFETIME @ 0 > TTRUE  RENEWAL-U @ 0 > TTRUE
    TOKEN$ s" oid" CLAIM 200 T= BODY$ s" user-8" T$=
@@ -919,7 +919,7 @@ HINT-LEN BUFFER: HINT
    HINT-LEN 2 * 4 * 3 / HTTP:HEAD-CAP > TTRUE
    [char] h HINT HINT-LEN SPAN:MAKE SPAN:FILL
    HINT$ SIGN-IN 302 T=
-   s" ?code=" SENT$ CODE-ROW @ COPY
+   s" ?code=" SENT$ CODE-BUF @ COPY
    0 WRONG !  REDEEM-ASKED
    REDEEM-RC @ 0 T=
    TOKEN$ s" oid" CLAIM 200 T= BODY$ HINT$ T$= ;
@@ -927,7 +927,7 @@ HINT-LEN BUFFER: HINT
 : ADMITTED-REDEEM ( -- )
    s" CLAIM$ after REDEEM on the task ADMIT? admitted answers false" T-LABEL
    s" user-8" SIGN-IN 302 T=
-   s" ?code=" SENT$ CODE-ROW @ COPY
+   s" ?code=" SENT$ CODE-BUF @ COPY
    0 WRONG !  1 CLAIMED !
    AUTH @ 0 VEC:RESIZE s" Authorization: Bearer " AUTH+ TOKEN$ AUTH+
    s" /admit-redeem" OPEN {: h:CURL:handle :}
@@ -1086,8 +1086,8 @@ ASKERS 1+ TYPED-BUFFER SEEN ^VEC:vector<u8>
 ASKERS TYPED-BUFFER CAUGHT n        \ the code each waiter's CURRENT threw
 ASKERS TYPED-BUFFER WHY ^VEC:vector<u8>  \ and the text it stated
 : SLOTS! ( -- )
-   ASKERS 1+ 0 ?do ROW i SEEN ! loop
-   ASKERS 0 ?do ROW i WHY ! loop ;
+   ASKERS 1+ 0 ?do BUF i SEEN ! loop
+   ASKERS 0 ?do BUF i WHY ! loop ;
 SLOTS!
 variable ENTERED                    \ the tasks that have begun their ask
 TASK:MIN-STACK TASK:TASK ASKER-0
@@ -1231,28 +1231,28 @@ TASKS!
 variable PARK                       \ keeps PARKER inside its CURRENT
 variable PARKED                     \ PARKER is inside it
 
-\ Holds p-0's row inside its CURRENT while PARK is set.
+\ Holds p-0's entry inside its CURRENT while PARK is set.
 : PARKER ( -- )
    KEPT s" p-0" BEARER-GRANT:FOR-PERSON
    [: drop 1 PARKED atomic!  [: PARK atomic@ 0= ;] TEST-WAIT:POLL ;]
    BEARER:CURRENT 0 TASK:RETURN ;
 
-\ CLIENT! empties the earlier person rows' tokens, so each is stale.
+\ CLIENT! empties the earlier person entries' tokens, so each is stale.
 : PERSON-FREED ( -- )
    s" an idle person's stale token is freed when another person's first call comes" T-LABEL
    COUNT-CLIENT  30 ASKING  THREE-PEOPLE
-   TEST-ISSUER-TEST:PERSON-ROWS 1 T=
+   TEST-ISSUER-TEST:PERSON-ENTRIES 1 T=
    s" a person's lasting token is kept" T-LABEL
    3600 ASKING  THREE-PEOPLE
    KEPT s" p-0" PERSON$ drop  ASKS atomic@ 3 T=
-   TEST-ISSUER-TEST:PERSON-ROWS 3 T=
+   TEST-ISSUER-TEST:PERSON-ENTRIES 3 T=
    s" a person's stale token a call holds is not freed" T-LABEL
    COUNT-CLIENT  30 ASKING
    1 PARK atomic!  0 PARKED atomic!
    [: PARKER ;] ASKER-0 TASK:ACTIVATE
    [: PARKED atomic@ 0<> ;] TEST-WAIT:POLL
    KEPT s" p-3" PERSON$ drop
-   TEST-ISSUER-TEST:PERSON-ROWS 2 T=
+   TEST-ISSUER-TEST:PERSON-ENTRIES 2 T=
    0 PARK atomic!  1 ALL-JOINED ;
 
 : BEARER-PERSON ( -- )

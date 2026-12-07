@@ -31,13 +31,13 @@
 \ waiting for that fetch and of fetches returned, under KEYS-LOCK, and the
 \ semaphore that wakes them, which ISSUER! sets up; the client CLIENT!
 \ states, written before any TOKEN, REFRESH or REDEEM; the idle CURL handles
-\ EXCHANGE pools for later asks, under POOL-LOCK; and the rows CURRENT
+\ EXCHANGE pools for later asks, under POOL-LOCK; and the entries CURRENT
 \ keeps, one per scope for the client and one per assertion's SHA-256 and
 \ scope for a person, freed once idle and stale, and IDENTITY-TOKEN and
 \ USER-IDENTITY-TOKEN keep, one per origin, client id and resource, their
-\ keys, links and users under ROWS-LOCK and their tokens each under its own
+\ keys, links and users under ENTRIES-LOCK and their tokens each under its own
 \ lock; CLIENT! empties CURRENT's.
-\ TASK-LOCAL: TASK:+USER rows holding the admitted request, each request's
+\ TASK-LOCAL: TASK:+USER slots holding the admitted request, each request's
 \ token and scratch, and the vector a task's first REDEEM makes for the ID
 \ token it decodes and its end frees, the main thread's kept by the process.
 \
@@ -50,13 +50,13 @@
 \ as it stands. A WAKE count may be an earlier fetch's: a waiter whose fetch
 \ has not returned counts itself again and waits.
 \
-\ A kept row's life, each step under ROWS-LOCK. A row is in use while it has
-\ users, the tasks between ROW-FOR and HELD's end, which hold or wait on its
-\ lock; else it is idle. ROW-FOR hands out the key's row: a found row gains
-\ a user; a new key links a row with one user, a person's after unlinking,
-\ wiping and freeing every idle person row whose token is stale. HELD's end
-\ takes the user away. Only an idle row is freed, so no task holds or waits
-\ on a freed row.
+\ A kept entry's life, each step under ENTRIES-LOCK. An entry is in use while
+\ it has users, the tasks between ENTRY-FOR and HELD's end, which hold or wait
+\ on its lock; else it is idle. ENTRY-FOR hands out the key's entry: a found
+\ entry gains a user; a new key links an entry with one user, a person's after
+\ unlinking, wiping and freeing every idle person entry whose token is stale.
+\ HELD's end takes the user away. Only an idle entry is freed, so no task holds
+\ or waits on a freed entry.
 
 require src/lib/string.f
 require src/lib/string-option.f
@@ -692,8 +692,8 @@ ENUM lookup-step
 : SEPARATOR ( -- str ) s" , " ;
 
 : PUT ( str SPAN:span<u8> n -- n )
-   {: s:str row off:n :}
-   s row off SPAN:SKIP SPAN:COPY
+   {: s:str buf off:n :}
+   s buf off SPAN:SKIP SPAN:COPY
    off s STR:LEN + ;
 
 \ The bytes a parameter `name="value"` takes, from the name's and the value's
@@ -706,22 +706,22 @@ ENUM lookup-step
 
 \ Writes nothing for an empty value, as PARAM-LEN measures nothing.
 : PARAM ( str str SPAN:span<u8> n -- n )
-   {: name:str value:str row off:n :}
+   {: name:str value:str buf off:n :}
    value STR:LEN 0= if off exit then
-   name row off PUT {: past-name:n :}
-   S\" =\"" row past-name PUT {: past-eq:n :}
-   value row past-eq PUT {: past-value:n :}
-   S\" \"" row past-value PUT ;
+   name buf off PUT {: past-name:n :}
+   S\" =\"" buf past-name PUT {: past-eq:n :}
+   value buf past-eq PUT {: past-value:n :}
+   S\" \"" buf past-value PUT ;
 
 
 : NAMING ( str str str SPAN:span<u8> n -- n )
-   {: pre:str url:str scope:str row off:n :}
-   pre row off PUT {: past-pre:n :}
-   METADATA-NAME url row past-pre PARAM {: past-url:n :}
+   {: pre:str url:str scope:str buf off:n :}
+   pre buf off PUT {: past-pre:n :}
+   METADATA-NAME url buf past-pre PARAM {: past-url:n :}
    url STR:LEN 0<> scope STR:LEN 0<> and
-   if SEPARATOR row past-url PUT else past-url then
+   if SEPARATOR buf past-url PUT else past-url then
    {: past-sep:n :}
-   SCOPE-NAME scope row past-sep PARAM ;
+   SCOPE-NAME scope buf past-sep PARAM ;
 
 : CHALLENGES-LEN ( n n -- n )
    {: uu:n su:n :}
@@ -739,11 +739,11 @@ ENUM lookup-step
 
 \ The resource the URL names, its bytes but the well-known segment at end.
 : RESOURCE+ ( str n SPAN:span<u8> n -- n )
-   {: url:str end:n row off:n :}
+   {: url:str end:n buf off:n :}
    url STR:LEN 0= if off exit then
-   url STR:DATA end >str row off PUT {: past:n :}
+   url STR:DATA end >str buf off PUT {: past:n :}
    end WELL-KNOWN STR:LEN + {: from:n :}
-   url STR:DATA from + url STR:LEN from - >str row past PUT ;
+   url STR:DATA from + url STR:LEN from - >str buf past PUT ;
 
 \ What a stated scope lacks to ask for a refresh token too.
 : OFFLINE ( str -- str )
@@ -761,13 +761,13 @@ ENUM lookup-step
    cu url STR:LEN RESOURCE-LEN + {: at:n :}
    at su + {: total:n :}
    total 0= if s" " STR:DATA 0 SPAN:MAKE 0 0 exit then
-   total MEM:BYTES-ALLOC-LEN MEM:ALLOC-SPAN {: row :}
-   more row scope row at PUT PUT drop
-   row at SPAN:SKIP SPAN:$ {: asked:str :}
-   NAMED-PREFIX url asked row 0 NAMING {: split:n :}
-   INVALID-PREFIX url asked row split NAMING drop
-   url end row cu RESOURCE+ drop
-   row split cu ;
+   total MEM:BYTES-ALLOC-LEN MEM:ALLOC-SPAN {: buf :}
+   more buf scope buf at PUT PUT drop
+   buf at SPAN:SKIP SPAN:$ {: asked:str :}
+   NAMED-PREFIX url asked buf 0 NAMING {: split:n :}
+   INVALID-PREFIX url asked buf split NAMING drop
+   url end buf cu RESOURCE+ drop
+   buf split cu ;
 
 \ Opens the text of a rejected setting: its name, its value quoted and cut at
 \ REASON:QUOTE-MOST, `(hidden)` inside REASON:HIDDEN, then `: `.
@@ -973,9 +973,9 @@ public
    url QUOTABLE
    url WELL-KNOWN-AT {: end:n :}
    scope s" METADATA!'s scope" SCOPE-TOKENS
-   url scope end COMPOSED {: row split:n cu:n :}
+   url scope end COMPOSED {: buf split:n cu:n :}
    NAMED-SPAN {: was :}
-   row SPAN:$ dup STR:LEN NAMED-LEN ! STR:DATA NAMED !
+   buf SPAN:$ dup STR:LEN NAMED-LEN ! STR:DATA NAMED !
    split NAMED-U ! cu CHALLENGES-U !
    url STR:LEN RESOURCE-LEN RESOURCE-U !
    was MEM:FREE-SPAN ;
@@ -1236,8 +1236,8 @@ ENUM kept-state empty kept failed ;ENUM
 \ A kept token: CURRENT's, a person's when digest is not empty, or with
 \ identity set IDENTITY-TOKEN's, or USER-IDENTITY-TOKEN's when client is not
 \ empty; region holds its lock.
-STRUCTURE row DERIVE addr
-   FIELD next ^row
+STRUCTURE entry DERIVE addr
+   FIELD next ^entry
    FIELD users n
    FIELD identity bool
    FIELD state kept-state  \ whether one is kept or the last ask failed
@@ -1247,7 +1247,7 @@ STRUCTURE row DERIVE addr
    FIELD why ^VEC:vector<u8>  \ the text code's throw stated, NULL-PTR for none
    FIELD asks n  \ the asks ended
    FIELD region SPAN:span<u8>
-   FIELD origin ^VEC:vector<u8>  \ the IMDS's, for an identity row
+   FIELD origin ^VEC:vector<u8>  \ the IMDS's, for an identity entry
    FIELD client ^VEC:vector<u8>
    FIELD scope ^VEC:vector<u8>  \ CURRENT's scope, or the identity's resource
    FIELD digest ^VEC:vector<u8>  \ a person's assertion's SHA-256
@@ -1255,27 +1255,27 @@ STRUCTURE row DERIVE addr
    FIELD answer ^VEC:vector<u8>
 ;STRUCTURE
 
-TYPED-VARIABLE NEWEST ^row SCRATCH-ONLY
+TYPED-VARIABLE NEWEST ^entry SCRATCH-ONLY
 
-\ Held to find, link or walk the rows, never across an ask.
-TASK:FACILITY ROWS-LOCK
-ROWS-LOCK TASK:FACILITY-INIT
+\ Held to find, link or walk the entries, never across an ask.
+TASK:FACILITY ENTRIES-LOCK
+ENTRIES-LOCK TASK:FACILITY-INIT
 
 : GUARD ( SPAN:span<u8> -- ^n ) SPAN:$ STR:DATA CELL-VIEW ;
 
 : LISTED ( R [ R -- S ] -- S )
-   ROWS-LOCK TASK:GET [: ROWS-LOCK TASK:RELEASE ;] finally ;
+   ENTRIES-LOCK TASK:GET [: ENTRIES-LOCK TASK:RELEASE ;] finally ;
 
-\ Empties CURRENT's rows. The walk holds ROWS-LOCK: IDENTITY-TOKEN or
-\ USER-IDENTITY-TOKEN may link a row while CLIENT! runs.
+\ Empties CURRENT's entries. The walk holds ENTRIES-LOCK: IDENTITY-TOKEN or
+\ USER-IDENTITY-TOKEN may link an entry while CLIENT! runs.
 : DROP-KEPT ( -- )
    [: NEWEST @
       begin dup NULL-PTR <> while
-         dup ROW-IDENTITY @ 0= if
-            dup ROW-TOKEN @ 0 VEC:RESIZE
-            construct kept-state empty over ROW-STATE !
+         dup ENTRY-IDENTITY @ 0= if
+            dup ENTRY-TOKEN @ 0 VEC:RESIZE
+            construct kept-state empty over ENTRY-STATE !
          then
-         ROW-NEXT @
+         ENTRY-NEXT @
       repeat drop ;] LISTED ;
 
 public
@@ -1817,229 +1817,229 @@ public
 
 private
 
-: ROW-ORIGIN$ ( ^row -- str ) ROW-ORIGIN @ VEC:BYTES ;
-: ROW-CLIENT$ ( ^row -- str ) ROW-CLIENT @ VEC:BYTES ;
-: ROW-SCOPE$ ( ^row -- str ) ROW-SCOPE @ VEC:BYTES ;
-: ROW-DIGEST$ ( ^row -- str ) ROW-DIGEST @ VEC:BYTES ;
-: ROW-KEPT$ ( ^row -- str ) ROW-TOKEN @ VEC:BYTES ;
+: ENTRY-ORIGIN$ ( ^entry -- str ) ENTRY-ORIGIN @ VEC:BYTES ;
+: ENTRY-CLIENT$ ( ^entry -- str ) ENTRY-CLIENT @ VEC:BYTES ;
+: ENTRY-SCOPE$ ( ^entry -- str ) ENTRY-SCOPE @ VEC:BYTES ;
+: ENTRY-DIGEST$ ( ^entry -- str ) ENTRY-DIGEST @ VEC:BYTES ;
+: ENTRY-KEPT$ ( ^entry -- str ) ENTRY-TOKEN @ VEC:BYTES ;
 
-\ Under ROWS-LOCK: the linked row of the kind, origin, client id, scope and
+\ Under ENTRIES-LOCK: the linked entry of the kind, origin, client id, scope and
 \ digest, else null.
-: FOUND ( bool str str str str -- ^row )
+: FOUND ( bool str str str str -- ^entry )
    {: id:bool o:str cid:str scope:str d:str :}
    NEWEST @
    begin dup NULL-PTR <> while
-      dup ROW-IDENTITY @ bool>n id bool>n =
-      over ROW-ORIGIN$ o STR:= and
-      over ROW-CLIENT$ cid STR:= and
-      over ROW-SCOPE$ scope STR:= and
-      over ROW-DIGEST$ d STR:= and if exit then
-      ROW-NEXT @
+      dup ENTRY-IDENTITY @ bool>n id bool>n =
+      over ENTRY-ORIGIN$ o STR:= and
+      over ENTRY-CLIENT$ cid STR:= and
+      over ENTRY-SCOPE$ scope STR:= and
+      over ENTRY-DIGEST$ d STR:= and if exit then
+      ENTRY-NEXT @
    repeat ;
 
 : EMPTY ( -- ^VEC:vector<u8> ) HEAP:ALLOCATOR 0 [type] u8 VEC:NEW ;
 
-\ The row's lock made ready in its zeroed region and its vectors made, the
+\ The entry's lock made ready in its zeroed region and its vectors made, the
 \ texts appended; a throw leaves what was made to UNMADE.
-: MADE ( bool str str str str ^row -- )
+: MADE ( bool str str str str ^entry -- )
    {: id:bool o:str cid:str scope:str d:str r:^ :}
-   id r ROW-IDENTITY !
-   TASK:FACILITY-BYTES MEM:BYTES-ALLOC-LEN MEM:ALLOC-SPAN r ROW-REGION !
-   0 r ROW-REGION @ SPAN:FILL
-   r ROW-REGION @ GUARD TASK:FACILITY-INIT
-   EMPTY r ROW-ORIGIN !  EMPTY r ROW-CLIENT !  EMPTY r ROW-SCOPE !
-   EMPTY r ROW-DIGEST !  EMPTY r ROW-TOKEN !  EMPTY r ROW-ANSWER !
-   NULL-PTR r ROW-WHY !
-   o r ROW-ORIGIN @ VEC:APPEND
-   cid r ROW-CLIENT @ VEC:APPEND
-   scope r ROW-SCOPE @ VEC:APPEND
-   d r ROW-DIGEST @ VEC:APPEND ;
+   id r ENTRY-IDENTITY !
+   TASK:FACILITY-BYTES MEM:BYTES-ALLOC-LEN MEM:ALLOC-SPAN r ENTRY-REGION !
+   0 r ENTRY-REGION @ SPAN:FILL
+   r ENTRY-REGION @ GUARD TASK:FACILITY-INIT
+   EMPTY r ENTRY-ORIGIN !  EMPTY r ENTRY-CLIENT !  EMPTY r ENTRY-SCOPE !
+   EMPTY r ENTRY-DIGEST !  EMPTY r ENTRY-TOKEN !  EMPTY r ENTRY-ANSWER !
+   NULL-PTR r ENTRY-WHY !
+   o r ENTRY-ORIGIN @ VEC:APPEND
+   cid r ENTRY-CLIENT @ VEC:APPEND
+   scope r ENTRY-SCOPE @ VEC:APPEND
+   d r ENTRY-DIGEST @ VEC:APPEND ;
 
-\ Frees what MADE made of an unlinked row, and the row, the digest wiped.
-: UNMADE ( ^row -- )
+\ Frees what MADE made of an unlinked entry, and the entry, the digest wiped.
+: UNMADE ( ^entry -- )
    {: r:^ :}
-   r ROW-DIGEST @ {: d:^ :}
+   r ENTRY-DIGEST @ {: d:^ :}
    d NULL-PTR <> if d 0 VEC:RESIZE then
-   r ROW-ORIGIN @ VEC:DELETE  r ROW-CLIENT @ VEC:DELETE
-   r ROW-SCOPE @ VEC:DELETE  d VEC:DELETE
-   r ROW-TOKEN @ VEC:DELETE  r ROW-WHY @ VEC:DELETE
-   r ROW-ANSWER @ VEC:DELETE  r ROW-REGION @ MEM:FREE-SPAN
+   r ENTRY-ORIGIN @ VEC:DELETE  r ENTRY-CLIENT @ VEC:DELETE
+   r ENTRY-SCOPE @ VEC:DELETE  d VEC:DELETE
+   r ENTRY-TOKEN @ VEC:DELETE  r ENTRY-WHY @ VEC:DELETE
+   r ENTRY-ANSWER @ VEC:DELETE  r ENTRY-REGION @ MEM:FREE-SPAN
    HEAP:ALLOCATOR r ALLOC:DELETE ;
 
-\ A new unlinked row for the kind, origin, client id, scope and digest; a
+\ A new unlinked entry for the kind, origin, client id, scope and digest; a
 \ throw leaves nothing allocated.
-: NEW-ROW ( bool str str str str -- ^row )
+: NEW-ENTRY ( bool str str str str -- ^entry )
    {: id:bool o:str cid:str scope:str d:str :}
-   HEAP:ALLOCATOR [type] row ALLOC:NEW {: r:^ :}
+   HEAP:ALLOCATOR [type] entry ALLOC:NEW {: r:^ :}
    [: id o cid scope d r MADE ;] catch {: code:n :}
    code 0<> if r UNMADE code throw then
    r ;
 
-\ Under ROWS-LOCK: the row linked newest first.
-: LINKED ( ^row -- ^row )
+\ Under ENTRIES-LOCK: the entry linked newest first.
+: LINKED ( ^entry -- ^entry )
    {: r:^ :}
-   NEWEST @ r ROW-NEXT !
+   NEWEST @ r ENTRY-NEXT !
    r NEWEST !  r ;
 
 \ The token, the endpoint's answer and the stated text wiped, none kept.
-: WIPED ( ^row -- )
+: WIPED ( ^entry -- )
    {: r:^ :}
-   r ROW-TOKEN @ 0 VEC:RESIZE  r ROW-ANSWER @ 0 VEC:RESIZE
-   r ROW-WHY @ {: why:^ :}
+   r ENTRY-TOKEN @ 0 VEC:RESIZE  r ENTRY-ANSWER @ 0 VEC:RESIZE
+   r ENTRY-WHY @ {: why:^ :}
    why NULL-PTR <> if why 0 VEC:RESIZE  why VEC:DELETE then
-   NULL-PTR r ROW-WHY !
-   construct kept-state empty r ROW-STATE ! ;
+   NULL-PTR r ENTRY-WHY !
+   construct kept-state empty r ENTRY-STATE ! ;
 
-\ Under the row's lock, or ROWS-LOCK for a row no task uses: whether its
+\ Under the entry's lock, or ENTRIES-LOCK for an entry no task uses: whether its
 \ token is to be asked for.
-: STALE? ( ^row -- bool )
+: STALE? ( ^entry -- bool )
    {: r:^ :}
-   r ROW-STATE @ MATCH kept-state
+   r ENTRY-STATE @ MATCH kept-state
       empty OF true ENDOF
-      kept OF epoch-seconds r ROW-SINCE @ - r ROW-LIFE @ >= ENDOF
+      kept OF epoch-seconds r ENTRY-SINCE @ - r ENTRY-LIFE @ >= ENDOF
       failed OF true ENDOF
    ;MATCH ;
 
-\ Under ROWS-LOCK: whether the row is a person's that no task uses, its
+\ Under ENTRIES-LOCK: whether the entry is a person's that no task uses, its
 \ token stale.
-: SPENT? ( ^row -- bool )
+: SPENT? ( ^entry -- bool )
    {: r:^ :}
-   r ROW-USERS @ 0<> if false exit then
-   r ROW-DIGEST$ STR:LEN 0= if false exit then
+   r ENTRY-USERS @ 0<> if false exit then
+   r ENTRY-DIGEST$ STR:LEN 0= if false exit then
    r STALE? ;
 
-\ Under ROWS-LOCK: the link to look at next; the row the link holds is
+\ Under ENTRIES-LOCK: the link to look at next; the entry the link holds is
 \ unlinked, wiped and freed when spent.
-: SWEEP ( ^^row -- ^^row )
+: SWEEP ( ^^entry -- ^^entry )
    {: at:^ :}
    at @ {: r:^ :}
-   r SPENT? 0= if r ROW-NEXT exit then
-   r ROW-NEXT @ at !
+   r SPENT? 0= if r ENTRY-NEXT exit then
+   r ENTRY-NEXT @ at !
    r WIPED  r UNMADE  at ;
 
-\ Under ROWS-LOCK: every spent row unlinked, wiped and freed.
+\ Under ENTRIES-LOCK: every spent entry unlinked, wiped and freed.
 : SWEPT ( -- )
    NEWEST begin dup @ NULL-PTR <> while SWEEP repeat drop ;
 
-\ Under ROWS-LOCK: the row for a key no row has, linked; for a person,
-\ once every spent row is freed.
-: ADDED ( bool str str str str -- ^row )
+\ Under ENTRIES-LOCK: the entry for a key no entry has, linked; for a person,
+\ once every spent entry is freed.
+: ADDED ( bool str str str str -- ^entry )
    {: id:bool o:str cid:str scope:str d:str :}
    d STR:LEN 0<> if SWEPT then
-   id o cid scope d NEW-ROW LINKED ;
+   id o cid scope d NEW-ENTRY LINKED ;
 
-\ Under ROWS-LOCK: the row gains a user.
-: HANDED ( ^row -- ^row )
+\ Under ENTRIES-LOCK: the entry gains a user.
+: HANDED ( ^entry -- ^entry )
    {: r:^ :}
-   r ROW-USERS @ 1+ r ROW-USERS !  r ;
+   r ENTRY-USERS @ 1+ r ENTRY-USERS !  r ;
 
-\ Under ROWS-LOCK: the key's row, handed out.
-: ROW-FOR ( bool str str str str -- ^row )
+\ Under ENTRIES-LOCK: the key's entry, handed out.
+: ENTRY-FOR ( bool str str str str -- ^entry )
    {: id:bool o:str cid:str scope:str d:str :}
    id o cid scope d FOUND dup NULL-PTR = if
       drop id o cid scope d ADDED
    then HANDED ;
 
-\ Under ROWS-LOCK, at HELD's end: the row loses a user.
-: LET-GO ( ^row -- )
+\ Under ENTRIES-LOCK, at HELD's end: the entry loses a user.
+: LET-GO ( ^entry -- )
    {: r:^ :}
-   r ROW-USERS @ 1- r ROW-USERS ! ;
+   r ENTRY-USERS @ 1- r ENTRY-USERS ! ;
 
-: FAILED? ( ^row -- bool )
-   ROW-STATE @ MATCH kept-state
+: FAILED? ( ^entry -- bool )
+   ENTRY-STATE @ MATCH kept-state
       empty OF false ENDOF
       kept OF false ENDOF
       failed OF true ENDOF
    ;MATCH ;
 
-\ Under the row's lock: a failed ask that ended after GUARDED read the asks
+\ Under the entry's lock: a failed ask that ended after GUARDED read the asks
 \ count throws its code and stated text to the task that waited on it.
-: WAITED ( ^row n -- )
+: WAITED ( ^entry n -- )
    {: r:^ seen:n :}
-   r ROW-ASKS @ seen > 0= if exit then
+   r ENTRY-ASKS @ seen > 0= if exit then
    r FAILED? 0= if exit then
-   r ROW-WHY @ {: why:^ :}
-   why NULL-PTR = if NULL$ else why VEC:BYTES then r ROW-CODE @ REASON:THROW ;
+   r ENTRY-WHY @ {: why:^ :}
+   why NULL-PTR = if NULL$ else why VEC:BYTES then r ENTRY-CODE @ REASON:THROW ;
 
-\ The row's token and expires_in: the IMDS's for an identity row, else
+\ The entry's token and expires_in: the IMDS's for an identity entry, else
 \ TOKEN's with the grant.
-: ISSUED-FOR ( ^row grant -- str n )
+: ISSUED-FOR ( ^entry grant -- str n )
    {: r:^ g :}
-   r ROW-IDENTITY @ if
-      r ROW-ORIGIN$ r ROW-CLIENT$ r ROW-SCOPE$ r ROW-ANSWER @ IMDS-TOKEN
+   r ENTRY-IDENTITY @ if
+      r ENTRY-ORIGIN$ r ENTRY-CLIENT$ r ENTRY-SCOPE$ r ENTRY-ANSWER @ IMDS-TOKEN
    else
-      r ROW-SCOPE$ g r ROW-ANSWER @ TOKEN
+      r ENTRY-SCOPE$ g r ENTRY-ANSWER @ TOKEN
    then ;
 
-\ Under the row's lock: the answer's token in place of the old one, kept
+\ Under the entry's lock: the answer's token in place of the old one, kept
 \ for its expires_in less LEEWAY-S, counted from before the ask.
-: KEEP ( ^row grant -- )
+: KEEP ( ^entry grant -- )
    {: r:^ g :}
    epoch-seconds {: asked:n :}
    r g ISSUED-FOR {: a:str secs:n :}
-   r ROW-TOKEN @ {: kept:^ :}
+   r ENTRY-TOKEN @ {: kept:^ :}
    kept 0 VEC:RESIZE  a kept VEC:APPEND
-   asked r ROW-SINCE !  secs LEEWAY-S - r ROW-LIFE !
-   construct kept-state kept r ROW-STATE ! ;
+   asked r ENTRY-SINCE !  secs LEEWAY-S - r ENTRY-LIFE !
+   construct kept-state kept r ENTRY-STATE ! ;
 
-\ Under the row's lock: one more ask ended, failed with code n and the kept
+\ Under the entry's lock: one more ask ended, failed with code n and the kept
 \ text unless n is 0. GUARDED reads asks outside the lock: atomic!.
-: ENDED ( ^row ^VEC:vector<u8> n -- )
+: ENDED ( ^entry ^VEC:vector<u8> n -- )
    {: r:^ why:^ code:n :}
    code 0<> if
-      code r ROW-CODE !  construct kept-state failed r ROW-STATE !
-      r ROW-WHY @ VEC:DELETE  why r ROW-WHY !
+      code r ENTRY-CODE !  construct kept-state failed r ENTRY-STATE !
+      r ENTRY-WHY @ VEC:DELETE  why r ENTRY-WHY !
    else
       why VEC:DELETE
    then
-   r ROW-ASKS @ 1+ r ROW-ASKS atomic! ;
+   r ENTRY-ASKS @ 1+ r ENTRY-ASKS atomic! ;
 
-\ Under the row's lock.
-: FRESH ( ^row grant -- )
+\ Under the entry's lock.
+: FRESH ( ^entry grant -- )
    {: r:^ g :}
    r STALE? 0= if exit then
    [: r g KEEP ;] catch {: code:n :}
    code REASON:KEEP {: why:^ :}
-   r ROW-ANSWER @ 0 VEC:RESIZE
+   r ENTRY-ANSWER @ 0 VEC:RESIZE
    r why code ENDED
    code 0<> if code throw then ;
 
-\ Runs the quotation on the row's token under the row's lock, asked first
+\ Runs the quotation on the entry's token under the entry's lock, asked first
 \ with the grant when stale; a waiter on a failed ask throws its code.
-: GUARDED ( ^row grant [ str -- ] -- )
+: GUARDED ( ^entry grant [ str -- ] -- )
    {: r:^ g q :}
-   r ROW-ASKS atomic@ {: seen:n :}
-   r ROW-REGION @ GUARD TASK:GET
-   [: r seen WAITED r g FRESH r ROW-KEPT$ q execute ;]
-   [: r ROW-REGION @ GUARD TASK:RELEASE ;] finally ;
+   r ENTRY-ASKS atomic@ {: seen:n :}
+   r ENTRY-REGION @ GUARD TASK:GET
+   [: r seen WAITED r g FRESH r ENTRY-KEPT$ q execute ;]
+   [: r ENTRY-REGION @ GUARD TASK:RELEASE ;] finally ;
 
-\ GUARDED on a row ROW-FOR handed out, let go however it ends.
-: HELD ( ^row grant [ str -- ] -- )
+\ GUARDED on an entry ENTRY-FOR handed out, let go however it ends.
+: HELD ( ^entry grant [ str -- ] -- )
    {: r:^ g q :}
    [: r g q GUARDED ;] [: r [: LET-GO ;] LISTED ;] finally ;
 
-\ The client's row for the scope, handed out.
-: OWN-ROW ( str -- ^row )
+\ The client's entry for the scope, handed out.
+: OWN-ENTRY ( str -- ^entry )
    {: scope:str :}
-   false s" " s" " scope s" " [: ROW-FOR ;] LISTED ;
+   false s" " s" " scope s" " [: ENTRY-FOR ;] LISTED ;
 
-\ The row for the scope and the assertion's SHA-256, handed out; the
+\ The entry for the scope and the assertion's SHA-256, handed out; the
 \ scratch holds the digest's context, then the digest, zero-filled after.
-: PERSON-ROW ( str str ^u8 NUM:alloc-byte-len -- ^row )
+: PERSON-ENTRY ( str str ^u8 NUM:alloc-byte-len -- ^entry )
    drop {: scope:str a:str at:^ :}
    at SHA256-CTX-BYTES + {: dg:^ :}
    at a dg SHA256-IN
    [: false s" " s" " scope dg DIGEST-BYTES >str
-      [: ROW-FOR ;] LISTED ;]
+      [: ENTRY-FOR ;] LISTED ;]
    [: 0 at HASH-BYTES SPAN:MAKE SPAN:FILL ;] finally ;
 
-: GRANT-ROW ( str grant -- ^row )
+: GRANT-ENTRY ( str grant -- ^entry )
    {: scope:str g :}
    g MATCH grant
-      own OF scope OWN-ROW ENDOF
+      own OF scope OWN-ENTRY ENDOF
       for-person OF {: a:str :}
          scope a HASH-BYTES MEM:BYTES-ALLOC-LEN
-         [: PERSON-ROW ;] MEM:WITH-BYTES ENDOF
+         [: PERSON-ENTRY ;] MEM:WITH-BYTES ENDOF
    ;MATCH ;
 
 \ E-OPERAND naming USER-IDENTITY-TOKEN's client id, which is empty.
@@ -2071,7 +2071,7 @@ public
 : CURRENT ( str grant [ str -- ] -- )
    {: scope:str g q :}
    STATED
-   scope g GRANT-ROW g q HELD ;
+   scope g GRANT-ENTRY g q HELD ;
 
 \ Azure's metadata service (IMDS); production passes it to IDENTITY-TOKEN
 \ and USER-IDENTITY-TOKEN.
@@ -2089,7 +2089,7 @@ public
 \ when done.
 : IDENTITY-TOKEN ( str str ^VEC:vector<u8> -- )
    {: o:str res:str dest:^ :}
-   true o s" " res s" " [: ROW-FOR ;] LISTED
+   true o s" " res s" " [: ENTRY-FOR ;] LISTED
    BEARER-GRANT:OWN [: dest VEC:APPEND ;] HELD ;
 
 \ As IDENTITY-TOKEN, for the user-assigned identity the client id names, kept
@@ -2097,7 +2097,7 @@ public
 : USER-IDENTITY-TOKEN ( str str str ^VEC:vector<u8> -- )
    {: o:str cid:str res:str dest:^ :}
    cid STR:LEN 0= if cid CLIENT-EMPTY then
-   true o cid res s" " [: ROW-FOR ;] LISTED
+   true o cid res s" " [: ENTRY-FOR ;] LISTED
    BEARER-GRANT:OWN [: dest VEC:APPEND ;] HELD ;
 
 ;package
