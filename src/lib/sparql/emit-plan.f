@@ -379,6 +379,17 @@ STRUCTURE marks DERIVE addr
    FIELD all bool  \ that frame reads every variable
 ;STRUCTURE
 
+\ The marks of the levels from the scan's last to below the top one, and the
+\ levels pushed and standing and the items set aside when they were found.
+STRUCTURE lower-marks DERIVE addr
+   FIELD pushes n
+   FIELD levels n
+   FIELD set-aside n
+   FIELD marks ^marks  \ its blanks point into blanks
+   \ A blank's mark for each variable made when they were found.
+   FIELD blanks ^VEC:vector<u8>
+;STRUCTURE
+
 \ An aggregate call node and its SQL. Nothing appends to sql once it is
 \ stored.
 STRUCTURE aggregate DERIVE addr
@@ -582,6 +593,8 @@ STRUCTURE plan DERIVE addr
    \ The patterns enclosing the one compiling, outermost first.
    FIELD levels ^VEC:vector<level>
    FIELD marks ^marks  \ in the work arena until the CTE point cuts it
+   FIELD lower ^lower-marks  \ NULL-PTR until the first are kept
+   FIELD pushes n  \ the levels pushed so far
    \ The folding group's FILTERs as GROUP collected them, NULL-PTR
    \ outside a group's fold.
    FIELD collected ^VEC:vector<n>
@@ -653,6 +666,7 @@ defer GROUP-SQL ( ^plan n ^VEC:vector<item> -- ^relation ^VEC:vector<n> )
 : PUSH-LEVEL ( ^plan edge n ^VEC:vector<item> ^VEC:vector<n> -- )
    {: plan kind:edge node:n items:^ filters:^ :}
    plan PLAN-LEVELS @ VEC:PUSH {: l:^ :}
+   1 plan PLAN-PUSHES +!
    kind l LEVEL-KIND ! node l LEVEL-NODE !
    items l LEVEL-ITEMS ! filters l LEVEL-FILTERS !
    NULL-PTR l LEVEL-WALK ! NULL-PTR l LEVEL-GIVEN !

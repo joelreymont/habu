@@ -458,6 +458,7 @@ private
    INDEXES plan PLAN-FRESH !
    al NEW-CURSORS plan PLAN-CURSORS !
    al 0 [type] level VEC:NEW plan PLAN-LEVELS !
+   NULL-PTR plan PLAN-LOWER !
    NULL-PTR plan PLAN-COLLECTED !
    plan STATEMENT {: t:^ :}
    plan FILL-READ-LISTS

@@ -282,7 +282,7 @@ STRUCTURE extension DERIVE addr
    {: plan it:^ var:n :}
    plan WORK-ARENA {: work:^ :}
    work ARENA:MARK {: mark:n :}
-   plan it NEEDED
+   plan it ITEM-NEEDED
    plan var LIVE? plan plan PLAN-OUTER @ var BOUND-IN NULL-PTR <> or
    {: kept:bool :}
    work mark ARENA:CUT kept ;
