@@ -4,7 +4,7 @@
 \ one silently. The destination is replaced by one FS:REPLACE-STAGED only after
 \ every page rendered, so a failure leaves it intact. Test: test/svg-pdf-e2e.f.
 \ STORAGE CLASS. TASK-LOCAL: the foreign handles and the viewport are TASK:+USER
-\ rows.
+\ slots.
 require src/lib/ffi-abi.f
 require src/lib/fs.f
 require src/lib/fs-mutate.f
@@ -63,7 +63,7 @@ FUNCTION: SCALE cairo_scale ( ^u8 r r -- ) ;FUNCTION
 FUNCTION: RECTANGLE cairo_rectangle ( ^u8 r r r r -- ) ;FUNCTION
 FUNCTION: CLIP cairo_clip ( ^u8 -- ) ;FUNCTION
 
-\ The four owned foreign handles and the RsvgRectangle are task-local rows; the
+\ The four owned foreign handles and the RsvgRectangle are task-local slots; the
 \ rectangle holds the bits of the doubles librsvg reads and fills. Both writers
 \ are synchronous and expose no handles.
 TASK:+USER ERROR-CELL ^u8

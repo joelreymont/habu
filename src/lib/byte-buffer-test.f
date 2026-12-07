@@ -41,7 +41,7 @@ CAST: BUFT-BL>RAW ( NUM:byte-len -- n )
 : BUFT-FRESH ( n -- )  BUFT-BUF BUF:DISPOSE  BUFT-BUF swap BUF:N>BLEN BUF:INIT ;
 : BUFT-REL-INIT ( n -- )  BUFT-REL-BUF BUF:DISPOSE  BUFT-REL-BUF swap BUF:N>BLEN BUF:INIT ;
 
-\ Reacquire the active span after growth; stored row offsets remain valid.
+\ Reacquire the active span after growth; stored offsets remain valid.
 : BUFT-CONTENT ( -- )
    8 BUFT-FRESH
    BUFT-BUF BUF:SPAN SPAN:LEN 0 T=

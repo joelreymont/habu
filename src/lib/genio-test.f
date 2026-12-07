@@ -5,17 +5,17 @@
 \ A device write that faults is caught with the output state its catch saved,
 \ so the next write reaches its device rather than fd 1.
 \ WITH-IO puts its caller back on the terminal when the body closed the
-\ caller's device and a device it opened took that row.
+\ caller's device and a device it opened took that entry.
 \ WITH-IO onto a closed device throws E-STATE and leaves its caller on the
 \ devices it was on.
 \ A task whose region was made before a device opened sends `type` to that
 \ device once it selects it.
 \ Three tasks each open two devices and close both 1,000,000 times while the
-\ main task holds three; the next open takes one of the first nine rows.
+\ main task holds three; the next open takes one of the first nine entries.
 \ One task opens 300 devices, types to each and closes each; a device opened
-\ after takes a row one of them held, and the old handle is stale.
+\ after takes an entry one of them held, and the old handle is stale.
 \ Three tasks close one shared handle 1,000,000 times each, the winner opening
-\ the next; a stale handle's close never closes a later open of its row.
+\ the next; a stale handle's close never closes a later open of its entry.
 \ A device's close operation reads its own state.
 \ A close returns while a write runs on its device, and the write's end runs
 \ the close operation; the writer's next `type` then reaches the terminal.
@@ -26,7 +26,7 @@
 \ Two writes that each close the other's device both end, and each device's
 \ close operation runs once.
 \ 200,000 opens and closes, each racing another task's `type` to the device,
-\ run each close operation once, and the next open takes the rounds' row.
+\ run each close operation once, and the next open takes the rounds' entry.
 \ The REPL reads the current input device's lines, an empty one and one a word
 \ reads included, and ends at its end of input.
 \ Run: bin/hb --load src/lib/genio-test.f </dev/null
@@ -74,7 +74,7 @@ variable SINK-DEV
 variable FAULTY-DEV
 variable CALLER-DEV
 variable REUSE-DEV
-300 constant MANY-N                    \ more rows than one chunk holds
+300 constant MANY-N                    \ more entries than one chunk holds
 MANY-N TYPED-BUFFER MANY n
 variable MANY-OPENED
 variable MANY-WRITES
@@ -142,16 +142,16 @@ TASK:MIN-STACK TASK:TASK WRITER
    GENIO:READ-LINE {: s:str :}
    s STR:DATA 0= GOT-NULL !  s STR:LEN GOT-LEN !  s WANT-CH @ SAME? GOT-SAME ! ;
 
-: LINE-ROW ( -- )
+: LINE-TRY ( -- )
    ['] LINE-BODY catch GOT-CODE ! ;
 
-: ROW ( [ -- ] n -- ) {: body c:n :}
+: TERMINAL-RUN ( [ -- ] n -- ) {: body c:n :}
    -1 GOT-LEN !  false GOT-SAME !  false GOT-NULL !  0 GOT-CODE !  c WANT-CH !
    DEV@ GENIO:TERMINAL body GENIO:WITH-IO ;
 
 : T-LINE ( n n str -- ) {: want:n c:n ls:str :}
    ls T-LABEL
-   [: LINE-ROW ;] c ROW
+   [: LINE-TRY ;] c TERMINAL-RUN
    GOT-CODE @ 0 T=
    GOT-LEN @ want T=
    GOT-SAME @ TTRUE
@@ -159,7 +159,7 @@ TASK:MIN-STACK TASK:TASK WRITER
 
 : T-NULL-LINE ( str -- ) {: ls:str :}
    ls T-LABEL
-   [: LINE-ROW ;] 0 ROW
+   [: LINE-TRY ;] 0 TERMINAL-RUN
    GOT-CODE @ 0 T=
    GOT-NULL @ TTRUE ;
 
@@ -232,8 +232,8 @@ TASK:MIN-STACK TASK:TASK WRITER
    SINK-DEV @ GENIO:>DEVICE GENIO:CLOSE
    SINK SINK-N @ >str s" w" T$= ;
 
-\ ---- rows released while other tasks claim ---------------------------------
-\ It runs before any other device opens, so its first device's row is the
+\ ---- entries released while other tasks claim ------------------------------
+\ It runs before any other device opens, so its first device's entry is the
 \ process's first.
 1000000 constant CHURN-ROUNDS
 TASK:MIN-STACK TASK:TASK CHURN-A
@@ -253,12 +253,12 @@ TASK:MIN-STACK TASK:TASK CHURN-C
       err OF 0 T= ENDOF
    ;MATCH ;
 
-\ A handle's low 32 bits are its row.
-: ROW-OF ( GENIO:device -- n )
+\ A handle's low 32 bits are its entry.
+: ENTRY-INDEX ( GENIO:device -- n )
    GENIO:DEVICE>N $FFFFFFFF and ;
 
 : T-CHURN ( -- )
-   s" an open after tasks churned rows takes one of the first nine"
+   s" an open after tasks churned entries takes one of the first nine"
    T-LABEL
    QUIET QUIET QUIET {: d1:GENIO:device d2:GENIO:device d3:GENIO:device :}
    ['] CHURN-BODY CHURN-A TASK:ACTIVATE
@@ -266,12 +266,12 @@ TASK:MIN-STACK TASK:TASK CHURN-C
    ['] CHURN-BODY CHURN-C TASK:ACTIVATE
    CHURN-A CHURN-JOIN  CHURN-B CHURN-JOIN  CHURN-C CHURN-JOIN
    QUIET {: next:GENIO:device :}
-   next ROW-OF d1 ROW-OF - {: offset:n :}
+   next ENTRY-INDEX d1 ENTRY-INDEX - {: offset:n :}
    \ The offset, or 8 when it is more, so a failure prints it.
    offset dup 8 min T=
    d1 GENIO:CLOSE  d2 GENIO:CLOSE  d3 GENIO:CLOSE  next GENIO:CLOSE ;
 
-\ ---- more devices than one chunk's rows -------------------------------------
+\ ---- more devices than one chunk's entries ----------------------------------
 \ Device i's state is i, and its write adds the state of the device it runs for.
 : MANY-WRITE ( str -- ) {: s:str :}
    MANY-WRITES @ 1+ MANY-WRITES !
@@ -300,17 +300,17 @@ TASK:MIN-STACK TASK:TASK CHURN-C
    MANY-OPENED @ 0 ?do i MANY @ GENIO:>DEVICE GENIO:CLOSE loop
    MANY-WRITES @ MANY-N T=
    MANY-SUM @ MANY-N dup 1- * 2 / T=
-   s" a device opened after them takes a row one held, and its old handle is stale" T-LABEL
+   s" a device opened after them takes an entry one held, and its old handle is stale" T-LABEL
    [: NO-WRITE ;] OUT-DEVICE GENIO:DEVICE>N {: fresh:n :}
-   \ The row released last is the first a claim takes again.
+   \ The entry released last is the first a claim takes again.
    MANY-N 1- MANY @ {: old:n :}
-   fresh GENIO:>DEVICE ROW-OF  old GENIO:>DEVICE ROW-OF T=
+   fresh GENIO:>DEVICE ENTRY-INDEX  old GENIO:>DEVICE ENTRY-INDEX T=
    [: old GENIO:>DEVICE GENIO:CLOSE ;] catch GENIO:E-STATE T=
    [: fresh GENIO:>DEVICE GENIO:CLOSE ;] catch 0 T= ;
 
 \ ---- closes racing on one handle ---------------------------------------------
 \ Each handle published is closed once, but the last: were a stale handle's
-\ close to close a later open of its row, the sums would differ by a multiple
+\ close to close a later open of its entry, the sums would differ by a multiple
 \ of 2^32, that open's handle never counted won. Correct code never fails it;
 \ a two-step close fails it by chance, hence the rounds.
 1000000 constant RACE-ROUNDS
@@ -338,7 +338,7 @@ variable RACE-ODD                      \ closes failed with a code but E-STATE
    0 TASK:RETURN ;
 
 : T-STALE-CLOSE ( -- )
-   s" a stale handle's close never closes a later open of its row" T-LABEL
+   s" a stale handle's close never closes a later open of its entry" T-LABEL
    0 RACE-PUB !  0 RACE-WON !  0 RACE-ODD !
    RACE-PUBLISH
    ['] RACE-BODY RACE-A TASK:ACTIVATE
@@ -365,7 +365,7 @@ variable CLOSE-STATE
 
 \ ---- a close racing a write on its device -------------------------------------
 \ LIVE-A waits inside LIVE-D's write while the main task closes LIVE-D; the
-\ free stack is last in, first out, so the next open takes LIVE-D's row.
+\ free stack is last in, first out, so the next open takes LIVE-D's entry.
 TASK:MIN-STACK TASK:TASK LIVE-A
 variable LIVE-D
 variable LIVE-STARTED
@@ -428,7 +428,7 @@ variable E-WRITES
    LIVE-WROTE 1 LIVE-A TEST-WAIT:FOR-CELL
    D-CLOSES atomic@ 1 T=
    [: E-WRITE ;] OUT-DEVICE {: e:GENIO:device :}
-   e ROW-OF LIVE-DEV ROW-OF T=
+   e ENTRY-INDEX LIVE-DEV ENTRY-INDEX T=
    1 LIVE-AGAIN atomic!
    LIVE-A TASK:JOIN MATCH result
       ok OF GENIO:TERMINAL GENIO:DEVICE>N T= ENDOF
@@ -597,16 +597,16 @@ variable TYPE-CLOSES
    TYPE-DONE TASK:SEMAPHORE-DESTROY ;
 
 : T-CLOSE-RACE ( -- )
-   s" opens and closes racing a writer leak no row" T-LABEL
+   s" opens and closes racing a writer leak no entry" T-LABEL
    0 TYPE-CLOSES !
    TYPE-SEMS-INIT
    ['] TYPIST-BODY TYPIST TASK:ACTIVATE
-   CLOSE-ROUND  TYPE-D @ GENIO:>DEVICE ROW-OF {: row:n :}
+   CLOSE-ROUND  TYPE-D @ GENIO:>DEVICE ENTRY-INDEX {: entry:n :}
    TYPE-ROUNDS 1 ?do CLOSE-ROUND loop
    TYPIST CHURN-JOIN
    TYPE-CLOSES atomic@ TYPE-ROUNDS T=
    QUIET {: after:GENIO:device :}
-   after ROW-OF row T=
+   after ENTRY-INDEX entry T=
    after GENIO:CLOSE
    TYPE-SEMS-DESTROY ;
 

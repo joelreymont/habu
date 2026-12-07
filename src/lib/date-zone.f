@@ -15,7 +15,7 @@
 \ HOST-ZONE answers the host's own time zone, read as the form's header states.
 \ STORAGE CLASS. CALLER-OWNED: the record lives in the caller's arena, and
 \ ZONE and HOST-ZONE free their scratch on every path; no module state. PROCESS-WIDE: the
-\ Windows form's FUNCTION: rows; its per-call ICU cells live in
+\ Windows form's FUNCTION: bindings; its per-call ICU cells live in
 \ MEM:WITH-BYTES scopes.
 
 HB-TARGET-MACOS? HB-TARGET-LINUX? or HB-TARGET-WINDOWS? or ?TARGET

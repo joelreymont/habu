@@ -103,7 +103,7 @@ NO-PID KEY-PID !
 
 
 \ The bus and keyring sockets go under HB_SOCK_TMP, the short directory a gate
-\ pool gives each row: sun_path holds 108 bytes and TMPDIR there about 100.
+\ pool gives each test: sun_path holds 108 bytes and TMPDIR there about 100.
 : SOCKETS-MAKE ( -- )
    s" HB_SOCK_TMP" GETENV dup STR:LEN 0 > if
       s" kr" FS:MKTEMP-DIR-IN
@@ -142,8 +142,8 @@ NO-PID KEY-PID !
    CONF-WRITE ;
 
 
-\ Every child gets these rows and no other.
-: ROWS ( PROCESS:request -- PROCESS:request )
+\ Every child gets these environment variables and no other.
+: CHILD-ENV ( PROCESS:request -- PROCESS:request )
    s" PATH" s" PATH" GETENV PROCESS:ENV
    s" HOME" s" home" ROOT/ PROCESS:ENV
    s" XDG_DATA_HOME" s" data" ROOT/ PROCESS:ENV
@@ -152,7 +152,7 @@ NO-PID KEY-PID !
    s" XDG_RUNTIME_DIR" s" run" SOCKETS/ PROCESS:ENV
    s" DBUS_SESSION_BUS_ADDRESS" ADDRESS$ PROCESS:ENV ;
 
-: CMD-ROWS ( CMD:command -- CMD:command )
+: CMD-ENV ( CMD:command -- CMD:command )
    CMD:ENV-HERMETIC
    s" PATH" s" PATH" GETENV CMD:ENV+
    s" HOME" s" home" ROOT/ CMD:ENV+
@@ -186,7 +186,7 @@ NO-PID KEY-PID !
    s" --nofork" PROCESS:ARG
    s" --config-file" PROCESS:ARG s" bus.conf" ROOT/ PROCESS:ARG
    s" --print-address" PROCESS:ARG
-   ROWS
+   CHILD-ENV
    1 >FD wr PROCESS:FD
    PROCESS:SPAWN PID>N BUS-PID !
    wr FD>N close
@@ -205,7 +205,7 @@ NO-PID KEY-PID !
    s" --foreground" PROCESS:ARG
    s" --unlock" PROCESS:ARG
    s" --components=secrets" PROCESS:ARG
-   ROWS
+   CHILD-ENV
    0 >FD rd PROCESS:FD
    PROCESS:SPAWN PID>N KEY-PID !
    rd FD>N close
@@ -216,7 +216,7 @@ NO-PID KEY-PID !
 
 \ The wait ends when the keyring owns its name or, by the watch, exits.
 : KEYRING-WAIT ( CMD:command -- CMD:command )
-   CMD-ROWS
+   CMD-ENV
    s" wait" CMD:ARG+ s" --session" CMD:ARG+
    s" org.freedesktop.secrets" CMD:ARG+
    KEY-WATCH @ >FD CMD:CANCEL-FD!
@@ -266,14 +266,14 @@ NO-PID KEY-PID !
 
 : LOOKUP ( CMD:command str str -- CMD:command )
    {: account:str want:str :}
-   CMD:RESET CMD-ROWS
+   CMD:RESET CMD-ENV
    s" lookup" CMD:ARG+ account ATTRS TOOL-RUN
    CMD:OUT$ want T$= ;
 
 \ secret-tool prints the attributes on stderr and the rest on stdout.
 : SEARCH ( CMD:command str -- CMD:command str )
    {: account:str :}
-   CMD:RESET CMD-ROWS
+   CMD:RESET CMD-ENV
    s" search" CMD:ARG+ s" --all" CMD:ARG+ account ATTRS TOOL-RUN
    CMD:OUT$ ;
 
@@ -305,7 +305,7 @@ NO-PID KEY-PID !
 
 : STORED ( CMD:command -- CMD:command )
    s" a read finds the item secret-tool stored under the bound keys" T-LABEL
-   CMD:RESET CMD-ROWS
+   CMD:RESET CMD-ENV
    s" store" CMD:ARG+ LABEL-ARG$ CMD:ARG+ s" stored" ATTRS
    s\" stored\x00by secret-tool" CMD:IN!
    TOOL-RUN

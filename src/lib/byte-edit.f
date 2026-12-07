@@ -21,12 +21,12 @@ DEFLINEAR EDIT:editor
 -9144 s" source, a replacement or the destination share bytes: give each its own memory" ERROR:CODE E-ALIAS
 
 private
-STRUCTURE row DERIVE addr FIELD start n FIELD removed n FIELD replacement str ;STRUCTURE
+STRUCTURE edit DERIVE addr FIELD start n FIELD removed n FIELD replacement str ;STRUCTURE
 
 STRUCTURE header DERIVE addr
    FIELD source str
    FIELD allocator ^ALLOC:allocator
-   FIELD rows ^VEC:vector<row>
+   FIELD edits ^VEC:vector<edit>
    FIELD last-end n
    FIELD result-len n
 ;STRUCTURE
@@ -57,15 +57,15 @@ LINEAR: ERASE ( EDIT:editor -- ^header )
    first STR:DATA ADDRESS second STR:DATA ADDRESS second STR:LEN + <
    second STR:DATA ADDRESS first STR:DATA ADDRESS first STR:LEN + < and ;
 
-: ROWS@ ( ^header -- ^VEC:vector<row> )
-   HEADER-ROWS @ ;
+: EDITS@ ( ^header -- ^VEC:vector<edit> )
+   HEADER-EDITS @ ;
 
 : USED ( ^header -- n )
-   ROWS@ VEC:COUNT ;
+   EDITS@ VEC:COUNT ;
 
-: ROW ( ^header n -- ^row )
+: NTH-EDIT ( ^header n -- ^edit )
    {: state index:n :}
-   state ROWS@ index VEC:AT ;
+   state EDITS@ index VEC:AT ;
 
 : SOURCE$ ( ^header -- str )
    HEADER-SOURCE @ ;
@@ -75,7 +75,7 @@ public
    {: al:^ source:str :}
    source REQUIRE-SPAN
    al [type] header ALLOC:NEW {: state :}
-   [: al 0 [type] row VEC:NEW state HEADER-ROWS ! ;] catch {: code:n :}
+   [: al 0 [type] edit VEC:NEW state HEADER-EDITS ! ;] catch {: code:n :}
    code 0<> if al state ALLOC:DELETE code throw then
    source state HEADER-SOURCE !
    al state HEADER-ALLOCATOR !
@@ -84,7 +84,7 @@ public
 
 : CLOSE ( EDIT:editor -- )
    ERASE {: state :}
-   state ROWS@ VEC:DELETE
+   state EDITS@ VEC:DELETE
    state HEADER-ALLOCATOR @ state ALLOC:DELETE ;
 
 private
@@ -99,14 +99,14 @@ private
       E-CAPACITY throw
    then ;
 
-\ PUSH grows the rows before any header cell changes, so a failed growth
+\ PUSH grows the edits before any header cell changes, so a failed growth
 \ leaves the plan as it was.
 : SAVE-EDIT ( ^header n n str -- )
    {: state start:n removed:n replacement:str :}
-   state ROWS@ VEC:PUSH {: row:^ :}
-   start row ROW-START !
-   removed row ROW-REMOVED !
-   replacement row ROW-REPLACEMENT !
+   state EDITS@ VEC:PUSH {: edit:^ :}
+   start edit EDIT-START !
+   removed edit EDIT-REMOVED !
+   replacement edit EDIT-REPLACEMENT !
    start removed + state HEADER-LAST-END !
    state HEADER-RESULT-LEN @ removed - replacement STR:LEN + state HEADER-RESULT-LEN ! ;
 
@@ -132,7 +132,7 @@ private
    state HEADER-RESULT-LEN @ destination STR:LEN > if E-CAPACITY throw then
    state SOURCE$ destination OVERLAPS? if E-ALIAS throw then
    state USED 0 ?do
-      state i ROW ROW-REPLACEMENT @ destination OVERLAPS? if E-ALIAS throw then
+      state i NTH-EDIT EDIT-REPLACEMENT @ destination OVERLAPS? if E-ALIAS throw then
    loop ;
 
 : COPY-SPAN ( str ^u8 -- ^u8 )
@@ -140,20 +140,20 @@ private
    source STR:DATA destination source STR:LEN >LEN BYTE-COPY-LEN
    destination source STR:LEN + ;
 
-: COPY-EDIT ( ^header ^row n ^u8 -- n ^u8 )
-   {: state row:^ prior:n destination :}
-   state SOURCE$ STR:DATA prior + row ROW-START @ prior - >str
+: COPY-EDIT ( ^header ^edit n ^u8 -- n ^u8 )
+   {: state edit:^ prior:n destination :}
+   state SOURCE$ STR:DATA prior + edit EDIT-START @ prior - >str
    destination COPY-SPAN
    {: next :}
-   row ROW-START @ row ROW-REMOVED @ +
-   row ROW-REPLACEMENT @ next COPY-SPAN ;
+   edit EDIT-START @ edit EDIT-REMOVED @ +
+   edit EDIT-REPLACEMENT @ next COPY-SPAN ;
 
 : WRITE-EDITS ( ^header ^u8 -- )
    {: state destination :}
    0 destination
    state USED 0 ?do
       {: prior:n next :}
-      state state i ROW prior next COPY-EDIT
+      state state i NTH-EDIT prior next COPY-EDIT
    loop
    {: prior:n next :}
    state SOURCE$ STR:DATA prior +

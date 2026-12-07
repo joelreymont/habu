@@ -90,30 +90,32 @@ CAST: N>BLEN ( n -- NUM:byte-len )
 : HEADER-CHECKED ( str -- )
    dup CHECK-HEADER CHECK-TABLE ;
 
-: PROGRAM-ROW ( ^u8 n -- ^u8 ) {: data index:n :}
+: PROGRAM-ENTRY ( ^u8 n -- ^u8 ) {: data index:n :}
    data data PH-OFFSET + index data PH-STRIDE * + ;
 
 : CHECK-INDEX ( ^u8 n -- ) {: data index:n :}
    index 0 < index data PH-COUNT >= or if E-BOUNDS throw then ;
 
-: CHECK-LOAD-EXTENT ( ^u8 -- ) {: row :}
-   row $10 + LE32@ row $14 + LE32@ > if E-FORMAT throw then
-   row $08 + LE32@ row $14 + LE32@ + $100000000 > if E-BOUNDS throw then ;
+: CHECK-LOAD-EXTENT ( ^u8 -- ) {: entry :}
+   entry $10 + LE32@ entry $14 + LE32@ > if E-FORMAT throw then
+   entry $08 + LE32@ entry $14 + LE32@ + $100000000 > if E-BOUNDS throw then ;
 
-: CHECK-LOAD-ALIGNMENT ( ^u8 -- ) {: row :}
-   row $1C + LE32@ dup 1 <= if drop exit then {: alignment:n :}
+: CHECK-LOAD-ALIGNMENT ( ^u8 -- ) {: entry :}
+   entry $1C + LE32@ dup 1 <= if drop exit then {: alignment:n :}
    alignment alignment 1 - and 0 <> if E-FORMAT throw then
-   row $08 + LE32@ alignment mod row $04 + LE32@ alignment mod
+   entry $08 + LE32@ alignment mod entry $04 + LE32@ alignment mod
    <> if E-FORMAT throw then ;
 
-: CHECK-ROW ( ^u8 n -- ) {: row total:n :}
-   row LE32@ 0= if exit then
-   row $10 + LE32@ dup 0 <> if total row $04 + LE32@ rot CHECK-RANGE else drop then
-   row LE32@ 1 = if row CHECK-LOAD-EXTENT row CHECK-LOAD-ALIGNMENT then ;
+: CHECK-ENTRY ( ^u8 n -- ) {: entry total:n :}
+   entry LE32@ 0= if exit then
+   entry $10 + LE32@ dup 0 <> if
+      total entry $04 + LE32@ rot CHECK-RANGE
+   else drop then
+   entry LE32@ 1 = if entry CHECK-LOAD-EXTENT entry CHECK-LOAD-ALIGNMENT then ;
 
-: SEGMENT-SPAN ( ^u8 ^u8 -- str ) {: data row :}
-   row LE32@ 0= row $10 + LE32@ 0= or if data 0 >str exit then
-   data row $04 + LE32@ + row $10 + LE32@ >str ;
+: SEGMENT-SPAN ( ^u8 ^u8 -- str ) {: data entry :}
+   entry LE32@ 0= entry $10 + LE32@ 0= or if data 0 >str exit then
+   data entry $04 + LE32@ + entry $10 + LE32@ >str ;
 
 : MAKE-HEADER ( ^u8 -- header ) {: data :}
    data $10 + LE16@ >FILE-KIND data $12 + LE16@ >MACHINE-ID
@@ -121,10 +123,10 @@ CAST: N>BLEN ( n -- NUM:byte-len )
    data $07 + c@ data $08 + c@ data PH-COUNT >PROGRAM-COUNT
    ELF32-HEADER:MAKE ;
 
-: MAKE-SEGMENT ( ^u8 ^u8 -- segment ) {: data row :}
-   data row SEGMENT-SPAN row LE32@ >SEGMENT-KIND
-   row $08 + LE32@ >ADDRESS row $0C + LE32@ >ADDRESS
-   row $14 + LE32@ N>BLEN row $18 + LE32@ row $1C + LE32@
+: MAKE-SEGMENT ( ^u8 ^u8 -- segment ) {: data entry :}
+   data entry SEGMENT-SPAN entry LE32@ >SEGMENT-KIND
+   entry $08 + LE32@ >ADDRESS entry $0C + LE32@ >ADDRESS
+   entry $14 + LE32@ N>BLEN entry $18 + LE32@ entry $1C + LE32@
    ELF32-SEGMENT:MAKE ;
 
 public
@@ -137,8 +139,8 @@ public
 : PROGRAM ( str program-index -- segment )
    {: data:str index:program-index :}
    data HEADER-CHECKED data STR:DATA index PROGRAM-INDEX>N CHECK-INDEX
-   data STR:DATA index PROGRAM-INDEX>N PROGRAM-ROW {: row :}
-   row data STR:LEN CHECK-ROW data STR:DATA row MAKE-SEGMENT ;
+   data STR:DATA index PROGRAM-INDEX>N PROGRAM-ENTRY {: entry :}
+   entry data STR:LEN CHECK-ENTRY data STR:DATA entry MAKE-SEGMENT ;
 
 \ Accepted: version 1, ELFCLASS32, ELFDATA2LSB, larger declared header and entry
 \ strides with valid bounds, no program entries; PN_XNUM is E-UNSUPPORTED. Every
@@ -149,6 +151,8 @@ public
 \ linking, permissions, entry and machine flags are not checked.
 : VALIDATE ( str -- ) {: data:str :}
    data HEADER-CHECKED
-   data STR:DATA PH-COUNT 0 ?do data STR:DATA i PROGRAM-ROW data STR:LEN CHECK-ROW loop ;
+   data STR:DATA PH-COUNT 0 ?do
+      data STR:DATA i PROGRAM-ENTRY data STR:LEN CHECK-ENTRY
+   loop ;
 
 ;package

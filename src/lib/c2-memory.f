@@ -7,7 +7,7 @@ split-str
 \ acquisitions are recorded, then CLOSING -> CLOSED as disposers run; at most
 \ FRAME-CAP nest (E-C2-CAPACITY).
 \ STORAGE CLASS. TASK-LOCAL: the chain's head cells and its FRAME-CAP frames are
-\ TASK:+USER and TASK:+USERS rows.
+\ TASK:+USER and TASK:+USERS slots.
 require src/lib/error.f
 require src/lib/task.f
 require src/lib/memory.f
@@ -57,16 +57,16 @@ STRUCTURE meta DERIVE addr
    FIELD head n FIELD depth n FIELD hook n FIELD loan-depth n FIELD init-bound n
 ;STRUCTURE
 
-\ +USERS resolves this row through the calling task's data-base. Main has the
-\ same row in its own data region, although TASK:SELF names no TCB there.
-TASK:+USER META-ROW meta
+\ +USERS resolves this slot through the calling task's data-base. Main has the
+\ same slot in its own data region, although TASK:SELF names no TCB there.
+TASK:+USER META-SLOT meta
 FRAME-CAP TASK:+USERS FRAMES frame
 
-: HEAD-CELL ( -- ^n ) META-ROW META-HEAD ;
-: DEPTH-CELL ( -- ^n ) META-ROW META-DEPTH ;
-: HOOK-CELL ( -- ^n ) META-ROW META-HOOK ;
-: LOAN-DEPTH-CELL ( -- ^n ) META-ROW META-LOAN-DEPTH ;
-: INIT-BOUND-CELL ( -- ^n ) META-ROW META-INIT-BOUND ;
+: HEAD-CELL ( -- ^n ) META-SLOT META-HEAD ;
+: DEPTH-CELL ( -- ^n ) META-SLOT META-DEPTH ;
+: HOOK-CELL ( -- ^n ) META-SLOT META-HOOK ;
+: LOAN-DEPTH-CELL ( -- ^n ) META-SLOT META-LOAN-DEPTH ;
+: INIT-BOUND-CELL ( -- ^n ) META-SLOT META-INIT-BOUND ;
 
 CAST: >APPEND ( ^u8 -- ^append )
 
@@ -172,7 +172,7 @@ CAST: >APPEND ( ^u8 -- ^append )
    [: DRAIN ;] TASK:SELF TASK:AT-EXIT
    1 HOOK-CELL ! ;
 
-\ Registration and capacity precede all acquisition: the pending row exists
+\ Registration and capacity precede all acquisition: the pending frame exists
 \ before an allocation can return, and halt is deferred (TASK:DEFER-ENTER)
 \ across its transfer to LIVE and while a close runs. A pending frame disposes
 \ only what it recorded.

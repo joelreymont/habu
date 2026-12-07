@@ -13,8 +13,8 @@
 \ logs one error line, tag crypto: the step and the earliest error libcrypto
 \ queued since the word that failed cleared the thread's queue.
 \ STORAGE CLASS. TASK-LOCAL: each task's RS256 signer record is a TASK:+USER
-\ row; its out-parameter bytes, the MAC, the signature, the nonce and the tag
-\ are TASK:+USERS u8 rows, written there and then appended. The cipher writes
+\ slot; its out-parameter bytes, the MAC, the signature, the nonce and the tag
+\ are TASK:+USERS u8 slots, written there and then appended. The cipher writes
 \ its text into room the vector makes at once, keeping a moved input's place,
 \ so an input may lie in the vector; RANDOM+ and RS256-KEYGEN write into such
 \ room too. Input spans are borrowed per call. Between calls a task keeps only
@@ -126,7 +126,7 @@ FUNCTION: DIGEST-SIGN EVP_DigestSign ( n ^u8 ^u8 str -- i32 ) ;FUNCTION
 
 \ ERR_error_string_n's text, per task: two tasks may fail at once.
 $100 constant ERROR-TEXT-CAP
-ERROR-TEXT-CAP TASK:+USERS ERROR-TEXT-ROW u8
+ERROR-TEXT-CAP TASK:+USERS ERROR-TEXT-SLOT u8
 
 \ Clears the queue, logs the step and the error given, and throws the code.
 \ The line holds no key, data or text: ERR_error_string_n's text names none.
@@ -136,8 +136,8 @@ ERROR-TEXT-CAP TASK:+USERS ERROR-TEXT-ROW u8
    err 0= if
       s" libcrypto queued no error" LOG:TEXT+
    else
-      err 0 ERROR-TEXT-ROW ERROR-TEXT-CAP ERROR-STRING
-      0 ERROR-TEXT-ROW dup ZLEN >str LOG:TEXT+
+      err 0 ERROR-TEXT-SLOT ERROR-TEXT-CAP ERROR-STRING
+      0 ERROR-TEXT-SLOT dup ZLEN >str LOG:TEXT+
    then
    s" : " LOG:TEXT+ code LOG:CODE+ LOG:;LINE
    code throw ;
@@ -145,15 +145,15 @@ ERROR-TEXT-CAP TASK:+USERS ERROR-TEXT-ROW u8
 \ FAILED-WITH the earliest error on the queue.
 : FAILED ( str n -- ) ERROR-GET FAILED-WITH ;
 
-MAC-BYTES TASK:+USERS MAC-ROW u8
-\ C fills this raw byte row, a C int, per task: two tasks may hash at once.
-8 TASK:+USERS MAC-LEN-ROW u8
+MAC-BYTES TASK:+USERS MAC-SLOT u8
+\ C fills this raw byte slot, a C int, per task: two tasks may hash at once.
+8 TASK:+USERS MAC-LEN-SLOT u8
 
 : MAC-LEN-BUF ( -- ^u8 )
-   0 MAC-LEN-ROW ;
+   0 MAC-LEN-SLOT ;
 
 : MAC-BUF ( -- ^u8 )
-   0 MAC-ROW ;
+   0 MAC-SLOT ;
 
 
 \ A C int out-parameter, little-endian on both targets (src/lib/le.f).
@@ -205,21 +205,21 @@ STRUCTURE signer DERIVE addr
    FIELD digest-ctx n
    FIELD sig-len n
    \ The kept public key, zero when none is, and the widths of its bytes in
-   \ CHECKED-N-ROW and CHECKED-E-ROW.
+   \ CHECKED-N-SLOT and CHECKED-E-SLOT.
    FIELD kept-key n
    FIELD checked-n n
    FIELD checked-e n
 ;STRUCTURE
 TASK:+USER SIGNER signer
 \ A signature: RS-KEY-CHECK caps the key at RSA-MAX-BITS, so RS256-MAX-BYTES.
-RS256-MAX-BYTES TASK:+USERS SIG-ROW u8
+RS256-MAX-BYTES TASK:+USERS SIG-SLOT u8
 \ RS-JWK-CHECK caps n at RS256-MAX-BYTES and bars leading zero bytes, and
 \ RS-PUBLIC-IMPORT keeps e below n, so e is no wider than n.
-RS256-MAX-BYTES TASK:+USERS CHECKED-N-ROW u8
-RS256-MAX-BYTES TASK:+USERS CHECKED-E-ROW u8
+RS256-MAX-BYTES TASK:+USERS CHECKED-N-SLOT u8
+RS256-MAX-BYTES TASK:+USERS CHECKED-E-SLOT u8
 
 : SIG-BUF ( -- ^u8 )
-   0 SIG-ROW ;
+   0 SIG-SLOT ;
 
 create RSA-NAME 82 c, 83 c, 65 c, 0 c,
 create BN-NAME 110 c, 0 c,
@@ -592,14 +592,14 @@ CAST: RS>BYTES ( n -- ^u8 )
 : RS-CHECKED? ( str str -- bool )
    {: modulus:str exponent:str :}
    SIGNER SIGNER-KEPT-KEY @ 0= if false exit then
-   modulus 0 CHECKED-N-ROW SIGNER SIGNER-CHECKED-N @ >str STR:=
-   exponent 0 CHECKED-E-ROW SIGNER SIGNER-CHECKED-E @ >str STR:= and ;
+   modulus 0 CHECKED-N-SLOT SIGNER SIGNER-CHECKED-N @ >str STR:=
+   exponent 0 CHECKED-E-SLOT SIGNER SIGNER-CHECKED-E @ >str STR:= and ;
 
 : RS-CHECKED! ( str str -- )
    {: modulus:str exponent:str :}
-   modulus STR:DATA 0 CHECKED-N-ROW modulus STR:LEN BYTE-COPY
+   modulus STR:DATA 0 CHECKED-N-SLOT modulus STR:LEN BYTE-COPY
    modulus STR:LEN SIGNER SIGNER-CHECKED-N !
-   exponent STR:DATA 0 CHECKED-E-ROW exponent STR:LEN BYTE-COPY
+   exponent STR:DATA 0 CHECKED-E-SLOT exponent STR:LEN BYTE-COPY
    exponent STR:LEN SIGNER SIGNER-CHECKED-E ! ;
 
 : RS-DROP-KEPT ( -- )
@@ -743,14 +743,14 @@ $10 constant TAG-BYTES
 $10 constant GET-TAG
 $11 constant SET-TAG
 
-NONCE-BYTES TASK:+USERS NONCE-ROW u8
-TAG-BYTES TASK:+USERS TAG-ROW u8
+NONCE-BYTES TASK:+USERS NONCE-SLOT u8
+TAG-BYTES TASK:+USERS TAG-SLOT u8
 \ C stores the bytes an update wrote here, a C int.
-8 TASK:+USERS CIPHER-LEN-ROW u8
+8 TASK:+USERS CIPHER-LEN-SLOT u8
 
-: NONCE-BUF ( -- ^u8 ) 0 NONCE-ROW ;
-: TAG-BUF ( -- ^u8 ) 0 TAG-ROW ;
-: CIPHER-LEN-BUF ( -- ^u8 ) 0 CIPHER-LEN-ROW ;
+: NONCE-BUF ( -- ^u8 ) 0 NONCE-SLOT ;
+: TAG-BUF ( -- ^u8 ) 0 TAG-SLOT ;
+: CIPHER-LEN-BUF ( -- ^u8 ) 0 CIPHER-LEN-SLOT ;
 
 \ A call's answer, success or the text that says which call failed.
 : CIPHER-OK ( n str -- ) {: rc:n what:str :}

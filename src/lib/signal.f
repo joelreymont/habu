@@ -90,7 +90,7 @@ SCRATCH-VARIABLE WRITE-FD-CELL
 SCRATCH-VARIABLE OWNER             \ TASK:SELF-N at INIT; read only while READY
 SCRATCH-VARIABLE READY             \ 1 from INIT to RELEASE, else 0
 
-\ One staging span per task: WAIT reads the number into its own row.
+\ One staging span per task: WAIT reads the number into its own slot.
 8 TASK:+USERS SIGNO-STORAGE u8
 
 : ZERO-BYTES ( ^u8 n -- ) {: a:^ u :}

@@ -4,7 +4,7 @@
 \ in the dictionary after the length and defines HTML to answer them. A build
 \ keeps the dictionary's data, so the program opens no file at run time. A
 \ cross-build reads the file on its host, so the read uses host words only: a
-\ library's FFI rows are target words.
+\ library's FFI bindings are target words.
 \ STORAGE CLASS. PROCESS-WIDE: bytes laid down at load and only read after.
 
 package EMBED

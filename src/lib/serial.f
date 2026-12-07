@@ -2,7 +2,7 @@
 \ bindings. OS failures, a bad handle's included, are result variants; a baud
 \ out of range or a negative length throws. Calls must not nest within one task;
 \ close live descriptors before an image is prepared.
-\ STORAGE CLASS. TASK-LOCAL: the termios and saved termios are rows per task,
+\ STORAGE CLASS. TASK-LOCAL: the termios and saved termios are slots per task,
 \ so separate tasks drive separate ports; the str WRITE reads and the vector
 \ READ appends to are caller-owned.
 require src/lib/error.f
@@ -56,10 +56,10 @@ $100018B0 constant RAW-CONTROL   \ BOTHER both ways, CS8 | CREAD | CLOCAL.
 
 \ The port's new and saved settings, raw bytes ioctl fills: Darwin's 72-byte
 \ termios or Linux's 44-byte termios2.
-72 TASK:+USERS TERM-ROW u8
-72 TASK:+USERS SAVED-ROW u8
-: TERM ( -- ^u8 ) 0 TERM-ROW ;
-: SAVED ( -- ^u8 ) 0 SAVED-ROW ;
+72 TASK:+USERS TERM-SLOT u8
+72 TASK:+USERS SAVED-SLOT u8
+: TERM ( -- ^u8 ) 0 TERM-SLOT ;
+: SAVED ( -- ^u8 ) 0 SAVED-SLOT ;
 
 CAST: BLEN>N ( NUM:byte-len -- n )
 \ Each caller has shown the cell nonnegative.

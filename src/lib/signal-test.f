@@ -459,7 +459,7 @@ FUNCTION: WAITPID-CALL waitpid ( n ^u8 n -- i32 )
    RACER-A JOIN-TASK
    RACER-B JOIN-TASK
    \ Both timing out on a signal raised after both windows had closed means
-   \ main was starved past them: the row's deadline. A signal raised inside a
+   \ main was starved past them: the test's deadline. A signal raised inside a
    \ window that neither answers was lost, and fails below.
    A-KIND @ RACE-TIMEOUT =  B-KIND @ RACE-TIMEOUT =  and
    raised A-START @ B-START @ max RACE-WINDOW-MS TIME:NS-PER-MS * + >=  and

@@ -31,8 +31,8 @@
 \ point and v derivative, then the u pass on the points, giving S and S_u,
 \ and on the v derivatives, giving S_v.
 \ STORAGE CLASS. CALLER-OWNED: the knots and net records and the storage
-\ they name. TASK-LOCAL: the evaluation's working rows and origin,
-\ TASK:+USERS rows.
+\ they name. TASK-LOCAL: the evaluation's working poles and origin,
+\ TASK:+USERS slots.
 
 require src/lib/error.f
 require src/lib/fmath.f
@@ -88,12 +88,12 @@ private
 CAST: >REALS ( ^u8 -- ^r )
 
 1 cells constant CELL-BYTES
-MAX-DEGREE 1+ 4 * constant ROW-CELLS
+MAX-DEGREE 1+ 4 * constant WORK-CELLS
 
-\ The de Boor rows: 4 cells per pole, as LOAD stores them.
-ROW-CELLS TASK:+USERS D-ROW r
-ROW-CELLS TASK:+USERS R-ROW r
-ROW-CELLS TASK:+USERS V-ROW r
+\ The de Boor working poles: 4 cells per pole, as LOAD stores them.
+WORK-CELLS TASK:+USERS D-POLES r
+WORK-CELLS TASK:+USERS R-POLES r
+WORK-CELLS TASK:+USERS V-POLES r
 \ The span's origin, x y z, subtracted from each pole before weighting.
 3 TASK:+USERS ORIGIN r
 
@@ -205,7 +205,7 @@ private
    k KNOTS-FLAT @ REALS u k KNOTS-DEGREE @ k KNOTS-TOP @ SEARCH u ;
 
 \ k_(s-p+1) .. k_(s+p), the 2p knots de Boor's algorithm reads over span s.
-: SPAN-ROW ( ^knots n -- ^r )
+: SPAN-KNOTS ( ^knots n -- ^r )
    {: k:^ s:n :}
    k KNOTS-FLAT @ REALS  s k KNOTS-DEGREE @ - 1+ cells + ;
 
@@ -247,7 +247,7 @@ private
    3 0 ?do nt idx i COORD i ORIGIN @ f- w f* d i cells + ! loop
    w d 3 cells + ! ;
 
-\ The m poles from idx on into row d.
+\ The m poles from idx on into the poles at d.
 : GATHER ( ^net n n ^r -- )
    {: nt:^ idx:n m:n d:^ :}
    m 0 ?do nt idx i + d i 4 * cells + LOAD loop ;
@@ -327,20 +327,20 @@ public
    {: k:^ nt:^ t:r :}
    nt NET-COUNT @ k POLES <> if E-POLE-COUNT throw then
    k t SPAN {: s:n u:r :}
-   k s FIRST-POLE  k KNOTS-DEGREE @ 1+  0 D-ROW {: idx:n m:n d:^ :}
+   k s FIRST-POLE  k KNOTS-DEGREE @ 1+  0 D-POLES {: idx:n m:n d:^ :}
    nt idx 0 1 m ORIGIN!  nt idx m d GATHER
-   d  k s SPAN-ROW  u  m 1- DE-BOOR
+   d  k s SPAN-KNOTS  u  m 1- DE-BOOR
    nt NET-RATIONAL @ {: rat:bool :}
    d rat POINT  d d 4 cells + rat TANGENT ;
 
 private
 
-\ Keeps the point and derivative at d as row a of R-ROW and V-ROW.
+\ Keeps the point and derivative at d as pole a of R-POLES and V-POLES.
 : KEEP ( ^r n -- )
    {: d:^ a:n :}
    4 0 ?do
-      d i CELL@ a 4 * i + R-ROW !
-      d 4 i + CELL@ a 4 * i + V-ROW !
+      d i CELL@ a 4 * i + R-POLES !
+      d 4 i + CELL@ a 4 * i + V-POLES !
    loop ;
 
 \ The v pass at v over span sv of kv on the m rows of the patch from pole
@@ -348,11 +348,11 @@ private
 \ derivative to KEEP.
 : V-PASS ( ^net ^knots n n n r -- )
    {: nt:^ kv:^ sv:n first:n m:n v:r :}
-   kv POLES  kv KNOTS-DEGREE @  0 D-ROW {: nv:n p:n d:^ :}
+   kv POLES  kv KNOTS-DEGREE @  0 D-POLES {: nv:n p:n d:^ :}
    nt first nv m p 1+ ORIGIN!
    m 0 ?do
       nt first i nv * + p 1+ d GATHER
-      d kv sv SPAN-ROW v p DE-BOOR  d i KEEP
+      d kv sv SPAN-KNOTS v p DE-BOOR  d i KEEP
    loop ;
 
 public
@@ -367,11 +367,11 @@ public
    ku u SPAN {: su:n uu:r :}  kv v SPAN {: sv:n vv:r :}
    ku su FIRST-POLE kv POLES *  kv sv FIRST-POLE + {: first:n :}
    nt kv sv first ku KNOTS-DEGREE @ 1+ vv V-PASS
-   ku su SPAN-ROW  ku KNOTS-DEGREE @ {: kn:^ p:n :}
-   0 R-ROW kn uu p DE-BOOR  0 V-ROW kn uu p DE-BOOR
+   ku su SPAN-KNOTS  ku KNOTS-DEGREE @ {: kn:^ p:n :}
+   0 R-POLES kn uu p DE-BOOR  0 V-POLES kn uu p DE-BOOR
    nt NET-RATIONAL @ {: rat:bool :}
-   0 R-ROW rat POINT
-   0 R-ROW 4 R-ROW rat TANGENT
-   0 R-ROW 0 V-ROW rat TANGENT ;
+   0 R-POLES rat POINT
+   0 R-POLES 4 R-POLES rat TANGENT
+   0 R-POLES 0 V-POLES rat TANGENT ;
 
 ;package
