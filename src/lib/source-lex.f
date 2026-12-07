@@ -21,8 +21,8 @@ private
 0 constant NO-ERROR
 $22 constant DQUOTE             \ the byte that closes a string literal
 
-0 constant ROW-BARE             \ FAM: an `EPRIM:` row
-1 constant ROW-PKG              \ FAM: an `EPPRIM:` row
+0 constant ENTRY-BARE          \ FAM: an `EPRIM:` entry
+1 constant ENTRY-PKG           \ FAM: an `EPPRIM:` entry
 
 \ partial: the tables possibly part made.
 ENUM tables released partial made ;ENUM
@@ -37,10 +37,10 @@ variable ERR-BYTE
 variable ERR-LINE
 variable ERR-COL
 variable HALTED                 \ a diagnostic ended the scan; expose no later token
-variable FAM                    \ family of the row being scanned
-\ current row field: offset, length, line, column
+variable FAM                    \ family of the entry being scanned
+\ current entry field: offset, length, line, column
 variable FOFF   variable FLEN   variable FLINE   variable FCOL
-variable R-BYTE variable R-LINE variable R-COL   \ opener site of the row being scanned
+variable R-BYTE variable R-LINE variable R-COL   \ opener site of the entry being scanned
 
 \ Each table is a vector the cell holds, NULL-PTR while it is not made.
 TYPED-VARIABLE KIND-V ^VEC:vector<n>
@@ -177,10 +177,10 @@ public
 
 1 constant WORD                 \ KIND@: whitespace-delimited word token
 2 constant COMMENT              \ KIND@: `( ... )` comment, body via CONTENT
-3 constant REGISTRY             \ KIND@: one complete primitive-axiom row
+3 constant REGISTRY             \ KIND@: one complete primitive-axiom entry
 
 1 constant BAD-STRING           \ ERROR-KIND@: a string literal has no closing quote or holds a bad escape
-2 constant MALFORMED-REGISTRY   \ ERROR-KIND@: a malformed primitive-axiom row
+2 constant MALFORMED-REGISTRY   \ ERROR-KIND@: a malformed primitive-axiom entry
 
 : COUNT ( -- n )
    TOK-N @ ;
@@ -232,9 +232,9 @@ public
 : ERROR-COL@ ( -- n )
    ERR-COL @ ;
 
-\ The opener of the row a MALFORMED-REGISTRY error stopped in.
-: ROW-LINE@ ( -- n ) R-LINE @ ;
-: ROW-COL@ ( -- n ) R-COL @ ;
+\ The opener of the entry a MALFORMED-REGISTRY error stopped in.
+: ENTRY-LINE@ ( -- n ) R-LINE @ ;
+: ENTRY-COL@ ( -- n ) R-COL @ ;
 
 \ `parse-name` and the engine token loop delimit on every byte at or below space.
 : ENGINE-DELIM? ( n -- bool )
@@ -324,18 +324,19 @@ private
    COMMENT CUR$ START @ START-LINE @ START-COL @
    BODY-A BODY-U >str ADD ;
 
-\ Primitive-axiom rows. The engine reads a row's name (and a package row's
-\ package) with `parse-name`, so a row may name a primitive `s"`, `c"`, `."`,
-\ `s\"`, `c\"`, `.\"`, `[']` or `[char]`, which a word-at-a-time lexer would
-\ read as a string opener or a parsing word. The engine's table
+\ Primitive-axiom entries. The engine reads an entry's name (and a package
+\ entry's package) with `parse-name`, so an entry may name a primitive `s"`,
+\ `c"`, `."`, `s\"`, `c\"`, `.\"`, `[']` or `[char]`, which a word-at-a-time
+\ lexer would read as a string opener or a parsing word. The engine's table
 \ (src/habu/prims.f) writes `EPRIM: name ... EPRIM;` and `EPPRIM: pkg name ...
 \ ECLOSE-PRIVATE`, and names a definer: `EPRIM: create EPRIM;` read word at a
 \ time defines `EPRIM;`. Fields are raw and share the engine delimiter rule. A
 \ body field is an atom, spelled `PE-...` or `;PE-...`, a flag, `ETRUSTED-ONLY`,
 \ `EIMMEDIATE` or `EFIXED-ABI`, or a `REF` clause, `REF` and the field after
-\ it. A complete row is one REGISTRY token spanning the row, at its opener,
-\ with empty CONTENT; a row with any other field is MALFORMED-REGISTRY at that
-\ field, and one the source ends inside at the source's end.
+\ it. A complete entry is one REGISTRY token spanning the entry, at its
+\ opener, with empty CONTENT; an entry with any other field is
+\ MALFORMED-REGISTRY at that field, and one the source ends inside at the
+\ source's end.
 
 : SKIP-RAW-WS ( -- )
    begin GAP? while ADV drop repeat ;
@@ -352,13 +353,13 @@ private
    begin INK? while ADV drop repeat
    POS @ FOFF @ - FLEN ! ;
 
-\ The family of the row an opener opens.
-: ROW-FAMILY ( str -- n )
-   s" EPPRIM:" STR:=CI if ROW-PKG exit then ROW-BARE ;
+\ The family of the entry an opener opens.
+: ENTRY-FAMILY ( str -- n )
+   s" EPPRIM:" STR:=CI if ENTRY-PKG exit then ENTRY-BARE ;
 
-\ A package row names its package before the primitive.
-: PKG-ROW? ( -- bool )
-   FAM @ ROW-PKG = ;
+\ A package entry names its package before the primitive.
+: PKG-ENTRY? ( -- bool )
+   FAM @ ENTRY-PKG = ;
 
 : MARK-BAD ( -- )
    MALFORMED-REGISTRY ERR-KIND !
@@ -367,12 +368,12 @@ private
    FCOL @ ERR-COL !
    true HALTED ! ;
 
-\ A header field names the primitive (and, for a package row, its package). An
-\ opener or a closer there is never a name: the row is missing its header.
+\ A header field names the primitive (and, for a package entry, its package). An
+\ opener or a closer there is never a name: the entry is missing its header.
 : HDR-BAD? ( -- bool )
    FLEN @ 0= if true exit then
-   F$ SOURCE-SYNTAX:ROW-OPENER? if true exit then
-   F$ SOURCE-SYNTAX:ROW-CLOSER? ;
+   F$ SOURCE-SYNTAX:ENTRY-OPENER? if true exit then
+   F$ SOURCE-SYNTAX:ENTRY-CLOSER? ;
 
 : HDR-FIELD ( -- )
    NEXT-FIELD
@@ -381,37 +382,37 @@ private
 : HDR ( -- )
    HDR-FIELD
    HALTED @ if exit then
-   PKG-ROW? if HDR-FIELD then ;
+   PKG-ENTRY? if HDR-FIELD then ;
 
-: ROW-BODY ( -- )
+: ENTRY-BODY ( -- )
    begin
       NEXT-FIELD
       FLEN @ 0= if MARK-BAD exit then
-      F$ SOURCE-SYNTAX:ROW-CLOSER? if exit then
-      F$ SOURCE-SYNTAX:ROW-REF? if
+      F$ SOURCE-SYNTAX:ENTRY-CLOSER? if exit then
+      F$ SOURCE-SYNTAX:ENTRY-REF? if
          NEXT-FIELD
       else
-         F$ SOURCE-SYNTAX:ROW-ATOM? 0= if MARK-BAD exit then
+         F$ SOURCE-SYNTAX:ENTRY-ATOM? 0= if MARK-BAD exit then
       then
    again ;
 
-: EMIT-ROW ( -- )
+: EMIT-ENTRY ( -- )
    REGISTRY SRC@ R-BYTE @ + POS @ R-BYTE @ - >str
    R-BYTE @ R-LINE @ R-COL @ SRC@ 0 >str ADD ;
 
 \ The opener field is already consumed; POS sits just past it.
-: SCAN-ROW ( n -- ) {: kind:n :}
+: SCAN-ENTRY ( n -- ) {: kind:n :}
    kind FAM !
    START @ R-BYTE !  START-LINE @ R-LINE !  START-COL @ R-COL !
    HDR
    HALTED @ if exit then
-   ROW-BODY
+   ENTRY-BODY
    HALTED @ if exit then
-   EMIT-ROW ;
+   EMIT-ENTRY ;
 
 \ After a body opener or `undefine` the engine consumes the next word as a parsed
 \ name and never executes it, so `: EPRIM: ( -- )` declares the opener rather
-\ than opening a row.
+\ than opening an entry.
 : NAMER? ( str -- bool ) {: s:str :}
    s SOURCE-SYNTAX:BODY-OPENER? if true exit then
    s s" undefine" STR:=CI ;
@@ -534,13 +535,13 @@ private
    CUR$ LOCAL? ;
 
 \ A group opener; named after `:` or `undefine`, it is a name. No local is
-\ spelled `{:`, nor a row opener, since a local's name ends before its `:`.
+\ spelled `{:`, nor an entry opener, since a local's name ends before its `:`.
 : GROUP-START? ( -- bool )
    CUR$ s" {:" STR:= 0= if false exit then
    NAME-POS? 0= ;
 
-: ROW-START? ( -- bool )
-   CUR$ SOURCE-SYNTAX:ROW-OPENER? 0= if false exit then
+: ENTRY-START? ( -- bool )
+   CUR$ SOURCE-SYNTAX:ENTRY-OPENER? 0= if false exit then
    NAME-POS? 0= ;
 
 \ A parsing keyword the engine runs reads the next token raw, so `['] (` opens no
@@ -604,8 +605,8 @@ private
 : SCAN-WORD ( -- )
    begin INK? while ADV drop repeat
    GROUP-START? if ADD-WORD GROUP exit then
-   ROW-START? if
-      CUR$ ROW-FAMILY SCAN-ROW
+   ENTRY-START? if
+      CUR$ ENTRY-FAMILY SCAN-ENTRY
       exit
    then
    PARSER-START? if ADD-WORD RAW-OPERAND exit then
@@ -717,7 +718,7 @@ public
 \ Token k is a word that takes the next whitespace-delimited token as its
 \ operand; the caller matched its spelling, so it is a plain word. Token k+1
 \ becomes that raw operand. When the scan read it as anything else (a comment,
-\ a string literal, a row, a print body, or a token past a dropped `\` line),
+\ a string literal, an entry, a print body, or a token past a dropped `\` line),
 \ or its spelling steered the scan of the token after it (`create char` names a
 \ word that takes nothing), the rest of the source is scanned again from the
 \ end of token k. Otherwise only the mark changes, so asking costs a span

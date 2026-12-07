@@ -30,7 +30,7 @@ $22 constant DQUOTE
 \ The fixtures are vectors RUN makes and frees.
 TYPED-VARIABLE LEX-B ^VEC:vector<u8>
 TYPED-VARIABLE BAD-B ^VEC:vector<u8>
-TYPED-VARIABLE ROW-B ^VEC:vector<u8>
+TYPED-VARIABLE SRC-B ^VEC:vector<u8>
 \ The drawn source and the tokens it holds, LEX-CELLS cells each.
 TYPED-VARIABLE GEN-B ^VEC:vector<u8>
 TYPED-VARIABLE WANT-V ^VEC:vector<n>
@@ -78,21 +78,22 @@ variable BIG-LEX-U
    s"  nope" BAD-B @ VEC:APPEND
    BAD-B @ FIX$ ;
 
-\ Rows are built byte-wise: a primitive can be NAMED `s"`, `s\"` or `."`, and
-\ writing those names as literals here would end this file's own strings.
-$28 constant ROW-LPAREN-C
+\ Fixture source is built byte-wise: a primitive can be NAMED `s"`, `s\"` or
+\ `."`, and writing those names as literals here would end this file's own
+\ strings.
+$28 constant LPAREN-C
 
-: ROW-RESET  ( -- )  ROW-B @ FIX-RESET ;
-: ROW+  ( str -- )  ROW-B @ VEC:APPEND ;
-: ROW-C+  ( n -- )  ROW-B @ FIX-C+ ;
-: ROW-Q  ( -- )  DQUOTE ROW-C+ ;
-: ROW-BS  ( -- )  92 ROW-C+ ;
-: ROW-NL  ( -- )  10 ROW-C+ ;
-: ROW$  ( -- str )  ROW-B @ FIX$ ;
+: SRC-RESET  ( -- )  SRC-B @ FIX-RESET ;
+: SRC+  ( str -- )  SRC-B @ VEC:APPEND ;
+: SRC-C+  ( n -- )  SRC-B @ FIX-C+ ;
+: SRC-Q  ( -- )  DQUOTE SRC-C+ ;
+: SRC-BS  ( -- )  92 SRC-C+ ;
+: SRC-NL  ( -- )  10 SRC-C+ ;
+: SRC$  ( -- str )  SRC-B @ FIX$ ;
 
-\ Scan a fixture that is exactly one row plus nothing else, so the whole fixture
-\ text is the expected REGISTRY token span.
-: LEX-ROW  ( -- )  ROW$ LINT-LEX:SOURCE ;
+\ Scan the built source. A fixture that is exactly one entry and nothing else is
+\ the whole span of the REGISTRY token it expects.
+: LEX-SRC  ( -- )  SRC$ LINT-LEX:SOURCE ;
 
 variable REGN
 variable REG-I
@@ -104,21 +105,21 @@ variable REG-I
    repeat
    REGN @ ;
 
-\ An exact length plus the opener and closer spelling pins the whole span: a row
-\ that closed early or late cannot have the right byte count.
-: ASSERT-ROW-SPAN  ( n n n -- ) {: k:n line:n len:n :}
+\ An exact length plus the opener and closer spelling pins the whole span: an
+\ entry that closed early or late cannot have the right byte count.
+: ASSERT-ENTRY-SPAN  ( n n n -- ) {: k:n line:n len:n :}
    k LINT-LEX:KIND@ LINT-LEX:REGISTRY ASSERT=
    k LINT-LEX:LINE@ line ASSERT=
    k LINT-LEX:COL@ 1 ASSERT=
    k LINT-LEX:TOKEN STR:LEN len ASSERT= ;
 
-: ASSERT-BARE-ROW  ( n n n -- ) {: k:n line:n len:n :}
-   k line len ASSERT-ROW-SPAN
+: ASSERT-BARE-ENTRY  ( n n n -- ) {: k:n line:n len:n :}
+   k line len ASSERT-ENTRY-SPAN
    k LINT-LEX:TOKEN s" EPRIM:" STR:STARTS-WITH? ASSERT
    k LINT-LEX:TOKEN s" EPRIM;" STR:ENDS-WITH? ASSERT ;
 
-: ASSERT-PKG-ROW  ( n n n -- ) {: k:n line:n len:n :}
-   k line len ASSERT-ROW-SPAN
+: ASSERT-PKG-ENTRY  ( n n n -- ) {: k:n line:n len:n :}
+   k line len ASSERT-ENTRY-SPAN
    k LINT-LEX:TOKEN s" EPPRIM:" STR:STARTS-WITH? ASSERT
    k LINT-LEX:TOKEN s" ECLOSE-PRIVATE" STR:ENDS-WITH? ASSERT ;
 
@@ -129,11 +130,11 @@ variable REG-I
    LINT-LEX:ERROR-LINE@ line ASSERT=
    LINT-LEX:ERROR-COL@ col ASSERT= ;
 
-: ASSERT-ONE-ROW  ( -- )
+: ASSERT-ONE-ENTRY  ( -- )
    LINT-LEX:ERROR? 0= ASSERT
    LINT-LEX:COUNT 1 ASSERT=
    0 LINT-LEX:KIND@ LINT-LEX:REGISTRY ASSERT=
-   0 LINT-LEX:TOKEN ROW$ ASSERT$ ;
+   0 LINT-LEX:TOKEN SRC$ ASSERT$ ;
 
 : INIT-BIG-LEX  ( -- )
    BIG-LEX-TOKENS 2 * {: cap:n :}
@@ -145,13 +146,13 @@ variable REG-I
    repeat drop ;
 
 : INIT-FIXTURES  ( -- )
-   FIX-NEW LEX-B !  FIX-NEW BAD-B !  FIX-NEW ROW-B !  FIX-NEW GEN-B !
+   FIX-NEW LEX-B !  FIX-NEW BAD-B !  FIX-NEW SRC-B !  FIX-NEW GEN-B !
    HEAP:ALLOCATOR 0 [type] n VEC:NEW WANT-V !
    INIT-LEX-FIX
    INIT-BIG-LEX ;
 
 : FREE-FIXTURES  ( -- )
-   LEX-B @ VEC:DELETE  BAD-B @ VEC:DELETE  ROW-B @ VEC:DELETE
+   LEX-B @ VEC:DELETE  BAD-B @ VEC:DELETE  SRC-B @ VEC:DELETE
    GEN-B @ VEC:DELETE  WANT-V @ VEC:DELETE ;
 
 \ ---- SOURCE against the tokens of drawn source -------------------------------
@@ -392,11 +393,11 @@ TYPED-VARIABLE LEX-RUN PROP:config
 \ a marked operand, and its closer is a plain word. After the `;` the `char` is
 \ the top-level keyword again. A group that never closes ends with the input.
 : TEST-LEXER-LOCAL-NAMES ( -- )
-   ROW-RESET
-   s" : F ( n -- n ) {: char ['] s" ROW+ ROW-Q
-   s"  :} char ['] s" ROW+ ROW-Q
-   s"  ; char X" ROW+
-   ROW$ LINT-LEX:SOURCE
+   SRC-RESET
+   s" : F ( n -- n ) {: char ['] s" SRC+ SRC-Q
+   s"  :} char ['] s" SRC+ SRC-Q
+   s"  ; char X" SRC+
+   SRC$ LINT-LEX:SOURCE
    LINT-LEX:ERROR? 0= ASSERT
    LINT-LEX:COUNT 14 ASSERT=
    3 LINT-LEX:TOKEN s" {:" ASSERT$        3 LINT-LEX:OPERAND? 0= ASSERT
@@ -463,11 +464,11 @@ TYPED-VARIABLE LEX-RUN PROP:config
    2 LINT-LEX:TOKEN s" x" ASSERT$         2 LINT-LEX:OPERAND? 0= ASSERT ;
 
 : TEST-ONE-ENGINE-DELIM ( n -- ) {: c:n :}
-   ROW-RESET
-   s" LEFT" ROW+  c ROW-C+
-   ROW-LPAREN-C ROW-C+  c ROW-C+  s" hidden )" ROW+
-   c ROW-C+  s" RIGHT" ROW+
-   LEX-ROW
+   SRC-RESET
+   s" LEFT" SRC+  c SRC-C+
+   LPAREN-C SRC-C+  c SRC-C+  s" hidden )" SRC+
+   c SRC-C+  s" RIGHT" SRC+
+   LEX-SRC
    LINT-LEX:ERROR? 0= ASSERT
    LINT-LEX:COUNT 3 ASSERT=
    0 LINT-LEX:TOKEN s" LEFT" ASSERT$
@@ -539,72 +540,72 @@ TYPED-VARIABLE LEX-RUN PROP:config
    6 LINT-LEX:TOKEN s" ;" ASSERT$ ;
 
 \ src/core/checker.f names primitives `s"`, `c"`, `."`, `s\"`, `c\"`, `.\"`, `[']`
-\ and `[char]`. The engine reads a row name with `parse-name`, so none of those
-\ names opens a string; a word-at-a-time lexer that thinks otherwise eats real
-\ source. Each row form gets all eight names, and the definition after the last
-\ row proves the scanner handed the source back.
-: EIGHT-BARE-ROWS$  ( -- str )
-   ROW-RESET
-   s" EPRIM: s" ROW+       ROW-Q            s"  PE-N EPRIM;" ROW+  ROW-NL
-   s" EPRIM: c" ROW+       ROW-Q            s"  PE-N EPRIM;" ROW+  ROW-NL
-   s" EPRIM: ." ROW+       ROW-Q            s"  PE-N EPRIM;" ROW+  ROW-NL
-   s" EPRIM: s" ROW+  ROW-BS ROW-Q          s"  PE-N EPRIM;" ROW+  ROW-NL
-   s" EPRIM: c" ROW+  ROW-BS ROW-Q          s"  PE-N EPRIM;" ROW+  ROW-NL
-   s" EPRIM: ." ROW+  ROW-BS ROW-Q          s"  PE-N EPRIM;" ROW+  ROW-NL
-   s" EPRIM: ['] PE-N EPRIM;" ROW+                               ROW-NL
-   s" EPRIM: [char] PE-N EPRIM;" ROW+                            ROW-NL
-   s" : AFTER dup ;" ROW+
-   ROW$ ;
+\ and `[char]`. The engine reads an entry's name with `parse-name`, so none of
+\ those names opens a string; a word-at-a-time lexer that thinks otherwise eats
+\ real source. Each entry form gets all eight names, and the definition after
+\ the last entry proves the scanner handed the source back.
+: EIGHT-BARE-ENTRIES$  ( -- str )
+   SRC-RESET
+   s" EPRIM: s" SRC+       SRC-Q            s"  PE-N EPRIM;" SRC+  SRC-NL
+   s" EPRIM: c" SRC+       SRC-Q            s"  PE-N EPRIM;" SRC+  SRC-NL
+   s" EPRIM: ." SRC+       SRC-Q            s"  PE-N EPRIM;" SRC+  SRC-NL
+   s" EPRIM: s" SRC+  SRC-BS SRC-Q          s"  PE-N EPRIM;" SRC+  SRC-NL
+   s" EPRIM: c" SRC+  SRC-BS SRC-Q          s"  PE-N EPRIM;" SRC+  SRC-NL
+   s" EPRIM: ." SRC+  SRC-BS SRC-Q          s"  PE-N EPRIM;" SRC+  SRC-NL
+   s" EPRIM: ['] PE-N EPRIM;" SRC+                               SRC-NL
+   s" EPRIM: [char] PE-N EPRIM;" SRC+                            SRC-NL
+   s" : AFTER dup ;" SRC+
+   SRC$ ;
 
-: EIGHT-PKG-ROWS$  ( -- str )
-   ROW-RESET
-   s" EPPRIM: PK s" ROW+       ROW-Q     s"  PE-N ECLOSE-PRIVATE" ROW+  ROW-NL
-   s" EPPRIM: PK c" ROW+       ROW-Q     s"  PE-N ECLOSE-PRIVATE" ROW+  ROW-NL
-   s" EPPRIM: PK ." ROW+       ROW-Q     s"  PE-N ECLOSE-PRIVATE" ROW+  ROW-NL
-   s" EPPRIM: PK s" ROW+  ROW-BS ROW-Q   s"  PE-N ECLOSE-PRIVATE" ROW+  ROW-NL
-   s" EPPRIM: PK c" ROW+  ROW-BS ROW-Q   s"  PE-N ECLOSE-PRIVATE" ROW+  ROW-NL
-   s" EPPRIM: PK ." ROW+  ROW-BS ROW-Q   s"  PE-N ECLOSE-PRIVATE" ROW+  ROW-NL
-   s" EPPRIM: PK ['] PE-N ECLOSE-PRIVATE" ROW+                    ROW-NL
-   s" EPPRIM: PK [char] PE-N ECLOSE-PRIVATE" ROW+                 ROW-NL
-   s" : AFTER drop ;" ROW+
-   ROW$ ;
+: EIGHT-PKG-ENTRIES$  ( -- str )
+   SRC-RESET
+   s" EPPRIM: PK s" SRC+       SRC-Q     s"  PE-N ECLOSE-PRIVATE" SRC+  SRC-NL
+   s" EPPRIM: PK c" SRC+       SRC-Q     s"  PE-N ECLOSE-PRIVATE" SRC+  SRC-NL
+   s" EPPRIM: PK ." SRC+       SRC-Q     s"  PE-N ECLOSE-PRIVATE" SRC+  SRC-NL
+   s" EPPRIM: PK s" SRC+  SRC-BS SRC-Q   s"  PE-N ECLOSE-PRIVATE" SRC+  SRC-NL
+   s" EPPRIM: PK c" SRC+  SRC-BS SRC-Q   s"  PE-N ECLOSE-PRIVATE" SRC+  SRC-NL
+   s" EPPRIM: PK ." SRC+  SRC-BS SRC-Q   s"  PE-N ECLOSE-PRIVATE" SRC+  SRC-NL
+   s" EPPRIM: PK ['] PE-N ECLOSE-PRIVATE" SRC+                    SRC-NL
+   s" EPPRIM: PK [char] PE-N ECLOSE-PRIVATE" SRC+                 SRC-NL
+   s" : AFTER drop ;" SRC+
+   SRC$ ;
 
-: TEST-ROW-QUOTE-NAMES ( -- )
-   EIGHT-BARE-ROWS$ LINT-LEX:SOURCE
+: TEST-ENTRY-QUOTE-NAMES ( -- )
+   EIGHT-BARE-ENTRIES$ LINT-LEX:SOURCE
    LINT-LEX:ERROR? 0= ASSERT
    LINT-LEX:COUNT 12 ASSERT=
    REG-COUNT 8 ASSERT=
-   0 1 21 ASSERT-BARE-ROW   1 2 21 ASSERT-BARE-ROW   2 3 21 ASSERT-BARE-ROW
-   3 4 22 ASSERT-BARE-ROW   4 5 22 ASSERT-BARE-ROW   5 6 22 ASSERT-BARE-ROW
-   6 7 22 ASSERT-BARE-ROW   7 8 25 ASSERT-BARE-ROW
+   0 1 21 ASSERT-BARE-ENTRY  1 2 21 ASSERT-BARE-ENTRY  2 3 21 ASSERT-BARE-ENTRY
+   3 4 22 ASSERT-BARE-ENTRY  4 5 22 ASSERT-BARE-ENTRY  5 6 22 ASSERT-BARE-ENTRY
+   6 7 22 ASSERT-BARE-ENTRY  7 8 25 ASSERT-BARE-ENTRY
    8 LINT-LEX:TOKEN s" :" ASSERT$      8 LINT-LEX:LINE@ 9 ASSERT=
    9 LINT-LEX:TOKEN s" AFTER" ASSERT$
    10 LINT-LEX:TOKEN s" dup" ASSERT$
    11 LINT-LEX:TOKEN s" ;" ASSERT$
-   EIGHT-PKG-ROWS$ LINT-LEX:SOURCE
+   EIGHT-PKG-ENTRIES$ LINT-LEX:SOURCE
    LINT-LEX:ERROR? 0= ASSERT
    LINT-LEX:COUNT 12 ASSERT=
    REG-COUNT 8 ASSERT=
-   0 1 33 ASSERT-PKG-ROW    1 2 33 ASSERT-PKG-ROW    2 3 33 ASSERT-PKG-ROW
-   3 4 34 ASSERT-PKG-ROW    4 5 34 ASSERT-PKG-ROW    5 6 34 ASSERT-PKG-ROW
-   6 7 34 ASSERT-PKG-ROW    7 8 37 ASSERT-PKG-ROW
+   0 1 33 ASSERT-PKG-ENTRY    1 2 33 ASSERT-PKG-ENTRY    2 3 33 ASSERT-PKG-ENTRY
+   3 4 34 ASSERT-PKG-ENTRY    4 5 34 ASSERT-PKG-ENTRY    5 6 34 ASSERT-PKG-ENTRY
+   6 7 34 ASSERT-PKG-ENTRY    7 8 37 ASSERT-PKG-ENTRY
    8 LINT-LEX:TOKEN s" :" ASSERT$      8 LINT-LEX:LINE@ 9 ASSERT=
    9 LINT-LEX:TOKEN s" AFTER" ASSERT$
    11 LINT-LEX:TOKEN s" ;" ASSERT$ ;
 
 \ Openers and closers spelled in a top-level comment or string body never reach
-\ the row scanner at all, so no registry token appears and the paren comment
+\ the entry scanner at all, so no registry token appears and the paren comment
 \ stays one COMMENT token.
-: FAKE-ROWS$  ( -- str )
-   ROW-RESET
-   ROW-BS  s"  EPRIM: FAKE EPRIM;" ROW+  ROW-NL
-   s" ( EPPRIM: PK FAKE2 ECLOSE-PRIVATE )" ROW+  ROW-NL
-   s" : HOLDER s" ROW+  ROW-Q  s"  EPRIM: FAKE3 EPRIM;" ROW+  ROW-Q
-   s"  drop ;" ROW+
-   ROW$ ;
+: FAKE-ENTRIES$  ( -- str )
+   SRC-RESET
+   SRC-BS  s"  EPRIM: FAKE EPRIM;" SRC+  SRC-NL
+   s" ( EPPRIM: PK FAKE2 ECLOSE-PRIVATE )" SRC+  SRC-NL
+   s" : HOLDER s" SRC+  SRC-Q  s"  EPRIM: FAKE3 EPRIM;" SRC+  SRC-Q
+   s"  drop ;" SRC+
+   SRC$ ;
 
-: TEST-ROW-FAKE-IN-COMMENT-AND-STRING ( -- )
-   FAKE-ROWS$ LINT-LEX:SOURCE
+: TEST-ENTRY-FAKE-IN-COMMENT-AND-STRING ( -- )
+   FAKE-ENTRIES$ LINT-LEX:SOURCE
    LINT-LEX:ERROR? 0= ASSERT
    REG-COUNT 0 ASSERT=
    LINT-LEX:COUNT 6 ASSERT=
@@ -616,59 +617,59 @@ TYPED-VARIABLE LEX-RUN PROP:config
    5 LINT-LEX:TOKEN s" ;" ASSERT$ ;
 
 \ Forth is case-insensitive, so the engine executes every spelling below.
-: TEST-ROW-CASE-FOLD ( -- )
-   ROW-RESET  s" eprim: foo PE-N EpRiM;" ROW+
-   LEX-ROW  ASSERT-ONE-ROW
-   ROW-RESET  s" EpPrIm: pk foo PE-N EcLoSe-PrIvAtE" ROW+
-   LEX-ROW  ASSERT-ONE-ROW
-   ROW-RESET  s" EPPRIM: PK FOO PE-N eclose-private" ROW+
-   LEX-ROW  ASSERT-ONE-ROW ;
+: TEST-ENTRY-CASE-FOLD ( -- )
+   SRC-RESET  s" eprim: foo PE-N EpRiM;" SRC+
+   LEX-SRC  ASSERT-ONE-ENTRY
+   SRC-RESET  s" EpPrIm: pk foo PE-N EcLoSe-PrIvAtE" SRC+
+   LEX-SRC  ASSERT-ONE-ENTRY
+   SRC-RESET  s" EPPRIM: PK FOO PE-N eclose-private" SRC+
+   LEX-SRC  ASSERT-ONE-ENTRY ;
 
 \ A header field names the primitive, so an opener or a closer standing there
 \ means the header is missing. Every case reports the header field it rejects,
-\ and the scan stops with no token from the row or after it.
-: TEST-ROW-BAD-HEADER ( -- )
-   ROW-RESET  s" EPRIM: EPRIM: PE-N EPRIM;" ROW+
-   LEX-ROW  7 1 8 ASSERT-BAD-AT  LINT-LEX:COUNT 0 ASSERT=
-   ROW-RESET  s" EPRIM: EPRIM;" ROW+
-   LEX-ROW  7 1 8 ASSERT-BAD-AT  LINT-LEX:COUNT 0 ASSERT=
-   ROW-RESET  s" EPPRIM: ECLOSE-PRIVATE FOO PE-N ECLOSE-PRIVATE" ROW+
-   LEX-ROW  8 1 9 ASSERT-BAD-AT  LINT-LEX:COUNT 0 ASSERT=
-   ROW-RESET  s" EPPRIM: PK ECLOSE-PRIVATE" ROW+
-   LEX-ROW  11 1 12 ASSERT-BAD-AT  LINT-LEX:COUNT 0 ASSERT= ;
+\ and the scan stops with no token from the entry or after it.
+: TEST-ENTRY-BAD-HEADER ( -- )
+   SRC-RESET  s" EPRIM: EPRIM: PE-N EPRIM;" SRC+
+   LEX-SRC  7 1 8 ASSERT-BAD-AT  LINT-LEX:COUNT 0 ASSERT=
+   SRC-RESET  s" EPRIM: EPRIM;" SRC+
+   LEX-SRC  7 1 8 ASSERT-BAD-AT  LINT-LEX:COUNT 0 ASSERT=
+   SRC-RESET  s" EPPRIM: ECLOSE-PRIVATE FOO PE-N ECLOSE-PRIVATE" SRC+
+   LEX-SRC  8 1 9 ASSERT-BAD-AT  LINT-LEX:COUNT 0 ASSERT=
+   SRC-RESET  s" EPPRIM: PK ECLOSE-PRIVATE" SRC+
+   LEX-SRC  11 1 12 ASSERT-BAD-AT  LINT-LEX:COUNT 0 ASSERT= ;
 
-\ The diagnostic names the token the rule rejects and the row's opener; the
-\ tokens before the row survive while nothing at or after it is exposed.
-: LATE-BAD-ROW$  ( -- str )
-   ROW-RESET
-   s" : FIRST dup ;" ROW+  ROW-NL
-   s"    EPRIM: EPRIM;" ROW+  ROW-NL
-   s" : NEVER-SEEN drop ;" ROW+
-   ROW$ ;
+\ The diagnostic names the token the rule rejects and the entry's opener; the
+\ tokens before the entry survive while nothing at or after it is exposed.
+: LATE-BAD-ENTRY$  ( -- str )
+   SRC-RESET
+   s" : FIRST dup ;" SRC+  SRC-NL
+   s"    EPRIM: EPRIM;" SRC+  SRC-NL
+   s" : NEVER-SEEN drop ;" SRC+
+   SRC$ ;
 
-: TEST-ROW-DIAGNOSTIC-SPAN ( -- )
-   LATE-BAD-ROW$ LINT-LEX:SOURCE
+: TEST-ENTRY-DIAGNOSTIC-SPAN ( -- )
+   LATE-BAD-ENTRY$ LINT-LEX:SOURCE
    24 2 11 ASSERT-BAD-AT
-   LINT-LEX:ROW-LINE@ 2 ASSERT=  LINT-LEX:ROW-COL@ 4 ASSERT=
+   LINT-LEX:ENTRY-LINE@ 2 ASSERT=  LINT-LEX:ENTRY-COL@ 4 ASSERT=
    LINT-LEX:COUNT 4 ASSERT=
    0 LINT-LEX:TOKEN s" :" ASSERT$
    1 LINT-LEX:TOKEN s" FIRST" ASSERT$
    3 LINT-LEX:TOKEN s" ;" ASSERT$ ;
 
 \ After one of these the engine consumes the next word as a parsed name and never
-\ executes it, so `: EPRIM: ( -- )` declares the opener instead of opening a
-\ row, which would swallow the source up to the closer.
+\ executes it, so `: EPRIM: ( -- )` declares the opener instead of opening an
+\ entry, which would swallow the source up to the closer.
 : DEFINER-POSITION$  ( -- str )
-   ROW-RESET
-   s" : EPRIM: dup ;" ROW+  ROW-NL
-   s" : EPPRIM: drop ;" ROW+  ROW-NL
-   s" ' EPRIM: : A drop ;" ROW+  ROW-NL
-   s" : C undefine EPRIM: ;" ROW+  ROW-NL
-   s" : D ['] EPRIM: drop ;" ROW+  ROW-NL
-   s" : LAST over ;" ROW+
-   ROW$ ;
+   SRC-RESET
+   s" : EPRIM: dup ;" SRC+  SRC-NL
+   s" : EPPRIM: drop ;" SRC+  SRC-NL
+   s" ' EPRIM: : A drop ;" SRC+  SRC-NL
+   s" : C undefine EPRIM: ;" SRC+  SRC-NL
+   s" : D ['] EPRIM: drop ;" SRC+  SRC-NL
+   s" : LAST over ;" SRC+
+   SRC$ ;
 
-: TEST-ROW-DEFINER-POSITION ( -- )
+: TEST-ENTRY-DEFINER-POSITION ( -- )
    DEFINER-POSITION$ LINT-LEX:SOURCE
    LINT-LEX:ERROR? 0= ASSERT
    REG-COUNT 0 ASSERT=
@@ -681,10 +682,10 @@ TYPED-VARIABLE LEX-RUN PROP:config
    27 LINT-LEX:TOKEN s" over" ASSERT$
    28 LINT-LEX:TOKEN s" ;" ASSERT$ ;
 
-: TEST-ROW-REUSE-AFTER-ERROR ( -- )
-   ROW-RESET  s" EPRIM: FOO PE-N PE-IN" ROW+
-   LEX-ROW  21 1 22 ASSERT-BAD-AT
-   EIGHT-BARE-ROWS$ LINT-LEX:SOURCE
+: TEST-ENTRY-REUSE-AFTER-ERROR ( -- )
+   SRC-RESET  s" EPRIM: FOO PE-N PE-IN" SRC+
+   LEX-SRC  21 1 22 ASSERT-BAD-AT
+   EIGHT-BARE-ENTRIES$ LINT-LEX:SOURCE
    LINT-LEX:ERROR? 0= ASSERT
    LINT-LEX:ERROR-KIND@ 0 ASSERT=
    LINT-LEX:ERROR-BYTE@ 0 ASSERT=
@@ -695,74 +696,75 @@ TYPED-VARIABLE LEX-RUN PROP:config
    11 LINT-LEX:TOKEN s" ;" ASSERT$ ;
 
 \ The engine's table (src/habu/prims.f) writes `EPRIM: name ... EPRIM;` and
-\ `EPPRIM: pkg name ... ECLOSE-PRIVATE`, and its opener parses the name, so a
-\ row named `create` or `:` is a row: neither name defines the closer after it.
-\ The definition after the rows proves the scanner handed the source back.
-: DEFINER-NAMED-ROWS$  ( -- str )
-   ROW-RESET
-   s" EPRIM: create EPRIM;" ROW+  ROW-NL
-   s" EPRIM: : EPRIM;" ROW+  ROW-NL
-   s" EPPRIM: PK create ECLOSE-PRIVATE" ROW+  ROW-NL
-   s" EPPRIM: PK : PE-N PE-OUT ECLOSE-PRIVATE" ROW+  ROW-NL
-   s" : AFTER dup ;" ROW+
-   ROW$ ;
+\ `EPPRIM: pkg name ... ECLOSE-PRIVATE`, and its opener parses the name, so an
+\ entry named `create` or `:` is an entry: neither name defines the closer after
+\ it. The definition after the entries proves the scanner handed the source
+\ back.
+: DEFINER-NAMED-ENTRIES$  ( -- str )
+   SRC-RESET
+   s" EPRIM: create EPRIM;" SRC+  SRC-NL
+   s" EPRIM: : EPRIM;" SRC+  SRC-NL
+   s" EPPRIM: PK create ECLOSE-PRIVATE" SRC+  SRC-NL
+   s" EPPRIM: PK : PE-N PE-OUT ECLOSE-PRIVATE" SRC+  SRC-NL
+   s" : AFTER dup ;" SRC+
+   SRC$ ;
 
-: TEST-ROW-DEFINER-NAMES ( -- )
-   DEFINER-NAMED-ROWS$ LINT-LEX:SOURCE
+: TEST-ENTRY-DEFINER-NAMES ( -- )
+   DEFINER-NAMED-ENTRIES$ LINT-LEX:SOURCE
    LINT-LEX:ERROR? 0= ASSERT
    LINT-LEX:COUNT 8 ASSERT=
    REG-COUNT 4 ASSERT=
-   0 1 20 ASSERT-ROW-SPAN  0 LINT-LEX:TOKEN s" EPRIM: create EPRIM;" ASSERT$
-   1 2 15 ASSERT-ROW-SPAN  1 LINT-LEX:TOKEN s" EPRIM: : EPRIM;" ASSERT$
-   2 3 32 ASSERT-ROW-SPAN
+   0 1 20 ASSERT-ENTRY-SPAN  0 LINT-LEX:TOKEN s" EPRIM: create EPRIM;" ASSERT$
+   1 2 15 ASSERT-ENTRY-SPAN  1 LINT-LEX:TOKEN s" EPRIM: : EPRIM;" ASSERT$
+   2 3 32 ASSERT-ENTRY-SPAN
    2 LINT-LEX:TOKEN s" EPPRIM: PK create ECLOSE-PRIVATE" ASSERT$
-   3 4 39 ASSERT-ROW-SPAN
+   3 4 39 ASSERT-ENTRY-SPAN
    3 LINT-LEX:TOKEN s" EPPRIM: PK : PE-N PE-OUT ECLOSE-PRIVATE" ASSERT$
    4 LINT-LEX:TOKEN s" :" ASSERT$      4 LINT-LEX:LINE@ 5 ASSERT=
    5 LINT-LEX:TOKEN s" AFTER" ASSERT$
    7 LINT-LEX:TOKEN s" ;" ASSERT$ ;
 
-\ A row the source ends inside is malformed at the source's end.
-: TEST-ROW-UNCLOSED ( -- )
-   ROW-RESET  s" EPRIM: FOO PE-N" ROW+
-   LEX-ROW  15 1 16 ASSERT-BAD-AT  LINT-LEX:COUNT 0 ASSERT=
-   ROW-RESET  s" EPPRIM: PK FOO PE-N" ROW+
-   LEX-ROW  19 1 20 ASSERT-BAD-AT  LINT-LEX:COUNT 0 ASSERT=
-   ROW-RESET  s" EPRIM:" ROW+
-   LEX-ROW  6 1 7 ASSERT-BAD-AT  LINT-LEX:COUNT 0 ASSERT=
-   ROW-RESET  s" EPPRIM: PK" ROW+
-   LEX-ROW  10 1 11 ASSERT-BAD-AT  LINT-LEX:COUNT 0 ASSERT= ;
+\ An entry the source ends inside is malformed at the source's end.
+: TEST-ENTRY-UNCLOSED ( -- )
+   SRC-RESET  s" EPRIM: FOO PE-N" SRC+
+   LEX-SRC  15 1 16 ASSERT-BAD-AT  LINT-LEX:COUNT 0 ASSERT=
+   SRC-RESET  s" EPPRIM: PK FOO PE-N" SRC+
+   LEX-SRC  19 1 20 ASSERT-BAD-AT  LINT-LEX:COUNT 0 ASSERT=
+   SRC-RESET  s" EPRIM:" SRC+
+   LEX-SRC  6 1 7 ASSERT-BAD-AT  LINT-LEX:COUNT 0 ASSERT=
+   SRC-RESET  s" EPPRIM: PK" SRC+
+   LEX-SRC  10 1 11 ASSERT-BAD-AT  LINT-LEX:COUNT 0 ASSERT= ;
 
-\ A row ends at the first closer of either kind, whichever row it opened, and
-\ the closer after it is a word of the source again.
-: TEST-ROW-EITHER-CLOSER ( -- )
-   ROW-RESET  s" EPRIM: FOO PE-N ECLOSE-PRIVATE EPRIM;" ROW+
-   LEX-ROW
+\ An entry ends at the first closer of either kind, whichever entry it opened,
+\ and the closer after it is a word of the source again.
+: TEST-ENTRY-EITHER-CLOSER ( -- )
+   SRC-RESET  s" EPRIM: FOO PE-N ECLOSE-PRIVATE EPRIM;" SRC+
+   LEX-SRC
    LINT-LEX:ERROR? 0= ASSERT
    LINT-LEX:COUNT 2 ASSERT=
-   0 1 30 ASSERT-ROW-SPAN
+   0 1 30 ASSERT-ENTRY-SPAN
    0 LINT-LEX:TOKEN s" EPRIM: FOO PE-N ECLOSE-PRIVATE" ASSERT$
    1 LINT-LEX:KIND@ LINT-LEX:WORD ASSERT=  1 LINT-LEX:TOKEN s" EPRIM;" ASSERT$
-   ROW-RESET  s" EPPRIM: PK FOO PE-N EPRIM; ECLOSE-PRIVATE" ROW+
-   LEX-ROW
+   SRC-RESET  s" EPPRIM: PK FOO PE-N EPRIM; ECLOSE-PRIVATE" SRC+
+   LEX-SRC
    LINT-LEX:ERROR? 0= ASSERT
    LINT-LEX:COUNT 2 ASSERT=
-   0 1 26 ASSERT-ROW-SPAN
+   0 1 26 ASSERT-ENTRY-SPAN
    0 LINT-LEX:TOKEN s" EPPRIM: PK FOO PE-N EPRIM;" ASSERT$
    1 LINT-LEX:KIND@ LINT-LEX:WORD ASSERT=
    1 LINT-LEX:TOKEN s" ECLOSE-PRIVATE" ASSERT$ ;
 
 \ A REF clause is `REF` and the token after it, so a closer there is its
-\ operand and the row closes at the second closer.
-: TEST-ROW-REF-OPERAND ( -- )
-   ROW-RESET  s" EPRIM: FOO PE-N REF EPRIM; EPRIM;" ROW+
-   LEX-ROW  ASSERT-ONE-ROW ;
+\ operand and the entry closes at the second closer.
+: TEST-ENTRY-REF-OPERAND ( -- )
+   SRC-RESET  s" EPRIM: FOO PE-N REF EPRIM; EPRIM;" SRC+
+   LEX-SRC  ASSERT-ONE-ENTRY ;
 
-\ A row body holds only atoms and REF clauses: a parsing word there makes the
-\ row malformed.
-: TEST-ROW-PARSER-IN-BODY ( -- )
-   ROW-RESET  s" EPRIM: FOO postpone EPRIM; PE-N EPRIM;" ROW+
-   LEX-ROW  11 1 12 ASSERT-BAD-AT  LINT-LEX:COUNT 0 ASSERT= ;
+\ An entry body holds only atoms and REF clauses: a parsing word there makes the
+\ entry malformed.
+: TEST-ENTRY-PARSER-IN-BODY ( -- )
+   SRC-RESET  s" EPRIM: FOO postpone EPRIM; PE-N EPRIM;" SRC+
+   LEX-SRC  11 1 12 ASSERT-BAD-AT  LINT-LEX:COUNT 0 ASSERT= ;
 
 : TEST-BIG-LEXER  ( -- )
    BIG-LEX$ LINT-LEX:SOURCE
@@ -787,18 +789,18 @@ TYPED-VARIABLE LEX-RUN PROP:config
    TEST-LEXER-UNTERM-QUOTE
    TEST-LEXER-REUSE-AFTER-ERROR
    TEST-LEXER-RELEASE
-   TEST-ROW-QUOTE-NAMES
-   TEST-ROW-FAKE-IN-COMMENT-AND-STRING
-   TEST-ROW-CASE-FOLD
-   TEST-ROW-BAD-HEADER
-   TEST-ROW-DIAGNOSTIC-SPAN
-   TEST-ROW-DEFINER-POSITION
-   TEST-ROW-REUSE-AFTER-ERROR
-   TEST-ROW-DEFINER-NAMES
-   TEST-ROW-UNCLOSED
-   TEST-ROW-EITHER-CLOSER
-   TEST-ROW-REF-OPERAND
-   TEST-ROW-PARSER-IN-BODY
+   TEST-ENTRY-QUOTE-NAMES
+   TEST-ENTRY-FAKE-IN-COMMENT-AND-STRING
+   TEST-ENTRY-CASE-FOLD
+   TEST-ENTRY-BAD-HEADER
+   TEST-ENTRY-DIAGNOSTIC-SPAN
+   TEST-ENTRY-DEFINER-POSITION
+   TEST-ENTRY-REUSE-AFTER-ERROR
+   TEST-ENTRY-DEFINER-NAMES
+   TEST-ENTRY-UNCLOSED
+   TEST-ENTRY-EITHER-CLOSER
+   TEST-ENTRY-REF-OPERAND
+   TEST-ENTRY-PARSER-IN-BODY
    TEST-BIG-LEXER
    FREE-FIXTURES
    s" source-lex-test: ok (" type TEST-N @ 1- FMT:.INT s"  assertions)" type cr ;

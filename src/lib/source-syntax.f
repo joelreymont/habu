@@ -58,22 +58,22 @@ public
    s s" ;match" STR:=CI if STR:TRUE exit then
    s s" ;]" STR:= ;
 
-: ROW-OPENER? ( str -- bool ) {: s:str :}
+: ENTRY-OPENER? ( str -- bool ) {: s:str :}
    s s" EPRIM:" STR:=CI if STR:TRUE exit then
    s s" EPPRIM:" STR:=CI ;
 
-\ Both closers write the open row, so either ends a row of either family.
-: ROW-CLOSER? ( str -- bool ) {: s:str :}
+\ Both closers write the open entry, so either ends an entry of either family.
+: ENTRY-CLOSER? ( str -- bool ) {: s:str :}
    s s" EPRIM;" STR:=CI if STR:TRUE exit then
    s s" ECLOSE-PRIVATE" STR:=CI ;
 
-: ROW-ATOM? ( str -- bool ) {: s:str :}
+: ENTRY-ATOM? ( str -- bool ) {: s:str :}
    s STR:LEN 3 >= if s STR:DATA 3 >str s" PE-" STR:=CI if STR:TRUE exit then then
    s STR:LEN 4 >= if s STR:DATA 4 >str s" ;PE-" STR:=CI if STR:TRUE exit then then
    s s" ETRUSTED-ONLY" STR:=CI if STR:TRUE exit then
    s s" EIMMEDIATE" STR:=CI if STR:TRUE exit then
    s s" EFIXED-ABI" STR:=CI ;
 
-: ROW-REF? ( str -- bool ) s" REF" STR:=CI ;
+: ENTRY-REF? ( str -- bool ) s" REF" STR:=CI ;
 
 ;package
