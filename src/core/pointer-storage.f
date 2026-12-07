@@ -34,7 +34,7 @@ $3820 constant DATUM-CELL
 \ before it ends: an address where data ends lies in that data's extent.
 : ALIGN-APART ( -- ) 1 allot align ;
 global
-\ Starts a nameless row at top level, an extent of its own up to the next
+\ Starts a nameless datum at top level, an extent of its own up to the next
 \ definition or datum; its scratch first cell links the datums from DATUM-CELL.
 : datum ( -- )
    POINTER-STORAGE:ALIGN-APART here CELL-VIEW {: at:^ :}

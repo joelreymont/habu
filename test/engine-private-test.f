@@ -73,8 +73,8 @@ s\" : EPV-TWO ( -- n ) 2 ;\ns\q EPV-TWO\q s\q -- n n\q trust-decl\n: EPV-USE ( -
    s" error[E-UNDEFINED]: cannot find word `trust-decl`" ENGINE-PRIVATE:TCE-REJECTS
 s\" : EPV-ONE ( -- n ) 1 ;\ns\q EPV-ONE\q s\q -- n n\q trust-raw"
    s" error[E-UNDEFINED]: cannot find word `trust-raw`" ENGINE-PRIVATE:TCE-REJECTS
-s\" : EPV-ROW ( -- bool ) s\q EPV-ONE\q s\q -- n n\q CHECK:ROW-DECLARED ;"
-   s" error[E-UNDEFINED]: cannot find word `CHECK:ROW-DECLARED`" ENGINE-PRIVATE:TCE-REJECTS
+s\" : EPV-ROW ( -- bool ) s\q EPV-ONE\q s\q -- n n\q CHECK:TRUST-DECLARED ;"
+   s" error[E-UNDEFINED]: cannot find word `CHECK:TRUST-DECLARED`" ENGINE-PRIVATE:TCE-REJECTS
 
 \ TRUST-DECL's row registrar and its outcome probes are private too.
 s\" NULL-PTR 5 s\q -- n\q TRUST-DECL-ROW ."

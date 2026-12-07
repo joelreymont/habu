@@ -122,8 +122,8 @@ BODY-TEXT:BASE-CELL RESERVED-PTR-U8-CELL BODY-BASE
 
 
 \ Appends sym's tags at REJECTION:TEXT-LEN, after the effect FACTS-SAME? left
-\ in REJECTION:TEXT. A kept `parses:` row's tag carries CTL-PARSES, so the
-\ flag's own tag is left out.
+\ in REJECTION:TEXT. A kept `parses:` declaration's tag carries CTL-PARSES, so
+\ the flag's own tag is left out.
 : FACTS-TAGS ( n -- )
    {: sym:n :}
    sym PROW-FIND {: cnt:n t:str kept:bool :}
@@ -219,9 +219,9 @@ BODY-TEXT:BASE-CELL RESERVED-PTR-U8-CELL BODY-BASE
 variable RAW-REG
 variable DECL-REG
 variable DEFCAST-REG
-variable ROW-REG
+variable TRUST-REG
 CAST: REG-XT ( n -- [ str str -- ] )
-CAST: ROW-XT ( n -- [ str str -- bool ] )
+CAST: TRUST-XT ( n -- [ str str -- bool ] )
 
 
 \ The raw registrar's field entry: a created word or constant takes its text
@@ -253,11 +253,11 @@ CAST: ROW-XT ( n -- [ str str -- bool ] )
    sym FACTS-TEXT? if REJECTION:TEXT REJECTION:TEXT-LEN @ >str CK-CLOSED-IX @ FACTS!
    else NULL-PTR 0 >str CK-CLOSED-IX @ FIND-FACTS! then ;
 
-\ Declares a TRUSTED: definition's row NAME SIG as DECLARED does and answers
+\ Declares a TRUSTED: definition's NAME SIG as DECLARED does and answers
 \ whether the checker rejected it.
-: ROW-DECLARED ( str str -- bool )
+: TRUST-DECLARED ( str str -- bool )
    {: ns:str ss:str :}
-   ns ss ROW-REG @ ROW-XT execute {: rejected:bool :}
+   ns ss TRUST-REG @ TRUST-XT execute {: rejected:bool :}
    ns PENDING-FACTS
    rejected ;
 
@@ -687,8 +687,8 @@ private
    first 1 - {: k:n :}
    sym k MORE-EFFECTS? {: more:bool :}
    more  sym NORET-CREATES@ 0 <>  and if RES-FALSE exit then
-   sym k EFFECTS-SAY? 0= if s" a row" sym EFFECTS-UNSAID then
-   sym k PE-EFF@ FACTS-SAME-AT? 0= if s" a row" sym EFFECTS-UNSAID then
+   sym k EFFECTS-SAY? 0= if s" the first effect" sym EFFECTS-UNSAID then
+   sym k PE-EFF@ FACTS-SAME-AT? 0= if s" the first effect" sym EFFECTS-UNSAID then
    sym FACTS-TAGS
    RQM @ 0 <> if s" the tags" sym EFFECTS-UNSAID then
    more 0= if RES-TRUE exit then
@@ -728,7 +728,7 @@ private
 CHECKER-REG:DECLARATIONS CHECKER-OWNER-ABI:RAW-OFF + CELL-VIEW @ RAW-REG xt!
 CHECKER-REG:DECLARATIONS CHECKER-OWNER-ABI:EFFECT-OFF + CELL-VIEW @ DECL-REG xt!
 CHECKER-REG:DECLARATIONS CHECKER-OWNER-ABI:CAST-OFF + CELL-VIEW @ DEFCAST-REG xt!
-CHECKER-REG:DECLARATIONS CHECKER-OWNER-ABI:TRUST-DECL-OFF + CELL-VIEW @ ROW-REG xt!
+CHECKER-REG:DECLARATIONS CHECKER-OWNER-ABI:TRUST-DECL-OFF + CELL-VIEW @ TRUST-REG xt!
 ' RAW-DECLARED CHECKER-REG:DECLARATIONS CHECKER-OWNER-ABI:RAW-OFF + xt!
 ' DECLARED CHECKER-REG:DECLARATIONS CHECKER-OWNER-ABI:EFFECT-OFF + xt!
 ' DEFERRED CHECKER-REG:DECLARATIONS CHECKER-OWNER-ABI:DEFER-OFF + xt!
