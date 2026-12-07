@@ -139,7 +139,7 @@ HB-TARGET-WINDOWS? 0= [if]
    ERR-FD @ >FD s" x" UNTIL-AT @ WRITE-FULL-UNTIL ;
 
 \ A descriptor already nonblocking remains nonblocking. An expired request
-\ writes nothing; an empty request has no transfer to time out.
+\ still tries its write; an empty request has no transfer to time out.
 : BOUNDED-EDGES ( -- )
    FD:PIPE-PAIR {: r:fd w:fd :}
    w FD-FLAGS {: flags:n :}
@@ -150,13 +150,14 @@ HB-TARGET-WINDOWS? 0= [if]
    SMALL $ STR:DATA 3 >str s" abc" T$=
    w FD>N ERR-FD !
    mono-ns 1- UNTIL-AT !
-   [: UNTIL-EXPIRED ;] E-FS-TIMEOUT TTHROWSQ
+   [: UNTIL-EXPIRED ;] 0 TTHROWSQ
    [: UNTIL-NEGATIVE ;] E-SPAN-LENGTH TTHROWSQ
    w s" " UNTIL-AT @ WRITE-FULL-UNTIL
-   r 0 >MS PROCESS:POLL-IN COUNT>N 0 T=
    w FD>N 4 flags fcntl 0 T=
-   r FD>N close
-   w FD>N close ;
+   w FD>N close
+   r SMALL 1 TAKE READ-EXACT OUTCOME FULL-MARK T=
+   SMALL $ STR:DATA 1 >str s" x" T$=
+   r FD>N close ;
 [then]
 HB-TARGET-WINDOWS? [if]
 : BOUNDED-EDGES ( -- ) ;

@@ -219,7 +219,6 @@ private
 : SEND-ALL-UNTIL ( fd str n -- )
    {: f:fd src:str deadline:n :}
    0 begin dup src STR:LEN < while
-      mono-ns deadline >= if E-FS-TIMEOUT throw then
       dup {: done:n :}
       f src done deadline SEND-UNTIL +
    repeat drop ;
