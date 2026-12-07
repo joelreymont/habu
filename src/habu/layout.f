@@ -649,7 +649,9 @@ public
 $4340 constant BASE-CELL     \ the block's address
 $4348 constant CAP-CELL      \ the capacity in items
 $4350 constant COUNT-CELL    \ the items held
+private
 $4358 constant EFFECT-CELL   \ the effect's schema node, read for the signature
+public
 $4360 constant LOCALS-CELL   \ the LOCAL items so far: the next one's index
 5 constant ITEM-CELLS        \ cells per item
 0 constant KIND

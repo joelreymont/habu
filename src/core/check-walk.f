@@ -6,6 +6,7 @@
 $100 constant GENR-SIG-CAP
 
 package CHECK
+EXPORT BODY-ITEMS:EFFECT-CELL
 EXPORT TFAM:EFFECT-ROWS-ON
 EXPORT TFAM:EFFECT-TYPE
 EXPORT TFAM:TFAM-GENERATOR
@@ -269,7 +270,7 @@ EXPORT TFAM:TFL-VPADS
    \ Read before an identity arm takes the token (`create` keeps its axiom). Only
    \ a call that runs when the word runs gives facts: an admitted immediate does not.
    TSTART @ s STR:LEN POSTPONED-REC NULL-PTR <>
-   data-base BODY-ITEMS:EFFECT-CELL + @ 0 <>  and {: built:bool :}
+   data-base EFFECT-CELL + @ 0 <>  and {: built:bool :}
    s TOK-SYM @ IMM-READS 0 <  POST-ON @ 0 <>  or  built or IF
       TOK-SYM @ CTL-INHERITED-SYM INHSET @ or INHSET !
    THEN
@@ -526,7 +527,7 @@ EXPORT CHECKER-PREFLIGHT:BODY-TOK?
 \ for a text token (REC NULL-PTR); never for an item of a `define-word` body.
 : CALL-IMM? ( ^n -- bool ) {: rec:^ :}
    rec NULL-PTR = IF TKF TKFU @ >str BODY-TOK? EXIT THEN
-   data-base BODY-ITEMS:EFFECT-CELL + @ 0 <> IF RES-FALSE EXIT THEN
+   data-base EFFECT-CELL + @ 0 <> IF RES-FALSE EXIT THEN
    rec POSTPONE-IMM? 0= IF RES-FALSE EXIT THEN
    rec CK-REC-NAME$ rec REC-HOME-SYM IMM-READS 0 < ;
 
@@ -541,7 +542,7 @@ EXPORT CHECKER-PREFLIGHT:BODY-TOK?
 : CALL-STEP ( str ^n -- ) {: s:str rec:^ :}
    TKF TKFU @ >str SPELLED-STEP? IF EXIT THEN
    rec CALL-IMM? IF REJECT-IMMEDIATE THEN
-   s TOK-SYM @ IMM-READS  dup 0 < 0=  data-base BODY-ITEMS:EFFECT-CELL + @ 0=  and IF
+   s TOK-SYM @ IMM-READS  dup 0 < 0=  data-base EFFECT-CELL + @ 0=  and IF
       IMM-STEP EXIT
    THEN drop
    DCUR @ XE-PD !  RCUR @ XE-PR !          \ the pre-op rows ROW-COMMON needs below
@@ -632,7 +633,7 @@ EXPORT CHECKER-PREFLIGHT:BODY-TOK?
 \ that definition's, else 0.
 : BUILT-EFFECT ( -- n )
    PEND-TEXT? 0= IF 0 EXIT THEN
-   data-base BODY-ITEMS:EFFECT-CELL + @ ;
+   data-base EFFECT-CELL + @ ;
 
 \ The declared rows of the definition CHECK is on: from its effect when
 \ `define-word` built it, else from the signature text at SGA.

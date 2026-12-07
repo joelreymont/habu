@@ -1465,6 +1465,7 @@ package INTERPRETER
 
 private
 
+EXPORT BODY-ITEMS:EFFECT-CELL
 EXPORT CHECK:IMMEDIATE-CHECK
 EXPORT CHECK:CHILD
 EXPORT CHECK:EFFECT-RULES?
@@ -1488,7 +1489,7 @@ DYNAMIC-BUFFER ITEM-CELLS n
 
 : ITEMS-RESET ( -- )
    0 BODY-ITEMS:BASE-CELL CELL!  0 BODY-ITEMS:CAP-CELL CELL!
-   0 BODY-ITEMS:COUNT-CELL CELL!  0 BODY-ITEMS:EFFECT-CELL CELL!
+   0 BODY-ITEMS:COUNT-CELL CELL!  0 EFFECT-CELL CELL!
    0 BODY-ITEMS:LOCALS-CELL CELL! ;
 
 : ITEM@ ( n n -- n ) {: i:n f:n :}
@@ -2294,7 +2295,7 @@ EXPORT TFAM:TFAM-DECL-PARAM-COUNT
    [: tail TOKEN$ wid 0 false DEF-OPEN-RECORD ;] catch {: rc:n :}
    rc 0<> if ITEMS-RESET rc throw then
    0 LOCN-CELL CELL!
-   dense BODY-ITEMS:EFFECT-CELL CELL!
+   dense EFFECT-CELL CELL!
    BODY-ITEM-KIND:SIG 0 0 dense EFFECT-TEXT ITEM+
    DEF-DISPATCH ;
 
@@ -2443,7 +2444,7 @@ variable LIT-AT
 \ Rejects the item S unless define-word opened the definition: only its
 \ effect numbers the parameters a local's type is read by.
 : LOCAL-UNBUILT ( str -- ) {: s:str :}
-   BODY-ITEMS:EFFECT-CELL CELL@ 0<> if exit then
+   EFFECT-CELL CELL@ 0<> if exit then
    s" E-NO-DEFINITION" REJECTION:OPEN
    s" the local " SAY  s TICKS
    s"  needs a definition " SAY  s" define-word" TICKS  s"  opened" SAY

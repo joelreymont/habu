@@ -836,11 +836,9 @@ CHECKER-OWNER-EXT:OWNER-BYTES constant OWNER-BYTES
 \ A record whose header cells lie in its own datum, before the address its name
 \ answers.
 : HEADED ( -- ) create does> ( -- ^a ) CHECKER-OWNER-ABI:HEADER-BYTES + ;
-public
 \ The captured declaration owner is validated by address and descriptor, not by
 \ its dictionary name.
 HEADED DECLARATIONS
-private
    CHECKER-OWNER-ABI:MAGIC , OWNER-BYTES ,
    OWNER-BYTES allot
 ;package
@@ -2114,6 +2112,7 @@ variable SOURCE-FLOOR
 package CHECK
 EXPORT BOOT:data-base
 EXPORT ARENA-PAGES:DATA-OFF
+EXPORT CHECKER-REG:DECLARATIONS
 
 \ Import storage is shared by the live compiler and the verifier window.
 \ Entry n holds slot n's folded package name: its offset in SYM-STR, then its
@@ -8751,7 +8750,7 @@ variable TORDER-DEPTH
       oldscope:n oldused:n oldactive:n olduncertain:n oldscan:n :}
    s STR:DATA TORDER-A !  s STR:LEN TORDER-U !
    order TORDER-GATE = order TORDER-PARENT-GATE = or
-   owner CHECKER-REG:DECLARATIONS <> and IF
+   owner DECLARATIONS <> and IF
       order TORDER-PARENT-GATE = IF TORDER-PARENT-UNKNOWN ELSE TORDER-UNKNOWN THEN
    ELSE order THEN TORDER-KIND !
    -1 TORDER-SCOPE !  0 TORDER-USED !  TORDER-CHECKING TORDER-ACTIVE !
@@ -15597,6 +15596,7 @@ EXPORT CHECK:CHECKER-PACKAGE-U
 EXPORT CHECK:CK-USE-NAMES
 EXPORT CHECK:CK-USE-SCAN-N
 EXPORT CHECK:USE-SLOT-XT
+EXPORT CHECKER-REG:DECLARATIONS
 EXPORT CHECKER-USE:NAME!
 \ The engine's wid is each slot's truth, so the slot's name is read back from it.
 : SLOT ( n -- ) {: d:n :}
@@ -15623,7 +15623,7 @@ EXPORT CHECKER-RESOLVE:AUTHORITY
    t CHECKER-PACKAGE-COPY
    mode CHECKER-PACKAGE-MODE ! ;
 : SCOPE ( -- ) MIRROR ;
-' SCOPE CHECKER-REG:DECLARATIONS CHECKER-OWNER-ABI:PKG-RESYNC-OFF + xt!
+' SCOPE DECLARATIONS CHECKER-OWNER-ABI:PKG-RESYNC-OFF + xt!
 ;package
 package CHECK
 
@@ -25051,8 +25051,8 @@ private
 : TRUST-DECL ( str str -- )
    RES-TRUE SIG-STATES-FACTS !
    [: TRUST-DECL-RECORD ;] [: RES-FALSE SIG-STATES-FACTS ! ;] finally drop ;
-' TRUST-DECL CHECKER-REG:DECLARATIONS CHECKER-OWNER-ABI:EFFECT-OFF + xt!
-' TRUST-DECL-REJECTED? CHECKER-REG:DECLARATIONS CHECKER-OWNER-ABI:TRUST-DECL-OFF + xt!
+' TRUST-DECL DECLARATIONS CHECKER-OWNER-ABI:EFFECT-OFF + xt!
+' TRUST-DECL-REJECTED? DECLARATIONS CHECKER-OWNER-ABI:TRUST-DECL-OFF + xt!
 
 : CHECKER-DEFER ( str -- ) {: s:str :}
    s CTOR-EXTEND?-XT IF s CTOR-EXTEND-REJECT THEN
@@ -25107,7 +25107,7 @@ private
    \ latched mode would seal later ordinary signatures.
    ns ss linked [: TRUST-USIG-SYM! drop ;] [: RES-FALSE SIG-RAW-DEFINER! ;] finally
    ns linked CREATED-LINK ;
-' TRUST-RAW CHECKER-REG:DECLARATIONS CHECKER-OWNER-ABI:RAW-OFF + xt!
+' TRUST-RAW DECLARATIONS CHECKER-OWNER-ABI:RAW-OFF + xt!
 
 
 \ Pre-trust defer drain: `trust-decl` and `checker-defer` are both defined here,

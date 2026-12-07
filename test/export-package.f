@@ -128,12 +128,32 @@ DYNAMIC-BUFFER XPK-ERR u8
 : XPK-DBASE-FORGE$ ( str -- str ) {: s:str :}   \ the line s alone
    SB-RESET  s XPK-LINE  SB$ ;
 
-: XPK-DBASE-EXPORT-FORGE$ ( -- str )     \ BOOT's private data-base (E-SEALED-PACKAGE)
+: XPK-SEALED-FORGE$ ( str -- str ) {: w:str :}   \ exports the engine's private word w
    SB-RESET
    s" package P" XPK-LINE
    s" private" XPK-LINE
-   s" EXPORT BOOT:data-base" XPK-LINE
+   s" EXPORT " SB-APPEND  w XPK-LINE
    s" ;package" XPK-LINE
+   SB$ ;
+
+: XPK-DECLARATIONS-FORGE$ ( -- str )     \ TWO given a false effect through the checker's table
+   SB-RESET
+   s" package P" XPK-LINE
+   s" : TWO ( -- n ) 2 ;" XPK-LINE
+   s" CAST: >ROW ( n -- [ str str -- bool ] )" XPK-LINE
+   s" : GO ( -- )" XPK-LINE
+   S\"    s\" TWO\" s\" -- n n\"" XPK-LINE
+   s"    CHECKER-REG:DECLARATIONS CHECKER-OWNER-ABI:TRUST-DECL-OFF +" XPK-LINE
+   s"    @ >ROW execute drop ;" XPK-LINE
+   s" GO" XPK-LINE
+   s" : USE ( -- n ) TWO + ;" XPK-LINE
+   s" USE ." XPK-LINE
+   s" ;package" XPK-LINE
+   SB$ ;
+
+: XPK-EFFECT-CELL-FORGE$ ( -- str )
+   SB-RESET
+   s" : F ( -- n ) BODY-ITEMS:EFFECT-CELL ;" XPK-LINE
    SB$ ;
 
 : XPK-JUDGED-FORGE$ ( -- str )           \ a word the checker judges (E-EXPORT-PRIM)
@@ -770,6 +790,20 @@ DYNAMIC-BUFFER XPK-ERR u8
    s XPK-DBASE-FORGE$ XPK-RUN-LOAD 70 XPK-ASSERT-RC
    s" error[E-UNDEFINED]" XPK-ERR?  s" `data-base`" XPK-ERR? ;
 
+\ The last child rejected the word w with the error e.
+: XPK-REJECTED ( str str -- ) {: w:str e:str :}
+   70 XPK-ASSERT-RC  e XPK-ERR?
+   SB-RESET  s" `" SB-APPEND  w SB-APPEND  s" `" SB-APPEND
+   SB$ XPK-ERR? ;
+
+\ The program s is rejected for naming w, which only the engine's packages
+\ reach, and so is a user package's EXPORT of w.
+: XPK-ENGINE-ONLY ( str str -- ) {: s:str w:str :}
+   s XPK-RUN-LOAD  w s" error[E-UNDEFINED]" XPK-REJECTED
+   XPK-RUN-VERIFY  w s" error[E-UNDEFINED]" XPK-REJECTED
+   w XPK-SEALED-FORGE$ XPK-RUN-LOAD
+   w s" error[E-SEALED-PACKAGE]" XPK-REJECTED ;
+
 : XPK-POSITIVES ( -- )
    s" dual-name execution + checked callers" T-LABEL
    XPK-OK-FORGE$ XPK-RUN-STDIN 0 XPK-ASSERT-RC s" 14" XPK-OUT? s" 10" XPK-OUT?
@@ -808,11 +842,15 @@ DYNAMIC-BUFFER XPK-ERR u8
    s" an evaluated text cannot name data-base bare (E-UNDEFINED)" T-LABEL
    S\" s\" data-base drop\" evaluate" XPK-DBASE
    s" a user package cannot export BOOT's data-base (E-SEALED-PACKAGE, --load)" T-LABEL
-   XPK-DBASE-EXPORT-FORGE$ XPK-RUN-LOAD 70 XPK-ASSERT-RC
+   s" BOOT:data-base" XPK-SEALED-FORGE$ XPK-RUN-LOAD 70 XPK-ASSERT-RC
    s" error[E-SEALED-PACKAGE]: `BOOT:data-base` is private to `BOOT`" XPK-ERR?
    s" a program build cannot export BOOT's data-base (E-SEALED-PACKAGE)" T-LABEL
    XPK-RUN-BUILD 70 XPK-ASSERT-RC
    s" error[E-SEALED-PACKAGE]: `BOOT:data-base` is private to `BOOT`" XPK-ERR?
+   s" a program cannot reach the checker's declaration table" T-LABEL
+   XPK-DECLARATIONS-FORGE$ s" CHECKER-REG:DECLARATIONS" XPK-ENGINE-ONLY
+   s" a program cannot reach a built body's effect cell" T-LABEL
+   XPK-EFFECT-CELL-FORGE$ s" BODY-ITEMS:EFFECT-CELL" XPK-ENGINE-ONLY
    s" a word the checker judges rejects (E-EXPORT-PRIM)" T-LABEL
    XPK-JUDGED-FORGE$ s" error[E-EXPORT-PRIM]" s" is built into the checker"
    XPK-REJECT-ALL
