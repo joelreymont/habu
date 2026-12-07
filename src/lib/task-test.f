@@ -2448,7 +2448,6 @@ variable BIND-PAIR-PEER-WON
 variable BIND-PAIR-MAIN-WON
 
 1000 constant BIND-PAIR-ROUNDS
-100000 constant BIND-PAIR-BURST       \ the most binds a round makes
 100000 constant BIND-PAIR-NAP-NS
 
 : BIND-PAIR-TRY ( -- n )
@@ -2465,9 +2464,7 @@ variable BIND-PAIR-MAIN-WON
    false ;
 
 : BIND-PAIR-BURST-RUN ( -- )
-   BIND-PAIR-BURST 0 ?do
-      i 1 + BIND-PAIR-STEP if leave then
-   loop ;
+   0 begin 1+ dup BIND-PAIR-STEP until drop ;
 
 : BIND-PAIR-PEER-BODY ( -- )
    begin
