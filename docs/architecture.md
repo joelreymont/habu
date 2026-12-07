@@ -16,9 +16,9 @@ ends where the checker is switched on. A kernel word that checked code calls
 carries a trusted type declared at its definition. Every other kernel word has
 no type and is private to the system package.
 
-**One primitive table.** Each primitive is one row that names it and states its
-effect. Each platform supplies one body per row, native code per instruction
-set, and the build rejects a body without a row or a row without a body. Where
+**One primitive table.** Each primitive is one entry that names it and states its
+effect. Each platform supplies one body per entry, native code per instruction
+set, and the build rejects a body without an entry or an entry without a body. Where
 a primitive can be written without itself, a reference implementation in
 checked Habu runs beside every body in tests.
 
@@ -46,7 +46,7 @@ word's type at `HERE`, then its header, so one rewind discards both:
 The name follows as written, padded to a cell, and the body starts at the next
 cell. The first four cells are reference cells. The kind is the definer's fact
 about a mention: compile a call, a constant's value read from its body, a
-created word's body address, or nothing for a cast. An emission's row names a
+created word's body address, or nothing for a cast. An emission's site names a
 record and, for a quotation or a `does>` clause, which function of that
 record's emission it means. A package's body holds its public and private
 wordlists and whether it is sealed.
@@ -86,7 +86,7 @@ the MMU enforces its bounds and compiled code carries no bounds check.
 
 **Privacy is the only restriction.** A word not everyone may call is private to
 its package. System words are private words of the system package. There are
-no owner rows, caller checks or marks on records.
+no owner entries, caller checks or marks on records.
 
 **A sealed package cannot be reopened.** `package NAME` on a sealed package is
 rejected. A build seals every package its engine files made before it reads
@@ -95,7 +95,7 @@ program source.
 **Stripping drops headers; reachability decides code.** `hb` keeps every
 package's private headers, which its own builds read; an application image
 keeps no header at all. A word's code and body stay in the image only while a
-kept word reaches them through a row or a reference cell.
+kept word reaches them through a site or a reference cell.
 
 ## Interpreter
 
@@ -158,10 +158,10 @@ cross-compiles the x86-64 `hb`, and only running the product needs a machine of
 its kind.
 
 **Every codegen emits unplaced code.** A compiled definition is its bytes plus
-a row for each call, outgoing branch, code address and data address in them;
-an object names what each row reaches by its record ([header](#dictionary)),
+a site for each call, outgoing branch, code address and data address in them;
+an object names what each site reaches by its record ([header](#dictionary)),
 not by an address. The
-publisher places an emission in the running engine by resolving its rows
+publisher places an emission in the running engine by resolving its sites
 against that engine; the linker places it in an image by resolving them against
 the image's layout. A build compiles a definition once when the product runs on
 the host's platform or the definition is in a target section, and twice
@@ -267,7 +267,7 @@ loaded for itself reaches the image. A program that uses a library word without
 requiring its module fails to compile, naming the word.
 
 **Nothing is relocated because of its value.** A cell reaches the image as an
-address only because a declaration, a claim or a code row names it; the linker
+address only because a declaration, a claim or a code site names it; the linker
 never reads an integer as a pointer. A value it cannot account for is rejected,
 naming the word, the cell and the value.
 
@@ -276,7 +276,7 @@ naming the word, the cell and the value.
 **Tools read source through the interpreter.** A tool that reports on source
 runs `hb --check`, which loads the subject and writes one JSON line per fact.
 A diagnostic carries the source position the interpreter is at when the checker
-records the event. Each fact is a row its owner records as it works:
+records the event. Each fact is an entry its owner records as it works:
 - the publisher records each definition with its file and span;
 - the checker records each use of a word;
 - the loader records each file it reads or finds already loaded;
@@ -294,7 +294,7 @@ that acts outside the process does not run. Everything else runs, because
 running words decides which names exist: `ENUM` and the sum-type definers
 generate definitions by `evaluate`, and `STRUCTURE` reads ahead. The check's
 process exits, so what ran leaves nothing behind, and its verdict is the load's.
-- each primitive row says whether it acts outside the process: writing or
+- each primitive entry says whether it acts outside the process: writing or
   changing files, processes, signals, the network, terminal input or a foreign
   call;
 - a word's type says whether it acts: the checker sets that at `;` when the

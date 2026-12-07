@@ -13,13 +13,13 @@ rules. Build and test procedures live in [bootstrap.md](bootstrap.md) and
   model. Reduce the case and fix the declaration, checker or primitive interface
   at its owner, still rejecting invalid programs.
 - A word defined in source takes its type from its definition; an engine
-  primitive's rows are its `EPRIM:`/`EPPRIM:` lines in src/habu/prims.f.
-  **Primitive effects are assumptions, not proofs**: each row describes the
+  primitive's entries are its `EPRIM:`/`EPPRIM:` lines in src/habu/prims.f.
+  **Primitive effects are assumptions, not proofs**: each entry describes the
   primitive's actual behaviour, with focused coverage through its real call
   path. Renaming a Forth algorithm or unchecked wrapper, or asserting its
   effect, does not make it a primitive.
-- An `EPPRIM:` row belongs to its package: only that package's checked bodies
-  call or tick the primitive. Outside the packages its rows belong to, a call,
+- An `EPPRIM:` entry belongs to its package: only that package's checked bodies
+  call or tick the primitive. Outside the packages its entries belong to, a call,
   `'` or `[']` of it (`patch32`) is `E-UNDEFINED`, in a body and at top
   level.
 - Never assert that arbitrary `evaluate` preserves the stack; use typed
@@ -147,7 +147,7 @@ private
   evaluated string opened, or one a file or string it ran left open; closing
   its includer's package is rejected `E-PKG-CONTEXT`, rc 70.
 - In package A's private section, under no `using` A opened, in the file or
-  evaluated string A is open in, `package B` opens B as a part of A, whose row
+  evaluated string A is open in, `package B` opens B as a part of A, whose entry
   is named by the path `A:B`. Anywhere else inside a package `package` is
   rejected (`E-PKG-CONTEXT`): in a public section, under a using the
   package opened, inside a part, and in a file or string that began inside the
@@ -342,7 +342,7 @@ public
   `E-SHADOWED-ARITY`, naming the package, the tail and both widths. The rule
   judges only a colon definition with a DECLARED signature; a public word made
   by a storage definer (`constant`, `variable`, `create`) is judged by its
-  definer's row, so a private and a public `SHARED` constant in one package
+  definer's effect, so a private and a public `SHARED` constant in one package
   stay legal. Same cells through different types are accepted (`( ^u8 n --
   n )` against `( n n -- n )`), and so is a public definition made BEFORE the
   private one: it binds its own name when its contract is read.
@@ -355,7 +355,7 @@ public
   sealed; an engine package imports a private checker word into its own private
   section this way. A primitive a package owns is one of its private words:
   `EXPORT BOOT:data-base` takes it while `BOOT` is open, its calls typed by the
-  primitive's rows. Rejected: an undefined source (`E-EXPORT-UNDEFINED`), a
+  primitive's entries. Rejected: an undefined source (`E-EXPORT-UNDEFINED`), a
   keyword (`E-EXPORT-UNDEFINED`), a bare name only a `using` brings in
   (`E-EXPORT-UNDEFINED`: write `EXPORT U:NAME`), a private word of a sealed package
   (`E-SEALED-PACKAGE`), a global primitive such as `dup` (`E-EXPORT-PRIM`), a word the checker
@@ -585,13 +585,13 @@ multi-cell type rationale is `docs/design.md` "Types".
   An empty list (`<>`), duplicate name, or malformed list rejects.
 - Family identity is the exact `(package, tail)` pair: a package family may
   share a tail with a global family or another package's, even at different
-  arities. A qualified token resolves only its package row; a bare token
-  resolves the open package's own row (private or public), inside a part
-  `A:B` then A's row, then the global row, then the public row of a package
-  `using` opened; two eligible rows at that last step are an error, and
+  arities. A qualified token resolves only its package entry; a bare token
+  resolves the open package's own entry (private or public), inside a part
+  `A:B` then A's entry, then the global entry, then the public entry of a package
+  `using` opened; two eligible entries at that last step are an error, and
   another package's family needs `PKG:tail` or an import. So adding
   `MEM:span` cannot change what a top-level `span` means. Same-package
-  duplicates, reserved grammar names and foreign private rows reject.
+  duplicates, reserved grammar names and foreign private entries reject.
 - `STRUCTURE name[<params>] [ header… ] FIELD f type … ;STRUCTURE` declares a
   single-shape record with named fields in declaration order, deepest field
   first on the stack. A structure with fields generates sealed `MAKE`/`UNMAKE`:
@@ -914,7 +914,7 @@ multi-cell type rationale is `docs/design.md` "Types".
   - The current package declared the linear type (`E-LINEAR-OWNER`).
     `DEFLINEAR` records the package it runs in, and one declared at top level
     has no owner, so nothing mints it.
-  - The row has an unqualified name in that package's private section
+  - The declaration has an unqualified name in that package's private section
     (`E-LINEAR-SCOPE`). A qualified name would publish into a public
     wordlist even while the declaring package is private.
   - The input and output stack tails agree (`E-CAST-ARITY`), because
@@ -1147,7 +1147,7 @@ named words, with one word that runs them in order.
   and `and`. A word
   a build runs never loads or provides a file: hb's loader runs a top-level `require` or `provided`
   (src/habu/interpreter.f LOADER?), but a word's load or provide calls the
-  build's own copy of the loader, whose loads and rows the linker never sees,
+  build's own copy of the loader, whose loads and entries the linker never sees,
   so that copy rejects it, naming the path: `include: a word loaded or
   provided a file during a build; do it at the file's top level: <path>`
   ("Packages" lists the words rejected).
@@ -1513,7 +1513,7 @@ only and rejected inside a checked body.
   comment, string or line comment for `tools/check.f`). `CELL` is legal
   beside `cell`.
 - No converters are derived. `DEFLINEAR` records the package it runs in; only
-  that package's private `LINEAR:` rows mint and erase the token
+  that package's private `LINEAR:` declarations mint and erase the token
   (**Structures And Enums**). One declared at top level has no owner and no
   mint.
 
@@ -1533,7 +1533,7 @@ rows included, so `[: FREE ;] KEEP` and `BI`/`TRI` fan-outs reject; and a
 variable copied, dropped or moved through memory (`@`, `!`) while still
 polymorphic is tainted, so
 `[: dup FREE FREE ;] execute` rejects once `FREE` binds it to the linear.
-A generated constructor, `MAKE` or `UNMAKE` row moves exactly its payload, so
+A generated constructor, `MAKE` or `UNMAKE` word moves exactly its payload, so
 `LQ2:ERR ( b -- lq2<a,b> )` mints an err without an `a`; an ordinary word with
 the same effect is still counted.
 Non-linear polymorphic code is unaffected. A linear value cannot be bound to a
@@ -1638,7 +1638,7 @@ fit-checks `W`'s effect against `E`, and `HK @ execute` fit-checks the row. A
 tick whose sink is a scalar (`['] W +`) is rejected.
 
 **`xt!` is the sanctioned mint** for a persisted cell whose address is computed
-at run time from a table base and a row index (`' W DECLARATIONS <off> + xt!`):
+at run time from a table base and an entry index (`' W DECLARATIONS <off> + xt!`):
 the window opens on the `xt!` token and closes with it. An accessor that hands
 out a code cell at a fixed offset declares the retype once as a
 package-private `CAST:`; a borrower stores through the owner's certified store.
@@ -1917,7 +1917,7 @@ defined again binds its earlier text against every later record too.
   reaches**).
 - **A handle over caller-owned storage is a linear token its package mints
   and erases, or a checked `^PKG:type`.** The token is a `DEFLINEAR` type
-  with `LINEAR:` rows in the owner's private section (**Structures And
+  with `LINEAR:` declarations in the owner's private section (**Structures And
   Enums**), never a `TRUSTED:` mint, state and consume trio: `CAST:` rejects a
   linear operand, behind a pointer or in a quotation row too
   (`E-CAST-LINEAR`), and no storage is declared with a type that may hold one
@@ -2221,7 +2221,7 @@ answers alike.
   thread, not the memory: a stray store into mapped memory does not fault and
   stays written. A fault unwinds past any lock or guard a word holds without
   `finally`, so a word that holds one across loads or stores releases it in
-  `finally`. `src/habu/crash.f` states the rows in order.
+  `finally`. `src/habu/crash.f` states the cases in order.
 - **`die` consumes a real message and code**, `( str n -- )`, never `0 0`
   as a fake string; model exits as no-return only at certified wrappers.
 - **`die` writes its message as one line**: the span and then exactly one
@@ -2309,8 +2309,8 @@ definition, and a map that fails throws `E-BODY-TEXT`.
   each.
 - `src/lib/test/assert.f`, `suite.f` and `eval.f` are the test framework; a
   test file requires the ones it calls and its own dependencies. A suite file
-  installs its hooks, declares groups and rows and runs them once; the `src/lib/test/suite.f` header states the hook set, the
-  group modes and the row grammar.
+  installs its hooks, declares groups and tests and runs them once; the `src/lib/test/suite.f` header states the hook set, the
+  group modes and the test grammar.
 - Runners keep no suite iteration state on the return stack while a test runs:
   tests may `catch`/`throw`, so loops use explicit index/count cells that a
   caught throw cannot truncate.
@@ -2385,7 +2385,7 @@ runtime or analysis layer.
   source search where it answers, native inspection where runtime state matters.
 - **`DYNAMIC-BUFFER NAME Type` for growing typed tables**: the stored types of
   `TYPED-BUFFER`, closed non-linear layouts included, **and `u8`, `u16` and
-  `u32`**, the growable rows of sub-cell integers; it and `ARENA` are the
+  `u32`**, the growable arrays of sub-cell integers; it and `ARENA` are the
   definers that take them. `count NAME-RESERVE` allocates at least that many elements
   and keeps contents; `index NAME` answers `^Type` and checks no index; a
   smaller reserve keeps the allocation; growth may move it, so retain indices
@@ -2453,7 +2453,7 @@ runtime or analysis layer.
 - **`create … allot`, `BUFFER:` and `TYPED-BUFFER` allot zeroed space on a
   cell-rounded address.** `create`, hence `variable`, rounds the data pointer to
   a cell before publishing, and `align` does on request. So a `create … allot`
-  block and `src/lib/memory.f` memory are cell-aligned, and a row a foreign
+  block and `src/lib/memory.f` memory are cell-aligned, and a block a foreign
   call reads as an aligned C object needs no alignment word of its own.
   `allot`, `c,` and `,` never realign: storage carved after byte-sized data is
   misaligned unless `align` precedes it. Every target's cells are eight
@@ -2461,7 +2461,7 @@ runtime or analysis layer.
   cell of `atomic@`, `atomic!`, `atomic-add` or `atomic-cas` must be
   cell-aligned, the four bytes of `atomic-u32@` or `atomic-u32!` 4-byte-aligned.
 - **A created body's data follows its `create` before the next definition or
-  row.** A colon definition's `;` may lay its facts text at `here`, a length
+  datum.** A colon definition's `;` may lay its facts text at `here`, a length
   cell then its bytes, then `align`; data written after that `;` lands past
   the text instead of after the body.
 - **Missing convenience words are not bugs in the standard.** Core lacks `pick`,
@@ -2548,19 +2548,19 @@ sections above.
 
 - **An immediate in a checked body runs while the body compiles.** Its effect
   is no step of the body, so it must be `( -- )`; it reads the tokens its
-  `parses:` row states and writes nothing. `: V ( -- ) parse-name 2drop ;
+  `parses:` declaration states and writes nothing. `: V ( -- ) parse-name 2drop ;
   immediate` then `: F ( -- ) V x ;` is `E-UNMODELED-IMMEDIATE` at `V`; with
   `parses: V 1` after V's definition the checker takes F's body as if `V x`
-  were not there, and F certifies. The newest row for a name wins. One whose
+  were not there, and F certifies. The newest declaration for a name wins. One whose
   effect is not `( -- )`, or that defines words or changes the definition it
   runs in, by text it evaluates there or an item it appends, is
   `E-UNMODELED-IMMEDIATE` at V, since the check never sees what it writes;
   so is one that may move the source root.
 
 - **A ticked engine primitive is an opaque xt.** A primitive's effect is its
-  `EPRIM:` row at a call; no row rides its xt, so `['] dup execute` and
+  `EPRIM:` entry at a call; no entry rides its xt, so `['] dup execute` and
   `['] NULL-PTR execute` are `E-EXEC-OPAQUE-XT`, and `['] NULL-PTR is W`
-  is rejected at `is`. A quotation that calls the primitive carries its row:
+  is rejected at `is`. A quotation that calls the primitive carries its entry:
   `[: NULL-PTR ;] execute`. `: E ( -- xt ) ['] type ;` declares the token, and
   `E execute` is `E-EXEC-OPAQUE-XT` as well.
 
@@ -2595,7 +2595,7 @@ sections above.
   family with fields`; outside a package, `OPAQUE requires a family declared
   in a package`. An `ENUM` rejects it as `unexpected token in enum
   declaration`. A rejected declaration rolls back.
-- **A checker replay admits rows, never live namespace changes.** While one is
+- **A checker replay admits entries, never live namespace changes.** While one is
   open, a definer (`:`, `create`, `variable`, `constant`, `defer`, `TRUSTED:`,
   `CAST:`), `EXPORT`, a new `package` or `wordlist` throws
   `E-OVERLAY-OPEN` before the dictionary changes, and `undefine` throws it
@@ -2745,7 +2745,7 @@ sections above.
   its type states.
   A name already known to the checker resolves before any renderer mark, even
   if the generated product shadows it. A reached renderer without a read
-  declaration group or `generates:` row is itself `W-CHECK-DEFERRED`, even
+  declaration group or `generates:` declaration is itself `W-CHECK-DEFERRED`, even
   without a later product use. A declared primary product closes that gap;
   other generated names remain deferred at their uses. Closing a read group with
   `;FUNCTION` or `;CALLBACK` is not a gap; a `;FUNCTION` with no declaration
@@ -2776,9 +2776,9 @@ sections above.
   name is one blank-delimited token; the signature opens at the first `(`
   after blanks, attached to a token or not, and closes at the first `)` byte;
   a line feed inside it stays in its token. The signature has a fixed byte
-  cap. `undefine D` retires the row; `EXPORT` preserves the created-word
+  cap. `undefine D` retires the declaration; `EXPORT` preserves the created-word
   effect. `--verify-only` reports an undeclared renderer product at its use as
-  deferred. A declared product is checked against its row.
+  deferred. A declared product is checked against its declaration.
 - **A definer can build a definition from words it found.**
   `define-word ( ^u8 n EFFECT:type -- )` opens, in the open package and
   section, the definition named by the string (one token, `E-MISSING-NAME`)
@@ -2837,38 +2837,38 @@ sections above.
   takes the verdict the same token takes in a body: a checked step runs, as
   does one deferred to the run; a rejected or uncheckable one prints the body's
   diagnostic and throws the checker's rc before the word runs. A word the
-  engine holds with no row the step can see is `E-UNDEFINED`, as a body call
+  engine holds with no entry the step can see is `E-UNDEFINED`, as a body call
   to an unknown word is.
 - **Unknown top-level parsers stop discovery unless declared.** A word whose
   body reaches `parse-name` or `create`, or a `defer`, may consume or define
   following tokens. In `--verify-only`, it is `W-CHECK-STOPPED`; later text
   in the file or included file is not scanned because operands can cross
   lines. A reached renderer marks its wordlist under the rule above. A source
-  row after a word's definition can bound its operands: `parses: W n`
+  declaration after a word's definition can bound its operands: `parses: W n`
   consumes `n` raw tokens; `parses-through: W n ( E1 E2 )` consumes those and
   through the first exact listed terminator. `n` is nonnegative; parentheses
   and terminators are standalone tokens, terminators are case-sensitive and
-  `)` cannot be one. The row is a trusted source-prepass claim, never a
+  `)` cannot be one. The declaration is a trusted source-prepass claim, never a
   runtime parser definition. Bad target, no source-reading behavior, bad count
-  or malformed list is `E-PARSES-DECL`. Later rows replace earlier ones;
+  or malformed list is `E-PARSES-DECL`. Later declarations replace earlier ones;
   `undefine`/redefinition drops them; `EXPORT` copies them, but a calling
-  wrapper does not inherit them. Ordinary loading checks a row without
+  wrapper does not inherit them. Ordinary loading checks a declaration without
   retaining it. A declared call is still `W-CHECK-DEFERRED`; scanning resumes
   after its raw operands. EOF inside those operands leaves the call deferred.
   A `defer` and a primitive remain undeclared. A resident or cached
-  dependency needs a row read by this check. A checked use must materialize a
-  cold captured binding before a row can bound it.
+  dependency needs a declaration read by this check. A checked use must materialize a
+  cold captured binding before a declaration can bound it.
   Calls through xts and defers remain opaque; a plain `create` wrapper without
   `does>` has no created-word effect in checked bodies; the `does>` clause's
   own parsing behavior gives its products no parser facts.
 - **`names: W` marks literal references W resolves.** After W's definition,
-  this row states that W looks up its top `str` input as a name. A
+  this declaration states that W looks up its top `str` input as a name. A
   directly preceding unescaped string literal in a body or at top level is
   then a use of the word spelled by its bytes. A bare name resolves globally;
   `PKG:TAIL` selects that package's public word, and only a word already
   visible at the literal binds. Computed strings, strings passed through a
   caller and escaped literals bind nothing. `EXPORT` copies the claim and
-  redefinition drops it; a calling wrapper needs its own `names:` row. An
+  redefinition drops it; a calling wrapper needs its own `names:` declaration. An
   absent target or one without a declared trailing `str` input is
   `E-NAMES-DECL`. The claim is not checked against W's body.
 - **A `TRUSTED:` body may return loose cells as a declared family value.**
@@ -2879,8 +2879,8 @@ sections above.
   tier. Intrinsic typing belongs to the original engine word, not the new
   spelling; the same applies to package shadows and `EXPORT` aliases. A
   pending definition binds its own name before competing used publics. A
-  checker-only row with no engine word is `E-UNDEFINED` in compiled code,
-  except that generated definitions in one checker scope may refer to rows
+  checker-only entry with no engine word is `E-UNDEFINED` in compiled code,
+  except that generated definitions in one checker scope may refer to entries
   recorded earlier in that scope (see **Naming**).
 - **Literal and output punctuation matter.** `s"` does not interpret escapes;
   `S\"` does and needs its delimiter space (see **Habu Native Tooling
@@ -2891,7 +2891,7 @@ sections above.
   an engine package is sealed by its build, and a sealed reopen is rejected.
   Multi-file owners seal only after their last file (see
   **Packages**).
-- **A cast that introduces a pointer or xt requires a private package row.**
+- **A cast that introduces a pointer or xt requires a private package declaration.**
   `CAST: >BYTES ( n -- ^u8 )` and `CAST: >OP ( n -- [ n -- n ] )` are
   `E-CAST-MINT` at top level or under `public`. In a private section a
   type-variable pointee is admitted and rejects each type later bound to it
@@ -2936,17 +2936,17 @@ sections above.
   cannot name a family (`STRUCTURE vr` is rejected).
 - **Nothing turns checking off.** `set-check` and `set-preflight` are private
   to `CHECK`, so a program that names them is `E-UNDEFINED`. A genuine missing
-  primitive model is an `EPRIM:` row in src/habu/prims.f.
+  primitive model is an `EPRIM:` entry in src/habu/prims.f.
 - **A native build rejects a definition whose checker scan is rejected**, before
   publication. A failed native compile retracts only the pending definition's
-  rows, preserving prior rows. If no row supplies arity it rejects with the
+  entries, preserving prior entries. If no entry supplies arity it rejects with the
   hook's reject status.
 - **Native compile callbacks cannot change the checker store.** From scan
   completion through the last publication callback, a checker scan or a
   checker write (`generates:`, a linear, record or family declaration, a
   field owner, an extent mark) throws catchable `E-COMP-STATE` before
   mutation. The window closes on every exit, including throws, so a rejected
-  definition cannot leave an orphaned type or row. This applies to certified
+  definition cannot leave an orphaned type or entry. This applies to certified
   and hookless compilation.
 - **`catch` requires a callable with a known effect.** Literal quotations,
   callable ticks, quotation parameters already on the stack and fetched

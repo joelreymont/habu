@@ -60,7 +60,7 @@ is SwiftX's ([swiftx.md](swiftx.md)), with the differences stated below.
   rejecting it there would put every caller of a target word in a target
   section too. `'` names a target word without calling it: its token can be
   stored in data, and executing the token on the host is the same rejection.
-- A `FUNCTION:` row is a target word: its import names the target's
+- A `FUNCTION:` declaration is a target word: its import names the target's
   library. What top level needs from the C library, the heap among it,
   the running engine supplies as primitives.
 - A host word reaches a build's data through data words (in an engine package
@@ -74,7 +74,7 @@ is SwiftX's ([swiftx.md](swiftx.md)), with the differences stated below.
   as a native build does.
 
 Top level lays the target's DATA in host memory, in the target's layout, and
-the linker rewrites each address cell by its row. A host pointer is never
+the linker rewrites each address cell by its entry. A host pointer is never
 converted into a target address by value: arithmetic that lost provenance
 cannot be recovered by scanning integers for pointer-looking bits. A
 declaration's code addresses are never its identity.
@@ -164,7 +164,7 @@ cross-builds it through T0 and the shared linker (`--target linux-x86-64`).
 
 A second architecture touches five layers: the assembler
 (`src/arch/x86-64/`), the engine primitive bodies (`src/habu/kernel-x64.f`,
-under the rows of `src/habu/prims.f`), the tier 0 emitter
+under the entries of `src/habu/prims.f`), the tier 0 emitter
 (`src/habu/t0-x64.f`), the OS seam (`src/os/linux-x86-64/`) and the runtime ABI (SysV FFI, task entry,
 the same guard-page model). Tier 0's front end (`src/habu/t0.f`) is
 target-free: it emits through the emitter the target selects.
@@ -429,9 +429,9 @@ it supports with `?TARGET`, so a target it does not name stops the build there.
 
 ### Engine Primitives
 
-A new backend adds bodies under the `src/habu/prims.f` row names and declares
+A new backend adds bodies under the `src/habu/prims.f` entry names and declares
 no effects of its own; that file's header names the gates that reject a body
-with no row and a row with no body.
+with no entry and an entry with no body.
 
 ### Native Compiler ABI
 

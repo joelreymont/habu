@@ -33,7 +33,7 @@ The machinery below is being replaced, each item by what follows its colon.
 Never extend or patch it: a defect it shows becomes an acceptance case of the
 replacing dot, and a change that needs it joins the replacing design.
 Something one machine, tier or build path needs and another does not is a split
-to remove, not a row to add.
+to remove, not an entry to add.
 
 - arm64's machine-code interpreter, definers and startup in `habu1.f` and
   `habu2.f`: one typed interpreter on every machine.
@@ -45,7 +45,7 @@ to remove, not a row to add.
   definition no build may run: every build writes objects, and a definition
   its source puts in a target section is compiled for the target alone
   ([xcomp.md](xcomp.md#host-and-target-words)).
-- `TRUSTED:`, engine-only marks and owner rows: checked forms and private
+- `TRUSTED:`, engine-only marks and owner entries: checked forms and private
   sections.
 - Compatibility with older hosts, formats or schemas: hard cutover.
 - A hook: the owner records data or makes a plain call.
@@ -150,11 +150,11 @@ it exactly. A raw execution token fetched from untyped memory has lost its
 effect, and executing one is rejected (see "Typed top level").
 
 **Escape hatches are loud and few.** `TRUSTED:` asserts an effect without
-checking the body; an `EPRIM:` or `EPPRIM:` row gives an engine primitive its
+checking the body; an `EPRIM:` or `EPPRIM:` entry gives an engine primitive its
 effect; a private `CAST:` changes a type at one named point. Each is a site a
 reader can find. A trusted site's comment states why the effect cannot be
 inferred, and a focused test pins its behaviour through the production path.
-Before adding trust, try a checked factoring: a single primitive row usually
+Before adding trust, try a checked factoring: a single primitive entry usually
 turns a trusted call site, or a whole unchecked span, into checked code.
 
 **Packages can be sealed.** Not resolving a private name from outside proves
@@ -167,7 +167,7 @@ reopens one.
 
 ## Families and layout policies
 
-**Every declared type is one row in one registry.** `STRUCTURE`, `ENUM`,
+**Every declared type is one entry in one registry.** `STRUCTURE`, `ENUM`,
 `NEWTYPE`, the older `SUMTYPE`, and the built-in parametric
 types (`span`, `matrix`, `tile`) all register a type family in
 `src/core/type-family.f`: name, owning package, arity, fields or variants, and
@@ -178,7 +178,7 @@ transactional rollback. "Family" because one declaration stands for many
 concrete types: `option<a>` is declared once and `option<n>` and
 `option<NUM:index>` are distinct members.
 
-**Rows key on (package, lowercase tail).** Two packages may each declare
+**Entries key on (package, lowercase tail).** Two packages may each declare
 `index` without aliasing. Type tails are lowercase and executable words upper
 case, so a type and a word never collide by spelling.
 
@@ -230,7 +230,7 @@ policy would give one logical type several stack shapes.
   `some` reads as `none`: the family means "an address or none", and
   `nullable<a>` is it.
 - Any other name is `unknown layout policy`. Every rejection rolls back the
-  family row and its layout state.
+  family entry and its layout state.
 
 **A cast never makes an enum or sum value whose tag can be invalid.** An enum
 is made from a number by its derived `TAG>`, which throws `E-ENUM-TAG` for a
@@ -348,7 +348,7 @@ an xt from untyped memory is rejected at `execute`.
 **Immediates in checked bodies.** An immediate runs at compile time on the
 interpret stack, so applying its declared effect to the body would certify a
 step the body does not contain. An immediate in a checked body runs while the
-body compiles, reads the tokens its `parses:` row states and writes nothing:
+body compiles, reads the tokens its `parses:` declaration states and writes nothing:
 its effect is `( -- )`, and it defines no word and adds nothing to the
 definition, so the body the check sees is the body compiled. Any other is
 rejected; modelled parsing immediates such as `[char]` pass.
@@ -394,8 +394,8 @@ storage, rooted in a private slot reached through `data-base`; the main thread
 uses the same slot without a TCB. One static `TASK:AT-EXIT` callback per task
 drains remaining frames innermost first. A halted task unwinds through each
 scope's cleanup, so the drain has no reachable case left. The exit
-registry is shared, so ownership uses one row per task, not per scope, and a
-registration that cannot take a row fails before any owner is acquired. The
+registry is shared, so ownership uses one entry per task, not per scope, and a
+registration that cannot take an entry fails before any owner is acquired. The
 process-wide byte scope stack is not reused, because it nests per image, not
 per task.
 
@@ -432,7 +432,7 @@ so one program text runs hosted and on a target; Habu takes the same rule. A
 target kernel is polyFORTH's round robin, where the `STATUS` cell is both
 scheduler link and wake flag and every blocking I/O word yields; it exposes the
 hosted words that make sense on a target, and the hosted-only words (`KILL`,
-`JOIN`, `AT-EXIT`) are rejected by the target's checker rows rather than
+`JOIN`, `AT-EXIT`) are rejected by the target's checker entries rather than
 emulated. No target tasker exists in the tree yet.
 
 **Devices.** `EMIT`, `KEY`, `TYPE` and `READ-LINE` reach the current task's

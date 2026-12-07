@@ -95,9 +95,9 @@ public
   is checked and called as itself even when it spells an engine word: the
   checker's rules for `@`, `!` and the like belong to the engine's
   own word, which a redefinition is not.
-- A call binds a word the engine holds. A name only the checker knows, a row
+- A call binds a word the engine holds. A name only the checker knows, an entry
   recorded or scanned without a definition, is `E-UNDEFINED` in a body, except
-  that generated definitions inside one checker replay may call rows recorded
+  that generated definitions inside one checker replay may call entries recorded
   earlier in it. A definition (`:`, `create`, …), a new `package` or a
   `wordlist` made while a checker replay is open throws `E-OVERLAY-OPEN` where
   it is made, and so does an `undefine` run there, before it retires anything.
@@ -279,7 +279,7 @@ before the word runs, and `--load` exits 70.
 | a top-level word, or `'` of one, nothing defined before it, `1.` or `$GG` among them | `E-UNDEFINED` at the token |
 | `' F execute` or `['] F execute` with F's inputs missing; `0 0 catch` or `0 execute`, a number where an xt belongs | `E-INPUT-UNDERFLOW` at `execute`; `E-MISMATCH` at `catch`, `execute` |
 | `7 0 /`, `: F ( n -- n ) 0 dup drop mod ;`, `0 throw`, `7 0 HALVE` for `: HALVE ( n n -- n ) / ;` or `0 FAIL` for `: FAIL ( n -- ) throw ;`, in a body or at top level: a literal 0 divisor of `/`, `mod` or `/mod`, a literal 0 thrown, or a literal 0 at an input a word with a signature divides by or throws with only stack words, locals, integer and string literals and calls before it; a computed 0 is not rejected | `E-DIV-ZERO`, `fix_divisor`, at the word; `E-THROW-ZERO`, `fix_throw_code`, at `throw` or the call |
-| outside the packages its private rows belong to, at top level or in a body, a call or tick of a primitive: `0 0 patch32`, `' patch32` | `E-UNDEFINED`, as an unknown word is; the word never runs |
+| outside the packages its private entries belong to, at top level or in a body, a call or tick of a primitive: `0 0 patch32`, `' patch32` | `E-UNDEFINED`, as an unknown word is; the word never runs |
 | `: USE-INF RG-ONE ;  : T3 USE-INF USE-INF SAME-ID ;` with `RG-ONE ( -- fresh-region-a )`, `SAME-ID ( x x -- )`: two calls of an inferred producer are two regions | `E-RIGID-REGION-MISMATCH` |
 | `: K ( mut-view<p,q,fresh-region-b,u8> -- mut-view<p,q,fresh-region-c,u8> ) ;`: a fresh name the body supplies holds an input's region, or one region under two such names (forth.md **Rigid host-allocation identity domains**) | `E-RIGID-REGION-MISMATCH` |
 | `[: RG-ONE ;] dup execute swap execute SAME-ID`, or `[: RG-ONE ;] RUN` with `RUN ( [ -- x ] -- x )`: a fresh region a quotation's inputs do not carry is minted by each execution of the outermost quotation holding it at the top of its outputs or in a callback input's rows, and shared by the quotations that execution returns or hands on, at a direct call, a tick and an inferred effect alike; no callee or callback whose effect types one, generic or fresh, takes it | `E-RIGID-REGION-MISMATCH` |
@@ -358,11 +358,11 @@ The count is of raw blank-delimited tokens, as `parse-name` reads them; the
 through form then reads through the first token that equals a listed one,
 byte for byte, inclusive (`)` cannot be listed). A `:`, a definer, a comment or
 string opener among the operands is data. The word is still
-`W-CHECK-DEFERRED`: the row is trusted, never compared with the body. The
-engine keeps its own words' rows, so a check knows how many tokens they read;
-any other word whose row the check did not read in the source it checks, a
+`W-CHECK-DEFERRED`: the declaration is trusted, never compared with the body. The
+engine keeps its own words' declarations, so a check knows how many tokens they read;
+any other word whose declaration the check did not read in the source it checks, a
 precompiled one among them, is undeclared;
-`EXPORT` carries a row, a word that calls the declared one does not.
+`EXPORT` carries a declaration, a word that calls the declared one does not.
 
 A word that looks its string operand up as a name states it after its
 definition, and a string literal right before a call of it is then a use of
@@ -375,20 +375,20 @@ names: LOOK                         \ LOOK finds ( str ) as a name
 
 The name resolves as a lookup does: `PKG:TAIL` a public word, a bare name the
 global one. A computed operand, a literal a caller passes on and a literal with an
-escape in it bind nothing. The row is trusted, never compared with the body;
+escape in it bind nothing. The declaration is trusted, never compared with the body;
 `EXPORT` carries it, a word that calls the declared one declares its own. A
-row with no target, naming no word or naming a word whose input row does not
+declaration with no target, naming no word or naming a word whose input row does not
 end in the string `str`, as `names: dup` does, is `E-NAMES-DECL`.
 
 A word that makes definitions at load time (anything reaching `define-word` or
 an evaluate word: `FUNCTION:`/`;FUNCTION`, `FSM:DEFINE`) makes names
 `tools/check.f` leaves to its run, which type-checks their uses there, unless
 the source declares them: uses of a `FUNCTION:` or `CALLBACK:` word and of a
-`generates:` row's word (§ 4) are checked before the run, `--verify-only`
+`generates:` declaration's word (§ 4) are checked before the run, `--verify-only`
 included. A failure the check pins before a use it leaves to the run decides
 that definition. At top level any other such name opens that stretch. The
 definer reads none of the tokens after it, so they are checked. A reached
-definer no row or group declares is `W-CHECK-DEFERRED` at its own token, so a
+definer no declaration or group declares is `W-CHECK-DEFERRED` at its own token, so a
 `deferred` verdict always locates its gap.
 
 After a reached call that may define words or register nominal types, verification
@@ -400,7 +400,7 @@ tick or reading an uncalled body does not create this uncertainty; ordinary
 loading keeps its existing rules.
 
 An immediate V in a checked body runs while the body compiles: its effect is
-`( -- )`, it reads the tokens its `parses: V N` row states (none when it reads
+`( -- )`, it reads the tokens its `parses: V N` declaration states (none when it reads
 no source), it writes nothing, no word and nothing into the body, and it moves
 no source root. Any other is `E-UNMODELED-IMMEDIATE` at V.
 
@@ -427,7 +427,7 @@ cannot reach them: `' F execute` with F's input under the floor is
 opened is rejected as every source is, `E-VS-UNTERMINATED-DEFINITION` (`source
 ended inside definition: NAME`), and the definition is aborted (forth.md **Checked code and primitive boundaries** states what `evaluate-closed` checks).
 A caught failed text begun outside a definition keeps its storage and its
-words lose their names: a row it linked into older data stays valid, and a
+words lose their names: an entry it linked into older data stays valid, and a
 later `require` of a file it required loads the file again.
 
 forth.md: **Checker & type model**, **Native Forth Gotchas …**.
@@ -443,9 +443,9 @@ width, cell count or byte count worked out by hand: a type's width can change.
 |---|---|---|
 | `variable V` | a raw scalar, role or atom cell | `V @` / `V !` |
 | `SCRATCH-VARIABLE V` | a `variable` whose value a build leaves out | `( -- ^a )` |
-| `datum` | a nameless row laid at top level | none: the row's address is `here` after it |
+| `datum` | a nameless datum laid at top level | none: the datum's address is `here` after it |
 | `create B 256 allot` | static dictionary storage | `B`, pointee bound by the use (`B 4 type`, `B @`) |
-| `n BUFFER: B` | a fixed zeroed byte row | `( -- ^u8 )`; bytes are never a `TYPED-BUFFER` element |
+| `n BUFFER: B` | a fixed zeroed byte array | `( -- ^u8 )`; bytes are never a `TYPED-BUFFER` element |
 | `n SCRATCH-BUFFER: B` | a `BUFFER:` whose bytes a build leaves out | `( -- ^u8 )` |
 | `PTR-VARIABLE P` | a global slot holding an address | `( -- ^^a )`; callers declare the pointee: `: F ( -- ^u8 ) P @ ;` |
 | `TYPED-VARIABLE V t` | one typed cell or record | `( -- ^t )` |
@@ -454,7 +454,7 @@ width, cell count or byte count worked out by hand: a type's width can change.
 | `TYPED-VARIABLE V t SCRATCH-ONLY`, `n TYPED-BUFFER TB t SCRATCH-ONLY` | typed storage a build leaves out, zero again in its next piece | `( -- ^t )`, `( n -- ^t )` |
 | `n PTR-U8-TABLE TT` | a fixed table of byte pointers | `( -- ^^u8 )`, indexed with `ptr-field` |
 | `n PERSISTED-PTR-U8-TABLE TT` | a `PTR-U8-TABLE` whose cells keep their addresses across a save | `( -- ^^u8 )`, indexed with `ptr-field` |
-| `DYNAMIC-BUFFER DB t` | a growable array; `u8`, `u16`, `u32` rows by their width | `( n -- ^t )` plus `DB-RESERVE` / `DB-RELEASE`; growth moves it — keep indices, reacquire ptrs, release before the file ends or loads another file (a build rejects one left reserved) |
+| `DYNAMIC-BUFFER DB t` | a growable array; `u8`, `u16`, `u32` elements by their width | `( n -- ^t )` plus `DB-RESERVE` / `DB-RELEASE`; growth moves it — keep indices, reacquire ptrs, release before the file ends or loads another file (a build rejects one left reserved) |
 | `ARENA AR t` | records of `t` in an arena the caller holds, never moved | `AR-NEW ( ^ARENA:arena -- ^t )` a zeroed record, `AR-NEW-DISPOSE ( ^ARENA:arena [ ^t -- ] -- ^t )` with an action run once at reset or release; `ARENA:NEW` or `ARENA:WITH` makes the arena, `ARENA:ALLOC` and `ARENA:ALLOC-DISPOSE` (with an action) answer raw bytes in it, `ARENA:RESET` or `ARENA:RELEASE` frees its records at once, and a pointer kept across either is stale; tasks sharing one arena serialise every call |
 | `HEAP H t` | one record with its own lifetime, never moved | `H-NEW ( -- ^t )` a zero-filled record, `H-RELEASE ( ^t -- )` frees it; a pointer kept across it is stale, and a second RELEASE corrupts the heap (later NEWs can answer one record twice); nothing registers a record, so release it before an image save |
 | `n LAYOUT-BUFFER LB fam` | capacity for a declared family | `( n -- ^fam )` |
@@ -472,21 +472,21 @@ reaches replaces it with the clause effect; a branch that `exit`s before
 `does>` leaves `-- ^a`.
 
 Lay a created body's data right after its `create`, before the next definition
-or row: a definition's `;` may lay its facts text at `here`, so data laid after
+or datum: a definition's `;` may lay its facts text at `here`, so data laid after
 it no longer follows the body.
 
-Start a nameless row laid at top level with `datum`, which aligns `here`: the
+Start a nameless datum laid at top level with `datum`, which aligns `here`: the
 data up to the next definition or `datum` is kept only through an address a
-declared cell holds, so a stripped program keeps the row only when it reaches
+declared cell holds, so a stripped program keeps the datum only when it reaches
 that cell.
 
 A definer that makes a word at load time (`ERROR:CODE`) states what it makes with
 `generates: D ( effect )` after D's definition, so `tools/check.f` checks that
-word's uses before the run; what no row states is left to the run (§ 3). A
+word's uses before the run; what no declaration states is left to the run (§ 3). A
 deferred D, or one no `parse-name` reaches through the words it calls (a
 `defer` or executed quotation counts only when its type states `parses`), is
 `E-GENERATES-DECL`.
-`FUNCTION:` and `CALLBACK:` need no row.
+`FUNCTION:` and `CALLBACK:` need no declaration.
 
 A definer that builds a word from words it found writes no text:
 `name$ EFFECT:EMPTY EFFECT:N EFFECT:IN EFFECT:N EFFECT:OUT define-word` opens
@@ -573,7 +573,7 @@ package that declared the type: `LINEAR: MINT ( ^n -- PKG:tok )` and `LINEAR: ER
 ( PKG:tok -- ^n )` in its private section. Under `public` that is
 `E-LINEAR-SCOPE`, as is a qualified `LINEAR:` name in the private section;
 in any other package or for a top-level `DEFLINEAR`
-`E-LINEAR-OWNER`, and a row that is not one token and one non-linear con (or
+`E-LINEAR-OWNER`, and an effect that is not one token and one non-linear con (or
 pointer to one, or to a record holding no linear value, quotation, type
 variable, atom or width) `E-LINEAR-PAYLOAD`. `CAST:` rejects a side that may
 hold a linear value (`E-CAST-LINEAR`); a quotation whose rows end in different

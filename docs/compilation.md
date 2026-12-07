@@ -12,7 +12,7 @@ time and either runs the word a token names or compiles it into the current
 definition. The [kernel](architecture.md#kernel) loads first, untyped; the
 checker is part of it, and from the end of the kernel every definition is
 checked. A build checks the engine's prefix (`src/habu/boot-files.f`) from
-its first file: the builder's own checker checks every row, so a definition
+its first file: the builder's own checker checks every definition, so a definition
 with a wrong effect in a prefix file is rejected (`src/core/check-hook.f`
 INSTALL).
 
@@ -58,7 +58,7 @@ scan refills (`src/core/checker.f` `EV-COMMIT`). An observer reads it with
 that publishes.
 
 A definition becomes visible only after its code is in place. The publisher
-places the emission in the code space, resolving each of its rows against the
+places the emission in the code space, resolving each of its sites against the
 running engine ([unplaced code](architecture.md#cross-compilation)), and only
 then publishes the header (`src/compiler/native/publish.f` `PUBLISH-PENDING`).
 A rejected definition leaves no word behind.

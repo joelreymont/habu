@@ -115,7 +115,7 @@ code reads (`LOOPSP-CELL`): a build for hb's own target runs the tree's code in
 hb's process, over hb's cells. One to what the running hb's compiler does with the
 tree's code (code layout, records, wordlist numbering, the address list), a
 body that calls a primitive its own change adds, a new primitive-spec atom code
-(the running checker replays the tree's rows and dies `checker: unknown
+(the running checker replays the tree's primitive entries and dies `checker: unknown
 primitive-spec atom`), a built-in type family the tree's source names
 (the running checker stops `unknown type`), a top-level `INTRINSIC` in a
 package whose copy in the running hb takes no `EXPORT CHECK:INTRINSIC` (a build
@@ -128,7 +128,7 @@ E-BAD-STORED-SIGNATURE), a type-entry field the tree reads and the running hb
 does not write (the running hb writes the image's type entries, so the engine
 it builds stops at start-up with `tfam: bad type entry`), an existing atom code
 given a new meaning (the running
-checker replays the rows with the old meaning and says nothing), a step value
+checker replays the entries with the old meaning and says nothing), a step value
 given a new meaning (the engine replays, by its tree's STEP-NEXT, the steps the
 running hb wrote into its records, and faults where they disagree: STEP-BIND's
 count of locals became BIND-VALUE's bits), a checker rule
@@ -152,12 +152,12 @@ does not yet need it, with the running hb; then build the tree with that stage:
 
 A run word a definer calls (`EXPORT PROVIDED-XT:CHILD-RUN`) is hb's in a
 build: the open lays its record from the running hb's own word
-(src/habu/linker.f PROVIDED+). An hb whose linker has no row for it lays none,
+(src/habu/linker.f PROVIDED+). An hb whose linker has no entry for it lays none,
 and the build stops at the first caller with
 ``E-EXPORT-UNDEFINED: cannot find word `PROVIDED-XT:CHILD-RUN` to export``:
-build a stage from a revision that has the row and no caller. So a new run
+build a stage from a revision that has the entry and no caller. So a new run
 word, or one whose effect or facts change, is two commits: the first adds the
-word and its row (src/habu/link-band.f PROVIDED-NAME$ and PROVIDED-PKG$) under
+word and its entry (src/habu/link-band.f PROVIDED-NAME$ and PROVIDED-PKG$) under
 a new name; the second, built with the first's engine, moves the callers.
 
 The link rejects a kernel object the running hb cannot read
@@ -167,19 +167,19 @@ rejects an object whose DATA-START is above hb's: the hb building
 it sends a build's xt! and ptr-cell! stores into its header to the image only
 below its own DATA start (src/habu/habu2.f ROUTE-HEADER).
 
-Every native build types the primitives by the tree's rows, not by the
-running hb's: the engine and program builds by the rows the kernel object
-carries (src/habu/link-kernel.f STATE-PRIMS), the kernel build by the rows a
+Every native build types the primitives by the tree's entries, not by the
+running hb's: the engine and program builds by the entries the kernel object
+carries (src/habu/link-kernel.f STATE-PRIMS), the kernel build by the entries a
 short link before it writes from the tree's src/habu/prims.f
-(tools/hb-build-core.f PRIMS-BODY), so a row may change its types in one build
+(tools/hb-build-core.f PRIMS-BODY), so an entry may change its types in one build
 and an engine carries the facts of a primitive its tree adds. A primitive with a
-package row is the exception: the link takes its record from the running hb's
+package entry is the exception: the link takes its record from the running hb's
 kernel (src/habu/linker.f OWNED+), and a build whose hb lacks the primitive lays
 no record for it, so the owner's first use or `EXPORT` of it binds whatever else
 of that name is in scope, or is rejected as undefined. Build such a tree with an
 hb that holds the primitive. The short link checks prims.f and the start-up
-files before it against the running hb's rows: a change to a row those files
-call needs a stage. A row whose cells differ from the running hb's row of that
+files before it against the running hb's entries: a change to an entry those files
+call needs a stage. An entry whose cells differ from the running hb's entry of that
 name stops the build, since the tree's code runs on hb's body: give the new
 cells to a new primitive first, build with it, then move the callers. The running hb's no-return
 axioms each name a primitive (src/core/checker.f NORET-AXIOMS): a tree that
@@ -193,7 +193,7 @@ the build stops `E-UNDEFINED` at its first use; a moved `nominal-provider` or
 
 A change in one commit that no revision can stage leaves a host whose hb
 predates it unable to build the tree: a package renamed together with the owner
-rows that name it makes an hb built before the rename reject
+entries that name it makes an hb built before the rename reject
 src/habu/interpreter.f with `E-UNDEFINED`. Seed that host with an engine a
 current host cross-builds for it, such as `hb --load tools/hb-build.f --
 --engine --target linux-aarch64 -o "$OUT"` for Linux arm64, copied there with
