@@ -397,6 +397,22 @@ TYPED-VARIABLE SEALED-S bool
 
 CASE-S
 
+\ A body that admits a package of its own and seals: the close puts the policy
+\ back, so hb reads its tokens unsealed again.
+: BODY-V ( -- )
+   s" package LK-V public : V-WORD ( -- ) ; ;package" evaluate-closed
+   s" LK-V" policy-admit
+   policy-seal ;
+
+: CASE-V ( -- )
+   TAKE-HOST
+   [: BODY-V ;] BUILD
+   REQUIRES:SEAL@ 0 T=
+   HOST-CHECK
+   s" v: a build that admits its own package and seals leaves hb unsealed" SAY ;
+
+CASE-V
+
 variable T-AT                        \ LK-T0's record index, below the build's first
 : LK-T0 ( -- n ) 7 ;
 

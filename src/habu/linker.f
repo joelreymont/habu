@@ -119,6 +119,9 @@ variable SAVED-CURRENT
 variable SAVED-FLAGS                 \ hb's newest record's flags (NEWEST-FLAGS)
 \ hb's GENIO-ABI band: a device a build selects has its handler in the space.
 GENIO-ABI:END GENIO-ABI:OUT-CELL - BUFFER: SAVED-ROUTING
+\ hb's package-access policy band: a build's body may admit its own packages and seal.
+POLICY-REQUIRE-CELL cell+ POLICY-NDICT-CELL - constant POLICY-BAND-BYTES
+POLICY-BAND-BYTES BUFFER: SAVED-POLICY
 
 \ The u bytes at lo go back to hb's window as its reservation had them, fresh and lazy: true when
 \ they did. A munmap would leave a hole in the window.
@@ -5010,6 +5013,7 @@ TYPED-VARIABLE EXITER [ -- ]
    LASTC-CELL HOST@ SAVED-LASTC !
    data-base BYTE-VIEW GENIO-ABI:OUT-CELL +  SAVED-ROUTING
    GENIO-ABI:END GENIO-ABI:OUT-CELL - BYTE-COPY
+   data-base BYTE-VIEW POLICY-NDICT-CELL +  SAVED-POLICY  POLICY-BAND-BYTES BYTE-COPY
    get-current SAVED-CURRENT ! ;
 
 \ DATA-FLOOR-CELL is an offset from hb's data-base (layout.f). The wordlists
@@ -5780,6 +5784,7 @@ EXPORT CHECK:DROP-FACTS
    SAVED-LASTC @ LASTC-CELL HOST!
    SAVED-ROUTING  data-base BYTE-VIEW GENIO-ABI:OUT-CELL +
    GENIO-ABI:END GENIO-ABI:OUT-CELL - BYTE-COPY
+   SAVED-POLICY  data-base BYTE-VIEW POLICY-NDICT-CELL +  POLICY-BAND-BYTES BYTE-COPY
    SAVED-FLAGS @ NEWEST-FLAGS ! ;
 
 \ Records still below the count would name bodies in the unmapped space, so the
