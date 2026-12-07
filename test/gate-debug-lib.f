@@ -5,7 +5,6 @@ require src/lib/error.f
 require src/lib/string.f
 require src/lib/string-option.f
 require tools/code-dump-core.f
-require src/lib/process.f
 require test/gate-common.f
 require src/lib/test/eval.f
 require src/lib/test/runner.f
@@ -122,7 +121,7 @@ variable GDB-CUT      \ GDB-AFTER's cut point
 
 : GDB-PROF-RUN ( -- )   \ run the accumulated GE-SRC through the candidate over stdin
    GE-HB$ GE-SRC-BUF GE-SRC-U @ >str
-   PROCESS:WAIT-FOREVER GE-RUN-STDIN ;
+   GE-RUN-STDIN ;
 
 \ A package whose inner word is only ever reached through the outer one, so the
 \ caller rows under the inner word's row have exactly one right answer.

@@ -36,7 +36,6 @@
 require test/gate-common.f
 require src/lib/engine-candidate.f
 require src/lib/test/runner.f
-require src/lib/process.f
 require src/lib/fs.f
 require src/lib/fs-mutate.f
 require src/lib/process-env.f
@@ -164,7 +163,7 @@ variable WANT-U
    s" -o" GE-ARG+ out GE-ARG+ ;
 
 : BUILD-RUN ( -- )
-   ENGINE-CANDIDATE:PATH$ PROCESS:WAIT-FOREVER GE-RUN-ENV ;
+   ENGINE-CANDIDATE:PATH$ GE-RUN-ENV ;
 
 : HB-BUILD ( str str -- )
    GE-HB-RESET BUILD-ARGV BUILD-RUN ;
@@ -177,7 +176,7 @@ variable WANT-U
 : RUN-IMAGE ( -- )
    GE-HB-RESET
    IMAGE$ GE-ARGV+
-   IMAGE$ PROCESS:WAIT-FOREVER GE-RUN-ENV
+   IMAGE$ GE-RUN-ENV
    s" the stripped application" GE-EXPECT-OK
    S\" ok\n" s" the stripped application's output" GE-EXPECT-OUT ;
 
@@ -207,7 +206,7 @@ variable WANT-U
    GE-HB-RESET
    ENGINE-CANDIDATE:PATH$ GE-ARGV+
    s" --load" GE-ARG+ PROBE$ GE-ARG+
-   ENGINE-CANDIDATE:PATH$ PROCESS:WAIT-FOREVER GE-RUN-ENV
+   ENGINE-CANDIDATE:PATH$ GE-RUN-ENV
    s" hb --load of a file whose loads read the loader" GE-EXPECT-OK
    GT-OUT$ {: out:str :}
    out STR:LEN LOADED-CAP > if s" the probe's --load output fits its buffer" GE-FAIL then
@@ -221,7 +220,7 @@ variable WANT-U
    GE-HB-RESET
    ENGINE-CANDIDATE:PATH$ GE-ARGV+
    PROBE$ GE-ARG+
-   ENGINE-CANDIDATE:PATH$ PROCESS:WAIT-FOREVER GE-RUN-ENV
+   ENGINE-CANDIDATE:PATH$ GE-RUN-ENV
    s" hb probe.f, a program file whose loads read the loader" GE-EXPECT-OK
    LOADED$ s" the loader's lines under hb probe.f, as under hb --load" GE-EXPECT-OUT-HAS ;
 
@@ -239,7 +238,7 @@ variable WANT-U
    GE-HB-RESET
    ENGINE-CANDIDATE:PATH$ GE-ARGV+
    s" --load" GE-ARG+ RESOLVES$ GE-ARG+
-   ENGINE-CANDIDATE:PATH$ PROCESS:WAIT-FOREVER GE-RUN-ENV
+   ENGINE-CANDIDATE:PATH$ GE-RUN-ENV
    s" hb --load of a file whose word resolves its own path" GE-EXPECT-OK
    s" resolves dir " s" " WANT!
    WANT$ s" the directory the word resolves under hb --load" GE-EXPECT-OUT-HAS ;
@@ -268,7 +267,7 @@ variable WANT-U
    then
    GE-HB-RESET
    ENVTOP-IMAGE$ GE-ARGV+
-   ENVTOP-IMAGE$ PROCESS:WAIT-FOREVER GE-RUN-ENV
+   ENVTOP-IMAGE$ GE-RUN-ENV
    s" the program built from envtop.f" GE-EXPECT-OK
    want s" the length of HABU_TEST_SIDE the program's compile read" GE-EXPECT-OUT ;
 
@@ -291,7 +290,7 @@ variable WANT-U
 : ROOTED-RUN ( str -- ) {: want:str :}
    GE-HB-RESET
    ROOTED-IMAGE$ GE-ARGV+
-   ROOTED-IMAGE$ PROCESS:WAIT-FOREVER GE-RUN-ENV
+   ROOTED-IMAGE$ GE-RUN-ENV
    s" the program built from a file whose ROOT! reaches its require" GE-EXPECT-OK
    want s" MAIN's line, from the words the ROOT!-reached files define" GE-EXPECT-OUT ;
 
@@ -402,7 +401,7 @@ variable LBL-U
 : CASE-RUN ( str str -- ) {: image:str want:str :}
    GE-HB-RESET
    image GE-ARGV+
-   image PROCESS:WAIT-FOREVER GE-RUN-ENV
+   image GE-RUN-ENV
    s" the program built from main.f" LABEL GE-EXPECT-OK
    want s" the program prints the value of the helper its root reaches" LABEL GE-EXPECT-OUT ;
 
@@ -475,7 +474,7 @@ variable G-IMAGE-U
    out image CASE-BUILD
    GE-HB-RESET
    image GE-ARGV+
-   image PROCESS:WAIT-FOREVER GE-RUN-ENV
+   image GE-RUN-ENV
    s" the program built from main.f" LABEL GE-EXPECT-OK
    S\" 7\n9\n" s" the program prints LIVE-V and the cell below STK-END's pointer" LABEL GE-EXPECT-OUT ;
 
@@ -540,7 +539,7 @@ variable G-IMAGE-U
    WARM
    GE-HB-RESET
    C-IMAGE$ GE-ARGV+
-   C-IMAGE$ PROCESS:WAIT-FOREVER GE-RUN-ENV
+   C-IMAGE$ GE-RUN-ENV
    s" the program built from main.f" LABEL GE-EXPECT-OK
    S\" 42\n1\n" s" the program prints the variable `some` holds, then `none`" LABEL GE-EXPECT-OUT ;
 
@@ -566,7 +565,7 @@ variable G-IMAGE-U
    WARM
    GE-HB-RESET
    C-IMAGE$ GE-ARGV+
-   C-IMAGE$ PROCESS:WAIT-FOREVER GE-RUN-ENV
+   C-IMAGE$ GE-RUN-ENV
    s" the program built from main.f" LABEL GE-EXPECT-OK
    S\" 42\n7\n" s" the program prints the address cell's target, then the number" LABEL GE-EXPECT-OUT ;
 
@@ -584,7 +583,7 @@ variable G-IMAGE-U
    WARM
    GE-HB-RESET
    C-IMAGE$ GE-ARGV+
-   C-IMAGE$ PROCESS:WAIT-FOREVER GE-RUN-ENV
+   C-IMAGE$ GE-RUN-ENV
    s" the program built from main.f" LABEL GE-EXPECT-OK
    S\" 7\n" s" the program prints once it took the count it signalled" LABEL GE-EXPECT-OUT ;
 

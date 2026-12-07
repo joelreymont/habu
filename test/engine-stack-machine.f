@@ -6,7 +6,6 @@
 \ record, which has notes and no help.
 \ Every subject recurses through a self call with work after it, so it cannot
 \ become a jump.
-require src/lib/process.f
 require test/gate-common.f
 require src/lib/engine-candidate.f
 require src/core/rejection.f
@@ -43,7 +42,7 @@ variable IMAGE-U
 
 : RUN-SRC ( str -- ) {: src:str :}
    GE-HB-RESET
-   GE-HB$ src PROCESS:WAIT-FOREVER GE-RUN-STDIN ;
+   GE-HB$ src GE-RUN-STDIN ;
 
 : MACHINE-EXIT ( str -- ) {: label:str :}
    102 label GE-EXPECT-RC
@@ -86,18 +85,18 @@ variable IMAGE-U
    s" --load" GE-ARG+ s" tools/hb-build.f" GE-ARG+
    s" --" GE-ARG+ SUBJECT$ GE-ARG+
    s" -o" GE-ARG+ IMAGE$ GE-ARG+
-   ENGINE-CANDIDATE:PATH$ PROCESS:WAIT-FOREVER GE-RUN-ENV
+   ENGINE-CANDIDATE:PATH$ GE-RUN-ENV
    s" stripped application build" GE-EXPECT-OK
    GE-HB-RESET
    IMAGE$ GE-ARGV+
-   IMAGE$ PROCESS:WAIT-FOREVER GE-RUN-ENV
+   IMAGE$ GE-RUN-ENV
    S\" 110\n" s" a stripped application's caught fault" GE-EXPECT-OUT
    s" a stripped application's caught fault" FAULT-LINE
    102 s" a stripped application" GE-EXPECT-RC
    MACHINE$ s" a stripped application" GE-EXPECT-ERR-HAS
    GE-HB-RESET
    IMAGE$ GE-ARGV+ s" uncaught" GE-ARG+
-   IMAGE$ PROCESS:WAIT-FOREVER GE-RUN-ENV
+   IMAGE$ GE-RUN-ENV
    110 s" a stripped application's uncaught fault"
    GE-EXPECT-RC
    s" a stripped application's uncaught fault" FAULT-LINE

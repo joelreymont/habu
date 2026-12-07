@@ -14,7 +14,6 @@ require src/lib/test/assert.f
 require src/os/linux-x86-64/sys.f
 require src/arch/x86-64/asm.f
 require src/arch/x86-64/icode.f
-require src/lib/process.f
 
 package X64-MAIN-ENTRY-TEST
 using X64ASM
@@ -70,7 +69,7 @@ using X64RT
    true path BUILD
    HB-TARGET-LINUX? HB-TARGET-X86-64? and if
       GE-HB-RESET
-      path S\" M" PROCESS:WAIT-FOREVER GE-RUN-STDIN
+      path S\" M" GE-RUN-STDIN
       s" captured MAIN and APP" GE-EXPECT-OK
       S\" APP\nM" s" captured MAIN and APP" GE-EXPECT-OUT
       s" " s" captured MAIN and APP" GE-EXPECT-ERR
@@ -79,7 +78,7 @@ using X64RT
    false app-path BUILD
    HB-TARGET-LINUX? HB-TARGET-X86-64? and if
       GE-HB-RESET
-      app-path S\" M" PROCESS:WAIT-FOREVER GE-RUN-STDIN
+      app-path S\" M" GE-RUN-STDIN
 
       s" APP without MAIN" GE-EXPECT-OK
       S\" APP\n" s" APP without MAIN" GE-EXPECT-OUT

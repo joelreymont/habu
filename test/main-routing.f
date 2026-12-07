@@ -5,7 +5,6 @@ require src/lib/test/assert.f
 require src/lib/test/runner.f
 require src/lib/string.f
 require test/gate-common.f
-require src/lib/process.f
 require src/core/bytes.f
 require src/lib/fs.f
 
@@ -34,7 +33,7 @@ DYNAMIC-BUFFER PADDED u8
 : RUN ( str [ -- ] -- ) {: input:str args :}
    GE-HB-RESET
    args execute
-   GE-HB$ input PROCESS:WAIT-FOREVER GE-RUN-STDIN ;
+   GE-HB$ input GE-RUN-STDIN ;
 
 : PASS ( str str -- ) {: want:str label:str :}
    label GE-EXPECT-OK
@@ -86,7 +85,7 @@ DYNAMIC-BUFFER PADDED u8
 : LONG-STDIN ( -- )
    LONG-TEXT
    GE-HB-RESET
-   GE-HB$ 0 PADDED LONG-SIZE >str PROCESS:WAIT-FOREVER GE-RUN-STDIN
+   GE-HB$ 0 PADDED LONG-SIZE >str GE-RUN-STDIN
    PADDED-RELEASE
    S\" AB\n" s" a stdin program past the stream's first sizes" GE-EXPECT-OUT
    s" " s" a stdin program past the stream's first sizes" GE-EXPECT-ERR

@@ -148,9 +148,9 @@ variable GT-PROGRESS-START-NS
 \ A test's child: path with the argv the caller staged. The child inherits this
 \ process's environment, so the scratch it makes lies under the TMPDIR this run
 \ was given.
-: GT-RUN ( str n -- ) {: path:str timeout :}
+: GT-RUN ( str -- ) {: path:str :}
    PROC-ENV-RESET PROC-ENV-INHERIT-MISSING
-   path s" " [: GT-OUT-ROOM ;] [: GT-ERR-ROOM ;] timeout >MS
+   path s" " [: GT-OUT-ROOM ;] [: GT-ERR-ROOM ;] PROCESS:WAIT-FOREVER
    RUN-ARGV-ENV-STDIN-GROWING-BOTH-CAPTURE-OUTCOME
    GT-STORE-RUN ;
 

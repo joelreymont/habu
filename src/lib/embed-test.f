@@ -52,13 +52,13 @@ variable IMAGE-U
    PROC-ARGV-RESET
    s" --load" PROC-ARGV+  s" tools/hb-build.f" PROC-ARGV+  s" --" PROC-ARGV+
    SUBJECT$ PROC-ARGV+  s" -o" PROC-ARGV+  IMAGE$ PROC-ARGV+
-   ENGINE-CANDIDATE:PATH$ PROCESS:WAIT-FOREVER MS>N GT-RUN
+   ENGINE-CANDIDATE:PATH$ GT-RUN
    RC 0<> if GT-OUT$ type GT-ERR$ type then
    s" hb-build builds the program that embeds data.txt" T-LABEL
    RC 0 T=
    DATA$ FS:REMOVE-FILE
    PROC-ARGV-RESET
-   IMAGE$ PROCESS:WAIT-FOREVER MS>N GT-RUN
+   IMAGE$ GT-RUN
    RC 0<> if GT-ERR$ type then
    s" the program prints data.txt's bytes" T-LABEL
    GT-OUT$ WANT$ T$=
@@ -79,7 +79,7 @@ variable IMAGE-U
    PROC-ARGV-RESET
    s" --load" PROC-ARGV+  s" tools/hb-build.f" PROC-ARGV+  s" --" PROC-ARGV+
    SUBJECT$ PROC-ARGV+  s" -o" PROC-ARGV+  IMAGE$ PROC-ARGV+
-   ENGINE-CANDIDATE:PATH$ PROCESS:WAIT-FOREVER MS>N GT-RUN
+   ENGINE-CANDIDATE:PATH$ GT-RUN
    s" a build that embeds a missing file prints E-UNREADABLE-SOURCE" T-LABEL
    GT-ERR$ s" error[E-UNREADABLE-SOURCE]" STR:CONTAINS? TTRUE
    s" a build that embeds a missing file exits 74" T-LABEL

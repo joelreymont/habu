@@ -7,7 +7,6 @@ require src/lib/test/record.f
 require src/lib/fmt.f
 require src/lib/fs.f
 require src/lib/fs-mutate.f
-require src/lib/process.f
 require src/lib/process-argv.f
 require src/lib/test/runner.f
 require src/lib/task.f
@@ -101,7 +100,7 @@ variable TAT-SCRIPT-U
 : TAT-RUN ( -- )
    PROC-ARGV-RESET
    TAT-SCRIPT$ PROC-ARGV+
-   ENGINE-CANDIDATE:PATH$ PROCESS:WAIT-FOREVER MS>N GT-RUN ;
+   ENGINE-CANDIDATE:PATH$ GT-RUN ;
 
 \ Deliberate failures are reset between cases. Check their count before a
 \ later assertion could turn a missing failure into the expected count.

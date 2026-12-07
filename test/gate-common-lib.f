@@ -88,23 +88,16 @@ variable GE-ARGV-U
    PROCESS:OUT-W PROCESS:CLOSE-CELL
    PROCESS:ERR-W PROCESS:CLOSE-CELL ;
 
-: GE-RUN-ENV ( str ms -- ) {: path:str timeout:ms :}
+: GE-RUN-STDIN ( str str -- ) {: path:str in:str :}
    path PROC-ARGV-PREPARE {: pathz:^ argv:^ :}
    PROC-ENV-PREPARE {: envp:^ :}
-   timeout PROCESS:STDIN-CAPTURE-BEGIN
-   pathz argv envp GE-SPAWN-STDIN-CAPTURE
-   s" " [: GT-OUT-ROOM ;] [: GT-ERR-ROOM ;]
-   PROCESS:RUN-STDIN-GROWING-BOTH-CAPTURE-ENDING-LOOP
-   PROCESS:CAPTURE-FINISH-ENDING GE-STORE-OUTCOME ;
-
-: GE-RUN-STDIN ( str str ms -- ) {: path:str in:str timeout:ms :}
-   path PROC-ARGV-PREPARE {: pathz:^ argv:^ :}
-   PROC-ENV-PREPARE {: envp:^ :}
-   timeout PROCESS:STDIN-CAPTURE-BEGIN
+   PROCESS:WAIT-FOREVER PROCESS:STDIN-CAPTURE-BEGIN
    pathz argv envp GE-SPAWN-STDIN-CAPTURE
    in [: GT-OUT-ROOM ;] [: GT-ERR-ROOM ;]
    PROCESS:RUN-STDIN-GROWING-BOTH-CAPTURE-ENDING-LOOP
    PROCESS:CAPTURE-FINISH-ENDING GE-STORE-OUTCOME ;
+
+: GE-RUN-ENV ( str -- ) s" " GE-RUN-STDIN ;
 
 : GE-OUTCOME. ( PROCESS:ending -- )
    MATCH PROCESS:ending
@@ -282,14 +275,14 @@ variable GE-ARGV-U
 : GE-HB-RUN-STDIN ( str -- ) {: label:str :}
    label GT-PROGRESS-RUN
    GE-HB$ GE-SRC-BUF GE-SRC-U @ >str
-   PROCESS:WAIT-FOREVER GE-RUN-STDIN
+   GE-RUN-STDIN
    label GE-EXPECT-OK
    label GT-PROGRESS-PASS ;
 
 : GE-HB-RUN-STDIN-NZ ( str -- ) {: label:str :}
    label GT-PROGRESS-RUN
    GE-HB$ GE-SRC-BUF GE-SRC-U @ >str
-   PROCESS:WAIT-FOREVER GE-RUN-STDIN
+   GE-RUN-STDIN
    label GE-EXPECT-NONZERO
    label GT-PROGRESS-PASS ;
 

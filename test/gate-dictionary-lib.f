@@ -4,7 +4,6 @@
 require src/lib/string.f
 require src/lib/fs.f
 require tools/check-all-errors-core.f
-require src/lib/process.f
 require test/gate-common.f
 require src/lib/test/runner.f
 require src/lib/engine-candidate.f
@@ -594,7 +593,7 @@ variable LABEL-U
 : RUN-BAD-CHILD ( n str str -- )
    {: rc:n needle:str label:str :}
    GE-HB$ GE-SRC-BUF GE-SRC-U @ >str
-   PROCESS:WAIT-FOREVER GE-RUN-STDIN
+   GE-RUN-STDIN
    rc label GE-EXPECT-RC
    needle label GE-EXPECT-ERR-HAS ;
 
@@ -970,7 +969,7 @@ variable LABEL-U
    path GE-ARG+
    s" --" GE-ARG+
    label GT-PROGRESS-RUN
-   ENGINE-CANDIDATE:PATH$ PROCESS:WAIT-FOREVER GE-RUN-ENV
+   ENGINE-CANDIDATE:PATH$ GE-RUN-ENV
    label GE-EXPECT-OK
    label GT-PROGRESS-PASS ;
 
@@ -982,7 +981,7 @@ variable LABEL-U
    INC-MAIN$ GE-ARG+
    s" --" GE-ARG+
    label GT-PROGRESS-RUN
-   ENGINE-CANDIDATE:PATH$ PROCESS:WAIT-FOREVER GE-RUN-ENV
+   ENGINE-CANDIDATE:PATH$ GE-RUN-ENV
    label GE-EXPECT-OK
    label GT-PROGRESS-PASS ;
 
@@ -992,7 +991,7 @@ variable LABEL-U
    s" --load" GE-ARG+
    INC-MAIN$ GE-ARG+
    s" --" GE-ARG+
-   ENGINE-CANDIDATE:PATH$ PROCESS:WAIT-FOREVER GE-RUN-ENV
+   ENGINE-CANDIDATE:PATH$ GE-RUN-ENV
    rc label GE-EXPECT-RC
    needle label GE-EXPECT-ERR-HAS ;
 

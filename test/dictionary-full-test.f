@@ -11,7 +11,6 @@
 require test/gate-common.f
 require src/lib/engine-candidate.f
 require src/core/rejection.f
-require src/lib/process.f
 
 package DICTIONARY-FULL-TEST
 private
@@ -25,7 +24,7 @@ private
 : RUN-CASE ( str -- ) {: s:str :}
    GE-SRC-RESET  PRELUDE$ GE-SRC+  s GE-SRC+
    GE-HB-RESET
-   GE-HB$ GE-SRC-BUF GE-SRC-U @ >str PROCESS:WAIT-FOREVER GE-RUN-STDIN ;
+   GE-HB$ GE-SRC-BUF GE-SRC-U @ >str GE-RUN-STDIN ;
 
 : EXPECT ( str str str -- )
    {: src:str want:str label:str :}
