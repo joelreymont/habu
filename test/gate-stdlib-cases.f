@@ -4,10 +4,10 @@ STDLIB-GATE:MAIN
 
 using TEST
 
-\ Registry order is start order among ready rows. A row whose load closure needs
+\ Registry order is start order among ready suites. A suite whose load closure needs
 \ an unsettled image waits out of the pool and starts at the first start after
-\ its images settle, ahead of every later unstarted row (src/lib/test/suite.f
-\ PENDING). Long rows lead so they do not start late and set the gate's tail.
+\ its images settle, ahead of every later unstarted suite (src/lib/test/suite.f
+\ PENDING). Long suites lead so they do not start late and set the gate's tail.
 
 \ Measure with `/usr/bin/time bin/hb --load <file>`.
 
@@ -127,7 +127,7 @@ SUITE code-dump-x64
 [then]
 
 \ The target/policy binding: src/compiler/digest.f, target.f, numeric-policy.f
-\ and binding.f through their public words. A row of its own is reachable by
+\ and binding.f through their public words. A suite of its own is reachable by
 \ name in the registry, not only inside a fork list.
 SUITE compiler-target-resolve
    test/compiler/target-resolve.f
@@ -193,7 +193,7 @@ SUITE link-run
 
 \ file-objects.f builds three files into a program, runs it and counts the
 \ files the build compiled. warm-engine.f builds an engine warm after an edit
-\ and compares it with a cold build's, and sees a primitive row whose cells
+\ and compares it with a cold build's, and sees a primitive entry whose cells
 \ differ from hb's rejected.
 SUITE file-objects
    test/file-objects.f
@@ -208,9 +208,9 @@ SUITE prop
 \ tests for every host stay here.
 package STDLIB-GATE
 private
-: HOST-ROWS ( -- )
+: HOST-SUITES ( -- )
    HB-TARGET-ARM64? if s" test/gate-arm-cases.f" included then ;
-HOST-ROWS
+HOST-SUITES
 ;package
 
 SUITE compiler-tic6x-asm
@@ -533,7 +533,7 @@ SUITE ffi-callback
    src/lib/ffi-callback-test.f
 ;SUITE
 
-\ More than 129 native C entries, stable pointers through growth, high-row
+\ More than 129 native C entries, stable pointers through growth, high-entry
 \ lifecycle and fallback.
 SUITE ffi-callback-growth
    test/ffi-callback-growth.f
@@ -664,7 +664,7 @@ SUITE test-model
 ;SUITE
 
 \ The HTTP listener through an accept rejected for want of descriptors. Its own
-\ row: it lowers RLIMIT_NOFILE and puts a pipe in place of stderr. Windows has
+\ suite: it lowers RLIMIT_NOFILE and puts a pipe in place of stderr. Windows has
 \ no descriptor limit to starve.
 HB-TARGET-WINDOWS? 0= [if]
 SUITE http-accept-starved
@@ -912,7 +912,7 @@ SUITE x86-64-main-entry
    test/x86-64-main-entry.f
 ;SUITE
 
-\ The x86-64 kernel's rows (src/habu/kernel-x64.f) in the booted harness,
+\ The x86-64 kernel's tests (src/habu/kernel-x64.f) in the booted harness,
 \ test/x86-64-boot-harness.f, for the peer to run. They load the x86-64 seam
 \ globally, as skel-image does, so each is a suite.
 SUITE x86-64-kernel-syscalls
@@ -1364,7 +1364,7 @@ SUITE event-stream
    src/lib/net/event-stream-test.f
 ;SUITE
 
-\ The process row is per task: a capturing task and a polling task at once.
+\ The process buffers are per task: a capturing task and a polling task at once.
 SUITE process-tasks
    src/lib/process-task-test.f
 ;SUITE

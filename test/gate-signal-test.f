@@ -1,8 +1,8 @@
 \ gate-signal-test.f - a stopped gate leaves no process and no scratch behind.
-\ The subject is test/gate-signal-root.f, test/run.f's adapter on a one-row
-\ registry, started as a child with a private TMPDIR; its row
+\ The subject is test/gate-signal-root.f, test/run.f's adapter on a one-suite
+\ registry, started as a child with a private TMPDIR; its suite
 \ (test/gate-signal-row.f) runs a second engine that starts a burst of writers,
-\ each its own process group, writing under the row's scratch and then sleeping
+\ each its own process group, writing under the suite's scratch and then sleeping
 \ 20 s. The root is signalled once both engines have reported, mid-burst.
 
 require src/core/exit-status.f
@@ -32,7 +32,7 @@ package GATE-SIGNAL-TEST
 5 constant AGAIN-GAP-MS              \ the second signal, while the first is being answered
 500 constant IGNORED-MS              \ how long an ignored signal is given to stop the root after all
 10 constant SETTLE-MS
-2 constant REPORT-N                  \ the row's pid, then its leaf's
+2 constant REPORT-N                  \ the suite's pid, then its leaf's
 REPORT-N cells constant REPORT-BYTES
 $8000 constant LOG-CAP
 
@@ -108,8 +108,8 @@ PROCESS:NO-FD ROOT-WATCH !
 : FIFO$ ( -- str )
    FIFO FIFO-U @ >str ;
 
-\ A new FIFO for the case, its read end open before the row starts, so the
-\ row's open of the write end does not wait.
+\ A new FIFO for the case, its read end open before the suite starts, so the
+\ suite's open of the write end does not wait.
 : OPEN-FIFO ( -- )
    GT-ROOT FIFO TEST-FIFO:MAKE {: u:n r:fd :}
    u FIFO-U !
@@ -240,7 +240,7 @@ variable STAT-PATH-U
    REPORT-U @ 1 cells / ;
 
 \ A FIFO no writer has opened yet reads end of file too, so a case judges end
-\ of file only after both reports show the row and its leaf hold the write end.
+\ of file only after both reports show the suite and its leaf hold the write end.
 \ In, and each with a start: without one a reporter cannot be told from a
 \ stranger, and every later claim about it would hold by default.
 : REPORTS-IN? ( -- bool )
@@ -281,7 +281,7 @@ variable STAT-PATH-U
    -1 GONE-WITHIN? drop ;
 
 \ The two claims that outlive the subject, asked of whichever process ended the
-\ row: nothing holds the FIFO, and the engines that reported are gone.
+\ suite: nothing holds the FIFO, and the engines that reported are gone.
 : EXPECT-GONE ( -- )
    -1 GONE-WITHIN? drop
    REPORTED-GONE ;
@@ -355,8 +355,8 @@ variable STAT-PATH-U
       signaled OF sig = ENDOF
    ;MATCH ;
 
-\ A root still running is ended here, and its rows with it: the pool's reapers
-\ end a row when the pool dies. What it printed says why it was late; the
+\ A root still running is ended here, and its children with it: the pool's reapers
+\ end a child when the pool dies. What it printed says why it was late; the
 \ kill's own outcome is no claim of this test.
 : ROOT-END ( -- )
    ROOT-LIVE @ 0= if exit then
@@ -376,7 +376,7 @@ variable STAT-PATH-U
 
 : SIGNAL-BODY ( -- )
    ROOT-START
-   s" signal: the row and its leaf came up" T-LABEL
+   s" signal: the suite and its leaf came up" T-LABEL
    REPORTS-IN? TTRUE
    CASE-NOHUP @ if EXPECT-IGNORED then
    CASE-SIG @ ROOT-SIGNAL
@@ -410,17 +410,17 @@ public
 
 \ The ways this can fail, each asserted by a case MAIN runs:
 \  1. An orphaned grandchild. Every spawned child leads its own process group
-\     (src/lib/process-tree.f), so killing a row's group leaves what the row
-\     spawned running. The row and its leaf open the write end of a FIFO
+\     (src/lib/process-tree.f), so killing a suite's group leaves what the suite
+\     spawned running. The suite and its leaf open the write end of a FIFO
 \     (src/lib/test/fifo.f) at the path GATE_SIGNAL_FIFO names, the leaf maps it
 \     into each process it spawns, and the read end reports end of file only
 \     when the last holder is gone. The root holds no write end: its wait
 \     status is the evidence it ended.
-\  2. A row mid-spawn. A child that appears after the row's descendants were
+\  2. A suite mid-spawn. A child that appears after the suite's descendants were
 \     listed, or after its parent was killed, is nobody's to end. The leaf is
 \     inside its burst when the signal lands, and one writer that got away
 \     holds the FIFO open.
-\  3. A signal during cleanup. A root ending its rows or removing its tree that
+\  3. A signal during cleanup. A root ending its suites or removing its tree that
 \     takes the default action for the next signal dies half way.
 \  4. A second signal. SIGTERM twice, AGAIN-GAP-MS apart, has the first one's
 \     outcome.

@@ -1,50 +1,50 @@
 \ gate-pool.f - checked process pool for native tests.
 \
-\ A caller starts rows - an executable spawned with the argv and environment it
-\ prepared (GT-POOL-START, GT-POOL-START-STDIN) - and GT-POOL-DRAIN waits for
-\ every one: a red row's report, then exit 1. A row starts when its caller
-\ starts it, beside every row still running: nothing counts or queues them. A
-\ start the host rejects (EMFILE, EAGAIN) makes that row red with the errno,
-\ and the pool goes on. A row's stdout and stderr go to capture files; its red
-\ line keeps the tail of each.
+\ A caller starts children - each an executable spawned with the argv and
+\ environment it prepared (GT-POOL-START, GT-POOL-START-STDIN) - and
+\ GT-POOL-DRAIN waits for every one: a red child's report, then exit 1. A child
+\ starts when its caller starts it, beside every child still running: nothing
+\ counts or queues them. A start the host rejects (EMFILE, EAGAIN) makes that
+\ child red with the errno, and the pool goes on. A child's stdout and stderr go
+\ to capture files; its red line keeps the tail of each.
 \
-\ EVERY ROW gets its own scratch directory as TMPDIR, which the pool
-\ removes when the row retires, whatever the row left in it; a scratch that
-\ will not go turns the row red. A row whose caller set TMPDIR itself owns that
+\ EVERY CHILD gets its own scratch directory as TMPDIR, which the pool
+\ removes when the child retires, whatever the child left in it; a scratch that
+\ will not go turns the child red. A child whose caller set TMPDIR itself owns that
 \ directory. It also gets a short directory for Unix-domain sockets as
 \ HB_SOCK_TMP, inside the HB_SOCK_TMP this pool was given, else inside one
 \ socket root per pool session.
 \
-\ A ROW ENDS WHEN ITS PROCESS EXITS, and its kind is exit or signal. The pool
+\ A CHILD ENDS WHEN IT EXITS, and its kind is exit or signal. The pool
 \ sets it no deadline. One heartbeat clock serves the pool: every
-\ GT-HEARTBEAT-MS each live row that has run that long prints a WAIT line with
+\ GT-HEARTBEAT-MS each live child that has run that long prints a WAIT line with
 \ its wall time and its tree's CPU time, all from one process listing. Output
-\ still open after the exit is held by something the row left behind, and the
-\ pool kills the row's tree.
-\ When the run ends early every row ends with its tree; a row that catches
-\ SIGTERM is sent it first and given GT-POOL-GRACE-MS. A row whose stdout holds
+\ still open after the exit is held by something the child left behind, and the
+\ pool kills the child's tree.
+\ When the run ends early every child ends with its tree; a child that catches
+\ SIGTERM is sent it first and given GT-POOL-GRACE-MS. A child whose stdout holds
 \ a failure record line is red even when it exits 0: a test file that never
 \ reports its failed assertions still exits 0.
 \
-\ A ROW'S PHASE: starting while its start runs, rejected once the host rejected
+\ A CHILD'S PHASE: starting while its start runs, rejected once the host rejected
 \ a start step, live once the start returned, ended once its process exited,
 \ asked while GT-POOL-KILL-ALL gives its root the grace, and killed once it
 \ killed the tree. spec/GatePool.tla has ended as EXITED then DRAINING, asked
-\ as KILLING, and no rejected: StartFail or StartKill retires that row at once.
+\ as KILLING, and no rejected: StartFail or StartKill retires that child at once.
 \
 \ A program that calls GT-POOL-CATCH-SIGNALS answers SIGTERM, SIGINT and SIGHUP
-\ at its next GT-POOL-STEP: it prints each live row's WAIT line and output tail,
-\ ends every live row, removes its roots and dies of the same signal. A SIGKILL
-\ of the pool leaves what its rows spawned, its temporary root and its socket
+\ at its next GT-POOL-STEP: it prints each live child's WAIT line and output tail,
+\ ends every live child, removes its roots and dies of the same signal. A SIGKILL
+\ of the pool leaves what its children spawned, its temporary root and its socket
 \ root; one that lands during a tree walk leaves what the walk had stopped
 \ stopped. Only an orphaned process group is resumed: POSIX has the kernel send
 \ each member SIGHUP and then SIGCONT when a death orphans a group with a
 \ stopped member, which ends a member that does not ignore SIGHUP.
 \
-\ A ROW'S SOCKET DIRECTORY IS SHORT: a Unix-domain socket's path has to fit
+\ A CHILD'S SOCKET DIRECTORY IS SHORT: a Unix-domain socket's path has to fit
 \ sun_path - 104 bytes on macOS, 108 on Linux - and a gate test's TMPDIR may
-\ take most of that already. It is `<seq>`, the row's capture sequence
-\ number, in the socket root, and goes with the row's scratch. Each is made
+\ take most of that already. It is `<seq>`, the child's capture sequence
+\ number, in the socket root, and goes with the child's scratch. Each is made
 \ fresh, never shared: a `<seq>` already there - a sibling pool given the same
 \ HB_SOCK_TMP counts from 1 too, and a root killed before its cleanup leaves
 \ its own - moves on to `<seq>-1`, `<seq>-2`, up to GT-POOL-SOCK-TRIES.
@@ -79,7 +79,7 @@ $1000 constant GT-POOL-CHUNK-CAP
 32 constant GT-POOL-NUM-CAP
 10000 constant GT-POOL-GRACE-MS         \ a root that catches SIGTERM ends itself inside this (GT-POOL-ASK-END)
 16 constant GT-POOL-SOCK-TRIES          \ suffixes a taken socket directory moves through (GT-POOL-CHILD-SOCK!)
-\ The bytes of each stream's tail a red row keeps.
+\ The bytes of each stream's tail a red child keeps.
 32768 constant GT-POOL-TAIL-CAP
 
 create GT-POOL-CHUNK GT-POOL-CHUNK-CAP allot
@@ -90,7 +90,7 @@ create GT-POOL-SOCK-ROOT-BUF PATH-CAP allot
 create GT-POOL-RED-PATH-BUF PATH-CAP allot
 create GT-POOL-RED-DIR-BUF PATH-CAP allot
 
-\ A red row's report, copied from the row as it retires, so a complete
+\ A red child's report, copied from the child as it retires, so a complete
 \ run reports every red with its outcome and capture paths.
 STRUCTURE gt-pool-red DERIVE addr
    BUFFER label GT-FAIL-NAME-CAP
@@ -111,9 +111,9 @@ STRUCTURE gt-pool-red DERIVE addr
 
 TYPED-VARIABLE GT-POOL-REDS ^VEC:vector<gt-pool-red> SCRATCH-ONLY
 
-\ The rows one CPU reading covers, by index, with their root pids and their
+\ The children one CPU reading covers, by index, with their root pids and their
 \ trees' CPU ns at the same positions.
-TYPED-VARIABLE GT-POOL-READ-ROWS ^VEC:vector<n> SCRATCH-ONLY
+TYPED-VARIABLE GT-POOL-READ-CHILDREN ^VEC:vector<n> SCRATCH-ONLY
 TYPED-VARIABLE GT-POOL-READ-PIDS ^VEC:vector<n> SCRATCH-ONLY
 TYPED-VARIABLE GT-POOL-READ-NS ^VEC:vector<n> SCRATCH-ONLY
 
@@ -140,9 +140,9 @@ variable GT-POOL-DEATH-MADE
 
 ENUM phase DERIVE eq starting live ended rejected asked killed ;ENUM
 
-\ A started row, made at its start and released when it retires; a killed row
+\ A started child, made at its start and released when it retires; a killed child
 \ stays until GT-POOL-RESET.
-STRUCTURE row DERIVE addr
+STRUCTURE child DERIVE addr
    FIELD pid pid
    FIELD reaper pid
    FIELD out-r fd
@@ -176,11 +176,11 @@ STRUCTURE row DERIVE addr
    FIELD err-path-u n
    FIELD tmp-path-u n
    FIELD sock-path-u n
-   FIELD text SPAN:span<u8>  \ GT-POOL-ROW-BYTES, laid out by the -AT offsets
+   FIELD text SPAN:span<u8>  \ GT-POOL-CHILD-BYTES, laid out by the -AT offsets
 ;STRUCTURE
-HEAP GT-POOL-ROWS row
+HEAP GT-POOL-CHILDREN child
 
-\ A row's bytes, too many for a record: its label, four paths and two tails.
+\ A child's bytes, too many for a record: its label, four paths and two tails.
 0 constant GT-POOL-LABEL-AT
 GT-POOL-LABEL-AT GT-FAIL-NAME-CAP + constant GT-POOL-OUT-PATH-AT
 GT-POOL-OUT-PATH-AT PATH-CAP + constant GT-POOL-ERR-PATH-AT
@@ -188,11 +188,11 @@ GT-POOL-ERR-PATH-AT PATH-CAP + constant GT-POOL-TMP-PATH-AT
 GT-POOL-TMP-PATH-AT PATH-CAP + constant GT-POOL-SOCK-PATH-AT
 GT-POOL-SOCK-PATH-AT PATH-CAP + constant GT-POOL-OUT-TAIL-AT
 GT-POOL-OUT-TAIL-AT GT-POOL-TAIL-CAP + constant GT-POOL-ERR-TAIL-AT
-GT-POOL-ERR-TAIL-AT GT-POOL-TAIL-CAP + constant GT-POOL-ROW-BYTES
+GT-POOL-ERR-TAIL-AT GT-POOL-TAIL-CAP + constant GT-POOL-CHILD-BYTES
 
-\ Each started row by its index, null once it retired; a start takes the
+\ Each started child by its index, null once it retired; a start takes the
 \ first null index or a new one. The poll entries are GT-POOL-FDS per index.
-TYPED-VARIABLE GT-POOL-TABLE ^VEC:vector<^row>
+TYPED-VARIABLE GT-POOL-TABLE ^VEC:vector<^child>
 TYPED-VARIABLE GT-POOL-PFDS ^VEC:vector<FD:pollfd>
 
 : GT-POOL-RED# ( -- n )
@@ -251,52 +251,52 @@ GT-POOL-ABORT-BARE!
    GT-POOL-TABLE @ NULL-PTR = if 0 exit then  \ before the first GT-POOL-RESET
    GT-POOL-TABLE @ VEC:COUNT ;
 
-: GT-POOL-ENTRY ( idx -- ^^row )
+: GT-POOL-ENTRY ( idx -- ^^child )
    IDX>N GT-POOL-TABLE @ swap VEC:AT ;
 
-: GT-POOL-ROW ( idx -- ^row )
+: GT-POOL-CHILD ( idx -- ^child )
    GT-POOL-ENTRY @ ;
 
-\ No row holds the index: it retired, or no start reached it.
+\ No child holds the index: it retired, or no start reached it.
 : GT-POOL-FREE? ( idx -- bool ) {: idx:idx :}
    idx IDX>N GT-POOL-N >= if true exit then
-   idx GT-POOL-ROW NULL-PTR = ;
+   idx GT-POOL-CHILD NULL-PTR = ;
 
 : GT-POOL-BYTES ( idx n -- ^u8 ) {: idx:idx at:n :}
-   idx GT-POOL-ROW ROW:TEXT @ at SPAN:AT ;
+   idx GT-POOL-CHILD CHILD:TEXT @ at SPAN:AT ;
 
 : GT-POOL-PID-PTR ( idx -- ^pid )
-   GT-POOL-ROW ROW:PID ;
+   GT-POOL-CHILD CHILD:PID ;
 
 : GT-POOL-REAPER-PID-PTR ( idx -- ^pid )
-   GT-POOL-ROW ROW:REAPER ;
+   GT-POOL-CHILD CHILD:REAPER ;
 
 : GT-POOL-OUT-R-PTR ( idx -- ^fd )
-   GT-POOL-ROW ROW:OUT-R ;
+   GT-POOL-CHILD CHILD:OUT-R ;
 
 : GT-POOL-OUT-W-PTR ( idx -- ^fd )
-   GT-POOL-ROW ROW:OUT-W ;
+   GT-POOL-CHILD CHILD:OUT-W ;
 
 : GT-POOL-ERR-R-PTR ( idx -- ^fd )
-   GT-POOL-ROW ROW:ERR-R ;
+   GT-POOL-CHILD CHILD:ERR-R ;
 
 : GT-POOL-ERR-W-PTR ( idx -- ^fd )
-   GT-POOL-ROW ROW:ERR-W ;
+   GT-POOL-CHILD CHILD:ERR-W ;
 
 : GT-POOL-OUT-U-PTR ( idx -- ^n )
-   GT-POOL-ROW ROW:OUT-U ;
+   GT-POOL-CHILD CHILD:OUT-U ;
 
 : GT-POOL-ERR-U-PTR ( idx -- ^n )
-   GT-POOL-ROW ROW:ERR-U ;
+   GT-POOL-CHILD CHILD:ERR-U ;
 
 : GT-POOL-EXITED-PTR ( idx -- ^bool )
-   GT-POOL-ROW ROW:EXITED ;
+   GT-POOL-CHILD CHILD:EXITED ;
 
 : GT-POOL-WATCH-PTR ( idx -- ^fd )
-   GT-POOL-ROW ROW:WATCH ;
+   GT-POOL-CHILD CHILD:WATCH ;
 
 : GT-POOL-PHASE-PTR ( idx -- ^phase )
-   GT-POOL-ROW ROW:PHASE ;
+   GT-POOL-CHILD CHILD:PHASE ;
 
 : GT-POOL-PHASE! ( phase idx -- )
    GT-POOL-PHASE-PTR ! ;
@@ -305,7 +305,7 @@ GT-POOL-ABORT-BARE!
    idx GT-POOL-PHASE-PTR @ p PHASE:EQ ;
 
 : GT-POOL-CODE-PTR ( idx -- ^n )
-   GT-POOL-ROW ROW:CODE ;
+   GT-POOL-CHILD CHILD:CODE ;
 
 \ Two cells, not an rc: exit codes >= 128 stay distinct from signal deaths.
 : GT-POOL-OUTCOME! ( PROCESS:status idx -- ) {: idx:idx :}
@@ -326,35 +326,35 @@ GT-POOL-ABORT-BARE!
    s"  (" type e FS:ERRNO$ type s" )" type ;
 
 : GT-POOL-START-PTR ( idx -- ^n )
-   GT-POOL-ROW ROW:START ;
+   GT-POOL-CHILD CHILD:START ;
 
 : GT-POOL-LABEL-U-PTR ( idx -- ^n )
-   GT-POOL-ROW ROW:LABEL-U ;
+   GT-POOL-CHILD CHILD:LABEL-U ;
 
 : GT-POOL-OUT-FD-PTR ( idx -- ^fd )
-   GT-POOL-ROW ROW:OUT-FD ;
+   GT-POOL-CHILD CHILD:OUT-FD ;
 
 : GT-POOL-ERR-FD-PTR ( idx -- ^fd )
-   GT-POOL-ROW ROW:ERR-FD ;
+   GT-POOL-CHILD CHILD:ERR-FD ;
 
 : GT-POOL-OUT-TOTAL-PTR ( idx -- ^n )
-   GT-POOL-ROW ROW:OUT-TOTAL ;
+   GT-POOL-CHILD CHILD:OUT-TOTAL ;
 
 : GT-POOL-ERR-TOTAL-PTR ( idx -- ^n )
-   GT-POOL-ROW ROW:ERR-TOTAL ;
+   GT-POOL-CHILD CHILD:ERR-TOTAL ;
 
 : GT-POOL-SEQ-PTR ( idx -- ^n )
-   GT-POOL-ROW ROW:SEQ ;
+   GT-POOL-CHILD CHILD:SEQ ;
 
-\ The CPU time in ms the row's process tree had run at its last reading.
+\ The CPU time in ms the child's process tree had run at its last reading.
 : GT-POOL-CPU-USED-PTR ( idx -- ^n )
-   GT-POOL-ROW ROW:CPU-USED ;
+   GT-POOL-CHILD CHILD:CPU-USED ;
 
 : GT-POOL-FAILED-PTR ( idx -- ^str )
-   GT-POOL-ROW ROW:FAILED ;
+   GT-POOL-CHILD CHILD:FAILED ;
 
 : GT-POOL-ERRNO-PTR ( idx -- ^n )
-   GT-POOL-ROW ROW:ERRNO ;
+   GT-POOL-CHILD CHILD:ERRNO ;
 
 : GT-POOL-OUT-PATH-BUF ( idx -- ^u8 )
    GT-POOL-OUT-PATH-AT GT-POOL-BYTES ;
@@ -363,19 +363,19 @@ GT-POOL-ABORT-BARE!
    GT-POOL-ERR-PATH-AT GT-POOL-BYTES ;
 
 : GT-POOL-OUT-PATH-U-PTR ( idx -- ^n )
-   GT-POOL-ROW ROW:OUT-PATH-U ;
+   GT-POOL-CHILD CHILD:OUT-PATH-U ;
 
 : GT-POOL-ERR-PATH-U-PTR ( idx -- ^n )
-   GT-POOL-ROW ROW:ERR-PATH-U ;
+   GT-POOL-CHILD CHILD:ERR-PATH-U ;
 
 : GT-POOL-TMP-PATH-BUF ( idx -- ^u8 )
    GT-POOL-TMP-PATH-AT GT-POOL-BYTES ;
 
 : GT-POOL-TMP-PATH-U-PTR ( idx -- ^n )
-   GT-POOL-ROW ROW:TMP-PATH-U ;
+   GT-POOL-CHILD CHILD:TMP-PATH-U ;
 
-\ The scratch directory this pool made for the row's child, empty when the
-\ caller chose the child's TMPDIR (GT-POOL-ENV-TMPDIR-OWN?) or the row retired.
+\ The scratch directory this pool made for the child, empty when the
+\ caller chose the child's TMPDIR (GT-POOL-ENV-TMPDIR-OWN?) or the child retired.
 : GT-POOL-TMP$ ( idx -- str ) {: idx:idx :}
    idx GT-POOL-FREE? if s" " exit then
    idx GT-POOL-TMP-PATH-BUF idx GT-POOL-TMP-PATH-U-PTR @ >str ;
@@ -384,39 +384,39 @@ GT-POOL-ABORT-BARE!
    GT-POOL-SOCK-PATH-AT GT-POOL-BYTES ;
 
 : GT-POOL-SOCK-PATH-U-PTR ( idx -- ^n )
-   GT-POOL-ROW ROW:SOCK-PATH-U ;
+   GT-POOL-CHILD CHILD:SOCK-PATH-U ;
 
-\ The code the last rejected removal of the row's directories threw, 0 while
+\ The code the last rejected removal of the child's directories threw, 0 while
 \ they all went (GT-POOL-CHILD-TMP-REMOVE).
 : GT-POOL-SCRATCH-CODE-PTR ( idx -- ^n )
-   GT-POOL-ROW ROW:SCRATCH-CODE ;
+   GT-POOL-CHILD CHILD:SCRATCH-CODE ;
 
-\ The row's reaper ended other than by the pool's SIGKILL (GT-POOL-KILL-REAPER).
+\ The child's reaper ended other than by the pool's SIGKILL (GT-POOL-KILL-REAPER).
 : GT-POOL-REAPER-FAULT-PTR ( idx -- ^bool )
-   GT-POOL-ROW ROW:REAPER-FAULT ;
+   GT-POOL-CHILD CHILD:REAPER-FAULT ;
 
 \ A faulted reaper's ending: an exit status or a signal number.
 : GT-POOL-REAPER-EXITED-PTR ( idx -- ^bool )
-   GT-POOL-ROW ROW:REAPER-EXITED ;
+   GT-POOL-CHILD CHILD:REAPER-EXITED ;
 
 : GT-POOL-REAPER-CODE-PTR ( idx -- ^n )
-   GT-POOL-ROW ROW:REAPER-CODE ;
+   GT-POOL-CHILD CHILD:REAPER-CODE ;
 
-\ How many of the row's two captures GT-POOL-RED-KEEP moved to the red directory.
+\ How many of the child's two captures GT-POOL-RED-KEEP moved to the red directory.
 : GT-POOL-MOVED-PTR ( idx -- ^n )
-   GT-POOL-ROW ROW:MOVED ;
+   GT-POOL-CHILD CHILD:MOVED ;
 
-\ How many of the row's two captures it opened, stdout first: a start the host
+\ How many of the child's two captures it opened, stdout first: a start the host
 \ rejected may open fewer.
 : GT-POOL-OPENED-PTR ( idx -- ^n )
-   GT-POOL-ROW ROW:OPENED ;
+   GT-POOL-CHILD CHILD:OPENED ;
 
-\ The row's stdout capture holds a failure record line (GT-POOL-RECORD?).
+\ The child's stdout capture holds a failure record line (GT-POOL-RECORD?).
 : GT-POOL-RECORDED-PTR ( idx -- ^bool )
-   GT-POOL-ROW ROW:RECORDED ;
+   GT-POOL-CHILD CHILD:RECORDED ;
 
-\ The short directory this pool made for the row's child's sockets
-\ (GT-POOL-CHILD-SOCK!), empty once the row retired.
+\ The short directory this pool made for the child's sockets
+\ (GT-POOL-CHILD-SOCK!), empty once the child retired.
 : GT-POOL-SOCK$ ( idx -- str ) {: idx:idx :}
    idx GT-POOL-FREE? if s" " exit then
    idx GT-POOL-SOCK-PATH-BUF idx GT-POOL-SOCK-PATH-U-PTR @ >str ;
@@ -482,7 +482,7 @@ GT-POOL-ABORT-BARE!
    idx GT-POOL-ERR-FD-PTR GT-POOL-CLOSE-FD ;
 
 \ Every reaper the pool ends dies of its SIGKILL; any other ending left the
-\ row unwatched, so it is named and the row fails (GT-POOL-OK?).
+\ child unwatched, so it is named and the child fails (GT-POOL-OK?).
 : GT-POOL-REAPER-ENDING ( n bool idx -- ) {: n:n exited:bool idx:idx :}
    exited 0= n PROCESS:SIGKILL = and if exit then
    s" test pool: reaper of " type idx GT-POOL-LABEL$ type
@@ -508,7 +508,7 @@ GT-POOL-ABORT-BARE!
    then ;
 
 \ The group kill below reaches the child and what it forked. What it spawned
-\ leads groups of its own. A walk that throws is named and the row is ended
+\ leads groups of its own. A walk that throws is named and the child is ended
 \ all the same: the kill has to go on whatever the process table answered.
 : GT-POOL-KILL-TREE ( idx -- ) {: idx:idx :}
    idx GT-POOL-PID@ [: dup PROC-TREE:KILL-TREE ;] catch {: code:n :}
@@ -532,19 +532,19 @@ GT-POOL-ABORT-BARE!
    idx GT-POOL-CLOSE-CAPTURE ;
 
 \ Absence is tolerated: a directory is gone already when a child removed it
-\ itself, and a row whose caller chose its TMPDIR never had one.
+\ itself, and a child whose caller chose its TMPDIR never had one.
 : GT-POOL-TREE-REMOVE ( str -- ) {: s:str :}
    s STR:LEN 0 <= if exit then
    s FS:EXISTS? 0= if exit then
    s FS:REMOVE-TREE ;
 
 \ catch moves a quotation literal's input as one cell: a str crosses it
-\ through this row.
+\ through this child.
 : GT-POOL-TREE-TRY ( str -- str )
    dup GT-POOL-TREE-REMOVE ;
 
 \ A removal that throws - a tree its child left with a directory it locked - is
-\ named, and the code is the row's (GT-POOL-OK?): the row fails and the pool
+\ named, and the code is the child's (GT-POOL-OK?): the child fails and the pool
 \ goes on.
 : GT-POOL-SCRATCH-REMOVE ( str idx -- ) {: s:str idx:idx :}
    s [: GT-POOL-TREE-TRY ;] catch {: code:n :}
@@ -570,11 +570,11 @@ GT-POOL-ABORT-BARE!
 \
 \ A pool without HB_SOCK_TMP makes its root under /tmp, not TMPDIR: TMPDIR's
 \ length is the caller's, and sun_path holds 103 bytes on macOS. It spells /tmp
-\ canonically, since a row compares the paths it builds there with the
+\ canonically, since a child compares the paths it builds there with the
 \ canonical ones the engine answers. It registers it once: one entry per test
 \ would keep hundreds in the registry until a FS:CLEANUP-RUN. So an uncaught
-\ throw or a die still removes every row's directory with the root.
-\ GT-POOL-RESET removes the one before: no live row's directory is in it by
+\ throw or a die still removes every child's directory with the root.
+\ GT-POOL-RESET removes the one before: no live child's directory is in it by
 \ then.
 variable GT-POOL-SOCK-ROOT-U
 0 GT-POOL-SOCK-ROOT-U !
@@ -645,17 +645,17 @@ false GT-POOL-CAUGHT !
    1 deadline PROCESS:LEFT-MS MS>N deadline PROCESS:POLL-RESTART drop
    w close ;
 
-\ A row killed here is never reaped, so it never retires: its directories go
+\ A child killed here is never reaped, so it never retires: its directories go
 \ here, after the kill. Its TMPDIR is under the root a signalled run
 \ removes anyway; the socket directory is not. Every root that catches SIGTERM
-\ is asked before any row is killed, so their graces run together and beside
-\ the other rows' kills.
-: GT-POOL-KILL-ROW ( idx -- ) {: idx:idx :}
+\ is asked before any child is killed, so their graces run together and beside
+\ the other children's kills.
+: GT-POOL-KILL-END ( idx -- ) {: idx:idx :}
    idx GT-POOL-KILL-CHILD
    idx GT-POOL-CHILD-TMP-REMOVE
    construct phase killed idx GT-POOL-PHASE! ;
 
-\ The row's tree is still to end: GT-POOL-KILL-ALL asks or kills it.
+\ The child's tree is still to end: GT-POOL-KILL-ALL asks or kills it.
 : GT-POOL-TO-END? ( idx -- bool ) {: idx:idx :}
    idx GT-POOL-FREE? if false exit then
    idx GT-POOL-PHASE-PTR @ MATCH phase
@@ -676,13 +676,13 @@ false GT-POOL-CAUGHT !
       i >IDX GT-POOL-TO-END? if i >IDX GT-POOL-ASK-END then
    loop
    GT-POOL-N 0 ?do
-      i >IDX GT-POOL-TO-END? if i >IDX GT-POOL-KILL-ROW then
+      i >IDX GT-POOL-TO-END? if i >IDX GT-POOL-KILL-END then
    loop
    GT-POOL-GRACE-MS >MS PROCESS:DEADLINE-AT {: deadline:n :}
    GT-POOL-N 0 ?do
       i >IDX GT-POOL-ASKED? if
          i >IDX deadline GT-POOL-AWAIT-END
-         i >IDX GT-POOL-KILL-ROW
+         i >IDX GT-POOL-KILL-END
       then
    loop ;
 
@@ -696,11 +696,11 @@ GT-POOL-ABORT-KILL!
 \ ---- a signal that stops the run ---------------------------------------------
 \
 \ Under the default action SIGTERM, SIGINT and SIGHUP end the pool where it
-\ stands. Its reapers then kill each row's group, the rows' own children live
+\ stands. Its reapers then kill each child's group, what the children spawned lives
 \ on, and nothing removes the root: the engine calls the exit hook only on its
 \ own way out.
 \
-\ A program that is a pool from its first row to its exit - the gate - calls
+\ A program that is a pool from its first child to its exit - the gate - calls
 \ GT-POOL-CATCH-SIGNALS before it makes its root. No Forth word runs in a
 \ handler, so a signal is answered at the next GT-POOL-STEP: the signal itself
 \ interrupts a step's poll, and a caller's starts run between two steps.
@@ -718,8 +718,8 @@ false GT-POOL-CATCHING !
    SIGNAL:CATCH-STOPS
    true GT-POOL-CATCHING ! ;
 
-\ A start step the host rejected: the row, rejected, keeps the step and errno;
-\ GT-POOL-STARTED turns its throw into a red row.
+\ A start step the host rejected: the child, rejected, keeps the step and errno;
+\ GT-POOL-STARTED turns its throw into a red child.
 : GT-POOL-START-FAIL ( n str idx -- ) {: errno:n what:str idx:idx :}
    construct phase rejected idx GT-POOL-PHASE!
    what idx GT-POOL-FAILED-PTR !
@@ -747,23 +747,23 @@ false GT-POOL-CATCHING !
    idx GT-POOL-ERR-R-PTR GT-POOL-CLOEXEC@
    idx GT-POOL-ERR-W-PTR GT-POOL-CLOEXEC@ ;
 
-\ A new row is zero-filled: these are the fields whose empty value is not 0.
-: GT-POOL-ROW-INIT ( ^row -- ) {: r:^ :}
-   -1 >PID r ROW:PID !
-   -1 >PID r ROW:REAPER !
-   -1 >FD r ROW:OUT-R !
-   -1 >FD r ROW:OUT-W !
-   -1 >FD r ROW:ERR-R !
-   -1 >FD r ROW:ERR-W !
-   -1 >FD r ROW:OUT-FD !
-   -1 >FD r ROW:ERR-FD !
-   -1 >FD r ROW:WATCH !
-   true r ROW:EXITED ! ;
+\ A new child is zero-filled: these are the fields whose empty value is not 0.
+: GT-POOL-CHILD-INIT ( ^child -- ) {: r:^ :}
+   -1 >PID r CHILD:PID !
+   -1 >PID r CHILD:REAPER !
+   -1 >FD r CHILD:OUT-R !
+   -1 >FD r CHILD:OUT-W !
+   -1 >FD r CHILD:ERR-R !
+   -1 >FD r CHILD:ERR-W !
+   -1 >FD r CHILD:OUT-FD !
+   -1 >FD r CHILD:ERR-FD !
+   -1 >FD r CHILD:WATCH !
+   true r CHILD:EXITED ! ;
 
 : GT-POOL-DEATH-RD@ ( -- fd )
    GT-POOL-DEATH-RD @ >FD ;
 
-\ The parent keeps WR; every row's reaper keeps RD.
+\ The parent keeps WR; every child's reaper keeps RD.
 : GT-POOL-DEATH-MAKE ( -- )
    GT-POOL-DEATH-MADE @ 0 <> if exit then
    PROC-FORK:DEATH-PIPE {: rd:fd wr:fd :}
@@ -773,18 +773,18 @@ false GT-POOL-CATCHING !
 
 : GT-POOL-TABLE-MAKE ( -- )
    GT-POOL-TABLE @ NULL-PTR <> if exit then
-   HEAP:ALLOCATOR 0 [type] ^row VEC:NEW GT-POOL-TABLE !
+   HEAP:ALLOCATOR 0 [type] ^child VEC:NEW GT-POOL-TABLE !
    HEAP:ALLOCATOR 0 [type] FD:pollfd VEC:NEW GT-POOL-PFDS ! ;
 
-: GT-POOL-ROW-FREE ( idx -- ) {: idx:idx :}
-   idx GT-POOL-ROW ROW:TEXT @ MEM:FREE-SPAN
-   idx GT-POOL-ROW GT-POOL-ROWS-RELEASE
+: GT-POOL-CHILD-FREE ( idx -- ) {: idx:idx :}
+   idx GT-POOL-CHILD CHILD:TEXT @ MEM:FREE-SPAN
+   idx GT-POOL-CHILD GT-POOL-CHILDREN-RELEASE
    NULL-PTR idx GT-POOL-ENTRY ! ;
 
-\ The rows a GT-POOL-KILL-ALL ended were never reaped: they go here.
+\ The children a GT-POOL-KILL-ALL ended were never reaped: they go here.
 : GT-POOL-TABLE-CLEAR ( -- )
    GT-POOL-N 0 ?do
-      i >IDX GT-POOL-FREE? 0= if i >IDX GT-POOL-ROW-FREE then
+      i >IDX GT-POOL-FREE? 0= if i >IDX GT-POOL-CHILD-FREE then
    loop
    GT-POOL-TABLE @ 0 VEC:RESIZE
    GT-POOL-PFDS @ 0 VEC:RESIZE ;
@@ -797,7 +797,7 @@ false GT-POOL-CATCHING !
    mono-ns GT-POOL-READ-AT !
    GT-POOL-DEATH-MAKE ;
 
-\ A start takes the first index no row holds, else a new one with its poll
+\ A start takes the first index no child holds, else a new one with its poll
 \ entries.
 : GT-POOL-FREE-IDX ( -- idx )
    GT-POOL-N 0 ?do
@@ -808,19 +808,19 @@ false GT-POOL-CATCHING !
    GT-POOL-N 1- >IDX ;
 
 \ A record that cannot be made frees the text made for it.
-: GT-POOL-ROW-RECORD ( SPAN:span<u8> -- ^row ) {: text :}
-   [: GT-POOL-ROWS-NEW ;] catch {: r code:n :}
+: GT-POOL-CHILD-RECORD ( SPAN:span<u8> -- ^child ) {: text :}
+   [: GT-POOL-CHILDREN-NEW ;] catch {: r code:n :}
    code 0<> if text MEM:FREE-SPAN code throw then
-   text r ROW:TEXT !
+   text r CHILD:TEXT !
    r ;
 
-\ The table holds the row only once it is whole.
-: GT-POOL-ROW-NEW ( -- idx )
+\ The table holds the child only once it is whole.
+: GT-POOL-CHILD-NEW ( -- idx )
    GT-POOL-FREE-IDX {: idx:idx :}
-   GT-POOL-ROW-BYTES MEM:BYTES-ALLOC-LEN MEM:ALLOC-SPAN
-   GT-POOL-ROW-RECORD {: r:^ :}
-   r GT-POOL-ROW-INIT
-   construct phase starting r ROW:PHASE !
+   GT-POOL-CHILD-BYTES MEM:BYTES-ALLOC-LEN MEM:ALLOC-SPAN
+   GT-POOL-CHILD-RECORD {: r:^ :}
+   r GT-POOL-CHILD-INIT
+   construct phase starting r CHILD:PHASE !
    r idx GT-POOL-ENTRY !
    GT-POOL-LIVE @ 1+ GT-POOL-LIVE !
    idx ;
@@ -839,32 +839,32 @@ false GT-POOL-CATCHING !
    cpu 0 <= if exit then
    s"   sampled CPU: " type cpu GT-U-TYPE s" ms" type cr ;
 
-\ Empties the reading's rows, making the vectors on first use.
+\ Empties the reading's children, making the vectors on first use.
 : GT-POOL-READ-RESET ( -- )
-   GT-POOL-READ-ROWS @ NULL-PTR = if
-      HEAP:ALLOCATOR 0 [type] n VEC:NEW GT-POOL-READ-ROWS !
+   GT-POOL-READ-CHILDREN @ NULL-PTR = if
+      HEAP:ALLOCATOR 0 [type] n VEC:NEW GT-POOL-READ-CHILDREN !
       HEAP:ALLOCATOR 0 [type] n VEC:NEW GT-POOL-READ-PIDS !
       HEAP:ALLOCATOR 0 [type] n VEC:NEW GT-POOL-READ-NS !
    then
-   GT-POOL-READ-ROWS @ 0 VEC:RESIZE
+   GT-POOL-READ-CHILDREN @ 0 VEC:RESIZE
    GT-POOL-READ-PIDS @ 0 VEC:RESIZE ;
 
 : GT-POOL-READ+ ( idx -- ) {: idx:idx :}
-   idx IDX>N GT-POOL-READ-ROWS @ VEC:PUSH !
+   idx IDX>N GT-POOL-READ-CHILDREN @ VEC:PUSH !
    idx GT-POOL-PID@ PID>N GT-POOL-READ-PIDS @ VEC:PUSH ! ;
 
 : GT-POOL-READ# ( -- n )
-   GT-POOL-READ-ROWS @ VEC:COUNT ;
+   GT-POOL-READ-CHILDREN @ VEC:COUNT ;
 
-: GT-POOL-READ-ROW ( n -- idx )
-   GT-POOL-READ-ROWS @ swap VEC:AT @ >IDX ;
+: GT-POOL-READ-CHILD ( n -- idx )
+   GT-POOL-READ-CHILDREN @ swap VEC:AT @ >IDX ;
 
 : GT-POOL-READ-EACH ( -- )
    GT-POOL-READ-PIDS @ 0 VEC:AT
    GT-POOL-READ-NS @ 0 VEC:AT
    GT-POOL-READ# PROC-TREE:CPU-NS-EACH ;
 
-\ Every read row's tree, from one scan of the process table. A reading that
+\ Every read child's tree, from one scan of the process table. A reading that
 \ throws ends the run.
 : GT-POOL-CPU-READ ( -- )
    GT-POOL-READ# 0= if exit then
@@ -872,13 +872,13 @@ false GT-POOL-CATCHING !
    [: GT-POOL-READ-EACH ;] catch {: code:n :}
    code 0= if exit then
    s" test pool: CPU time of " type GT-POOL-READ# GT-U-TYPE
-   s"  rows not read, throw " type code FMT:.INT cr
+   s"  children not read, throw " type code FMT:.INT cr
    code GT-POOL-THROW ;
 
-\ The at-th read row's WAIT line: a CPU delta stuck at 0 is a blocked row, one
-\ always growing a spinning row, a negative one a process that left the tree.
+\ The at-th read child's WAIT line: a CPU delta stuck at 0 is a blocked child, one
+\ always growing a spinning child, a negative one a process that left the tree.
 : GT-POOL-WAIT. ( n -- ) {: at:n :}
-   at GT-POOL-READ-ROW {: idx:idx :}
+   at GT-POOL-READ-CHILD {: idx:idx :}
    idx GT-POOL-CPU-USED-PTR @ {: was:n :}
    GT-POOL-READ-NS @ at VEC:AT @ TIME:NS-PER-MS / {: cur:n :}
    cur idx GT-POOL-CPU-USED-PTR !
@@ -928,14 +928,14 @@ false GT-POOL-CATCHING !
    idx GT-POOL-REAPER-PID-PTR !
    idx ;
 
-\ A row whose reaper the host would not fork is red, its child's tree killed
+\ A child whose reaper the host would not fork is red, its tree killed
 \ (GT-POOL-START-RED). The engine's fork answers -1 without the errno.
 : GT-POOL-ARM-SPAWN-REAPER ( idx -- ) {: idx:idx :}
    idx [: GT-POOL-SPAWN-REAPER! ;] catch {: code:n :}
    drop
    code 0<> if 0 s" reaper fork" idx GT-POOL-START-FAIL then ;
 
-\ macOS rejects a watch on a process that has already exited (ESRCH): that row
+\ macOS rejects a watch on a process that has already exited (ESRCH): that child
 \ has ended.
 : GT-POOL-WATCH-OPEN ( idx -- ) {: idx:idx :}
    idx GT-POOL-PID@ PID>N proc-watch-open {: w:n :}
@@ -1059,10 +1059,10 @@ false GT-POOL-CATCHING !
 \ environment into the table and an inherited TMPDIR has to be replaced rather
 \ than shadowed.
 \
-\ A TMPDIR row already in the caller's table is one of two things: the copy
+\ A TMPDIR entry already in the caller's table is one of two things: the copy
 \ from this process's own environment, which is the pool's to replace, or a
 \ value the caller chose for its child - a scratch root the caller owns and
-\ reaps - which stays, and then the row gets no directory at all. A set
+\ reaps - which stays, and then the child gets no directory at all. A set
 \ TMPDIR is no private root by itself: macOS hands every process the same
 \ per-user one, which this process's own copy names.
 : GT-POOL-ENV-TMPDIR-OWN? ( -- bool )
@@ -1076,7 +1076,7 @@ false GT-POOL-CATCHING !
 : GT-POOL-DIR-TRY ( str -- str )
    dup FS:MAKE-DIR ;
 
-\ The code making the row's socket directory threw, 0 once it is made.
+\ The code making the child's socket directory threw, 0 once it is made.
 : GT-POOL-SOCK-MAKE ( idx -- n )
    {: idx:idx :}
    idx GT-POOL-SOCK$ [: GT-POOL-DIR-TRY ;] catch {: code:n :}
@@ -1087,7 +1087,7 @@ false GT-POOL-CATCHING !
    code 0= if false exit then
    idx GT-POOL-SOCK$ FS:EXISTS? ;
 
-\ The row's socket path as `<root>/<seq>-<k>`; an overflow clears the length
+\ The child's socket path as `<root>/<seq>-<k>`; an overflow clears the length
 \ first, as the abort's kill would remove the taken directory it names.
 : GT-POOL-SOCK-SUFFIX! ( idx n n -- )
    {: idx:idx u:n k:n :}
@@ -1113,7 +1113,7 @@ false GT-POOL-CATCHING !
    loop ;
 
 \ EACH SPAWNED CHILD ALSO GETS A SHORT DIRECTORY FOR ITS SOCKETS. Every spawned
-\ row gets one, whoever owns its TMPDIR: the value inherited in its place
+\ child gets one, whoever owns its TMPDIR: the value inherited in its place
 \ would name this process's own, which a sibling may be using.
 : GT-POOL-CHILD-SOCK! ( idx -- )
    {: idx:idx :}
@@ -1137,7 +1137,7 @@ false GT-POOL-CATCHING !
    idx GT-POOL-TMP$ FS:MAKE-DIRS
    s" TMPDIR" idx GT-POOL-TMP$ PROC-ENV-SET ;
 
-\ The one place a row leaves the live set. The child's scratch goes here,
+\ The one place a child leaves the live set. The child's scratch goes here,
 \ after the kill, so nothing is still writing into it.
 : GT-POOL-RETIRE ( idx -- ) {: idx:idx :}
    idx GT-POOL-CHILD-TMP-REMOVE
@@ -1293,15 +1293,15 @@ false GT-POOL-CATCHING !
       1+
    repeat drop ;
 
-\ The label comes first, so a start the host rejects reports its row.
-: GT-POOL-OPEN-ROW ( str idx -- ) {: label:str idx :}
+\ The label comes first, so a start the host rejects reports its child.
+: GT-POOL-OPEN-CHILD ( str idx -- ) {: label:str idx :}
    label idx GT-POOL-LABEL!
    mono-ns idx GT-POOL-START-PTR !
    idx GT-POOL-CAPTURE-START
    idx GT-POOL-PIPES ;
 
-: GT-POOL-START-ROW ( str str idx -- ) {: path:str label:str idx :}
-   label idx GT-POOL-OPEN-ROW
+: GT-POOL-START-CHILD ( str str idx -- ) {: path:str label:str idx :}
+   label idx GT-POOL-OPEN-CHILD
    idx GT-POOL-CHILD-TMP!
    idx path GT-POOL-SPAWN ;
 
@@ -1323,9 +1323,9 @@ false GT-POOL-CATCHING !
    r FD>N close
    code 0<> if code throw then ;
 
-: GT-POOL-START-STDIN-ROW ( str str str idx -- )
+: GT-POOL-START-STDIN-CHILD ( str str str idx -- )
    {: path:str label:str bytes:str idx :}
-   label idx GT-POOL-OPEN-ROW
+   label idx GT-POOL-OPEN-CHILD
    idx GT-POOL-CHILD-TMP!
    idx GT-POOL-PIPE {: r:fd w:fd :}
    r FD:FD-CLOEXEC!
@@ -1351,7 +1351,7 @@ false GT-POOL-CATCHING !
 : GT-POOL-WATCH-SLOT ( idx -- idx )
    IDX>N GT-POOL-FDS * 2 + >IDX ;
 
-: GT-POOL-POLL-ROW ( idx -- ) {: idx :}
+: GT-POOL-POLL-CHILD ( idx -- ) {: idx :}
    idx GT-POOL-FREE? if
       -1 >FD 0 idx GT-POOL-OUT-SLOT GT-POOL-PFD!
       -1 >FD 0 idx GT-POOL-ERR-SLOT GT-POOL-PFD!
@@ -1363,7 +1363,7 @@ false GT-POOL-CATCHING !
    idx GT-POOL-WATCH-PTR @ FD:POLLIN idx GT-POOL-WATCH-SLOT GT-POOL-PFD! ;
 
 : GT-POOL-POLL-BUILD ( -- )
-   GT-POOL-N 0 ?do i >IDX GT-POOL-POLL-ROW loop ;
+   GT-POOL-N 0 ?do i >IDX GT-POOL-POLL-CHILD loop ;
 
 \ poll(2) is the one wait SA_RESTART never restarts, so a caught signal ends
 \ it with -EINTR: nothing failed and no descriptor is ready.
@@ -1424,7 +1424,7 @@ false GT-POOL-CATCHING !
    idx stream GT-POOL-STREAM-TOTAL-PTR {: tp:^ :}
    tp @ GT-POOL-RD @ + tp ! ;
 
-: GT-POOL-DRAIN-ROW ( idx -- ) {: idx :}
+: GT-POOL-DRAIN-CHILD ( idx -- ) {: idx :}
    idx GT-POOL-OUT-SLOT GT-POOL-PFD-REVENTS 0 <> if idx 0 GT-POOL-READ-STREAM then
    idx GT-POOL-ERR-SLOT GT-POOL-PFD-REVENTS 0 <> if idx 1 GT-POOL-READ-STREAM then
    idx GT-POOL-WATCH-SLOT GT-POOL-PFD-REVENTS 0 <> if
@@ -1538,13 +1538,13 @@ variable GT-POOL-SCAN-AT
    n 0 > if s" stdout-file" idx 0 GT-POOL-STREAM-FILE$ GT-POOL-LINE$ then
    n 1 > if s" stderr-file" idx 1 GT-POOL-STREAM-FILE$ GT-POOL-LINE$ then ;
 
-\ Only the captures the row opened move, stream 0 first, so stream s moved iff
+\ Only the captures the child opened move, stream 0 first, so stream s moved iff
 \ s < the moved count.
 : GT-POOL-RED-MOVES ( idx -- idx ) {: idx:idx :}
    idx GT-POOL-OPENED-PTR @ 0 ?do idx i GT-POOL-RED-MOVE loop
    idx ;
 
-\ A move that throws is named; the row and its RED line still name each capture
+\ A move that throws is named; the child and its RED line still name each capture
 \ where it lies.
 : GT-POOL-RED-KEEP ( idx -- ) {: idx:idx :}
    idx [: GT-POOL-RED-MOVES ;] catch {: code:n :}
@@ -1561,11 +1561,11 @@ variable GT-POOL-SCAN-AT
    s" FAIL: " type idx GT-POOL-LABEL$ type cr
    idx GT-POOL-RED+ ;
 
-\ The row's last use: it retires, reports and is released.
+\ The child's last use: it retires, reports and is released.
 : GT-POOL-REPORT ( idx -- ) {: idx:idx :}
    idx GT-POOL-RETIRE
    idx GT-POOL-OK? if idx GT-POOL-PASS-LINE else idx GT-POOL-FAIL then
-   idx GT-POOL-ROW-FREE ;
+   idx GT-POOL-CHILD-FREE ;
 
 : GT-POOL-REAP ( idx -- ) {: idx :}
    idx GT-POOL-KILL-REAPER
@@ -1575,8 +1575,8 @@ variable GT-POOL-SCAN-AT
    idx GT-POOL-RECORD? idx GT-POOL-RECORDED-PTR !
    idx GT-POOL-REPORT ;
 
-\ The row has exited, so the wait returns at once. A pipe not at EOF after one
-\ read may be held by something the row left behind, and a drain then could
+\ The child has exited, so the wait returns at once. A pipe not at EOF after one
+\ read may be held by something the child left behind, and a drain then could
 \ read a live writer forever: the tree is killed first, and only then is each
 \ pipe drained.
 : GT-POOL-FINISH ( idx -- ) {: idx:idx :}
@@ -1595,12 +1595,12 @@ variable GT-POOL-SCAN-AT
 
 : GT-POOL-DRAIN-READY ( -- )
    GT-POOL-N 0 ?do
-      i >IDX GT-POOL-DRAIN-ROW
+      i >IDX GT-POOL-DRAIN-CHILD
       i >IDX GT-POOL-REAP-DONE
    loop ;
 
 \ One heartbeat, GT-HEARTBEAT-MS after the pool's last: a WAIT line for each
-\ row that has run that long, from one CPU reading.
+\ child that has run that long, from one CPU reading.
 : GT-POOL-WAIT-LINES ( -- )
    GT-POOL-BEAT? 0= if exit then
    mono-ns GT-POOL-READ-AT !
@@ -1625,14 +1625,14 @@ variable GT-POOL-SCAN-AT
    s" test pool: cleanup threw " type code GT-POOL-N-TYPE cr
    FS:CLEANUP-RESET ;
 
-: GT-POOL-LIVE-ROW ( n -- ) {: at:n :}
-   at GT-POOL-READ-ROW {: idx:idx :}
+: GT-POOL-LIVE-CHILD ( n -- ) {: at:n :}
+   at GT-POOL-READ-CHILD {: idx:idx :}
    idx 0 GT-POOL-READ-NOW
    idx 1 GT-POOL-READ-NOW
    at GT-POOL-WAIT.
    idx GT-POOL-OUTPUT ;
 
-\ Each live row's WAIT facts and output tail, with what its pipes hold now, so a
+\ Each live child's WAIT facts and output tail, with what its pipes hold now, so a
 \ hang is named on the terminal before the cleanup removes its capture.
 : GT-POOL-LIVE-REPORT ( -- )
    GT-POOL-READ-RESET
@@ -1640,11 +1640,11 @@ variable GT-POOL-SCAN-AT
       i >IDX GT-POOL-TO-END? if i >IDX GT-POOL-READ+ then
    loop
    GT-POOL-CPU-READ
-   GT-POOL-READ# 0 ?do i GT-POOL-LIVE-ROW loop ;
+   GT-POOL-READ# 0 ?do i GT-POOL-LIVE-CHILD loop ;
 
 : GT-POOL-SIGNAL-DIE ( n -- ) {: sig:n :}
    s" test pool: signal " type sig GT-POOL-N-TYPE
-   s" , ending " type GT-POOL-LIVE @ GT-POOL-N-TYPE s"  live rows" type cr
+   s" , ending " type GT-POOL-LIVE @ GT-POOL-N-TYPE s"  live children" type cr
    GT-POOL-LIVE-REPORT
    GT-POOL-KILL-ALL
    GT-POOL-CLEANUP
@@ -1663,7 +1663,7 @@ variable GT-POOL-SCAN-AT
    GT-POOL-WAIT-LINES ;
 
 \ What the rejected start made goes, the child's tree too once spawned, and
-\ the row reports red.
+\ the child reports red.
 : GT-POOL-START-RED ( idx -- ) {: idx:idx :}
    PROC-ARGV-ENV-RESET
    idx GT-POOL-KILL-CHILD
@@ -1673,7 +1673,7 @@ variable GT-POOL-SCAN-AT
    idx construct phase starting GT-POOL-PHASE? 0= if exit then
    construct phase live idx GT-POOL-PHASE! ;
 
-\ A returned start leaves its row live, or ended if gone at the watch; a host
+\ A returned start leaves its child live, or ended if gone at the watch; a host
 \ rejection turns it red and the pool goes on; any other throw ends the run.
 : GT-POOL-STARTED ( n idx -- ) {: code:n idx:idx :}
    code 0= if idx GT-POOL-ARMED exit then
@@ -1686,19 +1686,19 @@ variable GT-POOL-SCAN-AT
       killed OF code GT-POOL-THROW ENDOF
    ;MATCH ;
 
-: GT-POOL-ROW-MAKE ( -- idx )
-   [: GT-POOL-ROW-NEW ;] catch {: idx code:n :}
+: GT-POOL-CHILD-MAKE ( -- idx )
+   [: GT-POOL-CHILD-NEW ;] catch {: idx code:n :}
    code 0<> if code GT-POOL-THROW then
    idx ;
 
 : GT-POOL-START ( str str -- ) {: path:str label:str :}
-   GT-POOL-ROW-MAKE {: idx:idx :}
-   [: path label idx GT-POOL-START-ROW ;] catch idx GT-POOL-STARTED ;
+   GT-POOL-CHILD-MAKE {: idx:idx :}
+   [: path label idx GT-POOL-START-CHILD ;] catch idx GT-POOL-STARTED ;
 
 : GT-POOL-START-STDIN ( str str str -- )
    {: path:str label:str bytes:str :}
-   GT-POOL-ROW-MAKE {: idx:idx :}
-   [: path label bytes idx GT-POOL-START-STDIN-ROW ;] catch
+   GT-POOL-CHILD-MAKE {: idx:idx :}
+   [: path label bytes idx GT-POOL-START-STDIN-CHILD ;] catch
    idx GT-POOL-STARTED ;
 
 : GT-POOL-DRAIN-SOFT ( -- )
@@ -1713,7 +1713,7 @@ variable GT-POOL-SCAN-AT
    GT-POOL-CLEANUP
    s" test pool failed" EXIT-STATUS:FAILURE die ;
 
-\ Green path: every row has retired and nothing reads the captures after this,
+\ Green path: every child has retired and nothing reads the captures after this,
 \ so the suite-less user's root goes here.
 : GT-POOL-DRAIN ( -- )
    GT-POOL-DRAIN-SOFT

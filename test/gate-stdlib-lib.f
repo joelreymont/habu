@@ -60,14 +60,14 @@ package STDLIB-GATE
    s" HABU_LOG_LEVEL" s" info" PROC-ENV+
    PROC-ENV-INHERIT-MISSING ;
 
-\ The registry feeds a row's argv right before it offers the row (src/lib/test/suite.f
+\ The registry feeds a suite's argv right before it offers the suite (src/lib/test/suite.f
 \ ITEM-RUN-FILE), so the tokens are staged as they come. Every argv entry goes
-\ through as written, so a row measures what `bin/hb --load <file>` measures.
-: ROW-BEGIN ( -- )
+\ through as written, so a suite measures what `bin/hb --load <file>` measures.
+: SUITE-ARGS-BEGIN ( -- )
    PROC-ARGV-RESET
    s" --load" PROC-ARGV+ ;
 
-: ROW-ARG+ ( str -- )
+: SUITE-ARG+ ( str -- )
    PROC-ARGV+ ;
 
 : SUITE-HB-RUN ( str -- ) {: label:str :}
@@ -80,7 +80,7 @@ package STDLIB-GATE
 
 \ The entry guard walks the load graph LOAD-GRAPH:READ read and rejects the
 \ registry before anything starts: this hook runs outside the catch around the
-\ rows.
+\ suites.
 : SUITE-SETUP ( -- )
    SUITE-CHECK-ARGS
    SUITE-CHECK-TMPDIR
@@ -96,7 +96,7 @@ package STDLIB-GATE
 \ The pool drains softly between groups, so every suite runs whatever went red
 \ before it; the red set is reported once here, with exit codes, and decides the
 \ exit status. Cleanup runs before the red die ends the process, else each red
-\ run leaves its pool root in /tmp; every red row's output and capture names are
+\ run leaves its pool root in /tmp; every red suite's output and capture names are
 \ already on stdout. A throwing cleanup is named GT-POOL-CLEANUP.
 : SUITE-FINISH ( n -- ) {: rc:n :}
    s" suites: ran " type TEST:ITEMS-RUN GT-U-TYPE
@@ -111,8 +111,8 @@ package STDLIB-GATE
    [: SUITE-SETUP ;] TEST:SETUP!
    [: SUITE-FINISH ;] TEST:TEARDOWN!
    [: SUITE-DRAIN ;] TEST:DRAIN!
-   [: ROW-BEGIN ;] TEST:ARGS-BEGIN!
-   [: ROW-ARG+ ;] TEST:ARG+!
+   [: SUITE-ARGS-BEGIN ;] TEST:ARGS-BEGIN!
+   [: SUITE-ARG+ ;] TEST:ARG+!
    [: SUITE-HB-RUN ;] TEST:RUNNER!
    [: SUITE-HB-RUN-STDIN ;] TEST:STDIN-RUNNER! ;
 

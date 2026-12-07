@@ -1,4 +1,4 @@
-\ gate-signal-root.f - the native gate's own driver on a one-row registry.
+\ gate-signal-root.f - the native gate's own driver on a one-suite registry.
 
 require src/lib/error.f
 require src/lib/prelude.f
