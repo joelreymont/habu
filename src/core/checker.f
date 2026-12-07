@@ -6429,7 +6429,7 @@ private
 73 constant MD-FINALLY-CLEANUP \ a cleanup `finally` or a C2 invoke runs is not `[ -- ]` (CLEANUP-QUOT?, C2-FINISH-QUOT?)
 74 constant MD-CALLABLE-NARROW \ a callable stored or installed takes fewer types than the cell's or defer's effect (QCON-OK?)
 75 constant MD-CALLABLE-CHOSEN \ a callable installed takes types its word's caller or a quotation's runner chose (ROOT-HOLDER)
-76 constant MD-RECORD-AT-LAYOUT \ `record-at` met an instance whose storage size differs from its family's (RECORD-AT-STEP)
+76 constant MD-RECORD-AT-LAYOUT \ `record-at` met an instance whose storage size differs from its family's or is still open (RECORD-AT-STEP)
 77 constant MD-CONSTRUCT-WIDE \ a construct's instantiated variant is wider than the declared widest one
 78 constant MD-LINEAR-DROP   \ a step left fewer linear values than it found (LIN-REJECT)
 79 constant MD-LINEAR-COPY   \ a step left more linear values than it found (LIN-REJECT)
@@ -25932,11 +25932,27 @@ EXPORT CHECKER-TAPE:K-CONSTRUCT
    K-CONSTRUCT -1 0 EVENT! ;
 
 \ --- record-at answers the `^F` it took, leaving bounds to the caller. Its
-\ count steps by F's declared storage size: an instance of another is rejected.
+\ count steps by F's declared storage size: an instance of another size, or of
+\ one still open, is rejected.
 : RECORD-AT-REJECT ( -- )
    MD-RECORD-AT-LAYOUT MDIAG!  TKF TKFU @ >str CAP-FAIL  0 OK ! ;
+\ A variable argument F's size reads stays one cell, and one stored cell in a
+\ product: a call binding it to a type of another size is rejected at the call.
 : RECORD-AT-STEP ( n -- )
    {: famterm:n :}
+   famterm PARAM>FAM {: fam:n :}
+   famterm TFAM-INST-LAYOUT-XT nip 0 > {: bytes:bool :}
+   famterm PARAM>ARGC 0 ?do
+      fam i TFAM-WIDTH-SLOT-XT IF
+         famterm i PARAM>ARG T-RES {: arg:n :}
+         arg ISVAR IF
+            arg PAY dup TVK-CELL TVK-RAISE-TO
+            bytes IF MEM-CELL-RAISE ELSE drop THEN
+         ELSE arg LAYOUT-PARAM? IF
+            TWALK-RESET arg LAYOUT-WIDTH-OPEN? IF RECORD-AT-REJECT unloop EXIT THEN
+         THEN THEN
+      THEN
+   loop
    famterm TFAM-INST-STRIDE?-XT 0= IF RECORD-AT-REJECT EXIT THEN
    FRESH MK-ROW {: base:n :}
    famterm MK-PTR base MK-PUSH  CC-N MK-CON swap MK-PUSH {: din:n :}   \ base, ^family<args>, count (an integer: a pointer is no stride)

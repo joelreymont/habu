@@ -1442,7 +1442,7 @@ variable MDV-I   variable MDV-F
       MD-FINALLY-CLEANUP of s" put a cleanup of effect `[ -- ]` on top, as `[: body ;] [: cleanup ;] finally`" endof
       MD-CALLABLE-NARROW of s" store a callable whose effect works for every type the cell's effect names, or declare the cell's effect with the types this one takes" endof
       MD-CALLABLE-CHOSEN of s" install a quotation or word made in " endof
-      MD-RECORD-AT-LAYOUT of s" index a `LAYOUT-BUFFER` or `TYPED-BUFFER` of the instantiated type, which steps by its storage size" endof
+      MD-RECORD-AT-LAYOUT of s" index a `LAYOUT-BUFFER` or `TYPED-BUFFER` of the instantiated type, which steps by its storage size; a generic word gives the family a plain variable, which each call checks" endof
       MD-MEMBER-TOP of s" move the call inside a definition, which uses the receiver's layout" endof
       MD-CATCH-TOP  of s" move the catch inside a definition" endof
       MD-CATCH-LINEAR of s" open the handle inside the caught body" endof
@@ -1562,7 +1562,7 @@ variable MDV-I   variable MDV-F
       MD-FINALLY-CLEANUP of s" the cleanup `finally` runs must take and leave nothing" endof
       MD-CALLABLE-NARROW of s" the callable works on fewer types than the cell or defer it goes into holds" endof
       MD-CALLABLE-CHOSEN of s" chooses this callable's types, so it may not work for every type " endof
-      MD-RECORD-AT-LAYOUT of s" `record-at` steps by the record's storage size, and this instance's storage size differs from it" endof
+      MD-RECORD-AT-LAYOUT of s" `record-at` steps by the record's storage size, and this instance's storage size differs from it or is still open" endof
       MD-MEMBER-TOP of s" at top level the word runs with its declared layout, and the receiver's instance moves this member" endof
       MD-CATCH-TOP  of s" at top level a throw gives back the stack the caught body took, and this body leaves another" endof
       MD-CATCH-LINEAR of s" a throw out of the caught body loses the cells it took, and this body changes the stack" endof
@@ -1658,7 +1658,7 @@ variable MDV-I   variable MDV-F
       MD-FINALLY-CLEANUP of s" cleanup not stack-neutral" endof
       MD-CALLABLE-NARROW of s" callable narrower than the cell" endof
       MD-CALLABLE-CHOSEN of s" typed by the caller" endof
-      MD-RECORD-AT-LAYOUT of s" storage size differs" endof
+      MD-RECORD-AT-LAYOUT of s" storage size differs or is open" endof
       MD-MEMBER-TOP of s" runs with its declared layout" endof
       MD-CATCH-TOP  of s" changes the stack at top level" endof
       MD-CATCH-LINEAR of s" may lose a linear value" endof

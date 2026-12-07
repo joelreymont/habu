@@ -622,6 +622,20 @@ s" WPRAT ( ^wpr<u32> n -- ^wpr<u32> ) record-at" CHECK-QUIET-CANDIDATE! -1 T=
 REJECTION:CAPTURE  s" : WBXAT ( ^wbx<u32> n -- ^wbx<u32> ) record-at ;" TCE-CATCH 70 T=
 REJECTION:BUFFER$ s" error[E-RECORD-AT-LAYOUT]" STR:CONTAINS? TTRUE
 REJECTION:BUFFER-OFF
+\ A generic record-at leaves wbx's argument one cell, so a caller that binds it
+\ wider or narrower is rejected at the call.
+: WBXG ( ^wbx<a> n -- ^wbx<a> ) record-at ;
+s" WBXG2 ( ^wbx<wleaf> n -- ^wbx<wleaf> ) WBXG" CHECK-QUIET-CANDIDATE! 0 T=
+s" WBXG8 ( ^wbx<u8> n -- ^wbx<u8> ) WBXG" CHECK-QUIET-CANDIDATE! 0 T=
+s" WBXGN ( ^wbx<n> n -- ^wbx<n> ) WBXG" CHECK-QUIET-CANDIDATE! -1 T=
+\ An applied argument whose width is still open leaves wbx's size open: record-at
+\ rejects it where written.
+s" STRUCTURE wone<a> FIELD v a ;STRUCTURE" TCE-CATCH 0 T=
+s" WBXP ( ^wbx<wone<b>> n -- ^wbx<wone<b>> ) record-at" CHECK-QUIET-CANDIDATE! 0 T=
+\ A sum steps by its width in cells, so a u8 payload steps as one cell does.
+: WOPG ( ^wopt<a> n -- ^wopt<a> ) record-at ;
+s" WOPG8 ( ^wopt<u8> n -- ^wopt<u8> ) WOPG" CHECK-QUIET-CANDIDATE! -1 T=
+s" WOPG2 ( ^wopt<wleaf> n -- ^wopt<wleaf> ) WOPG" CHECK-QUIET-CANDIDATE! 0 T=
 \ UNMAKE's empty body must give back exactly the bundle's cells: wapplied<wleaf>
 \ is 4 cells and its fields wholder<wleaf> n are 4.
 s" WAPUN ( wapplied<wleaf> -- wholder<wleaf> n ) WAPPLIED:UNMAKE" CHECK-QUIET-CANDIDATE! -1 T=
