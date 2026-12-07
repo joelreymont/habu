@@ -333,15 +333,15 @@ private
          dup BINDING-SHAPE @ 0< over BINDING-SPREAD @ NULL-PTR = and if
             v s" sparql.order(" +SQL v swap +TERM v s" )" +SQL
          else over swap ARM-SPREAD v swap RECURSE then ;]
-      s" ROW(0,NULL,NULL,NULL,NULL)::sparql.order_key" +CHOOSE
+      s" " +CHOOSE
       out plan PLAN-OUT ! exit
    then
    v s" CASE" +SQL
    sp PART-COUNT 0 ?do
       plan v sp i PART-AT sp SPREAD-ALIAS @ +PART-WHEN
-   loop v s"  ELSE ROW(0,NULL,NULL,NULL,NULL)::sparql.order_key END" +SQL ;
+   loop v s"  END" +SQL ;
 
-\ A spread's unbound key is a non-NULL row and takes no NULLS modifier.
+\ Appends condition m's key over r, NULL exactly where its value is unbound.
 : +ORDER-TERM ( ^plan ^rel ^relation n -- )
    {: plan v:^ r:^ m:n :}
    plan TREE m NODE-A@ {: e:n :}
@@ -359,14 +359,13 @@ private
    v s" sparql.order(" +SQL
    plan v r e +EXPRESSION v s" )" +SQL ;
 
-\ Whether m's key over r is NULL exactly where its value is unbound.
+\ Whether condition m's value over r can be unbound.
 : MAYBE-KEY? ( ^plan ^relation n -- bool )
    {: plan r:^ m:n :}
-   plan r m ORDER-SHAPE 0< if false exit then
    plan r plan TREE m NODE-A@ BOUND? 0= ;
 
-\ Appends ` DESC` where ORDER BY condition m is descending; a MAYBE-KEY?
-\ key's NULLs sort lowest, as sparql.order sorts an unbound term.
+\ Appends ` DESC` where ORDER BY condition m is descending; an unbound
+\ value's NULL key sorts lowest (SPARQL 1.1 section 15.1).
 : +DIRECTION ( ^plan ^rel ^relation n -- )
    {: plan v:^ r:^ m:n :}
    plan TREE m NODE-FLAGS@ F-DESC and 0<> {: down:bool :}

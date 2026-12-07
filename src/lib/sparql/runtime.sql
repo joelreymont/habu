@@ -560,20 +560,20 @@ BEGIN
 END $$;
 
 -- A term's ORDER BY key (SPARQL 1.1 section 15.1), separate from expression
--- comparison: unbound, blank, IRI, then literals: numbers by value, booleans,
--- dates by instant, times by their instant on 1972-12-31, then the rest by
--- lexical form, language and datatype. The caller keeps the selected original
+-- comparison: blank, IRI, then literals: numbers by value, booleans, dates by
+-- instant, times by their instant on 1972-12-31, then the rest by lexical
+-- form, language and datatype. An unbound term's key is NULL, made without a
+-- call; the caller sorts it lowest. The caller keeps the selected original
 -- RDF term. A record compares its fields in order, so text compares by code
 -- point whatever the database's collation.
 CREATE TYPE sparql.order_key AS (kind integer, value numeric, lexical text COLLATE "C",
                                  language text COLLATE "C", datatype text COLLATE "C");
 
 CREATE FUNCTION sparql.order(term jsonb) RETURNS sparql.order_key
-LANGUAGE plpgsql IMMUTABLE PARALLEL SAFE AS $$
+LANGUAGE plpgsql IMMUTABLE STRICT PARALLEL SAFE AS $$
 DECLARE value numeric := sparql.numeric(term);
 BEGIN
     RETURN CASE
-        WHEN term IS NULL THEN ROW(0,NULL,NULL,NULL,NULL)::sparql.order_key
         WHEN term->>'type'='bnode' THEN ROW(1,NULL,term->>'value',NULL,NULL)::sparql.order_key
         WHEN term->>'type'='uri' THEN ROW(2,NULL,term->>'value',NULL,NULL)::sparql.order_key
         WHEN term->>'datatype' IS NULL THEN ROW(7,NULL,term->>'value',lower((term->>'xml:lang') COLLATE "C"),NULL)::sparql.order_key
@@ -1689,7 +1689,9 @@ END $$;
 -- value. MIN/MAX return original terms; SUM/AVG are promoted and spelled as
 -- arithmetic promotes and spells them.
 
--- The term MIN or MAX keeps, and its key in ORDER BY's order.
+-- The term MIN or MAX keeps, and its key in ORDER BY's order. An unbound
+-- term's key here is kind 0, below every term's: a NULL key would not compare,
+-- and a row of two NULLs IS NULL, as the state before the first term is.
 CREATE TYPE sparql.extreme AS (term jsonb, key sparql.order_key);
 
 -- MIN keeps the first term in ORDER BY's order, which an unbound one leads
@@ -1697,7 +1699,7 @@ CREATE TYPE sparql.extreme AS (term jsonb, key sparql.order_key);
 -- first.
 CREATE FUNCTION sparql.min_step(best sparql.extreme, term jsonb) RETURNS sparql.extreme
 LANGUAGE plpgsql IMMUTABLE PARALLEL SAFE AS $$
-DECLARE key sparql.order_key := sparql.order(term);
+DECLARE key sparql.order_key := coalesce(sparql.order(term),ROW(0,NULL,NULL,NULL,NULL)::sparql.order_key);
 BEGIN
     IF best IS NULL OR key<best.key THEN RETURN ROW(term,key)::sparql.extreme; END IF;
     RETURN best;
@@ -1705,7 +1707,7 @@ END $$;
 
 CREATE FUNCTION sparql.max_step(best sparql.extreme, term jsonb) RETURNS sparql.extreme
 LANGUAGE plpgsql IMMUTABLE PARALLEL SAFE AS $$
-DECLARE key sparql.order_key := sparql.order(term);
+DECLARE key sparql.order_key := coalesce(sparql.order(term),ROW(0,NULL,NULL,NULL,NULL)::sparql.order_key);
 BEGIN
     IF best IS NULL OR key>best.key THEN RETURN ROW(term,key)::sparql.extreme; END IF;
     RETURN best;

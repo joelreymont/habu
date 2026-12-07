@@ -63,12 +63,12 @@ BEGIN
     IF sparql.ebv(sparql.term('bad','literal',x || 'integer')) IS DISTINCT FROM false THEN RAISE EXCEPTION 'invalid numeric EBV'; END IF;
     IF sparql.arithmetic('/',one,sparql.term('0','literal',x || 'integer')) IS NOT NULL THEN RAISE EXCEPTION 'zero division'; END IF;
     IF sparql.arithmetic('/',one,one)->>'datatype' IS DISTINCT FROM x || 'decimal' THEN RAISE EXCEPTION 'integer division promotion'; END IF;
-    IF EXISTS (SELECT FROM (VALUES (NULL::jsonb,sparql.term('b0','bnode')),
+    IF EXISTS (SELECT FROM (VALUES
             (sparql.term('b0','bnode'),sparql.term('urn:x','uri')),(sparql.term('urn:x','uri'),one),
             (one,sparql.term('10','literal',x || 'integer')),(sparql.term('B'),sparql.term('a')),
             (sparql.term('a'),sparql.term('b')),(sparql.term('b'),sparql.term('é'))) v(low,high)
         WHERE sparql.order(low)>=sparql.order(high))
-       THEN RAISE EXCEPTION 'ordering: unbound, blank, IRI, literal; numbers by value; code points'; END IF;
+       THEN RAISE EXCEPTION 'ordering: blank, IRI, literal; numbers by value; code points'; END IF;
     IF sparql.strlang(sparql.term('hello'),sparql.term('EN'))->>'xml:lang' IS DISTINCT FROM 'en' THEN RAISE EXCEPTION 'language normalization'; END IF;
     IF sparql.abs(sparql.term('-2.5','literal',x || 'decimal'))->>'value' IS DISTINCT FROM '2.5' THEN RAISE EXCEPTION 'ABS'; END IF;
     IF sparql.substr(sparql.term('AéB'),sparql.term('2','literal',x || 'integer'),one)->>'value' IS DISTINCT FROM 'é' THEN RAISE EXCEPTION 'Unicode substring'; END IF;

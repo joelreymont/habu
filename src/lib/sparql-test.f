@@ -4400,6 +4400,28 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" {'head':{'vars':['n']},'results':{'bindings':[{'n':{'type':'literal','value':'90','datatype':'http://www.w3.org/2001/XMLSchema#integer'}}]}}"
    TYPED-ORDERED ;
 
+: PLACED ( str str str ^ARENA:arena -- )
+   {: pattern:str key:str w:str a:^ :}
+   a TEXT-VEC {: q:^ :}
+   s" SELECT ?n WHERE { " q VEC:APPEND pattern q VEC:APPEND
+   s"  } ORDER BY " q VEC:APPEND key q VEC:APPEND
+   q $ true false a HELD-STORE a ANSWER-ON nip {: doc:^ :}
+   doc $ w a UNQUOTE $ a true SAME? dup TTRUE
+   0= if doc $ type cr then ;
+
+: UNBOUND-LOWEST-IN ( str ^ARENA:arena -- )
+   {: pattern:str a:^ :}
+   pattern s" ?x"
+   s" {'head':{'vars':['n']},'results':{'bindings':[{'n':{'type':'literal','value':'1','datatype':'http://www.w3.org/2001/XMLSchema#integer'}},{'n':{'type':'literal','value':'2','datatype':'http://www.w3.org/2001/XMLSchema#integer'}},{'n':{'type':'literal','value':'3','datatype':'http://www.w3.org/2001/XMLSchema#integer'}}]}}"
+   a PLACED
+   pattern s" DESC(?x)"
+   s" {'head':{'vars':['n']},'results':{'bindings':[{'n':{'type':'literal','value':'3','datatype':'http://www.w3.org/2001/XMLSchema#integer'}},{'n':{'type':'literal','value':'2','datatype':'http://www.w3.org/2001/XMLSchema#integer'}},{'n':{'type':'literal','value':'1','datatype':'http://www.w3.org/2001/XMLSchema#integer'}}]}}"
+   a PLACED ;
+
+\ The pattern, on held, leaves ?x unbound where ?n is 1 and binds it to a
+\ number where 2 and a string where 3: ?x orders ?n so, and back descending.
+: UNBOUND-LOWEST ( str -- ) [: UNBOUND-LOWEST-IN ;] ARENA:WITH ;
+
 \ ORDER BY, then OFFSET and LIMIT; strings order by code point.
 : ORDERS ( -- )
    s" SELECT ?s ?w WHERE { ?s t:30 ?w } ORDER BY DESC(?w) LIMIT 2 OFFSET 1"
@@ -4419,6 +4441,14 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" SELECT ?s ?x WHERE { ?s t:87 ?t OPTIONAL { ?s t:97 ?x FILTER(?x > -1 && ?x < 1) } } ORDER BY DESC(?x) ?s"
    s" {'head':{'vars':['s','x']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:3'},'x':{'type':'literal','value':'0.1','datatype':'http://www.w3.org/2001/XMLSchema#decimal'}},{'s':{'type':'uri','value':'urn:test:3'},'x':{'type':'literal','value':'-0.1','datatype':'http://www.w3.org/2001/XMLSchema#decimal'}},{'s':{'type':'uri','value':'urn:test:10'}},{'s':{'type':'uri','value':'urn:test:2'}},{'s':{'type':'uri','value':'urn:test:4'}},{'s':{'type':'uri','value':'urn:test:5'}},{'s':{'type':'uri','value':'urn:test:9'}}]}}"
    TYPED-ORDERED
+   \ A term, a spread and two choices of several types.
+   s" VALUES (?n ?x) { (3 'a') (1 UNDEF) (2 3) }" UNBOUND-LOWEST
+   s" VALUES (?n ?s) { (3 t:43) (1 t:40) (2 t:42) } OPTIONAL { ?s t:84 ?x }"
+   UNBOUND-LOWEST
+   s" VALUES (?n ?s) { (3 t:41) (1 t:42) (2 t:40) } OPTIONAL { ?s t:81 ?a FILTER(?a = 3) } OPTIONAL { ?s t:82 ?b } BIND(COALESCE(?a, ?b) AS ?x)"
+   UNBOUND-LOWEST
+   s" VALUES (?n ?s) { (3 t:41) (1 t:42) (2 t:40) } OPTIONAL { ?s t:81 ?a FILTER(?a = 3) } OPTIONAL { ?s t:82 ?b } BIND(IF(?n = 3, ?b, ?a) AS ?x)"
+   UNBOUND-LOWEST
    \ A variable an earlier key sorts by adds no key.
    s" SELECT ?k ?l WHERE { ?s a ?k ; rdfs:label ?l } ORDER BY ?k ?l DESC(?k) ?l"
    s" SELECT ?k ?l WHERE { ?s a ?k ; rdfs:label ?l } ORDER BY ?k ?l"

@@ -4013,7 +4013,7 @@ HEAVY-SLICE-READ
    s" SELECT ?s WHERE { ?s <urn:w> ?a OPTIONAL { ?s <urn:n> ?b } OPTIONAL { ?s <urn:i> ?c } OPTIONAL { ?s <urn:b> ?d } } ORDER BY DESC(COALESCE(?b, ?a, ?c, ?d, ?s)) LIMIT 10"
    SPREAD-STORE al PAIR-SQL {: built:str :}
    built s" sparql.order(" STR:COUNT-SUB 0 T=
-   built s" ROW(0,NULL,NULL,NULL,NULL)::sparql.order_key END END) DESC LIMIT "
+   built s" )::sparql.order_key END END) DESC NULLS LAST LIMIT "
    STR:COUNT-SUB 1 T=
    s" a spread key's date part is sparql.order of its term" T-LABEL
    s" SELECT ?s WHERE { ?s <urn:w> ?a OPTIONAL { ?s <urn:d> ?e } } ORDER BY COALESCE(?e, ?a) LIMIT 10"
@@ -4024,7 +4024,7 @@ HEAVY-SLICE-READ
    s" SELECT ?s ?x WHERE { ?s <urn:c> ?x } ORDER BY ?x LIMIT 10"
    SPREAD-STORE al PAIR-SQL {: termed:str :}
    termed s" sparql.order(" STR:COUNT-SUB 2 T=
-   termed s" THEN sparql.order(t1.v1_1) ELSE " STR:COUNT-SUB 2 T= ;
+   termed s" THEN sparql.order(t1.v1_1) END" STR:COUNT-SUB 2 T= ;
 
 \ CONTAINS of a text column or its LCASE is LIKE, and REGEX of it with an
 \ ASCII pattern `~`, of the expression a trigram index is declared on.
