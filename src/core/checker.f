@@ -7477,33 +7477,45 @@ $10 constant LOST-INIT
    out R-RES {: node:n :}
    node P>TYPE  node P>REST cnt 1 - base RECURSE  MK-PUSH ;
 
+: SPLICE-ROW ( n n n n -- n bool ) {: pre:n cells:n dout:n terms:n :}   \ pre less cells, dout's terms on top
+   cells 0 < IF 0 RES-FALSE EXIT THEN
+   pre cells SPLICE-POP 0= IF drop 0 RES-FALSE EXIT THEN
+   {: rest:n :}
+   dout terms rest SPLICE-PUSH RES-TRUE ;
+
 : UNJ-SPLICE ( n n n n n -- ) {: pre:n rpre:n cells:n dout:n terms:n :}
    -1 UNJ-SPLICED !
-   cells 0 < IF UNJ-LOST EXIT THEN
-   pre cells SPLICE-POP 0= IF drop UNJ-LOST EXIT THEN
-   {: rest:n :}
-   dout terms rest SPLICE-PUSH DCUR !
+   pre cells dout terms SPLICE-ROW 0= IF drop UNJ-LOST EXIT THEN
+   DCUR !
    rpre RCUR !
    CALL-ARMED @ IF 0 CALL-ARMED !  CALL-FREEZE-XT THEN ;
+
+\ A failed judged call keeps the cells below its inputs; its failed unify took
+\ back its binds, so the rows still give the shape SPLICE-SHAPE reads.
+: JUDGED-SPLICE ( n n n -- ) {: din:n dout:n pre:n :}
+   din dout pre SPLICE-SHAPE {: cells:n terms:n :}
+   pre cells dout terms SPLICE-ROW IF DCUR ! ELSE drop THEN ;
 
 : UNJ-ARMED? ( -- bool )   \ a committed step of an unjudged token: its failure splices
    UNJ-TOK @ 0 <>  TRIAL-DEPTH @ 0=  and ;
 
-\ unj: a failure splices the pre-token rows; a caller that settles its own
-\ failure (LOC-BIND) steps unarmed.
+\ armed: a committed step's failure splices the pre-step rows; a caller that
+\ settles its own failure (LOC-BIND) steps unarmed.
 : CHECKER-STEP-UNJ
-   {: din dout unj:bool :}
+   {: din dout armed:bool :}
    DCUR @ {: pre:n :}  RCUR @ {: rpre:n :}
+   armed UNJ-ARMED? and {: unj:bool :}
    unj IF din dout pre SPLICE-SHAPE ELSE -1 0 THEN {: cells:n terms:n :}
    din dout LIN-EXPLICIT? {: exp:bool :}
    din dout RES-FALSE STEP-CALL drop {: fit:bool :}
    pre dout STEP-LINEAGE DCUR !
    OK @ exp 0= and IF pre rpre LIN-CHECK THEN
-   unj 0= IF EXIT THEN
+   armed 0= IF EXIT THEN
+   unj 0= IF fit 0= IF din dout pre JUDGED-SPLICE THEN EXIT THEN
    fit 0= IF pre rpre cells dout terms UNJ-SPLICE EXIT THEN
    STEP-R @ 0= IF -1 UNJ-SPLICED ! THEN ;
 : CHECKER-STEP {: din dout :}
-   din dout UNJ-ARMED? CHECKER-STEP-UNJ ;
+   din dout  TRIAL-DEPTH @ 0=  CHECKER-STEP-UNJ ;
 
 : RS-BASE ( -- n )
    QDEPTH @ 0= IF SGRBASE @ ELSE RBROW @ THEN ;
