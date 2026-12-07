@@ -1110,8 +1110,7 @@ TYPED-VARIABLE GT-POOL-TABLE ^VEC:vector<^child>
    rd FD>N GT-POOL-END-RD !
    wr FD>N GT-POOL-END-WR ! ;
 
-\ Ends the session before this one, its children included. OWN-PATH's first call
-\ writes the process's copy of the engine's path, so it runs here, before any task.
+\ Ends the session before this one, its children included.
 : GT-POOL-RESET ( -- )
    GT-POOL-KILL-ALL
    GT-POOL-SOCK-ROOT-REMOVE
@@ -1119,7 +1118,6 @@ TYPED-VARIABLE GT-POOL-TABLE ^VEC:vector<^child>
    GT-POOL-TABLE-CLEAR
    0 GT-POOL-LIVE !
    mono-ns GT-POOL-READ-AT !
-   PROCESS:OWN-PATH drop
    GT-POOL-END-PIPE ;
 
 \ A removal that throws is named here, and the run still ends the way it was

@@ -5,13 +5,21 @@
 \ matches the main executable's mapped vnode; on Windows a handle, sharing read,
 \ write and delete, that the image's mapping shows is its file), never from the
 \ pathname, which another file can take. PATH-KEY$ forms the same text for the
-\ regular file at a path. The caches and query buffers are scratch, so a build
-\ leaves them out.
+\ regular file at a path.
+\ OWN-PATH and KEY$ each cache one text, which any thread may ask for first. The
+\ cache is a cell, null until an atomic-cas sets it, once, to a finished text. A
+\ caller that finds null makes the text in storage of its own, and frees it when
+\ its fill throws or another caller's text is there first. No caller waits for
+\ another, and a child forked at any point finds null or a finished text.
+\ The storage is BLOCK-HEAP's, not libc's, whose lock a raw fork can leave held.
+\ STORAGE CLASS. PROCESS-WIDE: both cells, which a build leaves out, their texts,
+\ never freed, and PATH-KEY, for one PATH-KEY$ caller at a time.
 
+require src/core/block-heap.f
 require src/lib/error.f
 require src/lib/string.f
-require src/lib/ffi-abi.f
 require src/lib/span.f
+require src/lib/memory.f
 require src/lib/fs.f
 require src/lib/fmt.f
 require src/lib/le.f
@@ -22,35 +30,48 @@ package ENGINE-ID
 
 PATH-CAP 1 + constant OWN-PATH-CAP
 
-OWN-PATH-CAP SCRATCH-BUFFER: OWN-PATH-BUF
-SCRATCH-VARIABLE OWN-PATH-U
-SCRATCH-VARIABLE OWN-PATH-DONE
+\ A text is a block: its length in the first cell, then its bytes.
+TYPED-VARIABLE PATH-TEXT ^u8 SCRATCH-ONLY
+TYPED-VARIABLE KEY-TEXT ^u8 SCRATCH-ONLY
+
+: TEXT$ ( ^u8 -- str ) {: text:^ :}
+   text CELL +  text CELL-VIEW @  >str ;
+
+\ A text of at most n bytes, which the fill writes and answers the length of.
+: FILLED ( n [ ^u8 -- n ] -- ^u8 ) {: cap:n fill :}
+   cap CELL + BLOCK-HEAP:TAKE {: mine:^ :}
+   [: mine CELL + fill execute  mine CELL-VIEW ! ;] catch {: code:n :}
+   code 0<> if mine BLOCK-HEAP:FREE code throw then
+   mine ;
+
+\ The text the cell holds from now on; the given one is freed when not it.
+: PUBLISH ( ^u8 ^^u8 -- ^u8 ) {: mine:^ cell:^ :}
+   NULL-PTR mine cell atomic-cas {: was:^ :}
+   was NULL-PTR = if mine exit then
+   mine BLOCK-HEAP:FREE
+   was ;
+
+: CACHED ( n [ ^u8 -- n ] ^^u8 -- str ) {: cap:n fill cell:^ :}
+   cell atomic@ {: found:^ :}
+   found NULL-PTR <> if found TEXT$ exit then
+   cap fill FILLED cell PUBLISH TEXT$ ;
+
+\ A count of OWN-PATH-CAP is a pathname longer than PATH-CAP.
+: PATH-FILL ( ^u8 -- n )
+   OWN-PATH-CAP OS-PROCESS:OWN-PATH {: u:n :}
+   u 0 <= u OWN-PATH-CAP >= or if E-ENGINE-PATH throw then
+   u ;
 
 public
 
 \ Throws E-ENGINE-PATH where the OS will not report the pathname (a sandbox, no
-\ /proc) or it is longer than PATH-CAP, which a count filling OWN-PATH-BUF shows.
+\ /proc) or it is longer than PATH-CAP.
 : OWN-PATH ( -- str )
-   OWN-PATH-DONE @ 0= if
-      OWN-PATH-BUF OWN-PATH-CAP OS-PROCESS:OWN-PATH
-      dup 0 <= over OWN-PATH-CAP >= or if
-         drop E-ENGINE-PATH throw
-      then
-      OWN-PATH-U !  -1 OWN-PATH-DONE !
-   then
-   OWN-PATH-BUF OWN-PATH-U @ >str ;
+   OWN-PATH-CAP [: PATH-FILL ;] PATH-TEXT CACHED ;
 
 private
 
-64 constant EID-KEY-LEN
-
-EID-KEY-LEN SCRATCH-BUFFER: EID-KEY
-SCRATCH-VARIABLE EID-KEY-U
-SCRATCH-VARIABLE EID-KEY-DONE
-FS:PATHZ-CAP SCRATCH-BUFFER: EID-PATHZ
-
-: OPEN-OWN ( -- n )
-   OWN-PATH EID-PATHZ FS:PATHZ-CAP SPAN:MAKE FFI:CSTR OS-FILE:OPEN-RD ;
+: OPEN-OWN ( -- n ) OWN-PATH FS:>PATHZ OS-FILE:OPEN-RD ;
 
 HB-TARGET-WINDOWS? [if]
 : OPEN-RUNNING ( -- n ) OPEN-OWN ;
@@ -73,8 +94,11 @@ HB-TARGET-WINDOWS? 0= [if]
 104 constant EID-REGION-INO
 24 constant EID-FD-DEV
 32 constant EID-FD-INO
-EID-REGION-BYTES SCRATCH-BUFFER: EID-MAPPED
-EID-FD-BYTES SCRATCH-BUFFER: EID-OPENED
+
+STRUCTURE vnodes DERIVE addr
+   BUFFER mapped EID-REGION-BYTES
+   BUFFER opened EID-FD-BYTES
+;STRUCTURE
 
 : OPEN-RUNNING ( -- n )
    HB-TARGET-LINUX? if
@@ -83,20 +107,25 @@ EID-FD-BYTES SCRATCH-BUFFER: EID-OPENED
    HB-TARGET-MACOS? if OPEN-OWN exit then
    E-ENGINE-KEY throw ;
 
-: VERIFY-MACOS ( n -- ) {: fd:n :}
+: SAME-VNODE ( n ^vnodes -- ) {: fd:n v:^ :}
+   v VNODES-MAPPED {: mapped :}
+   v VNODES-OPENED {: opened :}
    OS-PROCESS:MAIN-HEADER {: header:n :}
    header 0= if E-ENGINE-KEY throw then
-   getpid EID-PROC-REGION header EID-MAPPED EID-REGION-BYTES
+   getpid EID-PROC-REGION header mapped 0 SPAN:AT EID-REGION-BYTES
    OS-PROCESS:MAPPED-INFO
    EID-REGION-BYTES <> if E-ENGINE-KEY throw then
-   getpid fd EID-PROC-FD-VNODE EID-OPENED EID-FD-BYTES
+   getpid fd EID-PROC-FD-VNODE opened 0 SPAN:AT EID-FD-BYTES
    OS-PROCESS:OPENED-INFO
    EID-FD-BYTES <> if E-ENGINE-KEY throw then
-   EID-MAPPED EID-REGION-DEV + LE:U32@
-   EID-OPENED EID-FD-DEV + LE:U32@ =
-   EID-MAPPED EID-REGION-INO + LE:U64@
-   EID-OPENED EID-FD-INO + LE:U64@ = and
+   mapped EID-REGION-DEV SPAN:AT LE:U32@
+   opened EID-FD-DEV SPAN:AT LE:U32@ =
+   mapped EID-REGION-INO SPAN:AT LE:U64@
+   opened EID-FD-INO SPAN:AT LE:U64@ = and
    0= if E-ENGINE-KEY throw then ;
+
+: VERIFY-MACOS ( n -- )
+   [type] vnodes [: SAME-VNODE ;] MEM:WITH-RECORD ;
 
 : VERIFY-RUNNING ( n -- )
    HB-TARGET-MACOS? if VERIFY-MACOS else drop then ;
@@ -110,6 +139,8 @@ EID-FD-BYTES SCRATCH-BUFFER: EID-OPENED
    digits STR:DATA dst at + digits STR:LEN BYTE-COPY
    at digits STR:LEN + ;
 
+64 constant EID-KEY-LEN
+
 \ `<sec>.<ns>-<size>` into the buffer, EID-KEY-LEN bytes; answers its length.
 : FORM ( n n n ^u8 -- n ) {: sec:n ns:n size:n dst:^u8 :}
    dst 0 sec DEC+ {: a:n :}
@@ -118,13 +149,14 @@ EID-FD-BYTES SCRATCH-BUFFER: EID-OPENED
    $2D dst b + c!
    dst b 1+ size DEC+ ;
 
-\ Preserve the descriptor across catch so KEY$ can close it even if a foreign
-\ identity query or the fstat throws. The returned descriptor keeps catch's
-\ stack effect preserving; KEY$ discards that output before using its own local.
-: STAMP-RUNNING ( n -- n ) {: fd:n :}
+: STAMP-RUNNING ( n ^u8 -- n ) {: fd:n dst:^ :}
    fd VERIFY-RUNNING
-   fd >FD FS:FD-STAMP EID-KEY FORM EID-KEY-U !
-   fd ;
+   fd >FD FS:FD-STAMP dst FORM ;
+
+: KEY-FILL ( ^u8 -- n ) {: dst:^ :}
+   OPEN-RUNNING {: fd:n :}
+   fd 0 < if E-ENGINE-KEY throw then
+   [: fd dst STAMP-RUNNING ;] [: fd OS-FILE:CLOSE ;] finally ;
 
 EID-KEY-LEN SCRATCH-BUFFER: PATH-KEY
 SCRATCH-VARIABLE PATH-KEY-U
@@ -142,15 +174,7 @@ SCRATCH-VARIABLE PATH-KEY-U
 public
 
 : KEY$ ( -- str )
-   EID-KEY-DONE @ 0= if
-      OPEN-RUNNING {: fd:n :}
-      fd 0 < if E-ENGINE-KEY throw then
-      fd [: STAMP-RUNNING ;] catch {: code:n :} drop
-      fd OS-FILE:CLOSE
-      code 0<> if code throw then
-      -1 EID-KEY-DONE !
-   then
-   EID-KEY EID-KEY-U @ >str ;
+   EID-KEY-LEN [: KEY-FILL ;] KEY-TEXT CACHED ;
 
 \ The stamp of the regular file at the path, formed as KEY$ forms it; empty
 \ when no regular file is there (missing, a directory, unreadable).
