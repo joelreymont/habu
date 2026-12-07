@@ -103,6 +103,7 @@ $2800 constant BIG-HEADER-BYTES
 64000 constant LONG-TARGET-BYTES
 LONG-TARGET-BYTES $1000 + constant RES-CAP   \ room for the target echoed whole
 300000 constant LONG-RUN-BYTES    \ a call per byte overruns an 8 MiB stack
+100 constant PIPELINED            \ pairs of requests, whose answers RES-CAP holds
 $41 constant FILL-BYTE
 $80 constant ETAG-CAP
 $200001 constant LARGE-CAP        \ odd, and past 1 MiB
@@ -2490,9 +2491,10 @@ variable V6-TARGET
    s\" POST /api/echo HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n" ;
 
 
-: ZERO-SIZE-ASK ( ^VEC:vector<u8> -- ) {: ask:^ :}
+\ A 5-byte chunked POST, its first size line led by that many zeros.
+: ZEROS-ASK ( n ^VEC:vector<u8> -- ) {: zeros:n ask:^ :}
    CHUNKED-HEAD$ ask VEC:APPEND
-   [char] 0 ask LONG-RUN+
+   zeros 0 ?do [char] 0 ask VEC:PUSH c! loop
    s\" 5\r\nhello\r\n0\r\n\r\n" ask VEC:APPEND ;
 
 
@@ -2527,11 +2529,78 @@ variable V6-TARGET
    [: BLANK-HEADER-ASK ;] LONG-EXCHANGE
    s" HTTP/1.1 200 OK" BEGINS? TTRUE
    s" a chunk-size line of zeros is read at any length" T-LABEL
-   [: ZERO-SIZE-ASK ;] LONG-EXCHANGE
+   [: LONG-RUN-BYTES swap ZEROS-ASK ;] LONG-EXCHANGE
    ECHOED-5
    s" a chunk-size line split between its CR and LF is read" T-LABEL
    SPLIT-SIZE-LINE
    ECHOED-5
+   HTTP:STOP
+   $1C00 HTTP:HEAD-CAP!
+   T-LABEL-CLEAR ;
+
+
+: PING-ZEROS-ASK ( n ^VEC:vector<u8> -- ) {: zeros:n ask:^ :}
+   s\" GET /api/ping HTTP/1.1\r\nHost: x\r\n\r\n" ask VEC:APPEND
+   zeros ask ZEROS-ASK ;
+
+
+\ A size line may take what the head leaves of its request's room: no more when
+\ the buffer has it, no less behind another request.
+: SIZE-LINE-CASE ( -- )
+   s" a size line's limit is its request's, wherever that begins" T-LABEL
+   HTTP:HEAD-CAP HTTP:STREAM-CAP + CHUNKED-HEAD$ STR:LEN -
+   s\" 5\r\n" STR:LEN - {: most:n :}
+   LOOPBACK 0 IDLE-MS SERVE-ON
+   [: most swap ZEROS-ASK ;] LONG-EXCHANGE
+   ECHOED-5
+   [: most 1+ swap ZEROS-ASK ;] LONG-EXCHANGE
+   s" HTTP/1.1 400 Bad Request" BEGINS? TTRUE
+   [: most swap PING-ZEROS-ASK ;] LONG-EXCHANGE
+   RESPONSES 2 T=
+   S\" {\qbytes\q:5}" HAS? TTRUE
+   HTTP:STOP
+   T-LABEL-CLEAR ;
+
+
+\ Pairs sent as one run: a GET for item i, then a POST whose body looks like a
+\ request line.
+: PIPELINE-ASK ( ^VEC:vector<u8> -- ) {: ask:^ :}
+   PIPELINED 0 ?do
+      s" GET /api/items/" ask VEC:APPEND
+      i FMT:INT$ ask VEC:APPEND
+      s\"  HTTP/1.1\r\nHost: x\r\n\r\n" ask VEC:APPEND
+      s\" POST /api/echo HTTP/1.1\r\nHost: x\r\nContent-Length: 18\r\n\r\n" ask VEC:APPEND
+      s\" GET / HTTP/1.1\r\n\r\n" ask VEC:APPEND
+   loop
+   s\" GET /api/ping HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n" ask VEC:APPEND ;
+
+
+\ The offset past the text's first place in RES$ from the given one on, or -1.
+: RES-PAST ( n str -- n ) {: from:n want:str :}
+   from 0 < if -1 exit then
+   RES$ want from STR:FIND-SUB-FROM
+   MATCH option
+      some OF IDX>N want STR:LEN + ENDOF
+      none OF -1 ENDOF
+   ;MATCH ;
+
+
+\ The run is several times the input buffer; this limit puts the buffer's end
+\ inside some heads and some bodies.
+: PIPELINE-CASE ( -- )
+   s" pipelined requests are answered in order across the buffer's end" T-LABEL
+   $110 HTTP:HEAD-CAP!
+   LOOPBACK 0 IDLE-MS SERVE-ON
+   [: PIPELINE-ASK ;] LONG-EXCHANGE
+   RESPONSES PIPELINED 2 * 1+ T=
+   0
+   PIPELINED 0 ?do
+      S\" \qid\q:\q" RES-PAST {: at:n :}
+      at i FMT:INT$ RES-PAST {: past:n :}
+      past at - i FMT:INT$ STR:LEN T=
+      past S\" {\qbytes\q:18}" RES-PAST
+   loop
+   S\" {\qservice\q:\qhttp-test\q}" RES-PAST 0 > TTRUE
    HTTP:STOP
    $1C00 HTTP:HEAD-CAP!
    T-LABEL-CLEAR ;
@@ -3110,7 +3179,7 @@ TASK:MIN-STACK TASK:TASK SENDER-TASK
    conn TCP4:CLOSE DROP-TCP-STATUS ;
 
 
-$1B58 constant FLOOD-EXTENSION    \ most of the input window
+$1B58 constant FLOOD-EXTENSION    \ most of what a size line may take
 $3E8 constant FLOOD-IDLE-MS       \ far past the read of a flood's head
 TASK:MIN-STACK TASK:TASK FLOOD-TASK
 
@@ -4187,6 +4256,8 @@ HB-TARGET-LINUX? 0= [if]
    LARGE-BODY-CASES
    HEAD-CAP-CASE
    LONG-RUN-CASE
+   SIZE-LINE-CASE
+   PIPELINE-CASE
    ROUTE-CAP-CASES
    KEEP-ALIVE-TIMEOUT-CASE
    BODY-TIMEOUT-CASES

@@ -187,8 +187,9 @@ private
    {: conn:TCP4:connection rec:^conn ms:n :}
    rec ms READ-DEADLINE {: deadline:n :}
    rec SLOT-RESET
-   rec COMPACT
-   rec IN-U@ 0= if
+   rec FRONT
+   rec IN-AT@ {: start:n :}
+   rec AVAIL 0= if
       conn rec deadline READ-FIRST
       MATCH first-read
          taken OF ENDOF
@@ -199,7 +200,7 @@ private
    then
    conn rec deadline READ-HEAD {: head:parse-result :}
    head COMPLETE? 0= if head exit then
-   rec PARSE-HEAD {: parsed:parse-result :}
+   rec start PARSE-HEAD {: parsed:parse-result :}
    parsed COMPLETE? 0= if parsed exit then
    rec HOST-OK? 0= if BAD exit then
    rec DECIDE-KEEP-ALIVE
@@ -282,7 +283,7 @@ private
 : CONNECTION-RESET ( ^conn -- ) {: rec:^conn :}
    0 rec IN-U!
    0 rec IN-AT!
-   0 rec HEAD-U! ;
+   0 rec BODY-AT! ;
 
 
 \ A parsed method is never empty: an empty one was not given.
@@ -1015,7 +1016,7 @@ public
 \ persists across STOP and a failed START.
 : HEAD-CAP! ( n -- ) {: limit:n :}
    NOT-RUNNING
-   \ A region takes twice the limit and a fixed part: a quarter of the range
+   \ A region takes three times the limit and a fixed part: a quarter of the range
    \ keeps that sum from wrapping.
    limit 1 < limit MEM-MAX-N 4 / > or if E-CAPACITY throw then
    limit HEAD-LIMIT ! ;

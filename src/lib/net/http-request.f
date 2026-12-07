@@ -198,15 +198,26 @@ private
    left got - rec LATE-LEFT! ;
 
 
+\ The bytes read and not yet consumed.
+: AVAIL ( ^conn -- n ) {: rec:^conn :}
+   rec IN-U@ rec IN-AT@ - ;
+
+
 \ Consumed bytes are dropped, but the head the handler still reads is not: the
 \ stream window starts where the current head ends.
 : COMPACT ( ^conn -- ) {: rec:^conn :}
-   rec HEAD-U@ {: base:n :}
+   rec BODY-AT@ {: base:n :}
    rec IN-AT@ base <= if exit then
-   rec IN-U@ rec IN-AT@ - {: left:n :}
+   rec AVAIL {: left:n :}
    rec IN-BUF rec IN-AT@ left SPAN:SUB SPAN:$ rec IN-BUF base SPAN:SKIP SPAN:COPY
    base rec IN-AT!
    base left + rec IN-U! ;
+
+
+\ After SLOT-RESET: gives the next request HEAD-ROOM from its first byte on. A
+\ move takes less than HEAD-ROOM and follows more than that consumed.
+: FRONT ( ^conn -- ) {: rec:^conn :}
+   rec AVAIL 0= rec IN-AT@ HEAD-ROOM > or if rec COMPACT then ;
 
 
 \ The free tail of the record's input buffer, at most what is left of a late
@@ -290,10 +301,6 @@ ENUM first-read taken empty closed failed ;ENUM
       empty OF construct first-read empty ENDOF
       failed OF drop construct first-read failed ENDOF
    ;MATCH ;
-
-
-: AVAIL ( ^conn -- n ) {: rec:^conn :}
-   rec IN-U@ rec IN-AT@ - ;
 
 
 : CRLF-AT? ( ^conn n -- bool ) {: rec:^conn at:n :}
@@ -381,7 +388,7 @@ ENUM first-read taken empty closed failed ;ENUM
 
 
 : LINE-END ( ^conn n -- n ) {: rec:^conn at:n :}
-   rec HEAD-U@ 1- {: limit:n :}
+   rec BODY-AT@ 1- {: limit:n :}
    limit at ?do
       rec i CRLF-AT? if i unloop exit then
    loop
@@ -412,16 +419,17 @@ ENUM first-read taken empty closed failed ;ENUM
 
 \ METHOD SP TARGET SP VERSION: two spaces exactly, and a version this server
 \ speaks. A third space leaves the version unequal to either spelling.
-: PARSE-REQUEST-LINE ( ^conn n -- bool ) {: rec:^conn end:n :}
-   rec 0 end SP BYTE-INDEX {: first:n :}
-   first 1 < if false exit then
+: PARSE-REQUEST-LINE ( ^conn n n -- bool ) {: rec:^conn at:n end:n :}
+   rec at end at - SP BYTE-INDEX {: len:n :}
+   len 1 < if false exit then
+   at len + {: first:n :}
    rec first 1+ end first - 1- SP BYTE-INDEX {: gap:n :}
    gap 1 < if false exit then
    first 1+ gap + {: second:n :}
-   rec 0 first TOKEN? 0= if false exit then
+   rec at len TOKEN? 0= if false exit then
    rec first 1+ second first - 1- TARGET-OK? 0= if false exit then
    rec second 1+ end second - 1- VERSION-OK? 0= if false exit then
-   0 first rec METHOD!
+   at len rec METHOD!
    rec first 1+ second first - 1- SPLIT-TARGET
    second 1+ end second - 1- rec VERSION!
    true ;
@@ -459,10 +467,10 @@ ENUM first-read taken empty closed failed ;ENUM
    rec end 2 + RECURSE ;
 
 
-: PARSE-HEAD ( ^conn -- parse-result ) {: rec:^conn :}
-   rec 0 LINE-END {: end:n :}
+: PARSE-HEAD ( ^conn n -- parse-result ) {: rec:^conn at:n :}
+   rec at LINE-END {: end:n :}
    end 0 < if BAD exit then
-   rec end PARSE-REQUEST-LINE 0= if BAD exit then
+   rec at end PARSE-REQUEST-LINE 0= if BAD exit then
    rec end 2 + PARSE-HEADERS-FROM ;
 
 
@@ -787,16 +795,23 @@ private
    -1 ;
 
 
+\ What a framing line may take: the request's HEAD-ROOM past its head.
+: LINE-ROOM ( ^conn -- n ) {: rec:^conn :}
+   rec CONN-METHOD-AT @ HEAD-ROOM + rec BODY-AT@ - ;
+
+
 \ The offset of the CRLF that ends the next framing line, the window refilled
-\ until it holds one. A line that cannot fit the window is malformed.
+\ until it holds one. A line longer than LINE-ROOM is malformed.
 : ENSURE-LINE ( TCP4:connection ^conn n -- parse-result n )
    {: conn:TCP4:connection rec:^conn deadline:n :}
    0
    begin {: scanned:n :}
       rec rec IN-AT@ scanned + WINDOW-LINE {: at:n :}
-      at 0 >= if OK at exit then
+      at 0 >= if
+         at 2 + rec IN-AT@ - rec LINE-ROOM > if BAD -1 else OK at then exit
+      then
       rec COMPACT
-      rec IN-U@ IN-CAP >= if BAD -1 exit then
+      rec AVAIL rec LINE-ROOM >= if BAD -1 exit then
       \ Counted from IN-AT, which COMPACT moves; the last byte is scanned again,
       \ as it may be a CR whose LF the next fill brings.
       rec AVAIL 1- 0 max {: next:n :}
@@ -923,25 +938,26 @@ private
 
 : READ-HEAD ( TCP4:connection ^conn n -- parse-result )
    {: conn:TCP4:connection rec:^conn deadline:n :}
-   0
+   rec IN-AT@ {: from:n :}
+   from
    begin {: start:n :}
       rec start HEAD-END {: end:n :}
       end 0 >= if
-         end HEAD-CAP > if TOO-MUCH-HEAD exit then
-         end rec HEAD-U!
+         end from - HEAD-CAP > if TOO-MUCH-HEAD exit then
+         end rec BODY-AT!
          end rec IN-AT!
          OK exit
       then
+      rec AVAIL HEAD-CAP >= if TOO-MUCH-HEAD exit then
       rec IN-U@ {: scanned:n :}
-      scanned HEAD-CAP >= if TOO-MUCH-HEAD exit then
       conn rec deadline FILL {: outcome:fill-outcome :}
       outcome FILLED? 0= if
          outcome ENDED? if
-            rec IN-U@ 0= if CLOSED else BAD then exit
+            rec AVAIL 0= if CLOSED else BAD then exit
          then
          outcome OUTCOME>RESULT exit
       then
-      scanned 3 - 0 max
+      scanned 3 - from max
    again ;
 
 

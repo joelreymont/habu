@@ -48,7 +48,7 @@ DEFTYPE RESPONSE
 64 constant MAX-HEADERS
 8 constant MAX-SEGMENTS
 
-$400 constant STREAM-CAP         \ chunk framing and the head of a pipelined request
+$400 constant STREAM-CAP         \ room past the longest head, for chunk framing
 $100000 constant DEFAULT-BODY-CAP
 $2000 constant BODY-START-CAP    \ small block, grown only for the current request
 $20 constant ID-CAP              \ the request id a fault is reported under
@@ -107,7 +107,7 @@ STRUCTURE conn DERIVE addr
    FIELD gone ^conn           \ the ENDED stack's link
    FIELD in-u n               \ bytes read into the input buffer
    FIELD in-at n              \ bytes of it already consumed
-   FIELD head-u n             \ bytes of the current request head
+   FIELD body-at n            \ where the current request's head ends
    FIELD given-back n         \ 1: the answer buffers wait for SLOT-RESET
    \ What JSON! writes, or the error text; NULL while the record has none.
    FIELD json-out ^VEC:vector<u8>
@@ -168,7 +168,10 @@ TASK:+USER MY-CONN ^conn
 \ part of a head no longer than HEAD-LIMIT, so this buffer never grows.
 : SEG-CAP ( -- n ) HEAD-LIMIT @ ;
 
-: IN-CAP ( -- n )     HEAD-LIMIT @ STREAM-CAP + ;
+\ What a request finds free from its first byte on.
+: HEAD-ROOM ( -- n )  HEAD-LIMIT @ STREAM-CAP + ;
+\ Two, so a request that begins anywhere in the first still has its room.
+: IN-CAP ( -- n )     HEAD-ROOM 2 * ;
 : BODY-OFF ( -- n )   IN-CAP ;
 : HDR-OFF ( -- n )    BODY-OFF BUF:HDR-BYTES + ;
 : OUT-OFF ( -- n )    HDR-OFF BUF:HDR-BYTES + ;
@@ -333,8 +336,8 @@ private
 : IN-U! ( n ^conn -- )        CONN-IN-U ! ;
 : IN-AT@ ( ^conn -- n )       CONN-IN-AT @ ;
 : IN-AT! ( n ^conn -- )       CONN-IN-AT ! ;
-: HEAD-U@ ( ^conn -- n )      CONN-HEAD-U @ ;
-: HEAD-U! ( n ^conn -- )      CONN-HEAD-U ! ;
+: BODY-AT@ ( ^conn -- n )     CONN-BODY-AT @ ;
+: BODY-AT! ( n ^conn -- )     CONN-BODY-AT ! ;
 : BODY-U@ ( ^conn -- n )      BODY-HDR BUF:LEN@ BUF:BLEN>N ;
 : SLOT-STATUS@ ( ^conn -- n ) CONN-STATUS @ ;
 : SLOT-STATUS! ( n ^conn -- ) CONN-STATUS ! ;
@@ -521,7 +524,7 @@ private
 \ the grammar rejects cannot read the spans of the one before it. The input
 \ buffer's own cursor survives: bytes of the next request may already be in it.
 : SLOT-RESET ( ^conn -- ) {: rec:^conn :}
-   0 rec CONN-HEAD-U !
+   0 rec CONN-BODY-AT !
    0 rec CONN-METHOD-AT ! 0 rec CONN-METHOD-N !
    0 rec CONN-PATH-AT ! 0 rec CONN-PATH-N !
    0 rec CONN-QUERY-AT ! 0 rec CONN-QUERY-N !
