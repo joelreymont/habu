@@ -334,6 +334,10 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
 \ The query answers the expected document.
 : EXPECT ( str str -- ) [: false EXPECT-IN ;] ARENA:WITH ;
 
+\ Two queries each answer the expected document.
+: BOTH-EXPECT ( str str str -- )
+   {: q:str r:str w:str :} q w EXPECT r w EXPECT ;
+
 \ The query answers the expected document, its bindings in order.
 : ORDERED ( str str -- ) [: true EXPECT-IN ;] ARENA:WITH ;
 
@@ -2132,6 +2136,19 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    \ written union of its triples.
    s" SELECT ?p ?o WHERE { ?p a t:10 . ?p (t:21|t:30) ?o }"
    s" {'head':{'vars':['p','o']},'results':{'bindings':[{'p':{'type':'uri','value':'urn:test:1'},'o':{'type':'uri','value':'urn:test:2'}},{'p':{'type':'uri','value':'urn:test:1'},'o':{'type':'literal','value':'1200','datatype':'http://www.w3.org/2001/XMLSchema#integer'}},{'p':{'type':'uri','value':'urn:test:2'},'o':{'type':'literal','value':'950.5','datatype':'http://www.w3.org/2001/XMLSchema#decimal'}}]}}"
+   EXPECT
+   \ A union that is a union's branch answers as its branches written in its
+   \ place, in a GRAPH, whose graph the next branch does not read, in an
+   \ OPTIONAL and in a NOT EXISTS.
+   s" SELECT ?s ?o WHERE { { ?s t:21 ?o } UNION { GRAPH t:7 { { ?s t:23 ?o } UNION { ?o t:23 ?s } } } UNION { ?s t:20 ?o } }"
+   s" SELECT ?s ?o WHERE { { ?s t:21 ?o } UNION { GRAPH t:7 { ?s t:23 ?o } } UNION { GRAPH t:7 { ?o t:23 ?s } } UNION { ?s t:20 ?o } }"
+   s" {'head':{'vars':['s','o']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:1'},'o':{'type':'uri','value':'urn:test:2'}},{'s':{'type':'uri','value':'urn:test:1'},'o':{'type':'uri','value':'urn:test:7'}},{'s':{'type':'uri','value':'urn:test:2'},'o':{'type':'uri','value':'urn:test:8'}},{'s':{'type':'uri','value':'urn:test:7'},'o':{'type':'uri','value':'urn:test:1'}},{'s':{'type':'uri','value':'urn:test:8'},'o':{'type':'uri','value':'urn:test:2'}},{'s':{'type':'uri','value':'urn:test:3'},'o':{'type':'uri','value':'urn:test:1'}},{'s':{'type':'uri','value':'urn:test:4'},'o':{'type':'uri','value':'urn:test:2'}},{'s':{'type':'uri','value':'urn:test:5'},'o':{'type':'uri','value':'urn:test:1'}}]}}"
+   BOTH-EXPECT
+   s" SELECT ?s ?o WHERE { ?s a t:10 OPTIONAL { { ?s t:21 ?o } UNION { { ?s t:31 ?o } UNION { ?s t:22 ?o } } } }"
+   s" {'head':{'vars':['s','o']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:1'},'o':{'type':'uri','value':'urn:test:2'}},{'s':{'type':'uri','value':'urn:test:1'},'o':{'type':'literal','value':'2','datatype':'http://www.w3.org/2001/XMLSchema#integer'}},{'s':{'type':'uri','value':'urn:test:2'}}]}}"
+   EXPECT
+   s" SELECT ?s WHERE { ?s t:30 ?w FILTER NOT EXISTS { { ?s t:22 ?o } UNION { { ?s t:31 ?o } UNION { ?s t:20 t:1 } } } }"
+   s" {'head':{'vars':['s']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:2'}}]}}"
    EXPECT
    \ Joined by arms, each BIND meeting the ?k bound so far and STRUUID
    \ giving each row of its branch a value of its own.

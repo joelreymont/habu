@@ -41,6 +41,9 @@
 \ literal of another datatype narrows nothing. A FILTER conjunct over one
 \ variable and IRI or plain string constants kills each candidate on whose
 \ constant, or each text its part's `values` lists, it is false or an error.
+\ A UNION's branch that is a UNION or a path alternative, alone in its group,
+\ in a nested group or in a GRAPH of an IRI, adds its branches to the chain
+\ in its place; one beside a FILTER is a table of its own.
 \ A union every source of which gives `rows` reads each `rows` FROM item
 \ with no WHERE and no arms.
 \ A constant term meets a column whose shape holds its datatype, or for a
@@ -775,6 +778,16 @@ STRUCTURE scoped DERIVE addr FIELD store ^store FIELD keys str ;STRUCTURE
       i 0<> if s" UNION" q VEC:APPEND then
       q i HEAVY-GROUP
    loop  s" }" q VEC:APPEND ;
+
+\ k unions, each the last branch of the one around it, around a group that
+\ binds 100 variables.
+: HEAVY-LAST-BRANCH ( ^VEC:vector<u8> n -- ) {: q:^ k:n :}
+   s" PREFIX y:<zen:>SELECT * WHERE{" q VEC:APPEND
+   q s" {?a y:of ?b}UNION{" k HEAVY-REPEAT  s" ?s y:of ?o " q VEC:APPEND
+   100 0 ?do
+      s" BIND(1 AS ?v" q VEC:APPEND  i FMT:INT$ q VEC:APPEND
+      s" )" q VEC:APPEND
+   loop  q s" }" k HEAVY-REPEAT  s" }" q VEC:APPEND ;
 
 \ A count over k unions, each the first branch of the one around it.
 : HEAVY-NESTED ( ^VEC:vector<u8> n -- ) {: q:^ k:n :}
@@ -1671,6 +1684,8 @@ HEAVY-SLICE-READ
    s" {}" arena SCOPED-READ {: two:^ :}
    s" 2 own rows" two q sql [: HEAVY-ONE-SUBJECT ;] HEAVY-FAMILY
    s" nested" store q sql [: HEAVY-NESTED ;] HEAVY-FAMILY
+   63 s" last branch" store q sql [: HEAVY-LAST-BRANCH ;] HEAVY-ACCEPTED
+   s" last branch" store q sql [: HEAVY-LAST-BRANCH ;] HEAVY-FAMILY
    s" count" store q sql [: HEAVY-COUNT ;] HEAVY-FAMILY
    al 0 [type] u8 VEC:NEW 256 false GRAPH-ROWS-STORE
    s" {}" arena SCOPED-READ {: roles:^ :}
@@ -3381,6 +3396,67 @@ HEAVY-SLICE-READ
    al SHARED-GRAPH-STORE al PAIR-SQL
    s\" AS t1 WHERE t1.v2 = k.name(E'{\"type\":\"uri\",\"value\":\"urn:g1\"}'::jsonb)"
    STR:COUNT-SUB 1 T= ;
+
+\ before, the group and after as one query, on src.
+: AROUND-SQL ( str str str str ^ALLOC:allocator -- str )
+   {: before:str group:str after:str src:str al:^ :}
+   al 0 [type] u8 VEC:NEW {: q:^ :}
+   before q VEC:APPEND  group q VEC:APPEND  after q VEC:APPEND
+   q VEC:BYTES src al PAIR-SQL ;
+
+\ Whether two groups compile to the same text between before and after.
+: FLAT-AROUND? ( str str str str str ^ALLOC:allocator -- bool )
+   {: before:str after:str nested:str flat:str src:str al:^ :}
+   before nested after src al AROUND-SQL
+   before flat after src al AROUND-SQL STR:= ;
+
+\ Two groups compile to the same text as the WHERE's only part, joined to a
+\ triple, counted, and in an OPTIONAL and a NOT EXISTS.
+: FLATTENS ( str str str ^ALLOC:allocator -- )
+   {: nested:str flat:str src:str al:^ :}
+   nested T-LABEL
+   s" SELECT * WHERE { " s"  }" nested flat src al FLAT-AROUND? TTRUE
+   s" SELECT * WHERE { ?p <urn:t> <urn:k> . " s"  }"
+   nested flat src al FLAT-AROUND? TTRUE
+   s" SELECT ?p (COUNT(*) AS ?n) WHERE { " s"  } GROUP BY ?p"
+   nested flat src al FLAT-AROUND? TTRUE
+   s" SELECT * WHERE { ?p <urn:t> <urn:k> OPTIONAL { " s"  } }"
+   nested flat src al FLAT-AROUND? TTRUE
+   s" SELECT * WHERE { ?p <urn:t> <urn:k> FILTER NOT EXISTS { " s"  } }"
+   nested flat src al FLAT-AROUND? TTRUE ;
+
+\ A union that is a union's branch adds its branches to that union.
+: TEST-UNION-FLAT ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   s" { ?p <urn:t> ?o } UNION { ?p <urn:a> ?o } UNION { ?p <urn:d> ?o }"
+   {: flat:str :}
+   s" { ?p <urn:t> ?o } UNION { { ?p <urn:a> ?o } UNION { ?p <urn:d> ?o } }"
+   flat LATE-STORE al FLATTENS
+   s" { ?p <urn:t> ?o } UNION { { { ?p <urn:a> ?o } UNION { ?p <urn:d> ?o } } }"
+   flat LATE-STORE al FLATTENS
+   s" { { ?p <urn:t> ?o } UNION { ?p <urn:a> ?o } } UNION { ?p <urn:d> ?o }"
+   flat LATE-STORE al FLATTENS
+   s" { ?p <urn:t> ?o } UNION { ?p <urn:a>|<urn:d> ?o }"
+   flat LATE-STORE al FLATTENS
+   s" { ?p <urn:t> ?o } UNION { ?o ^(<urn:a>|<urn:d>) ?p }"
+   flat LATE-STORE al FLATTENS
+   s" ?p <urn:t>|!(<urn:t>|^<urn:a>) ?o"
+   s" { ?p <urn:t> ?o } UNION { ?p !<urn:t> ?o } UNION { ?p !^<urn:a> ?o }"
+   LATE-STORE al FLATTENS
+   al GRAPH-LATE-STORE {: src:str :}
+   s" GRAPH <urn:g1> { { ?p <urn:d> ?o } UNION { GRAPH <urn:g1> { { ?p ?o <urn:d> } UNION { ?o <urn:d> ?p } } } }"
+   s" GRAPH <urn:g1> { { ?p <urn:d> ?o } UNION { ?p ?o <urn:d> } UNION { ?o <urn:d> ?p } }"
+   src al FLATTENS
+   s" SELECT * WHERE { { ?p <urn:t> ?o } UNION { GRAPH <urn:g1> { { ?p <urn:d> ?o } UNION { ?o <urn:d> ?p } } } }"
+   T-LABEL
+   s" SELECT * WHERE { { ?p <urn:t> ?o } UNION { GRAPH <urn:g1> { { ?p <urn:d> ?o } UNION { ?o <urn:d> ?p } } } }"
+   src al PAIR-SQL
+   s" SELECT * WHERE { { ?p <urn:t> ?o } UNION { GRAPH <urn:g1> { ?p <urn:d> ?o } } UNION { GRAPH <urn:g1> { ?o <urn:d> ?p } } }"
+   src al PAIR-SQL T$=
+   s" a union beside a FILTER is no branches of the union around it" T-LABEL
+   s" SELECT * WHERE { " s"  }"
+   s" { ?p <urn:t> ?o } UNION { { ?p <urn:a> ?o } UNION { ?p <urn:d> ?o } FILTER(?p != ?o) }"
+   flat LATE-STORE al FLAT-AROUND? TFALSE ;
 
 \ A source whose p slot is keyed on column pid, its value column label of
 \ t.pl's row whose id is pid.
@@ -5746,7 +5822,7 @@ HEAVY-SLICE-READ
    [: TEST-AFTER-SLICE ;] ARENA:WITH [: TEST-SLICED-SUBQUERY ;] ARENA:WITH
    [: TEST-UNION-ARMS ;] ARENA:WITH [: TEST-GRAPH-ARMS ;] ARENA:WITH
    [: TEST-PATH-ARMS ;] ARENA:WITH [: TEST-PATH-FUSED ;] ARENA:WITH
-   [: TEST-PATH-UNREAD ;] ARENA:WITH
+   [: TEST-PATH-UNREAD ;] ARENA:WITH [: TEST-UNION-FLAT ;] ARENA:WITH
    [: TEST-LOOKUP-OPTIONAL ;] ARENA:WITH [: TEST-LOOKUP-JOIN ;] ARENA:WITH
    [: TEST-ROW-OPTIONAL ;] ARENA:WITH
    [: TEST-ROW-PATTERN ;] ARENA:WITH

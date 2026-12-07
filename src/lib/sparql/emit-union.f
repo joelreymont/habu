@@ -205,34 +205,6 @@ private
       state list NODE-B@
    repeat drop true ;
 
-\ Whether each group of the chain of UNIONs at node EXACT-ARM?.
-: EXACT-ARMS? ( ^plan n -- bool )
-   {: plan node:n :}
-   plan TREE {: state :}
-   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
-   state node N-UNION N-UNION SPINE {: spine:^ leaf:n :}
-   plan leaf EXACT-ARM?
-   spine begin dup NULL-PTR <> while
-      {: exact:bool at:^ :}
-      exact plan state at LINK-NODE @ NODE-B@ EXACT-ARM? and
-      at LINK-NEXT @
-   repeat drop
-   work mark ARENA:CUT ;
-
-\ Sets the top level's cell to list and its arms, which the list's UNION or
-\ GRAPH item and PART-READ? both read, so a UNION chain is walked once.
-: TOP-CELL! ( n ^plan -- )
-   {: list:n plan :}
-   plan TREE {: state :}
-   state list NODE-A@ {: node:n :}
-   plan TOP-LEVEL {: l:^ :}
-   list l LEVEL-CELL !
-   state node NODE-K case
-      N-UNION of plan node EXACT-ARMS? endof
-      N-GRAPH of plan state node NODE-B@ EXACT-ARM? endof
-      false swap
-   endcase l LEVEL-ARMS ! ;
-
 \ How many branches b has, 0 for NULL-PTR: its source union item's sources
 \ where it has one, else its kept branches.
 : BRANCH-COUNT ( ^plan ^branches -- n )

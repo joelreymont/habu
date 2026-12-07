@@ -9,6 +9,10 @@
 \ Filter(F1, P))) is Filter(F1 && F2, P). Any other nested group is a
 \ derived table.
 \
+\ UNION being associative, a branch of a chain of UNIONs that is itself only
+\ a UNION or a path that is one, alone in its group or in nested groups and
+\ GRAPHs of a named graph's IRI, adds its branches to the chain in its place.
+\
 \ Where a union's counts merge per FROM item, a branch whose solutions are
 \ another union's with constants added, such as GRAPH's
 \ variable bound to its graph, counts as that union's branches, each
@@ -37,7 +41,8 @@
 \ variable, which no column carries once both are folded, `p|q|r` one
 \ UNION of its members, however `|` nests; `!(...)` matches the sources
 \ whose predicate is none of its IRIs, its inverse members with subject
-\ and object swapped, a UNION when it has both.
+\ and object swapped, a UNION when it has both, and a member's such UNION
+\ is part of its `|`'s.
 
 require src/lib/sparql/store.f
 require src/lib/sparql/syntax.f
@@ -295,14 +300,20 @@ STRUCTURE leaf DERIVE addr
    r RELATION-BRANCHES @ {: b:^ :}
    b NULL-PTR <> if plan al b COPY-SOURCE-UNION r RELATION-BRANCHES ! then ;
 
+\ The group's only part, else 0.
+: SOLE-PART ( ^syntax n -- n )
+   {: state group:n :}
+   state group NODE-A@ {: list:n :}
+   list 0= if 0 exit then
+   state list NODE-B@ 0<> if 0 exit then
+   state list NODE-A@ ;
+
 \ Whether the group's only part is a UNION, whose relation keeps the
 \ branches a region of its own would hold.
 : SOLE-UNION? ( ^syntax n -- bool )
    {: state group:n :}
-   state group NODE-A@ {: list:n :}
-   list 0= if false exit then
-   state list NODE-B@ 0<> if false exit then
-   state state list NODE-A@ NODE-K N-UNION = ;
+   state group SOLE-PART {: part:n :}
+   part 0<> if state part NODE-K N-UNION = else false then ;
 
 : KEEPS-BUILT? ( ^relation -- bool )
    RELATION-BRANCHES @ {: b:^ :}
@@ -654,26 +665,6 @@ STRUCTURE leaf DERIVE addr
    items dup VEC:COUNT 1- VEC:AT {: it:^ :} it ITEM-BRANCHES !
    exact if plan it LEAF-PROBES then ;
 
-\ A chain of UNIONs as one UNION ALL table at node at, its groups compiled with
-\ exact as the level's arms, since a path's chain is no cell's node.
-: UNION-ITEM ( ^plan ^VEC:vector<item> n n bool -- )
-   {: plan items:^ at:n node:n exact:bool :}
-   plan TREE {: state :}
-   plan TOP-LEVEL LEVEL-ARMS @ {: arms:bool :}
-   exact plan TOP-LEVEL LEVEL-ARMS !
-   plan AL 0 [type] relation VEC:NEW {: branches:^ :}
-   state node N-UNION N-UNION SPINE {: spine:^ leaf:n :}
-   1 spine begin dup NULL-PTR <> while swap 1+ swap LINK-NEXT @ repeat drop
-   branches swap VEC:RESERVE
-   plan branches leaf items +GROUP
-   spine begin dup NULL-PTR <> while
-      {: at:^ :}
-      plan branches state at LINK-NODE @ NODE-B@ items +GROUP
-      at LINK-NEXT @
-   repeat drop
-   arms plan TOP-LEVEL LEVEL-ARMS !
-   plan items at branches exact UNION-CHILD ;
-
 \ Whether a row of the one-variable VALUES holds the term.
 : HOLDS-TERM? ( ^plan n str -- bool )
    {: plan node:n t:str :}
@@ -871,10 +862,8 @@ STRUCTURE leaf DERIVE addr
 \ Whether the group's only part is a triple whose verb is no path.
 : SOLE-TRIPLE? ( ^syntax n -- bool )
    {: state group:n :}
-   state group NODE-A@ {: list:n :}
-   list 0= if false exit then
-   state list NODE-B@ 0<> if false exit then
-   state list NODE-A@ {: part:n :}
+   state group SOLE-PART {: part:n :}
+   part 0= if false exit then
    state part NODE-K N-TRIPLE <> if false exit then
    state state part NODE-B@ NODE-K N-PATH <> ;
 
@@ -1466,27 +1455,32 @@ STRUCTURE leaf DERIVE addr
    state N-GROUP ADD-NODE {: g:n :}
    state triple 0 CONS state g rot NODE-A! g ;
 
-\ The two triples' groups as a UNION item at node at.
-: ALTERNATIVE ( ^plan ^VEC:vector<item> n n n -- )
-   {: plan items:^ at:n left:n right:n :}
-   plan TREE N-UNION plan left GROUP-NODE plan right GROUP-NODE
-      BINARY-NODE {: u:n :}
-   plan items at u plan u EXACT-ARMS? UNION-ITEM ;
+\ The directions of !(...)'s members: 1 for a forward one, 2 for an inverse
+\ one, 3 for both.
+: WAYS ( ^syntax n -- n )
+   {: state path:n :}
+   0 state path NODE-A@ begin dup 0<> while
+      {: ways:n list:n :}
+      state state list NODE-A@ OP-INVERSE OP? if 2 else 1 then ways or
+      state list NODE-B@
+   repeat drop ;
 
-\ s !(...) o: the forward members' triple, the inverse members' with s
-\ and o swapped, or a UNION of the two (SPARQL 1.1 section 18.2.2.9).
-: NEGATED-ITEM ( ^plan ^VEC:vector<item> n n n n -- )
-   {: plan items:^ at:n s:n path:n o:n :}
+\ s !(...) o's triple of its members of one direction, the inverse ones'
+\ with s and o swapped (SPARQL 1.1 section 18.2.2.9).
+: ONE-WAY ( ^plan n n n n bool -- n )
+   {: plan at:n s:n path:n o:n inverse:bool :}
    plan TREE {: state :}
-   state path NODE-A@ {: list:n :}
-   state list false MEMBERS {: ahead:n :}
-   state list true MEMBERS {: back:n :}
-   state N-PATH s" !" ahead 0 OPERATOR-NODE {: fwd:n :}
-   state N-PATH s" !" back 0 OPERATOR-NODE {: inv:n :}
-   back 0= if plan items plan at s fwd o TRIPLE-NODE TRIPLE-ITEM exit then
-   ahead 0= if plan items plan at o inv s TRIPLE-NODE TRIPLE-ITEM exit then
-   plan items at plan at s fwd o TRIPLE-NODE plan at o inv s TRIPLE-NODE
-   ALTERNATIVE ;
+   state N-PATH s" !" state state path NODE-A@ inverse MEMBERS 0
+   OPERATOR-NODE {: p:n :}
+   inverse if plan at o p s else plan at s p o then TRIPLE-NODE ;
+
+\ Whether the path's triple is a UNION of others: `|`, or !(...) of both
+\ directions or its inverse; the parser moves `^` inside `|`.
+: UNION-PATH? ( ^syntax n -- bool )
+   {: state path:n :}
+   state path OP-INVERSE OP? if state state path NODE-A@ RECURSE exit then
+   state path NEGATED? if state path WAYS 3 = exit then
+   state path OP-ALTERNATIVE OP? ;
 
 \ The members of path's `|` chain.
 : CHAIN-MEMBERS ( ^syntax n -- n )
@@ -1494,18 +1488,135 @@ STRUCTURE leaf DERIVE addr
    state path OP-ALTERNATIVE OP? 0= if 1 exit then
    state state path NODE-A@ RECURSE state state path NODE-B@ RECURSE + ;
 
-\ Union u, 0 for none, and the groups of s m o for each member m of
-\ path's `|` chain, in written order, nested left as a written UNION.
-: PATH-UNION ( ^plan n n n n n -- n )
+\ Union u, 0 for none, and the triple's group.
+: +MEMBER ( ^plan n n -- n )
+   {: plan u:n triple:n :}
+   plan triple GROUP-NODE {: g:n :}
+   u 0= if g exit then
+   plan TREE N-UNION u g BINARY-NODE ;
+
+\ Union u, 0 for none, and the groups of s m o for each member m of path, a
+\ UNION-PATH? in it giving its own, in written order, nested left as a
+\ written UNION.
+: MEMBERS-UNION ( ^plan n n n n n -- n )
    {: plan u:n at:n s:n path:n o:n :}
    plan TREE {: state :}
-   state path OP-ALTERNATIVE OP? if
-      plan u at s state path NODE-A@ o RECURSE {: v:n :}
-      plan v at s state path NODE-B@ o RECURSE exit
+   state path UNION-PATH? 0= if
+      plan u plan at s path o TRIPLE-NODE +MEMBER exit
    then
-   plan plan at s path o TRIPLE-NODE GROUP-NODE {: g:n :}
-   u 0= if g exit then
-   state N-UNION u g BINARY-NODE ;
+   state path OP-INVERSE OP? if
+      plan u at o state path NODE-A@ s RECURSE exit
+   then
+   state path NEGATED? if
+      plan u plan at s path o false ONE-WAY +MEMBER {: v:n :}
+      plan v plan at s path o true ONE-WAY +MEMBER exit
+   then
+   plan u at s state path NODE-A@ o RECURSE {: v:n :}
+   plan v at s state path NODE-B@ o RECURSE ;
+
+\ The UNION s path o is, its path a UNION-PATH?.
+: PATH-UNION ( ^plan n n n n -- n )
+   {: plan at:n s:n path:n o:n :}
+   plan TREE {: state :}
+   \ Each member reads at least once: reject a long chain before it is built.
+   state path OP-ALTERNATIVE OP? if
+      plan state path CHAIN-MEMBERS CHECK-READS
+   then plan 0 at s path o MEMBERS-UNION ;
+
+\ The UNION the triple of a UNION-PATH? is.
+: TRIPLE-UNION ( ^plan n -- n )
+   {: plan t:n :}
+   plan TREE {: state :}
+   plan t state t NODE-A@ state t NODE-B@ state t NODE-C@ PATH-UNION ;
+
+\ The UNION, or the triple of a UNION-PATH?, whose solutions are the group's,
+\ alone in it or in the groups and JOINED-GRAPHs each alone in the one
+\ before, else 0; and the graph active there.
+: WHOLE-UNION ( ^plan n -- n str )
+   {: plan group:n :}
+   plan TREE {: state :}
+   group plan PLAN-GRAPH @ begin
+      {: g:n graph:str :}
+      state g SOLE-PART {: part:n :}
+      part 0= if 0 graph exit then
+      state part NODE-K {: kind:n :}
+      kind N-UNION = if part graph exit then
+      kind N-TRIPLE = if
+         state state part NODE-B@ UNION-PATH? if part else 0 then graph exit
+      then
+      kind N-GROUP = if part graph else
+         kind N-GRAPH <> if 0 graph exit then
+         plan part JOINED-GRAPH {: k:n :}
+         k 0< if 0 graph exit then
+         state part NODE-B@ plan k SOURCE@ SOURCE-ORIGIN @ ORIGIN-GRAPH @
+      then
+   again ;
+
+\ Whether each branch +CHAIN makes of the chain of UNIONs at node is of an
+\ EXACT-ARM?, as a path's members, each a triple, are.
+: EXACT-ARMS? ( ^plan n -- bool )
+   {: plan node:n :}
+   plan TREE {: state :}
+   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
+   state node N-UNION N-UNION SPINE {: spine:^ leaf:n :}
+   true leaf spine begin
+      {: exact:bool group:n next:^ :}
+      plan group WHOLE-UNION {: part:n graph:str :}
+      part 0= if plan group EXACT-ARM? else
+         state part NODE-K N-UNION = if plan part RECURSE else true then
+      then exact and
+      next NULL-PTR <> while
+      state next LINK-NODE @ NODE-B@ next LINK-NEXT @
+   repeat
+   work mark ARENA:CUT ;
+
+\ Sets the top level's cell to list and its arms, which the list's UNION or
+\ GRAPH item and PART-READ? both read, so a UNION chain is walked once.
+: TOP-CELL! ( n ^plan -- )
+   {: list:n plan :}
+   plan TREE {: state :}
+   state list NODE-A@ {: node:n :}
+   plan TOP-LEVEL {: l:^ :}
+   list l LEVEL-CELL !
+   state node NODE-K case
+      N-UNION of plan node EXACT-ARMS? endof
+      N-GRAPH of plan state node NODE-B@ EXACT-ARM? endof
+      false swap
+   endcase l LEVEL-ARMS ! ;
+
+\ Adds the branches of the chain of UNIONs at node, a group that is a
+\ WHOLE-UNION giving its own under the graph active there; it recurses once
+\ per group the parser nests and once for a path's alternatives.
+: +CHAIN ( ^plan ^VEC:vector<relation> n ^VEC:vector<item> -- )
+   {: plan branches:^ node:n given:^ :}
+   plan TREE {: state :}
+   plan PLAN-GRAPH @ plan PLAN-NODE @ {: outer:str was:n :}
+   state node N-UNION N-UNION SPINE {: spine:^ leaf:n :}
+   1 spine begin dup NULL-PTR <> while swap 1+ swap LINK-NEXT @ repeat drop
+   branches swap branches VEC:COUNT + VEC:RESERVE
+   leaf spine begin
+      {: group:n next:^ :}
+      plan group WHOLE-UNION {: part:n graph:str :}
+      part 0= if plan branches group given +GROUP else
+         graph plan PLAN-GRAPH !  part plan PLAN-NODE !
+         state part NODE-K N-UNION = if part else plan part TRIPLE-UNION then
+         plan branches rot given RECURSE
+         outer plan PLAN-GRAPH !  was plan PLAN-NODE !
+      then
+      next NULL-PTR <> while
+      state next LINK-NODE @ NODE-B@ next LINK-NEXT @
+   repeat ;
+
+\ A chain of UNIONs as one UNION ALL table at node at, its groups compiled with
+\ exact as the level's arms, since a path's chain is no cell's node.
+: UNION-ITEM ( ^plan ^VEC:vector<item> n n bool -- )
+   {: plan items:^ at:n node:n exact:bool :}
+   plan TOP-LEVEL LEVEL-ARMS @ {: arms:bool :}
+   exact plan TOP-LEVEL LEVEL-ARMS !
+   plan AL 0 [type] relation VEC:NEW {: branches:^ :}
+   plan branches node items +CHAIN
+   arms plan TOP-LEVEL LEVEL-ARMS !
+   plan items at branches exact UNION-CHILD ;
 
 \ A `+`, `*` or `?` triple, a walk the group joins after its joined items.
 : WALK-ITEM ( ^plan ^VEC:vector<item> n -- )
@@ -1518,6 +1629,10 @@ STRUCTURE leaf DERIVE addr
    state path NODE-K N-PATH <> if
       plan items plan at s path o TRIPLE-NODE TRIPLE-ITEM exit
    then
+   state path UNION-PATH? if
+      plan at s path o PATH-UNION {: u:n :}
+      plan items at u plan u EXACT-ARMS? UNION-ITEM exit
+   then
    state path NODE-A@ {: x:n :}
    state path NODE-B@ {: y:n :}
    state path OP-INVERSE OP? if plan items at o x s RECURSE exit then
@@ -1528,13 +1643,10 @@ STRUCTURE leaf DERIVE addr
       plan [: plan plan PLAN-FRESH @ plan f VAR +INDEX plan PLAN-FRESH ! ;]
          IN-STATEMENT exit
    then
-   state path OP-ALTERNATIVE OP? if
-      \ Each member reads at least once: reject a long chain before it is built.
-      plan state path CHAIN-MEMBERS CHECK-READS
-      plan 0 at s path o PATH-UNION {: u:n :}
-      plan items at u plan u EXACT-ARMS? UNION-ITEM exit
+   state path NEGATED? if
+      state path WAYS 2 = {: inverse:bool :}
+      plan items plan at s path o inverse ONE-WAY TRIPLE-ITEM exit
    then
-   state path NEGATED? if plan items at s path o NEGATED-ITEM exit then
    plan items plan at s path o TRIPLE-NODE WALK-ITEM ;
 
 : PATTERN-ITEM ( ^plan ^VEC:vector<item> n -- )
