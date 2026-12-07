@@ -48,7 +48,8 @@
 \ rows where c and d are true. PostgreSQL can probe a union of such sources by
 \ index only where it plans each F as one table with no row test, and columns
 \ of shapes of one root have one SQL type in every F. Of F's rows
-\ where c is true, d is true in each whose column k, of a slot keyed on k,
+\ where c is true, d is true in each whose column k, of a slot keyed on k or
+\ of a `cols` entry keyed on k whose `guard`, if it has one, is true there,
 \ holds one of the key set's keys, and in each whose subject column holds a
 \ value that the subject column of a row of a source with `scope`, its c and
 \ d true, holds; a statement reads such rows without testing d. `rows`'
@@ -78,15 +79,16 @@
 \ writes it, without it the slot's own: in each row of `from`, and with `rows`
 \ in each row of F whatever its c and d hold, whose column holds x, each source
 \ of that graph whose s is a `unique` column slot, p the term t and o a keyed
-\ slot holds (x, t, y) exactly where the row's column k is one of y's keys in
-\ the set, y a constant; `rows`' F holds column k too.
+\ slot, or a `cols` whose entries are keyed, holds (x, t, y) exactly where the
+\ row's column k, in an entry where its `guard`, if it has one, is true, is
+\ one of y's keys in the set, y a constant; `rows`' F holds column k too.
 \ A column slot's or a `cols` entry's optional `"digest": f`, f a SQL
 \ function name, holds where f(x) = f(y) is true wherever x = y is, for values
 \ of the column: where a statement requires `column = v` in SQL, v a constant's
 \ or a term's value, or `column IN` a list of constants' values, and no key or
 \ pair match tests it, it also compares f(column) with f(v), so an index on
 \ f(column) finds the rows. A slot `{"cols": [e1, e2, ...]}` lists two or more
-\ column slots without `key`, `carries` or `notnull`, its entries: at most
+\ column slots without `carries` or `notnull`, its entries: at most
 \ one of them holds a value in a row, and it holds the slot's value; a row
 \ where none does holds no triple. An entry holds its column's value, NULL
 \ being none; an entry of an `o` slot's `cols` with the optional `"guard": g`,
@@ -96,12 +98,19 @@
 \ its column, in the source's one FROM item, and matches a constant there as
 \ `g AND c = v`. Its optional `"notnull"`, a boolean, is true where every row
 \ of `from` holds a value in one of its entries. A `carries` beside `cols`
-\ holds for the slot's value, whichever entry holds it.
+\ holds for the slot's value, whichever entry holds it. An entry of an `o`
+\ slot's `cols` may have a `key` {"col": k, "set": name} without `lookup`; an
+\ entry of an `s` or `p` slot's has none. A row holds constant c in a keyed
+\ entry exactly where its `guard`, if it has one, is true and column k is one
+\ of c's keys in the set, and a constant the set does not list is in no row of
+\ the entry: a statement matches such a constant as `g AND k = <keys>`, or by
+\ a `pair` where one pairs it.
 \ An entry's optional `"only": {"col": k, "set": name}` names a key set in
 \ `keys`, whose keys go unread: in a row of `from` that holds an IRI i in
-\ a slot keyed on column k, of this source or another of the same `from`,
-\ where the set of some entry of this slot lists i, the slot's value is in
-\ an entry whose set lists i; an IRI none of them lists says nothing. An
+\ a slot or `cols` entry keyed on column k, where its `guard`, if it has one,
+\ is true, of this source or another of the same `from`, where the set of
+\ some entry of this slot lists i, the slot's value is in an entry whose set
+\ lists i; an IRI none of them lists says nothing. An
 \ entry's optional `"pair": {"col": k, "call": f}`, f a SQL function
 \ name: in a row of `from`, f(k, c), c the entry's column, is an element
 \ of f(K, v) exactly where column k is one of K and c holds v, K an array
@@ -179,7 +188,7 @@ STRUCTURE key DERIVE addr
    \ The `lookup`'s FROM item and its column, both empty for none.
    FIELD from str
    FIELD on str
-   FIELD part n  \ its slot's, 1 p or 2 o; 0 for a subject's or an `only`
+   FIELD part n  \ its slot's, 1 p or 2 o; 0 for a subject's, an `only` or a `cols` entry's
    FIELD slot-col str  \ its slot's col where part is set, else empty
 ;STRUCTURE
 
@@ -1464,7 +1473,7 @@ STRUCTURE reading DERIVE addr
 
 : SLOT-UNKNOWN ( JSON:reader ^slot-read -- ) {: r:^ :}
    r SLOT-READ-ENTRY @ if
-      s" `col`, `shape`, `only`, `pair`, `unique`, `digest`, `present` or `guard`"
+      s" `col`, `shape`, `key`, `only`, `pair`, `unique`, `digest`, `present` or `guard`"
       s" remove the member: a column of `cols` has no other"
       JSON:READ-REJECT
    then
@@ -1538,14 +1547,53 @@ STRUCTURE reading DERIVE addr
    r SLOT-READ-PRESENT @ r SLOT-READ-CARRIES @ r SLOT-READ-GUARD @
    SLOT-COLUMN ;
 
-\ At a column of `cols`'s `}`.
-: ENTRY-END ( JSON:reader ^slot-read ^VEC:vector<slot> -- JSON:reader )
-   {: r:^ alts:^ :}
+: STRING-TYPES? ( ^VEC:vector<datatype> -- bool ) {: list:^ :}
+   list VEC:COUNT 0 ?do
+      list i VEC:AT DATATYPE-IRI @
+      XSD-STRING$ STR:= 0= if
+         false unloop exit
+      then
+   loop true ;
+
+\ Rejects a `key` on a shape holding a term no key set lists, or IRIs and
+\ strings both: a set's name x would mean the IRI x and the string x.
+: CHECK-KEY-SHAPE ( ^reading ^slot-read -- ) {: rd:^ r:^ :}
+   r SLOT-READ-SEEN @ 4 BIT? 0= if exit then
+   rd READING-STORE @ STORE-SHAPES @ r SLOT-READ-SHAPE @ VEC:AT {: sh:^ :}
+   sh SHAPE-HOLDS @ MATCH holds
+      any OF false ENDOF
+      uris OF true ENDOF
+      literals OF STRING-TYPES? sh SHAPE-VALUES @ NULL-PTR <> or ENDOF
+   ;MATCH if exit then
+   r SLOT-READ-SHAPE-AT @
+   s" a shape holding only IRIs or only xsd:string literals beside `key`"
+   s" give the slot a shape holding only IRIs or only xsd:string literals, or remove `key`: a key set lists only IRIs and strings"
+   JSON:REJECT-PLACE ;
+
+\ Whether the slot's key has a `lookup`.
+: LOOKUP? ( ^slot-read -- bool )
+   SLOT-READ-KEY @ MATCH nullable
+      none OF false ENDOF
+      some OF KEY-FROM @ STR:LEN 0<> ENDOF
+   ;MATCH ;
+
+\ At a column of `cols`'s `}`; iri: the column holds an s or p.
+: ENTRY-END ( JSON:reader ^reading ^slot-read ^VEC:vector<slot> bool
+      -- JSON:reader )
+   {: rd:^ r:^ alts:^ iri:bool :}
    r SLOT-READ-SEEN @ {: seen:n :}
    seen 0 BIT? seen 1 BIT? and seen 2 BIT? 0= and 0= if ENTRY-REJECT then
-   seen 4 BIT? if
-      r SLOT-READ-KEY-AT @ s" no `key` in a column of `cols`" REJECT-KEY
+   iri seen 4 BIT? and if
+      r SLOT-READ-KEY-AT @ s" no `key` in a column of an `s` or `p` slot"
+      s" remove `key`: it belongs on a column slot or a column of an `o` slot's `cols`"
+      JSON:REJECT-PLACE
    then
+   r LOOKUP? if
+      rd READING-LOOKUP-AT @ s" no `lookup` in a column of `cols`"
+      s" remove `lookup`: a column of `cols` is a column of `from`"
+      JSON:REJECT-PLACE
+   then
+   rd r CHECK-KEY-SHAPE
    seen 11 BIT? if
       r SLOT-READ-CARRIES-AT @ s" no `carries` in a column of `cols`"
       s" move `carries` beside `cols`: it holds for the slot's value, whichever column holds it"
@@ -1581,7 +1629,7 @@ STRUCTURE reading DERIVE addr
       r SLOT-READ-GUARD-AT @ s" no `guard` in a column of an `s` or `p` slot"
       REJECT-GUARD
    then
-   r alts ENTRY-END
+   rd r alts iri ENTRY-END
    iri if rd r CHECK-IRI-SHAPE then ;
 
 \ Pushes each column of `cols` onto alts; iri: they hold an s or p.
@@ -1663,29 +1711,6 @@ STRUCTURE reading DERIVE addr
       alts i VEC:AT {: at:^ :}  at @ ca SLOT-CARRYING at !
    loop ;
 
-: STRING-TYPES? ( ^VEC:vector<datatype> -- bool ) {: list:^ :}
-   list VEC:COUNT 0 ?do
-      list i VEC:AT DATATYPE-IRI @
-      XSD-STRING$ STR:= 0= if
-         false unloop exit
-      then
-   loop true ;
-
-\ Rejects a `key` on a shape holding a term no key set lists, or IRIs and
-\ strings both: a set's name x would mean the IRI x and the string x.
-: CHECK-KEY-SHAPE ( ^reading ^slot-read -- ) {: rd:^ r:^ :}
-   r SLOT-READ-SEEN @ 4 BIT? 0= if exit then
-   rd READING-STORE @ STORE-SHAPES @ r SLOT-READ-SHAPE @ VEC:AT {: sh:^ :}
-   sh SHAPE-HOLDS @ MATCH holds
-      any OF false ENDOF
-      uris OF true ENDOF
-      literals OF STRING-TYPES? sh SHAPE-VALUES @ NULL-PTR <> or ENDOF
-   ;MATCH if exit then
-   r SLOT-READ-SHAPE-AT @
-   s" a shape holding only IRIs or only xsd:string literals beside `key`"
-   s" give the slot a shape holding only IRIs or only xsd:string literals, or remove `key`: a key set lists only IRIs and strings"
-   JSON:REJECT-PLACE ;
-
 \ The members a term slot rejects beside `term`, at their values.
 : TERM-CHECK ( ^slot-read -- ) {: r:^ :}
    r SLOT-READ-SEEN @ {: seen:n :}
@@ -1745,10 +1770,7 @@ STRUCTURE reading DERIVE addr
 \ Rejects a `lookup` on a subject slot: rows, `unique` and subject tests
 \ read a subject's `col` as a column of `from`.
 : SUBJECT-LOOKUP ( ^reading ^slot-read -- ) {: rd:^ r:^ :}
-   r SLOT-READ-KEY @ MATCH nullable
-      none OF false ENDOF
-      some OF KEY-FROM @ STR:LEN 0<> ENDOF
-   ;MATCH 0= if exit then
+   r LOOKUP? 0= if exit then
    rd READING-LOOKUP-AT @ s" no `lookup` on a subject slot"
    s" remove `lookup`: a subject's `col` is a column of `from`"
    JSON:REJECT-PLACE ;

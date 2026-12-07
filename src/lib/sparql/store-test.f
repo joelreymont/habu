@@ -270,9 +270,9 @@ package SPARQL
    s\" {\"from\": \"f\", \"graph\": null, \"s\": {\"cols\": [{\"col\": \"c\"}, 1]}}"
    s\" 1:123: expected a column with `col` and `shape`, found `}`; write the column as {\"col\": c, \"shape\": name}"
    arena ST-SOURCE-REJECTS
-   s" a column of cols has no key" T-LABEL
+   s" a column of an s slot's cols has no key" T-LABEL
    s\" {\"bytes\": 1, \"shapes\": {\"id\": {\"in\": \"i\", \"out\": \"o\"}}, \"keys\": {\"s\": \"t\"}, \"sources\": [{\"from\": \"f\", \"graph\": null, \"s\": {\"cols\": [{\"col\": \"c\", \"shape\": \"id\", \"key\": {\"col\": \"c\", \"set\": \"s\"}}, 1]}}]}"
-   s" 1:168: expected no `key` in a column of `cols`, found `{`; remove `key`: a key belongs on a column slot"
+   s" 1:168: expected no `key` in a column of an `s` or `p` slot, found `{`; remove `key`: it belongs on a column slot or a column of an `o` slot's `cols`"
    arena ST-READ-REJECTS
    s" a column of cols has no notnull" T-LABEL
    s\" {\"from\": \"f\", \"graph\": null, \"s\": {\"cols\": [{\"col\": \"c\", \"shape\": \"id\", \"notnull\": true}, 1]}}"
@@ -422,6 +422,18 @@ package SPARQL
    s\" {\"col\": \"p\", \"shape\": \"id\", \"key\": {\"col\": \"pid\", \"set\": \"k\", \"value\": \"v\"}}"
    arena ST-WITH-P
    s\" 1:235: expected `col`, `set` or `lookup`, found `\"value\"`; remove the member: a key has no other"
+   arena ST-READ-REJECTS
+   s" a column of an o slot's cols takes a key" T-LABEL
+   s\" {\"col\": \"p\", \"shape\": \"id\"}, \"o\": {\"cols\": [{\"col\": \"a\", \"shape\": \"id\"}, {\"col\": \"b\", \"shape\": \"id\", \"guard\": \"g\", \"key\": {\"col\": \"bk\", \"set\": \"k\"}}]}"
+   arena ST-WITH-P arena READ-STORE STORE-SOURCES @ 1 VEC:AT
+   SOURCE-O @ @ SLOT-KEY MATCH nullable
+      none OF s" " ENDOF
+      some OF KEY-COL @ ENDOF
+   ;MATCH s" bk" T$=
+   s" a column of cols has no lookup" T-LABEL
+   s\" {\"col\": \"p\", \"shape\": \"id\"}, \"o\": {\"cols\": [{\"col\": \"a\", \"shape\": \"id\"}, {\"col\": \"b\", \"shape\": \"id\", \"key\": {\"col\": \"bk\", \"set\": \"k\", \"lookup\": {\"from\": \"t.pl\", \"on\": \"id\"}}}]}"
+   arena ST-WITH-P
+   s" 1:317: expected no `lookup` in a column of `cols`, found `{`; remove `lookup`: a column of `cols` is a column of `from`"
    arena ST-READ-REJECTS
    s" a subject slot has no lookup" T-LABEL
    s\" {\"bytes\": 1, \"shapes\": {\"id\": {\"in\": \"i\", \"out\": \"o\", \"holds\": \"uri\"}}, \"keys\": {\"k\": \"t\"}, \"sources\": [{\"from\": \"f\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"key\": {\"col\": \"sid\", \"set\": \"k\", \"lookup\": {\"from\": \"t.pl\", \"on\": \"id\"}}}, \"p\": {\"col\": \"p\", \"shape\": \"id\"}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}]}"

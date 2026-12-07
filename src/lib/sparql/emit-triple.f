@@ -44,7 +44,7 @@
 \ appended to the row's FROM the first time a variable or !(...) reads it;
 \ a bare or rows branch, which stays one table, reads it by a scalar subquery.
 \ A constant matches a keyed slot by its key and a column of `cols` has no
-\ key, so +CONSTANT, the pair match and the words over several columns read
+\ `lookup`, so +CONSTANT, the pair match and the words over several columns read
 \ no `lookup` and pass NULL-PTR joins.
 
 require src/lib/sparql/store.f
@@ -267,14 +267,16 @@ private
    plan where sl alias +GUARD-AND
    plan where sl alias NULL-PTR +UNGUARDED-SQL ;
 
-\ Appends to where that column slot holds the constant, by its key if any, or
-\ for !(...) none of its IRIs; answers the column it matches.
+\ Appends to where that column slot holds the constant, by its key if any
+\ after a guarded entry's guard, or for !(...) none of its IRIs; answers the
+\ column it matches.
 : +CONSTANT ( ^plan n slot str ^rel -- ^rel )
    {: plan node:n sl alias:str where:^ :}
    plan TREE node NEGATED? 0= if
       sl SLOT-KEY MATCH nullable
          none OF ENDOF
          some OF {: k:^ :}
+            plan where sl alias +GUARD-AND
             plan node k alias where +KEY-MATCH exit
          ENDOF
       ;MATCH
@@ -369,14 +371,17 @@ private
 
 \ A variable's occurrence of the slot under alias to occs, by its key when
 \ it has one, a `lookup` read through j; a constant a column holds, to where.
+\ A guarded entry's key holds only where its guard is true, so its
+\ occurrence has none.
 : +SLOT ( ^plan n slot str ^joins ^VEC:vector<binding> ^clause -- )
    {: plan node:n sl alias:str j:^ occs:^ where:^ :}
    sl SLOT-KIND {: shape:n t:str :}
    plan TREE node VARIABLE? if
-      sl SLOT-GUARD STR:LEN 0<> if plan sl alias GUARDED-SQL
+      sl SLOT-GUARD STR:LEN 0<> {: guarded:bool :}
+      guarded if plan sl alias GUARDED-SQL
       else plan sl alias j SLOT-SQL then {: sql:^ :}
       shape -1 >  sl SLOT-NOTNULL? 0=  and {: null:bool :}
-      sl KEY-OF {: k:^ :}
+      guarded if NULL-PTR else sl KEY-OF then {: k:^ :}
       k NULL-PTR = if s" " else alias then {: al:str :}
       plan occs plan node VAR shape sql t NULL-PTR k al
       sl SLOT-DIGEST where OCCUR null and if
@@ -791,6 +796,7 @@ ENUM row-test scoped unscoped untested ;ENUM
    plan rd READER-RECS @ 0 VEC:AT @ k RECORD-SLOT {: sl :}
    sl KEY-OF {: key:^ :}
    plan NEW-SQL {: v:^ :}
+   plan v sl alias +GUARD-AND
    plan key sl SLOT-KIND drop alias list v +KEYED-IN
    plan where v plan sl alias j SLOT-SQL NULL-PTR +STRICT ;
 

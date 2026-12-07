@@ -238,13 +238,14 @@ private
    rg NULL-PTR <> if rg END-REGION then ;
 
 \ Whether record rec reads its predicate at a term and its object at a
-\ column slot with no `key`: the column is the object, NULL for none.
+\ column slot with no `key` or at a guarded entry: the column is the
+\ object, NULL for none.
 : OBJECT-SLOT? ( ^plan n -- bool )
    {: plan rec:n :}
    plan rec 1 RECORD-SLOT SLOT-KIND drop 0< 0= if false exit then
    plan rec 2 RECORD-SLOT {: sl :}
    sl SLOT-KIND drop 0< if false exit then
-   sl KEY-OF NULL-PTR = ;
+   sl KEY-OF NULL-PTR =  sl SLOT-GUARD STR:LEN 0<>  or ;
 
 \ Whether the reader's triple has a constant predicate and a variable object
 \ the outer layers do not bind, and its one record is OBJECT-SLOT?.

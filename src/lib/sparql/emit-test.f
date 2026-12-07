@@ -5625,6 +5625,70 @@ HEAVY-SLICE-READ
    0 GUARD-STORE s" {}" arena SCOPED-READ sql HEAVY-COMPILE drop TTRUE
    sql VEC:BYTES s" (t1.object_ok AND t1.s = t1.o_ref)" STR:CONTAINS? TTRUE ;
 
+\ urn:p's object in t.f, a `cols` of o_name, or o_ref with named false,
+\ under object_ok, and o_measure under measure_ok, keyed on o_key in set
+\ measures where keyed; out holds the text.
+: GUARD-KEYED ( bool bool ^VEC:vector<u8> -- str )
+   {: named:bool keyed:bool out:^ :}
+   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}, \"str\": {\"in\": \"t.txt\", \"out\": \"t.txt_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#string\"]}}, \"keys\": {\"measures\": \"bigint[]\"}, \"sources\": [{\"from\": \"t.f\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p\"}}, \"o\": {\"cols\": [{\"col\": "
+   out VEC:APPEND
+   named if s\" \"o_name\", \"shape\": \"str\"" else s\" \"o_ref\", \"shape\": \"id\"" then
+   out VEC:APPEND
+   s\" , \"guard\": \"object_ok\"}, {\"col\": \"o_measure\", \"shape\": \"id\", \"guard\": \"measure_ok\""
+   out VEC:APPEND
+   keyed if s\" , \"key\": {\"col\": \"o_key\", \"set\": \"measures\"}" out VEC:APPEND then
+   s" }]}}]}" out VEC:APPEND out VEC:BYTES ;
+
+\ The query's statement on GUARD-KEYED's store, urn:m's key 7 in measures.
+: GUARD-KEYED-SQL ( str bool bool ^ARENA:arena -- str )
+   {: q:str named:bool keyed:bool arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   al 0 [type] u8 VEC:NEW {: text:^ :}  al 0 [type] u8 VEC:NEW {: sql:^ :}
+   named keyed text GUARD-KEYED
+   s\" {\"measures\": {\"urn:m\": \"{7}\"}}" arena SCOPED-READ {: sc:^ :}
+   q sc sql HEAVY-COMPILE drop TTRUE sql VEC:BYTES ;
+
+\ A guarded entry's key matches a constant its set lists under its guard,
+\ and leaves its variable read as an unkeyed entry's.
+: TEST-GUARD-KEYED ( ^ARENA:arena -- ) {: arena:^ :}
+   s" a keyed entry matches a listed constant by its key under its guard"
+   T-LABEL
+   s" SELECT * WHERE { ?s <urn:p> <urn:m> }" false true arena GUARD-KEYED-SQL
+   {: listed:str :}
+   listed s" (t1.measure_ok AND t1.o_key = (E'{7}'::bigint[])[1])" STR:CONTAINS?
+   TTRUE
+   listed s" (t1.object_ok AND t1.o_ref = t.id(" STR:CONTAINS? TTRUE
+   listed s" o_measure" STR:COUNT-SUB 0 T=
+   s" a keyed entry has no arm for a constant its set does not list" T-LABEL
+   s" SELECT * WHERE { ?s <urn:p> <urn:x> }" false true arena GUARD-KEYED-SQL
+   {: unlisted:str :}
+   unlisted s" measure_ok" STR:COUNT-SUB 0 T=
+   unlisted s" t1.object_ok AND t1.o_ref = t.id(" STR:CONTAINS? TTRUE
+   s" a keyed entry's variable reads as an unkeyed entry's" T-LABEL
+   s" SELECT * WHERE { ?s <urn:p> ?o }" {: spread:str :}
+   spread false true arena GUARD-KEYED-SQL
+   spread false false arena GUARD-KEYED-SQL T$=
+   s" SELECT * WHERE { ?s <urn:p> ?o FILTER(?o = <urn:m>) }" {: lone:str :}
+   lone true true arena GUARD-KEYED-SQL {: text:str :}
+   text s" CASE WHEN t1.measure_ok THEN t1.o_measure END" STR:CONTAINS? TTRUE
+   text s" o_name" STR:COUNT-SUB 0 T=
+   text lone true false arena GUARD-KEYED-SQL T$= ;
+
+\ urn:p's object in t.f's rows where c, scope d: a `cols` of a, a part
+\ holding urn:a and urn:b, under ga, and m under g keyed on mk in set M;
+\ and t.h's o keyed on ok in M.
+: GUARD-IN-STORE ( -- str )
+   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}, \"ab\": {\"within\": \"id\", \"values\": [\"urn:a\", \"urn:b\"]}}, \"keys\": {\"M\": \"bigint[]\"}, \"sources\": [{\"rows\": {\"from\": \"t.f\", \"where\": \"c\", \"scope\": \"d\"}, \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p\"}}, \"o\": {\"cols\": [{\"col\": \"a\", \"shape\": \"ab\", \"guard\": \"ga\"}, {\"col\": \"m\", \"shape\": \"id\", \"guard\": \"g\", \"key\": {\"col\": \"mk\", \"set\": \"M\"}}]}}, {\"rows\": {\"from\": \"t.h\", \"where\": \"c\", \"scope\": \"d\"}, \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"key\": {\"col\": \"ok\", \"set\": \"M\"}}}]}" ;
+
+\ A keyed IN list narrows a lone keyed entry's rows under its guard.
+: TEST-GUARD-IN ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR 0 [type] u8 VEC:NEW {: sql:^ :}
+   s" a keyed IN list narrows a lone keyed entry under its guard" T-LABEL
+   s" SELECT ?s ?o WHERE { ?s <urn:p> ?o FILTER(?o IN (<urn:m>, <urn:n>)) }"
+   GUARD-IN-STORE s\" {\"M\": {\"urn:m\": \"{7}\", \"urn:n\": \"{8}\"}}" arena SCOPED-READ
+   sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES s" u.g AND u.mk = ANY(E'{7,8}'::bigint[])" STR:CONTAINS? TTRUE ;
+
 \ t.node's kinds by rdf:type through key set kinds; t.facts keyed on p
 \ through preds, stating `carries` rdf:type on s by s_kind, on o by o_kind.
 : KIND-STORE ( -- str )
@@ -5946,7 +6010,8 @@ HEAVY-SLICE-READ
    [: TEST-UNION-HEAVY ;] ARENA:WITH
    [: TEST-OPTIONAL-BIND ;] ARENA:WITH
    [: TEST-PRESENT ;] ARENA:WITH [: TEST-UNREAD-BIND ;] ARENA:WITH
-   [: TEST-GUARDED ;] ARENA:WITH
+   [: TEST-GUARDED ;] ARENA:WITH [: TEST-GUARD-KEYED ;] ARENA:WITH
+   [: TEST-GUARD-IN ;] ARENA:WITH
    [: TEST-TYPE-CARRIES ;] ARENA:WITH [: TEST-GRAPH-CARRIES ;] ARENA:WITH
    [: TEST-TYPE-IMPLIES ;] ARENA:WITH
    [: TEST-TYPE-STAYS ;] ARENA:WITH [: TEST-TYPE-UNPROVEN ;] ARENA:WITH
