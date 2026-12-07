@@ -15939,11 +15939,15 @@ EXPORT CHECKER-RESOLVE:REC-AT
    data-base LASTC-CELL + @ cut < if exit then
    0 data-base LASTC-CELL + ! ;
 
+public
+
 \ Retires every record from index n up, keeping the count, code and data (a word
 \ loses its name, a live package record its package); no build holds these.
 : RETIRE-ABOVE ( n -- ) {: first:n :}
    ndict@ first ?do  i REC-AT RETIRE-REC  loop
    first LASTC-CUT ;
+
+private
 
 \ With no task live it answers false and changes nothing (none can start under
 \ main); else it retires the records from n up and the caller keeps CP, NDICT and DP.

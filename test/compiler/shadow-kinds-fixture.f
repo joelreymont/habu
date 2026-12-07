@@ -104,3 +104,18 @@ EXPORT KD-INNER
 package KINDS-FIXTURE
 CALLBACK: KD-CB ( n -- n ) 0 FALLBACK ;CALLBACK
 ;package
+
+\ == rejects: STRUCTURE rejected at its commit, after its body generated
+\ make and unmake
+package KINDS-FIXTURE
+: KD-GONE-AT ( -- ) ;
+STRUCTURE kd-gone DERIVE addr FIELD lo n ;STRUCTURE
+;package
+
+\ == EXPORT aliases filed after a rejected declaration
+package KINDS-FIXTURE
+public
+EXPORT KD-LEAF
+EXPORT KD-CALLER
+EXPORT KD-TAIL
+;package

@@ -79,12 +79,26 @@ CAST: CODE>BYTES ( n -- ^u8 )
    s" FAIL " type type s" : " type
    1 FAILS +! ;
 
+\ Whether the section line at at is marked `\ == rejects:`, a section whose text
+\ must throw.
+: REJECTS? ( n -- bool ) {: at:n :}
+   at MARK? 0= if false exit then
+   at 13 + SRC-U @ > if false exit then
+   SRC at 5 + + 8 >str s" rejects:" STR:= ;
+
 \ One section, read by the typed loop as a text of its own, so a kind's
 \ rejection ends only its section.
 : READ-SECTION ( n n -- ) {: first:n end:n :}
    first SEC-FIRST !  end SEC-END !
    NSHADOW:RECORDS {: recs:n :}
    [: SRC SEC-FIRST @ +  SEC-END @ SEC-FIRST @ -  >str INTERPRETER:EVAL-FRAMED ;] catch {: rc:n :}
+   first REJECTS? if
+      rc 0= if
+         s" FAIL " type first .SECTION s" : did not reject" type cr
+         1 FAILS +!
+      then
+      exit
+   then
    rc 0<> if
       s" FAIL " type first .SECTION s" : threw " type rc .N
       s"  after filing " type NSHADOW:RECORDS recs - .N
@@ -116,21 +130,13 @@ CAST: CODE>BYTES ( n -- ^u8 )
    XREF-REC XREF-WORDLIST {: wid:n :}
    wid XREF:PACKAGE-WL?  wid XREF:RETIRED-WL? or ;
 
-\ The last shadow record filed since the open that names record idx, or -1: a
+\ The shadow record filed since the open that names record idx, or -1: a
 \ section that rejected leaves the records of what it made before the rejection,
-\ and the record index they name is made again.
+\ naming record indices it retired.
 : SHADOW-REC ( n -- n ) {: idx:n :}
    -1
    NSHADOW:RECORDS RECS0 @ ?do
       i NSHADOW:RECORD@ idx = if drop i then
-   loop ;
-
-\ The shadow records naming a record no live record of the fixture is published
-\ under.
-: STALE ( -- n )
-   0
-   NSHADOW:RECORDS RECS0 @ ?do
-      i NSHADOW:RECORD@ SHADOW-REC i <> if 1+ then
    loop ;
 
 \ A record of the fixture made before idx whose routine starts where idx's
@@ -249,8 +255,7 @@ CAST: CODE>BYTES ( n -- ^u8 )
 : REPORT ( -- )
    ND1 @ ND0 @ ?do
       i SKIP? 0= if i CHECK then
-   loop
-   s" stale shadow records: " type STALE .N cr ;
+   loop ;
 
 : FINISH ( -- )
    FAILS @ 0<> if s" shadow-kinds: a kind failed" EXIT-STATUS:FAILURE die then ;
