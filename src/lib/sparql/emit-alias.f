@@ -21,12 +21,9 @@
 \
 \ One that calls RAND, UUID or STRUUID is a column of a derived table of
 \ the bindings so far, read through a materialized CTE: PostgreSQL may run
-\ a lateral once or serve it from a Memoize cache, which would give rows
-\ one value. Each of the group's FILTERs whose every variable, an EXISTS's
-\ included, those bindings bind always and that calls no RAND, UUID or
-\ STRUUID holds in that table, or in a stand, which no condition outside
-\ it reaches: there it keeps the same rows, and such a variable keeps its
-\ value through the items after.
+\ a lateral once or serve it from a Memoize cache, which would give rows one
+\ value. Each of the group's FILTERs that may apply early holds in that table,
+\ or in a stand, which no condition outside it reaches.
 
 require src/lib/sparql/store.f
 require src/lib/sparql/syntax.f
@@ -360,13 +357,15 @@ STRUCTURE extension DERIVE addr
    volatile builds or if
       plan it var READ-AFTER? 0= if exit then
    then
-   builds if
-      ext EXTENSION-SETTLED @ 0= r RELATION-WHERE @ CLAUSE-EMPTY? 0= or
-      filters VEC:COUNT 0 ?do plan r filters i VEC:AT @ EARLY? or loop
-   else volatile then if
-      plan r ext CLOSE-LATERAL  plan r filters +EARLY-FILTERS
-      builds if plan it r value +STAND then
-      true ext EXTENSION-SETTLED !
+   volatile builds or if
+      filters VEC:COUNT {: pending:n :}
+      plan r filters +EARLY-FILTERS
+      volatile ext EXTENSION-SETTLED @ 0= or
+      r RELATION-WHERE @ CLAUSE-EMPTY? 0= or filters VEC:COUNT pending <> or if
+         plan r ext CLOSE-LATERAL
+         builds if plan it r value +STAND then
+         true ext EXTENSION-SETTLED !
+      then
    then
    plan ext value READS-INSIDE? {: inside:bool :}
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}

@@ -3793,6 +3793,56 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    q store a ANSWER-ON {: sql:^ doc:^ :}
    doc $ w a UNQUOTE $ a false SAME? TTRUE sql ;
 
+\ Appends a source of from's rows, predicate p, objects of the shape.
+: +NAMED-EDGE ( str str str ^VEC:vector<u8> -- )
+   {: from:str p:str shape:str out:^ :}
+   s" {'from':'" out VEC:APPEND from out VEC:APPEND
+   s" ','graph':null,'s':{'col':'s','shape':'id'}," out VEC:APPEND
+   s" 'p':{'term':{'type':'uri','value':'" out VEC:APPEND p out VEC:APPEND
+   s" '}},'o':{'col':'x','shape':'" out VEC:APPEND
+   shape out VEC:APPEND s" '}}" out VEC:APPEND ;
+
+\ <urn:n>, <urn:w> and <urn:c> of urn:test:1 "x", 1 and 2, of urn:test:2
+\ "y", 3 and 3, and of urn:test:3 "z" alone.
+: EARLY-SOURCES ( ^ARENA:arena -- ^VEC:vector<u8> )
+   {: a:^ :}
+   a TEXT-VEC {: out:^ :}
+   s" [" out VEC:APPEND
+   s" (SELECT * FROM (VALUES (1::bigint,$$x$$),(2,$$y$$),(3,$$z$$)) t(s,x))"
+   s" urn:n" s" string" out +NAMED-EDGE s" ," out VEC:APPEND
+   s" (SELECT * FROM (VALUES (1::bigint,1::numeric),(2,3)) t(s,x))"
+   s" urn:w" s" number" out +NAMED-EDGE s" ," out VEC:APPEND
+   s" (SELECT * FROM (VALUES (1::bigint,2::numeric),(2,3)) t(s,x))"
+   s" urn:c" s" number" out +NAMED-EDGE s" ]" out VEC:APPEND
+   out $ a UNQUOTE ;
+
+: EARLY-EXISTS-IN ( ^ARENA:arena -- )
+   {: a:^ :}
+   TYPED-SQL a EARLY-SOURCES a SOURCES-STORE {: store:^ :}
+   s" SELECT ?s ?u WHERE { ?s <urn:c> ?t2 OPTIONAL { ?s <urn:n> ?o FILTER EXISTS { ?s <urn:w> ?t2 } BIND(UCASE(?o) AS ?u) } }"
+   s" {'head':{'vars':['s','u']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:1'}},{'s':{'type':'uri','value':'urn:test:2'},'u':{'type':'literal','value':'Y'}}]}}"
+   store a EXPECT-ON drop
+   s" SELECT ?s ?u WHERE { ?s <urn:n> ?o FILTER EXISTS { ?s <urn:w> ?t } BIND(UCASE(?o) AS ?u) ?s <urn:c> ?t }"
+   s" {'head':{'vars':['s','u']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:2'},'u':{'type':'literal','value':'Y'}}]}}"
+   store a EXPECT-ON drop
+   s" SELECT ?s WHERE { ?s <urn:c> ?t FILTER EXISTS { ?x <urn:n> ?o FILTER EXISTS { ?x <urn:w> ?t } BIND(UCASE(?o) AS ?u) FILTER(?u != '') } }"
+   s" {'head':{'vars':['s']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:2'}}]}}"
+   store a EXPECT-ON drop
+   s" SELECT ?s ?u WHERE { ?s <urn:n> ?o FILTER EXISTS { ?s <urn:w> ?t } BIND(UCASE(?o) AS ?u) { SELECT ?s ?t WHERE { ?s <urn:c> ?t } } }"
+   s" {'head':{'vars':['s','u']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:2'},'u':{'type':'literal','value':'Y'}}]}}"
+   store a EXPECT-ON drop
+   s" SELECT ?s ?u WHERE { ?s <urn:n> ?o FILTER EXISTS { ?s <urn:w> ?t } BIND(UCASE(?o) AS ?u) VALUES ?t { 3 } }"
+   s" {'head':{'vars':['s','u']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:2'},'u':{'type':'literal','value':'Y'}}]}}"
+   store a EXPECT-ON drop
+   s" SELECT ?s ?u WHERE { ?s <urn:n> ?o FILTER EXISTS { ?s <urn:w> ?t } BIND(UCASE(?o) AS ?u) OPTIONAL { ?s <urn:c> ?t } }"
+   s" {'head':{'vars':['s','u']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:2'},'u':{'type':'literal','value':'Y'}}]}}"
+   store a EXPECT-ON drop ;
+
+\ A FILTER EXISTS keeps the rows it keeps at the end, whether it holds
+\ before a built BIND or after: a variable bound later, or around an
+\ OPTIONAL, keeps it late; one bound nowhere it sees, or substituted, not.
+: EARLY-EXISTS ( -- ) [: EARLY-EXISTS-IN ;] ARENA:WITH ;
+
 \ The three texts one after another.
 : THREE$ ( str str str ^ARENA:arena -- str )
    {: x:str y:str z:str a:^ :}
@@ -5421,6 +5471,7 @@ TYPED-VARIABLE DRAWS PROP:config
    UNHASHED-GROUPS ORDERS DISTINCTS
    STAR-COUNTS SUBQUERIES
    BINDS GROWTHS SHARES BUILT-ONCE CHAINS LEVELS UUIDS VOLATILE-BINDS VOLATILE-CHOICE FENCES
+   EARLY-EXISTS
    DATA-BLOCKS RESTRICTING-VALUES PATHS NODE-READS NODE-LISTS CTE-COLUMNS
    TYPE-CARRIES GUARDED-COLS
    REWRITES UNBALANCED ;

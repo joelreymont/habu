@@ -16,10 +16,10 @@
 \
 \ A union joined by arms has the bindings so far as a CTE at the statement's
 \ WITH and is a UNION ALL of arms: PostgreSQL plans each arm's join itself, an
-\ index probe or a hash. The CTE's rows carry each pending FILTER whose
-\ variables they bind always and that calls no RAND, UUID or STRUUID. An arm
-\ joins the CTE to the branches of one FROM item that meet alike each variable
-\ they share with it, at least one not to a constant. One branch is
+\ index probe or a hash. The CTE's rows carry each pending FILTER that may apply
+\ early.
+\ An arm joins the CTE to the branches of one FROM item that meet alike each
+\ variable they share with it, at least one not to a constant. One branch is
 \ `SELECT c.*, <columns> FROM <CTE> AS c CROSS JOIN <FROM> WHERE <its WHERE and
 \ meet>`; several are `... CROSS JOIN LATERAL (VALUES (<ok>, <columns>), ...) AS
 \ x(ok, ...) WHERE <meet> AND x.ok`, a row per branch, its ok the branch's WHERE
@@ -198,39 +198,67 @@ private
    var 0< if false exit then
    r RELATION-BINDINGS @ var BINDS-ALWAYS? ;
 
-\ Whether each variable at or below node n is one r binds always.
-: ALL-BOUND? ( ^plan ^relation n -- bool )
-   {: plan r:^ top:n :}
+\ Whether each variable at or below node n is one r binds always or, names
+\ given, one whose byte is 0 or a blank node, its EXISTS group's own.
+: ALL-BOUND? ( ^plan ^relation ^u8 n -- bool )
+   {: plan r:^ names:^ top:n :}
    plan TREE {: state :}
    top begin dup 0<> while
       {: node:n :}
       state node VARIABLE? if
-         plan r node BOUND? 0= if false exit then
+         names NULL-PTR = if false
+         else state node NODE-K N-BNODE = if true
+         else names state node NODE-VALUE@ + c@ 0= then then
+         0= if plan r node BOUND? 0= if false exit then then
       then
       state node NODE-PARTS {: one:n two:n three:n next:n :}
-      plan r one RECURSE 0= if false exit then
-      plan r two RECURSE 0= if false exit then
-      plan r three RECURSE 0= if false exit then
+      plan r names one RECURSE 0= if false exit then
+      plan r names two RECURSE 0= if false exit then
+      plan r names three RECURSE 0= if false exit then
       next
    repeat drop true ;
 
-\ Whether filter f applied to r now surely keeps the rows it keeps at the end.
-: EARLY? ( ^plan ^relation n -- bool )
-   {: plan r:^ f:n :}
+\ A byte per syntax name, in the work arena, nonzero for each a pattern
+\ of the folding group, or of the group holding it as an OPTIONAL,
+\ binds and no substitution fixes; replaces the plan's marks.
+: SCOPE-NAMES ( ^plan -- ^u8 )
+   {: plan :}
+   plan TOP-LEVEL LEVEL-NODE @ {: node:n :}
+   node plan PLAN-OPTIONAL @ = if
+      plan PLAN-LEVELS @ dup VEC:COUNT 2 - VEC:AT LEVEL-NODE @
+   else node then {: root:n :}
+   plan NEW-MARKS plan root +SCOPE-READS plan -SUBSTITUTED
+   plan PLAN-MARKS @ MARKS-NAMES @ ;
+
+\ Whether filter f applied to r now keeps the rows it keeps at the end: each
+\ variable keeps its value, or stays unbound, through the items after.
+: EARLY? ( ^plan ^relation ^u8 n -- bool )
+   {: plan r:^ names:^ f:n :}
    plan TREE {: state :}
    state f NODE-A@ {: x:n :}
-   state x VOLATILE? 0= plan r x ALL-BOUND? and ;
+   state x VOLATILE? 0= plan r names x ALL-BOUND? and ;
 
 \ Applies to r's WHERE each of the filters EARLY? holds for; keeps the
-\ others.
+\ others. Decides all first, so a nested EXISTS compiles without this
+\ level's names in the work arena.
 : +EARLY-FILTERS ( ^plan ^relation ^VEC:vector<n> -- )
    {: plan r:^ filters:^ :}
-   0 filters VEC:COUNT 0 ?do
+   filters VEC:COUNT {: pending:n :}
+   pending 0= if exit then
+   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
+   plan WORK-AL pending [type] bool VEC:NEW {: early:^ :}
+   work ARENA:MARK {: inner:n :}
+   plan SCOPE-NAMES {: names:^ :}
+   pending 0 ?do
+      plan r names filters i VEC:AT @ EARLY? early i VEC:AT !
+   loop work inner ARENA:CUT
+   0 pending 0 ?do
       filters i VEC:AT @ {: f:n :}
-      plan r f EARLY? if
+      early i VEC:AT @ if
          plan r RELATION-BINDINGS @ f r RELATION-WHERE @ +FILTER
       else f over filters swap VEC:AT ! 1+ then
-   loop filters swap VEC:RESIZE ;
+   loop filters swap VEC:RESIZE
+   work mark ARENA:CUT ;
 
 \ Appends to the plan's ctes r's solutions as a CTE written as given, a
 \ set of their columns (emit-sets.f); answers its name.

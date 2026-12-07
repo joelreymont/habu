@@ -347,7 +347,7 @@ private
    fs LEN 0= if true exit then
    plan it r HELD-RELATION {: h:^ :}
    fs LEN 0 ?do
-      plan h plan TREE fs i VEC:AT @ NODE-A@ ALL-BOUND? 0=
+      plan h NULL-PTR plan TREE fs i VEC:AT @ NODE-A@ ALL-BOUND? 0=
       if false unloop exit then
    loop true ;
 

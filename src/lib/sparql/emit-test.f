@@ -262,6 +262,19 @@ STRUCTURE scoped DERIVE addr FIELD store ^store FIELD keys str ;STRUCTURE
    loop
    q s"  }" k HEAVY-REPEAT  s"  }" q VEC:APPEND ;
 
+\ k EXISTS, each inside the one before, each but the first applied early
+\ before a value its group builds.
+: HEAVY-EARLY-NEST ( ^VEC:vector<u8> n -- ) {: q:^ k:n :}
+   s\" PREFIX zen: <zen:>\nSELECT * WHERE { ?s zen:has ?o0" q VEC:APPEND
+   k 0 ?do
+      q s" FILTER EXISTS" i HEAVY-LEVEL
+      s"  BIND(UCASE(STR(?o" q VEC:APPEND  i 1+ FMT:INT$ q VEC:APPEND
+      s" )) AS ?u" q VEC:APPEND  i 1+ FMT:INT$ q VEC:APPEND
+      s" ) FILTER(?u" q VEC:APPEND  i 1+ FMT:INT$ q VEC:APPEND
+      s\"  != \"\")" q VEC:APPEND
+   loop
+   q s"  }" k HEAVY-REPEAT  s"  }" q VEC:APPEND ;
+
 \ One EXISTS of k triples, each filtering its new variable.
 : HEAVY-FILTERS-IN ( ^VEC:vector<u8> n -- ) {: q:^ k:n :}
    s\" PREFIX zen: <zen:>\nSELECT * WHERE { ?s zen:has ?o0" q VEC:APPEND
@@ -1633,6 +1646,7 @@ HEAVY-SLICE-READ
    s" mixed" store q sql [: names ends HEAVY-MIXED ;] HEAVY-FAMILY
    s" exists" store q sql [: s" FILTER EXISTS" HEAVY-NEST ;] HEAVY-FAMILY
    s" exists-filtered" store q sql [: HEAVY-FILTERED-NEST ;] HEAVY-FAMILY
+   s" exists-early" store q sql [: HEAVY-EARLY-NEST ;] HEAVY-FAMILY
    s" exists-filters" store q sql [: HEAVY-FILTERS-IN ;] HEAVY-FAMILY
    s" exists-optional" store q sql [: HEAVY-OPTIONAL-NEST ;] HEAVY-FAMILY
    store q sql TEST-OPTIONAL-NEST-GROWTH
@@ -4422,6 +4436,56 @@ HEAVY-SLICE-READ
    s" SELECT ?s (UCASE(?o) AS ?u) WHERE { ?s <urn:n> ?o FILTER EXISTS { ?s <urn:w> 5 } }"
    TYPED-STORE al PAIR-SQL
    s\" SELECT $2||coalesce(string_agg(r.b,',' ORDER BY r.n),'')||']}}' FROM (SELECT q.b,sparql.within(52+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1048576) AS n FROM (SELECT jsonb_strip_nulls(jsonb_build_object($3,t.term(t5.v0),$4,t.txt_term(t5.v2)))::text AS b FROM (SELECT t3.v0 AS v0, t4.v2 AS v2 FROM (SELECT t1.s AS v0, t1.o AS v1 FROM t.n AS t1 WHERE EXISTS (SELECT 1 FROM t.w AS t2 WHERE t2.s = t1.s AND t2.o = t.num($1)) AND t1.s IS NOT NULL OFFSET 0) AS t3 CROSS JOIN LATERAL (SELECT (CASE WHEN least(3::bigint*octet_length(t3.v1),1048577)<=1048576 THEN upper(t3.v1 COLLATE \"pg_unicode_fast\") ELSE (sparql.ucase(1048576,t.txt_term(t3.v1)))->>'value' END) AS v2 OFFSET 0) AS t4) AS t5 OFFSET 0) AS q) AS r"
+   T$=
+   s" a FILTER EXISTS of unbound variables goes into the stand" T-LABEL
+   s" SELECT ?s ?u WHERE { ?s <urn:n> ?o . FILTER EXISTS { ?s <urn:w> ?t2 } BIND(UCASE(?o) AS ?u) }"
+   TYPED-STORE al PAIR-SQL
+   s\" SELECT $1||coalesce(string_agg(r.b,',' ORDER BY r.n),'')||']}}' FROM (SELECT q.b,sparql.within(52+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1048576) AS n FROM (SELECT jsonb_strip_nulls(jsonb_build_object($2,t.term(t5.v0),$3,t.txt_term(t5.v2)))::text AS b FROM (SELECT t3.v0 AS v0, t4.v2 AS v2 FROM (SELECT t1.s AS v0, t1.o AS v1 FROM t.n AS t1 WHERE EXISTS (SELECT 1 FROM t.w AS t2 WHERE t2.s = t1.s) AND t1.s IS NOT NULL OFFSET 0) AS t3 CROSS JOIN LATERAL (SELECT (CASE WHEN least(3::bigint*octet_length(t3.v1),1048577)<=1048576 THEN upper(t3.v1 COLLATE \"pg_unicode_fast\") ELSE (sparql.ucase(1048576,t.txt_term(t3.v1)))->>'value' END) AS v2 OFFSET 0) AS t4) AS t5 OFFSET 0) AS q) AS r"
+   T$=
+   s" a FILTER EXISTS of a blank node goes into the stand" T-LABEL
+   s" SELECT ?s ?u WHERE { ?s <urn:n> ?o . FILTER EXISTS { ?s <urn:w> [] } BIND(UCASE(?o) AS ?u) }"
+   TYPED-STORE al PAIR-SQL
+   s\" SELECT $1||coalesce(string_agg(r.b,',' ORDER BY r.n),'')||']}}' FROM (SELECT q.b,sparql.within(52+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1048576) AS n FROM (SELECT jsonb_strip_nulls(jsonb_build_object($2,t.term(t5.v0),$3,t.txt_term(t5.v2)))::text AS b FROM (SELECT t3.v0 AS v0, t4.v2 AS v2 FROM (SELECT t1.s AS v0, t1.o AS v1 FROM t.n AS t1 WHERE EXISTS (SELECT 1 FROM t.w AS t2 WHERE t2.s = t1.s) AND t1.s IS NOT NULL OFFSET 0) AS t3 CROSS JOIN LATERAL (SELECT (CASE WHEN least(3::bigint*octet_length(t3.v1),1048577)<=1048576 THEN upper(t3.v1 COLLATE \"pg_unicode_fast\") ELSE (sparql.ucase(1048576,t.txt_term(t3.v1)))->>'value' END) AS v2 OFFSET 0) AS t4) AS t5 OFFSET 0) AS q) AS r"
+   T$=
+   s" an OPTIONAL's EXISTS of unbound variables goes into the stand" T-LABEL
+   s" SELECT ?s ?u WHERE { ?s <urn:i> ?x OPTIONAL { ?s <urn:n> ?o FILTER EXISTS { ?s <urn:w> ?t } BIND(UCASE(?o) AS ?u) } }"
+   TYPED-STORE al PAIR-SQL
+   s\" SELECT $1||coalesce(string_agg(r.b,',' ORDER BY r.n),'')||']}}' FROM (SELECT q.b,sparql.within(52+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1048576) AS n FROM (SELECT jsonb_strip_nulls(jsonb_build_object($2,t.term(t7.v0),$3,t.txt_term(t7.v3)))::text AS b FROM (SELECT t6.s AS v0, t5.v3 AS v3 FROM t.i AS t6 LEFT JOIN ((SELECT t1.s AS v0, t1.o AS v2 FROM t.n AS t1 WHERE EXISTS (SELECT 1 FROM t.w AS t2 WHERE t2.s = t1.s) AND t1.s IS NOT NULL OFFSET 0) AS t3 CROSS JOIN LATERAL (SELECT (CASE WHEN least(3::bigint*octet_length(t3.v2),1048577)<=1048576 THEN upper(t3.v2 COLLATE \"pg_unicode_fast\") ELSE (sparql.ucase(1048576,t.txt_term(t3.v2)))->>'value' END) AS v3 OFFSET 0) AS t4 CROSS JOIN LATERAL (SELECT t4.v3 AS v3) AS t5) ON t6.s = t3.v0 WHERE t6.s IS NOT NULL) AS t7 OFFSET 0) AS q) AS r"
+   T$=
+   s" an OPTIONAL's EXISTS reading an outer variable stays in the ON" T-LABEL
+   s" SELECT ?s ?u WHERE { ?s <urn:w> ?t2 OPTIONAL { ?s <urn:n> ?o FILTER EXISTS { ?s <urn:w> ?t2 } BIND(UCASE(?o) AS ?u) } }"
+   TYPED-STORE al PAIR-SQL
+   s\" SELECT $1||coalesce(string_agg(r.b,',' ORDER BY r.n),'')||']}}' FROM (SELECT q.b,sparql.within(52+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1048576) AS n FROM (SELECT jsonb_strip_nulls(jsonb_build_object($2,t.term(t7.v0),$3,t.txt_term(t7.v3)))::text AS b FROM (SELECT t5.s AS v0, t4.v3 AS v3 FROM t.w AS t5 LEFT JOIN ((SELECT t1.s AS v0, t1.o AS v2 FROM t.n AS t1 WHERE t1.s IS NOT NULL OFFSET 0) AS t2 CROSS JOIN LATERAL (SELECT (CASE WHEN least(3::bigint*octet_length(t2.v2),1048577)<=1048576 THEN upper(t2.v2 COLLATE \"pg_unicode_fast\") ELSE (sparql.ucase(1048576,t.txt_term(t2.v2)))->>'value' END) AS v3 OFFSET 0) AS t3 CROSS JOIN LATERAL (SELECT t3.v3 AS v3) AS t4) ON t5.s = t2.v0 AND EXISTS (SELECT 1 FROM t.w AS t6 WHERE t6.s = t5.s AND t6.o = t5.o) WHERE t5.s IS NOT NULL) AS t7 OFFSET 0) AS q) AS r"
+   T$=
+   s" an EXISTS reading a substituted variable its group binds goes into the stand" T-LABEL
+   s\" SELECT ?s WHERE { ?s <urn:i> ?t FILTER EXISTS { ?s <urn:n> ?o FILTER EXISTS { ?s <urn:w> 5 } BIND(UCASE(?o) AS ?u) FILTER(?u != \"\") } }"
+   TYPED-STORE al PAIR-SQL
+   s\" SELECT $3||coalesce(string_agg(r.b,',' ORDER BY r.n),'')||']}}' FROM (SELECT q.b,sparql.within(48+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1048576) AS n FROM (SELECT (jsonb_build_object($4,t.term(t6.v0)))::text AS b FROM (SELECT t1.s AS v0 FROM t.i AS t1 WHERE EXISTS (SELECT 1 FROM (SELECT t2.o AS v2 FROM t.n AS t2 WHERE t2.s = t1.s AND EXISTS (SELECT 1 FROM t.w AS t3 WHERE t3.s = t1.s AND t3.o = t.num($1)) OFFSET 0) AS t4 CROSS JOIN LATERAL (SELECT (CASE WHEN least(3::bigint*octet_length(t4.v2),1048577)<=1048576 THEN upper(t4.v2 COLLATE \"pg_unicode_fast\") ELSE (sparql.ucase(1048576,t.txt_term(t4.v2)))->>'value' END) AS v3 OFFSET 0) AS t5 WHERE (t5.v3 <> t.txt($2))) AND t1.s IS NOT NULL) AS t6 OFFSET 0) AS q) AS r"
+   T$=
+   s" of two FILTERs, only the early one goes into the stand" T-LABEL
+   s\" SELECT ?s ?u WHERE { ?s <urn:n> ?o FILTER(?u != \"\") FILTER EXISTS { ?s <urn:w> ?t2 } BIND(UCASE(?o) AS ?u) }"
+   TYPED-STORE al PAIR-SQL
+   s\" SELECT $2||coalesce(string_agg(r.b,',' ORDER BY r.n),'')||']}}' FROM (SELECT q.b,sparql.within(52+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1048576) AS n FROM (SELECT jsonb_strip_nulls(jsonb_build_object($3,t.term(t5.v0),$4,t.txt_term(t5.v2)))::text AS b FROM (SELECT t3.v0 AS v0, t4.v2 AS v2 FROM (SELECT t1.s AS v0, t1.o AS v1 FROM t.n AS t1 WHERE EXISTS (SELECT 1 FROM t.w AS t2 WHERE t2.s = t1.s) AND t1.s IS NOT NULL OFFSET 0) AS t3 CROSS JOIN LATERAL (SELECT (CASE WHEN least(3::bigint*octet_length(t3.v1),1048577)<=1048576 THEN upper(t3.v1 COLLATE \"pg_unicode_fast\") ELSE (sparql.ucase(1048576,t.txt_term(t3.v1)))->>'value' END) AS v2 OFFSET 0) AS t4 WHERE (t4.v2 <> t.txt($1))) AS t5 OFFSET 0) AS q) AS r"
+   T$=
+   s" an EXISTS reading a variable bound later stays out of the stand" T-LABEL
+   s" SELECT ?s ?u WHERE { ?s <urn:n> ?o FILTER EXISTS { ?s <urn:w> ?t } BIND(UCASE(?o) AS ?u) ?s <urn:w> ?t }"
+   TYPED-STORE al PAIR-SQL
+   s\" SELECT $1||coalesce(string_agg(r.b,',' ORDER BY r.n),'')||']}}' FROM (SELECT q.b,sparql.within(52+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1048576) AS n FROM (SELECT jsonb_strip_nulls(jsonb_build_object($2,t.term(t6.v0),$3,t.txt_term(t6.v3)))::text AS b FROM (SELECT t2.v0 AS v0, t3.v3 AS v3 FROM (SELECT t1.s AS v0, t1.o AS v1 FROM t.n AS t1 WHERE t1.s IS NOT NULL OFFSET 0) AS t2 CROSS JOIN LATERAL (SELECT (CASE WHEN least(3::bigint*octet_length(t2.v1),1048577)<=1048576 THEN upper(t2.v1 COLLATE \"pg_unicode_fast\") ELSE (sparql.ucase(1048576,t.txt_term(t2.v1)))->>'value' END) AS v3 OFFSET 0) AS t3 CROSS JOIN t.w AS t4 WHERE t2.v0 = t4.s AND EXISTS (SELECT 1 FROM t.w AS t5 WHERE t5.s = t2.v0 AND t5.o = t4.o)) AS t6 OFFSET 0) AS q) AS r"
+   T$=
+   s" an EXISTS reading a variable an arm binds stays out of the CTE" T-LABEL
+   s" SELECT ?s ?x WHERE { ?s <urn:n> ?o FILTER EXISTS { ?s <urn:w> ?t } { ?s <urn:w> ?t } UNION { ?s <urn:i> ?x } }"
+   TYPED-STORE al PAIR-SQL
+   s\" WITH t4 AS NOT MATERIALIZED (SELECT t3.s AS v0 FROM t.n AS t3 WHERE t3.s IS NOT NULL) SELECT $1||coalesce(string_agg(r.b,',' ORDER BY r.n),'')||']}}' FROM (SELECT q.b,sparql.within(52+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1048576) AS n FROM (SELECT jsonb_strip_nulls(jsonb_build_object($2,t.term(t9.v0),$3,t.ts_term(t9.v3)))::text AS b FROM (SELECT t7.v0 AS v0, t7.v3 AS v3 FROM (SELECT t5.*, t1.o AS v2, t.ts(NULL::jsonb) AS v3 FROM t4 AS t5 CROSS JOIN t.w AS t1 WHERE t5.v0 = t1.s UNION ALL SELECT t6.*, t.num(NULL::jsonb) AS v2, t2.o AS v3 FROM t4 AS t6 CROSS JOIN t.i AS t2 WHERE t6.v0 = t2.s) AS t7 WHERE EXISTS (SELECT 1 FROM t.w AS t8 WHERE t8.s = t7.v0 AND (t7.v2 IS NULL OR t8.o = t7.v2))) AS t9 OFFSET 0) AS q) AS r"
+   T$=
+   s" an EXISTS of variables no arm binds goes into the arms' CTE" T-LABEL
+   s" SELECT ?s ?x WHERE { ?s <urn:n> ?o FILTER EXISTS { ?s <urn:w> ?t } { ?s <urn:w> ?y } UNION { ?s <urn:i> ?x } }"
+   TYPED-STORE al PAIR-SQL
+   s\" WITH t5 AS NOT MATERIALIZED (SELECT t3.s AS v0 FROM t.n AS t3 WHERE EXISTS (SELECT 1 FROM t.w AS t4 WHERE t4.s = t3.s) AND t3.s IS NOT NULL) SELECT $1||coalesce(string_agg(r.b,',' ORDER BY r.n),'')||']}}' FROM (SELECT q.b,sparql.within(52+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1048576) AS n FROM (SELECT jsonb_strip_nulls(jsonb_build_object($2,t.term(t9.v0),$3,t.ts_term(t9.v3)))::text AS b FROM (SELECT t8.v0 AS v0, t8.v3 AS v3 FROM (SELECT t6.*, t.ts(NULL::jsonb) AS v3 FROM t5 AS t6 CROSS JOIN t.w AS t1 WHERE t6.v0 = t1.s UNION ALL SELECT t7.*, t2.o AS v3 FROM t5 AS t7 CROSS JOIN t.i AS t2 WHERE t7.v0 = t2.s) AS t8) AS t9 OFFSET 0) AS q) AS r"
+   T$=
+   s" an EXISTS before a by-branch OPTIONAL goes into the CTE its branches join" T-LABEL
+   s" SELECT ?s ?x WHERE { ?s <urn:n> ?o FILTER EXISTS { ?s <urn:w> 5 } OPTIONAL { { ?s <urn:w> ?t } UNION { ?s <urn:i> ?x } } }"
+   TYPED-STORE al PAIR-SQL
+   s\" SELECT $2||coalesce(string_agg(r.b,',' ORDER BY r.n),'')||']}}' FROM (SELECT q.b,sparql.within(52+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1048576) AS n FROM (SELECT jsonb_strip_nulls(jsonb_build_object($3,t.term(t14.v0),$4,t.ts_term(t14.v3)))::text AS b FROM (SELECT t13.v0 AS v0, t13.v3 AS v3 FROM (WITH t5 AS MATERIALIZED (SELECT t3.s AS v0, row_number() OVER () AS rn FROM t.n AS t3 WHERE EXISTS (SELECT 1 FROM t.w AS t4 WHERE t4.s = t3.s AND t4.o = t.num($1)) AND t3.s IS NOT NULL),t6 AS MATERIALIZED (SELECT t9.v0 AS v0, t9.v3 AS v3, t9.rn AS rn FROM (SELECT t7.*, t.ts(NULL::jsonb) AS v3 FROM t5 AS t7 CROSS JOIN t.w AS t1 WHERE t7.v0 = t1.s UNION ALL SELECT t8.*, t2.o AS v3 FROM t5 AS t8 CROSS JOIN t.i AS t2 WHERE t8.v0 = t2.s) AS t9) SELECT t12.v0 AS v0, t12.v3 AS v3 FROM t6 AS t12 UNION ALL SELECT t10.v0 AS v0, t.ts(NULL::jsonb) AS v3 FROM (SELECT (w.r).* FROM (SELECT u.r, count(*) OVER (PARTITION BY u.rn) AS k FROM (SELECT n.*::record AS r, n.rn FROM t5 AS n UNION ALL SELECT NULL, t11.rn FROM t6 AS t11) AS u) AS w WHERE w.k = 1) AS t10) AS t13) AS t14 OFFSET 0) AS q) AS r"
    T$=
    s" an unread built BIND makes no stand and no column" T-LABEL
    s" SELECT ?s ?u WHERE { ?s <urn:n> ?o . FILTER EXISTS { ?s <urn:w> 5 } BIND(UCASE(?o) AS ?d) BIND(UCASE(?o) AS ?u) }"
