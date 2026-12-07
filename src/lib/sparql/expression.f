@@ -42,6 +42,7 @@ require src/lib/sparql/iri.f
 require src/lib/fmt.f
 require src/lib/sparql/lex.f
 require src/lib/siphash.f
+require src/lib/vector.f
 
 package SPARQL
 private
@@ -790,6 +791,22 @@ defer ORDER-CONDITION ( ^syntax [ ^syntax -- bool ] -- n )
    {: state e:n :}
    state SYNTAX-NAMES INTERNS-HASH {: sip :}
    state sip e ABSORB-EXPRESSION sip SIPHASH:FINISH ;
+
+\ An expression and its EXPRESSION-HASH.
+STRUCTURE hashed DERIVE addr FIELD node n FIELD digest n ;STRUCTURE
+
+\ Whether seen holds an expression one with e; adds e if not.
+: SEEN? ( ^syntax ^VEC:vector<hashed> n -- bool )
+   {: state seen:^ e:n :}
+   state e EXPRESSION-HASH {: h:n :}
+   seen VEC:COUNT 0 ?do
+      seen i VEC:AT HASHED-DIGEST @ h = if
+         state seen i VEC:AT HASHED-NODE @ e SAME-EXPRESSION? if
+            true unloop exit
+         then
+      then
+   loop
+   seen VEC:PUSH {: k:^ :} e k HASHED-NODE ! h k HASHED-DIGEST ! false ;
 
 : INSTALL-EXPRESSION ( -- )
    ['] READ-EXPRESSION is EXPRESSION

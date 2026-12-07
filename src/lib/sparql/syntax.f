@@ -102,6 +102,9 @@ private
 \ longer than any one of its arguments; set by PARSE.
 8 constant F-BUILDS
 32 constant F-DESC
+\ A FILTER conjunct, or an `&&` of them, that a copy in its group tests at
+\ least as early; set by PARSE, never on a term, whose node may be shared.
+16 constant F-REPEATED
 64 constant F-GENERATED
 
 \ A term (IRI, literal, variable, blank node, UNDEF) has no parts; its

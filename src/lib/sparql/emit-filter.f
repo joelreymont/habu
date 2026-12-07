@@ -821,11 +821,15 @@ private
    plan t COMPARED {: a:n b:n :}
    plan e a where +READ-WHERE plan e b where +READ-WHERE ;
 
-\ Adds the native equalities the test's conjuncts imply and the reads of
-\ their native comparisons and pattern tests, an `||`'s by +EITHER-READS.
+\ Whether PARSE marked node n repeated.
+: REPEATED? ( ^syntax n -- bool ) NODE-FLAGS@ F-REPEATED and 0<> ;
+
+\ Adds the native equalities the conjuncts not REPEATED? imply and the reads
+\ of their native comparisons and pattern tests, an `||`'s by +EITHER-READS.
 : +IMPLIED ( ^plan n ^clause -- )
    {: plan e:n where:^ :}
    plan TREE {: state :}
+   state e REPEATED? if exit then
    state e s" &&" INFIX? if
       plan state e NODE-A@ where RECURSE
       plan state e NODE-B@ where RECURSE exit
@@ -862,10 +866,11 @@ private
    plan a b FIXED-PAIR? plan b a FIXED-PAIR? or ;
 
 \ Appends to the rel in PLAN-OUT each conjunct of test e's `&&` chain but
-\ those EXACT-FIXED?, joined by AND.
+\ those REPEATED? or EXACT-FIXED?, joined by AND.
 : +CONJUNCTS ( ^plan n -- )
    {: plan e:n :}
    plan TREE {: state :}
+   state e REPEATED? if exit then
    state e s" &&" INFIX? if
       plan state e NODE-A@ RECURSE
       plan state e NODE-B@ RECURSE exit
@@ -887,7 +892,9 @@ private
 
 : +FILTER ( ^plan ^VEC:vector<binding> n ^clause -- )
    {: plan scope:^ filter:n where:^ :}
-   plan scope plan TREE filter NODE-A@ where +TEST ;
+   plan TREE filter NODE-A@ {: e:n :}
+   plan TREE e REPEATED? if exit then
+   plan scope e where +TEST ;
 
 \ Adds to where the FILTERs on the scope's bindings.
 : +FILTERS ( ^plan ^VEC:vector<binding> ^VEC:vector<n> ^clause -- )

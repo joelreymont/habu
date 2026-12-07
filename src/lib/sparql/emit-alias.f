@@ -55,28 +55,12 @@ private
 \ twice: 100 chained BINDs copied into their readers took the planner 2.9 GB.
 4096 constant MOST-COPIED
 
-\ An ORDER BY or GROUP BY key's expression and its EXPRESSION-HASH.
-STRUCTURE hashed DERIVE addr FIELD node n FIELD digest n ;STRUCTURE
-
 \ A run's open lateral text, NULL-PTR while none is open, its alias, the
 \ variables reading it, and whether r's FROM is a stand or none, then laterals.
 STRUCTURE extension DERIVE addr
    FIELD lateral ^rel FIELD alias str FIELD inside ^VEC:vector<n>
    FIELD settled bool
 ;STRUCTURE
-
-\ Whether seen holds an expression one with e; adds e if not.
-: SEEN? ( ^plan ^VEC:vector<hashed> n -- bool )
-   {: plan seen:^ e:n :}
-   plan TREE e EXPRESSION-HASH {: h:n :}
-   seen VEC:COUNT 0 ?do
-      seen i VEC:AT HASHED-DIGEST @ h = if
-         plan TREE seen i VEC:AT HASHED-NODE @ e SAME-EXPRESSION? if
-            true unloop exit
-         then
-      then
-   loop
-   seen VEC:PUSH {: k:^ :} e k HASHED-NODE ! h k HASHED-DIGEST ! false ;
 
 \ A vector of keys, room for those of the list.
 : NEW-SEEN ( ^plan n -- ^VEC:vector<hashed> )

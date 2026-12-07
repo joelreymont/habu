@@ -2460,7 +2460,17 @@ HEAVY-SLICE-READ
    s" a FILTER != reads either entry"
    s\" SELECT ?s WHERE { ?s <urn:p> ?o FILTER(?o != \"x\") }" al READS-BOTH
    s" a FILTER = of a number reads either entry"
-   s" SELECT ?s WHERE { ?s <urn:p> ?o FILTER(?o = 5) }" al READS-BOTH ;
+   s" SELECT ?s WHERE { ?s <urn:p> ?o FILTER(?o = 5) }" al READS-BOTH
+   s" SELECT ?s WHERE { ?s <urn:p> ?o FILTER(?o != 1) }"
+   EQUAL-STORE al PAIR-SQL {: one:str :}
+   s" a repeated conjunct is tested once" T-LABEL
+   s" SELECT ?s WHERE { ?s <urn:p> ?o FILTER(?o != 1 && ?o != 1) }"
+   EQUAL-STORE al PAIR-SQL one T$=
+   s" a conjunct of an earlier FILTER is tested once" T-LABEL
+   s" SELECT ?s WHERE { ?s <urn:p> ?o FILTER(?o != 1 && ?o != 2) }"
+   EQUAL-STORE al PAIR-SQL {: two:str :}
+   s" SELECT ?s WHERE { ?s <urn:p> ?o FILTER(?o!=1) FILTER(?o!=1 && ?o!=2) }"
+   EQUAL-STORE al PAIR-SQL two T$= ;
 
 \ A FILTER that ?o is a literal neither numeric nor boolean.
 : KINDS-FILTER ( -- str )
@@ -3125,7 +3135,22 @@ HEAVY-SLICE-READ
    s" SELECT ?s (COUNT(*) AS ?n) WHERE { { ?s ?p <urn:x> } UNION { ?s <urn:zz> ?o } } GROUP BY ?s"
    LATE-STORE al PAIR-SQL {: leaf:str :}
    leaf s" FROM k.n AS u" STR:COUNT-SUB 1 T=
-   leaf s" k.name($1)" STR:COUNT-SUB 0 T= ;
+   leaf s" k.name($1)" STR:COUNT-SUB 0 T=
+   s" a repeated conjunct stays where its FILTER applies" T-LABEL
+   al 0 [type] u8 VEC:NEW {: rep:^ :}  al 0 [type] u8 VEC:NEW {: lone:^ :}
+   s" SELECT ?q ?o WHERE { ?x <urn:t> <urn:k> . ?x <urn:c> ?p { ?p ?q ?o }"
+   {: head:str :}  head rep VEC:APPEND  head lone VEC:APPEND
+   s"  UNION { ?o ?q ?p } FILTER(?q != <urn:z> && ?p != <urn:y>)"
+   rep VEC:APPEND
+   s"  UNION { ?o ?q ?p } FILTER(?q != <urn:z>)" lone VEC:APPEND
+   s"  FILTER(?p != <urn:y>) }" {: tail:str :}
+   tail rep VEC:APPEND  tail lone VEC:APPEND
+   rep VEC:BYTES LATE-STORE al PAIR-SQL
+   lone VEC:BYTES LATE-STORE al PAIR-SQL T$=
+   s" a conjunct of another chain is kept" T-LABEL
+   s" SELECT ?q ?o WHERE { ?x <urn:t> <urn:k> . ?x <urn:c> ?p { ?p ?q ?o } UNION { ?o ?q ?p } FILTER(?q != <urn:z> && ?p != <urn:y>) FILTER(?p != <urn:y> && ?x != <urn:w>) }"
+   LATE-STORE al PAIR-SQL
+   s" t2.id = t3.id AND coalesce(t3.c <> k.id($2),true)" STR:COUNT-SUB 1 T= ;
 
 \ A path alternative joins by arms as the written union of its triples does.
 : TEST-PATH-ARMS ( ^ARENA:arena -- ) {: arena:^ :}

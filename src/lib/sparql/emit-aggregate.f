@@ -203,7 +203,7 @@ private
    {: plan seen:^ m:n :}
    plan TREE {: state :}
    state m NODE-K N-ORDER <> if false exit then
-   plan seen state m NODE-A@ SEEN? 0= ;
+   state seen state m NODE-A@ SEEN? 0= ;
 
 : SHAPE-OVER ( ^plan ^relation n -- n )
    {: plan r:^ e:n :}
@@ -604,7 +604,7 @@ private
    plan TREE {: state :}
    state e NODE-K N-ALIAS = if state e NODE-A@ exit then
    state e NODE-K N-VAR = if 0 exit then
-   plan seen e SEEN? if 0 else e then ;
+   state seen e SEEN? if 0 else e then ;
 
 : KEY-TERM ( ^plan ^relation n bool -- ^rel )
    {: plan r:^ x:n concat:bool :}
@@ -765,7 +765,7 @@ private
 \ joins seen.
 : NEW-CONCAT? ( ^plan ^VEC:vector<hashed> n -- bool )
    {: plan seen:^ call:n :}
-   plan seen call SEEN? 0=
+   plan TREE seen call SEEN? 0=
    plan TREE call s" GROUP_CONCAT" CALL-IS? and ;
 
 \ Appends the terms over r of the list's GROUP_CONCAT calls, one for

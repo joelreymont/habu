@@ -8,6 +8,7 @@ require src/lib/sparql/expression.f
 require src/lib/sparql/lex.f
 require src/lib/sparql/iri.f
 require src/lib/sparql/syntax.f
+require src/lib/vector.f
 
 package SPARQL
 private
@@ -358,6 +359,79 @@ private
    state top volatile F-VOLATILE FLAG-THROUGH
    state top builds F-BUILDS FLAG-THROUGH or ;
 
+\ Flags F-REPEATED each conjunct of e's `&&` chain one with a conjunct
+\ seen holds and each `&&` both of whose operands are; whether e is.
+: CONJUNCT-REPEATS ( ^syntax ^VEC:vector<hashed> n -- bool )
+   {: state seen:^ e:n :}
+   state e s" &&" INFIX? if
+      state seen state e NODE-A@ RECURSE
+      state seen state e NODE-B@ RECURSE and
+   else
+      state e HEADED? 0= if false exit then
+      state seen e SEEN?
+   then
+   dup if state e F-REPEATED +FLAG then ;
+
+\ Flags F-REPEATED each HEADED? FILTER of the group one with an earlier
+\ one; seen keeps the first of each.
+: WHOLE-REPEATS ( ^syntax ^VEC:vector<hashed> n -- )
+   {: state seen:^ group:n :}
+   state group NODE-A@ begin dup 0<> while
+      {: list:n :} state list NODE-A@ {: part:n :}
+      state part NODE-K N-FILTER = if
+         state part NODE-A@ {: e:n :}
+         state e HEADED? if
+            state seen e SEEN? if state e F-REPEATED +FLAG then
+         then
+      then state list NODE-B@
+   repeat drop ;
+
+\ Runs CONJUNCT-REPEATS on each `&&` FILTER of the group not F-REPEATED;
+\ seen keeps no chain's conjuncts.
+: FILTERS-REPEAT ( ^syntax ^VEC:vector<hashed> n -- )
+   {: state seen:^ group:n :}
+   state group NODE-A@ begin dup 0<> while
+      {: list:n :} state list NODE-A@ {: part:n :}
+      state part NODE-K N-FILTER = if
+         state part NODE-A@ {: e:n :}
+         state e s" &&" INFIX?
+         state e NODE-FLAGS@ F-REPEATED and 0= and if
+            seen VEC:COUNT {: before:n :}
+            state seen e CONJUNCT-REPEATS drop
+            seen before VEC:RESIZE
+         then
+      then state list NODE-B@
+   repeat drop ;
+
+\ Flags F-REPEATED each HEADED? FILTER one with an earlier one, and each
+\ conjunct one with a FILTER of it alone or an earlier conjunct of its chain.
+: GROUP-REPEATS ( ^syntax ^ARENA:arena n -- )
+   {: state work:^ group:n :}
+   work ARENA:MARK {: mark:n :}
+   work ARENA:ALLOCATOR 0 [type] hashed VEC:NEW {: seen:^ :}
+   state seen group WHOLE-REPEATS
+   state seen group FILTERS-REPEAT  work mark ARENA:CUT ;
+
+\ Runs GROUP-REPEATS on each group at or below top.
+: TREE-REPEATS ( ^syntax ^ARENA:arena n -- )
+   {: state work:^ top:n :}
+   top begin dup 0<> while
+      {: node:n :}
+      state node NODE-PARTS {: one:n two:n three:n next:n :}
+      state work one RECURSE
+      state work two RECURSE
+      state work three RECURSE
+      state node NODE-K N-GROUP = if state work node GROUP-REPEATS then
+      next
+   repeat drop ;
+
+\ A CUT keeps a chunk the seen vectors grew into: in a child of the work
+\ arena, its release unmaps that chunk before the compile's peak.
+: FLAG-REPEATS ( ^syntax n -- )
+   {: state top:n :}
+   state SYNTAX-WORK @ ARENA:NEW-IN {: work:^ :}
+   state work top TREE-REPEATS  work ARENA:RELEASE ;
+
 \ The term interns' slots live in the syntax's work arena: the constants
 \ are named from them before it is reset.
 : PARSE-IN ( str ^ARENA:arena -- ^syntax )
@@ -367,6 +441,7 @@ private
    state root QUERY-SCOPE drop
    \ The nodes a compile adds call nothing.
    state root FLAG-CALLS drop
+   state root FLAG-REPEATS
    state ;
 
 : INSTALL-PARSER ( -- )
