@@ -28,10 +28,13 @@
 \ Quotation pairs: each is one of five kinds, decided before its rows are paired.
 \ Invariant: demanded on both sides (a pointee, a store slot); both state the
 \ same facts. Kept: a demanded slot that keeps the quotation (a declared output,
-\ a block that keeps its scope); it states every fact the quotation has and
-\ every fact of a quotation the slot hands it to run, and the quotation is
-\ charged with them. Handed: an input the open kept pair's slot hands its
-\ quotation; its facts charge that quotation. Join: neither side demanded; each
+\ an input the callee returns, a block that keeps its scope); it states every
+\ fact the quotation has and every fact of a quotation the slot hands it to run,
+\ and the quotation is charged with them. A callee returns an input when an
+\ output that does not take the input's facts shares its block part; its scope
+\ passes with it, so the quotation may still read a local. Handed: an input the
+\ open kept pair's slot hands its quotation; its facts charge that quotation.
+\ Join: neither side demanded; each
 \ takes both sides' facts. Run: the rest; the wanted side takes the quotation's
 \ facts, as a literal's input term is also its output, and a callee that only
 \ runs the quotation charges the caller.
@@ -5773,6 +5776,53 @@ defer U-DRAIN-XT ( n -- )
 \ of the quotations its slot hands it to run; the last of those with a fact it lacks.
 variable KEPT-ROLE   variable KEPT-WANT   variable KEPT-RUN   variable KEPT-RUN-T
 
+\ The callee whose inputs are being paired: its output row, 0 for none, the row
+\ it is given, its inputs' role, and whether it is a quotation.
+variable RET-ROW   variable RET-FROM   variable RET-ROLE   variable RET-QUOT
+
+\ Whether output type t is or stores a quotation with want's block part that does
+\ not take the facts want is given. Want's own term takes them where own is set:
+\ in a quotation's output or an output a variable names.
+: RETURNS?* ( n n bool -- bool ) {: t:n want:n own0:bool :}
+   own0 t T-BOUND-VAR? or {: own:bool :}
+   t E-RES {: x:n :}
+   x TAG T-STALE = IF x STALE>INNER want own TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
+   x TAG T-PTR = IF x PTR>INNER want own TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
+   x TAG T-QUOT = IF
+      x want = own and IF RES-FALSE EXIT THEN
+      x Q>BLOCK T-RES  want Q>BLOCK T-RES = EXIT
+   THEN
+   x TAG T-PARAM <> IF RES-FALSE EXIT THEN
+   own Q-FLAG>N {: ctx:n :}
+   x ctx TWALK-PASSED? IF RES-FALSE EXIT THEN
+   0 BEGIN dup x PARAM>ARGC < WHILE
+      x over PARAM>ARG want own TWALK-DEEPER RECURSE TWALK-SHALLOWER IF drop RES-TRUE EXIT THEN
+      1 +
+   REPEAT drop
+   x ctx TWALK-PASS
+   RES-FALSE ;
+
+\ Whether push node is one of row's own.
+: ROW-NODE-IN? ( n n -- bool ) {: node:n row:n :}
+   row BEGIN R-RES dup TAG S-PUSH = WHILE
+      dup node = IF drop RES-TRUE EXIT THEN
+      P>REST
+   REPEAT drop RES-FALSE ;
+
+\ RETURNS?* over the callee's output row, which ends where the cells it was given
+\ begin: they keep their own terms.
+: ROW-RETURNS? ( n n bool -- bool ) {: row:n want:n own0:bool :}
+   own0  row TAG S-PUSH <>  or {: own:bool :}
+   row R-RES {: r:n :}
+   r TAG S-PUSH <>  r RET-FROM @ ROW-NODE-IN? or IF RES-FALSE EXIT THEN
+   r P>TYPE want own RETURNS?* IF RES-TRUE EXIT THEN
+   r P>REST want own RECURSE ;
+
+\ Whether want, met at role, is an input the callee returns.
+: RETURNED? ( n n -- bool ) {: want:n role:n :}
+   RET-ROW @ 0=  role RET-ROLE @ xor ROLE-NEG and 0 <>  or IF RES-FALSE EXIT THEN
+   TWALK-RESET  RET-ROW @ want RET-QUOT @ 0 <> ROW-RETURNS? ;
+
 \ The facts F certainly has and G certainly lacks: CTL-ENTRY while an entry is
 \ stated, and the stated ones, which only the run can tell of an opaque body.
 : FACTS-LACKED ( n n -- n ) {: f:n g:n :}
@@ -5798,6 +5848,7 @@ variable KEPT-ROLE   variable KEPT-WANT   variable KEPT-RUN   variable KEPT-RUN-
    USP @ {: base:n :}   CUR-UPOS @ {: upos:n :}
    KEPT-ROLE @ {: kr0:n :}   KEPT-WANT @ {: kw0:n :}
    KEPT-RUN @ {: kn0:n :}   KEPT-RUN-T @ {: kt0:n :}
+   RET-ROW @ {: rr0:n :}   RET-FROM @ {: rf0:n :}   RET-ROLE @ {: rl0:n :}   RET-QUOT @ {: rq0:n :}
    1 UNIFY-GEN +!
    role ROLE-D1 ROLE-D2 or and {: dem:n :}
    dem ROLE-D1 ROLE-D2 or = {: inv:bool :}
@@ -5805,6 +5856,7 @@ variable KEPT-ROLE   variable KEPT-WANT   variable KEPT-RUN   variable KEPT-RUN-
    inv 0=  role ROLE-D2 and 0 <> and IF
       role ROLE-NEG and 0= UNIFY-KIND @ UK-COERCE = and IF NS-KEPT ELSE
          b ISVAR IF b PAY NSCOPE-OF ELSE 0 THEN
+         dup 0= IF want role RETURNED? IF drop NS-KEPT THEN THEN
       THEN
    ELSE 0 THEN {: keeps:n :}
    keeps 0 <> {: kept:bool :}
@@ -5813,11 +5865,13 @@ variable KEPT-ROLE   variable KEPT-WANT   variable KEPT-RUN   variable KEPT-RUN-
    inv kept or handed or join or 0= {: runs:bool :}
    kept IF role KEPT-ROLE !  want Q>FACTS KEPT-WANT !  0 KEPT-RUN !  0 KEPT-RUN-T ! THEN
    got want role HOLD-PUSH {: g:n w:n :}
+   g Q>DOUT RET-ROW !  w Q>DIN RET-FROM !  flip RET-ROLE !  -1 RET-QUOT !
    w Q>DIN g Q>DIN flip PAIR-QUOT
    g Q>DOUT w Q>DOUT role PAIR-QUOT
    w Q>RIN g Q>RIN flip PAIR-QUOT
    g Q>ROUT w Q>ROUT role PAIR-QUOT
    g w BLOCK-PAIR   base U-DRAIN-XT
+   rr0 RET-ROW !  rf0 RET-FROM !  rl0 RET-ROLE !  rq0 RET-QUOT !
    kept IF
       KEPT-RUN @ KEPT-RUN-T @
       kr0 KEPT-ROLE !  kw0 KEPT-WANT !  kn0 KEPT-RUN !  kt0 KEPT-RUN-T !
@@ -6974,14 +7028,17 @@ variable UF-NEED   variable UF-HAVE
    0 OK ! ;
 
 \ A call's input unify, rejected at its token when it reaches below the
-\ declared inputs by its fixed cells or by binding the sealed base row.
-: STEP-CALL ( n -- bool bool ) {: din:n :}   \ fit, rejected for underflow
+\ declared inputs by its fixed cells or by binding the sealed base row. quot:
+\ the callee is a quotation.
+: STEP-CALL ( n n bool -- bool bool ) {: din:n dout:n quot:bool :}   \ fit, rejected for underflow
    DCUR @ {: pre:n :}
    STEP-AT-BASE? {: based:bool :}
    based IF din NEEDS-MORE? ELSE RES-FALSE THEN {: short:bool :}
    based IF SGDBASE @ R-RES TAG S-ROW = ELSE RES-FALSE THEN {: open:bool :}
    UF-HAVE @ {: have:n :}
+   dout RET-ROW !  pre RET-FROM !  ROLE-D2 RET-ROLE !  quot Q-FLAG>N RET-QUOT !
    pre din UNIFY-CALL {: fit:bool :}
+   0 RET-ROW !
    \ The fit may widen an open argument below.
    short fit and IF din STEP-BORROWS? ELSE short THEN {: borrows:bool :}
    fit 0=  FAILSET @ 0=  and  OK @ and  IF din pre UF-CAPTURE  PIN-BINDS THEN
@@ -7392,7 +7449,7 @@ $10 constant LOST-INIT
    DCUR @ {: pre:n :}  RCUR @ {: rpre:n :}
    unj IF din dout pre SPLICE-SHAPE ELSE -1 0 THEN {: cells:n terms:n :}
    din dout LIN-EXPLICIT? {: exp:bool :}
-   din STEP-CALL drop {: fit:bool :}
+   din dout RES-FALSE STEP-CALL drop {: fit:bool :}
    pre dout STEP-LINEAGE DCUR !
    OK @ exp 0= and IF pre rpre LIN-CHECK THEN
    unj 0= IF EXIT THEN
@@ -7757,7 +7814,7 @@ variable QUOT-LOSS
 \ In an unjudged scan a step that fit applied its rows, so the underflow
 \ settles the token as a call's does and the scan keeps its rows.
 : QUOT-STEP-IN ( n -- ) {: q:n :}
-   q Q>DIN STEP-CALL nip IF
+   q Q>DIN q Q>DOUT RES-TRUE STEP-CALL nip IF
       UNJ-ARMED? IF -1 UNJ-SPLICED ! THEN
    THEN
    q Q>RIN RSUNI-IN ;
@@ -23593,7 +23650,7 @@ PTR-VARIABLE OWNB-P   variable OWNB-CAP   variable OWNB-N   \ (id, term) pairs, 
    {: rin:n rout:n :}
    RECUR-INST-KEEP
    mark din dout rin rout E-AK-LIST
-   din STEP-CALL 2drop
+   din dout RES-FALSE STEP-CALL 2drop
    OK @ IF OWNB-LOCAL? IF MD-LOCAL-ESCAPE CF-FAIL THEN THEN
    dout DCUR !
    hasr 0 <> IF rin RSUNI-IN  rout RCUR ! THEN

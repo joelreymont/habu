@@ -21,4 +21,4 @@ Cause: `QUOT-PAIR` (src/core/checker.f:5792) judges a pair once, where it is met
 
 Acceptance: the load and tools/check.f reject each program with E-MISMATCH, whichever arm comes first; a diag-position case holds each shape; the xt-effect suite passes.
 
-Depends: beb96862, for the returned parameter. Claim: unassigned.
+Depends: none. Claim: unassigned.

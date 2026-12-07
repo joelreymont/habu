@@ -2813,6 +2813,51 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    s" payload-local.f" FIXTURE!
    0 s" E-LOCAL-ESCAPE" s" execute" s" :3:77" 3 77 189 196 REJECTED-BOTH ;
 
+: PASS-LINES ( -- )
+   SB-RESET
+   s" TYPED-VARIABLE KV [ -- ]" SB-APPEND LF+
+   s" : PASSQ ( [ -- ] -- [ -- ] ) ;" SB-APPEND LF+ ;
+
+\ A parameter the word returns is kept, whichever argument comes first.
+: TEST-RETURNED-QUOT ( -- )
+   s" a quotation that parses, returned and stored" T-LABEL
+   PASS-LINES
+   s" : USE ( -- ) [: parse-name drop ;] PASSQ KV ! ;" SB-APPEND LF+
+   s" returned-stored.f" FIXTURE!
+   0 s" E-MISMATCH" s" PASSQ" s" :3:36" 3 36 91 96 REJECTED-BOTH
+   s" a quotation that parses, returned and run" T-LABEL
+   PASS-LINES
+   s" : USE ( -- ) [: parse-name drop ;] PASSQ execute ;" SB-APPEND LF+
+   s" returned-run.f" FIXTURE!
+   0 s" E-MISMATCH" s" PASSQ" s" :3:36" 3 36 91 96 REJECTED-BOTH
+   s" a quotation that parses, returned by a join in either place" T-LABEL
+   SB-RESET
+   s" TYPED-VARIABLE KV [ -- ]" SB-APPEND LF+
+   s" : TIE ( [ -- ] [ -- ] n -- [ -- ] ) 0= IF drop ELSE nip THEN ;" SB-APPEND LF+
+   s" : USE ( -- ) KV @ [: parse-name drop ;] 0 TIE execute ;" SB-APPEND LF+
+   s" : USE2 ( -- ) [: parse-name drop ;] KV @ 0 TIE execute ;" SB-APPEND LF+
+   s" returned-joined.f" FIXTURE!
+   s" --verify-only" CHECK
+   GJA-LINE# @ 2 T=
+   0 s" code" s" E-MISMATCH" FIELD=
+   0 s" TIE" 3 43 130 133 AT
+   1 s" code" s" E-MISMATCH" FIELD=
+   1 s" TIE" 4 44 187 190 AT
+   s" E-MISMATCH" s" :3:43" 70 LOADED-AT
+   s" the same calls where each type states that it parses" T-LABEL
+   SB-RESET
+   s" TYPED-VARIABLE KV [ -- parses ]" SB-APPEND LF+
+   s" : PASSQ ( [ -- parses ] -- [ -- parses ] ) ;" SB-APPEND LF+
+   s" : TIE ( [ -- parses ] [ -- parses ] n -- [ -- parses ] ) 0= IF drop ELSE nip THEN ;" SB-APPEND LF+
+   s" : STO ( -- ) [: parse-name drop ;] PASSQ KV ! ;" SB-APPEND LF+
+   s" : RUN ( -- ) [: parse-name drop ;] PASSQ execute ;" SB-APPEND LF+
+   s" : USE ( -- ) KV @ [: parse-name drop ;] 0 TIE execute ;" SB-APPEND LF+
+   s" : USE2 ( -- ) [: parse-name drop ;] KV @ 0 TIE execute ;" SB-APPEND LF+
+   s" returned-states.f" FIXTURE!
+   s" --verify-only" 0 CHECK-EXIT
+   GJA-LINE# @ 0 T=
+   s" " 0 LOADED ;
+
 \ The check cannot follow MADE, so it does not know whether LATE throws or
 \ returns: the load decides a body that catches a quotation calling it, and DD
 \ from the token after LATE on.
@@ -5513,6 +5558,7 @@ HB-TARGET-LINUX? 0= [if]
    TEST-QUOT-LEFT-RECORD
    TEST-QUOT-LEFT-FACT
    TEST-PAYLOAD-QUOT
+   TEST-RETURNED-QUOT
    TEST-CATCH-LEFT
    TEST-MAYDIE-LEFT
    TEST-ZERO-LEFT
