@@ -617,17 +617,20 @@ CAST: >WIDE ( n -- wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww
 : OPEN-WIDTH-LOCALS ( -- )
    s" a local over an open-width cell is rejected at its bind" T-LABEL
    s" : CS-L1 ( -- ) OPTION:NONE {: x:option<t> :} ;" 70
-   s\" error[E-MISMATCH]: `:}` takes option<t>; the stack holds option<a>\n" SUBJECT:REJECTED? TTRUE
+   s\" error[E-MISMATCH]: a local cannot hold a value whose width is open; `a` leaves the width of `option<a>` open\n" SUBJECT:REJECTED? TTRUE
    s" : CS-L2 ( a -- n option<a> ) OPTION:SOME {: x:option<a> :} 7 x ;" 70
-   s\" error[E-MISMATCH]: `:}` takes option<a>; the stack holds option<a>\n" SUBJECT:REJECTED? TTRUE
+   s\" error[E-MISMATCH]: a local cannot hold a value whose width is open; `a` leaves the width of `option<a>` open\n" SUBJECT:REJECTED? TTRUE
    s" : CS-L3 ( option<a> -- n option<a> ) {: o:option<a> :} 7 o ;" 70
-   s\" error[E-MISMATCH]: `:}` takes option<a>; the stack holds option<a>\n" SUBJECT:REJECTED? TTRUE
+   s\" error[E-MISMATCH]: a local cannot hold a value whose width is open; `a` leaves the width of `option<a>` open\n" SUBJECT:REJECTED? TTRUE
    s" : CS-L3U {: o:option<a> :} 7 o ;" 70
-   s\" error[E-MISMATCH]: `:}` takes option<a>; the stack holds option<a>\n" SUBJECT:REJECTED? TTRUE
+   s\" error[E-MISMATCH]: a local cannot hold a value whose width is open; `a` leaves the width of `option<a>` open\n" SUBJECT:REJECTED? TTRUE
    s" : CS-L4 ( -- ) OPTION:NONE 5 {: x:option<t> y:t :} ;" 70
-   s\" error[E-MISMATCH]: `:}` takes option<a>; the stack holds option<b>\n" SUBJECT:REJECTED? TTRUE
+   s\" error[E-MISMATCH]: a local cannot hold a value whose width is open; `a` leaves the width of `option<a>` open\n" SUBJECT:REJECTED? TTRUE
    s" : CS-L6 ( -- ) OPTION:NONE 5 OPTION:SOME {: x y :} ;" 70
-   s\" error[E-MISMATCH]: `:}` takes a; the stack holds option<b>\n" SUBJECT:REJECTED? TTRUE
+   s\" error[E-MISMATCH]: a local cannot hold a value whose width is open; `a` leaves the width of `option<a>` open\n" SUBJECT:REJECTED? TTRUE
+   s" a local of another type over an open-width cell is a plain mismatch" T-LABEL
+   s" : CS-L9 ( a -- ) OPTION:SOME {: x:n :} ;" 70
+   s\" error[E-MISMATCH]: `:}` takes n; the stack holds option<a>\n" SUBJECT:REJECTED? TTRUE
    s" CS-L5 ( ptr<s,option<a>> -- ptr<s,option<a>> ) {: p:ptr<s,option<a>> :} p"
       CHECK-QUIET-CANDIDATE! -1 T= ;
 

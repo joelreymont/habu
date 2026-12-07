@@ -1317,6 +1317,7 @@ variable MDV-I   variable MDV-F
       MD-WHOLE-CELL of s" E-MISMATCH" endof
       MD-MOVED-LINEAR of s" E-LINEAR-COPY" endof
       MD-MEMORY-OPEN of s" E-MISMATCH" endof
+      MD-LOCAL-OPEN of s" E-MISMATCH" endof
       MD-FACT-UNSTATED of s" E-MISMATCH" endof
       MD-FACT-INPUT of s" E-MISMATCH" endof
       MD-FACT-PASSED of s" E-MISMATCH" endof
@@ -1456,6 +1457,7 @@ variable MDV-I   variable MDV-F
       MD-CATCH-LINEAR of s" open the handle inside the caught body" endof
       MD-ONE-CELL   of s" call it with a plain one-cell type (`n`, a pointer), or do the work in a word whose effect names" endof
       MD-MEMORY-OPEN of s" reach the fields through their accessors, or give its type variables concrete types" endof
+      MD-LOCAL-OPEN of s" give its type variables concrete types in the effect, or take the value apart before binding it" endof
       MD-FACT-UNSTATED of s" state" endof
       MD-FACT-INPUT of s" state" endof
       MD-FACT-PASSED of s" state" endof
@@ -1580,6 +1582,7 @@ variable MDV-I   variable MDV-F
       MD-WHOLE-CELL of s"  moves a whole cell at a time" endof
       MD-MOVED-LINEAR of s"  is moved by stack words that may copy or drop it" endof
       MD-MEMORY-OPEN of s" a value whose width is open cannot go through memory" endof
+      MD-LOCAL-OPEN of s" a local cannot hold a value whose width is open" endof
       MD-FACT-UNSTATED of s" this quotation does more than the type that keeps it states" endof
       MD-FACT-INPUT of s" the type that keeps this quotation hands it a quotation its input type does not allow" endof
       MD-FACT-PASSED of s" the type this quotation is passed as hands it a quotation its input type does not allow" endof
@@ -1676,6 +1679,7 @@ variable MDV-I   variable MDV-F
       MD-WHOLE-CELL of s" moves a whole cell" endof
       MD-MOVED-LINEAR of s" may copy a linear value" endof
       MD-MEMORY-OPEN of s" open width in memory" endof
+      MD-LOCAL-OPEN of s" open width in a local" endof
       MD-FACT-UNSTATED of s" kept here" endof
       MD-FACT-INPUT of s" kept here" endof
       MD-FACT-PASSED of s" passed here" endof
@@ -1867,6 +1871,29 @@ variable MDV-I   variable MDV-F
    s" ; " EMIT-STR  t PARAM>FAM k MEMBER-NAME
    AT-PIN  s"  holds `" EMIT-STR  t k TYPE-MEMBER-AT REND-TYPE  s" `" EMIT-STR  ;AT-PIN ;
 
+\ The type variable an open-width member m holds by value, through the records
+\ that hold it; 0 when none is reached.
+: OPEN-VAR ( n -- n )
+   T-RES T-UNSTALE
+   BEGIN dup ISVAR 0= WHILE
+      dup dup TFAM-MEMBERS-XT MEMBERS-OPEN nip
+      dup 0 = IF 2drop drop 0 EXIT THEN
+      1 - TYPE-MEMBER-AT T-RES T-UNSTALE nip
+   REPEAT ;
+
+\ The open-width value's type variable, 0 when none is reached.
+: OPEN-CELL-VAR ( -- n )
+   MDIAG-CELL-VAR @ 1 < IF 0 EXIT THEN
+   MDIAG-CELL @ T-RES T-UNSTALE  MDIAG-CELL-VAR @ 1 - TYPE-MEMBER-AT OPEN-VAR ;
+
+: LOCAL-OPEN-COUNTS ( -- )
+   OPEN-CELL-VAR {: v:n :}
+   v 0 = IF EXIT THEN
+   AT-PIN
+   s" ; `" EMIT-STR  v REND-TYPE  s" ` leaves the width of `" EMIT-STR
+   MDIAG-CELL @ REND-TYPE  s" ` open" EMIT-STR
+   ;AT-PIN ;
+
 \ What a reason carries after its prose, in text and JSON alike.
 : MDIAG-COUNTS ( -- )
    MDIAG @ MD-TAIL-ESCAPE = IF s" ; held row " EMIT-STR
@@ -1885,6 +1912,7 @@ variable MDV-I   variable MDV-F
    MDIAG @ MD-TYPE-MEMBER =  MDIAG @ MD-MEMORY-OPEN = or
    MDIAG @ MD-STORED-LINEAR = or  MDIAG @ MD-TYPE-LINEAR = or
    IF TYPE-MEMBER-COUNTS EXIT THEN
+   MDIAG @ MD-LOCAL-OPEN = IF LOCAL-OPEN-COUNTS EXIT THEN
    MDIAG @ MD-EFFECT-DEPTH = IF DEPTH-COUNTS THEN ;
 
 : IMM-WHY ( str -- n ) {: t:str :}
@@ -2936,26 +2964,22 @@ PTR-VARIABLE HOLDER-FIRST
    MD-ONE-CELL MD-SUGGEST$ EMIT-STR
    AT-PIN  s"  `" EMIT-STR  CELL-TYPE REND-TYPE  s" `" EMIT-STR  ;AT-PIN ;
 
-\ The type variable an open-width member m holds by value, through the records
-\ that hold it; 0 when none is reached.
-: OPEN-VAR ( n -- n )
-   T-RES T-UNSTALE
-   BEGIN dup ISVAR 0= WHILE
-      dup dup TFAM-MEMBERS-XT MEMBERS-OPEN nip
-      dup 0 = IF 2drop drop 0 EXIT THEN
-      1 - TYPE-MEMBER-AT T-RES T-UNSTALE nip
-   REPEAT ;
-
 : MEMORY-OPEN-HELP ( -- )
-   MDIAG-CELL-VAR @ 1 < IF MD-MEMORY-OPEN MD-SUGGEST$ EMIT-STR EXIT THEN
-   MDIAG-CELL @ T-RES T-UNSTALE {: t:n :}
-   t MDIAG-CELL-VAR @ 1 - TYPE-MEMBER-AT OPEN-VAR {: v:n :}
+   OPEN-CELL-VAR {: v:n :}
    v 0 = IF MD-MEMORY-OPEN MD-SUGGEST$ EMIT-STR EXIT THEN
    AT-PIN
-   t PARAM>FAM TFAM-PRODUCT? IF
+   MDIAG-CELL @ T-RES T-UNSTALE PARAM>FAM TFAM-PRODUCT? IF
       s" reach the fields through their accessors, or " EMIT-STR
    THEN
    s" give `" EMIT-STR  v REND-TYPE  s" ` a concrete type" EMIT-STR
+   ;AT-PIN ;
+
+: LOCAL-OPEN-HELP ( -- )
+   OPEN-CELL-VAR {: v:n :}
+   v 0 = IF MD-LOCAL-OPEN MD-SUGGEST$ EMIT-STR EXIT THEN
+   AT-PIN
+   s" give `" EMIT-STR  v REND-TYPE
+   s" ` a concrete type in the effect, or take the value apart before binding it" EMIT-STR
    ;AT-PIN ;
 
 : OFF-STEP-HELP ( -- )
@@ -3105,6 +3129,7 @@ PTR-VARIABLE HOLDER-FIRST
       MDIAG @ MD-WHOLE-CELL = IF WHOLE-CELL-HELP EXIT THEN
       MDIAG @ MD-MOVED-LINEAR = IF MOVED-LIN-HELP EXIT THEN
       MDIAG @ MD-MEMORY-OPEN = IF MEMORY-OPEN-HELP EXIT THEN
+      MDIAG @ MD-LOCAL-OPEN = IF LOCAL-OPEN-HELP EXIT THEN
       MDIAG @ MD-DOES-ENTRY = IF
          CK-ENTRY-A @ CK-ENTRY-U @ >str {: e:str :}
          s" a word it creates may run while the build loads; keep `" EMIT-STR  e EMIT-STR

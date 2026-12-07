@@ -5004,6 +5004,7 @@ variable NMOFF                           \ its token's offset in the checked tex
 83 constant MD-MEMORY-ARG    \ a family argument may be linear or exclusive
 84 constant MD-MEMORY-EMPTY  \ a value of width 0 reached `@` or `!`
 119 constant MD-MEMORY-OPEN  \ a value whose width is open reached `@` or `!`
+126 constant MD-LOCAL-OPEN   \ a local was bound over a value whose width is open
 
 \ W=1 uses scalar lowering; W>1 lowers from the token's WF fact. W=0 products
 \ have no addressable representation and reject. Answers 0 for a value typed
@@ -6664,8 +6665,8 @@ variable MDIAG-LOCAL  \ ended or unbound local: the built local's index
 variable MDIAG-ZIN    \ literal 0: the callee's input it reached, its index from the top
 variable MDIAG-WIDE   \ wide value: the logical type depth or .s met
 variable MDIAG-OPEN   \ wide value: -1 when its width is open where it was met
-variable MDIAG-CELL   \ one-cell, step and moved-linear rules: the layout type a variable met; open width in memory: the layout `@` or `!` met; linear stored types: the layout holding the field; fact rules: FACT-HIT; stale reads: the stale term; `[type]`: the type found; a callable rejected at `is` or a back edge: the defer's symbol
-variable MDIAG-CELL-VAR   \ one-cell, step and moved-linear rules: that variable's id; open width in memory: MEMBERS-OPEN's answer; a linear layout, stored or after `[type]`: MEMBERS-LINEAR's answer; any other `[type]`: TYPE-LIT-MEMBER's answer; fact rules: FACT-TERM; stale reads: STALE-SELF; a caller-typed install: 0 the word's caller (a does> clause's: its created word's) chose it, 1 a quotation's runner, 2 it is a parameter's named tail
+variable MDIAG-CELL   \ one-cell, step and moved-linear rules: the layout type a variable met; open width in memory: the layout `@` or `!` met; open width in a local: the value's layout; linear stored types: the layout holding the field; fact rules: FACT-HIT; stale reads: the stale term; `[type]`: the type found; a callable rejected at `is` or a back edge: the defer's symbol
+variable MDIAG-CELL-VAR   \ one-cell, step and moved-linear rules: that variable's id; open width in memory or a local: MEMBERS-OPEN's answer; a linear layout, stored or after `[type]`: MEMBERS-LINEAR's answer; any other `[type]`: TYPE-LIT-MEMBER's answer; fact rules: FACT-TERM; stale reads: STALE-SELF; a caller-typed install: 0 the word's caller (a does> clause's: its created word's) chose it, 1 a quotation's runner, 2 it is a parameter's named tail
 variable MDIAG-MEM   \ cell-narrow rule: the least bytes the variable's mark stores it in
 variable DEFER-WHY    \ the next deferral warning's cause (a DW- code; 0 = none)
 variable DEFER-STOP   \ -1 when the next deferral warning is where the check stops
@@ -23080,6 +23081,20 @@ EXPORT CHECKER-TAPE:K-LOCAL-DECL
    rest below = IF row EXIT THEN
    rest row w PRE-PUSH ;
 
+\ Names the open width as the reason when the other side is a variable or a
+\ term of the open value's family; any other pair stays a plain mismatch.
+: LOC-OPEN-WHY ( n n -- ) {: cell:n ann:n :}
+   cell WIDTH-OPEN-VALUE? IF cell ann ELSE ann cell THEN {: open:n other:n :}
+   open T-RES T-UNSTALE {: t:n :}
+   other T-RES {: o:n :}
+   o ISVAR 0= IF
+      o LAYOUT-PARAM? 0= IF EXIT THEN
+      o T-UNSTALE PARAM>FAM  t PARAM>FAM <> IF EXIT THEN
+   THEN
+   MDIAG @  MD-LOCAL-OPEN MDIAG!  MDIAG @ <> IF
+      t MDIAG-CELL !  t TFAM-MEMBERS-XT MEMBERS-OPEN nip MDIAG-CELL-VAR !
+   THEN ;
+
 \ The `:}` mismatch of the local over group gi of cap, its declared type
 \ against the cell there.
 : LOC-OPEN-FAIL ( n n -- ) {: cap:n gi:n :}
@@ -23087,6 +23102,7 @@ EXPORT CHECKER-TAPE:K-LOCAL-DECL
       #LOC @ 1 - gi - cells LOCTV + @ {: ann:n :}
       XG-ROW @ R-RES P>TYPE {: cell:n :}
       0 UF-SET !  -1 CUR-UPOS !  cell T-RES ann T-RES STALE-NOTE U-FAIL
+      STALE-HIT @ 0= IF cell ann LOC-OPEN-WHY THEN   \ a stale cell's read answers first
       ann FRESH MK-ROW MK-PUSH  cell FRESH MK-ROW MK-PUSH  UF-CAPTURE
    THEN
    0 OK ! ;
