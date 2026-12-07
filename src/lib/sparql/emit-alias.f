@@ -27,7 +27,8 @@
 \ before a FILTER that may apply early reads one, and at a variable the
 \ substitution binds; a value copied in the run is a column of the table
 \ too. Each of the group's FILTERs that may apply early holds in that table,
-\ or in a stand, which no condition outside it reaches.
+\ or in a stand, which no condition outside it reaches. A volatile value that
+\ calls EXISTS reads a stand, whose row that EXISTS's own draws read.
 
 require src/lib/sparql/store.f
 require src/lib/sparql/syntax.f
@@ -45,6 +46,7 @@ require src/lib/sparql/emit-candidate.f
 require src/lib/sparql/emit-triple.f
 require src/lib/sparql/emit-narrow.f
 require src/lib/sparql/emit-table.f
+require src/lib/sparql/emit-union.f
 require src/lib/sparql/emit-filter.f
 require src/lib/sparql/emit-reads.f
 require src/lib/sparql/emit-arms.f
@@ -261,77 +263,11 @@ STRUCTURE extension DERIVE addr
    v s" (" +SQL v o BINDING-SQL @ +REL v s" )" +SQL
    r RELATION-BINDINGS @ var o v BIND-VALUE ;
 
-\ Appends ` x`, where named ` x AS aK`, for each of the plan's aggregates,
-\ after a comma where a column precedes it.
-: +AGGREGATE-COLUMNS ( ^plan ^rel bool bool -- )
-   {: plan out:^ more:bool named:bool :}
-   plan PLAN-AGGREGATES @ {: as:^ :}
-   as VEC:COUNT 0 ?do
-      more i 0<> or if out s" ," +SQL then
-      out s"  " +SQL out as i VEC:AT AGGREGATE-SQL @ +REL
-      named if out s"  AS a" +SQL out i +INT then
-   loop ;
-
-\ Points the plan's aggregates at their columns under the alias.
-: RENAME-AGGREGATES ( ^plan str -- )
-   {: plan alias:str :}
-   plan PLAN-AGGREGATES @ {: as:^ :}
-   as VEC:COUNT 0 ?do
-      plan NEW-SQL {: c:^ :}
-      c alias +SQL c s" .a" +SQL c i +INT
-      c as i VEC:AT AGGREGATE-SQL !
-   loop ;
-
-\ t, a derived table, read through a materialized CTE: PostgreSQL runs it
-\ once where it may rerun t per joined row, and copies no column of it.
-: THROUGH-CTE ( ^plan ^rel -- ^rel )
-   {: plan t:^ :}
-   plan NEW-SQL {: out:^ :}
-   out s" (WITH c AS MATERIALIZED " +TEXT out t +REL
-   out s"  SELECT * FROM c)" +TEXT out ;
-
-\ Appends `SELECT` r's bindings, with grouped the plan's aggregates, then
-\ r's FROM and WHERE.
-: +ROWS ( ^plan ^rel ^relation bool -- )
-   {: plan out:^ r:^ grouped:bool :}
-   plan out r +SELECT-LIST
-   grouped if
-      plan out r RELATION-BINDINGS @ VEC:COUNT 0<> true +AGGREGATE-COLUMNS
-   then
-   plan out r +FROM-WHERE ;
-
-\ r's solutions as a materialized CTE's table, with grouped the plan's
-\ aggregates.
-: CTE-TABLE ( ^plan ^relation bool -- ^rel )
-   {: plan r:^ grouped:bool :}
-   plan NEW-SQL {: out:^ :}
-   out s" (" +TEXT plan out r grouped +ROWS out s" )" +TEXT
-   plan out THROUGH-CTE ;
-
-\ r becomes derived table t under a new alias, its bindings t's columns,
-\ which copy nothing; with grouped, the plan's aggregates too.
-: +TABLED ( ^plan ^relation ^rel bool -- )
-   {: plan r:^ t:^ grouped:bool :}
-   r RELATION-BINDINGS @ {: cols:^ :}
-   plan NEW-SQL {: from:^ :}
-   plan t from +AS {: alias:str :}
-   plan alias cols RELABEL
-   cols VEC:COUNT 0 ?do
-      cols i VEC:AT {: b:^ :}
-      0 b BINDING-SQL @ REL-COPIES! 0 b BINDING-SPREAD @ SET-PART-COPIES
-   loop
-   grouped if plan alias RENAME-AGGREGATES then
-   from plan NEW-CLAUSE cols r INIT-RELATION ;
-
 \ r keeps the bindings read after item it or by value and becomes a stand;
 \ it NULL-PTR, an Extend step, puts the plan's aggregates in the stand too.
-: +STAND ( ^plan ^item ^relation n -- )
+: +STAND ( ^plan ^item ^relation n -- str )
    {: plan it:^ r:^ value:n :}
-   plan it r value DROP-BEFORE-NODE
-   it NULL-PTR = {: grouped:bool :}
-   plan NEW-SQL {: t:^ :}
-   t s" (" +TEXT plan t r grouped +ROWS t s"  OFFSET 0)" +TEXT
-   plan r t grouped +TABLED ;
+   plan it r value DROP-BEFORE-NODE  plan r it NULL-PTR = AS-STAND ;
 
 \ Whether var is read after item it, NULL-PTR an Extend step, or the
 \ substitution reads it.
@@ -412,7 +348,7 @@ STRUCTURE extension DERIVE addr
    {: plan r:^ ext:^ grouped:bool :}
    ext VOLATILE-PENDING? 0= if exit then
    plan r ext CLOSE-LATERAL
-   plan r plan r grouped CTE-TABLE grouped +TABLED
+   plan r grouped MATERIALIZED
    INDEXES ext EXTENSION-VOLATILE !  ext STAND-MADE ;
 
 \ r binds var to value o as a column of the run's open lateral, opened
@@ -442,7 +378,10 @@ STRUCTURE extension DERIVE addr
    state value BUILT? volatile 0= and {: builds:bool :}
    it NULL-PTR = {: grouped:bool :}
    plan it var READ-AFTER? 0= if exit then
-   builds plan ext EXTENSION-VOLATILE @ value READS-OF? or
+   volatile if false state value [: EXISTS-LEAF ;] WALK else false then
+   {: asks:bool :}
+   plan PLAN-ROW @ {: enclosing:str :}
+   builds asks or plan ext EXTENSION-VOLATILE @ value READS-OF? or
    volatile if plan r filters ext EARLY-READS-VOLATILE? or then if
       plan r ext grouped CLOSE-VOLATILE
    then
@@ -451,9 +390,11 @@ STRUCTURE extension DERIVE addr
       plan r filters +EARLY-FILTERS
       builds if
          ext SETTLED? 0= r RELATION-WHERE @ CLAUSE-EMPTY? 0= or
-         filters VEC:COUNT pending <> or if
-            plan r ext CLOSE-LATERAL  plan it r value +STAND  ext STAND-MADE
-         then
+         filters VEC:COUNT pending <> or
+      else asks then if
+         plan r ext CLOSE-LATERAL
+         plan it r value +STAND asks if plan PLAN-ROW ! else drop then
+         ext STAND-MADE
       then
    then
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
@@ -464,9 +405,11 @@ STRUCTURE extension DERIVE addr
          plan r value VALUE-OVER
       then
    then {: o:^ :}
+   enclosing plan PLAN-ROW !
    plan ext EXTENSION-INSIDE @ value READS-OF? {: inside:bool :}
    plan r value SURE? {: sure:bool :}
    volatile if
+      plan r RELATION-WHERE @ +ENCLOSING
       plan it r 0 DROP-BEFORE-NODE
       r RELATION-BINDINGS @ var o o BINDING-SQL @ BIND-VALUE
       plan ext EXTENSION-VOLATILE @ var +INDEX ext EXTENSION-VOLATILE !

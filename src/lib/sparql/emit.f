@@ -492,7 +492,8 @@ private
    al SEG-NEW plan PLAN-TEXTED !
    al state NEW-VARIABLES plan PLAN-VARIABLES !
    al state NEW-HEADS plan PLAN-HEADS !
-   NULL-PTR plan PLAN-OUTER ! NULL-PTR plan PLAN-REGION !
+   NULL-PTR plan PLAN-OUTER ! s" " plan PLAN-ROW !
+   NULL-PTR plan PLAN-REGION !
    NULL-PTR plan PLAN-UNIONS !
    al 0 [type] aggregate VEC:NEW plan PLAN-AGGREGATES !
    al 0 [type] u8 VEC:NEW plan PLAN-KEY-NAME !

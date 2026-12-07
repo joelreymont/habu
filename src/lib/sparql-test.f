@@ -2535,13 +2535,93 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
 
 : ALL-OR-NONE ( str str -- ) [: ALL-OR-NONE-IN ;] ARENA:WITH ;
 
-\ A volatile HAVING or FILTER is tested once per solution, before a trailing
-\ VALUES joins it.
+\ An OPTIONAL of one row a solution, which a LIMIT may join after its slice,
+\ binds ?l in all 40 rows of the one solution or in none.
+: VOLATILE-SLICE ( ^ARENA:arena -- )
+   {: a:^ :}
+   a TEXT-VEC {: q:^ :}
+   s" SELECT ?l WHERE { ?s a ?k OPTIONAL { ?s rdfs:label ?l FILTER(RAND() < 0.5) } VALUES ?s {"
+   q VEC:APPEND
+   40 0 ?do s"  t:1" q VEC:APPEND loop
+   s"  } } LIMIT 40" q VEC:APPEND
+   q $ a NODE-STORE a ANSWER-ON nip $ {: doc:str :}
+   doc s" {" STR:STARTS-WITH? TTRUE
+   doc s\" \"l\":" STR:COUNT-SUB 40 mod 0 T= ;
+
+\ q's ?x, met with each of the 12 labelled ?s, keeps some of its 12 solutions
+\ but not all, for one of 12 ?x at least: each of eight labels of 4 to 7
+\ characters fails to with a chance of at most 0.018, all with 2e-20.
+: DRAWN-EACH-IN ( str ^ARENA:arena -- )
+   {: q:str a:^ :}
+   a TEXT-VEC {: v:^ :}
+   s" SELECT (COUNT(*) != 0 AS ?some) WHERE { { SELECT ?x (COUNT(*) AS ?c) WHERE { "
+   v VEC:APPEND q v VEC:APPEND
+   s"  } GROUP BY ?x HAVING(COUNT(*) != 12) } }" v VEC:APPEND
+   v $
+   s" {'head':{'vars':['some']},'results':{'bindings':[{'some':{'type':'literal','value':'true','datatype':'http://www.w3.org/2001/XMLSchema#boolean'}}]}}"
+   a false EXPECT-IN ;
+
+: DRAWN-EACH ( str -- ) [: DRAWN-EACH-IN ;] ARENA:WITH ;
+
+\ A volatile FILTER is tested per solution, or per pair of an OPTIONAL, not
+\ per row of the one triple whose variables it reads.
+: VOLATILE-SCANS ( -- )
+   s" ?s rdfs:label ?l . ?x rdfs:label ?m FILTER(RAND() * STRLEN(?m) < 2)"
+   DRAWN-EACH
+   s" ?s rdfs:label ?l OPTIONAL { ?x rdfs:label ?m FILTER(RAND() * STRLEN(?m) < 2) }"
+   DRAWN-EACH ;
+
+\ A volatile EXISTS draws for each solution though its draw reads none of it:
+\ an ?x keeps all 12 or none with a chance of 2^-11, all 12 ?x with 2e-40; one
+\ draw for all solutions makes every ?x do so.
+: VOLATILE-EXISTS ( -- )
+   s" ?s rdfs:label ?l . ?x rdfs:label ?z FILTER EXISTS { { t:1 rdfs:label ?m FILTER(RAND() < 0.5) } ?s rdfs:label ?k }"
+   DRAWN-EACH
+   s" ?s rdfs:label ?l . ?x rdfs:label ?z FILTER EXISTS { { t:1 rdfs:label ?m BIND(RAND() AS ?r) } ?s rdfs:label ?k FILTER(?r < 0.5) }"
+   DRAWN-EACH
+   s" ?s rdfs:label ?l . ?x rdfs:label ?z FILTER EXISTS { t:2 rdfs:label ?k FILTER EXISTS { t:1 rdfs:label ?m FILTER(RAND() < 0.5) } }"
+   DRAWN-EACH
+   s" ?s rdfs:label ?l . ?x rdfs:label ?z BIND(IF(EXISTS { t:1 rdfs:label ?m FILTER(RAND() < 0.5) }, 1, 0) AS ?b) FILTER(?b = 1)"
+   DRAWN-EACH ;
+
+\ The pattern joined with one ?s four times gives each ?x four rows or none;
+\ a test per joined row would for all 12 with a chance of 1.5e-11.
+: FOURFOLD-IN ( str ^ARENA:arena -- )
+   {: q:str a:^ :}
+   a TEXT-VEC {: v:^ :}
+   s" SELECT ?x (COUNT(*) AS ?c) WHERE { " v VEC:APPEND q v VEC:APPEND
+   s"  VALUES ?s { t:1 t:1 t:1 t:1 } } GROUP BY ?x HAVING(COUNT(*) != 4)"
+   v VEC:APPEND
+   v $ s" {'head':{'vars':['x','c']},'results':{'bindings':[]}}"
+   a false EXPECT-IN ;
+
+: FOURFOLD ( str -- ) [: FOURFOLD-IN ;] ARENA:WITH ;
+
+\ A volatile FILTER's solutions are drawn before what joins them.
+: VOLATILE-JOINS ( -- )
+   s" { ?s rdfs:label ?l . ?x rdfs:label ?m FILTER(RAND() < 0.5) }" FOURFOLD
+   s" ?s rdfs:label ?l OPTIONAL { ?x rdfs:label ?m FILTER(RAND() < 0.5) }"
+   FOURFOLD
+   s" { SELECT ?s ?x WHERE { ?s rdfs:label ?l . ?x rdfs:label ?m FILTER(RAND() < 0.5) } }"
+   FOURFOLD ;
+
+\ A volatile HAVING or FILTER is tested once per solution, before a VALUES
+\ joins it. PostgreSQL would join a VALUES of ?s and ?x first whatever its
+\ statistics, since the group alone is a cross product.
 : VOLATILE-VALUES ( -- )
    s" SELECT ?k (COUNT(*) AS ?n) WHERE { ?s t:20 ?k } GROUP BY ?k HAVING(RAND() < 0.5) VALUES ?k"
    s" t:1" ALL-OR-NONE
    s" SELECT ?s WHERE { ?s t:30 ?w FILTER(RAND() < 0.5) } VALUES ?s"
-   s" t:1" ALL-OR-NONE ;
+   s" t:1" ALL-OR-NONE
+   s" { ?s rdfs:label ?l . ?x rdfs:label ?m FILTER(RAND() < 0.5) } VALUES (?s ?x)"
+   s" (t:1 t:2)" ALL-OR-NONE
+   s" { SELECT ?s ?x WHERE { ?s rdfs:label ?l . ?x rdfs:label ?m FILTER(RAND() < 0.5) } } VALUES (?s ?x)"
+   s" (t:1 t:2)" ALL-OR-NONE
+   s" ?s rdfs:label ?l . ?x rdfs:label ?m OPTIONAL { t:4 t:22 ?n FILTER(RAND() < 0.5) } FILTER(BOUND(?n)) VALUES (?s ?x)"
+   s" (t:1 t:2)" ALL-OR-NONE
+   s" { ?s rdfs:label ?l . ?x rdfs:label ?z FILTER EXISTS { { ?s rdfs:label ?m FILTER(RAND() < 0.5) } ?x rdfs:label ?y } } VALUES (?s ?x)"
+   s" (t:1 t:2)" ALL-OR-NONE
+   [: VOLATILE-SLICE ;] ARENA:WITH ;
 
 : +N ( ^VEC:vector<u8> str n -- )
    {: q:^ t:str n:n :} t q VEC:APPEND n FMT:INT$ q VEC:APPEND ;
@@ -5978,7 +6058,8 @@ TYPED-VARIABLE DRAWS PROP:config
    UNHASHED-GROUPS ONE-SORT ORDERS DISTINCTS
    STAR-COUNTS SUBQUERIES
    BINDS GROWTHS SHARES BUILT-ONCE EXISTS-KEYS CHAINS LEVELS UUIDS
-   VOLATILE-BINDS VOLATILE-VALUES VOLATILE-CHOICE FENCES EARLY-EXISTS
+   VOLATILE-BINDS VOLATILE-SCANS VOLATILE-EXISTS VOLATILE-JOINS
+   VOLATILE-VALUES VOLATILE-CHOICE FENCES EARLY-EXISTS
    DATA-BLOCKS RESTRICTING-VALUES PATHS NODE-READS NODE-LISTS CTE-COLUMNS
    TYPE-CARRIES GUARDED-COLS GUARDED-ROWS
    REWRITES UNBALANCED ;

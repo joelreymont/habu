@@ -35,12 +35,13 @@
 \ where the subject has no row, as where the row holds none. Another
 \ OPTIONAL of the statement's WHERE whose group is one triple, no path,
 \ reading one row by a unique subject slot of a variable the solutions so
-\ far bind always, and FILTERs reading only its variables and theirs bound
-\ always, joins after the slice of a SELECT with LIMIT or OFFSET that
-\ neither groups nor is DISTINCT, where nothing after it reads a variable it
-\ adds but as a projected name: it extends each solution by at most one row,
-\ and PostgreSQL never moves a LIMIT below a join. Those that share a row
-\ join after the slice only where each of them may, and share it there.
+\ far bind always, and FILTERs, none volatile, reading only its variables
+\ and theirs bound always, joins after the slice of a SELECT with LIMIT or
+\ OFFSET that neither groups nor is DISTINCT, where nothing after it reads a
+\ variable it adds but as a projected name: it extends each solution by at
+\ most one row, and PostgreSQL never moves a LIMIT below a join. Those that
+\ share a row join after the slice only where each of them may, and share it
+\ there.
 \
 \ The joined items up to the next OPTIONAL, MINUS
 \ or BIND fold in connected order,
@@ -53,12 +54,12 @@
 \ bind always every variable it shares with them (an arm shows the CTE's
 \ value, where a maybe binding needs the first bound of the two), a branch
 \ binds one of those natively, of its root or through its shape's `in` for
-\ a term (else every arm hashes), no EXISTS around it substitutes a
-\ binding, which a CTE at the WITH cannot read, and it has no given subject
-\ or object, which PostgreSQL pushes into each branch itself. Such a union,
-\ and a walk with an end the solutions so far bind always, fold before the
-\ first joined item, in connected order, that shares no variable with
-\ them, whose rows would multiply the arms' CTE or the walk's seeds; any
+\ a term (else every arm hashes), no EXISTS around it substitutes a binding
+\ or is volatile, as a CTE at the WITH reads no enclosing row, and it has no
+\ given subject or object, which PostgreSQL pushes into each branch itself.
+\ Such a union, and a walk with an end the solutions so far bind always, fold
+\ before the first joined item, in connected order, that shares no variable
+\ with them, whose rows would multiply the arms' CTE or the walk's seeds; any
 \ other union or walk folds after the joined items up to the next
 \ OPTIONAL, MINUS or BIND, a union not joined by arms as one derived table.
 \
@@ -233,7 +234,7 @@ private
    {: on:^ :}
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
    plan it r on +OPTIONAL-TABLE {: seen:^ :}
-   plan seen it ITEM-FILTERS @ on +FILTERS
+   plan seen it ITEM-FILTERS @ s" " on +FILTERS
    work mark ARENA:CUT
    from s"  ON " +TEXT
    on CLAUSE-EMPTY? if from s" true" +TEXT else plan from on +CLAUSE then
@@ -393,15 +394,6 @@ private
    \ Its text names the alias made for its own subselect.
    plan r RELATION-WHERE @ v +NAMED ;
 
-\ Whether the query has LIMIT or OFFSET.
-: SLICED? ( ^plan n -- bool )
-   {: plan query:n :}
-   plan TREE {: state :}
-   false state query NODE-D@ begin dup 0<> while
-      {: list:n :} state state list NODE-A@ NODE-K {: kind:n :}
-      kind N-LIMIT = kind N-OFFSET = or or state list NODE-B@
-   repeat drop ;
-
 \ Whether the query is a SELECT with LIMIT or OFFSET that neither groups
 \ nor is DISTINCT.
 : PLAIN-SLICE? ( ^plan n -- bool )
@@ -425,12 +417,13 @@ private
    bs VEC:COUNT 0 ?do bs i VEC:AT held COPY-BINDING loop
    al NULL-PTR NULL-PTR held RELATION-IN ;
 
-\ Whether each variable the OPTIONAL's FILTERs read is its column or one
-\ r binds always: an item after it may bind any other.
+\ Whether the OPTIONAL's FILTERs may wait for the items after it: none is
+\ volatile, and each reads only its columns and those r binds always.
 : FILTERS-HELD? ( ^plan ^item ^relation -- bool )
    {: plan it:^ r:^ :}
    it ITEM-FILTERS @ {: fs:^ :}
    fs LEN 0= if true exit then
+   plan TREE fs ANY-VOLATILE? if false exit then
    plan it r HELD-RELATION {: h:^ :}
    fs LEN 0 ?do
       plan h NULL-PTR plan TREE fs i VEC:AT @ NODE-A@ ALL-BOUND? 0=
@@ -481,6 +474,7 @@ private
 : KEEPS-ROWS? ( ^plan ^item -- bool )
    {: plan it:^ :}
    it ITEM-KIND @ KIND-OPTIONAL KIND-EQ 0= if false exit then
+   plan it TESTS-PAIRS? if false exit then
    plan it ITEM-BRANCHES @ BRANCH-COUNT 2 < ;
 
 \ Where the run of KEEPS-ROWS? items from item at ends.
@@ -724,7 +718,8 @@ private
 : DISTRIBUTABLE? ( ^plan ^item -- bool )
    {: plan it:^ :}
    it ITEM-PROBES @ NULL-PTR = if false exit then
-   plan PLAN-OUTER @ BINDS-ANY? if false exit then
+   plan PLAN-OUTER @ BINDS-ANY? plan PLAN-ROW @ STR:LEN 0<> or
+   if false exit then
    it ITEM-KIND @ KIND-UNION KIND-EQ 0= if true exit then
    plan it ROWS-UNION? if false exit then
    plan TREE {: state :}
@@ -1204,14 +1199,14 @@ STRUCTURE unshared DERIVE addr FIELD var n FIELD terms ^n ;STRUCTURE
    it ITEM-KIND @ KIND-TRIPLE KIND-EQ if it else NULL-PTR then ;
 
 \ Whether two or more items hold a fence: a union that is no rows union, as
-\ none of them reads its branches, or an OPTIONAL over two or more branches.
+\ none of them reads its branches, or an OPTIONAL that joins by branch.
 : FENCED? ( ^plan ^VEC:vector<item> -- bool )
    {: plan items:^ :}
    items VEC:COUNT 0 ?do
       items i VEC:AT {: it:^ :}
       plan it UNION? if plan it ROWS-SOURCES? 0= else
          it ITEM-KIND @ KIND-OPTIONAL KIND-EQ
-         if plan it ITEM-BRANCHES @ BRANCH-COUNT 2 >= else false then
+         if plan it KEEPS-ROWS? 0= else false then
       then if true unloop exit then
    loop false ;
 
@@ -1482,7 +1477,7 @@ STRUCTURE unshared DERIVE addr FIELD var n FIELD terms ^n ;STRUCTURE
    plan AL wr COPY-FILTERED plan AL wfs [type] n COPY-VEC {: c:^ fs:^ :}
    work mark ARENA:CUT
    b plan PLAN-REGION !
-   plan c RELATION-BINDINGS @ fs c RELATION-WHERE @ +FILTERS c b ;
+   plan c fs false TESTED c b ;
 
 \ Names each value r merges from the substitution that r's FILTERs read.
 : NAME-SUBSTITUTED ( ^plan ^relation ^VEC:vector<n> -- )

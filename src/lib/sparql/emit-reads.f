@@ -2,8 +2,8 @@
 \ unread ones dropped.
 \
 \ The CTE a union's arms join, a walk's rest, those of a union joined
-\ branch by branch and a volatile BIND's or SELECT expression's, writes
-\ only the bindings read after it, decided from the items built and the
+\ branch by branch and a volatile BIND's, SELECT expression's or FILTER's,
+\ writes only the bindings read after it, decided from the items built and the
 \ syntax still ahead; an evaluated variable nothing reads and no
 \ substitution meets has no column, in a CTE or a lateral.
 \
@@ -21,6 +21,7 @@ require src/lib/sparql/emit-plan.f
 require src/lib/sparql/emit-binding.f
 require src/lib/sparql/emit-candidate.f
 require src/lib/sparql/emit-table.f
+require src/lib/sparql/emit-filter.f
 
 package SPARQL
 private
@@ -496,12 +497,20 @@ private
    plan it NEEDED plan node +NODE-READS plan r DROP-DEAD
    work mark ARENA:CUT ;
 
-\ Each relation drops the bindings unread once item it has folded.
+\ r, folded, drops the bindings that neither the filters nor a level read.
+: DROP-OUTSIDE ( ^plan ^relation ^VEC:vector<n> -- )
+   {: plan r:^ filters:^ :}
+   plan EDGE-GROUP 0 plan AL 0 [type] item VEC:NEW filters PUSH-LEVEL
+   plan NULL-PTR r 0 DROP-BEFORE-NODE  plan POP-LEVEL ;
+
+\ Each relation drops the bindings unread once item it has folded, keeping
+\ those its FILTERs read where it TESTS-PAIRS?.
 : DROP-AFTER ( ^plan ^item ^VEC:vector<relation> -- )
    {: plan it:^ rs:^ :}
    plan WORK-ARENA {: work:^ :}
    work ARENA:MARK {: mark:n :}
    plan it NEEDED
+   plan it TESTS-PAIRS? if plan it ITEM-FILTERS @ +FILTER-READS then
    rs VEC:COUNT 0 ?do plan rs i VEC:AT DROP-DEAD loop
    work mark ARENA:CUT ;
 

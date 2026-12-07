@@ -948,16 +948,17 @@ private
 \ Whether PARSE marked node n repeated.
 : REPEATED? ( ^syntax n -- bool ) NODE-FLAGS@ F-REPEATED and 0<> ;
 
-\ Adds the native equalities the conjuncts not REPEATED? imply and the reads
-\ of their native comparisons and pattern tests, an `||`'s by +EITHER-READS.
-: +IMPLIED ( ^plan n ^clause -- )
-   {: plan e:n where:^ :}
+\ Adds the native equalities +CONJUNCTS's conjuncts imply and the reads of
+\ their native comparisons and pattern tests, an `||`'s by +EITHER-READS.
+: +IMPLIED ( ^plan n bool ^clause -- )
+   {: plan e:n volatile:bool where:^ :}
    plan TREE {: state :}
    state e REPEATED? if exit then
    state e OP-AND OP? if
-      plan state e NODE-A@ where RECURSE
-      plan state e NODE-B@ where RECURSE exit
+      plan state e NODE-A@ volatile where RECURSE
+      plan state e NODE-B@ volatile where RECURSE exit
    then
+   state e VOLATILE? volatile xor if exit then
    state e OP-OR OP? if plan e e where +EITHER-READS exit then
    plan e where +COMPARED
    plan e where +BOUNDS
@@ -986,44 +987,76 @@ private
    state e NODE-A@ state e NODE-B@ {: a:n b:n :}
    plan a b FIXED-PAIR? plan b a FIXED-PAIR? or ;
 
-\ Appends to the rel in PLAN-OUT each conjunct of test e's `&&` chain but
-\ those REPEATED?, EXACT-FIXED? or with a COMPUTED-OPERAND, joined by AND.
-: +CONJUNCTS ( ^plan n -- )
-   {: plan e:n :}
+\ Appends to the rel in PLAN-OUT, joined by AND, the volatile conjuncts of
+\ test e's `&&` chain or the others, but those REPEATED?, EXACT-FIXED? or with
+\ a COMPUTED-OPERAND.
+: +CONJUNCTS ( ^plan n bool -- )
+   {: plan e:n volatile:bool :}
    plan TREE {: state :}
    state e REPEATED? if exit then
    state e OP-AND OP? if
-      plan state e NODE-A@ RECURSE
-      plan state e NODE-B@ RECURSE exit
+      plan state e NODE-A@ volatile RECURSE
+      plan state e NODE-B@ volatile RECURSE exit
    then
+   state e VOLATILE? volatile xor if exit then
    plan e EXACT-FIXED? if exit then
    plan e COMPUTED-OPERAND 0< 0= if exit then
    plan PLAN-OUT @ s"  AND " +SEP  plan e SQL-TEST ;
 
-\ Adds the expression's test, then the equalities it implies.
-: +TEST ( ^plan ^VEC:vector<binding> n ^clause -- )
-   {: plan scope:^ e:n where:^ :}
+\ Adds the test of e's volatile conjuncts, or of its others, then the
+\ equalities they imply.
+: +TEST ( ^plan ^VEC:vector<binding> n bool ^clause -- )
+   {: plan scope:^ e:n volatile:bool where:^ :}
    plan PLAN-SCOPE @ {: outer:^ :}
    plan PLAN-OUT @ {: out:^ :}
    plan NEW-SQL {: v:^ :}
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
    plan WORK-AL plan scope SEEN plan PLAN-SCOPE ! v plan PLAN-OUT !
-   plan e +CONJUNCTS out plan PLAN-OUT !
-   plan TREE e VOLATILE? if plan where v +FRESH
-   else plan where v +CONDITION then
-   plan e where +IMPLIED outer plan PLAN-SCOPE ! work mark ARENA:CUT ;
+   plan e volatile +CONJUNCTS out plan PLAN-OUT !
+   volatile if plan where v +FRESH else plan where v +CONDITION then
+   plan e volatile where +IMPLIED outer plan PLAN-SCOPE ! work mark ARENA:CUT ;
 
-: +FILTER ( ^plan ^VEC:vector<binding> n ^clause -- )
-   {: plan scope:^ filter:n where:^ :}
+\ Adds to where the FILTER's volatile conjuncts, or its others.
+: +FILTER ( ^plan ^VEC:vector<binding> n bool ^clause -- )
+   {: plan scope:^ filter:n volatile:bool where:^ :}
    plan TREE filter NODE-A@ {: e:n :}
    plan TREE e REPEATED? if exit then
-   plan scope e where +TEST ;
+   plan scope e volatile where +TEST ;
 
-\ Adds to where the FILTERs on the scope's bindings.
-: +FILTERS ( ^plan ^VEC:vector<binding> ^VEC:vector<n> ^clause -- )
-   {: plan scope:^ filters:^ where:^ :}
+\ Adds to where, in a volatile EXISTS, a true test of the enclosing row that
+\ PostgreSQL does not fold, so the sub-select holding it reruns for each row.
+: +ENCLOSING ( ^plan ^clause -- )
+   {: plan where:^ :}
+   plan PLAN-ROW @ {: row:str :}
+   row STR:LEN 0= if exit then
+   plan NEW-SQL {: v:^ :}
+   v s" num_nulls(" +SQL v row +SQL v s" .*)>=0" +SQL
+   plan where v +CONDITION ;
+
+\ Adds to where the FILTERs' conjuncts on the scope that call nothing volatile;
+\ given row, the alias of the one table binding the scope, the volatile ones.
+: +FILTERS ( ^plan ^VEC:vector<binding> ^VEC:vector<n> str ^clause -- )
+   {: plan scope:^ filters:^ row:str where:^ :}
+   row STR:LEN 0<> {: volatile:bool :}
+   plan PLAN-ROW @ {: enclosing:str :}
+   volatile if plan where +ENCLOSING row plan PLAN-ROW ! then
    filters LEN 0 ?do
-      plan scope filters i VEC:AT @ where +FILTER
-   loop ;
+      plan scope filters i VEC:AT @ volatile where +FILTER
+   loop enclosing plan PLAN-ROW ! ;
+
+: ANY-VOLATILE? ( ^syntax ^VEC:vector<n> -- bool )
+   {: state filters:^ :}
+   filters LEN 0 ?do
+      state state filters i VEC:AT @ NODE-A@ VOLATILE?
+      if true unloop exit then
+   loop false ;
+
+\ Whether the OPTIONAL's pairs are tested as one table: a FILTER is volatile,
+\ and its group no empty one, which leaves each solution as it is.
+: TESTS-PAIRS? ( ^plan ^item -- bool )
+   {: plan it:^ :}
+   plan TREE {: state :}
+   state it ITEM-FILTERS @ ANY-VOLATILE? 0= if false exit then
+   state state state it ITEM-NODE @ NODE-A@ NODE-A@ PATTERNS-LENGTH 0<> ;
 
 ;package

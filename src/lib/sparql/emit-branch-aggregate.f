@@ -1160,13 +1160,8 @@ STRUCTURE grouping DERIVE addr
    {: plan query:n r:^ :}
    plan TREE {: state :}
    plan query GROUPS? if plan query r GROUPED else r then {: s:^ :}
-   plan query s s RELATION-WHERE @ HAVING-SQL
+   plan s plan query HAVINGS true TESTED
    state query QUERY-VALUES@ {: data:n :}
-   data 0= if s exit then
-   \ In the join's WHERE, PostgreSQL tests a volatile condition per joined row.
-   state query VOLATILE? s RELATION-WHERE @ CLAUSE-EMPTY? 0= and if
-      plan s plan s true CTE-TABLE true +TABLED
-   then
-   plan s data JOIN-VALUES s ;
+   data 0<> if plan s data JOIN-VALUES then s ;
 
 ;package

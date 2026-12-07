@@ -47,6 +47,7 @@ require src/lib/sparql/write.f
 require src/lib/sparql/emit-plan.f
 require src/lib/sparql/emit-parameter.f
 require src/lib/sparql/emit-binding.f
+require src/lib/sparql/emit-candidate.f
 require src/lib/sparql/emit-table.f
 require src/lib/sparql/emit-filter.f
 require src/lib/sparql/emit-narrow.f
@@ -641,24 +642,18 @@ STRUCTURE order-key DERIVE addr
       state list NODE-B@
    repeat drop ;
 
-\ Adds the test of each expression of the list over the scope to v.
-: CONDITIONS ( ^plan n ^relation ^clause -- )
-   {: plan list:n r:^ v:^ :}
+\ The list cells of HAVING's conditions, each, as a FILTER node does, holding
+\ its expression at A.
+: HAVINGS ( ^plan n -- ^VEC:vector<n> )
+   {: plan query:n :}
    plan TREE {: state :}
-   list begin dup 0<> while
-      {: each:n :}
-      plan r RELATION-BINDINGS @ state each NODE-A@ v +TEST
-      state each NODE-B@
-   repeat drop ;
-
-\ Adds HAVING's conditions over the scope to v.
-: HAVING-SQL ( ^plan n ^relation ^clause -- )
-   {: plan query:n r:^ v:^ :}
-   plan TREE {: state :}
-   state query NODE-D@ begin dup 0<> while
+   INDEXES state query NODE-D@ begin dup 0<> while
       {: list:n :} state list NODE-A@ {: m:n :}
-      state m NODE-K N-HAVING = if plan state m NODE-A@ r v CONDITIONS then
-      state list NODE-B@
+      state m NODE-K N-HAVING = if
+         state m NODE-A@ begin dup 0<> while
+            {: each:n :} plan swap each +INDEX  state each NODE-B@
+         repeat drop
+      then state list NODE-B@
    repeat drop ;
 
 \ The node of GROUP BY key e's term: an alias's expression, else e when

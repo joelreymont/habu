@@ -570,6 +570,9 @@ STRUCTURE plan DERIVE addr
    FIELD condition n
    FIELD scope ^layer
    FIELD outer ^layer  \ the substitution, NULL-PTR outside EXISTS
+   \ An alias of the solution a volatile EXISTS is tested over, set while its
+   \ test or value is written; empty outside.
+   FIELD row str
    \ The innermost frame's, EXISTS's or union branch's, NULL-PTR outside all.
    FIELD region ^region
    \ The branches unions outside any region keep, NULL-PTR until the first.
@@ -881,10 +884,12 @@ defer GROUP-SQL ( ^plan n ^VEC:vector<item> -- ^relation ^VEC:vector<n> )
 \ The digest of a condition equal to no other: its text's address, mixed.
 : OWN-DIGEST ( ^rel -- n ) PTR>N HM:HASH64 ;
 
-\ Adds the volatile condition to the clause without comparing it with
-\ the others: each of its calls is its own evaluation.
+\ Adds the volatile condition to the clause unless it is empty, without
+\ comparing it with the others: each of its calls is its own evaluation.
 : +FRESH ( ^plan ^clause ^rel -- )
-   {: plan c:^ a:^ :} plan c a a OWN-DIGEST +LISTED ;
+   {: plan c:^ a:^ :}
+   a EMPTY? if exit then
+   plan c a a OWN-DIGEST +LISTED ;
 
 \ Adds the condition, whose text names an alias made for it, to the
 \ clause: it equals no other, aliases being unique within a compile.

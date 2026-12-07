@@ -14,6 +14,11 @@
 \ `IS NULL OR`, which it tests row by row,
 \ running the union once per row on the left.
 \
+\ So does an OPTIONAL with a volatile FILTER beside a pattern, its group one
+\ branch where it is no union's: that CTE is then the volatile conjuncts' WHERE
+\ over a stand of the joined pairs, which tests each pair once. In a LEFT JOIN's
+\ ON PostgreSQL would test one that reads the group's side alone in its scan.
+\
 \ A union joined by arms has the bindings so far as a CTE at the statement's
 \ WITH and is a UNION ALL of arms: PostgreSQL plans each arm's join itself, an
 \ index probe or a hash. The CTE's rows carry each pending FILTER that may apply
@@ -64,10 +69,12 @@ private
       then
    loop false ;
 
-\ Whether the OPTIONAL's union group has two or more branches, each ANCHORED?
-\ in the scope: by a source union's always columns, else by a pass over them.
+\ Whether the OPTIONAL joins branch by branch: it TESTS-PAIRS?, or its union
+\ group has two or more branches, each ANCHORED? in the scope: by a source
+\ union's always columns, else by a pass over them.
 : BY-BRANCH? ( ^plan ^item ^VEC:vector<binding> -- bool )
    {: plan it:^ scope:^ :}
+   plan it TESTS-PAIRS? if true exit then
    it ITEM-BRANCHES @ {: b:^ :}
    plan b BRANCH-COUNT 2 < if false exit then
    b BRANCHES-ITEM @ {: u:^ :}
@@ -87,7 +94,7 @@ private
    r RELATION-WHERE @ {: where:^ :} r RELATION-BINDINGS @ {: scope:^ :}
    plan where b RELATION-WHERE @ ABSORB
    plan scope b RELATION-BINDINGS @ where false MEET-ALL
-   plan scope filters where +FILTERS ;
+   plan scope filters s" " where +FILTERS ;
 
 \ Branch b joined to CTE name of columns cols, under alias c, under the
 \ FILTERs; the relation, WHERE and bindings of the allocator.
@@ -255,7 +262,7 @@ private
    0 pending 0 ?do
       filters i VEC:AT @ {: f:n :}
       early i VEC:AT @ if
-         plan r RELATION-BINDINGS @ f r RELATION-WHERE @ +FILTER
+         plan r RELATION-BINDINGS @ f false r RELATION-WHERE @ +FILTER
       else f over filters swap VEC:AT ! 1+ then
    loop filters swap VEC:RESIZE
    work mark ARENA:CUT ;
@@ -450,8 +457,22 @@ private
       then
    loop true ;
 
+\ The arms' text, of columns cols and rn, as a derived table of the pairs
+\ that pass the OPTIONAL's volatile conjuncts, if any.
+: PASSED ( ^plan ^item ^rel ^VEC:vector<binding> -- ^rel )
+   {: plan it:^ arms:^ cols:^ :}
+   plan NEW-SQL {: t:^ :}
+   t s" (" +TEXT t arms +REL
+   plan it TESTS-PAIRS? 0= if t s" )" +TEXT t exit then
+   t s"  OFFSET 0)" +TEXT
+   plan NEW-SQL {: out:^ :} plan NEW-CLAUSE {: where:^ :}
+   out s" (SELECT * FROM " +TEXT
+   plan t out +AS {: row:str :}
+   plan plan row cols ALIASED it ITEM-FILTERS @ row where +FILTERS
+   plan out where +WHERE out s" )" +TEXT out ;
+
 \ r becomes `(WITH name AS MATERIALIZED (t), met AS MATERIALIZED (<arms,
-\ numbered by nums>) <met's rows> UNION ALL <name's UNMET rows>)`.
+\ numbered by nums, PASSED>) <met's rows> UNION ALL <name's UNMET rows>)`.
 : JOIN-MET ( ^plan ^item ^relation ^rel str str ^VEC:vector<relation>
       ^VEC:vector<str> -- )
    {: plan it:^ r:^ t:^ name:str met:str arms:^ nums:^ :}
@@ -462,11 +483,10 @@ private
    plan it arms DROP-AFTER
    plan arms COLUMNS {: ucols:^ :}
    plan NEW-SQL {: mb:^ :}
-   mb s" (" +TEXT
    NULL-PTR k 0 ?do
       {: ch:^ :}
       plan mb arms i VEC:AT ucols nums i VEC:AT @ false i ch +BRANCH
-   loop drop mb s" )" +TEXT
+   loop drop
    plan NEW-SQL {: mf:^ :}
    plan plan TEXTS met TEXT-REL ucols mf +TABLE {: mcols:^ :}
    plan AL 0 [type] relation VEC:NEW {: outs:^ :}
@@ -474,7 +494,7 @@ private
    plan outs un +RELATION
    plan SQL-AL NEW-CTES {: ws:^ :}
    plan SQL-AL ws name CTE-AS-MATERIALIZED false t +CTE
-   plan SQL-AL ws met CTE-AS-MATERIALIZED false mb +CTE
+   plan SQL-AL ws met CTE-AS-MATERIALIZED false plan it mb ucols PASSED +CTE
    plan NEW-SQL {: u:^ :}
    u ws CTES-FIRST @ +WITH
    plan u outs ucols false +UNION-ALL
@@ -505,9 +525,22 @@ private
       plan occs VEC:PUSH a added i VEC:AT SET-COLUMN
    loop work mark ARENA:CUT
    plan NEW-CLAUSE {: where:^ :}
-   plan occs it ITEM-FILTERS @ where +FILTERS
+   plan occs it ITEM-FILTERS @ s" " where +FILTERS
    plan arms plan from where occs RELATION-OF +RELATION
    plan TREE a s" .rn" JOIN$ nums VEC:PUSH ! ;
+
+\ The OPTIONAL's group, which is no union's, becomes a union of it alone.
+: ONE-BRANCH ( ^plan ^item -- )
+   {: plan it:^ :}
+   it ITEM-WHERE @ NULL-PTR = if
+      plan NEW-SQL {: from:^ :}
+      plan it ITEM-TABLE @ it ITEM-COLUMNS @ from +TABLE it ITEM-COLUMNS !
+      from it ITEM-TABLE ! plan NEW-CLAUSE it ITEM-WHERE !
+   then
+   plan AL 0 [type] relation VEC:NEW {: bs:^ :}
+   plan bs
+   plan it ITEM-TABLE @ it ITEM-WHERE @ it ITEM-COLUMNS @ RELATION-OF +RELATION
+   plan AL bs NULL-PTR NEW-BRANCHES it ITEM-BRANCHES ! ;
 
 \ LeftJoin of a union, its arms grouped as a joined union's, else one per
 \ branch; each joins CTE name of r, whose join a branch's own CTE would lose.
@@ -521,6 +554,7 @@ private
    plan NEXT-ALIAS {: name:str :} plan NEXT-ALIAS {: met:str :}
    plan AL 0 [type] relation VEC:NEW {: arms:^ :}
    plan AL 0 [type] str VEC:NEW {: nums:^ :}
+   it ITEM-BRANCHES @ NULL-PTR = if plan it ONE-BRANCH then
    it ITEM-BRANCHES @ {: b:^ :} plan b WRITE-KEPT
    b BRANCHES-ITEM @ NULL-PTR <> if
       plan OWN-REGION

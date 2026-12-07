@@ -803,6 +803,76 @@ STRUCTURE chain DERIVE addr
       cols i VEC:AT {: c:^ :} plan c alias c SET-COLUMN
    loop ;
 
+\ Appends ` x`, where named ` x AS aK`, for each of the plan's aggregates,
+\ after a comma where a column precedes it.
+: +AGGREGATE-COLUMNS ( ^plan ^rel bool bool -- )
+   {: plan out:^ more:bool named:bool :}
+   plan PLAN-AGGREGATES @ {: as:^ :}
+   as VEC:COUNT 0 ?do
+      more i 0<> or if out s" ," +SQL then
+      out s"  " +SQL out as i VEC:AT AGGREGATE-SQL @ +REL
+      named if out s"  AS a" +SQL out i +INT then
+   loop ;
+
+\ Points the plan's aggregates at their columns under the alias.
+: RENAME-AGGREGATES ( ^plan str -- )
+   {: plan alias:str :}
+   plan PLAN-AGGREGATES @ {: as:^ :}
+   as VEC:COUNT 0 ?do
+      plan NEW-SQL {: c:^ :}
+      c alias +SQL c s" .a" +SQL c i +INT
+      c as i VEC:AT AGGREGATE-SQL !
+   loop ;
+
+\ t, a derived table, read through a materialized CTE: PostgreSQL runs it
+\ once where it may rerun t per joined row, and copies no column of it.
+: THROUGH-CTE ( ^plan ^rel -- ^rel )
+   {: plan t:^ :}
+   plan NEW-SQL {: out:^ :}
+   out s" (WITH c AS MATERIALIZED " +TEXT out t +REL
+   out s"  SELECT * FROM c)" +TEXT out ;
+
+\ Appends `SELECT` r's bindings, with grouped the plan's aggregates, then
+\ r's FROM and WHERE.
+: +ROWS ( ^plan ^rel ^relation bool -- )
+   {: plan out:^ r:^ grouped:bool :}
+   plan out r +SELECT-LIST
+   grouped if
+      plan out r RELATION-BINDINGS @ VEC:COUNT 0<> true +AGGREGATE-COLUMNS
+   then
+   plan out r +FROM-WHERE ;
+
+\ r becomes derived table t under a new alias, its bindings t's columns,
+\ which copy nothing; with grouped, the plan's aggregates too. The alias.
+: +TABLED ( ^plan ^relation ^rel bool -- str )
+   {: plan r:^ t:^ grouped:bool :}
+   r RELATION-BINDINGS @ {: cols:^ :}
+   plan NEW-SQL {: from:^ :}
+   plan t from +AS {: alias:str :}
+   plan alias cols RELABEL
+   cols VEC:COUNT 0 ?do
+      cols i VEC:AT {: b:^ :}
+      0 b BINDING-SQL @ REL-COPIES! 0 b BINDING-SPREAD @ SET-PART-COPIES
+   loop
+   grouped if plan alias RENAME-AGGREGATES then
+   from plan NEW-CLAUSE cols r INIT-RELATION alias ;
+
+\ r becomes a stand, its solutions as one table no condition outside it
+\ reaches, with grouped the plan's aggregates; the table's alias.
+: AS-STAND ( ^plan ^relation bool -- str )
+   {: plan r:^ grouped:bool :}
+   plan NEW-SQL {: t:^ :}
+   t s" (" +TEXT plan t r grouped +ROWS t s"  OFFSET 0)" +TEXT
+   plan r t grouped +TABLED ;
+
+\ r becomes the table of a materialized CTE of its solutions, with grouped
+\ the plan's aggregates.
+: MATERIALIZED ( ^plan ^relation bool -- )
+   {: plan r:^ grouped:bool :}
+   plan NEW-SQL {: out:^ :}
+   out s" (" +TEXT plan out r grouped +ROWS out s" )" +TEXT
+   plan r plan out THROUGH-CTE grouped +TABLED drop ;
+
 \ The columns cols of a derived table under alias as bindings there, of
 \ the allocator, with room for n bindings beyond them.
 : ALIASED-IN ( ^plan ^ALLOC:allocator str ^VEC:vector<binding> n

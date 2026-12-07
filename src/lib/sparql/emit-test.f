@@ -4023,7 +4023,7 @@ HEAVY-SLICE-READ
    bools PAIR-REPLACE
    s\" SELECT ?s WHERE { ?s <urn:a> ?o FILTER(?o = STR(STRUUID() = \"x\")) }"
    bools VEC:BYTES al PAIR-SQL {: drawn:str :}
-   drawn s" md5(" STR:COUNT-SUB 0 T=  drawn s" (t1.o = (" STR:COUNT-SUB 1 T=
+   drawn s" md5(" STR:COUNT-SUB 0 T=  drawn s" (t2.v1 = (" STR:COUNT-SUB 1 T=
    drawn s" struuid()" STR:COUNT-SUB 1 T=
    s" a lowered `=` or IN of a number meets a column through its digest"
    T-LABEL
@@ -4885,6 +4885,25 @@ HEAVY-SLICE-READ
       s"  BIND(RAND() AS ?x" q VEC:APPEND  i FMT:INT$ q VEC:APPEND
       s" )" q VEC:APPEND
    loop s"  }" q VEC:APPEND ;
+
+: TEST-VOLATILE-FILTERS ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   s" a volatile conjunct tests a stand of its group, the other the scan" T-LABEL
+   s\" SELECT ?s ?t WHERE { { ?s <urn:n> ?o FILTER(?o = \"x\" && RAND() < 0.5) } ?s <urn:w> ?t }"
+   TYPED-STORE al PAIR-SQL
+   s" SELECT $3||coalesce(string_agg(r.b,','),'')||']}}' FROM (SELECT q.*,sparql.within(52+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1048576) AS n FROM (SELECT (jsonb_build_object($4,t.term(t6.v0),$5,t.num_term(t6.v2)))::text AS b FROM (SELECT t4.v0 AS v0, t5.o AS v2 FROM (SELECT t3.v0 AS v0, t3.v1 AS v1 FROM (WITH c AS MATERIALIZED (SELECT t2.v0 AS v0, t2.v1 AS v1 FROM (SELECT t1.s AS v0, t1.o AS v1 FROM t.n AS t1 WHERE (t1.o = t.txt($1)) AND t1.s IS NOT NULL OFFSET 0) AS t2 WHERE sparql.relation('<',sparql.rand(),$2)) SELECT * FROM c) AS t3) AS t4 CROSS JOIN t.w AS t5 WHERE t4.v0 = t5.s) AS t6 OFFSET 0) AS q) AS r WHERE r.n IS NOT NULL"
+   T$=
+   s" an OPTIONAL's volatile conjunct tests a stand of its pairs" T-LABEL
+   s" SELECT ?s ?t WHERE { ?s <urn:n> ?o OPTIONAL { ?s <urn:w> ?t FILTER(?t > 3 && RAND() < 0.5) } }"
+   TYPED-STORE al PAIR-SQL
+   s" SELECT $3||coalesce(string_agg(r.b,','),'')||']}}' FROM (SELECT q.*,sparql.within(52+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1048576) AS n FROM (SELECT jsonb_strip_nulls(jsonb_build_object($4,t.term(t12.v0),$5,t.num_term(t12.v2)))::text AS b FROM (SELECT t11.v0 AS v0, t11.v2 AS v2 FROM (WITH t3 AS MATERIALIZED (SELECT t2.s AS v0, row_number() OVER () AS rn FROM t.n AS t2 WHERE t2.s IS NOT NULL),t4 AS MATERIALIZED (SELECT * FROM (SELECT t6.v0 AS v0, t6.v2 AS v2, t6.rn AS rn FROM (SELECT t5.*, t1.o AS v2 FROM t3 AS t5 CROSS JOIN t.w AS t1 WHERE t5.v0 = t1.s) AS t6 WHERE (t6.v2 > sparql.numeric($1)) OFFSET 0) AS t10 WHERE sparql.relation('<',sparql.rand(),$2)) SELECT t9.v0 AS v0, t9.v2 AS v2 FROM t4 AS t9 UNION ALL SELECT t7.v0, NULL::numeric FROM (SELECT (w.r).* FROM (SELECT u.r, count(*) OVER (PARTITION BY u.rn) AS k FROM (SELECT n.*::record AS r, n.rn FROM t3 AS n UNION ALL SELECT NULL, t8.rn FROM t4 AS t8) AS u) AS w WHERE w.k = 1) AS t7) AS t11) AS t12 OFFSET 0) AS q) AS r WHERE r.n IS NOT NULL"
+   T$=
+   s" a volatile conjunct its implied equality tests alone writes no other" T-LABEL
+   al 0 [type] u8 VEC:NEW {: untyped:^ :}
+   TYPED-STORE s\" , \"type\": \"text\"" s" " untyped PAIR-REPLACE
+   s\" SELECT ?s WHERE { ?s <urn:n> ?o FILTER(IF(ISLITERAL(?o), ?o, STRUUID()) = \"x\") }"
+   untyped VEC:BYTES al PAIR-SQL
+   s"  WHERE t2.v1 = t.txt($1)) AS t3" STR:COUNT-SUB 1 T= ;
 
 \ Values evaluated once in a lateral, a stand or a volatile run's CTE; k built
 \ or volatile BINDs or SELECT expressions compile within HEAVY-MAP.
@@ -6310,7 +6329,7 @@ HEAVY-SLICE-READ
    [: TEST-TEXT-NATIVE ;] ARENA:WITH [: TEST-TEXT-NEST ;] ARENA:WITH
    [: TEST-SUBSTRS ;] ARENA:WITH
    [: TEST-GENERIC-NEST ;] ARENA:WITH [: TEST-NATIVE-NEST ;] ARENA:WITH
-   [: TEST-EVALUATED ;] ARENA:WITH
+   [: TEST-EVALUATED ;] ARENA:WITH [: TEST-VOLATILE-FILTERS ;] ARENA:WITH
    [: TEST-STR-NATIVE ;] ARENA:WITH
    [: TEST-SCALAR-NATIVE ;] ARENA:WITH [: TEST-SELECT-NATIVE ;] ARENA:WITH
    [: TEST-CHOICE-FORMS ;] ARENA:WITH

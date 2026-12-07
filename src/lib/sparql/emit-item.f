@@ -13,6 +13,13 @@
 \ a UNION or a path that is one, alone in its group or in nested groups and
 \ GRAPHs of a named graph's IRI, adds its branches to the chain in its place.
 \
+\ A FILTER's or HAVING's conjunct that calls RAND, UUID or STRUUID is tested
+\ in the WHERE over a stand of the group's solutions: beside a join PostgreSQL
+\ would test one that reads a single table at its scan, once for every solution
+\ a row is in. It may rerun a derived table per row it joins, so where anything
+\ joins the solutions kept, they are read through a materialized CTE. In an
+\ EXISTS the test also reads the enclosing row.
+\
 \ Where a union's counts merge per FROM item, a branch whose solutions are
 \ another union's with constants added, such as GRAPH's
 \ variable bound to its graph, counts as that union's branches, each
@@ -105,13 +112,61 @@ STRUCTURE leaf DERIVE addr
       plan r WRITE-WHOLE NULL-PTR r RELATION-BRANCHES !
    then r filters ;
 
+\ Whether the query has LIMIT or OFFSET.
+: SLICED? ( ^plan n -- bool )
+   {: plan query:n :}
+   plan TREE {: state :}
+   false state query NODE-D@ begin dup 0<> while
+      {: list:n :} state state list NODE-A@ NODE-K {: kind:n :}
+      kind N-LIMIT = kind N-OFFSET = or or state list NODE-B@
+   repeat drop ;
+
+\ Whether the level's group has a pattern beside its cell's that can add rows.
+: ROWS-BESIDE? ( ^syntax ^level -- bool )
+   {: state l:^ :}
+   l LEVEL-CELL @ {: cell:n :}
+   state l LEVEL-NODE @ NODE-A@ begin dup 0<> while
+      {: list:n :} state state list NODE-A@ NODE-K {: k:n :}
+      list cell <> k N-FILTER <> and k N-BIND <> and k N-MINUS <> and
+      if true exit then
+      state list NODE-B@
+   repeat drop false ;
+
+\ Whether a pattern around the compiling groups or a trailing VALUES joins them;
+\ an EXISTS reads the enclosing row, so runs per solution; a slice is in a CTE.
+: JOINS-MORE? ( ^plan -- bool )
+   {: plan :}
+   plan TREE {: state :} plan PLAN-LEVELS @ {: ls:^ :}
+   false ls VEC:COUNT 0 ?do
+      ls i VEC:AT {: l:^ :} l LEVEL-NODE @ {: node:n :}
+      l LEVEL-KIND @ MATCH edge
+         group OF state l ROWS-BESIDE? or ENDOF
+         minus OF ENDOF
+         exists OF drop false ENDOF
+         steps OF ENDOF
+         select OF
+            plan node SLICED? 0= and  state node QUERY-VALUES@ 0<> or
+         ENDOF
+      ;MATCH
+   loop ;
+
+\ r keeps the solutions that pass the FILTERs, or with grouped its query's
+\ HAVING conditions, the volatile ones tested as the file header says.
+: TESTED ( ^plan ^relation ^VEC:vector<n> bool -- )
+   {: plan r:^ filters:^ grouped:bool :}
+   plan r RELATION-BINDINGS @ filters s" " r RELATION-WHERE @ +FILTERS
+   plan TREE filters ANY-VOLATILE? 0= if exit then
+   plan r filters DROP-OUTSIDE  plan r grouped AS-STAND {: row:str :}
+   plan r RELATION-BINDINGS @ filters row r RELATION-WHERE @ +FILTERS
+   plan JOINS-MORE? if plan r grouped MATERIALIZED then ;
+
 \ The group with its FILTERs on all its bindings. An empty group compiles no
 \ FILTER: its SQL holds none.
 : CLOSED ( ^plan n ^VEC:vector<item> -- ^relation )
    {: plan group:n given:^ :}
    plan group given FILTERED-GROUP {: r:^ filters:^ :}
    r RELATION-EMPTY? if r exit then
-   plan r RELATION-BINDINGS @ filters r RELATION-WHERE @ +FILTERS r ;
+   plan r filters false TESTED r ;
 
 \ A copy of the data keys, their vector and their key records in the
 \ allocator.
