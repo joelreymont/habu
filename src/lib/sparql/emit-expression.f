@@ -157,7 +157,7 @@ defer +IS-BOUND ( ^plan ^binding -- )
 : SPLICED? ( ^syntax n -- bool )
    {: state e:n :}
    state e NODE-K N-CALL <> if false exit then
-   state e s" COALESCE" CALL-IS? state e VOLATILE? 0= and ;
+   state e OP-COALESCE OP? state e VOLATILE? 0= and ;
 
 \ The COALESCE call's argument count, each SPLICED? one's in its place.
 : SPLICED-COUNT ( ^syntax n -- n )
@@ -171,7 +171,7 @@ defer +IS-BOUND ( ^plan ^binding -- )
 \ IF's branches, from 1, or COALESCE's arguments, from 0: limit, start.
 : CHOICES ( ^plan n -- n n )
    {: plan e:n :}
-   plan TREE e s" IF" CALL-IS? if 3 1 exit then
+   plan TREE e OP-IF OP? if 3 1 exit then
    plan TREE e SPLICED-COUNT 0 ;
 
 \ The COALESCE call's argument terms from index at, each SPLICED? one's
@@ -237,7 +237,7 @@ defer +IS-BOUND ( ^plan ^binding -- )
 \ The names NAMED+ writes with LIMIT+ first; CONCAT+ and IRI-FUNCTION+
 \ write their own.
 : GROWS? ( ^syntax n -- bool )
-   s" REPLACE UCASE LCASE ENCODE_FOR_URI" CALL-IN? ;
+   NODE-OP@ {: op:n :} op OP-REPLACE >= op OP-ENCODE-FOR-URI <= and ;
 
 : NAMED-BY+ ( ^plan n ^form [ ^plan n ^form -- ] -- )
    {: plan call:n f:^ q :} plan TREE {: state :}
@@ -297,7 +297,7 @@ defer +IS-BOUND ( ^plan ^binding -- )
 : GENERIC-TEXT+ ( ^plan n ^form -- )
    {: plan e:n f:^ :} plan TREE {: state :}
    f FORM-TEXT @ 2 <> if plan e f TERM-OF+ exit then
-   state e s" CONCAT" CALL-IS? if
+   state e OP-CONCAT OP? if
       plan e f [: RECURSE ;] CONCAT-BY+ exit
    then plan e f [: RECURSE ;] NAMED-BY+ ;
 
@@ -349,8 +349,8 @@ defer +IS-BOUND ( ^plan ^binding -- )
 \ answer where its native argument's holds settle it; whether it did.
 : +KIND ( ^plan n ^form -- bool )
    {: plan call:n f:^ :}
-   plan TREE call s" ISIRI ISURI ISBLANK ISLITERAL ISNUMERIC" CALL-IN?
-   0= if false exit then
+   plan TREE call NODE-OP@ {: op:n :}
+   op OP-ISIRI < op OP-ISNUMERIC > or if false exit then
    plan call f NATIVE-ARGUMENT {: b:^ :}
    b NULL-PTR = if false exit then
    plan b plan call b BINDING-SHAPE @ KIND-ANSWER$ ANSWERED+ ;
@@ -365,7 +365,7 @@ defer +IS-BOUND ( ^plan ^binding -- )
 \ where they settle none.
 : LITERAL-TERM$ ( ^plan n ^VEC:vector<datatype> -- str )
    {: plan call:n list:^ :}
-   plan TREE call s" LANG" CALL-IS? if
+   plan TREE call OP-LANG OP? if
       list s" http://www.w3.org/1999/02/22-rdf-syntax-ns#langString"
       LISTED$? if s" " exit then
       s\" {\"type\":\"literal\",\"value\":\"\"}" exit
@@ -377,7 +377,7 @@ defer +IS-BOUND ( ^plan ^binding -- )
 \ A string's term, plain or language-tagged, states no datatype.
 : OWN-DATATYPE? ( ^plan n ^VEC:vector<datatype> -- bool )
    {: plan call:n list:^ :}
-   plan TREE call s" DATATYPE" CALL-IS? 0= if false exit then
+   plan TREE call OP-DATATYPE OP? 0= if false exit then
    list VEC:COUNT 2 < if false exit then
    list s" http://www.w3.org/2001/XMLSchema#string" LISTED$?
    if false exit then
@@ -393,7 +393,8 @@ defer +IS-BOUND ( ^plan ^binding -- )
 \ settle it; whether it did.
 : +KIND-TERM ( ^plan n ^form -- bool )
    {: plan call:n f:^ :}
-   plan TREE call s" DATATYPE LANG" CALL-IN? 0= if false exit then
+   plan TREE call NODE-OP@ {: op:n :}
+   op OP-DATATYPE <> op OP-LANG <> and if false exit then
    plan call f NATIVE-ARGUMENT {: b:^ :}
    b NULL-PTR = if false exit then
    plan b HOLDS@ MATCH holds
@@ -416,7 +417,7 @@ defer +IS-BOUND ( ^plan ^binding -- )
    plan call f i ARG-FORM NATIVE-ARGUMENT {: b:^ :}
    b NULL-PTR = if false exit then
    plan TREE c WHOLE-IRI$ {: iri:str :}
-   plan node s" !=" INFIX-IS? {: negated:bool :}
+   plan TREE node OP-NE OP? {: negated:bool :}
    plan b HOLDS@ MATCH holds
       any OF false ENDOF
       uris OF plan s" NULL::boolean" SQL+ true ENDOF
@@ -444,7 +445,7 @@ defer +IS-BOUND ( ^plan ^binding -- )
 : STATIC-CHOICE ( ^plan n ^form -- n )
    {: plan e:n f:^ :} plan TREE {: state :}
    state e NODE-K N-CALL <> if 0 exit then
-   state e s" IF" CALL-IS? 0= if 0 exit then
+   state e OP-IF OP? 0= if 0 exit then
    plan state e 0 ARGUMENT@ f 0 ARG-FORM STATIC-TEST$ ANSWER-CHOICE ;
 
 : +CHOSEN ( ^plan n ^form -- bool )
@@ -457,14 +458,15 @@ defer +IS-BOUND ( ^plan ^binding -- )
    {: plan call:n f:^ :} plan TREE {: state :}
    plan call f +KIND-TERM if exit then
    plan call f +CHOSEN if exit then
-   state call TEXT$ BUILTIN? 0= if plan call f CONSTRUCTOR+ exit then
-   state call s" IF" CALL-IS? if plan call f IF+ exit then
-   state call s" COALESCE" CALL-IS? if plan call f COALESCE+ exit then
-   state call s" IRI URI" CALL-IN? if
+   state call NODE-OP@ {: op:n :}
+   op OP-STR < op OP-GROUP-CONCAT > or if plan call f CONSTRUCTOR+ exit then
+   op OP-IF = if plan call f IF+ exit then
+   op OP-COALESCE = if plan call f COALESCE+ exit then
+   op OP-IRI >= op OP-URI <= and if
       plan call f IRI-FUNCTION+ exit
    then
    state call AGGREGATE? if plan call AGGREGATE+ exit then
-   state call s" CONCAT" CALL-IS? if plan call f CONCAT+ exit then
+   op OP-CONCAT = if plan call f CONCAT+ exit then
    plan call f NAMED+ ;
 
 \ The value of the arm the choice takes, q writing arm i's: an IF's by its
@@ -585,7 +587,7 @@ defer +IS-BOUND ( ^plan ^binding -- )
    state e NODE-K {: k:n :}
    k N-LITERAL = if plan state e TEXT$ STRING+ exit then
    k N-CALL = if
-      state e s" STR" CALL-IS? if
+      state e OP-STR OP? if
          plan plan state e 0 ARGUMENT@ f 0 ARG-FORM VALUE-AT STR-VALUE+ exit
       then
    then
@@ -603,7 +605,7 @@ defer +IS-BOUND ( ^plan ^binding -- )
 : MAX-BYTES+ ( ^plan n ^form -- )
    {: plan e:n f:^ :} plan TREE {: state :}
    f LEAF? if plan e f LEAF-BYTES+ exit then
-   state e s" CONCAT" CALL-IS? if
+   state e OP-CONCAT OP? if
       plan s" (0::bigint" SQL+
       0 state e NODE-A@ begin dup 0<> while
          {: i:n list:n :} plan s" +" SQL+
@@ -619,7 +621,7 @@ defer +IS-BOUND ( ^plan ^binding -- )
 : PLAIN+ ( ^plan n ^form -- )
    {: plan e:n f:^ :} plan TREE {: state :}
    f LEAF? if plan e f LEAF+ exit then
-   state e s" CONCAT" CALL-IS? if
+   state e OP-CONCAT OP? if
       plan s" (''" SQL+
       0 state e NODE-A@ begin dup 0<> while
          {: i:n list:n :} plan s" ||" SQL+
@@ -627,7 +629,7 @@ defer +IS-BOUND ( ^plan ^binding -- )
          i 1+ state list NODE-B@
       repeat 2drop plan s" )" SQL+ exit
    then
-   state e s" LCASE" CALL-IS?
+   state e OP-LCASE OP?
    if plan s" lower(" SQL+ else plan s" upper(" SQL+ then
    plan state e 0 ARGUMENT@ f 0 ARG-FORM recurse
    plan s\"  COLLATE \"pg_unicode_fast\")" SQL+ ;
@@ -669,7 +671,8 @@ defer +IS-BOUND ( ^plan ^binding -- )
    f LEAF? if
       plan e f LEAF+ plan s\"  COLLATE \"pg_unicode_fast\"" SQL+ exit
    then
-   state e s" LCASE UCASE" CALL-IN? if
+   state e NODE-OP@ {: op:n :}
+   op OP-UCASE >= op OP-LCASE <= and if
       f 0 ARG-FORM LEAF? if plan e f PLAIN+ exit then
    then
    plan e f TEXT+ ;
@@ -677,8 +680,8 @@ defer +IS-BOUND ( ^plan ^binding -- )
 \ The test with a literal second argument as a LIKE pattern.
 : LITERAL-LIKE+ ( ^plan n ^form -- )
    {: plan call:n f:^ :} plan TREE {: state :}
-   state call s" STRSTARTS" CALL-IS? {: starts:bool :}
-   state call s" STRENDS" CALL-IS? {: ends:bool :}
+   state call OP-STRSTARTS OP? {: starts:bool :}
+   state call OP-STRENDS OP? {: ends:bool :}
    plan s" (" SQL+ plan state call 0 ARGUMENT@ f 0 ARG-FORM LIKE-OPERAND+
    plan s"  LIKE " SQL+
    state state call 1 ARGUMENT@ TEXT$ {: text:str :}
@@ -695,11 +698,11 @@ defer +IS-BOUND ( ^plan ^binding -- )
    state call 0 ARGUMENT@ {: a:n :}  state call 1 ARGUMENT@ {: b:n :}
    f 0 ARG-FORM {: fa:^ :}  f 1 ARG-FORM {: fb:^ :}
    state b NODE-K N-LITERAL = if plan call f LITERAL-LIKE+ exit then
-   state call s" STRENDS" CALL-IS? if
+   state call OP-STRENDS OP? if
       plan s" (" SQL+ plan a fa TEXT+ plan s"  LIKE " SQL+
       plan b fb SUFFIX+ plan s" )" SQL+ exit
    then
-   plan a fa b fb state call s" STRSTARTS" CALL-IS? POSITION+ ;
+   plan a fa b fb state call OP-STRSTARTS OP? POSITION+ ;
 
 \ `~` of the text and the operand of the pattern and flags, '' if none.
 : REGEX-TEST+ ( ^plan n ^form -- )
@@ -741,13 +744,13 @@ defer +IS-BOUND ( ^plan ^binding -- )
 \ Appends sameTerm of an IRI-PAIR as +IRI-EQUAL does; whether it did.
 : +SAME-TERM ( ^plan n -- bool )
    {: plan call:n :} plan TREE {: state :}
-   state call s" SAMETERM" CALL-IS? 0= if false exit then
+   state call OP-SAMETERM OP? 0= if false exit then
    plan call state call 0 ARGUMENT@ state call 1 ARGUMENT@ false +IRI-EQUAL ;
 
 : CALL-TEST+ ( ^plan n ^form -- )
    {: plan call:n f:^ :} plan TREE {: state :}
    state call EXISTS-CALL? if plan call EXISTS+ exit then
-   state call s" BOUND" CALL-IS? if plan call BOUND+ exit then
+   state call OP-BOUND OP? if plan call BOUND+ exit then
    plan call f +KIND if exit then
    plan call f TEXT-TEST? if plan call f TEXT-TEST+ exit then
    plan call f REGEX-TEST? if plan call f REGEX-TEST+ exit then
@@ -757,7 +760,7 @@ defer +IS-BOUND ( ^plan ^binding -- )
 : LOGICAL? ( ^plan n -- bool )
    {: plan e:n :}
    plan TREE e NODE-K N-BINARY <> if false exit then
-   plan e s" &&" INFIX-IS? plan e s" ||" INFIX-IS? or ;
+   plan TREE e NODE-OP@ {: op:n :} op OP-OR >= op OP-AND <= and ;
 
 \ e's test by its form f; for f NULL-PTR, by one made here and dropped
 \ after.
@@ -779,15 +782,15 @@ defer +IS-BOUND ( ^plan ^binding -- )
    state node NODE-A@ {: a:n :} state node NODE-B@ {: b:n :}
    held if a plan PLAN-CONDITION ! then
    plan s" (" SQL+ plan a fa recurse
-   plan node s" &&" INFIX-IS? if plan s"  AND " SQL+
+   state node OP-AND OP? if plan s"  AND " SQL+
    else plan s"  OR " SQL+ then
    held if b plan PLAN-CONDITION ! then
    plan b fb recurse plan s" )" SQL+ ;
 
 \ Appends `(NOT ` when the operator is the negative one.
-: NEGATED+ ( ^plan n str -- bool )
-   {: plan node:n negative:str :}
-   plan node negative INFIX-IS?
+: NEGATED+ ( ^plan n n -- bool )
+   {: plan node:n negative:n :}
+   plan TREE node negative OP?
    dup if plan s" (NOT " SQL+ then ;
 
 \ +NATIVE into the statement: operand e of form fe in class c beside native
@@ -835,7 +838,7 @@ defer +IS-BOUND ( ^plan ^binding -- )
 \ class c, y the native shape.
 : IN-MEMBERS+ ( ^plan n ^form n n -- )
    {: plan node:n f:^ c:n y:n :} plan TREE {: state :}
-   plan node s" NOT IN" NEGATED+ {: negated:bool :}
+   plan node OP-NOT-IN NEGATED+ {: negated:bool :}
    state node NODE-A@ {: a:n :} f 0 ARG-FORM {: fa:^ :}
    state node NODE-B@ {: list:n :}
    plan s" (" SQL+
@@ -856,7 +859,7 @@ defer +IS-BOUND ( ^plan ^binding -- )
       plan node f c y IN-MEMBERS+ exit
    then
    plan s" (" SQL+ plan c y state node NODE-A@ f 0 ARG-FORM NATIVE+
-   plan node s" NOT IN" INFIX-IS? if plan s"  NOT" SQL+ then
+   state node OP-NOT-IN OP? if plan s"  NOT" SQL+ then
    plan s"  IN (" SQL+
    state node NODE-B@ {: list:n :}
    1 list begin dup 0<> while
@@ -873,7 +876,7 @@ defer +IS-BOUND ( ^plan ^binding -- )
    {: plan node:n f:^ :}
    plan node IRI-IN-VAR {: k:^ :}
    k NULL-PTR = if false exit then
-   plan node s" NOT IN" INFIX-IS? {: negated:bool :}
+   plan TREE node OP-NOT-IN OP? {: negated:bool :}
    negated 0= plan node CONDITION? and if
       plan node f 0 NATIVE-IN+ true exit
    then
@@ -885,7 +888,7 @@ defer +IS-BOUND ( ^plan ^binding -- )
    {: plan node:n f:^ :} plan TREE {: state :}
    state node IRI-LIST? 0= if false exit then
    plan s" (" SQL+ plan state node NODE-A@ f 0 ARG-FORM TERM-OF+
-   plan node s" NOT IN" INFIX-IS?
+   state node OP-NOT-IN OP?
    if plan s"  NOT IN (" SQL+ else plan s"  IN (" SQL+ then
    plan state node NODE-B@ f 1 EXPRESSIONS+ plan s" ))" SQL+ true ;
 
@@ -899,7 +902,7 @@ defer +IS-BOUND ( ^plan ^binding -- )
    then
    plan node f +IRI-IN if exit then
    plan node f +TERM-IN if exit then
-   plan node s" NOT IN" NEGATED+ {: negated:bool :}
+   plan node OP-NOT-IN NEGATED+ {: negated:bool :}
    plan s" sparql.in(" SQL+
    plan state node NODE-A@ f 0 ARG-FORM TERM-OF+
    plan s" ,ARRAY[" SQL+
@@ -939,7 +942,7 @@ defer +IS-BOUND ( ^plan ^binding -- )
    state a NODE-K N-IRI <> state b NODE-K N-IRI <> and
    if false exit then
    plan s" (" SQL+ plan a f 0 ARG-FORM TERM-OF+
-   plan node s" !=" INFIX-IS?
+   state node OP-NE OP?
    if plan s"  <> " SQL+ else plan s"  = " SQL+ then
    plan b f 1 ARG-FORM TERM-OF+ plan s" )" SQL+ true ;
 
@@ -948,15 +951,15 @@ defer +IS-BOUND ( ^plan ^binding -- )
    plan node f +DATATYPE-EQUAL if exit then
    plan node f PAIR-CLASS {: c:n :}
    c 0<> if
-      plan node s" !=" INFIX-IS? if s" <>" else s" =" then {: op:str :}
+      state node OP-NE OP? if s" <>" else s" =" then {: op:str :}
       plan node f c op false NATIVE-PAIR+ exit
    then
    plan node KEYED-UNEQUAL {: k:^ x:n :}
    k NULL-PTR <> if plan plan PLAN-OUT @ k x +KEYED-UNEQUAL exit then
    plan node state node NODE-A@ state node NODE-B@
-   plan node s" !=" INFIX-IS? +IRI-EQUAL if exit then
+   state node OP-NE OP? +IRI-EQUAL if exit then
    plan node f +TERM-EQUAL if exit then
-   plan node s" !=" NEGATED+ {: negated:bool :}
+   plan node OP-NE NEGATED+ {: negated:bool :}
    plan s" sparql.equal(" SQL+ plan node f OPERANDS+
    negated if plan s" )" SQL+ then ;
 
@@ -967,25 +970,23 @@ defer +IS-BOUND ( ^plan ^binding -- )
       plan node f c plan TREE node TEXT$ true NATIVE-PAIR+ exit
    then
    plan s" sparql.relation('" SQL+
-   plan node s" <" INFIX-IS? if plan s" <" SQL+ then
-   plan node s" <=" INFIX-IS? if plan s" <=" SQL+ then
-   plan node s" >" INFIX-IS? if plan s" >" SQL+ then
-   plan node s" >=" INFIX-IS? if plan s" >=" SQL+ then
+   plan TREE node NODE-OP@ {: op:n :}
+   op OP-LT = if plan s" <" SQL+ then
+   op OP-LE = if plan s" <=" SQL+ then
+   op OP-GT = if plan s" >" SQL+ then
+   op OP-GE = if plan s" >=" SQL+ then
    plan s" '," SQL+ plan node f OPERANDS+ ;
-
-: EITHER? ( ^plan n str str -- bool )
-   {: plan node:n a:str b:str :}
-   plan node a INFIX-IS? plan node b INFIX-IS? or ;
 
 : ARITHMETIC? ( ^plan n -- bool )
    {: plan node:n :}
-   plan node s" +" s" -" EITHER? plan node s" *" s" /" EITHER? or ;
+   plan TREE node NODE-OP@ {: op:n :} op OP-ADD >= op OP-DIVIDE <= and ;
 
 : BINARY-TEST+ ( ^plan n ^form -- )
    {: plan node:n f:^ :}
-   plan node s" &&" s" ||" EITHER? if plan node f LOGICAL+ exit then
-   plan node s" IN" s" NOT IN" EITHER? if plan node f IN+ exit then
-   plan node s" =" s" !=" EITHER? if plan node f EQUAL+ exit then
+   plan TREE node NODE-OP@ {: op:n :}
+   op OP-OR >= op OP-AND <= and if plan node f LOGICAL+ exit then
+   op OP-IN >= op OP-NOT-IN <= and if plan node f IN+ exit then
+   op OP-EQ >= op OP-NE <= and if plan node f EQUAL+ exit then
    plan node f ORDERED+ ;
 
 : BINARY-TERM+ ( ^plan n ^form -- )
@@ -1002,28 +1003,28 @@ defer +IS-BOUND ( ^plan ^binding -- )
 : SIGN+ ( ^plan n ^form -- )
    {: plan node:n f:^ :}
    plan s" sparql.arithmetic(" SQL+
-   plan node s" +" INFIX-IS? if plan s" 'u+'," SQL+ else plan s" 'u-'," SQL+ then
+   plan TREE node OP-POSITIVE OP?
+   if plan s" 'u+'," SQL+ else plan s" 'u-'," SQL+ then
    plan s" NULL::jsonb," SQL+
    plan plan TREE node NODE-A@ f 0 ARG-FORM TERM-OF+ plan s" )" SQL+ ;
 
 : COMPARISON? ( ^plan n -- bool )
    {: plan e:n :}
-   plan e s" =" s" !=" EITHER? plan e s" <" s" <=" EITHER? or
-   plan e s" >" s" >=" EITHER? or ;
+   plan TREE e NODE-OP@ {: op:n :} op OP-EQ >= op OP-GE <= and ;
 
 \ Whether e is a call or operator SQL NULL wherever an argument is: IN and
 \ NOT IN only on the left and with a list, as sparql.in of none is false.
 : USE? ( ^plan n -- bool )
    {: plan e:n :} plan TREE {: state :}
-   state e NODE-K {: k:n :}
+   state e NODE-K {: k:n :} state e NODE-OP@ {: op:n :}
    k N-CALL = if
-      state e s" ISIRI ISURI ISBLANK ISLITERAL ISNUMERIC DATATYPE LANG"
-      CALL-IN?
-      state e s" STR SAMETERM CONTAINS STRSTARTS STRENDS LCASE UCASE CONCAT"
-      CALL-IN? or exit
+      op OP-SAMETERM >= op OP-ISNUMERIC <= and
+      op OP-DATATYPE = or op OP-LANG = or op OP-STR = or
+      op OP-CONTAINS >= op OP-STRENDS <= and or
+      op OP-UCASE >= op OP-LCASE <= and or op OP-CONCAT = or exit
    then
    k N-BINARY <> if false exit then
-   plan e s" IN" s" NOT IN" EITHER? if state e NODE-B@ 0<> exit then
+   op OP-IN >= op OP-NOT-IN <= and if state e NODE-B@ 0<> exit then
    plan e COMPARISON? ;
 
 \ Whether a spread splits at USE? node e: only these writers read a variable
@@ -1033,9 +1034,11 @@ defer +IS-BOUND ( ^plan ^binding -- )
    {: plan e:n :} plan TREE {: state :}
    plan e USE? 0= if false exit then
    state e NODE-K N-CALL <> if true exit then
-   state e s" ISIRI ISURI ISBLANK ISLITERAL ISNUMERIC DATATYPE LANG" CALL-IN?
-   state e s" CONTAINS STRSTARTS STRENDS SAMETERM" CALL-IN? or
-   state e s" STR" CALL-IS? plan STRING-ROOT 0< 0= and or ;
+   state e NODE-OP@ {: op:n :}
+   op OP-SAMETERM >= op OP-ISNUMERIC <= and
+   op OP-DATATYPE = or op OP-LANG = or
+   op OP-CONTAINS >= op OP-STRENDS <= and or
+   op OP-STR = plan STRING-ROOT 0< 0= and or ;
 
 \ v, the variable found so far (-1 none, -2 several), after finding w.
 : ONE-OF ( n n -- n )
@@ -1173,14 +1176,15 @@ defer +IS-BOUND ( ^plan ^binding -- )
 : BOOLEAN-CALL? ( ^plan n -- bool )
    {: plan call:n :}
    plan TREE call EXISTS-CALL? if true exit then
-   plan TREE call
-      s" BOUND CONTAINS STRSTARTS STRENDS LANGMATCHES REGEX ISIRI ISURI ISBLANK ISLITERAL ISNUMERIC SAMETERM"
-      CALL-IN? ;
+   plan TREE call NODE-OP@ {: op:n :}
+   op OP-LANGMATCHES = op OP-BOUND = or
+   op OP-CONTAINS >= op OP-STRENDS <= and or
+   op OP-SAMETERM >= op OP-REGEX <= and or ;
 
 : BOOLEAN? ( ^plan n -- bool )
    {: plan node:n :}
    plan TREE node NODE-K case
-      N-UNARY of plan node s" !" INFIX-IS? exit endof
+      N-UNARY of plan TREE node OP-NOT OP? exit endof
       N-BINARY of plan node ARITHMETIC? 0= exit endof
       N-CALL of plan node BOOLEAN-CALL? exit endof
    endcase false ;
@@ -1322,7 +1326,7 @@ defer +IS-BOUND ( ^plan ^binding -- )
    {: plan e:n :} plan TREE {: state :}
    state e NODE-K N-CALL = if
       state e EXISTS-CALL? state e AGGREGATE? or if NULL-PTR exit then
-      state e s" COALESCE" CALL-IS? if
+      state e OP-COALESCE OP? if
          plan WORK-AL state e SPLICED-COUNT [type] ^form VEC:NEW
          {: fs:^ :} plan e fs 0 +SPLICED-FORMS drop fs exit
       then
@@ -1340,7 +1344,7 @@ defer +IS-BOUND ( ^plan ^binding -- )
    {: plan e:n :}
    plan TREE e NODE-K N-CALL = if true exit then
    plan TREE e NODE-K N-BINARY = 0= if false exit then
-   plan e s" IN" s" NOT IN" EITHER? ;
+   plan TREE e NODE-OP@ {: op:n :} op OP-IN >= op OP-NOT-IN <= and ;
 
 \ f, e's form in the work arena, holding its operands': an operator's
 \ are decided before f is made, so a deep nest of them holds nothing on
@@ -1364,7 +1368,8 @@ defer +IS-BOUND ( ^plan ^binding -- )
 : ARGS-NULL? ( ^plan n ^form -- bool )
    {: plan e:n f:^ :}
    plan e USE? 0= if false exit then
-   plan e s" IN" s" NOT IN" EITHER? if f 0 ARG-FORM FORM-NULLS @ exit then
+   plan TREE e NODE-OP@ {: op:n :}
+   op OP-IN >= op OP-NOT-IN <= and if f 0 ARG-FORM FORM-NULLS @ exit then
    f ARG-COUNT 0 ?do
       f i ARG-FORM FORM-NULLS @ if true unloop exit then
    loop false ;
@@ -1426,7 +1431,7 @@ defer +IS-BOUND ( ^plan ^binding -- )
 \ not a variable's: that COALESCE coalesces its arguments' terms.
 : SPREAD-TESTED? ( ^plan n ^form -- bool )
    {: plan e:n f:^ :}
-   plan TREE e s" COALESCE" CALL-IS? 0= if false exit then
+   plan TREE e OP-COALESCE OP? 0= if false exit then
    plan e CHOICES {: limit:n start:n :}
    limit 1- start ?do
       f i ARG-FORM {: c:^ :}
@@ -1496,21 +1501,22 @@ defer +IS-BOUND ( ^plan ^binding -- )
 \ The shape and text of a call other than EXISTS or an aggregate.
 : CALL-FORM ( ^plan n ^form -- )
    {: plan e:n f:^ :} plan TREE {: state :}
-   state e s" IF COALESCE" CALL-IN? if
+   state e NODE-OP@ {: op:n :}
+   op OP-COALESCE >= op OP-IF <= and if
       plan e f STATIC-CHOICE {: k:n :}
       k 0<> if f k CHOSEN-FORM else plan e f CHOICE-FORM then exit
    then
-   state e s" STR" CALL-IS? if
+   op OP-STR = if
       f 0 ARG-FORM {: a:^ :}
       a FORM-ROOTS @ NULL-PTR <> plan a FORM-SHAPE @ NO-BLANKS? or if
          1 f FORM-TEXT ! plan STRING-ROOT f FORM-SHAPE !
       then exit
    then
-   state e s" LCASE UCASE CONCAT" CALL-IN? if
+   op OP-UCASE >= op OP-LCASE <= and op OP-CONCAT = or if
       f ALL-TEXT? if 2 f FORM-TEXT ! plan STRING-ROOT f FORM-SHAPE ! then
       exit
    then
-   state e s" SUBSTR" CALL-IS? if plan e f SUBSTR-FORM exit then
+   op OP-SUBSTR = if plan e f SUBSTR-FORM exit then
    state e INTEGER-CAST? if plan f CAST-FORM then ;
 
 \ Arm e's form, NULL-PTR where e holds no `&&` or `||`, and its spread.
@@ -1675,7 +1681,7 @@ defer +IS-BOUND ( ^plan ^binding -- )
    plan e CHOICES {: limit:n start:n :}
    plan AL 0 [type] binding VEC:NEW {: bs:^ :}
    bs limit start - VEC:RESERVE
-   state e s" COALESCE" CALL-IS? if
+   state e OP-COALESCE OP? if
       plan e f bs 0 +SPLICED-VALUES drop bs exit
    then
    limit start ?do
@@ -1709,7 +1715,7 @@ defer +IS-BOUND ( ^plan ^binding -- )
 \ The IF's test in a rel of its own, NULL-PTR for a COALESCE.
 : IF-TEST ( ^plan n ^form -- ^rel )
    {: plan e:n f:^ :}
-   plan TREE e s" IF" CALL-IS? 0= if NULL-PTR exit then
+   plan TREE e OP-IF OP? 0= if NULL-PTR exit then
    plan PLAN-OUT @ {: out:^ :} plan NEW-SQL {: v:^ :}
    v plan PLAN-OUT ! plan plan TREE e 0 ARGUMENT@ f 0 ARG-FORM TEST-OF+
    out plan PLAN-OUT ! v ;
@@ -1747,7 +1753,7 @@ defer +IS-BOUND ( ^plan ^binding -- )
    {: plan e:n t:^ bs:^ r:n one:bool :}
    plan PLAN-OUT @ {: out:^ :} plan NEW-SQL {: v:^ :}
    v plan PLAN-OUT !
-   plan TREE e s" IF" CALL-IS? if plan t bs r +IF-ROOT
+   plan TREE e OP-IF OP? if plan t bs r +IF-ROOT
    else one if plan bs r +COALESCE-ROOT
    else plan bs r +FIRST-BOUND then then
    out plan PLAN-OUT ! v ;
@@ -1802,7 +1808,7 @@ defer +IS-BOUND ( ^plan ^binding -- )
       plan PLAN-OUT @ plan e AGGREGATE-OF AGGREGATE-SQL @ +REL exit
    then
    f FORM-TEST @ if plan e f BOOLEAN+ exit then
-   state e s" SUBSTR" CALL-IS? if plan e f SUBSTR+ exit then
+   state e OP-SUBSTR OP? if plan e f SUBSTR+ exit then
    state e INTEGER-CAST? if plan e f INTEGER+ exit then
    plan e f TEXT+ ;
 
@@ -1812,7 +1818,8 @@ defer +IS-BOUND ( ^plan ^binding -- )
    plan TREE {: state :}
    state e CONSTANT? if plan e CONSTANT-VALUE exit then
    state e NODE-K N-CALL = if
-      state e s" IF COALESCE" CALL-IN? f VALUED? and if
+      state e NODE-OP@ {: op:n :}
+      op OP-COALESCE >= op OP-IF <= and f VALUED? and if
          plan e f SELECT-VALUE exit
       then
    then
