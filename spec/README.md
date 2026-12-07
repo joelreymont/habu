@@ -885,28 +885,28 @@ the store writes what the add would.
 ## GatePool
 
 `GatePool.tla` models the gate pool (`test/gate-pool.f`): children its caller
-starts with no limit on how many run, and GT-POOL-DRAIN waiting for every
-one. A child moves STARTING (scratch made, then the spawn and the reaper) ->
-LIVE -> EXITED, when a step sees its exit watch -> DRAINING, its output read
--> RETIRED, its scratch removed and red recorded. A start the host rejects
-retires the child red at once, its tree killed first when the process already
-runs, with no wait and no retry. Output still open after the exit is held by
-something the child left behind: DRAINING -> KILLING, whose tree kill ends it,
-then back to DRAINING. When a step or a START throws, or a step answers a
-caught signal, every child not retired -> KILLING, and its tree is killed and
-its scratch removed; such a child is never reaped. The pool moves RUNNING ->
-DRAINING -> DONE0 or DONE1, or through the kill of every child to SIGNALLED or
-THROWN. The caller starts every child before it drains, one START at a time;
-the pool's other child steps may run while it is RUNNING too, which covers
-GT-POOL-DRAIN-SOFT between groups and a caller's own GT-POOL-STEP. It proves
-that each child is retired once (RetiredOnce); that a child's scratch is removed
-only after its tree has ended (ScratchAfterTree); that GT-POOL-DRAIN returns
-only when every child is retired, exit 1 exactly when one is red
-(DrainReturns); that on a signal every tree has ended before the pool dies
-(SignalEndsTrees); and that DRAIN ends once every child's process ends
-(DrainEnds). The pool's steps and each child's process ending are weakly fair;
-what a child left behind may never end. A SIGKILL of the pool is left out. The
-bound is three children: 15,248 distinct states.
+starts with no limit on how many run, and a drain (GT-POOL-DRAIN) waiting
+for every one. A child moves STARTING (scratch made, then the spawn and the
+reaper) -> LIVE -> EXITED, when a step sees its exit watch -> DRAINING, its
+output read -> RETIRED, its scratch removed and red recorded. A start the host
+rejects retires the child red at once, its tree killed first when the process
+already runs, with no wait and no retry. Output still open after the exit is
+held by something the child left behind: DRAINING -> KILLING, whose tree kill
+ends it, then back to DRAINING. When a step or a START throws, or a step
+answers a caught signal, every child not retired -> KILLING, and its tree is
+killed and its scratch removed; such a child is never reaped. The pool moves
+RUNNING -> DRAINING -> DONE0 or DONE1, or through the kill of every child to
+SIGNALLED or THROWN. The caller starts every child before its last drain, one
+START at a time; the pool's other child steps may run while it is RUNNING too,
+which covers a drain between groups and a caller's own GT-POOL-STEP. It proves
+that each child is retired once (RetiredOnce); that a child's scratch is
+removed only after its tree has ended (ScratchAfterTree); that the last drain
+returns only when every child is retired, the caller exiting 1 exactly when one
+is red (DrainReturns); that on a signal every tree has ended before the pool
+dies (SignalEndsTrees); and that the last drain ends once every child's process
+ends (DrainEnds). The pool's steps and each child's process ending are weakly
+fair; what a child left behind may never end. A SIGKILL of the pool is left
+out. The bound is three children: 15,248 distinct states.
 
 Check it from the repository root:
 
@@ -918,9 +918,9 @@ A pass ends "Model checking completed. No error has been found."
 
 Three mutants, each a copy of `GatePool.tla` with one change, must fail: the
 scratch removed when a step sees the exit watch violates ScratchAfterTree,
-something the child left behind still running; DRAIN returning with a child
-still DRAINING violates DrainReturns; StartKill leaving the process running
-violates ScratchAfterTree.
+something the child left behind still running; the last drain returning with a
+child still DRAINING violates DrainReturns; StartKill leaving the process
+running violates ScratchAfterTree.
 
 ## PtyTarget
 

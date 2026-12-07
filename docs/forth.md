@@ -2339,8 +2339,8 @@ package FEATURE-TEST
 
 variable RUN-N
 
-: RUNNER ( ^u8 n -- )
-   2drop
+: RUNNER ( str -- )
+   drop
    1 RUN-N +! ;
 
 : INSTALL ( -- )

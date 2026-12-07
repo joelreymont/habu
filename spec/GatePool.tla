@@ -1,7 +1,7 @@
 ------------------------------ MODULE GatePool ------------------------------
 \* The gate pool (test/gate-pool.f): children its caller starts with no limit on
 \* how many run, each a process with its scratch directory, its output pipes
-\* and its exit watch, and GT-POOL-DRAIN waiting for every one.
+\* and its exit watch, and a drain (GT-POOL-DRAIN) waiting for every one.
 \*
 \* A child moves STARTING (GT-POOL-START: scratch made, then the spawn and the
 \* reaper) -> LIVE -> EXITED (a step sees the exit watch) -> DRAINING
@@ -15,15 +15,15 @@
 \* (GT-POOL-SIGNAL-DIE), every child not retired -> KILLING, and
 \* GT-POOL-KILL-ALL kills each tree and removes its scratch; such a child is never reaped.
 \*
-\* The pool moves RUNNING -> DRAINING (the caller's GT-POOL-DRAIN) -> DONE0
-\* or DONE1 (red children: exit 1), or through ENDING, the kill of every child,
-\* to SIGNALLED or THROWN. The caller starts every child before it drains, one
-\* START at a time. Child steps other than a START's run inside GT-POOL-STEP,
-\* which answers a pending signal first; the model lets them run while the
-\* pool is RUNNING too, which covers GT-POOL-DRAIN-SOFT between groups and a
-\* caller's own GT-POOL-STEP. A signal arrives at any time and a step may
-\* throw at any time; a SIGKILL of the pool is left out, as the code leaves
-\* its children to their reapers.
+\* The pool moves RUNNING -> DRAINING (the caller's last drain) -> DONE0 or
+\* DONE1 (red children: the caller exits 1), or through ENDING, the kill of
+\* every child, to SIGNALLED or THROWN. The caller starts every child before
+\* its last drain, one START at a time. Child steps other than a START's run
+\* inside GT-POOL-STEP, which answers a pending signal first; the model lets
+\* them run while the pool is RUNNING too, which covers a drain between groups
+\* and a caller's own GT-POOL-STEP. A signal arrives at any time and a step may
+\* throw at any time; a SIGKILL of the pool is left out, as the code leaves its
+\* children to their reapers.
 EXTENDS Naturals
 
 \* N children: three let one child retire red, one be held open after its exit
@@ -88,7 +88,8 @@ CallDrain ==
     /\ pool' = "draining"
     /\ UNCHANGED <<child, proc, left, scratch, retires, red, cause, sig>>
 
-\* GT-POOL-DRAIN returns once every child has retired, exit 1 for a red one.
+\* The last drain returns once every child has retired; the caller then exits 1
+\* for a red one.
 Return ==
     /\ pool = "draining"
     /\ \A c \in Children : child[c] = "retired"

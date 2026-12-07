@@ -74,10 +74,6 @@ package STDLIB-GATE
    SUITE-ENV
    PRODUCT-SPAWN$ label GT-POOL-START ;
 
-: SUITE-HB-RUN-STDIN ( str str -- ) {: in:str label:str :}
-   SUITE-ENV
-   PRODUCT-SPAWN$ label in GT-POOL-START-STDIN ;
-
 \ The entry guard walks the load graph LOAD-GRAPH:READ read and rejects the
 \ registry before anything starts: this hook runs outside the catch around the
 \ suites.
@@ -91,7 +87,7 @@ package STDLIB-GATE
    GT-POOL-RESET ;
 
 : SUITE-DRAIN ( -- )
-   GT-POOL-DRAIN-SOFT ;
+   GT-POOL-DRAIN ;
 
 \ The pool drains softly between groups, so every suite runs whatever went red
 \ before it; the red set is reported once here, with exit codes, and decides the
@@ -113,8 +109,7 @@ package STDLIB-GATE
    [: SUITE-DRAIN ;] TEST:DRAIN!
    [: SUITE-ARGS-BEGIN ;] TEST:ARGS-BEGIN!
    [: SUITE-ARG+ ;] TEST:ARG+!
-   [: SUITE-HB-RUN ;] TEST:RUNNER!
-   [: SUITE-HB-RUN-STDIN ;] TEST:STDIN-RUNNER! ;
+   [: SUITE-HB-RUN ;] TEST:RUNNER! ;
 
 public
 

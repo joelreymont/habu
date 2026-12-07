@@ -1,12 +1,13 @@
 \ gate-pool.f - checked process pool for native tests.
 \
-\ A caller starts children - each an executable spawned with the argv and
-\ environment it prepared (GT-POOL-START, GT-POOL-START-STDIN) - and
-\ GT-POOL-DRAIN waits for every one: a red child's report, then exit 1. A child
-\ starts when its caller starts it, beside every child still running: nothing
-\ counts or queues them. A start the host rejects (EMFILE, EAGAIN) makes that
-\ child red with the errno, and the pool goes on. A child's stdout and stderr go
-\ to capture files; its red line keeps the tail of each.
+\ A caller makes its root (GT-START) and starts children, each an executable
+\ spawned with the argv and environment it prepared (GT-POOL-START);
+\ GT-POOL-DRAIN waits for every one, and the caller reports the red ones
+\ (GT-POOL-RED-REPORT) and picks its exit status. A child starts when its caller
+\ starts it, beside every child still running: nothing counts or queues them. A
+\ start the host rejects (EMFILE, EAGAIN) makes that child red with the errno,
+\ and the pool goes on. A child's stdout and stderr go to capture files in the
+\ root; a red child's report prints the tail of each.
 \
 \ EVERY CHILD gets its own scratch directory as TMPDIR, which the pool
 \ removes when the child retires, whatever the child left in it; a scratch that
@@ -49,7 +50,6 @@
 \ HB_SOCK_TMP counts from 1 too, and a root killed before its cleanup leaves
 \ its own - moves on to `<seq>-1`, `<seq>-2`, up to GT-POOL-SOCK-TRIES.
 
-require src/core/exit-status.f
 require src/lib/string.f
 require src/lib/fmt.f
 require src/lib/fs-mutate.f
@@ -85,7 +85,6 @@ $1000 constant GT-POOL-CHUNK-CAP
 create GT-POOL-CHUNK GT-POOL-CHUNK-CAP allot
 create GT-POOL-NUM-BUF GT-POOL-NUM-CAP allot
 create GT-POOL-NAME-BUF GT-POOL-NAME-CAP allot
-create GT-POOL-FALLBACK-BUF PATH-CAP allot
 create GT-POOL-SOCK-ROOT-BUF PATH-CAP allot
 create GT-POOL-RED-PATH-BUF PATH-CAP allot
 create GT-POOL-RED-DIR-BUF PATH-CAP allot
@@ -126,7 +125,6 @@ variable GT-POOL-NAME-U
 variable GT-POOL-WR
 variable GT-POOL-WR-OFF
 variable GT-POOL-RED-PATH-U
-variable GT-POOL-FALLBACK-U
 variable GT-POOL-RED-DIR-U
 variable GT-POOL-DEATH-RD
 variable GT-POOL-DEATH-WR
@@ -945,22 +943,21 @@ false GT-POOL-CATCHING !
    then
    w negate s" process watch" idx GT-POOL-START-FAIL ;
 
-: GT-POOL-LAUNCH ( idx str fd -- idx str fd ) {: idx:idx path:str stdin:fd :}
+: GT-POOL-LAUNCH ( idx str -- idx str ) {: idx:idx path:str :}
    path PROC-ARGV-PREPARE {: pathz:^ argv:^ :}
    PROC-ENV-PREPARE {: envp:^ :}
    pathz dup ZLEN >str PROCESS:NEW PROCESS:HERMETIC
    argv PROCESS:ARGV
    envp PROCESS:ENVP
-   stdin FD>N 0 >= if 0 >FD stdin PROCESS:FD then
    1 >FD idx GT-POOL-OUT-W-PTR @ PROCESS:FD
    2 >FD idx GT-POOL-ERR-W-PTR @ PROCESS:FD
    PROCESS:SPAWN idx GT-POOL-PID-PTR !
-   idx path stdin ;
+   idx path ;
 
-: GT-POOL-SPAWN-FD ( idx str fd -- ) {: idx:idx path:str stdin:fd :}
+: GT-POOL-SPAWN ( idx str -- ) {: idx:idx path:str :}
    path PROC-ARGV-CHECK-PATH
-   idx path stdin [: GT-POOL-LAUNCH ;] catch {: code:n :}
-   drop drop drop
+   idx path [: GT-POOL-LAUNCH ;] catch {: code:n :}
+   drop drop
    code 0<> if
       idx path GT-POOL-SPAWN-FAIL.
       PROC-ARGV-ENV-RESET
@@ -970,9 +967,6 @@ false GT-POOL-CATCHING !
    idx GT-POOL-WATCH-OPEN
    idx GT-POOL-CLOSE-WRITES
    idx GT-POOL-ARM-SPAWN-REAPER ;
-
-: GT-POOL-SPAWN ( idx str -- )
-   -1 >FD GT-POOL-SPAWN-FD ;
 
 : GT-POOL-STREAM-FILE-FD-PTR ( idx n -- ^fd ) {: idx:idx stream:n :}
    stream 0= if idx GT-POOL-OUT-FD-PTR exit then
@@ -1006,34 +1000,9 @@ false GT-POOL-CATCHING !
    d STR:DATA buf d STR:LEN BYTE-COPY d STR:LEN up !
    buf up @ >str ;
 
-\ Suite-less pool users get one capture directory so parallel runs sharing
-\ TMPDIR cannot clobber each other's capture files.
-: GT-POOL-FALLBACK-ROOT$ ( -- str )
-   s" hb-pool" GT-POOL-FALLBACK-BUF GT-POOL-FALLBACK-U
-   GT-POOL-TEMP-DIR$ ;
-
-: GT-POOL-CAPTURE-ROOT$ ( -- str )
-   GT-ROOT-U @ 0 > if GT-ROOT exit then
-   GT-POOL-FALLBACK-ROOT$ ;
-
-\ The fallback root belongs to the process, not to one pool: every pool a
-\ suite-less user runs captures into the same directory until a drain removes
-\ it. A suite's root is the runner's, so this exits when there is one. Clearing
-\ the memo is what lets a later pool in the same process capture again: it
-\ makes a fresh root, where a stale memo would open the captures under a
-\ removed directory (E-FS-OPEN).
-: GT-POOL-FALLBACK-REMOVE ( -- )
-   GT-ROOT-U @ 0 > if exit then
-   GT-POOL-FALLBACK-U @ 0 <= if exit then
-   GT-POOL-FALLBACK-BUF GT-POOL-FALLBACK-U @ >str FS:EXISTS? if
-      GT-POOL-FALLBACK-BUF GT-POOL-FALLBACK-U @ >str FS:REMOVE-TREE
-   then
-   0 GT-POOL-FALLBACK-U ! ;
-
 : GT-POOL-CAPTURE-PATH! ( idx n -- ) {: idx:idx stream:n :}
-   GT-POOL-CAPTURE-ROOT$
    idx GT-POOL-SEQ-PTR @ stream GT-POOL-STREAM-SUFFIX$ GT-POOL-CAPTURE-NAME
-   idx stream GT-POOL-STREAM-PATH-BUF FS:JOIN-PATH
+   idx stream GT-POOL-STREAM-PATH-BUF GT-PATH
    idx stream GT-POOL-STREAM-PATH-U-PTR ! ;
 
 : GT-POOL-CAPTURE-OPEN-FD ( str idx -- fd ) {: ps:str idx:idx :}
@@ -1131,9 +1100,8 @@ false GT-POOL-CATCHING !
 : GT-POOL-CHILD-TMP! ( idx -- ) {: idx:idx :}
    idx GT-POOL-CHILD-SOCK!
    GT-POOL-ENV-TMPDIR-OWN? if 0 idx GT-POOL-TMP-PATH-U-PTR ! exit then
-   GT-POOL-CAPTURE-ROOT$
    idx GT-POOL-SEQ-PTR @ s" -tmp" GT-POOL-CAPTURE-NAME
-   idx GT-POOL-TMP-PATH-BUF FS:JOIN-PATH idx GT-POOL-TMP-PATH-U-PTR !
+   idx GT-POOL-TMP-PATH-BUF GT-PATH idx GT-POOL-TMP-PATH-U-PTR !
    idx GT-POOL-TMP$ FS:MAKE-DIRS
    s" TMPDIR" idx GT-POOL-TMP$ PROC-ENV-SET ;
 
@@ -1191,7 +1159,7 @@ false GT-POOL-CATCHING !
 : GT-POOL-RED-LABEL$ ( n -- str ) {: i:n :}
    i GT-POOL-RED-LABEL-BUF i GT-POOL-RED-LABEL-U-PTR @ >str ;
 
-\ A red test's captures move here, out of the capture root the cleanup removes;
+\ A red test's captures move here, out of the root the cleanup removes;
 \ nothing registers this directory for cleanup, so the logs outlive the process.
 : GT-POOL-RED-DIR$ ( -- str )
    s" habu-red" GT-POOL-RED-DIR-BUF GT-POOL-RED-DIR-U
@@ -1207,9 +1175,9 @@ false GT-POOL-CATCHING !
    stream 1+ idx GT-POOL-MOVED-PTR ! ;
 
 \ A moved capture lies in the red directory, whose path its move memoised; an
-\ unmoved one lies in the capture root, which the cleanup removes after this.
+\ unmoved one lies in GT-ROOT, which the cleanup removes after this.
 : GT-POOL-RED-STREAM$ ( n n -- str ) {: i:n stream:n :}
-   stream i GT-POOL-RED-MOVED-PTR @ < if GT-POOL-RED-DIR$ else GT-POOL-CAPTURE-ROOT$ then
+   stream i GT-POOL-RED-MOVED-PTR @ < if GT-POOL-RED-DIR$ else GT-ROOT then
    i GT-POOL-RED-SEQ-PTR @ stream GT-POOL-STREAM-SUFFIX$ GT-POOL-CAPTURE-NAME
    GT-POOL-RED-PATH-BUF FS:JOIN-PATH GT-POOL-RED-PATH-U !
    GT-POOL-RED-PATH-BUF GT-POOL-RED-PATH-U @ >str ;
@@ -1245,13 +1213,6 @@ false GT-POOL-CATCHING !
    GT-POOL-RED#
    GT-POOL-REDS-VEC VEC:PUSH drop
    idx GT-POOL-RED-STORE ;
-
-: GT-POOL-RED-FIND-SEQ ( n -- n ) {: seq:n :}
-   0 begin dup GT-POOL-RED# < while
-      dup GT-POOL-RED-SEQ-PTR @ seq = if exit then
-      1+
-   repeat drop
-   -1 ;
 
 : GT-POOL-RED-REAPER-LINE ( n -- ) {: i:n :}
    i GT-POOL-RED-REAPER-FAULT-PTR @ 0= if exit then
@@ -1304,33 +1265,6 @@ false GT-POOL-CATCHING !
    label idx GT-POOL-OPEN-CHILD
    idx GT-POOL-CHILD-TMP!
    idx path GT-POOL-SPAWN ;
-
-\ Up to 4096 bytes go into the new pipe in one write, which cannot block: Linux
-\ makes a pipe at least that big. The write end closes before a fork copies it.
-4096 constant GT-POOL-STDIN-CAP
-
-: GT-POOL-FEED-STDIN ( fd str -- ) {: w:fd bytes:str :}
-   bytes STR:LEN GT-POOL-STDIN-CAP > if E-TBL-BOUNDS GT-POOL-THROW then
-   bytes STR:LEN 0 > if
-      w FD>N bytes write bytes STR:LEN <> if
-         E-PROC-OUTPUT GT-POOL-THROW
-      then
-   then
-   w FD>N close ;
-
-: GT-POOL-SPAWN-STDIN ( idx str fd -- ) {: idx:idx path:str r:fd :}
-   [: idx path r GT-POOL-SPAWN-FD ;] catch {: code:n :}
-   r FD>N close
-   code 0<> if code throw then ;
-
-: GT-POOL-START-STDIN-CHILD ( str str str idx -- )
-   {: path:str label:str bytes:str idx :}
-   label idx GT-POOL-OPEN-CHILD
-   idx GT-POOL-CHILD-TMP!
-   idx GT-POOL-PIPE {: r:fd w:fd :}
-   r FD:FD-CLOEXEC!
-   w bytes GT-POOL-FEED-STDIN
-   idx path r GT-POOL-SPAWN-STDIN ;
 
 \ An entry runs from 0 to GT-POOL-N * GT-POOL-FDS - 1; nothing checks it.
 : GT-POOL-PFD-SLOT ( idx -- ^FD:pollfd )
@@ -1620,7 +1554,7 @@ variable GT-POOL-SCAN-AT
 \ ending. The registry goes with the report: the exit hook's retry would throw
 \ at the same entry and name it a second time.
 : GT-POOL-CLEANUP ( -- )
-   [: GT-CLEANUP GT-POOL-FALLBACK-REMOVE ;] catch {: code:n :}
+   [: GT-CLEANUP ;] catch {: code:n :}
    code 0= if exit then
    s" test pool: cleanup threw " type code GT-POOL-N-TYPE cr
    FS:CLEANUP-RESET ;
@@ -1695,27 +1629,7 @@ variable GT-POOL-SCAN-AT
    GT-POOL-CHILD-MAKE {: idx:idx :}
    [: path label idx GT-POOL-START-CHILD ;] catch idx GT-POOL-STARTED ;
 
-: GT-POOL-START-STDIN ( str str str -- )
-   {: path:str label:str bytes:str :}
-   GT-POOL-CHILD-MAKE {: idx:idx :}
-   [: path label bytes idx GT-POOL-START-STDIN-CHILD ;] catch
-   idx GT-POOL-STARTED ;
-
-: GT-POOL-DRAIN-SOFT ( -- )
+: GT-POOL-DRAIN ( -- )
    begin GT-POOL-LIVE @ 0 > while
       GT-POOL-STEP
    repeat ;
-
-\ The die ends the process, so the cleanup runs in front of it or the pool root
-\ outlives every red run.
-: GT-POOL-RED-DIE ( -- )
-   GT-POOL-RED-REPORT
-   GT-POOL-CLEANUP
-   s" test pool failed" EXIT-STATUS:FAILURE die ;
-
-\ Green path: every child has retired and nothing reads the captures after this,
-\ so the suite-less user's root goes here.
-: GT-POOL-DRAIN ( -- )
-   GT-POOL-DRAIN-SOFT
-   GT-POOL-RED# 0 > if GT-POOL-RED-DIE then
-   GT-POOL-FALLBACK-REMOVE ;

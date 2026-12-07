@@ -1,7 +1,6 @@
 \ suite.f - package TEST: suite, group and test registration and the run loop.
-\ A project adapter installs the hooks (SETUP! through
-\ STDIN-RUNNER!); fixture helper words belong in a private package, not
-\ global stemmed names.
+\ A project adapter installs the hooks (SETUP! through RUNNER!); fixture helper
+\ words belong in a private package, not global stemmed names.
 \ STORAGE CLASS. PROCESS-WIDE: the tests, group table, argument buffer and
 \ hooks are one per process; one task registers and runs a suite.
 
@@ -15,22 +14,16 @@ require src/lib/vector.f
 package TEST
 
 128 constant NAME-CAP
-1024 constant STDIN-CAP
 0 constant GROUP-PARALLEL
 1 constant GROUP-SEQUENTIAL
-0 constant ITEM-FILE
-1 constant ITEM-STDIN
 
 STRUCTURE item DERIVE addr
    BUFFER name NAME-CAP
    FIELD name-u n
-   FIELD kind n
    FIELD group n
    FIELD arg-off n
    FIELD arg-count n
    FIELD preload-count n
-   BUFFER input STDIN-CAP
-   FIELD input-u n
    FIELD chosen bool
 ;STRUCTURE
 
@@ -61,7 +54,6 @@ defer DRAIN ( -- )
 defer ARGS-BEGIN ( -- )
 defer ARG+ ( str -- )
 defer RUNNER ( str -- )
-defer STDIN-RUNNER ( str str -- )
 
 : TRUE ( -- bool )
    0 0= ;
@@ -74,9 +66,6 @@ defer STDIN-RUNNER ( str str -- )
 
 : RUN-MISSING ( str -- )
    drop E-FS-OPEN throw ;
-
-: STDIN-RUN-MISSING ( str str -- )
-   drop drop E-FS-OPEN throw ;
 
 : CAP-CHECK ( n n -- ) {: u:n cap:n :}
    u 0 < if E-STR-BOUNDS throw then
@@ -114,9 +103,6 @@ defer STDIN-RUNNER ( str str -- )
 : ITEM-NAME-BUF ( n -- ^u8 )
    ITEM-REC ITEM-NAME SPAN:$ STR:DATA ;
 
-: ITEM-STDIN-BUF ( n -- ^u8 )
-   ITEM-REC ITEM-INPUT SPAN:$ STR:DATA ;
-
 : GROUP-NAME-BUF ( n -- ^u8 )
    GROUP-REC GROUP-NAME SPAN:$ STR:DATA ;
 
@@ -130,11 +116,6 @@ defer STDIN-RUNNER ( str str -- )
    s STR:DATA id GROUP-NAME-BUF s STR:LEN BYTE-COPY
    s STR:LEN id GROUP-REC GROUP-NAME-U ! ;
 
-: ITEM-STDIN! ( str n -- ) {: s:str id:n :}
-   s STR:LEN STDIN-CAP CAP-CHECK
-   s STR:DATA id ITEM-STDIN-BUF s STR:LEN BYTE-COPY
-   s STR:LEN id ITEM-REC ITEM-INPUT-U ! ;
-
 : ITEM-NAME$ ( n -- str ) {: id:n :}
    id ITEM-NAME-BUF
    id ITEM-REC ITEM-NAME-U @ >str ;
@@ -143,15 +124,8 @@ defer STDIN-RUNNER ( str str -- )
    id GROUP-NAME-BUF
    id GROUP-REC GROUP-NAME-U @ >str ;
 
-: ITEM-STDIN$ ( n -- str ) {: id:n :}
-   id ITEM-STDIN-BUF
-   id ITEM-REC ITEM-INPUT-U @ >str ;
-
 : ITEM-GROUP@ ( n -- n )
    ITEM-REC ITEM-GROUP @ ;
-
-: ITEM-KIND@ ( n -- n )
-   ITEM-REC ITEM-KIND @ ;
 
 : ITEM-ARG-OFF@ ( n -- n )
    ITEM-REC ITEM-ARG-OFF @ ;
@@ -173,13 +147,12 @@ defer STDIN-RUNNER ( str str -- )
    parse-name dup STR:LEN 0= if drop E-STR-BOUNDS throw then ;
 
 : RESERVED-NAME? ( str -- bool ) {: s:str :}
-   s s" GROUP"       STR:=CI
-   s s" SUITE"       STR:=CI or
-   s s" SUITE-STDIN" STR:=CI or
-   s s" ;GROUP"      STR:=CI or
-   s s" ;SUITE"      STR:=CI or
-   s s" SEQ"         STR:=CI or
-   s s" PARA"        STR:=CI or ;
+   s s" GROUP"  STR:=CI
+   s s" SUITE"  STR:=CI or
+   s s" ;GROUP" STR:=CI or
+   s s" ;SUITE" STR:=CI or
+   s s" SEQ"    STR:=CI or
+   s s" PARA"   STR:=CI or ;
 
 : MODE-OF ( str -- n ) {: s:str :}
    s s" SEQ"  STR:=CI if GROUP-SEQUENTIAL else
@@ -210,10 +183,9 @@ defer STDIN-RUNNER ( str str -- )
 \ SEQ/PARA are absent on purpose — they are mode tokens, reserved only as names.
 : ITEM-KEYWORD? ( str -- bool )
    UNQUALIFIED {: s:str :}
-   s s" SUITE"          STR:=CI
-   s s" SUITE-STDIN"    STR:=CI or
-   s s" GROUP"          STR:=CI or
-   s s" ;GROUP"         STR:=CI or ;
+   s s" SUITE"  STR:=CI
+   s s" GROUP"  STR:=CI or
+   s s" ;GROUP" STR:=CI or ;
 
 : ITEM-ALLOC ( -- n )
    ITEM-COUNT
@@ -301,12 +273,10 @@ defer STDIN-RUNNER ( str str -- )
       parse-name id ARG-TOKEN
    repeat ;
 
-: ITEM-ADD ( n str str -- ) {: kind:n name:str inptr:str :}
+: ITEM-ADD ( str -- ) {: name:str :}
    ITEM-ALLOC {: id:n :}
    name id ITEM-NAME!
-   kind id ITEM-REC ITEM-KIND !
    GROUP-CUR @ id ITEM-REC ITEM-GROUP !
-   inptr id ITEM-STDIN!
    TRUE 0= id ITEM-REC ITEM-CHOSEN !
    id ITEM-ARGS-BEGIN
    id PARSE-ARGS ;
@@ -326,19 +296,6 @@ defer STDIN-RUNNER ( str str -- )
    id ITEM-ARGS-FEED
    id ITEM-NAME$ RUNNER ;
 
-: ITEM-RUN-STDIN ( n -- ) {: id:n :}
-   ARGS-BEGIN
-   id ITEM-ARGS-FEED
-   id ITEM-STDIN$ id ITEM-NAME$ STDIN-RUNNER ;
-
-: ITEM-DISPATCH ( n -- ) {: id:n :}
-   id ITEM-KIND@
-   case
-      ITEM-FILE of id ITEM-RUN-FILE endof
-      ITEM-STDIN of id ITEM-RUN-STDIN endof
-      E-TBL-FIELD throw
-   endcase ;
-
 : GROUP-HEADER? ( n -- bool ) {: gid:n :}
    gid LAST-GROUP @ <> ;
 
@@ -354,7 +311,7 @@ defer STDIN-RUNNER ( str str -- )
 : ITEM-RUN ( n -- ) {: id:n :}
    id ITEM-GROUP@ GROUP-HEADER
    id SEQUENTIAL? if DRAIN then
-   id ITEM-DISPATCH
+   id ITEM-RUN-FILE
    ITEM-RAN @ 1+ ITEM-RAN !
    id SEQUENTIAL? if DRAIN then ;
 
@@ -398,9 +355,6 @@ EXPORT ITEM-NAME$
 : RUNNER! ( [ str -- ] -- )
    is RUNNER ;
 
-: STDIN-RUNNER! ( [ str str -- ] -- )
-   is STDIN-RUNNER ;
-
 : ITEMS-REGISTERED ( -- n )
    ITEM-COUNT ;
 
@@ -441,8 +395,7 @@ EXPORT ITEM-NAME$
    [: NOOP ;] DRAIN!
    [: NOOP ;] ARGS-BEGIN!
    [: ARG-DROP ;] ARG+!
-   [: RUN-MISSING ;] RUNNER!
-   [: STDIN-RUN-MISSING ;] STDIN-RUNNER! ;
+   [: RUN-MISSING ;] RUNNER! ;
 
 : RESET ( -- )
    ITEM-VEC 0 VEC:RESIZE
@@ -463,13 +416,7 @@ EXPORT ITEM-NAME$
    0 GROUP-CUR ! ;
 
 : SUITE ( -- )
-   REQUIRED-NAME {: name:str :}
-   ITEM-FILE name s" " ITEM-ADD ;
-
-: SUITE-STDIN ( -- )
-   REQUIRED-NAME {: name:str :}
-   REQUIRED-NAME {: inptr:str :}
-   ITEM-STDIN name inptr ITEM-ADD ;
+   REQUIRED-NAME ITEM-ADD ;
 
 : ;SUITE ( -- )
 ;
@@ -478,7 +425,6 @@ EXPORT ITEM-NAME$
 \ (docs/forth-card.md § 3).
 parses: GROUP 2
 parses-through: SUITE 1 ( ;SUITE TEST:;SUITE )
-parses-through: SUITE-STDIN 2 ( ;SUITE TEST:;SUITE )
 
 \ Called once. Offers tests to their runner in registration order between SETUP
 \ and TEARDOWN, which receives the run's throw code; RUN rethrows it. DRAIN runs
