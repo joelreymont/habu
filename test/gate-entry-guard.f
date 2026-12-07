@@ -99,6 +99,6 @@ public
    RESET
    [: ENTRY-ADD ;] TEST:VISIT-LOAD-FILES
    [: CHECK-FILE ;] TEST:VISIT-LOAD-FILES
-   ERRORS @ 0 > if E-SUITE-ROW throw then ;
+   ERRORS @ 0 > if E-SUITE-TEST throw then ;
 
 ;package

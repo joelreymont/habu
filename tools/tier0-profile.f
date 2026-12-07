@@ -126,8 +126,9 @@ public
    mode s" corpus" STR:= if
       ndict@ {: first :}
       \ prof-on indexes the dictionary as it stands: every word the workload
-      \ defines, and its top-level code, lands in `new`, so the rows are the
-      \ engine's baked compiler, checker and runtime under measurement.
+      \ defines, and its top-level code, lands in `new`, so the words it
+      \ indexes are the engine's baked compiler, checker and runtime under
+      \ measurement.
       0 prof-on
       mono-ns
       LOAD-CORPUS

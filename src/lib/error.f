@@ -708,7 +708,7 @@ generates: FAULT ( -- n )
 -4105 s" a loader word used after the file retired it: load files before `undefine` retires it" ERROR:CODE E-DISC-RETIRE
 -4200 s" a GROUP mode token is missing or not SEQ or PARA" ERROR:CODE E-SUITE-MODE
 -4201 s" a GROUP name is missing or a reserved DSL keyword" ERROR:CODE E-SUITE-NAME
--4202 s" a row's argument list ran into a row keyword or the end of input (no ;SUITE)" ERROR:CODE E-SUITE-ROW
+-4202 s" a test's argument list ran into a test keyword or the end of input (no ;SUITE)" ERROR:CODE E-SUITE-TEST
 -5700 s" a byte offset or active length outside the buffer" ERROR:CODE E-BUF-BOUNDS
 -5701 s" a zero, negative or cell-overflowing byte capacity" ERROR:CODE E-BUF-CAPACITY
 -5702 s" a buffer in the wrong state for the operation: used after it was disposed, or initialized while it is live" ERROR:CODE E-BUF-STATE

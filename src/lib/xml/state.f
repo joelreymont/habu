@@ -163,7 +163,7 @@ private
 -1 constant XML-URI
 -2 constant XMLNS-URI
 
-\ A reader token is its cursor record; only these rows cross it.
+\ A reader token is its cursor record; only these declarations cross it.
 LINEAR: MINT ( ^cursor -- XML:reader )
 LINEAR: ERASE ( XML:reader -- ^cursor )
 

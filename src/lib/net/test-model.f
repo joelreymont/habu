@@ -42,16 +42,16 @@ private
 TASK:+USER REPLY-CELL ^VEC:vector<u8>
 TASK:+USER WRITER JSON:writer
 
-: ROW ( -- ^VEC:vector<u8> ) REPLY-CELL @ ;
-: ROW$ ( -- str ) ROW VEC:BYTES ;
+: REPLY ( -- ^VEC:vector<u8> ) REPLY-CELL @ ;
+: REPLY$ ( -- str ) REPLY VEC:BYTES ;
 
 : TASK-END ( -- )
-   ROW NULL-PTR = if exit then
-   ROW VEC:DELETE  NULL-PTR REPLY-CELL ! ;
+   REPLY NULL-PTR = if exit then
+   REPLY VEC:DELETE  NULL-PTR REPLY-CELL ! ;
 
 \ The main thread has no end to release at.
 : READY ( -- )
-   ROW NULL-PTR <> if exit then
+   REPLY NULL-PTR <> if exit then
    TASK:SELF-N 0<> if ['] TASK-END TASK:SELF TASK:AT-EXIT then
    HEAP:ALLOCATOR 0 [type] u8 VEC:NEW REPLY-CELL ! ;
 
@@ -187,9 +187,9 @@ TASK:+USER WRITER JSON:writer
 : SENT ( HTTP:response [ ^VEC:vector<u8> -- ] -- )
    {: answer:HTTP:response write :}
    READY
-   ROW 0 VEC:RESIZE  ROW write execute
+   REPLY 0 VEC:RESIZE  REPLY write execute
    answer s" Content-Type" s" text/event-stream" HTTP:HEADER!
-   answer ROW$ HTTP:BODY! ;
+   answer REPLY$ HTTP:BODY! ;
 
 
 \ The header x-ratelimit-<part>-<meter> with the value.
@@ -240,14 +240,14 @@ TASK:+USER WRITER JSON:writer
 : EMBEDDINGS-REPLY ( HTTP:response JSON:value n [ ^JSON:writer -- ^JSON:writer ] -- )
    {: answer:HTTP:response body count:n vector :}
    READY
-   WRITER ROW JSON:OPEN
+   WRITER REPLY JSON:OPEN
    S\" {\qobject\q:\qlist\q," JSON:WRITE-RAW
    count vector DATA JSON:WRITE-COMMA
    body s" model" JSON:GET [: MODEL-FIELD ;] JSON:WITH-STRING
    S\" ,\qusage\q:{\qprompt_tokens\q:11,\qtotal_tokens\q:11}}" JSON:WRITE-RAW
    JSON:CLOSE
    answer s" Content-Type" s" application/json" HTTP:HEADER!
-   answer ROW$ HTTP:BODY! ;
+   answer REPLY$ HTTP:BODY! ;
 
 
 : PACKED-REPLY ( HTTP:response JSON:value n n -- )
@@ -341,12 +341,12 @@ public
 : INPUT-TOKENS! ( HTTP:response n -- )
    {: answer:HTTP:response tokens:n :}
    READY
-   WRITER ROW JSON:OPEN
+   WRITER REPLY JSON:OPEN
    S\" {\qobject\q:\qresponse.input_tokens\q,\qinput_tokens\q:" JSON:WRITE-RAW
    tokens JSON:WRITE-U s" }" JSON:WRITE-RAW
    JSON:CLOSE
    answer s" Content-Type" s" application/json" HTTP:HEADER!
-   answer ROW$ HTTP:BODY! ;
+   answer REPLY$ HTTP:BODY! ;
 
 
 \ A compaction of the request's input, the reply OpenAI gives at
@@ -355,12 +355,12 @@ public
 : COMPACTION! ( HTTP:response str -- )
    {: answer:HTTP:response items:str :}
    READY
-   WRITER ROW JSON:OPEN
+   WRITER REPLY JSON:OPEN
    S\" {\qid\q:\qcmp_1\q,\qobject\q:\qresponse.compaction\q,\qcreated_at\q:0,\qoutput\q:" JSON:WRITE-RAW
    items JSON:WRITE-RAW USAGE s" }" JSON:WRITE-RAW
    JSON:CLOSE
    answer s" Content-Type" s" application/json" HTTP:HEADER!
-   answer ROW$ HTTP:BODY! ;
+   answer REPLY$ HTTP:BODY! ;
 
 
 \ The request's embeddings: per input one vector of n dimensions, n 1 or

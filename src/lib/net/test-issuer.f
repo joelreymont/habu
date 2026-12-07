@@ -98,10 +98,10 @@ $20 constant DIGEST-BYTES           \ a SHA-256 digest
    v n VEC:RESIZE v ;
 
 \ The fixture key's n and e as unsigned big-endian bytes.
-TYPED-VARIABLE MODULUS-ROW ^VEC:vector<u8>
-TYPED-VARIABLE EXPONENT-ROW ^VEC:vector<u8>
-JWS-FIXTURE:MODULUS$ RAW MODULUS-ROW !
-JWS-FIXTURE:EXPONENT$ RAW EXPONENT-ROW !
+TYPED-VARIABLE MODULUS-VEC ^VEC:vector<u8>
+TYPED-VARIABLE EXPONENT-VEC ^VEC:vector<u8>
+JWS-FIXTURE:MODULUS$ RAW MODULUS-VEC !
+JWS-FIXTURE:EXPONENT$ RAW EXPONENT-VEC !
 
 \ The clients: each id's offset in CLIENTS, its secret and URI right after it.
 TYPED-VARIABLE CLIENTS ^VEC:vector<u8>
@@ -452,7 +452,7 @@ private
    room cn s STR:LEN cn - SPAN:SUB {: rest :}
    s STR:DATA d2 + 1+ s STR:LEN d2 - 1- >str
    rest BASE64:DECODE-URL {: sn:n :}
-   room 0 cn SPAN:SUB d2 rest 0 sn SPAN:SUB sn MODULUS-ROW @ VEC:COUNT = ;
+   room 0 cn SPAN:SUB d2 rest 0 sn SPAN:SUB sn MODULUS-VEC @ VEC:COUNT = ;
 
 \ The claims' aud is the client id or, for an On-Behalf-Of assertion, the
 \ client's App ID URI, as Entra accepts either.
@@ -474,7 +474,7 @@ private
    k FIELD$ 0= if drop false exit then {: t:str :}
    t SPLIT {: body signed:n sig ok:bool :}
    ok 0= if false exit then
-   MODULUS-ROW @ VEC$ EXPONENT-ROW @ VEC$
+   MODULUS-VEC @ VEC$ EXPONENT-VEC @ VEC$
    t STR:DATA signed >str sig SPAN:$ CRYPTO:RS256-VERIFY?
    0= if false exit then
    body SPAN:$ JSON:PARSE {: c :}

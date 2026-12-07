@@ -2998,7 +2998,7 @@ create PURPOSE-NAME 1 allot
 \ A one-letter purpose from "a"; its model and effort do not matter.
 : NTH-PURPOSE ( n -- )
    [char] a + PURPOSE-NAME c!
-   PURPOSE-NAME 1 >str s" row-model" s" " s" " M MODEL:PURPOSE-MODEL! ;
+   PURPOSE-NAME 1 >str s" entry-model" s" " s" " M MODEL:PURPOSE-MODEL! ;
 : SAME-PURPOSE ( n -- n ) s" extract" s" again" s" " s" " M MODEL:PURPOSE-MODEL! ;
 : EMPTY-MODEL ( n -- n ) s" y" s" " s" " s" " M MODEL:PURPOSE-MODEL! ;
 
@@ -3031,7 +3031,7 @@ create PURPOSE-NAME 1 allot
    NO-EFFORT
    s" model" RECORDED s" test-generation" STR-IS
    0 [: SAME-PURPOSE ;]
-   s" expected a purpose with no row yet, found `extract`; give each purpose one PURPOSE-MODEL! row"
+   s" expected a purpose with no entry yet, found `extract`; give each purpose one PURPOSE-MODEL! entry"
    CONFIG-SAYS
    0 [: EMPTY-MODEL ;] CODE-OF MODEL:E-CONFIG = ASSERT
    16 0 ?do i NTH-PURPOSE loop
@@ -3039,13 +3039,13 @@ create PURPOSE-NAME 1 allot
    s" z" M MODEL:PURPOSE! CHAT
    s" model" SENT s" last-model" STR-IS
    s" a" M MODEL:PURPOSE! CHAT
-   s" model" SENT s" row-model" STR-IS ;
+   s" model" SENT s" entry-model" STR-IS ;
 
 
 \ A purpose's effort is its entry's, an empty one included, else the call's.
 : PURPOSE-EFFORTS ( -- )
-   s" extract" s" row-model" s" xhigh" s" " M MODEL:PURPOSE-MODEL!
-   s" plain" s" row-model" s" " s" " M MODEL:PURPOSE-MODEL!
+   s" extract" s" entry-model" s" xhigh" s" " M MODEL:PURPOSE-MODEL!
+   s" plain" s" entry-model" s" " s" " M MODEL:PURPOSE-MODEL!
    s" extract" M MODEL:PURPOSE-EFFORT$ s" xhigh" T$=
    s" plain" M MODEL:PURPOSE-EFFORT$ s" " T$=
    s" other" M MODEL:PURPOSE-EFFORT$ s" " T$=

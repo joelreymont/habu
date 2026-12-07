@@ -111,7 +111,7 @@ variable PROBE
    LINT-SOURCE:TEXT LINT-LEX:SOURCE
    LINT-LEX:ERROR? if
       s" load graph: cannot lex " type id FILE$ type cr
-      E-SUITE-ROW throw
+      E-SUITE-TEST throw
    then
    [: REF ;] LOAD-REFS:EACH
    EDGE-N @ id EDGE-OFF @ - id EDGE-CNT ! ;
@@ -144,7 +144,7 @@ public
    s SOURCE-ROOT:CANONICAL drop PROBE!
    SLOT-ID 0<> if SLOT-ID 1- exit then
    s" load graph: not a file of the load graph: " type s type cr
-   E-SUITE-ROW throw ;
+   E-SUITE-TEST throw ;
 
 EXPORT FILE$
 

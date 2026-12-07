@@ -1,6 +1,6 @@
 \ jsonl.f - JSONL framing: SPLIT-LINE splits a memory span into physical lines.
 \ It neither trims nor parses: each caller decides whether blank or malformed
-\ rows are errors.
+\ lines are errors.
 \ STORAGE CLASS. CALLER-OWNED: SPLIT-LINE lends spans of the caller's bytes and
 \ owns none.
 

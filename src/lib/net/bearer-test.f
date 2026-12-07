@@ -146,9 +146,9 @@ TASK:MIN-STACK TASK:TASK CLAIMER
 
 \ The bytes copied into the span at off; answers the offset past them.
 : PUT ( str SPAN:span<u8> n -- n )
-   {: s:str row off:n :}
+   {: s:str span off:n :}
    s STR:LEN {: u:n :}
-   s STR:DATA row off u SPAN:SUB SPAN:$ STR:DATA u BYTE-COPY
+   s STR:DATA span off u SPAN:SUB SPAN:$ STR:DATA u BYTE-COPY
    off u + ;
 
 

@@ -1,7 +1,7 @@
 \ jws-fixture.f - the RSA key of RFC 7515 appendix A.2, for tests that sign
 \ or verify RS256: the public JWK members n and e as base64url text, as the RFC
 \ prints them, and the private components as an unencrypted PKCS#8 PEM.
-\ STORAGE CLASS. PROCESS-WIDE: two byte rows written at load and only read
+\ STORAGE CLASS. PROCESS-WIDE: two byte buffers written at load and only read
 \ after.
 
 package JWS-FIXTURE
@@ -9,20 +9,20 @@ private
 
 $180 constant MODULUS-CAP
 $800 constant PEM-CAP
-MODULUS-CAP BUFFER: MODULUS-ROW
+MODULUS-CAP BUFFER: MODULUS-BUF
 variable MODULUS-U
-PEM-CAP BUFFER: PEM-ROW
+PEM-CAP BUFFER: PEM-BUF
 variable PEM-U
 
 : MODULUS+ ( str -- )
    {: s:str :}
-   s STR:DATA MODULUS-ROW MODULUS-U @ + s STR:LEN BYTE-COPY
+   s STR:DATA MODULUS-BUF MODULUS-U @ + s STR:LEN BYTE-COPY
    MODULUS-U @ s STR:LEN + MODULUS-U ! ;
 
 : PEM+ ( str -- )
    {: s:str :}
-   s STR:DATA PEM-ROW PEM-U @ + s STR:LEN BYTE-COPY
-   10 PEM-ROW PEM-U @ s STR:LEN + + c!
+   s STR:DATA PEM-BUF PEM-U @ + s STR:LEN BYTE-COPY
+   10 PEM-BUF PEM-U @ s STR:LEN + + c!
    PEM-U @ s STR:LEN + 1+ PEM-U ! ;
 
 
@@ -67,8 +67,8 @@ FILL
 
 public
 
-: MODULUS$ ( -- str ) MODULUS-ROW MODULUS-U @ >str ;
+: MODULUS$ ( -- str ) MODULUS-BUF MODULUS-U @ >str ;
 : EXPONENT$ ( -- str ) s" AQAB" ;
-: PEM$ ( -- str ) PEM-ROW PEM-U @ >str ;
+: PEM$ ( -- str ) PEM-BUF PEM-U @ >str ;
 
 ;package

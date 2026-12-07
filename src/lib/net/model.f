@@ -1502,8 +1502,8 @@ public
    e s" PURPOSE-MODEL!'s effort" REQUIRE-LENGTH
    t s" PURPOSE-MODEL!'s service tier" REQUIRE-LENGTH
    p c FIND-PURPOSE 0<> if
-      s" a purpose with no row yet" p
-      s" give each purpose one PURPOSE-MODEL! row" CONFIG-REJECT
+      s" a purpose with no entry yet" p
+      s" give each purpose one PURPOSE-MODEL! entry" CONFIG-REJECT
    then
    p 0 c PURPOSE-TEXT+
    m 1 c PURPOSE-TEXT+

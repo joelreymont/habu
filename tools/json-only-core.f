@@ -20,7 +20,7 @@ variable JSON-ONLY-SOURCE-U
 variable JSON-ONLY-POS
 TYPED-VARIABLE JSON-ONLY-LINE ^u8
 variable JSON-ONLY-LINE-U
-variable JSON-ONLY-ROW-OBJECT
+variable JSON-ONLY-LINE-OBJECT
 
 : JSON-ONLY-FDS! ( fd fd -- ) {: jsonfd prosefd :}
    jsonfd JSON-ONLY-JSON-FD !
@@ -55,11 +55,11 @@ variable JSON-ONLY-ROW-OBJECT
    JSON:READ-NEXT {: kind:n :}
    begin JSON:READ-NEXT dup JSON:T-END <> while drop repeat drop
    JSON:READ-CLOSE
-   kind JSON:T-OBJ = JSON-ONLY-ROW-OBJECT ! ;
+   kind JSON:T-OBJ = JSON-ONLY-LINE-OBJECT ! ;
 
 : JSON-ONLY-OBJECT? ( -- bool )
    [: JSON-ONLY-OBJECT ;] catch
-   dup 0= if drop JSON-ONLY-ROW-OBJECT @ 0<> exit then
+   dup 0= if drop JSON-ONLY-LINE-OBJECT @ 0<> exit then
    dup E-JSON-READ-MALFORMED = over E-JSON-READ-STRING = or
    over E-JSON-READ-ESCAPE = or over E-JSON-READ-SURROGATE = or
    over E-JSON-READ-TRAILING = or over E-JSON-READ-NUMBER = or

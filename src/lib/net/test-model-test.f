@@ -273,13 +273,13 @@ TASK:SEMAPHORE GO
    [: sent made APPENDED-IN ;] [: sent VEC:DELETE  made VEC:DELETE ;] finally ;
 
 
-\ The vector the recorder copies the call's record row into.
+\ The vector the recorder copies the call's record into.
 TYPED-VARIABLE KEPT ^VEC:vector<u8>
 
 
 : KEEP ( n str -- n )
-   {: ctx:n row:str :}
-   row KEPT @ VEC:APPEND
+   {: ctx:n rec:str :}
+   rec KEPT @ VEC:APPEND
    1 ;
 
 

@@ -112,10 +112,10 @@ variable PORT-KEPT                  \ the server's port, across its restart
 : ENDING$ ( -- str ) ENDING SECRET-LEN >str ;
 : CALLBACK$ ( -- str ) CALLBACK-URL CALLBACK-U @ >str ;
 
-\ The text copied into a row, answering its length.
+\ The text copied into a buffer, answering its length.
 : COPY ( str ^u8 -- n )
-   {: s:str row:^ :}
-   s STR:DATA row s STR:LEN BYTE-COPY s STR:LEN ;
+   {: s:str buf:^ :}
+   s STR:DATA buf s STR:LEN BYTE-COPY s STR:LEN ;
 
 : OK ( CURL:status -- )
    MATCH CURL:status
@@ -686,11 +686,11 @@ OVERLONG-LEN BUFFER: OVERLONG
    s" /api" ASKED 401 s" signed_out" ANSWERED-AS
    3600 TEST-ISSUER:LIFE! ;
 
-\ The page signed in, its session's id kept in the row.
+\ The page signed in, its session's id kept in the buffer.
 : SESSION-KEPT ( ^u8 -- )
-   {: row:^ :}
+   {: buf:^ :}
    s" /page" s" user-9" SIGNED 302 T=
-   s" __Host-session" SET$ STR:DATA row SECRET-LEN BYTE-COPY ;
+   s" __Host-session" SET$ STR:DATA buf SECRET-LEN BYTE-COPY ;
 
 \ The path asked with the cookie of the session ENDED ends.
 : ENDING-ASKED ( str -- n )

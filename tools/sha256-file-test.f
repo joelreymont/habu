@@ -7,7 +7,7 @@ require src/lib/string.f
 require src/lib/test/assert.f
 require src/lib/fs.f
 require src/lib/fs-mutate.f
-require src/lib/task.f                \ the two-task row: a context per thread
+require src/lib/task.f                \ the two-task test: a context per thread
 require src/lib/adt/result.f          \ TASK:JOIN's answer is MATCHed here
 
 5000 constant SFT-BIG-LEN
@@ -23,7 +23,7 @@ create SFT-HEX-B 64 allot
 create SFT-CTX-A SHA256-CTX-BYTES allot
 create SFT-CTX-B SHA256-CTX-BYTES allot
 create SFT-CTX-C SHA256-CTX-BYTES allot
-create SFT-CTX-ONE SHA256-CTX-BYTES allot   \ the row's own one-shot context
+create SFT-CTX-ONE SHA256-CTX-BYTES allot   \ the test's own one-shot context
 create SFT-CTX-S1 SHA256-CTX-BYTES allot    \ S1: one context per task
 create SFT-CTX-S2 SHA256-CTX-BYTES allot
 create SFT-DG-S1 32 allot
@@ -224,7 +224,7 @@ TASK:MIN-STACK TASK:TASK SFT-TASK-B
    0 TASK:RETURN ;
 
 \ S1. Two tasks run whole one-shot digests of different bytes at once, each on
-\ its own context. Both tasks on one context fails this row (measured: the
+\ its own context. Both tasks on one context fails this test (measured: the
 \ second task's BEGIN throws the first task's digest away).
 : SFT-TEST-TASKS-ONE-SHOT ( -- )
    SFT-FILL-BIG

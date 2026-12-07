@@ -262,11 +262,11 @@ defer STDIN-RUNNER ( str str -- )
 
 : ITEM-UNTERMINATED ( n -- ) {: id:n :}
    s" test: " type id ITEM-NAME$ type s"  has no ;SUITE" type cr
-   E-SUITE-ROW throw ;
+   E-SUITE-TEST throw ;
 
 : ITEM-BAD-ENTRIES ( n -- ) {: id:n :}
    s" test: " type id ITEM-NAME$ type s"  has invalid ENTRIES boundary" type cr
-   E-SUITE-ROW throw ;
+   E-SUITE-TEST throw ;
 
 : ENTRY-PRESENT? ( n -- bool ) {: id:n :}
    id ITEM-ARG-COUNT@ id ITEM-PRELOAD-COUNT@ > ;
@@ -484,7 +484,7 @@ parses-through: SUITE-STDIN 2 ( ;SUITE TEST:;SUITE )
 \ and TEARDOWN, which receives the run's throw code; RUN rethrows it. DRAIN runs
 \ on entry to a SEQ group, before and after each of its tests, and once at the
 \ end. A test whose arguments reach another test keyword or the end of input
-\ throws E-SUITE-ROW (`test: <name> has no ;SUITE`).
+\ throws E-SUITE-TEST (`test: <name> has no ;SUITE`).
 : RUN ( -- )
    RUN-ACT ;
 
