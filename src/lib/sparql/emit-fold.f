@@ -978,11 +978,9 @@ STRUCTURE unshared DERIVE addr FIELD var n FIELD terms ^n ;STRUCTURE
    g RELATION-JOINED? if plan g JOINED-TABLE it ITEM-TABLE ! then
    false g RELATION-UNFOLDED!  NULL-PTR it ITEM-UNFOLDED ! ;
 
-\ Whether r joined the item: an unfolded OPTIONAL is read from r's row
-\ where ROW-OPTIONAL can, else folded; an OPTIONAL is set aside to join
-\ after the slice where AFTER-SLICE? holds.
-: FOLD ( ^plan ^item ^relation ^VEC:vector<n> -- bool )
-   {: plan it:^ r:^ filters:^ :}
+\ Whether r joined the item; an OPTIONAL set aside joins after the slice.
+: FOLD ( ^plan ^item ^relation ^VEC:vector<n> ^extension -- bool )
+   {: plan it:^ r:^ filters:^ ext:^ :}
    it ITEM-KIND @ {: k:kind :}
    k KIND-OPTIONAL KIND-EQ if
       it ITEM-UNFOLDED @ NULL-PTR <> if
@@ -995,25 +993,30 @@ STRUCTURE unshared DERIVE addr FIELD var n FIELD terms ^n ;STRUCTURE
    then
    k KIND-MINUS KIND-EQ if plan it r MINUS-STEP true exit then
    k KIND-BIND KIND-EQ if
-      plan it r it ITEM-NODE @ filters +ALIAS
+      plan it r it ITEM-NODE @ filters ext +ALIAS
       true r RELATION-BIND!
    then true ;
 
-\ Folds the items run by run: joins commute; a left join, a minus and an
-\ Extend read the solutions so far, so each ends a run.
+\ Folds the items run by run: joins commute, but a left join, a minus or an
+\ Extend reads the solutions so far; a lateral closes before r joins more.
 : FOLD-ALL ( ^plan ^VEC:vector<item> ^relation ^VEC:vector<n>
       -- )
    {: plan items:^ r:^ filters:^ :}
    plan PLAN-NODE @ {: was:n :}
+   plan r NEW-EXTENSION {: ext:^ :}
    0 items VEC:COUNT 0 ?do
       items i VEC:AT {: it:^ :}
       plan it UNION? if KIND-UNION it ITEM-KIND ! then
       it JOINED-ITEM? 0= it ITEM-KIND @ KIND-PATH KIND-EQ 0= and if
+         it ITEM-KIND @ KIND-BIND KIND-EQ 0= over i <> or if
+            plan r ext CLOSE-LATERAL  false ext EXTENSION-SETTLED !
+         then
          plan items rot i r RUN
-         plan it AT-ITEM  plan it r filters FOLD it ITEM-FOLDED !
+         plan it AT-ITEM  plan it r filters ext FOLD it ITEM-FOLDED !
          was plan PLAN-NODE !  i 1+
       then
    loop
+   plan r ext CLOSE-LATERAL
    plan items rot items VEC:COUNT r RUN ;
 
 \ r's solutions are a union's when r folded that one joined item alone.

@@ -214,15 +214,20 @@ private
       next
    repeat drop true ;
 
-\ Applies to r's WHERE each of the filters whose variables r binds
-\ always and that calls no RAND, UUID or STRUUID; keeps the others.
+\ Whether filter f applied to r now surely keeps the rows it keeps at the end.
+: EARLY? ( ^plan ^relation n -- bool )
+   {: plan r:^ f:n :}
+   plan TREE {: state :}
+   state f NODE-A@ {: x:n :}
+   state x VOLATILE? 0= plan r x ALL-BOUND? and ;
+
+\ Applies to r's WHERE each of the filters EARLY? holds for; keeps the
+\ others.
 : +EARLY-FILTERS ( ^plan ^relation ^VEC:vector<n> -- )
    {: plan r:^ filters:^ :}
-   plan TREE {: state :}
    0 filters VEC:COUNT 0 ?do
       filters i VEC:AT @ {: f:n :}
-      state f NODE-A@ {: x:n :}
-      state x VOLATILE? 0= plan r x ALL-BOUND? and if
+      plan r f EARLY? if
          plan r RELATION-BINDINGS @ f r RELATION-WHERE @ +FILTER
       else f over filters swap VEC:AT ! 1+ then
    loop filters swap VEC:RESIZE ;

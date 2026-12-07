@@ -1,21 +1,36 @@
 \ An expression under a name, BIND's or SELECT's: its identity, its SQL,
-\ its aggregate and the CTE that evaluates it.
+\ its aggregate and the table that evaluates it.
 \
 \ A BIND's variable is its expression, written at each read however many
 \ there are: computing it once in a lateral join measured 0.4% faster on
-\ Zen's corpus, 1% on its statement with the most copies. One
-\ that calls RAND, UUID, STRUUID or
+\ Zen's corpus, 1% on its statement with the most copies. One that calls
 \ a value-building function outside an aggregate, or that PostgreSQL
-\ would plan as more than MOST-COPIED bytes, is a column of a derived
-\ table of the bindings so far: each solution then evaluates a building
-\ call once, which its share of the byte limit counts on. Each of the
-\ group's FILTERs whose every variable, an EXISTS's included, those
-\ bindings bind always and that calls no RAND, UUID or STRUUID holds in
-\ that table, which no condition outside it reaches: there it keeps the
-\ same rows, and such a variable keeps its value through the items after.
+\ would plan as more than MOST-COPIED bytes, is a column of a lateral
+\ `(SELECT e AS vK, ... OFFSET 0)` on the FROM: each solution evaluates a
+\ building call once, which its share of the byte limit counts on.
+\ Without OFFSET 0 PostgreSQL pulls the subquery up and copies e into each
+\ reader. A run of such values, a query's SELECT expressions or BINDs
+\ with only FILTERs between them, shares one lateral; a value that reads
+\ one of them, or a copy of one, opens the next.
+\
+\ PostgreSQL may run a lateral below a join, a semi or anti join or a
+\ condition before it, so its building calls would count rows these drop.
+\ A building value's lateral therefore joins a stand, r's solutions so far
+\ as one table `(SELECT ... OFFSET 0)`, unless r has no condition and its
+\ FROM is a stand or nothing, then laterals; the CTE below is a stand too.
+\
+\ One that calls RAND, UUID or STRUUID is a column of a derived table of
+\ the bindings so far, read through a materialized CTE: PostgreSQL may run
+\ a lateral once or serve it from a Memoize cache, which would give rows
+\ one value. Each of the group's FILTERs whose every variable, an EXISTS's
+\ included, those bindings bind always and that calls no RAND, UUID or
+\ STRUUID holds in that table, or in a stand, which no condition outside
+\ it reaches: there it keeps the same rows, and such a variable keeps its
+\ value through the items after.
 
 require src/lib/sparql/store.f
 require src/lib/sparql/syntax.f
+require src/lib/sparql/parse.f
 require src/lib/vector.f
 require src/lib/sparql/expression.f
 require src/lib/sparql/validate.f
@@ -25,6 +40,7 @@ require src/lib/siphash.f
 require src/lib/sparql/emit-plan.f
 require src/lib/sparql/emit-parameter.f
 require src/lib/sparql/emit-binding.f
+require src/lib/sparql/emit-candidate.f
 require src/lib/sparql/emit-triple.f
 require src/lib/sparql/emit-narrow.f
 require src/lib/sparql/emit-table.f
@@ -36,11 +52,18 @@ package SPARQL
 private
 
 \ The bytes a read of a BIND's variable may copy, doubled by a BIND read
-\ twice; a chain of 100 LATERAL BINDs took PostgreSQL's planner 2.9 GB.
+\ twice: 100 chained BINDs copied into their readers took the planner 2.9 GB.
 4096 constant MOST-COPIED
 
 \ An ORDER BY or GROUP BY key's expression and its EXPRESSION-HASH.
 STRUCTURE hashed DERIVE addr FIELD node n FIELD digest n ;STRUCTURE
+
+\ A run's open lateral text, NULL-PTR while none is open, its alias, the
+\ variables reading it, and whether r's FROM is a stand or none, then laterals.
+STRUCTURE extension DERIVE addr
+   FIELD lateral ^rel FIELD alias str FIELD inside ^VEC:vector<n>
+   FIELD settled bool
+;STRUCTURE
 
 : HEADED? ( ^syntax n -- bool )
    {: state node:n :}
@@ -272,23 +295,30 @@ STRUCTURE hashed DERIVE addr FIELD node n FIELD digest n ;STRUCTURE
    out s" (WITH c AS MATERIALIZED " +TEXT out t +REL
    out s"  SELECT * FROM c)" +TEXT out ;
 
-\ r's solutions as a materialized CTE's table; with grouped, the plan's
-\ aggregates too. Its select list names each live binding of r again, so a
-\ chain of k evaluated aliases names O(k^2) columns; MOST bounds k.
+\ Appends `SELECT` r's bindings, with grouped the plan's aggregates, then
+\ r's FROM and WHERE.
+: +ROWS ( ^plan ^rel ^relation bool -- )
+   {: plan out:^ r:^ grouped:bool :}
+   plan out r +SELECT-LIST
+   grouped if
+      plan out r RELATION-BINDINGS @ VEC:COUNT 0<> +AGGREGATE-COLUMNS
+   then
+   plan out r +FROM-WHERE ;
+
+\ r's solutions as a materialized CTE's table, with grouped the plan's
+\ aggregates; k chained volatile aliases name O(k^2) columns, MOST bounds k.
 : CTE-TABLE ( ^plan ^relation bool -- ^rel )
    {: plan r:^ grouped:bool :}
    plan NEW-SQL {: out:^ :}
-   out s" (" +TEXT plan out r +SELECT-LIST
-   grouped if plan out true +AGGREGATE-COLUMNS then
-   plan out r +FROM-WHERE out s" )" +TEXT plan out THROUGH-CTE ;
+   out s" (" +TEXT plan out r grouped +ROWS out s" )" +TEXT
+   plan out THROUGH-CTE ;
 
-\ r reads its solutions, var bound to value o, through a CTE, not a
-\ LATERAL or OFFSET 0 table; its columns' terms and parts copy nothing.
-: +EVALUATED ( ^plan ^relation n ^binding bool -- )
-   {: plan r:^ var:n o:^ grouped:bool :}
+\ r becomes derived table t under a new alias, its bindings t's columns,
+\ which copy nothing; with grouped, the plan's aggregates too.
+: +TABLED ( ^plan ^relation ^rel bool -- )
+   {: plan r:^ t:^ grouped:bool :}
    r RELATION-BINDINGS @ {: cols:^ :}
-   cols var o o BINDING-SQL @ BIND-VALUE
-   plan r grouped CTE-TABLE plan NEW-SQL {: t:^ from:^ :}
+   plan NEW-SQL {: from:^ :}
    plan t from +AS {: alias:str :}
    plan alias cols RELABEL
    cols VEC:COUNT 0 ?do
@@ -298,18 +328,33 @@ STRUCTURE hashed DERIVE addr FIELD node n FIELD digest n ;STRUCTURE
    grouped if plan alias RENAME-AGGREGATES then
    from plan NEW-CLAUSE cols r INIT-RELATION ;
 
-\ +EVALUATED of r's bindings read after item it, NULL-PTR an Extend step;
-\ false, binding nothing, where no later reader or the substitution reads.
-: +LIVE-EVALUATED ( ^plan ^item ^relation n ^binding -- bool )
-   {: plan it:^ r:^ var:n o:^ :}
+\ r reads its solutions, var bound to value o, through a CTE, not a
+\ LATERAL or OFFSET 0 table.
+: +EVALUATED ( ^plan ^relation n ^binding bool -- )
+   {: plan r:^ var:n o:^ grouped:bool :}
+   r RELATION-BINDINGS @ var o o BINDING-SQL @ BIND-VALUE
+   plan r plan r grouped CTE-TABLE grouped +TABLED ;
+
+\ r keeps the bindings read after item it or by value and becomes a stand;
+\ it NULL-PTR, an Extend step, puts the plan's aggregates in the stand too.
+: +STAND ( ^plan ^item ^relation n -- )
+   {: plan it:^ r:^ value:n :}
+   plan it r value DROP-BEFORE-NODE
+   it NULL-PTR = {: grouped:bool :}
+   plan NEW-SQL {: t:^ :}
+   t s" (" +TEXT plan t r grouped +ROWS t s"  OFFSET 0)" +TEXT
+   plan r t grouped +TABLED ;
+
+\ Whether var is read after item it, NULL-PTR an Extend step, or the
+\ substitution reads it.
+: READ-AFTER? ( ^plan ^item n -- bool )
+   {: plan it:^ var:n :}
    plan WORK-ARENA {: work:^ :}
    work ARENA:MARK {: mark:n :}
    plan it NEEDED
    plan var LIVE? plan plan PLAN-OUTER @ var BOUND-IN NULL-PTR <> or
    {: kept:bool :}
-   kept if plan r DROP-DEAD then
-   work mark ARENA:CUT
-   kept if plan r var o it NULL-PTR = +EVALUATED then kept ;
+   work mark ARENA:CUT kept ;
 
 \ The bytes of the spread's parts' sql and their copies, 0 for no spread.
 : PART-BYTES ( ^spread -- n )
@@ -319,20 +364,96 @@ STRUCTURE hashed DERIVE addr FIELD node n FIELD digest n ;STRUCTURE
       else dup SQL-LEN swap COPIES + + then
    loop ;
 
-\ Binds ?x of `(e AS ?x)` or BIND(e AS ?x), item it, in r, applying the
-\ group's filters it can before an evaluated one.
-: +ALIAS ( ^plan ^item ^relation n ^VEC:vector<n> -- )
-   {: plan it:^ r:^ e:n filters:^ :}
+: NEW-EXTENSION ( ^plan ^relation -- ^extension )
+   {: plan r:^ :}
+   plan AL [type] extension ALLOC:NEW {: ext:^ :}
+   NULL-PTR ext EXTENSION-LATERAL !  s" " ext EXTENSION-ALIAS !
+   INDEXES ext EXTENSION-INSIDE !
+   r RELATION-FROM @ EMPTY? ext EXTENSION-SETTLED !
+   ext ;
+
+\ Whether a variable at or below node n is one whose SQL reads the run's
+\ open lateral.
+: READS-INSIDE? ( ^plan ^extension n -- bool )
+   {: plan ext:^ top:n :}
+   ext EXTENSION-INSIDE @ {: inside:^ :}
+   inside LEN 0= if false exit then
+   plan TREE {: state :}
+   top begin dup 0<> while
+      {: node:n :}
+      inside plan node FOUND-VAR INDEXED? if true exit then
+      state node NODE-PARTS {: one:n two:n three:n next:n :}
+      plan ext one RECURSE if true exit then
+      plan ext two RECURSE if true exit then
+      plan ext three RECURSE if true exit then
+      next
+   repeat drop false ;
+
+: +INSIDE ( ^plan ^extension n -- )
+   {: plan ext:^ var:n :}
+   plan ext EXTENSION-INSIDE @ var +INDEX ext EXTENSION-INSIDE ! ;
+
+\ Writes the open lateral, if any, into r's FROM.
+: CLOSE-LATERAL ( ^plan ^relation ^extension -- )
+   {: plan r:^ ext:^ :}
+   ext EXTENSION-LATERAL @ {: t:^ :}
+   t NULL-PTR = if exit then
+   t s"  OFFSET 0)" +SQL
+   r s"  CROSS JOIN LATERAL " +JOIN
+   t r RELATION-FROM @ ext EXTENSION-ALIAS @ +AS-OF
+   NULL-PTR ext EXTENSION-LATERAL !  INDEXES ext EXTENSION-INSIDE ! ;
+
+\ r binds var to value o as a column of the run's open lateral, opened
+\ here if none is; its reads copy nothing.
+: +LATERAL ( ^plan ^relation ^extension n ^binding -- )
+   {: plan r:^ ext:^ var:n o:^ :}
+   ext EXTENSION-LATERAL @ NULL-PTR = if
+      plan NEW-SQL {: t:^ :} t s" (SELECT" +SQL t ext EXTENSION-LATERAL !
+      plan NEXT-ALIAS ext EXTENSION-ALIAS !
+   else ext EXTENSION-LATERAL @ s" ," +SQL then
+   r RELATION-BINDINGS @ {: cols:^ :}
+   cols var o o BINDING-SQL @ BIND-VALUE  cols LAST {: b:^ :}
+   plan ext EXTENSION-LATERAL @ b b BINDING-SHAPE @ +COLUMN
+   plan b ext EXTENSION-ALIAS @ b SET-COLUMN
+   0 b BINDING-SQL @ REL-COPIES !  0 b BINDING-SPREAD @ SET-PART-COPIES
+   plan ext var +INSIDE ;
+
+\ Binds ?x of `(e AS ?x)` or BIND(e AS ?x), item it, in r; one lateral's
+\ columns cannot read each other, so e reading the open lateral closes it.
+: +ALIAS ( ^plan ^item ^relation n ^VEC:vector<n> ^extension -- )
+   {: plan it:^ r:^ e:n filters:^ ext:^ :}
    plan TREE {: state :}
    plan state e NODE-B@ VAR {: var:n :}
    state e NODE-A@ {: value:n :}
+   state value VOLATILE? {: volatile:bool :}
+   state value BUILT? volatile 0= and {: builds:bool :}
+   volatile builds or if
+      plan it var READ-AFTER? 0= if exit then
+   then
+   builds if
+      ext EXTENSION-SETTLED @ 0= r RELATION-WHERE @ CLAUSE-EMPTY? 0= or
+      filters VEC:COUNT 0 ?do plan r filters i VEC:AT @ EARLY? or loop
+   else volatile then if
+      plan r ext CLOSE-LATERAL  plan r filters +EARLY-FILTERS
+      builds if plan it r value +STAND then
+      true ext EXTENSION-SETTLED !
+   then
+   plan ext value READS-INSIDE? {: inside:bool :}
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
    plan r value VALUE-OVER {: o:^ :} o BINDING-SQL @ {: x:^ :}
-   state value VOLATILE? state value BUILT? or
+   volatile if
+      plan it r 0 DROP-BEFORE-NODE  plan r var o it NULL-PTR = +EVALUATED true
+   else builds
    x SQL-LEN x COPIES + o BINDING-SPREAD @ PART-BYTES + MOST-COPIED > or if
-      plan r filters +EARLY-FILTERS
-      plan it r var o +LIVE-EVALUATED
-   else plan r var o +COPIED true then
+      builds if true else plan it var READ-AFTER? then {: kept:bool :}
+      kept if
+         inside if plan r ext CLOSE-LATERAL then
+         plan r ext var o +LATERAL
+      then kept
+   else
+      plan r var o +COPIED
+      inside if plan ext var +INSIDE then true
+   then then
    work mark ARENA:CUT 0= if exit then
    r RELATION-BINDINGS @ LAST {: b:^ :}
    plan r value SURE? b BINDING-ALWAYS !

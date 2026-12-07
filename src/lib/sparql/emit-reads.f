@@ -2,10 +2,10 @@
 \ unread ones dropped.
 \
 \ The CTE a union's arms join, a walk's rest, those of a union joined
-\ branch by branch and an evaluated BIND's or SELECT expression's, writes
+\ branch by branch and a volatile BIND's or SELECT expression's, writes
 \ only the bindings read after it, decided from the items built and the
 \ syntax still ahead; an evaluated variable nothing reads and no
-\ substitution meets has no CTE.
+\ substitution meets has no column, in a CTE or a lateral.
 
 require src/lib/sparql/parse.f
 require src/lib/sparql/syntax.f
@@ -394,6 +394,15 @@ private
    plan WORK-ARENA {: work:^ :}
    work ARENA:MARK {: mark:n :}
    plan it NEEDED plan it +ITEM-READS plan r DROP-DEAD
+   work mark ARENA:CUT ;
+
+\ r drops the bindings unread once item it, NULL-PTR an Extend step, has
+\ folded, keeping those node n, or 0, reads.
+: DROP-BEFORE-NODE ( ^plan ^item ^relation n -- )
+   {: plan it:^ r:^ node:n :}
+   plan WORK-ARENA {: work:^ :}
+   work ARENA:MARK {: mark:n :}
+   plan it NEEDED plan node +NODE-READS plan r DROP-DEAD
    work mark ARENA:CUT ;
 
 \ Each relation drops the bindings unread once item it has folded.

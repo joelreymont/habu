@@ -2495,21 +2495,13 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" {'head':{'vars':['x']},'results':{'bindings':[{'x':{'type':'literal','value':'sparql.rand('}}]}}"
    SPELLED-ALONE ;
 
-\ ` BIND(CONCAT(STR(?w), ...) AS ?x)`, long enough to be evaluated.
-: +LONG-BIND ( ^VEC:vector<u8> -- )
-   {: q:^ :}
-   s"  BIND(CONCAT(STR(?w)" q VEC:APPEND
-   250 1 ?do s" , STR(?w)" q VEC:APPEND loop
-   s" ) AS ?x)" q VEC:APPEND ;
-
-\ `?s t:30 ?w`, a long BIND and the filters, ordered by ?x so the BIND has
-\ a CTE: `?w < 100` is tested inside the BIND's CTE alone; answers the
-\ statement, the document, the CTE's end.
+\ `?s t:30 ?w`, a BIND of ?x calling STRUUID, the filters, ORDER BY ?x:
+\ answers the statement, the document and the end of the BIND's CTE.
 : FENCED ( str ^ARENA:arena -- ^VEC:vector<u8> ^VEC:vector<u8> n )
    {: filters:str a:^ :}
    a TEXT-VEC {: q:^ :}
-   s" SELECT ?s WHERE { ?s t:30 ?w" q VEC:APPEND
-   q +LONG-BIND filters q VEC:APPEND
+   s" SELECT ?s WHERE { ?s t:30 ?w BIND(CONCAT(STR(?w), STRUUID()) AS ?x)"
+   q VEC:APPEND  filters q VEC:APPEND
    s"  } ORDER BY ?x" q VEC:APPEND
    q $ s" 1048576" a ANSWER {: sql:^ doc:^ :}
    sql $ s"  SELECT * FROM c)" 0 OFFSET {: end:n :}

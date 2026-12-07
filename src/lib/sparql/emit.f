@@ -65,8 +65,8 @@ private
       state list NODE-B@
    repeat drop ;
 
-\ SELECT's expressions in order, so a later one reads an earlier one's
-\ variable; r's bindings get room for them first, so no BIND moves them.
+\ SELECT's expressions in order, one extension, so a later one reads an
+\ earlier one's variable; r's bindings get room first, so no BIND moves them.
 : EXTEND ( ^plan n ^relation -- )
    {: plan query:n r:^ :}
    plan TREE {: state :}
@@ -74,14 +74,15 @@ private
    r RELATION-BINDINGS @ {: bs:^ :}
    bs  bs VEC:COUNT plan query EXPRESSION-COUNT +  MOST min  VEC:RESERVE
    plan PLAN-NODE @ {: was:n :}
+   plan r NEW-EXTENSION {: ext:^ :}
    state query NODE-A@ begin dup 0<> while
       {: list:n :} state list NODE-A@ {: e:n :}
       list plan TOP-CELL!
       state e NODE-K N-ALIAS = if
-         e plan PLAN-NODE !  plan NULL-PTR r e filters +ALIAS
+         e plan PLAN-NODE !  plan NULL-PTR r e filters ext +ALIAS
       then
       state list NODE-B@
-   repeat drop  was plan PLAN-NODE ! ;
+   repeat drop  plan r ext CLOSE-LATERAL  was plan PLAN-NODE ! ;
 
 \ ORDER BY's keys over the scope; empty without ORDER BY.
 : ORDER-KEYS ( ^plan n ^relation -- ^rel )
