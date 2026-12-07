@@ -1978,6 +1978,43 @@ HB-TARGET-WINDOWS? [if]
    COOKIE-SECOND ;
 
 
+: COOKIE-EXPORT ( ^VEC:vector<u8> -- ) {: v:^ :}
+   PATH-COOKIE$ GET-READY {: subject:CURL:handle :}
+   subject s" " CURL:COOKIE-FILE! EXPECT-OK
+   subject BODY-CAP >LEN FETCH
+   subject v CURL:COOKIES+ EXPECT-OK
+   subject CURL:CLEANUP ;
+
+
+: COOKIE-GIVE ( CURL:handle str -- ) {: subject:CURL:handle line:str :}
+   line STR:LEN 0= if exit then
+   subject line CURL:COOKIE+ EXPECT-OK ;
+
+
+\ The handle starts no cookie engine of its own: COOKIE+ starts it.
+: COOKIE-IMPORT ( ^VEC:vector<u8> -- ) {: v:^ :}
+   PATH-COOKIE$ GET-READY {: subject:CURL:handle :}
+   v VEC:BYTES $0A [: subject swap COOKIE-GIVE ;] STR:EACH-SPLIT
+   subject BODY-CAP >LEN FETCH
+   subject CURL:CLEANUP ;
+
+
+: COOKIE-LINES ( ^VEC:vector<u8> -- ) {: v:^ :}
+   v COOKIE-EXPORT
+   s" COOKIES+ reads out the cookie a handle was served as a line" T-LABEL
+   BODY$ NO-COOKIE$ T$=
+   v VEC:BYTES s\" \tprobe\tvalue1\n" STR:ENDS-WITH? TTRUE
+   v COOKIE-IMPORT
+   s" COOKIE+ hands those lines to a handle that sends the cookie" T-LABEL
+   LAST-KIND @ KIND-RESPONSE T=
+   BODY$ COOKIE-PAIR$ T$= ;
+
+
+: TEST-COOKIE-LINES ( -- )
+   NEW-VEC {: v:^ :}
+   [: v COOKIE-LINES ;] [: v VEC:DELETE ;] finally ;
+
+
 : HUGE-ALLOC ( -- ^u8 )
    HUGE-U MEM:BYTES-ALLOC-LEN MEM:ALLOC-BYTES drop ;
 
@@ -4330,7 +4367,7 @@ TIGHT-FILL
    SERVER-BAD @ 0 T=
    SERVER-ERRNO @ 0 T=
    SERVER-HITS atomic@
-   151 MANY-N MANY-ROUNDS * + CEILING-HITS @ + T= ;
+   153 MANY-N MANY-ROUNDS * + CEILING-HITS @ + T= ;
 
 
 : NET-TESTS? ( -- bool )
@@ -4514,6 +4551,7 @@ public
    TEST-SOCKET-LIMIT
    TEST-UDP-SOCKET
    TEST-COOKIES
+   TEST-COOKIE-LINES
    TEST-LIMITS
    TEST-HUGE
    TEST-RESPONSE-HEADERS

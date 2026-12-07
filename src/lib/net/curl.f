@@ -163,6 +163,7 @@ private
 $100000 constant INFO-STRING              \ CURLINFO_STRING
 $200000 constant INFO-LONG                \ CURLINFO_LONG
 $600000 constant INFO-OFF                 \ CURLINFO_OFF_T
+$400000 constant INFO-SLIST               \ CURLINFO_SLIST
 
 OPT-OBJECT 1 + constant OPT-WRITE-DATA    \ CURLOPT_WRITEDATA
 OPT-FUNCTION 11 + constant OPT-WRITE-FUNCTION  \ CURLOPT_WRITEFUNCTION
@@ -176,6 +177,7 @@ OPT-OBJECT 23 + constant OPT-HTTP-HEADER  \ CURLOPT_HTTPHEADER
 OPT-OBJECT 31 + constant OPT-COOKIE-FILE  \ CURLOPT_COOKIEFILE
 OPT-OBJECT 36 + constant OPT-METHOD       \ CURLOPT_CUSTOMREQUEST
 OPT-OBJECT 82 + constant OPT-COOKIE-JAR   \ CURLOPT_COOKIEJAR
+OPT-OBJECT 135 + constant OPT-COOKIE-LIST \ CURLOPT_COOKIELIST
 OPT-OBJECT 102 + constant OPT-ACCEPT-ENCODING \ CURLOPT_ACCEPT_ENCODING
 OPT-OBJECT 103 + constant OPT-PRIVATE     \ CURLOPT_PRIVATE
 OPT-OBJECT 165 + constant OPT-COPY-BODY   \ CURLOPT_COPYPOSTFIELDS
@@ -219,6 +221,7 @@ INFO-OFF 54 + constant INFO-FIRST-BYTE    \ CURLINFO_STARTTRANSFER_TIME_T
 INFO-LONG 12 + constant INFO-SENT         \ CURLINFO_REQUEST_SIZE
 INFO-LONG 25 + constant INFO-OS-ERRNO     \ CURLINFO_OS_ERRNO
 INFO-LONG 20 + constant INFO-REDIRECTS    \ CURLINFO_REDIRECT_COUNT
+INFO-SLIST 28 + constant INFO-COOKIE-LIST \ CURLINFO_COOKIELIST
 
 3 constant GLOBAL-DEFAULT                 \ CURL_GLOBAL_DEFAULT
 0 constant CURLE-OK
@@ -336,6 +339,16 @@ CAST: >BYTES ( n -- ^u8 )
       >BYTES CELL-BYTES + LE:U64@
    repeat drop
    list SLIST-FREE ;
+
+
+\ Appends each node's text, LF-ended.
+: SLIST-LINES+ ( n ^VEC:vector<u8> -- )
+   {: list:n v:^ :}
+   list begin dup 0 <> while
+      dup >BYTES LE:U64@ >BYTES dup ZLEN >str v VEC:APPEND
+      s\" \n" v VEC:APPEND
+      >BYTES CELL-BYTES + LE:U64@
+   repeat drop ;
 
 
 : SET-NUM-RAW ( handle n n -- n ) {: subject:handle option:n value:n :}
@@ -543,6 +556,13 @@ CAST: VEC-SLOT ( ^n -- ^^VEC:vector<u8> )
    text STR:LEN 0 ?do
       text STR:DATA i + c@ dup $0D = swap $0A = or if E-OPERAND throw then
    loop ;
+
+
+\ libcurl runs these CURLOPT_COOKIELIST texts, in any case, as commands on
+\ the whole cookie engine rather than as a cookie.
+: COOKIE-COMMAND? ( str -- bool ) {: line:str :}
+   line s" ALL" STR:=CI  line s" SESS" STR:=CI or
+   line s" FLUSH" STR:=CI or  line s" RELOAD" STR:=CI or ;
 
 
 \ A body the limit cut short is `truncated` whatever code ends the transfer:
@@ -810,6 +830,15 @@ public
 : COOKIE-JAR! ( handle str -- status ) {: subject:handle path:str :}
    path STR:LEN 1 AT-LEAST
    subject OPT-COOKIE-JAR path SET-TEXT ;
+
+
+\ Hands one cookie to the handle's engine, starting it if need be: a line as
+\ COOKIES+ appends it, without its LF, or a "Set-Cookie:" header line.
+: COOKIE+ ( handle str -- status ) {: subject:handle line:str :}
+   line STR:LEN 1 AT-LEAST
+   line ONE-LINE
+   line COOKIE-COMMAND? if E-OPERAND throw then
+   subject OPT-COOKIE-LIST line SET-TEXT ;
 
 
 \ The whole transfer's limit, not one read's. Zero removes it.
@@ -2114,6 +2143,21 @@ public
       CODE>STATUS exit
    then drop
    easy DEFAULTS CODE>STATUS ;
+
+
+\ Appends every cookie the handle's engine holds, one Netscape cookie-file
+\ line each, LF-ended; nothing while the engine never started. A handle in
+\ flight is E-STATE.
+: COOKIES+ ( handle ^VEC:vector<u8> -- status )
+   {: subject:handle v:^ :}
+   subject HANDLE-CELL {: easy:n :}
+   easy HANDLE-BUSY? if E-STATE throw then
+   INFO-CELL CELL-CLEAR
+   easy INFO-COOKIE-LIST INFO-CELL GETINFO-CELL
+   dup CURLE-OK <> if CODE>STATUS exit then drop
+   INFO-CELL LE:U64@ {: list:n :}
+   [: list v SLIST-LINES+ ;] [: list SLIST-RELEASE ;] finally
+   CURL-STATUS:OK ;
 
 private
 
