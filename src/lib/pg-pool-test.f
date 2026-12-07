@@ -15,10 +15,26 @@ require src/lib/adt/result.f
 require src/lib/pg.f
 require src/lib/pg-pool.f
 
-\ A case acts once its waiter is queued, which no public word answers.
+\ A case acts once its waiters are queued, which no public word answers.
 package PG
+
+: WAITERS ( ^party-rec -- n )
+   PARTY-REC-LAST @ {: last:^ :}
+   0 last begin
+      BORROW-NEXT @ swap 1 + swap
+   dup last = until drop ;
+
+: ALL-WAITERS ( ^pool-rec -- n )
+   dup WAITING? 0= if drop 0 exit then
+   POOL-REC-LAST @ {: last:^ :}
+   0 last begin
+      PARTY-REC-NEXT @ dup WAITERS {: y:^ n:n :} n + y
+   dup last = until drop ;
+
 global
 : PG-POOL-TEST-QUEUED? ( pool -- bool ) REC WAITING? ;
+: PG-POOL-TEST-WAITERS ( pool -- n )
+   REC dup LOCK dup ALL-WAITERS swap UNLOCK ;
 ;package
 
 package PG-POOL-TEST
@@ -508,6 +524,105 @@ variable DIALS                            \ connects FAIL-CONNECT began
    CASE-POOL @ POOL-CLOSE ;
 
 
+\ A borrower of a turn case: the name its body writes down, its task and
+\ whether the case halted it.
+STRUCTURE asker DERIVE addr
+   FIELD name str
+   FIELD task ^n
+   FIELD halted bool
+;STRUCTURE
+
+TYPED-VARIABLE ASKERS ^VEC:vector<^asker> \ the case's borrowers as they asked
+TYPED-VARIABLE ORDER ^VEC:vector<u8>      \ their names as they were served
+TYPED-VARIABLE PARTY-A PG:party
+TYPED-VARIABLE PARTY-B PG:party
+
+\ The role's one connection lets one body run at a time.
+: NOTED ( ^asker -- ) ASKER-NAME @ ORDER @ VEC:APPEND ;
+
+: ASK-A ( ^asker -- ) {: w:^ :}
+   PARTY-A @ [: drop w NOTED ;] WITH-CONNECTION-OF 0 TASK:RETURN ;
+: ASK-B ( ^asker -- ) {: w:^ :}
+   PARTY-B @ [: drop w NOTED ;] WITH-CONNECTION-OF 0 TASK:RETURN ;
+: ASK-ALONE ( ^asker -- ) {: w:^ :}
+   ONE @ [: drop w NOTED ;] WITH-CONNECTION 0 TASK:RETURN ;
+
+: ASKER-NEW ( str -- ^asker ) {: name:str :}
+   HEAP:ALLOCATOR [type] asker ALLOC:NEW {: w:^ :}
+   name w ASKER-NAME !
+   TASK:MIN-STACK TASK:NEW w ASKER-TASK !
+   w ASKERS @ VEC:PUSH !
+   w ;
+
+\ Starts a borrower and waits until it is queued.
+: ASKS ( str [ ^asker -- ] -- ) {: name:str body :}
+   name ASKER-NEW {: w:^ :}
+   ONE @ PG-POOL-TEST-WAITERS {: n:n :}
+   w body w ASKER-TASK @ TASK:ACTIVATE-WITH
+   begin
+      ONE @ PG-POOL-TEST-WAITERS n > w ASKER-TASK @ TASK:DONE? or 0=
+   while TASK:PAUSE repeat ;
+
+\ Halts the case's nth borrower, from 0, and waits until it ended.
+: HALTS ( n -- )
+   ASKERS @ swap VEC:AT @ {: w:^ :}
+   true w ASKER-HALTED !
+   w ASKER-TASK @ TASK:HALT
+   begin w ASKER-TASK @ TASK:DONE? 0= while TASK:PAUSE repeat ;
+
+: ASKER-END ( ^asker -- ) {: w:^ :}
+   w ASKER-TASK @ {: t:^ :}
+   w ASKER-HALTED @ if t E-TASK-NO-RESULT JOINED-ERR else t JOINED then
+   t TASK:FREE
+   HEAP:ALLOCATOR w ALLOC:DELETE ;
+
+: TURNS-OPEN ( -- )
+   RESET
+   ONE @ PARTY-OPEN PARTY-A !
+   ONE @ PARTY-OPEN PARTY-B !
+   HEAP:ALLOCATOR VEC:NEW-BYTES ORDER !
+   HEAP:ALLOCATOR 0 [type] ^asker VEC:NEW ASKERS ! ;
+
+\ Ends the case: its borrowers were served in the order given.
+: TURNS-CLOSE ( str -- )
+   ASKERS @ {: v:^ :}
+   v VEC:COUNT 0 ?do v i VEC:AT @ ASKER-END loop
+   v VEC:DELETE
+   ORDER @ VEC:BYTES T$=
+   ORDER @ VEC:DELETE
+   PARTY-A @ PARTY-CLOSE
+   PARTY-B @ PARTY-CLOSE ;
+
+: TURNS-ASK ( -- )
+   s" a1 " [: ASK-A ;] ASKS
+   s" a2 " [: ASK-A ;] ASKS
+   s" a3 " [: ASK-A ;] ASKS
+   s" w " [: ASK-ALONE ;] ASKS
+   s" b1 " [: ASK-B ;] ASKS
+   s" b2 " [: ASK-B ;] ASKS ;
+
+: TURN-CASES ( -- )
+   s" waiting parties are served one borrow each in turn" T-LABEL
+   TURNS-OPEN
+   ONE @ [: drop TURNS-ASK ;] WITH-CONNECTION
+   s" a1 w b1 a2 b2 a3 " TURNS-CLOSE ;
+
+\ The halts take waiters inside, first and last in a party, emptying the
+\ line's head, a party inside it and its last; b3 and v join after.
+: TURNS-HALT ( -- )
+   TURNS-ASK
+   s" x " [: ASK-ALONE ;] ASKS
+   1 HALTS  0 HALTS  3 HALTS  5 HALTS  6 HALTS  2 HALTS
+   s" b3 " [: ASK-B ;] ASKS
+   s" v " [: ASK-ALONE ;] ASKS ;
+
+: TURN-HALT-CASES ( -- )
+   s" halted waiters leave the rest served in turn" T-LABEL
+   TURNS-OPEN
+   ONE @ [: drop TURNS-HALT ;] WITH-CONNECTION
+   s" b1 v b3 " TURNS-CLOSE ;
+
+
 \ The BORROW-MACHINE table is spec/PgPoolTable.tla whole, so the table
 \ spec/PgPoolFollows.tla ties to the model spec/PgPool.tla is the code's.
 : TABLE-CASES ( -- )
@@ -528,6 +643,8 @@ variable DIALS                            \ connects FAIL-CONNECT began
    DIRTY-CASES
    SLEEP-CASES
    HALTED-CASES
+   TURN-CASES
+   TURN-HALT-CASES
    HALT-IDLE-CASES
    LOCK-CASES
    SETUP-HALT-CASES

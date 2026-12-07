@@ -12,16 +12,27 @@
 \ to connect next, so the pool grows by one connection per connect while
 \ borrowers wait. PostgreSQL's rejection 53300, too many connections for the
 \ server, the database or the role, is the limit: the borrower then connects
-\ again where a session's count ended since its connect began, else waits,
-\ first come first served, in the pool's own queue for the next return while
-\ the pool holds a live connection, else, as for any other rejection, the
-\ borrow is E-CONNECT. While anyone waits, a new borrower joins the queue. At
-\ the body's end the connection goes to the head waiter, else to the idle
-\ list. One left mid-session (not IDLE?, or marked) goes to the head waiter
-\ marked, so the pool's count of live connections holds the server's room it
-\ takes; the waiter resets it (RESET-SESSION, then the setup again). A halt
-\ in a reset gives it back marked. With nobody waiting it is dropped, as is
+\ again where a session's count ended since its connect began, else waits
+\ in the pool's own queue for the next return while the pool holds a live
+\ connection, else, as for any other rejection, the borrow is E-CONNECT.
+\ While anyone waits, a new borrower joins the queue. At the body's end the
+\ connection goes to the head waiter, else to the idle list. One left
+\ mid-session (not IDLE?, or marked) goes to the head waiter marked, so the
+\ pool's count of live connections holds the server's room it takes; the
+\ waiter resets it (RESET-SESSION, then the setup again). A halt in a reset
+\ gives it back marked. With nobody waiting it is dropped, as is
 \ one whose reset fails, whose borrower then asks again.
+\
+\ Every borrow is of a party: WITH-CONNECTION-OF's, or WITH-CONNECTION's
+\ party of one. The queue is a line of parties that have waiters, each with
+\ its own first-come line of waiters, both kept as rings by their last
+\ member. The head waiter is the head party's first; once it is served,
+\ its party goes to the line's end if it still has waiters, else leaves the
+\ line. A party's turn is a connection or the word to connect, so between
+\ two turns of its party a waiter is passed by at most one connection of
+\ each other party, however many each party queued, besides that of a
+\ borrower connecting when it joined; one told to connect that is rejected
+\ 53300 had none.
 \
 \ Every session the pool makes checks for its client each second
 \ (client_connection_check_interval, which needs PostgreSQL 14 on Linux, 15
@@ -78,6 +89,9 @@ package PG
 public
 
 NEWTYPE pool
+\ The borrows of one piece of work, which the pool serves in turn with
+\ other parties' while they wait.
+NEWTYPE party
 
 private
 
@@ -106,33 +120,36 @@ STRUCTURE idler DERIVE addr
    FIELD since n
 ;STRUCTURE
 
-MUTUAL pool-rec borrow closing
-\ The pool. idle-ms: its idle bound, 0 for none; idles newest last; live:
-\ idle, lent or closing; freed: times live fell; dialing: a connect in flight.
+MUTUAL pool-rec party-rec borrow closing
 STRUCTURE pool-rec DERIVE addr
    FIELD lock SPAN:span<u8>
    FIELD connect [ -- connect-result ]
    FIELD setup [ connection -- ]
-   FIELD idle-ms n
-   FIELD idles ^VEC:vector<idler>
+   FIELD idle-ms n                \ its idle bound, 0 for none
+   FIELD idles ^VEC:vector<idler> \ newest last
    FIELD closings ^VEC:vector<^closing>
-   FIELD head ^borrow
-   FIELD tail ^borrow
-   FIELD live n
-   FIELD freed n
-   FIELD dialing bool
+   FIELD last ^party-rec          \ last waiting party, NULL-PTR for none
+   FIELD live n                   \ idle, lent or closing
+   FIELD freed n                  \ times live fell
+   FIELD dialing bool             \ a connect in flight
 ;STRUCTURE
-\ A borrow. given: atomic, read unlocked; heir: connecting with the pool's one
-\ connect; seen: the pool's `freed` as its connect began.
+\ A party. last: its last waiter, NULL-PTR when none; next: the party after
+\ it in the queue, read only while it has waiters.
+STRUCTURE party-rec DERIVE addr
+   FIELD pool ^pool-rec
+   FIELD last ^borrow
+   FIELD next ^party-rec
+;STRUCTURE
 STRUCTURE borrow DERIVE addr
    FIELD pool ^pool-rec
+   FIELD party ^party-rec
    FIELD task ^n
    FIELD owner n
    FIELD conn n
-   FIELD given n
-   FIELD next ^borrow
-   FIELD heir bool
-   FIELD seen n
+   FIELD given n            \ atomic, read unlocked
+   FIELD next ^borrow       \ next waiter of its party's ring while it waits
+   FIELD heir bool          \ connecting with the pool's one connect
+   FIELD seen n             \ the pool's `freed` as its connect began
    FIELD phase borrow-state
 ;STRUCTURE
 \ A closing connection's drain: its pool, the connection's id and the task
@@ -149,6 +166,12 @@ CAST: >POOL ( n -- pool )
 
 : REC ( pool -- ^pool-rec ) POOL>N N>POOL-REC ;
 
+CAST: PARTY>N ( party -- n )
+CAST: N>PARTY-REC ( n -- ^party-rec )
+CAST: >PARTY ( n -- party )
+
+: PARTY-OF ( party -- ^party-rec ) PARTY>N N>PARTY-REC ;
+
 
 \ ---- the lists, under the pool's facility ----
 
@@ -158,40 +181,80 @@ CAST: >POOL ( n -- pool )
 : LOCK ( ^pool-rec -- ) TASK:DEFER-ENTER FACILITY TASK:GET ;
 : UNLOCK ( ^pool-rec -- ) FACILITY TASK:RELEASE TASK:DEFER-LEAVE ;
 
-: WAITING? ( ^pool-rec -- bool ) POOL-REC-HEAD @ NULL-PTR <> ;
+: WAITING? ( ^pool-rec -- bool ) POOL-REC-LAST @ NULL-PTR <> ;
 
-: ENQUEUE-TAIL ( ^borrow ^pool-rec -- ) {: b:^ p:^ :}
-   NULL-PTR b BORROW-NEXT !
-   p POOL-REC-TAIL @ NULL-PTR = if
-      b p POOL-REC-HEAD !
-   else
-      b p POOL-REC-TAIL @ BORROW-NEXT !
+: HEAD-PARTY ( ^pool-rec -- ^party-rec ) POOL-REC-LAST @ PARTY-REC-NEXT @ ;
+
+\ The party joins the queue's ring, as its last party unless first.
+: LINE-ADD ( ^party-rec ^pool-rec bool -- ) {: y:^ p:^ first:bool :}
+   p WAITING? 0= if
+      y y PARTY-REC-NEXT !  y p POOL-REC-LAST !  exit
    then
-   b p POOL-REC-TAIL ! ;
+   p HEAD-PARTY y PARTY-REC-NEXT !
+   y p POOL-REC-LAST @ PARTY-REC-NEXT !
+   first 0= if y p POOL-REC-LAST ! then ;
 
-\ The connecting borrower asked before every waiter, so it waits at the head.
-: ENQUEUE-HEAD ( ^borrow ^pool-rec -- ) {: b:^ p:^ :}
-   p POOL-REC-HEAD @ b BORROW-NEXT !
-   b p POOL-REC-HEAD !
-   p POOL-REC-TAIL @ NULL-PTR = if b p POOL-REC-TAIL ! then ;
+\ The party before it in the queue's ring.
+: LINE-BEFORE ( ^party-rec ^pool-rec -- ^party-rec ) {: y:^ p:^ :}
+   p POOL-REC-LAST @
+   begin dup PARTY-REC-NEXT @ y <> while PARTY-REC-NEXT @ repeat ;
+
+: LINE-CUT ( ^party-rec ^pool-rec -- ) {: y:^ p:^ :}
+   y PARTY-REC-NEXT @ y = if NULL-PTR p POOL-REC-LAST ! exit then
+   y p LINE-BEFORE {: prev:^ :}
+   y PARTY-REC-NEXT @ prev PARTY-REC-NEXT !
+   p POOL-REC-LAST @ y = if prev p POOL-REC-LAST ! then ;
+
+: FIRST-WAITER ( ^party-rec -- ^borrow ) PARTY-REC-LAST @ BORROW-NEXT @ ;
+
+\ The waiter joins its party's ring, as its last waiter unless first.
+: RING-ADD ( ^borrow ^party-rec bool -- ) {: b:^ y:^ first:bool :}
+   y PARTY-REC-LAST @ NULL-PTR = if
+      b b BORROW-NEXT !  b y PARTY-REC-LAST !  exit
+   then
+   y FIRST-WAITER b BORROW-NEXT !
+   b y PARTY-REC-LAST @ BORROW-NEXT !
+   first 0= if b y PARTY-REC-LAST ! then ;
+
+\ A party's first waiter joins the queue's end with it.
+: JOIN-END ( ^borrow ^pool-rec -- ) {: b:^ p:^ :}
+   b BORROW-PARTY @ {: y:^ :}
+   y PARTY-REC-LAST @ NULL-PTR = if y p false LINE-ADD then
+   b y false RING-ADD ;
+
+\ The connecting borrower asked before every waiter, so it waits at its
+\ party's head and its party at the queue's.
+: JOIN-HEAD ( ^borrow ^pool-rec -- ) {: b:^ p:^ :}
+   b BORROW-PARTY @ {: y:^ :}
+   y PARTY-REC-LAST @ NULL-PTR <> if y p LINE-CUT then
+   y p true LINE-ADD
+   b y true RING-ADD ;
 
 : DEQUEUE ( ^pool-rec -- ^borrow ) {: p:^ :}
-   p POOL-REC-HEAD @ {: b:^ :}
-   b BORROW-NEXT @ p POOL-REC-HEAD !
-   p POOL-REC-HEAD @ NULL-PTR = if NULL-PTR p POOL-REC-TAIL ! then
+   p HEAD-PARTY {: y:^ :}
+   y FIRST-WAITER {: b:^ :}
+   b y PARTY-REC-LAST @ = if
+      NULL-PTR y PARTY-REC-LAST !  y p LINE-CUT  b exit
+   then
+   b BORROW-NEXT @ y PARTY-REC-LAST @ BORROW-NEXT !
+   y p POOL-REC-LAST !
    b ;
 
-\ The waiter's predecessor in the queue, or NULL-PTR when it is the head.
-: BEFORE ( ^borrow ^pool-rec -- ^borrow ) {: b:^ p:^ :}
-   NULL-PTR p POOL-REC-HEAD @
-   begin dup b <> while nip dup BORROW-NEXT @ repeat
-   drop ;
+\ The waiter before it in its party's ring.
+: BEFORE ( ^borrow ^party-rec -- ^borrow ) {: b:^ y:^ :}
+   y PARTY-REC-LAST @
+   begin dup BORROW-NEXT @ b <> while BORROW-NEXT @ repeat ;
 
+\ The waiter leaves its party's line; a party it leaves empty leaves the
+\ queue.
 : UNLINK ( ^borrow ^pool-rec -- ) {: b:^ p:^ :}
-   b p BEFORE {: prev:^ :}
-   prev NULL-PTR = if p DEQUEUE drop exit then
+   b BORROW-PARTY @ {: y:^ :}
+   b BORROW-NEXT @ b = if
+      NULL-PTR y PARTY-REC-LAST !  y p LINE-CUT  exit
+   then
+   b y BEFORE {: prev:^ :}
    b BORROW-NEXT @ prev BORROW-NEXT !
-   p POOL-REC-TAIL @ b = if prev p POOL-REC-TAIL ! then ;
+   y PARTY-REC-LAST @ b = if prev y PARTY-REC-LAST ! then ;
 
 : WAKE-WITH ( n ^borrow -- ) {: g:n b:^ :}
    g b BORROW-GIVEN atomic!
@@ -453,7 +516,7 @@ SINK-LEN SCRATCH-BUFFER: SINK
 
 : JOIN-TAIL ( ^borrow -- ) {: b:^ :}
    NOTHING b BORROW-GIVEN atomic!
-   b b POOL-OF ENQUEUE-TAIL
+   b b POOL-OF JOIN-END
    b POOL-OF UNLOCK ;
 
 \ `connected` holds the facility for PASS-ON.
@@ -490,7 +553,7 @@ SINK-LEN SCRATCH-BUFFER: SINK
    b POOL-OF {: p:^ :}
    false p POOL-REC-DIALING !
    NOTHING b BORROW-GIVEN atomic!
-   b p ENQUEUE-HEAD
+   b p JOIN-HEAD
    false b BORROW-HEIR !
    p SERVE-IDLE
    p UNLOCK ;
@@ -676,10 +739,10 @@ FSM:DEFINE BORROW-MACHINE ( ^borrow ) borrow-state ask-input
 : BORROW-END ( ^borrow -- ) {: b:^ :}
    [: b BORROW-FINISH ;] [: HEAP:ALLOCATOR b ALLOC:DELETE ;] finally ;
 
-: BORROW-NEW ( pool -- ^borrow ) {: pl:pool :}
-   pl REC {: p:^ :}
+: BORROW-NEW ( ^party-rec -- ^borrow ) {: y:^ :}
    HEAP:ALLOCATOR [type] borrow ALLOC:NEW {: b:^ :}
-   p b BORROW-POOL !
+   y PARTY-REC-POOL @ b BORROW-POOL !
+   y b BORROW-PARTY !
    TASK:SELF b BORROW-TASK !
    TASK:SELF-N b BORROW-OWNER !
    b ;
@@ -701,15 +764,30 @@ public
    bound p POOL-REC-IDLE-MS !
    HEAP:ALLOCATOR 0 [type] idler VEC:NEW p POOL-REC-IDLES !
    HEAP:ALLOCATOR 0 [type] ^closing VEC:NEW p POOL-REC-CLOSINGS !
-   NULL-PTR p POOL-REC-HEAD !
-   NULL-PTR p POOL-REC-TAIL !
+   NULL-PTR p POOL-REC-LAST !
    p FFI:>CELL >POOL ;
 
-\ Lends a connection for the body's run, the only way to borrow one.
+\ A new party of the pool's borrows, with none yet.
+: PARTY-OPEN ( pool -- party ) {: pl:pool :}
+   HEAP:ALLOCATOR [type] party-rec ALLOC:NEW {: y:^ :}
+   pl REC y PARTY-REC-POOL !
+   NULL-PTR y PARTY-REC-LAST !
+   y FFI:>CELL >PARTY ;
+
+\ Called once none of its borrows runs.
+: PARTY-CLOSE ( party -- ) PARTY-OF HEAP:ALLOCATOR swap ALLOC:DELETE ;
+
+\ Lends a connection for the body's run as a borrow of the party.
+: WITH-CONNECTION-OF ( R party [ R connection -- S ] -- S )
+   {: y:party body :}
+   y PARTY-OF BORROW-NEW {: b:^ :}
+   [: b LEND b HELD body execute ;] [: b BORROW-END ;] finally ;
+
+\ Lends a connection for the body's run as a party of one.
 : WITH-CONNECTION ( R pool [ R connection -- S ] -- S )
    {: pl:pool body :}
-   pl BORROW-NEW {: b:^ :}
-   [: b LEND b HELD body execute ;] [: b BORROW-END ;] finally ;
+   pl PARTY-OPEN {: y:party :}
+   [: y body WITH-CONNECTION-OF ;] [: y PARTY-CLOSE ;] finally ;
 
 \ Called once no borrow runs, which would use the record, facility and
 \ lists; each drain still reading is halted and closes its connection.
