@@ -681,6 +681,13 @@ defer GROUP-SQL ( ^plan n ^VEC:vector<item> -- ^relation ^VEC:vector<n> )
    ts TEXTS-AL @ plan PLAN-AL ! ts plan PLAN-TEXTS !
    q execute al plan PLAN-AL ! was plan PLAN-TEXTS ! ;
 
+\ Runs q as IN-TEXTS does and answers the rel q makes, a rel of ts.
+: IN-TEXTS-REL ( ^plan ^texts [ -- ^rel ] -- ^rel )
+   {: plan ts:^ q :}
+   plan AL {: al:^ :} plan TEXTS {: was:^ :}
+   ts TEXTS-AL @ plan PLAN-AL ! ts plan PLAN-TEXTS !
+   q execute al plan PLAN-AL ! was plan PLAN-TEXTS ! ;
+
 \ Runs q with AL and TEXTS the statement's, for what the plan reads after
 \ the region q may run in ends.
 : IN-STATEMENT ( ^plan [ -- ] -- )

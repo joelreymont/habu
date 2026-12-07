@@ -804,18 +804,21 @@ private
    p SPREAD-PART-SHAPE @ v ;
 
 \ The spread's columns whose number keep chooses, each written by put:
-\ one alone, several in COALESCE, empty for none.
+\ one alone, several in COALESCE, empty for none. keep is a pure test,
+\ asked twice of each column.
 : SPREAD-COLUMNS ( ^plan ^spread [ n -- bool ] [ ^rel ^spread-part -- ]
       -- ^rel )
    {: plan sp:^ keep put :}
-   plan NEW-SQL {: cs:^ :}
+   0 sp PART-COUNT 0 ?do i keep execute if 1+ then loop
+   1 > {: several:bool :}
+   plan NEW-SQL {: v:^ :}
+   several if v s" COALESCE(" +SQL then
    0 sp PART-COUNT 0 ?do
       i keep execute if
-         cs s" ," +SEP 1+ cs sp i PART-AT put execute
+         dup 0<> if v s" ," +SQL then 1+ v sp i PART-AT put execute
       then
-   loop 2 < if cs exit then
-   plan NEW-SQL {: v:^ :} v s" COALESCE(" +SQL
-   v cs +REL v s" )" +SQL v ;
+   loop drop
+   several if v s" )" +SQL then v ;
 
 \ The spread's columns whose shape is one root with shape x.
 : ROOT-COLUMNS ( ^plan n ^spread -- ^rel )
@@ -944,55 +947,60 @@ private
       then
    loop ;
 
-\ Appends that native x equals spread sp: in its columns of x's root, else
-\ by x's input function of its term part; false for neither, holding no x.
-: +SPREAD-SAME ( ^plan ^rel ^binding ^spread -- bool )
-   {: plan v:^ x:^ sp:^ :}
+\ The condition that native x equals spread sp: in its columns of x's
+\ root, else by x's input function of its term part; the plan's `false`
+\ for neither, holding no x.
+: SPREAD-SAME ( ^plan ^binding ^spread -- ^rel )
+   {: plan x:^ sp:^ :}
    x BINDING-SHAPE @ {: t:n :} x BINDING-SQL @ {: xs:^ :}
    sp SPREAD-ALIAS @ {: alias:str :}
    plan t sp LONE-ROOT {: k:n :}
    k -1 > if
+      plan NEW-SQL {: v:^ :}
       sp k PART-AT {: p:^ :} p SPREAD-PART-SQL @ {: ps:^ :}
       plan v xs +OPEN-GUARD plan v ps +OPEN-GUARD
       plan v xs +BARE v s"  = " +SQL plan v p alias +BARE-PART
-      plan v ps +CLOSE-GUARD plan v xs +CLOSE-GUARD true exit
+      plan v ps +CLOSE-GUARD plan v xs +CLOSE-GUARD v exit
    then
    plan t sp ROOT-COLUMNS {: cs:^ :}
-   cs EMPTY? 0= sp TERM-PART? or 0= if false exit then
+   cs EMPTY? 0= sp TERM-PART? or 0= if
+      plan PLAN-FALSE @ CONDITION-SQL @ exit
+   then
+   plan NEW-SQL {: v:^ :}
    plan v xs +OPEN-GUARD plan v xs +BARE v s"  = " +SQL
    cs EMPTY? if
       v plan t SHAPE@ SHAPE-IN @ +SQL v s" (" +SQL
       plan v sp LAST-PART alias +PART-UNDER v s" )" +SQL
    else v cs +REL then
-   plan v xs +CLOSE-GUARD true ;
+   plan v xs +CLOSE-GUARD v ;
 
 \ The condition that bindings a and o, higher-ranked first, hold one term:
-\ empty if one, `false` if none fits; native meets generic by its root.
+\ the plan's empty rel if one, its `false` if none fits, which nothing
+\ appends to; native meets generic by its root.
 : SAME-SQL ( ^plan ^binding ^binding -- ^rel )
    {: plan a:^ o:^ :}
-   plan a o COMPATIBLE? 0= if plan TEXTS s" false" TEXT-REL exit then
+   plan a o COMPATIBLE? 0= if
+      plan PLAN-FALSE @ CONDITION-SQL @ exit
+   then
    plan PLAN-CURSORS @ a BINDING-SQL @ o BINDING-SQL @ REL= if
-      plan NEW-SQL exit
+      plan PLAN-EMPTY @ exit
    then
    a BINDING-SHAPE @ KNOWN = o BINDING-SHAPE @ KNOWN = and if
-      plan NEW-SQL exit
+      plan PLAN-EMPTY @ exit
    then
    a RANK o RANK < if o a else a o then {: x:^ y:^ :}
    plan x y DATA-KEY-OF {: e:^ :}
    e NULL-PTR <> if plan x y e KEY-SAME exit then
    x BINDING-SHAPE @ {: shape:n :} x BINDING-SQL @ {: xs:^ :}
-   plan NEW-SQL {: v:^ :}
    shape -1 > y BINDING-SHAPE @ 0< and if
       y BINDING-SPREAD @ {: sp:^ :}
-      sp NULL-PTR <> if
-         plan v x sp +SPREAD-SAME if v exit then
-         plan TEXTS s" false" TEXT-REL exit
-      then
+      sp NULL-PTR <> if plan x sp SPREAD-SAME exit then
       plan shape SHAPE@ SHAPE-IN @ {: f:str :}
+      plan NEW-SQL {: v:^ :}
       plan v xs +OPEN-GUARD plan v xs +BARE v s"  = " +SQL
       v f y +CALL-OF plan v x y f +DIGEST-OF plan v xs +CLOSE-GUARD v exit
    then
-   y BINDING-SQL @ {: ys:^ :}
+   y BINDING-SQL @ {: ys:^ :} plan NEW-SQL {: v:^ :}
    plan v xs +OPEN-GUARD plan v ys +OPEN-GUARD
    plan v xs +BARE v s"  = " +SQL plan v ys +BARE
    plan v ys +CLOSE-GUARD plan v xs +CLOSE-GUARD v ;
@@ -1042,9 +1050,8 @@ private
 : SET-PARTS ( ^plan ^binding str ^spread -- )
    {: plan b:^ alias:str sp:^ :}
    plan alias b BINDING-VAR @ sp COLUMN-SPREAD {: c:^ :}
-   plan PLAN-LEAVES @ {: ls:^ :} ls NEW-REL {: v:^ :}
-   plan ls
-   [: v plan c [: drop true ;] TERM-COLUMNS +REL ;] IN-TEXTS
+   plan plan PLAN-LEAVES @
+   [: plan c [: drop true ;] TERM-COLUMNS ;] IN-TEXTS-REL {: v:^ :}
    GENERIC b BINDING-SHAPE ! s" " b BINDING-TERM !
    v b false SET-SQL c b BINDING-SPREAD ! ;
 

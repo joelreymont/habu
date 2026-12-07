@@ -455,10 +455,13 @@ private
 : PRESENTED-PART ( ^plan ^texts ^binding ^spread n -- ^rel )
    {: plan ts:^ y:^ sp:^ i:n :}
    sp i PART-AT SPREAD-PART-SHAPE @ {: x:n :}
-   y BINDING-SPREAD @ {: ys:^ :} ts NEW-REL {: v:^ :}
+   y BINDING-SPREAD @ {: ys:^ :}
+   ys NULL-PTR <> x -1 > and if
+      plan ts [: plan x ys ROOT-COLUMNS ;] IN-TEXTS-REL exit
+   then
+   ts NEW-REL {: v:^ :}
    ys NULL-PTR = if plan v y sp x +NK-PART v exit then
-   x 0< if plan v ys LAST-PART ys SPREAD-ALIAS @ +PART-UNDER v exit then
-   plan ts [: plan x ys ROOT-COLUMNS v swap +REL ;] IN-TEXTS v ;
+   plan v ys LAST-PART ys SPREAD-ALIAS @ +PART-UNDER v ;
 
 \ Spread sp's parts as branch binding y presents them: each part's sql
 \ its PRESENTED-PART, in ts.
@@ -484,16 +487,18 @@ private
    c BINDING-SPREAD @ {: sp:^ :}
    b RELATION-BINDINGS @ {: bs:^ :}
    bs var FIND-VAR {: k:n :}
-   ts NEW-REL {: v:^ :}
    k 0< if
+      ts NEW-REL {: v:^ :}
       plan v shape +NULL list var shape v s" " BIND
       false list LAST BINDING-ALWAYS ! exit
    then
    bs k VEC:AT {: y:^ :}
    sp NULL-PTR = if NULL-PTR else plan ts y sp PRESENTED-SPREAD then {: p:^ :}
-   p NULL-PTR = if plan v y shape +VALUE else
-      plan ts [: v plan p [: drop true ;] TERM-COLUMNS +REL ;] IN-TEXTS
-   then
+   p NULL-PTR = if
+      ts NEW-REL {: w:^ :} plan w y shape +VALUE w
+   else
+      plan ts [: plan p [: drop true ;] TERM-COLUMNS ;] IN-TEXTS-REL
+   then {: v:^ :}
    list var shape v s" " BIND
    y BINDING-ALWAYS @ list LAST BINDING-ALWAYS !
    p list LAST BINDING-SPREAD ! ;
