@@ -585,13 +585,14 @@ multi-cell type rationale is `docs/design.md` "Types".
   An empty list (`<>`), duplicate name, or malformed list rejects.
 - Family identity is the exact `(package, tail)` pair: a package family may
   share a tail with a global family or another package's, even at different
-  arities. A qualified token resolves only its package entry; a bare token
-  resolves the open package's own entry (private or public), inside a part
-  `A:B` then A's entry, then the global entry, then the public entry of a package
-  `using` opened; two eligible entries at that last step are an error, and
-  another package's family needs `PKG:tail` or an import. So adding
-  `MEM:span` cannot change what a top-level `span` means. Same-package
-  duplicates, reserved grammar names and foreign private entries reject.
+  arities. A qualified token resolves only its package's public entry, inside
+  that package too; a bare token resolves the open package's own entry (private
+  or public), inside a part `A:B` then A's entry, then the global entry, then
+  the public entry of a package `using` opened; two eligible entries at that
+  last step are an error, and another package's family needs `PKG:tail` or an
+  import. So adding `MEM:span` cannot change what a top-level `span` means.
+  Same-package duplicates, reserved grammar names and foreign private entries
+  reject.
 - `STRUCTURE name[<params>] [ header… ] FIELD f type … ;STRUCTURE` declares a
   single-shape record with named fields in declaration order, deepest field
   first on the stack. A structure with fields generates sealed `MAKE`/`UNMAKE`:

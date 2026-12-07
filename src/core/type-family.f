@@ -3723,39 +3723,43 @@ variable TFQ-COLON
    RES-TRUE ;
 
 \ How a family token resolved: SR-AMBIG is a bare tail two used packages make
-\ public, SR-HIDDEN a family another package keeps private.
+\ public, SR-HIDDEN a qualified spelling of a private family.
 0 constant SR-FOUND
 1 constant SR-ABSENT
 2 constant SR-AMBIG
 3 constant SR-HIDDEN
 
-\ The split tail's family in package qs, seen from package ps.
-: TFAM-QUAL-IN ( str str -- n n )
-   {: qs:str ps:str :}
-   TFQ-TA @ TFQ-TU @ >str TF-CANON? 0= IF 0 SR-ABSENT EXIT THEN
-   qs TFQ-TA @ TFQ-TU @ >str TFAM-FIND 0= IF drop 0 SR-ABSENT EXIT THEN
-   {: id:n :}
-   id TFAM-PUBLIC? IF id SR-FOUND EXIT THEN
-   qs ps STR:=CI IF id SR-FOUND EXIT THEN   \ own private records
-   0 SR-HIDDEN ;
+\ The split tail's family in package qs, private or public.
+: TFAM-QUAL-IN ( str -- n n ) {: qs:str :}
+   TFQ-TA @ TFQ-TU @ >str {: ts:str :}
+   ts TF-CANON? 0= IF 0 SR-ABSENT EXIT THEN
+   qs ts TFAM-FIND 0= IF drop 0 SR-ABSENT EXIT THEN
+   dup TFAM-PUBLIC? IF SR-FOUND ELSE SR-HIDDEN THEN ;
 
-: TFAM-QUAL-RESOLVE ( str -- n n ) {: ps:str :}
-   TFQ-BUF TFQ-U @ >str TFQ-HEAD$ ps TFAM-QUAL-IN ;
+: TFAM-QUAL-RESOLVE ( -- n n )
+   TFQ-BUF TFQ-U @ >str TFQ-HEAD$ TFAM-QUAL-IN ;
 
-\ A qualified spelling's family in the package its qualifier names as
-\ written, which no part of package ps shadows; a bare one answers false.
+\ The split tail's family in the package its qualifier names as written, which
+\ no part of package ps shadows; a private one only when ps declares it.
+: TFAM-EXACT-IN ( str -- n n ) {: ps:str :}
+   TFQ-BUF TFQ-U @ >str {: qs:str :}
+   qs TFAM-QUAL-IN {: id:n sr:n :}
+   sr SR-HIDDEN =  qs ps STR:=CI  and IF id SR-FOUND EXIT THEN
+   id sr ;
+
+\ The family a qualified spelling names exactly; a bare one answers false.
 : TFAM-EXACT-RESOLVE ( str str -- n bool )
    {: ps:str ns:str :}
    ns TFQ-SPLIT? 0= IF 0 RES-FALSE EXIT THEN
-   TFQ-BUF TFQ-U @ >str ps TFAM-QUAL-IN SR-FOUND = ;
+   ps TFAM-EXACT-IN SR-FOUND = ;
 
 \ The family source token ns names in package ps and how it resolved.
 : TFAM-SCOPE-RESOLVE ( str str -- n n )
    {: ps:str ns:str :}
    ns TF-HIDDEN? IF 0 SR-ABSENT EXIT THEN
    ns TFQ-SPLIT? IF
-      SIG-EXACT-MODE @ IF TFQ-BUF TFQ-U @ >str ps TFAM-QUAL-IN EXIT THEN
-      ps TFAM-QUAL-RESOLVE EXIT
+      SIG-EXACT-MODE @ IF ps TFAM-EXACT-IN EXIT THEN
+      TFAM-QUAL-RESOLVE EXIT
    THEN
    [: ps ns TFAM-RESOLVE ;] catch {: id flag rc:n :}
    rc 0= IF id flag IF SR-FOUND ELSE SR-ABSENT THEN EXIT THEN
@@ -3790,7 +3794,7 @@ variable TFQ-COLON
    id  sr SR-FOUND = ;
 
 \ The signature parser asks this only after its normal family and concrete
-\ lookups missed. An ambiguous public tail, another package's private family, a
+\ lookups missed. An ambiguous public tail, a qualified private family, a
 \ malformed qualifier or a noncanonical family tail is not an absent
 \ declaration a quiet producer may explain.
 : TFAM-MAY-ARRIVE? ( str -- bool ) {: s:str :}

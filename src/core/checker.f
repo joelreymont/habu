@@ -17746,17 +17746,9 @@ SCRATCH-VARIABLE MARK-NAME-CAP  \ MARK-NAME-P's room, in bytes
 : UNSEEN-COVERS? ( str -- bool ) {: s:str :}
    s UNSEEN-MARK$ UNSEEN-EACH$ CHECKER-AUTH-PACKAGE$ MARK-COVERS? ;
 
-\ Asked only after the nominal resolver found no family. Inside its own
-\ package a private type, unlike a word, may be named qualified.
-: CHECKER-TYPE-MARK-COVERS? ( str -- bool ) {: s:str :}
-   SIG-SCOPE$ {: pkg:str :}
-   s CHECKER-QUALIFIED? IF
-      CHECKER-QPKG$ pkg STR:=CI IF
-         CHECKER-QPKG$ SYM-PRIVATE CHECKER-QTAIL$ TYPE-MARK$ TYPE-MARK-EACH$
-         MARK-IN? IF RES-TRUE EXIT THEN
-      THEN
-   THEN
-   s TYPE-MARK$ TYPE-MARK-EACH$ pkg MARK-COVERS? ;
+\ Asked only after the nominal resolver found no family.
+: CHECKER-TYPE-MARK-COVERS? ( str -- bool )
+   TYPE-MARK$ TYPE-MARK-EACH$ SIG-SCOPE$ MARK-COVERS? ;
 
 \ Cache value: record offset+1, 0 for none or deleted.
 : CHECKER-FIND-USIG-SYM ( n -- bool ) {: sym:n :}

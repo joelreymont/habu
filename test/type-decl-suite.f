@@ -1031,12 +1031,20 @@ NEWTYPE tres<a>
 
 \ package-scoped SIG resolution: unqualified family tokens resolve through the
 \ ACTIVE package, then the globals and `using` imports; qualified PKG:tail folds
-\ the qualifier, requires a lowercase tail, and resolves public entries only (plus
-\ the active package's own private entries).
+\ the qualifier, requires a lowercase tail, and resolves public entries only, in
+\ the package they belong to as outside it.
 package tdpa
 s" TPOK-LOCAL ( tres<n> -- tres<n> )" CHECK-QUIET-CANDIDATE! -1 T=
 s" TPOK-PRIV ( tpriv<n> -- tpriv<n> )" CHECK-QUIET-CANDIDATE! -1 T=
-s" TPOK-QSELF ( tdpa:tpriv<n> -- tdpa:tpriv<n> )" CHECK-QUIET-CANDIDATE! -1 T=
+s" TPOK-QPUB ( tdpa:tres<n> -- tres<n> )" CHECK-QUIET-CANDIDATE! -1 T=
+;package
+package tdqown
+private
+DEFTYPE VREG
+s" : TDQOWN-BARE ( vreg -- vreg ) ;" 0 TDT-NEG
+s" : TDQOWN-QUAL ( tdqown:vreg -- tdqown:vreg ) ;"
+s\" error[E-UNKNOWN-SIGNATURE-TYPE]: unknown type `tdqown:vreg` in signature\n"
+s" tdqown:vreg" s" unknown type" TDT-AT
 ;package
 \ cross-package: a private family never resolves, qualified or not...
 s" TXBAD-PRIV ( tpriv<n> -- ) drop" CHECK-QUIET-CANDIDATE! 0 T=
@@ -1076,7 +1084,8 @@ NEWTYPE thing
 : KEEP ( thing -- thing ) ;
 private
 NEWTYPE hid
-s" TDPT-OWN-HID ( tdpt-b:hid -- tdpt-b:hid )" CHECK-QUIET-CANDIDATE! -1 T=
+s" TDPT-OWN-HID ( hid -- hid )" CHECK-QUIET-CANDIDATE! -1 T=
+s" TDPT-OWN-QHID ( tdpt-b:hid -- ) drop" CHECK-QUIET-CANDIDATE! 0 T=
 ;package
 package tdpt-s
 public
@@ -1123,7 +1132,7 @@ private
 NEWTYPE tier<a>
 
 s" TPC-OWNER ( span<n,n,n,n,n,n> -- TDPM:span<n,n,n,n,n,n> )" CHECK-QUIET-CANDIDATE! -1 T=
-s" TPC-OWN-PRIVATE ( tier<n> -- TDPM:tier<n> )" CHECK-QUIET-CANDIDATE! -1 T=
+s" TPC-OWN-PRIVATE ( tier<n> -- tier<n> )" CHECK-QUIET-CANDIDATE! -1 T=
 s" NEWTYPE span<a,b,c,d,e,g>"
 s\" error[E-BAD-DECLARATION]: bad newtype declaration `span`\n"
 s" span" s" duplicate family" TDT-AT
@@ -1806,9 +1815,8 @@ SUMTYPE tdrec6<a>
 ;package
 
 \ payload family references resolve in signature scope: qualified PKG:tail
-\ payloads resolve like a signature reference (public cross-package, private
-\ in-package), and an arity-0 cell family (NEWTYPE x) is as admissible as a
-\ layout family. A private family in another package stays unreachable; a
+\ payloads resolve like a signature reference (public families only), and an
+\ arity-0 cell family (NEWTYPE x) is as admissible as a layout family. A
 \ qualified self-reference rejects recursive by resolved family identity.
 package tdqp
 public
@@ -1880,8 +1888,10 @@ s" SUMTYPE tdqb5 VARIANT bv tdqp:QSLOT ;VARIANT ;SUMTYPE"
 s\" error[E-BAD-DECLARATION]: bad sumtype declaration `tdqb5`\n"
 s" tdqp:QSLOT" s" unknown payload type" TDT-AT
 \ a QUALIFIED self-reference is the same recursion as the bare spelling:
-\ private, public, ptr-wrapped and STRUCTURE field forms all reject it.
+\ by-value, ptr-wrapped, applied and STRUCTURE field forms all reject it. A
+\ private family's own qualified name is unknown, as any private family's is.
 package tdqs
+public
 s" SUMTYPE qself VARIANT wv tdqs:qself ;VARIANT ;SUMTYPE"
 s\" error[E-BAD-DECLARATION]: bad sumtype declaration `qself`\n"
 s" tdqs:qself" s" invalid layout policy for recursive sum" TDT-AT
@@ -1894,10 +1904,10 @@ s" tdqs:qselfa" s" invalid layout policy for recursive sum" TDT-AT
 s" STRUCTURE qsprod FIELD child tdqs:qsprod ;STRUCTURE"
 s\" error[E-BAD-DECLARATION]: bad structure declaration `qsprod`\n"
 s" tdqs:qsprod" s" type cannot recursively name its owner" TDT-AT
-public
+private
 s" SUMTYPE qselfp VARIANT wv tdqs:qselfp ;VARIANT ;SUMTYPE"
 s\" error[E-BAD-DECLARATION]: bad sumtype declaration `qselfp`\n"
-s" tdqs:qselfp" s" invalid layout policy for recursive sum" TDT-AT
+s" tdqs:qselfp" s" unknown payload type" TDT-AT
 ;package
 
 \ declaration rejection record: declaration-shaped, through the standard

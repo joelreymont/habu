@@ -1484,7 +1484,7 @@ STRUCTURE hrec
 : HW ( n n n -- ) {: xv:n yv:n i:n :} xv yv HREC-MAKE i HB ! ;
 : HX ( n -- n ) HB HREC-X @ ;
 : HY ( n -- n ) HB HREC-Y @ ;
-: HNEXT ( n -- ^SDAPRIV:hrec ) HB 0 HREC-AT ;
+: HNEXT ( n -- ^hrec ) HB 0 HREC-AT ;
 s" HXI ( ^hrec -- ^n ) HREC-X" CHECK-QUIET-CANDIDATE! -1 T=   \ certifies HERE
 public
 : HGO ( -- n n n ) 5 6 0 HW 0 HX 0 HY HREC-BYTES ;

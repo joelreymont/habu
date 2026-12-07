@@ -92,10 +92,8 @@ MAKE-SLOT
 MAKE-XT
 private
 
-\ The built word records its effect as its signature, bare and package-qualified.
+\ The built word records its effect as its signature.
 s" PE-SLOT-A ( ^peslot n -- ^peslot ) PE-SLOT-W" CHECK-QUIET-CANDIDATE! -1 T=
-s" PE-SLOT-B ( ^postpone-effect:peslot n -- ^postpone-effect:peslot ) PE-SLOT-W"
-CHECK-QUIET-CANDIDATE! -1 T=
 s" PE-XT-A ( xt -- xt ) PE-XT-W" CHECK-QUIET-CANDIDATE! -1 T=
 s" PE-XT-B ( n -- n ) PE-XT-W" CHECK-QUIET-CANDIDATE! 0 T=
 

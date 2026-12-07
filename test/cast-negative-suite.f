@@ -458,7 +458,7 @@ REJECTION:CAPTURE ' CN-CAST-TEST:CN-VRF-FAIL catch
    s" error[E-BAD-DECLARATION]" s" `efam`" CN-RUN:REJECTS
 package CN-VRF-LIVE
 NEWTYPE live
-s" cast: CNVR1 ( n -- CN-VRF-LIVE:live )" CN-RUN:DECL 0 T=
+s" cast: CNVR1 ( n -- live )" CN-RUN:DECL 0 T=
 ;package
 \ A cast carries no body: the declaration ends at its closing paren, so the
 \ trailing 42 is read as its own token and left as residue, which
