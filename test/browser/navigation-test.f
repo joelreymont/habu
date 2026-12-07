@@ -244,25 +244,25 @@ PATH-CAP BUFFER: FILE
       REJECT
    s" handle" s" a mesh handle 4294967296 is not 1 to 4294967295" REJECT
    s" held" s" a mesh of handle 7, which is already held" REJECT
-   s" shown" s" an unmesh of handle 7, which the last draw's rows name"
+   s" shown" s" an unmesh of handle 7, which the last draw's instances name"
       REJECT
    s" short"
-      s" a highlight of 0 words, fewer than the 1 the last draw's rows need"
+      s" a highlight of 0 words, fewer than the 1 the last draw's instances need"
       REJECT
    s" flags" s" flags 8 set a bit other than bits 0, 1 and 2" REJECT
    s" flags-both" s" set both bit 1, cast-only, and bit 2, marker" REJECT
-   s" colour" s" a draw row's colour byte 3 is 1, not 0" REJECT
+   s" colour" s" a draw instance's colour byte 3 is 1, not 0" REJECT
    s" pick-id" s" a pick needs a positive id, got 0" REJECT
    s" span" s" an occlude of 47 bytes, not whole 24-byte boxes" REJECT
    s" id" s" an occlude needs a positive id, got 0" REJECT
-   s" bar-key" s" a toolbar row's key must be a non-empty string" REJECT
+   s" bar-key" s" a toolbar entry's key must be a non-empty string" REJECT
    s" bar-twice" s\" duplicate toolbar key \"a\"" REJECT
-   s" bar-label" s\" toolbar row \"a\"'s label must be a string" REJECT
-   s" bar-label-empty" s\" toolbar row \"a\"'s label must not be empty" REJECT
+   s" bar-label" s\" toolbar entry \"a\"'s label must be a string" REJECT
+   s" bar-label-empty" s\" toolbar entry \"a\"'s label must not be empty" REJECT
    s" bar-kind" s\" kind must be \"button\", \"item\", \"range\" or \"text\"" REJECT
    s" bar-member" s" states step, which a button does not take" REJECT
    s" bar-group" s" group must be a string" REJECT
-   s" bar-group-empty" s\" toolbar row \"a\"'s group must not be empty" REJECT
+   s" bar-group-empty" s\" toolbar entry \"a\"'s group must not be empty" REJECT
    s" bar-item" s" is an item, which needs a group to name its menu" REJECT
    s" bar-pressed" s" pressed must be a boolean" REJECT
    s" bar-pressed-range" s" states pressed, which a range does not take" REJECT
@@ -273,12 +273,12 @@ PATH-CAP BUFFER: FILE
    s" bar-icon" s" icon of 0 bytes is not 1 to 2048" REJECT
    s" bar-long" s" icon of 2049 bytes is not 1 to 2048" REJECT
    s" bar-markup" s" icon is not SVG path data" REJECT
-   s" bar-shortcut-twice" s\" shortcut \"h\" is another row's" REJECT
+   s" bar-shortcut-twice" s\" shortcut \"h\" is another entry's" REJECT
    s" bar-shortcut-help" s\" shortcut \"?\" is the page's own" REJECT
    s" bar-shortcut-escape" s\" shortcut \"Escape\" is the page's own" REJECT
    s" bar-shortcut-tab" s\" shortcut \"Tab\" is the page's own" REJECT
    s" bar-shortcut-key"
-      s\" toolbar row \"group\"'s shortcut \"g\" is row \"g\"'s key" REJECT
+      s\" toolbar entry \"group\"'s shortcut \"g\" is entry \"g\"'s key" REJECT
    s" bar-shortcut-range" s" states shortcut, which a range does not take" REJECT
    s" labels-span" s" a labels span of 35 bytes does not end on an entry"
       REJECT

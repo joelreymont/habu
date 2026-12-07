@@ -328,7 +328,7 @@ async function browser() {
       "the opened row's toggle keeps focus across the rebuild");
     assert.equal(await expanded("Bracket"), "true",
       "a new row whose children arrive with it starts open");
-    const dimmed = (label) => evaluate("[...document.querySelectorAll('#tree .tree-row')]" +
+    const dimmed = (label) => evaluate("[...document.querySelectorAll('#tree .tree-entry')]" +
       `.find((line) => line.lastChild.textContent === ${JSON.stringify(label)}).classList.contains('dim')`);
     assert.equal(await dimmed("Bolt"), true, "a dim row's line has class dim");
     assert.equal(await dimmed("Bracket"), false, "a row without dim has no class dim");

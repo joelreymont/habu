@@ -149,7 +149,7 @@ export function sceneTree(onControl) {
         for (const row of children.get(parent)) {
           const item = document.createElement("li");
           const line = document.createElement("div");
-          line.className = row.dim ? "tree-row dim" : "tree-row";
+          line.className = row.dim ? "tree-entry dim" : "tree-entry";
           line.style.setProperty("--depth", depth);
           const descendants = children.get(row.key);
           nextParents.set(row.key, parent);

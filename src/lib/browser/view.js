@@ -35,7 +35,7 @@
 //          it, with preventScroll, once the module is mounted, unless focus
 //          left the view's window meanwhile or an element of the new body
 //          has it by then; focus on an element without an id (a toolbar or
-//          zoom button, the field, a tree row) is not kept
+//          zoom button, the field, a tree entry) is not kept
 //
 // The restart is a machine over phase, step(input, value) its one entry. The
 // states are

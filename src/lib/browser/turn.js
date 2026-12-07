@@ -24,7 +24,7 @@
 //   bytes, typed, key: a, b name the fetched bytes, the field's text or
 //     KeyboardEvent.key (sent only while the canvas has focus, or by a page
 //     control that names a key: a press of a toolbar button or item, record
-//     18, sends its row's key, mods 0)
+//     18, sends its entry's key, mods 0)
 //   pointer, moved, released: a, b are x, y from the canvas's top-left; the
 //     canvas captures the pointer, so either may be negative or past the buffer
 //   answered: a, b the response, c the status, d the request id, buttons and
@@ -37,10 +37,10 @@
 //     pointer's a, b give it; resize: a the page's
 //     devicePixelRatio, device pixels per CSS pixel (the screen's density
 //     times the page zoom), in thousandths, at least 1; b 0
-//   control: a is a tree row's key, transient across sessions and never a
-//     persistent identity; b is 1 when the person opens a row whose more is
-//     true, which the module answers by sending the tree again with that row's
-//     children, else 0, a selection
+//   control: a is a tree entry's key, transient across sessions and never a
+//     persistent identity; b is 1 when the person opens an entry whose more is
+//     true, which the module answers by sending the tree again with that
+//     entry's children, else 0, a selection
 //   load: a, b name the scene's bytes
 //   focus, highlight: a, b name packed 16-byte identities, b a multiple of 16;
 //     b 0 clears. What a scene or an identity means is the module's.
@@ -52,8 +52,8 @@
 //     host numbers
 //   chunk: a, b the bytes read, c the file number, d the offset; buttons 1, or
 //     0 when the read failed, with a, b String(error)
-//   picked: a the id (the row's u32 id) of the instance nearest at the pick's
-//     pixel, or -1 for none; b the face there (the fourth u16 of the
+//   picked: a the id (its u32 id in the draw) of the instance nearest at the
+//     pick's pixel, or -1 for none; b the face there (the fourth u16 of the
 //     triangle's first vertex, as the shader's face reads it), 0 for none; c
 //     the bits of the f32 depth there, z in [0, 1] after the matrix (0
 //     nearest), 1.0's bits for none; d the pick's id; buttons and mods the
@@ -69,9 +69,9 @@
 //     softbox's half extents in x and y per unit along that direction and
 //     the shadow map's side in texels; its x tangent square to the view's
 //     up. Sent once, after start and before every other event
-//   set: a, b a u64 key length, the key of a toolbar row (record 18), then
+//   set: a, b a u64 key length, the key of a toolbar entry (record 18), then
 //     the value's text, all UTF-8: a range's integer in decimal on each input,
-//     a text row's text on change. The page keeps no value of its own: the
+//     a text entry's text on change. The page keeps no value of its own: the
 //     module answers with a new toolbar
 //   inflated: a, b the inflate record's expanded bytes, c its id; buttons 1,
 //     or 0 when its bytes are not raw deflate or expand past its limit, with
@@ -85,7 +85,7 @@
 //     module's events and records follow, which must be PROTOCOL; any other
 //     ends the instance, naming both revisions
 //   1 fetch: a, b a path fetched relative to the page; outside 2xx it fails
-//   2 draw: a, b instance rows, b rows of 72 bytes: twelve f32, a column-major
+//   2 draw: a, b instances, b of 72 bytes each: twelve f32, a column-major
 //     3x4 transform from the mesh's grid position (its origin plus a vertex's
 //     u16s, record 13, an integer below 2^24 so exact in f32, which lets a
 //     host fit bounds to the same integers its shader places) to world, then
@@ -94,39 +94,40 @@
 //     others 0), the highlight word where the instance's face bits start, or
 //     0xFFFFFFFF for none, the colour, its bytes r, g, b (sRGB-encoded) and 0,
 //     and one whose low u16 is metallic and high u16 roughness, each 0 to 65535
-//     for 0 to 1. A row's offset plus the words its mesh's faces need (record
-//     13) is at most the highlight's word count, and that sum is the words the
-//     row needs. A cast-only row casts the ground's shadow (record 17) and is
-//     otherwise not drawn: it leaves no colour and no depth, and no pick or
-//     occlude's view test sees it; its other fields are checked as any row's.
-//     A marker row is drawn over the model: after every other row,
-//     depth-tested only against the draw's marker rows, never cut by the
-//     section, casting no shadow and hiding nothing from occlude's view test;
-//     a pick at its pixels answers it before any row that is not a marker.
-//     Any other row is drawn and casts. c a column-major f32 4x4 matrix to clip
-//     space (x, y in [-1, 1], z in [0, 1], 0 nearest). A draw cuts its rows but
-//     its marker rows by the section held (record 20). A draw of 0 rows clears,
-//     names no handle and needs no words; a draw removes a shown SVG. A host
-//     may draw a draw after later records, with the state its record saw, and
-//     skip one a later draw follows before it is drawn. A host may draw the
-//     last draw's rows again on its own, so records 6 and 14 keep them valid
-//     until the next draw
+//     for 0 to 1. An instance's offset plus the words its mesh's faces need
+//     (record 13) is at most the highlight's word count, and that sum is the
+//     words the instance needs. A cast-only instance casts the ground's shadow
+//     (record 17) and is otherwise not drawn: it leaves no colour and no depth,
+//     and no pick or occlude's view test sees it; its other fields are checked
+//     as any instance's. A marker instance is drawn over the model: after every
+//     other instance, depth-tested only against the draw's marker instances,
+//     never cut by the section, casting no shadow and hiding nothing from
+//     occlude's view test; a pick at its pixels answers it before any instance
+//     that is not a marker. Any other instance is drawn and casts. c a
+//     column-major f32 4x4 matrix to clip space (x, y in [-1, 1], z in [0, 1],
+//     0 nearest). A draw cuts its instances but its marker instances by the
+//     section held (record 20). A draw of 0 instances clears, names no handle
+//     and needs no words; a draw removes a shown SVG. A host may draw a draw
+//     after later records, with the state its record saw, and skip one a later
+//     draw follows before it is drawn. A host may draw the last draw's
+//     instances again on its own, so records 6 and 14 keep them valid until the
+//     next draw
 //   3 text: a, b UTF-8 text
 //   4 post: span a, b whose first c bytes are the path and the rest the body
-//   5 tree: a, b strict UTF-8 JSON rows {key, parent, label} with an optional
-//     boolean more, true when the row has children and none of them are among
-//     the rows (absent is false), an optional boolean open, whether the row
-//     starts open (absent: open when its children are among the rows), and an
-//     optional boolean dim, whether the row is drawn dimmed (absent is false),
-//     which changes nothing else; no other member is allowed;
-//     c the selected key or 0; keys are unique
-//     positive safe integers, a parent is 0 or an earlier row's key whose more
-//     is not true; a row the module sends again keeps its key from one tree to
-//     the next
+//   5 tree: a, b strict UTF-8 JSON entries {key, parent, label} with an
+//     optional boolean more, true when the entry has children and none of them
+//     are among the entries (absent is false), an optional boolean open,
+//     whether the entry starts open (absent: open when its children are among
+//     the entries), and an optional boolean dim, whether the entry is drawn
+//     dimmed (absent is false), which changes nothing else; no other member is
+//     allowed; c the selected key or 0; keys are unique
+//     positive safe integers, a parent is 0 or an earlier entry's key whose
+//     more is not true; an entry the module sends again keeps its key from one
+//     tree to the next
 //   6 highlight: a the address of b u32 words of face bits, c 0: bit i of word
 //     w is face 32w + i from an instance's offset. It holds for every later
 //     draw; before the first there are 0 words. b is at least the most words
-//     a row of the last draw needs, so a module sends a longer highlight
+//     an instance of the last draw needs, so a module sends a longer highlight
 //     before the draw that needs it and a shorter one after
 //   7 request: span a, b of u64 method and path lengths, the method token, the
 //     UTF-8 path and the body (none for GET or HEAD); c a positive i64 id
@@ -150,30 +151,30 @@
 //     triangle's own normal where the 3x3 is flat and the normal is
 //     perpendicular to the grid axis it collapses; how a module quantizes is
 //     the module's. A vertex's grid position is the origin plus its x, y, z,
-//     added in u32 and taken exactly to f32 once before a row's transform,
-//     so the host and the shader see the same integers, and two
+//     added in u32 and taken exactly to f32 once before an instance's
+//     transform, so the host and the shader see the same integers, and two
 //     meshes that reach one grid position by different origins draw it at
 //     the same clip position, bit for bit, under the same transform and
-//     matrix. c a handle not held, 1 to 0xFFFFFFFF, as a draw row's u32
+//     matrix. c a handle not held, 1 to 0xFFFFFFFF, as a draw instance's u32
 //     names it. Its faces need floor(F / 32) + 1 highlight words, F the
 //     highest face of its vertices. The host copies the mesh and holds it by
 //     c until an unmesh
-//   14 unmesh: a a held handle that no row of the last draw names, b and c 0,
-//     so a module draws without a mesh before it unmeshes it; the handle may
+//   14 unmesh: a a held handle that no instance of the last draw names, b and c
+//     0, so a module draws without a mesh before it unmeshes it; the handle may
 //     be used again after
 //   15 pick: a x, b y, a pixel of the drawing buffer from its top-left as
 //     pointer events give them; c a positive i64 id. It reads the last draw
-//     before it in record order, as that draw's rows, meshes, highlight,
+//     before it in record order, as that draw's instances, meshes, highlight,
 //     matrix and section stand: a pick after a draw in the same run reads
 //     that draw, and a point the section cuts away is not picked. A
-//     pick before any draw, of a draw of 0 rows, or of a pixel outside the
+//     pick before any draw, of a draw of 0 instances, or of a pixel outside the
 //     buffer answers none. The ground is never picked: a pick on it answers
 //     none, as the background does. A pick that fails, the device lost,
 //     reaches error as a reply failure does, and sends no event
 //   16 occlude: a, b a span of boxes, six f32 each in world space (the lowest
 //     x, y, z, then the highest), so b is a multiple of 24; c a positive i64
 //     id. It tests each box against the last draw before it in record order:
-//     the view test against its matrix, its section and the depth its rows
+//     the view test against its matrix, its section and the depth its instances
 //     left, and, when it drew a shadow (record 17) and a ground is held, the
 //     key test against the rays that draw traced from the ground in view to
 //     the key light; else no box passes the key test. One before the first
@@ -190,7 +191,7 @@
 //     to the key's softbox, past every caster, crosses it and the draw's
 //     section keeps a corner of it: a box that fails, added to the next
 //     draw's casters, leaves that draw's ground as it is.
-//     After a draw of 0 rows nothing is drawn, so every box in view passes
+//     After a draw of 0 instances nothing is drawn, so every box in view passes
 //     the view test, and until the next draw after a ground of b 0 every
 //     traced ray is clear for the key test; both tests after a resize answer
 //     the last draw. The ground leaves no depth, so it hides no box
@@ -207,21 +208,21 @@
 //     outside M or those depths may cast nothing. Or b 0 for none, the state
 //     before the first. c 0. A value not finite is rejected. It holds for
 //     every later draw, so a module sends it again before a draw whose matrix,
-//     plane or casters differ. A draw, of 0 rows too, draws a shadow while an
-//     84-byte ground is held
-//   18 toolbar: a, b strict UTF-8 JSON rows, c 0; it holds until the next,
-//     and [] removes it. A row is {key, label} with optional members: key a
-//     non-empty string, unique among the rows; label a non-empty string,
+//     plane or casters differ. A draw, of 0 instances too, draws a shadow while
+//     an 84-byte ground is held
+//   18 toolbar: a, b strict UTF-8 JSON entries, c 0; it holds until the next,
+//     and [] removes it. An entry is {key, label} with optional members: key a
+//     non-empty string, unique among the entries; label a non-empty string,
 //     every button's tooltip and accessible name and the text shown when the
-//     row has no icon; kind "button" (absent), "item", "range" or "text";
-//     group a non-empty string, consecutive rows of one group forming a
+//     entry has no icon; kind "button" (absent), "item", "range" or "text";
+//     group a non-empty string, consecutive entries of one group forming a
 //     cluster, which an item needs, as it names the item's menu; pressed a
 //     boolean, on a button or item only, which makes a button a toggle; a
 //     range's min, max and value, integers with min < max and value within
-//     them, all three stated; a text row's value, a string; shortcut, on a
+//     them, all three stated; a text entry's value, a string; shortcut, on a
 //     button or item only, the non-empty KeyboardEvent.key a person presses
-//     for it, as the key event carries it, unique among the rows, never
-//     another row's key and never the page's own: "?" and "Escape", which
+//     for it, as the key event carries it, unique among the entries, never
+//     another entry's key and never the page's own: "?" and "Escape", which
 //     its help screen takes, and "Tab", "Enter" and " ", which move focus and
 //     press the focused control; and icon, 1 to 2048 bytes of SVG path data
 //     for a 24 x 24 box, only MmLlHhVvCcSsQqTtAaZz, digits, . , - + e E and
@@ -229,19 +230,19 @@
 //     other member is rejected. The page draws an icon at 16 CSS px, stroked
 //     in currentColor at width 2 with round caps and joins and no fill; an
 //     item group's menu button shows its pressed item's icon, else its first
-//     item's, with the group as its tooltip. A row with a shortcut has the
+//     item's, with the group as its tooltip. An entry with a shortcut has the
 //     tooltip "label (shortcut)"; ? or the page's own help button opens a
-//     help screen listing every row with a shortcut, by group, with its
+//     help screen listing every entry with a shortcut, by group, with its
 //     icon, label and shortcut, and Escape or ? closes it. A key the module
-//     handles has a row, so the toolbar is the one list of its shortcuts. A
+//     handles has an entry, so the toolbar is the one list of its shortcuts. A
 //     button or item's press is a key event (event 8) of its key, a range's
 //     or text's value a set event (event 21); the page never flips pressed
 //     or keeps a value, so the module answers each with a new toolbar. A
 //     pressed shortcut sends, with the canvas focused, the key event of that
 //     key with its modifiers, and elsewhere, but in a text field, as a
 //     range's moving key in a range or with Control, Alt or Meta held, the
-//     key event of its row's key with mods 0, so no shortcut is another
-//     row's key
+//     key event of its entry's key with mods 0, so no shortcut is another
+//     entry's key
 //   19 labels: a, b a span of entries, each three f32 x, y, z in world, the
 //     space a draw's matrix takes to clip space, a u32 byte length n, then n
 //     bytes of strict UTF-8, the label's text; the span ends where its last
@@ -253,7 +254,7 @@
 //   20 section: a, b a span of 20 bytes, four f32 in world, nx, ny, nz, d,
 //     each finite and n not zero, then the cap's colour, its bytes r, g, b
 //     (sRGB-encoded) and 0. Or b 0 for none, the state before the first. c 0.
-//     It holds for every later draw: a draw keeps the points p of its rows
+//     It holds for every later draw: a draw keeps the points p of its instances
 //     where n·p + d >= 0 and cuts the others away, which leave no colour and
 //     no depth, so a box behind them passes the view test. A kept fragment
 //     whose triangle faces away from the eye, the triangle's own plane
@@ -304,14 +305,15 @@ const EVENT_CELLS = 9;
 const EVENT_BYTES = 8n * BigInt(EVENT_CELLS);
 const RECORD_BYTES = 32;
 const MATRIX_BYTES = 64n; // 16 f32, column-major
-const ROW_BYTES = 72;
-const NO_OFFSET = 0xFFFFFFFF; // an instance row that reads no highlight words
-const MAX_HANDLE = 0xFFFFFFFFn; // a draw row's u32 names a mesh handle
+const INSTANCE_BYTES = 72;
+const NO_OFFSET = 0xFFFFFFFF; // an instance that reads no highlight words
+const MAX_HANDLE = 0xFFFFFFFFn; // a draw instance's u32 names a mesh handle
 const MAX_VERTICES = 65536; // a mesh's u16 indices name at most this many
 const MAX_ORIGIN = 0xFF0000; // a mesh origin plus a u16 is exact in f32
 const MESH_HEAD = 20; // a mesh's counts and origin, in bytes
 const MAX_KEY = BigInt(Number.MAX_SAFE_INTEGER);
-// A tree row's members: TREE_NEEDS are required, TREE_FLAGS optional booleans.
+// A tree entry's members: TREE_NEEDS are required, TREE_FLAGS optional
+// booleans.
 const TREE_NEEDS = ["key", "parent", "label"];
 const TREE_FLAGS = ["more", "open", "dim"];
 const TREE_MEMBERS = new Set([...TREE_NEEDS, ...TREE_FLAGS]);
@@ -372,13 +374,13 @@ const BOX_BYTES = 24n; // an occlude's box: six f32
 const GROUND_BYTES = 40n; // a ground's plane and studio axes: ten f32
 const FIT_BYTES = 84n; // a ground with the key light's fit: 21 f32
 const SECTION_BYTES = 20n; // a section's plane, four f32, and colour, four bytes
-const CAST_ONLY = 2; // a draw row's flags bit 1
-const MARKER = 4; // a draw row's flags bit 2
+const CAST_ONLY = 2; // a draw instance's flags bit 1
+const MARKER = 4; // a draw instance's flags bit 2
 // Raw deflate goes to DecompressionStream this many bytes at a time: it
 // expands a whole chunk, up to about 1032 times its size, before a read can
 // cancel it.
 const INFLATE_SLICE = 16384;
-// The members a toolbar row of each kind may state.
+// The members a toolbar entry of each kind may state.
 const TOOLBAR_MEMBERS = new Map([
   ["button", new Set(["key", "label", "kind", "group", "pressed", "icon", "shortcut"])],
   ["item", new Set(["key", "label", "kind", "group", "pressed", "icon", "shortcut"])],
@@ -400,24 +402,24 @@ const encoder = new TextEncoder();
 // its own content.
 const lenient = new TextDecoder();
 
-// A record's bytes as strict UTF-8 JSON that must be an array, its rows for
+// A record's bytes as strict UTF-8 JSON that must be an array, its entries for
 // the caller to check. Each rejection names the record: "<record> UTF-8 is
 // invalid", "<record> JSON is invalid" or "<record> JSON must be an array".
-function jsonRows(record, bytes) {
+function jsonEntries(record, bytes) {
   let source;
   try {
     source = utf8.decode(bytes);
   } catch (e) {
     throw new Error(`${record} UTF-8 is invalid`, { cause: e });
   }
-  let rows;
+  let entries;
   try {
-    rows = JSON.parse(source);
+    entries = JSON.parse(source);
   } catch (e) {
     throw new Error(`${record} JSON is invalid`, { cause: e });
   }
-  if (!Array.isArray(rows)) throw new Error(`${record} JSON must be an array`);
-  return rows;
+  if (!Array.isArray(entries)) throw new Error(`${record} JSON must be an array`);
+  return entries;
 }
 
 function joinLines(a, b) {
@@ -478,14 +480,14 @@ export class Module {
   // is as request's. Also
   // mesh(handle, vertexCount, triangleCount, origin, vertices, triangles),
   // origin the record's three u32s as numbers, with copied Uint16Arrays,
-  // unmesh(handle), draw(rows, count, matrix) with the rows'
+  // unmesh(handle), draw(instances, count, matrix) with the instances'
   // bytes copied, highlight(words) with a copied Uint32Array,
   // ground(fit) with a copied Float32Array of 10 or 21, or ground(null) for
   // none, labels(entries) with an array of {x, y, z, text}, the record's
   // entries decoded, [] for none, section(plane, colour) with a copied
   // Float32Array of 4 and a Uint8Array of the colour's r, g and b, or
   // section(null) for none,
-  // text(string), tree(rows, selected), toolbar(rows), svg(copiedBytes),
+  // text(string), tree(entries, selected), toolbar(entries), svg(copiedBytes),
   // input(enabled),
   // size() -> [width, height] of the drawing buffer, and ratio() -> device
   // pixels per CSS pixel in thousandths, an integer of at least 1; 1000 for a
@@ -502,8 +504,8 @@ export class Module {
     this.ended = null; // why the instance ended: a trap, a hello of another revision, or end()
     this.meshes = new Map(); // a held mesh handle -> the words its faces need
     this.words = 0; // the last highlight's word count, 0 before the first
-    this.drawn = new Set(); // the handles the last draw's rows name
-    this.need = 0; // the most words a row of the last draw needs
+    this.drawn = new Set(); // the handles the last draw's instances name
+    this.need = 0; // the most words an instance of the last draw needs
     this.drew = false; // whether a draw record was handled, which occlude needs
     this.files = new Map(); // a delivered file number -> its size, for reads
   }
@@ -550,7 +552,7 @@ export class Module {
     await this.turn([LIGHT, this.place(bytes), bytes.length, ...this.host.size(), 0, 0]);
   }
 
-  // A toolbar range's or text row's value, its key and text (event set).
+  // A toolbar range's or text entry's value, its key and text (event set).
   async set(key, text) {
     if (typeof key !== "string" || typeof text !== "string")
       throw new TypeError("a set's key and text must be strings");
@@ -563,7 +565,7 @@ export class Module {
     await this.turn([SET, this.place(bytes), bytes.length, ...this.host.size(), 0, 0]);
   }
 
-  // A tree row selected, or opened when opened is true.
+  // A tree entry selected, or opened when opened is true.
   control(key, opened = false) {
     const id = BigInt(key);
     if (id <= 0n || id > MAX_KEY) throw new RangeError(`control key ${id} is not a positive safe integer`);
@@ -977,90 +979,90 @@ export class Module {
     }
   }
 
-  // A tree's rows, decoded by jsonRows, checked row by row, passed on whole
-  // with the selected key c.
+  // A tree's entries, decoded by jsonEntries, checked entry by entry, passed on
+  // whole with the selected key c.
   tree(a, b, c) {
-    const rows = jsonRows("tree", this.span(a, b));
+    const entries = jsonEntries("tree", this.span(a, b));
     const keys = new Set();
-    const more = new Set(); // keys of rows whose more is true
-    for (const row of rows) {
-      if (row === null || typeof row !== "object" || Array.isArray(row) ||
-          !TREE_NEEDS.every((name) => Object.hasOwn(row, name)) ||
-          !Object.keys(row).every((name) => TREE_MEMBERS.has(name)) ||
-          !Number.isSafeInteger(row.key) || row.key <= 0 ||
-          !Number.isSafeInteger(row.parent) || row.parent < 0 ||
-          typeof row.label !== "string")
-        throw new Error("tree row must have a positive safe key, earlier parent, and string label");
+    const more = new Set(); // keys of entries whose more is true
+    for (const entry of entries) {
+      if (entry === null || typeof entry !== "object" || Array.isArray(entry) ||
+          !TREE_NEEDS.every((name) => Object.hasOwn(entry, name)) ||
+          !Object.keys(entry).every((name) => TREE_MEMBERS.has(name)) ||
+          !Number.isSafeInteger(entry.key) || entry.key <= 0 ||
+          !Number.isSafeInteger(entry.parent) || entry.parent < 0 ||
+          typeof entry.label !== "string")
+        throw new Error("tree entry must have a positive safe key, earlier parent, and string label");
       for (const name of TREE_FLAGS)
-        if (Object.hasOwn(row, name) && typeof row[name] !== "boolean")
-          throw new Error(`tree row ${row.key} ${name} must be a boolean`);
-      if (keys.has(row.key)) throw new Error(`duplicate tree key ${row.key}`);
-      if (row.parent !== 0 && !keys.has(row.parent))
-        throw new Error(`tree parent ${row.parent} must be an earlier row key`);
-      if (more.has(row.parent))
-        throw new Error(`tree row ${row.key}'s parent ${row.parent} has more`);
-      keys.add(row.key);
-      if (row.more) more.add(row.key);
+        if (Object.hasOwn(entry, name) && typeof entry[name] !== "boolean")
+          throw new Error(`tree entry ${entry.key} ${name} must be a boolean`);
+      if (keys.has(entry.key)) throw new Error(`duplicate tree key ${entry.key}`);
+      if (entry.parent !== 0 && !keys.has(entry.parent))
+        throw new Error(`tree parent ${entry.parent} must be an earlier entry's key`);
+      if (more.has(entry.parent))
+        throw new Error(`tree entry ${entry.key}'s parent ${entry.parent} has more`);
+      keys.add(entry.key);
+      if (entry.more) more.add(entry.key);
     }
     if (c < 0n || c > MAX_KEY || (c !== 0n && !keys.has(Number(c))))
       throw new Error(`selected tree key ${c} is missing`);
-    this.host.tree(rows, Number(c));
+    this.host.tree(entries, Number(c));
   }
 
-  // A toolbar's rows, decoded by jsonRows, checked member by member, passed
-  // on whole.
+  // A toolbar's entries, decoded by jsonEntries, checked member by member,
+  // passed on whole.
   toolbar(a, b, c) {
     if (c !== 0n) throw new Error("toolbar c must be zero");
-    const rows = jsonRows("toolbar", this.span(a, b));
+    const entries = jsonEntries("toolbar", this.span(a, b));
     const keys = new Set();
     const shortcuts = new Set();
-    for (const row of rows) {
-      if (row === null || typeof row !== "object" || Array.isArray(row))
-        throw new Error("a toolbar row must be an object");
-      const { key, label, group, pressed, icon } = row;
+    for (const entry of entries) {
+      if (entry === null || typeof entry !== "object" || Array.isArray(entry))
+        throw new Error("a toolbar entry must be an object");
+      const { key, label, group, pressed, icon } = entry;
       if (typeof key !== "string" || key === "")
-        throw new Error("a toolbar row's key must be a non-empty string");
+        throw new Error("a toolbar entry's key must be a non-empty string");
       if (keys.has(key)) throw new Error(`duplicate toolbar key ${JSON.stringify(key)}`);
       keys.add(key);
-      const at = `toolbar row ${JSON.stringify(key)}`;
+      const at = `toolbar entry ${JSON.stringify(key)}`;
       if (typeof label !== "string") throw new Error(`${at}'s label must be a string`);
       if (label === "") throw new Error(`${at}'s label must not be empty`);
-      const kind = "kind" in row ? row.kind : "button";
+      const kind = "kind" in entry ? entry.kind : "button";
       const members = TOOLBAR_MEMBERS.get(kind);
       if (members === undefined)
         throw new Error(`${at}'s kind must be "button", "item", "range" or "text"`);
-      for (const member of Object.keys(row))
+      for (const member of Object.keys(entry))
         if (!members.has(member))
           throw new Error(`${at} states ${member}, which a ${kind} does not take`);
-      if ("group" in row && typeof group !== "string")
+      if ("group" in entry && typeof group !== "string")
         throw new Error(`${at}'s group must be a string`);
       if (group === "") throw new Error(`${at}'s group must not be empty`);
-      if (kind === "item" && !("group" in row))
+      if (kind === "item" && !("group" in entry))
         throw new Error(`${at} is an item, which needs a group to name its menu`);
-      if ("pressed" in row && typeof pressed !== "boolean")
+      if ("pressed" in entry && typeof pressed !== "boolean")
         throw new Error(`${at}'s pressed must be a boolean`);
       if (kind === "range") {
-        const { min, max, value } = row;
+        const { min, max, value } = entry;
         if (![min, max, value].every(Number.isSafeInteger))
           throw new Error(`${at}'s min, max and value must be safe integers`);
         if (min >= max) throw new Error(`${at}'s min ${min} is not below its max ${max}`);
         if (value < min || value > max)
           throw new Error(`${at}'s value ${value} is not within ${min} to ${max}`);
       }
-      if (kind === "text" && "value" in row && typeof row.value !== "string")
+      if (kind === "text" && "value" in entry && typeof entry.value !== "string")
         throw new Error(`${at}'s value must be a string`);
-      if ("shortcut" in row) {
-        const { shortcut } = row;
+      if ("shortcut" in entry) {
+        const { shortcut } = entry;
         if (typeof shortcut !== "string" || shortcut === "")
           throw new Error(`${at}'s shortcut must be a non-empty KeyboardEvent.key`);
         if (PAGE_KEYS.has(shortcut))
           throw new Error(`${at}'s shortcut ${JSON.stringify(shortcut)} is the page's own, ` +
             "as ?, Escape, Tab, Enter and space are");
         if (shortcuts.has(shortcut))
-          throw new Error(`${at}'s shortcut ${JSON.stringify(shortcut)} is another row's`);
+          throw new Error(`${at}'s shortcut ${JSON.stringify(shortcut)} is another entry's`);
         shortcuts.add(shortcut);
       }
-      if ("icon" in row) {
+      if ("icon" in entry) {
         if (typeof icon !== "string") throw new Error(`${at}'s icon must be a string`);
         if (icon.length === 0 || icon.length > MAX_ICON)
           throw new Error(`${at}'s icon of ${icon.length} bytes is not 1 to ${MAX_ICON}`);
@@ -1070,21 +1072,21 @@ export class Module {
       }
     }
     // A shortcut pressed on the canvas sends its own key, so it may be its
-    // own row's key but never another's.
-    for (const { key, shortcut } of rows)
+    // own entry's key but never another's.
+    for (const { key, shortcut } of entries)
       if (shortcut !== undefined && shortcut !== key && keys.has(shortcut))
-        throw new Error(`toolbar row ${JSON.stringify(key)}'s shortcut ` +
-          `${JSON.stringify(shortcut)} is row ${JSON.stringify(shortcut)}'s key`);
-    this.host.toolbar(rows);
+        throw new Error(`toolbar entry ${JSON.stringify(key)}'s shortcut ` +
+          `${JSON.stringify(shortcut)} is entry ${JSON.stringify(shortcut)}'s key`);
+    this.host.toolbar(entries);
   }
 
-  // A highlight's b u32 words, copied; b covers the last draw's rows, and
-  // later draws' rows must need at most b words.
+  // A highlight's b u32 words, copied; b covers the last draw's instances, and
+  // later draws' instances must need at most b words.
   faces(a, b, c) {
     if (c !== 0n) throw new Error("highlight c must be zero");
     if (b < BigInt(this.need))
       throw new RangeError(`a highlight of ${b} words, fewer than the ` +
-        `${this.need} the last draw's rows need`);
+        `${this.need} the last draw's instances need`);
     const words = new Uint32Array(this.span(a, b * 4n).slice().buffer);
     this.host.highlight(words);
     this.words = words.length;
@@ -1206,20 +1208,20 @@ export class Module {
       throw new Error(`an unmesh of handle ${a}, which is not held`);
     if (this.drawn.has(Number(a)))
       throw new Error(`an unmesh of handle ${a}, which the last draw's ` +
-        "rows name");
+        "instances name");
     this.host.unmesh(Number(a));
     this.meshes.delete(Number(a));
   }
 
-  // b instance rows of held meshes, copied, drawn through matrix c; keeps
-  // the handles the rows name and the most words a row needs.
+  // b instances of held meshes, copied, drawn through matrix c; keeps
+  // the handles the instances name and the most words an instance needs.
   draw(a, b, c) {
-    const rows = this.span(a, b * BigInt(ROW_BYTES)).slice();
+    const instances = this.span(a, b * BigInt(INSTANCE_BYTES)).slice();
     const matrix = this.span(c, MATRIX_BYTES);
-    const v = new DataView(rows.buffer);
+    const v = new DataView(instances.buffer);
     const drawn = new Set();
     let need = 0;
-    for (let at = 0; at < rows.length; at += ROW_BYTES) {
+    for (let at = 0; at < instances.length; at += INSTANCE_BYTES) {
       const handle = v.getUint32(at + 48, true);
       const flags = v.getUint32(at + 56, true);
       const offset = v.getUint32(at + 60, true);
@@ -1230,20 +1232,20 @@ export class Module {
           "0, 1 and 2");
       if ((flags & (CAST_ONLY | MARKER)) === (CAST_ONLY | MARKER))
         throw new Error(`a draw's flags ${flags} set both bit 1, cast-only, ` +
-          "and bit 2, marker: a marker row is drawn and casts no shadow");
-      if (rows[at + 67] !== 0)
-        throw new Error(`a draw row's colour byte 3 is ${rows[at + 67]}, ` +
+          "and bit 2, marker: a marker instance is drawn and casts no shadow");
+      if (instances[at + 67] !== 0)
+        throw new Error(`a draw instance's colour byte 3 is ${instances[at + 67]}, ` +
           "not 0");
       if (offset !== NO_OFFSET) {
         const end = offset + this.meshes.get(handle);
         if (end > this.words)
-          throw new RangeError(`a draw row at offset ${offset} needs ${end} ` +
+          throw new RangeError(`a draw instance at offset ${offset} needs ${end} ` +
             `highlight words; the highlight has ${this.words}`);
         need = Math.max(need, end);
       }
       drawn.add(handle);
     }
-    this.host.draw(rows, Number(b), matrix);
+    this.host.draw(instances, Number(b), matrix);
     this.drawn = drawn;
     this.need = need;
     this.drew = true;

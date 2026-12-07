@@ -17,14 +17,14 @@
 //                          signed device-pixel wheel deltas, the pointer at X, Y
 //    --key TEXT MODS       KeyboardEvent.key on the focused canvas
 //    --resize W H          change the drawing buffer and send a resize event
-//    --control KEY         select a transient tree row
-//    --open KEY            open a transient tree row whose more is true
+//    --control KEY         select a transient tree entry
+//    --open KEY            open a transient tree entry whose more is true
 //    --load FILE           FILE's bytes as a scene
 //    --focus HEX, --highlight HEX
 //                          focus or highlight HEX's packed 16-byte identities,
 //                          32 hex digits each; "" clears
 //    --typed TEXT          TEXT typed
-//    --set KEY TEXT        a toolbar range's or text row's KEY set to TEXT
+//    --set KEY TEXT        a toolbar range's or text entry's KEY set to TEXT
 //    --repeat-typed TEXT N  type TEXT N times in the same module
 //    --memory              print final Wasm memory capacity in bytes
 //    --answer STATUS FILE  answers the oldest waiting request with STATUS and
@@ -64,7 +64,7 @@
 // <offset> <length>, pick <x> <y> <id>, occlude <boxes> <id>, tree <selected>
 // <JSON>, toolbar <JSON>, mesh <handle> <V> <T> <origin x> <origin y> <origin z>, unmesh
 // <handle>, highlight <words> <words in
-// hex, little-endian>, draw <count> then each row's
+// hex, little-endian>, draw <count> then each instance's
 // <handle>/<id>/<flags>/<offset or ->/<rrggbb>/<metallic>/<roughness>, the
 // last two the u16s in decimal, ground then the record's 10 or 21 numbers,
 // or ground none, labels <count> then each label's <x>,<y>,<z>:<its text as
@@ -455,22 +455,22 @@ try {
       print(`mesh ${handle} ${vertexCount} ${triangleCount} ${origin.join(" ")}`),
 
     unmesh: (handle) => print(`unmesh ${handle}`),
-    draw: (rows, count) => {
-      const v = new DataView(rows.buffer, rows.byteOffset, rows.byteLength);
+    draw: (instances, count) => {
+      const v = new DataView(instances.buffer, instances.byteOffset, instances.byteLength);
       let line = `draw ${count}`;
-      for (let at = 0; at < rows.length; at += 72) {
+      for (let at = 0; at < instances.length; at += 72) {
         const [handle, id, flags, offset] =
           [48, 52, 56, 60].map((k) => v.getUint32(at + k, true));
         const from = offset === 0xFFFFFFFF ? "-" : offset;
-        const rgb = Buffer.from(rows.subarray(at + 64, at + 67)).toString("hex");
+        const rgb = Buffer.from(instances.subarray(at + 64, at + 67)).toString("hex");
         const [metallic, roughness] =
           [68, 70].map((k) => v.getUint16(at + k, true));
         line += ` ${handle}/${id}/${flags}/${from}/${rgb}/${metallic}/${roughness}`;
       }
       print(line);
     },
-    tree: (rows, selected) => print(`tree ${selected} ${JSON.stringify(rows)}`),
-    toolbar: (rows) => print(`toolbar ${JSON.stringify(rows)}`),
+    tree: (entries, selected) => print(`tree ${selected} ${JSON.stringify(entries)}`),
+    toolbar: (entries) => print(`toolbar ${JSON.stringify(entries)}`),
     highlight: (words) => {
       const hex = Buffer.from(words.buffer, words.byteOffset,
         words.byteLength).toString("hex");
