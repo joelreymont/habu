@@ -317,7 +317,7 @@ STRUCTURE walk DERIVE addr
    FIELD far n
    FIELD inverse bool
    FIELD rest bool
-   FIELD op str
+   FIELD op n
    FIELD operand n
    FIELD name str
    FIELD pairs ^rel  \ the steps' table

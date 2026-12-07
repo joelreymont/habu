@@ -32,6 +32,7 @@ require src/lib/sparql/syntax.f
 require src/lib/vector.f
 require src/lib/sparql/iri.f
 require src/lib/sparql/pattern.f
+require src/lib/sparql/expression.f
 require src/lib/sparql/statement.f
 require src/lib/sparql/region.f
 require src/lib/sort.f
@@ -64,7 +65,7 @@ private
    plan AL [type] walk ALLOC:NEW {: w:^ :}
    triple w WALK-NODE !
    state triple NODE-B@ {: path:n :}
-   state path TEXT$ w WALK-OP !
+   state path NODE-OP@ w WALK-OP !
    state path NODE-A@ w WALK-OPERAND !
    plan NEXT-ALIAS w WALK-NAME !
    state triple NODE-A@ {: s:n :} state triple NODE-C@ {: o:n :}
@@ -74,7 +75,7 @@ private
    plan r o BOUND? if w o s true true SEED! w exit then
    w s o false false SEED! w ;
 
-: PLUS? ( ^walk -- bool ) WALK-OP @ s" +" STR:= ;
+: PLUS? ( ^walk -- bool ) WALK-OP @ OP-ONE-OR-MORE = ;
 
 : WALK-CTE-NAME ( ^plan ^walk str -- str )
    {: plan w:^ s:str :} plan TREE w WALK-NAME @ s JOIN$ ;
@@ -906,7 +907,7 @@ STRUCTURE term-list DERIVE addr
    b -1 root v s" " SET-BINDING b ;
 
 \ Whether the walk steps more than once: it is not `?`.
-: MORE? ( ^walk -- bool ) WALK-OP @ s" ?" STR:= 0= ;
+: MORE? ( ^walk -- bool ) WALK-OP @ OP-ZERO-OR-ONE <> ;
 
 \ Whether a further step starts from n, the end in the start form: one of
 \ the steps' forms is a term and they hold no an.
@@ -1099,7 +1100,7 @@ STRUCTURE term-list DERIVE addr
    state a NODE-K {: k:n :}
    state b NODE-K k <> if false exit then
    k N-PATH = if
-      state a TEXT$ state b TEXT$ STR:= 0= if false exit then
+      state a NODE-OP@ state b NODE-OP@ <> if false exit then
    else k N-LIST <> if false exit then then
    state state a NODE-A@ state b NODE-A@ RECURSE 0= if false exit then
    state state a NODE-B@ state b NODE-B@ RECURSE ;
@@ -1109,7 +1110,7 @@ STRUCTURE term-list DERIVE addr
 : SAME-WALK? ( ^plan ^walk ^walk -- bool )
    {: plan a:^ b:^ :}
    plan TREE {: state :}
-   a WALK-OP @ b WALK-OP @ STR:= 0= if false exit then
+   a WALK-OP @ b WALK-OP @ <> if false exit then
    a WALK-INVERSE @ b WALK-INVERSE @ xor if false exit then
    a WALK-GRAPH @ b WALK-GRAPH @ STR:= 0= if false exit then
    a WALK-SEED @ {: x:n :} b WALK-SEED @ {: y:n :}
