@@ -202,7 +202,7 @@ async function browser() {
       window.mountOne = () => mountOn(canvas);
       window.mountOn = (target) => mount(target, { Module, module: window.moduleUrl ?? '/module.wasm',
         fetch: (url, init) => fetch(url, window.ignoreAbort ? { ...init, signal: undefined } : init),
-        onTree: (rows, selected) => records.push(['tree', rows, selected]),
+        onTree: (entries, selected) => records.push(['tree', entries, selected]),
         onText: (text, error) => records.push(['text', text, error]),
         onSvg: (bytes) => records.push(['svg', bytes && bytes.length]),
         onInput: (enabled) => records.push(['input', enabled]), onLabels: () => {} });
@@ -304,9 +304,9 @@ async function browser() {
     assert.equal((await state()).error, "", "stale callbacks must not report an error");
     await command("text"); await command("tree");
     assert.equal((await state()).image, blue.image, "text and tree records must leave the viewport alone");
-    // A row whose more is true opens from its toggle: the module sees b = 1
-    // and answers with the row's child Bracket and Bracket's dim child Bolt.
-    // The rebuilt tree keeps the row open and its toggle focused, Bracket,
+    // An entry whose more is true opens from its toggle: the module sees b = 1
+    // and answers with the entry's child Bracket and Bracket's dim child Bolt.
+    // The rebuilt tree keeps the entry open and its toggle focused, Bracket,
     // whose child arrived with it, starts open, and only Bolt's line is dim.
     await command("more");
     const toggle = (label) =>
@@ -315,7 +315,7 @@ async function browser() {
     const expanded = (label) =>
       evaluate(`${toggle(label)}.getAttribute('aria-expanded')`);
     assert.equal(await expanded("Shelf"), "false",
-      "a new row with more starts closed");
+      "a new entry with more starts closed");
     await evaluate(`${shelf}.focus(); ${shelf}.click()`);
     await until(() => evaluate(
       "document.querySelector('#tree').textContent.includes('Bolt')"));
@@ -323,20 +323,20 @@ async function browser() {
       await evaluate("document.querySelector('#text').textContent"), "opened",
       "the opening reaches the module with b = 1");
     assert.equal(await expanded("Shelf"), "true",
-      "an opened row stays open across a changed tree");
+      "an opened entry stays open across a changed tree");
     assert.equal(await evaluate(`document.activeElement === ${shelf}`), true,
-      "the opened row's toggle keeps focus across the rebuild");
+      "the opened entry's toggle keeps focus across the rebuild");
     assert.equal(await expanded("Bracket"), "true",
-      "a new row whose children arrive with it starts open");
+      "a new entry whose children arrive with it starts open");
     const dimmed = (label) => evaluate("[...document.querySelectorAll('#tree .tree-entry')]" +
       `.find((line) => line.lastChild.textContent === ${JSON.stringify(label)}).classList.contains('dim')`);
-    assert.equal(await dimmed("Bolt"), true, "a dim row's line has class dim");
-    assert.equal(await dimmed("Bracket"), false, "a row without dim has no class dim");
+    assert.equal(await dimmed("Bolt"), true, "a dim entry's line has class dim");
+    assert.equal(await dimmed("Bracket"), false, "an entry without dim has no class dim");
     // The toolbar (page.js toolbar): each button's press, a menu item's press
     // and a shortcut pressed away from the canvas reach the module as the
-    // row's key, a range's input and a text's change as a set; a toolbar
+    // entry's key, a range's input and a text's change as a set; a toolbar
     // stated again with only pressed and a value changed keeps each element
-    // and the focus; ? opens the help screen of the rows with shortcuts, and
+    // and the focus; ? opens the help screen of the entries with shortcuts, and
     // neither ? nor Escape reaches the module while it is open.
     await command("bar");
     const tool = (label) => `document.querySelector('#toolbar button[aria-label=${JSON.stringify(label)}]')`;
@@ -356,17 +356,17 @@ async function browser() {
         color: getComputedStyle(b).color, group: b.closest('[role=group]').getAttribute('aria-label') }; })()`);
     assert.deepEqual(fitted, { d: ICONS.fit, title: "Fit (Home)", keys: "Home", box: "0 0 24 24", size: 16, fill: "none",
       stroke: fitted.color, width: "2px", caps: "round round", color: fitted.color, group: "View" },
-      "a button's icon is its row's path, 16 px, stroked in currentColor, its tooltip label (shortcut)");
+      "a button's icon is its entry's path, 16 px, stroked in currentColor, its tooltip label (shortcut)");
     assert.deepEqual(await evaluate(`[${tool("Note")}.textContent, ${tool("Note")}.title,
       !!${tool("Note")}.querySelector('svg'), ${tool("Note")}.hasAttribute('aria-keyshortcuts')]`),
       ["Note", "Note", false, false], "a button without an icon shows its label, its tooltip the label alone");
     assert.deepEqual(await evaluate(`[...document.querySelectorAll('#toolbar .cluster')]
       .map((c) => c.getAttribute('aria-label') ?? (c.querySelector('[aria-label]').getAttribute('aria-label')))`),
       ["View", "Style", "Cut", "Note", "Keyboard shortcuts"],
-      "consecutive rows of one group are one cluster, the help button last");
+      "consecutive entries of one group are one cluster, the help button last");
     await evaluate(`${tool("Fit")}.click()`);
     await until(async () => (await lastSent())?.[1] === "bar-fit");
-    assert.deepEqual(await lastSent(), ["key", "bar-fit", 0], "a button's press sends its row's key");
+    assert.deepEqual(await lastSent(), ["key", "bar-fit", 0], "a button's press sends its entry's key");
     // Style's menu shows its pressed item's icon, Shaded's here.
     const style = tool("Style");
     assert.deepEqual(await evaluate(`[${style}.title, ${style}.querySelector('path').getAttribute('d')]`),
@@ -381,7 +381,7 @@ async function browser() {
     await evaluate(`${find}.value = 'bolt'; ${find}.dispatchEvent(new Event('change', { bubbles: true }))`);
     await until(async () => (await lastSent())?.[1] === "bar-find");
     assert.deepEqual(await lastSent(), ["set", "bar-find", "bolt"], "a text's change sends set with its text");
-    // The same rows with Grid and Wireframe pressed and the range at 70.
+    // The same entries with Grid and Wireframe pressed and the range at 70.
     await evaluate(`window.grid = ${tool("Grid")}; window.cut = ${range}; grid.focus()`);
     assert.equal(await evaluate("grid.getAttribute('aria-pressed')"), "false");
     await command("bar-on");
@@ -442,10 +442,10 @@ async function browser() {
     await shootBar("wrapped.png");
     await call("Emulation.clearDeviceMetricsOverride");
     await evaluate("new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))");
-    // Keys: a shortcut away from the canvas presses its row; ? opens the help
+    // Keys: a shortcut away from the canvas presses its entry; ? opens the help
     // screen anywhere but in a text field; in a range, a moving key is the
     // range's even when it is a shortcut (Fit's Home), and other keys still
-    // press their rows.
+    // press their entries.
     const key = async (k, code, shift = false) => {
       for (const type of ["keyDown", "keyUp"])
         await call("Input.dispatchKeyEvent", { type, key: k, code, text: type === "keyDown" && k.length === 1 ? k : undefined,
@@ -454,14 +454,14 @@ async function browser() {
     await evaluate(`${tool("Fit")}.focus()`);
     await key("g", "KeyG");
     await until(async () => (await lastSent())?.[1] === "bar-grid");
-    assert.deepEqual(await lastSent(), ["key", "bar-grid", 0], "a shortcut away from the canvas sends its row's press");
+    assert.deepEqual(await lastSent(), ["key", "bar-grid", 0], "a shortcut away from the canvas sends its entry's press");
     await evaluate(`${find}.focus()`);
     const typedSince = (await sent()).length;
     await key("g", "KeyG");
     assert.equal(await evaluate(`${find}.value`), "boltg", "a shortcut in a text field is the field's text");
     await key("?", "Slash", true);
     assert.equal(await evaluate("!!document.querySelector('dialog.help')"), false, "? in a text field opens nothing");
-    // A draw of 0 rows shows the canvas, which a hidden one cannot take focus.
+    // A draw of 0 instances shows the canvas, which a hidden one cannot take focus.
     await command("zero");
     await evaluate(`${find}.value = 'bolt'`);
     assert.equal((await sent()).length, typedSince, "keys in a text field send nothing");
@@ -474,7 +474,7 @@ async function browser() {
       "Home in a range is the range's, not Fit's shortcut");
     await key("g", "KeyG");
     await until(async () => (await lastSent())?.[1] === "bar-grid");
-    assert.deepEqual(await lastSent(), ["key", "bar-grid", 0], "a shortcut that does not move a range presses its row");
+    assert.deepEqual(await lastSent(), ["key", "bar-grid", 0], "a shortcut that does not move a range presses its entry");
     await evaluate("document.querySelector('canvas').focus()");
     assert.equal(await evaluate("document.activeElement === document.querySelector('canvas')"), true);
     const heard = (await sent()).length;
@@ -485,7 +485,7 @@ async function browser() {
       [...s.querySelectorAll('dd')].map((dd, i) => [dd.querySelector('path')?.getAttribute('d') ?? null, dd.textContent,
         s.querySelectorAll('dt kbd')[i].textContent])])`);
     assert.deepEqual(listed, [["View", [[ICONS.fit, "Fit", "Home"], [ICONS.grid, "Grid", "g"]]],
-      ["Style", [[ICONS.wire, "Wireframe", "w"]]]], "? on the canvas opens the help screen of the shortcut rows by group");
+      ["Style", [[ICONS.wire, "Wireframe", "w"]]]], "? on the canvas opens the help screen of the shortcut entries by group");
     await key("Escape", "Escape");
     await until(() => evaluate(`!${help}`));
     assert.equal(await evaluate("document.activeElement === document.querySelector('canvas')"), true,
@@ -502,8 +502,8 @@ async function browser() {
     await until(() => evaluate("document.querySelector('img')?.naturalHeight === 400"));
     console.log(`Headless Chrome toolbar: presses, menu and shortcut sent ${JSON.stringify((await sent())
       .filter(([kind]) => kind === "key").map(([, k]) => k))}; sets ${JSON.stringify((await sent())
-      .filter(([kind]) => kind === "set").map(([, k, t]) => `${k}=${t}`))}; help listed ${listed.map(([g, rows]) =>
-      `${g}: ${rows.map(([, l, k]) => `${l} ${k}`).join(", ")}`).join("; ")}; screenshots ${join(output,
+      .filter(([kind]) => kind === "set").map(([, k, t]) => `${k}=${t}`))}; help listed ${listed.map(([g, entries]) =>
+      `${g}: ${entries.map(([, l, k]) => `${l} ${k}`).join(", ")}`).join("; ")}; screenshots ${join(output,
       "toolbar.png")} and ${join(output, "wrapped.png")}`);
     await command("off");
     await evaluate("document.querySelector('input').value='red'; document.querySelector('form').dispatchEvent(new Event('submit',{cancelable:true}))");
@@ -687,7 +687,7 @@ async function browser() {
       `a pick through a moved matrix with w 2 answers the nearer instance, ` +
       `its face and its depth, got ${nearer}`);
     console.log(`Headless Chrome picks: ${picks.join("; ")}; ${nearer}`);
-    // Mesh 1 drawn by no row, then unmeshed: only the triangle stays.
+    // Mesh 1 drawn by no instance, then unmeshed: only the triangle stays.
     await command("unmesh");
     const [left0, left1, alone, right1, over, top] = await pixels(points);
     const unmeshed = [left0, left1, right1, over, top];
@@ -697,22 +697,22 @@ async function browser() {
       `the triangle is still drawn, got ${alone}`);
     console.log(`Headless Chrome pixels after unmesh: triangle ${alone}, ` +
       `mesh 1's and background ${JSON.stringify(unmeshed)}`);
-    // A draw of 0 rows after a shown SVG shows the canvas, cleared.
+    // A draw of 0 instances after a shown SVG shows the canvas, cleared.
     await command("red"); await command("zero");
     const zero = await state();
     assert.equal(zero.image, undefined); assert.equal(zero.visible, "visible");
     assert.deepEqual(zero.canvas, start.canvas);
     const cleared = await pixels(points);
     assert.deepEqual(cleared, points.map(() => background),
-      `a draw of 0 rows clears to white, got ${JSON.stringify(cleared)}`);
-    console.log(`Headless Chrome pixels after 0 rows: ` +
+      `a draw of 0 instances clears to white, got ${JSON.stringify(cleared)}`);
+    console.log(`Headless Chrome pixels after 0 instances: ` +
       JSON.stringify(cleared));
     // Nothing drawn hides nothing.
     await command("occlude");
     const open = (await state()).text;
     assert.equal(open, "occluded 0101 7",
-      `after a draw of 0 rows both boxes pass, got ${open}`);
-    console.log(`Headless Chrome occlude after 0 rows: ${open}`);
+      `after a draw of 0 instances both boxes pass, got ${open}`);
+    console.log(`Headless Chrome occlude after 0 instances: ${open}`);
     await shadowed();
     await traced();
     await seamed();
@@ -744,7 +744,7 @@ async function browser() {
     // marked(m, list) draws mesh 100's box as each [box, flags, id, colour]
     // of list, in its order, a box being its [lowest x, y, z, highest x, y,
     // z]; boxes(m, list, flags) draws each box of list, orange, with id 0 and
-    // the rows' flags; box(m, k, flags) draws the unit box scaled by k about
+    // the instances' flags; box(m, k, flags) draws the unit box scaled by k about
     // the world's origin.
     async function shadowed() {
       const unitBox = [-0.5, -0.5, 0, 0.5, 0.5, 1];
@@ -764,17 +764,17 @@ async function browser() {
         }
         subject.host.mesh(100, 24, 12, [0, 0, 0], new Uint16Array(vertices.buffer), triangles);
         window.marked = (m, list) => {
-          const rows = list.map(([b, flags, id, colour]) => {
-            const row = new DataView(new ArrayBuffer(72));
+          const instances = list.map(([b, flags, id, colour]) => {
+            const inst = new DataView(new ArrayBuffer(72));
             [b[3] - b[0], 0, 0, 0, b[4] - b[1], 0, 0, 0, b[5] - b[2], b[0], b[1], b[2]]
-              .forEach((v, j) => row.setFloat32(4 * j, v, true));
-            row.setUint32(48, 100, true); row.setUint32(52, id, true);
-            row.setUint32(56, flags, true); row.setUint32(60, 0xFFFFFFFF, true);
-            colour.forEach((v, j) => row.setUint8(64 + j, v));
-            row.setUint16(70, 32768, true);
-            return Array.from(new Uint8Array(row.buffer));
+              .forEach((v, j) => inst.setFloat32(4 * j, v, true));
+            inst.setUint32(48, 100, true); inst.setUint32(52, id, true);
+            inst.setUint32(56, flags, true); inst.setUint32(60, 0xFFFFFFFF, true);
+            colour.forEach((v, j) => inst.setUint8(64 + j, v));
+            inst.setUint16(70, 32768, true);
+            return Array.from(new Uint8Array(inst.buffer));
           });
-          subject.host.draw(Uint8Array.from(rows.flat()), rows.length, Float32Array.from(m));
+          subject.host.draw(Uint8Array.from(instances.flat()), instances.length, Float32Array.from(m));
         };
         window.boxes = (m, list, flags = 0) =>
           marked(m, list.map((b) => [b, flags, 0, [0xff, 0x73, 0x14]]));
@@ -928,13 +928,13 @@ async function browser() {
       assert.equal(beneath, "occluded 01010101 10", `a draw of no shadow passes no key test, got ${beneath}`);
       // zoomed looks down at world x 0.15..0.65 and y -1.05..-0.55, past the
       // box's y -0.5: its centre is the floor point shade read, which the box
-      // outside the view shades as a cast-only row and which is white with
-      // no row.
+      // outside the view shades as a cast-only instance and which is white with
+      // no instance.
       const zoomed = [4, 0, 0, 0, 0, 4, 0, 0, 0, 0, -0.25, 0, -1.6, 3.2, 0.5, 1];
       await fit(zoomed, unitBox);
       await evaluate(`subject.host.draw(new Uint8Array(0), 0, Float32Array.from(${JSON.stringify(zoomed)}))`);
       const [bare] = await pixels([[0, 0]]);
-      assert.deepEqual(bare, background, `the floor in view with no row is white, got ${bare}`);
+      assert.deepEqual(bare, background, `the floor in view with no instance is white, got ${bare}`);
       await evaluate(`box(${JSON.stringify(zoomed)}, 1, 2)`);
       const [outside] = await pixels([[0, 0]]);
       assert.ok(grey(outside), `a cast-only box outside the view shades the floor in view, got ${outside}`);
@@ -975,7 +975,7 @@ async function browser() {
       await until(() => evaluate("painted > atOnce"));
       await evaluate("unwrap()");
       // A pick after two draws in one task reads the second, held back while
-      // the first is on the GPU: the corner box's rows miss the centre.
+      // the first is on the GPU: the corner box's instance misses the centre.
       const corner = [0.6, 0.6, 0, 0.9, 0.9, 0.3];
       await evaluate(`boxes(${JSON.stringify(down)}, [${JSON.stringify(corner)}])`);
       await settle();
@@ -983,8 +983,8 @@ async function browser() {
         boxes(${JSON.stringify(down)}, [${JSON.stringify(corner)}]); box(${JSON.stringify(down)});
         return subject.host.pick(BigInt(Math.floor(c.width / 2)), BigInt(Math.floor(c.height / 2))); })()`);
       assert.deepEqual(heldPick, [0, 0, 0x3E800000], `a pick after two draws reads the second, got ${heldPick}`);
-      // Marker rows (flags bit 2) are drawn over the model. Inside the orange
-      // unit box, a green marker at z 0.5..0.6 and after it in the rows a blue
+      // Marker instances (flags bit 2) are drawn over the model. Inside the orange
+      // unit box, a green marker at z 0.5..0.6 and after it in the instances a blue
       // one at z 0.2..0.4: the centre shows the green one, nearer of the two
       // though drawn first, and a pick there answers it. The section keeping
       // x >= 0.5 cuts the orange box and neither marker. A marker casts no
