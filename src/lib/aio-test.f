@@ -909,8 +909,6 @@ HB-TARGET-WINDOWS? [if]
 \ ---- POLL-INTO: another task arms into a held group --------------------------
 1 constant HOLD-TAG
 7 constant INTO-TAG
-1000 constant HOLD-MS                \ the holder's own timer, past every case
-2000 constant LATE-MS                \ past HOLD-MS, so a lost arm still ends
 20 constant INTO-DUE-MS
 9 constant ERR-BADF
 
@@ -928,9 +926,10 @@ AIO:GROUP INTO-GROUP
 TASK:MIN-STACK TASK:TASK INTO-TASK
 TASK:MIN-STACK TASK:TASK HOLDER-TASK
 
-\ Main holds the group with a timer, so a POLL-INTO into it has a holder.
+\ Holds the group with a timer that, at -1 ms, never fires: the holder's wait
+\ on the group ends only on a POLL-INTO record.
 : INTO-HOLD ( -- )
-   HOLD-MS >MS AIO:TIMEOUT dup HOLD-TICKET ! HOLD-TAG INTO-GROUP AIO:GROUP+ ;
+   -1 >MS AIO:TIMEOUT dup HOLD-TICKET ! HOLD-TAG INTO-GROUP AIO:GROUP+ ;
 
 : INTO-UNHOLD ( -- )
    HOLD-TICKET @ AIO:CANCEL
@@ -961,7 +960,7 @@ TASK:MIN-STACK TASK:TASK HOLDER-TASK
 : CASE-INTO-READY ( -- )
    P-R P-W PIPE-OPEN
    P-W @ POKE
-   P-R @ LATE-MS INTO-RUN
+   P-R @ -1 INTO-RUN
    AIO:READABLE and AIO:READABLE T=
    INTO-TAG T=
    P-R P-W PIPE-CLOSE ;
@@ -972,18 +971,18 @@ TASK:MIN-STACK TASK:TASK HOLDER-TASK
    P-R P-W PIPE-OPEN
    P-R @ {: fd:n :}
    P-R P-W PIPE-CLOSE
-   fd LATE-MS INTO-RUN
+   fd -1 INTO-RUN
    ERR-BADF negate T=
    INTO-TAG T= ;
 
-\ The holder sleeps toward its own later timer; the deadline still ends the
-\ record on time.
+\ The hold never ends, so the record's own deadline woke the holder, no
+\ earlier than it falls.
 : CASE-INTO-DEADLINE ( -- )
    P-R P-W PIPE-OPEN
    P-R @ INTO-DUE-MS INTO-RUN
    MARK-TIMED-OUT T=
    INTO-TAG T=
-   INTO-T1 @ INTO-T0 @ - HOLD-MS 2 / TIME:NS-PER-MS * <= TTRUE
+   INTO-T1 @ INTO-T0 @ - INTO-DUE-MS TIME:NS-PER-MS * >= TTRUE
    P-R P-W PIPE-CLOSE ;
 
 : INTO-EMPTY ( -- )
@@ -999,7 +998,7 @@ TASK:MIN-STACK TASK:TASK HOLDER-TASK
 
 \ Holds the group, then ends without a wait once main has armed into it.
 : HOLDER-WORK ( -- )
-   HOLD-MS >MS AIO:TIMEOUT dup HOLD-TICKET ! HOLD-TAG INTO-GROUP AIO:GROUP+
+   INTO-HOLD
    1 HOLDER-HELD atomic!
    [: HOLDER-GO atomic@ 0<> ;] TEST-WAIT:POLL ;
 

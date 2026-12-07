@@ -970,8 +970,8 @@ public
    rc 0<> if r rc ARM-FAILED else r ARM-FD then
    r >TICKET ;
 
-\ Fires once, ms milliseconds after the call. The outcome is timed-out, or
-\ cancelled when a CANCEL reached it first.
+\ Fires once, ms milliseconds after the call; at -1 ms it never fires. The
+\ outcome is timed-out, or cancelled when a CANCEL reached it first.
 : TIMEOUT ( ms -- ticket ) {: timeout:ms :}
    mono-ns {: start:n :}
    ENSURE-SCRUB
