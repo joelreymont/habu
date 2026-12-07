@@ -1143,7 +1143,8 @@ ENUM row-test scoped unscoped untested ;ENUM
    node plan r SUBJECTS VEC:PUSH ! ;
 
 \ Item at, rd's pattern over one description source's live records, and its
-\ occurrences: it reads its subject's row in the group, else joins it.
+\ occurrences, in the work arena: it reads its subject's row in the group,
+\ else joins it.
 : SINGLE-SQL ( ^plan ^VEC:vector<item> n n ^reader ^relation
       -- ^VEC:vector<binding> )
    {: plan items:^ at:n to:n rd:^ group:^ :}
@@ -1151,13 +1152,13 @@ ENUM row-test scoped unscoped untested ;ENUM
    group RELATION-WHERE @ {: where:^ :}
    plan rd group FIND-ROW {: k:n :}
    k -1 > if
-      plan plan triple 1 OCCURRENCES NEW-BINDINGS {: occs:^ :}
+      plan WORK-AL plan triple 1 OCCURRENCES BINDINGS-IN {: occs:^ :}
       group RELATION-ROWS @ k VEC:AT {: row:^ :}
       plan rd LOOKUP-READER? {: lookup:bool :}
       plan group row SUBJECT-ROW-ALIAS @ lookup JOINS-THROUGH {: j:^ :}
       plan rd row SUBJECT-ROW-ALIAS @ j occs where 1 SLOTS-SQL occs exit
    then
-   plan plan triple 0 OCCURRENCES NEW-BINDINGS {: occs:^ :}
+   plan WORK-AL plan triple 0 OCCURRENCES BINDINGS-IN {: occs:^ :}
    plan plan rd READER-RECS @ 0 VEC:AT @ SOURCE@ NEXT-READ-ALIAS
    {: alias:str :}
    plan rd alias group KEEP-ROW {: row:^ :}
