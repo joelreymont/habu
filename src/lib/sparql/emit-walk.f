@@ -4,14 +4,21 @@
 \ `p+`, `p*` and `p?` are walks, each a WITH RECURSIVE CTE of p's steps from its
 \ seeds, UNION (distinct) so a cycle ends. The seeds are a constant end or one
 \ the substitution binds always, its value, else the distinct values of an end
-\ the solutions so far bind always, which are then written once as a CTE both
-\ read, else every subject and object in the active graph for `*` and `?`; a
-\ `+` from none of these has no seeds: its first steps are all of p's. From the
-\ object end the walk steps backwards. `*` and `?` add each seed as its own
-\ end. A walk's steps, when its operand has a walk in it, are a CTE at the
-\ statement's WITH, which reads no scope, so a nested path writes each walk
-\ once; the active graph's subjects and objects are one CTE there, which the
-\ seeds of every walk from every node read.
+\ the solutions so far bind always, which are then written once, with each group
+\ FILTER those solutions settle, as a CTE both read, else every subject and
+\ object in the active graph for `*` and `?`; a `+` from none of these has no
+\ seeds: its first steps are all of p's. From the object end the walk steps
+\ backwards.
+\ The first steps join the seeds plainly to each base relation of the steps,
+\ a union's branch by branch, so PostgreSQL estimates them from the seeds. An
+\ arms union, and a source union the steps read whole with two sources in a row
+\ of one `from`, which read apart would scan that table once each, keep a
+\ LATERAL subquery ending OFFSET 0, as further steps do: PostgreSQL takes their
+\ work table at ten times the first steps and would hash-join all the pairs.
+\ `*` and `?` add each seed as its own end. A walk's steps, when its operand
+\ has a walk in it, are a CTE at the statement's WITH, which reads no scope, so
+\ a nested path writes each walk once; the active graph's subjects and objects
+\ are one CTE there, which the seeds of every walk from every node read.
 \ The node test and the node CTE leave out a column read that implies another of
 \ the active graph (one FROM item, one column under shapes of one root, every
 \ column the other tests non-null tested too), the first of equal ones kept,
@@ -133,12 +140,13 @@ private
       +CTE plan PLAN-CTES @ CTES-LAST @ w WALK-PAIRS-CTE ! ;] IN-STATEMENT
    plan TEXTS n TEXT-REL w WALK-PAIRS ! ;
 
-\ The columns of the end's root that b, a binding of the steps' start,
-\ reads: b when native of that root, else its spread's, if any.
+\ The columns of the end's root that b, a binding of the steps' start, reads:
+\ b native of that root, a constant through the root's `in`, else b's spread's.
 : AN ( ^plan n ^binding -- ^rel )
    {: plan end:n b:^ :}
    plan NEW-SQL {: v:^ :}
    plan b BINDING-SHAPE @ end ONE-ROOT? if v b +BINDING v exit then
+   b BINDING-SHAPE @ KNOWN = if plan v b plan end ROOT +KNOWN-PART v exit then
    b BINDING-SPREAD @ {: sp:^ :}
    sp NULL-PTR = if v exit then
    plan end sp ROOT-COLUMNS ;
@@ -852,17 +860,16 @@ STRUCTURE term-list DERIVE addr
    plan w s" s" WALK-CTE-NAME {: n:str :}
    plan SQL-AL w WALK-CTES @ n CTE-AS-PLAIN false body +CTE ;
 
-\ Appends the join to the walk's pairs p, ON the condition or `true`; OFFSET 0
-\ fences a lookup from a hash join, which took 1.1 s on a 1,000-node `p+`.
-: +STEP ( ^rel ^walk ^rel -- )
-   {: out:^ w:^ c:^ :}
-   w WALK-ONCE @ {: once:bool :}
-   once if out s"  JOIN " +TEXT
+\ Appends the join to pairs p on c: plainly where plain, else a LATERAL
+\ subquery ending OFFSET 0.
+: +STEP ( ^rel ^rel bool ^rel -- )
+   {: out:^ p:^ plain:bool c:^ :}
+   plain if out s"  JOIN " +TEXT
    else out s"  CROSS JOIN LATERAL (SELECT * FROM " +TEXT then
-   out w WALK-PAIRS @ +REL out s"  AS p" +TEXT
-   once if out s"  ON " +TEXT else out s"  WHERE " +TEXT then
+   out p +REL out s"  AS p" +TEXT
+   plain if out s"  ON " +TEXT else out s"  WHERE " +TEXT then
    c EMPTY? if out s" true" +TEXT else out c +REL then
-   once 0= if out s"  OFFSET 0) AS p" +TEXT then ;
+   plain 0= if out s"  OFFSET 0) AS p" +TEXT then ;
 
 \ Appends `,` and the step end p.b in the steps' start form.
 : +KEY ( ^plan ^rel ^walk -- )
@@ -994,19 +1001,57 @@ STRUCTURE term-list DERIVE addr
 : SEED-READ? ( ^plan ^walk -- bool )
    {: plan w:^ :} plan w WALK-SEED @ GIVEN? 0= ;
 
-\ Appends nameW's first steps: all the pairs where PAIR-SEEDED?, else those
-\ from the seeds.
-: +FIRST-STEPS ( ^plan ^walk ^rel -- )
-   {: plan w:^ v:^ :}
-   plan w PAIR-SEEDED? {: all:bool :}
+\ Appends `SELECT [k,]e[,n] FROM ` and its item: the start, p.a where all, else
+\ s.k where SEED-READ?, the end p.b, then the pairs AS p where all, else nameS
+\ AS s.
+: +FIRST-HEAD ( ^plan ^walk ^rel bool -- )
+   {: plan w:^ v:^ all:bool :}
    v s" SELECT " +SQL
    all if v s" p.a AS k," +SQL
    else plan w SEED-READ? if v s" s.k AS k," +SQL then then
    v s" p.b AS e" +SQL w KEY? if plan v w +KEY v s"  AS n" +SQL then
    v s"  FROM " +SQL
    all if v w WALK-PAIRS @ +REL v s"  AS p" +TEXT exit then
-   v plan w s" s" WALK-CTE-NAME +SQL v s"  AS s" +SQL
-   v w plan w plan w SEED-AT STEP-FROM +STEP ;
+   v plan w s" s" WALK-CTE-NAME +SQL v s"  AS s" +SQL ;
+
+\ Appends, after UNION ALL where written, the seeds joined by c to r's pairs:
+\ each branch's where r keeps a union not written whole over fused sources.
+: +FIRST-ARMS ( ^plan ^walk ^rel ^relation ^rel bool -- )
+   {: plan w:^ v:^ r:^ c:^ written:bool :}
+   r NULL-PTR <> w WALK-ONCE @ 0= and if
+      r RELATION-BRANCHES @ {: b:^ :}
+      b NULL-PTR <> if
+         b BRANCHES-ITEM @ {: u:^ :}
+         \ A union written whole joins its fused sources once; one left
+         \ unjoined, a rooted walk's, splits like its steps.
+         u NULL-PTR <> b BRANCHES-COLUMNS @ NULL-PTR = and
+         if plan u FUSES? else false then 0= if
+            plan b [: swap 0<> written or >r >r
+               plan w v r> c r> RECURSE false ;] ANY-OF drop exit
+         then
+      then
+   then
+   written if v s"  UNION ALL " +SQL then
+   plan w v false +FIRST-HEAD
+   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
+   r w WALK-STEPS @ = {: top:bool :}
+   top if w WALK-PAIRS @ else plan WORK-AL NEW-TRANSIENT NEW-REL then {: p:^ :}
+   top 0= if
+      p s" (" +SQL 0 r plan w p +PAIRS p s" )" +TEXT
+   then
+   w WALK-ONCE @ 0= r NULL-PTR <> and if r RELATION-TABLE @ STR:LEN 0=
+   else false then {: lateral:bool :}
+   v p lateral 0= c +STEP
+   work mark ARENA:CUT ;
+
+\ Appends nameW's first steps: all the pairs where PAIR-SEEDED?, else the
+\ seeds joined to each branch of the steps, UNION ALL.
+: +FIRST-STEPS ( ^plan ^walk ^rel -- )
+   {: plan w:^ v:^ :}
+   plan w PAIR-SEEDED? if
+      plan w v true +FIRST-HEAD exit
+   then
+   plan w v w WALK-STEPS @ plan w plan w SEED-AT STEP-FROM false +FIRST-ARMS ;
 
 \ Adds nameW([k,]e[, n]) to the walk's CTEs: the seed k where SEED-READ?, and
 \ the ends e of one step for `?`, else of each further step, UNION (distinct).
@@ -1020,7 +1065,7 @@ STRUCTURE term-list DERIVE addr
       v s"  UNION SELECT " +SQL k if v s" w.k," +SQL then
       v s" p.b" +SQL w KEY? if plan v w +KEY then
       v s"  FROM " +SQL v n +SQL v s"  AS w" +SQL
-      v w plan w plan w NEXT-AT STEP-FROM +STEP
+      v w WALK-PAIRS @ w WALK-ONCE @ plan w plan w NEXT-AT STEP-FROM +STEP
    then v s" )" +TEXT
    plan SQL-AL w WALK-CTES @ n CTE-AS-PLAIN true v +CTE ;
 
@@ -1175,7 +1220,10 @@ STRUCTURE term-list DERIVE addr
    items at VEC:AT {: it:^ :}
    plan it ITEM-NODE @ r NEW-WALK {: w:^ :}
    \ A meet records r's columns in r's WHERE, which outlasts held.
-   w WALK-REST @ 0= if plan r held KEEP-COLUMNS then
+   w WALK-REST @ if plan r plan GROUP-FILTERS +EARLY-FILTERS
+   else plan r held KEEP-COLUMNS then
+   \ The group's FILTERs compile in its graph, the walk in its item's.
+   plan PLAN-GRAPH @ {: outer:str :} it ITEM-GRAPH @ plan PLAN-GRAPH !
    plan w SHAREABLE? w WALK-SHARED !
    w WALK-SHARED @ if plan PLAN-CTES @ else plan SQL-AL NEW-CTES then
       w WALK-CTES !
@@ -1195,7 +1243,7 @@ STRUCTURE term-list DERIVE addr
          plan PLAN-TEXTS !
          plan [: plan w KEPT-WALK plan PLAN-WALKS @ VEC:PUSH ! ;] IN-STATEMENT
       else write execute then
-   then
+   then outer plan PLAN-GRAPH !
    plan w ANSWER {: t:^ cols:^ :}
    plan t cols SUBSTITUTED {: a:^ :}
    plan a cols r JOIN-TABLE drop w ;

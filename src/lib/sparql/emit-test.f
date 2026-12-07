@@ -1768,6 +1768,9 @@ HEAVY-SLICE-READ
    al 0 [type] u8 VEC:NEW 292 [: HEAVY-COLS ;] HEAVY-SOURCES
    s" {}" arena SCOPED-READ {: fewer:^ :}
    s" 292 cols negated" fewer q sql [: HEAVY-NEGATED ;] HEAVY-FAMILY
+   \ A walk's first steps and its further ones scan the sources' table once each.
+   1 s" 292 cols negated scans" fewer q sql [: HEAVY-NEGATED ;] HEAVY-ACCEPTED
+   sql VEC:BYTES s" t.facts AS " STR:COUNT-SUB 2 T=
    al 0 [type] u8 VEC:NEW 292 [: HEAVY-KEYED-COLS ;]
    s\" \"keys\": {\"ks\": \"text[]\"}, " HEAVY-SOURCES-AFTER
    s\" {\"ks\": {\"urn:a\": \"{a}\"}}" arena SCOPED-READ {: keyed:^ :}
@@ -2417,8 +2420,57 @@ HEAVY-SLICE-READ
    s" a walk after a source union links it by its ends" T-LABEL
    s" SELECT * WHERE { ?s <urn:anchor>/<urn:a>* ?o }"
    IN-BRANCH-STORE IN-BRANCH-KEYS al PAIR-KEYED-SQL
-   s" SELECT $1||coalesce(string_agg(r.b,','),'')||']}}' FROM (SELECT q.*,sparql.within(52+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1000000) AS n FROM (SELECT (jsonb_build_object($2,k.id_term(t7.v0),$3,k.id_term(t7.v2)))::text AS b FROM (SELECT t6.v0 AS v0, t6.v2 AS v2 FROM (WITH RECURSIVE t2r AS (SELECT t1.v0 AS v0, t1.v1 AS v1 FROM (SELECT u.s AS v0, u.o AS v1 FROM (SELECT * FROM k.d1_rows AS u WHERE u.ok) AS u WHERE u.p = (E'{4}'::bigint[])[1] AND u.s IS NOT NULL AND u.o IS NOT NULL UNION ALL SELECT u.s, u.o FROM k.d2 AS u WHERE u.p = (E'{4}'::bigint[])[1] AND u.s IS NOT NULL AND u.o IS NOT NULL) AS t1),t2s AS (SELECT DISTINCT t2r.v1 AS k FROM t2r),t2w AS (SELECT s.k AS k,p.b AS e FROM t2s AS s CROSS JOIN LATERAL (SELECT * FROM (SELECT t4.v3 AS a,t4.v4 AS b FROM (SELECT u.s AS v3, u.o AS v4 FROM (SELECT * FROM k.d1_rows AS u WHERE u.ok) AS u WHERE u.p = (E'{1}'::bigint[])[1] AND u.s IS NOT NULL AND u.o IS NOT NULL UNION ALL SELECT u.s, u.o FROM k.d2 AS u WHERE u.p = (E'{1}'::bigint[])[1] AND u.s IS NOT NULL AND u.o IS NOT NULL) AS t4) AS p WHERE p.a = s.k OFFSET 0) AS p UNION SELECT w.k,p.b FROM t2w AS w CROSS JOIN LATERAL (SELECT * FROM (SELECT t4.v3 AS a,t4.v4 AS b FROM (SELECT u.s AS v3, u.o AS v4 FROM (SELECT * FROM k.d1_rows AS u WHERE u.ok) AS u WHERE u.p = (E'{1}'::bigint[])[1] AND u.s IS NOT NULL AND u.o IS NOT NULL UNION ALL SELECT u.s, u.o FROM k.d2 AS u WHERE u.p = (E'{1}'::bigint[])[1] AND u.s IS NOT NULL AND u.o IS NOT NULL) AS t4) AS p WHERE p.a = w.e OFFSET 0) AS p) SELECT t3.v0 AS v0, t5.v2 AS v2 FROM t2r AS t3 CROSS JOIN (SELECT k AS v1,e AS v2 FROM t2w UNION SELECT k,k FROM t2s) AS t5 WHERE t3.v1 = t5.v1) AS t6) AS t7 OFFSET 0) AS q) AS r WHERE r.n IS NOT NULL"
+   s" SELECT $1||coalesce(string_agg(r.b,','),'')||']}}' FROM (SELECT q.*,sparql.within(52+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1000000) AS n FROM (SELECT (jsonb_build_object($2,k.id_term(t7.v0),$3,k.id_term(t7.v2)))::text AS b FROM (SELECT t6.v0 AS v0, t6.v2 AS v2 FROM (WITH RECURSIVE t2r AS (SELECT t1.v0 AS v0, t1.v1 AS v1 FROM (SELECT u.s AS v0, u.o AS v1 FROM (SELECT * FROM k.d1_rows AS u WHERE u.ok) AS u WHERE u.p = (E'{4}'::bigint[])[1] AND u.s IS NOT NULL AND u.o IS NOT NULL UNION ALL SELECT u.s, u.o FROM k.d2 AS u WHERE u.p = (E'{4}'::bigint[])[1] AND u.s IS NOT NULL AND u.o IS NOT NULL) AS t1),t2s AS (SELECT DISTINCT t2r.v1 AS k FROM t2r),t2w AS (SELECT s.k AS k,p.b AS e FROM t2s AS s JOIN (SELECT u.s AS a,u.o AS b FROM (SELECT * FROM k.d1_rows AS u WHERE u.ok) AS u WHERE u.p = (E'{1}'::bigint[])[1] AND u.s IS NOT NULL AND u.o IS NOT NULL) AS p ON p.a = s.k UNION ALL SELECT s.k AS k,p.b AS e FROM t2s AS s JOIN (SELECT u.s AS a,u.o AS b FROM k.d2 AS u WHERE u.p = (E'{1}'::bigint[])[1] AND u.s IS NOT NULL AND u.o IS NOT NULL) AS p ON p.a = s.k UNION SELECT w.k,p.b FROM t2w AS w CROSS JOIN LATERAL (SELECT * FROM (SELECT t4.v3 AS a,t4.v4 AS b FROM (SELECT u.s AS v3, u.o AS v4 FROM (SELECT * FROM k.d1_rows AS u WHERE u.ok) AS u WHERE u.p = (E'{1}'::bigint[])[1] AND u.s IS NOT NULL AND u.o IS NOT NULL UNION ALL SELECT u.s, u.o FROM k.d2 AS u WHERE u.p = (E'{1}'::bigint[])[1] AND u.s IS NOT NULL AND u.o IS NOT NULL) AS t4) AS p WHERE p.a = w.e OFFSET 0) AS p) SELECT t3.v0 AS v0, t5.v2 AS v2 FROM t2r AS t3 CROSS JOIN (SELECT k AS v1,e AS v2 FROM t2w UNION SELECT k,k FROM t2s) AS t5 WHERE t3.v1 = t5.v1) AS t6) AS t7 OFFSET 0) AS q) AS r WHERE r.n IS NOT NULL"
    T$= ;
+
+\ A walk's first steps join the seeds to each source of each branch, an arms
+\ union's by a LATERAL subquery.
+: TEST-BRANCH-WALK ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   s" a walk over a union of source unions joins the seeds to each source"
+   T-LABEL
+   s" SELECT * WHERE { <urn:x> (<urn:a>|<urn:b>)+ ?o }"
+   IN-BRANCH-STORE IN-BRANCH-KEYS al PAIR-KEYED-SQL {: u:str :}
+   u s"  AS s JOIN (" STR:COUNT-SUB 4 T=
+   u s"  AS s JOIN (SELECT t" STR:COUNT-SUB 0 T=
+   s" a walk over a sequence joins the seeds to it by a LATERAL subquery"
+   T-LABEL
+   s" SELECT * WHERE { <urn:x> (<urn:a>/<urn:a>)+ ?o }"
+   IN-BRANCH-STORE IN-BRANCH-KEYS al PAIR-KEYED-SQL
+   s" s AS s CROSS JOIN LATERAL" STR:COUNT-SUB 1 T= ;
+
+\ urn:test:901 from a column subject and from the constant subject
+\ urn:test:2, urn:test:902 from a column subject, all of one root.
+: CONST-START-STORE ( -- str )
+   s\" {\"bytes\": 1000000, \"shapes\": {\"id\": {\"in\": \"sparql_test.id\", \"out\": \"sparql_test.id_term\", \"type\": \"bigint\", \"holds\": \"uri\"}}, \"sources\": [{\"from\": \"rv.e1\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:test:901\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}, {\"from\": \"rv.e2\", \"graph\": null, \"s\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:test:2\"}}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:test:901\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}, {\"from\": \"rv.f\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:test:902\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}]}" ;
+
+: TEST-CONST-WALK ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   s" a walk's first step from a constant start reads an through `in`"
+   T-LABEL
+   s" SELECT ?o WHERE { <urn:test:1> (<urn:test:901>|<urn:test:902>)+ ?o }"
+   CONST-START-STORE al PAIR-SQL {: u:str :}
+   u s" , AS an" STR:COUNT-SUB 0 T=
+   u s\" sparql_test.id(E'{\"type\":\"uri\",\"value\":\"urn:test:2\"}'::jsonb) AS an"
+   STR:COUNT-SUB 1 T= ;
+
+: TEST-FILTERED-WALK ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   al 0 [type] u8 VEC:NEW 4 [: HEAVY-COLUMN ;] HEAVY-SOURCES {: src:str :}
+   s" a FILTER on a walk's seeds is in their CTE alone" T-LABEL
+   s" SELECT ?o WHERE { ?s <urn:p:1> ?v . ?s <urn:seed>+ ?o FILTER(?v = <urn:c>) }"
+   src al PAIR-SQL {: u:str :}
+   u s" t2r AS (SELECT t1.s AS v0 FROM t.facts AS t1 WHERE t1.o = t.id($1) AND t1.s IS NOT NULL)"
+   STR:COUNT-SUB 1 T=
+   u s" t.id(" STR:COUNT-SUB 1 T=
+   s" a FILTER on the seeds of a walk in a GRAPH reads the group's graph" T-LABEL
+   al 0 [type] u8 VEC:NEW {: graphed:^ :}
+   src s\" null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:seed\""
+   s\" {\"type\": \"uri\", \"value\": \"urn:g\"}, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:seed\""
+   graphed PAIR-REPLACE
+   s" SELECT ?o WHERE { ?s <urn:p:1> ?v GRAPH <urn:g> { ?s <urn:seed>+ ?o } FILTER EXISTS { ?v <urn:p:1> ?s } }"
+   graphed VEC:BYTES al PAIR-SQL
+   s" WHERE EXISTS (SELECT 1 FROM t.facts AS " STR:COUNT-SUB 1 T= ;
 
 \ The query on IN-ROW-STORE reads k.fact_rows where ok once, as t1, its key
 \ match once.
@@ -2831,7 +2883,7 @@ HEAVY-SLICE-READ
    s" a walk in an EXISTS writes its WITH in the EXISTS" T-LABEL
    s" SELECT * WHERE { ?s <urn:seed> ?o FILTER EXISTS { ?s <urn:seed>+ ?x } }"
    src al PAIR-SQL
-   s" SELECT $1||coalesce(string_agg(r.b,','),'')||']}}' FROM (SELECT q.*,sparql.within(52+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1048576) AS n FROM (SELECT (jsonb_build_object($2,t.term(t5.v0),$3,t.term(t5.v1)))::text AS b FROM (SELECT t1.s AS v0, t1.o AS v1 FROM t.facts AS t1 WHERE EXISTS (SELECT 1 FROM (WITH RECURSIVE t2s AS (SELECT DISTINCT t1.s AS k),t2w AS (SELECT p.b AS e FROM t2s AS s CROSS JOIN LATERAL (SELECT * FROM (SELECT t3.s AS a,t3.o AS b FROM t.facts AS t3 WHERE t3.s IS NOT NULL AND t3.o IS NOT NULL) AS p WHERE p.a = s.k OFFSET 0) AS p UNION SELECT p.b FROM t2w AS w CROSS JOIN LATERAL (SELECT * FROM (SELECT t3.s AS a,t3.o AS b FROM t.facts AS t3 WHERE t3.s IS NOT NULL AND t3.o IS NOT NULL) AS p WHERE p.a = w.e OFFSET 0) AS p) SELECT e AS v4 FROM t2w) AS t4) AND t1.s IS NOT NULL AND t1.o IS NOT NULL) AS t5 OFFSET 0) AS q) AS r WHERE r.n IS NOT NULL"
+   s" SELECT $1||coalesce(string_agg(r.b,','),'')||']}}' FROM (SELECT q.*,sparql.within(52+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1048576) AS n FROM (SELECT (jsonb_build_object($2,t.term(t5.v0),$3,t.term(t5.v1)))::text AS b FROM (SELECT t1.s AS v0, t1.o AS v1 FROM t.facts AS t1 WHERE EXISTS (SELECT 1 FROM (WITH RECURSIVE t2s AS (SELECT DISTINCT t1.s AS k),t2w AS (SELECT p.b AS e FROM t2s AS s JOIN (SELECT t3.s AS a,t3.o AS b FROM t.facts AS t3 WHERE t3.s IS NOT NULL AND t3.o IS NOT NULL) AS p ON p.a = s.k UNION SELECT p.b FROM t2w AS w CROSS JOIN LATERAL (SELECT * FROM (SELECT t3.s AS a,t3.o AS b FROM t.facts AS t3 WHERE t3.s IS NOT NULL AND t3.o IS NOT NULL) AS p WHERE p.a = w.e OFFSET 0) AS p) SELECT e AS v4 FROM t2w) AS t4) AND t1.s IS NOT NULL AND t1.o IS NOT NULL) AS t5 OFFSET 0) AS q) AS r WHERE r.n IS NOT NULL"
    T$= ;
 
 \ Whether sql holds alias tN followed by no digit.
@@ -3181,6 +3233,16 @@ HEAVY-SLICE-READ
    al 0 [type] u8 VEC:NEW {: ok:^ :}
    got s" k.e2_rows AS u) AS " WORD-AFTER ok VEC:APPEND  s" .ok" ok VEC:APPEND
    got ok VEC:BYTES STR:COUNT-SUB 1 T= ;
+
+\ A union joined as one table, met by the solutions so far, is in the seeds of
+\ a walk that folds before an item sharing no variable with them.
+: TEST-UNION-SEEDS ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   s" a rows union cuts the seeds of a walk" T-LABEL
+   s" SELECT ?o ?u WHERE { ?x <urn:t> ?s . ?s <urn:e> ?v . ?s <urn:t>+ ?o . ?u <http://www.w3.org/1999/02/22-rdf-syntax-ns#subject> ?w }"
+   al ROWS-STORE IN-LATE-KEYS al PAIR-KEYED-SQL
+   s" t3r AS (SELECT t1.o AS v1 FROM k.t AS t1 CROSS JOIN (SELECT u.s AS v1, u.o AS v2, (u.ok AND u.s IS NOT NULL AND u.o IS NOT NULL) AS ok FROM k.e1_rows AS u UNION ALL "
+   STR:COUNT-SUB 1 T= ;
 
 \ rdf:type of node, fact and other, urn:label of node and fact, each by its rows
 \ F, subjects unique; node, fact, other within id; other's subject two below it.
@@ -4148,10 +4210,12 @@ HEAVY-SLICE-READ
    T-LABEL
    s" SELECT * WHERE { ?x <urn:p>+ <urn:c> }" ROOTED-STORE al PAIR-SQL
    {: all:str :}
-   all s" p.an = " STR:COUNT-SUB 2 T=
+   all s" p.an = " STR:COUNT-SUB 4 T=
    all s" u.o_ref AS an FROM t.facts " STR:COUNT-SUB 2 T=
-   all s" ,u.o_ref FROM t.more " STR:COUNT-SUB 2 T=
-   all s" ,u.o FROM t.nat " STR:COUNT-SUB 2 T= ;
+   all s" ,u.o_ref FROM t.more " STR:COUNT-SUB 1 T=
+   all s" u.o_ref AS an FROM t.more " STR:COUNT-SUB 1 T=
+   all s" ,u.o FROM t.nat " STR:COUNT-SUB 1 T=
+   all s" u.o AS an FROM t.nat " STR:COUNT-SUB 1 T= ;
 
 \ The nested path, labelled by its rule, compiles to its folded form's
 \ statement.
@@ -6326,7 +6390,9 @@ HEAVY-SLICE-READ
    [: TEST-OPTIONAL-FRAME ;] ARENA:WITH
    [: TEST-IN-SETTLED ;] ARENA:WITH [: TEST-SETTLED-NEST ;] ARENA:WITH
    [: TEST-IN-ONCE ;] ARENA:WITH [: TEST-VALUES-KEYS ;] ARENA:WITH
-   [: TEST-UNION-WALK ;] ARENA:WITH [: TEST-IN-ROW ;] ARENA:WITH
+   [: TEST-UNION-WALK ;] ARENA:WITH [: TEST-BRANCH-WALK ;] ARENA:WITH
+   [: TEST-CONST-WALK ;] ARENA:WITH [: TEST-FILTERED-WALK ;] ARENA:WITH
+   [: TEST-IN-ROW ;] ARENA:WITH
    [: TEST-SCOPE-JOIN ;] ARENA:WITH [: TEST-SCOPE-TERM ;] ARENA:WITH
    [: TEST-SCOPE-SHARED ;] ARENA:WITH [: TEST-TWO-SPELLINGS ;] ARENA:WITH
    [: TEST-ONE-KEYS-IN ;] ARENA:WITH
@@ -6339,6 +6405,7 @@ HEAVY-SLICE-READ
    [: TEST-CONSTANT-PROBE ;] ARENA:WITH
    [: TEST-UNSHARED ;] ARENA:WITH [: TEST-ROWS-FUSED ;] ARENA:WITH
    [: TEST-MERGED ;] ARENA:WITH [: TEST-ROWS ;] ARENA:WITH
+   [: TEST-UNION-SEEDS ;] ARENA:WITH
    [: TEST-ROW-JOIN ;] ARENA:WITH [: TEST-HELD-KNOWN ;] ARENA:WITH
    [: TEST-ROOTED ;] ARENA:WITH [: TEST-WALK-FOLD ;] ARENA:WITH
    [: TEST-ORDER-NATIVE ;] ARENA:WITH

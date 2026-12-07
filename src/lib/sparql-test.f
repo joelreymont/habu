@@ -5310,9 +5310,9 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
 \ A materialized CTE writes only the columns read after it.
 : CTE-COLUMNS ( -- )
    \ A rest walk's CTE drops ?p, which nothing after the walk reads, and
-   \ keeps ?l, which a later FILTER reads.
+   \ ?l and ?m, which only the FILTER in it reads.
    s" SELECT ?o WHERE { ?s ?p ?l . ?s t:21+ ?o . ?o rdfs:label ?m FILTER(?l < ?m) }"
-   s" t4r AS (SELECT t2.v0 AS v0, t2.v2 AS v2," s" t2.v1"
+   s" t4r AS (SELECT t2.v0 AS v0, t3.v3 AS v3 FROM" s" t2.v1"
    s" {'head':{'vars':['o']},'results':{'bindings':[{'o':{'type':'uri','value':'urn:test:2'}}]}}"
    ALONE
    \ A walk from a given seed writes no k into W.
@@ -5416,8 +5416,8 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" {'head':{'vars':['s']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:3'}}]}}"
    ALONE
    \ A union's first branch drops ?z, which nothing after it reads; the
-   \ second, whose FILTER reads it, keeps it.
-   s" SELECT ?o WHERE { { ?s a ?z . ?s t:21+ ?o } UNION { ?s a ?z . ?s t:21+ ?o FILTER(?z = t:10) } }"
+   \ second, whose FILTER reads it and the walk's end, keeps it.
+   s" SELECT ?o WHERE { { ?s a ?z . ?s t:21+ ?o } UNION { ?s a ?z . ?s t:21+ ?o FILTER(?z != ?o) } }"
    s" t8r AS (SELECT t7.v0 AS v0, t7.v1 AS v1 FROM" s" t1.v1 AS v1"
    s" {'head':{'vars':['o']},'results':{'bindings':[{'o':{'type':'uri','value':'urn:test:2'}},{'o':{'type':'uri','value':'urn:test:2'}}]}}"
    ALONE

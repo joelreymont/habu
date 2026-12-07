@@ -55,21 +55,22 @@
 \ value, where a maybe binding needs the first bound of the two), a branch
 \ binds one of those natively, of its root or through its shape's `in` for
 \ a term (else every arm hashes), no EXISTS around it substitutes a binding
-\ or is volatile, as a CTE at the WITH reads no enclosing row, and it has no
-\ given subject or object, which PostgreSQL pushes into each branch itself.
-\ Such a union, and a walk with an end the solutions so far bind always, fold
-\ before the first joined item, in connected order, that shares no variable
-\ with them, whose rows would multiply the arms' CTE or the walk's seeds; any
-\ other union or walk folds after the joined items up to the next
-\ OPTIONAL, MINUS or BIND, a union not joined by arms as one derived table.
+\ or is volatile, as a CTE at the WITH reads no enclosing row and that row
+\ already cuts r, and it has no given subject or object, which PostgreSQL
+\ pushes into each branch itself; any other union is one derived table. Each
+\ union that meets the first three conditions, joined by arms or not, and then
+\ each walk with an end the solutions so far bind always, whose seeds that
+\ union may cut, fold before the first joined item, in connected order, that
+\ shares no variable with them, whose rows would multiply the arms' CTE or the
+\ walk's seeds; any other union or walk folds after the joined items up to the
+\ next OPTIONAL, MINUS or BIND.
 \
 \ A UNION of groups each holding only triples, BINDs and FILTERs reading
 \ only variables its triples and BINDs name joins by arms as such a union
 \ does, given end or not: its arms read each group, or the branches of a
 \ group whose solutions are a union's. Join distributes over Union (SPARQL
-\ 1.1 section 18.5). It folds where a union that is no rows union does, by
-\ arms or as one derived table. Any other UNION of groups is one derived
-\ table.
+\ 1.1 section 18.5). It folds where a union of sources does, by arms or as
+\ one derived table. Any other UNION of groups is one derived table.
 \
 \ A group of two or more items, compiled with the enclosing items so far
 \ and holding a union that is no rows union or an OPTIONAL that joins by
@@ -761,14 +762,21 @@ private
 \ UNLINKED? holds of, and at the run's end.
 ENUM fold-on unlinked end ;ENUM
 
-\ The one place a waiting union or walk's fold is decided: at end every
-\ one; at unlinked a union DISTRIBUTED? or a walk BOUND-END? of r.
+\ Whether the union item, by arms or not, folds before an unlinked driver:
+\ the header's first three conditions.
+: UNION-EARLY? ( ^plan ^item ^relation -- bool )
+   {: plan it:^ r:^ :}
+   plan PLAN-OUTER @ BINDS-ANY? if false exit then
+   plan it r PROBED-ALWAYS? ;
+
+\ The one place a waiting union or walk's fold is decided: at end every one;
+\ at unlinked a union UNION-EARLY? or a walk BOUND-END? of r.
 : READY? ( ^plan ^item fold-on ^relation -- bool )
    {: plan it:^ input:fold-on r:^ :}
    it ITEM-FOLDED @ if false exit then
    input MATCH fold-on
       unlinked OF
-         it LATE-UNION? if plan it r DISTRIBUTED?
+         it LATE-UNION? if plan it r UNION-EARLY?
          else plan it r BOUND-END? then
       ENDOF
       end OF true ENDOF
@@ -776,11 +784,10 @@ ENUM fold-on unlinked end ;ENUM
 
 : AT-ITEM ( ^plan ^item -- ) ITEM-NODE @ swap PLAN-NODE ! ;
 
-\ Folds each walk among items from..to that READY? takes on the input,
-\ under its item's graph; nothing else changes r's columns between two folds.
+\ Folds each walk among items from..to that READY? takes on the input;
+\ nothing else changes r's columns between two folds.
 : WALKS ( ^plan ^VEC:vector<item> n n fold-on ^relation -- )
    {: plan items:^ from:n to:n input:fold-on r:^ :}
-   plan PLAN-GRAPH @ {: outer:str :}
    plan PLAN-NODE @ {: was:n :}
    NULL-PTR to from ?do
       items i VEC:AT {: it:^ :}
@@ -788,9 +795,7 @@ ENUM fold-on unlinked end ;ENUM
          plan it input r READY? if
             {: held:^ :}
             plan it AT-ITEM
-            it ITEM-GRAPH @ plan PLAN-GRAPH !
             plan items i to r held WALK-STEP
-            outer plan PLAN-GRAPH !
             true it ITEM-FOLDED !
          then
       then
