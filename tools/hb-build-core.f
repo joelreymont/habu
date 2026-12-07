@@ -131,12 +131,20 @@ TYPED-VARIABLE RECORD-CELL ^VEC:vector<u8>   \ an inputs file's bytes while KERN
    [: ps s v SAME-BYTES? ;] [: v VEC:DELETE ;] finally ;
 
 
+\ The path is under the out root, on the stage directory's file system, so a
+\ killed build leaves its copy where the next build reclaims it.
+: STAGED-WRITE ( str str -- )
+   {: ps:str s:str :}
+   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: g:^ :}
+   [: ps s BUILD-OUT:STAGE$ g FS:STAGE-CACHED  g FS:PUBLISH-CACHED ;]
+   [: g VEC:DELETE ;] finally ;
+
 \ A file the build loads keeps its inode and change time while its bytes stay
 \ the same, so a later build that stamps it sees it unchanged.
 : WRITE-CHANGED ( str str -- )
    {: ps:str s:str :}
    ps s SAME-FILE? if exit then
-   ps s FS:ATOMIC-WRITE-FILE ;
+   ps s STAGED-WRITE ;
 
 
 \ The tool's files sit under the target's name, since their text follows from the target.
@@ -551,7 +559,7 @@ SUM-U 32 + constant HEAD-U
    {: s:str :}
    KERNEL-DIR KERNEL-DIR-U @ >str FS:MAKE-DIRS
    s STR:DATA 8 + OBJECT-PATH!
-   KERNEL-PATH KERNEL-U @ >str s FS:ATOMIC-WRITE-FILE
+   KERNEL-PATH KERNEL-U @ >str s STAGED-WRITE
    KERNEL-PATH KERNEL-U @ >str FS:TRY-FILE-META
    0= if 2drop 2drop drop exit then
    {: size:n ms:n mns:n cs:n cns:n :}
@@ -564,8 +572,7 @@ SUM-U 32 + constant HEAD-U
    size  SUM-U 16 + RECORD LE:U64!
    lu  SUM-U 24 + RECORD LE:U64!
    l STR:DATA  HEAD-U RECORD  lu BYTE-COPY
-   INPUTS-PATH INPUTS-U @ >str  RECORD-VEC VEC:BYTES
-   FS:ATOMIC-WRITE-FILE
+   INPUTS-PATH INPUTS-U @ >str  RECORD-VEC VEC:BYTES STAGED-WRITE
    RECORD-CELL CELL-DELETE ;
 
 \ The inputs file whole into RECORD-VEC through one descriptor; false when it

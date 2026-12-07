@@ -209,21 +209,15 @@ variable HBB-ELAPSED-NS
 : HBB-GOT$ ( -- str )
    HBB-GOT-PATH HBB-GOT-U @ >str ;
 
-\ Every build gets a private directory under the caller's TMPDIR: a build
-\ writes a fixed name there (HBB-GOT-NAME$), so builds sharing one TMPDIR, as
-\ gate pool builds do, would read each other's artifacts. HBB-CLEANUP removes
-\ the directory whole. FS:MKTEMP-DIR rejects a base that is missing or not a
-\ directory. The directory is made when the link writes, so a build that ends
-\ before then leaves nothing in TMPDIR.
-: HBB-PREPARE-TMP ( -- )
-   s" hb-build-native" FS:MKTEMP-DIR dup FS:CLEANUP-TREE+ {: dir:str :}
+\ The program's name is fixed (HBB-GOT-NAME$), so it is written in this
+\ process's stage directory, which no other build shares.
+: HBB-PREPARE-GOT ( -- )
+   BUILD-OUT:STAGE$ {: dir:str :}
    HBB-GOT-NAME$ {: name:str :}
    dir STR:LEN 1 + name STR:LEN + PATH-CAP > if E-BUILD-PATH throw then
-   dir name HBB-GOT-PATH FS:JOIN-PATH HBB-GOT-U ! ;
-
-\ A TMPDIR that cannot hold the build's directory fails before any file loads.
-: HBB-TMP-PROBE ( -- )
-   s" hb-build-native" FS:MKTEMP-DIR FS:REMOVE-DIR ;
+   dir name HBB-GOT-PATH FS:JOIN-PATH HBB-GOT-U !
+   HBB-GOT$ FS:CLEANUP+
+   HBB-GOT$ HBB-MAP-SRC!  HBB-MAP-SRC$ FS:CLEANUP+ ;
 
 \ The out root is made before the build starts, so one that cannot be made
 \ fails the build before any part compiles.
@@ -245,8 +239,8 @@ variable HBB-ELAPSED-NS
    {: s:str fill :}
    [: s fill FS:REPLACE-STAGED ;] catch HBB-REPLACE-ERROR ;
 
-\ The program a build wrote under TMPDIR may be on another filesystem, so it is
-\ copied; the copy keeps the team signature the product already carries.
+\ -o may be on another file system than the out root, so the program is copied;
+\ the copy keeps the team signature the program already carries.
 : HBB-INSTALL-FILL ( str -- )
    {: tmp:str :}
    HBB-GOT$ tmp FS:COPY-FILE-STREAM
@@ -313,12 +307,11 @@ TYPED-VARIABLE HBB-SAME-OUT bool
    HBB-SAME-MODULE? if exit then
    HBB-OUT$ [: HBB-MODULE-FILL ;] HBB-REPLACE ;
 
-\ Only a program that replaces -o is team-signed, under TMPDIR before it is
-\ staged: an unchanged build signs nothing.
+\ Only a program that replaces -o is team-signed, in place before it is copied
+\ beside -o: an unchanged build signs nothing.
 : HBB-INSTALL-OUT ( -- )
    HBB-GOT$ FS:FILE? 0= if E-BUILD-PATH throw then
    HBB-WASM? if HBB-INSTALL-MODULE exit then
-   HBB-GOT$ HBB-MAP-SRC!
    HBB-OUT$ HBB-MAP-DST!
    HBB-SAME-OUT? if exit then
    HBB-MAP-SRC$ FS:FILE? 0= if E-BUILD-PATH throw then
@@ -399,9 +392,9 @@ TYPED-VARIABLE HBB-SAME-OUT bool
    HBB-NAMES @ 0<> HBB-WASM? 0= and if HBB-NAMES-WASM-ONLY then
    HBB-NAMES @ 0<> LINKER:WASM-NAMES!
    HBB-ENGINE @ if
-      [: HBB-PREPARE-TMP HBB-GOT$ ;] HBB-TARGET @ HB-BUILD-CORE:ENGINE
+      [: HBB-PREPARE-GOT HBB-GOT$ ;] HBB-TARGET @ HB-BUILD-CORE:ENGINE
    else
-      HBB-SRC$ [: HBB-PREPARE-TMP HBB-GOT$ ;] HBB-TARGET @
+      HBB-SRC$ [: HBB-PREPARE-GOT HBB-GOT$ ;] HBB-TARGET @
       HBB-REPL @ if HB-BUILD-CORE:REPL else HB-BUILD-CORE:APP then
    then
    LINKER:LINKED LINKER:COMPILED HB-BUILD:CAPTURE-FILES ;
@@ -481,7 +474,7 @@ TYPED-VARIABLE HBB-SAME-OUT bool
 : HBB-MAIN ( -- )
    HBB-PARSE
    [: HBB-EXITED ;] AT-EXIT:ADD
-   FS:CLEANUP-RESET HBB-TMP-PROBE
+   FS:CLEANUP-RESET
    HBB-BUILD-CLI
    HBB-CLEANUP ;
 
