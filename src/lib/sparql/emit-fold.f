@@ -597,8 +597,7 @@ private
 \ read none of the item's union tables, so it keeps no branches to write.
 : ARMS-STEP ( ^plan ^item ^relation -- )
    {: plan it:^ r:^ :}
-   plan TREE SYNTAX-ARENA @ ARENA:ALLOCATOR plan PLAN-SPARE NEW-REGION
-   {: rg:^ :}
+   plan OWN-REGION {: rg:^ :}
    rg REGION-ALLOCATOR NEW-TRANSIENT {: ts:^ :}
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
    it ITEM-KIND @ KIND-UNION KIND-EQ if plan it ts NULL-PTR BRANCHES
@@ -1178,9 +1177,7 @@ STRUCTURE unshared DERIVE addr FIELD var n FIELD terms ^n ;STRUCTURE
 : REACH-BODY ( ^plan n n ^VEC:vector<binding> -- )
    {: plan k:n owner:n vs:^ :}
    plan PLAN-REGION @ {: enclosing:^ :}
-   enclosing NULL-PTR = if
-      plan TREE SYNTAX-ARENA @ ARENA:ALLOCATOR plan PLAN-SPARE NEW-REGION
-   else enclosing SUB-REGION then {: rg:^ :}
+   plan NESTED-REGION {: rg:^ :}
    rg plan PLAN-REGION !
    plan AL {: al:^ :} plan TEXTS {: was:^ :}
    rg REGION-ALLOCATOR plan PLAN-AL ! plan PLAN-STATEMENT @ plan PLAN-TEXTS !
@@ -1311,8 +1308,7 @@ STRUCTURE unshared DERIVE addr FIELD var n FIELD terms ^n ;STRUCTURE
 : FILTER-COPY ( ^plan ^relation ^VEC:vector<n> ^region ^region
       -- ^relation ^region )
    {: plan r:^ filters:^ a:^ enclosing:^ :}
-   enclosing NULL-PTR = if
-      plan TREE SYNTAX-ARENA @ ARENA:ALLOCATOR plan PLAN-SPARE NEW-REGION
+   enclosing NULL-PTR = if plan OWN-REGION
    else enclosing SUB-REGION then {: b:^ :}
    b REGION-ALLOCATOR plan PLAN-AL !
    plan AL r COPY-FILTERED {: c:^ :}
@@ -1329,9 +1325,7 @@ STRUCTURE unshared DERIVE addr FIELD var n FIELD terms ^n ;STRUCTURE
    plan PLAN-REGION @ {: enclosing:^ :}
    plan TREE call NODE-A@ {: group:n :}
    plan TREE group FILTER-CALLS-EXISTS? {: copy:bool :}
-   copy enclosing NULL-PTR = or if
-      plan TREE SYNTAX-ARENA @ ARENA:ALLOCATOR plan PLAN-SPARE NEW-REGION
-   else enclosing SUB-REGION then {: a:^ :}
+   copy if plan OWN-REGION else plan NESTED-REGION then {: a:^ :}
    a plan PLAN-REGION !
    plan PLAN-SCOPE @ plan PLAN-OUTER !
    plan TREE call s" NOT EXISTS" CALL-IS? {: negated:bool :}

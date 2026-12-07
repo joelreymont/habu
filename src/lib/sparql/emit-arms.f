@@ -490,7 +490,7 @@ private
    plan AL 0 [type] str VEC:NEW {: nums:^ :}
    it ITEM-BRANCHES @ {: b:^ :} plan b WRITE-KEPT
    b BRANCHES-ITEM @ NULL-PTR <> if
-      plan TREE SYNTAX-ARENA @ ARENA:ALLOCATOR plan PLAN-SPARE NEW-REGION
+      plan OWN-REGION
    else NULL-PTR then {: rg:^ :}
    rg NULL-PTR <> if rg REGION-ALLOCATOR NEW-TRANSIENT else NULL-PTR then
    {: ts:^ :}

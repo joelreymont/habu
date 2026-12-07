@@ -182,9 +182,7 @@ STRUCTURE leaf DERIVE addr
       -- ^rel ^VEC:vector<binding> bool )
    {: plan group:n given:^ :}
    plan PLAN-REGION @ {: enclosing:^ :}
-   enclosing NULL-PTR = if
-      plan TREE SYNTAX-ARENA @ ARENA:ALLOCATOR plan PLAN-SPARE NEW-REGION
-   else enclosing SUB-REGION then {: rg:^ :}
+   plan NESTED-REGION {: rg:^ :}
    plan AL {: al:^ :} plan PLAN-LEAVES @ {: leaves:^ :}
    plan PLAN-MERGES @ VEC:COUNT {: merges:n :}
    rg REGION-ALLOCATOR plan PLAN-AL !
@@ -341,8 +339,7 @@ STRUCTURE leaf DERIVE addr
 \ READS-ROWS? held over pool; the caller ends the region.
 : F-BRANCHES ( ^plan ^item ^VEC:vector<n> -- ^VEC:vector<relation> ^region )
    {: plan t:^ pool:^ :}
-   plan TREE SYNTAX-ARENA @ ARENA:ALLOCATOR plan PLAN-SPARE NEW-REGION
-   {: rg:^ :}
+   plan OWN-REGION {: rg:^ :}
    plan t rg REGION-ALLOCATOR NEW-TRANSIENT pool BRANCHES rg ;
 
 \ Branch b of rs at record k, as BRANCHES builds it.
@@ -360,8 +357,7 @@ STRUCTURE leaf DERIVE addr
 \ region.
 : RUN-FORM ( ^plan ^runs n -- ^relation ^region )
    {: plan rs:^ k:n :}
-   plan TREE SYNTAX-ARENA @ ARENA:ALLOCATOR plan PLAN-SPARE NEW-REGION
-   {: rg:^ :}
+   plan OWN-REGION {: rg:^ :}
    rg REGION-ALLOCATOR NEW-TRANSIENT {: ts:^ :}
    ts TEXTS-AL @ [type] relation ALLOC:NEW {: b:^ :}
    plan ts [: plan rs k b BUILD-RUN ;] IN-TEXTS b rg ;

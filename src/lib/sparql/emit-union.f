@@ -510,8 +510,7 @@ private
 \ those of a region of its own, ended after q; answers q's answer. Regions nest.
 : ONCE ( ^plan [ ^relation -- ] [ ^relation -- bool ] -- bool )
    {: plan build q :}
-   plan TREE SYNTAX-ARENA @ ARENA:ALLOCATOR plan PLAN-SPARE NEW-REGION
-   {: rg:^ :}
+   plan OWN-REGION {: rg:^ :}
    rg REGION-ALLOCATOR NEW-TRANSIENT {: ts:^ :}
    ts TEXTS-AL @ [type] relation ALLOC:NEW {: b:^ :}
    plan ts [: b build execute ;] IN-TEXTS
@@ -810,8 +809,7 @@ STRUCTURE from-run DERIVE addr
 \ COPY-MEET copied into a region of the run's own.
 : OPEN-RUN ( ^plan ^fusing ^relation -- )
    {: plan p:^ b:^ :}
-   plan TREE SYNTAX-ARENA @ ARENA:ALLOCATOR plan PLAN-SPARE NEW-REGION
-   {: rg:^ :} rg REGION-ALLOCATOR NEW-TRANSIENT {: ts:^ :}
+   plan OWN-REGION {: rg:^ :} rg REGION-ALLOCATOR NEW-TRANSIENT {: ts:^ :}
    rg p FUSING-REGION ! 1 p FUSING-COUNT !
    b RELATION-WHERE @ {: w:^ :}
    ts b RELATION-FROM @ COPY-REL p FUSING-FROM !
@@ -998,8 +996,7 @@ STRUCTURE from-run DERIVE addr
    NULL-PTR ch !
    plan it JOINED-RECORDS {: rs:^ more:n :}
    plan it LIVE-RECORDS {: recs:^ :}
-   plan TREE SYNTAX-ARENA @ ARENA:ALLOCATOR plan PLAN-SPARE NEW-REGION
-   {: rg:^ :} rg REGION-ALLOCATOR NEW-TRANSIENT {: tx:^ :}
+   plan OWN-REGION {: rg:^ :} rg REGION-ALLOCATOR NEW-TRANSIENT {: tx:^ :}
    out s" (" +TEXT
    plan tx [:
       plan out recs [: >r plan it recs rs r> false NULL-PTR more false

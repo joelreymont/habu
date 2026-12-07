@@ -213,8 +213,7 @@ STRUCTURE keyed DERIVE addr
    {: k:n b:^ plan query:n from:^ r:^ partial:bool alone:bool :}
    k 0<> if from s"  UNION ALL " +TEXT then
    plan b WRITE-WHOLE
-   plan TREE SYNTAX-ARENA @ ARENA:ALLOCATOR plan PLAN-SPARE NEW-REGION
-   {: rg:^ :}
+   plan OWN-REGION {: rg:^ :}
    plan rg REGION-ALLOCATOR NEW-TRANSIENT
    [: plan query from b r partial alone +GROUPED-BRANCH ;] IN-TEXTS
    rg END-REGION ;
@@ -311,11 +310,6 @@ STRUCTURE keyed DERIVE addr
    plan TREE {: state :}
    state state state query GROUP-BY-NODE NODE-A@ LIST-LENGTH ;
 
-\ A region of the syntax arena on the plan's spare list.
-: SPARE-REGION ( ^plan -- ^region )
-   {: plan :}
-   plan TREE SYNTAX-ARENA @ ARENA:ALLOCATOR plan PLAN-SPARE NEW-REGION ;
-
 \ Puts leaf k of ks's GROUP BY text in text, its roots in ks's and its
 \ constant flag in lk.
 : +LEAF-KEYS ( ^plan ^keyed n ^rel ^leaf-keys -- )
@@ -370,7 +364,7 @@ STRUCTURE keyed DERIVE addr
 \ its own same.
 : +LEAF-ENTRY ( ^plan ^keyed n -- )
    {: plan ks:^ k:n :}
-   ks KEYED-KEYS @ k VEC:AT {: lk:^ :} plan SPARE-REGION {: rg:^ :}
+   ks KEYED-KEYS @ k VEC:AT {: lk:^ :} plan OWN-REGION {: rg:^ :}
    plan ks k rg lk LEAF-TEXT {: t:^ :}
    plan t TEXT-DIGEST lk LEAF-KEYS-DIGEST !
    plan ks k t SAME-AS {: s:n :} s lk LEAF-KEYS-SAME !
@@ -1097,8 +1091,7 @@ STRUCTURE grouping DERIVE addr
 : SCAN-GROUPED ( ^plan n ^relation ^branches -- ^relation )
    {: plan query:n r:^ b:^ :}
    plan query PER-BRANCH plan b FLAT-COUNT * MOST > if NULL-PTR exit then
-   plan TREE SYNTAX-ARENA @ ARENA:ALLOCATOR plan PLAN-SPARE NEW-REGION
-   {: rg:^ :}
+   plan OWN-REGION {: rg:^ :}
    rg REGION-ALLOCATOR NEW-TRANSIENT {: ts:^ :}
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
    plan query r b ts SCANNED {: ks:^ :}

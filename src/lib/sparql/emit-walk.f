@@ -1069,11 +1069,6 @@ STRUCTURE term-list DERIVE addr
    w WALK-REST @ w WALK-SHARED @ or 0= if w v WALK-WITH! then
    plan v PARENS cols ;
 
-\ A region of the syntax's arena, nested in none.
-: OWN-REGION ( ^plan -- ^region )
-   {: plan :}
-   plan TREE SYNTAX-ARENA @ ARENA:ALLOCATOR plan PLAN-SPARE NEW-REGION ;
-
 \ r, reading nameR joined with the walk, becomes one derived table under
 \ the walk's CTEs; held, unread since REST, ends before the region answered.
 : WRAP ( ^plan ^walk ^relation ^region -- ^region )

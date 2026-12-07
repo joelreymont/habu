@@ -606,6 +606,17 @@ defer GROUP-SQL ( ^plan n ^VEC:vector<item> -- ^relation ^VEC:vector<n> )
 
 : WORK-ARENA ( ^plan -- ^ARENA:arena ) TREE SYNTAX-WORK @ ;
 
+\ A region of the syntax's arena, nested in none.
+: OWN-REGION ( ^plan -- ^region )
+   {: plan :}
+   plan TREE SYNTAX-ARENA @ ARENA:ALLOCATOR plan PLAN-SPARE NEW-REGION ;
+
+\ A region nested in the plan's region, or of its own outside one.
+: NESTED-REGION ( ^plan -- ^region )
+   {: plan :}
+   plan PLAN-REGION @ {: enclosing:^ :}
+   enclosing NULL-PTR = if plan OWN-REGION else enclosing SUB-REGION then ;
+
 \ The shape of FORM-OF the expression, the work arena cut back after.
 : FORM-SHAPE-OF ( ^plan n -- n )
    {: plan e:n :}
