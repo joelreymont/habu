@@ -187,9 +187,9 @@ false STOPPED !
    NO-PID SERVER ! ;
 
 \ postgres is spawned directly, not through pg_ctl, whose postmaster calls
-\ setsid and is reparented to init, beyond a pool's tree walk
-\ (src/lib/process-tree.f). Spawned here it stays this process's child and its
-\ forks stay its own (measured), so a pool that kills this row kills them all.
+\ setsid and is reparented to init, beyond a pool's reaper. Spawned here it stays
+\ this process's child and its forks stay its own (measured), so a pool that
+\ kills this row kills them all.
 \ listen_addresses is empty: rows running side by side share no TCP port. No
 \ throw comes after the spawn: from there every way out passes STOP or ANSWER.
 : START ( -- )
@@ -269,7 +269,7 @@ false STOPPED !
 
 \ The engine leads a group of its own, as every spawned child does, so it is
 \ ended with its tree: once this process has gone, what it spawned would be
-\ beyond a pool's walk.
+\ beyond a pool's reaper.
 : CASE-KILL ( -- )
    RUNNING @ NO-PID = if exit then
    RUNNING @ >PID PROC-TREE:KILL-TREE

@@ -1580,6 +1580,10 @@ SUITE extent-product
    test/extent-product-test.f
 ;SUITE
 
+SUITE gate-pool
+   test/gate-pool-test.f
+;SUITE
+
 SUITE gate-pool-orphan
    test/gate-pool-orphan-test.f
 ;SUITE

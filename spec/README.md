@@ -885,42 +885,69 @@ the store writes what the add would.
 ## GatePool
 
 `GatePool.tla` models the gate pool (`test/gate-pool.f`): children its caller
-starts with no limit on how many run, and a drain (GT-POOL-DRAIN) waiting
-for every one. A child moves STARTING (scratch made, then the spawn and the
-reaper) -> LIVE -> EXITED, when a step sees its exit watch -> DRAINING, its
-output read -> RETIRED, its scratch removed and red recorded. A start the host
-rejects retires the child red at once, its tree killed first when the process
-already runs, with no wait and no retry. Output still open after the exit is
-held by something the child left behind: DRAINING -> KILLING, whose tree kill
-ends it, then back to DRAINING. When a step or a START throws, or a step
-answers a caught signal, every child not retired -> KILLING, and its tree is
-killed and its scratch removed; such a child is never reaped. The pool moves
-RUNNING -> DRAINING -> DONE0 or DONE1, or through the kill of every child to
-SIGNALLED or THROWN. The caller starts every child before its last drain, one
-START at a time; the pool's other child steps may run while it is RUNNING too,
-which covers a drain between groups and a caller's own GT-POOL-STEP. It proves
-that each child is retired once (RetiredOnce); that a child's scratch is
-removed only after its tree has ended (ScratchAfterTree); that the last drain
-returns only when every child is retired, the caller exiting 1 exactly when one
-is red (DrainReturns); that on a signal every tree has ended before the pool
-dies (SignalEndsTrees); and that the last drain ends once every child's process
-ends (DrainEnds). The pool's steps and each child's process ending are weakly
-fair; what a child left behind may never end. A SIGKILL of the pool is left
-out. The bound is three children: 15,248 distinct states.
+starts with no limit on how many run, each a test's process with a task of its
+own (GT-POOL-RUN), and a drain (GT-POOL-DRAIN) waiting for every one. A child's
+task moves it STARTING (scratch made, then the reaper and the spawn) -> LIVE,
+its exit watch open -> EXITED, the exit seen and its time stamped -> STOPPED,
+the rest of its group ended and the process reaped -> RETIRED, its scratch
+removed and red recorded. A start the host rejects retires the child red, its
+tree ended first when the process already runs, with no wait and no retry. Main
+starts the tasks, joins the done ones, reports each retired child at its join,
+and prints the LIVE children's WAIT lines in a beat of three steps: collect them,
+read their CPU time, print a line for each whose exit is not yet stamped. The
+lines of the children STARTING, EXITED, STOPPED or ENDING read no CPU time and
+change nothing modelled, so NoLie judges them in every state. When main throws,
+joins a task that faulted or answers a caught signal, it closes the end pipe and
+joins every task: a LIVE child's task sees the pipe closed and moves it ENDING ->
+KILLED, its tree ended and its scratch removed. A fault, a task's own throw, makes its child KILLED too, and a KILLED child is never reported. The end
+pipe is the one thing of main's that a task's step reads. The pool moves RUNNING
+-> DRAINING -> DONE0 or DONE1, or through the join of every task to SIGNALLED or
+THROWN. The caller starts every child before its last drain; main's other steps
+may run while the pool is RUNNING too, which covers a drain between groups and a
+caller's own GT-POOL-STEP.
+
+`GatePool.cfg` assumes that main's steps are fair. It proves that each child is
+reported at most once (RetiredOnce); that a child's scratch is removed only
+after its tree has ended (ScratchAfterTree); that no WAIT line gives a CPU time
+read from a pid already reaped, or follows its child's report (NoLie); that the
+last drain returns only when every child is retired and every task joined, the
+caller exiting 1 exactly when a child is red (DrainReturns); that on a signal or
+a throw every tree has ended and no scratch is left before the pool dies
+(EndsTrees); and that the last drain ends once every child's process ends
+(DrainEnds). `GatePoolAlone.cfg` lets main stop for good at any step. It proves
+that a LIVE child whose process has ended is still retired or killed
+(ExitRetires), so a test's end waits for no step of main's.
+
+Both configs take each task's steps and each child's process ending as weakly
+fair; a fault need not come, and what a child left behind may never end. In
+`GatePool.cfg` a join, the drain's return and the answer to a signal are
+strongly fair, since a beat disables them while it runs and the code comes to
+each of them between two beats. Left out are a SIGKILL of the pool, a reaper
+that exits non-zero, what a process that left its reaper's group started, a
+stalled reader of the pool's output, a start after GT-POOL-KILL-ALL and before
+GT-POOL-RESET, and a signal answered after the last drain. The bound is two
+children: 15,188 distinct states in `GatePool.cfg` and 15,188 in
+`GatePoolAlone.cfg`.
 
 Check it from the repository root:
 
 ```sh
 tlc -workers auto -metadir /tmp/habu-tlc -config spec/GatePool.cfg spec/GatePool.tla
+tlc -workers auto -metadir /tmp/habu-tlc -config spec/GatePoolAlone.cfg spec/GatePool.tla
 ```
 
 A pass ends "Model checking completed. No error has been found."
 
-Three mutants, each a copy of `GatePool.tla` with one change, must fail: the
-scratch removed when a step sees the exit watch violates ScratchAfterTree,
-something the child left behind still running; the last drain returning with a
-child still DRAINING violates DrainReturns; StartKill leaving the process
-running violates ScratchAfterTree.
+Five mutants, each a copy of `GatePool.tla` with one change, must fail: Seen
+leaving the exit unstamped violates NoLie, a beat that collected the child
+reading its pid after the reap; PhaseLines with the "retired" children too while
+the pool is ending violates NoLie, a line in the wait for a task following its
+child's report; Retire enabled from EXITED violates ScratchAfterTree, something
+the child left behind still running; Seen as a step of main's instead of the
+task's violates ExitRetires in `GatePoolAlone.cfg`, the exit never seen once
+main stops; Die without every task joined violates EndsTrees. EndSeen leaving
+the end unstamped is not a mutant: it runs only once the end pipe is closed, and
+no CPU time is read after that.
 
 ## PtyTarget
 

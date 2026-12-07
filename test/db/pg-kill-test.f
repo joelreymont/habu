@@ -2,8 +2,8 @@
 \ shared-memory segment and no socket directory behind. It runs
 \ test/db/pg-cluster.f as a pool's one child with test/db/pg-hold.f as its case
 \ file, which reports the socket directory and SysV segment and waits in
-\ pg_sleep; the pool's walk starts at the child and this test sees the
-\ tree only through its FIFO.
+\ pg_sleep; the pool's reaper ends the child's tree, which this test sees only
+\ through its FIFO.
 
 require src/lib/error.f
 require src/lib/string.f
