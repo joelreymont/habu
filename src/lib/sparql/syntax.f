@@ -110,24 +110,26 @@ private
 \ A term (IRI, literal, variable, blank node, UNDEF) has no parts; its
 \ fields hold its head, datatype, language and number. Any other node's
 \ a, b, c and d hold node indexes or 0, and value its other number.
-\ A node is three cells: a packed cell, then a and b. The packed cell
-\ holds, from bit 0, the decoded offset of the token the node was read
-\ at (32 bits), its text's length (11) and start less that offset (6,
-\ signed), a bit for a side text, a bit for extra cells, flags (7) and
-\ kind (6). A text that is no slice of the decoded source, or does not
-\ fit, is a side text. Cells a and b hold a kind's first two fields
-\ below; once a later field or a side text is set, b holds the index of
-\ the node's extra cells: the second field, the later ones in order,
+\ The packed cell holds, from bit 0, the decoded offset of the token the
+\ node was read at (32 bits), its text's length (11) and start less that
+\ offset (6, signed), a bit for a side text, a bit for extra cells, flags
+\ (7) and kind (6). A text that is no slice of the decoded source, or does
+\ not fit, is a side text. A and b hold a kind's first two fields below,
+\ each a node index or a count of nodes or bytes the compile holds, so
+\ below 2^32; once a later field or a side text is set, b holds the index
+\ of the node's extra cells: the second field, the later ones in order,
 \ then the side text's index.
+\ LIMIT's and OFFSET's value, a number the query writes, is the second
+\ extra cell.
 \   IRI: c d value              literal: a value b
-\   variable, blank node, prefix, LIMIT, OFFSET: value
+\   variable, blank node, prefix: value
 \   call, triple: a b c         list: a b value d
 \   unary, binary, path: a b    SELECT, ASK: a b d value
 \   query info: a b c value     every other kind: a b c d value
 STRUCTURE node DERIVE addr
    FIELD packed n
-   FIELD a n
-   FIELD b n
+   FIELD a u32
+   FIELD b u32
 ;STRUCTURE
 
 \ Each packed field's first bit and width.
@@ -146,8 +148,8 @@ STRUCTURE node DERIVE addr
 3 constant PART-D
 4 constant PART-VALUE
 
-\ Where a kind keeps a field: nowhere, cell a, cell b or else the first
-\ extra cell, or the next extra cells.
+\ Where a kind keeps a field: nowhere, a, b, or the second, third or
+\ fourth extra cell.
 0 constant IN-NONE
 1 constant IN-A
 2 constant IN-B
@@ -173,7 +175,8 @@ N-QUERY-INFO 1+ TYPED-BUFFER LAYOUTS n
    N-IRI IN-NONE IN-NONE IN-A IN-B IN-X1 LAYOUT!
    N-LITERAL IN-A IN-X1 IN-NONE IN-NONE IN-B LAYOUT!
    N-VAR VALUE-ONLY N-BNODE VALUE-ONLY N-PREFIX VALUE-ONLY
-   N-LIMIT VALUE-ONLY N-OFFSET VALUE-ONLY
+   N-LIMIT IN-NONE IN-NONE IN-NONE IN-NONE IN-X1 LAYOUT!
+   N-OFFSET IN-NONE IN-NONE IN-NONE IN-NONE IN-X1 LAYOUT!
    N-CALL IN-A IN-B IN-X1 IN-NONE IN-NONE LAYOUT!
    N-TRIPLE IN-A IN-B IN-X1 IN-NONE IN-NONE LAYOUT!
    N-LIST IN-A IN-B IN-NONE IN-X2 IN-X1 LAYOUT!
@@ -475,7 +478,7 @@ STRUCTURE syntax DERIVE addr
    place IN-B = if node NODE-B @ else 0 then ;
 
 \ Gives node n n new extra cells holding its fields' extra cells, or
-\ else its cell b.
+\ else its b.
 : MOVE-EXTRAS ( ^syntax n n -- )
    {: state index:n size:n :}
    state index NODE {: node :}

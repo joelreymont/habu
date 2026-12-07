@@ -4809,7 +4809,7 @@ HEAVY-SLICE-READ
 
 : +CELL ( ^VEC:vector<n> n -- ) swap VEC:PUSH ! ;
 
-\ Appends nodes 0 to k-1, three cells each.
+\ Appends nodes 0 to k-1, each its packed cell, a and b.
 : +NODE-CELLS ( ^syntax n ^VEC:vector<n> -- )
    {: state k:n out:^ :}
    k 0 ?do
@@ -5633,26 +5633,33 @@ package SPARQL-EMIT-TEST
    s" 2024-01-02" s" http://www.w3.org/2001/XMLSchema#date" out
    SPARQL:TYPED-LITERAL+  s"  AS ?x) }" out VEC:APPEND ;
 
-\ The parameters, each `|text|`, COMPILE gives for DATE-QUERY on the wide
-\ store.
-: DATE-PARAMETERS ( ^ARENA:arena -- str ) {: arena:^ :}
+\ The parameters, each `|text|`, COMPILE gives for the query text on the
+\ wide store.
+: WIDE-PARAMETERS ( str ^ARENA:arena -- str ) {: query:str arena:^ :}
    arena ARENA:ALLOCATOR {: al:^ :}
    al 0 [type] u8 VEC:NEW {: file:^ :}
    s" test/sparql/wide-store.json" file FS:READ-FILE+ TTRUE
    file VEC:BYTES arena SPARQL:READ-STORE {: store:^ :}
-   al 0 [type] u8 VEC:NEW {: query:^ :}
    al 0 [type] u8 VEC:NEW {: sql:^ :}
    al 0 [type] u8 VEC:NEW {: params:^ :}
-   query DATE-QUERY
-   query VEC:BYTES sql [: drop ;]
+   query sql [: drop ;]
    [: store s" {}" sql [: drop params NAME+ ;] SPARQL:COMPILE TTRUE ;]
    SPARQL:PARSE TTRUE  params VEC:BYTES ;
+
+: TEST-WIDE-SLICE ( ^ARENA:arena -- ) {: arena:^ :}
+   s" LIMIT and OFFSET past 32 bits reach their parameters whole" T-LABEL
+   s" SELECT ?s WHERE { ?s <urn:t> ?k } LIMIT 4294967297 OFFSET 8589934594"
+   arena WIDE-PARAMETERS {: got:str :}
+   got s" |4294967297|" STR:COUNT-SUB 1 T=
+   got s" |8589934594|" STR:COUNT-SUB 1 T= ;
 
 : TEST-TYPED-LITERAL ( ^ARENA:arena -- ) {: arena:^ :}
    s" TYPED-LITERAL+ text of xsd:string reads back as itself" T-LABEL
    arena [: STRING-BACK? ;] TEXTS-BACK
    s" TYPED-LITERAL+ of a date reads back as that date" T-LABEL
-   arena DATE-PARAMETERS
+   arena ARENA:ALLOCATOR 0 [type] u8 VEC:NEW {: query:^ :}
+   query DATE-QUERY
+   query VEC:BYTES arena WIDE-PARAMETERS
    s\" |{\"type\":\"literal\",\"value\":\"2024-01-02\",\"datatype\":\"http://www.w3.org/2001/XMLSchema#date\"}|"
    STR:COUNT-SUB 1 T= ;
 
@@ -5954,7 +5961,8 @@ TYPED-VARIABLE LITERAL-RUN PROP:config
    [: TEST-CUT ;] ARENA:WITH
    [: TEST-TWICE ;] ARENA:WITH [: TEST-SETS ;] ARENA:WITH
    [: TEST-LITERAL ;] ARENA:WITH [: TEST-LITERAL-REJECTS ;] ARENA:WITH
-   [: TEST-TYPED-LITERAL ;] ARENA:WITH [: TEST-TYPED-REJECTS ;] ARENA:WITH
+   [: TEST-TYPED-LITERAL ;] ARENA:WITH [: TEST-WIDE-SLICE ;] ARENA:WITH
+   [: TEST-TYPED-REJECTS ;] ARENA:WITH
    TEST-LITERAL-PROPERTY ;
 
 TEST-API
