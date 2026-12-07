@@ -1818,7 +1818,7 @@ defer TFAM-STORE-MASK-FWD ( n -- n )   \ ( fam -- mask ) forward ref for a neste
 
 
 \ The walk ends: a family names itself only beneath a pointer, where held is true and
-\ no nested mask is asked, or as a boxed sum, which TFAM-STORE-WALK answers first.
+\ no nested mask is asked.
 : SCH-STORE-MASK ( n bool -- n )   \ slots whose parameter node holds beneath storage
    {: node:n held:bool :}
    node SCHEMA-PARAM? IF held IF 1 node SCHEMA-A@ lshift ELSE 0 THEN EXIT THEN
@@ -1855,16 +1855,22 @@ defer TFAM-STORE-MASK-FWD ( n -- n )   \ ( fam -- mask ) forward ref for a neste
 
 : TFAM-STORE-WALK ( n -- n )
    {: fam:n :}
-   fam TFAM-OPAQUE?  fam TFAM-LAYOUT-POLICY@ TL-BOXED =  or IF STORE-ALL EXIT THEN
+   fam TFAM-OPAQUE? IF STORE-ALL EXIT THEN
    fam TFAM-PRODUCT? IF fam FIELDS-STORE-MASK EXIT THEN
    fam TFAM-SUM? fam TFAM-ENUM? or 0= IF STORE-ALL EXIT THEN
    fam SUM-NAMED-PAYLOAD? IF fam FIELDS-STORE-MASK EXIT THEN
    0  fam TFAM-VAR-COUNT@ 0 ?do fam TFAM-VAR-START@ i + SUMV-STORE-MASK or loop ;
 
 
-: TYPE-SLOT-MASK ( n -- n )   \ PK-TYPE slots: each names the type of the storage its family addresses
+: TFAM-TYPE-SLOT? ( n n -- bool )   \ a PK-TYPE slot no value fills: it names the type of storage its family addresses
+   {: fam:n slot:n :}
+   fam slot TFAM-PK@ PK-TYPE <> IF RES-FALSE EXIT THEN
+   fam slot TFAM-WIDTH-SLOT? 0= ;
+
+
+: TYPE-SLOT-MASK ( n -- n )
    {: fam:n :}
-   0  fam TFAM-ARITY@ 0 ?do fam i TFAM-PK@ PK-TYPE = IF 1 i lshift or THEN loop ;
+   0  fam TFAM-ARITY@ 0 ?do fam i TFAM-TYPE-SLOT? IF 1 i lshift or THEN loop ;
 
 
 : TFAM-STORE-MASK ( n -- n )
@@ -3088,8 +3094,7 @@ variable STOW-FAM
    INIT-FAM @ 1 TFAM-SLOTS!
    INIT-FAM @ INIT-FAM @ FAM-BYTES TFAM-BYTES! ;
 
-\ `SPAN:span<a>`: a base `^a` below a reach in bytes, because `span<u8>`
-\ passes where `span<cell>` is declared, whose cell reads must stay inside it.
+\ `SPAN:span<a>`: a base `^a` below a reach in bytes.
 : REGISTER-SPAN ( -- )
    s" SPAN" CHECKER-PACKAGE-PUBLIC s" span" 1 TK-PRODUCT TFAM-DECL
    dup SPAN-FAM ! {: fam:n :}
@@ -5102,7 +5107,7 @@ EXPORT CHECK:OK
    [: TFAM-WIDTH-SLOT? ;] is TFAM-WIDTH-SLOT-XT   \ which argument slots that width reads: an open slot it does not read is still placeable
    [: TFAM-PK@ PK-SCOPE = ;] is TFAM-SCOPE-SLOT-XT
    [: TFAM-PK@ PK-REGION = ;] is TFAM-REGION-SLOT-XT
-   [: 2dup TFAM-PK@ PK-TYPE = >r TFAM-WIDTH-SLOT? 0= r> and ;] is TFAM-TYPE-SLOT-XT
+   [: TFAM-TYPE-SLOT? ;] is TFAM-TYPE-SLOT-XT
    [: TFAM-STORE-SLOT? ;] is TFAM-STORE-SLOT-XT   \ which argument slots reach storage: a pair of one demands both sides
    [: SUMV-FROM-CTOR-SYM nip ;] is CTOR-SYM?-XT ;   \ a generated constructor moves exactly its payload (checker.f LIN-EFF-PASS)
 TFAM-HOOK-INSTALL

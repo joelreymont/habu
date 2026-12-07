@@ -1,12 +1,14 @@
 \ ptr-elem-test.f - a pointer's element type is part of the checker type.
 \ `^u8` and `^n` are rejected for each other in both directions at every
-\ place types meet; value widening (u8 -> n) is unchanged. Each case is a whole
-\ definition certified by CHECK-QUIET-CANDIDATE!, and each reject has a control
-\ differing only in the element type, so rejecting all pointer traffic fails.
+\ place types meet, a family's argument under a pointer included; value widening
+\ (u8 -> n) is unchanged. Each case is a whole definition certified by
+\ CHECK-QUIET-CANDIDATE!, and each reject has a control differing only in the
+\ element type, so rejecting all pointer traffic fails.
 
 require src/lib/error.f
 require src/lib/string.f
 require src/lib/test/assert.f
+require src/lib/adt/nullable.f
 
 package PTR-ELEM-TEST
 
@@ -18,6 +20,21 @@ public
 : TAKE-PP ( ^^u8 -- ^u8 )   @ ;
 : TAKE-VAR ( ^a -- ^a ) ;
 : WANT-U32 ( u32 -- n ) ;
+
+STRUCTURE held<a> FIELD p ^a ;STRUCTURE
+: TAKE-HELD ( held<n> -- n ) PTR--ELEM--TEST-HELD:UNMAKE @ ;
+
+NEWTYPE tagged<a>
+private
+CAST: MINT ( ^a -- tagged<a> )
+CAST: BARE ( tagged<a> -- ^a )
+public
+: >TAGGED ( ^a -- tagged<a> ) MINT ;
+: TAGGED> ( tagged<a> -- ^a ) BARE ;
+: TAKE-TAGGED ( tagged<n> -- n ) TAGGED> @ ;
+
+STRUCTURE by-value<a> FIELD x a ;STRUCTURE
+NEWTYPE handle
 
 private
 
@@ -91,6 +108,17 @@ private
    s" PE-WIDEN-POINTEE-U8 ( ^u8 -- n ) TAKE-CELL" REJECTS
    s" PE-WIDEN-POINTEE-CELL ( ^cell -- n ) TAKE-CELL" REJECTS ;
 
+\ ---- family argument --------------------------------------------------------
+\ The checker cannot see what a NEWTYPE holds, so its argument pairs exactly.
+\ An argument no value fills yet takes a nominal type.
+: FAMILY-ARGUMENT ( -- )
+   s" PE-HELD8 ( ^u8 -- n ) PTR--ELEM--TEST-HELD:MAKE TAKE-HELD" REJECTS
+   s" PE-HELDN ( ^n -- n ) PTR--ELEM--TEST-HELD:MAKE TAKE-HELD" CERTIFIES
+   s" PE-TAGGED8 ( ^u8 -- n ) >TAGGED TAKE-TAGGED" REJECTS
+   s" PE-TAGGEDN ( ^n -- n ) >TAGGED TAKE-TAGGED" CERTIFIES
+   s" PE-BY-VALUE ( by-value<u8> -- by-value<n> )" CERTIFIES
+   s" PE-NONE ( -- nullable<handle> ) NULLABLE:NONE" CERTIFIES ;
+
 \ ---- unchanged behaviour ---------------------------------------------------
 : UNCHANGED ( -- )
    s" PE-PP-SAME ( ^^u8 -- ^u8 ) TAKE-PP" CERTIFIES
@@ -112,6 +140,7 @@ public
    JOIN
    MEMORY-ACCESS
    WIDENING
+   FAMILY-ARGUMENT
    UNCHANGED
    T-REPORT ;
 

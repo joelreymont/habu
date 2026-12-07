@@ -60,8 +60,7 @@ public
 : U8! ( u8 span<u8> n -- ) {: v s i :}
    v s i AT c! ;
 
-\ The caller keeps the index below CELL-LEN, whole cells, so a byte span that
-\ reached here through integer widening reads only within its reach.
+\ The caller keeps the index below CELL-LEN.
 : CELL-AT ( span<n> n -- ^n ) {: s i :}
    s span> drop i cells + ;
 

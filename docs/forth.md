@@ -1446,7 +1446,8 @@ the wrong argument count) and `E-BAD-SIGNATURE` (a missing or misplaced `--`,
 ### Integer widening
 
 Widening applies only to integer-class types, only
-at the top level of a stack cell, and only in an input or coercion position —
+at the top level of a stack cell or in a family argument held only by value
+(`result<u8,n>` into `result<n,n>`), and only in an input or coercion position —
 never inside a `^` pointee, never between roles, never between `bool` and an
 integer (`bool>n` converts a `bool` to -1 or 0), never between `r` and `f32`.
 
@@ -1470,9 +1471,10 @@ char         Y   Y   Y    Y    Y    Y     Y     .
 addr         Y   .   .    .    .    Y     .     Y
 ```
 
-Nothing else widens: every role, family, linear type, `str`, `r` and `f32`
-unifies only with itself. Roles keep same-representation values apart (indexes
-and lengths, descriptors and return codes, milliseconds and nanoseconds,
+Nothing else widens: every role, linear type, `str`, `r` and `f32` unifies
+only with itself, and a family only with the same family. Roles keep
+same-representation values apart (indexes and lengths, descriptors and return
+codes, milliseconds and nanoseconds,
 registers and labels, image-build phases). Enter and leave a role only through
 an explicit converter or an audited boundary effect; unchecked native emitters
 still publish roles in their `TRUSTED:` effects so checked callers reject swaps.
@@ -1587,7 +1589,9 @@ pointer to any stored type, a closed record or family included. A `^u8` uses
 
 A pointee is **invariant**: widening never applies inside a `^`, so
 `^u8` never satisfies `^cell` or `^u32`, at any depth. A byte pointer
-cannot be laundered into a cell pointer and cell-loaded.
+cannot be laundered into a cell pointer and cell-loaded. A family's argument
+is invariant where the family holds it under a pointer or hides what it holds
+(`OPAQUE`, `NEWTYPE`), so `SPAN:span<u8>` never satisfies `SPAN:span<n>`.
 
 #### Raw storage never holds an address
 

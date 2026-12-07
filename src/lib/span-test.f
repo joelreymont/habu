@@ -1,7 +1,5 @@
 \ span-test.f - src/lib/span.f: the reach travels with the pointer, each access
-\ at the boundary. The file also pins the measurement the type's shape rests on:
-\ a `span<u8>` is accepted where a `span<n>` is declared, so a change to it
-\ fails here and not in a consumer.
+\ at the boundary, and a span's element type never widens.
 
 require src/lib/error.f
 require src/lib/test/assert.f
@@ -15,14 +13,6 @@ ST-LARGE-BYTES 16 + SPAN-BUFFER: ST-LARGE
 4 TYPED-BUFFER ST-IDX NUM:index
 
 package SPANT
-public
-
-\ Declared over a CELL span on purpose: the widening test calls it with a BYTE
-\ span, which the checker accepts.
-: CELL-READ ( SPAN:span<n> n -- n )
-   SPAN:CELL@ ;
-
-private
 
 : SRC8 ( -- str )
    s" abcdefgh" ;
@@ -145,19 +135,12 @@ private
    0 ST-IDX 4 cells SPAN:MAKE 8 SPAN:SKIP SPAN:LEN 24 T=
    0 ST-IDX 4 cells SPAN:MAKE 8 SPAN:TAKE SPAN:LEN 8 T= ;
 
-: T-WIDENING ( -- )
-   \ a byte span IS accepted where a cell span is declared (u8 widens into n)
-   s" STW-OPEN ( SPAN:span<u8> n -- n ) SPANT:CELL-READ" CHECK-QUIET-CANDIDATE! -1 T=
-   \ the other direction stays a checker rejection at the element read
-   s" STW-CU ( SPAN:span<cell> n -- u8 ) SPAN:U8@" CHECK-QUIET-CANDIDATE! 0 T=
-   \ SPAN:MAKE binds its element from the pointer it is given, so a byte pointer
-   \ mints a `span<u8>` that widens into a declared `span<cell>` exactly as
-   \ STW-OPEN's argument does; the reverse narrowing is rejected in both places.
-   \ Two concrete pointees never unify (`( ^cell -- u8 ) c@` is rejected), and
-   \ SPAN:MAKE stays audited to src/lib/ and src/: the reach it takes is
-   \ unchecked.
-   s" STW-MINT ( ^u8 n -- SPAN:span<cell> ) SPAN:MAKE" CHECK-QUIET-CANDIDATE! -1 T=
-   s" STW-MINT2 ( ^cell n -- SPAN:span<u8> ) SPAN:MAKE" CHECK-QUIET-CANDIDATE! 0 T=
+: T-ELEMENT ( -- )
+   s" STW-OPEN ( SPAN:span<u8> n -- n ) SPAN:CELL@" CHECK-QUIET-CANDIDATE! 0 T=
+   s" STW-CU ( SPAN:span<n> n -- u8 ) SPAN:U8@" CHECK-QUIET-CANDIDATE! 0 T=
+   \ `n` is an element type of its own, no wildcard
+   s" STW-NC ( SPAN:span<cell> -- SPAN:span<n> )" CHECK-QUIET-CANDIDATE! 0 T=
+   s" STW-MINT ( ^u8 n -- SPAN:span<n> ) SPAN:MAKE" CHECK-QUIET-CANDIDATE! 0 T=
    s" STW-PTRSTRICT ( ^cell -- u8 ) c@" CHECK-QUIET-CANDIDATE! 0 T=
    \ a bare pointer is not a span and a span is not a bare pointer
    s" STW-BARE ( ^u8 n -- n ) SPAN:LEN" CHECK-QUIET-CANDIDATE! 0 T=
@@ -190,7 +173,7 @@ public
    T-MAKE
    T-ALLOC
    T-GENERIC
-   T-WIDENING
+   T-ELEMENT
    T-OPEN-TRANSPORT
    T-REPORT ;
 
@@ -213,8 +196,8 @@ private
    [: ST-CELLS -1 SPAN:CELL@ drop ;] E-SPAN-RANGE TTHROWS
    [: 1 ST-CELLS 8 SPAN:CELL! ;] E-SPAN-RANGE TTHROWS
    [: ST-CELLS 8 SPAN:CELL-AT drop ;] E-SPAN-RANGE TTHROWS
-   \ a byte span widened to a cell span: an 8-byte reach holds no second cell
-   [: ST-TINY 1 CELL-READ drop ;] E-SPAN-RANGE TTHROWS ;
+   \ a 12-byte reach holds one whole cell
+   [: ST-BUF 12 SPAN:TAKE SPAN:>CELLS 1 SPAN:CELL@ drop ;] E-SPAN-RANGE TTHROWS ;
 
 : T-NARROW-REJECTS ( -- )
    [: ST-BUF 65 SPAN:SKIP SPAN:LEN drop ;] E-SPAN-RANGE TTHROWS

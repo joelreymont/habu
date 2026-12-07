@@ -158,7 +158,7 @@
 \
 \ Base addresses: neither the null nor the DATA base addresses a declared
 \ element, so nothing read through one may be a nominal identity or an
-\ address. The null keeps a permissive pointee arm under CUR-STRICT: `^
+\ address. The null keeps a permissive arm in a pointee (POINTEE?): `^
 \ thing NULL-PTR =`, the store, the distance and `0=` certify, and only the
 \ value position is fenced. The DATA base has no permissive arm: NOMPTR-BLOCK?
 \ stops a nominal only at the first pointee, so blocking the pointer term
@@ -2645,9 +2645,12 @@ variable TAIL-SKOLEM   variable TAIL-ROW   \ TAIL-HIT: the held tail and the row
 variable LIT-HIT   \ this unify met a literal that does not fit its type
 variable LIT-V   variable LIT-T   \ LIT-HIT: the literal's value and the type code it did not fit
 variable CYCLE-HIT   \ this unify met a row cycle at a call's input (U-ROW CALL-CYCLE?)
-\ Entry cell 2. Strict pairs (pointer pointees) unify by equality/var-binding
-\ only, so a concrete `^u8` never satisfies `^cell`/`^u32`.
+\ Entry cell 2. A strict pair unifies by equality or a var's binding, never by
+\ widening. Every pair below a pointee's is a pointee's.
 variable CUR-STRICT
+-1 constant STRICT-PTR               \ a pointee, which an untyped pointer may hold open
+1 constant STRICT-ARG                \ a family argument, open where no value of it exists
+: POINTEE? ( -- bool ) CUR-STRICT @ STRICT-PTR = ;
 \ Entry cell 3. >= 0 is a slot counted from the TOP of the root expected row; -1
 \ is no position; <= -2 is the root-spine cursor c encoded as -(c+2).
 variable CUR-UPOS
@@ -2704,7 +2707,7 @@ CWIN-BOOT-DEFAULT
    UWL UWL-CAP USP @ 1 + UWL-WIDTH ARENA-ENTRIES-ENSURE
    USP @ UWL-AT {: entry:^ :}
    a entry !  b entry cell+ !
-   -1 entry 2 cells + !  CUR-UPOS @ entry 3 cells + !
+   STRICT-PTR entry 2 cells + !  CUR-UPOS @ entry 3 cells + !
    0 entry 4 cells + !  CUR-QUOT @ entry 5 cells + !
    CUR-ARG @ entry 6 cells + !  CUR-ROLE @ entry 7 cells + !
    0 entry 8 cells + !  CUR-HOLD1 @ entry 9 cells + !  CUR-HOLD2 @ entry 10 cells + !
@@ -3468,7 +3471,7 @@ EXPORT BOOT:TYPES-WL
    v LIT-V !  want LIT-T !  -1 LIT-HIT !
    RES-FALSE ;
 
-\ A pointee or a phantom argument (CUR-STRICT) admits neither relaxation: its
+\ A pointee or a strict family argument (CUR-STRICT) admits neither relaxation: its
 \ type is part of the identity of the pointer or family that names it, and `n`
 \ is the generic stack cell, not a wildcard.
 : CON-OK? ( n n -- bool ) {: t1:n t2:n :}
@@ -5005,7 +5008,7 @@ variable NMOFF                           \ its token's offset in the checked tex
 \ A call may instantiate its generic pointee from an existing nominal input.
 \ The reverse direction would introduce an identity through an untyped pointer.
 : NOMPTR-BLOCK? ( n n -- bool ) {: actual:n expected:n :}
-   CUR-STRICT @ 0= IF RES-FALSE EXIT THEN
+   POINTEE? 0= IF RES-FALSE EXIT THEN
    actual NOM-SCALAR? expected ISVAR and IF
       INPUT-KIND? IF RES-FALSE EXIT THEN
       RES-TRUE EXIT
@@ -5131,7 +5134,7 @@ variable XT-DECL
 : LAYOUT-BLOCK? ( n n -- bool ) {: a:n b:n :}
    a b LAYOUT-EITHER? 0= IF a b NOMPTR-BLOCK? EXIT THEN
    \ Let RAW-BLOCK? apply the literal null's existing pointee exception.
-   CUR-STRICT @ 0 <> IF
+   POINTEE? IF
       a ISVAR IF a PAY TVK@ TVK-NULL = IF RES-FALSE EXIT THEN THEN
       b ISVAR IF b PAY TVK@ TVK-NULL = IF RES-FALSE EXIT THEN THEN
    THEN
@@ -5194,7 +5197,7 @@ variable XT-DECL
    dup FENCE-EXEC = IF RAW-FENCE-HIT RES-TRUE EXIT THEN
    dup FENCE-STALE = IF drop t STALE-HIT! RES-TRUE EXIT THEN
    drop
-   kind TVK-NULL =  CUR-STRICT @ 0 <> and IF RES-FALSE EXIT THEN   \ the null inside a pointee: the pointer, not the cell
+   kind TVK-NULL =  POINTEE? and IF RES-FALSE EXIT THEN   \ the null inside a pointee: the pointer, not the cell
    kind BASE-PTR-HIT ! RES-TRUE ;
 : OFF-RIDE ( n -- ) T-RES dup ISVAR IF PAY TVK-OFF TVK-RAISE-TO ELSE drop THEN ;
 : SCOPE-BLOCK? ( n n -- bool ) {: vid:n term:n :}
@@ -5322,7 +5325,7 @@ variable XT-DECL
    v ISVAR 0= IF RES-FALSE EXIT THEN
    p LAYOUT-PARAM? 0= IF RES-FALSE EXIT THEN
    p HIDDEN-PARAM? IF RES-FALSE EXIT THEN
-   CUR-STRICT @ 0 <> IF RES-FALSE EXIT THEN
+   POINTEE? IF RES-FALSE EXIT THEN
    v PAY TVK-RAW? IF RES-FALSE EXIT THEN
    \ A type whose width is closed binds though open, such as in a region.
    p LAYOUT-WIDTH-OPEN? IF RES-FALSE EXIT THEN
@@ -5336,8 +5339,8 @@ variable XT-DECL
 
 
 \ A family argument's variance: one that reaches storage is read and written,
-\ so both sides are demanded; one held only by value takes the pair's roles.
-\ One that names a scope, a region or a phantom element type pairs exactly.
+\ so both sides are demanded and it never widens; one held only by value takes
+\ the pair's roles. One that names a scope or a region never widens either.
 : PARAM-PAIR-SLOT ( n n n -- )
    {: t1:n t2:n slot:n :}
    t1 slot PARAM>ARG T-RES {: a:n :}
@@ -5348,13 +5351,15 @@ variable XT-DECL
    ELSE b a fam slot PARAM-BIND-OK? IF
       a b PAY TV!
    ELSE
-      CUR-ARG @ >r 0 CUR-ARG !   CUR-ROLE @ >r   CUR-HOLD1 @ >r   CUR-HOLD2 @ >r
-      fam slot TFAM-STORE-SLOT-XT IF CUR-ROLE @ ROLE-NEG and ROLE-D1 or ROLE-D2 or CUR-ROLE ! THEN
+      fam slot TFAM-STORE-SLOT-XT {: stored:bool :}
+      CUR-ARG @ >r 0 CUR-ARG !   CUR-ROLE @ >r   CUR-HOLD1 @ >r   CUR-HOLD2 @ >r   CUR-STRICT @ >r
+      stored IF CUR-ROLE @ ROLE-NEG and ROLE-D1 or ROLE-D2 or CUR-ROLE ! THEN
       t1 LAYOUT-PARAM? IF t1 ELSE 0 THEN CUR-HOLD1 !
       t2 LAYOUT-PARAM? IF t2 ELSE 0 THEN CUR-HOLD2 !
-      fam slot TFAM-SCOPE-SLOT-XT  fam slot TFAM-REGION-SLOT-XT or
-      fam slot TFAM-TYPE-SLOT-XT or IF a b PAIR-STRICT ELSE a b PAIR THEN
-      r> CUR-HOLD2 !  r> CUR-HOLD1 !  r> CUR-ROLE !  r> CUR-ARG !
+      fam slot TFAM-SCOPE-SLOT-XT  fam slot TFAM-REGION-SLOT-XT or  stored or
+      POINTEE? 0= and IF STRICT-ARG CUR-STRICT ! THEN
+      a b PAIR
+      r> CUR-STRICT !  r> CUR-HOLD2 !  r> CUR-HOLD1 !  r> CUR-ROLE !  r> CUR-ARG !
    THEN THEN ;
 
 
@@ -5873,11 +5878,12 @@ variable KEPT-ROLE   variable KEPT-WANT   variable KEPT-RUN   variable KEPT-RUN-
    oka okb and ;
 
 
-\ CUR-ROLE takes bits 0-2; the other four are flags.
+\ CUR-ROLE takes bits 0-2; the others are flags.
 : U-CTX ( -- n )
    CUR-ROLE @
-   CUR-STRICT @ IF 8 or THEN  CUR-QUOT @ IF 16 or THEN
-   CUR-CALL @ IF 32 or THEN  CUR-ARG @ IF 64 or THEN ;
+   POINTEE? IF 8 or THEN  CUR-QUOT @ IF 16 or THEN
+   CUR-CALL @ IF 32 or THEN  CUR-ARG @ IF 64 or THEN
+   CUR-STRICT @ STRICT-ARG = IF 128 or THEN ;
 
 \ False stamps a with this pair.
 : PARAM-REPEAT? ( n n -- bool ) {: a:n b:n :}
