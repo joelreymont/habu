@@ -20,6 +20,10 @@ defer PDC-REGION ( -- ALLOC:region<fresh-region-q> )
 : PDC-BELOW ( n SPAN:span<n> -- n ) SPAN:BYTES SPAN:CELL-LEN ;
 : PDC-EXEC ( n -- ) true [: + ;] execute 7 ;
 : PDC-EXEC-TWO ( n n -- ) true [: + dup ;] execute ;
+: PDC-CATCH ( n n -- ) true [: + ;] catch ;
+: PDC-CATCH-EVEN ( n -- ) true [: 1 + ;] catch ;
+: PDC-ZERO? ( n -- bool ) 0 = ;
+: PDC-CATCH-KIND ( -- ) PDC-V [: PDC-ZERO? ;] catch ;
 : PDC-FINALLY ( n n n -- ) true [: + ;] [: ;] finally ;
 CHECK:MULTI-ERR-END . cr
 s" ok" type cr

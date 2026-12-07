@@ -7492,9 +7492,11 @@ $10 constant LOST-INIT
 
 \ A failed judged call keeps the cells below its inputs; its failed unify took
 \ back its binds, so the rows still give the shape SPLICE-SHAPE reads.
-: JUDGED-SPLICE ( n n n -- ) {: din:n dout:n pre:n :}
+: JUDGED-ROW ( n n n -- n bool ) {: din:n dout:n pre:n :}   \ 0 where the cells cannot be counted
    din dout pre SPLICE-SHAPE {: cells:n terms:n :}
-   pre cells dout terms SPLICE-ROW IF DCUR ! ELSE drop THEN ;
+   pre cells dout terms SPLICE-ROW ;
+: JUDGED-SPLICE ( n n n -- )
+   JUDGED-ROW IF DCUR ! ELSE drop THEN ;
 
 : UNJ-ARMED? ( -- bool )   \ a committed step of an unjudged token: its failure splices
    UNJ-TOK @ 0 <>  TRIAL-DEPTH @ 0=  and ;
@@ -7872,11 +7874,12 @@ variable QUOT-LOSS
 
 \ In an unjudged scan a step that fit applied its rows, so the underflow
 \ settles the token as a call's does and the scan keeps its rows.
-: QUOT-STEP-IN ( n -- bool ) {: q:n :}   \ whether the data inputs fit
+: QUOT-STEP-IN ( n -- bool ) {: q:n :}   \ whether a judged, committed step's data inputs did not fit
    q Q>DIN q Q>DOUT RES-TRUE STEP-CALL IF
       UNJ-ARMED? IF -1 UNJ-SPLICED ! THEN
-   THEN
-   q Q>RIN RSUNI-IN ;
+   THEN {: fit:bool :}
+   q Q>RIN RSUNI-IN
+   fit 0=  UNJ-TOK @ 0= and  TRIAL-DEPTH @ 0= and ;
 
 \ The pop's unify succeeded, so the pair is built here. A cell with no type
 \ left to read is latched, so CELL-DIAG! names the stale read first.
@@ -7905,7 +7908,7 @@ variable QUOT-LOSS
      \ Capture explicitness BEFORE UNIFY-CALL: once the quot's fresh vars unify
      \ with the stack they resolve to linears and would look falsely explicit.
      QTT @ RSEXEC-LIN-EXPLICIT? RSEXEC-EXP !
-     QTT @ QUOT-STEP-IN {: fit:bool :}
+     QTT @ QUOT-STEP-IN {: miss:bool :}
      CWIN-LIVE
      DCUR @ CWIN-DTERMS @ ROW-TOP-LOST
      RCUR @ CWIN-RTERMS @ ROW-TOP-LOST or QUOT-LOSS !
@@ -7918,9 +7921,7 @@ variable QUOT-LOSS
         TOKEN-DEAD!
      ELSE
         QTT @ Q>DOUT DCUR !  QTT @ Q>ROUT RCUR !
-        fit 0=  UNJ-TOK @ 0= and  TRIAL-DEPTH @ 0= and IF
-           QTT @ Q>DIN QTT @ Q>DOUT bef JUDGED-SPLICE
-        THEN
+        miss IF QTT @ Q>DIN QTT @ Q>DOUT bef JUDGED-SPLICE THEN
         DCUR @ CWIN-DOUT-TERMS @ QUOT-LOSS @ ROW-TOP-OUTPUT-LOSS DCUR !
         RCUR @ CWIN-ROUT-TERMS @ QUOT-LOSS @ ROW-TOP-OUTPUT-LOSS RCUR !
         OK @  RSEXEC-EXP @ 0=  and IF bef rbef LIN-CHECK THEN
@@ -8062,7 +8063,9 @@ variable QUOT-LOSS
      QTT @ INH-CHARGE
      QUOT-WINDOW
      CATCH-N @ 1 + CATCH-N !
-     QTT @ QUOT-STEP-IN drop
+     QTT @ QUOT-STEP-IN  noret 0= and IF
+        QTT @ Q>DIN QTT @ Q>DOUT DCUR @ JUDGED-ROW drop
+     ELSE 0 THEN {: miss:n :}
      QTT @ QTT @ Q>DIN dmine QUOT-TAIL-REACH? {: dopen:bool :}
      QTT @ QTT @ Q>RIN rmine QUOT-TAIL-REACH? {: ropen:bool :}
      \ A body that leaves the stack it found (expected the live row, actual
@@ -8082,7 +8085,7 @@ variable QUOT-LOSS
         returns 0= IF TOKEN-DEAD! THEN
      ELSE reshape IF
         CATCH-RESHAPE-REJECT
-     ELSE fit 0= IF
+     ELSE fit 0=  miss 0= and IF   \ this unify would type miss's outputs from the live row
         DCUR @ QTT @ Q>DOUT  UNIFY-IN {: fits:bool :}
         fits 0=  FAILSET @ 0=  and  OK @ and  IF DCUR @ QTT @ Q>DOUT UF-CAPTURE THEN
         fits 0= IF 0 UNJ-SPLICED ! THEN   \ the rows did not apply: an unjudged scan splices
@@ -8093,12 +8096,9 @@ variable QUOT-LOSS
      CWIN-LIVE
      DCUR @ CWIN-DTERMS @ ROW-TOP-LOST
      RCUR @ CWIN-RTERMS @ ROW-TOP-LOST or QUOT-LOSS !
-     reshape IF
-        QTT @ Q>DOUT DCUR !
-        DCUR @ CWIN-DOUT-TERMS @ QUOT-LOSS @ ROW-TOP-OUTPUT-LOSS DCUR !
-     ELSE
-        DCUR @ CWIN-DTERMS @ QUOT-LOSS @ ROW-TOP-OUTPUT-LOSS DCUR !
-     THEN
+     reshape IF QTT @ Q>DOUT ELSE miss THEN {: out:n :}
+     out 0= IF DCUR @ CWIN-DTERMS @ ELSE out CWIN-DOUT-TERMS @ THEN
+     QUOT-LOSS @ ROW-TOP-OUTPUT-LOSS DCUR !
      RCUR @ CWIN-RTERMS @ QUOT-LOSS @ ROW-TOP-OUTPUT-LOSS RCUR !
      \ Normal output loss is per occurrence, including when this quotation
      \ has no exceptional edge of its own. Only consumed-input loss is shared.

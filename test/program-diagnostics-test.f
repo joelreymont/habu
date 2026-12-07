@@ -321,6 +321,9 @@ variable BIG-U
    S\" = inferred: n span:span<n> -- n n\n   = help: give `SPAN:CELL-LEN`" path GE-EXPECT-ERR-HAS
    S\" = declared: n --\n   = inferred: n -- n n\n   = help: give `execute` n n" path GE-EXPECT-ERR-HAS
    S\" = declared: n n --\n   = inferred: n n -- n n n\n   = help: give `execute` n n" path GE-EXPECT-ERR-HAS
+   S\" = declared: n n --\n   = inferred: n n -- n n n\n   = help: give `catch` n n" path GE-EXPECT-ERR-HAS
+   S\" = declared: n --\n   = inferred: n -- n n n\n   = help: give `catch` n:" path GE-EXPECT-ERR-HAS
+   S\" = declared: --\n   = inferred: -- bool n\n   = help: give `catch` n:" path GE-EXPECT-ERR-HAS
    S\" = inferred: n n n -- n n n\n   = help: give `finally` n n" path GE-EXPECT-ERR-HAS ;
 
 \ A failed reserve of the engine's own, the stdin stream's text, is one
