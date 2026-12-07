@@ -18,9 +18,10 @@
 \   read-write load, up to the carrier's first byte; in PE the headers' page
 \   past the section table and each section's gap to its page end;
 \ - other: in Mach-O the header and load commands, __got and __LINKEDIT; in
-\   ELF the header, the program headers, the dynamic-linking tables and the
-\   read-write load's dynamic section and slots; in PE the DOS, PE and
-\   optional headers, the section table and .idata.
+\   ELF the header, the program headers, the build id's note, the
+\   dynamic-linking tables, the section names and headers and the read-write
+\   load's dynamic section and slots; in PE the DOS, PE and optional headers, the section table and
+\   .idata.
 \ An ELF records no length for the code, so the code ends where the map's rows
 \ do and its classes sum by construction; TEXT-END checks that end instead, and
 \ that a PE's rows end at .text's length.

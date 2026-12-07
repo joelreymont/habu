@@ -23,17 +23,26 @@
 \ kernel gives the loader, as AT_PHDR, the address in the last load that holds
 \ them, and the boot moves the carrier's pages away.
 \
-\ OPEN reads the extents of such an executable: the ELF header, its six
+\ A PT_NOTE holds the file's GNU build id: the first 20 bytes of the SHA-256 of
+\ the whole file with the id's bytes zero. perf and gdb find the
+\ note only as a section, so five section headers end the header page's tables:
+\ the null one, .note.gnu.build-id, .dynstr, .dynamic, without which readelf
+\ warns of the PT_DYNAMIC, and .shstrtab.
+\
+\ OPEN reads the extents of such an executable: the ELF header, its seven
 \ program headers (the text's PT_LOAD, the read-write tail's PT_LOAD, PT_INTERP,
-\ PT_DYNAMIC, the code region's PT_LOAD and the carrier's PT_LOAD), the
-\ interpreter path and the hash, symbol, string and relocation tables the
-\ dynamic section names. The code starts at the entry, and the text's PT_LOAD
-\ maps the file from offset 0, so a file offset is an address less that
-\ load's. Offsets come from these headers, never from the inspecting host.
+\ PT_DYNAMIC, the code region's PT_LOAD, the carrier's PT_LOAD and PT_NOTE), the
+\ note, the interpreter path, the hash, symbol, string and relocation tables the
+\ dynamic section names, and the section names and headers. The code starts at
+\ the entry, and the text's PT_LOAD maps the file from offset 0, so a file offset
+\ is an address less that load's. Offsets come from these headers, never from the
+\ inspecting host.
 \ CODE-OFF and DATA-VA are the target's, FIXED-LAYOUT's, which the `using`
 \ below keeps from reading bare; it closes before this file ends.
 
 require src/core/exit-status.f
+require src/core/bytes.f
+require src/core/sha256.f
 require src/compiler/target.f
 require src/habu/layout.f
 require src/os/fixed-layout.f
@@ -60,6 +69,7 @@ $401 constant ELF-R-AARCH64-GLOB-DAT
 1 constant PT-LOAD
 2 constant PT-DYNAMIC
 3 constant PT-INTERP
+4 constant PT-NOTE
 1 constant PF-X
 2 constant PF-W
 4 constant PF-R
@@ -67,11 +77,41 @@ $401 constant ELF-R-AARCH64-GLOB-DAT
 6 constant PF-RW
 64 constant ELF-HDR-SZ
 56 constant ELF-PHDR-SZ
-6 constant ELF-PHDR-N
+7 constant ELF-PHDR-N
+ELF-PHDR-SZ ELF-PHDR-N * ELF-HDR-SZ + constant ELF-PHDRS-END
 \ Where the file's first byte maps.
 variable VMBASE
 $C0 constant ELF-DYNAMIC-SZ
-$190 constant ELF-INTERP-OFF
+
+\ The build id's note: the owner's length, the id's, the type, the owner's
+\ name and the id.
+4 constant NOTE-OWNER-SZ
+$554E47 constant NOTE-OWNER          \ "GNU" and its NUL, little-endian
+3 constant NT-GNU-BUILD-ID
+20 constant ELF-ID-SZ
+16 constant NOTE-ID-OFF
+NOTE-ID-OFF ELF-ID-SZ + constant ELF-NOTE-SZ
+ELF-PHDRS-END constant ELF-NOTE-OFF
+ELF-NOTE-OFF ELF-NOTE-SZ + constant ELF-INTERP-OFF
+
+64 constant ELF-SHDR-SZ
+5 constant ELF-SHDR-N
+1 constant NOTE-SHDR                 \ the section headers' indexes
+2 constant DYNSTR-SHDR
+3 constant DYNAMIC-SHDR
+4 constant NAMES-SHDR
+3 constant SHT-STRTAB
+6 constant SHT-DYNAMIC
+7 constant SHT-NOTE
+2 constant SHF-A
+3 constant SHF-WA
+: SECTION-NAMES$ ( -- str )
+   s\" \z.note.gnu.build-id\z.dynstr\z.dynamic\z.shstrtab\z" ;
+1 constant NOTE-NAME                 \ the names' offsets in SECTION-NAMES$
+20 constant DYNSTR-NAME
+28 constant DYNAMIC-NAME
+37 constant NAMES-NAME
+
 TYPED-VARIABLE ARCH CTARGET:arch
 
 \ The writer holds ELF's numbers for two architectures; any other stops it.
@@ -95,7 +135,6 @@ TYPED-VARIABLE ARCH CTARGET:arch
 : E-MACHINE ( -- n ) ARCH @ ARCH-ENTRY 2drop nip ;
 : GOT-RELOC ( -- n ) ARCH @ ARCH-ENTRY drop nip nip ;
 : ELF-INTERP-SZ ( -- n ) INTERPRETER$ STR:LEN 1+ ;
-$1B0 constant ELF-HASH-OFF
 24 constant ELF-SYM-SZ
 24 constant ELF-RELA-ENT-SZ
 4 constant DT-HASH
@@ -152,6 +191,7 @@ private
 : ELF-ALIGN8 ( n -- n ) 7 + -8 and ;
 
 : ELF-RW-SZ ( -- n ) IMPORT-NAMES:COUNT SLOT-OFF ;
+: ELF-HASH-OFF ( -- n ) ELF-INTERP-OFF ELF-INTERP-SZ + ELF-ALIGN8 ;
 \ The two counts, one bucket and a chain cell per symbol, the null one included.
 : ELF-HASH-SZ ( -- n ) IMPORT-NAMES:COUNT 4 + 4 * ;
 : ELF-DYNSYM-OFF ( -- n ) ELF-HASH-OFF ELF-HASH-SZ + ELF-ALIGN8 ;
@@ -161,7 +201,10 @@ private
 : ELF-DYNSTR-SZ ( -- n ) ELF-LIBC-OFF LIBC$ STR:LEN + 1 + ;
 : ELF-RELA-OFF ( -- n ) ELF-DYNSTR-OFF ELF-DYNSTR-SZ + ELF-ALIGN8 ;
 : ELF-RELA-SZ ( -- n ) IMPORT-NAMES:COUNT ELF-RELA-ENT-SZ * ;
-: ELF-TABLES-END ( -- n ) ELF-RELA-OFF ELF-RELA-SZ + ;
+: ELF-NAMES-OFF ( -- n ) ELF-RELA-OFF ELF-RELA-SZ + ;
+: ELF-NAMES-SZ ( -- n ) SECTION-NAMES$ STR:LEN ;
+: ELF-SHDRS-OFF ( -- n ) ELF-NAMES-OFF ELF-NAMES-SZ + ELF-ALIGN8 ;
+: ELF-TABLES-END ( -- n ) ELF-SHDRS-OFF ELF-SHDR-SZ ELF-SHDR-N * + ;
 public
 variable CODELEN
 
@@ -217,10 +260,10 @@ private
    EV-CURRENT IMG-M32
    VMBASE @ FIXED-LAYOUT:CODE-OFF + IMG-M64
    ELF-HDR-SZ IMG-M64
-   0 IMG-M64
+   ELF-SHDRS-OFF IMG-M64
    0 IMG-M32
    ELF-HDR-SZ IMG-M16  ELF-PHDR-SZ IMG-M16  ELF-PHDR-N IMG-M16
-   0 IMG-M16  0 IMG-M16  0 IMG-M16 ;
+   ELF-SHDR-SZ IMG-M16  ELF-SHDR-N IMG-M16  NAMES-SHDR IMG-M16 ;
 
 : ELF-PHDR, ( n n n n n n n -- ) {: typ flags off va filesz memsz align :}
    typ IMG-M32
@@ -248,14 +291,16 @@ private
 : ELF-REGION-PHDR, ( -- )
    PT-LOAD PF-RW 0 REGION-OFF ELF-VA 0 REGION ELF-PAGE ELF-PHDR, ;
 
-: ELF-PHDRS-END ( -- n ) ELF-HDR-SZ ELF-PHDR-SZ ELF-PHDR-N * + ;
-
 \ From the carrier's page boundary, or past the program headers when that is 0.
 : ELF-CARRIER-PHDR, ( -- )
    ELF-CARRIER-AT ELF-CARRIER-IN - {: page:n :}
    page ELF-PHDRS-END max {: off:n :}
    PT-LOAD PF-RW off  CARRIER-BASE @ ELF-CARRIER-IN - off + page -
    ELF-CARRIER-AT CARRIER-N @ + off -  dup  ELF-PAGE ELF-PHDR, ;
+
+: ELF-NOTE-PHDR, ( -- )
+   PT-NOTE PF-R ELF-NOTE-OFF ELF-NOTE-OFF ELF-VA ELF-NOTE-SZ dup 4
+   ELF-PHDR, ;
 
 \ The loads ascend by address: text, read-write tail, code region, carrier.
 : ELF-PHDRS, ( -- )
@@ -264,7 +309,15 @@ private
    ELF-INTERP-PHDR,
    ELF-DYNAMIC-PHDR,
    ELF-REGION-PHDR,
-   ELF-CARRIER-PHDR, ;
+   ELF-CARRIER-PHDR,
+   ELF-NOTE-PHDR, ;
+
+\ The id is zero here, as BUILD-ID! hashes it.
+: ELF-NOTE, ( -- )
+   ELF-NOTE-OFF M-OFF M-PAD-OFF
+   NOTE-OWNER-SZ IMG-M32  ELF-ID-SZ IMG-M32  NT-GNU-BUILD-ID IMG-M32
+   NOTE-OWNER IMG-M32
+   ELF-ID-SZ M-ZEROS ;
 
 : ELF-INTERP, ( -- )
    ELF-INTERP-OFF M-OFF M-PAD-OFF
@@ -308,12 +361,52 @@ private
       i ELF-SLOT-VA IMG-M64  i 1 + ELF-R-INFO IMG-M64  0 IMG-M64
    loop ;
 
+: ELF-SHDR, ( n n n n n n n n n -- )
+   {: name typ flags va off size link align entry :}
+   name IMG-M32
+   typ IMG-M32
+   flags IMG-M64
+   va IMG-M64
+   off IMG-M64
+   size IMG-M64
+   link IMG-M32
+   0 IMG-M32
+   align IMG-M64
+   entry IMG-M64 ;
+
+: ELF-NOTE-SHDR, ( -- )
+   NOTE-NAME SHT-NOTE SHF-A ELF-NOTE-OFF ELF-VA ELF-NOTE-OFF ELF-NOTE-SZ
+   0 4 0 ELF-SHDR, ;
+
+: ELF-DYNSTR-SHDR, ( -- )
+   DYNSTR-NAME SHT-STRTAB SHF-A ELF-DYNSTR-OFF ELF-VA ELF-DYNSTR-OFF
+   ELF-DYNSTR-SZ 0 1 0 ELF-SHDR, ;
+
+: ELF-DYNAMIC-SHDR, ( -- )
+   DYNAMIC-NAME SHT-DYNAMIC SHF-WA ELF-RW-VA ELF-RW-AT ELF-DYNAMIC-SZ
+   DYNSTR-SHDR 8 16 ELF-SHDR, ;
+
+: ELF-NAMES-SHDR, ( -- )
+   NAMES-NAME SHT-STRTAB 0 0 ELF-NAMES-OFF ELF-NAMES-SZ 0 1 0 ELF-SHDR, ;
+
+: ELF-SECTIONS, ( -- )
+   ELF-NAMES-OFF M-OFF M-PAD-OFF
+   SECTION-NAMES$ M-BYTES
+   ELF-SHDRS-OFF M-OFF M-PAD-OFF
+   ELF-SHDR-SZ M-ZEROS
+   ELF-NOTE-SHDR,
+   ELF-DYNSTR-SHDR,
+   ELF-DYNAMIC-SHDR,
+   ELF-NAMES-SHDR, ;
+
 : ELF-RX-META, ( -- )
+   ELF-NOTE,
    ELF-INTERP,
    ELF-HASH,
    ELF-DYNSYM,
    ELF-DYNSTR,
    ELF-RELA,
+   ELF-SECTIONS,
    FIXED-LAYOUT:CODE-OFF M-OFF M-PAD-OFF ;
 
 : ELF-DYN, ( n n -- ) {: tag val :}
@@ -348,6 +441,13 @@ private
    ELF-CARRIER-AT M-OFF M-PAD-OFF
    CARRIER-A @ CARRIER-N @ >str M-BYTES ;
 
+SHA256-CTX-BYTES SCRATCH-BUFFER: ID-CTX
+32 SCRATCH-BUFFER: ID-SUM
+
+: BUILD-ID! ( -- )
+   ID-CTX MBUF MLEN@ >str ID-SUM SHA256-IN
+   ID-SUM  MBUF ELF-NOTE-OFF + NOTE-ID-OFF +  ELF-ID-SZ BYTE-COPY ;
+
 : BUILD-ELF ( -- )
    ELF-RW-AT ELF-PAGE + ELF-RW-SZ + REGION-OFF > if
       s" elf: the text overlaps the runtime code region" EXIT-STATUS:IMAGE die
@@ -365,7 +465,8 @@ private
    TEXT @ CODELEN @ >str M-BYTES
    ELF-RW-AT ELF-RW-AT,
    ELF-CARRIER,
-   M-HERE MLEN! ;
+   M-HERE MLEN!
+   BUILD-ID! ;
 
 : CARRIER! ( n str -- )
    dup STR:LEN CARRIER-N ! STR:DATA CARRIER-A ! CARRIER-BASE ! ;
@@ -390,6 +491,7 @@ variable REGION-HDR
 variable CARRIER-HDR
 variable INTERP-HDR
 variable DYN-HDR
+variable NOTE-HDR
 variable HASH-AT
 variable SYM-AT
 variable SYM-ENT
@@ -413,11 +515,20 @@ variable RELA-BYTES
 : VA>OFF ( n -- n ) RX-VA - ;
 : RW-OFF ( -- n ) RW-HDR @ P-OFF ;
 : INTERP-BYTES ( -- n ) INTERP-HDR @ P-FILESZ ;
+: NOTE-BYTES ( -- n ) NOTE-HDR @ P-FILESZ ;
 \ The hash table's header, buckets and chains: one chain per symbol.
 : HASH-BYTES ( -- n )
    FILE HASH-AT @ U32@ FILE HASH-AT @ 4 + U32@ + 2 + 4 * ;
 : SYM-BYTES ( -- n ) FILE HASH-AT @ 4 + U32@ SYM-ENT @ * ;
 : TEXT-ALIGN ( -- n ) RX-HDR @ P-ALIGN ;
+
+: SHDRS-AT ( -- n ) FILE 40 U64@ ;
+: SHDRS-BYTES ( -- n ) FILE 58 U16@ FILE 60 U16@ * ;
+: SHDR-AT ( n -- n ) ELF-SHDR-SZ * SHDRS-AT + ;
+\ A section header's fields, by its index.
+: S-TYPE ( n -- n ) FILE swap SHDR-AT 4 + U32@ ;
+: S-OFF ( n -- n ) FILE swap SHDR-AT 24 + U64@ ;
+: S-SIZE ( n -- n ) FILE swap SHDR-AT 32 + U64@ ;
 
 public
 
@@ -429,8 +540,9 @@ public
 : HEADERS-BYTES ( -- n )
    FILE 32 U64@ FILE 56 U16@ FILE 54 U16@ * + ;
 : TABLES-BYTES ( -- n )
-   INTERP-BYTES HASH-BYTES + SYM-BYTES +
-   STR-BYTES @ + RELA-BYTES @ + ;
+   NOTE-BYTES INTERP-BYTES + HASH-BYTES + SYM-BYTES +
+   STR-BYTES @ + RELA-BYTES @ +
+   NAMES-SHDR S-SIZE + SHDRS-BYTES + ;
 : TEXT-OFF ( -- n ) FILE 24 U64@ VA>OFF ;
 : TEXT-LIMIT ( -- n ) RX-HDR @ P-FILESZ ;
 : RW-BYTES ( -- n ) RW-HDR @ P-FILESZ ;
@@ -446,9 +558,10 @@ private
    s" elf: not a supported 64-bit little-endian executable" CHECK
    f 32 U64@ f 52 U16@ =  f 52 U16@ ELF-HDR-SZ = and
    f 54 U16@ ELF-PHDR-SZ = and  f 56 U16@ ELF-PHDR-N = and
-   s" elf: not six program headers after the header" CHECK
-   f 40 U64@ 0= f 60 U16@ 0= and
-   s" elf: a section header table the linker does not write" CHECK ;
+   s" elf: not seven program headers after the header" CHECK
+   f 58 U16@ ELF-SHDR-SZ =  f 60 U16@ ELF-SHDR-N = and
+   f 62 U16@ NAMES-SHDR = and
+   s" elf: not five section headers with the names' last" CHECK ;
 
 : UNIQUE! ( n ^n -- ) {: off:n slot:^ :}
    slot @ 0= s" elf: two program headers of one kind" CHECK
@@ -464,6 +577,7 @@ private
    FILE off U32@ FILE off 4 + U32@ {: kind:n flags:n :}
    kind PT-LOAD = flags PF-RX = and if off RX-HDR UNIQUE! exit then
    kind PT-INTERP = flags PF-R = and if off INTERP-HDR UNIQUE! exit then
+   kind PT-NOTE = flags PF-R = and if off NOTE-HDR UNIQUE! exit then
    kind PT-DYNAMIC = flags PF-RW = and
    s" elf: a program header the linker does not write" CHECK
    off DYN-HDR UNIQUE! ;
@@ -481,7 +595,7 @@ private
 
 : PHDRS ( -- )
    0 RX-HDR ! 0 RW-HDR ! 0 REGION-HDR ! 0 CARRIER-HDR ! 0 INTERP-HDR !
-   0 DYN-HDR !
+   0 DYN-HDR ! 0 NOTE-HDR !
    FILE 56 U16@ 0 ?do i PHDR-AT PHDR loop
    FILE 56 U16@ 0 ?do i PHDR-AT RW-PHDR loop ;
 
@@ -571,21 +685,43 @@ private
 \ before it ends.
 : NEXT ( n n n -- n ) {: end:n off:n size:n :}
    off end >= size 0 >= and
-   s" elf: the dynamic-linking tables overlap" CHECK
+   s" elf: the tables before the text overlap" CHECK
    FILE off size EXTENT drop
    off size + ;
+
+\ The note is the one BUILD writes, whatever its id.
+: CHECK-NOTE ( -- )
+   NOTE-HDR @ P-OFF {: at:n :}
+   at NOTE-HDR @ P-VA VA>OFF =  NOTE-BYTES ELF-NOTE-SZ = and
+   s" elf: the note's offset is not its address or its size is wrong" CHECK
+   FILE at U32@ NOTE-OWNER-SZ =  FILE at 4 + U32@ ELF-ID-SZ = and
+   FILE at 8 + U32@ NT-GNU-BUILD-ID = and  FILE at 12 + U32@ NOTE-OWNER = and
+   s" elf: the note is not a 20-byte GNU build id" CHECK ;
+
+: CHECK-SECTION ( n n n n -- ) {: idx:n kind:n off:n size:n :}
+   idx S-TYPE kind =  idx S-OFF off = and  idx S-SIZE size = and
+   s" elf: a section header the linker does not write" CHECK ;
+
+: CHECK-SECTIONS ( -- )
+   NOTE-SHDR SHT-NOTE NOTE-HDR @ P-OFF NOTE-BYTES CHECK-SECTION
+   DYNSTR-SHDR SHT-STRTAB STR-AT @ STR-BYTES @ CHECK-SECTION
+   DYNAMIC-SHDR SHT-DYNAMIC DYN-HDR @ P-OFF DYN-HDR @ P-FILESZ CHECK-SECTION ;
 
 \ The tables lie in the linker's order between the headers and the text.
 : CHECK-TABLES ( -- )
    INTERP-HDR @ P-OFF INTERP-HDR @ P-VA VA>OFF =
    s" elf: the interpreter's offset is not its address" CHECK
+   CHECK-NOTE CHECK-SECTIONS
    HEADERS-BYTES
+   NOTE-HDR @ P-OFF NOTE-BYTES NEXT
    INTERP-HDR @ P-OFF INTERP-BYTES NEXT
    HASH-AT @ HASH-BYTES NEXT
    SYM-AT @ SYM-BYTES NEXT
    STR-AT @ STR-BYTES @ NEXT
    RELA-AT @ RELA-BYTES @ NEXT
-   TEXT-OFF <= s" elf: the dynamic-linking tables pass the text" CHECK ;
+   NAMES-SHDR S-OFF NAMES-SHDR S-SIZE NEXT
+   SHDRS-AT SHDRS-BYTES NEXT
+   TEXT-OFF <= s" elf: the tables before the text pass it" CHECK ;
 
 public
 
@@ -593,6 +729,10 @@ public
    image MAGIC? s" elf: not an ELF file" CHECK
    image s" elf" FILE IMAGE!
    CHECK-HEADER PHDRS CHECK-LOADS CHECK-DYNAMIC CHECK-TABLES ;
+
+\ The opened image's GNU build id, its 20 bytes in the image.
+: BUILD-ID$ ( -- str )
+   FILE NOTE-HDR @ P-OFF NOTE-ID-OFF + ELF-ID-SZ EXTENT ELF-ID-SZ >str ;
 
 \ The opened image's carrier: the file offset of its first byte, the first its
 \ load maps past the read-write load, and its length to the file's end.
