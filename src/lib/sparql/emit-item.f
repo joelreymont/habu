@@ -1375,14 +1375,6 @@ STRUCTURE leaf DERIVE addr
       then
    then plan items node VALUES-ITEM ;
 
-\ A triple node s p o, placed at node at's token.
-: TRIPLE-NODE ( ^plan n n n n -- n )
-   {: plan at:n s:n p:n o:n :}
-   plan TREE {: state :}
-   state N-TRIPLE s p BINARY-NODE {: t:n :}
-   state t o NODE-C!
-   state t state at NODE-TOKEN@ NODE-TOKEN! t ;
-
 : GROUP-NODE ( ^plan n -- n )
    {: plan triple:n :}
    plan TREE {: state :}

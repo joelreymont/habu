@@ -72,11 +72,12 @@
 \ column of `from`, true exactly in the rows where the slot's column holds a
 \ value, false elsewhere, never NULL: where the conditions on the slot's own
 \ row test the column `IS NOT NULL`, they test c instead, which a statistic
-\ on c can estimate. A column slot's optional `"carries": {"p": t, "key":
-\ {"col": k, "set": name}}` names a key set in `keys` and t, a uri term as
-\ `{"term": t}` writes it: in each row of `from`, and with `rows` in each row
-\ of F whatever its c and d hold, whose column holds x, each source of the
-\ slot's graph whose s is a `unique` column slot, p the term t and o a keyed
+\ on c can estimate. A column slot's optional `"carries": {"p": t, "graph": g,
+\ "key": {"col": k, "set": name}}` names a key set in `keys`, t, a uri term as
+\ `{"term": t}` writes it, and g, optional, a graph as a source's `graph`
+\ writes it, without it the slot's own: in each row of `from`, and with `rows`
+\ in each row of F whatever its c and d hold, whose column holds x, each source
+\ of that graph whose s is a `unique` column slot, p the term t and o a keyed
 \ slot holds (x, t, y) exactly where the row's column k is one of y's keys in
 \ the set, y a constant; `rows`' F holds column k too.
 \ A column slot's or a `cols` entry's optional `"digest": f`, f a SQL
@@ -184,8 +185,13 @@ STRUCTURE key DERIVE addr
 
 STRUCTURE pair DERIVE addr FIELD col str FIELD call str ;STRUCTURE
 
-\ A `carries`: its p term's text and its key.
-STRUCTURE carry DERIVE addr FIELD p str FIELD key ^key ;STRUCTURE
+\ A `carries`: its p term's text, its key and its graph's text, empty for the
+\ default graph.
+STRUCTURE carry DERIVE addr
+   FIELD p str
+   FIELD key ^key
+   FIELD graph str
+;STRUCTURE
 
 \ shape indexes the store's shapes.
 ENUM slot
@@ -391,11 +397,11 @@ STRUCTURE record-block DERIVE addr
 ;STRUCTURE
 
 \ A `carries` read, checked once every source is: the place of its
-\ `p`'s value and the index of its source's block.
+\ `p`'s value and whether it names no graph, so its source's `}` gives it.
 STRUCTURE carry-read DERIVE addr
    FIELD carry ^carry
    FIELD place JSON:place
-   FIELD block n
+   FIELD own bool
 ;STRUCTURE
 
 \ What only the read needs, in work but what the store keeps: work ends
@@ -1386,27 +1392,32 @@ STRUCTURE reading DERIVE addr
    pair ;
 
 \ A member of a `carries`; its `p` is checked once every source is read.
-: CARRIES-MEMBER ( JSON:reader ^reading ^carry -- JSON:reader )
-   {: rd:^ carry:^ :}
+: CARRIES-MEMBER ( JSON:reader ^reading ^carry-read -- JSON:reader )
+   {: rd:^ e:^ :}
+   e CARRY-READ-CARRY @ {: carry:^ :}
    rd SCRATCH$ {: name:str :}
    name s" p" STR:= if
       rd READING-CARRY 0 MARK
-      rd READING-CARRIES @ VEC:PUSH {: e:^ :}
-      JSON:READ-PLACE e CARRY-READ-PLACE !  carry e CARRY-READ-CARRY !
-      rd READING-BLOCKS @ VEC:COUNT e CARRY-READ-BLOCK !
+      JSON:READ-PLACE e CARRY-READ-PLACE !
       REQUIRE-OBJECT rd READ-TERM$ carry CARRY-P ! exit
    then
    name s" key" STR:= if
       rd READING-CARRY 1 MARK rd false READ-KEY carry CARRY-KEY ! exit
    then
-   s" `p` or `key`" s" remove the member: `carries` has no other"
+   name s" graph" STR:= if
+      rd READING-CARRY 2 MARK false e CARRY-READ-OWN !
+      rd READ-GRAPH carry CARRY-GRAPH ! exit
+   then
+   s" `p`, `key` or `graph`" s" remove the member: `carries` has no other"
    JSON:READ-REJECT ;
 
 : READ-CARRIES ( JSON:reader ^reading -- JSON:reader ^carry ) {: rd:^ :}
    REQUIRE-OBJECT
    rd READING-ARENA @ ARENA:ALLOCATOR [type] carry ALLOC:NEW {: carry:^ :}
+   rd READING-CARRIES @ VEC:PUSH {: e:^ :}
+   carry e CARRY-READ-CARRY !  true e CARRY-READ-OWN !
    0 rd READING-CARRY !
-   begin JSON:READ-NEXT JSON:T-KEY = while rd carry CARRIES-MEMBER repeat
+   begin JSON:READ-NEXT JSON:T-KEY = while rd e CARRIES-MEMBER repeat
    rd READING-CARRY @ 0 s" a member `p`" NEED
    rd READING-CARRY @ 1 s" a member `key`" NEED
    carry ;
@@ -1879,6 +1890,7 @@ STRUCTURE reading DERIVE addr
             none OF false ENDOF
             some OF {: y:^ :}
                x CARRY-P @ y CARRY-P @ STR:=
+               x CARRY-GRAPH @ y CARRY-GRAPH @ STR:= and
                x CARRY-KEY @ NULLABLE:SOME y CARRY-KEY @ NULLABLE:SOME KEY=
                and
             ENDOF
@@ -2107,9 +2119,22 @@ STRUCTURE reading DERIVE addr
    then
    rd ROWS-FROM ;
 
+\ Gives each `carries` read from the first on that names no graph the
+\ source's, before ADD-RECORDS compares its slots with the last source's.
+: OWN-CARRIES ( ^reading n -- ) {: rd:^ first:n :}
+   rd READING-CARRIES @ {: list:^ :}
+   list VEC:COUNT first ?do
+      list i VEC:AT {: e:^ :}
+      e CARRY-READ-OWN @ if
+         rd READING-SOURCE @ SOURCE-READ-GRAPH @
+         e CARRY-READ-CARRY @ CARRY-GRAPH !
+      then
+   loop ;
+
 : READ-SOURCE ( JSON:reader ^reading -- JSON:reader ) {: rd:^ :}
    REQUIRE-OBJECT
    rd SOURCE-START
+   rd READING-CARRIES @ VEC:COUNT {: first:n :}
    begin JSON:READ-NEXT JSON:T-KEY = while rd SOURCE-MEMBER repeat
    rd READING-SOURCE @ SOURCE-READ-SEEN @ {: seen:n :}
    rd seen FROM-OR-ROWS
@@ -2117,6 +2142,7 @@ STRUCTURE reading DERIVE addr
    seen 3 s" a member `s`" NEED
    seen 4 s" a member `p`" NEED
    seen 5 s" a member `o`" NEED
+   rd first OWN-CARRIES
    rd ADD-RECORDS ;
 
 \ The term slot's text, empty for a column.
@@ -2256,19 +2282,18 @@ STRUCTURE reading DERIVE addr
    r TYPE-RECORD? 0= if false exit then
    r SOURCE-P @ @ SLOT-TEXT p STR:= ;
 
-\ Rejects a `carries` whose p is the p of no source of its slot's graph
-\ that TYPE-BLOCK? holds of, at p.
+\ Rejects a `carries` whose p is the p of no source of its graph that
+\ TYPE-BLOCK? holds of, at p.
 : CHECK-CARRY ( ^reading ^carry-read -- ) {: rd:^ e:^ :}
    rd READING-BLOCKS @ {: blocks:^ :}
-   e CARRY-READ-CARRY @ CARRY-P @ {: p:str :}
-   blocks e CARRY-READ-BLOCK @ VEC:AT RECORD-BLOCK-ORIGIN ORIGIN-GRAPH @
-   {: g:str :}
+   e CARRY-READ-CARRY @ {: carry:^ :}
+   carry CARRY-P @ carry CARRY-GRAPH @ {: p:str g:str :}
    blocks VEC:COUNT 0 ?do
       blocks i VEC:AT p g TYPE-BLOCK? if unloop exit then
    loop
    e CARRY-READ-PLACE @
-   s" the p of a source of the slot's graph whose s is a unique column, p a term and o a keyed column"
-   s" name such a type source's predicate, or remove `carries`"
+   s" the p of a source of `carries`' graph whose s is a unique column, p a term and o a keyed column"
+   s" name such a type source's predicate and graph, or remove `carries`"
    JSON:REJECT-PLACE ;
 
 : CHECK-CARRIES ( ^reading -- ) {: rd:^ :}

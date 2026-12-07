@@ -24,6 +24,14 @@ private
    k 1 = if state triple NODE-B@ exit then
    state triple NODE-C@ ;
 
+\ A triple node s p o, placed at node at's token.
+: TRIPLE-NODE ( ^plan n n n n -- n )
+   {: plan at:n s:n p:n o:n :}
+   plan TREE {: state :}
+   state N-TRIPLE s p BINARY-NODE {: t:n :}
+   state t o NODE-C!
+   state t state at NODE-TOKEN@ NODE-TOKEN! t ;
+
 \ How many of the triple's parts are variables.
 : TRIPLE-VARS ( ^syntax n -- n )
    {: state triple:n :}

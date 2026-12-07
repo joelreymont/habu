@@ -29,12 +29,14 @@
 \ object constants, whose live choices read type sources (TYPE-RECORD?),
 \ leaves the group's items where another triple of the group, every live
 \ choice of which holds that variable at a slot whose `carries` names the
-\ p of all the first's live choices in its graph, stays: that
-\ triple's row matches the object by the `carries` key instead. A triple
-\ that could leave this way is no such other triple, so none is lost.
-\ It stays from a carrier whose row matches no constant where the group
-\ reads its subject's own row anyway and the type proves that row, as an
-\ index of that row may answer the type and none the carried key.
+\ first's predicate and the graph it reads, stays: that triple's row matches
+\ the object by the `carries` key instead. A triple that could leave this way
+\ is no such other triple, so none is lost. It stays from a carrier whose row
+\ matches no constant where the group reads its subject's own row anyway and
+\ the type proves that row, as an index of that row may answer the type and
+\ none the carried key. GRAPH ?g compiles its group once per graph, and a type
+\ triple may leave in one and stay in another, so the match is noted on a
+\ triple node that only the item it is on reads.
 
 require src/lib/sparql/store.f
 require src/lib/sparql/syntax.f
@@ -858,33 +860,21 @@ INSTALL-NARROW
       then
    loop true ;
 
-\ Whether the item's live choices in graph g are some and all read
-\ TYPE-RECORD? sources whose p term's text is p.
-: READS-IN? ( ^plan ^item str str -- bool )
-   {: plan a:^ p:str g:str :}
-   false a ITEM-CHOICES @ {: cs:^ :}
-   cs VEC:COUNT 0 ?do
-      cs i VEC:AT {: c:^ :}
-      c CHOICE-ALIVE @ if
-         plan c ORIGIN ORIGIN-GRAPH @ g STR:= if
-            plan c CHOICE-SOURCE @ SOURCE@ {: r:^ :}
-            r TYPE-RECORD?  r SOURCE-P @ @ SLOT-TEXT p STR:=  and 0= if
-               drop false unloop exit
-            then
-            drop true
-         then
-      then
-   loop ;
-
-\ The p term's text the slot's `carries` names, empty for none.
-: CARRIED-P ( slot -- str )
-   SLOT-CARRIES MATCH nullable
-      none OF s" " ENDOF
-      some OF CARRY-P @ ENDOF
+\ Whether the `carries` answers type triple a: an item's choices all read its
+\ graph, and a type triple's hold its predicate as their p term.
+: CARRIES-TYPE? ( ^plan ^item nullable<carry> -- bool )
+   {: plan a:^ ca :}
+   ca MATCH nullable
+      none OF false ENDOF
+      some OF {: carry:^ :}
+         carry CARRY-GRAPH @ a ITEM-GRAPH @ STR:=
+         plan a FIRST-LIVE SOURCE@ SOURCE-P @ @ SLOT-TEXT
+         carry CARRY-P @ STR:= and
+      ENDOF
    ;MATCH ;
 
-\ Whether every live choice of b holds a's subject at part j in a slot
-\ whose `carries` names the p of a's live choices in its graph.
+\ Whether every live choice of b holds type triple a's subject at part j in
+\ a slot whose `carries` answers a.
 : CARRIES-AT? ( ^plan ^item ^item n -- bool )
    {: plan a:^ b:^ j:n :}
    plan TREE {: state :}
@@ -895,12 +885,8 @@ INSTALL-NARROW
    cs VEC:COUNT 0 ?do
       cs i VEC:AT {: c:^ :}
       c CHOICE-ALIVE @ if
-         plan c CHOICE-SOURCE @ SOURCE@ {: r:^ :}
-         r j SLOT@ CARRIED-P {: p:str :}
-         p STR:LEN 0=
-         plan a p r SOURCE-ORIGIN @ ORIGIN-GRAPH @ READS-IN? 0=  or if
-            false unloop exit
-         then
+         plan a plan c CHOICE-SOURCE @ SOURCE@ j SLOT@ SLOT-CARRIES
+         CARRIES-TYPE? 0= if false unloop exit then
       then
    loop true ;
 
@@ -1036,18 +1022,30 @@ INSTALL-NARROW
       dup plan PLAN-TYPE-MATCHES !
    then ;
 
-\ Notes that triple b's row matches constant c, a type triple's object, by
+\ Gives the triple item a node of its own, equal to the one it has.
+: OWN-NODE ( ^plan ^item -- )
+   {: plan b:^ :}
+   plan TREE {: state :}
+   b ITEM-NODE @ {: t:n :}
+   plan t state t 0 PART state t 1 PART state t 2 PART TRIPLE-NODE
+   b ITEM-NODE ! ;
+
+\ Notes that item b's row matches constant c, a type triple's object, by
 \ the `carries` key of its slot at part j, unless noted.
-: +CARRY ( ^plan n n n -- )
-   {: plan b:n j:n c:n :}
+: +CARRY ( ^plan ^item n n -- )
+   {: plan b:^ j:n c:n :}
    plan TYPE-MATCH-LIST {: list:^ :}
-   list VEC:COUNT 0 ?do
+   false list VEC:COUNT 0 ?do
       list i VEC:AT {: e:^ :}
-      e TYPE-MATCH-TRIPLE @ b =  e TYPE-MATCH-PART @ j =  and
-      e TYPE-MATCH-NODE @ c =  and if unloop exit then
-   loop
+      e TYPE-MATCH-TRIPLE @ b ITEM-NODE @ = if
+         e TYPE-MATCH-PART @ j =  e TYPE-MATCH-NODE @ c =  and if
+            drop unloop exit
+         then drop true
+      then
+   loop 0= if plan b OWN-NODE then
    list VEC:PUSH {: e:^ :}
-   b e TYPE-MATCH-TRIPLE !  j e TYPE-MATCH-PART !  c e TYPE-MATCH-NODE ! ;
+   b ITEM-NODE @ e TYPE-MATCH-TRIPLE !
+   j e TYPE-MATCH-PART !  c e TYPE-MATCH-NODE ! ;
 
 \ Whether item k, flagged, moves its object into the row of an item not
 \ flagged that carries it, the first such, noting it there.
@@ -1061,7 +1059,7 @@ INSTALL-NARROW
       flags i VEC:AT c@ 0= if
          plan items asks k i CARRIER-PART {: j:n :}
          j 0 >= if
-            plan b ITEM-NODE @ j  plan TREE a ITEM-NODE @ 2 PART +CARRY
+            plan b j  plan TREE a ITEM-NODE @ 2 PART +CARRY
             true unloop exit
          then
       then

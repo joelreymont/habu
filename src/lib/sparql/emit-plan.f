@@ -470,7 +470,7 @@ STRUCTURE node-test DERIVE addr
 ;STRUCTURE
 
 \ A type triple's constant object, matched by the `carries` key of the
-\ slot at part of the triple whose row holds it.
+\ slot at part of the triple whose row holds it, a node one item reads.
 STRUCTURE type-match DERIVE addr
    FIELD triple n
    FIELD part n

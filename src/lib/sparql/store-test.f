@@ -813,23 +813,45 @@ package SPARQL
 : ST-TYPE-CARRY ( -- str )
    s\" {\"p\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}, \"key\": {\"col\": \"s_kind\", \"set\": \"k\"}}" ;
 
+\ The member `graph` naming urn:g.
+: ST-GRAPH ( -- str )
+   s\" \"graph\": {\"type\": \"uri\", \"value\": \"urn:g\"}" ;
+
+\ ST-TYPE-CARRY after the member `graph` given.
+: ST-GRAPH-CARRY ( str ^ARENA:arena -- str )
+   {: graph:str arena :}
+   arena ST-NEW {: out:^ :}
+   out s" {" ST-PART  out graph ST-PART  out s" , " ST-PART
+   ST-TYPE-CARRY s" {" out ST-TEXT arena ST-REPLACE ;
+
 : TEST-CARRIES-REJECTS ( ^ARENA:arena -- ) {: arena :}
    s" a carries naming a type source's predicate reads" T-LABEL
    ST-TYPE ST-TYPE-CARRY arena ST-CARRIES arena READ-STORE drop
    s" a carries naming a predicate no type source has is rejected" T-LABEL
    ST-TYPE ST-TYPE-CARRY s\" {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}" s\" {\"type\": \"uri\", \"value\": \"urn:x\"}" arena ST-REPLACE
    arena ST-CARRIES
-   s" 1:434: expected the p of a source of the slot's graph whose s is a unique column, p a term and o a keyed column, found `{`; name such a type source's predicate, or remove `carries`"
+   s" 1:434: expected the p of a source of `carries`' graph whose s is a unique column, p a term and o a keyed column, found `{`; name such a type source's predicate and graph, or remove `carries`"
    arena ST-READ-REJECTS
    s" a carries naming a source whose s is not unique is rejected" T-LABEL
    ST-TYPE s\" , \"unique\": true" s" " arena ST-REPLACE
    ST-TYPE-CARRY arena ST-CARRIES
-   s" 1:418: expected the p of a source of the slot's graph whose s is a unique column, p a term and o a keyed column, found `{`; name such a type source's predicate, or remove `carries`"
+   s" 1:418: expected the p of a source of `carries`' graph whose s is a unique column, p a term and o a keyed column, found `{`; name such a type source's predicate and graph, or remove `carries`"
    arena ST-READ-REJECTS
    s" a carries naming a source of another graph is rejected" T-LABEL
    ST-TYPE s\" \"graph\": null" s\" \"graph\": {\"type\": \"uri\", \"value\": \"urn:g\"}" arena ST-REPLACE
    ST-TYPE-CARRY arena ST-CARRIES
-   s" 1:463: expected the p of a source of the slot's graph whose s is a unique column, p a term and o a keyed column, found `{`; name such a type source's predicate, or remove `carries`"
+   s" 1:463: expected the p of a source of `carries`' graph whose s is a unique column, p a term and o a keyed column, found `{`; name such a type source's predicate and graph, or remove `carries`"
+   arena ST-READ-REJECTS
+   s" a carries naming the graph of a type source reads" T-LABEL
+   ST-TYPE s\" \"graph\": null" ST-GRAPH arena ST-REPLACE
+   ST-GRAPH arena ST-GRAPH-CARRY arena ST-CARRIES arena READ-STORE drop
+   s" a carries naming a graph without a type source is rejected" T-LABEL
+   ST-TYPE ST-GRAPH arena ST-GRAPH-CARRY arena ST-CARRIES
+   s" 1:478: expected the p of a source of `carries`' graph whose s is a unique column, p a term and o a keyed column, found `{`; name such a type source's predicate and graph, or remove `carries`"
+   arena ST-READ-REJECTS
+   s" a carries graph is null or a uri term" T-LABEL
+   ST-TYPE s\" \"graph\": \"urn:g\"" arena ST-GRAPH-CARRY arena ST-CARRIES
+   s\" 1:438: expected null or a term of type `uri`, found `\"urn:g\"`; write null for the default graph or a uri term"
    arena ST-READ-REJECTS
    s" a carries key's set is in keys" T-LABEL
    ST-TYPE ST-TYPE-CARRY s\" \"set\": \"k\"" s\" \"set\": \"j\"" arena ST-REPLACE
@@ -857,7 +879,7 @@ package SPARQL
    s" a carries beside cols naming no type source is rejected" T-LABEL
    ST-TYPE ST-TYPE-CARRY arena ST-CARRIES
    s\" \"o\": {\"col\": \"o\", \"shape\": \"id\"}" s\" \"o\": {\"cols\": [{\"col\": \"o\", \"shape\": \"id\"}, {\"col\": \"o_text\", \"shape\": \"id\"}], \"carries\": {\"p\": {\"type\": \"uri\", \"value\": \"urn:x\"}, \"key\": {\"col\": \"o_kind\", \"set\": \"k\"}}}" arena ST-REPLACE
-   s" 1:681: expected the p of a source of the slot's graph whose s is a unique column, p a term and o a keyed column, found `{`; name such a type source's predicate, or remove `carries`"
+   s" 1:681: expected the p of a source of `carries`' graph whose s is a unique column, p a term and o a keyed column, found `{`; name such a type source's predicate and graph, or remove `carries`"
    arena ST-READ-REJECTS ;
 
 : TEST-STORE ( -- )

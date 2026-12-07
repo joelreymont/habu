@@ -575,7 +575,8 @@ STRUCTURE reader DERIVE addr
    ;MATCH ;
 
 \ Adds to where, unless NULL-PTR, the key match of each type constant
-\ moved into the triple; a record without `carries` kept its type triple.
+\ moved into the triple; a record without `carries` is no live choice of the
+\ group it was moved in.
 : +TYPE-MATCHES ( ^plan ^reader str ^clause -- )
    {: plan rd:^ alias:str where:^ :}
    where NULL-PTR = if exit then

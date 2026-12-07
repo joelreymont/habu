@@ -4832,17 +4832,40 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s\" select jsonb_set(jsonb_set(jsonb_set(jsonb_set(jsonb_set(s,'{sources}',jsonb_build_array(s#>'{sources,1}',s#>'{sources,6}',s#>'{sources,7}')),'{sources,0,o,key}','{\"col\":\"kind\",\"set\":\"kinds\"}'),'{sources,1,s,carries}','{\"p\":{\"type\":\"uri\",\"value\":\"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"},\"key\":{\"col\":\"s_kind\",\"set\":\"kinds\"}}'),'{sources,1,o,carries}','{\"p\":{\"type\":\"uri\",\"value\":\"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"},\"key\":{\"col\":\"o_kind\",\"set\":\"kinds\"}}'),'{sources,2,o,carries}','{\"p\":{\"type\":\"uri\",\"value\":\"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"},\"key\":{\"col\":\"o_type\",\"set\":\"kinds\"}}')::text from sparql_test.store($1::bigint) s"
    s" 1048576" a KEYED-STORE ;
 
-: TYPE-CARRIES-IN ( str n str ^ARENA:arena -- )
-   {: q:str n:n w:str a:^ :}
-   q a KINDS-STORE a ANSWER-ON {: sql:^ doc:^ :}
+\ On the second store the query answers what it answers on the first, the
+\ expected document, and its statement names node n times.
+: CARRIES-ANSWERS ( str n str ^texts ^texts ^ARENA:arena -- )
+   {: q:str n:n w:str plain:^ carries:^ a:^ :}
+   q plain a ANSWER-ON {: sql:^ doc:^ :}
    doc $ w a UNQUOTE $ a false SAME? TTRUE
-   q a CARRIES-STORE a ANSWER-ON {: sql2:^ doc2:^ :}
+   q carries a ANSWER-ON {: sql2:^ doc2:^ :}
    sql2 $ s" sparql_test.node" STR:COUNT-SUB n T=
    doc2 $ doc $ a false SAME? TTRUE ;
 
-\ On CARRIES-STORE the query answers what it answers on KINDS-STORE, the
-\ expected document, and its statement names node n times.
+: TYPE-CARRIES-IN ( str n str ^ARENA:arena -- )
+   {: a:^ :} a KINDS-STORE a CARRIES-STORE a CARRIES-ANSWERS ;
+
+\ CARRIES-ANSWERS on KINDS-STORE and CARRIES-STORE.
 : TYPE-CARRIES-ON ( str n str -- ) [: TYPE-CARRIES-IN ;] ARENA:WITH ;
+
+\ KINDS-STORE's rdf:type source and its fact source in urn:test:facts.
+: GRAPH-KINDS-STORE ( ^ARENA:arena -- ^texts )
+   {: a:^ :}
+   s\" select jsonb_set(jsonb_set(jsonb_set(s,'{sources}',jsonb_build_array(s#>'{sources,1}',s#>'{sources,6}')),'{sources,0,o,key}','{\"col\":\"kind\",\"set\":\"kinds\"}'),'{sources,1,graph}','{\"type\":\"uri\",\"value\":\"urn:test:facts\"}')::text from sparql_test.store($1::bigint) s"
+   s" 1048576" a KEYED-STORE ;
+
+\ GRAPH-KINDS-STORE whose fact source states `carries` of the default graph's
+\ rdf:type on s by s_kind and on o by o_kind.
+: GRAPH-CARRIES-STORE ( ^ARENA:arena -- ^texts )
+   {: a:^ :}
+   s\" select jsonb_set(jsonb_set(jsonb_set(jsonb_set(jsonb_set(s,'{sources}',jsonb_build_array(s#>'{sources,1}',s#>'{sources,6}')),'{sources,0,o,key}','{\"col\":\"kind\",\"set\":\"kinds\"}'),'{sources,1,graph}','{\"type\":\"uri\",\"value\":\"urn:test:facts\"}'),'{sources,1,s,carries}','{\"p\":{\"type\":\"uri\",\"value\":\"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"},\"graph\":null,\"key\":{\"col\":\"s_kind\",\"set\":\"kinds\"}}'),'{sources,1,o,carries}','{\"p\":{\"type\":\"uri\",\"value\":\"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"},\"graph\":null,\"key\":{\"col\":\"o_kind\",\"set\":\"kinds\"}}')::text from sparql_test.store($1::bigint) s"
+   s" 1048576" a KEYED-STORE ;
+
+: GRAPH-CARRIES-IN ( str n str ^ARENA:arena -- )
+   {: a:^ :} a GRAPH-KINDS-STORE a GRAPH-CARRIES-STORE a CARRIES-ANSWERS ;
+
+\ CARRIES-ANSWERS on GRAPH-KINDS-STORE and GRAPH-CARRIES-STORE.
+: GRAPH-CARRIES-ON ( str n str -- ) [: GRAPH-CARRIES-IN ;] ARENA:WITH ;
 
 \ A constant type on a variable a fact row carries, in a column slot or a
 \ `cols`, is that row's key match; a variable type still reads node.
@@ -4867,7 +4890,14 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    TYPE-CARRIES-ON
    s" SELECT ?x ?k WHERE { ?x t:80 ?o . ?o a ?k }" 1
    s" {'head':{'vars':['x','k']},'results':{'bindings':[{'x':{'type':'uri','value':'urn:test:40'},'k':{'type':'uri','value':'urn:test:10'}}]}}"
-   TYPE-CARRIES-ON ;
+   TYPE-CARRIES-ON
+   \ A named graph's fact row carries the default graph's types.
+   s" SELECT ?s ?o WHERE { GRAPH <urn:test:facts> { ?s t:70 ?o } ?s a t:12 . ?o a t:12 }" 0
+   s" {'head':{'vars':['s','o']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:40'},'o':{'type':'uri','value':'urn:test:41'}},{'s':{'type':'uri','value':'urn:test:42'},'o':{'type':'uri','value':'urn:test:43'}}]}}"
+   GRAPH-CARRIES-ON
+   s" SELECT ?s ?o WHERE { GRAPH <urn:test:facts> { ?s t:70 ?o } ?s a t:11 }" 0
+   s" {'head':{'vars':['s','o']},'results':{'bindings':[]}}"
+   GRAPH-CARRIES-ON ;
 
 \ A walk's node test and node table leave out a read implying another.
 : NODE-READS ( -- )

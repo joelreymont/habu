@@ -63,8 +63,9 @@
 \ Where a fact source states `carries` on its subject and object, or beside
 \ its object's `cols`, a type triple with a constant object on either reads
 \ no type source: the fact row matches the type's keys; one with a variable
-\ object reads it, and so does one whose subject's own row, which the type
-\ proves, the group reads, where no constant matches the fact row.
+\ object reads it, and so does one in another graph than the `carries` is for,
+\ in each graph of a GRAPH ?g apart, and one whose subject's own row, which the
+\ type proves, the group reads, where no constant matches the fact row.
 \ A subject's own row tests its c and d beside a carried
 \ type, whatever `implies` lists, and is untested beside a type triple of its
 \ group whose reads of that F each prove c and d.
@@ -5420,6 +5421,71 @@ HEAVY-SLICE-READ
    sql s" t.node2 AS" STR:COUNT-SUB u T=
    sql f t s o KIND-COUNTS ;
 
+\ Appends the table's rdf:type source in the graph, keyed by kinds, to out.
+: +GRAPH-KINDS ( str str ^VEC:vector<u8> -- ) {: table:str graph:str out:^ :}
+   s\" {\"from\": \"" out VEC:APPEND  table out VEC:APPEND
+   s\" \", \"graph\": " out VEC:APPEND  graph out VEC:APPEND
+   s\" , \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true, \"notnull\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}}, \"o\": {\"col\": \"kind\", \"shape\": \"id\", \"key\": {\"col\": \"kind\", \"set\": \"kinds\"}}}, " out VEC:APPEND ;
+
+\ Appends t.facts in the graph to out, its s and o stating `carries` of
+\ rdf:type after the member given.
+: +GRAPH-FACTS ( str str ^VEC:vector<u8> -- ) {: graph:str member:str out:^ :}
+   s\" {\"from\": \"t.facts\", \"graph\": " out VEC:APPEND  graph out VEC:APPEND
+   s\" , \"s\": {\"col\": \"s\", \"shape\": \"id\", \"notnull\": true, \"carries\": {" out VEC:APPEND
+   member out VEC:APPEND
+   s\" \"p\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}, \"key\": {\"col\": \"s_kind\", \"set\": \"kinds\"}}}, \"p\": {\"col\": \"p\", \"shape\": \"id\", \"key\": {\"col\": \"p\", \"set\": \"preds\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"carries\": {" out VEC:APPEND
+   member out VEC:APPEND
+   s\" \"p\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}, \"key\": {\"col\": \"o_kind\", \"set\": \"kinds\"}}}}" out VEC:APPEND ;
+
+: G1 ( -- str ) s\" {\"type\": \"uri\", \"value\": \"urn:g1\"}" ;
+: G2 ( -- str ) s\" {\"type\": \"uri\", \"value\": \"urn:g2\"}" ;
+
+\ Types in t.node of the default graph, t.node1 of urn:g1 and t.node2 of
+\ urn:g2, and t.facts in urn:g1 and urn:g2, each with its `carries` member.
+: GRAPHS-STORE ( str str ^ALLOC:allocator -- str ) {: one:str two:str al:^ :}
+   al 0 [type] u8 VEC:NEW {: out:^ :}
+   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}}, \"keys\": {\"kinds\": \"bigint[]\", \"preds\": \"bigint[]\"}, \"sources\": [" out VEC:APPEND
+   s" t.node" s" null" out +GRAPH-KINDS
+   s" t.node1" G1 out +GRAPH-KINDS  s" t.node2" G2 out +GRAPH-KINDS
+   G1 one out +GRAPH-FACTS  s" , " out VEC:APPEND  G2 two out +GRAPH-FACTS
+   s" ]}" out VEC:APPEND  out VEC:BYTES ;
+
+\ KIND-COUNTS f t s o of the query's statement on GRAPHS-STORE of one and
+\ two, which reads t.node1 and t.node2 a and b times.
+: GRAPHS-READS ( str str str n n n n n n ^ALLOC:allocator -- )
+   {: q:str one:str two:str f:n t:n a:n b:n s:n o:n al:^ :}
+   q one two al GRAPHS-STORE KIND-KEYS al PAIR-KEYED-SQL {: sql:str :}
+   sql s" t.node1 AS" STR:COUNT-SUB a T=
+   sql s" t.node2 AS" STR:COUNT-SUB b T=
+   sql f t s o KIND-COUNTS ;
+
+: TEST-GRAPH-CARRIES ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   s\" \"graph\": null, " {: default:str :}
+   s" types of the graph a named graph's row carries are its key matches"
+   T-LABEL
+   s" SELECT * WHERE { GRAPH <urn:g1> { ?s <urn:p> ?o } ?s a <urn:k> . ?o a <urn:k> }"
+   default default 1 0 0 0 1 1 al GRAPHS-READS
+   s" a type of the row's graph reads its source where the row carries another"
+   T-LABEL
+   s" SELECT * WHERE { GRAPH <urn:g1> { ?s <urn:p> ?o . ?s a <urn:k> } }"
+   default default 1 0 1 0 0 0 al GRAPHS-READS
+   s" SELECT * WHERE { GRAPH ?g { ?s <urn:p> ?o . ?s a <urn:k> } }"
+   default default 2 0 1 1 0 0 al GRAPHS-READS
+   s" a type of another graph reads its source where the row carries its own"
+   T-LABEL
+   s" SELECT * WHERE { GRAPH <urn:g1> { ?s <urn:p> ?o } ?s a <urn:k> }"
+   s" " s" " 1 1 0 0 0 0 al GRAPHS-READS
+   s" each graph of GRAPH ?g matches the type its row carries or reads it"
+   T-LABEL
+   s" SELECT * WHERE { GRAPH ?g { ?s <urn:p> ?o . ?s a <urn:k> } }"
+   s" " s\" \"graph\": {\"type\": \"uri\", \"value\": \"urn:g1\"}, "
+   2 0 0 1 1 0 al GRAPHS-READS
+   s" SELECT * WHERE { GRAPH ?g { ?s <urn:p> ?o . GRAPH <urn:g1> { ?s a <urn:k> } } }"
+   s" " s" " 2 0 1 0 1 0 al GRAPHS-READS
+   s" SELECT * WHERE { GRAPH ?g { ?s a <urn:k> . GRAPH <urn:g1> { ?s <urn:p> ?o } } }"
+   s" " s" " 2 0 0 1 1 0 al GRAPHS-READS ;
+
 : TEST-TYPE-CARRIES ( ^ARENA:arena -- ) {: arena:^ :}
    arena ARENA:ALLOCATOR {: al:^ :}
    s" a subject's type a fact row carries is its key match" T-LABEL
@@ -5632,7 +5698,8 @@ HEAVY-SLICE-READ
    [: TEST-OPTIONAL-BIND ;] ARENA:WITH
    [: TEST-PRESENT ;] ARENA:WITH [: TEST-UNREAD-BIND ;] ARENA:WITH
    [: TEST-GUARDED ;] ARENA:WITH
-   [: TEST-TYPE-CARRIES ;] ARENA:WITH [: TEST-TYPE-IMPLIES ;] ARENA:WITH
+   [: TEST-TYPE-CARRIES ;] ARENA:WITH [: TEST-GRAPH-CARRIES ;] ARENA:WITH
+   [: TEST-TYPE-IMPLIES ;] ARENA:WITH
    [: TEST-TYPE-STAYS ;] ARENA:WITH [: TEST-TYPE-UNPROVEN ;] ARENA:WITH
    [: TEST-ORDERED-BOUND ;] ARENA:WITH
    [: TEST-AFTER-SLICE ;] ARENA:WITH [: TEST-SLICED-SUBQUERY ;] ARENA:WITH
