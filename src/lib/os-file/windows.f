@@ -87,6 +87,7 @@ FUNCTION: SET-HANDLE-INFO SetHandleInformation ( n n n -- i32 ) ;FUNCTION
 FUNCTION: HANDLE-INFO GetHandleInformation ( n ^u8 -- i32 ) ;FUNCTION
 FUNCTION: CREATE-EVENT CreateEventW ( n n n n -- n ) ;FUNCTION
 FUNCTION: WAIT-ANY WaitForMultipleObjects ( n n n n -- i32 ) ;FUNCTION
+FUNCTION: WAIT-ONE WaitForSingleObject ( n n -- i32 ) ;FUNCTION
 FUNCTION: CANCEL-IO CancelIoEx ( n n -- i32 ) ;FUNCTION
 FUNCTION: IO-RESULT GetOverlappedResult ( n n ^u8 n -- i32 ) ;FUNCTION
 FUNCTION: REGISTER-WAIT RegisterWaitForSingleObject ( ^u8 n n n n n -- i32 )
@@ -2250,11 +2251,19 @@ private
    broken if POLLERR or exit then
    ev 0= if POLLOUT or then ;
 
+\ A process HANDLE's revents, read without waiting: POLLIN once the process
+\ ended. Windows gives it no file type, as it gives a handle it does not know,
+\ whose wait fails.
+: PROCESS-REVENTS ( n n -- n ) {: h events :}
+   h 0 WAIT-ONE {: got :}
+   got -1 = if POLLNVAL exit then
+   got 0= if events POLLIN and else 0 then ;
+
 \ A handle's revents, read without waiting; a file or device is always
 \ ready.
 : HANDLE-REVENTS ( n n -- n ) {: h events :}
    h FILE-TYPE {: kind :}
-   kind 0= FFI:ERRNO 0<> and if POLLNVAL exit then
+   kind 0= FFI:ERRNO 0<> and if h events PROCESS-REVENTS exit then
    kind TYPE-PIPE = if h events PIPE-REVENTS exit then
    events POLLIN POLLOUT or and ;
 
@@ -2273,13 +2282,13 @@ private
 \ pipe has bytes or its writer is gone.
 OS-FILE-ABI:MAX-WAIT constant MAX-WAIT
 : SLOT-OVLS ( -- ^u8 ) BLOCK OS-FILE-ABI:SLOT-OVLS-OFF + ;
-\ HANDLE[]: each slot's event, then each armed write's.
+\ HANDLE[]: each slot's event, then each armed write's and each process.
 : EVENTS ( -- ^u8 ) BLOCK OS-FILE-ABI:EVENTS-OFF + ;
 \ Each slot's handle, 0 when done.
 : PENDING ( -- ^u8 ) BLOCK OS-FILE-ABI:PENDING-OFF + ;
 \ Slots in use.
 : ARMED ( -- ^n ) OS-FILE-ABI:ARMED-OFF BLOCK-CELL ;
-\ Write events in HANDLE[] after the slots'.
+\ Write events and processes in HANDLE[] after the slots'.
 : WRITES ( -- ^n ) OS-FILE-ABI:WRITES-OFF BLOCK-CELL ;
 CAST: >FLAG ( ^n -- ^bool )
 \ A read ended as it began, or a write was no longer in flight.
@@ -2302,23 +2311,37 @@ CAST: >FLAG ( ^n -- ^bool )
    if h PENDING k SLOT LE:U64! else true SETTLED ! then
    0 ;
 
-\ Row i's read, when it asks POLLIN: 0 or the errno. A handle that is not
-\ overlapped cannot be waited on: EINVAL.
+\ Whether the handle, one ASSESS found open, is a process's.
+: PROCESS? ( n -- bool ) KNOWN 0<> ;
+
+\ Row i's read, when it asks POLLIN: 0 or the errno. ROW-ARM-PROCESS takes a
+\ process; any other handle that is not overlapped cannot be waited on: EINVAL.
 : ROW-ARM ( ^u8 n -- n ) {: fds:^ i :}
    fds i ROW-FD {: h :}
    h 0 < fds i ROW-EVENTS POLLIN and 0= or if 0 exit then
-   h OVERLAPPED? 0= if EINVAL exit then
-   h ARM ;
+   h OVERLAPPED? if h ARM exit then
+   h PROCESS? if 0 else EINVAL then ;
 
-\ Puts the handle's write event in the wait set after the reads': 0, or
-\ EINVAL past MAX-WAIT. A write no longer in flight settles the wait.
-: ARM-WRITE ( n -- n )
-   WRITE-EVENT {: ev :}
-   ev 0= if true SETTLED ! 0 exit then
+\ Puts an event or a process in the wait set after the reads': 0, or EINVAL
+\ past MAX-WAIT.
+: WAIT-ON ( n -- n ) {: ev :}
    ARMED @ WRITES @ + {: k :}
    k MAX-WAIT = if EINVAL exit then
    ev EVENTS k SLOT LE:U64!
    WRITES @ 1+ WRITES !  0 ;
+
+\ Waits on the handle's write event: 0 or the errno. A write no longer in
+\ flight settles the wait.
+: ARM-WRITE ( n -- n )
+   WRITE-EVENT {: ev :}
+   ev 0= if true SETTLED ! 0 exit then
+   ev WAIT-ON ;
+
+\ Row i's process, when it asks POLLIN: 0 or the errno.
+: ROW-ARM-PROCESS ( ^u8 n -- n ) {: fds:^ i :}
+   fds i ROW-FD {: h :}
+   h 0 < fds i ROW-EVENTS POLLIN and 0= or if 0 exit then
+   h PROCESS? if h WAIT-ON else 0 then ;
 
 \ Row i's write, when it asks POLLOUT: 0 or the errno.
 : ROW-ARM-WRITE ( ^u8 n -- n ) {: fds:^ i :}
@@ -2332,11 +2355,11 @@ CAST: >FLAG ( ^n -- ^bool )
       fds i arm execute dup 0<> if unloop exit then drop
    loop 0 ;
 
-\ Every row's read, then every row's write.
+\ Every row's read, then every row's write, then every row's process.
 : ARM-ALL ( ^u8 n -- n ) {: fds:^ nfds :}
-   fds nfds [: ROW-ARM ;] EACH-ROW {: e :}
-   e 0<> if e exit then
-   fds nfds [: ROW-ARM-WRITE ;] EACH-ROW ;
+   fds nfds [: ROW-ARM ;] EACH-ROW dup 0<> if exit then drop
+   fds nfds [: ROW-ARM-WRITE ;] EACH-ROW dup 0<> if exit then drop
+   fds nfds [: ROW-ARM-PROCESS ;] EACH-ROW ;
 
 : DISARM-SLOT ( n -- ) {: k :}
    PENDING k SLOT LE:U64@ {: h :}
@@ -2354,7 +2377,7 @@ CAST: >FLAG ( ^n -- ^bool )
    deadline 0 < if INFINITE exit then
    deadline mono-ns - 0 max NS-PER-MS 1- + NS-PER-MS / ;
 
-\ Waits up to ms for an armed read or write to end: 0 or the errno.
+\ Waits up to ms for an armed read, write or process to end: 0 or the errno.
 : WAIT-ARMED ( n -- n ) {: ms :}
    SETTLED @ if 0 exit then
    ARMED @ WRITES @ + {: count :}
@@ -2379,7 +2402,8 @@ public
 \ poll(2) over n struct pollfd rows in its layout, waiting at most n ms, or
 \ without end for a negative n or one whose deadline no cell holds. A pipe's
 \ read end PIPE made, and a write end whose write is in flight, is waited on; a
-\ file or device is always ready.
+\ process HANDLE is readable once the process ended; a file or device is always
+\ ready.
 : POLL ( ^u8 n n -- n ) {: fds:^ nfds ms :}
    REAP
    mono-ns {: now :}
