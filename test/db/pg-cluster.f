@@ -120,7 +120,7 @@ false STOPPED !
 : TEXTS! ( -- )
    CONNINFO-U BUF-RESET
    s" host='" CONNINFO+ SOCKETS$ CONNINFO+
-   s" ' dbname=postgres user=habu connect_timeout=5" CONNINFO+ ;
+   s" ' dbname=postgres user=habu" CONNINFO+ ;
 
 
 \ Every step, and the server, gets LC_ALL=C: the cluster's locale is C whatever

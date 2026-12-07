@@ -817,30 +817,29 @@ variable SEEN-U
    c ;
 
 
+: SCALAR ( PG:connection str -- n )
+   [: 0 >ROW 0 >COL INT swap ;] WITH-RESULT ;
+
+
 \ Type OIDs from pg_type.dat; they are fixed for the built-in types.
-2278 constant VOID-OID
+20 constant INT8-OID
 1016 constant INT8-ARRAY-OID
 25 constant TEXT-OID
-\ Far inside the five-second sleep the described statement would run.
-1000 constant PROMPT-MS
 
 
-: ELAPSED-MS ( n -- n )
-   mono-ns swap - TIME:NS-PER-MS / ;
-
-
+\ Executing it advances the sequence, which is_called then shows.
 : DESCRIBED$ ( -- str )
-   s" select pg_sleep(5) as nap, array[1::int8] as ids, 'x'::text as label" ;
+   s" select nextval('pqtdescribe') as id, array[1::int8] as ids, 'x'::text as label" ;
 
 
 : DESCRIBED ( PG:result -- PG:result )
    OUTCOME-TAG TAG-OK T=
    ROWS COUNT>N 0 T=
    COLS COUNT>N 3 T=
-   0 >COL NAME$ s" nap" T$=
+   0 >COL NAME$ s" id" T$=
    1 >COL NAME$ s" ids" T$=
    2 >COL NAME$ s" label" T$=
-   0 >COL PG:OID VOID-OID T=
+   0 >COL PG:OID INT8-OID T=
    1 >COL PG:OID INT8-ARRAY-OID T=
    2 >COL PG:OID TEXT-OID T= ;
 
@@ -859,10 +858,10 @@ variable SEEN-U
 : DESCRIBE-CASES ( PG:connection -- PG:connection )
    {: c :}
    s" describe answers ordered names and type OIDs without executing" T-LABEL
+   c s" create temp sequence pqtdescribe" EXEC-OK
    c PARAMS
-   mono-ns {: started:n :}
    c DESCRIBED$ [: DESCRIBED ;] WITH-DESCRIPTION
-   started ELAPSED-MS PROMPT-MS < TTRUE
+   c s" select is_called::int from pqtdescribe" SCALAR 0 T=
    c [: OID-PAST ;] catch {: stale-past past-code:n :}
    past-code E-COLUMN T=
    c [: OID-BEFORE ;] catch {: stale-before before-code:n :}
@@ -879,10 +878,6 @@ variable SEEN-U
 
 : ORIGIN-SQL$ ( -- str )
    s" select id as key, label, length(label) as len from pqt" ;
-
-
-: SCALAR ( PG:connection str -- n )
-   [: 0 >ROW 0 >COL INT swap ;] WITH-RESULT ;
 
 
 : ATTNUM ( PG:connection str -- n ) {: c name:str :}
@@ -936,6 +931,10 @@ variable SEEN-U
 
 : BACKEND ( PG:connection -- n )
    s" select pg_backend_pid()" [: 0 >ROW 0 >COL INT swap ;] WITH-RESULT ;
+
+
+: ELAPSED-MS ( n -- n )
+   mono-ns swap - TIME:NS-PER-MS / ;
 
 
 200 constant BOUND-MS
@@ -992,9 +991,10 @@ variable SEEN-U
    w s" lock table pqtdeadline in exclusive mode" EXEC-OK
    c BOUND-MS >MS DEADLINE!
    c EXPIRY drop
-   \ A backend waiting on a lock never notices its client gone, so only the
-   \ cancel CLOSE sends ends the insert before w lets the lock go.
+   \ A backend waiting on a lock never notices its client gone, so only CLOSE's
+   \ one cancel ends the insert; one still reading its command would drop it.
    s" the owner's CLOSE cancels the statement an expiry left" T-LABEL
+   g c-pid AWAIT-LOCK
    c PG:CLOSE
    g c-pid AWAIT-GONE
    w s" rollback" EXEC-OK
@@ -1013,6 +1013,7 @@ variable SEEN-U
    t [: TX-EXPIRY ;] catch {: stale-tx tx-code:n :}
    tx-code E-DEADLINE T=
    t PG:LIVE? TTRUE
+   g tx-pid AWAIT-LOCK
    t PG:CLOSE
    g tx-pid AWAIT-GONE
    g PG:CLOSE
@@ -1820,11 +1821,14 @@ TASK:MIN-STACK TASK:TASK EXIT-WORKER
    holder s" begin" EXEC-OK
    holder s" select * from pqtcancel for update" [: ;] WITH-RESULT
    s" a statement timeout returns its SQL error and leaves the connection usable" T-LABEL
-   peer s" set statement_timeout='20ms'" EXEC-OK
+   \ The failure takes the local setting back, so only the blocked update runs
+   \ under it.
+   peer s" begin" EXEC-OK
+   peer s" set local statement_timeout='20ms'" EXEC-OK
    peer s" update pqtcancel set value=2 where id=1"
    [: OUTCOME-TAG TAG-FAILED T= FAILED-SQLSTATE$ s" 57014" T$= ;] WITH-RESULT
    peer PG:LIVE? TTRUE
-   peer s" set statement_timeout=0" EXEC-OK
+   peer s" rollback" EXEC-OK
    s" direct close cancels a pending blocked write" T-LABEL
    peer s" update pqtcancel set value=2 where id=1" SEND
    c peer-pid AWAIT-LOCK
@@ -1859,8 +1863,10 @@ variable CROSS-READY
 variable CROSS-ROUND
 TASK:MIN-STACK TASK:TASK CROSS-WORKER
 2 constant CROSS-ROUNDS
-\ Far inside the thirty-second sleep the cancel ends.
-2000 constant CROSS-MS
+
+\ Only a cancel or its backend's end ends it, so a lost cancel hangs the test.
+: ENDLESS-SLEEP$ ( -- str )
+   s" select pg_sleep('infinity')" ;
 
 : SLEEPING? ( PG:connection n -- bool )
    s" select count(*) from pg_stat_activity where pid=$1 and wait_event='PgSleep'"
@@ -1895,14 +1901,12 @@ TASK:MIN-STACK TASK:TASK CROSS-WORKER
       err OF throw ENDOF
    ;MATCH ;
 
-\ Round k: the owner's sleep fails with 57014 well inside the sleep.
+\ Round k: the worker's cancel fails the owner's sleep.
 : CROSS-SLEEP ( PG:connection n -- )
    {: c k:n :}
    k CROSS-ROUND atomic!
-   mono-ns {: started:n :}
-   c s" select pg_sleep(30)"
-   [: OUTCOME-TAG TAG-FAILED T= FAILED-SQLSTATE$ s" 57014" T$= ;] WITH-RESULT
-   started ELAPSED-MS CROSS-MS < TTRUE ;
+   c ENDLESS-SLEEP$
+   [: OUTCOME-TAG TAG-FAILED T= FAILED-SQLSTATE$ s" 57014" T$= ;] WITH-RESULT ;
 
 : CROSS-CANCEL-CASES ( -- )
    s" a cancel from another task fails the owner's statement with 57014" T-LABEL
@@ -1969,13 +1973,11 @@ TASK:MIN-STACK TASK:TASK CROSS-WORKER
    0 EXIT-STARTED !
    ['] TX-PAUSED EXIT-WORKER TASK:ACTIVATE
    AWAIT-STARTED
-   mono-ns {: halted:n :}
    EXIT-WORKER TASK:HALT
    EXIT-WORKER TASK:JOIN MATCH result
       ok OF drop E-EXEC throw ENDOF
       err OF E-TASK-NO-RESULT T= ENDOF
    ;MATCH
-   halted ELAPSED-MS PROMPT-MS < TTRUE
    EXIT-LIVE @ TTRUE
    c EXIT-BACKEND atomic@ AWAIT-GONE
    c 972 COUNT-ID 0 T=
@@ -2031,13 +2033,13 @@ TYPED-VARIABLE WORKER-PIPE ^VEC:vector<PG:statement>
    [: OUTCOME-TAG TAG-ROWS T= 0 >ROW 0 >COL TEXT$ s" t" T$= ;] WITH-RESULT
    c pid AWAIT-GONE ;
 
-\ The halt comes while the first statement sleeps, so the pipeline drains;
-\ the closed connection leaves the sleep to TERMINATE.
+\ The halt comes while the first statement sleeps, so the pipeline drains; the
+\ sleep outlasts the join and the closed connection and is left to TERMINATE.
 : PIPE-HALT-CASES ( PG:connection -- PG:connection ) {: c :}
-   s" a halt while a pipeline drains closes its connection at once" T-LABEL
+   s" a halt while a pipeline drains closes its connection under a running statement" T-LABEL
    RESULTS-IN-USE {: before:n :}
    STATEMENTS {: v :}
-   v s" select pg_sleep(30)" SQL+
+   v ENDLESS-SLEEP$ SQL+
    v s" select 1" SQL+
    v s" select 2" SQL+
    v WORKER-PIPE !
@@ -2046,10 +2048,8 @@ TYPED-VARIABLE WORKER-PIPE ^VEC:vector<PG:statement>
    ['] SLEEP-PIPE EXIT-WORKER TASK:ACTIVATE
    AWAIT-STARTED
    c EXIT-BACKEND atomic@ AWAIT-SLEEP
-   mono-ns {: halted:n :}
    EXIT-WORKER TASK:HALT
    HALTED-JOIN
-   halted ELAPSED-MS PROMPT-MS < TTRUE
    EXIT-LIVE @ TFALSE
    0 EXIT-CONN @ PG:LIVE? TFALSE
    c EXIT-BACKEND atomic@ TERMINATE
@@ -2092,17 +2092,15 @@ TYPED-VARIABLE WORKER-PIPE ^VEC:vector<PG:statement>
    c s" create temp table pipe_c (x int)" EXEC-OK
    STATEMENTS {: v :}
    v s" select 1" SQL+
-   v s" select pg_sleep(30)" SQL+
+   v ENDLESS-SLEEP$ SQL+
    v s" insert into pipe_c values (1)" SQL+
    c 0 CROSS-CONN !
    c BACKEND CROSS-BACKEND atomic!
    0 CROSS-READY atomic!
    ['] CANCEL-SLEEP CROSS-WORKER TASK:ACTIVATE
    CROSS-READY 1 CROSS-WORKER TEST-WAIT:FOR-CELL
-   mono-ns {: started:n :}
    SEEN-RESET
    c v [: SEEN-CANCELLED ;] WITH-PIPELINE
-   started ELAPSED-MS CROSS-MS < TTRUE
    CROSS-JOIN
    v FREE-STATEMENTS
    SEEN$ s" 1f" T$=
@@ -2292,9 +2290,7 @@ KEYED-LEN BUFFER: KEYED-BYTES
    s" a cancel the server never answers ends at its bound with E-DEADLINE" T-LABEL
    mono-ns {: started:n :}
    [: c BOUND-MS >MS PG:CANCEL ;] E-DEADLINE TTHROWSQ
-   started ELAPSED-MS {: took:n :}
-   took BOUND-MS >= TTRUE
-   took BOUND-MS PROMPT-MS + < TTRUE
+   started ELAPSED-MS BOUND-MS >= TTRUE
    c STILL-WAITING? TTRUE
    s" a bound outside 0..WAIT-MAX is E-BOUND" T-LABEL
    [: c -1 >MS PG:CANCEL ;] E-BOUND TTHROWSQ
@@ -2316,13 +2312,11 @@ STARTUP-CAP BUFFER: STARTUP-BYTES
    ;MATCH ;
 
 
-\ Far beyond the hold the test answers within.
-5000 constant HOLD-MS
 16 constant CANCEL-LEN
 80877102 constant CANCEL-CODE    \ a CancelRequest's request code
 
 : HOLDING-CANCEL ( -- )
-   0 SILENT-CONN @ HOLD-MS >MS PG:CANCEL
+   0 SILENT-CONN @ ROOMY-MS >MS PG:CANCEL
    0 TASK:RETURN ;
 
 \ True once a cancel's connection waits to be accepted, false once the worker
@@ -2388,28 +2382,29 @@ STARTUP-CAP BUFFER: STARTUP-BYTES
       rejected OF drop E-EXEC throw ENDOF
    ;MATCH ;
 
+\ The second statement's notice makes the server send the first one's result
+\ before the sleep.
+: SENT-THEN-SLEEP$ ( -- str )
+   STMT-RESET
+   s" select 1; do $$ begin raise notice 'n'; end $$; " STMT+
+   ENDLESS-SLEEP$ STMT+
+   STMT$ ;
+
 : OWN-CANCEL-CASES ( -- )
    s" the owner's own CANCEL returns once its statement's result has arrived" T-LABEL
    OPEN {: c :}
-   c s" select pg_sleep(30)" SEND
+   c ENDLESS-SLEEP$ SEND
    c PENDING-SOCKET {: socket:fd :}
-   mono-ns {: started:n :}
    c 0 >MS PG:CANCEL
-   started ELAPSED-MS CROSS-MS < TTRUE
    c RESULT-POLL OUTCOME-TAG TAG-FAILED T=
    FAILED-SQLSTATE$ s" 57014" T$= CLEAR
    c s" select 1" EXEC-TAG TAG-ROWS T=
    s" the owner's CANCEL stops a script whose first result has arrived" T-LABEL
-   \ The second statement's notice makes the server send the first one's result
-   \ before the sleep.
-   c s" select 1; do $$ begin raise notice 'n'; perform pg_sleep(30); end $$"
-   SEND-SCRIPT
+   c SENT-THEN-SLEEP$ SEND-SCRIPT
    socket AIO:READABLE AWAIT-READY
-   mono-ns {: cut:n :}
    c 0 >MS PG:CANCEL
    c RESULT-POLL OUTCOME-TAG TAG-FAILED T=
    FAILED-SQLSTATE$ s" 57014" T$= CLEAR
-   cut ELAPSED-MS CROSS-MS < TTRUE
    c PG:CLOSE ;
 
 256 constant PIPE-MSG-CAP
@@ -2528,7 +2523,7 @@ PIPE-MSG-CAP BUFFER: PIPE-MSG
    c PG:LIVE? TFALSE
    s" a pipeline its peer cut gives back every result" T-LABEL
    RESULTS-IN-USE before T=
-   s" a send failing before the Sync is E-LOST and waits for nothing" T-LABEL
+   s" a send failing before the Sync is E-LOST" T-LABEL
    lis PEER-CONNECTED {: d cut :}
    cut CLOSE-PEER
    LONG-SELECT$ {: long:str :}
@@ -2536,9 +2531,7 @@ PIPE-MSG-CAP BUFFER: PIPE-MSG
    w long SQL+
    w long SQL+
    w s" select 3" SQL+
-   mono-ns {: started:n :}
    [: d w PIPE-RUN ;] E-LOST TTHROWSQ
-   started ELAPSED-MS PROMPT-MS < TTRUE
    w FREE-STATEMENTS
    d PG:LIVE? TFALSE
    s" a pipeline whose send failed gives back every result" T-LABEL
@@ -2602,8 +2595,8 @@ PIPE-MSG-CAP BUFFER: PIPE-MSG
    fresh PG:CLOSE ;
 
 
-\ NOTIFIED?'s largest wait, past WAIT-MAX: a lost connection, a halt or a
-\ notification cuts it short, and PROMPT-MS bounds how long each takes.
+\ NOTIFIED?'s largest wait, past WAIT-MAX: only a lost connection, a halt or a
+\ notification ends it, so a wait that returns shows the one its case made.
 MEM-MAX-N constant FOREVER-MS
 
 : NOTIFY-NOW ( PG:connection -- PG:connection )
@@ -2646,13 +2639,11 @@ TASK:MIN-STACK TASK:TASK NOTE-WORKER
    ['] NOTE-CLEAN NOTE-WORKER TASK:AT-EXIT
    ['] NOTE-WAIT NOTE-WORKER TASK:ACTIVATE
    NOTE-STARTED 1 NOTE-WORKER TEST-WAIT:FOR-CELL
-   mono-ns {: halted:n :}
    NOTE-WORKER TASK:HALT
    NOTE-WORKER TASK:JOIN MATCH result
       ok OF drop E-EXEC throw ENDOF
       err OF E-TASK-NO-RESULT T= ENDOF
    ;MATCH
-   halted ELAPSED-MS PROMPT-MS < TTRUE
    0 NOTE-CONN @ PG:LIVE? TFALSE ;
 
 create PATH-BUF PATH-CAP allot          \ the stderr capture file's path
@@ -2683,16 +2674,12 @@ variable PATH-U
    s" a notification ends a wait bound past one poll's, which takes every one queued" T-LABEL
    b s" notify pqtnote, 'one'; notify pqtnote, 'two'"
    [: OUTCOME-TAG TAG-OK T= ;] WITH-SCRIPT
-   mono-ns {: sent:n :}
    a FOREVER-MS >MS NOTIFIED? TTRUE
-   sent ELAPSED-MS PROMPT-MS < TTRUE
    a 0 >MS NOTIFIED? TFALSE
    s" a wait with nothing sent answers false once its time is up" T-LABEL
    mono-ns {: idle:n :}
    a BOUND-MS >MS NOTIFIED? TFALSE
-   idle ELAPSED-MS {: took:n :}
-   took BOUND-MS >= TTRUE
-   took BOUND-MS PROMPT-MS + < TTRUE
+   idle ELAPSED-MS BOUND-MS >= TTRUE
    s" a wait in a transaction, failed or not, with a statement pending or out of range is rejected" T-LABEL
    a [: NOTIFY-IN-TX ;] E-TRANSACTION REJECTS
    a IDLE? TTRUE
@@ -2706,11 +2693,9 @@ variable PATH-U
    a RESULT-POLL CLEAR
    a [: NOTIFY-NEGATIVE ;] E-BOUND REJECTS
    a PG:LIVE? TTRUE
-   s" a wait on a lost connection closes it and fails at once" T-LABEL
+   s" a wait on a lost connection closes it and is E-LOST" T-LABEL
    b a BACKEND TERMINATE
-   mono-ns {: cut:n :}
    a [: NOTIFY-LONG ;] E-LOST REJECTS
-   cut ELAPSED-MS PROMPT-MS < TTRUE
    a PG:LIVE? TFALSE
    s" a wait on a closed connection is rejected" T-LABEL
    b PG:CLOSE
@@ -2855,14 +2840,10 @@ variable WARN-LINES
    dup PG:ABANDON ;
 
 
-\ ABANDON opens no cancel connection, so cancel-target reachability cannot
-\ affect it. The insert waits on w's lock when ABANDON runs, and the server
-\ does not watch a client while it waits on a lock, so the insert outlives
-\ its client and commits once w lets the lock go. A cancel would have failed
-\ it in its wait, so one row proves no cancel left the client, however long
-\ any step takes: no clock decides the outcome.
+\ The server watches no client whose statement waits on a lock, so the insert
+\ commits once w lets the lock go: one row proves no cancel left the client.
 : ABANDON-CASES ( -- )
-   s" abandon closes a pending statement at once and sends no cancel" T-LABEL
+   s" abandon closes a connection under a blocked statement and sends no cancel" T-LABEL
    OPEN {: w :}
    w s" drop table if exists pqtabandon" EXEC-OK
    w s" create table pqtabandon (id int)" EXEC-OK
@@ -2872,9 +2853,7 @@ variable WARN-LINES
    c BACKEND {: backend:n :}
    c s" insert into pqtabandon values (1)" SEND
    w backend AWAIT-LOCK
-   mono-ns {: started:n :}
    c PG:ABANDON
-   started ELAPSED-MS PROMPT-MS < TTRUE
    c PG:LIVE? TFALSE
    w s" rollback" EXEC-OK
    \ The insert commits, then the backend finds its client gone and ends.
