@@ -1387,10 +1387,10 @@ STRUCTURE sdaw2 FIELD z n FIELD w n ;STRUCTURE       \ two cells
 s" SDAW1 ( ^sdagen<sdaw1> -- ^sdaw1 ) SDAGEN:V" CHECK-QUIET-CANDIDATE! -1 T=
 s" SDAW2 ( ^sdagen<sdaw2> -- ^n ) SDAGEN:K" CHECK-QUIET-CANDIDATE! -1 T=
 
-\ `record-at` steps by the family's committed storage size, as F:AT does, so it
-\ rejects an instance of another size: an argument wider than one cell makes
-\ the instance larger. A one-cell argument keeps the size, so the rejection is
-\ about size, not about a family argument.
+\ `record-at` counts in cells of the family's declared layout, so it
+\ rejects an instance of another storage size: an argument wider than one
+\ cell makes the instance larger. A one-cell argument keeps the size, so
+\ the rejection is about size, not about a family argument.
 s" SDAW3 ( ^sdagen<sdaw2> n -- ^sdagen<sdaw2> ) record-at" CHECK-QUIET-CANDIDATE! 0 T=
 s" SDAW4 ( ^sdagen<sdaw1> n -- ^sdagen<sdaw1> ) record-at" CHECK-QUIET-CANDIDATE! -1 T=
 s" SDAW5 ( ^sdaddr n -- ^sdaddr ) record-at" CHECK-QUIET-CANDIDATE! -1 T=

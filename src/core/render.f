@@ -848,7 +848,10 @@ LOCSHOW-INSTALL
 : VAR-KIND-TAG ( n -- ) {: idx:n :}
    idx SEEN-VAR {: id:n :}
    id 0 < IF EXIT THEN
-   id MEM-CELL? IF s" mem-cell" idx VAR-FACT-TAG THEN
+   id MEM-BYTES {: m:n :}
+   m CELL = IF s" mem-cell" idx VAR-FACT-TAG THEN
+   m 4 = IF s" mem-4" idx VAR-FACT-TAG THEN
+   m 2 = IF s" mem-2" idx VAR-FACT-TAG THEN
    id TVK@ KIND>TAG$ {: s:str :}
    s STR:LEN 0 = IF EXIT THEN
    s idx VAR-FACT-TAG ;
@@ -1562,7 +1565,7 @@ variable MDV-I   variable MDV-F
       MD-FINALLY-CLEANUP of s" the cleanup `finally` runs must take and leave nothing" endof
       MD-CALLABLE-NARROW of s" the callable works on fewer types than the cell or defer it goes into holds" endof
       MD-CALLABLE-CHOSEN of s" chooses this callable's types, so it may not work for every type " endof
-      MD-RECORD-AT-LAYOUT of s" `record-at` steps by the record's storage size, and this instance's storage size differs from it or is still open" endof
+      MD-RECORD-AT-LAYOUT of s" `record-at` counts in cells of the record's declared layout, and this instance's storage size differs from it or is still open" endof
       MD-MEMBER-TOP of s" at top level the word runs with its declared layout, and the receiver's instance moves this member" endof
       MD-CATCH-TOP  of s" at top level a throw gives back the stack the caught body took, and this body leaves another" endof
       MD-CATCH-LINEAR of s" a throw out of the caught body loses the cells it took, and this body changes the stack" endof
@@ -1805,6 +1808,14 @@ variable MDV-I   variable MDV-F
       s" ` is a declared type, not a plain cell" EMIT-STR
    THEN
    ;AT-PIN ;
+
+\ A cell-narrow rejection by a mark below a cell, which has texts of its own.
+: MEM-BELOW? ( -- bool ) MDIAG @ MD-CELL-NARROW =  MDIAG-MEM @ CELL < and ;
+: MEM-BELOW-REASON ( -- )
+   s"  is stored in at least " EMIT-STR  MDIAG-MEM @ EMIT-U
+   s"  bytes, because the word places a member by its width" EMIT-STR ;
+: MEM-BELOW-LABEL ( -- )
+   s" stores it in at least " EMIT-STR  MDIAG-MEM @ EMIT-U  s"  bytes" EMIT-STR ;
 
 : CELL-NARROW-COUNTS ( -- )
    s" ; `" EMIT-STR  CELL-TYPE REND-TYPE  s" ` takes " EMIT-STR
@@ -2304,7 +2315,7 @@ PTR-VARIABLE DOES-NA   variable DOES-NU
    MDIAG @ MD-CALLABLE-CHOSEN = IF CHOOSER  32 EMIT1 THEN
    NARROW-AT-IS? IF
       s" the callable works on fewer types than " EMIT-STR  DEFER-SPAN  s"  runs on" EMIT-STR
-   ELSE MDIAG @ MD-REASON$ EMIT-STR THEN
+   ELSE MEM-BELOW? IF MEM-BELOW-REASON ELSE MDIAG @ MD-REASON$ EMIT-STR THEN THEN
    MDIAG @ MD-CALLABLE-CHOSEN = IF DEFER-SPAN  s"  runs on" EMIT-STR THEN
    MDIAG @ MD-KEEP-CARRIED = IF
       DEFER-SPAN  s"  a callable that no longer works for every type " EMIT-STR
@@ -2466,7 +2477,8 @@ PTR-VARIABLE DOES-NA   variable DOES-NU
       RF-UNCHECKABLE of s" checking stops here" EMIT-STR endof
       RF-REASON of
          NARROW-AT-IS? IF s" callable narrower than " EMIT-STR  DEFER-SPAN ELSE
-         STALE-ROW-READ? IF s" stale after `catch`" ELSE MDIAG @ MD-LABEL$ THEN EMIT-STR THEN
+         MEM-BELOW? IF MEM-BELOW-LABEL ELSE
+         STALE-ROW-READ? IF s" stale after `catch`" ELSE MDIAG @ MD-LABEL$ THEN EMIT-STR THEN THEN
       endof
       RF-RETURN of RS-LABEL$ EMIT-STR endof
       s" render: a rejection with no label" EXIT-STATUS:INTERNAL die
@@ -2947,8 +2959,12 @@ PTR-VARIABLE HOLDER-FIRST
    s"  for the plain cell type it steps, or step `" EMIT-STR
    AT-PIN  CELL-TYPE REND-TYPE  ;AT-PIN  s" ` with `record-at`, which counts in cells" EMIT-STR ;
 
-\ The word stores the type as one cell, so a type one cell wide fits it.
+\ The word stores the type in its mark's bytes, so a type that wide fits it.
 : CELL-NARROW-HELP ( -- )
+   MEM-BELOW? IF
+      s" call it with a type at least " EMIT-STR  MDIAG-MEM @ EMIT-U
+      s"  bytes wide in place of `" EMIT-STR  CELL-TYPE REND-TYPE  s" `" EMIT-STR EXIT
+   THEN
    s" call it with a type one cell wide in place of `" EMIT-STR  CELL-TYPE REND-TYPE
    s" `, such as `n`" EMIT-STR ;
 

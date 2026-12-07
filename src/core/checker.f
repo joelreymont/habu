@@ -1182,16 +1182,32 @@ private
 \ TVK-NOMINAL: a var `=` compares by identity; NOMINAL-TAKES? says what it takes.
 \ Its facts tag is `newtype`: `nominal` tags a control fact.
 15 constant TVK-NOMINAL
-\ MEM-CELL, a bit beside the kind in a var's TVK cell: a word compiled once
-\ stores the var as one cell, so no sub-cell type binds it.
-$100 constant MEM-CELL
+\ MEM-MARK, bits 8-9 beside the kind in a var's TVK cell or a saved one: the
+\ least size a word compiled once stores the var in, so no type narrower binds
+\ it. 0 none, 1 a cell, 2 at least 4 bytes, 3 at least 2 bytes.
+$300 constant MEM-MARK
 : KIND-CELL ( n -- ^n ) cells TVK + ;
-\ The kind in a TVK cell or a saved one, without MEM-CELL.
+\ The kind in a TVK cell or a saved one, without MEM-MARK.
 : KIND-OF ( n -- n ) $FF and ;
 : TVK@ ( n -- n ) KIND-CELL @ KIND-OF ;
-: TVK! ( n n -- ) KIND-CELL dup @ MEM-CELL and rot or swap ! ;
-: MEM-CELL? ( n -- bool ) KIND-CELL @ MEM-CELL and 0 <> ;
-: MEM-CELL! ( n -- ) KIND-CELL dup @ MEM-CELL or swap ! ;
+: TVK! ( n n -- ) KIND-CELL dup @ MEM-MARK and rot or swap ! ;
+\ The least bytes the mark in TVK cell or saved kind n stands for, 0 for none.
+: MARK>BYTES ( n -- n )
+   8 rshift 3 and  dup 1 = IF drop CELL EXIT THEN
+   dup 2 = IF drop 4 EXIT THEN
+   3 = IF 2 ELSE 0 THEN ;
+\ The mark bits for a least size of 0, 2, 4 or CELL bytes.
+: BYTES>MARK ( n -- n )
+   dup CELL = IF drop $100 EXIT THEN
+   dup 4 = IF drop $200 EXIT THEN
+   2 = IF $300 ELSE 0 THEN ;
+\ The least bytes var id is stored in: 0, 2, 4 or CELL.
+: MEM-BYTES ( n -- n ) KIND-CELL @ MARK>BYTES ;
+\ Sets var id's least stored size to bytes, untrailed.
+: MEM-SET ( n n -- ) {: bytes:n id:n :}
+   id KIND-CELL dup @ MEM-MARK invert and  bytes BYTES>MARK or  swap ! ;
+\ The cell mark, exported for the member effects.
+: MEM-CELL! ( n -- ) CELL swap MEM-SET ;
 : TVO@ ( n -- n ) cells TVO + @ ;
 : TVO! ( n n -- ) cells TVO + ! ;
 : TVI@ ( n -- n ) cells TVI + @ ;
@@ -1221,9 +1237,9 @@ $100 constant MEM-CELL
 : MOVE-KIND? ( n -- bool ) dup TVK-MOVED = swap TVK-UNSIZED = or ;
 \ The kind an effect stores: an UNSIZED var nothing named is one cell.
 : PUBLISH-KIND ( n -- n ) dup TVK-UNSIZED = IF drop TVK-MOVED THEN ;
-\ The kind var id's effect node saves, MEM-CELL included.
+\ The kind var id's effect node saves, MEM-MARK included.
 : SAVED-KIND ( n -- n ) {: id:n :}
-   id TVK@ PUBLISH-KIND  id MEM-CELL? IF MEM-CELL or THEN ;
+   id TVK@ PUBLISH-KIND  id KIND-CELL @ MEM-MARK and or ;
 
 \ A meet keeps the stricter of ADDR < STORED < ANY < CELL < NOMINAL < NULL <
 \ DBASE < RAW. Row kinds rank 0: no row var meets a type var.
@@ -1562,11 +1578,11 @@ PTR-VARIABLE FAIL-REC-P   variable FAIL-REC-CAP   variable FAIL-N
    id KIND-CELL @  id 2 TRAIL-LINK
    kind id TVK! ;
 
-\ Sets var id's MEM-CELL bit, trailed.
-: MEM-CELL-RAISE ( n -- ) {: id:n :}
-   id MEM-CELL? IF EXIT THEN
+\ Raises var id's least stored size to bytes, trailed; a larger one stays.
+: MEM-RAISE ( n n -- ) {: bytes:n id:n :}
+   bytes id MEM-BYTES > 0= IF EXIT THEN
    id KIND-CELL @  id 2 TRAIL-LINK
-   id MEM-CELL! ;
+   bytes id MEM-SET ;
 
 : NSCOPE-RAISE-TO ( n n -- ) {: id:n state:n :}
    id NSCOPE-OF {: old:n :}
@@ -4440,13 +4456,15 @@ SCRATCH{
 102 constant MD-ONE-CELL     \ a one-cell variable met a declared (T-PARAM) type
 103 constant MD-OFF-STEP     \ a stepped pointee's variable met a layout type
 110 constant MD-MOVED-LINEAR \ a MOVED variable met a one-cell type, or an UNSIZED one a type, that may be linear
-124 constant MD-CELL-NARROW  \ a MEM-CELL variable met u8, u16, u32 or char
+124 constant MD-CELL-NARROW  \ a marked variable met a type narrower than its mark
 variable CELL-HIT
 \ The type the variable met, set with CELL-HIT.
 variable CELL-HIT-TYPE
 \ The id of the variable that met it, set with CELL-HIT; for MD-STORED-LINEAR,
 \ MEMBERS-LINEAR's answer.
 variable ONE-CELL-VAR
+\ For MD-CELL-NARROW, the least bytes the variable's mark stores it in.
+variable CELL-HIT-MEM
 }SCRATCH
 
 : CELL-HIT! ( n n n -- ) {: code:n t:n vid:n :}
@@ -5222,16 +5240,19 @@ variable XT-DECL
    c CC-U32 = IF 4 EXIT THEN
    0 ;
 
-\ A MEM-CELL var vid meets term: the mark rides onto a variable term, and a
-\ sub-cell con is rejected unless vid's kind is one a cell move never reached.
+\ A marked var vid meets term: the mark rides onto a variable term, and a
+\ sub-cell con narrower than the mark is rejected unless vid's kind is one a
+\ cell move never reached.
 : MEM-NARROW? ( n n -- bool ) {: vid:n term:n :}
-   vid MEM-CELL? 0= IF RES-FALSE EXIT THEN
+   vid MEM-BYTES {: m:n :}
+   m 0= IF RES-FALSE EXIT THEN
    term T-RES {: t:n :}
-   t ISVAR IF t PAY MEM-CELL-RAISE RES-FALSE EXIT THEN
-   t STORAGE-BYTE-W 0= IF RES-FALSE EXIT THEN
+   t ISVAR IF m t PAY MEM-RAISE RES-FALSE EXIT THEN
+   t STORAGE-BYTE-W {: w:n :}
+   w 0=  w m < 0=  or IF RES-FALSE EXIT THEN
    vid TVK@ {: k:n :}
    k TVK-CELL =  k MOVE-KIND? or  k ANY-KIND? or 0= IF RES-FALSE EXIT THEN
-   MD-CELL-NARROW t vid CELL-HIT!
+   MD-CELL-NARROW t vid CELL-HIT!  m CELL-HIT-MEM !
    RES-TRUE ;
 
 : RAW-BLOCK? ( n n -- bool )
@@ -6511,6 +6532,7 @@ variable MDIAG-WIDE   \ wide value: the logical type depth or .s met
 variable MDIAG-OPEN   \ wide value: -1 when its width is open where it was met
 variable MDIAG-CELL   \ one-cell, step and moved-linear rules: the layout type a variable met; open width in memory: the layout `@` or `!` met; linear stored types: the layout holding the field; fact rules: FACT-HIT; stale reads: the stale term; `[type]`: the type found; a callable rejected at `is` or a back edge: the defer's symbol
 variable MDIAG-CELL-VAR   \ one-cell, step and moved-linear rules: that variable's id; open width in memory: MEMBERS-OPEN's answer; a linear layout, stored or after `[type]`: MEMBERS-LINEAR's answer; any other `[type]`: TYPE-LIT-MEMBER's answer; fact rules: FACT-TERM; stale reads: STALE-SELF; a caller-typed install: 0 the word's caller (a does> clause's: its created word's) chose it, 1 a quotation's runner, 2 it is a parameter's named tail
+variable MDIAG-MEM   \ cell-narrow rule: the least bytes the variable's mark stores it in
 variable DEFER-WHY    \ the next deferral warning's cause (a DW- code; 0 = none)
 variable DEFER-STOP   \ -1 when the next deferral warning is where the check stops
 PTR-VARIABLE DEFER-NAME-A  variable DEFER-NAME-U   \ the call it names, empty for none
@@ -6724,6 +6746,7 @@ TAIL-CAPTURE-DEFAULT
    CELL-HIT @ 0 <> IF   \ the type copied only when this rejection latches the reason
       MDIAG @  CELL-HIT @ MDIAG!  MDIAG @ <> IF
          CELL-HIT-TYPE @ MDIAG-CELL !  ONE-CELL-VAR @ MDIAG-CELL-VAR !
+         CELL-HIT-MEM @ MDIAG-MEM !
       THEN
    THEN
    FACT-HIT @ 0 <> IF   \ the facts copied only when this rejection latches the reason
@@ -7807,23 +7830,23 @@ variable QUOT-LOSS
    t q Q>DIN CWIN-DTERMS @ TERMS-OCC?  t q Q>RIN CWIN-RTERMS @ TERMS-OCC?  or ;
 
 \ The cell latches a unify sets; a trial that takes its binds back restores them.
-: LATCHES@ ( -- n n n n n n n n n n n )
+: LATCHES@ ( -- n n n n n n n n n n n n )
    STALE-HIT @  STALE-SELF @  SCOPE-HIT @  RAW-FENCE @
-   CELL-HIT @  CELL-HIT-TYPE @  ONE-CELL-VAR @
+   CELL-HIT @  CELL-HIT-TYPE @  ONE-CELL-VAR @  CELL-HIT-MEM @
    FACT-HIT @  FACT-TERM @  FACT-KIND @  BASE-PTR-HIT @ ;
 
-: LATCHES! ( n n n n n n n n n n n -- )
+: LATCHES! ( n n n n n n n n n n n n -- )
    BASE-PTR-HIT !  FACT-KIND !  FACT-TERM !  FACT-HIT !
-   ONE-CELL-VAR !  CELL-HIT-TYPE !  CELL-HIT !
+   CELL-HIT-MEM !  ONE-CELL-VAR !  CELL-HIT-TYPE !  CELL-HIT !
    RAW-FENCE !  SCOPE-HIT !  STALE-SELF !  STALE-HIT ! ;
 
 \ The fit as a trial: a unify that fails is taken back with the cell latches it
 \ set, so a body that changes the stack is judged on rows the trial left alone.
 : CATCH-FITS? ( -- bool )
    LATCHES@
-   {: sh:n ss:n sc:n rf:n ch:n ct:n cv:n fh:n ft:n fk:n bh:n :}
+   {: sh:n ss:n sc:n rf:n ch:n ct:n cv:n cm:n fh:n ft:n fk:n bh:n :}
    DCUR @ QTT @ Q>DOUT UNIFY-IN IF RES-TRUE EXIT THEN
-   sh ss sc rf ch ct cv fh ft fk bh LATCHES!
+   sh ss sc rf ch ct cv cm fh ft fk bh LATCHES!
    RES-FALSE ;
 
 : CATCH-ONE-TAIL? ( -- bool )
@@ -10399,10 +10422,12 @@ variable ROOT-SET-W
    ts s" noblock" STR:= IF ts SIG-NOBLOCK-TAG EXIT THEN
    ts TAG>KIND {: kind:n :}
    ts s" noscope" STR:= {: ns:bool :}
-   ts s" mem-cell" STR:= {: mc:bool :}
+   ts s" mem-cell" STR:= IF CELL ELSE
+   ts s" mem-4" STR:= IF 4 ELSE
+   ts s" mem-2" STR:= IF 2 ELSE 0 THEN THEN THEN {: mb:n :}
    ts SIG-NOLINEAR-WHY {: nl:n :}
    kind RVK-QUOT =  kind RVK-INFERRED =  or {: rk:bool :}
-   kind TVK-ANY =  ns 0=  and  nl 0=  and  mc 0= and IF
+   kind TVK-ANY =  ns 0=  and  nl 0=  and  mb 0= and IF
       ts SIG-CTL-TAG 0= IF ts SGBAD-SYNTAX! THEN EXIT
    THEN
    NEXT-SIG-TOK {: l:str :}
@@ -10410,7 +10435,7 @@ variable ROOT-SET-W
    l rk 0=  ns rk or  TAG-VAR {: id:n :}
    id 0 < IF l SGBAD-SYNTAX! EXIT THEN
    ns IF id NSCOPE! EXIT THEN
-   mc IF id MEM-CELL! EXIT THEN
+   mb 0 <> IF mb id MEM-SET EXIT THEN
    nl 0 <> IF nl id NLINEAR! EXIT THEN
    kind id TVK! ;
 
@@ -14220,7 +14245,7 @@ package CHECK
          r@ EN.B @ KIND-OF TVK-ADDR = IF dup PAY TVK-ADDR! THEN
          r@ EN.B @ KIND-OF TVK-MOVED = IF dup PAY TVK-MOVED! THEN
          r@ EN.B @ KIND-OF TVK-NOMINAL = IF dup PAY TVK-NOMINAL! THEN
-         r@ EN.B @ MEM-CELL and 0 <> IF dup PAY MEM-CELL! THEN
+         r@ EN.B @ MARK>BYTES dup 0 <> IF over PAY MEM-SET ELSE drop THEN
          r@ EN.C @ 0 <> IF r@ EN.C @ over PAY NSCOPE-SET THEN
          r@ EN.D @ 0 <> IF r@ EN.D @ over PAY NLINEAR! THEN
          r> drop
@@ -14519,7 +14544,7 @@ create RECUR-MARK NP-CAP cells allot
    MK-VAR T-RES PAY {: r:n :}
    FRESH {: f:n :}
    r TVK@ f TVK!
-   r MEM-CELL? IF f MEM-CELL! THEN
+   r MEM-BYTES f MEM-SET
    r NSCOPE@ IF f NSCOPE! THEN
    r NLINEAR-WHY f NLINEAR!
    f MK-VAR ;
@@ -20652,7 +20677,7 @@ variable SV-FV    variable SV-SPN   variable SV-PFN   variable SV-FACTS
 variable SV-QEN   variable SV-PTRN  variable SV-STLN
 variable SV-OK    variable SV-DCUR  variable SV-RCUR  variable SV-UNCK
 variable SV-FSET  variable SV-DEXP  variable SV-DEND  variable SV-DACT  variable SV-RSBAD  variable SV-RSR-EXP  variable SV-RSR-ACT  variable SV-DF-ACT  variable SV-DF-EXP
-variable SV-DVAR  variable SV-DPOS  variable SV-MDIAG  variable SV-MCELL  variable SV-MCELL-VAR
+variable SV-DVAR  variable SV-DPOS  variable SV-MDIAG  variable SV-MCELL  variable SV-MCELL-VAR  variable SV-MMEM
 variable SV-SGBAD
 PTR-VARIABLE SV-SGBAD-A  variable SV-SGBAD-U  variable SV-SGBAD-KIND
 variable SV-SGBAD-AR-DECL  variable SV-SGBAD-AR-GOT
@@ -20663,7 +20688,7 @@ variable SV-SGRIN   variable SV-SGROUT
 variable SV-SGWIN  variable SV-SGWOUT  variable SV-SGWRIN  variable SV-SGWROUT
 variable SV-THDMASK  variable SV-THRMASK  variable SV-THSET
 variable SV-TRAIL   variable SV-PIN   variable SV-PIN-FAIL
-variable SV-RAWFENCE  variable SV-CELLHIT  variable SV-CELLTYPE  variable SV-CELLVAR
+variable SV-RAWFENCE  variable SV-CELLHIT  variable SV-CELLTYPE  variable SV-CELLVAR  variable SV-CELLMEM
 variable SV-FACT  variable SV-FTERM  variable SV-FKIND
 variable SV-BASEPTR  variable SV-STALE  variable SV-STALE-SELF  variable SV-SCOPE
 variable TSEEN  variable TSOK
@@ -20680,7 +20705,7 @@ variable TCLOSE  variable TBEST  variable TREACH
    RSR-EXP @ SV-RSR-EXP !  RSR-ACT @ SV-RSR-ACT !
    DF-ACT @ SV-DF-ACT !  DF-EXP @ SV-DF-EXP !  DVAR @ SV-DVAR !  DPOS @ SV-DPOS !
    \ the reason and its cells are part of the cursor a trial may abandon
-   MDIAG @ SV-MDIAG !  MDIAG-CELL @ SV-MCELL !  MDIAG-CELL-VAR @ SV-MCELL-VAR !
+   MDIAG @ SV-MDIAG !  MDIAG-CELL @ SV-MCELL !  MDIAG-CELL-VAR @ SV-MCELL-VAR !  MDIAG-MEM @ SV-MMEM !
    SGBAD @ SV-SGBAD !  SGBAD-A @ SV-SGBAD-A !
    SGBAD-U @ SV-SGBAD-U !  SGBAD-KIND @ SV-SGBAD-KIND !
    SGBAD-AR-DECL @ SV-SGBAD-AR-DECL !  SGBAD-AR-GOT @ SV-SGBAD-AR-GOT !
@@ -20691,7 +20716,7 @@ variable TCLOSE  variable TBEST  variable TREACH
    SGWIN @ SV-SGWIN !  SGWOUT @ SV-SGWOUT !  SGWRIN @ SV-SGWRIN !  SGWROUT @ SV-SGWROUT !
    THDMASK @ SV-THDMASK !  THRMASK @ SV-THRMASK !  THSET @ SV-THSET !
    LATCHES@  SV-BASEPTR !  SV-FKIND !  SV-FTERM !  SV-FACT !
-   SV-CELLVAR !  SV-CELLTYPE !  SV-CELLHIT !
+   SV-CELLMEM !  SV-CELLVAR !  SV-CELLTYPE !  SV-CELLHIT !
    SV-RAWFENCE !  SV-SCOPE !  SV-STALE-SELF !  SV-STALE ! ;
 
 : TRIAL-REST-SG
@@ -20716,10 +20741,10 @@ variable TCLOSE  variable TBEST  variable TREACH
    SV-FSET @ FAILSET !  SV-DEXP @ DEXP !  SV-DEND @ DEND !  SV-DACT @ DACT !  SV-RSBAD @ RSBAD !
    SV-RSR-EXP @ RSR-EXP !  SV-RSR-ACT @ RSR-ACT !
    SV-DF-ACT @ DF-ACT !  SV-DF-EXP @ DF-EXP !  SV-DVAR @ DVAR !  SV-DPOS @ DPOS !
-   SV-MDIAG @ MDIAG !  SV-MCELL @ MDIAG-CELL !  SV-MCELL-VAR @ MDIAG-CELL-VAR !
+   SV-MDIAG @ MDIAG !  SV-MCELL @ MDIAG-CELL !  SV-MCELL-VAR @ MDIAG-CELL-VAR !  SV-MMEM @ MDIAG-MEM !
    SV-THDMASK @ THDMASK !  SV-THRMASK @ THRMASK !  SV-THSET @ THSET !
    SV-STALE @  SV-STALE-SELF @  SV-SCOPE @  SV-RAWFENCE @
-   SV-CELLHIT @  SV-CELLTYPE @  SV-CELLVAR @
+   SV-CELLHIT @  SV-CELLTYPE @  SV-CELLVAR @  SV-CELLMEM @
    SV-FACT @  SV-FTERM @  SV-FKIND @  SV-BASEPTR @  LATCHES!
    TRIAL-REST-SG ;
 
@@ -21148,11 +21173,11 @@ $10 constant WFN-INIT
 \ ends and its linearity judged once it settles; any other is one cell.
 : OPEN-POINTEE ( -- n bool )
    OPEN-PTR? IF TVK-UNSIZED RES-TRUE ELSE TVK-CELL RES-FALSE THEN ;
-\ A pointee still a variable after the step is marked MEM-CELL: the move compiled
+\ A pointee still a variable after the step is marked a cell: the move compiled
 \ now is a cell or wider, which overruns a sub-cell type bound later.
 : MEM-MOVE-NOTE ( n bool -- ) {: t:n open:bool :}
    open OK @ 0 <> and IF TSTART @ t 0 WFN-MEM WFN-ADD THEN
-   t T-RES dup ISVAR IF PAY MEM-CELL-RAISE ELSE drop THEN
+   t T-RES dup ISVAR IF CELL swap PAY MEM-RAISE ELSE drop THEN
    t MD-LINEAR-MEMORY LIN-TAINT-CELL ;
 
 \ Whether the pointee of the pointer atop DCUR already counts linear.
@@ -23585,11 +23610,11 @@ PTR-VARIABLE OWNB-P   variable OWNB-CAP   variable OWNB-N   \ (id, term) pairs, 
 \ latches; a join that fails leaves CHECK the rows as they were.
 : JOINED ( [ -- bool ] [ -- n ] -- n ) {: join check :}
    TRAIL-N @  LATCHES@
-   {: mark:n sh:n ss:n sc:n rf:n ch:n ct:n cv:n fh:n ft:n fk:n bh:n :}
+   {: mark:n sh:n ss:n sc:n rf:n ch:n ct:n cv:n cm:n fh:n ft:n fk:n bh:n :}
    join execute 0= IF mark TRAIL-UNWIND THEN
    check execute
    mark TRAIL-UNWIND
-   sh ss sc rf ch ct cv fh ft fk bh LATCHES! ;
+   sh ss sc rf ch ct cv cm fh ft fk bh LATCHES! ;
 
 \ Whether a site of kind passes its own depth checks and joins; arms count
 \ their cells from the joined terms.
@@ -23612,13 +23637,13 @@ PTR-VARIABLE OWNB-P   variable OWNB-CAP   variable OWNB-N   \ (id, term) pairs, 
 : CF-MEET ( n n n n n -- )
    {: a:n b:n ra:n rb:n kind:n :}
    TRAIL-N @  LATCHES@
-   {: mark:n sh:n ss:n sc:n rf:n ch:n ct:n cv:n fh:n ft:n fk:n bh:n :}
+   {: mark:n sh:n ss:n sc:n rf:n ch:n ct:n cv:n cm:n fh:n ft:n fk:n bh:n :}
    a b UNSIZED-MEET  ra rb UNSIZED-MEET
    TRAIL-N @ {: bound:n :}
    bound mark <> IF
       a b ra rb kind CFM-PASS? IF bound ELSE mark THEN TRAIL-UNWIND
    THEN
-   sh ss sc rf ch ct cv fh ft fk bh LATCHES! ;
+   sh ss sc rf ch ct cv cm fh ft fk bh LATCHES! ;
 
 \ CF-MEET under the facts the join will use, which its prep reads.
 : CF-MEET-FACTS ( n n n n n n n -- )
@@ -25932,8 +25957,8 @@ EXPORT CHECKER-TAPE:K-CONSTRUCT
    K-CONSTRUCT -1 0 EVENT! ;
 
 \ --- record-at answers the `^F` it took, leaving bounds to the caller. Its
-\ count steps by F's declared storage size: an instance of another size, or of
-\ one still open, is rejected.
+\ count is in cells of F's declared layout: an instance of another storage
+\ size, or of one still open, is rejected.
 : RECORD-AT-REJECT ( -- )
    MD-RECORD-AT-LAYOUT MDIAG!  TKF TKFU @ >str CAP-FAIL  0 OK ! ;
 \ A variable argument F's size reads stays one cell, and one stored cell in a
@@ -25947,7 +25972,7 @@ EXPORT CHECKER-TAPE:K-CONSTRUCT
          famterm i PARAM>ARG T-RES {: arg:n :}
          arg ISVAR IF
             arg PAY dup TVK-CELL TVK-RAISE-TO
-            bytes IF MEM-CELL-RAISE ELSE drop THEN
+            bytes IF CELL swap MEM-RAISE ELSE drop THEN
          ELSE arg LAYOUT-PARAM? IF
             TWALK-RESET arg LAYOUT-WIDTH-OPEN? IF RECORD-AT-REJECT unloop EXIT THEN
          THEN THEN
