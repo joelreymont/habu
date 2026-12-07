@@ -1523,6 +1523,17 @@ HEAVY-SLICE-READ
    loop
    s"  } GRAPH ?g { ?s ?p ?o } } GROUP BY ?g" q VEC:APPEND ;
 
+\ A GRAPH of a VALUES with no rows reads none of the store's graphs, so its
+\ compile peaks no higher than one row's.
+: TEST-NO-ROWS ( ^scoped ^VEC:vector<u8> ^VEC:vector<u8> -- )
+   {: store:^ q:^ sql:^ :}
+   s" no rows, no graphs" T-LABEL
+   0 q [: HEAVY-GRAPH-VALUES ;] HEAVY-TEXT store sql HEAVY-COMPILE
+   swap TTRUE {: none:n :}
+   1 q [: HEAVY-GRAPH-VALUES ;] HEAVY-TEXT store sql HEAVY-COMPILE
+   swap TTRUE {: one:n :}
+   none one <= TTRUE ;
+
 \ Lengths at d, 2d and 4d levels: the second step is at most three times
 \ the first; linear gives 2, quadratic 4, a fixed step a little more than 2.
 : LINEAR-GROWTH ( n n n -- ) {: low:n mid:n high:n :}
@@ -1634,6 +1645,7 @@ HEAVY-SLICE-READ
    s" count" store q sql [: HEAVY-COUNT ;] HEAVY-FAMILY
    al 0 [type] u8 VEC:NEW 256 false GRAPH-ROWS-STORE
    s" {}" arena SCOPED-READ {: roles:^ :}
+   roles q sql TEST-NO-ROWS
    s" 256 role graphs" roles q sql [: HEAVY-GRAPH-VALUES ;] HEAVY-FAMILY
    s" const" store q sql [: HEAVY-CONST ;] HEAVY-FAMILY
    s" negS" store q sql [: HEAVY-NEG-S ;] HEAVY-FAMILY

@@ -15,13 +15,15 @@
 \ binding the constants.
 \
 \ A one-variable VALUES of distinct untyped terms whose variable ends no
-\ walk meets an item of its group before it, or after it with no OPTIONAL,
-\ MINUS or BIND between. Of each variable's such VALUES in the group, the
-\ first that a GRAPH of the variable meets joins no table, and each GRAPH of
-\ the variable in the group reads only the named graphs it lists, one the
-\ store lacks adding no branch: GRAPH binds the variable always and the
-\ terms are distinct, so the join is that restriction. Else one that a
-\ triple reading the variable from one slot meets is `?v IN (terms)`.
+\ walk, or a VALUES with no rows, as its first variable's, meets an item of
+\ its group before it, or after it with no OPTIONAL, MINUS or BIND between.
+\ Of each variable's such VALUES in the group, the first that a GRAPH of the
+\ variable meets picks: each GRAPH of the variable in the group reads only
+\ the named graphs it lists, one the store lacks adding no branch, and one
+\ with rows joins no table: GRAPH binds the variable always and the terms
+\ are distinct, so the join is that restriction; one with no rows joins its
+\ empty table. Else one with rows that a triple reading the variable from
+\ one slot meets is `?v IN (terms)`.
 \
 \ An OPTIONAL's group with a FROM item, no union's branches and no known
 \ binding joins as its FROM, in parentheses when it holds several items, its
@@ -1323,15 +1325,17 @@ STRUCTURE leaf DERIVE addr
    plan rows DISTINCT-TERMS? 0= if false exit then
    plan top top state node VALUES-VAR$ WALK-ENDED? 0= ;
 
-\ Whether the VALUES at list cell at is of the variable, TERMS-ONLY?
-\ admits it, and a GRAPH of the variable meets it.
+\ Whether the VALUES at list cell at is of the variable, has no rows or
+\ TERMS-ONLY? admits it, and a GRAPH of the variable meets it.
 : PICKS? ( ^plan n n n str -- bool )
    {: plan top:n group:n at:n name:str :}
    plan TREE {: state :}
    state at NODE-A@ {: v:n :}
    state v NODE-K N-VALUES <> if false exit then
    state v VALUES-VAR$ name STR:= 0= if false exit then
-   plan top v TERMS-ONLY? 0= if false exit then
+   state v NODE-B@ 0<> if
+      plan top v TERMS-ONLY? 0= if false exit then
+   then
    plan group at name [: GRAPH-OF? ;] NEAR? ;
 
 \ The group's first VALUES of the variable that PICKS? admits, else 0.
@@ -1369,8 +1373,7 @@ STRUCTURE leaf DERIVE addr
    state node NODE-TOKEN@ {: at:n :}
    state e at NODE-TOKEN! state f at NODE-TOKEN! f ;
 
-\ VALUES at cell at: nothing where it picks its variable's graphs,
-\ `?v IN (terms)` where a triple it meets reads ?v from one slot, else
+\ VALUES at cell at, as the file header says: no item, `?v IN (terms)` or
 \ its joined table.
 : +VALUES ( ^plan n n n n ^VEC:vector<item> ^VEC:vector<n> -- )
    {: plan top:n group:n at:n node:n items:^ filters:^ :}
