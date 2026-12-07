@@ -35,13 +35,13 @@
 \ COALESCE never takes, so one bounds each arm by its own where an arm's
 \ size calls REGEX, holds a text with a bound of its own, or reads a variable
 \ that is not one stored column, which may copy a REGEX or an EXISTS.
-\ LIKE's LCASE or UCASE of a column, STR, literal or choice has no bound of
-\ its own: it enters no answer, is at most three times its argument, and a
-\ per-row error would bar the index. Each part is written at most three times
-\ however deep the calls and such choices nest; a text in an IF's test, in
-\ SUBSTR, in STR of a choice of strings and other values, or in a COALESCE
-\ that bounds each arm has a bound of its own, so each level of a nest
-\ through those triples it.
+\ An LCASE or UCASE of a column, STR, literal or choice that LIKE reads, or
+\ that `=` or `!=` compares with a constant, has no bound of its own: it enters
+\ no answer, is at most three times its argument, and a per-row error would bar
+\ the index. Each part is written at most three times however deep the calls
+\ and such choices nest; a text in an IF's test, in SUBSTR, in STR of a choice
+\ of strings and other values, or in a COALESCE that bounds each arm has a
+\ bound of its own, so each level of a nest through those triples it.
 \ Native texts carry no language tag, so the two are compatible; a tagged
 \ argument stays generic.
 \
@@ -724,19 +724,27 @@ defer +IS-BOUND ( ^plan ^binding -- )
    plan s" '%'||replace(replace(replace(" SQL+ plan b f TEXT+
    plan s" ,E'\\',E'\\\\'),'%',E'\\%'),'_',E'\\_')" SQL+ ;
 
+\ LEAF? text e COLLATE "pg_unicode_fast".
+: COLLATED+ ( ^plan n ^form -- )
+   {: plan e:n f:^ :}
+   plan e f LEAF+ plan s\"  COLLATE \"pg_unicode_fast\"" SQL+ ;
+
+\ Appends native text e, LCASE or UCASE of a LEAF? text, as lower or upper
+\ of it COLLATE "pg_unicode_fast", unbounded; else appends nothing.
+: +CASED ( ^plan n ^form -- bool )
+   {: plan e:n f:^ :} plan TREE {: state :}
+   f LEAF? if false exit then
+   state e NODE-OP@ {: op:n :}
+   op OP-UCASE OP-LCASE BETWEEN? 0= if false exit then
+   f 0 ARG-FORM {: fa:^ :} fa LEAF? 0= if false exit then
+   op OP-LCASE = if plan s" lower(" SQL+ else plan s" upper(" SQL+ then
+   plan state e 0 ARGUMENT@ fa COLLATED+ plan s" )" SQL+ true ;
+
 \ Native text e as LIKE's left side.
 : LIKE-OPERAND+ ( ^plan n ^form -- )
-   {: plan e:n f:^ :} plan TREE {: state :}
-   f LEAF? if
-      plan e f LEAF+ plan s\"  COLLATE \"pg_unicode_fast\"" SQL+ exit
-   then
-   state e NODE-OP@ {: op:n :}
-   op OP-UCASE OP-LCASE BETWEEN? if
-      f 0 ARG-FORM {: fa:^ :} fa LEAF? if
-         op OP-LCASE = if plan s" lower(" SQL+ else plan s" upper(" SQL+ then
-         plan state e 0 ARGUMENT@ fa recurse plan s" )" SQL+ exit
-      then
-   then
+   {: plan e:n f:^ :}
+   f LEAF? if plan e f COLLATED+ exit then
+   plan e f +CASED if exit then
    plan e f TEXT+ ;
 
 \ The test with a literal second argument as a LIKE pattern.
@@ -993,6 +1001,16 @@ defer +IS-BOUND ( ^plan ^binding -- )
    plan state node NODE-A@ f 0 ARG-FORM TERM-OF+ plan s" ," SQL+
    plan state node NODE-B@ f 1 ARG-FORM TERM-OF+ plan s" )" SQL+ ;
 
+\ +CASED of e in `=` or `<>` with constant o, else NATIVE+: cased, e's
+\ collation would bar an index on a column o and, right of an ordered one,
+\ clash with "C".
+: COMPARED+ ( ^plan n n n ^form n bool -- )
+   {: plan c:n y:n e:n fe:^ o:n ordered:bool :}
+   ordered 0= c TEXTUAL = and plan TREE o CONSTANT? and if
+      plan e fe +CASED if exit then
+   then
+   plan c y e fe NATIVE+ ;
+
 \ Only the left operand takes COLLATE "C": explicit, it decides the
 \ operator's collation over the right's implicit one.
 : NATIVE-PAIR+ ( ^plan n ^form n str bool -- )
@@ -1003,9 +1021,10 @@ defer +IS-BOUND ( ^plan ^binding -- )
    plan b FLOATING? if plan y a fa b op PROMOTED+ exit then
    plan a FLOATING? if plan y b fb a op MIRRORED PROMOTED+ exit then
    ordered c TEXTUAL = and {: text:bool :}
-   plan s" (" SQL+ plan c y a fa NATIVE+
+   plan s" (" SQL+ plan c y a fa b ordered COMPARED+
    text if plan s\"  COLLATE \"C\"" SQL+ then
-   plan s"  " SQL+ plan op SQL+ plan s"  " SQL+ plan c y b fb NATIVE+
+   plan s"  " SQL+ plan op SQL+ plan s"  " SQL+
+   plan c y b fb a ordered COMPARED+
    plan s" )" SQL+ ;
 
 : +TERM-EQUAL ( ^plan n ^form -- bool )

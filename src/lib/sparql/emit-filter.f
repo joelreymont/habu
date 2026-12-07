@@ -32,15 +32,16 @@
 \ names a native binding or a natively bound variable. Strings order by
 \ code point, as SPARQL's do: COLLATE "C", which only an index COLLATE "C"
 \ serves; `=`, `!=`, IN and NOT IN take the columns' one deterministic
-\ collation, under which strings are equal exactly when their code points
-\ are, so an index on the column serves them. NOT IN of a keyed native binding
-\ and IRIs alone, one with a key, and `!=` of one and an IRI with a key,
-\ either way round, lower to the negation of the binding's key match: a
-\ row that holds an IRI has one of its keys, so the match is NULL only
-\ where the binding is unbound; an IRI with no key matches nothing. Any
-\ other `=`, `!=` or sameTerm of a native binding whose shape holds IRIs
-\ alone and an IRI, either way round, and IN or NOT IN of one and a list
-\ of IRIs compare its column with each IRI's `in`: plain for `=`, sameTerm
+\ collation, or "pg_unicode_fast" for an LCASE or UCASE compared with a
+\ constant, under either of which strings are equal exactly when their code
+\ points are, so an index on the column, or on its LCASE or UCASE, serves them.
+\ NOT IN of a keyed native binding and IRIs alone, one with a key, and `!=` of
+\ one and an IRI with a key, either way round, lower to the negation of the
+\ binding's key match: a row that holds an IRI has one of its keys, so the
+\ match is NULL only where the binding is unbound; an IRI with no key matches
+\ nothing. Any other `=`, `!=` or sameTerm of a native binding whose shape
+\ holds IRIs alone and an IRI, either way round, and IN or NOT IN of one and a
+\ list of IRIs compare its column with each IRI's `in`: plain for `=`, sameTerm
 \ and IN a condition's root reaches through `&&` and `||` alone, where NULL
 \ drops the row as false does and the planner's estimates see the compare,
 \ else coalesced to false, to true for `!=` and NOT IN: an IRI whose `in` is

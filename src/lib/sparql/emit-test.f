@@ -4275,6 +4275,37 @@ HEAVY-SLICE-READ
    TYPED-STORE al PAIR-SQL {: low:str :}
    low s\" (lower(t1.o COLLATE \"pg_unicode_fast\") LIKE $" STR:COUNT-SUB 1 T=
    low s" CASE WHEN" STR:COUNT-SUB 0 T=
+   s" a text column's LCASE compared by = is its lower" T-LABEL
+   s" SELECT ?s WHERE { ?s <urn:n> ?x FILTER(LCASE(?x) = 'a') }"
+   TYPED-STORE al PAIR-SQL {: leq:str :}
+   leq s\" (lower(t1.o COLLATE \"pg_unicode_fast\") = " STR:COUNT-SUB 1 T=
+   leq s" CASE WHEN" STR:COUNT-SUB 0 T=
+   s" a text column's LCASE compared by != is its lower" T-LABEL
+   s" SELECT ?s WHERE { ?s <urn:n> ?x FILTER('a' != LCASE(?x)) }"
+   TYPED-STORE al PAIR-SQL {: lne:str :}
+   lne s\"  <> lower(t1.o COLLATE \"pg_unicode_fast\"))" STR:COUNT-SUB 1 T=
+   lne s" CASE WHEN" STR:COUNT-SUB 0 T=
+   s" a text column's UCASE compared by = is its upper" T-LABEL
+   s" SELECT ?s WHERE { ?s <urn:n> ?x FILTER('A' = UCASE(?x)) }"
+   TYPED-STORE al PAIR-SQL {: ueq:str :}
+   ueq s\"  = upper(t1.o COLLATE \"pg_unicode_fast\"))" STR:COUNT-SUB 1 T=
+   ueq s" CASE WHEN" STR:COUNT-SUB 0 T=
+   s" a text column's UCASE compared by != is its upper" T-LABEL
+   s" SELECT ?s WHERE { ?s <urn:n> ?x FILTER(UCASE(?x) != 'A') }"
+   TYPED-STORE al PAIR-SQL {: une:str :}
+   une s\" (upper(t1.o COLLATE \"pg_unicode_fast\") <> " STR:COUNT-SUB 1 T=
+   une s" CASE WHEN" STR:COUNT-SUB 0 T=
+   s" a text column's LCASE compared by = with a column keeps its bound"
+   T-LABEL
+   s" SELECT ?s WHERE { ?s <urn:n> ?x . ?t <urn:n> ?y FILTER(LCASE(?x) = ?y) }"
+   TYPED-STORE al PAIR-SQL {: lcol:str :}
+   lcol s" THEN sparql.lcase(t" STR:COUNT-SUB 1 T=
+   lcol s" lower(" STR:COUNT-SUB 0 T=
+   s" a text column's UCASE right of < keeps its bound" T-LABEL
+   s" SELECT ?s WHERE { ?s <urn:n> ?x FILTER('A' < UCASE(?x)) }"
+   TYPED-STORE al PAIR-SQL {: uord:str :}
+   uord s" THEN sparql.ucase(t" STR:COUNT-SUB 1 T=
+   uord s" upper(" STR:COUNT-SUB 0 T=
    s" REGEX of a text column and an ASCII pattern is `~` of it" T-LABEL
    s" SELECT ?s WHERE { ?s <urn:n> ?x FILTER(REGEX(?x, '^a.c', 'i')) }"
    TYPED-STORE al PAIR-SQL {: ascii:str :}
