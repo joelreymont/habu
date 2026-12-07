@@ -2664,6 +2664,28 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" {'head':{'vars':['o','n']},'results':{'bindings':[{'o':{'type':'uri','value':'urn:test:1'},'n':{'type':'literal','value':'2','datatype':'http://www.w3.org/2001/XMLSchema#integer'}}]}}"
    EXPECT ;
 
+\ A key whose test the store's shapes decide is one group where a solution
+\ is, none where none is.
+: DECIDED-KEYS ( -- )
+   \ The branches' partial groups regroup.
+   s" SELECT ?k (COUNT(*) AS ?n) WHERE { ?s rdfs:label ?l } GROUP BY (isIRI(?s) AS ?k)"
+   s" {'head':{'vars':['k','n']},'results':{'bindings':[{'k':{'type':'literal','value':'true','datatype':'http://www.w3.org/2001/XMLSchema#boolean'},'n':{'type':'literal','value':'12','datatype':'http://www.w3.org/2001/XMLSchema#integer'}}]}}"
+   EXPECT
+   s" SELECT ?k (COUNT(*) AS ?n) WHERE { { ?s rdfs:label ?l BIND(isIRI(?s) AS ?k) } UNION { ?s rdfs:label ?l BIND(isLiteral(?s) AS ?k) } UNION { ?s rdfs:label ?l } } GROUP BY ?k"
+   s" {'head':{'vars':['k','n']},'results':{'bindings':[{'k':{'type':'literal','value':'true','datatype':'http://www.w3.org/2001/XMLSchema#boolean'},'n':{'type':'literal','value':'12','datatype':'http://www.w3.org/2001/XMLSchema#integer'}},{'k':{'type':'literal','value':'false','datatype':'http://www.w3.org/2001/XMLSchema#boolean'},'n':{'type':'literal','value':'12','datatype':'http://www.w3.org/2001/XMLSchema#integer'}},{'n':{'type':'literal','value':'12','datatype':'http://www.w3.org/2001/XMLSchema#integer'}}]}}"
+   EXPECT
+   \ ?g is apart: each graph's branch holds its own groups.
+   s" SELECT ?g ?k (SUM(STRLEN(STR(?o))) AS ?n) WHERE { GRAPH ?g { ?s ?p ?o } } GROUP BY ?g (isIRI(?s) AS ?k)"
+   s" {'head':{'vars':['g','k','n']},'results':{'bindings':[{'g':{'type':'uri','value':'urn:test:notes'},'k':{'type':'literal','value':'true','datatype':'http://www.w3.org/2001/XMLSchema#boolean'},'n':{'type':'literal','value':'9','datatype':'http://www.w3.org/2001/XMLSchema#integer'}},{'g':{'type':'uri','value':'urn:test:7'},'k':{'type':'literal','value':'true','datatype':'http://www.w3.org/2001/XMLSchema#boolean'},'n':{'type':'literal','value':'20','datatype':'http://www.w3.org/2001/XMLSchema#integer'}}]}}"
+   EXPECT
+   \ The solutions are grouped whole.
+   s" SELECT DISTINCT ?j WHERE { ?s rdfs:label ?l BIND(isIRI(?s) AS ?k) BIND(?k AS ?j) }"
+   s" {'head':{'vars':['j']},'results':{'bindings':[{'j':{'type':'literal','value':'true','datatype':'http://www.w3.org/2001/XMLSchema#boolean'}}]}}"
+   EXPECT
+   s" SELECT ?k (COUNT(*) AS ?n) WHERE { ?s rdfs:label ?l FILTER(?l = 'nope') BIND(isIRI(?s) AS ?k) } GROUP BY ?k"
+   s" {'head':{'vars':['k','n']},'results':{'bindings':[]}}"
+   EXPECT ;
+
 \ GROUP_CONCAT's text past the byte limit fails though the document,
 \ its length, fits.
 : CONCAT-LIMIT-IN ( ^ARENA:arena -- )
@@ -5510,7 +5532,7 @@ TYPED-VARIABLE DRAWS PROP:config
    GRAPHS NAMED-GRAPHS PICKED-GRAPHS OPTIONALS UNMET-ROWS
    UNIONS MINUSES FILTER-EXISTS
    SUBSTITUTIONS MANY BRANCHED DISTINCT-CONSTANTS WIDE FORMS
-   PROJECTIONS GROUPING AGGREGATES ORDERED-CONCATS ONCE-CONCATS
+   PROJECTIONS GROUPING DECIDED-KEYS AGGREGATES ORDERED-CONCATS ONCE-CONCATS
    TYPED-AGGREGATES AGGREGATE-VALUES SPREAD-ORDERS
    ONLY-COLUMNS NESTED-ONLY SPREAD-USES CARRIED CARRIED-CONSTANTS
    IRI-COMPARES

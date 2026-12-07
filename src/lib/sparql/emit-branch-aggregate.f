@@ -140,7 +140,7 @@ STRUCTURE keyed DERIVE addr
       keys s" ," +SEP
       gs i VEC:AT {: g:^ :} b g BRANCH-KEY {: k:^ :}
       by-key k KEY-GROUPS? and if plan keys k g +KEY-GROUP
-      else plan keys k +PART-VALUES then
+      else plan keys k +KEY-VALUES then
    loop ;
 
 \ Branch b with GROUP_CONCAT's columns, and gb, read for its bindings; keys

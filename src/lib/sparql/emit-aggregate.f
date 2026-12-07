@@ -42,6 +42,7 @@ require src/lib/vector.f
 require src/lib/sparql/expression.f
 require src/lib/sparql/validate.f
 require src/lib/sparql/statement.f
+require src/lib/sparql/write.f
 require src/lib/sparql/emit-plan.f
 require src/lib/sparql/emit-parameter.f
 require src/lib/sparql/emit-binding.f
@@ -690,11 +691,30 @@ private
    from s" ) AS " +TEXT from alias +TEXT
    plan alias g RENAME ;
 
+\ Whether the expression's text is `true` or `false`, in any parentheses.
+: BOOLEAN-LITERAL? ( ^plan ^rel -- bool )
+   {: plan x:^ :}
+   plan PLAN-CURSORS @ CURSORS-A @ {: v:^ :}
+   v 0 VEC:RESIZE v x ENTER-REL
+   0 begin v LEFT$ s" (" STR:STARTS-WITH? while v 1 PASS 1+ repeat
+   {: deep:n :}
+   v LEFT$ {: t:str :}
+   t s" true" STR:STARTS-WITH? if x SQL-LEN deep 2 * 4 + = exit then
+   t s" false" STR:STARTS-WITH? if x SQL-LEN deep 2 * 5 + = exit then
+   false ;
+
+\ Appends b's values as GROUP BY's expressions, `::boolean` after a test
+\ decided while compiling: PostgreSQL rejects a bare literal there.
+: +KEY-VALUES ( ^plan ^rel ^binding -- )
+   {: plan keys:^ b:^ :}
+   plan keys b +PART-VALUES
+   plan b BINDING-SQL @ BOOLEAN-LITERAL? if keys s" ::boolean" +SQL then ;
+
 : +KEY-COLUMNS ( ^plan ^rel ^relation -- )
    {: plan keys:^ g:^ :}
    g RELATION-BINDINGS @ {: gs:^ :}
    gs VEC:COUNT 0 ?do
-      keys s" ," +SEP plan keys gs i VEC:AT +PART-VALUES
+      keys s" ," +SEP plan keys gs i VEC:AT +KEY-VALUES
    loop ;
 
 \ Whether a call of the list is a GROUP_CONCAT.
