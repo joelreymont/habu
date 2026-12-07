@@ -1,7 +1,7 @@
 \ http-basic-test.f - HTTP:BASIC-CREDENTIALS: RFC 7617's example, a UTF-8
 \ password, every place the `:` can fall in a base64 group, the user and
 \ password rejections, an append after held bytes into room reserved up front,
-\ a block moved before the value's first byte lands, and no laid byte left past
+\ a block grown before the value's first byte lands, and no laid byte left past
 \ the value.
 \ Run: bin/hb --load src/lib/net/http-basic-test.f
 
@@ -52,21 +52,40 @@ package HTTP-BASIC-TEST
    v VEC:CAP 37 = TTRUE
    v VEC:DELETE ;
 
-\ The vector allocated after v makes growth move v's block; the arena leaves
-\ the old bytes in place, so zero past `x: ` shows nothing landed before.
-: MOVED ( ^ALLOC:allocator -- )
+CAST: >BASE ( ^u8 -- ^ALLOC:allocator )
+CAST: BASE> ( ^ALLOC:allocator -- ^u8 )
+
+TYPED-VARIABLE WATCH ALLOC:allocator
+TYPED-VARIABLE GAP-ZERO bool
+
+: W-ALLOC ( ^u8 n -- ^u8 )
+   {: st:^ len:n :}
+   st >BASE len ALLOC:BYTES drop ;
+
+\ Before the base resizes the block, records whether its bytes past `x: ` are
+\ zero.
+: W-RESIZE ( ^u8 ^u8 n n -- ^u8 )
+   {: st:^ block:^ old:n new:n :}
+   true old 3 ?do block i + c@ 0<> if drop false leave then loop GAP-ZERO !
+   st >BASE block old new ALLOC:RESIZE drop ;
+
+: W-FREE ( ^u8 ^u8 -- )
+   {: st:^ p:^ :}
+   st >BASE p ALLOC:FREE ;
+
+\ v grows through WATCH, which passes every request to al.
+: GROWN ( ^ALLOC:allocator -- )
    {: al:^ :}
-   al 0 [type] u8 VEC:NEW {: v:^ :}
+   al BASE> [: W-ALLOC ;] [: W-RESIZE ;] [: W-FREE ;] WATCH ALLOC:INIT
+   WATCH 0 [type] u8 VEC:NEW {: v:^ :}
    s" x: " v VEC:APPEND
    v 23 VEC:RESERVE
-   al 1 [type] u8 VEC:NEW {: after:^ :}
-   v DATA {: old:^ :}
+   false GAP-ZERO !
    s" Aladdin" s" open sesame" v HTTP:BASIC-CREDENTIALS
-   s" the value is appended after the bytes a moved block held" T-LABEL
+   s" the value is appended after the bytes a grown block held" T-LABEL
    v OUT$ s" x: Basic QWxhZGRpbjpvcGVuIHNlc2FtZQ==" T$=
-   s" the block moves before the first byte of the value lands" T-LABEL
-   true 23 3 do old i + c@ 0<> if drop false leave then loop TTRUE
-   after VEC:DELETE
+   s" the block grows before the first byte of the value lands" T-LABEL
+   GAP-ZERO @ TTRUE
    v VEC:DELETE ;
 
 : WANT$ ( str str -- str ) {: user:str pass:str :}
@@ -141,7 +160,7 @@ public
    T-RESET
    ARENA:NEW {: a:^ :}
    a ARENA:ALLOCATOR {: al:^ :}
-   al EXAMPLE  al UTF8-PASSWORD  al RESERVED  al MOVED  al GROUPS
+   al EXAMPLE  al UTF8-PASSWORD  al RESERVED  al GROWN  al GROUPS
    al REJECTIONS
    a ARENA:RELEASE ;
 
