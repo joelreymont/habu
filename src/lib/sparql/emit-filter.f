@@ -68,6 +68,7 @@
 
 require src/lib/sparql/store.f
 require src/lib/sparql/syntax.f
+require src/lib/sparql/lex.f
 require src/lib/sparql/iri.f
 require src/lib/vector.f
 require src/lib/sparql/expression.f
@@ -152,7 +153,7 @@ private
 : NATIVE-VAR ( ^plan n -- ^binding )
    {: plan e:n :} plan TREE {: state :}
    state e NODE-K N-CALL = if
-      state e s" IF" CALL-IS? 0= if NULL-PTR exit then
+      state e OP-IF OP? 0= if NULL-PTR exit then
       plan WORK-ARENA {: work:^ :} work ARENA:MARK {: m0:n :}
       plan e plan e FORM-OF RESOLVED 2drop work m0 ARENA:CUT {: v:n :}
       state v NODE-K N-CALL = if NULL-PTR exit then
@@ -605,7 +606,7 @@ private
 \ else NULL-PTR.
 : KEYED-NOT-IN ( ^plan n -- ^binding )
    {: plan e:n :} plan TREE {: state :}
-   state e s" NOT IN" INFIX? 0= if NULL-PTR exit then
+   state e OP-NOT-IN OP? 0= if NULL-PTR exit then
    plan state e NODE-A@ KEYED-VAR {: k:^ :}
    k NULL-PTR = if k exit then
    plan k state e NODE-B@ KEYED-IRIS? if k else NULL-PTR then ;
@@ -614,7 +615,7 @@ private
 \ round, the binding and the IRI; the binding NULL-PTR for any other node.
 : KEYED-UNEQUAL ( ^plan n -- ^binding n )
    {: plan e:n :} plan TREE {: state :}
-   state e s" !=" INFIX? 0= if NULL-PTR 0 exit then
+   state e OP-NE OP? 0= if NULL-PTR 0 exit then
    state e NODE-A@ state e NODE-B@ {: a:n b:n :}
    plan a KEYED-VAR {: ka:^ :}
    ka NULL-PTR <> if plan ka b KEYED-IRI? if ka b exit then then
@@ -667,12 +668,12 @@ private
    else plan v d c k x +DIGEST-NATIVE then
    plan v ks +CLOSE-GUARD plan where v k +STRICT-ON ;
 
-\ Adds +BOUND of `k op x` where x is a constant: for `=`, of both edges
-\ where x is a float or double, else none.
-: +BOUNDS-OF ( ^plan ^binding n n str ^clause -- )
-   {: plan k:^ c:n x:n op:str where:^ :}
+\ Adds +BOUND of `k op x` where x is a constant; for `=`, equal true, of
+\ both edges where x is a float or double, else none.
+: +BOUNDS-OF ( ^plan ^binding n n str bool ^clause -- )
+   {: plan k:^ c:n x:n op:str equal:bool where:^ :}
    plan TREE x CONSTANT? 0= if exit then
-   op s" =" STR:= 0= if plan k c x op where +BOUND exit then
+   equal 0= if plan k c x op where +BOUND exit then
    plan x FLOATING? 0= if exit then
    plan k c x s" >=" where +BOUND plan k c x s" <=" where +BOUND ;
 
@@ -681,7 +682,8 @@ private
 : +BOUNDS ( ^plan n ^clause -- )
    {: plan e:n where:^ :} plan TREE {: state :}
    state e NODE-K N-BINARY <> if exit then
-   state e s" = < <= > >=" CALL-IN? 0= if exit then
+   state e NODE-OP@ {: op:n :}
+   op OP-EQ =  op OP-LT OP-GE BETWEEN? or 0= if exit then
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: m0:n :}
    plan e FORM-OF {: f:^ :}
    plan e f PAIR-CLASS {: c:n :} plan e f PAIR-DIGEST {: d:str :}
@@ -690,9 +692,10 @@ private
    f FIRST-NATIVE {: i:n :} work ARENA:MARK {: m1:n :}
    plan state e i PAIR-OPERAND f i ARG-FORM VALUE-AT {: k:^ :}
    plan m0 m1 DROP-FORMS
-   state e NODE-A@ state e NODE-B@ state e TEXT$ {: a:n b:n op:str :}
-   i 0= if plan k c b op where +BOUNDS-OF exit then
-   plan k c a op MIRRORED where +BOUNDS-OF ;
+   state e NODE-A@ state e NODE-B@ state e TEXT$ {: a:n b:n text:str :}
+   op OP-EQ = {: equal:bool :}
+   i 0= if plan k c b text equal where +BOUNDS-OF exit then
+   plan k c a text MIRRORED equal where +BOUNDS-OF ;
 
 : +OPERAND-READ ( ^plan n ^clause -- )
    {: plan e:n where:^ :}
@@ -703,7 +706,7 @@ private
 \ Whether the call is CONTAINS, STRSTARTS or STRENDS of native texts.
 : TEXT-TEST? ( ^plan n ^form -- bool )
    {: plan call:n f:^ :}
-   plan TREE call s" CONTAINS STRSTARTS STRENDS" CALL-IN? 0= if
+   plan TREE call NODE-OP@ OP-CONTAINS OP-STRENDS BETWEEN? 0= if
       false exit
    then
    f 0 ARG-FORM FORM-TEXT @ 0<> f 1 ARG-FORM FORM-TEXT @ 0<> and ;
@@ -715,14 +718,14 @@ private
    f FORM-TEXT @ 1 <> if false exit then
    state e VARIABLE? if true exit then
    state e NODE-K N-CALL <> if false exit then
-   state e s" STR" CALL-IS? 0= if false exit then
+   state e OP-STR OP? 0= if false exit then
    state state e 0 ARGUMENT@ VARIABLE?
    f 0 ARG-FORM FORM-ROOTS @ NULL-PTR = and ;
 
 \ Whether it is REGEX of a VAR-TEXT? and literals, the pattern ASCII.
 : REGEX-TEST? ( ^plan n ^form -- bool )
    {: plan call:n f:^ :} plan TREE {: state :}
-   state call s" REGEX" CALL-IS? 0= if false exit then
+   state call OP-REGEX OP? 0= if false exit then
    plan state call 0 ARGUMENT@ f 0 ARG-FORM VAR-TEXT? 0= if false exit then
    state call 1 ARGUMENT@ {: p:n :}
    plan p LITERAL-CLASS TEXTUAL <> if false exit then
@@ -759,7 +762,7 @@ private
       c 0= c DAY = or if 0 0 exit then
       state e NODE-A@ 0 exit
    then
-   state e s" = != < <= > >=" CALL-IN? 0= if 0 0 exit then
+   state e NODE-OP@ OP-EQ OP-GE BETWEEN? 0= if 0 0 exit then
    plan e PAIR-CLASS-OF {: c:n :}
    c 0= c DAY = or if 0 0 exit then
    state e NODE-A@ state e NODE-B@ ;
@@ -786,11 +789,11 @@ private
 : READS-COLUMN? ( ^plan n ^rel n -- bool )
    {: plan e:n x:^ h:n :}
    plan TREE {: state :}
-   state e s" &&" INFIX? if
+   state e OP-AND OP? if
       plan state e NODE-A@ x h RECURSE if true exit then
       plan state e NODE-B@ x h RECURSE exit
    then
-   state e s" ||" INFIX? if
+   state e OP-OR OP? if
       plan state e NODE-B@ x h RECURSE 0= if false exit then
       plan state e NODE-A@ x h RECURSE exit
    then
@@ -813,11 +816,11 @@ private
 : +EITHER-READS ( ^plan n n ^clause -- )
    {: plan e:n t:n where:^ :}
    plan TREE {: state :}
-   state t s" &&" INFIX? if
+   state t OP-AND OP? if
       plan e state t NODE-A@ where RECURSE
       plan e state t NODE-B@ where RECURSE exit
    then
-   state t s" ||" INFIX? if plan e state t NODE-B@ where RECURSE exit then
+   state t OP-OR OP? if plan e state t NODE-B@ where RECURSE exit then
    plan t COMPARED {: a:n b:n :}
    plan e a where +READ-WHERE plan e b where +READ-WHERE ;
 
@@ -830,17 +833,17 @@ private
    {: plan e:n where:^ :}
    plan TREE {: state :}
    state e REPEATED? if exit then
-   state e s" &&" INFIX? if
+   state e OP-AND OP? if
       plan state e NODE-A@ where RECURSE
       plan state e NODE-B@ where RECURSE exit
    then
-   state e s" ||" INFIX? if plan e e where +EITHER-READS exit then
+   state e OP-OR OP? if plan e e where +EITHER-READS exit then
    plan e where +COMPARED
    plan e where +BOUNDS
-   state e s" =" INFIX? if plan e where +EQUAL-FIXED exit then
-   state e s" IN" INFIX? if plan e where +IN-FIXED exit then
+   state e OP-EQ OP? if plan e where +EQUAL-FIXED exit then
+   state e OP-IN OP? if plan e where +IN-FIXED exit then
    state e NODE-K N-CALL <> if exit then
-   state e s" SAMETERM" CALL-IS? if plan e where +SAME-FIXED then ;
+   state e OP-SAMETERM OP? if plan e where +SAME-FIXED then ;
 
 \ Whether PARSE marked node n volatile.
 : VOLATILE? ( ^syntax n -- bool ) NODE-FLAGS@ F-VOLATILE and 0<> ;
@@ -859,8 +862,8 @@ private
 \ that its implied equality is its test exactly.
 : EXACT-FIXED? ( ^plan n -- bool )
    {: plan e:n :} plan TREE {: state :}
-   state e s" IN" INFIX? if plan e FIXED-IN? exit then
-   state e s" =" INFIX? 0= if false exit then
+   state e OP-IN OP? if plan e FIXED-IN? exit then
+   state e OP-EQ OP? 0= if false exit then
    plan e PAIR-CLASS-OF 0<> if false exit then
    state e NODE-A@ state e NODE-B@ {: a:n b:n :}
    plan a b FIXED-PAIR? plan b a FIXED-PAIR? or ;
@@ -871,7 +874,7 @@ private
    {: plan e:n :}
    plan TREE {: state :}
    state e REPEATED? if exit then
-   state e s" &&" INFIX? if
+   state e OP-AND OP? if
       plan state e NODE-A@ RECURSE
       plan state e NODE-B@ RECURSE exit
    then

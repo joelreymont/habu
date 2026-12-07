@@ -37,6 +37,7 @@
 
 require src/lib/sparql/store.f
 require src/lib/sparql/syntax.f
+require src/lib/sparql/lex.f
 require src/lib/sparql/iri.f
 require src/lib/sparql/statement.f
 require src/lib/vector.f
@@ -409,7 +410,7 @@ STRUCTURE fixes DERIVE addr
 : +EQUALITY ( ^plan ^fixes n -- bool )
    {: plan fx:^ e:n :}
    plan TREE {: state :}
-   state e s" =" INFIX? 0= if false exit then
+   state e OP-EQ OP? 0= if false exit then
    state e NODE-A@ state e NODE-B@ {: a:n b:n :}
    plan fx a b +EQUAL-FIX if true exit then
    plan fx b a +EQUAL-FIX ;
@@ -469,14 +470,14 @@ STRUCTURE fixes DERIVE addr
 
 : KIND-WANTED ( ^syntax n -- n )
    {: state e:n :}
-   state e s" ISIRI ISURI" CALL-IN? if V-IRI exit then
-   state e s" ISLITERAL" CALL-IS? if V-STRING exit then
+   state e NODE-OP@ OP-ISIRI OP-ISURI BETWEEN? if V-IRI exit then
+   state e OP-ISLITERAL OP? if V-STRING exit then
    V-UNSURE ;
 
 : STRING-CALL? ( ^syntax n str str -- bool )
    {: state e:n s:str t:str :}
-   state e s" STRSTARTS" CALL-IS? if s t STR:STARTS-WITH? exit then
-   state e s" STRENDS" CALL-IS? if s t STR:ENDS-WITH? exit then
+   state e OP-STRSTARTS OP? if s t STR:STARTS-WITH? exit then
+   state e OP-STRENDS OP? if s t STR:ENDS-WITH? exit then
    s t STR:CONTAINS? ;
 
 \ STRSTARTS, STRENDS or CONTAINS e of a and b: an error where either is
@@ -490,9 +491,9 @@ STRUCTURE fixes DERIVE addr
 
 : CALL-VALUE ( ^syntax n n str n str -- n str )
    {: state e:n a:n s:str b:n t:str :}
-   state e s" STR" CALL-IS? if a s STR-VALUE exit then
-   state e s" SAMETERM" CALL-IS? if a s b t EQUAL-TEST s" " exit then
-   state e s" STRSTARTS STRENDS CONTAINS" CALL-IN? if
+   state e OP-STR OP? if a s STR-VALUE exit then
+   state e OP-SAMETERM OP? if a s b t EQUAL-TEST s" " exit then
+   state e NODE-OP@ OP-CONTAINS OP-STRENDS BETWEEN? if
       state e a s b t STRING-TEST s" " exit
    then
    a state e KIND-WANTED KIND-TEST s" " ;
@@ -502,11 +503,11 @@ STRUCTURE fixes DERIVE addr
 : APPLY ( ^syntax n n str n str -- n str )
    {: state e:n a:n s:str b:n t:str :}
    state e NODE-K N-CALL = if state e a s b t CALL-VALUE exit then
-   state e s" !" CALL-IS? if a NOT-TEST s" " exit then
-   state e s" &&" CALL-IS? if a b AND-TEST s" " exit then
-   state e s" ||" CALL-IS? if a b OR-TEST s" " exit then
+   state e OP-NOT OP? if a NOT-TEST s" " exit then
+   state e OP-AND OP? if a b AND-TEST s" " exit then
+   state e OP-OR OP? if a b OR-TEST s" " exit then
    a s b t EQUAL-TEST
-   state e s" !=" CALL-IS? if NOT-TEST then s" " ;
+   state e OP-NE OP? if NOT-TEST then s" " ;
 
 \ Whether the literal node is a plain string: no language tag and no
 \ datatype but xsd:string.
@@ -517,14 +518,14 @@ STRUCTURE fixes DERIVE addr
 : DECIDED? ( ^syntax n -- bool )
    {: state e:n :}
    state e NODE-K {: k:n :}
-   k N-UNARY = if state e s" !" CALL-IS? exit then
+   k N-UNARY = if state e OP-NOT OP? exit then
    k N-BINARY = if
-      state e IN? state e s" && || = !=" CALL-IN? or exit
+      state e IN? state e NODE-OP@ OP-OR OP-NE BETWEEN? or exit
    then
    k N-CALL <> if false exit then
-   state e
-   s" STR ISIRI ISURI ISLITERAL ISBLANK SAMETERM STRSTARTS STRENDS CONTAINS"
-   CALL-IN? ;
+   state e NODE-OP@ {: op:n :}
+   op OP-STR =  op OP-SAMETERM OP-ISLITERAL BETWEEN? or
+   op OP-CONTAINS OP-STRENDS BETWEEN? or ;
 
 \ The node's first and second operand, 0 for none: a unary's, a
 \ binary's, or a call's first two arguments.
@@ -589,7 +590,7 @@ defer DECIDE ( ^plan n n str -- n str )
       >r a s plan state r@ NODE-A@ c t DECIDE EQUAL-TEST OR-TEST
       r> state swap NODE-B@
    repeat drop
-   state e s" NOT IN" INFIX? if NOT-TEST then s" " ;
+   state e OP-NOT-IN OP? if NOT-TEST then s" " ;
 
 : EXPRESSION-VALUE ( ^plan n n str -- n str )
    {: plan e:n c:n t:str :}
@@ -631,7 +632,7 @@ INSTALL-NARROW
 : +FILTER-FIXES ( ^plan ^fixes n -- )
    {: plan fx:^ e:n :}
    plan TREE {: state :}
-   state e s" &&" INFIX? if
+   state e OP-AND OP? if
       plan fx state e NODE-A@ RECURSE
       plan fx state e NODE-B@ RECURSE exit
    then

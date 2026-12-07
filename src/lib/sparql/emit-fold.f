@@ -1362,7 +1362,7 @@ STRUCTURE unshared DERIVE addr FIELD var n FIELD terms ^n ;STRUCTURE
    plan NESTED-REGION {: a:^ :}
    a plan PLAN-REGION !
    plan PLAN-SCOPE @ plan PLAN-OUTER !
-   plan TREE call s" NOT EXISTS" CALL-IS? {: negated:bool :}
+   plan TREE call OP-NOT-EXISTS OP? {: negated:bool :}
    plan AL {: al:^ :} plan TEXTS {: was:^ :}
    a REGION-ALLOCATOR plan PLAN-AL ! plan PLAN-STATEMENT @ plan PLAN-TEXTS !
    plan EDGE-EXISTS call NULL-PTR NULL-PTR PUSH-LEVEL

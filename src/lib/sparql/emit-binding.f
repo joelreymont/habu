@@ -13,6 +13,7 @@
 require src/lib/sparql/store.f
 require src/lib/fmt.f
 require src/lib/sparql/syntax.f
+require src/lib/sparql/lex.f
 require src/lib/vector.f
 require src/lib/sparql/iri.f
 require src/lib/sparql/pattern.f
@@ -28,7 +29,7 @@ require src/lib/memory.f
 package SPARQL
 private
 
-: NEGATED? ( ^syntax n -- bool ) s" !" OPERATOR? ;
+: NEGATED? ( ^syntax n -- bool ) OP-NEGATED-SET OP? ;
 
 \ Rejects the query when n more reads pass a statement's bound on reads.
 : CHECK-READS ( ^plan n -- )
@@ -378,23 +379,19 @@ private
 \ shape's holds settle none.
 : KIND-ANSWER$ ( ^plan n n -- str )
    {: plan call:n k:n :} plan TREE {: state :}
-   state call s" ISNUMERIC" CALL-IS? if plan k NUMERIC-ANSWER$ exit then
-   state call s" ISIRI ISURI" CALL-IN? {: iri:bool :}
-   state call s" ISLITERAL" CALL-IS? {: literal:bool :}
+   state call OP-ISNUMERIC OP? if plan k NUMERIC-ANSWER$ exit then
+   state call NODE-OP@ OP-ISIRI OP-ISURI BETWEEN? {: iri:bool :}
+   state call OP-ISLITERAL OP? {: literal:bool :}
    plan k SHAPE@ SHAPE-HOLDS @ MATCH holds
       any OF s" " ENDOF
       uris OF iri BOOL>SQL ENDOF
       literals OF drop literal BOOL>SQL ENDOF
    ;MATCH ;
 
-: INFIX-IS? ( ^plan n str -- bool )
-   {: plan node:n text:str :}
-   plan TREE node TEXT$ text STR:=CI ;
-
 : DATATYPE-CALL? ( ^syntax n -- bool )
    {: state e:n :}
    state e NODE-K N-CALL <> if false exit then
-   state e s" DATATYPE" CALL-IS? ;
+   state e OP-DATATYPE OP? ;
 
 \ The comparison's DATATYPE operand and IRI operand, either way round;
 \ 0 0 where it has none.
@@ -417,11 +414,11 @@ private
 : TEST-CALL ( ^plan n -- n )
    {: plan t:n :} plan TREE {: state :}
    state t NODE-K N-CALL = if
-      state t s" ISIRI ISURI ISBLANK ISLITERAL ISNUMERIC" CALL-IN?
+      state t NODE-OP@ OP-ISIRI OP-ISNUMERIC BETWEEN?
       if t else 0 then exit
    then
    state t NODE-K N-BINARY <> if 0 exit then
-   plan t s" =" INFIX-IS? plan t s" !=" INFIX-IS? or 0= if 0 exit then
+   state t NODE-OP@ OP-EQ OP-NE BETWEEN? 0= if 0 exit then
    plan t DATATYPE-PAIR drop ;
 
 \ Test t's answer, SQL, where the argument of its TEST-CALL has shape k;
@@ -434,7 +431,7 @@ private
       any OF s" " ENDOF
       uris OF s" " ENDOF
       literals OF {: list:^ :}
-         list state c WHOLE-IRI$ plan t s" !=" INFIX-IS? DATATYPE-EQUAL$
+         list state c WHOLE-IRI$ state t OP-NE OP? DATATYPE-EQUAL$
       ENDOF
    ;MATCH ;
 

@@ -45,6 +45,7 @@
 
 require src/lib/sparql/store.f
 require src/lib/sparql/syntax.f
+require src/lib/sparql/lex.f
 require src/lib/sparql/iri.f
 require src/lib/sparql/expression.f
 require src/lib/vector.f
@@ -651,7 +652,7 @@ ENUM row-test scoped unscoped untested ;ENUM
 
 : IN? ( ^syntax n -- bool )
    {: state e:n :}
-   state e s" IN" INFIX? state e s" NOT IN" INFIX? or ;
+   state e NODE-OP@ OP-IN OP-NOT-IN BETWEEN? ;
 
 : CONSTANT? ( ^syntax n -- bool )
    NODE-K dup N-IRI = swap N-LITERAL = or ;
@@ -700,7 +701,7 @@ ENUM row-test scoped unscoped untested ;ENUM
    {: plan a:n v:n k:n :} plan TREE {: state :}
    state a v ONE-NAME? if true exit then
    state a NODE-K N-CALL <> if false exit then
-   state a s" IF" CALL-IS? 0= if false exit then
+   state a OP-IF OP? 0= if false exit then
    state a 0 ARGUMENT@ {: t:n :}
    plan t TEST-CALL {: call:n :}
    call 0= if false exit then
@@ -714,12 +715,12 @@ ENUM row-test scoped unscoped untested ;ENUM
 : CONJUNCT-IN ( ^plan n n n -- n )
    {: plan e:n v:n k:n :}
    plan TREE {: state :}
-   state e s" &&" INFIX? if
+   state e OP-AND OP? if
       plan state e NODE-A@ v k RECURSE
       dup 0<> if exit then drop
       plan state e NODE-B@ v k RECURSE exit
    then
-   state e s" IN" INFIX? 0= if 0 exit then
+   state e OP-IN OP? 0= if 0 exit then
    plan state e NODE-A@ v k SETTLES-TO? 0= if 0 exit then
    state e NODE-B@ {: list:n :}
    plan list ALL-UNTYPED? if list else 0 then ;
