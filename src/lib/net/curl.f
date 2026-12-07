@@ -582,15 +582,22 @@ CAST: VEC-SLOT ( ^n -- ^^VEC:vector<u8> )
    if 1 else 0 then ;
 
 
+TASK:FACILITY CURL-LOCK
+CURL-LOCK TASK:FACILITY-INIT
+
 \ Process-wide, as curl_global_init requires. A build leaves the flag out, so a
 \ program initialises libcurl on its first use.
 SCRATCH-VARIABLE GLOBAL-DONE
 
 
+\ Two curl_global_init calls may not overlap, and no task goes on before the
+\ first has ended.
 : GLOBAL-READY ( -- n )
-   GLOBAL-DONE @ 0 <> if CURLE-OK exit then
-   GLOBAL-DEFAULT GLOBAL-INIT dup CURLE-OK <> if exit then
-   1 GLOBAL-DONE ! ;
+   CURL-LOCK TASK:GET
+   GLOBAL-DONE @ 0= if
+      GLOBAL-DEFAULT GLOBAL-INIT dup CURLE-OK = if 1 GLOBAL-DONE ! then
+   else CURLE-OK then
+   CURL-LOCK TASK:RELEASE ;
 
 
 \ Only HTTP and HTTPS, for the first URL and for whatever a redirect names, so a
@@ -1073,11 +1080,9 @@ MSG-BYTES BUFFER: MSG-BUF
 variable MULTI-CELL                       \ the CURLM* the loop drives
 variable LOOP-LIVE                        \ atomic: a loop is running
 variable STOP-FLAG                        \ atomic: the loop takes no new record and ends
-variable LOCK-READY                       \ the facility has been initialized once
 variable LOOP-THROW                       \ what ended the loop, reported by LOOP-STOP
 variable LOOP-MRC                         \ the CURLMcode the loop's own body ended on
 
-TASK:FACILITY CURL-LOCK
 TASK:MIN-STACK TASK:TASK LOOP-TASK
 
 
@@ -1833,7 +1838,6 @@ public
 : LOOP-START ( -- )
    LOOP-LIVE atomic@ 0 <> if E-STATE throw then
    GLOBAL-READY dup CURLE-OK <> if GLOBAL-FAILED then drop
-   LOCK-READY @ 0= if CURL-LOCK TASK:FACILITY-INIT 1 LOCK-READY ! then
    MULTI-INIT dup 0= if drop MULTI-FAILED then
    MULTI-CELL atomic!
    MULTI-CELL atomic@ MULTI-WAKEUP {: wrc:n :}
