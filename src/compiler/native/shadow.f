@@ -151,7 +151,7 @@ private
    OPEN? 0= if E-NSHADOW-STATE throw then ;
 
 : IDX-CK ( n n -- n ) {: i:n count:n :}
-   i 0 <  i count >= or if E-NSHADOW-ROW throw then
+   i 0 <  i count >= or if E-NSHADOW-ENTRY throw then
    i ;
 
 \ ---- taking a sealed emission -------------------------------------------------
@@ -322,7 +322,7 @@ private
 : CLAUSE-AT ( n n -- n )
    {: e:n fun:n :}
    fun  e EM-FUN0 @  e EM-FUNS @  SUB-IDX  FUN-OFF @ {: off:n :}
-   off 0 <= if E-NSHADOW-ROW throw then
+   off 0 <= if E-NSHADOW-ENTRY throw then
    off ;
 
 \ Copy the host's emission past the pending target's. HOST-MARK files it as
@@ -479,7 +479,7 @@ public
    PENDING? 0= if exit then
    N-EMS @ {: e:n :}
    NEMIT:FUNCTIONS
-   e EM-FUNS @ <> if E-NSHADOW-ROW throw then
+   e EM-FUNS @ <> if E-NSHADOW-ENTRY throw then
    e EM-FUNS @ 0 ?do
       at i NEMIT:FUNCTION-OFFSET@ +  e EM-FUN0 @ i + FUN-SOURCE !
    loop ;
@@ -525,7 +525,7 @@ public
          unloop exit
       then
    loop
-   E-NSHADOW-ROW throw ;
+   E-NSHADOW-ENTRY throw ;
 
 \ Drop the taken copies no publication claimed. Nonthrowing.
 : ABANDON ( -- )

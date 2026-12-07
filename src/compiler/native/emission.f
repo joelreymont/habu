@@ -53,7 +53,7 @@ DYNAMIC-BUFFER ADDR-VALUE-BUF n      \ the address, or its own function's offset
 
 
 : IDX-CK ( n n -- n ) {: i:n count:n :}
-   i 0 <  i count >= or if E-NEMIT-ROW throw then
+   i 0 <  i count >= or if E-NEMIT-ENTRY throw then
    i ;
 
 : OFFSET-CK ( n -- n )
@@ -148,7 +148,7 @@ ADDR-CODE constant ADDR-KIND-MAX
       open OF E-NEMIT-STATE throw ENDOF
       sealed OF E-NEMIT-STATE throw ENDOF
    ;MATCH
-   s STR:LEN 1 < if E-NEMIT-ROW throw then
+   s STR:LEN 1 < if E-NEMIT-ENTRY throw then
    s STR:DATA CODE-AT !  s STR:LEN CODE-N !
    -1 PATCH-AT !
    a ARCH-AT !
@@ -160,7 +160,7 @@ ADDR-CODE constant ADDR-KIND-MAX
 
 : PATCH-SLOT! ( n -- ) {: off:n :}
    OPEN-CK off OFFSET-CK drop
-   PATCH-AT @ -1 <> if E-NEMIT-ROW throw then
+   PATCH-AT @ -1 <> if E-NEMIT-ENTRY throw then
    off PATCH-AT ! ;
 
 : FUNCTION+ ( n -- ) {: off:n :}
@@ -173,7 +173,7 @@ ADDR-CODE constant ADDR-KIND-MAX
 : CALL-SITE+ ( n n n n n -- )
    {: off:n kind:n target:n impl:n loc:n :}
    OPEN-CK off OFFSET-CK drop
-   kind CALL <>  kind TAIL <> and if E-NEMIT-ROW throw then
+   kind CALL <>  kind TAIL <> and if E-NEMIT-ENTRY throw then
    N-CALLS @ {: k:n :}
    k 1+ CALL-OFF-BUF-RESERVE
    k 1+ CALL-KIND-BUF-RESERVE

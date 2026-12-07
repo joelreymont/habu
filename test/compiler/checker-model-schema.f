@@ -33,7 +33,7 @@ variable STR-N
 public
 
 : STR$ ( n -- str ) {: h:n :}
-   h 0 < h STR-N @ >= or if E-CMP-ROW throw then
+   h 0 < h STR-N @ >= or if E-CMP-INDEX throw then
    POOL h cells SOFF + @ + h cells SLEN + @ >str ;
 
 private
@@ -49,7 +49,7 @@ variable VEC-N
    v col i cells + ! ;
 
 : COL@ ( ^n n n -- n ) {: col:^ i:n cnt:n :}
-   i 0 < i cnt >= or if E-CMP-ROW throw then
+   i 0 < i cnt >= or if E-CMP-INDEX throw then
    col i cells + @ ;
 
 \ One verdict per row, written once. `V-CERT`, `V-UNCK` and `V-REJECT` are the
@@ -67,7 +67,7 @@ public
       V-CERT of s" VCert" endof
       V-UNCK of s" VUncheckable" endof
       V-REJECT of s" VReject" endof
-      E-CMP-ROW throw
+      E-CMP-INDEX throw
    endcase ;
 
 private

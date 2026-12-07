@@ -133,8 +133,8 @@ package PB
    s" = help: shorten the name to 255 bytes or fewer" ONE-RECORD ;
 
 
-\ The thrown text keeps its code's row; FILL lays cells past it, where a list
-\ walk would read them had the row's storage been cut.
+\ The thrown text keeps its code's entry; FILL lays cells past it, where a list
+\ walk would read them had the entry's storage been cut.
 : THROWN-TEXT$ ( -- str )
    s\" -9686 s\" the cut code\" ERROR:CODE E-CUT  1 throw" ;
 

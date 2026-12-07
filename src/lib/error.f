@@ -4,9 +4,9 @@
 \ LAST, minted or not; a subsystem that outgrows its block takes a second
 \ region, never renumbers.
 \ A package's block is minted in the package's file; a comment here says where.
-\ STORAGE CLASS. PROCESS-WIDE: the rows ERROR:CODE and ERROR:FAULT lay in data
-\ space and the persisted head cell that holds the newest one's address. A row
-\ holds its own fault flag: only this package reads a row's layout.
+\ STORAGE CLASS. PROCESS-WIDE: the entries ERROR:CODE and ERROR:FAULT lay in
+\ data space and the persisted head cell that holds the newest one's address. An
+\ entry holds its own fault flag: only this package reads an entry's layout.
 
 require src/habu/layout.f
 require src/habu/xref.f
@@ -410,9 +410,9 @@ require src/os/env-base.f
 -9600 constant E-T0-FIRST
 -9609 constant E-T0-LAST
 
-\ HEAD and each row's first cell are declared address cells holding the newest
-\ row and the row before, NULL-PTR for none, and a row's sixth cell one holding
-\ its text's bytes, so the linker relocates them.
+\ HEAD and each entry's first cell are declared address cells holding the
+\ newest entry and the entry before, NULL-PTR for none, and an entry's sixth
+\ cell one holding its text's bytes, so the linker relocates them.
 package ERROR
 
 private
@@ -422,26 +422,26 @@ EXPORT BOOT:data-base
 
 PERSISTED-PTR-VARIABLE HEAD
 
-: ROW-PREV ( ^n -- ^n )  0 ptr-field @ ;
-: ROW-CODE ( ^n -- n )  cell+ @ ;
+: ENTRY-PREV ( ^n -- ^n )  0 ptr-field @ ;
+: ENTRY-CODE ( ^n -- n )  cell+ @ ;
 
 
-: ROW-FAULT? ( ^n -- bool )  4 cells + @ 0<> ;
+: ENTRY-FAULT? ( ^n -- bool )  4 cells + @ 0<> ;
 
 
-: ROW-NAME$ ( ^n -- str ) {: r:^ :}
+: ENTRY-NAME$ ( ^n -- str ) {: r:^ :}
    r 6 cells + BYTE-VIEW r 2 cells + @ >str ;
 
 
-: ROW-TEXT$ ( ^n -- str ) {: r:^ :}
+: ENTRY-TEXT$ ( ^n -- str ) {: r:^ :}
    r 5 ptr-field @ r 3 cells + @ >str ;
 
 
 : FIND ( n -- ^n ) {: code:n :}
    HEAD @
    begin dup NULL-PTR <> while
-      dup ROW-CODE code = if exit then
-      ROW-PREV
+      dup ENTRY-CODE code = if exit then
+      ENTRY-PREV
    repeat ;
 
 
@@ -453,7 +453,7 @@ PERSISTED-PTR-VARIABLE HEAD
 
 : SAME-NAME? ( ^n str str -- bool )
    {: at:^ p:str name:str :}
-   at ROW-NAME$ {: r:str :}
+   at ENTRY-NAME$ {: r:str :}
    p STR:LEN 0= if r name STR:=CI exit then
    r STR:LEN p STR:LEN name STR:LEN + 1+ <> if false exit then
    r STR:DATA p STR:LEN + c@ $3A <> if false exit then
@@ -493,7 +493,7 @@ PERSISTED-PTR-VARIABLE HEAD
    at p name SAME-NAME? if exit then
    s" E-DUPLICATE-DEFINITION" REJECTION:OPEN
    s" code " REJECTION:EMIT-STR  code REJECTION:EMIT-N
-   s"  is already `" REJECTION:EMIT-STR  at ROW-NAME$ REJECTION:EMIT-STR  96 REJECTION:EMIT1
+   s"  is already `" REJECTION:EMIT-STR  at ENTRY-NAME$ REJECTION:EMIT-STR  96 REJECTION:EMIT1
    t REJECTION:AT  s" declared again" REJECTION:EMIT-STR
    REJECTION:HELP  s" give `" REJECTION:EMIT-STR
    p STR:LEN 0<> if p REJECTION:EMIT-STR  s" :" REJECTION:EMIT-STR then
@@ -520,10 +520,10 @@ EXPORT PROVIDED-XT:CHILD-RUN
    begin here NULL-PTR - 1 cells 1- and 0<> while 0 c, repeat ;
 
 
-\ A row is six cells, the previous row, the code, the qualified name's length,
-\ the text's length, the fault flag (-1 or 0) and the text's bytes, then the
-\ name. The text stays where its literal laid it, in data space.
-: ROW, ( n str str str bool -- )
+\ An entry is six cells, the previous entry, the code, the qualified name's
+\ length, the text's length, the fault flag (-1 or 0) and the text's bytes,
+\ then the name. The text stays where its literal laid it, in data space.
+: ENTRY, ( n str str str bool -- )
    {: code:n p:str name:str text:str fault:bool :}
    datum
    here CELL-VIEW {: at:^ :}
@@ -550,7 +550,7 @@ EXPORT PROVIDED-XT:CHILD-RUN
    PKG$ {: p:str :}
    code p name text STR:LEN kw name CHECK
    code name DEFINE
-   code p name text fault ROW, ;
+   code p name text fault ENTRY, ;
 
 
 \ The text of a code a file below this one mints by `constant`, recorded under
@@ -565,7 +565,7 @@ EXPORT PROVIDED-XT:CHILD-RUN
    cut 0 > if cut 1- else 0 then {: pu:n :}
    name STR:DATA cut + name STR:LEN cut - >str {: tail:str :}
    code name STR:DATA pu >str tail text STR:LEN kw name CHECK
-   code name STR:DATA pu >str tail text fault ROW, ;
+   code name STR:DATA pu >str tail text fault ENTRY, ;
 parses: MINTED 1
 
 public
@@ -586,17 +586,17 @@ generates: FAULT ( -- n )
 \ when there is none.
 : FAULT? ( n -- bool )
    FIND dup NULL-PTR = if drop false exit then
-   ROW-FAULT? ;
+   ENTRY-FAULT? ;
 
 \ The name or text a code's declaration gave it, empty when none.
 : NAME$ ( n -- str )
    FIND dup NULL-PTR = if drop s" " exit then
-   ROW-NAME$ ;
+   ENTRY-NAME$ ;
 
 
 : TEXT$ ( n -- str )
    FIND dup NULL-PTR = if drop s" " exit then
-   ROW-TEXT$ ;
+   ENTRY-TEXT$ ;
 
 \ The code whose declaration's qualified name is str, case ignored as a
 \ name's is, 0 when none.
@@ -604,8 +604,8 @@ generates: FAULT ( -- n )
    {: name:str :}
    HEAD @
    begin dup NULL-PTR <> while
-      dup ROW-NAME$ name STR:=CI if ROW-CODE exit then
-      ROW-PREV
+      dup ENTRY-NAME$ name STR:=CI if ENTRY-CODE exit then
+      ENTRY-PREV
    repeat
    drop 0 ;
 
@@ -669,7 +669,7 @@ generates: FAULT ( -- n )
 -2803 s" a build path is empty, too long, missing, or outside the tree it must lie under" ERROR:CODE E-BUILD-PATH
 -2806 s" replacing an installed file failed before its rename: the old file is kept" ERROR:CODE E-BUILD-INSTALL
 -3000 s" a table index or count is outside the table" ERROR:CODE E-TBL-BOUNDS
--3001 s" a table field's value is negative, too long, or of a kind the table has no row for" ERROR:CODE E-TBL-FIELD
+-3001 s" a table field's value is negative, too long, or of a kind the table has no entry for" ERROR:CODE E-TBL-FIELD
 -3100 s" the nesting depth times the indent does not fit in memory" ERROR:CODE E-JSON-WRITE-CAPACITY
 -3101 s" a negative U or indent, or string, key or part text that is not UTF-8" ERROR:CODE E-JSON-WRITE-BYTE
 -3300 s" an index outside the vector's elements, or a vector not made" ERROR:CODE E-VEC-BOUNDS
@@ -729,7 +729,7 @@ generates: FAULT ( -- n )
 -6619 s" a backend id that is not positive" ERROR:CODE E-CTGT-ID
 -6620 s" contraction is allowed under a bit-exact rewrite licence" ERROR:CODE E-CNUM-CONTRACT
 -6630 s" contraction is allowed but the target has no fused multiply-add" ERROR:CODE E-CBIND-CONTRACT
--6860 s" a shared checker-model vector index or table slot is outside its declared table" ERROR:FAULT E-CMP-ROW
+-6860 s" a shared checker-model vector index or table slot is outside its declared table" ERROR:FAULT E-CMP-INDEX
 -6863 s" the frozen schema's own string pool or table is full" ERROR:FAULT E-CMP-POOL
 -8200 s" a general-register set naming a register no routine can hold state in: x18 is platform-reserved, x30 is the link register and has its own field, 31 is the zero register or the stack pointer, or the bit is past the 32-register file" ERROR:CODE E-NEFF-GPR
 -8201 s" a floating-register set bit past the 32-register file" ERROR:CODE E-NEFF-FPR
@@ -746,8 +746,8 @@ generates: FAULT ( -- n )
 -8480 s" a place read as the kind it is not: the register of a data-stack slot, or the slot index of a register" ERROR:CODE E-NEFF-KIND
 -8506 s" a branch distance that is not a whole instruction or does not fit the field its form encodes it in, or an adr or adrp distance its 21-bit field cannot hold" ERROR:CODE E-A64EMIT-REACH
 -8563 s" an instruction whose source-map offset does not lie inside the emission it belongs to, or that is not instruction aligned" ERROR:FAULT E-NPUB-OFFSET
--8564 s" a reader asked src/compiler/native/emission.f about rows no backend has sealed, or that its RETIRE row has cleared; rows opened over live ones or added to none; a placement asked of an unplaced emission" ERROR:FAULT E-NEMIT-STATE
--8565 s" a row index at or past the count the sealed emission holds, a row offset outside the emission, an empty emission or a call site of neither kind" ERROR:FAULT E-NEMIT-ROW
+-8564 s" a reader asked src/compiler/native/emission.f about an emission no backend has sealed, or that CLEAR has cleared; an emission opened over a live one, or added to while none is open; a placement asked of an unplaced emission" ERROR:FAULT E-NEMIT-STATE
+-8565 s" an entry index at or past the count the sealed emission holds, an entry offset outside the emission, an empty emission or a call site of neither kind" ERROR:FAULT E-NEMIT-ENTRY
 -8566 s" an emission whose branches were measured from an address that is not the code slot this seam is claiming for it" ERROR:FAULT E-NPUB-PLACE
 -8570 s" a compiler entry reached while another one is open, or a checker scan or store write from a callback while a definition compiles" ERROR:CODE E-COMP-STATE
 -8572 s" the engine's own check did not certify the pending definition" ERROR:CODE E-COMP-VERDICT
@@ -765,7 +765,7 @@ generates: FAULT ( -- n )
 -8670 s" a register-file description that cannot describe a machine: a file of no registers or more than one set's bit mask holds, a reserved register outside the file it is reserved from, a file whose every register is reserved so nothing is allocatable at all, a call-destroyed register that is not allocatable in the first place, or a spill slot width that is not a positive power of two" ERROR:CODE E-NREGFILE
 -8671 s" a machine description that cannot describe a machine: a link register set holding more than one register, a link register or a stack pointer that is not a register of the general file or that the file says is allocatable, a stack alignment that is not a positive power of two, a frame bound that is negative or not a multiple of that alignment, or a negative offset-field reach" ERROR:CODE E-NMACH
 -8680 s" a shadow opened over an open one or natively with no address rewriter installed, or its binding, a count or a source function asked of none" ERROR:CODE E-NSHADOW-STATE
--8681 s" a patched record the shadow does not hold, a taken emission whose bytes or rows are not as stated, or a `does>` clause function the taken emission does not have or that starts where the definer enters" ERROR:CODE E-NSHADOW-ROW
+-8681 s" a patched record the shadow does not hold, a taken emission whose bytes or entries are not as stated, or a `does>` clause function the taken emission does not have or that starts where the definer enters" ERROR:CODE E-NSHADOW-ENTRY
 -8682 s" an emission taken for another machine than the one the shadow's binding names" ERROR:CODE E-NSHADOW-TARGET
 -8790 s" a branch, call or tail branch whose displacement is outside the signed thirty-two bits a rel32 field holds" ERROR:CODE E-X64EMIT-REACH
 -8830 s" an operand the x86-64 encoder cannot encode: a value outside its field, a scale other than 1, 2, 4 or 8, or a register the form forbids" ERROR:CODE E-X64ASM-OPERAND
