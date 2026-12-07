@@ -6,4 +6,4 @@ issue-type: task
 created-at: "2026-12-03T23:52:51.675010+01:00"
 ---
 
-Problem: on master 209693ac, 250 UNION branches of ?s ?p ?o GROUP BY ?p over a Zen store description (62 sources) map 1,081,344 bytes (PARSE-IN plus COMPILE-IN, ARENA:PEAK), over the settled 1 MiB for a compile of up to 16,384 characters (query 8,952 characters); found by the D8 review. Acceptance: the cause measured, then the compile maps at most 1 MiB for every query up to 16,384 characters in that family, statements unchanged. Depends: none.
+Problem: a union of GRAPH branches, { GRAPH z:offer { ?s ?p ?o } } UNION ... with (COUNT(?o) AS ?n) and GROUP BY ?p, over a store of 62 sources shaped like Zen's role graphs (said rows, seven o columns), maps 1,114,112 bytes at 245-252 branches (250 is 8,064 characters), over the settled 1 MiB for a compile of up to 16,384 characters; COUNT(*) maps 1,048,576. Each branch costs about 4 KB. Acceptance: the cause measured, then the compile maps at most 1 MiB for every query up to 16,384 characters in that family, a heavy family in emit-test shows it, statements unchanged. Depends: none.
