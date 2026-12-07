@@ -858,17 +858,23 @@ private
    {: plan sp:^ q :}
    plan sp q [: plan -rot sp SPREAD-ALIAS @ +PART-TERM ;] SPREAD-COLUMNS ;
 
-\ Part i's name `vK_i` of variable K's column, in the syntax arena; v's
-\ open text is all of it, as `vK_` is never longer than a piece.
-: PART-NAME$ ( ^plan n n -- str )
-   {: plan var:n i:n :}
-   plan PLAN-STATEMENT @ NEW-REL {: v:^ :}
-   v var i +PART-NAME v OPEN$ ;
-
 \ The syntax arena's allocator: what it answers outlasts every region of
 \ the compile.
 : SYNTAX-AL ( ^plan -- ^ALLOC:allocator )
    TREE SYNTAX-ARENA @ ARENA:ALLOCATOR ;
+
+\ Part i's name `vK_i` of variable K's column, in the syntax arena.
+\ FMT:INT$ holds one render at a time.
+: PART-NAME$ ( ^plan n n -- str )
+   {: plan var:n i:n :}
+   i FMT:INT$ STR:LEN {: il:n :}
+   var FMT:INT$ str> {: vt vl:n :}
+   plan SYNTAX-AL vl il + 2 + ALLOC:BYTES {: out size:n :}
+   [char] v out c!
+   vt out 1+ vl BYTE-COPY
+   [char] _ out vl + 1+ c!
+   i FMT:INT$ str> drop out vl + 2 + il BYTE-COPY
+   out size >str ;
 
 \ The spread of sp's parts as columns vK_i of a derived table under alias,
 \ in the syntax arena.
