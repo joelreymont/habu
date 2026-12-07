@@ -944,9 +944,8 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
    s" T" WHICH!  s" test/fixtures/file-objects/pt-main.f" FIXTURE-BUILD 0= if exit then
    F$ s" T" PT-DEF FOUND? 0= if exit then
    FOUND$ BYTES-A CAP FS:READ-ALL {: u:n :}
-   s" pt-def.f's object holds BLK's parses-through declaration" LABEL
-   BYTES-A u >str s" parses-through 0 ( ;BLK )" STR:CONTAINS? TTRUE
-   s" pt-def.f's object holds no parses declaration" LABEL  BYTES-A u >str s" parses " STR:CONTAINS? TFALSE
+   s" pt-def.f's object holds BLK's parses flag beside its parses-through declaration" LABEL
+   BYTES-A u >str s" ( -- ) parses reads-more parses-through 0 ( ;BLK )" STR:CONTAINS? TTRUE
    PT-DEF KEEP
    F$ s" T" PT-USE FOUND? 0= if exit then
    FOUND$ BYTES-B CAP FS:READ-ALL {: bu:n :}
