@@ -10,6 +10,8 @@
 \ writes, and has offset o is a reading. Two distinct readings are `twice`,
 \ the earlier first; one is `once`, given twice; none is `never`, n - o1 then
 \ n - o2. Transitions closer than two days apart are outside this rule.
+\ LOCAL>EPOCH-ONCE answers the instant where the zone holds n once, none where
+\ it holds it twice or never.
 \ EPOCH>LOCAL answers instant n's local date and time counted as if UTC: n
 \ plus the offset in effect at n. STANDARD-OFFSET answers the standard,
 \ non-daylight, UT offset in seconds in effect at instant n.
@@ -120,6 +122,11 @@ ENUM occurs DERIVE eq once twice never ;ENUM
    r1 if a a DATE-OCCURS:ONCE exit then
    r2 if b b DATE-OCCURS:ONCE exit then
    a b DATE-OCCURS:NEVER ;
+
+: LOCAL>EPOCH-ONCE ( n ^zone -- option<n> )
+   LOCAL>EPOCH {: one:n two:n o:occurs :}
+   o DATE-OCCURS:ONCE DATE-OCCURS:EQ 0= if OPTION:NONE exit then
+   one OPTION:SOME ;
 
 : EPOCH>LOCAL ( n ^zone -- n ) {: t:n z:^ :}
    z t OFFSET-AT t + ;

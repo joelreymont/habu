@@ -1,5 +1,6 @@
 \ date-zone-test.f - DATE:ZONE, DATE:HOST-ZONE, DATE:LOCAL>EPOCH,
-\ DATE:EPOCH>LOCAL and DATE:STANDARD-OFFSET in child engines: GETENV reads
+\ DATE:LOCAL>EPOCH-ONCE, DATE:EPOCH>LOCAL and DATE:STANDARD-OFFSET in child
+\ engines: GETENV reads
 \ the environment a process started with, so the TZDIR and TZ a case needs
 \ are set when its child starts. One child reads test/fixtures/zoneinfo,
 \ another the host's database with TZDIR unset, and one per form of TZ
@@ -58,6 +59,12 @@ CODEGEN:BUFFER SAVED
    s"    ARENA:NEW {: a:^ :} a name DATE:ZONE DATE:LOCAL>EPOCH" L+
    s"    nip nip {: o:DATE:occurs :}" L+
    s"    name type space o OCCURS$ type cr a ARENA:RELEASE ;" L+
+   s" : ONCE-AT ( str n n n n n -- ) {: name:str y:n m:n d:n h:n mi:n :}" L+
+   s"    y m d DATE:YMD>DAYS DATE:SECONDS-DAY * h 3600 * + mi 60 * +" L+
+   s"    ARENA:NEW {: a:^ :} a name DATE:ZONE DATE:LOCAL>EPOCH-ONCE" L+
+   s"    name type space MATCH option" L+
+   S\"       some OF s\" some\" type UTC. ENDOF none OF s\" none\" type ENDOF" L+
+   s"    ;MATCH cr a ARENA:RELEASE ;" L+
    s" : LOCAL-AT ( str n n n n n -- ) {: name:str y:n m:n d:n h:n mi:n :}" L+
    s"    y m d DATE:YMD>DAYS DATE:SECONDS-DAY * h 3600 * + mi 60 * +" L+
    s"    ARENA:NEW {: a:^ :} a name DATE:ZONE DATE:EPOCH>LOCAL" L+
@@ -96,6 +103,14 @@ CODEGEN:BUFFER SAVED
    {: name:str y:n m:n d:n h:n mi:n want:str :}
    S\" s\" " P+ name P+ S\" \" " P+
    y P# m P# d P# h P# mi P# s" OCCURS-AT" P+ P-LINE
+   name W+ s"  " W+ want W+ W-LINE ;
+
+\ A local time at a zone, and the instant it holds once, or none, the child
+\ must print.
+: ONCE ( str n n n n n str -- )
+   {: name:str y:n m:n d:n h:n mi:n want:str :}
+   S\" s\" " P+ name P+ S\" \" " P+
+   y P# m P# d P# h P# mi P# s" ONCE-AT" P+ P-LINE
    name W+ s"  " W+ want W+ W-LINE ;
 
 \ A UTC instant at a zone, and the local time the child must print for it.
@@ -169,6 +184,9 @@ CODEGEN:BUFFER SAVED
    s" never 2040-03-25T01:30:00Z 2040-03-25T00:30:00Z" LOCAL
    s" Europe/Berlin" 2040 10 28 2 30
    s" twice 2040-10-28T00:30:00Z 2040-10-28T01:30:00Z" LOCAL
+   s" Europe/Berlin" 2026 3 29 2 30 s" none" ONCE
+   s" Europe/Berlin" 2026 10 25 2 30 s" none" ONCE
+   s" Europe/Berlin" 2026 7 1 12 0 s" some 2026-07-01T10:00:00Z" ONCE
    s" Europe/Berlin" 2026 1 15 11 0 s" 2026-01-15T12:00:00Z" INSTANT
    s" Europe/Berlin" 2026 3 29 0 59 s" 2026-03-29T01:59:00Z" INSTANT
    s" Europe/Berlin" 2026 3 29 1 0 s" 2026-03-29T03:00:00Z" INSTANT
