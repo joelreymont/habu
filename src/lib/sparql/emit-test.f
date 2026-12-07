@@ -122,6 +122,7 @@ require src/lib/sparql/emit.f
 require src/lib/sparql/store.f
 require src/lib/sparql/emit-candidate.f
 require src/lib/sparql/emit-expression.f
+require src/lib/sparql/region.f
 
 package SPARQL
 
@@ -4788,6 +4789,22 @@ HEAVY-SLICE-READ
    s" PREFIX xsd:<http://www.w3.org/2001/XMLSchema#> SELECT ?a WHERE { FILTER(DATATYPE(?n) = xsd:dateTime) ?a <zen:text> ?n . ?a <sized:weight> 100 . ?a <zen:of> ?b . ?b <zen:of> ?c . ?c <zen:of> ?d . ?d <zen:of> ?e . ?e <zen:of> ?f . ?f <zen:of> ?g . ?g <zen:of> ?h . ?h <zen:of> ?i . ?i <zen:of> ?j }"
    store keys KEPT ;
 
+\ A region on the spare list that asks n bytes and ends.
+: ASK-AND-END ( ^ALLOC:allocator ^^block n -- )
+   {: al:^ spare:^ n:n :}
+   al spare NEW-REGION {: rg:^ :}
+   rg REGION-ALLOCATOR n ALLOC:BYTES 2drop rg END-REGION ;
+
+\ A nest's level k copies out k columns of 104 bytes into a region that
+\ ends before the next level's: a block per class and an exact one per
+\ class outgrown map 64 KiB, a block per request about 674 KB.
+: TEST-REGION-CLASSES ( ^ARENA:arena -- ) {: arena:^ :}
+   s" regions asking more each time reuse the spares of a class" T-LABEL
+   arena ARENA:ALLOCATOR {: al:^ :}
+   al [type] ^block ALLOC:NEW {: spare:^ :}
+   121 40 ?do al spare i 104 * ASK-AND-END loop
+   arena ARENA:PEAK 65536 <= TTRUE ;
+
 \ Objects of t.f: urn:state's a column of the part state of str, which
 \ lists "known", "unknown" and `a"b`; urn:text's a column of str;
 \ urn:link's a column of the part link of id, which lists urn:y.
@@ -5366,7 +5383,7 @@ HEAVY-SLICE-READ
    [: TEST-ROW-OPTIONAL ;] ARENA:WITH
    [: TEST-ROW-PATTERN ;] ARENA:WITH
    [: TEST-LOOKUP-PRESENT ;] ARENA:WITH [: TEST-LOOKUP-WALK ;] ARENA:WITH
-   [: TEST-KEPT ;] ARENA:WITH
+   [: TEST-KEPT ;] ARENA:WITH [: TEST-REGION-CLASSES ;] ARENA:WITH
    [: TEST-PART-VALUES ;] ARENA:WITH [: TEST-EXISTS-SLOTS ;] ARENA:WITH
    [: TEST-EXISTS-CONSTANT ;] ARENA:WITH [: TEST-MINUS-UNSHARED ;] ARENA:WITH
    [: TEST-EXISTS-OPTIONAL ;] ARENA:WITH [: TEST-MERGE-NAMES ;] ARENA:WITH

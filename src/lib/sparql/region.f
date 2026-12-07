@@ -6,10 +6,12 @@
 \ own and leaves the block being filled as it is; a smaller one that lacks
 \ room makes a new block the one being filled. A block is the first spare
 \ whose payload holds the request, else one the backing allocator makes
-\ with CHUNK-BYTES payload, or the request's if larger. A resize stays in
-\ place when it shrinks, or when the block is the newest allocation in the
-\ block being filled and the new size fits there; else it allocates and
-\ copies. Free does nothing.
+\ with CHUNK-BYTES payload or, for a larger request, its own size, or the
+\ least power of two holding it and its record once a spare of that class
+\ is too small for it, so growing requests reuse one block per class. A
+\ resize stays in place when it shrinks, or when the block is the newest
+\ allocation in the block being filled and the new size fits there; else it
+\ allocates and copies. Free does nothing.
 \ A region is FILLING or LENT. NEW-REGION makes a FILLING one whose record
 \ sits at the start of its first block. SUB-REGION lends: the child's
 \ record goes at the top of the block its parent fills, which the child
@@ -65,23 +67,35 @@ CAST: >REGION ( ^u8 -- ^region )
 
 : ZERO-BYTES ( ^u8 n -- ) {: p:^ len:n :} 0 p len SPAN:MAKE SPAN:FILL ;
 
-\ The first spare block of at least n payload bytes, unlinked, else
-\ NULL-PTR.
-: FIRST-FIT ( ^^block n -- ^block )
-   {: cell:^ n:n :}
+\ The least power of two of at least n.
+: POWER-OF-TWO ( n -- n ) {: n:n :} 1 begin dup n < while 1 lshift repeat ;
+
+\ Whether c is the least power of two holding a block's record and
+\ payload; 0 is no block's.
+: OF-CLASS? ( ^block n -- bool )
+   {: b:^ c:n :}
+   b BLOCK-SIZE @ [type] block width>n + {: whole:n :}
+   whole c <= whole c 1 rshift > and ;
+
+\ The first spare block of at least n payload bytes, unlinked, and false,
+\ else NULL-PTR and whether passed is true or a spare is of class c.
+: FIRST-FIT ( ^^block n n bool -- ^block bool )
+   {: cell:^ n:n c:n passed:bool :}
    cell @ {: b:^ :}
-   b NULL-PTR = if NULL-PTR exit then
-   b BLOCK-SIZE @ n >= if b BLOCK-NEXT @ cell ! b exit then
-   b BLOCK-NEXT n RECURSE ;
+   b NULL-PTR = if NULL-PTR passed exit then
+   b BLOCK-SIZE @ n >= if b BLOCK-NEXT @ cell ! b false exit then
+   b BLOCK-NEXT n c passed b c OF-CLASS? or RECURSE ;
 
 \ A block of at least n payload bytes, zeroed.
 : TAKE-BLOCK ( ^ALLOC:allocator ^^block n -- ^block )
    {: al:^ cell:^ n:n :}
-   cell n FIRST-FIT {: b:^ :}
+   [type] block width>n {: record:n :}
+   n CHUNK-BYTES > if n record + POWER-OF-TWO else 0 then {: c:n :}
+   cell n c false FIRST-FIT {: b:^ outgrown:bool :}
    b NULL-PTR <> if b exit then
-   n CHUNK-BYTES max {: size:n :}
-   al size [type] block width>n + ALLOC:BYTES drop >BLOCK {: nb:^ :}
-   size nb BLOCK-SIZE ! nb ;
+   outgrown if c else n CHUNK-BYTES max record + then {: whole:n :}
+   al whole ALLOC:BYTES drop >BLOCK {: nb:^ :}
+   whole record - nb BLOCK-SIZE ! nb ;
 
 \ A block of at least n payload bytes, the region's newest.
 : NEW-BLOCK ( ^region n -- ^block )
