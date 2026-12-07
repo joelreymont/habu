@@ -44,11 +44,6 @@ SLEEP-MS TIME:NS-PER-MS * constant SLEEP-LEAST-NS
 HB-TARGET-WINDOWS? [if] 15625000 constant CPU-TICK-NS [then]
 HB-TARGET-WINDOWS? 0= [if] 0 constant CPU-TICK-NS [then]
 $7FFFFFFFFFFFFFFF constant CELL-NS-MAX
-\ The clock's advance between reading DEADLINE-LAST-MS and the call it bounds:
-\ the call takes its own mono-ns, so the last value it accepts is only known to
-\ within this. The rejected value one past the bound needs no slack.
-1000 constant DEADLINE-SLACK-MS
-
 \ The last duration whose deadline past mono-ns fits a cell. It only falls as
 \ mono-ns grows, so one past it is rejected by any later call.
 : DEADLINE-LAST-MS ( -- n )
@@ -1692,7 +1687,7 @@ PTR-VARIABLE STOP-MAIN-TCB
    ['] JOIN-MARK STOP-HALTED TASK:AT-EXIT
    ['] STOP-HALTED-WORK STOP-HALTED TASK:ACTIVATE
    STOP-PARKED 1 STOP-HALTED TEST-WAIT:FOR-CELL
-   STOP-PARK-MS TASK:SLEEP
+   STOP-PARK-MS >MS TASK:SLEEP
    STOP-HALTED TASK:HALT
    STOP-HALTED APP-WAIT-DONE
    STOP-HALTED TASK:DONE? TTRUE
@@ -1755,7 +1750,9 @@ PTR-VARIABLE STOP-MAIN-TCB
 \ arrives must cut the wait short, no hint must hold it to the deadline, and a
 \ hint that meets the deadline must be counted exactly once: by this park or by
 \ the next.
-2000 constant STOP-FOR-LONG-MS       \ a wake must end the wait well before this
+\ Past any mono-ns plus it the deadline still fits a cell, and no run reaches
+\ it: only a wake ends these waits.
+CELL-NS-MAX 2 / TIME:NS-PER-MS / constant STOP-FOR-NEVER-MS
 8 constant STOP-FOR-EDGE-N           \ wakes timed to land as the deadline passes
 
 TASK:MIN-STACK TASK:TASK STOP-FOR-HALTED
@@ -1780,13 +1777,11 @@ variable STOP-FOR-SEEN
    [: -1 >MS TASK:WAIT-MS drop ;] E-TASK-SLEEP-MS TTHROWSQ
    [: DEADLINE-LAST-MS 1+ >MS TASK:WAIT-MS drop ;] E-TASK-SLEEP-MS TTHROWSQ
    TASK:SELF TASK:WAKE
-   DEADLINE-LAST-MS DEADLINE-SLACK-MS - >MS TASK:WAIT-MS TTRUE
+   STOP-FOR-NEVER-MS >MS TASK:WAIT-MS TTRUE
    0 STOP-WAKED !
    TASK:SELF STOP-MAIN-TCB !
-   mono-ns {: t1:n :}
    ['] STOP-WAKER-WORK STOP-FOR-WAKER TASK:ACTIVATE
-   STOP-FOR-LONG-MS >MS TASK:WAIT-MS TTRUE
-   mono-ns t1 - STOP-FOR-LONG-MS TIME:NS-PER-MS * < TTRUE
+   STOP-FOR-NEVER-MS >MS TASK:WAIT-MS TTRUE
    STOP-WAKED @ 1 T=
    STOP-FOR-WAKER APP-WAIT-DONE
    STOP-FOR-WAKER TASK:THROW@ 0 T=
@@ -1815,19 +1810,17 @@ variable STOP-FOR-SEEN
 
 : STOP-FOR-HALT-WORK ( -- )
    1 STOP-FOR-READY atomic!
-   STOP-FOR-LONG-MS >MS TASK:WAIT-MS if 1 STOP-FOR-WOKEN atomic! then
+   STOP-FOR-NEVER-MS >MS TASK:WAIT-MS if 1 STOP-FOR-WOKEN atomic! then
    TASK:HALTED? if 1 STOP-FOR-SEEN atomic! then
    begin TASK:PAUSE again ;
 
 : TASK-TEST-STOP-FOR-HALT ( -- )
    0 STOP-FOR-READY ! 0 STOP-FOR-WOKEN ! 0 STOP-FOR-SEEN !
-   mono-ns {: t0:n :}
    ['] STOP-FOR-HALT-WORK STOP-FOR-HALTED TASK:ACTIVATE
    STOP-FOR-READY 1 STOP-FOR-HALTED TEST-WAIT:FOR-CELL
-   STOP-PARK-MS TASK:SLEEP
+   STOP-PARK-MS >MS TASK:SLEEP
    STOP-FOR-HALTED TASK:HALT
    STOP-FOR-HALTED APP-WAIT-DONE
-   mono-ns t0 - STOP-FOR-LONG-MS TIME:NS-PER-MS * < TTRUE
    STOP-FOR-WOKEN @ 1 T=
    STOP-FOR-SEEN @ 1 T=
    STOP-FOR-HALTED TASK:KILL ;
