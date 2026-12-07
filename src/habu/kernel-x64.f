@@ -1955,10 +1955,13 @@ STACK-ABI:CATCH-BYTES CELL + constant CLOSED-ARM-OFF
    done X64CODE:LBL, ;
 
 \ The interpreter installs these entries in the linked DATA image.
-: PROVIDED, ( n -- )
-   ROW$ TASK-GUARD,
+: CELL-JUMP, ( n -- )
    RAX DATA-REG rot MOV-LOAD,
    RAX JMP-REG, ;
+
+: PROVIDED, ( n -- )
+   ROW$ TASK-GUARD,
+   CELL-JUMP, ;
 
 public
 
@@ -2001,6 +2004,8 @@ public
    s" literal" [: PROVIDED-XT:LITERAL-CELL PROVIDED, ;] PRIM
    s" compile," [: PROVIDED-XT:COMPILE-CELL PROVIDED, ;] PRIM
    s" ;" [: PROVIDED-XT:END-CELL PROVIDED, ;] PRIM
+   s" policy-admit" [: PROVIDED-XT:POLICY-ADMIT-CELL CELL-JUMP, ;] PRIM
+   s" policy-seal" [: PROVIDED-XT:POLICY-SEAL-CELL CELL-JUMP, ;] PRIM
    s" create" [: CREATE-BODY ;] PRIM
    s" parse-name" [: PARSE-NAME-BODY ;] PRIM
    s" num-parse" [: NUM-PARSE, ;] PRIM
@@ -2073,15 +2078,6 @@ variable SEAL-TRAP-CELL
 \ Where a span or index a guard rejects goes.
 : SEAL-TRAP, ( -- )
    SEAL-TRAP-LBL X64CODE:LBL,  EXIT-STATUS:SEAL-VIOLATION EXIT-GROUP, ;
-
-\ Over the bounded wid in rdi: rsi = the policy bitmap's containing cell,
-\ rdx = its bit. It clobbers rcx; shl takes the wid's low six bits.
-: POLICY-BITS, ( -- )
-   RSI RDI ASM-SINK ENC-MOV-RR
-   RSI 6 >IMM8 ASM-SINK ENC-SHR-RI8
-   RSI DATA-REG RSI CELL POLICY-BITS-OFF MEM-IDX ASM-SINK ENC-LEA
-   RCX RDI ASM-SINK ENC-MOV-RR
-   RDX 1 IMM32,  RDX ASM-SINK ENC-SHL-CL ;
 
 \ With the seal set, branch when rdx names an OWNER-API wordlist, the
 \ protected ones.
@@ -2778,82 +2774,12 @@ private
 
 : WIDE-MARK-BODY ( -- ) DNAME-WIDE NEWEST-MARK-BODY ;
 
-\ The design seal is enforced by the captured interpreter. Admission
-\ checks the same package row ARM64 reads, asks INTERPRETER's one
-\ dispatch-keyword table for a collision, and publishes the bit only after both
-\ checks pass. A record's notes read what the body pushed on rsp, FAULT-OPEN,
-\ having moved rsp FAULT-FRAME below it.
-: POLICY-ARG, ( r64 n -- ) {: r:r64 off:n :}
-   r RSP FAULT-RECORD:FAULT-FRAME off + MEM-OFF ASM-SINK ENC-MOV-RM ;
-
-\ Note `in` the word whose code holds the lr at rsp + off, read from the records
-\ at r13, and help; never returns.
-: POLICY-STOP, ( FAULT-RECORD:record str n -- ) {: h:str lr:n :}
-   X64ASM:RDI lr POLICY-ARG,
-   X64ASM:RSI DBASE-REG X64CODE:ASM-SINK X64ASM:ENC-MOV-RR  X64ASM:RDX NDICT-REG X64CODE:ASM-SINK X64ASM:ENC-MOV-RR
-   X64CRASH:FAULT-IN,
-   h EXIT-STATUS:POLICY X64CRASH:FAULT-STOP, ;
-
-\ Unsealed it falls through, having written rax only.
-: POLICY-OPEN, ( -- )
-   X64CODE:LBL {: open:label :}
-   RAX POLICY-NDICT-CELL CELL@,
-   RAX RAX ASM-SINK ENC-TEST-RR  C-E open JCC,
-      s" E-POLICY" s" the vocabulary is sealed" X64CRASH:FAULT-OPEN,
-      s" admit every package before `VOCABULARY:RESTRICT`" 0 POLICY-STOP,
-   open X64CODE:LBL, ;
-
-: POLICY-ADMIT-BODY ( -- )
-   X64CODE:LBL X64CODE:LBL X64CODE:LBL {: found:label bounded:label checked:label :}
-   POLICY-OPEN,
-   RSI POP,  RDI POP,                                \ length, name
-   RDX BOOT:NAMESPACE-WL-CELL CELL@,
-   FIND-LBL CALL,
-   RAX RAX ASM-SINK ENC-TEST-RR  C-NE found JCC,
-      RSI ASM-SINK ENC-PUSH  RDI ASM-SINK ENC-PUSH
-      s" E-POLICY" s" no package has the name the program admits" X64CRASH:FAULT-OPEN,
-      RSI 0 POLICY-ARG,  RDX 8 POLICY-ARG,
-      s" package" RSI RDX X64CRASH:FAULT-TEXT,
-      s" admit a package the program defines" 16 POLICY-STOP,
-   found X64CODE:LBL,
-   RAX RAX REC-CODE MEM-OFF ASM-SINK ENC-MOV-RM
-   RAX POLICY-WID-MAX >IMM32 ASM-SINK ENC-CMP-RI32  C-B bounded JCC,
-      s" E-POLICY habu: policy: package wid above the bound" EXIT-STATUS:POLICY
-      X64CRASH:DIE-LINE,
-   bounded X64CODE:LBL,
-   RDI ASM-SINK ENC-PUSH  RSI ASM-SINK ENC-PUSH  RAX ASM-SINK ENC-PUSH
-   RAX PUSH,                                         \ callback (wid -- name len hit)
-   RCX POLICY-ABI:KEYWORD-CELL CELL@,
-   RCX ASM-SINK ENC-CALL-REG
-   RAX POP,  RDX POP,  RSI POP,                     \ hit, length, keyword
-   RAX RAX ASM-SINK ENC-TEST-RR  C-E checked JCC,
-      RSI ASM-SINK ENC-PUSH  RDX ASM-SINK ENC-PUSH
-      s" E-POLICY" s" a package publishes a word spelled like a keyword" X64CRASH:FAULT-OPEN,
-      RSI 32 POLICY-ARG,  RDX 24 POLICY-ARG,
-      s" package" RSI RDX X64CRASH:FAULT-TEXT,
-      RSI 8 POLICY-ARG,  RDX 0 POLICY-ARG,
-      s" keyword" RSI RDX X64CRASH:FAULT-TEXT,
-      s" rename the word in that package" 40 POLICY-STOP,
-   checked X64CODE:LBL,
-   RDI RSP 0 MEM-OFF ASM-SINK ENC-MOV-RM
-   POLICY-BITS,
-   RAX RSI MEM-AT ASM-SINK ENC-MOV-RM
-   RAX RDX ASM-SINK ENC-OR-RR
-   RAX RSI MEM-AT ASM-SINK ENC-MOV-MR
-   RSP 24 >IMM8 ASM-SINK ENC-ADD-RI8 ;
-
-: POLICY-SEAL-BODY ( -- )
-   POLICY-OPEN,
-   NDICT-REG POLICY-NDICT-CELL CELL!, ;
-
 : WORDLIST-ROWS, ( -- )
    s" wordlist" [:
       OVERLAY-GUARD,
       RAX WIDN-CELL CELL@,  RAX PUSH,
       RAX ASM-SINK ENC-INC  RAX WIDN-CELL CELL!, ;] PRIM
    s" get-current" [: RAX CUR-CELL CELL@,  RAX PUSH, ;] PRIM
-   s" policy-admit" [: POLICY-ADMIT-BODY ;] PRIM
-   s" policy-seal" [: POLICY-SEAL-BODY ;] PRIM
    s" wide-mark" [: WIDE-MARK-BODY ;] PRIM ;
 
 \ Capture needs address-cell declarations at fixed x86-64 addresses too.

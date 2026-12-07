@@ -455,6 +455,10 @@ $3848 constant EVALUATE-CELL
 \ `evaluate-closed` runs its text through the word this cell holds.
 $3858 constant EVALUATE-CLOSED-CELL
 $3860 constant EVALUATE-RANGE-CELL
+\ `policy-admit` and `policy-seal` run these on any thread: a task's DATA holds
+\ copies.
+$3850 constant POLICY-ADMIT-CELL
+$3868 constant POLICY-SEAL-CELL
 \ `compile,`, `;` and `literal` run the running engine's interpreter words
 \ these cells hold.
 $3890 constant COMPILE-CELL
@@ -535,14 +539,6 @@ public
 5 constant OUT
 6 constant NAMED
 7 constant READ
-;package
-
-\ The checked interpreter's keyword test ( wid -- name len hit ), which every
-\ engine's policy writer calls before admitting a package; RUNTIME:INSTALL
-\ stores it.
-package POLICY-ABI
-public
-$3850 constant KEYWORD-CELL
 ;package
 
 $1D8 constant SSCR-CELL
@@ -881,17 +877,16 @@ $2DA8 constant TASK-CHAIN-CELL
 \ The design seal confines a sealed source to the vocabulary its harness
 \ admitted. POLICY-NDICT-CELL is 0 while nothing is sealed, else the NDICT the
 \ seal stored; a record at or above that index is the design's own.
-\ POLICY-BITS-OFF is a WID-indexed bitmap: bit w admits wordlist w, and every
-\ reader tests w against POLICY-WID-MAX before it addresses the band. Every
-\ writer of the vocabulary and of the require xt rejects once the seal is set.
-\ Only the engine's token reader tests the vocabulary; the native compiler never
-\ reads it. An engine's kernel object presets POLICY-NDICT-CELL to 0, so a fresh
-\ engine starts unsealed.
+\ POLICY-ADMITTED-CELL points at the newest admitted wordlist's node, 0 for
+\ none. Every writer of the vocabulary and of the require xt rejects once the
+\ seal is set. Only the engine's token reader tests the vocabulary; the native
+\ compiler never reads it. An engine's kernel object presets POLICY-NDICT-CELL
+\ to 0 and no link writes POLICY-ADMITTED-CELL, so an image starts unsealed with
+\ nothing admitted; a root its source set at top level stays, with
+\ POLICY-REQUIRE-CELL.
 $4898 constant POLICY-NDICT-CELL
-$48A0 constant POLICY-BITS-OFF
-8192 constant POLICY-WID-MAX
-POLICY-WID-MAX 8 / constant POLICY-BITS-BYTES
-$4CA0 constant POLICY-REQUIRE-CELL  \ ordinary require xt; zero unless opted in
+$48A0 constant POLICY-ADMITTED-CELL
+$48A8 constant POLICY-REQUIRE-CELL  \ ordinary require xt; zero unless opted in
 \ CLAUSE-CELL: nonzero once the pending definition has a `;does` clause - set by
 \ the `does>` keyword and by does-record, which an imported definer reaches with
 \ no keyword - and cleared wherever the engine clears DOESB-CELL. DOESB-CELL

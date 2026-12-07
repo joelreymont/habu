@@ -230,28 +230,28 @@ variable CODE                          \ the last child's exit code, -1 when it 
 
 : HARNESSES ( -- )
    s" allow-sealed-admit" HARNESS!
-   SEALED$ s" = in: ALLOW-PACKAGE" s" " STOPS
+   SEALED$ S\" test/policy/allow-sealed-admit.f:8:1\n  |\n8 | RUN\n  | ^^^ admits a package\n" s" " STOPS
    s" allow-seal-twice" HARNESS!
-   SEALED$ s" = in: RESTRICT" s" " STOPS
+   SEALED$ S\" test/policy/allow-seal-twice.f:7:1\n  |\n7 | RUN\n  | ^^^ seals the vocabulary\n" s" " STOPS
    s" allow-no-package" HARNESS!
    s" error[E-POLICY]: no package" s" = package: NOPE" s" " STOPS
    s" allow-keyword-package" HARNESS!
-   KEYWORD$ S\" = package: PKW\n  = keyword: DUP\n" s" " STOPS
+   KEYWORD$ S\" = package: PKW\n   = keyword: DUP\n" s" " STOPS
    s" allow-ordinary-keyword-package" HARNESS!
    s" ordinary-keyword" 0 s" " S\" 42\n" RUNS
    s" allow-p2-package" HARNESS!
-   KEYWORD$ S\" = package: PTUCK\n  = keyword: TUCK\n" s" " STOPS
+   KEYWORD$ S\" = package: PTUCK\n   = keyword: TUCK\n" s" " STOPS
    s" allow-task-package" HARNESS!
-   KEYWORD$ S\" = package: PTKW\n  = keyword: DUP\n" S\" admitted\n0\n" STOPS
+   KEYWORD$ S\" a keyword\n  = package: PTKW\n  = keyword: DUP\n" S\" admitted\n0\n" STOPS
    s" allow-catch" HARNESS!
    s" evaluate" 0 s" error[E-POLICY]: `evaluate` is not in the vocabulary this source may use" s" test/policy/evaluate.f:1:" S\" 70\n" SAYS ;
 
-\ A wordlist id at or above POLICY-WID-MAX has no bit in the admission bitmap: it
-\ cannot be admitted, and a record in it is never in the vocabulary.
+\ Admission has no bound on a wordlist id: a package made after 8192 wordlists
+\ is admitted, and one that is not stays out of the vocabulary.
 : BOUND ( -- )
    s" allow-bound" HARNESS!
-   s" " 107 s" E-POLICY habu: policy: package wid above the bound lr " s" " RUNS
-   s" far" s" error[E-POLICY]: `PBIG:FAR` is not in the vocabulary this source may use" s" test/policy/far.f:2:" REJECTS ;
+   s" far" 0 s" " S\" 5\n" RUNS
+   s" far-out" s" error[E-POLICY]: `PFAR:OUT` is not in the vocabulary this source may use" s" test/policy/far-out.f:2:" REJECTS ;
 
 \ A harness that bound the loaded-bytes seam to a reader that runs nothing:
 \ a sealed load still runs its file and still rejects what the seal does.

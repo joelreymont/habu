@@ -1544,6 +1544,12 @@ private
    s" E-TASK-COMPILE" s" ;" B-TASK-GUARD
    9 XREG-RBASE PROVIDED-XT:END-CELL LDR,  9 BR, ;
 
+: B-POLICY-ADMIT ( -- )
+   9 XREG-RBASE PROVIDED-XT:POLICY-ADMIT-CELL LDR,  9 BR, ;
+
+: B-POLICY-SEAL ( -- )
+   9 XREG-RBASE PROVIDED-XT:POLICY-SEAL-CELL LDR,  9 BR, ;
+
 : BCREATE ( -- )
    s" E-TASK-COMPILE" s" create" B-TASK-GUARD
    15 0 MOVZ,  16 20 CREATEP-CELL LDR,  16 BLR, ;   \ ( "name" -- ) runtime CREATE via the
@@ -3662,93 +3668,6 @@ package ENGINE-EMIT
 ;package
 
 package ENGINE-EMIT
-public
-
-\ POLICY-BITS-AT, ( bits w a m scratch -- ): xbits points at bit 0 of the policy
-\ bitmap and xw holds the WID; xa comes back holding the u64 word that holds the
-\ bit and xm that bit's mask. The caller proves w < POLICY-WID-MAX first: that
-\ bound keeps xa inside the bitmap. xscratch is clobbered; xw is preserved.
-: POLICY-BITS-AT, ( n n n n n -- ) {: bits:n w:n a:n m:n scratch:n :}
-   scratch w 6 LSRI,  scratch scratch 3 LSLI,
-   a bits scratch ADD,
-   m w 63 ANDI,
-   scratch 1 MOVZ,  m scratch m LSLV, ;
-
-private
-
-\ The design seal's two writers. The harness admits packages and seals before
-\ it loads the design; once POLICY-NDICT-CELL is set either prim writes the
-\ sealed record and exits EXIT-STATUS:POLICY, so nothing the design can reach
-\ widens its own vocabulary.
-: POLICY-BOUND$ ( -- str ) s" E-POLICY habu: policy: package wid above the bound" ;
-
-\ x3 = the caller's lr, read from FPRIM's frame.
-: POLICY-LR, ( -- )  3 SP STACK-ABI:RECORD-LR LDR, ;
-
-\ Note `in` and help, the dictionary read through x26/x27; never returns.
-: POLICY-STOP, ( FAULT-RECORD:record str -- ) {: h:str :}
-   4 DBASE 0 A64ICODE:ADDI,  6 NDICT 0 A64ICODE:ADDI,  CRASH:FAULT-IN,
-   h EXIT-STATUS:POLICY CRASH:FAULT-STOP, ;
-
-\ Unsealed it falls through, having written x9 only.
-: POLICY-OPEN, ( -- )
-   LBL {: open:label :}
-   9 XREG-RBASE POLICY-NDICT-CELL LDR,  9 open CBZ,
-      POLICY-LR,
-      s" E-POLICY" s" the vocabulary is sealed" FAULT-OPEN,
-      s" admit every package before `VOCABULARY:RESTRICT`" POLICY-STOP,
-   open LBL, ;
-
-\ policy-admit ( ^u8 n -- ): admit the public wordlist of the package the
-\ span names, found as a top-level `using` finds it.
-: BPOLICYADMIT ( -- )
-   LBL LBL LBL {: found:label bounded:label walked:label :}
-   POLICY-OPEN,
-   1 G-POP  0 G-POP                                  \ x1 = name length, x0 = name
-   13 0 0 ADDI,                                      \ the name, for the records: the lookup leaves x13 and x1 alone
-   2 XREG-RBASE BOOT:NAMESPACE-WL-CELL LDR,
-   WLFIND:LENTRY LABEL@ BL,                          \ x11 = public wid, x12 = the record or 0
-   14 1 0 ADDI,                                      \ the kernel's writes keep x13/x14
-   12 found CBNZ,
-      4 13 0 ADDI,  5 14 0 ADDI,  POLICY-LR,
-      s" E-POLICY" s" no package has the name the program admits" FAULT-OPEN,
-      s" package" 4 5 FAULT-TEXT,
-      s" admit a package the program defines" POLICY-STOP,
-   found LBL,
-   15 POLICY-WID-MAX MOVZ,  11 15 CMP,  C-CC bounded BCOND,
-      CALLER-LR,                                     \ WLFIND's BL replaced x30
-      POLICY-BOUND$ EXIT-STATUS:POLICY DIE-LINE,
-   bounded LBL,
-   \ A public word spelled like a keyword would mean the keyword in one place and
-   \ the word in another.
-   SP SP 32 SUBI,  11 SP 0 STR,  13 SP 8 STR,  14 SP 16 STR,
-   11 G-PUSH  12 XREG-RBASE POLICY-ABI:KEYWORD-CELL LDR,  12 BLR,
-   15 G-POP  10 G-POP  9 G-POP
-   11 SP 0 LDR,  13 SP 8 LDR,  14 SP 16 LDR,  SP SP 32 ADDI,
-   15 walked CBZ,
-      4 13 0 ADDI,  5 14 0 ADDI,  6 9 0 ADDI,  7 10 0 ADDI,  POLICY-LR,
-      s" E-POLICY" s" a package publishes a word spelled like a keyword" FAULT-OPEN,
-      s" package" 4 5 FAULT-TEXT,
-      s" keyword" 6 7 FAULT-TEXT,
-      s" rename the word in that package" POLICY-STOP,
-   walked LBL,
-   14 POLICY-BITS-OFF MOVZ,  14 XREG-RBASE 14 ADD,
-   14 11 15 14 16 POLICY-BITS-AT,                    \ x15 = &word, x14 = mask
-   16 15 LDAR,
-   16 16 14 ORR,
-   16 15 STLR, ;
-
-\ policy-seal ( -- ): seal the dictionary as it stands. Every record below the
-\ stored NDICT is admitted only through its wordlist's bit; the design's own
-\ records land at or above it. NDICT is never 0 in a running engine, so the
-\ stored value cannot read as unsealed.
-: BPOLICYSEAL ( -- )
-   POLICY-OPEN,
-   NDICT XREG-RBASE POLICY-NDICT-CELL STR, ;
-
-;package
-
-package ENGINE-EMIT
 \ The hash index's key derivation is the FNV-1a hash of the folded name's
 \ bytes. A two-part name hashes as one stream, so it lands in the bucket of
 \ the same name spelled as one span.
@@ -4030,6 +3949,8 @@ package ENGINE-EMIT
    s" literal" ['] B-LITERAL FPRIM-L
    s" compile," ['] B-COMPILE FPRIM-L
    s" ;" ['] B-END FPRIM-L
+   s" policy-admit" ['] B-POLICY-ADMIT FPRIM-L
+   s" policy-seal" ['] B-POLICY-SEAL FPRIM-L
    s" evaluate-closed" ['] B-EVAL-CLOSED FPRIM
    s" source-file-run" ['] B-SOURCE-FILE-RUN FPRIM ;
 
@@ -4077,8 +3998,6 @@ package ENGINE-EMIT
    s" sha256-blocks" ['] BSHA256BLOCKS FPRIM
    s" copy-forward" ['] BCOPYFORWARD FPRIM-L
    s" page-bytes" ['] BPAGEBYTES FPRIM-L
-   s" policy-admit" ['] BPOLICYADMIT FPRIM
-   s" policy-seal" ['] BPOLICYSEAL FPRIM
    s" epoch-seconds" ['] BEPOCHSECONDS FPRIM-L
    s" epoch-ns" ['] BEPOCHNS FPRIM-L
    s" mono-ns" ['] BMONONS FPRIM

@@ -234,12 +234,6 @@ public
    RAX DBASE-REG at MEM-OFF ASM-SINK ENC-LEA
    RAX DATA-REG off MEM-OFF ASM-SINK ENC-MOV-MR ;
 
-: REGION!, ( n n -- ) {: v:n off:n :}
-   RAX v IMM
-   RCX DBASE-REG off MEM-OFF ASM-SINK ENC-LEA
-   RCX X64KERNEL:WRITE-ALIAS,
-   RAX RCX MEM-AT ASM-SINK ENC-MOV-MR ;
-
 : TEXT!, ( str n -- ) {: s:str off:n :}
    s STR:LEN 0 ?do  s i NAME-CELL off i + CELL!,  CELL +loop ;
 

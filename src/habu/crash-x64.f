@@ -282,14 +282,6 @@ public
    k FAULT-RECORD:NOTE+  PIECE,
    X64ASM:RAX POP,  DEC-LBL X64CODE:CALL, ;
 
-\ A note with the bytes at the pointer register, the length register's count
-\ of them.
-: FAULT-TEXT, ( FAULT-RECORD:record str X64ASM:r64 X64ASM:r64 -- FAULT-RECORD:record )
-   {: k:str p:X64ASM:r64 l:X64ASM:r64 :}
-   p PUSH,  l PUSH,
-   k FAULT-RECORD:NOTE+  PIECE,
-   X64ASM:RDX POP,  X64ASM:RSI POP,  X64ASM:RDI JSON-REG MOV,  PUT-LBL X64CODE:CALL, ;
-
 \ A note with the address in the register, `0x` and 16 hex digits.
 : FAULT-ADDRESS, ( FAULT-RECORD:record str X64ASM:r64 -- FAULT-RECORD:record )
    {: k:str r:X64ASM:r64 :}

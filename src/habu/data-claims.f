@@ -159,13 +159,14 @@ create TAB
    PROVIDED-XT:EVALUATE-CELL          1 cells                 CLAIM PROVIDED-XT-EVALUATE-CELL
    PROVIDED-XT:EVALUATE-CLOSED-CELL   1 cells                 CLAIM PROVIDED-XT-EVALUATE-CLOSED-CELL
    PROVIDED-XT:EVALUATE-RANGE-CELL    1 cells                 CLAIM PROVIDED-XT-EVALUATE-RANGE-CELL
+   PROVIDED-XT:POLICY-ADMIT-CELL      1 cells                 CLAIM PROVIDED-XT-POLICY-ADMIT-CELL
+   PROVIDED-XT:POLICY-SEAL-CELL       1 cells                 CLAIM PROVIDED-XT-POLICY-SEAL-CELL
    PROVIDED-XT:COMPILE-CELL           1 cells                 CLAIM PROVIDED-XT-COMPILE-CELL
    PROVIDED-XT:END-CELL               1 cells                 CLAIM PROVIDED-XT-END-CELL
    PROVIDED-XT:LITERAL-CELL           1 cells                 CLAIM PROVIDED-XT-LITERAL-CELL
    PROVIDED-XT:SAMPLE-CELL            1 cells                 CLAIM PROVIDED-XT-SAMPLE-CELL
    PROVIDED-XT:LIMIT-CELL             1 cells                 CLAIM PROVIDED-XT-LIMIT-CELL
    PROVIDED-XT:REWIND-CELL            1 cells                 CLAIM PROVIDED-XT-REWIND-CELL
-   POLICY-ABI:KEYWORD-CELL            1 cells                 CLAIM POLICY-KEYWORD-CELL
    HALT-UNWIND-CELL                   1 cells                 CLAIM HALT-UNWIND-CELL
    FFI-ABI:START                      FFI-ABI:BYTES           CLAIM FFI-ABI
    TASK-TCB-CELL                      1 cells                 CLAIM TASK-TCB-CELL
@@ -208,7 +209,7 @@ create TAB
    REPLAY-SCOPE:PEND                  1 cells                 CLAIM REPLAY-SCOPE:PEND
    REPLAY-SCOPE:PEND-REC              DREC                    CLAIM REPLAY-SCOPE:PEND-REC
    POLICY-NDICT-CELL                  1 cells                 CLAIM POLICY-NDICT-CELL
-   POLICY-BITS-OFF                    POLICY-BITS-BYTES       CLAIM POLICY-BITS
+   POLICY-ADMITTED-CELL               1 cells                 CLAIM POLICY-ADMITTED-CELL
    POLICY-REQUIRE-CELL                1 cells                 CLAIM POLICY-REQUIRE-CELL
    CLAUSE-CELL                        1 cells                 CLAIM CLAUSE-CELL
    PKG-OUTSIDE-CELL                   1 cells                 CLAIM PKG-OUTSIDE-CELL

@@ -502,15 +502,35 @@ TYPED-VARIABLE REC ^n
    s" call only public words of the packages admitted before the seal" SAY
    EXIT-STATUS:REJECTED REJECTION:STOP ;
 
+\ An admitted wordlist and the one admitted before it. A linked node never
+\ changes and its BLOCK-HEAP block is never freed: a build puts back a saved
+\ copy of the header, whose list must still be whole.
+STRUCTURE admission DERIVE addr
+   FIELD wid n
+   FIELD before ^admission
+;STRUCTURE
+
+HEAP ADMISSIONS admission
+
+CAST: >NEWEST ( ^u8 -- ^^admission )
+
+: NEWEST-ADMISSION ( -- ^^admission )
+   data-base BYTE-VIEW POLICY-ADMITTED-CELL + >NEWEST ;
+
+: ADMITTED? ( n -- bool ) {: wid:n :}
+   NEWEST-ADMISSION @
+   begin dup NULL-PTR <> while
+      dup ADMISSION-WID @ wid = if drop true exit then
+      ADMISSION-BEFORE @
+   repeat
+   drop false ;
+
 : POLICY-CHECK-REC ( str ^n -- ) {: s:str rec:^ :}
    POLICY-NDICT-CELL CELL@ {: seal:n :}
    seal 0= if exit then
    rec XREF-FOUND? 0= if s s POLICY-REJECT then
    rec XREF-NULL - seal XREF-REC-ADDR < if
-      rec XREF-WORDLIST {: wid:n :}
-      wid 0 < wid POLICY-WID-MAX >= or if s s POLICY-REJECT then
-      wid 6 rshift 8 * data-base POLICY-BITS-OFF + + @
-      wid 63 and rshift 1 and 0= if s s POLICY-REJECT then
+      rec XREF-WORDLIST ADMITTED? 0= if s s POLICY-REJECT then
    then
    rec XREF-START 0= if s s POLICY-REJECT then ;
 
@@ -1680,9 +1700,8 @@ private
    s DEF-DISPATCH-KEYWORD? if true exit then
    s DEF-NAME-ONLY-KEYWORDS DEF-IN-TABLE? ;
 
-\ Every engine's policy writer asks this captured interpreter once per package,
-\ before setting its admission bit.
-public
+\ The first public word of wordlist n spelled like a keyword: admitted, it would
+\ mean the keyword in one place and the word in another.
 : POLICY-KEYWORD ( n -- str bool ) {: wid:n :}
    ndict@ 0 ?do
       i XREF-REC {: rec:^ :}
@@ -1695,9 +1714,58 @@ public
    loop
    s" " false ;
 
-: INSTALL-POLICY ( -- )
-   ['] POLICY-KEYWORD data-base POLICY-ABI:KEYWORD-CELL + xt! ;
-private
+\ Opens a record with message m, placed at the top-level token with label l.
+: POLICY-OPEN ( str str -- ) {: m:str l:str :}
+   s" E-POLICY" REJECTION:OPEN  m SAY
+   TOKEN$ REJECTION:AT  l SAY ;
+
+\ Ends the open record and the process: no catch lets a source go on after a
+\ rejected admission or seal.
+: POLICY-END ( str -- )
+   REJECTION:HELP SAY
+   EXIT-STATUS:POLICY REJECTION:END ;
+
+: POLICY-UNSEALED ( str -- ) {: l:str :}
+   POLICY-NDICT-CELL CELL@ 0= if exit then
+   s" the vocabulary is sealed" l POLICY-OPEN
+   s" admit every package before `VOCABULARY:RESTRICT`" POLICY-END ;
+
+: ADMITS$ ( -- str ) s" admits a package" ;
+
+: POLICY-PACKAGE ( str -- n ) {: s:str :}
+   s BOOT:NAMESPACE-WL WL-PROBE {: rec:^ :}
+   rec XREF-FOUND? if rec XREF-PKG-PUBLIC exit then
+   s" no package has the name the program admits" ADMITS$ POLICY-OPEN
+   s" package" REJECTION:NOTE s SAY
+   s" admit a package the program defines" POLICY-END ;
+
+: POLICY-KEYWORD-CHECK ( str n -- ) {: s:str wid:n :}
+   wid POLICY-KEYWORD {: name:str hit:bool :}
+   hit 0= if exit then
+   s" a package publishes a word spelled like a keyword" ADMITS$ POLICY-OPEN
+   s" package" REJECTION:NOTE s SAY
+   s" keyword" REJECTION:NOTE name SAY
+   s" rename the word in that package" POLICY-END ;
+
+: ADMIT ( n -- ) {: wid:n :}
+   wid ADMITTED? if exit then
+   ADMISSIONS-NEW {: node:^ :}
+   wid node ADMISSION-WID !
+   NEWEST-ADMISSION @ node ADMISSION-BEFORE !
+   node NEWEST-ADMISSION ! ;
+
+\ Admits the public words of the package s names to the sealed vocabulary.
+: POLICY-ADMIT ( str -- ) {: s:str :}
+   ADMITS$ POLICY-UNSEALED
+   s POLICY-PACKAGE {: wid:n :}
+   s wid POLICY-KEYWORD-CHECK
+   wid ADMIT ;
+
+\ Seals the dictionary as it stands. The count is never 0 in a running engine,
+\ so it cannot read as unsealed.
+: POLICY-SEAL ( -- )
+   s" seals the vocabulary" POLICY-UNSEALED
+   ndict@ POLICY-NDICT-CELL CELL! ;
 
 \ No definition takes a keyword's name; a sealed design also keeps every
 \ other name the dispatch handles out, before the dictionary's duplicate checks.
@@ -3443,6 +3511,8 @@ public
    ['] EVAL-FRAMED data-base PROVIDED-XT:EVALUATE-CELL + xt!
    ['] EVAL-CLOSED data-base PROVIDED-XT:EVALUATE-CLOSED-CELL + xt!
    ['] EVAL-FRAMED-RANGE data-base PROVIDED-XT:EVALUATE-RANGE-CELL + xt!
+   ['] POLICY-ADMIT data-base PROVIDED-XT:POLICY-ADMIT-CELL + xt!
+   ['] POLICY-SEAL data-base PROVIDED-XT:POLICY-SEAL-CELL + xt!
    ['] COMPILE-RUN data-base PROVIDED-XT:COMPILE-CELL + xt!
    ['] END-RUN data-base PROVIDED-XT:END-CELL + xt!
    ['] LITERAL-RUN data-base PROVIDED-XT:LITERAL-CELL + xt! ;

@@ -1036,7 +1036,8 @@ CAST: TCB>ENTRY ( ^n -- ^tcb-entry )
    \ SCRIPT-ARGV picks the application convention from this cell; a task left
    \ at the region's zero reads the engine's and loses argument 0.
    data-base reg APP-ENTRY:XT-CELL TASK-COPY-CELL
-   data-base reg POLICY-ABI:KEYWORD-CELL TASK-COPY-CELL
+   data-base reg PROVIDED-XT:POLICY-ADMIT-CELL TASK-COPY-CELL
+   data-base reg PROVIDED-XT:POLICY-SEAL-CELL TASK-COPY-CELL
    \ A task starts on its creator's devices; device handles and a code
    \ address need no relocation. It is inside no operation: the guard and
    \ active cell start 0.

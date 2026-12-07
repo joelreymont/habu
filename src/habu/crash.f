@@ -338,18 +338,6 @@ private
       7 10 0 ADDI,  7 digit CBNZ,
    RET, ;
 
-: BAD-TEXT-REGS ( n n -- )
-   {: p:n l:n :}
-   s" E-FAULT-SITE" REJECTION:OPEN
-   s" `FAULT-TEXT,` takes its pointer and length in x3..x7"
-   REJECTION:EMIT-STR
-   s" pointer register" REJECTION:NOTE  p REJECTION:EMIT-N
-   s" length register" REJECTION:NOTE  l REJECTION:EMIT-N
-   REJECTION:HELP
-   s" pass registers among x3..x7, which the record's parts keep"
-   REJECTION:EMIT-STR
-   EXIT-STATUS:REJECTED REJECTION:STOP ;
-
 public
 \ Opens a record with its code and message: sp drops FAULT-FRAME, x14 = its
 \ start, x17 = the JSON flag.
@@ -380,15 +368,6 @@ public
    7 r 0 A64ICODE:ADDI,
    k FAULT-RECORD:NOTE+  PIECE,
    LFAULT-DEC A64ICODE:LABEL@ A64ICODE:BL, ;
-
-\ A note with the bytes at the pointer register, the length register's count of
-\ them. Both are among x3..x7, which the record's parts keep until a note writes
-\ x6 or x7.
-: FAULT-TEXT, ( FAULT-RECORD:record str n n -- FAULT-RECORD:record )
-   {: k:str p:n l:n :}
-   p 3 < p 7 > or  l 3 < or  l 7 > or IF p l BAD-TEXT-REGS THEN
-   k FAULT-RECORD:NOTE+  PIECE,
-   10 p 0 A64ICODE:ADDI,  11 l 0 A64ICODE:ADDI,  9 17 0 A64ICODE:ADDI,  LFAULT-PUT A64ICODE:LABEL@ A64ICODE:BL, ;
 
 \ A note with the address in the register, `0x` and 16 hex digits; the
 \ register is copied first.
