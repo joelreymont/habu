@@ -28,6 +28,7 @@ $A5 constant CANARY
 TYPED-VARIABLE DECODED ^VEC:vector<u8>
 4 BUFFER: EDGES
 256 BUFFER: KEEP                  \ a drawn keep set: 0 or 1 per byte
+256 BUFFER: EVERY                 \ each byte once, in order
 3 constant ESCAPE-WIDTH           \ `%` and two hex digits
 64 constant MOST-PLAIN
 200 constant PROPERTY-CASES
@@ -258,6 +259,41 @@ TYPED-VARIABLE PROPERTY-RUN PROP:config
    s" a%" FRAGMENT-REJECTED
    s" a%G0" FRAGMENT-REJECTED
    s" a%4" FRAGMENT-REJECTED ;
+
+: UNESCAPED$ ( str -- str )
+   DECODED @ 0 VEC:RESIZE
+   DECODED @ URI:UNESCAPE+
+   DECODED @ VEC:BYTES ;
+
+\ Each escape, in either hex case, is its byte, and every other byte, `+` and
+\ a space included, is itself.
+: UNESCAPES ( -- )
+   s" 7%2F0" UNESCAPED$ s" 7/0" T$=
+   s" 1%2510" UNESCAPED$ s" 1%10" T$=
+   s" a+b c" UNESCAPED$ s" a+b c" T$=
+   s" %2f" UNESCAPED$ s" /" T$= ;
+
+\ The text appended to `x`; a rejected text leaves `x` alone.
+: UNESCAPE-REJECTED ( str -- )
+   {: s:str :}
+   DECODED @ 0 VEC:RESIZE
+   s" x" DECODED @ VEC:APPEND
+   [: s DECODED @ URI:UNESCAPE+ ;] E-URI-ESCAPE TTHROWSQ
+   DECODED @ VEC:BYTES s" x" T$= ;
+
+\ A `%` with one digit or a non-hex digit is rejected whole.
+: UNESCAPE-REJECTIONS ( -- )
+   s" %2" UNESCAPE-REJECTED
+   s" %zz" UNESCAPE-REJECTED ;
+
+\ Every byte comes back from its query encoding, which keeps only unreserved
+\ bytes, as it went in.
+: UNESCAPE-TRIP ( -- )
+   256 0 do i EVERY i + c! loop
+   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: v:^ :}
+   EVERY 256 >str v URI:QUERY-ENCODE
+   v VEC:BYTES UNESCAPED$ EVERY 256 >str T$=
+   v VEC:DELETE ;
 
 \ `~` and `/`, which a path keeps, are escaped in a form.
 : FORM-MIXED ( -- )
@@ -655,6 +691,9 @@ TYPED-VARIABLE PROPERTY-RUN PROP:config
    FORM-ALL-OR-NOTHING
    FRAGMENTS
    FRAGMENT-REJECTIONS
+   UNESCAPES
+   UNESCAPE-REJECTIONS
+   UNESCAPE-TRIP
    DOT-SEGMENTS
    RESOLVES
    SAME-ORIGINS

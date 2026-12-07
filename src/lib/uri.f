@@ -225,6 +225,25 @@ $5D constant CLOSE-BRACKET
    {: s:str :}
    0 begin dup s STR:LEN < while s swap FRAGMENT-AT nip repeat drop ;
 
+\ The offset after the byte or `%XX` at that offset; E-URI-ESCAPE for a `%`
+\ without two hex digits after it, which PERCENT-AT answers as itself.
+: PERCENT-STEP ( str n -- n )
+   {: s:str at:n :}
+   s at PERCENT-AT nip {: next:n :}
+   s STR:DATA at + c@ PERCENT =  next at - 1 =  and if E-URI-ESCAPE throw then
+   next ;
+
+: PERCENT-CHECK ( str -- )
+   {: s:str :}
+   0 begin dup s STR:LEN < while s swap PERCENT-STEP repeat drop ;
+
+\ Appends the bytes the text spells, each `%XX` as PERCENT-AT decodes it.
+: PERCENT-DECODED+ ( str ^VEC:vector<u8> -- )
+   {: s:str v:^ :}
+   0 begin dup s STR:LEN < while
+      s swap PERCENT-AT swap v VEC:PUSH c!
+   repeat drop ;
+
 : DOTS? ( n -- bool )
    {: dots:n :}
    dots 1 = dots 2 = or ;
@@ -530,9 +549,16 @@ public
 : FRAGMENT-DECODE+ ( str ^VEC:vector<u8> -- )
    {: s:str v:^ :}
    s FRAGMENT-CHECK
-   0 begin dup s STR:LEN < while
-      s swap PERCENT-AT swap v VEC:PUSH c!
-   repeat drop ;
+   s v PERCENT-DECODED+ ;
+
+\ Appends the bytes the text spells: each `%XX`, in either hex case, as its
+\ byte, every other byte, `+` included, as itself. A `%` without two hex
+\ digits is E-URI-ESCAPE, before a byte is appended. The text must not lie in
+\ the vector: a push may move its block.
+: UNESCAPE+ ( str ^VEC:vector<u8> -- )
+   {: s:str v:^ :}
+   s PERCENT-CHECK
+   s v PERCENT-DECODED+ ;
 
 \ Whether form-encoded text decodes to exactly the name; recurses once per
 \ byte of the name.
