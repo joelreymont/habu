@@ -14,11 +14,13 @@ Problem: a quotation lands in a slot whose type lacks its facts when the keeping
 - A join before the call: `: R ( n [ -- ] -- ) {: a q :} a 5 > if [: ;] else q then {: p :} a 0 > if a 1- [: parse-name drop ;] RECURSE else p KV ! then ;`
 - RECURSE in a quotation that is then run, in place of the direct call: `[: parse-name drop ;] [: RECURSE ;] execute`
 - A loop's back edge: `: USE ( n -- ) [: ;] swap 0 ?do dup KV ! drop [: parse-name drop ;] loop drop ;`
+- The same where the loop runs the carried quotation in place of keeping it, so the definition's own facts are too few.
+- A join that widens the cell's own type, as a value read from a cell is the cell's pointee term itself: `: G ( -- ) KV dup @ FL @ if drop [: parse-name drop ;] then swap ! ;` with FL a TYPED-VARIABLE of bool; `: H ( -- ) KV {: p :} p @ FL @ if drop [: parse-name drop ;] then drop [: parse-name drop ;] p ! ;`; and with `: SAME2 ( a a -- ) 2drop ;`, `: S ( -- ) KV {: p :} p @ [: parse-name drop ;] SAME2 [: parse-name drop ;] p ! ;`. A generic fetch (`: GET ( ^a -- a ) @ ;`) hands out the same term as `@`.
 - A join in an unsigned word: `: EVC ( -- ) s" 1 drop" evaluate-closed ;  : SAME ( a a -- ) 2drop ;  : U dup KV ! [: EVC ;] SAME ;` then `['] EVC U`, which keeps a quotation that renders.
 - A parameter returned through a recursive call, `: P ( [ -- ] n -- [ -- ] ) 0= IF EXIT THEN drop [: parse-name drop ;] 0 recurse ;` or `: P ( [ -- ] n -- [ -- ] ) 0= IF drop [: parse-name drop ;] 1 recurse THEN ;`, then `: USE ( -- ) [: ;] 1 P KV ! ;`
 
 Cause: `QUOT-PAIR` (src/core/checker.f:5792) judges a pair once, where it is met, and a join then writes facts into the term in place. Nothing judges the pair again: `RECUR-CHECK` (:14618) meets only kinds and restrictions, `KEEPS-CHECK` (:23982) judges only `is` installs again at a back edge, and `OWNQ-RESTORE` (:18732) covers only the publishing of a signed word. Whether a word keeps its own parameter is known only at `;`, so the facts handed to each own parameter are judged there.
 
-Acceptance: the load and tools/check.f reject each program with E-MISMATCH, whichever arm comes first; a diag-position case holds each shape; the xt-effect suite passes.
+Acceptance: the load and tools/check.f reject each program with E-MISMATCH, whichever arm comes first; a join gives its result the facts of both sides and changes neither side's own type; a diag-position case holds each shape; the xt-effect suite passes.
 
-Depends: none. Claim: unassigned.
+Depends: habu-give-a-quotation-babb45c0 (its list of kept pairs judged at `;` is where the own-parameter ones go). Claim: unassigned.
