@@ -870,12 +870,13 @@ private
 \ is stored after its cleanup has run, so it arrives after the hint the task
 \ posted on its way out, and a stop waiting for DONE? took its whole bound on a
 \ server with nothing to do (measured: over 800 ms of the 900 ms http-test
-\ bound).
+\ bound). The bound is read anew for each wait, so http-test can end a grace it
+\ set far off.
 : AWAIT-TASKS ( n -- ) {: tasks:n :}
-   STOP-BOUND-MS DEADLINE-AT {: deadline:n :}
+   mono-ns {: began:n :}
    begin
       LEFT-COUNT atomic@ tasks = if exit then
-      deadline TASK:WAIT-UNTIL 0=
+      STOP-BOUND-MS TIME:NS-PER-MS * began + TASK:WAIT-UNTIL 0=
    until ;
 
 

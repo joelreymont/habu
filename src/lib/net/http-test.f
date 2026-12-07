@@ -68,6 +68,12 @@ package HTTP
 : HTTP-TEST:ACCEPTING? ( -- bool ) ACCEPTING @ 0<> ;
 : HTTP-TEST:STOP-GRACE! ( n -- ) STOP-GRACE-MS ! ;
 : HTTP-TEST:STOP-GRACE ( -- n ) STOP-GRACE-MS @ ;
+\ Tasks that have left since START, the listener among them.
+: HTTP-TEST:LEFT ( -- n ) LEFT-COUNT atomic@ ;
+\ Ends the grace of the stop under way, from another task than the stop's.
+: HTTP-TEST:END-GRACE ( -- )
+   0 STOP-GRACE-MS !
+   HINT-STOPPER ;
 \ The calling task's record: a handler or its task's exit cleanup reads it.
 : HTTP-TEST:OWN-LATE-UNTAKEN? ( -- bool ) SELF-CONN LATE-LEFT@ UNTAKEN = ;
 \ Its request's deadline passed, and every body timeout from now on n ms.
@@ -663,17 +669,39 @@ variable EXIT-HANDLE-CODE
    [: TRY-OLD-BODY ;] catch EXIT-HANDLE-CODE ! ;
 
 
-$2710 constant PARK-MS            \ far past every stop bound
 $2710 constant DEFAULT-GRACE-MS   \ a fresh load's stop grace
 $12C constant SHORT-GRACE-MS      \ the grace of a case that waits it out
 
 
-\ A case that waits out the grace shortens it while its server runs.
+\ Only for a stop whose one live connection is the handler it kills: any other
+\ task run late would be killed too.
 : SHORT-GRACE ( -- )
    SHORT-GRACE-MS HTTP-TEST:STOP-GRACE! ;
 
+: FAR-GRACE ( -- )
+   FAR-MS HTTP-TEST:STOP-GRACE! ;
+
 : DEFAULT-GRACE ( -- )
    DEFAULT-GRACE-MS HTTP-TEST:STOP-GRACE! ;
+
+
+: DROP-OPENER-RESULT ( result<n,n> -- )
+   MATCH result
+      ok OF drop E-BOOM throw ENDOF
+      err OF E-TASK-NO-RESULT <> if E-BOOM throw then ENDOF
+   ;MATCH ;
+
+
+\ Stops a server one of whose handlers never answers: the grace ends once every
+\ other task, the listener among them, has left, however late it runs.
+: HELD-STOP ( -- )
+   FAR-GRACE
+   [: [: HTTP-TEST:LEFT HTTP-TEST:TAKEN >= ;] TEST-WAIT:POLL
+      HTTP-TEST:END-GRACE ;]
+   GATE-OPENER TASK:ACTIVATE
+   HTTP:STOP
+   GATE-OPENER TASK:JOIN DROP-OPENER-RESULT
+   DEFAULT-GRACE ;
 
 
 \ Never answers: the task that takes this request is still inside the handler
@@ -684,7 +712,7 @@ $12C constant SHORT-GRACE-MS      \ the grace of a case that waits it out
    asked 0 OLD-REQUEST !
    [: PROBE-EXIT-HANDLE ;] TASK:SELF TASK:AT-EXIT
    1 PARKED !
-   PARK-MS >MS AIO:TIMEOUT AIO:AWAIT
+   FAR-MS >MS AIO:TIMEOUT AIO:AWAIT
    MATCH AIO:outcome
       ready OF drop ENDOF
       timed-out OF ENDOF
@@ -2408,16 +2436,16 @@ variable V6-TARGET
    0 PARKED !
    0 EXIT-HANDLE-CODE !
    1 PROBE-EXIT !
-   SHORT-GRACE
-   LOOPBACK 0 IDLE-MS SERVE-ON
+   LOOPBACK 0 FAR-MS SERVE-ON
    RAW-OPEN {: held:TCP4:connection :}
    held s\" GET /api/park HTTP/1.1\r\nHost: x\r\n\r\n" RAW-SEND
    PARK-AWAIT
-   HTTP:STOP
+   HELD-STOP
    0 PROBE-EXIT !
+   s" a stop kills a held handler, whose exit can no longer read its request" T-LABEL
+   HTTP:KILLED-TASKS 1 T=
    EXIT-HANDLE-CODE @ HTTP:E-HANDLE T=
-   held TCP4:CLOSE DROP-TCP-STATUS
-   DEFAULT-GRACE ;
+   held TCP4:CLOSE DROP-TCP-STATUS ;
 
 
 : LARGE-BODY-CASES ( -- )
@@ -3012,7 +3040,7 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
    0 PARKED !
    ROOT$ HTTP:STATIC-ROOT
    SHORT-GRACE
-   LOOPBACK 0 IDLE-MS SERVE-ON
+   LOOPBACK 0 FAR-MS SERVE-ON
    RAW-OPEN {: held:TCP4:connection :}
    REQ-RESET
    s\" GET /api/park HTTP/1.1\r\nHost: x\r\n\r\n" REQ+
@@ -3027,7 +3055,8 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
    HTTP:KILLED-TASKS 1 T=
    held CLOSED-WITHIN? TTRUE
    held TCP4:CLOSE DROP-TCP-STATUS
-   LOOPBACK 0 IDLE-MS SERVE-ON
+   FAR-GRACE
+   LOOPBACK 0 FAR-MS SERVE-ON
    s\" GET /api/version HTTP/1.0\r\nHost: x\r\n\r\n"
    S\" {\qversion\q:\qHTTP/1.0\q}" RAW-ASK TTRUE
    s" HTTP/1.1 200 OK" BEGINS? TTRUE
@@ -3116,10 +3145,9 @@ variable OPENED
 
 
 \ Peers that send nothing each wait on a task of their own while a handler
-\ never answers; a stop ends them all within its bound and kills the handler.
+\ never answers; a stop ends them all without a kill and kills the handler.
 : HELD-WITH-PEERS-CASE ( -- )
    0 PARKED !
-   SHORT-GRACE
    LOOPBACK 0 FAR-MS SERVE-ON
    RAW-OPEN {: held:TCP4:connection :}
    REQ-RESET
@@ -3129,15 +3157,14 @@ variable OPENED
    s" the listener takes every peer while a handler holds its task" T-LABEL
    OPEN-PEERS
    OPENED @ PEERS T=
-   HTTP:STOP
-   s" a stop with a held handler and idle peers ends within its bound" T-LABEL
+   HELD-STOP
+   s" a stop with a held handler and idle peers kills only the handler" T-LABEL
    HTTP:KILLED-TASKS 1 T=
    s" and every peer reads the end of its stream" T-LABEL
    CLOSED-PEERS PEERS T=
    held CLOSED-WITHIN? TTRUE
    held TCP4:CLOSE DROP-TCP-STATUS
-   DROP-PEERS
-   DEFAULT-GRACE ;
+   DROP-PEERS ;
 
 
 $1000 constant CHUNK-BYTES
@@ -3260,13 +3287,6 @@ TASK:MIN-STACK TASK:TASK FLOOD-TASK
    HTTP:KILLED-TASKS 0 T=
    HTTP:BODY-TIMEOUT 1000 T=
    0 HTTP:BODY-TIMEOUT! ;
-
-
-: DROP-OPENER-RESULT ( result<n,n> -- )
-   MATCH result
-      ok OF drop E-BOOM throw ENDOF
-      err OF E-TASK-NO-RESULT <> if E-BOOM throw then ENDOF
-   ;MATCH ;
 
 
 \ An idle bound past what a deadline's nanoseconds hold still lets STOP wait out
