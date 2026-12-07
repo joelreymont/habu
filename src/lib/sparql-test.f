@@ -427,30 +427,17 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
 \ column.
 : BASE-KEYED ( str str -- ) [: BASE-KEYED-IN ;] ARENA:WITH ;
 
-\ The statement names a HAVING and no key past it, and the document is w.
-: UNKEYED-HAVING ( ^VEC:vector<u8> ^VEC:vector<u8> str str ^ARENA:arena -- )
-   {: sql:^ doc:^ key:str w:str a:^ :}
-   sql $ s"  HAVING " STR:FIND-SUB MATCH option
-      none OF sql $ STR:LEN ENDOF
-      some OF IDX>N ENDOF
-   ;MATCH {: at:n :}
-   at sql $ STR:LEN < TTRUE
-   sql $ STR:DATA at + sql $ STR:LEN at - >str key STR:CONTAINS? TFALSE
-   doc $ w a UNQUOTE $ a false SAME? TTRUE ;
+: FACT-WITHOUT-IN ( str str str ^ARENA:arena -- )
+   {: a:^ :} a FACT-STORE a WITHOUT-ON ;
 
-: FACT-HAVING-IN ( str str str ^ARENA:arena -- )
-   {: q:str key:str w:str a:^ :}
-   q a FACT-STORE a ANSWER-ON key w a UNKEYED-HAVING ;
+\ WITHOUT on FACT-STORE.
+: FACT-WITHOUT ( str str str -- ) [: FACT-WITHOUT-IN ;] ARENA:WITH ;
 
-\ UNKEYED-HAVING of the query on FACT-STORE.
-: FACT-HAVING ( str str str -- ) [: FACT-HAVING-IN ;] ARENA:WITH ;
+: BASE-WITHOUT-IN ( str str str ^ARENA:arena -- )
+   {: a:^ :} a BASE-STORE a WITHOUT-ON ;
 
-: BASE-HAVING-IN ( str str str ^ARENA:arena -- )
-   {: q:str key:str w:str a:^ :}
-   q a BASE-STORE a ANSWER-ON key w a UNKEYED-HAVING ;
-
-\ UNKEYED-HAVING of the query on BASE-STORE.
-: BASE-HAVING ( str str str -- ) [: BASE-HAVING-IN ;] ARENA:WITH ;
+\ WITHOUT on BASE-STORE.
+: BASE-WITHOUT ( str str str -- ) [: BASE-WITHOUT-IN ;] ARENA:WITH ;
 
 : FACT-RESTRICTED-IN ( str str ^ARENA:arena -- )
    {: q:str w:str a:^ :}
@@ -1056,7 +1043,7 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" SELECT ?b (COUNT(*) AS ?n) WHERE { ?s t:85 ?b } GROUP BY ?b HAVING(?b = 'sap')"
    s" bid"
    s" {'head':{'vars':['b','n']},'results':{'bindings':[{'b':{'type':'literal','value':'sap'},'n':{'type':'literal','value':'2','datatype':'http://www.w3.org/2001/XMLSchema#integer'}}]}}"
-   BASE-HAVING ;
+   BASE-WITHOUT ;
 
 \ t:70's triples, the only ones of t:70 or t:72.
 : FACTS-70 ( -- str )
@@ -1087,7 +1074,7 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" SELECT ?p (COUNT(*) AS ?n) WHERE { ?s ?p ?o } GROUP BY ?p HAVING(?p = t:70)"
    s" pid"
    s" {'head':{'vars':['p','n']},'results':{'bindings':[{'p':{'type':'uri','value':'urn:test:70'},'n':{'type':'literal','value':'2','datatype':'http://www.w3.org/2001/XMLSchema#integer'}}]}}"
-   FACT-HAVING ;
+   FACT-WITHOUT ;
 
 \ ?o's ?p, unbound for ?o 41, NOT IN (t:70, t:99), t:99 keyed by no row,
 \ and != t:71.
@@ -1813,7 +1800,7 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" {'head':{'vars':['l']},'results':{'bindings':[{'l':{'type':'literal','value':'Lathe'}}]}}"
    ON-NODES
    s" SELECT ?k (COUNT(*) AS ?n) WHERE { ?s a ?k } GROUP BY ?k HAVING(?k = t:10)"
-   s" t1.kind = sparql_test.id(" 1
+   s" t2.v1 = sparql_test.id(" 1
    s" {'head':{'vars':['k','n']},'results':{'bindings':[{'k':{'type':'uri','value':'urn:test:10'},'n':{'type':'literal','value':'2','datatype':'http://www.w3.org/2001/XMLSchema#integer'}}]}}"
    ON-NODES
    \ Dropping a repeated key, or merging calls that differ only in DISTINCT or
@@ -2381,6 +2368,38 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" sparql.ucase(" 1
    s" {'head':{'vars':['n']},'results':{'bindings':[{'n':{'type':'literal','value':'2','datatype':'http://www.w3.org/2001/XMLSchema#integer'}}]}}"
    TIMES ;
+
+\ An EXISTS in HAVING reads a group key that is an expression's value;
+\ DISTINCT keeps the first query's sources from grouping each on its own.
+: EXISTS-KEYS ( -- )
+   s" SELECT ?k (COUNT(DISTINCT ?s) AS ?n) WHERE { ?s rdfs:label ?l } GROUP BY (SUBSTR(?l, 1, 1) AS ?k) HAVING (EXISTS { ?z rdfs:label ?k })"
+   s" {'head':{'vars':['k','n']},'results':{'bindings':[{'k':{'type':'literal','value':'B'},'n':{'type':'literal','value':'2','datatype':'http://www.w3.org/2001/XMLSchema#integer'}},{'k':{'type':'literal','value':'b'},'n':{'type':'literal','value':'1','datatype':'http://www.w3.org/2001/XMLSchema#integer'}},{'k':{'type':'literal','value':'a'},'n':{'type':'literal','value':'1','datatype':'http://www.w3.org/2001/XMLSchema#integer'}},{'k':{'type':'literal','value':'é'},'n':{'type':'literal','value':'1','datatype':'http://www.w3.org/2001/XMLSchema#integer'}}]}}"
+   EXPECT
+   s" SELECT ?k (COUNT(?s) AS ?n) WHERE { ?s rdfs:label ?l OPTIONAL { ?s t:20 ?o } BIND(COALESCE(?o, ?s) AS ?k) } GROUP BY ?k HAVING (EXISTS { ?z t:20 ?k })"
+   s" {'head':{'vars':['k','n']},'results':{'bindings':[{'k':{'type':'uri','value':'urn:test:1'},'n':{'type':'literal','value':'2','datatype':'http://www.w3.org/2001/XMLSchema#integer'}},{'k':{'type':'uri','value':'urn:test:2'},'n':{'type':'literal','value':'2','datatype':'http://www.w3.org/2001/XMLSchema#integer'}}]}}"
+   EXPECT ;
+
+\ q's sub-select, closed by a VALUES of t 40 times, gives all 40 rows or none.
+: ALL-OR-NONE-IN ( str str ^ARENA:arena -- )
+   {: q:str t:str a:^ :}
+   a TEXT-VEC {: v:^ :}
+   s" SELECT (?c IN (0, 40) AS ?all) WHERE { { SELECT (COUNT(*) AS ?c) WHERE { { "
+   v VEC:APPEND q v VEC:APPEND s"  { " v VEC:APPEND
+   40 0 ?do t v VEC:APPEND s"  " v VEC:APPEND loop
+   s" } } } } }" v VEC:APPEND
+   v $
+   s" {'head':{'vars':['all']},'results':{'bindings':[{'all':{'type':'literal','value':'true','datatype':'http://www.w3.org/2001/XMLSchema#boolean'}}]}}"
+   a false EXPECT-IN ;
+
+: ALL-OR-NONE ( str str -- ) [: ALL-OR-NONE-IN ;] ARENA:WITH ;
+
+\ A volatile HAVING or FILTER is tested once per solution, before a trailing
+\ VALUES joins it.
+: VOLATILE-VALUES ( -- )
+   s" SELECT ?k (COUNT(*) AS ?n) WHERE { ?s t:20 ?k } GROUP BY ?k HAVING(RAND() < 0.5) VALUES ?k"
+   s" t:1" ALL-OR-NONE
+   s" SELECT ?s WHERE { ?s t:30 ?w FILTER(RAND() < 0.5) } VALUES ?s"
+   s" t:1" ALL-OR-NONE ;
 
 : +N ( ^VEC:vector<u8> str n -- )
    {: q:^ t:str n:n :} t q VEC:APPEND n FMT:INT$ q VEC:APPEND ;
@@ -5502,8 +5521,8 @@ TYPED-VARIABLE DRAWS PROP:config
    BRANCH-GROUPING
    UNHASHED-GROUPS ORDERS DISTINCTS
    STAR-COUNTS SUBQUERIES
-   BINDS GROWTHS SHARES BUILT-ONCE CHAINS LEVELS UUIDS VOLATILE-BINDS VOLATILE-CHOICE FENCES
-   EARLY-EXISTS
+   BINDS GROWTHS SHARES BUILT-ONCE EXISTS-KEYS CHAINS LEVELS UUIDS
+   VOLATILE-BINDS VOLATILE-VALUES VOLATILE-CHOICE FENCES EARLY-EXISTS
    DATA-BLOCKS RESTRICTING-VALUES PATHS NODE-READS NODE-LISTS CTE-COLUMNS
    TYPE-CARRIES GUARDED-COLS
    REWRITES UNBALANCED ;

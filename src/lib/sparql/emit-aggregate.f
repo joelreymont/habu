@@ -3,7 +3,9 @@
 \
 \ A query that GROUP BY or an aggregate groups reads its groups, a derived
 \ table grouped on its keys' anchors, native where native, whose columns
-\ hold the aggregates and whose HAVING holds its conditions. An
+\ hold the keys and the aggregates. HAVING's conditions read those columns
+\ in the WHERE above: inside the grouped SELECT, PostgreSQL lets an EXISTS's
+\ sub-select read a grouped column, never a grouped expression. An
 \ aggregate is a value its readers take in its shape where the store has
 \ one: COUNT a numeric count in the number root; MIN and MAX without
 \ DISTINCT of a variable bound always to a column of a numeric shape
@@ -665,10 +667,10 @@ private
    plan alias RENAME-AGGREGATES ;
 
 \ Appends `SELECT` g's columns and the aggregates `FROM` r, grouped by
-\ keys and kept by having.
+\ keys; without one, no solution is one group, or none where some is true.
 : +GROUPED-SELECT ( ^plan ^rel ^relation ^relation
-      ^rel ^clause -- )
-   {: plan out:^ r:^ g:^ keys:^ having:^ :}
+      ^rel bool -- )
+   {: plan out:^ r:^ g:^ keys:^ some:bool :}
    g RELATION-BINDINGS @ {: gs:^ :}
    out s" SELECT" +SQL
    gs VEC:COUNT 0 ?do
@@ -677,9 +679,8 @@ private
    loop
    plan out gs VEC:COUNT 0<> +AGGREGATE-COLUMNS
    plan out r +FROM-WHERE
-   keys EMPTY? 0= if out s"  GROUP BY " +TEXT out keys +REL then
-   having CLAUSE-EMPTY? if exit then
-   out s"  HAVING " +TEXT plan out having +CLAUSE ;
+   keys EMPTY? 0= if out s"  GROUP BY " +TEXT out keys +REL exit then
+   some if out s"  HAVING count(*)>0" +TEXT then ;
 
 \ Closes the derived table in from under a new alias, whose columns then
 \ bind g's variables and hold the aggregates.
@@ -688,14 +689,6 @@ private
    plan NEXT-ALIAS {: alias:str :}
    from s" ) AS " +TEXT from alias +TEXT
    plan alias g RENAME ;
-
-\ g's FROM item: the grouped SELECT of g's keys and the aggregates over r.
-: GROUPS-FROM ( ^plan ^relation ^relation ^rel
-      ^clause -- )
-   {: plan r:^ g:^ keys:^ having:^ :}
-   g RELATION-FROM @ {: from:^ :}
-   from s" (" +TEXT plan from r g keys having +GROUPED-SELECT
-   plan from g CLOSE-GROUPS ;
 
 : +KEY-COLUMNS ( ^plan ^rel ^relation -- )
    {: plan keys:^ g:^ :}
@@ -850,16 +843,14 @@ private
    plan query s names +FIRST-COLUMNS
    plan s names DERIVED ;
 
-\ g's FROM item over r, with HAVING. A GROUP BY that leaves no key still
-\ answers no group for no solution.
+\ g's FROM item over r. A GROUP BY that leaves no key still answers no
+\ group for no solution.
 : GROUPS-OF ( ^plan n ^relation ^relation ^rel -- )
    {: plan query:n r:^ g:^ keys:^ :}
-   plan NEW-CLAUSE {: having:^ :}
-   plan query g having HAVING-SQL
    plan keys g +KEY-COLUMNS
-   plan TREE query GROUP-BY-NODE 0<> keys EMPTY? and if
-      plan having plan TEXTS s" count(*)>0" TEXT-REL +CONDITION
-   then
-   plan r g keys having GROUPS-FROM ;
+   g RELATION-FROM @ {: from:^ :}
+   from s" (" +TEXT
+   plan from r g keys plan TREE query GROUP-BY-NODE 0<> +GROUPED-SELECT
+   plan from g CLOSE-GROUPS ;
 
 ;package

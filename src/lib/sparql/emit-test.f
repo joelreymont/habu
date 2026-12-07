@@ -3703,7 +3703,7 @@ HEAVY-SLICE-READ
    one al PAIR-SQL s" AND md5(t4.v3) = md5(t.txt($1))" STR:COUNT-SUB 1 T=
    s" a group key keeps its column's digest" T-LABEL
    s\" SELECT ?o (COUNT(*) AS ?n) WHERE { ?s <urn:a> ?o } GROUP BY ?o HAVING(?o = \"x\")"
-   one al PAIR-SQL s" AND md5(t1.o) = md5(t.txt($2))" STR:COUNT-SUB 1 T=
+   one al PAIR-SQL s" AND md5(t2.v1) = md5(t.txt($2))" STR:COUNT-SUB 1 T=
    s\" SELECT ?o WHERE { { SELECT ?o (COUNT(*) AS ?n) WHERE { ?s <urn:a> ?o } GROUP BY ?o } FILTER(?o = \"x\") }"
    one al PAIR-SQL s" AND md5(t4.v3) = md5(t.txt($1))" STR:COUNT-SUB 1 T=
    s" a value merged over a source without a digest has none" T-LABEL
@@ -4261,8 +4261,7 @@ HEAVY-SLICE-READ
    s" HAVING and ORDER BY read COUNT natively" T-LABEL
    s" SELECT ?s (COUNT(?x) AS ?c) WHERE { ?s <urn:w> ?x } GROUP BY ?s HAVING(COUNT(?x) > 1) ORDER BY ?c"
    TYPED-STORE al PAIR-SQL {: read:str :}
-   read s" HAVING (count(t1.o)::numeric > sparql.numeric($2))" STR:COUNT-SUB
-   1 T=
+   read s" WHERE (t2.a0 > sparql.numeric($2))" STR:COUNT-SUB 1 T=
    read s" ORDER BY (t2.a0)" STR:COUNT-SUB 2 T=
    s" COUNT read as a term is its out" T-LABEL
    s" SELECT ?s (COUNT(?x) + 1 AS ?c) WHERE { ?s <urn:w> ?x } GROUP BY ?s"

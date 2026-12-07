@@ -150,7 +150,7 @@ STRUCTURE digests DERIVE addr
 \ digest: sql's REL-HASH, or OWN-DIGEST's for one equal to no other.
 STRUCTURE condition DERIVE addr FIELD sql ^rel  FIELD digest n ;STRUCTURE
 
-\ A WHERE, ON or HAVING.
+\ A WHERE or ON.
 STRUCTURE clause DERIVE addr
    FIELD conditions ^VEC:vector<condition>  \ oldest first
    FIELD index digests  \ its conditions'
@@ -594,7 +594,7 @@ STRUCTURE plan DERIVE addr
 
 defer SQL-EXPRESSION ( ^plan n -- )
 \ The expression as an SQL condition: true where its effective boolean value
-\ is, else false or NULL, which a WHERE, ON or HAVING drops alike.
+\ is, else false or NULL, which a WHERE or ON drops alike.
 defer SQL-TEST ( ^plan n -- )
 \ The expression's form in the scope, in the work arena. It writes nothing.
 defer FORM-OF ( ^plan n -- ^form )

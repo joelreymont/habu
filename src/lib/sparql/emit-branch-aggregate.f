@@ -19,19 +19,18 @@
 \ aggregate, sources of different `from`s giving one `rows` F read F as one
 \ FROM item where they share its scan. Else, where a GROUP BY variable binds
 \ each branch always to a term no other branch binds it to, each group lies
-\ in one branch: the branches' groups are the groups, and a WHERE over them
-\ holds the conditions. Else, where every aggregate is COUNT, MIN, MAX or
-\ SAMPLE without DISTINCT and every GROUP BY key binds a variable, the
-\ branches' partial groups regroup: COUNT sums its counts, 0 for none; MIN
-\ and MAX take the first of their partials in ORDER BY's order, which an
-\ unbound leads as in the whole, or where the union's column is native the
-\ min or max of their native partials, and SAMPLE any bound one; a branch
-\ with no solution keeps no partial. SUM and AVG add doubles one by one, so
-\ regrouping changes their answer, and DISTINCT meets across branches: those
-\ group the whole union. A partial grouped on a keyed slot whose key has a
-\ `lookup` groups on the key column and reads the slot's value from the
-\ lookup once per group; keys of one value regroup. A union that would
-\ split, or a query grouped whole, regroups such partials instead.
+\ in one branch: the branches' groups are the groups. Else, where every
+\ aggregate is COUNT, MIN, MAX or SAMPLE without DISTINCT and every GROUP BY
+\ key binds a variable, the branches' partial groups regroup: COUNT sums its
+\ counts, 0 for none; MIN and MAX take the first of their partials in ORDER
+\ BY's order, which an unbound leads as in the whole, or where the union's
+\ column is native the min or max of their native partials, and SAMPLE any
+\ bound one; a branch with no solution keeps no partial. SUM and AVG add
+\ doubles one by one, so regrouping changes their answer, and DISTINCT meets
+\ across branches: those group the whole union. A partial grouped on a keyed
+\ slot whose key has a `lookup` groups on the key column and reads the slot's
+\ value from the lookup once per group; keys of one value regroup. A union
+\ that would split, or a query grouped whole, regroups such partials instead.
 
 require src/lib/map.f
 require src/lib/hashmap.f
@@ -51,10 +50,12 @@ require src/lib/sparql/emit-binding.f
 require src/lib/sparql/emit-candidate.f
 require src/lib/sparql/emit-triple.f
 require src/lib/sparql/emit-table.f
+require src/lib/sparql/emit-filter.f
 require src/lib/sparql/emit-union.f
 require src/lib/sparql/emit-item.f
 require src/lib/sparql/emit-reads.f
 require src/lib/sparql/emit-arms.f
+require src/lib/sparql/emit-alias.f
 require src/lib/sparql/emit-fold.f
 require src/lib/sparql/emit-aggregate.f
 
@@ -190,11 +191,7 @@ STRUCTURE keyed DERIVE addr
    constant plan PLAN-AGGREGATES @ VEC:COUNT 0= and if
       plan from u gb +PROBE exit
    then
-   plan NEW-CLAUSE {: having:^ :}
-   keys EMPTY? if
-      plan having plan TEXTS s" count(*)>0" TEXT-REL +CONDITION
-   then
-   plan from u gb keys having +GROUPED-SELECT ;
+   plan from u gb keys true +GROUPED-SELECT ;
 
 \ Appends branch b's groups, b as the union of r's columns presents it.
 : +GROUPED-BRANCH ( ^plan n ^rel ^relation ^relation bool bool -- )
@@ -972,7 +969,7 @@ STRUCTURE grouping DERIVE addr
       COMBINED-SQL a AGGREGATE-SQL !
    loop ;
 
-\ The groups of r's branches b, each grouped on its own, HAVING over them.
+\ The groups of r's branches b, each grouped on its own.
 : SPLIT ( ^plan n ^relation ^branches -- ^relation )
    {: plan query:n r:^ b:^ :}
    plan NEW-RELATION {: g:^ :}
@@ -980,8 +977,7 @@ STRUCTURE grouping DERIVE addr
    plan query r AGGREGATES
    g RELATION-FROM @ {: from:^ :}
    plan query from r b false NULL-PTR +BRANCHES
-   plan from g CLOSE-GROUPS
-   plan query g g RELATION-WHERE @ HAVING-SQL g ;
+   plan from g CLOSE-GROUPS g ;
 
 \ The groups of the partial groups of r's branches b, combined; given ks,
 \ the partials are +SCANS of ks.
@@ -1158,14 +1154,18 @@ STRUCTURE grouping DERIVE addr
    plan items 0 1 s JOIN-STEP ;
 
 \ The solutions SELECT and ASK read: the groups if the query groups, else r's
-\ solutions that HAVING keeps, joined with the trailing VALUES.
+\ solutions, those HAVING keeps, joined with the trailing VALUES.
 : GROUPS ( ^plan n ^relation -- ^relation )
    {: plan query:n r:^ :}
    plan TREE {: state :}
-   plan query GROUPS? if
-      plan query r GROUPED
-   else plan query r r RELATION-WHERE @ HAVING-SQL r then {: s:^ :}
+   plan query GROUPS? if plan query r GROUPED else r then {: s:^ :}
+   plan query s s RELATION-WHERE @ HAVING-SQL
    state query QUERY-VALUES@ {: data:n :}
-   data 0<> if plan s data JOIN-VALUES then s ;
+   data 0= if s exit then
+   \ In the join's WHERE, PostgreSQL tests a volatile condition per joined row.
+   state query VOLATILE? s RELATION-WHERE @ CLAUSE-EMPTY? 0= and if
+      plan s plan s true CTE-TABLE true +TABLED
+   then
+   plan s data JOIN-VALUES s ;
 
 ;package
