@@ -315,7 +315,9 @@ PATH-CAP 1 + BUFFER: AT-BUF
    s" allow-root-scope-nested" HARNESS!
    s" " 0 ROOT$ s" `test/policy/confined/value.f` lies outside the source root" S\" 70\n0\n0\n\n" SAYS
    s" allow-root-scope-seal" HARNESS!
-   s" " 0 s" error[E-POLICY]: the source policy is already sealed" s" test/policy/allow-root-scope-seal.f:14:" S\" 70\n70\n70\n70\n\n" SAYS ;
+   s" " 0 s" error[E-POLICY]: the source policy is already sealed" s" test/policy/allow-root-scope-seal.f:14:" S\" 70\n70\n70\n70\n\n" SAYS
+   s" allow-task-root" HARNESS!
+   s" " 0 s" error[E-POLICY]: the source policy is already sealed" S\" already sealed\n  = help: call `POLICY-ROOT` before" S\" 70\n0\n" SAYS ;
 
 \ A sealed design names a type the host's admitted package declares, in a
 \ stack effect and a typed local, with no require, as it calls its words.

@@ -774,7 +774,10 @@ public
 : KEPT-LINE ( ^u8 -- str )
    LINES-NEWEST @ CHAIN-LINE ;
 private
+\ Whether buffer b holds the token t whole; an empty t at its end is held. A
+\ null b, as on a task, which reads no source, holds nothing, a null t included.
 : HOLDS? ( str str -- bool ) {: b:str t:str :}
+   b STR:DATA NULL-PTR = IF 0 0= 0= EXIT THEN
    t STR:DATA b STR:DATA - {: at:n :}
    at 0 >=  at t STR:LEN + b STR:LEN <= and ;
 \ The kept line holding the token t tu whole, else a zero-length string.
@@ -786,8 +789,7 @@ public
 \ Whether the engine reads file text: an `evaluate` of a slice of the open file
 \ does, of any other string does not.
 : FILE-BUFFER? ( -- bool )
-   OWNED$ {: o:str :}
-   o STR:DATA NULL-PTR <>  o INPUT$ HOLDS?  and ;
+   OWNED$ INPUT$ HOLDS? ;
 private
 \ Whether the armed source holds the n bytes at p: its map's text, outside a
 \ run it does not copy, else its own bytes.
