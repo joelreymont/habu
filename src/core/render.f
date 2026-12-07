@@ -2714,7 +2714,7 @@ PTR-VARIABLE HOLDER-FIRST
    cn 1 <>  ci 0 =  or  ci t STR:LEN 1 - =  or IF t RES-FALSE EXIT THEN
    t STR:DATA ci >str {: h:str :}
    t STR:DATA ci + 1 +  t STR:LEN ci - 1 - >str {: w:str :}
-   h PART-ROW NULL-PTR = IF h RES-FALSE EXIT THEN
+   h PART-RECORD NULL-PTR = IF h RES-FALSE EXIT THEN
    h BOOT:NAMESPACE-WL CHECKER-RESOLVE:WL-PROBE {: rec:^ :}
    rec NULL-PTR = IF h RES-FALSE EXIT THEN
    rec @ {: wid:n :}

@@ -212,7 +212,7 @@ EXPORT CHECK:CT-NAME$
 EXPORT CHECK:CTL-STATABLE
 EXPORT CHECK:CTOR-EXTEND?-XT
 EXPORT CHECK:CTOR-OWNER-XT
-EXPORT CHECK:CTOR-ROW?-XT
+EXPORT CHECK:CTOR-SYM?-XT
 EXPORT CHECK:CTOR-WORD?-XT
 EXPORT CHECK:CW-MEMBER-OFFSET
 EXPORT CHECK:CW-MEMBER-SPAN
@@ -1066,13 +1066,13 @@ PTR-VARIABLE TF-CW-HEAD-A   variable TF-CW-HEAD-U   \ the split head, resolved
    TFAM-CTOR-OWNER {: p:str n:str owned:bool :} owned ;
 
 EXPORT CHECKER-RESOLVE:CK-REC-NAME$
-EXPORT CHECKER-RESOLVE:HEAD-ROW
+EXPORT CHECKER-RESOLVE:HEAD-RECORD
 
 \ The package a qualifier's head names here, as a word's qualifier does: the
 \ open package's part first, then a top-level package; a head no record holds
 \ stays as given.
 : TFQ-HEAD$ ( str -- str ) {: s:str :}
-   s HEAD-ROW {: rec:^ :}
+   s HEAD-RECORD {: rec:^ :}
    rec NULL-PTR = IF s EXIT THEN
    rec CK-REC-NAME$ ;
 
@@ -4816,7 +4816,7 @@ EXPORT CHECK:OK
    [: TFAM-PK@ PK-REGION = ;] is TFAM-REGION-SLOT-XT
    [: 2dup TFAM-PK@ PK-TYPE = >r TFAM-WIDTH-SLOT? 0= r> and ;] is TFAM-TYPE-SLOT-XT
    [: TFAM-STORE-SLOT? ;] is TFAM-STORE-SLOT-XT   \ which argument slots reach storage: a pair of one demands both sides
-   [: SUMV-FROM-CTOR-SYM nip ;] is CTOR-ROW?-XT ;   \ a generated constructor moves exactly its payload (checker.f LIN-EFF-PASS)
+   [: SUMV-FROM-CTOR-SYM nip ;] is CTOR-SYM?-XT ;   \ a generated constructor moves exactly its payload (checker.f LIN-EFF-PASS)
 TFAM-HOOK-INSTALL
 
 ;package

@@ -314,7 +314,7 @@ names: XREF-FIND
 
 package XREF
 private
-EXPORT CHECKER-RESOLVE:HEAD-ROW
+EXPORT CHECKER-RESOLVE:HEAD-RECORD
 
 \ A qualified head resolves as the checker's does, a part of the open package
 \ first, so `undefine` finds the word the checker's guard then judges.
@@ -322,7 +322,7 @@ EXPORT CHECKER-RESOLVE:HEAD-ROW
    s XREF-QUAL-INDEX {: q:n :}
    q -2 = if -1 exit then
    q 0 < if s XREF-FIND-CURRENT-INDEX exit then
-   s STR:DATA q >str HEAD-ROW {: ns:^ :}
+   s STR:DATA q >str HEAD-RECORD {: ns:^ :}
    ns XREF-FOUND? 0= if -1 exit then
    s STR:DATA q 1 + ZPTR+  s STR:LEN q - 1- >str  ns XREF-PKG-PUBLIC  XREF-FIND-WL-INDEX ;
 ;package
@@ -465,7 +465,7 @@ public
 package GENERATED-DECL-NAME-PREFLIGHT
 
 private
-EXPORT CHECKER-RESOLVE:HEAD-ROW
+EXPORT CHECKER-RESOLVE:HEAD-RECORD
 EXPORT CHECKER-RESOLVE:SOURCE-SEALED?
 EXPORT TYPE-DECL:TDECL-THROW-AT
 
@@ -478,7 +478,7 @@ EXPORT TYPE-DECL:TDECL-THROW-AT
 : CHECK ( str -- ) {: s:str :}
    s XREF-QUAL-INDEX {: q:n :}
    q 0 < IF get-current XREF:SEALED-TARGET? IF s SEALED-STOP THEN EXIT THEN
-   s STR:DATA q >str HEAD-ROW {: ns:^ :}
+   s STR:DATA q >str HEAD-RECORD {: ns:^ :}
    ns XREF-FOUND? IF ns XREF-NAME$ ELSE s STR:DATA q >str THEN SOURCE-SEALED? IF s SEALED-STOP THEN
    ns XREF-FOUND? IF ns XREF-PKG-PUBLIC ELSE 0 THEN XREF:SEALED-TARGET? IF s SEALED-STOP THEN ;
 

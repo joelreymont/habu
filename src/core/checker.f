@@ -507,13 +507,13 @@
 \ Name binding: one lookup binds a name, and it is the engine's. `scope-find`
 \ runs what the compiler's call site runs, so the checker certifies the record
 \ the compiler calls; the checker only answers which of its symbols that record
-\ is (the wordlist names the scope, the tail names the row). A record with no
+\ is (the wordlist names the scope, the tail names the record). A record with no
 \ checker symbol is not certifiable: 0, and E-UNDEFINED at the call site. A
 \ token binds the record the lookup binds, a definition recorded and not yet
 \ published (CK-PENDING-SYM), or a keyword's axiom (CK-AXIOM-SYM). Other
 \ symbols with no engine record (a name only the source pre-verifier
 \ registered) bind nowhere, bare or qualified. An owner-private
-\ primitive row binds only as the owner's view of the engine's global record,
+\ primitive record binds only as the owner's view of the engine's global record,
 \ which the engine holds once (CK-REC-BIND). The engine finds a bare name in
 \ the open package whatever current is, so the binding asks PKG-LIVE-XT for
 \ the open package.
@@ -534,11 +534,11 @@
 \ answer for text it has not compiled, and every exit closes the overlay.
 \
 \ Candidate scopes: a candidate scope (CHECKER-CANDIDATE-SCOPE-START) checks
-\ definitions published together after it closes or not at all, and a row may
+\ definitions published together after it closes or not at all, and a definition may
 \ call an earlier one (a product's derived HASH calls its UNMAKE). While one
 \ is open, a symbol whose newest record lies past the outermost scope's floor,
 \ with nothing published since, is pending (CK-SCOPE-PENDING?). A scope's
-\ close rewinds its records, so a row pends only in its scope and those nested
+\ close rewinds its records, so a record pends only in its scope and those nested
 \ in it. Nothing inside a candidate scope writes the live window.
 \
 \ The lookup under a binding horizon: in a reconstruction the engine's lookup
@@ -568,20 +568,20 @@
 \
 \ Native multi-error recovery: under a hook the native compiler abandons a
 \ rejected definition instead of publishing it, so in a multi-error run the
-\ engine's lookup cannot see the recovery row (RECOVERY-ROW?) of a word a
-\ later definition calls; on x86-64 every definition is native. A recovery row
+\ engine's lookup cannot see the recovery record (RECOVERY-RECORD?) of a word a
+\ later definition calls; on x86-64 every definition is native. A recovery record
 \ is sound only while a body is checked or compiled: the native compiler
 \ withholds publication of any body that used one. In the compile window the
 \ compiler asks only about the definition and the words its body names; a
 \ body name binds what the walk bound, so its use already withheld the
-\ definition. The definition's own name binds its own recovery row, which
+\ definition. The definition's own name binds its own recovery record, which
 \ opens no pending window. A top-level step runs what it binds, and EXPORT
 \ publishes it, at once. So only under MULTI-ERR? inside a body's walk
-\ (BODY-WALK) or the compile window does a recovery row bind ahead of the
+\ (BODY-WALK) or the compile window does a recovery record bind ahead of the
 \ lookup's record (RECOVERY-BIND), in the engine's search order: the open
 \ package's private then public wordlist, inside a part its package's private
 \ then public one, the globals, then the used publics in import order. A
-\ qualified name asks its package's public row, and the global row when that
+\ qualified name asks its package's public record, and the global record when that
 \ package is open. A hookless compile finds a rejected definition by this bind.
 \
 \ Rendering marks: a top-level statement that calls a CTL-RENDERS word defines
@@ -1964,7 +1964,7 @@ defer TFAM-CON-LIN-XT ( n -- bool )                     \ family schemas contain
 defer TFAM-MEMBERS-XT ( n -- n )                        \ layout term -> row of its field and variant payload types, instantiated over its args
 defer TFAM-LIN-N-XT ( n -- n )                         \ instantiated owning schema's linear capability count
 defer TFAM-MAY-LIN-XT ( n -- bool )                    \ possible ownership in an open schema
-defer CTOR-ROW?-XT ( n -- bool )                       \ symbol is a generated constructor row (sum variant, product make/unmake)
+defer CTOR-SYM?-XT ( n -- bool )                       \ symbol is a generated constructor (sum variant, product make/unmake)
 variable FIELD-FAM   -1 FIELD-FAM !              \ reserved family-id of the internal `field` ctor
 variable LOAN-FIELD-FAM -1 LOAN-FIELD-FAM !
 variable C2-READ-FAM   -1 C2-READ-FAM ! \ reserved bounded shared-view family
@@ -2029,8 +2029,8 @@ DEFAULT
 : PUBLISH ( n bool -- ) PUBLISH-XT ;
 
 \ A run may borrow failed declarations for diagnostics, never for executable
-\ authority. The store's real rewind also moves this floor: all rows it removes
-\ are gone, and a replacement row must not inherit an earlier run's tag.
+\ authority. The store's real rewind also moves this floor: all records it removes
+\ are gone, and a replacement record must not inherit an earlier run's tag.
 : RECOVERY-START ( n -- ) RECOVERY-FLOOR ! ;
 : RECOVERY-REWIND ( n -- ) RECOVERY-FLOOR @ min RECOVERY-FLOOR ! ;
 : RECOVERY-NEW? ( n -- bool ) RECOVERY-FLOOR @ >= ;
@@ -2083,9 +2083,9 @@ package CHECK
 EXPORT BOOT:data-base
 EXPORT ARENA-PAGES:DATA-OFF
 
-\ Import row storage is shared by the live compiler and the verifier window.
-\ Row n holds slot n's folded package name: its offset in SYM-STR, then its
-\ length. A savepoint keeps the rows with their count (CK-USE-SAVE).
+\ Import storage is shared by the live compiler and the verifier window.
+\ Entry n holds slot n's folded package name: its offset in SYM-STR, then its
+\ length. A savepoint keeps the entries with their count (CK-USE-SAVE).
 create CK-USE-NAMES USE-MAX 2 * cells allot
 CELL USE-MAX 2 * cells + constant CK-USE-SNAP-BYTES
 
@@ -2411,7 +2411,7 @@ variable WRITE-WINDOW   0 WRITE-WINDOW !   \ 0 shut, else the code a write throw
    WRITE-WINDOW @ {: code:n :}
    code 0 <> IF code throw THEN ;
 
-\ Sealed as CHECKER-RETRACT-ROWS is: from top level it would open or shut the
+\ Sealed as CHECKER-RETRACT-RECORDS is: from top level it would open or shut the
 \ window under a compilation.
 : CHECKER-WRITE-WINDOW! ( n -- ) WRITE-WINDOW ! ;
 
@@ -2446,7 +2446,7 @@ variable EXT-REDX-FAM   0 EXT-REDX-FAM !
    [: 2drop RES-FALSE ;] is TFAM-REGION-SLOT-XT
    [: 2drop RES-FALSE ;] is TFAM-TYPE-SLOT-XT
    [: 2drop RES-TRUE ;] is TFAM-STORE-SLOT-XT
-   [: drop RES-FALSE ;] is CTOR-ROW?-XT ;
+   [: drop RES-FALSE ;] is CTOR-SYM?-XT ;
 TFAM-QUERY-DEFAULTS
 
 \ Rebound once PTX-BARRIER-SET is defined below.
@@ -3222,7 +3222,7 @@ package CHECK
 : CK-REC-WID ( ^n -- n ) DICT-WORDLIST-SLOT DICT-CELL@ ;
 
 global
-1 constant CK-REC-PRIVATE-SLOT              \ a namespace row's private wid, 0 for none
+1 constant CK-REC-PRIVATE-SLOT              \ a namespace record's private wid, 0 for none
 2 constant CK-REC-FLAGS-SLOT                \ = xref.f XREF-FLAGS-SLOT
 3 constant CK-REC-NAME-SLOT                 \ = xref.f XREF-NAME-SLOT
 \ The facts text's offset from its DATA, 0 for none; in a linked image an
@@ -3253,7 +3253,7 @@ CAST: REC-CELLS ( ^n -- ^^u8 )
 CAST: AS-VALUE ( n -- [ -- n ] )
 \ A cell, not a local: a local bound after the body ran would read what it left.
 variable VALUE-BASE   0 VALUE-BASE !
-\ Whether the record is a live `constant`. A retired record or a package row
+\ Whether the record is a live `constant`. A retired record or a package record
 \ has a negative wordlist cell; a record with no code has a zero code cell.
 : CONSTANT-REC? ( ^n -- bool )
    {: rec:^ :}
@@ -13437,9 +13437,9 @@ variable MULTI-ERR
 variable MULTI-ERR-BASE   \ REJECTION:TALLY at MULTI-ERR-BEGIN
 0 MULTI-ERR-BASE !
 ;package
-\ A declared row's outcome: stored, left unstored with its type unresolved and
+\ A declaration's outcome: stored, left unstored with its type unresolved and
 \ no record, or rejected with its record written.
-package CHECKER-ROW
+package CHECKER-DECL
 public
 0 constant KEPT
 1 constant QUIET
@@ -13465,10 +13465,10 @@ EXPORT CHECKER-EFFECT-AUTHORITY:RECOVERY-NEW?
 
 \ A new declaration writes EFF-ACTIVE; the ordinary store/index rollback
 \ restores the old record and retires any replaced tag.
-: RECOVERY-ROW? ( ^u8 -- bool ) {: row:^ :}
+: RECOVERY-RECORD? ( ^u8 -- bool ) {: rec:^ :}
    MULTI-ERR? 0= IF RES-FALSE EXIT THEN
-   row ER.ACTIVE @ EFF-RECOVERY =
-   row USIG-OFF RECOVERY-NEW? and ;
+   rec ER.ACTIVE @ EFF-RECOVERY =
+   rec USIG-OFF RECOVERY-NEW? and ;
 
 : RECOVERY-RECORD ( -- )
    EFF-RECOVERY CHECKER-REC-SYM @ USIG-NEWEST 1- E-PTR ER.ACTIVE ! ;
@@ -13542,9 +13542,9 @@ SCRATCH-VARIABLE HEAD-KEY-CAP     \ HEAD-KEY-P's room, in cells
 }SCRATCH
 : HEAD-KEY ( -- ^u8 ) HEAD-KEY-P @ ;
 
-\ The row of the open package's part `TOP:<name>`, NULL-PTR when no package is
+\ The record of the open package's part `TOP:<name>`, NULL-PTR when no package is
 \ open or no such part is recorded.
-: PART-ROW ( str -- ^n ) {: s:str :}
+: PART-RECORD ( str -- ^n ) {: s:str :}
    TOP-NAME$ {: t:str :}
    t STR:LEN 1 + s STR:LEN + {: ku:n :}
    t STR:LEN 0= IF NULL-PTR EXIT THEN
@@ -13553,17 +13553,17 @@ SCRATCH-VARIABLE HEAD-KEY-CAP     \ HEAD-KEY-P's room, in cells
    $3A HEAD-KEY t STR:LEN + c!
    s STR:DATA HEAD-KEY t STR:LEN 1 + + s STR:LEN >span ARENA-COPY
    HEAD-KEY ku >str BOOT:NAMESPACE-WL WL-PROBE ;
-\ The row a qualifier's head names here, NULL-PTR for none: in A or its
+\ The record a qualifier's head names here, NULL-PTR for none: in A or its
 \ part `A:<head>` first, then a top-level package.
-: HEAD-ROW ( str -- ^n ) {: s:str :}
-   s PART-ROW  dup NULL-PTR <> IF EXIT THEN
+: HEAD-RECORD ( str -- ^n ) {: s:str :}
+   s PART-RECORD  dup NULL-PTR <> IF EXIT THEN
    drop
    s BOOT:NAMESPACE-WL WL-PROBE ;
 ;package
 package CHECK
 
-EXPORT CHECKER-RESOLVE:HEAD-ROW
-EXPORT CHECKER-RESOLVE:PART-ROW
+EXPORT CHECKER-RESOLVE:HEAD-RECORD
+EXPORT CHECKER-RESOLVE:PART-RECORD
 
 \ How many colons the name holds, and the index of its first, -1 for none.
 : CHECKER-COLON-SCAN ( str -- n n )
@@ -13626,16 +13626,16 @@ variable HOLDER-U                \ derived-name length
 \ package makes it, which only the family store can tell.
 : HOLDER-STATE ( str n n -- n ) {: cs:str cn:n ci:n :}
    cn 0 = IF
-      cs PART-ROW {: top:^ :}
+      cs PART-RECORD {: top:^ :}
       top NULL-PTR = IF
-         cs HEAD-ROW NULL-PTR = IF HOLDER-FREE EXIT THEN
+         cs HEAD-RECORD NULL-PTR = IF HOLDER-FREE EXIT THEN
          HOLDER-BY-PACKAGE EXIT
       THEN
       top CELL + @ 0 = IF HOLDER-BY-PART-FAMILY EXIT THEN
       HOLDER-BY-PART EXIT
    THEN
-   cs STR:DATA ci 1 + +  cs STR:LEN ci 1 + - >str  PART-ROW {: row:^ :}
-   row NULL-PTR = IF HOLDER-FREE EXIT THEN
+   cs STR:DATA ci 1 + +  cs STR:LEN ci 1 + - >str  PART-RECORD {: rec:^ :}
+   rec NULL-PTR = IF HOLDER-FREE EXIT THEN
    HOLDER-BY-PART ;
 
 \ The cause and help a rejection writes for holder state n, both empty when
@@ -13682,25 +13682,25 @@ package CHECK
    cn 1 <>  ci 0 =  or  ci s STR:LEN 1 - =  or IF s EXIT THEN
    s STR:DATA ci + 1 +  s STR:LEN ci - 1 - >str ;
 
-\ The using mirror and a sym hold a package's name folded; its row spells it
-\ as the program wrote it. A name no row holds is answered as given.
+\ The using mirror and a sym hold a package's name folded; its record spells it
+\ as the program wrote it. A name no record holds is answered as given.
 : PACKAGE-NAME$ ( str -- str ) {: s:str :}
    s STR:LEN 0= IF s EXIT THEN
-   s BOOT:NAMESPACE-WL CHECKER-RESOLVE:WL-PROBE {: row:^ :}
-   row NULL-PTR = IF s EXIT THEN
-   row CK-REC-NAME$ ;
+   s BOOT:NAMESPACE-WL CHECKER-RESOLVE:WL-PROBE {: rec:^ :}
+   rec NULL-PTR = IF s EXIT THEN
+   rec CK-REC-NAME$ ;
 
-\ A used package's qualifier here, its row's tail, and whether that tail
+\ A used package's qualifier here, its record's tail, and whether that tail
 \ reaches it here rather than a part of the open package of that name.
 : USED-QUAL ( str -- str bool ) {: s:str :}
-   s BOOT:NAMESPACE-WL CHECKER-RESOLVE:WL-PROBE {: row:^ :}
+   s BOOT:NAMESPACE-WL CHECKER-RESOLVE:WL-PROBE {: rec:^ :}
    s PACKAGE-NAME$ ROW-TAIL$ {: t:str :}
-   t  t HEAD-ROW row = ;
+   t  t HEAD-RECORD rec = ;
 
 \ S names a package that a part of the open package hides.
 : EMIT-HIDER ( str -- ) {: s:str :}
    s" rename the part `" REJECTION:EMIT-STR
-   s PART-ROW CK-REC-NAME$ REJECTION:EMIT-STR
+   s PART-RECORD CK-REC-NAME$ REJECTION:EMIT-STR
    s" `, which hides package `" REJECTION:EMIT-STR  s REJECTION:EMIT-STR
    s" ` here" REJECTION:EMIT-STR ;
 
@@ -13997,17 +13997,17 @@ package CHECK
 \ with no body, NS-LEFT for a body left to the run, 0 for a rejected one.
 : USIG-ADD-ROWS ( str str n n n n bool n -- n )
    {: ss:str at:str din dout rin rout external:bool ns:n :}
-   SGBAD @ if ss at USIG-ADD-BAD CHECKER-ROW:REJECTED exit then
-   SIG-UNRES @ IF CHECKER-ROW:QUIET EXIT THEN
+   SGBAD @ if ss at USIG-ADD-BAD CHECKER-DECL:REJECTED exit then
+   SIG-UNRES @ IF CHECKER-DECL:QUIET EXIT THEN
    ss din dout rin rout SGBAD-UNFIT!
-   SGBAD @ if ss at USIG-ADD-BAD CHECKER-ROW:REJECTED exit then
+   SGBAD @ if ss at USIG-ADD-BAD CHECKER-DECL:REJECTED exit then
    ns NS-KEPT = IF din KEEP-QUOTS  dout KEEP-QUOTS THEN
    ns NS-LEFT = IF din LEAVE-QUOTS  dout LEAVE-QUOTS THEN
    din dout rin rout SGHASR @ external E-ADD-EFFECT
-   CHECKER-ROW:KEPT ;
+   CHECKER-DECL:KEPT ;
 
-\ AT is the declaring name as read. Answers the row's outcome,
-\ CHECKER-ROW:REJECTED only after a rejection that returns.
+\ AT is the declaring name as read. Answers the declaration's outcome,
+\ CHECKER-DECL:REJECTED only after a rejection that returns.
 : USIG-ADD-AS ( str str bool -- n )
    {: ss:str at:str external:bool :}
    NEW
@@ -14316,7 +14316,7 @@ PTR-VARIABLE LVM-IN-P   PTR-VARIABLE LVM-OUT-P   variable LVM-CAP
    {: h:^ :}
    LIN-ANY? 0= IF exit THEN
    OK @ 0= IF exit THEN
-   h ER.SYM @ CTOR-ROW?-XT IF exit THEN
+   h ER.SYM @ CTOR-SYM?-XT IF exit THEN
    h E-TVN@ {: tvn:n :}
    tvn LVM-CLEAR
    tvn h E-DIN@ RES-FALSE EN-COUNT
@@ -14829,7 +14829,7 @@ variable PRM-FIRST
    {: sym:n :}
    sym SYM-VISIBLE 0= IF 0 EXIT THEN
    sym USIG-NEWEST-VISIBLE dup 0= IF drop 0 EXIT THEN
-   1 - E-PTR RECOVERY-ROW? IF sym ELSE 0 THEN ;
+   1 - E-PTR RECOVERY-RECORD? IF sym ELSE 0 THEN ;
 
 \ A source `undefine` is stronger than a stale engine wordlist entry. The
 \ visible newest record decides, so a later declaration makes the name live.
@@ -15326,8 +15326,8 @@ EXPORT CHECKER-USE:NAME!
    d USE-MAX >= IF
       s REJECTION:USING-OVERFLOW  EXIT-STATUS:REJECTED REJECTION:STOP
    THEN
-   s HEAD-ROW {: row:^ :}
-   row NULL-PTR = IF s ELSE row CK-REC-NAME$ THEN {: r:str :}
+   s HEAD-RECORD {: rec:^ :}
+   rec NULL-PTR = IF s ELSE rec CK-REC-NAME$ THEN {: r:str :}
    r d NAME! ;
 ;package
 package CHECKER-REG
@@ -15519,8 +15519,8 @@ variable CHECKER-QBAD-TOK
    ci 0= IF RES-FALSE EXIT THEN
    ci s STR:LEN 1 - = IF RES-FALSE EXIT THEN
    cn 1 <> IF -1 CHECKER-QBAD-TOK ! RES-FALSE EXIT THEN
-   s STR:DATA ci >str HEAD-ROW {: row:^ :}
-   row NULL-PTR = IF s STR:DATA ci >str ELSE row CK-REC-NAME$ THEN
+   s STR:DATA ci >str HEAD-RECORD {: rec:^ :}
+   rec NULL-PTR = IF s STR:DATA ci >str ELSE rec CK-REC-NAME$ THEN
    dup STR:LEN CHECKER-QU ! STR:DATA CHECKER-QA!
    s STR:DATA ci + 1 + CHECKER-TA!
    s STR:LEN ci - 1 - CHECKER-TU !
@@ -15574,20 +15574,20 @@ variable SEALS-N
 : SOURCE-SEALS-CLEAR ( -- ) 0 SEALS-N !  0 SEALS-U ! ;
 
 \ Sealed by its seal-package or by the source the verifier reads.
-: PACKAGE-SEALED? ( ^n -- bool ) {: row:^ :}
-   row CK-REC-FLAGS-SLOT DICT-CELL@ DNAME-SEALED and
+: PACKAGE-SEALED? ( ^n -- bool ) {: rec:^ :}
+   rec CK-REC-FLAGS-SLOT DICT-CELL@ DNAME-SEALED and
    0 <> IF RES-TRUE EXIT THEN
-   row CK-REC-NAME$ SOURCE-SEALED? ;
+   rec CK-REC-NAME$ SOURCE-SEALED? ;
 
-\ The package row a qualified EXPORT operand names, NULL-PTR for none.
+\ The package record a qualified EXPORT operand names, NULL-PTR for none.
 : EXPORT-OWNER ( str -- ^n ) {: s:str :}
    s CHECKER-QUALIFIED? 0= IF NULL-PTR EXIT THEN
-   s STR:DATA  s CHECKER-COLON-SCAN nip >str HEAD-ROW ;
+   s STR:DATA  s CHECKER-COLON-SCAN nip >str HEAD-RECORD ;
 
-\ Row ROW's private word that the tail of EXPORT-OWNER's last operand names,
+\ Record REC's private word that the tail of EXPORT-OWNER's last operand names,
 \ NULL-PTR for none: nothing may split another name between the two.
-: OWNER-PRIVATE ( ^n -- ^n ) {: row:^ :}
-   row CK-REC-PRIVATE-SLOT DICT-CELL@ {: wid:n :}
+: OWNER-PRIVATE ( ^n -- ^n ) {: rec:^ :}
+   rec CK-REC-PRIVATE-SLOT DICT-CELL@ {: wid:n :}
    wid 0= IF NULL-PTR EXIT THEN
    CHECKER-QTAIL$ wid WL-PROBE ;
 
@@ -15709,10 +15709,10 @@ private
 \ The private word a qualified EXPORT operand names, NULL-PTR for none. Until
 \ its package is sealed, EXPORT takes a private word, as a reopening could.
 : EXPORT-PRIVATE ( str -- ^n )
-   EXPORT-OWNER {: row:^ :}
-   row NULL-PTR = IF NULL-PTR EXIT THEN
-   row PACKAGE-SEALED? IF NULL-PTR EXIT THEN
-   row OWNER-PRIVATE ;
+   EXPORT-OWNER {: rec:^ :}
+   rec NULL-PTR = IF NULL-PTR EXIT THEN
+   rec PACKAGE-SEALED? IF NULL-PTR EXIT THEN
+   rec OWNER-PRIVATE ;
 
 \ Rejects the operand s, which EXPORT-SEALED? holds for, naming the package
 \ as the operand writes it.
@@ -15900,15 +15900,15 @@ public
 \ ---- retiring records ----------------------------------------------------------
 package XREF
 public
-\ Every marker is negative. RETIRED marks a retired word, whose row keeps code;
-\ RETIRED-NAMESPACE a retired package row; any other negative value is a live
-\ package row's marker.
-\ Whether a wordlist cell marks a package row, live or retired: its start and
+\ Every marker is negative. RETIRED marks a retired word, whose record keeps code;
+\ RETIRED-NAMESPACE a retired package record; any other negative value is a live
+\ package record's marker.
+\ Whether a wordlist cell marks a package record, live or retired: its start and
 \ length cells hold wids, which no code span reader may take for a span.
 : PACKAGE-WL? ( n -- bool ) {: wid:n :}
    wid 0 <  wid WL:RETIRED <>  and ;
 
-\ Whether a wordlist cell marks a retired row, a word's or a package's.
+\ Whether a wordlist cell marks a retired record, a word's or a package's.
 : RETIRED-WL? ( n -- bool ) {: wid:n :}
    wid WL:RETIRED =  wid WL:RETIRED-NAMESPACE =  or ;
 
@@ -15938,7 +15938,7 @@ EXPORT CHECKER-RESOLVE:REC-AT
    0 data-base LASTC-CELL + ! ;
 
 \ Retires every record from index n up, keeping the count, code and data (a word
-\ loses its name, a live package row its package); no build holds these.
+\ loses its name, a live package record its package); no build holds these.
 : RETIRE-ABOVE ( n -- ) {: first:n :}
    ndict@ first ?do  i REC-AT RETIRE-REC  loop
    first LASTC-CUT ;
@@ -15965,7 +15965,7 @@ variable FLOOR0                            \ CHECKER-USE:SOURCE-FLOOR when it op
 variable OUTSIDE0
 
 \ The undo log, at most one pair per record: a replayed `undefine`'s index and
-\ wid, or a GRANT row's with BOOT:NAMESPACE-WL, a wid record-wid! rejects.
+\ wid, or a GRANT record's with BOOT:NAMESPACE-WL, a wid record-wid! rejects.
 PTR-VARIABLE LOG-P
 variable LOG-CAP
 variable LOG-N
@@ -16065,7 +16065,7 @@ EXPORT CHECK:SYM.VIS
    DATA@ {: r:n :}
    r 0= IF -1 EXIT THEN
    r dbase@ - DREC / ;
-: NS-ROW ( str -- ^n ) BOOT:NAMESPACE-WL CHECKER-RESOLVE:WL-PROBE ;
+: NS-RECORD ( str -- ^n ) BOOT:NAMESPACE-WL CHECKER-RESOLVE:WL-PROBE ;
 : ROOM ( str -- ) {: s:str :}
    ndict@ DICT-CAP < IF EXIT THEN
    s s REJECTION:DICTIONARY-FULL ;
@@ -16076,12 +16076,12 @@ public
 : NS-ENSURE ( str bool -- ^n ) {: s:str own:bool :}
    s CHECKER-COLON-SCAN {: cn:n ci:n :}
    cn 1 >  cn 1 =  ci 0 =  ci s STR:LEN 1 - = or  and  or IF s PACKAGE-COLON-REJECT THEN
-   s NS-ROW {: rec:^ :}
+   s NS-RECORD {: rec:^ :}
    rec NULL-PTR <> IF rec EXIT THEN
    s ROOM
    s s 0 cp@ CODE-SPACE:ROOM
    s own namespace-record drop
-   s NS-ROW ;
+   s NS-RECORD ;
 private
 
 EXPORT CHECKER-USE:SOURCE-FLOOR
@@ -16205,7 +16205,7 @@ EXPORT CHECKER-USE:SOURCE-FLOOR
 \ name's tail in its package's public wordlist, else the name in the current
 \ one.
 : QTARGET ( -- str n bool )
-   CHECKER-QPKG$ NS-ROW {: rec:^ :}
+   CHECKER-QPKG$ NS-RECORD {: rec:^ :}
    CHECKER-QTAIL$
    rec NULL-PTR = IF 0 RES-FALSE EXIT THEN
    rec @ RES-TRUE ;
@@ -16230,8 +16230,8 @@ EXPORT CHECKER-USE:SOURCE-FLOOR
    ix wid LOG!
    WL:RETIRED ix record-wid! ;
 
-\ Give namespace row REC, which has no private wordlist, one until the log is
-\ undone, as `package` gives one to a row a qualified definition made.
+\ Give namespace record REC, which has no private wordlist, one until the log is
+\ undone, as `package` gives one to a record a qualified definition made.
 : GRANT ( ^n -- ) {: rec:^ :}
    rec REC>IX {: ix:n :}
    ix BOOT:NAMESPACE-WL LOG!
@@ -16484,7 +16484,7 @@ EXPORT CHECKER-RESOLVE:CK-REC-NAME$
    outer 0 < IF -1 0 ELSE outer ENCLOSING:PARENT DATA@ THEN package-scope!
    USE-PKG-SAVE-CELL DATA@ USE-DEPTH-CELL DATA! ;
 
-EXPORT CHECKER-RESOLVE:HEAD-ROW
+EXPORT CHECKER-RESOLVE:HEAD-RECORD
 
 \ A name with no row, which code the check does not follow may make, gets
 \ NS-ENSURE's placeholder; the run rejects it if none does.
@@ -16494,7 +16494,7 @@ EXPORT CHECKER-RESOLVE:HEAD-ROW
       s REJECTION:USING-BAD-NAME  EXIT-STATUS:REJECTED REJECTION:STOP
    THEN
    s CHECKER-USING
-   s HEAD-ROW {: row:^ :}
+   s HEAD-RECORD {: row:^ :}
    row NULL-PTR = IF s RES-TRUE NS-ENSURE ELSE row THEN {: rec:^ :}
    USE-DEPTH-CELL DATA@ {: d:n :}
    rec @ d cells USE-WIDS-OFF + DATA!
@@ -17328,7 +17328,7 @@ EXPORT CHECKER-RESOLVE:USED-ONLY?
    reach 0= IF
       s" rename one of the two: the global word has no qualified form, "
       REJECTION:EMIT-STR
-      s" and the part `" REJECTION:EMIT-STR  q PART-ROW CK-REC-NAME$ REJECTION:EMIT-STR
+      s" and the part `" REJECTION:EMIT-STR  q PART-RECORD CK-REC-NAME$ REJECTION:EMIT-STR
       s" ` hides package `" REJECTION:EMIT-STR  q REJECTION:EMIT-STR
       s" ` here" REJECTION:EMIT-STR  EXIT
    THEN
@@ -17629,11 +17629,11 @@ SCRATCH-VARIABLE MARK-NAME-CAP  \ MARK-NAME-P's room, in bytes
 : CHECKER-FIND-USIG ( str -- bool ) {: s:str :}
    s CHECKER-RECORD-SYM CHECKER-FIND-USIG-SYM ;
 
-: CHECKER-ROWS-END ( -- n ) UEND @ ;
+: CHECKER-RECORDS-END ( -- n ) UEND @ ;
 
 \ Cuts the store back to MARK. A cut that takes the record the live window names
 \ (CK-CLOSED-OFF, offset+1) ends it; a CHECK! at that offset would reopen it.
-: CHECKER-RETRACT-ROWS ( n -- )
+: CHECKER-RETRACT-RECORDS ( n -- )
    {: mark:n :}
    mark UEND @ < IF
       CK-CLOSED-OFF @ mark > IF 0 CK-CLOSED-SYM ! THEN
@@ -17859,7 +17859,7 @@ variable BWIN-N   variable BWIN-CAP   variable UWIN-VALID
    THEN
    i 1+ BWIN-N ! ;
 
-: REC-BINDING-ROW ( n -- ^u8 n ) {: ord:n :}
+: REC-BINDING-CELLS ( n -- ^u8 n ) {: ord:n :}
    ord 0< ord REC-IX @ >= or IF
       CHECKER-OWNER-ABI:E-COMP-BINDING throw THEN
    0 BWIN-N @
@@ -17874,7 +17874,7 @@ variable BWIN-N   variable BWIN-CAP   variable UWIN-VALID
 
 : REC-UNJUDGED-BINDING ( n -- ^u8 n )
    UWIN-VALID @ 0= IF CHECKER-OWNER-ABI:E-COMP-BINDING throw THEN
-   REC-BINDING-ROW ;
+   REC-BINDING-CELLS ;
 
 : REC-STEP ( -- )
    REC-ON @ 0= IF EXIT THEN
@@ -18268,7 +18268,7 @@ private
 : DFER-TERM ( -- )
    0 DFERS DFER-END @ + ! ;
 
-\ The only way DFER-END is lowered. The table is baked, so the retired rows
+\ The only way DFER-END is lowered. The table is baked, so the retired entries
 \ [n, DFER-END) are zeroed before the terminator is written.
 : DFER-REWIND ( n -- ) {: n:n :}
    DFERS  n CELL /  DFER-END @ CELL /  ARENA-CELLS-ZERO
@@ -18281,8 +18281,8 @@ private
 : DFER-SYM@ ( ^n -- n )
    DFER.SYM @ ;
 
-\ Answers every symbol the table holds for this epoch in one pass, newest row
-\ last, so a lookup that then finds no answer has no row.
+\ Answers every symbol the table holds for this epoch in one pass, newest entry
+\ last, so a lookup that then finds no answer has no entry.
 : DFER-FILL ( -- )
    DFER-END @ DFER-REC / 0 ?do
       DFERS i DFER-REC * + {: rec:^ :}
@@ -18341,8 +18341,8 @@ private
 package CHECK
 EXPORT CHECKER-RESOLVE:REJECT-QUALIFIED
 
-\ No row may carry 0: a defer row keyed 0 is DFERS' terminator and hides every
-\ later row, and an effect row keyed 0 is anonymous.
+\ No record may carry 0: a defer entry keyed 0 is DFERS' terminator and hides every
+\ later entry, and an effect record keyed 0 is anonymous.
 : CHECKER-RECORD-NAME-AT ( str str -- str )
    {: s:str at:str :}
    s CHECKER-RECORD-SYM {: sym:n :}
@@ -19308,7 +19308,7 @@ RECORD-LINK-HOOKS
 
 : RECORD-PUBLISHED-LOCAL ( n -- ) {: ord:n :}
    ord 0 < ord ndict@ >= or IF EXIT THEN
-   \ A newly published word retires any prior fact for this reused ordinal.
+   \ A newly published record retires any prior fact for this reused ordinal.
    ord RECORD-LINK-CLEAR
    ord RECORD-PEND-IX @ = IF
       ord RECORD-PEND-EFF@ RECORD-PEND-SYM @ NORET-NEWEST RECORD-LINK-SET
@@ -19348,8 +19348,8 @@ EXPORT CHECK:RECORD-PUBLISHED-LOCAL
 package CHECK
 
 \ A later annotation updates the record the registrar actually selected.
-\ Its symbol chooses the new control entry only at this acceptance boundary;
-\ a link never follows a name to a newer entry. Its facts text, written
+\ Its symbol chooses the new control record only at this acceptance boundary;
+\ a link never follows a name to a newer record. Its facts text, written
 \ before, lacks the new tag: a build holds the amendment for its file's end.
 : RECORD-CONTROL-AT! ( ^n n -- ) {: rec:^ sym:n :}
    rec NULL-PTR = IF EXIT THEN
@@ -19368,7 +19368,7 @@ package CHECK
 
 : NORET-SYM-AXIOM {: sym:n s:str flag:n nonzero:n :}
    sym BUILD-SYM-END @ < 0= IF
-      s" checker: the kernel object has no row for " ERROR-TEXT:TYPE
+      s" checker: the kernel object has no record for " ERROR-TEXT:TYPE
       s ERROR-TEXT:TYPE
       S\" , which a no-return axiom names\n" ERROR-TEXT:TYPE
       s" " EXIT-STATUS:INTERNAL die
@@ -20411,10 +20411,10 @@ EXPORT CHECKER-RESOLVE:PACKAGE-SEALED?
 \ Whether the operand names a sealed package's private word, or one its private
 \ section marks unseen; EXPORT-PRIVATE answers NULL-PTR for both.
 : EXPORT-SEALED? ( str -- bool )
-   EXPORT-OWNER {: row:^ :}
-   row NULL-PTR = IF RES-FALSE EXIT THEN
-   row PACKAGE-SEALED? 0= IF RES-FALSE EXIT THEN
-   row OWNER-PRIVATE NULL-PTR <> IF RES-TRUE EXIT THEN
+   EXPORT-OWNER {: rec:^ :}
+   rec NULL-PTR = IF RES-FALSE EXIT THEN
+   rec PACKAGE-SEALED? 0= IF RES-FALSE EXIT THEN
+   rec OWNER-PRIVATE NULL-PTR <> IF RES-TRUE EXIT THEN
    CHECKER-QPKG$ SYM-PRIVATE CHECKER-QTAIL$ UNSEEN-NAME$ CHECKER-PKG-SYM? 0 <> ;
 
 \ Rejects the operand s, which names no word EXPORT may take. SYM is
@@ -20472,9 +20472,9 @@ EXPORT CHECKER-RESOLVE:PACKAGE-SEALED?
    s EXPORT-PRIVATE NULL-PTR <> IF RES-FALSE EXIT THEN
    s DEF-NAME-BAD? IF RES-FALSE EXIT THEN
    s UNSEEN-COVERS? IF RES-TRUE EXIT THEN
-   s EXPORT-OWNER {: row:^ :}
-   row NULL-PTR = IF RES-FALSE EXIT THEN
-   row PACKAGE-SEALED? IF RES-FALSE EXIT THEN
+   s EXPORT-OWNER {: rec:^ :}
+   rec NULL-PTR = IF RES-FALSE EXIT THEN
+   rec PACKAGE-SEALED? IF RES-FALSE EXIT THEN
    CHECKER-QPKG$ SYM-PRIVATE CHECKER-QTAIL$ UNSEEN-IN? ;
 
 : EXPORT-EFF-INST ( ^u8 -- n n n n bool ) {: h:^ :}
@@ -20528,11 +20528,11 @@ EXPORT CHECKER-OVERLAY:EXPORT-ROOM
    s src priv EXPORT-RESOLVE
    src priv ;
 
-: CHECKER-EXPORT-ROW ( str n ^n bool -- )
+: CHECKER-EXPORT-RECORD ( str n ^n bool -- )
    {: s:str src:n priv:^ publish:bool :}
    s priv EXPORT-CARRIES? {: carries:bool :}
-   FEP @ RECOVERY-ROW? {: recovery:bool :}
-   \ A failed declaration's row is uncertified outside its own run, and no copy
+   FEP @ RECOVERY-RECORD? {: recovery:bool :}
+   \ A failed declaration's record is uncertified outside its own run, and no copy
    \ can carry that.
    FEP @ ER.ACTIVE @ EFF-RECOVERY = recovery 0= and IF s EXPORT-REJECTED THEN
    NEW
@@ -20548,13 +20548,13 @@ EXPORT CHECKER-OVERLAY:EXPORT-ROOM
    recovery IF RECOVERY-RECORD THEN
    s src EXPORT-META-COPY
    carries IF s EXPORT-TAIL$ CHECKER-SOURCE-CLAUSE THEN
-   \ Only the declaration callback has an engine alias to link to this row.
+   \ Only the declaration callback has an engine alias to link to this record.
    publish IF
       CHECKER-REC-SYM @ effect RECORD-PEND!
    THEN ;
 
 : CHECKER-EXPORT-DECL ( str -- ) {: s:str :}
-   s  s CHECKER-EXPORT-SOURCE  RES-TRUE CHECKER-EXPORT-ROW ;
+   s  s CHECKER-EXPORT-SOURCE  RES-TRUE CHECKER-EXPORT-RECORD ;
 ;package
 package CHECKER-REG
 EXPORT CHECK:CHECKER-EXPORT-DECL
@@ -21691,27 +21691,27 @@ PTR-VARIABLE NS-ROWS-P   variable NS-CAP   variable NS-SEEN   variable NS-CHANGE
    ndict@ NS-SEEN @ ?DO i NS-NOTE LOOP
    ndict@ NS-SEEN ! ;
 
-: NS-ROW@ ( n -- n ) {: wid:n :}
+: NS-RECORD@ ( n -- n ) {: wid:n :}
    wid 0 >  wid NS-CAP @ <  and IF NS-ROWS-P @ wid cells + @ ELSE 0 THEN ;
 
-: NS-HOLDS? ( n n -- bool ) {: wid:n row:n :}
-   row 0= IF RES-FALSE EXIT THEN
-   row 1 - REC-AT {: ns:^ :}
+: NS-HOLDS? ( n n -- bool ) {: wid:n slot:n :}
+   slot 0= IF RES-FALSE EXIT THEN
+   slot 1 - REC-AT {: ns:^ :}
    ns CK-REC-WID BOOT:NAMESPACE-WL =  wid ns @ =  wid ns CELL + @ =  or  and ;
 
 : NS-FIND ( n -- n ) {: wid:n :}
    NS-INDEX
-   wid NS-ROW@ {: row:n :}
-   wid row NS-HOLDS? IF row ELSE 0 THEN ;
+   wid NS-RECORD@ {: slot:n :}
+   wid slot NS-HOLDS? IF slot ELSE 0 THEN ;
 
 \ The package path and section of the wordlist record rec is in, found by the
 \ newest namespace record that names it; false for a wordlist no package owns.
 : REC-HOME ( ^n -- str n bool ) {: rec:^ :}
    rec CK-REC-WID {: wid:n :}
    wid WL:GLOBAL? IF s" " SYM-GLOBAL RES-TRUE EXIT THEN
-   wid NS-FIND {: row:n :}
-   row 0= IF s" " SYM-GLOBAL RES-FALSE EXIT THEN
-   row 1 - REC-AT {: ns:^ :}
+   wid NS-FIND {: slot:n :}
+   slot 0= IF s" " SYM-GLOBAL RES-FALSE EXIT THEN
+   slot 1 - REC-AT {: ns:^ :}
    ns CK-REC-NAME$
    wid ns @ = IF SYM-PUBLIC ELSE SYM-PRIVATE THEN
    RES-TRUE ;
@@ -21822,7 +21822,7 @@ EXPORT CHECKER-TAPE:K-NAME
 
 : CALL-AUTHORITY ( n -- n ) {: sym:n :}
    sym PRIM-TRUSTED-SYM? IF CALL-REJECTED EXIT THEN
-   FEP @ RECOVERY-ROW? IF CALL-RECOVERS EXIT THEN
+   FEP @ RECOVERY-RECORD? IF CALL-RECOVERS EXIT THEN
    ENFORCED? 0= IF CALL-APPLIES EXIT THEN
    sym EFFECT-EXTERNAL-SYM? IF CALL-APPLIES EXIT THEN
    sym PRIM-SYM? IF CALL-PRIMS EXIT THEN
@@ -24727,11 +24727,11 @@ private
    ELSE RF-SIG REJECTION ! THEN
    -1 FAILSET ! ;
 
-\ The registration TRUST-DECL and TRUST-RAW share; it answers the row's outcome.
+\ The registration TRUST-DECL and TRUST-RAW share; it answers the declaration's outcome.
 : TRUST-USIG-SYM! ( str str n -- n )
    {: ns:str ss:str sym:n :}
    ns STR:DATA CHECKER-REC-A !  ns STR:LEN CHECKER-REC-U !
-   \ A nonzero SYM keys the row and the name is only rejected when malformed:
+   \ A nonzero SYM keys the record and the name is only rejected when malformed:
    \ a does> after a rejected definition passes it empty; interning that dies 89.
    sym 0= IF ns ns CHECKER-RECORD-NAME-AT drop ELSE
       ns CHECKER-QUALIFIED? drop
@@ -24744,7 +24744,7 @@ private
    0 TRUST-USIG-SYM! ;
 
 \ Record the effect a DEFINER declared for the word it is publishing, and
-\ answer the row's outcome.
+\ answer the declaration's outcome.
 \ The engine's publish tail runs before the record is findable (absent from
 \ `search-wl` at its own tail, present one statement later), so a definer-facing
 \ registration must never consult the dictionary.
@@ -24752,40 +24752,40 @@ private
 \ armed: `TRUSTED: D ( … ) create … does> ( … ) ;` runs CHECK-DOES! at its `;`,
 \ but a trusted definition has no body check to step the latch past state 1.
 \ The step is unconditional: a latch in any other state dies here.
-\ Source cannot call it: a row registered here asks nothing, so it would record
+\ Source cannot call it: a declaration registered here asks nothing, so it would record
 \ any effect for a name in the open section's wordlist.
-: TRUST-DECL-ROW ( str str -- n )
+: TRUST-DECL-RECORD ( str str -- n )
    {: ns:str ss:str :}
    WRITE-WINDOW-CK                       \ before the does> latch steps
    DOES-EFF-STEP
    0 DL-NEW !
    ns ss TRUST-USIG!
-   {: row:n :}
+   {: outcome:n :}
    DL-TAKE
-   \ A quiet row comes only from the verifier's pre-pass, whose quiet types
-   \ QUIET-TYPE-REPORT reports; the run declares the row again.
-   row CHECKER-ROW:QUIET = IF row EXIT THEN
-   \ A kept row's stated facts join its control word.
+   \ A quiet declaration comes only from the verifier's pre-pass, whose quiet types
+   \ QUIET-TYPE-REPORT reports; the run declares it again.
+   outcome CHECKER-DECL:QUIET = IF outcome EXIT THEN
+   \ A kept declaration's stated facts join its control word.
    PD-FACTS @
    \ The parser filled both input rows. An unchecked body may throw after
    \ replacing a scoped input on either stack; its scan does not prove intact
    \ cells for a later catch.
    PD-IN @ SCOPED-TYPE? PR-IN @ SCOPED-TYPE? or IF CTL-THROW or THEN {: extra:n :}
-   extra 0 <>  row CHECKER-ROW:KEPT =  and IF
+   extra 0 <>  outcome CHECKER-DECL:KEPT =  and IF
       ns CHECKER-RECORD-SYM? {: sym:n :}
       sym sym CTL-FLAGS-SYM extra or 0 0 NORET-ADD-SYM
    THEN
    CHECKER-REC-SYM @ CK-CLOSE!                  \ published after this, as a checked one is
-   row ;
+   outcome ;
 
 : TRUST-DECL-REJECTED? ( str str -- bool )
-   TRUST-DECL-ROW CHECKER-ROW:REJECTED = ;
+   TRUST-DECL-RECORD CHECKER-DECL:REJECTED = ;
 
 \ EFFECT-OFF's registrar, which only a defer's declaration reaches, so its
 \ outputs may end in fact words.
 : TRUST-DECL ( str str -- )
    RES-TRUE SIG-STATES-FACTS !
-   [: TRUST-DECL-ROW ;] [: RES-FALSE SIG-STATES-FACTS ! ;] finally drop ;
+   [: TRUST-DECL-RECORD ;] [: RES-FALSE SIG-STATES-FACTS ! ;] finally drop ;
 ' TRUST-DECL CHECKER-REG:DECLARATIONS CHECKER-OWNER-ABI:EFFECT-OFF + xt!
 ' TRUST-DECL-REJECTED? CHECKER-REG:DECLARATIONS CHECKER-OWNER-ABI:TRUST-DECL-OFF + xt!
 
@@ -25299,7 +25299,7 @@ defer VIS-VISIT ( str n n n -- )
 : VIS-QUALIFIER ( str -- str )
    {: qs:str :}
    VIS-PU @ 0 <> IF VIS-PA @ VIS-PU @ >str EXIT THEN
-   qs HEAD-ROW {: row:^ :}
+   qs HEAD-RECORD {: row:^ :}
    row NULL-PTR = IF qs EXIT THEN
    row CK-REC-NAME$ {: r:str :}
    r STR:DATA r STR:LEN qs STR:LEN - + qs STR:LEN >str ;
@@ -25361,7 +25361,7 @@ defer VIS-VISIT ( str n n n -- )
    cn 0= IF s EXIT THEN
    s STR:DATA ci + 1 + s STR:LEN ci - 1 - >str {: b:str :}
    s BOOT:NAMESPACE-WL CHECKER-RESOLVE:WL-PROBE {: part:^ :}
-   part NULL-PTR <>  b HEAD-ROW part =  and IF b EXIT THEN
+   part NULL-PTR <>  b HEAD-RECORD part =  and IF b EXIT THEN
    s STR:DATA 0 >str ;
 
 : VIS-PSYMS ( -- )
@@ -25702,7 +25702,7 @@ EXPORT CHECKER-EFFECT-AUTHORITY:RECOVERY-USED!
    sym CTL-FLAGS-SYM CTL-ROOTS and INHSET @ or INHSET !
    FEP-HIT? IF
       FEP @ ER.ACTIVE @ EFF-RECOVERY = IF
-         FEP @ RECOVERY-ROW? 0= IF -1 CAPREQ ! 0 OK ! -1 FAILSET ! EXIT THEN
+         FEP @ RECOVERY-RECORD? 0= IF -1 CAPREQ ! 0 OK ! -1 FAILSET ! EXIT THEN
          RES-TRUE RECOVERY-USED!
       THEN
       FEP @ TICK-QUOT FEP @ USIG-SYM@ BTICK-EDGE BTICK-PUSH

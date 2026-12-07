@@ -596,7 +596,7 @@ EXPORT CHECK:CHECKER-DEFTYPED-BUFFER
 EXPORT CHECK:CHECKER-DEFTYPED-VARIABLE
 EXPORT CHECK:CHECKER-DYNAMIC-INFO
 EXPORT CHECK:CHECKER-END-PACKAGE
-EXPORT CHECK:CHECKER-EXPORT-ROW
+EXPORT CHECK:CHECKER-EXPORT-RECORD
 EXPORT CHECK:CHECKER-EXPORT-SOURCE
 EXPORT CHECK:CHECKER-FIND-QUIET-SYM
 EXPORT CHECK:CHECKER-GLOBAL
@@ -1005,7 +1005,7 @@ EXPORT CHECKER-RESOLVE:SOURCE-SEALS-CLEAR
       s at tu SEAL-STOP
    THEN ;
 
-EXPORT CHECKER-RESOLVE:HEAD-ROW
+EXPORT CHECKER-RESOLVE:HEAD-RECORD
 
 \ A head resolves as the definition's does: a part is asked by its path. A
 \ qualified name goes where its qualifier says, whatever the section: while a
@@ -1013,7 +1013,7 @@ EXPORT CHECKER-RESOLVE:HEAD-ROW
 : SEALED-NAME ( str n n -- ) {: s:str at:n tu:n :}
    s XREF-QUAL-INDEX {: q:n :}
    q 0 < IF s at tu SEALED-OPEN EXIT THEN
-   s STR:DATA q >str HEAD-ROW {: entry:^ :}
+   s STR:DATA q >str HEAD-RECORD {: entry:^ :}
    entry NULL-PTR = IF s STR:DATA q >str ELSE entry XREF-NAME$ THEN SOURCE-SEALED? IF s at tu SEAL-STOP THEN
    entry NULL-PTR <> IF entry XREF:SEALED? IF s at tu SEAL-STOP THEN THEN
    OPEN-SEALED? IF s at tu SEAL-STOP THEN
@@ -1952,13 +1952,13 @@ DYNAMIC-BUFFER TICK-QUAL u8
 \ This scanner is a PRE-PASS: it reads a whole source buffer before any of it is
 \ compiled, so a definer it replays names a word that does not exist in this
 \ process and cannot be asked to prove otherwise.
-\ The registrar's CHECKER-ROW outcome, which alone tells a kept redeclaration
+\ The registrar's CHECKER-DECL outcome, which alone tells a kept redeclaration
 \ from a rejected one. A quiet outcome leaves the word to the run: it marks its
 \ name.
 : DECL-SIGNATURE ( str str -- n ) {: name:str sig:str :}
    name sig
    NCOMP-DISPATCH:DECL-VERIFY-DECL-OFF OWNER-XT DECL-ACTION execute
-   dup CHECKER-ROW:QUIET = IF name CHECKER-UNSEEN-NAME THEN ;
+   dup CHECKER-DECL:QUIET = IF name CHECKER-UNSEEN-NAME THEN ;
 
 \ The shadow rule the load asks of a colon definition as it publishes it, for
 \ NAME declared by SIG.
@@ -2241,7 +2241,7 @@ ENGINE-TARGET-INIT
    s PUBLIC-WID XREF-WID-PROTECTED? IF name at name STR:LEN SEAL-STOP THEN ;
 
 \ A guarded declaration's live record is the one its registrar kept; an
-\ unguarded one's only once DECL-SIGNATURE answered CHECKER-ROW:KEPT.
+\ unguarded one's only once DECL-SIGNATURE answered CHECKER-DECL:KEPT.
 : RETAINED-SYM ( str -- n )
    {: name:str :}
    name CHECKER-CERT-DUP? 0= IF 0 EXIT THEN
@@ -2304,7 +2304,7 @@ ENGINE-TARGET-INIT
    name at name STR:LEN ARM
    -1 SIG-RAW-MODE!
    name sig [: DECL-SIGNATURE ;] [: 0 SIG-RAW-MODE! DISARM ;] finally
-   CHECKER-ROW:KEPT = {: kept:bool :}
+   CHECKER-DECL:KEPT = {: kept:bool :}
    kept IF name sig at class DEFINED-HERE THEN
    name kept ;
 
@@ -2355,11 +2355,11 @@ EXPORT CHECKER-OVERLAY:UNSTATED!
    -1 SIG-STATES-FACTS !
    name sig [: DECL-SIGNATURE ;] [: 0 SIG-STATES-FACTS ! ;] finally
    {: outcome:n :}
-   outcome CHECKER-ROW:KEPT = {: kept:bool :}
+   outcome CHECKER-DECL:KEPT = {: kept:bool :}
    kept IF name CHECKER-DEFER THEN
    DISARM
    kept IF name sig at DEF-WORD DEFINED-HERE THEN
-   outcome CHECKER-ROW:QUIET = IF QUIET-TYPE-REPORT THEN ;
+   outcome CHECKER-DECL:QUIET = IF QUIET-TYPE-REPORT THEN ;
 
 : TRUST-DEFER ( -- )
    NAME-TOKEN {: name:str :}
@@ -2488,9 +2488,9 @@ variable TRUSTED-SIG-U
    name at name STR:LEN ARM
    name sig DECL-SIGNATURE
    {: outcome:n :}
-   outcome CHECKER-ROW:KEPT = {: kept:bool :}
+   outcome CHECKER-DECL:KEPT = {: kept:bool :}
    DISARM
-   outcome CHECKER-ROW:QUIET = IF QUIET-TYPE-REPORT THEN
+   outcome CHECKER-DECL:QUIET = IF QUIET-TYPE-REPORT THEN
    name kept SCAN-TRUSTED-BODY
    TICK-REMAINDER @ IF EXIT THEN
    name at TRUSTED-DOES @ 0<> REJECT-SHAPE IF EXIT THEN
@@ -2592,7 +2592,7 @@ EXPORT CHECK:CHECKER-COLON-SCAN
 : USING-KNOWN ( str -- ) {: name:str :}
    TOP-DEFER @ 0<>  TICK-REMAINDER @ or IF EXIT THEN
    name CHECKER-COLON-SCAN drop 0<> IF EXIT THEN
-   name HEAD-ROW NULL-PTR <> IF EXIT THEN
+   name HEAD-RECORD NULL-PTR <> IF EXIT THEN
    name UNSEEN-COVERS? IF EXIT THEN
    name INTERPRETER:USING-UNKNOWN-REJECT  EXIT-STATUS:REJECTED REJECTION:STOP ;
 
@@ -3427,7 +3427,7 @@ private
 : EXPORT-CHECKED? ( str n -- bool ) {: s:str at:n :}
    s CHECKER-EXPORT-SOURCE {: src:n priv:^ :}
    s STR:LEN at EXPORT-DUPLICATE? IF false EXIT THEN
-   s src priv RES-FALSE CHECKER-EXPORT-ROW  true ;
+   s src priv RES-FALSE CHECKER-EXPORT-RECORD  true ;
 
 \ Rejects an `EXPORT` with no package open, as `--load` does, unless rendered
 \ text the run alone reads may have opened one; then the check defers.
@@ -3737,7 +3737,7 @@ private
    s" END-STRUCTURE" STR:=CI ;
 
 : TRUST-STRUCTURE-FIELD ( str str -- bool )
-   DECL-SIGNATURE CHECKER-ROW:KEPT = ;
+   DECL-SIGNATURE CHECKER-DECL:KEPT = ;
 
 : RECORD-STRUCTURE-FIELD ( str str -- )
    {: kind:str sig:str :}
@@ -3753,7 +3753,7 @@ private
 : STRUCTURE-SIZE ( str n -- ) {: name:str at:n :}
    name at REJECT-DUPLICATE IF EXIT THEN
    name at name STR:LEN ARM
-   name s" -- n" DECL-SIGNATURE CHECKER-ROW:KEPT =
+   name s" -- n" DECL-SIGNATURE CHECKER-DECL:KEPT =
    DISARM
    IF name s" -- n" at DEF-CONSTANT DEFINED-HERE THEN ;
 
@@ -3898,7 +3898,7 @@ variable FFI-LIT-B                          \ and the newer
    [: FFI-APPEND ;] DECLARED-TEXTS
    0 FFI-SIG FFI-SIG-U @ >str {: sig:str :}
    name at name STR:LEN ARM
-   name sig DECL-SIGNATURE CHECKER-ROW:KEPT =
+   name sig DECL-SIGNATURE CHECKER-DECL:KEPT =
    DISARM
    IF name sig at DEF-WORD DEFINED-HERE
       name STR:LEN FFI-NAME-RESERVE  name STR:DATA 0 FFI-NAME name STR:LEN BYTE-COPY  name STR:LEN FFI-NAME-U !
@@ -3965,7 +3965,7 @@ variable FFI-LIT-B                          \ and the newer
       t name name MADE-EFFECT at at u + DEF-STORAGE DEFINED
       EXIT
    THEN
-   name row DECL-SIGNATURE CHECKER-ROW:KEPT =
+   name row DECL-SIGNATURE CHECKER-DECL:KEPT =
    DISARM
    IF t name row at at u + DEF-WORD DEFINED THEN ;
 

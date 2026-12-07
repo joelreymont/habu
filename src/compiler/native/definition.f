@@ -206,8 +206,8 @@ public
 
 private
 
-EXPORT CHECK:CHECKER-RETRACT-ROWS
-EXPORT CHECK:CHECKER-ROWS-END
+EXPORT CHECK:CHECKER-RETRACT-RECORDS
+EXPORT CHECK:CHECKER-RECORDS-END
 EXPORT CHECK:MULTI-ERR?
 \ A multi-error run whose reader recovers from E-COMP-RECOVERY: that reader
 \ sets RECOVER-CELL around the compile it calls (layout.f). Under any other
@@ -241,13 +241,13 @@ private
 : REC-INDEX ( -- n )
    ndict@ ;
 
-EXPORT CHECKER-RESOLVE:HEAD-ROW
+EXPORT CHECKER-RESOLVE:HEAD-RECORD
 
 : QUALIFIED-RECORD-NAME? ( ^n str n -- bool )
    {: rec:^ s:str split:n :}
    s STR:DATA split 1+ ZPTR+  s STR:LEN split - 1-  >str {: tail:str :}
    rec tail XREF-MATCH? 0= if false exit then
-   s STR:DATA split >str HEAD-ROW
+   s STR:DATA split >str HEAD-RECORD
    dup XREF-FOUND? 0= if drop false exit then
    XREF-PKG-PUBLIC  rec XREF-WORDLIST  = ;
 
@@ -328,7 +328,7 @@ private
       then
       exit
    then
-   M-STORE-END @ CHECKER-RETRACT-ROWS ;
+   M-STORE-END @ CHECKER-RETRACT-RECORDS ;
 
 EXPORT POINTER-STORAGE:RESERVED-PTR-U8-CELL
 TKA-CELL RESERVED-PTR-U8-CELL READ-AT
@@ -387,7 +387,7 @@ public
    ss STR:DATA M-SRC ! ss STR:LEN M-SRC-U !
    0 M-VERDICT !
    false M-SIG-REJECTED !
-   CHECKER-ROWS-END M-STORE-END !
+   CHECKER-RECORDS-END M-STORE-END !
    0 M-DOES-FRAME !
    DOES-BYTE@ M-DOES !
    DOES-SIG-FIELD @ M-DOES-SIG !

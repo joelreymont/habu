@@ -184,7 +184,7 @@ name stops the build, since the tree's code runs on hb's body: give the new
 cells to a new primitive first, build with it, then move the callers. The running hb's no-return
 axioms each name a primitive (src/core/checker.f NORET-AXIOMS): a tree that
 drops one needs a stage that drops the axiom first, or the build stops with
-`checker: the kernel object has no row for <name>, which a no-return axiom
+`checker: the kernel object has no record for <name>, which a no-return axiom
 names`. A word a build runs from hb (src/habu/interpreter.f HOST-WORD?) is
 looked up where the tree's binding of it comes from: a tree that moves such a
 word to another package or section needs a stage whose hb holds it there, or

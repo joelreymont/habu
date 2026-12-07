@@ -1216,14 +1216,14 @@ public
    s"  before this using, or check its spelling" SAY ;
 private
 
-EXPORT CHECKER-RESOLVE:HEAD-ROW
+EXPORT CHECKER-RESOLVE:HEAD-RECORD
 
 : PKG-USED-WID ( -- n )
    TOKEN 0= if s" using" NAME-MISSING then
    TOKEN$ 0 COLON-AT 0 >= if
       TOKEN$ REJECTION:USING-BAD-NAME  EXIT-STATUS:REJECTED REJECTION:STOP
    then
-   TOKEN$ HEAD-ROW {: rec:^ :}
+   TOKEN$ HEAD-RECORD {: rec:^ :}
    rec XREF-FOUND? 0= if
       TOKEN$ USING-UNKNOWN-REJECT  EXIT-STATUS:REJECTED REJECTION:STOP
    then
@@ -1581,7 +1581,7 @@ private
 \ A head with no record makes a top-level package with a public wordlist
 \ and no private one.
 : DEF-NAMESPACE ( str -- n ) {: s:str :}
-   s HEAD-ROW {: rec:^ :}
+   s HEAD-RECORD {: rec:^ :}
    rec XREF-FOUND? if rec XREF-PKG-PUBLIC exit then
    s TOKEN$ PKG-DICT-ROOM
    s s PKG-CODE-ROOM
@@ -1600,7 +1600,7 @@ private
    s 0 COLON-AT {: q:n :}
    q 1 <  q 1+ s STR:LEN >=  or if get-current s DEF-SEAL-GUARD drop exit then
    s q 1+ COLON-AT 0 >= if exit then
-   s STR:DATA q >str HEAD-ROW {: rec:^ :}
+   s STR:DATA q >str HEAD-RECORD {: rec:^ :}
    rec XREF-FOUND? if rec XREF-PKG-PUBLIC else 0 then
    XREF:SEALED-TARGET? if s s SEALED-FAIL then ;
 
