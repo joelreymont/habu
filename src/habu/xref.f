@@ -84,18 +84,17 @@ private
 : XREF-PKG-PUBLIC ( ^n -- n )
    XREF-START-SLOT XREF-CELL@ ;
 
+package XREF
+private
 : XREF-PKG-PRIVATE ( ^n -- n )
    XREF-LEN-SLOT XREF-CELL@ ;
 
-package XREF
-private
 \ The private wid of the package the string names, 0 for no such package or
 \ no private section.
 : XREF-PRIVATE-WL ( str -- n )
    BOOT:NAMESPACE-WL CHECKER-RESOLVE:WL-PROBE {: rec:^ :}
    rec NULL-PTR = if 0 exit then
    rec XREF-PKG-PRIVATE ;
-;package
 
 \ The host entry of public word t of the package named p, or 0 for none.
 : XREF-PUBLIC-ENTRY ( str str -- n )
@@ -105,6 +104,7 @@ private
    t pkg XREF-PKG-PUBLIC CHECKER-RESOLVE:WL-PROBE {: rec:^ :}
    rec XREF-FOUND? 0= if 0 exit then
    rec XREF-START ;
+;package
 
 \ The OWNER-API wordlists are the protected ones.
 : XREF-WID-PROTECTED? ( n -- bool ) {: wid:n :}
@@ -177,6 +177,7 @@ package PKG-AUTH
 private
 EXPORT BOOT:data-base
 EXPORT XREF:XREF-ADDR>REC
+EXPORT XREF:XREF-PKG-PRIVATE
 
 : NAME-OUT ( ^n -- str bool ) {: rec:^ :}
    rec XREF-NAME$ dup STR:LEN 0= if
@@ -613,7 +614,7 @@ public
 ;package
 
 package XREF
-global
+private
 \ The seal watermark of the dictionary being loaded: while a build writes an
 \ image, the image's, where a header store goes (habu2.f ROUTE-HEADER), 0 until
 \ the product seals; else hb's.

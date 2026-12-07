@@ -1,6 +1,7 @@
 \ link-map.f - the target's names for a build's records: each record's wordlist
 \ id as the target numbers it, and <program>.map, which LINKER:WRITE writes
-\ beside the program in the format tools/image-names.f reads (habu-names 1). Its
+\ beside the program in the format tools/image-names.f reads (habu-names 1),
+\ naming the program by its file's SHA-256 on the line after. Its
 \ rows, rec counting them, first list the code the program holds in offset
 \ order: the start-up, each kept kernel primitive and placed build record, a row
 \ for each byte range none of them spans, and the code after the routines to
@@ -18,6 +19,7 @@ require src/lib/sort.f
 require src/lib/fs.f
 require src/lib/fs-mutate.f
 require src/lib/vector.f
+require src/lib/crypto/sha256.f
 require src/habu/layout.f
 require src/habu/boot-cells.f
 require src/habu/wl.f
@@ -342,11 +344,12 @@ variable REGION-N
    loop ;
 
 
-: MAP-WRITE ( str n -- )
-   {: path:str end:n :}
+: MAP-WRITE ( str str n -- )
+   {: path:str image:str end:n :}
    MAP-TEXT BYTES-NEW  MAP-PATH BYTES-NEW
    MAP-FILL MAP-SORT MAP-ALIASES
-   S\" habu-names 1\ncolumns rec named start len wid name kind origin source\n" MAP+
+   S\" habu-names 1\nimage " MAP+  image MAP-TEXT @ SHA256:HEX+  MAP-NL
+   s" columns rec named start len wid name kind origin source" MAP+  MAP-NL
    0 MAP-REC !  end CODE-ROWS  end REGION-ROWS  PACKAGE-ROWS
    path MAP-PATH @ VEC:APPEND  s" .map" MAP-PATH @ VEC:APPEND
    MAP-PATH @ BYTES$ [: MAP-TEXT @ BYTES$ FS:WRITE-ALL ;] FS:REPLACE-CACHED ;
@@ -357,8 +360,8 @@ variable REGION-N
    MAP-ALIAS-RELEASE
    REGION-KIND-RELEASE  REGION-START-RELEASE  REGION-END-RELEASE  0 REGION-N ! ;
 
-\ The linked program's map to <path>.map, its code ending at offset end, after
-\ the link placed its code and REGION+ recorded what it appended.
-: WRITE-MAP ( str n -- ) ['] MAP-WRITE ['] MAP-RELEASE finally ;
+\ <path>.map for image, the bytes written to path, its code ending at end;
+\ called once the link placed its code and REGION+ recorded what it appended.
+: WRITE-MAP ( str str n -- ) ['] MAP-WRITE ['] MAP-RELEASE finally ;
 
 ;package

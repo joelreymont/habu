@@ -167,6 +167,17 @@ DYNAMIC-BUFFER XPK-ERR u8
    s" USE ." XPK-LINE
    SB$ ;
 
+: XPK-PKG-PRIVATE-FORGE$ ( -- str )       \ the same through a package record's private wid
+   SB-RESET
+   s" package P" XPK-LINE
+   s" : TWO ( -- n ) 2 ;" XPK-LINE
+   s" CAST: >ROW ( n -- [ str str -- bool ] )" XPK-LINE
+   S\" : GO ( -- ) s\" TWO\" s\" -- n n\" s\" TRUST-DECL-REJECTED?\" s\" CHECK\" BOOT:NAMESPACE-WL XREF-FIND-WL XREF-PKG-PRIVATE search-wl >ROW execute drop ;" XPK-LINE
+   s" GO" XPK-LINE
+   s" : USE ( -- n ) TWO + ;" XPK-LINE
+   s" USE ." XPK-LINE
+   SB$ ;
+
 : XPK-JUDGED-FORGE$ ( -- str )           \ a word the checker judges (E-EXPORT-PRIM)
    SB-RESET
    s" package XB" XPK-LINE
@@ -816,6 +827,9 @@ DYNAMIC-BUFFER XPK-ERR u8
 : XPK-READERS ( -- )
    s" a program cannot run a private word by its wordlist" T-LABEL
    XPK-PRIVATE-WL-FORGE$ s" XREF-PRIVATE-WL" XPK-UNDEFINED
+   XPK-PKG-PRIVATE-FORGE$ s" XREF-PKG-PRIVATE" XPK-UNDEFINED
+   s" XREF-PUBLIC-ENTRY" XPK-READER
+   s" SEAL-NDICT@" XPK-READER
    s" XREF-REC-ADDR" XPK-READER
    s" XREF-ADDR>INDEX" XPK-READER
    s" XREF-ADDR>REC" XPK-READER

@@ -3,6 +3,7 @@ require src/core/exit-status.f
 require src/habu/xref.f
 
 package CORE-PREFIX
+EXPORT XREF:XREF-PKG-PRIVATE
 
 : MISSING ( -- )
    s" prefix boundary: first source record is missing" EXIT-STATUS:INTERNAL die ;

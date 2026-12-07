@@ -348,11 +348,12 @@ compiled for itself, because it is all one anonymous mapping.
 
 ### Cross-checking with external perf
 
-`perf record -g` prints every Habu word as `[unknown]`; `tools/perf-map.f` puts
-the engine's names back through the profiler's own search. The program's own
-words stay hex: perf-map compiles its words where the program compiled them. On
-arm64 every Habu word that calls keeps the standard frame record, so `perf
-record --call-graph fp` and a debugger's backtrace follow Habu frames.
+`perf record -g` prints every Habu word as `[unknown]`; `tools/perf-map.f`, run
+by the hb that was profiled, puts the engine's names back from the `.map` its
+build wrote beside it, so copy an hb with its `.map`. The program's own words
+stay hex: the map names only the engine's. On arm64 every Habu word that calls
+keeps the standard frame record, so `perf record --call-graph fp` and a
+debugger's backtrace follow Habu frames.
 
 ```
 perf record -g bin/hb --load prog.f

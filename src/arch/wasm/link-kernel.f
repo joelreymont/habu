@@ -9,6 +9,7 @@ require src/arch/wasm/kernel-map.f
 
 package LINKER
 private
+EXPORT XREF:XREF-PUBLIC-ENTRY
 
 package WASM
 EXPORT XREF:XREF-PRIVATE-WL

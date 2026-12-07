@@ -1,6 +1,9 @@
 \ Read a program's <program>.map by column name: its code rows, the regions
 \ the link appended after the code and its packages. An unknown version
-\ supplies no rows.
+\ supplies no rows. The word rows, those of kind word whose wid is not -1, are
+\ indexed by start the first time WORD-AT or WORD-START asks: the code rows
+\ other than aliases tile the code in start order, so the last word row
+\ starting at or below an offset is the only one that can span it.
 require src/lib/string.f
 require src/lib/memory.f
 require src/lib/fs.f
@@ -11,6 +14,8 @@ package IMAGE-NAMES
 
 DYNAMIC-BUFFER TEXT n
 create PATH PATH-CAP allot
+64 constant HASH-LEN                    \ a SHA-256's hex digits
+create HASH HASH-LEN allot              \ the hash on the map's image line
 variable USED variable POS variable ROWS
 variable COL-START variable COL-LEN variable COL-WID variable COL-NAME
 variable COL-KIND variable COL-ORIGIN variable COL-SOURCE
@@ -22,6 +27,13 @@ STRUCTURE pkg DERIVE addr
 ;STRUCTURE
 DYNAMIC-BUFFER NS-PKGS pkg
 variable NS-N
+\ Word row i's start, length and line offset in TEXT; WORDS-N is -1 from a
+\ LOAD until the index is built.
+DYNAMIC-BUFFER WORD-STARTS n
+DYNAMIC-BUFFER WORD-LENS n
+DYNAMIC-BUFFER WORD-LINES n
+variable WORDS-N
+variable LO variable HI
 \ One line of a group's report, in the order its key first appears.
 STRUCTURE owner DERIVE addr
    FIELD key ^u8 FIELD size n FIELD sum n
@@ -55,6 +67,14 @@ variable ATTR-GENERATED variable ATTR-UNKNOWN variable ATTR-OK
 : LINE$ ( -- str )
    0 TEXT BYTE-VIEW USED @ >str 10 POS @ STR:SPLIT-NEXT
    drop POS ! ;
+
+\ `image <hex>`, the map's image named by its file's SHA-256, into HASH.
+: IMAGE-LINE? ( str -- bool )
+   {: line:str :}
+   line 0 FIELD$ s" image" STR:= 0= if false exit then
+   line 1 FIELD$ {: hash:str :}
+   hash STR:LEN HASH-LEN <> if false exit then
+   hash STR:DATA HASH HASH-LEN BYTE-COPY  true ;
 
 : NUMBER ( str -- n )
    STR:>NUMBER? MATCH option none OF -1 ENDOF some OF ENDOF ;MATCH ;
@@ -144,7 +164,7 @@ public
 \ A missing map or an unknown header leaves no rows: LOADED? is false.
 : LOAD ( str -- )
    {: path:str :}
-   0 USED ! 0 ATTR-OK ! 0 NS-N !
+   0 USED ! 0 ATTR-OK ! 0 NS-N ! -1 WORDS-N !
    path MAP$ 0= if E-FS-CAPACITY throw then
    {: map:str :}
    map FS:FILE? 0= if exit then
@@ -154,6 +174,7 @@ public
       s" image-names: short read" EXIT-STATUS:IOERR die then
    size USED ! 0 POS !
    LINE$ s" habu-names 1" STR:= 0= if 0 USED ! exit then
+   LINE$ IMAGE-LINE? 0= if 0 USED ! exit then
    LINE$ {: header:str :}
    header 0 FIELD$ s" columns" STR:= 0= if 0 USED ! exit then
    header s" start" COLUMN COL-START !
@@ -232,15 +253,56 @@ private
 
 : ATTR? ( -- bool ) ATTR-OK @ 0<> ;
 
-: PACKAGE$ ( n -- str ) {: wid:n :}
-   wid 0= if s" global" exit then
-   wid -1 = if s" -" exit then
+\ The package whose public or private wid is wid, never wid 0, which a
+\ package with no private section holds.
+: NS-NAME ( n -- str bool ) {: wid:n :}
    NS-N @ 0 ?do
       i NS-PKGS {: pkg:^ :}
       pkg PKG-PUB @ wid = pkg PKG-PRIV @ wid = or if
-         pkg PKG-NAME @ pkg PKG-SIZE @ >str unloop exit
+         pkg PKG-NAME @ pkg PKG-SIZE @ >str true unloop exit
       then
-   loop s" -" ;
+   loop s" " false ;
+
+: WORD-ROW? ( str -- bool ) {: row:str :}
+   row s" word" KIND?  row COL-WID @ NUM-COL -1 <>  and ;
+
+: WORD+ ( str n -- ) {: row:str at:n :}
+   WORDS-N @ {: i:n :}
+   i 1+ WORD-STARTS-RESERVE  i 1+ WORD-LENS-RESERVE
+   i 1+ WORD-LINES-RESERVE
+   row COL-START @ NUM-COL i WORD-STARTS !
+   row ROW-LEN i WORD-LENS !
+   at i WORD-LINES !
+   i 1+ WORDS-N ! ;
+
+: INDEX-WORDS ( -- )
+   0 WORDS-N !
+   LOADED? COL-KIND @ 0 >= and 0= if exit then
+   ROWS @ POS !
+   begin POS @ USED @ < while
+      POS @ LINE$ {: at:n row:str :}
+      row WORD-ROW? if row at WORD+ then
+   repeat ;
+
+\ The last word row starting at or below off, -1 for none: rows [0, LO)
+\ start at or below it, rows [HI, WORDS-N) above it.
+: WORD-BELOW ( n -- n ) {: off:n :}
+   WORDS-N @ 0 < if INDEX-WORDS then
+   0 LO !  WORDS-N @ HI !
+   begin LO @ HI @ < while
+      LO @ HI @ + 2 /
+      dup WORD-STARTS @ off <= if 1+ LO ! else HI ! then
+   repeat
+   LO @ 1- ;
+
+: WORD-LINE$ ( n -- str )
+   WORD-LINES @ POS ! LINE$ ;
+
+: PACKAGE$ ( n -- str ) {: wid:n :}
+   wid 0= if s" global" exit then
+   wid -1 = if s" -" exit then
+   wid NS-NAME {: name:str found:bool :}
+   found if name else s" -" then ;
 
 : GROUP-KEY$ ( str n -- str ) {: row:str group:n :}
    group 0= if row COL-WID @ NUM-COL PACKAGE$ exit then
@@ -310,5 +372,34 @@ public
    repeat
    0 s" by package" REPORT-GROUP
    1 s" by source" REPORT-GROUP ;
+
+\ The word row spanning code offset off: its package, empty for a global word
+\ or a wid no package holds, its name and off's distance from its start;
+\ false when no word row spans off. The strings hold until the next LOAD.
+: WORD-AT ( n -- str str n bool ) {: off:n :}
+   off WORD-BELOW {: i:n :}
+   i 0 < if s" " s" " 0 false exit then
+   off i WORD-STARTS @ - {: d:n :}
+   d i WORD-LENS @ >= if s" " s" " 0 false exit then
+   i WORD-LINE$ {: row:str :}
+   row COL-WID @ NUM-COL {: wid:n :}
+   wid 0= if s" " else wid NS-NAME drop then
+   row COL-NAME @ FIELD$  d true ;
+
+\ The start of the global word row named name, -1 for none.
+: WORD-START ( str -- n ) {: name:str :}
+   WORDS-N @ 0 < if INDEX-WORDS then
+   WORDS-N @ 0 ?do
+      i WORD-LINE$ {: row:str :}
+      row COL-WID @ NUM-COL 0=  row COL-NAME @ FIELD$ name STR:=  and if
+         i WORD-STARTS @ unloop exit
+      then
+   loop -1 ;
+
+\ The SHA-256, in hex, of the image file the loaded map was written with;
+\ empty when no map is loaded.
+: IMAGE-HASH$ ( -- str )
+   LOADED? 0= if s" " exit then
+   HASH HASH-LEN >str ;
 
 ;package

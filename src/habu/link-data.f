@@ -41,6 +41,7 @@ require src/os/linux/elf.f
 require src/os/linux/sign.f
 require src/os/windows/pe.f
 require src/habu/driver-io.f
+require src/os/image-bytes.f
 require src/habu/linker.f
 require src/habu/link-band.f
 require src/habu/link-copy.f
@@ -735,6 +736,8 @@ variable COPY-RUN-AT
    ;MATCH
    path DRV-WRITE-IMAGE ;
 
+\ The image bytes EMIT-IMAGE wrote last.
+: WRITTEN$ ( -- str ) IMAGE-BYTES:MBUF IMAGE-BYTES:MLEN@ >str ;
 
 \ Link the open space's program and write it, signed, to the path, in the
 \ image's format; the caller first reads the kernel object of the
@@ -749,7 +752,7 @@ variable COPY-RUN-AT
    image ENGINE? @ if LINK-ENGINE else LINK-STRIPPED then
    path [: ENGINE? @ if SIGN-ID:ENGINE$ else SIGN-ID:PROG$ then swap
       image EMIT-IMAGE ;] FS:REPLACE-CACHED
-   REGIONS  path CODE-END @ WRITE-MAP ;
+   REGIONS  path WRITTEN$ CODE-END @ WRITE-MAP ;
 
 public
 

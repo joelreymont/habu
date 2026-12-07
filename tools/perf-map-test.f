@@ -3,11 +3,20 @@
 \   perf record -g -o perf.data -- bin/hb --load <program>; perf script -i perf.data
 \ A header's pid and period also read as hex, so only a call-chain line's first
 \ column may be mapped. A captured address belongs to another binary, so the
-\ resolution cases build their lines from this dictionary's records.
+\ resolution cases build their lines from the addresses this run ticks.
 require src/core/exit-status.f
 require src/lib/error.f
 require src/lib/string.f
 require src/lib/test/assert.f
+require src/lib/fs.f
+require src/lib/fs-mutate.f
+require src/lib/heap.f
+require src/lib/vector.f
+require src/lib/engine-id.f
+require src/lib/process.f
+require src/lib/process-argv.f
+require test/pcap-result.f
+require tools/image-names.f
 require tools/perf-map-core.f
 
 package PERF-MAP-TEST
@@ -16,10 +25,14 @@ private
 \ Compiled by this process, as a profiled program's words are: it stays hex.
 : MARKER ( n -- n ) 1+ ;
 
+CAST: COUNT>N ( [ str str -- n ] -- n )
+CAST: MARKER>N ( [ n -- n ] -- n )
+' STR:COUNT-SUB COUNT>N constant COUNT-SUB-AT
+' MARKER MARKER>N constant MARKER-AT
+
 create HEXBUF 32 allot
 variable HV
 variable HN
-variable ACC
 
 : HEX-CHAR ( n -- n ) {: d:n :}
    d 10 < if [char] 0 d + exit then
@@ -38,17 +51,6 @@ variable ACC
       HN @ 1- HN !
       HEXBUF HN @ + c@ SB-APPEND-C
    repeat ;
-
-: FIND-REC ( str -- n )   \ the last live record with this name, -1 when none
-   {: s:str :}
-   -1 ACC !
-   ndict@ 0 ?do
-      i XREF-REC {: rec:^ :}
-      rec XREF-RETIRED? 0= if
-         rec XREF-NAME$ s STR:= if i ACC ! then
-      then
-   loop
-   ACC @ ;
 
 \ ---- the captured lines -------------------------------------------------------
 : HEADER$ ( -- str )
@@ -78,45 +80,84 @@ variable ACC
    s s" fffeffa417e0" STR:CONTAINS? TTRUE ;
 
 : T-ENGINE-FRAME-KEPT ( -- )
-   ENGINE-FRAME$ PERF-MAP:LINE$ {: s:str :}
-   s s" [unknown]" STR:CONTAINS? TTRUE
-   s s" (/tmp/hz-prof/H)" STR:CONTAINS? TTRUE ;
+   ENGINE-FRAME$ PERF-MAP:LINE$ ENGINE-FRAME$ STR:= TTRUE ;
 
-: FRAME-AT$ ( str -- str ) {: name:str :}   \ a call-chain line at the word's start
-   name FIND-REC {: idx:n :}
-   idx 0 < if s" perf-map-test: a case's word is not in the dictionary" EXIT-STATUS:FAILURE die then
+: FRAME-AT$ ( n -- str ) {: at:n :}       \ a call-chain line at address at
    SB-RESET
    S\" \t          " SB-APPEND
-   idx XREF-REC XREF-START HEX+
+   at HEX+
    s"  [unknown] (bin/hb)" SB-APPEND
    SB$ ;
 
 \ An engine word's address resolves to its package-qualified name, and the rest
 \ of the line - symbol column and dso - is left alone.
 : T-ENGINE-WORD-RESOLVES ( -- )
-   s" COUNT-SUB" FRAME-AT$ PERF-MAP:LINE$ {: s:str :}
-   s s" STR:COUNT-SUB" STR:CONTAINS? TTRUE
+   COUNT-SUB-AT FRAME-AT$ PERF-MAP:LINE$ {: s:str :}
+   s s" STR:COUNT-SUB [unknown]" STR:CONTAINS? TTRUE
    s s" (bin/hb)" STR:CONTAINS? TTRUE ;
 
+\ An address inside the word names its distance from the start.
+: T-ENGINE-OFFSET ( -- )
+   COUNT-SUB-AT 8 + FRAME-AT$ PERF-MAP:LINE$
+   s" STR:COUNT-SUB+8 [unknown]" STR:CONTAINS? TTRUE ;
+
 : T-PROGRAM-WORD-STAYS-HEX ( -- )
-   s" MARKER" FRAME-AT$ PERF-MAP:LINE$ {: s:str :}
-   s s" MARKER" STR:CONTAINS? TFALSE
-   s s" [unknown]" STR:CONTAINS? TTRUE ;
+   MARKER-AT FRAME-AT$ PERF-MAP:LINE$  MARKER-AT FRAME-AT$  STR:= TTRUE ;
 
 \ The header pid is a seven-digit run that is also valid hex.
 : T-PID-NOT-AN-ADDRESS ( -- )
    HEADER$ PERF-MAP:LINE$ {: s:str :}
    s s" 1880406" STR:CONTAINS? TTRUE ;
 
+\ ---- a map of another image ----------------------------------------------------
+\ The stop exits the process, so a copy of this hb runs beside a copy of its map
+\ whose image line names another hash.
+$4000 constant IO-CAP
+19 constant HASH-AT                     \ past `habu-names 1\nimage `
+create OUT IO-CAP allot
+create ERR IO-CAP allot
+create COPY PATH-CAP allot
+variable COPY-U
+
+: COPY$ ( -- str ) COPY COPY-U @ >str ;
+
+: HASH-ZERO ( ^VEC:vector<u8> -- )
+   VEC:BYTES STR:DATA HASH-AT + {: at:^ :}
+   IMAGE-NAMES:IMAGE-HASH$ STR:LEN 0 ?do [char] 0 at i + c! loop ;
+
+: STALE-COPY ( -- )
+   s" perf-map-stale" FS:MKTEMP-DIR {: dir:str :}
+   dir FS:CLEANUP-TREE+
+   dir s" hb" COPY FS:JOIN-PATH COPY-U !
+   ENGINE-ID:OWN-PATH COPY$ FS:COPY-FILE-STREAM  COPY$ FS:CHMOD-X
+   HEAP:ALLOCATOR VEC:NEW-BYTES {: map:^ :}
+   ENGINE-ID:OWN-PATH IMAGE-NAMES:MAP$ drop map FS:READ-FILE+ drop
+   map HASH-ZERO
+   COPY$ IMAGE-NAMES:MAP$ drop map VEC:BYTES FS:WRITE-ALL
+   map VEC:DELETE ;
+
+: T-OTHER-IMAGE-STOPS ( -- )
+   STALE-COPY
+   PROC-ARGV-RESET  s" --load" PROC-ARGV+  s" tools/perf-map.f" PROC-ARGV+
+   COPY$ OUT IO-CAP >LEN ERR IO-CAP >LEN PROCESS:WAIT-FOREVER
+   RUN-ARGV-CAPTURE PCAP-RESULT:>N {: outu:n erru:n rc:n :}
+   s" a map of another image stops perf-map" T-LABEL
+   rc EXIT-STATUS:NOINPUT T=
+   ERR erru >str s" perf-map: cannot read " STR:CONTAINS? TTRUE ;
+
 : RUN ( -- )
+   FS:CLEANUP-RESET
    PERF-MAP:ARM
    T-HEADER-UNTOUCHED
    T-FRAME-KEPT
    T-FOREIGN-STAYS-HEX
    T-ENGINE-FRAME-KEPT
    T-ENGINE-WORD-RESOLVES
+   T-ENGINE-OFFSET
    T-PROGRAM-WORD-STAYS-HEX
    T-PID-NOT-AN-ADDRESS
+   T-OTHER-IMAGE-STOPS
+   FS:CLEANUP-RUN
    T-REPORT ;
 
 public

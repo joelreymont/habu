@@ -1,14 +1,18 @@
 \ perf-map-core.f - rewrite the addresses in `perf script` output as Habu words,
-\ which perf prints as [unknown]: they live in one anonymous mapping.
+\ which perf prints as [unknown]: hb carries no symbol table.
 \   perf record -g <engine> --load prog.f
 \   perf script | <engine> --load tools/perf-map.f
-\ An address resolves through the profiler's own index (prof-pc>rec, the code
-\ the SIGALRM handler runs), never a second implementation that could disagree.
+\ An address resolves through the running engine's <engine>.map, which its
+\ build wrote beside it and which names only its own words.
 require src/lib/error.f
 require src/lib/string.f
-require src/habu/boot-cells.f
+require src/lib/fs.f
+require src/lib/engine-id.f
+require src/lib/heap.f
+require src/lib/vector.f
+require src/lib/crypto/sha256.f
 require src/core/exit-status.f
-require src/habu/profiler.f
+require tools/image-names.f
 
 package PERF-MAP
 private
@@ -23,13 +27,11 @@ $4000 constant OUT-CAP           \ one rewritten line: LINE-CAP bytes plus a nam
 create IN-BUF IN-CAP allot
 create LINE-BUF LINE-CAP allot
 create OUT-BUF OUT-CAP allot
-DYNAMIC-BUFFER PKG-WID n
-DYNAMIC-BUFFER PKG-REC n
 
 variable IN-U      variable IN-I
 variable LINE-U
 TYPED-VARIABLE OUT-U len
-variable PKG-N
+variable BASE      \ the address the map's offsets count from
 variable CUR       variable TOK
 variable ACC
 variable OK
@@ -48,43 +50,6 @@ variable MAPPED    \ has this line's address column been rewritten already
 : DEC+ ( n -- )                         \ append a nonnegative decimal
    dup 10 < if DIGIT+ exit then
    dup 10 / RECURSE  10 mod DIGIT+ ;
-
-\ ---- the package qualifier table ---------------------------------------------
-\ A namespace record publishes its public wid in the cell a word uses for its code
-\ start and its private wid in the cell a word uses for its length; XREF names
-\ both. Collected once: a dictionary scan per address would cost more than the
-\ whole rewrite.
-: PKG+ ( n n -- ) {: wid:n rec:n :}
-   wid 0= if exit then
-   PKG-N @ 1+ PKG-WID-RESERVE
-   PKG-N @ 1+ PKG-REC-RESERVE
-   wid PKG-N @ PKG-WID !
-   rec PKG-N @ PKG-REC !
-   PKG-N @ 1+ PKG-N ! ;
-
-: PKG-SCAN ( -- )
-   0 PKG-N !
-   ndict@ 0 ?do
-      i XREF-REC {: rec:^ :}
-      rec XREF-WORDLIST BOOT:NAMESPACE-WL = if
-         rec XREF-PKG-PUBLIC i PKG+
-         rec XREF-PKG-PRIVATE i PKG+
-      then
-   loop ;
-
-: PKG-OF ( n -- n ) {: wid:n :}         \ the package record for a wid, -1 when none
-   wid 0= if -1 exit then
-   -1 ACC !
-   PKG-N @ 0 ?do
-      i PKG-WID @ wid = if i PKG-REC @ ACC ! then
-   loop
-   ACC @ ;
-
-: QNAME+ ( n -- ) {: idx:n :}           \ append the record's qualified name
-   idx XREF-REC {: rec:^ :}
-   rec XREF-WORDLIST PKG-OF {: p:n :}
-   p 0 >= if p XREF-REC XREF-NAME$ OUT+ s" :" OUT+ then
-   rec XREF-NAME$ OUT+ ;
 
 \ ---- hex tokens ---------------------------------------------------------------
 : HEX-DIGIT ( n -- n ) {: c:n :}        \ the digit's value, or -1
@@ -105,14 +70,12 @@ variable MAPPED    \ has this line's address column been rewritten already
    s STR:LEN 0 ?do s STR:DATA i + c@ HEX-DIGIT 0 < if 0 OK ! then loop
    OK @ 0<> ;
 
-\ A record past hb's seal is one this process compiled, at the addresses the
-\ profiled program compiled its own words to, so it names nothing.
 : ADDR+ ( str -- ) {: s:str :}
-   s HEX@ {: addr:n :}
-   addr prof-pc>rec {: idx:n :}
-   idx 0 <  idx SEAL-NDICT@ >= or if s OUT+ exit then
-   idx QNAME+
-   addr idx XREF-REC XREF-START - {: off:n :}
+   s HEX@ BASE @ - IMAGE-NAMES:WORD-AT
+   {: pkg:str name:str off:n found:bool :}
+   found 0= if s OUT+ exit then
+   pkg STR:LEN 0<> if pkg OUT+ s" :" OUT+ then
+   name OUT+
    off 0 > if s" +" OUT+ off DEC+ then ;
 
 \ ---- one line ------------------------------------------------------------------
@@ -131,11 +94,8 @@ variable MAPPED    \ has this line's address column been rewritten already
    s HEX? ;
 
 public
-\ The engine is position-dependent: an address from another run of the same
-\ binary maps directly. Words the profiled program compiled stay hex, as in the
-\ internal profiler's deferred bucket. The dso column is not read: an address
-\ outside this dictionary's code range (every shared library sits above it) is
-\ left alone.
+\ The dso column is not read: an address outside the engine's code (every
+\ shared library sits above it) is left alone.
 : LINE$ ( str -- str ) {: s:str :}
    OUT-U BUF-RESET
    0 CUR !
@@ -184,10 +144,40 @@ private
    c LINE-BUF LINE-U @ + c!
    LINE-U @ 1+ LINE-U ! ;
 
+CAST: XT>N ( xt -- n )
+
+: MAP-STOP ( str -- ) {: map:str :}
+   2 s" perf-map: cannot read " write drop
+   map EXIT-STATUS:NOINPUT die ;
+
+\ On Linux the engine is position-dependent, so an address from another run
+\ of it is where this run put the word: `+`'s entry less its map row's start
+\ is where the map's offsets count from.
+: BASE! ( str -- ) {: map:str :}
+   s" +" IMAGE-NAMES:WORD-START {: at:n :}
+   at 0 < if map MAP-STOP then
+   ['] + XT>N at - BASE ! ;
+
+\ Whether the loaded map names the file at hb by its SHA-256: another build's
+\ map can agree at `+` and differ after it.
+: SAME-IMAGE? ( str -- bool )
+   {: hb:str :}
+   HEAP:ALLOCATOR VEC:NEW-BYTES {: file:^ :}
+   HEAP:ALLOCATOR VEC:NEW-BYTES {: hash:^ :}
+   hb file FS:READ-FILE+ drop
+   file VEC:BYTES hash SHA256:HEX+
+   hash VEC:BYTES IMAGE-NAMES:IMAGE-HASH$ STR:=
+   file VEC:DELETE  hash VEC:DELETE ;
+
 public
+\ Reads the map once; a missing or unreadable one, or one of another image,
+\ stops the tool.
 : ARM ( -- )
-   0 prof-on prof-off                   \ build the index; the clock stops before it matters
-   PKG-SCAN ;
+   ENGINE-ID:OWN-PATH {: hb:str :}
+   hb IMAGE-NAMES:MAP$ drop {: map:str :}
+   hb [: IMAGE-NAMES:LOAD ;] catch 0<> if map MAP-STOP then
+   hb SAME-IMAGE? 0= if map MAP-STOP then
+   map BASE! ;
 
 : RUN ( -- )
    ARM
