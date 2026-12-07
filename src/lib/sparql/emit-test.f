@@ -925,9 +925,6 @@ STRUCTURE scoped DERIVE addr FIELD store ^store FIELD keys str ;STRUCTURE
    s" ?o" q VEC:APPEND  i FMT:INT$ q VEC:APPEND
    s" _" q VEC:APPEND  q s" x" pad HEAVY-REPEAT ;
 
-: HEAVY-OPT-PATTERN ( ^VEC:vector<u8> n n -- ) {: q:^ i:n pad:n :}
-   s" ?s ?p " q VEC:APPEND  q i pad HEAVY-OPT-VAR ;
-
 \ A stated predicate: `?s ?p` in each group matches every source, more
 \ than a query may match.
 : HEAVY-HAS-PATTERN ( ^VEC:vector<u8> n n -- ) {: q:^ i:n pad:n :}
@@ -958,7 +955,7 @@ STRUCTURE scoped DERIVE addr FIELD store ^store FIELD keys str ;STRUCTURE
    s"  = 0)" q VEC:APPEND ;
 
 : HEAVY-OPT-NESTED-SUM ( ^VEC:vector<u8> n -- ) {: q:^ k:n :}
-   q 126 [: 0 HEAVY-OPT-PATTERN ;] [: k HEAVY-FILTER-SUM ;] HEAVY-OPT-NEST ;
+   q 120 [: 0 HEAVY-HAS-PATTERN ;] [: k HEAVY-FILTER-SUM ;] HEAVY-OPT-NEST ;
 
 : HEAVY-OPT-SIBLING ( ^VEC:vector<u8> n -- ) {: q:^ k:n :}
    s" SELECT * WHERE { ?s ?p ?o" q VEC:APPEND

@@ -12,10 +12,10 @@
 \ resize stays in place when it shrinks, or when the block is the newest
 \ allocation in the block being filled and the new size fits there; else it
 \ allocates and copies. Free does nothing.
-\ A region is FILLING, LENT or HELD. NEW-REGION makes a FILLING one whose record
-\ sits at the start of its first block. SUB-REGION lends: the child's
-\ record goes at the top of the block its parent fills, which the child
-\ goes on filling from there without owning it, and the parent becomes
+\ A region is FILLING, LENT, HELD or REUSING. NEW-REGION makes a FILLING
+\ one whose record sits at the start of its first block. SUB-REGION lends:
+\ the child's record goes at the top of the block its parent fills, which
+\ the child goes on filling from there without owning it, and the parent becomes
 \ LENT; without room for the record the child is a NEW-REGION. While LENT
 \ a region takes a block of its own for every request, one below
 \ CHUNK-BYTES making that block the one being filled and the region
@@ -31,6 +31,12 @@
 \ filling where the child stopped, and makes the child HELD: its records
 \ last as long as that region's, and its allocator passes every request to
 \ that region's. A child kept in no region stays open.
+\ REUSING-REGION makes a REUSING one, its record from the backing
+\ allocator. It takes blocks only from the spare list, and has none being
+\ filled until it takes one; a request neither the block being filled nor a
+\ spare holds goes to the backing allocator. A resize stays in the region,
+\ even of a record the backing allocator holds. It is never lent, kept or
+\ ended: the backing allocator's release gives its blocks back.
 \ STORAGE CLASS. CALLER-OWNED: blocks are the backing allocator's; the
 \ spare list is the caller's cell.
 
@@ -48,15 +54,16 @@ STRUCTURE block DERIVE addr
 0 constant FILLING
 1 constant LENT
 2 constant HELD
+3 constant REUSING
 
 STRUCTURE region DERIVE addr
    FIELD spare ^^block  \ the spare list's cell
    FIELD blocks ^block  \ newest first, never the lent block
-   FIELD fill ^block  \ the block being filled
+   FIELD fill ^block  \ the block being filled, or NULL-PTR
    FIELD top n  \ the bytes of fill's payload in use
    FIELD backing ^ALLOC:allocator
    FIELD allocator ALLOC:allocator
-   FIELD state n  \ FILLING, LENT or HELD
+   FIELD state n  \ FILLING, LENT, HELD or REUSING
    FIELD parent ^region  \ NULL-PTR for NEW-REGION's
    FIELD lent ^block  \ the parent's block it started filling
    FIELD start n  \ the offset of its record in lent's payload
@@ -117,24 +124,38 @@ CAST: >REGION ( ^u8 -- ^region )
    {: rg:^ bytes:n :}
    rg TOP-END bytes rg REGION-TOP +! ;
 
+\ The payload bytes free in the block being filled.
+: ROOM ( ^region -- n )
+   {: rg:^ :} rg REGION-FILL @ {: b:^ :}
+   b NULL-PTR = if 0 exit then b BLOCK-SIZE @ rg REGION-TOP @ - ;
+
+\ A REUSING region's n bytes, of which bytes is the cell extent.
+: REUSE-ALLOC ( ^region n n -- ^u8 )
+   {: rg:^ n:n bytes:n :}
+   n CHUNK-BYTES < rg ROOM bytes >= and if rg bytes BUMP-FILL exit then
+   rg REGION-SPARE @ bytes 0 false FIRST-FIT drop {: b:^ :}
+   b NULL-PTR = if rg REGION-BACKING @ n ALLOC:BYTES drop exit then
+   n CHUNK-BYTES >= if b PAYLOAD exit then
+   b rg REGION-FILL ! 0 rg REGION-TOP ! rg bytes BUMP-FILL ;
+
 : REGION-ALLOC ( ^u8 n -- ^u8 )
    {: st:^ n:n :}
    st >REGION {: rg:^ :}
    rg REGION-STATE @ HELD = if rg REGION-BACKING @ n ALLOC:BYTES drop exit then
    n CELL-EXTENT {: bytes:n :}
+   rg REGION-STATE @ REUSING = if rg n bytes REUSE-ALLOC exit then
    n CHUNK-BYTES >= if rg bytes NEW-BLOCK PAYLOAD exit then
-   rg REGION-STATE @ LENT =
-   rg REGION-FILL @ BLOCK-SIZE @ rg REGION-TOP @ - bytes < or if
+   rg REGION-STATE @ LENT = rg ROOM bytes < or if
       rg bytes NEW-BLOCK rg REGION-FILL ! 0 rg REGION-TOP !
       FILLING rg REGION-STATE !
    then rg bytes BUMP-FILL ;
 
-\ Whether the block at p, old bytes, is the newest in the block being
-\ filled, with room for new bytes from p, cell multiples; never while LENT.
+\ Whether the record at p, old bytes, is the newest in the block being
+\ filled, with room for new bytes from p, cell multiples.
 : GROWS-IN-PLACE? ( ^region ^u8 n n -- bool )
    {: rg:^ p:^ old:n new:n :}
-   rg REGION-STATE @ LENT = if false exit then
    rg REGION-FILL @ {: b:^ :}
+   rg REGION-STATE @ LENT = b NULL-PTR = or if false exit then
    p old + rg TOP-END =
    p b PAYLOAD - new + b BLOCK-SIZE @ <= and ;
 
@@ -182,6 +203,11 @@ CAST: >REGION ( ^u8 -- ^region )
    b PAYLOAD >REGION {: rg:^ :}
    rg al cell b REGION-EXTENT INIT-REGION
    NULL-PTR b BLOCK-NEXT ! b rg REGION-BLOCKS ! rg ;
+
+: REUSING-REGION ( ^ALLOC:allocator ^^block -- ^region )
+   {: al:^ cell:^ :}
+   al [type] region ALLOC:NEW {: rg:^ :}
+   rg al cell NULL-PTR 0 INIT-REGION REUSING rg REGION-STATE ! rg ;
 
 : SUB-REGION ( ^region -- ^region )
    {: rg:^ :}

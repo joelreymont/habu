@@ -559,11 +559,12 @@ STRUCTURE plan DERIVE addr
    \ The texts a column's rels are made in: the statement's, the innermost
    \ frame's framed texts, or while a walk relabels, scratch texts.
    FIELD leaves ^texts
-   \ The plan's allocator: the syntax's arena's, or while a union's branches,
-   \ a nested group, an EXISTS or a walk are built in a region, the region's.
+   \ The plan's allocator: the syntax's arena's; the statement's region's
+   \ under IN-STATEMENT; or while a union's branches, a nested group, an
+   \ EXISTS or a walk are built in a region, that region's.
    FIELD al ^ALLOC:allocator
-   FIELD statement ^texts  \ texts outside every region
-   \ Blocks a region used, for later regions.
+   FIELD statement ^texts  \ the lasting texts
+   \ The blocks of ended regions, which every region takes first.
    FIELD spare ^block
    FIELD writer ^JSON:writer
    \ While a run is put in connected order, the variables each solution has.

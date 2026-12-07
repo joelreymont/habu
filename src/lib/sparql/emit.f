@@ -23,6 +23,7 @@ require src/lib/sparql/syntax.f
 require src/lib/sparql/segs.f
 require src/lib/vector.f
 require src/lib/sparql/statement.f
+require src/lib/sparql/region.f
 require src/lib/sparql/write.f
 require src/lib/sparql/emit-plan.f
 require src/lib/sparql/emit-parameter.f
@@ -426,7 +427,9 @@ private
    members plan PLAN-MEMBERS !
    store STORE-LIMIT @ state BUILDING-CALLS CALL-SHARE
       plan PLAN-SHARE !
-   al NEW-CTES plan PLAN-CTES ! al NEW-TEXTS plan PLAN-TEXTS !
+   al plan PLAN-SPARE REUSING-REGION
+      REGION-ALLOCATOR {: lasting:^ :}
+   lasting NEW-CTES plan PLAN-CTES ! lasting NEW-TEXTS plan PLAN-TEXTS !
    plan TEXTS plan PLAN-STATEMENT ! plan TEXTS plan PLAN-LEAVES !
    plan NEW-SQL plan PLAN-EMPTY !
    al [type] binding ALLOC:NEW plan PLAN-COLUMN !
