@@ -3098,6 +3098,15 @@ public
    s" SOURCE-ROOT:POLICY-ROOT" path ROOT-CANON
    require-xt POLICY-ROOT-SET ;
 
+\ The root's bytes, valid until the root next changes.
+: POLICY-ROOT@ ( -- str ) POLICY-ROOT-BUF POLICY-ROOT-U @ >str ;
+
+\ Puts back a root POLICY-ROOT@ gave, as it is: no canonicalizing, no seal
+\ check, the require cell untouched.
+: POLICY-ROOT! ( str -- ) {: s:str :}
+   s STR:DATA POLICY-ROOT-BUF s STR:LEN BYTE-COPY
+   s STR:LEN POLICY-ROOT-U ! ;
+
 \ Scope a root and require owner for reusable source checks. A callback that
 \ seals leaves the new policy root and rejects the attempted return to the old.
 : POLICY-WITH-ROOT ( str [ -- ] [ -- renders parses nominal roots ]
@@ -3121,8 +3130,7 @@ public
       old old-u POLICY-ROOT-RELEASE POLICY-SEALED
    then
    had if
-      old POLICY-ROOT-BUF old-u BYTE-COPY
-      old-u POLICY-ROOT-U !
+      old old-u >str POLICY-ROOT!
    else
       0 POLICY-ROOT-U !
       0 data-base POLICY-REQUIRE-CELL + xt!

@@ -430,6 +430,30 @@ variable WID0
 
 CASE-W
 
+\ A body that sets a source root of its own: the close puts back hb's. The
+\ require xts do nothing: this file cannot take `' require`.
+DYNAMIC-BUFFER X-WAS u8              \ hb's root before the build, X-WAS-U long
+variable X-WAS-U
+
+: BODY-X ( -- ) s" test" [: ;] SOURCE-ROOT:POLICY-ROOT ;
+
+: ROOTED-X ( -- )
+   SOURCE-ROOT:POLICY-ROOT@ {: was:str :}
+   was STR:LEN X-WAS-RESERVE
+   was STR:DATA  0 X-WAS  was STR:LEN BYTE-COPY
+   was STR:LEN X-WAS-U !
+   TAKE-HOST
+   [: BODY-X ;] BUILD
+   HOST-CHECK
+   SOURCE-ROOT:POLICY-ROOT@  0 X-WAS X-WAS-U @ >str  STR:= TTRUE ;
+
+: CASE-X ( -- )
+   s" ." [: ROOTED-X ;] [: ;] SOURCE-ROOT:POLICY-WITH-ROOT
+   X-WAS-RELEASE
+   s" x: a build that sets its own source root leaves hb's" SAY ;
+
+CASE-X
+
 variable T-AT                        \ LK-T0's record index, below the build's first
 : LK-T0 ( -- n ) 7 ;
 

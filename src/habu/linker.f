@@ -123,6 +123,8 @@ GENIO-ABI:END GENIO-ABI:OUT-CELL - BUFFER: SAVED-ROUTING
 \ hb's package-access policy band: a build's body may admit its own packages and seal.
 POLICY-REQUIRE-CELL cell+ POLICY-NDICT-CELL - constant POLICY-BAND-BYTES
 POLICY-BAND-BYTES BUFFER: SAVED-POLICY
+DYNAMIC-BUFFER SAVED-ROOT u8         \ hb's source root, SAVED-ROOT-U long: a build's body may set its own
+variable SAVED-ROOT-U
 
 \ The u bytes at lo go back to hb's window as its reservation had them, fresh and lazy: true when
 \ they did. A munmap would leave a hole in the window.
@@ -5015,6 +5017,10 @@ TYPED-VARIABLE EXITER [ -- ]
    data-base BYTE-VIEW GENIO-ABI:OUT-CELL +  SAVED-ROUTING
    GENIO-ABI:END GENIO-ABI:OUT-CELL - BYTE-COPY
    data-base BYTE-VIEW POLICY-NDICT-CELL +  SAVED-POLICY  POLICY-BAND-BYTES BYTE-COPY
+   SOURCE-ROOT:POLICY-ROOT@ {: root:str :}
+   root STR:LEN SAVED-ROOT-RESERVE
+   root STR:DATA  0 SAVED-ROOT  root STR:LEN BYTE-COPY
+   root STR:LEN SAVED-ROOT-U !
    get-current SAVED-CURRENT ! ;
 
 \ DATA-FLOOR-CELL is an offset from hb's data-base (layout.f). The wordlists
@@ -5788,6 +5794,7 @@ EXPORT CHECK:DROP-FACTS
    SAVED-ROUTING  data-base BYTE-VIEW GENIO-ABI:OUT-CELL +
    GENIO-ABI:END GENIO-ABI:OUT-CELL - BYTE-COPY
    SAVED-POLICY  data-base BYTE-VIEW POLICY-NDICT-CELL +  POLICY-BAND-BYTES BYTE-COPY
+   0 SAVED-ROOT SAVED-ROOT-U @ >str SOURCE-ROOT:POLICY-ROOT!
    SAVED-FLAGS @ NEWEST-FLAGS ! ;
 
 \ Records still below the count would name bodies in the unmapped space, so the
