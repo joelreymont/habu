@@ -455,17 +455,17 @@ ENUM load DERIVE eq loaded gone rejected ;ENUM
       then
    repeat drop ;
 
-\ The answer is not read: a member that ended since it joined has nothing left
-\ to kill.
+\ Last joined first: a member's death resumes any stopped group it orphans,
+\ which by then holds its SIGKILL. A member that ended has nothing to kill.
 : END-MEMBERS ( -- )
    MEMBER-N @ 0 ?do
-      i MEMBER SIGKILL kill drop
+      MEMBER-N @ 1- i - MEMBER SIGKILL kill drop
    loop ;
 
-\ The named pid first, so a walk whose first join threw still kills it.
+\ The named pid last, so a walk whose first join threw still kills it.
 : END-TREE ( -- )
-   ROOT @ SIGKILL kill drop
-   END-MEMBERS ;
+   END-MEMBERS
+   ROOT @ SIGKILL kill drop ;
 
 \ Sleeps between tries: a walk can hold WALKING for seconds.
 : WALK-GET ( -- )
