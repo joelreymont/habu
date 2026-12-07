@@ -6,7 +6,8 @@
 \ a file that requires this one may name its `zone`.
 \ LOCAL>EPOCH takes n, the local date and time counted as if UTC. Let o1 be the
 \ offset in effect at instant n - 86400 and o2 at n + 86400; each o whose
-\ instant n - o has offset o is a reading. Two distinct readings are `twice`,
+\ instant n - o lies in EPOCH-MIN..EPOCH-MAX, the seconds FORMAT-EPOCH-UTC
+\ writes, and has offset o is a reading. Two distinct readings are `twice`,
 \ the earlier first; one is `once`, given twice; none is `never`, n - o1 then
 \ n - o2. Transitions closer than two days apart are outside this rule.
 \ EPOCH>LOCAL answers instant n's local date and time counted as if UTC: n
@@ -97,7 +98,9 @@ package DATE
 
 private
 : READING? ( ^zone n n -- bool ) {: z:^ t:n o:n :}
-   z t o - OFFSET-AT o = ;
+   t o - {: i:n :}
+   i EPOCH-MIN < i EPOCH-MAX > or if false exit then
+   z i OFFSET-AT o = ;
 
 public
 ENUM occurs DERIVE eq once twice never ;ENUM

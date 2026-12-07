@@ -30,10 +30,10 @@ CODEGEN:BUFFER SAVED
 : W+ ( str -- )  WANT CODEGEN:APPEND-STRING ;
 : W-LINE ( -- )  10 WANT CODEGEN:APPEND-BYTE ;
 
-\ The child's words: AT prints a zone's answer for a local time, LOCAL-AT the
-\ local time of a UTC instant, STD its standard offset, HOST-AT that local
-\ time at HOST-ZONE, REJECTS the code and REASON text ZONE throws for a name,
-\ HOST-REJECTS those HOST-ZONE throws.
+\ The child's words: AT prints a zone's answer for a local time, OCCURS-AT
+\ that answer's occurs alone, LOCAL-AT the local time of a UTC instant, STD its
+\ standard offset, HOST-AT that local time at HOST-ZONE, REJECTS the code and
+\ REASON text ZONE throws for a name, HOST-REJECTS those HOST-ZONE throws.
 : PRELUDE ( -- )
    PROG CODEGEN:RESET  WANT CODEGEN:RESET
    s" require src/lib/date.f" L+
@@ -52,6 +52,11 @@ CODEGEN:BUFFER SAVED
    s"    {: first:n second:n o:DATE:occurs :}" L+
    s"    name type space o OCCURS$ type first UTC. second UTC. cr" L+
    s"    a ARENA:RELEASE ;" L+
+   s" : OCCURS-AT ( str n n n n n -- ) {: name:str y:n m:n d:n h:n mi:n :}" L+
+   s"    y m d DATE:YMD>DAYS DATE:SECONDS-DAY * h 3600 * + mi 60 * +" L+
+   s"    ARENA:NEW {: a:^ :} a name DATE:ZONE DATE:LOCAL>EPOCH" L+
+   s"    nip nip {: o:DATE:occurs :}" L+
+   s"    name type space o OCCURS$ type cr a ARENA:RELEASE ;" L+
    s" : LOCAL-AT ( str n n n n n -- ) {: name:str y:n m:n d:n h:n mi:n :}" L+
    s"    y m d DATE:YMD>DAYS DATE:SECONDS-DAY * h 3600 * + mi 60 * +" L+
    s"    ARENA:NEW {: a:^ :} a name DATE:ZONE DATE:EPOCH>LOCAL" L+
@@ -83,6 +88,13 @@ CODEGEN:BUFFER SAVED
    {: name:str y:n m:n d:n h:n mi:n want:str :}
    S\" s\" " P+ name P+ S\" \" " P+
    y P# m P# d P# h P# mi P# s" AT" P+ P-LINE
+   name W+ s"  " W+ want W+ W-LINE ;
+
+\ A local time at a zone, and the occurs alone the child must print.
+: OCCURS ( str n n n n n str -- )
+   {: name:str y:n m:n d:n h:n mi:n want:str :}
+   S\" s\" " P+ name P+ S\" \" " P+
+   y P# m P# d P# h P# mi P# s" OCCURS-AT" P+ P-LINE
    name W+ s"  " W+ want W+ W-LINE ;
 
 \ A UTC instant at a zone, and the local time the child must print for it.
@@ -163,7 +175,11 @@ CODEGEN:BUFFER SAVED
    s" Europe/Berlin" 2026 10 25 1 30 s" 2026-10-25T02:30:00Z" INSTANT
    s" Australia/Lord_Howe" 2026 10 3 15 45 s" 2026-10-04T02:45:00Z" INSTANT
    s" Slim/Sydney" 2040 7 1 2 0 s" 2040-07-01T12:00:00Z" INSTANT
-   s" Slim/Tehran" 2026 6 1 7 30 s" 2026-06-01T12:00:00Z" INSTANT ;
+   s" Slim/Tehran" 2026 6 1 7 30 s" 2026-06-01T12:00:00Z" INSTANT
+   s" Europe/Berlin" 0 1 1 0 30 s" never" OCCURS
+   s" Europe/Berlin" 0 1 1 1 0 s" once" OCCURS
+   s" America/New_York" 9999 12 31 23 30 s" never" OCCURS
+   s" America/New_York" 9999 12 31 18 0 s" once" OCCURS ;
 
 \ Slim/ holds what `zic -b slim` builds from slim.zi: no transition
 \ after 2008, so each answer here comes from the footer's rule.
