@@ -22,6 +22,7 @@ require src/lib/process-argv.f
 require src/lib/process-env.f           \ RESOLVE-EXECUTABLE finds mkfifo and cat
 require src/lib/fd.f                    \ FD:TRY-FIFO-WRITER, WRITE-FULL, READ-EXACT
 require src/lib/os-file.f               \ OS-FILE:ACCESS - the OS's path cap
+require src/lib/ffi-abi.f               \ geteuid, to tell whether the test runs as root
 require src/core/exit-status.f
 
 $4000 constant FS-TEST-S-IFDIR             \ S_IFDIR on both targets
@@ -1113,6 +1114,23 @@ variable VISITS
    FS-TEST-BASE FS:FIFO? FS-TEST-FALSE
    s" no-such-habu-fs-path-for-stdlib-test" FS:FIFO? FS-TEST-FALSE ;
 
+PROCESS-SYMBOLS
+FUNCTION: GETEUID geteuid ( -- u32 ) ;FUNCTION
+
+\ FS:OWN-DIR? holds for the test's own directory alone: not for a symlink to
+\ it, a regular file, a missing path, or `/` unless the test runs as root.
+: OWN-DIR ( -- )
+   DIR$ FS:OWN-DIR? FS-TEST-TRUE
+   FS-TEST-BASE s" own-dir-link" FS-TEST-JOIN$ {: link:str :}
+   DIR$ link FS:MAKE-SYMLINK
+   link FS:OWN-DIR? FS-TEST-FALSE
+   link FS:REMOVE-FILE
+   FS-TEST-LINKS-PATH s" abc" FS:WRITE-ALL
+   FS-TEST-LINKS-PATH FS:OWN-DIR? FS-TEST-FALSE
+   FS-TEST-LINKS-PATH FS:REMOVE-FILE
+   s" no-such-habu-fs-path-for-stdlib-test" FS:OWN-DIR? FS-TEST-FALSE
+   GETEUID 0<> if s" /" FS:OWN-DIR? FS-TEST-FALSE then ;
+
 : NO-READER ( -- )
    FS-TEST-FREE-FD {: before:n :}
    FIFO$ FD:TRY-FIFO-WRITER OPENED? FS-TEST-FALSE
@@ -1177,6 +1195,7 @@ public
    FIFO$ LINK$ FS:MAKE-SYMLINK
    WALK-DIR
    PREDICATES
+   OWN-DIR
    NO-READER
    REJECTIONS
    READER ;

@@ -1441,6 +1441,14 @@ EXPORT OS-FILE:GETEUID
 : STAGE-MINE? ( -- bool )
    STAT-BUF LIBC-UID@ GETEUID = ;
 
+public
+\ Whether the path, not followed, is a directory the effective user owns. A
+\ missing path is false; any other failure to stat it is E-FS-STAT.
+: OWN-DIR? ( str -- bool )
+   STAGE-DIR? dup if drop STAGE-MINE? then ;
+
+private
+
 \ The stage's descriptor, or -1 when its name went before the open. EACCES
 \ throws: a RESERVE that cannot open what it made would turn for ever.
 : STAGE-OPEN ( str -- n ) {: stage:str :}
@@ -1609,8 +1617,7 @@ STRUCTURE reclaim DERIVE addr
 \ The owner is read again under the lock: the name may have gone to another
 \ user's directory before the open.
 : STAGE-RECLAIM ( str -- ) {: stage:str :}
-   stage STAGE-DIR? 0= if exit then
-   STAGE-MINE? 0= if exit then
+   stage OWN-DIR? 0= if exit then
    stage STAGE-OPEN {: opened:n :}
    opened 0 < if exit then
    opened >FD {: dir:fd :}
