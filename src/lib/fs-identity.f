@@ -6,7 +6,7 @@
 \ that is not there (ENOENT, or ESRCH for a /proc entry whose process is reaped
 \ during the stat) or not the caller's to stat (EACCES); any other stat failure
 \ is E-FS-STAT.
-\ STORAGE CLASS. CALLER-OWNED: each call maps and releases its own MEM; no state.
+\ STORAGE CLASS. CALLER-OWNED: each call's buffer is its own WITH-BYTES scope; no state.
 HB-TARGET-MACOS? HB-TARGET-LINUX? or HB-TARGET-WINDOWS? or ?TARGET
 require src/lib/fs.f
 require src/lib/os-file.f
@@ -89,8 +89,8 @@ STAT-CAP PATHZ-CAP + constant WORK-BYTES
    STAT-CAP BYTES-ALLOC-LEN [: COMPARE-FDS ;] WITH-BYTES ;
 
 public
-\ WITH-BYTES hands the quotation exactly the WORK-BYTES mapping it allocated
-\ here; ALLOCATION>SPAN preserves that producer's base and reach together.
+\ WITH-BYTES hands the quotation exactly the WORK-BYTES it took here;
+\ ALLOCATION>SPAN preserves that producer's base and reach together.
 : SAMEFILE ( str str -- bool )
    WORK-BYTES BYTES-ALLOC-LEN [: COMPARE-IDENTITIES ;] WITH-BYTES ;
 

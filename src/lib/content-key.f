@@ -2,8 +2,8 @@
 \ in one WITH-FOLD scope through a linear fold naming the scope's own storage,
 \ so keys folded at overlapping times cannot mix bytes. Each fold owns a SHA-256
 \ context (native bin/hb carries src/core/sha256.f) and retains no preimage; no
-\ environment variable enters a key. STORAGE CLASS. SCOPE-OWNED: WITH-FOLD maps
-\ the fold's state and releases it when the body returns or throws.
+\ environment variable enters a key. STORAGE CLASS. SCOPE-OWNED: WITH-FOLD holds
+\ the fold's state until the body returns or throws.
 
 require src/lib/error.f
 require src/lib/string.f

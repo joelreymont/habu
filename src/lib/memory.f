@@ -147,6 +147,7 @@ STRUCTURE frame DERIVE addr
 
 \ Only the first chunk's inner and cur are read: the innermost frame and the chunk of the
 \ innermost pooled slot. CHUNK-BYTES is a multiple of 16, so slot bodies stay 16-aligned.
+\ Bytes from high on were never lent, so they read 0.
 STRUCTURE chunk DERIVE addr
    FIELD prev ^u8
    FIELD next ^u8
@@ -154,12 +155,13 @@ STRUCTURE chunk DERIVE addr
    FIELD top n
    FIELD inner ^u8
    FIELD cur ^u8
+   FIELD high n
+   FIELD pad n
 ;STRUCTURE
 
-\ The largest pooled slot, a 5888-byte body's: zeroing one costs less than
-\ mapping one. A multiple of 16, so WB-LEAVE's test matches WB-ENTER's, and
-\ below MEM-64K + 16, the extent of a MEM-64K body memory-test.f maps.
-5904 constant POOL-MAX
+\ The largest pooled slot, a MEM-64K body's: a larger one leaves more mapped in
+\ each task. A multiple of 16, so WB-LEAVE's test matches WB-ENTER's.
+MEM-64K FRAME-BYTES + constant POOL-MAX
 \ The first chunk's extent: the fewest whole pages holding its header and a POOL-MAX slot.
 POOL-MAX CHUNK-BYTES + STACK-ABI:PAGE-BYTES 1 - +
    STACK-ABI:PAGE-BYTES negate and constant FIRST-EXTENT
@@ -192,6 +194,7 @@ CAST: >CHUNK ( ^u8 -- ^chunk )
    prev c CHUNK-PREV !
    extent c CHUNK-EXTENT !
    CHUNK-BYTES c CHUNK-TOP !
+   CHUNK-BYTES c CHUNK-HIGH !
    c ;
 
 : FIRST-CHUNK ( -- ^chunk )
@@ -212,6 +215,12 @@ CAST: >CHUNK ( ^u8 -- ^chunk )
    fresh CHUNK>BYTES cur CHUNK-NEXT !
    fresh ;
 
+: CLEAR ( ^chunk n n -- )
+   {: c top:n end:n :}
+   c CHUNK-HIGH @ {: high:n :}
+   0 c CHUNK>BYTES top + high end min top - SPAN:MAKE SPAN:FILL
+   high end max c CHUNK-HIGH ! ;
+
 \ Takes the next `slot` bytes in the chunks of the region whose first chunk is
 \ `first`.
 : SLOT ( ^chunk n -- ^frame )
@@ -220,6 +229,7 @@ CAST: >CHUNK ( ^u8 -- ^chunk )
    dup CHUNK-TOP @ slot + over CHUNK-EXTENT @ > if NEXT-CHUNK then {: cur :}
    cur CHUNK>BYTES first CHUNK-CUR !
    cur CHUNK-TOP @ {: top:n :}
+   cur top top slot + CLEAR
    top slot + cur CHUNK-TOP !
    cur CHUNK>BYTES top + >FRAME ;
 
@@ -242,15 +252,21 @@ CAST: >CHUNK ( ^u8 -- ^chunk )
       extent NEW-FRAME extent
    else
       extent 15 + 16 negate and {: slot:n :}
-      first slot SLOT
-      0 over FRAME>BODY slot FRAME-BYTES - SPAN:MAKE SPAN:FILL
-      slot
+      first slot SLOT slot
    then
    over swap first PUSH-FRAME
    FRAME>BODY swap ;
 
-\ Inner scopes leave first, also under a throw; emptying a chunk after the first
-\ steps cur back, and the release unlinks before it unmaps.
+\ The chunk after `c`, if any, is the last: WB-LEAVE keeps one empty chunk.
+: DROP-NEXT ( ^chunk -- )
+   {: c :}
+   c CHUNK-NEXT @ >CHUNK {: next :}
+   next NULL-PTR = if exit then
+   NULL-PTR c CHUNK-NEXT !
+   next CHUNK>BYTES next CHUNK-EXTENT @ RELEASE-RANGE ;
+
+\ Inner scopes leave first, also under a throw. One empty chunk stays after cur,
+\ so a loop across one chunk's end maps it once.
 : WB-LEAVE ( -- )
    HEAD @ {: first :}
    first CHUNK-INNER @ >FRAME {: frame :}
@@ -261,6 +277,7 @@ CAST: >CHUNK ( ^u8 -- ^chunk )
    frame FRAME>BYTES cur CHUNK>BYTES - cur CHUNK-TOP !
    cur CHUNK-TOP @ CHUNK-BYTES = cur CHUNK-PREV @ NULL-PTR = 0= and if
       cur CHUNK-PREV @ first CHUNK-CUR !
+      cur DROP-NEXT
    then ;
 
 CAST: >RECORD ( ^u8 -- ^t )

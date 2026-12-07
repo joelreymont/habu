@@ -130,7 +130,7 @@ FUNCTION: CLOSE-CALL close ( n -- i32 ) ;FUNCTION
 : CLOSE-RAW ( handle -- n ) HANDLE>N CLOSE-CALL ;
 
 
-\ The OS answers a path too long for it; the copy's mapping is released on
+\ The OS answers a path too long for it; the copy's buffer is released on
 \ every exit, the rejection of a 0 byte included.
 : PATH-OPEN ( str -- n )
    {: text:str :}

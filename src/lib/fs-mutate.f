@@ -383,7 +383,7 @@ private
       buf in out COPY-WRITE-CHUNK
    repeat drop ;
 
-\ The WITH-BYTES body: the scope's bytes are this copy's buffer, mapped before
+\ The WITH-BYTES body: the scope's bytes are this copy's buffer, taken before
 \ either file opens, so a failed mapping leaves nothing to close.
 : COPY-SCOPE ( str str ^u8 NUM:alloc-byte-len -- )
    MEM:ALLOCATION>SPAN {: src:str dst:str buf :}

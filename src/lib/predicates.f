@@ -45,9 +45,8 @@
 \ BIGNUM naturals, positive and negative terms apart.
 \ STORAGE CLASS. CALLER-OWNED: pure functions over stack values; no module
 \ state. TASK-LOCAL: the expansions and naturals, through MEM:WITH-BYTES:
-\ 224 bytes for ORIENT2's stage D, 1760 for INCIRCLE's B and 5248 for its
-\ D, all within MEM's pool; 6736, mapped and unmapped per call, for the
-\ monomial sums.
+\ 224 bytes for ORIENT2's stage D, 1760 for INCIRCLE's B, 5248 for its D and
+\ 6736 for the monomial sums.
 
 require src/lib/error.f
 require src/lib/ieee754.f

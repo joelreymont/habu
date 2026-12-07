@@ -141,8 +141,7 @@ T-REPORT
 
 \ The returned alloc role's raw projection is MEM-private, so the tests touch
 \ memory over the KNOWN raw extent and drop the role.
-\ MEM:WITH-BYTES releases the mapping on scope exit. The body is a named word
-\ because a quotation cannot hold locals.
+\ The body is a named word because a quotation cannot hold locals.
 : MEMT-TYPED-BYTES-BODY ( ^u8 NUM:alloc-byte-len -- ) {: a:^ len :}
    MEMT-MARK-A a c!  MEMT-MARK-Z a MEM-64K 1 - + c!
    a c@ MEMT-MARK-A T=  a MEM-64K 1 - + c@ MEMT-MARK-Z T= ;
@@ -299,6 +298,9 @@ MEM-FATAL-TEST:RUN
 using MEM
 package MEMT
 private
+\ One byte longer than the largest pooled body, so a scope of it is a mapping
+\ its exit releases.
+MEM-64K 1 + constant WBT-MAPPED-LEN
 PTR-VARIABLE WBT-SAVED
 PTR-VARIABLE WBT-OUTER
 TASK:MIN-STACK TASK:TASK WBT-PEER
@@ -348,7 +350,7 @@ HB-TARGET-WINDOWS? 0= [if]
    drop {: outer:^ :}
    outer WBT-OUTER !
    MEMT-MARK-A outer c!
-   MEM-64K BYTES-ALLOC-LEN [: WBT-SAVE-INNER ;] WITH-BYTES
+   WBT-MAPPED-LEN BYTES-ALLOC-LEN [: WBT-SAVE-INNER ;] WITH-BYTES
    WBT-OUTER @ c@ MEMT-MARK-A <> if E-PRIMARY throw then
    WBT-RELEASED ;
 
@@ -356,15 +358,15 @@ HB-TARGET-WINDOWS? 0= [if]
    drop {: outer:^ :}
    outer WBT-SAVED !
    MEMT-MARK-A outer c!
-   MEM-64K BYTES-ALLOC-LEN [: WBT-TOUCH-INNER ;] WITH-BYTES
+   WBT-MAPPED-LEN BYTES-ALLOC-LEN [: WBT-TOUCH-INNER ;] WITH-BYTES
    outer c@ MEMT-MARK-A <> if E-PRIMARY throw then ;
 [then]
 
 : WBT-RESULT ( -- n )
-   MEM-64K BYTES-ALLOC-LEN [: WBT-RESULT-BODY ;] WITH-BYTES ;
+   WBT-MAPPED-LEN BYTES-ALLOC-LEN [: WBT-RESULT-BODY ;] WITH-BYTES ;
 
 : WBT-THROW ( -- )
-   MEM-64K BYTES-ALLOC-LEN [: WBT-THROW-BODY ;] WITH-BYTES ;
+   WBT-MAPPED-LEN BYTES-ALLOC-LEN [: WBT-THROW-BODY ;] WITH-BYTES ;
 
 \ A record this small is pooled, so its release shows as the next scope
 \ taking the same body.
@@ -421,11 +423,11 @@ HB-TARGET-WINDOWS? 0= [if]
    MEMT-EXIT0 ;
 
 : WBT-INNER-CHILD ( -- )
-   MEM-64K BYTES-ALLOC-LEN [: WBT-INNER-RELEASE ;] WITH-BYTES
+   WBT-MAPPED-LEN BYTES-ALLOC-LEN [: WBT-INNER-RELEASE ;] WITH-BYTES
    MEMT-EXIT0 ;
 
 : WBT-OUTER-CHILD ( -- )
-   MEM-64K BYTES-ALLOC-LEN [: WBT-OUTER-RELEASE ;] WITH-BYTES
+   WBT-MAPPED-LEN BYTES-ALLOC-LEN [: WBT-OUTER-RELEASE ;] WITH-BYTES
    WBT-RELEASED
    MEMT-EXIT0 ;
 
@@ -461,7 +463,7 @@ HB-TARGET-WINDOWS? 0= [if]
    buf c@ TASK:RETURN ;
 
 : WBT-PEER-WORK ( -- )
-   MEM-64K BYTES-ALLOC-LEN [: WBT-PEER-BODY ;] WITH-BYTES ;
+   WBT-MAPPED-LEN BYTES-ALLOC-LEN [: WBT-PEER-BODY ;] WITH-BYTES ;
 
 : WBT-OWN-BODY ( ^u8 NUM:alloc-byte-len -- )
    drop {: buf:^ :}
@@ -478,7 +480,7 @@ HB-TARGET-WINDOWS? 0= [if]
    0 WBT-OWN-MARKED TASK:SEMAPHORE-INIT
    ['] WBT-PEER-WORK WBT-PEER TASK:ACTIVATE
    WBT-PEER-IN 1 WBT-PEER TEST-WAIT:FOR-CELL
-   MEM-64K BYTES-ALLOC-LEN [: WBT-OWN-BODY ;] WITH-BYTES
+   WBT-MAPPED-LEN BYTES-ALLOC-LEN [: WBT-OWN-BODY ;] WITH-BYTES
    WBT-OWN-MARKED TASK:SEMAPHORE-DESTROY
    MEMT-EXIT0 ;
 
@@ -512,7 +514,7 @@ TASK:MIN-STACK TASK:TASK WBT-HALT-TASK
    begin TASK:PAUSE again ;
 
 : WBT-HALT-WORK ( -- )
-   MEM-64K BYTES-ALLOC-LEN [: WBT-HALT-BODY ;] WITH-BYTES ;
+   WBT-MAPPED-LEN BYTES-ALLOC-LEN [: WBT-HALT-BODY ;] WITH-BYTES ;
 
 : WBT-HALTED ( -- )
    0 WBT-HALT-READY atomic!
@@ -536,7 +538,7 @@ HB-TARGET-WINDOWS? [if]
    WBT-CHILDREN
    [: WBT-ALLOC-FAIL ;] E-MEM-MAP TTHROWSQ
    WBT-HALTED
-   MEM-64K BYTES-ALLOC-LEN [: WBT-ALLOC-RETRY ;] WITH-BYTES
+   WBT-MAPPED-LEN BYTES-ALLOC-LEN [: WBT-ALLOC-RETRY ;] WITH-BYTES
    WBT-RESULT MEMT-MARK-A T=
    WRT-REUSE
    T-REPORT ;
@@ -546,10 +548,12 @@ TEST-WITH-BYTES
 \ Off on Windows: each case runs in a forked child, and Windows has no fork.
 HB-TARGET-WINDOWS? 0= [if]
 \ A WBP-LEN body's slot is under POOL-MAX, so pooled; WBP-DEPTH of them nest
-\ past the first chunk, which holds 240.
-256 constant WBP-LEN
+\ into a third chunk: the first holds 125 and the second, WBP-MID-LEVEL's, 252.
+1024 constant WBP-LEN
 512 constant WBP-DEPTH
+256 constant WBP-MID-LEVEL
 PTR-VARIABLE WBP-FIRST
+PTR-VARIABLE WBP-MID
 PTR-VARIABLE WBP-LAST
 variable WBP-THROW-DEEP
 TASK:MIN-STACK TASK:TASK WBP-TASK
@@ -587,10 +591,30 @@ TASK:MIN-STACK TASK:TASK WBP-TASK
    s" an outer pooled scope keeps its marks" T-LABEL
    outer MEMT-MARK-Z WBP-MISS 0 T= ;
 
+: WBP-TWICE-MISS ( ^u8 NUM:alloc-byte-len -- n )
+   drop {: buf:^ :}
+   buf 0 WBP-MISS buf WBP-LEN + 0 WBP-MISS + ;
+
+: WBP-PART-WORK ( -- )
+   WBP-LEN BYTES-ALLOC-LEN [: WBP-DIRTY ;] WITH-BYTES
+   WBP-LEN 2 * BYTES-ALLOC-LEN [: WBP-TWICE-MISS ;] WITH-BYTES
+   TASK:RETURN ;
+
+\ In a task of its own, whose chunk has lent nothing yet.
+: WBP-PART-LENT ( -- )
+   ['] WBP-PART-WORK WBP-TASK TASK:ACTIVATE
+   s" a body over lent and never lent bytes reads 0" T-LABEL
+   WBP-TASK TASK:JOIN
+   MATCH result
+      ok OF 0 T= ENDOF
+      err OF drop E-PRIMARY throw ENDOF
+   ;MATCH ;
+
 : WBP-ZERO-CHILD ( -- )
    T-RESET
    WBP-REENTER
    WBP-LEN BYTES-ALLOC-LEN [: WBP-REENTER-OUTER ;] WITH-BYTES
+   WBP-PART-LENT
    WBP-EXIT ;
 
 : WBP-SAVE ( ^u8 NUM:alloc-byte-len -- )
@@ -614,6 +638,9 @@ TASK:MIN-STACK TASK:TASK WBP-TASK
    T-RESET
    WBP-REUSE
    WBP-LEN BYTES-ALLOC-LEN [: 2drop WBP-REUSE ;] WITH-BYTES
+   MEM-64K BYTES-ALLOC-LEN [: WBT-SAVE-INNER ;] WITH-BYTES
+   s" a left MEM-64K body stays in the pool" T-LABEL
+   WBT-SAVED @ c@ MEMT-MARK-Z T=
    WBP-EXIT ;
 
 defer WBP-NEST ( n -- )
@@ -625,6 +652,7 @@ defer WBP-NEST ( n -- )
 : WBP-LEVEL-BODY ( n ^u8 NUM:alloc-byte-len -- )
    drop {: lvl buf:^ :}
    lvl 1 = if buf WBP-FIRST ! then
+   lvl WBP-MID-LEVEL = if buf WBP-MID ! then
    lvl WBP-DEPTH = if buf WBP-LAST ! then
    buf lvl WBP-LEVEL-MARK WBP-FILL
    lvl WBP-DEPTH < if
@@ -641,10 +669,21 @@ defer WBP-NEST ( n -- )
 : WBP-DEEP ( -- )
    1 WBP-NEST ;
 
+\ A left body keeps its bytes while its chunk is mapped; a read of an unmapped
+\ one ends the child with 110.
+: WBP-TWO-LEFT ( -- )
+   s" an unwound nest leaves its first chunk mapped" T-LABEL
+   WBP-FIRST @ 1 WBP-LEVEL-MARK WBP-MISS 0 T=
+   s" an unwound nest leaves its second chunk mapped" T-LABEL
+   WBP-MID @ WBP-MID-LEVEL WBP-LEVEL-MARK WBP-MISS 0 T=
+   WBP-LAST @ WBT-SAVED !
+   WBT-RELEASED ;
+
 : WBP-DEEP-CHILD ( -- )
    T-RESET
    0 WBP-THROW-DEEP !
-   WBP-DEEP
+   WBP-DEEP WBP-TWO-LEFT
+   WBP-DEEP WBP-TWO-LEFT
    WBP-EXIT ;
 
 : WBP-FIRST-AGAIN ( ^u8 NUM:alloc-byte-len -- )
@@ -658,11 +697,9 @@ defer WBP-NEST ( n -- )
    T-RESET
    1 WBP-THROW-DEEP !
    [: WBP-DEEP ;] E-PRIMARY TTHROWSQ
-   WBP-LAST @ {: deepest:^ :}
+   WBP-TWO-LEFT
    WBP-LEN BYTES-ALLOC-LEN [: WBP-FIRST-AGAIN ;] WITH-BYTES
-   0 WBP-THROW-DEEP ! WBP-DEEP
-   s" a re-nest reuses the chunks the unwind kept" T-LABEL
-   WBP-LAST @ deepest = TTRUE
+   0 WBP-THROW-DEEP ! WBP-DEEP WBP-TWO-LEFT
    WBP-EXIT ;
 
 : WBP-HALT-WORK ( -- )
@@ -763,7 +800,7 @@ defer WBP-NEST ( n -- )
    drop {: buf:^ :}
    buf WBP-MARK-B WBP-FILL
    WBP-LEN BYTES-ALLOC-LEN [: WBP-SAVE ;] WITH-BYTES
-   MEM-64K 16 + BYTES-ALLOC-LEN [: WBP-MAPPED-BODY ;] WITH-BYTES
+   WBT-MAPPED-LEN BYTES-ALLOC-LEN [: WBP-MAPPED-BODY ;] WITH-BYTES
    s" a pooled scope after a mapped one takes the slot before it" T-LABEL
    WBP-LEN BYTES-ALLOC-LEN [: WBP-SAME ;] WITH-BYTES
    s" a pooled body keeps its marks around a mapped scope" T-LABEL
@@ -782,9 +819,9 @@ defer WBP-NEST ( n -- )
    [: WBP-ZERO-CHILD ;] MEMT-FORK-CLEAN
    s" pooled 2: a scope reuses the body before it" T-LABEL
    [: WBP-REUSE-CHILD ;] MEMT-FORK-CLEAN
-   s" pooled 3: deep nesting keeps each body" T-LABEL
+   s" pooled 3: deep nests keep each body and leave two chunks" T-LABEL
    [: WBP-DEEP-CHILD ;] MEMT-FORK-CLEAN
-   s" pooled 4: an unwind through chunks reuses the first body" T-LABEL
+   s" pooled 4: a throw through chunks leaves two and the first body" T-LABEL
    [: WBP-UNWIND-CHILD ;] MEMT-FORK-CLEAN
    s" pooled 5: a halt releases the body" T-LABEL
    [: WBP-HALT-CHILD ;] MEMT-FORK-CLEAN
