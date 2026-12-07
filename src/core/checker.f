@@ -18581,19 +18581,34 @@ private
    IF CELLS-NONE CELLS-NONE EXIT THEN
    off E-PTR E-DIN@ EFF-ROW-CELLS  off E-PTR E-DOUT@ EFF-ROW-CELLS ;
 
+\ Package PKG's private record named S, NULL-PTR for none.
+: SBA-PRIVATE-REC ( str str -- ^n ) {: pkg:str s:str :}
+   pkg BOOT:NAMESPACE-WL CHECKER-RESOLVE:WL-PROBE {: owner:^ :}
+   owner NULL-PTR = IF NULL-PTR EXIT THEN
+   owner CK-REC-PRIVATE-SLOT DICT-CELL@ {: wid:n :}
+   wid 0= IF NULL-PTR EXIT THEN
+   s wid CHECKER-RESOLVE:WL-PROBE ;
+
+\ A record an image holds or an object linked has no symbol until its facts are
+\ read; a word only the checker knows has a symbol and no record.
+: SBA-PRIVATE-SYM ( str str -- n ) {: pkg:str s:str :}
+   pkg s SBA-PRIVATE-REC {: rec:^ :}
+   rec NULL-PTR <> IF rec FACTS-READ-XT THEN
+   pkg SYM-PRIVATE s CHECKER-PKG-SYM? SYM-VISIBLE ;
+
 \ Asked in the record's scope: the bare-name resolver answers about the token's
-\ scope. Nothing is interned: nothing is written yet. Answers the twin and the
-\ section the word is defined in; a qualified name is defined public.
+\ scope. The word's own name is not interned: nothing of it is written yet.
+\ Answers the twin and the section the word is defined in; a qualified name is
+\ defined public.
 : SBA-PRIVATE-TWIN ( str -- n n )
    {: s:str :}
    s CHECKER-QUALIFIED? IF
-      CHECKER-QPKG$ SYM-PRIVATE CHECKER-QTAIL$ CHECKER-PKG-SYM? SYM-VISIBLE
-      CHECKER-PACKAGE-PUBLIC EXIT
+      CHECKER-QPKG$ CHECKER-QTAIL$ SBA-PRIVATE-SYM  CHECKER-PACKAGE-PUBLIC EXIT
    THEN
    CHECKER-QBAD-TOK @ IF 0 CHECKER-PACKAGE-NONE EXIT THEN
    CHECKER-PKG-CONTEXT {: pkg:str vis:n :}
    vis CHECKER-PACKAGE-PUBLIC <>  vis CHECKER-PACKAGE-GLOBAL <>  and IF 0 vis EXIT THEN
-   pkg SYM-PRIVATE s CHECKER-PKG-SYM? SYM-VISIBLE  vis ;
+   pkg s SBA-PRIVATE-SYM  vis ;
 
 \ The widths come from the check, not the store: the rule runs before the
 \ append, so the word has no row to read. Both sides are in cells, what the

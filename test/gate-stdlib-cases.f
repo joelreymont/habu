@@ -1249,6 +1249,7 @@ SUITE engine-private
 
 SUITE shadowed-arity-rejection
    test/shadowed-arity-test.f
+   test/shadowed-arity-image-test.f
 ;SUITE
 
 SUITE load-reject-diag
