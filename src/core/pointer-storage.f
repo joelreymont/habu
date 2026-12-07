@@ -47,7 +47,7 @@ global
 \ Scratch slots (PTR-VARIABLE, PTR-U8-TABLE, PTR-U8-TABLE-VARIABLE) are saved as null; a slot
 \ whose value must survive an image or capture uses this definer.
 TRUSTED: PERSISTED-PTR-VARIABLE ( -- )
-   create here ptr-cell-mark 0 , does> ( -- ^^a ) ;
+   create here 0 , ptr-cell-mark does> ( -- ^^a ) ;
 
 \ ---- a cell whose pointee the declaration chooses -----------------------------
 \ The clause names the pointee. `create` publishes through `trust-raw`, which
@@ -69,12 +69,13 @@ TRUSTED: PTR-U8-TABLE ( n -- )
 
 \ A PTR-U8-TABLE whose cells keep their addresses across a save.
 TRUSTED: PERSISTED-PTR-U8-TABLE ( n -- )
-   create dup 0 ?do here i cells + ptr-cell-mark loop cells allot does> ( -- ^^u8 ) ;
+   create here over cells allot
+   swap 0 ?do dup i cells + ptr-cell-mark loop drop does> ( -- ^^u8 ) ;
 
 \ A persisted cell holding a PTR-U8-TABLE's base: the head of an arena that
 \ starts in a boot table and is repointed at a grown allocation.
 TRUSTED: PERSISTED-PTR-U8-TABLE-VARIABLE ( -- )
-   create here ptr-cell-mark 0 , does> ( -- ^^^u8 ) ;
+   create here 0 , ptr-cell-mark does> ( -- ^^^u8 ) ;
 
 TRUSTED: PTR-U8-TABLE-VARIABLE ( -- )
    create 1 cells SCRATCH-ALLOT does> ( -- ^^^u8 ) ;

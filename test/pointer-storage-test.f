@@ -4,6 +4,7 @@ require src/lib/error.f
 require src/lib/string.f
 require src/lib/test/assert.f
 require src/habu/verify-source.f
+require src/habu/address-cells.f
 
 package POINTER-STORAGE-TEST
 
@@ -42,6 +43,27 @@ SCRATCH-VARIABLE SCR-CELL
    TABLE-HEAD @ TABLE-SLOT = TTRUE
    SAMPLE 0 TABLE-FIELD !
    0 TABLE-FIELD @ SAMPLE = TTRUE ;
+
+variable FILL-STEP
+
+: ENTRIES ( -- n ) ADDRESS-CELLS:LIVE-SPAN nip ;
+
+\ Allots until a one-byte step no longer fits, then gives back room bytes.
+: FILL-DATA ( n -- ) {: room:n :}
+   $100000 FILL-STEP !
+   begin FILL-STEP @ 0 <> while
+      [: FILL-STEP @ allot ;] catch 0<> if FILL-STEP @ 2 / FILL-STEP ! then
+   repeat
+   room negate allot ;
+
+\ A table larger than the data left declares none of its cells.
+: OVERSIZED-TABLE ( -- )
+   here NULL-PTR - {: start:n :}  ENTRIES {: before:n :}
+   4096 FILL-DATA
+   [: s" 1024 PERSISTED-PTR-U8-TABLE OVERSIZED" evaluate-closed ;] catch {: rc:n :}
+   start here NULL-PTR - - allot
+   rc E-DATA-SPACE T=
+   ENTRIES before T= ;
 
 : VERIFY-EFFECT ( -- )
    [: s" PTR-VARIABLE VS-PTR : VS-ADDR ( -- ^^n ) VS-PTR ;" VERIFY:SOURCE-BUF ;]
@@ -83,6 +105,7 @@ SCRATCH-VARIABLE SCR-CELL
    RUNTIME
    SCRATCH-RUNTIME
    TABLE-RUNTIME
+   OVERSIZED-TABLE
    VERIFY-EFFECT
    VERIFY-DECLARED-POINTEE
    T-REPORT ;

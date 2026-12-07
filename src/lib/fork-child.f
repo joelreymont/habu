@@ -27,7 +27,7 @@ public
 \ published with a store-release, so a child forked mid-way runs the reset or not.
 : REGISTER ( [ -- ] -- ) {: q :}
    datum here CELL-VIEW {: entry:^ :}
-   here ptr-cell-mark 0 ,
+   here 0 , ptr-cell-mark
    0 ,
    q entry ENTRY-RESET xt!
    HEAD @ entry ENTRY-LINK !

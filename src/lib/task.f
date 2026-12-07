@@ -1484,7 +1484,7 @@ CAST: TCB>ENTRY ( ^n -- ^tcb-entry )
       here CELL-VIEW >r
       ,  TASK-ABI:EXIT-SLOT-OFF CELL - SCRATCH-ALLOT
       0 ,  TASK-TCB-BYTES TASK-ABI:EXIT-SLOT-OFF - CELL - SCRATCH-ALLOT
-      here ptr-cell-mark 0 ,
+      here 0 , ptr-cell-mark
       TASK-CHAIN@ r@ TASK-TCB-BYTES + 0 ptr-field !
       r> TASK-CHAIN!
    does> ( -- ^n ) ;
@@ -1521,7 +1521,7 @@ PERSISTED-PTR-VARIABLE SLOT-LAST
 : SLOT-LAY ( n n n -- ) {: off:n size:n stride:n :}
    here CELL-VIEW {: body:^ :}
    off , size ,
-   here ptr-cell-mark 0 ,
+   here 0 , ptr-cell-mark
    stride ,
    size SCRATCH-ALLOT
    SLOT-LAST@ body SLOT-PREV + 0 ptr-field !

@@ -174,7 +174,7 @@ PERSISTED-PTR-VARIABLE INDEX
 : ENTRY-OPEN ( n -- ) {: kind:n :}
    datum
    here CELL-VIEW {: at:^ :}
-   here ptr-cell-mark 0 ,
+   here 0 , ptr-cell-mark
    LAST-ENTRY @ at 0 ptr-field !
    kind ,
    ENTRY-CELLS 2 - 0 ?do 0 , loop
@@ -241,7 +241,7 @@ PERSISTED-PTR-VARIABLE INDEX
 : ENTRIES-INDEX ( -- )
    datum
    here CELL-VIEW {: at:^ :}
-   ENTRY-N @ 0 ?do here ptr-cell-mark 0 , loop
+   ENTRY-N @ 0 ?do here 0 , ptr-cell-mark loop
    LAST-ENTRY @
    ENTRY-N @ 0 ?do
       dup at ENTRY-N @ 1 - i - ptr-field !

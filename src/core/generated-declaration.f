@@ -226,7 +226,7 @@ public
 : EXPLAIN ( str str n -- ) {: s:str fs:str code:n :}
    code REASON-ENTRY NULL-PTR <> IF E-REASON-DUP throw THEN
    datum here CELL-VIEW {: e:^ :}
-   here ptr-cell-mark 0 ,
+   here 0 , ptr-cell-mark
    NEWEST @ e 0 ptr-field !
    code ,  s STR:LEN ,  fs STR:LEN ,
    here BYTE-VIEW {: d:^ :}

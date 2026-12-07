@@ -528,13 +528,13 @@ EXPORT PROVIDED-XT:CHILD-RUN
    {: code:n p:str name:str text:str fault:bool :}
    datum
    here CELL-VIEW {: at:^ :}
-   here ptr-cell-mark 0 ,
+   here 0 , ptr-cell-mark
    HEAD @ at 0 ptr-field !
    code ,
    p STR:LEN name STR:LEN + p STR:LEN 0<> if 1+ then ,
    text STR:LEN ,
    fault bool>n ,
-   here ptr-cell-mark 0 ,
+   here 0 , ptr-cell-mark
    text STR:DATA at 5 ptr-field !
    p BYTES,
    p STR:LEN 0<> if s" :" BYTES, then

@@ -23,8 +23,8 @@ EXPORT BOOT:data-base
 \ the saved program's TABLE maps a fresh table.
 variable SPACE-IMAGE     \ the image base the space's table serves, 0 for none
 SPACE-IMAGE scratch-cell-mark
-create SPACE-TABLE here scratch-cell-mark 4 cells allot
-create OWN-TABLE here scratch-cell-mark 4 cells allot
+create SPACE-TABLE here 4 cells allot scratch-cell-mark
+create OWN-TABLE here 4 cells allot scratch-cell-mark
 
 : IMAGE-BASE ( -- n ) data-base BOOT:IMAGE-BASE-CELL + @ ;
 : SPACE? ( -- bool ) IMAGE-BASE 0 <> ;

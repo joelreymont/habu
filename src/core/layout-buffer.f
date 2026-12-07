@@ -478,7 +478,7 @@ public
 \ address across a save.
 : LDEFER-CELL ( ^n -- ) {: v:^ :}
    here cell-view {: at:^ :}
-   here ptr-cell-mark 0 ,
+   here 0 , ptr-cell-mark
    v at 0 ptr-field ! ;
 
 private
@@ -569,7 +569,7 @@ INTRINSIC-DECLARATION INTRINSIC
    type STORAGE-HAS-ADDRESS? {: hasaddr:bool :}
    name CHILD-ABI:DEFERRED LBUF-W @ cells type CHILD-RUN drop
    here {: v:^ :}
-   here ptr-cell-mark 0 ,  0 ,  0 ,  LBUF-W @ ,
+   here 0 , ptr-cell-mark  0 ,  0 ,  LBUF-W @ ,
    type hasaddr LAY-KINDS
    name v COMPANIONS ;
 INTRINSIC-DECLARATION INTRINSIC
