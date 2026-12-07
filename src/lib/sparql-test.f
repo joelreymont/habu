@@ -5062,6 +5062,13 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
 \ CARRIES-ANSWERS on GRAPH-KINDS-STORE and GRAPH-CARRIES-STORE.
 : GRAPH-CARRIES-ON ( str n str -- ) [: GRAPH-CARRIES-IN ;] ARENA:WITH ;
 
+\ Types and facts, whose s `carries` its own graph's type, in two graphs: t:g1
+\ the node and fact tables; t:g2 t:40 of t:11 and t:1 of t:12, each t:70 t:41.
+: TWO-GRAPH-KINDS-STORE ( ^ARENA:arena -- ^texts )
+   {: a:^ :}
+   s\" select jsonb_set(s,'{sources}',jsonb_build_array(k||g1,f||g1,k||g2||'{\"from\":\"(SELECT * FROM (VALUES (40::bigint,11::bigint),(1,12)) t(id,kind))\"}',f||g2||'{\"from\":\"(SELECT * FROM (VALUES (40::bigint,70::bigint,700::bigint,41::bigint,11::bigint),(1,70,700,41,12)) t(s,p,pid,o,s_kind))\"}'))::text from (select s,jsonb_set(s#>'{sources,1}','{o,key}','{\"col\":\"kind\",\"set\":\"kinds\"}') k,jsonb_set(s#>'{sources,6}','{s,carries}','{\"p\":{\"type\":\"uri\",\"value\":\"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"},\"key\":{\"col\":\"s_kind\",\"set\":\"kinds\"}}') f,'{\"graph\":{\"type\":\"uri\",\"value\":\"urn:test:g1\"}}'::jsonb g1,'{\"graph\":{\"type\":\"uri\",\"value\":\"urn:test:g2\"}}'::jsonb g2 from sparql_test.store($1::bigint) s) x"
+   s" 1048576" a KEYED-STORE ;
+
 \ A constant type on a variable a fact row carries, in a column slot or a
 \ `cols`, is that row's key match; a variable type still reads node.
 : TYPE-CARRIES ( -- )
@@ -5092,7 +5099,13 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    GRAPH-CARRIES-ON
    s" SELECT ?s ?o WHERE { GRAPH <urn:test:facts> { ?s t:70 ?o } ?s a t:11 }" 0
    s" {'head':{'vars':['s','o']},'results':{'bindings':[]}}"
-   GRAPH-CARRIES-ON ;
+   GRAPH-CARRIES-ON
+   \ t:g1 answers the type from its own row, t:g2 from t:g1's types alone:
+   \ t:40, there of t:11, answers, and t:1, of t:12 only there, does not.
+   s" SELECT ?g ?s ?o WHERE { GRAPH ?g { ?s t:70 ?o . GRAPH t:g1 { ?s a t:12 } } }"
+   s" .s_kind = "
+   s" {'head':{'vars':['g','s','o']},'results':{'bindings':[{'g':{'type':'uri','value':'urn:test:g1'},'s':{'type':'uri','value':'urn:test:40'},'o':{'type':'uri','value':'urn:test:41'}},{'g':{'type':'uri','value':'urn:test:g1'},'s':{'type':'uri','value':'urn:test:42'},'o':{'type':'uri','value':'urn:test:43'}},{'g':{'type':'uri','value':'urn:test:g2'},'s':{'type':'uri','value':'urn:test:40'},'o':{'type':'uri','value':'urn:test:41'}}]}}"
+   [: TWO-GRAPH-KINDS-STORE ;] HOLDS-ON ;
 
 \ A walk's node test and node table leave out a read implying another.
 : NODE-READS ( -- )
