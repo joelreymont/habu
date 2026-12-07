@@ -100,7 +100,7 @@ package MCP-TEST
 private
 
 $7F000001 constant LOOPBACK
-500 constant IDLE-MS
+$7FFFFFFF constant IDLE-MS          \ 24 days: no request comes late
 $4000 constant CAP
 TYPED-VARIABLE BODY ^VEC:vector<u8>
 50 constant PAGE-MS                 \ /endless's delay before each page

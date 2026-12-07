@@ -61,7 +61,7 @@ EXPORT BEARER:LEEWAY-S
 EXPORT WEB-SESSION:STATE-MOST
 
 $7F000001 constant LOOPBACK
-500 constant IDLE-MS
+$7FFFFFFF constant IDLE-MS          \ 24 days: no request comes late
 43 constant SECRET-LEN
 
 TYPED-VARIABLE CFG HTTP:config

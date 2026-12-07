@@ -36,7 +36,7 @@ package TEST-MODEL-TEST
 private
 
 $7F000001 constant LOOPBACK
-500 constant IDLE-MS
+$7FFFFFFF constant IDLE-MS          \ 24 days: no request comes late
 
 TYPED-VARIABLE CFG HTTP:config
 

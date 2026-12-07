@@ -80,6 +80,15 @@ package HTTP
 : HTTP-TEST:PART-DEADLINES ( n -- )
    0 SELF-CONN CONN-REQUEST-DEADLINE !
    BODY-TIMEOUT-MS ! ;
+\ Its request's deadline, a mono-ns, which a body read with no body timeout takes.
+: HTTP-TEST:OWN-DEADLINE ( -- ^n ) SELF-CONN CONN-REQUEST-DEADLINE ;
+\ Whether its socket holds bytes it has not read.
+: HTTP-TEST:OWN-UNREAD? ( -- bool )
+   SELF-CONN CONN-SERVING @ TCP4:UNREAD
+   MATCH TCP4:queue-result
+      queued OF BLEN>N 0 > ENDOF
+      failed OF drop false ENDOF
+   ;MATCH ;
 \ Every wait for a request that begins from now on is bounded by n ms.
 : HTTP-TEST:IDLE! ( n -- ) IDLE-MS ! ;
 \ The rest read the newest live record, which the listener gives back once its
@@ -531,6 +540,16 @@ variable UNWATCHED                \ nonzero: the client asks BODY-TAKEN no more
    asked answer WATCHED-ECHO ;
 
 
+200 constant SHARED-MS
+
+
+\ ECHO, its request's deadline moved to where a server started at SHARED-MS, not
+\ FAR-MS, puts it: no head is read under the short bound.
+: SHARED-ECHO ( HTTP:request HTTP:response -- )
+   SHARED-MS FAR-MS - TIME:NS-PER-MS * HTTP-TEST:OWN-DEADLINE +!
+   ECHO ;
+
+
 \ Past 1 MiB: the writer's storage grows with the body.
 $101000 constant BIG-VALUE-BYTES
 create BIG-VALUE BIG-VALUE-BYTES allot
@@ -558,7 +577,7 @@ FILL-BIG
    answer [: BIG-BODY ;] HTTP:JSON! ;
 
 
-\ 64 MiB, mapped and filled by HUGE-JSON-CASE for the time it runs.
+\ 64 MiB, mapped by the case that sends it for the time it runs.
 $4000000 constant HUGE-VALUE-BYTES
 HUGE-VALUE-BYTES 10 + constant HUGE-ANSWER-BYTES   \ {"big":"<value>"}
 HUGE-ANSWER-BYTES $1000 + constant HUGE-RES-CAP
@@ -800,6 +819,7 @@ variable BODY-UNTAKEN              \ nonzero: LATE-BODY's read took no late budg
    s" POST" s" /api/body-probe" [: BODY-PROBE ;] HTTP:ROUTE
    s" POST" s" /api/watched-echo" [: WATCHED-ECHO ;] HTTP:ROUTE
    s" POST" s" /api/late-read" [: LATE-READ ;] HTTP:ROUTE
+   s" POST" s" /api/shared-echo" [: SHARED-ECHO ;] HTTP:ROUTE
    s" POST" s" /api/large-echo" [: LARGE-ECHO ;] HTTP:ROUTE
    s" GET" s" /api/serving-keep" [: SERVING-KEEP ;] HTTP:ROUTE
    s" GET" s" /api/serving-check" [: SERVING-CHECK ;] HTTP:ROUTE
@@ -2726,14 +2746,16 @@ variable V6-TARGET
 
 
 \ With no body timeout, a body its peer never sends ends at the request's
-\ deadline.
+\ deadline, SHARED-MS past the start of its head's read.
 : SHARED-DEADLINE-CASE ( -- )
    s" default body deadline" T-LABEL
    0 ECHO-HITS atomic!
-   LOOPBACK 0 200 SERVE-ON
+   LOOPBACK 0 FAR-MS SERVE-ON
+   mono-ns {: began:n :}
    RAW-OPEN {: old:TCP4:connection :}
-   old s\" POST /api/echo HTTP/1.1\r\nHost: x\r\nContent-Length: 2\r\n\r\n" RAW-SEND
+   old s\" POST /api/shared-echo HTTP/1.1\r\nHost: x\r\nContent-Length: 2\r\n\r\n" RAW-SEND
    old CLOSED-WITHIN? TTRUE
+   mono-ns began - SHARED-MS TIME:NS-PER-MS * >= TTRUE
    old TCP4:CLOSE DROP-TCP-STATUS
    ECHO-HITS atomic@ 0 T=
    HTTP:STOP ;
@@ -3234,44 +3256,57 @@ TASK:MIN-STACK TASK:TASK SENDER-TASK
 
 
 $1B58 constant FLOOD-EXTENSION    \ most of what a size line may take
-$3E8 constant FLOOD-IDLE-MS       \ far past the read of a flood's head
+$3E8 constant FLOOD-MS             \ how long a flood is read
+variable FLOOD-LATE                \ nonzero: the read ended past its deadline
+variable FLOOD-REJECTION           \ the status the read's end is answered with
 TASK:MIN-STACK TASK:TASK FLOOD-TASK
 
 
+\ ECHO under a deadline counted from the flood's arrival, so a read that finds
+\ the deadline passed still finds bytes.
+: FLOODED ( HTTP:request HTTP:response -- )
+   {: asked:HTTP:request answer:HTTP:response :}
+   [: HTTP-TEST:OWN-UNREAD? ;] TEST-WAIT:POLL
+   mono-ns FLOOD-MS TIME:NS-PER-MS * + {: due:n :}
+   due HTTP-TEST:OWN-DEADLINE !
+   [: asked answer ECHO ;] catch {: code:n :}
+   mono-ns due >= bool>n FLOOD-LATE !
+   asked HTTP:BODY-REJECTION FLOOD-REJECTION !
+   code 0<> if code throw then ;
+
+
 : FLOOD-ROUTE ( -- )
-   s" POST" s" /api/flood" [: ECHO ;] HTTP:ROUTE ;
-
-
-\ Waits until the flooding peer has ended, which the server's close does, then
-\ asserts the end came no sooner than the deadline: a cap would end it sooner.
-: FLOOD-AWAIT ( n -- ) {: began:n :}
-   FLOOD-TASK [: dup TASK:DONE? ;] TEST-WAIT:POLL drop
-   mono-ns began - FLOOD-IDLE-MS TIME:NS-PER-MS * >= TTRUE ;
+   s" POST" s" /api/flood" [: FLOODED ;] HTTP:ROUTE ;
 
 
 \ Opens a connection and floods it: a chunked head, then FLOOD-TASK writing
 \ chunk lines faster than the server reads, each carrying FLOOD-EXTENSION bytes
 \ of extension and one byte of data, so neither the body cap nor the window ends
 \ the request.
-: FLOOD ( -- TCP4:connection n )
-   mono-ns {: began:n :}
+: FLOOD ( -- TCP4:connection )
    RAW-OPEN {: conn:TCP4:connection :}
    conn 0 SENDER-CONN !
    conn s\" POST /api/flood HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n" RAW-SEND
    [: REQ$ KEEP-SENDING ;] FLOOD-TASK TASK:ACTIVATE
-   conn began ;
+   conn ;
 
 
+\ The server's close ends the flooding peer. A cap would end the read before its
+\ deadline, or with a status.
 : FLOOD-CASE ( -- )
+   0 FLOOD-LATE !
+   -1 FLOOD-REJECTION !
    FLOOD-ROUTE
-   LOOPBACK 0 FLOOD-IDLE-MS SERVE-ON
+   LOOPBACK 0 FAR-MS SERVE-ON
    REQ-RESET
    s" 1;" REQ+
    [char] a FLOOD-EXTENSION REQ-FILL
    s\" \r\nx\r\n" REQ+
-   FLOOD {: first:TCP4:connection began:n :}
+   FLOOD {: first:TCP4:connection :}
    s" the flooded connection closes once it has read what arrived by its deadline" T-LABEL
-   began FLOOD-AWAIT
+   FLOOD-TASK TASK-AWAIT
+   FLOOD-LATE @ 0<> TTRUE
+   FLOOD-REJECTION @ 0 T=
    first TCP4:CLOSE DROP-TCP-STATUS
    HTTP:STOP
    HTTP:KILLED-TASKS 0 T=
@@ -3890,10 +3925,18 @@ LATER-WANT-CAP SPAN-BUFFER: LATER-WANT-BUF
    s" application/json" ;
 
 
-: LATER-REPLY ( -- )
+: REPLY-WITH ( str -- ) {: body:str :}
    0 LATER-CONN @ LATER-ID$
-   LATER-STATUS @ LATER-TYPE$ LATER$ HTTP:REPLY
+   LATER-STATUS @ LATER-TYPE$ body HTTP:REPLY
    if 1 else 2 then LATER-RESULT ! ;
+
+
+: LATER-REPLY ( -- )
+   LATER$ REPLY-WITH ;
+
+
+: HUGE-REPLY ( -- )
+   0 HUGE-VALUE @ SPAN:$ REPLY-WITH ;
 
 
 : LATER-WRITE ( -- )
@@ -4023,19 +4066,22 @@ LATER-WANT-CAP SPAN-BUFFER: LATER-WANT-BUF
    conn TCP4:CLOSE DROP-TCP-STATUS ;
 
 
-\ A task halted while REPLY lingers on a peer that keeps its end open still
-\ closes the connection. The half-close before the linger already ended the
-\ peer's stream, so the reset its writes meet is what shows the close.
+\ The peer reads the head and no more of a body far past what the sockets hold,
+\ so the halt, however late, finds REPLY still writing. Bytes are left to read
+\ before the stream's end, so the reset the peer's writes meet shows the close.
 : HALTED-REPLY-CASE ( -- )
    s" a halted REPLY still closes the connection" T-LABEL
-   200 REPLY-ASK {: conn:TCP4:connection :}
+   HUGE-VALUE-BYTES MEM:BYTES-ALLOC-LEN MEM:ALLOC-SPAN 0 HUGE-VALUE !
+   200 LATER-STATUS !
+   [: HUGE-REPLY ;] LATER-ASK {: conn:TCP4:connection :}
    1 LATER-GO !
-   conn LATER-OK$ RAW-COLLECT TTRUE
+   conn S\" Connection: close\r\n\r\n" RAW-COLLECT TTRUE
    LATER-TASK TASK:HALT
    LATER-TASK TASK-AWAIT
    LATER-RESULT @ 0 T=
    conn [: dup RESET-SEEN? ;] TEST-WAIT:POLL
-   TCP4:CLOSE DROP-TCP-STATUS ;
+   TCP4:CLOSE DROP-TCP-STATUS
+   0 HUGE-VALUE @ MEM:FREE-SPAN ;
 
 
 : TAKE-OVER-CASES ( -- )
@@ -4210,27 +4256,13 @@ $80000 constant AS-HEADROOM
    ;MATCH OS-MEMORY:PAGE-SIZE * ;
 
 
-$3E8 constant SHUT-WAIT-MS        \ far past a loopback close made before the wait
-
-
-\ The server closed the connection before the deadline, rather than leaving it
-\ open with nothing to read.
-: CLOSED-BY-SERVER? ( TCP4:connection -- bool ) {: conn:TCP4:connection :}
-   conn SHUT-WAIT-MS >MS TCP4:READABLE-WITHIN?
-   MATCH TCP4:ready-result
-      ready OF conn CLOSED-WITHIN? ENDOF
-      idle OF false ENDOF
-      failed OF drop false ENDOF
-   ;MATCH ;
-
-
 \ Under the limit a peer's connection gets no room: the listener closes it.
 : LIMITED-PEER ( -- )
    MAPPED-BYTES {: mapped:n :}
    mapped 0 > TTRUE
    mapped AS-HEADROOM + AS-LIMIT!
    RAW-OPEN {: peer:TCP4:connection :}
-   peer CLOSED-BY-SERVER? TTRUE
+   peer CLOSED-WITHIN? TTRUE
    peer TCP4:CLOSE DROP-TCP-STATUS ;
 
 

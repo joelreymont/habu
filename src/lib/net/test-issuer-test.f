@@ -106,7 +106,7 @@ package TEST-ISSUER-TEST
 private
 
 $7F000001 constant LOOPBACK
-500 constant IDLE-MS
+$7FFFFFFF constant IDLE-MS          \ 24 days: no request comes late
 600 constant LIFE-S                 \ how far past now an assertion's exp lies
 3600 constant ISSUED-S              \ an issued token's lifetime
 

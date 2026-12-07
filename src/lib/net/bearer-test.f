@@ -64,7 +64,7 @@ private
 EXPORT BEARER:ADMIT-SESSION?
 
 $7F000001 constant LOOPBACK
-500 constant IDLE-MS
+$7FFFFFFF constant IDLE-MS          \ 24 days: no request comes late
 1000 constant REFETCH-MS            \ BEARER's window between fetches
 600 constant LIFE-S                 \ how far past now a current token's exp lies
 

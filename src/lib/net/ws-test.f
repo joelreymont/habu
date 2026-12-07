@@ -101,7 +101,7 @@ package HTTP
 package WS-TEST
 
 $7F000001 constant LOOPBACK
-$1F4 constant IDLE-MS
+$7FFFFFFF constant IDLE-MS          \ 24 days: no request comes late
 10 constant POLL-MS
 60000 constant WAIT-BOUND-MS      \ the longest a wait for a condition polls before its case fails
 $5265C00 constant NO-DEADLINE-MS  \ a bound past any run: a day
