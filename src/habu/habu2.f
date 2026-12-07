@@ -268,21 +268,21 @@ private
    LBL LBL LBL {: term:label done:label end:label :}
    s" (GENIO-OUT)" LGENIOOUT LABEL@ LABEL>N end LABEL>N ENGINE-PRIMS:HELPER-REGISTER
    LGENIOOUT LABEL@ LBL,
-   SP SP $10 SUBI,  30 SP 0 STR,
+   RECORD-OPEN,  SP SP $10 SUBI,
    9 XREG-RBASE GENIO-ABI:BUSY-CELL LDR,  9 term CBNZ,
    9 XREG-RBASE GENIO-ABI:WRITE-CELL LDR,
-   10 XREG-RBASE GENIO-ABI:ACTIVE-CELL LDR,  10 SP 8 STR,     \ save the caller's active device
+   10 XREG-RBASE GENIO-ABI:ACTIVE-CELL LDR,  10 SP 0 STR,     \ save the caller's active device
    0 XREG-RBASE GENIO-ABI:ACTIVE-CELL STR,                    \ the write runs for this one
    10 1 MOVZ,  10 XREG-RBASE GENIO-ABI:BUSY-CELL STR,
    1 G-PUSH  2 G-PUSH
    9 BLR,
    10 0 MOVZ,  10 XREG-RBASE GENIO-ABI:BUSY-CELL STR,
-   10 SP 8 LDR,  10 XREG-RBASE GENIO-ABI:ACTIVE-CELL STR,
+   10 SP 0 LDR,  10 XREG-RBASE GENIO-ABI:ACTIVE-CELL STR,
    done B,
    term LBL,
    0 1 MOVZ,  NR-WRITE SYS,
    done LBL,
-   30 SP 0 LDR,  SP SP $10 ADDI,
+   SP SP $10 ADDI,  RECORD-CLOSE,
    RET,
    end LBL, ;
 
@@ -480,7 +480,7 @@ package DOESPATCH
    14 CHECKER-OWNER-EXT:PUBLICATION-USE-OFF CELL + LIT64,
    13 14 CMP,  C-LT done BCOND,
    11 11 CHECKER-OWNER-EXT:PUBLICATION-USE-OFF LDR,  11 done CBZ,
-   9 SP 40 LDR,  9 9 DBASE SUB,
+   9 SP 24 LDR,  9 9 DBASE SUB,
    12 DREC MOVZ,  9 9 12 UDIV,
    9 G-PUSH  C-CALL-X11-SAVED
    done LBL, ;
@@ -556,23 +556,23 @@ public
    LDOESPATCH LABEL@ LBL,
    have EMIT-NONE
    have LBL,
-   SP SP 48 SUBI,  30 SP 0 STR,  10 SP 8 STR,
+   RECORD-OPEN,  SP SP 32 SUBI,  10 SP 0 STR,
    11 XREG-RBASE LASTC-CELL LDR,                               \ created slot
-   11 SP 40 STR,
+   11 SP 24 STR,
    12 11 0 LDR,  13 11 8 LDR,
    13 13 4 SUBI,
    12 12 13 ADD,                                         \ the final RET/B slot
-   12 SP 16 STR,
+   12 SP 8 STR,
    9 12 0 ADDI,
    10 before CBNZ,
    14 12 0 LDRW,  5 W-RET LIT64,  14 5 CMP,  C-NE before BCOND,
    9 0 MOVZ,
    before LBL,
-   9 SP 24 STR,
+   9 SP 16 STR,
    10 11 0 ADDI,  EM-DEF-OCC:LBEFORE LABEL@ BL,
-   10 SP 8 LDR,  9 SP 24 LDR,
+   10 SP 0 LDR,  9 SP 16 LDR,
    9 declared CBZ,
-   10 SP 8 LDR,  12 SP 16 LDR,  11 XREG-RBASE LASTC-CELL LDR,
+   10 SP 0 LDR,  12 SP 8 LDR,  11 XREG-RBASE LASTC-CELL LDR,
    14 W-RET LIT64,  10 write CBZ,                       \ an empty replacement cancels the previous clause
    14 10 12 SUB,  14 14 2 ASRI,                          \ delta words (negative)
    5 $3FFFFFF LIT64,  14 14 5 AND,
@@ -582,17 +582,17 @@ public
    10 flush CBZ,
    CLEAR-KIND
    flush LBL,
-   12 SP 16 LDR,
+   12 SP 8 LDR,
    12 DCCVAU,  DSB-ISH,  12 ICIVAU,  DSB-ISH,  ISB,
    declared LBL,
    \ The patched body is now executable. Reissue its occurrence before the
    \ checker publishes the created word's contract through trust-raw.
-   9 SP 24 LDR,  10 XREG-RBASE LASTC-CELL LDR,  EM-DEF-OCC:LAFTER LABEL@ BL,
+   9 SP 16 LDR,  10 XREG-RBASE LASTC-CELL LDR,  EM-DEF-OCC:LAFTER LABEL@ BL,
    LBL {: noshadow:label :}
    11 XREG-RBASE NCOMP-DISPATCH:DOES-SHADOW-CELL LDR,  11 noshadow CBZ,
    9 XREG-RBASE LASTC-CELL LDR,  9 9 DBASE SUB,
    10 DREC MOVZ,  9 9 10 UDIV,  9 G-PUSH
-   9 SP 8 LDR,  9 G-PUSH
+   9 SP 0 LDR,  9 G-PUSH
    11 XREG-RBASE NCOMP-DISPATCH:DOES-SHADOW-CELL LDR,  C-CALL-X11-SAVED
    noshadow LBL,
    9 XREG-RBASE CRSIG-U-CELL LDR,  9 nocr CBZ,
@@ -608,7 +608,7 @@ public
    nocr LBL,
    \ The source observer sees the final effect.
    NOTIFY-PUBLICATION
-   30 A64ICODE:SP 0 A64ICODE:LDR,  A64ICODE:SP A64ICODE:SP 48 A64ICODE:ADDI,  A64ICODE:RET,
+   A64ICODE:SP A64ICODE:SP 32 A64ICODE:ADDI,  RT:RECORD-CLOSE,  A64ICODE:RET,
    A64ICODE:DATA-AFTER, ;
 
 ;package
@@ -752,7 +752,7 @@ package DEFWRITE
 \ The rejection at the label: the text and the primitive's lr, which BLs in the
 \ body replace and the frame keeps.
 : REJECT-AT ( str label n -- ) {: text:str at:label rc:n :}
-   at A64ICODE:LBL,  0 CRASH:CALLER-LR,  text rc CRASH:DIE-LINE, ;
+   at A64ICODE:LBL,  CRASH:CALLER-LR,  text rc CRASH:DIE-LINE, ;
 
 \ x<dst> = the address of record x<ix>; dst and ix differ.
 : REC-AT, ( n n -- ) {: dst:n ix:n :}
@@ -1348,10 +1348,10 @@ private
    EXIT-WAIT,
    owned LBL,
    9 11 EXIT-HOOK-CELL LDR,  9 nohk CBZ,
-   SP SP 16 SUBI,  30 SP 0 STR,  0 SP 8 STR,
+   RECORD-OPEN,  SP SP 16 SUBI,  0 SP 0 STR,
    10 0 MOVZ,  10 11 EXIT-HOOK-CELL STR,  10 XREG-RBASE HND-CELL STR,
    9 BLR,
-   0 SP 8 LDR,  30 SP 0 LDR,  SP SP 16 ADDI,
+   0 SP 0 LDR,  SP SP 16 ADDI,  RECORD-CLOSE,
    nohk LBL,
    RET,
    end LBL, ;
@@ -1934,16 +1934,16 @@ package ENGINE-EMIT
 : EMIT-SCOPE-REC ( -- )
    LBL LBL LBL {: two:label have:label notseed:label :}
    LSCOPEREC LABEL@ LBL,
-   SP SP 32 SUBI,  30 SP 0 STR,  9 SP 8 STR,  10 SP 16 STR,
+   RECORD-OPEN,  SP SP 32 SUBI,  9 SP 0 STR,  10 SP 8 STR,
    LFIND LABEL@ BL,                                       \ x5 = the record, 0 on a miss
-   5 SP 24 STR,
-   9 SP 8 LDR,  10 SP 16 LDR,                             \ LFIND moved them onto a qualified tail
+   5 SP 16 STR,
+   9 SP 0 LDR,  10 SP 8 LDR,                             \ LFIND moved them onto a qualified tail
    LFINDUSED-CORE LABEL@ BL,                              \ x5 = the one used record, x6 = records met
    17 12 0 ADDI,
    6 2 CMPI,  C-GE two BCOND,
       16 5 0 ADDI,  17 0 MOVZ,
    two LBL,
-   14 SP 24 LDR,  14 have CBNZ,
+   14 SP 16 LDR,  14 have CBNZ,
       14 5 0 ADDI,
    have LBL,
    6 2 CMPI,  15 C-GE CSET,  15 15 1 LSLI,
@@ -1952,8 +1952,8 @@ package ENGINE-EMIT
    14 12 CMP,  C-CS notseed BCOND,
       13 1 MOVZ,  15 15 13 ORR,
    notseed LBL,
-   9 SP 8 LDR,  10 SP 16 LDR,
-   30 SP 0 LDR,  SP SP 32 ADDI,
+   9 SP 0 LDR,  10 SP 8 LDR,
+   SP SP 32 ADDI,  RECORD-CLOSE,
    RET, ;
 
 ;package
@@ -1967,10 +1967,9 @@ private
    LUNCAUGHT LABEL@ LBL,
    LBL LUNCRPT !  LBL LUNCPOS !  LBL LUNCLOOP !  LBL LUNCDONE !
    0 9 0 ADDI,
-   \ One hook call serves both legs below. x0 is the trampoline's to preserve;
-   \ x9 and x15 are re-derived from it because the hook is compiled code and
-   \ owns every caller-saved register.
-   LEXITHOOK LABEL@ BL,  9 0 0 ADDI,  15 0 0 ADDI,
+   \ The trampoline keeps only x0 of the caller-saved registers, so x9 and x15
+   \ are re-derived from it. LUNCAUGHT never returns: no close.
+   RECORD-OPEN,  LEXITHOOK LABEL@ BL,  9 0 0 ADDI,  15 0 0 ADDI,
    9 1 CMPI,    C-LT LUNCRPT LABEL@ BCOND,
    9 255 CMPI,  C-GT LUNCRPT LABEL@ BCOND,
    NR-EXIT-GROUP SYS,

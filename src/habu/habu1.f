@@ -101,12 +101,13 @@ public
    FP-ARGS
    LBL FPL !  LBL FPE !
    FP-REG
-   FPL A64ICODE:LABEL@ A64ICODE:LBL,  A64ICODE:SP A64ICODE:SP 16 A64ICODE:SUBI,  30 A64ICODE:SP 0 A64ICODE:STR,
-   FP-EMIT  30 A64ICODE:SP 0 A64ICODE:LDR,  A64ICODE:SP A64ICODE:SP 16 A64ICODE:ADDI,  A64ICODE:RET,  FP-END ;
+   FPL A64ICODE:LABEL@ A64ICODE:LBL,
+   RT:RECORD-OPEN,
+   FP-EMIT  RT:RECORD-CLOSE,  A64ICODE:RET,  FP-END ;
 
-\ FPRIM-L only for a body that emits no BL or BLR of its own; any other body
-\ uses FPRIM, whose frame preserves the caller's return address in x30.
-: FPRIM-L ( str [ -- ] -- )      \ body preserves LR; stack guards frame their own BL
+\ FPRIM-L for a body that pushes a frame record around each call it makes,
+\ except a fault exit's; any other body uses FPRIM, whose record keeps x30.
+: FPRIM-L ( str [ -- ] -- )
    FP-ARGS
    LBL FPL !  LBL FPE !
    FP-REG
@@ -1453,7 +1454,7 @@ private
    EM-DEF-OCC:LAPPEND LABEL@ BL,
    LHIDXADD LABEL@ BL,
    done B,
-   bad LBL,  0 CALLER-LR,
+   bad LBL,  CALLER-LR,
    s" E-SEAL-VIOLATION habu: ndict-append index not NDICT and the pending native record, or at or past DICT-CAP:"
    EXIT-STATUS:SEAL-VIOLATION A DIE-LINE-VALUE,
    done LBL, ;
@@ -1874,8 +1875,8 @@ private
 : BDIE ( -- )
    DIE-TEXT,
    \ The trampoline preserves x0; x7 is re-derived because the hook is compiled
-   \ code owning every caller-saved register. BDIE never returns, so LR is free.
-   LEXITHOOK LABEL@ BL,  7 0 0 ADDI,
+   \ code owning every caller-saved register. BDIE never returns: no close.
+   RECORD-OPEN,  LEXITHOOK LABEL@ BL,  7 0 0 ADDI,
    DIE-EXIT, ;
 
 \ die-closed ends the process at once: no exit action runs, and no other
@@ -2045,7 +2046,7 @@ private
    CP XREG-RBASE CB-CP STR,
    go B,
    busy LBL,
-   3 SP 0 LDR,                             \ the lr, saved by the primitive's frame
+   3 SP STACK-ABI:RECORD-LR LDR,           \ the lr, saved by the primitive's frame
    s" E-CALLBACK" FAULT-RECORD:CB-CONTEXT-BUSY$ FAULT-OPEN,
    4 DBASE 0 ADDI,  6 NDICT 0 ADDI,  FAULT-IN,
    FAULT-RECORD:CB-CONTEXT-BUSY-HELP$ EXIT-STATUS:CALLBACK FAULT-STOP,
@@ -2967,6 +2968,7 @@ private
    11 XREG-RBASE GENIO-ABI:BUSY-CELL LDR,  11 SP STACK-ABI:CATCH-BUSY STR,
    11 XREG-RBASE GENIO-ABI:ACTIVE-CELL LDR,  11 SP STACK-ABI:CATCH-ACTIVE STR,
    ENGINE-GPR:A64-INDEX SP STACK-ABI:CATCH-IDX STR,
+   ENGINE-GPR:A64-FRAME SP STACK-ABI:CATCH-FP STR,
    14 SP 0 ADDI,  14 XREG-RBASE HND-CELL STR,
    9 BLR,
    11 SP 0 LDR,  11 XREG-RBASE HND-CELL STR,
@@ -2995,6 +2997,7 @@ private
    10 11 40 LDR,  10 XREG-RBASE RSP-CELL STR,
    10 11 48 LDR,  10 XREG-RBASE LOOPSP-CELL STR,
    ENGINE-GPR:A64-INDEX 11 STACK-ABI:CATCH-IDX LDR,
+   ENGINE-GPR:A64-FRAME 11 STACK-ABI:CATCH-FP LDR,
    10 11 0 LDR,  10 XREG-RBASE HND-CELL STR,
    30 11 32 LDR,  12 11 24 LDR,  13 11 16 LDR,
    SP 13 0 ADDI,  12 BR,
@@ -3070,11 +3073,11 @@ private
    s" E-TASK-COMPILE" s" allot" B-TASK-GUARD
    A G-POP  7 XREG-RBASE 0 LDR,  7 7 A ADD,  7 DP-CHECK
    A 0 CMPI,  C-GE grow BCOND,
-   SP SP 32 SUBI,  30 SP 0 STR,  7 SP 8 STR,
+   RECORD-OPEN,  SP SP 16 SUBI,  7 SP 0 STR,
    CHECKER-OWNER-ABI:DP-CUT-OFF no-owner DECL-OWNER:TARGET
    9 7 XREG-RBASE SUB,  9 G-PUSH  11 BLR,
    no-owner LBL,
-   7 SP 8 LDR,  30 SP 0 LDR,  SP SP 32 ADDI,
+   7 SP 0 LDR,  SP SP 16 ADDI,  RECORD-CLOSE,
    7 10 11 DP-LOWER,  store B,
    grow LBL,
    10 7 A SUB,                                     \ x10 = old DP
@@ -3120,9 +3123,8 @@ private
    done LBL, ;
 
 : REWIND-SAVE ( -- )
-   SP SP 160 SUBI,
-   18 0 ?do i SP i cells STR, loop
-   30 SP 144 STR, ;
+   RECORD-OPEN,  SP SP 144 SUBI,
+   18 0 ?do i SP i cells STR, loop ;
 
 \ LREWIND-CP: x9 = the CP being set. LREWIND-NDICT: x9 = the ndict being set,
 \ below NDICT. Each keeps x0-x17 and x30; a zero REWIND-CELL calls nothing.
@@ -3140,7 +3142,7 @@ private
    9 G-PUSH  10 G-PUSH  11 BLR,
    out LBL,
    18 0 ?do i SP i cells LDR, loop
-   30 SP 144 LDR,  SP SP 160 ADDI,  RET, ;
+   SP SP 144 ADDI,  RECORD-CLOSE,  RET, ;
 
 \ A permitted CP rewind can release the tail of a still published code span.
 \ Retire each affected slot before those bytes are reusable. Namespace records
@@ -3148,9 +3150,9 @@ private
 : EMIT-DEF-OCC-RECLAIM ( -- )
    LBL LBL LBL LBL {: loop:label next:label span:label done:label :}
    EM-DEF-OCC:LRECLAIM LABEL@ LBL,
-   SP SP 16 SUBI,  30 SP 0 STR,
+   RECORD-OPEN,
    EM-DEF-OCC:LREWIND-CP LABEL@ BL,
-   30 SP 0 LDR,  SP SP 16 ADDI,
+   RECORD-CLOSE,
    10 0 MOVZ,
    loop LBL,
       10 NDICT CMP,  C-CS done BCOND,
@@ -3256,6 +3258,7 @@ private
    11 XREG-RBASE GENIO-ABI:BUSY-CELL LDR,  11 SP STACK-ABI:CATCH-BUSY STR,
    11 XREG-RBASE GENIO-ABI:ACTIVE-CELL LDR,  11 SP STACK-ABI:CATCH-ACTIVE STR,
    ENGINE-GPR:A64-INDEX SP STACK-ABI:CATCH-IDX STR,
+   ENGINE-GPR:A64-FRAME SP STACK-ABI:CATCH-FP STR,
    14 SP 0 ADDI,  14 XREG-RBASE HND-CELL STR,
    9 BLR,
    11 SP 0 LDR,  11 XREG-RBASE HND-CELL STR,
@@ -3667,7 +3670,7 @@ private
 : POLICY-BOUND$ ( -- str ) s" E-POLICY habu: policy: package wid above the bound" ;
 
 \ x3 = the caller's lr, read from FPRIM's frame.
-: POLICY-LR, ( -- )  3 SP 0 LDR, ;
+: POLICY-LR, ( -- )  3 SP STACK-ABI:RECORD-LR LDR, ;
 
 \ Note `in` and help, the dictionary read through x26/x27; never returns.
 : POLICY-STOP, ( FAULT-RECORD:record str -- ) {: h:str :}
@@ -3700,7 +3703,7 @@ private
       s" admit a package the program defines" POLICY-STOP,
    found LBL,
    15 POLICY-WID-MAX MOVZ,  11 15 CMP,  C-CC bounded BCOND,
-      0 CALLER-LR,                                   \ WLFIND's BL replaced x30
+      CALLER-LR,                                     \ WLFIND's BL replaced x30
       POLICY-BOUND$ EXIT-STATUS:POLICY DIE-LINE,
    bounded LBL,
    \ A public word spelled like a keyword would mean the keyword in one place and
@@ -3796,15 +3799,15 @@ public
 \ A miss in the global wid asks WL:PRIMITIVES by the same entry's rule and
 \ answers that, with x2 restored.
 package WLFIND
-\ One entry's end. x30 and x2 ride the machine stack across the second search,
-\ in 16 bytes to keep sp aligned.
+\ One entry's end. A frame record, and x2 in 16 bytes below it to keep sp
+\ aligned, ride the machine stack across the second search.
 : RETRY, ( label -- ) {: entry:label :}
    LBL {: done:label :}
    12 done CBNZ,
    4 XREG-RBASE BOOT:GLOBAL-WL-CELL LDR,  2 4 CMP,  C-NE done BCOND,
-   SP SP 16 SUBI,  30 SP 0 STR,  2 SP 8 STR,
+   RECORD-OPEN,  SP SP 16 SUBI,  2 SP 0 STR,
    2 WL:PRIMITIVES MOVZ,  entry BL,
-   30 SP 0 LDR,  2 SP 8 LDR,  SP SP 16 ADDI,
+   2 SP 0 LDR,  SP SP 16 ADDI,  RECORD-CLOSE,
    done LBL,  RET, ;
 
 \ r's A-Z to lower case when x17 is 1; x17 = 0 leaves r as it is.
@@ -4360,9 +4363,9 @@ package ENGINE-EMIT
    5 XREG-RBASE BODY-TEXT:BASE-CELL LDR,  5 grow CBZ,
    5 XREG-RBASE BODY-TEXT:CAP-CELL LDR,  16 5 CMP,  C-LS BCAP-OK LABEL@ BCOND,
    grow LBL,
-      SP SP 16 SUBI,  30 SP 0 STR,
+      RECORD-OPEN,
       gsub BL,
-      30 SP 0 LDR,  SP SP 16 ADDI,
+      RECORD-CLOSE,
       16 BCAP-OK LABEL@ CBZ,
       LBGROWFAIL LABEL@ B,
    BCAP-OK LABEL@ LBL,
@@ -4505,13 +4508,13 @@ private
       6 6 1 ADDI,  5 HIDX-SLOTS 1 - LIT64,  6 6 5 AND,  hloop B,
    hnone LBL, ;
 
-\ The frame LHIDXADD and HIDX-EMIT:LREKEY open: x30 and every register their
-\ walks, insert and load bound clobber. EMIT-HIDX's aret closes it.
+\ LHIDXADD's and HIDX-EMIT:LREKEY's frame: a record, then every register their
+\ walks, insert and load bound clobber; EMIT-HIDX's aret closes it.
 : HIDX-SAVE, ( -- )
-   SP SP 96 SUBI,
-   30 SP 0 STR,  2 SP 8 STR,  3 SP 16 STR,  4 SP 24 STR,  5 SP 32 STR,
-   6 SP 40 STR,  7 SP 48 STR,  14 SP 56 STR,  15 SP 64 STR,  16 SP 72 STR,  17 SP 80 STR,
-   8 SP 88 STR, ;
+   RECORD-OPEN,  SP SP 96 SUBI,
+   2 SP 0 STR,  3 SP 8 STR,  4 SP 16 STR,  5 SP 24 STR,
+   6 SP 32 STR,  7 SP 40 STR,  14 SP 48 STR,  15 SP 56 STR,  16 SP 64 STR,  17 SP 72 STR,
+   8 SP 80 STR, ;
 
 \ LHIDXADD inserts record NDICT-1 mid-publish, saving its whole clobber set, and
 \ compacts the table when HIDX:CLAIMS crosses HIDX:LOAD-MAX, sweeping the stale
@@ -4537,10 +4540,10 @@ private
       4 XREG-RBASE HIDX:CLAIMS LDR,  5 HIDX:LOAD-MAX LIT64,  4 5 CMP,  C-LT aret BCOND,
       HIDX-EMIT:LREBUILD LABEL@ BL,
       aret LBL,
-      30 SP 0 LDR,  2 SP 8 LDR,  3 SP 16 LDR,  4 SP 24 LDR,  5 SP 32 LDR,
-      6 SP 40 LDR,  7 SP 48 LDR,  14 SP 56 LDR,  15 SP 64 LDR,  16 SP 72 LDR,  17 SP 80 LDR,
-      8 SP 88 LDR,
-      SP SP 96 ADDI,  RET,
+      2 SP 0 LDR,  3 SP 8 LDR,  4 SP 16 LDR,  5 SP 24 LDR,
+      6 SP 32 LDR,  7 SP 40 LDR,  14 SP 48 LDR,  15 SP 56 LDR,  16 SP 64 LDR,  17 SP 72 LDR,
+      8 SP 80 LDR,
+      SP SP 96 ADDI,  RECORD-CLOSE,  RET,
    HIDX-EMIT:LREKEY LABEL@ LBL,
       HIDX-SAVE,
       14 XREG-RBASE HIDXP-CELL LDR,  14 aret CBZ,
@@ -4551,10 +4554,10 @@ private
       \ it and the mmap syscall touch. A seeded start builds before the seed
       \ registers and the runtime-state pass reaches here again: an existing
       \ table is refilled in place, never mapped twice.
-      SP SP 160 SUBI,
-      30 SP 0 STR,   0 SP 8 STR,   1 SP 16 STR,  2 SP 24 STR,  3 SP 32 STR,
-      4 SP 40 STR,   5 SP 48 STR,  6 SP 56 STR,  7 SP 64 STR,  8 SP 72 STR,
-      13 SP 80 STR,  14 SP 88 STR, 15 SP 96 STR, 16 SP 104 STR, 17 SP 112 STR,
+      RECORD-OPEN,  SP SP 112 SUBI,
+      0 SP 0 STR,   1 SP 8 STR,   2 SP 16 STR,  3 SP 24 STR,
+      4 SP 32 STR,   5 SP 40 STR,  6 SP 48 STR,  7 SP 56 STR,  8 SP 64 STR,
+      13 SP 72 STR,  14 SP 80 STR, 15 SP 88 STR, 16 SP 96 STR, 17 SP 104 STR,
       14 XREG-RBASE HIDXP-CELL LDR,  14 bhave CBNZ,
       0 0 MOVZ,  1 HIDX-BYTES LIT64,  2 3 MOVZ,
       3 MAP-ANON-PRIVATE LIT64,  4 0 MOVN,  5 0 MOVZ,  NR-MMAP SYS,
@@ -4563,10 +4566,10 @@ private
       4 0 MOVZ,  4 XREG-RBASE HIDX:CLAIMS STR,             \ fresh pages hold no claims
       bhave LBL,
       HIDX-EMIT:LREBUILD LABEL@ BL,
-      30 SP 0 LDR,   0 SP 8 LDR,   1 SP 16 LDR,  2 SP 24 LDR,  3 SP 32 LDR,
-      4 SP 40 LDR,   5 SP 48 LDR,  6 SP 56 LDR,  7 SP 64 LDR,  8 SP 72 LDR,
-      13 SP 80 LDR,  14 SP 88 LDR, 15 SP 96 LDR, 16 SP 104 LDR, 17 SP 112 LDR,
-      SP SP 160 ADDI,  RET,
+      0 SP 0 LDR,   1 SP 8 LDR,   2 SP 16 LDR,  3 SP 24 LDR,
+      4 SP 32 LDR,   5 SP 40 LDR,  6 SP 48 LDR,  7 SP 56 LDR,  8 SP 64 LDR,
+      13 SP 72 LDR,  14 SP 80 LDR, 15 SP 88 LDR, 16 SP 96 LDR, 17 SP 104 LDR,
+      SP SP 112 ADDI,  RECORD-CLOSE,  RET,
       bfail LBL,
          3 HIDX-BYTES LIT64,
          s" hb: mapping the dictionary index failed; raise the address-space limit (ulimit -v) above its size in bytes:"
@@ -4619,9 +4622,9 @@ private
       9 SP 0 LDR,  10 SP 8 LDR,  11 SP 16 LDR,  12 SP 24 LDR,
       SP SP 32 ADDI,  RET,
    EM-DEF-OCC:LCOUNT LABEL@ LBL,
-      SP SP 64 SUBI,
-      30 SP 0 STR,  9 SP 8 STR,  10 SP 16 STR,  11 SP 24 STR,
-      12 SP 32 STR,  13 SP 40 STR,  14 SP 48 STR,  15 SP 56 STR,
+      RECORD-OPEN,  SP SP 64 SUBI,
+      9 SP 0 STR,  10 SP 8 STR,  11 SP 16 STR,
+      12 SP 24 STR,  13 SP 32 STR,  14 SP 40 STR,  15 SP 48 STR,
       10 NDICT 0 ADDI,
       9 10 CMP,  C-LT lower BCOND,  C-GT raise BCOND,
        done B,
@@ -4648,14 +4651,14 @@ private
          10 10 1 ADDI,  clear-loop B,
       done LBL,
       NDICT 9 0 ADDI,
-      30 SP 0 LDR,  9 SP 8 LDR,  10 SP 16 LDR,  11 SP 24 LDR,
-      12 SP 32 LDR,  13 SP 40 LDR,  14 SP 48 LDR,  15 SP 56 LDR,
-      SP SP 64 ADDI,  RET,
+      9 SP 0 LDR,  10 SP 8 LDR,  11 SP 16 LDR,
+      12 SP 24 LDR,  13 SP 32 LDR,  14 SP 40 LDR,  15 SP 48 LDR,
+      SP SP 64 ADDI,  RECORD-CLOSE,  RET,
    EM-DEF-OCC:LAPPEND LABEL@ LBL,
-      SP SP 80 SUBI,
-      30 SP 0 STR,  9 SP 8 STR,  10 SP 16 STR,  11 SP 24 STR,
-      12 SP 32 STR,  13 SP 40 STR,  14 SP 48 STR,  15 SP 56 STR,
-      16 SP 64 STR,  17 SP 72 STR,
+      RECORD-OPEN,  SP SP 80 SUBI,
+      9 SP 0 STR,  10 SP 8 STR,  11 SP 16 STR,
+      12 SP 24 STR,  13 SP 32 STR,  14 SP 40 STR,  15 SP 48 STR,
+      16 SP 56 STR,  17 SP 64 STR,
       9 NDICT 1 ADDI,  EM-DEF-OCC:LCOUNT LABEL@ BL,
       \ Only APPEND publishes a new record. COUNT also restores old records.
       11 XREG-RBASE NCOMP-DISPATCH:DECL-CELL LDR,
@@ -4668,19 +4671,19 @@ private
       11 11 CHECKER-OWNER-ABI:RECORD-PUBLISHED-OFF LDR,  11 append-done CBZ,
          9 NDICT 1 SUBI,  9 G-PUSH  11 BLR,
       append-done LBL,
-      30 SP 0 LDR,  9 SP 8 LDR,  10 SP 16 LDR,  11 SP 24 LDR,
-      12 SP 32 LDR,  13 SP 40 LDR,  14 SP 48 LDR,  15 SP 56 LDR,
-      16 SP 64 LDR,  17 SP 72 LDR,  SP SP 80 ADDI,  RET,
+      9 SP 0 LDR,  10 SP 8 LDR,  11 SP 16 LDR,
+      12 SP 24 LDR,  13 SP 32 LDR,  14 SP 40 LDR,  15 SP 48 LDR,
+      16 SP 56 LDR,  17 SP 64 LDR,  SP SP 80 ADDI,  RECORD-CLOSE,  RET,
    \ Fresh process installation. Seed records already occupy [0,NDICT).
    EM-DEF-OCC:LINIT LABEL@ LBL,
-      SP SP 32 SUBI,  30 SP 0 STR,  13 SP 8 STR,  14 SP 16 STR,  15 SP 24 STR,
+      RECORD-OPEN,  SP SP 32 SUBI,  13 SP 0 STR,  14 SP 8 STR,  15 SP 16 STR,
       0 0 MOVZ,  1 DEF-OCC:STATE-BYTES LIT64,  2 3 MOVZ,
       3 MAP-ANON-PRIVATE LIT64,  4 0 MOVN,  5 0 MOVZ,
       NR-MMAP SYS,  C-CS init-bad BCOND,
       0 XREG-RBASE DEF-OCC:PTR-CELL STR,
       9 NDICT 0 ADDI,  NDICT 0 MOVZ,  EM-DEF-OCC:LCOUNT LABEL@ BL,
-      30 SP 0 LDR,  13 SP 8 LDR,  14 SP 16 LDR,  15 SP 24 LDR,
-      SP SP 32 ADDI,  RET,
+      13 SP 0 LDR,  14 SP 8 LDR,  15 SP 16 LDR,
+      SP SP 32 ADDI,  RECORD-CLOSE,  RET,
    init-bad LBL,
       3 DEF-OCC:STATE-BYTES LIT64,
       s" hb: mapping the definition occurrence table failed; raise the address-space limit (ulimit -v) above its size in bytes:"
@@ -4708,10 +4711,10 @@ private
    miss LBL,
       12 0 MOVZ,  RET,
    EM-DEF-OCC:LBEFORE LABEL@ LBL,
-      SP SP 80 SUBI,
-      30 SP 0 STR,  9 SP 8 STR,  10 SP 16 STR,  11 SP 24 STR,
-      12 SP 32 STR,  13 SP 40 STR,  14 SP 48 STR,  15 SP 56 STR,
-      16 SP 64 STR,  17 SP 72 STR,
+      RECORD-OPEN,  SP SP 80 SUBI,
+      9 SP 0 STR,  10 SP 8 STR,  11 SP 16 STR,
+      12 SP 24 STR,  13 SP 32 STR,  14 SP 40 STR,  15 SP 48 STR,
+      16 SP 56 STR,  17 SP 64 STR,
       13 0 MOVZ,
    clear-loop LBL,
       13 NDICT CMP,  C-CS cleared BCOND,
@@ -4724,15 +4727,15 @@ private
    clear-next LBL,
       13 13 1 ADDI,  clear-loop B,
    cleared LBL,
-      30 SP 0 LDR,  9 SP 8 LDR,  10 SP 16 LDR,  11 SP 24 LDR,
-      12 SP 32 LDR,  13 SP 40 LDR,  14 SP 48 LDR,  15 SP 56 LDR,
-      16 SP 64 LDR,  17 SP 72 LDR,
-      SP SP 80 ADDI,  RET,
+      9 SP 0 LDR,  10 SP 8 LDR,  11 SP 16 LDR,
+      12 SP 24 LDR,  13 SP 32 LDR,  14 SP 40 LDR,  15 SP 48 LDR,
+      16 SP 56 LDR,  17 SP 64 LDR,
+      SP SP 80 ADDI,  RECORD-CLOSE,  RET,
    EM-DEF-OCC:LAFTER LABEL@ LBL,
-      SP SP 80 SUBI,
-      30 SP 0 STR,  9 SP 8 STR,  10 SP 16 STR,  11 SP 24 STR,
-      12 SP 32 STR,  13 SP 40 STR,  14 SP 48 STR,  15 SP 56 STR,
-      16 SP 64 STR,  17 SP 72 STR,
+      RECORD-OPEN,  SP SP 80 SUBI,
+      9 SP 0 STR,  10 SP 8 STR,  11 SP 16 STR,
+      12 SP 24 STR,  13 SP 32 STR,  14 SP 40 STR,  15 SP 48 STR,
+      16 SP 56 STR,  17 SP 64 STR,
       13 0 MOVZ,
    issue-loop LBL,
       13 NDICT CMP,  C-CS issued BCOND,
@@ -4740,14 +4743,14 @@ private
       EM-DEF-OCC:LMATCH LABEL@ BL,
       12 issue-next CBZ,
       9 13 0 ADDI,  EM-DEF-OCC:LISSUE LABEL@ BL,
-      9 SP 8 LDR,
+      9 SP 0 LDR,
    issue-next LBL,
       13 13 1 ADDI,  issue-loop B,
    issued LBL,
-      30 SP 0 LDR,  9 SP 8 LDR,  10 SP 16 LDR,  11 SP 24 LDR,
-      12 SP 32 LDR,  13 SP 40 LDR,  14 SP 48 LDR,  15 SP 56 LDR,
-      16 SP 64 LDR,  17 SP 72 LDR,
-      SP SP 80 ADDI,  RET, ;
+      9 SP 0 LDR,  10 SP 8 LDR,  11 SP 16 LDR,
+      12 SP 24 LDR,  13 SP 32 LDR,  14 SP 40 LDR,  15 SP 48 LDR,
+      16 SP 56 LDR,  17 SP 64 LDR,
+      SP SP 80 ADDI,  RECORD-CLOSE,  RET, ;
 
 variable FIND-LINEAR
 variable FIND-HLOOP
@@ -4768,9 +4771,9 @@ private
    LBL LBL LBL LBL
    {: top:label inline:label bare:label done:label :}
    LHEADREC LABEL@ LBL,
-   SP SP 64 SUBI,
-   30 SP 0 STR,  0 SP 8 STR,  1 SP 16 STR,  9 SP 24 STR,
-   10 SP 32 STR,  13 SP 40 STR,  17 SP 48 STR,
+   RECORD-OPEN,  SP SP 48 SUBI,
+   0 SP 0 STR,  1 SP 8 STR,  9 SP 16 STR,
+   10 SP 24 STR,  13 SP 32 STR,  17 SP 40 STR,
    0 9 0 ADDI,  1 17 0 ADDI,
    2 XREG-RBASE BOOT:NAMESPACE-WL-CELL LDR,
    5 XREG-RBASE ENCLOSING:REC LDR,  5 top CBNZ,
@@ -4786,9 +4789,9 @@ private
    bare LBL,
    WLFIND:LENTRY LABEL@ BL,
    done LBL,
-   30 SP 0 LDR,  0 SP 8 LDR,  1 SP 16 LDR,  9 SP 24 LDR,
-   10 SP 32 LDR,  13 SP 40 LDR,  17 SP 48 LDR,
-   SP SP 64 ADDI,  RET, ;
+   0 SP 0 LDR,  1 SP 8 LDR,  9 SP 16 LDR,
+   10 SP 24 LDR,  13 SP 32 LDR,  17 SP 40 LDR,
+   SP SP 48 ADDI,  RECORD-CLOSE,  RET, ;
 
 \ LFIND's register ABI. In: x9 = name address, x10 = name length. Out:
 \ x13 = 0 when the name is not in scope, else 1 | the folded record flags
@@ -4843,9 +4846,9 @@ private
       15 9 14 ADD,  15 15 0 LDRB,  15 $3A CMPI,  C-EQ FIND-QBAD LABEL@ BCOND,
       14 14 1 ADDI,  FIND-QTAIL LABEL@ B,
    FIND-QTAILOK LABEL@ LBL,
-      SP SP 16 SUBI,  30 SP 0 STR,
+      RECORD-OPEN,
       LHEADREC LABEL@ BL,
-      30 SP 0 LDR,  SP SP 16 ADDI,
+      RECORD-CLOSE,
       12 FIND-NEND LABEL@ CBZ,
       5 12 0 ADDI,
       2 5 0 LDR,  11 1 MOVZ,                                  \ a qualified name

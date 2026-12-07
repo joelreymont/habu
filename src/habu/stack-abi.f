@@ -40,14 +40,18 @@ LOOP-BYTES LOOP-FRAME-BYTES / constant LOOP-FRAMES
 
 \ The cells a catch frame saves past its first seven, as the catch began:
 \ PEND-CELL, the allocation descriptor, GENIO-ABI:BUSY-CELL and ACTIVE-CELL,
-\ and the loop index register.
+\ the loop index register, and arm64's x29, the frame record's link.
 $38 constant CATCH-PEND
 $40 constant CATCH-BASE
 $48 constant CATCH-CAP
 $50 constant CATCH-BUSY
 $58 constant CATCH-ACTIVE
-$60 constant CATCH-IDX                \ x29 or r12, the innermost loop index
-$70 constant CATCH-BYTES  \ the cell at $68 keeps the frame a multiple of 16
+$60 constant CATCH-IDX                \ x25 or r12, the innermost loop index
+$68 constant CATCH-FP                 \ x29 on arm64; x86-64 leaves it unwritten
+$70 constant CATCH-BYTES
+
+\ A frame record is x29 then x30, x29 pointing at it.
+8 constant RECORD-LR
 
 \ THE MACHINE STACK IS THE OS THREAD'S OWN, so its guard is the kernel's and its
 \ overflow faults with sp at or in that guard, where the kernel cannot build a

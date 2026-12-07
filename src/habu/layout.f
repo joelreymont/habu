@@ -8,8 +8,9 @@
 
 \ The general registers the running engine occupies.
 \ A compiled routine that writes one of these destroys the engine, except
-\ A64-INDEX and X64-INDEX, the loop index, which each routine restores before
-\ it returns.
+\ A64-INDEX and X64-INDEX, the loop index, and A64-FRAME, the link of the
+\ frame record a calling routine keeps, which each routine restores before it
+\ returns.
 \ A register claimed here is rejected by every GPR allocation path.
 \ Both targets' registers are declared on every target: this file cannot branch
 \ at top level and an ARM64 engine emits x86-64 code.
@@ -17,10 +18,12 @@ package ENGINE-GPR
 public
 
 19 constant A64-DSTACK
-29 constant A64-INDEX
+25 constant A64-INDEX
+29 constant A64-FRAME
 
 1 A64-DSTACK lshift
 1 A64-INDEX lshift or
+1 A64-FRAME lshift or
 1 XREG-RBASE lshift or
 1 DBASE lshift or
 1 NDICT lshift or

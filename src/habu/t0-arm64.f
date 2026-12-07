@@ -6,11 +6,11 @@
 \ its words into the EMIT- and src/habu/t0-label.f (LABEL) cells for
 \ CTARGET-ARCH:AARCH64.
 \
-\ PLACE (src/habu/t0-place.f) places the units. LINKED adds a 16-byte slot to
-\ the frame, x30 and a zero cell, so a walk of the stack reads no stale return
-\ address there; a `ret` and a tail `b` take an epilogue. A branch never
-\ leaves its unit, so EMIT-PATCH leaves it alone; one its field cannot reach
-\ throws E-A64EMIT-REACH.
+\ PLACE (src/habu/t0-place.f) places the units. LINKED adds the standard frame
+\ record to the frame, so a debugger or `perf --call-graph fp` follows the
+\ chain; a `ret` and a tail `b` take an epilogue. A branch never leaves its
+\ unit, so EMIT-PATCH leaves it alone; one its field cannot reach throws
+\ E-A64EMIT-REACH.
 \
 \ A data address is two words, `movz lsl16`, `movk`, when the emission's ABI is
 \ AAPCS64 Linux and its offset from data-base is in [0, FIXED-LAYOUT:DATA-LOW),
@@ -21,11 +21,11 @@
 \ quotation's address is an `adr` relative to its own site and `recurse` a
 \ `bl` to byte 0: neither files a site.
 \
-\ x29 holds the innermost open loop's index wherever its level is open, and
-\ every body preserves x29: LOOP-PUSH saves the x29 it finds in the frame it
+\ x25 holds the innermost open loop's index wherever its level is open, and
+\ every body preserves x25: LOOP-PUSH saves the x25 it finds in the frame it
 \ pushes, beside the limit, and LOOP-POP loads it back. So a call in a loop
-\ body leaves the index in x29, `j` reads the saved x29 of the innermost
-\ frame, and catch saves x29 for a throw to restore.
+\ body leaves the index in x25, `j` reads the saved x25 of the innermost
+\ frame, and catch saves x25 for a throw to restore.
 
 require src/lib/error.f
 require src/lib/le.f
@@ -61,11 +61,11 @@ ENGINE-GPR:A64-INDEX constant IDX
 
 \ Registers. x19 is the data stack and grows up. x19, x20 (XREG-RBASE), x26, x27
 \ and x28 are the engine's; compiled code writes none of them except x19 as
-\ the stack. x18 is Darwin's. x25 is unused. x29 is the innermost loop index.
-\ x16 and x17 are this file's temporaries, a literal and an address, and hold
-\ no value between two of its words; d0 is its float temporary likewise. The
-\ float vregs are d16 to d31. A body is entered by `bl` or `blr` and leaves by
-\ `ret` through x30.
+\ the stack. x18 is Darwin's. x25 is the innermost loop index. x29 is the link
+\ of the frame record a calling unit keeps. x16 and x17 are this file's
+\ temporaries, a literal and an address, and hold no value between two of its
+\ words; d0 is its float temporary likewise. The float vregs are d16 to d31. A
+\ body is entered by `bl` or `blr` and leaves by `ret` through x30.
 \
 \ The machine register of each integer vreg; an index past it, a float vreg,
 \ throws E-LAYOUT-BOUNDS.
@@ -249,12 +249,15 @@ variable LINKED                       \ nonzero once this unit calls
 : UNIT-RESET ( -- ) 0 LINKED ! ;
 
 : PROLOGUE ( n ^VEC:vector<u8> -- ) {: bytes:n buf:^ :}
-   LINKED @ if LR XZR SP -16 ENC-STPPRE buf W32+ then
+   LINKED @ if
+      ENGINE-GPR:A64-FRAME LR SP -16 ENC-STPPRE buf W32+
+      ENGINE-GPR:A64-FRAME SP 0 ENC-ADDI buf W32+
+   then
    bytes false buf SP-ADJ ;
 
 : EPILOGUE ( n ^VEC:vector<u8> -- ) {: bytes:n buf:^ :}
    bytes true buf SP-ADJ
-   LINKED @ if LR SP 16 ENC-LDRPOST buf W32+ then ;
+   LINKED @ if ENGINE-GPR:A64-FRAME LR SP 16 ENC-LDPPOST buf W32+ then ;
 
 : SELF-PUT ( n -- ) {: at:n :}  at negate ENC-BL  at W32! ;
 
@@ -715,7 +718,7 @@ variable LINKED                       \ nonzero once this unit calls
 : LTOP ( -- ) ADR XREG-RBASE LOOPSP-CELL ENC-LDR W ;
 : LTOP! ( -- ) ADR XREG-RBASE LOOPSP-CELL ENC-STR W ;
 
-\ The saved x29 and the limit of the innermost frame, below LTOP's address.
+\ The saved x25 and the limit of the innermost frame, below LTOP's address.
 -16 constant LSAVED-OFF
 -8 constant LLIM-OFF
 
@@ -740,7 +743,7 @@ variable LINKED                       \ nonzero once this unit calls
 
 : LOOP-I ( vreg -- ) REG IDX ENC-MOV W ;
 
-\ The step is x29's, so this target leaves the free vreg alone.
+\ The step is x25's, so this target leaves the free vreg alone.
 : LOOP-NEXT ( vreg LABEL:head -- )
    nip {: m:LABEL:head :}
    IDX IDX 1 ENC-ADDI W

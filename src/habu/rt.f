@@ -92,6 +92,13 @@ public
 
 : G-POP ( n -- )
    XDS -8 LDRPRE, ;
+
+: RECORD-OPEN, ( -- )
+   ENGINE-GPR:A64-FRAME 30 SP -16 STPPRE,
+   ENGINE-GPR:A64-FRAME SP 0 ADDI, ;
+
+: RECORD-CLOSE, ( -- )
+   ENGINE-GPR:A64-FRAME 30 SP 16 LDPPOST, ;
 private
 variable RT-LPOS  variable RT-LLOOP  variable RT-LDONE
 
@@ -122,9 +129,9 @@ public
    0 1 MOVZ,  NR-WRITE SYS,
    GO-DONE LABEL@ B,
    GO-DEV LABEL@ LBL,
-   SP SP $10 SUBI,  30 SP 0 STR,
+   RECORD-OPEN,
    LGENIOOUT LABEL@ BL,
-   30 SP 0 LDR,  SP SP $10 ADDI,
+   RECORD-CLOSE,
    GO-DONE LABEL@ LBL, ;
 
 \ Print x9 as signed decimal + newline. Clobbers x9-x14 + 32 bytes of sp

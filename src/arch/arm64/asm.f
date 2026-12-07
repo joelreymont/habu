@@ -317,6 +317,14 @@ public
    THEN
    rt rt2 rn off $A9800000 PAIR-WORD ;
 
+\ Transfer at the base, then writeback; 31 is SP as a base.
+: ENC-LDPPOST ( n n n n -- n )
+   {: rt:n rt2:n rn:n off:n :}
+   rn 31 <> rt rn = rt2 rn = or and IF
+      s" asm: pair writeback overlaps a destination" EXIT-STATUS:ENCODE die
+   THEN
+   rt rt2 rn off $A8C00000 PAIR-WORD ;
+
 : ENC-LDRB ( n n n -- n ) XRDI ?IMM12 $39400000 RRI ;
 
 : ENC-STRB ( n n n -- n ) XRDI ?IMM12 $39000000 RRI ;
@@ -332,8 +340,6 @@ public
 \ Bits 11:10 of the unscaled encoding name the mode: 00 plain offset (LDUR/STUR),
 \ 01 post-index (transfer at the base, then base += imm), 11 pre-index (base +=
 \ imm, then transfer there). The offset is the byte count the base moves.
-: ENC-LDRPOST ( n n n -- n ) XRDI ?SIMM9 $F8400400 RRSI ;
-
 : ENC-STRPOST ( n n n -- n ) XRDI ?SIMM9 $F8000400 RRSI ;
 
 : ENC-LDRPRE ( n n n -- n ) XRDI ?SIMM9 $F8400C00 RRSI ;

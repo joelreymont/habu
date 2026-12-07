@@ -143,8 +143,9 @@ run the child under lldb with
 setting lldb catches the Mach exception itself and `continue` discards it, so
 the handler never runs. The first stop (`signal SIGSEGV`) is the fault before
 the handler runs; after `continue` the handler prints the dump, and the
-re-delivered SIGSEGV stops at the same pc and sp, where `bt` or the return
-address at `[sp]` shows the callers.
+re-delivered SIGSEGV stops at the same pc and sp, where `bt`, or x30 and the
+frame-record chain from x29 (`[x29]` the next record, `[x29+8]` its return
+address), shows the callers.
 
 ## Forth disassembler (preferred over external disassemblers)
 
@@ -346,9 +347,9 @@ compiled for itself, because it is all one anonymous mapping.
 
 `perf record -g` prints every Habu word as `[unknown]`; `tools/perf-map.f` puts
 the engine's names back through the profiler's own search. The program's own
-words stay hex: perf-map compiles its words where the program compiled them. Its
-chains are no better than the profiler's walk: Habu words keep no frame pointer
-(src/habu/profiler.f).
+words stay hex: perf-map compiles its words where the program compiled them. On
+arm64 every Habu word that calls keeps the standard frame record, so `perf
+record --call-graph fp` and a debugger's backtrace follow Habu frames.
 
 ```
 perf record -g bin/hb --load prog.f

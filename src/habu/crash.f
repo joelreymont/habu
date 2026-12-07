@@ -415,10 +415,10 @@ public
 : EMIT-FAULT-RECORD ( -- )
    EMIT-FAULT-PUT  EMIT-FAULT-OWNER  EMIT-FAULT-DEC ;
 
-\ x30 = the caller's lr, saved at [sp + off], for a site whose own BL or BLR
-\ replaced x30; LDIE-LINE prints it.
-: CALLER-LR, ( n -- ) {: off:n :}
-   30 SP off LDR, ;
+\ x30 = the caller's lr, from the frame record FPRIM opens, for a site whose
+\ own BL or BLR replaced x30; LDIE-LINE prints it.
+: CALLER-LR, ( -- )
+   30 SP STACK-ABI:RECORD-LR LDR, ;
 
 \ x30 = the interrupted code's lr, read from the signal mcontext the register
 \ points at; LDIE-LINE prints it.

@@ -898,7 +898,7 @@ host
 \ in ARN-TICKS nanoseconds, with ARN-CARRY's remainder: the weights sum to
 \ the time armed, however many ticks one late signal stands for. A sample
 \ that weighs 0 moves ARN-SEQ only.
-\ The walk names callers by value, as no frame chain exists: the word the
+\ The walk names callers by value: the word the
 \ link register returns into first, then each stack cell from sp that,
 \ searched one byte back, falls in an indexed word. On the owner's main
 \ stack, [ARN-STACK-LOW, ARN-STACK-TOP), it scans to the top; off it, at
