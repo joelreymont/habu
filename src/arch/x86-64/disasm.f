@@ -384,6 +384,9 @@ variable DQUIET  variable DSEG
    DOP @ $A4 = if
       DPFX @ $F3 <> DLOCK @ 0<> or D-HASREX @ 0<> or if UNKNOWN then
       s" rep movsb" OUT true exit then
+   DOP @ $AA = if
+      DPFX @ $F3 <> DLOCK @ 0<> or D-HASREX @ 0<> or if UNKNOWN then
+      s" rep stosb" OUT true exit then
    DOP @ $CC = if PLAIN-PREFIX s" int3" OUT true exit then
    DOP @ $9C = if PLAIN-PREFIX s" pushfq" OUT true exit then
    DOP @ $CF = if PLAIN-PREFIX REX-W? 0= if UNKNOWN then s" iretq" OUT true exit then

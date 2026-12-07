@@ -49,6 +49,7 @@ create BAD-IMM $48 c, $B8 c, $01 c,
 create BAD-OP $0F c, $FF c,
 create PALIGNR-CODE $66 c, $45 c, $0F c, $3A c, $0F c, $C7 c, $04 c,
 create REP-MOVSB $F3 c, $A4 c,
+create REP-STOSB $F3 c, $AA c,
 create BARE-MOVSB $A4 c,
 create FS-LOAD $64 c, $48 c, $8B c, $04 c, $25 c, 0 c, 0 c, 0 c, 0 c,
 create FS-LOAD-R12 $64 c, $4C c, $8B c, $24 c, $25 c, $F8 c, $FF c, $FF c, $FF c,
@@ -131,6 +132,8 @@ private
    s" cwd" s" operand prefix selects word sign extension" GE-EXPECT-OUT-HAS
    [: REP-MOVSB 2 >str $2500 X64DIS:DIS1 2 T= ;] GE-CAPTURE-ACTION
    s" rep movsb" s" F3 repeats the byte copy" GE-EXPECT-OUT-HAS
+   [: REP-STOSB 2 >str $2500 X64DIS:DIS1 2 T= ;] GE-CAPTURE-ACTION
+   s" rep stosb" s" F3 repeats the byte store" GE-EXPECT-OUT-HAS
    [: FS-LOAD 9 >str $2500 X64DIS:DIS1 9 T= ;] GE-CAPTURE-ACTION
    s" mov rax, qword ptr fs:[0]" s" fs: load from an absolute disp32" GE-EXPECT-OUT-HAS
    [: FS-LOAD-R12 9 >str $2500 X64DIS:DIS1 9 T= ;] GE-CAPTURE-ACTION
