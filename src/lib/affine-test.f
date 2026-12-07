@@ -1,11 +1,13 @@
 \ affine-test.f - rotations about a line and their composition with a
 \ transform, against closed-form matrices, and by property: a rotation keeps
-\ distances and its axis, and the opposite angle undoes it.
+\ distances and its axis, and the opposite angle undoes it. A rotation by an
+\ exact cosine and sine maps a point exactly.
 
 require src/lib/test/assert.f
 require src/lib/affine.f
 require src/lib/fmath.f
 require src/lib/fmt.f
+require src/lib/ieee754.f
 require src/lib/property.f
 
 package AFFINE-TEST
@@ -48,6 +50,25 @@ package AFFINE-TEST
    0 TM IDENTITY!
    0 TM 1.0 0.0 0.0 0.0 0.0 1.0 QUARTER AFFINE:ROTATE
    0 TM 2.0 0.0 0.0 AFFINE:MAP 1.0 1.0 0.0 NEAR3 ;
+
+\ Each of got x y z has want's bits.
+: EXACT3 ( r r r r r r -- )
+   {: x:r y:r z:r u:r v:r w:r :}
+   x IEEE754:F64>BITS u IEEE754:F64>BITS T=
+   y IEEE754:F64>BITS v IEEE754:F64>BITS T=
+   z IEEE754:F64>BITS w IEEE754:F64>BITS T= ;
+
+\ About +z through the origin by cosine c and sine s, the image of (1,0,0).
+: TURN-X ( r r -- r r r )
+   {: c:r s:r :}
+   0 TM IDENTITY!
+   0 TM 0.0 0.0 0.0 0.0 0.0 1.0 c s AFFINE:ROTATE-COS-SIN
+   0 TM 1.0 0.0 0.0 AFFINE:MAP ;
+
+\ A quarter turn by (0,1) and a half turn by (-1,0) land exactly on an axis.
+: EXACT-TURNS ( -- )
+   0.0 1.0 TURN-X 0.0 1.0 0.0 EXACT3
+   -1.0 0.0 TURN-X -1.0 0.0 0.0 EXACT3 ;
 
 \ A third of a turn about (1,1,1) cycles the axes: x to y, y to z, z to x.
 : THIRD-DIAGONAL ( -- )
@@ -224,6 +245,7 @@ public
    THIRD-DIAGONAL
    QUARTER-SKEW
    COMPOSED
+   EXACT-TURNS
    PROPERTIES
    T-REPORT ;
 

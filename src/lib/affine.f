@@ -2,7 +2,9 @@
 \ point through one.
 \ A transform is twelve binary64 cells, row-major 3x4,
 \ a00 a01 a02 t0 a10 a11 a12 t1 a20 a21 a22 t2, mapping p to A p + t.
-\ ROTATE's R is Rodrigues' matrix cos I + sin [d]x + (1 - cos) d d^T.
+\ ROTATE's R is Rodrigues' matrix c I + s [d]x + (1 - c) d d^T, c and s the
+\ angle's cosine and sine; ROTATE-COS-SIN takes c and s themselves, so a caller
+\ that holds them exactly, such as a quarter turn's 0 and 1, gets an exact R.
 \ STORAGE CLASS. CALLER-OWNED: the transform lives in the caller's memory; the
 \ module keeps no state.
 
@@ -40,11 +42,13 @@ private
    {: a:r b:r k:r w:r :}
    a b f* k f* w f+ ;
 
-\ Rodrigues' matrix, row-major, for the unit direction dx dy dz and the angle.
-: RODRIGUES ( r r r r -- r r r r r r r r r )
-   {: dx:r dy:r dz:r angle:r :}
-   angle FMATH:COS {: c:r :}
-   angle FMATH:SIN {: s:r :}
+\ Rodrigues' matrix, row-major, for the unit direction dx dy dz and the
+\ angle's cosine cs and sine s. c adds cs * 0 + s * 0 to cs: zero when both
+\ are finite, so c is cs, and a NaN when either is a NaN or infinite, which
+\ makes k and every entry a NaN.
+: RODRIGUES ( r r r r r -- r r r r r r r r r )
+   {: dx:r dy:r dz:r cs:r s:r :}
+   cs 0.0 f* s 0.0 f* f+ cs f+ {: c:r :}
    1.0 c f- {: k:r :}
    s dx f* {: sx:r :}
    s dy f* {: sy:r :}
@@ -63,13 +67,14 @@ private
 
 public
 
-\ Replaces the transform T at m by R∘T, R the right-handed rotation by angle
-\ radians about the line through px py pz with direction dx dy dz, whose unit
-\ length is the caller's contract: A becomes R A and t becomes
-\ R (t - p) + p. A NaN or infinite angle makes every entry of m a NaN.
-: ROTATE ( ^r r r r r r r r -- )
-   {: m:^ px:r py:r pz:r dx:r dy:r dz:r angle:r :}
-   dx dy dz angle RODRIGUES
+\ Replaces the transform T at m by R∘T, R the right-handed rotation whose
+\ cosine is c and sine s about the line through px py pz with direction
+\ dx dy dz. The direction's unit length and c^2 + s^2 = 1 are the caller's
+\ contract: A becomes R A and t becomes R (t - p) + p. A NaN or infinite c or
+\ s makes every entry of m a NaN.
+: ROTATE-COS-SIN ( ^r r r r r r r r r -- )
+   {: m:^ px:r py:r pz:r dx:r dy:r dz:r c:r s:r :}
+   dx dy dz c s RODRIGUES
    {: r00:r r01:r r02:r r10:r r11:r r12:r r20:r r21:r r22:r :}
    m px fnegate py fnegate pz fnegate SHIFT
    4 0 ?do
@@ -80,6 +85,13 @@ public
       col COLUMN!
    loop
    m px py pz SHIFT ;
+
+\ ROTATE-COS-SIN by angle radians, its cosine and sine FMATH's: the direction's
+\ unit length is the caller's contract, and a NaN or infinite angle makes every
+\ entry of m a NaN.
+: ROTATE ( ^r r r r r r r r -- )
+   {: m:^ px:r py:r pz:r dx:r dy:r dz:r angle:r :}
+   m px py pz dx dy dz angle FMATH:COS angle FMATH:SIN ROTATE-COS-SIN ;
 
 \ The point x y z under the transform at m, A p + t.
 : MAP ( ^r r r r -- r r r )
