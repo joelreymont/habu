@@ -48,8 +48,9 @@ require src/lib/adt/result.f
 
 \ One exclusive call context per worker. Results borrow its arena until the
 \ next CHAT, START, COUNT-INPUT, COMPACT, EMBED, START-EMBED, REPLAY or CLOSE.
-\ CANCEL and REQUEST-STOP may run concurrently with a call. Generation and
-\ embedding are each configured explicitly, with no implicit model or fallback.
+\ CANCEL, REQUEST-STOP and REQUEST-LAST may run concurrently with a call.
+\ Generation and embedding are each configured explicitly, with no implicit
+\ model or fallback.
 \ The caller starts Habu's AIO and CURL loops before HTTP calls and keeps model
 \ work outside PostgreSQL transactions. No API key reaches a request body,
 \ response, error, log line or producer record: a key is read only into the
@@ -85,18 +86,23 @@ require src/lib/adt/result.f
 \ and cache key. With PACE!, a chat or embedding send that the rate-limit
 \ window its provider reported has no room for is held, started with no
 \ transfer: SERVE answers false and senses the window again, until it has
-\ room, and AWAIT parks until RESEND-DUE; a CANCEL or REQUEST-STOP lands it
-\ E-CANCELLED. A resting or held call's starter is woken, so its SERVE or
-\ AWAIT lands it at once. A CANCEL that keeps a landed send from being sent
-\ again, by a rest or by TIER-RESEND!, lands the call E-CANCELLED, with a
-\ cancelled record when the call records its last send (RECORDS?), at its
-\ next SERVE or AWAIT step, which does not park, and answers true. A CANCEL
+\ room, and AWAIT parks until RESEND-DUE; a CANCEL, REQUEST-STOP or
+\ REQUEST-LAST lands it E-CANCELLED. A resting or held call's starter is
+\ woken, so its SERVE or AWAIT lands it at once. A CANCEL that keeps a
+\ landed send from being sent again, by a rest or by TIER-RESEND!, lands
+\ the call E-CANCELLED, with a cancelled record when the call records its
+\ last send (RECORDS?), at its next SERVE or AWAIT step, which does not
+\ park, and answers true. A CANCEL
 \ of a landed send that would not be sent again leaves its outcome and
-\ answers whether it is E-CANCELLED. REQUEST-STOP does the same. SERVE and
-\ AWAIT of a started call run on the task that started
-\ it; a halt pending at their take gives the transfer up, a ready answer
-\ included, and lands the call first, and one at a SERVE with nothing to take
-\ leaves it started; one served during a rest leaves it resting, and one
+\ answers whether it is E-CANCELLED. REQUEST-STOP does the same and stops
+\ the call: no send of it begins again while it is open. REQUEST-LAST is a
+\ stop that cuts no transfer: no request of the call leaves after it, and
+\ one already out lands with its outcome, or E-CANCELLED where it would rest
+\ or go again at the standard tier.
+\ SERVE and AWAIT of a started call run on the task that started it; a
+\ halt pending at their take gives the transfer up, a ready answer included,
+\ and lands the call first, and one at a SERVE with nothing to take leaves
+\ it started; one served during a rest leaves it resting, and one
 \ served where a send that ended E-TIER is to be sent again lands the call
 \ with that send's outcome. A task that may be halted CANCELs, then AWAITs,
 \ each call still started in a finally, catching each AWAIT's fault: a call
@@ -160,7 +166,7 @@ public
    ERROR:CODE E-RESPONSE
 -9706 s" the chat response's answer message carries a refusal" ERROR:CODE E-REFUSED
 -9707 s" the response ended incomplete: INCOMPLETE-REASON$ names why" ERROR:CODE E-INCOMPLETE
--9709 s" CANCEL ended the call, REQUEST-STOP came before or during it, or a halt cut its recorder or journal put"
+-9709 s" CANCEL ended the call, REQUEST-STOP came before or during it, REQUEST-LAST came before its request left or a resend, or a halt cut its recorder or journal put"
    ERROR:CODE E-CANCELLED
 -9710 s" a MODEL word ran out of turn: a busy or unopened call, a part or item outside building, SERVE or AWAIT unstarted or on another task, VECTOR@ or CONTENT$ without its result"
    ERROR:FAULT E-STATE
@@ -2559,10 +2565,13 @@ private
       c HEADER-WIPE  fault 0<> if fault throw then
    then ;
 
-\ Starts an exchange as the call's transport, which CANCEL ends.
+\ Starts an exchange as the call's transport, which CANCEL ends. A stopped
+\ call starts none, so no request leaves after REQUEST-LAST.
 : START-LOCKED ( ^call -- ^call )
    {: c :}
-   c MODEL-CALL:CANCELLED @ if E-CANCELLED throw then
+   c MODEL-CALL:STOPPED @ c MODEL-CALL:CANCELLED @ or if
+      E-CANCELLED throw
+   then
    c MODEL-CALL:TRANSPORT @ MATCH option
       none OF ENDOF
       some OF drop E-STATE throw ENDOF
@@ -5256,12 +5265,14 @@ ENUM record-event kept faulted ;ENUM
    else fault replayed c RUN-ENDING then
    dup OPTION:SOME c RECEIPT RECEIPT-ENDING ! ;
 
-\ Lands a run that kept fault n and stores its ending in one hold of the
-\ call's gate, so a CANCEL that finds the call landed reads its ending too.
-\ Answers whether a CANCEL marked the call, and the ending.
+\ Lands the run and stores its ending in one gate hold; answers whether the
+\ call is marked cancelled, a stop before its request left marking it here.
 : END-RUN ( n bool ^call -- bool ending )
    {: fault:n replayed:bool c :}
    c MODEL-CALL:GATE @ TASK:WAIT-SEM
+   c MODEL-CALL:STOPPED @ c LEFT? 0= and if
+      true c MODEL-CALL:CANCELLED !
+   then
    c MODEL-CALL:CANCELLED @ {: cancelled:bool :}
    construct call-state landed c MODEL-CALL:STATE !
    cancelled  fault replayed cancelled c KEPT-ENDING
@@ -6069,16 +6080,15 @@ private
    c MODEL-CALL:GATE @ TASK:SIGNAL-SEM
    marked c RECEIPT RECEIPT-OUTCOME @ E-CANCELLED <> and ;
 
-\ A send its window held is held. A landed send is stopped when a stop or
-\ CANCEL kept it from being sent again, the mark binding even if a later
-\ recorder fault takes it out of the class; else outside when it is in
-\ REST-OUT?'s class, else settled.
+\ A CANCEL's mark binds before REST-OUT?, which a recorder fault clears; an
+\ unmarked stop (REQUEST-LAST's of a send in flight) stops only in the class.
 : SENT-SENSE ( ^call -- sent-event )
    {: c :}
    c HELD-SEND? if construct sent-event held exit then
    c CANCEL-KEPT? if construct sent-event stopped exit then
-   c REST-OUT? if construct sent-event outside exit then
-   construct sent-event settled ;
+   c REST-OUT? 0= if construct sent-event settled exit then
+   c STOP-ASKED? if construct sent-event stopped exit then
+   construct sent-event outside ;
 
 \ The most ms the next rest's random part takes.
 : REST-BOUND ( ^call -- n )
@@ -6353,6 +6363,14 @@ FSM:DEFINE RESEND-MACHINE ( ^call ) resend-step sent-event
    true c MODEL-CALL:STOPPED !
    c CANCEL-LOCKED ;
 
+\ STOP-LOCKED without the cut: a started call is left unmarked, so a send
+\ already out keeps its own outcome unless it would be sent again.
+: LAST-LOCKED ( ^call -- ^call )
+   {: c :}
+   true c MODEL-CALL:STOPPED !
+   c STARTED? if c exit then
+   c CANCEL-LOCKED ;
+
 : RESEND-MOVE ( ^call -- )
    {: c :}
    c RECEIPT {: r :}
@@ -6438,6 +6456,16 @@ CAST: N>TASK ( n -- ^n )
    repeat
    0 TASK:HALT-UNWIND ;
 
+: STOP-GATED ( ^call [ ^call -- ^call ] -- )
+   {: c stop :}
+   c REQUIRE-OPEN
+   c MODEL-CALL:GATE @ TASK:WAIT-SEM
+   c stop catch {: code:n :} drop
+   c RECEIPT RECEIPT-DUE @ 0<> {: resting:bool :}
+   c MODEL-CALL:GATE @ TASK:SIGNAL-SEM
+   resting if c WAKE-STARTER then
+   code 0<> code CURL:E-STATE <> and if code throw then ;
+
 public
 
 \ Makes a started call end E-CANCELLED, cutting any transfer at once, unknown
@@ -6454,15 +6482,11 @@ public
    code 0<> code CURL:E-STATE <> and if code throw then
    selected ;
 
-: REQUEST-STOP ( ^call -- )
-   {: c :}
-   c REQUIRE-OPEN
-   c MODEL-CALL:GATE @ TASK:WAIT-SEM
-   c [: STOP-LOCKED ;] catch {: code:n :} drop
-   c RECEIPT RECEIPT-DUE @ 0<> {: resting:bool :}
-   c MODEL-CALL:GATE @ TASK:SIGNAL-SEM
-   resting if c WAKE-STARTER then
-   code 0<> code CURL:E-STATE <> and if code throw then ;
+: REQUEST-STOP ( ^call -- ) [: STOP-LOCKED ;] STOP-GATED ;
+
+\ Stops the call but cuts no transfer: no request of it leaves after this;
+\ one out lands with its outcome, E-CANCELLED where it would be sent again.
+: REQUEST-LAST ( ^call -- ) [: LAST-LOCKED ;] STOP-GATED ;
 
 \ Sends the chat request JOURNAL-INPUT$ finished, else the one built since
 \ PARTS-RESET; a fault before the call begins is thrown, a later one AWAIT's.

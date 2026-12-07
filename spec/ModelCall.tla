@@ -1,18 +1,17 @@
 ----------------------------- MODULE ModelCall -----------------------------
 (* MODEL's call (src/lib/net/model.f: START, SERVE, AWAIT, CLOSE, CANCEL,  *)
-(* REQUEST-STOP, ACCOUNT, the resend TIER-RESEND! turns on, the rest and  *)
-(* resend RESEND-WAIT! turns on and the hold PACE! turns on), over         *)
-(* CURL's record and request machines                                      *)
-(* (src/lib/net/curl.f: NEXT-ARM, NEXT-READY?, NEXT-TAKE, ABANDON,         *)
-(* CLEANUP, OWNER-END, SERVICE-ONE) and TASK's halt and wait               *)
-(* (src/lib/task.f: HALT, PAUSE, HALT-UNWIND, DEFER-ENTER, DEFER-LEAVE,    *)
-(* WAIT, WAKE). One owner task owns every call, the CURL loop serves their *)
-(* records, and another task may CANCEL or REQUEST-STOP any call at any    *)
-(* time. Whether the owner follows the header's caller rule (model.f: it   *)
-(* CANCELs, then AWAITs, its busy calls in a finally) is fixed at Init.    *)
-(* Each step of the owner is one hold of the call's gate, or a step no     *)
-(* other task can tell apart from one: another task's CANCEL or stop may   *)
-(* come between any two.                                                   *)
+(* REQUEST-STOP, REQUEST-LAST, ACCOUNT, the resend TIER-RESEND! turns on,  *)
+(* the rest and resend RESEND-WAIT! turns on and the hold PACE! turns on), *)
+(* over CURL's record and request machines (src/lib/net/curl.f: NEXT-ARM,  *)
+(* NEXT-READY?, NEXT-TAKE, ABANDON, CLEANUP, OWNER-END, SERVICE-ONE) and   *)
+(* TASK's halt and wait (src/lib/task.f: HALT, PAUSE, HALT-UNWIND,         *)
+(* DEFER-ENTER, DEFER-LEAVE, WAIT, WAKE). One owner task owns every call,  *)
+(* the CURL loop serves their records, and another task may CANCEL,        *)
+(* REQUEST-STOP or REQUEST-LAST any call at any time. Whether the owner    *)
+(* follows the header's caller rule (model.f: it CANCELs, then AWAITs, its *)
+(* busy calls in a finally) is fixed at Init. Each step of the owner is    *)
+(* one hold of the call's gate, or a step no other task can tell apart     *)
+(* from one: another task's CANCEL or stop may come between any two.       *)
 EXTENDS Naturals
 
 CONSTANTS Calls, MaxChunks, MaxStarts, MaxRests, Paced, HoldKinds, EndWaits
@@ -569,9 +568,10 @@ SentOn(c, f, h, b) ==
 (* paced and its window short), whether or not a cancel came: it stays     *)
 (* started with no transfer and its due published, and the resend machine  *)
 (* stores held once SEND-BEGUN returns (SENT-SENSE), where HOLD-SENSE      *)
-(* reads the cancel. A cancel since the send began lands the call          *)
-(* E-CANCELLED with no transfer: START-LOCKED's E-CANCELLED, or a failure  *)
-(* the send met before it (cut-unsent), whose line it keeps; nothing was   *)
+(* reads the cancel. A cancel or a stop since the send began, a stop       *)
+(* marked a cancel as END-RUN marks it, lands the call E-CANCELLED with no *)
+(* transfer: START-LOCKED's E-CANCELLED, a journal hit, or a failure the   *)
+(* send met before it (cut-unsent), whose line it keeps; nothing was       *)
 (* dispatched, so ACCOUNT runs its cancelled record only when the send is  *)
 (* recorded (sent), a resend after a recorded send, and SENT-SENSE settles *)
 (* it. For a send SEND-AGAIN or SEND-HELD began, END-RUN lands it here,    *)
@@ -600,11 +600,12 @@ Dispatch(c) ==
               /\ resend' = [resend EXCEPT ![c].step = "held", ![c].out = FALSE]
               /\ due' = [due EXCEPT ![c] = TRUE]
               /\ TailAt(c, f, "started", h, b)
-              /\ UNCHANGED <<rest, transport, rec, req, left, held, ends, sent,
-                             ecan, charged>>
+              /\ UNCHANGED <<rest, cancelled, transport, rec, req, left, held,
+                             ends, sent, ecan, charged>>
            \/ /\ UNCHANGED due
-              /\ IF cancelled[c] /\ k \in {"rest", "held"}
-                 THEN /\ lc' = [lc EXCEPT ![c] = "landed"]
+              /\ IF (cancelled[c] \/ stopped[c]) /\ k \in {"rest", "held"}
+                 THEN /\ cancelled' = [cancelled EXCEPT ![c] = TRUE]
+                      /\ lc' = [lc EXCEPT ![c] = "landed"]
                       /\ resend' = [resend EXCEPT ![c].out = FALSE]
                       /\ opc' = <<"landcut", c, f>>
                       /\ hints' = h
@@ -612,8 +613,9 @@ Dispatch(c) ==
                       /\ UNCHANGED <<rest, transport, rec, req, left, held,
                                      ends, sent, ecan, unwound, quiet,
                                      charged>>
-                 ELSE IF cancelled[c]
-                 THEN /\ ecan' = [ecan EXCEPT ![c] = TRUE]
+                 ELSE IF cancelled[c] \/ stopped[c]
+                 THEN /\ cancelled' = [cancelled EXCEPT ![c] = TRUE]
+                      /\ ecan' = [ecan EXCEPT ![c] = TRUE]
                       /\ IF sent[c]
                          THEN /\ lc' = [lc EXCEPT ![c] = "landed"]
                               /\ opc' = <<"account", c, f, "settle">>
@@ -630,7 +632,7 @@ Dispatch(c) ==
                                                       ![c].timeout = FALSE]
                          /\ charged' = [charged EXCEPT ![c] = c \in Paced]
                          /\ SentOn(c, f, h, b)
-                         /\ UNCHANGED ecan
+                         /\ UNCHANGED <<cancelled, ecan>>
                       \/ \E e \in IF k = "held" THEN {"unsent"}
                                  ELSE {"replayed", "replay-failed", "unsent"},
                             key \in BOOLEAN :
@@ -645,10 +647,10 @@ Dispatch(c) ==
                                          ELSE <<m, c, f>>
                             /\ hints' = h
                             /\ begunIn' = b
-                            /\ UNCHANGED <<rest, transport, rec, req, left,
-                                           held, ends, sent, ecan, unwound,
-                                           quiet, charged>>
-        /\ UNCHANGED <<cancelled, stopped, span, starts, halted, deferred,
+                            /\ UNCHANGED <<rest, cancelled, transport, rec,
+                                           req, left, held, ends, sent, ecan,
+                                           unwound, quiet, charged>>
+        /\ UNCHANGED <<stopped, span, starts, halted, deferred,
                        wroteFreed, wokeEnded, rule, tier, tierOut, said,
                        crecs, hcut>>
 
@@ -678,13 +680,14 @@ Resent(c) ==
                        seen, quiet, begunIn, charged>>
 
 (* RESEND-STEP's SENT-SENSE of a send that landed at once, under the gate: *)
-(* a send a CANCEL marked (CANCEL-KEPT?) lands E-CANCELLED                 *)
-(* (LAND-CANCELLED); one in REST-OUT?'s class rests (BEGIN-REST, Publish); *)
-(* any other is settled, its line written (REPORT-SENT).                   *)
+(* a send a CANCEL marked (CANCEL-KEPT?), or one in REST-OUT?'s class of a *)
+(* stopped call, lands E-CANCELLED (LAND-CANCELLED); any other one in the  *)
+(* class rests (BEGIN-REST, Publish); any other is settled, its line       *)
+(* written (REPORT-SENT).                                                  *)
 Sense(c) ==
     \E f \in Froms :
         /\ opc = <<"sense", c, f>>
-        /\ IF cancelled[c] /\ ~ecan[c]
+        /\ IF (cancelled[c] /\ ~ecan[c]) \/ (resend[c].out /\ stopped[c])
            THEN /\ ecan' = [ecan EXCEPT ![c] = TRUE]
                 /\ CancelLand(c, f)
            ELSE IF resend[c].out
@@ -977,12 +980,13 @@ CleanupStep(c) ==
 (* stays E-TIER until TIER-STANDARD's hold (TierStandard), a step of its   *)
 (* own, which another task's CANCEL or stop may come before.               *)
 (* Any other send, one halted included, steps the tier machine to done,    *)
-(* then SENT-SENSE reads the gate: a                                       *)
-(* send a CANCEL marked lands E-CANCELLED (LAND-CANCELLED),                *)
-(* even when the recorder's fault took it out of the class; one in         *)
-(* REST-OUT?'s class rests (Publish), keeping the tier its send went out   *)
-(* at (SEND-AGAIN restores TIER-STEP's move from RECEIPT-SENT); any other  *)
-(* is settled. A halted send's halt is served as the owner goes on (Tail). *)
+(* then SENT-SENSE reads the gate: a send a CANCEL marked lands            *)
+(* E-CANCELLED (LAND-CANCELLED), even when the recorder's fault took it    *)
+(* out of the class, and so does one in REST-OUT?'s class of a stopped     *)
+(* call, as REQUEST-LAST lands a send in flight unmarked; any other one in *)
+(* the class rests (Publish), keeping the tier its send went out at        *)
+(* (SEND-AGAIN restores TIER-STEP's move from RECEIPT-SENT); any other is  *)
+(* settled. A halted send's halt is served as the owner goes on (Tail).    *)
 PutDone(c) ==
     \E f \in Takers, k \in Accounts, h \in {hints, 0} :
         /\ opc = <<"account", c, f, k>>
@@ -1011,7 +1015,8 @@ PutDone(c) ==
                                     ecan, sent, quiet, begunIn>>
                 ELSE /\ tierOut' = [tierOut EXCEPT ![c] = FALSE]
                      /\ UNCHANGED <<cancelled, sent>>
-                     /\ IF cancelled[c] /\ ~ecan[c]
+                     /\ IF \/ cancelled[c] /\ ~ecan[c]
+                           \/ resend[c].out /\ ~fault /\ stopped[c]
                         THEN /\ tier' = [tier EXCEPT ![c] = "done"]
                              /\ ecan' = [ecan EXCEPT ![c] = TRUE]
                              /\ CancelLandAt(c, f, h)
@@ -1325,9 +1330,10 @@ Halt ==
 (* owner's TASK:WAKE posts nothing. Only the first CANCEL or stop of a     *)
 (* rest or a hold posts here, and the owner's own CANCEL in its cleanups   *)
 (* does not: a later post is a spare hint that only ends a park early, and *)
-(* leaving it out keeps the hint count bounded.                            *)
+(* leaving it out keeps the hint count bounded. A stop of a started call   *)
+(* by REQUEST-LAST leaves it unmarked, so the flag stopped tells it.       *)
 RestWake(c) ==
-    IF due[c] /\ ~cancelled[c] /\ opc /= <<"ended">>
+    IF due[c] /\ ~cancelled[c] /\ ~stopped[c] /\ opc /= <<"ended">>
     THEN hints' = hints + 1
     ELSE UNCHANGED hints
 
@@ -1346,6 +1352,22 @@ Stop(c) ==
     /\ lc[c] /= "closed"
     /\ stopped' = [stopped EXCEPT ![c] = TRUE]
     /\ CancelBody(c)
+    /\ RestWake(c)
+    /\ UNCHANGED <<lc, rest, span, starts, opc, halted, deferred,
+                   unwound, req, left, held, ends, wroteFreed, wokeEnded,
+                   rule, tier, tierOut, resend, due, seen, quiet, begunIn,
+                   charged>>
+
+(* REQUEST-LAST (LAST-LOCKED): Stop without the cut. A started call keeps  *)
+(* its transfer unmarked, so its send lands with its own outcome, and only *)
+(* the readers of stopped keep a send from beginning or being sent again;  *)
+(* any other is marked as CancelBody marks it.                             *)
+Last(c) ==
+    /\ lc[c] /= "closed"
+    /\ stopped' = [stopped EXCEPT ![c] = TRUE]
+    /\ IF lc[c] = "started"
+       THEN UNCHANGED <<cancelled, transport, rec>>
+       ELSE CancelBody(c)
     /\ RestWake(c)
     /\ UNCHANGED <<lc, rest, span, starts, opc, halted, deferred,
                    unwound, req, left, held, ends, wroteFreed, wokeEnded,
@@ -1462,7 +1484,7 @@ Next ==
     \/ OwnerStep
     \/ LoopStep
     \/ Halt
-    \/ \E c \in Calls : Cancel(c) \/ Stop(c)
+    \/ \E c \in Calls : Cancel(c) \/ Stop(c) \/ Last(c)
     \/ Ended
 
 Fairness ==
@@ -1561,6 +1583,16 @@ NoSendAfterCancel ==
     [][\A c \in Calls :
           (said[c] /= "none" /\ said'[c] /= "none" /\ ~Sends(c))
               => ~Sends(c)']_vars
+
+(* Once a call is stopped, by REQUEST-STOP or REQUEST-LAST, the owner      *)
+(* begins no send of it: a send it began before goes on.                   *)
+NoSendAfterStop ==
+    [][\A c \in Calls : (stopped[c] /\ ~Sends(c)) => ~Sends(c)']_vars
+
+(* Once a call is stopped, by REQUEST-STOP or REQUEST-LAST, no transfer of *)
+(* it is claimed; REQUEST-LAST leaves one claimed before.                  *)
+NoClaimAfterStop ==
+    [][\A c \in Calls : (stopped[c] /\ ~transport[c]) => ~transport'[c]]_vars
 
 (* A CANCEL that answered true, or a cut of a started call, ends the call  *)
 (* E-CANCELLED unless its owner ends first.                                *)

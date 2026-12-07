@@ -2146,6 +2146,19 @@ variable NOTE-U
    CHAT-CODE MODEL:E-CANCELLED = ASSERT ;
 
 
+\ REQUEST-LAST in flight keeps the reply; the next CHAT sends nothing.
+: LAST-ACTIVE ( -- )
+   s" flex-gate" PREP M MODEL:START
+   MODEL-PEER:AWAIT-HOLD
+   M MODEL:REQUEST-LAST
+   MODEL-PEER:LET-GO
+   M MODEL:AWAIT
+   M MODEL:CONTENT$ TRUE-CONTENT$ STR:= ASSERT
+   MODEL-PEER:CALLS@ {: calls:n :}
+   s" valid" PREP CHAT-CODE MODEL:E-CANCELLED = ASSERT
+   MODEL-PEER:CALLS@ calls = ASSERT ;
+
+
 \ A call stopped before its request reports no counts, not the last reply's.
 : STOPPED-COUNTS ( -- )
    s" usage" PREP M MODEL:CHAT TRUE-CONTENT$ STR:= ASSERT
@@ -4668,6 +4681,43 @@ variable GET-CANCELLED   \ CANCEL-GET's CANCEL answer
    same before ONE-REST ;
 
 
+\ REQUEST-LAST on a resting call lands it E-CANCELLED at its next SERVE.
+: LAST-REST ( -- )
+   M MODEL:CLOSE SETUP
+   TEST-RECORDER
+   60000 M MODEL:RESEND-WAIT!
+   RESEND-MARK
+   s" http-busy" s" 60" MODEL-PEER:FAIL-AFTER
+   PURPOSE s" valid" PREP M MODEL:START
+   SERVE-TO-REST
+   M MODEL:REQUEST-LAST
+   M MODEL:SERVE ASSERT
+   AWAIT-CODE MODEL:E-CANCELLED = ASSERT
+   SENDS-SINCE 1 = ASSERT
+   RECORDS-SINCE 2 = ASSERT
+   s" outcome" RECORDED s" cancelled" STR-IS ;
+
+
+\ A line naming a resend, whatever SB holds.
+: RESEND-LINE? ( str str -- bool ) drop s" before resend" STR:CONTAINS? ;
+\ REQUEST-LAST as a send in flight fails 503 under RESEND-WAIT!: no rest
+\ line and no resend, E-CANCELLED.
+: LAST-SENT-REST ( -- )
+   M MODEL:CLOSE SETUP
+   TEST-RECORDER
+   60000 M MODEL:RESEND-WAIT!
+   [: RESEND-LINE? ;] COUNT-BY {: rests:n :}
+   RESEND-MARK
+   s" http-busy" s" 60" MODEL-PEER:FAIL-AFTER
+   PURPOSE s" valid" PREP M MODEL:START
+   M MODEL:REQUEST-LAST
+   AWAIT-CODE MODEL:E-CANCELLED = ASSERT
+   SENDS-SINCE 1 = ASSERT
+   RECORDS-SINCE 2 = ASSERT
+   s" outcome" RECORDED s" cancelled" STR-IS
+   [: RESEND-LINE? ;] COUNT-BY rests = ASSERT ;
+
+
 \ With TIER-RESEND! on, a CANCEL of a send that landed E-TIER at the flex
 \ tier, before the tier machine senses it, answers true and keeps it from
 \ being sent again: AWAIT throws E-CANCELLED, the tier_unavailable record
@@ -4691,6 +4741,50 @@ variable GET-CANCELLED   \ CANCEL-GET's CANCEL answer
    same before ONE-LINE
    s" " M MODEL:LOG-NOTE!
    false M MODEL:TIER-RESEND! ;
+
+
+\ REQUEST-LAST as a flex send ends E-TIER: no standard send, E-CANCELLED.
+: TIER-LAST ( -- )
+   RENEW
+   true M MODEL:TIER-RESEND!
+   RESEND-MARK
+   PURPOSE s" flex-then" PREP M MODEL:START
+   M MODEL:REQUEST-LAST
+   AWAIT-CODE MODEL:E-CANCELLED = ASSERT
+   SENDS-SINCE 1 = ASSERT
+   RECORDS-SINCE 2 = ASSERT
+   s" outcome" RECORDED s" cancelled" STR-IS ;
+
+
+\ REQUEST-LAST runs in the journal get of the LAST-AT-th send.
+variable LAST-GETS
+variable LAST-AT
+: LAST-GET ( n str ^n -- bool )
+   drop drop drop
+   1 LAST-GETS +!
+   LAST-GETS @ LAST-AT @ = if M MODEL:REQUEST-LAST then
+   false ;
+\ REQUEST-LAST in a journal get that hits lands the call E-CANCELLED.
+: LAST-HIT ( n str ^n -- bool ) M MODEL:REQUEST-LAST JOURNAL-GET ;
+: REPLAY-LAST ( -- )
+   RENEW
+   false JOURNAL-READY !
+   0 [: JOURNAL-GET ;] [: JOURNAL-PUT ;] M MODEL:JOURNAL!
+   PURPOSE CHAT
+   0 [: LAST-HIT ;] [: JOURNAL-PUT ;] M MODEL:JOURNAL!
+   RESEND-MARK
+   PURPOSE s" valid" PREP M MODEL:START
+   AWAIT-CODE MODEL:E-CANCELLED = ASSERT
+   SENDS-SINCE 0= ASSERT ;
+\ REQUEST-LAST after the first send began, before it left: none leaves.
+: FIRST-LAST-UNSENT ( -- )
+   RENEW
+   0 LAST-GETS ! 1 LAST-AT !
+   0 [: LAST-GET ;] [: CAPTURE-PUT ;] M MODEL:JOURNAL!
+   RESEND-MARK
+   PURPOSE s" valid" PREP M MODEL:START
+   AWAIT-CODE MODEL:E-CANCELLED = ASSERT
+   SENDS-SINCE 0 = ASSERT ;
 
 
 \ With TIER-RESEND! and RESEND-WAIT! on, a send that ends E-TIER at the flex
@@ -6052,6 +6146,21 @@ $2000000 constant STALL-U
    MODEL-PEER:CALLS@ calls = ASSERT
    c MODEL:CLOSE ;
 
+\ REQUEST-LAST on a held chat lands it E-CANCELLED at its next SERVE.
+: HELD-LAST ( -- )
+   PURPOSE s" window-dry" REPORTS
+   1 PACED-CALL
+   1 CALL {: c:^ :}
+   MODEL-PEER:CALLS@ {: calls:n :}
+   s" assemble" c MODEL:PURPOSE!
+   s" valid" c START-CHAT
+   c MODEL:RESEND-DUE 0<> ASSERT
+   c MODEL:REQUEST-LAST
+   c MODEL:SERVE ASSERT
+   AWAIT-CODE-1 MODEL:E-CANCELLED = ASSERT
+   MODEL-PEER:CALLS@ calls = ASSERT
+   c MODEL:CLOSE ;
+
 \ How long a held chat is held before CANCEL lands it.
 50 constant CANCEL-AFTER-MS
 
@@ -6151,7 +6260,7 @@ $2000000 constant STALL-U
 
 : PACING ( -- )
    PACED-HELD PAIR-HELD WINDOWS-KEPT HEAD-RETURNED ENDED-UNCHARGED
-   HELD-CANCELLED
+   HELD-CANCELLED HELD-LAST
    CANCELLED-HOLD-MS
    EMBED-HELD EMBED-THROTTLED UNREPORTED-EMBEDS ;
 
@@ -6176,6 +6285,8 @@ $2000000 constant STALL-U
    SETUP HELD-SERVE MANY-CALLS SPOILED-SERVE
    STOP-ACTIVE
    M MODEL:CLOSE
+   SETUP LAST-ACTIVE
+   M MODEL:CLOSE
    SETUP REJECTED-COUNTS STOPPED-COUNTS
    M MODEL:CLOSE
    SETUP s" valid" DURATION-AT-END
@@ -6188,7 +6299,7 @@ $2000000 constant STALL-U
    CUT-REST HALT-AT-DUE CANCELLED-TWICE
    LOOKUP-FAULT PUT-FAULT CUT-KEY PROVIDER-KEY
    WHAT-RESTS UNRECORDED-REST RESTS-AGAIN RETRY-AFTER-REST EVENT-REST SLOW-BODY
-   FIRST-REST SLOW-DOWN STOP-REST
+   FIRST-REST SLOW-DOWN STOP-REST LAST-REST LAST-SENT-REST
    M MODEL:CLOSE
    SETUP ITEM-TURNS ITEM-ORDER ITEMS-ONLY ITEM-REJECTIONS PINNED
    M MODEL:CLOSE
@@ -6204,6 +6315,7 @@ $2000000 constant STALL-U
    SETUP EFFORTS CACHE-KEYS CACHE-MODES MAX-OUTPUTS MAX-OUTPUT-KINDS
    M MODEL:CLOSE
    SETUP TIERS LANDED-TIER-CANCEL TIER-REST REST-TIER TIER-HALT TIER-PUT-FAULT
+   TIER-LAST REPLAY-LAST FIRST-LAST-UNSENT
    M MODEL:CLOSE
    SETUP TIER-LOST-WAKE
    M MODEL:CLOSE

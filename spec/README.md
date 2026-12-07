@@ -349,7 +349,14 @@ has run since a call's START, NoSendAfterCancel shows that no send of it begins
 until the next START: a resend that lands at once is to be sent again
 (RESEND-NEXT?) while its machine is still resuming, so a CANCEL then marks it
 and its sense lands it E-CANCELLED. A CANCEL of a landed send that would not
-be sent again leaves its outcome. The caller rule's park begins only after a
+be sent again leaves its outcome. Last stands for REQUEST-LAST, Stop without
+the cut: a send already out lands with its own outcome, and
+NoSendAfterStop shows that once a call is stopped, by either, the owner
+begins no send of it, a send that would rest or go again by the tier machine
+landing it E-CANCELLED. NoClaimAfterStop shows that no transfer of a
+stopped call is claimed: a send begun before the stop and not yet out lands
+E-CANCELLED unsent, Dispatch marking it cancelled as END-RUN does. The caller
+rule's park begins only after a
 round in which every SERVE answered false, so with no resting call stopped or
 cancelled; one stopped or cancelled after the
 round posts the park, which then returns at once. ParkedHinted shows that no
