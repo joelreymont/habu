@@ -7872,8 +7872,8 @@ variable QUOT-LOSS
 
 \ In an unjudged scan a step that fit applied its rows, so the underflow
 \ settles the token as a call's does and the scan keeps its rows.
-: QUOT-STEP-IN ( n -- ) {: q:n :}
-   q Q>DIN q Q>DOUT RES-TRUE STEP-CALL nip IF
+: QUOT-STEP-IN ( n -- bool ) {: q:n :}   \ whether the data inputs fit
+   q Q>DIN q Q>DOUT RES-TRUE STEP-CALL IF
       UNJ-ARMED? IF -1 UNJ-SPLICED ! THEN
    THEN
    q Q>RIN RSUNI-IN ;
@@ -7905,7 +7905,7 @@ variable QUOT-LOSS
      \ Capture explicitness BEFORE UNIFY-CALL: once the quot's fresh vars unify
      \ with the stack they resolve to linears and would look falsely explicit.
      QTT @ RSEXEC-LIN-EXPLICIT? RSEXEC-EXP !
-     QTT @ QUOT-STEP-IN
+     QTT @ QUOT-STEP-IN {: fit:bool :}
      CWIN-LIVE
      DCUR @ CWIN-DTERMS @ ROW-TOP-LOST
      RCUR @ CWIN-RTERMS @ ROW-TOP-LOST or QUOT-LOSS !
@@ -7918,6 +7918,9 @@ variable QUOT-LOSS
         TOKEN-DEAD!
      ELSE
         QTT @ Q>DOUT DCUR !  QTT @ Q>ROUT RCUR !
+        fit 0=  UNJ-TOK @ 0= and  TRIAL-DEPTH @ 0= and IF
+           QTT @ Q>DIN QTT @ Q>DOUT bef JUDGED-SPLICE
+        THEN
         DCUR @ CWIN-DOUT-TERMS @ QUOT-LOSS @ ROW-TOP-OUTPUT-LOSS DCUR !
         RCUR @ CWIN-ROUT-TERMS @ QUOT-LOSS @ ROW-TOP-OUTPUT-LOSS RCUR !
         OK @  RSEXEC-EXP @ 0=  and IF bef rbef LIN-CHECK THEN
@@ -8059,7 +8062,7 @@ variable QUOT-LOSS
      QTT @ INH-CHARGE
      QUOT-WINDOW
      CATCH-N @ 1 + CATCH-N !
-     QTT @ QUOT-STEP-IN
+     QTT @ QUOT-STEP-IN drop
      QTT @ QTT @ Q>DIN dmine QUOT-TAIL-REACH? {: dopen:bool :}
      QTT @ QTT @ Q>RIN rmine QUOT-TAIL-REACH? {: ropen:bool :}
      \ A body that leaves the stack it found (expected the live row, actual

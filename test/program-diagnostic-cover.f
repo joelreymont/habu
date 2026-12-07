@@ -1,7 +1,7 @@
-\ A call whose inputs sit over other values: expected and found show the word's
-\ own inputs and the cells that fill them, the inferred effect the values below
-\ too. A family argument `r` is the float type, which a fresh region does not
-\ fill; a type variable the call binds to `n` gets no note of it.
+\ A call or applied quotation whose inputs sit over other values: expected and
+\ found show its own inputs and the cells that fill them, the inferred effect
+\ the values below too. A family argument `r` is the float type, which a fresh
+\ region does not fill; a type variable the call binds to `n` gets no note of it.
 require src/lib/allocator.f
 require src/lib/span.f
 CHECK:MULTI-ERR-BEGIN
@@ -18,5 +18,8 @@ defer PDC-REGION ( -- ALLOC:region<fresh-region-q> )
 : PDC-PAIR ( ALLOC:region<a> a -- ) drop drop ;
 : PDC-BOUND ( -- ) PDC-REGION 5 PDC-PAIR ;
 : PDC-BELOW ( n SPAN:span<n> -- n ) SPAN:BYTES SPAN:CELL-LEN ;
+: PDC-EXEC ( n -- ) true [: + ;] execute 7 ;
+: PDC-EXEC-TWO ( n n -- ) true [: + dup ;] execute ;
+: PDC-FINALLY ( n n n -- ) true [: + ;] [: ;] finally ;
 CHECK:MULTI-ERR-END . cr
 s" ok" type cr

@@ -318,7 +318,10 @@ variable BIG-U
    S\" = inferred: n -- n\n   = help: give `PDC-TWO` n n: convert or replace the value before it" path GE-EXPECT-ERR-HAS
    S\" = note: `r` is the float type, not a type variable: to take any type there, name it another letter\n   = help: give `PDC-IN-FLOAT`" path GE-EXPECT-ERR-HAS
    S\" = inferred: --\n   = help: give `PDC-PAIR`" path GE-EXPECT-ERR-HAS
-   S\" = inferred: n span:span<n> -- n n\n   = help: give `SPAN:CELL-LEN`" path GE-EXPECT-ERR-HAS ;
+   S\" = inferred: n span:span<n> -- n n\n   = help: give `SPAN:CELL-LEN`" path GE-EXPECT-ERR-HAS
+   S\" = declared: n --\n   = inferred: n -- n n\n   = help: give `execute` n n" path GE-EXPECT-ERR-HAS
+   S\" = declared: n n --\n   = inferred: n n -- n n n\n   = help: give `execute` n n" path GE-EXPECT-ERR-HAS
+   S\" = inferred: n n n -- n n n\n   = help: give `finally` n n" path GE-EXPECT-ERR-HAS ;
 
 \ A failed reserve of the engine's own, the stdin stream's text, is one
 \ E-MEM-MAP record whose help holds though the program reserved nothing, and
