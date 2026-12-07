@@ -294,15 +294,15 @@ create FFI-T-LONG-PATH PATH-CAP allot
    then
    s\" PROCESS-SYMBOLS\n" FFI-T-SRC+ ;
 
-\ A child's row of the process-id function under the name it is given.
-: FFI-T-PID-ROW+ ( str -- )
+\ A child's declaration of the process-id function under the name it is given.
+: FFI-T-PID-DECL+ ( str -- )
    s" FUNCTION: " FFI-T-SRC+  FFI-T-SRC+  s"  " FFI-T-SRC+
    FFI-T-PID-SIG$ FFI-T-SRC+  s\"  ;FUNCTION\n" FFI-T-SRC+ ;
 
 : FFI-T-FILL-SRC+ ( -- )
    s\" require src/lib/ffi-abi.f\nrequire src/lib/codegen.f\n" FFI-T-SRC+
    FFI-T-SELECT-SYSTEM+
-   s" ZZ-BASE" FFI-T-PID-ROW+
+   s" ZZ-BASE" FFI-T-PID-DECL+
    s\" CODEGEN:BUFFER ZZ-DECL\n: ZZ-FILL ( -- ) 270 0 ?do\n" FFI-T-SRC+
    s\"    ZZ-DECL CODEGEN:RESET\n" FFI-T-SRC+
    s\"    s\" FUNCTION: ZZ-OVER habu-ffi-fill-\" ZZ-DECL CODEGEN:APPEND-STRING\n" FFI-T-SRC+
@@ -322,14 +322,14 @@ create FFI-T-LONG-PATH PATH-CAP allot
    s\" : ZZ-SYSTEM$ ( -- str ) s\" " FFI-T-SRC+  FFI-T-SYSTEM$ FFI-T-SRC+
    s\" \" ;\n" FFI-T-SRC+
    s\" ZZ-SYSTEM$ FFI:SELECT-LIBRARY\n" FFI-T-SRC+
-   s" ZZ-LATE" FFI-T-PID-ROW+
+   s" ZZ-LATE" FFI-T-PID-DECL+
    s\" : ZZ-LIB-CHECK ( -- )\n" FFI-T-SRC+
    s\"    ZZ-LATE 0 <= if s\" late library call\" 1 die then ;\n" FFI-T-SRC+ ;
 
 : FFI-T-GROW-SRC$ ( -- str )
    FFI-T-SRC CODEGEN:RESET
    FFI-T-FILL-SRC+
-   s" ZZ-ALIAS" FFI-T-PID-ROW+
+   s" ZZ-ALIAS" FFI-T-PID-DECL+
    FFI-T-LIBS-SRC+
    s\" : ZZ-CHECK ( -- )\n" FFI-T-SRC+
    s\"    ZZ-BASE 0 <= ZZ-ALIAS 0 <= or if s\" getpid rejected\" 1 die then\n" FFI-T-SRC+
@@ -367,11 +367,11 @@ create FFI-T-LONG-PATH PATH-CAP allot
    s\"    s\" undefine ZZ-MISSING\" evaluate-closed\n" FFI-T-SRC+
    s\" loop ;\nSELECT-DISTINCT\n" FFI-T-SRC+
    s" LIBRARY " FFI-T-SRC+  FFI-T-SYSTEM$ FFI-T-SRC+  s\" \n" FFI-T-SRC+
-   s" PID-A" FFI-T-PID-ROW+
+   s" PID-A" FFI-T-PID-DECL+
    s\" ;package\npackage ZZ-LIB-B\n: SELECT-REPEATED ( -- ) 20 0 ?do s\" LIBRARY " FFI-T-SRC+
    FFI-T-SYSTEM$ FFI-T-SRC+
    s\" \" evaluate-closed loop ;\nSELECT-REPEATED\n" FFI-T-SRC+
-   s" PID-B" FFI-T-PID-ROW+
+   s" PID-B" FFI-T-PID-DECL+
    s\" : RUN ( -- ) ZZ-LIB-A:PID-A 0 > PID-B 0 > and if s\" shared-library:ok\" type cr else s\" getpid rejected\" 1 die then ;\nRUN\n;package\n" FFI-T-SRC+
    FFI-T-SRC CODEGEN:CONTENTS ;
 
@@ -395,8 +395,8 @@ create FFI-T-LONG-PATH PATH-CAP allot
    s" error[E-FFI-LIBRARY]: the library selected last belongs to another package section or to top level"
    FFI-T-RECORD ;
 
-\ The overflowing path carries no extension: it stands for a literal LIBRARY row
-\ on either target, which the spelling rule below leaves alone.
+\ The overflowing path carries no extension: it stands for a literal LIBRARY
+\ path on either target, which the spelling rule below leaves alone.
 : FFI-T-LONG-PATH! ( -- )
    PATH-CAP 0 ?do [char] a FFI-T-LONG-PATH i + c! loop ;
 
@@ -418,7 +418,7 @@ create FFI-T-LONG-PATH PATH-CAP allot
    s\" require src/lib/ffi-abi.f\ncreate ZZ-P PATH-CAP allot\n" FFI-T-SRC+
    s\" : ZZ-LONG ( -- ^u8 n ) PATH-CAP 0 ?do [char] a ZZ-P i + c! loop ZZ-P PATH-CAP ;\n" FFI-T-SRC+ ;
 
-\ libz, which the VERSIONED-LIBRARY row below opens with FFI:NOW alone.
+\ libz, which the VERSIONED-LIBRARY declaration below opens with FFI:NOW alone.
 \ dlopen(3) names the scope its symbols join: on Linux an open without
 \ RTLD_GLOBAL is RTLD_LOCAL, and RTLD_DEFAULT - what PROCESS-SYMBOLS resolves
 \ through - misses it; macOS defaults to RTLD_GLOBAL when an open names neither.
@@ -476,12 +476,12 @@ create FFI-T-LONG-PATH PATH-CAP allot
 : FFI-T-CHECK-REJECTS ( str -- )
    CHECK-QUIET-CANDIDATE! 0 T= ;
 
-\ The libm rows ride the ABI call: sqrt a float argument and a float result,
-\ fma three float registers, scalbln a float register beside all 64 bits of the
-\ first integer register (d0-d2 and x0 on AAPCS64, xmm0-xmm2 and rdi on SysV;
-\ a Windows long is 32 bits). The library is chosen at load time because the
-\ targets keep it in different files, which is what the runtime-string form of
-\ LIBRARY is for.
+\ The libm declarations ride the ABI call: sqrt a float argument and a float
+\ result, fma three float registers, scalbln a float register beside all 64 bits
+\ of the first integer register (d0-d2 and x0 on AAPCS64, xmm0-xmm2 and rdi on
+\ SysV; a Windows long is 32 bits). The library is chosen at load time because
+\ the targets keep it in different files, which is what the runtime-string form
+\ of LIBRARY is for.
 : FFI-T-SELECT-MATH ( -- )
    HB-TARGET-MACOS? if
       s" /usr/lib/libSystem.B.dylib"
@@ -1038,7 +1038,7 @@ create FFI-T-LONG FFI-T-LONG-U allot
 
    s" FFI-T-RAW ( ^a n n -- n ) ffi-call-n" FFI-T-CHECK-REJECTS
    s" FFI-T-RAW-K ( n n -- n ) ffi-call-1" FFI-T-CHECK-REJECTS
-   s" FFI-T-ROW ( n n -- n ) FFI:CALL-1" FFI-T-CHECK-REJECTS
+   s" FFI-T-CALL ( n n -- n ) FFI:CALL-1" FFI-T-CHECK-REJECTS
    s" FFI-T-STAGE ( n n -- ) FFI:VALUE!" FFI-T-CHECK-REJECTS
    s" FFI-T-RAW-ABI ( ^a ^a ^a n n -- n ) ffi-call-abi" FFI-T-CHECK-REJECTS
    s" FFI-T-MULTI ( ^u8 n -- n n ) FFI:DLOPEN" FFI-T-CHECK-REJECTS

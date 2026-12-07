@@ -31,7 +31,7 @@ using FFI-CB-WIDE
 $3000 constant SCRIPT-CAP
 $4000 constant CAP
 1000 constant THREAD-READS
-200 constant HELD-MS                  \ how long a held row keeps a call waiting
+200 constant HELD-MS                  \ how long a held binding stalls a call
 10 constant LF
 
 create SCRIPT-BUF SCRIPT-CAP allot    \ the transcript this run captured
@@ -107,7 +107,7 @@ CALLBACK: PAD-D ( -- ) ;CALLBACK
    s" == the main task" SAY
    BIND-SELF SORTS SORT-FACTS ;
 
-\ WHO is a comparator that keeps SELF-THREAD. qsort of a two-cell row calls it
+\ WHO is a comparator that keeps SELF-THREAD. qsort of a two-cell array calls it
 \ once, so one value across a thousand sorts with a yield between them is the
 \ main task's callbacks holding to one thread. The cell is cleared first, so a
 \ sort that never called WHO reads 0.
@@ -138,7 +138,7 @@ CALLBACK: PAD-D ( -- ) ;CALLBACK
    s" == a worker on its own context, ending bound" SAY
    ['] WORK-ENDS WORKER-B TASK:ACTIVATE
    WORKER-B TASK:JOIN JOINED SORT-FACTS
-   [: BIND-SELF ;] catch 0= s" its rows went with it: the same slots bind to the main context" FACT
+   [: BIND-SELF ;] catch 0= s" its bindings went with it: the same slots bind to the main context" FACT
    UNBIND-SELF ;
 
 : CALLER-RESET ( n -- ) {: want:n :}
@@ -153,10 +153,10 @@ CALLBACK: PAD-D ( -- ) ;CALLBACK
    ['] WORK-CALLER-A WORKER-A TASK:ACTIVATE
    ['] WORK-CALLER-B WORKER-B TASK:ACTIVATE
    WORKER-A TASK:JOIN JOINED 1 = WORKER-B TASK:JOIN JOINED 1 = and
-      s" both tasks' rows came back sorted through the one pointer" FACT
+      s" both tasks' arrays came back sorted through the one pointer" FACT
    CALLER-MET @ 2 = s" both tasks were inside its comparator at once" FACT
    CALLER-MISSES @ 0=
-      s" each comparison ran on the region of the task whose row it sorted" FACT
+      s" each comparison ran on the region of the task whose array it sorted" FACT
    1 CALLER-RESET
    0 CALLER-UNBIND-CODE !  1 CALLER-UNBIND-ON !
    OUTER 0 CALLER-SORT
@@ -167,14 +167,15 @@ CALLBACK: PAD-D ( -- ) ;CALLBACK
       s" UNBIND with no thread inside frees it: the slot binds to the main context" FACT
    CMP-CALLER UNBIND ;
 
-\ Slot k's cell at offset off of its row, reached as the thunk reaches it:
+\ Slot k's cell at offset off of its binding, reached as the thunk reaches it:
 \ through the table the main region's CB-BINDINGS publishes.
 : SLOT-CELL ( n n -- ^n ) {: k:n off:n :}
    TASK:MAIN-BASE {: base :}
    base CB-BINDINGS + atomic@ base FFI:>CELL - {: table:n :}
    base table + k CB-BINDING-BYTES * + off + ;
 
-\ CMP-CALLER's slot: the one idle caller row while it is bound; -1 if none is.
+\ CMP-CALLER's slot: the one idle caller binding while it is bound; -1 if none
+\ is.
 : CALLER-SLOT ( -- n )
    CMP-CALLER TASK:CALLER-CONTEXT ENTRY drop
    -1 CB-POOL 0 ?do
@@ -186,23 +187,23 @@ CALLBACK: PAD-D ( -- ) ;CALLBACK
    CMP-CALLER TASK:CALLER-CONTEXT ENTRY drop 1 TASK:RETURN ;
 
 \ A task binding a slot to the caller's context waits while a mover holds the
-\ row BUSY, and binds once it is handed back.
+\ binding BUSY, and binds once it is handed back.
 : CASE-CALLER-HELD ( -- )
-   s" == a caller bind that meets a row a mover holds" SAY
+   s" == a caller bind that meets a binding a mover holds" SAY
    CALLER-SLOT {: k:n :}
    k 0 >= if
       0 CB-BINDING-BUSY k CB-BINDING-OWNER SLOT-CELL atomic-cas 0=
    else false then
-   s" CMP-CALLER's idle row is held BUSY" FACT
+   s" CMP-CALLER's idle binding is held BUSY" FACT
    k 0 < if exit then
    ['] WORK-CALLER-BIND WORKER-A TASK:ACTIVATE
    HELD-MS >MS TASK:SLEEP
    WORKER-A TASK:DONE? 0= s" the binding task waits there" FACT
    0 k CB-BINDING-OWNER SLOT-CELL atomic!
    WORKER-A TASK:JOIN JOINED 1 =
-      s" handed back, the row binds and the task does not throw" FACT
+      s" handed back, the slot binds and the task does not throw" FACT
    k CB-BINDING-OWNER SLOT-CELL atomic@ CB-BINDING-CALLER =
-      s" and the row is a caller row" FACT
+      s" and the binding is a caller binding" FACT
    CMP-CALLER UNBIND ;
 
 
@@ -391,7 +392,8 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
    s" CBT-RB-NEXT TASK:CALLER-CONTEXT FFI-CB:ENTRY drop" TEST-EVAL:RC 0= and
    s" CBT-RB-NEXT FFI-CB:UNBIND" evaluate-closed ;
 
-\ A caller bind leaves the row owner set; a bind to this context rejects it.
+\ A caller bind leaves the binding's owner set; a bind to this context rejects
+\ it.
 : CALLER-BOUND$ ( -- str )
    s" CALLBACK: CBT-RB-CALLER ( -- ) ;CALLBACK  CBT-RB-CALLER TASK:CALLER-CONTEXT FFI-CB:ENTRY drop  1 throw" ;
 
@@ -409,7 +411,7 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
    [: cb ctx ENTRY drop ;] catch E-TASK-STATE =
    cb UNBIND ;
 
-\ The THROWING$ text at the edge grows the descriptor and task-row tables; C
+\ The THROWING$ text at the edge grows the descriptor and task binding tables; C
 \ then calls through the grown tables the main region publishes.
 : CASE-THROWN ( -- )
    s" == a callback declared in a text that throws" SAY
@@ -541,9 +543,10 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
    s" released" CHILD-CASE
    s" grown-bind" CHILD-CASE ;
 
-\ Every comparison answers the declared fallback, so bsearch answers a row
-\ under UNSET's 0, whichever it probes first, and no row under UNSET-ONE's 1.
-: ROW? ( n -- bool ) {: hit:n :}
+\ Every comparison answers the declared fallback, so bsearch answers a cell
+\ of OUTER under UNSET's 0, whichever it probes first, and none under
+\ UNSET-ONE's 1.
+: OUTER-CELL? ( n -- bool ) {: hit:n :}
    OUTER NULL-PTR - {: base:n :}
    hit base >=  hit base ROW-N cells + < and
    hit base - 1 cells mod 0= and ;
@@ -551,12 +554,12 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
 : CASE-UNSET ( -- )
    s" == a body never stored" SAY
    UNSET TASK:SELF-CONTEXT ENTRY {: fn:n :}
-   OUTER BYTE-VIEW OUTER BYTE-VIEW ROW-N CELL fn BSEARCH ROW?
-      s" bsearch through it answers the fallback: a row matches" FACT
+   OUTER BYTE-VIEW OUTER BYTE-VIEW ROW-N CELL fn BSEARCH OUTER-CELL?
+      s" bsearch through it answers the fallback: a cell matches" FACT
    UNSET FAULT@ E-FFI-CALLBACK-STATE = s" and faults E-FFI-CALLBACK-STATE" FACT
    UNSET UNBIND
    OUTER BYTE-VIEW OUTER BYTE-VIEW ROW-N CELL UNSET-ONE TASK:SELF-CONTEXT ENTRY
-   BSEARCH 0= s" a fallback of 1 reaches C too: no row matches" FACT
+   BSEARCH 0= s" a fallback of 1 reaches C too: no cell matches" FACT
    UNSET-ONE UNBIND ;
 
 : SUBJECT$ ( -- str ) SUBJECT-BUF SUBJECT-U @ >str ;
@@ -567,7 +570,7 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
    \ Numeric fallbacks grow and retire descriptors before capture. MAIN's seed
    \ entry needs a code span disjoint from the shared thunk's.
    SUBJECT$ S\" CALLBACK: FIRST ( -- n ) 456 FALLBACK ;CALLBACK\nCALLBACK: SECOND ( -- n ) 456 FALLBACK ;CALLBACK\n" FS:APPEND-FILE
-   \ FILE-BOUND, the first row, is bound while the build loads; the capture
+   \ FILE-BOUND, the first callback, is bound while the build loads; the capture
    \ drops the binding.
    SUBJECT$ S\" FILE-BOUND TASK:SELF-CONTEXT FFI-CB:ENTRY drop\n" FS:APPEND-FILE
    SUBJECT$ S\" require test/stripped-callback-subject.f\n: MAIN ( -- ) FFI:CALLBACK-ENTRY drop STRIPPED-CALLBACK-SUBJECT:RUN ;\n" FS:APPEND-FILE ;
@@ -652,9 +655,9 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
    s" == the main task" W
    WANT-SORTS
    s" == a body never stored" W
-   s" ok   bsearch through it answers the fallback: a row matches" W
+   s" ok   bsearch through it answers the fallback: a cell matches" W
    s" ok   and faults E-FFI-CALLBACK-STATE" W
-   s" ok   a fallback of 1 reaches C too: no row matches" W
+   s" ok   a fallback of 1 reaches C too: no cell matches" W
    s" == the thread a callback runs on" W
    s" ok   the main task's callbacks run on one thread, a thousand calls and yields apart" W
    s" ok   which every sort called" W
@@ -662,18 +665,18 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
    WANT-SORTS
    s" == a worker on its own context, ending bound" W
    WANT-SORTS
-   s" ok   its rows went with it: the same slots bind to the main context" W
+   s" ok   its bindings went with it: the same slots bind to the main context" W
    s" == one slot on the caller's context, two tasks inside at once" W
-   s" ok   both tasks' rows came back sorted through the one pointer" W
+   s" ok   both tasks' arrays came back sorted through the one pointer" W
    s" ok   both tasks were inside its comparator at once" W
-   s" ok   each comparison ran on the region of the task whose row it sorted" W
+   s" ok   each comparison ran on the region of the task whose array it sorted" W
    s" ok   UNBIND inside its comparator is E-TASK-STATE and qsort completes" W
    s" ok   UNBIND with no thread inside frees it: the slot binds to the main context" W
-   s" == a caller bind that meets a row a mover holds" W
-   s" ok   CMP-CALLER's idle row is held BUSY" W
+   s" == a caller bind that meets a binding a mover holds" W
+   s" ok   CMP-CALLER's idle binding is held BUSY" W
    s" ok   the binding task waits there" W
-   s" ok   handed back, the row binds and the task does not throw" W
-   s" ok   and the row is a caller row" W
+   s" ok   handed back, the slot binds and the task does not throw" W
+   s" ok   and the binding is a caller binding" W
    HB-TARGET-LINUX? 0= if exit then
    s" == a callback of 23 C arguments, called through libffi" W
    s" ok   it answers the sum of its arguments weighed by place" W

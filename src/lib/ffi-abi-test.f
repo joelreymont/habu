@@ -76,7 +76,7 @@ FUNCTION: FFI-T-LABS labs ( n -- n ) ;FUNCTION
 
 : FFI-T-FILL ( n -- ) 0 ?do 777 , loop ;
 
-\ Calls through rows declared before and after a declaration in a text that
+\ Calls through functions declared before and after a declaration in a text that
 \ throws.
 : FFI-T-THROWN ( -- )
    -5 FFI-T-LABS 5 T=

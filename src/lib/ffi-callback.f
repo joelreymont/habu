@@ -24,7 +24,7 @@
 \ starts.
 \ STORAGE CLASS. PROCESS-WIDE: the slots, descriptor and dispatch tables and
 \ fault cells are one set for the image. The tables grow contiguously and never
-\ give a slot back, so a C pointer stays valid; binding rows are task.f's.
+\ give a slot back, so a C pointer stays valid; bindings are task.f's.
 require src/lib/error.f
 require src/lib/string.f
 require src/lib/codegen.f
@@ -81,7 +81,7 @@ CAST: N>BYTES ( n -- ^u8 )
 2 cells constant FAULT-OFF
 3 cells constant FALLBACK-OFF
 4 cells constant FFALLBACK-OFF
-5 cells constant ROW-BYTES
+5 cells constant SLOT-BYTES
 PERSISTED-PTR-VARIABLE TABLE
 variable CAP
 variable SLOTS
@@ -90,52 +90,52 @@ CAST: >DISPATCH-CELL ( ^n -- ^[ -- ] )
 CAST: >FLOAT-CELL ( ^n -- ^r )
 CAST: >ENTRY-XT ( n -- [ -- ] )
 
-: ROW ( n -- ^n )
-   ROW-BYTES * TABLE @ + CELL-VIEW ;
+: SLOT-CELLS ( n -- ^n )
+   SLOT-BYTES * TABLE @ + CELL-VIEW ;
 
 : DISPATCH ( n -- ^[ -- ] )
-   ROW DISPATCH-OFF + >DISPATCH-CELL ;
+   SLOT-CELLS DISPATCH-OFF + >DISPATCH-CELL ;
 
-: ENTRY-CELL ( n -- ^n ) ROW ENTRY-OFF + ;
-: FAULTS ( n -- ^n ) ROW FAULT-OFF + ;
-: FALLBACKS ( n -- ^n ) ROW FALLBACK-OFF + ;
-: FFALLBACKS ( n -- ^r ) ROW FFALLBACK-OFF + >FLOAT-CELL ;
+: ENTRY-CELL ( n -- ^n ) SLOT-CELLS ENTRY-OFF + ;
+: FAULTS ( n -- ^n ) SLOT-CELLS FAULT-OFF + ;
+: FALLBACKS ( n -- ^n ) SLOT-CELLS FALLBACK-OFF + ;
+: FFALLBACKS ( n -- ^r ) SLOT-CELLS FFALLBACK-OFF + >FLOAT-CELL ;
 
-: ALIGNED-ROWS ( n -- ^u8 ) {: size:n :}
+: ALIGNED-TABLE ( n -- ^u8 ) {: size:n :}
    align
-   here BYTE-VIEW {: rows:^ :}
+   here BYTE-VIEW {: start:^ :}
    size allot
-   rows ;
+   start ;
 
 \ Declarations precede task execution. Once the new table is published, old
-\ rows are unreachable; clear their address rows and stored values so
+\ slots are unreachable; clear their address cells and stored values so
 \ the image scanner does not read former numeric fallback fields bytewise.
 : RETIRE-TABLE ( ^u8 n -- ) {: old:^ cap:n :}
    cap 0= if exit then
-   old BYTE-VIEW data-base BYTE-VIEW - cap ROW-BYTES *
+   old BYTE-VIEW data-base BYTE-VIEW - cap SLOT-BYTES *
       ADDRESS-CELLS:REMOVE-SPAN
-   cap ROW-BYTES * CELL / 0 ?do 0 old i cells + CELL-VIEW ! loop ;
+   cap SLOT-BYTES * CELL / 0 ?do 0 old i cells + CELL-VIEW ! loop ;
 
 : GROW ( -- )
    TABLE @ {: old:^ :}
    CAP @ {: oldcap:n :}
    oldcap dup 0= if drop 1 else 2 * then {: next:n :}
-   next ROW-BYTES * ALIGNED-ROWS {: rows:^ :}
+   next SLOT-BYTES * ALIGNED-TABLE {: grown:^ :}
    \ No rollback cuts a grown table.
    DATA-FLOOR:RAISE
    SLOTS @ 0 > if
-      old rows SLOTS @ ROW-BYTES * BYTE-COPY
+      old grown SLOTS @ SLOT-BYTES * BYTE-COPY
       SLOTS @ 0 ?do
-         i DISPATCH @ rows i ROW-BYTES * + CELL-VIEW >DISPATCH-CELL xt!
+         i DISPATCH @ grown i SLOT-BYTES * + CELL-VIEW >DISPATCH-CELL xt!
          i ENTRY-CELL @ dup 0<> if
-            >ENTRY-XT rows i ROW-BYTES * + ENTRY-OFF + CELL-VIEW
+            >ENTRY-XT grown i SLOT-BYTES * + ENTRY-OFF + CELL-VIEW
             >DISPATCH-CELL xt!
          else drop then
       loop
    then
-   rows TABLE !
+   grown TABLE !
    next CAP !
-   rows FFI:>CELL data-base CB-XTS + atomic!
+   grown FFI:>CELL data-base CB-XTS + atomic!
    old oldcap RETIRE-TABLE ;
 
 \ The live marshal frame of the innermost callback on this region. The frame

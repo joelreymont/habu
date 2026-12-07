@@ -1,21 +1,21 @@
 \ ffi-abi.f - checked AAPCS64 and SysV FFI calls, and Microsoft x64 calls of
 \ integer arguments, package FFI. AAPCS64 passes eight integer and
 \ eight float registers, SysV six and eight. FUNCTION: is the only call
-\ surface: its word names a row, never an address, and the row and staging
+\ surface: its word names an entry, never an address, and the entry and staging
 \ words are private. On Windows FFI:ERRNO is the Win32 last-error code, not
 \ an errno number. A word has one definition; only the step the loaders'
 \ calls differ in has a form per target, by `[if]`.
 \ STORAGE CLASS. TASK-LOCAL: marshalling buffers and the DLSYM loader block;
-\ calls nest only through a C callback, which shares them. PROCESS-WIDE: rows,
-\ whose addresses, handles and failures are scratch.
+\ calls nest only through a C callback, which shares them. PROCESS-WIDE:
+\ entries, whose addresses, handles and failures are scratch.
 \
-\ FUNCTION: names a row here and its generated word carries the row's index, so
-\ a checked caller reaches only a symbol some declaration published. Exact
-\ declarations share one row. A row resolves its symbol on the first call and
-\ caches the address. Library 0 is the process (RTLD_DEFAULT, no reference);
-\ any other index is a path dlopened once, at the first call; one that does not
-\ open passes the call to the next library its row names. Rows may move when a
-\ table grows; indices stay stable.
+\ FUNCTION: names a function entry here and its generated word carries the
+\ entry's index, so a checked caller reaches only a symbol some declaration
+\ published. Exact declarations share one entry. An entry resolves its symbol
+\ on the first call and caches the address. Library 0 is the process
+\ (RTLD_DEFAULT, no reference); any other index is a path dlopened once, at the
+\ first call; one that does not open passes the call to the next library its
+\ entry names. Entries may move when a table grows; indices stay stable.
 \
 \ Every call is planned over its C arguments in order; the STRUCT-RESULT
 \ destination, the last input, is not one. A float takes the next free float
@@ -154,7 +154,7 @@ CAST: CELL>PTR ( n -- ^u8 )
    {: value:^ off:n :}
    value PTR>CELL off STACK-VALUE! ;
 
-\ Each struct call clears the bitmap after RESOLVE-ROW, whose loader can nest
+\ Each struct call clears the bitmap after PRE-RESOLVE, whose loader can nest
 \ a struct call, then marks each cell it stages a record copy's address in.
 : RELOC-CLEAR ( -- )
    FFI-ABI:RELOC-BYTES 1 cells / 0 ?do 0 FFI-RELOC i cells + ! loop ;
@@ -204,13 +204,13 @@ HB-TARGET-WINDOWS? [if]
 2 cells constant FN-SPILL-OFF
 3 cells constant FN-NAME-OFF              \ the symbol's address, a pointer cell
 4 cells constant FN-NAME-LEN-OFF          \ the symbol's length, its 0 byte not counted
-5 cells constant FN-ROW-BYTES
+5 cells constant FN-ENTRY-BYTES
 0 cells constant LIB-LEN-OFF
 1 cells constant LIB-HANDLE-OFF
 2 cells constant LIB-FAILED-OFF
 3 cells constant LIB-NEXT-OFF             \ the library index tried when this path does not open, or 0
 4 cells constant LIB-PATH-OFF             \ the path's address, a pointer cell
-5 cells constant LIB-ROW-BYTES
+5 cells constant LIB-ENTRY-BYTES
 PERSISTED-PTR-VARIABLE FN-TABLE
 PERSISTED-PTR-VARIABLE LIB-TABLE
 variable FN-CAP
@@ -218,50 +218,50 @@ variable LIB-CAP
 variable FN-N
 variable LIB-N
 
-: ALIGNED-ROWS ( n -- ^u8 )
+: ALIGNED-TABLE ( n -- ^u8 )
    {: size:n :}
    align
-   here BYTE-VIEW {: rows:^ :}
+   here BYTE-VIEW {: start:^ :}
    size allot
-   rows ;
+   start ;
 
 : FN-GROW ( -- )
    FN-CAP @ {: oldcap:n :}
    oldcap 0= if 1 else oldcap 2 * then {: next:n :}
-   next FN-ROW-BYTES * ALIGNED-ROWS {: rows:^ :}
+   next FN-ENTRY-BYTES * ALIGNED-TABLE {: grown:^ :}
    next 0 ?do
-      rows i FN-ROW-BYTES * + {: row:^ :}
-      row FN-ADDR-OFF + scratch-cell-mark
-      row FN-NAME-OFF + ptr-cell-mark
+      grown i FN-ENTRY-BYTES * + {: entry:^ :}
+      entry FN-ADDR-OFF + scratch-cell-mark
+      entry FN-NAME-OFF + ptr-cell-mark
    loop
    oldcap 0 > if
       FN-TABLE @ {: old:^ :}
-      old rows FN-N @ FN-ROW-BYTES * BYTE-COPY
-      FN-N @ 0 ?do 0 old i FN-ROW-BYTES * + FN-ADDR-OFF + CELL-VIEW ! loop
+      old grown FN-N @ FN-ENTRY-BYTES * BYTE-COPY
+      FN-N @ 0 ?do 0 old i FN-ENTRY-BYTES * + FN-ADDR-OFF + CELL-VIEW ! loop
    then
-   rows FN-TABLE !
+   grown FN-TABLE !
    next FN-CAP ! ;
 
 : LIB-GROW ( -- )
    LIB-CAP @ {: oldcap:n :}
    oldcap 0= if 1 else oldcap 2 * then {: next:n :}
-   next LIB-ROW-BYTES * ALIGNED-ROWS {: rows:^ :}
+   next LIB-ENTRY-BYTES * ALIGNED-TABLE {: grown:^ :}
    next 0 ?do
-      rows i LIB-ROW-BYTES * + {: row:^ :}
-      row LIB-HANDLE-OFF + scratch-cell-mark
-      row LIB-FAILED-OFF + scratch-cell-mark
-      row LIB-PATH-OFF + ptr-cell-mark
+      grown i LIB-ENTRY-BYTES * + {: entry:^ :}
+      entry LIB-HANDLE-OFF + scratch-cell-mark
+      entry LIB-FAILED-OFF + scratch-cell-mark
+      entry LIB-PATH-OFF + ptr-cell-mark
    loop
    oldcap 0 > if
       LIB-TABLE @ {: old:^ :}
-      old rows LIB-N @ LIB-ROW-BYTES * BYTE-COPY
+      old grown LIB-N @ LIB-ENTRY-BYTES * BYTE-COPY
       LIB-N @ 0 ?do
-         old i LIB-ROW-BYTES * + {: row:^ :}
-         0 row LIB-HANDLE-OFF + CELL-VIEW !
-         0 row LIB-FAILED-OFF + CELL-VIEW !
+         old i LIB-ENTRY-BYTES * + {: entry:^ :}
+         0 entry LIB-HANDLE-OFF + CELL-VIEW !
+         0 entry LIB-FAILED-OFF + CELL-VIEW !
       loop
    then
-   rows LIB-TABLE !
+   grown LIB-TABLE !
    next LIB-CAP ! ;
 
 : FN-NEW ( -- )
@@ -270,25 +270,25 @@ variable LIB-N
 : LIB-NEW ( -- )
    LIB-N @ LIB-CAP @ >= if LIB-GROW then ;
 
-: FN-ROW ( n -- ^u8 )
+: FN-ENTRY ( n -- ^u8 )
    {: idx:n :}
-   FN-TABLE @ idx FN-ROW-BYTES * + ;
+   FN-TABLE @ idx FN-ENTRY-BYTES * + ;
 
-: LIB-ROW ( n -- ^u8 )
+: LIB-ENTRY ( n -- ^u8 )
    {: idx:n :}
-   LIB-TABLE @ idx LIB-ROW-BYTES * + ;
+   LIB-TABLE @ idx LIB-ENTRY-BYTES * + ;
 
 : FN-FIELD ( n n -- ^n )
    {: idx:n off:n :}
-   idx FN-ROW off + CELL-VIEW ;
+   idx FN-ENTRY off + CELL-VIEW ;
 
 : LIB-FIELD ( n n -- ^n )
    {: idx:n off:n :}
-   idx LIB-ROW off + CELL-VIEW ;
+   idx LIB-ENTRY off + CELL-VIEW ;
 
 : NAME-CELL ( n -- ^^u8 )
    {: idx:n :}
-   idx FN-ROW FN-NAME-OFF + CELL-VIEW 0 ptr-field ;
+   idx FN-ENTRY FN-NAME-OFF + CELL-VIEW 0 ptr-field ;
 
 : FN-NAME ( n -- ^u8 )
    {: idx:n :}
@@ -316,7 +316,7 @@ variable LIB-N
 
 : LIB-PATH-CELL ( n -- ^^u8 )
    {: idx:n :}
-   idx LIB-ROW LIB-PATH-OFF + CELL-VIEW 0 ptr-field ;
+   idx LIB-ENTRY LIB-PATH-OFF + CELL-VIEW 0 ptr-field ;
 
 : LIB-PATH ( n -- ^u8 )
    {: idx:n :}
@@ -355,7 +355,7 @@ variable LIB-N
    value idx LIB-NEXT-OFF LIB-FIELD ! ;
 
 \ The handle of the process's own symbols. Windows has none: ;FUNCTION rejects
-\ PROCESS-SYMBOLS there, so no lib 0 row asks.
+\ PROCESS-SYMBOLS there, so no lib 0 function asks.
 : OWN-HANDLE ( -- n ) HB-TARGET-MACOS? if -2 exit then 0 ;
 
 HB-TARGET-WINDOWS? 0= [if]
@@ -366,7 +366,7 @@ private
 [then]
 
 \ Library index idx's path, as LIBRARY-PATH and LIB-INDEX number it (from 1).
-: LIB-ROW@ ( n -- str ) 1- {: row:n :} row LIB-PATH row LIB-LEN@ >str ;
+: LIB-PATH$ ( n -- str ) 1- {: slot:n :} slot LIB-PATH slot LIB-LEN@ >str ;
 
 \ A load failure reports when a call first resolves its symbol, in any task:
 \ one write of a record built in the caller's own bytes.
@@ -435,7 +435,7 @@ HB-TARGET-WINDOWS? [if]
 
 : NOTE-LEN ( n n n -- n )
    {: why:n tried:n lib:n :}
-   NOTE$ STR:LEN lib LIB-ROW@ STR:LEN + 1+
+   NOTE$ STR:LEN lib LIB-PATH$ STR:LEN + 1+
    why 0 <> lib tried = and if why REASON-LEN + then ;
 
 \ The notes' length from lib along next.
@@ -447,7 +447,7 @@ HB-TARGET-WINDOWS? [if]
 
 : NOTE-PUT ( ^u8 n n n n -- str )
    {: line:^ at:n why:n tried:n lib:n :}
-   line at NOTE$ PUT lib LIB-ROW@ PUT s" '" PUT nip
+   line at NOTE$ PUT lib LIB-PATH$ PUT s" '" PUT nip
    why 0 <> lib tried = and if line swap why REASON-PUT then
    line swap >str ;
 
@@ -460,7 +460,7 @@ HB-TARGET-WINDOWS? [if]
 
 : OPEN-BODY ( n n n ^u8 NUM:alloc-byte-len -- )
    {: why:n tried:n lib:n line:^ extent:NUM:alloc-byte-len :}
-   line 0 OPEN-HEAD$ PUT lib LIB-ROW@ PUT s" '" PUT
+   line 0 OPEN-HEAD$ PUT lib LIB-PATH$ PUT s" '" PUT
    why tried lib NOTES-PUT {: s:str :}
    s STR:DATA s STR:LEN OPEN-HELP$ HELP-PUT
    ERROR-TEXT:TYPE ;
@@ -469,14 +469,15 @@ HB-TARGET-WINDOWS? [if]
 : OPEN-REPORT ( n n n -- )
    {: why:n tried:n lib:n :}
    why tried lib
-   OPEN-HEAD$ STR:LEN lib LIB-ROW@ STR:LEN + 1+
+   OPEN-HEAD$ STR:LEN lib LIB-PATH$ STR:LEN + 1+
    why tried lib NOTES-LEN + OPEN-HELP$ STR:LEN HELP-LEN + MEM:BYTES-ALLOC-LEN
    [: OPEN-BODY ;] MEM:WITH-BYTES ;
 
 \ The library that holds the first handle from lib along next, the handle and
 \ 0; or tried, 0 and why: tried the last library this walk failed to open,
-\ why that open's reason, else both as given. A failed row is skipped without
-\ the loader, and next always names an earlier row, so the walk ends.
+\ why that open's reason, else both as given. A failed library is skipped
+\ without the loader, and next always names an earlier library, so the walk
+\ ends.
 : OPEN-WALK ( n n n n -- n n n )
    {: dlerr:n why:n tried:n lib:n :}
    lib 0= if tried 0 why exit then
@@ -490,8 +491,8 @@ HB-TARGET-WINDOWS? [if]
    dlerr reason lib slot LIB-NEXT@ RECURSE ;
 
 \ The handle for lib and the library that holds it. dlerr is the loader's
-\ reason row's address, or 0 while that row itself resolves. A walk that
-\ opened nothing reports only when it failed an open of its own.
+\ reason function's address, or 0 while that function itself resolves. A walk
+\ that opened nothing reports only when it failed an open of its own.
 : LIB-RESOLVE ( n n -- n n )
    {: dlerr:n lib:n :}
    lib 0= if OWN-HANDLE 0 exit then
@@ -516,7 +517,7 @@ HB-TARGET-WINDOWS? [if]
       s" ' among the process's symbols" s" " s" " PROCESS-HELP$
       REPORT exit
    then
-   s" ' in '" lib LIB-ROW@ s" '" LIBRARY-HELP$ REPORT ;
+   s" ' in '" lib LIB-PATH$ s" '" LIBRARY-HELP$ REPORT ;
 
 variable ERRNO-FN-CELL
 variable DLERROR-FN-CELL
@@ -525,12 +526,12 @@ variable DLERROR-FN-CELL
 : DLERROR-FN ( -- n ) DLERROR-FN-CELL @ ;
 
 HB-TARGET-WINDOWS? [if]
-variable ERRNO-SET-FN-CELL                \ SetLastError's row
+variable ERRNO-SET-FN-CELL                \ SetLastError's entry
 : ERRNO-SET-FN ( -- n ) ERRNO-SET-FN-CELL @ ;
 [then]
 
-\ The row's address, resolved through its library at its first call. The
-\ reason row resolves with no reason row; on POSIX dlerror's row is lib 0.
+\ The function's address, resolved through its library at its first call. The
+\ reason function resolves without one; on POSIX dlerror's library is lib 0.
 : FN-RESOLVE ( n -- n ) {: idx:n :}
    idx FN-ADDR@ dup 0 <> if exit then
    drop
@@ -542,9 +543,9 @@ variable ERRNO-SET-FN-CELL                \ SetLastError's row
    dup idx FN-ADDR! ;
 
 HB-TARGET-WINDOWS? 0= [if]
-: ERR-ROW? ( n -- bool ) ERRNO-FN = ;
+: ERR-FN? ( n -- bool ) ERRNO-FN = ;
 
-\ errno is a four-byte C int at the address the errno row answers.
+\ errno is a four-byte C int at the address the errno function answers.
 : ERR-SAVE ( -- n )
    FFI-BUF 0 ERRNO-FN FN-RESOLVE ffi-call-n CELL>PTR LE:U32@ ;
 
@@ -553,7 +554,7 @@ HB-TARGET-WINDOWS? 0= [if]
 [then]
 
 HB-TARGET-WINDOWS? [if]
-: ERR-ROW? ( n -- bool ) {: idx:n :}
+: ERR-FN? ( n -- bool ) {: idx:n :}
    idx ERRNO-FN = idx ERRNO-SET-FN = or ;
 
 \ SetLastError resolves before the read: the loader may change the last error.
@@ -564,22 +565,22 @@ HB-TARGET-WINDOWS? [if]
 : ERR-RESTORE ( n -- ) ERRNO-SET-FN FN-RESOLVE ffi-call-1 drop ;
 [then]
 
-\ The rows ERR-SAVE calls resolve first, so a lookup gives back errno or the
-\ last error as the caller left it: the loader may change it even when it
+\ The functions ERR-SAVE calls resolve first, so a lookup gives back errno or
+\ the last error as the caller left it: the loader may change it even when it
 \ succeeds.
 : FN-LOOKUP ( n -- n ) {: idx:n :}
    idx FN-ADDR@ dup 0 <> if exit then
    drop
-   idx ERR-ROW? if idx FN-RESOLVE exit then
+   idx ERR-FN? if idx FN-RESOLVE exit then
    ERR-SAVE {: saved:n :}
    idx FN-RESOLVE {: fn:n :}
    saved ERR-RESTORE
    fn ;
 
-\ The row's address, its cached cell read in line, as a call reads it every
+\ The function's address, its cached cell read in line, as a call reads it every
 \ time; FN-LOOKUP resolves it only while the cell is 0.
 : CALLEE ( n -- n ) {: idx:n :}
-   FN-TABLE @ idx FN-ROW-BYTES * + FN-ADDR-OFF + CELL-VIEW @
+   FN-TABLE @ idx FN-ENTRY-BYTES * + FN-ADDR-OFF + CELL-VIEW @
    dup 0 <> if exit then
    drop idx FN-LOOKUP ;
 
@@ -633,8 +634,8 @@ public
 
 private
 
-\ The bytes and their 0 byte are allotted where a row is declared and never
-\ move; the row's pointer cell reaches them across a save or a link.
+\ The bytes and their 0 byte are allotted where an entry is declared and never
+\ move; the entry's pointer cell reaches them across a save or a link.
 : CSTR-ALLOT ( str -- ^u8 )
    {: src:str :}
    src NUL-CHECK
@@ -700,16 +701,16 @@ private
    LIB-NEW
    kept LIB-N @ LIB-PATH-CELL !
    LIB-N @ 1+ LIB-N !
-   LIB-N @ {: row:n :}
-   path STR:LEN row 1- LIB-LEN!
-   0 row 1- LIB-HANDLE!
-   0 row 1- LIB-FAILED!
-   next row 1- LIB-NEXT!
-   row ;
+   LIB-N @ {: lib:n :}
+   path STR:LEN lib 1- LIB-LEN!
+   0 lib 1- LIB-HANDLE!
+   0 lib 1- LIB-FAILED!
+   next lib 1- LIB-NEXT!
+   lib ;
 
 : LIBRARY-PATH ( str -- n ) 0 LIBRARY-PATH-OR ;
 
-\ CALL-k ( x1 .. xk n -- n ): row n's function called with the k integer
+\ CALL-k ( x1 .. xk n -- n ): entry n's function called with the k integer
 \ arguments x1..xk, x1 the first, from the data stack. A FUNCTION: word
 \ calls these, never ffi-call-k, which is undefined outside FFI.
 : CALL-0 ( n -- n ) CALLEE ffi-call-0 ;
@@ -722,8 +723,8 @@ private
 : CALL-7 ( n n n n n n n n -- n ) CALLEE ffi-call-7 ;
 : CALL-8 ( n n n n n n n n n -- n ) CALLEE ffi-call-8 ;
 
-\ Row idx's function called through the full ABI, with spill stack cells;
-\ spill is the row's own count, compiled in by the declaration.
+\ Entry idx's function called through the full ABI, with spill stack cells;
+\ spill is the entry's own count, compiled in by the declaration.
 : CALL-ABI ( n n -- n ) {: idx:n spill:n :}
    FFI-BUF FFI-FBUF FFI-STACK-BUF spill idx CALLEE ffi-call-abi ;
 
@@ -735,9 +736,10 @@ private
 : CALL-ABI-F32 ( n n -- r )
    CALL-ABI-R IEEE754:F64>BITS $FFFFFFFF and F32:WIDEN ;
 
-\ A struct-returning declaration resolves its row before staging: a first-call
-\ dlopen can run constructors that call C through this task's scratch.
-: RESOLVE-ROW ( n -- ) FN-LOOKUP drop ;
+\ A struct-returning declaration resolves its function before staging: a
+\ first-call dlopen can run constructors that call C through this task's
+\ scratch.
+: PRE-RESOLVE ( n -- ) FN-LOOKUP drop ;
 
 HB-TARGET-WINDOWS? 0= [if]
 \ The two integer result registers, in address order.
@@ -794,8 +796,8 @@ HB-TARGET-WINDOWS? 0= [if]
    lo dst len 8 min >str REG-STORE
    len 8 > if hi dst 8 + len 8 - >str REG-STORE then ;
 
-\ A row's identity: no call reads an argument count from its row. The stored
-\ length keeps a prefix or a name holding a 0 byte from matching.
+\ An entry's identity: no call reads an argument count from its entry. The
+\ stored length keeps a prefix or a name holding a 0 byte from matching.
 : SAME-FN? ( str n n n -- bool )
    {: name:str lib:n spills:n idx:n :}
    idx FN-LIB@ lib <> if false exit then
@@ -807,7 +809,7 @@ HB-TARGET-WINDOWS? 0= [if]
    name CSTR-ALLOT idx NAME-CELL !
    name STR:LEN idx FN-NAME-LEN-OFF FN-FIELD ! ;
 
-\ The row of name in library lib with spills, or -1 for none.
+\ The entry of name in library lib with spills, or -1 for none.
 : FN-INDEX ( str n n -- n )
    {: name:str lib:n spills:n :}
    FN-N @ 0 ?do
@@ -815,9 +817,9 @@ HB-TARGET-WINDOWS? 0= [if]
    loop
    -1 ;
 
-\ The row of name in library lib with spills: the existing one, else a new
-\ unresolved row.
-: DECLARE-ROW ( str n n -- n )
+\ The entry of name in library lib with spills: the existing one, else a new
+\ unresolved entry.
+: DECLARE-FN ( str n n -- n )
    {: name:str lib:n spills:n :}
    name lib spills FN-INDEX dup 0 >= if exit then drop
    FN-NEW
@@ -845,9 +847,9 @@ HB-TARGET-WINDOWS? 0= [if]
 : ERRNO-CLEAR ( -- )
    0 ERRNO-FN CALL-0 CELL>PTR LE:U32! ;
 
-ERRNO-SYMBOL$ PROCESS 0 DECLARE-ROW ERRNO-FN-CELL !
+ERRNO-SYMBOL$ PROCESS 0 DECLARE-FN ERRNO-FN-CELL !
 
-s" dlerror" PROCESS 0 DECLARE-ROW DLERROR-FN-CELL !
+s" dlerror" PROCESS 0 DECLARE-FN DLERROR-FN-CELL !
 [then]
 
 HB-TARGET-WINDOWS? [if]
@@ -859,10 +861,10 @@ HB-TARGET-WINDOWS? [if]
 : ERRNO-CLEAR ( -- )
    0 ERRNO-SET-FN CALL-1 drop ;
 
-\ GetLastError is both the errno row and the loader's reason row.
-s" GetLastError" s" KERNEL32.dll" LIBRARY-PATH 0 DECLARE-ROW
+\ GetLastError is both the errno function and the loader's reason function.
+s" GetLastError" s" KERNEL32.dll" LIBRARY-PATH 0 DECLARE-FN
 dup ERRNO-FN-CELL !  DLERROR-FN-CELL !
-s" SetLastError" s" KERNEL32.dll" LIBRARY-PATH 0 DECLARE-ROW
+s" SetLastError" s" KERNEL32.dll" LIBRARY-PATH 0 DECLARE-FN
 ERRNO-SET-FN-CELL !
 [then]
 
@@ -1210,9 +1212,9 @@ private
       HELP-END
    then ;
 
-\ The list's rows, made from the last version to the first; the answer is the
-\ first version's row. Every name is checked before a row is added.
-: VERSION-ROWS ( str str -- n )
+\ The list's libraries, made from the last version to the first; the answer
+\ is the first version's. Every name is checked before a library is added.
+: VERSION-LIBS ( str str -- n )
    {: t:str list:str :}
    list [char] , STR:INDEX-OF MATCH option
       none OF list STR:LEN ENDOF
@@ -1731,14 +1733,14 @@ private
    postpone CALL-8 ;
 
 \ A C-REG call's body: its arguments as cells in order, then CALL-k of
-\ row slot; a pointer result is the cell CELL>PTR retypes.
+\ entry slot; a pointer result is the cell CELL>PTR retypes.
 : REG-BODY ( n -- ) {: slot:n :}
    ARG-CELLS
    slot literal
    ARG-N @ REG-CALL-WORD
    RES-KIND @ R-POINTER = if postpone CELL>PTR then ;
 
-\ ---- the row this declaration takes ----------------------------------------
+\ ---- the entry this declaration takes --------------------------------------
 
 \ A library name spelled in another target's convention is rejected where it
 \ is stated, not at the first call in whatever module declared it. A rendered
@@ -1810,7 +1812,7 @@ private
 
 : SLOT ( n -- n )
    {: stk:n :}
-   0 SYM-BUF SYM-U @ >str CUR-LIB @ stk DECLARE-ROW ;
+   0 SYM-BUF SYM-U @ >str CUR-LIB @ stk DECLARE-FN ;
 
 \ A niche value's zero cell is none, so `some` of the returned cell reads NULL as none.
 \ No target's C ABI defines the register bits above a u8, u16 or u32 result.
@@ -1851,7 +1853,7 @@ private
 HB-TARGET-WINDOWS? 0= [if]
 : STRUCT-BODY ( n -- ) {: slot:n :}
    LOCALS {: base:n :}
-   slot literal postpone RESOLVE-ROW
+   slot literal postpone PRE-RESOLVE
    SYSV? 0= if postpone RELOC-CLEAR then
    C-ARGS 0 ?do base i STAGE-C-ARG loop
    base STAGE-DEST
@@ -1908,7 +1910,7 @@ HB-TARGET-WINDOWS? 0= [if]
    postpone ; ;
 
 HB-TARGET-WINDOWS? 0= [if]
-\ A struct call reads its spill count from its row.
+\ A struct call reads its spill count from its entry.
 : BODY ( n n n -- )
    {: stk:n kind:n slot:n :}
    SPLIT-STRS
@@ -2013,7 +2015,7 @@ public
    OPENER$ s" ;FUNCTION" ['] DISCARD OPENED
    CHECK-SCOPE ;
 
-\ The word and its row are made only here, after the plan's rejections, so a
+\ The word and its entry are made only here, after the plan's rejections, so a
 \ rejected declaration leaves no half-built word.
 : CLOSE-FUNCTION ( -- )
    [: CLOSE-STATE if CLOSED PLAN-CALL EMIT then ;] KEEP-REST ;
@@ -2208,7 +2210,7 @@ public
 : SELECT-VERSIONED-LIBRARY ( -- )
    [: parse-name ;] {: src :}
    [: src s" no base follows" LIB-OPERAND dup BASE!
-      src s" no version list follows" LIB-OPERAND drop TOK$ VERSION-ROWS CUR-LIB !
+      src s" no version list follows" LIB-OPERAND drop TOK$ VERSION-LIBS CUR-LIB !
       RECORD-SCOPE ;]
    KEEP-REST ;
 
