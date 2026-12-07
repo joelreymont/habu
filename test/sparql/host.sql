@@ -3,7 +3,8 @@
 -- `date`, `time` and `boolean`, the key sets `predicates`, `bases` and `kinds`, sparql_test.store, the
 -- store description, and sparql_test.keys, its keys text. Node n is the IRI urn:test:n; a number renders an
 -- integral value as xsd:integer and others as canonical xsd:decimal; a
--- decimal renders every value as canonical xsd:decimal; an instant renders
+-- decimal renders every value as xsd:decimal, ending in a 0 past the point as no
+-- number's term does; an instant renders
 -- its value as canonical xsd:dateTime in UTC, with Z; a date renders a range
 -- of one year, one month or one day as xsd:gYear, xsd:gYearMonth or xsd:date
 -- without a zone; a time renders its value as xsd:time without a zone,
@@ -80,12 +81,12 @@ LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
                                 'datatype','http://www.w3.org/2001/XMLSchema#decimal']) END
 $$;
 
--- Only the canonical lexical forms are in the shape, so `in` inverts `out`.
+-- Only the forms decimal_term writes are in the shape, so `in` inverts `out`.
 CREATE FUNCTION sparql_test.decimal(term jsonb) RETURNS numeric
 LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
     SELECT CASE WHEN term->>'type'='literal'
                  AND term->>'datatype'='http://www.w3.org/2001/XMLSchema#decimal'
-                 AND term->>'value' ~ '^(-?(0|[1-9][0-9]*)\.[0-9]*[1-9]|-?[1-9][0-9]*\.0|0\.0)$'
+                 AND term->>'value' ~ '^(-?(0|[1-9][0-9]*)\.[0-9]*[1-9]0|-?[1-9][0-9]*\.0|0\.0)$'
                 THEN (term->>'value')::numeric END
 $$;
 
@@ -94,7 +95,7 @@ LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
     SELECT CASE WHEN value IS NOT NULL
         THEN jsonb_object(ARRAY['type','literal','value',
                                 CASE WHEN value=trunc(value) THEN trunc(value)::text || '.0'
-                                     ELSE trim_scale(value)::text END,
+                                     ELSE trim_scale(value)::text || '0' END,
                                 'datatype','http://www.w3.org/2001/XMLSchema#decimal']) END
 $$;
 
