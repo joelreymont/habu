@@ -306,7 +306,7 @@ private
    ;MATCH ;
 
 \ Branch b also reads the triple over the records from its row u: `rows` c and
-\ keyed IN match, then their slots after the subject, met in b's bindings.
+\ IN lists matched, then their slots after the subject, met in b's bindings.
 : +ROW-SLOTS ( ^plan n ^VEC:vector<n> ^relation -- )
    {: plan triple:n recs:^ b:^ :}
    b RELATION-WHERE @ {: where:^ :}
@@ -316,6 +316,7 @@ private
    plan rd s" u" NULL-PTR where +SLOT-IN
    plan WORK-AL 2 BINDINGS-IN {: occs:^ :}
    plan rd s" u" NULL-PTR occs where 1 SLOTS-SQL
+   plan rd s" u" where 1 +SPREAD-IN
    plan b RELATION-BINDINGS @ occs where false MEET-ALL ;
 
 \ The records of the item's live choices, in the work arena; a description

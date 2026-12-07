@@ -8,7 +8,11 @@
 \ binds their COALESCE, a native binding meets it through the columns of
 \ its root, and a constant is held by one of them; a guarded entry's
 \ column is its value only where its guard is true, so the group stays one
-\ FROM item. A pattern of one such
+\ FROM item. Where an IN list of untyped constants in a FILTER of the folding
+\ group limits such a variable, the read keeps the rows where a column taking
+\ a member holds one, under its guard, by its key or by its column and digest
+\ IN the members' values, so PostgreSQL finds them by index; none: `false`.
+\ A pattern of one such
 \ group whose subject slot is a unique column reads the row an
 \ earlier pattern of its subject reads from that source's FROM item by
 \ that column.
@@ -800,6 +804,90 @@ ENUM row-test scoped unscoped untested ;ENUM
    plan key sl SLOT-KIND drop alias list v +KEYED-IN
    plan where v plan sl alias j SLOT-SQL NULL-PTR +STRICT ;
 
+\ Whether the column slot takes a member of the list.
+: TAKES-ANY? ( ^plan slot n -- bool )
+   {: plan sl list:n :}
+   list begin dup 0<> while
+      {: each:n :}
+      plan plan TREE each NODE-A@ sl TERM-FITS? if true exit then
+      plan TREE each NODE-B@
+   repeat drop false ;
+
+\ `in(c),...` of the list's members c the column slot takes, each in
+\ `d(...)` for digest d unless d is empty.
+: TAKEN-SQL ( ^plan slot n str -- ^rel )
+   {: plan sl list:n d:str :}
+   plan sl SLOT-KIND drop SHAPE@ SHAPE-IN @ {: f:str :}
+   plan NEW-SQL {: ins:^ :}
+   list begin dup 0<> while
+      {: each:n :}
+      plan TREE each NODE-A@ {: c:n :}
+      plan c sl TERM-FITS? if
+         ins s" ," +SEP
+         d STR:LEN 0= if plan ins f c +CALL-TERM
+         else
+            ins d +SQL ins s" (" +SQL plan ins f c +CALL-TERM ins s" )" +SQL
+         then
+      then plan TREE each NODE-B@
+   repeat drop ins ;
+
+\ Appends that entry sl under the alias holds a member of the list, after
+\ its guard: by its key, else its column IN and its digest's IN.
+: +ENTRY-IN ( ^plan slot str n ^rel -- )
+   {: plan sl alias:str list:n v:^ :}
+   v s" (" +SQL plan v sl alias +GUARD-AND
+   sl KEY-OF {: key:^ :}
+   key NULL-PTR <> if
+      plan key sl SLOT-KIND drop alias list v +KEYED-IN v s" )" +SQL exit
+   then
+   plan v sl alias NULL-PTR +UNGUARDED-SQL v s"  IN (" +SQL
+   v plan sl list s" " TAKEN-SQL +REL v s" )" +SQL
+   sl SLOT-DIGEST {: d:str :}
+   d STR:LEN 0<> if
+      v s"  AND " +SQL v d +SQL v s" (" +SQL
+      plan v sl alias NULL-PTR +UNGUARDED-SQL v s" ) IN (" +SQL
+      v plan sl list d TAKEN-SQL +REL v s" )" +SQL
+   then v s" )" +SQL ;
+
+\ `(arm OR ...)` of variable v read from the records' columns at slot k
+\ under the alias: +ENTRY-IN of each column taking a member of the list
+\ GROUP-IN finds for its shape, `false` for none; NULL-PTR where a column
+\ has no list.
+: SPREAD-IN-SQL ( ^plan n ^VEC:vector<n> n str -- ^rel )
+   {: plan v:n recs:^ k:n alias:str :}
+   recs LEN 0 ?do
+      plan v plan recs i VEC:AT @ k RECORD-SLOT SLOT-KIND drop GROUP-IN
+      0= if NULL-PTR unloop exit then
+   loop
+   plan NEW-SQL {: arms:^ :}
+   recs LEN 0 ?do
+      plan recs i VEC:AT @ k RECORD-SLOT {: sl :}
+      plan v sl SLOT-KIND drop GROUP-IN {: list:n :}
+      plan sl list TAKES-ANY? if
+         arms s"  OR " +SEP plan sl alias list arms +ENTRY-IN
+      then
+   loop
+   plan NEW-SQL {: w:^ :}
+   arms EMPTY? if w s" false" +SQL w exit then
+   w s" (" +SQL w arms +REL w s" )" +SQL w ;
+
+\ Adds to where, unless NULL-PTR, SPREAD-IN-SQL of each part from first on
+\ holding a variable the reader's records read from several columns.
+: +SPREAD-IN ( ^plan ^reader str ^clause n -- )
+   {: plan rd:^ alias:str where:^ first:n :}
+   where NULL-PTR = if exit then
+   plan TREE {: state :}
+   3 first ?do
+      state rd READER-TRIPLE @ i PART {: v:n :}
+      state v VARIABLE? if
+         plan rd i SLOTS-AT {: cols:^ :}
+         cols LEN 1 > if
+            plan v cols i alias SPREAD-IN-SQL {: sql:^ :}
+            sql NULL-PTR <> if plan where sql +CONDITION then
+         then
+      then
+   loop ;
+
 \ A list of the one reader, in the work arena.
 : NEW-READERS ( ^plan ^reader -- ^VEC:vector<^reader> )
    {: plan rd:^ :}
@@ -1160,7 +1248,8 @@ ENUM row-test scoped unscoped untested ;ENUM
    {: plan rd:^ alias:str j:^ occs:^ where:^ first:n :}
    plan AL {: al:^ :} plan WORK-AL plan PLAN-AL !
    plan rd alias j occs where first SLOTS-SQL
-   al plan PLAN-AL ! ;
+   al plan PLAN-AL !
+   plan rd alias where first +SPREAD-IN ;
 
 \ Item at, rd's pattern over one description source's live records, and its
 \ occurrences, in the work arena: it reads its subject's row in the group,
@@ -1237,6 +1326,7 @@ ENUM row-test scoped unscoped untested ;ENUM
    \ Room for one occurrence of each part.
    plan WORK-AL 3 BINDINGS-IN {: occs:^ :}
    plan rd s" u" j occs where 0 SLOTS-SQL
+   plan rd s" u" where 0 +SPREAD-IN
    plan occs where more JOINS r RELATION-BINDINGS !
    work mark ARENA:CUT ;
 

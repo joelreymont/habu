@@ -5860,6 +5860,25 @@ HEAVY-SLICE-READ
    sql HEAVY-COMPILE drop TTRUE
    sql VEC:BYTES s" u.g AND u.mk = ANY(E'{7,8}'::bigint[])" STR:CONTAINS? TTRUE ;
 
+\ A FILTER's or a one-variable VALUES's IN list over a `cols` spread matches
+\ each entry taking a member under its guard, by key or column; else `false`.
+: TEST-SPREAD-IN ( ^ARENA:arena -- ) {: arena:^ :}
+   s" a VALUES over a spread matches each entry taking a member" T-LABEL
+   s" SELECT ?s WHERE { VALUES ?o { <urn:m> <urn:a> } ?s <urn:p> ?o }"
+   false true arena GUARD-KEYED-SQL {: both:str :}
+   both s" ((t1.object_ok AND t1.o_ref IN (t.id(" STR:CONTAINS? TTRUE
+   both s" OR (t1.measure_ok AND t1.o_key = (E'{7}'::bigint[])[1]))"
+   STR:CONTAINS? TTRUE
+   s" an IN list over a spread has no arm for an entry taking no member"
+   T-LABEL
+   s" SELECT ?s WHERE { ?s <urn:p> ?o FILTER(?o IN (<urn:a>, <urn:b>)) }"
+   false true arena GUARD-KEYED-SQL {: one:str :}
+   one s" ((t1.object_ok AND t1.o_ref IN (t.id(" STR:CONTAINS? TTRUE
+   one s" o_key" STR:COUNT-SUB 0 T=
+   s" an IN list over a spread no entry takes is false" T-LABEL
+   s" SELECT ?s WHERE { ?s <urn:p> ?o FILTER(?o IN (<urn:b>)) }"
+   true true arena GUARD-KEYED-SQL s" WHERE false" STR:CONTAINS? TTRUE ;
+
 \ t.node's kinds by rdf:type through key set kinds; t.facts keyed on p
 \ through preds, stating `carries` rdf:type on s by s_kind, on o by o_kind.
 : KIND-STORE ( -- str )
@@ -6182,7 +6201,7 @@ HEAVY-SLICE-READ
    [: TEST-OPTIONAL-BIND ;] ARENA:WITH
    [: TEST-PRESENT ;] ARENA:WITH [: TEST-UNREAD-BIND ;] ARENA:WITH
    [: TEST-GUARDED ;] ARENA:WITH [: TEST-GUARD-KEYED ;] ARENA:WITH
-   [: TEST-GUARD-IN ;] ARENA:WITH
+   [: TEST-GUARD-IN ;] ARENA:WITH [: TEST-SPREAD-IN ;] ARENA:WITH
    [: TEST-TYPE-CARRIES ;] ARENA:WITH [: TEST-GRAPH-CARRIES ;] ARENA:WITH
    [: TEST-TYPE-IMPLIES ;] ARENA:WITH
    [: TEST-TYPE-STAYS ;] ARENA:WITH [: TEST-TYPE-UNPROVEN ;] ARENA:WITH

@@ -26,8 +26,8 @@
 \ the named graphs it lists, one the store lacks adding no branch, and one
 \ with rows joins no table: GRAPH binds the variable always and the terms
 \ are distinct, so the join is that restriction; one with no rows joins its
-\ empty table. Else one with rows that a triple reading the variable from
-\ one slot meets is `?v IN (terms)`.
+\ empty table. Else one with rows that a triple reading the variable through
+\ records of one source meets is `?v IN (terms)`.
 \
 \ An OPTIONAL's group with a FROM item and no union's branches joins as its
 \ FROM, in parentheses when it holds several items, its WHERE in the ON; any
@@ -1311,8 +1311,8 @@ STRUCTURE leaf DERIVE addr
    loop -1 ;
 
 \ Whether triple n, verb no path, names the variable at a part that records
-\ of one source holding it read from one slot, where its IN lowers.
-: ONE-SLOT-READS? ( ^plan n str -- bool )
+\ of one source holding it read, where its IN lowers.
+: ONE-SOURCE-READS? ( ^plan n str -- bool )
    {: plan t:n name:str :}
    plan TREE {: state :}
    state t NODE-K {: kind:n :}
@@ -1328,7 +1328,6 @@ STRUCTURE leaf DERIVE addr
       plan parts i -1 HOLDS-PARTS? if plan swap i +WORK-INDEX then
    loop {: recs:^ :}
    recs LEN 0<> if plan recs 0 RUN-STOP recs LEN = else false then
-   if plan plan t recs NEW-READER k ONE-SLOT? else false then
    work mark ARENA:CUT ;
 
 \ Whether item n is a GRAPH of the variable.
@@ -1426,7 +1425,7 @@ STRUCTURE leaf DERIVE addr
    plan top node TERMS-ONLY? if
       plan TREE node VALUES-VAR$ {: name:str :}
       plan top group name PICKER node = if exit then
-      plan group at name [: ONE-SLOT-READS? ;] NEAR? if
+      plan group at name [: ONE-SOURCE-READS? ;] NEAR? if
          plan node IN-FILTER filters VEC:PUSH !
          plan items node NARROWING-ITEM exit
       then
