@@ -48,10 +48,6 @@ $7FFFFFFFFFFFFFFF constant CELL-NS-MAX
 \ mono-ns grows, so one past it is rejected by any later call.
 : DEADLINE-LAST-MS ( -- n )
    CELL-NS-MAX mono-ns - TIME:NS-PER-MS / ;
-\ The concurrent case sleeps longer than the timed ones: a gate host running
-\ twenty suites at once hands a freshly started thread its first slice tens of
-\ milliseconds late, so the claim is a tick INSIDE the sleep, never a tick rate.
-250 constant SLEEP-LONG-MS
 
 TASK-TEST-ALIGN8
 variable TASK-COUNT
@@ -62,8 +58,8 @@ variable TASK-SELF-B
 variable TASK-OK-CELL
 variable SLEEP-W-NS
 variable SLEEP-W-CPU
-variable SLEEP-TICKS
-variable SLEEP-DONE-CELL
+variable SLEEP-GEN                     \ odd while the sleeper is inside TASK:SLEEP
+variable SLEEP-SEEN
 
 TASK:+USER TASK-USER-CELL n
 2 TASK:+USERS TASK-USER-CELLS n
@@ -1640,36 +1636,32 @@ HB-TARGET-WINDOWS? [if]
    [: -1 >MS TASK:SLEEP ;] E-TASK-SLEEP-MS TTHROWSQ
    [: DEADLINE-LAST-MS 1+ >MS TASK:SLEEP ;] E-TASK-SLEEP-MS TTHROWSQ ;
 
-: SLEEP-LONG-BODY ( -- )
-   SLEEP-LONG-MS >MS TASK:SLEEP
-   1 SLEEP-DONE-CELL atomic-add drop ;
+: SLEEP-SLEEPER-BODY ( -- )
+   begin
+      1 SLEEP-GEN atomic-add drop
+      SLEEP-MS >MS TASK:SLEEP
+      1 SLEEP-GEN atomic-add drop
+      SLEEP-SEEN atomic@ 0<>
+   until ;
+
+\ A step that starts and ends with SLEEP-GEN at one odd value ran while the
+\ sleeper was inside one TASK:SLEEP.
+: SLEEP-STEP? ( -- bool )
+   SLEEP-GEN atomic@ {: gen:n :}
+   TASK:PAUSE
+   gen 1 and 0<> SLEEP-GEN atomic@ gen = and ;
 
 : SLEEP-COUNTER-BODY ( -- )
-   begin
-      1 SLEEP-TICKS atomic-add drop
-      SLEEP-DONE-CELL atomic@ 0 > if exit then
-      TASK:PAUSE
-   again ;
+   begin SLEEP-STEP? until
+   1 SLEEP-SEEN atomic! ;
 
-\ True once the counter has ticked while the sleeper is still asleep; false if
-\ the sleep ended first. Read here, in the main task, so a tick the counter
-\ takes only after the sleeper wakes cannot count.
-: SLEEP-PROGRESS? ( -- bool )
-   SLEEP-TICKS atomic@ {: before:n :}
-   begin
-      SLEEP-DONE-CELL atomic@ 0 > if 0 0= 0= exit then
-      SLEEP-TICKS atomic@ before > if 0 0= exit then
-      TASK:PAUSE
-   again ;
-
-\ A sleeping task holds nothing, so the counter ticks inside the sleeper's
-\ sleep. The claim is progress, not a tick rate: the counter's thread may
-\ have barely started when the sleep ends.
+\ A sleeping task holds nothing, so the counter steps inside a sleep; the
+\ sleeper sleeps again until it has.
 : TASK-TEST-SLEEP-CONCURRENT ( -- )
-   0 SLEEP-TICKS ! 0 SLEEP-DONE-CELL !
+   0 SLEEP-GEN ! 0 SLEEP-SEEN !
+   ['] SLEEP-SLEEPER-BODY SLEEP-SLEEPER TASK:ACTIVATE
    ['] SLEEP-COUNTER-BODY SLEEP-COUNTER TASK:ACTIVATE
-   ['] SLEEP-LONG-BODY SLEEP-SLEEPER TASK:ACTIVATE
-   SLEEP-PROGRESS? TTRUE
+   SLEEP-SEEN 1 SLEEP-COUNTER TEST-WAIT:FOR-CELL
    SLEEP-SLEEPER APP-WAIT-DONE
    SLEEP-COUNTER APP-WAIT-DONE
    SLEEP-SLEEPER TASK:THROW@ 0 T=
@@ -2350,164 +2342,174 @@ variable WAKE-RACE-OVER               \ 1 once this round's KILL returned
    s" the race leaves no task live" T-LABEL
    NO-TASK-LIVE? TTRUE ;
 
-\ A request made on this run comes before what HALTED? reads, so the state then
-\ says HALT-REQ, and RUNNING means a HALT whose CAS met an earlier run. Runs the
-\ halter ended before their KILL are counted too, so a case whose halter
-\ stopped landing fails instead of passing untested.
+\ HALT's CAS over RUNNING comes before its posts, so the run its post wakes
+\ reads the request, and a HALT that returns after the run is released wrote
+\ nothing there: the task is EMPTY. A request written later would reject the
+\ next ACTIVATE or be read by the next run's TASK:HALTED?.
 TASK:MIN-STACK TASK:TASK HALT-RACE-TASK
-TASK:MIN-STACK TASK:TASK HALT-RACE-H
+TASK:MIN-STACK TASK:TASK HALT-RACE-PEER
+TASK:SEMAPHORE HALT-RACE-GO           \ the peer may halt this round's run
+TASK:SEMAPHORE HALT-RACE-BACK         \ the peer's HALT has returned
 
 TASK-TEST-ALIGN8
-variable HALT-RACE-STALE              \ a HALTED? whose request met another run
-variable HALT-RACE-ENDED              \ runs the halter ended before the KILL
-variable HALT-RACE-IN
-variable HALT-RACE-SPINS
-variable HALT-RACE-ROUND
+variable HALT-RACE-STALE              \ released tasks a request reached
+variable HALT-RACE-UNREAD             \ runs woken without their request read
+variable HALT-RACE-QUIT               \ 1 once no round follows
 
-2000 constant HALT-RACE-ROUNDS
-4000 constant HALT-RACE-LIVE          \ turns a run spins before its KILL
+50 constant HALT-RACE-ROUNDS
+4000000 constant HALT-RACE-SPIN-NS    \ past the peer's time slice
+100000 constant HALT-RACE-NAP-NS
+
+\ On one CPU a peer that has spent its time slice loses the CPU, inside its
+\ HALT, to the run that HALT's post wakes; with its slice left it keeps it.
+: HALT-RACE-PEER-BODY ( -- )
+   begin
+      HALT-RACE-GO TASK:WAIT-SEM
+      HALT-RACE-QUIT atomic@ 0=
+   while
+      mono-ns HALT-RACE-SPIN-NS + begin dup mono-ns > while repeat drop
+      HALT-RACE-TASK TASK:HALT
+      HALT-RACE-BACK TASK:SIGNAL-SEM
+   repeat ;
+
+\ Only the peer's HALT posts the run's park, which its start drained.
+: HALT-RACE-BODY ( -- )
+   TASK:WAIT
+   TASK:HALTED? 0= if 1 HALT-RACE-UNREAD +! then ;
 
 : HALT-RACE-STATE@ ( -- n )
    HALT-RACE-TASK BYTE-VIEW TASK-ABI:STATUS-OFF + CELL-VIEW atomic@ ;
 
-: HALT-RACE-BODY ( -- )
-   1 HALT-RACE-IN atomic!
-   begin
-      TASK:HALTED? if
-         HALT-RACE-STATE@ TASK-ABI:RUNNING = if
-            1 HALT-RACE-STALE atomic-add drop
-         then
-         exit
-      then
-      1 HALT-RACE-SPINS atomic-add drop
-   again ;
-
-: HALT-RACE-BURST ( -- )
-   HALT-RACE-ROUND atomic@ {: r:n :}
-   begin HALT-RACE-ROUND atomic@ r = TASK:HALTED? 0= and while
-      HALT-RACE-TASK TASK:HALT
-   repeat ;
-
-: HALT-RACE-SKIP ( -- )
-   HALT-RACE-ROUND atomic@ {: r:n :}
-   begin HALT-RACE-ROUND atomic@ r = while TASK:PAUSE repeat ;
-
-: HALT-RACE-HALTER ( -- )
-   begin HALT-RACE-BURST HALT-RACE-SKIP again ;
-
-: HALT-RACE-RUN-ONE ( -- )
-   0 HALT-RACE-IN atomic!
+\ The nap lets the run reach its WAIT before the peer halts it.
+: HALT-RACE-ROUND ( -- )
    ['] HALT-RACE-BODY HALT-RACE-TASK TASK:ACTIVATE
-   1 HALT-RACE-ROUND atomic-add drop
-   begin HALT-RACE-IN atomic@ 0= while TASK:PAUSE repeat
-   HALT-RACE-SPINS atomic@ HALT-RACE-LIVE + {: want:n :}
-   begin
-      HALT-RACE-SPINS atomic@ want < HALT-RACE-TASK TASK:DONE? 0= and
-   while TASK:PAUSE repeat
-   HALT-RACE-TASK TASK:DONE? if 1 HALT-RACE-ENDED +! then
-   HALT-RACE-TASK TASK:KILL ;
+   mono-ns HALT-RACE-NAP-NS + TASK:WAIT-UNTIL drop
+   HALT-RACE-GO TASK:SIGNAL-SEM
+   HALT-RACE-TASK TASK:JOIN JOIN-DROP
+   HALT-RACE-BACK TASK:WAIT-SEM
+   HALT-RACE-STATE@ TASK-ABI:EMPTY <> if 1 HALT-RACE-STALE +! then ;
+
+\ A request left on the released task rejects the next ACTIVATE, so the first
+\ one ends the rounds.
+: HALT-RACE-RUN ( -- )
+   ['] HALT-RACE-PEER-BODY HALT-RACE-PEER TASK:ACTIVATE
+   HALT-RACE-ROUNDS 0 ?do
+      HALT-RACE-ROUND
+      HALT-RACE-STALE @ 0<> if leave then
+   loop
+   1 HALT-RACE-QUIT atomic!
+   HALT-RACE-GO TASK:SIGNAL-SEM
+   HALT-RACE-PEER TASK:KILL ;
 
 : TASK-TEST-HALT-RACE ( -- )
-   0 HALT-RACE-STALE atomic!
-   0 HALT-RACE-ENDED atomic!
-   0 HALT-RACE-SPINS atomic!
-   0 HALT-RACE-ROUND atomic!
-   ['] HALT-RACE-HALTER HALT-RACE-H TASK:ACTIVATE
-   HALT-RACE-ROUNDS 0 ?do HALT-RACE-RUN-ONE loop
-   HALT-RACE-H TASK:KILL
-   s" no TASK:HALTED? reads a request a HALT made on another run" T-LABEL
-   HALT-RACE-STALE atomic@ 0 T=
-   s" the halter ended runs before their KILL" T-LABEL
-   HALT-RACE-ENDED atomic@ 0 <> TTRUE
-   s" the halter's own run ended clean" T-LABEL
-   HALT-RACE-H TASK:THROW@ 0 T=
+   0 HALT-RACE-STALE !
+   0 HALT-RACE-UNREAD !
+   0 HALT-RACE-QUIT atomic!
+   0 HALT-RACE-GO TASK:SEMAPHORE-INIT
+   0 HALT-RACE-BACK TASK:SEMAPHORE-INIT
+   [: HALT-RACE-RUN ;] ON-ONE-CPU
+   HALT-RACE-GO TASK:SEMAPHORE-DESTROY
+   HALT-RACE-BACK TASK:SEMAPHORE-DESTROY
+   s" no HALT that returned after the release left a request" T-LABEL
+   HALT-RACE-STALE @ 0 T=
+   s" every run the peer's HALT woke read its request" T-LABEL
+   HALT-RACE-UNREAD @ 0 T=
    s" the race leaves no task live" T-LABEL
    NO-TASK-LIVE? TTRUE ;
 
-\ CONTEXT-BIND reads the entry free and only then moves it to BUSY, so a bind
-\ that read it before another bind named it, and moved it after that bind handed
-\ it back, would rename the other's binding with both answering 0. Each binder
-\ must win rounds alone, so a case whose offset stopped sweeping both ways
-\ fails instead of passing untested.
-TASK:MIN-STACK TASK:TASK BIND-PAIR-P
-TASK:MIN-STACK TASK:TASK BIND-PAIR-Q
+\ CONTEXT-BIND moves the entry to BUSY before it reads it free, so a bind the
+\ peer has in flight around the main task's cannot rename the binding that one
+\ made: one of the two is rejected.
+TASK:MIN-STACK TASK:TASK BIND-PAIR-PEER
+TASK:SEMAPHORE BIND-PAIR-GO           \ the peer's burst may start
+TASK:SEMAPHORE BIND-PAIR-BACK         \ the peer's burst has ended
 
 TASK-TEST-ALIGN8
-variable BIND-PAIR-GO
-variable BIND-PAIR-P-DONE
-variable BIND-PAIR-Q-DONE
-variable BIND-PAIR-P-RC
-variable BIND-PAIR-Q-RC
-variable BIND-PAIR-MAIN
+variable BIND-PAIR-RC                 \ the peer's last bind
+variable BIND-PAIR-POSTS              \ binds this round's burst has made
+variable BIND-PAIR-OVER               \ 1 once the main task's bind returned
+variable BIND-PAIR-QUIT               \ 1 once no burst follows
 variable BIND-PAIR-BOTH               \ rounds in which both binds succeeded
-variable BIND-PAIR-P-WON
-variable BIND-PAIR-Q-WON
+variable BIND-PAIR-PEER-WON
+variable BIND-PAIR-MAIN-WON
 
-20000 constant BIND-PAIR-ROUNDS
-64 constant BIND-PAIR-SPREAD          \ the waiting side's spin, in loop turns
+1000 constant BIND-PAIR-ROUNDS
+100000 constant BIND-PAIR-BURST       \ the most binds a round makes
+100000 constant BIND-PAIR-NAP-NS
 
-: BIND-SPIN ( n -- )
-   0 ?do loop ;
+: BIND-PAIR-TRY ( -- n )
+   [: TASK:SELF-CONTEXT BIND-SLOT TASK:CONTEXT-BIND ;] catch ;
 
-: BIND-PAIR-SPIN ( n n -- ) {: r:n side:n :}
-   r 2 mod side = if r 2 / BIND-PAIR-SPREAD mod BIND-SPIN then ;
+\ The answer is stored before OVER is read and the slot freed only after it, so
+\ a peer bind that won before the main task's still holds the slot.
+: BIND-PAIR-STEP ( n -- bool ) {: posts:n :}
+   BIND-PAIR-TRY {: rc:n :}
+   rc BIND-PAIR-RC atomic!
+   posts BIND-PAIR-POSTS atomic!
+   BIND-PAIR-OVER atomic@ 0<> if true exit then
+   rc 0= if BIND-SLOT TASK:CONTEXT-UNBIND then
+   false ;
 
-: BIND-PAIR-P-BODY ( -- )
-   BIND-PAIR-ROUNDS 0 ?do
-      begin BIND-PAIR-GO atomic@ i 1 + < while repeat
-      i 1 + 0 BIND-PAIR-SPIN
-      [: BIND-PAIR-MAIN @ BIND-SLOT TASK:CONTEXT-BIND ;] catch
-      BIND-PAIR-P-RC atomic!
-      i 1 + BIND-PAIR-P-DONE atomic!
+: BIND-PAIR-BURST-RUN ( -- )
+   BIND-PAIR-BURST 0 ?do
+      i 1 + BIND-PAIR-STEP if leave then
    loop ;
 
-\ Q binds its own region, and its end drops every entry naming that region, so
-\ it outlives P's last bind: ending first, it would hand P a free slot in the
-\ final round and both binds would succeed.
-: BIND-PAIR-Q-BODY ( -- )
-   BIND-PAIR-ROUNDS 0 ?do
-      begin BIND-PAIR-GO atomic@ i 1 + < while repeat
-      i 1 + 1 BIND-PAIR-SPIN
-      [: TASK:SELF-CONTEXT BIND-SLOT TASK:CONTEXT-BIND ;] catch
-      BIND-PAIR-Q-RC atomic!
-      i 1 + BIND-PAIR-Q-DONE atomic!
-   loop
-   BIND-PAIR-P-DONE BIND-PAIR-ROUNDS BIND-PAIR-P TEST-WAIT:FOR-CELL ;
+: BIND-PAIR-PEER-BODY ( -- )
+   begin
+      BIND-PAIR-GO TASK:WAIT-SEM
+      BIND-PAIR-QUIT atomic@ 0=
+   while
+      BIND-PAIR-BURST-RUN
+      BIND-PAIR-BACK TASK:SIGNAL-SEM
+   repeat ;
 
-\ The slot is freed before each round starts, while both binders wait, so the
-\ last round's binding is left to the binder's own end or the case's unbind.
-: BIND-PAIR-ROUND ( n -- ) {: r:n :}
-   BIND-SLOT TASK:CONTEXT-UNBIND
-   r BIND-PAIR-GO atomic!
-   BIND-PAIR-P-DONE r BIND-PAIR-P TEST-WAIT:FOR-CELL
-   BIND-PAIR-Q-DONE r BIND-PAIR-Q TEST-WAIT:FOR-CELL
-   BIND-PAIR-P-RC atomic@ {: p:n :}
-   BIND-PAIR-Q-RC atomic@ {: q:n :}
-   p 0= q 0= and if 1 BIND-PAIR-BOTH +! then
-   p 0= q E-TASK-STATE = and if 1 BIND-PAIR-P-WON +! then
-   q 0= p E-TASK-STATE = and if 1 BIND-PAIR-Q-WON +! then ;
+\ On one CPU the nap's timer stops the peer anywhere in its burst, inside a
+\ bind too, and it stays stopped through the main task's bind.
+: BIND-PAIR-NAP ( -- )
+   begin
+      mono-ns BIND-PAIR-NAP-NS + TASK:WAIT-UNTIL drop
+      BIND-PAIR-POSTS atomic@ 0<>
+   until ;
+
+: BIND-PAIR-ROUND ( -- )
+   0 BIND-PAIR-POSTS atomic!
+   0 BIND-PAIR-OVER atomic!
+   BIND-PAIR-GO TASK:SIGNAL-SEM
+   BIND-PAIR-NAP
+   BIND-PAIR-TRY {: m:n :}
+   1 BIND-PAIR-OVER atomic!
+   BIND-PAIR-BACK TASK:WAIT-SEM
+   BIND-PAIR-RC atomic@ {: p:n :}
+   m 0= p 0= and if 1 BIND-PAIR-BOTH +! then
+   m 0= p E-TASK-STATE = and if 1 BIND-PAIR-MAIN-WON +! then
+   p 0= m E-TASK-STATE = and if 1 BIND-PAIR-PEER-WON +! then
+   BIND-SLOT TASK:CONTEXT-UNBIND ;
+
+: BIND-PAIR-RUN ( -- )
+   ['] BIND-PAIR-PEER-BODY BIND-PAIR-PEER TASK:ACTIVATE
+   BIND-PAIR-ROUNDS 0 ?do BIND-PAIR-ROUND loop
+   1 BIND-PAIR-QUIT atomic!
+   BIND-PAIR-GO TASK:SIGNAL-SEM
+   BIND-PAIR-PEER TASK:KILL ;
 
 : TASK-TEST-BIND-PAIR ( -- )
-   0 BIND-PAIR-GO atomic!
-   0 BIND-PAIR-P-DONE atomic!
-   0 BIND-PAIR-Q-DONE atomic!
    0 BIND-PAIR-BOTH !
-   0 BIND-PAIR-P-WON !
-   0 BIND-PAIR-Q-WON !
-   TASK:SELF-CONTEXT BIND-PAIR-MAIN !
-   ['] BIND-PAIR-P-BODY BIND-PAIR-P TASK:ACTIVATE
-   ['] BIND-PAIR-Q-BODY BIND-PAIR-Q TASK:ACTIVATE
-   BIND-PAIR-ROUNDS 0 do i 1 + BIND-PAIR-ROUND loop
-   BIND-PAIR-P TASK:KILL
-   BIND-PAIR-Q TASK:KILL
-   BIND-SLOT TASK:CONTEXT-UNBIND
+   0 BIND-PAIR-PEER-WON !
+   0 BIND-PAIR-MAIN-WON !
+   0 BIND-PAIR-QUIT atomic!
+   0 BIND-PAIR-GO TASK:SEMAPHORE-INIT
+   0 BIND-PAIR-BACK TASK:SEMAPHORE-INIT
+   [: BIND-PAIR-RUN ;] ON-ONE-CPU
+   BIND-PAIR-GO TASK:SEMAPHORE-DESTROY
+   BIND-PAIR-BACK TASK:SEMAPHORE-DESTROY
    s" two binds racing for one free slot never both succeed" T-LABEL
    BIND-PAIR-BOTH @ 0 T=
-   s" every other round one bind wins and one is rejected E-TASK-STATE" T-LABEL
+   s" every round one bind wins and one is rejected E-TASK-STATE" T-LABEL
    BIND-PAIR-ROUNDS BIND-PAIR-BOTH @ -
-   BIND-PAIR-P-WON @ - BIND-PAIR-Q-WON @ - 0 T=
+   BIND-PAIR-PEER-WON @ - BIND-PAIR-MAIN-WON @ - 0 T=
    s" each binder won rounds alone" T-LABEL
-   BIND-PAIR-P-WON @ 0 <> BIND-PAIR-Q-WON @ 0 <> and TTRUE
+   BIND-PAIR-PEER-WON @ 0 <> BIND-PAIR-MAIN-WON @ 0 <> and TTRUE
    s" the race leaves no task live" T-LABEL
    NO-TASK-LIVE? TTRUE ;
 
