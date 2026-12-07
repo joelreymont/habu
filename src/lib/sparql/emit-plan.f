@@ -52,12 +52,6 @@ STRUCTURE spread-part DERIVE addr
    FIELD copies n  \ the bytes each read of its column copies, else 0
 ;STRUCTURE
 
-\ A GENERIC binding's columns, each of one shape, at most one set in a row.
-STRUCTURE spread DERIVE addr
-   FIELD alias str
-   FIELD parts ^VEC:vector<spread-part>
-;STRUCTURE
-
 \ A VALUES column's key column of one key set: its name and set, and whether
 \ it holds each row's one key or an array of its keys.
 STRUCTURE data-key DERIVE addr FIELD key ^key FIELD one bool ;STRUCTURE
@@ -67,6 +61,22 @@ STRUCTURE data-keys DERIVE addr
    FIELD keys ^VEC:vector<data-key>
    FIELD rows n
    FIELD column n
+;STRUCTURE
+
+MUTUAL spread chosen binding
+\ A GENERIC binding's columns, each of one shape, at most one set in a row;
+\ an IF's or COALESCE's value has a part per root and the choice it makes.
+STRUCTURE spread DERIVE addr
+   FIELD alias str
+   FIELD parts ^VEC:vector<spread-part>
+   FIELD chosen ^chosen  \ NULL-PTR where it is no choice's
+;STRUCTURE
+
+\ An IF's or COALESCE's choice: the IF's test, NULL-PTR for a COALESCE,
+\ and the value of each of its choices in order.
+STRUCTURE chosen DERIVE addr
+   FIELD test ^rel
+   FIELD arms ^VEC:vector<binding>
 ;STRUCTURE
 
 \ Nothing appends to sql once it is stored, and copies are set only on a
@@ -83,6 +93,7 @@ STRUCTURE binding DERIVE addr
    FIELD digest str  \ sql's column's `digest`, empty with none
    FIELD data ^data-keys  \ sql's VALUES column's keys, else NULL-PTR
 ;STRUCTURE
+;MUTUAL
 
 \ A scope's layer of bindings over the one under it, NULL-PTR outermost; no
 \ layer changes under another.

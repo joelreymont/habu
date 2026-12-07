@@ -512,7 +512,8 @@ STRUCTURE reader DERIVE addr
       plan plan recs i VEC:AT @ k RECORD-SLOT alias ps i VEC:AT SLOT-PART
    loop
    plan AL [type] spread ALLOC:NEW {: sp:^ :}
-   alias sp SPREAD-ALIAS ! ps sp SPREAD-PARTS ! sp ;
+   alias sp SPREAD-ALIAS ! ps sp SPREAD-PARTS !
+   NULL-PTR sp SPREAD-CHOSEN ! sp ;
 
 \ Slot k over several columns: a variable binds their COALESCE, or one holds
 \ the constant.

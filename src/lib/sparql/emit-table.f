@@ -79,7 +79,7 @@ private
 : BARE-SPREAD ( ^plan -- ^spread )
    SYNTAX-AL {: al:^ :}
    al [type] spread ALLOC:NEW {: c:^ :}
-   s" " c SPREAD-ALIAS !
+   s" " c SPREAD-ALIAS ! NULL-PTR c SPREAD-CHOSEN !
    al 0 [type] spread-part VEC:NEW c SPREAD-PARTS ! c ;
 
 \ A part per root of spread sp.
@@ -472,7 +472,7 @@ private
       plan ts y sp i PRESENTED-PART p SPREAD-PART-SQL !
    loop
    al [type] spread ALLOC:NEW {: c:^ :}
-   s" " c SPREAD-ALIAS ! ps c SPREAD-PARTS ! c ;
+   s" " c SPREAD-ALIAS ! ps c SPREAD-PARTS ! NULL-PTR c SPREAD-CHOSEN ! c ;
 
 \ Binds c's variable to what the union's column c holds in branch b: b's
 \ value in c's form, NULL where b binds none, a rel of ts; a spread

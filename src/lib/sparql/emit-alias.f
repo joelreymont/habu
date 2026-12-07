@@ -311,6 +311,14 @@ STRUCTURE hashed DERIVE addr FIELD node n FIELD digest n ;STRUCTURE
    work mark ARENA:CUT
    kept if plan r var o it NULL-PTR = +EVALUATED then kept ;
 
+\ The bytes of the spread's parts' sql and their copies, 0 for no spread.
+: PART-BYTES ( ^spread -- n )
+   {: sp:^ :} sp NULL-PTR = if 0 exit then
+   0 sp PART-COUNT 0 ?do
+      sp i PART-AT SPREAD-PART-SQL @ dup NULL-PTR = if drop
+      else dup SQL-LEN swap COPIES + + then
+   loop ;
+
 \ Binds ?x of `(e AS ?x)` or BIND(e AS ?x), item it, in r, applying the
 \ group's filters it can before an evaluated one.
 : +ALIAS ( ^plan ^item ^relation n ^VEC:vector<n> -- )
@@ -321,7 +329,7 @@ STRUCTURE hashed DERIVE addr FIELD node n FIELD digest n ;STRUCTURE
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
    plan r value VALUE-OVER {: o:^ :} o BINDING-SQL @ {: x:^ :}
    state value VOLATILE? state value BUILT? or
-   x SQL-LEN x COPIES + MOST-COPIED > or if
+   x SQL-LEN x COPIES + o BINDING-SPREAD @ PART-BYTES + MOST-COPIED > or if
       plan r filters +EARLY-FILTERS
       plan it r var o +LIVE-EVALUATED
    else plan r var o +COPIED true then

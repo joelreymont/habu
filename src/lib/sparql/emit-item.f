@@ -106,20 +106,6 @@ STRUCTURE leaf DERIVE addr
    r RELATION-EMPTY? if r exit then
    plan r RELATION-BINDINGS @ filters r RELATION-WHERE @ +FILTERS r ;
 
-\ A copy of the spread and its parts in the allocator.
-: COPY-SPREAD ( ^ALLOC:allocator ^spread -- ^spread )
-   {: al:^ sp:^ :}
-   al sp PART-COUNT [type] spread-part VEC:NEW {: ps:^ :}
-   sp PART-COUNT 0 ?do
-      sp i PART-AT {: p:^ :} ps i VEC:AT {: c:^ :}
-      p SPREAD-PART-SHAPE @ c SPREAD-PART-SHAPE !
-      p SPREAD-PART-TEXT @ c SPREAD-PART-TEXT !
-      p SPREAD-PART-SQL @ c SPREAD-PART-SQL !
-      p SPREAD-PART-COPIES @ c SPREAD-PART-COPIES !
-   loop
-   al [type] spread ALLOC:NEW {: c:^ :}
-   sp SPREAD-ALIAS @ c SPREAD-ALIAS ! ps c SPREAD-PARTS ! c ;
-
 \ A copy of the data keys, their vector and their key records in the
 \ allocator.
 : COPY-DATA ( ^ALLOC:allocator ^data-keys -- ^data-keys )
@@ -135,6 +121,36 @@ STRUCTURE leaf DERIVE addr
    al [type] data-keys ALLOC:NEW {: c:^ :}
    d BYTE-VIEW c BYTE-VIEW [type] data-keys width>n BYTE-COPY
    cs c DATA-KEYS-KEYS ! c ;
+
+\ A copy of the spread, its parts and its chosen record in the allocator,
+\ each arm copied as COPY-BINDINGS copies a binding; the rels as they are.
+: COPY-SPREAD ( ^ALLOC:allocator ^spread -- ^spread )
+   {: al:^ sp:^ :}
+   al sp PART-COUNT [type] spread-part VEC:NEW {: ps:^ :}
+   sp PART-COUNT 0 ?do
+      sp i PART-AT {: p:^ :} ps i VEC:AT {: c:^ :}
+      p SPREAD-PART-SHAPE @ c SPREAD-PART-SHAPE !
+      p SPREAD-PART-TEXT @ c SPREAD-PART-TEXT !
+      p SPREAD-PART-SQL @ c SPREAD-PART-SQL !
+      p SPREAD-PART-COPIES @ c SPREAD-PART-COPIES !
+   loop
+   al [type] spread ALLOC:NEW {: c:^ :}
+   sp SPREAD-ALIAS @ c SPREAD-ALIAS ! ps c SPREAD-PARTS !
+   NULL-PTR c SPREAD-CHOSEN !
+   sp SPREAD-CHOSEN @ {: ch:^ :}
+   ch NULL-PTR = if c exit then
+   ch CHOSEN-ARMS @ {: arms:^ :}
+   al arms VEC:COUNT BINDINGS-IN {: copy:^ :}
+   arms VEC:COUNT 0 ?do
+      arms i VEC:AT copy COPY-BINDING copy LAST {: b:^ :}
+      b BINDING-SPREAD @ {: s:^ :}
+      s NULL-PTR <> if al s RECURSE b BINDING-SPREAD ! then
+      b BINDING-DATA @ {: d:^ :}
+      d NULL-PTR <> if al d COPY-DATA b BINDING-DATA ! then
+   loop
+   al [type] chosen ALLOC:NEW {: cc:^ :}
+   ch CHOSEN-TEST @ cc CHOSEN-TEST ! copy cc CHOSEN-ARMS !
+   cc c SPREAD-CHOSEN ! c ;
 
 \ A copy of the columns in the allocator: a sql rel not lasting the compile
 \ in the texts, a spread copied, no VALUES keys, the rest as is.

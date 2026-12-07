@@ -888,7 +888,7 @@ private
       plan var i PART-NAME$ c SPREAD-PART-TEXT !
    loop
    al [type] spread ALLOC:NEW {: c:^ :}
-   alias c SPREAD-ALIAS ! ps c SPREAD-PARTS ! c ;
+   alias c SPREAD-ALIAS ! ps c SPREAD-PARTS ! NULL-PTR c SPREAD-CHOSEN ! c ;
 
 \ Appends ` AND d(x) = d(f(y))` for x's digest d, nothing for none.
 : +DIGEST-OF ( ^plan ^rel ^binding ^binding str -- )

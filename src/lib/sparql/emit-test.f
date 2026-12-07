@@ -3845,7 +3845,7 @@ HEAVY-SLICE-READ
    s" SELECT ?s WHERE { ?s <urn:w> ?a OPTIONAL { ?s <urn:n> ?b } OPTIONAL { ?s <urn:i> ?c } OPTIONAL { ?s <urn:b> ?d } } ORDER BY DESC(COALESCE(?b, ?a, ?c, ?d, ?s)) LIMIT 10"
    SPREAD-STORE al PAIR-SQL {: built:str :}
    built s" sparql.order(" STR:COUNT-SUB 0 T=
-   built s" ROW(0,NULL,NULL,NULL,NULL)::sparql.order_key END DESC LIMIT "
+   built s" ROW(0,NULL,NULL,NULL,NULL)::sparql.order_key END END) DESC LIMIT "
    STR:COUNT-SUB 1 T=
    s" a spread key's date part is sparql.order of its term" T-LABEL
    s" SELECT ?s WHERE { ?s <urn:w> ?a OPTIONAL { ?s <urn:d> ?e } } ORDER BY COALESCE(?e, ?a) LIMIT 10"
@@ -4246,12 +4246,12 @@ HEAVY-SLICE-READ
 : EVEN-GROWTH ( n n n -- ) {: six:n seven:n eight:n :}
    eight seven -  seven six -  T= ;
 
-\ Lengths at 4, 8 and 16 levels: from 8 to 16 grows at most three times
-\ as much as from 4 to 8. Linear growth gives 2, a fixed step such as an
+\ Lengths at d, 2d and 4d levels: from 2d to 4d grows at most three times
+\ as much as from d to 2d. Linear growth gives 2, a fixed step such as an
 \ alias becoming a column or a name gaining a digit a little more,
 \ quadratic 4.
-: LINEAR-GROWTH ( n n n -- ) {: four:n eight:n sixteen:n :}
-   sixteen eight -  eight four - 3 *  <= TTRUE ;
+: LINEAR-GROWTH ( n n n -- ) {: low:n mid:n high:n :}
+   high mid -  mid low - 3 *  <= TTRUE ;
 
 : FILTER-GROWTH ( str str str ^ALLOC:allocator -- )
    {: open:str close:str tail:str al:^ :}
@@ -4335,15 +4335,17 @@ HEAVY-SLICE-READ
    open close [: NEST-BINDS ;] al NEST-GROWTH check execute
    open close [: NEST-STR ;] al NEST-GROWTH check execute ;
 
-\ ?v's ts root is read as a column, never made a term.
+\ ?v made one term.
+: ONE-TERM$ ( -- str )
+   s" COALESCE(t.term(t3.o_ref),t.txt_term(t3.o_text),t.num_term(t3.o_num),t.flag_term(t3.o_bool),t.day_term(t3.o_day),t.ts_term(t3.o_ts))" ;
+
+\ ?v's ts root is read as a column, and ?v never made one term.
 : SPREAD-KEPT ( str -- ) {: sql:str :}
    sql s" t3.o_ts" STR:COUNT-SUB 0 T<>
-   sql s" t.ts_term(t3.o_ts)" STR:COUNT-SUB 0 T= ;
+   sql ONE-TERM$ STR:COUNT-SUB 0 T= ;
 
 \ ?v is made one term, once.
-: ONE-TERM ( str -- )
-   s" COALESCE(t.term(t3.o_ref),t.txt_term(t3.o_text),t.num_term(t3.o_num),t.flag_term(t3.o_bool),t.day_term(t3.o_day),t.ts_term(t3.o_ts))"
-   STR:COUNT-SUB 1 T= ;
+: ONE-TERM ( str -- ) ONE-TERM$ STR:COUNT-SUB 1 T= ;
 
 \ IF and COALESCE nests over ?v, ?line and ?un, in one BIND, as a BIND
 \ chain and in FILTER(STR(nest)), grow linearly in the depth.
@@ -4356,6 +4358,65 @@ HEAVY-SLICE-READ
    s" a COALESCE over an IF grows linearly and is generic" T-LABEL
    s" COALESCE(IF(BOUND(?un), " s" , ?line), ?un)" [: ONE-TERM ;] al
    NEST-PLACES ;
+
+\ The query on IN-STORE's urn:word source with Ed between head and tail, E0
+\ ?w and Ed IF(CONTAINS(STR(E(d-1)), "x"), ?w, 0).
+: IF-TEST-NEST ( str str n ^VEC:vector<u8> -- str )
+   {: head:str tail:str d:n q:^ :}
+   q 0 VEC:RESIZE  head q VEC:APPEND
+   d 0 ?do s" IF(CONTAINS(STR(" q VEC:APPEND loop
+   s" ?w" q VEC:APPEND
+   d 0 ?do s\" ), \"x\"), ?w, 0)" q VEC:APPEND loop
+   tail q VEC:APPEND  q VEC:BYTES ;
+
+\ The nest's statement grows linearly at depths 16, 32 and 64, past the
+\ depth where a BIND of it becomes a CTE's column, and compiles at 64 within
+\ HEAVY-MAP.
+: IF-TEST-GROWTH ( str str ^scoped ^ALLOC:allocator -- )
+   {: head:str tail:str sc:^ al:^ :}
+   al 0 [type] u8 VEC:NEW {: q:^ :}  al 0 [type] u8 VEC:NEW {: sql:^ :}
+   head tail 16 q IF-TEST-NEST sc sql HEAVY-COMPILE drop TTRUE
+   sql VEC:COUNT {: low:n :}
+   head tail 32 q IF-TEST-NEST sc sql HEAVY-COMPILE drop TTRUE
+   sql VEC:COUNT {: mid:n :}
+   head tail 64 q IF-TEST-NEST sc sql HEAVY-COMPILE {: ok:bool peak:n :}
+   low mid sql VEC:COUNT LINEAR-GROWTH  ok peak HEAVY-MAP <= and TTRUE ;
+
+\ Whether the query compiles on the store, and how often its statement
+\ writes the text.
+: COMPILED-COUNT ( str str ^scoped ^ALLOC:allocator -- bool n )
+   {: query:str text:str sc:^ al:^ :}
+   al 0 [type] u8 VEC:NEW {: sql:^ :}
+   query sc sql HEAVY-COMPILE drop  sql VEC:BYTES text STR:COUNT-SUB ;
+
+\ CONTAINS of STR of the text column: E1's test.
+: LIKE-TEST$ ( -- str ) s\" COLLATE \"pg_unicode_fast\" LIKE $" ;
+
+\ IFs nested in each other's tests grow linearly under STR; an IF's ORDER BY
+\ key, and BOUND and STR of a copied BIND of one, write its test once.
+: TEST-IF-TEST-NEST ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   IN-STORE IN-KEYS arena SCOPED-READ {: sc:^ :}
+   al 0 [type] u8 VEC:NEW {: q:^ :}
+   s" a FILTER of STR of an IF nest grows linearly" T-LABEL
+   s" SELECT ?f WHERE { ?f <urn:word> ?w FILTER (CONTAINS(STR("
+   s\" ), \"a\")) }" sc al IF-TEST-GROWTH
+   \ The key is written twice, in the row number and in the ORDER BY.
+   s" the ORDER BY key of an IF writes its test once" T-LABEL
+   s" SELECT ?f WHERE { ?f <urn:word> ?w } ORDER BY " s" " 1 q IF-TEST-NEST
+   LIKE-TEST$ sc al COMPILED-COUNT 2 T= TTRUE
+   s" BOUND of a copied BIND of an IF writes its test once" T-LABEL
+   s" SELECT ?f WHERE { ?f <urn:word> ?w BIND("
+   s"  AS ?e) FILTER(BOUND(?e)) }" 1 q IF-TEST-NEST
+   LIKE-TEST$ sc al COMPILED-COUNT 1 T= TTRUE
+   s" STR of a copied BIND of an IF writes its test once" T-LABEL
+   s" SELECT ?f WHERE { ?f <urn:word> ?w BIND("
+   s"  AS ?e) FILTER(STR(?e)) }" 1 q IF-TEST-NEST
+   LIKE-TEST$ sc al COMPILED-COUNT 1 T= TTRUE
+   s" BOUND of a COALESCE of an IF an EXISTS copies writes its test once"
+   T-LABEL
+   s\" SELECT ?f WHERE { ?f <urn:word> ?z FILTER EXISTS { ?f <urn:word> ?w BIND(COALESCE(?q, IF(CONTAINS(?w, \"x\"), ?w, ?f)) AS ?e) FILTER(EXISTS { ?f <urn:word> ?w }) FILTER(BOUND(?e)) } }"
+   s" sparql.contains(" sc al COMPILED-COUNT 1 T= TTRUE ;
 
 \ Objects: t.c's a `cols` of an id and a text column, then the tail.
 : COLS-STORE ( str ^ALLOC:allocator -- str ) {: tail:str al:^ :}
@@ -5152,7 +5213,7 @@ HEAVY-SLICE-READ
    [: TEST-STR-NATIVE ;] ARENA:WITH
    [: TEST-SCALAR-NATIVE ;] ARENA:WITH [: TEST-SELECT-NATIVE ;] ARENA:WITH
    [: TEST-CHOICE-FORMS ;] ARENA:WITH
-   [: TEST-CHOICE-NESTS ;] ARENA:WITH
+   [: TEST-CHOICE-NESTS ;] ARENA:WITH [: TEST-IF-TEST-NEST ;] ARENA:WITH
    [: TEST-AGGREGATE-VALUES ;] ARENA:WITH
    [: TEST-KIND-HOLDS ;] ARENA:WITH
    [: TEST-COLS-NOTNULL ;] ARENA:WITH [: TEST-NODE-COLS ;] ARENA:WITH

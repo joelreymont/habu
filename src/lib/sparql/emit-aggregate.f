@@ -306,8 +306,30 @@ private
    v s"  IS NOT NULL THEN " +SQL
    plan v p alias +PART-KEY ;
 
+\ b's spread, else a spread of one part, its native value.
+: ARM-SPREAD ( ^plan ^binding -- ^spread )
+   {: plan b:^ :} b BINDING-SPREAD @ {: sp:^ :}
+   sp NULL-PTR <> if sp exit then
+   plan AL 1 [type] spread-part VEC:NEW {: ps:^ :} ps 0 VEC:AT {: p:^ :}
+   b BINDING-SHAPE @ p SPREAD-PART-SHAPE ! s" " p SPREAD-PART-TEXT !
+   b BINDING-SQL @ p SPREAD-PART-SQL ! 0 p SPREAD-PART-COPIES !
+   plan AL [type] spread ALLOC:NEW {: c:^ :}
+   s" " c SPREAD-ALIAS ! ps c SPREAD-PARTS ! NULL-PTR c SPREAD-CHOSEN ! c ;
+
+\ A choice's key is the key of the arm it takes: a term's sparql.order, a
+\ native value's as a one-part spread's.
 : +SPREAD-KEY ( ^plan ^rel ^spread -- )
    {: plan v:^ sp:^ :}
+   sp SPREAD-CHOSEN @ {: c:^ :}
+   c NULL-PTR <> if
+      plan PLAN-OUT @ {: out:^ :} v plan PLAN-OUT !
+      plan c [: c CHOSEN-ARMS @ swap VEC:AT
+         dup BINDING-SHAPE @ 0< over BINDING-SPREAD @ NULL-PTR = and if
+            v s" sparql.order(" +SQL v swap +TERM v s" )" +SQL
+         else over swap ARM-SPREAD v swap RECURSE then ;]
+      s" ROW(0,NULL,NULL,NULL,NULL)::sparql.order_key" +CHOOSE
+      out plan PLAN-OUT ! exit
+   then
    v s" CASE" +SQL
    sp PART-COUNT 0 ?do
       plan v sp i PART-AT sp SPREAD-ALIAS @ +PART-WHEN

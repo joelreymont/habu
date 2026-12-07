@@ -62,12 +62,16 @@
 \ branches or COALESCE's coalesce; in several, or where a choice is a
 \ known term no root holds, a GENERIC value with a column per root and a
 \ term column last, each the CASE of the choices' values there, NULL in a
-\ choice with none, COALESCE's testing each choice bound. A GENERIC
-\ choice, a spread with a term column, or a known term a root holds that
-\ is no constant kept as above makes it one generic CASE: a join reads a
-\ spread's root column alone. An IF whose test the holds below settle
-\ where its variable is always bound is its branch; a volatile IF or
-\ COALESCE is one generic CASE.
+\ choice with none, COALESCE's testing each choice bound, IF's linking its
+\ test, written once. A reader of one root, such as a join, reads that
+\ root's column alone; a reader that makes one value of it, its term, STR,
+\ BOUND or ORDER BY key, reads the choices' values themselves: IF's one
+\ CASE of its test, written once; COALESCE's term their coalesce, its
+\ BOUND the OR of theirs, its STR and key one CASE testing each bound.
+\ A GENERIC choice, a spread with a term column, or a known term a root
+\ holds that is no constant kept as above makes it one generic CASE. An IF
+\ whose test the holds below settle where its variable is always bound is
+\ its branch; a volatile IF or COALESCE is one generic CASE.
 \
 \ isIRI, isURI, isBlank, isLiteral, isNumeric, DATATYPE, LANG, and
 \ DATATYPE = or != an IRI, of a natively bound variable are answered from
@@ -111,6 +115,9 @@ private
 \ An expression's term and test, written by its form, FORM-OF's.
 defer TERM-OF+ ( ^plan n ^form -- )
 defer TEST-OF+ ( ^plan n ^form -- )
+\ Whether b's value is bound, as SQL; +CHOOSE and ANY-PART+ call it before
+\ its definition.
+defer +IS-BOUND ( ^plan ^binding -- )
 
 : EACH+ ( ^plan n ^form n [ ^plan n ^form -- ] -- )
    {: plan expressions:n f:^ at:n q :} plan TREE {: state :}
@@ -460,9 +467,44 @@ defer TEST-OF+ ( ^plan n ^form -- )
    state call s" CONCAT" CALL-IS? if plan call f CONCAT+ exit then
    plan call f NAMED+ ;
 
-\ `(c0 IS NOT NULL OR c1 IS NOT NULL ...)` of the spread's columns.
+\ The value of the arm the choice takes, q writing arm i's: an IF's by its
+\ test, tail the ELSE where it is not empty; a COALESCE's first bound arm,
+\ the last where none is.
+: +CHOOSE ( ^plan ^chosen [ ^plan n -- ] str -- )
+   {: plan c:^ q tail:str :}
+   c CHOSEN-ARMS @ {: bs:^ :} c CHOSEN-TEST @ {: t:^ :}
+   t NULL-PTR <> if
+      plan s" (CASE " SQL+ plan PLAN-OUT @ t +REL
+      plan s"  WHEN true THEN " SQL+ plan 0 q execute
+      plan s"  WHEN false THEN " SQL+ plan 1 q execute
+      tail STR:LEN 0<> if plan s"  ELSE " SQL+ plan tail SQL+ then
+      plan s"  END)" SQL+ exit
+   then
+   bs VEC:COUNT 1- {: last:n :}
+   last 0= if plan 0 q execute exit then
+   plan s" (CASE" SQL+
+   last 0 ?do
+      plan s"  WHEN " SQL+ plan bs i VEC:AT +IS-BOUND
+      plan s"  THEN " SQL+ plan i q execute
+   loop plan s"  ELSE " SQL+ plan last q execute plan s"  END)" SQL+ ;
+
+\ `(c0 IS NOT NULL OR c1 IS NOT NULL ...)` of the spread's columns; an IF's
+\ whether the arm it takes is bound, a COALESCE's whether any arm is.
 : ANY-PART+ ( ^plan ^spread -- )
    {: plan sp:^ :}
+   sp SPREAD-CHOSEN @ {: c:^ :}
+   c NULL-PTR <> if
+      c CHOSEN-ARMS @ {: bs:^ :}
+      c CHOSEN-TEST @ NULL-PTR <> if
+         plan s" coalesce(" SQL+
+         plan c [: bs swap VEC:AT +IS-BOUND ;] s" " +CHOOSE
+         plan s" , false)" SQL+ exit
+      then
+      plan s" (" SQL+
+      bs VEC:COUNT 0 ?do
+         i 0<> if plan s"  OR " SQL+ then plan bs i VEC:AT +IS-BOUND
+      loop plan s" )" SQL+ exit
+   then
    plan s" (" SQL+
    sp PART-COUNT 0 ?do
       i 0<> if plan s"  OR " SQL+ then
@@ -472,7 +514,7 @@ defer TEST-OF+ ( ^plan n ^form -- )
 
 \ Tests b's columns IS NOT NULL, never a slot's `present` column: that is
 \ NULL in a row an OPTIONAL leaves out.
-: +IS-BOUND ( ^plan ^binding -- )
+: +BINDING-BOUND ( ^plan ^binding -- )
    {: plan b:^ :}
    b BINDING-SPREAD @ {: sp:^ :}
    sp NULL-PTR <> if plan sp ANY-PART+ exit then
@@ -530,16 +572,21 @@ defer TEST-OF+ ( ^plan n ^form -- )
       plan s"  IS NOT NULL THEN " SQL+ plan b STR-LEAF+
    loop plan s"  END)" SQL+ ;
 
+\ STR of b's value; a choice's is the STR of the arm it takes.
+: STR-VALUE+ ( ^plan ^binding -- )
+   {: plan b:^ :} b BINDING-SPREAD @ {: sp:^ :}
+   sp NULL-PTR = if plan b STR-LEAF+ exit then
+   sp SPREAD-CHOSEN @ {: c:^ :}
+   c NULL-PTR = if plan sp STR-SPREAD+ exit then
+   plan c [: c CHOSEN-ARMS @ swap VEC:AT RECURSE ;] s" " +CHOOSE ;
+
 : LEAF+ ( ^plan n ^form -- )
    {: plan e:n f:^ :} plan TREE {: state :}
    state e NODE-K {: k:n :}
    k N-LITERAL = if plan state e TEXT$ STRING+ exit then
    k N-CALL = if
       state e s" STR" CALL-IS? if
-         plan state e 0 ARGUMENT@ f 0 ARG-FORM VALUE-AT {: b:^ :}
-         b BINDING-SPREAD @ {: sp:^ :}
-         sp NULL-PTR <> if plan sp STR-SPREAD+ else plan b STR-LEAF+ then
-         exit
+         plan plan state e 0 ARGUMENT@ f 0 ARG-FORM VALUE-AT STR-VALUE+ exit
       then
    then
    plan PLAN-OUT @ plan e f VALUE-AT +BINDING ;
@@ -1376,7 +1423,7 @@ defer TEST-OF+ ( ^plan n ^form -- )
    plan parts h +UNITED-PART 0 ;
 
 \ Whether a COALESCE argument before its last is a computed spread, one
-\ not a variable's: its bound test repeats the whole spread in each part.
+\ not a variable's: that COALESCE coalesces its arguments' terms.
 : SPREAD-TESTED? ( ^plan n ^form -- bool )
    {: plan e:n f:^ :}
    plan TREE e s" COALESCE" CALL-IS? 0= if false exit then
@@ -1659,10 +1706,18 @@ defer TEST-OF+ ( ^plan n ^form -- )
    x 0< 0= if plan x ROOT r = else false then
    if plan PLAN-OUT @ b +BINDING else plan s" NULL" SQL+ then ;
 
-: +IF-ROOT ( ^plan n ^form ^VEC:vector<binding> n -- )
-   {: plan e:n f:^ bs:^ r:n :}
-   plan s" (CASE " SQL+
-   plan plan TREE e 0 ARGUMENT@ f 0 ARG-FORM TEST-OF+
+\ The IF's test in a rel of its own, NULL-PTR for a COALESCE.
+: IF-TEST ( ^plan n ^form -- ^rel )
+   {: plan e:n f:^ :}
+   plan TREE e s" IF" CALL-IS? 0= if NULL-PTR exit then
+   plan PLAN-OUT @ {: out:^ :} plan NEW-SQL {: v:^ :}
+   v plan PLAN-OUT ! plan plan TREE e 0 ARGUMENT@ f 0 ARG-FORM TEST-OF+
+   out plan PLAN-OUT ! v ;
+
+\ The IF's value in root r, its test t appended.
+: +IF-ROOT ( ^plan ^rel ^VEC:vector<binding> n -- )
+   {: plan t:^ bs:^ r:n :}
+   plan s" (CASE " SQL+ plan PLAN-OUT @ t +REL
    plan s"  WHEN true THEN " SQL+ plan bs 0 VEC:AT r +ROOT-VALUE
    plan s"  WHEN false THEN " SQL+ plan bs 1 VEC:AT r +ROOT-VALUE
    plan s"  END)" SQL+ ;
@@ -1688,27 +1743,43 @@ defer TEST-OF+ ( ^plan n ^form -- )
    plan s"  END)" SQL+ ;
 
 \ one: r is the root of every choice.
-: ROOT-SQL ( ^plan n ^form ^VEC:vector<binding> n bool -- ^rel )
-   {: plan e:n f:^ bs:^ r:n one:bool :}
+: ROOT-SQL ( ^plan n ^rel ^VEC:vector<binding> n bool -- ^rel )
+   {: plan e:n t:^ bs:^ r:n one:bool :}
    plan PLAN-OUT @ {: out:^ :} plan NEW-SQL {: v:^ :}
    v plan PLAN-OUT !
-   plan TREE e s" IF" CALL-IS? if plan e f bs r +IF-ROOT
+   plan TREE e s" IF" CALL-IS? if plan t bs r +IF-ROOT
    else one if plan bs r +COALESCE-ROOT
    else plan bs r +FIRST-BOUND then then
    out plan PLAN-OUT ! v ;
 
 : SELECT-SPREAD ( ^plan n ^form ^VEC:vector<binding> -- ^spread )
    {: plan e:n f:^ bs:^ :}
+   plan AL [type] chosen ALLOC:NEW {: c:^ :}
+   plan e f IF-TEST c CHOSEN-TEST ! bs c CHOSEN-ARMS !
    f FORM-ROOTS @ {: rs:^ :}
    plan AL rs VEC:COUNT [type] spread-part VEC:NEW {: ps:^ :}
    rs VEC:COUNT 0 ?do
       rs i VEC:AT @ {: x:n :}  ps i VEC:AT {: p:^ :}
       x p SPREAD-PART-SHAPE ! s" " p SPREAD-PART-TEXT !
       x 0< if GENERIC else plan x ROOT then {: r:n :}
-      plan e f bs r false ROOT-SQL p SPREAD-PART-SQL !
+      plan e c CHOSEN-TEST @ bs r false ROOT-SQL p SPREAD-PART-SQL !
    loop
    plan AL [type] spread ALLOC:NEW {: sp:^ :}
-   s" " sp SPREAD-ALIAS ! ps sp SPREAD-PARTS ! sp ;
+   s" " sp SPREAD-ALIAS ! ps sp SPREAD-PARTS ! c sp SPREAD-CHOSEN ! sp ;
+
+\ The choice's term: an IF's CASE of its arms' terms, a COALESCE's coalesce.
+: CHOSEN-TERM ( ^plan ^chosen -- ^rel )
+   {: plan c:^ :} c CHOSEN-ARMS @ {: bs:^ :}
+   plan PLAN-OUT @ {: out:^ :} plan NEW-SQL {: v:^ :}
+   v plan PLAN-OUT !
+   c CHOSEN-TEST @ NULL-PTR <> if
+      plan c [: bs swap VEC:AT v swap +TERM ;] s" " +CHOOSE
+   else
+      plan s" coalesce(" SQL+
+      bs VEC:COUNT 0 ?do
+         i 0<> if plan s" ," SQL+ then plan v bs i VEC:AT +TERM
+      loop plan s" )" SQL+
+   then out plan PLAN-OUT ! v ;
 
 : SELECT-VALUE ( ^plan n ^form -- ^binding )
    {: plan e:n f:^ :}
@@ -1716,10 +1787,11 @@ defer TEST-OF+ ( ^plan n ^form -- )
    plan AL [type] binding ALLOC:NEW {: b:^ :}
    f FORM-ROOTS @ NULL-PTR = if
       f FORM-SHAPE @ {: x:n :}
-      b -1 x plan e f bs plan x ROOT true ROOT-SQL s" " SET-BINDING
+      plan e plan e f IF-TEST bs plan x ROOT true ROOT-SQL {: v:^ :}
+      b -1 x v s" " SET-BINDING
    else
       plan e f bs SELECT-SPREAD {: sp:^ :}
-      plan sp [: drop true ;] TERM-COLUMNS {: term:^ :}
+      plan sp SPREAD-CHOSEN @ CHOSEN-TERM {: term:^ :}
       b -1 GENERIC term s" " SET-BINDING sp b BINDING-SPREAD !
    then false b BINDING-ALWAYS ! b ;
 
@@ -1784,6 +1856,7 @@ defer TEST-OF+ ( ^plan n ^form -- )
 
 : INSTALL-FORMS ( -- )
    ['] EXPRESSION+ is TERM-OF+ ['] TEST+ is TEST-OF+
+   ['] +BINDING-BOUND is +IS-BOUND
    ['] COMPUTE-VALUE is VALUE-AT ['] NODE-FORM is FORM-OF
    ['] WHOLE-TERM+ is SQL-EXPRESSION ['] WHOLE-TEST+ is SQL-TEST
    ['] WHOLE-VALUE is VALUE-OF ;
