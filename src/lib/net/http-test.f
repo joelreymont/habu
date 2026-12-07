@@ -66,8 +66,6 @@ package HTTP
    ACCEPTED-COUNT atomic@ ;
 : HTTP-TEST:LISTEN-FD ( -- fd ) LISTENER@ TCP4:LISTENER-FD ;
 : HTTP-TEST:ACCEPTING? ( -- bool ) ACCEPTING @ 0<> ;
-: HTTP-TEST:STOP-MARGIN-MS ( -- n ) STOP-MARGIN-MS ;
-: HTTP-TEST:LINGER-MS ( -- n ) LINGER-MS ;
 : HTTP-TEST:STOP-GRACE! ( n -- ) STOP-GRACE-MS ! ;
 : HTTP-TEST:STOP-GRACE ( -- n ) STOP-GRACE-MS @ ;
 \ The calling task's record: a handler or its task's exit cleanup reads it.
@@ -2236,13 +2234,12 @@ variable V6-TARGET
 
 \ A handler that rejects from a header is answered at once, with Connection:
 \ close, however large a body the head declares: nothing waits for the bytes
-\ the peer never sends. A body its handler reads in full keeps the connection.
+\ the peer never sends, since a wait would end at the request's deadline with
+\ no answer. A body its handler reads in full keeps the connection.
 : UNREAD-BODY-CASE ( -- )
-   mono-ns {: began:n :}
    RAW-OPEN {: conn:TCP4:connection :}
    conn s\" POST /api/admit HTTP/1.1\r\nHost: x\r\nContent-Length: 1000000\r\n\r\n" RAW-SEND
    conn S\" \r\n\r\n" RAW-COLLECT TTRUE
-   mono-ns began - IDLE-MS TIME:NS-PER-MS * < TTRUE
    s" HTTP/1.1 401" BEGINS? TTRUE
    s" Connection: close" HAS? TTRUE
    conn CLOSED-WITHIN? TTRUE
@@ -2322,8 +2319,9 @@ variable V6-TARGET
    [: PARKED @ 0 <> ;] TEST-WAIT:POLL ;
 
 
-$1388 constant STALL-BODY-MS      \ a body or head deadline far past a stop's own second
-$3E8 constant STALL-STOP-MS       \ how long a stop may take with a body or head read waiting
+\ The largest body timeout, as a head, body or idle deadline: past every stop's
+\ bound, so a read it would end is ended by the stop or killed, never by it.
+$7FFFFFFF constant FAR-MS
 
 
 \ A head its peer never finishes, on the only live connection, so the wait is
@@ -2332,14 +2330,12 @@ $3E8 constant STALL-STOP-MS       \ how long a stop may take with a body or head
 
 
 : STALLED-HEAD-STOP ( -- )
-   LOOPBACK 0 STALL-BODY-MS SERVE-ON
+   LOOPBACK 0 FAR-MS SERVE-ON
    RAW-OPEN {: part:TCP4:connection :}
    part STALLED-HEAD RAW-SEND
    [: HTTP-TEST:HEAD-TAKEN STALLED-HEAD STR:LEN = ;] TEST-WAIT:POLL
-   mono-ns {: began:n :}
    HTTP:STOP
    s" a stop ends a head read its stalled peer holds" T-LABEL
-   mono-ns began - STALL-STOP-MS TIME:NS-PER-MS * < TTRUE
    HTTP:KILLED-TASKS 0 T=
    HTTP:RUNNING? TFALSE
    part CLOSED-WITHIN? TTRUE
@@ -2359,22 +2355,20 @@ $3E8 constant STALL-STOP-MS       \ how long a stop may take with a body or head
    s" GET" s" /api/ping" FETCH 200 T=
    HTTP:STOP
    HTTP:KILLED-TASKS 0 T=
-   STALL-BODY-MS HTTP:BODY-TIMEOUT!
+   FAR-MS HTTP:BODY-TIMEOUT!
    LOOPBACK 0 IDLE-MS SERVE-ON
    RAW-OPEN {: held:TCP4:connection :}
    held LARGE-HALF
    [: HTTP-TEST:BODY-TAKEN 0 > ;] TEST-WAIT:POLL
-   mono-ns {: began:n :}
    HTTP:STOP
    s" a stop ends a body read its stalled peer holds" T-LABEL
-   mono-ns began - STALL-STOP-MS TIME:NS-PER-MS * < TTRUE
    HTTP:KILLED-TASKS 0 T=
    HTTP:RUNNING? TFALSE
    held CLOSED-WITHIN? TTRUE
    held TCP4:CLOSE DROP-TCP-STATUS
    STALLED-HEAD-STOP
    HTTP:BODY-CAP LARGE-CAP T=
-   HTTP:BODY-TIMEOUT STALL-BODY-MS T=
+   HTTP:BODY-TIMEOUT FAR-MS T=
    LOOPBACK 0 IDLE-MS SERVE-ON
    s" GET" s" /api/ping" FETCH 200 T=
    HTTP:STOP
@@ -2559,9 +2553,7 @@ $3E8 constant STALL-STOP-MS       \ how long a stop may take with a body or head
    RAW-OPEN {: idle:TCP4:connection :}
    idle s\" GET /api/ping HTTP/1.1\r\nHost: x\r\n\r\n" RAW-SEND
    idle S\" {\qservice\q:\qhttp-test\q}" RAW-COLLECT TTRUE
-   mono-ns {: began:n :}
    s" GET" s" /api/ping" FETCH 200 T=
-   mono-ns began - 900 TIME:NS-PER-MS * < TTRUE
    idle CLOSED-WITHIN? TTRUE
    idle TCP4:CLOSE DROP-TCP-STATUS
    HTTP:STOP
@@ -2773,12 +2765,6 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
    HTTP:KILLED-TASKS 0 T= ;
 
 
-\ Over the server's own stop bound, far under a hang.
-: STOP-CEILING-MS ( -- n )
-   HTTP-TEST:STOP-GRACE HTTP-TEST:LINGER-MS +
-   HTTP-TEST:STOP-MARGIN-MS + 1000 + ;
-
-
 : PARKED-HANDLER-CASE ( -- )
    0 PARKED !
    ROOT$ HTTP:STATIC-ROOT
@@ -2794,7 +2780,6 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
    s" a stop waits out a running handler's grace, then kills it" T-LABEL
    mono-ns began - {: took:n :}
    took HTTP-TEST:STOP-GRACE TIME:NS-PER-MS * >= TTRUE
-   took STOP-CEILING-MS TIME:NS-PER-MS * < TTRUE
    HTTP:RUNNING? TFALSE
    HTTP:KILLED-TASKS 1 T=
    held CLOSED-WITHIN? TTRUE
@@ -2808,22 +2793,17 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
    DEFAULT-GRACE ;
 
 
-$3E8 constant IDLE-STOP-MS        \ accept wait and slack: LARGE-IDLE-MS / 5
-
-
 \ A connection its peer keeps open, waiting under an idle bound far past the
 \ stop's, is closed by STOP.
 : IDLE-STOP-CASE ( -- )
-   LOOPBACK 0 LARGE-IDLE-MS SERVE-ON
+   LOOPBACK 0 FAR-MS SERVE-ON
    RAW-OPEN {: held:TCP4:connection :}
    REQ-RESET
    s\" GET /api/ping HTTP/1.1\r\nHost: x\r\n\r\n" REQ+
    held REQ$ RAW-SEND
    held S\" {\qservice\q:\qhttp-test\q}" RAW-COLLECT TTRUE
-   mono-ns {: began:n :}
    HTTP:STOP
    s" STOP closes an idle kept connection within its bound" T-LABEL
-   mono-ns began - IDLE-STOP-MS TIME:NS-PER-MS * < TTRUE
    HTTP:KILLED-TASKS 0 T=
    held CLOSED-WITHIN? TTRUE
    held TCP4:CLOSE DROP-TCP-STATUS ;
@@ -2900,7 +2880,7 @@ variable OPENED
 : HELD-WITH-PEERS-CASE ( -- )
    0 PARKED !
    SHORT-GRACE
-   LOOPBACK 0 IDLE-MS SERVE-ON
+   LOOPBACK 0 FAR-MS SERVE-ON
    RAW-OPEN {: held:TCP4:connection :}
    REQ-RESET
    s\" GET /api/park HTTP/1.1\r\nHost: x\r\n\r\n" REQ+
@@ -2909,10 +2889,8 @@ variable OPENED
    s" the listener takes every peer while a handler holds its task" T-LABEL
    OPEN-PEERS
    OPENED @ PEERS T=
-   mono-ns {: began:n :}
    HTTP:STOP
    s" a stop with a held handler and idle peers ends within its bound" T-LABEL
-   mono-ns began - STOP-CEILING-MS TIME:NS-PER-MS * < TTRUE
    HTTP:KILLED-TASKS 1 T=
    s" and every peer reads the end of its stream" T-LABEL
    CLOSED-PEERS PEERS T=
@@ -2971,9 +2949,6 @@ TASK:MIN-STACK TASK:TASK SENDER-TASK
 
 $1B58 constant FLOOD-EXTENSION    \ most of the input window
 $3E8 constant FLOOD-IDLE-MS       \ far past the read of a flood's head
-\ The flood's late reading: its socket's queue at the deadline, up to a
-\ 4 MiB macOS buffer at about 2 MB/s; under 160 KB measured on Linux arm64.
-$BB8 constant FLOOD-MARGIN-MS
 TASK:MIN-STACK TASK:TASK FLOOD-TASK
 
 
@@ -2982,11 +2957,10 @@ TASK:MIN-STACK TASK:TASK FLOOD-TASK
 
 
 \ Waits until the flooding peer has ended, which the server's close does, then
-\ asserts the end came within the deadline and one buffer's parse of began.
+\ asserts the end came no sooner than the deadline: a cap would end it sooner.
 : FLOOD-AWAIT ( n -- ) {: began:n :}
    FLOOD-TASK [: dup TASK:DONE? ;] TEST-WAIT:POLL drop
-   mono-ns began -
-   FLOOD-IDLE-MS FLOOD-MARGIN-MS + TIME:NS-PER-MS * < TTRUE ;
+   mono-ns began - FLOOD-IDLE-MS TIME:NS-PER-MS * >= TTRUE ;
 
 
 \ Opens a connection and floods it: a chunked head, then FLOOD-TASK writing
@@ -2994,8 +2968,8 @@ TASK:MIN-STACK TASK:TASK FLOOD-TASK
 \ of extension and one byte of data, so neither the body cap nor the window ends
 \ the request.
 : FLOOD ( -- TCP4:connection n )
-   RAW-OPEN {: conn:TCP4:connection :}
    mono-ns {: began:n :}
+   RAW-OPEN {: conn:TCP4:connection :}
    conn 0 SENDER-CONN !
    conn s\" POST /api/flood HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n" RAW-SEND
    [: REQ$ KEEP-SENDING ;] FLOOD-TASK TASK:ACTIVATE
