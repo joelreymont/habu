@@ -53,12 +53,21 @@ variable ERR-U
    REJECTION:BUFFER-OFF
    SRC$ evaluate-closed ;
 
-: CHILD ( -- )
-   [: CHILD-FDS EVAL ;] ERROR:CHILD-TOP ;
+\ The child leads a process group of its own, as a spawned one does, so a kill
+\ of its tree reaches what it forked and left. Both sides set it: the child
+\ before it forks anything, the parent before it can kill the tree.
+: LEAD ( -- )
+   0 0 setpgid 0 < if E-PROC-SPAWN throw then ;
 
+: CHILD ( -- )
+   [: LEAD CHILD-FDS EVAL ;] ERROR:CHILD-TOP ;
+
+\ The parent's setpgid fails only after the child's LEAD, once it has exec'd
+\ or made a session of its own, so its answer is not read.
 : SPAWN ( -- )
    [: PROC-FORK:RAW dup PID>N 0= if CHILD then ;]
-   PROCESS:CAPTURE-ADOPT-SPAWN ;
+   PROCESS:CAPTURE-ADOPT-SPAWN
+   PROCESS:PID @ dup setpgid drop ;
 
 \ The capture's sinks: room for n bytes of stdout or stderr, the bytes captured
 \ so far kept.
