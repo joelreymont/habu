@@ -1733,25 +1733,23 @@ $0 constant RM.UEND
 $8 constant RM.NEND
 $10 constant RM.CTN
 $18 constant RM.CTU
-$20 constant RM.LIN
-$28 constant RM.VRECN
-$30 constant RM.VRECF
-$38 constant RM.VRECND
-$40 constant RM.VNARGN
-$48 constant RM.VRECU
-$50 constant RM.VDEFN
-$58 constant RM.VPRSN
-$60 constant RM.PDECL-END                  \ the kept parses declarations' end
-$68 constant RM.DFEREND
-$70 constant RM.SIMMN                      \ the source-immediate table's size
-$78 constant RM-REC
+$20 constant RM.VRECN
+$28 constant RM.VRECF
+$30 constant RM.VRECND
+$38 constant RM.VNARGN
+$40 constant RM.VRECU
+$48 constant RM.VDEFN
+$50 constant RM.VPRSN
+$58 constant RM.PDECL-END                  \ the kept parses declarations' end
+$60 constant RM.DFEREND
+$68 constant RM.SIMMN                      \ the source-immediate table's size
+$70 constant RM-REC
 
 : STORE-MARK ( ^n -- ) {: r:^ :}
    UEND @ r RM.UEND + !
    NORET-END @ r RM.NEND + !
    CTN @ r RM.CTN + !
    CT-STR-U @ r RM.CTU + !
-   LIN-NDECL @ r RM.LIN + !
    VREC-N @ r RM.VRECN + !
    VREC-FIELD-N @ r RM.VRECF + !
    VREC-NODE-N @ r RM.VRECND + !
@@ -1768,7 +1766,6 @@ $78 constant RM-REC
    r RM.UEND + @ CHECKER-RETRACT-RECORDS
    r RM.NEND + @ NORET-RESTORE-END
    r RM.CTN + @ r RM.CTU + @ CT-REWIND
-   r RM.LIN + @ LIN-NDECL !
    r RM.VRECN + @ r RM.VRECF + @ r RM.VRECND + @ r RM.VNARGN + @ r RM.VRECU + @
    VREC-REWIND
    r RM.VDEFN + @ VERIFY-DEFINER-N !

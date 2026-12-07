@@ -90,7 +90,7 @@ $20000 constant BOUND-SEEDED
 \ it when the buffer rolls back; both ( ^u8 -- ).
 $1A0 constant CUT-OFF
 $1A8 constant MARK-OFF
-$C0 constant OWNER-MARK-SIZE
+$B8 constant OWNER-MARK-SIZE
 \ The held facts count ( -- n ), read as an evaluated buffer begins and when it
 \ rolls back.
 $1B0 constant HELD-END-OFF

@@ -74,9 +74,7 @@
 \ after the definition's final unify, and pins the token that copied, dropped
 \ or moved it. A var still open at the definition's end is published with
 \ NLINEAR and the taint's reason, so a caller that binds it linear is rejected
-\ at the call. The discipline runs once a DEFLINEAR type is declared, and also
-\ while a type entry may be unread, since a body checked before the read would
-\ escape it.
+\ at the call.
 \
 \ Rigid identities: a host allocation is stamped by fresh, rigid, never-reused
 \ identities that ^T and type vars cannot express: its REGION (which
@@ -1595,13 +1593,9 @@ PTR-VARIABLE FAIL-REC-P   variable FAIL-REC-CAP   variable FAIL-N
    old id 3 TRAIL-LINK  why id NLINEAR! ;
 
 \ --- linear/affine kind discipline ---------------------------------------------
-variable LIN-NDECL   0 LIN-NDECL !     \ count of declared DEFLINEAR types (in scope)
-
 \ Set while the program's types wordlist may hold an entry the family registry or
 \ the type table lacks: a program starts with its entries unread.
 variable ENTRIES-PENDING   -1 ENTRIES-PENDING !
-
-: LIN-ANY? ( -- bool ) LIN-NDECL @ 0 <> ENTRIES-PENDING @ 0 <> or ;
 
 \ Taint entries, reset by NEW: a var copied, dropped, bound to a local or moved
 \ through memory while polymorphic, its token and its reason; only a committed
@@ -3222,7 +3216,6 @@ CT-ENTRY-P CT-CAP-V CELL CTN STORE+
 CT-FILE-P CT-CAP-V CELL CTN STORE+
 CT-SEAL-P CT-CAP-V CELL CTN STORE+
 CT-STR-P CT-STR-CAP-V 1 CT-STR-U STORE+
-LIN-NDECL 0 CELL-ENTRY+
 ENTRIES-PENDING 0 CELL-ENTRY+
 
 : CT-CLASS@ ( n -- n )
@@ -3351,8 +3344,7 @@ package CHECK
 : CT-LINEAR-SET ( str str -- ) {: s:str ps:str :}
    CTN @ {: code:n :}
    s code CT-LINEAR 64 CS-NONE CT-SET
-   ps code CT-PKG!
-   LIN-NDECL @ 1 + LIN-NDECL ! ;   \ un-gate the linear kind discipline
+   ps code CT-PKG! ;
 
 private
 \ ndict@ at the open: records from here on are the build's, their facts in its space.
@@ -6688,14 +6680,12 @@ variable QDEPTH
    REPEAT drop RES-FALSE ;
 
 : LIN-TAINT-SCAN ( -- )
-   LIN-ANY? 0= IF exit THEN
    OK @ 0= IF exit THEN
    LIN-TAINT-HIT? IF 0 OK ! THEN ;
 
 \ Restricts each tainted variable, or those of the term it resolved to, to types
 \ holding no linear value, so the published effect rejects a linear caller.
 : LIN-TAINT-RAISE ( -- )
-   LIN-ANY? 0= IF exit THEN
    OK @ 0= IF exit THEN
    0 BEGIN dup LTNT-N @ < WHILE
       dup LTNT-ENTRY {: e:^n :}
@@ -7463,7 +7453,6 @@ $10 constant LOST-INIT
 \ Taints cell t, copied, dropped or moved through memory at the token, with
 \ reason why: t itself when a var, else each var an open width of t reads.
 : LIN-TAINT-CELL ( n n -- ) {: t:n why:n :}
-   LIN-ANY? 0= IF EXIT THEN
    OK @ 0= IF EXIT THEN
    t T-RES {: r:n :}
    TOK-SPELL-A @ TOK-SPELL-U @ >str {: tok:str :}
@@ -14460,7 +14449,6 @@ PTR-VARIABLE LVM-IN-P   PTR-VARIABLE LVM-OUT-P   variable LVM-CAP
 
 : LIN-EFF-PASS ( ^u8 -- )
    {: h:^ :}
-   LIN-ANY? 0= IF exit THEN
    OK @ 0= IF exit THEN
    h ER.SYM @ CTOR-SYM?-XT IF exit THEN
    h E-TVN@ {: tvn:n :}
@@ -22378,7 +22366,6 @@ variable XG-N   variable XG-TN   variable XG-ROW
    REPEAT drop ;
 
 : XG-TAINT-SEQ ( str -- ) {: s:str :}
-   LIN-ANY? 0= IF EXIT THEN
    0 BEGIN dup XG-N @ < WHILE
       dup s XG-SEQ-COUNT dup 1 <> IF
          0= IF MD-LINEAR-TAINT-DROP ELSE MD-LINEAR-TAINT THEN
@@ -22765,7 +22752,6 @@ EXPORT CHECKER-TAPE:K-LOCAL-DECL
 : LIN-LOCAL-REJECT ( -- )  0 OK !  -1 FAILSET !  -1 LINLOCBAD ! ;
 
 : LIN-LOCAL-BIND-CHECK ( -- )
-   LIN-ANY? 0= IF exit THEN
    LGRP @ BEGIN dup #LOC @ < WHILE
      dup cells LOCTV + @ LIN-CON? IF LIN-LOCAL-REJECT THEN
      1 + REPEAT drop ;
@@ -22774,7 +22760,6 @@ EXPORT CHECKER-TAPE:K-LOCAL-DECL
 \ con escapes the bind-time check. Taint each such reference's var like a stack
 \ copy; LIN-TAINT-SCAN then rejects it once the var binds linear.
 : LIN-LOCAL-REF-TAINT ( n -- )
-   LIN-ANY? 0= IF drop exit THEN
    T-RES dup TAG T-VAR = IF
       PAY TOK-SPELL-A @ TOK-SPELL-U @ >str MD-LINEAR-TAINT-LOCAL LIN-TAINT
    ELSE drop THEN ;

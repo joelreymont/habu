@@ -528,6 +528,39 @@ variable PROG-U
    PROC-ARGV-ENV-RESET
    IMAGE$ RUN ;
 
+\ Builds a source under ROOT as a Wasm module, whose build declares no linear type
+\ before the program's own.
+: WASM-BUILD ( str -- ) {: src:str :}
+   ROOT-BUF ROOT-U @ >str s" wasm-objs" OBJ-BUF FS:JOIN-PATH OBJ-U !
+   ROOT-BUF ROOT-U @ >str s" lw.wasm" IMAGE-BUF FS:JOIN-PATH IMAGE-U !
+   src AT-ROOT
+   0 PROG-U !
+   PROC-ARGV-ENV-RESET
+   s" --load" PROC-ARGV+  s" tools/hb-build.f" PROC-ARGV+  s" --" PROC-ARGV+
+   s" --target" PROC-ARGV+  s" wasm" PROC-ARGV+
+   PATH$ PROC-ARGV+  s" -o" PROC-ARGV+  IMAGE$ PROC-ARGV+
+   s" HABU_OUT" OBJ$ PROC-ENV+
+   ENGINE-CANDIDATE:PATH$ RUN ;
+
+\ A generic word with the body, checked before the program declares a linear
+\ type, then called on two values of it. The structure's declaration reads the
+\ type entries a build left pending.
+: LATE-SOURCE ( str str -- ) {: body:str name:str :}
+   0 PROG-U !
+   S\" STRUCTURE lw-first FIELD x n ;STRUCTURE\n" PROG+
+   s" : G ( a a -- a a ) " PROG+  body PROG+
+   S\"  ;\nDEFLINEAR late-lin\n" PROG+
+   S\" : W ( late-lin late-lin -- late-lin late-lin ) G ;\n: MAIN ( -- ) ;\n" PROG+
+   name WRITE-PROG ;
+
+\ A view copied while it is wrapped in an option, in a program that declares no
+\ linear type.
+: VIEW-SOURCE ( -- )
+   0 PROG-U !
+   S\" defer UO ( option<mut-view<p,q,b,u8>> -- )\n" PROG+
+   S\" : W OPTION:SOME dup UO UO ;\n: MAIN ( -- ) ;\n" PROG+
+   s" lw-view.f" WRITE-PROG ;
+
 \ The tail a walk of OBJ$ looks for, the last path ending with it and how many paths do.
 create TAIL-BUF PATH-CAP allot  variable TAIL-U
 create FOUND-BUF PATH-CAP allot  variable FOUND-U  variable FOUND-N
@@ -639,6 +672,21 @@ SLOTS TYPED-BUFFER KEPT-NS n
    RC @ T=
    ERR$ s" error[E-BAD-DECLARATION]: `DEFLINEAR LB:tok`" STR:CONTAINS? TTRUE
    s" and the second build links the file's first load" 0 LINKED
+   s" a build with no linear type declared yet rejects a local that turns out linear" T-LABEL
+   s" {: x y :} x x" s" lw-local.f" LATE-SOURCE
+   s" lw-local.f" WASM-BUILD
+   RC @ 70 T=
+   ERR$ s" error[E-LINEAR-LOCAL]" STR:CONTAINS? TTRUE
+   s" and a drop that turns out linear" T-LABEL
+   s" drop dup" s" lw-drop.f" LATE-SOURCE
+   s" lw-drop.f" WASM-BUILD
+   RC @ 70 T=
+   ERR$ s" error[E-LINEAR-DROP]" STR:CONTAINS? TTRUE
+   s" and a copy of a mutable view" T-LABEL
+   VIEW-SOURCE
+   s" lw-view.f" WASM-BUILD
+   RC @ 70 T=
+   ERR$ s" error[E-LINEAR-COPY]" STR:CONTAINS? TTRUE
    FS:CLEANUP-RUN ;
 
 MAIN
