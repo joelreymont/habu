@@ -132,6 +132,99 @@ variable FILL-CALLS
    RAW size >str s" ZIP-REMOVED-PREVIEW-PAYLOAD-9C52E6" STR:CONTAINS? TFALSE
    RAW size >str s" kept member bytes" STR:CONTAINS? TFALSE ;
 
+: PREVIEW$ ( -- str ) s" ZIP-REMOVED-PREVIEW-PAYLOAD-9C52E6" ;
+: ADDED$ ( -- str ) s" ZIP-ADDED-MEMBER-BYTES-41D7" ;
+: ACCENT$ ( -- str ) S\" n\xC3\xA9.txt" ;
+: EMPTY$ ( -- str ) RAW 0 >str ;
+
+\ The records COMMIT makes for ACCENT$ holding ADDED$ after DEFLATED$'s members.
+: ADDED-LOCAL$ ( -- str )
+   S\" PK\x03\x04\x14\x00\x00\x08\x00\x00\x00\x00!\x00\x94\x1D_\xA4\x1B\x00\x00\x00\x1B\x00\x00\x00\x07\x00\x00\x00n\xC3\xA9.txtZIP-ADDED-MEMBER-BYTES-41D7" ;
+: ADDED-CENTRAL$ ( -- str )
+   S\" PK\x01\x02\x14\x03\x14\x00\x00\x08\x00\x00\x00\x00!\x00\x94\x1D_\xA4\x1B\x00\x00\x00\x1B\x00\x00\x00\x07\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\xA4\x81\x88\x00\x00\x00n\xC3\xA9.txt" ;
+
+\ DEFLATED$'s two local records end at $88, where its $6F bytes of central
+\ records start.
+: DEFLATED-LOCALS$ ( -- str ) DEFLATED$ STR:DATA $88 >str ;
+: DEFLATED-CENTRALS$ ( -- str ) DEFLATED$ STR:DATA $88 + $6F >str ;
+
+: RAW-AT ( n str -- ) {: off:n want:str :}
+   RAW off + want STR:LEN >str want T$= ;
+
+: MEMBER= ( ZIP:archive n str str -- )
+   {: archive:ZIP:archive idx:n name:str data:str :}
+   archive idx ZIP:ENTRY {: entry:ZIP:entry :}
+   archive entry ZIP:NAME$ name T$=
+   archive entry ZIP:READ data T$= ;
+
+: ADD-DEFLATED ( -- )
+   ARCHIVE$ DEFLATED$ FS:WRITE-ALL
+   ARCHIVE$ ZIP:EDIT {: archive:ZIP:archive :}
+   archive ACCENT$ ADDED$ ZIP:ADD
+   archive ZIP:COUNT 2 T=
+   archive ZIP:COMMIT
+   ARCHIVE$ RAW RAW-CAP FS:READ-ALL drop
+   0 DEFLATED-LOCALS$ RAW-AT
+   $88 ADDED-LOCAL$ RAW-AT
+   $88 ADDED-LOCAL$ STR:LEN + {: directory:n :}
+   directory DEFLATED-CENTRALS$ RAW-AT
+   directory $6F + ADDED-CENTRAL$ RAW-AT
+   ARCHIVE$ ZIP:OPEN {: result:ZIP:archive :}
+   result ZIP:COUNT 3 T=
+   result 0 s" keep.txt" KEPT$ MEMBER=
+   result 1 s" preview.bin" PREVIEW$ MEMBER=
+   result 2 ACCENT$ ADDED$ MEMBER=
+   result ZIP:CLOSE ;
+
+: ADD-TWO ( -- )
+   ARCHIVE$ STORED$ FS:WRITE-ALL
+   ARCHIVE$ ZIP:EDIT {: archive:ZIP:archive :}
+   archive s" z-first.txt" ADDED$ ZIP:ADD
+   archive s" a-empty.bin" EMPTY$ ZIP:ADD
+   archive ZIP:COMMIT
+   ARCHIVE$ ZIP:OPEN {: result:ZIP:archive :}
+   result ZIP:COUNT 4 T=
+   result 0 s" keep.txt" KEPT$ MEMBER=
+   result 2 s" z-first.txt" ADDED$ MEMBER=
+   result 3 s" a-empty.bin" EMPTY$ MEMBER=
+   result ZIP:CLOSE ;
+
+: ADD-REFUSED ( ZIP:archive str -- ) {: archive:ZIP:archive name:str :}
+   [: archive name ADDED$ ZIP:ADD ;] ZIP:E-ENTRY TTHROWSQ ;
+
+: ADD-CHANGED ( -- )
+   ARCHIVE$ STORED$ FS:WRITE-ALL
+   ARCHIVE$ ZIP:EDIT {: archive:ZIP:archive :}
+   archive archive 0 ZIP:ENTRY s" replaced keep" ZIP:REPLACE
+   archive s" keep.txt" ADD-REFUSED
+   archive s" preview.bin" ADD-REFUSED
+   archive archive 1 ZIP:ENTRY ZIP:REMOVE
+   archive s" preview.bin" s" new preview" ZIP:ADD
+   archive s" preview.bin" ADD-REFUSED
+   archive EMPTY$ ADD-REFUSED
+   archive S\" \xFF.txt" ADD-REFUSED
+   archive s" /extra.bin" ADD-REFUSED
+   archive s" extra.bin" ADDED$ ZIP:ADD
+   archive ZIP:COMMIT
+   ARCHIVE$ RAW RAW-CAP FS:READ-ALL {: size:n :}
+   RAW size >str PREVIEW$ STR:CONTAINS? TFALSE
+   ARCHIVE$ ZIP:OPEN {: result:ZIP:archive :}
+   result ZIP:COUNT 3 T=
+   result 0 s" keep.txt" s" replaced keep" MEMBER=
+   result 1 s" preview.bin" s" new preview" MEMBER=
+   result 2 s" extra.bin" ADDED$ MEMBER=
+   result ZIP:CLOSE ;
+
+: ADD-READONLY-AND-DISCARD ( -- )
+   ARCHIVE$ STORED$ FS:WRITE-ALL
+   ARCHIVE$ ZIP:OPEN {: archive:ZIP:archive :}
+   [: archive s" extra.bin" ADDED$ ZIP:ADD ;] ZIP:E-READONLY TTHROWSQ
+   archive ZIP:CLOSE
+   ARCHIVE$ ZIP:EDIT {: edit:ZIP:archive :}
+   edit s" extra.bin" ADDED$ ZIP:ADD edit ZIP:CLOSE
+   ARCHIVE$ RAW RAW-CAP FS:READ-ALL {: size:n :}
+   RAW size >str STORED$ T$= ;
+
 
 public
 : RUN ( -- )
@@ -148,6 +241,14 @@ public
    FAILED-INSTALL
    s" removing every member builds a valid empty archive" T-LABEL
    REMOVE-ALL
+   s" added member follows untouched deflated records" T-LABEL
+   ADD-DEFLATED
+   s" members commit in the order added, an empty one too" T-LABEL
+   ADD-TWO
+   s" addition beside a replacement and a removal" T-LABEL
+   ADD-CHANGED
+   s" readonly and discarded addition preserve source" T-LABEL
+   ADD-READONLY-AND-DISCARD
    FS:CLEANUP-RUN T-REPORT ;
 ;package
 

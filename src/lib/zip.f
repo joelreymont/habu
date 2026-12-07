@@ -1,5 +1,5 @@
-\ zip.f - indexed ZIP reading and byte-preserving replacement; ZLIB inflates a
-\ deflated member. Every word checks that the archive
+\ zip.f - indexed ZIP reading and byte-preserving replacement, removal and
+\ addition; ZLIB inflates a deflated member. Every word checks the archive
 \ is live (ZIP:E-HANDLE) and the entry its own (ZIP:E-ENTRY). No error quotes a
 \ member. ZIP:E-OPEN, E-READ and E-SIZE reject the archive's bytes, and E-SIZE
 \ a caller's length too; E-LOCKED (encrypted) and E-METHOD (neither stored nor
@@ -244,8 +244,7 @@ create CP852-HIGH
    node name STR:LEN 1 max CHUNK-RESERVE {: dst:^ :}
    name STR:DATA dst name STR:LEN BYTE-COPY dst name STR:LEN >str ;
 
-\ Bit 11 is APPNOTE 4.4.4's; OPEN checked a flagged name and a matching
-\ Unicode Path name as UTF-8.
+\ OPEN checked a flagged name and a matching Unicode Path name as UTF-8.
 : NAME-DECODE ( ^n n code-page -- str )
    {: node:^ idx:n page:code-page :}
    node idx MEMBER-AT {: member:^ :}
@@ -282,6 +281,30 @@ create CP852-HIGH
    {: node:^ idx:n page:code-page :}
    node idx page NAME-DECODE
    node node idx MEMBER-AT CENTRAL-PTR DOS-HOST? if SLASHES then ;
+
+: HELD? ( ^n str -- bool ) {: node:^ name:str :}
+   node MEMBER-COUNT @ 0 ?do
+      node i MEMBER-AT REMOVED? 0= if
+         node i ZIP-CODE--PAGE:CP437 NAME-COPY name STR:=
+         if true unloop exit then
+      then
+   loop false ;
+
+: STAGED? ( ^n str -- bool ) {: node:^ name:str :}
+   node ADDED @ begin dup NULL? 0= while
+      dup ADDED-NAME name STR:= if drop true exit then
+      ADDED-LINK @
+   repeat drop false ;
+
+\ OPEN rejects a flagged name that is not UTF-8, and APPNOTE 4.4.17.1 bars a
+\ leading slash.
+: NAME-CHECK ( ^n str -- ) {: node:^ name:str :}
+   name STR:LEN U16-MAX > if E-SIZE throw then
+   name STR:LEN 0= if E-ENTRY throw then
+   name STR:DATA c@ [char] / = if E-ENTRY throw then
+   name UTF8:VALID? 0= if E-ENTRY throw then
+   node name HELD? if E-ENTRY throw then
+   node name STAGED? if E-ENTRY throw then ;
 
 : MEMBER-SIZE ( ^n n -- n ) MEMBER-AT PLAIN-SIZE @ ;
 
@@ -480,6 +503,19 @@ $7FFFFFFF constant PIECE-MAX
    copy STR:DATA member REPLACEMENT ! copy STR:LEN member REPLACE-LEN !
    copy CRC32 member REPLACE-CRC ! 1 node DIRTY ! ;
 
+: ADDED-TAIL ( ^n -- ^^n )
+   ADDED begin dup @ NULL? 0= while @ ADDED-LINK repeat ;
+
+: ADD-COPY ( ^n str str -- ) {: node:^ name:str data:str :}
+   node WRITABLE node name NAME-CHECK
+   node ADDED-CELLS cells CHUNK-RESERVE CELL-VIEW {: added:^ :}
+   node name BYTES-COPY {: kept:str :}
+   kept STR:DATA added ADDED-NAME-PTR ! kept STR:LEN added ADDED-NAME-LEN !
+   node data COPY-IN {: copy:str :}
+   copy STR:DATA added REPLACEMENT ! copy STR:LEN added REPLACE-LEN !
+   copy CRC32 added REPLACE-CRC ! NULL-PTR added ADDED-LINK !
+   added node ADDED-TAIL ! 1 node DIRTY ! ;
+
 : FILL-BUFFER ( a str [ a SPAN:span<u8> -- ] -- a str [ a SPAN:span<u8> -- ] )
    {: ctx buf:str fill :}
    ctx buf STR:DATA buf STR:LEN SPAN:MAKE fill execute
@@ -582,14 +618,19 @@ public
    1 node idx MEMBER-AT REMOVED !
    1 node DIRTY ! ;
 
+\ Copies name and bytes at once; the opened view gains no entry. ZIP:E-ENTRY for
+\ a name empty, not UTF-8, staged, starting with / or a kept member's NAME$.
+: ADD ( archive str str -- ) {: archive:archive name:str data:str :}
+   archive ARCHIVE-NODE name data ADD-COPY ;
+
 \ Hands the callback an archive-owned span of exactly the length asked.
 : REPLACE-WITH ( archive entry n a [ a SPAN:span<u8> -- ] -- )
    {: archive:archive entry:entry len:n ctx fill :}
    archive ARCHIVE-NODE {: node:^ :}
    node node entry ENTRY-INDEX len ctx fill REPLACE-FILL ;
 
-\ Replaces path with a compact archive: mode and untouched local records kept,
-\ replacements STORE. Success retires it; ZIP:E-COMMIT and E-FS-SYNC do not.
+\ Replaces path, compact: mode and untouched local records kept, the rest STORE,
+\ ADD's last. Success retires it; ZIP:E-COMMIT and E-FS-SYNC do not.
 : COMMIT ( archive -- )
    ARCHIVE-NODE dup COMMIT-RAW DISCARD-NODE ;
 

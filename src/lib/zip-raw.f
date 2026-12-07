@@ -61,6 +61,14 @@ $14 constant LOCATOR-BYTES
 : REMOVED? ( ^n -- bool ) REMOVED @ 0<> ;
 : MEMBER-DISK ( ^n -- ^n ) 13 cells + ;
 
+\ A member ADD staged: a member's cells, only the replacement's and NEW-LOCAL in
+\ use, then the next one staged and its name.
+MEMBER-CELLS 3 + constant ADDED-CELLS
+: ADDED-LINK ( ^n -- ^^n ) MEMBER-CELLS ptr-field ;
+: ADDED-NAME-PTR ( ^n -- ^^u8 ) MEMBER-CELLS 1+ ptr-field ;
+: ADDED-NAME-LEN ( ^n -- ^n ) MEMBER-CELLS 2 + cells + ;
+: ADDED-NAME ( ^n -- str ) dup ADDED-NAME-PTR @ swap ADDED-NAME-LEN @ >str ;
+
 : SAFE+ ( n n -- n ) + dup SIZE-CHECK ;
 : SAFE* ( n n -- n ) {: left:n right:n :}
    left SIZE-CHECK right SIZE-CHECK
@@ -474,14 +482,16 @@ $7075 constant UNICODE-PATH-TAG
 : EMIT-WIDE-SIZES ( ^n ^n -- ) {: node:^ member:^ :}
    node member OUTPUT-SIZE EMIT-U64
    node member OUTPUT-COMPRESSED EMIT-U64 ;
+\ A local record's ZIP64 field (APPNOTE 4.5.3), which holds both sizes.
+: LOCAL-WIDE ( ^n ^n -- ) {: node:^ member:^ :}
+   member SIZE64? 0= if exit then
+   node 1 EMIT-U16 node $10 EMIT-U16 node member EMIT-WIDE-SIZES ;
 : LOCAL-EXTRAS ( ^n ^n ^u8 -- ) {: node:^ member:^ data:^ :}
    data $1C + U16@ {: extra-len:n :}
    node node member LOCAL-OFF @ LOCAL-BYTES + data $1A + U16@ +
       extra-len RAW-SPAN
    extra-len >str EMIT-EXTRAS
-   member SIZE64? if
-      node 1 EMIT-U16 node $10 EMIT-U16 node member EMIT-WIDE-SIZES
-   then ;
+   node member LOCAL-WIDE ;
 
 : PATCH-CONTENT ( ^n ^u8 n -- ) {: member:^ data:^ delta:n :}
    data 6 delta + + U16@ $800 and data 6 delta + + U16!
@@ -489,6 +499,8 @@ $7075 constant UNICODE-PATH-TAG
    member REPLACE-CRC @ data $E delta + + U32!
    member REPLACE-LEN @ U32-MAX min data $12 delta + + U32!
    member REPLACE-LEN @ U32-MAX min data $16 delta + + U32! ;
+
+: WIDE-VERSION ( bool -- n ) if $2D else $14 then ;
 
 : WRITE-LOCAL ( ^n ^n -- ) {: node:^ member:^ :}
    node OUT-LEN @ node ZIP-BASE @ - dup SIZE-CHECK member NEW-LOCAL !
@@ -504,18 +516,22 @@ $7075 constant UNICODE-PATH-TAG
    node start LOCAL-BYTES OUT-AT {: header:^ :}
    node OUT-LEN @ extras - dup U16-MAX > if E-SIZE throw then header $1C + U16!
    member header 0 PATCH-CONTENT
-   member SIZE64? if $2D else $14 then header 4 + U16!
+   member SIZE64? WIDE-VERSION header 4 + U16!
    node start LOCAL-BYTES PATCH-FLUSH
    node member REPLACEMENT @ member REPLACE-LEN @ >str EMIT-BYTES ;
 
-: CENTRAL-EXTRAS ( ^n ^n -- ) {: node:^ member:^ :}
-   node node member EXTRA-SPAN EMIT-EXTRAS
+\ The bytes of a central record's ZIP64 field: none, or its tag and length,
+\ then the sizes and the offset the record's own fields cannot hold.
+: WIDE-BYTES ( ^n -- n ) {: member:^ :}
+   member CENTRAL64? 0= if 0 exit then
+   member SIZE64? if $14 else 4 then member OFFSET64? if 8 + then ;
+: CENTRAL-WIDE ( ^n ^n -- ) {: node:^ member:^ :}
    member CENTRAL64? 0= if exit then
-   node 1 EMIT-U16
-   member SIZE64? if $10 else 0 then
-   member OFFSET64? if 8 + then node swap EMIT-U16
+   node 1 EMIT-U16 node member WIDE-BYTES 4 - EMIT-U16
    member SIZE64? if node member EMIT-WIDE-SIZES then
    member OFFSET64? if node member NEW-LOCAL @ EMIT-U64 then ;
+: CENTRAL-EXTRAS ( ^n ^n -- ) {: node:^ member:^ :}
+   node node member EXTRA-SPAN EMIT-EXTRAS node member CENTRAL-WIDE ;
 
 : PATCH-CENTRAL ( ^n ^n n n -- ) {: node:^ member:^ start:n extras:n :}
    node start CENTRAL-BYTES OUT-AT {: header:^ :}
@@ -592,22 +608,82 @@ $7075 constant UNICODE-PATH-TAG
       node member PROMOTE-CENTRAL
    else node member COPY-CENTRAL then ;
 
+: ASCII? ( str -- bool ) {: name:str :}
+   name STR:LEN 0 ?do
+      name STR:DATA i + c@ $80 >= if false unloop exit then
+   loop true ;
+
+\ Flag bit 11 (APPNOTE 4.4.4) declares a name UTF-8.
+: NAME-FLAGS ( ^n -- n ) ADDED-NAME ASCII? if 0 else $800 then ;
+
+\ 1980-01-01, the first DOS date.
+$21 constant FIRST-DATE
+
+\ What an added member's two records share, from the flags to the name's length:
+\ STORE, and a fixed time, so that equal changes commit equal bytes.
+: ADDED-FIELDS ( ^n ^u8 -- ) {: added:^ at:^ :}
+   added NAME-FLAGS at U16! 0 at 2 + U16!
+   0 at 4 + U16! FIRST-DATE at 6 + U16!
+   added REPLACE-CRC @ at 8 + U32!
+   added REPLACE-LEN @ U32-MAX min dup at $C + U32! at $10 + U32!
+   added ADDED-NAME-LEN @ at $14 + U16! ;
+
+: ADDED-LOCAL ( ^n ^n -- ) {: node:^ added:^ :}
+   node OUT-LEN @ node ZIP-BASE @ - dup SIZE-CHECK added NEW-LOCAL !
+   LOCAL-SIG PATCH U32!
+   added SIZE64? WIDE-VERSION PATCH 4 + U16!
+   added PATCH 6 + ADDED-FIELDS
+   added SIZE64? if $14 else 0 then PATCH $1C + U16!
+   node PATCH LOCAL-BYTES >str EMIT-BYTES
+   node added ADDED-NAME EMIT-BYTES node added LOCAL-WIDE
+   node added REPLACEMENT @ added REPLACE-LEN @ >str EMIT-BYTES ;
+
+\ APPNOTE 4.4.2's host 3, whose external attributes hold the mode in their high
+\ 16 bits: a regular file, 0644.
+3 constant HOST-UNIX
+$81A40000 constant FILE-ATTRIBUTES
+
+: ADDED-CENTRAL ( ^n ^n -- ) {: node:^ added:^ :}
+   CENTRAL-SIG PATCH U32!
+   added CENTRAL64? WIDE-VERSION {: version:n :}
+   version HOST-UNIX 8 lshift or PATCH 4 + U16!
+   version PATCH 6 + U16!
+   added PATCH 8 + ADDED-FIELDS
+   added WIDE-BYTES PATCH $1E + U16!
+   0 PATCH $20 + U16! 0 PATCH $22 + U16! 0 PATCH $24 + U16!
+   FILE-ATTRIBUTES PATCH $26 + U32!
+   added NEW-LOCAL @ U32-MAX min PATCH $2A + U32!
+   node PATCH CENTRAL-BYTES >str EMIT-BYTES
+   node added ADDED-NAME EMIT-BYTES node added CENTRAL-WIDE ;
+
+: EACH-ADDED ( ^n [ ^n ^n -- ] -- ) {: node:^ emit :}
+   node ADDED @ begin dup NULL? 0= while
+      node over emit execute ADDED-LINK @
+   repeat drop ;
+
+: ADDED-COUNT ( ^n -- n )
+   0 swap ADDED @ begin dup NULL? 0= while
+      swap 1+ swap ADDED-LINK @
+   repeat drop ;
+
 : WRITE-MEMBERS ( ^n -- ) {: node:^ :}
    node 0 node PREFIX-SIZE @ EMIT-RAW
    node MEMBER-COUNT @ 0 ?do
       node i MEMBER-AT {: member:^ :}
       member REMOVED? 0= if node member WRITE-LOCAL then
    loop
+   node [: ADDED-LOCAL ;] EACH-ADDED
    node OUT-LEN @ node OUT-DIRECTORY !
    node MEMBER-COUNT @ 0 ?do
       node i MEMBER-AT {: member:^ :}
       member REMOVED? 0= if node member WRITE-CENTRAL then
    loop
+   node [: ADDED-CENTRAL ;] EACH-ADDED
    node node DIRECTORY-TAIL @
    node DIRECTORY-OFF @ node DIRECTORY-SIZE @ + node DIRECTORY-TAIL @ - EMIT-RAW ;
 
 : OUTPUT-COUNT ( ^n -- n ) {: node:^ :}
-   0 node MEMBER-COUNT @ 0 ?do
+   node ADDED-COUNT node MEMBER-COUNT @ 0 ?do
       node i MEMBER-AT REMOVED? 0= if 1+ then
    loop ;
 

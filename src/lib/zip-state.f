@@ -1,6 +1,6 @@
 \ zip-state.f - checked archive identities and owned storage.
-\ Copies returned by NAME$/READ, and copied replacement inputs, remain owned by
-\ the archive until COMMIT or CLOSE. Failed COMMIT stays live.
+\ Copies returned by NAME$/READ, and copies of what REPLACE and ADD are given,
+\ remain owned by the archive until COMMIT or CLOSE. Failed COMMIT stays live.
 \ Handles are inspectable identities, validated on every operation, not pointers.
 \ STORAGE CLASS. Read scratch is task-local; archive buffers and entries belong
 \ to their handle, an inflater to its input; the identity registry and serial
@@ -22,7 +22,7 @@ using MEM
 
 $7FFFFFFFFFFFFFFF constant MAX-SIZE
 31 constant NODE-CELLS
-NODE-CELLS 3 + constant ARCHIVE-CELLS
+NODE-CELLS 4 + constant ARCHIVE-CELLS
 3 constant ENTRY-CELLS
 $4000 constant CHUNK-BYTES
 3 cells constant CHUNK-HEADER-BYTES
@@ -80,6 +80,8 @@ variable SERIAL
 \ which holds them in order, and how many there are; 0 for one file.
 : PART-STARTS ( ^n -- ^^n ) 32 ptr-field ;
 : PART-COUNT ( ^n -- ^n ) 33 cells + ;
+\ The members ADD staged, in its order, each linked to the next.
+: ADDED ( ^n -- ^^n ) 34 ptr-field ;
 : INDEX ( ^n -- ^n ) 2 cells + ;
 : DATA-PTR ( ^n -- ^^u8 ) 1 ptr-field ;
 : CHUNK-LINK ( ^n -- ^^n ) 0 ptr-field ;
