@@ -21,14 +21,22 @@ EXPORT TFAM:SUMV-PAY-FIELD
 EXPORT TFAM:SUMV-PAY-N
 EXPORT TFAM:SPLIT-NAME
 
-\ RQM: the text cannot say the effect, so REC-SIG does not record it; set where the
-\ text writes `?` and where it meets a type or row no signature spells.
+\ RQM: why the text cannot say the effect, 0 when it can, else the first cause
+\ met (UNSAID); REC-SIG records the effect only at 0.
 variable RQM
 \ RORDINAL: the text names a type variable or a row by its ordinal, which no
 \ source signature spells.
 variable RORDINAL
-\ RROW-UNSAID: the text cannot say a quotation's return clause, for REC-REJECT-WHY.
-variable RROW-UNSAID
+1 constant UNSAID-STALE      \ a cell `catch` may have overwritten
+2 constant UNSAID-RETURN     \ a quotation's return clause
+3 constant UNSAID-SCOPE      \ a live scope
+4 constant UNSAID-HIDDEN     \ a lone hidden family cell
+5 constant UNSAID-DEPTH      \ a value past RBUF's end
+6 constant UNSAID-MARK       \ a `?` in the text
+7 constant UNSAID-KIND       \ a row kind with no tag name
+8 constant UNSAID-INTRINSIC  \ an intrinsic with no name
+9 constant UNSAID-CTL        \ control bits the text cannot keep
+: UNSAID ( n -- ) RQM @ 0= IF RQM ! ELSE drop THEN ;
 
 \ RTAILS -1 (TAIL-CAPTURE, CYCLE-NOTES, NARROWED-NOTES, CHOSEN-NOTES) letters all
 \ quotations' row tails; 1, on a stale pair's side, only its rows; 0 as QTAILS? decides.
@@ -40,7 +48,7 @@ variable RFACTS   0 RFACTS !   \ set while REND-EFFECT writes facts text
 : RFACTS? ( -- bool ) RFACTS @ 0 <> ;
 
 
-: EMIT-UNSAID ( -- ) 1 RQM !  63 EMIT1 ;
+: EMIT-UNSAID ( -- ) UNSAID-MARK UNSAID  63 EMIT1 ;
 PERSISTED-PTR-VARIABLE SEEN-P   NULL-PTR SEEN-P !
 variable SEEN-CAP   0 SEEN-CAP !
 \ Only the assigned prefix needs clearing; allocation initializes every cell
@@ -265,7 +273,7 @@ $7FFFFFFFFFFFFFFF CELL / constant SEEN-MAX-CAP
 \ logical family type.
 : PARAM-HEAD {: t:n :}
    t HIDDEN-PARAM? IF
-      1 RQM !
+      UNSAID-HIDDEN UNSAID
       64 EMIT1
       t FAM-NAME-REND
       46 EMIT1
@@ -327,7 +335,7 @@ variable RBUF-TAIL   \ the tail of the row pushed last
 \ A push past RBUF's end sets RQM: an effect's text that cannot hold every value
 \ is rejected as unsayable, never cut.
 : RBUF+ ( n -- )
-   RBN @ EFFECT-DEPTH-MAX >= IF drop 1 RQM !  RLOST @ 1 + RLOST ! EXIT THEN
+   RBN @ EFFECT-DEPTH-MAX >= IF drop UNSAID-DEPTH UNSAID  RLOST @ 1 + RLOST ! EXIT THEN
    RBN @ cells RBUF + !  RBN @ 1 + RBN ! ;
 
 
@@ -550,12 +558,12 @@ variable RROWS-QB   0 RROWS-QB !   variable RROWS-QN   0 RROWS-QN !
 \ Runs q as a count pass: it writes into TEXT and then gives back the text and
 \ every name and flag it set.
 : LINE-COUNT ( [ -- ] -- ) {: q :}
-   DEST @ TEXT-MARK RQM @ RORDINAL @ RROW-UNSAID @ RATOM-N @
-   {: dst:n at:n part:n utf:n qm:n ord:n unsaid:n atoms:n :}
+   DEST @ TEXT-MARK RQM @ RORDINAL @ RATOM-N @
+   {: dst:n at:n part:n utf:n qm:n ord:n atoms:n :}
    NAMES-MARK
    1 DEST !  1 RLINE !  q execute
    NAMES-BACK
-   dst DEST !  at part utf TEXT-BACK  qm RQM !  ord RORDINAL !  unsaid RROW-UNSAID !
+   dst DEST !  at part utf TEXT-BACK  qm RQM !  ord RORDINAL !
    atoms RATOM-N ! ;
 
 \ Runs q, which writes one line, twice: a count pass, then the write pass.
@@ -657,7 +665,7 @@ PTR-VARIABLE RQUOT-P   variable RQUOT-CAP
 \ admits only `| U -- U` there, so a row holding cells sets RQM.
 : QRET-NAME ( n n -- )
    {: q:n owner:n :}
-   q Q>RIN R-RES TAG S-PUSH = IF 1 RQM !  1 RROW-UNSAID ! EXIT THEN
+   q Q>RIN R-RES TAG S-PUSH = IF UNSAID-RETURN UNSAID EXIT THEN
    q Q>RIN owner RPOS-INDEX {: l:n :}
    q Q>ROUT owner RPOS-INDEX drop
    l 0 < IF EXIT THEN
@@ -684,7 +692,7 @@ PTR-VARIABLE RQUOT-P   variable RQUOT-CAP
       \ `stale<...>` is not a declarable type, so it sets RQM: REC-SIG never
       \ records a row carrying one.
       T-STALE of
-        1 RQM !
+        UNSAID-STALE UNSAID
         s" stale<" RSTR
         r STALE-ROW? IF r LINE-HIT  r RROW-INDEX ROW-NAME
         ELSE r STALE>INNER d 0 RECURSE THEN
@@ -703,7 +711,7 @@ PTR-VARIABLE RQUOT-P   variable RQUOT-CAP
            45 EMIT1 45 EMIT1 32 EMIT1  named IF r Q>DOUT QTAIL THEN
            seen 0= IF r Q>DOUT owner RROW-NAME THEN  r Q>DOUT d 1+ 1 RECURSE
            r QRET? IF
-              RNAMES @ 0 <> IF 1 RQM !  1 RROW-UNSAID ! THEN
+              RNAMES @ 0 <> IF UNSAID-RETURN UNSAID THEN
               124 EMIT1 32 EMIT1  r Q>RIN d 1+ 1 RECURSE
               45 EMIT1 45 EMIT1 32 EMIT1  r Q>ROUT d 1+ 1 RECURSE
            ELSE RNAMES @ 0 <> seen 0= and IF r owner 1 + QRET-NAME THEN THEN
@@ -741,7 +749,7 @@ PTR-VARIABLE RQUOT-P   variable RQUOT-CAP
         ELSE EMIT-UNSAID THEN
       endof
       T-SCOPE of
-        1 RQM !
+        UNSAID-SCOPE UNSAID
         s" <live-scope-" RSTR r PAY RNUM 62 EMIT1
       endof
       T-ATOM of r ATOM-REND endof
@@ -812,7 +820,7 @@ LOCSHOW-INSTALL
 
 : REND-PASS ( n n n n bool -- )
    {: din:n dout:n rin:n rout:n hasr:bool :}
-   0 RQM !  0 RROW-UNSAID !  SEEN-RESET RATOM-RESET 0 NLET !  0 RROW-N !  0 RVISIT !
+   0 RQM !  SEEN-RESET RATOM-RESET 0 NLET !  0 RROW-N !  0 RVISIT !
    din 0 RROW-NAME  din DROW
    hasr IF  s" | " EMIT-STR  rin 1 RROW-NAME  rin DROW  THEN
    45 EMIT1  45 EMIT1
@@ -881,7 +889,7 @@ LOCSHOW-INSTALL
    idx 2 * cells RROW-P @ + @ TVK@ {: kind:n :}
    kind 0 = IF EXIT THEN
    kind KIND>TAG$ {: s:str :}
-   s STR:LEN 0 = IF 1 RQM ! EXIT THEN
+   s STR:LEN 0 = IF UNSAID-KIND UNSAID EXIT THEN
    s idx 2 * 1 + cells RROW-P @ + @ FACT-TAG ;
 
 \ The first quotation whose block part is quotation q's, q when none before it is.
@@ -969,7 +977,7 @@ LOCSHOW-INSTALL
    ctl CTL>INTRINSIC {: id:n :}
    id 0 = IF EXIT THEN
    id INTRINSIC-NAME$ {: s:str :}
-   s STR:LEN 0 = IF 1 RQM ! EXIT THEN
+   s STR:LEN 0 = IF UNSAID-INTRINSIC UNSAID EXIT THEN
    s" intrinsic " EMIT-STR  s EMIT-STR  32 EMIT1 ;
 
 
@@ -978,8 +986,8 @@ LOCSHOW-INSTALL
 : REND-CTL ( n -- str )
    {: ctl:n :}
    1 DEST !
-   ctl XFER-FLAGS  ctl XFER-DMASK  ctl XFER-RMASK  XFER-PACK  ctl <> IF 1 RQM ! THEN
-   ctl CTL-THROW and 0=  ctl XFER-DMASK ctl XFER-RMASK or 0 <>  and IF 1 RQM ! THEN
+   ctl XFER-FLAGS  ctl XFER-DMASK  ctl XFER-RMASK  XFER-PACK  ctl <> IF UNSAID-CTL UNSAID THEN
+   ctl CTL-THROW and 0=  ctl XFER-DMASK ctl XFER-RMASK or 0 <>  and IF UNSAID-CTL UNSAID THEN
    ctl 0 CTL-FLAG-TAG
    ctl CTL-THROWS-TAG
    64 2 ?do
@@ -1034,16 +1042,15 @@ LOCSHOW-INSTALL
 : REND-RECORD-EFFECT ( n -- str ) RECORD-ROWS REND-EFFECT ;
 
 
-\ `creates-effect ` and the facts text of n, a created effect as checker.f
-\ NORET-CREATES@ answers it, appended at TEXT-LEN; 0 appends nothing. RQM stays
-\ set.
+\ `creates-effect ` and the facts text of created effect n, its record offset + 1,
+\ appended at TEXT-LEN; 0 appends nothing. RQM keeps a cause set before it.
 : REND-CREATES ( n -- str )
    {: n:n :}
    n 0= IF 0 DEST !  TEXT TEXT-LEN @ >str EXIT THEN
    RQM @ {: qm:n :}
    1 DEST !  s" creates-effect " EMIT-STR
    n 1 - REND-RECORD
-   qm 0 <> IF 1 RQM ! THEN ;
+   qm 0 <> IF qm RQM ! THEN ;
 
 
 \ `overload `, primitive entry k's effect and its tags, appended at TEXT-LEN;
@@ -2656,7 +2663,7 @@ PTR-VARIABLE DOES-NA   variable DOES-NU
    RQM @ {: qm:n :}  0 RORDINAL !  0 RQM !
    s" , or declare ( " EMIT-STR  DECLARABLE  s"  )" EMIT-STR
    RQM @ RORDINAL @ or 0 <> IF  start TEXT-LEN !  ['] END-LEAVE LINE  THEN
-   qm RQM @ or RQM ! ;
+   qm 0 <> IF qm RQM ! THEN ;
 : END-HELP ( -- ) ['] END-DECLARE LINE ;
 \ The region q of a found `width-in<q,t>` at the cell where expected row e takes
 \ a `width<t>`, and whether found row a holds one.
@@ -3130,22 +3137,32 @@ PTR-VARIABLE HOLDER-FIRST
    ns STR:LEN 0 > IF s" word" REJECTION:NOTE  ns EMIT-STR THEN
    REJECTION:HELP  xs EMIT-STR ;
 
-\ Why REC-SIG left a certified sig-less word unrecorded; the last arm answers
-\ every other RQM cause, a stale or scoped type among them, as an unmodeled tag.
+\ Why REC-SIG left a certified sig-less word unrecorded, by RQM's cause.
 : REC-REJECT-WHY ( -- )
-   RROW-UNSAID @ IF
+   RQM @ UNSAID-RETURN = IF
       s" quotation return-stack clause the effect text cannot say" EMIT-STR EXIT
    THEN
-   s" unmodeled type tag in inferred effect" EMIT-STR ;
+   RQM @ UNSAID-STALE = IF
+      s" a cell `catch` may have overwritten, in inferred effect" EMIT-STR EXIT
+   THEN
+   RQM @ UNSAID-SCOPE = IF
+      s" a live scope's type in inferred effect, which the effect text cannot say" EMIT-STR EXIT
+   THEN
+   RQM @ UNSAID-HIDDEN = IF
+      s" a hidden family cell apart from its family in inferred effect" EMIT-STR EXIT
+   THEN
+   s" a type the effect text cannot say in inferred effect" EMIT-STR ;
 
-\ The fix for REC-REJECT-WHY's reason, for the word ns.
+\ The fix for REC-REJECT-WHY's reason, for the word ns. Past the return clause and
+\ the stale cell, a cause is a gap in the effect text that only Habu can close.
 : REC-REJECT-HELP ( str -- ) {: ns:str :}
-   RROW-UNSAID @ IF
+   RQM @ UNSAID-RETURN = IF
       s" balance `>r` and `r>` inside each quotation `" EMIT-STR  ns EMIT-STR
       s" ` returns" EMIT-STR EXIT
    THEN
-   s" declare the stack effect after the name, as `: " EMIT-STR  ns EMIT-STR
-   s"  ( inputs -- outputs )`, so a call is checked against it" EMIT-STR ;
+   RQM @ UNSAID-STALE = IF  MD-STALE-READ MD-SUGGEST$ EMIT-STR EXIT  THEN
+   s" report `" EMIT-STR  ns EMIT-STR
+   s" ` to Habu: its effect text has no spelling for this yet" EMIT-STR ;
 
 \ W-EFFECT-NOT-RECORDED warns that the word certified and loaded, but a later
 \ call rejects it as undefined; the run's status stands. It names the word as

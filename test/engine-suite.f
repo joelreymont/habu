@@ -852,7 +852,10 @@ s" a stale cell certifies" T-LABEL
 s" T-WIDE [: T-ST ;] catch" CHECK-CANDIDATE! -1 T=
 s" a stale cell: the warning names the word and the reason" T-LABEL
 REJECTION:BUFFER$ s" warning[W-EFFECT-NOT-RECORDED]: the effect of `T-WIDE`" STR:CONTAINS? TTRUE
-REJECTION:BUFFER$ s" = reason: unmodeled type tag in inferred effect" STR:CONTAINS? TTRUE
+REJECTION:BUFFER$ s" = reason: a cell `catch` may have overwritten, in inferred effect" STR:CONTAINS? TTRUE
+s" a stale cell: the help binds a local, never declares" T-LABEL
+REJECTION:BUFFER$ s" = help: bind the value to a local before the `catch`" STR:CONTAINS? TTRUE
+REJECTION:BUFFER$ s" declare the stack effect" STR:CONTAINS? TFALSE
 REJECTION:BUFFER-OFF
 \ RSA27's effect holds 27 fresh identities of one name: the 27th is named by
 \ a decimal past z, `fresh-extent-a-26`, and the effect is recorded.
