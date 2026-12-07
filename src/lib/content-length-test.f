@@ -1,4 +1,4 @@
-\ content-length-test.f - Content-Length framing over real pipes, through
+\ content-length-test.f - Content-Length framing over files and real pipes, through
 \ src/lib/content-length.f. Each TEST- word names the failures it covers.
 \ TEST-FRAMING draws a reader's maximum and a stream of messages: Content-Length,
 \ Content-Type, X-Pad and other header lines, each well formed or malformed in
@@ -19,6 +19,8 @@ HB-TARGET-WINDOWS? 0= [if] require src/lib/process-fork.f [then]
 require src/lib/task.f
 require src/lib/test/ending.f
 require src/lib/fd.f
+require src/lib/fs.f
+require src/lib/fs-mutate.f
 require src/lib/fmt.f
 require src/lib/adt/option.f
 require src/lib/property.f
@@ -41,7 +43,9 @@ TYPED-VARIABLE FRESH CONTENT-LENGTH:reader      \ never bound
 2048 SPAN-BUFFER: INBUF           \ the reader's buffer
 64 SPAN-BUFFER: SMALL             \ the small bodies
 TYPED-VARIABLE BIG-BODY SPAN:span<u8>
-variable FEED-FD                  \ the read end the reader is bound to
+variable FEED-FD                  \ the descriptor the reader is bound to
+create FEED-BUF PATH-CAP allot
+variable FEED-U                   \ the path in FEED-BUF, the file FEED-WITH writes
 variable CHILD-FD                 \ the pipe end a forked writer writes
 variable CHILD-CODE
 
@@ -50,15 +54,25 @@ variable CHILD-CODE
    {: f:fd max:n :}
    R f INBUF max BIND ;
 
-\ A pipe that holds these bytes and then ends; a reader with that buffer, taking
-\ bodies up to the maximum, reads its read end.
+: FEED$ ( -- str )
+   FEED-BUF FEED-U @ >str ;
+
+: FEED-OPEN ( -- )
+   s" content-length" FS:MKTEMP {: path:str f:fd :}
+   f FD>N close
+   path STR:DATA FEED-BUF path STR:LEN BYTE-COPY
+   path STR:LEN FEED-U ! ;
+
+\ A file of these bytes; a reader with that buffer, taking bodies up to the
+\ maximum, reads it. No pipe: one nobody reads yet may hold only a page.
 : FEED-WITH ( str SPAN:span<u8> n -- )
    {: s:str buf max:n :}
-   FD:PIPE-PAIR {: r:fd w:fd :}
-   w s WRITE-FULL
-   w FD>N close
-   r FD>N FEED-FD !
-   R r buf max BIND ;
+   FEED$ s FS:WRITE-ALL
+   FEED$ FS:OPEN-SIZED {: f:fd size:n found:bool :}
+   found TTRUE
+   size s STR:LEN T=
+   f FD>N FEED-FD !
+   R f buf max BIND ;
 
 : FEED ( str -- )
    INBUF MAX-BODY FEED-WITH ;
@@ -127,7 +141,7 @@ HB-TARGET-WINDOWS? 0= [if]
 32 constant SP-BYTE
 34 constant DQ-BYTE
 $1000 constant WHOLE-CAP          \ the bodies' span, as long as the largest maximum drawn
-$4000 constant STREAM-CAP         \ a pipe holds it, so FEED-WITH never blocks
+$4000 constant STREAM-CAP
 $2000 constant STREAM-SOFT        \ lists stop growing here; one more element fits
 500 constant PROPERTY-CASES
 
@@ -662,12 +676,14 @@ TYPED-VARIABLE PAD-LEN len
 : TEST-MAIN ( -- )
    BIG BYTES-ALLOC-LEN ALLOC-SPAN BIG-BODY !
    T-RESET
+   FEED-OPEN
    TEST-FRAMING
    TEST-BIG
    TEST-PIECES
    TEST-MISUSE
    TEST-READ-ERROR
    TEST-SEND
+   FEED$ FS:REMOVE-FILE
    BIG-BODY @ FREE-SPAN
    T-REPORT
    s" content-length-test: ok" type cr ;
