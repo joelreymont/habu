@@ -333,9 +333,6 @@ public
    ENTRY-N @ sink N-OUT
    ENTRY-N @ 0 ?do  i sink ENTRY-OUT  loop ;
 
-\ The name an hb built before ENTRIES-WRITE looks up in the tree it builds.
-: ROWS-WRITE ( [ str -- ] -- ) ENTRIES-WRITE ;
-
 private
 
 \ THE ENTRIES ARE THE CHECKER'S AXIOMS: a primitive has no Habu body to infer an
