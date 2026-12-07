@@ -304,8 +304,8 @@ variable OWNED-N
 DYNAMIC-BUFFER OWNED-TEXT u8
 variable OWNED-TEXT-N
 
-\ As a file's compile starts (COPY-BELOW): the space's touched cells BELOW at their offsets from BASE, the records
-\ [FIRST-REC - 1, FILE-REC), and NSHADOW:PATCHES. A page stays touched until UNMAP, so a cell OLD-SPACE never copied reads zero.
+\ As the file's compile starts (COPY-BELOW): the pages holding BELOW at their offsets from BASE, the records [FIRST-REC - 1,
+\ FILE-REC) and NSHADOW:PATCHES. Only COPY-RANGE takes the space's written pages, so each page it skips already matches.
 DYNAMIC-BUFFER OLD-SPACE u8
 TYPED-VARIABLE OLD-RECS ^VEC:vector<u8>
 variable OLD-PATCHES
@@ -324,7 +324,7 @@ DYNAMIC-BUFFER ORDER n               \ EXTENTS!'s sorts: anchor numbers, then st
 DYNAMIC-BUFFER EXTS n
 variable EXTS-N
 \ Touched runs as from/to pairs, refilled by each reader: the running piece's from FILE-DP (DATA+), or a
-\ range's from its start (RANGE-RUNS); and the first one ZEROS? has not passed in DATA+.
+\ range's written pages from BASE (RANGE-RUNS); and the first one ZEROS? has not passed in DATA+.
 TYPED-VARIABLE TOUCHED ^VEC:vector<n>
 variable TOUCHED-AT
 DYNAMIC-BUFFER PICKED n              \ the piece's cell entries in the space's order, each then its extent (GROUP-ENTRIES)
@@ -2451,22 +2451,29 @@ EXPORT CHECKER-RESOLVE:REC>INDEX
       v i 1 + VEC:AT @ CELL-UP lim min a max  v i 1 + VEC:AT !
    2 +loop ;
 
-\ TOUCHED, emptied, then given the runs of the space's [from, to) touched
-\ now, as offsets from from (CELL-RUNS+).
-: RANGE-RUNS ( n n -- ^VEC:vector<n> )
-   {: from:n to:n :}
+\ The offsets from BASE [from, to) widened to whole host pages; BASE is page aligned.
+: PAGE-BOUNDS ( n n -- n n )
+   OS-MEMORY:PAGE-SIZE {: from:n to:n p:n :}
+   from p / p *  to p 1 - + p / p * ;
+
+\ TOUCHED, emptied, then given the runs of the pages holding the space's
+\ [from, to) written since the last take, as offsets from BASE; a take (true) forgets them.
+: RANGE-RUNS ( n n bool -- ^VEC:vector<n> )
+   {: from:n to:n take:bool :}
+   from to PAGE-BOUNDS {: lo:n hi:n :}
    TOUCHED @ {: v:^ :}
    v 0 VEC:RESIZE
-   from SPACE-BYTES  to from -  v CELL-RUNS+
+   lo SPACE-BYTES  hi lo -  v
+   take if OS-MEMORY:TAKE-WRITTEN+ else OS-MEMORY:WRITTEN+ then
+   v VEC:COUNT 0 ?do  lo v i VEC:AT +!  loop
    v ;
 
-\ The touched cells of [from, to) into OLD-SPACE at their offsets.
+\ The pages holding [from, to) written since the last take into OLD-SPACE, whole: a take forgets whole pages.
 : COPY-RANGE ( n n -- )
-   {: from:n to:n :}
-   from to RANGE-RUNS {: v:^ :}
+   true RANGE-RUNS {: v:^ :}
    v RUNS-N 0 ?do
       v i RUN@ {: a:n b:n :}
-      from a + SPACE-BYTES  from a + OLD-SPACE  b a -  BYTE-COPY
+      a SPACE-BYTES  a OLD-SPACE  b a -  BYTE-COPY
    loop ;
 
 
@@ -2474,7 +2481,7 @@ EXPORT CHECKER-RESOLVE:REC>INDEX
 \ no routed store's mark.
 : COPY-BELOW ( -- )
    CLEAR-MARKS
-   BELOW dup OLD-SPACE-RESERVE  COPY-RANGE
+   BELOW  2dup PAGE-BOUNDS nip OLD-SPACE-RESERVE  COPY-RANGE
    FIRST-REC @ 1 - {: first:n :}
    FILE-REC @ first - DREC * {: len:n :}
    OLD-RECS @ len VEC:RESIZE
@@ -2617,14 +2624,16 @@ EXPORT CHECKER-RESOLVE:REC>INDEX
       then
    loop ;
 
-\ Each cell of [from, to) touched now that differs from its copy in OLD-SPACE,
-\ at the same offset, into STORED, other than a scratch cell.
+\ Each cell of [from, to) on a page written since the file's compile started
+\ that differs from its copy in OLD-SPACE, into STORED, other than a scratch cell.
 : COMPARE-RANGE ( n n -- )
    {: from:n to:n :}
-   from to RANGE-RUNS {: v:^ :}
+   from to false RANGE-RUNS {: v:^ :}
    v RUNS-N 0 ?do
       v i RUN@ {: a:n b:n :}
-      from a +  b a -  from a + OLD-SPACE  DIFF-COPY
+      a from max {: c:n :}
+      b to min c -  {: len:n :}
+      len 0 > if  c len c OLD-SPACE DIFF-COPY  then
    loop ;
 
 
@@ -2793,13 +2802,17 @@ EXPORT CHECK:HELD-AMENDED
 
 
 \ A linked file's top level never runs, so what a piece stores in scratch ends with it: every
-\ scratch cell in file data, [OPEN-DP, DP), reads zero after each piece.
+\ scratch cell in file data, [OPEN-DP, DP), reads zero after each piece. A cell already zero is
+\ not written: the write would mark its page written, and the next COPY-BELOW would copy it.
 : RESET-SCRATCH ( -- )
    CELL-ENTRIES {: entries:^ count:n :}
    count 0 ?do
       entries i cells + @ {: entry:n :}
       entry SCRATCH-ENTRY? if
-         entry ENTRY-AT OPEN-DP @ >= if  0 entry ENTRY-OFF SPACE-AT !  then
+         entry ENTRY-AT OPEN-DP @ >= if
+            entry ENTRY-OFF SPACE-AT {: at:^ :}
+            at @ 0<> if  0 at !  then
+         then
       then
    loop ;
 
@@ -4997,6 +5010,7 @@ EXPORT CHECK:PLACE-FACTS
       REJECTION:SAVE  E-DATA-SPACE REJECTION:PASS
    then
    lo  hi lo -  RENEW 0= if hi lo - s" the linker's space" REJECTION:MAP-PASS then
+   NULL-PTR BYTE-VIEW lo +  hi lo -  OS-MEMORY:WATCH drop
    base BASE !  hi base - SPACE-SIZE !
    construct step mapped PROGRESS !
    LAY-ADDRESS-HEADER ;

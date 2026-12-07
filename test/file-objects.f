@@ -1013,6 +1013,28 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
    s" the build links zero-extent-main.f" ZERO-EXTENT-MAIN LINKED
    EXTENT-RUN ;
 
+\ four-stores-main.f's program, run in its own process.
+: FOUR-RUN ( CMD:command -- CMD:command )
+   CMD:RESET
+   L$ s" prog" IN$ PROCESS:WAIT-FOREVER CMD:RUN-OUTCOME PROCESS:ENDING>RC RC>N {: rc:n :}
+   rc 0<> if rc SHOW then
+   s" the program prints the four stores" LABEL  CMD:OUT$ s\" 0\n92\n9\n5\n" T$= ;
+
+\ Moves FS's program to prog-cold, so FS2 writes its own.
+: FOUR-ASIDE ( -- )
+   L$ s" prog-cold" JOINED-2 FS:JOIN-PATH {: u:n :}
+   L$ s" prog" IN$ JOINED-2 u >str FS:RENAME-FILE ;
+
+\ Guards a top level's stores into an earlier file's data, among them the kernel's read, one deep
+\ in a zero buffer and one putting back the value a file between them replaced: FS2, warm, prints
+\ FS's output and builds FS's program.
+: FOUR-CASE ( CMD:command -- CMD:command )
+   s" FS" WHICH!  s" test/fixtures/file-objects/four-stores-main.f" FIXTURE-BUILD 0= if exit then
+   FOUR-RUN  FOUR-ASIDE
+   s" FS2" WHICH!  s" test/fixtures/file-objects/four-stores-main.f" FIXTURE-BUILD 0= if exit then
+   FOUR-RUN
+   s" the program has FS's bytes" LABEL  L$ s" prog-cold" L$ s" prog" SAME-FILE? TTRUE ;
+
 \ Guards a linked file's top-level cache: P2 links path-main.f after M2, and its program reports its own path.
 : PATH-CASE ( CMD:command -- CMD:command )
    s" P" WHICH!  s" test/fixtures/file-objects/path-main.f" FIXTURE-BUILD 0= if exit then
@@ -2856,7 +2878,7 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
 : CHECKS ( -- )
    [: COLD ;] CMD:WITH-COMMAND
    CHECK-COLD
-   [: WARM-A WARM-CUT WARM-GROW WARM-FLIP WARM-B WARM-E LOG-CASE PT-CASE RECORD-CASE ZERO-CASE EXTENT-CASE PATH-CASE STALE-CASE HIDDEN-CASE
+   [: WARM-A WARM-CUT WARM-GROW WARM-FLIP WARM-B WARM-E LOG-CASE PT-CASE RECORD-CASE ZERO-CASE EXTENT-CASE FOUR-CASE PATH-CASE STALE-CASE HIDDEN-CASE
       SEALED-CASE
       STORED-CASE RETIRED-CASE ORDER-CASE PART-LINK-CASE PIECE-CASE SEAL-CASE SQUAT-CASE SPAWN-REPL-CASE CAUGHT-CASE
       CAUGHT-PASSED-CASE CAUGHT-LOAD-CASE CAUGHT-NONE-CASE DEFINE-CASE CAUGHT-AGAIN-CASE CTOR-CASE EXPORT-CASE
