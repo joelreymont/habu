@@ -13,8 +13,8 @@
 \ ones whose keyed predicate's key set has 2,000 members or each name of
 \ the longest IN list of short names, the latter also beside two more sets
 \ that list the same, on DIGEST-ONE-STORE and TYPED-DIGEST-STORE, whose
-\ columns a constant meets through their digest, and on GRAPH-ROWS-STORE
-\ of 256 role graphs.
+\ columns a constant meets through their digest, on EQUAL-STORE, and on
+\ GRAPH-ROWS-STORE of 256 role graphs.
 \ Each family below is the heaviest query shape found; each shape after
 \ them fills the cap with one construct and is checked at its largest size.
 \ Bisection finds the largest size k a family accepts within the cap and
@@ -950,6 +950,29 @@ STRUCTURE scoped DERIVE addr FIELD store ^store FIELD keys str ;STRUCTURE
 : HEAVY-OPT-NESTED-BIND ( ^VEC:vector<u8> n -- ) {: q:^ k:n :}
    q k [: 0 HEAVY-OPT-BIND ;] [: drop ;] HEAVY-OPT-NEST ;
 
+\ `?s ?q<i> ?o<i>_`: ?q<i> is a constant where one source, of a constant
+\ predicate, matches.
+: HEAVY-OPT-CONSTANT ( ^VEC:vector<u8> n -- ) {: q:^ i:n :}
+   s" ?s ?q" q VEC:APPEND  i FMT:INT$ q VEC:APPEND  s"  " q VEC:APPEND
+   q i 0 HEAVY-OPT-VAR ;
+
+: HEAVY-OPT-CONSTANTS ( ^VEC:vector<u8> n -- ) {: q:^ k:n :}
+   q k [: HEAVY-OPT-CONSTANT ;] [: drop ;] HEAVY-OPT-NEST ;
+
+\ An OPTIONAL binds ?o<i>_ by predicate a, then group i binds it again and
+\ ?w<i> by predicate b, read through several columns.
+: HEAVY-OPT-SPREAD ( ^VEC:vector<u8> n str str -- )
+   {: q:^ i:n a:str b:str :}
+   s" ?s " q VEC:APPEND  a q VEC:APPEND  s"  " q VEC:APPEND
+   q i 0 HEAVY-OPT-VAR  s"  } OPTIONAL { ?s " q VEC:APPEND
+   b q VEC:APPEND  s"  " q VEC:APPEND  q i 0 HEAVY-OPT-VAR
+   s"  . ?s " q VEC:APPEND  b q VEC:APPEND  s"  ?w" q VEC:APPEND
+   i FMT:INT$ q VEC:APPEND ;
+
+: HEAVY-OPT-SPREADS ( ^VEC:vector<u8> n str str -- )
+   {: q:^ k:n a:str b:str :}
+   q k [: a b HEAVY-OPT-SPREAD ;] [: drop ;] HEAVY-OPT-NEST ;
+
 : HEAVY-FILTER-SUM ( ^VEC:vector<u8> n -- ) {: q:^ k:n :}
    s"  FILTER(" q VEC:APPEND  q k s" ?a" HEAVY-SUM
    s"  = 0)" q VEC:APPEND ;
@@ -1539,19 +1562,22 @@ HEAVY-SLICE-READ
 : LINEAR-GROWTH ( n n n -- ) {: low:n mid:n high:n :}
    high mid -  mid low - 3 *  <= TTRUE ;
 
-\ The statement's length of HEAVY-OPTIONAL-NEST at k levels.
-: OPTIONAL-NEST-LEN ( n ^scoped ^VEC:vector<u8> ^VEC:vector<u8> -- n )
-   {: k:n store:^ q:^ sql:^ :}
-   k q [: HEAVY-OPTIONAL-NEST ;] HEAVY-TEXT store sql HEAVY-COMPILE
-   drop TTRUE  sql VEC:BYTES STR:LEN ;
+\ The length of the statement make's query at size k compiles to.
+: HEAVY-LEN
+   ( n ^scoped ^VEC:vector<u8> ^VEC:vector<u8> [ ^VEC:vector<u8> n -- ] -- n )
+   {: k:n store:^ q:^ sql:^ make :}
+   k q make HEAVY-TEXT store sql HEAVY-COMPILE drop TTRUE  sql VEC:COUNT ;
 
-\ Each level of HEAVY-OPTIONAL-NEST that nests another writes the ?x it
-\ merges once, so the statement grows linearly.
-: TEST-OPTIONAL-NEST-GROWTH ( ^scoped ^VEC:vector<u8> ^VEC:vector<u8> -- )
-   {: store:^ q:^ sql:^ :}
-   s" exists-optional grows linearly" T-LABEL
-   4 store q sql OPTIONAL-NEST-LEN  8 store q sql OPTIONAL-NEST-LEN
-   16 store q sql OPTIONAL-NEST-LEN  LINEAR-GROWTH ;
+: HEAVY-LINEAR
+   ( n str ^scoped ^VEC:vector<u8> ^VEC:vector<u8> [ ^VEC:vector<u8> n -- ] -- )
+   {: d:n label:str store:^ q:^ sql:^ make :}
+   label T-LABEL
+   d store q sql make HEAVY-LEN  d 2 * store q sql make HEAVY-LEN
+   d 4 * store q sql make HEAVY-LEN  LINEAR-GROWTH ;
+
+\ Sources: urn:p to a `cols` of a text and an integer entry.
+: EQUAL-STORE ( -- str )
+   s\" {\"bytes\": 1000000, \"shapes\": {\"id\": {\"in\": \"k.id\", \"out\": \"k.id_term\", \"holds\": \"uri\"}, \"text\": {\"in\": \"k.text\", \"out\": \"k.text_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#string\"]}, \"num\": {\"in\": \"k.num\", \"out\": \"k.num_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#integer\"]}}, \"sources\": [{\"from\": \"k.f\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p\"}}, \"o\": {\"cols\": [{\"col\": \"o_text\", \"shape\": \"text\"}, {\"col\": \"o_num\", \"shape\": \"num\"}]}}]}" ;
 
 : TEST-HEAVY ( ^ARENA:arena -- ) {: arena:^ :}
    arena ARENA:ALLOCATOR {: al:^ :}
@@ -1658,7 +1684,8 @@ HEAVY-SLICE-READ
    s" exists-early" store q sql [: HEAVY-EARLY-NEST ;] HEAVY-FAMILY
    s" exists-filters" store q sql [: HEAVY-FILTERS-IN ;] HEAVY-FAMILY
    s" exists-optional" store q sql [: HEAVY-OPTIONAL-NEST ;] HEAVY-FAMILY
-   store q sql TEST-OPTIONAL-NEST-GROWTH
+   4 s" exists-optional grows linearly" store q sql
+   [: HEAVY-OPTIONAL-NEST ;] HEAVY-LINEAR
    s" exists-optional-filter" store q sql [: HEAVY-OPTIONAL-EXISTS ;]
    HEAVY-FAMILY
    s" exists-optional-filters" store q sql [: HEAVY-OPTIONAL-FILTERS ;]
@@ -1679,6 +1706,14 @@ HEAVY-SLICE-READ
    \ they match and variables.
    s" opt-nested-bind" store q sql [: HEAVY-OPT-NESTED-BIND ;] HEAVY-FAMILY
    s" opt-nested-sum" store q sql [: HEAVY-OPT-NESTED-SUM ;] HEAVY-SHAPE
+   EQUAL-STORE s" {}" arena SCOPED-READ {: equal:^ :}
+   s" opt-nested-constant" equal q sql [: HEAVY-OPT-CONSTANTS ;] HEAVY-FAMILY
+   10 s" opt-nested-constant grows linearly" equal q sql
+   [: HEAVY-OPT-CONSTANTS ;] HEAVY-LINEAR
+   s" opt-nested-spread" store q sql
+   [: s" <zen:of>" s" <zen:has>" HEAVY-OPT-SPREADS ;] HEAVY-FAMILY
+   10 s" opt-nested-spread grows linearly" equal q sql
+   [: s" <urn:p>" s" <urn:p>" HEAVY-OPT-SPREADS ;] HEAVY-LINEAR
    s" opt-sibling" store q sql [: HEAVY-OPT-SIBLING ;] HEAVY-FAMILY
    s" values-int" store q sql [: HEAVY-VALUES-INT ;] HEAVY-SHAPE
    s" in-int" store q sql [: HEAVY-IN-INT ;] HEAVY-SHAPE
@@ -2508,10 +2543,6 @@ HEAVY-SLICE-READ
    store keys al PAIR-KEYED-SQL
    s\" SELECT ?s ?l WHERE { ?s <urn:label> ?l FILTER(?l != \"y\") }"
    store keys al PAIR-KEYED-SQL T$= ;
-
-\ Sources: urn:p to a `cols` of a text and an integer entry.
-: EQUAL-STORE ( -- str )
-   s\" {\"bytes\": 1000000, \"shapes\": {\"id\": {\"in\": \"k.id\", \"out\": \"k.id_term\", \"holds\": \"uri\"}, \"text\": {\"in\": \"k.text\", \"out\": \"k.text_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#string\"]}, \"num\": {\"in\": \"k.num\", \"out\": \"k.num_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#integer\"]}}, \"sources\": [{\"from\": \"k.f\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p\"}}, \"o\": {\"cols\": [{\"col\": \"o_text\", \"shape\": \"text\"}, {\"col\": \"o_num\", \"shape\": \"num\"}]}}]}" ;
 
 \ The query, labelled, reads only the text entry.
 : READS-TEXT ( str str ^ALLOC:allocator -- )

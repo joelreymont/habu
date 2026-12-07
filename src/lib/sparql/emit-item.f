@@ -25,12 +25,12 @@
 \ empty table. Else one with rows that a triple reading the variable from
 \ one slot meets is `?v IN (terms)`.
 \
-\ An OPTIONAL's group with a FROM item, no union's branches and no known
-\ binding joins as its FROM, in parentheses when it holds several items, its
-\ WHERE in the ON; any other is a derived table, unless its union's branches
-\ join branch by branch. Each of its BINDs' values but a copy of a column it
-\ binds always is a column of a lateral table on that FROM, so NULL on the
-\ rows the LEFT JOIN extends.
+\ An OPTIONAL's group with a FROM item and no union's branches joins as its
+\ FROM, in parentheses when it holds several items, its WHERE in the ON; any
+\ other is a derived table, unless its union's branches join branch by
+\ branch. Each constant it binds always, and each of its BINDs' values but a
+\ copy of a column it binds always, is a column of a lateral table on that
+\ FROM, so NULL on the rows the LEFT JOIN extends.
 \
 \ A triple whose verb is a path expands before shape inference: `^p`
 \ swaps subject and object, `p/q` is two triples joined on a fresh
@@ -653,32 +653,9 @@ STRUCTURE leaf DERIVE addr
       plan g picks k READS? if plan branches node k items +GRAPH then
    loop plan items node branches exact UNION-CHILD ;
 
-\ Whether an OPTIONAL of the items binds b's variable, which b reads
-\ through several columns: each later meeting repeats b's COALESCE.
-: MET-SPREAD? ( ^VEC:vector<item> ^binding -- bool )
-   {: items:^ b:^ :}
-   b BINDING-SPREAD @ NULL-PTR = if false exit then
-   items VEC:COUNT 0 ?do
-      items i VEC:AT {: it:^ :}
-      it ITEM-KIND @ KIND-OPTIONAL KIND-EQ if
-         it ITEM-COLUMNS @ b BINDING-VAR @ FIND-VAR -1 >
-         if true unloop exit then
-      then
-   loop false ;
-
-\ Whether r joins as it is: no union's branches, a FROM item, and each
-\ binding but a BIND's NULL on rows a LEFT JOIN extends, none MET-SPREAD?
-\ in items.
-: AS-IS? ( ^VEC:vector<item> ^relation -- bool )
-   {: items:^ r:^ :}
-   r RELATION-BRANCHES @ NULL-PTR <> if false exit then
-   r RELATION-FROM @ EMPTY? if false exit then
-   r RELATION-BINDINGS @ {: bs:^ :}
-   bs VEC:COUNT 0 ?do
-      bs i VEC:AT {: b:^ :}
-      b BINDING-SHAPE @ KNOWN = if false unloop exit then
-      items b MET-SPREAD? if false unloop exit then
-   loop true ;
+: AS-IS? ( ^relation -- bool )
+   {: r:^ :}
+   r RELATION-BRANCHES @ NULL-PTR = r RELATION-FROM @ EMPTY? 0= and ;
 
 \ Appends to binds each BIND of the group: one in a nested group or GRAPH
 \ is a derived table's column.
@@ -711,7 +688,13 @@ STRUCTURE leaf DERIVE addr
       plan state binds i VEC:AT @ NODE-B@ VAR var = if false unloop exit then
    loop true ;
 
-\ r's bindings of the group's BINDs but a NULL-COPY?, as their indexes.
+\ Whether the binding is a constant on every row, so not NULL where a LEFT
+\ JOIN extends it; one bound maybe is a nested OPTIONAL's column.
+: KNOWN-ALWAYS? ( ^binding -- bool )
+   {: b:^ :} b BINDING-SHAPE @ KNOWN = b BINDING-ALWAYS @ and ;
+
+\ r's bindings not NULL on rows a LEFT JOIN extends, as their indexes: each
+\ KNOWN-ALWAYS? and the group's other BINDs' but a NULL-COPY?.
 : LATERAL-PICKS ( ^plan n ^relation -- ^VEC:vector<n> )
    {: plan group:n r:^ :}
    plan TREE {: state :}
@@ -719,20 +702,21 @@ STRUCTURE leaf DERIVE addr
    plan group binds +BINDS
    r RELATION-BINDINGS @ {: bs:^ :}
    plan WORK-AL 0 [type] n VEC:NEW {: picks:^ :}
+   bs VEC:COUNT 0 ?do bs i VEC:AT KNOWN-ALWAYS? if i picks VEC:PUSH ! then loop
    binds VEC:COUNT 0 ?do
       binds i VEC:AT @ {: bind:n :}
       bs plan state bind NODE-B@ VAR FIND-VAR {: k:n :}
       k -1 > if
-         plan binds r bind bs k VEC:AT NULL-COPY? 0=
+         bs k VEC:AT {: b:^ :}
+         b KNOWN-ALWAYS? plan binds r bind b NULL-COPY? or 0=
          if k picks VEC:PUSH ! then
       then
    loop picks ;
 
-\ r reads its group's BIND values but a NULL-COPY? as columns of a lateral
-\ table on its FROM, NULL with it on rows a LEFT JOIN extends.
-: LATERAL-BINDS ( ^plan n ^relation -- )
+\ r reads its LATERAL-PICKS as columns of a lateral table on its FROM, NULL
+\ with it on rows a LEFT JOIN extends.
+: LATERAL-VALUES ( ^plan n ^relation -- )
    {: plan group:n r:^ :}
-   r RELATION-BIND? 0= if exit then
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
    plan group r LATERAL-PICKS {: picks:^ :}
    r RELATION-BINDINGS @ {: bs:^ :}
@@ -832,7 +816,7 @@ STRUCTURE leaf DERIVE addr
    {: plan group:n r:^ filters:^ as-is:bool it:^ :}
    r RELATION-BRANCHES @ NULL-PTR <> if r it AS-IS!
    else as-is if
-      plan group r LATERAL-BINDS r it AS-IS!
+      plan group r LATERAL-VALUES r it AS-IS!
       r RELATION-JOINED? if plan r JOINED-TABLE it ITEM-TABLE ! then
    else plan r SUBSELECT it ITEM-COLUMNS ! it ITEM-TABLE ! then then
    filters it ITEM-FILTERS !
@@ -855,7 +839,7 @@ STRUCTURE leaf DERIVE addr
    group plan PLAN-OPTIONAL !
    plan group items GROUP-SQL {: r:^ filters:^ :}
    outer plan PLAN-OPTIONAL !
-   r RELATION-EMPTY? 0= if items r AS-IS? else false then {: as-is:bool :}
+   r RELATION-EMPTY? 0= if r AS-IS? else false then {: as-is:bool :}
    framed 0= if
       r RELATION-EMPTY? if exit then
       r RELATION-UNFOLDED? if plan items node r filters UNFOLDED-ITEM exit then

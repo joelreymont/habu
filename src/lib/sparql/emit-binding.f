@@ -191,7 +191,7 @@ private
    bs r RELATION-BINDINGS !
    NULL-PTR r RELATION-ROWS ! NULL-PTR r RELATION-SUBJECTS !
    NULL-PTR r RELATION-BRANCHES !
-   false r RELATION-JOINED! false r RELATION-BIND!
+   false r RELATION-JOINED!
    NULL-PTR r RELATION-TRIPLE ! ;
 
 \ Appends the join to r's FROM before its next item, which an empty FROM
