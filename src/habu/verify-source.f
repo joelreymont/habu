@@ -838,10 +838,10 @@ variable LOCAL-DEPTH                          \ blocks open, counted while a loc
    THEN
    SOURCE@ start + SCAN-I @ start - >str ;
 
-: FOLD-C ( n -- n )
+: FOLD-C ( u8 -- u8 )
    dup $41 < IF EXIT THEN
    dup $5A > IF EXIT THEN
-   $20 or ;
+   $20 or >U8 ;
 
 \ The tokens a straight line has none of. The checker's own classifier cannot
 \ be reused for the question: it pushes a frame for every token it recognises,

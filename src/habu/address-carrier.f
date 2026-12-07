@@ -22,7 +22,7 @@ private
    p c@  p 1+ c@ 8 lshift or  p 2 + c@ 16 lshift or  p 3 + c@ 24 lshift or ;
 
 : W32! ( n ^u8 -- ) {: w:n p:^ :}
-   w p c!  w 8 rshift p 1+ c!  w 16 rshift p 2 + c!  w 24 rshift p 3 + c! ;
+   w >U8 p c!  w 8 rshift >U8 p 1+ c!  w 16 rshift >U8 p 2 + c!  w 24 rshift >U8 p 3 + c! ;
 
 \ The hw field of the chain's first word, its MOVZ: the shift of that word's
 \ half in units of 16 bits.

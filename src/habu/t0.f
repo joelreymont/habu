@@ -1739,7 +1739,7 @@ EXPORT CHECKER-TAPE:K-PRINTED-STRING
    counted if 1 else 0 then {: at:n :}
    at u + STR-BUF-RESERVE
    body 0< if s at STR-BUF u BYTE-COPY else body BODIES at STR-BUF u BYTE-COPY then
-   counted if u 0 STR-BUF c! then
+   counted if u >U8 0 STR-BUF c! then
    0 STR-BUF at u + >str INTERN:STRING u ;
 
 \ `."` and `is` call the engine's `type` and `xt!` whatever the source's
@@ -2612,7 +2612,7 @@ DYNAMIC-BUFFER GIVEN-VAL n
 
 : CODE-STEP ( n n -- n ) {: at:n k:n :}
    k STEP-OP @ {: op:n :}
-   op at CODED c!
+   op >U8 at CODED c!
    op NDICT:STEP-ADDR = if  k STEP-VAL @  at 1+ CODED LE:U64!  at 9 + exit  then
    op NDICT:STEP-LEB? 0= if at 1+ exit then
    k STEP-VAL @  at 1+ CODED LEB-MOST SPAN:MAKE  WLEB:S64!  at 1+ + ;
@@ -2628,7 +2628,7 @@ DYNAMIC-BUFFER GIVEN-VAL n
 \ The recorded steps' trailer.
 : CODED$ ( -- str )
    CODE-STEPS {: u:n :}
-   u 0 CODED c!
+   u >U8 0 CODED c!
    u 4 + -4 and {: size:n :}
    size u 1+ ?do 0 i CODED c! loop
    0 CODED size >str ;

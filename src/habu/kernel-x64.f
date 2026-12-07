@@ -3176,7 +3176,7 @@ variable MARK-CELL
 SHA256-TABLE-LEN BUFFER: SHA256-TABLE
 
 : TABLE-CELL! ( n n -- ) {: v:n k:n :}
-   8 0 ?do  v i 8 * rshift $FF and  SHA256-TABLE k CELL * i + + c!  loop ;
+   8 0 ?do  v i 8 * rshift >U8  SHA256-TABLE k CELL * i + + c!  loop ;
 
 : SHA256-TABLE-FILL ( -- )
    32 0 ?do

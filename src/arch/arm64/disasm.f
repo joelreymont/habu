@@ -273,7 +273,7 @@ create DTB DTB-ROWS
 
 create CHB 4 allot
 
-: EMITC ( n -- ) {: c :} c CHB c! CHB 1 >str type ;
+: EMITC ( n -- ) {: c :} c >U8 CHB c! CHB 1 >str type ;
 
 : SPC ( -- ) 32 EMITC ;
 

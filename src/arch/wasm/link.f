@@ -170,7 +170,7 @@ create LEB-BUF LEB-MOST SCRATCH-ALLOT
 
 : PUT-BYTE ( n -- )
    {: v:n :}
-   DRY @ 0= if  v AT @ OUT c!  then
+   DRY @ 0= if  v >U8 AT @ OUT c!  then
    1 AT +! ;
 
 : PUT-LEB ( n -- )
@@ -249,7 +249,7 @@ SCRATCH-VARIABLE WR-I64              \ () -> (i64): throw-code, fault-addr
 SCRATCH-VARIABLE WR-RES              \ (i64) -> (i64): reserve
 SCRATCH-VARIABLE WR-DYN              \ (i32) -> (i32): an indirect call's
 
-: TY-BYTE ( n -- )
+: TY-BYTE ( u8 -- )
    TY-U @ TY + c!
    1 TY-U +! ;
 
@@ -270,8 +270,8 @@ SCRATCH-VARIABLE WR-DYN              \ (i32) -> (i32): an indirect call's
    FUNC-FORM TY-BYTE  in ROW  out ROW ;
 
 \ () -> (t), a wrapper's type.
-: RESULT-TYPE ( n -- )
-   {: t:n :}
+: RESULT-TYPE ( u8 -- )
+   {: t:u8 :}
    0 TY-U !
    FUNC-FORM TY-BYTE  0 TY-U32  1 TY-U32  t TY-BYTE ;
 
@@ -598,7 +598,7 @@ SCRATCH-VARIABLE WR-DYN              \ (i32) -> (i32): an indirect call's
 : IMAGE-CELL! ( n -- )
    {: k:n :}
    k CELL-KIND @ k CELL-TGT @ FINAL  k CELL-AT @  {: v:n off:n :}
-   CELL-BYTES 0 do  v i 8 * rshift $FF and  off i + IMAGE c!  loop ;
+   CELL-BYTES 0 do  v i 8 * rshift >U8  off i + IMAGE c!  loop ;
 
 \ Memory starts zeroed: the data section holds the image's non-zero runs, split
 \ at GAP zero bytes: GAP-MIN, over a segment header's 13, doubled to fit RUNS-MAX.

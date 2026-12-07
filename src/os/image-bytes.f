@@ -128,7 +128,7 @@ private
 public
 : IMG-M8 ( n -- )
    M-ROOM1
-   MP@ c!
+   >U8 MP@ c!
    MP@ 1 M-BYTE+ MP ! ;
 
 : IMG-M16 ( n -- )
@@ -183,10 +183,10 @@ public
 
 : M-LE32! ( n off -- )
    M-ADDR M-A! M-N !
-   M-N @ $FF and M-A@ c!
-   M-N @ 8 rshift $FF and M-A@ 1 M-BYTE+ c!
-   M-N @ 16 rshift $FF and M-A@ 2 M-BYTE+ c!
-   M-N @ 24 rshift $FF and M-A@ 3 M-BYTE+ c! ;
+   M-N @ >U8 M-A@ c!
+   M-N @ 8 rshift >U8 M-A@ 1 M-BYTE+ c!
+   M-N @ 16 rshift >U8 M-A@ 2 M-BYTE+ c!
+   M-N @ 24 rshift >U8 M-A@ 3 M-BYTE+ c! ;
 
 : M-LE64! ( n off -- )
    M-O !
@@ -210,7 +210,7 @@ public
    LEN>N MBC @ + MBC ! ;
 
 : M-BE8 ( n -- )
-   M-BE-PTR c!
+   >U8 M-BE-PTR c!
    1 M-LEN M-BE-SKIP ;
 
 : M-BE32 ( n -- )

@@ -143,7 +143,7 @@ private
    base x SITE-VALUE {: v:n :}
    CODE x SITE-AT @ + {: field:^ :}
    x SITE-KIND @ SITE-WIDTH 0 ?do
-      v i 8 * rshift $FF and  field i + c!
+      v i 8 * rshift >U8  field i + c!
    loop ;
 
 : FORGET ( -- )
@@ -248,7 +248,7 @@ public
 
 : U64, ( n -- ) {: v:n :}
    ASM-LEN {: from:n :}
-   8 0 ?do v i 8 * rshift $FF and ASM-SINK VEC:PUSH c! loop
+   8 0 ?do v i 8 * rshift >U8 ASM-SINK VEC:PUSH c! loop
    from DATA+ ;
 
 private

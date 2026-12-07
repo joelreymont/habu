@@ -61,7 +61,7 @@ $7FFFFFFF constant S32-MAX
    s SPAN:$ dup STR:LEN len < if E-SPAN-CAPACITY throw then
    STR:DATA {: p :}
    v len 0 ?do
-      dup GROUP-BITS and i 1+ len < if MORE-BIT or then p i + c!
+      dup GROUP-BITS and i 1+ len < if MORE-BIT or then >U8 p i + c!
       signed if ASR7 else 7 rshift then
    loop drop
    len ;
@@ -124,7 +124,7 @@ public
    v true v SLEN s PUT ;
 
 : U32@ ( str -- u32 n )
-   32 false DECODE ;
+   32 false DECODE swap >U32 swap ;
 
 : S32@ ( str -- n n )
    32 true DECODE ;
@@ -145,7 +145,7 @@ public
    v true 64 WIDEST s PUT ;
 
 : U32-PAD@ ( str n -- u32 )
-   32 false FIELD ;
+   32 false FIELD >U32 ;
 
 : S64-PAD@ ( str n -- n )
    64 true FIELD ;

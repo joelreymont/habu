@@ -50,7 +50,7 @@ SHA256-CTX-BYTES BUFFER: SHA-CTX
    s STR:DATA  0 OUT OUT-U @ +  s STR:LEN BYTE-COPY
    s STR:LEN OUT-U +! ;
 
-: BYTE+ ( n -- )
+: BYTE+ ( u8 -- )
    OUT-U @ 1 + OUT-RESERVE
    0 OUT OUT-U @ + c!  1 OUT-U +! ;
 

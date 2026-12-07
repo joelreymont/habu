@@ -30,7 +30,7 @@ public
       then
       exit
    then
-   kind NEMIT:CALL = if $E8 else $E9 then p c!
+   kind NEMIT:CALL = if $E8 else $E9 then >U8 p c!
    to at - 5 - REL32 p 1+ LE:U32! ;
 
 : CODE-ADDRESS! ( n n ^u8 -- )

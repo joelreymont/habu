@@ -686,7 +686,7 @@ target
    repeat
    drop  0 OUT-LEN ! ;
 
-: BYTE ( n -- )
+: BYTE ( u8 -- )
    OUT-LEN @ OUT-BYTES = if FLUSH then
    OUT-LEN @ OUT c!  1 OUT-LEN +! ;
 
@@ -703,7 +703,7 @@ target
 \ The decimal digits of n end at NUM-BUF's end; answers how many.
 : DIGITS ( n -- n )
    0 begin
-      1+  over 10 mod $30 +  over DIGIT-AT c!
+      1+  over 10 mod $30 + >U8  over DIGIT-AT c!
       swap 10 / swap
    over 0= until
    nip ;

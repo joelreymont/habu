@@ -132,18 +132,18 @@ PTR-VARIABLE EP
 : EMITW ( n -- )
    I-W !
    1 ASM-CP?  ASM-CP @ CW@ EP !
-   I-W @ $FF and EP@ c!  I-W @ $8 rshift $FF and EP@ 1 CODE-BYTE+ c!
-   I-W @ $10 rshift $FF and EP@ 2 CODE-BYTE+ c!
-   I-W @ $18 rshift $FF and EP@ 3 CODE-BYTE+ c!
+   I-W @ >U8 EP@ c!  I-W @ $8 rshift >U8 EP@ 1 CODE-BYTE+ c!
+   I-W @ $10 rshift >U8 EP@ 2 CODE-BYTE+ c!
+   I-W @ $18 rshift >U8 EP@ 3 CODE-BYTE+ c!
    ASM-CP @ 1 + ASM-CP ! ;
 
 : PATCH ( n n -- )
    I-N ! I-W !
    I-N @ CW@ EP !
-   I-W @ $FF and EP@ c@ or EP@ c!
-   I-W @ $8 rshift $FF and EP@ 1 CODE-BYTE+ c@ or EP@ 1 CODE-BYTE+ c!
-   I-W @ $10 rshift $FF and EP@ 2 CODE-BYTE+ c@ or EP@ 2 CODE-BYTE+ c!
-   I-W @ $18 rshift $FF and EP@ 3 CODE-BYTE+ c@ or EP@ 3 CODE-BYTE+ c! ;
+   I-W @ EP@ c@ or >U8 EP@ c!
+   I-W @ $8 rshift EP@ 1 CODE-BYTE+ c@ or >U8 EP@ 1 CODE-BYTE+ c!
+   I-W @ $10 rshift EP@ 2 CODE-BYTE+ c@ or >U8 EP@ 2 CODE-BYTE+ c!
+   I-W @ $18 rshift EP@ 3 CODE-BYTE+ c@ or >U8 EP@ 3 CODE-BYTE+ c! ;
 \ LBLP[label] is the label's word position, or -1 while unbound.
 DYNAMIC-BUFFER LBLP n
 variable NLBL
@@ -294,7 +294,7 @@ variable IDEC-N                     \ fill cursor: digits land backwards from th
 
 : IDEC-PUT ( n -- )
    IDEC-N @ 1 - IDEC-N !
-   IDEC-BUF IDEC-N @ CODE-BYTE+ c! ;
+   >U8 IDEC-BUF IDEC-N @ CODE-BYTE+ c! ;
 
 \ MIN-N has no positive twin: a negative v renders from -(v+1) with a pending +1
 \ carry, so `/` and `mod` see only non-negative values and the recovery seed and
@@ -482,10 +482,10 @@ variable FILL-TARGET                \ word position the site names
 : UNPATCH ( n n -- )                             \ ( mask pos -- ): clears the mask's bits
    I-N ! invert I-W !
    I-N @ CW@ EP !
-   I-W @ $FF and EP@ c@ and EP@ c!
-   I-W @ $8 rshift $FF and EP@ 1 CODE-BYTE+ c@ and EP@ 1 CODE-BYTE+ c!
-   I-W @ $10 rshift $FF and EP@ 2 CODE-BYTE+ c@ and EP@ 2 CODE-BYTE+ c!
-   I-W @ $18 rshift $FF and EP@ 3 CODE-BYTE+ c@ and EP@ 3 CODE-BYTE+ c! ;
+   I-W @ EP@ c@ and >U8 EP@ c!
+   I-W @ $8 rshift EP@ 1 CODE-BYTE+ c@ and >U8 EP@ 1 CODE-BYTE+ c!
+   I-W @ $10 rshift EP@ 2 CODE-BYTE+ c@ and >U8 EP@ 2 CODE-BYTE+ c!
+   I-W @ $18 rshift EP@ 3 CODE-BYTE+ c@ and >U8 EP@ 3 CODE-BYTE+ c! ;
 
 \ A field's mask is its encoder's all-ones word xor its word for zero, as
 \ FX-BITS derives bits: -4 bytes fills a branch field and -1 byte ADR's.

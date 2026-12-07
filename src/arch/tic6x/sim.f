@@ -102,7 +102,7 @@ variable F-IDLE
 : ADDRESS ( n -- ^u8 ) {: address:n :}
    address MEMORY-BASE - dup 0 < over MEMORY-BYTES >= or if E-FAULT throw then MEMORY + ;
 : BYTE@ ( n -- n ) ADDRESS c@ ;
-: BYTE! ( n n -- ) swap 255 and swap ADDRESS c! ;
+: BYTE! ( n n -- ) swap >U8 swap ADDRESS c! ;
 : WORD@ ( n -- n ) {: address:n :}
    address 3 and 0 <> if E-FAULT throw then
    address BYTE@ address 1+ BYTE@ 8 lshift or address 2 + BYTE@ 16 lshift or address 3 + BYTE@ 24 lshift or ;

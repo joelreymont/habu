@@ -829,7 +829,7 @@ private
    TEXT {: t:str :}
    t STR:LEN COUNTED-MAX > if TOO-LONG then
    t STR:LEN 1 + ROOM {: d:^ :}
-   t STR:LEN d c!
+   t STR:LEN >U8 d c!
    t STR:DATA d 1 + t STR:LEN BYTE-COPY
    d ;
 
@@ -859,7 +859,7 @@ private
    u COUNTED-MAX > if TOO-LONG then
    q PAST
    u 1 + ROOM {: d:^ :}
-   u d c!
+   u >U8 d c!
    s q d 1 + ESCAPE:COPY
    d ;
 
@@ -887,7 +887,7 @@ private
    rec XREF-ADDR>REC XREF-NAME$ {: name:str :}
    name STR:LEN ROOM {: d:^ :}
    name STR:LEN 0 ?do
-      name STR:DATA i + c@ STR:ASCII-LOWER d i + c!
+      name STR:DATA i + c@ STR:ASCII-LOWER >U8 d i + c!
    loop
    d name STR:LEN >str ;
 
@@ -2411,7 +2411,7 @@ variable LIT-AT
 
 : LIT-DIGIT ( n -- ) {: c:n :}
    LIT-AT @ 1 - LIT-AT !
-   c LIT-DIGITS LIT-AT @ + c! ;
+   c >U8 LIT-DIGITS LIT-AT @ + c! ;
 
 : LIT-REM ( n -- n ) {: v:n :}
    v v 10 / 10 * - {: r:n :}

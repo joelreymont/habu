@@ -135,7 +135,7 @@ DYNAMIC-BUFFER BR-AHEAD n             \ the AHEAD each forward branch carries
 \ The low k bytes of v into OUT at off.
 : PUT ( n n n -- ) {: v:n off:n k:n :}
    OUT @ off VEC:AT {: p:^ :}
-   k 0 ?do v i 8 * rshift $FF and p i + c! loop ;
+   k 0 ?do v i 8 * rshift >U8 p i + c! loop ;
 
 : REL32! ( n n -- )
    {: d:n off:n :}

@@ -91,7 +91,7 @@ LEB-MOST BUFFER: LEB-ROOM             \ a shortest LEB before it is appended
 
 : HERE-OFF ( -- n ) SINK @ VEC:COUNT ;
 
-: B, ( n -- ) SINK @ VEC:PUSH c! ;
+: B, ( n -- ) >U8 SINK @ VEC:PUSH c! ;
 
 : SCRATCH ( -- SPAN:span<u8> ) LEB-ROOM LEB-MOST SPAN:MAKE ;
 
@@ -236,7 +236,7 @@ LEB-MOST BUFFER: LEB-ROOM             \ a shortest LEB before it is appended
 \ makes the fall-through valid whatever precedes it.
 : CLOSE ( -- )
    FIXED-I64 FRAME-CELLS @ +  SINK @ VEC:SPAN  COUNT-AT @  WLEB:U32-PATCH
-   NFLOAT @  SINK @ FCOUNT-AT @ VEC:AT c!
+   NFLOAT @ >U8  SINK @ FCOUNT-AT @ VEC:AT c!
    L-SLOT FRAME-CELLS @ + {: f0:n :}
    NFSITE @ 0 ?do
       SINK @ VEC:BYTES  i FSITE-AT @  WLEB:U32-PAD@ f0 +

@@ -4,7 +4,7 @@
 \ decodes an escape letter, and `\x` and `\X` take two hex digits. These words
 \ neither allocate, reject nor bound a length: the caller decides what a failed
 \ or long span means. The file is a boot file loaded ahead of the prelude, so it calls
-\ primitives only.
+\ only primitives and `>U8`.
 
 package ESCAPE
 private
@@ -85,7 +85,7 @@ public
    begin over q < while
       {: p:^ t:^ :}
       p q STEP drop {: b:n nx:^ :}
-      b t c!
+      b >U8 t c!
       nx t 1 +
    repeat
    2drop ;
@@ -102,7 +102,7 @@ public
       {: p:^ k:n :}
       p e STEP {: b:n nx:^ ok:bool :}
       ok 0= if k 0 0= 0= exit then
-      b dst k + c!
+      b >U8 dst k + c!
       nx k 1 +
    repeat
    nip 0 0= ;

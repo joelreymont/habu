@@ -68,7 +68,7 @@ private
 \ displacement magnitude: no relaxation. A caller sizes an instruction by
 \ encoding it into a scratch vector.
 : EMIT-B ( n ^VEC:vector<u8> -- ) {: v:n s:^ :}
-   v $FF and s VEC:PUSH c! ;
+   v >U8 s VEC:PUSH c! ;
 
 : EMIT-W ( n ^VEC:vector<u8> -- ) {: v:n s:^ :}
    v s EMIT-B  v 8 rshift s EMIT-B ;
@@ -770,11 +770,11 @@ public
 \ The branch's first byte, its opcode, its growth, and the displacement from
 \ its end.
 : BRANCH-PUT ( ^u8 n n n -- ) {: p:^u8 op:n growth:n d:n :}
-   growth 0= if  op p c!  d $FF and p 1 + c!  exit then
+   growth 0= if  op >U8 p c!  d >U8 p 1 + c!  exit then
    d -2147483648 < d 2147483647 > or if E-X64EMIT-REACH throw then
-   op $EB = if $E9 p c! else $0F p c!  op $10 + p 1 + c! then
+   op $EB = if $E9 p c! else $0F p c!  op $10 + >U8 p 1 + c! then
    BRANCH-HOLE growth + 4 - {: at:n :}
-   4 0 ?do d i 8 * rshift $FF and  p at i + + c! loop ;
+   4 0 ?do d i 8 * rshift >U8  p at i + + c! loop ;
 
 : ENC-JMP-REG ( r64 ^VEC:vector<u8> -- ) {: r:r64 s:^ :}  4 r s BRANCH-REG ;
 

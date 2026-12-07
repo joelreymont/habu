@@ -299,7 +299,7 @@ private
 \ Hands n to the sink as eight bytes, low byte first.
 : N-OUT ( n [ str -- ] -- )
    {: n:n sink :}
-   8 0 ?do  n i 8 * rshift $FF and  OUT-CELL i + c!  loop
+   8 0 ?do  n i 8 * rshift >U8  OUT-CELL i + c!  loop
    OUT-CELL 8 >str sink execute ;
 
 : FLAG-OUT ( bool [ str -- ] -- )

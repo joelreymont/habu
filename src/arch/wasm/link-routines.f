@@ -110,7 +110,7 @@ variable BUF-U
 : B, ( n -- )
    {: v:n :}
    BUF-U @ 1+ BUF-RESERVE
-   v BUF-U @ BUF c!
+   v >U8 BUF-U @ BUF c!
    1 BUF-U +! ;
 
 : ROOM ( -- SPAN:span<u8> )
