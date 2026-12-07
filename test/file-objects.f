@@ -709,7 +709,15 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
    s" the build prints the throw's record" LABEL  threw TTRUE
    \ A rejection the program's own copy of REJECTION kept prints through hb's.
    s" X9" WHICH!  s" test/fixtures/file-objects/carried-main.f" FAILING-BUILD
-   EXIT-STATUS:UNCAUGHT s\" error[E-PATH-RANGE]: a path is empty\n" ONE-RECORD ;
+   EXIT-STATUS:UNCAUGHT s\" error[E-PATH-RANGE]: a path is empty\n" ONE-RECORD
+   \ A kept rejection does not end the process: build-time code's `die` after it still fails the build.
+   s" X10" WHICH!  s" test/fixtures/file-objects/sent-die-main.f" FAILING-BUILD {: die-rc:n :}
+   CMD:ERR$ s" error[E-SENT-DIE]: kept" STR:CONTAINS? {: kept:bool :}
+   CMD:ERR$ s" ended the process during the build" STR:CONTAINS? {: named:bool :}
+   die-rc EXIT-STATUS:REJECTED =  kept and  named and  0= if die-rc SHOW then
+   s" the build prints the kept rejection" LABEL  kept TTRUE
+   s" the build says the process ended during the build" LABEL  named TTRUE
+   s" the build exits 70" LABEL  die-rc EXIT-STATUS:REJECTED T= ;
 
 \ A rejection ends its build, so each way a word reaches word-load-inc.f is a build of its own: included,
 \ provided, a caught required and SOURCE-ROOT:READ-OS, which SOURCE-INPUT:READ's default reader also reaches.
@@ -1235,18 +1243,20 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
    WORD-LOAD-BUILD  SENT-BUILDS ;
 
 \ seal-main.f's build, in a fresh hb since SEALED-FAIL ends the process it rejects in: it exits 70
-\ with E-SEALED-PACKAGE naming the definition and seal-main.f's line.
+\ with E-SEALED-PACKAGE naming the definition and seal-main.f's line, and hb-build adds no line.
 : SEAL-REJECTED ( CMD:command -- CMD:command )
    s" test/fixtures/file-objects/seal-main.f" false BUILD-RC {: rc:n :}
    CMD:ERR$ s" error[E-SEALED-PACKAGE]" STR:CONTAINS? {: classed:bool :}
    CMD:ERR$ s" `FILE-OBJECTS-SEAL:D` would change a sealed package" STR:CONTAINS? classed and {: named:bool :}
    CMD:ERR$ s" test/fixtures/file-objects/seal-main.f:6" STR:CONTAINS? {: placed:bool :}
    CMD:ERR$ s" E-FAILED" STR:CONTAINS? {: failed:bool :}
-   named placed and  rc 70 =  and  failed 0= and 0= if rc SHOW then
+   CMD:ERR$ s" ended the process during the build" STR:CONTAINS? {: ended:bool :}
+   named placed and  rc 70 =  and  failed 0= and  ended 0= and 0= if rc SHOW then
    s" the build exits 70" LABEL  rc 70 T=
    s" the build rejects FILE-OBJECTS-SEAL:D" LABEL  named TTRUE
    s" the rejection names seal-main.f's line 6" LABEL  placed TTRUE
-   s" the uncaught failure's rollbacks print no E-FAILED" LABEL  failed TFALSE ;
+   s" the uncaught failure's rollbacks print no E-FAILED" LABEL  failed TFALSE
+   s" hb-build prints no line after the rejection" LABEL  ended TFALSE ;
 
 \ Guards a seal a link carries: F2 links seal-second.f's object and is rejected as F is.
 : SEAL-CASE ( CMD:command -- CMD:command )

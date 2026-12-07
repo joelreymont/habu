@@ -5,8 +5,9 @@
 \ on NFS: a claim of a free name is E-FS-IO, the name free and no sibling left,
 \ and FS:ATOMIC-CREATE-FILES publishes none of its group's names.
 \ With ATOMIC_FAIL_FILE set a regular file's fsync fails with EIO too, so each
-\ call is E-FS-IO before its rename and every file keeps its old bytes, and
-\ FS:ATOMIC-CREATE-FILES publishes none of its group's names.
+\ call is E-FS-IO before its rename and every file keeps its old bytes,
+\ FS:ATOMIC-CREATE-FILES publishes none of its group's names and
+\ FS:PUBLISH-CACHED changes neither target of its group of two.
 HB-TARGET-LINUX? ?TARGET
 
 require src/lib/string.f
@@ -38,6 +39,8 @@ create TARGET PATH-CAP allot   variable TARGET-U
 create FREE PATH-CAP allot   variable FREE-U
 create STAGED PATH-CAP allot   variable STAGED-U
 create CACHED PATH-CAP allot   variable CACHED-U
+create PUB-A PATH-CAP allot   variable PUB-A-U
+create PUB-B PATH-CAP allot   variable PUB-B-U
 create MANY PATH-CAP allot   variable MANY-U
 create OUT IO-CAP allot
 create ERR IO-CAP allot
@@ -51,6 +54,8 @@ variable SIBLINGS
 : FREE$ ( -- str ) FREE FREE-U @ >str ;
 : STAGED$ ( -- str ) STAGED STAGED-U @ >str ;
 : CACHED$ ( -- str ) CACHED CACHED-U @ >str ;
+: PUB-A$ ( -- str ) PUB-A PUB-A-U @ >str ;
+: PUB-B$ ( -- str ) PUB-B PUB-B-U @ >str ;
 : MANY$ ( -- str ) MANY MANY-U @ >str ;
 
 : C+ ( str -- )
@@ -82,12 +87,14 @@ variable SIBLINGS
    s"               const char *newpath, unsigned int flags) {" C+
    s"    errno = EINVAL; return -1; }" C+ ;
 
-\ The child prints five pairs of lines, one per call: the code its write,
-\ claim, replacement or creation of three files threw, then FS:ERRNO.
+\ The child prints a pair of lines per call (write, claim, staged, cached, create,
+\ publish): the code it threw, then FS:ERRNO.
 : CHILD-SOURCE ( -- )
    PROG CODEGEN:RESET
    s" require src/lib/fs-mutate.f" P+
    s" require src/lib/fmt.f" P+
+   s" require src/lib/vector.f" P+
+   s" require src/lib/heap.f" P+
    s" : SHOW ( n -- )" P+
    s"    FS:ERRNO {: code:n e:n :}" P+
    s"    code FMT:INT$ type cr" P+
@@ -108,13 +115,22 @@ variable SIBLINGS
    s"    FS:REPLACE-CACHED ;] catch SHOW" P+
    S\"    s\" ATOMIC_MANY\" GETENV {: m :}" P+
    S\"    [: m 3 [: FMT:INT$ s\" many bytes\" ;]" P+
-   s"    FS:ATOMIC-CREATE-FILES 2drop ;] catch SHOW ;" P+
+   s"    FS:ATOMIC-CREATE-FILES 2drop ;] catch SHOW" P+
+   s"    HEAP:ALLOCATOR VEC:NEW-BYTES {: g :}" P+
+   S\"    s\" ATOMIC_PUB_A\" GETENV {: pa :}" P+
+   S\"    s\" ATOMIC_PUB_B\" GETENV {: pb :}" P+
+   S\"    [: pa s\" group bytes\" g FS:STAGE-CACHED" P+
+   S\"       pb s\" group bytes\" g FS:STAGE-CACHED" P+
+   s"       g FS:PUBLISH-CACHED ;] catch SHOW" P+
+   s"    g VEC:DELETE ;" P+
    s" GO" P+ ;
 
 : OLD-BYTES ( -- )
    TARGET$ s" old bytes" FS:WRITE-ALL
    STAGED$ s" old bytes" FS:WRITE-ALL
-   CACHED$ s" old bytes" FS:WRITE-ALL ;
+   CACHED$ s" old bytes" FS:WRITE-ALL
+   PUB-A$ s" old bytes" FS:WRITE-ALL
+   PUB-B$ s" old bytes" FS:WRITE-ALL ;
 
 : SETUP ( -- )
    FS:CLEANUP-RESET
@@ -128,6 +144,8 @@ variable SIBLINGS
    ROOT$ s" staged" STAGED FS:JOIN-PATH STAGED-U !
    ROOT$ s" cached" CACHED FS:JOIN-PATH CACHED-U !
    ROOT$ s" many" MANY FS:JOIN-PATH MANY-U !
+   ROOT$ s" pub-a" PUB-A FS:JOIN-PATH PUB-A-U !
+   ROOT$ s" pub-b" PUB-B FS:JOIN-PATH PUB-B-U !
    MANY$ FS:MAKE-DIR
    SHIM-SOURCE
    SHIM-C$ SHIM CODEGEN:CONTENTS FS:WRITE-ALL
@@ -147,6 +165,8 @@ variable SIBLINGS
    s" ATOMIC_STAGED" STAGED$ PROC-ENV+
    s" ATOMIC_CACHED" CACHED$ PROC-ENV+
    s" ATOMIC_MANY" MANY$ PROC-ENV+
+   s" ATOMIC_PUB_A" PUB-A$ PROC-ENV+
+   s" ATOMIC_PUB_B" PUB-B$ PROC-ENV+
    fail-file? if
       s" ATOMIC_FAIL_FILE" s" 1" PROC-ENV+
    then
@@ -170,11 +190,13 @@ variable SIBLINGS
    0 FMT:SB-INT 10 SB-APPEND-C
    E-FS-IO FMT:SB-INT 10 SB-APPEND-C
    EINVAL FMT:SB-INT 10 SB-APPEND-C
+   0 FMT:SB-INT 10 SB-APPEND-C
+   0 FMT:SB-INT 10 SB-APPEND-C
    SB$ ;
 
 : FILE-WANT$ ( -- str )
    SB-RESET
-   5 0 ?do
+   6 0 ?do
       E-FS-IO FMT:SB-INT 10 SB-APPEND-C
       EIO FMT:SB-INT 10 SB-APPEND-C
    loop
@@ -206,7 +228,7 @@ variable SIBLINGS
    false RUN {: outu:n erru:n rc:n :}
    OUT outu >str {: out:str :}
    out WANT$ STR:= 0= rc 0 <> or if ERR erru >str type cr then
-   s" write E-FS-SYNC, EIO; claim E-FS-IO, EINVAL; staged E-FS-SYNC, EIO; cached 0, 0; create E-FS-IO, EINVAL"
+   s" write E-FS-SYNC, EIO; claim E-FS-IO, EINVAL; staged E-FS-SYNC, EIO; cached 0, 0; create E-FS-IO, EINVAL; publish 0, 0"
    T-LABEL
    out WANT$ T$=
    s" the child engine exits cleanly" T-LABEL
@@ -220,6 +242,11 @@ variable SIBLINGS
    s" ... and cached holds the cached bytes" T-LABEL
    CACHED$ GOT IO-CAP FS:READ-ALL {: cachedu:n :}
    GOT cachedu >str s" cached bytes" T$=
+   s" ... and both targets of the group hold its bytes" T-LABEL
+   PUB-A$ GOT IO-CAP FS:READ-ALL {: pau:n :}
+   GOT pau >str s" group bytes" T$=
+   PUB-B$ GOT IO-CAP FS:READ-ALL {: pbu:n :}
+   GOT pbu >str s" group bytes" T$=
    MANY-NONE
    NO-LEFTOVER ;
 
@@ -232,7 +259,7 @@ variable SIBLINGS
    true RUN {: outu:n erru:n rc:n :}
    OUT outu >str {: out:str :}
    out FILE-WANT$ STR:= 0= rc 0 <> or if ERR erru >str type cr then
-   s" a file fsync's EIO: write, claim, staged, cached, create E-FS-IO, EIO"
+   s" a file fsync's EIO: write, claim, staged, cached, create, publish E-FS-IO, EIO"
    T-LABEL
    out FILE-WANT$ T$=
    s" the child engine exits cleanly" T-LABEL
@@ -243,6 +270,9 @@ variable SIBLINGS
    STAGED$ HOLDS-OLD
    s" ... and cached holds the old bytes" T-LABEL
    CACHED$ HOLDS-OLD
+   s" ... and neither target of the group changed" T-LABEL
+   PUB-A$ HOLDS-OLD
+   PUB-B$ HOLDS-OLD
    MANY-NONE
    NO-LEFTOVER ;
 

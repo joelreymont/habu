@@ -8,6 +8,8 @@ require src/lib/error.f
 require src/lib/string.f
 require src/lib/fmt.f
 require src/lib/fs.f
+require src/lib/vector.f
+require src/lib/le.f
 require src/lib/os-file.f
 require src/lib/fs-identity.f
 require src/lib/span.f
@@ -1419,5 +1421,129 @@ public
 \ the whole new one, or none where there was none.
 : REPLACE-CACHED ( R str [ R str -- R ] -- R )
    false STAGED-REPLACE ;
+
+private
+\ A group entry: the sibling's and the target's byte counts, a cell each, then their bytes.
+: GROUP-ADD ( str str ^VEC:vector<u8> -- )
+   {: sib:str dst:str group:^ :}
+   group VEC:COUNT {: at:n :}
+   sib STR:LEN {: sibu:n :}
+   dst STR:LEN {: dstu:n :}
+   group  at 2 cells + sibu + dstu +  VEC:ENSURE
+   sibu  group at VEC:AT  LE:U64!
+   dstu  group at CELL + VEC:AT  LE:U64!
+   sib STR:DATA  group at 2 cells + VEC:AT  sibu BYTE-COPY
+   dst STR:DATA  group at 2 cells + sibu + VEC:AT  dstu BYTE-COPY ;
+
+\ The entry at off: its sibling, its target and the next entry's offset.
+: GROUP-ENTRY ( ^VEC:vector<u8> n -- str str n ) {: group:^ off:n :}
+   group off VEC:AT {: at:^ :}
+   at LE:U64@  at CELL + LE:U64@ {: sibu:n dstu:n :}
+   at 2 cells + {: sib:^ :}
+   sib sibu >str  sib sibu + dstu >str
+   off sibu + dstu + 2 cells + ;
+
+\ Removes a sibling and forgets it; a failure is reported on fd 2, never
+\ thrown, so the error that called the cleanup stands.
+: STAGE-DROP ( str -- ) {: tmp:str :}
+   CAUSE-CLEAR
+   tmp [: STAGED-CLEAN ;] catch {: clean-code:n :}
+   drop
+   clean-code 0<> if
+      s" staged group" s" cleanup" clean-code tmp s" " STAGED-REPORT
+      exit
+   then
+   CAUSE-CLEAR
+   tmp [: STAGED-FORGET ;] catch {: forget-code:n :}
+   drop
+   forget-code 0= if exit then
+   s" staged group" s" cleanup registration" forget-code
+   tmp s" " STAGED-REPORT ;
+
+\ Removes each sibling from off on.
+: GROUP-DISCARD ( ^VEC:vector<u8> n -- ) {: group:^ off:n :}
+   group VEC:COUNT {: end:n :}
+   off begin dup end < while
+      group swap GROUP-ENTRY {: sib:str dst:str next:n :}
+      sib STAGE-DROP  next
+   repeat drop ;
+
+: FILE-SYNC ( n -- n ) dup OS-FILE:FSYNC 0<> if E-FS-IO ERRNO-FAIL then ;
+
+\ On Darwin the last entry's barrier orders the fsyncs before it ahead of
+\ every rename.
+: ENTRY-SYNC ( str bool -- ) {: sib:str last:bool :}
+   sib sib >PATHZ O-WRONLY 0 OS-FILE:OPEN
+   last if [: ORDER-SYNC ;] SYNC-FD else [: FILE-SYNC ;] SYNC-FD then ;
+
+: GROUP-SYNC ( ^VEC:vector<u8> -- ) {: group:^ :}
+   group VEC:COUNT {: end:n :}
+   0 begin dup end < while
+      group swap GROUP-ENTRY {: sib:str dst:str next:n :}
+      sib  next end =  ENTRY-SYNC  next
+   repeat drop ;
+
+: RENAME-FAIL ( ^VEC:vector<u8> n n -- ) {: group:^ off:n code:n :}
+   ERRNO {: cause:n :}
+   group off GROUP-DISCARD
+   cause CAUSE!  code throw ;
+
+: GROUP-RENAME ( ^VEC:vector<u8> -- ) {: group:^ :}
+   group VEC:COUNT {: end:n :}
+   0 begin dup end < while
+      {: off:n :}
+      group off GROUP-ENTRY {: sib:str dst:str next:n :}
+      [: sib dst RENAME-FILE ;] catch {: code:n :}
+      code 0<> if group off code RENAME-FAIL then
+      next
+   repeat drop ;
+
+: GROUP-PUBLISH ( ^VEC:vector<u8> -- ) {: group:^ :}
+   [: group GROUP-SYNC ;] catch {: code:n :}
+   code 0<> if
+      ERRNO {: cause:n :}
+      group 0 GROUP-DISCARD
+      cause CAUSE!  code throw
+   then
+   group GROUP-RENAME ;
+
+\ Stack-preserving under `catch`.
+: STAGE-FILL ( str n str -- str n str ) {: tmp:str fd src:str :}
+   tmp CLEANUP+
+   fd src ATOMIC-WRITE-FD
+   fd OS-FILE:WRITEBACK-HINT
+   tmp fd src ;
+
+\ A failed close may already have freed the descriptor: it is not retried.
+: STAGE-CLOSE ( str n -- ) {: tmp:str fd :}
+   fd CLOSE-FD 0= if exit then
+   OS-FILE:ERRNO {: cause:n :}
+   tmp STAGE-DROP
+   E-FS-IO cause CAUSE-FAIL ;
+
+\ A group's states: EMPTY, STAGED(n), SYNCING, RENAMING(k), then EMPTY. FS runs nothing
+\ for it at exit: a die, die-closed, a kill or power loss leaves its staged siblings.
+public
+\ Adds a new sibling of path holding src, umasked 0644, to group, a byte vector
+\ only FS reads. A throw leaves no sibling, group as it was, and FS:ERRNO set.
+: STAGE-CACHED ( str str ^VEC:vector<u8> -- )
+   {: path:str src:str group:^ :}
+   path MODE-0644 RESERVE-MODE {: tmp:str fd :}
+   tmp fd src [: STAGE-FILL ;] catch {: code:n :}
+   drop drop drop
+   code 0<> if
+      ERRNO {: cause:n :}
+      fd CLOSE-FD drop  tmp STAGE-DROP
+      cause CAUSE!  code throw
+   then
+   tmp fd STAGE-CLOSE
+   [: tmp path group GROUP-ADD ;] catch {: add-code:n :}
+   add-code 0<> if  tmp STAGE-DROP  add-code throw  then
+   tmp CLEANUP-FORGET ;
+
+\ Syncs every sibling, then renames each over its target in stage order with no directory
+\ sync, and empties group; a throw removes each sibling not renamed and sets FS:ERRNO.
+: PUBLISH-CACHED ( ^VEC:vector<u8> -- ) {: group:^ :}
+   [: group GROUP-PUBLISH ;] [: group 0 VEC:RESIZE ;] finally ;
 
 ;package

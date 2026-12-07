@@ -421,13 +421,8 @@ variable ANSWERED
    s  s ANSWER CHECKER-USING$ USING-SHADOW-REJECT
    EXIT-STATUS:REJECTED REJECTION:STOP ;
 
-\ Ends the open record and the process with status rc; a capture's records go
-\ out first, since die-closed runs no exit action.
-: KEEP-DIE ( n -- ) {: rc:n :}
-   REJECTION:KEEP  REJECTION:RELEASE  s" " rc die-closed ;
-
 : SEALED-FAIL ( str str -- )
-   REJECTION:SEALED  EXIT-STATUS:REJECTED KEEP-DIE ;
+   REJECTION:SEALED  EXIT-STATUS:REJECTED REJECTION:END ;
 
 \ While a checker overlay is open a definer head, a new package record or private
 \ wid, or an export throws by name: the overlay's close would drop what it
@@ -1063,7 +1058,7 @@ CAST: PKG-AS-PACKAGE-ACTION ( n -- [ str str -- ] )
       TOKEN$ TICKS  s"  has no checker to declare its export to" SAY
       TOKEN$ REJECTION:AT  s" checker-export dispatch unset" SAY
       REJECTION:HELP  s" load the checker before any export" SAY
-      EXIT-STATUS:REJECTED KEEP-DIE
+      EXIT-STATUS:REJECTED REJECTION:END
    then
    TOKEN$ xt PKG-AS-NAME-ACTION execute ;
 
@@ -1766,7 +1761,7 @@ private
    REJECTION:HELP
    s" load the native compiler, as the boot prefix does, before any definition"
    REJECTION:EMIT-STR
-   EXIT-STATUS:REJECTED KEEP-DIE ;
+   EXIT-STATUS:REJECTED REJECTION:END ;
 
 \ The room, code room and protected-wordlist tests of a name past the wall and
 \ the duplicate probe, each rejection placed at t, then the open. hosted: the
@@ -2488,7 +2483,7 @@ DYNAMIC-BUFFER STRING-TEXT u8
       REJECTION:HELP
       s" load the checker, which sets the trust-raw dispatch, before this definer"
       REJECTION:EMIT-STR
-      EXIT-STATUS:REJECTED KEEP-DIE
+      EXIT-STATUS:REJECTED REJECTION:END
    then
    target ;
 
@@ -2807,7 +2802,7 @@ TRUSTED: DEF-XT! ( n n -- ) xt! ;
    REJECTION:HELP
    s" declare this defer after the checker's trust declarations, or shorten its name and signature"
    REJECTION:EMIT-STR
-   EXIT-STATUS:FULL KEEP-DIE ;
+   EXIT-STATUS:FULL REJECTION:END ;
 
 : PD-PUT ( str n n n -- ) {: s:str cap:n lenoff:n off:n :}
    s STR:LEN cap > if PD-FULL then
@@ -3068,7 +3063,7 @@ EXPORT SOURCE-ROOT:TEXT-UNWOUND
    REJECTION:HELP
    s" run `evaluate`, `include` and `require` on the main thread only"
    REJECTION:EMIT-STR
-   EXIT-STATUS:TASK-COMPILE KEEP-DIE ;
+   EXIT-STATUS:TASK-COMPILE REJECTION:END ;
 
 : RUN-TOKENS ( -- )
    TASK-GUARD  begin TOKEN-MARK TOKEN while STEP repeat ;

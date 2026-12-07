@@ -233,9 +233,11 @@ stamp>/`, so a new hb compiles every file once. hb-build replaces its output
 only when the image differs apart from its signature, and writes a file it
 generates only when the text differs.
 
-**A damaged object stops the build.** hb syncs an object before it renames it
-into place (src/lib/fs-mutate.f REPLACE-CACHED), so a crash leaves the old
-file, the whole new one or none. Each object carries a SHA-256 of its bytes,
+**A damaged object stops the build.** hb writes each object beside its name
+and, when the build ends, syncs them all before it renames them into place
+(src/lib/fs-mutate.f FS:STAGE-CACHED, FS:PUBLISH-CACHED), so objects appear
+when their build ends, a rejected build included, and a crash leaves each the
+old file, the whole new one or none. Each object carries a SHA-256 of its bytes,
 checked before any of them is read. An object that fails it was changed
 outside hb: the build ends with an error that names it and says to delete it
 and build again; hb neither removes it nor compiles around it. An object that passes but

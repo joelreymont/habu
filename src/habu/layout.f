@@ -808,6 +808,9 @@ $2DD8 constant REJECTION-SENT-CELL
 \ the REJECTION copy that passed it, so a build's hb takes in its program's record before the space closes.
 $2DE0 constant REJECTION-CARRY-A-CELL
 $2DE8 constant REJECTION-CARRY-U-CELL
+\ REJECTION-ENDED-CELL: nonzero once REJECTION:END has begun ending the process on this thread. A region's own:
+\ the exit actions run on the thread whose `die` claims the exit, and another thread's `die` blocks.
+$2DF0 constant REJECTION-ENDED-CELL
 \ MAIN-STACK-TOP-CELL: the main thread's SP once an engine's boot has stored
 \ the DATA image; every frame a Habu word makes on that thread lies below it.
 \ A stripped program leaves it at its mapping's zero.

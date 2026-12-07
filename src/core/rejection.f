@@ -4,8 +4,8 @@
 \ diagnostic's source sits: the armed source, its map and the loader's file
 \ path. Loads before the checker, where no emit exists, so bytes go out through
 \ a one-byte buffer. Every cell, buffer and first room it writes is the running
-\ task's own: its block, or its region's carry stamp and carried record's cells;
-\ SENT's cell, the main DATA's, is bumped atomically.
+\ task's own: its block, or its region's carry stamp, carried record and ended
+\ cells; SENT's cell, the main DATA's, is bumped atomically.
 \ A rejection is printed in parts, called in this order: OPEN, or WARN for a
 \ warning, at most one AT, any NOTEs, HELP, then STOP or KEEP. The caller
 \ writes each part's text with EMIT-STR, EMIT-U or EMIT1 before the next part
@@ -171,6 +171,7 @@ public
 : TEXT-LEN ( -- ^n ) TEXT-LEN-OFF CELL-AT ;
 private
 : SENT-CELL ( -- ^n ) BOOT:MAIN-REGION REJECTION-SENT-CELL + cell-view ;
+: ENDED-CELL ( -- ^n ) data-base REJECTION-ENDED-CELL + cell-view ;
 : TALLY-CELL ( -- ^n ) TALLY-OFF CELL-AT ;
 CAST: >FLAG ( ^n -- ^bool )
 public
@@ -1225,6 +1226,13 @@ public
 \ Ends the record, counts it as KEEP does and throws status n.
 : STOP ( n -- )
    KEEP throw ;
+\ Ends the open record and the process with status n; a capture's records go
+\ out first, since `die` sends none.
+: END ( n -- ) {: rc:n :}
+   1 ENDED-CELL !
+   KEEP  RELEASE  s" " rc die ;
+\ True once END has begun ending the process on this thread.
+: ENDED? ( -- bool ) ENDED-CELL @ 0= 0= ;
 
 private
 : CARRY-A ( -- ^^u8 ) REJECTION-CARRY-A-CELL DATA-CELL ;

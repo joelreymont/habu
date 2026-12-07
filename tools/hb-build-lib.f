@@ -429,8 +429,10 @@ TYPED-VARIABLE HBB-SAME-OUT bool
    rc ERROR:STATUS HBB-EXIT ;
 
 \ Exit action in a build: names where, keeps -o as it was (not --json-errors).
+\ A rejection that ended the process has said why and chosen its status: no line.
 : HBB-EXITED ( -- )
    LINKER:OPEN? 0= if exit then
+   REJECTION:ENDED? if exit then
    HBB-JSON @ 0= if
       s" hb-build: " HBB-WERR  HB-BUILD-CORE:WHERE$ HBB-WERR
       s"  ended the process during the build" HBB-WERR

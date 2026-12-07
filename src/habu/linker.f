@@ -15,6 +15,7 @@ require src/lib/os-memory.f
 require src/lib/sort.f
 require src/lib/build-out.f
 require src/lib/fmt.f
+require src/lib/reason.f
 require src/habu/layout.f
 require src/os/fixed-layout.f
 require src/habu/fnv.f
@@ -259,6 +260,8 @@ TYPED-VARIABLE CALL-RECS ^VEC:vector<u8>
 TYPED-VARIABLE CALLS ^VEC:vector<u8> \ the object's CALLS (CALLS-LAY)
 TYPED-VARIABLE OBJECT ^VEC:vector<u8> \ the object WRITE-OBJECT lays or READ-OBJECT reads
 TYPED-VARIABLE PRIOR ^VEC:vector<u8> \ the compiling file's object as the last build left it
+TYPED-VARIABLE OBJ-GROUP ^VEC:vector<u8> \ the objects the build stages, published when it ends
+variable OBJ-OWNER \ the data base of the thread that runs the build
 TYPED-VARIABLE CODE-COPY ^VEC:vector<u8> \ an emission's bytes as the link fills and places them
 TYPED-VARIABLE LATE ^VEC:vector<u8>  \ the file's late private wordlists
 TYPED-VARIABLE LOAD-PATHS ^VEC:vector<u8> \ each load's key, then its path below its root as a FIELD+
@@ -2988,10 +2991,10 @@ EXPORT CHECK:HELD-AMENDED
    reqs-at REQS-AT !  reqs STR:LEN 0<> if 1 else 0 then REQS-N !
    STAMPED? 0= if exit then
    OBJECT @ BYTES$ SEAL
-   \ Cached: a crash may lose the new object; the next build then finds the old one or none, as this build did.
+   \ The object appears when the build ends; a crash before then leaves the old one or none, as this build found.
    OBJECT$ {: obj:str :}
    obj OBJECT-DIR
-   obj [: OBJECT @ BYTES$ FS:WRITE-ALL ;] FS:REPLACE-CACHED ;
+   obj OBJECT @ BYTES$ OBJ-GROUP @ FS:STAGE-CACHED ;
 
 \ The running part's extents (EXTS) into the build table as BUILT entry BUILT-N's, each also into
 \ PLACES under -3; lengths and times come from EXTS, since FILE-END by now may lie past laid texts.
@@ -5867,6 +5870,14 @@ EXPORT CHECK:STORES-CLOSE
 
 : RUN ( -- ) OPEN  BODY @ execute ;
 
+: PUBLISH ( -- )
+   [: OBJ-GROUP @ FS:PUBLISH-CACHED ;] [: OBJ-GROUP BYTES-DELETE ;] finally ;
+
+\ A build that throws still publishes the objects of the parts it finished.
+: RUN-STAGED ( -- )
+   OBJ-GROUP BYTES-NEW  DATA-N OBJ-OWNER !
+   ['] RUN ['] PUBLISH finally ;
+
 : IDLE? ( -- bool )
    PROGRESS @
    MATCH step
@@ -5900,7 +5911,7 @@ public
    mode s" kernel" STR:= PRIMS? @ or KERNEL? !
    false STARTED? !
    body BODY !
-   [: ['] RUN ['] CLOSE finally ;] INTERPRETER:WITHOUT-PACKAGE ;
+   [: ['] RUN-STAGED ['] CLOSE finally ;] INTERPRETER:WITHOUT-PACKAGE ;
 
 \ Ends the build's shared start: up to here every mode's build has loaded the same files in the same order.
 : STARTED ( -- ) true STARTED? ! ;
@@ -5948,10 +5959,26 @@ public
 
 private
 
+\ Only the build's thread touches OBJ-GROUP, so another thread's die leaves it; a failed publish
+\ is reported on fd 2 as one line, never thrown, so the exit status stands.
+: EXIT-PUBLISH ( -- )
+   OBJ-GROUP @ NULL-PTR = if exit then
+   DATA-N OBJ-OWNER @ <> if exit then
+   ['] PUBLISH catch {: code:n :}
+   code 0= if exit then
+   FS:ERRNO {: e:n :}
+   code REASON:TEXT$ {: why:str :}
+   2 s" hb: object publish at exit threw " write drop
+   2 code FMT:INT$ write drop
+   why STR:LEN 0<> if 2 s" : " write drop  2 why write drop then
+   e 0<> if 2 s" , errno " write drop  2 e FMT:INT$ write drop then
+   2 S\" \n" write drop ;
+
 \ hb's exit action while a build is open: the space's actions run before hb's; adding itself
 \ again first leaves the space's older actions to run after one that ends the process.
 : EXITED ( -- )
    OPEN? 0= if exit then
+   EXIT-PUBLISH
    EXIT-HOOK-CELL SPACE-AT @ {: hook:n :}
    hook 0= if exit then
    EXITER @ AT-EXIT:ADD
