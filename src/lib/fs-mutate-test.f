@@ -1441,6 +1441,9 @@ public
    [: FMT-COLLIDE FS:MAKE-DIRS ;] catch FS:ERRNO {: code:n cause:n :}
    code E-FS-IO T=
    cause FMT-ENOTDIR T=
+   s" the throw's text names the file in the way" T-LABEL
+   SB-RESET s" cannot make `" SB-APPEND FMT-RENAME-DST SB-APPEND s" `: " SB-APPEND
+   E-FS-IO REASON:TEXT$ SB$ STR:STARTS-WITH? TTRUE
    s" FS:MAKE-DIRS of a file throws E-FS-IO with EEXIST" T-LABEL
    [: FMT-RENAME-DST FS:MAKE-DIRS ;] catch FS:ERRNO {: fcode:n fcause:n :}
    fcode E-FS-IO T=

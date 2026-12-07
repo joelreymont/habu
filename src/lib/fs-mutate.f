@@ -239,13 +239,17 @@ private
    parent ctx name OWN-NAME AT-REMOVEDIR UNLINK-AT ;
 
 
+\ n less the separators that end s's first n bytes, the root kept.
+: SEP-END ( str n -- n ) {: s:str n:n :}
+   s PATH-ROOT-END {: lo:n :}
+   n begin
+      dup lo > if dup 1- s STR:DATA + c@ SEPARATOR? else false then
+   while 1- repeat ;
+
 \ lstat of `link/` follows the link, so a root that is a symlink without its
 \ trailing separators is stat'ed without them; any other root as spelled.
 : ROOT-LEN ( str -- n ) {: path:str :}
-   path PATH-ROOT-END {: lo :}
-   path STR:LEN begin
-      dup lo > if dup 1 - path STR:DATA + c@ SEPARATOR? else false then
-   while 1 - repeat {: s :}
+   path path STR:LEN SEP-END {: s :}
    s path STR:LEN < if path STR:DATA s >str SYMLINK? if s exit then then
    path STR:LEN ;
 
@@ -275,33 +279,64 @@ public
    s WALK-HANDLE-BYTES MEM:BYTES-ALLOC-LEN [: REMOVE-SCOPE ;] MEM:WITH-BYTES ;
 
 private
-\ Only EEXIST can mean the folder is there, and DIR? accepts a link to one. A
-\ non-directory there throws cause: ENOTDIR for a parent, EEXIST for the last.
-: MKDIR-ONE ( str n -- ) {: s:str cause:n :}
-   s >PATHZ MODE-DIR OS-FILE:MKDIR 0 >= if exit then
-   ERRNO EEXIST = if s DIR? if exit then cause else ERRNO then {: e:n :}
+\ The end of the directory holding the name that ends at n: `a//b` 4 gives 1.
+: UP-END ( str n -- n ) {: s:str n:n :}
+   s STR:DATA n >str BASENAME STR:LEN {: name:n :}
+   s n name - SEP-END ;
+
+\ The end of the name after the separators at n: `a//b` 1 gives 4.
+: NAME-END ( str n -- n ) {: s:str n:n :}
+   n begin
+      dup s STR:LEN < if dup s STR:DATA + c@ SEPARATOR? else false then
+   while 1+ repeat
+   begin
+      dup s STR:LEN < if dup s STR:DATA + c@ SEPARATOR? 0= else false then
+   while 1+ repeat ;
+
+\ Makes the first n bytes of s, a path len long: 0 once they name a directory,
+\ a link to one included, else the errno to throw. Only EEXIST can mean the
+\ folder is there; a non-directory there is ENOTDIR below len, EEXIST at it.
+: MKDIR-AT ( str n n -- n ) {: s:str n:n len:n :}
+   s STR:DATA n >str {: p:str :}
+   p >PATHZ MODE-DIR OS-FILE:MKDIR 0 >= if 0 exit then
+   ERRNO EEXIST <> if ERRNO exit then
+   p DIR? if 0 exit then
+   n len < if ENOTDIR else EEXIST then ;
+
+: MKDIR-FAIL ( str n n -- ) {: s:str n:n e:n :}
    e CAUSE!
    REASON:OPEN
-   s" cannot make " REASON:APPEND  s false REASON:QUOTE
+   s" cannot make " REASON:APPEND  s STR:DATA n >str false REASON:QUOTE
    s" : " REASON:APPEND  e ERRNO$ REASON:APPEND
    E-FS-IO REASON:STOP ;
+
+: MKDIR-ONE ( str n n -- ) {: s:str n:n len:n :}
+   s n len MKDIR-AT {: e:n :}
+   e 0<> if s n e MKDIR-FAIL then ;
+
+\ Leaf first: a parent is tried on ENOENT, and on ENOTDIR so the walk down
+\ names the non-directory in the way. The end of the deepest directory there.
+: MKDIR-UP ( str n -- n ) {: s:str len:n :}
+   s PATH-ROOT-END {: lo:n :}
+   len begin {: n:n :}
+      s n len MKDIR-AT {: e:n :}
+      e 0= if n exit then
+      s n UP-END {: up:n :}
+      e ENOENT <> e ENOTDIR <> and up lo <= or if s n e MKDIR-FAIL then
+      up
+   again ;
 
 public
 \ A root that is a directory makes nothing: CreateDirectoryW rejects a root
 \ with EACCES. A throw sets FS:ERRNO.
 : MAKE-DIRS ( str -- ) {: s:str :}
    s STR:LEN 0 <= if CAUSE-CLEAR E-FS-PATH throw then
-   s STR:LEN begin
-      dup 0 > if dup 1 - s STR:DATA + c@ SEPARATOR? else false then
-   while 1 - repeat {: len:n :}
+   s s STR:LEN SEP-END {: len:n :}
    len s PATH-ROOT-END <= if s DIR? if exit then then
-   s PATH-ROOT-END 1+ begin dup len < while
-      s STR:DATA over + c@ SEPARATOR? if
-         s STR:DATA over >str ENOTDIR MKDIR-ONE
-      then
-      1+
-   repeat drop
-   s EEXIST MKDIR-ONE ;
+   s len MKDIR-UP begin dup len < while
+      s swap NAME-END {: n:n :}
+      s n len MKDIR-ONE n
+   repeat drop ;
 
 private
 : PREPARE-DST ( fd fd -- ) {: source dest :}
