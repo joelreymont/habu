@@ -12013,7 +12013,7 @@ $50 constant EFF-NODE
 : EN.I ( ^u8 -- ^n ) EN-I-OFF + CELL-VIEW ;
 
 \ EC-TV/EC-RV/EI-TV/EI-RV are var-id maps in the growable TV arena (top).
-\ One row per record slot: the identity E-I-AK minted, UNBOUND until then;
+\ One entry per record slot: the identity E-I-AK minted, UNBOUND until then;
 \ and, for a slot E-AK-BIND bound, the variable that takes the argument's
 \ identity and an atom spelling the name, 0 for a slot E-I-AK mints.
 SCRATCH{
@@ -12021,13 +12021,13 @@ PTR-VARIABLE EI-AK-P   variable EI-AK-CAP
 variable EI-AK-HW              \ E-I-AK-RESET clears only [0, EI-AK-HW), the span E-I-AK and E-AK-BIND wrote
 variable EI-REC                \ the record being instantiated: its offset + 1, 0 for the TOP row
 }SCRATCH
-3 constant EI-AK-ROW
-: EI-AK ( n -- ^n ) EI-AK-ROW * cells EI-AK-P @ + ;
-: EI-AK-VAR ( n -- ^n ) EI-AK-ROW * 1 + cells EI-AK-P @ + ;
-: EI-AK-NAME ( n -- ^n ) EI-AK-ROW * 2 + cells EI-AK-P @ + ;
+3 constant EI-AK-CELLS
+: EI-AK ( n -- ^n ) EI-AK-CELLS * cells EI-AK-P @ + ;
+: EI-AK-VAR ( n -- ^n ) EI-AK-CELLS * 1 + cells EI-AK-P @ + ;
+: EI-AK-NAME ( n -- ^n ) EI-AK-CELLS * 2 + cells EI-AK-P @ + ;
 : EI-AK-ENSURE ( n -- ) {: need:n :}
    EI-AK-CAP @ {: oc:n :}
-   EI-AK-P EI-AK-CAP need EI-AK-ROW ARENA-ENTRIES-ENSURE
+   EI-AK-P EI-AK-CAP need EI-AK-CELLS ARENA-ENTRIES-ENSURE
    EI-AK-CAP @ oc ?do UNBOUND i EI-AK ! loop ;
 
 \ Per node address, the param term this instantiation built first; a repeat
@@ -12036,9 +12036,9 @@ SCRATCH{
 PTR-VARIABLE EI-MEMO-P   variable EI-MEMO-CAP
 variable EI-MEMO-N   variable EI-MEMO-GEN
 }SCRATCH
-3 constant EI-MEMO-ROW
+3 constant EI-MEMO-CELLS
 64 constant EI-MEMO-INIT
-: EI-MEMO-SLOT ( n -- ^n ) EI-MEMO-ROW * cells EI-MEMO-P @ + ;
+: EI-MEMO-SLOT ( n -- ^n ) EI-MEMO-CELLS * cells EI-MEMO-P @ + ;
 : EI-MEMO-LIVE? ( ^n -- bool ) @ EI-MEMO-GEN @ = ;
 
 \ Node addresses are cell-aligned: the low bits carry nothing.
@@ -12070,10 +12070,10 @@ variable EI-MEMO-N   variable EI-MEMO-GEN
    EI-MEMO-P @ {: old:^ :}
    EI-MEMO-CAP @ {: oc:n :}
    oc 2 * EI-MEMO-INIT max {: nc:n :}
-   nc EI-MEMO-ROW * cells SR-TAKE EI-MEMO-P !
+   nc EI-MEMO-CELLS * cells SR-TAKE EI-MEMO-P !
    nc EI-MEMO-CAP !  0 EI-MEMO-N !
    0 BEGIN dup oc < WHILE
-      dup EI-MEMO-ROW * cells old + EI-MEMO-MOVE
+      dup EI-MEMO-CELLS * cells old + EI-MEMO-MOVE
       1 +
    REPEAT drop ;
 
@@ -13177,9 +13177,9 @@ SCRATCH{
 variable CUR-GAP                        \ where the gap before the token now read starts
 }SCRATCH
 variable VIS-OPEN                       \ an enumeration or a visitor runs
-PTR-VARIABLE CUR-RP   variable CUR-RCAP   variable CUR-RN    \ pending candidates, in rows
+PTR-VARIABLE CUR-RP   variable CUR-RCAP   variable CUR-RN    \ pending candidates, CUR-CELLS cells each
 PTR-VARIABLE CB-P   variable CB-CAP   variable CB-N    \ their spellings: cells, bytes
-5 constant CUR-ROW                       \ spelling offset, length, visit, start, end
+5 constant CUR-CELLS                       \ spelling offset, length, visit, start, end
 \ WORD did WHAT while a cursor or an enumeration runs; FIX says what to write.
 : CURSOR-NESTED ( str str str -- )
    {: w:str what:str fix:str :}
@@ -13227,17 +13227,17 @@ CUR-DEFAULT
 \ enumeration lends the spelling for the call only.
 : CUR-PEND ( str n n n -- )
    {: t:str v:n s:n e:n :}
-   CUR-RP CUR-RCAP CUR-RN @ 1 + CUR-ROW ARENA-ENTRIES-ENSURE
+   CUR-RP CUR-RCAP CUR-RN @ 1 + CUR-CELLS ARENA-ENTRIES-ENSURE
    CB-P CB-CAP CB-N @ t STR:LEN + CELL + 1 - CELL / 1 ARENA-ENTRIES-ENSURE
    t STR:DATA  CB-N @ CB-AT  t STR:LEN >span ARENA-COPY
-   CUR-RP CUR-RN @ CUR-ROW NAV-CELL {: p:^ :}
+   CUR-RP CUR-RN @ CUR-CELLS NAV-CELL {: p:^ :}
    CB-N @ p !  t STR:LEN p CELL + !  v p 2 cells + !  s p 3 cells + !  e p 4 cells + !
    CB-N @ t STR:LEN + CB-N !
    CUR-RN @ 1 + CUR-RN ! ;
 
 : CUR-SEND ( n -- )
    {: i:n :}
-   CUR-RP i CUR-ROW NAV-CELL {: p:^ :}
+   CUR-RP i CUR-CELLS NAV-CELL {: p:^ :}
    p @ CB-AT  p CELL + @ >str  p 2 cells + @  p 3 cells + @  p 4 cells + @  CHECKER-ON-CAND ;
 
 : CUR-PUBLISH ( -- )
@@ -13250,7 +13250,7 @@ CUR-DEFAULT
    0= IF EXIT THEN
    [: CUR-PUBLISH ;] catch {: rc:n :}
    0 VIS-OPEN !
-   CUR-RP CUR-RCAP CUR-ROW ARENA-ENTRIES-RELEASE  0 CUR-RN !
+   CUR-RP CUR-RCAP CUR-CELLS ARENA-ENTRIES-RELEASE  0 CUR-RN !
    CB-P CB-CAP 1 ARENA-ENTRIES-RELEASE  0 CB-N !
    CUR-DEFAULT
    rc 0 <> IF rc throw THEN ;
@@ -15192,27 +15192,27 @@ package CHECK
 -4 constant HELD-AMENDED             \ an amended record: its index and symbol (HOLD-AMENDED)
 \ A build's facts writes and retirements, in order: per entry its kind or record
 \ index, the text's offset in HELD-TEXT and its length. Only a build appends.
-3 cells constant HELD-ROW
+3 cells constant HELD-STRIDE
 PERSISTED-PTR-VARIABLE HELD-P   variable HELD-CAP   variable HELD-N
 NULL-PTR HELD-P !   $1000 HELD-CAP !   0 HELD-N !
 PERSISTED-PTR-VARIABLE HELD-TEXT-P
 variable HELD-TEXT-CAP   variable HELD-TEXT-N
 NULL-PTR HELD-TEXT-P !   $10000 HELD-TEXT-CAP !   0 HELD-TEXT-N !
-HELD-P HELD-CAP HELD-ROW HELD-N STORE+
+HELD-P HELD-CAP HELD-STRIDE HELD-N STORE+
 HELD-TEXT-P HELD-TEXT-CAP 1 HELD-TEXT-N STORE+
 
-: HELD-ROWS ( -- ^u8 ) HELD-P @ ;
+: HELD-ENTRIES ( -- ^u8 ) HELD-P @ ;
 : HELD-TEXT ( -- ^u8 ) HELD-TEXT-P @ ;
 : HELD-CELL ( n n -- ^n )
    {: k:n field:n :}
-   HELD-ROWS k HELD-ROW * + field cells + CELL-VIEW ;
+   HELD-ENTRIES k HELD-STRIDE * + field cells + CELL-VIEW ;
 
 
 : HELD-ROOM ( n n -- )
    {: need:n bytes:n :}
    need HELD-CAP @ > IF
       need HELD-CAP @ 2 * max {: cap:n :}
-      HELD-ROWS HELD-CAP @ HELD-ROW * cap HELD-ROW * ARENA-BYTES-GROW HELD-P !
+      HELD-ENTRIES HELD-CAP @ HELD-STRIDE * cap HELD-STRIDE * ARENA-BYTES-GROW HELD-P !
       cap HELD-CAP !
    THEN
    bytes HELD-TEXT-CAP @ > IF
@@ -17874,12 +17874,12 @@ variable BWIN-N   variable BWIN-CAP   variable UWIN-VALID
    REC-IX @ 1 + REC-IX ! ;
 
 16 constant CWIN-INIT
-$7FFFFFFFFFFFFFFF 4 cells / constant CWIN-ROW-MAX
+$7FFFFFFFFFFFFFFF 4 cells / constant CWIN-SITE-MAX
 0 constant CW-ORD                    \ the token ordinal the site stands on
 1 constant CW-IN                     \ the kind's first answer
 2 constant CW-OUT                    \ and its second
 3 constant CW-KIND
-4 constant CW-ROW                    \ cells one recorded site occupies
+4 constant CW-SITE-CELLS                    \ cells one recorded site occupies
 -4 constant CW-MATCH-CELLS           \ instantiated bundle width, pads, or construction growth
 -3 constant CW-MATCH-PAYLOAD         \ instantiated payload cells and value boundaries
 -5 constant CW-INIT-WIDTH            \ initialized record width and byte extent
@@ -17888,7 +17888,7 @@ $7FFFFFFFFFFFFFFF 4 cells / constant CWIN-ROW-MAX
 -8 constant CW-MEMBER-OFFSET         \ a generic field accessor's offset in the receiver's instance
 -9 constant CW-MEMBER-SPAN           \ a BUFFER field's offset there and its byte extent
 -10 constant CW-MEMBER-STRIDE        \ a generic AT's stride in the receiver's instance
--11 constant CW-PAD-PEND            \ a construction's pads: its PADQ row
+-11 constant CW-PAD-PEND            \ a construction's pads: its PADQ entry
 2 constant CW-CALL-RAW               \ frozen row spines with live type terms
 3 constant CW-CALL
 
@@ -17898,7 +17898,7 @@ $7FFFFFFFFFFFFFFF 4 cells / constant CWIN-ROW-MAX
 
 : CWIN-AT ( n n -- ^n )
    {: i:n f:n :}
-   CWIN-P @ i CW-ROW * f + cells + ;
+   CWIN-P @ i CW-SITE-CELLS * f + cells + ;
 
 : CWIN-RESET ( -- )
    0 CWIN-N !
@@ -17911,9 +17911,9 @@ $7FFFFFFFFFFFFFFF 4 cells / constant CWIN-ROW-MAX
 : CWIN-ENSURE ( -- )
    CWIN-N @ CWIN-CAP @ < IF EXIT THEN
    CWIN-N @ 1 + CWIN-INIT max
-   CWIN-CAP @ CWIN-ROW-MAX 2 / <= IF CWIN-CAP @ 2 * max THEN
+   CWIN-CAP @ CWIN-SITE-MAX 2 / <= IF CWIN-CAP @ 2 * max THEN
    {: cap:n :}
-   CWIN-P CWIN-CAP @ CW-ROW * cells cap CW-ROW * cells REG-GROW1
+   CWIN-P CWIN-CAP @ CW-SITE-CELLS * cells cap CW-SITE-CELLS * cells REG-GROW1
    cap CWIN-CAP ! ;
 
 : CWIN-ADD ( n n n n -- ) {: ord:n in:n out:n kind:n :}
@@ -17926,10 +17926,10 @@ $7FFFFFFFFFFFFFFF 4 cells / constant CWIN-ROW-MAX
    i 1 + CWIN-N ! ;
 
 \ ---- the finalized call facts, read back by name-independent dispatch --------
-\ These read the rows through the same CWIN-STATE the writer used: a second
-\ checker may own the source while the compiler reads the first one's rows.
+\ These read the sites through the same CWIN-STATE the writer used: a second
+\ checker may own the source while the compiler reads the first one's sites.
 
-\ The first row at or past ordinal ord. Rows ascend by ordinal: a field
+\ The first site at or past ordinal ord. Sites ascend by ordinal: a field
 \ loan's go under its WITH-FIELD token's, before any of its selector's.
 : CWIN-FIRST ( n -- n ) {: ord:n :}
    0 CWIN-N @ [: CW-ORD CWIN-AT @ ord < ;]
@@ -18088,13 +18088,13 @@ CALL-FREEZE-INSTALL
    THEN {: glue:n :}
    REC-IX @ width glue CW-MATCH-PAYLOAD CWIN-ADD ;
 
-\ One row per construction whose width its consumer decides: its family term,
+\ One entry per construction whose width its consumer decides: its family term,
 \ variant, token position and the pad cells its instance adds once the
 \ definition's unify is done.
 PTR-VARIABLE PADQ-P   variable PADQ-CAP   variable PADQ-N
-4 constant PADQ-ROW
+4 constant PADQ-CELLS
 
-: PADQ-AT ( n -- ^n ) PADQ-P swap PADQ-ROW NAV-CELL ;
+: PADQ-AT ( n -- ^n ) PADQ-P swap PADQ-CELLS NAV-CELL ;
 
 : CALL-FINALIZE ( -- )
    REC-ON @ 0= IF EXIT THEN
@@ -18116,7 +18116,7 @@ PTR-VARIABLE PADQ-P   variable PADQ-CAP   variable PADQ-N
 \ ---- the cells a recorded definition's layout forms really occupy -------------
 variable MWIN-HIT                    \ the token now being reported published a number
 variable MWIN-VAL                    \ and this is it
-variable MWIN-KIND                   \ CW-MATCH-CELLS, or CW-PAD-PEND for a PADQ row
+variable MWIN-KIND                   \ CW-MATCH-CELLS, or CW-PAD-PEND for a PADQ entry
 
 : MWIN-RESET ( -- )
    0 MWIN-HIT !  0 MWIN-VAL ! ;
@@ -18133,7 +18133,7 @@ variable MWIN-KIND                   \ CW-MATCH-CELLS, or CW-PAD-PEND for a PADQ
 
 \ Queues the construction this token judged, its family term and variant.
 : PADQ-ADD ( n n -- ) {: term:n vid:n :}
-   PADQ-P PADQ-CAP PADQ-N @ 1 + PADQ-ROW ARENA-ENTRIES-ENSURE
+   PADQ-P PADQ-CAP PADQ-N @ 1 + PADQ-CELLS ARENA-ENTRIES-ENSURE
    PADQ-N @ PADQ-AT {: p:^ :}
    term p !  vid p CELL + !  TSTART @ p 2 cells + !  0 p 3 cells + !
    REC-ON @ IF PADQ-N @ MWIN-VAL !  CW-PAD-PEND MWIN-KIND !  -1 MWIN-HIT ! THEN
@@ -18200,31 +18200,31 @@ EXPORT CHECKER-TAPE:K-OPERAND
 : EV-OPERAND ( -- )
    K-OPERAND 0 0 EVENT! ;
 
-\ One row (kind, a0, a1) per reported token; row i is the token at ordinal
+\ One entry (kind, a0, a1) per reported token; entry i is the token at ordinal
 \ EV-LO + i.
 PTR-VARIABLE EV-P   variable EV-CAP
 variable EV-LO   variable EV-N
 global
-3 constant EV-ROW
+3 constant EV-CELLS
 private
 
 : EV-START ( -- )
    REC-IX @ EV-LO !  0 EV-N ! ;
 
-\ Every report files one row as it takes its ordinal, so ORD is always the next
-\ row.
+\ Every report files one entry as it takes its ordinal, so ORD is always the next
+\ entry.
 : EV-FILE ( n n n n -- )
    {: kind:n a0:n a1:n ord:n :}
    ord EV-LO @ EV-N @ + <> IF
       s" checker: a source-tape event filed out of its token's order" EXIT-STATUS:INTERNAL die
    THEN
-   EV-P EV-CAP EV-N @ 1 + EV-ROW ARENA-ENTRIES-ENSURE
-   EV-P EV-N @ EV-ROW NAV-CELL {: p:^ :}
+   EV-P EV-CAP EV-N @ 1 + EV-CELLS ARENA-ENTRIES-ENSURE
+   EV-P EV-N @ EV-CELLS NAV-CELL {: p:^ :}
    kind p !  a0 p CELL + !  a1 p 2 cells + !
    EV-N @ 1 + EV-N ! ;
 
 \ ---- the recording unit's lifecycle ------------------------------------------
-\ The rows outlive the unit: the consumer reads them after it closes.
+\ The entries outlive the unit: the consumer reads them after it closes.
 : REC-RESET ( -- )
    0 REC-IX !  -1 REC-ON !
    CWIN-RESET  MWIN-RESET  BWIN-RESET ;
@@ -19088,14 +19088,14 @@ variable NRX-POS                        \ byte offset cursor over the entry arra
    sym flag dmask rmask sym NORET-CREATES@ sym NORET-NONZERO@
    NORET-ADD-CREATES ;
 
-\ One row per actual dictionary occurrence. Effect and control are existing
+\ One link per actual dictionary occurrence. Effect and control are existing
 \ store offsets plus one.
 \ The occurrence cell makes a reused dictionary ordinal a different word.
-\ A facts read that links no effect (CHECK READ-LINK) keeps where its rows
-\ start, plus one, in READ: a rewind below it takes the read's rows, so it
-\ clears the row and the next bind reads the text again.
+\ A facts read that links no effect (CHECK READ-LINK) keeps where its entries
+\ start, plus one, in READ: a rewind below it takes the read's entries, so it
+\ clears the link and the next bind reads the text again.
 4 constant RLINK-CELLS
-RLINK-CELLS cells constant RECORD-LINK-ROW
+RLINK-CELLS cells constant RECORD-LINK-STRIDE
 0 constant RLINK.OCC
 1 constant RLINK.EFFECT
 2 constant RLINK.CONTROL
@@ -19111,9 +19111,9 @@ variable RECORD-PEND-IX    -1 RECORD-PEND-IX !
 variable RECORD-PEND-SYM   0 RECORD-PEND-SYM !
 variable RECORD-PEND-EFF   0 RECORD-PEND-EFF !
 : RECORD-PEND-EFF@ ( -- n ) RECORD-PEND-EFF @ ;
-\ Rows are keyed by dictionary ordinal but point into the build's effect and
+\ Links are keyed by dictionary ordinal but point into the build's effect and
 \ control stores.
-RECORD-LINK-P RECORD-LINK-CAP RECORD-LINK-ROW TABLE+
+RECORD-LINK-P RECORD-LINK-CAP RECORD-LINK-STRIDE TABLE+
 RECORD-LINK-EFFECT-HI 0 CELL-ROW+
 RECORD-LINK-CONTROL-HI 0 CELL-ROW+
 RECORD-PEND-IX -1 CELL-ROW+
@@ -19122,24 +19122,24 @@ RECORD-PEND-EFF 0 CELL-ROW+
 private
 
 : RECORD-LINK-CELL ( n -- ^n )
-   RECORD-LINK-ROW * RECORD-LINK-P @ + CELL-VIEW ;
+   RECORD-LINK-STRIDE * RECORD-LINK-P @ + CELL-VIEW ;
 
 : RECORD-LINK-ROOM ( n -- ) {: ord:n :}
    ord RECORD-LINK-CAP @ < IF EXIT THEN
    RECORD-LINK-CAP @ 0= IF 64 ELSE RECORD-LINK-CAP @ THEN
    BEGIN dup ord <= WHILE 2 * REPEAT
    DICT-CAP min {: cap:n :}
-   RECORD-LINK-P RECORD-LINK-CAP @ RECORD-LINK-ROW * cap RECORD-LINK-ROW * GROW
+   RECORD-LINK-P RECORD-LINK-CAP @ RECORD-LINK-STRIDE * cap RECORD-LINK-STRIDE * GROW
    cap RECORD-LINK-CAP ! ;
 
 : RECORD-LINK-CLEAR ( n -- ) {: ord:n :}
    ord RECORD-LINK-CAP @ >= IF EXIT THEN
    ord RECORD-LINK-CELL 0 RLINK-CELLS ARENA-CELLS-ZERO ;
 
-: RECORD-LINK-BOUND-ROW ( ^n -- ) {: row:^ :}
-   row RLINK.EFFECT cells + @ row RLINK.READ cells + @ max
+: RECORD-LINK-BOUND ( ^n -- ) {: link:^ :}
+   link RLINK.EFFECT cells + @ link RLINK.READ cells + @ max
       RECORD-LINK-EFFECT-HI @ max RECORD-LINK-EFFECT-HI !
-   row RLINK.CONTROL cells + @
+   link RLINK.CONTROL cells + @
       RECORD-LINK-CONTROL-HI @ max RECORD-LINK-CONTROL-HI ! ;
 
 \ The engine primitive selects the live occurrence, so a saved link compares
@@ -19165,12 +19165,12 @@ private
 : RECORD-LINK-CURRENT? ( n -- bool ) {: ord:n :}
    ord 0 < ord ndict@ >= or IF RES-FALSE EXIT THEN
    ord RECORD-LINK-CAP @ >= IF RES-FALSE EXIT THEN
-   ord RECORD-LINK-CELL {: row:^ :}
-   row RLINK.OCC cells + @ 0= IF
+   ord RECORD-LINK-CELL {: link:^ :}
+   link RLINK.OCC cells + @ 0= IF
       RES-FALSE EXIT THEN
-   row RLINK.EFFECT cells + @ 0= IF
+   link RLINK.EFFECT cells + @ 0= IF
       RES-FALSE EXIT THEN
-   ord row RLINK.OCC cells + @ RECORD-LINK-MATCH? ;
+   ord link RLINK.OCC cells + @ RECORD-LINK-MATCH? ;
 
 : RECORD-LINK-VALID? ( n n n -- bool )
    {: ord:n effect:n control:n :}
@@ -19185,17 +19185,17 @@ private
 : RECORD-LINK-WRITE ( n n n n -- )
    {: ord:n effect:n control:n occurrence:n :}
    ord RECORD-LINK-ROOM
-   ord RECORD-LINK-CELL {: row:^ :}
-   occurrence row RLINK.OCC cells + !
-   effect row RLINK.EFFECT cells + !
-   control row RLINK.CONTROL cells + !
-   0 row RLINK.READ cells + !
-   row RECORD-LINK-BOUND-ROW ;
+   ord RECORD-LINK-CELL {: link:^ :}
+   occurrence link RLINK.OCC cells + !
+   effect link RLINK.EFFECT cells + !
+   control link RLINK.CONTROL cells + !
+   0 link RLINK.READ cells + !
+   link RECORD-LINK-BOUND ;
 
 : RECORD-LINK-READ! ( n n -- ) {: ord:n read:n :}
-   ord RECORD-LINK-CELL {: row:^ :}
-   read row RLINK.READ cells + !
-   row RECORD-LINK-BOUND-ROW ;
+   ord RECORD-LINK-CELL {: link:^ :}
+   read link RLINK.READ cells + !
+   link RECORD-LINK-BOUND ;
 
 : RECORD-LINK-SET ( n n n -- )
    {: ord:n effect:n control:n :}
@@ -19211,27 +19211,27 @@ private
    end RECORD-LINK-EFFECT-HI @ >= IF EXIT THEN
    0 RECORD-LINK-EFFECT-HI ! 0 RECORD-LINK-CONTROL-HI !
    RECORD-LINK-CAP @ 0 ?do
-      i RECORD-LINK-CELL {: row:^ :}
-      row RLINK.READ cells + @ end > IF i RECORD-LINK-CLEAR THEN
-      row RLINK.EFFECT cells + @ end > IF
-         0 row RLINK.EFFECT cells + !
-         0 row RLINK.CONTROL cells + !
+      i RECORD-LINK-CELL {: link:^ :}
+      link RLINK.READ cells + @ end > IF i RECORD-LINK-CLEAR THEN
+      link RLINK.EFFECT cells + @ end > IF
+         0 link RLINK.EFFECT cells + !
+         0 link RLINK.CONTROL cells + !
       THEN
-      row RLINK.EFFECT cells + @ 0=
-      row RLINK.READ cells + @ 0= and IF
-         row RLINK.OCC cells + @ 0 <> IF i RECORD-LINK-CLEAR THEN
-      ELSE row RECORD-LINK-BOUND-ROW THEN
+      link RLINK.EFFECT cells + @ 0=
+      link RLINK.READ cells + @ 0= and IF
+         link RLINK.OCC cells + @ 0 <> IF i RECORD-LINK-CLEAR THEN
+      ELSE link RECORD-LINK-BOUND THEN
    loop ;
 
 : RECORD-LINK-REWIND-CONTROL ( n -- ) {: end:n :}
    end RECORD-LINK-CONTROL-HI @ >= IF EXIT THEN
    0 RECORD-LINK-CONTROL-HI !
    RECORD-LINK-CAP @ 0 ?do
-      i RECORD-LINK-CELL {: row:^ :}
-      row RLINK.CONTROL cells + @ end > IF
-         0 row RLINK.CONTROL cells + !
+      i RECORD-LINK-CELL {: link:^ :}
+      link RLINK.CONTROL cells + @ end > IF
+         0 link RLINK.CONTROL cells + !
       THEN
-      row RLINK.CONTROL cells + @
+      link RLINK.CONTROL cells + @
          RECORD-LINK-CONTROL-HI @ max RECORD-LINK-CONTROL-HI !
    loop ;
 
@@ -19293,7 +19293,7 @@ RECORD-LINK-HOOKS
 
 \ The registrar records the next ordinal while the engine still holds its
 \ dictionary word unpublished. Publication joins that ordinal with the exact
-\ row the registrar just accepted; another spelling cannot substitute a row.
+\ record the registrar just accepted; another spelling cannot substitute a record.
 : RECORD-PEND! ( n n -- ) {: sym:n effect:n :}
    CHECKER-VERIFY-WINDOW @ VERIFY-WINDOW-NONE <> CHK-CAND @ 0 <> or IF EXIT THEN
    ndict@ RECORD-PEND-IX !
@@ -19301,7 +19301,7 @@ RECORD-LINK-HOOKS
 
 : RECORD-PUBLISHED-LOCAL ( n -- ) {: ord:n :}
    ord 0 < ord ndict@ >= or IF EXIT THEN
-   \ A newly published row retires any prior fact for this reused ordinal.
+   \ A newly published word retires any prior fact for this reused ordinal.
    ord RECORD-LINK-CLEAR
    ord RECORD-PEND-IX @ = IF
       ord RECORD-PEND-EFF@ RECORD-PEND-SYM @ NORET-NEWEST RECORD-LINK-SET
@@ -19341,16 +19341,16 @@ EXPORT CHECK:RECORD-PUBLISHED-LOCAL
 package CHECK
 
 \ A later annotation updates the record the registrar actually selected.
-\ Its symbol chooses the new control row only at this acceptance boundary;
-\ a link never follows a name to a newer row. Its facts text, written
+\ Its symbol chooses the new control entry only at this acceptance boundary;
+\ a link never follows a name to a newer entry. Its facts text, written
 \ before, lacks the new tag: a build holds the amendment for its file's end.
 : RECORD-CONTROL-AT! ( ^n n -- ) {: rec:^ sym:n :}
    rec NULL-PTR = IF EXIT THEN
    rec REC>INDEX {: ord:n :}
    ord RECORD-LINK-CURRENT? 0= IF EXIT THEN
-   ord RECORD-LINK-CELL {: row:^ :}
+   ord RECORD-LINK-CELL {: link:^ :}
    sym NORET-NEWEST {: control:n :}
-   control row RLINK.CONTROL cells + !
+   control link RLINK.CONTROL cells + !
    control RECORD-LINK-CONTROL-HI @ max RECORD-LINK-CONTROL-HI !
    ord sym HOLD-AMENDED ;
 
@@ -22004,16 +22004,16 @@ EXPORT CHECKER-RESOLVE:BODY-KEYWORD?
    loop ;
 
 
-\ One row per cell across one op's groups, its term and its occurrence;
+\ One entry per cell across one op's groups, its term and its occurrence;
 \ XG-START and XG-LEN hold one cell per logical group.
 64 constant XG-INIT
 SCRATCH{
 PTR-VARIABLE XG-P   variable XG-CAP
 PTR-VARIABLE XG-START-P   PTR-VARIABLE XG-LEN-P   variable XG-GROUP-CAP
 }SCRATCH
-2 constant XG-ROW-CELLS
-: XG-TERM ( n -- ^n ) XG-ROW-CELLS * cells XG-P @ + ;
-: XG-NODE ( n -- ^n ) XG-ROW-CELLS * 1 + cells XG-P @ + ;
+2 constant XG-ENTRY-CELLS
+: XG-TERM ( n -- ^n ) XG-ENTRY-CELLS * cells XG-P @ + ;
+: XG-NODE ( n -- ^n ) XG-ENTRY-CELLS * 1 + cells XG-P @ + ;
 : XG-START ( -- ^n ) XG-START-P @ ;
 : XG-LEN ( -- ^n ) XG-LEN-P @ ;
 variable XG-N   variable XG-TN   variable XG-ROW
@@ -22026,7 +22026,7 @@ variable XG-N   variable XG-TN   variable XG-ROW
    nc XG-GROUP-CAP ! ;
 
 : XG-T+ ( n n -- ) {: term:n node:n :}   \ term and occurrence travel together
-   XG-P XG-CAP XG-TN @ 1 + XG-ROW-CELLS ARENA-ENTRIES-ENSURE
+   XG-P XG-CAP XG-TN @ 1 + XG-ENTRY-CELLS ARENA-ENTRIES-ENSURE
    term XG-TN @ XG-TERM !
    node XG-TN @ XG-NODE !
    XG-TN @ 1 + XG-TN ! ;
@@ -25067,7 +25067,7 @@ PTR-VARIABLE VS-P   variable VS-CAP   variable VS-N   variable VS-I   \ slots: e
 PTR-VARIABLE VE-P   variable VE-CAP                   \ entries: byte offset, length
 PTR-VARIABLE VB-P   variable VB-CAP   variable VB-N   \ their bytes: cells, bytes
 PTR-VARIABLE VQ-P   variable VQ-CAP                   \ a qualified spelling: cells
-2 constant VE-ROW
+2 constant VE-CELLS
 64 constant VS-CAP0
 variable VIS-KIND
 PTR-VARIABLE VIS-A   variable VIS-U                    \ the prefix, whole
@@ -25086,7 +25086,7 @@ defer VIS-VISIT ( str n n n -- )
 
 : VS-ENTRY$ ( n -- str )
    {: e:n :}
-   VE-P e VE-ROW NAV-CELL {: p:^ :}
+   VE-P e VE-CELLS NAV-CELL {: p:^ :}
    p @ VB-AT  p CELL + @ >str ;
 
 \ The slot S folds to: the one holding it, or the empty one it would take.
@@ -25118,10 +25118,10 @@ defer VIS-VISIT ( str n n n -- )
    VS-N @ 1 + 2 * VS-CAP @ > IF VS-GROW THEN
    s VS-SLOT {: i:n :}
    i VS-CELL @ 0 <> IF RES-FALSE EXIT THEN
-   VE-P VE-CAP VS-N @ 1 + VE-ROW ARENA-ENTRIES-ENSURE
+   VE-P VE-CAP VS-N @ 1 + VE-CELLS ARENA-ENTRIES-ENSURE
    VB-P VB-CAP VB-N @ s STR:LEN + CELL + 1 - CELL / 1 ARENA-ENTRIES-ENSURE
    s STR:DATA  VB-N @ VB-AT  s STR:LEN >span ARENA-COPY
-   VE-P VS-N @ VE-ROW NAV-CELL {: p:^ :}
+   VE-P VS-N @ VE-CELLS NAV-CELL {: p:^ :}
    VB-N @ p !  s STR:LEN p CELL + !
    VB-N @ s STR:LEN + VB-N !
    VS-N @ 1 + i VS-CELL !
@@ -25130,7 +25130,7 @@ defer VIS-VISIT ( str n n n -- )
 
 : VS-RELEASE ( -- )
    VS-P VS-CAP 1 ARENA-ENTRIES-RELEASE  0 VS-N !
-   VE-P VE-CAP VE-ROW ARENA-ENTRIES-RELEASE
+   VE-P VE-CAP VE-CELLS ARENA-ENTRIES-RELEASE
    VB-P VB-CAP 1 ARENA-ENTRIES-RELEASE  0 VB-N !
    VQ-P VQ-CAP 1 ARENA-ENTRIES-RELEASE ;
 
@@ -26771,7 +26771,7 @@ EXPORT CHECK:TKF
       s" checker: source-tape event asked for a token the scan did not report"
       EXIT-STATUS:INTERNAL die
    THEN
-   EV-P ord EV-LO @ - EV-ROW NAV-CELL {: p:^ :}
+   EV-P ord EV-LO @ - EV-CELLS NAV-CELL {: p:^ :}
    p @  p CELL + @  p 2 cells + @ ;
 
 : DONE ( str n -- ) {: s:str verdict:n :}
