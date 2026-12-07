@@ -5,12 +5,13 @@
 \ seeds, UNION (distinct) so a cycle ends. The seeds are a constant end or one
 \ the substitution binds always, its value, else the distinct values of an end
 \ the solutions so far bind always, which are then written once as a CTE both
-\ read, else every subject of p's steps for `+` and every subject and object in
-\ the active graph for `*` and `?`; from the object end the walk steps
-\ backwards. `*` and `?` add each seed as its own end. A walk's steps, when its
-\ operand has a walk in it, are a CTE at the statement's WITH, which reads no
-\ scope, so a nested path writes each walk once; the active graph's subjects and
-\ objects are one CTE there, which the seeds of every walk from every node read.
+\ read, else every subject and object in the active graph for `*` and `?`; a
+\ `+` from none of these has no seeds: its first steps are all of p's. From the
+\ object end the walk steps backwards. `*` and `?` add each seed as its own
+\ end. A walk's steps, when its operand has a walk in it, are a CTE at the
+\ statement's WITH, which reads no scope, so a nested path writes each walk
+\ once; the active graph's subjects and objects are one CTE there, which the
+\ seeds of every walk from every node read.
 \ The node test and the node CTE leave out a column read that implies another of
 \ the active graph (one FROM item, one column under shapes of one root, every
 \ column the other tests non-null tested too), the first of equal ones kept,
@@ -310,19 +311,12 @@ private
    kind w WALK-KIND !
    plan v b kind +VALUE v s"  AS k" +SQL ;
 
-\ Whether SEEDS takes the seeds from the steps' first ends: `+` from no
-\ given end and no end the solutions so far bind always.
+\ Whether the walk's first steps are all its steps: `+` from no given end and
+\ no end the solutions so far bind always.
 : PAIR-SEEDED? ( ^plan ^walk -- bool )
    {: plan w:^ :}
    w PLUS? w WALK-REST @ 0= and
    plan w WALK-SEED @ GIVEN? 0= and ;
-
-\ Links the pairs, which WRITE-STEPS may yet fill.
-: PAIR-SEEDS ( ^walk ^rel -- )
-   {: w:^ out:^ :}
-   w WALK-START @ w WALK-KIND !
-   out s" p.a AS k FROM " +TEXT
-   out w WALK-PAIRS @ END-OPEN out s"  AS p" +TEXT ;
 
 \ Triples n q x and x q n of fresh variables at the walk's node, and n's
 \ variable: a node of a source is n in either.
@@ -845,15 +839,15 @@ STRUCTURE term-list DERIVE addr
    t STR:LEN 0= if v s" NULL::jsonb AS k WHERE false" +SQL exit then
    v s" k FROM " +SQL v t +SQL ;
 
-\ Adds to the walk's CTEs nameS, the distinct seeds k the walk at index
-\ at in items, in a run ending before index to, starts from.
+\ Adds to the walk's CTEs nameS, the distinct seeds k the walk at index at in
+\ items, in a run ending before index to, starts from, unless PAIR-SEEDED?.
 : SEEDS ( ^plan ^VEC:vector<item> n n ^walk ^relation -- )
    {: plan items:^ at:n to:n w:^ r:^ :}
+   plan w PAIR-SEEDED? if w WALK-START @ w WALK-KIND ! exit then
    plan TEXTS s" (SELECT DISTINCT " TEXT-REL {: body:^ :}
    plan w WALK-SEED @ GIVEN? if plan w body GIVEN-SEEDS
-   else plan w PAIR-SEEDED? if w body PAIR-SEEDS
    else w WALK-REST @ if plan items at to w r body REST-SEEDS
-   else plan w body NODE-SEEDS then then then
+   else plan w body NODE-SEEDS then then
    body s" )" +TEXT
    plan w s" s" WALK-CTE-NAME {: n:str :}
    plan SQL-AL w WALK-CTES @ n CTE-AS-PLAIN false body +CTE ;
@@ -934,11 +928,13 @@ STRUCTURE term-list DERIVE addr
 \ Whether a step reads p.an: the first or a further one.
 : AN-READ? ( ^plan ^walk -- bool )
    {: plan w:^ :}
-   plan w plan w SEED-SHAPE AN-AT? if true exit then
+   plan w PAIR-SEEDED? 0= if
+      plan w plan w SEED-SHAPE AN-AT? if true exit then
+   then
    w MORE? 0= if false exit then
    plan w w NEXT-SHAPE AN-AT? ;
 
-\ Whether PAIR-SEEDS or a step reads p.a.
+\ Whether the walk's first ends or a step reads p.a.
 : A-READ? ( ^plan ^walk -- bool )
    {: plan w:^ :}
    plan w PAIR-SEEDED? if true exit then
@@ -996,18 +992,28 @@ STRUCTURE term-list DERIVE addr
 : SEED-READ? ( ^plan ^walk -- bool )
    {: plan w:^ :} plan w WALK-SEED @ GIVEN? 0= ;
 
+\ Appends nameW's first steps: all the pairs where PAIR-SEEDED?, else those
+\ from the seeds.
+: +FIRST-STEPS ( ^plan ^walk ^rel -- )
+   {: plan w:^ v:^ :}
+   plan w PAIR-SEEDED? {: all:bool :}
+   v s" SELECT " +SQL
+   all if v s" p.a AS k," +SQL
+   else plan w SEED-READ? if v s" s.k AS k," +SQL then then
+   v s" p.b AS e" +SQL w KEY? if plan v w +KEY then
+   v s"  FROM " +SQL
+   all if v w WALK-PAIRS @ +REL v s"  AS p" +TEXT exit then
+   v plan w s" s" WALK-CTE-NAME +SQL v s"  AS s" +SQL
+   v w plan w plan w SEED-AT STEP-FROM +STEP ;
+
 \ Adds nameW([k,]e[, n]) to the walk's CTEs: the seed k where SEED-READ?, and
 \ the ends e of one step for `?`, else of each further step, UNION (distinct).
 : WALK-CTE ( ^plan ^walk -- )
    {: plan w:^ :}
    plan w SEED-READ? {: k:bool :}
-   plan w s" s" WALK-CTE-NAME {: s:str :}
    plan w s" w" WALK-CTE-NAME {: n:str :}
    plan NEW-SQL {: v:^ :}
-   v s" (SELECT " +SQL k if v s" s.k AS k," +SQL then
-   v s" p.b AS e" +SQL w KEY? if plan v w +KEY then
-   v s"  FROM " +SQL v s +SQL v s"  AS s" +SQL
-   v w plan w plan w SEED-AT STEP-FROM +STEP
+   v s" (" +SQL plan w v +FIRST-STEPS
    w MORE? if
       v s"  UNION SELECT " +SQL k if v s" w.k," +SQL then
       v s" p.b" +SQL w KEY? if plan v w +KEY then

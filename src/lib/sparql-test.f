@@ -4662,6 +4662,12 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" SELECT ?x ?y WHERE { ?x t:26+ ?y }"
    s" {'head':{'vars':['x','y']},'results':{'bindings':[{'x':{'type':'uri','value':'urn:test:60'},'y':{'type':'uri','value':'urn:test:61'}},{'x':{'type':'uri','value':'urn:test:60'},'y':{'type':'uri','value':'urn:test:62'}},{'x':{'type':'uri','value':'urn:test:61'},'y':{'type':'uri','value':'urn:test:62'}}]}}"
    EXPECT
+   \ From neither end bound, the first steps are all the pairs: a self loop,
+   \ a cycle and its pairs repeated, of a union.
+   s" SELECT ?x ?y WHERE { ?x (t:22|t:25|t:25)+ ?y }"
+   s" SELECT p.a AS k,p.b AS e" s" SELECT DISTINCT p.a"
+   s" {'head':{'vars':['x','y']},'results':{'bindings':[{'x':{'type':'uri','value':'urn:test:4'},'y':{'type':'uri','value':'urn:test:4'}},{'x':{'type':'uri','value':'urn:test:50'},'y':{'type':'uri','value':'urn:test:50'}},{'x':{'type':'uri','value':'urn:test:50'},'y':{'type':'uri','value':'urn:test:51'}},{'x':{'type':'uri','value':'urn:test:50'},'y':{'type':'uri','value':'urn:test:52'}},{'x':{'type':'uri','value':'urn:test:51'},'y':{'type':'uri','value':'urn:test:50'}},{'x':{'type':'uri','value':'urn:test:51'},'y':{'type':'uri','value':'urn:test:51'}},{'x':{'type':'uri','value':'urn:test:51'},'y':{'type':'uri','value':'urn:test:52'}},{'x':{'type':'uri','value':'urn:test:52'},'y':{'type':'uri','value':'urn:test:50'}},{'x':{'type':'uri','value':'urn:test:52'},'y':{'type':'uri','value':'urn:test:51'}},{'x':{'type':'uri','value':'urn:test:52'},'y':{'type':'uri','value':'urn:test:52'}}]}}"
+   ALONE
    s" SELECT ?x WHERE { t:50 (t:25/t:25)+ ?x }"
    s" {'head':{'vars':['x']},'results':{'bindings':[{'x':{'type':'uri','value':'urn:test:52'}},{'x':{'type':'uri','value':'urn:test:51'}},{'x':{'type':'uri','value':'urn:test:50'}}]}}"
    EXPECT
@@ -4682,8 +4688,9 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" {'head':{'vars':['x']},'results':{'bindings':[{'x':{'type':'uri','value':'urn:test:50'}},{'x':{'type':'uri','value':'urn:test:51'}},{'x':{'type':'uri','value':'urn:test:52'}}]}}"
    EXPECT
    s" SELECT ?x ?y WHERE { ?x (t:26/t:26?)+ ?y }"
+   s" SELECT p.a AS k,p.b AS e" s" SELECT DISTINCT p.a"
    s" {'head':{'vars':['x','y']},'results':{'bindings':[{'x':{'type':'uri','value':'urn:test:60'},'y':{'type':'uri','value':'urn:test:61'}},{'x':{'type':'uri','value':'urn:test:60'},'y':{'type':'uri','value':'urn:test:62'}},{'x':{'type':'uri','value':'urn:test:61'},'y':{'type':'uri','value':'urn:test:62'}}]}}"
-   EXPECT
+   ALONE
    s" SELECT ?x WHERE { ?m t:26 t:62 . ?m ^(t:26|t:26*)+ ?x }"
    s" {'head':{'vars':['x']},'results':{'bindings':[{'x':{'type':'uri','value':'urn:test:61'}},{'x':{'type':'uri','value':'urn:test:60'}}]}}"
    EXPECT
@@ -4804,6 +4811,12 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" SELECT ?x WHERE { ?x t:80* <urn:other:1> }"
    s" p.an = sparql_test.id(s.k)" s" p.a = s.k"
    s" {'head':{'vars':['x']},'results':{'bindings':[{'x':{'type':'uri','value':'urn:other:1'}}]}}"
+   TYPED-ALONE
+   \ From neither end bound, its first steps are typed's pairs, less the row
+   \ whose object is NULL.
+   s" SELECT ?x ?y WHERE { ?x (^t:80)+ ?y }"
+   s" SELECT p.a AS k,p.b AS e" s" SELECT DISTINCT p.a"
+   s" {'head':{'vars':['x','y']},'results':{'bindings':[{'x':{'type':'uri','value':'urn:test:1'},'y':{'type':'uri','value':'urn:test:40'}},{'x':{'type':'literal','value':'a'},'y':{'type':'uri','value':'urn:test:41'}},{'x':{'type':'literal','value':'0.25','datatype':'http://www.w3.org/2001/XMLSchema#decimal'},'y':{'type':'uri','value':'urn:test:42'}},{'x':{'type':'uri','value':'urn:test:10'},'y':{'type':'uri','value':'urn:test:43'}}]}}"
    TYPED-ALONE
    \ Steps a union of sources reads, each with a column of the end's root,
    \ compare those columns.
