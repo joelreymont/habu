@@ -2221,74 +2221,132 @@ CB-POOL 2 - constant BIND-SLOT-B
    1 CTX-GATE atomic!
    CTX-BUSY TASK:KILL ;
 
+HB-TARGET-LINUX? [if]
+128 constant CPU-SET-BYTES            \ one cpu_set_t: CPU_SETSIZE 1024 bits
+create CPU-SET-SAVED CPU-SET-BYTES allot
+create CPU-SET-ONE CPU-SET-BYTES allot
+
+PROCESS-SYMBOLS
+FUNCTION: GET-CPU sched_getcpu ( -- i32 ) ;FUNCTION
+FUNCTION: GET-AFFINITY sched_getaffinity ( n n ^u8 -- i32 ) ;FUNCTION
+FUNCTION: SET-AFFINITY sched_setaffinity ( n n ^u8 -- i32 ) ;FUNCTION
+
+: CPU-SET-CURRENT ( -- )
+   CPU-SET-BYTES 0 ?do 0 CPU-SET-ONE i + c! loop
+   GET-CPU {: cpu:n :}
+   1 cpu 8 mod lshift CPU-SET-ONE cpu 8 / + c! ;
+
+\ A thread starts with the affinity of the thread that starts it.
+: ON-ONE-CPU ( [ -- ] -- )
+   s" the case moves to one CPU and back" T-LABEL
+   0 CPU-SET-BYTES CPU-SET-SAVED GET-AFFINITY 0 T=
+   CPU-SET-CURRENT
+   0 CPU-SET-BYTES CPU-SET-ONE SET-AFFINITY 0 T=
+   [: 0 CPU-SET-BYTES CPU-SET-SAVED SET-AFFINITY 0 T= ;] finally ;
+[then]
+HB-TARGET-LINUX? 0= [if]
+: ON-ONE-CPU ( [ -- ] -- )
+   execute ;
+[then]
+
 \ WAKE posts after it reads the state and HALT after its CAS, so KILL can
 \ release the task in between; neither may throw.
 TASK:MIN-STACK TASK:TASK WAKE-RACE-TASK
-TASK:MIN-STACK TASK:TASK WAKE-RACE-W1
-TASK:MIN-STACK TASK:TASK WAKE-RACE-W2
-TASK:MIN-STACK TASK:TASK WAKE-RACE-H
+TASK:MIN-STACK TASK:TASK WAKE-RACE-PEER
+TASK:SEMAPHORE WAKE-RACE-GO           \ the peer's burst may start
+TASK:SEMAPHORE WAKE-RACE-BACK         \ the peer's burst has ended
+TASK:SEMAPHORE WAKE-RACE-END          \ the run may end
 
 TASK-TEST-ALIGN8
 variable WAKE-RACE-ODD                \ any WAKE or HALT throw
 variable WAKE-RACE-WOKEN              \ WAITs that returned to a run not halted
-variable WAKE-RACE-IN                 \ 1 once this run counted a wake
+variable WAKE-RACE-HALTED             \ runs the peer halted before their KILL
+variable WAKE-RACE-POSTS              \ calls this round's burst has made
+variable WAKE-RACE-OVER               \ 1 once this round's KILL returned
 
-20000 constant WAKE-RACE-ROUNDS
-64 constant WAKE-RACE-BURST
+\ Half the rounds race each word. With the park released along with its run,
+\ each of 40 runs of 2,000 rounds threw, WAKE's at least 3 times.
+2000 constant WAKE-RACE-ROUNDS
+100000 constant WAKE-RACE-BURST       \ the most calls a round makes
+100000 constant WAKE-RACE-NAP-NS
 
 : WAKE-RACE-COUNT ( n -- ) {: rc:n :}
    rc 0= if exit then
    1 WAKE-RACE-ODD atomic-add drop ;
 
-: WAKE-RACE-WAKER ( -- )
-   begin
-      WAKE-RACE-BURST 0 ?do
-         [: WAKE-RACE-TASK TASK:WAKE ;] catch WAKE-RACE-COUNT
-      loop
-      TASK:PAUSE
-   again ;
+: WAKE-RACE-WAKE ( -- )
+   WAKE-RACE-TASK TASK:WAKE ;
 
-: WAKE-RACE-HALTER ( -- )
-   begin
-      WAKE-RACE-BURST 0 ?do
-         WAKE-RACE-IN atomic@ 0<> if
-            [: WAKE-RACE-TASK TASK:HALT ;] catch
-            0 <> if 1 WAKE-RACE-ODD atomic-add drop then
-         then
-      loop
-      TASK:PAUSE
-   again ;
+: WAKE-RACE-HALT ( -- )
+   WAKE-RACE-TASK TASK:HALT ;
 
+: WAKE-RACE-POST ( [ -- ] -- ) {: post :}
+   WAKE-RACE-BURST 0 ?do
+      post catch WAKE-RACE-COUNT
+      i 1 + WAKE-RACE-POSTS atomic!
+      WAKE-RACE-OVER atomic@ 0<> if leave then
+   loop ;
+
+: WAKE-RACE-PEER-BODY ( -- )
+   WAKE-RACE-ROUNDS 0 ?do
+      WAKE-RACE-GO TASK:WAIT-SEM
+      i 2 mod 0= if ['] WAKE-RACE-WAKE else ['] WAKE-RACE-HALT then
+      WAKE-RACE-POST
+      WAKE-RACE-BACK TASK:SIGNAL-SEM
+   loop ;
+
+\ The run outlives its first wake on a semaphore no peer posts, so a burst's
+\ later posts wake nobody and the peer never leaves the CPU by itself.
 : WAKE-RACE-BODY ( -- )
-   TASK:HALTED? if exit then
+   TASK:WAIT
+   TASK:HALTED? 0= if 1 WAKE-RACE-WOKEN +! then
+   WAKE-RACE-END TASK:WAIT-SEM ;
+
+: WAKE-RACE-STATE@ ( -- n )
+   WAKE-RACE-TASK BYTE-VIEW TASK-ABI:STATUS-OFF + CELL-VIEW atomic@ ;
+
+\ A release outlasts a thread's exit, so it fits in that gap only while the peer
+\ is stopped there: on one CPU the nap's timer stops it anywhere in its burst.
+: WAKE-RACE-NAP ( -- )
    begin
-      TASK:WAIT
-      TASK:HALTED? if exit then
-      1 WAKE-RACE-WOKEN atomic-add drop
-      1 WAKE-RACE-IN atomic!
-   again ;
+      mono-ns WAKE-RACE-NAP-NS + TASK:WAIT-UNTIL drop
+      WAKE-RACE-POSTS atomic@ 0<>
+   until ;
+
+: WAKE-RACE-ROUND ( -- )
+   0 WAKE-RACE-POSTS atomic!
+   0 WAKE-RACE-OVER atomic!
+   ['] WAKE-RACE-BODY WAKE-RACE-TASK TASK:ACTIVATE
+   WAKE-RACE-GO TASK:SIGNAL-SEM
+   WAKE-RACE-NAP
+   WAKE-RACE-STATE@ TASK-ABI:HALT-REQ = if 1 WAKE-RACE-HALTED +! then
+   WAKE-RACE-END TASK:SIGNAL-SEM
+   WAKE-RACE-TASK TASK:KILL
+   1 WAKE-RACE-OVER atomic!
+   WAKE-RACE-BACK TASK:WAIT-SEM ;
+
+: WAKE-RACE-RUN ( -- )
+   ['] WAKE-RACE-PEER-BODY WAKE-RACE-PEER TASK:ACTIVATE
+   WAKE-RACE-ROUNDS 0 ?do WAKE-RACE-ROUND loop
+   WAKE-RACE-PEER TASK:KILL ;
 
 : TASK-TEST-WAKE-RACE ( -- )
    0 WAKE-RACE-ODD atomic!
-   0 WAKE-RACE-WOKEN atomic!
-   ['] WAKE-RACE-WAKER WAKE-RACE-W1 TASK:ACTIVATE
-   ['] WAKE-RACE-WAKER WAKE-RACE-W2 TASK:ACTIVATE
-   ['] WAKE-RACE-HALTER WAKE-RACE-H TASK:ACTIVATE
-   WAKE-RACE-ROUNDS 0 ?do
-      0 WAKE-RACE-IN atomic!
-      ['] WAKE-RACE-BODY WAKE-RACE-TASK TASK:ACTIVATE
-      begin WAKE-RACE-IN atomic@ 0= WAKE-RACE-TASK TASK:DONE? 0= and while
-         TASK:PAUSE
-      repeat
-      WAKE-RACE-TASK TASK:KILL
-   loop
-   WAKE-RACE-W1 TASK:KILL
-   WAKE-RACE-W2 TASK:KILL
-   WAKE-RACE-H TASK:KILL
+   0 WAKE-RACE-WOKEN !
+   0 WAKE-RACE-HALTED !
+   0 WAKE-RACE-GO TASK:SEMAPHORE-INIT
+   0 WAKE-RACE-BACK TASK:SEMAPHORE-INIT
+   0 WAKE-RACE-END TASK:SEMAPHORE-INIT
+   [: WAKE-RACE-RUN ;] ON-ONE-CPU
+   WAKE-RACE-GO TASK:SEMAPHORE-DESTROY
+   WAKE-RACE-BACK TASK:SEMAPHORE-DESTROY
+   WAKE-RACE-END TASK:SEMAPHORE-DESTROY
    s" no WAKE or HALT racing a KILL throws" T-LABEL
    WAKE-RACE-ODD atomic@ 0 T=
-   s" the wakers woke runs no HALT had reached" T-LABEL
-   WAKE-RACE-WOKEN atomic@ 0 <> TTRUE
+   s" the peer's WAKEs woke runs no HALT had reached" T-LABEL
+   WAKE-RACE-WOKEN @ 0 <> TTRUE
+   s" the peer's HALTs reached runs before their KILL" T-LABEL
+   WAKE-RACE-HALTED @ 0 <> TTRUE
    s" the race leaves no task live" T-LABEL
    NO-TASK-LIVE? TTRUE ;
 
