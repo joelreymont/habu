@@ -1,6 +1,6 @@
 \ evp-test.f - focused tests for src/lib/crypto/evp.f against published vectors.
 \ Run: bin/hb --load src/lib/crypto/evp-test.f
-\ HMAC-SHA-256: RFC 4231 cases 1 to 4. RS256: RFC 7515 appendix A.2.
+\ HMAC-SHA-256: RFC 4231 cases 1 to 4. HMAC-SHA-1: RFC 2202 cases 1 to 3. RS256: RFC 7515 appendix A.2.
 \ AES-256-GCM: Test Cases 13 to 16 of McGrew and Viega's GCM specification,
 \ which NIST SP 800-38D adopts, the AES-256 cases with a 96-bit IV. Each
 \ signature, MAC and sealed value appends to a vector the case makes on the
@@ -105,7 +105,7 @@ variable FILL-N
    FILL-N @ ;
 
 
-\ RFC 4231 HMAC-SHA-256.
+\ RFC 4231 HMAC-SHA-256 and RFC 2202 HMAC-SHA-1.
 
 : MAC-KEY$ ( -- str )   MAC-KEY-BUF MAC-KEY-N @ >str ;
 : MSG$ ( -- str )       MSG-BUF MSG-N @ >str ;
@@ -113,39 +113,71 @@ variable FILL-N
 
 : NEW-VEC ( -- ^VEC:vector<u8> ) HEAP:ALLOCATOR 0 [type] u8 VEC:NEW ;
 
-\ The MAC of the message under the key, appended to a fresh vector, is the
-\ wanted one.
-: MAC-VECTOR ( -- )
+\ The MAC the word makes of the message under the key, appended to a fresh
+\ vector, is the wanted one.
+: MAC-BY ( [ str str ^VEC:vector<u8> -- ] -- ) {: mac :}
    NEW-VEC {: v:^ :}
-   MAC-KEY$ MSG$ v CRYPTO:HMAC-SHA256
+   MAC-KEY$ MSG$ v mac execute
    v VEC:BYTES MAC-WANT$ T$=
    v VEC:DELETE ;
 
-: RFC4231-1 ( -- )
+: MAC-VECTOR ( -- ) [: CRYPTO:HMAC-SHA256 ;] MAC-BY ;
+: SHA1-VECTOR ( -- ) [: CRYPTO:HMAC-SHA1 ;] MAC-BY ;
+
+\ RFC 4231 cases 1 to 3 and RFC 2202 cases 1 to 3 share their keys and
+\ messages.
+: CASE-1 ( -- )
    MAC-KEY-BUF MAC-KEY-CAP INTO  $0B $14 REPEAT,  FILLED MAC-KEY-N !
-   MSG-BUF MSG-CAP INTO  s" 4869205468657265" HEX,  FILLED MSG-N !
+   MSG-BUF MSG-CAP INTO  s" 4869205468657265" HEX,  FILLED MSG-N ! ;
+
+: CASE-2 ( -- )
+   MAC-KEY-BUF MAC-KEY-CAP INTO  s" 4a656665" HEX,  FILLED MAC-KEY-N !
+   MSG-BUF MSG-CAP INTO
+   s" 7768617420646f2079612077616e7420" HEX,
+   s" 666f72206e6f7468696e673f" HEX,
+   FILLED MSG-N ! ;
+
+: CASE-3 ( -- )
+   MAC-KEY-BUF MAC-KEY-CAP INTO  $AA $14 REPEAT,  FILLED MAC-KEY-N !
+   MSG-BUF MSG-CAP INTO  $DD $32 REPEAT,  FILLED MSG-N ! ;
+
+: RFC4231-1 ( -- )
+   CASE-1
    MAC-WANT-BUF MAC-CAP INTO
    s" b0344c61d8db38535ca8afceaf0bf12b" HEX,
    s" 881dc200c9833da726e9376c2e32cff7" HEX,
    FILLED MAC-WANT-N ! ;
 
 : RFC4231-2 ( -- )
-   MAC-KEY-BUF MAC-KEY-CAP INTO  s" 4a656665" HEX,  FILLED MAC-KEY-N !
-   MSG-BUF MSG-CAP INTO
-   s" 7768617420646f2079612077616e7420" HEX,
-   s" 666f72206e6f7468696e673f" HEX,
-   FILLED MSG-N !
+   CASE-2
    MAC-WANT-BUF MAC-CAP INTO
    s" 5bdcc146bf60754e6a042426089575c7" HEX,
    s" 5a003f089d2739839dec58b964ec3843" HEX,
    FILLED MAC-WANT-N ! ;
 
 : RFC4231-3 ( -- )
-   MAC-KEY-BUF MAC-KEY-CAP INTO  $AA $14 REPEAT,  FILLED MAC-KEY-N !
-   MSG-BUF MSG-CAP INTO  $DD $32 REPEAT,  FILLED MSG-N !
+   CASE-3
    MAC-WANT-BUF MAC-CAP INTO
    s" 773ea91e36800e46854db8ebd09181a7" HEX,
    s" 2959098b3ef8c122d9635514ced565fe" HEX,
+   FILLED MAC-WANT-N ! ;
+
+: RFC2202-1 ( -- )
+   CASE-1
+   MAC-WANT-BUF MAC-CAP INTO
+   s" b617318655057264e28bc0b6fb378c8ef146be00" HEX,
+   FILLED MAC-WANT-N ! ;
+
+: RFC2202-2 ( -- )
+   CASE-2
+   MAC-WANT-BUF MAC-CAP INTO
+   s" effcdf6ae5eb2fa2d27416d5f184df9c259a7c79" HEX,
+   FILLED MAC-WANT-N ! ;
+
+: RFC2202-3 ( -- )
+   CASE-3
+   MAC-WANT-BUF MAC-CAP INTO
+   s" 125d7342b9ac11cd91a39af48aa17b4f63f175d3" HEX,
    FILLED MAC-WANT-N ! ;
 
 : RFC4231-4 ( -- )
@@ -172,7 +204,16 @@ variable FILL-N
    RFC4231-3 MAC-VECTOR
 
    s" RFC 4231 HMAC-SHA-256 test case 4" T-LABEL
-   RFC4231-4 MAC-VECTOR ;
+   RFC4231-4 MAC-VECTOR
+
+   s" RFC 2202 HMAC-SHA-1 test case 1" T-LABEL
+   RFC2202-1 SHA1-VECTOR
+
+   s" RFC 2202 HMAC-SHA-1 test case 2" T-LABEL
+   RFC2202-2 SHA1-VECTOR
+
+   s" RFC 2202 HMAC-SHA-1 test case 3" T-LABEL
+   RFC2202-3 SHA1-VECTOR ;
 
 \ The vector holds the message, then its MAC.
 : MAC-KEPT ( ^VEC:vector<u8> -- ) {: v:^ :}

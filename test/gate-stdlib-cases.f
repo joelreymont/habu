@@ -426,6 +426,10 @@ SUITE base64
    src/lib/base64-test.f
 ;SUITE
 
+SUITE base32
+   src/lib/base32-test.f
+;SUITE
+
 SUITE base85
    src/lib/base85-test.f
 ;SUITE
@@ -727,6 +731,10 @@ SUITE crypto-md5
 
 SUITE crypto-sha256
    src/lib/crypto/sha256-test.f
+;SUITE
+
+SUITE crypto-otp
+   src/lib/crypto/otp-test.f
 ;SUITE
 
 SUITE os-memory

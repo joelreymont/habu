@@ -1,9 +1,9 @@
-\ crypto/evp.f - HMAC-SHA-256, RS256 signatures and keys, AES-256-GCM, random
-\ bytes (RANDOM+) and a constant-time compare (SAME?) over OpenSSL 3's
-\ libcrypto. It makes an RS256 key but manages none: rotation, storage format,
-\ JWS serialization and key selection belong above it. A word that makes bytes
-\ appends them to the caller's vector; on failure COUNT is what it was and
-\ earlier bytes stay.
+\ crypto/evp.f - HMAC-SHA-256 and HMAC-SHA-1, RS256 signatures and keys,
+\ AES-256-GCM, random bytes (RANDOM+) and a constant-time compare (SAME?) over
+\ OpenSSL 3's libcrypto. It makes an RS256 key but manages none: rotation,
+\ storage format, JWS serialization and key selection belong above it. A word
+\ that makes bytes appends them to the caller's vector; on failure COUNT is what
+\ it was and earlier bytes stay.
 \ SEAL appends a fresh random 12-byte nonce, the ciphertext, as long as the
 \ text, and the 16-byte tag. OPEN appends the text only when that tag checks
 \ under the key and the additional data: a changed byte of nonce, ciphertext,
@@ -46,6 +46,7 @@ private
 
 1 constant OSSL-OK                        \ a status-returning libcrypto call's success
 $7FFFFFFF constant MAX-SPAN               \ every length this package passes is a C int
+$14 constant SHA1-MAC-BYTES               \ HMAC-SHA-1
 
 \ Nothing here dereferences a libcrypto handle, so each is n: every target's
 \ C ABI passes a pointer and an integer alike. A span C reads or writes is ^u8.
@@ -53,6 +54,7 @@ HB-TARGET-WINDOWS? [if] LIBRARY libcrypto-3-x64.dll [then]
 HB-TARGET-WINDOWS? 0= [if] VERSIONED-LIBRARY crypto 3 [then]
 
 FUNCTION: SHA-256 EVP_sha256 ( -- n ) ;FUNCTION
+FUNCTION: SHA-1 EVP_sha1 ( -- n ) ;FUNCTION
 FUNCTION: HMAC-CALL HMAC ( n str str ^u8 ^u8 -- n ) ;FUNCTION
 
 \ RS256 uses provider-owned opaque keys and parameters. No OpenSSL struct is
@@ -143,6 +145,7 @@ ERROR-TEXT-CAP TASK:+USERS ERROR-TEXT-SLOT u8
 \ FAILED-WITH the earliest error on the queue.
 : FAILED ( str n -- ) ERROR-GET FAILED-WITH ;
 
+\ The widest MAC, HMAC-SHA-256's; a narrower one fills its front.
 MAC-BYTES TASK:+USERS MAC-SLOT u8
 \ C fills this raw byte slot, a C int, per task: two tasks may hash at once.
 8 TASK:+USERS MAC-LEN-SLOT u8
@@ -167,15 +170,23 @@ MAC-BYTES TASK:+USERS MAC-SLOT u8
    u 0 MAX-SPAN WITHIN-RANGE ;
 
 
-: MAC-INTO ( str str -- )
-   {: key:str msg:str :}
+: MAC-INTO ( n n str str -- )
+   {: md:n width:n key:str msg:str :}
    ERROR-CLEAR
-   SHA-256 key msg MAC-BUF MAC-LEN-BUF HMAC-CALL 0= if
+   md key msg MAC-BUF MAC-LEN-BUF HMAC-CALL 0= if
       s" HMAC failed" E-MAC FAILED
    then
-   MAC-LEN@ MAC-BYTES <> if
+   MAC-LEN@ width <> if
       s" HMAC wrote a digest of the wrong width" E-MAC FAILED
    then ;
+
+\ The HMAC under digest md, width bytes, appended.
+: MAC+ ( n n str str ^VEC:vector<u8> -- )
+   {: md:n width:n key:str msg:str v:^ :}
+   key STR:LEN SPAN-LEN
+   msg STR:LEN SPAN-LEN
+   md width key msg MAC-INTO
+   MAC-BUF width >str v VEC:APPEND ;
 
 \ RS256's task record owns all opaque handles and PEM's decoded private bytes.
 STRUCTURE signer DERIVE addr
@@ -788,10 +799,13 @@ public
 \ be any length; libcrypto folds a long one with SHA-256 itself.
 : HMAC-SHA256 ( str str ^VEC:vector<u8> -- )
    {: key:str msg:str v:^ :}
-   key STR:LEN SPAN-LEN
-   msg STR:LEN SPAN-LEN
-   key msg MAC-INTO
-   MAC-BUF MAC-BYTES >str v VEC:APPEND ;
+   SHA-256 MAC-BYTES key msg v MAC+ ;
+
+\ HMAC-SHA-1 of the message under the key, 20 bytes appended, for the
+\ protocols that name it: RFC 4226 and RFC 6238 one-time passwords.
+: HMAC-SHA1 ( str str ^VEC:vector<u8> -- )
+   {: key:str msg:str v:^ :}
+   SHA-1 SHA1-MAC-BYTES key msg v MAC+ ;
 
 \ Throws E-KEY unless JWK integers n and e form an RSA public key that imports
 \ and passes libcrypto's public-key check (EVP_PKEY_public_check).
