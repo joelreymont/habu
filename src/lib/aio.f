@@ -588,11 +588,22 @@ TASK:+USER FLOOR n
    r DISARM
    r OUT-CANCELLED 0 FINISH ;
 
-\ The deadline is ms after start, the mono-ns its submission was called at, so
-\ a submission that stalls before its arm spends its own ms. -1 ms arms none.
-: DEADLINE! ( ^record n n -- ) {: r:^ ms:n start:n :}
-   ms 0 < if exit then
-   start ms TIME:NS-PER-MS * + r RECORD-DEADLINE !
+\ The deadline ms after start, mono-ns, or -1 for none: at a negative ms, or
+\ one whose deadline would pass END-NEVER and wrap into the past.
+: DEADLINE ( n n -- n )
+   {: ms:n start:n :}
+   ms 0 < if -1 exit then
+   ms END-NEVER start - TIME:NS-PER-MS / > if -1 exit then
+   start ms TIME:NS-PER-MS * + ;
+
+\ start is the mono-ns its submission was called at, so a submission that
+\ stalls before its arm spends its own ms. A record with no deadline is not
+\ pushed.
+: DEADLINE! ( ^record n n -- )
+   {: r:^ ms:n start:n :}
+   ms start DEADLINE {: dl:n :}
+   dl 0 < if exit then
+   dl r RECORD-DEADLINE !
    r H-PUSH ;
 
 : CHAIN-JOIN ( ^record -- ) {: r:^ :}
@@ -928,7 +939,7 @@ $18 constant EV-FAULT
    -2 TASK:SELF-N - REC-CLAIM {: r:^ :}
    fd r RECORD-FD !  events r RECORD-EVENTS !
    gn 1 + r RECORD-GROUP !  tag r RECORD-GROUP-TAG !
-   ms 0 < if -1 else start ms TIME:NS-PER-MS * + then r RECORD-DEADLINE !
+   ms start DEADLINE r RECORD-DEADLINE !
    r ;
 
 \ Pushed before armed, as the holder drops an event of a descriptor with no

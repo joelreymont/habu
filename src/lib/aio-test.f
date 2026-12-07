@@ -219,11 +219,14 @@ TASK:MIN-STACK TASK:TASK FAN7
 : C1-WORK ( -- )
    P-R @ >FD AIO:READABLE -1 >MS AIO:POLL AWAIT>N C1-GOT ! ;
 
-: CASE-READABLE ( -- )
+\ C1-TASK runs the work, a poll of the pipe's read end into C1-GOT; the byte is
+\ written once the task is blocked in epoll.
+: RUN-POKED ( [ -- ] -- )
+   {: work :}
    0 C1-GOT !
    P-R P-W PIPE-OPEN
    TEST-WAIT:EPOLL-BLOCKED {: blocked:n :}
-   ['] C1-WORK C1-TASK TASK:ACTIVATE
+   work C1-TASK TASK:ACTIVATE
    blocked 1+ C1-TASK TEST-WAIT:FOR-EPOLL
    P-W @ POKE
    C1-TASK AWAIT-END
@@ -231,6 +234,17 @@ TASK:MIN-STACK TASK:TASK FAN7
    C1-GOT @ AIO:READABLE T=
    C1-TASK TASK:KILL
    P-R P-W PIPE-CLOSE ;
+
+: CASE-READABLE ( -- )
+   ['] C1-WORK RUN-POKED ;
+
+: FOREVER-WORK ( -- )
+   P-R @ >FD AIO:READABLE MEM-MAX-N >MS AIO:POLL AWAIT>N C1-GOT ! ;
+
+\ MEM-MAX-N ms is past the clock's range, so the poll has no deadline: it
+\ waits for the byte.
+: CASE-POLL-FOREVER ( -- )
+   ['] FOREVER-WORK RUN-POKED ;
 
 : CASE-ALREADY-READY ( -- )
    P-R P-W PIPE-OPEN
@@ -289,6 +303,17 @@ TASK:MIN-STACK TASK:TASK FAN7
 : CASE-CANCEL ( -- )
    P-R P-W PIPE-OPEN
    P-R @ >FD AIO:READABLE -1 >MS AIO:POLL LONE-TICKET !
+   LONE-TICKET @ AIO:CANCEL
+   LONE-TICKET @ AWAIT>N MARK-CANCELLED T=
+   P-R P-W PIPE-CLOSE ;
+
+\ The poll's wait ends what has passed; a MEM-MAX-N timer has no deadline, so
+\ it is still armed after the wait and CANCEL ends it.
+: CASE-TIMEOUT-FOREVER ( -- )
+   P-R P-W PIPE-OPEN
+   MEM-MAX-N >MS AIO:TIMEOUT LONE-TICKET !
+   P-W @ POKE
+   P-R @ >FD AIO:READABLE -1 >MS AIO:POLL AWAIT>N AIO:READABLE T=
    LONE-TICKET @ AIO:CANCEL
    LONE-TICKET @ AWAIT>N MARK-CANCELLED T=
    P-R P-W PIPE-CLOSE ;
@@ -1061,6 +1086,8 @@ TASK:MIN-STACK TASK:TASK HOLDER-TASK
    CASE-POLL-DEADLINE
    CASE-READY-PAST-DEADLINE
    CASE-CANCEL
+   CASE-TIMEOUT-FOREVER
+   CASE-POLL-FOREVER
    CASE-WAKE-ENDS
    CASE-WAKE-EARLY
    CASE-WAKE-READY
