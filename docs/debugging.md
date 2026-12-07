@@ -297,8 +297,11 @@ require src/habu/profiler.f
   and caller edge.
 - A sample whose stack pointer lies on the main thread's stack scans every cell
   from it up to the stack's top, so every word with a frame there counts
-  inclusively. Any other sample scans at most `PROF-WALK-CELLS` cells and none
-  past its 4 KiB block (`src/habu/profiler.f` SCAN-END).
+  inclusively, and so does every word whose return address a callee left in
+  a slot the running word has not yet written: a word's inclusive count can
+  hold samples taken after it returned. Any other sample scans at most
+  `PROF-WALK-CELLS` cells and none past its 4 KiB block (`src/habu/profiler.f`
+  SCAN-END).
 - A sample inside C (an FFI call, libc's `fsync`) is charged to the nearest
   Habu return address: on arm64 the interrupted return register's, else the
   first code address the scan up from the stack pointer finds, to the stack's
