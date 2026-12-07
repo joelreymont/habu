@@ -2,12 +2,13 @@
 \ test's WAIT line. EXPIRED names a library call's own timeout no case expects:
 \ it throws E-PROC-TIMEOUT, so the test ends as a timeout and not as a FAIL.
 \
-\ STORAGE CLASS. PROCESS-WIDE: EPOLL-BLOCKED's path and text buffers and its
-\ count, so one task at a time counts.
+\ STORAGE CLASS. PROCESS-WIDE: the path and text buffers EPOLL-BLOCKED and
+\ MAIN-PARKED? share and EPOLL-BLOCKED's count, so one task at a time reads.
 
 require src/lib/error.f
 require src/lib/task.f
 HB-TARGET-LINUX? [if]
+require src/lib/fmt.f
 require src/lib/fs.f
 require src/lib/fs-list.f
 require src/lib/string-option.f
@@ -129,6 +130,19 @@ public
 \ DONE? is read first: a task that ends throws its code here, or E-TASK-NO-RESULT.
 : FOR-EPOLL ( n ^n -- )
    ['] EPOLL-REACHED? POLL 2drop ;
+
+private
+
+\ How a syscall file starts for a thread blocked in futex(2).
+: FUTEX$ ( -- str )
+   HB-TARGET-X86-64? if s" 202 " else s" 98 " then ;
+
+public
+
+\ Whether the syscall file of the main thread, whose tid is the pid, names futex.
+: MAIN-PARKED? ( -- bool )
+   getpid FMT:INT$ SYSCALL-PATH SYSCALL-BUF SYSCALL-CAP FS:READ-ALL {: len:n :}
+   SYSCALL-BUF len >str FUTEX$ STR:STARTS-WITH? ;
 [then]
 
 ;package

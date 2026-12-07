@@ -3844,12 +3844,23 @@ variable GOT-NS           \ TIME:MONO-NS as KEEP-GET last ran
    repeat ASSERT ;
 
 
-\ How long CANCEL-WORK and STOP-WORK-LATER sleep first, for the starter's
-\ AWAIT to reach its park: no reader tells a task parked.
+\ AWAIT-PARKED returns, in the work task, once the main thread's AWAIT is
+\ parked: a cancel or stop that comes first leaves its wake pending.
+HB-TARGET-LINUX? [if]
+: AWAIT-PARKED ( -- )
+   [: TEST-WAIT:MAIN-PARKED? ;] TEST-WAIT:POLL ;
+[then]
+HB-TARGET-LINUX? 0= [if]
+\ No reader of the call a thread is blocked in: a sleep stands in for it.
 800 constant WAKE-MS
-\ Cancels M from another task WAKE-MS after it starts.
+: AWAIT-PARKED ( -- )
+   WAKE-MS >MS TASK:SLEEP ;
+[then]
+
+
+\ Cancels M from another task once the AWAIT is parked.
 : CANCEL-WORK ( -- )
-   WAKE-MS >MS TASK:SLEEP
+   AWAIT-PARKED
    M MODEL:CANCEL bool>n TASK:RETURN ;
 
 
@@ -4711,9 +4722,9 @@ variable GET-CANCELLED   \ CANCEL-GET's CANCEL answer
    0 M MODEL:RESEND-WAIT! ;
 
 
-\ Stops M from another task WAKE-MS after it starts.
+\ Stops M from another task once the AWAIT is parked.
 : STOP-WORK-LATER ( -- )
-   WAKE-MS >MS TASK:SLEEP
+   AWAIT-PARKED
    M MODEL:REQUEST-STOP
    0 TASK:RETURN ;
 
