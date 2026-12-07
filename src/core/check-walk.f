@@ -1739,7 +1739,7 @@ $40 constant RM.VNARGN
 $48 constant RM.VRECU
 $50 constant RM.VDEFN
 $58 constant RM.VPRSN
-$60 constant RM.PROWE                      \ the kept parses declarations' end
+$60 constant RM.PDECL-END                  \ the kept parses declarations' end
 $68 constant RM.DFEREND
 $70 constant RM.SIMMN                      \ the source-immediate table's size
 $78 constant RM-REC
@@ -1757,7 +1757,7 @@ $78 constant RM-REC
    VREC-STR-U @ r RM.VRECU + !
    VERIFY-DEFINER-N @ r RM.VDEFN + !
    VERIFY-PARSES-N @ r RM.VPRSN + !
-   PDECL-END @ r RM.PROWE + !
+   PDECL-END @ r RM.PDECL-END + !
    DFER-END @ r RM.DFEREND + !
    SIMM-N @ r RM.SIMMN + ! ;
 
@@ -1771,7 +1771,7 @@ $78 constant RM-REC
    VREC-REWIND
    r RM.VDEFN + @ VERIFY-DEFINER-N !
    r RM.VPRSN + @ VERIFY-PARSES-N !
-   r RM.PROWE + @ PDECL-REWIND
+   r RM.PDECL-END + @ PDECL-REWIND
    r RM.DFEREND + @ DFER-REWIND
    r RM.SIMMN + @ SIMM-REWIND ;
 
@@ -2801,7 +2801,7 @@ PTR-VARIABLE SRC-DOES-SA   variable SRC-DOES-SU   variable SRC-DOES-VERDICT
 : GENERATES-REJECT ( str str n -- )
    {: ns:str ss:str kind:n :}
    kind GENR-BADSIG =  SGBAD-AMBIG?  and
-   IF s" E-USING-AMBIGUOUS" ELSE s" E-GENERATES-ROW" THEN
+   IF s" E-USING-AMBIGUOUS" ELSE s" E-GENERATES-DECL" THEN
    REJECTION:OPEN  ns kind GENR-MESSAGE
    kind GENR-BADSIG = IF
       ns ss GENR-SIG-PARTS
@@ -2853,7 +2853,7 @@ PTR-VARIABLE SRC-DOES-SA   variable SRC-DOES-SU   variable SRC-DOES-VERDICT
    s STR:DATA start +  end start - >str ;
 
 : GENR-SHAPE-OPEN ( str -- ) {: ns:str :}
-   s" E-GENERATES-ROW" REJECTION:OPEN
+   s" E-GENERATES-DECL" REJECTION:OPEN
    s" the `generates:` declaration for " REJECTION:EMIT-STR  ns CODE-SPAN ;
 
 \ Ends a malformed declaration's help with an example declaration for D's name NA NU, and
@@ -2885,7 +2885,7 @@ PTR-VARIABLE SRC-DOES-SA   variable SRC-DOES-SU   variable SRC-DOES-VERDICT
 
 \ The keyword KA KU, with no name after it.
 : GENR-NO-NAME ( str -- ) {: ks:str :}
-   s" E-GENERATES-ROW" REJECTION:OPEN
+   s" E-GENERATES-DECL" REJECTION:OPEN
    ks CODE-SPAN  s"  has no definer name after it" REJECTION:EMIT-STR
    ks REJECTION:AT  s" no name follows" REJECTION:EMIT-STR
    REJECTION:HELP
@@ -3007,7 +3007,7 @@ private
 \ The declaration's keyword KA KU and target TA TU.
 : PARSES-REJECT ( str str n -- )
    {: ks:str ts:str kind:n :}
-   s" E-PARSES-ROW" REJECTION:OPEN  ks ts kind DECL-PARTS
+   s" E-PARSES-DECL" REJECTION:OPEN  ks ts kind DECL-PARTS
    ts kind PARSES-HELP
    DECL-END ;
 
@@ -3108,7 +3108,7 @@ private
 \ The declaration's keyword KA KU and target TA TU.
 : NAMES-REJECT ( str str n -- )
    {: ks:str ts:str kind:n :}
-   s" E-NAMES-ROW" REJECTION:OPEN  ks ts kind DECL-PARTS
+   s" E-NAMES-DECL" REJECTION:OPEN  ks ts kind DECL-PARTS
    ts kind NAMES-HELP
    DECL-END ;
 

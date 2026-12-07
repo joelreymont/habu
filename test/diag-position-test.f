@@ -772,17 +772,17 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    s" --verify-only" 0 CHECK-EXIT
    GJA-LINE# @ 0 T= ;
 
-\ The fixture's one rejection, E-PARSES-ROW at TOK, under the check and under
+\ The fixture's one rejection, E-PARSES-DECL at TOK, under the check and under
 \ --verify-only.
 : ROW-REJECTED ( str n n n n -- )
    {: tok:str line:n col:n bs:n be:n :}
    s" " CHECK
    GJA-LINE# @ 1 T=
-   0 s" code" s" E-PARSES-ROW" FIELD=
+   0 s" code" s" E-PARSES-DECL" FIELD=
    0 tok line col bs be AT
    s" --verify-only" CHECK
    GJA-LINE# @ 1 T=
-   0 s" code" s" E-PARSES-ROW" FIELD=
+   0 s" code" s" E-PARSES-DECL" FIELD=
    0 tok line col bs be FX-PATH$ CANON$ FX$ AT-IN ;
 
 : TEST-PARSES-REJECT ( -- )
@@ -828,13 +828,13 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    s" generates-reads-none.f" FIXTURE!
    s" " CHECK
    GJA-LINE# @ 1 T=
-   0 s" code" s" E-GENERATES-ROW" FIELD=
+   0 s" code" s" E-GENERATES-DECL" FIELD=
    0 s" GEN" 2 12 62 65 AT
    s" --all-errors" CHECK
-   0 s" code" s" E-GENERATES-ROW" FIELD=
+   0 s" code" s" E-GENERATES-DECL" FIELD=
    0 s" GEN" 2 12 62 65 AT
    s" --verify-only" CHECK
-   0 s" code" s" E-GENERATES-ROW" FIELD=
+   0 s" code" s" E-GENERATES-DECL" FIELD=
    0 s" GEN" 2 12 62 65 FX-PATH$ CANON$ FX$ AT-IN ;
 
 \ The row's registrar resolves its name as a use does.
@@ -2422,11 +2422,11 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    REG-LINES
    s" parses: REG 1" SB-APPEND LF+
    s" record-parses-row.f" FIXTURE!
-   3 s" E-PARSES-ROW" s" REG" s" :6:9" 6 9 132 135 REJECTED-BOTH
+   3 s" E-PARSES-DECL" s" REG" s" :6:9" 6 9 132 135 REJECTED-BOTH
    REG-LINES
    s" generates: REG ( -- )" SB-APPEND LF+
    s" record-generates-row.f" FIXTURE!
-   3 s" E-GENERATES-ROW" s" REG" s" :6:12" 6 12 135 138 REJECTED-BOTH
+   3 s" E-GENERATES-DECL" s" REG" s" :6:12" 6 12 135 138 REJECTED-BOTH
    s" quotations that call a body left at a call" T-LABEL
    REG-LINES
    s" TYPED-VARIABLE K2 [ -- ]" SB-APPEND LF+
@@ -4130,7 +4130,7 @@ HB-TARGET-LINUX? 0= [if]
    s" imm-dc-read.f" FIXTURE!
    s" " CHECK  GJA-LINE# @ 1 T=  0 DC-KEPT
    s" --verify-only" CHECK  GJA-LINE# @ 3 T=  0 DC-KEPT
-   1 s" code" s" E-PARSES-ROW" FIELD=  1 s" V" 6 9 107 108 AT
+   1 s" code" s" E-PARSES-DECL" FIELD=  1 s" V" 6 9 107 108 AT
    2 s" code" s" E-UNDEFINED" FIELD=  2 s" a" 7 16 126 127 AT
    s" E-MISMATCH" s" :3:20" 70 LOADED-AT ;
 

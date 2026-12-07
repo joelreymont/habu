@@ -358,7 +358,7 @@ FUNCTION: CDD-FN getpid ( -- i32 ) ;FUNCTION
    s" and its row does not outlive the ids that scope gave out" T-LABEL
    s\" : CDD-SE ( -- n ) 5 ;\nCDD-SE CDD-SF\n: CDD-SU ( -- ^n ) CDD-SF ;\n" CDD-SCOPED 70 T= ;
 
-\ Section 12: the engine rejects a row it cannot keep with an E-GENERATES-ROW
+\ Section 12: the engine rejects a row it cannot keep with an E-GENERATES-DECL
 \ record that names the row's word and why. A row on a word that reads no name
 \ after it, `evaluate` or a deferred word is rejected too: kept, it makes the
 \ pre-pass take the token after a call as a made name the load never makes.
@@ -366,7 +366,7 @@ FUNCTION: CDD-FN getpid ( -- i32 ) ;FUNCTION
    {: ws:str :}
    REJECTION:CAPTURE
    70 TTHROWSQ
-   REJECTION:BUFFER$ s" error[E-GENERATES-ROW]" STR:CONTAINS? TTRUE
+   REJECTION:BUFFER$ s" error[E-GENERATES-DECL]" STR:CONTAINS? TTRUE
    REJECTION:BUFFER$ ws STR:CONTAINS? TTRUE
    REJECTION:BUFFER-OFF ;
 

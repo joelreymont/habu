@@ -378,7 +378,7 @@ global one. A computed operand, a literal a caller passes on and a literal with 
 escape in it bind nothing. The row is trusted, never compared with the body;
 `EXPORT` carries it, a word that calls the declared one declares its own. A
 row with no target, naming no word or naming a word whose input row does not
-end in the string `str`, as `names: dup` does, is `E-NAMES-ROW`.
+end in the string `str`, as `names: dup` does, is `E-NAMES-DECL`.
 
 A word that makes definitions at load time (anything reaching `define-word` or
 an evaluate word: `FUNCTION:`/`;FUNCTION`, `FSM:DEFINE`) makes names
@@ -485,7 +485,7 @@ A definer that makes a word at load time (`ERROR:CODE`) states what it makes wit
 word's uses before the run; what no row states is left to the run (§ 3). A
 deferred D, or one no `parse-name` reaches through the words it calls (a
 `defer` or executed quotation counts only when its type states `parses`), is
-`E-GENERATES-ROW`.
+`E-GENERATES-DECL`.
 `FUNCTION:` and `CALLBACK:` need no row.
 
 A definer that builds a word from words it found writes no text:

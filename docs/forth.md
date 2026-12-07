@@ -2771,7 +2771,7 @@ sections above.
   other products. An undefined D, a deferred D, a D no `parse-name` reaches
   through the words it calls (a `defer` or executed quotation counts only
   when its type states `parses`), a duplicate declaration (including a clause or inherited
-  definer effect), or an invalid effect is `E-GENERATES-ROW`. A used-scope
+  definer effect), or an invalid effect is `E-GENERATES-DECL`. A used-scope
   conflict is `E-USING-SHADOW-GLOBAL` or `E-USING-AMBIGUOUS`. The
   name is one blank-delimited token; the signature opens at the first `(`
   after blanks, attached to a token or not, and closes at the first `)` byte;
@@ -2850,7 +2850,7 @@ sections above.
   and terminators are standalone tokens, terminators are case-sensitive and
   `)` cannot be one. The row is a trusted source-prepass claim, never a
   runtime parser definition. Bad target, no source-reading behavior, bad count
-  or malformed list is `E-PARSES-ROW`. Later rows replace earlier ones;
+  or malformed list is `E-PARSES-DECL`. Later rows replace earlier ones;
   `undefine`/redefinition drops them; `EXPORT` copies them, but a calling
   wrapper does not inherit them. Ordinary loading checks a row without
   retaining it. A declared call is still `W-CHECK-DEFERRED`; scanning resumes
@@ -2870,7 +2870,7 @@ sections above.
   caller and escaped literals bind nothing. `EXPORT` copies the claim and
   redefinition drops it; a calling wrapper needs its own `names:` row. An
   absent target or one without a declared trailing `str` input is
-  `E-NAMES-ROW`. The claim is not checked against W's body.
+  `E-NAMES-DECL`. The claim is not checked against W's body.
 - **A `TRUSTED:` body may return loose cells as a declared family value.**
   Payload cells sit below the tag. A checked body must build the family value
   explicitly.

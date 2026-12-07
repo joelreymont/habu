@@ -15346,7 +15346,7 @@ global
 \ is ambiguous and fails at the reference.
 7141 constant E-USING-SHADOW-GLOBAL
 \ A `generates:` declaration the checker cannot keep.
-7153 constant E-GENERATES-ROW
+7153 constant E-GENERATES-DECL
 private
 variable USING-UNBOUND   \ no global binds the tail the walk rejected: the engine's own lookup rejects it
 variable WALK-REC        \ the walk bound the name to the record the engine's own lookup found (LIVE-BIND)
