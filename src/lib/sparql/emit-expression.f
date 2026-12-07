@@ -1115,54 +1115,71 @@ defer +IS-BOUND ( ^plan ^binding -- )
    {: plan sp:^ natives:^ :}
    sp PART-COUNT 0 ?do
       natives i VEC:AT @ if
-         plan sp i SPREAD-PART nip {: v:^ :}
-         plan PLAN-OUT @ v +REL plan s"  IS NULL AND " SQL+
+         plan plan PLAN-OUT @ sp i PART-AT sp SPREAD-ALIAS @ +PART-UNDER
+         plan s"  IS NULL AND " SQL+
       then
    loop ;
 
+\ Column k's test and e over the column, its SQL made in ts; held, the
+\ test is on its bare column.
+: COLUMN-ARM+
+      ( ^plan n [ ^plan n -- ] ^layer ^texts ^spread n bool -- )
+   {: plan e:n q l:^ ts:^ sp:^ k:n held:bool :}
+   plan ts
+   [: plan sp k held if BARE-SPREAD-PART else SPREAD-PART then nip ;]
+   IN-TEXTS-REL {: v:^ :}
+   plan PLAN-OUT @ v +REL plan s"  IS NOT NULL" SQL+
+   plan held if s"  AND " else s"  THEN " then SQL+
+   plan e q l sp k PART-AT SPREAD-PART-SHAPE @ v ARM+ ;
+
+\ The arm of e over the unflagged columns' terms, their SQL made in ts,
+\ none where every column is flagged.
+: REST-ARM+ ( ^plan n [ ^plan n -- ] ^layer ^texts ^spread
+      ^VEC:vector<bool> bool -- )
+   {: plan e:n q l:^ ts:^ sp:^ natives:^ held:bool :}
+   plan ts
+   [: plan sp [: natives swap VEC:AT @ 0= ;] TERM-COLUMNS ;]
+   IN-TEXTS-REL {: rest:^ :}
+   rest EMPTY? if exit then
+   held if plan s"  OR (" SQL+ plan sp natives +NONE-SET
+   else plan s"  ELSE " SQL+ then
+   plan e q l GENERIC rest ARM+
+   held if plan s" )" SQL+ then ;
+
 \ CASE+'s arms ORed, each ANDed with its WHEN test, a guarded part's on its
 \ bare column after its guard: equal where false and NULL drop a row alike.
-: ORED+ ( ^plan n [ ^plan n -- ] ^layer ^spread ^VEC:vector<bool> -- )
-   {: plan e:n q l:^ sp:^ natives:^ :}
+: ORED+ ( ^plan n [ ^plan n -- ] ^layer ^texts ^spread
+      ^VEC:vector<bool> -- )
+   {: plan e:n q l:^ ts:^ sp:^ natives:^ :}
    plan s" (" SQL+ 0
    sp PART-COUNT 0 ?do
       natives i VEC:AT @ if
          0<> if plan s"  OR " SQL+ then
-         plan sp i BARE-SPREAD-PART {: shape:n v:^ :}
          plan s" (" SQL+
          plan plan PLAN-OUT @ plan sp i PART-AT SPREAD-PART-SQL @ GUARD-OF
          +GUARDED-AND
-         plan PLAN-OUT @ v +REL
-         plan s"  IS NOT NULL AND " SQL+ plan e q l shape v ARM+
-         plan s" )" SQL+ 1
+         plan e q l ts sp i true COLUMN-ARM+ plan s" )" SQL+ 1
       then
    loop drop
-   plan sp [: natives swap VEC:AT @ 0= ;] TERM-COLUMNS {: rest:^ :}
-   rest EMPTY? 0= if
-      plan s"  OR (" SQL+ plan sp natives +NONE-SET
-      plan e q l GENERIC rest ARM+ plan s" )" SQL+
-   then plan s" )" SQL+ ;
+   plan e q l ts sp natives true REST-ARM+ plan s" )" SQL+ ;
 
 \ `(CASE WHEN c IS NOT NULL THEN e ... ELSE e END)`, an arm per flagged
 \ column, the ELSE over the rest's terms; held, in a condition, ORED+.
-: CASE+ ( ^plan n [ ^plan n -- ] ^layer ^spread ^VEC:vector<bool> bool -- )
-   {: plan e:n q l:^ sp:^ natives:^ held:bool :}
-   held if plan e q l sp natives ORED+ exit then
+: CASE+ ( ^plan n [ ^plan n -- ] ^layer ^texts ^spread
+      ^VEC:vector<bool> bool -- )
+   {: plan e:n q l:^ ts:^ sp:^ natives:^ held:bool :}
+   held if plan e q l ts sp natives ORED+ exit then
    plan s" (CASE" SQL+
    sp PART-COUNT 0 ?do
       natives i VEC:AT @ if
-         plan sp i SPREAD-PART {: shape:n v:^ :}
-         plan s"  WHEN " SQL+ plan PLAN-OUT @ v +REL
-         plan s"  IS NOT NULL THEN " SQL+ plan e q l shape v ARM+
+         plan s"  WHEN " SQL+ plan e q l ts sp i false COLUMN-ARM+
       then
    loop
-   plan sp [: natives swap VEC:AT @ 0= ;] TERM-COLUMNS {: rest:^ :}
-   rest EMPTY? 0= if
-      plan s"  ELSE " SQL+ plan e q l GENERIC rest ARM+
-   then plan s"  END)" SQL+ ;
+   plan e q l ts sp natives false REST-ARM+ plan s"  END)" SQL+ ;
 
 \ CASE+ over the columns of b's spread that e, written by q, reads
 \ natively, held where e is a test in a condition; else e as q writes it.
+\ What an arm reads is copied into the statement, so the cut may drop it.
 : SPREAD+ ( ^plan n ^binding [ ^plan n -- ] bool -- )
    {: plan e:n b:^ q held:bool :}
    b BINDING-SPREAD @ {: sp:^ :}
@@ -1170,7 +1187,8 @@ defer +IS-BOUND ( ^plan ^binding -- )
    plan e b ARM-LAYER {: l:^ :}
    plan WORK-AL sp PART-COUNT [type] bool VEC:NEW {: natives:^ :}
    sp PART-COUNT 0 ?do plan e q l sp i natives i VEC:AT MARK-NATIVE loop
-   natives ANY-SET? if plan e q l sp natives held CASE+
+   natives ANY-SET? if
+      plan e q l plan WORK-AL NEW-TRANSIENT sp natives held CASE+
    else plan e q execute then
    work mark ARENA:CUT ;
 
