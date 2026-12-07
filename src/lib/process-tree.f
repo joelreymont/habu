@@ -30,10 +30,16 @@ split-str
 \ in the kernel; on Linux a thread waiting there for its child's exec, with the
 \ stop pending, has made that child and makes no other. The walk ends on
 \ QUIET-PASSES passes in a row that find every member settled and none new. A
-\ member found running is stopped again, on every host. A pass that is not quiet
-\ cuts the walk off once its thread has run SETTLE-MS of CPU time since the walk
-\ began: the members are killed as they stand, and one line, in one write, says
-\ so on fd 2. Wall time would count time the host keeps the walker from running.
+\ member found running is stopped again, on every host.
+\ A RUNNABLE THREAD WITH ITS OWN STOP PENDING IS STOPPING: it returns to none of
+\ its own code, but may still be finishing a spawn, so it is not settled. A pass
+\ that adds no member and finds threads stopping but none awake does not count
+\ toward the limit, and the walk then sleeps, to leave them the CPU. macOS shows
+\ no pending stop: there a runnable thread is awake, and every pass counts.
+\ A pass that adds a member or finds one awake cuts the walk off once the passes
+\ that count have taken SETTLE-MS of its thread's CPU time: the members are
+\ killed as they stand, and one line, in one write, says so on fd 2. Wall time
+\ would count time the host keeps the walker from running.
 \
 \ CPU-NS adds up the CPU time, user and system, that a process and every live
 \ process descended from it have run, each with the time of the children it
@@ -71,7 +77,7 @@ package PROC-TREE
 
 private
 
-2000 constant SETTLE-MS             \ of the walking thread's CPU time
+2000 constant SETTLE-MS             \ of the walking thread's CPU time, in passes that count
 2 constant QUIET-PASSES
 
 DYNAMIC-BUFFER MEMBERS n
@@ -83,12 +89,17 @@ SCRATCH-VARIABLE ROOT
 SCRATCH-VARIABLE GROUP              \ a peer walk's group, 0 in a tree walk
 SCRATCH-VARIABLE ADDED
 SCRATCH-VARIABLE AWAKE
+SCRATCH-VARIABLE STOPPING
+SCRATCH-VARIABLE SPENT              \ CPU nanoseconds of the passes that count
 SCRATCH-VARIABLE WALKING            \ 1 while a walk, a CATCHES?, a CPU-NS or a RUNS? holds the storage above and below
 
 \ SIGKILL is 9 on every host; SIGSTOP is not one number.
 9 constant SIGKILL
 : SIGSTOP ( -- n )
    HB-TARGET-MACOS? if 17 else 19 then ;
+
+\ A thread's; a pass's is its least settled thread's, or awake if it adds a member.
+ENUM freeze DERIVE eq settled stopping awake ;ENUM
 
 : MEMBER ( n -- n ) {: i:n :}
    i MEMBERS @ ;
@@ -449,9 +460,18 @@ SCRATCH-VARIABLE STATUS-U
    s" _do_fork" STAT-IS? or
    s" wait_for_vfork_done" STAT-IS? or ;
 
+: THREAD-STATUS? ( str -- bool )
+   s" /status" THREAD-PATHZ LOAD-STATUS LOAD-LOADED LOAD-EQ ;
+
 : STOP-PENDING? ( str -- bool )
-   s" /status" THREAD-PATHZ LOAD-STATUS LOAD-LOADED LOAD-EQ 0= if false exit then
+   THREAD-STATUS? 0= if false exit then
    s" SigPnd:" STATUS-SET s" ShdPnd:" STATUS-SET or SIGSTOP SIGNAL-IN? ;
+
+\ The shared set does not count for a runnable thread: the kernel marks one
+\ thread to take a stop from it, and a sibling in user code never looks.
+: OWN-STOP-PENDING? ( str -- bool )
+   THREAD-STATUS? 0= if false exit then
+   s" SigPnd:" STATUS-SET SIGSTOP SIGNAL-IN? ;
 
 \ A thread in D is settled while it waits for its child's exec with a stop
 \ pending. A kernel that names the wait otherwise costs only the cut-off.
@@ -460,6 +480,16 @@ SCRATCH-VARIABLE STATUS-U
    state SETTLED-STATE? if true exit then
    state [char] D <> if false exit then
    tid tidu EXEC-WAIT? if tid tidu STOP-PENDING? else false then ;
+
+: THREAD-STOPPING? ( n str -- bool )
+   {: state:n tid:^ tidu:n :}
+   state [char] R = if tid tidu OWN-STOP-PENDING? else false then ;
+
+: THREAD-FREEZE ( n str -- freeze )
+   {: state:n tid:^ tidu:n :}
+   state tid tidu THREAD-SETTLED? if FREEZE-SETTLED exit then
+   state tid tidu THREAD-STOPPING? if FREEZE-STOPPING exit then
+   FREEZE-AWAKE ;
 
 FUNCTION: TGKILL-CALL syscall ( n n n n -- n ) 1 VARIADIC ;FUNCTION
 
@@ -477,12 +507,14 @@ FUNCTION: TGKILL-CALL syscall ( n n n n -- n ) 1 VARIADIC ;FUNCTION
 : THREAD-VISIT ( str n -- )
    {: tid:^ tidu:n pid:n :}
    tid tidu s" /stat" THREAD-PATHZ LOAD-STAT MATCH load
-      loaded OF TAKE-STATE tid tidu THREAD-SETTLED? ENDOF
-      gone OF true ENDOF
-      rejected OF false ENDOF
-   ;MATCH if exit then
-   AWAKE @ 1+ AWAKE !
-   pid tid tidu THREAD-STOP ;
+      loaded OF TAKE-STATE tid tidu THREAD-FREEZE ENDOF
+      gone OF FREEZE-SETTLED ENDOF
+      rejected OF FREEZE-AWAKE ENDOF
+   ;MATCH MATCH freeze
+      settled OF ENDOF
+      stopping OF 1 STOPPING +! ENDOF
+      awake OF 1 AWAKE +!  pid tid tidu THREAD-STOP ENDOF
+   ;MATCH ;
 
 : THREADS-LIST ( n -- ) {: pid:n :}
    TASK-DIR TASK-DIR-U BUF-LEN@ [: pid THREAD-VISIT ;] FS-LIST:EACH ;
@@ -511,11 +543,21 @@ FUNCTION: TGKILL-CALL syscall ( n n n n -- n ) 1 VARIADIC ;FUNCTION
 : SCAN ( -- )
    HB-TARGET-MACOS? if SCAN-MACOS else SCAN-LINUX then ;
 
-: PASS ( -- bool )
+: PASS ( -- freeze )
    0 ADDED !
    0 AWAKE !
+   0 STOPPING !
    SCAN
-   ADDED @ 0= AWAKE @ 0= and ;
+   ADDED @ 0<> AWAKE @ 0<> or if FREEZE-AWAKE exit then
+   STOPPING @ 0<> if FREEZE-STOPPING exit then
+   FREEZE-SETTLED ;
+
+: COUNTED-PASS ( -- freeze )
+   TIME:THREAD-CPU-NS PASS {: start:n found:freeze :}
+   found FREEZE-STOPPING FREEZE-EQ 0= if
+      TIME:THREAD-CPU-NS start - SPENT +!
+   then
+   found ;
 
 : WALK-NAME ( -- )
    GROUP @ 0<> if s" group " SB-APPEND  GROUP @ FMT:SB-U exit then
@@ -527,17 +569,21 @@ FUNCTION: TGKILL-CALL syscall ( n n n n -- n ) 1 VARIADIC ;FUNCTION
    SB-RESET
    s" proc-tree: walk of " SB-APPEND  WALK-NAME
    s"  cut off at " SB-APPEND  SETTLE-MS FMT:SB-U
-   s"  ms of its CPU time, " SB-APPEND  MEMBER-N @ FMT:SB-U
+   s"  ms of its counted CPU time, " SB-APPEND  MEMBER-N @ FMT:SB-U
    s"  members killed as they stood" SB-APPEND  $0A SB-APPEND-C
    2 SB$ write drop ;
 
+: SPENT-OUT? ( -- bool )
+   SPENT @ SETTLE-MS TIME:NS-PER-MS * >= ;
+
 : SETTLE ( -- )
-   TIME:THREAD-CPU-NS SETTLE-MS TIME:NS-PER-MS * + {: limit:n :}
+   0 SPENT !
    0 begin dup QUIET-PASSES < while
-      PASS if 1+ else
-         drop 0
-         TIME:THREAD-CPU-NS limit >= if drop CUT-OFF exit then
-      then
+      COUNTED-PASS MATCH freeze
+         settled OF 1+ ENDOF
+         stopping OF drop 0  1 >MS TASK:SLEEP ENDOF
+         awake OF drop 0  SPENT-OUT? if drop CUT-OFF exit then ENDOF
+      ;MATCH
    repeat drop ;
 
 \ Last joined first: a member's death resumes any stopped group it orphans,
