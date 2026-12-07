@@ -3950,12 +3950,30 @@ TFC-QUOT-ROW-INSTALL
    arg TAG T-PARAM = IF arg LAYOUT-WIDTH-OPEN? EXIT THEN
    RES-FALSE ;
 
+: FIELD-READS-WIDTH? ( n n -- bool ) {: id:n fam:n :}
+   id PF-FLAGS@ PF-FLAG-BUFFER = IF RES-FALSE EXIT THEN
+   fam TFAM-ARITY@ 0 ?do
+      id PF-SCH@ SCHEMA-ROOT@ i SCH-ROOT-WIDTH-SLOT?
+      IF RES-TRUE unloop EXIT THEN
+   loop RES-FALSE ;
+
+\ Whether field PARAM's alignment can move it: the fields before it may end off
+\ a whole cell, and no type aligns beyond CELL.
+: ALIGN-MOVES? ( n n -- bool ) {: param:n fam:n :}
+   0  param fam TFAM-FLD-START@ ?do
+      i fam FIELD-READS-WIDTH? IF drop RES-TRUE unloop EXIT THEN
+      i PF-BYTE-OFF@
+      i PF-FLAGS@ PF-FLAG-BUFFER = IF i PF-CELLS@ CELL * ELSE i PF-BYTES@ THEN
+      + max
+   loop
+   CELL mod 0 <> ;
+
 \ Whether member SHAPE PARAM's number reads slot SLOT: an offset reads earlier
-\ fields' storage (a BUFFER's none), an alignment its own field's type.
+\ fields' storage (a BUFFER's none), its own type where alignment moves it.
 : MEMBER-READS? ( n n n -- bool ) {: shape:n param:n slot:n :}
    shape param MEMBER-FAM {: fam:n :}
    shape CHILD-ABI:INDEX = IF fam slot TFAM-WIDTH-SLOT? EXIT THEN
-   param PF-FLAGS@ PF-FLAG-BUFFER <> IF
+   param PF-FLAGS@ PF-FLAG-BUFFER <>  param fam ALIGN-MOVES?  and IF
       param PF-SCH@ SCHEMA-ROOT@ {: root:n :}
       root SCHEMA-PARAM? IF root SCHEMA-A@ slot = IF RES-TRUE EXIT THEN THEN
    THEN

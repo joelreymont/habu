@@ -1972,34 +1972,34 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
 
 : TEST-NARROW-CALL ( -- )
    s" : C ( ^u8 -- u8 ) G ;"
-   s" `t` in `G`'s effect is stored as one cell, because the word moves it through memory or places a member after it; `u8` takes 1 byte"
+   s" `t` in `G`'s effect is stored as one cell, because the word moves it through memory or places a member by its width; `u8` takes 1 byte"
    NARROW-REJECTED
    s" : C ( ^u16 -- u16 ) G ;"
-   s" `t` in `G`'s effect is stored as one cell, because the word moves it through memory or places a member after it; `u16` takes 2 bytes"
+   s" `t` in `G`'s effect is stored as one cell, because the word moves it through memory or places a member by its width; `u16` takes 2 bytes"
    NARROW-REJECTED
    0 s" help" s" call it with a type one cell wide in place of `u16`, such as `n`" FIELD=
    s" : C ( ^u32 -- u32 ) G ;"
-   s" `t` in `G`'s effect is stored as one cell, because the word moves it through memory or places a member after it; `u32` takes 4 bytes"
+   s" `t` in `G`'s effect is stored as one cell, because the word moves it through memory or places a member by its width; `u32` takes 4 bytes"
    NARROW-REJECTED
    s" : C ( ^char -- char ) G ;"
-   s" `t` in `G`'s effect is stored as one cell, because the word moves it through memory or places a member after it; `char` takes 1 byte"
+   s" `t` in `G`'s effect is stored as one cell, because the word moves it through memory or places a member by its width; `char` takes 1 byte"
    NARROW-REJECTED
    s" : C ( u16 ^u16 -- ) S ;"
-   s" `t` in `S`'s effect is stored as one cell, because the word moves it through memory or places a member after it; `u16` takes 2 bytes"
+   s" `t` in `S`'s effect is stored as one cell, because the word moves it through memory or places a member by its width; `u16` takes 2 bytes"
    NARROW-REJECTED ;
 
 : TEST-NARROW-LITERAL ( -- )
    s" : R ( ^u8 [ ^u8 -- u8 ] -- u8 ) execute ; : B ( ^u8 -- u8 ) [: @ ;] R ;"
-   s" `a` is stored as one cell, because the word moves it through memory or places a member after it; `u8` takes 1 byte"
+   s" `a` is stored as one cell, because the word moves it through memory or places a member by its width; `u8` takes 1 byte"
    NARROW-REJECTED
    s" : R ( ^u16 [ ^u16 -- u16 ] -- u16 ) execute ; : B ( ^u16 -- u16 ) [: @ ;] R ;"
-   s" `a` is stored as one cell, because the word moves it through memory or places a member after it; `u16` takes 2 bytes"
+   s" `a` is stored as one cell, because the word moves it through memory or places a member by its width; `u16` takes 2 bytes"
    NARROW-REJECTED
    s" : R ( ^u32 [ ^u32 -- u32 ] -- u32 ) execute ; : B ( ^u32 -- u32 ) [: @ ;] R ;"
-   s" `a` is stored as one cell, because the word moves it through memory or places a member after it; `u32` takes 4 bytes"
+   s" `a` is stored as one cell, because the word moves it through memory or places a member by its width; `u32` takes 4 bytes"
    NARROW-REJECTED
    s" : R ( ^char [ ^char -- char ] -- char ) execute ; : B ( ^char -- char ) [: @ ;] R ;"
-   s" `a` is stored as one cell, because the word moves it through memory or places a member after it; `char` takes 1 byte"
+   s" `a` is stored as one cell, because the word moves it through memory or places a member by its width; `char` takes 1 byte"
    NARROW-REJECTED ;
 
 \ `0=` makes its operand one cell and a mover only moves it: neither moves a
@@ -2060,14 +2060,14 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
 
 : TEST-NARROW-MEMBER ( -- )
    s" : C ( ^bx<u32> -- n ) GET-E ;"
-   s" `a` in `GET-E`'s effect is stored as one cell, because the word moves it through memory or places a member after it; `u32` takes 4 bytes"
+   s" `a` in `GET-E`'s effect is stored as one cell, because the word moves it through memory or places a member by its width; `u32` takes 4 bytes"
    MEMBER-NARROW-REJECTED
    0 s" help" s" call it with a type one cell wide in place of `u32`, such as `n`" FIELD=
    s" : C ( ^bx<u32> -- ^u32 ) D-ADDR ;"
-   s" `a` in `D-ADDR`'s effect is stored as one cell, because the word moves it through memory or places a member after it; `u32` takes 4 bytes"
+   s" `a` in `D-ADDR`'s effect is stored as one cell, because the word moves it through memory or places a member by its width; `u32` takes 4 bytes"
    MEMBER-NARROW-REJECTED
    s" : C ( ^bx<u8> -- n ) GET-E ;"
-   s" `a` in `GET-E`'s effect is stored as one cell, because the word moves it through memory or places a member after it; `u8` takes 1 byte"
+   s" `a` in `GET-E`'s effect is stored as one cell, because the word moves it through memory or places a member by its width; `u8` takes 1 byte"
    MEMBER-NARROW-REJECTED
    s" : C ( ^bx<n> -- n ) GET-E ;" T-LABEL
    s" : C ( ^bx<n> -- n ) GET-E ;" MEMBER-NARROW-FIXTURE

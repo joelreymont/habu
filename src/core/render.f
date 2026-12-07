@@ -1568,7 +1568,7 @@ variable MDV-I   variable MDV-F
       MD-CATCH-LINEAR of s" a throw out of the caught body loses the cells it took, and this body changes the stack" endof
       MD-ONE-CELL   of s"  is one cell" endof
       MD-OFF-STEP   of s"  is stepped by an offset" endof
-      MD-CELL-NARROW of s"  is stored as one cell, because the word moves it through memory or places a member after it" endof
+      MD-CELL-NARROW of s"  is stored as one cell, because the word moves it through memory or places a member by its width" endof
       MD-WHOLE-CELL of s"  moves a whole cell at a time" endof
       MD-MOVED-LINEAR of s"  is moved by stack words that may copy or drop it" endof
       MD-MEMORY-OPEN of s" a value whose width is open cannot go through memory" endof
@@ -2947,7 +2947,7 @@ PTR-VARIABLE HOLDER-FIRST
    s"  for the plain cell type it steps, or step `" EMIT-STR
    AT-PIN  CELL-TYPE REND-TYPE  ;AT-PIN  s" ` with `record-at`, which counts in cells" EMIT-STR ;
 
-\ A type one cell wide fills the cell the word moves or places a member past.
+\ The word stores the type as one cell, so a type one cell wide fits it.
 : CELL-NARROW-HELP ( -- )
    s" call it with a type one cell wide in place of `" EMIT-STR  CELL-TYPE REND-TYPE
    s" `, such as `n`" EMIT-STR ;

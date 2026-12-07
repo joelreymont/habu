@@ -52,6 +52,8 @@ STRUCTURE box<a> DERIVE addr FIELD item a FIELD rest n ;STRUCTURE
 STRUCTURE wrap<a> DERIVE addr FIELD inner box<a> ;STRUCTURE
 \ A width argument last, so `key`'s offset reads none.
 STRUCTURE grp<k,t> DERIVE addr FIELD items ^t FIELD key k ;STRUCTURE
+\ A BUFFER lies in whole cells, so `d`'s offset reads none.
+STRUCTURE sbf<t> DERIVE addr BUFFER b 3 FIELD d t ;STRUCTURE
 STRUCTURE xyz DERIVE addr FIELD x n FIELD y n FIELD z n ;STRUCTURE
 STRUCTURE lrec DERIVE addr FIELD hold stored-type-lin ;STRUCTURE
 \ A quotation argument: qb's width is the quotation's one cell.
@@ -230,6 +232,9 @@ private
 \ Each reaches the key of a vector's grp at the width the caller's k gives.
 : GRP-PUSH ( ^VEC:vector<grp<k,t>> -- ^k ) VEC:PUSH STORED-GRP:KEY ;
 : GRP-KEY ( ^VEC:vector<grp<k,t>> n -- ^k ) VEC:AT STORED-GRP:KEY ;
+\ Reaches d one cell in at any t, a two-cell t included.
+: SBF-GEN-D ( ^sbf<t> -- ^t ) STORED-SBF:D ;
+: SBF-STR-D ( ^sbf<str> -- ^str ) SBF-GEN-D ;
 
 
 : ARM ( -- )   \ capture the next diagnostic as JSON instead of printing it
