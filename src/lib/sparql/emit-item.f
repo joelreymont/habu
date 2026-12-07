@@ -28,9 +28,9 @@
 \ An OPTIONAL's group with a FROM item, no union's branches and no known
 \ binding joins as its FROM, in parentheses when it holds several items, its
 \ WHERE in the ON; any other is a derived table, unless its union's branches
-\ join branch by branch. Each of its BINDs' values but a copy of a variable
-\ it binds always, by no BIND, is a column of a lateral table on that FROM,
-\ so NULL on the rows the LEFT JOIN extends.
+\ join branch by branch. Each of its BINDs' values but a copy of a column it
+\ binds always is a column of a lateral table on that FROM, so NULL on the
+\ rows the LEFT JOIN extends.
 \
 \ A triple whose verb is a path expands before shape inference: `^p`
 \ swaps subject and object, `p/q` is two triples joined on a fresh
@@ -691,10 +691,10 @@ STRUCTURE leaf DERIVE addr
       state list NODE-B@
    repeat drop ;
 
-\ Whether BIND node bind's value is NULL wherever the group matched
-\ nothing: a copy of a variable r binds always and none of the binds binds.
-: NULL-COPY? ( ^plan ^VEC:vector<n> ^relation n -- bool )
-   {: plan binds:^ r:^ bind:n :}
+\ Whether BIND node bind's value, r's binding b, is NULL wherever the group
+\ matched nothing: a copy of a variable r binds always, by none of the binds.
+: NULL-COPY? ( ^plan ^VEC:vector<n> ^relation n ^binding -- bool )
+   {: plan binds:^ r:^ bind:n b:^ :}
    plan TREE {: state :}
    state bind NODE-A@ {: e:n :}
    state e VARIABLE? 0= if false exit then
@@ -702,7 +702,11 @@ STRUCTURE leaf DERIVE addr
    r RELATION-BINDINGS @ {: bs:^ :}
    bs var FIND-VAR {: k:n :}
    k 0< if false exit then
-   bs k VEC:AT BINDING-ALWAYS @ 0= if false exit then
+   bs k VEC:AT {: v:^ :}
+   v BINDING-ALWAYS @ 0= if false exit then
+   \ A maybe b may copy the substitution's value, one ranked below v a
+   \ constant: an item after the BIND gave the variable v's column.
+   b BINDING-ALWAYS @ 0= b RANK v RANK < or if false exit then
    binds VEC:COUNT 0 ?do
       plan state binds i VEC:AT @ NODE-B@ VAR var = if false unloop exit then
    loop true ;
@@ -719,7 +723,8 @@ STRUCTURE leaf DERIVE addr
       binds i VEC:AT @ {: bind:n :}
       bs plan state bind NODE-B@ VAR FIND-VAR {: k:n :}
       k -1 > if
-         plan binds r bind NULL-COPY? 0= if k picks VEC:PUSH ! then
+         plan binds r bind bs k VEC:AT NULL-COPY? 0=
+         if k picks VEC:PUSH ! then
       then
    loop picks ;
 

@@ -2021,6 +2021,17 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" SELECT ?s ?k WHERE { ?s a t:10 OPTIONAL { ?s t:21 ?o BIND(IF(BOUND(?o), ?o, 'c') AS ?k) } }"
    s" {'head':{'vars':['s','k']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:1'},'k':{'type':'uri','value':'urn:test:2'}},{'s':{'type':'uri','value':'urn:test:2'}}]}}"
    EXPECT
+   \ ?k copies ?v before a later triple gives ?v a column: t:11, the store's
+   \ constant, which only 11's own label meets, so 1 leaves ?k unbound.
+   s" SELECT ?s ?k WHERE { ?s rdfs:label ?l FILTER(?l IN ('Lathe', 'Part')) OPTIONAL { ?s a ?v BIND(?v AS ?k) ?v rdfs:label ?l } }"
+   s" sparql_test.node" 3
+   s" {'head':{'vars':['s','k']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:1'}},{'s':{'type':'uri','value':'urn:test:11'},'k':{'type':'uri','value':'urn:test:11'}}]}}"
+   ON-CONSTANT
+   \ And the outer ?v: of 3, 4 and 5 only 4's, 2, is next to none, so 4
+   \ leaves ?k unbound.
+   s" SELECT ?s WHERE { ?s a t:11 OPTIONAL { ?s t:20 ?v } FILTER EXISTS { ?s a ?c OPTIONAL { ?s a ?c BIND(?v AS ?k) ?v t:21 ?x } FILTER(!BOUND(?k)) } }"
+   s" {'head':{'vars':['s']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:4'}}]}}"
+   EXPECT
    \ A union each of whose branches binds always a variable the left side
    \ binds always: 1 and 3 meet both branches, 4 the first alone, 5 the
    \ second alone, 2 neither.
