@@ -62,11 +62,6 @@ CAST: BLEN>N ( NUM:byte-len -- n )
    BLEN>N 0 < if E-OPERAND throw then ;
 
 
-: REMAINING ( ns -- ms )
-   NS>N mono-ns - dup 0 <= if drop 0 >MS exit then
-   TIME:NS-PER-MS 1 - + TIME:NS-PER-MS / >MS ;
-
-
 : PASSED? ( ns -- bool ) NS>N mono-ns <= ;
 
 
@@ -99,7 +94,7 @@ CAST: BLEN>N ( NUM:byte-len -- n )
    session PACKET {: v:^ :}
    v VEC:COUNT {: old:n :}
    session SESSION-HANDLE @ v 1 SERIAL:BYTES
-   deadline REMAINING SERIAL:READ
+   deadline NS>N TIME:LEFT SERIAL:READ
    MATCH SERIAL:io-result
       transferred OF drop v old VEC:AT c@ v old VEC:RESIZE ENDOF
       timeout OF -1 ENDOF
@@ -110,7 +105,7 @@ CAST: BLEN>N ( NUM:byte-len -- n )
 
 : WRITE-CHUNK ( n str ^session -- n ) {: offset:n data:str session:^ :}
    session SESSION-HANDLE @ data STR:DATA offset + data STR:LEN offset - >str
-   session SESSION-DEADLINE @ REMAINING SERIAL:WRITE
+   session SESSION-DEADLINE @ NS>N TIME:LEFT SERIAL:WRITE
    MATCH SERIAL:io-result
       transferred OF BLEN>N offset + ENDOF
       timeout OF E-SXMODEM-TIMEOUT throw ENDOF
@@ -170,7 +165,7 @@ CAST: BLEN>N ( NUM:byte-len -- n )
 : READ-CHUNK ( n ^session -- bool ) {: size:n session:^ :}
    session PACKET {: v:^ :}
    session SESSION-HANDLE @ v size v VEC:COUNT - SERIAL:BYTES
-   session RECEIVE-WINDOW REMAINING SERIAL:READ
+   session RECEIVE-WINDOW NS>N TIME:LEFT SERIAL:READ
    MATCH SERIAL:io-result
       transferred OF drop TRUE ENDOF
       timeout OF FALSE ENDOF

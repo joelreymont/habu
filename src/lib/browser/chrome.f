@@ -315,7 +315,7 @@ $10000 constant CHUNK                   \ the bytes one read asks for
    {: s:^ deadline:n :}
    s STATE-WAITED @ deadline mono-ns <= and if false exit then
    true s STATE-WAITED !
-   [: s STATE-FROM @ deadline PROCESS:LEFT-MS MS>N FD:READABLE-WITHIN ;] catch
+   [: s STATE-FROM @ deadline TIME:LEFT MS>N FD:READABLE-WITHIN ;] catch
    {: code:n :}
    code 0<> if s" pipe" s" the wait failed" E-FS-IO FAULT then ;
 
@@ -491,7 +491,7 @@ $10000 constant CHUNK                   \ the bytes one read asks for
    v 0 VEC:RESIZE
    v CHUNK VEC:EXTEND {: room :}
    begin
-      s STATE-FROM @ deadline PROCESS:LEFT-MS MS>N FD:READABLE-WITHIN
+      s STATE-FROM @ deadline TIME:LEFT MS>N FD:READABLE-WITHIN
    while
       s STATE-FROM @ FD>N room read
       dup 0 < if drop E-FS-IO throw then
@@ -512,7 +512,7 @@ $10000 constant CHUNK                   \ the bytes one read asks for
 : REAP ( ^state n bool -- ^state )
    {: s:^ deadline:n sent:bool :}
    s STATE-PID @ >PID {: p:pid :}
-   p sent if deadline PROCESS:LEFT-MS else 0 >MS then PROCESS:WAIT-BOUNDED
+   p sent if deadline TIME:LEFT else 0 >MS then PROCESS:WAIT-BOUNDED
    MATCH PROCESS:ending
       exited OF drop ENDOF
       signaled OF drop ENDOF
@@ -528,7 +528,7 @@ $10000 constant CHUNK                   \ the bytes one read asks for
    GROUP-MS >MS TIME:DEADLINE {: deadline:n :}
    begin g PROC-TREE:GROUP-LIVE? while
       g KILL-GROUP
-      deadline PROCESS:LEFT-MS MS>N 0= if E-PROC-TIMEOUT throw then
+      deadline TIME:LEFT MS>N 0= if E-PROC-TIMEOUT throw then
       1 >MS TASK:SLEEP
    repeat
    0 s STATE-PID !

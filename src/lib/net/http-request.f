@@ -148,23 +148,11 @@ private
    ms >MS TIME:DEADLINE ;
 
 
-\ What is left of the request's deadline, as the timed poll takes it: a
-\ deadline already passed asks the question once without waiting. A part of a
-\ millisecond counts as a whole one, so a poll that answers idle has outlasted
-\ the deadline.
-: REMAINING ( n -- ms ) {: deadline:n :}
-   deadline mono-ns - {: left:n :}
-   left 0 <= if 0 >MS exit then
-   left TIME:NS-PER-MS /mod {: part:n whole:n :}
-   part 0 > if whole 1+ >MS exit then
-   whole >MS ;
-
-
 \ Waits in the task's own AIO queue until the peer speaks or the deadline
 \ passes.
 : WAIT-READABLE ( TCP4:connection n -- bool )
    {: conn:TCP4:connection deadline:n :}
-   conn deadline REMAINING TCP4:READABLE-WITHIN?
+   conn deadline TIME:LEFT TCP4:READABLE-WITHIN?
    MATCH TCP4:ready-result
       ready OF true ENDOF
       idle OF false ENDOF
@@ -175,7 +163,7 @@ private
 \ WAIT-READABLE, which STOP's wake ends too, as false.
 : WAIT-READABLE-WAKE ( TCP4:connection n -- bool )
    {: conn:TCP4:connection deadline:n :}
-   conn TCP4:CONNECTION-FD AIO:READABLE deadline REMAINING
+   conn TCP4:CONNECTION-FD AIO:READABLE deadline TIME:LEFT
    AIO:WAIT-READY-WAKE drop
    MATCH AIO:readiness
       ready OF drop true ENDOF

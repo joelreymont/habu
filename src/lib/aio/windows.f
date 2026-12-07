@@ -63,7 +63,6 @@ OS-FILE:EPERM constant Q-READY-NOW
 
 258 constant WAIT-TIMEOUT
 -1 constant WAIT-FAILED
-$FFFFFFFF constant INFINITE
 109 constant ERROR-BROKEN-PIPE
 10038 constant WSAENOTSOCK
 997 constant ERROR-IO-PENDING
@@ -361,20 +360,16 @@ TASK:+USER ROW-CAP n
    0 count ROW-LEN @ 0 ?do limit i ROW-STEP loop
    swap ROW-LEN ! ;
 
-: DWORD-MS ( n -- n )
-   dup 0 < if drop INFINITE then ;
-
-\ WaitForMultipleObjects on the wake and the slots for up to n ms, -1 for no
-\ bound: its answer.
+\ WaitForMultipleObjects on the wake and the slots for up to n ms: its answer.
 : WAIT-HANDLES ( n -- n ) {: ms:n :}
-   WAIT-LIST 0 WAIT-SET BYTE-VIEW 0 ms DWORD-MS WAIT-ANY {: rc:n :}
+   WAIT-LIST 0 WAIT-SET BYTE-VIEW 0 ms WAIT-ANY {: rc:n :}
    rc WAIT-FAILED = if
       s" WaitForMultipleObjects error " DIAG-ERRNO
       E-AIO-WAIT throw
    then
    rc ;
 
-\ Waits up to ms, -1 for no bound, and answers the events taken.
+\ Waits up to ms and answers the events taken.
 : Q-WAIT ( n -- n ) {: ms:n :}
    0 SOCKET-TAKE ROWS-TAKE {: first:n :}
    first 0<> if 0 else ms then WAIT-HANDLES {: rc:n :}

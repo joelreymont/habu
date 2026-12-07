@@ -34,4 +34,13 @@ public
    want MEM-MAX-N now - NS-PER-MS / > if MEM-MAX-N exit then
    want NS-PER-MS * now + ;
 
+\ The ms until a MONO-NS deadline, rounded up so a wait for it reaches it, 0
+\ once it has passed; compared before subtracting, so no deadline wraps.
+: LEFT ( n -- ms )
+   {: deadline:n :}
+   deadline MEM-MAX-N = if FOREVER exit then
+   mono-ns {: now:n :}
+   deadline now <= if 0 >MS exit then
+   deadline now - 1- NS-PER-MS / 1+ >MS ;
+
 ;package

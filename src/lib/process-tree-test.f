@@ -511,7 +511,7 @@ FUNCTION: RAW-CLONE syscall ( n n n n n n -- n ) 1 VARIADIC ;FUNCTION
 : ZOMBIE-WAIT ( -- bool )
    ZOMBIE-MS >MS TIME:DEADLINE {: deadline:n :}
    begin ZOMBIE? 0= while
-      deadline PROCESS:LEFT-MS MS>N 0= if false exit then
+      deadline TIME:LEFT MS>N 0= if false exit then
       1 >MS TASK:SLEEP
    repeat
    true ;

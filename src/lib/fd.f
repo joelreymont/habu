@@ -166,18 +166,13 @@ TASK:+USER POLL-SLOT pollfd
 : WAIT-OUT ( fd n -- )
    {: f:fd deadline:n :}
    begin
-      deadline mono-ns - 0 max {: left:n :}
-      left TIME:NS-PER-MS / left TIME:NS-PER-MS mod 0<> if 1+ then
-      {: ms:n :}
       f POLLOUT >POLLFD POLL-SLOT !
-      POLL-SLOT BYTE-VIEW 1 ms OS-FILE:POLL {: rc:n :}
+      POLL-SLOT BYTE-VIEW 1
+      deadline TIME:LEFT MS>N OS-FILE:POLL {: rc:n :}
       rc 0 > if exit then
       rc 0 < rc EINTR# negate <> and if rc E-FS-IO RC-FAIL then
       deadline mono-ns <= if E-FS-TIMEOUT throw then
    again ;
-
-\ The whole ms since mono-ns time n.
-: MS-SINCE ( n -- n ) mono-ns swap - TIME:NS-PER-MS / ;
 
 public
 
@@ -186,14 +181,14 @@ public
 \ not shorten the wait.
 : READABLE-WITHIN ( fd n -- bool )
    {: f:fd ms:n :}
-   mono-ns {: start:n :}
+   ms >MS TIME:DEADLINE {: deadline:n :}
    begin
       f POLLIN >POLLFD POLL-SLOT !
       POLL-SLOT BYTE-VIEW 1
-      ms start MS-SINCE - 0 max OS-FILE:POLL {: rc:n :}
+      deadline TIME:LEFT MS>N OS-FILE:POLL {: rc:n :}
       rc 0 > if true exit then
       rc 0 < rc EINTR# negate <> and if rc E-FS-IO RC-FAIL then
-      start MS-SINCE ms >= if false exit then
+      deadline mono-ns <= if false exit then
    again ;
 
 \ One write to a descriptor the caller made non-blocking: the bytes it moved.

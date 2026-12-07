@@ -761,6 +761,31 @@ HB-TARGET-LINUX? 0= [if]
 : TEST-DEADLINE-PAST-CELL ( -- )
    PT-PAST-CELL-MS >MS TIME:DEADLINE MEM-MAX-N T= ;
 
+: PT-LEFT-NONE ( n -- ) TIME:LEFT MS>N 0 T= ;
+
+\ The least cell less the clock would wrap to a deadline far ahead.
+: TEST-LEFT-PASSED ( -- )
+   mono-ns 1- PT-LEFT-NONE
+   mono-ns PT-LEFT-NONE
+   0 PT-LEFT-NONE
+   MEM-MAX-N negate 1- PT-LEFT-NONE ;
+
+: TEST-LEFT-FOREVER ( -- )
+   MEM-MAX-N TIME:LEFT MS>N MEM-MAX-N T=
+   MEM-MAX-N 1- TIME:LEFT MS>N {: left:n :}
+   left 0 > left MEM-MAX-N < and TTRUE ;
+
+\ Read after LEFT, the clock is past any deadline LEFT answered 0 for.
+: PT-LEFT-AHEAD ( n -- )
+   mono-ns + {: deadline:n :}
+   deadline TIME:LEFT MS>N 0= mono-ns deadline < and TFALSE ;
+
+: TEST-LEFT-PART-MS ( -- )
+   1 PT-LEFT-AHEAD
+   TIME:NS-PER-MS 2 / PT-LEFT-AHEAD
+   TIME:NS-PER-MS 1- PT-LEFT-AHEAD
+   TIME:NS-PER-MS PT-LEFT-AHEAD ;
+
 \ Cut down to whole milliseconds, a wait for what is left of a 3 ms window
 \ wakes before its deadline in most rounds.
 : PT-LEFT-REACHED? ( -- bool )
@@ -1146,6 +1171,9 @@ create PT-SPAWN-ERR PT-SPAWN-ERR-CAP allot
    PT-PAST-CELL-MS TEST-WAIT-BOUNDED-FOREVER
    TEST-WAIT-BOUNDED-EDGE
    TEST-DEADLINE-PAST-CELL
+   TEST-LEFT-PASSED
+   TEST-LEFT-FOREVER
+   TEST-LEFT-PART-MS
    TEST-WAIT-REACHES-DEADLINE
    TEST-POLL-IN-PASSED
    TEST-POLL-IN-FOREVER

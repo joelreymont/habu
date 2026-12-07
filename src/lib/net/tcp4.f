@@ -375,21 +375,13 @@ HB-TARGET-WINDOWS? [if]
    MAX-TRANSFER min ;
 
 
-\ Milliseconds left before a mono-ns deadline, rounded up so a poll cannot end
-\ before it; 0 once it has passed.
-: LEFT-MS ( n -- n ) {: deadline:n :}
-   deadline mono-ns - {: left:n :}
-   left 0 <= if 0 exit then
-   left TIME:NS-PER-MS 1- + TIME:NS-PER-MS / ;
-
-
 \ Blocks until a send on the descriptor will not wait - there is room, or an
 \ error the send reports - which is `ready`, or the mono-ns deadline passes,
 \ `idle`. A signal restarts the wait with what is left of it, so none stretches
 \ it; any other rejection is `failed` with its errno.
 : ROOM-BY ( n n -- ready-result ) {: fd:n deadline:n :}
    begin
-      fd POLLOUT deadline LEFT-MS OS-SOCKET:POLL nip {: rc:n :}
+      fd POLLOUT deadline TIME:LEFT MS>N OS-SOCKET:POLL nip {: rc:n :}
       rc 0 > if TCP4-READY--RESULT:READY exit then
       rc 0= if TCP4-READY--RESULT:IDLE exit then
       rc negate FD:EINTR# <> if rc negate >ERRNO TCP4-READY--RESULT:FAILED exit then

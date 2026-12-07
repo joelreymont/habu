@@ -2372,14 +2372,6 @@ CAST: >FLAG ( ^n -- ^bool )
    ARMED @ 0 ?do i DISARM-SLOT loop
    0 ARMED !  0 WRITES !  false SETTLED ! ;
 
-1000000 constant NS-PER-MS
-
-\ The ms left before the mono-ns deadline, rounded up and at most
-\ MAX-POLL-MS, so a longer wait runs in passes; INFINITE for none.
-: LEFT-MS ( n -- n ) {: deadline :}
-   deadline MEM-MAX-N = if INFINITE exit then
-   deadline mono-ns - 0 max NS-PER-MS 1- + NS-PER-MS / MAX-POLL-MS min ;
-
 \ Waits up to ms for an armed read, write or process to end: 0 or the errno.
 : WAIT-ARMED ( n -- n ) {: ms :}
    SETTLED @ if 0 exit then
@@ -2393,7 +2385,7 @@ CAST: >FLAG ( ^n -- ^bool )
 : POLL-PASS ( ^u8 n n -- n bool ) {: fds:^ nfds deadline :}
    fds nfds ASSESS {: ready :}
    ready 0<> if ready true exit then
-   deadline LEFT-MS {: ms :}
+   deadline TIME:LEFT MS>N MAX-POLL-MS min {: ms :}
    ms 0= if 0 true exit then
    fds nfds ARM-ALL {: e :}
    e 0= if ms WAIT-ARMED else e then {: why :}

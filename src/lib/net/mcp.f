@@ -2532,16 +2532,6 @@ DYNAMIC-BUFFER ENTRY-GEN n          \ an open entry's generation, 0 for a free o
    buf BUF:LEN@ BUF:BLEN>N 1 > if 44 buf BUF:APPEND-BYTE then
    inner buf BUF+ ;
 
-\ What is left of a TOOLS limit taken at the MONO-NS reading, rounded down to
-\ whole ms; E-TRANSFER when none is, a limit of 0 or less at once. What is left
-\ of TIME:FOREVER is past any deadline a cell holds, so still no limit.
-: LEFT ( ms n -- ms )
-   {: limit:ms start:n :}
-   limit MS>N {: total:n :}
-   TIME:MONO-NS start - TIME:NS-PER-MS 1 - + TIME:NS-PER-MS / {: spent:n :}
-   total spent <= if E-TRANSFER throw then
-   total spent - >MS ;
-
 \ One page of tools/list from the cursor, its transfer within ms, the time its
 \ TOOLS has left: answers the next page's cursor and true, or an empty text and
 \ false after the last.
@@ -2644,13 +2634,13 @@ public
 \ past ms.
 : TOOLS ( client ms -- str )
    {: who:client limit:ms :}
-   TIME:MONO-NS {: start:n :}
+   limit TIME:DEADLINE {: deadline:n :}
    who LIVE {: idx:n :}
    idx REJECT-STOPPED
    idx LIST-BUF {: buf:^ :}
    buf BUF:CLEAR
    91 buf BUF:APPEND-BYTE
-   s" " begin idx swap limit start LEFT PAGE while repeat drop
+   s" " begin idx swap deadline TIME:LEFT PAGE while repeat drop
    93 buf BUF:APPEND-BYTE
    buf BUF$ ;
 

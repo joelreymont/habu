@@ -263,14 +263,6 @@ FUNCTION: CLOSE-CALL close ( n -- i32 ) ;FUNCTION
 \ When a single wait begins: the stall from now, within the exchange's total.
 : WAIT-END ( ^conn -- n ) dup STALL-END swap CONN-ENDS @ min ;
 
-\ Milliseconds left before a mono-ns deadline, rounded up so a poll cannot end
-\ before it, at most MAX-TIMEOUT; -1, no timeout, for none.
-: TIMEOUT-MS ( n -- n ) {: deadline:n :}
-   deadline NO-DEADLINE = if -1 exit then
-   deadline mono-ns - {: left:n :}
-   left 0 <= if 0 exit then
-   left TIME:NS-PER-MS 1- + TIME:NS-PER-MS / MAX-TIMEOUT min ;
-
 \ Before each poll and receive: an exchange's first may look at a passed
 \ total; a later one is false there, with the fault `timeout`.
 : MAY-WAIT? ( ^conn -- bool )
@@ -303,7 +295,8 @@ FUNCTION: CLOSE-CALL close ( n -- i32 ) ;FUNCTION
 : AWAIT-BY ( ^conn n n fault -- bool ) {: c events:n deadline:n why:fault :}
    c MAY-WAIT? 0= if false exit then
    begin
-      c events deadline TIMEOUT-MS POLL-ONCE {: rc:n :}
+      deadline TIME:LEFT MS>N MAX-TIMEOUT min {: ms:n :}
+      c events ms POLL-ONCE {: rc:n :}
       rc 0 > if c SOCKET-READY? exit then
       rc 0 <> rc negate EINTR <> and if c why rc negate FAIL false exit then
       deadline mono-ns <= if c TIMED-OUT false exit then

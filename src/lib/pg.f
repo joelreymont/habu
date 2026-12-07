@@ -1446,22 +1446,7 @@ CALLBACK: NOTICE ( ^u8 ^u8 -- ) ;CALLBACK
    BOUND@ >MS TIME:DEADLINE ;
 
 
-\ The milliseconds left before a deadline, rounded up so a poll cannot end
-\ before it; 0 once it has passed, so a wait polls once.
-: LEFT-MS ( n -- n )
-   {: deadline:n :}
-   deadline mono-ns - {: left:n :}
-   left 0 <= if 0 exit then
-   left TIME:NS-PER-MS 1- + TIME:NS-PER-MS / ;
-
-
-: PASSED? ( n -- bool )   LEFT-MS 0= ;
-
-
-: REMAINING ( n -- ms )
-   {: deadline:n :}
-   deadline NO-DEADLINE = if TIME:FOREVER exit then
-   deadline LEFT-MS >MS ;
+: PASSED? ( n -- bool ) mono-ns <= ;
 
 
 \ The flag says the operation has waited before: only its first wait may look
@@ -1469,7 +1454,7 @@ CALLBACK: NOTICE ( ^u8 ^u8 -- ) ;CALLBACK
 : WAIT-EVENT ( fd n n bool -- fd n n bool )
    {: socket:fd events:n deadline:n waited:bool :}
    waited deadline PASSED? and if E-DEADLINE throw then
-   socket events deadline REMAINING AIO:WAIT-READY
+   socket events deadline TIME:LEFT AIO:WAIT-READY
    MATCH AIO:readiness
       ready OF drop ENDOF
       timed-out OF deadline NO-DEADLINE = if E-EXEC else E-DEADLINE then throw ENDOF
@@ -1567,10 +1552,11 @@ CALLBACK: NOTICE ( ^u8 ^u8 -- ) ;CALLBACK
 
 
 \ No protocol state is in flight, so a failed wait leaves the connection open.
-: READABLE-WITHIN ( n n -- bool ) {: slot:n limit:n :}
+: READABLE-WITHIN ( n ms -- bool )
+   {: slot:n limit:ms :}
    slot CONN-PG@ LIB-SOCKET {: socket:n :}
    socket 0 < if slot IDLE-LOST? drop E-LOST throw then
-   socket >FD AIO:READABLE limit >MS AIO:WAIT-READY
+   socket >FD AIO:READABLE limit AIO:WAIT-READY
    MATCH AIO:readiness
       ready OF drop true ENDOF
       timed-out OF false ENDOF
@@ -1583,10 +1569,10 @@ CALLBACK: NOTICE ( ^u8 ^u8 -- ) ;CALLBACK
 : NOTIFY-WAIT ( n n [ str str -- ] -- bool )
    {: slot:n deadline:n act :}
    begin
-      slot deadline LEFT-MS READABLE-WITHIN if
+      slot deadline TIME:LEFT READABLE-WITHIN if
          slot act TAKE-NOTIFIES if true exit then
       then
-      deadline LEFT-MS 0=
+      deadline PASSED?
    until false ;
 
 
@@ -2052,7 +2038,7 @@ public
 : ENDED? ( connection -- bool )
    OP-SLOT {: slot:n :}
    slot IDLE-CHECK
-   begin slot 0 READABLE-WITHIN while
+   begin slot 0 >MS READABLE-WITHIN while
       slot IDLE-LOST? if true exit then
    repeat
    false ;

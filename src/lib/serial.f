@@ -187,12 +187,6 @@ FUNCTION: CLOSE-CALL close ( n -- i32 ) ;FUNCTION
    else handle SAVED SET-RAW drop SERIAL-OPEN--RESULT:UNSUPPORTED then ;
 
 
-: REMAINING ( ns -- ms )
-   NS>N dup MEM-MAX-N = if drop TIME:FOREVER exit then
-   mono-ns - dup 0 <= if drop 0 >MS exit then
-   TIME:NS-PER-MS 1 - + TIME:NS-PER-MS / >MS ;
-
-
 : RETRY? ( errno -- bool )
    ERRNO>N dup 4 = swap
    HB-TARGET-LINUX? if 11 else 35 then = or ;
@@ -202,7 +196,8 @@ FUNCTION: CLOSE-CALL close ( n -- i32 ) ;FUNCTION
 \ for the time this operation has left, then one AWAIT: the deadline is the
 \ poll's own, so a signal cannot cut the wait short.
 : AWAIT ( handle n ns -- n ) {: handle:handle events:n deadline:ns :}
-   handle HANDLE>N >FD events deadline REMAINING AIO:WAIT-READY
+   handle HANDLE>N >FD events
+   deadline NS>N TIME:LEFT AIO:WAIT-READY
    MATCH AIO:readiness
       ready OF ENDOF
       timed-out OF 0 ENDOF
@@ -255,7 +250,7 @@ public
       0= if SERIAL-IO--RESULT:CLOSED exit then
       LAST-ERROR dup RETRY? 0= if SERIAL-IO--RESULT:FAILED exit then drop
       events $18 and 0 <> if SERIAL-IO--RESULT:CLOSED exit then
-      deadline REMAINING MS>N 0= if SERIAL-IO--RESULT:TIMEOUT exit then
+      deadline NS>N TIME:LEFT MS>N 0= if SERIAL-IO--RESULT:TIMEOUT exit then
    again ;
 
 
@@ -274,7 +269,7 @@ public
       0= if SERIAL-IO--RESULT:CLOSED exit then
       LAST-ERROR dup RETRY? 0= if SERIAL-IO--RESULT:FAILED exit then drop
       events $18 and 0 <> if SERIAL-IO--RESULT:CLOSED exit then
-      deadline REMAINING MS>N 0= if SERIAL-IO--RESULT:TIMEOUT exit then
+      deadline NS>N TIME:LEFT MS>N 0= if SERIAL-IO--RESULT:TIMEOUT exit then
    again ;
 
 

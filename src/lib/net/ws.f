@@ -1081,16 +1081,6 @@ LOCK TASK:FACILITY-INIT
    AIO:READABLE ;
 
 
-\ What is left until the deadline, as the timer takes it: a part of a
-\ millisecond counts as a whole one, so a timer that fires has outlasted it.
-: REMAINING ( n -- ms ) {: deadline:n :}
-   deadline mono-ns - {: left:n :}
-   left 0 <= if 0 >MS exit then
-   left TIME:NS-PER-MS /mod {: part:n whole:n :}
-   part 0 > if whole 1+ >MS exit then
-   whole >MS ;
-
-
 \ A socket's poll carries no deadline, so it costs one AIO record: the task's
 \ one timer bounds it (BOUND).
 : ARM ( n n -- ) {: idx:n mask:n :}
@@ -1101,7 +1091,7 @@ LOCK TASK:FACILITY-INIT
 
 
 : TIMER-ARM ( n -- ) {: due:n :}
-   due REMAINING AIO:TIMEOUT {: t:AIO:ticket :}
+   due TIME:LEFT AIO:TIMEOUT {: t:AIO:ticket :}
    t TIMER-WAIT WAITERS AIO:GROUP+
    t TIMER !
    due TIMER-DUE ! ;

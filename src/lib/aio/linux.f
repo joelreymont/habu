@@ -84,8 +84,7 @@ EV-MAX 16 * TASK:+USERS EVENTS u8
 \ Nothing to free: the layer holds only TASK:+USERS slots.
 : Q-RELEASE ( -- ) ;
 
-\ Waits up to ms, -1 for no bound, and answers the events taken. A signal
-\ answers none.
+\ Waits up to ms and answers the events taken. A signal answers none.
 : Q-WAIT ( n -- n ) {: ms:n :}
    TASK:QUEUE 0 EVENTS EV-MAX ms EPOLL-WAIT-CALL {: n:n :}
    n 0 >= if n exit then

@@ -724,14 +724,8 @@ TASK:+USER PASSES n
       drop
    repeat ;
 
-\ The ms the kernel wait may take from now until end, both mono-ns: -1 for
-\ END-NEVER, 0 once end has passed, else rounded up, at most $7FFFFFFF.
-: WAIT-MS ( n n -- n )
-   {: end:n now:n :}
-   end END-NEVER = if -1 exit then
-   end now - {: left:n :}
-   left 0 <= if 0 exit then
-   left TIME:NS-PER-MS 1 - + TIME:NS-PER-MS / $7FFFFFFF min ;
+\ Q-WAIT takes a C int of ms: a wait cut there goes round for the rest.
+$7FFFFFFF constant MAX-WAIT-MS
 
 \ POLLERR and POLLHUP. epoll polls the open file, never the number, so it
 \ answers no POLLNVAL.
@@ -826,7 +820,7 @@ $18 constant EV-FAULT
    TASK:QUEUE drop fence
    0 TASK:HALT-UNWIND
    mono-ns {: start:n :}
-   SLEEP-END start WAIT-MS {: ms:n :}
+   SLEEP-END TIME:LEFT MS>N MAX-WAIT-MS min {: ms:n :}
    PASSES @ 1 + PASSES !
    ms Q-WAIT {: count:n :}
    mono-ns {: end:n :}

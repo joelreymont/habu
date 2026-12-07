@@ -339,15 +339,6 @@ public
 : PFD-REVENTS ( idx -- n )
    PFD-SLOT @ FD:REVENTS ;
 
-\ Rounds up, so a wait for what is left never ends before the deadline; it
-\ adds nothing to the nanoseconds left, so no deadline overflows it.
-: LEFT-MS ( n -- ms ) {: deadline :}
-   deadline mono-ns - dup 0 <= if
-      drop 0 >MS
-   else
-      1- TIME:NS-PER-MS / 1+ >MS
-   then ;
-
 private
 \ This file's one call of OS-FILE:POLL: slots 0..n-1.
 : PFD-POLL ( n n -- n )
@@ -359,7 +350,7 @@ public
 \ the poll runs again for what is left, so no signal storm outlasts the deadline.
 : POLL-RESTART ( n n -- n ) {: nfds deadline :}
    begin
-      nfds deadline LEFT-MS MS>N PFD-POLL {: rc :}
+      nfds deadline TIME:LEFT MS>N PFD-POLL {: rc :}
       rc FD:EINTR# negate <> if rc exit then
       deadline mono-ns <= if 0 exit then
    again ;
@@ -413,7 +404,7 @@ public
    pid PID>N PID-MAX > if E-PROC-WAIT throw then
    timeout TIME:DEADLINE {: deadline:n :}
    begin pid WAIT-PROBE 0= while
-      deadline LEFT-MS MS>N 0= if PROCESS-ENDING:TIMEOUT exit then
+      deadline TIME:LEFT MS>N 0= if PROCESS-ENDING:TIMEOUT exit then
       1 >MS TASK:SLEEP
    repeat
    BOUNDED-STATUS @ >STATUS STATUS>ENDING ;
@@ -631,7 +622,7 @@ public
 : CAPTURE-DEADLINE! ( ms -- ) {: timeout :}
    timeout TIME:DEADLINE DEADLINE ! ;
 
-: REMAINING-MS ( -- ms ) DEADLINE @ LEFT-MS ;
+: REMAINING-MS ( -- ms ) DEADLINE @ TIME:LEFT ;
 
 private
 \ Each capture poll and reap turn runs STOP when STOP-FD is readable,

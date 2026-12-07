@@ -105,7 +105,7 @@ public
       got 0 < if
          FFI:ERRNO {: cause:n :}
          cause FD:EAGAIN# <> cause FD:EINTR# <> and if cause negate exit then
-         deadline PROCESS:LEFT-MS MS>N SLICE-MS min {: left:n :}
+         deadline TIME:LEFT MS>N SLICE-MS min {: left:n :}
          left 0= if 0 exit then
          rd FD:POLLIN PROCESS:PFD!
          1 left >MS TIME:DEADLINE PROCESS:POLL-RESTART {: rc:n :}

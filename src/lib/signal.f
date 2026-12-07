@@ -351,7 +351,7 @@ public
    NEED-READY
    window TIME:DEADLINE {: deadline :}
    begin
-      deadline PROCESS:LEFT-MS
+      deadline TIME:LEFT
       READABLE-WITHIN? 0= if SIGNAL-SIGNAL--RESULT:TIMEOUT exit then
       SIGNO@ dup SIGNO-REJECTED <> if SIGNAL-SIGNAL--RESULT:SIGNAL exit then
       drop

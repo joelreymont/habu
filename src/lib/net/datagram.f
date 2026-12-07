@@ -111,14 +111,6 @@ HB-TARGET-LINUX? 0= [if]
    ERRNO>N dup FD:EINTR# = swap FD:EAGAIN# = or ;
 
 
-\ What a RECEIVE given timeout ms and started at start ns may still wait, 0
-\ once it has passed, as a negative one has.
-: LEFT ( ms n -- ms ) {: timeout:ms start:n :}
-   timeout MS>N 0 < if 0 >MS exit then
-   timeout MS>N mono-ns start - TIME:NS-PER-MS / -
-   dup 0 < if drop 0 then >MS ;
-
-
 : WAIT-READABLE ( n ms -- AIO:readiness ) {: fd:n left:ms :}
    fd >FD AIO:READABLE left AIO:WAIT-READY ;
 
@@ -187,13 +179,14 @@ public
 : RECEIVE ( n ^VEC:vector<u8> NUM:byte-len ms ^u8 ^u8 -- receive-result )
    {: fd:n v:^ most:NUM:byte-len timeout:ms from from-len :}
    fd PREPARE 0 < if LAST-ERROR DATAGRAM-RECEIVE--RESULT:FAILED exit then
-   mono-ns {: start:n :}
+   timeout TIME:DEADLINE {: deadline:n :}
    begin
       fd v most BLEN>N from from-len TRY {: got:n error:errno :}
       got 0 >= if got most RECEIVED exit then
       error dup RETRY? 0= if DATAGRAM-RECEIVE--RESULT:FAILED exit then drop
-      timeout start LEFT dup MS>N 0= if drop DATAGRAM-RECEIVE--RESULT:TIMEOUT exit then
-      fd swap WAIT-READABLE
+      deadline TIME:LEFT {: left:ms :}
+      left MS>N 0= if DATAGRAM-RECEIVE--RESULT:TIMEOUT exit then
+      fd left WAIT-READABLE
       MATCH AIO:readiness
          ready OF drop ENDOF
          timed-out OF DATAGRAM-RECEIVE--RESULT:TIMEOUT exit ENDOF

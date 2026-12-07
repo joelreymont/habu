@@ -6483,9 +6483,9 @@ FSM:DEFINE RESEND-MACHINE ( ^call ) resend-step sent-event
    {: c :}
    c RESTING? 0= if exit then
    c STOP-ASKED? if exit then
-   c RECEIPT RECEIPT-DUE @ TIME:MONO-NS - {: left:n :}
-   left 0 <= if exit then
-   left TIME:NS-PER-MS 1- + TIME:NS-PER-MS / >MS TASK:WAIT-MS drop ;
+   c RECEIPT RECEIPT-DUE @ TIME:LEFT {: left:ms :}
+   left MS>N 0= if exit then
+   left TASK:WAIT-MS drop ;
 
 CAST: N>TASK ( n -- ^n )
 
