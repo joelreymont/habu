@@ -224,11 +224,9 @@ CAST: REG-XT ( n -- [ str str -- ] )
 CAST: TRUST-XT ( n -- [ str str -- bool ] )
 
 
-\ The raw registrar's field entry: a created word or constant takes its text
-\ through FIND-FACTS!, or 0 when none says its effect.
-: RAW-DECLARED ( str str -- )
-   {: ns:str ss:str :}
-   ns ss RAW-REG @ REG-XT execute
+\ A created word or constant takes its facts text through FIND-FACTS!, or 0 when
+\ none says its effect.
+: CREATED-FACTS ( -- )
    CHECKER-VERIFY-WINDOW @ VERIFY-WINDOW-NONE <> CHK-CAND @ 0 <> or if exit then
    data-base LASTC-CELL + 0 ptr-field @ {: rec:^ :}
    rec NULL-PTR = if exit then
@@ -238,6 +236,12 @@ CAST: TRUST-XT ( n -- [ str str -- bool ] )
       REJECTION:TEXT REJECTION:TEXT-LEN @ >str
    else NULL-PTR 0 >str then
    ix FIND-FACTS! ;
+
+\ The raw registrar's field entry.
+: RAW-DECLARED ( str str -- )
+   {: ns:str ss:str :}
+   ns ss RAW-REG @ REG-XT execute
+   CREATED-FACTS ;
 
 
 \ The pending record's facts once a registrar recorded the live window for this

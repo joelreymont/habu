@@ -79,7 +79,7 @@ private
 2 constant STDERR
 
 : DATA-REG ( -- r64 ) ENGINE-GPR:X64-RBASE >R64 ;
-: SHARED-DATA, ( r64 -- ) FIXED-LAYOUT:DATA-VA VA>N IMM64, ;
+: SHARED-DATA, ( r64 -- ) FIXED-LAYOUT:DATA-VA IMM64, ;
 
 : CELL@, ( r64 n -- )
    {: r:r64 off:n :}

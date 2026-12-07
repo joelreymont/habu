@@ -1341,7 +1341,7 @@ private
    LBL {: owned:label :}
    s" (LEXITHOOK)" LEXITHOOK LABEL@ LABEL>N end LABEL>N ENGINE-PRIMS:HELPER-REGISTER
    LEXITHOOK LABEL@ LBL,
-   11 DATA-VA VA>N LIT64,
+   11 DATA-VA LIT64,
    12 EXIT-OWNER-CELL MOVZ,  12 11 12 ADD,
    9 0 MOVZ,  9 XREG-RBASE 12 CASAL,
    9 owned CBZ,  9 XREG-RBASE CMP,  C-EQ owned BCOND,
@@ -1458,9 +1458,9 @@ package ENGINE-EMIT
 public
 : EM-MMAP-DATA-REGION ( -- )
    LBL {: dvok :}
-   0 DATA-VA VA>N LIT64,  1 DATA-SIZE LIT64,  2 3 MOVZ,  3 MAP-DATA-RESERVE LIT64,  4 0 MOVN,  5 0 MOVZ,
+   0 DATA-VA LIT64,  1 DATA-SIZE LIT64,  2 3 MOVZ,  3 MAP-DATA-RESERVE LIT64,  4 0 MOVN,  5 0 MOVZ,
    NR-MMAP SYS,
-   5 DATA-VA VA>N LIT64,  0 5 CMP,
+   5 DATA-VA LIT64,  0 5 CMP,
    C-EQ dvok BCOND,
       3 DATA-SIZE LIT64,
       s" hb: mapping the fixed data region failed; raise the address-space limit (ulimit -v) above its size in bytes:"
@@ -1476,7 +1476,7 @@ public
 : MARK-SAVE ( -- )
    SP SP 192 SUBI,
    18 0 ?do i SP i cells STR, loop
-   16 DATA-VA VA>N LIT64,  16 SP 184 STR, ;
+   16 DATA-VA LIT64,  16 SP 184 STR, ;
 
 : MARK-RESTORE ( -- )
    18 0 ?do i SP i cells LDR, loop

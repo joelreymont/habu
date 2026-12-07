@@ -1,8 +1,8 @@
 \ raw-cell-pointer-rejections.f - rejected programs for "a raw storage cell never
 \ holds an address". Every mention of a raw storage word (variable, create,
-\ constant, here) re-freshens its published `-- ^a`, so an `n` stored through
-\ one mention would come back from the next as an address `@`, `c@`, `!` or
-\ `0 ptr-field` accepts.
+\ here) re-freshens its published `-- ^a`, so an `n` stored through one mention
+\ would come back from the next as an address `@`, `c@`, `!` or `0 ptr-field`
+\ accepts.
 require src/lib/test/assert.f
 require src/lib/string.f
 require src/lib/task.f
@@ -100,13 +100,12 @@ private
    NAMED
    DISARM ;
 
-\ A constant needs no store at all: its own published value is the laundered
-\ one, so this is the shortest form of the forgery.
+\ A number constant is typed `n`, so `@` rejects it as it does a literal.
 : CASE-CONSTANT ( -- )
    s" a constant's value is not an address either, with no store in sight" T-LABEL
    ARM
    [: s" : RCP-KPEEK ( -- n ) RCP-K @ ;" evaluate-closed ;] 70 TTHROWSQ
-   NAMED
+   S\" \"code\":\"E-MISMATCH\"" HAS?
    DISARM ;
 
 : CASE-HERE ( -- )

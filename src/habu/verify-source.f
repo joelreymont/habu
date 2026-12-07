@@ -2259,12 +2259,9 @@ ENGINE-TARGET-INIT
    {: name:str eff:str at:n class:n :}
    TOP-CUR-A @ TOP-CUR-U @ >str name eff at at name STR:LEN + class DEFINED ;
 
-\ The effect of NAME's retained newest record, or empty when there is none or
-\ TEXT cannot say it; it lies past TEXT-LEN, where the next TEXT write lands.
-: MADE-EFFECT ( str -- str )
-   RETAINED-SYM {: sym:n :}
-   sym 0= IF s" " EXIT THEN
-   sym USIG-NEWEST {: rec1:n :}
+\ The effect record rec1, an offset + 1, holds, or empty when that is 0 or TEXT
+\ cannot say it; it lies past TEXT-LEN, where the next TEXT write lands.
+: RECORD-EFFECT ( n -- str ) {: rec1:n :}
    rec1 0= IF s" " EXIT THEN
    REJECTION:TEXT-LEN @ RQM @ REJECTION:DEST @ {: base:n qm:n dst:n :}
    rec1 1 - REND-RECORD-EFFECT {: e:str :}
@@ -2272,6 +2269,11 @@ ENGINE-TARGET-INIT
    base REJECTION:TEXT-LEN !  qm RQM !  dst REJECTION:DEST !
    unsaid 0<> IF s" " EXIT THEN
    e STR:DATA base +  e STR:LEN base - >str ;
+
+: MADE-EFFECT ( str -- str )
+   RETAINED-SYM {: sym:n :}
+   sym 0= IF s" " EXIT THEN
+   sym USIG-NEWEST RECORD-EFFECT ;
 
 \ DEFINED-HERE for a word a definer made, with the effect its record carries.
 : DEFINED-MADE ( str n n -- )
@@ -2314,6 +2316,7 @@ EXPORT CHECKER-OVERLAY:LANDS-REC
 EXPORT CHECKER-OVERLAY:VALUE
 EXPORT CHECKER-OVERLAY:VALUE!
 EXPORT CHECKER-OVERLAY:UNSTATED!
+EXPORT CHECKER-OVERLAY:UNSTATED?
 
 \ The value a token gives and true: an integer literal or the value of the
 \ constant it names; false for anything else.
@@ -2322,13 +2325,27 @@ EXPORT CHECKER-OVERLAY:UNSTATED!
    ok IF v flt 0= EXIT THEN
    s scope-find drop drop drop VALUE ;
 
+\ Whether a token names a `constant`.
+: CONSTANT? ( str -- bool )
+   scope-find drop drop drop {: rec:^ :}
+   rec VALUE nip  rec UNSTATED? or ;
+
+\ A `constant`'s effect from the token before it: a literal's type, the named
+\ constant's (built in or raw, so its text reads back in any scope), else `-- a`.
+: VALUE-EFFECT ( str -- str ) {: s:str :}
+   s num-parse {: v:n flt:bool ok:bool :}
+   ok IF flt IF s" -- r" ELSE s" -- n" THEN EXIT THEN
+   s CONSTANT? IF s TOP-BINDING drop nip RECORD-EFFECT ELSE s" " THEN
+   dup STR:LEN 0= IF drop s" -- a" THEN ;
+
 \ A `constant`'s value is stated when the token before it gives one and no
 \ skipped string literal or open stretch can have pushed another.
 : RECORD-CONSTANT ( -- )
    STR-LAST-KIND @ 0=  TOP-DEFER @ 0= and  TOP-PREV-U @ 0<> and {: plain:bool :}
-   plain IF TOP-PREV-A @ TOP-PREV-U @ >str STATED-VALUE ELSE 0 false THEN
-   {: v:n stated:bool :}
-   s" -- a" DEF-CONSTANT RAW-TRUST-NAME {: name:str kept:bool :}
+   TOP-PREV-A @ TOP-PREV-U @ >str {: prev:str :}
+   plain IF prev STATED-VALUE ELSE 0 false THEN {: v:n stated:bool :}
+   plain IF prev VALUE-EFFECT ELSE s" -- a" THEN
+   DEF-CONSTANT RAW-TRUST-NAME {: name:str kept:bool :}
    kept 0= IF EXIT THEN
    name LANDS-REC {: rec:^ :}
    stated IF rec v VALUE! EXIT THEN
@@ -3422,12 +3439,20 @@ private
    ts CHECKER-CERT-DUP? 0= IF false EXIT THEN
    ts ts DUPLICATE-AT!  true ;
 
-\ Whether the export a u, written from byte at, is recorded: its source
-\ resolves before its tail is judged a duplicate, as the load judges them.
+\ An export of the constant at FROM is that constant, under a record of its own.
+: EXPORT-VALUE ( ^n str -- ) {: from:^ tail:str :}
+   from VALUE {: v:n known:bool :}
+   known IF tail LANDS-REC v VALUE! EXIT THEN
+   from UNSTATED? IF tail LANDS-REC UNSTATED! THEN ;
+
+\ Whether the export s, written from byte at, is recorded. Its source resolves
+\ before its tail is judged, as in the load, and before its record can hide it.
 : EXPORT-CHECKED? ( str n -- bool ) {: s:str at:n :}
    s CHECKER-EXPORT-SOURCE {: src:n priv:^ :}
    s STR:LEN at EXPORT-DUPLICATE? IF false EXIT THEN
-   s src priv RES-FALSE CHECKER-EXPORT-RECORD  true ;
+   priv NULL-PTR = IF s scope-find drop drop drop ELSE priv THEN {: from:^ :}
+   s src priv RES-FALSE CHECKER-EXPORT-RECORD
+   from s EXPORT-TAIL$ EXPORT-VALUE  true ;
 
 \ Rejects an `EXPORT` with no package open, as `--load` does, unless rendered
 \ text the run alone reads may have opened one; then the check defers.

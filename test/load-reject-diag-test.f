@@ -1020,6 +1020,64 @@ undefine include
    BODY$ s" : LRD-KC ( n -- ) constant ;" FS:WRITE-ALL
    BODY$ RUN  s" :1:19" ASSERT-CONSTANT-KEYWORD ;
 
+\ The record the constant's value gets in its place.
+: ASSERT-TAKES ( str str -- ) {: type:str held:str :}
+   SB-RESET  s" error[E-MISMATCH]: `LRD-CT` takes " SB-APPEND  type SB-APPEND
+   s" ; the stack holds " SB-APPEND  held SB-APPEND
+   SB$ s" :7:23" BODY-REJECT-AT ;
+
+\ LRD-KQ is open in its public section, with LRD-KP's constant LRD-X exported.
+: EXPORT-CONSTANT+ ( str -- ) {: value:str :}
+   s" package LRD-KP public " SB-APPEND  value SB-APPEND
+   S\"  constant LRD-X ;package\npackage LRD-KQ public EXPORT LRD-KP:LRD-X " SB-APPEND ;
+
+: CONSTANT-BODY! ( str str -- ) {: type:str name:str :}
+   SB-RESET  s" : LRD-CT ( " SB-APPEND  type SB-APPEND
+   S\"  -- ) drop ;\n5 constant LRD-K\nLRD-K constant LRD-A\n5 >MS constant LRD-M\n" SB-APPEND
+   s" 5" EXPORT-CONSTANT+
+   S\" global LRD-X constant LRD-E ;package\n" SB-APPEND
+   s" : LRD-CU ( -- ) " SB-APPEND  name SB-APPEND  S\"  LRD-CT ;\n" SB-APPEND
+   BODY$ SB$ FS:WRITE-ALL ;
+
+: ASSERT-CONSTANT-TYPE ( str str -- ) {: type:str name:str :}
+   type name CONSTANT-BODY!
+   BODY$ RUN  type s" n" ASSERT-TAKES
+   BODY$ CHECK-ALL-VERIFY-RUN  type s" n" ASSERT-TAKES ;
+
+\ A number constant and an alias of it are numbers where a role, a flag or a
+\ pointer is taken, to the load and to the check.
+: TEST-CONSTANT-TYPE ( -- )
+   s" a number constant is no role, flag or pointer" T-LABEL
+   s" ms" s" LRD-K" ASSERT-CONSTANT-TYPE
+   s" bool" s" LRD-K" ASSERT-CONSTANT-TYPE
+   s" ^u8" s" LRD-K" ASSERT-CONSTANT-TYPE
+   s" an alias of a number constant is no role, flag or pointer" T-LABEL
+   s" ms" s" LRD-A" ASSERT-CONSTANT-TYPE
+   s" bool" s" LRD-A" ASSERT-CONSTANT-TYPE
+   s" ^u8" s" LRD-A" ASSERT-CONSTANT-TYPE
+   s" an alias of an exported number constant is no role" T-LABEL
+   s" ms" s" LRD-E" ASSERT-CONSTANT-TYPE
+   s" a constant of a role is that role" T-LABEL
+   s" n" s" LRD-M" CONSTANT-BODY!
+   BODY$ RUN  s" n" s" ms" ASSERT-TAKES ;
+
+: EXPORT-COUNT-BODY! ( str -- ) {: value:str :}
+   SB-RESET  S\" : LRD-XB ( -- n ) 16 ;\n" SB-APPEND
+   value EXPORT-CONSTANT+
+   S\" STRUCTURE lrd-kb BUFFER bytes LRD-X ;STRUCTURE ;package\n" SB-APPEND
+   BODY$ SB$ FS:WRITE-ALL ;
+
+: TEST-EXPORT-COUNT ( -- )
+   s" an exported constant is a BUFFER's count" T-LABEL
+   s" 16" EXPORT-COUNT-BODY!
+   BODY$ RUN ASSERT-OK
+   BODY$ CHECK-ALL-VERIFY-RUN ASSERT-OK
+   s" an exported constant the run computes leaves a BUFFER's count to the run" T-LABEL
+   s" LRD-XB" EXPORT-COUNT-BODY!
+   BODY$ CHECK-ALL-VERIFY-RUN
+   ERR$ s" error[" STR:CONTAINS? TFALSE
+   ERR$ s" W-CHECK-DEFERRED" STR:CONTAINS? TTRUE ;
+
 : TEST-REQUIRE-CHAIN ( -- )
    s" require-chain reject names the undefined word" T-LABEL
    OUTER$ RUN
@@ -1741,6 +1799,8 @@ variable LONG-U
    TEST-KEYWORD-TICK
    TEST-LOCALS-END
    TEST-KEYWORD-CONSTANT
+   TEST-CONSTANT-TYPE
+   TEST-EXPORT-COUNT
    TEST-SEALED-PACKAGE
    TEST-SEALED-DEFINE
    TEST-SEALED-DUPLICATE

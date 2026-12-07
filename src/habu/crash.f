@@ -356,7 +356,7 @@ public
 : FAULT-OPEN, ( str str -- FAULT-RECORD:record )
    FAULT-OPEN
    SP SP FAULT-FRAME SUBI,  14 SP 0 ADDI,
-   17 DATA-VA VA>N REJECTION-JSON-CELL + LIT64,  17 17 0 LDR,
+   17 DATA-VA REJECTION-JSON-CELL + LIT64,  17 17 0 LDR,
    PIECE, ;
 
 \ Note `in`: the word whose code holds the address in x3, read from the x6
@@ -492,7 +492,7 @@ private
 \ address DATA-VA + DBASE-CELL and never from the saved x26: in foreign code
 \ x26 is anything, and a forged base would pass a pc in C as Habu code.
 : C-CRASH-REGION>R10 ( -- )
-   10 DATA-VA VA>N DBASE-CELL + LIT64,  10 10 0 LDR, ;
+   10 DATA-VA DBASE-CELL + LIT64,  10 10 0 LDR, ;
 
 : C-CRASH-PC-WORD ( n -- )
    CR-OFF !
@@ -859,7 +859,7 @@ public
 
 \ x(reg) = the absolute address of the main DATA's word at offset off.
 : ABI-WORD, ( n n -- ) {: reg:n off:n :}
-   reg DATA-VA VA>N off + A64ICODE:LIT64, ;
+   reg DATA-VA off + A64ICODE:LIT64, ;
 
 \ LSIGH: the async-signal-safe stub a program installs through sigaction to get
 \ a signal on a file descriptor. No Forth word is async-signal-safe, so this is

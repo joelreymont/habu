@@ -32,6 +32,14 @@ package CHECK
    depth {: live:n :}
    kw name live CHECKER-TOP-TAKE ;
 
+\ Once the constant s has taken the cell TOP-TAKE judged, declares it with that
+\ cell's type.
+: TOP-CONSTANT ( str -- )
+   {: s:str :}
+   depth 1 + {: live:n :}
+   s live CHECKER-CONSTANT
+   CREATED-FACTS ;
+
 \ Judges the engine `drop`, `@` or `!` as a body's (a linear item rejected,
 \ rc 70) and steps the row.
 : TOP-MOVE ( -- n n )

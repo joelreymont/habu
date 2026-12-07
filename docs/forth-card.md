@@ -528,9 +528,11 @@ learned by rejection**.
 
 ## 5 A cell that holds an address is declared
 
-`variable`, `create`, `constant`, `here` and every `create … does>` definer
-publish raw storage: scalars, roles and atoms only. A pointer in either
-direction, an execution token, and `ptr-field` over such a base, is rejected.
+`variable`, `create`, `here` and every `create … does>` definer publish raw
+storage, and a `constant` takes what it holds: scalars, roles and atoms only. A
+pointer in either direction, an execution token, and `ptr-field` over such a
+base, is rejected. A constant has its value's type: `5 constant N` is `( -- n )`
+and `5 >MS constant WAIT-MS` is `( -- ms )`.
 
 ```forth
 variable V                    \ E-RAW-CELL-PTR at the fetch,

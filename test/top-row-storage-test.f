@@ -459,8 +459,8 @@ private
 : CASE-CONSTANT-ADMITTED ( -- )
    s" bool and role operands to constant are admitted and kept" T-LABEL
    [: s" true constant TS-KB  5 >LEN constant TS-KL" evaluate-closed ;] 0 TTHROWSQ
-   s" TS-KB" TEST-EVAL:N -1 T=
-   s" TS-KL" TEST-EVAL:N 5 T= ;
+   s" TS-KB" TEST-EVAL:FLAG TTRUE
+   s" TS-KL LEN>N" TEST-EVAL:N 5 T= ;
 
 : CASE-DECLARED ( -- )
    s" a PTR-VARIABLE takes a pointer and a TYPED-VARIABLE [ -- ] an xt" T-LABEL

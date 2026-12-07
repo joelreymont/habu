@@ -95,7 +95,7 @@ variable TEXT0                       \ the stream's byte 0, which OPEN, binds
    R8 RSI ASM-SINK ENC-CMP-RR C-AE done JCC,
    RDI R8 MEM-AT ASM-SINK ENC-MOV-RM
    RCX R8 8 MEM-OFF ASM-SINK ENC-MOV-RM
-   RAX FIXED-LAYOUT:DATA-VA VA>N IMM64,
+   RAX FIXED-LAYOUT:DATA-VA IMM64,
    RDI RAX ASM-SINK ENC-ADD-RR
    R8 16 >IMM8 ASM-SINK ENC-ADD-RI8
    each LBL,
@@ -114,7 +114,7 @@ variable TEXT0                       \ the stream's byte 0, which OPEN, binds
 \ The absolute address of the main DATA's word at offset off. DATA is placed at
 \ DATA-VA and DATA-REGION, rejects a boot the OS placed elsewhere, so this one
 \ address names the same word for the life of the process, whatever task runs.
-: ABI-WORD-VA ( n -- n ) FIXED-LAYOUT:DATA-VA VA>N + ;
+: ABI-WORD-VA ( n -- n ) FIXED-LAYOUT:DATA-VA + ;
 
 : FD-WORD-VA ( -- n ) SIGNAL-ABI:FD-CELL ABI-WORD-VA ;
 

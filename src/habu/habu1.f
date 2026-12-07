@@ -2287,7 +2287,7 @@ $58 constant CBT-LR                     \ C's x30
    8 0 do i SP CBT-FLOATS i cells + ENC-STRD EMITW loop
    10 SP CBT-BYTES ADDI,  10 SP CBT-STACK STR,
    9 SP CBT-SLOT STR,
-   10 DATA-VA VA>N LIT64,                              \ x10 = the main region
+   10 DATA-VA LIT64,                              \ x10 = the main region
    11 CB-BINDINGS MOVZ,  11 10 11 ADD,  11 11 LDAR,
    11 no-table CBZ,
    12 CB-BINDING-BYTES MOVZ,  12 9 12 MUL,  11 11 12 ADD,  \ x11 = the slot
@@ -2380,7 +2380,7 @@ $58 constant CBT-LR                     \ C's x30
       0 10 CB-TLS-KEY LDR,
       11 BLR,                                          \ C: x0..x18 are lost
       9 SP CBT-SLOT LDR,
-      10 DATA-VA VA>N LIT64,
+      10 DATA-VA LIT64,
       12 CB-SELF,
       0 no-region CBZ,
       14 0 0 ADDI,
@@ -2642,12 +2642,12 @@ public
       \ ACTIVATE took as it went live, and main may have published records and
       \ code past that snapshot since. The high-water is main's
       \ cell, read at DATA-VA: a task region does not hold it.
-      2 DATA-VA VA>N LIT64,  2 2 NDICT-HW-CELL LDR,  3 NDICT 1 ADDI,  2 3 CMP,  2 2 3 C-HI CSEL,
+      2 DATA-VA LIT64,  2 2 NDICT-HW-CELL LDR,  3 NDICT 1 ADDI,  2 3 CMP,  2 2 3 C-HI CSEL,
       3 DICT-CAP LIT64,  2 3 CMP,  2 2 3 C-LS CSEL,
       3 DREC MOVZ,  2 2 3 MUL,  2 DBASE 2 ADD,  1 DBASE 0 ADDI,
       ALIAS-COPY,
       9 CP 0 ADDI,
-      2 DATA-VA VA>N LIT64,  2 2 NDICT-HW-CELL LDR,  2 NDICT CMP,  2 2 NDICT C-HI CSEL,
+      2 DATA-VA LIT64,  2 2 NDICT-HW-CELL LDR,  2 NDICT CMP,  2 2 NDICT C-HI CSEL,
       10 0 MOVZ,
       scan LBL,
          10 2 CMP,  C-CS scanned BCOND,
@@ -2689,7 +2689,7 @@ public
          0 SP 8 LDR,  1 REGION LIT64,  NR-MUNMAP SYS,
       failed LBL,  0 0 MOVN,
       done LBL,
-      0 out CBNZ,  9 DATA-VA VA>N LIT64,  0 9 EXIT-OWNER-CELL STR,
+      0 out CBNZ,  9 DATA-VA LIT64,  0 9 EXIT-OWNER-CELL STR,
       out LBL,
       SP SP 32 ADDI,  0 G-PUSH
       exit
@@ -2715,7 +2715,7 @@ public
          S\" hb: fork: cannot map the child's region alias\n" ERR-TEXT,
          0 EXIT-STATUS:SYSTEM MOVZ,  NR-EXIT-GROUP SYS,
       done LBL,
-      0 out CBNZ,  9 DATA-VA VA>N LIT64,  0 9 EXIT-OWNER-CELL STR,
+      0 out CBNZ,  9 DATA-VA LIT64,  0 9 EXIT-OWNER-CELL STR,
       out LBL,
       0 G-PUSH
       exit
@@ -3589,7 +3589,7 @@ package ENGINE-EMIT
 : SHA2-PROBE, ( label -- )
    {: none:label :}
    LBL LBL {: told:label known:label :}
-   8 DATA-VA VA>N LIT64,  7 8 SHA256-CELL LDR,  7 known CBNZ,
+   8 DATA-VA LIT64,  7 8 SHA256-CELL LDR,  7 known CBNZ,
    7 SHA256-NO MOVZ,
    told 16 AUX-VALUE,  14 14 $40 ANDI,  14 told CBZ,
    7 SHA256-YES MOVZ,

@@ -123,7 +123,7 @@ $10000 constant PROF-NAME-CHUNK
 
 CAST: N>CELL ( n -- ^n )
 
-DATA-VA VA>N DATA-SIZE PROF-BAND-AT constant BAND
+DATA-VA DATA-SIZE PROF-BAND-AT constant BAND
 
 \ During a build DATA-VA is not the target's DATA, so these are the target's.
 target
@@ -937,8 +937,8 @@ host
 \ sample ends and a control word's later stop wins.
 private
 
-DATA-VA VA>N RBASE-CELL + constant RBASE-AT
-DATA-VA VA>N TEXT-SIZE-CELL + constant TEXT-SIZE-AT
+DATA-VA RBASE-CELL + constant RBASE-AT
+DATA-VA TEXT-SIZE-CELL + constant TEXT-SIZE-AT
 
 target
 
@@ -1178,8 +1178,8 @@ private
 
 EXPORT BOOT:data-base
 
-DATA-VA VA>N MAIN-THREAD-CELL + constant MAIN-THREAD
-DATA-VA VA>N MAIN-STACK-TOP-CELL + constant MAIN-TOP
+DATA-VA MAIN-THREAD-CELL + constant MAIN-THREAD
+DATA-VA MAIN-STACK-TOP-CELL + constant MAIN-TOP
 
 target
 

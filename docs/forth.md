@@ -1594,15 +1594,15 @@ Strict pointee unification fences only a pointer that stays a pointer; an
 integer could become one by passing through memory, so an undeclared cell is
 fenced too.
 
-`variable`, `create`, `constant`, `here` and every `create … does>` definer
-publish **raw storage**: `-- ^a` whose pointee is sealed RAW and
-re-freshened at every mention. A RAW cell admits a scalar, a role and an atom;
+`variable`, `create`, `here` and every `create … does>` definer publish **raw
+storage**: `-- ^a` whose pointee is sealed RAW and re-freshened at every
+mention. A RAW cell admits a scalar, a role and an atom;
 it rejects a pointer in either direction (`E-RAW-CELL-PTR`,
 `declare_pointer_cell`), a nominal family or layout value, and an execution
 token (below). `variable V : PEEK ( n -- n ) V ! V @ @ ;` is rejected at the
-fetch, `V ! V @ !` at the store, `$1234 constant K : F ( -- n ) K @ ;` with no
-store in sight, and `: G ( ^a -- ) V ! ;`. `create BUF 256 allot BUF 4 type`
-certifies: the pointee binds `u8`.
+fetch, `V ! V @ !` at the store, and so is `: G ( ^a -- ) V ! ;`. `create BUF
+256 allot BUF 4 type` certifies: the pointee binds `u8`. A `constant` takes what
+a RAW cell admits, so `here constant P` is rejected at `constant`.
 
 `ptr-field`'s row `( ^a n -- ^^b )` cannot carry the rejection, so its
 base is checked first: a base whose pointee is still RAW is rejected at the
@@ -2311,6 +2311,14 @@ definition, and a map that fails throws `E-BODY-TEXT`.
   `src/lib/error.f`, exit statuses in `EXIT-STATUS`; a literal is acceptable
   only for a true primitive of the encoding (the `3`/`7` of the 3-bit tag),
   with a comment.
+- **A constant has its value's type.** `5 constant N` is `( -- n )`, `5 >MS
+  constant WAIT-MS` is `( -- ms )`, `true constant ON` is `( -- bool )`, a real
+  literal gives `( -- r )`, and `N constant M` has `N`'s type. A number constant
+  is rejected where a role, a flag or a pointer is taken, as a literal is:
+  convert at the constant when every use is that role, else at the use.
+  `--verify-only` runs nothing: it types a constant of a literal or of another
+  constant so, and gives one whose value an expression makes `( -- a )`, which
+  the load then types.
 - **`$hex` for bit patterns, addresses, offsets and encodings; decimal for
   counts and quantities.** A format's constants keep its spec's spelling.
   `$hex` parses case-insensitively with an optional leading `-`.

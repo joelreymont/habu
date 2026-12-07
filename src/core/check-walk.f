@@ -3620,6 +3620,24 @@ variable TG-GEN    variable TG-TERM-NAME
    [: kw name TOP-TAKE-STEP ;] live TOP-STEP-LOAD
    TOP-RELEASE ;
 
+\ The type atop the row; a fresh raw variable, lettered `a`, for an unknown one.
+: TOP-VALUE-TYPE ( -- n )
+   DCUR @ R-RES P>TYPE T-RES {: t:n :}
+   t ISVAR 0= IF t EXIT THEN
+   FRESH {: id:n :}
+   97 id TVS!  id TVK-RAW!  id MK-VAR ;
+
+\ Records the constant ns with the type of the value CHECKER-TOP-TAKE judged
+\ atop a stack of live cells, which the saved row holds until the next event.
+: CHECKER-CONSTANT ( str n -- )
+   {: ns:str live:n :}
+   LASTC-LINK-SYM {: linked:n :}
+   ns linked TRUST-NAME-SYM!
+   live CHECKER-TOP-LOAD
+   BROW @  TOP-VALUE-TYPE BROW @ MK-PUSH  0 0 RES-FALSE RES-TRUE E-ADD-EFFECT
+   ns linked CREATED-LINK
+   TOP-RELEASE ;
+
 variable TOP-MOVE-N
 variable TOP-MOVE-PLACES
 

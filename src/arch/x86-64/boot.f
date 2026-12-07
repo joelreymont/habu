@@ -129,7 +129,7 @@ public
    OPEN,  engine if CODE-REGION, then  DATA-REGION,
    image end DATA-FILL,
    engine if records records-end COPY-RECORDS, then
-   RAX FIXED-LAYOUT:DATA-VA VA>N IMM64,
+   RAX FIXED-LAYOUT:DATA-VA IMM64,
    DATA-INIT,  engine 0= if NO-CODE-REGION, then  ALIAS-DELTA,
    crash rest stub engine SETTLE,
    engine if TRAMPOLINES, trap rest TRAP, then

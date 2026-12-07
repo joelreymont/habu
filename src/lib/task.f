@@ -265,7 +265,7 @@ CAST: >END-TEXT-CELL ( ^n -- ^^VEC:vector<u8> )
 \ A cross build's process is not mapped there, so the word is the target's.
 target
 : MAIN-BASE ( -- ^n )
-   DATA-VA VA>N TASK-N>PTR ;
+   DATA-VA TASK-N>PTR ;
 host
 
 : SEM>N ( sem -- n )

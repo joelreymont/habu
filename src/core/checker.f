@@ -141,7 +141,7 @@
 \ above reaches it through no `±` slot (NEED) and when none does (LONE), and
 \ what it holds given (HOLD). A layout value's hidden cells count once.
 \
-\ Raw cells: a raw storage definer (create, variable, constant) mints a RAW
+\ Raw cells: a raw storage definer (here, create, variable) mints a RAW
 \ type var, and a fetch from the cell yields that var. RAW-OK? admits a plain
 \ scalar, a role con or an atom and raises a var argument to RAW; it rejects a
 \ nominal family or layout value, which would forge an arity-0 family
@@ -627,10 +627,10 @@
 \ expression the line computes, which the definer bounds at load. A word that
 \ takes none must hand a `( n -- )` consumer its value: return stack untouched
 \ and an output row that unifies with its input row plus one `n`. So a
-\ `constant`, an engine-held constant and a colon `( -- n )` qualify, and a
-\ `variable` and a `bool` do not. The definer bounds the value at load, so a
-\ constant of 0 certifies here and fails there. The unification binds only in
-\ per-definition scratch that NEW clears.
+\ `constant` of a number and a colon `( -- n )` qualify, and a `variable`, a
+\ `bool` and a `constant` of a role do not. The definer bounds the value at
+\ load, so a constant of 0 certifies here and fails there. The unification
+\ binds only in per-definition scratch that NEW clears.
 \
 \ Width facts: per checked definition the checker records one fact for every
 \ operation whose lowering needs a logical layout width, keyed by the
@@ -992,10 +992,10 @@ variable TV-CAP   TV-CAP scratch-cell-mark   0 TV-CAP !
 : MAXTV ( -- n ) TV-CAP @ ;
 
 \ TVK-RAW marks a var minted by a raw storage definer
-\ (here , create variable constant): its cell admits only a plain scalar and
-\ never absorbs a nominal atom, arity-0 family, layout or nominal-bearing
-\ pointer. TVK is zeroed (TVK-ANY) on grow, reset and trial rollback, and
-\ persists on stored effect records (EN.B on var nodes) across snapshot and AOT.
+\ (here , create variable) or by a constant whose value's type is unknown: it
+\ admits only a plain scalar and never absorbs a nominal atom, arity-0 family,
+\ layout or nominal-bearing pointer. TVK is zeroed (TVK-ANY) on grow, reset and
+\ trial rollback; stored effect records (EN.B on var nodes) keep it in an image.
 PTR-VARIABLE TVT-P     PTR-VARIABLE RVT-P
 PTR-VARIABLE VRC-TV-P  PTR-VARIABLE VRC-RV-P   PTR-VARIABLE VRI-TV-P  PTR-VARIABLE VRI-RV-P
 PTR-VARIABLE EC-TV-P   PTR-VARIABLE EC-RV-P    PTR-VARIABLE EI-TV-P   PTR-VARIABLE EI-RV-P
@@ -16126,15 +16126,15 @@ variable PAIRS-CAP
 variable PAIRS-N
 : PAIRS ( -- ^u8 ) PAIRS-P @ BYTE-VIEW ;
 
-\ The values the source states for the replay's `constant` records, which have
-\ no code to run (VALUE!): record index, then value. Cut back with PAIRS.
+\ The known values of the replay's `constant` records and exports of one, which
+\ have no code to run (VALUE!): record index, then value. Cut back with PAIRS.
 PTR-VARIABLE VALUES-P
 variable VALUES-CAP
 variable VALUES-N
 : VALUES ( -- ^u8 ) VALUES-P @ BYTE-VIEW ;
 
-\ The replay's `constant` records whose source states no value (UNSTATED!):
-\ record index. Cut back with PAIRS.
+\ The replay's `constant` records whose source states no value, and exports of
+\ one (UNSTATED!): record index. Cut back with PAIRS.
 PTR-VARIABLE UNSTATED-P
 variable UNSTATED-CAP
 variable UNSTATED-N
@@ -16308,8 +16308,8 @@ EXPORT CHECKER-USE:SOURCE-FLOOR
    PKG-OUTSIDE-CELL DATA@ OUTSIDE0 !
    -1 ON ! ;
 
-\ Definers and constants are made in index order, so a table's entries for
-\ records at ND or above are its newest. An entry is W cells, its index first.
+\ Definers, constants and exports are made in index order, so a table's newest
+\ entries are its records at ND or above. An entry is W cells, its index first.
 : CUT ( n ^^n ^n n -- ) {: nd:n pv:^ nv:^ w:n :}
    BEGIN nv @ 0 >  IF pv @ BYTE-VIEW nv @ 1 - w * ENTRY-CELL@ nd >=
    ELSE RES-FALSE THEN WHILE
@@ -16397,7 +16397,7 @@ EXPORT CHECKER-USE:SOURCE-FLOOR
    LOOP
    -1 ;
 
-\ Keeps V as the value the source states for REC, a record the replay made.
+\ Keeps V as the value of REC, a record the replay made.
 : VALUE! ( ^n n -- ) {: rec:^ v:n :}
    ON @ 0= IF EXIT THEN
    rec REC>IX {: ix:n :}
@@ -16420,8 +16420,8 @@ EXPORT CHECKER-RESOLVE:CK-REC-VALUE
    LOOP
    0 RES-FALSE ;
 
-\ Keep REC, a `constant` record the replay made, as one whose source states
-\ no value.
+\ Keep REC, a `constant` record the replay made or an export of one, as one
+\ whose source states no value.
 : UNSTATED! ( ^n -- ) {: rec:^ :}
    ON @ 0= IF EXIT THEN
    rec REC>IX {: ix:n :}
@@ -24989,17 +24989,20 @@ private
    ELSE RF-SIG REJECTION ! THEN
    -1 FAILSET ! ;
 
+\ A nonzero SYM keys the record and the name is only rejected when malformed:
+\ a does> after a rejected definition passes it empty; interning that dies 89.
+: TRUST-NAME-SYM! ( str n -- )
+   {: ns:str sym:n :}
+   ns STR:DATA CHECKER-REC-A !  ns STR:LEN CHECKER-REC-U !
+   sym 0= IF ns ns CHECKER-RECORD-NAME-AT drop EXIT THEN
+   ns CHECKER-QUALIFIED? drop
+   CHECKER-QBAD-TOK @ IF ns ns CHECKER-RECORD-NAME-AT drop THEN
+   sym CHECKER-REC-SYM ! ;
+
 \ The registration TRUST-DECL and TRUST-RAW share; it answers the declaration's outcome.
 : TRUST-USIG-SYM! ( str str n -- n )
    {: ns:str ss:str sym:n :}
-   ns STR:DATA CHECKER-REC-A !  ns STR:LEN CHECKER-REC-U !
-   \ A nonzero SYM keys the record and the name is only rejected when malformed:
-   \ a does> after a rejected definition passes it empty; interning that dies 89.
-   sym 0= IF ns ns CHECKER-RECORD-NAME-AT drop ELSE
-      ns CHECKER-QUALIFIED? drop
-      CHECKER-QBAD-TOK @ IF ns ns CHECKER-RECORD-NAME-AT drop THEN
-      sym CHECKER-REC-SYM !
-   THEN
+   ns sym TRUST-NAME-SYM!
    ss  ns RES-TRUE USIG-ADD-AS ;
 
 : TRUST-USIG! ( str str -- n )
@@ -25077,17 +25080,10 @@ private
    effect 0= IF 0 EXIT THEN
    effect 1- E-PTR ER.SYM @ ;
 
-\ A created word's row, registered in raw-definer mode, the only path that
-\ publishes a created word: every type variable is TVK-RAW, so the cell read
-\ back cannot bind a nominal family.
-: TRUST-RAW {: ns:str ss:str :}
-   \ A does> patch publishes under the symbol LASTC's record links, if any.
-   LASTC-LINK-SYM {: linked:n :}
-   RES-TRUE SIG-RAW-DEFINER!
-   0 DL-NEW !
-   \ Off on every exit, not restored: raw registration never nests, and a
-   \ latched mode would seal later ordinary signatures.
-   ns ss linked [: TRUST-USIG-SYM! drop ;] [: RES-FALSE SIG-RAW-DEFINER! ;] finally
+\ Links the effect just recorded for the word ns, under symbol linked when that
+\ is not 0, to the last created record.
+: CREATED-LINK ( str n -- )
+   {: ns:str linked:n :}
    DL-NEW @ {: effect:n :}
    DL-TAKE
    linked 0= IF ns CHECKER-RECORD-SYM? ELSE linked THEN {: sym:n :}
@@ -25099,6 +25095,18 @@ private
    THEN
    effect sym NORET-NEWEST data-base LASTC-CELL +
       0 ptr-field @ RECORD-CREATED-XT ;
+
+\ A created word's row, registered in raw-definer mode: every type variable is
+\ TVK-RAW, so the cell read back cannot bind a nominal family.
+: TRUST-RAW {: ns:str ss:str :}
+   \ A does> patch publishes under the symbol LASTC's record links, if any.
+   LASTC-LINK-SYM {: linked:n :}
+   RES-TRUE SIG-RAW-DEFINER!
+   0 DL-NEW !
+   \ Off on every exit, not restored: raw registration never nests, and a
+   \ latched mode would seal later ordinary signatures.
+   ns ss linked [: TRUST-USIG-SYM! drop ;] [: RES-FALSE SIG-RAW-DEFINER! ;] finally
+   ns linked CREATED-LINK ;
 ' TRUST-RAW CHECKER-REG:DECLARATIONS CHECKER-OWNER-ABI:RAW-OFF + xt!
 
 

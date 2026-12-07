@@ -255,6 +255,7 @@ EXPORT CHECK:EFFECT-DENSE
 EXPORT CHECK:EFFECT-TEXT
 EXPORT CHECK:TOP-LEVEL
 EXPORT CHECK:TOP-TAKE
+EXPORT CHECK:TOP-CONSTANT
 EXPORT CHECK:TOP-MOVE
 EXPORT CHECK:WFP@
 EXPORT CHECK:USING-AMBIGUOUS-REJECT
@@ -2513,19 +2514,15 @@ DYNAMIC-BUFFER STRING-TEXT u8
    then
    target ;
 
-\ A definer's effect, raw dictionary storage stated by sig; the
-\ checker seals it.
-: DEF-RAW-PUBLISH ( str -- ) {: sig:str :}
+\ A created word's effect, raw dictionary storage; the checker seals it.
+: DEF-ADDR-PUBLISH ( -- )
    DEF-RAW-ACTIVE {: own:n :}
-   sig own DEF-DECLARE
+   s" -- ^a" own DEF-DECLARE
    SOURCE-OWNER-A @ 0= if exit then
    NCOMP-DISPATCH:DECL-RAW-OFF PKG-TARGET {: target:n :}
    target 0= if exit then
    SOURCE-OWNER-A @ NCOMP-DISPATCH:DECL-RAW-OFF PKG-OPERATION target = if exit then
-   sig target DEF-DECLARE ;
-
-: DEF-ADDR-PUBLISH ( -- )
-   s" -- ^a" DEF-RAW-PUBLISH ;
+   s" -- ^a" target DEF-DECLARE ;
 
 \ The DATA address a created word's body pushes, as a number.
 : DEF-HERE ( -- n ) here NULL-PTR - ;
@@ -2578,7 +2575,7 @@ variable DEF-VALUE
    DEF-VALUE @ 0 COMP-BODY:VALUE DEF-FIXED
    DEF-CLOSE
    s" constant" DEF-HOOK
-   s" -- a" DEF-RAW-PUBLISH ;
+   DEF-CAPTURED-NAME TOP-CONSTANT ;
 
 \ `cast:` and `linear:` have no body or `;`: each completes where its keyword
 \ is read, with a compiler latched, and calls no def hook.

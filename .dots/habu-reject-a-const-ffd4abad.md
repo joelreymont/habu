@@ -1,9 +1,13 @@
 ---
-title: "Reject a constant's value passed as a role"
+title: "Type a constant made by an expression in the check"
 status: open
 priority: 2
 issue-type: task
 created-at: "2026-12-07T14:42:13.518796+01:00"
 ---
 
-Problem: the checker rejects a number literal passed where a role is taken (`: P ( -- ) 5 TASK:SLEEP ;` is E-MISMATCH: takes ms, holds n) but accepts the same value through a constant (`5 constant P-MS  : P ( -- ) P-MS TASK:SLEEP ;`), so a role widens from n, which docs/forth-card.md (roles never widen) forbids; task-test passed STOP-PARK-MS to TASK:SLEEP so. Reproducer: /tmp/jerry-kai/probe-role/a.f (accepted) and b.f (rejected) under tools/check.f --verify-only. The same hole lets a number constant pass as a bool or a pointer. Acceptance: a constant has its value's type in the load and in the check, so it passes where the value itself would and nowhere else, a constant made by an expression included; every Habu and consumer site that relies on the hole is converted. Depends: none. Claim: unassigned.
+Problem: the load gives a constant its value's type, and `--verify-only` does so only for a literal or another constant before `constant`. After an expression or a word (`5 >MS constant M`, `E-KEY constant L`, `SX:BYTES constant L`) and for a `BEGIN-STRUCTURE` size the check gives the constant the type `a`, which passes anywhere, so it accepts a program the load rejects: `5 >MS constant M  : T ( n -- ) drop ;  : X ( -- ) M T ;`.
+
+Acceptance: the check gives such a constant the type the load does: a single word before `constant` gives the type its effect states, and an expression the type it leaves. Where the check cannot know the type it defers instead of accepting. A case in test/load-reject-diag-test.f, beside TEST-CONSTANT-TYPE, holds each shape in the load and the check.
+
+Depends: none. Claim: unassigned.
