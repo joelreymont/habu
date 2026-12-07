@@ -310,7 +310,10 @@ FUNCTION: WAITPID-CALL waitpid ( n ^u8 n -- i32 )
    [: SIGNAL:SIGUSR1 SIGNAL:IGNORE ;] E-SIGNAL-STATE TTHROWSQ
 
    s" RELEASE before INIT is rejected by name" T-LABEL
-   [: SIGNAL:RELEASE drop ;] E-SIGNAL-STATE TTHROWSQ ;
+   [: SIGNAL:RELEASE drop ;] E-SIGNAL-STATE TTHROWSQ
+
+   s" CATCH-STOPS before INIT is rejected by name" T-LABEL
+   [: SIGNAL:CATCH-STOPS ;] E-SIGNAL-STATE TTHROWSQ ;
 
 : ARMED-CASE ( -- )
    s" INIT armed the fd word with a descriptor" T-LABEL
