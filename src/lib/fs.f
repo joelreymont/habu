@@ -805,8 +805,9 @@ private
    0 IO-OFF !
    begin IO-OFF @ src STR:LEN < while
       IO-FD @ src STR:DATA IO-OFF @ + src STR:LEN IO-OFF @ - >str OS-FILE:WRITE IO-WR !
-      IO-WR @ 0 <= if IO-FD @ OS-FILE:CLOSE E-FS-IO throw then
-      IO-WR @ src STR:LEN IO-OFF @ - > if IO-FD @ OS-FILE:CLOSE E-FS-IO throw then
+      IO-WR @ 0 < if OS-FILE:ERRNO IO-FD @ OS-FILE:CLOSE E-FS-IO swap CAUSE-FAIL then
+      IO-WR @ 0= if IO-FD @ OS-FILE:CLOSE CAUSE-CLEAR E-FS-IO throw then
+      IO-WR @ src STR:LEN IO-OFF @ - > if IO-FD @ OS-FILE:CLOSE CAUSE-CLEAR E-FS-IO throw then
       IO-OFF @ IO-WR @ + IO-OFF !
    repeat
    IO-FD @ OS-FILE:CLOSE ;

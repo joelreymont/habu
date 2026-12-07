@@ -502,8 +502,9 @@ private
    0 begin dup src STR:LEN < while
       {: off:n :}
       fd src STR:DATA off + src STR:LEN off - >str OS-FILE:WRITE {: wr:n :}
-      wr 0 <= if E-FS-IO throw then
-      wr src STR:LEN off - > if E-FS-IO throw then
+      wr 0 < if E-FS-IO ERRNO-FAIL then
+      wr 0= if CAUSE-CLEAR E-FS-IO throw then
+      wr src STR:LEN off - > if CAUSE-CLEAR E-FS-IO throw then
       off wr +
    repeat drop ;
 
