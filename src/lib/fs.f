@@ -372,8 +372,8 @@ private
    true ;
 
 \ Every target's struct stat holds st_ino at 8 as 64 bits and st_dev from 0,
-\ where the stat64 rows leave them; Linux's st_dev keeps the kernel's 32-bit
-\ encoding in the low half, which is all of it the rows leave.
+\ where the stat64 primitives leave them; Linux's st_dev keeps the kernel's 32-bit
+\ encoding in the low half, which is all of it the primitives leave.
 8 constant STAT-INO-OFF
 0 constant STAT-DEV-OFF
 
@@ -713,7 +713,7 @@ EXPORT OS-FILE:LIBC-NLINK@
 
 EXPORT OS-FILE:LIBC-MTIME@
 
-\ Rewrites libc's struct stat in STAT-BUF into the layout the stat64 rows
+\ Rewrites libc's struct stat in STAT-BUF into the layout the stat64 primitives
 \ leave, which macOS's struct stat already is. Every field is read before one
 \ is written: on Linux the size and the modification time trade places.
 : LIBC>STAT ( -- ) STAT-BUF OS-FILE:LIBC>STAT ;

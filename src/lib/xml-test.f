@@ -552,7 +552,7 @@ CAST: TOKEN>N ( XML:kind -- n )
 \ differ only in bit 17, so under an unkeyed multiplicative hash such as FNV
 \ every such URI, and every expanded name over it, shares the low 17 bits and
 \ all the attributes fall in one bucket. The duplicate checks and prefix
-\ lookups must stay linear in the tag, or this row runs out of its CPU budget.
+\ lookups must stay linear in the tag, or this test runs out of its CPU budget.
 \ A duplicate raw name, or an expanded name whose URI is spelled with character
 \ references, placed last must still be found among them.
 15 constant URI-SCALARS
@@ -736,7 +736,7 @@ variable URI-LEN
 \ A chain 100000 elements deep streams through one-byte fills. Each level's name,
 \ which its end tag must match, and the root's binding live in scope storage
 \ while consumed bytes are dropped; reading costs time linear in the bytes,
-\ whatever the depth, or the row overruns its CPU budget.
+\ whatever the depth, or the test overruns its CPU budget.
 : INPUT-DEEP-CHAIN ( -- )
    DEEP-BUILD 1 $7FFFFFFFFFFFFFFF INPUT-SET
    INPUT-OPEN

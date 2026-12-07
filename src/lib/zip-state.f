@@ -29,11 +29,11 @@ $4000 constant CHUNK-BYTES
 $40 constant SCRATCH-BYTES
 $10 constant READONLY-FLAG
 $4000 constant PACKED-ROOM
-\ pread and inflate fill these rows raw.
-SCRATCH-BYTES TASK:+USERS PATCH-ROW u8
-: PATCH ( -- ^u8 ) 0 PATCH-ROW ;
-SCRATCH-BYTES TASK:+USERS DRAIN-ROW u8
-: DRAIN ( -- ^u8 ) 0 DRAIN-ROW ;
+\ pread and inflate fill these slots raw.
+SCRATCH-BYTES TASK:+USERS PATCH-SLOT u8
+: PATCH ( -- ^u8 ) 0 PATCH-SLOT ;
+SCRATCH-BYTES TASK:+USERS DRAIN-SLOT u8
+: DRAIN ( -- ^u8 ) 0 DRAIN-SLOT ;
 
 \ Only the short registry operations take this lock; decompression and
 \ archive-owned buffers remain independent.

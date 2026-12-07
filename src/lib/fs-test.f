@@ -3,7 +3,7 @@
 \   src/lib/fs.f src/lib/fs-mutate.f src/lib/fs-test.f
 \ bin/hb is this tree's engine (docs/bootstrap.md): an engine carries fs.f and
 \ fs-mutate.f, so --load under another engine keeps that engine's FS.
-\ The FIFO rows require mkfifo and cat on PATH.
+\ The FIFO tests require mkfifo and cat on PATH.
 
 require src/lib/error.f
 require src/lib/string.f
@@ -11,13 +11,13 @@ require src/lib/test/assert.f
 require src/lib/fs.f
 require src/lib/fs-mutate.f
 require src/lib/reason.f
-require src/lib/memory.f                \ MEM-MAX-N for the join overflow rows
+require src/lib/memory.f                \ MEM-MAX-N for the join overflow tests
 require src/lib/heap.f
 require src/lib/vector.f
 require src/lib/task.f                  \ two tasks through FS:READ-ALL / FS:FILE-SIZE at once
 require src/lib/adt/result.f            \ the join's answer is MATCHed here
 require src/lib/fmt.f                   \ FMT:.INT - report numbers inline
-require src/lib/process.f               \ the FIFO rows' reader child and its pipe
+require src/lib/process.f               \ the FIFO tests' reader child and its pipe
 require src/lib/process-argv.f
 require src/lib/process-env.f           \ RESOLVE-EXECUTABLE finds mkfifo and cat
 require src/lib/fd.f                    \ FD:TRY-FIFO-WRITER, WRITE-FULL, READ-EXACT
@@ -168,7 +168,7 @@ create FS-TEST-READ-BUF FS-TEST-READ-CAP allot
 : FS-TEST-ROOT ( -- str )
    FS-TEST-ROOT-BUF FS-TEST-ROOT-U @ >str ;
 
-\ The two trees the two-context rows walk: separate roots, so a path from one
+\ The two trees the two-context tests walk: separate roots, so a path from one
 \ walk can never pass the other's prefix check.
 : FS-TEST-WA ( -- str )
    FS-TEST-WA-BUF FS-TEST-WA-U @ >str ;
@@ -661,7 +661,7 @@ TASK:MIN-STACK TASK:TASK FS-TEST-WALK-B-TASK
    1 FS-TEST-WB-N atomic-add drop ;
 
 \ Both tasks are JOINED rather than watched through a done counter: a walk that
-\ throws then ends the row red with its code instead of hanging the suite on a
+\ throws then ends the test red with its code instead of hanging the suite on a
 \ counter that never arrives.
 : FS-TEST-WALK-WORK-A ( -- )
    1 FS-TEST-WALK-READY atomic-add drop

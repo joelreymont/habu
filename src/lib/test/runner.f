@@ -27,7 +27,7 @@ require src/lib/time.f
 
 128 constant GT-FAIL-NAME-CAP
 \ The longest name GT-PATH joins. GT-START keeps that much room below the root
-\ it makes, so whether a row's name joins never depends on how long TMPDIR is.
+\ it makes, so whether a test's name joins never depends on how long TMPDIR is.
 64 constant GT-NAME-MAX
 
 create GT-ROOT-BUF PATH-CAP allot
@@ -158,29 +158,29 @@ variable GT-PROGRESS-START-NS
    RUN-ARGV-ENV-STDIN-GROWING-BOTH-CAPTURE-OUTCOME
    GT-STORE-RUN ;
 
-2 constant GT-CAP-ROWS                   \ a frame's rows: stdout, then stderr
+2 constant GT-CAP-STREAMS                \ a frame's streams: stdout, then stderr
 \ Captures open at once: tests nest two, and one past the bound is rejected
 \ with E-TBL-BOUNDS before it takes a frame.
 8 constant GT-CAP-NEST-MAX
 \ The bytes one read of a capture file asks for.
 4096 constant GT-CAP-CHUNK
 
-\ Per frame and row, the stream the row saved and the row's file reader, -1
-\ until the row holds one.
-GT-CAP-NEST-MAX GT-CAP-ROWS * TYPED-BUFFER GT-CAP-SAVES n
-GT-CAP-NEST-MAX GT-CAP-ROWS * TYPED-BUFFER GT-CAP-READERS n
+\ Per frame and stream, the stream the entry saved and the entry's file reader,
+\ -1 until the entry holds one.
+GT-CAP-NEST-MAX GT-CAP-STREAMS * TYPED-BUFFER GT-CAP-SAVES n
+GT-CAP-NEST-MAX GT-CAP-STREAMS * TYPED-BUFFER GT-CAP-READERS n
 variable GT-CAP-DEPTH                    \ frames in use
 create GT-CAP-PATH PATH-CAP allot     \ a file's path while GT-CAP-FILE opens it
 
-\ fd's row in the innermost frame.
-: GT-CAP-ROW ( n -- n ) {: fd:n :}
-   GT-CAP-DEPTH @ 1- GT-CAP-ROWS * fd FD:STDOUT FD>N - + ;
+\ fd's entry in the innermost frame.
+: GT-CAP-ENTRY ( n -- n ) {: fd:n :}
+   GT-CAP-DEPTH @ 1- GT-CAP-STREAMS * fd FD:STDOUT FD>N - + ;
 
 : GT-CAP-SAVE ( n -- ^n )
-   GT-CAP-ROW GT-CAP-SAVES ;
+   GT-CAP-ENTRY GT-CAP-SAVES ;
 
 : GT-CAP-READER ( n -- ^n )
-   GT-CAP-ROW GT-CAP-READERS ;
+   GT-CAP-ENTRY GT-CAP-READERS ;
 
 : GT-CAP-ENTER ( -- )
    GT-CAP-DEPTH @ GT-CAP-NEST-MAX >= if E-TBL-BOUNDS throw then
@@ -222,7 +222,7 @@ create GT-CAP-PATH PATH-CAP allot     \ a file's path while GT-CAP-FILE opens it
    gone 0 < if wr close rd close E-FS-IO throw then
    wr rd ;
 
-\ fd writes to a new file named name under dir; fd's row keeps the stream fd
+\ fd writes to a new file named name under dir; fd's entry keeps the stream fd
 \ held before and the file's reader.
 : GT-CAP-REDIRECT ( str str n -- )
    {: dir:str name:str fd:n :}
@@ -266,7 +266,7 @@ create GT-CAP-PATH PATH-CAP allot     \ a file's path while GT-CAP-FILE opens it
    a 0<> if a exit then
    b ;
 
-\ fd takes back the stream its row saved, and the row's descriptors close:
+\ fd takes back the stream its entry saved, and the entry's descriptors close:
 \ 0, or E-PROC-OUTPUT when any of that is rejected.
 : GT-CAP-RELEASE ( n -- n )
    {: fd:n :}
@@ -274,7 +274,7 @@ create GT-CAP-PATH PATH-CAP allot     \ a file's path while GT-CAP-FILE opens it
    fd GT-CAP-SAVE @ GT-CAP-CLOSE GT-CAP-FIRST
    fd GT-CAP-READER @ GT-CAP-CLOSE GT-CAP-FIRST ;
 
-\ Both rows are released whatever either rejects, then the frame goes and the
+\ Both entries are released whatever either rejects, then the frame goes and the
 \ first rejection is thrown.
 : GT-CAP-LEAVE ( -- )
    FD:STDOUT FD>N GT-CAP-RELEASE
@@ -350,7 +350,7 @@ create GT-CAP-PATH PATH-CAP allot     \ a file's path while GT-CAP-FILE opens it
 : GT-TMPDIR-MAX ( n -- n )
    FS:TEMP-DIR-BASE-MAX 1- GT-NAME-MAX - ;
 
-\ Rejected here, before anything is made. Rows' deeper paths are not checked:
+\ Rejected here, before anything is made. Tests' deeper paths are not checked:
 \ the gate TMPDIR must also leave room for streaming-sha256's deep file.
 : GT-ROOM-CHECK ( n -- ) {: prefixu:n :}
    FS:TEMP-DIR STR:LEN {: tmpu:n :}

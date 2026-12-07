@@ -18,7 +18,7 @@ public
 \ Unicode Script per Scripts.txt; unknown where no range covers n, which
 \ includes surrogates and every n outside 0..$10FFFF.
 : SCRIPT ( n -- script ) {: cp:n :}
-   cp 0 RANGE-TABLE RANGE-COUNT 3 UNICODE-TABLE:RANGE-ROW
+   cp 0 RANGE-TABLE RANGE-COUNT 3 UNICODE-TABLE:RANGE-ENTRY
    0= if drop construct script unknown exit then
    2 cells + >SCRIPT-CELL @ ;
 

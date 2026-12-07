@@ -6,7 +6,7 @@
 \ deflated) reject a member, not the archive. A host fault ZIP sees keeps the
 \ host's code (FS:MKTEMP's, E-FS-OPEN, E-FS-IO), and a libz fault ZLIB's.
 \ STORAGE CLASS. TASK-LOCAL: the drain bytes, src/lib/zip-state.f's TASK:+USER
-\ row. A handle owns its buffers, entries and inputs and has one task owner; an
+\ slot. A handle owns its buffers, entries and inputs and has one task owner; an
 \ input owns its inflater. PROCESS-WIDE: the identity registry and serial,
 \ src/lib/zip-state.f.
 require src/lib/fs.f

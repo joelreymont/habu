@@ -98,7 +98,7 @@ CAST: BYTES-ALLOC-LEN ( n -- NUM:alloc-byte-len )
 CAST: CELLS-ALLOC-COUNT ( n -- NUM:alloc-cell-count )
 
 \ Here and not in src/lib/span.f, because this file owns MEM
-\ (docs/forth-card.md § 6); that makes src/lib/span.f a boot-prefix row ahead of
+\ (docs/forth-card.md § 6); that makes src/lib/span.f a boot-prefix file ahead of
 \ this one. The private projection is proof erasure - SPAN:MAKE takes the reach
 \ as a raw byte count - and has no public inverse.
 private

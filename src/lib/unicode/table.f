@@ -1,6 +1,6 @@
-\ table.f - binary search over sorted tables of Unicode rows. A row is a
-\ fixed number of cells whose first cell is its sort key; a range row's
-\ first two cells are an inclusive range, disjoint from every other row's.
+\ table.f - binary search over sorted tables of Unicode entries. An entry is a
+\ fixed number of cells whose first cell is its sort key; a range entry's
+\ first two cells are an inclusive range, disjoint from every other entry's.
 \
 \ STORAGE CLASS. No state; any task may call.
 
@@ -10,30 +10,30 @@ package UNICODE-TABLE
 
 private
 
-: ROW ( ^n n n -- ^n )
-   {: rows:^ idx:n width:n :}
-   rows idx width * cells + ;
+: ENTRY ( ^n n n -- ^n )
+   {: table:^ idx:n width:n :}
+   table idx width * cells + ;
 
-\ The last row whose first cell is at most cp, and whether there is one.
+\ The last entry whose first cell is at most cp, and whether there is one.
 : AT-MOST ( n ^n n n -- ^n bool )
-   {: cp:n rows:^ count:n width:n :}
-   0 count [: rows swap width ROW @ cp <= ;] SORT:PARTITION-POINT
+   {: cp:n table:^ count:n width:n :}
+   0 count [: table swap width ENTRY @ cp <= ;] SORT:PARTITION-POINT
    {: at:n :}
-   at 0= if rows false exit then
-   rows at 1- width ROW true ;
+   at 0= if table false exit then
+   table at 1- width ENTRY true ;
 
 public
 
-\ The row of width cells whose range holds cp, and true; else any
+\ The entry of width cells whose range holds cp, and true; else any
 \ address and false.
-: RANGE-ROW ( n ^n n n -- ^n bool )
-   {: cp:n rows:^ count:n width:n :}
-   cp rows count width AT-MOST 0= if false exit then
+: RANGE-ENTRY ( n ^n n n -- ^n bool )
+   {: cp:n table:^ count:n width:n :}
+   cp table count width AT-MOST 0= if false exit then
    dup cell+ @ cp >= ;
 
 \ Whether a two-cell range holds cp.
 : IN-RANGES? ( n ^n n -- bool )
-   2 RANGE-ROW nip ;
+   2 RANGE-ENTRY nip ;
 
 \ The second cell of the two-cell entry whose first cell is cp, and
 \ true; else 0 and false.

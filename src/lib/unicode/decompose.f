@@ -15,7 +15,7 @@ package UNICODE-DECOMPOSE
 
 private
 
-5 constant ROW-WIDTH
+5 constant ENTRY-WIDTH
 
 public
 
@@ -41,11 +41,11 @@ public
 
 \ DT-NONE and an empty str for a scalar with no mapping and for a value that is no scalar.
 : MAPPING ( n -- n str ) {: cp:n :}
-   cp UNICODE-DECOMPOSE-DATA:MAPPINGS ROW-WIDTH UNICODE-TABLE:RANGE-ROW
+   cp UNICODE-DECOMPOSE-DATA:MAPPINGS ENTRY-WIDTH UNICODE-TABLE:RANGE-ENTRY
    0= if drop DT-NONE s" " exit then
-   {: row:^ :}
-   row 2 cells + @
-   UNICODE-DECOMPOSE-DATA:BYTES STR:DATA row 3 cells + @ +
-   row 4 cells + @ >str ;
+   {: entry:^ :}
+   entry 2 cells + @
+   UNICODE-DECOMPOSE-DATA:BYTES STR:DATA entry 3 cells + @ +
+   entry 4 cells + @ >str ;
 
 ;package

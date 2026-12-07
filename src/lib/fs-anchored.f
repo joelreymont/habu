@@ -9,7 +9,7 @@
 \ renames, hard links, mounts or content changes.
 \ Programs outside this tree call its public words.
 \ STORAGE CLASS. CALLER-OWNED: every descriptor answered is the caller's.
-\ TASK-LOCAL: a walk's work area, a TASK:+USERS row apart from every band a
+\ TASK-LOCAL: a walk's work area, a TASK:+USERS slot apart from every band a
 \ caller's path may live in; a name's NUL copy, FD-LINKZ's path and
 \ TRY-STAT-AT's stat, in fs.f's band.
 require src/lib/fs.f
@@ -33,7 +33,7 @@ A-PATH-OFF PATHZ-CAP + CELL 1- + CELL negate and constant A-STAT-OFF
 A-STAT-OFF STAT-CAP + constant A-WORK-BYTES
 \ The work area: the descriptor cells cleanup closes, the path snapshot and the
 \ stat buffer.
-A-WORK-BYTES TASK:+USERS A-WORK-ROW u8
+A-WORK-BYTES TASK:+USERS A-WORK-SLOT u8
 4 constant A-INTERRUPTED
 
 : A-SLOT ( ^u8 n -- ^n ) {: work:^ idx:n :}
@@ -47,7 +47,7 @@ A-WORK-BYTES TASK:+USERS A-WORK-ROW u8
 
 \ No walk calls another, so one area per task serves every walk it makes.
 : A-WORK ( -- ^u8 )
-   0 A-WORK-ROW {: work:^ :}
+   0 A-WORK-SLOT {: work:^ :}
    -1 work A-CUR! -1 work A-NEXT!
    work ;
 

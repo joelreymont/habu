@@ -698,7 +698,7 @@ STRUCTURE reading DERIVE addr
    rd WORK$ item SHAPE-ITEM-WITHIN ! ;
 
 : SHAPE-MEMBER ( JSON:reader ^reading ^shape-item ^shape -- JSON:reader )
-   {: rd:^ item:^ row:^ :}
+   {: rd:^ item:^ shape:^ :}
    rd SCRATCH$ SHAPE-INDEX {: k:n :}
    k 0< if
       s" `in`, `out`, `holds`, `type`, `day`, `within` or `values`"
@@ -708,27 +708,27 @@ STRUCTURE reading DERIVE addr
    k 0 = if
       rd s" a SQL function name"
       s" name the function from a term to the shape's value in `in`"
-      NAME$ row SHAPE-IN ! exit
+      NAME$ shape SHAPE-IN ! exit
    then
    k 1 = if
       rd s" a SQL function name"
       s" name the function from the shape's value to a term in `out`"
-      NAME$ row SHAPE-OUT ! exit
+      NAME$ shape SHAPE-OUT ! exit
    then
-   k 2 = if rd READ-HOLDS row SHAPE-HOLDS ! exit then
+   k 2 = if rd READ-HOLDS shape SHAPE-HOLDS ! exit then
    k 3 = if
       rd s" a SQL type name"
       s" name the SQL type of the shape's values in `type`, or remove `type`"
-      NAME$ row SHAPE-TYPE ! exit
+      NAME$ shape SHAPE-TYPE ! exit
    then
    k 4 = if
       rd s" a SQL function name"
       s" name the function from the shape's value to a date in `day`, or remove `day`"
-      NAME$ row SHAPE-DAY ! exit
+      NAME$ shape SHAPE-DAY ! exit
    then
    k 5 = if rd item READ-WITHIN exit then
    JSON:READ-PLACE item SHAPE-ITEM-VALUES-AT !
-   rd READ-PART-VALUES row SHAPE-VALUES ! ;
+   rd READ-PART-VALUES shape SHAPE-VALUES ! ;
 
 \ `values` on a shape that is not a part.
 : WITHIN-REJECT ( JSON:place -- )
@@ -739,18 +739,18 @@ STRUCTURE reading DERIVE addr
 \ A part's root stays -1 until RESOLVE-PART follows its parents, its
 \ parent until LINK-PART reads its `within`.
 : SHAPE-END ( JSON:reader ^shape-item ^shape n -- JSON:reader )
-   {: item:^ row:^ k:n :}
-   -1 row SHAPE-PARENT !
+   {: item:^ shape:^ k:n :}
+   -1 shape SHAPE-PARENT !
    item SHAPE-ITEM-SEEN @ {: seen:n :}
-   seen 6 BIT? 0= if NULL-PTR row SHAPE-VALUES ! then
-   item PART? if -1 row SHAPE-ROOT ! exit then
+   seen 6 BIT? 0= if NULL-PTR shape SHAPE-VALUES ! then
+   item PART? if -1 shape SHAPE-ROOT ! exit then
    seen 6 BIT? if item SHAPE-ITEM-VALUES-AT @ WITHIN-REJECT then
    seen 0 s" a member `in`" NEED
    seen 1 s" a member `out`" NEED
-   k row SHAPE-ROOT !
-   seen 2 BIT? 0= if HOLDS-ANY row SHAPE-HOLDS ! then
-   seen 3 BIT? 0= if s" " row SHAPE-TYPE ! then
-   seen 4 BIT? 0= if s" " row SHAPE-DAY ! then ;
+   k shape SHAPE-ROOT !
+   seen 2 BIT? 0= if HOLDS-ANY shape SHAPE-HOLDS ! then
+   seen 3 BIT? 0= if s" " shape SHAPE-TYPE ! then
+   seen 4 BIT? 0= if s" " shape SHAPE-DAY ! then ;
 
 : READ-SHAPE ( JSON:reader ^reading -- JSON:reader ) {: rd:^ :}
    rd READING-ITEMS @ VEC:PUSH {: item:^ :}
@@ -762,9 +762,9 @@ STRUCTURE reading DERIVE addr
       JSON:READ-REJECT
    then
    rd READING-STORE @ STORE-SHAPES @ {: shapes:^ :}
-   shapes VEC:PUSH {: row:^ :}
-   begin JSON:READ-NEXT JSON:T-KEY = while rd item row SHAPE-MEMBER repeat
-   item row shapes VEC:COUNT 1- SHAPE-END ;
+   shapes VEC:PUSH {: shape:^ :}
+   begin JSON:READ-NEXT JSON:T-KEY = while rd item shape SHAPE-MEMBER repeat
+   item shape shapes VEC:COUNT 1- SHAPE-END ;
 
 \ Maps each shape's name to its index, a repeated name rejected at its
 \ second place.
@@ -803,10 +803,10 @@ STRUCTURE reading DERIVE addr
 : CHAIN-VALUES ( ^VEC:vector<shape> n -- ^VEC:vector<member> )
    {: shapes:^ k:n :}
    k begin dup 0< 0= while
-      shapes swap VEC:AT {: row:^ :}
-      row SHAPE-VALUES @ {: list:^ :}
+      shapes swap VEC:AT {: shape:^ :}
+      shape SHAPE-VALUES @ {: list:^ :}
       list NULL-PTR <> if list exit then
-      row SHAPE-PARENT @
+      shape SHAPE-PARENT @
    repeat drop NULL-PTR ;
 
 \ Rejects a part's list, at at, for naming text the list above it lacks.
@@ -823,9 +823,9 @@ STRUCTURE reading DERIVE addr
 \ it lacks: the part holds only terms of its parent.
 : NARROWER-VALUES ( ^reading ^shape-item ^VEC:vector<shape> n -- )
    {: rd:^ item:^ shapes:^ k:n :}
-   shapes k VEC:AT {: row:^ :}
-   row SHAPE-VALUES @ {: own:^ :}
-   shapes row SHAPE-PARENT @ CHAIN-VALUES {: up:^ :}
+   shapes k VEC:AT {: shape:^ :}
+   shape SHAPE-VALUES @ {: own:^ :}
+   shapes shape SHAPE-PARENT @ CHAIN-VALUES {: up:^ :}
    own NULL-PTR = up NULL-PTR = or if exit then
    own VEC:COUNT 0 ?do
       own i VEC:AT MEMBER-NAME @ {: text:str :}
@@ -843,14 +843,14 @@ STRUCTURE reading DERIVE addr
    item SHAPE-ITEM-WITHIN-AT @ shapes k PART-ROOT {: r:n :}
    rd item shapes k NARROWER-VALUES
    shapes r VEC:AT {: root:^ :}
-   shapes k VEC:AT {: row:^ :}
-   root SHAPE-IN @ row SHAPE-IN !
-   root SHAPE-OUT @ row SHAPE-OUT !
-   root SHAPE-HOLDS @ row SHAPE-HOLDS !
-   root SHAPE-TYPE @ row SHAPE-TYPE !
-   root SHAPE-DAY @ row SHAPE-DAY !
-   r row SHAPE-ROOT !
-   shapes k CHAIN-VALUES row SHAPE-VALUES ! ;
+   shapes k VEC:AT {: shape:^ :}
+   root SHAPE-IN @ shape SHAPE-IN !
+   root SHAPE-OUT @ shape SHAPE-OUT !
+   root SHAPE-HOLDS @ shape SHAPE-HOLDS !
+   root SHAPE-TYPE @ shape SHAPE-TYPE !
+   root SHAPE-DAY @ shape SHAPE-DAY !
+   r shape SHAPE-ROOT !
+   shapes k CHAIN-VALUES shape SHAPE-VALUES ! ;
 
 \ The members of the object the reader is on, the reader left on its `{`.
 : COUNT-MEMBERS ( JSON:reader -- JSON:reader n )
@@ -1301,46 +1301,46 @@ STRUCTURE reading DERIVE addr
    s\" write the column as {\"col\": c, \"shape\": name}" JSON:READ-REJECT ;
 
 : LOOKUP-MEMBER ( JSON:reader ^reading ^key -- JSON:reader )
-   {: rd:^ row:^ :}
+   {: rd:^ key:^ :}
    rd SCRATCH$ {: name:str :}
    name s" from" STR:= if
       rd READING-LOOKUP 0 MARK
       rd s" a SQL FROM item" s" name the lookup's FROM item in `from`"
-      NAME$ row KEY-FROM ! exit
+      NAME$ key KEY-FROM ! exit
    then
    name s" on" STR:= if
       rd READING-LOOKUP 1 MARK
       rd s" a SQL column name" s" name the lookup's column in `on`"
-      NAME$ row KEY-ON ! exit
+      NAME$ key KEY-ON ! exit
    then
    s" `from` or `on`" s" remove the member: a lookup has no other"
    JSON:READ-REJECT ;
 
 \ A key's `lookup` into its from and on.
 : READ-LOOKUP ( JSON:reader ^reading ^key -- JSON:reader )
-   {: rd:^ row:^ :}
+   {: rd:^ key:^ :}
    REQUIRE-OBJECT
    0 rd READING-LOOKUP !
-   begin JSON:READ-NEXT JSON:T-KEY = while rd row LOOKUP-MEMBER repeat
+   begin JSON:READ-NEXT JSON:T-KEY = while rd key LOOKUP-MEMBER repeat
    rd READING-LOOKUP @ 0 s" a member `from`" NEED
    rd READING-LOOKUP @ 1 s" a member `on`" NEED ;
 
 \ A member of a `key`, where keyed, or of an `only`.
 : KEY-MEMBER ( JSON:reader ^reading ^key bool -- JSON:reader )
-   {: rd:^ row:^ keyed:bool :}
+   {: rd:^ key:^ keyed:bool :}
    rd SCRATCH$ {: name:str :}
    name s" col" STR:= if
       rd READING-LEAF 0 MARK
       rd s" a SQL column name" s" name the key's column of `from` in `col`"
-      NAME$ row KEY-COL ! exit
+      NAME$ key KEY-COL ! exit
    then
    name s" set" STR:= if
-      rd READING-LEAF 1 MARK rd SET-AT row KEY-SET ! exit
+      rd READING-LEAF 1 MARK rd SET-AT key KEY-SET ! exit
    then
    keyed name s" lookup" STR:= and if
       rd READING-LEAF 2 MARK
       JSON:READ-PLACE rd READING-LOOKUP-AT !
-      rd row READ-LOOKUP exit
+      rd key READ-LOOKUP exit
    then
    keyed if s" `col`, `set` or `lookup`" else s" `col` or `set`" then
    s" remove the member: a key has no other" JSON:READ-REJECT ;
@@ -1349,65 +1349,65 @@ STRUCTURE reading DERIVE addr
 : READ-KEY ( JSON:reader ^reading bool -- JSON:reader ^key )
    {: rd:^ keyed:bool :}
    REQUIRE-OBJECT
-   rd READING-ARENA @ ARENA:ALLOCATOR [type] key ALLOC:NEW {: row:^ :}
+   rd READING-ARENA @ ARENA:ALLOCATOR [type] key ALLOC:NEW {: key:^ :}
    0 rd READING-LEAF !
    begin JSON:READ-NEXT JSON:T-KEY = while
-      rd row keyed KEY-MEMBER
+      rd key keyed KEY-MEMBER
    repeat
    rd READING-LEAF @ 0 s" a member `col`" NEED
    rd READING-LEAF @ 1 s" a member `set`" NEED
-   row ;
+   key ;
 
 : PAIR-MEMBER ( JSON:reader ^reading ^pair -- JSON:reader )
-   {: rd:^ row:^ :}
+   {: rd:^ pair:^ :}
    rd SCRATCH$ {: name:str :}
    name s" col" STR:= if
       rd READING-LEAF 0 MARK
       rd s" a SQL column name" s" name the pair's key column of `from` in `col`"
-      NAME$ row PAIR-COL ! exit
+      NAME$ pair PAIR-COL ! exit
    then
    name s" call" STR:= if
       rd READING-LEAF 1 MARK
       rd s" a SQL function name" s" name the pair's function in `call`"
-      NAME$ row PAIR-CALL ! exit
+      NAME$ pair PAIR-CALL ! exit
    then
    s" `col` or `call`" s" remove the member: a pair has no other"
    JSON:READ-REJECT ;
 
 : READ-PAIR ( JSON:reader ^reading -- JSON:reader ^pair ) {: rd:^ :}
    REQUIRE-OBJECT
-   rd READING-ARENA @ ARENA:ALLOCATOR [type] pair ALLOC:NEW {: row:^ :}
+   rd READING-ARENA @ ARENA:ALLOCATOR [type] pair ALLOC:NEW {: pair:^ :}
    0 rd READING-LEAF !
-   begin JSON:READ-NEXT JSON:T-KEY = while rd row PAIR-MEMBER repeat
+   begin JSON:READ-NEXT JSON:T-KEY = while rd pair PAIR-MEMBER repeat
    rd READING-LEAF @ 0 s" a member `col`" NEED
    rd READING-LEAF @ 1 s" a member `call`" NEED
-   row ;
+   pair ;
 
 \ A member of a `carries`; its `p` is checked once every source is read.
 : CARRIES-MEMBER ( JSON:reader ^reading ^carry -- JSON:reader )
-   {: rd:^ row:^ :}
+   {: rd:^ carry:^ :}
    rd SCRATCH$ {: name:str :}
    name s" p" STR:= if
       rd READING-CARRY 0 MARK
       rd READING-CARRIES @ VEC:PUSH {: e:^ :}
-      JSON:READ-PLACE e CARRY-READ-PLACE !  row e CARRY-READ-CARRY !
+      JSON:READ-PLACE e CARRY-READ-PLACE !  carry e CARRY-READ-CARRY !
       rd READING-BLOCKS @ VEC:COUNT e CARRY-READ-BLOCK !
-      REQUIRE-OBJECT rd READ-TERM$ row CARRY-P ! exit
+      REQUIRE-OBJECT rd READ-TERM$ carry CARRY-P ! exit
    then
    name s" key" STR:= if
-      rd READING-CARRY 1 MARK rd false READ-KEY row CARRY-KEY ! exit
+      rd READING-CARRY 1 MARK rd false READ-KEY carry CARRY-KEY ! exit
    then
    s" `p` or `key`" s" remove the member: `carries` has no other"
    JSON:READ-REJECT ;
 
 : READ-CARRIES ( JSON:reader ^reading -- JSON:reader ^carry ) {: rd:^ :}
    REQUIRE-OBJECT
-   rd READING-ARENA @ ARENA:ALLOCATOR [type] carry ALLOC:NEW {: row:^ :}
+   rd READING-ARENA @ ARENA:ALLOCATOR [type] carry ALLOC:NEW {: carry:^ :}
    0 rd READING-CARRY !
-   begin JSON:READ-NEXT JSON:T-KEY = while rd row CARRIES-MEMBER repeat
+   begin JSON:READ-NEXT JSON:T-KEY = while rd carry CARRIES-MEMBER repeat
    rd READING-CARRY @ 0 s" a member `p`" NEED
    rd READING-CARRY @ 1 s" a member `key`" NEED
-   row ;
+   carry ;
 
 : FLAG ( JSON:reader -- JSON:reader bool )
    JSON:READ-TOKEN JSON:T-TRUE = if true exit then

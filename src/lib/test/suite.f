@@ -1,8 +1,8 @@
-\ suite.f - package TEST: suite, group and row registration and the run loop.
+\ suite.f - package TEST: suite, group and test registration and the run loop.
 \ A project adapter installs the hooks (SETUP! through
 \ STDIN-RUNNER!); fixture helper words belong in a private package, not
 \ global stemmed names.
-\ STORAGE CLASS. PROCESS-WIDE: the rows, group table, argument buffer and
+\ STORAGE CLASS. PROCESS-WIDE: the tests, group table, argument buffer and
 \ hooks are one per process; one task registers and runs a suite.
 
 require src/lib/error.f
@@ -168,7 +168,7 @@ defer STDIN-RUNNER ( str str -- )
 \ A token that must be there. Never name it `parse-name`: the wordlist is
 \ case-insensitive, so a private PARSE-NAME shadows the engine's word for every
 \ later definition in this package, and PARSE-ARGS' end-of-input branch then
-\ answers E-STR-BOUNDS instead of the row rejection.
+\ answers E-STR-BOUNDS instead of the test rejection.
 : REQUIRED-NAME ( -- str )
    parse-name dup STR:LEN 0= if drop E-STR-BOUNDS throw then ;
 
@@ -205,10 +205,10 @@ defer STDIN-RUNNER ( str str -- )
    s STR:LEN 5 > if s STR:DATA 5 >str s" TEST:" STR:=CI if s STR:DATA 5 + s STR:LEN 5 - >str exit then then
    s ;
 
-\ A row opener, bare or TEST:-qualified. Such a token can never be an argument:
-\ the row before it was never closed, so its argument list ran on into this row.
+\ A test opener, bare or TEST:-qualified. Such a token can never be an argument:
+\ the test before it was never closed, so its argument list ran on into this test.
 \ SEQ/PARA are absent on purpose — they are mode tokens, reserved only as names.
-: ROW-KEYWORD? ( str -- bool )
+: ITEM-KEYWORD? ( str -- bool )
    UNQUALIFIED {: s:str :}
    s s" SUITE"          STR:=CI
    s s" SUITE-STDIN"    STR:=CI or
@@ -260,33 +260,33 @@ defer STDIN-RUNNER ( str str -- )
    0 it ITEM-ARG-COUNT !
    0 it ITEM-PRELOAD-COUNT ! ;
 
-: ROW-UNTERMINATED ( n -- ) {: id:n :}
-   s" test: row " type id ITEM-NAME$ type s"  has no ;SUITE" type cr
+: ITEM-UNTERMINATED ( n -- ) {: id:n :}
+   s" test: " type id ITEM-NAME$ type s"  has no ;SUITE" type cr
    E-SUITE-ROW throw ;
 
-: ROW-BAD-ENTRIES ( n -- ) {: id:n :}
-   s" test: row " type id ITEM-NAME$ type s"  has invalid ENTRIES boundary" type cr
+: ITEM-BAD-ENTRIES ( n -- ) {: id:n :}
+   s" test: " type id ITEM-NAME$ type s"  has invalid ENTRIES boundary" type cr
    E-SUITE-ROW throw ;
 
 : ENTRY-PRESENT? ( n -- bool ) {: id:n :}
    id ITEM-ARG-COUNT@ id ITEM-PRELOAD-COUNT@ > ;
 
-\ One token of a row's argument list. A row ends at ;SUITE and nowhere else, so
-\ the end of input and a row keyword are both the missing terminator, named.
+\ One token of a test's argument list. A test ends at ;SUITE and nowhere else, so
+\ the end of input and a test keyword are both the missing terminator, named.
 : ARG-TOKEN ( str n -- ) {: s:str id:n :}
    s ;SUITE? if
-      DEF-ENTRIES @ if id ENTRY-PRESENT? 0= if id ROW-BAD-ENTRIES then then
+      DEF-ENTRIES @ if id ENTRY-PRESENT? 0= if id ITEM-BAD-ENTRIES then then
       -1 DEF-ID ! exit
    then
-   s STR:LEN 0= if id ROW-UNTERMINATED then
-   s ROW-KEYWORD? if id ROW-UNTERMINATED then
+   s STR:LEN 0= if id ITEM-UNTERMINATED then
+   s ITEM-KEYWORD? if id ITEM-UNTERMINATED then
    s s" --" STR:= if
-      DEF-ENTRIES @ if id ENTRY-PRESENT? 0= if id ROW-BAD-ENTRIES then then
+      DEF-ENTRIES @ if id ENTRY-PRESENT? 0= if id ITEM-BAD-ENTRIES then then
       0 0= DEF-SCRIPT !
    then
    DEF-SCRIPT @ 0= if
       s s" ENTRIES" STR:=CI if
-         DEF-ENTRIES @ if id ROW-BAD-ENTRIES then
+         DEF-ENTRIES @ if id ITEM-BAD-ENTRIES then
          id ITEM-ARG-COUNT@ id ITEM-REC ITEM-PRELOAD-COUNT !
          0 0= DEF-ENTRIES ! exit
       then
@@ -420,10 +420,10 @@ EXPORT ITEM-NAME$
       then
    loop ;
 
-\ Visit the source files before a row's script separator. The registry is the
+\ Visit the source files before a test's script separator. The registry is the
 \ authority for what the adapter passes after --load; the same file can belong
-\ to several rows with different argv.
-: VISIT-ROW-FILES ( n [ n bool str -- ] -- ) {: id:n visit :}
+\ to several tests with different argv.
+: VISIT-ITEM-FILES ( n [ n bool str -- ] -- ) {: id:n visit :}
    id ITEM-ARG-OFF@
    id ITEM-ARG-COUNT@ 0 ?do
       dup ARG$ {: path:str :}
@@ -433,7 +433,7 @@ EXPORT ITEM-NAME$
    loop drop ;
 
 : VISIT-LOAD-FILES ( [ n bool str -- ] -- ) {: visit :}
-   ITEM-COUNT 0 ?do i RUNS? if i visit VISIT-ROW-FILES then loop ;
+   ITEM-COUNT 0 ?do i RUNS? if i visit VISIT-ITEM-FILES then loop ;
 
 : DEFAULTS ( -- )
    [: NOOP ;] SETUP!
@@ -452,8 +452,8 @@ EXPORT ITEM-NAME$
    ARG-VEC 0 VEC:RESIZE
    DEFAULT-GROUP ;
 
-\ `TEST:GROUP SEQ|PARA name` ... `TEST:;GROUP`; PARA rows start without waiting
-\ for each other, so a row that needs an idle pool belongs in a SEQ group.
+\ `TEST:GROUP SEQ|PARA name` ... `TEST:;GROUP`; PARA tests start without waiting
+\ for each other, so a test that needs an idle pool belongs in a SEQ group.
 : GROUP ( -- )
    MODE-TOKEN {: mode:n :}
    NAME-TOKEN {: s:str :}
@@ -480,11 +480,11 @@ parses: GROUP 2
 parses-through: SUITE 1 ( ;SUITE TEST:;SUITE )
 parses-through: SUITE-STDIN 2 ( ;SUITE TEST:;SUITE )
 
-\ Called once. Offers rows to their runner in registration order between SETUP
+\ Called once. Offers tests to their runner in registration order between SETUP
 \ and TEARDOWN, which receives the run's throw code; RUN rethrows it. DRAIN runs
-\ on entry to a SEQ group, before and after each of its rows, and once at the
-\ end. A row whose arguments reach another row keyword or the end of input
-\ throws E-SUITE-ROW (`test: row <name> has no ;SUITE`).
+\ on entry to a SEQ group, before and after each of its tests, and once at the
+\ end. A test whose arguments reach another test keyword or the end of input
+\ throws E-SUITE-ROW (`test: <name> has no ;SUITE`).
 : RUN ( -- )
    RUN-ACT ;
 

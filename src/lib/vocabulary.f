@@ -56,7 +56,7 @@ public
 \ SOURCE-ROOT! or WITH-SOURCE-ROOT once sealed, and a source outside the root
 \ throw 70, which a `catch` around `included` takes. ALLOW-PACKAGE or RESTRICT
 \ once sealed, an unknown package and a package publishing a word spelled like
-\ a dispatched keyword row, case folded (tier 0 would read it as the row, not
+\ a dispatched keyword, case folded (tier 0 would read it as the keyword, not
 \ the word), exit with 107; their records note `package`, `keyword` and `in`,
 \ the caller. A wid at or above POLICY-WID-MAX (it has no admission bit) prints
 \ one line and exits with 107.

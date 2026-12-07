@@ -708,7 +708,7 @@ variable MISSED
    loop ;
 
 
-\ Mapping costs time bounded whatever the offset, or the row overruns
+\ Mapping costs time bounded whatever the offset, or the test overruns
 \ its CPU budget.
 : WIDE-OWNER-RANGES ( -- )
    CHILDREN 4 * 7 + 2 * 2 + {: size:n :}

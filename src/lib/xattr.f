@@ -4,7 +4,7 @@
 \ bytes, throws E-XATTR with ERANGE as FS:ERRNO before any call; a name
 \ holding a NUL throws E-FFI-NUL. Any other rejection a word does not answer is
 \ E-XATTR with the call's errno as FS:ERRNO, logged with its text.
-\ STORAGE CLASS. TASK-LOCAL: the name's C copy is one TASK:+USERS row.
+\ STORAGE CLASS. TASK-LOCAL: the name's C copy is one TASK:+USERS slot.
 \ CALLER-OWNED: every value and GET's buffer.
 HB-TARGET-LINUX? ?TARGET
 require src/lib/error.f
@@ -36,7 +36,7 @@ private
 255 constant NAME-MAX
 1 constant XATTR-CREATE
 
-NAME-MAX FFI:CSTR-ROOM TASK:+USERS NAME-ROW u8
+NAME-MAX FFI:CSTR-ROOM TASK:+USERS NAME-SLOT u8
 
 PROCESS-SYMBOLS
 FUNCTION: GET-CALL fgetxattr ( n ^u8 ^u8 n -- n ) ;FUNCTION
@@ -48,7 +48,7 @@ FUNCTION: REMOVE-CALL fremovexattr ( n ^u8 -- i32 ) ;FUNCTION
 : NAMEZ ( str -- ^u8 )
    {: name:str :}
    name STR:LEN 0=  name STR:LEN NAME-MAX >  or if FS:ERANGE FS:CAUSE! E-XATTR throw then
-   name 0 NAME-ROW NAME-MAX FFI:CSTR-ROOM SPAN:MAKE FFI:CSTR ;
+   name 0 NAME-SLOT NAME-MAX FFI:CSTR-ROOM SPAN:MAKE FFI:CSTR ;
 
 : FAIL ( n str str -- )
    {: e:n call:str name:str :}

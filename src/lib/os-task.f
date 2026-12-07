@@ -6,7 +6,7 @@
 \ E-TASK-THREAD instead, its cause in the task's FS-ABI errno cell. The backend
 \ is os-task/windows.f on Windows and os-task/posix.f elsewhere; it is included,
 \ not required, so a file that requires this one may call its words.
-\ STORAGE CLASS. PROCESS-WIDE: the backend's FUNCTION: rows and the queue's
+\ STORAGE CLASS. PROCESS-WIDE: the backend's FUNCTION: declarations and the queue's
 \ epoll_event; TASK-LOCAL: the OS-TASK-ABI band; CALLER-OWNED: every record a
 \ word takes.
 

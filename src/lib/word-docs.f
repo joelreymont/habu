@@ -182,7 +182,7 @@ variable IN-GLOBAL                            \ the open section is `global`
 : FLAG? ( n n -- bool ) {: k:n bit:n :}
    k FLAGS-CELL FIELD@ bit and 0<> ;
 
-\ The open package's path, as the engine names its row: PKG, or PKG:PART.
+\ The open package's path, as the engine names its entry: PKG, or PKG:PART.
 : PATH-U ( -- n )
    IN-GLOBAL @ if 0 exit then
    PART-U @ 0= if PKG-U @ exit then

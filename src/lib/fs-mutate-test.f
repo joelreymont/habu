@@ -13,7 +13,7 @@ require src/lib/fmt.f                               \ the TMPDIR child's uncaugh
 require src/lib/process-env.f
 require src/lib/engine-candidate.f                  \ the TMPDIR child's engine
 require src/lib/test/ending.f                      \ the TMPDIR child's outcome
-require src/lib/task.f                              \ the two-task rows at the end
+require src/lib/task.f                              \ the two-task tests at the end
 require src/lib/test/wait.f                         \ the workers' waits on each other
 require src/lib/test/stderr.f                       \ the staged cleanup line
 require src/lib/fs-identity.f
@@ -1840,7 +1840,7 @@ public
 
 ;package
 
-\ Each row runs one module word in two tasks at once and asserts what the other
+\ Each test runs one module word in two tasks at once and asserts what the other
 \ task could not disturb. T1 is the witnessed failure, a task's returned temp
 \ directory path replaced by another task's: it fails when fs-mutate.f stages
 \ that name process-wide. T7 fails when FS:COPY-FILE-STREAM pumps through one
@@ -2103,7 +2103,7 @@ variable T6-BAD
 \ The removed tree is not the walked one: a walk holds its directory open, and
 \ getdirentries64 on a removed directory's descriptor answers -1, which the walk
 \ reports as E-FS-DIR (measured). Two walks in flight cover disjoint trees. The
-\ row proves the removal moves no part of the walk's state: every path the
+\ test proves the removal moves no part of the walk's state: every path the
 \ callback gets starts at the walked root, and both files are still found.
 : UNDER? ( str str -- bool ) {: s:str rs:str :}
    s STR:LEN rs STR:LEN <= if false exit then
@@ -2198,7 +2198,7 @@ public
 ;package
 
 \ A directory and then GROWS files inside it are registered, enough to grow the
-\ row several times over; one middle file is forgotten once removed.
+\ registry several times over; one middle file is forgotten once removed.
 \ FS:CLEANUP-RUN must take every file before the directory, a plain rmdir: a
 \ slot the growth or the forget's shift lost leaves its file.
 package FMT-GROW
@@ -2288,7 +2288,7 @@ public
 ;package
 
 \ The worker registers once the run removes the marker, its newest slot. Without
-\ FS:CLEANUP-RUN's hold, a run over FILES entries reads freed rows: SIGSEGV.
+\ FS:CLEANUP-RUN's hold, a run over FILES entries reads freed entries: SIGSEGV.
 package FMT-RACE
 private
 

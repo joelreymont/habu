@@ -17,7 +17,7 @@ public
 
 \ The capture is the only evidence of where a child stopped before its deadline,
 \ so the timeout arm prints the program and its streams, then throws
-\ E-PROC-TIMEOUT so the row still reports a timeout.
+\ E-PROC-TIMEOUT so the test still reports a timeout.
 : TIMED-OUT ( str str str -- )
    {: src:str out:str err:str :}
    s" timeout: the child passed its deadline" type cr

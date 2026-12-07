@@ -108,7 +108,7 @@ variable TAT-SCRIPT-U
 : TAT-EXPECT-FAILURES ( n -- )
    T-FAILURES <> if s" assert-test: unexpected failure count" EXIT-STATUS:FAILURE die then ;
 
-\ q fails on purpose, and a TFAIL record on the row's stdout fails the row,
+\ q fails on purpose, and a TFAIL record on the test's stdout fails the test,
 \ so q's output goes to GT-OUT$; checks run after, where their failures show.
 : TAT-CAPTURE ( [ -- ] -- ) {: q :}
    s" habu-assert-capture" GT-START
@@ -133,7 +133,7 @@ variable TAT-SCRIPT-U
    d line STR:LEN 1+ = and ;
 
 \ The capture holds case id's record, labelled label, as a whole line: a
-\ record that starts mid-line fails no row.
+\ record that starts mid-line fails no test.
 : TAT-EXPECT-RECORD ( n str -- ) {: id:n label:str :}
    GT-OUT$ {: out:str :}
    0 begin out STR:LF rot STR:SPLIT-NEXT while

@@ -1,4 +1,4 @@
-\ os-file/posix.f - OS-FILE on macOS and Linux: the file rows and libc's file
+\ os-file/posix.f - OS-FILE on macOS and Linux: the file primitives and libc's file
 \ calls. Each word answers as its call does: a negative number on failure, the
 \ libc calls' cause in ERRNO.
 
@@ -142,7 +142,7 @@ EXPORT FFI:ERRNO
    HB-TARGET-MACOS? if buf 48 + LE:U64@ buf 56 + LE:U64@ exit then
    buf 88 + LE:U64@ buf 96 + LE:U64@ ;
 
-\ Rewrites libc's struct stat in the buffer into the layout the stat64 rows
+\ Rewrites libc's struct stat in the buffer into the layout the stat64 primitives
 \ leave, which macOS's struct stat already is. Every field is read before one
 \ is written: on Linux the size and the modification time trade places.
 : LIBC>STAT ( ^u8 -- ) {: buf:^ :}
@@ -246,12 +246,12 @@ private
 2 constant F-SETFD
 3 constant F-GETFL
 4 constant F-SETFL
-73 constant F-SETNOSIGPIPE            \ Darwin's; the Linux rows take it too
+73 constant F-SETNOSIGPIPE            \ Darwin's; the Linux primitives take it too
 74 constant F-GETNOSIGPIPE            \ Darwin's
 1 constant FD-CLOEXEC
 
 public
-\ The words below answer as the engine's rows do: the result, or the errno
+\ The words below answer as the engine's primitives do: the result, or the errno
 \ negated.
 
 \ A pipe: read end, write end and 0, both ends close-on-exec.
@@ -261,7 +261,7 @@ public
 \ makes alike.
 : PIPE-TO-CHILD ( -- n n n ) pipe ;
 
-\ poll(2) over n struct pollfd rows in its layout, waiting at most n ms.
+\ poll(2) over n struct pollfd records in its layout, waiting at most n ms.
 : POLL ( ^u8 n n -- n ) poll ;
 
 \ Marks the descriptor close-on-exec: 0.
@@ -290,7 +290,7 @@ public
 \ the open file description; Linux has no such query.
 : NOSIGPIPE? ( n -- n ) F-GETNOSIGPIPE 0 fcntl ;
 
-\ Sets or clears that: 0. On Linux the engine's row ignores SIGPIPE
+\ Sets or clears that: 0. On Linux the engine's primitive ignores SIGPIPE
 \ process-wide instead, whatever the flag.
 : NOSIGPIPE! ( n bool -- n ) {: fd on:bool :}
    fd F-SETNOSIGPIPE on if 1 else 0 then fcntl ;
@@ -331,7 +331,7 @@ FUNCTION: UNLINK-AT unlinkat ( n ^u8 n -- i32 ) ;FUNCTION
 
 \ write(2) through libc: a failure's cause is in ERRNO.
 FUNCTION: WRITE-ERRNO write ( n str -- n ) ;FUNCTION
-\ open(2) through libc: a failure's cause is in ERRNO, where OPEN's row leaves
+\ open(2) through libc: a failure's cause is in ERRNO, where OPEN's primitive leaves
 \ it in the task's errno cell.
 FUNCTION: OPEN-ERRNO open ( ^u8 n n -- i32 ) 2 VARIADIC ;FUNCTION
 FUNCTION: FSYNC fsync ( n -- i32 ) ;FUNCTION

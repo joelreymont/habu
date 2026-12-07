@@ -235,7 +235,7 @@ $11A7 constant TRAIL-BASE
    again ;
 
 : CLASS ( n -- n )
-   UNICODE-COMPOSE-DATA:CLASSES 3 UNICODE-TABLE:RANGE-ROW
+   UNICODE-COMPOSE-DATA:CLASSES 3 UNICODE-TABLE:RANGE-ENTRY
    if 2 cells + @ else drop 0 then ;
 
 : SYLLABLE? ( n -- bool )

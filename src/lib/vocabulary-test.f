@@ -190,7 +190,7 @@ variable CODE                          \ the last child's exit code, -1 when it 
    s" allow-call" s" error[E-POLICY]: `VOCABULARY:ALLOW-PACKAGE` is not in the vocabulary this source may use" s" test/policy/allow-call.f:2:" TIER0-REJECTS
    s" seal-call" s" error[E-POLICY]: `VOCABULARY:RESTRICT` is not in the vocabulary this source may use" s" test/policy/seal-call.f:2:" TIER0-REJECTS ;
 
-\ Tier 0 rejects at its compile rows and call lookup.
+\ Tier 0 rejects at its compile entries and call lookup.
 : BODIES ( -- )
    s" capture" s" error[E-POLICY]: `require` is not in the vocabulary this source may use" s" test/policy/capture.f:2:" TIER0-REJECTS
    s" execute" s" error[E-POLICY]: `execute` is not in the vocabulary this source may use" s" test/policy/execute.f:1:" TIER0-REJECTS
@@ -218,8 +218,8 @@ variable CODE                          \ the last child's exit code, -1 when it 
    s" do" s" error[E-POLICY]: `do` is not in the vocabulary this source may use" s" test/policy/do.f:1:" TIER0-REJECTS
    s" stray-close" s" error[E-POLICY]: `:}` is not in the vocabulary this source may use" s" test/policy/stray-close.f:1:" TIER0-REJECTS ;
 
-\ At tier 0 a keyword row would answer a global name before any lookup, and a
-\ pass-2 row a token of a body holding a wide value, which tier 0 lowers again.
+\ At tier 0 a keyword's entry would answer a global name before any lookup, and a
+\ pass-2 entry a token of a body holding a wide value, which tier 0 lowers again.
 : NAMES ( -- )
    TIER0 s" kwname" 70 s" error[E-RESERVED-DEFINITION]: `begin` is a keyword and cannot name a definition" s" test/policy/kwname.f:2:" s" " SAYS
    s" own-keyword" s" error[E-POLICY]: `dup` is not in the vocabulary this source may use" s" test/policy/own-keyword.f:4:" TIER0-REJECTS

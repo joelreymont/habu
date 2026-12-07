@@ -8,7 +8,7 @@
 \ allocates from init to the matching *End, which every path of a one-shot
 \ word and of WITH-INFLATE-RAW reaches.
 \ STORAGE CLASS. TASK-LOCAL: the one-shot words' z_stream and the overflow
-\ byte are TASK:+USER rows, cleared after every call, so no address survives
+\ byte are TASK:+USER slots, cleared after every call, so no address survives
 \ into a saved image. CALLER-OWNED: an INFLATE-RAW-OPEN stream and its libz
 \ state live in heap memory until INFLATE-CLOSE.
 

@@ -146,7 +146,7 @@ variable PREVIOUS
    1 cp LISTED ! ;
 
 : TABLE-CLASS ( n -- n )
-   UNICODE-COMPOSE-DATA:CLASSES 3 UNICODE-TABLE:RANGE-ROW
+   UNICODE-COMPOSE-DATA:CLASSES 3 UNICODE-TABLE:RANGE-ENTRY
    if 2 cells + @ else drop 0 then ;
 
 \ Ranges ascend and are disjoint, each of one nonzero class.

@@ -4,7 +4,7 @@
 \ filesystem does not keep answers false, its value the kernel's dummy. A
 \ failing statx is logged with its text and throws E-FS-STAT with FS:ERRNO its
 \ errno; the descriptor stays open.
-\ STORAGE CLASS. TASK-LOCAL: the statx buffer, a TASK:+USERS row.
+\ STORAGE CLASS. TASK-LOCAL: the statx buffer, a TASK:+USERS slot.
 \ PROCESS-WIDE: the empty path, never written.
 HB-TARGET-LINUX? ?TARGET
 
@@ -36,13 +36,13 @@ $20 constant APPEND
 private
 $1000 constant AT-EMPTY-PATH
 
-STATX-BYTES TASK:+USERS STATX-ROW u8
+STATX-BYTES TASK:+USERS STATX-SLOT u8
 1 BUFFER: EMPTY-PATH
 
 PROCESS-SYMBOLS
 FUNCTION: STATX-CALL statx ( n ^u8 n n ^u8 -- i32 ) ;FUNCTION
 
-: BUF ( -- ^u8 ) 0 STATX-ROW ;
+: BUF ( -- ^u8 ) 0 STATX-SLOT ;
 
 : FAIL ( fd -- ) {: file:fd :}
    FFI:ERRNO {: e:n :}
