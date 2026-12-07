@@ -1944,6 +1944,16 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" SELECT * WHERE { GRAPH <urn:test:notes> { t:1 rdfs:comment ?c } }"
    s" {'head':{'vars':['c']},'results':{'bindings':[{'c':{'type':'literal','value':'oiled'}}]}}"
    EXPECT
+   \ A value computed once meets the digest column; one that errs, no row.
+   s" SELECT ?s WHERE { GRAPH <urn:test:notes> { ?s rdfs:comment ?c } FILTER(?c = LCASE('OILED')) }"
+   s" {'head':{'vars':['s']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:1'}}]}}"
+   EXPECT
+   s" SELECT ?s WHERE { GRAPH <urn:test:notes> { ?s rdfs:comment ?c } FILTER(?c = LCASE('AB')) }"
+   s" {'head':{'vars':['s']},'results':{'bindings':[]}}"
+   EXPECT
+   s" SELECT ?s WHERE { GRAPH <urn:test:notes> { ?s rdfs:comment ?c } FILTER(?c = IF(1/0 > 1, 'oiled', 'worn')) }"
+   s" {'head':{'vars':['s']},'results':{'bindings':[]}}"
+   EXPECT
    s" SELECT ?g ?c WHERE { GRAPH ?g { t:3 ?p ?c } }"
    s" {'head':{'vars':['g','c']},'results':{'bindings':[{'g':{'type':'uri','value':'urn:test:notes'},'c':{'type':'literal','value':'worn'}}]}}"
    EXPECT

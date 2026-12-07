@@ -54,9 +54,10 @@
 \ testing one of its columns set, or none where it is `notnull`.
 \ A constant a column with a `digest` d must equal is also compared through
 \ d, outside a negated property set, and so is a term VALUES, BIND or a
-\ filter's `=` or IN gives the column's variable, read through a derived
-\ table too, and through a union of sources only where each source binding
-\ the variable reads it from a column with d.
+\ filter's `=` or IN gives the column's variable, or a value a filter's `=`
+\ computes from no variable it sees, read through a derived table too, and
+\ through a union of sources only where each source binding the variable
+\ reads it from a column with d.
 \ A column slot or `cols` entry stating `present` c is tested by c where
 \ the same store without it tests the column IS NOT NULL on the slot's own
 \ row, and otherwise compiles to the same text.
@@ -3990,6 +3991,40 @@ HEAVY-SLICE-READ
    typed al PAIR-SQL s" md5(t1.o) = md5(t.txt($1))" STR:COUNT-SUB 1 T=
    s\" SELECT ?s WHERE { VALUES ?o { \"x\" } ?s <urn:a> ?o }"
    typed al PAIR-SQL s" md5(t1.o) IN (md5(t.txt($1)))" STR:COUNT-SUB 1 T=
+   s" a value computed from no variable meets a column through its digest"
+   T-LABEL
+   s\" SELECT ?s WHERE { ?s <urn:a> ?o FILTER(?o = LCASE(\"X\")) }"
+   typed al PAIR-SQL {: right:str :}
+   right
+   s" WHERE (t1.o, md5(t1.o)) = (SELECT t2.v1, md5(t2.v1) FROM (SELECT (CASE WHEN "
+   STR:COUNT-SUB 1 T=
+   right s" AS v1 OFFSET 0) AS t2) AND " STR:COUNT-SUB 1 T=
+   right s" CASE WHEN " STR:COUNT-SUB 1 T=  right s" t1.o" STR:COUNT-SUB 2 T=
+   s\" SELECT ?s WHERE { ?s <urn:a> ?o FILTER(LCASE(\"X\") = ?o) }"
+   typed al PAIR-SQL right T$=
+   s" so does one compared with a group key" T-LABEL
+   s\" SELECT ?o WHERE { ?s <urn:a> ?o } GROUP BY ?o HAVING(?o = LCASE(\"X\"))"
+   typed al PAIR-SQL {: key:str :}
+   key s" .v1)) = (SELECT t3.v1, md5(t3.v1) FROM (SELECT (CASE WHEN "
+   STR:COUNT-SUB 1 T=
+   key s" CASE WHEN " STR:COUNT-SUB 1 T=
+   s" one that reads a variable, an aggregate or a volatile call has one compare"
+   T-LABEL
+   s" SELECT ?s WHERE { ?s <urn:a> ?o . ?s <urn:f> ?y FILTER(UCASE(?y) = ?o) }"
+   typed al PAIR-SQL {: read:str :}
+   read s" md5(" STR:COUNT-SUB 0 T=  read s"  END) = t1.o)" STR:COUNT-SUB 1 T=
+   read s" CASE WHEN " STR:COUNT-SUB 1 T=
+   s" SELECT ?o WHERE { ?s <urn:a> ?o . ?s <urn:f> ?y } GROUP BY ?o HAVING(?o = UCASE(MAX(?y)))"
+   typed al PAIR-SQL {: most:str :}
+   most s" md5(" STR:COUNT-SUB 0 T=  most s" .v1 = (CASE WHEN " STR:COUNT-SUB 1 T=
+   al 0 [type] u8 VEC:NEW {: bools:^ :}
+   typed s\" \"shapes\": {"
+   s\" \"shapes\": {\"bool\": {\"in\": \"t.bool\", \"out\": \"t.bool_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#boolean\"], \"type\": \"boolean\"}, "
+   bools PAIR-REPLACE
+   s\" SELECT ?s WHERE { ?s <urn:a> ?o FILTER(?o = STR(STRUUID() = \"x\")) }"
+   bools VEC:BYTES al PAIR-SQL {: drawn:str :}
+   drawn s" md5(" STR:COUNT-SUB 0 T=  drawn s" (t1.o = (" STR:COUNT-SUB 1 T=
+   drawn s" struuid()" STR:COUNT-SUB 1 T=
    s" a lowered `=` or IN of a number meets a column through its digest"
    T-LABEL
    s" SELECT ?s WHERE { ?s <urn:n> ?n FILTER(?n = 5) }"

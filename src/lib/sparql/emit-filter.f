@@ -56,25 +56,32 @@
 \ round, IN a list of only those, or sameTerm of it and any constant also
 \ adds the native equality it implies. A keyed native binding's implied
 \ equality with an IRI or a plain string is its key match, one for an IN list,
-\ which a lowered `=` or IN of it adds too. Each other native equality or
-\ IN of a column with a `digest` f, implied or lowered, but a `day`
-\ compare or one with a float or double compared as a number, also adds
-\ f(column) = f(value), or f(column) IN their f. A conjunct that is a
+\ which a lowered `=` or IN of it adds too. Each other native equality with a
+\ constant, or IN of constants, of a column with a `digest` f, implied or
+\ lowered, but a `day` compare or one with a float or double compared as a
+\ number, also adds f(column) = f(value), or f(column) IN their f. A lowered
+\ `=` of such a column and a computed value that reads no variable the filter
+\ sees and no aggregate, and calls no RAND, UUID or STRUUID, compares
+\ (column, f(column)) with a subquery's (value, f(value)), which PostgreSQL
+\ computes once, so an index finds the rows; any other computed value keeps
+\ its one compare, which PostgreSQL can hash. A conjunct that is a
 \ lowered `<`, `<=`, `>` or `>=` of a number, instant or time column whose
 \ `digest` f the store lists in `ordered` and a constant also adds
 \ f(column) <= f(value) where the column is the lesser side, else >=, a
 \ float or double's value the edge its compare meets; a lowered `=` of
 \ one and a float or double adds both edges'. Each conjunct of the test
-\ stays and decides, except such an `=` that is not lowered, and such an IN
-\ that is not lowered of a binding with no key, which its implied equality
-\ states exactly.
+\ stays and decides, except such an `=` that is not lowered, such an IN that
+\ is not lowered of a binding with no key, and an `=` of such a computed
+\ value, which the equality each adds states exactly.
 
 require src/lib/sparql/store.f
 require src/lib/sparql/syntax.f
+require src/lib/sparql/parse.f
 require src/lib/sparql/lex.f
 require src/lib/sparql/iri.f
 require src/lib/vector.f
 require src/lib/sparql/expression.f
+require src/lib/sparql/validate.f
 require src/lib/sparql/statement.f
 require src/lib/sparql/write.f
 require src/lib/sparql/emit-plan.f
@@ -82,6 +89,7 @@ require src/lib/sparql/emit-parameter.f
 require src/lib/sparql/emit-binding.f
 require src/lib/sparql/emit-candidate.f
 require src/lib/sparql/emit-triple.f
+require src/lib/sparql/emit-narrow.f
 
 package SPARQL
 private
@@ -503,10 +511,81 @@ private
    {: plan a:n b:n lowered:bool where:^ :}
    plan a b lowered where +FIXED plan b a lowered where +FIXED ;
 
-\ A lowered `=` is its own native equality: with an untyped constant it adds
-\ +FIXED's key match or digest compare, with a typed one but a DAY the latter.
+\ Whether PARSE marked node n volatile.
+: VOLATILE? ( ^syntax n -- bool ) NODE-FLAGS@ F-VOLATILE and 0<> ;
+
+\ Whether test holds of a variable at or below node top; an EXISTS group's
+\ SQL reads each one the scope binds, its substitution.
+: READS-ANY? ( ^plan n [ n -- bool ] -- bool )
+   {: plan top:n test :} plan TREE {: state :}
+   top begin dup 0<> while
+      {: node:n :} plan node FOUND-VAR {: var:n :}
+      var 0< 0= if var test execute if true exit then then
+      state node NODE-PARTS {: one:n two:n three:n next:n :}
+      plan one test RECURSE if true exit then
+      plan two test RECURSE if true exit then
+      plan three test RECURSE if true exit then
+      next
+   repeat drop false ;
+
+\ Whether found or the leaf is an aggregate call; what WALK walks next.
+: AGGREGATE-FOUND ( bool ^syntax n -- bool n )
+   {: found:bool state leaf:n :}
+   state leaf AGGREGATE-CALL? if true 0 exit then
+   found state leaf OPERAND ;
+
+\ Whether x's value may differ by row: it reads a variable the scope binds
+\ or calls an aggregate of its own query, a column of the grouped rows.
+: BY-ROW? ( ^plan n -- bool )
+   {: plan x:n :}
+   false plan TREE x [: AGGREGATE-FOUND ;] WALK if true exit then
+   plan x [: plan plan PLAN-SCOPE @ rot BOUND-IN NULL-PTR <> ;] READS-ANY? ;
+
+\ The index of `=` e's operand that is computed, one value for the statement,
+\ where e lowers to `=` of it and a NATIVE-VAR with a digest; else -1.
+: COMPUTED-OPERAND ( ^plan n -- n )
+   {: plan e:n :} plan TREE {: state :}
+   state e OP-EQ OP? 0= state e VOLATILE? or if -1 exit then
+   state e NODE-A@ {: a:n :} state e NODE-B@ {: b:n :}
+   state a CONSTANT? state b CONSTANT? or if -1 exit then
+   plan a NATIVE-VAR {: ka:^ :} plan b NATIVE-VAR {: kb:^ :}
+   ka NULL-PTR = kb NULL-PTR = xor 0= if -1 exit then
+   ka NULL-PTR = if 0 kb else 1 ka then {: i:n k:^ :}
+   k BINDING-DIGEST @ STR:LEN 0= if -1 exit then
+   plan state e i PAIR-OPERAND BY-ROW? if -1 exit then
+   plan e PAIR-CLASS-OF {: c:n :}
+   c 0= c DAY = or c IRIS >= or if -1 else i then ;
+
+\ Adds `(k, d(k)) = (SELECT a.v1, d(a.v1) FROM (SELECT x AS v1 OFFSET 0) AS a)`
+\ of class c, d k's digest, x node e's value; OFFSET 0 has it computed once.
+: +ROW-EQUAL ( ^plan ^binding n n ^binding ^clause -- )
+   {: plan k:^ c:n e:n x:^ where:^ :}
+   k BINDING-DIGEST @ {: d:str :}
+   plan NAMING-ALIAS {: alias:str :}
+   plan NEW-SQL {: v:^ :} plan v k +OPEN-GUARD
+   v s" (" +SQL plan v k +BARE v s" , " +SQL plan v d k +APPLY-BARE
+   v s" ) = (SELECT " +SQL v alias 1 +NAME-OF v s" , " +SQL
+   v d +SQL v s" (" +SQL v alias 1 +NAME-OF v s" ) FROM (SELECT " +SQL
+   plan v c k BINDING-SHAPE @ e x +NATIVE
+   v s"  AS " +SQL v 1 +NAME v s"  OFFSET 0) AS " +SQL v alias +SQL
+   v s" )" +SQL v k +CLOSE-GUARD plan where v k +STRICT-ON ;
+
+\ Adds +ROW-EQUAL of `=` e, whose operand i is its COMPUTED-OPERAND.
+: +COMPUTED ( ^plan n n ^clause -- )
+   {: plan e:n i:n where:^ :} plan TREE {: state :}
+   plan state e 1 i - PAIR-OPERAND NATIVE-VAR {: k:^ :}
+   state e i PAIR-OPERAND {: x:n :}
+   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: m0:n :}
+   plan e FORM-OF {: f:^ :} plan e f PAIR-CLASS {: c:n :}
+   plan x f i ARG-FORM WORK-VALUE nip {: b:^ m1:n :}
+   plan k c x b where +ROW-EQUAL plan m0 m1 DROP-FORMS ;
+
+\ Adds +COMPUTED where `=` e has a COMPUTED-OPERAND; else +FIXED of an untyped
+\ constant, or +VALUE-DIGEST of a typed one but a DAY.
 : +EQUAL-FIXED ( ^plan n ^clause -- )
    {: plan e:n where:^ :} plan TREE {: state :}
+   plan e COMPUTED-OPERAND {: at:n :}
+   at 0< 0= if plan e at where +COMPUTED exit then
    state e NODE-A@ {: a:n :} state e NODE-B@ {: b:n :}
    state b CONSTANT? if b else a then {: x:n :}
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: m0:n :}
@@ -887,9 +966,6 @@ private
    state e NODE-K N-CALL <> if exit then
    state e OP-SAMETERM OP? if plan e where +SAME-FIXED then ;
 
-\ Whether PARSE marked node n volatile.
-: VOLATILE? ( ^syntax n -- bool ) NODE-FLAGS@ F-VOLATILE and 0<> ;
-
 \ Whether node n, evaluated in place, makes a call whose value can outgrow its
 \ arguments; its query's aggregate calls are columns of the grouped SELECT.
 : BUILT? ( ^syntax n -- bool ) NODE-FLAGS@ F-BUILDS and 0<> ;
@@ -911,7 +987,7 @@ private
    plan a b FIXED-PAIR? plan b a FIXED-PAIR? or ;
 
 \ Appends to the rel in PLAN-OUT each conjunct of test e's `&&` chain but
-\ those REPEATED? or EXACT-FIXED?, joined by AND.
+\ those REPEATED?, EXACT-FIXED? or with a COMPUTED-OPERAND, joined by AND.
 : +CONJUNCTS ( ^plan n -- )
    {: plan e:n :}
    plan TREE {: state :}
@@ -921,6 +997,7 @@ private
       plan state e NODE-B@ RECURSE exit
    then
    plan e EXACT-FIXED? if exit then
+   plan e COMPUTED-OPERAND 0< 0= if exit then
    plan PLAN-OUT @ s"  AND " +SEP  plan e SQL-TEST ;
 
 \ Adds the expression's test, then the equalities it implies.

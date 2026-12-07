@@ -148,8 +148,8 @@ private
 
 : NEXT-ALIAS ( ^plan -- str ) dup 1 TAKE-ALIASES ALIAS-AT ;
 
-\ The next alias, of a lateral naming values, uncounted by MOST: the lateral
-\ takes less planner memory than the copies of the values it replaces.
+\ The next alias, of a FROM item naming values, uncounted by MOST: a query that
+\ fits with the values written in place fits with them named.
 : NAMING-ALIAS ( ^plan -- str )
    {: plan :} 1 plan PLAN-SERIAL +! plan plan PLAN-SERIAL @ ALIAS-AT ;
 

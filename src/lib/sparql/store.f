@@ -85,9 +85,10 @@
 \ A column slot's or a `cols` entry's optional `"digest": f`, f a SQL
 \ function name, holds where f(x) = f(y) is true wherever x = y is, for values
 \ of the column: where a statement requires `column = v` in SQL, v a constant's
-\ or a term's value, or `column IN` a list of constants' values, and no key or
-\ pair match tests it, it also compares f(column) with f(v), so an index on
-\ f(column) finds the rows. A slot `{"cols": [e1, e2, ...]}` lists two or more
+\ or a term's value or one a filter computes once for the statement, or
+\ `column IN` a list of constants' values, and no key or pair match tests it,
+\ it also compares f(column) with f(v), so an index on f(column) finds the
+\ rows. A slot `{"cols": [e1, e2, ...]}` lists two or more
 \ column slots without `carries` or `notnull`, its entries: at most
 \ one of them holds a value in a row, and it holds the slot's value; a row
 \ where none does holds no triple. An entry holds its column's value, NULL

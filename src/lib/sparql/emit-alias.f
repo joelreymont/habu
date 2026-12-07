@@ -376,16 +376,7 @@ STRUCTURE extension DERIVE addr
 : READS-OF? ( ^plan ^VEC:vector<n> n -- bool )
    {: plan list:^ top:n :}
    list LEN 0= if false exit then
-   plan TREE {: state :}
-   top begin dup 0<> while
-      {: node:n :}
-      list plan node FOUND-VAR INDEXED? if true exit then
-      state node NODE-PARTS {: one:n two:n three:n next:n :}
-      plan list one RECURSE if true exit then
-      plan list two RECURSE if true exit then
-      plan list three RECURSE if true exit then
-      next
-   repeat drop false ;
+   plan top [: list swap INDEXED? ;] READS-ANY? ;
 
 \ Whether a filter that may apply to r now reads one of the run's volatile
 \ values.
