@@ -718,6 +718,11 @@ INSERT INTO sparql.cases
      WHERE x NOT BETWEEN 55296 AND 57343 AND (lo<>x OR up<>x);
 GRANT SELECT ON sparql.cases TO PUBLIC;
 
+-- The operand of `~`, or of REPLACE when extent, for an XPath pattern and flags:
+-- the flags embedded, the pattern translated, NULL for a flag XPath lacks, a
+-- pattern PostgreSQL rejects or one of REPLACE that matches '', SQLSTATE 0A000
+-- past its limits. The trial compile is regexp_replace's without captures
+-- (REG_NOSUB, varlena.c:4491), which PostgreSQL's cache then serves.
 -- XPath's flags, and its syntax and escapes that PostgreSQL has; \w, \s and \d
 -- are PostgreSQL's classes. REPLACE takes the longest match, or the shortest where
 -- its quantifiers are reluctant; XPath takes the first its alternatives and
@@ -731,9 +736,10 @@ GRANT SELECT ON sparql.cases TO PUBLIC;
 -- together, which cdissect keeps until the execution ends (getsubdfa,
 -- regexec.c:377-391). ^ and $ in groups that follow one another multiply the
 -- states, and in a loop past any bound.
-CREATE FUNCTION sparql.regex_pattern(pattern text,flags text,extent boolean DEFAULT false) RETURNS text
+CREATE FUNCTION sparql.regex_operand(pattern text,flags text,extent boolean DEFAULT false) RETURNS text
 LANGUAGE plpgsql IMMUTABLE STRICT PARALLEL SAFE AS $$
-DECLARE class text:='(?!\^\])\^?(?:\\.|\[:[a-z]*:\]|[^][\\])+\]';
+DECLARE translated text; operand text; empty boolean;
+        class text:='(?!\^\])\^?(?:\\.|\[:[a-z]*:\]|[^][\\])+\]';
         tokens text[]:='{}'; firsts int[]; token text; greedy text; reluctant text;
         quoted boolean:=flags LIKE '%q%'; icase boolean:=flags LIKE '%i%';
         t float8:=0; z float8:=0; nul boolean:=true; items int:=0; bt float8:=0; bz float8:=0; bnul boolean:=false;
@@ -751,6 +757,7 @@ DECLARE class text:='(?!\^\])\^?(?:\\.|\[:[a-z]*:\]|[^][\\])+\]';
         spans float8[]:='{}'; ns int:=0; opens float8[]:='{}'; ot int:=0; ob int:=0; sb int:=0; alts boolean:=false;
         le float8:=0; lm int:=-1; again boolean:=false; lazy int[]:='{}';
 BEGIN
+    IF translate(flags,'ismxq','')<>'' THEN RETURN NULL; END IF;
     -- Bounds never below PostgreSQL 18.6's, whose source lines are cited, counted
     -- as the tokens are read.
     -- States: the current group's branch has t states between its ends, z of
@@ -1130,7 +1137,16 @@ BEGIN
         RAISE EXCEPTION 'expected a pattern whose matcher fits in 4 MiB, found one that can take % KiB: `%`; write fewer or smaller repetitions, or fewer distinct characters or classes',
             CASE WHEN need>1073741824 THEN 'more than 1,048,576' ELSE ceil(need/1024)::text END,left(pattern,20) USING ERRCODE='0A000';
     END IF;
-    RETURN CASE WHEN quoted THEN pattern ELSE array_to_string(tokens,'') END;
+    translated:=CASE WHEN quoted THEN pattern ELSE array_to_string(tokens,'') END;
+    operand:='(?'||CASE WHEN quoted THEN 'q' WHEN flags LIKE '%m%' THEN 'w' ELSE 's' END
+        ||CASE WHEN icase THEN 'i' ELSE '' END||')'||translated;
+    BEGIN
+        empty:=regexp_like('',operand COLLATE "pg_unicode_fast");
+    EXCEPTION WHEN invalid_regular_expression THEN
+        PERFORM sparql.regex_limit(translated,SQLERRM);
+        RETURN NULL;
+    END;
+    RETURN CASE WHEN NOT (extent AND empty) THEN operand END;
 END $$;
 
 -- The SPARQL functions, each under its name in lower case. A SQL body that
@@ -1536,14 +1552,6 @@ BEGIN
     RETURN CASE WHEN match='*' THEN tag<>'' ELSE tag=match OR starts_with(tag,match || '-') END;
 END $$;
 
--- PostgreSQL's flags for XPath's, NULL where one is no flag.
-CREATE FUNCTION sparql.regex_flags(flags text) RETURNS text
-LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
-    SELECT CASE WHEN flags !~ '[^ismxq]' THEN
-        CASE WHEN flags LIKE '%q%' THEN 'q' WHEN flags LIKE '%m%' THEN 'w' ELSE 's' END ||
-        CASE WHEN flags LIKE '%i%' THEN 'i' ELSE '' END END
-$$;
-
 -- The text after "invalid regular expression: " is of PostgreSQL's regerrs.h,
 -- which no server translates.
 CREATE FUNCTION sparql.regex_limit(pattern text,message text) RETURNS void
@@ -1553,22 +1561,6 @@ BEGIN
         RAISE EXCEPTION 'expected a pattern PostgreSQL can compile, found `%`: %; write fewer or smaller repetitions, or fewer distinct characters',
             pattern,message USING ERRCODE='0A000';
     END IF;
-END $$;
-
--- The operand of `~` for an XPath pattern and flags: the flags embedded,
--- the pattern translated, NULL for a flag XPath lacks or a pattern
--- PostgreSQL rejects, SQLSTATE 0A000 past its limits.
-CREATE FUNCTION sparql.regex_operand(pattern text,flags text) RETURNS text
-LANGUAGE plpgsql IMMUTABLE STRICT PARALLEL SAFE AS $$
-DECLARE options text := sparql.regex_flags(flags); translated text;
-BEGIN
-    IF options IS NULL THEN RETURN NULL; END IF;
-    translated := sparql.regex_pattern(pattern,flags);
-    PERFORM regexp_like('','(?'||options||')'||translated COLLATE "pg_unicode_fast");
-    RETURN '(?'||options||')'||translated;
-EXCEPTION WHEN invalid_regular_expression THEN
-    PERFORM sparql.regex_limit(translated,SQLERRM);
-    RETURN NULL;
 END $$;
 
 -- Inlined, so the planner computes a constant pattern's operand once.
@@ -1600,38 +1592,40 @@ BEGIN
 END $$;
 
 -- SQLSTATE 54000 before the replacement once its value's bytes pass its share
--- of the byte limit. A pattern that matches empty anywhere matches '', so every
--- match is a character at least: the value is at most the string's bytes, plus
--- the replacement's literal bytes per character, plus the string's bytes per \&
--- or \1 to \9 in it. Past that bound it counts exactly: the string's bytes
--- without its matches, the literal bytes per match and, for each distinct
--- reference, its group's bytes in every match times its occurrences. Each count
--- replaces every match by '', 'x' or one group, none longer than the string.
-CREATE FUNCTION sparql.replaced(bytes bigint,term jsonb,regex text,replacement text,flags text) RETURNS jsonb
+-- of the byte limit. A pattern that matches empty anywhere matches '' and has no
+-- operand, so every match is a character at least: the value is at most the
+-- string's bytes, plus the replacement's literal bytes per character, plus the
+-- string's bytes per \& or \1 to \9 in it. Past that bound it counts exactly: the
+-- string's bytes without its matches, the literal bytes per match and, for each
+-- distinct reference, its group's bytes in every match times its occurrences. Each
+-- count replaces every match by '', 'x' or one group, none longer than the string.
+-- A replacement that names a group compiles the pattern with its captures, which
+-- can pass PostgreSQL's limits where the operand's compile did not.
+CREATE FUNCTION sparql.replaced(bytes bigint,term jsonb,regex text,replacement text) RETURNS jsonb
 LANGUAGE plpgsql IMMUTABLE STRICT PARALLEL SAFE AS $$
 DECLARE value text := sparql.string(term); result text; size bigint; rest bigint; total bigint;
         literal bigint; refs bigint; ref text; times bigint;
 BEGIN
-    IF regexp_like('',regex COLLATE "pg_unicode_fast",flags) OR value IS NULL THEN RETURN NULL; END IF;
+    IF value IS NULL THEN RETURN NULL; END IF;
     size := octet_length(value);
     literal := octet_length(regexp_replace(replacement,'\\([&1-9])|\\(\\)','\2','g'));
     SELECT count(*) INTO refs FROM regexp_matches(replacement,'\\([&1-9\\])','g') m WHERE m[1]<>E'\\';
     IF size+literal*char_length(value)+refs*size>bytes THEN
-        rest := octet_length(regexp_replace(value,regex COLLATE "pg_unicode_fast",'',flags || 'g'));
+        rest := octet_length(regexp_replace(value,regex COLLATE "pg_unicode_fast",'','g'));
         total := rest;
         IF literal>0 THEN
-            total := total+literal*(octet_length(regexp_replace(value,regex COLLATE "pg_unicode_fast",'x',flags || 'g'))-rest);
+            total := total+literal*(octet_length(regexp_replace(value,regex COLLATE "pg_unicode_fast",'x','g'))-rest);
         END IF;
         FOR ref,times IN SELECT m[1],count(*) FROM regexp_matches(replacement,'\\([&1-9\\])','g') m
                           WHERE m[1]<>E'\\' GROUP BY m[1] LOOP
-            total := total+times*(octet_length(regexp_replace(value,regex COLLATE "pg_unicode_fast",E'\\' || ref,flags || 'g'))-rest);
+            total := total+times*(octet_length(regexp_replace(value,regex COLLATE "pg_unicode_fast",E'\\' || ref,'g'))-rest);
         END LOOP;
         PERFORM sparql.built(total,bytes);
     END IF;
-    result := regexp_replace(value,regex COLLATE "pg_unicode_fast",replacement,flags || 'g');
+    result := regexp_replace(value,regex COLLATE "pg_unicode_fast",replacement,'g');
     RETURN sparql.tagged(result,term);
 EXCEPTION WHEN invalid_regular_expression THEN
-    PERFORM sparql.regex_limit(regex,SQLERRM);
+    PERFORM sparql.regex_limit(substr(regex,strpos(regex,')')+1),SQLERRM);
     RETURN NULL;
 END $$;
 
@@ -1639,9 +1633,8 @@ END $$;
 CREATE FUNCTION sparql.replace(bytes bigint,term jsonb,pattern jsonb,replacement jsonb,
     flags jsonb DEFAULT '{"type":"literal","value":""}') RETURNS jsonb
 LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
-    SELECT sparql.replaced(bytes,term,sparql.regex_pattern(sparql.simple(pattern),sparql.simple(flags),true),
-                           sparql.replacement(sparql.simple(replacement),sparql.simple(flags)),
-                           sparql.regex_flags(sparql.simple(flags)))
+    SELECT sparql.replaced(bytes,term,sparql.regex_operand(sparql.simple(pattern),sparql.simple(flags),true),
+                           sparql.replacement(sparql.simple(replacement),sparql.simple(flags)))
 $$;
 
 -- Each UTF-8 byte of the string but an unreserved character's becomes three,
