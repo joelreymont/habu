@@ -157,6 +157,17 @@ T-REPORT
    111 a !  222 a 1 cells + !
    a @ 111 T=  a 1 cells + @ 222 T= ;
 
+\ ALLOC-ALIGNED's bytes start at the multiple, read zero and take a write at
+\ their end.
+: MEMT-ALIGNED-ONE ( n -- ) {: bytes:n :}
+   bytes MEM:BYTES-ALLOC-LEN MEM:ALLOC-ALIGNED {: a:^ len :}
+   a NULL-PTR - MEM-64K mod 0 T=
+   true bytes 0 ?do a i + c@ 0<> if drop false then loop TTRUE
+   MEMT-MARK-Z a bytes 1 - + c!  a bytes 1 - + c@ MEMT-MARK-Z T=
+   a len MEM:RELEASE-BYTES ;
+: MEMT-ALIGNED ( -- )
+   16384 MEMT-ALIGNED-ONE  32768 MEMT-ALIGNED-ONE  MEM-64K MEMT-ALIGNED-ONE ;
+
 using MEM
 package MEMT
 private
@@ -233,6 +244,7 @@ HB-TARGET-WINDOWS? [if]
    MEMT-TYPED-BYTES
    MEMT-TYPED-64K
    MEMT-TYPED-CELLS
+   MEMT-ALIGNED
    T-REPORT ;
 
 TEST-ALLOC-ROLES

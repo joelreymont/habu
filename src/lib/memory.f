@@ -66,6 +66,7 @@ $1012 constant MEM-MAP-PRIVATE-ANON-FIXED   \ the engine's mmap treats $10 as MA
 package MEM
 private
 EXPORT BOOT:data-base
+EXPORT BOOT:page-bytes
 
 \ Private allocation-role erasure for mmap, cells and munmap; no raw value
 \ escapes.
@@ -88,9 +89,26 @@ public
 : RELEASE-CELLS ( ^a NUM:alloc-cell-count -- )
    ALLOC-CELLS>N cells RELEASE-RANGE ;
 
-\ Takes the exact extent ALLOC-BYTES gave.
+\ Takes the exact extent ALLOC-BYTES or ALLOC-ALIGNED gave.
 : RELEASE-BYTES ( ^u8 NUM:alloc-byte-len -- )
    ALLOC-BYTES>N RELEASE-RANGE ;
+
+\ The bytes at a multiple of MEM-64K, where Windows and Wasm map already; a
+\ mapping elsewhere off it is mapped again MEM-64K - page longer and trimmed.
+: ALLOC-ALIGNED ( NUM:alloc-byte-len -- ^u8 NUM:alloc-byte-len )
+   {: len :}
+   len ALLOC-BYTES>N {: bytes:n :}
+   bytes MEM-ALLOC-PTR {: p:^ :}
+   p NULL-PTR - MEM-64K 1- and 0= if p len exit then
+   p bytes RELEASE-RANGE
+   bytes page-bytes 1- + page-bytes negate and {: whole:n :}
+   whole MEM-64K + page-bytes - {: total:n :}
+   total MEM-ALLOC-PTR {: q:^ :}
+   q NULL-PTR - negate MEM-64K 1- and {: head:n :}
+   total head - whole - {: tail:n :}
+   head 0 > if q head RELEASE-RANGE then
+   tail 0 > if q head + whole + tail RELEASE-RANGE then
+   q head + len ;
 
 \ Callers name a raw size as the positive alloc role before the allocation
 \ sink.
