@@ -9,16 +9,15 @@
 \* so the entry may close and reopen for the owner's next connect in between;
 \* a take then finds the next connect's object, or none.
 \*
-\* The entry, in the CONNS pool (pg.f:273), is free, held by the
-\* owner, open with generation gen, or closed by a retire whose use has not
-\* ended. Each POOL word is one atomic step of the entry's state, with the
-\* meaning Pool.tla proves: CLAIM-CONN-SLOT's POOL:CLAIM, CONNECT-START's
-\* POOL:OPEN, RETIRE-CONN-SLOT's POOL:RETIRE, its hit's VACATE-CONN with
-\* END-USE's release, since PG's retire is the entry's only use
-\* (pg.f:1007-1008), and RELEASE-CONN-SLOT's POOL:RELEASE for a connect
-\* that failed before its PGconn. NAMED-SLOT's lookup is POOL:FIND's one
-\* load. GEN-MAX is far past the generations the connects reach, so the
-\* entry is never spent.
+\* The entry, in the CONNS pool, is free, held by the owner, open with
+\* generation gen, or closed by a retire whose use has not ended. Each POOL
+\* word is one atomic step of the entry's state, with the meaning Pool.tla
+\* proves: CLAIM-CONN-SLOT's POOL:CLAIM, CONNECT-START's POOL:OPEN,
+\* RETIRE-CONN-SLOT's POOL:RETIRE, its hit's VACATE-CONN with END-USE's
+\* release, since PG's retire is the entry's only use, and
+\* RELEASE-CONN-SLOT's POOL:RELEASE for a connect that failed before its
+\* PGconn. NAMED-SLOT's lookup is POOL:FIND's one load. GEN-MAX is far past
+\* the generations the connects reach, so the entry is never spent.
 \*
 \* Each other step is one atomic@, atomic-cas or atomic! of the cancel cell,
 \* or one call on an object no other task reaches; a failed atomic-cas is a
@@ -91,7 +90,7 @@ DVars == <<dpc, dk, dread, dheld, calls>>
 
 \* ---- The owner
 
-\* CONNECT-START's CLAIM-CONN-SLOT, POOL:CLAIM (pg.f:1974, 897).
+\* CONNECT-START's CLAIM-CONN-SLOT, POOL:CLAIM.
 Claim ==
     /\ opc = "free" /\ conn <= Connects /\ est = "free"
     /\ est' = "held"
@@ -99,7 +98,7 @@ Claim ==
     /\ UNCHANGED <<cell, at, fin, made, gen, conn, oread, ogot>>
     /\ UNCHANGED DVars
 
-\* CONNECT-START's POOL:OPEN (pg.f:1984).
+\* CONNECT-START's POOL:OPEN.
 Open ==
     /\ opc = "claimed"
     /\ est' = "open"
@@ -108,9 +107,9 @@ Open ==
     /\ UNCHANGED <<cell, at, fin, made, conn, oread, ogot>>
     /\ UNCHANGED DVars
 
-\* A connect failing before its PGconn (STAGE, pg.f:1919; CONNECT-START,
-\* pg.f:1980): RELEASE-CONN-SLOT's VACATE-CONN and POOL:RELEASE
-\* (pg.f:1015-1016), with no FINISH-SLOT.
+\* A connect failing before its PGconn (STAGE's failure, or CONNECT-START's
+\* NULL PGconn): RELEASE-CONN-SLOT's VACATE-CONN and POOL:RELEASE, with no
+\* FINISH-SLOT.
 Unstarted ==
     /\ opc = "claimed"
     /\ est' = "free"
@@ -119,7 +118,7 @@ Unstarted ==
     /\ UNCHANGED <<cell, at, fin, made, gen, oread, ogot>>
     /\ UNCHANGED DVars
 
-\* CANCEL-MAKE's atomic! (pg.f:1321), at an address no live object holds.
+\* CANCEL-MAKE's atomic!, at an address no live object holds.
 Make ==
     /\ opc = "open"
     /\ \E a \in 1..Addrs :
@@ -131,8 +130,7 @@ Make ==
     /\ UNCHANGED <<fin, est, gen, conn, oread, ogot>>
     /\ UNCHANGED DVars
 
-\* CANCEL-MAKE's object that cannot complete, finished at once
-\* (pg.f:1316-1318).
+\* CANCEL-MAKE's object that cannot complete, finished at once.
 MakeBad ==
     /\ opc = "open"
     /\ fin' = [fin EXCEPT ![conn] = @ + 1]
@@ -141,15 +139,15 @@ MakeBad ==
     /\ UNCHANGED <<cell, at, est, gen, conn, oread, ogot>>
     /\ UNCHANGED DVars
 
-\* FINISH-SLOT (pg.f:1071): from CLOSE, ABANDON, a rejected or lost connect
-\* or CANCEL-MAKE's NULL (pg.f:1315), before or after the make.
+\* FINISH-SLOT: from CLOSE, ABANDON, a rejected or lost connect or
+\* CANCEL-MAKE's NULL, before or after the make.
 Close ==
     /\ opc \in {"open", "made"}
     /\ opc' = "clearRead"
     /\ UNCHANGED <<cell, at, fin, made, est, gen, conn, oread, ogot>>
     /\ UNCHANGED DVars
 
-\* CANCEL-CLEAR's atomic@ (pg.f:958).
+\* CANCEL-CLEAR's atomic@.
 ClearRead ==
     /\ opc = "clearRead"
     /\ oread' = Bits(cell)
@@ -157,8 +155,7 @@ ClearRead ==
     /\ UNCHANGED <<cell, at, fin, made, est, gen, conn, ogot>>
     /\ UNCHANGED DVars
 
-\* CANCEL-CLEAR's atomic-cas to 0 (pg.f:959), retried by CANCEL-DROP
-\* (pg.f:967) when it loses.
+\* CANCEL-CLEAR's atomic-cas to 0, retried by CANCEL-DROP when it loses.
 ClearCas ==
     /\ opc = "clearCas"
     /\ IF Bits(cell) = oread
@@ -170,7 +167,7 @@ ClearCas ==
     /\ UNCHANGED <<at, fin, made, est, gen, conn, oread>>
     /\ UNCHANGED DVars
 
-\* CANCEL-DROP's finish of what it took, unless 0 or BUSY (pg.f:969-971).
+\* CANCEL-DROP's finish of what it took, unless 0 or BUSY.
 Drop ==
     /\ opc = "drop"
     /\ IF ogot = Empty \/ ogot.busy
@@ -180,8 +177,8 @@ Drop ==
     /\ UNCHANGED <<cell, made, est, gen, conn, oread, ogot>>
     /\ UNCHANGED DVars
 
-\* FINISH-SLOT's RETIRE-CONN-SLOT, POOL:RETIRE (pg.f:1079, 1010): the
-\* entry closes and its generation turns even.
+\* FINISH-SLOT's RETIRE-CONN-SLOT, POOL:RETIRE: the entry closes and its
+\* generation turns even.
 Retire ==
     /\ opc = "retire"
     /\ est' = "closed"
@@ -190,8 +187,8 @@ Retire ==
     /\ UNCHANGED <<cell, at, fin, made, conn, oread, ogot>>
     /\ UNCHANGED DVars
 
-\* The retire's hit, VACATE-CONN (pg.f:999-1004), and its END-USE, the
-\* last, which releases the entry (pool.f:316-319).
+\* The retire's hit, VACATE-CONN, and its END-USE, the last, which releases
+\* the entry (POOL:END-USE).
 Release ==
     /\ opc = "release"
     /\ est' = "free"
@@ -204,7 +201,7 @@ Release ==
 
 OVars == <<made, est, gen, opc, conn, oread, ogot>>
 
-\* CANCEL (pg.f:2236) on a handle of generation g.
+\* CANCEL on a handle of generation g.
 Call(d) ==
     /\ dpc[d] = "idle" /\ calls[d] > 0
     /\ \E g \in Gens : dk' = [dk EXCEPT ![d] = g]
@@ -213,9 +210,9 @@ Call(d) ==
     /\ UNCHANGED <<cell, at, fin, dread, dheld>>
     /\ UNCHANGED OVars
 
-\* NAMED-SLOT's POOL:FIND (pg.f:2238, 883, 857): the entry while it is
-\* open with the handle's generation, else NO-CONN, which ends the CANCEL
-\* (pg.f:2239).
+\* CANCEL's NAMED-SLOT, POOL:FIND through CONN-FOUND?: the entry while it
+\* is open with the handle's generation, else NO-CONN, which ends the
+\* CANCEL.
 Named(d) ==
     /\ dpc[d] = "named"
     /\ dpc' = [dpc EXCEPT ![d] =
@@ -223,8 +220,8 @@ Named(d) ==
     /\ UNCHANGED <<cell, at, fin, dk, dread, dheld, calls>>
     /\ UNCHANGED OVars
 
-\* CANCEL-TRY's atomic@ (pg.f:934); 0 or BUSY ends the CANCEL (pg.f:935,
-\* 936, 2241).
+\* CANCEL-TRY's atomic@; 0 or BUSY makes it answer 0, which ends the
+\* CANCEL.
 TakeRead(d) ==
     /\ dpc[d] = "takeRead"
     /\ dread' = [dread EXCEPT ![d] = Bits(cell)]
@@ -233,8 +230,8 @@ TakeRead(d) ==
     /\ UNCHANGED <<cell, at, fin, dk, dheld, calls>>
     /\ UNCHANGED OVars
 
-\* CANCEL-TRY's atomic-cas to obj|BUSY (pg.f:937), retried by CANCEL-TAKE
-\* (pg.f:944) when it loses.
+\* CANCEL-TRY's atomic-cas to obj|BUSY, retried by CANCEL-TAKE when it
+\* loses.
 TakeCas(d) ==
     /\ dpc[d] = "takeCas"
     /\ IF Bits(cell) = dread[d]
@@ -246,21 +243,20 @@ TakeCas(d) ==
     /\ UNCHANGED <<at, fin, dk, dread, calls>>
     /\ UNCHANGED OVars
 
-\* HOLD-STATEMENT's DISPATCH-STEP (pg.f:2162-2163): a reset and a dispatch
-\* through the object, any number of times, which change nothing modelled.
+\* HOLD-STATEMENT's DISPATCH-STEP: a reset and a dispatch through the
+\* object, any number of times, which change nothing modelled.
 Dispatch(d) ==
     /\ dpc[d] = "held"
     /\ UNCHANGED vars
 
-\* CANCEL-GIVE's LIB-CANCEL-RESET (pg.f:950), from CANCEL's finally
-\* (pg.f:2245).
+\* CANCEL-GIVE's LIB-CANCEL-RESET, from CANCEL's finally.
 Reset(d) ==
     /\ dpc[d] = "held"
     /\ dpc' = [dpc EXCEPT ![d] = "giveCas"]
     /\ UNCHANGED <<cell, at, fin, dk, dread, dheld, calls>>
     /\ UNCHANGED OVars
 
-\* CANCEL-GIVE's atomic-cas obj|BUSY to obj (pg.f:952).
+\* CANCEL-GIVE's atomic-cas obj|BUSY to obj.
 GiveCas(d) ==
     /\ dpc[d] = "giveCas"
     /\ IF Bits(cell) = <<dheld[d].a, TRUE>>
@@ -271,7 +267,7 @@ GiveCas(d) ==
     /\ UNCHANGED <<at, fin, dk, dread, dheld, calls>>
     /\ UNCHANGED OVars
 
-\* CANCEL-GIVE's LIB-CANCEL-FINISH when its atomic-cas lost (pg.f:953).
+\* CANCEL-GIVE's LIB-CANCEL-FINISH when its atomic-cas lost.
 GiveFinish(d) ==
     /\ dpc[d] = "giveFinish"
     /\ Finish(dheld[d])

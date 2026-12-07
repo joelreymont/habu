@@ -1,6 +1,6 @@
 ----------------------------- MODULE PgRegistry -----------------------------
 \* PG's connection and result records (src/lib/pg.f) as entries of two POOL
-\* pools, CONNS and RESULTS (pg.f:273-274), while tasks connect, run
+\* pools, CONNS and RESULTS, while tasks connect, run
 \* statements, fill, scope, clear and look up results, and close. A task
 \* claims a connection entry, stores its owner and fields, and opens it once
 \* its PGconn is stored (CONNECT-START), or gives it back unopened. A
@@ -26,7 +26,7 @@
 \* past $FFFFFFFF entries, and its caller then holds nothing. POOL's claim
 \* loop is Pool.tla's (ClaimEnds); no PG step loops, so no step here is fair.
 \* PG never enters an entry by POOL:USE, so a retire's own use is the last
-\* (pg.f:1007-1008): RETIRE's hit runs the vacate and its END-USE releases.
+\* (RETIRE-CONN-SLOT): RETIRE's hit runs the vacate and its END-USE releases.
 \* Each retire step is its hit alone, so an invariant rejects each miss:
 \* ScopeOpen one by SCOPE-LEAVE, and one by CLEAR-SLOT, since SCOPE-ENTER may
 \* scope any handle CLEAR-SLOT may retire; FinishOwn one by DROP-RESULT or
@@ -59,9 +59,9 @@
 \* do; NAMED-SLOT, POOL:FIND alone, which writes nothing and whose answer
 \* CANCEL (PgCancel.tla) and the pipeline's HAND use; the pipeline, whose
 \* reserved results keep NO-CONN or a fresh zero, so FINISH-SLOT passes them
-\* and PIPE-END's RETIRE-RESERVED releases them (pg.f:2654-2659), and whose
-\* HAND fills one by FILL-RES-SLOT, as QUERY-DONE does, into a scope
-\* (pg.f:2638-2640); RES-PG and E-CLEARED; nested scopes.
+\* and PIPE-END's RETIRE-RESERVED releases them, and whose HAND fills one by
+\* FILL-RES-SLOT, as QUERY-DONE does, into a scope; RES-PG and E-CLEARED;
+\* nested scopes.
 EXTENDS Integers, FiniteSets, TLC
 
 \* Tasks: the tasks; None: no task, a fresh entry's owner. Conns, Results:
@@ -76,7 +76,7 @@ CHandles == [e : CEnt, g : OddGens]
 RHandles == [e : REnt, g : OddGens]
 \* A fresh entry's zero, which names no handle.
 NoHandle == [e |-> 0, g |-> 0]
-\* NO-CONN (pg.f:208): RES-CONN of a result no connection holds.
+\* NO-CONN: RES-CONN of a result no connection holds.
 NoConn == [e |-> -1, g |-> -1]
 States == {"free", "held", "open", "spent"}
 Max(a, b) == IF a > b THEN a ELSE b
@@ -90,9 +90,8 @@ Claimable(st, unused, n) ==
 \* RELEASE: free, or spent when its next odd generation would pass GenMax.
 Released(g) == IF g + 1 > GenMax THEN "spent" ELSE "free"
 
-\* The order of FILL-RES-SLOT's RES-OWNER!, OPEN and RES-HANDLE !
-\* (pg.f:1022-1025). Its RES-CONN! (pg.f:1023) stores the handle ARM-QUERY
-\* stored (pg.f:1350), which changes nothing.
+\* The order of FILL-RES-SLOT's RES-OWNER!, OPEN and RES-HANDLE !. Its
+\* RES-CONN! stores the handle ARM-QUERY stored, which changes nothing.
 FillOrder == <<"fillOwner", "fillOpen", "fillHandle">>
 NextFill(p) == FillOrder[(CHOOSE k \in 1..2 : FillOrder[k] = p) + 1]
 
@@ -150,19 +149,19 @@ Go(t, p) == pc' = [pc EXCEPT ![t] = p]
 CHit(h) == h.e \in CEnt /\ cst[h.e] = "open" /\ cgen[h.e] = h.g
 RHit(h) == h.e \in REnt /\ rst[h.e] = "open" /\ rgen[h.e] = h.g
 
-\* VACATE-RES (pg.f:1032-1036): RES-CONN! NO-CONN, with RES-SCOPED!.
+\* VACATE-RES: RES-CONN! NO-CONN, with RES-SCOPED!.
 VacateRes(i) ==
     /\ rconn' = [rconn EXCEPT ![i] = NoConn]
     /\ rscoped' = [rscoped EXCEPT ![i] = FALSE]
 
-\* POOL:RELEASE of a result entry of generation g (pool.f:280-282).
+\* POOL:RELEASE of a result entry of generation g.
 ReleaseRes(i, g) ==
     /\ rst' = [rst EXCEPT ![i] = Released(g)]
     /\ rby' = [rby EXCEPT ![i] = None]
 
-\* RETIRE-RES-SLOT (pg.f:1039-1040) on a hit: POOL:RETIRE's winning
-\* atomic-cas (pool.f:339-341), its hit's VACATE-RES and its END-USE, the
-\* last, which RELEASEs (pool.f:318-319), one step.
+\* RETIRE-RES-SLOT on a hit: POOL:RETIRE's winning
+\* atomic-cas (POOL:STEP), its hit's VACATE-RES and its END-USE, the
+\* last, which RELEASEs (POOL:END-USE), one step.
 RetireRes(h) ==
     /\ RHit(h)
     /\ rgen' = [rgen EXCEPT ![h.e] = @ + 1]
@@ -176,7 +175,7 @@ Advance(t) ==
 
 \* ---- A connection
 
-\* CONNECT-START's CLAIM-CONN-SLOT (pg.f:1974, 897).
+\* CONNECT-START's CLAIM-CONN-SLOT.
 ClaimConn(t) ==
     /\ pc[t] = "idle" /\ conn[t] = NoHandle
     /\ \E e \in Claimable(cst, cunused, Conns) :
@@ -187,7 +186,7 @@ ClaimConn(t) ==
     /\ UNCHANGED <<cgen, rpool, cfld, rfld, conn, pend, opn, scp, arg, idx,
                    bnd>>
 
-\* FILL-CONN-SLOT's CONN-OWNER! (pg.f:990); its other stores join it.
+\* FILL-CONN-SLOT's CONN-OWNER!; its other stores join it.
 ConnOwner(t) ==
     /\ pc[t] = "connOwner"
     /\ cowner' = [cowner EXCEPT ![cur[t]] = t]
@@ -195,9 +194,9 @@ ConnOwner(t) ==
     /\ UNCHANGED <<cpool, rpool, exch, rfld, conn, cur, pend, opn, scp, arg,
                    idx, bnd>>
 
-\* A connect failing before its PGconn (STAGE, pg.f:1919; CONNECT-START,
-\* pg.f:1980): RELEASE-CONN-SLOT (pg.f:1014-1016), VACATE-CONN, whose
-\* MOVE-EXCHANGE stores `closed` (pg.f:1003), and POOL:RELEASE, one step.
+\* A connect failing before its PGconn (STAGE's failure, or CONNECT-START's
+\* NULL PGconn): RELEASE-CONN-SLOT, VACATE-CONN, whose MOVE-EXCHANGE stores
+\* `closed`, and POOL:RELEASE, one step.
 ConnRelease(t) ==
     /\ pc[t] = "connStart"
     /\ exch' = [exch EXCEPT ![cur[t]] = "closed"]
@@ -207,7 +206,7 @@ ConnRelease(t) ==
     /\ UNCHANGED <<cgen, cunused, rpool, cowner, rfld, conn, pend, opn, scp,
                    arg, idx, bnd>>
 
-\* CONNECT-START's POOL:OPEN (pg.f:1984), after CONN-PG! (pg.f:1983).
+\* CONNECT-START's POOL:OPEN, after its CONN-PG!.
 ConnOpen(t) ==
     /\ pc[t] = "connStart"
     /\ LET n == cur[t] IN
@@ -218,7 +217,7 @@ ConnOpen(t) ==
     /\ Go(t, "connMove")
     /\ UNCHANGED <<cunused, rpool, cfld, rfld, pend, opn, scp, arg, idx, bnd>>
 
-\* CONNECT-START's MOVE-EXCHANGE to `open` (pg.f:1993).
+\* CONNECT-START's MOVE-EXCHANGE to `open`.
 ConnMove(t) ==
     /\ pc[t] = "connMove"
     /\ exch' = [exch EXCEPT ![conn[t].e] = "open"]
@@ -226,12 +225,11 @@ ConnMove(t) ==
     /\ UNCHANGED <<cpool, rpool, cowner, rfld, conn, cur, pend, opn, scp, arg,
                    idx, bnd>>
 
-\* ---- FINISH-SLOT (pg.f:1071), from CLOSE (pg.f:2075), ABANDON
-\* (pg.f:2084), CONNECT-START's ABANDON-SLOT before its exchange moves
-\* (pg.f:1989) and the connect's and statement's failures; a statement may
-\* be in flight.
+\* ---- FINISH-SLOT, from CLOSE, ABANDON, CONNECT-START's ABANDON-SLOT
+\* before its exchange moves and the connect's and statement's failures; a
+\* statement may be in flight.
 
-\* POOL:BOUNDS (pg.f:1073).
+\* FINISH-SLOT's POOL:BOUNDS.
 Close(t) ==
     /\ pc[t] \in {"idle", "connMove"} /\ conn[t] # NoHandle
     /\ bnd' = [bnd EXCEPT ![t] = runused]
@@ -239,7 +237,7 @@ Close(t) ==
     /\ Go(t, IF runused >= 1 THEN "scan" ELSE "retireConn")
     /\ UNCHANGED <<cpool, rpool, cfld, rfld, conn, cur, pend, opn, scp, arg>>
 
-\* RES-CONN@ of each entry (pg.f:1074).
+\* FINISH-SLOT's RES-CONN@ of each entry.
 Scan(t) ==
     /\ pc[t] = "scan"
     /\ IF rconn[idx[t]] = conn[t]
@@ -248,7 +246,7 @@ Scan(t) ==
     /\ UNCHANGED <<cpool, rpool, cfld, rfld, conn, cur, pend, opn, scp, arg,
                    bnd>>
 
-\* DROP-RESULT's POOL:OPEN? (pg.f:1062) and its RES-SCOPED@ (pg.f:1063).
+\* DROP-RESULT's POOL:OPEN? and its RES-SCOPED@.
 DropOpen(t) ==
     /\ pc[t] = "dropOpen"
     /\ IF rst[idx[t]] = "open"
@@ -258,7 +256,7 @@ DropOpen(t) ==
     /\ UNCHANGED <<cpool, rpool, cfld, rfld, conn, cur, pend, opn, scp, arg,
                    bnd>>
 
-\* DETACH-RES-SLOT's RES-CONN! NO-CONN (pg.f:1055), after its LIB-CLEAR.
+\* DETACH-RES-SLOT's RES-CONN! NO-CONN, after its LIB-CLEAR.
 Detach(t) ==
     /\ pc[t] = "detach"
     /\ rconn' = [rconn EXCEPT ![idx[t]] = NoConn]
@@ -266,8 +264,8 @@ Detach(t) ==
     /\ UNCHANGED <<cpool, rpool, cfld, rowner, rscoped, rhandle, of, conn, cur,
                    pend, opn, scp, arg, bnd>>
 
-\* The held result's RELEASE-RES-SLOT (pg.f:1062, 1044-1046): VACATE-RES and
-\* POOL:RELEASE, one step.
+\* The held result's RELEASE-RES-SLOT, from DROP-RESULT's branch for an
+\* entry not open: VACATE-RES and POOL:RELEASE, one step.
 DropRelease(t) ==
     /\ pc[t] = "dropRelease"
     /\ VacateRes(idx[t])
@@ -276,7 +274,7 @@ DropRelease(t) ==
     /\ UNCHANGED <<cpool, rgen, runused, cfld, rowner, rhandle, of, conn, cur,
                    pend, opn, scp, arg, bnd>>
 
-\* DROP-RESULT's RETIRE-RES-SLOT by RES-HANDLE@ (pg.f:1065), after its
+\* DROP-RESULT's RETIRE-RES-SLOT by RES-HANDLE@, after its
 \* LIB-CLEAR.
 DropRetire(t) ==
     /\ pc[t] = "dropRetire"
@@ -287,10 +285,9 @@ DropRetire(t) ==
     /\ UNCHANGED <<cpool, runused, cfld, rowner, rhandle, of, conn, cur, pend,
                    scp, arg, bnd>>
 
-\* FINISH-SLOT's RETIRE-CONN-SLOT (pg.f:1079, 1009-1010) on a hit:
-\* POOL:RETIRE's winning atomic-cas, its hit's VACATE-CONN, whose
-\* MOVE-EXCHANGE stores `closed` (pg.f:1003), and its END-USE, the last,
-\* which RELEASEs, one step.
+\* FINISH-SLOT's RETIRE-CONN-SLOT on a hit: POOL:RETIRE's winning
+\* atomic-cas, its hit's VACATE-CONN, whose MOVE-EXCHANGE stores `closed`,
+\* and its END-USE, the last, which RELEASEs, one step.
 RetireConn(t) ==
     /\ pc[t] = "retireConn"
     /\ LET h == conn[t] IN
@@ -307,8 +304,8 @@ RetireConn(t) ==
 
 \* ---- A statement
 
-\* CLAIM-RES-SLOT's POOL:CLAIM (pg.f:898), from CLAIM-STATEMENT (pg.f:1611)
-\* and the sends (pg.f:1657, 1675, 1686, 1716).
+\* CLAIM-RES-SLOT's POOL:CLAIM, from CLAIM-STATEMENT and the sends
+\* PREPARE-SEND, DESCRIBE-START, SCRIPT-START and SEND-VERB.
 ClaimRes(t) ==
     /\ pc[t] = "idle" /\ conn[t] # NoHandle /\ pend[t] = 0
     /\ \E i \in Claimable(rst, runused, Results) :
@@ -321,9 +318,10 @@ ClaimRes(t) ==
     /\ UNCHANGED <<cpool, rgen, cfld, rowner, rconn, rscoped, rhandle, conn,
                    cur, opn, scp, arg, idx, bnd>>
 
-\* ARM-QUERY's RES-CONN! (pg.f:1350), from every send (pg.f:1627, 1643, 1659,
-\* 1676, 1687, 1717); the send then goes out or fails. A failed send's
-\* CONN-LOST (SEND-FAILED, pg.f:1616-1618) is Close with this result pending.
+\* ARM-QUERY's RES-CONN!, from every send (EXEC-START, PREPARED-START,
+\* PREPARE-SEND, DESCRIBE-START, SCRIPT-START, SEND-VERB); the send then
+\* goes out or fails. A failed send's CONN-LOST (SEND-FAILED) is Close with
+\* this result pending.
 Arm(t) ==
     /\ pc[t] = "arm"
     /\ rconn' = [rconn EXCEPT ![pend[t]] = conn[t]]
@@ -331,14 +329,14 @@ Arm(t) ==
     /\ UNCHANGED <<cpool, rpool, cfld, rowner, rscoped, rhandle, of, conn, cur,
                    pend, opn, scp, arg, idx, bnd>>
 
-\* QUERY-DONE (pg.f:1357-1363): its own stores, then FILL-RES-SLOT.
+\* QUERY-DONE: its own stores, then FILL-RES-SLOT.
 QueryDone(t) ==
     /\ pc[t] = "idle" /\ pend[t] # 0
     /\ Go(t, FillOrder[1])
     /\ UNCHANGED <<cpool, rpool, cfld, rfld, conn, cur, pend, opn, scp, arg,
                    idx, bnd>>
 
-\* FILL-RES-SLOT's RES-PG! and RES-OWNER! (pg.f:1021-1022).
+\* FILL-RES-SLOT's RES-PG! and RES-OWNER!.
 ResOwner(t) ==
     /\ pc[t] = "fillOwner"
     /\ rowner' = [rowner EXCEPT ![pend[t]] = t]
@@ -346,7 +344,7 @@ ResOwner(t) ==
     /\ UNCHANGED <<cpool, rpool, cfld, rconn, rscoped, rhandle, of, conn, cur,
                    pend, opn, scp, arg, idx, bnd>>
 
-\* FILL-RES-SLOT's POOL:OPEN (pg.f:1024).
+\* FILL-RES-SLOT's POOL:OPEN.
 ResOpen(t) ==
     /\ pc[t] = "fillOpen"
     /\ LET i == pend[t] IN
@@ -357,7 +355,7 @@ ResOpen(t) ==
     /\ UNCHANGED <<cpool, rby, runused, cfld, rfld, conn, cur, pend, opn, scp,
                    idx, bnd>>
 
-\* FILL-RES-SLOT's RES-HANDLE ! (pg.f:1025).
+\* FILL-RES-SLOT's RES-HANDLE !.
 ResHandle(t) ==
     /\ pc[t] = "fillHandle"
     /\ rhandle' = [rhandle EXCEPT ![pend[t]] = arg[t]]
@@ -370,7 +368,7 @@ ResHandle(t) ==
 
 \* ---- A result
 
-\* SCOPE-ENTER's RES-SCOPED! (pg.f:1816), with its RES-OUTER! and SCOPE-HEAD.
+\* SCOPE-ENTER's RES-SCOPED!, with its RES-OUTER! and SCOPE-HEAD.
 ScopeEnter(t) ==
     /\ pc[t] = "idle" /\ scp[t] = NoHandle
     /\ \E h \in opn[t] :
@@ -380,7 +378,7 @@ ScopeEnter(t) ==
     /\ UNCHANGED <<cpool, rpool, cfld, rowner, rconn, rhandle, of, pc, conn,
                    cur, pend, arg, idx, bnd>>
 
-\* CLEAR-SLOT's RETIRE-RES-SLOT (pg.f:1699).
+\* CLEAR-SLOT's RETIRE-RES-SLOT.
 Clear(t) ==
     /\ pc[t] = "idle"
     /\ \E h \in opn[t] :
@@ -389,7 +387,7 @@ Clear(t) ==
     /\ UNCHANGED <<cpool, runused, cfld, rowner, rhandle, of, pc, conn, cur,
                    pend, scp, arg, idx, bnd>>
 
-\* SCOPE-LEAVE's RETIRE-RES-SLOT (pg.f:1827).
+\* SCOPE-LEAVE's RETIRE-RES-SLOT.
 ScopeLeave(t) ==
     /\ pc[t] = "idle" /\ scp[t] # NoHandle
     /\ scp' = [scp EXCEPT ![t] = NoHandle]
@@ -399,7 +397,7 @@ ScopeLeave(t) ==
 
 \* ---- A lookup of any handle
 
-\* CONN-SLOT's and LIVE?'s POOL:FIND (pg.f:874, 2009, 857); a miss throws
+\* CONN-SLOT's and LIVE?'s POOL:FIND, through CONN-FOUND?; a miss throws
 \* or answers false, writing nothing.
 FindConn(t) ==
     /\ pc[t] = "idle"
@@ -408,7 +406,7 @@ FindConn(t) ==
     /\ UNCHANGED <<cpool, rpool, cfld, rfld, conn, cur, pend, opn, scp, idx,
                    bnd>>
 
-\* CONN-SLOT's and LIVE?'s CONN-OWNER@ (pg.f:875, 2010).
+\* CONN-SLOT's and LIVE?'s CONN-OWNER@.
 ConnLook(t) ==
     /\ pc[t] = "connLook"
     /\ IF cowner[arg[t].e] = t
@@ -417,7 +415,7 @@ ConnLook(t) ==
     /\ UNCHANGED <<cpool, rpool, cfld, rfld, conn, cur, pend, opn, scp, idx,
                    bnd>>
 
-\* RESULT-SLOT's POOL:FIND (pg.f:891, 864), after its sign test (pg.f:890).
+\* RESULT-SLOT's POOL:FIND, in RESULT-ENTRY after its sign test.
 FindRes(t) ==
     /\ pc[t] = "idle"
     /\ \E h \in RHandles : RHit(h) /\ arg' = [arg EXCEPT ![t] = h]
@@ -425,7 +423,7 @@ FindRes(t) ==
     /\ UNCHANGED <<cpool, rpool, cfld, rfld, conn, cur, pend, opn, scp, idx,
                    bnd>>
 
-\* RESULT-SLOT's RES-OWNER@ (pg.f:892).
+\* RESULT-SLOT's owner read, RESULT-ENTRY's RES-ENTRY-OWNER @.
 ResLook(t) ==
     /\ pc[t] = "resLook"
     /\ IF rowner[arg[t].e] = t
