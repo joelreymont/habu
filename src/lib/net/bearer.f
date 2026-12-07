@@ -187,14 +187,16 @@ SCRATCH-VARIABLE JWKS-ROUND
 KEYS-CAP SCRATCH-BUFFER: JWKS-BYTES
 SCRATCH-VARIABLE JWKS-BYTES-U
 
+$1C00 constant TOKEN-MOST            \ the longest token admitted, in bytes
+
 \ A task's scratch: the decoded segments, no longer than the token and so
-\ than the head, ADMIT-SESSION? admitting no longer token; a note holding the
-\ kid, then the claim CLAIM$ lends or CALLER-KEY appends; the string claim
-\ CLAIM-HOLDS? or PERSON? reads, apart from the note; the key.
+\ than TOKEN-MOST; a note holding the kid, then the claim CLAIM$ lends or
+\ CALLER-KEY appends; the string claim CLAIM-HOLDS? or PERSON? reads, apart
+\ from the note; the key.
 0 constant SEGMENTS-OFF
-HTTP:HEAD-CAP constant NOTE-OFF
-HTTP:HEAD-CAP 2 * constant WORDS-OFF
-HTTP:HEAD-CAP 3 * constant MODULUS-OFF
+TOKEN-MOST constant NOTE-OFF
+TOKEN-MOST 2 * constant WORDS-OFF
+TOKEN-MOST 3 * constant MODULUS-OFF
 MODULUS-OFF CRYPTO:RS256-MAX-BYTES + constant EXPONENT-OFF
 EXPONENT-OFF EXPONENT-CAP + constant SCRATCH-BYTES
 SCRATCH-BYTES TASK:+USERS SCRATCH u8
@@ -293,16 +295,17 @@ TASK:+USER FROM n
    room SPAN:$ STR:DATA got >str true ;
 
 : NOTE$ ( JSON:value str -- str bool )
-   NOTE-OFF HTTP:HEAD-CAP ROOM DECODED$ ;
+   NOTE-OFF TOKEN-MOST ROOM DECODED$ ;
 
 
-\ The token of the sole Authorization, when its scheme is Bearer, compared
-\ case-insensitively (RFC 6750 2.1).
+\ The token of the sole Authorization, when it is no longer than TOKEN-MOST and
+\ its scheme is Bearer, compared case-insensitively (RFC 6750 2.1).
 : TOKEN? ( HTTP:request -- bool )
    {: asked:HTTP:request :}
    asked s" Authorization" HTTP:HEADER-COUNT-OF 1 <> if false exit then
    asked s" Authorization" HTTP:HEADER-OF$ drop {: v:str :}
    v STR:LEN 7 <= if false exit then
+   v STR:LEN 7 - TOKEN-MOST > if false exit then
    v STR:DATA 6 >str s" Bearer" STR:=CI 0= if false exit then
    v STR:DATA 6 + c@ 32 <> if false exit then
    v STR:DATA 7 + v STR:LEN 7 - SPAN:MAKE PRESENTED ! true ;
@@ -616,7 +619,7 @@ ENUM lookup-step
    w list VEC:APPEND ;
 
 : WORDS$ ( str -- str bool )
-   CLAIMS@ swap WORDS-OFF HTTP:HEAD-CAP ROOM DECODED$ ;
+   CLAIMS@ swap WORDS-OFF TOKEN-MOST ROOM DECODED$ ;
 
 \ A string claim splits into words here, where AUDIENCE? compares aud whole
 \ (RFC 7519 4.1.3).
@@ -637,8 +640,8 @@ ENUM lookup-step
 
 
 : VERDICT ( -- n )
-   SEGMENTS-OFF HTTP:HEAD-CAP ROOM {: segs :}
-   NOTE-OFF HTTP:HEAD-CAP ROOM {: note :}
+   SEGMENTS-OFF TOKEN-MOST ROOM {: segs :}
+   NOTE-OFF TOKEN-MOST ROOM {: note :}
    [: drop segs note OPEN ;] STEP 0= if INVALID exit then
    KEY {: found:n :}
    found ADMITTED <> if found exit then
@@ -653,13 +656,12 @@ ENUM lookup-step
 \ Admits the request as ADMIT? does, with the token in place of an
 \ Authorization header: a browser session's access token. It writes no
 \ response; false leaves the request unadmitted, as it does for a token longer
-\ than HTTP:HEAD-CAP, which no header could carry. The token is borrowed while
-\ the request is answered.
+\ than TOKEN-MOST. The token is borrowed while the request is answered.
 : ADMIT-SESSION? ( HTTP:request str -- bool )
    {: asked:HTTP:request token:str :}
    ISSUER$ STR:LEN 0= if E-HTTP-STATE throw then
    0 PASSED !
-   token STR:LEN HTTP:HEAD-CAP > if false exit then
+   token STR:LEN TOKEN-MOST > if false exit then
    token STR:DATA token STR:LEN SPAN:MAKE PRESENTED !
    VERDICT ADMITTED <> if false exit then
    asked HTTP:REQUEST>N FROM !
@@ -1032,11 +1034,11 @@ public
 
 \ Whether the request carries a current bearer token of the issuer's for this
 \ server. A rejection answers the response itself, with an empty body: 401
-\ challenging Bearer for no, several or a non-Bearer Authorization, or Bearer
-\ error="invalid_token" for a token that fails, either one naming METADATA!'s
-\ URL and scope once stated; 503 when there is no key set and none
-\ could be fetched. A broken key of the issuer's passes its throw.
-\ E-HTTP-STATE before ISSUER!.
+\ challenging Bearer for no, several or a non-Bearer Authorization or a token
+\ longer than TOKEN-MOST, or Bearer error="invalid_token" for one that fails,
+\ either one naming METADATA!'s URL and scope once stated; 503 when there is no
+\ key set and none could be fetched. A broken key of the issuer's passes its
+\ throw. E-HTTP-STATE before ISSUER!.
 : ADMIT? ( HTTP:request HTTP:response -- bool )
    {: asked:HTTP:request answer:HTTP:response :}
    ISSUER$ STR:LEN 0= if E-HTTP-STATE throw then

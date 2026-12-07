@@ -51,10 +51,9 @@
 \ and 502 for E-RESPONSE or a token already stale with no refresh token, each
 \ clearing the cookie, and 503 for E-TRANSFER and E-UNAVAILABLE, keeping it. A
 \ target that does not start with `/` or holds a byte outside $21..$7E, or whose
-\ state would pass an eighth of a request head (HTTP:HEAD-CAP), is `/`. A new
-\ attempt clears all but the newest three it was sent, so a browser that waits
-\ for each page holds at most four; pages loaded at once each add one of 101
-\ bytes.
+\ state would pass STATE-MOST bytes, is `/`. A new attempt clears all but the
+\ newest three it was sent, so a browser that waits for each page holds at most
+\ four; pages loaded at once each add one of 101 bytes.
 \ A session holds the SHA-256 of its id, never the id, the access and refresh
 \ tokens, since, the epoch second before the ask, life, expires_in less
 \ BEARER's LEEWAY-S, used, a mono-ns, and renewal, settled or asking. Stale
@@ -143,7 +142,7 @@ TYPED-VARIABLE SCOPE-ASKED ^VEC:vector<u8> SCRATCH-ONLY
 : LAX ( -- str ) s" ; Secure; HttpOnly; SameSite=Lax" ;
 
 \ A sign-in's state: the challenge, `.` and the target.
-HTTP:HEAD-CAP 8 / constant STATE-MOST
+$380 constant STATE-MOST
 
 ENUM renewal settled asking ;ENUM
 

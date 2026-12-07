@@ -8,8 +8,9 @@
 \ freed once the connection's task is joined; the running task's record is a
 \ TASK:+USER slot.
 
-\ A region is SPAN-BYTES long and each buffer a constant offset and capacity in
-\ it, so every fixed narrowing stays in its record; an offset the parser records
+\ A region is SPAN-BYTES long and each buffer's offset and capacity in it
+\ follow from HEAD-LIMIT, which stays as it is while any region lives, so
+\ every fixed narrowing stays in its record; an offset the parser records
 \ lies inside the input it read. No socket here.
 
 require src/lib/error.f
@@ -42,14 +43,12 @@ E-HTTP-SOCKET constant E-SOCKET
 DEFTYPE REQUEST
 DEFTYPE RESPONSE
 
-\ The request-head limits below are the server's defence against a hostile
-\ client, as nginx's header limits are: they stay fixed.
+\ The server's defence against a hostile client, as nginx's header limits
+\ are; the head's byte limit is set before START.
 64 constant MAX-HEADERS
 8 constant MAX-SEGMENTS
 
-$1C00 constant HEAD-CAP          \ the header block limit answered with 431
 $400 constant STREAM-CAP         \ chunk framing and the head of a pipelined request
-HEAD-CAP STREAM-CAP + constant IN-CAP
 $100000 constant DEFAULT-BODY-CAP
 $2000 constant BODY-START-CAP    \ small block, grown only for the current request
 $20 constant ID-CAP              \ the request id a fault is reported under
@@ -62,18 +61,6 @@ private
 $800 constant HDR-START          \ response header lines
 $100000 constant JSON-START      \ one generated body: what JSON! writes, or the error text
 $1000 constant OUT-START         \ status line plus headers of one response, or a fault line
-
-\ Decoded path segments are never longer than the path they decode, which is
-\ part of a head no longer than HEAD-CAP, so this one stays fixed.
-HEAD-CAP constant SEG-CAP
-
-IN-CAP constant BODY-OFF
-BODY-OFF BUF:HDR-BYTES + constant HDR-OFF
-HDR-OFF BUF:HDR-BYTES + constant OUT-OFF
-OUT-OFF BUF:HDR-BYTES + constant SEG-OFF
-SEG-OFF SEG-CAP + constant ID-OFF
-ID-OFF ID-CAP + constant NUM-OFF
-NUM-OFF NUM-CAP + constant SPAN-BYTES
 
 \ Where a record's access line stands: a zeroed record reads unrequested.
 ENUM access unrequested unanswered undelivered delivered handed-off ;ENUM
@@ -168,11 +155,27 @@ HEAP CONNS conn
 
 variable BODY-LIMIT
 DEFAULT-BODY-CAP BODY-LIMIT !
+$1C00 constant DEFAULT-HEAD-CAP
+variable HEAD-LIMIT
+DEFAULT-HEAD-CAP HEAD-LIMIT !
 variable BODY-TIMEOUT-MS             \ 0 shares START's deadline with the head
 SCRATCH-VARIABLE IDLE-MS            \ how long a kept connection may stay silent; START sets it
 SCRATCH-VARIABLE SERIALS            \ the serials minted so far, process-wide
 
 TASK:+USER MY-CONN ^conn
+
+\ Decoded path segments are never longer than the path they decode, which is
+\ part of a head no longer than HEAD-LIMIT, so this buffer never grows.
+: SEG-CAP ( -- n ) HEAD-LIMIT @ ;
+
+: IN-CAP ( -- n )     HEAD-LIMIT @ STREAM-CAP + ;
+: BODY-OFF ( -- n )   IN-CAP ;
+: HDR-OFF ( -- n )    BODY-OFF BUF:HDR-BYTES + ;
+: OUT-OFF ( -- n )    HDR-OFF BUF:HDR-BYTES + ;
+: SEG-OFF ( -- n )    OUT-OFF BUF:HDR-BYTES + ;
+: ID-OFF ( -- n )     SEG-OFF SEG-CAP + ;
+: NUM-OFF ( -- n )    ID-OFF ID-CAP + ;
+: SPAN-BYTES ( -- n ) NUM-OFF NUM-CAP + ;
 
 
 : HANDLE ( ^conn -- n )
@@ -551,6 +554,9 @@ public
 
 \ The configured incoming body maximum, in bytes; zero accepts empty bodies.
 : BODY-CAP ( -- n ) BODY-LIMIT @ ;
+
+\ The configured request-head maximum, in bytes.
+: HEAD-CAP ( -- n ) HEAD-LIMIT @ ;
 
 \ True only on the task answering that request: a retired handle, another
 \ connection's request or a task that serves none answers false, never a throw.

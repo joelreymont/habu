@@ -91,9 +91,10 @@ private
 
 $7F000001 constant LOOPBACK
 $1F4 constant IDLE-MS             \ short, so a keep-alive case ends the test
-$4000 constant RES-CAP
 $3000 constant REQ-CAP
 $2800 constant BIG-HEADER-BYTES
+64000 constant LONG-TARGET-BYTES
+LONG-TARGET-BYTES $1000 + constant RES-CAP   \ room for the target echoed whole
 $41 constant FILL-BYTE
 $80 constant ETAG-CAP
 $200001 constant LARGE-CAP        \ odd, and past 1 MiB
@@ -2424,6 +2425,39 @@ $7FFFFFFF constant FAR-MS
    $100000 HTTP:BODY-CAP! ;
 
 
+\ A GET of /api/items/{id}, its target LONG-TARGET-BYTES long.
+: LONG-TARGET-ASK ( -- )
+   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: ask:^ :}
+   s" GET /api/items/" ask VEC:APPEND
+   LONG-TARGET-BYTES s" /api/items/" STR:LEN - 0 ?do
+      FILL-BYTE ask VEC:PUSH c!
+   loop
+   s\"  HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n" ask VEC:APPEND
+   ask VEC:BYTES RAW-EXCHANGE
+   ask VEC:DELETE ;
+
+
+: HEAD-CAP-CASE ( -- )
+   s" HEAD-CAP! sets the request-head limit" T-LABEL
+   HTTP:HEAD-CAP $1C00 T=
+   [: 0 HTTP:HEAD-CAP! ;] HTTP:E-CAPACITY TTHROWSQ
+   [: MEM-MAX-N 4 / 1+ HTTP:HEAD-CAP! ;] HTTP:E-CAPACITY TTHROWSQ
+   LOOPBACK 0 IDLE-MS SERVE-ON
+   [: $10000 HTTP:HEAD-CAP! ;] HTTP:E-STATE TTHROWSQ
+   LONG-TARGET-ASK
+   s" HTTP/1.1 431" BEGINS? TTRUE
+   HTTP:STOP
+   $10000 HTTP:HEAD-CAP!
+   LOOPBACK 0 IDLE-MS SERVE-ON
+   LONG-TARGET-ASK
+   s" HTTP/1.1 200 OK" BEGINS? TTRUE
+   RES$ FILL-BYTE STR:COUNT-CHAR
+   LONG-TARGET-BYTES s" /api/items/" STR:LEN - T=
+   HTTP:STOP
+   $1C00 HTTP:HEAD-CAP!
+   T-LABEL-CLEAR ;
+
+
 : REJECTED-ROUTE-CAP ( -- )
    s" POST" s" /api/rejected" -1 [: ECHO ;] HTTP:ROUTE-CAPPED ;
 
@@ -4022,6 +4056,7 @@ HB-TARGET-LINUX? 0= [if]
    HTTP:KILLED-TASKS 0 T=
    HTTP:RUNNING? TFALSE
    LARGE-BODY-CASES
+   HEAD-CAP-CASE
    ROUTE-CAP-CASES
    KEEP-ALIVE-TIMEOUT-CASE
    BODY-TIMEOUT-CASES

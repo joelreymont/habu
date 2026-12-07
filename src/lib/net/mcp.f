@@ -279,8 +279,8 @@ STRUCTURE exchange DERIVE addr
    FIELD violations ^VEC:vector<u8>
    \ Where a tool error's text is copied for LOG's debug line.
    FIELD tool-errors ^VEC:vector<u8>
-   \ A decoded Mcp-Name, no longer than the header block that carried it.
-   BUFFER names HTTP:HEAD-CAP
+   \ A decoded Mcp-Name.
+   FIELD names ^VEC:vector<u8>
 ;STRUCTURE
 
 HEAP EXCHANGES exchange
@@ -291,20 +291,26 @@ TASK:+USER OWN ^exchange
 \ The calling message's record; E-STATE outside HANDLE or ANSWER.
 : RECORD ( -- ^exchange ) OWN @ {: w:^ :} w NULL-PTR = if E-STATE throw then w ;
 
+\ The vector in a record's cell, made when the cell holds none.
+: MADE-VEC ( ^^VEC:vector<u8> -- ^VEC:vector<u8> )
+   {: c:^ :}
+   c @ NULL-PTR = if HEAP:ALLOCATOR 0 [type] u8 VEC:NEW c ! then
+   c @ ;
+
 \ The vector in a record's cell deleted, the cell NULL-PTR again.
 : DROP-VEC ( ^^VEC:vector<u8> -- )
    {: c:^ :}
    c @ VEC:DELETE
    NULL-PTR c ! ;
 
-\ The record's message texts given back: each starts as none, so any one made
-\ has grown past its start.
+\ The record's vectors given back, each one made or none.
 : DROP-TEXTS ( ^exchange -- )
    {: w:^ :}
    w EXCHANGE-FAULT-TEXTS DROP-VEC
    w EXCHANGE-ERROR-TEXTS DROP-VEC
    w EXCHANGE-VIOLATIONS DROP-VEC
-   w EXCHANGE-TOOL-ERRORS DROP-VEC ;
+   w EXCHANGE-TOOL-ERRORS DROP-VEC
+   w EXCHANGE-NAMES DROP-VEC ;
 
 \ The message's record, made for it and given back with all it holds however it ends.
 : WITH-RECORD ( [ -- ] -- )
@@ -867,9 +873,10 @@ TASK:+USER OWN ^exchange
       s" Mcp-Name" s" an encoded name ending in `?=`"
       s" end the `=?base64?` name with `?=`" INPUT-ERROR
    then
-   RECORD EXCHANGE-NAMES {: room :}
-   header STR:DATA 9 + header STR:LEN 11 - >str room BASE64:DECODE {: u:n :}
-   room 0 SPAN:AT u >str ;
+   RECORD EXCHANGE-NAMES MADE-VEC {: v:^ :}
+   v 0 VEC:RESIZE
+   header STR:DATA 9 + header STR:LEN 11 - >str v BASE64:DECODE+
+   v VEC:BYTES ;
 
 
 \ The codes of an Mcp-Name that is not a valid encoded name.
@@ -1268,12 +1275,6 @@ TASK:+USER OWN ^exchange
    blocks RECORD EXCHANGE-CONTENT-TEXT !
    fault RECORD EXCHANGE-FAULT !
    CALL-REPLY GOOD SEND ;
-
-\ The vector in a record's cell, made when the cell holds none.
-: MADE-VEC ( ^^VEC:vector<u8> -- ^VEC:vector<u8> )
-   {: c:^ :}
-   c @ NULL-PTR = if HEAP:ALLOCATOR 0 [type] u8 VEC:NEW c ! then
-   c @ ;
 
 \ Under LOG the text is copied: its debug line is written after the body returns.
 : TOOL-ERROR ( str -- )

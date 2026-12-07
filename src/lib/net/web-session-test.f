@@ -58,6 +58,7 @@ require src/lib/net/web-session.f
 package WEB-SESSION-TEST
 private
 EXPORT BEARER:LEEWAY-S
+EXPORT WEB-SESSION:STATE-MOST
 
 $7F000001 constant LOOPBACK
 500 constant IDLE-MS
@@ -550,8 +551,8 @@ $40 BUFFER: NAMED
    STR:CONTAINS? TTRUE ;
 
 \ The longest target whose state, the challenge, `.` and the target in
-\ base64url, fits an eighth of a request head.
-HTTP:HEAD-CAP 8 / SECRET-LEN - 1- 3 * 4 / constant EDGE-LEN
+\ base64url, fits STATE-MOST.
+STATE-MOST SECRET-LEN - 1- 3 * 4 / constant EDGE-LEN
 EDGE-LEN 1+ BUFFER: EDGE-PAGE
 
 \ A target of the length: `/page?x=`, then `a`s.
@@ -565,7 +566,7 @@ EDGE-LEN 1+ BUFFER: EDGE-PAGE
    s" a target with a byte outside $21..$7E returns to /" T-LABEL
    S\" /page?x=\xC3\xA9" s" user-9" SIGNED 302 T=
    LOCATION$ s" /" URL T$=
-   s" the longest target whose state fits HEAD-CAP 8 / returns to itself"
+   s" the longest target whose state fits STATE-MOST returns to itself"
    T-LABEL
    EDGE-LEN EDGE$ s" user-9" SIGNED 302 T=
    LOCATION$ EDGE-LEN EDGE$ URL T$=
@@ -592,9 +593,9 @@ EDGE-LEN 1+ BUFFER: EDGE-PAGE
    tail RETARGETED
    value CALLED ;
 
-\ A target's base64url making a state longer than an eighth of a request
-\ head: `L2Fh` (`/aa`), then `YWFh`s (`aaa`).
-HTTP:HEAD-CAP 8 / SECRET-LEN - 1- 4 / 1+ 4 * constant OVERLONG-LEN
+\ A target's base64url making a state longer than STATE-MOST: `L2Fh`
+\ (`/aa`), then `YWFh`s (`aaa`).
+STATE-MOST SECRET-LEN - 1- 4 / 1+ 4 * constant OVERLONG-LEN
 OVERLONG-LEN BUFFER: OVERLONG
 
 : OVERLONG$ ( -- str )
@@ -606,7 +607,7 @@ OVERLONG-LEN BUFFER: OVERLONG
    s" a callback whose state's target is @evil.example/ returns to /" T-LABEL
    s" QGV2aWwuZXhhbXBsZS8" RETARGET-CALLED 302 T=
    LOCATION$ s" /" URL T$=
-   s" a callback whose state passes HEAD-CAP 8 / returns to /" T-LABEL
+   s" a callback whose state passes STATE-MOST returns to /" T-LABEL
    OVERLONG$ RETARGET-CALLED 302 T=
    LOCATION$ s" /" URL T$= ;
 

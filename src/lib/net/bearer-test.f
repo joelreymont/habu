@@ -11,7 +11,8 @@
 \ number and absent claims and an array holding nested values and an escape,
 \ CLAIM$ after the admitted request, CLAIM$ and CLAIM-HOLDS? in a task it
 \ spawns, TOKEN$ in an admitted and a rejected request and outside one,
-\ ADMIT-SESSION? and TOKEN$ answering false for a token past HTTP:HEAD-CAP,
+\ ADMIT-SESSION? and TOKEN$ answering false for a token past TOKEN-MOST, a
+\ header token past it challenged,
 \ EXPIRES in an admitted request, CLAIM$, CLAIM-HOLDS?, TOKEN$ and EXPIRES
 \ after CALLER?'s 403, the refetch window, a cached kid answered while a fetch is in
 \ flight, an unknown kid and an empty set waiting for that fetch, a fetched
@@ -55,6 +56,7 @@ package BEARER
    [: KEYS-AT @ mono-ns 60000 TIME:NS-PER-MS * + KEYS-AT ! ;] LOCKED
    {: was:n :}
    [: was [: KEYS-AT ! ;] LOCKED ;] finally ;
+: BEARER-TEST:TOKEN-MOST ( -- n ) TOKEN-MOST ;
 ;package
 
 package BEARER-TEST
@@ -87,15 +89,15 @@ variable TOKEN-U
 TOKEN-CAP $40 + BUFFER: AUTH
 variable AUTH-U
 
-\ A three-segment base64url token longer than HTTP:HEAD-CAP, whose segments
-\ decode past the head's length.
-HTTP:HEAD-CAP 3 * 2 + constant LONG-CAP
+\ A three-segment base64url token longer than TOKEN-MOST, whose segments
+\ decode past it too.
+TOKEN-MOST 3 * 2 + constant LONG-CAP
 LONG-CAP BUFFER: LONG
 
 : LONG-FILL ( -- )
    LONG-CAP 0 ?do [char] A LONG i + c! loop
-   [char] . LONG HTTP:HEAD-CAP + c!
-   [char] . LONG HTTP:HEAD-CAP 2 * 1+ + c! ;
+   [char] . LONG TOKEN-MOST + c!
+   [char] . LONG TOKEN-MOST 2 * 1+ + c! ;
 
 : LONG$ ( -- str ) LONG LONG-CAP >str ;
 
@@ -630,11 +632,25 @@ TASK:MIN-STACK TASK:TASK CLAIMER
    BEARER:TOKEN$ TFALSE STR:LEN 0 T= ;
 
 : OVERLONG-SESSION ( -- )
-   s" ADMIT-SESSION? with a token past HTTP:HEAD-CAP answers false, throws nothing and leaves TOKEN$ false" T-LABEL
+   s" ADMIT-SESSION? with a token past TOKEN-MOST answers false, throws nothing and leaves TOKEN$ false" T-LABEL
    -1 SESSION-CODE atomic!  1 SESSION-HELD atomic!
    s" /session" OPEN FINISH s" checked" ANSWERED
    SESSION-CODE atomic@ 0 T=
    SESSION-HELD atomic@ 0 T= ;
+
+\ The default head limit answers 431 before ADMIT? could read this header, so
+\ the case has a start of its own.
+: OVERLONG-HEADER ( -- )
+   HTTP:HEAD-CAP {: was:n :}
+   LONG-CAP $1000 + HTTP:HEAD-CAP!
+   PORT @ SERVE-ON
+   s" ADMIT? with a header token past TOKEN-MOST challenges Bearer" T-LABEL
+   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: line:^ :}
+   s" Authorization: Bearer " line VEC:APPEND  LONG$ line VEC:APPEND
+   s" /claims" OPEN line VEC:BYTES ADD FINISH CHALLENGED
+   line VEC:DELETE
+   HTTP:STOP
+   was HTTP:HEAD-CAP! ;
 
 : EXPIRY ( -- )
    s" EXPIRES answers the admitted request's exp" T-LABEL
@@ -939,6 +955,7 @@ TASK:MIN-STACK TASK:TASK CLAIMER
    WINDOW
    CALLERS
    HTTP:STOP
+   OVERLONG-HEADER
    URL-CASES
    ISSUE
    \ METADATA! is rejected while serving, so its challenges are immutable

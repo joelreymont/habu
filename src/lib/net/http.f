@@ -19,6 +19,7 @@
 require src/lib/net/http-static.f
 require src/lib/task.f
 require src/lib/net/tcp4.f
+require src/lib/memory.f
 require src/lib/span.f
 require src/lib/aio.f
 require src/lib/string.f
@@ -1009,6 +1010,15 @@ public
    NOT-RUNNING
    limit 0 < if E-CAPACITY throw then
    limit BODY-LIMIT ! ;
+
+\ Configure the request-head bound, in bytes, before START. The setting
+\ persists across STOP and a failed START.
+: HEAD-CAP! ( n -- ) {: limit:n :}
+   NOT-RUNNING
+   \ A region takes twice the limit and a fixed part: a quarter of the range
+   \ keeps that sum from wrapping.
+   limit 1 < limit MEM-MAX-N 4 / > or if E-CAPACITY throw then
+   limit HEAD-LIMIT ! ;
 
 \ Zero shares START's absolute deadline across head and body. A positive value
 \ grants the body a fresh absolute deadline when its read begins, at the

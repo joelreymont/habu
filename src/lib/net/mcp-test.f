@@ -865,6 +865,43 @@ TASK:MIN-STACK TASK:TASK STALLER
    ANSWERED ;
 
 
+\ An Mcp-Name line of 3n A's in base64.
+: A-HEADER ( n ^VEC:vector<u8> -- )
+   {: n:n v:^ :}
+   s" Mcp-Name: =?base64?" v VEC:APPEND
+   n 0 ?do s" QUFB" v VEC:APPEND loop
+   s" ?=" v VEC:APPEND ;
+
+\ A modern tools/call, id 6, of a tool named 3n A's.
+: A-BODY ( n ^VEC:vector<u8> -- )
+   {: n:n v:^ :}
+   S\" {\"jsonrpc\":\"2.0\",\"id\":6,\"method\":\"tools/call\",\"params\":{\"name\":\"" v VEC:APPEND
+   n 0 ?do s" AAA" v VEC:APPEND loop
+   SB-RESET S\" \"," SB-APPEND META S\" }}" SB-APPEND
+   SB$ v VEC:APPEND ;
+
+\ The reply is the unknown tool's, -32602, only when the header decodes to the
+\ body's name. The default head limit answers 431 before MCP could read the
+\ header, so the case has a start of its own.
+: NAME-LONG ( -- )
+   HTTP:HEAD-CAP {: was:n :}
+   $4000 HTTP:HEAD-CAP!
+   0 SERVE-ON
+   s" a base64 Mcp-Name of 7200 bytes is decoded whole" T-LABEL
+   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: line:^ :}
+   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: body:^ :}
+   2400 line A-HEADER
+   2400 body A-BODY
+   MODERN s" Mcp-Method: tools/call" ADD line VEC:BYTES ADD
+   body VEC:BYTES POST
+   SB-RESET 128 0 ?do s" A" SB-APPEND loop
+   400 SB$ UNKNOWN-REPLY ANSWERED
+   line VEC:DELETE
+   body VEC:DELETE
+   HTTP:STOP
+   was HTTP:HEAD-CAP! ;
+
+
 : NAME-ABSENT ( -- )
    s" a modern tools/call without Mcp-Name is -32020" T-LABEL
    14 ECHO-CALL POST
@@ -2545,6 +2582,7 @@ HB-TARGET-WINDOWS? [if]
    WIDGET-RESOURCE PAGE MCP:ADD-RESOURCE
    PLAIN ADD-PAGE
    RESOURCE-REJECTIONS
+   NAME-LONG
    0 SERVE-ON
    s" ADD-TOOL rejects while HTTP serves" T-LABEL
    [: ADD-LATE ;] MCP:E-STATE TTHROWSQ
