@@ -474,6 +474,7 @@ private
    k FIELD$ 0= if drop false exit then {: t:str :}
    t SPLIT {: body signed:n sig ok:bool :}
    ok 0= if false exit then
+   MODULUS-VEC @ VEC$ EXPONENT-VEC @ VEC$ CRYPTO:RS256-CHECK
    MODULUS-VEC @ VEC$ EXPONENT-VEC @ VEC$
    t STR:DATA signed >str sig SPAN:$ CRYPTO:RS256-VERIFY?
    0= if false exit then

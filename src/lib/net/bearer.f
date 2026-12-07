@@ -27,7 +27,7 @@
 \ resource and scope METADATA! states, and the path METADATA-ROUTES routes,
 \ written before HTTP serves; the key set, read and replaced under KEYS-LOCK and
 \ fetched over CURL outside it by one task at a time, and its keys decoded
-\ once a round, under KEYS-LOCK; the counts of tasks
+\ and checked once a round, under KEYS-LOCK; the counts of tasks
 \ waiting for that fetch and of fetches returned, under KEYS-LOCK, and the
 \ semaphore that wakes them, which ISSUER! sets up; the client CLIENT!
 \ states, written before any TOKEN, REFRESH or REDEEM; the idle CURL handles
@@ -169,7 +169,7 @@ TASK:FACILITY KEYS-LOCK
 KEYS-LOCK TASK:FACILITY-INIT
 
 \ A signing key of KEYS, its kid, n and e decoded into JWKS-BYTES; a broken one,
-\ whose n or e is malformed, keeps only its kid and element.
+\ whose n or e is malformed or fails CRYPTO:RS256-CHECK, keeps kid and element.
 STRUCTURE jwk DERIVE addr
    FIELD kid SPAN:span<u8>
    FIELD modulus SPAN:span<u8>
@@ -387,7 +387,7 @@ TASK:+USER FROM n
    m s" e" EXPONENT-CAP JWK-PART k JWK-EXPONENT ! ;
 
 \ Under KEYS-LOCK: a signing element with a kid kept as the next JWK, broken
-\ when its n or e throws.
+\ when decoding or checking its n and e throws.
 : KEEP-JWK ( JSON:value -- )
    {: m :}
    m SIGNING? 0= if exit then
@@ -397,7 +397,9 @@ TASK:+USER FROM n
    kid STR:DATA kid STR:LEN SPAN:MAKE k JWK-KID !
    kid STR:LEN JWKS-BYTES-U +!
    m k JWK-ELEMENT !
-   [: m k DECODE-JWK ;] catch 0<> k JWK-BROKEN !
+   [: m k DECODE-JWK
+      k JWK-MODULUS @ SPAN:$ k JWK-EXPONENT @ SPAN:$ CRYPTO:RS256-CHECK ;]
+   catch 0<> k JWK-BROKEN !
    1 JWKS-U +! ;
 
 \ Under KEYS-LOCK: KEYS changes only with ROUND, so its keys are kept once a
@@ -415,11 +417,11 @@ TASK:+USER FROM n
    SPAN:$ room COPIED {: got:n :}
    room 0 got SPAN:SUB ;
 
-\ Under KEYS-LOCK: the JWK into the task's scratch. A broken one is decoded
-\ again from its element, which throws as when it was kept.
+\ Under KEYS-LOCK: the JWK into the task's scratch. A broken one throws as it
+\ did when kept: its n or e fails to decode, else the check's E-KEY.
 : CHOSEN ( ^jwk -- )
    {: k:^jwk :}
-   k JWK-BROKEN @ if k JWK-ELEMENT @ DECODE-KEY exit then
+   k JWK-BROKEN @ if k JWK-ELEMENT @ DECODE-KEY CRYPTO:E-KEY throw then
    k JWK-MODULUS @ MODULUS-OFF CRYPTO:RS256-MAX-BYTES COPIED-PART
       MODULUS !
    k JWK-EXPONENT @ EXPONENT-OFF EXPONENT-CAP COPIED-PART

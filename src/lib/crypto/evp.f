@@ -17,9 +17,7 @@
 \ are TASK:+USERS u8 slots, written there and then appended. The cipher writes
 \ its text into room the vector makes at once, keeping a moved input's place,
 \ so an input may lie in the vector; RANDOM+ and RS256-KEYGEN write into such
-\ room too. Input spans are borrowed per call. Between calls a task keeps only
-\ the public key RS256-VERIFY? last imported and checked, with its bytes: a
-\ task's end frees it, and the main thread's lasts the process.
+\ room too. Input spans are borrowed per call; nothing is kept between calls.
 require src/lib/error.f
 require src/lib/prelude.f
 require src/lib/string.f
@@ -204,19 +202,10 @@ STRUCTURE signer DERIVE addr
    FIELD md-ctx n
    FIELD digest-ctx n
    FIELD sig-len n
-   \ The kept public key, zero when none is, and the widths of its bytes in
-   \ CHECKED-N-SLOT and CHECKED-E-SLOT.
-   FIELD kept-key n
-   FIELD checked-n n
-   FIELD checked-e n
 ;STRUCTURE
 TASK:+USER SIGNER signer
 \ A signature: RS-KEY-CHECK caps the key at RSA-MAX-BITS, so RS256-MAX-BYTES.
 RS256-MAX-BYTES TASK:+USERS SIG-SLOT u8
-\ RS-JWK-CHECK caps n at RS256-MAX-BYTES and bars leading zero bytes, and
-\ RS-PUBLIC-IMPORT keeps e below n, so e is no wider than n.
-RS256-MAX-BYTES TASK:+USERS CHECKED-N-SLOT u8
-RS256-MAX-BYTES TASK:+USERS CHECKED-E-SLOT u8
 
 : SIG-BUF ( -- ^u8 )
    0 SIG-SLOT ;
@@ -268,11 +257,8 @@ CAST: RS>BYTES ( n -- ^u8 )
    0 PARAM-BLD-FREE 0 BN-FREE ;
 
 : RS-CLEAR ( -- )
-   SIGNER SIGNER-KEPT-KEY @ SIGNER SIGNER-CHECKED-N @
-   SIGNER SIGNER-CHECKED-E @
-   {: kept:n n-len:n e-len:n :}
    0 0 0 0 0 0 0 0 0 0 0 0
-   0 0 0 0 0 0 0 0 0 0 0 kept n-len e-len SIGNER-MAKE SIGNER ! ;
+   0 0 0 0 0 0 0 0 0 0 0 SIGNER-MAKE SIGNER ! ;
 
 : RS-OPEN ( -- )
    SIGNER SIGNER-ACTIVE @ 0 <> if E-OPERAND throw then
@@ -520,8 +506,8 @@ CAST: RS>BYTES ( n -- ^u8 )
    SIGNER SIGNER-EXPONENT @
    SIGNER SIGNER-MODULUS @ BN-COMPARE 0 >= if E-KEY throw then ;
 
-: RS-DIGEST-INIT ( n bool -- )
-   {: key:n sign:bool :}
+: RS-DIGEST-INIT ( bool -- )
+   {: sign:bool :}
    sign if E-SIGN else E-VERIFY then {: code:n :}
    0 SIGNER SIGNER-DIGEST-CTX BYTE-VIEW LE:U64!
    MD-CTX-NEW dup SIGNER SIGNER-MD-CTX ! 0= if
@@ -529,11 +515,11 @@ CAST: RS>BYTES ( n -- ^u8 )
    then
    sign if
       RS-MD@ SIGNER SIGNER-DIGEST-CTX BYTE-VIEW SHA256-NAME 0 DEFAULT-PROPS
-      key 0
+      RS-KEY@ 0
       DIGEST-SIGN-INIT
    else
       RS-MD@ SIGNER SIGNER-DIGEST-CTX BYTE-VIEW SHA256-NAME 0 DEFAULT-PROPS
-      key 0
+      RS-KEY@ 0
       DIGEST-VERIFY-INIT
    then
    OSSL-OK <> if
@@ -589,53 +575,15 @@ CAST: RS>BYTES ( n -- ^u8 )
       dup 0= if drop false exit then
    again ;
 
-: RS-CHECKED? ( str str -- bool )
-   {: modulus:str exponent:str :}
-   SIGNER SIGNER-KEPT-KEY @ 0= if false exit then
-   modulus 0 CHECKED-N-SLOT SIGNER SIGNER-CHECKED-N @ >str STR:=
-   exponent 0 CHECKED-E-SLOT SIGNER SIGNER-CHECKED-E @ >str STR:= and ;
-
-: RS-CHECKED! ( str str -- )
-   {: modulus:str exponent:str :}
-   modulus STR:DATA 0 CHECKED-N-SLOT modulus STR:LEN BYTE-COPY
-   modulus STR:LEN SIGNER SIGNER-CHECKED-N !
-   exponent STR:DATA 0 CHECKED-E-SLOT exponent STR:LEN BYTE-COPY
-   exponent STR:LEN SIGNER SIGNER-CHECKED-E ! ;
-
-: RS-DROP-KEPT ( -- )
-   SIGNER SIGNER-KEPT-KEY @ PKEY-FREE
-   0 SIGNER SIGNER-KEPT-KEY ! ;
-
-\ The main thread ends only with the process, so it registers none.
-: RS-HOOK ( -- )
-   TASK:SELF-N 0= if exit then
-   [: RS-DROP-KEPT ;] TASK:SELF TASK:AT-EXIT ;
-
-\ The key just imported and checked becomes the kept one.
-: RS-KEEP ( str str -- )
-   {: modulus:str exponent:str :}
-   RS-KEY@ SIGNER SIGNER-KEPT-KEY !
-   0 SIGNER SIGNER-KEY !
-   modulus exponent RS-CHECKED! ;
-
-\ Equal bytes reuse the kept key: its import and check depend only on them,
-\ and RS-JWK-CHECK bars a leading zero byte, so n's length is the width.
-: RS-VERIFY-KEY ( str str -- n )
-   {: modulus:str exponent:str :}
-   modulus exponent RS-CHECKED? if modulus STR:LEN exit then
-   \ A task holding a kept key has registered the cleanup that frees it.
-   SIGNER SIGNER-KEPT-KEY @ 0= if RS-HOOK then
-   RS-DROP-KEPT
-   modulus exponent RS-PUBLIC-IMPORT {: k:n :}
-   false RS-KEY-CHECK k <> if E-KEY throw then
-   modulus exponent RS-KEEP
-   k ;
+: RS-CHECK-RUN ( str str -- )
+   RS-PUBLIC-IMPORT {: k:n :}
+   false RS-KEY-CHECK k <> if E-KEY throw then ;
 
 : RS-VERIFY-RUN ( str str str str -- bool )
    {: modulus:str exponent:str msg:str sig:str :}
-   modulus exponent RS-VERIFY-KEY {: k:n :}
+   modulus exponent RS-PUBLIC-IMPORT {: k:n :}
    sig STR:LEN k <> if false exit then
-   SIGNER SIGNER-KEPT-KEY @ false RS-DIGEST-INIT
+   false RS-DIGEST-INIT
    \ Clear import/init errors just before this operation; only its own queue
    \ entries may decide whether a zero return is a signature mismatch.
    ERROR-CLEAR
@@ -663,7 +611,7 @@ CAST: RS>BYTES ( n -- ^u8 )
    pem RS-PRIVATE-IMPORT
    RS-PRIVATE-PARAMS
    true RS-KEY-CHECK {: k:n :}
-   RS-KEY@ true RS-DIGEST-INIT
+   true RS-DIGEST-INIT
    0 SIGNER SIGNER-SIG-LEN BYTE-VIEW LE:U64!
    RS-MD@ 0 SIGNER SIGNER-SIG-LEN BYTE-VIEW msg DIGEST-SIGN-SIZE OSSL-OK <>
    if s" EVP_DigestSign failed to size the signature" E-SIGN FAILED then
@@ -845,8 +793,18 @@ public
    key msg MAC-INTO
    MAC-BUF MAC-BYTES >str v VEC:APPEND ;
 
-\ Verify PKCS#1 v1.5 SHA-256 over exact message bytes. JWK integers are
-\ canonical unsigned big-endian byte strings. A wrong signature is false.
+\ Throws E-KEY unless JWK integers n and e form an RSA public key that imports
+\ and passes libcrypto's public-key check (EVP_PKEY_public_check).
+: RS256-CHECK ( str str -- )
+   {: modulus:str exponent:str :}
+   modulus RS-SPAN exponent RS-SPAN
+   modulus exponent RS-JWK-CHECK
+   RS-OPEN
+   modulus exponent
+   [: RS-CHECK-RUN ;] [: RS-CLOSE ;] finally ;
+
+\ Verify PKCS#1 v1.5 SHA-256 over exact message bytes; a wrong signature is
+\ false. Its key, canonical JWK integers n and e, has passed RS256-CHECK.
 : RS256-VERIFY? ( str str str str -- bool )
    {: modulus:str exponent:str msg:str sig:str :}
    modulus RS-SPAN exponent RS-SPAN

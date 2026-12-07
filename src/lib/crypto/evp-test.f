@@ -288,16 +288,12 @@ variable JWS-N
 \ by its factor 3.
 create RSA-ONES RSA-BYTES allot
 
-: RSA-ONES-VERIFY ( -- )
-   RSA-ONES RSA-BYTES >str RSA-E 3 >str JWS-MSG JWS-N @ >str RSA-SIG RSA-BYTES >str
-   CRYPTO:RS256-VERIFY? drop ;
-
-: RSA-CHECKED-KEY ( -- )
-   s" a key the public check rejects throws after a checked key, each time" T-LABEL
-   RFC-VERIFY TTRUE
+: RSA-KEY-CHECK ( -- )
+   s" RS256-CHECK passes the RFC key and rejects one only the public check rejects" T-LABEL
+   RSA-N RSA-BYTES >str RSA-E 3 >str CRYPTO:RS256-CHECK
    RSA-BYTES 0 ?do $FF RSA-ONES i + c! loop
-   [: RSA-ONES-VERIFY ;] CRYPTO:E-KEY TTHROWSQ
-   [: RSA-ONES-VERIFY ;] CRYPTO:E-KEY TTHROWSQ ;
+   [: RSA-ONES RSA-BYTES >str RSA-E 3 >str CRYPTO:RS256-CHECK ;]
+   CRYPTO:E-KEY TTHROWSQ ;
 
 
 \ Additional external controls: a separately generated RSA public key and a
@@ -662,30 +658,6 @@ TASK:MIN-STACK TASK:TASK RSA-WORK-B
    ['] RSA-WORK-B-RUN RSA-WORK-B TASK:ACTIVATE
    RSA-WORK-A TASK:JOIN RSA-WORK-OK
    RSA-WORK-B TASK:JOIN RSA-WORK-OK ;
-
-\ One task checks key A, A's signature under key B, B's own, then A again:
-\ each check uses the key it is given, whichever the task checked before.
-create RSA-SWAP-SIG RSA-BYTES allot
-TASK:MIN-STACK TASK:TASK RSA-SWAP
-
-: RSA-SWAP-B? ( -- bool )
-   RSA-SECOND RSA-BYTES >str RSA-E 3 >str s" swap" RSA-SWAP-SIG RSA-BYTES >str
-   CRYPTO:RS256-VERIFY? ;
-
-: RSA-SWAP-RUN ( -- )
-   RFC-VERIFY 0= if 1 TASK:RETURN exit then
-   RSA-OTHER-KEY if 2 TASK:RETURN exit then
-   RSA-SWAP-B? 0= if 3 TASK:RETURN exit then
-   RFC-VERIFY 0= if 4 TASK:RETURN exit then
-   0 TASK:RETURN ;
-
-: RSA-KEY-SWAP ( -- )
-   s" a task's checks against keys A, B and A again each use the key given" T-LABEL
-   RSA-SECOND-PEM RSA-SECOND-PEM-N @ >str s" swap" RSA-SWAP-SIG SIGN-TO
-   RSA-BYTES T=
-   ['] RSA-SWAP-RUN RSA-SWAP TASK:ACTIVATE
-   RSA-SWAP TASK:JOIN RSA-WORK-OK ;
-
 
 \ These are valid encodings of the wrong key types/formats, except the RSA
 \ component mismatch. The latter decodes but fails pairwise validation.
@@ -1423,7 +1395,7 @@ create LOG-TEXT LOG-CAP allot
 : RUN ( -- )
    NULL-PTR [: GRANT ;] [: DENY ;] [: RELEASE ;] GROWTHLESS ALLOC:INIT
    RSA-VECTORS
-   RSA-CHECKED-KEY
+   RSA-KEY-CHECK
    RSA-LARGE-VECTOR
    RSA-E3-VECTOR
    RSA-ODD-WIDTH
@@ -1431,7 +1403,6 @@ create LOG-TEXT LOG-CAP allot
    RSA-PRIVATE-CRLF
    RSA-PRIVATE-MARKER-SPACE
    RSA-CONCURRENT
-   RSA-KEY-SWAP
    RSA-KEY-REJECTIONS
    RSA-SIGNATURE-CASES
    RSA-OUTPUT-CASES

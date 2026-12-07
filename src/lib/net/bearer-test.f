@@ -16,7 +16,8 @@
 \ after CALLER?'s 403, the refetch window, a cached kid answered while a fetch is in
 \ flight, an unknown kid and an empty set waiting for that fetch, a fetched
 \ key set repeating a member rejected while the cached one stays, a key whose
-\ n is malformed failing only a token naming it, APP!'s
+\ n is malformed and one that fails the key check each failing only a token
+\ naming it, APP!'s
 \ rejections, CALLER-KEY outside a request, and CALLER?, PERSON? and
 \ CALLER-KEY for a person with no scope, a URI's and two stated, a listed app's
 \ v2 and v1 tokens, and tokens of neither.
@@ -164,12 +165,15 @@ TASK:MIN-STACK TASK:TASK CLAIMER
    JWS-FIXTURE:EXPONENT$ swap SET+
    S\" \"}" swap SET+ ;
 
-\ An EC key and an encryption key named a, whose n would not verify, and the
-\ signing key x, whose n is not base64url, before the signing key a.
+\ An EC key and an encryption key named a, whose n would not verify, then the
+\ signing keys x (n not base64url), y (n 2^2048 - 1, factor 3) and a.
 : SET-ONE-FILL ( -- )
    S\" {\"keys\":[{\"kty\":\"EC\",\"kid\":\"a\",\"crv\":\"P-256\",\"x\":\"AA\",\"y\":\"AA\"}," 0 SET+
    S\" {\"kty\":\"RSA\",\"kid\":\"a\",\"use\":\"enc\",\"n\":\"AQAB\",\"e\":\"AQAB\"}," swap SET+
    S\" {\"kty\":\"RSA\",\"kid\":\"x\",\"n\":\"A!\",\"e\":\"AQAB\"}," swap SET+
+   S\" {\"kty\":\"RSA\",\"kid\":\"y\",\"n\":\"" swap SET+
+   341 0 ?do s" _" swap SET+ loop
+   S\" w\",\"e\":\"AQAB\"}," swap SET+
    s" a" swap RSA-KEY+
    s" ]}" swap SET+ ONE-U ! ;
 
@@ -461,6 +465,7 @@ TASK:MIN-STACK TASK:TASK CLAIMER
 : KID-B ( -- str ) S\" {\"alg\":\"RS256\",\"kid\":\"b\"}" ;
 : KID-C ( -- str ) S\" {\"alg\":\"RS256\",\"kid\":\"c\"}" ;
 : KID-X ( -- str ) S\" {\"alg\":\"RS256\",\"kid\":\"x\"}" ;
+: KID-Y ( -- str ) S\" {\"alg\":\"RS256\",\"kid\":\"y\"}" ;
 : FETCHED ( -- ) mono-ns FETCHED-BY ! ;
 
 
@@ -480,15 +485,18 @@ TASK:MIN-STACK TASK:TASK CLAIMER
    [: SEND 503 T= ;] BEARER-TEST:IN-WINDOW
    HITS atomic@ 1 T= ;
 
-\ A token naming the malformed key x throws in its handler, which answers 500.
+\ A token naming the malformed key x or the key y the check rejects throws in
+\ its handler, which answers 500.
 : ADMITTED ( -- )
-   s" the signing key among an EC, an encryption and a malformed key admits a current token" T-LABEL
+   s" the signing key among an EC, an encryption, a malformed and a rejected key admits a current token" T-LABEL
    1 MODE atomic!
    WAIT-WINDOW
    KID-A CURRENT MINT SEND WANT-WHO ANSWERED FETCHED
    HITS atomic@ 2 T=
    s" a token naming a key whose n is malformed answers 500" T-LABEL
    KID-X CURRENT MINT SEND 500 T=
+   s" a token naming a key that fails the key check answers 500" T-LABEL
+   KID-Y CURRENT MINT SEND 500 T=
    HITS atomic@ 2 T= ;
 
 : UNKNOWN-KID ( -- )
