@@ -103,6 +103,7 @@ STRUCTURE arena OPAQUE DERIVE addr
    FIELD mapped n      \ bytes it, its blocks alone and its live children map
    FIELD peak n        \ the most `mapped` has been
    BUFFER spans HEADS  \ each class's first span, NULL-PTR when it has none
+   FIELD listed bool   \ a span was listed since the classes were last emptied
    FIELD allocator ALLOC:allocator
 ;STRUCTURE
 
@@ -202,7 +203,8 @@ CAST: >HEAD ( ^u8 -- ^^free-span )
    p >FREE-SPAN {: s:^free-span :}
    head @ s FREE-SPAN-NEXT !
    n s FREE-SPAN-SIZE !
-   s head ! ;
+   s head !
+   true a ARENA-LISTED ! ;
 
 
 \ The first link cell, from the one given on along its list, whose span holds
@@ -241,7 +243,9 @@ CAST: >HEAD ( ^u8 -- ^^free-span )
 \ a CUT below them zeroes or unmaps them; a CUT zeroes or unmaps them itself.
 : CLEAR-SPANS ( ^arena -- )
    {: a:^ :}
-   PAST LOWEST do NULL-PTR a i HEAD ! loop ;
+   a ARENA-LISTED @ 0= if exit then
+   PAST LOWEST do NULL-PTR a i HEAD ! loop
+   false a ARENA-LISTED ! ;
 
 public
 
@@ -464,6 +468,7 @@ private
          then drop
       repeat drop
    then
+   a mark ACTION-SINCE NULL-PTR = if a mark keep ENDING exit then
    [: a mark RUN-ACTIONS ;] catch {: rc:n :}
    a mark keep ENDING
    rc 0<> if rc throw then ;
