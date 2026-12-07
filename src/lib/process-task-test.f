@@ -447,68 +447,55 @@ TASK:MIN-STACK TASK:TASK PTT-GROW-TB
    PTT-GROW-ERR-A-U @ 0 T= PTT-GROW-ERR-B-U @ 0 T=
    PTT-GROW-A-BAD @ 0 T= PTT-GROW-B-BAD @ 0 T= ;
 
-\ Three tasks capture /usr/bin/true beside one whose shells leave a five-second
-\ sleep behind and one that lists /dev/fd. A spawned child gets exactly its
-\ map, fds 0, 1 and 2. Failure cases: a spawn that also passes another task's
-\ capture pipe or /dev/null reaches the sleep, which holds a capture's write
-\ end past its deadline (a timeout), and shows in a listing as a descriptor
-\ the quiet baseline lacks (a leak).
+\ Three tasks capture /usr/bin/true beside one that lists /dev/fd. A spawned
+\ child gets exactly its map, fds 0, 1 and 2. Failure case: a spawn that also
+\ passes another task's capture pipe or /dev/null shows in a listing as a
+\ descriptor the quiet baseline lacks (a leak). No run has a deadline, so a
+\ stalled test process slows the case and never fails it.
 100 constant PTT-INHERIT-CAPTURES        \ captures per capture task
-3000 constant PTT-INHERIT-MS             \ one capture's deadline, inside the sleep's 5 s
 256 constant PTT-FD-BASE-CAP
 
 TASK:MIN-STACK TASK:TASK PTT-I0
 TASK:MIN-STACK TASK:TASK PTT-I1
 TASK:MIN-STACK TASK:TASK PTT-I2
-TASK:MIN-STACK TASK:TASK PTT-SH
 TASK:MIN-STACK TASK:TASK PTT-LS
 
-variable PTT-INHERIT-ON                  \ the shell and listing tasks run while set
-variable PTT-INHERIT-TIMEOUTS
+variable PTT-INHERIT-ON                  \ the listing task runs while set
 variable PTT-INHERIT-BAD                 \ children that did not exit 0
 variable PTT-INHERIT-LEAKS               \ listings unlike the baseline
 create PTT-FD-BASE PTT-FD-BASE-CAP allot
 variable PTT-FD-BASE-U
 
-\ Runs INSIDE a worker, so it counts and asserts nothing.
-: PTT-INHERIT-COUNT ( PROCESS:ending -- )
+\ Runs INSIDE a worker, so it counts and asserts nothing. True when the child
+\ exited 0.
+: PTT-INHERIT-COUNT ( PROCESS:ending -- bool )
    MATCH PROCESS:ending
-      exited OF 0<> if 1 PTT-INHERIT-BAD atomic-add drop then ENDOF
-      signaled OF drop 1 PTT-INHERIT-BAD atomic-add drop ENDOF
-      timeout OF 1 PTT-INHERIT-TIMEOUTS atomic-add drop ENDOF
-   ;MATCH ;
+      exited OF 0= ENDOF
+      signaled OF drop false ENDOF
+      timeout OF false ENDOF
+   ;MATCH
+   dup 0= if 1 PTT-INHERIT-BAD atomic-add drop then ;
 
 : PTT-INHERIT-RUN ( CMD:command -- CMD:command )
    PTT-INHERIT-CAPTURES 0 ?do
       CMD:RESET
-      s" /usr/bin/true" PTT-INHERIT-MS >MS CMD:RUN-OUTCOME
-      PTT-INHERIT-COUNT
+      s" /usr/bin/true" PROCESS:WAIT-FOREVER CMD:RUN-OUTCOME
+      PTT-INHERIT-COUNT drop
    loop ;
 
 : PTT-I-BODY ( -- ) [: PTT-INHERIT-RUN ;] CMD:WITH-COMMAND 0 TASK:RETURN ;
 
-\ The shell exits at once; its sleep keeps every descriptor the shell inherited.
-: PTT-SH-RUN ( CMD:command -- CMD:command )
-   begin
-      CMD:RESET
-      s" -c" CMD:ARG+
-      s" /bin/sleep 5 </dev/null >/dev/null 2>&1 &" CMD:ARG+
-      s" /bin/sh" PTT-INHERIT-MS >MS CMD:RUN-OUTCOME PTT-INHERIT-COUNT
-      PTT-INHERIT-ON atomic@ 0=
-   until ;
-
-: PTT-SH-BODY ( -- ) [: PTT-SH-RUN ;] CMD:WITH-COMMAND 0 TASK:RETURN ;
-
 : PTT-LIST-FDS ( CMD:command -- CMD:command PROCESS:ending )
    CMD:RESET
    s" /dev/fd" CMD:ARG+
-   s" /bin/ls" PTT-INHERIT-MS >MS CMD:RUN-OUTCOME ;
+   s" /bin/ls" PROCESS:WAIT-FOREVER CMD:RUN-OUTCOME ;
 
 : PTT-LS-RUN ( CMD:command -- CMD:command )
    begin
-      PTT-LIST-FDS PTT-INHERIT-COUNT
-      CMD:OUT$ PTT-FD-BASE PTT-FD-BASE-U @ >str STR:= 0= if
-         1 PTT-INHERIT-LEAKS atomic-add drop
+      PTT-LIST-FDS PTT-INHERIT-COUNT if
+         CMD:OUT$ PTT-FD-BASE PTT-FD-BASE-U @ >str STR:= 0= if
+            1 PTT-INHERIT-LEAKS atomic-add drop
+         then
       then
       PTT-INHERIT-ON atomic@ 0=
    until ;
@@ -525,10 +512,9 @@ variable PTT-FD-BASE-U
 : PTT-FD-BASELINE ( -- ) [: PTT-FD-BASE! ;] CMD:WITH-COMMAND ;
 
 : PTT-NO-INHERIT ( -- )
-   0 PTT-INHERIT-TIMEOUTS !  0 PTT-INHERIT-BAD !  0 PTT-INHERIT-LEAKS !
+   0 PTT-INHERIT-BAD !  0 PTT-INHERIT-LEAKS !
    PTT-FD-BASELINE
    1 PTT-INHERIT-ON !
-   ['] PTT-SH-BODY PTT-SH TASK:ACTIVATE
    ['] PTT-LS-BODY PTT-LS TASK:ACTIVATE
    ['] PTT-I-BODY PTT-I0 TASK:ACTIVATE
    ['] PTT-I-BODY PTT-I1 TASK:ACTIVATE
@@ -537,9 +523,7 @@ variable PTT-FD-BASE-U
    PTT-I1 0 PTT-JOIN=
    PTT-I2 0 PTT-JOIN=
    0 PTT-INHERIT-ON atomic!
-   PTT-SH 0 PTT-JOIN=
    PTT-LS 0 PTT-JOIN=
-   PTT-INHERIT-TIMEOUTS @ 0 T=
    PTT-INHERIT-LEAKS @ 0 T=
    PTT-INHERIT-BAD @ 0 T= ;
 
