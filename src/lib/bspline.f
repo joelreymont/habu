@@ -1,5 +1,6 @@
 \ bspline.f - B-spline curves and surfaces in binary64, package BSPLINE: the
-\ point and its first derivatives at a parameter, non-rational or rational.
+\ point and its first derivatives at a parameter, non-rational or rational,
+\ and the natural cubic spline through points.
 \ Knots are flat, each repeated by its multiplicity, in a `str` over binary64
 \ cells. KNOTS! checks them once for a degree into a caller's `knots` record,
 \ NET! checks points and weights once into a caller's `net` record, and
@@ -30,15 +31,25 @@
 \ runs the v pass on each of its p_u + 1 rows of poles, keeping each row's
 \ point and v derivative, then the u pass on the points, giving S and S_u,
 \ and on the v derivatives, giving S_v.
+\ THROUGH solves for M_k, the second derivative at point k's parameter t_k,
+\ in each coordinate x. With h_k = t_(k+1) - t_k and d_k = (x_(k+1) - x_k)/h_k,
+\ the first derivative is continuous at t_k when
+\ h_(k-1) M_(k-1) + 2 (h_(k-1) + h_k) M_k + h_k M_(k+1) = 6 (d_k - d_(k-1)),
+\ with M 0 at both ends: a diagonally dominant tridiagonal system, which
+\ elimination without pivoting solves. Pole k + 1 is the polar form of the
+\ cubic beside t_k at t_(k-1), t_k and t_(k+1), the end knots repeated:
+\ x_k + (h_k - h_(k-1)) C'(t_k)/3 - h_(k-1) h_k M_k/6, h 0 outside the ends.
 \ STORAGE CLASS. CALLER-OWNED: the knots and net records and the storage
-\ they name. TASK-LOCAL: the evaluation's working poles and origin,
-\ TASK:+USERS slots.
+\ they name, and the vectors THROUGH appends to and works in. TASK-LOCAL:
+\ the evaluation's working poles and origin, TASK:+USERS slots.
 
 require src/lib/error.f
 require src/lib/fmath.f
+require src/lib/span.f
 require src/lib/task.f
+require src/lib/vector.f
 
-\ B-spline evaluation: -10170..-10179, minted here, beside the package its codes
+\ B-splines: -10170..-10179, minted here, beside the package its codes
 \ belong to (docs/forth-card.md § 6).
 -10170 constant E-BSPLINE-FIRST
 -10179 constant E-BSPLINE-LAST
@@ -59,6 +70,8 @@ public
    ERROR:CODE E-PARAMETER
 -10175 s" a B-spline weight that is not finite or below the smallest normal binary64 (2^-1022); give weights of at least 2^-1022"
    ERROR:CODE E-WEIGHT
+-10176 s" points no B-spline can be put through: fewer than 2, not whole x y z cells, one not finite or 2^512 or more from the next, or two in a row that coincide, closer than 2^-52 of the length through all; give 2 or more finite points, each apart from the one before it"
+   ERROR:CODE E-POINTS
 
 25 constant MAX-DEGREE
 
@@ -373,5 +386,136 @@ public
    0 R-POLES rat POINT
    0 R-POLES 4 R-POLES rat TANGENT
    0 R-POLES 0 V-POLES rat TANGENT ;
+
+private
+
+\ In the words below p is the points, c their count, t the address of t_0 in
+\ the flat knots, h that of h_0, 0 on both sides of the h_k, u that of the
+\ elimination's ratios, x one coordinate of the points and m that coordinate
+\ of the M_k, each point or M_k 3 cells after the one before it.
+
+: ROW@ ( ^r n -- r ) 3 * CELL@ ;
+: ROW! ( r ^r n -- ) 3 * cells + ! ;
+
+: STEP ( ^r n -- r )
+   {: x:^ k:n :}
+   x k 1+ ROW@ x k ROW@ f- ;
+: STEP2 ( ^r n -- r ) STEP dup f* ;
+
+: CHORD ( ^r n -- r )
+   {: p:^ k:n :}
+   p k STEP2  p 1 cells + k STEP2 f+  p 2 cells + k STEP2 f+ fsqrt ;
+
+: SCALE ( ^r n r -- )
+   {: a:^ n:n len:r :}
+   n 0 ?do a i CELL@ len f/ a i cells + ! loop ;
+
+\ The h_k, t_1 .. t_(c-1) and the last one's 3 repeats; the knots up to t_0
+\ are 0. A difference of two t_k would lose a short h_k's digits.
+: PARAMETERS ( ^r n ^r ^r -- )
+   {: p:^ c:n t:^ h:^ :}
+   0.0 c 1- 0 ?do
+      p i CHORD dup h i cells + !  f+ dup t i 1+ cells + !
+   loop {: len:r :}
+   h c 1- len SCALE  t c len SCALE
+   3 0 ?do 1.0 t c i + cells + ! loop ;
+
+\ Whether every h_k is at least 2^-52; a length that is 0 or not finite
+\ leaves one that is 0 or not a number.
+: APART? ( ^r n -- bool )
+   {: h:^ c:n :}
+   1.0 -52 FMATH:LDEXP {: least:r :}
+   true c 1- 0 ?do h i CELL@ least f>= and loop ;
+
+\ What elimination leaves on M_k.
+: PIVOT ( ^r ^r n -- r )
+   {: h:^ u:^ k:n :}
+   h k 1- CELL@ {: a:r :}
+   a h k CELL@ f+ 2.0 f*  a u k 1- CELL@ f*  f- ;
+
+\ u_k = h_k over the pivot, for the points between the ends; u_0 is 0.
+: RATIOS ( ^r ^r n -- )
+   {: h:^ u:^ c:n :}
+   c 1- 1 ?do h i CELL@  h u i PIVOT f/  u i cells + ! loop ;
+
+\ d_k.
+: SECANT ( ^r ^r n -- r )
+   {: h:^ x:^ k:n :}
+   x k STEP h k CELL@ f/ ;
+
+\ M_k + u_k M_(k+1) in place of M_k, from M_(k-1)'s.
+: REDUCE ( ^r ^r ^r ^r n -- )
+   {: h:^ u:^ x:^ m:^ k:n :}
+   h x k SECANT  h x k 1- SECANT  f- 6.0 f*
+   h k 1- CELL@ m k 1- ROW@ f*  f-
+   h u k PIVOT f/  m k ROW! ;
+
+\ M_k from what REDUCE left and M_(k+1).
+: RESOLVE ( ^r ^r n -- )
+   {: u:^ m:^ k:n :}
+   m k ROW@  u k CELL@ m k 1+ ROW@ f*  f-  m k ROW! ;
+
+\ C'(t_k), from the cubic before t_k, or after it at the first point.
+: KNOT-SLOPE ( ^r ^r ^r n -- r )
+   {: h:^ x:^ m:^ k:n :}
+   k 0= if h x 0 SECANT  h @ m 1 ROW@ f* 6.0 f/  f- exit then
+   m k 1- ROW@  m k ROW@ 2.0 f*  f+  h k 1- CELL@ f* 6.0 f/
+   h x k 1- SECANT f+ ;
+
+\ Pole k + 1.
+: KNOT-POLE ( ^r ^r ^r n -- r )
+   {: h:^ x:^ m:^ k:n :}
+   h k 1- CELL@  h k CELL@ {: a:r b:r :}
+   b a f- 3.0 f/  h x m k KNOT-SLOPE f*
+   a b f* m k ROW@ f* 6.0 f/  f-
+   x k ROW@ f+ ;
+
+\ One coordinate of the poles into q, all 0. M_k lies where pole k + 2 goes,
+\ so pole k + 1, the last to read M_(k-1), replaces it.
+: FIT ( ^r ^r ^r n ^r -- )
+   {: h:^ u:^ x:^ c:n q:^ :}
+   q 6 cells + {: m:^ :}
+   c 1- 1 ?do h u x m i REDUCE loop
+   c 2 - 0 ?do u m c 2 - i - RESOLVE loop
+   c 0 ?do h x m i KNOT-POLE q i 1+ ROW! loop
+   x @ q !  x c 1- ROW@ q c 1+ ROW! ;
+
+: POINT-COUNT ( str -- n )
+   STR:LEN {: len:n :}
+   len 3 cells mod 0<>  len 6 cells <  or if E-POINTS throw then
+   len 3 cells / ;
+
+\ n more cells, all 0.
+: MORE ( ^VEC:vector<u8> n -- ^r ) cells VEC:EXTEND SPAN:$ REALS ;
+
+public
+
+\ Appends to the first vector the flat knots, and to the second the poles,
+\ x y z cells, of the natural cubic spline through the points, x y z cells:
+\ degree 3, clamped, not periodic, non-rational, through every point in
+\ order at its chord-length parameter scaled to [0, 1], twice continuously
+\ differentiable, its second derivative 0 at both ends. c points give c + 6
+\ knots, point k's parameter knot k + 3, and c + 2 poles, the first and last
+\ the end points' own bits; 2 points give their straight line. Rejects fewer
+\ than 2 points, not whole ones, a coordinate not finite, a point 2^512 or
+\ more from the next, and two in a row that coincide, closer than 2^-52 of
+\ the length through all (E-POINTS). Steps all under 2^-511, whose squares
+\ underflow, lose accuracy, and under 2^-537 are rejected as coinciding. A
+\ throw leaves both vectors' bytes as they were. The vectors are two, and the
+\ points lie in neither one's block.
+: THROUGH ( str ^VEC:vector<u8> ^VEC:vector<u8> -- )
+   {: pts:str kv:^ pv:^ :}
+   pts POINT-COUNT  pts REALS  kv VEC:COUNT {: c:n p:^ old:n :}
+   c 6 +  c 2 + 3 * {: nk:n np:n :}
+   pv  pv VEC:COUNT np cells +  VEC:RESERVE
+   kv  nk c 2 * +  MORE {: f:^ :}
+   f 3 cells +  f nk cells + {: t:^ u:^ :}
+   u c cells + {: h:^ :}
+   p c t h PARAMETERS
+   h c APART? 0= if kv old VEC:RESIZE E-POINTS throw then
+   h u c RATIOS
+   pv np MORE {: q:^ :}
+   3 0 ?do h u p i cells + c q i cells + FIT loop
+   kv old nk cells + VEC:RESIZE ;
 
 ;package

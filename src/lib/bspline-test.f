@@ -1,4 +1,4 @@
-\ bspline-test.f - B-spline evaluation against exact references.
+\ bspline-test.f - B-splines against exact references.
 \ Bezier curves of degree 1 to 5 over integer points, rational ones with
 \ weights in halves, at t = k/16: each coordinate's first two poles are of
 \ opposite signs or include 0, so no origin is subtracted, and every
@@ -11,13 +11,17 @@
 \ ends exactly on its end pole. Random splines from
 \ test/fixtures/bspline/cases.f, whose values cases.py computes in exact
 \ rationals and rounds once, each coordinate within the bounds derived at
-\ POINT-TOL. Each rejection by its code.
+\ POINT-TOL. The splines THROUGH makes meet their points, their second
+\ derivative 0 at the ends, and points on a line give the line, within
+\ FIT-TOL. Each rejection by its code.
 require src/lib/test/assert.f
 require src/lib/bspline.f
 require src/lib/fmath.f
+require src/lib/heap.f
 require src/lib/ieee754.f
 require src/lib/span.f
 require src/lib/fmt.f
+require src/lib/vector.f
 require test/fixtures/bspline/cases.f
 
 package BSPLINE-TEST
@@ -345,6 +349,112 @@ CAST: >REALS ( ^u8 -- ^r )
    NEXT 0 ?do SURFACE-CASE loop
    AT @ BSPLINE-CASES:STREAM-CELLS T= ;
 
+\ ---- splines through points
+
+TYPED-VARIABLE KNOT-VEC ^VEC:vector<u8>
+TYPED-VARIABLE POLE-VEC ^VEC:vector<u8>
+
+: FIT-TOL ( -- r ) 1.0 -44 FMATH:LDEXP ;   \ 8 ulps at 32
+
+\ Appends the spline through POINTS' first n cells to the two vectors.
+: THREAD ( n -- )
+   POINTS swap PREFIX KNOT-VEC @ POLE-VEC @ BSPLINE:THROUGH ;
+
+: KNOT ( n -- r ) {: k:n :} KNOT-VEC @ VEC:BYTES k CELL ;
+: POLE ( n n -- r ) {: k:n c:n :} POLE-VEC @ VEC:BYTES k 3 * c + CELL ;
+: GIVEN ( n n -- r ) {: k:n c:n :} POINTS SPAN:BYTES SPAN:$ k 3 * c + CELL ;
+
+\ The spline through POINTS' first c points alone in the vectors, KU and NT.
+: FITTED ( n -- )
+   {: c:n :}
+   KNOT-VEC @ 0 VEC:RESIZE  POLE-VEC @ 0 VEC:RESIZE  c 3 * THREAD
+   KNOT-VEC @ VEC:COUNT c 6 + cells T=
+   POLE-VEC @ VEC:COUNT c 2 + 3 * cells T=
+   KNOT-VEC @ VEC:BYTES 3 false KU BSPLINE:KNOTS!
+   POLE-VEC @ VEC:BYTES EMPTY NT BSPLINE:NET!
+   3 0 ?do 0 i POLE 0 i GIVEN SAME  c 1+ i POLE c 1- i GIVEN SAME loop ;
+
+\ The curve at t lies within FIT-TOL of x y z.
+: MEETS ( r r r r -- )
+   {: t:r wx:r wy:r wz:r :}
+   KU NT t BSPLINE:CURVE-AT 2drop drop {: x:r y:r z:r :}
+   x wx FIT-TOL NEAR  y wy FIT-TOL NEAR  z wz FIT-TOL NEAR ;
+
+\ Steps of length 3, 1, 6 and 6, so the parameters are exact.
+: BENT! ( -- )
+   0.0 POINTS 0 PUT   0.0 POINTS 1 PUT   0.0 POINTS 2 PUT
+   1.0 POINTS 3 PUT   2.0 POINTS 4 PUT   2.0 POINTS 5 PUT
+   1.0 POINTS 6 PUT   1.0 POINTS 7 PUT   2.0 POINTS 8 PUT
+   5.0 POINTS 9 PUT   5.0 POINTS 10 PUT  4.0 POINTS 11 PUT
+   7.0 POINTS 12 PUT  1.0 POINTS 13 PUT  8.0 POINTS 14 PUT ;
+
+: BENT-KNOTS ( -- )
+   4 0 ?do i KNOT 0.0 SAME  i 7 + KNOT 1.0 SAME loop
+   4 KNOT 0.1875 SAME  5 KNOT 0.25 SAME  6 KNOT 0.625 SAME ;
+
+\ The derivative's poles are 3 times the poles' steps over their knots'
+\ spans: the first two agree, and the last two, when C'' is 0 at the ends.
+: NATURAL-ENDS ( -- )
+   3 0 ?do
+      1 i POLE 0 i POLE f- 0.1875 f/
+      2 i POLE 1 i POLE f- 0.25 f/  FIT-TOL 16.0 f* NEAR
+      6 i POLE 5 i POLE f- 0.375 f/
+      5 i POLE 4 i POLE f- 0.75 f/  FIT-TOL 16.0 f* NEAR
+   loop ;
+
+: BENT ( -- )
+   BENT! 5 FITTED BENT-KNOTS NATURAL-ENDS
+   5 0 ?do i 3 + KNOT  i 0 GIVEN i 1 GIVEN i 2 GIVEN MEETS loop ;
+
+\ The line from (0, 1, -5) to (16, 33, 27) at t.
+: ON-LINE ( r -- r r r )
+   16.0 f* {: s:r :}
+   s  s 2.0 f* 1.0 f+  s 2.0 f* 5.0 f- ;
+: LINE-POINT! ( r n -- )
+   3 * {: t:r k:n :}
+   t ON-LINE POINTS k 2 + PUT POINTS k 1+ PUT POINTS k PUT ;
+: ALONG ( n -- )
+   FITTED  65 0 ?do i s>f 64.0 f/ dup ON-LINE MEETS loop ;
+
+\ 2 points, then 6 at uneven spacing.
+: STRAIGHT ( -- )
+   0.0 0 LINE-POINT!  1.0 1 LINE-POINT!  2 ALONG
+   0.0625 1 LINE-POINT!  0.1875 2 LINE-POINT!  0.25 3 LINE-POINT!
+   0.6875 4 LINE-POINT!  1.0 5 LINE-POINT!  6 ALONG ;
+
+\ Two points 2^-30 apart on a line of length 3, so the inner knots are rounded.
+: CLOSE-PAIR ( -- )
+   12 0 ?do 0.0 POINTS i PUT loop
+   1.0 POINTS 3 PUT  1.0 -30 FMATH:LDEXP 1.0 f+ POINTS 6 PUT
+   3.0 POINTS 9 PUT  4 FITTED
+   65 0 ?do i s>f 64.0 f/ dup 3.0 f* 0.0 0.0 MEETS loop ;
+
+\ A second spline follows the first, which stays.
+: APPENDED ( -- )
+   BENT! 5 FITTED 15 THREAD
+   KNOT-VEC @ VEC:COUNT 22 cells T=  POLE-VEC @ VEC:COUNT 42 cells T=
+   11 0 ?do i KNOT i 11 + KNOT SAME loop
+   7 0 ?do 3 0 ?do j i POLE j 7 + i POLE SAME loop loop ;
+
+\ POINTS' first n cells are rejected, and the vectors stay as they were.
+: UNFIT ( n -- )
+   KNOT-VEC @ VEC:COUNT POLE-VEC @ VEC:COUNT {: n:n nk:n np:n :}
+   [: n THREAD ;] BSPLINE:E-POINTS TTHROWSQ
+   KNOT-VEC @ VEC:COUNT nk T=  POLE-VEC @ VEC:COUNT np T= ;
+
+: BAD-POINTS ( -- )
+   BENT! 5 FITTED
+   0 UNFIT  3 UNFIT  14 UNFIT
+   INF POINTS 7 PUT 15 UNFIT
+   0.0 0.0 f/ POINTS 7 PUT 15 UNFIT
+   2.0 POINTS 7 PUT 15 UNFIT ;
+
+: THROUGHS ( -- )
+   HEAP:ALLOCATOR VEC:NEW-BYTES KNOT-VEC !
+   HEAP:ALLOCATOR VEC:NEW-BYTES POLE-VEC !
+   BENT STRAIGHT CLOSE-PAIR APPENDED BAD-POINTS
+   KNOT-VEC @ VEC:DELETE  POLE-VEC @ VEC:DELETE ;
+
 \ ---- rejections
 
 \ Knots 0 0 1 1 for degree 1, two poles at the origin and (1, 1, 1).
@@ -423,7 +533,7 @@ CAST: >REALS ( ^u8 -- ^r )
 public
 : RUN ( -- )
    T-RESET
-   BEZIERS END-POLE CIRCLES FLAT SEAM RANDOM REJECTIONS
+   BEZIERS END-POLE CIRCLES FLAT SEAM RANDOM THROUGHS REJECTIONS
    T-REPORT ;
 
 ;package

@@ -401,8 +401,7 @@ require src/os/env-base.f
 \ COM calls (package COM): -10140..-10149, minted in src/lib/com.f.
 \ UUIDs (package UUID): -10150..-10159, minted in src/lib/uuid.f.
 \ crontab schedules (package CRON): -10160..-10169, minted in src/lib/cron.f.
-\ B-spline evaluation (package BSPLINE): -10170..-10179, minted in
-\ src/lib/bspline.f.
+\ B-splines (package BSPLINE): -10170..-10179, minted in src/lib/bspline.f.
 \ Pools of entries: -10180..-10189, minted in src/lib/pool.f, which owns
 \ package POOL.
 
