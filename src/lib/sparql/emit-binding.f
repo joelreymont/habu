@@ -599,9 +599,9 @@ private
    b BINDING-KEY @ c BINDING-KEY ! b BINDING-ALIAS @ c BINDING-ALIAS !
    b BINDING-DIGEST @ c BINDING-DIGEST ! b BINDING-DATA @ c BINDING-DATA ! ;
 
-: COPY-SCOPE ( ^plan ^VEC:vector<binding> -- ^VEC:vector<binding> )
-   {: plan scope:^ :}
-   plan scope VEC:COUNT NEW-BINDINGS {: copy:^ :}
+: COPY-SCOPE ( ^ALLOC:allocator ^VEC:vector<binding> -- ^VEC:vector<binding> )
+   {: al:^ scope:^ :}
+   al scope VEC:COUNT BINDINGS-IN {: copy:^ :}
    scope VEC:COUNT 0 ?do scope i VEC:AT copy COPY-BINDING loop copy ;
 
 : SLOT-AT ( ^source n -- ^slot )

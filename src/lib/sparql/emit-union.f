@@ -1067,7 +1067,7 @@ STRUCTURE from-run DERIVE addr
    plan it BRANCHES-READ? if
       it ITEM-BRANCHES @ {: b:^ :}
       plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
-      plan plan it JOINED-VARS COPY-SCOPE b BRANCHES-JOINED !
+      plan AL plan it JOINED-VARS COPY-SCOPE b BRANCHES-JOINED !
       work mark ARENA:CUT
       b cols group UNJOINED exit
    then

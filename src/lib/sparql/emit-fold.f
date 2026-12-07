@@ -172,7 +172,7 @@ private
 : FILTER-SCOPE ( ^plan ^item ^VEC:vector<binding> -- ^VEC:vector<binding> )
    {: plan it:^ scope:^ :}
    it ITEM-FILTERS @ LEN 0= if scope exit then
-   plan scope COPY-SCOPE {: seen:^ :}
+   plan WORK-AL scope COPY-SCOPE {: seen:^ :}
    plan seen it ITEM-COLUMNS @ NULL-PTR false MEET-ALL seen ;
 
 \ The OPTIONAL's derived table; of a group of a union's branches, its SELECT,
@@ -231,8 +231,10 @@ private
    {: rg:^ :}
    plan rg NULL-PTR = if plan AL else rg REGION-ALLOCATOR then CLAUSE-IN
    {: on:^ :}
+   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
    plan it r on +OPTIONAL-TABLE {: seen:^ :}
    plan seen it ITEM-FILTERS @ on +FILTERS
+   work mark ARENA:CUT
    from s"  ON " +TEXT
    on CLAUSE-EMPTY? if from s" true" +TEXT else plan from on +CLAUSE then
    rg NULL-PTR <> if rg END-REGION then ;
@@ -383,7 +385,9 @@ private
    plan t ts v +TABLE {: occs:^ :}
    work mark ARENA:CUT
    plan NEW-CLAUSE {: cond:^ :}
-   plan plan scope COPY-SCOPE occs cond false MEET-ALL
+   work ARENA:MARK {: at:n :}
+   plan plan WORK-AL scope COPY-SCOPE occs cond false MEET-ALL
+   work at ARENA:CUT
    sharing 1 = if plan scope occs cond +BOUND-BOTH then
    plan v cond +WHERE v s" )" +SQL
    \ Its text names the alias made for its own subselect.

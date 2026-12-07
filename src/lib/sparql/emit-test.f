@@ -423,6 +423,40 @@ STRUCTURE scoped DERIVE addr FIELD store ^store FIELD keys str ;STRUCTURE
       s"  AS ?b" q VEC:APPEND  i FMT:INT$ q VEC:APPEND  s" ) " q VEC:APPEND
    loop  s" } }" q VEC:APPEND ;
 
+\ ?s zen:of ?x and a VALUES row of 250 variables.
+: HEAVY-VALUES-ROW ( ^VEC:vector<u8> -- ) {: q:^ :}
+   q HEAVY-PREFIXES  s" SELECT * WHERE { ?s zen:of ?x VALUES (" q VEC:APPEND
+   250 0 ?do s"  ?a" q VEC:APPEND  i FMT:INT$ q VEC:APPEND loop
+   s" ) { (" q VEC:APPEND  q s"  1" 250 HEAVY-REPEAT  s" ) }" q VEC:APPEND ;
+
+\ That row, then k OPTIONALs of a FILTER alone.
+: HEAVY-VALUES-OPTIONALS ( ^VEC:vector<u8> n -- ) {: q:^ k:n :}
+   q HEAVY-VALUES-ROW
+   q s"  OPTIONAL { FILTER(RAND() < 0.5) }" k HEAVY-REPEAT
+   s"  }" q VEC:APPEND ;
+
+\ That row, then k MINUS groups, each of a variable of its own.
+: HEAVY-VALUES-MINUS ( ^VEC:vector<u8> n -- ) {: q:^ k:n :}
+   q HEAVY-VALUES-ROW
+   k 0 ?do
+      s"  MINUS { ?s zen:of " q VEC:APPEND  q i HEAVY-V  s"  }" q VEC:APPEND
+   loop  s"  }" q VEC:APPEND ;
+
+\ ?s zen:of ?x, then k OPTIONALs, each of a variable of its own and a
+\ FILTER of it.
+: HEAVY-OWN-OPTIONALS ( ^VEC:vector<u8> n -- ) {: q:^ k:n :}
+   q HEAVY-PREFIXES  s" SELECT * WHERE { ?s zen:of ?x" q VEC:APPEND
+   k 0 ?do
+      s"  OPTIONAL { ?s zen:has " q VEC:APPEND  q i HEAVY-V
+      s"  FILTER(" q VEC:APPEND  q i HEAVY-V  s"  != 3) }" q VEC:APPEND
+   loop  s"  }" q VEC:APPEND ;
+
+\ ?s zen:of ?x, then k OPTIONALs of one variable and a FILTER of it.
+: HEAVY-SHARED-OPTIONALS ( ^VEC:vector<u8> n -- ) {: q:^ k:n :}
+   q HEAVY-PREFIXES  s" SELECT * WHERE { ?s zen:of ?x" q VEC:APPEND
+   q s"  OPTIONAL { ?s zen:has ?v FILTER(?v != 3) }" k HEAVY-REPEAT
+   s"  }" q VEC:APPEND ;
+
 : HEAVY-TRIPLES ( ^VEC:vector<u8> n -- ) {: q:^ k:n :}
    k 0 ?do
       i 0<> if s" ." q VEC:APPEND then
@@ -1727,7 +1761,11 @@ HEAVY-SLICE-READ
    s" exists-sole" store q sql [: HEAVY-SOLE-EXISTS ;] HEAVY-FAMILY
    s" minus-filters" store q sql [: HEAVY-MINUS-FILTERS ;] HEAVY-FAMILY
    s" minus" store q sql [: s" MINUS" HEAVY-NEST ;] HEAVY-FAMILY
+   s" values-minus" store q sql [: HEAVY-VALUES-MINUS ;] HEAVY-FAMILY
    s" opt" store q sql [: s" OPTIONAL" HEAVY-NEST ;] HEAVY-FAMILY
+   s" values-optionals" store q sql [: HEAVY-VALUES-OPTIONALS ;] HEAVY-FAMILY
+   s" own-optionals" store q sql [: HEAVY-OWN-OPTIONALS ;] HEAVY-FAMILY
+   s" shared-optionals" store q sql [: HEAVY-SHARED-OPTIONALS ;] HEAVY-FAMILY
    s" counts" store q sql [: HEAVY-COUNTS ;] HEAVY-FAMILY
    s" samples" store q sql [: HEAVY-SAMPLES ;] HEAVY-FAMILY
    s" one-counts" store q sql [: names ends HEAVY-ONE-COUNTS ;] HEAVY-FAMILY
