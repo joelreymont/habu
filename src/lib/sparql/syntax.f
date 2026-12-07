@@ -111,14 +111,15 @@ private
 \ fields hold its head, datatype, language and number. Any other node's
 \ a, b, c and d hold node indexes or 0, and value its other number.
 \ The packed cell holds, from bit 0, the decoded offset of the token the
-\ node was read at (32 bits), its text's length (11) and start less that
-\ offset (6, signed), a bit for a side text, a bit for extra cells, flags
-\ (7) and kind (6). A text that is no slice of the decoded source, or does
-\ not fit, is a side text. A and b hold a kind's first two fields below,
-\ each a node index or a count of nodes or bytes the compile holds, so
-\ below 2^32; once a later field or a side text is set, b holds the index
-\ of the node's extra cells: the second field, the later ones in order,
-\ then the side text's index.
+\ node was read at (24 bits: the cut source decodes to at most 65,536
+\ bytes), its operator's or builtin's number (8, else 0), its text's length
+\ (11) and start less that offset (6, signed), a bit for a side text, a bit
+\ for extra cells, flags (7) and kind (6). A text that is no slice of the
+\ decoded source, or does not fit, is a side text. A and b hold a kind's
+\ first two fields below, each a node index or a count of nodes or bytes
+\ the compile holds, so below 2^32; once a later field or a side text is
+\ set, b holds the index of the node's extra cells: the second field, the
+\ later ones in order, then the side text's index.
 \ LIMIT's and OFFSET's value, a number the query writes, is the second
 \ extra cell.
 \   IRI: c d value              literal: a value b
@@ -133,7 +134,8 @@ STRUCTURE node DERIVE addr
 ;STRUCTURE
 
 \ Each packed field's first bit and width.
-: OFFSET-BITS ( -- n n ) 0 32 ;
+: OFFSET-BITS ( -- n n ) 0 24 ;
+: OP-BITS ( -- n n ) 24 8 ;
 : LENGTH-BITS ( -- n n ) 32 11 ;
 : DELTA-BITS ( -- n n ) 43 6 ;
 : SIDE-BITS ( -- n n ) 49 1 ;
@@ -557,6 +559,7 @@ STRUCTURE syntax DERIVE addr
 : NODE-D@ ( ^syntax n -- n ) PART-D PART@ ;
 : NODE-VALUE@ ( ^syntax n -- n ) PART-VALUE PART@ ;
 : NODE-FLAGS@ ( ^syntax n -- n ) NODE FLAGS-BITS PACKED@ ;
+: NODE-OP@ ( ^syntax n -- n ) NODE OP-BITS PACKED@ ;
 : NODE-TOKEN@ ( ^syntax n -- n ) NODE OFFSET-BITS PACKED@ ;
 
 : NODE-A! ( ^syntax n n -- ) PART-A swap PART! ;
@@ -566,6 +569,8 @@ STRUCTURE syntax DERIVE addr
 : NODE-VALUE! ( ^syntax n n -- ) PART-VALUE swap PART! ;
 : NODE-FLAGS! ( ^syntax n n -- )
    rot rot NODE swap FLAGS-BITS PACKED! ;
+: NODE-OP! ( ^syntax n n -- )
+   rot rot NODE swap OP-BITS PACKED! ;
 
 \ A slice text is held again from the new offset.
 : NODE-TOKEN! ( ^syntax n n -- )

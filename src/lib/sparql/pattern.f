@@ -202,7 +202,9 @@ defer SUBQUERY ( ^syntax -- n )
    {: walk:str :}
    state path WALK? if
       state path walk OPERATOR? if path exit then
-      state path s" *" OPERATOR? 0= if state path s" *" TEXT! then
+      state path s" *" OPERATOR? 0= if
+         state path s" *" TEXT!  state path OP-ZERO-OR-MORE NODE-OP!
+      then
       state path state state path NODE-A@ UNWALK NODE-A! path exit
    then
    walk s" ?" STR:= if state N-PATH walk path 0 OPERATOR-NODE exit then

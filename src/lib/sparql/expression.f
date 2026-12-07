@@ -51,10 +51,120 @@ defer EXPRESSION ( ^syntax n [ ^syntax -- bool ] -- n )
 defer GROUP-PATTERN ( ^syntax -- n )
 defer ORDER-CONDITION ( ^syntax [ ^syntax -- bool ] -- n )
 
+\ Row n is number n, at most 255: a class tested as a range is adjacent
+\ rows, and the builtins are the rows OP-STR to OP-GROUP-CONCAT.
+1 OP-BITS nip lshift TYPED-BUFFER OP-KINDS n
+1 OP-BITS nip lshift TYPED-BUFFER OP-NAMES str
+variable OPS
+0 OPS !
+
+: OP-ROW ( n str -- n )
+   {: kind:n name:str :}
+   OPS @ 1+ {: op:n :}
+   kind op OP-KINDS !  name op OP-NAMES !  op OPS ! op ;
+
+N-CALL s" STR" OP-ROW constant OP-STR
+N-CALL s" LANG" OP-ROW constant OP-LANG
+N-CALL s" LANGMATCHES" OP-ROW constant OP-LANGMATCHES
+N-CALL s" DATATYPE" OP-ROW constant OP-DATATYPE
+N-CALL s" BOUND" OP-ROW constant OP-BOUND
+N-CALL s" IRI" OP-ROW constant OP-IRI
+N-CALL s" URI" OP-ROW constant OP-URI
+N-CALL s" RAND" OP-ROW constant OP-RAND
+N-CALL s" ABS" OP-ROW constant OP-ABS
+N-CALL s" CEIL" OP-ROW constant OP-CEIL
+N-CALL s" FLOOR" OP-ROW constant OP-FLOOR
+N-CALL s" ROUND" OP-ROW constant OP-ROUND
+N-CALL s" CONCAT" OP-ROW constant OP-CONCAT
+N-CALL s" SUBSTR" OP-ROW constant OP-SUBSTR
+N-CALL s" STRLEN" OP-ROW constant OP-STRLEN
+N-CALL s" REPLACE" OP-ROW constant OP-REPLACE
+N-CALL s" UCASE" OP-ROW constant OP-UCASE
+N-CALL s" LCASE" OP-ROW constant OP-LCASE
+N-CALL s" ENCODE_FOR_URI" OP-ROW constant OP-ENCODE-FOR-URI
+N-CALL s" CONTAINS" OP-ROW constant OP-CONTAINS
+N-CALL s" STRSTARTS" OP-ROW constant OP-STRSTARTS
+N-CALL s" STRENDS" OP-ROW constant OP-STRENDS
+N-CALL s" STRBEFORE" OP-ROW constant OP-STRBEFORE
+N-CALL s" STRAFTER" OP-ROW constant OP-STRAFTER
+N-CALL s" YEAR" OP-ROW constant OP-YEAR
+N-CALL s" MONTH" OP-ROW constant OP-MONTH
+N-CALL s" DAY" OP-ROW constant OP-DAY
+N-CALL s" HOURS" OP-ROW constant OP-HOURS
+N-CALL s" MINUTES" OP-ROW constant OP-MINUTES
+N-CALL s" SECONDS" OP-ROW constant OP-SECONDS
+N-CALL s" TIMEZONE" OP-ROW constant OP-TIMEZONE
+N-CALL s" TZ" OP-ROW constant OP-TZ
+N-CALL s" NOW" OP-ROW constant OP-NOW
+N-CALL s" UUID" OP-ROW constant OP-UUID
+N-CALL s" STRUUID" OP-ROW constant OP-STRUUID
+N-CALL s" MD5" OP-ROW constant OP-MD5
+N-CALL s" SHA256" OP-ROW constant OP-SHA256
+N-CALL s" SHA384" OP-ROW constant OP-SHA384
+N-CALL s" SHA512" OP-ROW constant OP-SHA512
+N-CALL s" COALESCE" OP-ROW constant OP-COALESCE
+N-CALL s" IF" OP-ROW constant OP-IF
+N-CALL s" STRLANG" OP-ROW constant OP-STRLANG
+N-CALL s" STRDT" OP-ROW constant OP-STRDT
+N-CALL s" SAMETERM" OP-ROW constant OP-SAMETERM
+N-CALL s" ISIRI" OP-ROW constant OP-ISIRI
+N-CALL s" ISURI" OP-ROW constant OP-ISURI
+N-CALL s" ISBLANK" OP-ROW constant OP-ISBLANK
+N-CALL s" ISLITERAL" OP-ROW constant OP-ISLITERAL
+N-CALL s" ISNUMERIC" OP-ROW constant OP-ISNUMERIC
+N-CALL s" REGEX" OP-ROW constant OP-REGEX
+N-CALL s" COUNT" OP-ROW constant OP-COUNT
+N-CALL s" SUM" OP-ROW constant OP-SUM
+N-CALL s" MIN" OP-ROW constant OP-MIN
+N-CALL s" MAX" OP-ROW constant OP-MAX
+N-CALL s" AVG" OP-ROW constant OP-AVG
+N-CALL s" SAMPLE" OP-ROW constant OP-SAMPLE
+N-CALL s" GROUP_CONCAT" OP-ROW constant OP-GROUP-CONCAT
+N-CALL s" EXISTS" OP-ROW constant OP-EXISTS
+N-CALL s" NOT EXISTS" OP-ROW constant OP-NOT-EXISTS
+N-UNARY s" !" OP-ROW constant OP-NOT
+N-UNARY s" +" OP-ROW constant OP-POSITIVE
+N-UNARY s" -" OP-ROW constant OP-NEGATE
+N-BINARY s" ||" OP-ROW constant OP-OR
+N-BINARY s" &&" OP-ROW constant OP-AND
+N-BINARY s" =" OP-ROW constant OP-EQ
+N-BINARY s" !=" OP-ROW constant OP-NE
+N-BINARY s" <" OP-ROW constant OP-LT
+N-BINARY s" <=" OP-ROW constant OP-LE
+N-BINARY s" >" OP-ROW constant OP-GT
+N-BINARY s" >=" OP-ROW constant OP-GE
+N-BINARY s" IN" OP-ROW constant OP-IN
+N-BINARY s" NOT IN" OP-ROW constant OP-NOT-IN
+N-BINARY s" +" OP-ROW constant OP-ADD
+N-BINARY s" -" OP-ROW constant OP-SUBTRACT
+N-BINARY s" *" OP-ROW constant OP-MULTIPLY
+N-BINARY s" /" OP-ROW constant OP-DIVIDE
+N-PATH s" ^" OP-ROW constant OP-INVERSE
+N-PATH s" !" OP-ROW constant OP-NEGATED-SET
+N-PATH s" *" OP-ROW constant OP-ZERO-OR-MORE
+N-PATH s" +" OP-ROW constant OP-ONE-OR-MORE
+N-PATH s" ?" OP-ROW constant OP-ZERO-OR-ONE
+N-PATH s" |" OP-ROW constant OP-ALTERNATIVE
+N-PATH s" /" OP-ROW constant OP-SEQUENCE
+
+\ The number of the kind's operator or builtin the name spells in any case;
+\ 0 if none.
+: OP-OF ( n str -- n )
+   {: kind:n name:str :}
+   OPS @ 1+ 1 ?do
+      i OP-KINDS @ kind = if
+         i OP-NAMES @ name STR:=CI if i unloop exit then
+      then
+   loop 0 ;
+
+: OP? ( ^syntax n n -- bool )
+   {: state node:n op:n :} state node NODE-OP@ op = ;
+
 : OPERATOR-NODE ( ^syntax n str n n -- n )
    {: state kind:n text:str left:n right:n :}
    state kind left right BINARY-NODE {: node:n :}
-   state node text TEXT! node ;
+   state node text TEXT!
+   state node kind text OP-OF NODE-OP! node ;
 
 \ The name in the space-separated list that the text spells in any case;
 \ empty if none.
@@ -71,10 +181,13 @@ defer ORDER-CONDITION ( ^syntax [ ^syntax -- bool ] -- n )
 
 : LISTS? ( str str -- bool ) LISTED str> nip 0<> ;
 
-\ The builtin text names, upper case as the list spells it; empty if none.
+\ The builtin the text names in any case, upper case as its row spells it;
+\ empty if none.
 : BUILTIN-NAME ( str -- str )
-   s" STR LANG LANGMATCHES DATATYPE BOUND IRI URI RAND ABS CEIL FLOOR ROUND CONCAT SUBSTR STRLEN REPLACE UCASE LCASE ENCODE_FOR_URI CONTAINS STRSTARTS STRENDS STRBEFORE STRAFTER YEAR MONTH DAY HOURS MINUTES SECONDS TIMEZONE TZ NOW UUID STRUUID MD5 SHA256 SHA384 SHA512 COALESCE IF STRLANG STRDT SAMETERM ISIRI ISURI ISBLANK ISLITERAL ISNUMERIC REGEX COUNT SUM MIN MAX AVG SAMPLE GROUP_CONCAT"
-   swap LISTED ;
+   {: text:str :}
+   OP-GROUP-CONCAT 1+ OP-STR ?do
+      i OP-NAMES @ text STR:=CI if i OP-NAMES @ unloop exit then
+   loop s" " ;
 
 : BUILTIN? ( str -- bool ) BUILTIN-NAME str> nip 0<> ;
 
@@ -552,6 +665,7 @@ defer ORDER-CONDITION ( ^syntax [ ^syntax -- bool ] -- n )
    text BUILTIN-NAME {: name:str :}
    name str> nip 0<> if name else text then {: called:str :}
    state N-CALL called TEXT-NODE {: call:n :}
+   state call N-CALL name OP-OF NODE-OP!
    state PREVIOUS-AT state call rot NODE-TOKEN!
    state s" (" EXPECT$ state call follows CALL-ARGUMENTS
    state call CHECK-CALL call ;

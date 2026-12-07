@@ -88,6 +88,35 @@ MIGRATION
 
 GRAMMAR
 
+\ The number of the first node of the kind with the text; -1 if none.
+: OP-AT ( ^syntax n str -- n )
+   {: state kind:n text:str :}
+   state SYNTAX-NODES @ SEG-COUNT 1 ?do
+      state i NODE-K kind = if
+         state i TEXT$ text STR:= if state i NODE-OP@ unloop exit then
+      then
+   loop -1 ;
+
+\ An operator or builtin node keeps its number, a call of no builtin 0.
+: OPERATORS-IN ( ^ARENA:arena -- )
+   {: arena :}
+   s" SELECT * { ?s <urn:p> ?o FILTER(-?o <= ?o - 1 && STRLEN(?o) > 0 && <urn:f>(?o)) }"
+   arena PARSE-IN {: state :}
+   s" unary - is negation" T-LABEL
+   state N-UNARY s" -" OP-AT OP-NEGATE T=
+   s" binary - is subtraction" T-LABEL
+   state N-BINARY s" -" OP-AT OP-SUBTRACT T=
+   s" <= is less or equal" T-LABEL
+   state N-BINARY s" <=" OP-AT OP-LE T=
+   s" STRLEN is its builtin" T-LABEL
+   state N-CALL s" STRLEN" OP-AT OP-STRLEN T=
+   s" a call of an IRI is no builtin" T-LABEL
+   state N-CALL s" urn:f" OP-AT 0 T= ;
+
+: OPERATORS ( -- ) [: OPERATORS-IN ;] ARENA:WITH ;
+
+OPERATORS
+
 : STAR-ORDER-IN ( ^ARENA:arena -- )
    {: arena :}
    arena ARENA:ALLOCATOR 0 [type] u8 VEC:NEW {: out :}
