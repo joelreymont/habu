@@ -2276,11 +2276,6 @@ definition, and a map that fails throws `E-BODY-TEXT`.
   ceiling the declaration is rejected at the token that opens the level,
   `E-BAD-DECLARATION`, `type nested too deep: at most <cap> levels`. Declare an
   inner part as a type of its own and use its name.
-- **Binders nested in one signature**: at most 32 `forall<…>` binders inside
-  one another. A 33rd is rejected, `E-BAD-SIGNATURE` under `fix_signature_size`,
-  `more than 32 nested binders at '<token>'`; a `defer` or `TRUSTED:` row is
-  `E-BAD-STORED-SIGNATURE` with the same reason. Name an inner callback's
-  binders in a word of its own.
 - **Data space**: `allot`, `align`, `,`, `c,`, `create`/`variable`/`defer` and
   the interpret-mode string literals that keep their text (all but `."`)
   advance the dictionary pointer. Past the DATA reservation the kernel throws

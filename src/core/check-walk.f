@@ -2794,7 +2794,7 @@ PTR-VARIABLE SRC-DOES-SA   variable SRC-DOES-SU   variable SRC-DOES-VERDICT
    ss ns SGBAD-TOKEN REJECTION:AT
    s" the signature does not parse here" SGBAD-LABEL$ REJECTION:EMIT-STR
    s" signature" REJECTION:NOTE  ss SIG-TRIM REJECTION:EMIT-CUT
-   SGBAD-SIZE? IF s" reason" REJECTION:NOTE  BADSIG-REASON THEN
+   SGBAD-DEPTH? IF s" reason" REJECTION:NOTE  BADSIG-REASON THEN
    ss ns SGBAD-HELP ;
 
 \ D's name NA NU and the effect SA SU the declaration states.
@@ -3903,9 +3903,9 @@ package CHECK
 \ there, as a top step is (TOP-GUEST): it parses above the term pools' marks,
 \ and the parser's and recorder's cells, which the caller may hold, are saved
 \ and given back however the read ends. One read is open at a time.
-\ GUEST-POOLS saves 16 cells, GUEST-PARSER 41 and its table,
-\ GUEST-LATCHES 8; GUEST-POINTERS saves 10 pointers.
-16 41 + 8 +  BINDER-DEPTH-MAX +  constant GUEST-CAP
+\ GUEST-POOLS saves 16 cells, GUEST-PARSER 41, GUEST-LATCHES 8; GUEST-POINTERS
+\ saves 10 pointers.
+16 41 + 8 +  constant GUEST-CAP
 10 constant GUEST-PTRS-CAP
 SCRATCH{
 create GUEST-SAVED GUEST-CAP cells allot
@@ -3950,7 +3950,6 @@ PTR-VARIABLE GUEST-ROWMAP-P   variable GUEST-ROWMAP-CAP
    PD-BASE save GUEST-CELL  PD-ATOM0 save GUEST-CELL  SGHASR save GUEST-CELL
    RR-SHARED save GUEST-CELL  SL save GUEST-CELL  SI save GUEST-CELL  PKU save GUEST-CELL
    PKHAVE save GUEST-CELL  BIND-DEPTH save GUEST-CELL
-   BIND-DOMAINS BINDER-DEPTH-MAX save GUEST-CELLS
    FAM-N save GUEST-CELL  FAM-I save GUEST-CELL  FAM-K save GUEST-CELL
    NRES save GUEST-CELL  NDI save GUEST-CELL  NDH save GUEST-CELL
    SGBAD save GUEST-CELL  SGBAD-U save GUEST-CELL  SGBAD-KIND save GUEST-CELL

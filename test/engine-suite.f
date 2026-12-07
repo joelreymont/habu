@@ -834,15 +834,25 @@ s" its help leaves nothing" T-LABEL
 REJECTION:BUFFER$ S\" = help: leave nothing after `RSN7`\n" STR:CONTAINS? TTRUE
 s" its help offers no declaration of the unsaid effect" T-LABEL
 REJECTION:BUFFER$ s" or declare" STR:CONTAINS? TFALSE
-REJECTION:CAPTURE
-\ RSF33's inferred effect nests one binder per call of T-UN, 33 in all.
+\ RSF33's inferred effect nests one binder per call of T-UN, 33 in all, and is
+\ recorded.
 defer T-MK ( -- a )
 : T-UN ( forall<p,[ a -- ]> -- a ) drop T-MK ;
-s" 33 nested binders certify" T-LABEL
-s" RSF33 T-UN T-UN T-UN T-UN T-UN T-UN T-UN T-UN T-UN T-UN T-UN T-UN T-UN T-UN T-UN T-UN T-UN T-UN T-UN T-UN T-UN T-UN T-UN T-UN T-UN T-UN T-UN T-UN T-UN T-UN T-UN T-UN T-UN" CHECK-CANDIDATE! -1 T=
-s" 33 nested binders: the warning names the reason" T-LABEL
-REJECTION:BUFFER$ s" warning[W-EFFECT-NOT-RECORDED]: the effect of `RSF33`" STR:CONTAINS? TTRUE
-REJECTION:BUFFER$ s" = reason: more than 32 nested binders" STR:CONTAINS? TTRUE
+REJECTION:CAPTURE
+: RSF33 T-UN T-UN T-UN T-UN T-UN T-UN T-UN T-UN T-UN T-UN T-UN T-UN T-UN T-UN T-UN T-UN T-UN T-UN T-UN T-UN T-UN T-UN T-UN T-UN T-UN T-UN T-UN T-UN T-UN T-UN T-UN T-UN T-UN ;
+s" 33 nested binders: the effect is recorded" T-LABEL
+REJECTION:BUFFER$ s" W-EFFECT-NOT-RECORDED" STR:CONTAINS? TFALSE
+REJECTION:BUFFER-OFF
+s" a caller of 33 nested binders certifies" T-LABEL
+s" RSF33C ( -- ) [: drop ;] RSF33 drop" CHECK-QUIET-CANDIDATE! -1 T=
+REJECTION:CAPTURE
+\ T-WIDE's inferred effect holds a stale cell, which no effect text can say.
+defer T-ST ( -- n )
+s" a stale cell certifies" T-LABEL
+s" T-WIDE [: T-ST ;] catch" CHECK-CANDIDATE! -1 T=
+s" a stale cell: the warning names the word and the reason" T-LABEL
+REJECTION:BUFFER$ s" warning[W-EFFECT-NOT-RECORDED]: the effect of `T-WIDE`" STR:CONTAINS? TTRUE
+REJECTION:BUFFER$ s" = reason: unmodeled type tag in inferred effect" STR:CONTAINS? TTRUE
 REJECTION:BUFFER-OFF
 \ RSA27's effect holds 27 fresh identities of one name: the 27th is named by
 \ a decimal past z, `fresh-extent-a-26`, and the effect is recorded.

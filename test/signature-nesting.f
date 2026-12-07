@@ -1,7 +1,7 @@
 \ signature-nesting.f - a signature nested past the parser's limits is rejected
-\ by name through the real load path: a 33rd nested binder, and pointees or
-\ quotations nested past EFFECT-DEPTH-MAX. An effect with more than 64
-\ quotations checks. A body of 70 nested IFs checks and runs, as does one of 70
+\ by name through the real load path: pointees or quotations nested past
+\ EFFECT-DEPTH-MAX. 33 nested binders check, as does an effect with more than 64
+\ quotations. A body of 70 nested IFs checks and runs, as does one of 70
 \ nested DO loops that each unloop and exit with a value. A RECURSE with no
 \ declared effect and a RECURSE in a does> clause are uncheckable for a reason
 \ they name too, and each says so in its JSON packet with help of its own; the
@@ -241,11 +241,8 @@ public
 
 : RUN ( -- )
    T-RESET
-   s" 33 nested binders reject by the binder limit" T-LABEL
+   s" 33 nested binders check" T-LABEL
    s" SN-BINDERS-33" 33 BINDERS
-   s" error[E-BAD-SIGNATURE]: more than 32 nested binders at `a`" REJECTS
-   s" 32 nested binders check" T-LABEL
-   s" SN-BINDERS-32" 32 BINDERS
    SRC$ TEST-EVAL:RC 0 T=
    s" a 23-parameter family nested 24 deep checks" T-LABEL
    24 WIDE  SRC$ TEST-EVAL:RC 0 T=

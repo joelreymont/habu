@@ -553,22 +553,18 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    0 s" code" s" E-LOADER-FORM" FIELD=
    0 s" required" 2 6 38 46 AT ;
 
-\ WIDE's inferred effect nests 33 binders, more than an effect text holds: the
+\ WIDE's inferred effect holds a stale cell, which no effect text can say: the
 \ checker certifies it and warns, at its name, that the effect is not recorded.
 : NOT-RECORDED-TEXT ( -- )
    SB-RESET
-   s" defer V-MK ( -- a )" SB-APPEND LF+
-   s" : V-UN ( forall<p,[ a -- ]> -- a ) drop V-MK ;" SB-APPEND LF+
-   s" :   WIDE" SB-APPEND LF+
-   s"    V-UN V-UN V-UN V-UN V-UN V-UN V-UN V-UN V-UN V-UN V-UN" SB-APPEND LF+
-   s"    V-UN V-UN V-UN V-UN V-UN V-UN V-UN V-UN V-UN V-UN V-UN" SB-APPEND LF+
-   s"    V-UN V-UN V-UN V-UN V-UN V-UN V-UN V-UN V-UN V-UN V-UN ;" SB-APPEND LF+ ;
+   s" defer V-T ( -- n )" SB-APPEND LF+
+   s" :   WIDE [: V-T ;] catch ;" SB-APPEND LF+ ;
 
 : NOT-RECORDED ( str -- )
    {: path:str :}
    0 s" code" s" W-EFFECT-NOT-RECORDED" FIELD=
    0 s" message" s" `WIDE`" FIELD-HAS
-   0 s" WIDE" 3 5 71 75 path FX$ AT-IN
+   0 s" WIDE" 2 5 23 27 path FX$ AT-IN
    1 begin dup GJA-LINE# @ < while
       dup GJA-LINE$ s" W-EFFECT-NOT-RECORDED" STR:CONTAINS? TFALSE
       1 +

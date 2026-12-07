@@ -2477,10 +2477,10 @@ variable PUB-COUNT
    A-PATH 1 EXPECT 4 2 4 3 1 s" E-SHADOWED-ARITY" DIAG+
    6 16 6 17 1 s" E-MISMATCH" DIAG+ PUBLISHES ;
 
-\ LSPT-WIDE's inferred effect nests 33 binders, more than an effect text holds:
+\ LSPT-WIDE's inferred effect holds a stale cell, which no effect text can say:
 \ the check verifies it and warns at its name that the effect is not recorded.
 : WIDENS ( -- str )
-   s\" defer LSPT-MK ( -- a )\n: LSPT-UN ( forall<p,[ a -- ]> -- a ) drop LSPT-MK ;\n: LSPT-WIDE LSPT-UN LSPT-UN LSPT-UN LSPT-UN LSPT-UN LSPT-UN LSPT-UN LSPT-UN LSPT-UN LSPT-UN LSPT-UN LSPT-UN LSPT-UN LSPT-UN LSPT-UN LSPT-UN LSPT-UN LSPT-UN LSPT-UN LSPT-UN LSPT-UN LSPT-UN LSPT-UN LSPT-UN LSPT-UN LSPT-UN LSPT-UN LSPT-UN LSPT-UN LSPT-UN LSPT-UN LSPT-UN LSPT-UN ;\n" ;
+   s\" defer LSPT-T ( -- n )\n: LSPT-WIDE [: LSPT-T ;] catch ;\n" ;
 
 : NOT-RECORDED-TURNS ( -- )
    SESSION-INITIALIZE
@@ -2489,7 +2489,7 @@ variable PUB-COUNT
    SESSION-CAPABILITIES
    WIDENS A-PATH CHECKS
    A-PATH s" verified" COMPLETED
-   A-PATH 1 EXPECT 2 2 2 11 2 s" W-EFFECT-NOT-RECORDED" DIAG+ PUBLISHES ;
+   A-PATH 1 EXPECT 1 2 1 11 2 s" W-EFFECT-NOT-RECORDED" DIAG+ PUBLISHES ;
 
 : TWO-USED ( -- str )
    s\" package LSPT-UA\npublic\n: LSPT-W ( n -- ) drop ;\n;package\npackage LSPT-UB\npublic\n: LSPT-W ( n -- ) drop ;\n;package\nusing LSPT-UA\nusing LSPT-UB\n: LSPT-U ( -- ) 1 LSPT-W ;\n: LSPT-M ( -- ) 1 ;\n;using\n;using\n" ;

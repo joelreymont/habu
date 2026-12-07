@@ -8485,7 +8485,6 @@ defer VREC-READ-XT ( str n -- n nominal )
 \ then the ordinals from 23. A letter's NMAP slot is its code minus 97, an
 \ ordinal's the ordinal plus 3; a slot holds its name's variable, else UNBOUND.
 23 constant VAR-LETTERS
-32 constant BINDER-DEPTH-MAX   \ binders nested in one signature
 
 \ Name index idx's letter: a..z without f, n and r, which the parser reads as types.
 : IDX>LETTER ( n -- n )
@@ -8494,7 +8493,6 @@ defer VREC-READ-XT ( str n -- n nominal )
    dup 114 > IF 1- THEN  dup 110 > IF 1- THEN  dup 102 > IF 1- THEN  97 - ;
 SCRATCH{
 variable BIND-DEPTH
-create BIND-DOMAINS BINDER-DEPTH-MAX cells allot
 variable SIG-LEVEL         \ the level TERM-DEPTH gives the type SIG-TYPE reads,
                            \ less the levels its rows' other entries add
 }SCRATCH
@@ -8577,8 +8575,6 @@ variable NRES  variable NDI  variable NDH
 6 constant SGBAD-UNSUPPLIED-KIND
 \ A `|` clause that moves the return stack (RCLAUSE-CHECK).
 7 constant SGBAD-RETURN-KIND
-\ A binder nested inside BINDER-DEPTH-MAX others (SIG-FORALL-DOMAIN).
-8 constant SGBAD-BINDERS-KIND
 \ A bare family tail more than one used package makes public.
 9 constant SGBAD-AMBIG-KIND
 \ A type scheme, `forall`, in a local's annotation: a local holds one type.
@@ -8813,7 +8809,7 @@ PTR-VARIABLE SB variable SL variable SI PTR-VARIABLE SS
    slot NMAP-SLOT
    dup @ UNBOUND = IF FRESH  slot 26 < IF slot 97 + over TVS! THEN  over ! THEN
    @ dup UNBOUND < IF
-      BIND-DEPTH @ + 1 + dup BIND-DEPTH @ swap - 1- cells BIND-DOMAINS + @
+      negate 2 - dup 1 rshift BIND-DEPTH @ swap - 1- swap 1 and
       MK-BVAR-DOMAIN EXIT THEN
    SIG-RAW-MODE @ IF dup TVK-RAW! THEN MK-VAR ;
 
@@ -8903,10 +8899,6 @@ variable CHECKER-PREFIX-ACTIVE
    SGBAD @ SGBAD-KIND @ SGBAD-ARITY-KIND = and ;
 : SGBAD-DEPTH? ( -- bool )
    SGBAD @ SGBAD-KIND @ SGBAD-DEPTH-KIND = and ;
-: SGBAD-BINDERS? ( -- bool )
-   SGBAD @ SGBAD-KIND @ SGBAD-BINDERS-KIND = and ;
-: SGBAD-SIZE? ( -- bool )
-   SGBAD-DEPTH? SGBAD-BINDERS? or ;
 
 \ A quiet signature can contain a nominal type whose declaration an earlier
 \ reached producer may have made. Keep that status apart from SGBAD: the parser
@@ -9257,23 +9249,19 @@ defer SIG-TYPE-XT ( str -- n nominal )
 : SIG-STOP ( -- )
    SL @ SI !  PKRESET ;
 
-\ The binder's name shadows only its NMAP slot. Row names inside the
-\ quotation still share their surrounding R/S/U map.
+\ The binder's name shadows only its NMAP slot, as -2 - (2 depth + domain); row
+\ names inside the quotation still share their surrounding R/S/U map.
 : SIG-FORALL-DOMAIN ( n -- n ) {: domain:n :}
    NEXT-SIG-TOK dup s" <" STR:= 0= IF s" <" SIG-EXPECTED 1 MK-CON EXIT THEN drop
    NEXT-SIG-TOK {: name:str :}
    name SIG-VAR-SLOT {: bound:n :}
    bound 0 < IF name SGBAD-SYNTAX! 1 MK-CON EXIT THEN
-   BIND-DEPTH @ BINDER-DEPTH-MAX >= IF
-      name SGBAD-BINDERS-KIND SGBAD-SET  SIG-STOP  1 MK-CON EXIT
-   THEN
    NEXT-SIG-TOK dup s" inside" STR:= IF
       domain BIND-SCOPE <> IF SGBAD-SYNTAX! 1 MK-CON EXIT THEN
       drop bound SIG-INSIDE-ROOTS
    ELSE PK! 0 0 THEN {: parent:n second:n :}
    bound NMAP-SLOT @ {: saved:n :}
-   BIND-DEPTH @ negate 2 - bound NMAP-SLOT !
-   domain BIND-DEPTH @ cells BIND-DOMAINS + !
+   BIND-DEPTH @ 2 * domain + negate 2 - bound NMAP-SLOT !
    BIND-DEPTH @ 1 + BIND-DEPTH !
    s" ," EXPECT-SIG
    SIG-BINDER-BODY-XT {: body:n :}
@@ -13818,7 +13806,6 @@ package CHECK
    SGBAD-UNKNOWN? IF s" no type has this name" EXIT THEN
    SGBAD-BAREPTR? IF s" `^` with no element type" EXIT THEN
    SGBAD-ARITY? IF s" wrong number of type arguments" EXIT THEN
-   SGBAD-BINDERS? IF s" too many binders nest here" EXIT THEN
    SGBAD-DEPTH? IF s" nested too deep to record" EXIT THEN
    SGBAD-UNSUPPLIED? SGBAD-ROOT @ and IF s" it gives a `C2-MEM:root<a>` view no input supplies" EXIT THEN
    SGBAD-UNSUPPLIED? IF s" its outputs name a variable no input supplies" EXIT THEN
@@ -13901,10 +13888,6 @@ package CHECK
       s" follow `^` with its element type, as `^u8` or `^a`" REJECTION:EMIT-STR EXIT
    THEN
    SGBAD-ARITY? IF t SGBAD-ARITY-FIX EXIT THEN
-   SGBAD-BINDERS? l STR:LEN 0= and IF
-      s" name an inner callback's effect in a word of its own, so this signature nests fewer binders"
-      REJECTION:EMIT-STR EXIT
-   THEN
    SGBAD-DEPTH? IF DEPTH-SUGGEST$ REJECTION:EMIT-STR EXIT THEN
    SGBAD-UNSUPPLIED? SGBAD-ROOT @ and IF
       s" take the `C2-MEM:root<a>` view as an input: only `C2-MEM:WITH-MUT` makes one"
@@ -13915,7 +13898,7 @@ package CHECK
       REJECTION:EMIT-STR EXIT
    THEN
    \ A local's annotation holds no binder: the example is it with each one cut.
-   SGBAD-SCHEME? SGBAD-BINDERS? or IF
+   SGBAD-SCHEME? IF
       s" write the type without `forall`: its type variables are then the definition's, as in `"
       REJECTION:EMIT-STR  l STR:DATA l STR:LEN 1 + >str REJECTION:EMIT-STR
       l STR:DATA l STR:LEN 1 + +  FAILTK FAILTU @ +  over - >str
@@ -13955,17 +13938,12 @@ package CHECK
 : DEPTH-REASON$ ( -- str )
    s" effect too deep to record" ;
 
-: BINDERS-REASON ( -- )
-   s" more than " REJECTION:EMIT-STR  BINDER-DEPTH-MAX REJECTION:EMIT-U
-      s"  nested binders" REJECTION:EMIT-STR ;
-
 : DEPTH-COUNTS ( -- )
    s"  (more than " REJECTION:EMIT-STR  EFFECT-DEPTH-MAX REJECTION:EMIT-U
    s"  levels)" REJECTION:EMIT-STR ;
 
 \ The reason a signature too large to record names the limit it passed.
 : BADSIG-REASON ( -- )
-   SGBAD-BINDERS? IF BINDERS-REASON EXIT THEN
    DEPTH-REASON$ REJECTION:EMIT-STR  DEPTH-COUNTS ;
 
 \ Prints the rejection of stored signature SS declared at the name AT as
@@ -13981,7 +13959,7 @@ package CHECK
    s" the signature does not parse here" SGBAD-LABEL$ REJECTION:EMIT-STR
    ss SIG-TRIM {: t:str :}
    t STR:LEN 0 > IF s" signature" REJECTION:NOTE  t REJECTION:EMIT-CUT THEN
-   SGBAD-SIZE? IF s" reason" REJECTION:NOTE  BADSIG-REASON THEN
+   SGBAD-DEPTH? IF s" reason" REJECTION:NOTE  BADSIG-REASON THEN
    ss at SGBAD-HELP ;
 
 \ AT is the declaring name as the caller read it, which the record names and

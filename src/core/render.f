@@ -29,8 +29,6 @@ variable RQM
 variable RORDINAL
 \ RROW-UNSAID: the text cannot say a quotation's return clause, for REC-REJECT-WHY.
 variable RROW-UNSAID
-\ RBIND-FULL: a forall past BINDER-DEPTH-MAX nested binders, for REC-REJECT-WHY.
-variable RBIND-FULL
 
 \ RTAILS -1 (TAIL-CAPTURE, CYCLE-NOTES, NARROWED-NOTES, CHOSEN-NOTES) letters all
 \ quotations' row tails; 1, on a stale pair's side, only its rows; 0 as QTAILS? decides.
@@ -315,7 +313,7 @@ variable HRC  variable HRI  variable HRF  variable HRS
    HRF @ 0 <> IF HRC @ P>REST RES-TRUE ELSE node P>REST RES-FALSE THEN ;
 
 6 constant QDEPTH-MAX                        \ a diagnostic's nesting budget
-create RBIND BINDER-DEPTH-MAX cells allot    \ the name index of each binder in scope
+create RBIND EFFECT-DEPTH-MAX cells allot    \ the name index of each binder in scope
 \ A row renders from RBUF without recursion: a nested quotation's row pushes
 \ above the rows that hold it, so QREND recurses once per level, never per value.
 create RBUF EFFECT-DEPTH-MAX cells allot   variable RBN
@@ -552,13 +550,13 @@ variable RROWS-QB   0 RROWS-QB !   variable RROWS-QN   0 RROWS-QN !
 \ Runs q as a count pass: it writes into TEXT and then gives back the text and
 \ every name and flag it set.
 : LINE-COUNT ( [ -- ] -- ) {: q :}
-   DEST @ TEXT-MARK RQM @ RORDINAL @ RROW-UNSAID @ RBIND-FULL @ RATOM-N @
-   {: dst:n at:n part:n utf:n qm:n ord:n unsaid:n full:n atoms:n :}
+   DEST @ TEXT-MARK RQM @ RORDINAL @ RROW-UNSAID @ RATOM-N @
+   {: dst:n at:n part:n utf:n qm:n ord:n unsaid:n atoms:n :}
    NAMES-MARK
    1 DEST !  1 RLINE !  q execute
    NAMES-BACK
    dst DEST !  at part utf TEXT-BACK  qm RQM !  ord RORDINAL !  unsaid RROW-UNSAID !
-   full RBIND-FULL !  atoms RATOM-N ! ;
+   atoms RATOM-N ! ;
 
 \ Runs q, which writes one line, twice: a count pass, then the write pass.
 : LINE ( [ -- ] -- ) {: q :}
@@ -717,10 +715,7 @@ PTR-VARIABLE RQUOT-P   variable RQUOT-CAP
         ELSE EMIT-UNSAID THEN
       endof
       T-FORALL of
-        RBIND-N @ BINDER-DEPTH-MAX >= IF
-           1 RBIND-FULL !
-           NAME-FREE drop EMIT-UNSAID
-        ELSE d QDEPTH-CAP < IF
+        d QDEPTH-CAP < IF
            NLET @ RNAMED @ {: high:n given:n :}
            NAME-FREE {: idx:n :}
            idx RBIND-N @ cells RBIND + !
@@ -738,7 +733,7 @@ PTR-VARIABLE RQUOT-P   variable RQUOT-CAP
               idx VAR-LETTERS < IF RLETS @ 1 idx lshift invert and RLETS ! THEN
               high NLET !  given RNAMED !
            THEN
-        ELSE EMIT-UNSAID THEN THEN
+        ELSE EMIT-UNSAID THEN
       endof
       T-BVAR of
         r B>DEPTH 0 >= r B>DEPTH RBIND-N @ < and IF
@@ -817,7 +812,7 @@ LOCSHOW-INSTALL
 
 : REND-PASS ( n n n n bool -- )
    {: din:n dout:n rin:n rout:n hasr:bool :}
-   0 RQM !  0 RROW-UNSAID !  0 RBIND-FULL !  SEEN-RESET RATOM-RESET 0 NLET !  0 RROW-N !  0 RVISIT !
+   0 RQM !  0 RROW-UNSAID !  SEEN-RESET RATOM-RESET 0 NLET !  0 RROW-N !  0 RVISIT !
    din 0 RROW-NAME  din DROW
    hasr IF  s" | " EMIT-STR  rin 1 RROW-NAME  rin DROW  THEN
    45 EMIT1  45 EMIT1
@@ -2195,7 +2190,7 @@ PTR-VARIABLE DOES-NA   variable DOES-NU
       s" return-stack effect " EMIT-STR  l STR:LEN 0= IF s" in signature " EMIT-STR THEN
       t l SUBJECT-SPAN EXIT
    THEN
-   SGBAD-SIZE? IF BADSIG-REASON  s"  at " EMIT-STR  t l SUBJECT-SPAN EXIT THEN
+   SGBAD-DEPTH? IF BADSIG-REASON  s"  at " EMIT-STR  t l SUBJECT-SPAN EXIT THEN
    t STR:LEN 0= IF l SIG-END-MESSAGE EXIT THEN
    l STR:LEN 0= IF s" bad signature at " ELSE s" unexpected " THEN EMIT-STR
    t l SUBJECT-SPAN ;
@@ -3138,7 +3133,6 @@ PTR-VARIABLE HOLDER-FIRST
 \ Why REC-SIG left a certified sig-less word unrecorded; the last arm answers
 \ every other RQM cause, a stale or scoped type among them, as an unmodeled tag.
 : REC-REJECT-WHY ( -- )
-   RBIND-FULL @ IF BINDERS-REASON s"  in inferred effect" EMIT-STR EXIT THEN
    RROW-UNSAID @ IF
       s" quotation return-stack clause the effect text cannot say" EMIT-STR EXIT
    THEN
@@ -3146,10 +3140,6 @@ PTR-VARIABLE HOLDER-FIRST
 
 \ The fix for REC-REJECT-WHY's reason, for the word ns.
 : REC-REJECT-HELP ( str -- ) {: ns:str :}
-   RBIND-FULL @ IF
-      s" name an inner callback's effect in a word of its own, so at most "
-      EMIT-STR  BINDER-DEPTH-MAX EMIT-U  s"  binders nest" EMIT-STR EXIT
-   THEN
    RROW-UNSAID @ IF
       s" balance `>r` and `r>` inside each quotation `" EMIT-STR  ns EMIT-STR
       s" ` returns" EMIT-STR EXIT
