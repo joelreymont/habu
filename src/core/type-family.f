@@ -236,6 +236,7 @@ EXPORT CHECK:HIDDEN-PARAM?
 EXPORT CHECK:HIDDEN-SLOT@
 EXPORT CHECK:HIDX-ENSURE
 EXPORT CHECK:HIDX-GEN
+EXPORT CHECK:HOLD-WIDTHS
 EXPORT CHECK:IDX-HEAD!
 EXPORT CHECK:IDX-HEAD@
 EXPORT CHECK:IDX-HEADS-CLEAR
@@ -244,8 +245,6 @@ EXPORT CHECK:LAYOUT-PARAM?
 EXPORT CHECK:LAYOUT-WIDTH-OPEN?
 EXPORT CHECK:LOAN-FIELD-FAM
 EXPORT CHECK:MDIAG-COMPILE!
-EXPORT CHECK:MEASURED-MARK
-EXPORT CHECK:MEM-RAISE
 EXPORT CHECK:MK-ATOM
 EXPORT CHECK:MK-CON
 EXPORT CHECK:MK-LOGICAL
@@ -326,7 +325,6 @@ EXPORT CHECK:TKF
 EXPORT CHECK:TKFU
 EXPORT CHECK:TOKFOLD
 EXPORT CHECK:TOP-STEP
-EXPORT CHECK:TVK-CELL!
 EXPORT CHECK:TVK-REGION!
 EXPORT CHECK:TVK-SCOPE!
 EXPORT CHECK:TVK-STORED!
@@ -4378,19 +4376,13 @@ TFAM-MEMBERS-INSTALL
    shape param term MEMBER-AT IF shape param rot MEMBER-MOVED? 0= EXIT THEN
    drop RES-FALSE ;
 
-\ Each variable member SHAPE PARAM's number reads is stored in at least the
-\ bytes that keep the number. One read as storage is also one cell wide, the
-\ width the number counts it as: the stored kinds a pointer gives promote
-\ only ANY. One only the member's alignment reads takes any width, since no
-\ type aligns beyond CELL.
-: MEMBER-CELLS ( n n n -- ) {: shape:n param:n term:n :}
-   term PARAM>ARGC 0 ?do
-      shape param i MEMBER-READS? IF
-         term i PARAM>ARG PAY {: id:n :}
-         shape param i MEMBER-STORE-READS? IF id TVK-CELL! THEN
-         term i [: shape param rot MEMBER-KEPT? ;] MEASURED-MARK id MEM-RAISE
-      THEN
-   loop ;
+\ Holds TERM's variables to keep member SHAPE PARAM's number, trailed. A build's
+\ raises stand: nothing unwinds the trail between them and its rows' publishing.
+: MEMBER-HOLD ( n n n -- bool ) {: shape:n param:n term:n :}
+   term
+   [: dup shape param rot MEMBER-STORE-READS? IF drop 2 ELSE
+      shape param rot MEMBER-OWN-READS? IF 1 ELSE 0 THEN THEN ;]
+   [: shape param rot MEMBER-KEPT? ;] HOLD-WIDTHS ;
 
 : SPAN-U8 ( -- n )
    SPAN-FAM @ {: fam:n :}
@@ -4403,7 +4395,7 @@ TFAM-MEMBERS-INSTALL
 \ same arguments.
 : TFAM-FIELD-ROWS ( n -- n n n ) {: fid:n :}
    fid FIELD-IN {: din:n base:n term:n :}
-   CHILD-ABI:FIELD fid term MEMBER-CELLS
+   CHILD-ABI:FIELD fid term MEMBER-HOLD drop
    fid PF-SCH@ SCHEMA-ROOT@ TFC-USE TFC-SCH-TERM {: ft:n :}
    din  ft MK-PTR base MK-PUSH  fid PF-BYTE-OFF@ ;
 
@@ -4412,14 +4404,14 @@ TFAM-MEMBERS-INSTALL
 \ laid base below len as SPAN:MAKE lays it.
 : TFAM-SPAN-ROWS ( n -- n n n ) {: fid:n :}
    fid FIELD-IN {: din:n base:n term:n :}
-   CHILD-ABI:SPAN fid term MEMBER-CELLS
+   CHILD-ABI:SPAN fid term MEMBER-HOLD drop
    din  SPAN-U8 base PUSH-LOGICAL  fid ;
 
 \ AT's rows and stride in bytes, from the family id FAM: it takes `^F<..> n`
 \ and answers `^F<..>`, the count an integer as `record-at` takes it.
 : TFAM-AT-ROWS ( n -- n n n ) {: fam:n :}
    fam TFAM-FRESH-TERM {: term:n :}
-   CHILD-ABI:INDEX fam term MEMBER-CELLS
+   CHILD-ABI:INDEX fam term MEMBER-HOLD drop
    FRESH MK-ROW {: base:n :}
    term MK-PTR base MK-PUSH  CC-N MK-CON swap MK-PUSH
    term MK-PTR base MK-PUSH
@@ -4933,18 +4925,39 @@ EXPORT CHECK:OK
       shape param i MEMBER-READS? IF term i PARAM>ARG WIDTH-SPELLED THEN
    loop ;
 
-\ At top level the word runs with its declared number, so a moved one is rejected
-\ and a kept one still makes the part depend on the widths it reads.
+\ Whether TERM is an instance of member SHAPE PARAM's family that leaves a
+\ slot the number reads open, each such slot a plain variable.
+: MEMBER-OPEN? ( n n n -- bool ) {: shape:n param:n term0:n :}
+   term0 T-UNSTALE {: term:n :}
+   term TAG T-PARAM <> IF RES-FALSE EXIT THEN
+   shape param MEMBER-FAM {: fam:n :}
+   term PARAM>FAM fam <> IF RES-FALSE EXIT THEN
+   term PARAM>ARGC fam TFAM-ARITY@ <> IF RES-FALSE EXIT THEN
+   RES-FALSE  term PARAM>ARGC 0 ?do
+      shape param i MEMBER-READS?  term i SLOT-OPEN?  and IF
+         term i PARAM>ARG T-UNSTALE ISVAR 0= IF drop RES-FALSE unloop EXIT THEN
+         drop RES-TRUE
+      THEN
+   loop ;
+
+\ A known receiver steps by its own number; top level rejects a moved one. An
+\ open one of plain variables is held by marks; another takes the published row.
 : TFAM-MEMBER-STEP? ( n -- bool ) {: sym:n :}
    sym SYM-MEMBER 0= IF 2drop RES-FALSE EXIT THEN {: shape:n param:n :}
    shape CHILD-ABI:INDEX = IF 1 ELSE 0 THEN LIVE-RECEIVER
    0= IF drop RES-FALSE EXIT THEN {: term:n :}
-   shape param term MEMBER-AT 0= IF drop RES-FALSE EXIT THEN {: num:n :}
+   shape param term MEMBER-AT 0= IF
+      drop  shape param term MEMBER-OPEN? 0= IF RES-FALSE EXIT THEN
+      shape param term MEMBER-HOLD 0= IF RES-FALSE EXIT THEN
+      shape param term MEMBER-ROWS RECORDED-STEP
+      shape param term MEMBER-SPELLED
+      RES-TRUE EXIT
+   THEN {: num:n :}
    TOP-STEP @ 0 <>  shape param num MEMBER-MOVED?  and IF
       MD-MEMBER-TOP MDIAG!  0 OK !  -1 FAILSET !  RES-TRUE EXIT
    THEN
    shape param term MEMBER-ROWS RECORDED-STEP
-   shape param term MEMBER-SPELLED
+   shape param term MEMBER-SPELLED   \ a kept one still makes the part depend on the widths it reads
    TOP-STEP @ 0= IF shape param num MEMBER-FACT THEN
    RES-TRUE ;
 

@@ -630,11 +630,16 @@ multi-cell type rationale is `docs/design.md` "Types".
   bytes at that alignment, every other field whole cells, and the record
   ends at a whole cell; `BYTES`, `CELLS`, `AT` and `[type]` give that
   storage size. `@` and `!` of a whole record move each field at its place.
-  `DERIVE init` rejects a record with such a field. A call of a field accessor or `AT` on a known instance uses that
-  instance's layout; on an open receiver, a type variable the field's offset
-  or `AT`'s stride reads stands for one cell of storage, so a word compiled
-  over an open receiver rejects a call that binds it to `u8`, `u16`, `u32` or
-  `char`. `DERIVE eq`/`DERIVE hash` on an
+  `DERIVE init` rejects a record with such a field. A call of a field
+  accessor or `AT` on a known instance uses that instance's layout. On an
+  open receiver, a type variable the field's offset or `AT`'s stride reads
+  as storage is at most one cell wide, and each variable the number reads is
+  held to the least width (any, 2 bytes, 4 bytes or a cell) at which the
+  number stays the declared one with the variables after it at their
+  narrowest; a word compiled over an open receiver rejects a call that binds
+  one narrower or wider. An open receiver whose known arguments already move
+  the number is rejected.
+  `DERIVE eq`/`DERIVE hash` on an
   arity-0 family generate those operations; compare an enum with its family's
   derived `EQ`, never raw `=`. `DERIVE tag` on an arity-0 enum whose variants
   carry no payload adds `PKG-FAMILY:TAG> ( n -- family )`, the inverse of the
@@ -1564,6 +1569,13 @@ comparison's, is any
 type, an open or a linear family included; a declared `^a` still takes only
 a stored type, so a word that measures a family pointer names the family
 (`^option<a>`).
+
+`record-at ( ^a n -- ^a )` steps a record pointer by `n` cells of its
+family's declared layout, leaving bounds to the caller. An instance whose
+storage size differs from the declared layout's is rejected, as is one whose
+size turns on an open width inside an argument; a type variable the size
+reads is at most one cell wide and held to the least width that keeps the
+size, as for `AT`.
 
 A **byte view** re-reads a pointer as bytes: `: NAME ( ^a -- ^u8 ) ;`
 certifies, because the input pointee stays generalized. `BYTE-VIEW` takes a

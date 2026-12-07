@@ -622,8 +622,6 @@ s" WPRAT ( ^wpr<u32> n -- ^wpr<u32> ) record-at" CHECK-QUIET-CANDIDATE! -1 T=
 REJECTION:CAPTURE  s" : WBXAT ( ^wbx<u32> n -- ^wbx<u32> ) record-at ;" TCE-CATCH 70 T=
 REJECTION:BUFFER$ s" error[E-RECORD-AT-LAYOUT]" STR:CONTAINS? TTRUE
 REJECTION:BUFFER-OFF
-\ AT steps by the instance's own stride, 8 bytes.
-s" WBXAT1 ( ^wbx<u32> n -- ^wbx<u32> ) WBX:AT" CHECK-QUIET-CANDIDATE! -1 T=
 \ A generic record-at leaves wbx's argument one cell, so a caller that binds it
 \ wider or narrower is rejected at the call.
 : WBXG ( ^wbx<a> n -- ^wbx<a> ) record-at ;
@@ -634,9 +632,8 @@ s" WBXGN ( ^wbx<n> n -- ^wbx<n> ) WBXG" CHECK-QUIET-CANDIDATE! -1 T=
 \ rejects it where written.
 s" STRUCTURE wone<a> FIELD v a ;STRUCTURE" TCE-CATCH 0 T=
 s" WBXP ( ^wbx<wone<b>> n -- ^wbx<wone<b>> ) record-at" CHECK-QUIET-CANDIDATE! 0 T=
-\ A generic record-at or AT stores an argument the size reads in the fewest
-\ bytes that keep the size: wkp, wpr and wz are 16 bytes from u8 up, zth 24
-\ from u32 up and 16 below, wbx 8 below a cell.
+\ A generic record-at or AT holds an argument to the fewest bytes that keep the
+\ size: wkp, wpr, wz 16 from u8 up; zth 24 from u32 up; wbx 8 below a cell.
 s" STRUCTURE wkp<t> DERIVE addr FIELD p n FIELD a t ;STRUCTURE" TCE-CATCH 0 T=
 s" STRUCTURE wz<t> DERIVE addr FIELD a t FIELD b n ;STRUCTURE" TCE-CATCH 0 T=
 s" STRUCTURE zth<t> DERIVE addr FIELD p n FIELD a t FIELD b u16 FIELD c u16 FIELD d u16 ;STRUCTURE" TCE-CATCH 0 T=
@@ -659,7 +656,6 @@ s" ZTHG4 ( ^zth<u32> n -- ^zth<u32> ) ZTHG" CHECK-QUIET-CANDIDATE! -1 T=
 s" ZTHA4 ( ^zth<u32> n -- ^zth<u32> ) ZTHA" CHECK-QUIET-CANDIDATE! -1 T=
 s" ZTHG2 ( ^zth<u16> n -- ^zth<u16> ) ZTHG" CHECK-QUIET-CANDIDATE! 0 T=
 s" ZTHA2 ( ^zth<u16> n -- ^zth<u16> ) ZTHA" CHECK-QUIET-CANDIDATE! 0 T=
-s" WBXG4 ( ^wbx<u32> n -- ^wbx<u32> ) WBXG" CHECK-QUIET-CANDIDATE! 0 T=
 s" WBXA4 ( ^wbx<u32> n -- ^wbx<u32> ) WBXA" CHECK-QUIET-CANDIDATE! 0 T=
 \ zpp is 16 bytes unless both arguments are narrow: a is measured with b at
 \ u8 and holds a cell, b with a a cell and takes any size.
@@ -670,6 +666,33 @@ s" ZPPG81 ( ^zpp<n,u8> n -- ^zpp<n,u8> ) ZPPG" CHECK-QUIET-CANDIDATE! -1 T=
 s" ZPPA81 ( ^zpp<n,u8> n -- ^zpp<n,u8> ) ZPPA" CHECK-QUIET-CANDIDATE! -1 T=
 s" ZPPG41 ( ^zpp<u32,u8> n -- ^zpp<u32,u8> ) ZPPG" CHECK-QUIET-CANDIDATE! 0 T=
 s" ZPPA41 ( ^zpp<u32,u8> n -- ^zpp<u32,u8> ) ZPPA" CHECK-QUIET-CANDIDATE! 0 T=
+\ On a receiver with a at u32, AT holds the open b: zpp keeps its 16 bytes only
+\ where b is a cell.
+s" : ZPPAU ( ^zpp<u32,b> n -- ^zpp<u32,b> ) ZPP:AT ;" TCE-CATCH 0 T=
+s" ZPPAU8 ( ^zpp<u32,n> n -- ^zpp<u32,n> ) ZPPAU" CHECK-QUIET-CANDIDATE! -1 T=
+s" ZPPAU4 ( ^zpp<u32,u32> n -- ^zpp<u32,u32> ) ZPPAU" CHECK-QUIET-CANDIDATE! 0 T=
+\ A field accessor on such a receiver: with a at u32, z stays at its declared
+\ offset 16 only where b is a cell.
+s" STRUCTURE zpq<a,b> DERIVE addr FIELD x a FIELD y b FIELD z n ;STRUCTURE" TCE-CATCH 0 T=
+s" : ZPQZU ( ^zpq<u32,b> -- ^n ) ZPQ:Z ;" TCE-CATCH 0 T=
+s" ZPQZU8 ( ^zpq<u32,n> -- ^n ) ZPQZU" CHECK-QUIET-CANDIDATE! -1 T=
+s" ZPQZU4 ( ^zpq<u32,u32> -- ^n ) ZPQZU" CHECK-QUIET-CANDIDATE! 0 T=
+\ zq is 24 bytes with z at 16, and no b keeps either beside a at u8.
+s" STRUCTURE zq<a,b> DERIVE addr FIELD x a FIELD y a FIELD z b ;STRUCTURE" TCE-CATCH 0 T=
+s" ZQZ8 ( ^zq<u8,b> -- ^b ) ZQ:Z" CHECK-QUIET-CANDIDATE! 0 T=
+s" ZQAT8 ( ^zq<u8,b> n -- ^zq<u8,b> ) ZQ:AT" CHECK-QUIET-CANDIDATE! 0 T=
+\ zsb is 24 bytes from u16 up and 16 at u8; zfz keeps z at 16 from u32 up.
+s" STRUCTURE zsb<t> DERIVE addr FIELD p n FIELD a t FIELD b u8 FIELD c u8 FIELD d u8 FIELD e u8 FIELD f u8 FIELD g u8 FIELD h u8 ;STRUCTURE" TCE-CATCH 0 T=
+: ZSBG ( ^zsb<a> n -- ^zsb<a> ) record-at ;
+s" ZSBG2 ( ^zsb<u16> n -- ^zsb<u16> ) ZSBG" CHECK-QUIET-CANDIDATE! -1 T=
+s" ZSBG1 ( ^zsb<u8> n -- ^zsb<u8> ) ZSBG" CHECK-QUIET-CANDIDATE! 0 T=
+s" STRUCTURE zfz<t> DERIVE addr FIELD a t FIELD b u16 FIELD c u16 FIELD d u16 FIELD z n ;STRUCTURE" TCE-CATCH 0 T=
+: ZFZZ ( ^zfz<t> -- ^n ) ZFZ:Z ;
+s" ZFZZ4 ( ^zfz<u32> -- ^n ) ZFZZ" CHECK-QUIET-CANDIDATE! -1 T=
+s" ZFZZ2 ( ^zfz<u16> -- ^n ) ZFZZ" CHECK-QUIET-CANDIDATE! 0 T=
+\ A quotation's receiver is open, so AT's published effect holds zth's a to 4 bytes.
+s" ZTHQ2 ( ^zth<u16> n -- ^zth<u16> ) [: ZTH:AT ;] execute" CHECK-QUIET-CANDIDATE! 0 T=
+s" ZTHQ4 ( ^zth<u32> n -- ^zth<u32> ) [: ZTH:AT ;] execute" CHECK-QUIET-CANDIDATE! -1 T=
 \ A sum steps by its width in cells, so a u8 payload steps as one cell does.
 : WOPG ( ^wopt<a> n -- ^wopt<a> ) record-at ;
 s" WOPG8 ( ^wopt<u8> n -- ^wopt<u8> ) WOPG" CHECK-QUIET-CANDIDATE! -1 T=

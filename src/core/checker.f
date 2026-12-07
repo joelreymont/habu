@@ -1182,9 +1182,8 @@ private
 \ TVK-NOMINAL: a var `=` compares by identity; NOMINAL-TAKES? says what it takes.
 \ Its facts tag is `newtype`: `nominal` tags a control fact.
 15 constant TVK-NOMINAL
-\ MEM-MARK, bits 8-9 beside the kind in a var's TVK cell or a saved one: the
-\ least size a word compiled once stores the var in, so no type narrower binds
-\ it. 0 none, 1 a cell, 2 at least 4 bytes, 3 at least 2 bytes.
+\ MEM-MARK, bits 8-9 of a live or saved TVK cell: no type narrower binds the
+\ var. 0 none, 1 a cell, 2 four bytes, 3 two bytes.
 $300 constant MEM-MARK
 : KIND-CELL ( n -- ^n ) cells TVK + ;
 \ The kind in a TVK cell or a saved one, without MEM-MARK.
@@ -2935,10 +2934,8 @@ private
 : KEPT-AT? ( n n n [ n -- bool ] -- bool ) {: term:n slot:n bytes:n keeps? :}
    term slot bytes MARK>TYPE TERM-AT-MARKS keeps? execute ;
 
-\ The least bytes argument slot of family term may be stored in while
-\ keeps? holds of the term rebuilt so: 0, 2, 4 or CELL. A number grows with
-\ each argument and is largest at the declared one, all cells, so a size
-\ that keeps it keeps it at every wider binding.
+\ The least bytes (0, 2, 4, CELL) slot of term may store while keeps? holds;
+\ CELL is not tested. A number grows with each argument, so wider ones keep it.
 : MEASURED-MARK ( n n [ n -- bool ] -- n ) {: term:n slot:n keeps? :}
    term slot 0 keeps? KEPT-AT? IF 0 EXIT THEN
    term slot 2 keeps? KEPT-AT? IF 2 EXIT THEN
@@ -4868,6 +4865,22 @@ variable NMOFF                           \ its token's offset in the checked tex
       1 +
    REPEAT drop RES-FALSE ;
 
+\ reads: 0 a slot term's number skips, 1 one it reads as a number, 2 as storage
+\ (held to a cell). False when a read width is open or the marks move the number.
+: HOLD-WIDTHS ( n [ n -- n ] [ n -- bool ] -- bool ) {: term0:n reads keeps? :}
+   term0 T-UNSTALE {: term:n :}
+   term PARAM>ARGC 0 ?do
+      i reads execute {: use:n :}
+      term i PARAM>ARG T-UNSTALE {: arg:n :}
+      use 0 <>  arg ISVAR  and IF
+         use 2 = IF arg PAY TVK-CELL TVK-RAISE-TO THEN
+         term i keeps? MEASURED-MARK  arg PAY MEM-RAISE
+      ELSE use 0 <>  arg LAYOUT-PARAM?  and IF
+         TWALK-RESET arg LAYOUT-WIDTH-OPEN? IF RES-FALSE unloop EXIT THEN
+      THEN THEN
+   loop
+   term -1 0 TERM-AT-MARKS keeps? execute ;
+
 
 : LOGICAL-KNOWN? ( n -- bool )
    {: t:n :}
@@ -5271,9 +5284,8 @@ variable XT-DECL
    c CC-U32 = IF 4 EXIT THEN
    0 ;
 
-\ A marked var vid meets term: the mark rides onto a variable term, and a
-\ sub-cell con narrower than the mark is rejected unless vid's kind is one a
-\ cell move never reached.
+\ Marked var vid meets term: a variable takes the mark; a sub-cell con below
+\ it is rejected when vid's kind is one a cell move reaches.
 : MEM-NARROW? ( n n -- bool ) {: vid:n term:n :}
    vid MEM-BYTES {: m:n :}
    m 0= IF RES-FALSE EXIT THEN
@@ -25987,30 +25999,17 @@ EXPORT CHECKER-TAPE:K-CONSTRUCT
 : CONSTRUCT-NONE ( -- )
    K-CONSTRUCT -1 0 EVENT! ;
 
-\ --- record-at answers the `^F` it took, leaving bounds to the caller. Its
-\ count is in cells of F's declared layout: an instance of another storage
-\ size, or of one still open, is rejected.
+\ --- record-at answers the `^F` it took, leaving bounds to the caller. It counts
+\ cells of F's declared layout, so another or an open storage size is rejected.
 : RECORD-AT-REJECT ( -- )
    MD-RECORD-AT-LAYOUT MDIAG!  TKF TKFU @ >str CAP-FAIL  0 OK ! ;
-\ A variable argument F's size reads stays one cell wide, stored in at least
-\ the bytes that keep F's size: a call binding it narrower is rejected at the
-\ call.
+\ A variable argument F's size reads is held to one cell wide and to the least
+\ bytes that keep F's size.
 : RECORD-AT-STEP ( n -- )
    {: famterm:n :}
    famterm PARAM>FAM {: fam:n :}
-   famterm PARAM>ARGC 0 ?do
-      fam i TFAM-WIDTH-SLOT-XT IF
-         famterm i PARAM>ARG T-RES {: arg:n :}
-         arg ISVAR IF
-            arg PAY TVK-CELL TVK-RAISE-TO
-            famterm i [: TFAM-INST-STRIDE?-XT ;] MEASURED-MARK
-            arg PAY MEM-RAISE
-         ELSE arg LAYOUT-PARAM? IF
-            TWALK-RESET arg LAYOUT-WIDTH-OPEN? IF RECORD-AT-REJECT unloop EXIT THEN
-         THEN THEN
-      THEN
-   loop
-   famterm TFAM-INST-STRIDE?-XT 0= IF RECORD-AT-REJECT EXIT THEN
+   famterm [: fam swap TFAM-WIDTH-SLOT-XT IF 2 ELSE 0 THEN ;]
+   [: TFAM-INST-STRIDE?-XT ;] HOLD-WIDTHS 0= IF RECORD-AT-REJECT EXIT THEN
    FRESH MK-ROW {: base:n :}
    famterm MK-PTR base MK-PUSH  CC-N MK-CON swap MK-PUSH {: din:n :}   \ base, ^family<args>, count (an integer: a pointer is no stride)
    famterm MK-PTR base MK-PUSH {: dout:n :}                            \ base, ^family<args>

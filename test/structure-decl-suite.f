@@ -1387,23 +1387,22 @@ STRUCTURE sdaw2 FIELD z n FIELD w n ;STRUCTURE       \ two cells
 s" SDAW1 ( ^sdagen<sdaw1> -- ^sdaw1 ) SDAGEN:V" CHECK-QUIET-CANDIDATE! -1 T=
 s" SDAW2 ( ^sdagen<sdaw2> -- ^n ) SDAGEN:K" CHECK-QUIET-CANDIDATE! -1 T=
 
-\ `record-at` counts in cells of the family's declared layout, so it
-\ rejects an instance of another storage size: an argument wider than one
-\ cell makes the instance larger. A one-cell argument keeps the size, so
-\ the rejection is about size, not about a family argument.
+\ `record-at` counts cells of the declared layout: a two-cell argument changes
+\ the storage size and is rejected, a one-cell argument keeps it.
 s" SDAW3 ( ^sdagen<sdaw2> n -- ^sdagen<sdaw2> ) record-at" CHECK-QUIET-CANDIDATE! 0 T=
 s" SDAW4 ( ^sdagen<sdaw1> n -- ^sdagen<sdaw1> ) record-at" CHECK-QUIET-CANDIDATE! -1 T=
 s" SDAW5 ( ^sdaddr n -- ^sdaddr ) record-at" CHECK-QUIET-CANDIDATE! -1 T=
 \ off a layout pointee the plain row answers, and it is `cells +` on any pointer.
 s" SDAW6 ( ^u8 n -- ^u8 ) record-at" CHECK-QUIET-CANDIDATE! -1 T=
 
-\ A field's own type moves it only by its alignment, which no type takes
-\ beyond a cell, so a generic D takes a two-cell t. With s at u8 and t open,
-\ D's offset follows t's alignment: no one offset is right, so it is rejected.
+\ D's offset reads t only through its alignment, at most a cell: a two-cell t
+\ is taken. With s at u8 the offset follows t, so an open t is held to a cell.
 STRUCTURE sds2<s,t> DERIVE addr FIELD a s FIELD d t ;STRUCTURE
 : SDS2-D ( ^sds2<s,t> -- ^t ) SDS2:D ;
 s" SDS2-STR ( ^sds2<n,str> -- ^str ) SDS2-D" CHECK-QUIET-CANDIDATE! -1 T=
-s" SDS2-U8 ( ^sds2<u8,t> -- ^t ) SDS2:D" CHECK-QUIET-CANDIDATE! 0 T=
+: SDS2-U8 ( ^sds2<u8,t> -- ^t ) SDS2:D ;
+s" SDS2-U8N ( ^sds2<u8,n> -- ^n ) SDS2-U8" CHECK-QUIET-CANDIDATE! -1 T=
+s" SDS2-U8U ( ^sds2<u8,u32> -- ^u32 ) SDS2-U8" CHECK-QUIET-CANDIDATE! 0 T=
 \ the wide instantiation itself stays a perfectly ordinary type: what is rejected
 \ is the address surface over it, not the pointer.
 s" SDAW7 ( ^sdagen<sdaw2> -- n ) drop 0" CHECK-QUIET-CANDIDATE! -1 T=
