@@ -173,7 +173,6 @@ $61 constant DRIBBLE-BYTE               \ the body's filler, never the sentinel
 2 constant TRICKLE-GAP-MS               \ transfer is in flight whenever its waiter is halted
 10 constant LOW-RATE                    \ bytes a second, far under the dribble's own
 1 constant LOW-SECONDS                  \ the shortest window libcurl measures
-5000 constant STALL-MOST-MS             \ the bound on a stall the low-speed test ends
 $80000000 constant OVER-LONG            \ one past the C long ceiling CURL checks
 $4000001 constant HUGE-BODY-U           \ one past 64 MiB: a request body has no fixed cap
 $200000 constant WAIT-BODY-U            \ 2 MiB: past 1 MiB libcurl asks for 100-continue
@@ -2612,6 +2611,16 @@ HB-TARGET-WINDOWS? [if]
    mono-ns started - TIME:NS-PER-MS / ;
 
 
+\ libcurl times a limit on its own clock, so half the limit on this one shows
+\ the limit, not an immediate failure, ended the transfer.
+: LIMIT-REACHED? ( n n -- bool ) {: elapsed:n limit:n :}
+   elapsed limit 2 / >= ;
+
+
+\ A LOW-SPEED! window whose connect bound is the longest libcurl takes.
+CURL:MAX-TIMEOUT 1000 / constant FAR-SECONDS
+
+
 \ The stall path never moves a byte, so only the stall test can end the transfer.
 : STALL-LOW-SPEED ( -- )
    PATH-STALL$ GET-READY {: subject:CURL:handle :}
@@ -2623,14 +2632,16 @@ HB-TARGET-WINDOWS? [if]
    s" a stalled transfer ends under the low-speed limit alone" T-LABEL
    LAST-KIND @ KIND-FAILED T=
    LAST-CODE @ 28 T=
-   elapsed STALL-MOST-MS < TTRUE ;
+   elapsed LOW-SECONDS 1000 * LIMIT-REACHED? TTRUE ;
 
 
 \ https on the silent port: TCP completes but no reply ever ends the TLS
-\ handshake, so only the connect-phase bound LOW-SPEED! sets can end it.
+\ handshake, so only the connect-phase bound LOW-SPEED! sets can end it. The
+\ bound set before it is far off, so libcurl's 300 s default cannot.
 : STALL-CONNECT ( -- )
    OPEN-HANDLE {: subject:CURL:handle :}
    subject s" https" SILENT-PORT @ PATH-STALL$ SCHEME-URL CURL:URL! EXPECT-OK
+   subject CURL:MAX-TIMEOUT >MS CURL:CONNECT-TIMEOUT! EXPECT-OK
    subject 1 LOW-SECONDS CURL:LOW-SPEED! EXPECT-OK
    mono-ns {: started:n :}
    subject BODY-CAP >LEN FETCH
@@ -2639,15 +2650,17 @@ HB-TARGET-WINDOWS? [if]
    s" a stalled TLS handshake ends under the low-speed window" T-LABEL
    LAST-KIND @ KIND-FAILED T=
    LAST-CODE @ 28 T=
-   elapsed STALL-MOST-MS < TTRUE ;
+   elapsed LOW-SECONDS 1000 * LIMIT-REACHED? TTRUE ;
 
 
-\ The same stalled handshake, bounded by CONNECT-TIMEOUT! alone; the dribble
-\ outlasts that bound yet finishes whole, so it bounds the connect alone, never
-\ the whole transfer.
+\ The same stalled handshake, bounded by CONNECT-TIMEOUT! alone: the FAR-SECONDS
+\ bound under it keeps libcurl's 300 s default off. The dribble outlasts that
+\ bound yet finishes whole, so it bounds the connect alone, never the whole
+\ transfer.
 : STALL-CONNECT-TIMEOUT ( -- )
    OPEN-HANDLE {: subject:CURL:handle :}
    subject s" https" SILENT-PORT @ PATH-STALL$ SCHEME-URL CURL:URL! EXPECT-OK
+   subject 1 FAR-SECONDS CURL:LOW-SPEED! EXPECT-OK
    subject 1000 >MS CURL:CONNECT-TIMEOUT! EXPECT-OK
    mono-ns {: started:n :}
    subject BODY-CAP >LEN FETCH
@@ -2656,7 +2669,7 @@ HB-TARGET-WINDOWS? [if]
    s" a stalled TLS handshake ends under the connect bound" T-LABEL
    LAST-KIND @ KIND-FAILED T=
    LAST-CODE @ 28 T=
-   elapsed STALL-MOST-MS < TTRUE
+   elapsed 1000 LIMIT-REACHED? TTRUE
    PATH-DRIBBLE$ GET-READY {: dribble:CURL:handle :}
    dribble 1000 >MS CURL:CONNECT-TIMEOUT! EXPECT-OK
    dribble BODY-CAP >LEN FETCH

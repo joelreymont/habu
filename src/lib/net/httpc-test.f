@@ -1034,15 +1034,6 @@ variable TRUST-U
    LINK HTTPC-TEST:FD PEEK-BUF REQ-CAP PEEK-FLAGS PEEK-CALL {: u:n :}
    u 0 > if u RECORDS-IN TICKETED-RECORDS >= else false then ;
 
-\ True once TICKETED? is, false at INPUT-MS from now.
-: AWAIT-TICKETED ( -- bool )
-   INPUT-MS TIME:NS-PER-MS * mono-ns + {: end:n :}
-   begin
-      TICKETED? if true exit then
-      mono-ns end < while
-      TASK:PAUSE
-   repeat false ;
-
 \ Over TLS 1.3 the first read takes a ticket and answers want-read with
 \ the rest on the socket: a wait that finds the socket and the pipe both
 \ readable serves the socket.
@@ -1050,8 +1041,7 @@ variable TRUST-U
    s" localhost" s" ca.pem" BEGIN-HTTPS
    FD:PIPE-PAIR {: r:fd w:fd :}
    ASK-ROOT  FIRST$ TEST-TLS-PEER:SCRIPTED
-   s" the tickets' and the answer's records reach the socket" T-LABEL
-   AWAIT-TICKETED TTRUE
+   [: TICKETED? ;] TEST-WAIT:POLL
    w STIR  WIDE-SPAN r READ-UNLESS
    s" a socket holding the answer is served before `woken`" T-LABEL
    200 s" first" ANSWER-IS
