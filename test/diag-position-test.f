@@ -509,11 +509,13 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    FX-PATH$ CANON$ SHADOWED-FN-AT ;
 
 \ A sumtype of open width is one term on the row and two cells of the frame:
-\ the -rot that reads one cell below it reaches under the declared inputs.
+\ the -rot that reads one cell below it reaches under the declared inputs. The
+\ inferred effect ends in the row -rot met, over the declared inputs.
 : WIDE-ROT-AT ( str -- )
    {: path:str :}
    0 s" code" s" E-INPUT-UNDERFLOW" FIELD=
    0 s" message" s" (needs 4, has 3)" FIELD-HAS
+   0 s" inferred" s" n n -- n wrot<n,a>" NOTE=
    0 s" -rot" 6 29 137 141 path FX$ AT-IN ;
 
 : TEST-WIDE-ROT-UNDERFLOW ( -- )

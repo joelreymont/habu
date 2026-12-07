@@ -1128,25 +1128,27 @@ variable DSUGE  variable DSUGA
       s" | " EMIT-STR  rin 1 RROW-NAME  rin DROW  s" -- " EMIT-STR  rout 1 RROW-NAME  rout DROW
    THEN ;
 
-: INFERRED-PASS ( n -- )   \ input row n to the current rows
+: INFERRED-PASS ( n n -- )   \ input row to data row, then the return rows
+   {: din:n dout:n :}
    0 RVISIT !
-   DCUR @
+   din dout
    SGHASR @ IF SGRIN @ ELSE RBROW @ THEN
    RCUR @
    SGHASR @ JEFFECT-TEXT ;
 
 
 
-\ The body's effect so far, input row n to the current rows, in two passes that
-\ both start from the letters already given, so its names follow the record's.
-: INFERRED-FROM ( n -- )
-   {: din:n :}
+\ The body's effect so far, input row to data row, in two passes that both
+\ start from the letters already given, so its names follow the record's.
+: INFERRED-FROM ( n n -- )
+   {: din:n dout:n :}
    TEXT-LEN @ {: base:n :}  NAMES-MARK
-   0 RPOS-N !  0 RRESV !  1 RNAMES !  din INFERRED-PASS
-   NAMES-BACK  base TEXT-LEN !  2 RNAMES !  din INFERRED-PASS
+   0 RPOS-N !  0 RRESV !  1 RNAMES !  din dout INFERRED-PASS
+   NAMES-BACK  base TEXT-LEN !  2 RNAMES !  din dout INFERRED-PASS
    0 RNAMES ! ;
-: INFERRED-EFFECT ( -- )   \ from the declared inputs
-   SGSEEN @ IF SGIN @ ELSE BROW @ THEN INFERRED-FROM ;
+: INFERRED-EFFECT ( n -- )   \ from the declared inputs to data row n
+   {: dout:n :}
+   SGSEEN @ IF SGIN @ ELSE BROW @ THEN dout INFERRED-FROM ;
 
 
 \ The escape rejection's callable pair, held row and inferred effect, in the order
@@ -1191,7 +1193,7 @@ variable TCAP-INF   variable TCAP-EXP   variable TCAP-ACT   variable TCAP-HELD
    TAIL-SKOLEM @ ROW-TAIL RROW-INDEX ROW-NAME  s"  would escape into " EMIT-STR
    TAIL-ROW @ TCAP-ROW  TEXT-LEN @ base - TCAP-HELD !
    0 RTAILS !
-   INFERRED-EFFECT  TEXT-LEN @ base - TCAP-INF !
+   DCUR @ INFERRED-EFFECT  TEXT-LEN @ base - TCAP-INF !
    TCAP-INF @ TCAP-ROOM
    0 BEGIN dup TCAP-INF @ < WHILE
       dup base + TEXT + c@  over TCAP + c!  1 +
@@ -2140,7 +2142,7 @@ PTR-VARIABLE TAKEN-P   variable TAKEN-CAP   variable TAKEN-N
    a c@ 40 <>  a u + 1 - c@ 41 <>  or IF s EXIT THEN
    a 1 + u 2 - >str SIG-TRIM ;
 
-: INFERRED ( -- ) INFERRED-EFFECT TRIM-SPACE ;
+: INFERRED ( n -- ) INFERRED-EFFECT TRIM-SPACE ;
 
 \ The definer of the does> clause being reported, as written: DOES-NAME! sets it.
 SCRATCH{
@@ -2565,10 +2567,10 @@ PTR-VARIABLE DOES-NA   variable DOES-NU
 
 \ The inferred effect as the body's declaration writes it: a does> clause
 \ declares its created words' effect, without the data-field cell the CREATE
-\ stub pushes on its inputs.
-: DECLARABLE ( -- )
-   CLAUSE-WALK @ 0= IF INFERRED EXIT THEN
-   SGIN @ INFERRED-FROM TRIM-SPACE ;
+\ stub pushes on its inputs. n: the data row it ends in.
+: DECLARABLE ( n -- ) {: dout:n :}
+   CLAUSE-WALK @ 0= IF dout INFERRED EXIT THEN
+   SGIN @ dout INFERRED-FROM TRIM-SPACE ;
 : EFFECT-NOTES? ( n -- bool ) {: k:n :}
    RECEFF-ON? TOP-STEP @ 0= and 0= IF RES-FALSE EXIT THEN
    \ The caller's effects say nothing of a quotation that outlives its locals.
@@ -2579,7 +2581,9 @@ PTR-VARIABLE DOES-NA   variable DOES-NU
    s" declared" REJECTION:NOTE  SGA @ SGU @ >str SIG-BARE RDECLARED
    s" inferred" REJECTION:NOTE
    MDIAG @ MD-TAIL-ESCAPE = IF TCAP-INF$ SIG-RTRIM EMIT-STR EXIT THEN
-   DECLARABLE ;
+   \ an underflow's step bound the sealed base to cells below the inputs
+   DPRE @ 0 <> IF AT-PIN DPRE @ DECLARABLE ;AT-PIN EXIT THEN
+   DCUR @ DECLARABLE ;
 
 : RS-NOTES ( -- )
    RSR-EXP @ 0= IF RS-ROWS PAIR-NOTES EXIT THEN
@@ -2679,7 +2683,7 @@ PTR-VARIABLE DOES-NA   variable DOES-NU
    TEXT-LEN @ {: start:n :}
    END-LEAVE
    RQM @ {: qm:n :}  0 RORDINAL !  0 RQM !
-   s" , or declare ( " EMIT-STR  DECLARABLE  s"  )" EMIT-STR
+   s" , or declare ( " EMIT-STR  DCUR @ DECLARABLE  s"  )" EMIT-STR
    RQM @ RORDINAL @ or 0 <> IF  start TEXT-LEN !  ['] END-LEAVE LINE  THEN
    qm 0 <> IF qm RQM ! THEN ;
 : END-HELP ( -- ) ['] END-DECLARE LINE ;

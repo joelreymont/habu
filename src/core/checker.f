@@ -6372,6 +6372,9 @@ PTR-VARIABLE ROWMAP-P   variable ROWMAP-CAP   \ a row name's slot (SIG-ROW-SLOT)
 variable VSIG
 SCRATCH{
 variable DEXP   variable DACT
+\ DPRE: the row an underflow's step met, read at the pin set before the step
+\ bound the sealed base; 0 for any other rejection.
+variable DPRE
 \ DEND: the captured DEXP DACT pair is the declared outputs and the body's final
 \ stack.
 variable DEND
@@ -6796,7 +6799,7 @@ variable QDEPTH
    dup HIDDEN-PARAM? IF MK-LOGICAL THEN ;
 
 : CAPTURE-CLEAR ( -- )
-   0 DF-ACT !  0 DF-EXP !  0 DEXP !  0 DACT !  0 DEND !  -1 DVAR !  -1 DPOS !  UNPIN ;
+   0 DF-ACT !  0 DF-EXP !  0 DEXP !  0 DACT !  0 DPRE !  0 DEND !  -1 DVAR !  -1 DPOS !  UNPIN ;
 
 : C2-REJECT ( n n -- ) {: actual:n reason:n :}
    MDIAG @ 0 <> FAILSET @ 0 <> or IF 0 OK ! -1 FAILSET ! EXIT THEN
@@ -6999,8 +7002,10 @@ variable RSR-EXP   variable RSR-ACT
 : RSUNI-COERCE {: s:n :}
    RCUR @ s UNIFY-COERCE  s 8 RSUNI-END ;
 
+\ UF-MARK and UF-PRE: the trail height and the data row where UF-HAVE was
+\ measured, before the step binds anything.
 SCRATCH{
-variable UF-NEED   variable UF-HAVE
+variable UF-NEED   variable UF-HAVE   variable UF-MARK   variable UF-PRE
 }SCRATCH
 
 : STEP-AT-BASE? ( -- bool )
@@ -7009,6 +7014,7 @@ variable UF-NEED   variable UF-HAVE
    \ bind keeps the declared one
    DCUR @ ROW-TAIL  SGDBASE @ ROW-TAIL  <> IF RES-FALSE EXIT THEN
    DCUR @ ROW-CELLS UF-HAVE !
+   TRAIL-N @ UF-MARK !  DCUR @ UF-PRE !
    RES-TRUE ;
 
 : NEEDS-MORE? ( n -- bool )
@@ -7021,7 +7027,10 @@ variable UF-NEED   variable UF-HAVE
 
 : STEP-UNDERFLOW! ( -- )
    FAILSET @ 0=  OK @ and IF
-      MDIAG @ 0= IF UF-NEED @ MDIAG-NEED !  UF-HAVE @ MDIAG-HAVE ! THEN
+      MDIAG @ 0= IF
+         UF-NEED @ MDIAG-NEED !  UF-HAVE @ MDIAG-HAVE !
+         UF-PRE @ DPRE !  UF-MARK @ PIN-AT
+      THEN
       MD-UNDERFLOW MDIAG!
       -1 FAILSET !
    THEN
@@ -7035,7 +7044,7 @@ variable UF-NEED   variable UF-HAVE
    STEP-AT-BASE? {: based:bool :}
    based IF din NEEDS-MORE? ELSE RES-FALSE THEN {: short:bool :}
    based IF SGDBASE @ R-RES TAG S-ROW = ELSE RES-FALSE THEN {: open:bool :}
-   UF-HAVE @ {: have:n :}
+   UF-HAVE @ {: have:n :}  UF-MARK @ {: mark:n :}
    dout RET-ROW !  pre RET-FROM !  ROLE-D2 RET-ROLE !  quot Q-FLAG>N RET-QUOT !
    pre din UNIFY-CALL {: fit:bool :}
    0 RET-ROW !
@@ -7044,7 +7053,9 @@ variable UF-NEED   variable UF-HAVE
    fit 0=  FAILSET @ 0=  and  OK @ and  IF din pre UF-CAPTURE  PIN-BINDS THEN
    fit OK @ and OK !
    open  SGDBASE @ R-RES TAG S-ROW <>  and  borrows or  OK @ and {: under:bool :}
-   under IF pre ROW-CELLS UF-NEED !  have UF-HAVE !  STEP-UNDERFLOW! THEN
+   under IF
+      pre ROW-CELLS UF-NEED !  have UF-HAVE !  mark UF-MARK !  STEP-UNDERFLOW!
+   THEN
    fit under ;
 
 \ Whether a constructor seeded by family term T takes the arg-aware step.
@@ -20792,7 +20803,7 @@ SCRATCH{
 variable SV-FV    variable SV-SPN   variable SV-PFN   variable SV-FACTS
 variable SV-QEN   variable SV-PTRN  variable SV-STLN
 variable SV-OK    variable SV-DCUR  variable SV-RCUR  variable SV-UNCK
-variable SV-FSET  variable SV-DEXP  variable SV-DEND  variable SV-DACT  variable SV-RSBAD  variable SV-RSR-EXP  variable SV-RSR-ACT  variable SV-DF-ACT  variable SV-DF-EXP
+variable SV-FSET  variable SV-DEXP  variable SV-DEND  variable SV-DACT  variable SV-DPRE  variable SV-RSBAD  variable SV-RSR-EXP  variable SV-RSR-ACT  variable SV-DF-ACT  variable SV-DF-EXP
 variable SV-DVAR  variable SV-DPOS  variable SV-MDIAG  variable SV-MCELL  variable SV-MCELL-VAR  variable SV-MMEM
 variable SV-SGBAD
 PTR-VARIABLE SV-SGBAD-A  variable SV-SGBAD-U  variable SV-SGBAD-KIND
@@ -20817,7 +20828,7 @@ variable TCLOSE  variable TBEST  variable TREACH
    SPN @ SV-SPN !  CATCH-PF-N @ SV-PFN !  FACTS @ SV-FACTS !
    QEN @ SV-QEN !  PTRN @ SV-PTRN !  STLN @ SV-STLN !
    OK @ SV-OK !  DCUR @ SV-DCUR !  RCUR @ SV-RCUR !  UNCK @ SV-UNCK !
-   FAILSET @ SV-FSET !  DEXP @ SV-DEXP !  DEND @ SV-DEND !  DACT @ SV-DACT !  RSBAD @ SV-RSBAD !
+   FAILSET @ SV-FSET !  DEXP @ SV-DEXP !  DEND @ SV-DEND !  DACT @ SV-DACT !  DPRE @ SV-DPRE !  RSBAD @ SV-RSBAD !
    RSR-EXP @ SV-RSR-EXP !  RSR-ACT @ SV-RSR-ACT !
    DF-ACT @ SV-DF-ACT !  DF-EXP @ SV-DF-EXP !  DVAR @ SV-DVAR !  DPOS @ SV-DPOS !
    \ the reason and its cells are part of the cursor a trial may abandon
@@ -20854,7 +20865,7 @@ variable TCLOSE  variable TBEST  variable TREACH
    SV-SPN @ SPN !  SV-PFN @ CATCH-PF-N !  SV-FACTS @ FACTS !
    SV-QEN @ QEN !  SV-PTRN @ PTRN !  SV-STLN @ STLN !
    SV-OK @ OK !  SV-DCUR @ DCUR !  SV-RCUR @ RCUR !  SV-UNCK @ UNCK !
-   SV-FSET @ FAILSET !  SV-DEXP @ DEXP !  SV-DEND @ DEND !  SV-DACT @ DACT !  SV-RSBAD @ RSBAD !
+   SV-FSET @ FAILSET !  SV-DEXP @ DEXP !  SV-DEND @ DEND !  SV-DACT @ DACT !  SV-DPRE @ DPRE !  SV-RSBAD @ RSBAD !
    SV-RSR-EXP @ RSR-EXP !  SV-RSR-ACT @ RSR-ACT !
    SV-DF-ACT @ DF-ACT !  SV-DF-EXP @ DF-EXP !  SV-DVAR @ DVAR !  SV-DPOS @ DPOS !
    SV-MDIAG @ MDIAG !  SV-MCELL @ MDIAG-CELL !  SV-MCELL-VAR @ MDIAG-CELL-VAR !  SV-MMEM @ MDIAG-MEM !
@@ -27167,7 +27178,7 @@ EXPORT CHECKER-QUOT-FRESH:CLEAR
    0 MDIAG-LITV !  0 MDIAG-LITT !  0 MDIAG-LOCAL !  0 MDIAG-ZIN !  0 MDIAG-CELL !  0 MDIAG-CELL-VAR !
    0 UNFIT !
    FENCE-OK RAW-FENCE !  0 CELL-HIT !  0 FACT-HIT !  0 BASE-PTR-HIT !  0 SCOPE-HIT !  0 XT-DECL !
-   0 FAILSET !  0 DEXP !  0 DEND !  0 DACT !  UNPIN  0 RSBAD !  0 RSR-EXP !  0 DF-ACT !  0 DF-EXP !  -1 DVAR !  -1 CVLIVE !  -1 DPOS !  0 FAILTU !  0 SGSEEN !  0 SGDECL-BAD !  0 SGHASR !
+   0 FAILSET !  0 DEXP !  0 DEND !  0 DACT !  0 DPRE !  UNPIN  0 RSBAD !  0 RSR-EXP !  0 DF-ACT !  0 DF-EXP !  -1 DVAR !  -1 CVLIVE !  -1 DPOS !  0 FAILTU !  0 SGSEEN !  0 SGDECL-BAD !  0 SGHASR !
    0 SGIN !  0 SGOUT !  0 SGRIN !  0 SGROUT !  0 SGDBASE !
    0 SGWIN !  0 SGWOUT !  0 SGWRIN !  0 SGWROUT !
    RBROW @ SGRBASE !   \ a definition with no signature reads only what it pushed too
