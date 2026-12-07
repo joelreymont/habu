@@ -62,6 +62,7 @@ STRUCTURE state DERIVE addr
    FIELD spent n        \ inbox bytes the last answer borrows
    FIELD taken n        \ queue bytes the last answer borrows
    FIELD scanned n      \ inbox bytes known to hold no NUL
+   FIELD waited bool    \ the SEND or EVENT under way has polled
    FIELD dir ^VEC:vector<u8>
    FIELD inbox ^VEC:vector<u8>
    FIELD queue ^VEC:vector<u8>
@@ -308,10 +309,12 @@ $10000 constant CHUNK                   \ the bytes one read asks for
    k 0= if s MARK-BROKEN CLOSED then
    k 0 < if s MARK-BROKEN s" pipe" s" the read failed" E-FS-IO FAULT then ;
 
-\ Whether Chrome's fd 4 turns readable before the deadline. A poll moves no
-\ bytes, so its failure leaves the record unbroken.
+\ Whether Chrome's fd 4 turns readable before the deadline; only a call's first
+\ poll looks at a passed one. A failed poll moved no bytes: no MARK-BROKEN.
 : READY? ( ^state n -- bool )
    {: s:^ deadline:n :}
+   s STATE-WAITED @ deadline mono-ns <= and if false exit then
+   true s STATE-WAITED !
    [: s STATE-FROM @ deadline PROCESS:LEFT-MS MS>N FD:READABLE-WITHIN ;] catch
    {: code:n :}
    code 0<> if s" pipe" s" the wait failed" E-FS-IO FAULT then ;
@@ -492,7 +495,7 @@ $10000 constant CHUNK                   \ the bytes one read asks for
    while
       s STATE-FROM @ FD>N room read
       dup 0 < if drop E-FS-IO throw then
-      0= if s exit then
+      0= deadline mono-ns <= or if s exit then
    repeat
    s ;
 
@@ -622,6 +625,7 @@ public
    c CHROME> {: s:^ :}
    s INTACT
    limit TIME:DEADLINE {: deadline:n :}
+   false s STATE-WAITED !
    s params CHECK-PARAMS
    \ The session and params, which may be an earlier answer's, are copied
    \ before SETTLE.
@@ -640,6 +644,7 @@ public
    s SETTLE
    s STATE-QUEUE @ VEC:COUNT 0= if
       limit TIME:DEADLINE {: deadline:n :}
+      false s STATE-WAITED !
       begin
          s deadline RECEIVE 0= if s" " s" " s" " false exit then
          s STATE-REPLY-ID @ 0< 0=

@@ -6,7 +6,8 @@
 \ false, and neither a live member of Chrome's process group nor its /tmp
 \ directory left after CLOSE, of a killed Chrome too, whose fd turns readable
 \ and whose SENDs and EVENT are E-CLOSED. An OPEN with no descriptor free
-\ states its cause and leaves no directory.
+\ states its cause and leaves no directory. SEND, EVENT and CLOSE end at their
+\ limits on a fake Chrome that always has more to read.
 \ Chrome is a suite requirement (docs/bootstrap.md "Requirements").
 \ Run: bin/hb --load src/lib/browser/chrome-test.f
 
@@ -18,6 +19,8 @@ require src/lib/string.f
 require src/lib/fd.f
 require src/lib/fs.f
 require src/lib/fs-list.f
+require src/lib/fs-mutate.f
+require src/lib/span.f
 require src/lib/heap.f
 require src/lib/vector.f
 require src/lib/process.f
@@ -39,8 +42,14 @@ private
 100 constant QUIET-MS
 300 constant HANG-MS                    \ the limit of a SEND that never answers
 
+300000 constant LONG-LEN                \ more than several of CHROME's reads take
+
 PATH-CAP BUFFER: EXE
 variable EXE-U
+PATH-CAP BUFFER: FAKE                   \ a fake Chrome's program
+variable FAKE-U
+PATH-CAP BUFFER: WROTE                  \ what the fake Chrome wrote
+variable WROTE-U
 variable BROWSER                        \ Chrome's pid, its group's id
 variable DIR-N
 TYPED-VARIABLE PARAMS ^VEC:vector<u8>
@@ -244,6 +253,67 @@ TYPED-VARIABLE CUR2 JSON:cursor
    s" it leaves no directory" T-LABEL
    DIRS before T= ;
 
+: FAKE$ ( -- str ) FAKE FAKE-U @ >str ;
+: WROTE$ ( -- str ) WROTE WROTE-U @ >str ;
+
+\ It takes every command, answers none and stays after Browser.close.
+: FAKE! ( str -- )
+   {: dir:str :}
+   dir s" chrome" FAKE FS:JOIN-PATH FAKE-U !
+   FAKE$ s\" #!/bin/sh\nexec cat <&3 >/dev/null\n" FS:WRITE-ALL
+   FAKE$ FS:CHMOD-X ;
+
+\ One long event, then the reply to the first command.
+: WROTE! ( str -- )
+   {: dir:str :}
+   PARAMS @ {: v:^ :}
+   v 0 VEC:RESIZE
+   s\" {\"method\":\"Fake.long\",\"params\":{\"text\":\"" v VEC:APPEND
+   [char] x v LONG-LEN VEC:EXTEND SPAN:FILL
+   s\" \"}}\z{\"id\":1,\"result\":{}}\z" v VEC:APPEND
+   dir s" wrote" WROTE FS:JOIN-PATH WROTE-U !
+   WROTE$ v VEC:BYTES FS:WRITE-ALL ;
+
+\ Puts the file in the place of CHROME's end of the pipe: a writer can let a
+\ pipe run dry between two reads, and a file is always ready.
+: READS ( CHROME:chrome str -- )
+   {: c:CHROME:chrome path:str :}
+   c CHROME:FD FD>N {: own:n :}
+   path FS:>PATHZ FS:O-RDONLY 0 open {: n:n :}
+   n 0 < if E-FS-OPEN throw then
+   n own dup2 n close
+   own <> if E-FS-IO throw then ;
+
+: LOOK ( CHROME:chrome -- str bool )
+   0 >MS CHROME:EVENT {: sid:str method:str params:str ok:bool :}
+   method ok ;
+
+: LIMITS ( CHROME:chrome -- )
+   {: c:CHROME:chrome :}
+   c WROTE$ READS
+   s" a SEND past its limit is E-FS-TIMEOUT with more to read" T-LABEL
+   [: c s" " s" Fake.ask" s" {}" 0 >MS CHROME:SEND drop ;]
+   E-FS-TIMEOUT TTHROWSQ
+   s" an EVENT past its limit answers false with more to read" T-LABEL
+   c LOOK dup TFALSE
+   s" later EVENTs answer the event once it is whole" T-LABEL
+   begin 0= while drop c LOOK repeat
+   s" Fake.long" T$= ;
+
+\ DRAIN never meets an end of file in /dev/zero.
+: BUSY ( -- )
+   DIRS {: before:n :}
+   FAKE$ CHROME:OPEN {: c:CHROME:chrome :}
+   [: c LIMITS ;]
+   [: c s" /dev/zero" READS  c CHROME:CLOSE ;] finally
+   s" CLOSE ends with always more to read, and removes the directory" T-LABEL
+   DIRS before T= ;
+
+: FAKED ( -- )
+   s" fake-chrome" FS:MKTEMP-DIR {: dir:str :}
+   dir FS:CLEANUP-TREE+
+   [: dir FAKE!  dir WROTE!  BUSY ;] [: FS:CLEANUP-RUN ;] finally ;
+
 : CASES ( -- )
    HEAP:ALLOCATOR 0 [type] u8 VEC:NEW PARAMS !
    HEAP:ALLOCATOR 0 [type] u8 VEC:NEW SID !
@@ -251,6 +321,7 @@ TYPED-VARIABLE CUR2 JSON:cursor
    HEAP:ALLOCATOR 0 [type] u8 VEC:NEW PREFIX !
    PREFIX!
    STARVED
+   FAKED
    DIRS {: before:n :}
    EXE EXE-U @ >str CHROME:OPEN {: c:CHROME:chrome :}
    s" OPEN makes one directory under /tmp" T-LABEL
