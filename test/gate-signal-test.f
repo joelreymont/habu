@@ -5,8 +5,8 @@
 \ each its own process group, writing under the suite's scratch and then reading
 \ LIFE, a FIFO whose write end this process alone holds. The root is signalled
 \ once both engines have reported, mid-burst except in the nohup case. A root
-\ that waits for its writers, or leaves one, never lets the case end; this
-\ process's end, by any means, ends every writer.
+\ that waits for its writers never lets the case end, and one that leaves a
+\ writer fails it; this process's end, by any means, ends every writer.
 
 require src/core/exit-status.f
 require src/lib/error.f
@@ -33,6 +33,9 @@ package GATE-SIGNAL-TEST
 
 5 constant AGAIN-GAP-MS              \ the second signal, while the first is being answered
 500 constant IGNORED-MS              \ how long an ignored signal is given to stop the root after all
+\ The root is reaped, so only a writer still in its exit may hold the FIFO: one
+\ that holds it this long has outlived the root, and SWEEP ends it.
+2000 constant EXITING-MS
 10 constant SETTLE-MS
 2 constant REPORT-N                  \ the suite's pid, then its leaf's
 REPORT-N cells constant REPORT-BYTES
@@ -297,7 +300,8 @@ variable STAT-PATH-U
 \ The two claims that outlive the subject, asked of whichever process ended the
 \ suite: nothing holds the FIFO, and the engines that reported are gone.
 : EXPECT-GONE ( -- )
-   -1 GONE-WITHIN? drop
+   s" signal: no writer outlived the root" T-LABEL
+   EXITING-MS GONE-WITHIN? TTRUE
    REPORTED-GONE ;
 
 \ ---- the gate root ----------------------------------------------------------
