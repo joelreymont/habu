@@ -16,8 +16,8 @@
 \ sparql.regex_operand of them, which the planner computes once and a
 \ trigram index on it serves; under LC_CTYPE C such an index misses rows
 \ for a non-ASCII cased letter, so any other REGEX is the generic call.
-\ LCASE and UCASE are lower and upper COLLATE "pg_unicode_fast", CONCAT `||`,
-\ each NULL where an argument is. An argument holding them is built so only
+\ LCASE and UCASE are sparql.lcase and sparql.ucase, CONCAT `||`, each
+\ NULL where an argument is. An argument holding them is built so only
 \ where its size is within the share of the byte limit, so no text its build
 \ or its generic call makes passes it; else it is the generic call's, which
 \ fails with SQLSTATE 54000 where one does. The size is a column's or
@@ -676,14 +676,6 @@ defer +IS-BOUND ( ^plan ^binding -- )
    plan state e 0 ARGUMENT@ f 0 ARG-FORM q recurse
    plan s" ," SQL+ plan 1 SHARE+ plan s" )" SQL+ ;
 
-\ LCASE or UCASE call e, its argument written by q.
-: CASED-BY+ ( ^plan n ^form [ ^plan n ^form -- ] -- )
-   {: plan e:n f:^ q :} plan TREE {: state :}
-   state e OP-LCASE OP?
-   if plan s" lower(" SQL+ else plan s" upper(" SQL+ then
-   plan state e 0 ARGUMENT@ f 0 ARG-FORM q execute
-   plan s\"  COLLATE \"pg_unicode_fast\")" SQL+ ;
-
 \ Native text e built with no bound.
 : PLAIN+ ( ^plan n ^form -- )
    {: plan e:n f:^ :} plan TREE {: state :}
@@ -696,7 +688,10 @@ defer +IS-BOUND ( ^plan ^binding -- )
          plan state list NODE-A@ f i ARG-FORM recurse
          i 1+ state list NODE-B@
       repeat 2drop plan s" )" SQL+ exit
-   then plan e f [: RECURSE ;] CASED-BY+ ;
+   then
+   state e OP-LCASE OP?
+   if plan s" sparql.lcase(" SQL+ else plan s" sparql.ucase(" SQL+ then
+   plan state e 0 ARGUMENT@ f 0 ARG-FORM recurse plan s" )" SQL+ ;
 
 \ Native text e as SQL text.
 : TEXT+ ( ^plan n ^form -- )
@@ -737,7 +732,10 @@ defer +IS-BOUND ( ^plan ^binding -- )
    then
    state e NODE-OP@ {: op:n :}
    op OP-UCASE OP-LCASE BETWEEN? if
-      f 0 ARG-FORM LEAF? if plan e f [: LEAF+ ;] CASED-BY+ exit then
+      f 0 ARG-FORM {: fa:^ :} fa LEAF? if
+         op OP-LCASE = if plan s" lower(" SQL+ else plan s" upper(" SQL+ then
+         plan state e 0 ARGUMENT@ fa recurse plan s" )" SQL+ exit
+      then
    then
    plan e f TEXT+ ;
 
@@ -995,12 +993,8 @@ defer +IS-BOUND ( ^plan ^binding -- )
    plan state node NODE-A@ f 0 ARG-FORM TERM-OF+ plan s" ," SQL+
    plan state node NODE-B@ f 1 ARG-FORM TERM-OF+ plan s" )" SQL+ ;
 
-: COMPUTED? ( ^plan n ^form -- bool )
-   {: plan e:n fe:^ :}
-   plan TREE e VARIABLE? if false exit then fe FORM-SHAPE @ 0< 0= ;
-
-\ Both ordered operands need COLLATE "C": computed case conversions
-\ carry an explicit "pg_unicode_fast" collation.
+\ Only the left operand takes COLLATE "C": explicit, it decides the
+\ operator's collation over the right's implicit one.
 : NATIVE-PAIR+ ( ^plan n ^form n str bool -- )
    {: plan node:n f:^ c:n op:str ordered:bool :} plan TREE {: state :}
    f PAIR-SHAPE {: y:n :}
@@ -1012,7 +1006,6 @@ defer +IS-BOUND ( ^plan ^binding -- )
    plan s" (" SQL+ plan c y a fa NATIVE+
    text if plan s\"  COLLATE \"C\"" SQL+ then
    plan s"  " SQL+ plan op SQL+ plan s"  " SQL+ plan c y b fb NATIVE+
-   text plan b fb COMPUTED? and if plan s\"  COLLATE \"C\"" SQL+ then
    plan s" )" SQL+ ;
 
 : +TERM-EQUAL ( ^plan n ^form -- bool )

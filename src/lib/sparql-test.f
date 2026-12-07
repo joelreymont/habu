@@ -3007,6 +3007,20 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
 : ORDER-STORE ( str ^ARENA:arena -- ^texts )
    {: sql:str a:^ :} sql a ORDER-SOURCES a SOURCES-STORE ;
 
+\ EDGE-SOURCES and t:75's EDGE-STRINGS, every text column COLLATE
+\ ucs_basic, which is not the database's collation.
+: COLLATED-SOURCES ( ^ARENA:arena -- ^VEC:vector<u8> )
+   {: a:^ :}
+   a TEXT-VEC {: in:^ :}
+   s" [" in VEC:APPEND in +EDGE-SOURCES s" ," in VEC:APPEND
+   EDGE-STRINGS s" 75" s" string" in +EDGE s" ]" in VEC:APPEND
+   a TEXT-VEC {: out:^ :}
+   s" select jsonb_agg(case e->'o'->>'shape' when 'string' then jsonb_set(e,'{from}',to_jsonb('(SELECT s, x COLLATE ucs_basic AS x FROM '||(e->>'from')||' e)')) else e end order by n)::text from jsonb_array_elements($1::jsonb) with ordinality c(e,n)"
+   in $ a UNQUOTE $ out RUN-TEXT TTRUE out ;
+
+: COLLATED-STORE ( str ^ARENA:arena -- ^texts )
+   {: sql:str a:^ :} sql a COLLATED-SOURCES a SOURCES-STORE ;
+
 \ The description the select answers.
 : SELECTED-STORE ( str ^ARENA:arena -- ^texts )
    {: sql:str a:^ :}
@@ -3073,8 +3087,11 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
 : TYPED-IN-ORDER ( str bool str -- )
    [: >r true r> TYPED-ON drop ;] ARENA:WITH ;
 
-\ What native LCASE and UCASE keep: their collation.
+\ What native LCASE and UCASE keep as LIKE's left side: their collation.
 : CASED ( -- str ) s" pg_unicode_fast" ;
+
+\ What native LCASE and UCASE keep elsewhere: the bound on what they build.
+: CASE-BOUND ( -- str ) s" least(3::bigint*" ;
 
 \ What native CONCAT keeps: its start.
 : JOINED ( -- str ) s" (''||" ;
@@ -3266,6 +3283,52 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" SELECT ?s ?x WHERE { ?s t:93 ?x FILTER(1e0 IN (2e0, ?x)) }"
    true IN-CALL TYPED ;
 
+: COLLATED-IN ( str bool str ^ARENA:arena -- )
+   {: q:str generic:bool call:str a:^ :}
+   q generic call TYPED-SQL a COLLATED-STORE UNTYPED-SQL a COLLATED-STORE
+   false a ALIKE-ORDER-ON drop ;
+
+\ As TYPED, on COLLATED-SOURCES.
+: COLLATED ( str bool str -- ) [: COLLATED-IN ;] ARENA:WITH ;
+
+\ Texts that LCASE, UCASE, MIN and MAX compute and text columns of a
+\ collation not the database's meet as derived columns in `=`, a join, a
+\ union's DISTINCT and GROUP BY, IF, COALESCE and HAVING.
+: TYPED-COLLATIONS ( -- )
+   s" ASK { t:2 t:96 ?x . { SELECT (MAX(?q4) AS ?g) { t:1 t:96 ?q4 } } { SELECT (LCASE(?q5) AS ?l) { t:1 t:96 ?q5 } } FILTER(?g = ?l) }"
+   false s" sparql.max( sparql.equal(" COLLATED
+   s" SELECT ?l (MAX(?q) AS ?m) WHERE { ?s t:96 ?q } GROUP BY (LCASE(?q) AS ?l) HAVING(MAX(?q) = ?l)"
+   false s" sparql.max(" COLLATED
+   s" SELECT ?s ?v WHERE { { SELECT (MAX(?q) AS ?v) WHERE { ?r t:98 ?q } } { SELECT ?s (UCASE(?q) AS ?v) WHERE { ?s t:96 ?q } } }"
+   false s" sparql.max(" COLLATED
+   s" SELECT DISTINCT ?v WHERE { { SELECT ?s (MIN(?q) AS ?v) WHERE { ?s t:96 ?q } GROUP BY ?s } UNION { SELECT (LCASE(?q) AS ?v) WHERE { ?s t:96 ?q } } }"
+   false s" sparql.min(" COLLATED
+   s" SELECT ?i (COUNT(*) AS ?c) WHERE { { SELECT (MAX(?q) AS ?v) WHERE { ?s t:96 ?q } } { SELECT (LCASE(?q) AS ?w) WHERE { ?s t:98 ?q } } BIND(IF(STRLEN(?w) = 1, ?w, ?v) AS ?i) } GROUP BY ?i"
+   false s" sparql.max(" COLLATED
+   s" SELECT DISTINCT ?i WHERE { ?r t:98 ?w { SELECT (MIN(?q) AS ?v) WHERE { ?s t:96 ?q } } OPTIONAL { SELECT (UCASE(?q) AS ?u) WHERE { t:1 t:96 ?q } } BIND(COALESCE(?u, ?v) AS ?i) }"
+   false s" sparql.min(" COLLATED
+   s" SELECT ?s ?x WHERE { ?s t:75 ?x { SELECT (LCASE(?q) AS ?l) WHERE { ?r t:96 ?q } } FILTER(?x = ?l) }"
+   false EQUAL-CALL COLLATED
+   s" SELECT ?v (COUNT(*) AS ?c) WHERE { { ?s t:75 ?v } UNION { SELECT (UCASE(?q) AS ?v) WHERE { ?r t:75 ?q } } FILTER(?v != 'B') } GROUP BY ?v"
+   false EQUAL-CALL COLLATED ;
+
+\ An index on a text column of a collation not the database's serves `=`
+\ with LCASE.
+: COLLATED-INDEX-IN ( ^ARENA:arena -- )
+   {: a:^ :}
+   s" begin" a SETTING
+   s" alter table sparql_test.node alter column label type text collate ucs_basic"
+   a SETTING
+   s" create index on sparql_test.node (label)" a SETTING
+   s" set enable_seqscan = off" a SETTING
+   s" COSTS OFF"
+   s\" SELECT ?s ?l WHERE { ?s rdfs:label ?l FILTER(?l = LCASE(\"UNIT\")) }"
+   a NODE-STORE a PLAN-ON {: plan:^ :}
+   plan $ s" Index" STR:CONTAINS? dup TTRUE 0= if plan $ type cr then
+   s" rollback" a SETTING ;
+
+: COLLATED-INDEX ( -- ) [: COLLATED-INDEX-IN ;] ARENA:WITH ;
+
 : CONTAINS-CALL ( -- str ) s" sparql.contains(" ;
 : STARTS-CALL ( -- str ) s" sparql.strstarts(" ;
 : ENDS-CALL ( -- str ) s" sparql.strends(" ;
@@ -3298,9 +3361,9 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" SELECT ?s ?x WHERE { ?s t:96 ?x FILTER(STRSTARTS(UCASE(?x), 'É')) }"
    STARTS-CALL CASED TYPED-KEEPS
    s" SELECT ?s ?x WHERE { ?s t:98 ?x FILTER(STRENDS(CONCAT(?x, '_', LCASE(?x)), 'b_b')) }"
-   ENDS-CALL CASED TYPED-KEEPS
+   ENDS-CALL CASE-BOUND TYPED-KEEPS
    s" SELECT ?x ?y WHERE { t:1 t:96 ?x . t:1 t:98 ?y FILTER(CONTAINS(UCASE(LCASE(?y)), CONCAT(?x, CONCAT()))) }"
-   CONTAINS-CALL CASED TYPED-KEEPS
+   CONTAINS-CALL CASE-BOUND TYPED-KEEPS
    s" SELECT ?s ?x WHERE { ?s t:98 ?x FILTER(REGEX(?x, '^A(.b)?$', 'i')) }"
    false s" sparql.regex(" TYPED
    \ Without flags the pattern's space counts: a flag `x` would drop it.
@@ -3310,7 +3373,7 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" SELECT ?s ?w WHERE { ?s t:97 ?x OPTIONAL { ?s t:96 ?w } FILTER(!CONTAINS(?w, 'b')) }"
    false CONTAINS-CALL TYPED
    s" SELECT ?s ?w WHERE { ?s t:97 ?x OPTIONAL { ?s t:96 ?w } FILTER(!STRSTARTS('b', LCASE(?w))) }"
-   STARTS-CALL CASED TYPED-KEEPS
+   STARTS-CALL CASE-BOUND TYPED-KEEPS
    s" SELECT ?s ?w ?b WHERE { ?s t:97 ?x OPTIONAL { ?s t:96 ?w } BIND(STRENDS(CONCAT('a', ?w), 'z') AS ?b) }"
    ENDS-CALL JOINED TYPED-KEEPS
    \ A language-tagged string and a number stay generic.
@@ -5804,8 +5867,8 @@ TYPED-VARIABLE DRAWS PROP:config
    KEPT-CONSTANTS
    ONLY-COLUMNS NESTED-ONLY SPREAD-USES CARRIED CARRIED-CONSTANTS
    IRI-COMPARES
-   TYPED-FILTERS PROMOTED-FILTERS TYPED-STRINGS TYPED-GROWTHS TYPED-HOLDERS
-   TYPED-INSTANTS
+   TYPED-FILTERS PROMOTED-FILTERS TYPED-STRINGS TYPED-COLLATIONS COLLATED-INDEX
+   TYPED-GROWTHS TYPED-HOLDERS TYPED-INSTANTS
    TYPED-DATES TYPED-TIMES TYPED-BOOLEANS TYPED-SCALARS INTEGER-LEXICALS
    SELECTED-FORMS IRI-COLUMNS
    CHOICE-FORMS ROOTED-CHOICES

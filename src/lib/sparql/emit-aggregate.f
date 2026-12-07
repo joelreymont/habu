@@ -10,7 +10,8 @@
 \ one: COUNT a numeric count in the number root; MIN and MAX without
 \ DISTINCT of a variable bound always to a column of a numeric shape
 \ holding xsd:integer and xsd:decimal, a text shape holding xsd:string or
-\ an instant shape, the column's min or max, text compared COLLATE "C";
+\ an instant shape, the column's min or max, text compared COLLATE "C" and
+\ the result COLLATE "default", which yields to a text column's collation;
 \ SAMPLE without DISTINCT of a variable bound to one shape any_value of
 \ its column; GROUP_CONCAT its text in the string root. SUM and AVG
 \ without DISTINCT of a variable bound always to a numeric column are
@@ -193,7 +194,7 @@ private
    plan TREE call OP-MIN OP? {: least:bool :}
    least if v s" min(" +SQL else v s" max(" +SQL then
    v c +REL
-   plan k STRINGS? if v s\"  COLLATE \"C\"" +SQL then
+   plan k STRINGS? if v s\"  COLLATE \"C\") COLLATE \"default\"" +SQL v exit then
    v s" )" +SQL v ;
 
 : NATIVE-SQL ( ^plan n n ^rel -- ^rel )

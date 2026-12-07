@@ -1424,6 +1424,20 @@ BEGIN
     RETURN sparql.tagged(value,term);
 END $$;
 
+-- LCASE and UCASE of native text, mapped under "pg_unicode_fast", the result
+-- in its argument's collation: inline, `lower(x COLLATE "pg_unicode_fast")`
+-- keeps that explicit collation, which then decides its `=` with a column
+-- of another collation, and the column's index cannot serve it.
+CREATE FUNCTION sparql.lcase(value text) RETURNS text
+LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
+    SELECT lower(value COLLATE "pg_unicode_fast")
+$$;
+
+CREATE FUNCTION sparql.ucase(value text) RETURNS text
+LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
+    SELECT upper(value COLLATE "pg_unicode_fast")
+$$;
+
 -- CONCAT's arguments are terms[places[1]], terms[places[2]] and so on, each
 -- term once however many places name it: SQLSTATE 54000 once its parts' bytes,
 -- each times its places, pass its share of the byte limit, before any is joined.
