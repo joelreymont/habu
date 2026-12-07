@@ -1,5 +1,5 @@
-\ A definition that leaves more values than a diagnostic row holds: its
-\ rejection says how many it left out.
+\ A definition declared to leave nothing that leaves 5000 values: its rejection
+\ says every value.
 s" LONG-ROW-ARMED" type cr
 : MAKE-LONG-ROW ( -- )
    s" LONG-ROW" EFFECT:EMPTY define-word

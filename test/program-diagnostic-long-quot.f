@@ -1,5 +1,5 @@
-\ A definition that leaves a quotation whose own row holds more values than a
-\ diagnostic row holds: its rejection says how many it left out.
+\ A definition declared to leave nothing that leaves a quotation of 5000 values:
+\ its rejection says every value.
 s" LONG-QUOT-ARMED" type cr
 : MAKE-LONG-QUOT ( -- )
    s" LONG-QUOT" EFFECT:EMPTY define-word

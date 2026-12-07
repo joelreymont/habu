@@ -857,6 +857,33 @@ s" a stale cell: the help binds a local, never declares" T-LABEL
 REJECTION:BUFFER$ s" = help: bind the value to a local before the `catch`" STR:CONTAINS? TTRUE
 REJECTION:BUFFER$ s" declare the stack effect" STR:CONTAINS? TFALSE
 REJECTION:BUFFER-OFF
+\ TRB-W holds 1100 values beside a quotation that drops 1100, which the checker
+\ admits: its effect text says every value, declared or inferred.
+16384 constant TRB-CAP
+create TRB-BUF TRB-CAP allot
+variable TRB-U
+: TRB+ ( str -- ) {: s:str :}
+   TRB-U @ s STR:LEN + TRB-CAP > if
+      s" engine-suite: generated definition too long" EXIT-STATUS:FAILURE die
+   then
+   0 begin dup s STR:LEN < while
+      dup s STR:DATA + c@  over TRB-U @ + TRB-BUF + c!  1 +
+   repeat drop
+   TRB-U @ s STR:LEN + TRB-U ! ;
+: TRB-N+ ( str n -- ) {: s:str n:n :}  n 0 ?do s TRB+ loop ;
+: TRB-BODY ( -- )  s" 1 " 1100 TRB-N+  s" [: " TRB+  s" drop " 1100 TRB-N+  s" ;] ;" TRB+ ;
+: TRB$ ( -- str ) TRB-BUF TRB-U @ >str ;
+0 TRB-U !  s" : TRB-W " TRB+  TRB-BODY
+s" 1100 values beside a quotation: the inferred effect is recorded" T-LABEL
+TRB$ ES-RES-REJECT:CAPTURED 0 T=
+REJECTION:BUFFER$ s" W-EFFECT-NOT-RECORDED" STR:CONTAINS? TFALSE
+s" a caller of 1100 values beside a quotation checks" T-LABEL
+s" : TRB-C TRB-W 2drop ;" ES-RES-REJECT:OUTCOME 0 T=
+0 TRB-U !  s" : TRB-WD ( -- " TRB+  s" n " 1100 TRB-N+  s" [ " TRB+  s" n " 1100 TRB-N+
+s" -- ] ) " TRB+  TRB-BODY
+s" 1100 values beside a quotation, declared: loads with no diagnostic" T-LABEL
+TRB$ ES-RES-REJECT:CAPTURED 0 T=
+REJECTION:BUFFER$ STR:LEN 0 T=
 \ RSA27's effect holds 27 fresh identities of one name: the 27th is named by
 \ a decimal past z, `fresh-extent-a-26`, and the effect is recorded.
 defer T-MK27 ( -- span<space-global,f32,fresh-extent-a> )

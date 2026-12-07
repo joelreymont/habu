@@ -31,11 +31,7 @@ variable RORDINAL
 2 constant UNSAID-RETURN     \ a quotation's return clause
 3 constant UNSAID-SCOPE      \ a live scope
 4 constant UNSAID-HIDDEN     \ a lone hidden family cell
-5 constant UNSAID-DEPTH      \ a value past RBUF's end
-6 constant UNSAID-MARK       \ a `?` in the text
-7 constant UNSAID-KIND       \ a row kind with no tag name
-8 constant UNSAID-INTRINSIC  \ an intrinsic with no name
-9 constant UNSAID-CTL        \ control bits the text cannot keep
+5 constant UNSAID-GAP        \ what the effect text has no spelling for
 : UNSAID ( n -- ) RQM @ 0= IF RQM ! ELSE drop THEN ;
 
 \ RTAILS -1 (TAIL-CAPTURE, CYCLE-NOTES, NARROWED-NOTES, CHOSEN-NOTES) letters all
@@ -48,7 +44,7 @@ variable RFACTS   0 RFACTS !   \ set while REND-EFFECT writes facts text
 : RFACTS? ( -- bool ) RFACTS @ 0 <> ;
 
 
-: EMIT-UNSAID ( -- ) UNSAID-MARK UNSAID  63 EMIT1 ;
+: EMIT-UNSAID ( -- ) UNSAID-GAP UNSAID  63 EMIT1 ;
 PERSISTED-PTR-VARIABLE SEEN-P   NULL-PTR SEEN-P !
 variable SEEN-CAP   0 SEEN-CAP !
 \ Only the assigned prefix needs clearing; allocation initializes every cell
@@ -324,25 +320,24 @@ variable HRC  variable HRI  variable HRF  variable HRS
 create RBIND EFFECT-DEPTH-MAX cells allot    \ the name index of each binder in scope
 \ A row renders from RBUF without recursion: a nested quotation's row pushes
 \ above the rows that hold it, so QREND recurses once per level, never per value.
-create RBUF EFFECT-DEPTH-MAX cells allot   variable RBN
+SCRATCH{
+PTR-VARIABLE RBUF-P   variable RBUF-CAP
+}SCRATCH
+variable RBN
 
 \ Facts text says every level a record holds.
 : QDEPTH-CAP ( -- n ) RFACTS? IF EFFECT-DEPTH-MAX ELSE QDEPTH-MAX THEN ;
 
 
-variable RLOST   \ how many bottom values of the row pushed last RBUF could not hold
 variable RBUF-TAIL   \ the tail of the row pushed last
-\ A push past RBUF's end sets RQM: an effect's text that cannot hold every value
-\ is rejected as unsayable, never cut.
 : RBUF+ ( n -- )
-   RBN @ EFFECT-DEPTH-MAX >= IF drop UNSAID-DEPTH UNSAID  RLOST @ 1 + RLOST ! EXIT THEN
-   RBN @ cells RBUF + !  RBN @ 1 + RBN ! ;
+   RBUF-P RBUF-CAP RBN @ 1 + 1 ARENA-ENTRIES-ENSURE
+   RBN @ cells RBUF-P @ + !  RBN @ 1 + RBN ! ;
 
 
 \ Push all of row s's values on RBUF from RBN, its bottom value last.
 : RBUF-ROW ( n -- )
    {: s:n :}
-   0 RLOST !
    s
    BEGIN R-RES dup TAG S-PUSH = WHILE
      dup P>TYPE T-RES HIDDEN-PARAM? IF
@@ -358,12 +353,6 @@ variable RBUF-TAIL   \ the tail of the row pushed last
    dup RBUF-TAIL !
    \ a stale tail prints as its bottom value, `stale<A>`
    dup STALE-ROW? IF RBUF+ ELSE drop THEN ;
-
-\ A diagnostic's row RBUF cut prints "(N more) " first, where its bottom
-\ values go; call it before the values print: a quotation among them resets RLOST.
-: CUT-MARK ( -- )
-   RLOST @ 0=  RFACTS?  or IF EXIT THEN
-   40 EMIT1  RLOST @ RNUM  s"  more) " RSTR ;
 
 
 : QRET? ( n -- bool ) {: q:n :}  q Q>RIN R-RES  q Q>ROUT R-RES  <> ;
@@ -678,8 +667,8 @@ PTR-VARIABLE RQUOT-P   variable RQUOT-CAP
    {: x:n d:n mode:n :}
    mode 0 > IF
       RBN @ {: base:n :}
-      x RBUF-ROW  CUT-MARK
-      RBN @ BEGIN dup base > WHILE 1 - dup cells RBUF + @ d 0 RECURSE 32 EMIT1 REPEAT drop
+      x RBUF-ROW
+      RBN @ BEGIN dup base > WHILE 1 - dup cells RBUF-P @ + @ d 0 RECURSE 32 EMIT1 REPEAT drop
       base RBN !
       EXIT
    THEN
@@ -809,9 +798,8 @@ LOCSHOW-INSTALL
 : DROW-TEXT ( n -- ) {: s :}  s REND-COLLECT  RBUF-TAIL @ {: t:n :}
    s PAIR-STALE? {: pair:bool :}  RTAILS @ {: tails:n :}
    pair  t ISROW  and IF t RROW-INDEX ROW-NAME 32 EMIT1 THEN
-   CUT-MARK
    pair  tails 0=  and IF 1 RTAILS ! THEN
-   RBN @ BEGIN dup 0 > WHILE 1 - dup cells RBUF + @ REND-TYPE 32 EMIT1 REPEAT drop
+   RBN @ BEGIN dup 0 > WHILE 1 - dup cells RBUF-P @ + @ REND-TYPE 32 EMIT1 REPEAT drop
    tails RTAILS ! ;
 : DROW ( n -- ) {: s :}
    OWN-LINE? IF [: s DROW-TEXT ;] LINE EXIT THEN
@@ -827,7 +815,7 @@ LOCSHOW-INSTALL
    dout 0 RPOS-INDEX {: lo:n :}
    lo 0 >= IF 32 EMIT1 lo ROW-NAME THEN
    dout REND-COLLECT
-   RBN @ BEGIN dup 0 > WHILE 1 - 32 EMIT1 dup cells RBUF + @ REND-TYPE REPEAT drop
+   RBN @ BEGIN dup 0 > WHILE 1 - 32 EMIT1 dup cells RBUF-P @ + @ REND-TYPE REPEAT drop
    hasr IF  s"  | " EMIT-STR  rout 1 RROW-NAME  rout DROW  THEN ;
 
 
@@ -889,7 +877,7 @@ LOCSHOW-INSTALL
    idx 2 * cells RROW-P @ + @ TVK@ {: kind:n :}
    kind 0 = IF EXIT THEN
    kind KIND>TAG$ {: s:str :}
-   s STR:LEN 0 = IF UNSAID-KIND UNSAID EXIT THEN
+   s STR:LEN 0 = IF UNSAID-GAP UNSAID EXIT THEN
    s idx 2 * 1 + cells RROW-P @ + @ FACT-TAG ;
 
 \ The first quotation whose block part is quotation q's, q when none before it is.
@@ -977,7 +965,7 @@ LOCSHOW-INSTALL
    ctl CTL>INTRINSIC {: id:n :}
    id 0 = IF EXIT THEN
    id INTRINSIC-NAME$ {: s:str :}
-   s STR:LEN 0 = IF UNSAID-INTRINSIC UNSAID EXIT THEN
+   s STR:LEN 0 = IF UNSAID-GAP UNSAID EXIT THEN
    s" intrinsic " EMIT-STR  s EMIT-STR  32 EMIT1 ;
 
 
@@ -986,8 +974,8 @@ LOCSHOW-INSTALL
 : REND-CTL ( n -- str )
    {: ctl:n :}
    1 DEST !
-   ctl XFER-FLAGS  ctl XFER-DMASK  ctl XFER-RMASK  XFER-PACK  ctl <> IF UNSAID-CTL UNSAID THEN
-   ctl CTL-THROW and 0=  ctl XFER-DMASK ctl XFER-RMASK or 0 <>  and IF UNSAID-CTL UNSAID THEN
+   ctl XFER-FLAGS  ctl XFER-DMASK  ctl XFER-RMASK  XFER-PACK  ctl <> IF UNSAID-GAP UNSAID THEN
+   ctl CTL-THROW and 0=  ctl XFER-DMASK ctl XFER-RMASK or 0 <>  and IF UNSAID-GAP UNSAID THEN
    ctl 0 CTL-FLAG-TAG
    ctl CTL-THROWS-TAG
    64 2 ?do

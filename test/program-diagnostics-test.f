@@ -429,9 +429,9 @@ create NEED-PATH PATH-CAP allot
    HB-TARGET-LINUX? if MAP-LIMITED then
    FSIZE-FORK
    s" test/program-diagnostic-long-row.f" 70 s" LONG-ROW-ARMED"
-      s" error[E-MISMATCH]: LONG-ROW ends with (2952 more) n n" NEGATIVE
+      s" error[E-MISMATCH]: LONG-ROW ends with n n" NEGATIVE
    s" test/program-diagnostic-long-quot.f" 70 s" LONG-QUOT-ARMED"
-      s" error[E-MISMATCH]: LONG-QUOT ends with [ -- (2953 more) n n" NEGATIVE
+      s" error[E-MISMATCH]: LONG-QUOT ends with [ -- n n" NEGATIVE
    s" test/program-diagnostic-me.f" s" program-diagnostic-me.f:9:30" DIAGNOSTIC
    s" error[E-MISMATCH]" s" test/program-diagnostic-me.f" GE-EXPECT-ERR-HAS
    s" = evaluated: : MEA1 ( n -- n ) drop ;" s" test/program-diagnostic-me.f" GE-EXPECT-ERR-HAS
