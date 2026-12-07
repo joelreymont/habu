@@ -57,8 +57,8 @@ rules. Build and test procedures live in [bootstrap.md](bootstrap.md) and
   resolves to the local in its scope; never encode collision workarounds into
   local names. A reference binds a local only in its DECLARED spelling, byte for
   byte, while word lookup stays case-insensitive: `{: text :}` reads `text` as
-  the local and `TEXT` as the word, and the local hides the word `TEXT` from the
-  definition it is declared in (`address` hides `ADDRESS`). `{: i:n :} 0 3 0 ?do
+  the local and `TEXT` as the word, so the local hides the word only in its own
+  spelling (`address` is the local, `ADDRESS` the word). `{: i:n :} 0 3 0 ?do
   i + loop` answers three turns of the LOCAL; without the declaration, the loop
   index. A local binds from its group's closer to the end of its scope; names
   differing only in case are two locals; repeated declarations of one spelling
