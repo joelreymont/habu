@@ -74,6 +74,8 @@ package HTTP
 : HTTP-TEST:PART-DEADLINES ( n -- )
    0 SELF-CONN CONN-REQUEST-DEADLINE !
    BODY-TIMEOUT-MS ! ;
+\ Every wait for a request that begins from now on is bounded by n ms.
+: HTTP-TEST:IDLE! ( n -- ) IDLE-MS ! ;
 \ The rest read the newest live record, which the listener gives back once its
 \ connection's task ends: the caller keeps that task from ending.
 : HTTP-TEST:BODY-TAKEN ( -- n )
@@ -94,7 +96,7 @@ package HTTP-TEST
 private
 
 $7F000001 constant LOOPBACK
-$1F4 constant IDLE-MS             \ short, so a keep-alive case ends the test
+$1F4 constant IDLE-MS             \ short: IDLE-CASE waits it out
 \ The largest body timeout, as a head, body or idle deadline: past every stop's
 \ bound, so a read it would end is ended by the stop or killed, never by it.
 $7FFFFFFF constant FAR-MS
@@ -108,8 +110,7 @@ $41 constant FILL-BYTE
 $80 constant ETAG-CAP
 $200001 constant LARGE-CAP        \ odd, and past 1 MiB
 $100000 constant LARGE-CHUNK
-$1388 constant LARGE-IDLE-MS
-2500 constant PART-IDLE-MS         \ not whole seconds: a kept answer states 2
+3600500 constant PART-IDLE-MS      \ not whole seconds: a kept answer states 3600
 $2000 constant SCRIPT-CAP
 10 constant LF
 $2F constant SLASH
@@ -704,27 +705,35 @@ $12C constant SHORT-GRACE-MS      \ the grace of a case that waits it out
    [: JSON-ERROR ;] HTTP:ON-ERROR ;
 
 
-variable LATE-BODY-AT              \ mono-ns as LATE-BODY starts
+variable LATE-BODY-BEGUN
 variable LATE-BODY-SENT
 variable BODY-UNTAKEN              \ nonzero: LATE-BODY's read took no late budget
 
 
-\ Reads its body only once the peer has sent it and the request's deadline,
-\ which started before the handler did, has passed; then answers the body.
+\ Reads its body once the peer has sent it, under a request deadline already
+\ passed and no body timeout; then answers the body.
 : LATE-BODY ( HTTP:request HTTP:response -- )
    {: asked:HTTP:request answer:HTTP:response :}
-   mono-ns LATE-BODY-AT !
+   1 LATE-BODY-BEGUN !
    [: LATE-BODY-SENT @ 0<> ;] TEST-WAIT:POLL
-   [: LATE-BODY-AT @ IDLE-MS TIME:NS-PER-MS * + mono-ns <= ;] TEST-WAIT:POLL
+   0 HTTP-TEST:PART-DEADLINES
    asked HTTP:BODY$ {: bytes:str :}
    HTTP-TEST:OWN-LATE-UNTAKEN? bool>n BODY-UNTAKEN !
    answer bytes HTTP:BODY!
    answer 200 HTTP:STATUS! ;
 
 
+\ PING on a connection whose wait for the next request is IDLE-MS: the head of
+\ this one was read under the bound the server started with.
+: SHORT-IDLE ( HTTP:request HTTP:response -- )
+   IDLE-MS HTTP-TEST:IDLE!
+   PING ;
+
+
 : INSTALL-ROUTES ( -- )
    HTTP:ROUTES-RESET
    s" GET" s" /api/ping" [: PING ;] HTTP:ROUTE
+   s" GET" s" /api/short-idle" [: SHORT-IDLE ;] HTTP:ROUTE
    s" GET" s" /api/twice" [: TWICE ;] HTTP:ROUTE
    s" GET" s" /api/unauthorized" [: UNAUTHORIZED ;] HTTP:ROUTE
    s" GET" s" /api/unregistered" [: UNREGISTERED ;] HTTP:ROUTE
@@ -912,8 +921,8 @@ variable BODY-UNTAKEN              \ nonzero: LATE-BODY's read took no late budg
    more ;
 
 
-\ Reads until the server closes the connection, which the idle deadline
-\ guarantees even when the server would have kept it alive.
+\ Reads until the server closes the connection: the caller's last request is
+\ one it does not keep the connection after.
 : RAW-DRAIN ( TCP4:connection -- ) {: conn:TCP4:connection :}
    RES @ 0 VEC:RESIZE
    begin
@@ -1253,7 +1262,7 @@ $32 constant SPLIT-MS             \ long enough for the server to read the first
    s" Content-Type: application/json" W
    s" Request-Id: <id>" W
    s" Connection: keep-alive" W
-   s" Keep-Alive: timeout=0" W
+   s" Keep-Alive: timeout=2147483" W
    s" Content-Length: <body>" W
    s" " W
    s" HTTP/1.1 200 OK" W
@@ -2364,7 +2373,7 @@ variable V6-TARGET
 \ at once, its deadline far off; a fresh server serves after STOP.
 : LARGE-INTERRUPTED-CASES ( -- )
    1000 HTTP:BODY-TIMEOUT!
-   LOOPBACK 0 IDLE-MS SERVE-ON
+   LOOPBACK 0 FAR-MS SERVE-ON
    RAW-OPEN {: late:TCP4:connection :}
    late LARGE-HALF
    late CLOSED-WITHIN? TTRUE
@@ -2373,7 +2382,7 @@ variable V6-TARGET
    HTTP:STOP
    HTTP:KILLED-TASKS 0 T=
    FAR-MS HTTP:BODY-TIMEOUT!
-   LOOPBACK 0 IDLE-MS SERVE-ON
+   LOOPBACK 0 FAR-MS SERVE-ON
    RAW-OPEN {: held:TCP4:connection :}
    held LARGE-HALF
    [: HTTP-TEST:BODY-TAKEN 0 > ;] TEST-WAIT:POLL
@@ -2386,7 +2395,7 @@ variable V6-TARGET
    STALLED-HEAD-STOP
    HTTP:BODY-CAP LARGE-CAP T=
    HTTP:BODY-TIMEOUT FAR-MS T=
-   LOOPBACK 0 IDLE-MS SERVE-ON
+   LOOPBACK 0 FAR-MS SERVE-ON
    s" GET" s" /api/ping" FETCH 200 T=
    HTTP:STOP
    HTTP:KILLED-TASKS 0 T=
@@ -2418,7 +2427,7 @@ variable V6-TARGET
    HTTP:BODY-CAP LARGE-CAP T=
    LARGE-CAP MEM:BYTES-ALLOC-LEN MEM:ALLOC-SPAN 0 LARGE-SPAN !
    32 0 LARGE-SPAN @ SPAN:FILL
-   LOOPBACK 0 LARGE-IDLE-MS SERVE-ON
+   LOOPBACK 0 FAR-MS SERVE-ON
    [: LARGE-CAP HTTP:BODY-CAP! ;] HTTP:E-STATE TTHROWSQ
    LARGE-CONTENT-CASE
    LARGE-CHUNK-CASE
@@ -2433,7 +2442,7 @@ variable V6-TARGET
    0 LARGE-SPAN @ MEM:FREE-SPAN
    HTTP:BODY-CAP LARGE-CAP T=
    0 HTTP:BODY-CAP!
-   LOOPBACK 0 IDLE-MS SERVE-ON
+   LOOPBACK 0 FAR-MS SERVE-ON
    s"  " s" /api/echo" POST-JSON 413 T=
    s" " s" /api/echo" POST-JSON 200 T=
    RES$ S\" {\qbytes\q:0}" T$=
@@ -2458,13 +2467,13 @@ variable V6-TARGET
    HTTP:HEAD-CAP $1C00 T=
    [: 0 HTTP:HEAD-CAP! ;] HTTP:E-CAPACITY TTHROWSQ
    [: MEM-MAX-N 4 / 1+ HTTP:HEAD-CAP! ;] HTTP:E-CAPACITY TTHROWSQ
-   LOOPBACK 0 IDLE-MS SERVE-ON
+   LOOPBACK 0 FAR-MS SERVE-ON
    [: $10000 HTTP:HEAD-CAP! ;] HTTP:E-STATE TTHROWSQ
    LONG-TARGET-ASK
    s" HTTP/1.1 431" BEGINS? TTRUE
    HTTP:STOP
    $10000 HTTP:HEAD-CAP!
-   LOOPBACK 0 IDLE-MS SERVE-ON
+   LOOPBACK 0 FAR-MS SERVE-ON
    LONG-TARGET-ASK
    s" HTTP/1.1 200 OK" BEGINS? TTRUE
    RES$ FILL-BYTE STR:COUNT-CHAR
@@ -2524,7 +2533,7 @@ variable V6-TARGET
 
 : LONG-RUN-CASE ( -- )
    $100000 HTTP:HEAD-CAP!
-   LOOPBACK 0 LARGE-IDLE-MS SERVE-ON
+   LOOPBACK 0 FAR-MS SERVE-ON
    s" a header value of blanks is trimmed at any length" T-LABEL
    [: BLANK-HEADER-ASK ;] LONG-EXCHANGE
    s" HTTP/1.1 200 OK" BEGINS? TTRUE
@@ -2550,7 +2559,7 @@ variable V6-TARGET
    s" a size line's limit is its request's, wherever that begins" T-LABEL
    HTTP:HEAD-CAP HTTP:STREAM-CAP + CHUNKED-HEAD$ STR:LEN -
    s\" 5\r\n" STR:LEN - {: most:n :}
-   LOOPBACK 0 IDLE-MS SERVE-ON
+   LOOPBACK 0 FAR-MS SERVE-ON
    [: most swap ZEROS-ASK ;] LONG-EXCHANGE
    ECHOED-5
    [: most 1+ swap ZEROS-ASK ;] LONG-EXCHANGE
@@ -2590,7 +2599,7 @@ variable V6-TARGET
 : PIPELINE-CASE ( -- )
    s" pipelined requests are answered in order across the buffer's end" T-LABEL
    $110 HTTP:HEAD-CAP!
-   LOOPBACK 0 IDLE-MS SERVE-ON
+   LOOPBACK 0 FAR-MS SERVE-ON
    [: PIPELINE-ASK ;] LONG-EXCHANGE
    RESPONSES PIPELINED 2 * 1+ T=
    0
@@ -2649,7 +2658,7 @@ variable V6-TARGET
    s\" GET /api/ping HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n" REQ+
    REQ$ RAW-EXCHANGE
    RESPONSES 2 T=
-   S\" Connection: keep-alive\r\nKeep-Alive: timeout=2\r\n" HAS? TTRUE
+   S\" Connection: keep-alive\r\nKeep-Alive: timeout=3600\r\n" HAS? TTRUE
    HTTP:STOP
    HTTP:KILLED-TASKS 0 T= ;
 
@@ -2659,7 +2668,7 @@ variable V6-TARGET
 : ROUTE-CAP-CASES ( -- )
    [: REJECTED-ROUTE-CAP ;] HTTP:E-CAPACITY TTHROWSQ
    4 HTTP:BODY-CAP!
-   LOOPBACK 0 IDLE-MS SERVE-ON
+   LOOPBACK 0 FAR-MS SERVE-ON
    CAP-DEFAULT-CASE
    CAP-EXPLICIT-CASE
    CAP-FRAMING-CASE
@@ -2804,7 +2813,7 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
 : READ-FAULT-CASE ( -- )
    1 HTTP:TEST-READ-FAULT !
    [: HTTP:TEST-READ-FAULT-START ;] HTTP:ON-WORKER-START
-   LOOPBACK 0 IDLE-MS SERVE-ON
+   LOOPBACK 0 FAR-MS SERVE-ON
    s\" GET /api/ping HTTP/1.1\r\nHost: x\r\n\r\n" RAW-ONE
    s" HTTP/1.1 500" BEGINS? TTRUE
    s" Connection: close" HAS? TTRUE
@@ -2826,31 +2835,33 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
    s" keep-alive" TRANSCRIBE ;
 
 
-\ A connection the peer keeps open and says nothing more on is closed by the
-\ server's own idle deadline, IDLE-MS past its answer, without the peer asking
-\ for it.
+\ A connection kept open by a peer that says nothing more is closed by the
+\ server's own idle deadline, IDLE-MS past its answer at the soonest.
 : IDLE-CASE ( -- )
+   LOOPBACK 0 FAR-MS SERVE-ON
    RAW-OPEN {: quiet:TCP4:connection :}
    mono-ns {: began:n :}
    REQ-RESET
-   s\" GET /api/ping HTTP/1.1\r\nHost: x\r\n\r\n" REQ+
+   s\" GET /api/short-idle HTTP/1.1\r\nHost: x\r\n\r\n" REQ+
    quiet REQ$ RAW-SEND
    quiet S\" {\qservice\q:\qhttp-test\q}" RAW-COLLECT TTRUE
    s" a kept connection idle past IDLE-MS is closed" T-LABEL
    quiet CLOSED-WITHIN? TTRUE
    mono-ns began - IDLE-MS TIME:NS-PER-MS * >= TTRUE
-   quiet TCP4:CLOSE DROP-TCP-STATUS ;
+   quiet TCP4:CLOSE DROP-TCP-STATUS
+   HTTP:STOP
+   HTTP:KILLED-TASKS 0 T= ;
 
 
 \ The body is sent only once its handler has started, so the head read cannot
-\ take it; with no body timeout the body reads against the head's deadline.
+\ take it.
 : LATE-BODY-CASE ( -- )
-   0 LATE-BODY-AT !
+   0 LATE-BODY-BEGUN !
    0 LATE-BODY-SENT !
    -1 BODY-UNTAKEN !
    RAW-OPEN {: late:TCP4:connection :}
    late s\" POST /api/late-body HTTP/1.1\r\nHost: x\r\nContent-Length: 9\r\nConnection: close\r\n\r\n" RAW-SEND
-   [: LATE-BODY-AT @ 0<> ;] TEST-WAIT:POLL
+   [: LATE-BODY-BEGUN @ 0<> ;] TEST-WAIT:POLL
    late s" late body" RAW-SEND
    1 LATE-BODY-SENT !
    late RAW-DRAIN
@@ -2976,7 +2987,7 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
 : POLICY-CASES ( -- )
    INSTALL-POLICY
    ROOT$ HTTP:STATIC-ROOT
-   LOOPBACK 0 IDLE-MS SERVE-ON
+   LOOPBACK 0 FAR-MS SERVE-ON
    s" GET" s" /api/nothing" FETCH 404 T=
    RES$ S\" {\qcode\q:\qnot_found\q,\qmessage\q:\qno route answers this path\q,\qrequest_id\q:\qr0-1\q}" T$=
    s" GET" s" /items/42" FETCH 200 T=
@@ -3042,9 +3053,6 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
 
 
 200 constant KEPT-COUNT            \ connections kept open at once
-\ Far past the time the case's 400 round trips take under load, 5.4 s at a load
-\ of 93 on 20 cores, so no kept connection reaches its idle close.
-60000 constant KEPT-IDLE-MS
 KEPT-COUNT TYPED-BUFFER KEPT-CONN TCP4:connection
 
 
@@ -3057,7 +3065,7 @@ KEPT-COUNT TYPED-BUFFER KEPT-CONN TCP4:connection
 \ Its own server: each kept connection waits on its own task, under an idle
 \ bound far past the case's, and every one of them answers again.
 : MANY-KEPT-CASE ( -- )
-   LOOPBACK 0 KEPT-IDLE-MS SERVE-ON
+   LOOPBACK 0 FAR-MS SERVE-ON
    KEPT-COUNT 0 ?do i KEEP-ONE loop
    s" every kept connection stays open" T-LABEL
    s" Connection: keep-alive" HAS? TTRUE
@@ -3161,7 +3169,7 @@ TASK:MIN-STACK TASK:TASK SENDER-TASK
 \ A peer that reads its answer to the end of the stream and then keeps sending
 \ is read until the linger deadline and no longer.
 : SENDING-PEER-CASE ( -- )
-   LOOPBACK 0 IDLE-MS SERVE-ON
+   LOOPBACK 0 FAR-MS SERVE-ON
    RAW-OPEN {: conn:TCP4:connection :}
    conn 0 SENDER-CONN !
    REQ-RESET
@@ -3225,11 +3233,11 @@ TASK:MIN-STACK TASK:TASK FLOOD-TASK
 
 
 : START-ANY-PORT ( -- )
-   LOOPBACK 0 IDLE-MS SERVE-ON ;
+   LOOPBACK 0 FAR-MS SERVE-ON ;
 
 
 : START-SAME-PORT ( -- )
-   LOOPBACK FAILED-PORT @ IDLE-MS SERVE-ON ;
+   LOOPBACK FAILED-PORT @ FAR-MS SERVE-ON ;
 
 
 \ Setup can fail after the waker opens. The failed start must release it and
@@ -3309,7 +3317,7 @@ GATED-COUNT 2 / constant STOP-GATED  \ of a stop's live connections, those in a 
 : GATED-START ( -- n )
    0 PARKED !
    0 GATE TASK:SEMAPHORE-INIT
-   LOOPBACK 0 LARGE-IDLE-MS SERVE-ON
+   LOOPBACK 0 FAR-MS SERVE-ON
    HTTP-TEST:TAKEN ;
 
 
@@ -3385,7 +3393,7 @@ HB-TARGET-LINUX? 0= [if]
 
 
 : ERROR-HOOK-SERVER ( -- )
-   LOOPBACK 0 IDLE-MS SERVE-ON
+   LOOPBACK 0 FAR-MS SERVE-ON
    s\" GET\r\nHost: x\r\n\r\n"
    s" error_hook: the error hook did not finish this answer (request r0-1)" RAW-ASK TTRUE
    s" HTTP/1.1 400 Bad Request" BEGINS? TTRUE
@@ -3467,7 +3475,8 @@ $20 constant ID-CAP               \ room for one request id
 
 
 : LOGGED-SERVER ( -- )
-   LOOPBACK 0 IDLE-MS SERVE-ON
+   SLOW-MS HTTP:BODY-TIMEOUT!
+   LOOPBACK 0 FAR-MS SERVE-ON
    s\" GET /api/items/p-secret?token=q-secret HTTP/1.1\r\nHost: x\r\nX-Secret: h-secret\r\nConnection: close\r\n\r\n" RAW-ONE
    s" an answer carries its request's id" T-LABEL
    RES$ S\" \r\nRequest-Id: r0-1\r\n" STR:CONTAINS? TTRUE
@@ -3479,9 +3488,10 @@ $20 constant ID-CAP               \ room for one request id
    s\" POST /api/body-probe HTTP/1.1\r\nHost: x\r\nContent-Length: 2\r\n\r\nok" RAW-ONE
    s\" HEAD /api/nothing HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n" RAW-ONE
    s\" POST /api/uploads HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n4\r\nabcd\r\n5\r\n" RAW-ONE
-   \ Its body stalls past the deadline, which is answered with nothing.
+   \ Its body stalls past the body timeout, which is answered with nothing.
    s\" POST /api/uploads HTTP/1.1\r\nHost: x\r\nContent-Length: 6\r\n\r\nabc" RAW-ONE
-   HTTP:STOP ;
+   HTTP:STOP
+   0 HTTP:BODY-TIMEOUT! ;
 
 
 : UNLOGGED-CASE ( -- )
@@ -3540,7 +3550,7 @@ variable REJECTED-CODE
 
 
 : START-REJECTED ( -- )
-   [: REJECTED-ADDRESS @ REJECTED-PORT @ IDLE-MS SERVE-ON ;]
+   [: REJECTED-ADDRESS @ REJECTED-PORT @ FAR-MS SERVE-ON ;]
    catch REJECTED-CODE ! ;
 
 
@@ -3590,7 +3600,7 @@ variable REJECTED-CODE
 \ On Linux a listening socket shut down fails its next accept with EINVAL, which
 \ ends the listener's accepting: it reaps until STOP.
 : BROKEN-LISTENER ( -- )
-   LOOPBACK 0 IDLE-MS SERVE-ON
+   LOOPBACK 0 FAR-MS SERVE-ON
    HTTP-TEST:LISTEN-FD FD>N OS-SOCKET:SHUT-RDWR OS-SOCKET:SHUTDOWN 0 T=
    [: HTTP-TEST:ACCEPTING? 0= ;] TEST-WAIT:POLL
    HTTP:STOP
@@ -3687,7 +3697,7 @@ BIG-DIRS 2 * LONG-NAMES + 1+ constant BIG-FILES
    TREE$ HTTP:STATIC-ROOT
    s" every file of a tree past the former bounds" T-LABEL
    HTTP:STATIC-COUNT BIG-FILES T=
-   LOOPBACK 0 IDLE-MS SERVE-ON
+   LOOPBACK 0 FAR-MS SERVE-ON
    s" GET" s" /d0/f0.txt" FETCH 200 T=
    RES$ s" d0/f0.txt" T$=
    s" a file in the last directory" T-LABEL
@@ -3766,7 +3776,7 @@ BIG-DIRS 2 * LONG-NAMES + 1+ constant BIG-FILES
    PATH-BUF len >str HTTP:STATIC-ROOT
    s" every file reached through a link that is no cycle" T-LABEL
    HTTP:STATIC-COUNT 5 T=
-   LOOPBACK 0 IDLE-MS SERVE-ON
+   LOOPBACK 0 FAR-MS SERVE-ON
    s" a symlinked directory is served under its link's path" T-LABEL
    s" GET" s" /linked/page.txt" FETCH 200 T=
    RES$ s" page" T$=
@@ -3982,7 +3992,7 @@ LATER-WANT-CAP SPAN-BUFFER: LATER-WANT-BUF
 
 
 : LOGGED-REPLY ( -- )
-   LOOPBACK 0 IDLE-MS SERVE-ON
+   LOOPBACK 0 FAR-MS SERVE-ON
    200 REPLY-ASK {: conn:TCP4:connection :}
    1 LATER-GO !
    conn LATER-OK$ RAW-COLLECT TTRUE
@@ -4171,7 +4181,7 @@ $3E8 constant SHUT-WAIT-MS        \ far past a loopback close made before the wa
 \ Once the limit is lifted the listener accepts again and the next peer is
 \ answered.
 : STARVED-LISTENER ( -- )
-   LOOPBACK 0 IDLE-MS SERVE-ON
+   LOOPBACK 0 FAR-MS SERVE-ON
    [: OS-LIMIT:ADDRESS-SPACE OS-LIMIT:GET drop SAVED-AS ! ;] catch 0 T=
    [: LIMITED-PEER ;] [: SAVED-AS @ AS-LIMIT! ;] finally
    s" GET" s" /api/ping" FETCH 200 T=
@@ -4206,7 +4216,7 @@ HB-TARGET-LINUX? 0= [if]
    0 SCRIPT-U !
    ROOT$ HTTP:STATIC-ROOT
    HTTP:STATIC-COUNT 2 T=
-   LOOPBACK 0 IDLE-MS SERVE-ON
+   LOOPBACK 0 FAR-MS SERVE-ON
    HTTP:PORT 0 > TTRUE
    JSON-CASES
    REJECTION-CASES
@@ -4234,7 +4244,6 @@ HB-TARGET-LINUX? 0= [if]
    KEEP-ALIVE-CASE
    CLOSE-CASE
    HEAD-CASE
-   IDLE-CASE
    LATE-BODY-CASE
    WRITER-RECOVERY-CASE
    SPLIT-HEAD-CASE
@@ -4253,6 +4262,7 @@ HB-TARGET-LINUX? 0= [if]
    HTTP:STOP
    HTTP:KILLED-TASKS 0 T=
    HTTP:RUNNING? TFALSE
+   IDLE-CASE
    LARGE-BODY-CASES
    HEAD-CAP-CASE
    LONG-RUN-CASE
