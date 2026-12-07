@@ -261,6 +261,10 @@ TYPED-VARIABLE CALL-RECS ^VEC:vector<u8>
 TYPED-VARIABLE CALLS ^VEC:vector<u8> \ the object's CALLS (CALLS-LAY)
 TYPED-VARIABLE OBJECT ^VEC:vector<u8> \ the object WRITE-OBJECT lays or READ-OBJECT reads
 TYPED-VARIABLE PRIOR ^VEC:vector<u8> \ the compiling file's object as the last build left it
+\ What the build's one open of the object at READ-PATH found: found holds it in OBJECT with memory keys, missing none.
+ENUM last-read unread found missing ;ENUM
+TYPED-VARIABLE LAST-READ last-read
+TYPED-VARIABLE READ-PATH ^VEC:vector<u8> \ the object path READ-OBJECT read, empty for none
 TYPED-VARIABLE OBJ-GROUP ^VEC:vector<u8> \ the objects the build stages, published when it ends
 variable OBJ-OWNER \ the data base of the thread that runs the build
 TYPED-VARIABLE CODE-COPY ^VEC:vector<u8> \ an emission's bytes as the link fills and places them
@@ -556,7 +560,7 @@ variable RUN-AT                      \ the offset in SPELLS of the running run's
    FILES-BUILT-RELEASE
    ALIASES-RELEASE
    BUILT-PATHS-RELEASE  LOAD-PATHS BYTES-DELETE  KEY-PATHS BYTES-DELETE  OBJ-PATHS BYTES-DELETE  OBJ-NAME BYTES-DELETE  CODE-COPY BYTES-DELETE  OLD-RECS BYTES-DELETE  OLD-SPACE-RELEASE  DIFF-RECS-RELEASE
-   LATE BYTES-DELETE  PRIOR BYTES-DELETE  OBJECT BYTES-DELETE  REQ-PATH BYTES-DELETE  INPUTS BYTES-DELETE
+   LATE BYTES-DELETE  PRIOR BYTES-DELETE  READ-PATH BYTES-DELETE  OBJECT BYTES-DELETE  REQ-PATH BYTES-DELETE  INPUTS BYTES-DELETE
    ENTRY-ROOT BYTES-DELETE  EXIT-ROOT BYTES-DELETE  PART-READS BYTES-DELETE  PART-TEXTS BYTES-DELETE
    CALL-RECS BYTES-DELETE  CALLS BYTES-DELETE  CALLED-BY-RELEASE  ACT-IDS-RELEASE
    PENDING-PATHS BYTES-DELETE  REACHED BYTES-DELETE  RAN-RECS BYTES-DELETE  BUFFER-RECS BYTES-DELETE
@@ -594,6 +598,7 @@ variable RUN-AT                      \ the offset in SPELLS of the running run's
    CALLS BYTES-NEW
    OBJECT BYTES-NEW
    PRIOR BYTES-NEW
+   READ-PATH BYTES-NEW
    CODE-COPY BYTES-NEW
    LATE BYTES-NEW
    LOAD-PATHS BYTES-NEW
@@ -617,8 +622,8 @@ variable RUN-AT                      \ the offset in SPELLS of the running run's
 
 : BYTES$ ( ^VEC:vector<u8> -- str ) VEC:BYTES ;
 
-\ OBJECT's bytes, which every field read of OBJECT reads: READ-OBJECT and WRITE-OBJECT, the
-\ only words that move them, take them again (OBJ-TAKE) before they return, as RD-OPEN does.
+\ OBJECT's bytes, which every field read of OBJECT reads: READ-OBJECT, WRITE-OBJECT and PRIOR-READ,
+\ the only words that move them, take them again (OBJ-TAKE) before they return, as RD-OPEN does.
 PTR-VARIABLE OBJ-BASE
 
 \ Answers OBJECT's length.
@@ -3772,19 +3777,40 @@ EXPORT CHECK:HELD-UNDEFINE
    loop ;
 
 \ FILE-KEY's object, whole, into OBJECT (READ-SEALED), its keys memory keys (KEYS-IN); false when
-\ READ-SEALED found none, so the file compiles and its write replaces the object.
+\ READ-SEALED found none, so the file compiles and its write replaces the object. LAST-READ is found or missing.
 : READ-OBJECT ( -- bool )
-   OBJECT$ OBJECT @ READ-SEALED  OBJ-TAKE drop  0= if false exit then
-   OBJECT @ KEYS-IN  true ;
+   construct last-read unread LAST-READ !
+   READ-PATH @ 0 VEC:RESIZE  OBJECT$ READ-PATH @ VEC:APPEND
+   READ-PATH @ BYTES$ OBJECT @ READ-SEALED  OBJ-TAKE drop  0= if
+      construct last-read missing LAST-READ !  false exit
+   then
+   OBJECT @ KEYS-IN  construct last-read found LAST-READ !  true ;
 
 
 \ ---- the last build's object ----------------------------------------------------
 \ PRIOR holds the part's object as the last build left it: a piece equal to its old one keeps its time (COMPILED-TIME).
 
-\ FILE-KEY's object into PRIOR with memory keys (KEYS-IN); true when READ-SEALED found it and its key is FILE-KEY.
+\ LAST-READ at the path: its own state when READ-OBJECT read the path last, else unread.
+: READ-STATE ( str -- last-read )
+   READ-PATH @ BYTES$ STR:= if LAST-READ @ else construct last-read unread then ;
+
+\ PRIOR as the path's object with memory keys: found moves OBJECT's (WRITE-OBJECT lays OBJECT afresh), unread
+\ reads it (READ-SEALED, KEYS-IN), missing has none; false for none.
+: PRIOR-TAKE ( str -- bool )
+   {: path:str :}
+   path READ-STATE  construct last-read unread LAST-READ !
+   MATCH last-read
+      found OF  OBJECT @ PRIOR @ OBJECT ! PRIOR !  OBJ-TAKE drop  true ENDOF
+      missing OF false ENDOF
+      unread OF
+         path PRIOR @ READ-SEALED dup if PRIOR @ KEYS-IN then
+      ENDOF
+   ;MATCH ;
+
+\ FILE-KEY's object into PRIOR (PRIOR-TAKE); true when there is one and its key is FILE-KEY. LAST-READ is unread.
+\ A part PART-FRESH? did not read is unread: one LOAD compiles off TOP-SCOPE? or unstamped, one NEST compiles on.
 : PRIOR-READ ( -- bool )
-   OBJECT$ PRIOR @ READ-SEALED 0= if false exit then
-   PRIOR @ KEYS-IN
+   OBJECT$ PRIOR-TAKE 0= if false exit then
    PRIOR @ BYTES$ STR:DATA KEY-AT + KEY-BYTES >str  FILE-KEY KEY-BYTES >str  STR:= ;
 
 
@@ -4049,6 +4075,7 @@ variable PRIOR-STORES-SIZE
 
 
 \ The part's time, its piece starting at the offset in PIECES (KEPT-TIME); its TIMES block (TIMES+, STORES-TIMES+).
+\ The part's object is found or missing when PART-FRESH? read it, else unread.
 : COMPILED-TIME ( n -- n )
    {: start:n :}
    epoch-ns {: now:n :}
