@@ -180,7 +180,7 @@ defer NEST ( process-pty-handle -- process-pty-handle )
 \ the process while its watch waits in its task's AIO queue; the wait must
 \ neither throw nor shorten, and one each tick renewed never ends.
 : SIGNAL-WATCH-BODY ( process-pty-handle -- process-pty-handle )
-   1000 prof-rate 1000000 prof-on
+   1000 prof-rate 0 prof-on
    mono-ns {: started:n :}
    100 PROCESS-PTY:AWAIT {: ready:bool :}
    mono-ns started - {: elapsed:n :}
@@ -196,7 +196,7 @@ defer NEST ( process-pty-handle -- process-pty-handle )
 \ deadline while the target is still gated, so nothing can arrive in it, then
 \ real bytes once it is launched. No input is written to echo back.
 : SIGNAL-OUTPUT-BODY ( process-pty-handle -- process-pty-handle )
-   1000 prof-rate 1000000 prof-on
+   1000 prof-rate 0 prof-on
    mono-ns {: started:n :}
    SIGNAL-BYTES @ 64 100 PROCESS-PTY:AWAIT-BYTES {: quiet:n :}
    mono-ns started - {: elapsed:n :}

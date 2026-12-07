@@ -79,7 +79,7 @@ create PCS-ERR PCS-ERR-CAP allot
 \ The released child is still ours to reap.
 : CHECK-WAIT-UNDER-SIGNALS ( -- )
    PCS-HOLD {: pid:pid in-w:n :}
-   PCS-SAMPLE-LIMIT prof-on
+   0 prof-on
    mono-ns {: started :}
    pid PCS-HOLD-MS >MS PROCESS:WAIT-BOUNDED {: held :}
    mono-ns started - {: elapsed :}
