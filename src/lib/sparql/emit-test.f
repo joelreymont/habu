@@ -4156,7 +4156,42 @@ HEAVY-SLICE-READ
    STR:COUNT-SUB 1 T=
    s" an expression key orders by its term" T-LABEL
    s" SELECT ?s ?x WHERE { ?s <urn:w> ?x } ORDER BY (?x + 1) LIMIT 10"
-   TYPED-STORE al PAIR-SQL s" sparql.order(" STR:COUNT-SUB 2 T= ;
+   TYPED-STORE al PAIR-SQL s" sparql.order(" STR:COUNT-SUB 1 T= ;
+
+\ A window under a LIMIT reads every solution, so PostgreSQL sorts them all.
+: TEST-SLICED-ORDER ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   s" the document numbers its solutions above the LIMIT, once" T-LABEL
+   s" SELECT ?s ?x WHERE { ?s <urn:w> ?x } ORDER BY ?x LIMIT 10"
+   TYPED-STORE al PAIR-SQL {: q:str :}
+   q s" row_number()" STR:COUNT-SUB 1 T=
+   q s" row_number() OVER () AS i FROM (SELECT " STR:COUNT-SUB 1 T=
+   q s" ::bigint) AS x)" STR:COUNT-SUB 1 T=
+   s" a sliced subquery sorts and gives no number" T-LABEL
+   s" SELECT ?s WHERE { { SELECT ?s WHERE { ?s <urn:w> ?x } ORDER BY ?x LIMIT 10 } }"
+   TYPED-STORE al PAIR-SQL {: sliced:str :}
+   sliced s" row_number()" STR:COUNT-SUB 0 T=
+   sliced s" ORDER BY t2.o LIMIT " STR:COUNT-SUB 1 T=
+   s" a subquery with OFFSET and no LIMIT keeps its order" T-LABEL
+   s" SELECT ?s WHERE { { SELECT ?s WHERE { ?s <urn:w> ?x } ORDER BY ?x OFFSET 1 } }"
+   TYPED-STORE al PAIR-SQL s" ORDER BY t2.o OFFSET " STR:COUNT-SUB 1 T=
+   s" a subquery's ORDER BY with no slice is not written" T-LABEL
+   s" SELECT ?s WHERE { { SELECT ?s WHERE { ?s <urn:w> ?x BIND(UCASE(?x) AS ?k) } ORDER BY ?k } }"
+   TYPED-STORE al PAIR-SQL
+   s" SELECT ?s WHERE { { SELECT ?s WHERE { ?s <urn:w> ?x BIND(UCASE(?x) AS ?k) } } }"
+   TYPED-STORE al PAIR-SQL T$=
+   s" a sliced DISTINCT ordered by a later name sorts by a top-N sort" T-LABEL
+   s" SELECT DISTINCT ?s ?x WHERE { ?s <urn:w> ?x } ORDER BY ?x LIMIT 10"
+   TYPED-STORE al PAIR-SQL s" OVER () AS i" STR:COUNT-SUB 1 T=
+   s" a sliced GROUP BY of a variable's alias numbers its groups" T-LABEL
+   s" SELECT ?k (COUNT(?s) AS ?c) WHERE { ?s <urn:w> ?x } GROUP BY (?x AS ?k) ORDER BY ?k LIMIT 10"
+   TYPED-STORE al PAIR-SQL s" OVER () AS i" STR:COUNT-SUB 0 T=
+   s" a sliced GROUP BY with a term after its key sorts by a top-N sort" T-LABEL
+   s" SELECT ?x (COUNT(?s) AS ?c) WHERE { ?s <urn:w> ?x } GROUP BY ?x (STR(?s)) ORDER BY ?x LIMIT 10"
+   TYPED-STORE al PAIR-SQL s" OVER () AS i" STR:COUNT-SUB 1 T=
+   s" a sliced GROUP BY naming its key twice numbers its groups" T-LABEL
+   s" SELECT ?x ?y (COUNT(?s) AS ?c) WHERE { ?s <urn:w> ?x . ?s <urn:w> ?y } GROUP BY ?x ?x ?y ORDER BY ?x ?y LIMIT 10"
+   TYPED-STORE al PAIR-SQL s" OVER () AS i" STR:COUNT-SUB 0 T= ;
 
 \ Objects of t.b: a boolean column.
 : BOOLEAN-STORE ( -- str )
@@ -4240,7 +4275,6 @@ HEAVY-SLICE-READ
    s" a nest of = with no boolean root compiles generically" T-LABEL
    s" ?x = 1" s" ) = true" GENERIC-NEST-SQL typed al NEST-COMPILES ;
 
-\ A statement writes each key twice, in its row_number and its ORDER BY.
 : TEST-ORDER-SPREAD ( ^ARENA:arena -- ) {: arena:^ :}
    arena ARENA:ALLOCATOR {: al:^ :}
    s" a spread key builds its IRI, number, string, instant and boolean keys"
@@ -4253,13 +4287,13 @@ HEAVY-SLICE-READ
    s" a spread key's date part is sparql.order of its term" T-LABEL
    s" SELECT ?s WHERE { ?s <urn:w> ?a OPTIONAL { ?s <urn:d> ?e } } ORDER BY COALESCE(?e, ?a) LIMIT 10"
    SPREAD-STORE al PAIR-SQL {: dated:str :}
-   dated s" sparql.order(" STR:COUNT-SUB 2 T=
-   dated s" THEN sparql.order(t.day_term(" STR:COUNT-SUB 2 T=
+   dated s" sparql.order(" STR:COUNT-SUB 1 T=
+   dated s" THEN sparql.order(t.day_term(" STR:COUNT-SUB 1 T=
    s" a spread key's term part is sparql.order of its term" T-LABEL
    s" SELECT ?s ?x WHERE { ?s <urn:c> ?x } ORDER BY ?x LIMIT 10"
    SPREAD-STORE al PAIR-SQL {: termed:str :}
-   termed s" sparql.order(" STR:COUNT-SUB 2 T=
-   termed s" THEN sparql.order(t1.v1_1) END" STR:COUNT-SUB 2 T= ;
+   termed s" sparql.order(" STR:COUNT-SUB 1 T=
+   termed s" THEN sparql.order(t1.v1_1) END" STR:COUNT-SUB 1 T= ;
 
 \ CONTAINS of a text column or its LCASE is LIKE, and REGEX of it with an
 \ ASCII pattern `~`, of the expression a trigram index is declared on.
@@ -4528,7 +4562,7 @@ HEAVY-SLICE-READ
    s" SELECT ?s (COUNT(?x) AS ?c) WHERE { ?s <urn:w> ?x } GROUP BY ?s HAVING(COUNT(?x) > 1) ORDER BY ?c"
    TYPED-STORE al PAIR-SQL {: read:str :}
    read s" WHERE (t2.a0 > sparql.numeric($2))" STR:COUNT-SUB 1 T=
-   read s" ORDER BY (t2.a0)" STR:COUNT-SUB 2 T=
+   read s" ORDER BY (t2.a0)" STR:COUNT-SUB 1 T=
    s" COUNT read as a term is its out" T-LABEL
    s" SELECT ?s (COUNT(?x) + 1 AS ?c) WHERE { ?s <urn:w> ?x } GROUP BY ?s"
    TYPED-STORE al PAIR-SQL s" sparql.arithmetic($2,t.num_term(t2.a0),$3)"
@@ -4973,10 +5007,9 @@ HEAVY-SLICE-READ
    s" a FILTER of STR of an IF nest grows linearly" T-LABEL
    s" SELECT ?f WHERE { ?f <urn:word> ?w FILTER (CONTAINS(STR("
    s\" ), \"a\")) }" sc al IF-TEST-GROWTH
-   \ The key is written twice, in the row number and in the ORDER BY.
    s" the ORDER BY key of an IF writes its test once" T-LABEL
    s" SELECT ?f WHERE { ?f <urn:word> ?w } ORDER BY " s" " 1 q IF-TEST-NEST
-   LIKE-TEST$ sc al COMPILED-COUNT 2 T= TTRUE
+   LIKE-TEST$ sc al COMPILED-COUNT 1 T= TTRUE
    s" BOUND of a copied BIND of an IF writes its test once" T-LABEL
    s" SELECT ?f WHERE { ?f <urn:word> ?w BIND("
    s"  AS ?e) FILTER(BOUND(?e)) }" 1 q IF-TEST-NEST
@@ -6130,6 +6163,7 @@ HEAVY-SLICE-READ
    [: TEST-TYPE-STAYS ;] ARENA:WITH [: TEST-TYPE-UNPROVEN ;] ARENA:WITH
    [: TEST-ORDERED-BOUND ;] ARENA:WITH
    [: TEST-AFTER-SLICE ;] ARENA:WITH [: TEST-SLICED-SUBQUERY ;] ARENA:WITH
+   [: TEST-SLICED-ORDER ;] ARENA:WITH
    [: TEST-UNION-ARMS ;] ARENA:WITH [: TEST-GRAPH-ARMS ;] ARENA:WITH
    [: TEST-PATH-ARMS ;] ARENA:WITH [: TEST-PATH-FUSED ;] ARENA:WITH
    [: TEST-PATH-UNREAD ;] ARENA:WITH [: TEST-UNION-FLAT ;] ARENA:WITH

@@ -389,6 +389,31 @@ private
       then state each NODE-B@
    repeat drop v ;
 
+\ Whether ORDER BY's keys over r, bare and ascending, lead r's grouping
+\ columns in order.
+: KEYS-GROUPED? ( ^plan ^relation n -- bool )
+   {: plan r:^ query:n :}
+   plan TREE {: state :}
+   r RELATION-BINDINGS @ {: bs:^ :}
+   r RELATION-GROUPED @ {: grouped:n :}
+   0 state query NODE-D@ begin dup 0<> while
+      {: j:n list:n :} state list NODE-A@ {: m:n :}
+      state m NODE-K N-ORDER = if
+         state m NODE-A@ {: e:n :}
+         state e NODE-K N-VAR <> if false exit then
+         bs plan e VAR FIND-VAR {: k:n :}
+         k -1 > k j < and if j else
+            k j <> j grouped < 0= or if false exit then
+            state m NODE-FLAGS@ F-DESC and 0<> if false exit then
+            plan r m MAYBE-KEY? if false exit then
+            plan r m ORDER-SHAPE {: shape:n :}
+            shape 0< if false exit then
+            plan shape IRIS? plan shape STRINGS? or if false exit then
+            j 1+
+         then
+      else j then state list NODE-B@
+   repeat 2drop true ;
+
 \ Appends prefix and node k, the name of a column of CONCAT-ROWS.
 : +NODE-COLUMN ( ^rel str n -- )
    {: v:^ prefix:str k:n :} v prefix +SQL v k +INT ;
@@ -868,6 +893,8 @@ private
 \ group for no solution.
 : GROUPS-OF ( ^plan n ^relation ^relation ^rel -- )
    {: plan query:n r:^ g:^ keys:^ :}
+   keys EMPTY? if g RELATION-BINDINGS @ VEC:COUNT else 0 then
+   g RELATION-GROUPED !
    plan keys g +KEY-COLUMNS
    g RELATION-FROM @ {: from:^ :}
    from s" (" +TEXT

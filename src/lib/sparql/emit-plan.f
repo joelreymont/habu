@@ -230,6 +230,9 @@ STRUCTURE relation DERIVE addr
    \ the other bindings, all KNOWN, are these, or that an unfolded group
    \ folds; else NULL-PTR.
    FIELD triple ^item
+   \ How many leading bindings, in order, the GROUP BY from reads directly
+   \ groups by; 0 where a term leads them or from reads none directly.
+   FIELD grouped n
 ;STRUCTURE
 
 \ A group's item. A triple's columns are its variables by part, made with

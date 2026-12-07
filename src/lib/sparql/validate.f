@@ -652,6 +652,23 @@ STRUCTURE link DERIVE addr FIELD node n FIELD next ^link ;STRUCTURE
    state query state by state query NODE-D@ CONS NODE-D!
    state query flags F-DISTINCT invert and NODE-FLAGS! ;
 
+\ Drops a subquery's ORDER BY with no slice once checked: nothing reads its
+\ order.
+: DROP-UNREAD-ORDER ( ^syntax n -- )
+   {: state query:n :}
+   query state SYNTAX-ROOT @ = if exit then
+   state query NODE-D@ {: list:n :}
+   state list N-LIMIT HOLDS-KIND? state list N-OFFSET HOLDS-KIND? or if
+      exit
+   then
+   0 list begin dup 0<> while
+      {: prev:n at:n :} state at NODE-B@ {: next:n :}
+      state state at NODE-A@ NODE-K N-ORDER = if
+         prev 0= if state query next NODE-D! else state prev next NODE-B! then
+         prev
+      else at then next
+   repeat 2drop ;
+
 : CHECK-QUERY ( ^syntax n -- ^var-set )
    {: state query:n :}
    state state query NODE-B@ SCOPE {: names :}
@@ -671,6 +688,7 @@ STRUCTURE link DERIVE addr FIELD node n FIELD next ^link ;STRUCTURE
       state query names extended aggregate PROJECT-SCOPE
    else names then {: projected :}
    state query grouped projected aggregate QUERY-MODIFIERS
+   state query DROP-UNREAD-ORDER
    state query aggregate DISTINCT-GROUPS
    projected ;
 

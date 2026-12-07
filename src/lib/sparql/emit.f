@@ -4,11 +4,16 @@
 \
 \ SELECT's expressions bind as BIND's do, over the solutions, each a maybe
 \ binding but an always bound aggregate's. DISTINCT groups the projected
-\ columns. ORDER BY's keys number the solutions; under DISTINCT they number
-\ the groups where the projected names decide them, else each group keeps
-\ its first solution's number. The number orders the slice, the running
-\ byte total and the document. The projection is one derived table, which
-\ the document or a subquery reads.
+\ columns. ORDER BY's keys sort the solutions; under DISTINCT they sort the
+\ groups where the projected names decide them, else number the solutions,
+\ and each group sorts by its first one's number. The projection, sorted and
+\ sliced, is one derived table, which the document or a subquery reads. The
+\ document numbers its rows above the slice, so PostgreSQL sorts for a LIMIT
+\ by a top-N heap; the number orders the running byte total and the document
+\ past the joins after the slice. Sliced groups read directly from a GROUP BY
+\ whose columns the keys, ascending, lead are numbered under the slice by a
+\ window over the keys instead, so PostgreSQL may group the sorted solutions
+\ and stop at the slice where it would hash every group.
 \ STORAGE CLASS. CALLER-OWNED: everything lives in the syntax's arena, a
 \ step's scratch in its work arena, an unkept branch, a UNION's or GRAPH's
 \ branch that keeps none built unless it is one UNION, an EXISTS's, a walk's,
@@ -171,6 +176,7 @@ private
          b ds COPY-BINDING plan ds LAST alias COLUMN-READ
       then
    loop
+   ds VEC:COUNT d RELATION-GROUPED !
    d RELATION-FROM @ {: from:^ :}
    from s" (SELECT " +TEXT from cols +REL
    keys EMPTY? 0= if
@@ -227,50 +233,49 @@ private
       then
    loop work mark ARENA:CUT ;
 
-\ Each solution's place under ORDER BY's keys over relation d, and the
-\ keys; both empty without ORDER BY.
-: RANK-SQL ( ^plan n ^relation -- ^rel ^rel )
-   {: plan query:n d:^ :}
-   plan query d ORDER-KEYS {: keys:^ :}
-   plan NEW-SQL {: rank:^ :}
-   keys EMPTY? 0= if
-      rank s" row_number() OVER (ORDER BY " +SQL
-      rank keys +REL rank s" )" +SQL
-   then rank keys ;
-
-\ s's projected solutions made distinct, each one's place and what orders them.
-: DISTINCT-RANKED ( ^plan n ^relation ^VEC:vector<n>
-      -- ^relation ^rel ^rel )
+\ s's projected solutions made distinct and what orders them.
+: DISTINCT-ORDERED ( ^plan n ^relation ^VEC:vector<n> -- ^relation ^rel )
    {: plan query:n s:^ names:^ :}
    plan TREE query ORDER-NAMED? if
       plan s names plan NEW-SQL DISTINCT-SQL drop {: d:^ :}
-      d plan query d RANK-SQL exit
+      d plan query d ORDER-KEYS exit
    then
-   plan s names plan query s ORDER-KEYS DISTINCT-SQL dup ;
+   plan s names plan query s ORDER-KEYS DISTINCT-SQL ;
 
 \ r's solutions projected to names, a derived table in frame into, native
-\ where native; with ORDER BY its column i is each solution's place.
+\ where native, sorted and sliced; whether sorted, whether i numbers them.
 : SELECTED ( ^plan n ^relation n ^VEC:vector<^item> ^VEC:vector<n>
-      -- ^rel ^VEC:vector<binding> bool )
+      -- ^rel ^VEC:vector<binding> bool bool )
    {: plan query:n r:^ into:n late:^ names:^ :}
    plan query r GROUPS {: s:^ :}
    plan query s EXTEND
-   plan TREE query NODE-FLAGS@ F-DISTINCT and 0<> if
-      plan query s names DISTINCT-RANKED
-   else s plan query s RANK-SQL then {: d:^ rank:^ order:^ :}
+   plan TREE query NODE-FLAGS@ F-DISTINCT and 0<> {: distinct:bool :}
+   distinct if
+      plan query s names DISTINCT-ORDERED
+   else s plan query s ORDER-KEYS then {: d:^ order:^ :}
+   plan d query KEYS-GROUPED? order EMPTY? 0= and plan query SLICED? and
+      {: ranked:bool :}
    plan NEW-SQL {: v:^ :}
    v s" (SELECT" +SQL
    plan d names into v +PROJECTED {: cols:^ :}
    plan d late cols v +CARRIED-COLUMNS
-   rank EMPTY? 0= if
+   ranked if
       cols VEC:COUNT 0<> if v s" ," +SQL then
-      v s"  " +SQL v rank +REL v s"  AS i" +SQL
+      v s"  row_number() OVER (ORDER BY " +SQL v order +REL v s" ) AS i" +SQL
    then
    plan v d +FROM-WHERE
    order EMPTY? 0= if v s"  ORDER BY " +SQL v order +REL then
    plan query v SLICE-SQL
    v s" )" +SQL
-   v cols rank EMPTY? 0= ;
+   v cols order EMPTY? 0= ranked ;
+
+\ t's rows and each one's place, column i: over one sorted derived table and
+\ no join, a window without ORDER BY numbers the rows as the sort gives them.
+: PLACED ( ^plan ^rel -- ^rel )
+   {: plan t:^ :}
+   plan NEW-SQL {: v:^ :}
+   v s" (SELECT x.*, row_number() OVER () AS i FROM " +SQL
+   v t +REL v s"  AS x)" +SQL v ;
 
 \ A statement whose document, its head (parameter k) and `]}}`, passes the
 \ byte limit whatever it holds.
@@ -292,9 +297,10 @@ private
    fixed bytes > if v ha bytes OVERSIZE v exit then
    plan PLAN-AFTER-SLICE @ {: late:^ :}
    plan query r plan PLAN-FRAME @ late names SELECTED
-      {: t:^ cols:^ ranked:bool :}
+      {: t:^ cols:^ sorted:bool ranked:bool :}
+   sorted ranked 0= and if plan t PLACED else t then {: rows:^ :}
    plan NEW-SQL {: from:^ :} plan NEW-CLAUSE {: where:^ :}
-   plan plan t from +AS cols RELABEL
+   plan plan rows from +AS cols RELABEL
    plan from where cols RELATION-OF {: p:^ :}
    plan PLAN-NODE @ {: was:n :}
    late VEC:COUNT 0 ?do
@@ -304,11 +310,11 @@ private
    v s" ||coalesce(string_agg(r.b,',' ORDER BY r.n),'')||']}}'" +SQL
    v s"  FROM (SELECT q.b,sparql.within(" +SQL v fixed 1- +INT
    v s" +sum(octet_length(q.b)+1) OVER (" +SQL
-   ranked if v s" ORDER BY q.i " +SQL then
+   sorted if v s" ORDER BY q.i " +SQL then
    v s" ROWS UNBOUNDED PRECEDING)," +SQL
    v bytes +INT v s" ) AS n FROM (SELECT " +SQL
    plan p names v +OBJECT v s"  AS b" +SQL
-   ranked if v s" ,i" +SQL then
+   sorted if v s" ,i" +SQL then
    \ OFFSET 0 keeps PostgreSQL from pulling q up, which would plan the
    \ object expression twice: in the window's sum and in the output.
    plan v p +FROM-WHERE v s"  OFFSET 0) AS q) AS r" +TEXT v ;
@@ -354,7 +360,7 @@ private
    plan AL 0 [type] aggregate VEC:NEW plan PLAN-AGGREGATES !
    1 plan PLAN-SERIAL +! plan PLAN-SERIAL @ plan PLAN-FRAME !
    plan EDGE-SELECT query NULL-PTR NULL-PTR PUSH-LEVEL
-   plan query plan query SOLUTIONS outer NULL-PTR plan query NAMES SELECTED drop
+   plan query plan query SOLUTIONS outer NULL-PTR plan query NAMES SELECTED 2drop
       {: t:^ cols:^ :}
    plan query SLICED? if plan t cols SLICE-TABLE else t then {: table:^ :}
    plan POP-LEVEL
