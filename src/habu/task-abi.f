@@ -54,7 +54,8 @@ public
    CELL +FIELD TCB.WAKERS
    CELL +FIELD TCB.RESULT
    CELL +FIELD TCB.RESULT-SET
-   CELL +FIELD TCB.JOINER
+   \ 1 once a thread has claimed the run's release, else 0.
+   CELL +FIELD TCB.RELEASER
    \ The head of the task's declared cleanups: 0 for none, else the entry plus one.
    CELL +FIELD TCB.EXIT-SLOT
    SEMAPHORE-BYTES +FIELD TCB.DONE

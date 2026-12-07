@@ -217,8 +217,8 @@ CAST: TASK-CELL>ARG-SLOT ( ^n -- ^[ ^x -- ] )
    TCB.STATUS atomic@ ;
 
 \ Owner-only: PREPARE and TASK-START store before pthread_create orders the store
-\ into the thread, TASK-KILL on a task with no thread. A worker publishes DONE,
-\ and TASK-JOIN-RELEASE EMPTY, with a release store.
+\ into the thread. A worker publishes DONE, and a release EMPTY, with a release
+\ store.
 : TASK-STATE! ( n ^n -- )
    TCB.STATUS ! ;
 
@@ -525,7 +525,7 @@ TYPED-VARIABLE TASK-EXIT-SCRATCH [ -- ] SCRATCH-ONLY
 : TASK-OUTCOME-RESET ( ^n -- ) {: tcb:^ :}
    0 tcb TCB.RESULT !
    0 tcb TCB.RESULT-SET atomic!
-   0 tcb TCB.JOINER atomic! ;
+   0 tcb TCB.RELEASER atomic! ;
 
 \ The heads of the task's run and declared chains, read and written under
 \ TASK-EXIT-LOCK, which orders a head and its entries, but by TCB-CLEAR, where
@@ -1129,11 +1129,21 @@ CAST: TCB>ENTRY ( ^n -- ^tcb-entry )
    old BYTE-VIEW BLOCK-HEAP:RELEASE
    old BYTE-VIEW oldu >str TASK-MUNMAP-SPAN ;
 
-\ EMPTY is a release store, as DONE is: a TASK:FREE on another
-\ thread that reads it (TASK-STATE@, an acquire load) clears the record, so
-\ every store TASK-RELEASE-MEM made has to be visible before it.
+\ JOIN, KILL and a restart claim a run before they halt, wait or free. The claim
+\ outlasts EMPTY until the next start or TASK:FREE, so no run is released twice.
+: RELEASE-CLAIM ( ^n -- ) {: tcb:^ :}
+   0 1 tcb TCB.RELEASER atomic-cas 0 <> if E-TASK-JOIN throw then ;
+
+\ A wait that failed released nothing, so the claim goes back: pthread_join
+\ rejects a task's KILL of itself, and its owner still has to release it.
+: RELEASE-RC0 ( n ^n -- ) {: rc:n tcb:^ :}
+   rc 0 <> if 0 tcb TCB.RELEASER atomic! then
+   rc TASK-RC0 ;
+
+\ The caller holds the claim. EMPTY is a release store: a TASK:FREE on another
+\ thread that reads it clears the record, so TASK-RELEASE-MEM's stores go first.
 : TASK-JOIN-RELEASE ( ^n -- ) {: tcb:^ :}
-   tcb OS-TASK:THREAD-JOIN TASK-RC0
+   tcb OS-TASK:THREAD-JOIN tcb RELEASE-RC0
    tcb QUEUE-RELEASE
    TASK-LIVE-
    tcb TASK-RELEASE-MEM
@@ -1184,7 +1194,10 @@ CAST: TCB>ENTRY ( ^n -- ^tcb-entry )
    MAIN-BASE REPLAY-SCOPE:PEND + @ 0<> if E-TASK-STATE throw then
    tcb TASK-STATE@ TASK-RUNNING = if E-TASK-STATE throw then
    tcb TASK-STATE@ TASK-HALT-REQ = if E-TASK-STATE throw then
-   tcb TASK-STATE@ TASK-DONE = if tcb TASK-JOIN-RELEASE then ;
+   tcb TASK-STATE@ TASK-DONE = if
+      tcb RELEASE-CLAIM
+      tcb TASK-JOIN-RELEASE
+   then ;
 
 \ The caller has passed TASK-STARTABLE and stored the cells runner reads.
 : TASK-START ( [ -- ] ^n -- ) {: runner tcb:^ :}
@@ -1385,21 +1398,20 @@ CAST: TCB>ENTRY ( ^n -- ^tcb-entry )
       TASK-EMPTY tcb TCB.STATUS atomic!
       exit
    then
-   st TASK-DONE <> if tcb HALT then
+   tcb RELEASE-CLAIM
+   tcb HALT
    tcb TASK-JOIN-RELEASE ;
 
 : TASK-DONE? ( ^n -- bool )
    TASK-STATE@ TASK-DONE = ;
 
-\ A join needs a task that is running or has ended, and exactly one joiner: a
-\ second joiner is rejected instead of being made to wait for a signal the first
-\ has already taken. A task that was never activated and a task whose join has
-\ released it are the same EMPTY task and get the same rejection.
+\ A task never activated and one already released are the same EMPTY task and
+\ get the same rejection.
 : TASK-JOIN-CHECK ( ^n -- ) {: tcb:^ :}
    tcb TASK-STATE@ {: st:n :}
    st TASK-RUNNING <> st TASK-HALT-REQ <> and st TASK-DONE <> and
       if E-TASK-JOIN throw then
-   0 1 tcb TCB.JOINER atomic-cas 0 <> if E-TASK-JOIN throw then ;
+   tcb RELEASE-CLAIM ;
 
 \ An error beats a value: a body that returned and then failed in its cleanup did
 \ not finish. An error's kept text is stated in the joiner before it answers.
@@ -1414,7 +1426,7 @@ CAST: TCB>ENTRY ( ^n -- ^tcb-entry )
 \ the record.
 : TASK-JOIN ( ^n -- result<n,n> ) {: tcb:^ :}
    tcb TASK-JOIN-CHECK
-   tcb TASK-DONE-SEM SEM-WAIT
+   tcb TASK-DONE-SEM SEM-OBJ OS-TASK:SEM-WAIT tcb RELEASE-RC0
    tcb TASK-JOIN-ANSWER
    tcb TASK-JOIN-RELEASE ;
 
@@ -1837,12 +1849,11 @@ HB-TARGET-LINUX? HB-TARGET-WINDOWS? or [if]
    QUEUE-WAKE ;
 [then]
 
-\ Releases the task: a task that was activated is halted if it is still running,
-\ joined, and its memory given back, whichever of those states it reaches first
-\ - a body ending under the KILL is the teardown shape, not an error. A task
-\ only prepared gives its memory back; one never prepared or already released
-\ is the no-op it is after a TASK:JOIN. A TASK:NEW task's record keeps its
-\ stacks and region for its next task.
+\ Halts a task still running, waits for its end and gives its memory back; a task
+\ only prepared gives its memory back, and one never prepared or already released
+\ is a no-op. One another thread is joining or killing is E-TASK-JOIN, left as it
+\ was. Callers keep a KILL from overlapping the task's PREPARE, a start or restart
+\ of it, or a KILL before its start.
 : KILL ( ^n -- )
    TASK-KILL ;
 
@@ -1865,8 +1876,10 @@ HB-TARGET-LINUX? HB-TARGET-WINDOWS? or [if]
 \ E-TASK-NO-RESULT when the worker ended without an answer. A halted worker
 \ answers the n a TASK:HALT-UNWIND carried or the body's error the halt overtook
 \ in a cleanup, else a code a cleanup threw during its unwind, else ok with a
-\ value it stored before the halt, else E-TASK-NO-RESULT. A task that was never
-\ activated, a task already joined, and a second joiner are E-TASK-JOIN.
+\ value it stored before the halt, else E-TASK-NO-RESULT. A task never activated
+\ or already released, and one another thread is joining or killing, are
+\ E-TASK-JOIN, left as they were. Callers keep a JOIN from overlapping a start or
+\ restart of the task.
 : JOIN ( ^n -- result<n,n> )
    TASK-JOIN ;
 
@@ -1879,8 +1892,9 @@ HB-TARGET-LINUX? HB-TARGET-WINDOWS? or [if]
 \ Gives back a TASK:NEW task that TASK:JOIN or TASK:KILL released, or that was
 \ never prepared, with every cleanup TASK:AT-EXIT registered on it. A task in
 \ any other state, a defined task, the null TCB and a task already given back
-\ are E-TASK-STATE, and the task is left as it was. The handle is dead after it:
-\ TASK:NEW may hand the record out again, with its park, stacks and region.
+\ are E-TASK-STATE, and the task is left as it was. No JOIN or KILL of the task
+\ overlaps its FREE, and the handle is dead after it: TASK:NEW may hand the record
+\ out again, with its park, stacks and region.
 : FREE ( ^n -- )
    TASK-FREE ;
 

@@ -1469,6 +1469,99 @@ TASK:MIN-STACK TASK:TASK EXIT-HALT-TASK
    [: JOIN-IDLE TASK:JOIN JOIN-DROP ;] E-TASK-JOIN TTHROWSQ
    JOIN-IDLE TASK:KILL ;
 
+\ Main claims a slot only while no task is live, so the probe throws 1 then and
+\ E-TASK-USER otherwise; a probe that claims a slot keeps it.
+: NO-TASK-LIVE? ( -- bool )
+   s" TASK:+USER NTLS n  1 throw" TEST-EVAL:RC 1 = ;
+
+TASK:MIN-STACK TASK:TASK CLAIM-TASK
+TASK:MIN-STACK TASK:TASK CLAIM-A
+TASK:MIN-STACK TASK:TASK CLAIM-B
+300 constant CLAIM-ROUNDS
+
+TASK-TEST-ALIGN8
+variable CLAIM-GO
+variable CLAIM-UP
+variable CLAIM-WRONG
+
+: CLAIM-STATE@ ( -- n )
+   CLAIM-TASK BYTE-VIEW TASK-ABI:STATUS-OFF + CELL-VIEW atomic@ ;
+
+: CLAIM-TAKEN? ( -- bool )
+   CLAIM-TASK TASK-ABI:TCB.RELEASER atomic@ 0<> ;
+
+\ A halt ends it at a PAUSE with no answer.
+: CLAIM-WORK ( -- )
+   begin CLAIM-GO atomic@ 0= while TASK:PAUSE repeat
+   JOIN-VALUE-N TASK:RETURN ;
+
+: CLAIM-JOIN-WORK ( -- )
+   CLAIM-TASK TASK:JOIN JOIN-UNWRAP {: v:n arm:n :}
+   arm 0<> if v throw then
+   v TASK:RETURN ;
+
+: TASK-TEST-KILL-JOINED ( -- )
+   0 CLAIM-GO !
+   ['] CLAIM-WORK CLAIM-TASK TASK:ACTIVATE
+   ['] CLAIM-JOIN-WORK CLAIM-A TASK:ACTIVATE
+   [: CLAIM-TAKEN? ;] TEST-WAIT:POLL
+   s" a KILL of a task another task is joining" T-LABEL
+   [: CLAIM-TASK TASK:KILL ;] E-TASK-JOIN TTHROWSQ
+   s" the joined task runs on, not halted" T-LABEL
+   CLAIM-STATE@ TASK-ABI:RUNNING T=
+   1 CLAIM-GO atomic!
+   s" the joiner gets its answer" T-LABEL
+   CLAIM-A TASK:JOIN JOIN-VALUE-N JOIN-OK=
+   CLAIM-STATE@ TASK-ABI:EMPTY T=
+   T-LABEL-CLEAR ;
+
+: CLAIM-KILL-WORK ( -- )
+   1 CLAIM-UP atomic-add drop
+   begin CLAIM-UP atomic@ 2 < while TASK:PAUSE repeat
+   [: CLAIM-TASK TASK:KILL ;] catch TASK:RETURN ;
+
+: CLAIM-KILL-CODE ( ^n -- n )
+   TASK:JOIN JOIN-UNWRAP drop ;
+
+\ 0 for the KILL that released the task or found it EMPTY.
+: CLAIM-CODES-OK? ( n n -- bool ) {: a:n b:n :}
+   a 0= b 0= or
+   a 0= a E-TASK-JOIN = or and
+   b 0= b E-TASK-JOIN = or and ;
+
+: CLAIM-KILL-ROUND ( -- )
+   0 CLAIM-UP !
+   ['] TASK-PAUSER CLAIM-TASK TASK:ACTIVATE
+   ['] CLAIM-KILL-WORK CLAIM-A TASK:ACTIVATE
+   ['] CLAIM-KILL-WORK CLAIM-B TASK:ACTIVATE
+   CLAIM-A CLAIM-KILL-CODE CLAIM-B CLAIM-KILL-CODE CLAIM-CODES-OK?
+   CLAIM-STATE@ TASK-ABI:EMPTY = and
+   0= if 1 CLAIM-WRONG +! then ;
+
+: TASK-TEST-KILL-TWICE ( -- )
+   0 CLAIM-WRONG !
+   CLAIM-ROUNDS 0 ?do CLAIM-KILL-ROUND loop
+   s" of two KILLs at once one releases the task" T-LABEL
+   CLAIM-WRONG @ 0 T=
+   NO-TASK-LIVE? TTRUE
+   T-LABEL-CLEAR ;
+
+\ A Windows thread's wait on its own handle never ends.
+HB-TARGET-WINDOWS? 0= [if]
+: CLAIM-SELF-WORK ( -- )
+   [: TASK:SELF TASK:KILL ;] catch TASK:RETURN ;
+
+: TASK-TEST-KILL-SELF ( -- )
+   ['] CLAIM-SELF-WORK CLAIM-TASK TASK:ACTIVATE
+   CLAIM-TASK APP-WAIT-DONE
+   s" a task's KILL of itself fails and leaves it to its owner's JOIN" T-LABEL
+   CLAIM-TASK TASK:JOIN E-TASK-THREAD JOIN-OK=
+   T-LABEL-CLEAR ;
+[then]
+HB-TARGET-WINDOWS? [if]
+: TASK-TEST-KILL-SELF ( -- ) ;
+[then]
+
 : TASK-TEST-JOIN-TYPES ( -- )
    s" TASK-JOIN-OK ( ^n -- result<n,n> ) TASK:JOIN"
       CHECK-QUIET-CANDIDATE! -1 T=
@@ -1852,11 +1945,6 @@ variable ENTRY-RACE-PENDING
 \ Enough activations for the create window to be hit repeatedly: the window
 \ cannot be forced, so the case takes many short rounds instead of one timed one.
 400 constant ENTRY-RACE-ROUNDS
-
-\ Main claims a slot only while no task is live, so the probe throws 1 then and
-\ E-TASK-USER otherwise; a probe that claims a slot keeps it.
-: NO-TASK-LIVE? ( -- bool )
-   s" TASK:+USER NTLS n  1 throw" TEST-EVAL:RC 1 = ;
 
 : ENDED-WORK ( -- )
    1 ENDED-RAN atomic-add drop ;
@@ -2866,6 +2954,9 @@ HB-TARGET-LINUX? 0= [if]
    TASK-TEST-HALT-SWALLOWED
    TASK-TEST-EXIT-HALT
    TASK-TEST-JOIN-REJECTED
+   TASK-TEST-KILL-JOINED
+   TASK-TEST-KILL-TWICE
+   TASK-TEST-KILL-SELF
    TASK-TEST-SPIN-CPU
    TASK-TEST-SLEEP-MAIN
    TASK-TEST-SLEEP-WORKER

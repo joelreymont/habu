@@ -686,7 +686,7 @@ generates: FAULT ( -- n )
 -3605 s" a task user-area claim does not fit, is made while a task is live, or names no slot of the area" ERROR:CODE E-TASK-USER
 -3606 s" a semaphore initialized twice" ERROR:CODE E-TASK-SEM-STATE
 -3607 s" a semaphore count out of range" ERROR:CODE E-TASK-SEM-COUNT
--3609 s" a join of a task never activated or already joined" ERROR:CODE E-TASK-JOIN
+-3609 s" a join of a task never activated or already released, or a join, kill or restart of one another thread is joining, killing or restarting" ERROR:CODE E-TASK-JOIN
 -3611 s" a semaphore handle that is not a pooled record in use" ERROR:CODE E-TASK-SEM-POOL
 -3612 s" the task ended without storing a result; carried by the err arm of a join" ERROR:CODE E-TASK-NO-RESULT
 -3614 s" a TASK:SLEEP or TASK:WAIT-MS duration below zero or past the last deadline a cell holds" ERROR:CODE E-TASK-SLEEP-MS
