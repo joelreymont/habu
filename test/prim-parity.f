@@ -343,9 +343,8 @@ $3A constant COLON-B
 : COPY-HASH ( -- n )
    $CBF29CE484222325  $40 0 DO FIX-COPY I + c@ xor $100000001B3 * LOOP ;
 
-\ `fill-bytes`, private to SPAN, runs as SPAN:FILL: v bytes from offset 1 take
-\ $A5, given with a bit above the byte set, and v bytes from $20 take $5A.
-$1A5 constant FILL-HIGH
+\ `fill-bytes`, private to SPAN, runs as SPAN:FILL: v bytes from offset 1 take $A5
+\ and v bytes from $20 take $5A.
 
 \ A store/fetch pair round-trips the case value over the file's own fixtures and
 \ covers both entries. `PTR>N` reads no memory: the value is a byte offset into
@@ -366,14 +365,14 @@ $1A5 constant FILL-HIGH
    ns s" cell-view" STR:= IF v FIX-BYTES cell-view ! FIX-BYTES cell-view @ EXIT THEN
    ns s" PTR>N"     STR:= IF FIX-CELLS v + PTR>N  FIX-CELLS NULL-PTR - - EXIT THEN
    ns s" copy-forward" STR:= IF COPY-FILL  FIX-COPY FIX-COPY 1+ v BYTE-COPY  FIX-COPY $20 + FIX-COPY $28 + v BYTE-COPY  COPY-HASH EXIT THEN
-   ns s" fill-bytes" STR:= IF COPY-FILL  FILL-HIGH FIX-COPY 1+ v SPAN:MAKE SPAN:FILL  $5A FIX-COPY $20 + v SPAN:MAKE SPAN:FILL  COPY-HASH EXIT THEN
+   ns s" fill-bytes" STR:= IF COPY-FILL  $A5 FIX-COPY 1+ v SPAN:MAKE SPAN:FILL  $5A FIX-COPY $20 + v SPAN:MAKE SPAN:FILL  COPY-HASH EXIT THEN
    s" memory" ns NO-ARM ;
 
 : MEM-REF ( n str -- n ) {: v:n ns:str :}
    ns s" +!"    STR:= IF v FIX-CELLS ! BUMP FIX-CELLS PRIM-REF:ADD-TO FIX-CELLS @ EXIT THEN
    ns s" count" STR:= IF v FIX-BYTES c! FIX-BYTES PRIM-REF:COUNTED$ STR:LEN EXIT THEN
    ns s" copy-forward" STR:= IF COPY-FILL  FIX-COPY FIX-COPY 1+ v PRIM-REF:BYTEWISE-COPY  FIX-COPY $20 + FIX-COPY $28 + v PRIM-REF:BYTEWISE-COPY  COPY-HASH EXIT THEN
-   ns s" fill-bytes" STR:= IF COPY-FILL  FILL-HIGH FIX-COPY 1+ v PRIM-REF:BYTEWISE-FILL  $5A FIX-COPY $20 + v PRIM-REF:BYTEWISE-FILL  COPY-HASH EXIT THEN
+   ns s" fill-bytes" STR:= IF COPY-FILL  $A5 FIX-COPY 1+ v PRIM-REF:BYTEWISE-FILL  $5A FIX-COPY $20 + v PRIM-REF:BYTEWISE-FILL  COPY-HASH EXIT THEN
    s" memory reference" ns NO-ARM ;
 
 \ Pointer columns are offsets into FIX-BYTES, or into FIX-PTRS for `ptr-field`;

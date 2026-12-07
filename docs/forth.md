@@ -2327,7 +2327,9 @@ definition, and a map that fails throws `E-BODY-TEXT`.
   constant WAIT-MS` is `( -- ms )`, `true constant ON` is `( -- bool )`, a real
   literal gives `( -- r )`, and `N constant M` has `N`'s type. A number constant
   is rejected where a role, a flag or a pointer is taken, as a literal is:
-  convert at the constant when every use is that role, else at the use.
+  convert at the constant when every use is that role, else at the use. Its value
+  counts as a literal's: it passes into a fixed-width input or output only when it
+  fits, and a constant 0 is rejected as a divisor or a throw code.
   `--verify-only` runs nothing: it types a constant of a literal or of another
   constant so, and gives one whose value an expression makes `( -- a )`, which
   the load then types.

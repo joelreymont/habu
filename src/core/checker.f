@@ -21021,6 +21021,12 @@ variable TCLOSE  variable TBEST  variable TREACH
    CP-LIT v 0 0 CP-NEW copy P-PROOF!
    copy DCUR ! ;
 
+EXPORT CHECKER-OVERLAY:VALUE
+
+\ A call of a `constant` whose value is known leaves it as a literal does.
+: CONST-FACT! ( ^n -- )
+   VALUE IF LIT-FACT! ELSE drop THEN ;
+
 EXPORT CHECKER-TAPE:K-INT
 
 : INT-STEP ( n -- )
@@ -26322,10 +26328,11 @@ EXPORT CHECKER-TAPE:K-CONSTRUCT
    UNJ-PD @ UNJ-PR @  din dout UNJ-PD @ SPLICE-SHAPE  dout swap  UNJ-SPLICE ;
 
 \ A body's `[char] x` compiles the literal x by its primitive entry, never by a
-\ word of that spelling, and swallows its operand.
+\ word of that spelling, swallows its operand and leaves x's first byte.
 : CHAR-LIT-TOK ( str -- )
    PE-SYM-OF PRIM-FIRST-SYM E-PTR EFF-APPLY
-   LITERAL-PAYLOAD-STEP ;
+   LITERAL-PAYLOAD-STEP
+   CPAY-ON @ IF CPAY-B @ TADDR c@ LIT-FACT! THEN ;
 
 : PKG-LIT-COPY-C ( ^u8 n -- ) {: a:^ i:n :}
    a i + c@ CHECKER-FOLD-C PKG-LIT-NAME i + c! ;

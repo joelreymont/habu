@@ -175,9 +175,9 @@ and a field typed with `q` takes only pointers made there.
   copy, drop or memory move of it is rejected once it binds linear.
 - Concrete integers widen when lossless (`u8 → u16 → u32 → cell/i64`). Generic
   `n` accepts structural integer stack cells in either direction: `n` can pass
-  to `u32`, while `i64` needs an explicit conversion. In a definition's body a
-  number literal passes into a fixed-width input or a declared output only when
-  it fits: `65` into `u8`, never `300`. Pointer pointees stay exact; roles
+  to `u32`, while `i64` needs an explicit conversion. In a body or at top level, a
+  number literal, `[char]` or `constant` passes into a fixed-width input or a
+  declared output only when its value fits: `65` into `u8`, never `300`. Pointer pointees stay exact; roles
   (`idx`, `len`, `fd`) never widen. Booleans are real `bool`s: `true`, `false` or a
   comparison, never a raw `0`/`-1`; a `bool` never passes as `n`, so convert
   it with `bool>n` (-1 or 0).
@@ -278,7 +278,7 @@ before the word runs, and `--load` exits 70.
 | a bare `using` import a global also names, in a body, at top level or after `'` | `E-USING-SHADOW-GLOBAL`; at top level or after `'` `--load` exits with status 70 |
 | a top-level word, or `'` of one, nothing defined before it, `1.` or `$GG` among them | `E-UNDEFINED` at the token |
 | `' F execute` or `['] F execute` with F's inputs missing; `0 0 catch` or `0 execute`, a number where an xt belongs | `E-INPUT-UNDERFLOW` at `execute`; `E-MISMATCH` at `catch`, `execute` |
-| `7 0 /`, `: F ( n -- n ) 0 dup drop mod ;`, `0 throw`, `7 0 HALVE` for `: HALVE ( n n -- n ) / ;` or `0 FAIL` for `: FAIL ( n -- ) throw ;`, in a body or at top level: a literal 0 divisor of `/`, `mod` or `/mod`, a literal 0 thrown, or a literal 0 at an input a word with a signature divides by or throws with only stack words, locals, integer and string literals and calls before it; a computed 0 is not rejected | `E-DIV-ZERO`, `fix_divisor`, at the word; `E-THROW-ZERO`, `fix_throw_code`, at `throw` or the call |
+| `7 0 /`, `: F ( n -- n ) 0 dup drop mod ;`, `0 throw`, `7 0 HALVE` for `: HALVE ( n n -- n ) / ;` or `0 FAIL` for `: FAIL ( n -- ) throw ;`, in a body or at top level: a literal or constant 0 divisor of `/`, `mod` or `/mod`, one thrown, or one at an input a word with a signature divides by or throws with only stack words, locals, integer and string literals and calls before it; a 0 computed at run time is not rejected | `E-DIV-ZERO`, `fix_divisor`, at the word; `E-THROW-ZERO`, `fix_throw_code`, at `throw` or the call |
 | outside the packages its private entries belong to, at top level or in a body, a call or tick of a primitive: `0 0 patch32`, `' patch32` | `E-UNDEFINED`, as an unknown word is; the word never runs |
 | `: USE-INF RG-ONE ;  : T3 USE-INF USE-INF SAME-ID ;` with `RG-ONE ( -- fresh-region-a )`, `SAME-ID ( x x -- )`: two calls of an inferred producer are two regions | `E-RIGID-REGION-MISMATCH` |
 | `: K ( mut-view<p,q,fresh-region-b,u8> -- mut-view<p,q,fresh-region-c,u8> ) ;`: a fresh name the body supplies holds an input's region, or one region under two such names (forth.md **Rigid host-allocation identity domains**) | `E-RIGID-REGION-MISMATCH` |

@@ -350,7 +350,10 @@ EXPORT TFAM:TFL-VPADS
 : DO-TOK ( str -- ) {: s:str :}
    DCUR @ {: pre:n :}  RCUR @ {: prer:n :}
    s DO-TOK-BODY
-   CURSYM @ 0 <> IF  pre NZ-CALL-CELLS  pre THROW-ON-EVENT  pre HOP-EVENT  THEN
+   CURSYM @ 0 <> IF
+      pre NZ-CALL-CELLS  pre THROW-ON-EVENT  pre HOP-EVENT
+      TOK-REC @ CONST-FACT!
+   THEN
    pre prer ZERO-USE-TEST ;
 
 \ Open the frames of a match on family FAM: its branches start from MTCH-ROW,
@@ -3776,26 +3779,32 @@ variable TOP-MOVE-PLACES
       TOP-ROW-OFF @ TOP-READ-AT EN.B @ TOP-ROW-OFF !
    REPEAT ;
 
+\ The top entry keeps its literal's value.
+: TOP-READ-VALUE ( n -- )
+   TOP-ROW-OFF @ TOP-READ-AT EN.F !
+   -1 TOP-ROW-OFF @ TOP-READ-AT EN.E ! ;
+
 \ A literal of class cls: CSTR pushes ^u8, NUM n or r, CHAR n; an integer
-\ NUM's entry keeps its value.
+\ NUM's entry keeps its value, and a CHAR's its operand's first byte.
 : TOP-READ-LIT ( str n -- ) {: s:str cls:n :}
    cls TOP-EV-NUM = IF
       s FLOAT-LITERAL-ADMITTED? nip IF CC-R ELSE CC-N THEN TOP-READ-CON TOP-READ-PUSH
-      s INTEGER-LITERAL-ADMITTED? IF
-         TOP-ROW-OFF @ TOP-READ-AT EN.F !
-         -1 TOP-ROW-OFF @ TOP-READ-AT EN.E !
-      ELSE drop THEN EXIT
+      s INTEGER-LITERAL-ADMITTED? IF TOP-READ-VALUE ELSE drop THEN EXIT
    THEN
-   cls TOP-EV-CSTR = IF TOP-READ-PTR-U8 ELSE CC-N TOP-READ-CON THEN TOP-READ-PUSH ;
+   cls TOP-EV-CSTR = IF TOP-READ-PTR-U8 ELSE CC-N TOP-READ-CON THEN TOP-READ-PUSH
+   cls TOP-EV-CHAR = IF s STR:DATA c@ TOP-READ-VALUE THEN ;
+
+\ The top cell holds a literal of this value.
+: TOP-LIT-VALUE ( n -- )
+   CP-LIT swap 0 0 CP-NEW DCUR @ P-PROOF! ;
 
 : TOP-LIT-STEP ( str n -- ) {: s:str cls:n :}
    cls TOP-EV-NUM = IF
       s FLOAT-LITERAL-ADMITTED? nip IF PE-R ELSE PE-N THEN TOP-PUSH
-      s INTEGER-LITERAL-ADMITTED? IF
-         CP-LIT swap 0 0 CP-NEW DCUR @ P-PROOF!
-      ELSE drop THEN EXIT
+      s INTEGER-LITERAL-ADMITTED? IF TOP-LIT-VALUE ELSE drop THEN EXIT
    THEN
-   cls TOP-EV-CSTR = IF PE-PTR-U8 ELSE PE-N THEN TOP-PUSH ;
+   cls TOP-EV-CSTR = IF PE-PTR-U8 ELSE PE-N THEN TOP-PUSH
+   cls TOP-EV-CHAR = IF s STR:DATA c@ TOP-LIT-VALUE THEN ;
 
 \ A string literal's cells, by its keyword's row (`s"`, `s\"` or `[package]`),
 \ as a body's literal takes them.

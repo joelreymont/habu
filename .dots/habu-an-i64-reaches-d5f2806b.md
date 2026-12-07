@@ -9,7 +9,6 @@ created-at: "2026-11-10T13:32:12.588988+02:00"
 Problem: `n` passes to and from every integer type, so any word declared `n` hands a wide value to a narrower input. With `: U8C ( u8 -- ) . ;`, each of these is accepted:
 
 - `: X ( n -- ) U8C ;`, `300 X` prints 300.
-- `300 constant K`, `: X ( -- ) K U8C ;`, `X` prints 300.
 - `: X ( -- ) 300 3 0 ?do loop U8C ;`, `X` prints 300.
 - `: ID ( n -- n ) ;`, `: X ( i64 -- ) ID U8C ;`.
 - `: X ( i64 bool -- ) if drop 5 else then U8C ;`.
@@ -18,11 +17,11 @@ Cause: INT-WIDENS? (src/core/checker.f:3442) and CON-OK? (:3476) answer true for
 
 Settled: any integer passes to `n`. `n` into a fixed-width input needs a conversion, except a literal that fits. `i64` is fixed-width, so `n` into `i64` needs `>I64`. `n` into `addr` is rejected. A join of `n` with a fixed-width type gives `n`. At a loop, entry `n` with back edge `u8` is sound, and entry `u8` with back edge `n` is the narrowing; a literal's known value is dropped at loop entry.
 
-Steps, in order: a constant and `[char]` carry their known value as a literal does; the tree's own narrowing sites, found by a census, get their conversions; then the rule.
+Steps, in order: the tree's own narrowing sites, found by a census, get their conversions; then the rule.
 
 Acceptance: each program above is rejected at the call that narrows, the joins in either arm order, and each is a test through the load.
 
-- A literal that fits stays accepted, and so does `: COUNTED ( n -- n ) {: c:n :} 0 c [: 1+ ;] TIMES ;`.
+- A literal, a constant or a `[char]` that fits stays accepted, in a body and at top level (`: X ( -- ) [char] A U8C ;`, `char A U8C`), and so does `: COUNTED ( n -- n ) {: c:n :} 0 c [: 1+ ;] TIMES ;`.
 - `[: U8C ;] 300 APPLY1R`, with `APPLY1R ( [ a -- ] a -- )`, is rejected as `300 [: U8C ;] APPLY1` is.
 - With P1 and PICK1 words that keep one of two values of one type, `: X ( u8 -- ) 300 swap P1 U8C ;` and `: X ( u8 -- u8 ) 300 [: PICK1 ;] KUP ;` are rejected.
 - With EQ2 a word that takes two values of one type, 65 and a `u8` are accepted in either order.

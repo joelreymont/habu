@@ -143,11 +143,11 @@ TYPED-VARIABLE FLOATS bool              \ set while the float sets run
    $20 AT, $28 AT, v N, s" copy-forward" CALL
    COPY-HASH, ;
 
-\ `fill-bytes` as prim-parity.f runs it: v bytes from 1 take $A5, given as $1A5,
-\ and v bytes from $20 take $5A.
+\ `fill-bytes` as prim-parity.f runs it: v bytes from 1 take $A5 and v bytes
+\ from $20 take $5A.
 : FILLED ( n -- ) {: v:n :}
    COPY-FILL,
-   $1A5 N, 1 AT, v N, s" fill-bytes" CALL
+   $A5 N, 1 AT, v N, s" fill-bytes" CALL
    $5A N, $20 AT, v N, s" fill-bytes" CALL
    COPY-HASH, ;
 

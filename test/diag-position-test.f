@@ -1916,6 +1916,7 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
 
 \ A number literal in a body passes into a fixed-width input or output only when
 \ it fits; its fact rides stack words, the return stack, a local and equal joins.
+\ A constant's value counts as a literal's, here and at top level.
 : TEST-LITERAL-REJECTED ( -- )
    s" : X ( -- ) -1 U8C ;" s" literal `-1` does not fit `u8` (`0`..`255`)" LIT-REJECTED
    s" : X ( -- ) 256 U8C ;" s" literal `256` does not fit `u8` (`0`..`255`)" LIT-REJECTED
@@ -1938,6 +1939,10 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    s" : X ( ^u16 -- ) 70000 swap [: PT ;] K ;"
    s" literal `70000` does not fit `u16` (`0`..`65535`)" LIT-REJECTED
    s" : X ( -- ) 300 {: c :} c U8C ;"
+   s" literal `300` does not fit `u8` (`0`..`255`)" LIT-REJECTED
+   s" 300 constant K300 : X ( -- ) K300 U8C ;"
+   s" literal `300` does not fit `u8` (`0`..`255`)" LIT-REJECTED
+   s" 300 constant K300 K300 U8C"
    s" literal `300` does not fit `u8` (`0`..`255`)" LIT-REJECTED ;
 
 
@@ -1963,7 +1968,9 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    s" : X ( u8 -- ) 300 [: EQ2 ;] K ;" LIT-ACCEPTED
    s" : X ( u8 -- ) 300 swap [: EQ2 ;] K ;" LIT-ACCEPTED
    \ A chain the pointee demands still admits a literal that fits.
-   s" : X ( ^u16 -- ) 65 swap [: PT ;] K ;" LIT-ACCEPTED ;
+   s" : X ( ^u16 -- ) 65 swap [: PT ;] K ;" LIT-ACCEPTED
+   s" 255 constant K255 : X ( -- ) K255 U8C ;" LIT-ACCEPTED
+   s" 255 constant K255 K255 U8C" LIT-ACCEPTED ;
 
 
 : TEST-LITERAL-FIT ( -- )
