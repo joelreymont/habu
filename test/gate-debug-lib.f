@@ -165,6 +165,46 @@ variable GDB-CUT      \ GDB-AFTER's cut point
    s" habu-crash" s" profiler foreign no-crash" GE-EXPECT-ERR-LACKS
    s" PASS: profiler counts ticks inside foreign code instead of dying" type cr ;
 
+\ BURN-ONE's first call looks memset up and leaves a return address into
+\ FFI:FN-LOOKUP in a stack cell no later call writes. A scan of the stack, as
+\ x86-64 walks, names it as ffi-call-3's caller; arm64's frame records do not.
+\ GDB-LATE's loop runs with its own call's return address in the link register.
+: GDB-PROFILER-FFI-CHAIN ( -- )
+   HB-TARGET-ARM64? 0= if exit then
+   GE-HB-RESET
+   GDB-SRC-PROF
+   s" require src/lib/ffi-abi.f" GE-SRC-LINE
+   s" package GDBFFI public PROCESS-SYMBOLS" GE-SRC-LINE
+   s" FUNCTION: BURN-CALL memset ( ^u8 n n -- ^u8 ) ;FUNCTION" GE-SRC-LINE
+   s" create GDBFFI-BUF 1048576 allot" GE-SRC-LINE
+   s" : BURN-ONE ( -- ) GDBFFI-BUF 0 1048576 BURN-CALL drop ;" GE-SRC-LINE
+   s" : BURNER ( -- ) 20000 0 do BURN-ONE loop ;" GE-SRC-LINE
+   s" : MID ( -- n ) BURNER 1 ;" GE-SRC-LINE
+   s" : SPIN ( n -- ) begin 1- dup 0= until drop ;" GE-SRC-LINE
+   s" : RUN ( [ -- ] -- n ) execute 1 ;" GE-SRC-LINE
+   s" ;package" GE-SRC-LINE
+   s" 0 prof-on : GDB-NEW ( -- n ) GDBFFI:MID 1+ ; GDB-NEW drop" GE-SRC-LINE
+   s" : GDB-LEAF ( -- ) 80000000 begin 1- dup 0= until drop ;" GE-SRC-LINE
+   s" : GDB-OVER ( -- n ) GDB-LEAF 1 ; GDB-OVER drop" GE-SRC-LINE
+   s" : GDB-LATE ( -- ) 9 GDBFFI:SPIN 80000000 begin 1- dup 0= until drop ;" GE-SRC-LINE
+   s" ' GDB-LATE GDBFFI:RUN drop prof-off prof-json" GE-SRC-LINE
+   GDB-PROF-RUN
+   s" profiler FFI caller chain" GE-EXPECT-OK
+   GT-OUT$ -1 GDB-ACCOUNT
+   S\" {\"word\":\"GDBFFI:BURN-CALL\",\"caller\":\"GDBFFI:BURN-ONE\""
+   s" no edge from the FUNCTION: word to its caller" GE-EXPECT-OUT-HAS
+   S\" {\"word\":\"GDBFFI:BURN-ONE\",\"caller\":\"GDBFFI:BURNER\""
+   s" no edge from the FUNCTION: word's caller to its own" GE-EXPECT-OUT-HAS
+   S\" {\"word\":\"FFI:ffi-call-3\",\"caller\":\"FFI:FN-LOOKUP\""
+   s" a stale stack cell named ffi-call-3's caller" GE-EXPECT-OUT-LACKS
+   S\" {\"word\":\"GDBFFI:MID\",\"caller\":\"(unknown)\""
+   s" a caller compiled after prof-on is not (unknown)" GE-EXPECT-OUT-HAS
+   S\" {\"word\":\"GDB-OVER\",\"caller\":\"(unknown)\""
+   s" a caller only the report names has no caller line" GE-EXPECT-OUT-HAS
+   S\" {\"word\":\"GDB-LATE\",\"caller\":\"execute\""
+   s" a word compiled after prof-on lost its caller after a call" GE-EXPECT-OUT-HAS
+   s" PASS: profiler charges an FFI call's samples up its caller chain" type cr ;
+
 \ A task that runs prof-on gets its own ticks while the main thread waits in
 \ its join: Linux's timer signals the task, macOS's main thread forwards them.
 : GDB-PROFILER-TASK ( -- )
@@ -675,6 +715,7 @@ variable GDB-SKEWED
    s" hb-gate-debug" GT-START
    GDB-PROFILER
    GDB-PROFILER-FOREIGN
+   GDB-PROFILER-FFI-CHAIN
    GDB-PROFILER-TASK
    GDB-PROFILER-OWNER
    GDB-PROFILER-CLOCK
