@@ -9,6 +9,7 @@ require src/lib/error.f
 require src/lib/string.f
 require src/lib/test/assert.f
 require src/lib/adt/nullable.f
+require src/lib/adt/result.f
 
 package PTR-ELEM-TEST
 
@@ -35,6 +36,23 @@ public
 
 STRUCTURE by-value<a> FIELD x a ;STRUCTURE
 NEWTYPE handle
+
+STRUCTURE feed<a> FIELD f [ a -- ] ;STRUCTURE
+: RUN-FEED ( feed<i64> -- ) PTR--ELEM--TEST-FEED:UNMAKE -5 swap execute ;
+: SHOW-U8 ( u8 -- ) drop ;
+: MAKE-FEED ( -- feed<u8> ) [: SHOW-U8 ;] PTR--ELEM--TEST-FEED:MAKE ;
+: MAKE-FEED-I64 ( -- feed<i64> ) [: drop ;] PTR--ELEM--TEST-FEED:MAKE ;
+
+STRUCTURE feeder<a> FIELD f [ [ a -- ] -- ] ;STRUCTURE
+: TAKE-I64 ( i64 -- ) drop ;
+: RUN-FEEDER ( feeder<i64> -- ) PTR--ELEM--TEST-FEEDER:UNMAKE [: TAKE-I64 ;] swap execute ;
+: FEED-5 ( [ u8 -- ] -- ) 5 swap execute ;
+: MAKE-FEEDER ( -- feeder<u8> ) [: FEED-5 ;] PTR--ELEM--TEST-FEEDER:MAKE ;
+
+STRUCTURE pass<a> FIELD f [ a -- a ] ;STRUCTURE
+
+STRUCTURE ph<a> FIELD x n ;STRUCTURE
+STRUCTURE op<b> FIELD q [ ph<b> -- ] ;STRUCTURE
 
 private
 
@@ -117,6 +135,28 @@ private
    s" PE-TAGGED8 ( ^u8 -- n ) >TAGGED TAKE-TAGGED" REJECTS
    s" PE-TAGGEDN ( ^n -- n ) >TAGGED TAKE-TAGGED" CERTIFIES
    s" PE-BY-VALUE ( by-value<u8> -- by-value<n> )" CERTIFIES
+   s" PE-RESULT ( result<u8,n> -- result<n,n> )" CERTIFIES
+   s" PE-FEED ( -- ) MAKE-FEED RUN-FEED" REJECTS   \ RUN-FEED would hand -5 to a [ u8 -- ] quotation
+   s" PE-FEED-SAME ( -- ) MAKE-FEED-I64 RUN-FEED" CERTIFIES
+   s" PE-FEED-WIDEN ( feed<u8> -- feed<i64> )" REJECTS
+   s" PE-FEED-WIDEN-DIRECT ( [ u8 -- ] -- [ i64 -- ] )" REJECTS
+   s" PE-FEED-NARROW ( feed<i64> -- feed<u8> )" CERTIFIES
+   s" PE-FEED-NARROW-DIRECT ( [ i64 -- ] -- [ u8 -- ] )" CERTIFIES
+   s" PE-FEED-FROM-N ( feed<n> -- feed<i64> )" CERTIFIES
+   s" PE-FEED-FROM-N-DIRECT ( [ n -- ] -- [ i64 -- ] )" CERTIFIES
+   s" PE-FEED-TO-N ( feed<i64> -- feed<n> )" CERTIFIES
+   s" PE-FEED-TO-N-DIRECT ( [ i64 -- ] -- [ n -- ] )" CERTIFIES
+   s" PE-FEEDER ( -- ) MAKE-FEEDER RUN-FEEDER" CERTIFIES
+   s" PE-FEEDER-WIDEN ( feeder<u8> -- feeder<i64> )" CERTIFIES
+   s" PE-FEEDER-WIDEN-DIRECT ( [ [ u8 -- ] -- ] -- [ [ i64 -- ] -- ] )" CERTIFIES
+   s" PE-PASS-WIDEN ( pass<u8> -- pass<i64> )" REJECTS
+   s" PE-PASS-WIDEN-DIRECT ( [ u8 -- u8 ] -- [ i64 -- i64 ] )" REJECTS
+   s" PE-PASS-FROM-N ( pass<n> -- pass<i64> )" CERTIFIES
+   s" PE-PASS-FROM-N-DIRECT ( [ n -- n ] -- [ i64 -- i64 ] )" CERTIFIES
+   s" PE-OP-WIDEN ( op<u8> -- op<i64> )" REJECTS
+   s" PE-OP-WIDEN-DIRECT ( [ ph<u8> -- ] -- [ ph<i64> -- ] )" REJECTS
+   s" PE-OP-NARROW ( op<i64> -- op<u8> )" CERTIFIES
+   s" PE-OP-NARROW-DIRECT ( [ ph<i64> -- ] -- [ ph<u8> -- ] )" CERTIFIES
    s" PE-NONE ( -- nullable<handle> ) NULLABLE:NONE" CERTIFIES ;
 
 \ ---- unchanged behaviour ---------------------------------------------------

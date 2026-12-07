@@ -274,6 +274,8 @@ EXPORT CHECK:PARAM-SCR-N
 EXPORT CHECK:PARAM>ARG
 EXPORT CHECK:PARAM>ARGC
 EXPORT CHECK:PARAM>FAM
+EXPORT CHECK:PAIRS-FLIPPED
+EXPORT CHECK:PAIRS-FORWARD
 EXPORT CHECK:PAY
 EXPORT CHECK:PTR>INNER
 EXPORT CHECK:PTX-CPCOMMITTED-FAM
@@ -314,11 +316,11 @@ EXPORT CHECK:TFAM-LAYOUT?-XT
 EXPORT CHECK:TFAM-LIN-N-XT
 EXPORT CHECK:TFAM-MAY-LIN-XT
 EXPORT CHECK:TFAM-MEMBERS-XT
+EXPORT CHECK:TFAM-PAIR-SLOT-XT
 EXPORT CHECK:TFAM-PKG-XT
 EXPORT CHECK:TFAM-REGION-SLOT-XT
 EXPORT CHECK:TFAM-RESOLVE-XT
 EXPORT CHECK:TFAM-SCOPE-SLOT-XT
-EXPORT CHECK:TFAM-STORE-SLOT-XT
 EXPORT CHECK:TFAM-TYPE-SLOT-XT
 EXPORT CHECK:TFAM-WIDTH-SLOT-XT
 EXPORT CHECK:TFAM-WIDTH-XT
@@ -1520,8 +1522,10 @@ variable FVX-CAP     0 FVX-CAP !     \ PF-CAP the buckets were sized for
 \ never memoized. Process-local, like VNX.
 
 0 constant TFM-LINEAR
-1 constant TFM-STORE
-4 cells constant TFM-REC                    \ (stamp, answer) per fact
+1 constant TFM-STORE   \ the slots held beneath storage
+2 constant TFM-NEG     \ the slots reached through an odd number of quotation inputs, exact only outside TFM-STORE
+3 constant TFM-POS     \ the slots reached through an even number, exact only outside TFM-STORE
+8 cells constant TFM-REC                    \ (stamp, answer) per fact
 create TFM-BOOT   TF-CAP-INIT TFM-REC * allot
 PERSISTED-PTR-VARIABLE TFM-P   TFM-BOOT TFM-P !
 variable TFM-CAP   TF-CAP-INIT TFM-CAP !   \ families TFM-P holds
@@ -1812,55 +1816,83 @@ defer TFAM-WIDTH-SLOT-FWD ( n n -- bool )   \ ( fam slot -- reads? ) forward ref
 : TFAM-WIDTH-SLOT-INSTALL ( -- ) [: TFAM-WIDTH-SLOT? ;] is TFAM-WIDTH-SLOT-FWD ;
 TFAM-WIDTH-SLOT-INSTALL
 
-\ --- which argument slots reach storage (checker.f PARAM-PAIR-SLOT), memoized under
-\ TFM-EPOCH: the kinds and OPAQUE read here are set before the field commit moves it.
+\ --- which argument slots a family's members hold, and how, memoized under TFM-EPOCH:
+\ the kinds and OPAQUE read here are set before the field commit moves it.
 -1 constant STORE-ALL
-defer TFAM-STORE-MASK-FWD ( n -- n )   \ ( fam -- mask ) forward ref for a nested application
+defer TFAM-HOLD-MASK-FWD ( n n -- n )   \ ( fam hold -- mask ) forward ref for a nested application
 
 
-\ The walk ends: a family names itself only beneath a pointer, where held is true and
-\ no nested mask is asked.
-: SCH-STORE-MASK ( n bool -- n )   \ slots whose parameter node holds beneath storage
-   {: node:n held:bool :}
-   node SCHEMA-PARAM? IF held IF 1 node SCHEMA-A@ lshift ELSE 0 THEN EXIT THEN
-   node SCHEMA-PTR? IF node SCHEMA-A@ RES-TRUE RECURSE EXIT THEN
+: TFAM-HOLDS? ( n n n -- bool )   \ family, argument slot, hold -> its members hold the slot so
+   {: fam:n slot:n hold:n :}
+   fam hold TFAM-HOLD-MASK-FWD  1 slot lshift and 0 <> ;
+
+
+: TFAM-PAIR-SLOT ( n n -- n )
+   {: fam:n slot:n :}
+   fam slot TFM-STORE TFAM-HOLDS? IF 0 EXIT THEN
+   fam slot TFM-NEG TFAM-HOLDS? {: neg:bool :}
+   fam slot TFM-POS TFAM-HOLDS?  neg 0= or IF PAIRS-FORWARD ELSE 0 THEN
+   neg IF PAIRS-FLIPPED or THEN ;
+
+
+\ A node's hold is 0 beneath storage, else the PAIRS- bits it is reached by.
+: HOLD-FLIP ( n -- n )   \ a quotation's input swaps the bits
+   dup PAIRS-FORWARD and 0 <> IF PAIRS-FLIPPED ELSE 0 THEN
+   swap PAIRS-FLIPPED and 0 <> IF PAIRS-FORWARD or THEN ;
+
+
+: HOLD-IS? ( n n -- bool ) {: hold:n want:n :}
+   want TFM-STORE = IF hold 0= EXIT THEN
+   hold  want TFM-NEG = IF PAIRS-FLIPPED ELSE PAIRS-FORWARD THEN  and 0 <> ;
+
+
+\ The walk ends: a family names itself only beneath a pointer, where the hold is 0
+\ and no nested mask is asked.
+: SCH-HOLD-MASK ( n n n -- n )   \ node, its hold, the hold sought -> slots whose parameter node is held so
+   {: node:n hold:n want:n :}
+   node SCHEMA-PARAM? IF hold want HOLD-IS? IF 1 node SCHEMA-A@ lshift ELSE 0 THEN EXIT THEN
+   node SCHEMA-PTR? IF node SCHEMA-A@ 0 want RECURSE EXIT THEN
    node SCHEMA-APP? IF
-      held IF 0 ELSE node SCHEMA-A@ TFAM-STORE-MASK-FWD THEN {: g:n :}
-      node SCHEMA-B@ {: start:n :}
+      node SCHEMA-A@ {: g:n :}   node SCHEMA-B@ {: start:n :}
       0  node SCHEMA-C@ 0 ?do
-         start i + SCHEMA-ROOT@  held g 1 i lshift and 0 <> or  RECURSE or
+         hold 0= IF 0 ELSE g i TFAM-PAIR-SLOT THEN {: pairs:n :}
+         pairs PAIRS-FORWARD and 0 <> IF hold ELSE 0 THEN
+         pairs PAIRS-FLIPPED and 0 <> IF hold HOLD-FLIP or THEN {: h:n :}
+         start i + SCHEMA-ROOT@ h want RECURSE or
       loop EXIT
    THEN
    node SCHEMA-QUOT? IF
       0  SCH-QUOT-ROWS 0 ?do
          node i SCHEMA-QUOT-ROW@ {: row:n :}
+         i 0 =  i 2 = or IF hold HOLD-FLIP ELSE hold THEN {: h:n :}
          row SCHEMA-ROW-OK? IF
-            row SCHEMA-ROW-COUNT@ 0 ?do row i SCHEMA-ROW-ELEM@ held RECURSE or loop
+            row SCHEMA-ROW-COUNT@ 0 ?do row i SCHEMA-ROW-ELEM@ h want RECURSE or loop
          THEN
       loop EXIT
    THEN
    0 ;
 
 
-: FIELDS-STORE-MASK ( n -- n )   \ the declared fields' storage slots
-   {: fam:n :}
+: FIELDS-HOLD-MASK ( n n -- n )   \ family, hold -> the declared fields' slots held so
+   {: fam:n want:n :}
    0  fam TFAM-FLD-COUNT@ 0 ?do
-      fam TFAM-FLD-START@ i + PF-SCH@ SCHEMA-ROOT@ RES-FALSE SCH-STORE-MASK or
+      fam TFAM-FLD-START@ i + PF-SCH@ SCHEMA-ROOT@ PAIRS-FORWARD want SCH-HOLD-MASK or
    loop ;
 
 
-: SUMV-STORE-MASK ( n -- n )
-   {: vid:n :}
-   0  vid SUMV-PAY-N 0 ?do vid i SUMV-PAY-ROOT SCHEMA-ROOT@ RES-FALSE SCH-STORE-MASK or loop ;
+: SUMV-HOLD-MASK ( n n -- n )
+   {: vid:n want:n :}
+   0  vid SUMV-PAY-N 0 ?do vid i SUMV-PAY-ROOT SCHEMA-ROOT@ PAIRS-FORWARD want SCH-HOLD-MASK or loop ;
 
 
-: TFAM-STORE-WALK ( n -- n )
-   {: fam:n :}
-   fam TFAM-OPAQUE? IF STORE-ALL EXIT THEN
-   fam TFAM-PRODUCT? IF fam FIELDS-STORE-MASK EXIT THEN
-   fam TFAM-SUM? fam TFAM-ENUM? or 0= IF STORE-ALL EXIT THEN
-   fam SUM-NAMED-PAYLOAD? IF fam FIELDS-STORE-MASK EXIT THEN
-   0  fam TFAM-VAR-COUNT@ 0 ?do fam TFAM-VAR-START@ i + SUMV-STORE-MASK or loop ;
+: TFAM-HOLD-WALK ( n n -- n )
+   {: fam:n want:n :}
+   want TFM-STORE = IF STORE-ALL ELSE 0 THEN {: all:n :}
+   fam TFAM-OPAQUE? IF all EXIT THEN
+   fam TFAM-PRODUCT? IF fam want FIELDS-HOLD-MASK EXIT THEN
+   fam TFAM-SUM? fam TFAM-ENUM? or 0= IF all EXIT THEN
+   fam SUM-NAMED-PAYLOAD? IF fam want FIELDS-HOLD-MASK EXIT THEN
+   0  fam TFAM-VAR-COUNT@ 0 ?do fam TFAM-VAR-START@ i + want SUMV-HOLD-MASK or loop ;
 
 
 : TFAM-TYPE-SLOT? ( n n -- bool )   \ a PK-TYPE slot no value fills: it names the type of storage its family addresses
@@ -1874,19 +1906,16 @@ defer TFAM-STORE-MASK-FWD ( n -- n )   \ ( fam -- mask ) forward ref for a neste
    0  fam TFAM-ARITY@ 0 ?do fam i TFAM-TYPE-SLOT? IF 1 i lshift or THEN loop ;
 
 
-: TFAM-STORE-MASK ( n -- n )
-   {: fam:n :}
-   fam TFM-STORE TFM@ IF EXIT THEN drop
-   fam TFAM-STORE-WALK  fam TYPE-SLOT-MASK or  dup fam TFM-STORE TFM! ;
+: TFAM-HOLD-MASK ( n n -- n )
+   {: fam:n want:n :}
+   fam want TFM@ IF EXIT THEN drop
+   fam want TFAM-HOLD-WALK
+   want TFM-STORE = IF fam TYPE-SLOT-MASK or THEN
+   dup fam want TFM! ;
 
 
-: TFAM-STORE-MASK-INSTALL ( -- ) [: TFAM-STORE-MASK ;] is TFAM-STORE-MASK-FWD ;
-TFAM-STORE-MASK-INSTALL
-
-
-: TFAM-STORE-SLOT? ( n n -- bool )   \ argument slot `slot` reaches storage
-   {: fam:n slot:n :}
-   fam TFAM-STORE-MASK  1 slot lshift and 0 <> ;
+: TFAM-HOLD-MASK-INSTALL ( -- ) [: TFAM-HOLD-MASK ;] is TFAM-HOLD-MASK-FWD ;
+TFAM-HOLD-MASK-INSTALL
 
 
 : PF-MATCH? ( n n str n -- bool ) {: fam:n var:n ns:str id:n :}
@@ -5111,7 +5140,7 @@ EXPORT CHECK:OK
    [: TFAM-PK@ PK-SCOPE = ;] is TFAM-SCOPE-SLOT-XT
    [: TFAM-PK@ PK-REGION = ;] is TFAM-REGION-SLOT-XT
    [: TFAM-TYPE-SLOT? ;] is TFAM-TYPE-SLOT-XT
-   [: TFAM-STORE-SLOT? ;] is TFAM-STORE-SLOT-XT   \ which argument slots reach storage: a pair of one demands both sides
+   [: TFAM-PAIR-SLOT ;] is TFAM-PAIR-SLOT-XT
    [: SUMV-FROM-CTOR-SYM nip ;] is CTOR-SYM?-XT ;   \ a generated constructor moves exactly its payload (checker.f LIN-EFF-PASS)
 TFAM-HOOK-INSTALL
 

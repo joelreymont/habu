@@ -194,8 +194,8 @@ public
    THEN
    node ;
 
-\ REQUIRE-POINTEE on each pointee in a field type, as SCH-STORE-MASK walks it;
-\ again at close, as a pointee naming the declared family was judged fieldless.
+\ REQUIRE-POINTEE on each pointee in a field type; again at close, as a pointee
+\ naming the declared family was judged fieldless.
 : REQUIRE-POINTEES ( n str -- )
    {: node:n why:str :}
    node SCHEMA-PTR? IF

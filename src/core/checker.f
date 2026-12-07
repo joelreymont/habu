@@ -2016,7 +2016,10 @@ defer TFAM-WIDTH-SLOT-XT ( n n -- bool )                \ family id + arg slot -
 defer TFAM-SCOPE-SLOT-XT ( n n -- bool )                \ family id + arg slot -> a scope parameter
 defer TFAM-REGION-SLOT-XT ( n n -- bool )               \ family id + arg slot -> a region identity
 defer TFAM-TYPE-SLOT-XT ( n n -- bool )                 \ family id + arg slot -> a phantom element type
-defer TFAM-STORE-SLOT-XT ( n n -- bool )                \ family id + arg slot -> the argument reaches storage (PARAM-PAIR-SLOT)
+1 constant PAIRS-FORWARD   2 constant PAIRS-FLIPPED
+\ Family id + arg slot -> 0 for a slot held beneath storage or whose family hides its
+\ members, else the PAIRS- bits its argument pairs by; one no member holds pairs forward.
+defer TFAM-PAIR-SLOT-XT ( n n -- n )
 defer TFAM-CON-LIN-XT ( n -- bool )                     \ family schemas contain a concrete linear value
 defer TFAM-MEMBERS-XT ( n -- n )                        \ layout term -> row of its field and variant payload types, instantiated over its args
 defer TFAM-LIN-N-XT ( n -- n )                         \ instantiated owning schema's linear capability count
@@ -2505,7 +2508,7 @@ variable EXT-REDX-FAM   0 EXT-REDX-FAM !
    [: 2drop RES-FALSE ;] is TFAM-SCOPE-SLOT-XT
    [: 2drop RES-FALSE ;] is TFAM-REGION-SLOT-XT
    [: 2drop RES-FALSE ;] is TFAM-TYPE-SLOT-XT
-   [: 2drop RES-TRUE ;] is TFAM-STORE-SLOT-XT
+   [: 2drop 0 ;] is TFAM-PAIR-SLOT-XT
    [: drop RES-FALSE ;] is CTOR-SYM?-XT ;
 TFAM-QUERY-DEFAULTS
 
@@ -2703,8 +2706,12 @@ variable CUR-LIT
 variable CUR-HOLD1   variable CUR-HOLD2
 1 constant ROLE-D1   2 constant ROLE-D2
 \ Set on a pair inside a quotation's inputs: its first term comes from the
-\ quotation's runner. A quotation pair's input pairs toggle it.
+\ quotation's runner.
 4 constant ROLE-NEG
+\ The role of an input's pair, pushed with its terms swapped; a pair demanded on
+\ both sides stays so at every depth.
+: ROLE-FLIP ( n -- n )
+   dup 3 and  dup 0= IF drop 3 THEN  swap ROLE-NEG and ROLE-NEG xor or ;
 variable CALL-DIN   variable CALL-DOUT
 SCRATCH{
 variable CALL-ARMED   variable CALL-HIT
@@ -5368,9 +5375,8 @@ variable XT-DECL
    RES-TRUE ;
 
 
-\ A family argument's variance: one that reaches storage is read and written,
-\ so both sides are demanded and it never widens; one held only by value takes
-\ the pair's roles. One that names a scope or a region never widens either.
+\ A family argument held in storage is demanded on both sides; it and one naming a scope
+\ or a region never widen. One held by value pairs as its members do.
 : PARAM-PAIR-SLOT ( n n n -- )
    {: t1:n t2:n slot:n :}
    t1 slot PARAM>ARG T-RES {: a:n :}
@@ -5381,14 +5387,20 @@ variable XT-DECL
    ELSE b a fam slot PARAM-BIND-OK? IF
       a b PAY TV!
    ELSE
-      fam slot TFAM-STORE-SLOT-XT {: stored:bool :}
+      fam slot TFAM-PAIR-SLOT-XT {: pairs:n :}
+      pairs 0= {: stored:bool :}
       CUR-ARG @ >r 0 CUR-ARG !   CUR-ROLE @ >r   CUR-HOLD1 @ >r   CUR-HOLD2 @ >r   CUR-STRICT @ >r
       stored IF CUR-ROLE @ ROLE-NEG and ROLE-D1 or ROLE-D2 or CUR-ROLE ! THEN
       t1 LAYOUT-PARAM? IF t1 ELSE 0 THEN CUR-HOLD1 !
       t2 LAYOUT-PARAM? IF t2 ELSE 0 THEN CUR-HOLD2 !
       fam slot TFAM-SCOPE-SLOT-XT  fam slot TFAM-REGION-SLOT-XT or  stored or
       POINTEE? 0= and IF STRICT-ARG CUR-STRICT ! THEN
-      a b PAIR
+      stored  pairs PAIRS-FORWARD and 0 <>  or IF a b PAIR THEN
+      pairs PAIRS-FLIPPED and 0 <> IF
+         CUR-ROLE @ ROLE-FLIP CUR-ROLE !
+         CUR-HOLD1 @ CUR-HOLD2 @ CUR-HOLD1 ! CUR-HOLD2 !
+         b a PAIR
+      THEN
       r> CUR-STRICT !  r> CUR-HOLD2 !  r> CUR-HOLD1 !  r> CUR-ROLE !  r> CUR-ARG !
    THEN THEN ;
 
@@ -5774,11 +5786,7 @@ EXPORT CHECKER-QUOT-FRESH:UNLIST
    RES-FALSE ;
 
 
-\ A quotation's input rows flow in from whoever executes it, so their pairs are
-\ pushed flipped; a pair demanded on both sides stays so at every depth.
 defer U-DRAIN-XT ( n -- )
-: ROLE-FLIP ( n -- n )
-   dup 3 and  dup 0= IF drop 3 THEN  swap ROLE-NEG and ROLE-NEG xor or ;
 
 
 \ A block part that must read no local rejects a block's scope as a local's

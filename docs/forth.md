@@ -1452,6 +1452,10 @@ at the top level of a stack cell or in a family argument held only by value
 (`result<u8,n>` into `result<n,n>`), and only in an input or coercion position —
 never inside a `^` pointee, never between roles, never between `bool` and an
 integer (`bool>n` converts a `bool` to -1 or 0), never between `r` and `f32`.
+Such an argument widens as the members holding it would written out: the other
+way in a quotation's input (`qv<i64>` passes as `qv<u8>` for
+`STRUCTURE qv<a> FIELD f [ a -- ] ;STRUCTURE`, `qv<u8>` not as `qv<i64>`), and
+neither way when held in both an input and an output.
 
 `n` unifies with every integer type unconditionally. For the others, `got`
 flows into `want` when `width(got) <= width(want)` and one of: either sign
