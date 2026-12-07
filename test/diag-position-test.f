@@ -508,6 +508,30 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    GJA-LINE# @ 1 T=
    FX-PATH$ CANON$ SHADOWED-FN-AT ;
 
+\ A sumtype of open width is one term on the row and two cells of the frame:
+\ the -rot that reads one cell below it reaches under the declared inputs.
+: WIDE-ROT-AT ( str -- )
+   {: path:str :}
+   0 s" code" s" E-INPUT-UNDERFLOW" FIELD=
+   0 s" message" s" (needs 4, has 3)" FIELD-HAS
+   0 s" -rot" 6 29 137 141 path FX$ AT-IN ;
+
+: TEST-WIDE-ROT-UNDERFLOW ( -- )
+   s" a -rot over a sumtype of open width that reaches under its inputs" T-LABEL
+   SB-RESET
+   s" SUMTYPE wrot<a,b>" SB-APPEND LF+
+   s"   VARIANT ok  a ;VARIANT" SB-APPEND LF+
+   s"   VARIANT err b ;VARIANT" SB-APPEND LF+
+   s" ;SUMTYPE" SB-APPEND LF+
+   s" : WROT-SAME ( a a -- a ) drop ;" SB-APPEND LF+
+   s" : WROT-T ( n n -- ) WROT:OK -rot WROT-SAME ;" SB-APPEND LF+
+   s" wide-rot.f" FIXTURE!
+   s" " 70 CHECK-EXIT
+   FX-PATH$ WIDE-ROT-AT
+   s" --verify-only" CHECK
+   GJA-LINE# @ 1 T=
+   FX-PATH$ CANON$ WIDE-ROT-AT ;
+
 \ A definer's rejection under --all-errors does not stop the definitions' check.
 : TEST-ALL-RESERVED ( -- )
    s" a reserved definition name, then an undefined word, under --all-errors" T-LABEL
@@ -5376,6 +5400,7 @@ HB-TARGET-LINUX? 0= [if]
    TEST-IS-SHADOW
    TEST-SHADOWED-ARITY
    TEST-SHADOWED-FUNCTION
+   TEST-WIDE-ROT-UNDERFLOW
    TEST-SHADOWED-CASE
    TEST-GENERATED-CASE
    TEST-QUALIFIED-CASE

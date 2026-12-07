@@ -22342,6 +22342,11 @@ variable XG-N   variable XG-TN   variable XG-ROW
       1 +
    REPEAT drop RES-TRUE ;
 
+\ The cells XG-READ took, counted as ROW-CELLS counts the row: a term not
+\ split into hidden cells, such as one of open width, is all its cells.
+: XG-CELLS ( -- n )
+   0  XG-TN @ 0 ?do  i XG-TERM @ ROW-TERM-CELLS +  loop ;
+
 : XG-PUSH-GROUP ( n n -- n ) {: gi:n :}   \ ( row -- row ) push group gi, deepest cell first
    XG-START gi cells + @ {: st:n :}
    XG-LEN gi cells + @ {: len:n :}
@@ -22480,7 +22485,7 @@ variable XG-N   variable XG-TN   variable XG-ROW
       2dup ROW-DROP-N R-RES P>TYPE T-RES  dup HIDDEN-PARAM? IF T-WIDTH ELSE drop 1 THEN  +
    loop drop
    s WF-XPORT-K  XG-READ 0= IF EXIT THEN
-   based IF XG-TN @ UF-NEED ! THEN
+   based IF XG-CELLS UF-NEED ! THEN
    based  UF-NEED @ UF-HAVE @ >  and {: under:bool :}   \ the read spent the caller's frame
    OK @ under and  s WF-XPORT-RROW? 0= and IF STEP-UNDERFLOW! THEN
    REC-ON @ IF s XPORT-CALL THEN
