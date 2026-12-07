@@ -378,8 +378,8 @@ out an image, loads it or talks to a board. The decisions:
   pass, and an emitter producing a position-fixed image. One ARM32 backend selects CPU,
   instruction state and float ABI independently: FPU presence does not select
   hard-float argument passing.
-- **Gate.** The encoder tests; a QEMU device peer under `test/`, started like
-  `test/serial.py`, booting the image on `mps2-an386` with its UART as the serial link; a monitor protocol
+- **Gate.** The encoder tests; a Habu test that is the peer of a serial port, as
+  `src/lib/serial-test.f` is, booting the image in QEMU on `mps2-an386` with its UART as the serial link; a monitor protocol
   test (write bytes, read them back, call a word that toggles a memory cell,
   reset); a kernel test with two tasks and an interrupt-driven UART echo; and
   a demo with a background task driving a GPIO pattern while the console

@@ -80,7 +80,6 @@ CAST: N>BLEN ( n -- NUM:byte-len )
 
 
 \ libc's calls. Darwin passes ioctl's variadic pointer on the stack.
-\ test/serial.py covers these boundaries through real kernel pseudoterminals.
 PROCESS-SYMBOLS
 FUNCTION: OPEN-CALL open ( ^u8 n -- i32 ) ;FUNCTION
 FUNCTION: GET-CALL ioctl ( n n ^u8 -- i32 )

@@ -9,8 +9,8 @@ rule is named where the reason depends on it.
 - Tools, test harnesses and build drivers are checked Habu programs run by
   `bin/hb`. A shell or Python file may only invoke `bin/hb`, with no logic,
   parsing or policy. The one exception is the device-peer scripts under `test/`
-  that stand in for a foreign machine (serial, XMODEM, UDP, the embedded
-  assembler hosts, and `test/wasm/run.mjs` and `test/wasm/data-peer.mjs`, which
+  that stand in for a foreign machine (XMODEM, UDP, the embedded assembler
+  hosts, and `test/wasm/run.mjs` and `test/wasm/data-peer.mjs`, which
   run a Wasm module under bun). Any other non-Habu file under `tools/` or
   `test/` is a defect to convert. Tools that tests and builds run are built
   into `hb`, so running one rebuilds no image.
