@@ -24,13 +24,15 @@ split-str
 \ member's child stays a zombie under it and its pid is not handed on. An orphan
 \ member, reached through its group, has no such pin: a stranger handed its pid
 \ before the walk ends is killed with the tree, which takes the host's pid
-\ counter coming round within SETTLE-MS and the pass that crosses it. SIGKILL
+\ counter coming round during the walk, whose wall time nothing bounds. SIGKILL
 \ ends a stopped process without running it again.
 \ A STOPPED PROCESS STILL FINISHES THE SYSTEM CALL IT WAS IN, and a spawn is
 \ one. So a member is settled only when it is stopped and no thread of it runs
 \ in the kernel, and the walk ends on QUIET-PASSES such passes in a row. A
-\ member found running is stopped again, on every host. A walk that reaches
-\ SETTLE-MS first writes one line saying so to fd 2, in one write.
+\ member found running is stopped again, on every host. A pass that is not quiet
+\ cuts the walk off once its thread has run SETTLE-MS of CPU time since the walk
+\ began: the members are killed as they stand, and one line, in one write, says
+\ so on fd 2. Wall time would count time the host keeps the walker from running.
 \
 \ CPU-NS adds up the CPU time, user and system, that a process and every live
 \ process descended from it have run, each with the time of the children it
@@ -62,12 +64,13 @@ require src/lib/fs-list.f
 require src/lib/fs-identity.f
 require src/lib/task.f
 require src/lib/time.f
+require src/lib/time-cpu.f
 
 package PROC-TREE
 
 private
 
-2000 constant SETTLE-MS             \ the walk's whole window; a tree that will not settle is killed as it stands
+2000 constant SETTLE-MS             \ of the walking thread's CPU time
 2 constant QUIET-PASSES
 
 DYNAMIC-BUFFER MEMBERS n
@@ -261,9 +264,9 @@ FUNCTION: PID-INFO proc_pidinfo ( n n n ^u8 n -- i32 ) ;FUNCTION
 \
 \ A stat file or task directory that is gone (ENOENT or ESRCH) is a process or
 \ thread that ended since it was listed. A rejected one (EACCES under hidepid,
-\ say) leaves its member awake, so the walk stops it again and ends at
-\ SETTLE-MS; a listed pid whose stat is rejected is not known to be a member
-\ and is passed over.
+\ say) leaves its member awake, so the walk stops it again until it is cut
+\ off; a listed pid whose stat is rejected is not known to be a member and is
+\ passed over.
 
 512 constant STAT-CAP
 64 constant STAT-PATH-CAP           \ /proc/<pid>/task/<tid>/stat, each id at most seven digits
@@ -440,15 +443,17 @@ ENUM load DERIVE eq loaded gone rejected ;ENUM
    SB-RESET
    s" proc-tree: walk of " SB-APPEND  WALK-NAME
    s"  cut off at " SB-APPEND  SETTLE-MS FMT:SB-U
-   s"  ms, " SB-APPEND  MEMBER-N @ FMT:SB-U
+   s"  ms of its CPU time, " SB-APPEND  MEMBER-N @ FMT:SB-U
    s"  members killed as they stood" SB-APPEND  $0A SB-APPEND-C
    2 SB$ write drop ;
 
 : SETTLE ( -- )
-   mono-ns SETTLE-MS TIME:NS-PER-MS * + {: deadline:n :}
+   TIME:THREAD-CPU-NS SETTLE-MS TIME:NS-PER-MS * + {: limit:n :}
    0 begin dup QUIET-PASSES < while
-      PASS if 1+ else drop 0 then
-      mono-ns deadline >= if drop CUT-OFF exit then
+      PASS if 1+ else
+         drop 0
+         TIME:THREAD-CPU-NS limit >= if drop CUT-OFF exit then
+      then
    repeat drop ;
 
 \ The answer is not read: a member that ended since it joined has nothing left
@@ -463,8 +468,7 @@ ENUM load DERIVE eq loaded gone rejected ;ENUM
    ROOT @ SIGKILL kill drop
    END-MEMBERS ;
 
-\ A task that finds WALKING held sleeps a millisecond a turn rather than spin
-\ through a walk of up to SETTLE-MS.
+\ Sleeps between tries: a walk can hold WALKING for seconds.
 : WALK-GET ( -- )
    begin 0 1 WALKING atomic-cas 0<> while 1 >MS TASK:SLEEP repeat ;
 

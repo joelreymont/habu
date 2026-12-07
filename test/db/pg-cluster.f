@@ -21,11 +21,8 @@ require src/lib/fd.f
 package PG-CLUSTER
 
 $10000 constant CAPTURE-CAP     \ initdb's chatter, or the server's log
-\ A signalled stop: an immediate shutdown SIGKILLs the children still alive 5 s
-\ in (PostgreSQL's SIGKILL_CHILDREN_AFTER_SECS) and exits, so 6 s is the
-\ server's whole stop. With the case engine's walk (src/lib/process-tree.f
-\ SETTLE-MS, 2 s at most) it stays inside the pool's grace (test/gate-pool.f
-\ GT-POOL-GRACE-MS, 10 s). initdb gets the same.
+\ Over PostgreSQL's SIGKILL_CHILDREN_AFTER_SECS, 5 s, when an immediate shutdown
+\ kills what is left; under a pool's grace, which the case engine's walk shares.
 6000 constant QUIT-MS
 100 constant READY-POLL-MS      \ pg_ctl -w's own interval
 8 constant STATUS-LINE          \ postmaster.pid's server status (LOCK_FILE_LINE_PM_STATUS)

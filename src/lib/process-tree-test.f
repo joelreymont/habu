@@ -243,8 +243,8 @@ PROCESS:NO-FD ROOT-WR !
 
 \ RESUME: a pinger outside the tree sends a member SIGCONT without pause from
 \ before the walk to half a second on: the walk finds it resumed after it joins.
-\ It must still settle within its own window, which a walk cut off at it says
-\ on fd 2; the case captures fd 2 in RESUME-LOG.
+\ It must still settle; a walk that is cut off says so on fd 2, which the case
+\ captures in RESUME-LOG.
 
 create PING-BYTE 1 allot
 create RESUME-LOG PATH-CAP allot
