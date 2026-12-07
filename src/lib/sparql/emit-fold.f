@@ -1307,17 +1307,20 @@ STRUCTURE unshared DERIVE addr FIELD var n FIELD terms ^n ;STRUCTURE
       state g SOLE-GROUP
    repeat drop false ;
 
-\ The FILTERs compiled over r's copy in a new region, enclosing's child
-\ where there is one; a ends first, so no deeper EXISTS keeps its records.
+\ The FILTERs compiled over r's copy in b, made in a's place once a ends,
+\ so r and the filters reach b through the work arena.
 : FILTER-COPY ( ^plan ^relation ^VEC:vector<n> ^region ^region
       -- ^relation ^region )
    {: plan r:^ filters:^ a:^ enclosing:^ :}
-   enclosing NULL-PTR = if plan OWN-REGION
-   else enclosing SUB-REGION then {: b:^ :}
+   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
+   plan WORK-AL r COPY-FILTERED plan WORK-AL filters [type] n COPY-VEC
+   {: wr:^ wfs:^ :}
+   a END-REGION
+   enclosing plan PLAN-REGION ! plan NESTED-REGION {: b:^ :}
    b REGION-ALLOCATOR plan PLAN-AL !
-   plan AL r COPY-FILTERED {: c:^ :}
-   plan AL filters [type] n COPY-VEC {: fs:^ :}
-   a END-REGION b plan PLAN-REGION !
+   plan AL wr COPY-FILTERED plan AL wfs [type] n COPY-VEC {: c:^ fs:^ :}
+   work mark ARENA:CUT
+   b plan PLAN-REGION !
    plan c RELATION-BINDINGS @ fs c RELATION-WHERE @ +FILTERS c b ;
 
 \ Whether later lookups answer m itself, so a column naming it gets read.
@@ -1356,7 +1359,7 @@ STRUCTURE unshared DERIVE addr FIELD var n FIELD terms ^n ;STRUCTURE
    ms VEC:COUNT 0 ?do plan ms i VEC:AT @ alias COLUMN-READ loop ;
 
 \ [NOT] EXISTS (SELECT 1 ...) of the call's group, the scope its substitution,
-\ in the statement's texts; the group in a new region if a FILTER calls EXISTS.
+\ in the statement's texts; the group in a region nested in the enclosing one.
 : EXISTS+ ( ^plan n -- )
    {: plan call:n :}
    plan PLAN-OUT @ {: out:^ :}
@@ -1364,7 +1367,7 @@ STRUCTURE unshared DERIVE addr FIELD var n FIELD terms ^n ;STRUCTURE
    plan PLAN-REGION @ {: enclosing:^ :}
    plan TREE call NODE-A@ {: group:n :}
    plan TREE group FILTER-CALLS-EXISTS? {: copy:bool :}
-   copy if plan OWN-REGION else plan NESTED-REGION then {: a:^ :}
+   plan NESTED-REGION {: a:^ :}
    a plan PLAN-REGION !
    plan PLAN-SCOPE @ plan PLAN-OUTER !
    plan TREE call s" NOT EXISTS" CALL-IS? {: negated:bool :}
