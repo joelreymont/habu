@@ -139,7 +139,10 @@ such as the GOT's offset in the read-write tail (the link writes with the
 running hb's writer, src/habu/link-data.f EMIT-IMAGE, while the kernel build
 loads the tree's src/os/linux/elf.f), a change that makes compiled code rely
 on a register that bodies the running hb lowered do not keep (the loop index
-register), or a change to which files a build loads or their order, needs a
+register), a removal of a primitive or grant the running checker's no-return
+axioms name (the kernel build's open checks the tree's primitives against the
+running hb's src/core/checker.f NORET-AXIOMS and stops at an axiom whose word
+the tree lacks), or a change to which files a build loads or their order, needs a
 stage: the tool itself runs the words hb carries
 (outside a build, `require` of a file hb carries loads nothing), though inside
 the build each `require` loads the tree's file (src/habu/linker.f
