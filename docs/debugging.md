@@ -356,9 +356,14 @@ keeps the standard frame record, so `perf record --call-graph fp` and a
 debugger's backtrace follow Habu frames.
 
 ```
-perf record -g bin/hb --load prog.f
-perf script | bin/hb --load tools/perf-map.f
+perf record --buildid-mmap -g --user-callchains -e cycles:u bin/hb --load prog.f
+perf script -F +pid --show-mmap-events --show-task-events |
+  bin/hb --load tools/perf-map.f
 ```
+
+Frames of any other build stay hex, and a profile that never maps this hb's
+build id, records none or is printed another way ends in exit status 66 and a
+message saying which.
 
 ### Limits
 
