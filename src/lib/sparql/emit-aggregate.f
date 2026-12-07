@@ -367,28 +367,58 @@ private
    {: plan r:^ m:n :}
    plan r plan TREE m NODE-A@ BOUND? 0= ;
 
-\ Appends ` DESC` where ORDER BY condition m is descending; an unbound
-\ value's NULL key sorts lowest (SPARQL 1.1 section 15.1).
-: +DIRECTION ( ^plan ^rel ^relation n -- )
-   {: plan v:^ r:^ m:n :}
+\ What follows ORDER BY condition m's key over r; an unbound value's NULL
+\ key sorts lowest (SPARQL 1.1 section 15.1).
+: DIRECTION$ ( ^plan ^relation n -- str )
+   {: plan r:^ m:n :}
    plan TREE m NODE-FLAGS@ F-DESC and 0<> {: down:bool :}
-   down if v s"  DESC" +SQL then
-   plan r m MAYBE-KEY? 0= if exit then
-   down if v s"  NULLS LAST" +SQL else v s"  NULLS FIRST" +SQL then ;
+   plan r m MAYBE-KEY? if
+      down if s"  DESC NULLS LAST" else s"  NULLS FIRST" then exit
+   then
+   down if s"  DESC" else s" " then ;
 
-\ List n's ORDER BY keys over r, `,`-joined. An expression an earlier key
-\ sorts by adds none: rows that tie on that key hold one value for it.
-: CONDITION-KEYS ( ^plan ^relation n -- ^rel )
+\ One of a query's sort keys: its value where the query being written sorts.
+STRUCTURE order-key DERIVE addr
+   FIELD sql ^rel
+   FIELD direction str
+;STRUCTURE
+
+: +ORDER-KEY ( ^VEC:vector<order-key> ^rel str -- )
+   {: keys:^ sql:^ direction:str :}
+   keys VEC:PUSH {: k:^ :}
+   sql k ORDER-KEY-SQL ! direction k ORDER-KEY-DIRECTION ! ;
+
+\ Whether variable node e is unbound in r or one constant in every row.
+: CONSTANT-VAR? ( ^plan ^relation n -- bool )
+   {: plan r:^ e:n :}
+   r RELATION-BINDINGS @ {: bs:^ :}
+   bs plan e FOUND-VAR FIND-VAR {: k:n :}
+   k 0< if true exit then
+   bs k VEC:AT {: b:^ :}
+   b BINDING-ALWAYS? b BINDING-TERM @ STR:LEN 0<> and ;
+
+\ Whether condition m's value is the same in each of r's solutions.
+: CONSTANT-ORDER? ( ^plan ^relation n -- bool )
+   {: plan r:^ m:n :}
+   true plan TREE dup m NODE-A@
+   [: [: plan r rot CONSTANT-VAR? ;] SAME-LEAF ;] WALK ;
+
+\ List n's ORDER BY keys over r. An expression an earlier key sorts by adds
+\ none: rows that tie on that key hold one value for it. Nor does a constant.
+: CONDITION-KEYS ( ^plan ^relation n -- ^VEC:vector<order-key> )
    {: plan r:^ list:n :}
    plan TREE {: state :}
-   plan NEW-SQL {: v:^ :}
+   plan AL 0 [type] order-key VEC:NEW {: keys:^ :}
    plan list NEW-SEEN {: seen:^ :}
    list begin dup 0<> while
       {: each:n :} state each NODE-A@ {: m:n :}
       plan seen m NEW-KEY? if
-         v s" ," +SEP plan v r m +ORDER-TERM plan v r m +DIRECTION
+         plan r m CONSTANT-ORDER? 0= if
+            plan NEW-SQL {: v:^ :} plan v r m +ORDER-TERM
+            keys v plan r m DIRECTION$ +ORDER-KEY
+         then
       then state each NODE-B@
-   repeat drop v ;
+   repeat drop keys ;
 
 \ Whether ORDER BY's keys over r, bare and ascending, lead r's grouping
 \ columns in order.
@@ -425,8 +455,8 @@ private
    v plan f SHAPE@ SHAPE-OUT @ +SQL v s" (" +SQL
    v prefix k +NODE-COLUMN v s" )" +SQL ;
 
-\ List n's ORDER BY keys over r as CONDITION-KEYS writes them, each read
-\ from CONCAT-ROWS's column `oK` of condition node K.
+\ List n's ORDER BY keys over r, `,`-joined, each read from CONCAT-ROWS's
+\ column `oK` of condition node K; a repeated expression adds none.
 : ORDER-COLUMNS ( ^plan ^relation n -- ^rel )
    {: plan r:^ list:n :}
    plan TREE {: state :}
@@ -435,7 +465,7 @@ private
    list begin dup 0<> while
       {: each:n :} state each NODE-A@ {: m:n :}
       plan seen m NEW-KEY? if
-         v s" ," +SEP v s" o" m +NODE-COLUMN plan v r m +DIRECTION
+         v s" ," +SEP v s" o" m +NODE-COLUMN v plan r m DIRECTION$ +SQL
       then state each NODE-B@
    repeat drop v ;
 

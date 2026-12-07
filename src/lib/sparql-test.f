@@ -890,7 +890,7 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    \ A variable needs no null test of a column never NULL, nor of one a
    \ FILTER's `=` reads.
    s" SELECT ?s ?l WHERE { ?s rdfs:label ?l FILTER(?l = 'Lathe') }"
-   s" .label = sparql_test.string(" s" IS NOT NULL"
+   s" .label = sparql_test.string(" s" .label IS NOT NULL"
    s" {'head':{'vars':['s','l']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:1'},'l':{'type':'literal','value':'Lathe'}}]}}"
    SPELLED-ALONE
    \ An equality an EXISTS reads leaves the outer variable's null test.
@@ -899,27 +899,27 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    SPELLED
    \ A FILTER's `=` on a column drops every slot's null test of it.
    s" SELECT ?s ?o WHERE { ?s t:94 ?o FILTER(?o = t:601) }"
-   s" .id = sparql_test.id(" s" IS NOT NULL"
+   s" .id = sparql_test.id(" s" .id IS NOT NULL"
    s" {'head':{'vars':['s','o']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:601'},'o':{'type':'uri','value':'urn:test:601'}}]}}"
    SPELLED-ALONE
    \ A join's `=` on a column drops every slot's null test of it.
    s" SELECT ?s ?t WHERE { ?s t:94 ?o . ?t t:94 ?o }"
-   s" t1.id = t2.id" s" IS NOT NULL"
+   s" t1.id = t2.id" s" .id IS NOT NULL"
    s" {'head':{'vars':['s','t']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:601'},'t':{'type':'uri','value':'urn:test:601'}},{'s':{'type':'uri','value':'urn:test:602'},'t':{'type':'uri','value':'urn:test:602'}}]}}"
    SPELLED-ALONE
    \ An EXISTS group's own FILTER `=` drops its slots' null tests.
    s" SELECT ?s WHERE { ?s t:94 ?o FILTER(?o = t:601) FILTER EXISTS { ?y t:94 ?z FILTER(?z = t:602) } }"
-   s" t2.id = sparql_test.id(" s" IS NOT NULL"
+   s" t2.id = sparql_test.id(" s" .id IS NOT NULL"
    s" {'head':{'vars':['s']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:601'}}]}}"
    SPELLED-ALONE
    \ An outer variable's `=` drops a later slot's null test of its column.
    s" SELECT ?s WHERE { ?s t:94 ?o FILTER(?o = t:601) FILTER EXISTS { ?s t:94 ?z } }"
-   s" t2.id = t1.id" s" IS NOT NULL"
+   s" t2.id = t1.id" s" .id IS NOT NULL"
    s" {'head':{'vars':['s']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:601'}}]}}"
    SPELLED-ALONE
    \ An outer variable's `=` drops an earlier slot's null test of its column.
    s" SELECT ?s WHERE { ?s t:94 ?o FILTER(?o = t:601) FILTER EXISTS { ?z t:94 ?s } }"
-   s" t2.id = t1.id" s" IS NOT NULL"
+   s" t2.id = t1.id" s" .id IS NOT NULL"
    s" {'head':{'vars':['s']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:601'}}]}}"
    SPELLED-ALONE
    \ An EXISTS's `=` with the outer row drops a kept row's earlier null
@@ -929,9 +929,9 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" {'head':{'vars':['s']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:10'}},{'s':{'type':'uri','value':'urn:test:11'}}]}}"
    ON-NODES
    \ A kept row read twice tests its column once, and not its subject a
-   \ join's `=` reads.
+   \ join's `=` reads. The third test is the document's.
    s" SELECT ?y WHERE { ?x a ?y . ?y rdfs:label ?z . ?y rdfs:label ?w }"
-   s" IS NOT NULL" 2
+   s" IS NOT NULL" 3
    s" {'head':{'vars':['y']},'results':{'bindings':[{'y':{'type':'uri','value':'urn:test:10'}},{'y':{'type':'uri','value':'urn:test:10'}},{'y':{'type':'uri','value':'urn:test:11'}},{'y':{'type':'uri','value':'urn:test:11'}},{'y':{'type':'uri','value':'urn:test:11'}}]}}"
    ON-NODES
    \ An EXISTS reading a maybe bound outer variable tests its column once.
@@ -4656,6 +4656,16 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
 
 : UNHASHED-GROUPS ( -- ) [: UNHASHED-ON ;] ARENA:WITH ;
 
+: ONE-SORT-ON ( ^ARENA:arena -- )
+   {: a:^ :}
+   s" COSTS OFF" s" SELECT ?s ?w WHERE { ?s t:30 ?w } ORDER BY ?w"
+   s" 1048576" a STORE a PLAN-ON {: plan:^ :}
+   plan $ s\" \"Node Type\": \"Sort\"" STR:COUNT-SUB dup 1 T=
+   1 <> if plan $ type cr then ;
+
+\ An ordered document sorts its solutions once.
+: ONE-SORT ( -- ) [: ONE-SORT-ON ;] ARENA:WITH ;
+
 \ An IF of a RAND test binds exactly one of its native branches in each
 \ of 90 solutions.
 : VOLATILE-CHOICE ( -- )
@@ -5918,7 +5928,7 @@ TYPED-VARIABLE DRAWS PROP:config
    SELECTED-FORMS IRI-COLUMNS
    CHOICE-FORMS ROOTED-CHOICES
    BRANCH-GROUPING
-   UNHASHED-GROUPS ORDERS DISTINCTS
+   UNHASHED-GROUPS ONE-SORT ORDERS DISTINCTS
    STAR-COUNTS SUBQUERIES
    BINDS GROWTHS SHARES BUILT-ONCE EXISTS-KEYS CHAINS LEVELS UUIDS
    VOLATILE-BINDS VOLATILE-VALUES VOLATILE-CHOICE FENCES EARLY-EXISTS

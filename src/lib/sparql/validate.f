@@ -607,15 +607,13 @@ STRUCTURE link DERIVE addr FIELD node n FIELD next ^link ;STRUCTURE
    state leaf AGGREGATE? state leaf EXISTS-CALL? or state leaf
    VOLATILE-CALL? or ;
 
-\ Clears the flag at a variable not among the names or a leaf that
+\ Clears the flag at a variable the test is false of or a leaf that
 \ GROUP-VARIES?.
-: NAMED-LEAF ( bool ^syntax n n -- bool n )
-   {: named:bool state leaf:n names:n :}
-   state leaf NODE-K N-VAR = if
-      named state names leaf PROJECTED-VAR? and 0 exit
-   then
+: SAME-LEAF ( bool ^syntax n [ n -- bool ] -- bool n )
+   {: same:bool state leaf:n test :}
+   state leaf NODE-K N-VAR = if leaf test execute same and 0 exit then
    state leaf GROUP-VARIES? if false 0 exit then
-   named state leaf OPERAND ;
+   same state leaf OPERAND ;
 
 \ Whether solutions equal on the projected names are equal on ORDER BY's keys.
 : ORDER-NAMED? ( ^syntax n -- bool )
@@ -624,7 +622,8 @@ STRUCTURE link DERIVE addr FIELD node n FIELD next ^link ;STRUCTURE
    true state query NODE-D@ begin dup 0<> while
       {: named:bool list:n :} state list NODE-A@ {: m:n :}
       state m NODE-K N-ORDER = if
-         named state state m NODE-A@ [: names NAMED-LEAF ;] WALK
+         named state state m NODE-A@
+         [: [: state names rot PROJECTED-VAR? ;] SAME-LEAF ;] WALK
       else named then state list NODE-B@
    repeat drop ;
 
@@ -652,8 +651,8 @@ STRUCTURE link DERIVE addr FIELD node n FIELD next ^link ;STRUCTURE
    state query state by state query NODE-D@ CONS NODE-D!
    state query flags F-DISTINCT invert and NODE-FLAGS! ;
 
-\ Drops a subquery's ORDER BY with no slice once checked: nothing reads its
-\ order.
+\ Drops a subquery's ORDER BY with no slice once checked, and the aggregates
+\ only it calls, but not those that alone make the solutions one group.
 : DROP-UNREAD-ORDER ( ^syntax n -- )
    {: state query:n :}
    query state SYNTAX-ROOT @ = if exit then
@@ -661,13 +660,18 @@ STRUCTURE link DERIVE addr FIELD node n FIELD next ^link ;STRUCTURE
    state list N-LIMIT HOLDS-KIND? state list N-OFFSET HOLDS-KIND? or if
       exit
    then
+   state list N-ORDER HOLDS-KIND? 0= if exit then
    0 list begin dup 0<> while
       {: prev:n at:n :} state at NODE-B@ {: next:n :}
       state state at NODE-A@ NODE-K N-ORDER = if
          prev 0= if state query next NODE-D! else state prev next NODE-B! then
          prev
       else at then next
-   repeat 2drop ;
+   repeat 2drop
+   state query FIND-AGGREGATES {: kept:n :}
+   kept 0<> state query GROUP-BY-NODE 0<> or if
+      state query kept QUERY-AGGREGATES!
+   then ;
 
 : CHECK-QUERY ( ^syntax n -- ^var-set )
    {: state query:n :}
