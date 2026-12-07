@@ -1329,6 +1329,7 @@ variable MDV-I   variable MDV-F
       MD-FACT-UNSTATED of s" E-MISMATCH" endof
       MD-FACT-INPUT of s" E-MISMATCH" endof
       MD-FACT-PASSED of s" E-MISMATCH" endof
+      MD-FACT-EXTRA of s" E-MISMATCH" endof
       MD-CONSTRUCT-WIDE of s" E-CONSTRUCT-WIDE" endof
       MD-C2-BINDER    of s" E-C2-BINDER" endof
       MD-C2-RECORDS-BINDER of s" E-C2-BINDER" endof
@@ -1691,6 +1692,7 @@ variable MDV-I   variable MDV-F
       MD-FACT-UNSTATED of s" kept here" endof
       MD-FACT-INPUT of s" kept here" endof
       MD-FACT-PASSED of s" passed here" endof
+      MD-FACT-EXTRA of s" the type must match here" endof
       MD-CONSTRUCT-WIDE of s" variant wider than declared" endof
       MD-LINEAR-DROP  of s" linear value dropped" endof
       MD-LINEAR-COPY  of s" linear value copied" endof
@@ -2330,7 +2332,28 @@ PTR-VARIABLE DOES-NA   variable DOES-NU
    THEN
    NM-SPAN CODE-SPAN  s" 's caller" EMIT-STR ;
 
+\ Facts in bit order, joined by one space, as a code span.
+: FACTS-SPAN ( n -- ) {: facts:n :}
+   facts dup negate and {: low:n :}
+   s" `" EMIT-STR
+   63 0 ?do
+      1 i lshift {: f:n :}
+      facts f and 0 <> IF
+         f low <> IF s"  " EMIT-STR THEN  i CTL-BIT>TAG$ EMIT-STR
+      THEN
+   loop
+   s" `" EMIT-STR ;
+
+: FACT-EXTRA-MESSAGE ( -- )
+   DEND @ 0 <> IF END-SUBJECT  s"  declares a type that" ELSE s" the type" THEN EMIT-STR
+   s"  states " EMIT-STR  MDIAG-CELL @ FACTS-SPAN
+   s" , which this quotation does not have" EMIT-STR
+   MDIAG-CELL-VAR @ 0 <> IF
+      s" , but not " EMIT-STR  MDIAG-CELL-VAR @ FACTS-SPAN  s" , which it has" EMIT-STR
+   THEN ;
+
 : REASON-MESSAGE ( -- )
+   MDIAG @ MD-FACT-EXTRA = IF FACT-EXTRA-MESSAGE EXIT THEN
    STALE-ROW-READ? IF
       s" stale row: " EMIT-STR
       DEND @ 0 <> IF END-SUBJECT  s"  returns" ELSE TOK-SPAN  s"  takes" THEN EMIT-STR
@@ -3022,29 +3045,30 @@ PTR-VARIABLE HOLDER-FIRST
    sym 0= IF s" the stack words that move it" EMIT-STR EXIT THEN
    s" `" EMIT-STR  sym SYM-SPELLING$ EMIT-STR  s" `, which moves any type" EMIT-STR ;
 
-\ The latched FACT-HIT's facts in bit order, joined by one space.
-: FACT-NAMES ( -- )
-   MDIAG-CELL @ dup negate and {: low:n :}
-   63 0 ?do
-      1 i lshift {: f:n :}
-      MDIAG-CELL @ f and 0 <> IF
-         f low <> IF s"  " EMIT-STR THEN  i CTL-BIT>TAG$ EMIT-STR
-      THEN
-   loop ;
-
 \ The type that keeps it may be a primitive's entry (`compile,`), which no program
 \ changes, so the help names the other fix too.
 : FACT-HELP ( -- )
-   MDIAG @ MD-SUGGEST$ EMIT-STR  s"  `" EMIT-STR  FACT-NAMES
+   MDIAG @ MD-SUGGEST$ EMIT-STR  32 EMIT1  MDIAG-CELL @ FACTS-SPAN
    MDIAG @ MD-FACT-UNSTATED = IF
-      s" ` in the type that keeps it, or keep a word without `" EMIT-STR
+      s"  in the type that keeps it, or keep a word without " EMIT-STR
    ELSE
-      s" ` in the input `" EMIT-STR  AT-PIN  MDIAG-CELL-VAR @ REND-TYPE  ;AT-PIN
+      s"  in the input `" EMIT-STR  AT-PIN  MDIAG-CELL-VAR @ REND-TYPE  ;AT-PIN
       s" ` of the quotation's type, or " EMIT-STR
       MDIAG @ MD-FACT-INPUT = IF s" keep it in" ELSE s" pass it as" THEN EMIT-STR
-      s"  a type whose input states no `" EMIT-STR
+      s"  a type whose input states no " EMIT-STR
    THEN
-   FACT-NAMES  s" `" EMIT-STR ;
+   MDIAG-CELL @ FACTS-SPAN ;
+
+: FACT-EXTRA-HELP ( -- )
+   MDIAG-CELL @ MDIAG-CELL-VAR @ {: extra:n lack:n :}
+   lack 0 <> IF
+      s" state " EMIT-STR  lack FACTS-SPAN  s"  in place of " EMIT-STR  extra FACTS-SPAN  s"  in"
+   ELSE s" drop " EMIT-STR  extra FACTS-SPAN  s"  from" THEN EMIT-STR
+   s"  the type " EMIT-STR
+   DEND @ 0 <> IF END-SUBJECT  s"  declares, or return" ELSE s" that keeps it, or keep" THEN EMIT-STR
+   lack 0 <> IF
+      s"  a word with " EMIT-STR  extra FACTS-SPAN  s"  in place of " EMIT-STR  lack FACTS-SPAN
+   ELSE s"  a word that also has " EMIT-STR  extra FACTS-SPAN THEN ;
 
 : LINLOCAL-HELP ( -- )
    s" keep the linear value on the stack and pass it on with stack words, in place of binding it to a local"
@@ -3146,6 +3170,7 @@ PTR-VARIABLE HOLDER-FIRST
          s" ` out of the clause and let `" EMIT-STR  e EMIT-STR
          s" ` call the words it creates" EMIT-STR EXIT
       THEN
+      MDIAG @ MD-FACT-EXTRA = IF FACT-EXTRA-HELP EXIT THEN
       MDIAG @ MD-FACT-UNSTATED =  MDIAG @ MD-FACT-INPUT = or  MDIAG @ MD-FACT-PASSED = or IF
          FACT-HELP EXIT
       THEN

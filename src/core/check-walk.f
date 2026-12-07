@@ -1069,8 +1069,10 @@ EXPORT CHECKER-TAPE:SCAN-TOKEN
    {: cs:str :}
    XSET @ 0= IF EXIT THEN
    [: EXITS-JOIN ;] PATH-LIVE MAY-LEFT? IF cs MAY-CALL$ DW-MAYJOIN CLOSER-LEFT!  PATH-DEAD PATH! THEN
-   FAILSET @ {: pin-in:n :}
+   FAILSET @ FAILB @ FAILE @ {: pin-in:n b:n e:n :}
+   cs CLOSER-SPAN  FAILE !  FAILB !
    EXITS-TAKE
+   b FAILB !  e FAILE !
    pin-in 0=  FAILSET @ 0 <>  and IF cs CLOSER-PIN! THEN ;
 
 \ An effect too deep to record is uncheckable for it; a deferral would record it, so it
@@ -1648,6 +1650,7 @@ EXPORT CHECKER-QUOT-FRESH:FITS?
    THEN
    LIN-TAINT-RAISE                                    \ before RECUR-CHECK meets the recursive calls
    CHECK-SIG? OK @ and IF NP-CHECK THEN               \ declared quantifiers must stay parametric
+   NPBAD @ 0= IF DOES-SPLIT @ 0 <> IF s" does>" ELSE s" ;" THEN DUE-RAISE THEN
    OK @ BWIN-UNJUDGED @ or 0 <> IF TFC-PADS-SETTLE THEN
    LIN-TAINT-SCAN
    CHECK-DEPTH-FITS

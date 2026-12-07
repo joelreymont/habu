@@ -2787,7 +2787,8 @@ sections above.
   bound calls' renderer facts, and a deferred body retains the facts of calls
   it binds. A call through a `defer` or an executed quotation has the facts
   its type states. A quotation that makes one name has the type `[ -- creates ]`,
-  and one that makes more or reads on has `[ -- parses creates ]`. A word that
+  and one that makes more or reads on has `[ -- parses creates ]`. A quotation
+  that calls `recurse` has its definition's facts, as if run more than once. A word that
   runs a quotation it is handed, other than `execute`, `catch`, `finally` and a
   scope word given its callback, counts as running it more than once.
   A name already known to the checker resolves before any renderer mark, even

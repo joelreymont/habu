@@ -2317,6 +2317,27 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    2 s" RUN" 5 36 151 154 LEFT-AT
    4 s" then" 7 65 263 267 LEFT-AT
    s" error[E-LOCAL-ESCAPE]" 70 LOADED
+   s" a quotation that recurses, kept in a definition left to the run" T-LABEL
+   MADE-LINES
+   s" TYPED-VARIABLE XV [ n -- ]" SB-APPEND LF+
+   s" : W ( -- ) MADE drop ;" SB-APPEND LF+
+   s" : GT: ( n -- ) drop [: recurse ;] XV ! W ;" SB-APPEND LF+
+   s" quot-left-recurse.f" FIXTURE!
+   s" --verify-only" 0 CHECK-EXIT
+   GJA-LINE# @ 3 T=
+   2 s" !" 5 38 129 130 LEFT-AT
+   s" one whose own facts do not fit is rejected, whatever the run tells" T-LABEL
+   MADE-LINES
+   s" defer NP ( a -- ^a )" SB-APPEND LF+
+   s" : WP ( ^[ n -- ] -- ) drop ;" SB-APPEND LF+
+   s" : W ( -- ) MADE drop ;" SB-APPEND LF+
+   s" : GT: ( n -- ) drop [: create 0 , recurse ;] NP WP W ;" SB-APPEND LF+
+   s" quot-left-recurse-own.f" FIXTURE!
+   s" --verify-only" CHECK
+   GJA-LINE# @ 3 T=
+   2 s" code" s" E-MISMATCH" FIELD=
+   2 s" WP" 6 49 163 165 AT
+   s" error[E-MISMATCH]" 70 LOADED
    s" a quotation that reads a local and leaves the wrong row" T-LABEL
    MADE-LINES
    s" : RUN ( [ -- n ] -- n ) MADE drop execute ;" SB-APPEND LF+

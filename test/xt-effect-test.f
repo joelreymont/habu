@@ -496,6 +496,87 @@ create XE-EMPTY 1 allot
    SB$ s" the type this quotation is passed as hands it" XE-FACT-REJECTED
    XE-ERR$ s" pass it as a type whose input states no `renders`" STR:CONTAINS? TTRUE ;
 
+\ Line runs under the cell line; the rejection names the `!` that keeps the
+\ quotation and the facts the cell's type lacks.
+: XE-RECURSE-KEPT ( str str str -- ) {: cell:str line:str at:str :}
+   SB-RESET  cell XE-LINE  line XE-LINE
+   SB$ s" does more than the type that keeps it states" XE-FACT-REJECTED
+   XE-ERR$ at STR:CONTAINS? TTRUE
+   XE-ERR$ s" state `parses creates` in the type that keeps it" STR:CONTAINS? TTRUE ;
+
+\ NP makes the pointer that line hands to keep's word.
+: XE-RECURSE-PTR ( str str -- ) {: keep:str line:str :}
+   SB-RESET  s" defer NP ( a -- ^a )" XE-LINE  keep XE-LINE  line XE-LINE ;
+
+\ A quotation that recurses runs its definition, whose facts only its end tells.
+: XE-RECURSE-FACTS ( -- )
+   s" a cell keeps a quotation that recurses only if its type states the definition's facts" T-LABEL
+   s" TYPED-VARIABLE XV [ n -- ]"
+   s" : GT: ( n -- ) create 0 , [: recurse ;] XV ! drop ;" s" :2:44" XE-RECURSE-KEPT
+   s" the definition's facts count when they come after the keeping" T-LABEL
+   s" TYPED-VARIABLE XV [ n -- ]"
+   s" : GT: ( n -- ) [: recurse ;] XV ! create , ;" s" :2:33" XE-RECURSE-KEPT
+   s" a quotation that runs one that recurses has the definition's facts" T-LABEL
+   s" TYPED-VARIABLE XV [ n -- ]"
+   s" : GT: ( n -- ) create 0 , [: [: recurse ;] execute ;] XV ! drop ;" s" :2:58" XE-RECURSE-KEPT
+   s" a cell whose type states the definition's facts keeps a quotation that recurses" T-LABEL
+   SB-RESET  s" TYPED-VARIABLE XV [ n -- parses creates ]" XE-LINE
+   s" : GT: ( n -- ) create 0 , [: recurse ;] XV ! drop ;" XE-LINE
+   SB$ XE-FACT-ACCEPTED
+   s" a cell keeps a quotation that recurses in a definition with no facts" T-LABEL
+   SB-RESET  s" TYPED-VARIABLE XV [ n -- ]" XE-LINE
+   s" : W ( n -- ) [: recurse ;] XV ! drop ;" XE-LINE
+   SB$ XE-FACT-ACCEPTED
+   s" a quotation that recurses, run where it is made or by the word it is passed to, states nothing" T-LABEL
+   SB-RESET  s" : RUNQ ( n [ n -- ] -- ) execute ;" XE-LINE
+   s" : GT: ( n -- ) dup 0 > if 1- [: recurse ;] execute else create , then ;" XE-LINE
+   s" : GU: ( n -- ) dup 0 > if 1- [: recurse ;] RUNQ else create , then ;" XE-LINE
+   SB$ XE-FACT-ACCEPTED
+   s" a pointer to a quotation that recurses fits only a type that states the definition's facts" T-LABEL
+   s" : WP ( ^[ n -- ] -- ) drop ;"
+   s" : GT: ( n -- ) create 0 , [: recurse ;] NP WP drop ;" XE-RECURSE-PTR
+   SB$ s" state `parses creates` in the type that keeps it" XE-FACT-REJECTED
+   XE-ERR$ s" :3:44" STR:CONTAINS? TTRUE
+   s" : WP ( ^[ n -- parses creates ] -- ) drop ;"
+   s" : GT: ( n -- ) create 0 , [: recurse ;] NP WP drop ;" XE-RECURSE-PTR
+   SB$ XE-FACT-ACCEPTED
+   s" a pointer that shares its type with one to a quotation that recurses fits by the same facts" T-LABEL
+   s" : SAME ( ^a ^a -- ) 2drop ;  TYPED-VARIABLE XV [ n -- ]"
+   s" : GT: ( n -- ) create 0 , XV [: recurse ;] NP SAME drop ;" XE-RECURSE-PTR
+   SB$ s" state `parses creates` in the type that keeps it" XE-FACT-REJECTED
+   XE-ERR$ s" :3:47" STR:CONTAINS? TTRUE
+   s" two pointers to quotations that recurse fit when each one's own facts are the definition's too" T-LABEL
+   s" : SAME ( ^a ^a -- ) 2drop ;"
+   s" : GT: ( n -- ) create 0 , [: create 0 , recurse ;] NP [: recurse ;] NP SAME drop ;" XE-RECURSE-PTR
+   SB$ XE-FACT-ACCEPTED
+   s" a pairing taken back when `catch` finds the body changes its input is not judged" T-LABEL
+   s" TYPED-VARIABLE XV [ n -- ]"
+   s" : GT: ( n -- ) create 0 , 5 XV [: 2drop true [: recurse ;] NP ;] catch drop 2drop drop ;" XE-RECURSE-PTR
+   SB$ XE-FACT-ACCEPTED
+   s" a pointer to a quotation that recurses does not fit a type stating a fact the definition lacks" T-LABEL
+   s" : WP ( ^[ n -- renders parses creates ] -- ) drop ;"
+   s" : GT: ( n -- ) create 0 , [: recurse ;] NP WP drop ;" XE-RECURSE-PTR
+   SB$ s" the type states `renders`, which this quotation does not have" XE-FACT-REJECTED
+   XE-ERR$ s" :3:44" STR:CONTAINS? TTRUE
+   XE-ERR$ s" drop `renders` from the type that keeps it, or keep a word that also has `renders`" STR:CONTAINS? TTRUE
+   s" a declared output that states a fact the definition lacks is the definition's" T-LABEL
+   SB-RESET  s" defer NP ( a -- ^a )" XE-LINE
+   s" : GT: ( n -- ^[ n -- renders ] ) create , [: recurse drop ;] NP ;" XE-LINE
+   SB$ s" GT: declares a type that states `renders`, which this quotation does not have, but not `parses creates`, which it has"
+      XE-FACT-REJECTED
+   XE-ERR$ s" state `parses creates` in place of `renders` in the type GT: declares" STR:CONTAINS? TTRUE
+   s" pointers to quotations that meet at a join name no type that keeps them" T-LABEL
+   s" TYPED-VARIABLE FL bool"
+   s" : GT: ( n -- ) create 0 , drop FL @ if [: create 0 , recurse ;] NP else [: drop ;] NP then drop ;" XE-RECURSE-PTR
+   SB$ s" `then` takes [ n -- ]; the stack holds [ n -- parses creates ]" XE-FACT-REJECTED
+   XE-ERR$ s" :3:87" STR:CONTAINS? TTRUE
+   s" where an `exit` meets the end, they are rejected at the closer" T-LABEL
+   s" TYPED-VARIABLE FL bool  defer R0 ( -- renders )"
+   s" : GT: ( n -- ^[ n -- parses creates ] ) create 0 , drop FL @ if [: recurse drop ;] NP exit then [: R0 create 0 , create 0 , drop ;] NP ;"
+      XE-RECURSE-PTR
+   SB$ s" `;` takes [ n -- renders parses creates ]; the stack holds [ n -- parses creates ]" XE-FACT-REJECTED
+   XE-ERR$ s" :3:136" STR:CONTAINS? TTRUE ;
+
 : XE-PREPARE ( -- )
    FS:CLEANUP-RESET
    s" habu-xe" FS:MKTEMP-DIR XE-ROOT-BUF XE-ROOT-U XE-COPY!
@@ -517,6 +598,7 @@ create XE-EMPTY 1 allot
    XE-DEFER-FACTS
    XE-KEPT-FACTS
    XE-RUN-FACTS
+   XE-RECURSE-FACTS
    XE-CLEANUP
    T-REPORT
    s" xt-effect: ok" type cr ;

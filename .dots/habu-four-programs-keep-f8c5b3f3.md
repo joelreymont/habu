@@ -23,4 +23,4 @@ Cause: `QUOT-PAIR` (src/core/checker.f:5792) judges a pair once, where it is met
 
 Acceptance: the load and tools/check.f reject each program with E-MISMATCH, whichever arm comes first; a join gives its result the facts of both sides and changes neither side's own type; a diag-position case holds each shape; the xt-effect suite passes.
 
-Depends: habu-give-a-quotation-babb45c0 (its list of kept pairs judged at `;` is where the own-parameter ones go). Claim: unassigned.
+Depends: none. Claim: unassigned.

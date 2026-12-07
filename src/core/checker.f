@@ -1409,7 +1409,7 @@ private
 14 constant DW-MAYJOIN       \ a join or end of a path on which only the run can tell a call returns
 
 \ Unification trail: one entry (id << 4 | tag) per binding, compression link, provenance,
-\ kind or scope raise, run record or left call.
+\ kind or scope raise, run record, left call or due pair.
 4096 constant TRAIL-INIT
 SCRATCH{
 PTR-VARIABLE TRAIL-P   variable TRAIL-CAP   variable TRAIL-N
@@ -1423,6 +1423,10 @@ variable LEFT-WHY    \ its DW- code
 PTR-VARIABLE LEFT-NAME-A  variable LEFT-NAME-U   \ the call it names, empty for none
 PTR-VARIABLE MAY-CALL-A  variable MAY-CALL-U     \ the call that made the path PATH-MAY
 variable TAKES-LEFT  \ -1 once a token is left for DW-TAKES, though LEFT-CALL holds an earlier one
+\ Pairs the definition's facts decide, in walk order: a quotation that runs it, the type it met, each
+\ one's facts there, MD-FACT- reason (MD-FACT-EXTRA: both must match), token start, end, UNIFY-KIND.
+8 constant DUE-WIDTH
+PTR-VARIABLE DUE-P   variable DUE-CAP   variable DUE-N
 }SCRATCH
 : TRAIL ( -- ^n ) TRAIL-P @ ;
 : TRAIL-OLD ( -- ^n ) TRAIL-OLD-P @ ;
@@ -1438,7 +1442,7 @@ variable TAKES-LEFT  \ -1 once a token is left for DW-TAKES, though LEFT-CALL ho
 
 
 \ Tags: 0 TVT, 1 RVT, 2 kind, 3 NLINEAR, 4 run record (TRAIL-RAN), 5 a run's
-\ first record, 6 LEFT-CALL, 7 keep record (TRAIL-KEPT), 8 NSCOPE, 12 TVT link,
+\ first record, 6 LEFT-CALL, 7 keep record (TRAIL-KEPT), 8 NSCOPE, 9 DUE-N, 12 TVT link,
 \ 13 RVT link, 14 TVP.
 : TRAIL-PUSH ( n n -- )
    {: id:n tag:n :}
@@ -1477,6 +1481,7 @@ variable TAKES-LEFT  \ -1 once a token is left for DW-TAKES, though LEFT-CALL ho
    tag 1 =  tag 13 = or IF RVT off + EXIT THEN
    tag 8 = IF NSCOPE off + EXIT THEN
    tag 6 = IF LEFT-CALL EXIT THEN
+   tag 9 = IF DUE-N EXIT THEN
    tag 3 = IF NLINEAR off + EXIT THEN
    tag 14 = IF TVP off + EXIT THEN
    TVK off + ;
@@ -1488,7 +1493,7 @@ variable TAKES-LEFT  \ -1 once a token is left for DW-TAKES, though LEFT-CALL ho
    i cells TRAIL + @ {: e:n :}
    e TRAIL-RECORD? IF EXIT THEN
    e 15 and {: tag:n :}
-   tag 2 =  tag 3 = or  tag 8 = or  tag 12 = or  tag 13 = or  tag 14 = or IF
+   tag 2 =  tag 3 = or  tag 8 = or  tag 9 = or  tag 12 = or  tag 13 = or  tag 14 = or IF
       i cells TRAIL-OLD + @  e TRAIL-SLOT !  EXIT
    THEN
    0 e TRAIL-SLOT ! ;
@@ -1737,6 +1742,10 @@ CTL-RENDERS CTL-PARSES or CTL-CREATES or CTL-NOMINAL or CTL-ROOTS or CTL-OPAQUE 
 CTL-ENTRY or CTL-READS-MORE or constant CTL-INHERITED
 \ The facts a quotation type may state after its outputs.
 CTL-RENDERS CTL-PARSES or CTL-CREATES or CTL-NOMINAL or CTL-ROOTS or constant CTL-STATABLE
+\ CTL-RECURSES means a body runs the definition being checked, whose facts its end tells.
+\ No type states it and no record keeps it: in a control word the bit is an intact mask's.
+1 20 lshift constant CTL-RECURSES
+CTL-INHERITED CTL-RECURSES or constant CTL-CHARGED
 
 \ A term and its block variable are made together: a trial's rollback restores
 \ FV and QEN together (TRIAL-REST).
@@ -1784,7 +1793,7 @@ $10000 constant BVAR-REGION-BIT
 : Q>KEPT ( n -- n ) PAY cells QXKA + @ ;
 : Q-KEPT! ( n n -- ) PAY cells QXKA + ! ;
 SCRATCH{
-\ The CTL-INHERITED facts of what the body calls or runs, sticky per body; an open
+\ The CTL-CHARGED facts of what the body calls or runs, sticky per body; an open
 \ literal's body has its own.
 variable INHSET
 \ Nonzero while one run of that body may run the code at the walk again: a loop is open.
@@ -1806,12 +1815,12 @@ variable RECURSED                         \ the definition calls itself
    THEN ;
 \ Every fact the body takes is charged here.
 : INH-ADD ( n -- )
-   CTL-INHERITED and  LOOPED @ 0 <> IF FACTS-AGAIN THEN
+   CTL-CHARGED and  LOOPED @ 0 <> IF FACTS-AGAIN THEN
    INHSET @ FACTS-JOIN INHSET ! ;
 \ Running a quotation charges the runner with its facts.
 : INH-CHARGE ( n -- ) Q>FACTS INH-ADD ;
 \ The definition's facts: each call of itself runs all of its code again.
-: INH-FACTS ( -- n ) INHSET @  RECURSED @ 0 <> IF FACTS-AGAIN THEN ;
+: INH-FACTS ( -- n ) INHSET @ CTL-INHERITED and  RECURSED @ 0 <> IF FACTS-AGAIN THEN ;
 
 \ A slot holds the window's intact mask (THROW-EDGE) tagged XMASK-MARK, a zero
 \ mask as 0; no row term carries T-QUOT's tag, so any other field reads as 0.
@@ -5128,15 +5137,17 @@ SCRATCH{
 \ Why an undeclared cell or a base address rejected this token's value: a FENCE-
 \ reason, FENCE-OK for none.
 variable RAW-FENCE
-\ The facts a kept quotation has and its slot's type lacks.
+\ The facts a kept quotation has and its slot's type lacks; for MD-FACT-EXTRA, those the
+\ type has and the quotation lacks.
 variable FACT-HIT
-\ The type the fact record names, 0 for none: the kept quotation's input type
-\ that lacks FACT-HIT's facts, or a quotation its slot hands it to run.
+\ By FACT-KIND: the input type that lacks FACT-HIT's facts, a quotation its slot hands it to run,
+\ for MD-FACT-EXTRA the facts the quotation has and the type lacks, or 0.
 variable FACT-TERM
 \ The kinds of fact record FACT-KIND holds, numbered with the MD- block below.
 104 constant MD-FACT-UNSTATED \ a kept quotation has facts its slot's type does not state (FACT-HIT)
 105 constant MD-FACT-INPUT   \ a kept quotation is handed facts its input type does not state (FACT-HIT, FACT-TERM)
 106 constant MD-FACT-PASSED  \ a quotation is passed a quotation its input type does not state, with no type that keeps it (FACT-HIT, FACT-TERM)
+127 constant MD-FACT-EXTRA   \ a type that must match a quotation states facts it does not have (FACT-HIT, FACT-TERM)
 \ The fact record's kind, set with FACT-HIT.
 variable FACT-KIND
 \ Which base address rejected a nominal or a pointer in this token's unify:
@@ -5940,11 +5951,44 @@ variable RET-ROW   variable RET-FROM   variable RET-ROLE   variable RET-QUOT
 : FACTS-LEFT? ( n n -- bool ) {: f:n g:n :}
    f g or CTL-OPAQUE and 0 <>  f g and CTL-STATABLE and CTL-STATABLE <>  and ;
 
-\ F or G is opaque, so only the run can tell whether F has a stated fact G lacks.
+\ F or G is opaque, so only the run can tell whether F has a stated fact G lacks: an
+\ opaque F, or one that runs the definition, may have any.
 : KEPT-LEFT? ( n n -- bool ) {: f:n g:n :}
    f g or CTL-OPAQUE and 0= IF RES-FALSE EXIT THEN
-   f CTL-OPAQUE and 0 <> IF CTL-STATABLE ELSE f THEN
+   f CTL-OPAQUE CTL-RECURSES or and 0 <> IF CTL-STATABLE ELSE f THEN
    g invert and CTL-STATABLE and 0 <> ;
+
+\ The stated facts neither F nor G has, which F has where the definition does: F runs it, G does not.
+: FACTS-DUE ( n n -- n ) {: f:n g:n :}
+   f CTL-RECURSES and 0=  g CTL-RECURSES and 0 <>  or IF 0 EXIT THEN
+   f g or invert CTL-STATABLE and ;
+
+\ Whether the definition's facts decide if F and G state the same: two that run it and
+\ state the same of their own do so whatever it has.
+: FACTS-LATER? ( n n -- bool ) {: f:n g:n :}
+   f g or CTL-RECURSES and 0 <>  f g xor CTL-RECURSES CTL-STATABLE or and 0 <>  and ;
+
+: DUE-AT ( n -- ^n ) DUE-WIDTH * cells DUE-P @ + ;
+
+\ The trail takes the pair back with a trial. A pinned failure decides the body.
+: DUE+ ( n n n -- ) {: q:n t:n md:n :}
+   FAILSET @ 0 <> IF EXIT THEN
+   DUE-N @ {: k:n :}
+   k 1+ DUE-CAP @ > IF
+      DUE-CAP @ 2 * 8 max {: nc:n :}
+      DUE-P @ DUE-CAP @ DUE-WIDTH * cells nc DUE-WIDTH * cells SR-GROW DUE-P !
+      nc DUE-CAP !
+   THEN
+   k 0 9 TRAIL-LINK  k 1+ DUE-N !
+   k DUE-AT {: e:^n :}
+   q e !  t e 1 cells + !  q Q>FACTS e 2 cells + !  t Q>FACTS e 3 cells + !
+   md e 4 cells + !  FAILB @ e 5 cells + !  FAILE @ e 6 cells + !  UNIFY-KIND @ e 7 cells + ! ;
+
+\ The reason a type that keeps a quotation at role, in a kept pair's role outer or
+\ 0, rejects its facts.
+: KEPT-MD ( n n -- n ) {: role:n outer:n :}
+   role ROLE-NEG and 0= IF MD-FACT-UNSTATED EXIT THEN
+   outer 0 <> IF MD-FACT-INPUT ELSE MD-FACT-PASSED THEN ;
 
 \ UNIFY-GEN moves on entry and exit: no stamp holds the facts, holds and kept
 \ roles a quotation pair changes.
@@ -5985,7 +6029,8 @@ variable RET-ROW   variable RET-FROM   variable RET-ROLE   variable RET-QUOT
    got Q>FACTS FACTS-JOIN {: has:n :}
    UOK @ IF HOLD-ESCAPE? IF upos CUR-UPOS !  got want U-FAIL  -1 TAIL-HIT ! THEN THEN
    has want Q>FACTS FACTS-LACKED {: lack:n :}
-   keeps NS-LEFT =  lack 0 <>  has CTL-OPAQUE and 0 <>  or  and {: left:bool :}
+   has want Q>FACTS FACTS-DUE {: due:n :}
+   keeps NS-LEFT =  lack due or 0 <>  has CTL-OPAQUE and 0 <>  or  and {: left:bool :}
    \ No type states the entry: a body keeping a quotation whose type lacks it is
    \ charged with it, as a call would be, and fails on the other facts only.
    kept left 0= and  lack CTL-ENTRY and 0 <> and {: entry:bool :}
@@ -5993,21 +6038,26 @@ variable RET-ROW   variable RET-FROM   variable RET-ROLE   variable RET-QUOT
    \ Only the run can tell a fact of a body the check left.
    kept  has want Q>FACTS KEPT-LEFT? and
    inv  has want Q>FACTS FACTS-LEFT? and  or {: opaque:bool :}
+   inv  has want Q>FACTS FACTS-LATER? and {: later:bool :}
    UOK @ IF
       inv IF
-         has want Q>FACTS FACTS-LACKED  want Q>FACTS has FACTS-LACKED  or 0 <> IF got want U-FAIL THEN
+         \ A definition that runs the entry is charged with it, so only a side's own CTL-ENTRY counts.
+         has want Q>FACTS FACTS-LACKED  want Q>FACTS has FACTS-LACKED  or
+         later IF CTL-ENTRY and THEN  0 <> IF got want U-FAIL THEN
       THEN
       kept left 0= and  stated 0 <> and IF
          role ROLE-NEG and 0 <> {: input:bool :}
          input IF want ELSE got Q>FACTS stated and 0= IF run-t ELSE 0 THEN THEN FACT-TERM !
-         input IF kr0 0 <> IF MD-FACT-INPUT ELSE MD-FACT-PASSED THEN
-         ELSE MD-FACT-UNSTATED THEN FACT-KIND !
+         role kr0 KEPT-MD FACT-KIND !
          has got Q-FACTS!  stated FACT-HIT !  got want U-FAIL
       THEN
    THEN
    \ Facts are not trailed: a rolled-back trial can only add facts.
    UOK @ IF
-      left opaque or IF DW-QUOT LEFT-CALL! ELSE kept IF has got Q-FACTS! THEN THEN
+      left opaque or IF DW-QUOT LEFT-CALL! ELSE
+         kept IF has got Q-FACTS!  due 0 <> IF got want role kr0 KEPT-MD DUE+ THEN THEN
+         later IF has CTL-RECURSES and 0 <> IF got want ELSE want got THEN MD-FACT-EXTRA DUE+ THEN
+      THEN
       entry IF CTL-ENTRY INH-ADD THEN
       handed IF
          got Q>FACTS FACTS-AGAIN {: run:n :}
@@ -6495,7 +6545,7 @@ variable DEXP   variable DACT
 \ bound the sealed base; 0 for any other rejection.
 variable DPRE
 \ DEND: the captured DEXP DACT pair is the declared outputs and the body's final
-\ stack.
+\ stack, or a quotation type in each.
 variable DEND
 variable DF-ACT   variable DF-EXP
 \ CVLIVE holds the SUMV id of the variant a `construct family variant` step is
@@ -24099,7 +24149,7 @@ PTR-VARIABLE OWNB-P   variable OWNB-CAP   variable OWNB-N   \ (id, term) pairs, 
 
 : CF-RECURSE
    -1 WRAPBENT !
-   -1 RECURSED !
+   -1 RECURSED !  CTL-RECURSES INH-ADD
    RECURSE-CACHE? IF RECEFF @ E-PTR CF-RECURSE-EFF EXIT THEN
    UNFIT @ IF MD-EFFECT-DEPTH ELSE
       CLAUSE-WALK @ 0 <> IF MD-RECURSE-DOES ELSE MD-RECURSE-SIG THEN
@@ -24959,7 +25009,7 @@ variable QTMP
      BROW @ RBROW @ CF-TOP CF.TM @ MD-INPUT-NARROWED RUNS-CHECK
      BROW @ RBROW @ CF-TOP CF.TM @ RUNS-PROMOTE
      QTMP @ THDMASK @ XMASK THRMASK @ XMASK QX!
-     INHSET @ CTL-INHERITED and  THSET @ IF CTL-THROW or THEN  QTMP @ Q-FACTS!
+     INHSET @ CTL-CHARGED and  THSET @ IF CTL-THROW or THEN  QTMP @ Q-FACTS!
      CF-TOP CF.XRO @ XROW !  CF-TOP CF.XRR @ XRROW !
      CF-TOP CF.XFA @ XFACT !
      CF-TOP CF.XST @ XSET !  CF-TOP CF.XDP @ PATH!
@@ -26632,6 +26682,56 @@ variable XPORT-TAIL
    ns why LEFT-NAMED!
    b FAILB !  e FAILE ! ;
 
+\ Rejects pair e, whose sides end with facts f and g: g lacks lack, f lacks extra. The
+\ rows only carry the pair to the diagnostic; the copy's tails are its own, so none shows.
+: DUE-REJECT ( str ^n n n n n -- ) {: cs:str e:^n f:n g:n lack:n extra:n :}
+   e @ {: q:n :}   e 1 cells + @ {: t:n :}
+   extra 0 <> IF MD-FACT-EXTRA ELSE
+      e 4 cells + @ dup MD-FACT-EXTRA = IF drop MD-FACT-UNSTATED THEN
+   THEN {: md:n :}
+   \ No type keeps a pair met at a join: it is a plain mismatch.
+   e 7 cells + @ UK-JOIN = {: join:bool :}
+   md FACT-KIND !  join IF 0 ELSE extra 0 <> IF extra ELSE lack THEN THEN FACT-HIT !
+   md MD-FACT-EXTRA = IF lack ELSE md MD-FACT-UNSTATED = IF 0 ELSE t THEN THEN FACT-TERM !
+   t QUOT-PROV-INST {: t2:n :}   f q Q-FACTS!  g t2 Q-FACTS!
+   FRESH MK-ROW {: tail:n :}
+   e 7 cells + @ UK-COERCE = IF -1 DEND ! THEN
+   0 UF-SET !  t2 tail MK-PUSH  q tail MK-PUSH  UF-CAPTURE
+   join IF RF-MISMATCH ELSE RF-REASON THEN {: kind:n :}
+   e 5 cells + @ {: at:n :}
+   at cs CLOSER-SPAN drop = IF cs CLOSER-PIN!  kind REJECTION !  -1 FAILSET ! ELSE
+      at TADDR  e 6 cells + @ at -  >str  kind PIN-REJECTED!
+   THEN
+   0 OK ! ;
+
+: DUE-LEFT ( ^n -- ) {: at:^n :}
+   FAILB @ FAILE @ {: b:n e:n :}
+   at 5 cells + @ FAILB !  at 6 cells + @ FAILE !
+   DW-QUOT LEFT-CALL!
+   b FAILB !  e FAILE ! ;
+
+\ The facts F ends with, def the definition's.
+: FACTS-END ( n n -- n ) {: f:n def:n :}
+   f CTL-RECURSES and 0= IF f ELSE f def or THEN ;
+
+\ A kept pair's type may state more than its quotation has. An opaque definition
+\ leaves what the quotation has of its own certain.
+: DUE-JUDGE ( str ^n n -- ) {: cs:str e:^n def:n :}
+   e 2 cells + @ def FACTS-END {: f:n :}   e 3 cells + @ def FACTS-END {: g:n :}
+   f g FACTS-LACKED  e 2 cells + @ g FACTS-LACKED or  CTL-STATABLE and {: lack:n :}
+   e 4 cells + @ MD-FACT-EXTRA = IF g f FACTS-LACKED CTL-STATABLE and ELSE 0 THEN {: extra:n :}
+   lack extra or 0 <> IF cs e f g lack extra DUE-REJECT EXIT THEN
+   f g FACTS-LEFT? IF e DUE-LEFT THEN ;
+
+\ At closer CS, when the definition's facts are known: rejects the first pair they do not fit.
+: DUE-RAISE ( str -- ) {: cs:str :}
+   OK @ 0=  FAILSET @ 0 <>  or IF EXIT THEN
+   INH-FACTS {: def:n :}
+   DUE-N @ 0 ?do
+      cs i DUE-AT def DUE-JUDGE
+      OK @ 0= IF unloop EXIT THEN
+   loop ;
+
 \ Rejects a structure open at closer CS, or at the given closer, as the load's
 \ compiler does, unless a compile rejection or a token left to the run holds the pin.
 : CLOSER-REJECT ( str -- )
@@ -27616,7 +27716,7 @@ EXPORT CHECKER-QUOT-FRESH:CLEAR
    NULL-PTR SGA !  0 SGU !
    0 TOKIX !  0 FAILIX !  VERDICT-NONE DVERD !  0 BIND-HORIZON !
    0 FAILB !  0 FAILE !  0 XSET !  0 DEF-LSC !  0 XFACT !  PATH-LIVE PATH!  0 DEADERR !  NULL-PTR DEADTA !  0 DEADTU !
-   0 THDMASK !  0 THRMASK !  0 THSET !  -1 LOOP-EDGES !  0 XIN !  0 INHSET !  0 LOOPED !  0 RECURSED !
+   0 THDMASK !  0 THRMASK !  0 THSET !  -1 LOOP-EDGES !  0 XIN !  0 INHSET !  0 LOOPED !  0 RECURSED !  0 DUE-N !
    0 REJECTION !  0 CREJECT !  0 CRTGT !  0 RCOMPILE !  0 CUSING !  0 PIN-BODY-CALL !
    SGBAD-CLEAR  SIG-UNRES-CLEAR
    0 UNSAFE !  0 RETIRED !  0 IMMERR !  0 LOCALBAD !  0 LOCALBAD-KIND !  0 LINLOCBAD !  0 UNDEFERR !  0 UNSEEN !  0 LEFT-CALL !  0 TAKES-LEFT !  0 QUALBAD !  0 CAPREQ !
