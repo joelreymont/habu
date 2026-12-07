@@ -881,31 +881,37 @@ STRUCTURE term-list DERIVE addr
    else v plan start SHAPE@ SHAPE-IN @ s" p.b" +CALL then
    v s"  AS n" +SQL ;
 
-\ Whether a step from at reads p.an: the steps hold an and at's shape is
-\ of the end's root.
-: AN-AT? ( ^plan ^walk ^binding -- bool )
-   {: plan w:^ at:^ :}
-   w WALK-ROOTED @ plan at BINDING-SHAPE @ w WALK-END @ ONE-ROOT? and ;
+\ Whether a step from a binding of shape at reads p.an: the steps hold an
+\ and at is of the end's root.
+: AN-AT? ( ^plan ^walk n -- bool )
+   {: plan w:^ at:n :}
+   w WALK-ROOTED @ plan at w WALK-END @ ONE-ROOT? and ;
 
 \ A step's pairs p start at at: `p.an = at`, which an index serves, where
 \ AN-AT? holds, else p.a meets at.
 : STEP-FROM ( ^plan ^walk ^binding -- ^rel )
    {: plan w:^ at:^ :}
-   plan w at AN-AT? if
+   plan w at BINDING-SHAPE @ AN-AT? if
       plan plan plan w WALK-END @ ROOT s" p.an" VALUE at SAME-SQL exit
    then
    plan plan w WALK-START @ s" p.a" VALUE at SAME-SQL ;
 
-\ The seed as the first step meets it: s.k in the seeds' form, or the
-\ end's root's `in` of it where it is a term only an may hold.
+\ The shape of the seed as the first step meets it: the seeds' form, or
+\ the end's root where the seed is a term only an may hold.
+: SEED-SHAPE ( ^plan ^walk -- n )
+   {: plan w:^ :}
+   w WALK-HELD @ 0= if w WALK-KIND @ exit then
+   plan w WALK-END @ ROOT ;
+
+\ The seed as the first step meets it: s.k, or the root's `in` of it.
 : SEED-AT ( ^plan ^walk -- ^binding )
    {: plan w:^ :}
-   w WALK-HELD @ 0= if plan w WALK-KIND @ s" s.k" VALUE exit then
-   plan w WALK-END @ ROOT {: root:n :}
+   plan w SEED-SHAPE {: shape:n :}
+   w WALK-HELD @ 0= if plan shape s" s.k" VALUE exit then
    plan NEW-SQL {: v:^ :}
-   v plan root SHAPE@ SHAPE-IN @ s" s.k" +CALL
+   v plan shape SHAPE@ SHAPE-IN @ s" s.k" +CALL
    plan AL [type] binding ALLOC:NEW {: b:^ :}
-   b -1 root v s" " SET-BINDING b ;
+   b -1 shape v s" " SET-BINDING b ;
 
 \ Whether the walk steps more than once: it is not `?`.
 : MORE? ( ^walk -- bool ) WALK-OP @ OP-ZERO-OR-ONE <> ;
@@ -917,26 +923,29 @@ STRUCTURE term-list DERIVE addr
    w WALK-START @ 0< w WALK-END @ 0< xor
    w MORE? and w WALK-ROOTED @ 0= and ;
 
+\ The shape of the end a further step starts from.
+: NEXT-SHAPE ( ^walk -- n )
+   {: w:^ :} w KEY? if w WALK-START @ else w WALK-END @ then ;
+
 \ The end a further step starts from: w.n where KEY?, else w.e.
 : NEXT-AT ( ^plan ^walk -- ^binding )
    {: plan w:^ :}
-   w KEY? if plan w WALK-START @ s" w.n" VALUE exit then
-   plan w WALK-END @ s" w.e" VALUE ;
+   plan w NEXT-SHAPE w KEY? if s" w.n" else s" w.e" then VALUE ;
 
 \ Whether a step reads p.an: the first or a further one.
 : AN-READ? ( ^plan ^walk -- bool )
    {: plan w:^ :}
-   plan w plan w SEED-AT AN-AT? if true exit then
+   plan w plan w SEED-SHAPE AN-AT? if true exit then
    w MORE? 0= if false exit then
-   plan w plan w NEXT-AT AN-AT? ;
+   plan w w NEXT-SHAPE AN-AT? ;
 
 \ Whether PAIR-SEEDS or a step reads p.a.
 : A-READ? ( ^plan ^walk -- bool )
    {: plan w:^ :}
    plan w PAIR-SEEDED? if true exit then
-   plan w plan w SEED-AT AN-AT? 0= if true exit then
+   plan w plan w SEED-SHAPE AN-AT? 0= if true exit then
    w MORE? 0= if false exit then
-   plan w plan w NEXT-AT AN-AT? 0= ;
+   plan w w NEXT-SHAPE AN-AT? 0= ;
 
 \ Appends `SELECT [a,]b[,an]`, the columns a reader reads, and r's FROM
 \ and WHERE: r's steps from variable x to y.
@@ -966,7 +975,7 @@ STRUCTURE term-list DERIVE addr
    plan w AN-READ? if c s" an" end +SET-COL then ;
 
 \ Writes the steps `(SELECT [a,]b[,an] ...)` into the walk's body after SEEDS,
-\ whose form SEED-AT reads: holding an, one pass's branch each.
+\ whose form SEED-SHAPE reads: holding an, one pass's branch each.
 : WRITE-STEPS ( ^plan ^walk -- )
    {: plan w:^ :}
    w WALK-ONCE @ if plan w PAIRS-SET then
