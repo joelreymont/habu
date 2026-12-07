@@ -29,11 +29,15 @@
 \ `scope` binds at its subject column in the relation, before it or in a
 \ later driver of its run that holds such a key, so the relation tests one
 \ scope per subject; a constant subject slot is no subject column.
-\ A subject's row of a source with `rows` reads F with no row test when it
-\ reads its subject, a variable, at a `unique` column, where narrowing moved
-\ a type triple of that subject into the row of a triple of the same group,
-\ and each source the type triple reads has that F, that subject column and
-\ a c, d and `implies` listing the row's c and d: that row is the type's.
+\ A subject's row of a source with `rows` reads F untested when it reads its
+\ subject, a variable, at a `unique` column and a triple of its group reads
+\ that subject's type, each source of that triple on that F and subject column,
+\ without `scope`, its c and `implies` listing the row's c and d: the type's
+\ read tests the row. PostgreSQL merges the two reads by the unique column and
+\ would count twice the share of a condition both test. The row keeps its tests
+\ where a type triple of its subject reads the same `from` and may read this
+\ row for its own, and where the type is matched by a `carries` key, as an
+\ index of F may then answer them.
 \ Any other triple that reads the row reads `from`.
 \
 \ A slot with a `lookup` is read through one LEFT JOIN per row and key,
@@ -817,17 +821,14 @@ ENUM row-test scoped unscoped untested ;ENUM
       ORIGIN-UNSCOPED @ wide STR:= if rd kept VEC:PUSH ! then
    loop kept ;
 
-\ Writes into r the FROM item a row's readers read through: F's rows untested
-\ where carried is true, its subject one a carried type triple's; F's rows
-\ where c is true where the source has `scope` and any SCOPE-READERS finds is
-\ PINS-KEY?, KEYED-IN-SLOT or PINS-SUBJECT?, or held is true, its subject one
-\ a read of a source with `scope` binds in r; else `from`.
+\ Writes into r the FROM item a row's readers read through. typed: a type read
+\ of its subject tests the row; held: a read with `scope` in r binds it.
 : +TRIPLE-FROM
    ( ^plan ^VEC:vector<^reader> str ^joins ^relation bool bool -- )
-   {: plan rs:^ alias:str j:^ r:^ held:bool carried:bool :}
+   {: plan rs:^ alias:str j:^ r:^ held:bool typed:bool :}
    r RELATION-WHERE @ {: where:^ :}
    plan rs 0 VEC:AT @ READER-RECS @ 0 VEC:AT @ SOURCE@ {: src:^ :}
-   carried if plan r src ROW-TEST-UNTESTED alias +READ-FROM exit then
+   typed if plan r src ROW-TEST-UNTESTED alias +READ-FROM exit then
    src SOURCE-ORIGIN @ ORIGIN-UNSCOPED @ {: wide:str :}
    wide STR:LEN 0= if plan r src ROW-TEST-SCOPED alias +READ-FROM exit then
    plan rs wide SCOPE-READERS {: ss:^ :}
@@ -1043,70 +1044,80 @@ ENUM row-test scoped unscoped untested ;ENUM
       plan items i VEC:AT node KEYED-SUBJECT? if true unloop exit then
    loop false ;
 
-\ Whether the origin's `rows` c, d or `implies` lists the column.
+\ Whether the origin's `rows` c is the column or its `implies` lists it.
 : IMPLIED? ( ^origin str -- bool )
    {: o:^ col:str :}
-   o ORIGIN-WHERE @ col STR:=  o ORIGIN-SCOPE @ col STR:=  or if true exit then
+   o ORIGIN-WHERE @ col STR:= if true exit then
    o ORIGIN-IMPLIES @ {: list:^ :}
    list VEC:COUNT 0 ?do
       list i VEC:AT @ col STR:= if true unloop exit then
    loop false ;
 
-\ Whether record k reads a source of `rows` F at subject column col whose c,
-\ d and `implies` list c and d, d empty for none.
-: COVERS? ( ^plan n str str str str -- bool )
-   {: plan k:n f:str col:str c:str d:str :}
-   plan k SOURCE@ {: src:^ :}
-   src SOURCE-ORIGIN @ {: o:^ :}
-   o ORIGIN-ROWS @ f STR:= 0= if false exit then
-   src SOURCE-S @ @ SLOT-COL col STR:= 0= if false exit then
-   o c IMPLIED? 0= if false exit then
+\ Whether a read of type source ty tests what a read of src would. One with
+\ `scope` may leave d to the read it would prove.
+: COVERS? ( ^source ^source -- bool )
+   {: ty:^ src:^ :}
+   ty TYPE-RECORD? 0= if false exit then
+   ty SOURCE-ORIGIN @ src SOURCE-ORIGIN @ {: t:^ o:^ :}
+   t ORIGIN-SCOPE @ STR:LEN 0<> if false exit then
+   t ORIGIN-ROWS @ o ORIGIN-ROWS @ STR:= 0= if false exit then
+   ty SOURCE-S @ @ SLOT-COL src SOURCE-S @ @ SLOT-COL STR:= 0= if
+      false exit
+   then
+   t o ORIGIN-WHERE @ IMPLIED? 0= if false exit then
+   o ORIGIN-SCOPE @ {: d:str :}
    d STR:LEN 0= if true exit then
-   o d IMPLIED? ;
+   t d IMPLIED? ;
 
-\ Whether items holds a triple item of node t.
-: TRIPLE-IN? ( ^VEC:vector<item> n -- bool )
-   {: items:^ t:n :}
-   items VEC:COUNT 0 ?do
-      items i VEC:AT {: it:^ :}
-      it ITEM-KIND @ KIND-TRIPLE KIND-EQ  it ITEM-NODE @ t =  and if
-         true unloop exit
+\ Whether each live choice of the item COVERS? src.
+: COVERED-BY? ( ^plan ^item ^source -- bool )
+   {: plan it:^ src:^ :}
+   it ITEM-CHOICES @ {: cs:^ :}
+   cs VEC:COUNT 0 ?do
+      cs i VEC:AT {: c:^ :}
+      c CHOICE-ALIVE @ if
+         plan c CHOICE-SOURCE @ SOURCE@ src COVERS? 0= if
+            false unloop exit
+         then
+      then
+   loop true ;
+
+\ Whether a live choice of the item reads a type from o's `from`, so that the
+\ item may read the row a reader of o opens.
+: TYPE-FROM? ( ^plan ^item ^origin -- bool )
+   {: plan it:^ o:^ :}
+   it ITEM-CHOICES @ {: cs:^ :}
+   cs VEC:COUNT 0 ?do
+      cs i VEC:AT {: c:^ :}
+      c CHOICE-ALIVE @ if
+         plan c CHOICE-SOURCE @ SOURCE@ {: src:^ :}
+         src TYPE-RECORD?
+         src SOURCE-ORIGIN @ ORIGIN-FROM @ o ORIGIN-FROM @ STR:= and if
+            true unloop exit
+         then
       then
    loop false ;
 
-\ Whether type match e's triple is an item of items whose part holds node
-\ and every record of e's type triple COVERS? F, col, c and d.
-: CARRIES-SUBJECT? ( ^plan ^VEC:vector<item> ^type-match n str str str str
-      -- bool )
-   {: plan items:^ e:^ node:n f:str col:str c:str d:str :}
-   e TYPE-MATCH-TRIPLE @ {: t:n :}
-   items t TRIPLE-IN? 0= if false exit then
-   plan TREE plan TREE t e TYPE-MATCH-PART @ PART node SAME-NODE? 0= if
-      false exit
-   then
-   e TYPE-MATCH-TYPES @ {: types:^ :}
-   types VEC:COUNT 0 ?do
-      plan types i VEC:AT @ f col c d COVERS? 0= if false unloop exit then
-   loop true ;
-
-\ Whether rd reads its subject, a variable, at a `unique` subject column of a
-\ source with `rows` and a type match CARRIES-SUBJECT? holds of it.
-: CARRIED-SUBJECT? ( ^plan ^VEC:vector<item> ^reader -- bool )
+\ Whether a type read of the group tests rd's row for it. A type read that may
+\ read that row, rd itself included, would leave it untested.
+: TYPED-SUBJECT? ( ^plan ^VEC:vector<item> ^reader -- bool )
    {: plan items:^ rd:^ :}
-   plan PLAN-TYPE-MATCHES @ {: list:^ :}
-   list NULL-PTR = if false exit then
    plan rd UNIQUE-SUBJECT? 0= if false exit then
-   plan TREE rd READER-TRIPLE @ 0 PART {: node:n :}
-   plan TREE node VARIABLE? 0= if false exit then
+   plan TREE {: state :}
+   state rd READER-TRIPLE @ 0 PART {: node:n :}
+   state node VARIABLE? 0= if false exit then
    plan rd READER-RECS @ 0 VEC:AT @ SOURCE@ {: src:^ :}
    src SOURCE-ORIGIN @ {: o:^ :}
-   o ORIGIN-ROWS @ {: f:str :}
-   f STR:LEN 0= if false exit then
-   src SOURCE-S @ @ SLOT-COL {: col:str :}
-   list VEC:COUNT 0 ?do
-      plan items list i VEC:AT node f col o ORIGIN-WHERE @ o ORIGIN-SCOPE @
-      CARRIES-SUBJECT? if true unloop exit then
-   loop false ;
+   o ORIGIN-ROWS @ STR:LEN 0= if false exit then
+   false items VEC:COUNT 0 ?do
+      items i VEC:AT {: it:^ :}
+      it JOINED-TRIPLE? if
+         state state it ITEM-NODE @ 0 PART node SAME-NODE? if
+            plan it o TYPE-FROM? if drop false unloop exit then
+            plan it src COVERED-BY? or
+         then
+      then
+   loop ;
 
 \ r's subjects, made at the first.
 : SUBJECTS ( ^plan ^relation -- ^VEC:vector<n> )
@@ -1148,10 +1159,10 @@ ENUM row-test scoped unscoped untested ;ENUM
    {: alias:str :}
    plan rd alias group KEEP-ROW {: row:^ :}
    plan items at to rd group SCOPED-SUBJECT? {: held:bool :}
-   plan items rd CARRIED-SUBJECT? {: carried:bool :}
+   plan items rd TYPED-SUBJECT? {: typed:bool :}
    plan items at to rd group READERS {: rs:^ :}
    plan group row rs ROW-JOINS {: j:^ :}
-   plan rs alias j group held carried +TRIPLE-FROM
+   plan rs alias j group held typed +TRIPLE-FROM
    plan rd group +SUBJECT
    plan rd alias j occs where 0 SLOTS-SQL occs ;
 

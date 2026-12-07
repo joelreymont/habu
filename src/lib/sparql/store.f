@@ -53,9 +53,8 @@
 \ value that the subject column of a row of a source with `scope`, its c and
 \ d true, holds; a statement reads such rows without testing d. `rows`'
 \ optional `"implies": [c1, ...]` lists boolean columns of F, each true in
-\ every row of F where c, and d where given, are true; a statement reads
-\ without testing c or d the row of a subject whose type a `carries` key
-\ proves through a type source on F whose c, d and `implies` list them.
+\ every row of F where c, and d where given, are true; a statement may read a
+\ row so tested as another source's without testing the listed columns.
 \ A column slot's optional `"key": {"col": k, "set": name}` names a key set in
 \ `keys`: a row holds constant c in the slot exactly where column k of
 \ `from` is one of c's keys, and a constant the set does not list is in no
