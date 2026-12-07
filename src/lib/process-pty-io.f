@@ -193,15 +193,16 @@ SCRATCH-VARIABLE IO-GO-R                         \ child-side release gate
    COMMIT ;
 
 \ Runs only when the build threw, before the record held any of these.
+\ The tree kill opens /proc, so a build out of descriptors frees its own first.
 : IO-SPAWN-CLEAN ( -- )
-   IO-T-PID @ >PID IO-KILL-REAP
    IO-MASTER @ >FD IO-CLOSE-FD
    IO-DONE @ >FD IO-CLOSE-FD
    IO-TW @ >FD IO-CLOSE-FD
    IO-GO-W @ >FD IO-CLOSE-FD
    IO-SOUT-W @ >FD IO-CLOSE-FD
    IO-SIN-R @ >FD IO-CLOSE-FD
-   IO-GO-R @ >FD IO-CLOSE-FD ;
+   IO-GO-R @ >FD IO-CLOSE-FD
+   IO-T-PID @ >PID IO-KILL-REAP ;
 
 : IO-TXN ( ^pty-target -- )
    IO-BUILD IO-COMMIT ;
