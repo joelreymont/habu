@@ -4373,6 +4373,25 @@ HEAVY-SLICE-READ
    al 0 [type] u8 VEC:NEW {: sql:^ :}
    s" text nest" store q sql [: HEAVY-TEXT-NEST ;] HEAVY-FAMILY ;
 
+\ fn of k+1 calls of SUBSTR of a text column, no two beside each other alike.
+: HEAVY-SUBSTRS ( ^VEC:vector<u8> n str -- ) {: q:^ k:n fn:str :}
+   s" SELECT (" q VEC:APPEND  fn q VEC:APPEND
+   k 1+ 0 ?do
+      i 0= if s" (" else s" ," then q VEC:APPEND
+      s" SUBSTR(?x," q VEC:APPEND  i 9 mod 1+ FMT:INT$ q VEC:APPEND
+      s" )" q VEC:APPEND
+   loop
+   s" ) AS ?z) WHERE { ?s <urn:n> ?x }" q VEC:APPEND ;
+
+: TEST-SUBSTRS ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   TYPED-STORE s" {}" arena SCOPED-READ {: store:^ :}
+   al 0 [type] u8 VEC:NEW {: q:^ :}
+   al 0 [type] u8 VEC:NEW {: sql:^ :}
+   s" concat substrs" store q sql [: s" CONCAT" HEAVY-SUBSTRS ;] HEAVY-FAMILY
+   s" coalesce substrs" store q sql [: s" COALESCE" HEAVY-SUBSTRS ;]
+   HEAVY-FAMILY ;
+
 \ ?y, a number, leaves no call native text, so each is the generic call.
 : HEAVY-GENERIC-NEST ( ^VEC:vector<u8> n -- ) {: q:^ k:n :}
    s" SELECT ?z WHERE { ?s <urn:w> ?y . ?s <urn:n> ?x BIND(" q VEC:APPEND
@@ -5568,6 +5587,7 @@ HEAVY-SLICE-READ
    [: TEST-BOOLEAN-NATIVE ;] ARENA:WITH [: TEST-ORDER-SPREAD ;] ARENA:WITH
    [: TEST-COMPARE-NEST ;] ARENA:WITH
    [: TEST-TEXT-NATIVE ;] ARENA:WITH [: TEST-TEXT-NEST ;] ARENA:WITH
+   [: TEST-SUBSTRS ;] ARENA:WITH
    [: TEST-GENERIC-NEST ;] ARENA:WITH [: TEST-NATIVE-NEST ;] ARENA:WITH
    [: TEST-EVALUATED ;] ARENA:WITH
    [: TEST-STR-NATIVE ;] ARENA:WITH

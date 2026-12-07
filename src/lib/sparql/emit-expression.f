@@ -116,6 +116,11 @@ private
 \ An expression's term and test, written by its form, FORM-OF's.
 defer TERM-OF+ ( ^plan n ^form -- )
 defer TEST-OF+ ( ^plan n ^form -- )
+\ The SQL of VALUE-AT's binding; a value written only here makes no
+\ binding or rel.
+defer VALUE-OF+ ( ^plan n ^form -- )
+\ Sets the binding to VALUE-AT's.
+defer SET-VALUE ( ^plan n ^form ^binding -- )
 \ Whether b's value is bound, as SQL; +CHOOSE and ANY-PART+ call it before
 \ its definition.
 defer +IS-BOUND ( ^plan ^binding -- )
@@ -584,7 +589,7 @@ defer +IS-BOUND ( ^plan ^binding -- )
          plan plan state e 0 ARGUMENT@ f 0 ARG-FORM VALUE-AT STR-VALUE+ exit
       then
    then
-   plan PLAN-OUT @ plan e f VALUE-AT +BINDING ;
+   plan e f VALUE-OF+ ;
 
 : LEAF-BYTES+ ( ^plan n ^form -- )
    {: plan e:n f:^ :}
@@ -1622,19 +1627,17 @@ defer +IS-BOUND ( ^plan ^binding -- )
 : SUBSTR+ ( ^plan n ^form -- )
    {: plan e:n f:^ :} plan TREE {: state :}
    plan PLAN-OUT @ {: v:^ :}
-   plan s" substring(" SQL+
-   v plan state e 0 ARGUMENT@ f 0 ARG-FORM VALUE-AT +BINDING
+   plan s" substring(" SQL+ plan state e 0 ARGUMENT@ f 0 ARG-FORM VALUE-OF+
    plan s"  FROM " SQL+ v plan state e 1 ARGUMENT@ INT-LITERAL +INT
    state e CALL-COUNT 3 = if
       plan s"  FOR " SQL+ v plan state e 2 ARGUMENT@ INT-LITERAL +INT
    then plan s" )" SQL+ ;
 
 : INTEGER+ ( ^plan n ^form -- )
-   {: plan e:n f:^ :}
-   plan plan TREE e 0 ARGUMENT@ f 0 ARG-FORM VALUE-AT {: b:^ :}
-   plan PLAN-OUT @ {: v:^ :}
-   plan b BINDING-SHAPE @ NUMBERS? if v s" trunc" b +CALL-OF exit then
-   v s" sparql.text_integer" b +CALL-OF ;
+   {: plan e:n f:^ :} f 0 ARG-FORM {: fa:^ :}
+   plan fa FORM-SHAPE @ NUMBERS?
+   if plan s" trunc(" SQL+ else plan s" sparql.text_integer(" SQL+ then
+   plan plan TREE e 0 ARGUMENT@ fa VALUE-OF+ plan s" )" SQL+ ;
 
 \ b, a constant's binding, becomes its value in root h, whose `in` keeps
 \ its term.
@@ -1646,8 +1649,7 @@ defer +IS-BOUND ( ^plan ^binding -- )
 
 : CHOICE-VALUE ( ^plan n ^form n ^VEC:vector<binding> -- )
    {: plan arg:n f:^ i:n bs:^ :}
-   bs VEC:PUSH {: b:^ :}
-   b plan arg f i ARG-FORM VALUE-AT TAKE
+   bs VEC:PUSH {: b:^ :} plan arg f i ARG-FORM b SET-VALUE
    f i ARG-FORM FORM-HELD @ {: h:n :}
    h 0< 0= if plan b h KEEP-HELD then ;
 
@@ -1804,26 +1806,49 @@ defer +IS-BOUND ( ^plan ^binding -- )
    state e INTEGER-CAST? if plan e f INTEGER+ exit then
    plan e f TEXT+ ;
 
-: COMPUTE-VALUE ( ^plan n ^form -- ^binding )
+\ Operand e0 of form f0 RESOLVED, and its value where that is a binding
+\ before its SQL is written, a variable's, a constant's or a choice's;
+\ else NULL-PTR.
+: MADE-VALUE ( ^plan n ^form -- n ^form ^binding )
    {: plan e0:n f0:^ :} plan e0 f0 RESOLVED {: e:n f:^ b:^ :}
-   b NULL-PTR <> if b exit then
+   b NULL-PTR <> if e f b exit then
    plan TREE {: state :}
-   state e CONSTANT? if plan e CONSTANT-VALUE exit then
+   state e CONSTANT? if e f plan e CONSTANT-VALUE exit then
    state e NODE-K N-CALL = if
       state e NODE-OP@ {: op:n :}
       op OP-COALESCE OP-IF BETWEEN? f VALUED? and if
-         plan e f SELECT-VALUE exit
+         e f plan e f SELECT-VALUE exit
       then
-   then
+   then e f NULL-PTR ;
+
+\ b becomes the value VALUE-SQL+ writes of e.
+: SET-COMPUTED ( ^plan n ^form ^binding -- )
+   {: plan e:n f:^ b:^ :}
    plan PLAN-OUT @ {: out:^ :} plan NEW-SQL {: v:^ :}
    v plan PLAN-OUT ! plan e f VALUE-SQL+ out plan PLAN-OUT !
-   plan AL [type] binding ALLOC:NEW {: b:^ :}
-   b -1 f FORM-SHAPE @ v s" " SET-BINDING false b BINDING-ALWAYS ! b ;
+   b -1 f FORM-SHAPE @ v s" " SET-BINDING false b BINDING-ALWAYS ! ;
+
+: COMPUTE-VALUE ( ^plan n ^form -- ^binding )
+   {: plan e0:n f0:^ :} plan e0 f0 MADE-VALUE {: e:n f:^ made:^ :}
+   made NULL-PTR <> if made exit then
+   plan AL [type] binding ALLOC:NEW {: b:^ :} plan e f b SET-COMPUTED b ;
+
+: FILL-VALUE ( ^plan n ^form ^binding -- )
+   {: plan e0:n f0:^ b:^ :} plan e0 f0 MADE-VALUE {: e:n f:^ made:^ :}
+   made NULL-PTR <> if b made TAKE exit then
+   plan e f b SET-COMPUTED ;
+
+: WRITE-VALUE ( ^plan n ^form -- )
+   {: plan e0:n f0:^ :} plan e0 f0 MADE-VALUE {: e:n f:^ made:^ :}
+   made NULL-PTR <> if plan PLAN-OUT @ made +BINDING exit then
+   plan e f VALUE-SQL+ ;
 
 : VALUE+ ( ^plan n ^form -- )
    {: plan node:n f:^ :}
-   f FORM-SHAPE @ 0< if plan node f GENERIC-TERM+ exit then
-   plan plan PLAN-OUT @ plan node f VALUE-AT +TERM ;
+   f FORM-SHAPE @ {: x:n :}
+   x 0< if plan node f GENERIC-TERM+ exit then
+   plan plan x SHAPE@ SHAPE-OUT @ SQL+
+   plan s" (" SQL+ plan node f VALUE-OF+ plan s" )" SQL+ ;
 
 \ The expression's term; an arm of a split decides its forms in its own
 \ scope.
@@ -1856,6 +1881,7 @@ defer +IS-BOUND ( ^plan ^binding -- )
 : INSTALL-FORMS ( -- )
    ['] EXPRESSION+ is TERM-OF+ ['] TEST+ is TEST-OF+
    ['] +BINDING-BOUND is +IS-BOUND
+   ['] WRITE-VALUE is VALUE-OF+ ['] FILL-VALUE is SET-VALUE
    ['] COMPUTE-VALUE is VALUE-AT ['] NODE-FORM is FORM-OF
    ['] WHOLE-TERM+ is SQL-EXPRESSION ['] WHOLE-TEST+ is SQL-TEST
    ['] WHOLE-VALUE is VALUE-OF ;
