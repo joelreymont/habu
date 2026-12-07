@@ -558,8 +558,10 @@ unchanged-value transport uses the whole local.
 
 An annotation is read by the SIGNATURE type grammar: family arguments (`{:
 r:res<n,n> :}`), nested families (`{: o:opt<opt<n>> :}`), the definition's own
-declared type variables (under `( opt<a> -- opt<a> )`, `{: o:opt<a> :} o`
-certifies and keeps the quantifier) and the same arity check. The one spelling
+declared type variables in a family one cell wide (with `NEWTYPE key<a>`, under
+`( key<a> -- key<a> )`, `{: k:key<a> :} k` certifies and keeps the quantifier;
+a local over a value whose width a variable leaves open, such as `option<a>`, is
+`E-MISMATCH` at `:}`) and the same arity check. The one spelling
 only a local has is `{: p:^ :}`, a bare `^` whose pointee is INFERRED from
 the captured value; `{: p:^n :}` states it, and `{: p:^ n :}` is two locals,
 not a pointee. The annotation is asserted, not decoration: a wrong family, a scalar
