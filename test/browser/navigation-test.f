@@ -69,7 +69,7 @@ PATH-CAP BUFFER: FILE
 : LINE ( str -- )
    SB-APPEND 10 SB-APPEND-C ;
 
-: ROWS-WANT ( -- )
+: ENTRIES-WANT ( -- )
    \ navigation.f's tree line through Shelf's label.
    s\" tree 2 [{\"key\":1,\"parent\":0,\"label\":\"Assembly\"}," SB-APPEND
    s\" {\"key\":2,\"parent\":1,\"label\":\"Part\"}," SB-APPEND
@@ -79,7 +79,7 @@ PATH-CAP BUFFER: FILE
 : START-WANT ( -- )
    SB-RESET
    s" hello" LINE
-   ROWS-WANT s\" ,\"more\":true}]" LINE
+   ENTRIES-WANT s\" ,\"more\":true}]" LINE
    s" mesh 7 6 2 0 0 0" LINE
    s" highlight 1 01000000" LINE
    s" draw 2 7/10/0/0/ff7314/0/32768 7/11/1/-/2060c0/65535/0"
@@ -114,13 +114,13 @@ PATH-CAP BUFFER: FILE
    s" text key Escape 640,480 8" LINE
    s" text 9:1000,0@100,80 0,0 0,0" LINE
    s" text 10:3,0@100,80 0,0 0,0" LINE
-   ROWS-WANT
+   ENTRIES-WANT
    s\" },{\"key\":5,\"parent\":4,\"label\":\"Board\"}," SB-APPEND
    s\" {\"key\":6,\"parent\":4,\"label\":\"Bracket\"}]" LINE
    s\" tree 3 [{\"key\":1,\"parent\":0,\"label\":\"Assembly\"},{\"key\":2,\"parent\":1,\"label\":\"Part\"},{\"key\":3,\"parent\":2,\"label\":\"Face\",\"dim\":true}]" LINE
    SB$ OUTPUT!
    ACTUAL!
-   s" input fields, tree opening, selection and a dim row round-trip through Wasm" T-LABEL
+   s" input fields, tree opening, selection and a dim tree entry round-trip through Wasm" T-LABEL
    OUT OUT-U @ >str SB$ T$= ;
 
 : ZERO-CASE ( -- )
@@ -141,7 +141,7 @@ PATH-CAP BUFFER: FILE
    s" mesh 7 6 2 0 0 0" LINE
    s" draw 2 7/10/0/0/ff7314/0/32768 7/11/1/-/2060c0/65535/0"
       LINE
-   s" a mesh no row draws unmeshes and meshes again by its handle" T-LABEL
+   s" a mesh no instance draws unmeshes and meshes again by its handle" T-LABEL
    OUT OUT-U @ >str SB$ T$= ;
 
 : REDRAW-CASE ( -- )

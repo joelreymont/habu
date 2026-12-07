@@ -29,12 +29,12 @@ variable PRESS-MODS
 \ Mesh 7: counts and origin, 0, 0, 0, in 20 bytes, six vertices in 72, six
 \ indices in 12.
 104 BUFFER: GEOMETRY
-144 BUFFER: INSTANCE-ROWS
+144 BUFFER: INSTANCE-BUF
 4 BUFFER: WORDS
 64 BUFFER: MATRIX
 \ Two boxes of six f32, left zero: host-cli reads only their count.
 48 BUFFER: BOXES
-\ A toolbar whose one icon is a byte past the 2048 a row may state.
+\ A toolbar whose one icon is a byte past the 2048 an entry may state.
 2112 BUFFER: LONG
 \ Two labels, of 17 and 19 bytes.
 36 BUFFER: LABELS
@@ -100,7 +100,7 @@ variable PRESS-MODS
 
 : DRAW ( n -- )
    {: count:n :}
-   2 INSTANCE-ROWS BYTES>N count MATRIX BYTES>N RECORD ;
+   2 INSTANCE-BUF BYTES>N count MATRIX BYTES>N RECORD ;
 
 : U16! ( n ^u8 -- )
    {: bits:n dst:^ :}
@@ -127,19 +127,19 @@ variable PRESS-MODS
    {: v:n k:n :}
    v GEOMETRY 92 + k 2 * + U16! ;
 
-: ROW ( n n n n n -- )
-   \ Instance row r: scale 2^-15 and x, y moved by tx (f32 bits) and -1.
+: PLACE ( n n n n n -- )
+   \ Instance r: scale 2^-15 and x, y moved by tx (f32 bits) and -1.
    {: r:n tx:n id:n flags:n offset:n :}
-   INSTANCE-ROWS r 72 * + {: at:^ :}
+   INSTANCE-BUF r 72 * + {: at:^ :}
    48 0 do 0 at i + c! loop
    $38000000 at U32!  $38000000 at 16 + U32!  $38000000 at 32 + U32!
    tx at 36 + U32!  $BF800000 at 40 + U32!
    7 at 48 + U32!  id at 52 + U32!  flags at 56 + U32!  offset at 60 + U32! ;
 
 : PAINT ( n n n n -- )
-   \ Row r's colour $rrggbb, metallic and roughness.
+   \ Instance r's colour $rrggbb, metallic and roughness.
    {: r:n rgb:n metal:n rough:n :}
-   INSTANCE-ROWS r 72 * + {: at:^ :}
+   INSTANCE-BUF r 72 * + {: at:^ :}
    rgb 16 rshift at 64 + c!  rgb 8 rshift $FF and at 65 + c!
    rgb $FF and at 66 + c!  metal at 68 + U16!  rough at 70 + U16! ;
 
@@ -151,7 +151,7 @@ variable PRESS-MODS
    3 32768 0 1 VERTEX  4 49152 0 1 VERTEX  5 32768 16384 1 VERTEX
    6 0 do i i INDEX! loop
    1 WORDS U32!
-   0 $BF800000 10 0 0 ROW  1 0 11 1 $FFFFFFFF ROW
+   0 $BF800000 10 0 0 PLACE  1 0 11 1 $FFFFFFFF PLACE
    0 $FF7314 0 32768 PAINT  1 $2060C0 65535 0 PAINT
    64 0 do 0 MATRIX i + c! loop
    $3F800000 MATRIX U32!
@@ -182,9 +182,9 @@ variable PRESS-MODS
    \ A section record of SECTION's 20 bytes.
    20 SECTION BYTES>N 20 0 RECORD ;
 
-: ROWS ( -- )
-   \ The tree's rows through Shelf's label; the caller closes Shelf's row and
-   \ the array.
+: ENTRIES ( -- )
+   \ The tree's entries through Shelf's label; the caller closes Shelf's
+   \ entry and the array.
    SB-RESET
    s\" [{\"key\":1,\"parent\":0,\"label\":\"Assembly\"}," SB-APPEND
    s\" {\"key\":2,\"parent\":1,\"label\":\"Part\"}," SB-APPEND
@@ -194,12 +194,12 @@ variable PRESS-MODS
 : START ( -- )
    INIT-GEOMETRY
    0 EVENT BYTES>N TURN-REVISION:PROTOCOL 0 RECORD
-   ROWS s\" ,\"more\":true}]" SB-APPEND SB$ 2 TREE
+   ENTRIES s\" ,\"more\":true}]" SB-APPEND SB$ 2 TREE
    104 7 MESH 1 HIGHLIGHT 2 DRAW ;
 
 : OPENED ( -- )
    \ The tree again with Shelf's two children.
-   ROWS
+   ENTRIES
    s\" },{\"key\":5,\"parent\":4,\"label\":\"Board\"}," SB-APPEND
    s\" {\"key\":6,\"parent\":4,\"label\":\"Bracket\"}]" SB-APPEND
    SB$ 2 TREE ;
@@ -280,20 +280,20 @@ variable PRESS-MODS
       s\" [{\"key\":1,\"parent\":0,\"label\":\"A\"}]" 2 TREE exit then
    s" length" IS? if 103 8 MESH exit then
    s" index" IS? if 6 5 INDEX! 104 8 MESH exit then
-   s" unheld" IS? if 9 INSTANCE-ROWS 48 + U32! 2 DRAW exit then
+   s" unheld" IS? if 9 INSTANCE-BUF 48 + U32! 2 DRAW exit then
    s" unmesh" IS? if 9 UNMESH exit then
    s" offset" IS? if
       5 32768 16384 32 VERTEX 104 8 MESH
-      8 INSTANCE-ROWS 48 + U32! 2 DRAW exit then
+      8 INSTANCE-BUF 48 + U32! 2 DRAW exit then
    s" handle" IS? if 104 $100000000 MESH exit then
    s" held" IS? if 104 7 MESH exit then
    s" shown" IS? if 7 UNMESH exit then
    s" short" IS? if 0 HIGHLIGHT exit then
    s" remesh" IS? if 0 DRAW 7 UNMESH 104 7 MESH 2 DRAW exit then
 
-   s" flags" IS? if 8 INSTANCE-ROWS 56 + U32! 2 DRAW exit then
-   s" flags-both" IS? if 6 INSTANCE-ROWS 56 + U32! 2 DRAW exit then
-   s" colour" IS? if 1 INSTANCE-ROWS 67 + c! 2 DRAW exit then
+   s" flags" IS? if 8 INSTANCE-BUF 56 + U32! 2 DRAW exit then
+   s" flags-both" IS? if 6 INSTANCE-BUF 56 + U32! 2 DRAW exit then
+   s" colour" IS? if 1 INSTANCE-BUF 67 + c! 2 DRAW exit then
    s" zero" IS? if 0 DRAW 0 HIGHLIGHT exit then
    s" redraw" IS? if 2 DRAW exit then
    s" pick" IS? if 15 5 6 9 RECORD exit then
@@ -316,7 +316,7 @@ variable PRESS-MODS
 
 : BAR ( -- )
    \ A toolbar of every kind, a button with an icon and a shortcut; then one
-   \ toolbar per rule a row breaks.
+   \ toolbar per rule an entry breaks.
    s" toolbar" IS? if
       SB-RESET
       s\" [{\"key\":\"fit\",\"label\":\"Fit\",\"shortcut\":\"f\"," SB-APPEND

@@ -79,7 +79,7 @@ $8000000000000001 constant CODE        \ MIN-N + 1, which a double rounds to MIN
    $41 B, 1 S32,
    $0B B, ;
 
-: ONE-ROW ( -- )
+: ONE-TEST ( -- )
    THROWER KERNEL0
    0 s" one.wasm" MODULE {: s:str :}
    s" a one-function module validates" T-LABEL
@@ -91,7 +91,7 @@ $8000000000000001 constant CODE        \ MIN-N + 1, which a double rounds to MIN
    s" its throw code is read back whole" T-LABEL
    WASM-HARNESS:THROW-CODE CODE T= ;
 
-: TRAP-ROW ( -- )
+: TRAP-TEST ( -- )
    0 BODY-U !  0 B,  $00 B,  $0B B,            \ unreachable
    KERNEL0
    0 s" trap.wasm" MODULE {: s:str :}
@@ -100,7 +100,7 @@ $8000000000000001 constant CODE        \ MIN-N + 1, which a double rounds to MIN
    s" it exits 2" T-LABEL
    s WASM-HARNESS:RUN 2 T= ;
 
-: INVALID-ROW ( -- )
+: INVALID-TEST ( -- )
    0 BODY-U !  0 B,  $42 B, 0 S64,  $0B B,     \ an i64 for its i32 status
    KERNEL0
    0 s" invalid.wasm" MODULE {: s:str :}
@@ -110,7 +110,7 @@ $8000000000000001 constant CODE        \ MIN-N + 1, which a double rounds to MIN
    s WASM-HARNESS:RUN 3 T= ;
 
 \ ---- W03 -------------------------------------------------------------------------
-: W03-ROW ( -- )
+: W03-TEST ( -- )
    BUILD
    CHAIN s" w03.wasm" MODULE {: s:str :}
    s" W03's module validates" T-LABEL
@@ -125,10 +125,10 @@ public
 : RUN ( -- )
    T-RESET
    SETUP
-   ONE-ROW
-   TRAP-ROW
-   INVALID-ROW
-   W03-ROW
+   ONE-TEST
+   TRAP-TEST
+   INVALID-TEST
+   W03-TEST
    T-REPORT ;
 
 ;package

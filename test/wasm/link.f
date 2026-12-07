@@ -154,7 +154,7 @@ $7FFFFFFFFFFFFFFF constant MAX-N
 \ maximum memory32's 65536, which map-anon grows toward.
 
 \ The process's first link, so its image buffers have never held a byte.
-: MIN-ROW ( -- )
+: MIN-TEST ( -- )
    WLINK:RESET
    0 KERNEL drop
    BODY-BUF 0 >str IMAGE!
@@ -173,7 +173,7 @@ $7FFFFFFFFFFFFFFF constant MAX-N
 
 \ Handles 0..4 are an adapter, a kernel, a captured, a kernel and a captured
 \ function, of 0, 1, 3, 2 and 4 lanes in; each answers status 10 + its handle.
-: ORDER-ROW ( -- )
+: ORDER-TEST ( -- )
    WLINK:RESET
    10 0 RET-BODY  0 0 0 WLINK-ORIGIN:ADAPTER ADD drop
    11 0 RET-BODY  1 0 0 WLINK-ORIGIN:KERNEL ADD drop
@@ -195,7 +195,7 @@ $7FFFFFFFFFFFFFFF constant MAX-N
    0 MOD-U @ HEX$ WANT$ T$= ;
 
 \ Kernels 0..4: no lanes; 17 in, in the aligned frame; one in, twice; one out.
-: TYPES-ROW ( -- )
+: TYPES-TEST ( -- )
    WLINK:RESET
    1 0 RET-BODY  0 0 0 WLINK-ORIGIN:KERNEL ADD drop
    2 0 RET-BODY  17 0 1 WLINK-ORIGIN:KERNEL ADD drop
@@ -232,7 +232,7 @@ $7FFFFFFFFFFFFFFF constant MAX-N
    0 B,  $20 B, 0 B,  $10 B, 0 PAD5,  $1A B,  $20 B, 0 B,  $10 B, 0 PAD5,  $0B B, ;
 
 \ Handle 0, captured, calls kernel 3 and adapter 4.
-: CALLS-ROW ( -- )
+: CALLS-TEST ( -- )
    WLINK:RESET
    TWO-CALLS  0 0 0 WLINK-ORIGIN:CAPTURED ADD drop
    1 KERNEL drop  2 KERNEL drop  3 KERNEL drop
@@ -252,7 +252,7 @@ IMAGE-LEN BUFFER: IMAGE-BUF            \ byte i holds i
 \ Kernels 0 and 1 hold a data and a code address, 2 and 3 are slots 2 and 1,
 \ and slot 0 holds none; the image's cells at 0 and at its last eight bytes
 \ hold the same kinds.
-: TABLE-ROW ( -- )
+: TABLE-TEST ( -- )
    WLINK:RESET
    IMAGE-FILL
    IMAGE-BUF IMAGE-LEN >str IMAGE!
@@ -290,7 +290,7 @@ DYNAMIC-BUFFER BIG u8
 \ The DATA region ends at $311000, in page 50; page 53 ends at $350000.
 $350000 constant PAGE-53-END
 
-: PAGES-ROW ( -- )
+: PAGES-TEST ( -- )
    WLINK:RESET
    0 KERNEL drop
    64 ZEROS 64 >str IMAGE!
@@ -323,7 +323,7 @@ $350000 constant PAGE-53-END
    GAP-BUF u >str IMAGE!
    0 LINKED ;
 
-: RUNS-ROW ( -- )
+: RUNS-TEST ( -- )
    17 GAP-LINKED
    s" a gap of 15 zero bytes stays in one segment" T-LABEL
    S-DATA SECTION$ s" 01004180a0140b110100000000000000000000000000000002" T$=
@@ -355,7 +355,7 @@ $350000 constant PAGE-53-END
    s" 04360200418080044180800436020841808004410036021041808004410036025041808004280248450440418080044180a0" W+
    s" 043602404180800441808003360248418080044180a00736025841808004418080013602600b418080041087010b" W+ ;
 
-: W03-ROW ( -- )
+: W03-TEST ( -- )
    BUILD
    CHAIN LINKED
    s" W03: the sections walk out to the module's end" T-LABEL
@@ -384,7 +384,7 @@ $350000 constant PAGE-53-END
    s" 656e008f01" W+
    S-EXPORT SECTION$ WANT$ T$= ;
 
-\ ---- rejected rows -------------------------------------------------------------------
+\ ---- rejections ----------------------------------------------------------------------
 \ Kernel 0 returns, 1's 10-byte body has a call site at 3 that names no callee
 \ and 2 holds the image's end at 2; slot 1 is function 0 and the image's cell at
 \ 8 its descriptor.
@@ -399,23 +399,23 @@ $350000 constant PAGE-53-END
    0 WLINK:TABLE+ drop
    8 NEMIT:ADDR-CODE 1 WLINK:DATA-CELL+ ;
 
-\ Function 1 calls 0 at 4 and it links: each rejection is one row added to it.
+\ Function 1 calls 0 at 4 and it links: each rejection is one entry added to it.
 : BASE ( -- )
    BASE-UNCALLED  1 4 0 WLINK:CALL+  0 LINKED ;
 
-: ENTRY-ROWS ( -- )
+: ENTRY-TESTS ( -- )
    s" an entry past the functions is rejected" T-LABEL
    BASE  [: 3 WLINK:LINK drop ;] E-WLINK-UNRESOLVED TTHROWSQ
    s" an entry below zero is rejected" T-LABEL
    BASE  [: -1 WLINK:LINK drop ;] E-WLINK-UNRESOLVED TTHROWSQ ;
 
-: RESERVE-ROWS ( -- )
+: RESERVE-TESTS ( -- )
    s" a reserve callee past the functions is rejected" T-LABEL
    BASE  3 WLINK:RESERVE!  [: LINK0 ;] E-WLINK-UNRESOLVED TTHROWSQ
    s" a reserve callee outside the aligned frame is rejected" T-LABEL
    BASE  0 WLINK:RESERVE!  [: LINK0 ;] E-WLINK-ARITY TTHROWSQ ;
 
-: CALL-ROWS ( -- )
+: CALL-TESTS ( -- )
    s" a call of no function is rejected" T-LABEL
    BASE  1 4 3 WLINK:CALL+  [: LINK0 ;] E-WLINK-UNRESOLVED TTHROWSQ
    s" a call site in no function is rejected" T-LABEL
@@ -426,7 +426,7 @@ $350000 constant PAGE-53-END
    s" a call field past its function's body is rejected" T-LABEL
    BASE  1 11 0 WLINK:CALL+  [: LINK0 ;] E-SPAN-RANGE TTHROWSQ ;
 
-: NO-CALL-ROWS ( -- )
+: NO-CALL-TESTS ( -- )
    s" a call site written as no call drops the context and answers status 0" T-LABEL
    BASE-UNCALLED  1 3 WLINK:NO-CALL!  0 LINKED
    1 BODY@ drop 3 + 6 HEX$ s" 1a4100010101" T$=
@@ -435,7 +435,7 @@ $350000 constant PAGE-53-END
    s" a call site past its function's body is rejected" T-LABEL
    BASE-UNCALLED  [: 1 5 WLINK:NO-CALL! ;] E-SPAN-RANGE TTHROWSQ ;
 
-: ADDRESS-ROWS ( -- )
+: ADDRESS-TESTS ( -- )
    s" an address site in no function is rejected" T-LABEL
    BASE  3 2 NEMIT:ADDR-DATA 0 WLINK:ADDRESS+  [: LINK0 ;] E-WLINK-UNRESOLVED TTHROWSQ
    s" a data address past the image's end is rejected" T-LABEL
@@ -456,7 +456,7 @@ $350000 constant PAGE-53-END
    BASE  0 BODY-U !  0 B, $42 B, 0 B, $1A B, $41 B, 0 B, $0B B,  0 0 0 ADD0
    3 2 NEMIT:ADDR-DATA 0 WLINK:ADDRESS+  [: LINK0 ;] WLEB:E-UNPADDED TTHROWSQ ;
 
-: SLOT-ROWS ( -- )
+: SLOT-TESTS ( -- )
    s" a table slot of no function is rejected" T-LABEL
    BASE  3 WLINK:TABLE+ drop  [: LINK0 ;] E-WLINK-UNRESOLVED TTHROWSQ
    s" a cell past the image's end is rejected" T-LABEL
@@ -474,7 +474,7 @@ $350000 constant PAGE-53-END
 $100000000 constant MEMORY32-BYTES     \ 65536 pages of 64 KiB
 
 \ DATA-SIZE! rejects on the length alone, before it reserves a byte.
-: MEMORY-ROW ( -- )
+: MEMORY-TEST ( -- )
    s" an image ending one byte past memory32's 4 GiB is rejected" T-LABEL
    [: MEMORY32-BYTES WPROF:DATA-VA - 1+ WLINK:DATA-SIZE! ;] E-WLINK-MEMORY TTHROWSQ
    s" an image of MAX-N bytes, whose end would wrap, is rejected" T-LABEL
@@ -484,21 +484,21 @@ public
 
 : RUN ( -- )
    T-RESET
-   MIN-ROW
-   ORDER-ROW
-   TYPES-ROW
-   CALLS-ROW
-   TABLE-ROW
-   PAGES-ROW
-   RUNS-ROW
-   W03-ROW
-   ENTRY-ROWS
-   RESERVE-ROWS
-   CALL-ROWS
-   NO-CALL-ROWS
-   ADDRESS-ROWS
-   SLOT-ROWS
-   MEMORY-ROW
+   MIN-TEST
+   ORDER-TEST
+   TYPES-TEST
+   CALLS-TEST
+   TABLE-TEST
+   PAGES-TEST
+   RUNS-TEST
+   W03-TEST
+   ENTRY-TESTS
+   RESERVE-TESTS
+   CALL-TESTS
+   NO-CALL-TESTS
+   ADDRESS-TESTS
+   SLOT-TESTS
+   MEMORY-TEST
    T-REPORT ;
 
 ;package

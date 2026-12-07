@@ -97,7 +97,7 @@ public
 : RUN ( -- )
    T-RESET
    SETUP
-   s" generated structure accessors read and write distinct fields and rows" T-LABEL
+   s" generated structure accessors read and write distinct fields and records" T-LABEL
    s" WSTORE:RECORD" s" record" S\" 23\n1.250000\n47\n-2.500000\n" 0 ENTRY-CASE
    s" one buffer reserves, grows across a page, rejects, releases and is reused cleared" T-LABEL
    s" WSTORE:BUFFER" s" buffer" BUFFER$ 0 ENTRY-CASE

@@ -20,7 +20,7 @@ STRUCTURE sample OPAQUE DERIVE addr
    FIELD number n
    FIELD value r
 ;STRUCTURE
-2 TYPED-BUFFER ROWS sample
+2 TYPED-BUFFER SAMPLES sample
 
 : SAME ( ^a ^a -- n )
    = if 1 else 0 then ;
@@ -69,10 +69,10 @@ public
    4 WIDE drop ;
 
 : RECORD ( -- )
-   23 0 ROWS SAMPLE-NUMBER !  1.25 0 ROWS SAMPLE-VALUE !
-   47 1 ROWS SAMPLE-NUMBER !  -2.5 1 ROWS SAMPLE-VALUE !
-   0 ROWS SAMPLE-NUMBER @ .  0 ROWS SAMPLE-VALUE @ f.
-   1 ROWS SAMPLE-NUMBER @ .  1 ROWS SAMPLE-VALUE @ f. ;
+   23 0 SAMPLES SAMPLE-NUMBER !  1.25 0 SAMPLES SAMPLE-VALUE !
+   47 1 SAMPLES SAMPLE-NUMBER !  -2.5 1 SAMPLES SAMPLE-VALUE !
+   0 SAMPLES SAMPLE-NUMBER @ .  0 SAMPLES SAMPLE-VALUE @ f.
+   1 SAMPLES SAMPLE-NUMBER @ .  1 SAMPLES SAMPLE-VALUE @ f. ;
 
 \ One buffer's life as on the native target. 100 bytes hold index 103: the
 \ capacity is the request rounded up to a cell. Growing to 70000 bytes maps two

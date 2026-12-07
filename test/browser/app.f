@@ -4,11 +4,11 @@
 \ event it reads answers a text record naming its fields, but a chunk read
 \ for INFLATING; typed text names the record to make. A key event answers
 \ key <text> <mods>, so a page control's key turn shows; typed "svg" sends an
-\ svg record and "draw" a draw of 0 rows, which removes it, so a page shows
+\ svg record and "draw" a draw of 0 instances, which removes it, so a page shows
 \ what it does while a drawing stands in the canvas's place. Typed "toolbar"
 \ sends a toolbar of the buttons Zoom in, Zoom out and Fit, keyed + - f, so a
-\ press shows as the key turn of its row's key. Typed "tree" sends
-\ a tree of 40 rows with its last pressed, more than a 700 px frame shows. A
+\ press shows as the key turn of its entry's key. Typed "tree" sends
+\ a tree of 40 entries with its last pressed, more than a 700 px frame shows. A
 \ view/restart notification also tells view/resume {"project":"p2"}.
 
 require src/lib/error.f
@@ -34,7 +34,7 @@ variable FILE-SIZE
 \ inflate 9 under that limit in place of its chunk text.
 TYPED-VARIABLE INFLATING bool
 variable INFLATE-LIMIT
-\ A draw's matrix, all zeros; a draw of 0 rows reads it and draws nothing.
+\ A draw's matrix, all zeros; a draw of 0 instances reads it and draws nothing.
 64 BUFFER: MATRIX
 
 : FIELD, ( n -- )
@@ -130,7 +130,7 @@ variable INFLATE-LIMIT
    8 s STR:DATA BYTES>N s STR:LEN 0 RECORD ;
 
 
-\ A tree of rows 1 to 40 under the root, labelled by key, the last pressed.
+\ A tree of entries 1 to 40 under the root, labelled by key, the last pressed.
 : TREE ( -- )
    0 TEXT-U !  91 SAY-C
    41 1 do

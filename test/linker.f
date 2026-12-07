@@ -2,7 +2,7 @@
 \ closes it on every exit: the space's words and strings live there, and after
 \ the close hb's dictionary, code and data are as before. One process:
 \ the boundary under test is in-process.
-\ Each build's checker starts from the primitive rows in the stores CHECK
+\ Each build's checker starts from the primitive entries in the stores CHECK
 \ registers, and the close puts them back as hb had them.
 
 require src/lib/test/assert.f
@@ -376,22 +376,22 @@ TYPED-VARIABLE SEALED-S bool
 
 : S$ ( -- str ) s" LK-S" ;
 
-\ LK-S's row in the namespace wordlist BOOT:NAMESPACE-WL names, the build's
+\ LK-S's entry in the namespace wordlist BOOT:NAMESPACE-WL names, the build's
 \ inside a body.
-: S-ROW ( -- ^n ) S$ BOOT:NAMESPACE-WL XREF-FIND-WL ;
+: S-ENTRY ( -- ^n ) S$ BOOT:NAMESPACE-WL XREF-FIND-WL ;
 
 : BODY-S ( -- )
    s" package LK-S seal-package ;package" evaluate-closed
-   S-ROW {: row:^ :}
-   row XREF-FOUND? 0= if exit then
-   row XREF:SEALED? SEALED-S ! ;
+   S-ENTRY {: entry:^ :}
+   entry XREF-FOUND? 0= if exit then
+   entry XREF:SEALED? SEALED-S ! ;
 
 : CASE-S ( -- )
    TAKE-HOST
    false SEALED-S !
    [: BODY-S ;] BUILD
    SEALED-S @ TTRUE
-   S-ROW XREF-FOUND? TFALSE
+   S-ENTRY XREF-FOUND? TFALSE
    HOST-CHECK
    s" s: seal-package in a build marks its package's record sealed" SAY ;
 

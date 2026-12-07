@@ -728,18 +728,19 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
    OVERRUN ;
 
 
-\ Package G in grow.f: a cell row that starts with its own mapping, at memory's
-\ end, reserved larger in place; its release frees the run from its first page.
+\ Package G in grow.f: a cell array that starts with its own mapping, at
+\ memory's end, reserved larger in place; its release frees the run from its
+\ first page.
 : GROW! ( -- )
    SB-RESET
-   S\" package G\nprivate\nDYNAMIC-BUFFER ROW n\n" SB-APPEND
+   S\" package G\nprivate\nDYNAMIC-BUFFER ITEMS n\n" SB-APPEND
    S\" : FAIL ( n -- ) throw ;\n" SB-APPEND
    S\" : WANT ( n n n -- ) {: a:n b:n k:n :} a b <> if k FAIL then ;\n" SB-APPEND
-   S\" : AT ( n -- n ) ROW NULL-PTR - ;\npublic\n: MAIN ( -- )\n" SB-APPEND
-   S\"    8192 ROW-RESERVE  11 0 ROW !  22 3 ROW !  0 AT {: old:n :}\n" SB-APPEND
-   S\"    100000 ROW-RESERVE  0 ROW @ 11 1 WANT  3 ROW @ 22 2 WANT  0 AT old 3 WANT\n" SB-APPEND
-   S\"    33 99999 ROW !  99999 ROW @ 33 4 WANT\n" SB-APPEND
-   S\"    ROW-RELEASE  65536 map-anon 0 5 WANT  NULL-PTR - old 6 WANT ;\n" SB-APPEND
+   S\" : AT ( n -- n ) ITEMS NULL-PTR - ;\npublic\n: MAIN ( -- )\n" SB-APPEND
+   S\"    8192 ITEMS-RESERVE  11 0 ITEMS !  22 3 ITEMS !  0 AT {: old:n :}\n" SB-APPEND
+   S\"    100000 ITEMS-RESERVE  0 ITEMS @ 11 1 WANT  3 ITEMS @ 22 2 WANT  0 AT old 3 WANT\n" SB-APPEND
+   S\"    33 99999 ITEMS !  99999 ITEMS @ 33 4 WANT\n" SB-APPEND
+   S\"    ITEMS-RELEASE  65536 map-anon 0 5 WANT  NULL-PTR - old 6 WANT ;\n" SB-APPEND
    S\" ;package\n" SB-APPEND
    SB$ s" grow.f" SOURCE! ;
 
