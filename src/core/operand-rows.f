@@ -27,6 +27,6 @@ INTRINSIC-PARSES-THROUGH INTRINSIC
 \ marks W's symbol, barred from checked bodies and tagged as the two above are.
 TRUSTED: names: ( -- )
    data-base TKA-CELL + @  data-base TKL-CELL + @
-   parse-name CHECKER-NAMES-ROW ;
+   parse-name CHECKER-NAMES-DECL ;
 INTRINSIC-NAMES INTRINSIC
 ;package

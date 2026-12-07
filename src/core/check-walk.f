@@ -311,8 +311,8 @@ EXPORT TFAM:TFL-VPADS
    THEN
    CURSYM @ TRY-PRIMS IF EXIT THEN
    TSEEN @ 0 <> IF TCLOSE @ E-PTR EFF-APPLY EXIT THEN
-   \ The load compiles a word its lookup found, though no checker symbol or row
-   \ types it, so only the check fails the call.
+   \ The load compiles a word its lookup found, though no checker symbol or
+   \ primitive entry types it, so only the check fails the call.
    TOK-LIVE-REC @ IF s CALL-UNDEFINED drop EXIT THEN
    s REJECT-UNDEFINED ;
 
@@ -1312,12 +1312,12 @@ variable TAGGED-FAM
    \ The input is only read, so a quotation whose tails differ is any quotation.
    SGIN @ CAST-ROW-TERM RES-FALSE CAST-MAY-LINEAR? IF
       s" the input may hold a linear value"
-      s" write a closed non-linear type in place of the input's linear type or type variable; a token is erased only by its owner's `linear:` row"
+      s" write a closed non-linear type in place of the input's linear type or type variable; a token is erased only by its owner's `linear:` declaration"
       E-CAST-LINEAR CAST-ERROR:RAISE
    THEN
    SGOUT @ CAST-ROW-TERM RES-TRUE CAST-MAY-LINEAR? IF
       s" the output may hold a linear value"
-      s" write a closed non-linear type in place of the output's linear type, type variable or `[ R -- S ]` quotation; a token is minted only by its owner's `linear:` row"
+      s" write a closed non-linear type in place of the output's linear type, type variable or `[ R -- S ]` quotation; a token is minted only by its owner's `linear:` declaration"
       E-CAST-LINEAR CAST-ERROR:RAISE
    THEN
    \ The mint rule comes last: a mint that also carries ownership is named by
@@ -1426,9 +1426,9 @@ variable TAGGED-FAM
 4 constant PAYLOAD-SCOPED
 5 constant PAYLOAD-HELD
 6 constant PAYLOAD-CLASS
-\ A `linear:` row meets no CAST-WALKS class rule, so a record payload holds
+\ A `linear:` declaration meets no CAST-WALKS class rule, so a record payload holds
 \ nothing a closed cast's pointee may not: a linear value, an atom or a width.
-\ Answers 0 when the row may carry pay, else the clause that rejects it.
+\ Answers 0 when the declaration may carry pay, else the clause that rejects it.
 : LINEAR-PAYLOAD? ( n -- n ) {: pay:n :}
    pay T-RES BEGIN dup TAG T-PTR = WHILE PTR>INNER T-RES REPEAT {: x:n :}
    x TAG T-CON = IF x PAY CT-LINEAR? IF PAYLOAD-LINEAR ELSE 0 THEN EXIT THEN
@@ -1456,25 +1456,25 @@ variable TAGGED-FAM
    s" put the linear type on one side and its payload, a non-linear con, or a pointer chain ending at one or at a record that holds no linear value, quotation, type variable, atom or width, on the other, as `( ^n -- PKG:tok )`"
    {: hs:str :}
    tok LIN-CON? 0= pay LIN-CON? or IF
-      s" the row is not one linear type and one payload" hs E-LINEAR-PAYLOAD CAST-ERROR:RAISE
+      s" the declaration is not one linear type and one payload" hs E-LINEAR-PAYLOAD CAST-ERROR:RAISE
    THEN
    pay LINEAR-PAYLOAD? {: why:n :}
    why 0 <> IF why PAYLOAD-WHY$ hs E-LINEAR-PAYLOAD CAST-ERROR:RAISE THEN
    tok T-RES PAY CT-PKG$ {: ps:str :}
    ps STR:LEN 0= IF
       s" the linear type is declared at top level, so no package mints it"
-      s" declare the linear type with `DEFLINEAR` inside a package, and this row in that package's private section"
+      s" declare the linear type with `DEFLINEAR` inside a package, and write this declaration in that package's private section"
       E-LINEAR-OWNER CAST-ERROR:RAISE
    THEN
    ps CHECKER-AUTH-PACKAGE$ STR:=CI 0= IF
       ps CAST-ERROR:TOKEN!
       s" the linear type belongs to package"
-      s" declare this row in the private section of the package that declared the linear type"
+      s" write this declaration in the private section of the package that declared the linear type"
       E-LINEAR-OWNER CAST-ERROR:RAISE
    THEN
    CHECKER-AUTH-PACKAGE-MODE@ CHECKER-PACKAGE-PRIVATE <> IF
-      s" the row is outside its owner's private section"
-      s" declare the row after `private` in its owner package"
+      s" the declaration is outside its owner's private section"
+      s" write the declaration after `private` in its owner package"
       E-LINEAR-SCOPE CAST-ERROR:RAISE
    THEN ;
 
@@ -1739,7 +1739,7 @@ $40 constant RM.VNARGN
 $48 constant RM.VRECU
 $50 constant RM.VDEFN
 $58 constant RM.VPRSN
-$60 constant RM.PROWE                      \ the kept parses rows' end
+$60 constant RM.PROWE                      \ the kept parses declarations' end
 $68 constant RM.DFEREND
 $70 constant RM.SIMMN                      \ the source-immediate table's size
 $78 constant RM-REC
@@ -1799,7 +1799,7 @@ $68 constant RBF.PKGA-OFF                  \ the open package's name offset
 $70 constant RBF.STORES-OFF                \ the stores' mark (STORE-MARK)
 RBF.STORES-OFF RM-REC + constant RBF.SCH-OFF
 RBF.SCH-OFF SCH-RBF-REC + constant RBF.TF-OFF
-RBF.TF-OFF TF-RBF-REC + constant RBF.USE-OFF   \ the import rows (CK-USE-SAVE)
+RBF.TF-OFF TF-RBF-REC + constant RBF.USE-OFF   \ the import entries (CK-USE-SAVE)
 RBF.USE-OFF CK-USE-SNAP-BYTES + constant RBF-REC
 \ RBF.COORD distinguishes an ordinary checker scope (-1) from a declaration
 \ frame's START tag.
@@ -1928,7 +1928,7 @@ EXPORT CHECKER-OVERLAY:CLOSE-SCOPE
    RBF-CUR RBF-RESTORE-FROM
    RBF-CUR RBF.NDICT @ RBF-FACTS-FORGET ;
 
-: RBF-FINALIZE ( -- )     \ keep every published row and release the live savepoint
+: RBF-FINALIZE ( -- )     \ keep every published entry and release the live savepoint
    RBF-DEPTH @ CLOSE-SCOPE
    RBF-DEPTH @ 1 - RBF-DEPTH ! ;
 
@@ -2031,7 +2031,7 @@ private
 EXPORT CHECKER-OVERLAY:OPEN?
 
 \ --- the verifier window --------------------------------------------------
-\ A window that opens the checker overlay takes back at its done the rows its
+\ A window that opens the checker overlay takes back at its done the entries its
 \ source recorded; one opened while the overlay is open leaves them to it.
 : CHECKER-VERIFY-PKG-START ( -- )
    CHECKER-VERIFY-WINDOW @ VERIFY-WINDOW-NONE <> IF NESTED-REJECT THEN
@@ -2419,7 +2419,7 @@ public
    LINEAR-CERTIFY
    ns CHECKER-QUALIFIED? IF
       s" a qualified name publishes past the private section"
-      s" write the row's name with no `PKG:` qualifier"
+      s" write the declaration's name with no `PKG:` qualifier"
       E-LINEAR-SCOPE CAST-ERROR:RAISE
    THEN
    ss ns CHECKER-USIG-CERT-ADD
@@ -2446,7 +2446,7 @@ package CHECK
    CHK-CAND @ 0 <> IF EXIT THEN
    ss CREATED-RECORD-BUILD
    {: rec:n :}
-   rec 0= IF EXIT THEN                       \ unresolvable family: no row, no latch
+   rec 0= IF EXIT THEN                       \ unresolvable family: no record, no latch
    rec DOES-EFF-ARM ;
 
 \ Starts the walk of a DOES> body BA BU; false leaves it to the run. A created
@@ -2646,7 +2646,7 @@ PTR-VARIABLE SRC-DOES-SA   variable SRC-DOES-SU   variable SRC-DOES-VERDICT
 \ false. The answer is -1 when it resolves, or 2 when it resolves to a word that
 \ may read the source after it; 3 when it resolves nowhere but a rendering
 \ statement in scope may define it, the run's to judge; and 0 when the load
-\ rejects it. A tick needs no row, but one of a primitive whose rows are other
+\ rejects it. A tick needs no row, but one of a primitive whose entries are other
 \ packages' private ones is rejected as its call is.
 : TOP-ANSWER ( str bool -- n )
    {: s:str runs:bool :}
@@ -2751,13 +2751,13 @@ PTR-VARIABLE SRC-DOES-SA   variable SRC-DOES-SU   variable SRC-DOES-VERDICT
 2 constant GENR-BADSIG                    \ the effect does not parse or no record
                                           \ holds it (SGBAD-UNFIT!); SGBAD says why
 
-\ Ends a row's rejection: counted under --all-errors, else thrown.
-: ROW-END ( -- )
+\ Ends a declaration's rejection: counted under --all-errors, else thrown.
+: DECL-END ( -- )
    MULTI-ERR? IF REJECTION:KEEP EXIT THEN
    EXIT-STATUS:REJECTED REJECTION:STOP ;
 
 : GENR-MESSAGE ( str n -- ) {: ns:str kind:n :}
-   s" the `generates:` row names " REJECTION:EMIT-STR  ns CODE-SPAN
+   s" the `generates:` declaration names " REJECTION:EMIT-STR  ns CODE-SPAN
    kind GENR-UNRESOLVED = IF
       s" , which is not defined here" REJECTION:EMIT-STR EXIT
    THEN
@@ -2777,16 +2777,16 @@ PTR-VARIABLE SRC-DOES-SA   variable SRC-DOES-SU   variable SRC-DOES-VERDICT
 : GENR-HELP ( str n -- ) {: ns:str kind:n :}
    kind GENR-UNRESOLVED = IF
       s" define " REJECTION:EMIT-STR  ns CODE-SPAN
-      s"  before this row, or spell it as its definition does" REJECTION:EMIT-STR EXIT
+      s"  before this declaration, or spell it as its definition does" REJECTION:EMIT-STR EXIT
    THEN
    kind GENR-CREATES = IF
-      s" delete this row: the `does>` clause of " REJECTION:EMIT-STR  ns CODE-SPAN
-      s" , an earlier `generates:` row or the definer it wraps states what it makes"
+      s" delete this declaration: the `does>` clause of " REJECTION:EMIT-STR  ns CODE-SPAN
+      s" , an earlier `generates:` declaration or the definer it wraps states what it makes"
       REJECTION:EMIT-STR EXIT
    THEN
    s" make " REJECTION:EMIT-STR  ns CODE-SPAN
    s"  read its name with `parse-name`, called directly or through words it" REJECTION:EMIT-STR
-   s"  calls by name, not through a `defer` or an executed xt; or delete this row"
+   s"  calls by name, not through a `defer` or an executed xt; or delete this declaration"
    REJECTION:EMIT-STR ;
 
 \ A bad effect is placed and labelled as a bad stored signature is.
@@ -2797,7 +2797,7 @@ PTR-VARIABLE SRC-DOES-SA   variable SRC-DOES-SU   variable SRC-DOES-VERDICT
    SGBAD-SIZE? IF s" reason" REJECTION:NOTE  BADSIG-REASON THEN
    ss ns SGBAD-HELP ;
 
-\ D's name NA NU and the effect SA SU the row states.
+\ D's name NA NU and the effect SA SU the declaration states.
 : GENERATES-REJECT ( str str n -- )
    {: ns:str ss:str kind:n :}
    kind GENR-BADSIG =  SGBAD-AMBIG?  and
@@ -2809,10 +2809,10 @@ PTR-VARIABLE SRC-DOES-SA   variable SRC-DOES-SU   variable SRC-DOES-VERDICT
       ns REJECTION:AT  kind GENR-LABEL$ REJECTION:EMIT-STR
       REJECTION:HELP  ns kind GENR-HELP
    THEN
-   ROW-END ;
+   DECL-END ;
 
 \ `already`: what the caller knows of D beyond the checker. D's symbol and the created
-\ record's offset+1, 0 for a rejected row; an opaque D's row stands unjudged.
+\ record's offset+1, 0 for a rejected declaration; an opaque D's declaration stands unjudged.
 : CHECKER-GENERATES ( str str bool -- n n )
    {: ns:str ss:str already:bool :}
    ns CHECKER-FIND-ACTIVE-SYM
@@ -2854,9 +2854,9 @@ PTR-VARIABLE SRC-DOES-SA   variable SRC-DOES-SU   variable SRC-DOES-VERDICT
 
 : GENR-SHAPE-OPEN ( str -- ) {: ns:str :}
    s" E-GENERATES-ROW" REJECTION:OPEN
-   s" the `generates:` row for " REJECTION:EMIT-STR  ns CODE-SPAN ;
+   s" the `generates:` declaration for " REJECTION:EMIT-STR  ns CODE-SPAN ;
 
-\ Ends a malformed row's help with an example row for D's name NA NU, and
+\ Ends a malformed declaration's help with an example declaration for D's name NA NU, and
 \ throws.
 : GENR-SHAPE-STOP ( str -- ) {: ns:str :}
    s" , as `generates: " REJECTION:EMIT-STR  ns REJECTION:EMIT-STR
@@ -2928,8 +2928,8 @@ INTRINSIC-DECLARATION INTRINSIC
 private
 7 constant PARSES-LIST                    \ no `(`, no terminator, or no `)`
 
-\ What is wrong with a `parses:`, `parses-through:` or `names:` row's target.
-: ROW-WHY$ ( n -- str ) {: kind:n :}
+\ What is wrong with a `parses:`, `parses-through:` or `names:` declaration's target.
+: DECL-WHY$ ( n -- str ) {: kind:n :}
    kind PARSES-UNDEFINED = IF s" , which is not defined here" EXIT THEN
    kind PARSES-QUALIFIED = IF s" , a malformed qualified name" EXIT THEN
    kind PARSES-SHADOW = IF s" , which a used package's public word shadows" EXIT THEN
@@ -2939,7 +2939,7 @@ private
    kind PARSES-COUNT = IF s"  with no count of 0 or more" EXIT THEN
    s"  with a malformed list of terminators" ;
 
-: ROW-LABEL$ ( n -- str ) {: kind:n :}
+: DECL-LABEL$ ( n -- str ) {: kind:n :}
    kind PARSES-NO-TARGET = IF s" no word follows" EXIT THEN
    kind PARSES-UNDEFINED = IF s" not defined here" EXIT THEN
    kind PARSES-QUALIFIED = IF s" malformed qualified name" EXIT THEN
@@ -2950,21 +2950,21 @@ private
    kind PARSES-COUNT = IF s" no count of 0 or more follows" EXIT THEN
    s" its list of terminators is malformed" ;
 
-\ The message, place and label of a rejected row, keyword KA KU as the source
+\ The message, place and label of a rejected declaration, keyword KA KU as the source
 \ spells it and target TA TU, empty when none follows; the help follows.
-: ROW-PARTS ( str str n -- ) {: ks:str ts:str kind:n :}
+: DECL-PARTS ( str str n -- ) {: ks:str ts:str kind:n :}
    s" the " REJECTION:EMIT-STR  ks CODE-SPAN
    kind PARSES-NO-TARGET = IF
-      s"  row names no word" REJECTION:EMIT-STR  ks REJECTION:AT
+      s"  declaration names no word" REJECTION:EMIT-STR  ks REJECTION:AT
    ELSE
-      s"  row names " REJECTION:EMIT-STR  ts CODE-SPAN
-      kind ROW-WHY$ REJECTION:EMIT-STR  ts REJECTION:AT
+      s"  declaration names " REJECTION:EMIT-STR  ts CODE-SPAN
+      kind DECL-WHY$ REJECTION:EMIT-STR  ts REJECTION:AT
    THEN
-   kind ROW-LABEL$ REJECTION:EMIT-STR
+   kind DECL-LABEL$ REJECTION:EMIT-STR
    REJECTION:HELP ;
 
 \ The help for a target TA TU no word here answers.
-: ROW-HELP ( str n -- ) {: ts:str kind:n :}
+: DECL-HELP ( str n -- ) {: ts:str kind:n :}
    kind PARSES-QUALIFIED = IF
       s" write one colon between a package and its public word, as `PKG:WORD`"
       REJECTION:EMIT-STR EXIT
@@ -2977,7 +2977,7 @@ private
       s" write the package's name before the word, as `PKG:" REJECTION:EMIT-STR
       ts REJECTION:EMIT-STR  96 REJECTION:EMIT1 EXIT
    THEN
-   s" write the row after the definition of " REJECTION:EMIT-STR  ts CODE-SPAN
+   s" write the declaration after the definition of " REJECTION:EMIT-STR  ts CODE-SPAN
    s" , spelled as the definition spells it" REJECTION:EMIT-STR ;
 
 : PARSES-FORMS ( -- )
@@ -2985,7 +2985,7 @@ private
 
 : PARSES-HELP ( str n -- ) {: ts:str kind:n :}
    kind PARSES-NO-TARGET = IF
-      s" name the word the row is for and the count of tokens it reads: "
+      s" name the word the declaration is for and the count of tokens it reads: "
       REJECTION:EMIT-STR  PARSES-FORMS EXIT
    THEN
    kind PARSES-COUNT = IF
@@ -2999,19 +2999,19 @@ private
       s"  and `)`: `parses-through: W n ( E1 E2 )`" REJECTION:EMIT-STR EXIT
    THEN
    kind PARSES-READS-NONE = IF
-      s" delete this row, or name a word that reads the source after it with"
+      s" delete this declaration, or name a word that reads the source after it with"
       REJECTION:EMIT-STR  s"  `parse-name`" REJECTION:EMIT-STR EXIT
    THEN
-   ts kind ROW-HELP ;
+   ts kind DECL-HELP ;
 
-\ The row's keyword KA KU and target TA TU.
+\ The declaration's keyword KA KU and target TA TU.
 : PARSES-REJECT ( str str n -- )
    {: ks:str ts:str kind:n :}
-   s" E-PARSES-ROW" REJECTION:OPEN  ks ts kind ROW-PARTS
+   s" E-PARSES-ROW" REJECTION:OPEN  ks ts kind DECL-PARTS
    ts kind PARSES-HELP
-   ROW-END ;
+   DECL-END ;
 
-: ROW-UNBOUND ( str -- n )
+: DECL-UNBOUND ( str -- n )
    {: s:str :}
    s WALK nip {: why:n :}
    why E-USING-SHADOW-GLOBAL = IF PARSES-SHADOW EXIT THEN
@@ -3023,11 +3023,11 @@ private
 
 : PARSES-UNBOUND ( str str -- )
    {: ks:str s:str :}
-   s ROW-UNBOUND {: kind:n :}
+   s DECL-UNBOUND {: kind:n :}
    kind 0 >= IF ks s kind PARSES-REJECT THEN ;
 
-\ A row on a deferred or opaque word stands unjudged: what the word runs is unseen. With no
-\ checker symbol to key it, a row that stands bounds nothing (NULL-PTR).
+\ A declaration on a deferred or opaque word stands unjudged: what the word runs is unseen. With no
+\ checker symbol to key it, a declaration that stands bounds nothing (NULL-PTR).
 : PARSES-TARGET ( str str -- n n ^n )
    {: ks:str s:str :}
    s TOP-BINDING-REC {: sym:n eff1:n ctl:n rec:^ :}
@@ -3044,11 +3044,11 @@ private
    eff1 0= IF 0 0 NULL-PTR EXIT THEN
    sym eff1 rec ;
 
-\ The checks every row passes, for the engine words and the source pre-verifier,
-\ each of which has read the whole row first, so a row rejected under
+\ The checks every declaration passes, for the engine words and the source pre-verifier,
+\ each of which has read the whole declaration first, so a declaration rejected under
 \ --all-errors leaves none of its tokens to what follows. The symbol, the
 \ visible record's offset + 1, the count and the selected record.
-: PARSES-ROW-CHECK ( str str str bool -- n n n ^n )
+: PARSES-DECL-CHECK ( str str str bool -- n n n ^n )
    {: ks:str ts:str cs:str bad:bool :}
    ts STR:LEN 0= IF ks ts PARSES-NO-TARGET PARSES-REJECT 0 0 0 NULL-PTR EXIT THEN
    cs num-parse {: v:n flt:bool ok:bool :}
@@ -3057,8 +3057,8 @@ private
    ks ts PARSES-TARGET {: sym:n eff1:n rec:^ :}
    sym eff1 v rec ;
 
-: CHECKER-PARSES-ROW ( str str str bool -- n n n )
-   PARSES-ROW-CHECK drop ;
+: CHECKER-PARSES-DECL ( str str str bool -- n n n )
+   PARSES-DECL-CHECK drop ;
 
 \ What a list token is to its reader: 0 a terminator, 1 the closing `)`, 2 the
 \ end of the input, where no `)` came.
@@ -3084,12 +3084,12 @@ private
    s STR:DATA s STR:LEN + PARSES-LIST-REST {: end:^ kind:n :}
    s STR:DATA  end s STR:DATA - >str  kind 2 = ;
 
-\ Checks a row as CHECKER-PARSES-ROW does and keeps it by its word's symbol,
+\ Checks a declaration as CHECKER-PARSES-DECL does and keeps it by its word's symbol,
 \ with the terminators L LU. The word's facts text, written before, lacks
-\ the row: its record is held as CHECKER-NAMES-ROW's is.
+\ the declaration: its record is held as CHECKER-NAMES-DECL's is.
 : PARSES-KEEP ( str str str str bool -- )
    {: ks:str ts:str cs:str ls:str bad:bool :}
-   ks ts cs bad PARSES-ROW-CHECK {: sym:n eff1:n cnt:n rec:^ :}
+   ks ts cs bad PARSES-DECL-CHECK {: sym:n eff1:n cnt:n rec:^ :}
    sym 0= IF EXIT THEN
    sym cnt ls PDECL-ADD-TEXT
    rec REC>INDEX sym HOLD-AMENDED ;
@@ -3100,17 +3100,17 @@ private
       REJECTION:EMIT-STR  s"  after the definition of `W`" REJECTION:EMIT-STR EXIT
    THEN
    kind NAMES-NO-STRING = IF
-      s" delete this row, or name a word whose input row ends in the string"
+      s" delete this declaration, or name a word whose input row ends in the string"
       REJECTION:EMIT-STR  s"  `str` it looks up" REJECTION:EMIT-STR EXIT
    THEN
-   ts kind ROW-HELP ;
+   ts kind DECL-HELP ;
 
-\ The row's keyword KA KU and target TA TU.
+\ The declaration's keyword KA KU and target TA TU.
 : NAMES-REJECT ( str str n -- )
    {: ks:str ts:str kind:n :}
-   s" E-NAMES-ROW" REJECTION:OPEN  ks ts kind ROW-PARTS
+   s" E-NAMES-ROW" REJECTION:OPEN  ks ts kind DECL-PARTS
    ts kind NAMES-HELP
-   ROW-END ;
+   DECL-END ;
 
 : STRING-IN? ( ^u8 -- bool )
    {: rec:^ :}
@@ -3130,16 +3130,16 @@ private
 
 \ A target the top-level find binds is a use. Its symbol takes the mark when its
 \ declared input row ends in a string (str); any other word, one
-\ with no inputs among them, rejects the row, so a row on the wrong word cannot
+\ with no inputs among them, rejects the declaration, so a declaration on the wrong word cannot
 \ make every string before it a use. A cold selected record with no checker
-\ symbol to key the mark leaves the row standing and binding nothing.
-: CHECKER-NAMES-ROW ( str str -- )
+\ symbol to key the mark leaves the declaration standing and binding nothing.
+: CHECKER-NAMES-DECL ( str str -- )
    {: ks:str ts:str :}
    ts STR:LEN 0= IF ks ts PARSES-NO-TARGET NAMES-REJECT EXIT THEN
    ts TOP-BINDING-REC {: sym:n eff1:n ctl:n selected:^ :}
    sym 0= IF
       ctl 0 <> IF EXIT THEN
-      ts ROW-UNBOUND {: kind:n :}
+      ts DECL-UNBOUND {: kind:n :}
       kind 0 >= IF ks ts kind NAMES-REJECT THEN
       EXIT
    THEN
@@ -3369,7 +3369,7 @@ EXPORT CHECKER-REG:TS-PTR
    ENTRY-RUN-REJECT ;
 
 \ `' W` pushes W's quotation when W has a row, else an opaque xt, and rejects
-\ a primitive whose rows are other packages' private ones, as `['] W` does in a
+\ a primitive whose entries are other packages' private ones, as `['] W` does in a
 \ body. W is the word the load's own find selects. A declaration's tick is
 \ opaque, so no cell can carry it into a body.
 : TOP-TICK-STEP ( -- )
@@ -4035,17 +4035,17 @@ PTR-VARIABLE GUEST-NMAP-P   variable GUEST-NMAP-CAP
    0 CHECKER-REC-SYM !
    din dout rin rout SGHASR @ E-BUILD-EFFECT 1 + RES-TRUE ;
 
-\ A primitive row of sym as the table states one, its record under symbol 0, so a
-\ call tries every row (TRY-PRIMS).
-: READ-ROW ( n n n n bool n n -- )
+\ A primitive entry of sym as the table states one, its record under symbol 0, so a
+\ call tries every entry (TRY-PRIMS).
+: READ-PRIM ( n n n n bool n n -- )
    {: din:n dout:n rin:n rout:n hasr:bool sym:n pe:n :}
    0 CHECKER-REC-SYM !
    sym  din dout rin rout hasr E-BUILD-EFFECT  pe PE-ACTIVE or  PRIM-ADD
    HIDX-VALID @ IF  HIDX-EPOCH @ 1- sym HT-PRM-E HIDX-CELL !  THEN ;
 
-\ The first row of sym's text: a primitive row when the text has primitive tags
-\ or rows after it, else the word's external declaration. A prefix symbol's
-\ rows are the build's prefix's. The caller's PE-LAST stays: a read is its
+\ The first entry of sym's text: a primitive entry when the text has primitive tags
+\ or entries after it, else the word's external declaration. A prefix symbol's
+\ entries are the build's prefix's. The caller's PE-LAST stays: a read is its
 \ guest.
 : READ-FIRST ( n n n n bool n n bool -- )
    {: din:n dout:n rin:n rout:n hasr:bool sym:n pe:n more:bool :}
@@ -4054,12 +4054,12 @@ PTR-VARIABLE GUEST-NMAP-P   variable GUEST-NMAP-CAP
       din dout rin rout hasr RES-TRUE E-ADD-EFFECT EXIT
    THEN
    PE-LAST @ {: last:n :}
-   din dout rin rout hasr sym pe READ-ROW
+   din dout rin rout hasr sym pe READ-PRIM
    last PE-LAST ! ;
 
-\ One more primitive row of sym from the text after `overload`: its effect and
-\ PE tags. Answers the text of the row after it; false when the text is
-\ rejected or carries a tag only a first row may.
+\ One more primitive entry of sym from the text after `overload`: its effect and
+\ PE tags. Answers the text of the entry after it; false when the text is
+\ rejected or carries a tag only a first entry may.
 : READ-OVERLOAD ( str n -- str bool )
    {: s:str sym:n :}
    s READ-ROWS {: din:n dout:n rin:n rout:n ok:bool :}
@@ -4068,7 +4068,7 @@ PTR-VARIABLE GUEST-NMAP-P   variable GUEST-NMAP-CAP
    SIG-PARSES @ 0 >= or  SIG-CREATES-U @ 0 <> or IF
       NULL-PTR 0 >str RES-FALSE EXIT
    THEN
-   din dout rin rout hasr sym pe READ-ROW
+   din dout rin rout hasr sym pe READ-PRIM
    ra ru >str RES-TRUE ;
 
 : READ-OVERLOADS ( str n -- bool )
@@ -4088,8 +4088,8 @@ PTR-VARIABLE GUEST-NMAP-P   variable GUEST-NMAP-CAP
    ctl XFER-FLAGS CHECKER-OWNER-ABI:BINDING-DEFER invert and  or ;
 
 \ Links record ix, sym's, with sym's newest effect and control entry. With no
-\ effect, as for a text of tags alone or of primitive rows, the link names
-\ none: LINKED? answers it read, RECORD-LINK-CURRENT? does not, and the row
+\ effect, as for a text of tags alone or of primitive entries, the link names
+\ none: LINKED? answers it read, RECORD-LINK-CURRENT? does not, and the link entry
 \ keeps mark, the effect store's end when the read began, for a rewind to clear
 \ it by (RLINK.READ).
 : READ-LINK ( n n n -- ) {: ix:n sym:n mark:n :}
@@ -4138,7 +4138,7 @@ PTR-VARIABLE GUEST-NMAP-P   variable GUEST-NMAP-CAP
    pn 0 >= IF sym pn pa pu >str PDECL-ADD-TEXT THEN
    ix sym mark READ-LINK ;
 
-\ Whether record ix has a link row: its compile, or a read, taught the checker.
+\ Whether record ix has a link entry: its compile, or a read, taught the checker.
 : LINKED? ( n -- bool ) {: ix:n :}
    ix RECORD-LINK-CAP @ < 0= IF RES-FALSE EXIT THEN
    ix RECORD-LINK-CELL RLINK.OCC cells + @ 0 <> ;
@@ -4200,7 +4200,7 @@ PTR-VARIABLE GUEST-NMAP-P   variable GUEST-NMAP-CAP
 \ Reads rec's facts text, or an image's export's source's, when there is one and no link,
 \ except hb's own record of a primitive or of a prefix symbol in a build: the
 \ build's kernel object states the primitives the target has, and the prefix
-\ holds its rows.
+\ holds its entries.
 : READ-BOUND ( ^n -- ) {: rec:^ :}
    rec CK-REC-FACTS-SLOT cells + @ {: off:n :}
    off 0= IF EXIT THEN
@@ -4269,18 +4269,18 @@ FACTS-READ-INSTALL
    s STR:LEN 0= IF EXIT THEN
    s ix READ-TEXT ;
 
-\ The kernel object's rows, stated before a build's first file as READ-ROW
+\ The kernel object's entries, stated before a build's first file as READ-PRIM
 \ states one: never a user record, which answers alone.
 
-\ A row with no effect: its symbol alone.
+\ An entry with no effect: its symbol alone.
 : PRIM-NAME ( str -- ) PE-SYM-OF drop ;
 
-\ Opens a row with an effect; PRIM-ATOM runs each of its atoms.
+\ Opens an entry with an effect; PRIM-ATOM runs each of its atoms.
 : PRIM-OPEN ( str -- ) PE-OPEN  0 PE-SPEC-TOS ! ;
 
 : PRIM-ATOM ( n -- ) PE-SPEC-ATOM ;
 
-\ Closes the open row on pkg's private symbol, or the global one for an empty
+\ Closes the open entry on pkg's private symbol, or the global one for an empty
 \ pkg, with its flags; a symbol the prefix holds, a grammar word's, states
 \ nothing.
 : PRIM-CLOSE ( str bool bool -- )
@@ -4289,11 +4289,11 @@ FACTS-READ-INSTALL
    pkg STR:LEN 0= IF  PE-NA@ PE-NU @ >str PE-SYM-OF
    ELSE  pkg SYM-PRIVATE PE-NA@ PE-NU @ >str SYM-INTERN  THEN {: sym:n :}
    sym BUILD-SYM-END @ < IF  -1 PE-LAST !  EXIT  THEN
-   PE-DIN @ PE-DOUT @ PE-RIN @ PE-ROUT @ PE-HASR @ sym 0 READ-ROW
+   PE-DIN @ PE-DOUT @ PE-RIN @ PE-ROUT @ PE-HASR @ sym 0 READ-PRIM
    trusted IF PRIM-TRUSTED-ONLY! THEN
    fixed IF PRIM-FIXED-ABI! THEN ;
 
-\ Closes the open row as PRIM-CLOSE does, adding no row: its cells of data in,
+\ Closes the open entry as PRIM-CLOSE does, adding no entry: its cells of data in,
 \ data out, return in and return out.
 : PRIM-CELLS ( -- n n n n )
    PE-SPEC-TOS @ 0 <> IF s" checker: primitive-spec operand left over" EXIT-STATUS:INTERNAL die THEN

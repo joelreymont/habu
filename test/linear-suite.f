@@ -113,7 +113,7 @@ s" LV5 ( LIN-OWN:tok -- ) linear:"                   CHECK-QUIET-CANDIDATE! 0 T=
 s" exactly one side is linear and the other a payload" T-LABEL
 s" LINEAR: LP1 ( LIN-OWN:tok -- LIN-OWN:tok )"     LIN-RUN:DECL
    s" error[E-LINEAR-PAYLOAD]" s" `linear: LP1`" s" not one token and a payload it may carry" LIN-RUN:REJECTS-AT
-   REJECTION:BUFFER$ s" the row is not one linear type and one payload" STR:CONTAINS? TTRUE
+   REJECTION:BUFFER$ s" the declaration is not one linear type and one payload" STR:CONTAINS? TTRUE
 s" LINEAR: LP2 ( LIN-OWN:tok -- LIN-OWN:aux )"     LIN-RUN:DECL
    s" error[E-LINEAR-PAYLOAD]" s" `linear: LP2`" s" not one token and a payload it may carry" LIN-RUN:REJECTS-AT
 s" LINEAR: LP3 ( n -- n )"                         LIN-RUN:DECL
@@ -578,12 +578,12 @@ SLOTS TYPED-BUFFER KEPT-NS n
    BAD-FIXTURE s" lin-bad.f" CHECK
    RC @ 70 T=
    SUBJECT:ERR$ S\" \"code\":\"E-LINEAR-SCOPE\"" STR:CONTAINS? TTRUE
-   SUBJECT:ERR$ S\" \"message\":\"in `linear: MINT`, the row is outside its owner's private section\"" STR:CONTAINS? TTRUE
+   SUBJECT:ERR$ S\" \"message\":\"in `linear: MINT`, the declaration is outside its owner's private section\"" STR:CONTAINS? TTRUE
    SUBJECT:ERR$ S\" lin-bad.f\",\"line\":4," STR:CONTAINS? TTRUE
    s" and without --json-errors prints the record as prose" T-LABEL
    BAD-FIXTURE s" lin-bad.f" CHECK-PROSE
    RC @ 70 T=
-   SUBJECT:ERR$ s" error[E-LINEAR-SCOPE]: in `linear: MINT`, the row is outside its owner's private section" STR:CONTAINS? TTRUE
+   SUBJECT:ERR$ s" error[E-LINEAR-SCOPE]: in `linear: MINT`, the declaration is outside its owner's private section" STR:CONTAINS? TTRUE
    SUBJECT:ERR$ s" lin-bad.f:4:" STR:CONTAINS? TTRUE
    SUBJECT:ERR$ S\" \"code\":" STR:CONTAINS? TFALSE
    s" and takes a label that starts with -" T-LABEL

@@ -82,7 +82,7 @@ variable ERR-U
    s" --> <input>:1:9"  70 REJECTED
    s" a generates: row declares a return-stack cell"
    S\" package GP\n: G ( n -- ) drop parse-name drop ;\ngenerates: G ( | -- | n )\npublic\n;package\n"
-   s" error[E-GENERATES-ROW]: the `generates:` row names `G`"
+   s" error[E-GENERATES-ROW]: the `generates:` declaration names `G`"
    s" its signature moves the return stack"  70 REJECTED
    s" a bar on one side only"
    S\" : ONE ( R n | S -- R ) drop ;\n"
