@@ -4,6 +4,13 @@ status: open
 priority: 2
 issue-type: task
 created-at: "2026-12-04T20:46:43.808877+01:00"
+blocks:
+  - habu-read-a-value-34e919df
+  - habu-order-a-union-2386f2d7
+  - habu-narrow-a-sub-688efa43
+  - habu-read-two-optional-068d1038
+  - habu-walk-the-pairs-582ec1ee
+  - habu-write-a-concat-a213a3bd
 ---
 
-Problem: Zen corpus query 1627 (1627-1646 are one query) takes about 260 ms on master's emitter, its time spread over parts: a 150 KB statement with 68 parameters that plans in 33-67 ms; a per-predicate facts sub-select of 126-136 ms (15k rows, eight value builders each); label and key lookups that hash every labelled node (12-22 ms each) on a join estimate of 94,010 rows against 1,219; a zen:has+ closure of 70 ms started from all 839 subjects. Its label filter is not the cost. Acceptance: 1627's answer unchanged and its time at or below the cheapest same-answer form measured by hand (208-222 ms); no Zen corpus query slower. Depends: none. Claim: unassigned.
+Problem: Zen corpus query 1627 (1627-1646 are one query) runs 2.6 times as long as the cheapest same-answer form written by hand (least of six alternating runs, 382 against 147 ms on a loaded machine). Its parts are the dots this one depends on, and one more: all 9,068 zen:when quads are scanned at three places for 1,054 facts, because the planner estimates the lookup dearer than the scan. Acceptance: 1627's answer unchanged and its time within a tenth of that hand form, measured on a quiet machine; the zen:when estimate corrected where it is made, not fenced; no Zen corpus query slower. Depends: 34e919df, 2386f2d7, 688efa43, 068d1038, 582ec1ee, a213a3bd.
