@@ -219,10 +219,11 @@ private
       -- ^relation )
    {: plan from:^ where:^ bs:^ :} plan AL from where bs RELATION-IN ;
 
-\ A relation of an empty FROM, WHERE and bindings.
+\ An empty relation; its FROM, of the leaves, ends with the innermost frame.
 : NEW-RELATION ( ^plan -- ^relation )
    {: plan :}
-   plan plan NEW-SQL plan NEW-CLAUSE plan 0 NEW-BINDINGS RELATION-OF ;
+   plan plan PLAN-LEAVES @ NEW-REL plan NEW-CLAUSE plan 0 NEW-BINDINGS
+   RELATION-OF ;
 
 \ b reads no slot's or VALUES column's key and, unless kept, no column
 \ with a digest.

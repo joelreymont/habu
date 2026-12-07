@@ -811,7 +811,8 @@ private
    {: plan query:n s:^ v:^ :}
    plan TREE {: state :}
    state query QUERY-AGGREGATES {: calls:n :}
-   plan NEW-RELATION {: g:^ :} plan NEW-SQL {: parts:^ :}
+   plan AL NULL-PTR NULL-PTR plan 0 NEW-BINDINGS RELATION-IN {: g:^ :}
+   plan NEW-SQL {: parts:^ :}
    plan query s g parts KEYS-OF plan parts g +KEY-COLUMNS
    plan calls NEW-SEEN {: seen:^ :}
    calls begin dup 0<> while

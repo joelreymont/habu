@@ -1350,8 +1350,7 @@ STRUCTURE unshared DERIVE addr FIELD var n FIELD terms ^n ;STRUCTURE
    ms VEC:COUNT 0 ?do plan ms i VEC:AT @ alias COLUMN-READ loop ;
 
 \ Appends [NOT] EXISTS (SELECT 1 ...) of the call's group, the scope its
-\ substitution, to out; the group is made in the statement's texts and in a
-\ region nested in the enclosing one.
+\ substitution, to out; the group's rels but the leaves are the statement's.
 : EXISTS+ ( ^plan n -- )
    {: plan call:n :}
    plan PLAN-OUT @ {: out:^ :}

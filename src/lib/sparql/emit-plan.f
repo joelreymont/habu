@@ -556,8 +556,8 @@ STRUCTURE plan DERIVE addr
    \ The statement's texts, or while a union's branches build in a region,
    \ that region's transient texts.
    FIELD texts ^texts
-   \ The texts a column's rels are made in: the statement's, the innermost
-   \ frame's framed texts, or while a walk relabels, scratch texts.
+   \ The texts of a column's rels and a new relation's FROM: the statement's,
+   \ the innermost frame's framed, or while a walk relabels, scratch texts.
    FIELD leaves ^texts
    \ The plan's allocator: the syntax's arena's; the statement's region's
    \ under IN-STATEMENT; or while a union's branches, a nested group, an
