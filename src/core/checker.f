@@ -1633,7 +1633,10 @@ variable TCMP                            \ path-compression walk cursor
 \ UNBOUND stay unchanged in unification and persisted effect records.
 : TV@ cells TVT + @ 1- ;
 
-: RV@ cells RVT + @ 1- ;
+\ FRESH maps the table before it hands out a row var id, so reading a link
+\ needs no TV-READY.
+: RV-LINK ( n -- n ) cells RVT-P @ + @ ;
+: RV@ ( n -- n ) RV-LINK 1- ;
 256 constant MAXQE-INIT
 SCRATCH{
 variable QEN
@@ -2555,19 +2558,20 @@ PTX-BARRIER-DEFAULT
       TCMP @ PAY {: id:n :}
       id RV@ {: nxt:n :}
       nxt root <> IF
-         id cells RVT + @  id 13 TRAIL-LINK
+         id RV-LINK  id 13 TRAIL-LINK
          root 1+ id cells RVT + !
       THEN
       nxt TCMP !
    REPEAT ;
 
 
-: R-RES ( n -- n ) {: v:n :}
-   v RV-NEXT? 0= IF EXIT THEN
-   RV-NEXT? 0= IF EXIT THEN
-   R-RES-WALK {: root:n :}
-   COMPRESS? IF v root R-COMPRESS THEN
-   root ;
+\ Most chains have at most one link, so only a longer one pays for the walk.
+: R-RES ( n -- n )
+   dup TAG S-ROW <> IF EXIT THEN
+   dup PAY RV-LINK dup 0= IF drop EXIT THEN
+   1- dup TAG S-ROW <> IF nip EXIT THEN
+   dup PAY RV-LINK 0= IF nip EXIT THEN
+   drop dup R-RES-WALK COMPRESS? IF 2dup R-COMPRESS THEN nip ;
 
 
 : ROW-VIEW-AT ( n n -- n ) {: row:n facts:n :}
@@ -6419,9 +6423,9 @@ PTR-VARIABLE TBASE  variable TBLEN  variable TI  variable TSTART
 
 : LIN-ROW-COUNT ( n -- n )
    0 swap
-   BEGIN dup R-RES TAG S-PUSH = WHILE
-      dup R-RES P>TYPE LIN-TYPE-COUNT rot + swap
-      R-RES P>REST
+   BEGIN R-RES dup TAG S-PUSH = WHILE
+      dup P>TYPE LIN-TYPE-COUNT rot + swap
+      P>REST
    REPEAT drop ;
 
 : LIN-TOTAL ( n n -- n )
@@ -6954,10 +6958,13 @@ variable UF-NEED   variable UF-HAVE
    DCUR @ ROW-CELLS UF-HAVE !
    RES-TRUE ;
 
+: NEEDS-MORE? ( n -- bool )
+   ROW-CELLS UF-NEED !
+   UF-NEED @ UF-HAVE @ > ;
+
 : STEP-BORROWS? ( n -- bool ) {: din:n :}
    STEP-AT-BASE? 0= IF RES-FALSE EXIT THEN
-   din ROW-CELLS UF-NEED !
-   UF-NEED @ UF-HAVE @ > ;
+   din NEEDS-MORE? ;
 
 : STEP-UNDERFLOW! ( -- )
    FAILSET @ 0=  OK @ and IF
@@ -6971,8 +6978,9 @@ variable UF-NEED   variable UF-HAVE
 \ declared inputs by its fixed cells or by binding the sealed base row.
 : STEP-CALL ( n -- bool bool ) {: din:n :}   \ fit, rejected for underflow
    DCUR @ {: pre:n :}
-   din STEP-BORROWS? {: short:bool :}
-   STEP-AT-BASE? IF SGDBASE @ R-RES TAG S-ROW = ELSE RES-FALSE THEN {: open:bool :}
+   STEP-AT-BASE? {: based:bool :}
+   based IF din NEEDS-MORE? ELSE RES-FALSE THEN {: short:bool :}
+   based IF SGDBASE @ R-RES TAG S-ROW = ELSE RES-FALSE THEN {: open:bool :}
    UF-HAVE @ {: have:n :}
    pre din UNIFY-CALL {: fit:bool :}
    \ The fit may widen an open argument below.
@@ -7224,21 +7232,22 @@ variable XE-PD  variable XE-PR       \ the rows a token step started from
 \ chain below the token's cells, so the deepest node the two share IS that row.
 : ROW-COMMON ( n n -- n )
    {: pre:n post:n :}
+   pre R-RES post R-RES = IF pre EXIT THEN
    pre ROW-TERMS {: p:n :}
    post ROW-TERMS {: q:n :}
-   pre p q - 0 max ROW-SKIP
-   post q p - 0 max ROW-SKIP
-   BEGIN 2dup R-RES swap R-RES <>
-         over R-RES TAG S-PUSH = and WHILE
-      swap R-RES P>REST swap R-RES P>REST
+   pre p q - 0 max ROW-SKIP R-RES
+   post q p - 0 max ROW-SKIP R-RES
+   BEGIN 2dup <> over TAG S-PUSH = and WHILE
+      swap P>REST R-RES swap P>REST R-RES
    REPEAT
    drop ;
 
 \ Explicit effect windows lose positive value identity. Lost lineage flows from
 \ every consumed cell to every explicit result, on either stack.
-: ROW-WINDOW-LOST ( n n -- n ) {: base:n :}
-   BEGIN dup R-RES base R-RES <> WHILE
-      R-RES dup TAG S-PUSH <> IF drop 0 EXIT THEN
+: ROW-WINDOW-LOST ( n n -- n )
+   R-RES {: base:n :}
+   BEGIN R-RES dup base <> WHILE
+      dup TAG S-PUSH <> IF drop 0 EXIT THEN
       dup P>LOST 0 <> IF drop -1 EXIT THEN
       P>REST
    REPEAT drop 0 ;
@@ -7246,8 +7255,8 @@ variable XE-PD  variable XE-PR       \ the rows a token step started from
 
 : ROW-OUTPUT-LOSS ( n n n -- n )
    {: row:n base:n lost:n :}
-   row R-RES base R-RES = IF row EXIT THEN
    row R-RES {: node:n :}
+   node base R-RES = IF row EXIT THEN
    node TAG S-PUSH <> IF node EXIT THEN
    node P>REST base lost RECURSE  node swap lost OUTPUT-COPY ;
 
@@ -7404,9 +7413,7 @@ $10 constant LOST-INIT
    RES-TRUE ;
 
 : RS-BORROWS? ( n -- bool ) {: rin:n :}   \ would this read reach below the return cells pushed here?
-   RS-AT-BASE? 0= IF RES-FALSE EXIT THEN
-   rin ROW-CELLS UF-NEED !
-   UF-NEED @ UF-HAVE @ > ;
+   RS-AT-BASE? 0= IF RES-FALSE EXIT THEN  rin NEEDS-MORE? ;
 
 \ The read fit only by binding the return base: rejected here, so the pin is the
 \ read's token (CAP-FAIL).
