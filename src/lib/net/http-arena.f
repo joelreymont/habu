@@ -108,7 +108,7 @@ STRUCTURE conn DERIVE addr
    FIELD in-u n               \ bytes read into the input buffer
    FIELD in-at n              \ bytes of it already consumed
    FIELD body-at n            \ where the current request's head ends
-   FIELD given-back n         \ 1: the answer buffers wait for SLOT-RESET
+   FIELD given-back n         \ 1: the answer buffers wait for MAKE-ROOM
    \ What JSON! writes, or the error text; NULL while the record has none.
    FIELD json-out ^VEC:vector<u8>
    FIELD json-w JSON:writer
@@ -494,7 +494,7 @@ private
    buf start BUF:N>BLEN BUF:INIT ;
 
 
-\ Once any answer buffer has grown, all three are given back. Until SLOT-RESET
+\ Once any answer buffer has grown, all three are given back. Until MAKE-ROOM
 \ has made them again any of them may be disposed, so GROWN? does not read them.
 : GIVE-BACK ( ^conn -- ) {: rec:^conn :}
    rec CONN-GIVEN-BACK @ 0<> if exit then
@@ -520,9 +520,9 @@ private
 : ANSWER-MADE? ( ^conn -- bool )  CONN-GIVEN-BACK @ 0= ;
 
 
-\ The cells come before what can throw, a buffer's making: a request rejected or
-\ failed as it is read is answered and logged from them. The input buffer's
-\ cursor survives: bytes of the next request may already be in it.
+\ The cells a request is answered and logged from, cleared before its reading
+\ can throw. The input buffer's cursor survives: bytes of the next request may
+\ already be in it.
 : SLOT-RESET ( ^conn -- ) {: rec:^conn :}
    0 rec CONN-BODY-AT !
    0 rec CONN-METHOD-AT ! 0 rec CONN-METHOD-N !
@@ -537,7 +537,12 @@ private
    -1 rec CONN-ROUTE-AT !
    200 rec CONN-STATUS !
    1 rec CONN-KEEP-ALIVE !
-   rec DROP-BODY
+   rec DROP-BODY ;
+
+
+\ What a request is read and answered in, made once its first byte is in: an
+\ idle connection holds no body block, nor the answer buffers GIVE-BACK disposed.
+: MAKE-ROOM ( ^conn -- ) {: rec:^conn :}
    rec MAKE-ANSWER
    rec HDR-BUF BUF:CLEAR
    rec OUT-BUF BUF:CLEAR

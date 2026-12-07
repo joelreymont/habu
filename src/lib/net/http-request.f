@@ -741,18 +741,8 @@ private
    ;MATCH ;
 
 
-: ENDED? ( fill-outcome -- bool )
-   MATCH fill-outcome
-      filled OF false ENDOF
-      ended OF true ENDOF
-      late OF false ENDOF
-      broken OF false ENDOF
-      stopped OF false ENDOF
-   ;MATCH ;
-
-
 \ What a transfer that did not deliver bytes means inside a request: a peer that
-\ ends the stream mid-body has sent a request the grammar cannot complete; a
+\ ends the stream partway has sent a request the grammar cannot complete; a
 \ stop ends it unanswered.
 : OUTCOME>RESULT ( fill-outcome -- parse-result )
    MATCH fill-outcome
@@ -936,6 +926,7 @@ private
    conn rec rec CONTENT-LENGTH deadline PUMP-BODY ;
 
 
+\ The rest of a head whose first byte the caller proves read.
 : READ-HEAD ( TCP4:connection ^conn n -- parse-result )
    {: conn:TCP4:connection rec:^conn deadline:n :}
    rec IN-AT@ {: from:n :}
@@ -951,12 +942,7 @@ private
       rec AVAIL HEAD-CAP >= if TOO-MUCH-HEAD exit then
       rec IN-U@ {: scanned:n :}
       conn rec deadline FILL {: outcome:fill-outcome :}
-      outcome FILLED? 0= if
-         outcome ENDED? if
-            rec AVAIL 0= if CLOSED else BAD then exit
-         then
-         outcome OUTCOME>RESULT exit
-      then
+      outcome FILLED? 0= if outcome OUTCOME>RESULT exit then
       scanned 3 - from max
    again ;
 

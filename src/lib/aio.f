@@ -931,6 +931,12 @@ $18 constant EV-FAULT
 : FD-INT ( fd -- n )
    FD>N FFI:>I32 ;
 
+: ROOM ( n -- n )
+   ENSURE-SCRUB
+   H-ROOM
+   TASK:QUEUE drop
+   FD-ROOM ;
+
 \ ---- arming into another task's group ----------------------------------------
 \ FREE->ARMED, unpublished. The owner is pushed, -2 minus the worker's id, so
 \ its CAS cannot match the record once freed and claimed again.
@@ -970,16 +976,18 @@ public
 \ per socket.
 : POLL ( fd n ms -- ticket ) {: f:fd events:n timeout:ms :}
    mono-ns {: start:n :}
-   ENSURE-SCRUB
-   H-ROOM
-   TASK:QUEUE drop
-   f FD-INT FD-ROOM {: rc:n :}
+   f FD-INT ROOM {: rc:n :}
    OWN-CLAIM {: r:^ :}
    f FD-INT r RECORD-FD !
    events r RECORD-EVENTS !
    r timeout MS>N start DEADLINE!
    rc 0<> if r rc ARM-FAILED else r ARM-FD then
    r >TICKET ;
+
+\ Makes the calling task's room for a wait on fd - its cleanup, its queue, a
+\ deadline's place and fd's table entry - so the wait claims only its record.
+: RESERVE ( fd -- )
+   FD-INT ROOM drop ;
 
 \ Fires once, ms milliseconds after the call; at -1 ms it never fires. The
 \ outcome is timed-out, or cancelled when a CANCEL reached it first.

@@ -172,8 +172,8 @@ private
 
 \ Waits for the first byte of a request, nothing of it buffered, reading
 \ STOPPING? before each wait, which STOP's wake ends: false once a stop has
-\ been raised, true once the peer speaks or the deadline has passed, which
-\ READ-HEAD then reads as it reads any fill.
+\ been raised, true once the peer speaks or the deadline has passed, which the
+\ FILL after it tells apart.
 : AWAIT-REQUEST ( TCP4:connection n -- bool ) {: conn:TCP4:connection deadline:n :}
    begin
       STOPPING? if false exit then
@@ -183,21 +183,27 @@ private
    true ;
 
 
+\ True once a byte of the next request is read; false when none will come (the
+\ peer left, the deadline passed, the connection failed, a stop was raised).
+: REQUEST-BEGUN? ( TCP4:connection ^conn n -- bool )
+   {: conn:TCP4:connection rec:^conn deadline:n :}
+   rec AVAIL 0 > if true exit then
+   conn rec deadline READ-FIRST
+   MATCH first-read
+      taken OF true ENDOF
+      empty OF
+         conn deadline AWAIT-REQUEST 0= if false exit then
+         conn rec deadline FILL FILLED?
+      ENDOF
+      closed OF false ENDOF
+      failed OF false ENDOF
+   ;MATCH ;
+
+
 : READ-REQUEST ( TCP4:connection ^conn n -- parse-result )
-   {: conn:TCP4:connection rec:^conn ms:n :}
-   rec ms READ-DEADLINE {: deadline:n :}
-   rec SLOT-RESET
-   rec FRONT
+   {: conn:TCP4:connection rec:^conn deadline:n :}
+   rec MAKE-ROOM
    rec IN-AT@ {: start:n :}
-   rec AVAIL 0= if
-      conn rec deadline READ-FIRST
-      MATCH first-read
-         taken OF ENDOF
-         empty OF conn deadline AWAIT-REQUEST 0= if CLOSED exit then ENDOF
-         closed OF CLOSED exit ENDOF
-         failed OF FAULTED exit ENDOF
-      ;MATCH
-   then
    conn rec deadline READ-HEAD {: head:parse-result :}
    head COMPLETE? 0= if head exit then
    rec start PARSE-HEAD {: parsed:parse-result :}
@@ -391,12 +397,6 @@ private
    rec KEEP-ALIVE@ 0 <> if construct served keep-open exit then
    construct served answered ;
 
-\ SLOT-RESET's mappings can fail; the failure stays at this request, not the
-\ connection's task. One while a handler reads its body is that handler's fault.
-: READ-CURRENT ( -- )
-   SELF-CONN {: rec:^conn :}
-   rec CONN-SERVING @ rec IDLE-MS @ READ-REQUEST rec CONN-READ-RESULT ! ;
-
 
 \ A record whose answer buffers could not be made again has none to answer in:
 \ the fault is reported and the connection closed.
@@ -413,8 +413,15 @@ private
    construct served silent ;
 
 
+\ A throw before a request's first byte has no request to answer, so it ends the
+\ connection; one while its head is read is answered here, and one while a
+\ handler reads its body is that handler's fault.
 : SERVE-ONE-RUN ( TCP4:connection ^conn -- served ) {: conn:TCP4:connection rec:^conn :}
-   [: READ-CURRENT ;] catch {: code:n :}
+   rec IDLE-MS @ READ-DEADLINE {: deadline:n :}
+   rec SLOT-RESET
+   rec FRONT
+   conn rec deadline REQUEST-BEGUN? 0= if construct served silent exit then
+   [: conn rec deadline READ-REQUEST rec CONN-READ-RESULT ! ;] catch {: code:n :}
    code 0 <> if conn rec code READ-FAULT exit then
    rec CONN-READ-RESULT @ {: result:parse-result :}
    result COMPLETE? if conn rec ANSWER exit then
@@ -487,7 +494,15 @@ private
    rec MY-CONN !
    \ The queue is made and fenced before the first STOPPING? read, so STOP's
    \ wake, posted after the run moves to stopping, ends the next wait.
-   [: [: TASK:QUEUE drop fence  rec SERVE-UNTIL-CLOSED ;] catch REPORT-FAILED ;]
+   [:
+      [:
+         TASK:QUEUE drop fence
+         \ Its waits' room is made before the first read: a linger after a
+         \ 500 for want of memory then claims only a record.
+         rec CONN-SERVING @ TCP4:CONNECTION-FD AIO:RESERVE
+         rec SERVE-UNTIL-CLOSED
+      ;] catch REPORT-FAILED
+   ;]
    [: rec DROP-SERVING ;] finally ;
 
 
