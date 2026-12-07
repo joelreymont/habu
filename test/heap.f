@@ -2,7 +2,7 @@
 \ typed through its STRUCTURE's accessors, distinct from the next, and keeps
 \ its contents across another record's NEW and RELEASE; a record holding a
 \ JSON:cursor runs a reader with no cast; a record holds an arena by pointer;
-\ a rejected declaration (a sub-cell element, an unknown type) defines
+\ a rejected declaration (an element no storage holds, an unknown type) defines
 \ nothing; checked code can neither call nor tick TAKE-RECORD or FREE-RECORD
 \ outside DYNAMIC-STORAGE; a record pointer enters no generic-pointer word that
 \ reads a cell; and tools/check.f --verify-only certifies a word using a HEAP's
@@ -120,7 +120,7 @@ variable EVAL-U
 
 : REJECTIONS ( -- )
    s" a rejected declaration defines nothing" T-LABEL
-   s" HEAP BAD char" EVAL 70 T=
+   s" HEAP BAD xt" EVAL 70 T=
    s" BAD-NEW" UNDEFINED? TTRUE
    s" HEAP WORSE no-such-type" EVAL 70 T=
    s" WORSE-NEW" UNDEFINED? TTRUE ;
