@@ -324,7 +324,8 @@ variable BIG-U
    S\" = declared: n n --\n   = inferred: n n -- n n n\n   = help: give `catch` n n" path GE-EXPECT-ERR-HAS
    S\" = declared: n --\n   = inferred: n -- n n n\n   = help: give `catch` n:" path GE-EXPECT-ERR-HAS
    S\" = declared: --\n   = inferred: -- bool n\n   = help: give `catch` n:" path GE-EXPECT-ERR-HAS
-   S\" = inferred: n n n -- n n n\n   = help: give `finally` n n" path GE-EXPECT-ERR-HAS ;
+   S\" = inferred: n n n -- n n n\n   = help: give `finally` n n" path GE-EXPECT-ERR-HAS
+   S\" = declared: n --\n   = inferred: A n -- B n n\n   = help: give `PDC-OPTION`" path GE-EXPECT-ERR-HAS ;
 
 \ A failed reserve of the engine's own, the stdin stream's text, is one
 \ E-MEM-MAP record whose help holds though the program reserved nothing, and

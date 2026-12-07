@@ -1574,6 +1574,10 @@ EXPORT CHECKER-QUOT-FRESH:FITS?
 : CHECK-UNRECORDED-DIN ( -- n ) UNREC-DIN @ ;
 : CHECK-UNRECORDED-DOUT ( -- n ) UNREC-DOUT @ ;
 
+\ A body rejected before its end is not matched to its declared outputs: its
+\ rows stay its own. An unjudged scan's still are: they fix its calls' widths.
+: END-COERCES? ( -- bool ) OK @ BWIN-UNJUDGED @ or 0 <> ;
+
 : NAME-PINNED? ( -- bool )
    NMU @ 0 >  FAILB @ NMOFF @ =  and ;
 
@@ -1617,7 +1621,8 @@ EXPORT CHECKER-QUOT-FRESH:FITS?
    CHECK-NO-BORROW
    PATH-MAY? {: may:bool :}
    DOES-SPLIT @ 0 <> IF s" does>" ELSE s" ;" THEN MAY-END
-   CHECK-SIG? CHECK-RETURNS? and IF
+   END-COERCES? {: coerces:bool :}
+   CHECK-SIG? CHECK-RETURNS? and coerces and IF
       CHECK-FRESH-OUTPUT
       OK @ IF SGIN @ BROW !  SGOUT @ DCUR ! THEN
    THEN
@@ -1634,7 +1639,7 @@ EXPORT CHECKER-QUOT-FRESH:FITS?
    DEF-LSC-CK
    CF-OPEN? IF MD-CF-OPEN CF-FAIL THEN
    CHECK-RBALANCE
-   CHECK-RET-SIG? IF
+   CHECK-RET-SIG? coerces and IF
       SGROUT @ RSUNI-COERCE
       OK @ IF SGRIN @ RBROW !  SGROUT @ RCUR ! THEN
    THEN
@@ -2504,14 +2509,15 @@ package CHECK
    CHECKER-MATCH-MODE @ 0 <>  MF-DEPTH @ 0 <>  or IF MD-TRUNC MDIAG! THEN
    CHECK-NO-BORROW
    s" ;" MAY-END
-   CHECK-RETURNS? IF
+   END-COERCES? {: coerces:bool :}
+   CHECK-RETURNS? coerces and IF
       CHECK-FRESH-OUTPUT
       OK @ IF SGOUT @ DCUR ! THEN
    ELSE FRESH-CLAIM THEN
    DEF-LSC-CK
    CF-OPEN? IF MD-CF-OPEN CF-FAIL THEN
    CHECK-RBALANCE
-   SGHASR? CHECK-RETURNS? and IF SGROUT @ RSUNI-COERCE THEN
+   SGHASR? CHECK-RETURNS? and coerces and IF SGROUT @ RSUNI-COERCE THEN
    LIN-TAINT-RAISE
    OK @ IF DOES-RAW-DECLARE NP-CHECK THEN
    OK @ IF TFC-PADS-SETTLE THEN

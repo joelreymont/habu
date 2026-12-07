@@ -23145,10 +23145,22 @@ EXPORT CHECKER-TAPE:K-LOCAL-DECL
       #LOC @ 1 - i - cells LOCTV + @ SPLICE-OPEN? IF i unloop EXIT THEN
    loop -1 ;
 
+\ Binds the tail below `at` to the cells locals LGRP..idx, idx over `at`, take
+\ past its last one: the caller's. Each local's width must be known.
+: LOC-FRAME-FROM ( n n -- ) {: at:n idx:n :}
+   idx LGRP @ < IF EXIT THEN
+   at R-RES TAG S-ROW = IF at  idx LOC-OWN-FROM  UNIFY-EXACT drop EXIT THEN
+   at  idx cells LOCTV + @ T-RES  LOC-DECL-CELLS {: w:n :}
+   w 0= IF EXIT THEN
+   at w SPLICE-POP 0= IF drop EXIT THEN
+   idx 1 -  RECURSE ;
+
 : LOC-BIND
    \ A failed token leaves the cells the body holds in DCUR, so the locals take theirs from it.
    OK @ 0= IF
-      DCUR @ {: pre:n :}  pre LOC-DECL-ROW {: decl:n :}
+      DCUR @ {: pre:n :}
+      LOC-OPEN-DECL 0 < IF pre  #LOC @ 1 -  LOC-FRAME-FROM THEN
+      pre LOC-DECL-ROW {: decl:n :}
       decl WF-N @ LOC-FAIL-GROUPS
       pre  decl 0= IF -1 ELSE decl ROW-CELLS THEN  0 0 SPLICE-ROW
       0= IF drop FRESH MK-ROW THEN DCUR !
@@ -23198,9 +23210,7 @@ EXPORT CHECKER-TAPE:K-LOCAL-CLOSE
    K-LOCAL-CLOSE 0 0 EVENT!  0 LMODE !  LOC-BIND ;
 
 \ `--` and `|` bind as in the load, so a body reference finds them and they
-\ take a local's slot. In a checked body the token has failed, so LOC-BIND
-\ exits on OK 0 and binds no cell to them; an unjudged scan sets OK afresh for
-\ each token, so its LOC-BIND binds them as the runtime does.
+\ take a local's slot and a cell.
 : LOC-TOK
    {: ra t:str :}
    NZ-MOVED

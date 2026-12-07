@@ -25,5 +25,8 @@ defer PDC-REGION ( -- ALLOC:region<fresh-region-q> )
 : PDC-ZERO? ( n -- bool ) 0 = ;
 : PDC-CATCH-KIND ( -- ) PDC-V [: PDC-ZERO? ;] catch ;
 : PDC-FINALLY ( n n n -- ) true [: + ;] [: ;] finally ;
+\ The input of PDC-OPTION has no fixed width, so the rows below it show as letters.
+: PDC-OPTION ( option<a> -- n ) drop 5 ;
+: PDC-OPEN ( n -- ) 5 PDC-OPTION 7 ;
 CHECK:MULTI-ERR-END . cr
 s" ok" type cr

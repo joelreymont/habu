@@ -2631,7 +2631,14 @@ s\"   = inferred: n u8 -- n u8\n" TDT-HAS
 REJECTION:CAPTURE
 s" TDLR14 ( n -- ) true + 5 {: s:n :} s" CHECK-CANDIDATE! 0 T=
 s\"   = inferred: n -- n n\n" TDT-HAS
-\ An untyped local there takes its cell's type.
+\ One past the body's last cell takes its own from the caller.
+REJECTION:CAPTURE
+s" TDLR15 ( n -- n ) true + drop {: s :} s" CHECK-CANDIDATE! 0 T=
+s\"   = inferred: a n -- a\n" TDT-HAS
+REJECTION:CAPTURE
+s" TDLR16 ( n -- n ) true + drop {: s:^u8 :} s" CHECK-CANDIDATE! 0 T=
+s\"   = inferred: ^u8 n -- ^u8\n" TDT-HAS
+\ An untyped local over a cell the body holds takes that cell's type.
 REJECTION:CAPTURE
 s" TDLR12 ( ^u8 u8 -- n ) dup true + drop {: p s :} s p c! s" CHECK-CANDIDATE! 0 T=
 s\"   = inferred: ^u8 u8 -- u8\n" TDT-HAS
