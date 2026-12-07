@@ -2874,95 +2874,96 @@ variable CT-STR-CAP-V   CT-STR-INIT CT-STR-CAP-V !
 3 constant CS-UNSIGNED
 4 constant CS-ADDR
 
-\ A store registers an arena row where it holds only its prefix, the rows every
-\ program starts with; CHECK:STORES-OPEN and CHECK:STORES-CLOSE walk the rows.
+\ A store registers here the arena where it holds only its prefix, the records
+\ every program starts with; CHECK:STORES-OPEN and CHECK:STORES-CLOSE walk the
+\ stores.
 private
-64 constant ROW-CAP
-4 constant ROW-WIDTH
-create ROWS ROW-CAP ROW-WIDTH * cells allot
-variable ROW-N   0 ROW-N !
-\ Each row's saved pointer, null outside a build:
+64 constant STORE-CAP
+4 constant STORE-WIDTH
+create STORE-TABLE STORE-CAP STORE-WIDTH * cells allot
+variable STORE-N   0 STORE-N !
+\ Each store's saved pointer, null outside a build:
 \ a `create` cell holds no address.
-ROW-CAP PTR-U8-TABLE SAVED-PTRS
+STORE-CAP PTR-U8-TABLE SAVED-PTRS
 \ The link columns hold addresses, not DATA offsets: a warm build replays a
 \ later file's store here, relocating a pointer cell and copying an integer as
 \ is.
-ROW-CAP PERSISTED-PTR-U8-TABLE PTR-LINKS
-ROW-CAP PERSISTED-PTR-U8-TABLE CAP-LINKS
-ROW-CAP PERSISTED-PTR-U8-TABLE COUNT-LINKS
+STORE-CAP PERSISTED-PTR-U8-TABLE PTR-LINKS
+STORE-CAP PERSISTED-PTR-U8-TABLE CAP-LINKS
+STORE-CAP PERSISTED-PTR-U8-TABLE COUNT-LINKS
 
 
-: ROW-CELL ( n n -- ^n )
-   {: row:n at:n :}
-   ROWS row ROW-WIDTH * at + cells + ;
+: STORE-CELL ( n n -- ^n )
+   {: st:n at:n :}
+   STORE-TABLE st STORE-WIDTH * at + cells + ;
 
 
-: ROW.PTR ( n -- ^^u8 ) cells PTR-LINKS + 0 ptr-field ;
-: ROW.CAP ( n -- ^^u8 ) cells CAP-LINKS + 0 ptr-field ;
-: ROW.BYTES ( n -- ^n ) 0 ROW-CELL ;
-: ROW.COUNT ( n -- ^^u8 ) cells COUNT-LINKS + 0 ptr-field ;
-: ROW.PREFIX ( n -- ^n ) 1 ROW-CELL ;
-: ROW.SAVED-CAP ( n -- ^n ) 2 ROW-CELL ;
-: ROW.SAVED-COUNT ( n -- ^n ) 3 ROW-CELL ;
-: ROW.SAVED-PTR ( n -- ^^u8 ) cells SAVED-PTRS + 0 ptr-field ;
+: STORE.PTR ( n -- ^^u8 ) cells PTR-LINKS + 0 ptr-field ;
+: STORE.CAP ( n -- ^^u8 ) cells CAP-LINKS + 0 ptr-field ;
+: STORE.BYTES ( n -- ^n ) 0 STORE-CELL ;
+: STORE.COUNT ( n -- ^^u8 ) cells COUNT-LINKS + 0 ptr-field ;
+: STORE.PREFIX ( n -- ^n ) 1 STORE-CELL ;
+: STORE.SAVED-CAP ( n -- ^n ) 2 STORE-CELL ;
+: STORE.SAVED-COUNT ( n -- ^n ) 3 STORE-CELL ;
+: STORE.SAVED-PTR ( n -- ^^u8 ) cells SAVED-PTRS + 0 ptr-field ;
 
 
 \ Records a store's pointer and capacity cells, with its bytes per unit of
-\ capacity, and no count; answers the row.
-: ROW+ ( ^^a ^n n -- n )
+\ capacity, and no count; answers its entry.
+: ENTRY+ ( ^^a ^n n -- n )
    {: pv:^ capv:^ bytes:n :}
-   ROW-N @ ROW-CAP >= IF s" checker: store rows full" EXIT-STATUS:INTERNAL die THEN
-   ROW-N @ {: row:n :}
-   pv BYTE-VIEW row ROW.PTR !
-   capv BYTE-VIEW row ROW.CAP !
-   bytes row ROW.BYTES !
-   NULL-PTR row ROW.COUNT !
-   0 row ROW.PREFIX !
-   0 row ROW.SAVED-CAP !
-   0 row ROW.SAVED-COUNT !
-   NULL-PTR row ROW.SAVED-PTR !
-   row 1 + ROW-N !
-   row ;
+   STORE-N @ STORE-CAP >= IF s" checker: store table full" EXIT-STATUS:INTERNAL die THEN
+   STORE-N @ {: st:n :}
+   pv BYTE-VIEW st STORE.PTR !
+   capv BYTE-VIEW st STORE.CAP !
+   bytes st STORE.BYTES !
+   NULL-PTR st STORE.COUNT !
+   0 st STORE.PREFIX !
+   0 st STORE.SAVED-CAP !
+   0 st STORE.SAVED-COUNT !
+   NULL-PTR st STORE.SAVED-PTR !
+   st 1 + STORE-N !
+   st ;
 
 
 \ Records a store with a count cell; the count now is the store's prefix.
 : STORE+ ( ^^a ^n n ^n -- )
    {: countv:^ :}
-   ROW+ {: row:n :}
-   countv BYTE-VIEW row ROW.COUNT !
-   countv @ row ROW.PREFIX ! ;
+   ENTRY+ {: st:n :}
+   countv BYTE-VIEW st STORE.COUNT !
+   countv @ st STORE.PREFIX ! ;
 
 
 \ A table has no count and no prefix: its count field holds the null link.
-: TABLE+ ( ^^a ^n n -- ) ROW+ drop ;
-: COUNTED? ( n -- bool ) ROW.COUNT @ NULL-PTR <> ;
+: TABLE+ ( ^^a ^n n -- ) ENTRY+ drop ;
+: COUNTED? ( n -- bool ) STORE.COUNT @ NULL-PTR <> ;
 
-64 constant CELL-ROW-CAP
-2 constant CELL-ROW-WIDTH
-create CELL-ROWS CELL-ROW-CAP CELL-ROW-WIDTH * cells allot
-variable CELL-ROW-N   0 CELL-ROW-N !
-CELL-ROW-CAP PERSISTED-PTR-U8-TABLE CELL-LINKS
-
-
-: CELL-ROW ( n n -- ^n )
-   {: row:n at:n :}
-   CELL-ROWS row CELL-ROW-WIDTH * at + cells + ;
+64 constant CELL-ENTRY-CAP
+2 constant CELL-ENTRY-WIDTH
+create CELL-TABLE CELL-ENTRY-CAP CELL-ENTRY-WIDTH * cells allot
+variable CELL-ENTRY-N   0 CELL-ENTRY-N !
+CELL-ENTRY-CAP PERSISTED-PTR-U8-TABLE CELL-LINKS
 
 
-: CELL-ROW.CELL ( n -- ^^u8 ) cells CELL-LINKS + 0 ptr-field ;
-: CELL-ROW.VALUE ( n -- ^n ) 0 CELL-ROW ;
-: CELL-ROW.SAVED ( n -- ^n ) 1 CELL-ROW ;
+: CELL-ENTRY ( n n -- ^n )
+   {: c:n at:n :}
+   CELL-TABLE c CELL-ENTRY-WIDTH * at + cells + ;
+
+
+: CELL-ENTRY.CELL ( n -- ^^u8 ) cells CELL-LINKS + 0 ptr-field ;
+: CELL-ENTRY.VALUE ( n -- ^n ) 0 CELL-ENTRY ;
+: CELL-ENTRY.SAVED ( n -- ^n ) 1 CELL-ENTRY ;
 
 
 \ Records a cell that holds V during every build.
-: CELL-ROW+ ( ^n n -- )
+: CELL-ENTRY+ ( ^n n -- )
    {: cv:^ v:n :}
-   CELL-ROW-N @ CELL-ROW-CAP >= IF s" checker: cell rows full" EXIT-STATUS:INTERNAL die THEN
-   CELL-ROW-N @ {: row:n :}
-   cv BYTE-VIEW row CELL-ROW.CELL !
-   v row CELL-ROW.VALUE !
-   0 row CELL-ROW.SAVED !
-   row 1 + CELL-ROW-N ! ;
+   CELL-ENTRY-N @ CELL-ENTRY-CAP >= IF s" checker: cell table full" EXIT-STATUS:INTERNAL die THEN
+   CELL-ENTRY-N @ {: c:n :}
+   cv BYTE-VIEW c CELL-ENTRY.CELL !
+   v c CELL-ENTRY.VALUE !
+   0 c CELL-ENTRY.SAVED !
+   c 1 + CELL-ENTRY-N ! ;
 
 \ The name column holds offsets into CT-STR, not pointers; every reader adds
 \ the pool base at use (CT-NAME$). An offset survives a pool relocation and a
@@ -3151,8 +3152,8 @@ CT-ENTRY-P CT-CAP-V CELL CTN STORE+
 CT-FILE-P CT-CAP-V CELL CTN STORE+
 CT-SEAL-P CT-CAP-V CELL CTN STORE+
 CT-STR-P CT-STR-CAP-V 1 CT-STR-U STORE+
-LIN-NDECL 0 CELL-ROW+
-ENTRIES-PENDING 0 CELL-ROW+
+LIN-NDECL 0 CELL-ENTRY+
+ENTRIES-PENDING 0 CELL-ENTRY+
 
 : CT-CLASS@ ( n -- n )
    cells CT-CLASS + @ ;
@@ -11552,7 +11553,7 @@ variable SYM-ID
 
 ;package
 package CHECKER-REG
-\ Cell rows whose pointer cells hold byte addresses.
+\ Cell entries whose pointer cells hold byte addresses.
 CAST: REG-PTR-CELLS ( ^u8 -- ^^u8 )
 ;package
 package CHECK
@@ -11834,12 +11835,12 @@ HIDX-MEM-CLEAR
    HIDX-EPOCH+ ;
 
 EXPORT POINTER-STORAGE:DATA-CELL
-: PTR-CELL ( n -- ^^u8 ) ROW.PTR @ DATA-OFF DATA-CELL ;
+: PTR-CELL ( n -- ^^u8 ) STORE.PTR @ DATA-OFF DATA-CELL ;
 
 
-: ROW-BYTES ( n n -- n )
-   {: row:n units:n :}
-   units row ROW.BYTES @ * ;
+: STORE-BYTES ( n n -- n )
+   {: st:n units:n :}
+   units st STORE.BYTES @ * ;
 
 
 : FRESH-ARENA ( n -- ^u8 )
@@ -11848,52 +11849,52 @@ EXPORT POINTER-STORAGE:DATA-CELL
    bytes ARENA-ALLOC ;
 
 
-: SAVE-ROW ( n -- )
-   {: row:n :}
-   row PTR-CELL @ row ROW.SAVED-PTR !
-   row ROW.CAP @ CELL-VIEW @ row ROW.SAVED-CAP !
-   row COUNTED? IF row ROW.COUNT @ CELL-VIEW @ row ROW.SAVED-COUNT ! THEN ;
+: SAVE-STORE ( n -- )
+   {: st:n :}
+   st PTR-CELL @ st STORE.SAVED-PTR !
+   st STORE.CAP @ CELL-VIEW @ st STORE.SAVED-CAP !
+   st COUNTED? IF st STORE.COUNT @ CELL-VIEW @ st STORE.SAVED-COUNT ! THEN ;
 
 
-: FRESH-ROW ( n -- )
-   {: row:n :}
-   row row ROW.SAVED-CAP @ ROW-BYTES FRESH-ARENA {: dst:^ :}
-   row row ROW.PREFIX @ ROW-BYTES CELL + 1- CELL / {: n:n :}
-   row ROW.SAVED-PTR @ dst n ARENA-CELLS-COPY
-   dst row PTR-CELL !
-   row COUNTED? IF row ROW.PREFIX @ row ROW.COUNT @ CELL-VIEW ! THEN ;
+: FRESH-STORE ( n -- )
+   {: st:n :}
+   st st STORE.SAVED-CAP @ STORE-BYTES FRESH-ARENA {: dst:^ :}
+   st st STORE.PREFIX @ STORE-BYTES CELL + 1- CELL / {: n:n :}
+   st STORE.SAVED-PTR @ dst n ARENA-CELLS-COPY
+   dst st PTR-CELL !
+   st COUNTED? IF st STORE.PREFIX @ st STORE.COUNT @ CELL-VIEW ! THEN ;
 
 
 \ A store that grew in the build has its own pointer and capacity by now.
-: DROP-ROW ( n -- )
-   {: row:n :}
-   row PTR-CELL @  row row ROW.CAP @ CELL-VIEW @ ROW-BYTES  ARENA-UNMAP ;
+: DROP-STORE ( n -- )
+   {: st:n :}
+   st PTR-CELL @  st st STORE.CAP @ CELL-VIEW @ STORE-BYTES  ARENA-UNMAP ;
 
 
-: RESTORE-ROW ( n -- )
-   {: row:n :}
-   row ROW.SAVED-PTR @ row PTR-CELL !
-   row ROW.SAVED-CAP @ row ROW.CAP @ CELL-VIEW !
-   row COUNTED? IF row ROW.SAVED-COUNT @ row ROW.COUNT @ CELL-VIEW ! THEN
-   NULL-PTR row ROW.SAVED-PTR !
-   0 row ROW.SAVED-CAP !
-   0 row ROW.SAVED-COUNT ! ;
+: RESTORE-STORE ( n -- )
+   {: st:n :}
+   st STORE.SAVED-PTR @ st PTR-CELL !
+   st STORE.SAVED-CAP @ st STORE.CAP @ CELL-VIEW !
+   st COUNTED? IF st STORE.SAVED-COUNT @ st STORE.COUNT @ CELL-VIEW ! THEN
+   NULL-PTR st STORE.SAVED-PTR !
+   0 st STORE.SAVED-CAP !
+   0 st STORE.SAVED-COUNT ! ;
 
 
 : SAVE-CELL ( n -- )
-   {: row:n :}
-   row CELL-ROW.CELL @ CELL-VIEW @ row CELL-ROW.SAVED ! ;
+   {: c:n :}
+   c CELL-ENTRY.CELL @ CELL-VIEW @ c CELL-ENTRY.SAVED ! ;
 
 
 : FRESH-CELL ( n -- )
-   {: row:n :}
-   row CELL-ROW.VALUE @ row CELL-ROW.CELL @ CELL-VIEW ! ;
+   {: c:n :}
+   c CELL-ENTRY.VALUE @ c CELL-ENTRY.CELL @ CELL-VIEW ! ;
 
 
 : RESTORE-CELL ( n -- )
-   {: row:n :}
-   row CELL-ROW.SAVED @ row CELL-ROW.CELL @ CELL-VIEW !
-   0 row CELL-ROW.SAVED ! ;
+   {: c:n :}
+   c CELL-ENTRY.SAVED @ c CELL-ENTRY.CELL @ CELL-VIEW !
+   0 c CELL-ENTRY.SAVED ! ;
 
 
 : DROP-INDEX ( -- )
@@ -11904,17 +11905,17 @@ EXPORT POINTER-STORAGE:DATA-CELL
 : STORES-OPEN ( n -- )
    HB-CEILING !
    ndict@ BUILD-FIRST !
-   ROW-N @ 0 ?do i SAVE-ROW loop
-   CELL-ROW-N @ 0 ?do i SAVE-CELL loop
-   ROW-N @ 0 ?do i FRESH-ROW loop
-   CELL-ROW-N @ 0 ?do i FRESH-CELL loop
+   STORE-N @ 0 ?do i SAVE-STORE loop
+   CELL-ENTRY-N @ 0 ?do i SAVE-CELL loop
+   STORE-N @ 0 ?do i FRESH-STORE loop
+   CELL-ENTRY-N @ 0 ?do i FRESH-CELL loop
    DROP-INDEX ;
 
 
 : STORES-CLOSE ( -- )
-   ROW-N @ 0 ?do i DROP-ROW loop
-   ROW-N @ 0 ?do i RESTORE-ROW loop
-   CELL-ROW-N @ 0 ?do i RESTORE-CELL loop
+   STORE-N @ 0 ?do i DROP-STORE loop
+   STORE-N @ 0 ?do i RESTORE-STORE loop
+   CELL-ENTRY-N @ 0 ?do i RESTORE-CELL loop
    DROP-INDEX ;
 
 : SYM-ENSURE ( -- )
@@ -14730,7 +14731,7 @@ variable PE-I
 \ The row the last PRIM-ADD wrote, or -1 when the last row recorded nothing.
 variable PE-LAST   -1 PE-LAST !
 \ A build's prefix symbols end here: the grammar's end at each
-\ CHECK:STORES-OPEN, raised past the kernel rows the build states
+\ CHECK:STORES-OPEN, raised past the kernel primitives the build states
 \ (CHECK:PRIMS-END); 0 until set below.
 variable BUILD-SYM-END   0 BUILD-SYM-END !
 
@@ -15116,15 +15117,15 @@ PTABLE-START
 
 KEYWORD-ROWS
 
-\ A build's stores start with the rows above (CHECK:STORES-OPEN), and its new
+\ A build's stores start with the symbols above (CHECK:STORES-OPEN), and its new
 \ symbols take the ids after them.
 SYM-N @ BUILD-SYM-END !
 SYMS-P SYM-CAP-V SYM-REC SYM-N STORE+
 SYM-STR-P SYM-STR-CAP-V 1 SYM-STR-U STORE+
 USIGS-P USIGS-CAP-U 1 UEND STORE+
 PES-P PE-CAP-V PE-REC #PE STORE+
-USIGS-USER-OFF UEND @ CELL-ROW+
-BUILD-SYM-END BUILD-SYM-END @ CELL-ROW+
+USIGS-USER-OFF UEND @ CELL-ENTRY+
+BUILD-SYM-END BUILD-SYM-END @ CELL-ENTRY+
 
 PTABLE-END
 private
@@ -15147,9 +15148,9 @@ $10 constant DFER-REC
 : DFER.FLAG ( ^a -- ^a ) DFER-FLAG-OFF + ;
 
 
-\ Its rows name symbols by id, and a build numbers its symbols anew, so the
+\ Its entries name symbols by id, and a build numbers its symbols anew, so the
 \ table is reached through a pointer a build points at a copy of its own
-\ (CHECK:STORES-OPEN); none of hb's rows is a prefix symbol's.
+\ (CHECK:STORES-OPEN); none of hb's entries is a prefix symbol's.
 create DFERS-BOOT DFER-INIT allot
 PERSISTED-PTR-VARIABLE DFERS-P   variable DFER-CAP-V   variable DFER-END
 DFERS-BOOT DFERS-P !   DFER-INIT DFER-CAP-V !
@@ -17019,10 +17020,10 @@ variable CK-CLOSED-OPEN    \ its record is unpublished: RECORD-PUBLISHED-LOCAL l
 }SCRATCH
 : CK-CLOSED-OFF@ ( -- n ) CK-CLOSED-OFF @ ;
 \ A build's checker starts with no definition recorded.
-CK-CLOSED-SYM 0 CELL-ROW+
-CK-CLOSED-IX 0 CELL-ROW+
-CK-CLOSED-OFF 0 CELL-ROW+
-CK-CLOSED-OPEN 0 CELL-ROW+
+CK-CLOSED-SYM 0 CELL-ENTRY+
+CK-CLOSED-IX 0 CELL-ENTRY+
+CK-CLOSED-OFF 0 CELL-ENTRY+
+CK-CLOSED-OPEN 0 CELL-ENTRY+
 private
 
 \ The outermost open candidate scope's floor, set when CHK-CAND turns on and
@@ -19114,11 +19115,11 @@ variable RECORD-PEND-EFF   0 RECORD-PEND-EFF !
 \ Links are keyed by dictionary ordinal but point into the build's effect and
 \ control stores.
 RECORD-LINK-P RECORD-LINK-CAP RECORD-LINK-STRIDE TABLE+
-RECORD-LINK-EFFECT-HI 0 CELL-ROW+
-RECORD-LINK-CONTROL-HI 0 CELL-ROW+
-RECORD-PEND-IX -1 CELL-ROW+
-RECORD-PEND-SYM 0 CELL-ROW+
-RECORD-PEND-EFF 0 CELL-ROW+
+RECORD-LINK-EFFECT-HI 0 CELL-ENTRY+
+RECORD-LINK-CONTROL-HI 0 CELL-ENTRY+
+RECORD-PEND-IX -1 CELL-ENTRY+
+RECORD-PEND-SYM 0 CELL-ENTRY+
+RECORD-PEND-EFF 0 CELL-ENTRY+
 private
 
 : RECORD-LINK-CELL ( n -- ^n )
