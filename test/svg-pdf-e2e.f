@@ -138,7 +138,7 @@ FUNCTION: SIGNAL-CALL signal ( n n -- n ) ;FUNCTION
    {: name:str :}
    name TOOL {: exeu:n :}
    EXE exeu >str s" " OUTPUT CAP >LEN ERRORS CAP >LEN PROCESS:WAIT-FOREVER
-   RUN-ARGV-ENV-STDIN-CAPTURE-OUTCOME PROCESS:ENDING>DEADLINE-RC RC>N
+   RUN-ARGV-ENV-STDIN-CAPTURE-OUTCOME PROCESS:ENDING>RC RC>N
    {: outu:len erru:len code:n :}
    code 0<> if OUTPUT outu LEN>N >str type ERRORS erru LEN>N >str type then
    code 0 T=

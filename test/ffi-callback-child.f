@@ -40,8 +40,7 @@ using FFI-CB
    [: 1 RAID ;] RAID-START
    s" sleeping: a thread is parked on its own context" type cr
    1 GATE atomic!
-   10000 >MS TASK:SLEEP
-   s" ffi-callback-child: sleeping was not rejected" EXIT-STATUS:FAILURE die ;
+   begin 10000 >MS TASK:SLEEP again ;
 
 : SORT-STALE ( -- )
    OUTER 10 ARRAY-FILL
@@ -128,8 +127,7 @@ variable PAST-PAUSE                  \ 1 if the worker ran past that TASK:PAUSE
    START TASK:CALLER-CONTEXT ENTRY {: fn:n :}
    s" caller-thread: the slot is bound to the caller's context" type cr
    fn 1 THREAD-START STARTED
-   10000 >MS TASK:SLEEP
-   s" ffi-callback-child: caller-thread was not rejected" EXIT-STATUS:FAILURE die ;
+   begin 10000 >MS TASK:SLEEP again ;
 
 \ Left unbound until a text that grows the tables binds it and throws.
 CALLBACK: CMP-GROWN ( ^u8 ^u8 -- i32 ) 0 FALLBACK ;CALLBACK

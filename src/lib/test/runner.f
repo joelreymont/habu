@@ -38,9 +38,8 @@ DYNAMIC-BUFFER GT-OUT-BYTES u8
 DYNAMIC-BUFFER GT-ERR-BYTES u8
 variable GT-OUT-U
 variable GT-ERR-U
-variable GT-EXITED                       \ bool: completed by exit (vs signal) when not timed out
-variable GT-TIMED-OUT                    \ bool: capture deadline hit
-variable GT-CODE                         \ exit code or signal number; 0 for timeout
+variable GT-EXITED                       \ bool: completed by exit, not by signal
+variable GT-CODE                         \ exit code or signal number
 variable GT-FAIL#
 \ The failures' names back to back, and the offset where each name ends.
 DYNAMIC-BUFFER GT-FAIL-BYTES u8
@@ -60,7 +59,6 @@ variable GT-PROGRESS-START-NS
    0 GT-OUT-U !
    0 GT-ERR-U !
    0 0= GT-EXITED !
-   0 0= 0= GT-TIMED-OUT !
    0 GT-CODE !
    0 GT-FAIL# ! ;
 
@@ -130,17 +128,15 @@ variable GT-PROGRESS-START-NS
       cr
    then ;
 
-\ Decompose an ending into the runner's exited/timed-out/code cells (all one
-\ cell, lossless: exit codes >= 128 stay distinct from signal deaths).
+\ Two cells, so an exit code of 128 or more stays distinct from a signal death.
 : GT-OUTCOME! ( PROCESS:ending -- )
    MATCH PROCESS:ending
-     exited OF GT-CODE ! 0 0= GT-EXITED ! 0 0= 0= GT-TIMED-OUT ! ENDOF
-     signaled OF GT-CODE ! 0 0= 0= GT-EXITED ! 0 0= 0= GT-TIMED-OUT ! ENDOF
-     timeout OF 0 GT-CODE ! 0 0= 0= GT-EXITED ! 0 0= GT-TIMED-OUT ! ENDOF
+     exited OF GT-CODE ! 0 0= GT-EXITED ! ENDOF
+     signaled OF GT-CODE ! 0 0= 0= GT-EXITED ! ENDOF
+     timeout OF E-PROC-TIMEOUT throw ENDOF
    ;MATCH ;
 
 : GT-OUTCOME@ ( -- PROCESS:ending )
-   GT-TIMED-OUT @ if PROCESS-ENDING:TIMEOUT exit then
    GT-EXITED @ if GT-CODE @ PROCESS-ENDING:EXITED exit then
    GT-CODE @ PROCESS-ENDING:SIGNALED ;
 

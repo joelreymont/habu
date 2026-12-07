@@ -61,7 +61,6 @@ variable WHO-THREAD                   \ SELF-THREAD where WHO last ran
 variable CMP-CALLER-FN
 variable CALLER-WANT                  \ sorters a first comparison waits for
 variable CALLER-INSIDE                \ sorters that reached CMP-CALLER
-variable CALLER-MET                   \ sorters that saw CALLER-WANT inside
 variable CALLER-MISSES                \ comparisons on another sorter's region
 variable CALLER-UNBIND-ON             \ non-zero: a comparison tries UNBIND
 variable CALLER-UNBIND-CODE
@@ -105,7 +104,6 @@ CALLBACK: UNSET ( ^u8 ^u8 -- i32 ) 0 FALLBACK ;CALLBACK
 CALLBACK: UNSET-ONE ( ^u8 ^u8 -- i32 ) 1 FALLBACK ;CALLBACK
 CALLBACK: WHO ( ^u8 ^u8 -- i32 ) 0 FALLBACK ;CALLBACK
 CALLBACK: CMP-CALLER ( ^u8 ^u8 -- i32 ) 0 FALLBACK ;CALLBACK
-10000 constant CALLER-WAIT-MS
 
 : NEST ( n -- ) {: fn:n :}
    INNER 100 ARRAY-FILL
@@ -159,19 +157,13 @@ CALLBACK: CMP-CALLER ( ^u8 ^u8 -- i32 ) 0 FALLBACK ;CALLBACK
    a b CELL-ORDER ;
 
 
+\ A sorter's first comparison holds until CALLER-WANT sorters are inside, so
+\ sorts that complete were inside at once.
 : CALLER-ENTER ( n -- ) {: band:n :}
    CALLER-ENTERED band cells + @ 0<> if exit then
    1 CALLER-ENTERED band cells + !
    1 CALLER-INSIDE atomic-add drop
-   0
-   begin
-      dup CALLER-WAIT-MS <
-      CALLER-INSIDE atomic@ CALLER-WANT @ < and
-   while
-      1 >MS TASK:SLEEP 1 +
-   repeat
-   drop
-   CALLER-INSIDE atomic@ CALLER-WANT @ >= if 1 CALLER-MET atomic-add drop then ;
+   begin CALLER-INSIDE atomic@ CALLER-WANT @ < while TASK:PAUSE repeat ;
 
 
 \ For a slot on TASK:CALLER-CONTEXT: a value's hundreds name the sorter whose

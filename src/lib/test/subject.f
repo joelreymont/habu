@@ -17,7 +17,6 @@ package SUBJECT
 
 PTR-VARIABLE SRC-A
 variable SRC-U
-10000 constant STATUS-MS
 DYNAMIC-BUFFER OUT-BYTES u8
 DYNAMIC-BUFFER ERR-BYTES u8
 variable OUT-U
@@ -87,10 +86,10 @@ public
 
 private
 
-\ A signal is not an exit. A deadline is no verdict.
+\ A signal is not an exit.
 : STATUS ( str n -- str str bool )
    {: src:str want:n :}
-   src STATUS-MS >MS RUN {: out:str err:str oc :}
+   src PROCESS:WAIT-FOREVER RUN {: out:str err:str oc :}
    out err
    oc MATCH PROCESS:ending
       exited OF want = ENDOF

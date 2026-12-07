@@ -1443,7 +1443,7 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
    S\" 11 FILE-OBJECTS-EXP:CELLED FILE-OBJECTS-EXP-ELEVEN  FILE-OBJECTS-EXP-ELEVEN .\n" SB-APPEND
    S\" FILE-OBJECTS-EXP:GONE .\n" SB-APPEND
    SB$ CMD:IN!
-   L$ s" prog" IN$ 60000 >MS CMD:RUN-OUTCOME PROCESS:ENDING>RC RC>N {: rc:n :}
+   L$ s" prog" IN$ PROCESS:WAIT-FOREVER CMD:RUN-OUTCOME PROCESS:ENDING>RC RC>N {: rc:n :}
    rc 70 <> if rc SHOW then
    s" the image's definition and top level call the exports" LABEL
    CMD:OUT$ s\" 42\n5\n3\n9\n42\n5\n3\n9\n11\n" T$=

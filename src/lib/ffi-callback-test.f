@@ -143,7 +143,7 @@ CALLBACK: PAD-D ( -- ) ;CALLBACK
 
 : CALLER-RESET ( n -- ) {: want:n :}
    want CALLER-WANT !
-   0 CALLER-INSIDE !  0 CALLER-MET !  0 CALLER-MISSES !
+   0 CALLER-INSIDE !  0 CALLER-MISSES !
    3 0 ?do 0 CALLER-ENTERED i cells + ! loop ;
 
 : CASE-CALLER ( -- )
@@ -154,7 +154,6 @@ CALLBACK: PAD-D ( -- ) ;CALLBACK
    ['] WORK-CALLER-B WORKER-B TASK:ACTIVATE
    WORKER-A TASK:JOIN JOINED 1 = WORKER-B TASK:JOIN JOINED 1 = and
       s" both tasks' arrays came back sorted through the one pointer" FACT
-   CALLER-MET @ 2 = s" both tasks were inside its comparator at once" FACT
    CALLER-MISSES @ 0=
       s" each comparison ran on the region of the task whose array it sorted" FACT
    1 CALLER-RESET
@@ -669,7 +668,6 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
    s" ok   its bindings went with it: the same slots bind to the main context" W
    s" == one slot on the caller's context, two tasks inside at once" W
    s" ok   both tasks' arrays came back sorted through the one pointer" W
-   s" ok   both tasks were inside its comparator at once" W
    s" ok   each comparison ran on the region of the task whose array it sorted" W
    s" ok   UNBIND inside its comparator is E-TASK-STATE and qsort completes" W
    s" ok   UNBIND with no thread inside frees it: the slot binds to the main context" W

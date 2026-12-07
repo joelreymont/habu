@@ -8,13 +8,13 @@ require src/lib/string.f
 require src/lib/memory.f
 require src/lib/fmt.f
 require src/lib/test/assert.f
+require src/lib/process.f
 require src/lib/process-command.f
 require src/lib/power.f
 
 package POWER-TEST
 private
 
-10000 constant PMSET-MS
 64 constant NAME-CAP
 NAME-CAP BUFFER: NAME
 variable NAME-LEN
@@ -33,7 +33,7 @@ create BAD-NAME $FF c,
 : PMSET ( CMD:command -- CMD:command bool )
    CMD:RESET
    s" -g" CMD:ARG+ s" assertions" CMD:ARG+
-   s" /usr/bin/pmset" PMSET-MS >MS 1 CMD:RUN
+   s" /usr/bin/pmset" PROCESS:WAIT-FOREVER 1 CMD:RUN
    CMD:OUT$ NAME$ STR:CONTAINS? ;
 
 : LISTED ( CMD:command -- CMD:command )

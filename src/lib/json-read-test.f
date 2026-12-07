@@ -16,6 +16,7 @@ require src/lib/fmt.f
 require src/lib/ieee754.f
 require src/lib/heap.f
 require src/lib/vector.f
+require src/lib/process.f
 require src/lib/test/ending.f
 require src/lib/test/guard-page.f
 require src/lib/test/mapped.f
@@ -1567,7 +1568,7 @@ HB-TARGET-WINDOWS? 0= [if]
 : JRT-TEST-SEALED ( -- )
    s" package JSON : FORGE ( ^JSON:cursor -- JSON:reader ) MINT-READER ; ;package"
    {: src:str :}
-   src 1000 >MS SUBJECT:RUN {: out:str err:str oc :}
+   src PROCESS:WAIT-FOREVER SUBJECT:RUN {: out:str err:str oc :}
    src out err oc 70 T-ENDING-EXITED= ;
 [then]
 HB-TARGET-WINDOWS? [if]

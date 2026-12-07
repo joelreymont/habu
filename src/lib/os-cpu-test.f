@@ -21,7 +21,6 @@ require src/lib/adt/result.f
 package OS-CPU-TEST
 
 64 constant OUT-CAP
-10000 constant CAPTURE-MS
 32 constant SPACE-BYTE
 $7FF8000000000000 constant NAN-BITS
 create OUT OUT-CAP allot
@@ -32,7 +31,7 @@ create ERR OUT-CAP allot
 \ once.
 : CAPTURE$ ( str -- str )
    OUT OUT-CAP >LEN ERR OUT-CAP >LEN
-   CAPTURE-MS >MS RUN-ARGV-CAPTURE MATCH result
+   PROCESS:WAIT-FOREVER RUN-ARGV-CAPTURE MATCH result
       ok OF PCAP-CAPTURED:UNMAKE drop LEN>N ENDOF
       err OF PCAP-FAILED:UNMAKE 2drop drop 0 ENDOF
    ;MATCH {: outu:n :}

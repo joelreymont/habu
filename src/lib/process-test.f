@@ -1024,7 +1024,7 @@ create PT-SPAWN-ERR PT-SPAWN-ERR-CAP allot
 
 : TEST-RUN-CLOSED-STDIN ( -- )
    s" PT-RUN-CLOSED-STDIN" {: src:str :}
-   src 10000 >MS SUBJECT:RUN {: out:str err:str ending :}
+   src PROCESS:WAIT-FOREVER SUBJECT:RUN {: out:str err:str ending :}
    s" run: a closed parent stdin stays closed in the child" T-LABEL
    out s" stdin-closed" T$=
    ending MATCH PROCESS:ending

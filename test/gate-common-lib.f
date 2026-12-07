@@ -153,7 +153,6 @@ variable GE-ARGV-U
 : GE-PRINT-OUTCOME ( -- )
    s" outcome: " type GT-OUTCOME@ GE-OUTCOME.
    s"  code: " type GT-OUTCOME@ GE-OUTCOME-CODE.
-   GT-TIMED-OUT @ if cr exit then          \ a deadline has no rc: GT-RC@ throws
    s"  rc: " type GT-RC@ FMT:.INT s"  (" type GT-RC@ GE-RC-NAME. s" )" type cr ;
 
 : GE-PRINT-CAPTURE-STATS ( -- )
@@ -172,28 +171,16 @@ variable GE-ARGV-U
    GT-OUT$ type
    s" stderr:" type cr
    GT-ERR$ type
-   \ A child whose deadline expired failed no check of its own: rethrow the
-   \ deadline instead of failing this check. That is this capture's deadline, or
-   \ one inside the child, which then exits 124.
-   GT-TIMED-OUT @ if E-PROC-TIMEOUT throw then
-   GT-RC@ 124 = if E-PROC-TIMEOUT throw then
    s" native test failed" EXIT-STATUS:FAILURE die ;
 
-\ The entry's exit status for an rc check. A timed-out entry has none, and
-\ GT-RC@ would throw before any report, so it fails here: GE-FAIL prints its
-\ capture and then throws E-PROC-TIMEOUT.
-: GE-RC@ ( str -- n ) {: label:str :}
-   GT-TIMED-OUT @ if label GE-FAIL then
-   GT-RC@ ;
-
 : GE-EXPECT-OK ( str -- ) {: label:str :}
-   label GE-RC@ 0 <> if label GE-FAIL then ;
+   GT-RC@ 0 <> if label GE-FAIL then ;
 
 : GE-EXPECT-RC ( n str -- ) {: want:n label:str :}
-   label GE-RC@ want <> if label GE-FAIL then ;
+   GT-RC@ want <> if label GE-FAIL then ;
 
 : GE-EXPECT-NONZERO ( str -- ) {: label:str :}
-   label GE-RC@ 0= if label GE-FAIL then ;
+   GT-RC@ 0= if label GE-FAIL then ;
 
 : GE-EXPECT-SILENT ( str -- ) {: label:str :}
    GT-OUT$ STR:LEN 0 <> if label GE-FAIL then
