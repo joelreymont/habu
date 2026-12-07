@@ -10,10 +10,10 @@
 \ byte total and the document. The projection is one derived table, which
 \ the document or a subquery reads.
 \ STORAGE CLASS. CALLER-OWNED: everything lives in the syntax's arena, a
-\ step's scratch in its work arena, an unkept branch, an EXISTS's, a
-\ walk's, a nested group's and an OPTIONAL group's records, unless the
-\ group is one triple or one UNION, in blocks of the syntax's arena later
-\ regions reuse.
+\ step's scratch in its work arena, an unkept branch, a UNION's or GRAPH's
+\ branch that keeps none built unless it is one UNION, an EXISTS's, a walk's,
+\ a nested group's and an OPTIONAL group's records unless the group is one
+\ triple or one UNION, in blocks of the syntax's arena later regions reuse.
 
 require src/lib/sparql/parse.f
 require src/lib/sparql/validate.f
@@ -437,6 +437,7 @@ private
    al state NEW-VARIABLES plan PLAN-VARIABLES !
    al state NEW-HEADS plan PLAN-HEADS !
    NULL-PTR plan PLAN-OUTER ! NULL-PTR plan PLAN-REGION !
+   NULL-PTR plan PLAN-UNIONS !
    al 0 [type] aggregate VEC:NEW plan PLAN-AGGREGATES !
    al 0 [type] u8 VEC:NEW plan PLAN-KEY-NAME !
    al 0 [type] u8 VEC:NEW plan PLAN-KNOWN-TEXT !

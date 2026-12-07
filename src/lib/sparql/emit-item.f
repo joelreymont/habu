@@ -246,12 +246,97 @@ STRUCTURE leaf DERIVE addr
    r RELATION-TRIPLE @ c RELATION-TRIPLE !
    false c RELATION-EMPTY! ;
 
-\ Adds the group to the branches unless it is statically empty.
+\ A copy in the allocator of triple or source union item x, without its
+\ columns: its branches are built from its node and choices.
+: COPY-SOURCES ( ^ALLOC:allocator ^item -- ^item )
+   {: al:^ x:^ :}
+   al [type] item ALLOC:NEW {: c:^ :} x @ c !
+   al x ITEM-CHOICES @ [type] choice COPY-VEC c ITEM-CHOICES !
+   NULL-PTR c ITEM-COLUMNS ! c ;
+
+: COPY-PROBES ( ^plan ^ALLOC:allocator ^VEC:vector<probe>
+      -- ^VEC:vector<probe> )
+   {: plan al:^ xs:^ :}
+   al xs [type] probe COPY-VEC {: cs:^ :}
+   cs VEC:COUNT 0 ?do
+      cs i VEC:AT {: c:^ :} plan al NEW-BITS {: to:^ :}
+      c PROBE-ROOTS @ BYTE-VIEW to BYTE-VIEW plan BIT-CELLS cells BYTE-COPY
+      to c PROBE-ROOTS !
+   loop cs ;
+
+\ A copy of b and its source union item: alone in a union's group, the item
+\ is joined to no rows union and is not apart.
+: COPY-SOURCE-UNION ( ^plan ^ALLOC:allocator ^branches -- ^branches )
+   {: plan al:^ b:^ :}
+   b BRANCHES-ITEM @ {: u:^ :} al u COPY-SOURCES {: c:^ :}
+   al u ITEM-COLLECTED @ [type] n COPY-VEC c ITEM-COLLECTED !
+   plan al u ITEM-PROBES @ COPY-PROBES c ITEM-PROBES !
+   u ITEM-UNION-COLUMNS @ {: ucols:^ :}
+   ucols al ucols VEC:COUNT COPY-BINDINGS {: cols:^ :}
+   cols c ITEM-UNION-COLUMNS !
+   al NULL-PTR c NEW-BRANCHES {: d:^ :}
+   d c ITEM-BRANCHES ! cols d BRANCHES-COLUMNS !
+   b BRANCHES-JOINED @ {: js:^ :}
+   js al js VEC:COUNT COPY-BINDINGS d BRANCHES-JOINED !
+   b BRANCHES-MEETS @ {: ms:^ :}
+   ms NULL-PTR <> if
+      ms al ms VEC:COUNT COPY-BINDINGS d BRANCHES-MEETS !
+   then d ;
+
+\ The WHERE, bindings, triple and source union of r, which keeps no branches
+\ built already, become copies in the allocator.
+: COPY-PARTS ( ^plan ^ALLOC:allocator ^relation -- )
+   {: plan al:^ r:^ :}
+   al r RELATION-WHERE @ COPY-CLAUSE r RELATION-WHERE !
+   r RELATION-BINDINGS @ {: bs:^ :}
+   bs al bs VEC:COUNT COPY-BINDINGS r RELATION-BINDINGS !
+   r RELATION-TRIPLE @ {: x:^ :}
+   x NULL-PTR <> if al x COPY-SOURCES r RELATION-TRIPLE ! then
+   r RELATION-BRANCHES @ {: b:^ :}
+   b NULL-PTR <> if plan al b COPY-SOURCE-UNION r RELATION-BRANCHES ! then ;
+
+\ Whether the group's only part is a UNION, whose relation keeps the
+\ branches a region of its own would hold.
+: SOLE-UNION? ( ^syntax n -- bool )
+   {: state group:n :}
+   state group NODE-A@ {: list:n :}
+   list 0= if false exit then
+   state list NODE-B@ 0<> if false exit then
+   state state list NODE-A@ NODE-K N-UNION = ;
+
+: KEEPS-BUILT? ( ^relation -- bool )
+   RELATION-BRANCHES @ {: b:^ :}
+   b NULL-PTR = if false else b BRANCHES-KEPT @ NULL-PTR <> then ;
+
+\ Adds the group's relation build makes to the branches unless it is empty;
+\ its parts go via the work arena: AL's region, if any, is lent until own ends.
+: +BUILT ( ^plan ^VEC:vector<relation> n [ -- ^relation ] -- )
+   {: plan branches:^ group:n build :}
+   plan TREE group SOLE-UNION? if
+      build execute {: r:^ :}
+      r RELATION-EMPTY? 0= if plan branches r +RELATION then exit
+   then
+   plan AL {: al:^ :} plan PLAN-REGION @ {: enclosing:^ :}
+   enclosing NULL-PTR = if plan PLAN-UNIONS @ else enclosing then {: into:^ :}
+   into NULL-PTR = if plan OWN-REGION else into SUB-REGION then {: own:^ :}
+   own REGION-ALLOCATOR plan PLAN-AL ! own plan PLAN-REGION !
+   build execute {: r:^ :}
+   al plan PLAN-AL ! enclosing plan PLAN-REGION !
+   r RELATION-EMPTY? if own END-REGION exit then
+   r KEEPS-BUILT? if
+      into NULL-PTR = if own plan PLAN-UNIONS ! else own into KEEP-REGION then
+      plan branches r +RELATION exit
+   then
+   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
+   plan WORK-AL [type] relation ALLOC:NEW {: w:^ :} r @ w !
+   plan plan WORK-AL w COPY-PARTS own END-REGION
+   plan branches w +RELATION
+   plan al branches dup VEC:COUNT 1- VEC:AT COPY-PARTS
+   work mark ARENA:CUT ;
+
 : +GROUP ( ^plan ^VEC:vector<relation> n ^VEC:vector<item> -- )
    {: plan branches:^ group:n given:^ :}
-   plan group given CLOSED {: r:^ :}
-   r RELATION-EMPTY? if exit then
-   plan branches r +RELATION ;
+   plan branches group [: plan group given CLOSED ;] +BUILT ;
 
 \ Marks in bound, a byte per binding of r, each binding of r that b binds
 \ too.
@@ -612,16 +697,16 @@ STRUCTURE leaf DERIVE addr
    plan picks t HOLDS-TERM? ;
 
 \ The GRAPH's group with source k's graph active, a variable g joined with
-\ that graph, to the branches unless statically empty.
-: +GRAPH ( ^plan ^VEC:vector<relation> n n ^VEC:vector<item> -- )
-   {: plan branches:^ node:n k:n given:^ :}
+\ that graph unless statically empty.
+: GRAPH-BRANCH ( ^plan n n ^VEC:vector<item> -- ^relation )
+   {: plan node:n k:n given:^ :}
    plan TREE {: state :}
    plan k SOURCE@ SOURCE-ORIGIN @ ORIGIN-GRAPH @ {: t:str :}
    plan PLAN-GRAPH @ {: outer:str :}
    t plan PLAN-GRAPH !
    plan state node NODE-B@ given CLOSED {: r:^ :}
    outer plan PLAN-GRAPH !
-   r RELATION-EMPTY? if exit then
+   r RELATION-EMPTY? if r exit then
    state node NODE-A@ {: g:n :}
    state g VARIABLE? if
       plan g VAR {: v:n :}
@@ -639,7 +724,12 @@ STRUCTURE leaf DERIVE addr
       pending if own b BRANCHES-MEETS ! then
       plan r RELATION-BINDINGS @ own
       pending if NULL-PTR else r RELATION-WHERE @ then false MEET-ALL
-   then plan branches r +RELATION ;
+   then r ;
+
+: +GRAPH ( ^plan ^VEC:vector<relation> n n ^VEC:vector<item> -- )
+   {: plan branches:^ node:n k:n given:^ :}
+   plan branches plan TREE node NODE-B@
+   [: plan node k given GRAPH-BRANCH ;] +BUILT ;
 
 \ GRAPH g { P } (SPARQL 1.1 section 18.5), each branch keeping its columns'
 \ forms; picks, unless 0, is the VALUES whose graphs alone g can be.
@@ -788,16 +878,11 @@ STRUCTURE leaf DERIVE addr
    state part NODE-K N-TRIPLE <> if false exit then
    state state part NODE-B@ NODE-K N-PATH <> ;
 
-\ Whether the group's only part is a UNION, whose relation keeps the
-\ branches a region of its own would hold, or a triple whose verb is no
-\ path, which may stay unfolded and be read after its item is made.
+\ Whether the group is SOLE-UNION?, or SOLE-TRIPLE?, whose triple may stay
+\ unfolded and be read after its item is made.
 : UNFRAMED? ( ^syntax n -- bool )
    {: state group:n :}
-   state group SOLE-TRIPLE? if true exit then
-   state group NODE-A@ {: list:n :}
-   list 0= if false exit then
-   state list NODE-B@ 0<> if false exit then
-   state state list NODE-A@ NODE-K N-UNION = ;
+   state group SOLE-TRIPLE? state group SOLE-UNION? or ;
 
 \ The subject of the OPTIONAL's group r when the group is ONE-TRIPLE? and
 \ r keeps one row, read by a unique subject slot, of a variable; else 0.

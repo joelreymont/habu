@@ -531,8 +531,10 @@ STRUCTURE plan DERIVE addr
    FIELD condition n
    FIELD scope ^layer
    FIELD outer ^layer  \ the substitution, NULL-PTR outside EXISTS
-   \ The innermost frame's or EXISTS's, NULL-PTR outside both.
+   \ The innermost frame's, EXISTS's or union branch's, NULL-PTR outside all.
    FIELD region ^region
+   \ The branches unions outside any region keep, NULL-PTR until the first.
+   FIELD unions ^region
    FIELD ctes ^ctes  \ the statement's
    FIELD aggregates ^VEC:vector<aggregate>
    FIELD constant known-term  \ a node's term, refilled by each call

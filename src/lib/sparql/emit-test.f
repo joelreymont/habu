@@ -13,8 +13,9 @@
 \ ones whose keyed predicate's key set has 2,000 members or each name of
 \ the longest IN list of short names, the latter also beside two more sets
 \ that list the same, on DIGEST-ONE-STORE and TYPED-DIGEST-STORE, whose
-\ columns a constant meets through their digest, on EQUAL-STORE, and on
-\ GRAPH-ROWS-STORE of 256 role graphs.
+\ columns a constant meets through their digest, on EQUAL-STORE, on
+\ GRAPH-ROWS-STORE of 256 role graphs, and on wide-store.json with
+\ OFFER-STORE's graph.
 \ Each family below is the heaviest query shape found; each shape after
 \ them fills the cap with one construct and is checked at its largest size.
 \ Bisection finds the largest size k a family accepts within the cap and
@@ -3697,6 +3698,45 @@ HEAVY-SLICE-READ
    s" digest equals" one q sql [: HEAVY-EQUAL-EMPTY ;] HEAVY-SHAPE
    s" digest in" one q sql [: HEAVY-IN-EMPTY ;] HEAVY-SHAPE ;
 
+\ The store text with one more source, of graph urn:zen:offer, whose objects
+\ are seven columns, each of a shape of its own.
+: OFFER-STORE ( str ^ALLOC:allocator -- str ) {: store:str al:^ :}
+   al 0 [type] u8 VEC:NEW {: out:^ :}
+   store s\" \"sources\": ["
+   s\" \"sources\": [{\"rows\": {\"from\": \"knowledge.sparql_said_rows('{1}'::integer[], '{2,3,4,5}'::bigint[])\", \"where\": \"offer_ok\", \"scope\": \"scope\"}, \"graph\": {\"type\": \"uri\", \"value\": \"urn:zen:offer\"}, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"notnull\": true}, \"p\": {\"col\": \"label\", \"shape\": \"name\", \"notnull\": true, \"key\": {\"col\": \"p\", \"set\": \"predicates\", \"lookup\": {\"on\": \"id\", \"from\": \"(SELECT id, label FROM knowledge.node WHERE base = ANY('{1}'::integer[]) AND kind IN ('zen:predicate','zen:label'))\"}}}, \"o\": {\"cols\": [{\"col\": \"o_ref\", \"shape\": \"id\"}, {\"col\": \"o_text\", \"shape\": \"string\"}, {\"col\": \"o_number\", \"shape\": \"number\"}, {\"col\": \"o_bool\", \"shape\": \"boolean\"}, {\"col\": \"o_date\", \"shape\": \"date\"}, {\"col\": \"o_instant\", \"shape\": \"instant\"}, {\"col\": \"o_json\", \"shape\": \"json\"}], \"notnull\": true}}, "
+   out PAIR-REPLACE out VEC:BYTES ;
+
+: HEAVY-GRAPH-COUNT ( ^VEC:vector<u8> n -- )
+   s" SELECT ?p(COUNT(?o)AS ?n)WHERE{{GRAPH<urn:zen:offer>{?s?p?o}}"
+   s" UNION{GRAPH<urn:zen:offer>{?s?p?o}}" s" }GROUP BY ?p" HEAVY-REPEATED ;
+
+\ After 41 branches, k unions, each in a nested group in the one before it.
+: HEAVY-UNION-NEST ( ^VEC:vector<u8> n -- ) {: q:^ k:n :}
+   s" PREFIX y:<zen:>SELECT * WHERE{" q VEC:APPEND
+   q s" {?s y:of ?o}UNION" 40 HEAVY-REPEAT
+   q k s" {?s y:of ?o}" s" ?s y:of ?o.{{?s y:of ?o}UNION{" s" ?s y:of ?o"
+   HEAVY-REPEATED
+   q s" }FILTER(?s!=0)}" k HEAVY-REPEAT  s" }" q VEC:APPEND ;
+
+\ A union in a nested group, whose frame lends its region to each branch.
+: HEAVY-FRAMED-UNION ( ^VEC:vector<u8> n -- )
+   s" SELECT * WHERE{?s<urn:zen:base>?b.{{?s<urn:zen:of>?o}"
+   s" UNION{?s<urn:zen:of>?o}" s" FILTER(?s!=5)}}" HEAVY-REPEATED ;
+
+\ A union branch costs a compile only what its relation keeps.
+: TEST-UNION-HEAVY ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   al 0 [type] u8 VEC:NEW {: file:^ :}
+   s" test/sparql/wide-store.json" file FS:READ-FILE+ TTRUE
+   al 0 [type] u8 VEC:NEW {: kf:^ :}
+   s" test/sparql/wide-keys.json" kf FS:READ-FILE+ TTRUE
+   file VEC:BYTES al OFFER-STORE kf VEC:BYTES arena SCOPED-READ {: store:^ :}
+   al 0 [type] u8 VEC:NEW {: q:^ :}
+   al 0 [type] u8 VEC:NEW {: sql:^ :}
+   s" graph count" store q sql [: HEAVY-GRAPH-COUNT ;] HEAVY-FAMILY
+   s" union nest" store q sql [: HEAVY-UNION-NEST ;] HEAVY-FAMILY
+   s" framed union" store q sql [: HEAVY-FRAMED-UNION ;] HEAVY-FAMILY ;
+
 : TEST-BOUND-DIGEST ( ^ARENA:arena -- ) {: arena:^ :}
    arena ARENA:ALLOCATOR {: al:^ :}
    al DIGEST-STORE {: dg:str :}
@@ -5695,6 +5735,7 @@ HEAVY-SLICE-READ
    [: TEST-IRI-COMPARE ;] ARENA:WITH
    [: TEST-DIGEST ;] ARENA:WITH [: TEST-UNION-DIGEST ;] ARENA:WITH
    [: TEST-BOUND-DIGEST ;] ARENA:WITH [: TEST-DIGEST-HEAVY ;] ARENA:WITH
+   [: TEST-UNION-HEAVY ;] ARENA:WITH
    [: TEST-OPTIONAL-BIND ;] ARENA:WITH
    [: TEST-PRESENT ;] ARENA:WITH [: TEST-UNREAD-BIND ;] ARENA:WITH
    [: TEST-GUARDED ;] ARENA:WITH
