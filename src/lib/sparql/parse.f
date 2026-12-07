@@ -286,11 +286,9 @@ private
 \ Whether the node is a call whose value can be longer than any one of
 \ its arguments.
 : BUILDS? ( ^syntax n -- bool )
-   {: state node:n :}
-   state node NODE-K N-CALL <> if false exit then
-   state node
-   s" CONCAT REPLACE UCASE LCASE ENCODE_FOR_URI IRI URI GROUP_CONCAT"
-   CALL-IN? ;
+   NODE-OP@ {: op:n :}
+   op OP-CONCAT =  op OP-REPLACE OP-ENCODE-FOR-URI BETWEEN? or
+   op OP-IRI OP-URI BETWEEN? or  op OP-GROUP-CONCAT = or ;
 
 : +FLAG ( ^syntax n n -- )
    {: state node:n f:n :}
@@ -363,7 +361,7 @@ private
 \ seen holds and each `&&` both of whose operands are; whether e is.
 : CONJUNCT-REPEATS ( ^syntax ^VEC:vector<hashed> n -- bool )
    {: state seen:^ e:n :}
-   state e s" &&" INFIX? if
+   state e OP-AND OP? if
       state seen state e NODE-A@ RECURSE
       state seen state e NODE-B@ RECURSE and
    else
@@ -394,7 +392,7 @@ private
       {: list:n :} state list NODE-A@ {: part:n :}
       state part NODE-K N-FILTER = if
          state part NODE-A@ {: e:n :}
-         state e s" &&" INFIX?
+         state e OP-AND OP?
          state e NODE-FLAGS@ F-REPEATED and 0= and if
             seen VEC:COUNT {: before:n :}
             state seen e CONJUNCT-REPEATS drop

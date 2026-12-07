@@ -191,31 +191,20 @@ N-PATH s" /" OP-ROW constant OP-SEQUENCE
 
 : BUILTIN? ( str -- bool ) BUILTIN-NAME str> nip 0<> ;
 
-: CALL-IS? ( ^syntax n str -- bool )
-   {: state node:n text:str :}
-   state node TEXT$ text STR:=CI ;
-
-: CALL-IN? ( ^syntax n str -- bool )
-   {: state node:n list:str :}
-   list state node TEXT$ LISTS? ;
-
 \ Whether node n is a call that gives a new value at each call.
 : VOLATILE-CALL? ( ^syntax n -- bool )
-   {: state node:n :}
-   state node NODE-K N-CALL <> if false exit then
-   state node s" RAND UUID STRUUID" CALL-IN? ;
+   NODE-OP@ {: op:n :}
+   op OP-RAND =  op OP-UUID OP-STRUUID BETWEEN? or ;
 
 : CALL-ARITY ( ^syntax n -- n n )
-   {: state call:n :}
-   state call s" RAND NOW UUID STRUUID" CALL-IN? if 0 0 exit then
-   state call s" CONCAT" CALL-IS? if 0 MEM-MAX-N exit then
-   state call s" COALESCE" CALL-IS? if 0 MEM-MAX-N exit then
-   state call s" IF" CALL-IS? if 3 3 exit then
-   state call s" SUBSTR REGEX" CALL-IN? if 2 3 exit then
-   state call s" REPLACE" CALL-IS? if 3 4 exit then
-   state call
-      s" LANGMATCHES CONTAINS STRSTARTS STRENDS STRBEFORE STRAFTER STRLANG STRDT SAMETERM"
-      CALL-IN? if 2 2 exit then
+   NODE-OP@ {: op:n :}
+   op OP-RAND =  op OP-NOW OP-STRUUID BETWEEN? or if 0 0 exit then
+   op OP-CONCAT =  op OP-COALESCE = or if 0 MEM-MAX-N exit then
+   op OP-IF = if 3 3 exit then
+   op OP-SUBSTR =  op OP-REGEX = or if 2 3 exit then
+   op OP-REPLACE = if 3 4 exit then
+   op OP-LANGMATCHES =  op OP-CONTAINS OP-STRAFTER BETWEEN? or
+   op OP-STRLANG OP-SAMETERM BETWEEN? or if 2 2 exit then
    1 1 ;
 
 \ `= string` after a call's SEPARATOR, stored in call n.
@@ -457,7 +446,7 @@ N-PATH s" /" OP-ROW constant OP-SEQUENCE
    state CLAUSE-WORD? 0= if state REMOVE-CLAUSE then
    state follows execute drop
    state CLAUSE-FIX {: fix:str :}
-   state call TEXT$ BUILTIN? 0= if state call fix REJECT-IRI-CALL then
+   state call NODE-OP@ OP-STR OP-GROUP-CONCAT BETWEEN? 0= if state call fix REJECT-IRI-CALL then
    state s" SEPARATOR" IS$ if
       state call s" GROUP_CONCAT, the only function that takes SEPARATOR"
          fix REJECT-NODE
@@ -504,7 +493,7 @@ N-PATH s" /" OP-ROW constant OP-SEQUENCE
 \ Reads or rejects the clause after a `;` in call n by the file header's table.
 : CLAUSE ( ^syntax n [ ^syntax -- bool ] -- )
    {: state call:n follows :}
-   state call s" GROUP_CONCAT" CALL-IS? 0= if
+   state call OP-GROUP-CONCAT OP? 0= if
       state call follows NO-CLAUSES
    then
    state s" )" IS$ state s" ;" IS$ or if state REJECT-SEMICOLON then
@@ -531,7 +520,7 @@ N-PATH s" /" OP-ROW constant OP-SEQUENCE
 \ it, in call n by the file header.
 : UNSEPARATED-CLAUSE ( ^syntax n [ ^syntax -- bool ] -- )
    {: state call:n follows :}
-   state call s" GROUP_CONCAT" CALL-IS? if
+   state call OP-GROUP-CONCAT OP? if
       state call NODE-C@ 0<> if state SECOND-ORDER then
       state call SECOND-SEPARATOR
       state s" ;" EXPECT$
@@ -557,7 +546,7 @@ N-PATH s" /" OP-ROW constant OP-SEQUENCE
 \ The most arguments call n takes.
 : CALL-MOST ( ^syntax n -- n )
    {: state call:n :}
-   state call TEXT$ BUILTIN? 0= if MEM-MAX-N exit then
+   state call NODE-OP@ OP-STR OP-GROUP-CONCAT BETWEEN? 0= if MEM-MAX-N exit then
    state call CALL-ARITY nip ;
 
 : CALL-ARGUMENTS ( ^syntax n [ ^syntax -- bool ] -- )
@@ -576,12 +565,10 @@ N-PATH s" /" OP-ROW constant OP-SEQUENCE
    state state call CALL-REST follows CLOSE-NESTED ;
 
 : AGGREGATE? ( ^syntax n -- bool )
-   s" COUNT SUM MIN MAX AVG SAMPLE GROUP_CONCAT" CALL-IN? ;
+   NODE-OP@ OP-COUNT OP-GROUP-CONCAT BETWEEN? ;
 
 : EXISTS-CALL? ( ^syntax n -- bool )
-   {: state node:n :}
-   state node s" EXISTS" CALL-IS?
-   state node s" NOT EXISTS" CALL-IS? or ;
+   NODE-OP@ OP-EXISTS OP-NOT-EXISTS BETWEEN? ;
 
 : CALL-COUNT ( ^syntax n -- n )
    {: state call:n :}
@@ -629,14 +616,14 @@ N-PATH s" /" OP-ROW constant OP-SEQUENCE
 
 : CHECK-CALL ( ^syntax n -- )
    {: state call:n :}
-   state call TEXT$ BUILTIN? 0= if
+   state call NODE-OP@ OP-STR OP-GROUP-CONCAT BETWEEN? 0= if
       state call NODE-FLAGS@ F-STAR and 0<> if
          state call s" remove the *" REJECT-IRI-CALL
       then exit
    then
    state call NODE-FLAGS@ {: flags:n :}
    flags F-STAR and 0<> if
-      state call s" COUNT" CALL-IS? 0= if
+      state call OP-COUNT OP? 0= if
          state call s" COUNT, the only function that takes *"
             s" replace * with the arguments" REJECT-NODE
       then exit
@@ -652,7 +639,7 @@ N-PATH s" /" OP-ROW constant OP-SEQUENCE
       state least most ARITY-TEXT {: count:str :}
       state call count state call count ARITY-FIX REJECT-NODE
    then
-   state call s" BOUND" CALL-IS? if
+   state call OP-BOUND OP? if
       state state call NODE-A@ NODE-A@ {: argument:n :}
       state argument NODE-K N-VAR <> if
          state call s" a variable" s" pass BOUND a variable"
@@ -839,12 +826,6 @@ N-PATH s" /" OP-ROW constant OP-SEQUENCE
    state N-ALIAS value name BINARY-NODE {: alias:n :}
    state alias open NODE-TOKEN!
    state alias  from past from - >str  TEXT!  alias ;
-
-\ Whether the node is an infix expression of the operator.
-: INFIX? ( ^syntax n str -- bool )
-   {: state node:n op:str :}
-   state node NODE-K N-BINARY <> if false exit then
-   state node TEXT$ op STR:= ;
 
 \ Whether two nodes are one variable, or constants that are one term.
 : SAME-NODE? ( ^syntax n n -- bool )
