@@ -57,8 +57,8 @@ private
    seed w WALK-SEED ! far w WALK-FAR !
    inverse w WALK-INVERSE ! rest w WALK-REST ! ;
 
-\ The walk of the triple: from a given end, else from an end r binds
-\ always, the subject first; else from every node.
+\ The walk of the triple, its name left to JOIN-WALK: from a given end, else
+\ from an end r binds always, the subject first; else from every node.
 : NEW-WALK ( ^plan n ^relation -- ^walk )
    {: plan triple:n r:^ :}
    plan TREE {: state :}
@@ -67,7 +67,6 @@ private
    state triple NODE-B@ {: path:n :}
    state path NODE-OP@ w WALK-OP !
    state path NODE-A@ w WALK-OPERAND !
-   plan NEXT-ALIAS w WALK-NAME !
    state triple NODE-A@ {: s:n :} state triple NODE-C@ {: o:n :}
    plan s GIVEN? if w s o false false SEED! w exit then
    plan o GIVEN? if w o s true false SEED! w exit then
@@ -1173,6 +1172,7 @@ STRUCTURE term-list DERIVE addr
    w WALK-SHARED @ if plan PLAN-CTES @ else plan SQL-AL NEW-CTES then
       w WALK-CTES !
    w WALK-SHARED @ if plan w SHARE else false then 0= if
+      plan NEXT-ALIAS w WALK-NAME !
       [: plan w STEPS
          plan w PAIRS-CTE
          w WALK-REST @ if
