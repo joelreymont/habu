@@ -5,7 +5,8 @@
 \ method's E-COMMAND naming the method and Chrome's message, a quiet EVENT's
 \ false, and neither a member of Chrome's process group nor its /tmp directory
 \ left after CLOSE, of a killed Chrome too, whose fd turns readable and whose
-\ SENDs and EVENT are E-CLOSED.
+\ SENDs and EVENT are E-CLOSED. An OPEN with no descriptor free states its
+\ cause and leaves no directory.
 \ Chrome is a suite requirement (docs/bootstrap.md "Requirements").
 \ Run: bin/hb --load src/lib/browser/chrome-test.f
 
@@ -26,6 +27,7 @@ require src/lib/reason.f
 require src/lib/json.f
 require src/lib/json/read.f
 require src/lib/test/assert.f
+require src/lib/test/fd-limit.f
 require src/lib/browser/chrome.f
 require test/browser/find-chrome.f
 
@@ -224,12 +226,27 @@ TYPED-VARIABLE CUR2 JSON:cursor
    s" CLOSE removes a killed Chrome's directory, its temp entries in it" T-LABEL
    DIRS before T= ;
 
+: STARVED ( -- )
+   DIRS {: before:n :}
+   FD-LIMIT:SOFT {: own:n :}
+   0 FD-LIMIT:SOFT!
+   [: EXE EXE-U @ >str CHROME:OPEN drop ;] catch {: code:n :}
+   code REASON:TEXT$ {: t:str :}
+   own FD-LIMIT:SOFT!
+   s" an OPEN with no descriptor free is E-PROC-SPAWN and states why" T-LABEL
+   code E-PROC-SPAWN T=
+   t s" cannot open the null device for Chrome: " STR:STARTS-WITH? TTRUE
+   t FS:EMFILE FS:ERRNO$ STR:ENDS-WITH? TTRUE
+   s" it leaves no directory" T-LABEL
+   DIRS before T= ;
+
 : CASES ( -- )
    HEAP:ALLOCATOR 0 [type] u8 VEC:NEW PARAMS !
    HEAP:ALLOCATOR 0 [type] u8 VEC:NEW SID !
    HEAP:ALLOCATOR 0 [type] u8 VEC:NEW GOT !
    HEAP:ALLOCATOR 0 [type] u8 VEC:NEW PREFIX !
    PREFIX!
+   STARVED
    DIRS {: before:n :}
    EXE EXE-U @ >str CHROME:OPEN {: c:CHROME:chrome :}
    s" OPEN makes one directory under /tmp" T-LABEL

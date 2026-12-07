@@ -128,8 +128,9 @@ STRUCTURE reaper OPAQUE FIELD job n ;STRUCTURE
 
 \ A kill-on-close job; one that cannot be made throws E-PROC-SPAWN.
 : REAPER-START ( -- PROCESS:reaper )
-   OS-PROCESS:NEW-REAPER dup 0 < if drop E-PROC-SPAWN throw then
-   REAPER-MAKE ;
+   OS-PROCESS:NEW-REAPER {: job :}
+   job 0 < if s" make a kill-on-close job" job negate STEP-STOP then
+   job REAPER-MAKE ;
 
 \ The child joins the reaper's job before it runs.
 : REAPED ( PROCESS:request PROCESS:reaper -- PROCESS:request )

@@ -46,7 +46,7 @@ private
 
 \ How far OPEN got; broken once a write or read on the pipe failed, which can
 \ leave part of a frame in it.
-ENUM phase DERIVE eq fresh dir piped live broken ;ENUM
+ENUM phase DERIVE eq fresh null dir live broken ;ENUM
 
 STRUCTURE state DERIVE addr
    FIELD phase phase
@@ -132,13 +132,21 @@ $10000 constant CHUNK                   \ the bytes one read asks for
    s" chrome-" v VEC:APPEND  getpid FMT:INT$ v VEC:APPEND
    s" /tmp" v VEC:BYTES FS:MKTEMP-DIR-IN s STATE-DIR @ VEC:APPEND ;
 
+\ The null device's open failed, its errno in FS:ERRNO.
+: NULL-STOP ( -- )
+   FS:ERRNO FS:ERRNO$ {: why:str :}
+   REASON:OPEN
+   s" cannot open the null device for Chrome: " REASON:APPEND
+   why REASON:APPEND
+   E-PROC-SPAWN REASON:STOP ;
+
 \ /dev/null for Chrome's fd 0 and 1, marked close-on-exec under FD-LOCK. The
-\ phase is piped from the first descriptor on, whichever step then throws.
+\ phase is null from the open on, whichever step then throws.
 : NULL-OPEN ( ^state -- ^state )
    {: s:^ :}
    s\" /dev/null\z" STR:DATA FS:O-RDWR 0 open {: n:n :}
-   n 0 < if E-PROC-SPAWN throw then
-   construct phase piped s STATE-PHASE !
+   n 0 < if NULL-STOP then
+   construct phase null s STATE-PHASE !
    n >FD s STATE-NULL !
    n >FD FD:FD-CLOEXEC!
    s ;
@@ -218,12 +226,14 @@ $10000 constant CHUNK                   \ the bytes one read asks for
    s STATE-CHILD-OUT SHUT
    s STATE-NULL SHUT ;
 
+\ /dev/null opens before the directory is made: removing the directory takes a
+\ descriptor, which SHUT-ALL's close of /dev/null then frees.
 : LAUNCH ( ^state str -- ^state str )
    {: s:^ path:str :}
    s VECTORS
+   s [: NULL-OPEN ;] FD-LOCK:WITH drop
    s DIR-NEW
    construct phase dir s STATE-PHASE !
-   s [: NULL-OPEN ;] FD-LOCK:WITH drop
    s PIPES
    s path SPAWN
    s path ;
@@ -572,8 +582,8 @@ $10000 constant CHUNK                   \ the bytes one read asks for
    {: s:^ :}
    s STATE-PHASE @ MATCH phase
       fresh OF ENDOF
-      dir OF s [: DIR-REMOVE ;] STEP ENDOF
-      piped OF s SHUT-ALL  s [: DIR-REMOVE ;] STEP ENDOF
+      null OF s SHUT-ALL ENDOF
+      dir OF s SHUT-ALL  s [: DIR-REMOVE ;] STEP ENDOF
       live OF s s SENT? END-SPAWNED ENDOF
       broken OF s false END-SPAWNED ENDOF
    ;MATCH ;

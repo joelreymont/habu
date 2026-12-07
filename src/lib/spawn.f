@@ -15,6 +15,7 @@
 
 require src/lib/error.f
 require src/lib/reason.f
+require src/lib/fmt.f
 require src/lib/fs.f
 require src/core/compile-reads.f
 require src/lib/memory.f
@@ -203,6 +204,19 @@ HERM-AT 1+ constant RECORD-CELLS
    h dir ;
 
 
+\ Opens a text for a step before the spawn the host rejected: "cannot ", the
+\ step, ": " and the errno's reason; the errno is kept in ERRNO.
+: CANNOT ( str n -- )
+   {: step:str errno:n :}
+   errno ERRNO-CELL !
+   errno FS:ERRNO$ {: why:str :}
+   REASON:OPEN
+   s" cannot " REASON:APPEND  step REASON:APPEND
+   s" : " REASON:APPEND  why REASON:APPEND ;
+
+: STEP-STOP ( str n -- ) CANNOT E-PROC-SPAWN REASON:STOP ;
+
+
 HB-TARGET-WINDOWS? 0= [if]
 : CHECK-CHILD ( n -- ) drop ;
 [then]
@@ -210,7 +224,13 @@ HB-TARGET-WINDOWS? 0= [if]
 HB-TARGET-WINDOWS? [if]
 \ Only PASS-FD gives a Windows child a slot past 2.
 : CHECK-CHILD ( n -- )
-   2 > if OS-FILE:EINVAL ERRNO-CELL ! E-PROC-SPAWN throw then ;
+   {: child:n :}
+   child 2 <= if exit then
+   s" place a descriptor in the child" OS-FILE:EINVAL CANNOT
+   REASON:FIX  s" a Windows child's fd must be 0, 1 or 2, not " REASON:APPEND
+   child FMT:INT$ REASON:APPEND
+   s" , and PROCESS:PASS-FD passes any other" REASON:APPEND
+   E-PROC-SPAWN REASON:STOP ;
 [then]
 
 
@@ -243,7 +263,7 @@ HB-TARGET-WINDOWS? [if]
    h PASSED @  h PASSED @ VEC:COUNT 1+  VEC:RESERVE
    h MAP @  h MAP-LEN 1+  VEC:RESERVE
    fd FD>N OS-PROCESS:INHERITABLE {: d :}
-   d 0 < if d negate ERRNO-CELL ! E-PROC-SPAWN throw then
+   d 0 < if s" pass a descriptor to the child" d negate STEP-STOP then
    d h PASSED @ VEC:PUSH !
    d h MAP @ VEC:PUSH !
    h fd d ;
@@ -401,7 +421,8 @@ HB-TARGET-WINDOWS? [if]
 
 public
 
-\ Positive errno of this task's last failed spawn; 0 after one that succeeded.
+\ Positive errno of this task's last failed spawn, or of the failed step that
+\ kept one from starting; 0 after a spawn that succeeded.
 : ERRNO ( -- n ) ERRNO-CELL @ ;
 
 
@@ -539,8 +560,7 @@ HB-TARGET-WINDOWS? [if]
 \ could take the closed number. An open fd passes and leaves ERRNO as it was.
 : CHECK-FD ( fd -- )
    FD>N OS-FILE:OPEN? if exit then
-   OS-FILE:EBADF ERRNO-CELL !
-   E-PROC-SPAWN throw ;
+   s" give the child a closed descriptor" OS-FILE:EBADF STEP-STOP ;
 
 
 \ Spawns the request and frees it whatever the outcome; a spawn that

@@ -18,7 +18,8 @@
 \ the parent never sees EOF. src/lib/fd-lock.f orders the mark against forks.
 \
 \ CAPTURE. A pipe, the null device or fcntl rejected before the child exists
-\ throws E-PROC-SPAWN; a read or poll that fails once it runs, E-PROC-OUTPUT.
+\ throws E-PROC-SPAWN, its errno in ERRNO; a read or poll that fails once it
+\ runs, E-PROC-OUTPUT.
 \ A child that closes its input, or ends, before taking all of a stdin capture
 \ is no error: the capture stops writing, reads both streams to their end
 \ and answers the exit status, since whether the child read the bytes the
@@ -32,14 +33,15 @@
 \ stdin and write-only as an output. pipe as stdin has RUN write the span's
 \ bytes and close the pipe; as an output RUN captures the stream into the
 \ span, whose length bounds it. A rejection before the child exists throws
-\ E-PROC-SPAWN, and a failed spawn leaves its errno in ERRNO. Once the child
-\ runs, E-PROC-OUTPUT, E-PROC-WAIT, E-PROC-STDOUT-CAPACITY or
-\ E-PROC-STDERR-CAPACITY is thrown after its tree is ended and it is reaped.
+\ E-PROC-SPAWN, its errno in ERRNO. Once the child runs, E-PROC-OUTPUT,
+\ E-PROC-WAIT, E-PROC-STDOUT-CAPACITY or E-PROC-STDERR-CAPACITY is thrown after
+\ its tree is ended and it is reaped.
 
 require src/lib/os-process.f
 require src/lib/engine-id.f
 require src/core/exit-status.f
 require src/lib/vector.f
+require src/lib/reason.f
 s" src/lib/error.f" required
 s" src/lib/memory.f" required                \ MEM-MAX-N bounds DEADLINE-AT
 s" src/lib/adt/result.f" required            \ result<n,n> for RUN-IO-RC
@@ -567,8 +569,15 @@ public
    PID>N PID ! ;
 
 private
-: CLOEXEC-CELL ( ^n -- ) {: p:^ :}
-   p @ OS-FILE:CLOEXEC! 0 <> if E-PROC-SPAWN THROW-CAPTURE then ;
+\ Ends the capture, whose step the errno stopped before its child existed.
+: SETUP-STOP ( str n -- ) {: step:str errno:n :}
+   END-CAPTURE
+   step errno STEP-STOP ;
+
+\ The answer of an OS-FILE word that marks a descriptor: 0 or -errno.
+: CHECK-MARK ( n -- ) {: rc:n :}
+   rc 0= if exit then
+   s" mark a child's descriptor" rc negate SETUP-STOP ;
 
 \ The pipe's read and write ends into the cells.
 : ENDS! ( fd fd ^n ^n -- ^n ^n ) {: r:fd w:fd rp:^ wp:^ :}
@@ -585,16 +594,18 @@ private
 \ The pipe make opens into the cells.
 : OPEN-PIPE ( ^n ^n [ ^n ^n -- ^n ^n ] -- ) {: make :}
    make catch {: code:n :} 2drop
-   code 0<> if E-PROC-SPAWN THROW-CAPTURE then ;
+   code 0<> if s" open a pipe to a child" FS:ERRNO SETUP-STOP then ;
 
 \ The null device into the cell, close-on-exec, under the caller's FD-LOCK;
 \ flags are open(2)'s access mode.
 : OPEN-NULL ( ^n n -- )
    {: cell:^ flags :}
    OS-FILE:NULL-PATH STR:DATA flags 0 OS-FILE:OPEN
-   dup 0 < if drop E-PROC-SPAWN THROW-CAPTURE then
+   dup 0 < if
+      drop s" open the null device for a child" FS:ERRNO SETUP-STOP
+   then
    cell !
-   cell CLOEXEC-CELL ;
+   cell @ OS-FILE:CLOEXEC! CHECK-MARK ;
 
 public
 \ A capture's default stdin is EOF, whatever the parent's terminal or pipe; the
@@ -603,28 +614,17 @@ public
    [: IN-R FS:O-RDONLY OPEN-NULL ;] FD-LOCK:WITH
    IN-R @ >FD ;
 
-private
-: NONBLOCK-OR ( fd n -- ) {: fd code:n :}
-   fd FD>N true OS-FILE:NONBLOCK! 0 <> if code THROW-CAPTURE then ;
+: NONBLOCK! ( fd -- )
+   FD>N true OS-FILE:NONBLOCK! 0 <> if E-PROC-OUTPUT THROW-CAPTURE then ;
 
-public
-: NONBLOCK! ( fd -- ) E-PROC-OUTPUT NONBLOCK-OR ;
-
-private
-: NOSIGPIPE! ( fd -- )
-   {: fd :}
-   fd FD>N true OS-FILE:NOSIGPIPE! 0 <> if E-PROC-SPAWN THROW-CAPTURE then ;
-
-
-public
 : SETUP-CAPTURE-FDS ( -- )
    OUT-R OUT-W [: PIPE-CELLS ;] OPEN-PIPE
    ERR-R ERR-W [: PIPE-CELLS ;] OPEN-PIPE ;
 
 : SETUP-STDIN-FDS ( -- )
    IN-R IN-W [: CHILD-CELLS ;] OPEN-PIPE
-   IN-W @ >FD NOSIGPIPE!
-   IN-W @ >FD E-PROC-SPAWN NONBLOCK-OR ;
+   IN-W @ true OS-FILE:NOSIGPIPE! CHECK-MARK
+   IN-W @ true OS-FILE:NONBLOCK! CHECK-MARK ;
 
 : WAIT-FOREVER ( -- ms ) MEM-MAX-N >MS ;
 
@@ -1070,11 +1070,14 @@ public
    CAPTURE-ENDING@ ;
 
 \ Runs a capture's spawn. A caught code is thrown in this body, so it keeps
-\ its stated text; a negative pid ends the capture with E-PROC-SPAWN.
+\ its stated text; a negative pid, a failed fork's, holds no errno.
 : CAPTURE-ADOPT-SPAWN ( [ -- pid ] -- ) {: spawn :}
    [: spawn execute ;] catch {: pid code:n :}
    code 0<> if END-CAPTURE code throw then
-   pid PID>N 0 < if E-PROC-SPAWN THROW-CAPTURE then
+   pid PID>N 0 < if
+      END-CAPTURE
+      s" cannot start a child: the fork failed" E-PROC-SPAWN REASON:THROW
+   then
    pid CAPTURE-PID!
    IN-R CLOSE-CELL
    OUT-W CLOSE-CELL

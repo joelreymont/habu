@@ -803,19 +803,45 @@ create PT-SPAWN-ERR PT-SPAWN-ERR-CAP allot
    PROCESS:OUT-R @ PROCESS:NO-FD T=  PROCESS:OUT-W @ PROCESS:NO-FD T=
    PROCESS:ERR-R @ PROCESS:NO-FD T=  PROCESS:ERR-W @ PROCESS:NO-FD T= ;
 
+\ Stands in for PROC-FORK:RAW when the host has no process to give.
+: PT-FORKLESS-CAPTURE ( -- )
+   PROCESS:WAIT-FOREVER PROCESS:CAPTURE-BEGIN
+   [: PROCESS:NO-PID >PID ;] PROCESS:CAPTURE-ADOPT-SPAWN ;
+
 : PT-NO-FD-CAPTURE ( -- )
    s" /usr/bin/true" PT-OUT 32 PT-ERR 32 PROCESS:WAIT-FOREVER MS>N
    PT-RUN-CAPTURE drop 2drop ;
 
+\ The text E-PROC-SPAWN states from the quotation.
+: PT-SPAWN-TEXT ( [ -- ] -- str )
+   catch {: code:n :}
+   code REASON:TEXT$ {: t:str :}
+   code E-PROC-SPAWN T=
+   t ;
+
+\ The quotation can open no descriptor: its E-PROC-SPAWN states the step, then
+\ the host's reason for the errno ERRNO keeps.
+: PT-STARVED ( [ -- ] str -- ) {: body step:str :}
+   FD-LIMIT:SOFT {: saved:n :}
+   0 FD-LIMIT:SOFT!
+   body PT-SPAWN-TEXT {: t:str :}
+   saved FD-LIMIT:SOFT!
+   PROCESS:ERRNO FS:EMFILE T=
+   t step STR:STARTS-WITH? TTRUE
+   t FS:EMFILE FS:ERRNO$ STR:ENDS-WITH? TTRUE ;
+
 \ With a descriptor limit of 0 the capture's first pipe cannot open: the child
 \ never starts, and nothing the capture opened stays open.
 : TEST-CAPTURE-SETUP-REJECTED ( -- )
-   FD-LIMIT:SOFT {: saved:n :}
-   0 FD-LIMIT:SOFT!
-   [: PT-NO-FD-CAPTURE ;] catch {: code:n :}
-   saved FD-LIMIT:SOFT!
-   code E-PROC-SPAWN T=
+   s" capture: a pipe that cannot open states its cause" T-LABEL
+   [: PT-NO-FD-CAPTURE ;] s" cannot open a pipe to a child: " PT-STARVED
    PROCESS:PID @ PROCESS:NO-PID T=
+   PROCESS:OUT-R @ PROCESS:NO-FD T=  PROCESS:OUT-W @ PROCESS:NO-FD T= ;
+
+: TEST-CAPTURE-FORK-FAILED ( -- )
+   s" capture: a failed fork states it" T-LABEL
+   [: PT-FORKLESS-CAPTURE ;] PT-SPAWN-TEXT
+   s" cannot start a child: the fork failed" T$=
    PROCESS:OUT-R @ PROCESS:NO-FD T=  PROCESS:OUT-W @ PROCESS:NO-FD T= ;
 
 \ test/process-term-child.f removes the marker only in its SIGTERM answer.
@@ -1014,6 +1040,16 @@ create PT-SPAWN-ERR PT-SPAWN-ERR-CAP allot
    PROCESS-STDIO:NULL PT-OUT 32 PT-PIPE PT-ERR 32 PT-PIPE PROCESS:RUN
    PT-EXITED drop 2drop ;
 
+\ stdin's null device is the first descriptor the run opens.
+: PT-RUN-NULL ( -- )
+   s" /usr/bin/true" PROCESS:NEW
+   PROCESS-STDIO:NULL PROCESS-STDIO:INHERIT PROCESS-STDIO:INHERIT PROCESS:RUN
+   PT-EXITED drop 2drop ;
+
+: TEST-RUN-NULL-STARVED ( -- )
+   s" run: a null device that cannot open states its cause" T-LABEL
+   [: PT-RUN-NULL ;] s" cannot open the null device for a child: " PT-STARVED ;
+
 \ The capture's throw carries the text the spawn stated: the path and the
 \ host's reason.
 : TEST-RUN-MISSING ( -- )
@@ -1074,6 +1110,7 @@ create PT-SPAWN-ERR PT-SPAWN-ERR-CAP allot
    TEST-RUN-CAPTURE-FD-CLEANUP
    TEST-CAPTURE-SPAWN-THROWS
    TEST-CAPTURE-SETUP-REJECTED
+   TEST-CAPTURE-FORK-FAILED
    TEST-RUN-IO-CAT
    TEST-RUN-IO-FALSE
    TEST-RUN-CAPTURE-RESULT-OK
@@ -1090,6 +1127,7 @@ create PT-SPAWN-ERR PT-SPAWN-ERR-CAP allot
    TEST-RUN-NULL-SLOT
    TEST-RUN-CLOSED-FD
    TEST-RUN-CLOSED-STDIN
+   TEST-RUN-NULL-STARVED
    TEST-RUN-MISSING
    TEST-RUN-EXIT-CODE
    [: TEST-PROC-READ-NEG-LEN ;] E-PROC-OUTPUT TTHROWSQ

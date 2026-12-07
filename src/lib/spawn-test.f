@@ -9,6 +9,7 @@
 
 require src/lib/error.f
 require src/lib/fd.f
+require src/lib/os-file.f
 require src/lib/ffi-abi.f
 require src/lib/fmt.f
 require src/lib/string.f
@@ -598,10 +599,10 @@ HB-TARGET-WINDOWS? [if]
 HB-TARGET-WINDOWS? 0= [if]
 \ 14
 : TEST-CHECK-FD ( -- )
-   s" CHECK-FD rejects a closed fd with EBADF; an open one leaves ERRNO" T-LABEL
+   s" CHECK-FD rejects a closed fd and states it; an open one leaves ERRNO" T-LABEL
    3 CLOSED-FD DEAD-FD !
-   [: DEAD-FD @ >FD PROCESS:CHECK-FD ;] E-PROC-SPAWN TTHROWSQ
-   PROCESS:ERRNO EBADF T=
+   [: DEAD-FD @ >FD PROCESS:CHECK-FD ;] CAUGHT$
+   s" cannot give the child a closed descriptor: " EBADF STATES?
    FD:STDOUT PROCESS:CHECK-FD
    PROCESS:ERRNO EBADF T= ;
 
@@ -744,12 +745,20 @@ HB-TARGET-WINDOWS? [if]
    128 PROCESS:SIGKILL + T= ;
 
 : TEST-FD-PAST-2 ( -- )
-   s" FD rejects a Windows child fd past 2 with EINVAL" T-LABEL
+   s" FD rejects a Windows child fd past 2 and states it" T-LABEL
    [: s" cmd.exe" PROCESS:NEW 5 >FD FD:STDOUT PROCESS:FD PROCESS:DISCARD ;]
-   E-PROC-SPAWN TTHROWSQ
-   PROCESS:ERRNO EINVAL T= ;
+   CAUGHT$ {: t:str :}
+   t s" cannot place a descriptor in the child: " EINVAL STATES?
+   t s" fd must be 0, 1 or 2, not 5" STR:CONTAINS? TTRUE ;
 
-: TARGET-TESTS ( -- ) TEST-DETACHED-KILL TEST-FD-PAST-2 ;
+: TEST-PASS-CLOSED ( -- )
+   s" PASS-FD of a closed descriptor states the host's reason" T-LABEL
+   FD:PIPE-PAIR {: r:fd w:fd :}
+   w FD>N OS-FILE:CLOSE  r FD>N OS-FILE:CLOSE
+   [: s" cmd.exe" PROCESS:NEW r PROCESS:PASS-FD drop PROCESS:DISCARD ;]
+   CAUGHT$ s" cannot pass a descriptor to the child: " EBADF STATES? ;
+
+: TARGET-TESTS ( -- ) TEST-DETACHED-KILL TEST-FD-PAST-2 TEST-PASS-CLOSED ;
 [then]
 
 HB-TARGET-WINDOWS? 0= [if]
