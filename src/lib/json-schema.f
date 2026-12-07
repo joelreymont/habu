@@ -1293,18 +1293,18 @@ $40 constant INTEGER-BIT
 
 \ ---- arrays ----------------------------------------------------------------
 
-\ One array under uniqueItems. A row is an element's rank, its offset in text
-\ and length, and its decoded string's offset in decoded and length.
+\ One array under uniqueItems. An element's entry is its rank, its offset in
+\ text and length, and its decoded string's offset in decoded and length.
 STRUCTURE table DERIVE addr
    FIELD text ^u8
-   FIELD rows ^n
+   FIELD elements ^n
    FIELD decoded ^u8
    FIELD used n
 ;STRUCTURE
 
 ARENA TABLES table
 
-5 constant ROW-CELLS
+5 constant ELEMENT-CELLS
 3 constant NUMBER-RANK
 4 constant STRING-RANK
 
@@ -1314,23 +1314,23 @@ ARENA TABLES table
    pl PLACE-WALK @ WALK-SCRATCH @ {: s:^ :}
    s TABLES-NEW {: tb:^ :}
    v STR:DATA tb TABLE-TEXT !
-   s k ROW-CELLS * cells 1 max ARENA:ALLOC drop CELL-VIEW
-   tb TABLE-ROWS !
+   s k ELEMENT-CELLS * cells 1 max ARENA:ALLOC drop CELL-VIEW
+   tb TABLE-ELEMENTS !
    s v STR:LEN 1 max ARENA:ALLOC drop tb TABLE-DECODED !
    tb ;
 
-: ROW ( n ^table -- ^n ) {: idx:n tb:^ :}
-   tb TABLE-ROWS @  idx ROW-CELLS * cells + ;
+: ELEMENT ( n ^table -- ^n ) {: idx:n tb:^ :}
+   tb TABLE-ELEMENTS @  idx ELEMENT-CELLS * cells + ;
 
-: RANK ( n ^table -- n ) ROW @ ;
+: RANK ( n ^table -- n ) ELEMENT @ ;
 
 \ The element's text as written.
 : ELEMENT$ ( n ^table -- str ) {: idx:n tb:^ :}
-   idx tb ROW {: r:^ :}
+   idx tb ELEMENT {: r:^ :}
    tb TABLE-TEXT @ r 1 cells + @ +  r 2 cells + @ >str ;
 
 : DECODED$ ( n ^table -- str ) {: idx:n tb:^ :}
-   idx tb ROW {: r:^ :}
+   idx tb ELEMENT {: r:^ :}
    tb TABLE-DECODED @ r 3 cells + @ +  r 4 cells + @ >str ;
 
 \ The rank uniqueItems sorts a scalar's kind by.
@@ -1340,22 +1340,22 @@ ARENA TABLES table
    v JSON:STRING? if STRING-RANK exit then
    NUMBER-RANK ;
 
-\ The string's decoded text after the decoded texts row r's table holds.
-: DECODE-ROW ( JSON:value ^n ^table -- ) {: e r:^ tb:^ :}
+\ The string's decoded text after the decoded texts element r's table holds.
+: DECODE-ELEMENT ( JSON:value ^n ^table -- ) {: e r:^ tb:^ :}
    tb TABLE-USED @ {: at:n :}
    tb TABLE-DECODED @ at + {: dst:^ :}
    dst e [: PUT ;] JSON:WITH-STRING dst - {: du:n :}
    at r 3 cells + !  du r 4 cells + !
    at du + tb TABLE-USED ! ;
 
-\ The element e as row idx.
+\ The element e as entry idx.
 : RECORD ( ^table n JSON:value -- ^table n ) {: tb:^ idx:n e :}
-   idx tb ROW {: r:^ :}
+   idx tb ELEMENT {: r:^ :}
    e KIND-RANK r !
    e JSON:TEXT$ {: t:str :}
    t STR:DATA tb TABLE-TEXT @ - r 1 cells + !
    t STR:LEN r 2 cells + !
-   e JSON:STRING? if e r tb DECODE-ROW then
+   e JSON:STRING? if e r tb DECODE-ELEMENT then
    tb idx 1+ ;
 
 : INT-ORDER ( n n -- n )

@@ -69,21 +69,21 @@ create BAD-UTF8 47 c, 255 c,
 500 constant PROPERTY-CASES
 8 constant MEMBERS-MOST
 6 constant KEY-MOST
-5 constant ROW-CELLS   \ key at, key length, element count, array at, array length
+5 constant ENTRY-CELLS \ key at, key length, element count, array at, array length
 
 TYPED-VARIABLE PROPERTY-RUN PROP:config
 TYPED-VARIABLE DOC ^VEC:vector<u8>
 TYPED-VARIABLE PTR ^VEC:vector<u8>
 TYPED-VARIABLE KEYS ^VEC:vector<u8>     \ the members' keys back to back
 TYPED-VARIABLE TARGET ^VEC:vector<u8>   \ the key the pointer names
-TYPED-VARIABLE ROWS ^VEC:vector<n>      \ ROW-CELLS per member
+TYPED-VARIABLE ENTRIES ^VEC:vector<n>   \ ENTRY-CELLS per member
 TYPED-VARIABLE WANT ^VEC:vector<u8>     \ the bytes the pointer names
 
 : PUT ( n ^VEC:vector<u8> -- ) VEC:PUSH c! ;
 
-: ROW@ ( n n -- n ) swap ROW-CELLS * + ROWS @ swap VEC:AT @ ;
+: ENTRY@ ( n n -- n ) swap ENTRY-CELLS * + ENTRIES @ swap VEC:AT @ ;
 
-: ROW+ ( n -- ) ROWS @ VEC:PUSH ! ;
+: ENTRY+ ( n -- ) ENTRIES @ VEC:PUSH ! ;
 
 : KEY-BYTE ( -- n )
    5 PROP:RND% {: i:n :}
@@ -98,7 +98,7 @@ TYPED-VARIABLE WANT ^VEC:vector<u8>     \ the bytes the pointer names
    0 begin dup KEY-MOST <  3 PROP:MORE?  and while KEY-BYTE out PUT 1+ repeat drop ;
 
 : MEMBER-KEY$ ( n -- str ) {: m:n :}
-   KEYS @ VEC:BYTES STR:DATA m 0 ROW@ +  m 1 ROW@ >str ;
+   KEYS @ VEC:BYTES STR:DATA m 0 ENTRY@ +  m 1 ENTRY@ >str ;
 
 \ Member m's key in the document, a slash raw or as \/.
 : DOC-KEY+ ( n -- ) {: m:n :}
@@ -121,19 +121,19 @@ TYPED-VARIABLE WANT ^VEC:vector<u8>     \ the bytes the pointer names
 
 : MEMBER+ ( n -- ) {: m:n :}
    m 0 > if 44 DOC @ PUT then
-   KEYS @ VEC:COUNT ROW+
+   KEYS @ VEC:COUNT ENTRY+
    KEYS @ KEY+
-   KEYS @ VEC:COUNT  m 0 ROW@ - ROW+
+   KEYS @ VEC:COUNT  m 0 ENTRY@ - ENTRY+
    3 PROP:RND% 0= if 121 else 12 then PROP:RND% {: count:n :}
-   count ROW+
+   count ENTRY+
    m DOC-KEY+  58 DOC @ PUT
    DOC @ VEC:COUNT {: at:n :}
-   at ROW+
+   at ENTRY+
    m count ELEMENTS+
-   DOC @ VEC:COUNT at - ROW+ ;
+   DOC @ VEC:COUNT at - ENTRY+ ;
 
 : DRAW-DOC ( -- n )
-   DOC @ 0 VEC:RESIZE  KEYS @ 0 VEC:RESIZE  ROWS @ 0 VEC:RESIZE
+   DOC @ 0 VEC:RESIZE  KEYS @ 0 VEC:RESIZE  ENTRIES @ 0 VEC:RESIZE
    123 DOC @ PUT
    0 begin dup MEMBERS-MOST <  4 PROP:MORE?  and while dup MEMBER+ 1+ repeat
    125 DOC @ PUT ;
@@ -165,12 +165,12 @@ TYPED-VARIABLE WANT ^VEC:vector<u8>     \ the bytes the pointer names
    then
    TOKEN+
    members FIRST-MEMBER {: m:n :}
-   m 0< if 120 else m 2 ROW@ then {: count:n :}
+   m 0< if 120 else m 2 ENTRY@ then {: count:n :}
    4 PROP:RND% {: how:n :}
    count 3 + PROP:RND% {: k:n :}
    how 3 = if
       m 0< if false exit then
-      DOC @ VEC:BYTES STR:DATA m 3 ROW@ +  m 4 ROW@ >str WANT @ VEC:APPEND
+      DOC @ VEC:BYTES STR:DATA m 3 ENTRY@ +  m 4 ENTRY@ >str WANT @ VEC:APPEND
       true exit
    then
    47 PTR @ PUT
@@ -196,14 +196,14 @@ TYPED-VARIABLE WANT ^VEC:vector<u8>     \ the bytes the pointer names
 
 : TEST-PROPERTY ( -- )
    BYTES DOC !  BYTES PTR !  BYTES KEYS !  BYTES TARGET !  BYTES WANT !
-   HEAP:ALLOCATOR 0 [type] n VEC:NEW ROWS !
+   HEAP:ALLOCATOR 0 [type] n VEC:NEW ENTRIES !
    PROPERTY-CASES PROPERTY-RUN PROP-CONFIG:COUNT !
    PROP:DEFAULT-SEED PROPERTY-RUN PROP-CONFIG:SEED !
    s" POINTER-SPAN names an array's element or a member's value" T-LABEL
    PROPERTY-RUN [: POINTER-OK? ;] PROP:CHECK TTRUE
    T-LABEL-CLEAR
    DOC @ VEC:DELETE  PTR @ VEC:DELETE  KEYS @ VEC:DELETE  TARGET @ VEC:DELETE
-   WANT @ VEC:DELETE  ROWS @ VEC:DELETE ;
+   WANT @ VEC:DELETE  ENTRIES @ VEC:DELETE ;
 
 \ The text is read whole, so a malformed one throws though the place is found.
 : TEST-THROWS ( -- )

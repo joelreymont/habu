@@ -1148,8 +1148,8 @@ TYPED-VARIABLE JRT-NUM-D ^VEC:vector<u8>
    s" [1,2]" s" [2,1]" JSON:VALUE= TFALSE
    s" [1,2]" s" [1,2,3]" JSON:VALUE= TFALSE
    s" [1,2,3]" s" [1,2]" JSON:VALUE= TFALSE
-   \ Thirty elements outgrow the first room b's rows get, so they grow while
-   \ b is indexed.
+   \ Thirty elements outgrow the first room b's entries get, so they grow
+   \ while b is indexed.
    s" [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]" dup
    JSON:VALUE= TTRUE
    s" [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]"
