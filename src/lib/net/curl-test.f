@@ -4,8 +4,8 @@
 \ at a time while the main task drives CURL. It speaks HTTP/1, and cleartext
 \ HTTP/2 to a client that opens with the HTTP/2 preface. A second listener is
 \ never accepted on: the peer that never answers. Off Windows, HTTPS cases speak
-\ to TEST-TLS-PEER's `openssl s_server` on loopback. HABU_NET_TESTS=1 adds one
-\ real HTTPS request. A case that reads http_proxy, no_proxy or NO_PROXY runs in
+\ to TEST-TLS-PEER's `openssl s_server` on loopback. HABU_NET_TESTS=1 adds
+\ real HTTPS requests. A case that reads http_proxy, no_proxy or NO_PROXY runs in
 \ a child engine of this file, `-- MODE PORT`, started with the environment it
 \ needs, against this process's server on PORT.
 \ Run: bin/hb --load src/lib/net/curl-test.f
@@ -118,12 +118,12 @@ $800 constant PROTO-TFTP                  \ CURLPROTO_TFTP
    subject OPT-PROTOCOLS PROTO-TFTP SET-NUM-RAW CODE>STATUS ;
 
 
-OPT-OBJECT 65 + constant OPT-CA-FILE      \ CURLOPT_CAINFO
+OPT-OBJECT 97 + constant OPT-CA-DIR       \ CURLOPT_CAPATH
 
-\ Trusts the CAs of the file alone, as TEST-TLS-PEER's server needs.
-: CURL-TEST:TRUST ( CURL:handle str -- CURL:status )
-   {: subject:CURL:handle path:str :}
-   subject OPT-CA-FILE path SET-TEXT-RAW CODE>STATUS ;
+\ No directory of CAs, as on a host whose libcurl reads a bundle alone.
+: CURL-TEST:NO-CA-DIR ( CURL:handle -- CURL:status )
+   {: subject:CURL:handle :}
+   subject OPT-CA-DIR 0 SET-NUM-RAW CODE>STATUS ;
 
 ;package
 
@@ -2531,16 +2531,77 @@ HB-TARGET-WINDOWS? [if]
    PUBLIC-REDIRECT ;
 
 
+: NET-TESTS? ( -- bool )
+   s" HABU_NET_TESTS" GETENV s" 1" STR:= ;
+
+
 HB-TARGET-WINDOWS? 0= [if]
-\ TEST-TLS-PEER's server on loopback, trusted, under the CA it signs with.
+\ TEST-TLS-PEER's server on loopback, by the host's name or address.
+: PEER-URL! ( CURL:handle str -- ) {: subject:CURL:handle host:str :}
+   SB-RESET
+   s" https://" SB-APPEND  host SB-APPEND
+   s" :" SB-APPEND  TEST-TLS-PEER:PORT FMT:SB-U  s" /" SB-APPEND
+   subject SB$ CURL:URL! EXPECT-OK ;
+
+
+\ The handle under the CA in the scratch directory's file.
+: PEER-CA! ( CURL:handle str -- ) {: subject:CURL:handle name:str :}
+   HEAP:ALLOCATOR VEC:NEW-BYTES {: v:^ :}
+   name TEST-TLS-PEER:IN-DIR v FS:READ-FILE+ TTRUE
+   subject v VEC:BYTES CURL:CA! EXPECT-OK
+   v VEC:DELETE ;
+
+
+\ The peer trusted, under the CA it signs with.
 : PEER-READY ( -- CURL:handle )
    OPEN-HANDLE {: subject:CURL:handle :}
-   SB-RESET
-   s" https://localhost:" SB-APPEND  TEST-TLS-PEER:PORT FMT:SB-U
-   s" /" SB-APPEND
-   subject SB$ CURL:URL! EXPECT-OK
-   subject s" ca.pem" TEST-TLS-PEER:IN-DIR CURL-TEST:TRUST EXPECT-OK
+   subject s" localhost" PEER-URL!
+   subject s" ca.pem" PEER-CA!
    subject ;
+
+
+60 constant CURLE-UNVERIFIED            \ CURLE_PEER_FAILED_VERIFICATION
+
+: PEER-REFUSED ( CURL:handle -- )
+   BODY-CAP >LEN FETCH
+   LAST-KIND @ KIND-FAILED T=
+   LAST-CODE @ CURLE-UNVERIFIED T= ;
+
+
+: PEER-ANSWERS ( CURL:handle -- )
+   BODY-CAP >LEN FETCH
+   LAST-KIND @ KIND-RESPONSE T=
+   LAST-STATUS @ 200 T= ;
+
+
+\ One handle throughout, so each answer is the last CA!'s alone.
+: PEER-CA ( -- )
+   OPEN-HANDLE {: subject:CURL:handle :}
+   subject s" localhost" PEER-URL!
+   s" a server whose issuer the system's store lacks is refused" T-LABEL
+   subject PEER-REFUSED
+   s" CA! makes its issuer trusted" T-LABEL
+   subject s" ca.pem" PEER-CA!  subject PEER-ANSWERS
+   s" a server under CA! is refused by a name not its certificate's" T-LABEL
+   subject s" 127.0.0.1" PEER-URL!  subject PEER-REFUSED
+   subject s" localhost" PEER-URL!
+   s" another CA! replaces the one before" T-LABEL
+   subject s" other.pem" PEER-CA!  subject PEER-REFUSED
+   subject s" ca.pem" PEER-CA!  subject PEER-ANSWERS
+   s" an empty CA! takes the issuer away" T-LABEL
+   subject s" " CURL:CA! EXPECT-OK  subject PEER-REFUSED
+   subject CURL:CLEANUP ;
+
+
+\ Without its directory of CAs libcurl has only the bundle CA! keeps.
+: CA-KEEPS-STORE ( -- )
+   PEER-READY {: subject:CURL:handle :}
+   subject s" https://example.com/" CURL:URL! EXPECT-OK
+   s" a public endpoint is trusted beside CA!'s certificates" T-LABEL
+   subject PEER-ANSWERS
+   subject CURL-TEST:NO-CA-DIR EXPECT-OK
+   subject PEER-ANSWERS
+   subject CURL:CLEANUP ;
 
 
 : PEER-PUBLIC ( -- )
@@ -2565,7 +2626,8 @@ HB-TARGET-WINDOWS? 0= [if]
 : TEST-PEER ( -- )
    s" habu-curl-tls" TEST-TLS-PEER:SCRATCH
    [: TEST-TLS-PEER:CERTS  false TEST-TLS-PEER:WWW-SERVE
-      PEER-PUBLIC PEER-DIRECT ;]
+      PEER-PUBLIC PEER-DIRECT PEER-CA
+      NET-TESTS? if CA-KEEPS-STORE then ;]
    [: TEST-TLS-PEER:CLEAN ;] finally ;
 [then]
 HB-TARGET-WINDOWS? [if]
@@ -4368,10 +4430,6 @@ TIGHT-FILL
    SERVER-ERRNO @ 0 T=
    SERVER-HITS atomic@
    153 MANY-N MANY-ROUNDS * + CEILING-HITS @ + T= ;
-
-
-: NET-TESTS? ( -- bool )
-   s" HABU_NET_TESTS" GETENV s" 1" STR:= ;
 
 
 : TEST-HTTPS ( -- )

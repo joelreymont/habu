@@ -160,6 +160,7 @@ private
 10000 constant OPT-OBJECT                 \ CURLOPTTYPE_OBJECTPOINT
 20000 constant OPT-FUNCTION               \ CURLOPTTYPE_FUNCTIONPOINT
 30000 constant OPT-OFF                    \ CURLOPTTYPE_OFF_T
+40000 constant OPT-BLOB                   \ CURLOPTTYPE_BLOB
 $100000 constant INFO-STRING              \ CURLINFO_STRING
 $200000 constant INFO-LONG                \ CURLINFO_LONG
 $600000 constant INFO-OFF                 \ CURLINFO_OFF_T
@@ -208,9 +209,11 @@ OPT-FUNCTION 163 + constant OPT-OPEN-SOCKET    \ CURLOPT_OPENSOCKETFUNCTION
 OPT-OBJECT 164 + constant OPT-OPEN-SOCKET-DATA \ CURLOPT_OPENSOCKETDATA
 OPT-FUNCTION 312 + constant OPT-PREREQ    \ CURLOPT_PREREQFUNCTION, libcurl 7.80.0
 OPT-OBJECT 313 + constant OPT-PREREQ-DATA \ CURLOPT_PREREQDATA
+OPT-BLOB 309 + constant OPT-CA-BLOB       \ CURLOPT_CAINFO_BLOB, libcurl 7.77.0
 OPT-OFF 146 + constant OPT-MAX-RECV       \ CURLOPT_MAX_RECV_SPEED_LARGE
 INFO-LONG 2 + constant INFO-STATUS        \ CURLINFO_RESPONSE_CODE
 INFO-STRING 21 + constant INFO-PRIVATE    \ CURLINFO_PRIVATE
+INFO-STRING 61 + constant INFO-CA-FILE    \ CURLINFO_CAINFO, libcurl 7.84.0
 INFO-OFF 57 + constant INFO-RETRY         \ CURLINFO_RETRY_AFTER
 INFO-OFF 64 + constant INFO-CONNECTION    \ CURLINFO_CONN_ID, libcurl 8.2.0
 INFO-LONG 26 + constant INFO-CONNECTS     \ CURLINFO_NUM_CONNECTS
@@ -241,13 +244,14 @@ PROTO-HTTP PROTO-HTTPS or constant PROTO-WEB
 $08 constant CELL-BYTES
 
 \ Per-task cells that foreign calls read or fill.
-$30 TASK:+USERS IO-STORAGE u8
+$48 TASK:+USERS IO-STORAGE u8
 : INFO-CELL ( -- ^u8 ) 0 IO-STORAGE ;
 : BUF-CELL ( -- ^u8 ) $08 IO-STORAGE ;
 : LEN-CELL ( -- ^u8 ) $10 IO-STORAGE ;
 : BLOCK-END-CELL ( -- ^u8 ) $18 IO-STORAGE ;
 : STATUS-SEEN-CELL ( -- ^u8 ) $20 IO-STORAGE ;
 : OPTION-CELL ( -- ^u8 ) $28 IO-STORAGE ;
+: BLOB-CELL ( -- ^u8 ) $30 IO-STORAGE ;
 
 
 \ CURL* and curl_slist* are opaque and declared `n`, which every host ABI passes
@@ -369,6 +373,38 @@ CAST: >BYTES ( n -- ^u8 )
 
 : SET-TEXT ( handle n str -- status )
    SET-TEXT-RAW CODE>STATUS ;
+
+
+\ struct curl_blob {void *data; size_t len; unsigned int flags;}, its int
+\ padded. Under CURL_BLOB_COPY libcurl copies the bytes before it returns.
+1 constant BLOB-COPY                      \ CURL_BLOB_COPY
+
+: SET-BLOB-RAW ( handle n str -- n )
+   {: subject:handle option:n bytes:str :}
+   bytes STR:DATA FFI:>CELL BLOB-CELL LE:U64!
+   bytes STR:LEN BLOB-CELL $08 + LE:U64!
+   BLOB-COPY BLOB-CELL $10 + LE:U64!
+   subject HANDLE-CELL option BLOB-CELL SETOPT-SPAN ;
+
+
+\ The path of the CA bundle libcurl reads by default, empty when it has none.
+: BUNDLE$ ( handle -- str ) {: subject:handle :}
+   INFO-CELL CELL-CLEAR
+   subject HANDLE-CELL INFO-CA-FILE INFO-CELL GETINFO-CELL
+   CURLE-OK <> if s" " exit then
+   INFO-CELL LE:U64@ dup 0= if drop s" " exit then
+   >BYTES dup ZLEN >str ;
+
+
+\ libcurl reads a CA blob in its default bundle's place, so the bundle goes into
+\ the blob first; a bundle path that names nothing adds nothing.
+: CA-JOIN ( handle str ^VEC:vector<u8> -- n )
+   {: subject:handle pem:str v:^ :}
+   subject BUNDLE$ {: path:str :}
+   path STR:LEN 0 > if path v FS:READ-FILE+ drop then
+   S\" \n" v VEC:APPEND
+   pem v VEC:APPEND
+   subject OPT-CA-BLOB v VEC:BYTES SET-BLOB-RAW ;
 
 
 \ Runs the next setter only while every earlier one answered CURLE_OK.
@@ -778,6 +814,14 @@ public
    text STR:LEN 1 AT-LEAST
    text ONE-LINE
    subject OPT-AGENT text SET-TEXT ;
+
+
+\ PEM certificates the handle's later requests and their redirects trust beside
+\ libcurl's default bundle; set again they replace, an empty text removes them.
+: CA! ( handle str -- status ) {: subject:handle pem:str :}
+   pem STR:LEN 0= if subject OPT-CA-BLOB 0 SET-NUM-RAW CODE>STATUS exit then
+   HEAP:ALLOCATOR VEC:NEW-BYTES {: v:^ :}
+   [: subject pem v CA-JOIN ;] [: v VEC:DELETE ;] finally CODE>STATUS ;
 
 
 \ libcurl picks GET by default and POST once BODY! has been used. METHOD!
