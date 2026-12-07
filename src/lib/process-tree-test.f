@@ -17,11 +17,13 @@ require src/lib/process.f
 require src/lib/process-argv.f
 require src/lib/process-pty-io.f
 require src/lib/process-env.f
+require src/lib/process-fork.f
 require src/lib/engine-candidate.f
 require src/lib/fs.f
 require src/lib/fs-mutate.f
 require src/lib/process-tree.f
 require src/lib/fmt.f
+require src/lib/ffi-abi.f
 require src/lib/fd.f
 require src/lib/task.f
 require src/lib/adt/result.f
@@ -244,11 +246,11 @@ PROCESS:NO-FD ROOT-WR !
 \ RESUME: a pinger outside the tree sends a member SIGCONT without pause from
 \ before the walk to half a second on: the walk finds it resumed after it joins.
 \ It must still settle; a walk that is cut off says so on fd 2, which the case
-\ captures in RESUME-LOG.
+\ captures in WALK-LOG.
 
 create PING-BYTE 1 allot
-create RESUME-LOG PATH-CAP allot
-variable RESUME-LOG-U
+create WALK-LOG PATH-CAP allot
+variable WALK-LOG-U
 variable RESUMED                     \ the tree, one /bin/sleep, until reaped
 variable PINGER
 variable PING-RD
@@ -294,12 +296,12 @@ PROCESS:NO-FD PING-WR !
 : RESUMED-KILL ( -- )
    RESUMED @ >PID PROC-TREE:KILL-TREE ;
 
-: RESUME-LOG$ ( -- str ) RESUME-LOG RESUME-LOG-U @ >str ;
+: WALK-LOG$ ( -- str ) WALK-LOG WALK-LOG-U @ >str ;
 
-: RESUME-LOG-MAKE ( -- )
-   s" proc-tree-resume" FS:MKTEMP-DIR {: dir:str :}
+: WALK-LOG-MAKE ( -- )
+   s" proc-tree-walk" FS:MKTEMP-DIR {: dir:str :}
    dir FS:CLEANUP-TREE+
-   dir s" stderr.txt" RESUME-LOG FS:JOIN-PATH RESUME-LOG-U ! ;
+   dir s" stderr.txt" WALK-LOG FS:JOIN-PATH WALK-LOG-U ! ;
 
 \ The cut-off lines in a capture of fd 2, shown when there are any.
 : CUT-OFFS ( str -- n )
@@ -311,14 +313,14 @@ PROCESS:NO-FD PING-WR !
 : RESUME-WALK-IN ( ^ARENA:arena -- )
    {: a:^ :}
    s" resume: KILL-TREE ends a tree a SIGCONT keeps resuming" T-LABEL
-   [: [: RESUMED-KILL ;] 0 TTHROWSQ ;] RESUME-LOG$ a STDERR:CAPTURING
+   [: [: RESUMED-KILL ;] 0 TTHROWSQ ;] WALK-LOG$ a STDERR:CAPTURING
    {: code:n text:str :}
    code 0 T=
    s" resume: the walk stops the resumed member again and settles" T-LABEL
    text CUT-OFFS 0 T= ;
 
 : RESUME-WALK ( -- )
-   RESUME-LOG-MAKE
+   WALK-LOG-MAKE
    [: RESUME-WALK-IN ;] ARENA:WITH ;
 
 : RESUME-BODY ( -- )
@@ -350,6 +352,136 @@ PROCESS:NO-FD PING-WR !
 
 : RESUME ( -- )
    [: RESUME-BODY ;] [: RESUME-END ;] finally ;
+
+\ HALF-SPAWN, Linux only: the spawner waits, in state D, for the exec of its
+\ CLONE_VFORK child, which stops before any exec. The walk must still settle.
+
+19 constant SIGSTOP-LINUX
+$4000 constant CLONE-VFORK
+17 constant SIGCHLD-LINUX
+512 constant HALF-STAT-CAP
+
+TASK:MIN-STACK TASK:TASK IDLER
+create HALF-STAT HALF-STAT-CAP allot
+variable SPAWNER
+variable HALF-CHILD                  \ the child's pid, as it wrote it
+variable HALF-RD
+variable HALF-WR
+PROCESS:NO-PID SPAWNER !
+PROCESS:NO-PID HALF-CHILD !
+PROCESS:NO-FD HALF-RD !
+PROCESS:NO-FD HALF-WR !
+
+PROCESS-SYMBOLS
+FUNCTION: RAW-CLONE syscall ( n n n n n n -- n ) 1 VARIADIC ;FUNCTION
+
+: CLONE-NR ( -- n )
+   HB-TARGET-ARM64? if 220 else 56 then ;
+
+: HALF-CHILD-RUN ( -- )
+   getpid HALF-CHILD !
+   HALF-WR @ HALF-CHILD BYTE-VIEW CELL >str write drop
+   begin getpid SIGSTOP-LINUX kill drop again ;
+
+: IDLE ( -- )
+   begin TASK:WAIT again ;
+
+\ The idle thread takes no stop sent to the process: the main thread, which
+\ cannot stop before the exec, is given it.
+: SPAWNER-RUN ( -- )
+   ['] IDLE IDLER TASK:ACTIVATE
+   CLONE-NR CLONE-VFORK SIGCHLD-LINUX or 0 0 0 0 RAW-CLONE
+   0= if HALF-CHILD-RUN then
+   s" " 1 die ;
+
+: SPAWNER-START ( -- )
+   FD:PIPE-PAIR {: r:fd w:fd :}
+   r FD>N HALF-RD !
+   w FD>N HALF-WR !
+   PROC-FORK:CHECKED PID>N {: pid:n :}
+   pid 0= if SPAWNER-RUN then
+   pid SPAWNER !
+   HALF-WR PROCESS:CLOSE-CELL ;
+
+\ TRUE once the child's pid arrives; end of file is a clone that failed.
+: HALF-CHILD-MADE? ( -- bool )
+   HALF-RD @ HALF-CHILD BYTE-VIEW CELL SPAN:MAKE read CELL = ;
+
+: HALF-STATZ ( n -- ^u8 ) {: pid:n :}
+   SB-RESET
+   s" /proc/" SB-APPEND  pid FMT:SB-INT  s" /stat" SB-APPEND
+   SB$ FS:>PATHZ ;
+
+\ Empty for a process already reaped.
+: HALF-STAT$ ( n -- str )
+   HALF-STATZ open-rd {: fd:n :}
+   fd 0 < if s" " exit then
+   fd HALF-STAT HALF-STAT-CAP SPAN:MAKE read {: got:n :}
+   fd close
+   HALF-STAT got 0 max >str ;
+
+\ The string is a state as a stat line holds it, `) D `.
+: IN-STATE? ( n str -- bool ) {: pid:n state:str :}
+   pid HALF-STAT$ state STR:COUNT-SUB 0<> ;
+
+\ With its child made, the one wait in state D left to the spawner is for the
+\ child's exec. FALSE for a spawner that ended.
+: SPAWNER-WAITS? ( -- bool )
+   begin
+      SPAWNER @ s" ) D " IN-STATE? if true exit then
+      SPAWNER @ s" ) Z " IN-STATE? if false exit then
+      10 >MS TASK:SLEEP
+   again ;
+
+: SPAWNER-KILL ( -- )
+   SPAWNER @ >PID PROC-TREE:KILL-TREE ;
+
+: HALF-WALK-IN ( ^ARENA:arena -- )
+   {: a:^ :}
+   s" half-spawn: KILL-TREE ends a tree whose child never execs" T-LABEL
+   [: [: SPAWNER-KILL ;] 0 TTHROWSQ ;] WALK-LOG$ a STDERR:CAPTURING
+   {: code:n text:str :}
+   code 0 T=
+   s" half-spawn: a thread waiting for its child's exec is settled" T-LABEL
+   text CUT-OFFS 0 T= ;
+
+\ The spawner and its child hold the pipe's write ends: its end of file says
+\ both are dead. A child the walk missed, still stopped, would hold it open.
+: HALF-BODY ( -- )
+   SPAWNER-START
+   s" half-spawn: the spawner's clone made its child" T-LABEL
+   HALF-CHILD-MADE? dup TTRUE
+   0= if exit then
+   s" half-spawn: the spawner waits for its child's exec" T-LABEL
+   SPAWNER-WAITS? dup TTRUE
+   0= if exit then
+   WALK-LOG-MAKE
+   [: HALF-WALK-IN ;] ARENA:WITH
+   s" half-spawn: the walk left no stopped child" T-LABEL
+   HALF-CHILD @ s" ) T " IN-STATE? dup TFALSE
+   if exit then
+   s" half-spawn: the spawner and its child are dead" T-LABEL
+   HALF-RD @ PING-BYTE 1 SPAN:MAKE read 0 T=
+   PROCESS:NO-PID HALF-CHILD !
+   s" half-spawn: the spawner died of SIGKILL" T-LABEL
+   SPAWNER @ >PID PROCESS:WAIT PROCESS:SIGKILL KILLED-BY? TTRUE
+   PROCESS:NO-PID SPAWNER ! ;
+
+: HALF-END ( -- )
+   HALF-WR PROCESS:CLOSE-CELL
+   HALF-RD PROCESS:CLOSE-CELL
+   HALF-CHILD @ PROCESS:NO-PID <> if
+      HALF-CHILD @ PROCESS:SIGKILL kill drop
+      PROCESS:NO-PID HALF-CHILD !
+   then
+   SPAWNER @ PROCESS:NO-PID <> if
+      SPAWNER @ PROCESS:SIGKILL kill drop
+      SPAWNER @ >PID PROCESS:WAIT drop
+      PROCESS:NO-PID SPAWNER !
+   then ;
+
+: HALF-SPAWN ( -- )
+   [: HALF-BODY ;] [: HALF-END ;] finally ;
 
 \ ENDED: a reaped process's /proc files are gone, which CATCHES? and CPU-NS
 \ read as a process that ended, never as a rejection that throws.
@@ -500,6 +632,7 @@ variable IDLE-COPY-U
    NESTED
    RUNS
    HB-TARGET-MACOS? 0= if
+      HALF-SPAWN
       s" process-tree-test: the rejection cases need macOS sandbox-exec" type cr
       exit
    then

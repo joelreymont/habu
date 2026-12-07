@@ -27,7 +27,9 @@ split-str
 \ ends a stopped process without running it again.
 \ A STOPPED PROCESS STILL FINISHES THE SYSTEM CALL IT WAS IN, and a spawn is
 \ one. So a member is settled only when it is stopped and no thread of it runs
-\ in the kernel, and the walk ends on QUIET-PASSES such passes in a row. A
+\ in the kernel; on Linux a thread waiting there for its child's exec, with the
+\ stop pending, has made that child and makes no other. The walk ends on
+\ QUIET-PASSES passes in a row that find every member settled and none new. A
 \ member found running is stopped again, on every host. A pass that is not quiet
 \ cuts the walk off once its thread has run SETTLE-MS of CPU time since the walk
 \ began: the members are killed as they stand, and one line, in one write, says
@@ -259,7 +261,10 @@ FUNCTION: PID-INFO proc_pidinfo ( n n n ^u8 n -- i32 ) ;FUNCTION
 \ shows T, stopped by a signal, or t, by a tracer, only on its way back out of
 \ the kernel, so a clone it was in has returned and the child it made, if any,
 \ is already listed; Z and X are a thread that has exited. A member is settled
-\ when every thread of it shows one of the four.
+\ when every thread of it shows one of the four, or waits for its child's exec
+\ with a stop pending; a SIGCONT drops every stop pending in its process. A
+\ thread made after its task directory was listed stops with its process or is
+\ met awake on the next pass.
 \
 \ A stat file or task directory that is gone (ENOENT or ESRCH) is a process or
 \ thread that ended since it was listed. A rejected one (EACCES under hidepid,
@@ -268,7 +273,7 @@ FUNCTION: PID-INFO proc_pidinfo ( n n n ^u8 n -- i32 ) ;FUNCTION
 \ passed over.
 
 512 constant STAT-CAP
-64 constant STAT-PATH-CAP           \ /proc/<pid>/task/<tid>/stat, each id at most seven digits
+64 constant STAT-PATH-CAP           \ /proc/<pid>/task/<tid>/status, each id at most seven digits
 32 constant TASK-DIR-CAP
 $29 constant CLOSE-PAREN
 10 constant RADIX
@@ -383,39 +388,118 @@ ENUM load DERIVE eq loaded gone rejected ;ENUM
       RADIX /
    repeat drop ;
 
-: THREAD-VISIT ( str -- )
-   {: tid:^ tidu:n :}
+: THREAD-PATHZ ( str str -- ^u8 )
+   {: tid:^ tidu:n file:^ fileu:n :}
    STAT-PATH-U BUF-RESET
    TASK-DIR TASK-DIR-U BUF-LEN@ PATH+
    s" /" PATH+
    tid tidu PATH+
-   s" /stat" PATH+
-   STAT-PATH STAT-PATH-U BUF-LEN@ FS:>PATHZ LOAD-STAT MATCH load
-      loaded OF TAKE-STATE SETTLED-STATE? ENDOF
+   file fileu PATH+
+   STAT-PATH STAT-PATH-U BUF-LEN@ FS:>PATHZ ;
+
+: STAT-IS? ( str -- bool )
+   STAT STAT-U @ STR:= ;
+
+\ A /proc status file holds a signal set as a line, its name and sixteen hex
+\ digits (proc(5)).
+4096 constant STATUS-CAP
+create STATUS STATUS-CAP SCRATCH-ALLOT
+SCRATCH-VARIABLE STATUS-U
+
+: LOAD-STATUS ( ^u8 -- load )
+   STATUS STATUS-CAP STATUS-U LOAD-INTO ;
+
+\ Each host keeps a signal set as one bit per signal, bit n-1 for signal n.
+: SIGNAL-IN? ( n n -- bool ) {: set:n sig:n :}
+   set 1 sig 1- lshift and 0<> ;
+
+: HEX-DIGIT ( n -- n ) {: c:n :}
+   c [char] 0 >= c [char] 9 <= and if c [char] 0 - exit then
+   c [char] a >= c [char] f <= and if c [char] a - 10 + exit then
+   -1 ;
+
+: STATUS-LINE-AT ( str -- n ) {: key:^ keyu:n :}
+   STATUS-U @ 0 ?do
+      i 0= if true else STATUS i 1- + c@ 10 = then
+      if
+         STATUS i + STATUS-U @ i - key keyu STR:STARTS-WITH? if i keyu + unloop exit then
+      then
+   loop
+   E-PROC-OUTPUT throw ;
+
+: BLANK? ( n -- bool ) {: c:n :}
+   c 9 = c STR:SPACE = or ;
+
+: HEX-AT ( n -- n ) {: at:n :}
+   at begin
+      dup STATUS-U @ < if STATUS over + c@ BLANK? else false then
+   while 1+ repeat
+   0 swap begin
+      dup STATUS-U @ < if STATUS over + c@ HEX-DIGIT 0 >= else false then
+   while
+      STATUS over + c@ HEX-DIGIT rot 4 lshift or swap 1+
+   repeat drop ;
+
+: STATUS-SET ( str -- n )
+   STATUS-LINE-AT HEX-AT ;
+
+: EXEC-WAIT? ( str -- bool )
+   s" /wchan" THREAD-PATHZ LOAD-STAT LOAD-LOADED LOAD-EQ 0= if false exit then
+   s" kernel_clone" STAT-IS?
+   s" _do_fork" STAT-IS? or
+   s" wait_for_vfork_done" STAT-IS? or ;
+
+: STOP-PENDING? ( str -- bool )
+   s" /status" THREAD-PATHZ LOAD-STATUS LOAD-LOADED LOAD-EQ 0= if false exit then
+   s" SigPnd:" STATUS-SET s" ShdPnd:" STATUS-SET or SIGSTOP SIGNAL-IN? ;
+
+\ A thread in D is settled while it waits for its child's exec with a stop
+\ pending. A kernel that names the wait otherwise costs only the cut-off.
+: THREAD-SETTLED? ( n str -- bool )
+   {: state:n tid:^ tidu:n :}
+   state SETTLED-STATE? if true exit then
+   state [char] D <> if false exit then
+   tid tidu EXEC-WAIT? if tid tidu STOP-PENDING? else false then ;
+
+FUNCTION: TGKILL-CALL syscall ( n n n n -- n ) 1 VARIADIC ;FUNCTION
+
+: NR-TGKILL ( -- n ) HB-TARGET-X86-64? if 234 else 131 then ;
+
+\ The thread itself is sent the stop: kill gives it to the main thread, which
+\ may be in that wait, and a second one is dropped while the first is pending.
+: THREAD-STOP ( n str -- )
+   {: pid:n tid:^ tidu:n :}
+   tid tidu STR:>NUMBER? MATCH option
+      none OF E-PROC-OUTPUT throw ENDOF
+      some OF NR-TGKILL pid rot SIGSTOP TGKILL-CALL drop ENDOF
+   ;MATCH ;
+
+: THREAD-VISIT ( str n -- )
+   {: tid:^ tidu:n pid:n :}
+   tid tidu s" /stat" THREAD-PATHZ LOAD-STAT MATCH load
+      loaded OF TAKE-STATE tid tidu THREAD-SETTLED? ENDOF
       gone OF true ENDOF
       rejected OF false ENDOF
-   ;MATCH 0= if AWAKE @ 1+ AWAKE ! then ;
+   ;MATCH if exit then
+   AWAKE @ 1+ AWAKE !
+   pid tid tidu THREAD-STOP ;
 
-: THREADS-LIST ( -- )
-   TASK-DIR TASK-DIR-U BUF-LEN@ [: THREAD-VISIT ;] FS-LIST:EACH ;
+: THREADS-LIST ( n -- ) {: pid:n :}
+   TASK-DIR TASK-DIR-U BUF-LEN@ [: pid THREAD-VISIT ;] FS-LIST:EACH ;
 
-\ A member with a thread awake is stopped again: a SIGCONT can resume it after
-\ it joined. One whose task directory is gone has ended; one whose task
-\ directory is rejected stays awake.
+\ A member whose task directory is gone has ended; one whose task directory is
+\ rejected stays awake.
 : MEMBER-SETTLE-LINUX ( n -- ) {: pid:n :}
-   AWAKE @ {: before:n :}
    TASK-DIR-U BUF-RESET
    s" /proc/" TASK-DIR+
    pid DIGITS+
    s" /task" TASK-DIR+
-   [: THREADS-LIST ;] catch {: code:n :}
-   code FS-LIST:E-OPEN = if
-      FAILURE LOAD-GONE LOAD-EQ if exit then
-      AWAKE @ 1+ AWAKE !
-   else
-      code 0<> if code throw then
-   then
-   AWAKE @ before > if pid SIGSTOP kill drop then ;
+   [: pid THREADS-LIST ;] catch {: code:n :}
+   code 0= if exit then
+   code FS-LIST:E-OPEN <> if code throw then
+   FAILURE LOAD-GONE LOAD-EQ if exit then
+   AWAKE @ 1+ AWAKE !
+   pid SIGSTOP kill drop ;
 
 : SCAN-LINUX ( -- )
    s" /proc" [: VISIT-LINUX ;] FS-LIST:EACH
@@ -516,16 +600,15 @@ ENUM load DERIVE eq loaded gone rejected ;ENUM
 : PEERS ( -- )
    [: WALK-PEERS ;] [: STORAGE-RELEASE ;] finally ;
 
-\ Each host keeps the caught set as one bit per signal, bit n-1 for signal n.
+\ The caught set.
 \
 \ macOS: sysctl {CTL_KERN, KERN_PROC, KERN_PROC_PID, pid} fills a struct
 \ kinfo_proc of 648 bytes whose kp_proc.p_sigcatch, a u32, sits at 236
 \ (sys/sysctl.h and sys/proc.h in the local SDK; size and offset measured with
 \ its clang). A pid nobody has fills nothing and still answers 0.
 \
-\ Linux: /proc/<pid>/status holds the set as the line `SigCgt:` and sixteen hex
-\ digits (proc(5)). A status file that is gone is a process that ended; a
-\ rejected one throws E-PROC-OUTPUT.
+\ Linux: the status line `SigCgt:`. A status file that is gone is a process that
+\ ended; a rejected one throws E-PROC-OUTPUT.
 
 1 constant CTL-KERN
 14 constant KERN-PROC
@@ -533,18 +616,12 @@ ENUM load DERIVE eq loaded gone rejected ;ENUM
 4 constant MIB-N
 648 constant KINFO-BYTES
 236 constant KINFO-SIGCATCH
-4096 constant STATUS-CAP
 
 create MIB MIB-N 4 * SCRATCH-ALLOT
 create KINFO KINFO-BYTES SCRATCH-ALLOT
-create STATUS STATUS-CAP SCRATCH-ALLOT
 SCRATCH-VARIABLE KINFO-U            \ sysctl's size_t in and out
-SCRATCH-VARIABLE STATUS-U
 
 FUNCTION: SYSCTL sysctl ( ^u8 n ^u8 ^u8 str -- i32 ) ;FUNCTION
-
-: CAUGHT-BIT? ( n n -- bool ) {: set:n sig:n :}
-   set 1 sig 1- lshift and 0<> ;
 
 : CATCHES-MACOS? ( n n -- bool ) {: pid:n sig:n :}
    CTL-KERN MIB LE:U32!
@@ -554,35 +631,7 @@ FUNCTION: SYSCTL sysctl ( ^u8 n ^u8 ^u8 str -- i32 ) ;FUNCTION
    KINFO-BYTES KINFO-U !
    MIB MIB-N KINFO KINFO-U BYTE-VIEW NULL-PTR 0 SYSCTL 0 <> if E-PROC-OUTPUT throw then
    KINFO-U @ KINFO-BYTES <> if false exit then
-   KINFO KINFO-SIGCATCH + LE:U32@ sig CAUGHT-BIT? ;
-
-: HEX-DIGIT ( n -- n ) {: c:n :}
-   c [char] 0 >= c [char] 9 <= and if c [char] 0 - exit then
-   c [char] a >= c [char] f <= and if c [char] a - 10 + exit then
-   -1 ;
-
-: SIGCGT-AT ( -- n )
-   s" SigCgt:" {: key:^ keyu:n :}
-   STATUS-U @ 0 ?do
-      i 0= if true else STATUS i 1- + c@ 10 = then
-      if
-         STATUS i + STATUS-U @ i - key keyu STR:STARTS-WITH? if i keyu + unloop exit then
-      then
-   loop
-   E-PROC-OUTPUT throw ;
-
-: BLANK? ( n -- bool ) {: c:n :}
-   c 9 = c STR:SPACE = or ;
-
-: HEX-AT ( n -- n ) {: at:n :}
-   at begin
-      dup STATUS-U @ < if STATUS over + c@ BLANK? else false then
-   while 1+ repeat
-   0 swap begin
-      dup STATUS-U @ < if STATUS over + c@ HEX-DIGIT 0 >= else false then
-   while
-      STATUS over + c@ HEX-DIGIT rot 4 lshift or swap 1+
-   repeat drop ;
+   KINFO KINFO-SIGCATCH + LE:U32@ sig SIGNAL-IN? ;
 
 : CATCHES-LINUX? ( n n -- bool )
    {: pid:n sig:n :}
@@ -591,12 +640,12 @@ FUNCTION: SYSCTL sysctl ( ^u8 n ^u8 ^u8 str -- i32 ) ;FUNCTION
    pid DIGITS+
    s" /status" TASK-DIR+
    TASK-DIR TASK-DIR-U BUF-LEN@ FS:>PATHZ
-   STATUS STATUS-CAP STATUS-U LOAD-INTO MATCH load
+   LOAD-STATUS MATCH load
       loaded OF ENDOF
       gone OF false exit ENDOF
       rejected OF E-PROC-OUTPUT throw ENDOF
    ;MATCH
-   SIGCGT-AT HEX-AT sig CAUGHT-BIT? ;
+   s" SigCgt:" STATUS-SET sig SIGNAL-IN? ;
 
 : CATCHES-HOST? ( n n -- bool ) {: pid:n sig:n :}
    HB-TARGET-MACOS? if pid sig CATCHES-MACOS? else pid sig CATCHES-LINUX? then ;
