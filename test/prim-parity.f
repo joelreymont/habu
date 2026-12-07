@@ -1,10 +1,10 @@
 \ prim-parity.f - the engine primitive parity gate: the case sets of
 \ test/prim-cases.f and test/prim-float-cases.f, in target-free checked Habu,
-\ run against the backend's own body and, where a src/habu/prims.f row carries
+\ run against the backend's own body and, where a src/habu/prims.f entry carries
 \ `REF`, against src/habu/prim-ref.f; every backend answers the arm64 numbers. A
 \ set is data: `<overload> CASES <name>` ... `;CASES`, each line inputs, outputs
 \ and a shape (`3 4 7 NN-N`); the overload ordinal picks the
-\ row. A case passes its operands through locals; the
+\ entry. A case passes its operands through locals; the
 \ property SPELLINGS holds tier 0's literal and folded
 \ spellings of the binary operators to PRIM-REF.
 
@@ -31,8 +31,8 @@ $7FFFFFFFFFFFFFFF constant MAX-N
 $8000000000000000 constant MIN-N
 
 create FIX-CELLS 4 cells allot
-$20 BUFFER: FIX-BYTES                   \ byte fixture for the offset rows
-4 PTR-U8-TABLE FIX-PTRS                 \ pointer table for the `ptr-field` row
+$20 BUFFER: FIX-BYTES                   \ byte fixture for the offset entries
+4 PTR-U8-TABLE FIX-PTRS                 \ pointer table for the `ptr-field` entry
 create COVERED PRIM-SPEC:COUNT allot
 create SUBJ-BUF SUBJ-CAP allot
 create LBL-BUF LBL-CAP allot
@@ -40,13 +40,13 @@ create LBL-BUF LBL-CAP allot
 variable SUBJ-U
 variable LBL-U
 variable SUBJ-N                         \ cases run under the current subject
-variable SUBJ-ROW
+variable SUBJ-ENTRY
 variable CI
 variable SI
 variable NPRINT
 variable NCOVER
 variable NREF
-variable NPRIM-ROWS
+variable NPRIM-ENTRIES
 
 \ A rejecting case's two operands. They are cells and not locals because the arm
 \ runs inside the quotation `catch` takes, and a quotation captures nothing.
@@ -85,7 +85,7 @@ $3A constant COLON-B
    s STR:DATA SUBJ-BUF s STR:LEN BYTE-COPY
    s STR:LEN SUBJ-U ! ;
 
-: FIND-ROW ( str n -- n ) {: s:str overload:n :}
+: FIND-ENTRY ( str n -- n ) {: s:str overload:n :}
    0
    PRIM-SPEC:COUNT 0 ?do
       i PRIM-SPEC:NAME$ s STR:= if
@@ -113,7 +113,7 @@ $3A constant COLON-B
    s" reference" LBL ;
 
 : REF? ( -- bool )
-   SUBJ-ROW @ PRIM-SPEC:REF$ STR:LEN 0= 0= ;
+   SUBJ-ENTRY @ PRIM-SPEC:REF$ STR:LEN 0= 0= ;
 
 : CASE+ ( -- )
    SUBJ-N @ 1+ SUBJ-N ! ;
@@ -256,8 +256,8 @@ $3A constant COLON-B
    ns s" 0<" STR:= IF a PRIM-REF:ZERO-NEG? B>N EXIT THEN
    s" predicate reference" ns NO-ARM ;
 
-\ The boolean rows of `and`, `or` and `xor` are separate rows from their numeric
-\ ones.
+\ The boolean entries of `and`, `or` and `xor` are separate entries from their
+\ numeric ones.
 : FF-F-PRIM ( n n str -- n ) {: a:n b:n ns:str :}
    ns s" and" STR:= IF a 0= 0= b 0= 0= and B>N EXIT THEN
    ns s" or"  STR:= IF a 0= 0= b 0= 0= or  B>N EXIT THEN
@@ -335,7 +335,7 @@ $3A constant COLON-B
    0 u 0 DO FIX-BYTES 1+ I + c@ I 8 * lshift or LOOP ;
 
 \ A store/fetch pair round-trips the case value over the file's own fixtures and
-\ covers both rows. `PTR>N` reads no memory: the value is a byte offset into
+\ covers both entries. `PTR>N` reads no memory: the value is a byte offset into
 \ FIX-CELLS, answered back as the number less FIX-CELLS's own distance from
 \ NULL-PTR.
 : MEM-PRIM ( n str -- n ) {: v:n ns:str :}
@@ -360,7 +360,7 @@ $3A constant COLON-B
    s" memory reference" ns NO-ARM ;
 
 \ Pointer columns are offsets into FIX-BYTES, or into FIX-PTRS for `ptr-field`;
-\ results are offsets or distances. All accesses stay within those fixtures. Each arm has the row's checked types.
+\ results are offsets or distances. All accesses stay within those fixtures. Each arm has the entry's checked types.
 : PN-P-PRIM ( n n str -- n ) {: a:n b:n ns:str :}
    ns s" +" STR:= IF FIX-BYTES a + b + FIX-BYTES - EXIT THEN
    ns s" -" STR:= IF FIX-BYTES a + b - FIX-BYTES - EXIT THEN
@@ -399,14 +399,14 @@ $3A constant COLON-B
    got IEEE754:BITS>F64 dup f= TFALSE ;
 
 \ Not held here: I/O, syscall, process, code publication, profiler, engine-state
-\ and FFI rows (no inputs-to-outputs case, no honest reference; several are
-\ TRUSTED-only or owner-private); they are listed as uncovered.
-\ Coverage is by row: closing a nonempty set marks its row; a numeric case never
-\ covers a pointer or boolean sibling; REF belongs to that exact row. Uncovered
-\ rows print their absolute table index and are reported, not failed.
-: PRIM-ROW? ( n -- bool ) {: row:n :}
-   row PRIM-SPEC:KIND@ PRIM-SPEC:K-PRIM =
-   row PRIM-SPEC:KIND@ PRIM-SPEC:K-PKG-PRIVATE = or ;
+\ and FFI entries (no inputs-to-outputs case, no honest reference; several are
+\ TRUSTED-only or owner-private); they are listed as uncovered. Coverage is by
+\ entry: closing a nonempty set marks its entry; a numeric case never covers a
+\ pointer or boolean sibling; REF belongs to that exact entry. Uncovered entries
+\ print their absolute table index and are reported, not failed.
+: PRIM-ENTRY? ( n -- bool ) {: entry:n :}
+   entry PRIM-SPEC:KIND@ PRIM-SPEC:K-PRIM =
+   entry PRIM-SPEC:KIND@ PRIM-SPEC:K-PKG-PRIVATE = or ;
 
 : MARK ( n -- )
    COVERED + 1 swap c! ;
@@ -415,7 +415,7 @@ $3A constant COLON-B
    COVERED swap + c@ 0= 0= ;
 
 : MARK-PAIRED ( str -- )
-   0 FIND-ROW dup 0 < IF
+   0 FIND-ENTRY dup 0 < IF
       s" prim-parity: missing paired primitive" EXIT-STATUS:FAILURE die
    THEN
    MARK ;
@@ -426,14 +426,14 @@ public
    parse-name {: s:str :}
    s STR:LEN 0= IF s" prim-parity: CASES needs a primitive name" EXIT-STATUS:FAILURE die THEN
    s SUBJ!
-   s overload FIND-ROW SUBJ-ROW !
-   SUBJ-ROW @ 0 < IF
-      s" prim-parity: no table row for " type SUBJ$ type cr
+   s overload FIND-ENTRY SUBJ-ENTRY !
+   SUBJ-ENTRY @ 0 < IF
+      s" prim-parity: no table entry for " type SUBJ$ type cr
       s" prim-parity: unknown primitive overload" EXIT-STATUS:FAILURE die
    THEN
-   SUBJ-ROW @ PRIM-ROW? 0= IF
-      s" prim-parity: not an effect row: " type SUBJ$ type cr
-      s" prim-parity: wrong row kind" EXIT-STATUS:FAILURE die
+   SUBJ-ENTRY @ PRIM-ENTRY? 0= IF
+      s" prim-parity: not an effect entry: " type SUBJ$ type cr
+      s" prim-parity: wrong entry kind" EXIT-STATUS:FAILURE die
    THEN
    0 SUBJ-N ! ;
 parses: CASES 1
@@ -443,7 +443,7 @@ parses: CASES 1
       s" prim-parity: empty case set for " type SUBJ$ type cr
       s" prim-parity: empty case set" EXIT-STATUS:FAILURE die
    THEN
-   SUBJ-ROW @ MARK
+   SUBJ-ENTRY @ MARK
    0 SUBJ-U ! ;
 
 : SHUF ( n -- ) {: want:n :}
@@ -556,8 +556,8 @@ private
 
 \ A REF clause is a qualified name: the qualifier must be this gate's reference
 \ package and the tail must be a word in it.
-: REF-RESOLVED? ( n -- bool ) {: row:n :}
-   row PRIM-SPEC:REF$ {: r:str :}
+: REF-RESOLVED? ( n -- bool ) {: entry:n :}
+   entry PRIM-SPEC:REF$ {: r:str :}
    r COLON-AT {: k:n :}
    k 0 < IF NO EXIT THEN
    r STR:DATA k >str s" PRIM-REF" STR:= 0= IF NO EXIT THEN
@@ -577,11 +577,11 @@ private
    REPEAT ;
 
 : TALLY ( -- )
-   0 NCOVER !  0 NREF !  0 NPRIM-ROWS !
+   0 NCOVER !  0 NREF !  0 NPRIM-ENTRIES !
    0 CI !
    BEGIN CI @ PRIM-SPEC:COUNT < WHILE
-      CI @ PRIM-ROW? IF
-         NPRIM-ROWS @ 1+ NPRIM-ROWS !
+      CI @ PRIM-ENTRY? IF
+         NPRIM-ENTRIES @ 1+ NPRIM-ENTRIES !
          CI @ COVERED? IF NCOVER @ 1+ NCOVER ! THEN
          CI @ PRIM-SPEC:REF$ STR:LEN 0= 0= IF NREF @ 1+ NREF ! THEN
       THEN
@@ -589,11 +589,11 @@ private
    REPEAT ;
 
 : UNCOVERED. ( -- )
-   s" prim-parity: rows with no case set:" type cr
+   s" prim-parity: entries with no case set:" type cr
    0 NPRINT !
    0 CI !
    BEGIN CI @ PRIM-SPEC:COUNT < WHILE
-      CI @ PRIM-ROW? CI @ COVERED? 0= and IF
+      CI @ PRIM-ENTRY? CI @ COVERED? 0= and IF
          s"   " type CI @ FMT:.U s" :" type CI @ PRIM-SPEC:NAME$ type
          NPRINT @ 1+ NPRINT !
          NPRINT @ PER-LINE mod 0= IF cr THEN
@@ -634,29 +634,29 @@ TYPED-VARIABLE SPELLING-RUN PROP:config
 
 : REPORT ( -- )
    TALLY
-   s" prim-parity: rows " type PRIM-SPEC:COUNT .
-   s" prim-parity: effect rows " type NPRIM-ROWS @ .
-   s" prim-parity: rows with cases " type NCOVER @ .
-   s" prim-parity: rows with a reference " type NREF @ .
-   s" prim-parity: rows with neither " type NPRIM-ROWS @ NCOVER @ - .
+   s" prim-parity: entries " type PRIM-SPEC:COUNT .
+   s" prim-parity: effect entries " type NPRIM-ENTRIES @ .
+   s" prim-parity: entries with cases " type NCOVER @ .
+   s" prim-parity: entries with a reference " type NREF @ .
+   s" prim-parity: entries with neither " type NPRIM-ENTRIES @ NCOVER @ - .
    s" prim-parity: assertions " type T-CASES .
    UNCOVERED. ;
 
 T-RESET
 
-\ The coverage map marks exactly the row a set names. This runs before the
-\ shared sets, which also cover `+`'s pointer rows.
+\ The coverage map marks exactly the entry a set names. This runs before the
+\ shared sets, which also cover `+`'s pointer entries.
 0 CASES +
            3           4                   7  NN-N
 ;CASES
 
-s" numeric + covers only its own row" T-LABEL
-s" +" 0 FIND-ROW COVERED? TTRUE
-s" +" 1 FIND-ROW COVERED? TFALSE
-s" +" 2 FIND-ROW COVERED? TFALSE
+s" numeric + covers only its own entry" T-LABEL
+s" +" 0 FIND-ENTRY COVERED? TTRUE
+s" +" 1 FIND-ENTRY COVERED? TFALSE
+s" +" 2 FIND-ENTRY COVERED? TFALSE
 s" unknown overload is absent" T-LABEL
-s" +" 3 FIND-ROW -1 T=
-s" +" -1 FIND-ROW -1 T=
+s" +" 3 FIND-ENTRY -1 T=
+s" +" -1 FIND-ENTRY -1 T=
 
 s" test/prim-cases.f" included
 s" @" MARK-PAIRED                       \ fetched by the `!` round trip

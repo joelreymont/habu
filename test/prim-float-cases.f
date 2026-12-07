@@ -1,8 +1,8 @@
-\ The float primitive case sets as data, one per float row of src/habu/prims.f
-\ in table order, as test/prim-cases.f holds the integer rows; the file defines
-\ no word. Columns are integers: a runner passes each input through s>f and each
-\ real answer through f>s, except s>f's input and f>s's answer. A flag is 0 or
-\ 1.
+\ The float primitive case sets as data, one per float entry of src/habu/prims.f
+\ in table order, as test/prim-cases.f holds the integer entries; the file
+\ defines no word. Columns are integers: a runner passes each input through s>f
+\ and each real answer through f>s, except s>f's input and f>s's answer. A flag
+\ is 0 or 1.
 
 \ A runner includes the file (never require) with CASES, ;CASES and the shapes
 \ RRR-R ( n n n n -- ), NN-N NN-F RR-R RR-F ( n n n -- ) and N-N N-F R-R R-F

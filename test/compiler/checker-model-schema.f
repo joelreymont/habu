@@ -9,7 +9,7 @@ private
 
 $10000 constant POOL-CAP
 $400 constant STR-MAX
-$80 constant ROW-MAX
+$80 constant VEC-MAX
 
 create POOL POOL-CAP allot
 create SOFF STR-MAX cells allot
@@ -18,7 +18,7 @@ create SLEN STR-MAX cells allot
 variable POOL-U
 variable STR-N
 
-\ Every text below is interned once and referred to by handle, so a table row is
+\ Every text below is interned once and referred to by handle, so a vector is
 \ a run of cells and the data blocks stay readable as data.
 
 : STR+ ( str -- n ) {: s:str :}
@@ -38,22 +38,22 @@ public
 
 private
 
-create VEC-NAME ROW-MAX cells allot
-create VEC-SRC ROW-MAX cells allot
-create VEC-VERD ROW-MAX cells allot
+create VEC-NAME VEC-MAX cells allot
+create VEC-SRC VEC-MAX cells allot
+create VEC-VERD VEC-MAX cells allot
 
 variable VEC-N
 
 : COL! ( n ^n n -- ) {: v:n col:^ i:n :}
-   i ROW-MAX >= if E-CMP-POOL throw then
+   i VEC-MAX >= if E-CMP-POOL throw then
    v col i cells + ! ;
 
 : COL@ ( ^n n n -- n ) {: col:^ i:n cnt:n :}
    i 0 < i cnt >= or if E-CMP-INDEX throw then
    col i cells + @ ;
 
-\ One verdict per row, written once. `V-CERT`, `V-UNCK` and `V-REJECT` are the
-\ model's three outcomes; the cases file maps the checker's -1 / 1 / 0 into
+\ One verdict per vector, written once. `V-CERT`, `V-UNCK` and `V-REJECT` are
+\ the model's three outcomes; the cases file maps the checker's -1 / 1 / 0 into
 \ them, so an uncheckable definition is never read as a rejection.
 
 public
@@ -72,44 +72,44 @@ public
 
 private
 
-: VEC-ROW ( str str n -- )
+: VEC+ ( str str n -- )
    {: ns:str ss:str verd:n :}
    ns STR+ VEC-NAME VEC-N @ COL!
    ss STR+ VEC-SRC VEC-N @ COL!
    verd VEC-VERD VEC-N @ COL!
    VEC-N @ 1+ VEC-N ! ;
 
-\ Two rows about the widening lattice, which nothing else here reaches. The
+\ Two vectors about the widening lattice, which nothing else here reaches. The
 \ definition boundary joins at `UK-COERCE`, so `INT-WIDENS?` decides both: a
 \ narrow unsigned integer reaches a wider generic one and certifies, while two
 \ distinct nominal roles never meet however they are declared. A checker that
-\ let same-class types stand in for each other would certify the second row.
+\ let same-class types stand in for each other would certify the second vector.
 : BUILD-WIDENING-VECTORS ( -- )
    s" int_widens_into_the_declared_output"
       s" CMV11 ( u8 -- cell )"
-      V-CERT VEC-ROW
+      V-CERT VEC+
    s" a_role_never_reaches_a_sibling_role"
       s" CMV12 ( idx -- len )"
-      V-REJECT VEC-ROW ;
+      V-REJECT VEC+ ;
 
-\ Eight rows about `construct`, a three-token form and a small state machine:
+\ Eight vectors about `construct`, a three-token form and a small state machine:
 \ the rules are the capture, the truncation test at the definition boundary, and
 \ the inline step that turns a variant payload into the family's bundle.
 \ The first pair is the step: certifies with its payload on the row, rejected
 \ without it. The second pair is the capture: `construct` takes its two operands
 \ whatever they spell (`CONSTRUCT-TOK`, src/core/check-walk.f), so an operand naming
 \ no variant is rejected as E-CONSTRUCT-UNKNOWN-VARIANT, and the same token outside
-\ the form as an undefined word. Both are rejections, so these rows cannot see an
+\ the form as an undefined word. Both are rejections, so these vectors cannot see an
 \ operand that fell through to word lookup; test/type-match-suite.f G16 pins the
 \ capture by its code.
 \ The third pair is the payload's owner: two variants of one family differing
-\ only in what they carry. The last row round-trips through `MATCH`, the
+\ only in what they carry. The last vector round-trips through `MATCH`, the
 \ inverse of `construct`.
 \
 \ Measured by mutating the checker, rebuilding the fixpoint and rerunning this
 \ gate: dropping the `CONM` clause from `CHECK`'s open-form test turns only the
-\ unterminated row red; deleting the inline step from `CONSTRUCT-TOK` turns the
-\ first, captured, payload-owner and round-trip rows red.
+\ unterminated vector red; deleting the inline step from `CONSTRUCT-TOK` turns
+\ the first, captured, payload-owner and round-trip vectors red.
 \
 \ `TFAM-CONSTRUCT-FAM` (src/core/type-family.f) resolves a construct family in
 \ the active package only: checker-model-manifest.f supplies that scope, and
@@ -118,30 +118,30 @@ private
 : BUILD-CONSTRUCT-VECTORS ( -- )
    s" construct_builds_the_bundle_from_the_variant_payload"
       s" CMV19 ( n -- cmres ) construct cmres cmok"
-      V-CERT VEC-ROW
+      V-CERT VEC+
    s" construct_without_its_payload_underflows"
       s" CMV20 ( -- cmres ) construct cmres cmok"
-      V-REJECT VEC-ROW
+      V-REJECT VEC+
    s" an_unterminated_construct_is_rejected_at_the_boundary"
       s" CMV21 ( cmres -- cmres ) construct cmres"
-      V-REJECT VEC-ROW
+      V-REJECT VEC+
    s" a_construct_operand_is_captured_whatever_it_spells"
       s" CMV22 ( cmres -- cmres ) construct cmres CMNOVAR"
-      V-REJECT VEC-ROW
+      V-REJECT VEC+
    s" the_same_operand_outside_the_form_is_an_undefined_word"
       s" CMV23 ( cmres -- cmres ) CMNOVAR"
-      V-REJECT VEC-ROW
+      V-REJECT VEC+
    s" the_payload_is_the_variants_and_not_the_familys"
       s" CMV24 ( n -- cmbres ) construct cmbres cmbn"
-      V-CERT VEC-ROW
+      V-CERT VEC+
    s" a_sibling_variant_of_the_same_family_wants_its_own_payload"
       s" CMV25 ( n -- cmbres ) construct cmbres cmbf"
-      V-REJECT VEC-ROW
+      V-REJECT VEC+
    s" construct_then_match_returns_the_payload_it_was_given"
       s" CMV26 ( n -- n ) construct cmres cmok MATCH cmres cmok OF ENDOF cmerr OF ENDOF ;MATCH"
-      V-CERT VEC-ROW ;
+      V-CERT VEC+ ;
 
-\ Two rows about `MATCH`'s scrutinee pop, the walk that takes the scrutinee's
+\ Two vectors about `MATCH`'s scrutinee pop, the walk that takes the scrutinee's
 \ whole width-expanded bundle off the row before any branch (`MATCH-SCRUT?`,
 \ src/core/checker.f). Every other family here is two cells wide, and both
 \ decisions show only above that. `cmwide` variants carry two cells (a
@@ -157,7 +157,7 @@ private
 \
 \ Measured by mutating the checker, rebuilding the fixpoint and rerunning this
 \ gate: dropping the family test from `MATCH-SCRUT-CELL?` moves only the second
-\ row (to certified); walking a three-cell bundle as two moves only the first
+\ vector (to certified); walking a three-cell bundle as two moves only the first
 \ (to rejected); walking every bundle as two fails the fixpoint self-check,
 \ because `FIND-EXECUTABLE-IN-PATH` (src/lib/process-env.f) matches an `option`
 \ whose payload is a multi-cell layout, so the second mutation names a width
@@ -165,20 +165,20 @@ private
 : BUILD-SCRUTINEE-VECTORS ( -- )
    s" a_multi_cell_bundle_is_popped_whole"
       s" CMV27 ( cmtwin cmwide -- cmtwin n ) MATCH cmwide cmwa OF CHECKER-MODEL-CASES:DROP-N ENDOF cmwb OF CHECKER-MODEL-CASES:DROP-N ENDOF ;MATCH"
-      V-CERT VEC-ROW
+      V-CERT VEC+
    s" a_same_width_bundle_of_another_family_is_rejected"
       s" CMV28 ( cmtwin cmwide -- cmtwin n ) MATCH cmtwin cmta OF CHECKER-MODEL-CASES:DROP-N ENDOF cmtb OF CHECKER-MODEL-CASES:DROP-N ENDOF ;MATCH"
-      V-REJECT VEC-ROW ;
+      V-REJECT VEC+ ;
 
-\ Six rows about rigid host-allocation identities. An output identity is minted
-\ at a call site (`E-I-AK`, src/core/checker.f), once per template slot per
-\ instantiation, from the counter its domain owns. Three pairs:
+\ Six vectors about rigid host-allocation identities. An output identity is
+\ minted at a call site (`E-I-AK`, src/core/checker.f), once per template slot
+\ per instantiation, from the counter its domain owns. Three pairs:
 \   - one call against two: `MK-REGION-PAIR` names one slot twice, so its two
 \     outputs carry one identity and the consumer certifies; two `MK-REGION`
 \     calls are two allocations and the same consumer is rejected. A counter
-\     that restarted or did not advance would certify the second row;
+\     that restarted or did not advance would certify the second vector;
 \   - two domains at the same number: `MK-REGION` and `MK-GEN` each mint first
-\     in their own domain, so both ids are 1 and the row is still rejected; a
+\     in their own domain, so both ids are 1 and the vector is still rejected; a
 \     comparison of the number alone would certify it;
 \   - a declared input identity against an atom token: a `fresh-*` name the
 \     candidate's inputs declare is one identity its body holds
@@ -187,217 +187,217 @@ private
 \     certifies and differing spellings are rejected.
 \ Measured by mutating the checker, rebuilding the fixpoint and rerunning this
 \ gate: dropping `ATOM-OK?`'s name comparison moves only the two-domain and
-\ differing-spelling rows (to certified); a per-domain counter that does not
-\ advance moves only the two-allocation row (to certified).
+\ differing-spelling vectors (to certified); a per-domain counter that does not
+\ advance moves only the two-allocation vector (to certified).
 : BUILD-ATOM-VECTORS ( -- )
    s" one_call_hands_both_its_outputs_one_identity"
       s" CMV29 ( -- ) CHECKER-MODEL-CASES:MK-REGION-PAIR CHECKER-MODEL-CASES:SAME-ID"
-      V-CERT VEC-ROW
+      V-CERT VEC+
    s" two_calls_are_two_allocations_and_never_one"
       s" CMV30 ( -- ) CHECKER-MODEL-CASES:MK-REGION CHECKER-MODEL-CASES:MK-REGION CHECKER-MODEL-CASES:SAME-ID"
-      V-REJECT VEC-ROW
+      V-REJECT VEC+
    s" two_domains_at_the_same_number_still_reject"
       s" CMV31 ( -- ) CHECKER-MODEL-CASES:MK-REGION CHECKER-MODEL-CASES:MK-GEN CHECKER-MODEL-CASES:SAME-ID"
-      V-REJECT VEC-ROW
+      V-REJECT VEC+
    s" a_declared_input_identity_is_one_identity"
       s" CMV32 ( fresh-region-a -- fresh-region-a )"
-      V-CERT VEC-ROW
+      V-CERT VEC+
    s" an_atom_tokens_identity_is_its_spelling"
       s" CMV33 ( mask-a -- mask-a )"
-      V-CERT VEC-ROW
+      V-CERT VEC+
    s" a_different_spelling_is_a_different_atom"
       s" CMV34 ( mask-a -- mask-b )"
-      V-REJECT VEC-ROW ;
+      V-REJECT VEC+ ;
 
-\ Loop resources are independent of the typed data/return rows. These rows
+\ Loop resources are independent of the typed data/return rows. These vectors
 \ bind each discharge, scope, live join and reachable loop-exit decision to
 \ both the source checker and Control.v. Dead paths contribute no latch or
 \ branch obligation; live paths must agree on the exact enclosing frames.
 : BUILD-DISCHARGE-VECTORS ( -- )
    s" exit_requires_the_loop_resource_discharged"
       s" CMV35 ( -- ) 3 0 do exit loop"
-      V-REJECT VEC-ROW
+      V-REJECT VEC+
    s" unloop_without_a_loop_is_rejected"
       s" CMV36 ( -- ) unloop"
-      V-REJECT VEC-ROW
+      V-REJECT VEC+
    s" unloop_discharges_one_loop_for_exit"
       s" CMV37 ( -- ) 3 0 do unloop exit loop"
-      V-CERT VEC-ROW
+      V-CERT VEC+
    s" unloop_cannot_discharge_the_same_frame_twice"
       s" CMV38 ( -- ) 3 0 do unloop unloop exit loop"
-      V-REJECT VEC-ROW
+      V-REJECT VEC+
    s" nested_exit_requires_both_resources"
       s" CMV39 ( -- ) 3 0 do 3 0 do unloop exit loop loop"
-      V-REJECT VEC-ROW
+      V-REJECT VEC+
    s" nested_exit_after_two_unloops_certifies"
       s" CMV40 ( -- ) 3 0 do 3 0 do unloop unloop exit loop loop"
-      V-CERT VEC-ROW
+      V-CERT VEC+
    s" i_skips_the_discharged_inner_frame"
       s" CMV41 ( -- ) 3 0 do 3 0 do unloop i drop unloop exit loop loop"
-      V-CERT VEC-ROW
+      V-CERT VEC+
    s" j_skips_the_discharged_inner_frame"
       s" CMV42 ( -- ) 3 0 do 3 0 do 3 0 do unloop j drop unloop unloop exit loop loop loop"
-      V-CERT VEC-ROW
+      V-CERT VEC+
    s" i_cannot_use_a_discharged_frame"
       s" CMV43 ( -- ) 3 0 do unloop i drop exit loop"
-      V-REJECT VEC-ROW
+      V-REJECT VEC+
    s" j_needs_two_remaining_resources"
       s" CMV44 ( -- ) 3 0 do 3 0 do unloop j drop unloop exit loop loop"
-      V-REJECT VEC-ROW
+      V-REJECT VEC+
    s" a_live_latch_requires_its_own_resource"
       s" CMV45 ( -- ) 3 0 do unloop loop"
-      V-REJECT VEC-ROW
+      V-REJECT VEC+
    s" leave_requires_its_lexical_loop_resource"
       s" CMV46 ( -- ) 3 0 do unloop leave loop"
-      V-REJECT VEC-ROW ;
+      V-REJECT VEC+ ;
 
 : BUILD-LOOP-BRANCH-VECTORS ( -- )
    s" live_then_joins_loop_obligations"
       s" CMV47 ( -- ) 3 0 do true if unloop then exit loop"
-      V-REJECT VEC-ROW
+      V-REJECT VEC+
    s" live_else_joins_loop_obligations"
       s" CMV48 ( -- ) 3 0 do true if else unloop then exit loop"
-      V-REJECT VEC-ROW
+      V-REJECT VEC+
    s" both_arms_can_discharge_before_exit"
       s" CMV49 ( -- ) 3 0 do true if unloop else unloop then exit loop"
-      V-CERT VEC-ROW
+      V-CERT VEC+
    s" dead_then_restores_the_live_entry_obligations"
       s" CMV50 ( -- ) 3 0 do true if unloop exit then i drop loop"
-      V-CERT VEC-ROW
+      V-CERT VEC+
    s" dead_else_restores_the_live_if_obligations"
       s" CMV51 ( -- ) 3 0 do true if else unloop exit then i drop loop"
-      V-CERT VEC-ROW
+      V-CERT VEC+
    s" dead_if_keeps_the_live_else_obligations"
       s" CMV52 ( -- ) 3 0 do true if unloop exit else then i drop loop"
-      V-CERT VEC-ROW
+      V-CERT VEC+
    s" both_dead_arms_leave_no_latch"
       s" CMV53 ( -- ) 3 0 do true if unloop exit else unloop exit then loop"
-      V-CERT VEC-ROW ;
+      V-CERT VEC+ ;
 
 : BUILD-LOOP-QUOTATION-VECTORS ( -- )
    s" quotation_i_cannot_reach_an_outer_loop"
       s" CMV54 ( -- ) 3 0 do [: i drop ;] drop loop"
-      V-REJECT VEC-ROW
+      V-REJECT VEC+
    s" quotation_j_cannot_reach_outer_loops"
       s" CMV55 ( -- ) 3 0 do 3 0 do [: j drop ;] drop loop loop"
-      V-REJECT VEC-ROW
+      V-REJECT VEC+
    s" quotation_unloop_cannot_discharge_an_outer_loop"
       s" CMV56 ( -- ) 3 0 do [: unloop ;] drop loop"
-      V-REJECT VEC-ROW
+      V-REJECT VEC+
    s" quotation_exit_owns_a_separate_resource_scope"
       s" CMV57 ( -- ) 3 0 do [: exit ;] execute i drop loop"
-      V-CERT VEC-ROW
+      V-CERT VEC+
    s" quotation_close_restores_outer_obligations"
       s" CMV58 ( -- ) 3 0 do [: ;] execute exit loop"
-      V-REJECT VEC-ROW
+      V-REJECT VEC+
    s" quotation_loops_own_their_indices"
       s" CMV59 ( -- ) 3 0 do [: 3 0 do i drop loop ;] execute i drop loop"
-      V-CERT VEC-ROW ;
+      V-CERT VEC+ ;
 
 : BUILD-LOOP-REACHABILITY-VECTORS ( -- )
    s" do_with_no_live_exit_has_no_continuation"
       s" CMV60 ( -- ) 3 0 do unloop exit loop 0 drop"
-      V-REJECT VEC-ROW
+      V-REJECT VEC+
    s" qdo_keeps_its_zero_trip_continuation"
       s" CMV61 ( -- ) 0 0 ?do unloop exit loop 0 drop"
-      V-CERT VEC-ROW
+      V-CERT VEC+
    s" leave_keeps_a_normal_continuation"
       s" CMV62 ( -- ) 3 0 do leave loop 0 drop"
-      V-CERT VEC-ROW
+      V-CERT VEC+
    s" leave_survives_a_dead_sibling_latch"
       s" CMV63 ( -- ) 3 0 do true if leave else unloop exit then loop 0 drop"
-      V-CERT VEC-ROW
+      V-CERT VEC+
    s" do_with_a_throwing_body_stays_dead"
       s" CMV64 ( -- ) 3 0 do -99 throw loop 0 drop"
-      V-REJECT VEC-ROW
+      V-REJECT VEC+
    s" qdo_with_a_throwing_body_keeps_zero_trip"
       s" CMV65 ( -- ) 0 0 ?do -99 throw loop 0 drop"
-      V-CERT VEC-ROW
+      V-CERT VEC+
    s" dead_plus_loop_does_not_consume_an_increment"
       s" CMV66 ( ^u8 -- ^u8 ) >r 3 0 do r> unloop exit +loop"
-      V-CERT VEC-ROW ;
+      V-CERT VEC+ ;
 
 : BUILD-LOOP-BACKEDGE-VECTORS ( -- )
    s" dead_again_does_not_check_a_backedge"
       s" CMV67 ( -- ) 3 0 do begin unloop exit again loop"
-      V-CERT VEC-ROW
+      V-CERT VEC+
    s" dead_repeat_restores_the_while_exit"
       s" CMV68 ( -- ) 3 0 do begin true while unloop exit repeat i drop loop"
-      V-CERT VEC-ROW
+      V-CERT VEC+
    s" live_until_requires_entry_obligations"
       s" CMV69 ( -- ) 3 0 do begin unloop true until exit loop"
-      V-REJECT VEC-ROW
+      V-REJECT VEC+
    s" live_again_requires_entry_obligations"
       s" CMV70 ( -- ) 3 0 do begin unloop again loop"
-      V-REJECT VEC-ROW
+      V-REJECT VEC+
    s" live_repeat_requires_entry_obligations"
       s" CMV71 ( -- ) 3 0 do begin true while unloop repeat loop"
-      V-REJECT VEC-ROW ;
+      V-REJECT VEC+ ;
 
 : BUILD-LOOP-CASE-VECTORS ( -- )
    s" case_live_arms_join_obligations"
       s" CMV72 ( -- ) 3 0 do 1 case 1 of unloop endof endcase exit loop"
-      V-REJECT VEC-ROW
+      V-REJECT VEC+
    s" case_dead_arm_restores_entry_obligations"
       s" CMV73 ( -- ) 3 0 do 1 case 1 of unloop exit endof endcase i drop loop"
-      V-CERT VEC-ROW
+      V-CERT VEC+
    s" case_preserves_discharge_before_of"
       s" CMV74 ( -- ) 3 0 do 3 0 do 1 case unloop 1 of endof endcase i drop unloop exit loop loop"
-      V-CERT VEC-ROW ;
+      V-CERT VEC+ ;
 
 : BUILD-LOOP-MATCH-VECTORS ( -- )
    s" match_live_arms_join_obligations"
       s" CMV75 ( -- ) 3 0 do 0 construct cmres cmok MATCH cmres cmok OF drop unloop ENDOF cmerr OF drop  ENDOF ;MATCH exit loop"
-      V-REJECT VEC-ROW
+      V-REJECT VEC+
    s" match_dead_arm_restores_entry_obligations"
       s" CMV76 ( -- ) 3 0 do 0 construct cmres cmok MATCH cmres cmok OF drop unloop exit ENDOF cmerr OF drop  ENDOF ;MATCH i drop loop"
-      V-CERT VEC-ROW
+      V-CERT VEC+
    s" match_both_arms_can_discharge"
       s" CMV77 ( -- ) 3 0 do 0 construct cmres cmok MATCH cmres cmok OF drop unloop ENDOF cmerr OF drop unloop ENDOF ;MATCH exit loop"
-      V-CERT VEC-ROW
+      V-CERT VEC+
    s" match_both_dead_arms_have_no_latch"
       s" CMV78 ( -- ) 3 0 do 0 construct cmres cmok MATCH cmres cmok OF drop unloop exit ENDOF cmerr OF drop unloop exit ENDOF ;MATCH loop"
-      V-CERT VEC-ROW ;
+      V-CERT VEC+ ;
 
 : BUILD-LOOP-RETURN-VECTORS ( -- )
    s" unloop_exit_after_taking_back_a_parked_cell"
       s" CMV79 ( n -- n ) >r 3 0 do r> unloop exit loop"
-      V-CERT VEC-ROW
+      V-CERT VEC+
    s" unloop_exit_cannot_leave_a_parked_cell"
       s" CMV80 ( n -- ) >r 3 0 do unloop exit loop"
-      V-REJECT VEC-ROW ;
+      V-REJECT VEC+ ;
 
 : BUILD-VECTORS ( -- )
    s" straight_line"
       s" CMV1 ( i64 -- i64 ) CHECKER-MODEL-CASES:STEP1"
-      V-CERT VEC-ROW
+      V-CERT VEC+
    s" arity_mismatch"
       s" CMV2 ( i64 -- i64 ) CHECKER-MODEL-CASES:DUP1"
-      V-REJECT VEC-ROW
+      V-REJECT VEC+
    s" branch_arms_join"
       s" CMV3 ( i64 -- i64 ) CHECKER-MODEL-CASES:MK-BOOL if CHECKER-MODEL-CASES:STEP1 else CHECKER-MODEL-CASES:STEP1 then"
-      V-CERT VEC-ROW
+      V-CERT VEC+
    s" branch_arms_disagree"
       s" CMV4 ( i64 -- i64 ) CHECKER-MODEL-CASES:MK-BOOL if CHECKER-MODEL-CASES:STEP1 else CHECKER-MODEL-CASES:DROP1 CHECKER-MODEL-CASES:MK-CELL then"
-      V-REJECT VEC-ROW
+      V-REJECT VEC+
    s" loop_body_neutral"
       s" CMV5 ( i64 -- i64 ) begin CHECKER-MODEL-CASES:MK-BOOL until"
-      V-CERT VEC-ROW
+      V-CERT VEC+
    s" loop_body_not_neutral"
       s" CMV6 ( i64 -- i64 ) begin CHECKER-MODEL-CASES:DUP1 CHECKER-MODEL-CASES:MK-BOOL until"
-      V-REJECT VEC-ROW
+      V-REJECT VEC+
    s" linear_kept_once"
       s" CMV7 ( cmltok -- cmltok ) CHECKER-MODEL-CASES:KEEP-POLY"
-      V-CERT VEC-ROW
+      V-CERT VEC+
    s" linear_copied_after_use"
       s" CMV8 ( cmltok -- cmltok cmltok ) CHECKER-MODEL-CASES:DUP-POLY"
-      V-REJECT VEC-ROW
+      V-REJECT VEC+
    s" linear_dropped_after_use"
       s" CMV9 ( cmltok -- ) CHECKER-MODEL-CASES:DROP-POLY"
-      V-REJECT VEC-ROW
+      V-REJECT VEC+
    s" unclosed_frame"
       s" CMV10 ( i64 -- i64 ) CHECKER-MODEL-CASES:MK-BOOL if CHECKER-MODEL-CASES:STEP1"
-      V-REJECT VEC-ROW
+      V-REJECT VEC+
    BUILD-WIDENING-VECTORS
    BUILD-CONSTRUCT-VECTORS
    BUILD-SCRUTINEE-VECTORS

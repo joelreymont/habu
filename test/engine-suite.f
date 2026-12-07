@@ -1,12 +1,12 @@
 \ engine-suite.f — the behavior suite run BY THE ENGINE ITSELF (bin/hb). A
 \ failure prints F<index>, assertion detail, and exits 1 via T-REPORT.
 \
-\ `search-wl` names the LAST row of one wordlist whose folded name matches. The
-\ definer's duplicate wall keeps every real wordlist at one live row per folded
-\ tail; `undefine` stamps every row it retires with one shared value that is no
-\ wordlist, so retiring a tail twice leaves two rows under it. Cases pin rows by
-\ ROW IDENTITY, the index the row was published at. No case writes a wid
-\ down: every wid is read out of the row that owns it.
+\ `search-wl` names the LAST entry of one wordlist whose folded name matches.
+\ The definer's duplicate wall keeps every real wordlist at one live entry per
+\ folded tail; `undefine` stamps every entry it retires with one shared value
+\ that is no wordlist, so retiring a tail twice leaves two entries under it.
+\ Cases pin entries by ENTRY IDENTITY, the index the entry was published at. No
+\ case writes a wid down: every wid is read out of the entry that owns it.
 
 require src/core/exit-status.f
 require src/lib/type/deftype.f
@@ -623,7 +623,7 @@ s" COK-PRES-PUB-IN ( -- n ) ES-PRES-PUB" CHECK-QUIET-CANDIDATE! -1 T=
 ;package
 s" global effect restored outside the package" T-LABEL
 s" COK-PRES-GLOB ( -- n ) T-PRESO" CHECK-QUIET-CANDIDATE! -1 T=
-s" private row does not resolve qualified" T-LABEL
+s" private entry does not resolve qualified" T-LABEL
 s" CUNK-PRES-QUAL-PRIV ( -- n n ) ES-PRES:T-PRESO" CHECK-QUIET-CANDIDATE! 0 T=
 s" public resolves qualified outside the package" T-LABEL
 s" COK-PRES-QUAL ( -- n ) ES-PRES:ES-PRES-PUB" CHECK-QUIET-CANDIDATE! -1 T=
@@ -671,7 +671,7 @@ ES-NAME-CAP 256 T=
 s" engine resolution: the reference spelling is case-folded" T-LABEL
 es-name-cap 256 T=
 Es-Name-Cap 256 T=
-s" engine resolution: a qualified tail names the public row" T-LABEL
+s" engine resolution: a qualified tail names the public entry" T-LABEL
 ES-RESO:ES-NAME-CAP 3 T=
 ES-RESO:ES-RES-PUB 4 T=
 s" engine resolution: qualifier and tail fold independently" T-LABEL
@@ -705,7 +705,7 @@ public
 1 REJECTION:QUIET +!
 s" engine resolution: an accepted source is the control" T-LABEL
 s" : ES-RES-CONTROL ( -- n ) ES-NAME-CAP ;" ES-RES-REJECT:OUTCOME 0 T=
-s" engine resolution: the control resolved the global row" T-LABEL
+s" engine resolution: the control resolved the global entry" T-LABEL
 ES-RES-CONTROL 256 T=
 s" engine resolution: a public tail is rejected bare outside" T-LABEL
 s" : ES-RES-P1 ( -- n ) ES-RES-PUB ;" ES-RES-REJECT:CAPTURED ES-RES-REJECT:UNDEFINED T=
@@ -724,7 +724,7 @@ s" engine resolution: a duplicate tail is rejected case-folded" T-LABEL
 s" 9 constant es-name-cap" ES-RES-REJECT:OUTCOME 70 T=
 REJECTION:BUFFER$ s" error[E-DUPLICATE-DEFINITION]" STR:CONTAINS? TTRUE
 REJECTION:BUFFER-OFF  1 REJECTION:QUIET +!
-s" engine resolution: the global row survived the rejections" T-LABEL
+s" engine resolution: the global entry survived the rejections" T-LABEL
 ES-NAME-CAP 256 T=
 s" evaluate: a computed 0 throw is rejected as E-THROW-ZERO" T-LABEL
 s" 5 5 - throw" ES-RES-REJECT:OUTCOME E-THROW-ZERO T=
@@ -1274,8 +1274,9 @@ REJECTION:BUFFER-OFF  false REJECTION:JSON !
 T-SIGLESS-CERTIFIES
 : T-PTX-SAME-EXTENT ( span<space-global,f32,e> span<space-global,f32,e> -- ) drop drop ;
 s" COK-PTX-LOAD ( span<space-global,f32,extent-n> gridctx<block-256,extent-n,mask-live> -- tile<f32,block-256,mask-live> ) T-PTX-LOAD" T-CHECK-PASSES
-\ A callee the later rows name is compiled: a call binds the record the engine's
-\ lookup binds, and a row CHECK! alone records has none (the TFAM rows below).
+\ A callee the later cases name is compiled: a call binds the record the
+\ engine's lookup binds, and a word CHECK! alone records has none (the TFAM
+\ cases below).
 : COK-PTX-ID ( span<space-global,f32,extent-n> -- span<space-global,f32,extent-n> ) ;
 s" COK-PTX-ID-CALL ( span<space-global,f32,extent-n> -- span<space-global,f32,extent-n> ) COK-PTX-ID" T-CHECK-PASSES
 s" COK-PTX-RIGID-SHARED ( n -- ) T-MK-SPAN= T-PTX-SAME-EXTENT" T-CHECK-PASSES
@@ -1299,23 +1300,23 @@ s" CBAD-TFAM-PTRARITY ( ptr<a> -- ) drop" T-CHECK-REJECTS
 \ above are compiled words, so the stored sig is the one a real caller binds.
 s" COK-TFAM-NEST-CALL ( acc<t,tile<t,b,m>,b> -- acc<t,tile<t,b,m>,b> ) COK-TFAM-NEST" T-CHECK-PASSES
 s" COK-TFAM-NEST4-CALL ( matrix<tile<x,y,z>,a,b,c> -- matrix<tile<x,y,z>,a,b,c> ) COK-TFAM-NEST4" T-CHECK-PASSES
-\ A row CHECK! alone recorded is the checker's, not the engine's: compiled code
+\ A word CHECK! alone recorded is the checker's, not the engine's: compiled code
 \ cannot call COK-TFAM-SPAN, so a candidate naming it binds nowhere (0).
-s" a checked-only row binds nowhere in compiled code" T-LABEL
+s" a checked-only word binds nowhere in compiled code" T-LABEL
 s" CBAD-TFAM-SPAN-CALL ( span<space-global,f32,extent-n> -- span<space-global,f32,extent-n> ) COK-TFAM-SPAN" CHECK-QUIET-CANDIDATE! 0 T=
-\ The row CHECK! recorded last binds nowhere either: a check run by hand holds
+\ The word CHECK! recorded last binds nowhere either: a check run by hand holds
 \ no unpublished definition, so it opens no pending window for the next check.
-s" COK-LAST-ROW ( -- n ) 1" CHECK! -1 T=
-s" the row CHECK! recorded last binds nowhere in compiled code" T-LABEL
-s" CBAD-LAST-ROW-CALL ( -- n ) COK-LAST-ROW" CHECK-QUIET-CANDIDATE! 0 T=
+s" COK-LAST-WORD ( -- n ) 1" CHECK! -1 T=
+s" the word CHECK! recorded last binds nowhere in compiled code" T-LABEL
+s" CBAD-LAST-WORD-CALL ( -- n ) COK-LAST-WORD" CHECK-QUIET-CANDIDATE! 0 T=
 s" nor for the next CHECK!" T-LABEL
-s" CBAD-LAST-ROW-CHAIN ( -- n ) COK-LAST-ROW" CHECK! 0 T=
+s" CBAD-LAST-WORD-CHAIN ( -- n ) COK-LAST-WORD" CHECK! 0 T=
 \ VERIFY:SOURCE-BUF verifies its source in a candidate scope of its own. The
-\ call follows a second row, so the row recorded last cannot bind it.
+\ call follows a second word, so the word recorded last cannot bind it.
 : CSP-SCOPE ( -- )
    s" : CSPA ( -- n ) 1 ; : CSPB ( -- n ) 2 ; : CSPC ( -- n n ) CSPA CSPB ;"
    VERIFY:SOURCE-BUF ;
-s" a candidate scope's row binds for its later rows" T-LABEL
+s" a candidate scope's word binds for its later words" T-LABEL
 ' CSP-SCOPE catch 0 T=
 s" and nowhere once the scope has closed" T-LABEL
 s" CSP-AFTER ( -- n ) CSPA" CHECK-QUIET-CANDIDATE! 0 T=
@@ -1338,7 +1339,7 @@ NEWTYPE scq-fam<a,b>
 s" COK-SCQ-CALL ( scq-fam<[ n -- n ],f32> -- scq-fam<[ n -- n ],f32> ) COK-SCQ" T-CHECK-PASSES
 s" COK-SCQ-RET ( scq-fam<[ n -- n | U -- U ],f32> -- scq-fam<[ n -- n | U -- U ],f32> )" T-CHECK-PASSES
 s" COK-SCQ-QNEST ( scq-fam<[ [ n -- n ] -- n ],f32> -- scq-fam<[ [ n -- n ] -- n ],f32> )" T-CHECK-PASSES
-\ Malformed rows assert their first cause: a missing ']' first meets the stray
+\ Malformed cases assert their first cause: a missing ']' first meets the stray
 \ ',' as an unknown type.
 s" CBAD-SCQ-NODASH ( scq-fam<[ n n ],f32> -- ) drop" s" error[E-BAD-SIGNATURE]: bad signature at `]`" T-CHECK-SAYS
 s" CBAD-SCQ-NOCLOSE ( scq-fam<[ n -- n ,f32> -- ) drop" s" error[E-UNKNOWN-SIGNATURE-TYPE]: unknown type `,` in signature" T-CHECK-SAYS
@@ -1750,7 +1751,7 @@ RLB c@ 65 T=
 s" link" ES-TMPZ unlink 0 T=
 ES-ROOT$ FS:>PATHZ rmdir 0 T=
 
-\ mmap answers an address as a number; a private cast makes it a byte row.
+\ mmap answers an address as a number; a private cast makes it a byte pointer.
 package ENGINE-SUITE
 CAST: MAP>BYTES ( n -- ^u8 )
 0 4096 3 $1002 -1 0 mmap dup 0 < TFALSE MAP>BYTES dup 65 swap c! c@ 65 T=
@@ -2442,14 +2443,14 @@ TX18-DM TX18-DN TX18-DO TX18-DP TX18-DQ TX18-DR TX18-DS TX18-DT TX18-DU TX18-DV 
 
 package ES-SWL
 
-\ A row's index is ndict@ in the instant before it is published, which is how a
-\ case here can name a row without searching for it.
+\ An entry's index is ndict@ in the instant before it is published, which is how
+\ a case here can name an entry without searching for it.
 : REC-ADDR ( n -- n )   DREC * dbase@ + ;
-\ A dictionary row's address is an integer offset from dbase@.
+\ A dictionary entry's address is an integer offset from dbase@.
 CAST: N>REC ( n -- ^n )
 
-0 constant XT-SLOT          \ a word's code address; a package row's PUBLIC wid
-1 constant PRI-WID-SLOT     \ a package row's PRIVATE wid
+0 constant XT-SLOT          \ a word's code address; a package entry's PUBLIC wid
+1 constant PRI-WID-SLOT     \ a package entry's PRIVATE wid
 5 constant WL-SLOT
 
 variable NS-IDX
@@ -2458,23 +2459,23 @@ variable RET2-IDX
 
 public
 
-: ROW-CELL ( n n -- n ) {: idx:n slot:n :}
+: ENTRY-CELL ( n n -- n ) {: idx:n slot:n :}
    idx REC-ADDR N>REC slot cells + @ ;
 
-: ROW-XT ( n -- n )    XT-SLOT ROW-CELL ;
-: ROW-WID ( n -- n )   WL-SLOT ROW-CELL ;
+: ENTRY-XT ( n -- n )    XT-SLOT ENTRY-CELL ;
+: ENTRY-WID ( n -- n )   WL-SLOT ENTRY-CELL ;
 
 : MARK-NS ( -- )    ndict@ NS-IDX ! ;
 : MARK-RET1 ( -- )  ndict@ RET1-IDX ! ;
 : MARK-RET2 ( -- )  ndict@ RET2-IDX ! ;
 
-: NS-WID ( -- n )       NS-IDX @ ROW-WID ;
-: PKG-PUB-WID ( -- n )  NS-IDX @ ROW-XT ;
-: PKG-PRI-WID ( -- n )  NS-IDX @ PRI-WID-SLOT ROW-CELL ;
-: NS-XT ( -- n )        NS-IDX @ ROW-XT ;
-: RET-WID ( -- n )      RET1-IDX @ ROW-WID ;
-: RET1-XT ( -- n )      RET1-IDX @ ROW-XT ;
-: RET2-XT ( -- n )      RET2-IDX @ ROW-XT ;
+: NS-WID ( -- n )       NS-IDX @ ENTRY-WID ;
+: PKG-PUB-WID ( -- n )  NS-IDX @ ENTRY-XT ;
+: PKG-PRI-WID ( -- n )  NS-IDX @ PRI-WID-SLOT ENTRY-CELL ;
+: NS-XT ( -- n )        NS-IDX @ ENTRY-XT ;
+: RET-WID ( -- n )      RET1-IDX @ ENTRY-WID ;
+: RET1-XT ( -- n )      RET1-IDX @ ENTRY-XT ;
+: RET2-XT ( -- n )      RET2-IDX @ ENTRY-XT ;
 
 ;package
 
@@ -2485,9 +2486,9 @@ public
 : ES-SWL-PUB ( -- n ) 7 ;
 ;package
 
-s" search-wl: a package row carries the namespace marker" T-LABEL
+s" search-wl: a package entry carries the namespace marker" T-LABEL
 ES-SWL:NS-WID -1 T=
-s" search-wl: the namespace key names the package row" T-LABEL
+s" search-wl: the namespace key names the package entry" T-LABEL
 s" ES-SWL-NS" ES-SWL:NS-WID search-wl  ES-SWL:NS-XT T=
 s" search-wl: a package name is not a global tail" T-LABEL
 s" ES-SWL-NS" 0 search-wl 0 T=
@@ -2503,14 +2504,14 @@ s" search-wl: a prefix of a live tail is not that tail" T-LABEL
 s" ES-NAME-CA" 0 search-wl 0 T=
 s" ES-NAME-CAPX" 0 search-wl 0 T=
 
-\ Evaluating a source publishes what it defines and nothing else, so a row's
+\ Evaluating a source publishes what it defines and nothing else, so an entry's
 \ index is still ndict@ in the instant before it.
 ES-SWL:MARK-RET1
 s" : ES-SWL-U ( -- n ) 1 ;" ES-RES-REJECT:OUTCOME 0 T=
-s" search-wl: a live global tail is its own row" T-LABEL
+s" search-wl: a live global tail is its own entry" T-LABEL
 s" ES-SWL-U" 0 search-wl  ES-SWL:RET1-XT T=
 undefine ES-SWL-U
-s" search-wl: a retired row leaves the wordlist it was published in" T-LABEL
+s" search-wl: a retired entry leaves the wordlist it was published in" T-LABEL
 s" ES-SWL-U" 0 search-wl 0 T=
 s" search-wl: the retired key still names it" T-LABEL
 s" ES-SWL-U" ES-SWL:RET-WID search-wl  ES-SWL:RET1-XT T=
@@ -2518,10 +2519,10 @@ ES-SWL:MARK-RET2
 s" : ES-SWL-U ( -- n ) 2 ;" ES-RES-REJECT:OUTCOME 0 T=
 s" search-wl: the replacement owns the tail" T-LABEL
 s" ES-SWL-U" 0 search-wl  ES-SWL:RET2-XT T=
-s" search-wl: one retired row is still the retired key's answer" T-LABEL
+s" search-wl: one retired entry is still the retired key's answer" T-LABEL
 s" ES-SWL-U" ES-SWL:RET-WID search-wl  ES-SWL:RET1-XT T=
 undefine ES-SWL-U
-s" search-wl: with both rows retired the LAST one is the answer" T-LABEL
+s" search-wl: with both entries retired the LAST one is the answer" T-LABEL
 s" ES-SWL-U" ES-SWL:RET-WID search-wl  ES-SWL:RET2-XT T=
 s" search-wl: and the tail is gone from the wordlist" T-LABEL
 s" ES-SWL-U" 0 search-wl 0 T=

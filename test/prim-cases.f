@@ -1,20 +1,20 @@
 \ prim-cases.f — the integer primitive case sets, as data.
 \
-\ One set per row of src/habu/prims.f, in table order: each line is a row's
+\ One set per entry of src/habu/prims.f, in table order: each line is an entry's
 \ inputs and expected outputs, ended by its shape word. The file defines no
 \ word. An includer uses `include`, never `require` (a second includer in one
 \ image must not be skipped).
 
 \ An includer provides:
 \ - `CASES ( n -- )`, which parses the primitive name after it and opens the
-\   set for that name's zero-based overload row, and `;CASES`, which closes it;
+\   set for that name's zero-based overload entry, and `;CASES`, which closes it;
 \ - the fourteen shape words, a flag column being 0 or 1:
 \     SHUF ( n -- )                    1 2 3 4 in, the window's digit spelling out
 \     NN-N NN-F FF-F ( n n n -- )      two inputs, the expected result
 \     N-N N-F ( n n -- )               one input, the expected result
 \     NN-NN ( n n n n -- )             two inputs, the two expected results
 \     NN-THROWS ( n n n -- )           two inputs, the expected throw code
-\     MEM ( n n -- )                   a value put through the row's memory
+\     MEM ( n n -- )                   a value put through the entry's memory
 \                                      scenario, the expected answer
 \     PN-P NP-P PP-N PP-F ( n n n -- ) two inputs, the expected result
 \     P-P ( n n -- )                   one input, the expected result
@@ -71,7 +71,7 @@
            0           0                   0  PN-P
 ;CASES
 
-\ Rows 2-3 run this subtraction; test/compiler/base-pointer-arith-rejections.f types them.
+\ Entries 2-3 run this subtraction; test/compiler/base-pointer-arith-rejections.f types them.
 4 CASES -                              \ (^a ^a -- n)
            8           3                   5  PP-N
            3           8                  -5  PP-N
@@ -513,7 +513,7 @@ $4000000000000000                         62  N-N
          $FF                             $FF  MEM
 ;CASES
 
-\ The 16- and 32-bit rows work at an odd offset. A fetch reads the field of a
+\ The 16- and 32-bit entries work at an odd offset. A fetch reads the field of a
 \ whole cell stored there; a store answers the field and the byte after it.
 0 CASES u16@
      $AB8123                           $8123  MEM

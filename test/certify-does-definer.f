@@ -12,7 +12,7 @@ require src/habu/verify-source.f
 
 \ The resident package definer of section 5, compiled by the engine: its two
 \ spellings, qualified and bare under `using`, are what a source can name it by,
-\ and both reach one row.
+\ and both reach one record.
 package CDD-RESP
 public
 : CDD-RP-D ( n -- ) create , does> ( -- ^n ) ;
@@ -46,8 +46,8 @@ create AREA 2 cells allot
    TEXT CODEGEN:CONTENTS evaluate-closed ;
 ;package
 
-\ The same definer compiled by the engine with its row, private definer and
-\ public wrapper as section 9's sources write them: section 9 reads a source
+\ The same definer compiled by the engine with its declaration, private definer
+\ and public wrapper as section 9's sources write them: section 9 reads a source
 \ that only calls it, and runs it for real.
 package CDD-GQ4
 : CDD-GD4 ( n -- ) CDD-GEN:MAKE ;
@@ -90,7 +90,7 @@ package CERTIFY-DOES-DEFINER
 0 constant UNRESOLVED          \ a name nothing resolves is rejected, E-UNDEFINED
 2 constant DEFERRED            \ a mark leaves the name to the run
 
-\ The engine publishes a does> definer's clause row at creation (habu2.f
+\ The engine publishes a does> definer's clause record at creation (habu2.f
 \ DOESPATCH:EMIT); the pre-verifier, which runs no definer, reads it from text.
 
 \ A scanned word binds through the checker overlay only while the neutral scope
@@ -135,7 +135,7 @@ package CERTIFY-DOES-DEFINER
    s" C6 ( -- ^n ) CDD-QUAL" CDD-VERDICT ACCEPTED T=
    s" the wrapper's created word certifies the same effect" T-LABEL
    s" C7 ( -- ^n ) CDD-WRAP" CDD-VERDICT ACCEPTED T=
-   s" a bare wrapper call under `using` records the same row" T-LABEL
+   s" a bare wrapper call under `using` records the same record" T-LABEL
    s" C8 ( -- ^n ) CDD-BARE" CDD-VERDICT ACCEPTED T=
    s" the wrapper's created word is rejected against a bare cell" T-LABEL
    s" C9 ( -- n ) CDD-WRAP" CDD-VERDICT REJECTED T=
@@ -143,13 +143,13 @@ package CERTIFY-DOES-DEFINER
 
 \ Section 3: what a body has to be before it counts as a wrapper. A definer call
 \ reached only conditionally, twice or inside a quotation says nothing about
-\ what the word creates, so nothing is recorded (here and the last three rows of
-\ section 5): the wrapper rule is not a prefix match on "calls something that
+\ what the word creates, so nothing is recorded (here and the last three cases
+\ of section 5): the wrapper rule is not a prefix match on "calls something that
 \ creates". Such a word still calls `create`, so a top-level statement running
 \ it marks its wordlist: a later name nothing there resolves is left to the run
 \ (DEFERRED, src/core/checker.f UNSEEN-COVERS?), not rejected as UNRESOLVED. The
-\ run takes the latch sections, which reject names as UNRESOLVED, before this one
-\ marks this file's wordlist.
+\ run takes the latch sections, which reject names as UNRESOLVED, before this
+\ one marks this file's wordlist.
 : CDD-SECTION-NOT-A-WRAPPER ( -- )
    s\" package CERTIFY-DOES-DEFINER\npublic\n: CDD-CD ( n -- ) create , does> ( -- ^n ) ;\n: CDD-IFW ( n -- ) dup 0= if drop 1 then CDD-CD ;\n2 CDD-IFW CDD-COND\n;package\n"
       VERIFY:SOURCE-BUF-IN-SCOPE
@@ -168,7 +168,7 @@ package CERTIFY-DOES-DEFINER
    s" a definer inside a quotation records nothing" T-LABEL
    s" C12 ( -- ^n ) CERTIFY-DOES-DEFINER:CDD-QUOT" CDD-VERDICT DEFERRED T= ;
 
-\ Section 4: the learned row is the row the engine publishes.
+\ Section 4: the learned record is the record the engine publishes.
 \ The same definition, compiled and run by the engine: CDD-LIVE-ONE's effect
 \ here comes from DOESPATCH:EMIT, not from the scanner, and the two agree on
 \ both the acceptance and the rejection.
@@ -178,7 +178,7 @@ package CERTIFY-DOES-DEFINER
 : CDD-LIVE-READ ( -- n ) CDD-LIVE-ONE @ ;
 
 : CDD-SECTION-LIVE ( -- )
-   s" the engine's own row certifies the clause effect" T-LABEL
+   s" the engine's own record certifies the clause effect" T-LABEL
    s" C13 ( -- ^n ) CDD-LIVE-ONE" CDD-LIVE-VERDICT ACCEPTED T=
    s" and rejects the bare cell the scanner rejects" T-LABEL
    s" C14 ( -- n ) CDD-LIVE-ONE" CDD-LIVE-VERDICT REJECTED T=
@@ -190,11 +190,11 @@ package CERTIFY-DOES-DEFINER
 \ store the checker wrote when it certified their clause. Without that store,
 \ tools/check.f rejects as E-UNDEFINED a word a resident definer creates, as
 \ the resident CODEGEN:BUFFER creates src/lib/ffi-callback.f's NAME. The
-\ last rows are the latch's lifetime: the store is written between two checker
+\ last cases are the latch's lifetime: the store is written between two checker
 \ entry points. The engine checks a clause and then the definer's body; the
 \ scanner checks the body and then the clause. Either order must leave a plain
 \ definition with nothing, and a rejected clause nothing at all. The
-\ rejection row's `error[E-DOES-TWICE]` record on stderr is the rejection
+\ rejection case's `error[E-DOES-TWICE]` record on stderr is the rejection
 \ being measured, not a test failure.
 : CDD-SECTION-RESIDENT ( -- )
    s\" package CERTIFY-DOES-DEFINER\npublic\n8 CDD-RES-D CDD-RES-ONE\n;package\n" VERIFY:SOURCE-BUF-IN-SCOPE
@@ -216,7 +216,7 @@ package CERTIFY-DOES-DEFINER
    s" a source-read wrapper of a resident definer creates what it creates" T-LABEL
    s" C19 ( -- ^n ) CERTIFY-DOES-DEFINER:CDD-RES-WRAPMADE" CDD-VERDICT ACCEPTED T=
    s\" package CERTIFY-DOES-DEFINER\npublic\nCDD-RES-W CDD-RES-WMADE\n;package\n" VERIFY:SOURCE-BUF-IN-SCOPE
-   s" a RESIDENT wrapper creates what its definer creates (the walk's row)" T-LABEL
+   s" a RESIDENT wrapper creates what its definer creates (the walk's record)" T-LABEL
    s" C20 ( -- ^n ) CERTIFY-DOES-DEFINER:CDD-RES-WMADE" CDD-VERDICT ACCEPTED T=
    s\" package CERTIFY-DOES-DEFINER\npublic\n2 CDD-RES-IFW CDD-RES-CONDMADE\n;package\n" VERIFY:SOURCE-BUF-IN-SCOPE
    s" a resident definer behind a conditional records nothing" T-LABEL
@@ -253,8 +253,8 @@ package CERTIFY-DOES-DEFINER
 \ Section 7: the wrapper latch's lifetime. The wrapper fact is learned by the
 \ body walk, and three walks are not a definition's own body: a candidate, a
 \ `does>` clause, and the definer body whose own clause already says what it
-\ creates. Each row below is a record published right after one of those walks,
-\ and each must be untouched by it.
+\ creates. Each case below checks a record published right after one of those
+\ walks, which must be untouched by it.
 : CDD-SECTION-WRAP-LATCH ( -- )
    s" a candidate body may be a wrapper shape and still teach nothing" T-LABEL
    s" C28 ( n -- ) CDD-RES-D" CDD-LIVE-VERDICT ACCEPTED T=
@@ -269,7 +269,7 @@ package CERTIFY-DOES-DEFINER
    s\" package CERTIFY-DOES-DEFINER\npublic\n5 CDD-RES-CD CDD-CD-MADE\nCDD-CD-MADE CDD-CD-X\n;package\n" VERIFY:SOURCE-BUF-IN-SCOPE
    s" a definer whose clause calls a definer creates its OWN clause" T-LABEL
    s" C31 ( -- ) CERTIFY-DOES-DEFINER:CDD-CD-MADE" CDD-VERDICT ACCEPTED T=
-   s" and not the row the definer that clause calls creates" T-LABEL
+   s" and not the record the definer that clause calls creates" T-LABEL
    s" C32 ( -- ^n ) CERTIFY-DOES-DEFINER:CDD-CD-MADE" CDD-VERDICT REJECTED T=
    s" what that clause created is no definer either" T-LABEL
    s" C33 ( -- ^n ) CERTIFY-DOES-DEFINER:CDD-CD-X" CDD-VERDICT UNRESOLVED T=
@@ -283,40 +283,41 @@ package CERTIFY-DOES-DEFINER
    ;] CHECK:SCOPED ;
 
 \ Section 9: a definer that writes its word as text; a `generates: D ( effect )`
-\ row states what D makes. Section 10 reads FUNCTION:'s group, section 11 holds
-\ a row to the scope that recorded it, section 12 is the engine rejecting a row.
-\ CDD-GEN:MAKE leaves nothing a scanner can read: its word exists only once the
-\ text it builds is evaluated, which the pre-pass never does. The row states the
-\ effect on the private definer, and the public wrapper inherits it as section
-\ 2's wrapper does. The row may sit before or after `public`: either way the
-\ private definer is the only CDD-GD* defined when the row is read.
+\ declaration states what D makes. Section 10 reads FUNCTION:'s group, section
+\ 11 holds a record to the scope that recorded it, section 12 is the engine
+\ rejecting a declaration. CDD-GEN:MAKE leaves nothing a scanner can read: its
+\ word exists only once the text it builds is evaluated, which the pre-pass
+\ never does. The declaration states the effect on the private definer, and the
+\ public wrapper inherits it as section 2's wrapper does. The declaration may
+\ sit before or after `public`: either way the private definer is the only
+\ CDD-GD* defined when the declaration is read.
 : CDD-SECTION-GENERATES ( -- ) [:
    s\" package CDD-GQ1\n: CDD-GD1 ( n -- ) CDD-GEN:MAKE ;\ngenerates: CDD-GD1 ( -- ^n )\npublic\n: CDD-GD1 ( n -- ) CDD-GD1 ;\n;package\n5 CDD-GQ1:CDD-GD1 CDD-GD1-ONE\n"
       VERIFY:SOURCE-BUF-IN-SCOPE
-   s" a generated word certifies as its row's effect" T-LABEL
+   s" a generated word certifies as its declaration's effect" T-LABEL
    s" C45 ( -- ^n ) CDD-GD1-ONE" CDD-VERDICT ACCEPTED T=
    s" and is rejected against a bare cell" T-LABEL
    s" C46 ( -- n ) CDD-GD1-ONE" CDD-VERDICT REJECTED T=
    s\" package CDD-GQ2\n: CDD-GD2 ( n -- ) CDD-GEN:MAKE ;\npublic\ngenerates: CDD-GD2 ( -- ^n )\n: CDD-GD2 ( n -- ) CDD-GD2 ;\n;package\n5 CDD-GQ2:CDD-GD2 CDD-GD2-ONE\n"
       VERIFY:SOURCE-BUF-IN-SCOPE
-   s" a row after `public` names the private definer too" T-LABEL
+   s" a declaration after `public` names the private definer too" T-LABEL
    s" C47 ( -- ^n ) CDD-GD2-ONE" CDD-VERDICT ACCEPTED T=
    s" C48 ( -- n ) CDD-GD2-ONE" CDD-VERDICT REJECTED T=
    s\" 5 CDD-GQ4:CDD-GD4 CDD-GD4-MADE\n" VERIFY:SOURCE-BUF-IN-SCOPE
-   s" a resident row reaches a source that only calls its wrapper" T-LABEL
+   s" a resident declaration reaches a source that only calls its wrapper" T-LABEL
    s" C49 ( -- ^n ) CDD-GD4-MADE" CDD-VERDICT ACCEPTED T=
    s" C50 ( -- n ) CDD-GD4-MADE" CDD-VERDICT REJECTED T=
    ;] CHECK:SCOPED ;
 
 \ The resident definer run for real: CDD-GD4-LIVE is the word the evaluated text
-\ defines, checked against the effect that text declares, so the row is pinned
-\ against the generated word rather than against itself.
+\ defines, checked against the effect that text declares, so the declaration is
+\ pinned against the generated word rather than against itself.
 8 CDD-GQ4:CDD-GD4 CDD-GD4-LIVE
 
 : CDD-SECTION-GENERATES-LIVE ( -- )
-   s" the generated word certifies as the effect its row states" T-LABEL
+   s" the generated word certifies as the effect its declaration states" T-LABEL
    s" C51 ( -- ^n ) CDD-GD4-LIVE" CDD-VERDICT ACCEPTED T=
-   s" and rejects the bare cell the row rejects" T-LABEL
+   s" and rejects the bare cell the declaration rejects" T-LABEL
    s" C52 ( -- n ) CDD-GD4-LIVE" CDD-VERDICT REJECTED T= ;
 
 \ Section 10: FUNCTION:.
@@ -337,8 +338,9 @@ FUNCTION: CDD-FN getpid ( -- i32 ) ;FUNCTION
    s" C56 ( -- ^n ) CERTIFY-DOES-DEFINER:CDD-FN-READ" CDD-VERDICT REJECTED T=
    ;] CHECK:SCOPED ;
 
-\ Section 11: a row lives as long as its scope. A popped scope hands its symbol
-\ ids out again, so a row outliving it would make that id's next word a definer.
+\ Section 11: a record lives as long as its scope. A popped scope hands its
+\ symbol ids out again, so a record outliving it would make that id's next word
+\ a definer.
 
 \ A neutral scope that pops, as tools/check.f reads a source.
 : CDD-SCOPED ( str -- n )
@@ -350,19 +352,20 @@ FUNCTION: CDD-FN getpid ( -- i32 ) ;FUNCTION
 
 \ The stale pair's E-UNDEFINED line on stderr is the rejection being measured.
 : CDD-SECTION-SCOPES ( -- )
-   s" a source read in two scopes takes its row once in each" T-LABEL
+   s" a source read in two scopes takes its record once in each" T-LABEL
    CDD-REPLAY$ CDD-SCOPED 0 T=
    CDD-REPLAY$ CDD-SCOPED 0 T=
    s" the stale pair's definer reads in a scope that pops" T-LABEL
    s\" : CDD-SD ( n -- ) create , does> ( -- ^n ) ;\n" CDD-SCOPED 0 T=
-   s" and its row does not outlive the ids that scope gave out" T-LABEL
+   s" and its record does not outlive the ids that scope gave out" T-LABEL
    s\" : CDD-SE ( -- n ) 5 ;\nCDD-SE CDD-SF\n: CDD-SU ( -- ^n ) CDD-SF ;\n" CDD-SCOPED 70 T= ;
 
-\ Section 12: the engine rejects a row it cannot keep with an E-GENERATES-DECL
-\ record that names the row's word and why. A row on a word that reads no name
-\ after it, `evaluate` or a deferred word is rejected too: kept, it makes the
-\ pre-pass take the token after a call as a made name the load never makes.
-: CDD-ROW-REJECTED ( [ -- ] str -- )
+\ Section 12: the engine rejects a declaration it cannot keep with an
+\ E-GENERATES-DECL record that names the declaration's word and why. A
+\ declaration on a word that reads no name after it, `evaluate` or a deferred
+\ word is rejected too: kept, it makes the pre-pass take the token after a call
+\ as a made name the load never makes.
+: CDD-DECL-REJECTED ( [ -- ] str -- )
    {: ws:str :}
    REJECTION:CAPTURE
    70 TTHROWSQ
@@ -371,28 +374,28 @@ FUNCTION: CDD-FN getpid ( -- i32 ) ;FUNCTION
    REJECTION:BUFFER-OFF ;
 
 : CDD-SECTION-GENERATES-REJECTED ( -- )
-   s" a row read before its definer is defined is rejected" T-LABEL
+   s" a declaration read before its definer is defined is rejected" T-LABEL
    [: s\" generates: CDD-GL ( -- ^n )\n: CDD-GL ( n -- ) CDD-GEN:MAKE ;\n" evaluate-closed ;]
-      s" `CDD-GL`, which is not defined here" CDD-ROW-REJECTED
-   s" a row on a definer whose clause states its word is rejected" T-LABEL
+      s" `CDD-GL`, which is not defined here" CDD-DECL-REJECTED
+   s" a declaration on a definer whose clause states its word is rejected" T-LABEL
    [: s\" generates: CDD-RES-D ( -- ^n )\n" evaluate-closed ;]
-      s" `CDD-RES-D`, which already states what it makes" CDD-ROW-REJECTED
+      s" `CDD-RES-D`, which already states what it makes" CDD-DECL-REJECTED
    s\" : CDD-G2 ( n -- ) CDD-GEN:MAKE ;\ngenerates: CDD-G2 ( -- ^n )\n" evaluate-closed
-   s" a second row on one definer is rejected" T-LABEL
+   s" a second declaration on one definer is rejected" T-LABEL
    [: s\" generates: CDD-G2 ( -- ^n )\n" evaluate-closed ;]
-      s" `CDD-G2`, which already states what it makes" CDD-ROW-REJECTED
+      s" `CDD-G2`, which already states what it makes" CDD-DECL-REJECTED
    s" an effect the checker cannot parse is rejected" T-LABEL
    [: s\" : CDD-GI ( n -- ) CDD-GEN:MAKE ;\ngenerates: CDD-GI ( -- i32 )\n" evaluate-closed ;]
-      s" `CDD-GI` with an effect that cannot be recorded" CDD-ROW-REJECTED
-   s" a row on a word that reads no name after it is rejected" T-LABEL
+      s" `CDD-GI` with an effect that cannot be recorded" CDD-DECL-REJECTED
+   s" a declaration on a word that reads no name after it is rejected" T-LABEL
    [: s\" : CDD-GN ( n -- ) drop ;\ngenerates: CDD-GN ( -- ^n )\n" evaluate-closed ;]
-      s" `CDD-GN`, which is deferred or reads no name" CDD-ROW-REJECTED
-   s" a row on a deferred word is rejected" T-LABEL
+      s" `CDD-GN`, which is deferred or reads no name" CDD-DECL-REJECTED
+   s" a declaration on a deferred word is rejected" T-LABEL
    [: s\" defer CDD-GF ( n -- )\ngenerates: CDD-GF ( -- ^n )\n" evaluate-closed ;]
-      s" `CDD-GF`, which is deferred or reads no name" CDD-ROW-REJECTED
-   s" a row on evaluate, which reads no name, is rejected" T-LABEL
+      s" `CDD-GF`, which is deferred or reads no name" CDD-DECL-REJECTED
+   s" a declaration on evaluate, which reads no name, is rejected" T-LABEL
    [: s\" generates: evaluate ( -- )\n" evaluate-closed ;]
-      s" `evaluate`, which is deferred or reads no name" CDD-ROW-REJECTED ;
+      s" `evaluate`, which is deferred or reads no name" CDD-DECL-REJECTED ;
 
 \ Section 13: a clause's body ends as its colon twin's does (checker.f
 \ CHECK-DOES-RUN); rejected clauses' diagnostics are captured, not printed.
