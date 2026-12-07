@@ -452,6 +452,68 @@ STRUCTURE part-test DERIVE addr
    SORT:PARTITION-POINT {: to:n :}
    plan parts terms lo hi columns from to MERGED-FITTING ;
 
+\ The active graph's text place among the store's texts plus 1, 0 for the
+\ default graph.
+: GRAPH-PLACE ( ^plan -- n )
+   {: plan :}
+   plan PLAN-GRAPH @ {: g:str :}
+   g STR:LEN 0= if 0 exit then
+   plan PLAN-STORE @ STORE-TEXTS @ g FIND-MEMBER 1+ ;
+
+\ The place in fits of the fit of predicate p, subject s, object o and
+\ graph g, else -1.
+: FIND-FIT ( ^plan n n n n -- n )
+   {: plan p:n s:n o:n g:n :}
+   plan PLAN-HEADS-OF-FITS @ {: heads:^ :}
+   p heads VEC:COUNT < 0= if -1 exit then
+   plan PLAN-FITS @ {: fits:^ :}
+   heads p VEC:AT @
+   begin dup 0<> while
+      1- {: at:n :}
+      fits at VEC:AT {: f:^ :}
+      f FIT-S @ s =  f FIT-O @ o = and  f FIT-GRAPH @ g = and
+      if at exit then
+      f FIT-OLDER @
+   repeat drop -1 ;
+
+\ Keeps recs as the fit of predicate p, subject s, object o and graph g.
+: KEEP-FIT ( ^plan n n n n ^VEC:vector<n> -- )
+   {: plan p:n s:n o:n g:n recs:^ :}
+   plan PLAN-HEADS-OF-FITS @ {: heads:^ :}
+   plan PLAN-FITS @ {: fits:^ :}
+   plan PLAN-FIT-RECORDS @ {: records:^ :}
+   heads p 1+ VEC:ENSURE
+   heads p VEC:AT {: head:^ :}
+   fits VEC:COUNT {: at:n :}
+   fits VEC:PUSH {: f:^ :}
+   head @ f FIT-OLDER !  s f FIT-S !  o f FIT-O !  g f FIT-GRAPH !
+   records VEC:COUNT f FIT-FIRST !
+   recs LEN 0 ?do recs i VEC:AT @ records VEC:PUSH ! loop
+   at 1+ head ! ;
+
+\ The records of the fit at, in the work arena, counted as candidates.
+: FIT-RECORDS ( ^plan n -- ^VEC:vector<n> )
+   {: plan at:n :}
+   plan PLAN-FITS @ {: fits:^ :}
+   plan PLAN-FIT-RECORDS @ {: records:^ :}
+   fits at VEC:AT FIT-FIRST @ {: first:n :}
+   at 1+ fits VEC:COUNT = if records VEC:COUNT
+   else fits at 1+ VEC:AT FIT-FIRST @ then {: past:n :}
+   plan past first - +CANDIDATES
+   INDEXES past first ?do plan swap records i VEC:AT @ +WORK-INDEX loop ;
+
+\ IRI-FITTING's records, which depend only on the parts' kept places and
+\ the graph, tested once per compile.
+: KEPT-FITTING ( ^plan ^VEC:vector<part-test> -- ^VEC:vector<n> )
+   {: plan parts:^ :}
+   parts 1 VEC:AT PART-TEST-KEPT @
+   parts 0 VEC:AT PART-TEST-KEPT @ 1+  parts 2 VEC:AT PART-TEST-KEPT @ 1+
+   plan GRAPH-PLACE {: p:n s:n o:n g:n :}
+   plan p s o g FIND-FIT {: at:n :}
+   at 0< 0= if plan at FIT-RECORDS exit then
+   plan parts IRI-FITTING {: recs:^ :}
+   plan p s o g recs KEEP-FIT recs ;
+
 \ Each record is tested once, its index kept in the work arena until the
 \ choices are made; the triple's read and sources are counted at its node.
 : TRIPLE-ITEM ( ^plan ^VEC:vector<item> n -- )
@@ -462,7 +524,7 @@ STRUCTURE part-test DERIVE addr
    plan triple PART-TESTS {: parts:^ :}
    plan TREE {: state :}
    state state triple NODE-B@ NODE-K N-IRI = if
-      plan parts IRI-FITTING
+      plan parts KEPT-FITTING
    else plan parts ALL-FITTING then {: recs:^ :}
    it ITEM-CHOICES @ recs LEN VEC:RESERVE
    recs LEN 0 ?do plan it recs i VEC:AT @ TRIPLE-CHOICE loop

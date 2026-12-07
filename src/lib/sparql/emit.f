@@ -421,6 +421,9 @@ private
       plan PLAN-NUMBERS !
    al VEC:NEW-BYTES plan PLAN-KEPT !
    al 0 [type] ^VEC:vector<u8> VEC:NEW plan PLAN-PLACES !
+   al 0 [type] u32 VEC:NEW plan PLAN-HEADS-OF-FITS !
+   al 0 [type] fit VEC:NEW plan PLAN-FITS !
+   al 0 [type] u32 VEC:NEW plan PLAN-FIT-RECORDS !
    state plan PLAN-SYNTAX ! store plan PLAN-STORE ! al plan PLAN-AL !
    members plan PLAN-MEMBERS !
    store STORE-LIMIT @ state BUILDING-CALLS CALL-SHARE

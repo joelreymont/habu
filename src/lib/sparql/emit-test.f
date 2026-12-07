@@ -5251,6 +5251,40 @@ HEAVY-SLICE-READ
    SLOTS-STORE al PAIR-SQL s" EXISTS (" TEXT-AFTER
    s"  AS v0" STR:COUNT-SUB 0 T= ;
 
+\ Sources of urn:p: t.a in graph urn:g1, t.b in graph urn:g2.
+: TWO-GRAPHS-STORE ( -- str )
+   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}}, \"sources\": [{\"from\": \"t.a\", \"graph\": {\"type\": \"uri\", \"value\": \"urn:g1\"}, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}, {\"from\": \"t.b\", \"graph\": {\"type\": \"uri\", \"value\": \"urn:g2\"}, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}]}" ;
+
+\ One constant triple in two named graphs reads in each the sources it
+\ reads there alone.
+: TEST-TWO-GRAPHS ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   s" a constant triple alone in urn:g1 reads t.a" T-LABEL
+   s" SELECT (COUNT(*) AS ?n) WHERE { GRAPH <urn:g1> { <urn:x> <urn:p> <urn:y> } }"
+   TWO-GRAPHS-STORE al PAIR-SQL {: one:str :}
+   one s" t.a AS " STR:COUNT-SUB 1 T=  one s" t.b AS " STR:COUNT-SUB 0 T=
+   s" a constant triple in urn:g1 and urn:g2 reads t.a and t.b" T-LABEL
+   s" SELECT (COUNT(*) AS ?n) WHERE { GRAPH <urn:g1> { <urn:x> <urn:p> <urn:y> } GRAPH <urn:g2> { <urn:x> <urn:p> <urn:y> } }"
+   TWO-GRAPHS-STORE al PAIR-SQL {: both:str :}
+   both s" t.a AS " STR:COUNT-SUB 1 T=  both s" t.b AS " STR:COUNT-SUB 1 T= ;
+
+\ Sources of urn:p: t.a of any subject and a number, t.b of urn:z and an IRI.
+: SUBJECT-OBJECT-STORE ( -- str )
+   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}, \"num\": {\"in\": \"t.num\", \"out\": \"t.num_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#integer\"]}}, \"sources\": [{\"from\": \"t.a\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p\"}}, \"o\": {\"col\": \"o\", \"shape\": \"num\"}}, {\"from\": \"t.b\", \"graph\": null, \"s\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:z\"}}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}]}" ;
+
+\ Two triples of one predicate whose constants differ only in the object, or
+\ only in the subject, each read the sources they fit.
+: TEST-SUBJECT-OBJECT-FITS ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   s" ?s <urn:p> 5 reads t.a, ?t <urn:p> <urn:y> reads t.b" T-LABEL
+   s" SELECT (COUNT(*) AS ?n) WHERE { ?s <urn:p> 5 . ?t <urn:p> <urn:y> }"
+   SUBJECT-OBJECT-STORE al PAIR-SQL {: objects:str :}
+   objects s" t.a AS " STR:COUNT-SUB 1 T=  objects s" t.b AS " STR:COUNT-SUB 1 T=
+   s" <urn:x> <urn:p> ?o reads t.a, ?t <urn:p> ?u reads t.a and t.b" T-LABEL
+   s" SELECT (COUNT(*) AS ?n) WHERE { <urn:x> <urn:p> ?o . ?t <urn:p> ?u }"
+   SUBJECT-OBJECT-STORE al PAIR-SQL {: subjects:str :}
+   subjects s" t.a AS " STR:COUNT-SUB 2 T=  subjects s" t.b AS " STR:COUNT-SUB 1 T= ;
+
 \ A MINUS sharing no variable with the patterns before it removes nothing:
 \ it compiles as the query without it, taking no alias.
 : TEST-MINUS-UNSHARED ( ^ARENA:arena -- ) {: arena:^ :}
@@ -5931,7 +5965,8 @@ HEAVY-SLICE-READ
    [: TEST-EXISTS-OPTIONAL ;] ARENA:WITH [: TEST-MERGE-NAMES ;] ARENA:WITH
    [: TEST-MET-AGAIN ;] ARENA:WITH
    [: TEST-OPTIONAL-OWN ;] ARENA:WITH [: TEST-REACH ;] ARENA:WITH
-   [: TEST-DEAD-FILTERS ;] ARENA:WITH ;
+   [: TEST-DEAD-FILTERS ;] ARENA:WITH [: TEST-TWO-GRAPHS ;] ARENA:WITH
+   [: TEST-SUBJECT-OBJECT-FITS ;] ARENA:WITH ;
 
 TEST-EMIT
 
