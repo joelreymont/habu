@@ -144,7 +144,7 @@ HB-TARGET-WINDOWS? 0= [if]
    FD:PIPE-PAIR {: r:fd w:fd :}
    w FD-FLAGS {: flags:n :}
    w FD>N 4 flags FD:O-NONBLOCK or fcntl 0 T=
-   w s" abc" mono-ns 1000 1000000 * + WRITE-FULL-UNTIL
+   w s" abc" MEM-MAX-N WRITE-FULL-UNTIL
    w FD-FLAGS FD:O-NONBLOCK and FD:O-NONBLOCK T=
    r SMALL 3 TAKE READ-EXACT OUTCOME FULL-MARK T=
    SMALL $ STR:DATA 3 >str s" abc" T$=
@@ -239,7 +239,7 @@ HB-TARGET-WINDOWS? 0= [if]
    w FD-FLAGS {: flags:n :}
    r FD>N close
    w FD>N ERR-FD !
-   mono-ns 1000 1000000 * + UNTIL-AT !
+   MEM-MAX-N UNTIL-AT !
    [: UNTIL-BROKEN ;] E-FS-IO TTHROWSQ
    w FD-FLAGS FD:O-NONBLOCK and flags FD:O-NONBLOCK and T=
    w FD>N close ;

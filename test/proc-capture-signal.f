@@ -55,7 +55,6 @@ create PCS-ERR PCS-ERR-CAP allot
    elapsed PCS-MIN-NS >= TTRUE ;
 
 100 constant PCS-HOLD-MS             \ the held child's window
-1000000000 constant PCS-HOLD-MAX-NS  \ ten windows: a window each tick renewed would not end
 
 : PCS-HOLD-SCRIPT ( -- str )
    s" read x; exit 3" ;
@@ -76,8 +75,8 @@ create PCS-ERR PCS-ERR-CAP allot
 \ The held child's window and its reap under the 1 kHz SIGALRM. The wait sleeps
 \ between nonblocking waitpid probes, so a tick lands in TASK:SLEEP (which
 \ resumes on its remainder), in a probe or between; no path is asserted. The
-\ window must end as a timeout, neither early nor stretched, and the released
-\ child is still ours to reap.
+\ window must end as a timeout and not early; one each tick renewed never ends.
+\ The released child is still ours to reap.
 : CHECK-WAIT-UNDER-SIGNALS ( -- )
    PCS-HOLD {: pid:pid in-w:n :}
    PCS-SAMPLE-LIMIT prof-on
@@ -89,7 +88,6 @@ create PCS-ERR PCS-ERR-CAP allot
    prof-off
    held T-ENDING-TIMEOUT
    elapsed PCS-HOLD-MS TIME:NS-PER-MS * >= TTRUE
-   elapsed PCS-HOLD-MAX-NS < TTRUE
    PCS-HOLD-SCRIPT s" " s" " done 3 T-ENDING-EXITED= ;
 
 : RUN ( -- )

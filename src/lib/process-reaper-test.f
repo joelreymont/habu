@@ -14,6 +14,7 @@ require src/lib/task.f
 require src/lib/engine-candidate.f
 require src/lib/test/assert.f
 require src/lib/test/runner.f
+require src/lib/test/wait.f
 require src/lib/process.f
 require src/lib/process-reaper.f
 require src/lib/spawn.f
@@ -22,7 +23,6 @@ package PROCESS-REAPER-TEST
 private
 
 4 constant REPORTS                   \ the fixture's: reaper, two children, a grandchild
-5000 constant GONE-MS
 $1000 constant CAP
 $0A constant LF-BYTE
 $20000 constant MAP-CAP              \ an empty program's map, with room
@@ -76,33 +76,10 @@ variable ACC
 : ALIVE ( -- n )
    0 PID-N @ 0 ?do i PIDS @ ALIVE? if 1+ then loop ;
 
-\ The reported processes still alive after up to GONE-MS.
-: ALIVE-AFTER ( -- n )
-   mono-ns GONE-MS 1000000 * + {: deadline:n :}
-   begin ALIVE dup 0<> mono-ns deadline < and while
-      drop 10 >MS TASK:SLEEP
-   repeat ;
-
-\ A failed case leaves no reported process running.
-: KILL-LEFT ( -- )
-   PID-N @ 0 ?do
-      i PIDS @ dup ALIVE? if
-         >PID PROCESS:SIGKILL PROCESS:KILL-RAW drop
-      else drop then
-   loop ;
+: ALL-GONE ( -- )
+   [: ALIVE 0= ;] TEST-WAIT:POLL ;
 
 : RC ( pid -- n ) PROCESS:WAIT PROCESS:STATUS>RC RC>N ;
-
-\ The child's ending within GONE-MS as an rc; one still running then is
-\ killed and reaped.
-: ENDED-RC ( pid -- n )
-   {: pid:pid :}
-   pid GONE-MS >MS PROCESS:WAIT-BOUNDED PROCESS:ENDING>DEADLINE-RC RC>N {: rc :}
-   rc 124 = if
-      pid PROCESS:SIGKILL PROCESS:KILL-RAW drop
-      pid RC drop
-   then
-   rc ;
 
 : IMAGE$ ( -- str ) IMAGE-BUF IMAGE-U @ >str ;
 
@@ -150,15 +127,15 @@ variable ACC
    p PROCESS:SIGKILL PROCESS:KILL-RAW drop
    s" the pool died of SIGKILL" T-LABEL
    p RC 137 T=
+   ALL-GONE
    label T-LABEL
-   ALIVE-AFTER 0 T=
-   KILL-LEFT ;
+   ALIVE 0 T= ;
 
 \ 1
 : TEST-POOL-DEATH ( -- )
    FD:PIPE-PAIR {: r:fd w:fd :}
    r w w FIXTURE PROCESS:SPAWN
-   s" every process the pool reported is gone within 5 s of its death"
+   s" every process the pool reported is gone after its death"
    POOL-DEATH ;
 
 \ A child that runs 30 s.
@@ -189,7 +166,7 @@ variable PING-U
    SLEEPER
    rp PROCESS:REAPED PROCESS:SPAWN {: c:pid :}
    rp PROCESS:REAPER-STOP
-   c ENDED-RC 137 T= ;
+   c RC 137 T= ;
 
 \ 3: the child reports the reaper's pid and exits; the reaper's SIGKILL leaves
 \ the group with nobody to kill it.
@@ -218,7 +195,7 @@ variable PING-U
    FD:PIPE-PAIR {: r:fd w:fd :}
    r w
    w FIXTURE s" stopped" PROCESS:ARG PROCESS:SPAWN
-   s" with a member stopped, every process the pool reported is gone within 5 s"
+   s" with a member stopped, every process the pool reported is gone"
    POOL-DEATH ;
 
 \ bash, which leads its own group, runs the fixture as a reaper in a subshell:

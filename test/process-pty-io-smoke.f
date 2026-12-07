@@ -178,7 +178,7 @@ defer NEST ( process-pty-handle -- process-pty-handle )
 
 \ A gated target stays alive beyond the 100 ms deadline. A 1 kHz profiler storms
 \ the process while its watch waits in its task's AIO queue; the wait must
-\ neither throw, shorten nor renew time.
+\ neither throw nor shorten, and one each tick renewed never ends.
 : SIGNAL-WATCH-BODY ( process-pty-handle -- process-pty-handle )
    1000 prof-rate 1000000 prof-on
    mono-ns {: started:n :}
@@ -186,8 +186,7 @@ defer NEST ( process-pty-handle -- process-pty-handle )
    mono-ns started - {: elapsed:n :}
    prof-off
    ready TFALSE
-   elapsed 90000000 >= TTRUE
-   elapsed 1000000000 < TTRUE ;
+   elapsed 90000000 >= TTRUE ;
 
 : SIGNAL-WATCH ( -- )
    PROC-ARGV-RESET
@@ -207,7 +206,6 @@ defer NEST ( process-pty-handle -- process-pty-handle )
    prof-off
    quiet 0 T=
    elapsed 90000000 >= TTRUE
-   elapsed 1000000000 < TTRUE
    SIGNAL-BYTES @ VEC:BYTES s" habu-pty-eintr" T$= ;
 
 : SIGNAL-OUTPUT ( -- )

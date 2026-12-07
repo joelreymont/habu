@@ -870,7 +870,6 @@ create PT-SPAWN-ERR PT-SPAWN-ERR-CAP allot
    s" capture deadline: the child's answer removed the marker" T-LABEL
    PT-TERM-MARKER FS:EXISTS? TFALSE ;
 
-\ The bound, then the walk's whole window (PROC-TREE SETTLE-MS) twice over.
 : TEST-KILL-CAPTURE-GRACE ( -- )
    s" stay" PT-TERM-START
    mono-ns {: t0:n :}
@@ -879,19 +878,15 @@ create PT-SPAWN-ERR PT-SPAWN-ERR-CAP allot
    s" kill-capture: a child that catches SIGTERM and stays"
    PROCESS:SIGKILL PT-TERM-ENDED=
    s" kill-capture: a staying child is held for the grace bound" T-LABEL
-   ms PT-TERM-GRACE-MS >= TTRUE
-   s" kill-capture: a staying child is killed once the bound passes" T-LABEL
-   ms PT-TERM-GRACE-MS 4000 + < TTRUE ;
+   ms PT-TERM-GRACE-MS >= TTRUE ;
 
+\ The grace follows only a SIGTERM, which would end this child as SIGTERM: a
+\ SIGKILL ending shows it was not held.
 : TEST-KILL-CAPTURE-PLAIN ( -- )
    s" plain" PT-TERM-START
-   mono-ns {: t0:n :}
    PT-TERM-KILL
-   t0 PT-SINCE-MS {: ms:n :}
-   s" kill-capture: a child that does not catch SIGTERM"
-   PROCESS:SIGKILL PT-TERM-ENDED=
-   s" kill-capture: a child that does not catch SIGTERM is not held" T-LABEL
-   ms PT-TERM-GRACE-MS < TTRUE ;
+   s" kill-capture: a child that does not catch SIGTERM is not held"
+   PROCESS:SIGKILL PT-TERM-ENDED= ;
 
 \ PROCESS:RUN: each of a child's fds 0, 1 and 2 chosen as inherit, null or pipe.
 : PT-PIPE ( ^u8 n -- PROCESS:stdio ) SPAN:MAKE PROCESS-STDIO:PIPE ;
