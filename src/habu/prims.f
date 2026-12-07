@@ -219,7 +219,7 @@ PERSISTED-PTR-VARIABLE INDEX
    ENTRY-HERE F-REF-OFF OPEN-FIELD !
    parse-name dup STR:LEN F-REF-LEN OPEN-FIELD ! NAME-SPAN, ;
 
-\ Marks the open entry's checker row a trust boundary: a CHECKED caller is
+\ Marks the open entry a trust boundary: a CHECKED caller is
 \ rejected, while a TRUSTED: body may use it.
 : ETRUSTED-ONLY ( -- )
    F-FLAGS OPEN-FIELD dup @ FL-TRUSTED-ONLY or swap ! ;

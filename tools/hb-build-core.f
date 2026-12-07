@@ -474,7 +474,7 @@ CAST: >WRITER ( n -- [ bool [ str -- ] -- ] )
 : WRITER ( -- [ bool [ str -- ] -- ] )
    s" KERNEL-OBJECT" s" WRITE" TREE-WORD >WRITER ;
 
-\ The tree's PRIM-SPEC:ROWS-WRITE, which the `rows` link compiled.
+\ The tree's PRIM-SPEC:ROWS-WRITE, which the `prims` link compiled.
 CAST: >ENTRIES-WRITER ( n -- [ [ str -- ] -- ] )
 
 TYPED-VARIABLE PRIMS-LOADED? bool       \ PRIMS-BODY's walk has loaded src/habu/prims.f

@@ -97,7 +97,7 @@ CAST: AS-WORKS-ENTRY ( [ n ^n -- ^u8 ] -- n )
    operand kind w EXTENT {: bytes:n :}
    kind VARIABLE-KIND = operand 0<> and
    DEFAULT-N @ DEFAULT-CAP >= and if
-      s" compiler workspace: the default table is full at DEFAULT-CAP rows"
+      s" compiler workspace: the default table is full at DEFAULT-CAP entries"
       EXIT-STATUS:FULL die
    then
    bytes FIT {: off:n :}

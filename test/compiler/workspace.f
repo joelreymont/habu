@@ -68,7 +68,7 @@ create CWK-FOOB 1 allot
    src PROCESS:WAIT-FOREVER SUBJECT:RUN {: out:str err:str oc :}
    src out err oc 90 T-ENDING-EXITED=
    err
-   s" compiler workspace: the default table is full at DEFAULT-CAP rows"
+   s" compiler workspace: the default table is full at DEFAULT-CAP entries"
    STR:CONTAINS? TTRUE ;
 ;package
 

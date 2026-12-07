@@ -161,7 +161,7 @@ package ENGINE-EMIT
    6 XREG-RBASE BPWN-CELL LDR,  7 XREG-RBASE BPWBASE-CELL LDR,
    17 0 MOVZ, ;
 
-: C-BP-WATCH-ROW ( -- )
+: C-BP-WATCH-ENTRY ( -- )
    22 17 3 LSLI,  22 7 22 ADD,  23 22 0 LDR,
    9 23 0 ADDI,  LHEX LABEL@ BL,
    9 23 0 LDR,  LHEX LABEL@ BL,
@@ -219,7 +219,7 @@ package ENGINE-EMIT
    C-BP-WATCH-HEAD
    wloop LBL,
       17 6 CMP,  C-GE wdone BCOND,
-      C-BP-WATCH-ROW  wloop B,
+      C-BP-WATCH-ENTRY  wloop B,
    wdone LBL, ;
 
 \ LTRAPH, the trap signal entry: a BPTAB hit past its skip count is reported,
@@ -911,7 +911,7 @@ variable LREPLAYTRAP
    14 14 1 ADDI,  14 XREG-RBASE WIDN-CELL STR,
    14 XREG-RBASE DICT-CHANGES-CELL LDR,  14 14 1 ADDI,  14 XREG-RBASE DICT-CHANGES-CELL STR,
    done B,
-   s" E-SEAL-VIOLATION habu: namespace-private index not a live package row below NDICT, or a row that has a private wordlist"
+   s" E-SEAL-VIOLATION habu: namespace-private index not a live package record below NDICT, or a record that has a private wordlist"
    bad EXIT-STATUS:SEAL-VIOLATION REJECT-AT
    done LBL, ;
 
@@ -1000,7 +1000,7 @@ variable LREPLAYTRAP
    11 XREG-RBASE PKG-PUB-CELL STR,  12 XREG-RBASE PKG-PRI-CELL STR,
    1 XREG-RBASE PKG-PARENT-CELL STR,  9 XREG-RBASE PKG-REC-CELL STR,
    done B,
-   s" E-SEAL-VIOLATION habu: package-scope! row not a live package row below NDICT with a private wordlist, a part outside a package or inside a part, or -1 with a parent"
+   s" E-SEAL-VIOLATION habu: package-scope! index not a live package record below NDICT with a private wordlist, a part outside a package or inside a part, or -1 with a parent"
    bad EXIT-STATUS:SEAL-VIOLATION REJECT-AT
    done LBL, ;
 
@@ -1121,7 +1121,7 @@ variable LREPLAYTRAP
    14 XREG-RBASE WIDN-CELL LDR,  14 15 8 STR,
    14 14 1 ADDI,  14 XREG-RBASE WIDN-CELL STR,
    done B,
-   s" E-SEAL-VIOLATION habu: replay-private with no overlay, an index not a live package row below NDICT, a grant to a row that has one, or a take-back below the saved WIDN"
+   s" E-SEAL-VIOLATION habu: replay-private with no overlay, an index not a live package record below NDICT, a grant to a record that has one, or a take-back below the saved WIDN"
    bad EXIT-STATUS:SEAL-VIOLATION REJECT-AT
    done LBL, ;
 
@@ -1926,10 +1926,10 @@ package ENGINE-EMIT
 \ two, x15 = flags: 1 when the bound record is a seeded primitive, 2 when the
 \ used publics hold two distinct records (then nothing binds and both are
 \ named). Clobbers x2-x17 as the leaves do.
-\ Seeded is the identity of an operator row's word: the boot copies the
+\ Seeded is the identity of an operator declaration's word: the boot copies the
 \ primitives' records to dict[0..LNCOUNT), and every later record (a package
 \ word, an EXPORT alias, a redefinition after `undefine`) sits above. An
-\ operator row may claim its token only when the lookup bound that
+\ operator declaration may claim its token only when the lookup bound that
 \ primitive's own record.
 : EMIT-SCOPE-REC ( -- )
    LBL LBL LBL {: two:label have:label notseed:label :}

@@ -106,18 +106,18 @@
 \ RUN-LOADER clears it however the load ends, so no other load reports it: not
 \ a file the load reads, nor the load after it.
 \
-\ A primitive row opens only in a file the engine provides, prims.f, which the
+\ A primitive entry opens only in a file the engine provides, prims.f, which the
 \ LSP's definition index scans; in any other file `EPRIM:` and `EPPRIM:` are
-\ ordinary words. A row is read as its opener reads it: the name, and a package
-\ row's package before it, are read raw, so either may be spelled as a definer
+\ ordinary words. An entry is read as its opener reads it: the name, and a package
+\ entry's package before it, are read raw, so either may be spelled as a definer
 \ or parsing word (`EPRIM: create EPRIM;`). The body is read raw too: it holds
 \ only atoms, spelled `PE-...` or `;PE-...`, the flags `ETRUSTED-ONLY`,
 \ `EIMMEDIATE` and `EFIXED-ABI`, and `REF` clauses, `REF` and the token after
-\ it; any other body token makes the row malformed. prims.f's
-\ `EPRIM:` and `EPPRIM:` rows end at the first `EPRIM;` or `ECLOSE-PRIVATE`
-\ that is not a `REF` operand. A row is known by its opener's spelling: a
+\ it; any other body token makes the entry malformed. prims.f's
+\ `EPRIM:` and `EPPRIM:` entries end at the first `EPRIM;` or `ECLOSE-PRIVATE`
+\ that is not a `REF` operand. An entry is known by its opener's spelling: a
 \ binding cannot tell prims.f's opener from its own definition when the scan
-\ reads prims.f. No `parses-through:` declaration can bound an engine row:
+\ reads prims.f. No `parses-through:` declaration can bound an engine entry:
 \ prims.f loads before that word is defined.
 \
 \ A top-level token no arm acts on is one the load runs; `'` ticks its operand.
@@ -3660,74 +3660,74 @@ variable LOAD-U
    s [: QUIET-TOP? ;] s LOADER-AT ;
 
 public
-\ Writes, open after its help, the record of the row opened at line l, column c
+\ Writes, open after its help, the record of the entry opened at line l, column c
 \ that the token t tu breaks or, with tu 0, that the source ends inside.
-: ROW-REJECT ( str n n -- ) {: t:str l:n c:n :}
-   s" E-MALFORMED-REGISTRY-ROW" REJECTION:OPEN
+: ENTRY-REJECT ( str n n -- ) {: t:str l:n c:n :}
+   s" E-MALFORMED-REGISTRY-ENTRY" REJECTION:OPEN
    t STR:LEN 0= IF s" found the end of the source" REJECTION:EMIT-STR
    ELSE s" found " REJECTION:EMIT-STR  t TICKED THEN
-   s"  in the primitive-axiom row opened at " REJECTION:EMIT-STR
+   s"  in the primitive-axiom entry opened at " REJECTION:EMIT-STR
    l REJECTION:EMIT-U  s" :" REJECTION:EMIT-STR  c REJECTION:EMIT-U
    t REJECTION:AT
-   t STR:LEN 0= IF s" the source ends before the row closes"
-   ELSE s" breaks the row" THEN REJECTION:EMIT-STR
+   t STR:LEN 0= IF s" the source ends before the entry closes"
+   ELSE s" breaks the entry" THEN REJECTION:EMIT-STR
    REJECTION:HELP
-   s" a row's name and package are neither an opener nor a closer, "
+   s" an entry's name and package are neither an opener nor a closer, "
    REJECTION:EMIT-STR
    s" its body holds only `PE-` or `;PE-` atoms, `REF` clauses "
    REJECTION:EMIT-STR
    s" and the flags `ETRUSTED-ONLY`, `EIMMEDIATE` and `EFIXED-ABI`, "
    REJECTION:EMIT-STR
    s" and it ends at `EPRIM;` or `ECLOSE-PRIVATE`: " REJECTION:EMIT-STR
-   t STR:LEN 0= IF s" close the row"
-   ELSE s" close the row before this token or replace it" THEN REJECTION:EMIT-STR ;
+   t STR:LEN 0= IF s" close the entry"
+   ELSE s" close the entry before this token or replace it" THEN REJECTION:EMIT-STR ;
 private
 
-\ The token t tu breaks the row the top-level token opened.
-: ROW-MALFORMED ( str -- ) {: t:str :}
+\ The token t tu breaks the entry the top-level token opened.
+: ENTRY-MALFORMED ( str -- ) {: t:str :}
    TOP-CUR-A @ REJECTION:LOCATE drop drop {: l:n c:n :}
-   t l c ROW-REJECT  EXIT-STATUS:REJECTED REJECTION:STOP ;
+   t l c ENTRY-REJECT  EXIT-STATUS:REJECTED REJECTION:STOP ;
 
-: ROW-ENDED ( -- )
-   SOURCE@ SOURCE-U @ + 0 >str ROW-MALFORMED ;
+: ENTRY-ENDED ( -- )
+   SOURCE@ SOURCE-U @ + 0 >str ENTRY-MALFORMED ;
 
-\ The row's next raw token; none left makes the row malformed at the
+\ The entry's next raw token; none left makes the entry malformed at the
 \ source's end.
-: ROW-TOKEN! ( -- )
+: ENTRY-TOKEN! ( -- )
    RAW!
-   TOKEN-U @ 0= IF ROW-ENDED THEN ;
+   TOKEN-U @ 0= IF ENTRY-ENDED THEN ;
 
-: ROW-TOKEN-SEEN ( -- )
+: ENTRY-TOKEN-SEEN ( -- )
    TOKEN-A @ TOKEN-U @ >str BODY-TOKEN-SEEN ;
 
-\ A header token names the row's primitive or package. None, an opener or a
+\ A header token names the entry's primitive or package. None, an opener or a
 \ closer is rejected as a missing header, though the opener takes either as a name.
-: ROW-HEADER ( -- )
+: ENTRY-HEADER ( -- )
    NEXT-RAW {: s:str :}
-   s STR:LEN 0= IF ROW-ENDED THEN
-   s SOURCE-SYNTAX:ENTRY-OPENER? IF s ROW-MALFORMED THEN
-   s SOURCE-SYNTAX:ENTRY-CLOSER? IF s ROW-MALFORMED THEN ;
+   s STR:LEN 0= IF ENTRY-ENDED THEN
+   s SOURCE-SYNTAX:ENTRY-OPENER? IF s ENTRY-MALFORMED THEN
+   s SOURCE-SYNTAX:ENTRY-CLOSER? IF s ENTRY-MALFORMED THEN ;
 
-\ A row starts clear of the last body's literal, as every body reader does.
-: RECORD-PRIM-ROW ( -- )
+\ An entry starts clear of the last body's literal, as every body reader does.
+: RECORD-PRIM-ENTRY ( -- )
    BODY-PREV-CLEAR
-   ROW-HEADER
+   ENTRY-HEADER
    BEGIN
-      ROW-TOKEN!
+      ENTRY-TOKEN!
       TOKEN-A @ TOKEN-U @ >str SOURCE-SYNTAX:ENTRY-CLOSER? IF EXIT THEN
       TOKEN-A @ TOKEN-U @ >str SOURCE-SYNTAX:ENTRY-REF? IF
-         ROW-TOKEN-SEEN  ROW-TOKEN!
+         ENTRY-TOKEN-SEEN  ENTRY-TOKEN!
       ELSE
          TOKEN-A @ TOKEN-U @ >str SOURCE-SYNTAX:ENTRY-ATOM? 0= IF
-            TOKEN-A @ TOKEN-U @ >str ROW-MALFORMED
+            TOKEN-A @ TOKEN-U @ >str ENTRY-MALFORMED
          THEN
       THEN
-      ROW-TOKEN-SEEN
+      ENTRY-TOKEN-SEEN
    AGAIN ;
 
 : RECORD-PPRIM ( -- )
-   ROW-HEADER
-   RECORD-PRIM-ROW ;
+   ENTRY-HEADER
+   RECORD-PRIM-ENTRY ;
 
 : ENGINE-FILE? ( -- bool )
    COMPOSE-CUR-PATH-U @ 0= IF false EXIT THEN
@@ -4099,7 +4099,7 @@ ENUM definer-arm DERIVE eq
    layout-buffer defer-layout-buffer typed-buffer typed-variable
    byte-buffer user-slot dynamic-buffer arena-def heap-def
    cwork-span cwork-variable
-   constant-def address-def defer-def prim-row pprim-row trusted-def
+   constant-def address-def defer-def prim-entry pprim-entry trusted-def
    cast-decl linear-decl undefine-name generates-decl immediate-mark export-def
    function-open callback-open function-clause function-close callback-close
    unread learned created
@@ -4178,9 +4178,9 @@ ENUM definer-arm DERIVE eq
    s s" begin-structure" STR:=CI
    IF construct definer-arm raw-structure EXIT THEN
    s s" EPRIM:" STR:=CI
-   IF ENGINE-FILE? IF construct definer-arm prim-row EXIT THEN THEN
+   IF ENGINE-FILE? IF construct definer-arm prim-entry EXIT THEN THEN
    s s" EPPRIM:" STR:=CI
-   IF ENGINE-FILE? IF construct definer-arm pprim-row EXIT THEN THEN
+   IF ENGINE-FILE? IF construct definer-arm pprim-entry EXIT THEN THEN
    s s" trusted:" STR:=CI IF construct definer-arm trusted-def EXIT THEN
    s s" cast:" STR:=CI IF construct definer-arm cast-decl EXIT THEN
    s s" linear:" STR:=CI IF construct definer-arm linear-decl EXIT THEN
@@ -4295,8 +4295,8 @@ ENUM definer-arm DERIVE eq
       constant-def OF RECORD-CONSTANT ENDOF
       address-def OF s" -- ^a" DEF-STORAGE RAW-TRUST-NEXT ENDOF
       defer-def OF TRUST-DEFER ENDOF
-      prim-row OF RECORD-PRIM-ROW ENDOF
-      pprim-row OF RECORD-PPRIM ENDOF
+      prim-entry OF RECORD-PRIM-ENTRY ENDOF
+      pprim-entry OF RECORD-PPRIM ENDOF
       trusted-def OF TRUSTED-DEFINITION ENDOF
       cast-decl OF [: CAST-DECLARATION ;] IDENTITY-OUTCOME ENDOF
       linear-decl OF [: LINEAR-DECLARATION ;] IDENTITY-OUTCOME ENDOF

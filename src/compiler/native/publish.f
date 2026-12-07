@@ -194,8 +194,8 @@ EXPORT CHECK:REC-WIDE-PUBLISH
 
 public
 
-\ Each publishes the emission NEMIT holds sealed, so it runs before the
-\ backend's RETIRE clears it.
+\ Each publishes the emission NEMIT holds sealed, so it runs before
+\ NEMIT:CLEAR clears it.
 : PUBLISH-PENDING ( -- )
    NULL-PTR 0 >str PUBLISH-CODE  REC-WIDE-PUBLISH ;
 

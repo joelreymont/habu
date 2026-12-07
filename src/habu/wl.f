@@ -1,4 +1,4 @@
-\ wl.f - the wordlist ids the engine gives a meaning. Its startup row loads it
+\ wl.f - the wordlist ids the engine gives a meaning. The start-up list loads it
 \ after boot-cells.f and before checker.f, which reads it.
 package WL
 public

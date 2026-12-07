@@ -1,7 +1,7 @@
 \ profile.f - WPROF, the Wasm V1 the backend targets: features, call arity and
 \ memory layout. The target contract carries only BASE and SCALAR-FP for wasm
 \ (src/compiler/target.f MASK-WASM), so these numbers live here. A Wasm build
-\ loads it as a start-up row before `require` exists, after
+\ loads it as a start-up file before `require` exists, after
 \ src/habu/stack-abi.f (src/habu/boot-files.f), so it requires nothing.
 
 package WPROF

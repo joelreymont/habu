@@ -45,24 +45,24 @@ private
 
    s" a parsing word in a row body makes the row malformed" T-LABEL
    [: PARSER-BODY ;]
-   S\" error[E-MALFORMED-REGISTRY-ROW]: found `postpone` in the primitive-axiom row opened at 1:1\n --> <input>:1:12\n  |\n1 | EPRIM: FOO postpone EPRIM; PE-N EPRIM;\n  |            ^^^^^^^^ breaks the row\n  = help: a row's name and package are neither an opener nor a closer, its body holds only `PE-` or `;PE-` atoms, `REF` clauses and the flags `ETRUSTED-ONLY`, `EIMMEDIATE` and `EFIXED-ABI`, and it ends at `EPRIM;` or `ECLOSE-PRIVATE`: close the row before this token or replace it\n"
+   S\" error[E-MALFORMED-REGISTRY-ENTRY]: found `postpone` in the primitive-axiom entry opened at 1:1\n --> <input>:1:12\n  |\n1 | EPRIM: FOO postpone EPRIM; PE-N EPRIM;\n  |            ^^^^^^^^ breaks the entry\n  = help: an entry's name and package are neither an opener nor a closer, its body holds only `PE-` or `;PE-` atoms, `REF` clauses and the flags `ETRUSTED-ONLY`, `EIMMEDIATE` and `EFIXED-ABI`, and it ends at `EPRIM;` or `ECLOSE-PRIVATE`: close the entry before this token or replace it\n"
    REJECTED
 
    s" a source that ends inside a row makes the row malformed" T-LABEL
    [: OPEN-ROW ;]
-   S\" error[E-MALFORMED-REGISTRY-ROW]: found the end of the source in the primitive-axiom row opened at 1:1\n --> <input>:1:16\n  |\n1 | EPRIM: FOO PE-N\n  |                ^ the source ends before the row closes\n  = help: a row's name and package are neither an opener nor a closer, its body holds only `PE-` or `;PE-` atoms, `REF` clauses and the flags `ETRUSTED-ONLY`, `EIMMEDIATE` and `EFIXED-ABI`, and it ends at `EPRIM;` or `ECLOSE-PRIVATE`: close the row\n"
+   S\" error[E-MALFORMED-REGISTRY-ENTRY]: found the end of the source in the primitive-axiom entry opened at 1:1\n --> <input>:1:16\n  |\n1 | EPRIM: FOO PE-N\n  |                ^ the source ends before the entry closes\n  = help: an entry's name and package are neither an opener nor a closer, its body holds only `PE-` or `;PE-` atoms, `REF` clauses and the flags `ETRUSTED-ONLY`, `EIMMEDIATE` and `EFIXED-ABI`, and it ends at `EPRIM;` or `ECLOSE-PRIVATE`: close the entry\n"
    REJECTED
 
    s" a closer where a row's name stands makes the row malformed" T-LABEL
    [: s" EPRIM: EPRIM; PE-N EPRIM;"
       s" src/habu/prims.f" s" <input>" VERIFY:SOURCE-COMPOSE-QUIET-IN-SCOPE ;]
-   S\" error[E-MALFORMED-REGISTRY-ROW]: found `EPRIM;` in the primitive-axiom row opened at 1:1\n --> <input>:1:8\n"
+   S\" error[E-MALFORMED-REGISTRY-ENTRY]: found `EPRIM;` in the primitive-axiom entry opened at 1:1\n --> <input>:1:8\n"
    REJECTED
 
    s" an opener where a row's package stands makes the row malformed" T-LABEL
    [: s" EPPRIM: EPRIM: FOO PE-N ECLOSE-PRIVATE"
       s" src/habu/prims.f" s" <input>" VERIFY:SOURCE-COMPOSE-QUIET-IN-SCOPE ;]
-   S\" error[E-MALFORMED-REGISTRY-ROW]: found `EPRIM:` in the primitive-axiom row opened at 1:1\n --> <input>:1:9\n"
+   S\" error[E-MALFORMED-REGISTRY-ENTRY]: found `EPRIM:` in the primitive-axiom entry opened at 1:1\n --> <input>:1:9\n"
    REJECTED ;
 
 public
