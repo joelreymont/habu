@@ -248,12 +248,11 @@ private
    then
    plan s names plan query s ORDER-KEYS DISTINCT-SQL dup ;
 
-\ r's projected solutions, a derived table in frame into, native where native;
-\ with ORDER BY its column i is each solution's place.
-: SELECTED ( ^plan n ^relation n ^VEC:vector<^item>
+\ r's solutions projected to names, a derived table in frame into, native
+\ where native; with ORDER BY its column i is each solution's place.
+: SELECTED ( ^plan n ^relation n ^VEC:vector<^item> ^VEC:vector<n>
       -- ^rel ^VEC:vector<binding> bool )
-   {: plan query:n r:^ into:n late:^ :}
-   plan query NAMES {: names:^ :}
+   {: plan query:n r:^ into:n late:^ names:^ :}
    plan query r GROUPS {: s:^ :}
    plan query s EXTEND
    plan TREE query NODE-FLAGS@ F-DISTINCT and 0<> if
@@ -292,7 +291,7 @@ private
    plan NEW-SQL {: v:^ :}
    fixed bytes > if v ha bytes OVERSIZE v exit then
    plan PLAN-AFTER-SLICE @ {: late:^ :}
-   plan query r plan PLAN-FRAME @ late SELECTED
+   plan query r plan PLAN-FRAME @ late names SELECTED
       {: t:^ cols:^ ranked:bool :}
    plan NEW-SQL {: from:^ :} plan NEW-CLAUSE {: where:^ :}
    plan plan t from +AS cols RELABEL
@@ -355,7 +354,7 @@ private
    plan AL 0 [type] aggregate VEC:NEW plan PLAN-AGGREGATES !
    1 plan PLAN-SERIAL +! plan PLAN-SERIAL @ plan PLAN-FRAME !
    plan EDGE-SELECT query NULL-PTR NULL-PTR PUSH-LEVEL
-   plan query plan query SOLUTIONS outer NULL-PTR SELECTED drop
+   plan query plan query SOLUTIONS outer NULL-PTR plan query NAMES SELECTED drop
       {: t:^ cols:^ :}
    plan query SLICED? if plan t cols SLICE-TABLE else t then {: table:^ :}
    plan POP-LEVEL
