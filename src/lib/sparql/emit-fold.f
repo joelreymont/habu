@@ -967,8 +967,8 @@ STRUCTURE unshared DERIVE addr FIELD var n FIELD terms ^n ;STRUCTURE
    {: plan it:^ :}
    it ITEM-UNFOLDED @ {: g:^ :}
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
-   plan WORK-AL 0 [type] item VEC:NEW {: one:^ :}
-   g RELATION-TRIPLE @ one VEC:PUSH COPY-ITEM
+   plan WORK-AL 1 [type] item VEC:NEW {: one:^ :}
+   g RELATION-TRIPLE @ one 0 VEC:AT COPY-ITEM
    plan PLAN-COLLECTED @ {: outer:^ :}
    it ITEM-FILTERS @ plan PLAN-COLLECTED !
    plan one 0 1 g RUN
@@ -1155,6 +1155,8 @@ STRUCTURE unshared DERIVE addr FIELD var n FIELD terms ^n ;STRUCTURE
    plan PLAN-LEVELS @ k VEC:AT {: l:^ :}
    l LEVEL-GIVEN @ {: given:^ :} l LEVEL-NODE @ {: node:n :}
    plan AL 0 [type] item VEC:NEW {: items:^ :}
+   \ At most the owner's reach and one item per given item.
+   items  given VEC:COUNT 1+  VEC:RESERVE
    plan AL 0 [type] n VEC:NEW {: filters:^ :}
    plan EDGE-GROUP node items filters PUSH-LEVEL
    plan owner given items +OWNER-REACH
