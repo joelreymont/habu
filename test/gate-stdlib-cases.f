@@ -311,6 +311,10 @@ SUITE compiler-divide-literal
    test/compiler/divide-literal.f
 ;SUITE
 
+SUITE compiler-multiply-literal
+   test/compiler/multiply-literal.f
+;SUITE
+
 SUITE interpreter-number
    test/interpreter-number.f
 ;SUITE

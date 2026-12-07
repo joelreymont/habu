@@ -620,6 +620,11 @@ variable SLOT-FL-N                   \ the slots SLOT-FL holds
 
 : CONST2? ( -- bool ) TOP 1- CONST? TOP CONST? and ;
 
+: SWAP-AT ( n n -- ) {: a:n b:n :}
+   a VS-KIND @ a VS-VAL @ {: ka:n va:n :}
+   b a COPY-ENTRY
+   ka va b ENTRY! ;
+
 \ The second entry, in a vreg no entry but the top one holds, holds the result;
 \ the top entry, which may share that vreg (`dup *`), goes.
 : INTO-SECOND ( -- vreg vreg )
@@ -639,21 +644,6 @@ variable SLOT-FL-N                   \ the slots SLOT-FL holds
    then
    INTO-SECOND {: d:vreg s:vreg :}
    d s o EMIT-OP
-   TOP REMOVE ;
-
-: MUL2 ( -- )
-   2 ENSURE
-   CONST2? if [: * ;] FOLD2 exit then
-   TOP ENTRY-IMM? if
-      TOP 1- NO-ENTRY OWN TOP VS-VAL @ EMIT-MUL-LIT
-      TOP REMOVE exit
-   then
-   TOP 1- ENTRY-IMM? if
-      TOP NO-ENTRY OWN TOP 1- VS-VAL @ EMIT-MUL-LIT
-      TOP 1- REMOVE exit
-   then
-   INTO-SECOND {: d:vreg s:vreg :}
-   d s EMIT-MULX
    TOP REMOVE ;
 
 : DIVISOR? ( -- bool )
@@ -683,6 +673,22 @@ variable SLOT-FL-N                   \ the slots SLOT-FL holds
    then
    INTO-SECOND {: d:vreg s:vreg :}
    d s o EMIT-SHIFT
+   TOP REMOVE ;
+
+\ A constant operand goes on top, since `*` commutes; 2^k there is a shift by k.
+: MUL2 ( -- )
+   2 ENSURE
+   CONST2? if [: * ;] FOLD2 exit then
+   TOP 1- CONST? if TOP 1- TOP SWAP-AT then
+   TOP CONST? if TOP VS-VAL @ POW2-EXP else -1 then {: k:n :}
+   k 0= if TOP REMOVE exit then
+   k 0 > if k TOP VS-VAL !  [: lshift ;] SH-LEFT SHIFT2 exit then
+   TOP ENTRY-IMM? if
+      TOP 1- NO-ENTRY OWN TOP VS-VAL @ EMIT-MUL-LIT
+      TOP REMOVE exit
+   then
+   INTO-SECOND {: d:vreg s:vreg :}
+   d s EMIT-MULX
    TOP REMOVE ;
 
 \ A cell is 8 bytes on every T0 target.
@@ -744,11 +750,6 @@ variable SLOT-FL-N                   \ the slots SLOT-FL holds
    k CONST? if k VS-KIND @ k VS-VAL @ PUSH-KIND exit then
    VS-N @ VS-MAX = if EVICT k 1- else k then {: j:n :}
    j VREG@ PUSH-REG ;
-
-: SWAP-AT ( n n -- ) {: a:n b:n :}
-   a VS-KIND @ a VS-VAL @ {: ka:n va:n :}
-   b a COPY-ENTRY
-   ka va b ENTRY! ;
 
 : DUP1 ( -- ) 1 ENSURE TOP PICK-ENTRY ;
 : OVER1 ( -- ) 2 ENSURE TOP 1- PICK-ENTRY ;
