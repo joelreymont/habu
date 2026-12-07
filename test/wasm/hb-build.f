@@ -527,6 +527,10 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
    s" init-main.f" SOURCE!
    s" a top-level call of a word that keeps MAIN in a cell is rejected at the call" T-LABEL
    s" init-main.wasm" s" init-main.f:4:1" s" `INIT` may run the entry at build time" ENTRY-AT-LOAD
+   S\" : MAIN ( -- ) .\" x\" ;\n: L ( n -- ) [: ;] swap 0 ?do dup execute drop [: MAIN ;] loop drop ;\n2 L\n"
+   s" loop-main.f" SOURCE!
+   s" a top-level call of a word whose loop carries MAIN to its next pass is rejected at the call" T-LABEL
+   s" loop-main.wasm" s" loop-main.f:3:3" s" `L` may run the entry at build time" ENTRY-AT-LOAD
    S\" : MAIN ( -- ) .\" x\" ;\n: IM ( -- ) MAIN ; immediate\n: F ( -- ) IM ;\n"
    s" imm-main.f" SOURCE!
    s" an immediate word that runs MAIN is rejected where a definition calls it" T-LABEL

@@ -3049,10 +3049,12 @@ sections above.
   becomes (`ERASE dup MINT swap` included). A called word that
   throws is assumed to overwrite its declared inputs unless its own body
   proves otherwise. The literal and `['] W` carry W's evidence, including
-  through a local bound to that same tick. A declared quotation
-  parameter, typed `xt<effect>` cell or `defer` may throw and keeps no cell
-  intact, so a catch of it leaves its window stale. A tick of a
-  never-returning callee still fits against its declared output row.
+  through a local bound to that same tick; one a loop carries on either stack
+  may throw and keeps no cell intact from the loop's entry, since a later pass
+  may hold another quotation, so bind it to a local before the loop. A
+  declared quotation parameter, typed `xt<effect>` cell or `defer` may throw
+  and keeps no cell intact, so a catch of it leaves its window stale. A tick
+  of a never-returning callee still fits against its declared output row.
 - **Linear and multi-cell values respect the stale boundary.** A linear
   handle that a throw path of the caught body may replace or consume is
   stale: reading it is `E-STALE-READ`, and dropping it is a linear rejection.
@@ -3116,7 +3118,11 @@ sections above.
   `E-MISMATCH`, `the body narrows an input quotation after running it on any
   stack`. An unsigned word that runs an input quotation on any stack infers
   `[ -- ]` for it: `: T6 IF drop [: ;] THEN [: ;] swap execute execute ;`
-  takes `[ -- ] bool`, so `5 [: drop 7 ;] false T6` is `E-MISMATCH`.
+  takes `[ -- ] bool`, so `5 [: drop 7 ;] false T6` is `E-MISMATCH`. A loop's
+  back edge that carries a quotation with a fact (`creates`, `renders`) the one
+  the loop started with lacks, as in
+  `[: drop ;] begin dup XV ! drop [: create , ;] over 0 > until`, is
+  `E-LOOP-CARRIED`: start the loop with a quotation whose type states the facts.
 - **Return-stack cells never cross a signature or quotation boundary.** The
   only admitted `|` notation is the same single row variable on both sides;
   cell entries, a bar on only one side, and such entries in quotation types

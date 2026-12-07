@@ -1347,6 +1347,7 @@ variable MDV-I   variable MDV-F
       MD-LOOP-CARRIED of s" E-LOOP-CARRIED" endof
       MD-LOOP-NARROWED of s" E-LOOP-CARRIED" endof
       MD-KEEP-CARRIED of s" E-LOOP-CARRIED" endof
+      MD-LOOP-FACTS of s" E-LOOP-CARRIED" endof
       MD-INPUT-NARROWED of s" E-MISMATCH" endof
       MD-CLOSES-NOTHING of s" E-CONTROL-ORPHAN" endof
       MD-NO-CASE      of s" E-CONTROL-ORPHAN" endof
@@ -1447,6 +1448,7 @@ variable MDV-I   variable MDV-F
       MD-LOOP-CARRIED of s" make each pass leave the cells it carries with the types and facts it entered with, and keep a value that changes per pass in a variable" endof
       MD-LOOP-NARROWED of s" carry the quotation with the type it entered with, or give it the narrower type before the loop" endof
       MD-KEEP-CARRIED of s" install before the loop, or make the callable inside the pass" endof
+      MD-LOOP-FACTS of s" start the loop with a quotation whose type states" endof
       MD-INPUT-NARROWED of s" narrow the input before the body runs it, or state the word's effect in a signature" endof
       MD-NO-LOOP      of s" write this word only inside a `do` or `?do` loop this definition opened and has not closed" endof
       MD-NO-OUTER-LOOP of s" write `i` for a single loop's index, and `j` only inside a `do` loop nested in another" endof
@@ -1568,6 +1570,7 @@ variable MDV-I   variable MDV-F
       MD-LOOP-CARRIED of s" the loop body leaves a carried cell different from the one it entered with" endof
       MD-LOOP-NARROWED of s" this pass narrows a quotation the body ran on any stack" endof
       MD-KEEP-CARRIED of s" the next pass installs in " endof
+      MD-LOOP-FACTS of s" this pass leaves a quotation that does more than the one the loop started with" endof
       MD-INPUT-NARROWED of s" the body narrows an input quotation after running it on any stack" endof
       MD-NO-LOOP      of s" no loop is open here" endof
       MD-NO-OUTER-LOOP of s" no outer loop is open here" endof
@@ -1716,6 +1719,7 @@ variable MDV-I   variable MDV-F
       MD-LOOP-CARRIED of s" carried cell changed" endof
       MD-LOOP-NARROWED of s" the next pass runs the narrower quotation" endof
       MD-KEEP-CARRIED of s" the next pass installs it" endof
+      MD-LOOP-FACTS of s" the next pass takes it" endof
       MD-INPUT-NARROWED of s" callers would pass the narrower quotation" endof
       MD-NO-LOOP      of s" no open `do` in this body" endof
       MD-NO-OUTER-LOOP of s" fewer than two loops open" endof
@@ -3051,12 +3055,14 @@ PTR-VARIABLE HOLDER-FIRST
    MDIAG @ MD-SUGGEST$ EMIT-STR  32 EMIT1  MDIAG-CELL @ FACTS-SPAN
    MDIAG @ MD-FACT-UNSTATED = IF
       s"  in the type that keeps it, or keep a word without " EMIT-STR
+   ELSE MDIAG @ MD-LOOP-FACTS = IF
+      s" , or carry one without " EMIT-STR
    ELSE
       s"  in the input `" EMIT-STR  AT-PIN  MDIAG-CELL-VAR @ REND-TYPE  ;AT-PIN
       s" ` of the quotation's type, or " EMIT-STR
       MDIAG @ MD-FACT-INPUT = IF s" keep it in" ELSE s" pass it as" THEN EMIT-STR
       s"  a type whose input states no " EMIT-STR
-   THEN
+   THEN THEN
    MDIAG-CELL @ FACTS-SPAN ;
 
 : FACT-EXTRA-HELP ( -- )
@@ -3171,7 +3177,8 @@ PTR-VARIABLE HOLDER-FIRST
          s" ` call the words it creates" EMIT-STR EXIT
       THEN
       MDIAG @ MD-FACT-EXTRA = IF FACT-EXTRA-HELP EXIT THEN
-      MDIAG @ MD-FACT-UNSTATED =  MDIAG @ MD-FACT-INPUT = or  MDIAG @ MD-FACT-PASSED = or IF
+      MDIAG @ MD-FACT-UNSTATED =  MDIAG @ MD-FACT-INPUT = or  MDIAG @ MD-FACT-PASSED = or
+      MDIAG @ MD-LOOP-FACTS = or IF
          FACT-HELP EXIT
       THEN
       MDIAG @ MD-CALLABLE-CHOSEN = IF CHOSEN-HELP EXIT THEN

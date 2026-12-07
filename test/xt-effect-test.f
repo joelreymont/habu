@@ -364,6 +364,71 @@ create XE-EMPTY 1 allot
    s" : T ( n -- n ) drop 7 throw ;" XE-LINE  s" : MK [: T ;] ;" XE-LINE
    SB$ XE-FACT-ACCEPTED ;
 
+\ A loop's body is judged with the quotation its start holds, so its back edge
+\ carries none that does more; a `leave` goes past the body and may.
+: XE-LOOP-FACTS ( -- )
+   s" a loop keeps no carried quotation that does more than its start's" T-LABEL
+   SB-RESET  s" TYPED-VARIABLE XV [ n -- ]" XE-LINE
+   s" : L ( n -- ) [: drop ;] begin dup XV ! drop [: create , ;] over 0 > until 2drop ;" XE-LINE
+   SB$ s" E-LOOP-CARRIED" XE-FACT-REJECTED
+   XE-ERR$ s" does more than the one the loop started with" STR:CONTAINS? TTRUE
+   XE-ERR$ s" cand.f:2:69" STR:CONTAINS? TTRUE
+   XE-ERR$ s" whose type states `creates`" STR:CONTAINS? TTRUE
+   s" a loop runs no carried quotation that does more than its start's" T-LABEL
+   SB-RESET
+   s" : L ( n -- ) [: drop ;] begin 5 over execute drop [: create , ;] over 0 > until 2drop ;" XE-LINE
+   SB$ s" does more than the one the loop started with" XE-FACT-REJECTED
+   s" `repeat` carries no quotation that does more than the loop's start's" T-LABEL
+   SB-RESET  s" TYPED-VARIABLE XV [ n -- ]" XE-LINE
+   s" : L ( n -- ) [: drop ;] begin dup XV ! over 0 > while drop [: create , ;] repeat 2drop ;" XE-LINE
+   SB$ s" does more than the one the loop started with" XE-FACT-REJECTED
+   s" `loop` carries no quotation that does more than the loop's start's" T-LABEL
+   SB-RESET  s" TYPED-VARIABLE XV [ n -- ]" XE-LINE
+   s" : L ( n -- ) [: drop ;] swap 0 ?do dup XV ! drop [: create , ;] loop drop ;" XE-LINE
+   SB$ s" does more than the one the loop started with" XE-FACT-REJECTED
+   s" the return stack carries no quotation that does more than the loop's start's" T-LABEL
+   SB-RESET  s" TYPED-VARIABLE XV [ n -- ]" XE-LINE
+   s" : L ( n -- ) [: drop ;] >r begin r@ XV ! r> drop [: create , ;] >r dup 0 > until r> 2drop ;" XE-LINE
+   SB$ s" does more than the one the loop started with" XE-FACT-REJECTED
+   s" a loop may throw where a later pass runs a quotation that may" T-LABEL
+   SB-RESET  s" variable BUF" XE-LINE
+   s" : L ( n -- ) [: ;] swap 0 ?do dup execute drop [: 5 throw ;] loop drop ;" XE-LINE
+   s" : M ( n -- n ) [: drop 2 L BUF ;] catch drop @ ;" XE-LINE
+   SB$ s" E-STALE-READ" XE-FACT-REJECTED
+   XE-ERR$ s" cand.f:3:46" STR:CONTAINS? TTRUE
+   s" a loop carries on the return stack a quotation that returns one that may throw" T-LABEL
+   SB-RESET  s" variable BUF  variable BUF2  variable FL" XE-LINE
+   s" : L ( n -- ) [: [: dup @ drop ;] FL @ if 5 throw then ;] >r 0 ?do r@ execute BUF swap catch drop @ . r> drop [: [: drop BUF2 5 throw ;] FL @ if 5 throw then ;] >r loop r> drop ;" XE-LINE
+   SB$ s" E-STALE-READ" XE-FACT-REJECTED
+   s" a loop carries a callback through a word with a declared output" T-LABEL
+   SB-RESET  s" variable TOTAL" XE-LINE
+   s" : VISIT ( n [ n -- ] -- [ n -- ] ) tuck execute ;" XE-LINE
+   s" : SUM ( n -- ) 0 TOTAL !  [: TOTAL +! ;] swap 0 ?do i swap VISIT loop drop ;" XE-LINE
+   s" 5 SUM TOTAL @ ." XE-LINE
+   SB$ XE-FACT-ACCEPTED
+   XE-OUT$ s" 10" STR:CONTAINS? TTRUE
+   s" a loop carries a quotation that does no more than its start's" T-LABEL
+   SB-RESET  s" TYPED-VARIABLE XV [ n -- ]" XE-LINE
+   s" : L ( n -- ) [: drop ;] begin dup XV ! drop [: 1 + drop ;] over 0 > until 2drop ;" XE-LINE
+   SB$ XE-FACT-ACCEPTED
+   s" a loop whose start's type states the facts carries the quotation" T-LABEL
+   SB-RESET  s" TYPED-VARIABLE XC [ n -- creates ]" XE-LINE
+   s" : L ( n -- ) XC @ begin dup XC ! drop [: create , ;] over 0 > until 2drop ;" XE-LINE
+   SB$ XE-FACT-ACCEPTED
+   s" a loop carries no quotation that recurses when its start lacks the definition's facts" T-LABEL
+   SB-RESET  s" TYPED-VARIABLE XV [ n -- ]" XE-LINE
+   s" : GT: ( n -- ) create 0 , [: drop ;] begin dup XV ! drop [: recurse ;] over 0 > until 2drop ;" XE-LINE
+   SB$ s" E-LOOP-CARRIED" XE-FACT-REJECTED
+   XE-ERR$ s" cand.f:2:81" STR:CONTAINS? TTRUE
+   s" a loop whose start's type states the definition's facts carries a quotation that recurses" T-LABEL
+   SB-RESET  s" TYPED-VARIABLE XV [ n -- parses creates ]" XE-LINE
+   s" : GT: ( n -- ) create 0 , XV @ begin dup XV ! drop [: recurse ;] over 0 > until 2drop ;" XE-LINE
+   SB$ XE-FACT-ACCEPTED
+   s" `leave` takes out a quotation that does more than the loop's start's" T-LABEL
+   SB-RESET
+   s" : L ( n -- ) [: drop ;] swap 0 ?do i 3 = if drop [: create , ;] leave then loop drop ;" XE-LINE
+   SB$ XE-FACT-ACCEPTED ;
+
 : XE-RUN-LINE ( -- ) s" : RUN ( [ -- ] -- ) execute ;" XE-LINE ;
 
 \ A kept quotation does what each quotation its slot hands it and it only runs
@@ -378,6 +443,7 @@ create XE-EMPTY 1 allot
    SB-RESET  XE-RUN-LINE  s" defer DX ( [ -- renders ] -- )" XE-LINE
    s" : INST ( -- ) ['] RUN is DX ;" XE-LINE
    SB$ s" state `renders`" XE-FACT-REJECTED
+   XE-ERR$ s" = found: [ [ -- ] -- renders ]" STR:CONTAINS? TTRUE
    s" a defer whose effect states what the runner runs keeps it" T-LABEL
    SB-RESET  XE-RUN-LINE  s" defer DX ( [ -- renders ] -- renders )" XE-LINE
    s" : INST ( -- ) [: RUN ;] is DX ;" XE-LINE
@@ -570,6 +636,11 @@ create XE-EMPTY 1 allot
    s" : GT: ( n -- ) create 0 , drop FL @ if [: create 0 , recurse ;] NP else [: drop ;] NP then drop ;" XE-RECURSE-PTR
    SB$ s" `then` takes [ n -- ]; the stack holds [ n -- parses creates ]" XE-FACT-REJECTED
    XE-ERR$ s" :3:87" STR:CONTAINS? TTRUE
+   s" pointers to quotations that meet at a back edge name no type that keeps them" T-LABEL
+   s" TYPED-VARIABLE FL bool"
+   s" : GT: ( n -- ) create 0 , drop [: drop ;] NP begin drop [: create 0 , recurse ;] NP FL @ until drop ;" XE-RECURSE-PTR
+   SB$ s" `until` takes [ n -- ]; the stack holds [ n -- parses creates ]" XE-FACT-REJECTED
+   XE-ERR$ s" :3:90" STR:CONTAINS? TTRUE
    s" where an `exit` meets the end, they are rejected at the closer" T-LABEL
    s" TYPED-VARIABLE FL bool  defer R0 ( -- renders )"
    s" : GT: ( n -- ^[ n -- parses creates ] ) create 0 , drop FL @ if [: recurse drop ;] NP exit then [: R0 create 0 , create 0 , drop ;] NP ;"
@@ -597,6 +668,7 @@ create XE-EMPTY 1 allot
    XE-FACT-WORDS
    XE-DEFER-FACTS
    XE-KEPT-FACTS
+   XE-LOOP-FACTS
    XE-RUN-FACTS
    XE-RECURSE-FACTS
    XE-CLEANUP
