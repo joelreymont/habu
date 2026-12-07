@@ -8946,18 +8946,33 @@ defer TYPE-MAY-ARRIVE-XT ( str -- bool nominal )
    s s" fresh-gen-" SIG-PREFIX? IF RES-TRUE EXIT THEN
    s s" fresh-mask-" SIG-PREFIX? ;
 : XT-TOK? ( str -- bool ) s" xt" STR:= ;   \ a ticked engine primitive's token
-\ Facts text writes a fresh atom with its ordinal, `fresh-region-b-a`.
-: FRESH-ORD? ( str -- bool ) {: s:str :}
-   s STR:LEN 9 < IF RES-FALSE EXIT THEN
-   s STR:DATA s STR:LEN + 2 - c@ 45 =  s STR:DATA s STR:LEN + 1 - c@ LOWER?  and ;
+\ The length of the ordinal facts text ends a fresh atom with, 0 for none: a
+\ letter below 26, `fresh-region-b-a`, else a decimal, `fresh-region-b-26`.
+: FRESH-ORD-LEN ( str -- n ) {: s:str :}
+   s STR:LEN {: len:n :}
+   0 BEGIN
+      dup len 8 - < IF s STR:DATA len + over - 1 - c@ DIGIT? ELSE RES-FALSE THEN
+   WHILE 1 + REPEAT {: k:n :}
+   k 0 = IF
+      len 9 < IF 0 EXIT THEN
+      s STR:DATA len + 2 - c@ 45 =  s STR:DATA len + 1 - c@ LOWER?  and IF 1 EXIT THEN
+      0 EXIT
+   THEN
+   s STR:DATA len + k - 1 - c@ 45 <> IF 0 EXIT THEN
+   s STR:DATA len + k - c@ 48 = IF 0 EXIT THEN
+   k 2 > IF k EXIT THEN
+   k 2 < IF 0 EXIT THEN
+   s STR:DATA len + 2 - c@ 48 - 10 *  s STR:DATA len + 1 - c@ 48 - +  26 < IF 0 EXIT THEN
+   k ;
 
 \ In facts text the whole token keys the atom, so one ordinal read twice is one
 \ identity and two ordinals of one name are two.
 : FRESH-ATOM>TYPE ( str -- n ) {: s:str :}
    s FAM-MARK FAM-K !
    SIG-FACTS-MODE @ 0= IF s STR:DATA 6 + s STR:LEN 6 - >str FAM-K @ MK-ATOM-K EXIT THEN
-   s FRESH-ORD? 0= IF s SGBAD-SYNTAX!  s STR:DATA 6 + s STR:LEN 6 - >str FAM-K @ MK-ATOM-K EXIT THEN
-   s STR:DATA 6 + s STR:LEN 8 - >str FAM-K @ MK-ATOM-K ;
+   s FRESH-ORD-LEN {: ol:n :}
+   ol 0 = IF s SGBAD-SYNTAX!  s STR:DATA 6 + s STR:LEN 6 - >str FAM-K @ MK-ATOM-K EXIT THEN
+   s STR:DATA 6 + s STR:LEN 7 - ol - >str FAM-K @ MK-ATOM-K ;
 \ The package a signature parse resolves bare family tails in: the checked
 \ definition's package, or the one SIGSCOPE! names.
 variable SIGSCOPE-ON   0 SIGSCOPE-ON !

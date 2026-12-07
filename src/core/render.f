@@ -54,8 +54,9 @@ variable RLETS                                     \ the letters given, bit i fo
 variable RNAMED                                    \ how many names were given
 variable RRESV                                     \ the letters REND-EFFECT's first pass met stored
 variable RFRESH                                    \ nonzero while PE-INPUTS writes a row
-64 constant RATOM-CAP
-create RATOM-KEY RATOM-CAP cells allot
+SCRATCH{
+PTR-VARIABLE RATOM-P   variable RATOM-CAP
+}SCRATCH
 variable RATOM-N
 variable RATOM-I
 $7FFFFFFFFFFFFFFF CELL / constant SEEN-MAX-CAP
@@ -151,18 +152,23 @@ $7FFFFFFFFFFFFFFF CELL / constant SEEN-MAX-CAP
 \ this runs in.
 : DECLARED-NAMES ( -- )
    NP-ORIG-N @ 0 ?do i cells NP-ORIG + @ NAME-CLAIM loop ;
-: RATOM-CHAR ( n -- n ) {: idx:n :}
-   idx 26 < IF idx 97 + ELSE 1 RQM ! 63 THEN ;
+: RNUM ( n -- )                 \ a non-negative number, in decimal
+   dup 10 >= IF dup 10 / RECURSE THEN
+   10 mod 48 + EMIT1 ;
+
+: ATOM-ORD ( n -- ) {: idx:n :}
+   idx 26 < IF idx 97 + EMIT1 EXIT THEN
+   idx RNUM ;
 : RATOM-FIND ( n -- n bool ) {: key:n :}
    0 RATOM-I !
    BEGIN RATOM-I @ RATOM-N @ < WHILE
-      RATOM-I @ cells RATOM-KEY + @ key = IF RATOM-I @ 0 0= EXIT THEN
+      RATOM-I @ cells RATOM-P @ + @ key = IF RATOM-I @ 0 0= EXIT THEN
       RATOM-I @ 1 + RATOM-I !
    REPEAT
    0 1 0= ;
 : RATOM-ADD ( n -- n ) {: key:n :}
-   RATOM-N @ RATOM-CAP >= IF 1 RQM ! 0 EXIT THEN
-   key RATOM-N @ cells RATOM-KEY + !
+   RATOM-P RATOM-CAP RATOM-N @ 1 + 1 ARENA-ENTRIES-ENSURE
+   key RATOM-N @ cells RATOM-P @ + !
    RATOM-N @
    RATOM-N @ 1 + RATOM-N ! ;
 : RATOM-ORD ( n -- n ) {: key:n :}
@@ -211,11 +217,7 @@ $7FFFFFFFFFFFFFFF CELL / constant SEEN-MAX-CAP
    s" fresh-" RSTR
    t ATOM>A t ATOM>U >str RSTR
    45 EMIT1
-   t ATOM>K RATOM-ORD RATOM-CHAR EMIT1 ;
-
-: RNUM ( n -- )                 \ small non-negative number (hidden slot index)
-   dup 10 >= IF dup 10 / RECURSE THEN
-   10 mod 48 + EMIT1 ;
+   t ATOM>K RATOM-ORD ATOM-ORD ;
 
 
 \ Name index idx is a letter, then the ordinal; the signature parser reads both back.

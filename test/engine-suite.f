@@ -844,6 +844,16 @@ s" 33 nested binders: the warning names the reason" T-LABEL
 REJECTION:BUFFER$ s" warning[W-EFFECT-NOT-RECORDED]: the effect of `RSF33`" STR:CONTAINS? TTRUE
 REJECTION:BUFFER$ s" = reason: more than 32 nested binders" STR:CONTAINS? TTRUE
 REJECTION:BUFFER-OFF
+\ RSA27's effect holds 27 fresh identities of one name: the 27th is named by
+\ a decimal past z, `fresh-extent-a-26`, and the effect is recorded.
+defer T-MK27 ( -- span<space-global,f32,fresh-extent-a> )
+REJECTION:CAPTURE
+: RSA27 T-MK27 T-MK27 T-MK27 T-MK27 T-MK27 T-MK27 T-MK27 T-MK27 T-MK27 T-MK27 T-MK27 T-MK27 T-MK27 T-MK27 T-MK27 T-MK27 T-MK27 T-MK27 T-MK27 T-MK27 T-MK27 T-MK27 T-MK27 T-MK27 T-MK27 T-MK27 T-MK27 ;
+s" 27 fresh atoms of one name: the effect is recorded" T-LABEL
+REJECTION:BUFFER$ s" W-EFFECT-NOT-RECORDED" STR:CONTAINS? TFALSE
+REJECTION:BUFFER-OFF
+s" a caller of 27 fresh atoms certifies" T-LABEL
+s" RSA27C ( -- ) RSA27 drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop" CHECK-QUIET-CANDIDATE! -1 T=
 s" a source signature cannot name a type variable by its ordinal" T-LABEL
 s" RSO23 ( 23 -- 23 )" CHECK-QUIET-CANDIDATE! -1 = TFALSE
 s" recurse against declared sig certifies" T-LABEL
