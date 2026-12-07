@@ -632,16 +632,16 @@
 \ constant of 0 certifies here and fails there. The unification binds only in
 \ per-definition scratch that NEW clears.
 \
-\ Width facts: per checked definition the checker records one row for every
+\ Width facts: per checked definition the checker records one fact for every
 \ operation whose lowering needs a logical layout width, keyed by the
 \ operation's raw source-byte offset and an operand position. Transport and
-\ locals rows use logical operand positions; layout-memory rows use position 0
+\ locals facts use logical operand positions; layout-memory facts use position 0
 \ for the operation's bundle width, the address itself staying one cell. An
-\ absent row means scalar lowering. A stack word over an unsigned
+\ absent fact means scalar lowering. A stack word over an unsigned
 \ definition's or a quotation literal's input that the body or the literal's
 \ consumer names only later, or over a value whose width is still open, and an
 \ `@` or `!` through a pointer that input holds or one read through it, gets
-\ its row when the check ends (WF-NOTE-SCAN); an input nothing names, and an
+\ its fact when the check ends (WF-NOTE-SCAN); an input nothing names, and an
 \ open argument nothing decides, is one cell. The compiler queries the table
 \ before emitting the operation. The table is per-check scratch.
 \
@@ -11516,22 +11516,22 @@ variable SYM-ID
 
 1 SYM-N !
 
-: SYM-ROW ( n -- ^u8 )
+: SYM-ENTRY ( n -- ^u8 )
    SYM-REC * SYMS + ;
 
 : SYM-PKG-A-FIELD ( n -- ^n )
-   SYM-ROW SYM.PKG-A ;
+   SYM-ENTRY SYM.PKG-A ;
 
 : SYM-NAME-A-FIELD ( n -- ^n )
-   SYM-ROW SYM.NAME-A ;
+   SYM-ENTRY SYM.NAME-A ;
 
 : SYM-PKG$ ( n -- str )
    dup SYM-PKG-A-FIELD @ SYM-STR swap +
-   swap SYM-ROW SYM.PKG-U @ >str ;
+   swap SYM-ENTRY SYM.PKG-U @ >str ;
 
 : SYM-NAME$ ( n -- str )
    dup SYM-NAME-A-FIELD @ SYM-STR swap +
-   swap SYM-ROW SYM.NAME-U @ >str ;
+   swap SYM-ENTRY SYM.NAME-U @ >str ;
 
 : SYM-STR-GROW ( n -- ) {: need:n :}
    need SYM-STR-CAP-V @ 2 * max {: nc:n :}
@@ -11563,7 +11563,7 @@ package CHECK
 
 : SYM-MATCH? ( str n str n -- bool )
    {: pkg:str vis:n name:str id:n :}
-   id SYM-ROW SYM.VIS @ vis <> IF RES-FALSE EXIT THEN
+   id SYM-ENTRY SYM.VIS @ vis <> IF RES-FALSE EXIT THEN
    id SYM-PKG$ pkg STR:=CI 0= IF RES-FALSE EXIT THEN
    id SYM-NAME$ name STR:=CI ;
 
@@ -11678,7 +11678,7 @@ HIDX-MEM-CLEAR
    HT-NAME-BKT HIDX-STR-BKT ;
 
 : HIDX-SYM-HASH ( n -- n ) {: id:n :}
-   id SYM-PKG$ id SYM-ROW SYM.VIS @ id SYM-NAME$ HIDX-HASH ;
+   id SYM-PKG$ id SYM-ENTRY SYM.VIS @ id SYM-NAME$ HIDX-HASH ;
 
 : HIDX-EP0 ( n -- ) {: id:n :}
    0 id HT-EFF-E HIDX-CELL ARENA-CELL!
@@ -11806,7 +11806,7 @@ HIDX-MEM-CLEAR
 : SYM-PKG! ( str n -- ) {: s:str id:n :}
    s SYM-PKG-INTERN {: off:n len:n :}
    off id SYM-PKG-A-FIELD !
-   len id SYM-ROW SYM.PKG-U ! ;
+   len id SYM-ENTRY SYM.PKG-U ! ;
 
 : SYM-NAME-INTERN ( str -- n n ) {: s:str :}
    HIDX-ENSURE
@@ -11820,12 +11820,12 @@ HIDX-MEM-CLEAR
 : SYM-NAME! ( str n -- ) {: s:str id:n :}
    s SYM-NAME-INTERN {: off:n len:n :}
    off id SYM-NAME-A-FIELD !
-   len id SYM-ROW SYM.NAME-U ! ;
+   len id SYM-ENTRY SYM.NAME-U ! ;
 
 : SYM-SET ( str n str n -- ) {: pkg:str vis:n name:str id:n :}
    pkg id SYM-PKG!
    name id SYM-NAME!
-   vis id SYM-ROW SYM.VIS ! ;
+   vis id SYM-ENTRY SYM.VIS ! ;
 
 : SYM-CAP-NEXT ( n -- n ) {: need:n :}
    SYM-CAP-V @ BEGIN dup need < WHILE 2 * REPEAT ;
@@ -13088,11 +13088,11 @@ ON-USE-DEFAULT
 : NAV-NO-USE ( -- n n n n n n n bool )
    0 0 0 0 0 0 0 RES-FALSE ;
 
-\ The first row with this symbol's package and name; overloads share a symbol.
+\ The first entry with this symbol's package and name; overloads share a symbol.
 \ A package's primitive is private: a public symbol has none.
-: NAV-PRIM-ROW ( n -- n )
+: NAV-PRIM-ENTRY ( n -- n )
    {: sym:n :}
-   sym SYM-ROW SYM.VIS @ {: vis:n :}
+   sym SYM-ENTRY SYM.VIS @ {: vis:n :}
    vis SYM-PUBLIC = if -1 exit then
    sym SYM-PKG$ {: pkg:str :}
    sym SYM-NAME$ {: name:str :}
@@ -13121,7 +13121,7 @@ ON-USE-DEFAULT
       rec1 1 - E-PTR ER.ACTIVE @ EFF-DELETED = IF NAV-NO-USE EXIT THEN
       rec1 CHECKER-REC-DECL-AT drop
    ELSE
-      sym NAV-PRIM-ROW dup 0 >= IF -2 swap - 0 0 ELSE drop 0 0 0 THEN
+      sym NAV-PRIM-ENTRY dup 0 >= IF -2 swap - 0 0 ELSE drop 0 0 0 THEN
    THEN {: v:n ds:n de:n :}
    t STR:DATA REJECTION:>SOURCE {: s:n mapped:bool :}
    mapped 0= IF NAV-NO-USE EXIT THEN
@@ -14702,25 +14702,25 @@ $18 constant PE-REC
 : PE.FLAGS ( ^n -- ^n ) PE-FLAGS-OFF + ;
 
 
-\ A fresh source window can declare more rows than the baked engine. Keep row
-\ indices stable as the backing grows.
+\ A fresh source window can declare more entries than the baked engine. Keep
+\ entry indices stable as the backing grows.
 create PES PE-CAP-INIT PE-REC * allot
 PERSISTED-PTR-VARIABLE PES-P   PES PES-P !
 variable PE-CAP-V   PE-CAP-INIT PE-CAP-V !
 variable #PE
 variable PE-I
 
-: PE-ROW ( n -- ^n )
+: PE-ENTRY ( n -- ^n )
    PE-REC * PES-P @ + ;
 
 : PE-SYM@ ( n -- n )
-   PE-ROW PE.SYM @ ;
+   PE-ENTRY PE.SYM @ ;
 
 : PE-EFF@ ( n -- n )
-   PE-ROW PE.EFF @ ;
+   PE-ENTRY PE.EFF @ ;
 
 : PE-FLAGS@ ( n -- n )
-   PE-ROW PE.FLAGS @ ;
+   PE-ENTRY PE.FLAGS @ ;
 
 : PE-ACTIVE? ( n -- bool )
    PE-FLAGS@ PE-ACTIVE and 0 <> ;
@@ -14731,7 +14731,7 @@ variable PE-I
 : PE-TOP-ONLY? ( n -- bool )
    PE-FLAGS@ PE-TOP-ONLY and 0 <> ;
 
-\ The row the last PRIM-ADD wrote, or -1 when the last row recorded nothing.
+\ The entry the last PRIM-ADD wrote, or -1 when the last entry recorded nothing.
 variable PE-LAST   -1 PE-LAST !
 \ A build's prefix symbols end here: the grammar's end at each
 \ CHECK:STORES-OPEN, raised past the kernel primitives the build states
@@ -14749,20 +14749,20 @@ variable BUILD-SYM-END   0 BUILD-SYM-END !
 
 : PRIM-ADD ( n n n -- ) {: sym:n eff:n flags:n :}
    PRIM-ENSURE
-   sym #PE @ PE-ROW PE.SYM !
-   eff #PE @ PE-ROW PE.EFF !
-   flags #PE @ PE-ROW PE.FLAGS !
+   sym #PE @ PE-ENTRY PE.SYM !
+   eff #PE @ PE-ENTRY PE.EFF !
+   flags #PE @ PE-ENTRY PE.FLAGS !
    #PE @ PE-LAST !
    #PE @ 1 + #PE ! ;
 
 : PE-LAST-FLAG! ( n -- ) {: flag:n :}
    PE-LAST @ 0 < IF EXIT THEN
-   PE-LAST @ PE-ROW PE.FLAGS dup @ flag or swap ! ;
+   PE-LAST @ PE-ENTRY PE.FLAGS dup @ flag or swap ! ;
 private
 
-\ Drops the rows whose effect lies at or above newend, the newest rows: rows
-\ are appended as their effects are built. A dropped row's slot can be cached
-\ as a symbol's first, so the cache goes with it.
+\ Drops the entries whose effect lies at or above newend, the newest entries:
+\ entries are appended as their effects are built. A dropped entry's slot can be
+\ cached as a symbol's first, so the cache goes with it.
 : PE-TRUNCATE ( n -- ) {: newend:n :}
    #PE @ {: n0:n :}
    BEGIN #PE @ 0 >  IF #PE @ 1 - PE-EFF@ newend >= ELSE RES-FALSE THEN WHILE
@@ -14809,7 +14809,8 @@ variable PRM-FIRST
    PRM-FIRST @ ;
 
 \ PRIM-FIRST-IDX ( n -- n ) : first PES slot for sym + 1, 0 = none.
-\ Cached until PE-TRUNCATE moves the epoch or PE-CLOSE-SYM adds a row for sym.
+\ Cached until PE-TRUNCATE moves the epoch or PE-CLOSE-SYM adds an entry for
+\ sym.
 : PRIM-FIRST-IDX {: sym:n :}
    sym 0= IF 0 EXIT THEN
    HIDX-ENSURE
@@ -14851,11 +14852,11 @@ variable PRM-FIRST
       1 +
    REPEAT drop RES-FALSE ;
 
-: PE-TAKES? ( n -- bool ) {: row:n :}
-   row PE-ACTIVE? 0= IF RES-FALSE EXIT THEN
-   row PE-TOP-ONLY? 0=  TOP-STEP @ 0 <>  or ;
+: PE-TAKES? ( n -- bool ) {: idx:n :}
+   idx PE-ACTIVE? 0= IF RES-FALSE EXIT THEN
+   idx PE-TOP-ONLY? 0=  TOP-STEP @ 0 <>  or ;
 
-: PRIM-ROWS-SYM? ( n -- bool ) {: sym:n :}
+: PRIM-SYM? ( n -- bool ) {: sym:n :}
    sym PRIM-FIRST-IDX dup 0= IF drop RES-FALSE EXIT THEN
    1 -
    BEGIN dup #PE @ < WHILE
@@ -14863,9 +14864,9 @@ variable PRM-FIRST
       1 +
    REPEAT drop RES-FALSE ;
 
-\ A row stated after the table records its effect as a user record of its
+\ An entry stated after the table records its effect as a user record of its
 \ symbol, but defines no word.
-: PE-ROW-EFF? ( n n -- bool ) {: sym:n off:n :}
+: PE-ENTRY-EFF? ( n n -- bool ) {: sym:n off:n :}
    0 BEGIN dup #PE @ < WHILE
       dup PE-SYM@ sym =  over PE-EFF@ off =  and IF drop RES-TRUE EXIT THEN
       1 +
@@ -14881,8 +14882,8 @@ variable PRM-FIRST
 : PE-PTR ( n -- n ) MK-PTR ;
 : PE-PTR-U8 ( -- n ) PE-U8 PE-PTR ;
 
-\ The return effect is neutral, as SIG-PARSE-QUOT builds it, so a prim row and a
-\ written signature describe the same term.
+\ The return effect is neutral, as SIG-PARSE-QUOT builds it, so a prim entry and
+\ a written signature describe the same term.
 variable PE-QDIN
 variable PE-QDOUT
 
@@ -14927,8 +14928,9 @@ variable PE-EFF-ID
    PE-DIN @ PE-DOUT @ PE-RIN @ PE-ROUT @ PE-HASR @
    E-BUILD-EFFECT PE-EFF-ID !
    PE-SYM-ID @ PE-EFF-ID @ PE-ACTIVE PRIM-ADD
-   \ A post-table row replaces a user declaration too. Forget the symbol's old
-   \ effect and first-row answers; a user hit kept would hide initial overloads.
+   \ A post-table entry replaces a user declaration too. Forget the symbol's old
+   \ effect and first-entry answers; a user hit kept would hide initial
+   \ overloads.
    HIDX-VALID @ IF
       HIDX-EPOCH @ 1- PE-SYM-ID @ HT-EFF-E HIDX-CELL !
       HIDX-EPOCH @ 1- PE-SYM-ID @ HT-PRM-E HIDX-CELL !
@@ -15083,8 +15085,8 @@ variable PE-SPEC-TOS
 PTABLE-START
 
 \ The prefix of a product's checker stores, baked into its DATA: the keywords'
-\ rows, which no engine record holds, and the symbols the axioms mark.
-: KEYWORD-ROWS ( -- )
+\ effects, which no engine record holds, and the symbols the axioms mark.
+: KEYWORD-EFFECTS ( -- )
    S\" s\q" PE-OPEN PE-STR-OUT PE-CLOSE
    S\" c\q" PE-OPEN PE-PTR-U8 PE-OUT PE-CLOSE
    S\" .\q" PE-OPEN PE-CLOSE
@@ -15092,8 +15094,9 @@ PTABLE-START
    S\" c\\\q" PE-OPEN PE-PTR-U8 PE-OUT PE-CLOSE
    S\" .\\\q" PE-OPEN PE-CLOSE
    s" [']" PE-OPEN PE-N PE-OUT PE-CLOSE
-   \ The row types top-level `char`, as a storage count (`CHAR 0 TYPED-BUFFER`);
-   \ a body never reaches it (TRY-PRIMS), so a body `char` is a word or undefined.
+   \ This effect types top-level `char`, as a storage count
+   \ (`CHAR 0 TYPED-BUFFER`); a body never reaches it (TRY-PRIMS), so a body
+   \ `char` is a word or undefined.
    s" char" PE-OPEN PE-N PE-OUT PE-CLOSE PRIM-TOP-ONLY!
    s" [char]" PE-OPEN PE-N PE-OUT PE-CLOSE
    s" [package]" PE-OPEN PE-STR-OUT PE-CLOSE
@@ -15118,7 +15121,7 @@ PTABLE-START
    s" PROVIDED-XT" SYM-PRIVATE s" DEFINE-RUN" SYM-INTERN drop
    s" PROVIDED-XT" SYM-PRIVATE s" VARIABLE-RUN" SYM-INTERN drop ;
 
-KEYWORD-ROWS
+KEYWORD-EFFECTS
 
 \ A build's stores start with the symbols above (CHECK:STORES-OPEN), and its new
 \ symbols take the ids after them.
@@ -15538,18 +15541,18 @@ EXPORT CHECK:ALLDIG?
 EXPORT CHECK:FLODIG?
 
 \ The packages the verified source sealed: the verifier does not run
-\ seal-package, so their rows carry no DNAME-SEALED flag.
+\ seal-package, so their records carry no DNAME-SEALED flag.
 PTR-VARIABLE SEALS-P              \ the names, end to end
 SCRATCH-VARIABLE SEALS-CAP        \ SEALS-P's room, in bytes
 variable SEALS-U                  \ the bytes the names take
-PTR-VARIABLE SEAL-ROWS-P          \ per seal: its name's offset, length
-SCRATCH-VARIABLE SEAL-ROWS-CAP    \ SEAL-ROWS-P's room, in rows
+PTR-VARIABLE SEAL-SPANS-P          \ per seal: its name's offset, length
+SCRATCH-VARIABLE SEAL-SPANS-CAP    \ SEAL-SPANS-P's room, in seals
 variable SEALS-N
 
 : SEALS ( -- ^u8 ) SEALS-P @ ;
 
 : SEAL-AT ( n -- ^n ) {: i:n :}
-   SEAL-ROWS-P @ i 2 * cells + ;
+   SEAL-SPANS-P @ i 2 * cells + ;
 
 : SEAL-NAME$ ( n -- str ) {: i:n :}
    SEALS i SEAL-AT @ +  i SEAL-AT CELL + @ >str ;
@@ -15563,7 +15566,7 @@ variable SEALS-N
 : SOURCE-SEAL ( str -- ) {: s:str :}
    SEALS-U @ {: off:n :}  SEALS-N @ {: at:n :}
    SEALS-P SEALS-CAP off s STR:LEN + ARENA-BYTES-ENSURE
-   SEAL-ROWS-P SEAL-ROWS-CAP at 1 + 2 ARENA-ENTRIES-ENSURE
+   SEAL-SPANS-P SEAL-SPANS-CAP at 1 + 2 ARENA-ENTRIES-ENSURE
    s STR:DATA SEALS off + s STR:LEN >span ARENA-COPY
    off at SEAL-AT !  s STR:LEN at SEAL-AT CELL + !
    off s STR:LEN + SEALS-U !  at 1 + SEALS-N ! ;
@@ -16001,39 +16004,39 @@ USE-MAX 5 + constant HIDE-MAX
 create HIDDEN HIDE-MAX 2 * cells allot
 variable HIDDEN-N
 
-\ A snapshot row: the engine scope a nested scope or a composed file puts back.
-\ The open package is its row's index, -1 for none, never its address.
+\ A snapshot: the engine scope a nested scope or a composed file puts back.
+\ The open package is its record's index, -1 for none, never its address.
 0 constant S-REC
 1 constant S-PARENT
 2 constant S-CURRENT
 3 constant S-DEPTH                         \ the using depth
 4 constant S-FLOOR                         \ the open package's using floor
 5 constant S-SOURCE                        \ CHECKER-USE:SOURCE-FLOOR
-6 constant S-TAG                           \ the scope that pushed the row
-7 constant S-ENCLOSING                     \ the enclosing package's row index, -1 for none
+6 constant S-TAG                           \ the scope that pushed the snapshot
+7 constant S-ENCLOSING                     \ the enclosing package's record index, -1 for none
 8 constant S-ENCLOSING-PARENT
 9 constant S-OUTSIDE
 \ A neutral scope starts at depth 0, so its replay writes slots below the
-\ depth this row puts back.
+\ depth this snapshot puts back.
 10 constant S-WIDS                         \ the used publics, USE-MAX cells
-S-WIDS USE-MAX + constant ROW-CELLS
-\ The snapshot rows, newest last (SNAP-PUSH). Scopes nest as deep as memory
-\ holds (RBF-GROW), so the rows are a growing mapping, given back by CLOSE.
+S-WIDS USE-MAX + constant SNAP-CELLS
+\ The snapshots, newest last (SNAP-PUSH). Scopes nest as deep as memory
+\ holds (RBF-GROW), so they are a growing mapping, given back by CLOSE.
 PTR-VARIABLE SNAPS-P
 variable SNAPS-CAP
 variable SNAP-N
 
 : DATA@ ( n -- n ) {: off:n :} data-base off + @ ;
 : DATA! ( n n -- ) {: v:n off:n :} v data-base off + ! ;
-: ROW@ ( ^u8 n -- n ) {: p:^ k:n :} p k cells + cell-view @ ;
-: ROW! ( n ^u8 n -- ) {: v:n p:^ k:n :} v p k cells + cell-view ! ;
-: SNAP ( n -- ^u8 ) ROW-CELLS * cells SNAPS-P @ BYTE-VIEW + ;
+: ENTRY-CELL@ ( ^u8 n -- n ) {: p:^ k:n :} p k cells + cell-view @ ;
+: ENTRY-CELL! ( n ^u8 n -- ) {: v:n p:^ k:n :} v p k cells + cell-view ! ;
+: SNAP ( n -- ^u8 ) SNAP-CELLS * cells SNAPS-P @ BYTE-VIEW + ;
 \ Entry K of a pair table (LOG, HIDDEN): a record's index, then its wid.
-: IX@ ( ^u8 n -- n ) 2 * ROW@ ;
-: WID@ ( ^u8 n -- n ) 2 * 1 + ROW@ ;
+: IX@ ( ^u8 n -- n ) 2 * ENTRY-CELL@ ;
+: WID@ ( ^u8 n -- n ) 2 * 1 + ENTRY-CELL@ ;
 : PAIR! ( n n ^u8 n -- ) {: ix:n wid:n t:^ k:n :}
-   ix t k 2 * ROW!
-   wid t k 2 * 1 + ROW! ;
+   ix t k 2 * ENTRY-CELL!
+   wid t k 2 * 1 + ENTRY-CELL! ;
 
 EXPORT CHECK:ARENA-ENTRIES-ENSURE
 EXPORT CHECK:ARENA-ENTRIES-RELEASE
@@ -16049,7 +16052,7 @@ EXPORT CHECK:FIRST-RECORD-XT
 EXPORT CHECK:PACKAGE-COLON-REJECT
 EXPORT CHECK:SYM-NAME$
 EXPORT CHECK:SYM-PKG$
-EXPORT CHECK:SYM-ROW
+EXPORT CHECK:SYM-ENTRY
 EXPORT CHECK:SYM.VIS
 : PAIR+ ( n n ^^n ^n ^n -- )
    {: x:n y:n pv:^ capv:^ nv:^ :}
@@ -16084,34 +16087,34 @@ private
 EXPORT CHECKER-USE:SOURCE-FLOOR
 
 : SNAP-SAVE ( ^u8 -- ) {: p:^ :}
-   PKG-REC-CELL SCOPE-IX p S-REC ROW!
-   PKG-PARENT-CELL DATA@ p S-PARENT ROW!
-   ENCLOSING:REC SCOPE-IX p S-ENCLOSING ROW!
-   ENCLOSING:PARENT DATA@ p S-ENCLOSING-PARENT ROW!
-   get-current p S-CURRENT ROW!
-   USE-DEPTH-CELL DATA@ p S-DEPTH ROW!
-   USE-PKG-SAVE-CELL DATA@ p S-FLOOR ROW!
-   SOURCE-FLOOR @ p S-SOURCE ROW!
-   PKG-OUTSIDE-CELL DATA@ p S-OUTSIDE ROW!
-   USE-MAX 0 ?DO i cells USE-WIDS-OFF + DATA@ p S-WIDS i + ROW! LOOP ;
+   PKG-REC-CELL SCOPE-IX p S-REC ENTRY-CELL!
+   PKG-PARENT-CELL DATA@ p S-PARENT ENTRY-CELL!
+   ENCLOSING:REC SCOPE-IX p S-ENCLOSING ENTRY-CELL!
+   ENCLOSING:PARENT DATA@ p S-ENCLOSING-PARENT ENTRY-CELL!
+   get-current p S-CURRENT ENTRY-CELL!
+   USE-DEPTH-CELL DATA@ p S-DEPTH ENTRY-CELL!
+   USE-PKG-SAVE-CELL DATA@ p S-FLOOR ENTRY-CELL!
+   SOURCE-FLOOR @ p S-SOURCE ENTRY-CELL!
+   PKG-OUTSIDE-CELL DATA@ p S-OUTSIDE ENTRY-CELL!
+   USE-MAX 0 ?DO i cells USE-WIDS-OFF + DATA@ p S-WIDS i + ENTRY-CELL! LOOP ;
 
 \ A part opens only inside its enclosing package, so that package opens first.
 : SNAP-RESTORE ( ^u8 -- ) {: p:^ :}
-   p S-ENCLOSING ROW@ {: outer:n :}
-   outer 0 >= IF outer p S-ENCLOSING-PARENT ROW@ package-scope! THEN
-   p S-REC ROW@ {: ix:n :}
-   ix 0 < IF -1 0 ELSE ix p S-PARENT ROW@ THEN package-scope!
-   p S-CURRENT ROW@ CUR-CELL DATA!
-   p S-DEPTH ROW@ USE-DEPTH-CELL DATA!
-   p S-FLOOR ROW@ USE-PKG-SAVE-CELL DATA!
-   p S-SOURCE ROW@ SOURCE-FLOOR !
-   p S-OUTSIDE ROW@ PKG-OUTSIDE-CELL DATA!
-   USE-MAX 0 ?DO p S-WIDS i + ROW@ i cells USE-WIDS-OFF + DATA! LOOP ;
+   p S-ENCLOSING ENTRY-CELL@ {: outer:n :}
+   outer 0 >= IF outer p S-ENCLOSING-PARENT ENTRY-CELL@ package-scope! THEN
+   p S-REC ENTRY-CELL@ {: ix:n :}
+   ix 0 < IF -1 0 ELSE ix p S-PARENT ENTRY-CELL@ THEN package-scope!
+   p S-CURRENT ENTRY-CELL@ CUR-CELL DATA!
+   p S-DEPTH ENTRY-CELL@ USE-DEPTH-CELL DATA!
+   p S-FLOOR ENTRY-CELL@ USE-PKG-SAVE-CELL DATA!
+   p S-SOURCE ENTRY-CELL@ SOURCE-FLOOR !
+   p S-OUTSIDE ENTRY-CELL@ PKG-OUTSIDE-CELL DATA!
+   USE-MAX 0 ?DO p S-WIDS i + ENTRY-CELL@ i cells USE-WIDS-OFF + DATA! LOOP ;
 
 : SNAP-PUSH ( n -- ) {: tag:n :}
-   SNAPS-P SNAPS-CAP SNAP-N @ 1 + ROW-CELLS ARENA-ENTRIES-ENSURE
+   SNAPS-P SNAPS-CAP SNAP-N @ 1 + SNAP-CELLS ARENA-ENTRIES-ENSURE
    SNAP-N @ SNAP SNAP-SAVE
-   tag SNAP-N @ SNAP S-TAG ROW!
+   tag SNAP-N @ SNAP S-TAG ENTRY-CELL!
    SNAP-N @ 1 + SNAP-N ! ;
 
 : SNAP-POP ( -- )
@@ -16160,9 +16163,9 @@ EXPORT CHECKER-USE:SOURCE-FLOOR
    -1 ON ! ;
 
 \ Definers and constants are made in index order, so a table's entries for
-\ records at ND or above are its newest. A row is W cells, its index first.
+\ records at ND or above are its newest. An entry is W cells, its index first.
 : CUT ( n ^^n ^n n -- ) {: nd:n pv:^ nv:^ w:n :}
-   BEGIN nv @ 0 >  IF pv @ BYTE-VIEW nv @ 1 - w * ROW@ nd >=
+   BEGIN nv @ 0 >  IF pv @ BYTE-VIEW nv @ 1 - w * ENTRY-CELL@ nd >=
    ELSE RES-FALSE THEN WHILE
       nv @ 1 - nv !
    REPEAT ;
@@ -16185,17 +16188,17 @@ EXPORT CHECKER-USE:SOURCE-FLOOR
    PAIRS-P PAIRS-CAP 2 ARENA-ENTRIES-RELEASE
    VALUES-P VALUES-CAP 2 ARENA-ENTRIES-RELEASE
    UNSTATED-P UNSTATED-CAP 1 ARENA-ENTRIES-RELEASE
-   SNAPS-P SNAPS-CAP ROW-CELLS ARENA-ENTRIES-RELEASE
+   SNAPS-P SNAPS-CAP SNAP-CELLS ARENA-ENTRIES-RELEASE
    FLOOR0 @ SOURCE-FLOOR !
    OUTSIDE0 @ PKG-OUTSIDE-CELL DATA!
    0 FLOOR0 !  0 OPENER !  0 MARK !  0 PREFIX !  0 ON !  0 SNAP-N !  0 OUTSIDE0 ! ;
 
 : SYM-WID ( n -- n ) {: sym:n :}
-   sym SYM-ROW SYM.VIS @ SYM-GLOBAL = IF BOOT:GLOBAL-WL EXIT THEN
+   sym SYM-ENTRY SYM.VIS @ SYM-GLOBAL = IF BOOT:GLOBAL-WL EXIT THEN
    sym SYM-PKG$ {: p:str :}
    p STR:LEN 0= IF BOOT:GLOBAL-WL EXIT THEN
    p RES-TRUE NS-ENSURE {: rec:^ :}
-   sym SYM-ROW SYM.VIS @ SYM-PUBLIC = IF rec @ EXIT THEN
+   sym SYM-ENTRY SYM.VIS @ SYM-PUBLIC = IF rec @ EXIT THEN
    rec CELL + @ ;
 
 \ The name `undefine` or a definition acts on and its wordlist: a qualified
@@ -16244,7 +16247,7 @@ EXPORT CHECKER-USE:SOURCE-FLOOR
 
 : PAIRED ( n -- n ) {: ix:n :}
    PAIRS-N @ 0 ?DO
-      PAIRS i IX@ ix = IF PAIRS i 2 * 1 + ROW@ UNLOOP EXIT THEN
+      PAIRS i IX@ ix = IF PAIRS i 2 * 1 + ENTRY-CELL@ UNLOOP EXIT THEN
    LOOP
    -1 ;
 
@@ -16265,7 +16268,7 @@ EXPORT CHECKER-RESOLVE:CK-REC-VALUE
    rec NULL-PTR = IF 0 RES-FALSE EXIT THEN
    rec REC>IX {: ix:n :}
    VALUES-N @ 0 ?DO
-      VALUES i IX@ ix = IF VALUES i 2 * 1 + ROW@ RES-TRUE UNLOOP EXIT THEN
+      VALUES i IX@ ix = IF VALUES i 2 * 1 + ENTRY-CELL@ RES-TRUE UNLOOP EXIT THEN
    LOOP
    0 RES-FALSE ;
 
@@ -16276,7 +16279,7 @@ EXPORT CHECKER-RESOLVE:CK-REC-VALUE
    rec REC>IX {: ix:n :}
    ix MARK @ < IF EXIT THEN
    UNSTATED-P UNSTATED-CAP UNSTATED-N @ 1 + 1 ARENA-ENTRIES-ENSURE
-   ix UNSTATED UNSTATED-N @ ROW!
+   ix UNSTATED UNSTATED-N @ ENTRY-CELL!
    UNSTATED-N @ 1 + UNSTATED-N ! ;
 
 \ Whether UNSTATED! kept REC.
@@ -16284,7 +16287,7 @@ EXPORT CHECKER-RESOLVE:CK-REC-VALUE
    rec NULL-PTR = IF RES-FALSE EXIT THEN
    rec REC>IX {: ix:n :}
    UNSTATED-N @ 0 ?DO
-      UNSTATED i ROW@ ix = IF RES-TRUE UNLOOP EXIT THEN
+      UNSTATED i ENTRY-CELL@ ix = IF RES-TRUE UNLOOP EXIT THEN
    LOOP
    RES-FALSE ;
 
@@ -16328,7 +16331,7 @@ EXPORT CHECKER-RESYNC:MIRROR
    ON @ 0= IF EXIT THEN
    OPENER @ tag = IF CLOSE MIRROR EXIT THEN
    SNAP-N @ 0= IF EXIT THEN
-   SNAP-N @ 1 - SNAP S-TAG ROW@ tag <> IF EXIT THEN
+   SNAP-N @ 1 - SNAP S-TAG ENTRY-CELL@ tag <> IF EXIT THEN
    SNAP-POP MIRROR ;
 
 \ The overlay's NDICT, log count, CP and WIDN: what a rollback frame keeps and
@@ -16371,15 +16374,15 @@ EXPORT CHECKER-RESYNC:MIRROR
 
 \ A composed file's scope (CHECKER-VERIFY-FILE) starts as an engine buffer does,
 \ and FILE-DONE ends a clean return as the engine ends one.
-ROW-CELLS cells constant SCOPE-BYTES
+SNAP-CELLS cells constant SCOPE-BYTES
 : SAVE-SCOPE ( ^u8 -- ) SNAP-SAVE  1 PKG-OUTSIDE-CELL DATA! ;
 : RESTORE-SCOPE ( ^u8 -- ) SNAP-RESTORE MIRROR ;
 : FILE-DONE ( ^u8 -- ) {: p:^ :}
    SOURCE-FLOOR @ {: d:n :}
    d USE-DEPTH-CELL DATA!
    USE-PKG-SAVE-CELL DATA@ d min USE-PKG-SAVE-CELL DATA!
-   p S-SOURCE ROW@ SOURCE-FLOOR !
-   PKG-OUTSIDE-CELL DATA@ 0 <> IF p S-OUTSIDE ROW@ PKG-OUTSIDE-CELL DATA! THEN ;
+   p S-SOURCE ENTRY-CELL@ SOURCE-FLOOR !
+   PKG-OUTSIDE-CELL DATA@ 0 <> IF p S-OUTSIDE ENTRY-CELL@ PKG-OUTSIDE-CELL DATA! THEN ;
 
 \ A name its wordlist already holds live keeps that record: in a warm engine it
 \ is the loaded twin of the definition.
@@ -17005,7 +17008,7 @@ private
 \ The spans are the symbol pool's, borrowed until the next intern can grow it.
 : CHECKER-SYM-IDENTITY ( n -- str str n )
    {: sym:n :}
-   sym SYM-PKG$ sym SYM-NAME$ sym SYM-ROW SYM.VIS @ ;
+   sym SYM-PKG$ sym SYM-NAME$ sym SYM-ENTRY SYM.VIS @ ;
 
 \ A tombstone means the name is being defined afresh.
 : OWN-RECORD ( str -- n ) {: s:str :}
@@ -18396,7 +18399,7 @@ EXPORT CHECKER-OVERLAY:LANDS-REC
    rec NULL-PTR <> IF rec FACTS-READ-XT THEN
    s CHECKER-RECORD-SYM? {: sym:n :}
    sym CHECKER-FIND-USIG-SYM 0= IF RES-FALSE EXIT THEN
-   sym FEP-OFF@ 1 - PE-ROW-EFF? 0= ;
+   sym FEP-OFF@ 1 - PE-ENTRY-EFF? 0= ;
 
 EXPORT CHECKER-OVERLAY:OTHER-SHAPE?
 
@@ -18468,8 +18471,8 @@ private
    pkg STR:LEN 0= IF BOOT:GLOBAL-WL EXIT THEN
    pkg BOOT:NAMESPACE-WL CHECKER-RESOLVE:WL-PROBE {: rec:^ :}
    rec NULL-PTR = IF -1 EXIT THEN
-   sym SYM-ROW SYM.VIS @ SYM-PUBLIC = IF rec @ EXIT THEN
-   sym SYM-ROW SYM.VIS @ SYM-PRIVATE <> IF -1 EXIT THEN
+   sym SYM-ENTRY SYM.VIS @ SYM-PUBLIC = IF rec @ EXIT THEN
+   sym SYM-ENTRY SYM.VIS @ SYM-PRIVATE <> IF -1 EXIT THEN
    rec CELL + @ {: wid:n :}
    wid 0= IF -1 EXIT THEN
    wid ;
@@ -19384,7 +19387,7 @@ package CHECK
 : NORET-PRIVATE-AXIOM {: pkg:str s:str flag:n :}
    pkg SYM-PRIVATE s SYM-INTERN  s flag 0 NORET-SYM-AXIOM ;
 
-\ The axioms of the symbols KEYWORD-ROWS interns, a product's whole prefix.
+\ The axioms of the symbols KEYWORD-EFFECTS interns, a product's whole prefix.
 : KEYWORD-AXIOMS ( -- )
    s" >r" CTL-CORE-OP NORET-AXIOM
    s" r>" CTL-CORE-OP NORET-AXIOM
@@ -19474,102 +19477,103 @@ private
    sym ctl XFER-FLAGS ctl XFER-DMASK ctl XFER-RMASK
    off NORET-CELL NORET.CREATES @ 0 off NORET-CELL NORET.NONZERO @ NORET-APPEND ;
 
-\ --- kept `parses:` rows.
-\ The `parses:` and `parses-through:` rows the load and the source pre-verifier
-\ accept, by the symbol of the word each names; the newest row for a symbol
-\ wins. The word's facts text says its row (render.f REND-PARSES) and a read of
-\ the text keeps it again, so a check that never reads the file stating a row
-\ still finds it. A row is three cells, the symbol, the count and the
-\ terminators' byte count, then those bytes, each terminator followed by a
-\ blank, padded to a cell. A frame rewinds the end.
-$100 constant PROW-INIT
-$0 constant PROW.SYM
-$8 constant PROW.COUNT
-$10 constant PROW.LEN
-$18 constant PROW-HEAD
-create PROW-BOOT PROW-INIT allot
-PERSISTED-PTR-VARIABLE PROW-P   variable PROW-CAP-V   variable PROW-END
-PROW-BOOT PROW-P !   PROW-INIT PROW-CAP-V !   0 PROW-END !
-: PROW ( -- ^u8 ) PROW-P @ ;
-PROW-P PROW-CAP-V 1 PROW-END STORE+
+\ --- kept `parses:` declarations.
+\ The `parses:` and `parses-through:` declarations the load and the source
+\ pre-verifier accept, by the symbol of the word each names; the newest
+\ declaration for a symbol wins. The word's facts text says its declaration
+\ (render.f REND-PARSES) and a read of the text keeps it again, so a check that
+\ never reads the file stating a declaration still finds it. An entry is three
+\ cells, the symbol, the count and the terminators' byte count, then those
+\ bytes, each terminator followed by a blank, padded to a cell. A frame rewinds
+\ the end.
+$100 constant PDECL-INIT
+$0 constant PDECL.SYM
+$8 constant PDECL.COUNT
+$10 constant PDECL.LEN
+$18 constant PDECL-HEAD
+create PDECL-BOOT PDECL-INIT allot
+PERSISTED-PTR-VARIABLE PDECL-P   variable PDECL-CAP-V   variable PDECL-END
+PDECL-BOOT PDECL-P !   PDECL-INIT PDECL-CAP-V !   0 PDECL-END !
+: PDECL ( -- ^u8 ) PDECL-P @ ;
+PDECL-P PDECL-CAP-V 1 PDECL-END STORE+
 
-: PROW@ ( n n -- n ) {: at:n off:n :} PROW at + off + CELL-VIEW @ ;
-: PROW! ( n n n -- ) {: v:n at:n off:n :} v PROW at + off + CELL-VIEW ! ;
+: PDECL@ ( n n -- n ) {: at:n off:n :} PDECL at + off + CELL-VIEW @ ;
+: PDECL! ( n n n -- ) {: v:n at:n off:n :} v PDECL at + off + CELL-VIEW ! ;
 
-\ The table is baked, so the retired rows' bytes are zeroed.
-: PROW-REWIND ( n -- ) {: n:n :}
-   n PROW-END @ < IF PROW n +  PROW-END @ n - >span ARENA-ZERO THEN
-   n PROW-END ! ;
+\ The table is baked, so the retired entries' bytes are zeroed.
+: PDECL-REWIND ( n -- ) {: n:n :}
+   n PDECL-END @ < IF PDECL n +  PDECL-END @ n - >span ARENA-ZERO THEN
+   n PDECL-END ! ;
 
-: PROW-ENSURE ( n -- ) {: need:n :}
-   need PROW-CAP-V @ <= IF EXIT THEN
-   need PROW-CAP-V @ 2 * max {: nc:n :}
-   PROW-P PROW-CAP-V @ nc GROW
-   nc PROW-CAP-V ! ;
+: PDECL-ENSURE ( n -- ) {: need:n :}
+   need PDECL-CAP-V @ <= IF EXIT THEN
+   need PDECL-CAP-V @ 2 * max {: nc:n :}
+   PDECL-P PDECL-CAP-V @ nc GROW
+   nc PDECL-CAP-V ! ;
 
-\ Copies terminator S and a blank to byte LEN of the terminators of the row
+\ Copies terminator S and a blank to byte LEN of the terminators of the entry
 \ the table's end would hold; the bytes copied so far.
-: PROW-TERM+ ( str n -- n )
+: PDECL-TERM+ ( str n -- n )
    {: s:str len:n :}
    WRITE-WINDOW-CK
-   PROW-END @ PROW-HEAD + len + {: at:n :}
-   at s STR:LEN + 1 + PROW-ENSURE
-   s STR:DATA  PROW at +  s STR:LEN >span ARENA-COPY
-   32  PROW at + s STR:LEN +  c!
+   PDECL-END @ PDECL-HEAD + len + {: at:n :}
+   at s STR:LEN + 1 + PDECL-ENSURE
+   s STR:DATA  PDECL at +  s STR:LEN >span ARENA-COPY
+   32  PDECL at + s STR:LEN +  c!
    len s STR:LEN + 1 + ;
 
-\ Keeps sym's row: count CNT and the LEN bytes PROW-TERM+ copied.
-: PROW-ADD ( n n n -- )
+\ Keeps sym's declaration: count CNT and the LEN bytes PDECL-TERM+ copied.
+: PDECL-ADD ( n n n -- )
    {: sym:n cnt:n len:n :}
    WRITE-WINDOW-CK
-   PROW-END @ {: at:n :}
-   at PROW-HEAD +  len CELL + 1 - CELL / cells + {: end:n :}
-   end PROW-ENSURE
-   sym at PROW.SYM PROW!
-   cnt at PROW.COUNT PROW!
-   len at PROW.LEN PROW!
-   end PROW-END ! ;
+   PDECL-END @ {: at:n :}
+   at PDECL-HEAD +  len CELL + 1 - CELL / cells + {: end:n :}
+   end PDECL-ENSURE
+   sym at PDECL.SYM PDECL!
+   cnt at PDECL.COUNT PDECL!
+   len at PDECL.LEN PDECL!
+   end PDECL-END ! ;
 
-: PROW-BLANKS ( str n -- n )
+: PDECL-BLANKS ( str n -- n )
    {: s:str i:n :}
    i BEGIN dup s STR:LEN < IF dup s STR:DATA + c@ 32 <= ELSE RES-FALSE THEN WHILE 1 + REPEAT ;
 
-: PROW-INK ( str n -- n )
+: PDECL-INK ( str n -- n )
    {: s:str i:n :}
    i BEGIN dup s STR:LEN < IF dup s STR:DATA + c@ 32 > ELSE RES-FALSE THEN WHILE 1 + REPEAT ;
 
 \ Copies each blank-separated terminator of S from index I on, after the
 \ LEN bytes copied before; the bytes copied.
-: PROW-TERMS+ ( str n n -- n )
+: PDECL-TERMS+ ( str n n -- n )
    {: s:str i:n len:n :}
-   s i PROW-BLANKS {: from:n :}
+   s i PDECL-BLANKS {: from:n :}
    from s STR:LEN < 0= IF len EXIT THEN
-   s from PROW-INK {: to:n :}
-   s STR:DATA from +  to from -  >str len PROW-TERM+ {: next:n :}
+   s from PDECL-INK {: to:n :}
+   s STR:DATA from +  to from -  >str len PDECL-TERM+ {: next:n :}
    s to next RECURSE ;
 
-\ Keeps sym's row: count CNT and terminators S, blank-separated.
-: PROW-ADD-TEXT ( n n str -- )
+\ Keeps sym's declaration: count CNT and terminators S, blank-separated.
+: PDECL-ADD-TEXT ( n n str -- )
    {: sym:n cnt:n s:str :}
-   s 0 0 PROW-TERMS+ {: len:n :}
-   sym cnt len PROW-ADD ;
+   s 0 0 PDECL-TERMS+ {: len:n :}
+   sym cnt len PDECL-ADD ;
 
-: PROW-NEXT ( n -- n )
-   dup PROW.LEN PROW@  CELL + 1 - CELL / cells +  PROW-HEAD + ;
+: PDECL-NEXT ( n -- n )
+   dup PDECL.LEN PDECL@  CELL + 1 - CELL / cells +  PDECL-HEAD + ;
 
-\ Sym's newest row: its count and terminators, borrowed until the next row or
-\ rewind, and true; false when none names it or its count is -1, the row
-\ undefining the word appends.
-: PROW-FIND ( n -- n str bool )
+\ Sym's newest declaration: its count and terminators, borrowed until the next
+\ entry or rewind, and true; false when none names it or its count is -1, the
+\ entry undefining the word appends.
+: PDECL-FIND ( n -- n str bool )
    {: sym:n :}
-   0 0 BEGIN dup PROW-END @ < WHILE
-      dup PROW.SYM PROW@ sym = IF nip dup 1 + swap THEN
-      PROW-NEXT
-   REPEAT drop {: row:n :}
-   sym 0=  row 0=  or IF 0 PROW 0 >str RES-FALSE EXIT THEN
-   row 1 - {: at:n :}
-   at PROW.COUNT PROW@ 0 < IF 0 PROW 0 >str RES-FALSE EXIT THEN
-   at PROW.COUNT PROW@  PROW at + PROW-HEAD +  at PROW.LEN PROW@ >str
+   0 0 BEGIN dup PDECL-END @ < WHILE
+      dup PDECL.SYM PDECL@ sym = IF nip dup 1 + swap THEN
+      PDECL-NEXT
+   REPEAT drop {: hit:n :}
+   sym 0=  hit 0=  or IF 0 PDECL 0 >str RES-FALSE EXIT THEN
+   hit 1 - {: at:n :}
+   at PDECL.COUNT PDECL@ 0 < IF 0 PDECL 0 >str RES-FALSE EXIT THEN
+   at PDECL.COUNT PDECL@  PDECL at + PDECL-HEAD +  at PDECL.LEN PDECL@ >str
    RES-TRUE ;
 
 \ Undefining retires every fact the name carried, through NORET-APPEND: the
@@ -19577,14 +19581,14 @@ PROW-P PROW-CAP-V 1 PROW-END STORE+
 \ export's link alive under a retired name. It also retires every link naming
 \ the word: the name defined afresh takes the symbol, while an export of the
 \ old word still runs that word. The walk reads the entries present before it
-\ and appends past them; a rollback rewinds them. A row of count -1 retires
-\ the word's `parses:` row.
+\ and appends past them; a rollback rewinds them. An entry of count -1 retires
+\ the word's `parses:` declaration.
 : UNDEFINE-SYM ( n -- )
    {: sym:n :}
    sym CHECKER-REC-SYM !
    E-ADD-DELETED
    sym RES-FALSE DFER-ADD-SYM
-   sym -1 0 PROW-ADD
+   sym -1 0 PDECL-ADD
    sym 0 0 0 0 0 0 NORET-APPEND
    NORET-END @ NORET-ENTRY / 0 ?do i NORET-ENTRY * sym NORET-SOURCE-RETIRE loop ;
 
@@ -20805,30 +20809,30 @@ variable WFN-OFF   variable WFN-ROW   variable WFN-K
    WFS-P @ WF-CAP @ WF-REC * cap WF-REC * SR-GROW WFS-P !
    cap WF-CAP ! ;
 
-: WF-ROW ( n -- ^n ) WF-REC * WFS + ;
-: WF-ROW@ ( n -- ^n ) WF-ROW ;
+: WF-ENTRY ( n -- ^n ) WF-REC * WFS + ;
+: WF-ENTRY@ ( n -- ^n ) WF-ENTRY ;
 : WF-N@ ( -- n ) WF-N @ ;
-: WF-OFF@ ( n -- n ) WF-ROW@ WF.OFF @ ;
-: WF-POS@ ( n -- n ) WF-ROW@ WF.POS @ ;
-: WF-FAM@ ( n -- n ) WF-ROW@ WF.FAM @ ;
-: WF-WIDTH@ ( n -- n ) WF-ROW@ WF.W @ ;
-: WF-TERM@ ( n -- n ) WF-ROW@ WF.TERM @ ;
+: WF-OFF@ ( n -- n ) WF-ENTRY@ WF.OFF @ ;
+: WF-POS@ ( n -- n ) WF-ENTRY@ WF.POS @ ;
+: WF-FAM@ ( n -- n ) WF-ENTRY@ WF.FAM @ ;
+: WF-WIDTH@ ( n -- n ) WF-ENTRY@ WF.W @ ;
+: WF-TERM@ ( n -- n ) WF-ENTRY@ WF.TERM @ ;
 : WF-FACT@ ( n -- n n n ) {: i:n :} i WF-OFF@  i WF-POS@  i WF-WIDTH@ ;
 
-: WF-ROW-COPY ( n n -- ) {: src:n dst:n :}
-   src WF-ROW BYTE-VIEW dst WF-ROW BYTE-VIEW WF-REC >span ARENA-COPY ;
+: WF-ENTRY-COPY ( n n -- ) {: src:n dst:n :}
+   src WF-ENTRY BYTE-VIEW dst WF-ENTRY BYTE-VIEW WF-REC >span ARENA-COPY ;
 
-: WF-KEY< ( n n n -- bool ) {: off:n pos:n row:n :}
-   off row WF-OFF@ < if RES-TRUE exit then
-   off row WF-OFF@ = pos row WF-POS@ < and ;
+: WF-KEY< ( n n n -- bool ) {: off:n pos:n idx:n :}
+   off idx WF-OFF@ < if RES-TRUE exit then
+   off idx WF-OFF@ = pos idx WF-POS@ < and ;
 
-: WF-KEY= ( n n n -- bool ) {: off:n pos:n row:n :}
-   off row WF-OFF@ = pos row WF-POS@ = and ;
+: WF-KEY= ( n n n -- bool ) {: off:n pos:n idx:n :}
+   off idx WF-OFF@ = pos idx WF-POS@ = and ;
 
-: WF-SAME? ( n n n n -- bool ) {: fam:n term:n w:n row:n :}
-   fam row WF-FAM@ =
-   term row WF-TERM@ = and
-   w row WF-WIDTH@ = and ;
+: WF-SAME? ( n n n n -- bool ) {: fam:n term:n w:n idx:n :}
+   fam idx WF-FAM@ =
+   term idx WF-TERM@ = and
+   w idx WF-WIDTH@ = and ;
 
 : WF-SEEK ( n n -- n )
    {: off:n pos:n :}
@@ -20851,10 +20855,10 @@ variable WFN-OFF   variable WFN-ROW   variable WFN-K
    then
    WF-N @ 1 + WF-ENSURE
    WF-N @ begin dup idx > while
-      dup 1 - over WF-ROW-COPY
+      dup 1 - over WF-ENTRY-COPY
       1 -
    repeat drop
-   idx WF-ROW {: r:^ :}
+   idx WF-ENTRY {: r:^ :}
    off r WF.OFF !  pos r WF.POS !  fam r WF.FAM !  w r WF.W !
    term r WF.TERM !
    WF-N @ 1 + WF-N ! ;
@@ -20968,11 +20972,11 @@ $10 constant WFN-INIT
    WFNS-P @ WFN-CAP @ WFN-REC * cap WFN-REC * SR-GROW WFNS-P !
    cap WFN-CAP ! ;
 
-: WFN-ROW@ ( n -- ^n ) WFN-REC * WFNS + ;
+: WFN-NOTE@ ( n -- ^n ) WFN-REC * WFNS + ;
 
 : WFN-ADD ( n n n n -- ) {: off:n row:n k:n kind:n :}
    WFN-N @ 1 + WFN-ENSURE
-   WFN-N @ WFN-ROW@ {: r:^ :}
+   WFN-N @ WFN-NOTE@ {: r:^ :}
    off r WFN.OFF-OFF + !  row r WFN.ROW-OFF + !  k r WFN.K-OFF + !
    kind r WFN.KIND-OFF + !
    WFN-N @ 1 + WFN-N ! ;
@@ -21821,7 +21825,7 @@ EXPORT CHECKER-TAPE:K-NAME
    FEP @ RECOVERY-ROW? IF CALL-RECOVERS EXIT THEN
    ENFORCED? 0= IF CALL-APPLIES EXIT THEN
    sym EFFECT-EXTERNAL-SYM? IF CALL-APPLIES EXIT THEN
-   sym PRIM-ROWS-SYM? IF CALL-PRIMS EXIT THEN
+   sym PRIM-SYM? IF CALL-PRIMS EXIT THEN
    FEP @ ER.ACTIVE @ EFF-RECOVERY = IF CALL-REJECTED EXIT THEN
    CALL-APPLIES ;
 
@@ -22000,7 +22004,7 @@ EXPORT CHECKER-RESOLVE:BODY-KEYWORD?
 
 : WF-NOTE-SCAN ( -- )
    WFN-N @ 0 ?do
-      i WFN-ROW@ {: r:^ :}
+      i WFN-NOTE@ {: r:^ :}
       r WFN.ROW-OFF + @  r WFN.K-OFF + @  r WFN.OFF-OFF + @
       r WFN.KIND-OFF + @ {: kind:n :}
       kind WFN-CLASS = IF WF-CLASS-SCAN ELSE
@@ -22907,13 +22911,13 @@ variable CF-LOOPS
 \   repeat       the while's exit: always live
 \   match ;      the branches that reach it (MF.HAS)
 
-: CF-ROW ( n -- ^n )
+: CF-FRAME ( n -- ^n )
    CFS-REC * CFS-P @ + ;
 
 : SCOPE-LOC-TYPE ( n -- n )
    cells LOCVAL + @ dup 0 <> IF CP-TYPE THEN ;
 : SCOPE-CF-ROWS ( n -- n n n n ) {: idx:n :}
-   idx CF-ROW {: rec:^ :}
+   idx CF-FRAME {: rec:^ :}
    rec CF.SA @ rec CF.SB @ rec CF.RA @ rec CF.RB @ ;
 
 : SCOPE-EXTERIOR? ( n -- bool ) {: scope:n :}
@@ -22977,19 +22981,19 @@ SCOPE-EXTERIOR-INSTALL
 SCOPE-INTRO-FENCE-INSTALL
 
 : CF-TOP ( -- ^n )
-   #CFC @ 1 - CF-ROW ;
+   #CFC @ 1 - CF-FRAME ;
 
 \ The deepest open frame owning local LI, -1 for the definition's own block: a
 \ frame pushed after LI starts with more locals than its index. No quotation
 \ owns one.
 : LOC-OWNER ( n -- n ) {: li:n :}
    #CFC @ 1 - BEGIN dup 0 >= WHILE
-      dup CF-ROW CF.LN @ li <= IF EXIT THEN
+      dup CF-FRAME CF.LN @ li <= IF EXIT THEN
       1 -
    REPEAT ;
 
 : QRD-RAISE ( n n -- ) {: dep:n idx:n :}
-   idx CF-ROW {: rec:^ :}
+   idx CF-FRAME {: rec:^ :}
    rec CF.KND @ 6 <> IF EXIT THEN
    rec CF.QRD @ dep max rec CF.QRD ! ;
 
@@ -23026,29 +23030,29 @@ EXPORT CHECKER-TAPE:K-LOCAL-REF
    #CFC @ 2 - ;
 
 : CF-CASE-HAS? ( n -- bool ) {: idx:n :}
-   idx CF-ROW CF.DED @ PATH-DEAD <> ;
+   idx CF-FRAME CF.DED @ PATH-DEAD <> ;
 
 : CF-CASE-HAS! ( n -- ) {: idx:n :}
-   idx CF-ROW CF.DED @ PATH @ PATH-JOIN idx CF-ROW CF.DED ! ;
+   idx CF-FRAME CF.DED @ PATH @ PATH-JOIN idx CF-FRAME CF.DED ! ;
 
 : CF-CASE-DATA@ ( n -- n ) {: idx:n :}
-   idx CF-ROW CF.SB @ ;
+   idx CF-FRAME CF.SB @ ;
 
 : CF-CASE-RET@ ( n -- n ) {: idx:n :}
-   idx CF-ROW CF.RB @ ;
+   idx CF-FRAME CF.RB @ ;
 
 : CF-CASE-DATA! ( n n -- ) {: row:n idx:n :}
-   row idx CF-ROW CF.SB ! ;
+   row idx CF-FRAME CF.SB ! ;
 
 : CF-CASE-RET! ( n n -- ) {: row:n idx:n :}
-   row idx CF-ROW CF.RB ! ;
+   row idx CF-FRAME CF.RB ! ;
 
 \ Every frame kind bends the line, quotations included: the
 \ straight-line-wrapper rule above takes nothing from a body that pushed one.
 : CF-PUSH {: k s0 s1 r0 r1 :}
    -1 WRAPBENT !
    CFS-P CFS-CAP #CFC @ 1 + CFS-REC CELL / ARENA-ENTRIES-ENSURE
-   #CFC @ CF-ROW {: rec:^ :}
+   #CFC @ CF-FRAME {: rec:^ :}
    k rec CF.KND !  s0 rec CF.SA !  s1 rec CF.SB !
    r0 rec CF.RA !  r1 rec CF.RB !
    #LOC @ rec CF.LN !  0 rec CF.LSC !  0 rec CF.QRD !
@@ -23082,7 +23086,7 @@ EXPORT CHECKER-TAPE:K-LOCAL-REF
 \ (which never sets CF.UNI), makes the reach unsound.
 : ALL-CF-UNIFORM? ( -- bool )
    0 BEGIN dup #CFC @ < WHILE
-      dup CF-ROW CF.UNI @ 0= IF drop RES-FALSE EXIT THEN
+      dup CF-FRAME CF.UNI @ 0= IF drop RES-FALSE EXIT THEN
       1 +
    REPEAT drop RES-TRUE ;
 
@@ -23133,7 +23137,7 @@ EXPORT CHECKER-TAPE:K-LOCAL-REF
    CF-LOOPS @ swap
    BEGIN dup 0 > WHILE
       over 0= IF drop 1 - EXIT THEN
-      swap 1 - CF-ROW CF.LA @ swap 1 -
+      swap 1 - CF-FRAME CF.LA @ swap 1 -
    REPEAT drop 1 - ;
 
 
@@ -23473,14 +23477,14 @@ PTR-VARIABLE OWNB-P   variable OWNB-CAP   variable OWNB-N   \ (id, term) pairs, 
 
 \ The frame of the outermost open literal, which saved the definition's rows.
 : OUTER-QUOT ( -- n )
-   0 BEGIN dup CF-ROW CF.KND @ 6 <> WHILE 1 + REPEAT ;
+   0 BEGIN dup CF-FRAME CF.KND @ 6 <> WHILE 1 + REPEAT ;
 
 \ Whether the definition's entry rows hold root r: a signed one's declared
 \ rows, else its BROW and RBROW.
 : DEF-HELD? ( n -- bool ) {: r:n :}
    SGSEEN @ IF r SGIN @ ROOT-OCC?  r SGRBASE @ ROOT-OCC? or EXIT THEN
    QDEPTH @ 0= IF r BROW @ ROOT-OCC?  r RBROW @ ROOT-OCC? or EXIT THEN
-   OUTER-QUOT CF-ROW {: f:^ :}
+   OUTER-QUOT CF-FRAME {: f:^ :}
    r f CF.SB @ ROOT-OCC?  r f CF.RB @ ROOT-OCC? or ;
 
 \ Whether an open literal's entry rows hold root r: the innermost's are BROW
@@ -23489,7 +23493,7 @@ PTR-VARIABLE OWNB-P   variable OWNB-CAP   variable OWNB-N   \ (id, term) pairs, 
    QDEPTH @ 0= IF RES-FALSE EXIT THEN
    r BROW @ ROOT-OCC?  r RBROW @ ROOT-OCC? or IF RES-TRUE EXIT THEN
    #CFC @ OUTER-QUOT 1 + ?do
-      i CF-ROW {: f:^ :}
+      i CF-FRAME {: f:^ :}
       f CF.KND @ 6 = IF
          r f CF.SB @ ROOT-OCC?  r f CF.RB @ ROOT-OCC? or IF RES-TRUE unloop EXIT THEN
       THEN
@@ -23827,24 +23831,24 @@ PTR-VARIABLE OWNB-P   variable OWNB-CAP   variable OWNB-N   \ (id, term) pairs, 
 
 : CF-CASE-JOIN ( n -- ) {: idx:n :}
    idx CF-CASE-DATA@ DCUR @ idx CF-CASE-RET@ RCUR @
-   idx CF-ROW CF.FB @ FACTS @ CFM-EXIT CF-MEET-FACTS
+   idx CF-FRAME CF.FB @ FACTS @ CFM-EXIT CF-MEET-FACTS
    idx CF-CASE-DATA@ DCUR @ idx CF-CASE-RET@ RCUR @
-   idx CF-ROW CF.FB @ FACTS @ CF-JOIN-LIVE
-   idx CF-ROW CF.LB @ CF-LOOPS= ;
+   idx CF-FRAME CF.FB @ FACTS @ CF-JOIN-LIVE
+   idx CF-FRAME CF.LB @ CF-LOOPS= ;
 
 : CF-CASE-ACCUM ( n -- ) {: idx:n :}
-   [: idx CF-CASE-JOIN ;] idx CF-ROW CF.DED @ MAY-JOIN idx CF-ROW CF.DED !
+   [: idx CF-CASE-JOIN ;] idx CF-FRAME CF.DED @ MAY-JOIN idx CF-FRAME CF.DED !
    PATH-DEAD? IF EXIT THEN
    idx CF-CASE-HAS? IF
       idx CF-CASE-JOIN
       DCUR @ idx CF-CASE-DATA!
       RCUR @ idx CF-CASE-RET!
-      FACTS @ idx CF-ROW CF.FB !
+      FACTS @ idx CF-FRAME CF.FB !
    ELSE
       DCUR @ idx CF-CASE-DATA!
       RCUR @ idx CF-CASE-RET!
-      FACTS @ idx CF-ROW CF.FB !
-      CF-LOOPS @ idx CF-ROW CF.LB !
+      FACTS @ idx CF-FRAME CF.FB !
+      CF-LOOPS @ idx CF-FRAME CF.LB !
    THEN
    idx CF-CASE-HAS! ;
 
@@ -23976,7 +23980,7 @@ PTR-VARIABLE OWNB-P   variable OWNB-CAP   variable OWNB-N   \ (id, term) pairs, 
 : CF-UNLOOP ( -- )
    0 CF-LOOP-FIND
    dup 0 < IF drop MD-NO-LOOP CF-FAIL EXIT THEN
-   CF-ROW CF.LA @ CF-LOOPS ! ;
+   CF-FRAME CF.LA @ CF-LOOPS ! ;
 
 \ A loop entry drops every CP-VALUE? fact: on the second pass a carried cell
 \ need not hold the literal, input or quotation it held on the first.
@@ -24060,7 +24064,7 @@ PTR-VARIABLE OWNB-P   variable OWNB-CAP   variable OWNB-N   \ (id, term) pairs, 
 : CF-FINDDO ( -- n )
    #CFC @ 1 -
    BEGIN dup 0 >= WHILE
-      dup CF-ROW CF.KND @
+      dup CF-FRAME CF.KND @
       dup 5 = IF drop EXIT THEN
       6 = IF drop -1 EXIT THEN
       1 -
@@ -24099,7 +24103,7 @@ PTR-VARIABLE OWNB-P   variable OWNB-CAP   variable OWNB-N   \ (id, term) pairs, 
 \ one a quotation keeps from its DO compiles, and its check rejects it.
 : CF-ANY-DO? ( -- bool )
    0 BEGIN dup #CFC @ < WHILE
-      dup CF-ROW CF.KND @ 5 = IF drop RES-TRUE EXIT THEN
+      dup CF-FRAME CF.KND @ 5 = IF drop RES-TRUE EXIT THEN
       1 +
    REPEAT drop RES-FALSE ;
 
@@ -24114,13 +24118,13 @@ PTR-VARIABLE OWNB-P   variable OWNB-CAP   variable OWNB-N   \ (id, term) pairs, 
       MD-NO-LOOP CF-FAIL
    ELSE
      doidx 1 + CF-LOOPS=
-     doidx CF-ROW CF.SA @ DCUR @
-     doidx CF-ROW CF.RA @ RCUR @ CFM-LOOP CF-MEET
-     doidx CF-ROW CF.SA @ DCUR @
-     doidx CF-ROW CF.RA @ RCUR @ CF-CARRIED=
-     doidx CF-ROW CF.SA @ SUNI-JOIN
-     doidx CF-ROW CF.RA @ RSUNI-JOIN
-     PATH-LIVE doidx CF-ROW CF.DED !
+     doidx CF-FRAME CF.SA @ DCUR @
+     doidx CF-FRAME CF.RA @ RCUR @ CFM-LOOP CF-MEET
+     doidx CF-FRAME CF.SA @ DCUR @
+     doidx CF-FRAME CF.RA @ RCUR @ CF-CARRIED=
+     doidx CF-FRAME CF.SA @ SUNI-JOIN
+     doidx CF-FRAME CF.RA @ RSUNI-JOIN
+     PATH-LIVE doidx CF-FRAME CF.DED !
      PATH-DEAD PATH! THEN ;
 
 
@@ -24143,7 +24147,7 @@ variable QTMP
 
 : QUOT-OUTER ( -- n )
    #CFC @ 2 - BEGIN dup 0 >= WHILE
-      dup CF-ROW CF.KND @ 6 = IF 2 + EXIT THEN
+      dup CF-FRAME CF.KND @ 6 = IF 2 + EXIT THEN
       1 -
    REPEAT drop 0 ;
 
@@ -24153,7 +24157,7 @@ variable QTMP
       DEF-LSC @ 0= IF SCOPE-FRESH DEF-LSC ! THEN
       DEF-LSC @ EXIT
    THEN
-   dep 2 - CF-ROW {: rec:^ :}
+   dep 2 - CF-FRAME {: rec:^ :}
    rec CF.LSC @ 0= IF SCOPE-FRESH rec CF.LSC ! THEN
    rec CF.LSC @ ;
 
@@ -24366,10 +24370,10 @@ variable MTCH-W                      \ the bundle width the walk below really co
 
 : MATCH-JOIN ( -- )
    MF-CUR MF.OUT @ DCUR @ MF-CUR MF.ROUT @ RCUR @
-   #CFC @ 2 - CF-ROW CF.FB @ FACTS @ CFM-EXIT CF-MEET-FACTS
+   #CFC @ 2 - CF-FRAME CF.FB @ FACTS @ CFM-EXIT CF-MEET-FACTS
    MF-CUR MF.OUT @ DCUR @ MF-CUR MF.ROUT @ RCUR @
-   #CFC @ 2 - CF-ROW CF.FB @ FACTS @ CF-JOIN-LIVE
-   #CFC @ 2 - CF-ROW CF.LB @ CF-LOOPS= ;
+   #CFC @ 2 - CF-FRAME CF.FB @ FACTS @ CF-JOIN-LIVE
+   #CFC @ 2 - CF-FRAME CF.LB @ CF-LOOPS= ;
 
 : MATCH-ACCUM ( -- )
    [: MATCH-JOIN ;] MF-CUR MF.HAS @ MAY-JOIN MF-CUR MF.HAS !
@@ -24379,13 +24383,13 @@ variable MTCH-W                      \ the bundle width the walk below really co
       MATCH-JOIN
       DCUR @ MF-CUR MF.OUT !
       RCUR @ MF-CUR MF.ROUT !
-      FACTS @ #CFC @ 2 - CF-ROW CF.FB !
+      FACTS @ #CFC @ 2 - CF-FRAME CF.FB !
       OK @ 0=  fs0 0=  and  MDIAG @ 0=  and IF MD-JOIN MDIAG ! THEN
    ELSE
       DCUR @ MF-CUR MF.OUT !
       RCUR @ MF-CUR MF.ROUT !
-      FACTS @ #CFC @ 2 - CF-ROW CF.FB !
-      CF-LOOPS @ #CFC @ 2 - CF-ROW CF.LB !
+      FACTS @ #CFC @ 2 - CF-FRAME CF.FB !
+      CF-LOOPS @ #CFC @ 2 - CF-FRAME CF.LB !
    THEN
    MF-CUR MF.HAS @ PATH @ PATH-JOIN MF-CUR MF.HAS ! ;
 
@@ -24978,7 +24982,7 @@ private
    facts CTL-PARSES CTL-OPAQUE or CTL-ROOTS or invert and 0 <> IF IMM-WRITES EXIT THEN
    facts CTL-ROOTS and 0 <> IF IMM-ROOTS EXIT THEN
    facts 0= IF 0 EXIT THEN
-   sym PROW-FIND {: cnt:n t:str kept:bool :}
+   sym PDECL-FIND {: cnt:n t:str kept:bool :}
    kept  t STR:LEN 0=  and IF cnt EXIT THEN
    facts CTL-PARSES and 0 <> IF IMM-UNREAD EXIT THEN
    0 ;
@@ -25362,7 +25366,7 @@ defer VIS-VISIT ( str n n n -- )
 
 : VIS-PSYMS ( -- )
    SYM-N @ 1 ?do
-      i SYM-ROW SYM.VIS @ SYM-PUBLIC = IF i SYM-PKG$ VIS-PKG-QUAL i SYM-NAME$ VIS-QWORD THEN
+      i SYM-ENTRY SYM.VIS @ SYM-PUBLIC = IF i SYM-PKG$ VIS-PKG-QUAL i SYM-NAME$ VIS-QWORD THEN
    loop ;
 
 : VIS-WL ( str n -- )

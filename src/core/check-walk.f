@@ -1757,7 +1757,7 @@ $78 constant RM-REC
    VREC-STR-U @ r RM.VRECU + !
    VERIFY-DEFINER-N @ r RM.VDEFN + !
    VERIFY-PARSES-N @ r RM.VPRSN + !
-   PROW-END @ r RM.PROWE + !
+   PDECL-END @ r RM.PROWE + !
    DFER-END @ r RM.DFEREND + !
    SIMM-N @ r RM.SIMMN + ! ;
 
@@ -1771,7 +1771,7 @@ $78 constant RM-REC
    VREC-REWIND
    r RM.VDEFN + @ VERIFY-DEFINER-N !
    r RM.VPRSN + @ VERIFY-PARSES-N !
-   r RM.PROWE + @ PROW-REWIND
+   r RM.PROWE + @ PDECL-REWIND
    r RM.DFEREND + @ DFER-REWIND
    r RM.SIMMN + @ SIMM-REWIND ;
 
@@ -3091,7 +3091,7 @@ private
    {: ks:str ts:str cs:str ls:str bad:bool :}
    ks ts cs bad PARSES-ROW-CHECK {: sym:n eff1:n cnt:n rec:^ :}
    sym 0= IF EXIT THEN
-   sym cnt ls PROW-ADD-TEXT
+   sym cnt ls PDECL-ADD-TEXT
    rec REC>INDEX sym HOLD-AMENDED ;
 
 : NAMES-HELP ( str n -- ) {: ts:str kind:n :}
@@ -4135,7 +4135,7 @@ PTR-VARIABLE GUEST-NMAP-P   variable GUEST-NMAP-CAP
    sym sym ctl READ-FLAGS ctl XFER-DMASK ctl XFER-RMASK made nz
    NORET-ADD-CREATES
    ctl XFER-FLAGS CHECKER-OWNER-ABI:BINDING-DEFER and 0 <> IF sym RES-TRUE DFER-ADD-SYM THEN
-   pn 0 >= IF sym pn pa pu >str PROW-ADD-TEXT THEN
+   pn 0 >= IF sym pn pa pu >str PDECL-ADD-TEXT THEN
    ix sym mark READ-LINK ;
 
 \ Whether record ix has a link row: its compile, or a read, taught the checker.

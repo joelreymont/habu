@@ -629,8 +629,8 @@ EXPORT CHECK:IMM-READS
 EXPORT CHECK:LEFT-AT-CALL?
 EXPORT CHECK:MULTI-ERR?
 EXPORT CHECK:OPEN-USING
-EXPORT CHECK:PROW-ADD-TEXT
-EXPORT CHECK:PROW-FIND
+EXPORT CHECK:PDECL-ADD-TEXT
+EXPORT CHECK:PDECL-FIND
 EXPORT CHECK:SIG-EXACT-MODE
 EXPORT CHECK:SIG-RAW-MODE
 EXPORT CHECK:SIG-STATES-FACTS
@@ -3311,7 +3311,7 @@ private
    PRS-OWNER-BASE idx PRS-OWNER !  sym idx PRS-SYM !  eff1 idx PRS-EFF !
    count idx PRS-COUNT !  len idx PRS-LEN !
    idx 1 + VERIFY-PARSES-N !
-   sym count  idx PRS-AT @ PRS-TERMS  len >str PROW-ADD-TEXT ;
+   sym count  idx PRS-AT @ PRS-TERMS  len >str PDECL-ADD-TEXT ;
 
 \ Read and checked as the engine word does.
 : RECORD-NAMES ( str -- )
@@ -3356,7 +3356,7 @@ private
    {: sym:n eff1:n :}
    sym eff1 PRS-FIND {: idx:n :}
    idx 0 <> IF idx 1 - PRS-ENTRY 0 0= EXIT THEN
-   sym PROW-FIND ;
+   sym PDECL-FIND ;
 
 \ Structure bodies take this path too.
 : TOP-PARSER ( str -- )
@@ -3401,7 +3401,7 @@ private
    src PRS-COUNT @ idx PRS-COUNT !
    src PRS-AT @ idx PRS-AT !  src PRS-LEN @ idx PRS-LEN !
    idx 1 + VERIFY-PARSES-N !
-   sym idx PRS-ENTRY PROW-ADD-TEXT ;
+   sym idx PRS-ENTRY PDECL-ADD-TEXT ;
 
 \ The export's record is the open section's, under the tail the checker
 \ recorded; its declaring token is the name as written, from byte at.

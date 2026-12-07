@@ -126,7 +126,7 @@ BODY-TEXT:BASE-CELL RESERVED-PTR-U8-CELL BODY-BASE
 \ the flag's own tag is left out.
 : FACTS-TAGS ( n -- )
    {: sym:n :}
-   sym PROW-FIND {: cnt:n t:str kept:bool :}
+   sym PDECL-FIND {: cnt:n t:str kept:bool :}
    sym CTL-WORD-SYM  sym DFER-FIND-SYM if CHECKER-OWNER-ABI:BINDING-DEFER or then
    kept if CTL-PARSES invert and then
    REND-CTL drop
