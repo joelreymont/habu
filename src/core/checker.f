@@ -1346,10 +1346,10 @@ variable TOP-UNKNOWN
 global
 \ Why the check left a stretch or definition to the run, each with its own
 \ message and help; 0 is no cause recorded.
-1 constant DW-PARSER         \ a top-level word or primitive that parses with no `parses:` row
+1 constant DW-PARSER         \ a top-level word or primitive that parses with no `parses:` declaration
 2 constant DW-DEFER          \ a top-level call of a deferred word
-3 constant DW-PARSES         \ a top-level word whose `parses:` row bounds what it reads
-4 constant DW-RENDERER       \ a renderer whose text no `generates:` row or group declares
+3 constant DW-PARSES         \ a top-level word whose `parses:` declaration bounds what it reads
+4 constant DW-RENDERER       \ a renderer whose text no `generates:` declaration or group declares
 5 constant DW-CATCH          \ a catch of a quotation only the run can tell throws
 6 constant DW-TYPE           \ a type that may arrive with rendered text
 7 constant DW-RENDERED       \ a word whose meaning rendered source may change
@@ -2262,7 +2262,7 @@ variable SPN   PTR-VARIABLE SPA-P   variable SPA-CAP
 : SPA ( -- ^n ) SPA-P @ ;
 
 \ Every nonnull SPA base lives in the scratch region. Terms carry indices;
-\ growth preserves the full capacity, including rows saved by a trial.
+\ growth preserves the full capacity, including entries saved by a trial.
 : SPA-ENSURE ( n -- ) {: need:n :}
    need SPA-CAP @ <= IF exit THEN
    need MAXPUSH-INIT max
@@ -3141,7 +3141,7 @@ EXPORT CHECKER-REG:GROW
 
 CT-INIT
 
-\ A build's type table starts with CT-INIT's rows: a target declares its own
+\ A build's type table starts with CT-INIT's types: a target declares its own
 \ linear types, so a name hb declared is free there and none stays in hb.
 CT-NAME-A-P CT-CAP-V CELL CTN STORE+
 CT-NAME-U-P CT-CAP-V CELL CTN STORE+
@@ -5140,8 +5140,8 @@ variable XT-DECL
    THEN
    THEN THEN
    RES-FALSE ;
-\ A distance row's base operand pairs only with a base address's own pointee.
-\ Any other pairing fails the row, and the overload trial moves on.
+\ A distance entry's base operand pairs only with a base address's own pointee.
+\ Any other pairing fails the entry, and the overload trial moves on.
 : BASE-ONLY-VAR? ( n -- bool ) T-RES dup ISVAR IF PAY TVK@ TVK-BASE-ONLY = ELSE drop RES-FALSE THEN ;
 : BASE-VAR? ( n -- bool ) T-RES dup ISVAR IF PAY TVK@ BASE-KIND? ELSE drop RES-FALSE THEN ;
 : BASE-ONLY-BLOCK? ( n n -- bool ) {: vid:n term:n :}
@@ -10241,7 +10241,7 @@ variable ROOT-SET-W
 
 
 \ `parses N`, and `parses-through N ( E1 E2 )` when THROUGH, the count CS
-\ read: the word's `parses:` row, which carries CTL-PARSES.
+\ read: the word's `parses:` declaration, which carries CTL-PARSES.
 : SIG-PARSES-TAG ( str str bool -- )
    {: ts:str cs:str through:bool :}
    SIG-PARSES @ 0 < 0= IF ts SGBAD-SYNTAX! EXIT THEN
@@ -10258,8 +10258,8 @@ variable ROOT-SET-W
    v SIG-PARSES ! ;
 
 
-\ `parses` alone is CTL-PARSES's tag; `parses N` is the flag with its row, so
-\ a text holding the row never holds the lone flag too.
+\ `parses` alone is CTL-PARSES's tag; `parses N` is the flag with its
+\ declaration, so a text holding the declaration never holds the lone flag too.
 : SIG-PARSES-ROW? ( str -- bool )
    {: ts:str :}
    NEXT-SIG-TOK {: c:str :}
@@ -13019,7 +13019,7 @@ variable USX-BP   variable USX-BN        \ the rebuild's record cursor and its n
    repeat
    newend USX-HI ! ;
 
-\ A dictionary occurrence may retain an older effect or control row. The
+\ A dictionary occurrence may retain an older effect or control record. The
 \ association owner below clears links before a store reuses their offsets.
 defer RECORD-EFFECT-REWIND-XT ( n -- )
 defer RECORD-CONTROL-REWIND-XT ( n -- )
@@ -13042,7 +13042,7 @@ RECORD-HOOK-DEFAULTS
    {: sym:n visit:n start:n end:n :}
    sym USIG-NEWEST DL-ENTRY-OF {: i:n named:bool :}
    named 0= IF
-      s" checker: generated constructor without a declaration location"
+      s" checker: generated constructor without a declaration entry"
       EXIT-STATUS:INTERNAL die
    THEN
    DL-P i DL-WIDTH NAV-CELL {: p:^ :}
@@ -13088,8 +13088,8 @@ ON-USE-DEFAULT
 : NAV-NO-USE ( -- n n n n n n n bool )
    0 0 0 0 0 0 0 RES-FALSE ;
 
-\ The first entry with this symbol's package and name; overloads share a symbol.
-\ A package's primitive is private: a public symbol has none.
+\ The first primitive entry with this symbol's package and name; overloads
+\ share a symbol. A package's primitive is private: a public symbol has none.
 : NAV-PRIM-ENTRY ( n -- n )
    {: sym:n :}
    sym SYM-ENTRY SYM.VIS @ {: vis:n :}
@@ -13129,7 +13129,7 @@ ON-USE-DEFAULT
 
 \ A body's uses wait in the pending table until the entry that walked it
 \ publishes them (NAV-PUBLISH): CHECK! its body's, CHECKER-SOURCE-DOES!
-\ a clause's. A row keeps its record's offset so a rewind drops it. Outside a
+\ a clause's. An entry keeps its record's offset so a rewind drops it. Outside a
 \ uses scope nothing reads a use, so none is looked up.
 : NAV-USE ( n str -- )
    USES-OPEN @ 0= IF drop drop EXIT THEN
@@ -13154,7 +13154,7 @@ ON-USE-DEFAULT
    p @  p CELL + @  p 3 cells + @
    p 4 cells + @  p 5 cells + @  p 6 cells + @  CHECKER-ON-USE ;
 
-\ Sends the uses recorded from row from on to the handler. A handler starts no
+\ Sends the uses recorded from entry from on to the handler. A handler starts no
 \ check: its walk would discard the tape events the publishing check still reads.
 : NAV-PUBLISH ( n -- )
    {: from:n :}
@@ -13474,7 +13474,8 @@ EXPORT CHECKER-EFFECT-AUTHORITY:RECOVERY-NEW?
    EFF-RECOVERY CHECKER-REC-SYM @ USIG-NEWEST 1- E-PTR ER.ACTIVE ! ;
 
 \ A rollback lowers SYM-N and SYM-STR-U only here. The indexes retire while HIDX
-\ can read the rows; zeroed rows and bytes leave no retired symbol in an image.
+\ can read the symbol records; zeroed records and bytes leave no retired symbol
+\ in an image.
 : SYM-REWIND ( n n -- ) {: symn:n symu:n :}
    symn HIDX-SYMS-RETIRE
    SYMS CELL-VIEW  symn SYM-REC CELL / *  SYM-N @ SYM-REC CELL / *  ARENA-CELLS-ZERO
@@ -13505,8 +13506,8 @@ EXPORT CHECKER-EFFECT-AUTHORITY:RECOVERY-NEW?
 : SGBAD-PIN ( str str -- )
    SGBAD-TOKEN RF-SIG PIN-REJECTED! ;
 
-\ A neutral replay starts at zero and may overwrite caller rows, so rollback
-\ savepoints preserve the rows alongside the depth.
+\ A neutral replay starts at zero and may overwrite caller entries, so rollback
+\ savepoints preserve the entries alongside the depth.
 : CK-USE-DEPTH ( -- n )
    CK-USE-ENGINE-DEPTH ;
 : CK-USE-OFF@ ( n -- n )  2 * cells CK-USE-NAMES + @ ;
@@ -14824,7 +14825,8 @@ variable PRM-FIRST
    1 - PE-EFF@ ;
 
 \ A rejected declaration is available only to the current multi-error run's
-\ checker walk. It never becomes an engine binding or an executable source row.
+\ checker walk. It never becomes an engine binding or an executable source
+\ record.
 : RECOVERY-LIVE ( n -- n )
    {: sym:n :}
    sym SYM-VISIBLE 0= IF 0 EXIT THEN
@@ -14960,17 +14962,17 @@ variable PE-EFF-ID
 \ takes; RAW-OK? judges every type that meets it.
 : PE-RAW! ( n -- n ) dup PAY TVK-RAW! ;
 
-\ Base-kinds a prototype var for the two base-address rows, `NULL-PTR` and
+\ Base-kinds a prototype var for the two base-address entries, `NULL-PTR` and
 \ `data-base`.
 : PE-NULL!  ( n -- n ) dup PAY TVK-NULL! ;
 : PE-DBASE! ( n -- n ) dup PAY TVK-DBASE! ;
 
-\ Marks the pointee var of a row that steps a pointer by an INTEGER offset, so a
-\ null riding that row comes out TVK-DBASE; the mark is transparent to every
-\ other pointee.
+\ Marks the pointee var of an entry that steps a pointer by an INTEGER offset,
+\ so a null riding that entry comes out TVK-DBASE; the mark is transparent to
+\ every other pointee.
 : PE-OFF! ( n -- n ) dup PAY TVK-OFF! ;
 
-\ Marks the base operand's pointee of a pointer-distance row (TVK-BASE-ONLY).
+\ Marks the base operand's pointee of a pointer-distance entry (TVK-BASE-ONLY).
 : PE-BASE-ONLY! ( n -- n ) dup PAY TVK-BASE-ONLY! ;
 
 : PE-ADDR! ( n -- n ) dup PAY TVK-ADDR! ;
@@ -15026,9 +15028,9 @@ variable PE-EFF-ID
    0 USX-GEN !
    UTERM! ;
 
-\ ---- the engine primitives' rows ---------------------------------------------
+\ ---- the engine primitives' entries ------------------------------------------
 \ Every machine-body primitive is specified once, as an atom-code stream; a
-\ build that links the kernel object states its rows through PE-SPEC-ATOM.
+\ build that links the kernel object states its entries through PE-SPEC-ATOM.
 \ The atoms keep their operands in PE-SPEC-TERMS, not on the data stack: a
 \ data-stack dispatcher has a different depth per branch and no inferable
 \ effect.
@@ -15343,7 +15345,7 @@ global
 \ `using` scope that resolves to a global while a used package also exports it
 \ is ambiguous and fails at the reference.
 7141 constant E-USING-SHADOW-GLOBAL
-\ A `generates:` row the checker cannot keep.
+\ A `generates:` declaration the checker cannot keep.
 7153 constant E-GENERATES-ROW
 private
 variable USING-UNBOUND   \ no global binds the tail the walk rejected: the engine's own lookup rejects it
@@ -18133,7 +18135,7 @@ variable MWIN-KIND                   \ CW-MATCH-CELLS, or CW-PAD-PEND for a PADQ
    0 MWIN-HIT !
    REC-IX @ MWIN-VAL @ CELLS-NONE MWIN-KIND @ CWIN-ADD ;
 
-\ The report that follows files the row under the token's ordinal.
+\ The report that follows files the entry under the token's ordinal.
 : MWIN-CELLS! ( n -- ) {: w:n :}
    REC-ON @ 0= IF EXIT THEN
    w MWIN-VAL !  CW-MATCH-CELLS MWIN-KIND !  -1 MWIN-HIT ! ;
@@ -18161,8 +18163,8 @@ package CHECKER-TAPE
 
 \ String classes report the literal's body, not its opener. An event is a
 \ kind and two arguments, a0 and a1, zero where none is named. On a K-NAME or
-\ K-CALL row, a1 is the ordinal of the catch whose code this `throw` throws
-\ or this call pops, else 0: row 0 is the definition's name.
+\ K-CALL event, a1 is the ordinal of the catch whose code this `throw` throws
+\ or this call pops, else 0: event 0 is the definition's name.
 0 constant K-NAME               \ a0: a call's record index from 0, -1 for none
 1 constant K-INT                \ a0: the value
 2 constant K-REAL               \ a0: the value's bits
@@ -18207,7 +18209,7 @@ EXPORT CHECKER-TAPE:K-OPERAND
 : EV-OPERAND ( -- )
    K-OPERAND 0 0 EVENT! ;
 
-\ One entry (kind, a0, a1) per reported token; entry i is the token at ordinal
+\ One event (kind, a0, a1) per reported token; event i is the token at ordinal
 \ EV-LO + i.
 PTR-VARIABLE EV-P   variable EV-CAP
 variable EV-LO   variable EV-N
@@ -18218,8 +18220,8 @@ private
 : EV-START ( -- )
    REC-IX @ EV-LO !  0 EV-N ! ;
 
-\ Every report files one entry as it takes its ordinal, so ORD is always the next
-\ entry.
+\ Every report files one event as it takes its ordinal, so ORD is always the
+\ next event.
 : EV-FILE ( n n n n -- )
    {: kind:n a0:n a1:n ord:n :}
    ord EV-LO @ EV-N @ + <> IF
@@ -18722,7 +18724,7 @@ EXPORT CHECKER-LBUF:COUNT-OK?
    drop                                    \ single cell: extent is one slot, width unused here
    type CHECKER-STORAGE-VAR-SIG$ name CHECKER-USIG-CERT-ADD ;
 
-\ Byte-strided arrays (compiler workspace arrays, a task's slot rows) admit u8,
+\ Byte-strided arrays (compiler workspace arrays, a task's slots) admit u8,
 \ u16 and u32 as well as stored cell types; their accessor keeps the ordinary
 \ typed signature.
 : CHECKER-DEFBYTE-BUFFER
@@ -19407,7 +19409,7 @@ package CHECK
    s" true" CTL-CORE-OP NORET-AXIOM
    s" false" CTL-CORE-OP NORET-AXIOM ;
 
-\ A symbol's newest row wins, so create's one row carries all its facts.
+\ A symbol's newest entry wins, so create's one entry carries all its facts.
 : NORET-AXIOMS ( -- )
    s" throw" CTL-DEAD CTL-THROW or CTL-CORE-OP or 0 1 NORET-NONZERO-AXIOM
    s" die" CTL-DEAD NORET-AXIOM
@@ -19848,7 +19850,7 @@ EXPORT CHECKER-EFFECT-AUTHORITY:ENFORCED?
 : DW-MESSAGE ( str n str -- ) {: t:str why:n ns:str :}
    why DW-PARSER = IF
       s" the check leaves the source after " REJECTION:EMIT-STR  t DW-CODE
-      s"  to the run because no `parses:` row says what it reads" REJECTION:EMIT-STR EXIT
+      s"  to the run because no `parses:` declaration says what it reads" REJECTION:EMIT-STR EXIT
    THEN
    why DW-DEFER = IF
       s" the check leaves the source after " REJECTION:EMIT-STR  t DW-CODE
@@ -19856,11 +19858,11 @@ EXPORT CHECKER-EFFECT-AUTHORITY:ENFORCED?
    THEN
    why DW-PARSES = IF
       s" the check leaves to the run what " REJECTION:EMIT-STR  t DW-CODE
-      s"  reads, and goes on after the operands its `parses:` row states" REJECTION:EMIT-STR EXIT
+      s"  reads, and goes on after the operands its `parses:` declaration states" REJECTION:EMIT-STR EXIT
    THEN
    why DW-RENDERER = IF
       s" the check leaves the source " REJECTION:EMIT-STR  t DW-CODE
-      s"  renders to the run because no `generates:` row or group declares it" REJECTION:EMIT-STR EXIT
+      s"  renders to the run because no `generates:` declaration or group declares it" REJECTION:EMIT-STR EXIT
    THEN
    why DW-TYPE = IF
       s" the check leaves type " REJECTION:EMIT-STR  t DW-CODE
@@ -19912,7 +19914,7 @@ EXPORT CHECKER-EFFECT-AUTHORITY:ENFORCED?
    s" the check cannot follow the source from " REJECTION:EMIT-STR  t DW-CODE
    s"  on and leaves it to the run" REJECTION:EMIT-STR ;
 : DW-LABEL ( n -- ) {: why:n :}
-   why DW-PARSER = IF s" parses with no `parses:` row" REJECTION:EMIT-STR EXIT THEN
+   why DW-PARSER = IF s" parses with no `parses:` declaration" REJECTION:EMIT-STR EXIT THEN
    why DW-DEFER = IF s" deferred word at top level" REJECTION:EMIT-STR EXIT THEN
    why DW-PARSES = IF s" reads its operands at run time" REJECTION:EMIT-STR EXIT THEN
    why DW-RENDERER = IF s" renders undeclared source" REJECTION:EMIT-STR EXIT THEN
@@ -19928,7 +19930,7 @@ EXPORT CHECKER-EFFECT-AUTHORITY:ENFORCED?
    why DW-MAYJOIN = IF s" a path here may never return" REJECTION:EMIT-STR EXIT THEN
    s" not checked from here" REJECTION:EMIT-STR ;
 \ What lifts the deferral, or what the run does where nothing can; a `parses:`
-\ row's or rendered source's has nothing to write, so no help.
+\ declaration's or rendered source's has nothing to write, so no help.
 : DW-HELP ( str n str -- ) {: t:str why:n ns:str :}
    why DW-PARSES =  why DW-RENDERED =  or IF EXIT THEN
    REJECTION:HELP
@@ -19936,7 +19938,7 @@ EXPORT CHECKER-EFFECT-AUTHORITY:ENFORCED?
       s" write `parses: " REJECTION:EMIT-STR  t REJECTION:EMIT-STR
       s"  n` or `parses-through: " REJECTION:EMIT-STR  t REJECTION:EMIT-STR
       s"  n ( END )` after the definition of " REJECTION:EMIT-STR  t DW-CODE
-      s" , or call it through a word that has such a row" REJECTION:EMIT-STR EXIT
+      s" , or call it through a word that has such a declaration" REJECTION:EMIT-STR EXIT
    THEN
    why DW-DEFER = IF
       s" call " REJECTION:EMIT-STR  t DW-CODE  s"  from a definition" REJECTION:EMIT-STR EXIT
@@ -20020,8 +20022,8 @@ EXPORT CHECKER-EFFECT-AUTHORITY:ENFORCED?
    old reach or old = IF EXIT THEN
    rec old reach or ctl XFER-DMASK ctl XFER-RMASK NORET-ADD-SYM ;
 
-\ A private or ABI-only row is not a callable source effect. Primitive-only rows
-\ are excluded.
+\ A private or ABI-only entry is not a callable source effect. Primitive-only
+\ entries are excluded.
 : CHECKER-RESOLVES? ( str -- bool ) {: s:str :}
    s CHECKER-FIND-ACTIVE-SYM {: sym:n :}
    sym CHECKER-FIND-USIG-SYM 0= IF RES-FALSE EXIT THEN
@@ -20420,7 +20422,7 @@ EXPORT CHECKER-RESOLVE:PACKAGE-SEALED?
 \ Rejects the operand s, which names no word EXPORT may take. SYM is
 \ EXPORT-SYM's symbol; WALK-USED still describes the walk that bound it.
 \ PRIM-FIRST-IDX, not PRIM-FIRST-SYM: the latter returns an effect OFFSET,
-\ and the first PES row lives at offset 0.
+\ and the first PES entry lives at offset 0.
 : EXPORT-MISS ( str n -- ) {: s:str sym:n :}
    sym PRIM-FIRST-IDX 0 <> IF s EXPORT-PRIM THEN
    sym CTL-FLAGS-SYM CTL-IDENTITY and 0 <> IF s EXPORT-JUDGED THEN
@@ -20641,8 +20643,8 @@ variable TCLOSE  variable TBEST  variable TREACH
    SV-FACT @  SV-FTERM @  SV-FKIND @  SV-BASEPTR @  LATCHES!
    TRIAL-REST-SG ;
 
-\ Is a var still an open distance-row base operand? Its pointee never met a
-\ base address's, so the row did not match a distance against one.
+\ Is a var still an open distance-entry base operand? Its pointee never met a
+\ base address's, so the entry did not match a distance against one.
 : BASE-ONLY-OPEN? ( n -- bool ) {: fv0:n :}
    FV @ fv0 ?do
       i TV@ UNBOUND =  i TVK@ TVK-BASE-ONLY =  and IF RES-TRUE unloop EXIT THEN
@@ -21082,8 +21084,8 @@ $10 constant WFN-INIT
    THEN THEN
    bad IF MEM-BYTE-PTR-REJECT THEN ;
 
-\ `ptr-field` is one prim row for every base, so the base is checked here
-\ before the row applies: a base whose pointee is still a RAW var is rejected.
+\ `ptr-field` is one primitive entry for every base, so the base is checked here
+\ before the entry applies: a base whose pointee is still a RAW var is rejected.
 : RAW-FIELD-BASE? ( n -- bool )
    R-RES dup TAG S-PUSH <> IF drop RES-FALSE EXIT THEN        \ the field index
    P>REST R-RES dup TAG S-PUSH <> IF drop RES-FALSE EXIT THEN \ the base
@@ -25638,17 +25640,17 @@ EXPORT CHECKER-TAPE:K-IS
    ctl XFER-DMASK XMASK  ctl XFER-RMASK XMASK  QX!
    q ;
 
-\ The walk bound a primitive's record (WL:PRIMITIVES) to no symbol: no row lets
-\ this source call it. A does> clause's record also binds to none and stays
+\ The walk bound a primitive's record (WL:PRIMITIVES) to no symbol: no entry
+\ lets this source call it. A does> clause's record also binds to none and stays
 \ tickable.
 : HIDDEN-REC? ( n -- bool ) {: sym:n :}
    sym 0 <>  WALK-REC @ 0=  or IF RES-FALSE EXIT THEN
    BIND-REC @ CK-REC-WID WL:PRIMITIVES = ;
 
-\ A CHECKED TICK USES ITS CALLEE'S CALL AUTHORITY: an ABI-only row cannot
+\ A CHECKED TICK USES ITS CALLEE'S CALL AUTHORITY: an ABI-only entry cannot
 \ authorize the quotation any more than a direct call. Inside the owner its
-\ private row binds and CALL-AUTHORITY admits the tick. Outside, a bound ABI
-\ row rejects E-CAP-TRUSTED, an EXPORT alias included, and a hidden record
+\ private entry binds and CALL-AUTHORITY admits the tick. Outside, a bound ABI
+\ entry rejects E-CAP-TRUSTED, an EXPORT alias included, and a hidden record
 \ E-UNDEFINED.
 : OWNED-TICK-REJECTED? ( n -- bool ) {: sym:n :}
    FEP-HIT? IF
@@ -25885,7 +25887,7 @@ EXPORT CHECKER-TAPE:K-CONSTRUCT
    UNJ-WF0 @ WF-TOKEN-CUT
    UNJ-PD @ UNJ-PR @  din dout UNJ-PD @ SPLICE-SHAPE  dout swap  UNJ-SPLICE ;
 
-\ A body's `[char] x` compiles the literal x by its primitive row, never by a
+\ A body's `[char] x` compiles the literal x by its primitive entry, never by a
 \ word of that spelling, and swallows its operand.
 : CHAR-LIT-TOK ( str -- )
    PE-SYM-OF PRIM-FIRST-SYM E-PTR EFF-APPLY
@@ -25897,7 +25899,7 @@ EXPORT CHECKER-TAPE:K-CONSTRUCT
 : PKG-LIT-NAME$ ( -- str )
    PKG-LIT-NAME PKG-LIT-U @ >str ;
 
-\ A body's `[package]` compiles the open package's name by its primitive row:
+\ A body's `[package]` compiles the open package's name by its primitive entry:
 \ the name of the record the engine's package cell holds, which a definition
 \ published into another namespace (`: Q:Y`) does not change.
 : PKG-LIT-TOK ( str -- )
@@ -27063,24 +27065,25 @@ variable UNREC-DOUT  CELLS-NONE UNREC-DOUT !
    din ROW-CELLS UNREC-DIN !
    dout ROW-CELLS UNREC-DOUT ! ;
 
-\ ---- generates: rows ----------------------------------------------------------
+\ ---- generates: declarations -------------------------------------------------
 \ A definer that writes its word as text has no clause, and the source
 \ pre-verifier never runs that text. `generates: D ( effect )` states it: the
-\ row's record lands on D's CREATES cell as a certified clause's does, so every
-\ clause reader reads it unchanged. D is seen to read the source after it and is
-\ not deferred, since the pre-pass takes the token after a call of D as the made
-\ name.
+\ declaration's record lands on D's CREATES cell as a certified clause's does,
+\ so every clause reader reads it unchanged. D is seen to read the source after
+\ it and is not deferred, since the pre-pass takes the token after a call of D
+\ as the made name.
 0 constant GENR-UNRESOLVED                \ D names no word here
 1 constant GENR-CREATES                   \ something already states what D makes
 3 constant GENR-READS-NONE                \ D lacks CTL-PARSES, or is deferred
 
-\ ---- parses: rows -------------------------------------------------------------
+\ ---- parses: declarations ----------------------------------------------------
 \ A top-level word that reads the source after it (CTL-PARSES) takes tokens no
 \ scan knows without running it. `parses: W n` states that W reads n raw tokens,
 \ `parses-through: W n ( E1 E2 )` that it reads n and then every token through
-\ the first one equal to a listed terminator. The load keeps a row in PROW; the
-\ source pre-verifier keeps it there and in its own scoped rows. Both check here,
-\ so the pre-pass and the load accept the same rows.
+\ the first one equal to a listed terminator. The load keeps a declaration in
+\ PROW; the source pre-verifier keeps it there and in its own scoped
+\ declarations. Both check here, so the pre-pass and the load accept the same
+\ declarations.
 0 constant PARSES-UNDEFINED               \ the target names no word here
 1 constant PARSES-QUALIFIED               \ the target is a malformed qualified name
 2 constant PARSES-SHADOW                  \ a used public shadows the global it names
@@ -27089,12 +27092,13 @@ variable UNREC-DOUT  CELLS-NONE UNREC-DOUT !
 5 constant PARSES-NO-TARGET               \ nothing follows the declarer
 6 constant PARSES-COUNT                   \ the count is no number, or negative
 
-\ ---- names: rows --------------------------------------------------------------
+\ ---- names: declarations -----------------------------------------------------
 \ `names: W` states that W finds the word its top string operand ( ^u8 n )
 \ names, so a string literal just before a call of W is a use of that word, at
-\ the bytes between its quotes. The row is a trusted claim, never compared with
-\ W's body; it marks W's symbol, so a redefinition drops it, an export carries
-\ it, and a caller passing its own operand on declares its own row.
+\ the bytes between its quotes. The declaration is a trusted claim, never
+\ compared with W's body; it marks W's symbol, so a redefinition drops it, an
+\ export carries it, and a caller passing its own operand on makes its own
+\ declaration.
 8 constant NAMES-NO-STRING                \ it names a word whose input row does not end in a string
 
 : ANNOT-REC-SYM ( ^n -- n ) {: rec:^ :}

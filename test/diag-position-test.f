@@ -4227,7 +4227,7 @@ HB-TARGET-LINUX? 0= [if]
    s" PN foo" SB-APPEND LF+
    s" : Y ( -- ) NOPE ;" SB-APPEND LF+
    s" defer-parser.f" FIXTURE!
-   0 s" PN" s" write `parses: PN n` or `parses-through: PN n ( END )` after the definition of `PN`, or call it through a word that has such a row" STOP-SUGGESTS
+   0 s" PN" s" write `parses: PN n` or `parses-through: PN n ( END )` after the definition of `PN`, or call it through a word that has such a declaration" STOP-SUGGESTS
    s" a top-level call of a deferred word" T-LABEL
    SB-RESET
    s" defer D ( -- )" SB-APPEND LF+
