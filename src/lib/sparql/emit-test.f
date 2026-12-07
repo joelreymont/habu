@@ -4783,8 +4783,22 @@ HEAVY-SLICE-READ
       s"  (" q VEC:APPEND  q i false +REPLACE  s" )" q VEC:APPEND
    loop s"  WHERE { ?s <urn:n> ?o }" q VEC:APPEND ;
 
-\ Built values, k BINDs each of a column or of the one before, or k SELECT
-\ expressions, compile within HEAVY-MAP.
+: HEAVY-RAND-SELECT ( ^VEC:vector<u8> n -- ) {: q:^ k:n :}
+   s" SELECT ?s" q VEC:APPEND
+   k 1+ 1 ?do
+      s"  (RAND() AS ?x" q VEC:APPEND  i FMT:INT$ q VEC:APPEND
+      s" )" q VEC:APPEND
+   loop s"  WHERE { ?s <urn:n> ?o }" q VEC:APPEND ;
+
+: HEAVY-RAND-BINDS ( ^VEC:vector<u8> n -- ) {: q:^ k:n :}
+   s" SELECT * WHERE { ?s <urn:n> ?o" q VEC:APPEND
+   k 1+ 1 ?do
+      s"  BIND(RAND() AS ?x" q VEC:APPEND  i FMT:INT$ q VEC:APPEND
+      s" )" q VEC:APPEND
+   loop s"  }" q VEC:APPEND ;
+
+\ Values evaluated once in a lateral, a stand or a volatile run's CTE; k built
+\ or volatile BINDs or SELECT expressions compile within HEAVY-MAP.
 : TEST-EVALUATED ( ^ARENA:arena -- ) {: arena:^ :}
    arena ARENA:ALLOCATOR {: al:^ :}
    s" a run of BINDs reads a stand through one lateral, and one reading it opens the next" T-LABEL
@@ -4792,6 +4806,15 @@ HEAVY-SLICE-READ
    TYPED-STORE al PAIR-SQL
    s\" SELECT $4||coalesce(string_agg(r.b,',' ORDER BY r.n),'')||']}}' FROM (SELECT q.b,sparql.within(70+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1048576) AS n FROM (SELECT jsonb_strip_nulls(jsonb_build_object($5,t.term(t5.v0),$6,t.txt_term(t5.v1),$7,t5.v2,$8,t.txt_term(t5.v3),$9,t5.v4,$10,t5.v5))::text AS b FROM (SELECT t2.v0 AS v0, t2.v1 AS v1, t3.v2 AS v2, t3.v3 AS v3, (sparql.str(t3.v2)) AS v4, t4.v5 AS v5 FROM (SELECT t1.s AS v0, t1.o AS v1 FROM t.n AS t1 WHERE t1.s IS NOT NULL OFFSET 0) AS t2 CROSS JOIN LATERAL (SELECT sparql.replace(1048576,t.txt_term(t2.v1),$1,$2) AS v2, (CASE WHEN least(3::bigint*octet_length(t2.v1),1048577)<=1048576 THEN sparql.ucase(t2.v1) ELSE (sparql.ucase(1048576,t.txt_term(t2.v1)))->>'value' END) AS v3 OFFSET 0) AS t3 CROSS JOIN LATERAL (SELECT sparql.replace(1048576,(sparql.str(t3.v2)),$1,$3) AS v5 OFFSET 0) AS t4) AS t5 OFFSET 0) AS q) AS r"
    T$=
+   s" a run of three volatile SELECT expressions is read through one CTE" T-LABEL
+   s" SELECT (RAND() AS ?a) (RAND() AS ?b) (RAND() AS ?c) WHERE { ?s <urn:n> ?o }"
+   TYPED-STORE al PAIR-SQL {: run:str :}
+   run s" AS MATERIALIZED" STR:COUNT-SUB 1 T=
+   run s" sparql.rand(" STR:COUNT-SUB 3 T=
+   s" a FILTER reads a volatile value from its CTE before the next is bound"
+   T-LABEL
+   s" SELECT * WHERE { ?s <urn:n> ?o BIND(COALESCE(RAND(), 1) AS ?a) FILTER(?a != 7) BIND(RAND() AS ?b) }"
+   TYPED-STORE al PAIR-SQL s" sparql.rand(" STR:COUNT-SUB 2 T=
    s" a built BIND past a join reads a stand holding the join" T-LABEL
    s" SELECT ?s ?u WHERE { ?s <urn:n> ?o . ?s <urn:w> ?t BIND(UCASE(?o) AS ?u) }"
    TYPED-STORE al PAIR-SQL
@@ -4882,7 +4905,9 @@ HEAVY-SLICE-READ
    al 0 [type] u8 VEC:NEW {: sql:^ :}
    s" replace binds" store q sql [: false HEAVY-REPLACE-BINDS ;] HEAVY-FAMILY
    s" replace chain" store q sql [: true HEAVY-REPLACE-BINDS ;] HEAVY-FAMILY
-   s" replace select" store q sql [: HEAVY-REPLACE-SELECT ;] HEAVY-FAMILY ;
+   s" replace select" store q sql [: HEAVY-REPLACE-SELECT ;] HEAVY-FAMILY
+   s" rand select" store q sql [: HEAVY-RAND-SELECT ;] HEAVY-FAMILY
+   s" rand binds" store q sql [: HEAVY-RAND-BINDS ;] HEAVY-FAMILY ;
 
 \ ?v a spread of six roots, ?line an IRI column, ?un an optional text
 \ column, on CHOICE-STORE.

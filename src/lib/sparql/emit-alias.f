@@ -19,10 +19,14 @@
 \ as one table `(SELECT ... OFFSET 0)`, unless r has no condition and its
 \ FROM is a stand or nothing, then laterals; the CTE below is a stand too.
 \
-\ One that calls RAND, UUID or STRUUID is a column of a derived table of
-\ the bindings so far, read through a materialized CTE: PostgreSQL may run
-\ a lateral once or serve it from a Memoize cache, which would give rows one
-\ value. Each of the group's FILTERs that may apply early holds in that table,
+\ Values that call RAND, UUID or STRUUID are columns of a derived table of
+\ the bindings so far, one table for a run of them, read through a
+\ materialized CTE: PostgreSQL may run a lateral once or serve it from a
+\ Memoize cache, which would give rows one value. The run ends before a
+\ value that builds, reads one of its values or would be a lateral's column,
+\ before a FILTER that may apply early reads one, and at a variable the
+\ substitution binds; a value copied in the run is a column of the table
+\ too. Each of the group's FILTERs that may apply early holds in that table,
 \ or in a stand, which no condition outside it reaches.
 
 require src/lib/sparql/store.f
@@ -52,12 +56,75 @@ private
 \ twice: 100 chained BINDs copied into their readers took the planner 2.9 GB.
 4096 constant MOST-COPIED
 
-\ A run's open lateral text, NULL-PTR while none is open, its alias, the
-\ variables reading it, and whether r's FROM is a stand or none, then laterals.
+\ In idle and lateral r's FROM is a stand or none, then laterals; in open and
+\ open-lateral it may hold more; volatile and both bind values no CTE has yet.
+ENUM run-state idle lateral open open-lateral volatile both ;ENUM
+
+\ A run's state, set only by NEW-EXTENSION and the words below; its open
+\ lateral's text, alias and the variables reading it; its volatile variables.
 STRUCTURE extension DERIVE addr
+   FIELD state run-state
    FIELD lateral ^rel FIELD alias str FIELD inside ^VEC:vector<n>
-   FIELD settled bool
+   FIELD volatile ^VEC:vector<n>
 ;STRUCTURE
+
+: LATERAL-OPEN? ( ^extension -- bool )
+   EXTENSION-STATE @ MATCH run-state
+      idle OF false ENDOF  lateral OF true ENDOF
+      open OF false ENDOF  open-lateral OF true ENDOF
+      volatile OF false ENDOF  both OF true ENDOF
+   ;MATCH ;
+
+: VOLATILE-PENDING? ( ^extension -- bool )
+   EXTENSION-STATE @ MATCH run-state
+      idle OF false ENDOF  lateral OF false ENDOF
+      open OF false ENDOF  open-lateral OF false ENDOF
+      volatile OF true ENDOF  both OF true ENDOF
+   ;MATCH ;
+
+: SETTLED? ( ^extension -- bool )
+   EXTENSION-STATE @ MATCH run-state
+      idle OF true ENDOF  lateral OF true ENDOF
+      open OF false ENDOF  open-lateral OF false ENDOF
+      volatile OF false ENDOF  both OF false ENDOF
+   ;MATCH ;
+
+: LATERAL-OPENED ( ^extension -- )
+   {: ext:^ :} ext EXTENSION-STATE @ MATCH run-state
+      idle OF RUN-STATE-LATERAL ENDOF  lateral OF RUN-STATE-LATERAL ENDOF
+      open OF RUN-STATE-OPEN-LATERAL ENDOF
+      open-lateral OF RUN-STATE-OPEN-LATERAL ENDOF
+      volatile OF RUN-STATE-BOTH ENDOF  both OF RUN-STATE-BOTH ENDOF
+   ;MATCH ext EXTENSION-STATE ! ;
+
+: LATERAL-CLOSED ( ^extension -- )
+   {: ext:^ :} ext EXTENSION-STATE @ MATCH run-state
+      idle OF RUN-STATE-IDLE ENDOF  lateral OF RUN-STATE-IDLE ENDOF
+      open OF RUN-STATE-OPEN ENDOF  open-lateral OF RUN-STATE-OPEN ENDOF
+      volatile OF RUN-STATE-VOLATILE ENDOF  both OF RUN-STATE-VOLATILE ENDOF
+   ;MATCH ext EXTENSION-STATE ! ;
+
+: VOLATILE-BOUND ( ^extension -- )
+   {: ext:^ :} ext EXTENSION-STATE @ MATCH run-state
+      idle OF RUN-STATE-VOLATILE ENDOF  lateral OF RUN-STATE-BOTH ENDOF
+      open OF RUN-STATE-VOLATILE ENDOF  open-lateral OF RUN-STATE-BOTH ENDOF
+      volatile OF RUN-STATE-VOLATILE ENDOF  both OF RUN-STATE-BOTH ENDOF
+   ;MATCH ext EXTENSION-STATE ! ;
+
+: STAND-MADE ( ^extension -- )
+   {: ext:^ :} ext EXTENSION-STATE @ MATCH run-state
+      idle OF RUN-STATE-IDLE ENDOF  lateral OF RUN-STATE-LATERAL ENDOF
+      open OF RUN-STATE-IDLE ENDOF  open-lateral OF RUN-STATE-LATERAL ENDOF
+      volatile OF RUN-STATE-IDLE ENDOF  both OF RUN-STATE-LATERAL ENDOF
+   ;MATCH ext EXTENSION-STATE ! ;
+
+: JOIN-MADE ( ^extension -- )
+   {: ext:^ :} ext EXTENSION-STATE @ MATCH run-state
+      idle OF RUN-STATE-OPEN ENDOF  lateral OF RUN-STATE-OPEN-LATERAL ENDOF
+      open OF RUN-STATE-OPEN ENDOF
+      open-lateral OF RUN-STATE-OPEN-LATERAL ENDOF
+      volatile OF RUN-STATE-VOLATILE ENDOF  both OF RUN-STATE-BOTH ENDOF
+   ;MATCH ext EXTENSION-STATE ! ;
 
 \ A vector of keys, room for those of the list.
 : NEW-SEEN ( ^plan n -- ^VEC:vector<hashed> )
@@ -237,7 +304,7 @@ STRUCTURE extension DERIVE addr
    plan out r +FROM-WHERE ;
 
 \ r's solutions as a materialized CTE's table, with grouped the plan's
-\ aggregates; k chained volatile aliases name O(k^2) columns, MOST bounds k.
+\ aggregates.
 : CTE-TABLE ( ^plan ^relation bool -- ^rel )
    {: plan r:^ grouped:bool :}
    plan NEW-SQL {: out:^ :}
@@ -258,13 +325,6 @@ STRUCTURE extension DERIVE addr
    loop
    grouped if plan alias RENAME-AGGREGATES then
    from plan NEW-CLAUSE cols r INIT-RELATION ;
-
-\ r reads its solutions, var bound to value o, through a CTE, not a
-\ LATERAL or OFFSET 0 table.
-: +EVALUATED ( ^plan ^relation n ^binding bool -- )
-   {: plan r:^ var:n o:^ grouped:bool :}
-   r RELATION-BINDINGS @ var o o BINDING-SQL @ BIND-VALUE
-   plan r plan r grouped CTE-TABLE grouped +TABLED ;
 
 \ r keeps the bindings read after item it or by value and becomes a stand;
 \ it NULL-PTR, an Extend step, puts the plan's aggregates in the stand too.
@@ -301,30 +361,48 @@ STRUCTURE extension DERIVE addr
       ;MATCH if plan v p sp SPREAD-ALIAS @ +PART-UNDER then
    loop v SQL-LEN v COPIES + ;
 
+\ Whether a read of o would copy more than MOST-COPIED bytes.
+: WIDE? ( ^plan ^binding -- bool )
+   {: plan o:^ :} o BINDING-SQL @ {: x:^ :}
+   x SQL-LEN x COPIES + plan o BINDING-SPREAD @ PART-BYTES + MOST-COPIED > ;
+
 : NEW-EXTENSION ( ^plan ^relation -- ^extension )
    {: plan r:^ :}
    plan AL [type] extension ALLOC:NEW {: ext:^ :}
+   r RELATION-FROM @ EMPTY? if RUN-STATE-IDLE else RUN-STATE-OPEN then
+   ext EXTENSION-STATE !
    NULL-PTR ext EXTENSION-LATERAL !  s" " ext EXTENSION-ALIAS !
-   INDEXES ext EXTENSION-INSIDE !
-   r RELATION-FROM @ EMPTY? ext EXTENSION-SETTLED !
+   INDEXES ext EXTENSION-INSIDE !  INDEXES ext EXTENSION-VOLATILE !
    ext ;
 
-\ Whether a variable at or below node n is one whose SQL reads the run's
-\ open lateral.
-: READS-INSIDE? ( ^plan ^extension n -- bool )
-   {: plan ext:^ top:n :}
-   ext EXTENSION-INSIDE @ {: inside:^ :}
-   inside LEN 0= if false exit then
+\ Whether a variable at or below node n is one of the list.
+: READS-OF? ( ^plan ^VEC:vector<n> n -- bool )
+   {: plan list:^ top:n :}
+   list LEN 0= if false exit then
    plan TREE {: state :}
    top begin dup 0<> while
       {: node:n :}
-      inside plan node FOUND-VAR INDEXED? if true exit then
+      list plan node FOUND-VAR INDEXED? if true exit then
       state node NODE-PARTS {: one:n two:n three:n next:n :}
-      plan ext one RECURSE if true exit then
-      plan ext two RECURSE if true exit then
-      plan ext three RECURSE if true exit then
+      plan list one RECURSE if true exit then
+      plan list two RECURSE if true exit then
+      plan list three RECURSE if true exit then
       next
    repeat drop false ;
+
+\ Whether a filter that may apply to r now reads one of the run's volatile
+\ values.
+: EARLY-READS-VOLATILE? ( ^plan ^relation ^VEC:vector<n> ^extension -- bool )
+   {: plan r:^ filters:^ ext:^ :}
+   ext VOLATILE-PENDING? 0= filters VEC:COUNT 0= or if false exit then
+   ext EXTENSION-VOLATILE @ {: vs:^ :}
+   plan TREE {: state :}
+   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
+   plan SCOPE-NAMES {: names:^ :}
+   false filters VEC:COUNT 0 ?do
+      filters i VEC:AT @ {: f:n :}
+      plan vs state f NODE-A@ READS-OF? if plan r names f EARLY? or then
+   loop work mark ARENA:CUT ;
 
 : +INSIDE ( ^plan ^extension n -- )
    {: plan ext:^ var:n :}
@@ -333,21 +411,31 @@ STRUCTURE extension DERIVE addr
 \ Writes the open lateral, if any, into r's FROM.
 : CLOSE-LATERAL ( ^plan ^relation ^extension -- )
    {: plan r:^ ext:^ :}
+   ext LATERAL-OPEN? 0= if exit then
    ext EXTENSION-LATERAL @ {: t:^ :}
-   t NULL-PTR = if exit then
    t s"  OFFSET 0)" +SQL
    r s"  CROSS JOIN LATERAL " +JOIN
    t r RELATION-FROM @ ext EXTENSION-ALIAS @ +AS-OF
-   NULL-PTR ext EXTENSION-LATERAL !  INDEXES ext EXTENSION-INSIDE ! ;
+   INDEXES ext EXTENSION-INSIDE !  ext LATERAL-CLOSED ;
+
+\ r reads its solutions through one CTE, the open lateral joined first,
+\ where the run holds volatile values; with grouped the plan's aggregates.
+: CLOSE-VOLATILE ( ^plan ^relation ^extension bool -- )
+   {: plan r:^ ext:^ grouped:bool :}
+   ext VOLATILE-PENDING? 0= if exit then
+   plan r ext CLOSE-LATERAL
+   plan r plan r grouped CTE-TABLE grouped +TABLED
+   INDEXES ext EXTENSION-VOLATILE !  ext STAND-MADE ;
 
 \ r binds var to value o as a column of the run's open lateral, opened
 \ here if none is; its reads copy nothing.
 : +LATERAL ( ^plan ^relation ^extension n ^binding -- )
    {: plan r:^ ext:^ var:n o:^ :}
-   ext EXTENSION-LATERAL @ NULL-PTR = if
+   ext LATERAL-OPEN? if ext EXTENSION-LATERAL @ s" ," +SQL
+   else
       plan NEW-SQL {: t:^ :} t s" (SELECT" +SQL t ext EXTENSION-LATERAL !
-      plan NEXT-ALIAS ext EXTENSION-ALIAS !
-   else ext EXTENSION-LATERAL @ s" ," +SQL then
+      plan NEXT-ALIAS ext EXTENSION-ALIAS !  ext LATERAL-OPENED
+   then
    r RELATION-BINDINGS @ {: cols:^ :}
    cols var o o BINDING-SQL @ BIND-VALUE  cols LAST {: b:^ :}
    plan ext EXTENSION-LATERAL @ b b BINDING-SHAPE @ +COLUMN
@@ -364,25 +452,40 @@ STRUCTURE extension DERIVE addr
    state e NODE-A@ {: value:n :}
    state value VOLATILE? {: volatile:bool :}
    state value BUILT? volatile 0= and {: builds:bool :}
+   it NULL-PTR = {: grouped:bool :}
    plan it var READ-AFTER? 0= if exit then
+   builds plan ext EXTENSION-VOLATILE @ value READS-OF? or
+   volatile if plan r filters ext EARLY-READS-VOLATILE? or then if
+      plan r ext grouped CLOSE-VOLATILE
+   then
    volatile builds or if
       filters VEC:COUNT {: pending:n :}
       plan r filters +EARLY-FILTERS
-      volatile ext EXTENSION-SETTLED @ 0= or
-      r RELATION-WHERE @ CLAUSE-EMPTY? 0= or filters VEC:COUNT pending <> or if
-         plan r ext CLOSE-LATERAL
-         builds if plan it r value +STAND then
-         true ext EXTENSION-SETTLED !
+      builds if
+         ext SETTLED? 0= r RELATION-WHERE @ CLAUSE-EMPTY? 0= or
+         filters VEC:COUNT pending <> or if
+            plan r ext CLOSE-LATERAL  plan it r value +STAND  ext STAND-MADE
+         then
       then
    then
-   plan ext value READS-INSIDE? {: inside:bool :}
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
-   plan r value VALUE-OVER {: o:^ :} o BINDING-SQL @ {: x:^ :}
+   plan r value VALUE-OVER
+   volatile builds or 0= ext VOLATILE-PENDING? and if
+      plan over WIDE? if
+         drop work mark ARENA:CUT  plan r ext grouped CLOSE-VOLATILE
+         plan r value VALUE-OVER
+      then
+   then {: o:^ :}
+   plan ext EXTENSION-INSIDE @ value READS-OF? {: inside:bool :}
    volatile if
-      plan it r 0 DROP-BEFORE-NODE  plan r var o it NULL-PTR = +EVALUATED
-   else builds
-   x SQL-LEN x COPIES + plan o BINDING-SPREAD @ PART-BYTES + MOST-COPIED >
-   or if
+      plan it r 0 DROP-BEFORE-NODE
+      r RELATION-BINDINGS @ var o o BINDING-SQL @ BIND-VALUE
+      plan ext EXTENSION-VOLATILE @ var +INDEX ext EXTENSION-VOLATILE !
+      ext VOLATILE-BOUND
+      plan plan PLAN-OUTER @ var LOOKUP NULL-PTR <> if
+         plan r ext grouped CLOSE-VOLATILE
+      then
+   else builds plan o WIDE? or if
       inside if plan r ext CLOSE-LATERAL then
       plan r ext var o +LATERAL
    else

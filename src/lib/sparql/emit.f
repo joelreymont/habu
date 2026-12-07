@@ -88,7 +88,8 @@ private
          e plan PLAN-NODE !  plan NULL-PTR r e filters ext +ALIAS
       then
       state list NODE-B@
-   repeat drop  plan r ext CLOSE-LATERAL  was plan PLAN-NODE ! ;
+   repeat drop  plan r ext true CLOSE-VOLATILE  plan r ext CLOSE-LATERAL
+   was plan PLAN-NODE ! ;
 
 \ ORDER BY's keys over the scope; empty without ORDER BY.
 : ORDER-KEYS ( ^plan n ^relation -- ^rel )

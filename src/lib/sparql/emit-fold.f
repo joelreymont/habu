@@ -1177,7 +1177,8 @@ STRUCTURE unshared DERIVE addr FIELD var n FIELD terms ^n ;STRUCTURE
       plan it UNION? if KIND-UNION it ITEM-KIND ! then
       it JOINED-ITEM? 0= it ITEM-KIND @ KIND-PATH KIND-EQ 0= and if
          it ITEM-KIND @ KIND-BIND KIND-EQ 0= over i <> or if
-            plan r ext CLOSE-LATERAL  false ext EXTENSION-SETTLED !
+            plan r ext false CLOSE-VOLATILE  plan r ext CLOSE-LATERAL
+            ext JOIN-MADE
          then
          plan items rot i r RUN
          plan it AT-ITEM
@@ -1185,7 +1186,7 @@ STRUCTURE unshared DERIVE addr FIELD var n FIELD terms ^n ;STRUCTURE
          was plan PLAN-NODE !  i 1+
       then
    loop
-   plan r ext CLOSE-LATERAL
+   plan r ext false CLOSE-VOLATILE  plan r ext CLOSE-LATERAL
    plan items rot items VEC:COUNT r RUN ;
 
 \ r's solutions are a union's when r folded that one joined item alone.
