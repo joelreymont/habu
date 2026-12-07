@@ -73,7 +73,7 @@ public
    d STR:LEN BINARY-BYTES <> if E-BINARY-SIZE throw then
    BINARY-BYTES 0 ?do
       s i PAIR-AT DIGIT@ 4 lshift
-      s i PAIR-AT 1+ DIGIT@ or
+      s i PAIR-AT 1+ DIGIT@ or >U8
       d STR:DATA i + c!
    loop ;
 

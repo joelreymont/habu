@@ -103,7 +103,7 @@ public
 : FAMILY! ( n n ^u8 -- )
    {: family:n length:n addr :}
    HB-TARGET-LINUX? if family addr LE:U16! exit then
-   length addr c! family addr 1+ c! ;
+   length >U8 addr c! family >U8 addr 1+ c! ;
 
 \ The errno of the calling thread's last failed socket call.
 : ERRNO ( -- n ) FFI:ERRNO ;

@@ -39,7 +39,7 @@ private
    {: out:n at:n dst:^ s:str :}
    s at REST {: r:str :}
    r BREAK-LEN {: k:n :}
-   k 0= if r STR:DATA c@ else STR:SPACE then dst out + c!
+   k 0= if r STR:DATA c@ else STR:SPACE >U8 then dst out + c!
    out 1+  at k 1 max + ;
 
 \ Writes the text at the address; answers the bytes written.

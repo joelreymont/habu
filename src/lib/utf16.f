@@ -44,7 +44,6 @@ $E000 constant LOW-END            \ the first unit past the low surrogates
 $3FF constant PAIR-MASK
 2 constant UNIT-BYTES
 8 constant BYTE-SHIFT
-$FF constant BYTE-MASK
 16 constant UNIT-BITS
 $FFFD constant REPLACEMENT
 
@@ -165,8 +164,8 @@ private
 
 : APPEND-UNIT ( n ^VEC:vector<u8> -- )
    {: unit:n v:^ :}
-   unit BYTE-MASK and v VEC:PUSH c!
-   unit BYTE-SHIFT rshift v VEC:PUSH c! ;
+   unit >U8 v VEC:PUSH c!
+   unit BYTE-SHIFT rshift >U8 v VEC:PUSH c! ;
 
 
 : APPEND-SCALAR-LE ( n ^VEC:vector<u8> -- )
@@ -237,8 +236,8 @@ $3F constant CONT-BITS
 : SURROGATE! ( n ^u8 -- )
    {: unit:n p:^ :}
    SURROGATE-LEAD p c!
-   unit CONT-SHIFT rshift CONT-BITS and CONT-TAG or p 1+ c!
-   unit CONT-BITS and CONT-TAG or p 2 + c! ;
+   unit CONT-SHIFT rshift CONT-BITS and CONT-TAG or >U8 p 1+ c!
+   unit CONT-BITS and CONT-TAG or >U8 p 2 + c! ;
 
 \ The scalar or surrogate as UTF-16LE at byte out of the span: the next byte,
 \ or -1 when it does not fit.

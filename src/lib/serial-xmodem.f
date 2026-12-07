@@ -122,7 +122,7 @@ CAST: BLEN>N ( NUM:byte-len -- n )
 
 : CONTROL-BYTE ( n ^session -- str ) {: value:n session:^ :}
    session SESSION-CONTROL SPAN:$ STR:DATA {: control :}
-   value control c! control 1 >str ;
+   value >U8 control c! control 1 >str ;
 
 
 : SEND-BYTE ( n ^session -- )
@@ -281,7 +281,7 @@ CAST: BLEN>N ( NUM:byte-len -- n )
 : READ-FRAME ( n ^session -- str ) {: header:n session:^ :}
    header session FRAME-SIZE BLEN>N {: size:n :}
    session PACKET {: v:^ :}
-   v 0 VEC:RESIZE  header v VEC:PUSH c!
+   v 0 VEC:RESIZE  header >U8 v VEC:PUSH c!
    size session READ-REST 0= if E-FRAME throw then
    v VEC:BYTES ;
 

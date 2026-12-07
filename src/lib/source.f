@@ -130,7 +130,7 @@ public
    {: c:n dst:^ cap:len lenp:^ :}
    lenp @ LEN>N 0 < if E-FS-CAPACITY throw then
    lenp @ LEN>N cap LEN>N >= if E-FS-CAPACITY throw then
-   c dst lenp @ LEN>N + c!
+   c >U8 dst lenp @ LEN>N + c!
    lenp @ LEN>N 1 + >LEN lenp ! ;
 
 private

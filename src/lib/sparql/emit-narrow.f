@@ -257,7 +257,7 @@ STRUCTURE pinned DERIVE addr
    {: v:^ q :}
    v c@ 0<> if v c@ 1 = exit then
    q execute {: yes:bool :}
-   yes if 1 else 2 then v c! yes ;
+   yes if 1 else 2 then >U8 v c! yes ;
 
 \ Whether the subject's pins leave record k's entry o at slot j empty,
 \ decided at the first call and kept.
@@ -815,7 +815,7 @@ INSTALL-NARROW
    {: flags:^ it:^ :}
    it ITEM-CHOICES @ {: cs:^ :}
    cs VEC:COUNT 0 ?do
-      cs i VEC:AT CHOICE-ALIVE @ if 1 else 0 then flags VEC:PUSH c!
+      cs i VEC:AT CHOICE-ALIVE @ if 1 else 0 then >U8 flags VEC:PUSH c!
    loop ;
 
 \ One byte per choice of the items, in order, 1 where it is alive.
@@ -1010,7 +1010,7 @@ INSTALL-NARROW
             items i VEC:AT RUN-ITEM? 0= if leave then
             plan items asks k i CARRIER-PART 0 >= if drop 1 leave then
          loop
-      then flags k VEC:AT c!
+      then >U8 flags k VEC:AT c!
    loop flags ;
 
 \ The plan's type matches, made at the first ask by the statement's
@@ -1076,7 +1076,7 @@ INSTALL-NARROW
    plan WORK-AL n [type] u8 VEC:NEW {: drops:^ :}
    n 0 ?do
       flags i VEC:AT c@ 0<> if plan items asks flags i CARRIED?
-      else false then bool>n drops i VEC:AT c!
+      else false then bool>n >U8 drops i VEC:AT c!
    loop
    [type] item width>n {: w:n :}
    0 n 0 ?do

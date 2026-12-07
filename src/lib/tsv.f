@@ -152,7 +152,7 @@ $5C constant BACKSLASH
          b 0 < if
             name at off j + 1+  s j ESCAPE-AT  REJECT-ESCAPE
          then
-         b buf VEC:PUSH c!  j 2 +
+         b >U8 buf VEC:PUSH c!  j 2 +
       else
          c buf VEC:PUSH c!  j 1+
       then
@@ -266,7 +266,7 @@ public
       s STR:DATA i + c@ ESCAPE {: e:n :}
       e 0<> if
          s from i from - STR:SLICE out VEC:APPEND
-         BACKSLASH out VEC:PUSH c!  e out VEC:PUSH c!  i 1+
+         BACKSLASH out VEC:PUSH c!  e >U8 out VEC:PUSH c!  i 1+
       else from then
    loop
    {: from:n :}

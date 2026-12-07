@@ -267,7 +267,7 @@ defer +IS-BOUND ( ^plan ^binding -- )
 : LOWER+ ( ^plan str -- )
    {: plan text:str :} plan PLAN-OUT @ {: out:^ :}
    text str> 0 ?do
-      dup i + c@ STR:ASCII-LOWER out +BYTE c!
+      dup i + c@ STR:ASCII-LOWER >U8 out +BYTE c!
    loop drop ;
 
 \ The names NAMED+ writes with LIMIT+ first; CONCAT+ and IRI-FUNCTION+

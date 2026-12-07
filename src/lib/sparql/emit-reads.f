@@ -58,7 +58,7 @@ private
 : +NUMBER-READ ( ^plan n -- )
    {: plan k:n :}
    plan PLAN-MARKS @ {: m:^ :}
-   m MARKS-DEPTH @ m MARKS-NAMES @ k + c! ;
+   m MARKS-DEPTH @ >U8 m MARKS-NAMES @ k + c! ;
 
 : +BLANK-READ ( ^plan n -- )
    {: plan var:n :} 1 plan PLAN-MARKS @ MARKS-BLANKS @ var + c! ;

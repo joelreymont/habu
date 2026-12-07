@@ -78,7 +78,7 @@ MEMBER-CELLS 3 + constant ADDED-CELLS
 : LE@ ( str -- n ) {: data:str :}
    0 data STR:LEN 0 ?do data STR:DATA i + c@ i 8 * lshift or loop ;
 : LE! ( n ^u8 n -- ) {: value:n data:^ width:n :}
-   width 0 ?do value i 8 * rshift data i + c! loop ;
+   width 0 ?do value i 8 * rshift >U8 data i + c! loop ;
 : U16@ ( ^u8 -- n ) 2 >str LE@ ;
 : U32@ ( ^u8 -- n ) 4 >str LE@ ;
 : U64@ ( ^u8 -- n ) 8 >str LE@ dup SIZE-CHECK ;
@@ -249,7 +249,7 @@ MEMBER-CELLS 3 + constant ADDED-CELLS
 \ zlib's crc32 reads at most U32-MAX bytes a call; a member may be longer.
 : CRC-STEP ( n str -- n str ) {: crc:n data:str :}
    data STR:LEN U32-MAX min {: step:n :}
-   crc data STR:DATA step >str ZLIB:CRC32-FEED
+   crc >U32 data STR:DATA step >str ZLIB:CRC32-FEED
    data STR:DATA step + data STR:LEN step - >str ;
 \ The finalized CRC-32 of bytes whose earlier part's CRC-32 is n, followed by
 \ these bytes: a member's CRC-32 is fed piece by piece from 0.

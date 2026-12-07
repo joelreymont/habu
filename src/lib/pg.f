@@ -630,7 +630,7 @@ FSM:DEFINE EXCHANGE ( exchange-event ) exchange exchange-event
 
 : ARENA-BYTE+ ( n n -- ) {: c:n slot:n :}
    slot 1 ARENA-ENSURE
-   c slot ARENA-BASE slot ARENA-U@ + c!
+   c >U8 slot ARENA-BASE slot ARENA-U@ + c!
    slot ARENA-U@ 1 + slot ARENA-U! ;
 
 

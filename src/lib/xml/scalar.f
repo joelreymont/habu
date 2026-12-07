@@ -237,7 +237,7 @@ $7FFFFFFFFFFFFFFF constant MAX-SIZE
 
 : PUT-BYTE ( n ^u8 -- ^u8 )
    {: byte:n destination :}
-   byte destination c!
+   byte >U8 destination c!
    destination 1+ ;
 
 : DECODE-WRITE ( str n ^u8 -- )

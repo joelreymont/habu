@@ -59,7 +59,7 @@ $08000100 constant UTF8      \ kCFStringEncodingUTF8
    ID-BYTES MEM:BYTES-ALLOC-LEN [: CREATE-ID ;] MEM:WITH-BYTES ;
 
 : MAC-ALLOW ( n -- )
-   PM-RELEASE s" IOPMAssertionRelease" CHECK ;
+   >U32 PM-RELEASE s" IOPMAssertionRelease" CHECK ;
 
 : INSTALL-MAC ( -- )
    ['] MAC-KEEP is KEEP-HOOK

@@ -258,7 +258,7 @@ public
 \ crc itself for no bytes.
 : CRC32-FEED ( u32 str -- u32 ) {: crc:u32 s:str :}
    s SPAN-CHECK
-   crc s C-CRC32 U32-MAX and ;
+   crc s C-CRC32 >U32 ;
 
 \ The finalized IEEE CRC-32; zero for no bytes.
 : CRC32 ( str -- u32 ) 0 swap CRC32-FEED ;

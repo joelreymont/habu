@@ -309,14 +309,14 @@ LINEAR: ERASE ( XML:reader -- ^cursor )
    true ;
 
 \ The expected text is the byte in backticks, written in the scope's three bytes.
-: BYTE-SCOPE ( ^cursor n ^u8 NUM:alloc-byte-len -- )
-   drop {: state byte:n buf:^ :}
+: BYTE-SCOPE ( ^cursor u8 ^u8 NUM:alloc-byte-len -- )
+   drop {: state byte:u8 buf:^ :}
    $60 buf c!  byte buf 1+ c!  $60 buf 2 + c!
    state state CURSOR-POSITION @ buf 3 >str
    s" write that byte here, or correct the markup before it" E-MALFORMED REJECT ;
 
-: REQUIRE-BYTE ( ^cursor n -- )
-   {: state byte:n :}
+: REQUIRE-BYTE ( ^cursor u8 -- )
+   {: state byte:u8 :}
    state PEEK byte <> if
       state byte 3 MEM:BYTES-ALLOC-LEN [: BYTE-SCOPE ;] MEM:WITH-BYTES
    then

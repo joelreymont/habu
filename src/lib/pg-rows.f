@@ -645,7 +645,7 @@ public
 
 : COPY-BOOL+ ( ^VEC:vector<u8> bool -- ) {: v flag:bool :}
    v 1 INT32+
-   flag if 1 else 0 then v 1 GROW c! ;
+   flag if 1 else 0 then >U8 v 1 GROW c! ;
 
 \ The JSON text after jsonb's version byte, 1; a field over FIELD-MAX bytes
 \ is E-FIELD, appending nothing.

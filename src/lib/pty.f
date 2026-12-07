@@ -44,7 +44,7 @@ SCRATCH-VARIABLE WRITTEN
 
 : DIGITS! ( n ^u8 -- n ) {: value:n dst :}
    value DIGIT-COUNT {: count:n :}
-   value count 0 do 10 /mod swap [char] 0 + dst count 1- i - + c! loop drop
+   value count 0 do 10 /mod swap [char] 0 + >U8 dst count 1- i - + c! loop drop
    count ;
 
 : SLAVE-PATH! ( n ^u8 -- n ) {: number:n path :}

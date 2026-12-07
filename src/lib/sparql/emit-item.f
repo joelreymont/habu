@@ -1010,8 +1010,8 @@ STRUCTURE leaf DERIVE addr
          m ms VEC:COUNT = if s" {}" else ms m VEC:AT MEMBER-KEYS @ then
          {: keys:str :}
          flags i + {: at :}
-         keys s" {}" STR:= 0= if at c@ 1 or at c! then
-         keys ONE-ELEMENT? 0= if at c@ 2 or at c! then
+         keys s" {}" STR:= 0= if at c@ 1 or >U8 at c! then
+         keys ONE-ELEMENT? 0= if at c@ 2 or >U8 at c! then
       then
    loop ;
 

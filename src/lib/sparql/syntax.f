@@ -492,7 +492,7 @@ STRUCTURE syntax DERIVE addr
          state node i EXTRA @ cells at i + [type] n SEG-AT !
       loop
    else node NODE-B @ cells at [type] n SEG-AT ! then
-   at node NODE-B ! node 1 EXTRA-BITS PACKED! ;
+   at >U32 node NODE-B ! node 1 EXTRA-BITS PACKED! ;
 
 \ A kind keeps only the fields its row in INSTALL-LAYOUTS names: a write
 \ to any other field is lost, so code that sets a new field of a kind
@@ -502,9 +502,9 @@ STRUCTURE syntax DERIVE addr
    state index NODE {: node :}
    node part PLACE-OF {: place:n :}
    place IN-NONE = if exit then
-   place IN-A = if value node NODE-A ! exit then
+   place IN-A = if value >U32 node NODE-A ! exit then
    node EXTRA? 0= if
-      place IN-B = if value node NODE-B ! exit then
+      place IN-B = if value >U32 node NODE-B ! exit then
       value 0= if exit then
       state index state index FIELD-CELLS MOVE-EXTRAS
    then value state node place IN-B - EXTRA ! ;

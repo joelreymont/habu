@@ -77,14 +77,14 @@ $5D constant CLOSE-BRACKET
       some OF IDX>N ENDOF
    ;MATCH ;
 
-: BYTE-AT ( n str -- n n )
+: BYTE-AT ( n str -- u8 n )
    {: i:n s:str :}
    s STR:DATA i + c@ {: c:n :}
    c QUESTION = c HASH = or if E-URI-ESCAPE throw then
    c PERCENT <> if c i 1+ exit then
    i ESCAPE-WIDTH + s STR:LEN > if E-URI-ESCAPE throw then
    s STR:DATA i + 1+ c@ NIBBLE NIBBLE-BITS lshift
-   s STR:DATA i + 2 + c@ NIBBLE or
+   s STR:DATA i + 2 + c@ NIBBLE or >U8
    i ESCAPE-WIDTH + ;
 
 : MEASURE ( str -- n )
@@ -95,7 +95,7 @@ $5D constant CLOSE-BRACKET
 
 : PUT ( n n str ^u8 -- n n )
    {: at:n i:n s:str out:^ :}
-   i s BYTE-AT {: b:n next:n :}
+   i s BYTE-AT {: b:u8 next:n :}
    b out at + c!
    at 1+ next ;
 
@@ -130,8 +130,8 @@ $5D constant CLOSE-BRACKET
    HEX-DIGITS STR:DATA c $F and + c@ out at + 2 + c!
    at ESCAPE-WIDTH + ;
 
-: ENCODE-BYTE ( n ^u8 n [ n -- bool ] -- n )
-   {: c:n out:^ at:n kept :}
+: ENCODE-BYTE ( u8 ^u8 n [ n -- bool ] -- n )
+   {: c:u8 out:^ at:n kept :}
    c kept execute if c out at + c! at 1+ exit then
    c out at ESCAPE ;
 
@@ -172,15 +172,15 @@ $5D constant CLOSE-BRACKET
    {: c:n :}
    c FORM-KEPT? c STR:SPACE = or if 1 else ESCAPE-WIDTH then ;
 
-: FORM-BYTE ( n ^u8 n -- n )
-   {: c:n out:^ at:n :}
+: FORM-BYTE ( u8 ^u8 n -- n )
+   {: c:u8 out:^ at:n :}
    c FORM-KEPT? if c out at + c! at 1+ exit then
    c STR:SPACE = if [char] + out at + c! at 1+ exit then
    c out at ESCAPE ;
 
 \ The byte at that offset with one `%XX` decoded, and the offset after it; a
 \ `%` without two hex digits after it is itself (WHATWG URL 1.3).
-: PERCENT-AT ( str n -- n n )
+: PERCENT-AT ( str n -- u8 n )
    {: s:str at:n :}
    s STR:DATA at + c@ {: c:n :}
    c PERCENT <> if c at 1+ exit then
@@ -188,13 +188,13 @@ $5D constant CLOSE-BRACKET
    s STR:DATA at + 1+ c@ {: hi:n :}
    s STR:DATA at + 2 + c@ {: lo:n :}
    hi STR:HEX-DIGIT? lo STR:HEX-DIGIT? and 0= if c at 1+ exit then
-   hi NIBBLE NIBBLE-BITS lshift lo NIBBLE or at ESCAPE-WIDTH + ;
+   hi NIBBLE NIBBLE-BITS lshift lo NIBBLE or >U8 at ESCAPE-WIDTH + ;
 
 \ The byte form-encoded text spells at that offset, and the offset after it:
 \ `+` is a space.
-: DECODED-AT ( str n -- n n )
+: DECODED-AT ( str n -- u8 n )
    {: s:str at:n :}
-   s STR:DATA at + c@ [char] + = if STR:SPACE at 1+ exit then
+   s STR:DATA at + c@ [char] + = if STR:SPACE >U8 at 1+ exit then
    s at PERCENT-AT ;
 
 : SUB-DELIM? ( n -- bool )   \ RFC 3986's `!$&'()*+,;=`

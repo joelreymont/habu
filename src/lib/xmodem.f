@@ -67,8 +67,8 @@ CAST: N>BLEN ( n -- NUM:byte-len )
    loop ;
 
 
-: START-BYTE ( n -- n )
-   128 = if SOH else STX then ;
+: START-BYTE ( n -- u8 )
+   128 = if SOH else STX then >U8 ;
 
 
 : WIRE-BLOCK ( n -- n )
@@ -84,8 +84,8 @@ CAST: N>BLEN ( n -- NUM:byte-len )
 : HEADER+ ( n n ^VEC:vector<u8> -- )
    {: sequence:n block:n output:^ :}
    block START-BYTE output VEC:PUSH c!
-   sequence output VEC:PUSH c!
-   sequence $FF xor output VEC:PUSH c! ;
+   sequence >U8 output VEC:PUSH c!
+   sequence $FF xor >U8 output VEC:PUSH c! ;
 
 
 : PAYLOAD+ ( str n ^VEC:vector<u8> -- )
@@ -97,8 +97,8 @@ CAST: N>BLEN ( n -- NUM:byte-len )
 : TRAILER+ ( n n ^VEC:vector<u8> -- )
    {: block:n kind:n output:^ :}
    output VEC:BYTES STR:DATA 3 + block >str kind CHECK-VALUE {: check:n :}
-   kind 1 = if check 8 rshift output VEC:PUSH c! then
-   check $FF and output VEC:PUSH c! ;
+   kind 1 = if check 8 rshift >U8 output VEC:PUSH c! then
+   check >U8 output VEC:PUSH c! ;
 
 
 : TRAILER@ ( ^u8 n -- n ) {: data kind:n :}

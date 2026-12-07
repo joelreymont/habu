@@ -79,13 +79,13 @@ FUNCTION: CRED-FREE CredFree ( n -- ) ;FUNCTION
    0 <> if E-CONFIG throw then ;
 
 \ `%2` and the digit at p; the address past them.
-: PUT-ESCAPE ( ^u8 n -- ^u8 )
-   {: p:^ digit:n :}
+: PUT-ESCAPE ( ^u8 u8 -- ^u8 )
+   {: p:^ digit:u8 :}
    [char] % p c! [char] 2 p 1+ c! digit p 2 + c! p 3 + ;
 
 \ The byte at p, escaped; the address past it.
-: PUT-ESCAPED ( ^u8 n -- ^u8 )
-   {: p:^ c:n :}
+: PUT-ESCAPED ( ^u8 u8 -- ^u8 )
+   {: p:^ c:u8 :}
    c [char] % = if p [char] 5 PUT-ESCAPE exit then
    c [char] / = if p [char] F PUT-ESCAPE exit then
    c p c! p 1+ ;

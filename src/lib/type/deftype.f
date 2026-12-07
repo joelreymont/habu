@@ -22,7 +22,7 @@ DYNAMIC-BUFFER TAIL u8
 
 : MANGLE ( str -- str ) {: s:str :}
    s STR:LEN TAIL-RESERVE
-   s STR:LEN 0 ?do  s STR:DATA i + c@ STR:ASCII-LOWER i TAIL c!  loop
+   s STR:LEN 0 ?do  s STR:DATA i + c@ STR:ASCII-LOWER >U8 i TAIL c!  loop
    0 TAIL s STR:LEN >str ;
 
 public

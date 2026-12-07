@@ -71,7 +71,7 @@ CAST: N>BLEN ( n -- NUM:byte-len )
 
 
 : LE32! ( n ^u8 -- ) {: value:n target :}
-   4 0 do value i 8 * rshift $FF and target i + c! loop ;
+   4 0 do value i 8 * rshift >U8 target i + c! loop ;
 
 
 : LE32@ ( ^u8 -- n ) {: source :}

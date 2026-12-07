@@ -231,11 +231,11 @@ private
    state kind text front + size front - back - >str TEXT-NODE
    state NEXT-TOKEN ;
 
-: ESCAPE-BYTE ( n -- n )
+: ESCAPE-BYTE ( n -- u8 )
    case
       116 of 9 endof 98 of 8 endof 110 of 10 endof
       114 of 13 endof 102 of 12 endof dup
-   endcase ;
+   endcase >U8 ;
 
 \ A local-name escape and \" \' \\ stand for their character; an IRI has none.
 : DECODE-ESCAPE ( str ^VEC:vector<u8> bool -- n )
@@ -301,7 +301,7 @@ private
    sip head SIPHASH:ABSORB$
    sip text SIPHASH:ABSORB$
    language str> {: tag size:n :}
-   size 0 ?do sip tag i + c@ STR:ASCII-LOWER SIPHASH:ABSORB-BYTE loop
+   size 0 ?do sip tag i + c@ STR:ASCII-LOWER >U8 SIPHASH:ABSORB-BYTE loop
    sip SIPHASH:FINISH ;
 
 \ Whether the text is the first part then the second.
@@ -344,7 +344,7 @@ private
    {: state language:str :}
    state language COPY$ {: tag:str :}
    tag str> {: text size:n :}
-   size 0 ?do text i + dup c@ STR:ASCII-LOWER swap c! loop
+   size 0 ?do text i + dup c@ STR:ASCII-LOWER >U8 swap c! loop
    state N-LITERAL tag TEXT-NODE ;
 
 \ A new IRI or literal node of the key, in no table; its text follows the

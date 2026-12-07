@@ -303,7 +303,7 @@ public
    c 0 < if E-PROP-GENERATOR throw then
    c PROP-BYTE-MAX > if E-PROP-GENERATOR throw then
    1 BUF-CHECK-ROOM
-   c PROP-BUF PROP-BUF-LEN @ + c!
+   c >U8 PROP-BUF PROP-BUF-LEN @ + c!
    PROP-BUF-LEN @ 1+ PROP-BUF-LEN ! ;
 
 : DIGIT+ ( n -- ) {: digit:n :}

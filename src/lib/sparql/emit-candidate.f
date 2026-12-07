@@ -154,7 +154,7 @@ private
       t INTERN-TABLE-MASK @ 1+ 0 ?do
          slots i INTERN-SLOT LE:U32@ {: node:n :}
          seen node 3 rshift + {: at :}
-         at c@ 1 node 7 and lshift or at c!
+         at c@ 1 node 7 and lshift or >U8 at c!
       loop
       t INTERN-TABLE-OLDER @
    repeat drop
@@ -486,10 +486,10 @@ STRUCTURE part-test DERIVE addr
    heads p VEC:AT {: head:^ :}
    fits VEC:COUNT {: at:n :}
    fits VEC:PUSH {: f:^ :}
-   head @ f FIT-OLDER !  s f FIT-S !  o f FIT-O !  g f FIT-GRAPH !
-   records VEC:COUNT f FIT-FIRST !
-   recs LEN 0 ?do recs i VEC:AT @ records VEC:PUSH ! loop
-   at 1+ head ! ;
+   head @ f FIT-OLDER !  s >U16 f FIT-S !  o >U16 f FIT-O !  g >U32 f FIT-GRAPH !
+   records VEC:COUNT >U32 f FIT-FIRST !
+   recs LEN 0 ?do recs i VEC:AT @ >U32 records VEC:PUSH ! loop
+   at 1+ >U32 head ! ;
 
 \ The records of the fit at, in the work arena, counted as candidates.
 : FIT-RECORDS ( ^plan n -- ^VEC:vector<n> )

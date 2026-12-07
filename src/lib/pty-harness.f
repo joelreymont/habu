@@ -185,7 +185,7 @@ public
 
 
 : WRITE-BYTE ( fd n -- ) {: f:fd c:n :}
-   c OUTB c!
+   c >U8 OUTB c!
    f OUTB 1 >str WRITE-ALL ;
 
 

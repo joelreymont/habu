@@ -238,11 +238,11 @@ public
 \ bits each, highest first.
 : SCALAR! ( n ^u8 -- ^u8 ) {: scalar:n out:^ :}
    scalar SCALAR-WIDTH {: width:n :}
-   width 1 = if scalar out c! out 1+ exit then
-   scalar width 1- CONTINUATION-SHIFT * rshift width WIDTH-LEAD or out c!
+   width 1 = if scalar >U8 out c! out 1+ exit then
+   scalar width 1- CONTINUATION-SHIFT * rshift width WIDTH-LEAD or >U8 out c!
    width 1 ?do
       scalar width 1- i - CONTINUATION-SHIFT * rshift
-      CONTINUATION-PAYLOAD-MASK and CONTINUATION-TAG or out i + c!
+      CONTINUATION-PAYLOAD-MASK and CONTINUATION-TAG or >U8 out i + c!
    loop
    out width + ;
 

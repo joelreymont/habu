@@ -131,7 +131,7 @@ global
 
 : SB-APPEND-C ( n -- ) {: c :}
    1 SB-CHECK-ROOM
-   c SB-BUF SB-LEN @ + c!
+   c >U8 SB-BUF SB-LEN @ + c!
    SB-LEN @ 1+ SB-LEN ! ;
 
 : SB$ ( -- str )
@@ -161,5 +161,5 @@ global
 : BUF-APPEND-C ( n ^u8 n ^len -- )
    {: c dst:^ cap lenp:^ :}
    1 >LEN cap STR-LEN lenp BUF-CHECK-LEN
-   c dst lenp @ LEN>N + c!
+   c >U8 dst lenp @ LEN>N + c!
    lenp @ LEN>N 1+ >LEN lenp ! ;
