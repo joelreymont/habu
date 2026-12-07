@@ -397,11 +397,13 @@ STRUCTURE record-block DERIVE addr
 ;STRUCTURE
 
 \ A `carries` read, checked once every source is: the place of its
-\ `p`'s value and whether it names no graph, so its source's `}` gives it.
+\ `p`'s value, whether it names no graph, so its source's `}` gives it, and
+\ the place of its `graph`'s value where it names one.
 STRUCTURE carry-read DERIVE addr
    FIELD carry ^carry
    FIELD place JSON:place
    FIELD own bool
+   FIELD graph-at JSON:place
 ;STRUCTURE
 
 \ What only the read needs, in work but what the store keeps: work ends
@@ -1406,6 +1408,7 @@ STRUCTURE reading DERIVE addr
    then
    name s" graph" STR:= if
       rd READING-CARRY 2 MARK false e CARRY-READ-OWN !
+      JSON:READ-PLACE e CARRY-READ-GRAPH-AT !
       rd READ-GRAPH carry CARRY-GRAPH ! exit
    then
    s" `p`, `key` or `graph`" s" remove the member: `carries` has no other"
@@ -2271,11 +2274,10 @@ STRUCTURE reading DERIVE addr
       store swap blocks i VEC:AT origins i VEC:AT KEEP-BLOCK
    loop drop ;
 
-\ Whether block b is in graph g and one record that TYPE-RECORD? holds of,
-\ whose p term's text is p; a source with `cols` has several.
-: TYPE-BLOCK? ( ^record-block str str -- bool )
-   {: b:^ p:str g:str :}
-   b RECORD-BLOCK-ORIGIN ORIGIN-GRAPH @ g STR:= 0= if false exit then
+\ Whether block b is one record that TYPE-RECORD? holds of, whose p term's
+\ text is p; a source with `cols` has several.
+: TYPE-BLOCK? ( ^record-block str -- bool )
+   {: b:^ p:str :}
    b RECORD-BLOCK-RECORDS @ {: list:^ :}
    list VEC:COUNT 1 <> if false exit then
    list 0 VEC:AT {: r:^ :}
@@ -2283,15 +2285,20 @@ STRUCTURE reading DERIVE addr
    r SOURCE-P @ @ SLOT-TEXT p STR:= ;
 
 \ Rejects a `carries` whose p is the p of no source of its graph that
-\ TYPE-BLOCK? holds of, at p.
+\ TYPE-BLOCK? holds of: at its `graph` where it names one and such a source
+\ of another graph has the p, else at p.
 : CHECK-CARRY ( ^reading ^carry-read -- ) {: rd:^ e:^ :}
    rd READING-BLOCKS @ {: blocks:^ :}
    e CARRY-READ-CARRY @ {: carry:^ :}
    carry CARRY-P @ carry CARRY-GRAPH @ {: p:str g:str :}
-   blocks VEC:COUNT 0 ?do
-      blocks i VEC:AT p g TYPE-BLOCK? if unloop exit then
-   loop
    e CARRY-READ-PLACE @
+   blocks VEC:COUNT 0 ?do
+      blocks i VEC:AT {: b:^ :}
+      b p TYPE-BLOCK? if
+         b RECORD-BLOCK-ORIGIN ORIGIN-GRAPH @ g STR:= if drop unloop exit then
+         e CARRY-READ-OWN @ 0= if drop e CARRY-READ-GRAPH-AT @ then
+      then
+   loop
    s" the p of a source of `carries`' graph whose s is a unique column, p a term and o a keyed column"
    s" name such a type source's predicate and graph, or remove `carries`"
    JSON:REJECT-PLACE ;

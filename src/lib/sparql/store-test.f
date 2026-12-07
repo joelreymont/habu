@@ -845,9 +845,9 @@ package SPARQL
    s" a carries naming the graph of a type source reads" T-LABEL
    ST-TYPE s\" \"graph\": null" ST-GRAPH arena ST-REPLACE
    ST-GRAPH arena ST-GRAPH-CARRY arena ST-CARRIES arena READ-STORE drop
-   s" a carries naming a graph without a type source is rejected" T-LABEL
+   s" a carries naming a graph whose type sources lack its p is rejected at the graph" T-LABEL
    ST-TYPE ST-GRAPH arena ST-GRAPH-CARRY arena ST-CARRIES
-   s" 1:478: expected the p of a source of `carries`' graph whose s is a unique column, p a term and o a keyed column, found `{`; name such a type source's predicate and graph, or remove `carries`"
+   s" 1:438: expected the p of a source of `carries`' graph whose s is a unique column, p a term and o a keyed column, found `{`; name such a type source's predicate and graph, or remove `carries`"
    arena ST-READ-REJECTS
    s" a carries graph is null or a uri term" T-LABEL
    ST-TYPE s\" \"graph\": \"urn:g\"" arena ST-GRAPH-CARRY arena ST-CARRIES
