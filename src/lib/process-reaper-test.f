@@ -2,13 +2,15 @@
 \ grandchild leading its own group included, when the pool dies by SIGKILL or
 \ stops it; REAPER-STOP names a reaper that did not exit 0; a program started
 \ with the reaper's mark in a group it does not lead kills nothing; a REAPED
-\ child that catches SIGHUP receives it. A test reads the reaper's pid as the
+\ child that catches SIGHUP receives it; a reaper still kills its group after a
+\ terminal stop signal to the whole group. A test reads the reaper's pid as the
 \ group a REAPED child reports. The pool that dies is the fixture built stripped
 \ outside any tree, so its reaper is that program's. A stripped program that
 \ never starts a reaper links no REAPER-ENTRY.
 
 require src/lib/error.f
 require src/lib/string.f
+require src/lib/ffi-abi.f
 require src/lib/fd.f
 require src/lib/fs.f
 require src/lib/task.f
@@ -242,7 +244,48 @@ variable PING-U
    c RC 0 T=
    rp PROCESS:REAPER-STOP ;
 
-\ 7
+HB-TARGET-WINDOWS? 0= [if]
+2 constant WUNTRACED                 \ waitpid's flag on Linux and macOS
+$7F constant STOP-MARK               \ a stop report's low status byte
+variable STOP-STATUS
+
+PROCESS-SYMBOLS
+FUNCTION: WAITPID-CALL waitpid ( n ^u8 n -- i32 )
+;FUNCTION
+
+\ Waits until the child stops or ends; an ending reaps it.
+: STOPPED? ( pid -- bool )
+   {: c:pid :}
+   0 STOP-STATUS !
+   begin
+      c PID>N STOP-STATUS BYTE-VIEW WUNTRACED WAITPID-CALL
+      -1 = FFI:ERRNO FD:EINTR# = and
+   while repeat
+   STOP-STATUS @ $FF and STOP-MARK = ;
+
+\ The child sends its whole group, the reaper included, the named signal.
+: GROUP-STOP ( str -- )
+   {: sig:str :}
+   PROCESS:REAPER-START {: rp :}
+   s" /bin/sh" PROCESS:NEW
+   s" -c" PROCESS:ARG
+   s\" kill -s \"$0\" 0" PROCESS:ARG
+   sig PROCESS:ARG
+   rp PROCESS:REAPED PROCESS:SPAWN {: c:pid :}
+   s" the child is stopped by its signal to the group" T-LABEL
+   c STOPPED? TTRUE
+   rp PROCESS:REAPER-STOP
+   s" REAPER-STOP kills a child its group's stop signal stopped" T-LABEL
+   c RC 137 T= ;
+
+\ 7: what the kernel sends a background group that uses the terminal, and ^Z.
+: TEST-GROUP-STOP ( -- )
+   s" TTIN" GROUP-STOP
+   s" TTOU" GROUP-STOP
+   s" TSTP" GROUP-STOP ;
+[then]
+
+\ 8
 : TEST-NO-REAPER ( -- )
    s" idle.f" SRC-BUF AT {: src:str :}
    src s\" : MAIN ( -- ) ;\n" FS:WRITE-ALL
@@ -261,11 +304,12 @@ HB-TARGET-WINDOWS? 0= [if]
    TEST-POOL-DEATH-STOPPED
    TEST-NO-LEADER
    TEST-CATCH-HUP
+   TEST-GROUP-STOP
    TEST-NO-REAPER ;
 [then]
 \ Windows has no process groups or signals, and the fixture runs /bin/sh, ps
-\ and /bin/sleep: the pool-death, killed-reaper, no-leader and caught-SIGHUP
-\ cases are off.
+\ and /bin/sleep: the pool-death, killed-reaper, no-leader, caught-SIGHUP
+\ and group-stop cases are off.
 HB-TARGET-WINDOWS? [if]
 : CASES ( -- )
    s" process-reaper" GT-START

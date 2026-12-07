@@ -30,6 +30,12 @@ STRUCTURE reaper OPAQUE
 private
 
 1 constant HUP-BIT                       \ SIGHUP's bit, signal 1 on both hosts
+$300000 constant TTY-BITS                \ SIGTTIN's and SIGTTOU's, 21 and 22 on both
+
+\ SIGTSTP's bit, signal 20 on Linux and 18 on macOS.
+: TSTP-BIT ( -- n )
+   HB-TARGET-LINUX? if $80000 else $20000 then ;
+
 3 constant WATCH-FD
 64 constant CHUNK
 CHUNK SCRATCH-BUFFER: SINK
@@ -56,17 +62,26 @@ CHUNK SCRATCH-BUFFER: SINK
    rc h SETTLE
    h MINT ;
 
+: BLOCK-BITS ( PROCESS:request n -- PROCESS:request )
+   {: bits:n :}
+   ERASE {: h:^ :}
+   h BLOCKED-CELL @ bits or h BLOCKED-CELL !
+   h MINT ;
+
 \ The pool's death orphans the reaper's group, which the kernel then sends
 \ SIGHUP if a member is stopped; the child starts with SIGHUP blocked.
 : BLOCK-HUP ( PROCESS:request -- PROCESS:request )
-   ERASE {: h:^ :}
-   h BLOCKED-CELL @ HUP-BIT or h BLOCKED-CELL !
-   h MINT ;
+   HUP-BIT BLOCK-BITS ;
+
+\ A member that uses the terminal gets its whole group stopped, and a stopped
+\ reaper reads no end of file.
+: BLOCK-STOPS ( PROCESS:request -- PROCESS:request )
+   TTY-BITS TSTP-BIT or BLOCK-BITS ;
 
 \ This program as a reaper, the pipe's read end its fd 3, fds 0 and 1 closed.
 : REAPER-REQUEST ( fd -- PROCESS:request )
    {: r:fd :}
-   OWN-PATH NEW MARKED BLOCK-HUP
+   OWN-PATH NEW MARKED BLOCK-HUP BLOCK-STOPS
    WATCH-FD >FD r FD
    0 >FD CLOSED
    1 >FD CLOSED ;
