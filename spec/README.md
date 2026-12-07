@@ -205,7 +205,7 @@ waits in the pool's own queue when the server rejects it 53300 while the pool
 has a live connection; with none, it connects again when a session's count
 ended since its connect began. A return goes to the head waiter, or to the
 idle list; one left mid-session goes to the head waiter marked, or is dropped
-with nobody waiting, and one the server ended is closed. A dropped connection
+with nobody waiting, and one the server ended is closed. One left idle at least the pool's idle bound is dropped as a dirty return is, at the next borrow or return to the idle list, and is never lent. A dropped connection
 is half-closed and closing: it takes the server's room, counted live, until
 the server ends its session, which it does once its output is read. Its own
 drain task reads it from the drop, closes it at end of file and lets its room
@@ -222,7 +222,7 @@ connection the pool made is idle, lent, closing or being opened); that the
 queue holds exactly the waiters given nothing, that only its head is served,
 and that a connection is idle only while nobody waits; that a queue always
 waits on a lent or closing connection or a borrower told to connect; that no
-holder holds a marked connection and no idle one is marked; that the pool
+holder holds a marked connection, no idle one is marked and none left idle past the bound is lent; that the pool
 stops counting a session only once the server has ended it (KeepsRoom); that a
 borrow fails E-CONNECT on 53300 only when the pool held no unended session at
 the rejection, other clients holding the room (RefusedByOthers); and, with
@@ -249,7 +249,8 @@ tlc -workers auto -metadir /tmp/habu-tlc -config spec/PgPool.cfg spec/PgPoolFoll
 tlc -workers auto -metadir /tmp/habu-tlc -config spec/PgPoolTwo.cfg spec/PgPoolFollows.tla
 ```
 
-A pass ends "Model checking completed. No error has been found."
+A pass ends "Model checking completed. No error has been found." `PgPool.cfg`
+finds 4,551,073 distinct states, and `PgPoolTwo.cfg` 504,249.
 
 Three mutants must fail. A copy of `PgPool.tla` whose Live leaves closing
 connections out, as a pool that lets a dropped connection's room go at the

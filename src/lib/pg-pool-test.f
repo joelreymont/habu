@@ -203,7 +203,7 @@ TASK:MIN-STACK TASK:TASK SETUP-WAITER
 : SETUP-HALT-CASES ( -- )
    s" a borrower halted in its setup gives the connection back marked" T-LABEL
    RESET 1 SETUP-SLEEPS !
-   [: TWO-CONNECT ;] [: SLEEPY-SET-UP ;] POOL-OPEN CASE-POOL !
+   [: TWO-CONNECT ;] [: SLEEPY-SET-UP ;] 0 POOL-OPEN CASE-POOL !
    [: SETUP-SLEEPING ;] SETUP-SLEEPER TASK:ACTIVATE
    AWAIT-SLEEP
    [: WAITER ;] SETUP-WAITER TASK:ACTIVATE
@@ -365,9 +365,13 @@ TASK:MIN-STACK TASK:TASK STREAMER
    c PID-GONE? TTRUE
    c PG:CLOSE ;
 
+\ A pool of the script's own conninfo, its idle bound in ms.
+: SUPER-POOL ( n -- PG:pool ) {: bound:n :}
+   [: 0 SCRIPT-ARGV$ s" " CONNECT ;] [: drop ;] bound POOL-OPEN ;
+
 : STREAM-HALTED ( -- )
    RESET
-   [: 0 SCRIPT-ARGV$ s" " CONNECT ;] [: drop ;] POOL-OPEN CASE-POOL !
+   0 SUPER-POOL CASE-POOL !
    CASE-POOL @ [: STREAM-BODY ;] WITH-CONNECTION
    STREAMER TASK:HALT
    STREAMER E-TASK-NO-RESULT JOINED-ERR ;
@@ -394,6 +398,42 @@ TASK:MIN-STACK TASK:TASK STREAMER
    ONE @ [: PID ;] WITH-CONNECTION 0 > TTRUE ;
 
 
+\ The idle bound of IDLE-CASES' pool.
+500 constant IDLE-MS
+
+: LENT-PID ( -- n ) CASE-POOL @ [: PID ;] WITH-CONNECTION ;
+
+\ A connection given back within the bound is lent again.
+: IDLE-KEPT-CASES ( -- )
+   s" a connection idle within the pool's bound is lent again" T-LABEL
+   CASE-POOL @ [: PID FIRST-PID ! ;] WITH-CONNECTION
+   LENT-PID FIRST-PID @ T= ;
+
+\ One left idle past it is dropped at the next borrow, which connects a new
+\ backend, and its session ends.
+: IDLE-CLOSED-CASES ( -- )
+   s" a connection idle past the pool's bound is closed at the next borrow" T-LABEL
+   IDLE-MS >MS TASK:SLEEP
+   LENT-PID FIRST-PID @ <> TTRUE
+   AWAIT-GONE ;
+
+\ One left idle past it while another is lent is dropped at that one's return,
+\ with no borrow between, and its session ends.
+: IDLE-RETURN-CASES ( -- )
+   s" a connection idle past the pool's bound is closed at the next return" T-LABEL
+   CASE-POOL @ [: drop
+      CASE-POOL @ [: PID FIRST-PID ! ;] WITH-CONNECTION
+      IDLE-MS >MS TASK:SLEEP ;] WITH-CONNECTION
+   AWAIT-GONE ;
+
+: IDLE-CASES ( -- )
+   IDLE-MS SUPER-POOL CASE-POOL !
+   IDLE-KEPT-CASES
+   IDLE-CLOSED-CASES
+   IDLE-RETURN-CASES
+   CASE-POOL @ POOL-CLOSE ;
+
+
 \ The BORROW-MACHINE table is spec/PgPoolTable.tla whole, so the table
 \ spec/PgPoolFollows.tla ties to the model spec/PgPool.tla is the code's.
 : TABLE-CASES ( -- )
@@ -409,7 +449,7 @@ TASK:MIN-STACK TASK:TASK STREAMER
    ROLES
    s" user=habu_pool_one" INFO ONE-INFO !
    s" user=habu_pool_two" INFO TWO-INFO !
-   [: ONE-CONNECT ;] [: SET-UP ;] POOL-OPEN ONE !
+   [: ONE-CONNECT ;] [: SET-UP ;] 0 POOL-OPEN ONE !
    SERVED-CASES
    DIRTY-CASES
    SLEEP-CASES
@@ -421,8 +461,9 @@ TASK:MIN-STACK TASK:TASK STREAMER
    DRAIN-CASES
    CLOSE-DRAIN-CASES
    KEPT-CASES
+   IDLE-CASES
    s" application_name=habu_pool_slow" INFO SLOW-INFO !
-   [: SLOW-CONNECT ;] [: SLOW-SET-UP ;] POOL-OPEN SLOW !
+   [: SLOW-CONNECT ;] [: SLOW-SET-UP ;] 0 POOL-OPEN SLOW !
    SETUP-CASES
    SLOW @ POOL-CLOSE
    ONE @ POOL-CLOSE ;

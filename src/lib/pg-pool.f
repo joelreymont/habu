@@ -1,8 +1,8 @@
 \ pg-pool.f - a pool that lends PostgreSQL connections, reopening package PG.
-\ POOL-OPEN keeps how to make one connection and how to set a new one up, and
-\ opens none. WITH-CONNECTION lends one for its body's run and takes it back at
-\ the body's end, normal or thrown: there is no separate borrow and return, so
-\ no path keeps a connection.
+\ POOL-OPEN keeps how to make one connection, how to set a new one up and how
+\ long one may stay idle, and opens none. WITH-CONNECTION lends one for its
+\ body's run and takes it back at the body's end, normal or thrown: there is
+\ no separate borrow and return, so no path keeps a connection.
 \
 \ A borrow is one run of BORROW-MACHINE, which spec/PgPool.tla models. An idle
 \ connection is lent first, after ENDED? says it lives; one that ended is
@@ -35,15 +35,22 @@
 \ nothing. A waiter that joins while a connection is idle is handed it at
 \ once.
 \
-\ The pool has no size and no idle timer: it holds as many connections as were
-\ ever lent at once and PostgreSQL has not closed since. Its lists are under
-\ one facility, held for list work only, a drain task's start and join
-\ included, never across a connect or a statement. JOIN-TAIL, JOIN-FULL,
-\ GIVE-BACK and GIVE-DIRTY run under the facility their sense took and
-\ release it; every other action that changes the lists takes it itself.
+\ The pool has no size and runs nothing on a timer. Each idle connection keeps
+\ when it was given back, and every borrow (TAKE-IDLE) and every return to the
+\ idle list (GIVE-BACK) drops each one given back at least POOL-OPEN's idle
+\ bound ago, as a dirty return is dropped, so the pool shrinks after a burst
+\ once it is used again; a pool nobody borrows from keeps its connections
+\ until its next borrow or return. It holds as many connections as were ever
+\ lent at once and neither PostgreSQL nor the bound has closed since. Its
+\ lists are under one facility, held for list work only, a drain task's
+\ start and join included, never across a connect or a statement. JOIN-TAIL,
+\ JOIN-FULL, GIVE-BACK and GIVE-DIRTY run under the facility their sense took
+\ and release it; every other action that changes the lists takes it itself.
 
 require src/lib/ffi-abi.f
 require src/lib/pg.f
+require src/lib/time.f
+require src/lib/log.f
 require src/lib/aio.f
 require src/lib/fd.f
 require src/lib/os-socket.f
@@ -84,15 +91,23 @@ ENUM wait-input handed vacated halted ;ENUM
 ENUM reset-input ready failed ;ENUM
 ENUM return-input clean dirty broken ;ENUM
 
+\ An idle connection: its id and the MONO-NS reading when it was given back.
+STRUCTURE idler DERIVE addr
+   FIELD conn n
+   FIELD since n
+;STRUCTURE
+
 MUTUAL pool-rec borrow closing
-\ The pool: its facility, how to connect and set up, idle ids (newest last),
-\ drains, the queue's ends, its live count (idle, lent or closing) and how
-\ many times that count fell (`freed`).
+\ The pool: its facility, how to connect and set up, its idle bound in ms (0
+\ for none), idle connections (newest last), drains, the queue's ends, its
+\ live count (idle, lent or closing) and how many times that count fell
+\ (`freed`).
 STRUCTURE pool-rec DERIVE addr
    FIELD lock SPAN:span<u8>
    FIELD connect [ -- connect-result ]
    FIELD setup [ connection -- ]
-   FIELD idles ^VEC:vector<n>
+   FIELD idle-ms n
+   FIELD idles ^VEC:vector<idler>
    FIELD closings ^VEC:vector<^closing>
    FIELD head ^borrow
    FIELD tail ^borrow
@@ -195,13 +210,19 @@ CAST: >POOL ( n -- pool )
 
 : IDLE-N ( ^pool-rec -- n ) POOL-REC-IDLES @ VEC:COUNT ;
 
-: POP ( ^VEC:vector<n> -- n ) {: v:^ :}
-   v v VEC:COUNT 1 - VEC:AT @
+: POP ( ^VEC:vector<idler> -- n n ) {: v:^ :}
+   v v VEC:COUNT 1 - VEC:AT {: e:^ :}
+   e IDLER-CONN @  e IDLER-SINCE @
    v v VEC:COUNT 1 - VEC:RESIZE ;
 
-: POP-IDLE ( ^pool-rec -- n ) POOL-REC-IDLES @ POP ;
+\ The newest idle connection's id and when it was given back.
+: POP-IDLE ( ^pool-rec -- n n ) POOL-REC-IDLES @ POP ;
 
-: PUSH-IDLE ( n ^pool-rec -- ) POOL-REC-IDLES @ VEC:PUSH ! ;
+\ Lists connection id as given back at the MONO-NS reading since.
+: PUSH-IDLE ( n n ^pool-rec -- ) {: id:n since:n p:^ :}
+   p POOL-REC-IDLES @ VEC:PUSH {: e:^ :}
+   id e IDLER-CONN !
+   since e IDLER-SINCE ! ;
 
 \ True when the connection ended, closed: by ENDED?, or here when ENDED? threw.
 : GONE? ( n -- bool ) {: id:n :}
@@ -213,17 +234,6 @@ CAST: >POOL ( n -- pool )
 
 \ Whether the connection must be reset before its next lend.
 : MARKED? ( n -- bool ) >CONNECTION NAMED-SLOT DIRTY@ 0<> ;
-
-\ The newest idle connection that has not ended, owned by the calling task, or
-\ 0; ENDED? closes each one that ended.
-: TAKE-IDLE ( ^pool-rec -- n ) {: p:^ :}
-   begin p IDLE-N 0 > while
-      p POP-IDLE {: id:n :}
-      id TASK:SELF-N ADOPT
-      id GONE? 0= if id exit then
-      p LOSE
-   repeat
-   0 ;
 
 \ ---- closing connections, their sessions still the server's ----
 
@@ -329,21 +339,76 @@ SINK-LEN SCRATCH-BUFFER: SINK
    code 0<> if HEAP:ALLOCATOR d ALLOC:DELETE code throw then
    d v VEC:PUSH ! ;
 
-\ Starts the half-closed connection's drain, which keeps it counted live, and
-\ releases the facility; a drain that cannot start closes it and loses it.
-: SHELVE ( n ^pool-rec -- ) {: id:n p:^ :}
+\ Starts the half-closed connection's drain, which keeps it counted live; a
+\ drain that cannot start closes it and loses it, and its fault is answered,
+\ 0 for none.
+: STARTED ( n ^pool-rec -- n ) {: id:n p:^ :}
    [: p REAP id p DRAIN-START ;] catch {: code:n :}
-   code 0= if p UNLOCK exit then
-   id FINISH  p LOSE  p UNLOCK
-   code throw ;
+   code 0<> if id FINISH  p LOSE then
+   code ;
+
+\ Starts the half-closed connection's drain and releases the facility; a
+\ drain that cannot start closes it, loses it and throws its fault.
+: SHELVE ( n ^pool-rec -- ) {: id:n p:^ :}
+   id p STARTED {: code:n :}
+   p UNLOCK
+   code 0<> if code throw then ;
+
+\ Whether the idle connection was given back at least the bound ago.
+: AGED? ( ^idler ^pool-rec -- bool ) {: e:^ p:^ :}
+   e IDLER-SINCE @ TIME:ELAPSED-MS  p POOL-REC-IDLE-MS @ >= ;
+
+\ Drops idle connection id as a dirty return is dropped. A drain that cannot
+\ start closes it at once and loses it, and its fault is logged, not thrown:
+\ the borrow or return that drops it needs nothing from it, and holds the
+\ facility, which a throw would keep.
+: RETIRE ( n ^pool-rec -- ) {: id:n p:^ :}
+   id HALF-CLOSE
+   id p STARTED {: code:n :}
+   code 0= if exit then
+   LOG:WARN s" pg" LOG:LINE
+   s" an idle connection past the pool's bound closed without its drain, throw " LOG:TEXT+
+   code LOG:CODE+
+   LOG:;LINE ;
+
+\ Retires idle connection e when it aged, else keeps it at slot k, the list's
+\ next kept slot.
+: SIFT ( n ^idler ^pool-rec -- n ) {: k:n e:^ p:^ :}
+   e p AGED? if e IDLER-CONN @ p RETIRE k exit then
+   p POOL-REC-IDLES @ k VEC:AT {: kept:^ :}
+   e IDLER-CONN @ kept IDLER-CONN !
+   e IDLER-SINCE @ kept IDLER-SINCE !
+   k 1 + ;
+
+\ Retires every idle connection given back at least the bound ago.
+: SHED ( ^pool-rec -- ) {: p:^ :}
+   p POOL-REC-IDLE-MS @ 0= if exit then
+   p POOL-REC-IDLES @ {: v:^ :}
+   0 v VEC:COUNT 0 ?do v i VEC:AT p SIFT loop
+   v swap VEC:RESIZE ;
+
+\ The newest idle connection that has not ended, owned by the calling task,
+\ and when it was given back, or 0 0. Those given back at least the bound ago
+\ are retired first, so none is lent; ENDED? closes each one that ended.
+: TAKE-IDLE ( ^pool-rec -- n n ) {: p:^ :}
+   p SHED
+   begin p IDLE-N 0 > while
+      p POP-IDLE {: id:n since:n :}
+      id TASK:SELF-N ADOPT
+      id GONE? 0= if id since exit then
+      p LOSE
+   repeat
+   0 0 ;
 
 \ Idle connections go to head waiters while both are there. TAKE-IDLE's
-\ LOSE may tell the last waiter to connect; its find then stays idle.
+\ LOSE may tell the last waiter to connect; its find then stays idle, given
+\ back when it was.
 : SERVE-IDLE ( ^pool-rec -- ) {: p:^ :}
    begin p WAITING? while
-      p TAKE-IDLE dup 0= if drop exit then
-      p WAITING? 0= if p PUSH-IDLE exit then
-      p HAND-ON
+      p TAKE-IDLE {: id:n since:n :}
+      id 0= if exit then
+      p WAITING? 0= if id since p PUSH-IDLE exit then
+      id p HAND-ON
    repeat ;
 
 
@@ -356,7 +421,7 @@ SINK-LEN SCRATCH-BUFFER: SINK
 : ASKED ( ^borrow -- ask-input ) {: b:^ :}
    b POOL-OF {: p:^ :}
    p LOCK
-   p TAKE-IDLE {: id:n :}
+   p TAKE-IDLE drop {: id:n :}
    id 0<> if
       id b BORROW-CONN !  p UNLOCK  construct ask-input idle exit
    then
@@ -440,13 +505,16 @@ SINK-LEN SCRATCH-BUFFER: SINK
    id NO-OWNER ADOPT
    id ;
 
-\ With nobody waiting, a connection the idle list cannot grow to hold closes
-\ as ABANDON closes it, and the borrow ends with the allocation's fault.
+\ With nobody waiting the connection joins the idle list, given back now,
+\ once those given back at least the bound ago are retired. One the list
+\ cannot grow to hold closes as ABANDON closes it, and the borrow ends with
+\ the allocation's fault.
 : GIVE-BACK ( ^borrow -- ) {: b:^ :}
    b POOL-OF {: p:^ :}
    b LET-GO {: id:n :}
    p WAITING? if id p HAND-ON  p UNLOCK  exit then
-   [: id p PUSH-IDLE ;] catch {: code:n :}
+   p SHED
+   [: id TIME:MONO-NS p PUSH-IDLE ;] catch {: code:n :}
    code 0= if p UNLOCK exit then
    p LOSE  p UNLOCK
    id FINISH
@@ -594,16 +662,19 @@ FSM:DEFINE BORROW-MACHINE ( ^borrow ) borrow-state ask-input
 public
 
 \ The first quotation makes one connection; the second sets a new one up,
-\ once, before its first lend. Opens no connection.
-: POOL-OPEN ( [ -- connect-result ] [ connection -- ] -- pool )
-   {: make setup :}
+\ once, before its first lend. A connection left idle for at least the last,
+\ in ms, is closed at the pool's next borrow or return; 0 keeps it. Opens no
+\ connection.
+: POOL-OPEN ( [ -- connect-result ] [ connection -- ] n -- pool )
+   {: make setup bound:n :}
    HEAP:ALLOCATOR [type] pool-rec ALLOC:NEW {: p:^ :}
    TASK:FACILITY-BYTES MEM:BYTES-ALLOC-LEN MEM:ALLOC-SPAN p POOL-REC-LOCK !
    0 p POOL-REC-LOCK @ SPAN:FILL
    p FACILITY TASK:FACILITY-INIT
    make p POOL-REC-CONNECT !
    setup p POOL-REC-SETUP !
-   HEAP:ALLOCATOR 0 [type] n VEC:NEW p POOL-REC-IDLES !
+   bound p POOL-REC-IDLE-MS !
+   HEAP:ALLOCATOR 0 [type] idler VEC:NEW p POOL-REC-IDLES !
    HEAP:ALLOCATOR 0 [type] ^closing VEC:NEW p POOL-REC-CLOSINGS !
    NULL-PTR p POOL-REC-HEAD !
    NULL-PTR p POOL-REC-TAIL !
@@ -621,7 +692,7 @@ public
    pl REC {: p:^ :}
    p POOL-REC-IDLES @ {: v:^ :}
    v VEC:COUNT 0 ?do
-      v i VEC:AT @ dup TASK:SELF-N ADOPT >CONNECTION CLOSE
+      v i VEC:AT IDLER-CONN @ dup TASK:SELF-N ADOPT >CONNECTION CLOSE
    loop
    v VEC:DELETE
    p POOL-REC-CLOSINGS @ {: w:^ :}

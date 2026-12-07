@@ -4,7 +4,10 @@
 \* server's room. Each action named after a line of the table is that line's
 \* sense and action, done under the pool's facility as the code does:
 \* TakeIdle ASKED's `idle`, DropEnded a TAKE-IDLE whose ENDED? found the
-\* connection ended, AskNone `none`, AskBehind `behind` with JOIN-TAIL;
+\* connection ended, AskAged and FullAged the TAKE-IDLE of ASKED and of
+\* JOIN-FULL's SERVE-IDLE retiring an idle connection given back at least the
+\* pool's idle bound ago, which GiveBack retires too and Ages is the bound
+\* passing for, AskNone `none`, AskBehind `behind` with JOIN-TAIL;
 \* Connected `connected`, Full `full` with JOIN-FULL and its SERVE-IDLE,
 \* Freed `freed`, Failed `failed` with FAIL and HEIR-ENDS; SetUp SET-UP's
 \* `ready`; Handed, Vacated (INHERIT) and QuitQueue the waiting lines;
@@ -30,7 +33,8 @@
 \* once no borrow runs, so it is no action. A clean return the idle list
 \* cannot grow to hold, or a drop whose drain cannot start, closes the
 \* connection at once and lets its room go, the borrow ending with the
-\* allocation's fault; the model leaves allocation failures out.
+\* allocation's fault, or going on when the drop retired an aged idle
+\* connection; the model leaves allocation failures out.
 \*
 \* The server ends connections the pool does not know have ended: a dead
 \* connection takes no room, and the pool finds it ended only when ENDED?,
@@ -54,11 +58,12 @@ Conns == 1..NConns
 \* queue: the pool's waiters, head first. others: room other clients hold.
 \* freedSince: a session's count ended (POOL-REC-FREED moved) since the
 \* borrower's connect began (BORROW-SEEN). heldRoom: history, the pool held
-\* an unended session when the borrower's connect was rejected.
+\* an unended session when the borrower's connect was rejected. aged: an idle
+\* connection was given back at least the pool's idle bound ago.
 VARIABLES bst, given, heir, rej, halting, conn, cst, holder, dead, busy,
-          dirty, queue, others, freedSince, heldRoom
+          dirty, queue, others, freedSince, heldRoom, aged
 vars == <<bst, given, heir, rej, halting, conn, cst, holder, dead, busy,
-          dirty, queue, others, freedSince, heldRoom>>
+          dirty, queue, others, freedSince, heldRoom, aged>>
 
 BStates == {"out", "asking", "connecting", "setting-up", "waiting",
             "resetting", "holding", "ended"}
@@ -73,6 +78,9 @@ Live == Sessions
 Used == Cardinality({c \in Sessions : ~dead[c]}) + others
 Queued(b) == \E i \in 1..Len(queue) : queue[i] = b
 Without(b) == SelectSeq(queue, LAMBDA x : x # b)
+\* TAKE-IDLE's SHED has run: no idle connection was given back at least the
+\* idle bound ago.
+Fresh == \A x \in Idle : ~aged[x]
 
 \* LOSE: the pool lost a live connection; the head waiter, if any, connects
 \* itself. HEIR-ENDS and QUIT-QUEUE pass a vacancy on the same way.
@@ -100,6 +108,7 @@ Init ==
     /\ others = 0
     /\ freedSince = [b \in Borrowers |-> FALSE]
     /\ heldRoom = [b \in Borrowers |-> FALSE]
+    /\ aged = [c \in Conns |-> FALSE]
 
 \* A WITH-CONNECTION starts a borrow.
 Ask(b) ==
@@ -108,33 +117,47 @@ Ask(b) ==
     /\ given' = [given EXCEPT ![b] = "nothing"]
     /\ heir' = [heir EXCEPT ![b] = FALSE]
     /\ UNCHANGED <<rej, halting, conn, cst, holder, dead, busy, dirty, queue,
-                   others, freedSince, heldRoom>>
+                   others, freedSince, heldRoom, aged>>
 
-\* ENDED? need not find a dead connection, so a dead one may be lent.
+\* ENDED? need not find a dead connection, so a dead one may be lent; one
+\* given back at least the idle bound ago never is.
 TakeIdle(b, c) ==
-    /\ bst[b] = "asking" /\ cst[c] = "idle"
+    /\ bst[b] = "asking" /\ cst[c] = "idle" /\ Fresh
     /\ bst' = [bst EXCEPT ![b] = "holding"]
     /\ conn' = [conn EXCEPT ![b] = c]
     /\ cst' = [cst EXCEPT ![c] = "lent"]
     /\ holder' = [holder EXCEPT ![c] = b]
     /\ UNCHANGED <<given, heir, rej, halting, dead, busy, dirty, queue,
-                   others, freedSince, heldRoom>>
+                   others, freedSince, heldRoom, aged>>
 
 DropEnded(b, c) ==
-    /\ bst[b] = "asking" /\ cst[c] = "idle" /\ dead[c]
+    /\ bst[b] = "asking" /\ cst[c] = "idle" /\ Fresh /\ dead[c]
     /\ cst' = [cst EXCEPT ![c] = "closed"]
     /\ dead' = [dead EXCEPT ![c] = FALSE]
     /\ queue' = VacateQueue
     /\ given' = VacateGiven
     /\ Freeing
     /\ UNCHANGED <<bst, heir, rej, halting, conn, holder, busy, dirty,
-                   others, heldRoom>>
+                   others, heldRoom, aged>>
+
+\* TAKE-IDLE's SHED: an idle connection given back at least the bound ago is
+\* half-closed and closing, its drain task started, as a dirty return is
+\* dropped.
+DropAged(c) ==
+    /\ cst[c] = "idle" /\ aged[c]
+    /\ cst' = [cst EXCEPT ![c] = "closing"]
+    /\ aged' = [aged EXCEPT ![c] = FALSE]
+    /\ UNCHANGED <<bst, given, heir, rej, halting, conn, holder, dead, busy,
+                   dirty, queue, others, freedSince, heldRoom>>
+
+\* ASKED's TAKE-IDLE retires each aged idle connection before it lends one.
+AskAged(b, c) == bst[b] = "asking" /\ DropAged(c)
 
 AskNone(b) ==
     /\ bst[b] = "asking" /\ Idle = {} /\ queue = <<>>
     /\ bst' = [bst EXCEPT ![b] = "connecting"]
     /\ UNCHANGED <<given, heir, rej, halting, conn, cst, holder, dead, busy,
-                   dirty, queue, others, freedSince, heldRoom>>
+                   dirty, queue, others, freedSince, heldRoom, aged>>
 
 AskBehind(b) ==
     /\ bst[b] = "asking" /\ Idle = {} /\ queue # <<>>
@@ -142,10 +165,10 @@ AskBehind(b) ==
     /\ given' = [given EXCEPT ![b] = "nothing"]
     /\ queue' = Append(queue, b)
     /\ UNCHANGED <<heir, rej, halting, conn, cst, holder, dead, busy, dirty,
-                   others, freedSince, heldRoom>>
+                   others, freedSince, heldRoom, aged>>
 
 Asking(b) ==
-    \/ \E c \in Conns : TakeIdle(b, c) \/ DropEnded(b, c)
+    \/ \E c \in Conns : TakeIdle(b, c) \/ DropEnded(b, c) \/ AskAged(b, c)
     \/ AskNone(b) \/ AskBehind(b)
 
 \* SHELVE: a dropped connection leaves its borrower for its drain task.
@@ -166,7 +189,7 @@ StartConnect(b, c) ==
     /\ dirty' = [dirty EXCEPT ![c] = FALSE]
     /\ freedSince' = [freedSince EXCEPT ![b] = FALSE]
     /\ UNCHANGED <<bst, given, heir, rej, halting, holder, queue, others,
-                   heldRoom>>
+                   heldRoom, aged>>
 
 Opening(b) == conn[b] # 0 /\ cst[conn[b]] = "connecting"
 
@@ -177,7 +200,7 @@ Connected(b) ==
     /\ cst' = [cst EXCEPT ![conn[b]] = "lent"]
     /\ holder' = [holder EXCEPT ![conn[b]] = b]
     /\ UNCHANGED <<given, rej, halting, conn, dead, busy, dirty, queue,
-                   others, freedSince, heldRoom>>
+                   others, freedSince, heldRoom, aged>>
 
 Refused(b) ==
     /\ bst[b] = "connecting" /\ Opening(b) /\ Used >= Limit
@@ -186,12 +209,13 @@ Refused(b) ==
     /\ rej' = [rej EXCEPT ![b] = TRUE]
     /\ heldRoom' = [heldRoom EXCEPT ![b] = \E c \in Sessions : ~dead[c]]
     /\ UNCHANGED <<bst, given, heir, halting, holder, dead, busy, dirty, queue,
-                   others, freedSince>>
+                   others, freedSince, aged>>
 
 \* JOIN-FULL joins the queue at its tail, then SERVE-IDLE gives idle
 \* connections to head waiters. A connection is idle only while nobody waits,
 \* so b is then the one waiter: it takes an idle connection, or the one it
-\* tries ended, which vacates it.
+\* tries ended, which vacates it. Its TAKE-IDLE first retires each aged one
+\* (FullAged), so neither is aged.
 Full(b) ==
     /\ bst[b] = "connecting" /\ rej[b] /\ Live # {}
     /\ bst' = [bst EXCEPT ![b] = "waiting"]
@@ -203,6 +227,7 @@ Full(b) ==
           /\ given' = [given EXCEPT ![b] = "nothing"]
           /\ UNCHANGED <<conn, cst, holder, dead, freedSince>>
        \/ \E c \in Idle :
+             /\ Fresh
              /\ queue' = queue
              /\ \/ /\ given' = [given EXCEPT ![b] = "handed"]
                    /\ conn' = [conn EXCEPT ![b] = c]
@@ -215,7 +240,12 @@ Full(b) ==
                    /\ dead' = [dead EXCEPT ![c] = FALSE]
                    /\ Freeing
                    /\ UNCHANGED <<conn, holder>>
-    /\ UNCHANGED <<halting, busy, dirty, others>>
+    /\ UNCHANGED <<halting, busy, dirty, others, aged>>
+
+\* SERVE-IDLE's TAKE-IDLE, under JOIN-FULL, retires an aged idle connection.
+FullAged(b, c) ==
+    /\ bst[b] = "connecting" /\ rej[b] /\ Live # {}
+    /\ DropAged(c)
 
 \* A rejection read while the pool has no live connection, a session's count
 \* having ended since the connect began: the borrower connects again.
@@ -224,7 +254,7 @@ Freed(b) ==
     /\ rej' = [rej EXCEPT ![b] = FALSE]
     /\ heldRoom' = [heldRoom EXCEPT ![b] = FALSE]
     /\ UNCHANGED <<bst, given, heir, halting, conn, cst, holder, dead, busy,
-                   dirty, queue, others, freedSince>>
+                   dirty, queue, others, freedSince, aged>>
 
 \* A rejection read while the pool has no live connection and no session's
 \* count ended since the connect began, and any other failed connect. A
@@ -241,10 +271,12 @@ Failed(b) ==
     /\ cst' = IF Opening(b) THEN [cst EXCEPT ![conn[b]] = "absent"] ELSE cst
     /\ queue' = IF heir[b] THEN VacateQueue ELSE queue
     /\ given' = IF heir[b] THEN VacateGiven ELSE given
-    /\ UNCHANGED <<halting, holder, dead, busy, dirty, others, freedSince>>
+    /\ UNCHANGED <<halting, holder, dead, busy, dirty, others, freedSince,
+                   aged>>
 
 Connecting(b) ==
     \/ \E c \in Conns : StartConnect(b, c)
+    \/ \E c \in Conns : FullAged(b, c)
     \/ Connected(b) \/ Refused(b) \/ Full(b) \/ Freed(b) \/ Failed(b)
 
 \* A halt or throw out of the connect quotation, before REFUSED reads it.
@@ -257,13 +289,13 @@ HaltConnecting(b) ==
     /\ queue' = IF heir[b] THEN VacateQueue ELSE queue
     /\ given' = IF heir[b] THEN VacateGiven ELSE given
     /\ UNCHANGED <<rej, halting, holder, dead, busy, dirty, others,
-                   freedSince, heldRoom>>
+                   freedSince, heldRoom, aged>>
 
 Handed(b) ==
     /\ bst[b] = "waiting" /\ ~halting[b] /\ given[b] = "handed"
     /\ bst' = [bst EXCEPT ![b] = "resetting"]
     /\ UNCHANGED <<given, heir, rej, halting, conn, cst, holder, dead, busy,
-                   dirty, queue, others, freedSince, heldRoom>>
+                   dirty, queue, others, freedSince, heldRoom, aged>>
 
 Vacated(b) ==
     /\ bst[b] = "waiting" /\ ~halting[b] /\ given[b] = "vacated"
@@ -271,13 +303,13 @@ Vacated(b) ==
     /\ heir' = [heir EXCEPT ![b] = TRUE]
     /\ given' = [given EXCEPT ![b] = "nothing"]
     /\ UNCHANGED <<rej, halting, conn, cst, holder, dead, busy, dirty, queue,
-                   others, freedSince, heldRoom>>
+                   others, freedSince, heldRoom, aged>>
 
 Halt(b) ==
     /\ bst[b] = "waiting" /\ ~halting[b] /\ given[b] = "nothing"
     /\ halting' = [halting EXCEPT ![b] = TRUE]
     /\ UNCHANGED <<bst, given, heir, rej, conn, cst, holder, dead, busy,
-                   dirty, queue, others, freedSince, heldRoom>>
+                   dirty, queue, others, freedSince, heldRoom, aged>>
 
 \* HAND-ON of connection c from borrower b to the head waiter, marked when d.
 Hand(b, c, d) ==
@@ -286,14 +318,20 @@ Hand(b, c, d) ==
     /\ conn' = [conn EXCEPT ![b] = 0, ![Head(queue)] = c]
     /\ queue' = Tail(queue)
     /\ given' = [given EXCEPT ![Head(queue)] = "handed"]
-    /\ UNCHANGED <<cst, dead, freedSince>>
+    /\ UNCHANGED <<cst, dead, freedSince, aged>>
 
-\* GIVE-BACK of a clean connection c: to the head waiter, else idle.
+\* GIVE-BACK of a clean connection c: to the head waiter, else idle, given
+\* back now, once each aged idle connection is retired as DropAged retires
+\* it.
 GiveBack(b, c) ==
     /\ busy' = [busy EXCEPT ![c] = FALSE]
     /\ IF queue # <<>>
        THEN Hand(b, c, FALSE)
-       ELSE /\ cst' = [cst EXCEPT ![c] = "idle"]
+       ELSE /\ cst' = [x \in Conns |->
+                        IF x = c THEN "idle"
+                        ELSE IF cst[x] = "idle" /\ aged[x] THEN "closing"
+                        ELSE cst[x]]
+            /\ aged' = [x \in Conns |-> FALSE]
             /\ holder' = [holder EXCEPT ![c] = NoOne]
             /\ conn' = [conn EXCEPT ![b] = 0]
             /\ UNCHANGED <<dirty, dead, queue, given, freedSince>>
@@ -310,6 +348,7 @@ DropHeld(b, c) ==
     /\ queue' = VacateQueue
     /\ given' = VacateGiven
     /\ Freeing
+    /\ UNCHANGED aged
 
 \* The connection is half-closed, its session the server's until it ends,
 \* and closing, its drain task started.
@@ -318,7 +357,7 @@ Drop(b, c) ==
     /\ busy' = [busy EXCEPT ![c] = FALSE]
     /\ dirty' = [dirty EXCEPT ![c] = FALSE]
     /\ Shelve(b, c)
-    /\ UNCHANGED <<dead, queue, given, freedSince>>
+    /\ UNCHANGED <<dead, queue, given, freedSince, aged>>
 
 \* GIVE-DIRTY of connection c: to the head waiter marked, its busy left to
 \* the reset, which RETURNED alone reads; with nobody waiting it is dropped.
@@ -344,12 +383,12 @@ QuitQueue(b) ==
     /\ CASE given[b] = "nothing" ->
               /\ queue' = Without(b)
               /\ UNCHANGED <<given, conn, cst, holder, dead, busy, dirty,
-                              freedSince>>
+                              freedSince, aged>>
          [] given[b] = "vacated" ->
               /\ queue' = VacateQueue
               /\ given' = VacateGiven
               /\ UNCHANGED <<conn, cst, holder, dead, busy, dirty,
-                              freedSince>>
+                              freedSince, aged>>
          [] given[b] = "handed" -> Return(b, conn[b])
     /\ UNCHANGED <<heir, rej, others, heldRoom>>
 
@@ -365,7 +404,7 @@ ResetReady(b) ==
     /\ bst' = [bst EXCEPT ![b] = "holding"]
     /\ dirty' = [dirty EXCEPT ![conn[b]] = FALSE]
     /\ UNCHANGED <<given, heir, rej, halting, conn, cst, holder, dead, busy,
-                   queue, others, freedSince, heldRoom>>
+                   queue, others, freedSince, heldRoom, aged>>
 
 ResetFailed(b) ==
     /\ bst[b] = "resetting" /\ dirty[conn[b]]
@@ -388,7 +427,7 @@ SetUp(b) ==
     /\ bst[b] = "setting-up"
     /\ bst' = [bst EXCEPT ![b] = "holding"]
     /\ UNCHANGED <<given, heir, rej, halting, conn, cst, holder, dead, busy,
-                   dirty, queue, others, freedSince, heldRoom>>
+                   dirty, queue, others, freedSince, heldRoom, aged>>
 
 \* A halt or throw in the setup: BORROW-FINISH gives the connection back
 \* marked, as a dirty return, unless pg.f closed it.
@@ -405,13 +444,13 @@ Use(b) ==
     /\ bst[b] = "holding"
     /\ busy' = [busy EXCEPT ![conn[b]] = TRUE]
     /\ UNCHANGED <<bst, given, heir, rej, halting, conn, cst, holder, dead,
-                   dirty, queue, others, freedSince, heldRoom>>
+                   dirty, queue, others, freedSince, heldRoom, aged>>
 
 Cancel(b) ==
     /\ bst[b] = "holding" /\ busy[conn[b]]
     /\ busy' \in {busy, [busy EXCEPT ![conn[b]] = FALSE]}
     /\ UNCHANGED <<bst, given, heir, rej, halting, conn, cst, holder, dead,
-                   dirty, queue, others, freedSince, heldRoom>>
+                   dirty, queue, others, freedSince, heldRoom, aged>>
 
 \* RETURNED reads LIVE? and IDLE?; IDLE? need not find a dead connection,
 \* and LIVE? finds one only once pg.f has closed it.
@@ -441,7 +480,7 @@ ServerRestart ==
     /\ dead' = [c \in Conns |-> dead[c] \/ c \in Sessions]
     /\ others' = 0
     /\ UNCHANGED <<bst, given, heir, rej, halting, conn, cst, holder, busy,
-                   dirty, queue, freedSince, heldRoom>>
+                   dirty, queue, freedSince, heldRoom, aged>>
 
 \* The server reads the half-closed socket's end of file, or, in a
 \* statement, finds its client gone within client_connection_check_interval,
@@ -452,7 +491,7 @@ ServerEnds(c) ==
     /\ cst[c] = "closing" /\ ~dead[c]
     /\ dead' = [dead EXCEPT ![c] = TRUE]
     /\ UNCHANGED <<bst, given, heir, rej, halting, conn, cst, holder, busy,
-                   dirty, queue, others, freedSince, heldRoom>>
+                   dirty, queue, others, freedSince, heldRoom, aged>>
 
 \* The drain task reads end of file once the server has ended the session,
 \* closes the connection and lets its room go: the head waiter, if any,
@@ -465,19 +504,27 @@ DrainEnds(c) ==
     /\ given' = VacateGiven
     /\ Freeing
     /\ UNCHANGED <<bst, heir, rej, halting, conn, holder, busy, dirty,
-                   others, heldRoom>>
+                   others, heldRoom, aged>>
+
+\* Time passes the idle bound for an idle connection. Nothing runs on it: a
+\* borrow or a return retires the connection, or it stays idle.
+Ages(c) ==
+    /\ cst[c] = "idle" /\ ~aged[c]
+    /\ aged' = [aged EXCEPT ![c] = TRUE]
+    /\ UNCHANGED <<bst, given, heir, rej, halting, conn, cst, holder, dead,
+                   busy, dirty, queue, others, freedSince, heldRoom>>
 
 OthersTake ==
     /\ Used < Limit
     /\ others' = others + 1
     /\ UNCHANGED <<bst, given, heir, rej, halting, conn, cst, holder, dead,
-                   busy, dirty, queue, freedSince, heldRoom>>
+                   busy, dirty, queue, freedSince, heldRoom, aged>>
 
 OthersLeave ==
     /\ others > 0
     /\ others' = others - 1
     /\ UNCHANGED <<bst, given, heir, rej, halting, conn, cst, holder, dead,
-                   busy, dirty, queue, freedSince, heldRoom>>
+                   busy, dirty, queue, freedSince, heldRoom, aged>>
 
 Next ==
     \/ \E b \in Borrowers :
@@ -485,7 +532,7 @@ Next ==
           \/ SetUp(b) \/ SetupFailed(b)
           \/ Woken(b) \/ Halt(b) \/ Resetting(b) \/ HaltResetting(b)
           \/ Use(b) \/ Cancel(b) \/ Returning(b)
-    \/ \E c \in Conns : ServerEnds(c) \/ DrainEnds(c)
+    \/ \E c \in Conns : ServerEnds(c) \/ DrainEnds(c) \/ Ages(c)
     \/ ServerRestart \/ OthersTake \/ OthersLeave
 
 \* Fair returns, fair connect outcomes, a borrow's own steps run, the server
@@ -518,6 +565,7 @@ TypeOK ==
     /\ others \in 0..Limit
     /\ freedSince \in [Borrowers -> BOOLEAN]
     /\ heldRoom \in [Borrowers -> BOOLEAN]
+    /\ aged \in [Conns -> BOOLEAN]
 
 \* A lent connection has exactly one holder: a borrower setting it up,
 \* resetting or holding it, or a waiter a hand gave it to that has not yet
@@ -571,10 +619,12 @@ NoStrandedWaiter ==
 
 \* A holder's connection is reset; a marked one is lent, never idle, and a
 \* resetter's or a marked connection is never busy, so RETURNED reads the mark.
+\* An aged one is idle, never lent.
 HolderReset ==
     /\ \A b \in Borrowers : bst[b] = "holding" => ~dirty[conn[b]]
     /\ \A b \in Borrowers : bst[b] = "resetting" => ~busy[conn[b]]
     /\ \A c \in Conns : dirty[c] => cst[c] = "lent" /\ ~busy[c]
+    /\ \A c \in Conns : aged[c] => cst[c] = "idle"
 
 \* PgPool.cfg's state constraint: no other client takes the server's room,
 \* and the server ends only the sessions the pool dropped.
