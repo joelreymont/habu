@@ -4579,9 +4579,8 @@ HEAVY-SLICE-READ
    open close 6 al CHAIN-LEN  open close 7 al CHAIN-LEN
    open close 8 al CHAIN-LEN  EVEN-GROWTH ;
 
-\ Nests of xsd:integer and of SUBSTR from 1 of a text column, a FILTER's
-\ operand or a chain of BINDs, write each level's operand once: the
-\ statement grows linearly in the depth.
+\ Statements of nested xsd:integer, of SUBSTR from 1 and of built texts in
+\ IF, COALESCE and STR grow linearly in the depth.
 : TEST-NATIVE-NEST ( ^ARENA:arena -- ) {: arena:^ :}
    arena ARENA:ALLOCATOR {: al:^ :}
    s" <http://www.w3.org/2001/XMLSchema#integer>(" {: cast:str :}
@@ -4592,7 +4591,12 @@ HEAVY-SLICE-READ
    s" a FILTER of nested SUBSTR grows linearly" T-LABEL
    s" SUBSTR(" s" , 1)" s"  = 'a'" al FILTER-GROWTH
    s" a BIND chain of SUBSTR grows linearly" T-LABEL
-   s" SUBSTR(" s" , 1)" al CHAIN-GROWTH ;
+   s" SUBSTR(" s" , 1)" al CHAIN-GROWTH
+   s" nested CONCAT of IF grows linearly" T-LABEL
+   s" CONCAT(IF(?x != 'b', " s" , 'c'), 'd')" s"  = 'a'" al FILTER-GROWTH
+   s" nested LCASE of COALESCE of CONCAT of STR grows linearly" T-LABEL
+   s" LCASE(COALESCE(CONCAT(STR(" s" ), 'c'), 'd'))" s"  = 'a'"
+   al FILTER-GROWTH ;
 
 \ `REPLACE(x, 'a', 'bI') AS ?rI`, x ?o, or with chain ?r(I-1) after ?r1.
 : +REPLACE ( ^VEC:vector<u8> n bool -- ) {: q:^ i:n chain:bool :}

@@ -3685,7 +3685,8 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
 : TYPED-PAST ( str str str str -- ) [: TYPED-PAST-IN ;] ARENA:WITH ;
 
 \ Native CONCAT holds the byte limit as the generic call does: up to it
-\ answers, past it fails; LCASE and UCASE tested against a literal have none.
+\ answers, past it fails; LCASE and UCASE of a column tested against a
+\ literal have none.
 : TYPED-GROWTHS ( -- )
    s" ASK { t:1 t:86 ?x FILTER(CONTAINS(LCASE(?x), 'q')) }"
    CONTAINS-CALL CASED TYPED-KEEPS
@@ -3697,8 +3698,42 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    CONTAINS-CALL CASED s" {'head':{},'boolean':false}" TYPED-PAST
    s" ASK { t:2 t:86 ?x FILTER(STRSTARTS(CONCAT(?x, 'y', ?x), 'x')) }"
    STARTS-CALL JOINED TYPED-OVER
+   s" ASK { t:2 t:86 ?x FILTER(STRSTARTS(CONCAT(IF(?x != 'q', CONCAT(?x, ''), 'z'), ?x), 'x')) }"
+   STARTS-CALL JOINED TYPED-KEEPS
+   s" ASK { t:2 t:86 ?x FILTER(STRSTARTS(CONCAT(IF(?x != 'q', CONCAT(?x, 'y'), 'z'), ?x), 'x')) }"
+   STARTS-CALL JOINED TYPED-OVER
+   \ A choice past the limit fails beside an argument that is unbound.
+   s" ASK { t:2 t:86 ?x OPTIONAL { t:3 t:96 ?w } FILTER(STRSTARTS(CONCAT(COALESCE(CONCAT(?x, 'y', ?x), 'z'), ?w), 'x')) }"
+   STARTS-CALL JOINED TYPED-OVER
+   \ What a COALESCE joins before an unbound operand counts though it passes
+   \ the arm, and LIKE's LCASE of a choice keeps the choice's own bound.
+   s" ASK { t:2 t:86 ?x OPTIONAL { t:3 t:96 ?w } FILTER(STRSTARTS(CONCAT(COALESCE(CONCAT(?w, CONCAT(?x, 'y', ?x)), 'z'), 'q'), 'z')) }"
+   STARTS-CALL JOINED TYPED-OVER
+   \ An IF's branch counts its texts beside an unbound operand.
+   s" ASK { t:2 t:86 ?x OPTIONAL { t:3 t:96 ?w } FILTER(STRSTARTS(CONCAT(IF(?x != 'q', CONCAT(?w, CONCAT(?x, 'y', ?x)), 'z'), 'q'), 'z')) }"
+   STARTS-CALL JOINED TYPED-OVER
+   s" ASK { t:2 t:86 ?x FILTER(CONTAINS(LCASE(IF(?x != 'q', CONCAT(?x, 'y', ?x), 'z')), 'q')) }"
+   CONTAINS-CALL CASED TYPED-OVER
+   \ An arm never taken raises nothing: a SUBSTR of a text past the limit, a
+   \ BIND of a REGEX whose pattern is an error.
+   s" ASK { t:2 t:86 ?x FILTER(STRSTARTS(CONCAT(COALESCE(CONCAT('a', 'b'), CONCAT(SUBSTR(CONCAT(?x, 'y', ?x), 1, 3), 'z')), 'q'), 'a')) }"
+   STARTS-CALL JOINED TYPED-KEEPS
+   s" SELECT ?x WHERE { ?s t:96 ?x VALUES ?x2 { '*' '+' } BIND(IF(REGEX(?x, ?x2), ?x, 'c') AS ?r) FILTER(STRSTARTS(CONCAT(COALESCE(CONCAT(?x, 'b'), CONCAT(?r, 'd')), 'q'), 'b')) }"
+   STARTS-CALL JOINED TYPED-KEEPS
    s" ASK { t:4 t:86 ?x FILTER(CONTAINS(UCASE(?x), 'Q')) }"
    CONTAINS-CALL CASED s" {'head':{},'boolean':false}" TYPED-PAST ;
+
+\ Choices and STR of built texts inside a built text answer as the generic
+\ calls do: an erroring test, an unbound branch, a passed arm, a settled IF.
+: TYPED-HOLDERS ( -- )
+   s" SELECT ?s ?x ?w ?c WHERE { ?s t:97 ?x OPTIONAL { ?s t:96 ?w } BIND(CONCAT(IF(?w != 'b', CONCAT(?w, '1'), ?nope), '.') AS ?c) }"
+   true s" sparql.concat(" TYPED
+   s" SELECT ?s ?x ?w ?c WHERE { ?s t:97 ?x OPTIONAL { ?s t:96 ?w } BIND(CONCAT(COALESCE(CONCAT(?w, ':'), UCASE(LCASE(?w)), 'none'), STR(COALESCE(LCASE(CONCAT(?w, 'A')), 'u')), '.') AS ?c) }"
+   true s" sparql.concat( sparql.lcase(" TYPED
+   s" SELECT ?s ?x ?w ?c WHERE { ?s t:97 ?x OPTIONAL { ?s t:96 ?w } BIND(UCASE(IF(?x > 1, CONCAT(IF(?x > 2, CONCAT(?w, 'a'), 'b'), 'c'), IF(isIRI(?s), 'd', ?w))) AS ?c) }"
+   true s" sparql.concat( sparql.ucase(" TYPED
+   s" SELECT ?s ?x ?w ?c WHERE { ?s t:97 ?x OPTIONAL { ?s t:96 ?w } BIND(CONCAT(IF(isIRI(?s), CONCAT(?w, 'a'), 'b'), STR(COALESCE(CONCAT(?w, 'c'), ?x)), '.') AS ?c) }"
+   true s" sparql.concat(" TYPED ;
 
 \ A comparison of an instant column and instants compares natively,
 \ alike with the generic call.
@@ -5749,7 +5784,8 @@ TYPED-VARIABLE DRAWS PROP:config
    KEPT-CONSTANTS
    ONLY-COLUMNS NESTED-ONLY SPREAD-USES CARRIED CARRIED-CONSTANTS
    IRI-COMPARES
-   TYPED-FILTERS PROMOTED-FILTERS TYPED-STRINGS TYPED-GROWTHS TYPED-INSTANTS
+   TYPED-FILTERS PROMOTED-FILTERS TYPED-STRINGS TYPED-GROWTHS TYPED-HOLDERS
+   TYPED-INSTANTS
    TYPED-DATES TYPED-TIMES TYPED-BOOLEANS TYPED-SCALARS INTEGER-LEXICALS
    SELECTED-FORMS IRI-COLUMNS
    CHOICE-FORMS ROOTED-CHOICES

@@ -18,14 +18,30 @@
 \ for a non-ASCII cased letter, so any other REGEX is the generic call.
 \ LCASE and UCASE are lower and upper COLLATE "pg_unicode_fast", CONCAT `||`,
 \ each NULL where an argument is. An argument holding them is built so only
-\ where its bound (a column's or STR's bytes, a literal's, three times an
-\ LCASE's or UCASE's argument's, the sum of CONCAT's arguments') is within
-\ the share of the byte limit, so no value it builds passes it; else it is
-\ the generic call's, which fails with SQLSTATE 54000 where it does.
-\ LIKE's LCASE or UCASE of a column, STR or literal has no bound: it
-\ enters no answer, is at most three times its argument, and a per-row
-\ error would bar the index. Each part is written at most three times
-\ however deep the calls nest.
+\ where its size is within the share of the byte limit, so no text its build
+\ or its generic call makes passes it; else it is the generic call's, which
+\ fails with SQLSTATE 54000 where one does. The size is a column's or
+\ STR's bytes, a literal's, three times an LCASE's or UCASE's argument's,
+\ the sum of CONCAT's arguments'. A NULL text's is NULL, which takes the
+\ generic call, and 0 in an IF's, COALESCE's or STR's size, as is an
+\ operand's no solution binds: else an IF's size, 0 where its test is NULL,
+\ would drop a NULL branch's other texts, and a COALESCE that passes an
+\ arm would take the generic call. An IF,
+\ COALESCE or STR that holds such a text inside another is written in its
+\ size, its build and its generic call, so the outermost call's one size
+\ serves every text in it: an IF's is its branch's, 0 where its test is
+\ NULL, and a COALESCE's the sum of all its arms', since an arm it passes
+\ has joined every operand before its unbound one. That computes arms the
+\ COALESCE never takes, so one bounds each arm by its own where an arm's
+\ size calls REGEX, holds a text with a bound of its own, or reads a variable
+\ that is not one stored column, which may copy a REGEX or an EXISTS.
+\ LIKE's LCASE or UCASE of a column, STR, literal or choice has no bound of
+\ its own: it enters no answer, is at most three times its argument, and a
+\ per-row error would bar the index. Each part is written at most three times
+\ however deep the calls and such choices nest; a text in an IF's test, in
+\ SUBSTR, in STR of a choice of strings and other values, or in a COALESCE
+\ that bounds each arm has a bound of its own, so each level of a nest
+\ through those triples it.
 \ Native texts carry no language tag, so the two are compatible; a tagged
 \ argument stays generic.
 \
@@ -67,7 +83,8 @@
 \ root's column alone; a reader that makes one value of it, its term, STR,
 \ BOUND or ORDER BY key, reads the choices' values themselves: IF's one
 \ CASE of its test, written once; COALESCE's term their coalesce, its
-\ BOUND the OR of theirs, its STR and key one CASE testing each bound.
+\ BOUND the OR of theirs, its STR the coalesce of theirs where no shape
+\ holds a blank node, its key and any other STR one CASE testing each bound.
 \ A GENERIC choice, a spread with a term column, or a known term a root
 \ holds that is no constant kept as above makes it one generic CASE. An IF
 \ whose test the holds below settle where its variable is always bound is
@@ -105,6 +122,7 @@ require src/lib/sparql/emit-fold.f
 require src/lib/sparql/statement.f
 require src/lib/sparql/write.f
 require src/lib/sparql/syntax.f
+require src/lib/sparql/parse.f
 require src/lib/sparql/lex.f
 require src/lib/sparql/iri.f
 require src/lib/vector.f
@@ -148,13 +166,13 @@ defer +IS-BOUND ( ^plan ^binding -- )
    b NULL-PTR = if plan s" NULL::jsonb" SQL+ exit then
    plan plan PLAN-OUT @ b +TERM ;
 
-: IF+ ( ^plan n ^form -- )
-   {: plan call:n f:^ :} plan TREE {: state :}
+: IF-BY+ ( ^plan n ^form [ ^plan n ^form -- ] -- )
+   {: plan call:n f:^ q :} plan TREE {: state :}
    plan s" (CASE " SQL+ plan state call 0 ARGUMENT@ f 0 ARG-FORM TEST-OF+
    plan s"  WHEN true THEN " SQL+
-   plan state call 1 ARGUMENT@ f 1 ARG-FORM TERM-OF+
+   plan state call 1 ARGUMENT@ f 1 ARG-FORM q execute
    plan s"  WHEN false THEN " SQL+
-   plan state call 2 ARGUMENT@ f 2 ARG-FORM TERM-OF+
+   plan state call 2 ARGUMENT@ f 2 ARG-FORM q execute
    plan s"  END)" SQL+ ;
 
 \ SPARQL's COALESCE skips an argument that errors, and a COALESCE errors
@@ -180,26 +198,38 @@ defer +IS-BOUND ( ^plan ^binding -- )
    plan TREE e OP-IF OP? if 3 1 exit then
    plan TREE e SPLICED-COUNT 0 ;
 
-\ The COALESCE call's argument terms from index at, each SPLICED? one's
-\ in its place; the index after them.
-: +SPLICED-TERMS ( ^plan n ^form n -- n )
-   {: plan call:n f:^ at:n :} plan TREE {: state :}
+\ The COALESCE call's arguments from index at, each written by q, sep
+\ between two, each SPLICED? one's in its place; the index after them.
+: +SPLICED-BY ( ^plan n ^form n str [ ^plan n ^form -- ] -- n )
+   {: plan call:n f:^ at:n sep:str q :} plan TREE {: state :}
    at state call NODE-A@ begin dup 0<> while
       {: i:n list:n :} state list NODE-A@ {: arg:n :}
-      state arg SPLICED? if plan arg f i RECURSE
+      state arg SPLICED? if plan arg f i sep q RECURSE
       else
-         i 0<> if plan s" ," SQL+ then
-         plan arg f i ARG-FORM TERM-OF+ i 1+
+         i 0<> if plan sep SQL+ then
+         plan arg f i ARG-FORM q execute i 1+
       then state list NODE-B@
    repeat drop ;
+
+: COALESCE-BY+ ( ^plan n ^form [ ^plan n ^form -- ] -- )
+   {: plan call:n f:^ q :}
+   plan s" coalesce(" SQL+
+   plan call f 0 s" ," q +SPLICED-BY drop plan s" )" SQL+ ;
 
 : COALESCE+ ( ^plan n ^form -- )
    {: plan call:n f:^ :}
    plan TREE call SPLICED-COUNT 0= if
       plan s" NULL::jsonb" SQL+ exit
+   then plan call f [: TERM-OF+ ;] COALESCE-BY+ ;
+
+\ Native text e that is HOLDS-BUILT?, q writing each operand it may take.
+: HOLDER-BY+ ( ^plan n ^form [ ^plan n ^form -- ] -- )
+   {: plan e:n f:^ q :} plan TREE {: state :}
+   f FORM-CHOSEN @ {: k:n :}
+   state e OP-STR OP? k 0<> or if
+      plan state e k ARGUMENT@ f k ARG-FORM q execute exit
    then
-   plan s" coalesce(" SQL+
-   plan call f 0 +SPLICED-TERMS drop plan s" )" SQL+ ;
+   state e OP-IF OP? if plan e f q IF-BY+ else plan e f q COALESCE-BY+ then ;
 
 : SHARE+ ( ^plan n -- )
    {: plan d:n :} plan PLAN-OUT @ plan PLAN-SHARE @ d + +INT ;
@@ -302,7 +332,8 @@ defer +IS-BOUND ( ^plan ^binding -- )
 \ Native text e's term by the generic calls of its LCASE, UCASE and CONCAT.
 : GENERIC-TEXT+ ( ^plan n ^form -- )
    {: plan e:n f:^ :} plan TREE {: state :}
-   f FORM-TEXT @ 2 <> if plan e f TERM-OF+ exit then
+   f HOLDS-BUILT? if plan e f [: RECURSE ;] HOLDER-BY+ exit then
+   f LEAF? if plan e f TERM-OF+ exit then
    state e OP-CONCAT OP? if
       plan e f [: RECURSE ;] CONCAT-BY+ exit
    then plan e f [: RECURSE ;] NAMED-BY+ ;
@@ -466,7 +497,7 @@ defer +IS-BOUND ( ^plan ^binding -- )
    plan call f +CHOSEN if exit then
    state call NODE-OP@ {: op:n :}
    op BUILTIN-OP? 0= if plan call f CONSTRUCTOR+ exit then
-   op OP-IF = if plan call f IF+ exit then
+   op OP-IF = if plan call f [: TERM-OF+ ;] IF-BY+ exit then
    op OP-COALESCE = if plan call f COALESCE+ exit then
    op OP-IRI OP-URI BETWEEN? if
       plan call f IRI-FUNCTION+ exit
@@ -572,16 +603,28 @@ defer +IS-BOUND ( ^plan ^binding -- )
       plan s"  IS NOT NULL THEN " SQL+ plan b STR-LEAF+
    loop plan s"  END)" SQL+ ;
 
-\ STR of b's value; a choice's is the STR of the arm it takes.
+\ STR of b's value; a choice's is the STR of the arm it takes, a
+\ COALESCE's the first of its arms' where no STR of a value is NULL.
 : STR-VALUE+ ( ^plan ^binding -- )
    {: plan b:^ :} b BINDING-SPREAD @ {: sp:^ :}
    sp NULL-PTR = if plan b STR-LEAF+ exit then
    sp SPREAD-CHOSEN @ {: c:^ :}
    c NULL-PTR = if plan sp STR-SPREAD+ exit then
-   plan c [: c CHOSEN-ARMS @ swap VEC:AT RECURSE ;] s" " +CHOOSE ;
+   c CHOSEN-ARMS @ {: bs:^ :}
+   c CHOSEN-TEST @ NULL-PTR <> plan BLANKLESS? 0= or if
+      plan c [: bs swap VEC:AT RECURSE ;] s" " +CHOOSE exit
+   then
+   plan s" coalesce(" SQL+
+   bs VEC:COUNT 0 ?do
+      i 0<> if plan s" ," SQL+ then plan bs i VEC:AT RECURSE
+   loop plan s" )" SQL+ ;
 
+\ LEAF? text e, each text it builds with a bound of its own, or a choice's
+\ operand, which may be unbound or a literal a settled IF selects.
 : LEAF+ ( ^plan n ^form -- )
-   {: plan e:n f:^ :} plan TREE {: state :}
+   {: plan e0:n f0:^ :} plan TREE {: state :}
+   f0 FORM-UNBOUND @ if plan s" NULL::text" SQL+ exit then
+   plan e0 f0 RESOLVED drop {: e:n f:^ :}
    state e NODE-K {: k:n :}
    k N-LITERAL = if plan state e TEXT$ STRING+ exit then
    k N-CALL = if
@@ -598,26 +641,53 @@ defer +IS-BOUND ( ^plan ^binding -- )
    then
    plan s" octet_length(" SQL+ plan e f LEAF+ plan s" )" SQL+ ;
 
-\ An upper bound of native text e's bytes, an LCASE's or UCASE's cut to
-\ one past the share so no depth overflows a bigint.
-: MAX-BYTES+ ( ^plan n ^form -- )
-   {: plan e:n f:^ :} plan TREE {: state :}
-   f LEAF? if plan e f LEAF-BYTES+ exit then
+\ LEAF-BYTES+, 0 where e is NULL.
+: HELD-BYTES+ ( ^plan n ^form -- )
+   {: plan e:n f:^ :}
+   f FORM-UNBOUND @ if plan s" 0" SQL+ exit then
+   plan TREE e NODE-K N-LITERAL = if plan e f LEAF-BYTES+ exit then
+   plan s" coalesce(" SQL+ plan e f LEAF-BYTES+ plan s" ,0)" SQL+ ;
+
+\ The size of native text e, at least the bytes of every text its build
+\ makes; LCASE's and UCASE's is cut so no depth overflows a bigint.
+: MAX-BYTES+ ( ^plan n ^form [ ^plan n ^form -- ] -- )
+   {: plan e:n f:^ q :} plan TREE {: state :}
+   f HOLDS-BUILT? if
+      state e OP-COALESCE OP? if
+         plan s" (0::bigint+" SQL+
+         plan e f 0 s" +" [: [: HELD-BYTES+ ;] RECURSE ;] +SPLICED-BY drop
+         plan s" )" SQL+ exit
+      then
+      state e OP-IF OP? f FORM-CHOSEN @ 0= and {: tested:bool :}
+      tested if plan s" coalesce(" SQL+ then
+      plan e f [: [: HELD-BYTES+ ;] RECURSE ;] HOLDER-BY+
+      tested if plan s" ,0)" SQL+ then exit
+   then
+   f LEAF? if plan e f q execute exit then
    state e OP-CONCAT OP? if
       plan s" (0::bigint" SQL+
       0 state e NODE-A@ begin dup 0<> while
          {: i:n list:n :} plan s" +" SQL+
-         plan state list NODE-A@ f i ARG-FORM recurse
+         plan state list NODE-A@ f i ARG-FORM q recurse
          i 1+ state list NODE-B@
       repeat 2drop plan s" )" SQL+ exit
    then
    plan s" least(3::bigint*" SQL+
-   plan state e 0 ARGUMENT@ f 0 ARG-FORM recurse
+   plan state e 0 ARGUMENT@ f 0 ARG-FORM q recurse
    plan s" ," SQL+ plan 1 SHARE+ plan s" )" SQL+ ;
+
+\ LCASE or UCASE call e, its argument written by q.
+: CASED-BY+ ( ^plan n ^form [ ^plan n ^form -- ] -- )
+   {: plan e:n f:^ q :} plan TREE {: state :}
+   state e OP-LCASE OP?
+   if plan s" lower(" SQL+ else plan s" upper(" SQL+ then
+   plan state e 0 ARGUMENT@ f 0 ARG-FORM q execute
+   plan s\"  COLLATE \"pg_unicode_fast\")" SQL+ ;
 
 \ Native text e built with no bound.
 : PLAIN+ ( ^plan n ^form -- )
    {: plan e:n f:^ :} plan TREE {: state :}
+   f HOLDS-BUILT? if plan e f [: RECURSE ;] HOLDER-BY+ exit then
    f LEAF? if plan e f LEAF+ exit then
    state e OP-CONCAT OP? if
       plan s" (''" SQL+
@@ -626,17 +696,13 @@ defer +IS-BOUND ( ^plan ^binding -- )
          plan state list NODE-A@ f i ARG-FORM recurse
          i 1+ state list NODE-B@
       repeat 2drop plan s" )" SQL+ exit
-   then
-   state e OP-LCASE OP?
-   if plan s" lower(" SQL+ else plan s" upper(" SQL+ then
-   plan state e 0 ARGUMENT@ f 0 ARG-FORM recurse
-   plan s\"  COLLATE \"pg_unicode_fast\")" SQL+ ;
+   then plan e f [: RECURSE ;] CASED-BY+ ;
 
 \ Native text e as SQL text.
 : TEXT+ ( ^plan n ^form -- )
    {: plan e:n f:^ :}
    f LEAF? if plan e f LEAF+ exit then
-   plan s" (CASE WHEN " SQL+ plan e f MAX-BYTES+
+   plan s" (CASE WHEN " SQL+ plan e f [: LEAF-BYTES+ ;] MAX-BYTES+
    plan s" <=" SQL+ plan 0 SHARE+ plan s"  THEN " SQL+ plan e f PLAIN+
    plan s"  ELSE (" SQL+ plan e f GENERIC-TEXT+
    plan s" )->>'value' END)" SQL+ ;
@@ -671,7 +737,7 @@ defer +IS-BOUND ( ^plan ^binding -- )
    then
    state e NODE-OP@ {: op:n :}
    op OP-UCASE OP-LCASE BETWEEN? if
-      f 0 ARG-FORM LEAF? if plan e f PLAIN+ exit then
+      f 0 ARG-FORM LEAF? if plan e f [: LEAF+ ;] CASED-BY+ exit then
    then
    plan e f TEXT+ ;
 
@@ -1483,6 +1549,56 @@ defer +IS-BOUND ( ^plan ^binding -- )
    term if GENERIC rs VEC:PUSH ! then
    rs f FORM-ROOTS ! ;
 
+\ Whether e, which holds no EXISTS, can raise nothing and runs no
+\ subquery: every error but a built text's and a REGEX's is NULL.
+: QUIET? ( ^plan n -- bool )
+   {: plan top:n :} plan TREE {: state :}
+   top begin dup 0<> while
+      {: e:n :}
+      \ A column PostgreSQL reads without computing an expression: no copied
+      \ BIND and no column of a subquery it may pull up.
+      state e VARIABLE? if
+         plan plan PLAN-SCOPE @ plan e VAR LOOKUP {: b:^ :}
+         b NULL-PTR = if true exit then b BINDING-SQL @ {: x:^ :}
+         x REL-FIRST@ NULL-PTR = x REL-COPIES@ 0= and
+         x OPEN$ s" (" STR:CONTAINS? 0= and exit
+      then
+      state e CONSTANT? if true exit then
+      state e BUILT? state e OP-REGEX OP? or if false exit then
+      state e NODE-PARTS {: one:n two:n three:n next:n :}
+      plan one RECURSE 0= if false exit then
+      plan two RECURSE 0= if false exit then
+      plan three RECURSE 0= if false exit then
+      next
+   repeat drop true ;
+
+\ Whether the sizes of text call e's arguments, forms from index at, and
+\ an IF's test are QUIET?; the index after them.
+: SIZES-QUIET? ( ^plan n ^form n -- n bool )
+   {: plan e:n f:^ at:n :} plan TREE {: state :}
+   at state e NODE-A@ begin dup 0<> while
+      {: i:n list:n :} state list NODE-A@ {: arg:n :}
+      state e OP-COALESCE OP? state arg SPLICED? and if plan arg f i RECURSE
+      else
+         f i ARG-FORM {: c:^ :} i 1+
+         c FORM-TEXT @ 2 < state e OP-IF OP? i 0= and or if plan arg QUIET?
+         else state arg OP-COALESCE OP? if true
+         else plan arg c 0 RECURSE nip then then
+      then 0= if false exit then
+      state list NODE-B@
+   repeat drop true ;
+
+: +HELD-TEXT ( ^plan n ^form -- )
+   {: plan e:n f:^ :}
+   f FORM-SHAPE @ {: x:n :}
+   x 0< if exit then
+   plan x STRINGS? 0= if exit then
+   false plan e CHOICES ?do f i ARG-FORM FORM-TEXT @ 1 > or loop
+   0= if exit then
+   plan TREE e OP-COALESCE OP? if
+      plan e f 0 SIZES-QUIET? nip 0= if exit then
+   then 3 f FORM-TEXT ! ;
+
 \ An IF whose settled test chooses branch k has its value.
 : CHOSEN-FORM ( ^form n -- )
    {: f:^ k:n :} f k ARG-FORM {: c:^ :}
@@ -1520,12 +1636,14 @@ defer +IS-BOUND ( ^plan ^binding -- )
    state e NODE-OP@ {: op:n :}
    op OP-COALESCE OP-IF BETWEEN? if
       plan e f STATIC-CHOICE {: k:n :}
-      k 0<> if f k CHOSEN-FORM else plan e f CHOICE-FORM then exit
+      k 0<> if f k CHOSEN-FORM else plan e f CHOICE-FORM then
+      plan e f +HELD-TEXT exit
    then
    op OP-STR = if
       f 0 ARG-FORM {: a:^ :}
       a FORM-ROOTS @ NULL-PTR <> plan a FORM-SHAPE @ NO-BLANKS? or if
-         1 f FORM-TEXT ! plan STRING-ROOT f FORM-SHAPE !
+         a FORM-TEXT @ 1 > if 3 else 1 then f FORM-TEXT !
+         plan STRING-ROOT f FORM-SHAPE !
       then exit
    then
    op OP-UCASE OP-LCASE BETWEEN? op OP-CONCAT = or if

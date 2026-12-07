@@ -409,7 +409,8 @@ STRUCTURE form DERIVE addr
    FIELD held n
    FIELD unbound bool  \ no solution binds it
    FIELD chosen n  \ the argument an IF's settled test selects, else 0
-   \ 0, or as native text 1, else 2 for LCASE, UCASE or CONCAT of them.
+   \ 0, or native text: 2 LCASE, UCASE or CONCAT of such, 3 a choice or STR
+   \ holding a 2 or 3 that one size may bound with it, else 1.
    FIELD text n
    FIELD test bool  \ its value is an SQL boolean's
    \ The variable with a spread it reads, -1 for none, -2 for several or
@@ -444,6 +445,8 @@ STRUCTURE form DERIVE addr
    f FORM-SECOND @ NULL-PTR = if 1 else 2 then ;
 
 : LEAF? ( ^form -- bool ) FORM-TEXT @ 2 <> ;
+
+: HOLDS-BUILT? ( ^form -- bool ) FORM-TEXT @ 3 = ;
 
 \ Whether a constant is an IRI and, if not, its datatype IRI; its text is
 \ node's, or for node -1 the value of its Results JSON text json.
