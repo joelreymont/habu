@@ -2178,6 +2178,62 @@ HEAVY-SLICE-READ
    T$=
    b s" {1,2,3}" STR:COUNT-SUB 0 T= ;
 
+\ An OPTIONAL union's kept branches, made in the region of the OPTIONAL
+\ around it, under an EXISTS's, are written while that region is open.
+: TEST-OPTIONAL-FRAME ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   al 0 [type] u8 VEC:NEW {: q:^ :}
+   al 0 [type] u8 VEC:NEW {: e:^ :}
+   s" an OPTIONAL union in an OPTIONAL under EXISTS" T-LABEL
+   s" SELECT * WHERE { ?s <urn:anchor> ?o FILTER EXISTS { ?o " q VEC:APPEND
+   s" <urn:maybe> ?w OPTIONAL { ?w <urn:maybe> ?v OPTIONAL { { " q VEC:APPEND
+   s" ?v <urn:a> ?x } UNION { ?v <urn:b> ?x } } } } }" q VEC:APPEND
+   s" SELECT $1||coalesce(string_agg(r.b,',' ORDER BY " e VEC:APPEND
+   s" r.n),'')||']}}' FROM (SELECT q.b,sparql.within(52+sum(" e VEC:APPEND
+   s" octet_length(q.b)+1) OVER (ROWS UNBOUNDED " e VEC:APPEND
+   s" PRECEDING),1000000) AS n FROM (SELECT " e VEC:APPEND
+   s" (jsonb_build_object($2,k.id_term(t15.v0),$3,k.id_term(" e VEC:APPEND
+   s" t15.v1)))::text AS b FROM (SELECT t1.v0 AS v0, t1.v1 AS v1 " e VEC:APPEND
+   s" FROM (SELECT u.s AS v0, u.o AS v1 FROM (SELECT * FROM " e VEC:APPEND
+   s" k.d1_rows AS u WHERE u.ok) AS u WHERE u.p = " e VEC:APPEND
+   s" (E'{4}'::bigint[])[1] AND u.s IS NOT NULL AND u.o IS NOT " e VEC:APPEND
+   s" NULL UNION ALL SELECT u.s AS v0, u.o AS v1 FROM k.d2 AS u " e VEC:APPEND
+   s" WHERE u.p = (E'{4}'::bigint[])[1] AND u.s IS NOT NULL AND " e VEC:APPEND
+   s" u.o IS NOT NULL) AS t1 WHERE EXISTS (SELECT 1 FROM (SELECT " e VEC:APPEND
+   s" u.s AS v1, u.o AS v2 FROM (SELECT * FROM k.d1_rows AS u " e VEC:APPEND
+   s" WHERE u.ok) AS u WHERE u.s = t1.v1 AND u.p = " e VEC:APPEND
+   s" (E'{5}'::bigint[])[1] AND u.o IS NOT NULL UNION ALL SELECT " e VEC:APPEND
+   s" u.s AS v1, u.o AS v2 FROM k.d2 AS u WHERE u.s = t1.v1 AND " e VEC:APPEND
+   s" u.p = (E'{5}'::bigint[])[1] AND u.o IS NOT NULL) AS t14 " e VEC:APPEND
+   s" LEFT JOIN (WITH t3 AS MATERIALIZED (SELECT t2.v2 AS v2, " e VEC:APPEND
+   s" t2.v3 AS v3, row_number() OVER () AS rn FROM (SELECT u.s " e VEC:APPEND
+   s" AS v2, u.o AS v3 FROM (SELECT * FROM k.d1_rows AS u WHERE " e VEC:APPEND
+   s" u.ok) AS u WHERE u.p = (E'{5}'::bigint[])[1] AND u.s IS " e VEC:APPEND
+   s" NOT NULL AND u.o IS NOT NULL UNION ALL SELECT u.s AS v2, " e VEC:APPEND
+   s" u.o AS v3 FROM k.d2 AS u WHERE u.p = (E'{5}'::bigint[])[1] " e VEC:APPEND
+   s" AND u.s IS NOT NULL AND u.o IS NOT NULL) AS t2),t4 AS " e VEC:APPEND
+   s" MATERIALIZED (SELECT t9.v2 AS v2, t9.rn AS rn FROM (SELECT " e VEC:APPEND
+   s" t7.* FROM t3 AS t7 CROSS JOIN (SELECT u.s AS v3, u.o AS v4 " e VEC:APPEND
+   s" FROM (SELECT * FROM k.d1_rows AS u WHERE u.ok) AS u WHERE " e VEC:APPEND
+   s" u.p = (E'{1}'::bigint[])[1] AND u.s IS NOT NULL AND u.o IS " e VEC:APPEND
+   s" NOT NULL UNION ALL SELECT u.s AS v3, u.o AS v4 FROM k.d2 " e VEC:APPEND
+   s" AS u WHERE u.p = (E'{1}'::bigint[])[1] AND u.s IS NOT NULL " e VEC:APPEND
+   s" AND u.o IS NOT NULL) AS t5 WHERE t7.v3 = t5.v3 UNION ALL " e VEC:APPEND
+   s" SELECT t8.* FROM t3 AS t8 CROSS JOIN (SELECT u.s AS v3, " e VEC:APPEND
+   s" u.o AS v4 FROM (SELECT * FROM k.d1_rows AS u WHERE u.ok) " e VEC:APPEND
+   s" AS u WHERE u.p = ANY(E'{2,3}'::bigint[]) AND u.s IS NOT " e VEC:APPEND
+   s" NULL AND u.o IS NOT NULL UNION ALL SELECT u.s AS v3, u.o " e VEC:APPEND
+   s" AS v4 FROM k.d2 AS u WHERE u.p = ANY(E'{2,3}'::bigint[]) " e VEC:APPEND
+   s" AND u.s IS NOT NULL AND u.o IS NOT NULL) AS t6 WHERE t8.v3 " e VEC:APPEND
+   s" = t6.v3) AS t9) SELECT t12.v2 AS v2 FROM t4 AS t12 UNION " e VEC:APPEND
+   s" ALL SELECT t10.v2 AS v2 FROM (SELECT (w.r).* FROM (SELECT " e VEC:APPEND
+   s" u.r, count(*) OVER (PARTITION BY u.rn) AS k FROM (SELECT " e VEC:APPEND
+   s" n.*::record AS r, n.rn FROM t3 AS n UNION ALL SELECT NULL, " e VEC:APPEND
+   s" t11.rn FROM t4 AS t11) AS u) AS w WHERE w.k = 1) AS t10) " e VEC:APPEND
+   s" AS t13 ON t14.v2 = t13.v2)) AS t15 OFFSET 0) AS q) AS r" e VEC:APPEND
+   q VEC:BYTES IN-BRANCH-STORE IN-BRANCH-KEYS al PAIR-KEYED-SQL
+   e VEC:BYTES T$= ;
+
 \ A walk joined to a union of two sources links the union by its ends.
 : TEST-UNION-WALK ( ^ARENA:arena -- ) {: arena:^ :}
    arena ARENA:ALLOCATOR {: al:^ :}
@@ -5336,6 +5392,7 @@ HEAVY-SLICE-READ
    [: TEST-PAIR ;] ARENA:WITH
    [: TEST-READ-ONCE ;] ARENA:WITH [: TEST-ONE-GRAPH ;] ARENA:WITH
    [: TEST-IN-SCOPE ;] ARENA:WITH [: TEST-IN-REBUILD ;] ARENA:WITH
+   [: TEST-OPTIONAL-FRAME ;] ARENA:WITH
    [: TEST-IN-SETTLED ;] ARENA:WITH [: TEST-SETTLED-NEST ;] ARENA:WITH
    [: TEST-IN-ONCE ;] ARENA:WITH [: TEST-VALUES-KEYS ;] ARENA:WITH
    [: TEST-UNION-WALK ;] ARENA:WITH [: TEST-IN-ROW ;] ARENA:WITH

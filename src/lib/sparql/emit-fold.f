@@ -1229,15 +1229,14 @@ STRUCTURE unshared DERIVE addr FIELD var n FIELD terms ^n ;STRUCTURE
    items LAST-FIRST ;
 
 \ The OPTIONAL's group's one triple where ROW-OPTIONAL may read it from
-\ the enclosing row: no FILTER, one triple of one description source, its
-\ subject a variable at a unique slot and its object OBJECT-COLUMN?; else
-\ NULL-PTR.
-: ROW-TRIPLE ( ^plan n ^VEC:vector<item> ^VEC:vector<n> -- ^item )
-   {: plan group:n items:^ filters:^ :}
+\ the enclosing row: the group SOLE-TRIPLE?, its triple of one description
+\ source, its subject a variable at a unique slot and its object
+\ OBJECT-COLUMN?; else NULL-PTR.
+: ROW-TRIPLE ( ^plan n ^VEC:vector<item> -- ^item )
+   {: plan group:n items:^ :}
    plan TREE {: state :}
-   plan PLAN-OPTIONAL @ group <> filters VEC:COUNT 0<> or
+   plan PLAN-OPTIONAL @ group <> state group SOLE-TRIPLE? 0= or
    if NULL-PTR exit then
-   state group ONE-TRIPLE? 0= if NULL-PTR exit then
    items LONE-TRIPLE {: x:^ :}
    x NULL-PTR = if NULL-PTR exit then
    plan x ORIGIN-COUNT 1 <> if NULL-PTR exit then
@@ -1267,7 +1266,7 @@ STRUCTURE unshared DERIVE addr FIELD var n FIELD terms ^n ;STRUCTURE
    plan NEW-RELATION {: r:^ :}
    items DEAD? r RELATION-EMPTY!
    r RELATION-EMPTY? 0= if
-      plan group items filters ROW-TRIPLE {: x:^ :}
+      plan group items ROW-TRIPLE {: x:^ :}
       x NULL-PTR <> if
          x r RELATION-TRIPLE ! true r RELATION-UNFOLDED!
       else

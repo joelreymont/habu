@@ -169,12 +169,12 @@ STRUCTURE leaf DERIVE addr
       sp NULL-PTR <> if al sp COPY-SPREAD b BINDING-SPREAD ! then
    loop copy ;
 
-\ A copy of the bindings in the allocator, each spread and VALUES column's
-\ keys copied, the rels and the slots' keys as they are.
-: COPY-BINDINGS ( ^VEC:vector<binding> ^ALLOC:allocator
+\ A copy of bs in the allocator with room for n bindings; spreads and
+\ VALUES keys copied, rels and slot keys shared.
+: COPY-BINDINGS ( ^VEC:vector<binding> ^ALLOC:allocator n
       -- ^VEC:vector<binding> )
-   {: bs:^ al:^ :}
-   al bs VEC:COUNT BINDINGS-IN {: copy:^ :}
+   {: bs:^ al:^ n:n :}
+   al n BINDINGS-IN {: copy:^ :}
    bs VEC:COUNT 0 ?do
       bs i VEC:AT copy COPY-BINDING copy LAST {: b:^ :}
       b BINDING-SPREAD @ {: sp:^ :}
@@ -188,9 +188,23 @@ STRUCTURE leaf DERIVE addr
 : COPY-FILTERED ( ^ALLOC:allocator ^relation -- ^relation )
    {: al:^ r:^ :}
    al r RELATION-WHERE @ COPY-CLAUSE {: where:^ :}
-   r RELATION-BINDINGS @ al COPY-BINDINGS {: bs:^ :}
+   r RELATION-BINDINGS @ {: rb:^ :}
+   rb al rb VEC:COUNT COPY-BINDINGS {: bs:^ :}
    al r RELATION-FROM @ where bs RELATION-IN {: c:^ :}
    r RELATION-FLAGS @ c RELATION-FLAGS ! c ;
+
+\ to gets from's table and subject, and copies in the allocator of its
+\ WHERE, columns and FILTERs; from may be to. The columns keep their room,
+\ so a scope that adopts them grows in place.
+: COPY-OPTIONAL ( ^ALLOC:allocator ^item ^item -- )
+   {: al:^ from:^ to:^ :}
+   from ITEM-WHERE @ {: where:^ :}
+   where NULL-PTR = if NULL-PTR else al where COPY-CLAUSE then
+   to ITEM-WHERE !
+   from ITEM-COLUMNS @ {: cols:^ :}
+   cols al cols VEC:CAP COPY-BINDINGS to ITEM-COLUMNS !
+   al from ITEM-FILTERS @ [type] n COPY-VEC to ITEM-FILTERS !
+   from ITEM-TABLE @ to ITEM-TABLE ! from ITEM-SUBJECT @ to ITEM-SUBJECT ! ;
 
 \ A nested group as a derived table, its columns and whether it is empty,
 \ in a frame ended once the columns are copied out via the work arena.
@@ -637,12 +651,6 @@ STRUCTURE leaf DERIVE addr
       plan g picks k READS? if plan branches node k items +GRAPH then
    loop plan items node branches exact UNION-CHILD ;
 
-\ An OPTIONAL's group of no union's branches as a derived table.
-: SIDE-ITEM ( ^plan ^VEC:vector<item> n ^relation -- ^item )
-   {: plan items:^ node:n r:^ :}
-   plan items node KIND-OPTIONAL NEW-ITEM {: it:^ :}
-   plan r SUBSELECT it ITEM-COLUMNS ! it ITEM-TABLE ! it ;
-
 \ Whether an OPTIONAL of the items binds b's variable, which b reads
 \ through several columns: each later meeting repeats b's COALESCE.
 : MET-SPREAD? ( ^VEC:vector<item> ^binding -- bool )
@@ -742,7 +750,7 @@ STRUCTURE leaf DERIVE addr
    r RELATION-FROM @ it ITEM-TABLE ! r RELATION-WHERE @ it ITEM-WHERE !
    r RELATION-BINDINGS @ it ITEM-COLUMNS ! ;
 
-\ The OPTIONAL's or MINUS's group as it is.
+\ The MINUS's group as it is.
 : AS-IS-ITEM ( ^plan ^VEC:vector<item> n ^relation kind -- ^item )
    {: plan items:^ node:n r:^ k:kind :}
    plan items node k NEW-ITEM {: it:^ :} r it AS-IS! it ;
@@ -779,6 +787,27 @@ STRUCTURE leaf DERIVE addr
       then state list NODE-B@
    repeat drop 1 = ;
 
+\ Whether the group's only part is a triple whose verb is no path.
+: SOLE-TRIPLE? ( ^syntax n -- bool )
+   {: state group:n :}
+   state group NODE-A@ {: list:n :}
+   list 0= if false exit then
+   state list NODE-B@ 0<> if false exit then
+   state list NODE-A@ {: part:n :}
+   state part NODE-K N-TRIPLE <> if false exit then
+   state state part NODE-B@ NODE-K N-PATH <> ;
+
+\ Whether the group's only part is a UNION, whose relation keeps the
+\ branches a region of its own would hold, or a triple whose verb is no
+\ path, which may stay unfolded and be read after its item is made.
+: UNFRAMED? ( ^syntax n -- bool )
+   {: state group:n :}
+   state group SOLE-TRIPLE? if true exit then
+   state group NODE-A@ {: list:n :}
+   list 0= if false exit then
+   state list NODE-B@ 0<> if false exit then
+   state state list NODE-A@ NODE-K N-UNION = ;
+
 \ The subject of the OPTIONAL's group r when the group is ONE-TRIPLE? and
 \ r keeps one row, read by a unique subject slot, of a variable; else 0.
 : ROW-SUBJECT ( ^plan n ^relation -- n )
@@ -789,30 +818,67 @@ STRUCTURE leaf DERIVE addr
    r RELATION-ROWS @ 0 VEC:AT SUBJECT-ROW-NODE @ {: s:n :}
    state s NODE-K N-VAR = if s else 0 then ;
 
+\ The OPTIONAL's item fields of its group r and the FILTERs r has not
+\ applied: r as it is where r keeps a union's branches or joins AS-IS?,
+\ else a derived table.
+: OPTIONAL-FIELDS ( ^plan n ^relation ^VEC:vector<n> bool ^item -- )
+   {: plan group:n r:^ filters:^ as-is:bool it:^ :}
+   r RELATION-BRANCHES @ NULL-PTR <> if r it AS-IS!
+   else as-is if
+      plan group r LATERAL-BINDS r it AS-IS!
+      r RELATION-JOINED? if plan r JOINED-TABLE it ITEM-TABLE ! then
+   else plan r SUBSELECT it ITEM-COLUMNS ! it ITEM-TABLE ! then then
+   filters it ITEM-FILTERS !
+   r RELATION-BRANCHES @ it ITEM-BRANCHES !
+   plan group r ROW-SUBJECT it ITEM-SUBJECT ! ;
+
 \ OPTIONAL { P }: P before the FILTERs it has not applied, which the
 \ LeftJoin holds, and the branches of P's solutions when they are a union's.
-\ P compiles in the enclosing allocator: its item's columns hold every
-\ nested OPTIONAL's, so copying them out of a region of P's own at each
-\ level costs the square of the depth (opt-nested's peak tripled).
+\ P but an UNFRAMED? group compiles in its own region, kept by the enclosing
+\ one if r keeps a union's branches, else ended once the fields go out through
+\ the work arena or, outside any region, straight to the enclosing allocator.
 : OPTIONAL-ITEM ( ^plan ^VEC:vector<item> n -- )
    {: plan items:^ node:n :}
    plan PLAN-OPTIONAL @ {: outer:n :}
    plan TREE node NODE-A@ {: group:n :}
+   plan TREE group UNFRAMED? 0= {: framed:bool :}
+   plan AL {: al:^ :} plan PLAN-REGION @ {: enclosing:^ :}
+   framed if plan NESTED-REGION else NULL-PTR then {: rg:^ :}
+   framed if rg REGION-ALLOCATOR plan PLAN-AL ! rg plan PLAN-REGION ! then
    group plan PLAN-OPTIONAL !
    plan group items GROUP-SQL {: r:^ filters:^ :}
    outer plan PLAN-OPTIONAL !
-   r RELATION-EMPTY? if exit then
-   r RELATION-UNFOLDED? if plan items node r filters UNFOLDED-ITEM exit then
+   r RELATION-EMPTY? 0= if items r AS-IS? else false then {: as-is:bool :}
+   framed 0= if
+      r RELATION-EMPTY? if exit then
+      r RELATION-UNFOLDED? if plan items node r filters UNFOLDED-ITEM exit then
+      plan items node KIND-OPTIONAL NEW-ITEM {: it:^ :}
+      plan group r filters as-is it OPTIONAL-FIELDS exit
+   then
+   r RELATION-EMPTY? if
+      al plan PLAN-AL ! enclosing plan PLAN-REGION ! rg END-REGION exit
+   then
    r RELATION-BRANCHES @ NULL-PTR <> if
-      plan items node r KIND-OPTIONAL AS-IS-ITEM
-   else items r AS-IS? if
-      plan group r LATERAL-BINDS
-      plan items node r KIND-OPTIONAL AS-IS-ITEM
-      r RELATION-JOINED? if plan r JOINED-TABLE over ITEM-TABLE ! then
-   else plan items node r SIDE-ITEM then then
-   {: it:^ :} filters it ITEM-FILTERS !
-   r RELATION-BRANCHES @ it ITEM-BRANCHES !
-   plan group r ROW-SUBJECT it ITEM-SUBJECT ! ;
+      al plan PLAN-AL ! enclosing plan PLAN-REGION ! rg enclosing KEEP-REGION
+      plan items node KIND-OPTIONAL NEW-ITEM {: it:^ :}
+      plan group r filters as-is it OPTIONAL-FIELDS exit
+   then
+   enclosing NULL-PTR = if
+      plan AL [type] item ALLOC:NEW {: w:^ :}
+      plan group r filters as-is w OPTIONAL-FIELDS
+      al plan PLAN-AL ! enclosing plan PLAN-REGION !
+      plan items node KIND-OPTIONAL NEW-ITEM {: it:^ :}
+      al w it COPY-OPTIONAL rg END-REGION exit
+   then
+   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
+   plan WORK-AL {: wal:^ :}
+   wal [type] item ALLOC:NEW {: w:^ :}
+   plan group r filters as-is w OPTIONAL-FIELDS
+   wal w w COPY-OPTIONAL
+   al plan PLAN-AL ! enclosing plan PLAN-REGION ! rg END-REGION
+   plan items node KIND-OPTIONAL NEW-ITEM {: it:^ :}
+   al w it COPY-OPTIONAL
+   work mark ARENA:CUT ;
 
 \ Whether a name is marked both in m and in the plan's marks; a blank
 \ node shares nothing, as its label is its group's alone.
