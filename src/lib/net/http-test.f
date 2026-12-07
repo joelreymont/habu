@@ -583,6 +583,8 @@ $4000000 constant HUGE-VALUE-BYTES
 HUGE-VALUE-BYTES 10 + constant HUGE-ANSWER-BYTES   \ {"big":"<value>"}
 HUGE-ANSWER-BYTES $1000 + constant HUGE-RES-CAP
 1 TYPED-BUFFER HUGE-VALUE SPAN:span<u8>
+variable HUGE-ENDED               \ set once the task of /api/huge-json has finished its request
+variable HUGE-MEASURED            \ set to let that task end
 $4000 constant RSS-SLACK-KIB      \ 16 MiB
 
 
@@ -592,7 +594,15 @@ $4000 constant RSS-SLACK-KIB      \ 16 MiB
    JSON:WRITE-OBJECT-END ;
 
 
+\ The task's exit cleanup: what the request took is given back by now, and
+\ what the connection holds is not, so the case sees a request that kept some.
+: HUGE-HOLD ( -- )
+   1 HUGE-ENDED atomic!
+   [: HUGE-MEASURED atomic@ 0<> ;] TEST-WAIT:POLL ;
+
+
 : HUGE-JSON ( HTTP:request HTTP:response -- ) {: asked:HTTP:request answer:HTTP:response :}
+   [: HUGE-HOLD ;] TASK:SELF TASK:AT-EXIT
    answer 200 HTTP:STATUS!
    answer [: HUGE-BODY ;] HTTP:JSON! ;
 
@@ -1592,8 +1602,10 @@ HB-TARGET-WINDOWS? 0= [if]
 
 
 \ A 64 MiB answer leaves the resident set where it was once its request has
-\ ended; the server serves the ping after that request.
+\ ended, and the server serves on.
 : HUGE-JSON-CASE ( -- )
+   0 HUGE-ENDED atomic!
+   0 HUGE-MEASURED atomic!
    HUGE-VALUE-BYTES MEM:BYTES-ALLOC-LEN MEM:ALLOC-SPAN 0 HUGE-VALUE !
    0 HUGE-VALUE @ SPAN:$ STR:DATA {: value:^ :}
    HUGE-VALUE-BYTES 0 ?do FILL-BYTE value i + c! loop
@@ -1604,12 +1616,14 @@ HB-TARGET-WINDOWS? 0= [if]
    subject HUGE-RES-CAP body TAKE-INTO {: status:n got:n :}
    subject CURL:CLEANUP
    body VEC:DELETE
-   s" GET" s" /api/ping" FETCH 200 T=
-   [: PS-RSS ;] CMD:WITH-COMMAND {: after:n :}
-   0 HUGE-VALUE @ MEM:FREE-SPAN
    status 200 T=
    got HUGE-ANSWER-BYTES T=
-   after before - RSS-SLACK-KIB < TTRUE ;
+   [: HUGE-ENDED atomic@ 0<> ;] TEST-WAIT:POLL
+   [: PS-RSS ;] CMD:WITH-COMMAND {: after:n :}
+   1 HUGE-MEASURED atomic!
+   0 HUGE-VALUE @ MEM:FREE-SPAN
+   after before - RSS-SLACK-KIB < TTRUE
+   s" GET" s" /api/ping" FETCH 200 T= ;
 [then]
 HB-TARGET-WINDOWS? [if]
 : HUGE-JSON-CASE ( -- ) ;
