@@ -727,6 +727,12 @@ $300000 constant BIG-U
    S\" {\qtype\q:\qerror\q,\qsequence_number\q:2,\qcode\q:\qserver_error\q,\qmessage\q:\qThe server had an error.\q,\qparam\q:null}" ;
 : NESTED-ERROR$ ( -- str )
    S\" {\qtype\q:\qerror\q,\qsequence_number\q:2,\qerror\q:{\qtype\q:\qserver_error\q,\qcode\q:\qserver_error\q,\qmessage\q:\qThe server had an error.\q,\qparam\q:null}}" ;
+\ An error event whose error names no code, its code null at its top, and
+\ absent under error.
+: NULL-CODE$ ( -- str )
+   S\" {\qtype\q:\qerror\q,\qsequence_number\q:2,\qcode\q:null,\qmessage\q:\qUnable to verify model access right now. Please retry.\q,\qparam\q:null}" ;
+: NO-CODE$ ( -- str )
+   S\" {\qtype\q:\qerror\q,\qsequence_number\q:2,\qerror\q:{\qtype\q:\qserver_error\q,\qmessage\q:\qUnable to verify model access right now. Please retry.\q,\qparam\q:null}}" ;
 \ OpenAI's error event when its servers are overloaded.
 : OVERLOADED$ ( -- str )
    S\" {\qtype\q:\qerror\q,\qerror\q:{\qtype\q:\qservice_unavailable_error\q,\qcode\q:\qserver_is_overloaded\q,\qheaders\q:{\qx-retry-metadata\q:\qNO_MORE_RETRY\q,\qretry-after\q:\q6\q,\qretry-after-ms\q:\q6000\q},\qmessage\q:\qOur servers are currently overloaded. Please try again later.\q,\qparam\q:null},\qsequence_number\q:2}" ;
@@ -873,8 +879,17 @@ $300000 constant BIG-U
    t s" failed-slow" STR:= if
       response [: s" slow_down" s" Slow down." FAILED ;] FAILED$ STREAMED exit
    then
+   \ A failed reply whose error's code is null.
+   t s" failed-null" STR:= if
+      response [:
+         s" failed" REPLY-HEAD
+         S\" ],\qincomplete_details\q:null,\qerror\q:{\qcode\q:null,\qmessage\q:\qUnable to verify model access right now. Please retry.\q}}" JSON:WRITE-RAW
+      ;] FAILED$ STREAMED exit
+   then
    t s" error-event" STR:= if response FLAT-ERROR$ true BAD-STREAM exit then
    t s" error-nested" STR:= if response NESTED-ERROR$ true BAD-STREAM exit then
+   t s" error-null" STR:= if response NULL-CODE$ true BAD-STREAM exit then
+   t s" error-no-code" STR:= if response NO-CODE$ true BAD-STREAM exit then
    t s" error-overloaded" STR:= if response OVERLOADED$ true BAD-STREAM exit then
    t s" error-number-wait" STR:= if response NUMBER-WAIT$ true BAD-STREAM exit then
    t s" flex-out" STR:= if response FLEX-OUT$ true BAD-STREAM exit then
@@ -1324,6 +1339,7 @@ EXPORT PLAIN$
 EXPORT BAD-TYPE$
 EXPORT FLAT-ERROR$
 EXPORT NESTED-ERROR$
+EXPORT NULL-CODE$
 EXPORT FLEX-OUT$
 EXPORT NO-ID$
 EXPORT WIDE-DIMS
@@ -1901,6 +1917,15 @@ variable NOTE-U
    PLACE+ SB-LOGGED
    s" error-nested" MODEL:E-UNAVAILABLE FAILS
    M MODEL:ERROR$ s" The server had an error." STR:= ASSERT
+   s" error-null" MODEL:E-UNAVAILABLE FAILS
+   M MODEL:ERROR$ s" Unable to verify model access right now. Please retry." STR:= ASSERT
+   s" error" CHAT-ID-LINE
+   s" MODEL:E-UNAVAILABLE status 200: Unable to verify model access right now. Please retry." SB-APPEND
+   MODEL-PEER:NULL-CODE$ BODY+ s"  in # ms" SB-APPEND
+   s" ; events response.created=1 response.in_progress=1 error=1; no output" SB-APPEND
+   PLACE+ SB-LOGGED
+   s" error-no-code" MODEL:E-UNAVAILABLE FAILS
+   s" failed-null" MODEL:E-UNAVAILABLE FAILS
    s" error-overloaded" MODEL:E-UNAVAILABLE FAILS
    s" big" PREP M MODEL:CHAT MODEL-PEER:BIG$ STR:= ASSERT
    s" http-bad" MODEL:E-HTTP FAILS

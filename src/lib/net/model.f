@@ -154,7 +154,7 @@ public
    ERROR:CODE E-CAPACITY
 -9703 s" the transfer failed, or ran past its time limit before its request was sent whole, or its stream ended before the response did, and the provider may still finish and bill the response"
    ERROR:CODE E-TRANSPORT
--9704 s" the provider answered a status other than 200, or a failed response's error code, that no other MODEL code names"
+-9704 s" the provider answered a status other than 200, or a failed response's named error code, that no other MODEL code names"
    ERROR:CODE E-HTTP
 -9705 s" the provider's response, or a journal record replayed for it, is malformed or inconsistent"
    ERROR:CODE E-RESPONSE
@@ -164,7 +164,7 @@ public
    ERROR:CODE E-CANCELLED
 -9710 s" a MODEL word ran out of turn: a busy or unopened call, a part or item outside building, SERVE or AWAIT unstarted or on another task, VECTOR@ or CONTENT$ without its result"
    ERROR:FAULT E-STATE
--9711 s" the provider is unavailable for now, with status 408, 429 or 5xx or a failed response's error code rate_limit_exceeded, slow_down, server_error or server_is_overloaded: send the call again later"
+-9711 s" the provider is unavailable for now, with status 408, 429 or 5xx, a failed response's error code rate_limit_exceeded, slow_down, server_error or server_is_overloaded, or a failed response or error event naming no code: send the call again later"
    ERROR:CODE E-UNAVAILABLE
 -9712 s" the provider cannot serve the request at the service tier it names for now (error code flex_unavailable) and generated nothing: TIER-RESEND! sends such a call again"
    ERROR:CODE E-TIER
@@ -3384,12 +3384,15 @@ TASK:+USER CHARGES ^charge
    c CONTENT-BUF BUF:LEN@ BUF:BLEN>N c MODEL-CALL:INCOMPLETE-U !
    E-INCOMPLETE throw ;
 
-\ The fault a failed reply's error object names by its code.
+\ The fault a failed reply's error object names by its code; an error that
+\ names no code, absent or null, is the provider's own failure, unavailable,
+\ since a failure the request causes names its code.
 : CODE-FAULT ( JSON:value -- n )
    s" code" JSON:FIND MATCH option
-      none OF E-HTTP exit ENDOF
+      none OF E-UNAVAILABLE exit ENDOF
       some OF ENDOF
    ;MATCH {: v :}
+   v JSON:NULL? if E-UNAVAILABLE exit then
    v JSON:STRING? 0= if E-HTTP exit then
    v s" context_length_exceeded" JSON:STRING= if E-CAPACITY exit then
    v THROTTLE-CODE? if E-UNAVAILABLE exit then
