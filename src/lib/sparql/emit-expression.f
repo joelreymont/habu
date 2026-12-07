@@ -105,6 +105,7 @@ require src/lib/sparql/emit-fold.f
 require src/lib/sparql/statement.f
 require src/lib/sparql/write.f
 require src/lib/sparql/syntax.f
+require src/lib/sparql/lex.f
 require src/lib/sparql/iri.f
 require src/lib/vector.f
 require src/lib/sparql/expression.f
@@ -237,7 +238,7 @@ defer +IS-BOUND ( ^plan ^binding -- )
 \ The names NAMED+ writes with LIMIT+ first; CONCAT+ and IRI-FUNCTION+
 \ write their own.
 : GROWS? ( ^syntax n -- bool )
-   NODE-OP@ {: op:n :} op OP-REPLACE >= op OP-ENCODE-FOR-URI <= and ;
+   NODE-OP@ {: op:n :} op OP-REPLACE OP-ENCODE-FOR-URI BETWEEN? ;
 
 : NAMED-BY+ ( ^plan n ^form [ ^plan n ^form -- ] -- )
    {: plan call:n f:^ q :} plan TREE {: state :}
@@ -350,7 +351,7 @@ defer +IS-BOUND ( ^plan ^binding -- )
 : +KIND ( ^plan n ^form -- bool )
    {: plan call:n f:^ :}
    plan TREE call NODE-OP@ {: op:n :}
-   op OP-ISIRI < op OP-ISNUMERIC > or if false exit then
+   op OP-ISIRI OP-ISNUMERIC BETWEEN? 0= if false exit then
    plan call f NATIVE-ARGUMENT {: b:^ :}
    b NULL-PTR = if false exit then
    plan b plan call b BINDING-SHAPE @ KIND-ANSWER$ ANSWERED+ ;
@@ -459,10 +460,10 @@ defer +IS-BOUND ( ^plan ^binding -- )
    plan call f +KIND-TERM if exit then
    plan call f +CHOSEN if exit then
    state call NODE-OP@ {: op:n :}
-   op OP-STR < op OP-GROUP-CONCAT > or if plan call f CONSTRUCTOR+ exit then
+   op BUILTIN-OP? 0= if plan call f CONSTRUCTOR+ exit then
    op OP-IF = if plan call f IF+ exit then
    op OP-COALESCE = if plan call f COALESCE+ exit then
-   op OP-IRI >= op OP-URI <= and if
+   op OP-IRI OP-URI BETWEEN? if
       plan call f IRI-FUNCTION+ exit
    then
    state call AGGREGATE? if plan call AGGREGATE+ exit then
@@ -672,7 +673,7 @@ defer +IS-BOUND ( ^plan ^binding -- )
       plan e f LEAF+ plan s\"  COLLATE \"pg_unicode_fast\"" SQL+ exit
    then
    state e NODE-OP@ {: op:n :}
-   op OP-UCASE >= op OP-LCASE <= and if
+   op OP-UCASE OP-LCASE BETWEEN? if
       f 0 ARG-FORM LEAF? if plan e f PLAIN+ exit then
    then
    plan e f TEXT+ ;
@@ -760,7 +761,7 @@ defer +IS-BOUND ( ^plan ^binding -- )
 : LOGICAL? ( ^plan n -- bool )
    {: plan e:n :}
    plan TREE e NODE-K N-BINARY <> if false exit then
-   plan TREE e NODE-OP@ {: op:n :} op OP-OR >= op OP-AND <= and ;
+   plan TREE e NODE-OP@ {: op:n :} op OP-OR OP-AND BETWEEN? ;
 
 \ e's test by its form f; for f NULL-PTR, by one made here and dropped
 \ after.
@@ -979,14 +980,14 @@ defer +IS-BOUND ( ^plan ^binding -- )
 
 : ARITHMETIC? ( ^plan n -- bool )
    {: plan node:n :}
-   plan TREE node NODE-OP@ {: op:n :} op OP-ADD >= op OP-DIVIDE <= and ;
+   plan TREE node NODE-OP@ {: op:n :} op OP-ADD OP-DIVIDE BETWEEN? ;
 
 : BINARY-TEST+ ( ^plan n ^form -- )
    {: plan node:n f:^ :}
    plan TREE node NODE-OP@ {: op:n :}
-   op OP-OR >= op OP-AND <= and if plan node f LOGICAL+ exit then
-   op OP-IN >= op OP-NOT-IN <= and if plan node f IN+ exit then
-   op OP-EQ >= op OP-NE <= and if plan node f EQUAL+ exit then
+   op OP-OR OP-AND BETWEEN? if plan node f LOGICAL+ exit then
+   op OP-IN OP-NOT-IN BETWEEN? if plan node f IN+ exit then
+   op OP-EQ OP-NE BETWEEN? if plan node f EQUAL+ exit then
    plan node f ORDERED+ ;
 
 : BINARY-TERM+ ( ^plan n ^form -- )
@@ -1010,7 +1011,7 @@ defer +IS-BOUND ( ^plan ^binding -- )
 
 : COMPARISON? ( ^plan n -- bool )
    {: plan e:n :}
-   plan TREE e NODE-OP@ {: op:n :} op OP-EQ >= op OP-GE <= and ;
+   plan TREE e NODE-OP@ {: op:n :} op OP-EQ OP-GE BETWEEN? ;
 
 \ Whether e is a call or operator SQL NULL wherever an argument is: IN and
 \ NOT IN only on the left and with a list, as sparql.in of none is false.
@@ -1018,13 +1019,13 @@ defer +IS-BOUND ( ^plan ^binding -- )
    {: plan e:n :} plan TREE {: state :}
    state e NODE-K {: k:n :} state e NODE-OP@ {: op:n :}
    k N-CALL = if
-      op OP-SAMETERM >= op OP-ISNUMERIC <= and
+      op OP-SAMETERM OP-ISNUMERIC BETWEEN?
       op OP-DATATYPE = or op OP-LANG = or op OP-STR = or
-      op OP-CONTAINS >= op OP-STRENDS <= and or
-      op OP-UCASE >= op OP-LCASE <= and or op OP-CONCAT = or exit
+      op OP-CONTAINS OP-STRENDS BETWEEN? or
+      op OP-UCASE OP-LCASE BETWEEN? or op OP-CONCAT = or exit
    then
    k N-BINARY <> if false exit then
-   op OP-IN >= op OP-NOT-IN <= and if state e NODE-B@ 0<> exit then
+   op OP-IN OP-NOT-IN BETWEEN? if state e NODE-B@ 0<> exit then
    plan e COMPARISON? ;
 
 \ Whether a spread splits at USE? node e: only these writers read a variable
@@ -1035,9 +1036,9 @@ defer +IS-BOUND ( ^plan ^binding -- )
    plan e USE? 0= if false exit then
    state e NODE-K N-CALL <> if true exit then
    state e NODE-OP@ {: op:n :}
-   op OP-SAMETERM >= op OP-ISNUMERIC <= and
+   op OP-SAMETERM OP-ISNUMERIC BETWEEN?
    op OP-DATATYPE = or op OP-LANG = or
-   op OP-CONTAINS >= op OP-STRENDS <= and or
+   op OP-CONTAINS OP-STRENDS BETWEEN? or
    op OP-STR = plan STRING-ROOT 0< 0= and or ;
 
 \ v, the variable found so far (-1 none, -2 several), after finding w.
@@ -1178,8 +1179,8 @@ defer +IS-BOUND ( ^plan ^binding -- )
    plan TREE call EXISTS-CALL? if true exit then
    plan TREE call NODE-OP@ {: op:n :}
    op OP-LANGMATCHES = op OP-BOUND = or
-   op OP-CONTAINS >= op OP-STRENDS <= and or
-   op OP-SAMETERM >= op OP-REGEX <= and or ;
+   op OP-CONTAINS OP-STRENDS BETWEEN? or
+   op OP-SAMETERM OP-REGEX BETWEEN? or ;
 
 : BOOLEAN? ( ^plan n -- bool )
    {: plan node:n :}
@@ -1344,7 +1345,7 @@ defer +IS-BOUND ( ^plan ^binding -- )
    {: plan e:n :}
    plan TREE e NODE-K N-CALL = if true exit then
    plan TREE e NODE-K N-BINARY = 0= if false exit then
-   plan TREE e NODE-OP@ {: op:n :} op OP-IN >= op OP-NOT-IN <= and ;
+   plan TREE e NODE-OP@ {: op:n :} op OP-IN OP-NOT-IN BETWEEN? ;
 
 \ f, e's form in the work arena, holding its operands': an operator's
 \ are decided before f is made, so a deep nest of them holds nothing on
@@ -1369,7 +1370,7 @@ defer +IS-BOUND ( ^plan ^binding -- )
    {: plan e:n f:^ :}
    plan e USE? 0= if false exit then
    plan TREE e NODE-OP@ {: op:n :}
-   op OP-IN >= op OP-NOT-IN <= and if f 0 ARG-FORM FORM-NULLS @ exit then
+   op OP-IN OP-NOT-IN BETWEEN? if f 0 ARG-FORM FORM-NULLS @ exit then
    f ARG-COUNT 0 ?do
       f i ARG-FORM FORM-NULLS @ if true unloop exit then
    loop false ;
@@ -1502,7 +1503,7 @@ defer +IS-BOUND ( ^plan ^binding -- )
 : CALL-FORM ( ^plan n ^form -- )
    {: plan e:n f:^ :} plan TREE {: state :}
    state e NODE-OP@ {: op:n :}
-   op OP-COALESCE >= op OP-IF <= and if
+   op OP-COALESCE OP-IF BETWEEN? if
       plan e f STATIC-CHOICE {: k:n :}
       k 0<> if f k CHOSEN-FORM else plan e f CHOICE-FORM then exit
    then
@@ -1512,7 +1513,7 @@ defer +IS-BOUND ( ^plan ^binding -- )
          1 f FORM-TEXT ! plan STRING-ROOT f FORM-SHAPE !
       then exit
    then
-   op OP-UCASE >= op OP-LCASE <= and op OP-CONCAT = or if
+   op OP-UCASE OP-LCASE BETWEEN? op OP-CONCAT = or if
       f ALL-TEXT? if 2 f FORM-TEXT ! plan STRING-ROOT f FORM-SHAPE ! then
       exit
    then
@@ -1819,7 +1820,7 @@ defer +IS-BOUND ( ^plan ^binding -- )
    state e CONSTANT? if plan e CONSTANT-VALUE exit then
    state e NODE-K N-CALL = if
       state e NODE-OP@ {: op:n :}
-      op OP-COALESCE >= op OP-IF <= and f VALUED? and if
+      op OP-COALESCE OP-IF BETWEEN? f VALUED? and if
          plan e f SELECT-VALUE exit
       then
    then

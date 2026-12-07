@@ -191,6 +191,9 @@ N-PATH s" /" OP-ROW constant OP-SEQUENCE
 
 : BUILTIN? ( str -- bool ) BUILTIN-NAME str> nip 0<> ;
 
+\ Whether operator number op is a builtin call's.
+: BUILTIN-OP? ( n -- bool ) OP-STR OP-GROUP-CONCAT BETWEEN? ;
+
 \ Whether node n is a call that gives a new value at each call.
 : VOLATILE-CALL? ( ^syntax n -- bool )
    NODE-OP@ {: op:n :}
@@ -446,7 +449,7 @@ N-PATH s" /" OP-ROW constant OP-SEQUENCE
    state CLAUSE-WORD? 0= if state REMOVE-CLAUSE then
    state follows execute drop
    state CLAUSE-FIX {: fix:str :}
-   state call NODE-OP@ OP-STR OP-GROUP-CONCAT BETWEEN? 0= if state call fix REJECT-IRI-CALL then
+   state call NODE-OP@ BUILTIN-OP? 0= if state call fix REJECT-IRI-CALL then
    state s" SEPARATOR" IS$ if
       state call s" GROUP_CONCAT, the only function that takes SEPARATOR"
          fix REJECT-NODE
@@ -546,7 +549,7 @@ N-PATH s" /" OP-ROW constant OP-SEQUENCE
 \ The most arguments call n takes.
 : CALL-MOST ( ^syntax n -- n )
    {: state call:n :}
-   state call NODE-OP@ OP-STR OP-GROUP-CONCAT BETWEEN? 0= if MEM-MAX-N exit then
+   state call NODE-OP@ BUILTIN-OP? 0= if MEM-MAX-N exit then
    state call CALL-ARITY nip ;
 
 : CALL-ARGUMENTS ( ^syntax n [ ^syntax -- bool ] -- )
@@ -616,7 +619,7 @@ N-PATH s" /" OP-ROW constant OP-SEQUENCE
 
 : CHECK-CALL ( ^syntax n -- )
    {: state call:n :}
-   state call NODE-OP@ OP-STR OP-GROUP-CONCAT BETWEEN? 0= if
+   state call NODE-OP@ BUILTIN-OP? 0= if
       state call NODE-FLAGS@ F-STAR and 0<> if
          state call s" remove the *" REJECT-IRI-CALL
       then exit
