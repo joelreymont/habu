@@ -298,7 +298,7 @@ private
    plan from where cols RELATION-OF {: p:^ :}
    plan PLAN-NODE @ {: was:n :}
    late VEC:COUNT 0 ?do
-      late i VEC:AT @ {: it:^ :} plan it AT-ITEM  plan it p OPTIONAL-STEP
+      late i VEC:AT @ {: it:^ :} plan it AT-ITEM  plan it p OPTIONAL-JOIN
    loop  was plan PLAN-NODE !
    v s" SELECT " +SQL v ha +PARAMETER
    v s" ||coalesce(string_agg(r.b,',' ORDER BY r.n),'')||']}}'" +SQL

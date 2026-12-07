@@ -23,14 +23,22 @@
 \ no value, which a negated key test would read as a value), joins no
 \ table: ?o is that column of the row, NULL where it holds none, as the row
 \ is the triple's one match. A group that may be so read stays unfolded
-\ until the OPTIONAL's fold, which folds it where it is not. Another
-\ OPTIONAL of the statement's WHERE whose group is one triple, no path,
-\ reading one row by a unique subject slot of a variable the solutions so
-\ far bind always, and FILTERs reading only its variables and theirs bound
-\ always, joins after the slice of a SELECT with LIMIT or OFFSET that
-\ neither groups nor is DISTINCT, where nothing after it reads a variable
-\ it adds but as a projected name: it extends each solution by at most one
-\ row, and PostgreSQL never moves a LIMIT below a join.
+\ until the OPTIONAL's turn, which folds it where it reads no row. Two or
+\ more such OPTIONALs in a row, or with OPTIONALs not joined by branch
+\ between them, share a row the bindings so far read none of where their
+\ subject is bound always, by those bindings or by an EXISTS's
+\ substitution, and each reads a variable no OPTIONAL before it binds: the
+\ first is a LEFT JOIN of the row ON its subject slot alone and each reads
+\ its column, NULL where the subject has no row, as where the row holds
+\ none. Another OPTIONAL of the statement's WHERE whose group is one
+\ triple, no path, reading one row by a unique subject slot of a variable
+\ the solutions so far bind always, and FILTERs reading only its variables
+\ and theirs bound always, joins after the slice of a SELECT with LIMIT or
+\ OFFSET that neither groups nor is DISTINCT, where nothing after it reads
+\ a variable it adds but as a projected name: it extends each solution by
+\ at most one row, and PostgreSQL never moves a LIMIT below a join. Those
+\ that share a row join after the slice only where each of them may, and
+\ share it there.
 \
 \ The joined items up to the next OPTIONAL, MINUS
 \ or BIND fold in connected order,
@@ -216,28 +224,66 @@ private
    plan recs 0 VEC:AT @ OBJECT-SLOT? 0= if false exit then
    plan plan PLAN-OUTER @ plan o VAR BOUND-IN NULL-PTR = ;
 
-\ Binds the reader's object, maybe, to its column of r's row k.
-: +ROW-OBJECT ( ^plan ^reader ^relation n -- )
-   {: plan rd:^ r:^ k:n :}
-   r RELATION-ROWS @ k VEC:AT SUBJECT-ROW-ALIAS @ {: alias:str :}
+\ Binds the reader's object, maybe, to its column of r's row under the alias.
+: +ROW-OBJECT ( ^plan ^reader ^relation str -- )
+   {: plan rd:^ r:^ alias:str :}
    plan 1 NEW-BINDINGS {: occs:^ :}
    plan rd alias NULL-PTR occs NULL-PTR 1 SLOTS-SQL
    plan r RELATION-BINDINGS @ occs NULL-PTR true MEET-ALL ;
+
+\ The unfolded OPTIONAL's triple as a reader, in the work arena.
+: UNFOLDED-READER ( ^plan ^item -- ^reader )
+   {: plan it:^ :}
+   it ITEM-UNFOLDED @ RELATION-TRIPLE @ {: x:^ :}
+   plan x ITEM-NODE @ plan x LIVE-RECS NEW-READER ;
+
+: UNFOLDED-OBJECT ( ^plan ^item -- n )
+   {: plan it:^ :}
+   it ITEM-UNFOLDED @ RELATION-TRIPLE @ ITEM-NODE @ {: triple:n :}
+   plan plan TREE triple 2 PART VAR ;
+
+\ Whether r binds the unfolded OPTIONAL's object, which no row then gives.
+: OBJECT-BOUND? ( ^plan ^item ^relation -- bool )
+   {: plan it:^ r:^ :}
+   r RELATION-BINDINGS @ plan it UNFOLDED-OBJECT FIND-VAR -1 > ;
 
 \ LeftJoin of the unfolded OPTIONAL read from r's row, where r does not
 \ bind its object, as the file header says; answers whether it was.
 : ROW-OPTIONAL ( ^plan ^item ^relation -- bool )
    {: plan it:^ r:^ :}
-   it ITEM-UNFOLDED @ RELATION-TRIPLE @ {: x:^ :}
+   plan it r OBJECT-BOUND? if false exit then
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
-   plan x ITEM-NODE @ plan x LIVE-RECS NEW-READER {: rd:^ :}
-   plan rd r FIND-ROW {: k:n :}
+   plan it UNFOLDED-READER {: rd:^ :}
+   plan rd r true FIND-ROW {: k:n :}
    k -1 > if
-      plan plan TREE x ITEM-NODE @ 2 PART VAR {: o:n :}
-      r RELATION-BINDINGS @ o FIND-VAR -1 =
-   else false then {: read:bool :}
-   read if plan rd r k +ROW-OBJECT then
-   work mark ARENA:CUT read ;
+      plan rd r  r RELATION-ROWS @ k VEC:AT SUBJECT-ROW-ALIAS @  +ROW-OBJECT
+   then
+   work mark ARENA:CUT k -1 > ;
+
+\ LEFT JOINs the row the unfolded OPTIONAL reads into r, by its subject
+\ alone, keeps it as a maybe row and binds the object to its column.
+: ROW-STEP ( ^plan ^item ^relation -- )
+   {: plan it:^ r:^ :}
+   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
+   plan it UNFOLDED-READER {: rd:^ :}
+   plan rd READER-RECS @ 0 VEC:AT @ SOURCE@ {: src:^ :}
+   plan src NEXT-READ-ALIAS {: alias:str :}
+   it ITEM-UNFOLDED @ {: g:^ :}
+   plan g src ROW-TEST-SCOPED alias +READ-FROM
+   plan rd 0 alias NULL-PTR g RELATION-BINDINGS @ g RELATION-WHERE @ +PART-SQL
+   plan g UNSUBSTITUTE
+   g it AS-IS!  plan it r OPTIONAL-STEP
+   true plan rd alias r KEEP-ROW SUBJECT-ROW-MAYBE !
+   plan rd r alias +ROW-OBJECT
+   work mark ARENA:CUT ;
+
+\ LeftJoin of the OPTIONAL: one still unfolded reads its row, joined first
+\ where r keeps none.
+: OPTIONAL-JOIN ( ^plan ^item ^relation -- )
+   {: plan it:^ r:^ :}
+   it ITEM-UNFOLDED @ NULL-PTR = if plan it r OPTIONAL-STEP exit then
+   plan it r ROW-OPTIONAL if exit then
+   plan it r ROW-STEP ;
 
 \ How the scope shares a variable with the list: 0 never, 1 on some rows, 2
 \ on every row; 1 for one the outer layers bind, which bind it maybe.
@@ -376,6 +422,66 @@ private
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
    plan it r FILTERS-HELD? if plan it r ADDED-UNREAD? else false then
    work mark ARENA:CUT ;
+
+\ Whether x is an unfolded OPTIONAL that would read from the row a variable
+\ r does not bind.
+: READS-ROW? ( ^plan ^item ^subject-row ^relation -- bool )
+   {: plan x:^ row:^ r:^ :}
+   x ITEM-UNFOLDED @ NULL-PTR = if false exit then
+   plan TREE row SUBJECT-ROW-NODE @ x ITEM-SUBJECT @ SAME-NODE?
+   0= if false exit then
+   plan x r OBJECT-BOUND? if false exit then
+   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
+   plan x UNFOLDED-READER {: rd:^ :}
+   plan row x ITEM-SUBJECT @ plan rd READER-RECS @ 0 VEC:AT @ SOURCE@ ROW-OF?
+   work mark ARENA:CUT ;
+
+\ Whether the item is an OPTIONAL whose join keeps the rows before it: one
+\ joined by branch reads them in a CTE.
+: KEEPS-ROWS? ( ^plan ^item -- bool )
+   {: plan it:^ :}
+   it ITEM-KIND @ KIND-OPTIONAL KIND-EQ 0= if false exit then
+   plan it ITEM-BRANCHES @ BRANCH-COUNT 2 < ;
+
+\ Where the run of KEEPS-ROWS? items from item at ends.
+: OPTIONALS-END ( ^plan ^VEC:vector<item> n -- n )
+   {: plan items:^ at:n :}
+   items VEC:COUNT at ?do
+      plan items i VEC:AT KEEPS-ROWS? 0= if i unloop exit then
+   loop items VEC:COUNT ;
+
+\ The row the unfolded OPTIONAL reads, under no alias, in the work arena.
+: UNFOLDED-ROW ( ^plan ^item -- ^subject-row )
+   {: plan it:^ :}
+   plan WORK-AL [type] subject-row ALLOC:NEW {: row:^ :}
+   plan plan it UNFOLDED-READER s" " row ROW! row ;
+
+\ The OPTIONAL at, and where it is unfolded those after it that share with
+\ it a row r does not keep, in the work arena.
+: SHARERS ( ^plan ^VEC:vector<item> n ^relation -- ^VEC:vector<^item> )
+   {: plan items:^ at:n r:^ :}
+   items at VEC:AT {: it:^ :}
+   plan WORK-AL 0 [type] ^item VEC:NEW {: ss:^ :}
+   it ss VEC:PUSH !
+   it ITEM-UNFOLDED @ NULL-PTR = if ss exit then
+   plan it r OBJECT-BOUND? if ss exit then
+   it ITEM-SUBJECT @ {: s:n :}
+   plan r s BOUND? plan plan s VAR SUBSTITUTED? or 0= if ss exit then
+   plan it UNFOLDED-ROW {: row:^ :}
+   plan NEW-MARKS plan it ITEM-COLUMNS @ +COLUMN-READS
+   plan items at OPTIONALS-END at 1+ ?do
+      items i VEC:AT {: x:^ :}
+      plan x row r READS-ROW? if
+         plan plan x UNFOLDED-OBJECT LIVE? 0= if x ss VEC:PUSH ! then
+      then
+      plan x ITEM-COLUMNS @ +COLUMN-READS
+   loop ss ;
+
+: ALL-AFTER-SLICE? ( ^plan ^VEC:vector<^item> ^relation -- bool )
+   {: plan ss:^ r:^ :}
+   ss VEC:COUNT 0 ?do
+      plan ss i VEC:AT @ r AFTER-SLICE? 0= if false unloop exit then
+   loop true ;
 
 \ Whether the walk item has an end r binds always.
 : BOUND-END? ( ^plan ^item ^relation -- bool )
@@ -978,19 +1084,42 @@ STRUCTURE unshared DERIVE addr FIELD var n FIELD terms ^n ;STRUCTURE
    g RELATION-JOINED? if plan g JOINED-TABLE it ITEM-TABLE ! then
    false g RELATION-UNFOLDED!  NULL-PTR it ITEM-UNFOLDED ! ;
 
-\ Whether r joined the item; an OPTIONAL set aside joins after the slice.
-: FOLD ( ^plan ^item ^relation ^VEC:vector<n> ^extension -- bool )
-   {: plan it:^ r:^ filters:^ ext:^ :}
+: SET-ASIDE? ( ^plan ^item -- bool )
+   {: plan it:^ :}
+   plan PLAN-AFTER-SLICE @ {: late:^ :}
+   late VEC:COUNT 0 ?do
+      late i VEC:AT @ it = if true unloop exit then
+   loop false ;
+
+: SET-ASIDE ( ^plan ^VEC:vector<^item> -- )
+   {: plan ss:^ :}
+   plan PLAN-AFTER-SLICE @ {: late:^ :}
+   ss VEC:COUNT 0 ?do ss i VEC:AT @ late VEC:PUSH ! loop ;
+
+\ Whether r joined the OPTIONAL at; one set aside joins after the slice, with
+\ all that share its row.
+: FOLD-OPTIONAL ( ^plan ^VEC:vector<item> n ^relation -- bool )
+   {: plan items:^ at:n r:^ :}
+   items at VEC:AT {: it:^ :}
+   plan it SET-ASIDE? if false exit then
+   it ITEM-UNFOLDED @ NULL-PTR <> {: unfolded:bool :}
+   unfolded if plan it r ROW-OPTIONAL if true exit then then
+   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
+   plan items at r SHARERS {: ss:^ :}
+   unfolded ss VEC:COUNT 1 = and if plan it FOLD-UNFOLDED then
+   plan ss r ALL-AFTER-SLICE? {: late:bool :}
+   late if plan ss SET-ASIDE then
+   work mark ARENA:CUT
+   late if false exit then
+   plan it r OPTIONAL-JOIN true ;
+
+\ Whether r joined item at.
+: FOLD ( ^plan ^VEC:vector<item> n ^relation ^VEC:vector<n> ^extension
+      -- bool )
+   {: plan items:^ at:n r:^ filters:^ ext:^ :}
+   items at VEC:AT {: it:^ :}
    it ITEM-KIND @ {: k:kind :}
-   k KIND-OPTIONAL KIND-EQ if
-      it ITEM-UNFOLDED @ NULL-PTR <> if
-         plan it r ROW-OPTIONAL if true exit then
-         plan it FOLD-UNFOLDED
-      then
-      plan it r AFTER-SLICE? if
-         it plan PLAN-AFTER-SLICE @ VEC:PUSH ! false exit
-      then plan it r OPTIONAL-STEP true exit
-   then
+   k KIND-OPTIONAL KIND-EQ if plan items at r FOLD-OPTIONAL exit then
    k KIND-MINUS KIND-EQ if plan it r MINUS-STEP true exit then
    k KIND-BIND KIND-EQ if
       plan it r it ITEM-NODE @ filters ext +ALIAS
@@ -1011,7 +1140,8 @@ STRUCTURE unshared DERIVE addr FIELD var n FIELD terms ^n ;STRUCTURE
             plan r ext CLOSE-LATERAL  false ext EXTENSION-SETTLED !
          then
          plan items rot i r RUN
-         plan it AT-ITEM  plan it r filters ext FOLD it ITEM-FOLDED !
+         plan it AT-ITEM
+         plan items i r filters ext FOLD it ITEM-FOLDED !
          was plan PLAN-NODE !  i 1+
       then
    loop
@@ -1247,7 +1377,7 @@ STRUCTURE unshared DERIVE addr FIELD var n FIELD terms ^n ;STRUCTURE
 
 \ The group's items folded in order, and its FILTERs the fold has not
 \ applied; a group of one triple under no FILTER records that triple, and
-\ an OPTIONAL's group ROW-TRIPLE answers stays unfolded until FOLD.
+\ an OPTIONAL's group ROW-TRIPLE answers stays unfolded.
 : GROUP ( ^plan n ^VEC:vector<item> -- ^relation ^VEC:vector<n> )
    {: plan group:n given:^ :}
    plan PLAN-COLLECTED @ {: outer:^ :}

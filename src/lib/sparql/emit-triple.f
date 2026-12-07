@@ -846,6 +846,16 @@ ENUM row-test scoped unscoped untested ;ENUM
    plan r src ROW-TEST-UNSCOPED alias +READ-FROM
    plan sr READER-TRIPLE @ src where +SUBJECT-EXISTS ;
 
+\ The row becomes the one the reader's records read under the alias for
+\ its subject, by their unique subject slot.
+: ROW! ( ^plan ^reader str ^subject-row -- )
+   {: plan rd:^ alias:str row:^ :}
+   plan rd READER-RECS @ 0 VEC:AT @ SOURCE@ {: src:^ :}
+   plan TREE rd READER-TRIPLE @ 0 PART row SUBJECT-ROW-NODE !
+   src SOURCE-ORIGIN @ ORIGIN-FROM @ row SUBJECT-ROW-FROM !
+   src SOURCE-S @ @ row SUBJECT-ROW-SLOT !
+   alias row SUBJECT-ROW-ALIAS !  false row SUBJECT-ROW-MAYBE ! ;
+
 \ Whether the row is the source's by its subject slot for the node.
 : ROW-OF? ( ^plan ^subject-row n ^source -- bool )
    {: plan row:^ node:n src:^ :}
@@ -854,15 +864,20 @@ ENUM row-test scoped unscoped untested ;ENUM
    0= if false exit then
    row SUBJECT-ROW-SLOT @ src SOURCE-S @ @ SAME-SLOT? ;
 
-\ The group's row the reader's records read for its subject, else -1.
-: FIND-ROW ( ^plan ^reader ^relation -- n )
-   {: plan rd:^ group:^ :}
+\ The group's row the reader's records read for its subject, else -1; a
+\ maybe row only where maybe: a joined triple tests no `notnull` slot for
+\ NULL.
+: FIND-ROW ( ^plan ^reader ^relation bool -- n )
+   {: plan rd:^ group:^ maybe:bool :}
    plan rd UNIQUE-SUBJECT? 0= if -1 exit then
    plan TREE rd READER-TRIPLE @ 0 PART {: node:n :}
    plan rd READER-RECS @ 0 VEC:AT @ SOURCE@ {: src:^ :}
    group RELATION-ROWS @ {: rows:^ :}
    rows LEN 0 ?do
-      plan rows i VEC:AT node src ROW-OF? if i unloop exit then
+      rows i VEC:AT {: row:^ :}
+      row SUBJECT-ROW-MAYBE @ 0= maybe or if
+         plan row node src ROW-OF? if i unloop exit then
+      then
    loop -1 ;
 
 \ The group's rows, made at the first kept.
@@ -941,13 +956,8 @@ ENUM row-test scoped unscoped untested ;ENUM
 : KEEP-ROW ( ^plan ^reader str ^relation -- ^subject-row )
    {: plan rd:^ alias:str group:^ :}
    plan rd UNIQUE-SUBJECT? 0= if NULL-PTR exit then
-   plan TREE rd READER-TRIPLE @ 0 PART {: node:n :}
-   plan rd READER-RECS @ 0 VEC:AT @ SOURCE@ {: src:^ :}
    plan group ROWS VEC:PUSH {: row:^ :}
-   node row SUBJECT-ROW-NODE !
-   src SOURCE-ORIGIN @ ORIGIN-FROM @ row SUBJECT-ROW-FROM !
-   src SOURCE-S @ @ row SUBJECT-ROW-SLOT !
-   alias row SUBJECT-ROW-ALIAS ! row ;
+   plan rd alias row ROW! row ;
 
 \ The joins the readers read the alias through: the kept row's, else
 \ their own where the row is NULL-PTR.
@@ -986,7 +996,7 @@ ENUM row-test scoped unscoped untested ;ENUM
    plan x JOINED-RECS {: recs:^ :}
    recs NULL-PTR = if exit then
    plan x ITEM-NODE @ recs NEW-READER {: rd:^ :}
-   plan rd group FIND-ROW k <> if exit then
+   plan rd group false FIND-ROW k <> if exit then
    rd rs VEC:PUSH ! ;
 
 \ The readers of the group's last kept row: rd, then each later driver of
@@ -1146,7 +1156,7 @@ ENUM row-test scoped unscoped untested ;ENUM
    {: plan items:^ at:n to:n rd:^ group:^ :}
    rd READER-TRIPLE @ {: triple:n :}
    group RELATION-WHERE @ {: where:^ :}
-   plan rd group FIND-ROW {: k:n :}
+   plan rd group false FIND-ROW {: k:n :}
    k -1 > if
       plan WORK-AL plan triple 1 OCCURRENCES BINDINGS-IN {: occs:^ :}
       group RELATION-ROWS @ k VEC:AT {: row:^ :}

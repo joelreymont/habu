@@ -1467,6 +1467,61 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" SELECT ?s ?l WHERE { ?s rdfs:label ?l }" 12 PRESENT
    s" SELECT ?s ?l WHERE { ?s rdfs:label ?l . ?s a t:11 }" 2 PRESENT ;
 
+\ NODE-STORE with a third source of node, `t:95` from a node to itself, its
+\ object `notnull`.
+: SELF-STORE ( ^ARENA:arena -- ^texts )
+   {: a:^ :}
+   s\" select jsonb_set(s,'{sources}',jsonb_path_query_array(s,'$.sources[0 to 1]')||jsonb_set(jsonb_set(s#>'{sources,0}','{p,term,value}','\"urn:test:95\"'),'{o}','{\"col\":\"id\",\"shape\":\"id\",\"notnull\":true}'))::text from sparql_test.store($1::bigint) s"
+   s" 1048576" a KEYED-STORE ;
+
+: ON-SELF-IN ( str str n str ^ARENA:arena -- )
+   {: a:^ :} a SELF-STORE a TIMES-ON ;
+
+\ On SELF-STORE, the query answers the expected document and its statement
+\ names node n times.
+: ON-SELF ( str n str -- )
+   {: q:str n:n w:str :}
+   q s" sparql_test.node" n w [: ON-SELF-IN ;] ARENA:WITH ;
+
+\ OPTIONALs that read a row no pattern before them does share one LEFT JOIN
+\ of it. Node 5 has no label, 10 no kind, 99 no row.
+: SHARED-ROWS ( -- )
+   s" SELECT ?s ?l ?k WHERE { VALUES ?s { t:1 t:5 t:10 t:99 } OPTIONAL { ?s rdfs:label ?l } OPTIONAL { ?s a ?k } }" 1
+   s" {'head':{'vars':['s','l','k']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:1'},'l':{'type':'literal','value':'Lathe'},'k':{'type':'uri','value':'urn:test:10'}},{'s':{'type':'uri','value':'urn:test:5'},'k':{'type':'uri','value':'urn:test:11'}},{'s':{'type':'uri','value':'urn:test:10'},'l':{'type':'literal','value':'Machine'}},{'s':{'type':'uri','value':'urn:test:99'}}]}}"
+   NODES
+   \ The unbound ?k errs where the IF tests it and the COALESCE goes on.
+   s" SELECT ?s ?v WHERE { VALUES ?s { t:1 t:10 t:99 } OPTIONAL { ?s rdfs:label ?l } OPTIONAL { ?s a ?k } BIND(COALESCE(IF(?k = t:10, 'm', ?l), ?l, 'none') AS ?v) }" 1
+   s" {'head':{'vars':['s','v']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:1'},'v':{'type':'literal','value':'m'}},{'s':{'type':'uri','value':'urn:test:10'},'v':{'type':'literal','value':'Machine'}},{'s':{'type':'uri','value':'urn:test:99'},'v':{'type':'literal','value':'none'}}]}}"
+   NODES
+   \ The joined triple reads a row of its own, which 99 does not have.
+   s" SELECT ?s ?l ?k ?i WHERE { VALUES ?s { t:1 t:99 } OPTIONAL { ?s rdfs:label ?l } OPTIONAL { ?s a ?k } ?s t:95 ?i }" 2
+   s" {'head':{'vars':['s','l','k','i']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:1'},'l':{'type':'literal','value':'Lathe'},'k':{'type':'uri','value':'urn:test:10'},'i':{'type':'uri','value':'urn:test:1'}}]}}"
+   ON-SELF
+   \ ?v is the kind where there is one, else the node: a copy each.
+   s" SELECT ?s ?v WHERE { VALUES ?s { t:5 t:10 t:99 } OPTIONAL { ?s a ?v } OPTIONAL { ?s t:95 ?v } }" 2
+   s" {'head':{'vars':['s','v']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:5'},'v':{'type':'uri','value':'urn:test:11'}},{'s':{'type':'uri','value':'urn:test:10'},'v':{'type':'uri','value':'urn:test:10'}},{'s':{'type':'uri','value':'urn:test:99'}}]}}"
+   ON-SELF
+   \ Where ?s is unbound the first OPTIONAL binds it to each labelled node,
+   \ which 5 is not.
+   s" SELECT ?s ?l ?k WHERE { VALUES ?s { t:5 UNDEF } OPTIONAL { ?s rdfs:label ?l } OPTIONAL { ?s a ?k } FILTER(?s IN (t:1, t:5)) }" 2
+   s" {'head':{'vars':['s','l','k']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:5'},'k':{'type':'uri','value':'urn:test:11'}},{'s':{'type':'uri','value':'urn:test:1'},'l':{'type':'literal','value':'Lathe'},'k':{'type':'uri','value':'urn:test:10'}}]}}"
+   NODES
+   \ Inside an EXISTS ?s is the outer row's.
+   s" SELECT ?s WHERE { VALUES ?s { t:1 t:5 t:10 t:99 } FILTER EXISTS { OPTIONAL { ?s rdfs:label ?l } OPTIONAL { ?s a ?k } FILTER(!BOUND(?l) || !BOUND(?k)) } }" 1
+   s" {'head':{'vars':['s']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:5'}},{'s':{'type':'uri','value':'urn:test:10'}},{'s':{'type':'uri','value':'urn:test:99'}}]}}"
+   NODES
+   \ After the slice too, and before it where ORDER BY reads one of them.
+   s" SELECT ?l ?k WHERE { VALUES ?s { t:1 t:5 t:10 } OPTIONAL { ?s rdfs:label ?l } OPTIONAL { ?s a ?k } } ORDER BY DESC(?s) LIMIT 2" 1
+   s" {'head':{'vars':['l','k']},'results':{'bindings':[{'k':{'type':'uri','value':'urn:test:11'}},{'l':{'type':'literal','value':'Machine'}}]}}"
+   NODES
+   s" SELECT ?l ?k WHERE { VALUES ?s { t:1 t:5 t:10 } OPTIONAL { ?s rdfs:label ?l } OPTIONAL { ?s a ?k } } ORDER BY ?k LIMIT 2" 1
+   s" {'head':{'vars':['l','k']},'results':{'bindings':[{'l':{'type':'literal','value':'Machine'}},{'l':{'type':'literal','value':'Lathe'},'k':{'type':'uri','value':'urn:test:10'}}]}}"
+   NODES
+   \ ORDER BY reads the one after the BIND: it joins before the slice.
+   s" SELECT ?l ?m ?k WHERE { VALUES ?s { t:1 t:5 t:10 } OPTIONAL { ?s rdfs:label ?l } OPTIONAL { ?s a ?m } BIND(1 AS ?z) OPTIONAL { ?s a ?k } } ORDER BY ?k LIMIT 2" 2
+   s" {'head':{'vars':['l','m','k']},'results':{'bindings':[{'l':{'type':'literal','value':'Machine'}},{'l':{'type':'literal','value':'Lathe'},'m':{'type':'uri','value':'urn:test:10'},'k':{'type':'uri','value':'urn:test:10'}}]}}"
+   NODES ;
+
 \ Patterns of one subject read its row once where the source's subject
 \ column is unique, while the FROM holds that row.
 : SUBJECT-ROWS ( -- )
@@ -5582,7 +5637,7 @@ TYPED-VARIABLE DRAWS PROP:config
    MISSING-ROWS
    SCOPE-READS SCOPE-JOINS SCOPE-TERMS
    ROWS-READS ROWS-KEYED ROW-JOINS ONE-EXISTS TYPED-COLUMNS DRIVEN JOINS
-   NULL-TESTS PRESENT-TESTS SUBJECT-ROWS FILTERS FILTER-EQUALITIES DECIDED-EQUALS DECIDED-INS
+   NULL-TESTS PRESENT-TESTS SHARED-ROWS SUBJECT-ROWS FILTERS FILTER-EQUALITIES DECIDED-EQUALS DECIDED-INS
    DECIDED-SAMETERMS DECIDED-KINDS DECIDED-STRS DECIDED-STARTS DECIDED-ENDS
    DECIDED-CONTAINS DECIDED-LOGIC ID-KINDS TEXT-KINDS NUMBER-KINDS
    GRAPHS NAMED-GRAPHS PICKED-GRAPHS OPTIONALS UNMET-ROWS

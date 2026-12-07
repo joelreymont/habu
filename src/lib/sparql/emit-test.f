@@ -3467,7 +3467,25 @@ HEAVY-SLICE-READ
    T-LABEL
    s" SELECT ?s WHERE { ?s <urn:label> ?l FILTER EXISTS { ?s <urn:name> ?n OPTIONAL { ?s <urn:label> ?l } } }"
    ROW-STORE al PAIR-SQL s" EXISTS (" TEXT-AFTER
-   s"  LEFT JOIN " STR:COUNT-SUB 1 T= ;
+   s"  LEFT JOIN " STR:COUNT-SUB 1 T=
+   s" two OPTIONALs of one row share its LEFT JOIN, with one between them"
+   T-LABEL
+   s" SELECT ?s ?n ?l WHERE { ?x <urn:name> ?s OPTIONAL { ?s <urn:name> ?n } OPTIONAL { ?n <urn:name> ?m } OPTIONAL { ?s <urn:label> ?l } }"
+   ROW-STORE al PAIR-SQL {: t:str :}
+   t s"  LEFT JOIN " STR:COUNT-SUB 2 T=  t s" labelled" STR:COUNT-SUB 0 T=
+   s" two OPTIONALs after the slice share it there" T-LABEL
+   s" SELECT ?s ?n ?l WHERE { ?x <urn:name> ?s OPTIONAL { ?s <urn:name> ?n } OPTIONAL { ?s <urn:label> ?l } } LIMIT 5"
+   ROW-STORE al PAIR-SQL {: u:str :}
+   u s"  LEFT JOIN " STR:COUNT-SUB 1 T=
+   u s"  LIMIT " TEXT-AFTER s"  LEFT JOIN " STR:COUNT-SUB 1 T=
+   s" one whose variable an OPTIONAL between binds shares no row: the first joins after the slice with its value test"
+   T-LABEL
+   s" SELECT * WHERE { ?x <urn:name> ?s OPTIONAL { ?s <urn:label> ?c } OPTIONAL { ?x <urn:label> ?a } OPTIONAL { ?s <urn:name> ?a } } LIMIT 5"
+   ROW-STORE al PAIR-SQL s"  LIMIT " TEXT-AFTER
+   s" labelled" STR:COUNT-SUB 1 T=
+   s" one read before the slice brings the other's row with it" T-LABEL
+   s" SELECT ?s ?n ?l WHERE { ?x <urn:name> ?s OPTIONAL { ?s <urn:name> ?n } OPTIONAL { ?s <urn:label> ?l } } ORDER BY ?l LIMIT 5"
+   ROW-STORE al PAIR-SQL s"  LEFT JOIN " STR:COUNT-SUB 1 T= ;
 
 \ ROW-STORE with label a text column.
 : TEXT-ROW-STORE ( ^ALLOC:allocator -- str ) {: al:^ :}

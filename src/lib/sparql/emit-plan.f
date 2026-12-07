@@ -128,6 +128,7 @@ STRUCTURE subject-row DERIVE addr
    FIELD from str
    FIELD slot slot
    FIELD alias str
+   FIELD maybe bool  \ left joined: NULL where its subject has no such row
 ;STRUCTURE
 
 STRUCTURE col DERIVE addr
@@ -255,8 +256,8 @@ STRUCTURE item DERIVE addr
    FIELD lookup bool
    \ An OPTIONAL's subject variable read by a unique slot, else 0.
    FIELD subject n
-   \ An OPTIONAL's unfolded group, which FOLD reads from the row or
-   \ folds; else NULL-PTR.
+   \ An OPTIONAL's group of one triple, not folded so that a row may give
+   \ its object; else NULL-PTR.
    FIELD unfolded ^relation
    \ A triple's: the part holding column k's variable, in bits 2k and 2k+1.
    FIELD parts n
@@ -582,7 +583,8 @@ STRUCTURE plan DERIVE addr
    FIELD optional n  \ the OPTIONAL's group being compiled, else 0
    \ The node whose compile runs.
    FIELD node n
-   \ The OPTIONALs set aside to join after the slice, in fold order.
+   \ The OPTIONALs set aside to join after the slice, in fold order but for
+   \ those that share a row, which follow the first of them.
    FIELD after-slice ^VEC:vector<^item>
    \ The kept rows' `lookup` joins, NULL-PTR until a reader of a `lookup`
    \ reads a kept row.
