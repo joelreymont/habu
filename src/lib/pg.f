@@ -844,13 +844,6 @@ FSM:DEFINE EXCHANGE ( exchange-event ) exchange exchange-event
    ;MATCH ;
 
 
-: RESULT-FOUND? ( n -- bool ) {: raw:n :}
-   RESULTS raw POOL:FIND MATCH nullable
-      none OF false ENDOF
-      some OF drop true ENDOF
-   ;MATCH ;
-
-
 \ The owner is stored before POOL:OPEN publishes the entry, so a found entry
 \ shows its owner.
 : CONN-SLOT ( connection -- n ) {: handle:connection :}
@@ -868,13 +861,24 @@ FSM:DEFINE EXCHANGE ( exchange-event ) exchange exchange-event
    raw ;
 
 
-\ A scoped result whose connection closed keeps its entry, with no PGresult,
-\ until its scope ends.
-: RESULT-SLOT ( n -- n ) {: raw:n :}
+\ The entry of a result handle the running task owns, found once, so a cell
+\ read checks the handle and reads the entry through one lookup. A scoped
+\ result whose connection closed keeps its entry, with no PGresult, until its
+\ scope ends.
+: RESULT-ENTRY ( n -- ^res-entry ) {: raw:n :}
    raw 0 < if E-HANDLE throw then
-   raw RESULT-FOUND? 0= if E-CLEARED throw then
-   raw RES-OWNER@ TASK:SELF-N <> if E-HANDLE throw then
-   raw RES-PG@ NULL-ADDR? if E-CLEARED throw then
+   RESULTS raw POOL:FIND MATCH nullable
+      none OF E-CLEARED throw ENDOF
+      some OF ENDOF
+   ;MATCH {: e :}
+   e RES-ENTRY-OWNER @ TASK:SELF-N <> if E-HANDLE throw then
+   e RES-ENTRY-PG @ NULL-ADDR? if E-CLEARED throw then
+   e ;
+
+
+\ The handle RESULT-ENTRY checked, for the words that take the handle.
+: RESULT-SLOT ( n -- n ) {: raw:n :}
+   raw RESULT-ENTRY drop
    raw ;
 
 
@@ -1744,38 +1748,38 @@ CALLBACK: NOTICE ( ^u8 ^u8 -- ) ;CALLBACK
    slot s" ROLLBACK" VERB ;
 
 
-: CELL-AT ( n row col -- n n n ) {: slot:n r:row c:col :}
+: CELL-AT ( ^res-entry row col -- ^res-entry n n ) {: e r:row c:col :}
    r ROW>N {: ri:n :}
    c COL>N {: ci:n :}
    ri 0 < if E-COLUMN throw then
    ci 0 < if E-COLUMN throw then
-   ri slot RES-ROWS @ >= if E-COLUMN throw then
-   ci slot RES-COLS @ >= if E-COLUMN throw then
-   slot ri ci ;
+   ri e RES-ENTRY-ROWS @ >= if E-COLUMN throw then
+   ci e RES-ENTRY-COLS @ >= if E-COLUMN throw then
+   e ri ci ;
 
 
-\ The cell CELL-AT answered, its slot read without checking it again.
-: VALUE$ ( n n n -- str ) {: slot:n ri:n ci:n :}
-   slot RES-PG @ {: res :}
+\ The cell CELL-AT answered, its entry read without checking it again.
+: VALUE$ ( ^res-entry n n -- str ) {: e ri:n ci:n :}
+   e RES-ENTRY-PG @ {: res :}
    res ri ci LIB-GETVALUE
    res ri ci LIB-GETLENGTH >str ;
 
 
-\ The cell CELL-AT answered, its slot read without checking it again.
-: CELL-NULL? ( n n n -- bool ) {: slot:n ri:n ci:n :}
-   slot RES-PG @ ri ci LIB-GETISNULL 0 <> ;
+\ The cell CELL-AT answered, its entry read without checking it again.
+: CELL-NULL? ( ^res-entry n n -- bool ) {: e ri:n ci:n :}
+   e RES-ENTRY-PG @ ri ci LIB-GETISNULL 0 <> ;
 
 
-: BINARY-COLUMN? ( n n -- bool ) {: slot:n ci:n :}
-   slot RES-PG @ ci LIB-FFORMAT BINARY-FORMAT = ;
+: BINARY-COLUMN? ( ^res-entry n -- bool ) {: e ci:n :}
+   e RES-ENTRY-PG @ ci LIB-FFORMAT BINARY-FORMAT = ;
 
 
-: COLUMN-AT ( n col -- ^u8 n )
-   {: slot:n c:col :}
-   slot RES-PG @ {: res :}
+: COLUMN-AT ( ^res-entry col -- ^u8 n )
+   {: e c:col :}
+   e RES-ENTRY-PG @ {: res :}
    c COL>N {: ci:n :}
    ci 0 < if E-COLUMN throw then
-   ci slot RES-COLS @ >= if E-COLUMN throw then
+   ci e RES-ENTRY-COLS @ >= if E-COLUMN throw then
    res ci ;
 
 
@@ -1822,6 +1826,11 @@ CALLBACK: NOTICE ( ^u8 ^u8 -- ) ;CALLBACK
 
 : PEEK ( PG:result -- PG:result n )
    RESULT>N dup RESULT-SLOT swap N>RESULT swap ;
+
+
+\ The entry of the result, for the column and cell readers.
+: PEEK-ENTRY ( PG:result -- PG:result ^res-entry )
+   RESULT>N dup RESULT-ENTRY swap N>RESULT swap ;
 
 
 \ libpq's parse message can quote the conninfo's values, a password
@@ -2916,43 +2925,43 @@ public
 
 
 : NAME$ ( PG:result col -- PG:result str ) {: c:col :}
-   PEEK c COLUMN-AT LIB-FNAME {: p :}
+   PEEK-ENTRY c COLUMN-AT LIB-FNAME {: p :}
    p NULL-ADDR? if E-COLUMN throw then
    p CSTR$ ;
 
 
 \ The column's type OID, as pg_type numbers it.
 : OID ( PG:result col -- PG:result u32 ) {: c:col :}
-   PEEK c COLUMN-AT LIB-FTYPE ;
+   PEEK-ENTRY c COLUMN-AT LIB-FTYPE ;
 
 
 \ The OID of the column's source table; 0 unless it is a plain table column.
 : TABLE ( PG:result col -- PG:result u32 ) {: c:col :}
-   PEEK c COLUMN-AT LIB-FTABLE ;
+   PEEK-ENTRY c COLUMN-AT LIB-FTABLE ;
 
 
 \ The column's attnum in its TABLE; 0 unless it is a plain table column.
 : TABLE-COL ( PG:result col -- PG:result n ) {: c:col :}
-   PEEK c COLUMN-AT LIB-FTABLECOL ;
+   PEEK-ENTRY c COLUMN-AT LIB-FTABLECOL ;
 
 
 \ The span, like NAME$, is libpq's bytes in the result, valid until the scope
 \ ends (CLEAR for a progress token) or the connection closes; a body copies it.
 : TEXT$ ( PG:result row col -- PG:result str ) {: r:row c:col :}
-   PEEK r c CELL-AT VALUE$ ;
+   PEEK-ENTRY r c CELL-AT VALUE$ ;
 
 
 : NULL? ( PG:result row col -- PG:result bool ) {: r:row c:col :}
-   PEEK r c CELL-AT CELL-NULL? ;
+   PEEK-ENTRY r c CELL-AT CELL-NULL? ;
 
 
 \ A NULL is E-TYPE, and so is a column BINARY-RESULT made binary: its bytes
 \ could parse as digits, as an int4's 825373492 reads 1234.
 : INT ( PG:result row col -- PG:result n ) {: r:row c:col :}
-   PEEK r c CELL-AT {: slot:n ri:n ci:n :}
-   slot ci BINARY-COLUMN? if E-TYPE throw then
-   slot ri ci CELL-NULL? if E-TYPE throw then
-   slot ri ci VALUE$ STR:>NUMBER? MATCH option
+   PEEK-ENTRY r c CELL-AT {: e ri:n ci:n :}
+   e ci BINARY-COLUMN? if E-TYPE throw then
+   e ri ci CELL-NULL? if E-TYPE throw then
+   e ri ci VALUE$ STR:>NUMBER? MATCH option
       none OF E-TYPE throw ENDOF
       some OF ENDOF
    ;MATCH ;

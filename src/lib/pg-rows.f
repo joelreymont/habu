@@ -44,8 +44,8 @@ $74 constant TRUE-BYTE            \ PostgreSQL renders a boolean as 't' or 'f'
 \ E-TYPE on a column BINARY-RESULT made binary, INT's check, for the readers
 \ that parse a cell's text: a binary bool's 01 would read as false.
 : NOT-BINARY ( PG:result row col -- PG:result ) {: r:row c:col :}
-   PEEK r c CELL-AT {: slot:n ri:n ci:n :}
-   slot ci BINARY-COLUMN? if E-TYPE throw then ;
+   PEEK-ENTRY r c CELL-AT {: e ri:n ci:n :}
+   e ci BINARY-COLUMN? if E-TYPE throw then ;
 
 
 : CELL$ ( PG:result n -- PG:result str ) {: c:n :}
