@@ -95,6 +95,7 @@ $3000 constant REQ-CAP
 $2800 constant BIG-HEADER-BYTES
 64000 constant LONG-TARGET-BYTES
 LONG-TARGET-BYTES $1000 + constant RES-CAP   \ room for the target echoed whole
+300000 constant LONG-RUN-BYTES    \ a call per byte overruns an 8 MiB stack
 $41 constant FILL-BYTE
 $80 constant ETAG-CAP
 $200001 constant LARGE-CAP        \ odd, and past 1 MiB
@@ -2458,6 +2459,70 @@ $7FFFFFFF constant FAR-MS
    T-LABEL-CLEAR ;
 
 
+: LONG-RUN+ ( n ^VEC:vector<u8> -- ) {: byte:n ask:^ :}
+   LONG-RUN-BYTES 0 ?do byte ask VEC:PUSH c! loop ;
+
+
+\ A GET whose one X-Blank value has the blanks on both its sides.
+: BLANK-HEADER-ASK ( ^VEC:vector<u8> -- ) {: ask:^ :}
+   s\" GET /api/ping HTTP/1.1\r\nHost: x\r\nConnection: close\r\nX-Blank:" ask VEC:APPEND
+   STR:SPACE ask LONG-RUN+
+   s" x" ask VEC:APPEND
+   STR:SPACE ask LONG-RUN+
+   s\" \r\n\r\n" ask VEC:APPEND ;
+
+
+: CHUNKED-HEAD$ ( -- str )
+   s\" POST /api/echo HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n" ;
+
+
+: ZERO-SIZE-ASK ( ^VEC:vector<u8> -- ) {: ask:^ :}
+   CHUNKED-HEAD$ ask VEC:APPEND
+   [char] 0 ask LONG-RUN+
+   s\" 5\r\nhello\r\n0\r\n\r\n" ask VEC:APPEND ;
+
+
+\ Sends the request the quotation appends; RES$ is its answer.
+: LONG-EXCHANGE ( [ ^VEC:vector<u8> -- ] -- ) {: fill :}
+   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: ask:^ :}
+   ask fill execute
+   ask VEC:BYTES RAW-EXCHANGE
+   ask VEC:DELETE ;
+
+
+\ The second chunk's size line, cut between its CR and LF: the server drops the
+\ first chunk from its window before it reads the LF.
+: SPLIT-SIZE-LINE ( -- )
+   REQ-RESET
+   CHUNKED-HEAD$ REQ+
+   s\" 1\r\na\r\n4\r" REQ+
+   REQ-U @ {: cut:n :}
+   s\" \nbcde\r\n0\r\n\r\n" REQ+
+   REQ$ cut RAW-SPLIT ;
+
+
+: ECHOED-5 ( -- )
+   s" HTTP/1.1 200 OK" BEGINS? TTRUE
+   S\" {\qbytes\q:5}" HAS? TTRUE ;
+
+
+: LONG-RUN-CASE ( -- )
+   $100000 HTTP:HEAD-CAP!
+   LOOPBACK 0 LARGE-IDLE-MS SERVE-ON
+   s" a header value of blanks is trimmed at any length" T-LABEL
+   [: BLANK-HEADER-ASK ;] LONG-EXCHANGE
+   s" HTTP/1.1 200 OK" BEGINS? TTRUE
+   s" a chunk-size line of zeros is read at any length" T-LABEL
+   [: ZERO-SIZE-ASK ;] LONG-EXCHANGE
+   ECHOED-5
+   s" a chunk-size line split between its CR and LF is read" T-LABEL
+   SPLIT-SIZE-LINE
+   ECHOED-5
+   HTTP:STOP
+   $1C00 HTTP:HEAD-CAP!
+   T-LABEL-CLEAR ;
+
+
 : REJECTED-ROUTE-CAP ( -- )
    s" POST" s" /api/rejected" -1 [: ECHO ;] HTTP:ROUTE-CAPPED ;
 
@@ -4057,6 +4122,7 @@ HB-TARGET-LINUX? 0= [if]
    HTTP:RUNNING? TFALSE
    LARGE-BODY-CASES
    HEAD-CAP-CASE
+   LONG-RUN-CASE
    ROUTE-CAP-CASES
    KEEP-ALIVE-TIMEOUT-CASE
    BODY-TIMEOUT-CASES

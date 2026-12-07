@@ -337,21 +337,24 @@ PLAIN-ERRORS
    line STR:DATA prefix STR:LEN >str prefix STR:=CI ;
 
 
-\ The record's header lines from `from` on, each moved down to `to` unless it
-\ describes the body; answers the length kept. A move only goes down, so the
+\ Answers the length of the header lines kept. A move only goes down, so the
 \ lines still to read are intact.
-: KEEP-LINES ( ^conn n n -- n ) {: rec:^conn from:n to:n :}
+: KEEP-LINES ( ^conn -- n ) {: rec:^conn :}
    rec HDR-BUF BUF:SPAN {: lines :}
-   from lines SPAN:LEN >= if to exit then
-   lines SPAN:$ LF from STR:SPLIT-NEXT drop {: line:str next:n :}
-   line BODY-HEADER? if rec next to RECURSE exit then
-   next lines SPAN:LEN min from - {: len:n :}
-   lines from len SPAN:SUB SPAN:$ lines to len SPAN:SUB SPAN:COPY
-   rec next to len + RECURSE ;
+   0 0
+   begin {: from:n to:n :}
+      from lines SPAN:LEN >= if to exit then
+      lines SPAN:$ LF from STR:SPLIT-NEXT drop {: line:str next:n :}
+      line BODY-HEADER? if next to else
+         next lines SPAN:LEN min from - {: len:n :}
+         lines from len SPAN:SUB SPAN:$ lines to len SPAN:SUB SPAN:COPY
+         next to len +
+      then
+   again ;
 
 
 : DROP-BODY-HEADERS ( ^conn -- ) {: rec:^conn :}
-   rec 0 0 KEEP-LINES BUF:N>BLEN rec HDR-BUF BUF:LEN!
+   rec KEEP-LINES BUF:N>BLEN rec HDR-BUF BUF:LEN!
    0 rec CONN-JSON-TYPED ! ;
 
 

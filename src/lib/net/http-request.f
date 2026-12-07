@@ -354,18 +354,25 @@ ENUM first-read taken empty closed failed ;ENUM
    -1 ;
 
 
+: BLANK-AT? ( ^conn n -- bool )
+   AT-BYTE {: c:n :}
+   c SP = c TAB = or ;
+
+
 : TRIM-LEFT ( ^conn n n -- n n ) {: rec:^conn at:n len:n :}
-   len 0 <= if at len exit then
-   rec at AT-BYTE {: c:n :}
-   c SP <> c TAB <> and if at len exit then
-   rec at 1+ len 1- RECURSE ;
+   at len
+   begin dup 0 > while
+      over rec swap BLANK-AT? 0= if exit then
+      1- swap 1+ swap
+   repeat ;
 
 
 : TRIM-RIGHT ( ^conn n n -- n n ) {: rec:^conn at:n len:n :}
-   len 0 <= if at len exit then
-   rec at len + 1- AT-BYTE {: c:n :}
-   c SP <> c TAB <> and if at len exit then
-   rec at len 1- RECURSE ;
+   at len
+   begin dup 0 > while
+      rec over at + 1- BLANK-AT? 0= if exit then
+      1-
+   repeat ;
 
 
 : TRIM-OWS ( ^conn n n -- n n ) {: rec:^conn at:n len:n :}
@@ -772,44 +779,50 @@ private
    again ;
 
 
-: WINDOW-LINE ( ^conn -- n ) {: rec:^conn :}
+: WINDOW-LINE ( ^conn n -- n ) {: rec:^conn start:n :}
    rec IN-U@ 1- {: limit:n :}
-   limit rec IN-AT@ ?do
+   limit start ?do
       rec i CRLF-AT? if i unloop exit then
    loop
    -1 ;
 
 
-\ The offset of the CRLF that ends the next framing line, with the window
-\ refilled until it holds one. A line that cannot fit the window is malformed.
+\ The offset of the CRLF that ends the next framing line, the window refilled
+\ until it holds one. A line that cannot fit the window is malformed.
 : ENSURE-LINE ( TCP4:connection ^conn n -- parse-result n )
    {: conn:TCP4:connection rec:^conn deadline:n :}
-   begin
-      rec WINDOW-LINE {: at:n :}
+   0
+   begin {: scanned:n :}
+      rec rec IN-AT@ scanned + WINDOW-LINE {: at:n :}
       at 0 >= if OK at exit then
       rec COMPACT
       rec IN-U@ IN-CAP >= if BAD -1 exit then
+      \ Counted from IN-AT, which COMPACT moves; the last byte is scanned again,
+      \ as it may be a CR whose LF the next fill brings.
+      rec AVAIL 1- 0 max {: next:n :}
       conn rec deadline FILL {: outcome:fill-outcome :}
       outcome FILLED? 0= if outcome OUTCOME>RESULT -1 exit then
+      next
    again ;
 
 
 : SIZE-TAIL? ( ^conn n n -- bool ) {: rec:^conn at:n end:n :}
-   at end >= if true exit then
-   rec at AT-BYTE {: c:n :}
-   c SEMICOLON = if true exit then
-   c SP = c TAB = or 0= if false exit then
-   rec at 1+ end RECURSE ;
+   rec at end at - TRIM-LEFT {: tail:n left:n :}
+   left 0= if true exit then
+   rec tail AT-BYTE SEMICOLON = ;
 
 
-: HEX-SCAN ( ^conn n n n -- n ) {: rec:^conn at:n end:n value:n :}
-   at end >= if value exit then
-   rec at AT-BYTE {: c:n :}
-   c STR:HEX-DIGIT? 0= if rec at end SIZE-TAIL? if value else -1 then exit then
-   c STR:HEX-DIGIT-VALUE {: digit:n :}
-   value MEM-MAX-N digit - HEX-BASE / > if -1 exit then
-   value HEX-BASE * digit + {: next:n :}
-   rec at 1+ end next RECURSE ;
+: HEX-SCAN ( ^conn n n -- n ) {: rec:^conn at:n end:n :}
+   0
+   end at ?do
+      rec i AT-BYTE {: value:n c:n :}
+      c STR:HEX-DIGIT? 0= if
+         rec i end SIZE-TAIL? if value else -1 then unloop exit
+      then
+      c STR:HEX-DIGIT-VALUE {: digit:n :}
+      value MEM-MAX-N digit - HEX-BASE / > if -1 unloop exit then
+      value HEX-BASE * digit +
+   loop ;
 
 
 \ A size line is one or more hex digits, optional spaces and tabs, then an
@@ -817,7 +830,7 @@ private
 : CHUNK-SIZE ( ^conn n n -- n ) {: rec:^conn at:n end:n :}
    end at <= if -1 exit then
    rec at AT-BYTE STR:HEX-DIGIT? 0= if -1 exit then
-   rec at end 0 HEX-SCAN ;
+   rec at end HEX-SCAN ;
 
 
 \ The CRLF that closes a chunk's data, and nothing else.

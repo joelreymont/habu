@@ -2833,21 +2833,17 @@ STRUCTURE gauge
    whole unit *  part unit * part-end part-at - TEN-POWER /  +
    unit-end ;
 
-\ The ms of the duration's terms from at on, added to the total; -1 when one
-\ does not parse.
-: TERMS-MS ( str n n -- n )
-   {: s:str at:n total:n :}
-   at s STR:LEN < 0= if total exit then
-   s at TERM-MS {: ms:n next:n :}
-   ms 0< if -1 exit then
-   s next total ms + RECURSE ;
-
 \ The ms a reset header's duration gives, such as 1s, 6m0s, 120ms or 1.5s, in
 \ hours, minutes, seconds and ms; -1 for an empty or any other text.
 : RESET-MS ( str -- n )
    {: s:str :}
    s STR:LEN 0= if -1 exit then
-   s 0 0 TERMS-MS ;
+   0 0 begin {: at:n total:n :}
+      at s STR:LEN < 0= if total exit then
+      s at TERM-MS {: ms:n next:n :}
+      ms 0< if -1 exit then
+      next total ms +
+   again ;
 
 \ Whether the header line's name is the name, letters in any case.
 : HEADER-NAMED? ( str str -- bool )
@@ -2856,21 +2852,23 @@ STRUCTURE gauge
    line STR:DATA name STR:LEN + c@ [char] : <> if false exit then
    line 0 name STR:LEN STR:SLICE name STR:=CI ;
 
-\ The trimmed value of the first header from at in the head named so, and
-\ true; false when none is.
-: HEADER-FROM ( str str n -- str bool )
-   {: head:str name:str at:n :}
-   head STR:LF at STR:SPLIT-NEXT {: line:str next:n more:bool :}
-   more 0= if line false exit then
-   line name HEADER-NAMED? if
-      line name STR:LEN 1+ line STR:LEN name STR:LEN - 1- STR:SLICE
-      STR:TRIM true exit
-   then
-   head name next RECURSE ;
+\ The trimmed value of the first header in the head named so, and true; false
+\ when none is.
+: FIND-HEADER ( str str -- str bool )
+   {: head:str name:str :}
+   0 begin {: at:n :}
+      head STR:LF at STR:SPLIT-NEXT {: line:str next:n more:bool :}
+      more 0= if line false exit then
+      line name HEADER-NAMED? if
+         line name STR:LEN 1+ line STR:LEN name STR:LEN - 1- STR:SLICE
+         STR:TRIM true exit
+      then
+      next
+   again ;
 
 \ The head's header named so as a whole number, -1 for none or another text.
 : HEADER-N ( str str -- n )
-   0 HEADER-FROM {: v:str found:bool :}
+   FIND-HEADER {: v:str found:bool :}
    found 0= if -1 exit then
    v STR:PARSE-POS MATCH option
       none OF -1 ENDOF
@@ -2879,7 +2877,7 @@ STRUCTURE gauge
 
 \ The head's reset header named so in ms, -1 for none or another text.
 : HEADER-MS ( str str -- n )
-   0 HEADER-FROM {: v:str found:bool :}
+   FIND-HEADER {: v:str found:bool :}
    found 0= if -1 exit then
    v RESET-MS ;
 
@@ -4251,16 +4249,21 @@ ENUM head-poll none fed spoiled answered failed ;ENUM
    line STR:LEN prefix STR:LEN < if false exit then
    line 0 prefix STR:LEN STR:SLICE prefix STR:=CI ;
 
-\ Writes each x-ratelimit-* line of the head from at, comma-separated after
-\ the first of them; written counts those already written.
-: RATE-LINES+ ( str n n -- )
-   {: head:str at:n written:n :}
-   head STR:LF at STR:SPLIT-NEXT {: line:str next:n more:bool :}
-   more 0= if exit then
-   line STR:TRIM {: t:str :}
-   t RATE-HEADER? 0= if head next written RECURSE exit then
-   written 0= if s"  " else s" , " then LOG:TEXT+ t LOG:TEXT+
-   head next written 1+ RECURSE ;
+\ Writes the line if it is an x-ratelimit-* one, after a comma unless it is
+\ the first; written counts those written before it.
+: RATE-LINE+ ( n str -- n )
+   {: written:n line:str :}
+   line RATE-HEADER? 0= if written exit then
+   written 0= if s"  " else s" , " then LOG:TEXT+ line LOG:TEXT+
+   written 1+ ;
+
+: RATE-LINES+ ( str -- )
+   {: head:str :}
+   0 0 begin {: written:n at:n :}
+      head STR:LF at STR:SPLIT-NEXT {: line:str next:n more:bool :}
+      more 0= if exit then
+      written line STR:TRIM RATE-LINE+ next
+   again ;
 
 \ The debug line of a WINDOWED? call's reply head: its x-ratelimit-* headers.
 : HEAD-REPORT ( str ^call -- )
@@ -4269,7 +4272,7 @@ ENUM head-poll none fed spoiled answered failed ;ENUM
    c NOTE$ {: note:str :}
    note STR:LEN 0<> if note LOG:TEXT+ s" : " LOG:TEXT+ then
    s" head" LOG:TEXT+
-   head 0 0 RATE-LINES+
+   head RATE-LINES+
    LOG:;LINE ;
 
 \ Writes a meter's limit, unless it is -1, and its unit; written counts the
