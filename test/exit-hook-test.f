@@ -314,8 +314,8 @@ variable WANT-U
    poutu s" reaped 20" OUT-HAS? TTRUE
    poutu perru prc 0 EXPECT-RC ;
 
-\ FS:REPLACE-STAGED registers the sibling it reserves, so a `die` inside the
-\ filler - the image writer's on a failed open or write - takes the sibling
+\ FS:REPLACE-STAGED registers its stage directory, so a `die` inside the
+\ filler - the image writer's on a failed open or write - takes the stage
 \ with it, and the file it was replacing stays as it was: one file, its old
 \ bytes.
 16 constant STAGED-CAP
@@ -347,7 +347,7 @@ variable STAGED-FILES
    S\"    CHILD-OUT [: CHILD-FILL ;] FS:REPLACE-STAGED ;\n" TEXT+
    S\" CHILD-MAIN\n" TEXT+
    RUN-CHILD {: outu:n erru:n rc:n :}
-   s" a die while a file is replaced keeps it and removes the sibling" T-LABEL
+   s" a die while a file is replaced keeps it and removes the stage" T-LABEL
    outu erru rc 7 EXPECT-RC
    erru s" child: dying" ERR-HAS? TTRUE
    TREE$ s" out" STAGED-OUT-BUF FS:JOIN-PATH STAGED-OUT-U !

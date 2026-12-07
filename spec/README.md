@@ -1293,3 +1293,33 @@ directory beside the other's, which its scan never probed; ProbeStage with
 `IF stage[q] = "held"` made `IF FALSE`, a stage directory removed without the
 probe, violates NoLiveStageRemoved, an IN process's HELD stage directory
 removed.
+
+## Staged
+
+`Staged.tla` models the stage-directory lock machine
+(`src/lib/fs-mutate.f` STAGED-REPLACE and FS:RECLAIM-STAGED): writers that
+replace one target file through a stage directory beside it, reclaimers that
+remove the stages of dead writers, and a kill at any step.
+
+Check it from the repository root:
+
+```sh
+tlc -workers auto -metadir /tmp/habu-tlc -config spec/Staged.cfg spec/Staged.tla
+```
+
+A pass ends "Model checking completed. No error has been found."
+
+Three mutants, each a cfg with one constant made FALSE, must fail:
+`Staged-wcheck.cfg` (WriterCheck), a writer that skips its check, violates
+Live, a writer filling a directory a reclaimer removed between the writer's
+open and its lock; `Staged-lockfail.cfg` (LockFailSkips), a reclaimer whose
+lock fails going on to remove, violates Holder, removing a live writer's
+directory; `Staged-rcheck.cfg` (ReclaimCheck), a reclaimer that skips its
+check, violates Holder, its name rebound between its open and its lock and
+the new directory, which another holds, removed:
+
+```sh
+tlc -workers auto -metadir /tmp/habu-tlc -config spec/Staged-wcheck.cfg spec/Staged.tla
+tlc -workers auto -metadir /tmp/habu-tlc -config spec/Staged-lockfail.cfg spec/Staged.tla
+tlc -workers auto -metadir /tmp/habu-tlc -config spec/Staged-rcheck.cfg spec/Staged.tla
+```

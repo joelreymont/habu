@@ -12,6 +12,8 @@ require src/lib/vector.f
 require src/lib/le.f
 require src/lib/os-file.f
 require src/lib/fs-identity.f
+require src/lib/fs-lock.f
+require src/lib/fs-list.f
 require src/lib/span.f
 require src/lib/memory.f
 require src/lib/at-exit.f
@@ -803,10 +805,6 @@ private
    repeat drop
    E-FS-IO ERRNO-FAIL ;
 
-: RESERVE-MODE ( str n -- str n ) {: path:str mode :}
-   path STR:LEN 0 < if CAUSE-CLEAR E-FS-PATH throw then
-   path STR:DATA path ATOMIC-BASE-OFF >str mode RESERVE-IN ;
-
 \ A new `.tmp-*` file in dir, built in ATOMIC-PATH after dir's prefix there.
 : RESERVE-DIR ( str n -- str n ) {: dir:str mode :}
    dir STR:LEN 0 <= if CAUSE-CLEAR E-FS-PATH throw then
@@ -816,8 +814,9 @@ private
 public
 \ Opens a new `.tmp-*` sibling of path, the caller's to remove; this task's next
 \ sibling, ATOMIC-WRITE-* or ATOMIC-TARGET ends its path. A throw sets FS:ERRNO.
-: RESERVE-SIBLING ( str -- str n )
-   MODE-0644 RESERVE-MODE ;
+: RESERVE-SIBLING ( str -- str n ) {: path:str :}
+   path STR:LEN 0 < if CAUSE-CLEAR E-FS-PATH throw then
+   path STR:DATA path ATOMIC-BASE-OFF >str MODE-0644 RESERVE-IN ;
 
 \ Replace path's file with src's bytes; a reader or crash sees old or whole new,
 \ durable as ATOMIC-SYNC-DIR says. A throw sets FS:ERRNO; one from the
@@ -1235,6 +1234,17 @@ private
       path REMOVE-FILE
    then then ;
 
+\ Throws the code, its FS:ERRNO the cause: "cannot VERB `PATH`: why", no why for
+\ a cause of 0.
+: CANNOT-STOP ( str str n n -- )
+   {: verb:str path:str cause:n code:n :}
+   cause CAUSE!
+   REASON:OPEN
+   s" cannot " REASON:APPEND  verb REASON:APPEND
+   s"  " REASON:APPEND  path false REASON:QUOTE
+   cause 0<> if s" : " REASON:APPEND  cause ERRNO$ REASON:APPEND then
+   code REASON:STOP ;
+
 \ Under the lock. Newest first, so a parent registered before its child goes
 \ after it. Every slot is tried; the first removal that threw is thrown again
 \ after the last, with its FS:ERRNO, which a later removal's syscalls replace,
@@ -1248,11 +1258,7 @@ private
    0 CLEANUP-N !
    {: first:n cause:n slot:n :}
    first 0= if exit then
-   cause CAUSE!
-   REASON:OPEN
-   s" cannot remove " REASON:APPEND  slot CLEANUP-PATH false REASON:QUOTE
-   cause 0<> if s" : " REASON:APPEND  cause ERRNO$ REASON:APPEND then
-   first REASON:STOP ;
+   s" remove" slot CLEANUP-PATH cause first CANNOT-STOP ;
 
 public
 \ THE RUN HOLDS THE LOCK FROM ITS FIRST SLOT TO ITS LAST. A slot's path is read
@@ -1367,10 +1373,9 @@ public
    s [: CLEANUP-DROP ;] [: CLEANUP-RELEASE ;] finally ;
 
 private
-\ The sibling is umasked 0644, or 0600 over a regular file; once open for the
-\ sync it takes that file's mode plus fill's execute bits. The handle is opened
-\ for writing first: Windows denies a flush through a handle opened after the
-\ mode makes the file read-only.
+\ Once open for the sync, f takes the replaced regular file's mode plus fill's
+\ execute bits. The handle is opened for writing first: Windows denies a flush
+\ through a handle opened after the mode makes the file read-only.
 : STAGED-SYNC ( str n bool -- )
    {: tmp:str mode:n durable:bool :}
    mode 0 >= if
@@ -1383,10 +1388,139 @@ private
       then
       durable if ATOMIC-SYNC else ORDER-SYNC then ;] SYNC-FD ;
 
-\ Stack-preserving under `catch`, the sibling left to remove.
-: STAGED-RUN ( R str str n bool [ R str -- R ] -- R str str n bool [ R str -- R ] )
-   {: path:str tmp:str mode:n durable:bool fill :}
-   tmp CLEANUP+
+\ FS:REPLACE-STAGED is a machine over one stage directory beside the target.
+\ RESERVE makes `.habu-stage-<digits>` owner-only in the target's directory,
+\ copies its path into the call's own bytes, opens it, takes its flock without
+\ waiting and checks that the name, not followed, is still that directory.
+\ Then it creates `<stage>/f` exclusively, 0600 over a regular file and 0644
+\ otherwise, and checks that f has the directory's owner: with another, the
+\ directory is one another user put under the name between the mkdir and the
+\ open. The effective user is not compared: a mount that maps owners gives
+\ RESERVE's own directory another. A name gone before the open, a lock another
+\ holds or a failed check goes back to the mkdir, f unlinked and the directory
+\ left to whoever took it; nothing is written into f before the checks pass.
+\ RESERVE has no bound: each turn needs another process to lock or remove the
+\ directory between its mkdir and its lock. A create of f that fails removes
+\ the stage if the effective user owns it. Any other throw in RESERVE after its
+\ mkdir leaves the stage unlocked, empty or holding an empty f, as a kill does,
+\ for FS:RECLAIM-STAGED to remove.
+\ FILL registers the stage with the exit cleanup and hands f to the fill. SYNC
+\ puts f's data on disk and RENAME moves it over the target. REMOVE removes the
+\ empty stage and the call returns. A throw in FILL, SYNC or RENAME goes to
+\ ABANDON, which removes the stage's tree and rethrows the first cause. Both
+\ report a removal that failed on fd 2, forget the registration and then close
+\ the descriptor, which drops the lock: the exit cleanup removes only a stage
+\ still locked, and a failed removal leaves what a killed writer leaves. The
+\ kernel drops a dead holder's lock, so a stage whose lock another process
+\ takes has no live writer.
+\ FS:RECLAIM-STAGED removes the stages dead writers left. It LISTs a directory
+\ for the effective user's directories named exactly as RESERVE names one,
+\ opens and locks each as RESERVE does, and checks that the name is still that
+\ directory and still the user's. It skips one whose name went, whose lock
+\ another holds or that fails a check. It REMOVEs the tree of one that passes
+\ before the descriptor's close drops the lock. On a mount that gives the
+\ user's files another owner it finds none.
+EXPORT OS-FILE:LIBC-UID@
+EXPORT OS-FILE:GETEUID
+
+: STAGE-PREFIX$ ( -- str )
+   s" .habu-stage" ;
+
+\ Whether the name, not followed, is a directory; its status is in STAT-BUF.
+: STAGE-DIR? ( str -- bool ) {: stage:str :}
+   AT-CWD stage LSTAT-AT? 0= if false exit then
+   STAT-BUF LIBC-MODE@ S-IFMT and S-IFDIR = ;
+
+\ Whether the name, not followed, is a directory with dir's device and inode.
+: STAGE-HELD? ( str fd -- bool ) {: stage:str dir:fd :}
+   dir STAT-BUF FD-IDENTITY {: device:n inode:n :}
+   stage STAGE-DIR? 0= if false exit then
+   STAT-BUF DEVICE-INODE inode = swap device = and ;
+
+\ Whether the file whose status is in STAT-BUF is the effective user's.
+: STAGE-MINE? ( -- bool )
+   STAT-BUF LIBC-UID@ GETEUID = ;
+
+\ The stage's descriptor, or -1 when its name went before the open. EACCES
+\ throws: a RESERVE that cannot open what it made would turn for ever.
+: STAGE-OPEN ( str -- n ) {: stage:str :}
+   stage >PATHZ OS-FILE:OPEN-LOCK-DIR {: opened:n :}
+   opened 0 >= if opened exit then
+   OS-FILE:ERRNO ENOENT = if -1 exit then
+   stage OPEN-CALL-FAIL ;
+
+\ Whether dir is locked now and the stage's name still names it.
+: STAGE-CLAIM? ( str fd -- bool ) {: stage:str dir:fd :}
+   dir FS-LOCK:TRY if stage dir STAGE-HELD? else false then ;
+
+\ The claim's answer; dir is closed on false and on a throw.
+: STAGE-TAKE? ( fd [ -- bool ] -- bool ) {: dir:fd claim :}
+   claim catch {: code:n :}
+   code 0<> if
+      ERRNO {: cause:n :}
+      dir FD>N CLOSE-FD drop
+      cause CAUSE!  code throw
+   then
+   {: held:bool :}
+   held 0= if dir FD>N CLOSE-FD drop then
+   held ;
+
+: FD-OWNER ( n -- n )
+   STAT-BUF OS-FILE:FSTAT 0<> if E-FS-STAT ERRNO-FAIL then
+   STAT-BUF LIBC-UID@ ;
+
+\ Opens the stage's new f by dir's descriptor: a directory's other owner may
+\ move its name. Windows' descriptor is the lock's stream, so there by path.
+: STAGE-CREATE ( str fd n -- n ) {: tmp:str dir:fd mode:n :}
+   HB-TARGET-WINDOWS? if
+      tmp >PATHZ EXCL-WRITE-FLAGS mode OS-FILE:OPEN-ERRNO exit
+   then
+   dir FD>N S\" f\z" STR:DATA EXCL-WRITE-FLAGS mode OS-FILE:OPEN-AT ;
+
+\ Creates the stage's empty f with the mode; false, f unlinked, when dir has
+\ another owner. A create that fails first removes the stage, if the user's.
+: STAGE-FILE? ( str str fd n -- bool ) {: stage:str tmp:str dir:fd mode:n :}
+   tmp dir mode STAGE-CREATE {: file:n :}
+   file 0 < if
+      OS-FILE:ERRNO {: cause:n :}
+      STAGE-MINE? if stage >PATHZ OS-FILE:RMDIR drop then
+      cause CAUSE!  tmp OPEN-FAIL
+   then
+   [: file FD-OWNER dir FD>N FD-OWNER = ;] catch {: code:n :}
+   code 0<> if
+      ERRNO {: cause:n :}
+      file CLOSE-FD drop
+      cause CAUSE!  code throw
+   then
+   {: own:bool :}
+   file CLOSE-FD 0<> if E-FS-IO ERRNO-FAIL then
+   own 0= if dir FD>N S\" f\z" STR:DATA 0 OS-FILE:UNLINK-AT drop then
+   own ;
+
+\ RESERVE with f's mode: the paths of the stage and its f, in dst, and the
+\ stage's locked descriptor. The base leaves room for both within PATH-CAP.
+: STAGE-RESERVE ( str n SPAN:span<u8> -- str str fd )
+   {: base:str mode:n dst :}
+   base STR:LEN STAGE-PREFIX$ STR:LEN 2 + TEMP-DIR-BASE-MAX > if
+      CAUSE-CLEAR E-FS-CAPACITY throw
+   then
+   begin
+      base STAGE-PREFIX$ MKTEMP-DIR-IN s" /f" dst SUFFIX-PATH {: u:n :}
+      dst u 2 - SPAN:TAKE SPAN:$ {: stage:str :}
+      dst u SPAN:TAKE SPAN:$ {: tmp:str :}
+      stage STAGE-OPEN {: opened:n :}
+      opened 0 >= if
+         opened >FD {: dir:fd :}
+         dir [: stage dir STAGE-CLAIM?
+            if stage tmp dir mode STAGE-FILE? else false then ;]
+         STAGE-TAKE? if stage tmp dir exit then
+      then
+   again ;
+
+\ FILL, SYNC and RENAME, stack-preserving under `catch`.
+: STAGED-RUN ( R str str str n bool [ R str -- R ] -- R str str str n bool [ R str -- R ] )
+   {: path:str stage:str tmp:str mode:n durable:bool fill :}
+   stage CLEANUP-TREE+
    tmp fill execute
    tmp mode durable STAGED-SYNC
    durable if
@@ -1394,57 +1528,48 @@ private
    else
       tmp path RENAME-FILE
    then
-   path tmp mode durable fill ;
+   path stage tmp mode durable fill ;
 
 : STAGED-CLEAN ( str -- str )
-   dup ATOMIC-CLEAN-TEMP ;
+   dup REMOVE-TREE ;
 
-: STAGED-FORGET ( str -- str )
-   dup CLEANUP-FORGET ;
-
-: STAGED-REPLACE ( R str [ R str -- R ] bool -- R )
-   {: path:str fill durable:bool :}
-   path ATOMIC-OLD-MODE {: mode:n :}
-   mode 0 >= if MODE-PRIVATE-FILE else MODE-0644 then {: create-mode :}
-   path create-mode RESERVE-MODE {: tmp:str fd :}
-   fd CLOSE-FD 0<> if
-      OS-FILE:ERRNO {: close-cause:n :}
-      CAUSE-CLEAR
-      tmp [: STAGED-CLEAN ;] catch {: clean-code:n :}
-      drop
-      clean-code 0<> if
-         s" staged replacement" s" close cleanup" clean-code
-         tmp s" " STAGED-REPORT
-      then
-      E-FS-IO close-cause CAUSE-FAIL
+\ REMOVE's and ABANDON's end of the hold, by the removal each makes.
+: STAGE-END ( str fd [ -- ] -- ) {: stage:str dir:fd remove :}
+   CAUSE-CLEAR
+   remove catch {: code:n :}
+   code 0<> if
+      s" staged replacement" s" cleanup" code stage s" " STAGED-REPORT
    then
-   path tmp mode durable fill [: STAGED-RUN ;] catch
+   stage CLEANUP-FORGET
+   dir FD>N CLOSE-FD drop ;
+
+: STAGED-SCOPE ( R str [ R str -- R ] bool ^u8 NUM:alloc-byte-len -- R )
+   MEM:ALLOCATION>SPAN {: path:str fill durable:bool buf :}
+   path STR:LEN 0 < if CAUSE-CLEAR E-FS-PATH throw then
+   path ATOMIC-OLD-MODE {: mode:n :}
+   path ATOMIC-BASE-OFF {: off:n :}
+   off 0= if s" ." else path STR:DATA off >str PREFIX-DIR then
+   mode 0 >= if MODE-PRIVATE-FILE else MODE-0644 then
+   buf STAGE-RESERVE {: stage:str tmp:str dir:fd :}
+   path stage tmp mode durable fill [: STAGED-RUN ;] catch
    {: code:n :}
-   drop drop drop drop drop
+   drop drop drop drop drop drop
    code 0<> if
       ERRNO {: cause:n :}
-      CAUSE-CLEAR
-      tmp [: STAGED-CLEAN ;] catch {: clean-code:n :}
-      drop
-      clean-code 0= if
-         CAUSE-CLEAR
-         tmp [: STAGED-FORGET ;] catch {: forget-code:n :}
-         drop
-         forget-code 0<> if
-            s" staged replacement" s" cleanup registration" forget-code
-            tmp s" " STAGED-REPORT
-         then
-      else
-         s" staged replacement" s" cleanup" clean-code
-         tmp s" " STAGED-REPORT
-      then
+      stage dir [: stage REMOVE-TREE ;] STAGE-END
       cause CAUSE!  code throw
    then
-   tmp CLEANUP-FORGET ;
+   stage dir [: stage REMOVE-DIR ;] STAGE-END ;
+
+: STAGED-REPLACE ( R str [ R str -- R ] bool -- R )
+   PATH-CAP MEM:BYTES-ALLOC-LEN [: STAGED-SCOPE ;] MEM:WITH-BYTES ;
 
 public
-\ Renames fill's synced sibling over path, else removes it; fill must not end
-\ RESERVE-SIBLING's path. Throws set FS:ERRNO or keep fill's, E-FS-SYNC after.
+\ Renames fill's synced file over path, else removes it. The fill gets `f` in
+\ a `.habu-stage-*` directory beside path that the call holds under flock and
+\ removes before it returns; a removal that fails is one line on fd 2, no
+\ throw. A file system without flock is E-FS-IO. Throws set FS:ERRNO or keep
+\ fill's, E-FS-SYNC after the rename.
 : REPLACE-STAGED ( R str [ R str -- R ] -- R )
    true STAGED-REPLACE ;
 
@@ -1452,6 +1577,87 @@ public
 \ the whole new one, or none where there was none.
 : REPLACE-CACHED ( R str [ R str -- R ] -- R )
    false STAGED-REPLACE ;
+
+private
+\ One RECLAIM-STAGED call: the entry's path, and the first failure's code, 0
+\ before one, its errno and its path.
+STRUCTURE reclaim DERIVE addr
+   FIELD code n
+   FIELD cause n
+   FIELD len n
+   BUFFER failed PATH-CAP
+   BUFFER path PATH-CAP
+;STRUCTURE
+
+: B32-DIGIT? ( n -- bool ) {: c:n :}
+   c [char] 0 >= c [char] 9 <= and
+   c [char] a >= c [char] v <= and or ;
+
+: TEMP-DIGITS? ( str -- bool ) {: s:str :}
+   s STR:LEN TEMP-DIGITS <> if false exit then
+   true TEMP-DIGITS 0 ?do s STR:DATA i + c@ B32-DIGIT? and loop ;
+
+\ Whether the name is one MKTEMP-DIR-IN gives a stage.
+: STAGE-NAME? ( str -- bool ) {: name:str :}
+   name STAGE-PREFIX$ STR:STARTS-WITH? 0= if false exit then
+   STAGE-PREFIX$ STR:LEN {: at:n :}
+   name STR:LEN at <= if false exit then
+   name STR:DATA at + c@ DASH <> if false exit then
+   name STR:DATA at + 1+  name STR:LEN at - 1- >str TEMP-DIGITS? ;
+
+\ The owner is read again under the lock: the name may have gone to another
+\ user's directory before the open.
+: STAGE-RECLAIM ( str -- ) {: stage:str :}
+   stage STAGE-DIR? 0= if exit then
+   STAGE-MINE? 0= if exit then
+   stage STAGE-OPEN {: opened:n :}
+   opened 0 < if exit then
+   opened >FD {: dir:fd :}
+   dir [: stage dir STAGE-CLAIM? STAGE-MINE? and ;] STAGE-TAKE? 0= if exit then
+   [: stage REMOVE-TREE ;] catch {: code:n :}
+   ERRNO {: cause:n :}
+   opened CLOSE-FD drop
+   code 0<> if cause CAUSE!  code throw then ;
+
+: FAILED! ( str n n ^reclaim -- )
+   {: stage:str cause:n code:n pass:^ :}
+   pass RECLAIM-CODE @ 0<> if exit then
+   stage pass RECLAIM-FAILED SPAN:COPY
+   stage STR:LEN pass RECLAIM-LEN !
+   cause pass RECLAIM-CAUSE !
+   code pass RECLAIM-CODE ! ;
+
+: RECLAIM-ENTRY ( str str ^reclaim -- )
+   {: name:str base:str pass:^ :}
+   name STAGE-NAME? 0= if exit then
+   base name pass RECLAIM-PATH JOIN-PATH-INTO {: u:n :}
+   pass RECLAIM-PATH u SPAN:TAKE SPAN:$ {: stage:str :}
+   [: stage STAGE-RECLAIM ;] catch ERRNO {: code:n cause:n :}
+   code 0<> if stage cause code pass FAILED! then ;
+
+: RECLAIM-LIST ( str ^reclaim -- ) {: base:str pass:^ :}
+   base [: base pass RECLAIM-ENTRY ;] FS-LIST:EACH ;
+
+: RECLAIM-STOP ( ^reclaim -- ) {: pass:^ :}
+   s" remove"
+   pass RECLAIM-FAILED pass RECLAIM-LEN @ SPAN:TAKE SPAN:$
+   pass RECLAIM-CAUSE @ pass RECLAIM-CODE @ CANNOT-STOP ;
+
+: RECLAIM-SCOPE ( str ^reclaim -- ) {: base:str pass:^ :}
+   [: base pass RECLAIM-LIST ;] catch ERRNO {: code:n cause:n :}
+   pass RECLAIM-CODE @ 0<> if pass RECLAIM-STOP then
+   code 0= if exit then
+   \ A stage path past PATH-CAP is no failure to list.
+   cause 0= if code throw then
+   s" list" base cause code CANNOT-STOP ;
+
+public
+\ Removes from directory path each `.habu-stage-*` directory REPLACE-STAGED or
+\ REPLACE-CACHED left when its process died. A live writer's stays, and one the
+\ effective user does not own, so all on a mount that maps the user to another.
+\ Each is tried, then the first failure is thrown. A throw sets FS:ERRNO.
+: RECLAIM-STAGED ( str -- )
+   [type] reclaim [: RECLAIM-SCOPE ;] MEM:WITH-RECORD ;
 
 private
 \ A group entry: the sibling's and the target's byte counts, a cell each, then their bytes.

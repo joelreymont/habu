@@ -1276,7 +1276,7 @@ SUITE fs-mutate
    src/lib/fs-rename-noreplace-test.f
 ;SUITE
 
-\ Host failures come from an LD_PRELOAD shim of glibc's fsync and renameat2.
+\ Host failures come from an LD_PRELOAD shim of glibc's calls.
 HB-TARGET-LINUX? [if]
 SUITE fs-atomic-faults
    test/fs-atomic-faults.f

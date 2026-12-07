@@ -740,8 +740,8 @@ variable COPY-RUN-AT
 \ build's kind and stores the program's entry. Only an engine's records read
 \ facts texts, so only an engine's link places those the build's body held,
 \ after every file, where no file's literal can name one. The program goes to
-\ a sibling renamed over the path: macOS kills a signed program rewritten in
-\ place.
+\ a file staged beside the path and renamed over it: macOS kills a signed
+\ program rewritten in place.
 : WRITE-PROGRAM ( str RTARGET:image -- )
    {: path:str image:RTARGET:image :}
    ENGINE? @ if 0 PLACE-FACTS then

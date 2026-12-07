@@ -6,9 +6,11 @@
 \ directory an ended child left stays; a file a child staged lands beside its
 \ target, not in its stage directory; a tree whose stage directory cannot be
 \ opened is removed; a file in stage/ stays; PATH-KEY$ answers a stamp for no
-\ regular file, or differs from KEY$ for the running hb.
-\ Each case runs a child hb, since a process enters once. The child is the same
-\ file as this hb, so both share KEY$ and OWN-PATH.
+\ regular file, or differs from KEY$ for the running hb; a build leaves a dead
+\ writer's stage directory beside its -o, or fails for one it cannot remove.
+\ Each case runs a child hb, since a process enters once, and hb-build reads
+\ its argv. The child is the same file as this hb, so both share KEY$ and
+\ OWN-PATH.
 require src/lib/test/assert.f
 require src/lib/string.f
 require src/lib/heap.f
@@ -20,6 +22,8 @@ require src/lib/fs-lock.f
 require src/lib/process.f
 require src/lib/process-argv.f
 require src/lib/process-env.f
+require src/lib/process-cwd.f
+require test/pcap-result.f
 require src/lib/engine-candidate.f
 require src/lib/engine-id.f
 require src/lib/build-out.f
@@ -40,6 +44,8 @@ create LEFT-BUF PATH-CAP allot
 create OBJ-BUF PATH-CAP allot
 create DIR-BUF PATH-CAP allot
 create PREV-BUF PATH-CAP allot
+create DRIVER-BUF PATH-CAP allot
+create DEAD-BUF PATH-CAP allot
 variable ROOT-U
 variable SCRIPT-U
 variable TMP-SEEN
@@ -210,6 +216,66 @@ variable LEFT-U
    ROOT$ s" none" A-BUF JOIN ENGINE-ID:PATH-KEY$ STR:LEN 0 T=
    ROOT$ ENGINE-ID:PATH-KEY$ STR:LEN 0 T= ;
 
+\ ROOT/build holds a build's source, its -o and a dead writer's stage directory.
+: BUILD-DIR$ ( -- str ) ROOT$ s" build" DIR-BUF JOIN ;
+: DEAD$ ( -- str ) BUILD-DIR$ s" .habu-stage-0000000a" DEAD-BUF JOIN ;
+
+: DEAD-MAKE ( -- )
+   DEAD$ FS:MAKE-DIR
+   DEAD$ s" f" A-BUF JOIN s" dead" FS:ATOMIC-WRITE-FILE ;
+
+\ Builds p.f in BUILD-DIR$ to the -o, under the out root a build run here
+\ takes, so both share hb's objects: ERR's length.
+: RUN-BUILD ( str -- n ) {: out:str :}
+   SOURCE-ROOT:CWD$ s" tools/hb-build.f" DRIVER-BUF JOIN {: driver:str :}
+   PROC-ARGV-ENV-RESET
+   s" --load" PROC-ARGV+  driver PROC-ARGV+  s" --" PROC-ARGV+
+   s" p.f" PROC-ARGV+  s" -o" PROC-ARGV+  out PROC-ARGV+
+   s" HABU_OUT" BUILD-OUT:BASE$ PROC-ENV+
+   PROC-ENV-INHERIT-MISSING
+   ENGINE-CANDIDATE:PATH$ BUILD-DIR$
+   OUT CAP >LEN ERR CAP >LEN PROCESS:WAIT-FOREVER
+   PROC-CWD:RUN-ARGV-ENV-CWD-CAPTURE PCAP-RESULT:>N {: outu:n erru:n rc:n :}
+   rc 0<> if OUT outu >str type ERR erru >str type cr then
+   rc 0 T=
+   erru ;
+
+\ `hb-build: cannot remove `STAGE`: why`, alone on fd 2.
+: ONE-LINE ( n -- ) {: erru:n :}
+   ERR erru >str {: got:str :}
+   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: v:^ :}
+   s" hb-build: cannot remove `" v VEC:APPEND
+   DEAD$ v VEC:APPEND  s" `: " v VEC:APPEND
+   got v VEC:BYTES STR:STARTS-WITH? TTRUE
+   v VEC:DELETE
+   got 10 STR:COUNT-CHAR 1 T=
+   ERR erru + 1- c@ 10 T= ;
+
+\ The second build finds -o as it would write it.
+: CASE-BUILD-STAGE ( -- )
+   BUILD-DIR$ FS:MAKE-DIR
+   BUILD-DIR$ s" p.f" A-BUF JOIN S\" : MAIN ( -- ) ;\n" FS:ATOMIC-WRITE-FILE
+   DEAD-MAKE
+   s" a build removes a dead stage directory beside -o" T-LABEL
+   BUILD-DIR$ s" p" B-BUF JOIN RUN-BUILD 0 T=
+   DEAD$ FS:EXISTS? TFALSE
+   DEAD-MAKE
+   s" so does an unchanged build" T-LABEL
+   BUILD-DIR$ s" p" B-BUF JOIN RUN-BUILD 0 T=
+   DEAD$ FS:EXISTS? TFALSE
+   DEAD-MAKE
+   s" so does a build whose -o has no directory part" T-LABEL
+   s" p" RUN-BUILD 0 T=
+   DEAD$ FS:EXISTS? TFALSE
+   DEAD-MAKE
+   DEAD$ s" sub" A-BUF JOIN {: sub:str :}
+   sub FS:MAKE-DIR
+   sub s" kept" B-BUF JOIN s" kept" FS:ATOMIC-WRITE-FILE
+   sub $140 FS:CHMOD-MODE
+   s" a stage directory a build cannot remove is one line naming it" T-LABEL
+   [: BUILD-DIR$ s" p" B-BUF JOIN RUN-BUILD ONE-LINE ;]
+   [: DEAD$ s" sub" A-BUF JOIN FS:MODE-PRIVATE-DIR FS:CHMOD-MODE ;] finally ;
+
 : BODY ( -- )
    PREPARE
    CASE-LEFT
@@ -217,7 +283,8 @@ variable LEFT-U
    CASE-RECORD
    CASE-SHUT
    CASE-STRAY
-   CASE-PATH-KEY ;
+   CASE-PATH-KEY
+   CASE-BUILD-STAGE ;
 
 : RUN ( -- )
    T-RESET

@@ -1162,6 +1162,10 @@ public
 : LIBC-DEV@ ( ^u8 -- n ) STAT-DEV-OFF + LE:U32@ ;
 
 private
+\ The stat64 layout holds no owner here: every file counts as the caller's.
+: LIBC-UID@ ( ^u8 -- n ) drop 0 ;
+: GETEUID ( -- u32 ) 0 ;
+
 \ glibc's strerror text for each errno this file names, empty for any other.
 : KNOWN-TEXT ( n -- str )
    dup EPERM = if drop s" Operation not permitted" exit then

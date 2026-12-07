@@ -83,9 +83,9 @@ variable HBB-ELAPSED-NS
    s STR:LEN PATH-CAP > if s" hb-build: source path too long" EXIT-STATUS:USAGE die then
    s HBB-SRC! ;
 
-\ -o is replaced by renaming over it a sibling made in its directory
-\ (src/lib/fs-mutate.f FS:REPLACE-STAGED). Before it builds anything the CLI
-\ rejects by name an -o longer than PATH-CAP bytes, one with no last name,
+\ -o is replaced by renaming over it a file made in a stage directory beside
+\ it (src/lib/fs-mutate.f FS:REPLACE-STAGED). Before it builds anything the
+\ CLI rejects by name an -o longer than PATH-CAP bytes, one with no last name,
 \ one in a directory that is not there, and one that is a directory, which a
 \ rename cannot replace. The host alone judges the last name's length. An -o
 \ with no directory part goes in the working directory.
@@ -307,9 +307,24 @@ TYPED-VARIABLE HBB-SAME-OUT bool
    HBB-SAME-MODULE? if exit then
    HBB-OUT$ [: HBB-MODULE-FILL ;] HBB-REPLACE ;
 
+\ -o's directory, `.` for a path with no directory part.
+: HBB-OUT-DIR$ ( -- str )
+   HBB-OUT$ {: s:str :}
+   s STR:LEN s FS:BASENAME STR:LEN - {: u:n :}
+   u 0= if s" ." else s STR:DATA u >str then ;
+
+\ Removes what a killed build left beside -o: one line on fd 2 for a removal
+\ that failed, and the build goes on.
+: HBB-RECLAIM-OUT ( -- )
+   [: HBB-OUT-DIR$ FS:RECLAIM-STAGED ;] catch {: rc:n :}
+   rc 0= if exit then
+   rc REASON:CAUGHT$ {: why:str :}
+   2 s" hb-build: " write drop  2 why write drop  2 S\" \n" write drop ;
+
 \ Only a program that replaces -o is team-signed, in place before it is copied
 \ beside -o: an unchanged build signs nothing.
 : HBB-INSTALL-OUT ( -- )
+   HBB-RECLAIM-OUT
    HBB-GOT$ FS:FILE? 0= if E-BUILD-PATH throw then
    HBB-WASM? if HBB-INSTALL-MODULE exit then
    HBB-OUT$ HBB-MAP-DST!

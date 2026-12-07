@@ -28,6 +28,8 @@ require src/lib/adt/result.f
 require src/lib/reason.f
 require src/lib/heap.f
 require src/lib/vector.f
+require src/lib/fs-lock.f
+require src/lib/fs-list.f
 
 variable FMT-ROOT-U
 variable FMT-REMOVE-U
@@ -64,6 +66,7 @@ variable FMT-PARENT-LINK-U
 variable FMT-PARENT-BOUND-U
 variable FMT-STAGED-TMP-U
 variable FMT-STAGED-FORGOT-U
+variable FMT-STAGE-BAD-U
 variable FMT-SIBLING-MODE
 
 create FMT-ROOT-BUF PATH-CAP allot
@@ -114,6 +117,17 @@ create FMT-PARENT-LINK-BUF PATH-CAP allot
 create FMT-PARENT-BOUND-BUF PATH-CAP allot
 create FMT-STAGED-TMP-BUF PATH-CAP allot
 create FMT-STAGED-FORGOT-BUF PATH-CAP allot
+variable FMT-STAGE-FILL-U
+create FMT-STAGE-FILL-BUF PATH-CAP allot
+create FMT-STAGE-DIR-BUF PATH-CAP allot
+create FMT-STAGE-OUT-BUF PATH-CAP allot
+create FMT-STAGE-ENTRY-BUF PATH-CAP allot
+create FMT-STAGE-BAD-BUF PATH-CAP allot
+create FMT-STAGE-SUB-BUF PATH-CAP allot
+create FMT-KILL-PROG-BUF PATH-CAP allot
+create FMT-KILL-BYTE 1 allot
+variable FMT-STAGE-HELD                     \ 1 when the second TRY took the lock
+variable FMT-STAGE-SEEN                     \ the scan's .habu-stage- entries
 create FMT-REAL-BUF FS:PATHZ-CAP allot
 create FMT-ERR-PATH-BUF PATH-CAP allot
 PATH-CAP 128 + constant FMT-ERR-CAP      \ a staged cleanup line: path and text
@@ -721,12 +735,15 @@ HB-TARGET-WINDOWS? [if]
 : FMT-STAGED-TMP ( -- str )
    FMT-STAGED-TMP-BUF FMT-STAGED-TMP-U @ >str ;
 
-\ The fill's own rejection remains the error when removing its sibling also
-\ fails. Replacing the reserved file with a directory makes unlink reject.
+\ The stage a staged fill's path names: the path without its `/f`.
+: FMT-STAGE-OF ( str -- str ) {: path:str :}
+   path STR:DATA path STR:LEN 2 - >str ;
+
+\ The fill's own rejection remains the error when removing its stage also
+\ fails. A stage its owner may not write keeps f, so the removal rejects.
 : FMT-STAGED-CLEAN-FAIL ( str -- )
-   dup FMT-STAGED-TMP-BUF FMT-STAGED-TMP-U FMT-COPY!
-   dup FS:REMOVE-FILE
-   FS:MAKE-DIR
+   FMT-STAGE-OF dup FMT-STAGED-TMP-BUF FMT-STAGED-TMP-U FMT-COPY!
+   FMT-MODE-0555 FS:CHMOD-MODE
    E-FS-CAPACITY throw ;
 
 \ A diagnostic line's class: the code's declared name, else its number.
@@ -739,9 +756,9 @@ HB-TARGET-WINDOWS? [if]
    FMT-ROOT$ s" stderr.txt" FMT-ERR-PATH-BUF FS:JOIN-PATH {: u:n :}
    FMT-ERR-PATH-BUF u >str ;
 
-: FMT-STAGED-CAPTURED ( -- )
+: FMT-STAGED-CAPTURED ( [ str -- ] -- ) {: fill :}
    FMT-ERR-PATH STDERR:CAPTURE
-   [: FMT-ATOMIC-PATH [: FMT-STAGED-CLEAN-FAIL ;] FS:REPLACE-STAGED ;]
+   [: FMT-ATOMIC-PATH fill FS:REPLACE-STAGED ;]
    [: STDERR:;CAPTURE ;] finally ;
 
 : FMT-STAGED-WANT ( -- str )
@@ -765,17 +782,34 @@ HB-TARGET-WINDOWS? [if]
    ;MATCH
    FMT-ERR-PATH FS:REMOVE-FILE ;
 
+: FMT-STAGED-EXTRA-FILL ( str -- ) {: path:str :}
+   path FMT-STAGE-OF FMT-STAGED-TMP-BUF FMT-STAGED-TMP-U FMT-COPY!
+   path s" new" FS:WRITE-ALL
+   SB-RESET path SB-APPEND s" 2" SB-APPEND SB$ s" extra" FS:WRITE-ALL ;
+
+: FMT-TEST-STAGED-EXTRA ( -- )
+   FMT-ATOMIC-PATH s" previous" FS:WRITE-ALL
+   s" a fill's second entry in the stage does not fail the staged write" T-LABEL
+   [: [: FMT-STAGED-EXTRA-FILL ;] FMT-STAGED-CAPTURED ;] catch 0 T=
+   FMT-ATOMIC-PATH FMT-READ-BUF 64 FS:READ-ALL {: u:n :}
+   FMT-READ-BUF u >str s" new" T$=
+   s" the stage it keeps is one line on fd 2" T-LABEL
+   FMT-STAGED-LINE
+   FMT-STAGED-TMP FS:DIR? TTRUE
+   FMT-STAGED-TMP FS:REMOVE-TREE
+   FMT-ATOMIC-PATH FS:REMOVE-FILE ;
+
 : FMT-TEST-STAGED-PRIMARY ( -- )
    FMT-ATOMIC-PATH s" previous" FS:WRITE-ALL
    s" staged fill error survives cleanup rejection" T-LABEL
-   [: FMT-STAGED-CAPTURED ;] E-FS-CAPACITY TTHROWSQ
+   [: [: FMT-STAGED-CLEAN-FAIL ;] FMT-STAGED-CAPTURED ;] E-FS-CAPACITY TTHROWSQ
    FMT-ATOMIC-PATH FMT-READ-BUF 64 FS:READ-ALL {: u:n :}
    FMT-READ-BUF u >str s" previous" T$=
    s" the cleanup rejection's line names its operation and errno" T-LABEL
    FMT-STAGED-LINE
    FMT-STAGED-TMP FS:DIR? TTRUE
-   FMT-STAGED-TMP FS:REMOVE-DIR
-   FMT-STAGED-TMP s" removable" FS:WRITE-ALL
+   FMT-STAGED-TMP FMT-MODE-0755 FS:CHMOD-MODE
+   \ No slot names the stage now: FMT-TEST-CLEANUP's run must leave it.
    FMT-ATOMIC-PATH FS:REMOVE-FILE ;
 
 : FMT-STAGED-STR ( str str -- str )
@@ -785,7 +819,7 @@ HB-TARGET-WINDOWS? [if]
 
 : FMT-STAGED-FAIL ( str str -- str )
    {: data:str path:str :}
-   path FMT-STAGED-FORGOT-BUF FMT-STAGED-FORGOT-U FMT-COPY!
+   path FMT-STAGE-OF FMT-STAGED-FORGOT-BUF FMT-STAGED-FORGOT-U FMT-COPY!
    path data FS:WRITE-ALL
    E-FS-IO throw ;
 
@@ -804,7 +838,7 @@ HB-TARGET-WINDOWS? [if]
    FMT-ATOMIC-PATH FMT-READ-BUF 64 FS:READ-ALL 7 T=
    FMT-READ-BUF 7 >str s" context" T$=
    FMT-STAGED-FORGOT FS:EXISTS? TFALSE
-   \ No slot names the sibling now: FMT-TEST-CLEANUP's run must leave this file.
+   \ No slot names the stage now: FMT-TEST-CLEANUP's run must leave this file.
    FMT-STAGED-FORGOT s" unowned" FS:WRITE-ALL
    s" a staged callback cannot consume its caller's context" T-LABEL
    s" FMT-BAD-STAGED ( n str -- ) [: 2drop drop ;] FS:REPLACE-STAGED"
@@ -845,6 +879,192 @@ HB-TARGET-WINDOWS? [if]
       FS:REPLACE-STAGED
    FMT-ATOMIC-PATH FS:STAT-MODE FMT-MODE-PERM and FMT-MODE-0755 T=
    FMT-ATOMIC-PATH before FS:CHMOD-MODE ;
+
+\ The scratch directory each stage test's target lives in, alone.
+: FMT-STAGE-DIR ( -- str )
+   FMT-ROOT$ s" stage" FMT-STAGE-DIR-BUF FS:JOIN-PATH {: u:n :}
+   FMT-STAGE-DIR-BUF u >str ;
+
+: FMT-STAGE-OUT ( -- str )
+   FMT-STAGE-DIR s" out" FMT-STAGE-OUT-BUF FS:JOIN-PATH {: u:n :}
+   FMT-STAGE-OUT-BUF u >str ;
+
+: FMT-STAGE-FILL$ ( -- str )
+   FMT-STAGE-FILL-BUF FMT-STAGE-FILL-U @ >str ;
+
+\ flock binds per open file description, so this second open of the stage
+\ meets the writer's lock though the process is the same.
+: FMT-STAGE-PROBE ( str -- ) {: path:str :}
+   path FMT-STAGE-FILL-BUF FMT-STAGE-FILL-U FMT-COPY!
+   path FMT-STAGE-OF FS-LOCK:OPEN-DIR {: dir:fd :}
+   dir FS-LOCK:TRY if 1 else 0 then FMT-STAGE-HELD !
+   dir FD>N FS:CLOSE-FD 0 T=
+   path s" staged" FS:WRITE-ALL ;
+
+: FMT-STAGE-THROW ( str -- )
+   s" partial" FS:WRITE-ALL
+   E-FS-IO throw ;
+
+\ `<dir>/.habu-stage-`, 8 digits, then `/f`.
+: FMT-STAGE-SHAPE ( -- )
+   FMT-STAGE-FILL$ {: got:str :}
+   SB-RESET FMT-STAGE-DIR SB-APPEND s" /.habu-stage-" SB-APPEND SB$ {: head:str :}
+   got STR:LEN head STR:LEN 10 + T=
+   got STR:DATA head STR:LEN >str head T$=
+   got STR:DATA got STR:LEN + 2 - 2 >str s" /f" T$= ;
+
+: FMT-STAGE-COUNT ( str -- ) {: name:str :}
+   name s" .habu-stage-" STR:STARTS-WITH? if 1 FMT-STAGE-SEEN +! then ;
+
+: FMT-STAGE-LEFT ( -- n )
+   0 FMT-STAGE-SEEN !
+   FMT-STAGE-DIR [: FMT-STAGE-COUNT ;] FS-LIST:EACH
+   FMT-STAGE-SEEN @ ;
+
+: FMT-TEST-STAGE-DIR ( -- )
+   FMT-STAGE-DIR FS:MAKE-DIR
+   s" the fill writes f in a .habu-stage- directory the writer holds locked" T-LABEL
+   FMT-STAGE-OUT [: FMT-STAGE-PROBE ;] FS:REPLACE-STAGED
+   FMT-STAGE-SHAPE
+   FMT-STAGE-HELD @ 0 T=
+   s" a returned staged write leaves no stage directory" T-LABEL
+   FMT-STAGE-LEFT 0 T=
+   FMT-STAGE-OUT FMT-READ-BUF 64 FS:READ-ALL 6 T=
+   s" a staged fill's throw leaves no stage directory" T-LABEL
+   [: FMT-STAGE-OUT [: FMT-STAGE-THROW ;] FS:REPLACE-CACHED ;] E-FS-IO TTHROWSQ
+   FMT-STAGE-LEFT 0 T=
+   FMT-STAGE-OUT FMT-READ-BUF 64 FS:READ-ALL 6 T=
+   FMT-STAGE-DIR FS:REMOVE-TREE ;
+
+\ The path stays until the next call.
+: FMT-STAGE-ENTRY ( str -- str ) {: name:str :}
+   FMT-STAGE-DIR name FMT-STAGE-ENTRY-BUF FS:JOIN-PATH {: u:n :}
+   FMT-STAGE-ENTRY-BUF u >str ;
+
+\ `a` has no lock, the test locks `b`, and the rest are not stages.
+: FMT-RECLAIM-MAKE ( -- )
+   FMT-STAGE-DIR FS:MAKE-DIR
+   s" .habu-stage-0000000a" FMT-STAGE-ENTRY FS:MAKE-DIR
+   s" .habu-stage-0000000a/f" FMT-STAGE-ENTRY s" dead" FS:WRITE-ALL
+   s" .habu-stage-0000000b" FMT-STAGE-ENTRY FS:MAKE-DIR
+   s" .habu-stage-notes" FMT-STAGE-ENTRY FS:MAKE-DIR
+   s" .habu-stage-0000000d" FMT-STAGE-ENTRY s" file" FS:WRITE-ALL
+   s" target" FMT-STAGE-ENTRY FS:MAKE-DIR
+   s" target/kept" FMT-STAGE-ENTRY s" kept" FS:WRITE-ALL
+   s" target" s" .habu-stage-0000000e" FMT-STAGE-ENTRY FS:MAKE-SYMLINK ;
+
+: FMT-RECLAIM-KEPT ( -- )
+   s" .habu-stage-notes" FMT-STAGE-ENTRY FS:DIR? TTRUE
+   s" .habu-stage-0000000d" FMT-STAGE-ENTRY FS:FILE? TTRUE
+   s" .habu-stage-0000000e" FMT-STAGE-ENTRY FS:SYMLINK? TTRUE
+   s" target/kept" FMT-STAGE-ENTRY FS:FILE? TTRUE ;
+
+: FMT-TEST-RECLAIM ( -- )
+   FMT-RECLAIM-MAKE
+   s" .habu-stage-0000000b" FMT-STAGE-ENTRY FS-LOCK:OPEN-DIR {: dir:fd :}
+   dir FS-LOCK:TRY TTRUE
+   FMT-STAGE-DIR FS:RECLAIM-STAGED
+   s" an unlocked stage directory is reclaimed with its file" T-LABEL
+   s" .habu-stage-0000000a" FMT-STAGE-ENTRY FS:EXISTS? TFALSE
+   s" a locked stage directory is not reclaimed" T-LABEL
+   s" .habu-stage-0000000b" FMT-STAGE-ENTRY FS:DIR? TTRUE
+   s" an entry that is no stage directory is not reclaimed" T-LABEL
+   FMT-RECLAIM-KEPT
+   dir FD>N FS:CLOSE-FD 0 T=
+   FMT-STAGE-DIR FS:RECLAIM-STAGED
+   s" a stage directory is reclaimed once its lock is dropped" T-LABEL
+   s" .habu-stage-0000000b" FMT-STAGE-ENTRY FS:EXISTS? TFALSE
+   FMT-RECLAIM-KEPT
+   FMT-STAGE-DIR FS:REMOVE-TREE ;
+
+\ The first entry of FMT-STAGE-DIR, as FS-LIST:EACH orders them.
+: FMT-STAGE-FIRST ( -- str )
+   0 FMT-STAGE-BAD-U !
+   FMT-STAGE-DIR [:
+      FMT-STAGE-BAD-U @ 0= if
+         FMT-STAGE-ENTRY FMT-STAGE-BAD-BUF FMT-STAGE-BAD-U FMT-COPY!
+      else drop then ;] FS-LIST:EACH
+   FMT-STAGE-BAD-BUF FMT-STAGE-BAD-U @ >str ;
+
+\ Three dead stages. The first listed cannot be removed, so the others are
+\ reached after its failure: its `sub`, closed to writes, holds a file.
+: FMT-RECLAIM-BAD-MAKE ( -- str str )
+   FMT-STAGE-DIR FS:MAKE-DIR
+   s" .habu-stage-0000000a" FMT-STAGE-ENTRY FS:MAKE-DIR
+   s" .habu-stage-0000000g" FMT-STAGE-ENTRY FS:MAKE-DIR
+   s" .habu-stage-0000000v" FMT-STAGE-ENTRY FS:MAKE-DIR
+   FMT-STAGE-FIRST {: bad:str :}
+   bad s" sub" FMT-STAGE-SUB-BUF FS:JOIN-PATH {: u:n :}
+   FMT-STAGE-SUB-BUF u >str {: sub:str :}
+   sub FS:MAKE-DIR
+   sub s" kept" FMT-STAGE-ENTRY-BUF FS:JOIN-PATH {: keptu:n :}
+   FMT-STAGE-ENTRY-BUF keptu >str s" kept" FS:WRITE-ALL
+   sub $140 FS:CHMOD-MODE
+   bad sub ;
+
+: FMT-TEST-RECLAIM-FAILED ( -- )
+   FMT-RECLAIM-BAD-MAKE {: bad:str sub:str :}
+   s" a stage directory that cannot be removed is the reclaim's throw" T-LABEL
+   [: FMT-STAGE-DIR FS:RECLAIM-STAGED ;] E-FS-IO TTHROWSQ
+   s" the throw's text names it" T-LABEL
+   SB-RESET s" cannot remove `" SB-APPEND bad SB-APPEND s" `: " SB-APPEND
+   E-FS-IO REASON:TEXT$ SB$ STR:STARTS-WITH? TTRUE
+   s" every other stage directory is still reclaimed" T-LABEL
+   FMT-STAGE-LEFT 1 T=
+   bad FS:DIR? TTRUE
+   sub FS:MODE-PRIVATE-DIR FS:CHMOD-MODE
+   FMT-STAGE-DIR FS:REMOVE-TREE ;
+
+\ The child's fill writes a byte to stdout, then blocks reading stdin, a pipe
+\ this process never writes.
+: FMT-KILL-SRC$ ( -- str )
+   SB-RESET
+   S\" require src/lib/fs.f\nrequire src/lib/fs-mutate.f\n" SB-APPEND
+   S\" require src/lib/span.f\n" SB-APPEND
+   S\" create IN 1 allot\n" SB-APPEND
+   S\" : FILL ( str -- ) s\q new\q FS:WRITE-ALL 1 s\q x\q write drop" SB-APPEND
+   S\"  0 IN 1 SPAN:MAKE read drop ;\n" SB-APPEND
+   S\" : GO ( -- ) s\q " SB-APPEND  FMT-STAGE-OUT SB-APPEND
+   S\" \q [: FILL ;] FS:REPLACE-STAGED ;\nGO\n" SB-APPEND
+   SB$ ;
+
+\ The child, the write end of its stdin and the read end of its stdout. Each
+\ end is close-on-exec, so the child holds only its own two.
+: FMT-KILL-SPAWN ( str -- pid fd fd ) {: prog:str :}
+   FD:PIPE-PAIR FD:PIPE-PAIR {: inr:fd inw:fd outr:fd outw:fd :}
+   inr FD:FD-CLOEXEC!  inw FD:FD-CLOEXEC!
+   outr FD:FD-CLOEXEC!  outw FD:FD-CLOEXEC!
+   PROC-ARGV-RESET  prog PROC-ARGV+
+   ENGINE-CANDIDATE:PATH$ inr outw -1 >FD PROC-SPAWN-ARGV-IO
+   inr FD>N FS:CLOSE-FD 0 T=
+   outw FD>N FS:CLOSE-FD 0 T=
+   inw outr ;
+
+: FMT-TEST-RECLAIM-KILLED ( -- )
+   FMT-STAGE-DIR FS:MAKE-DIR
+   FMT-STAGE-OUT s" old" FS:WRITE-ALL
+   FMT-ROOT$ s" kill-child.f" FMT-KILL-PROG-BUF FS:JOIN-PATH {: u:n :}
+   FMT-KILL-PROG-BUF u >str {: prog:str :}
+   prog FMT-KILL-SRC$ FS:WRITE-ALL
+   prog FMT-KILL-SPAWN {: child:pid inw:fd outr:fd :}
+   s" the child is inside its staged fill" T-LABEL
+   outr FD>N FMT-KILL-BYTE 1 SPAN:MAKE read 1 T=
+   s" a live writer's stage directory is not reclaimed" T-LABEL
+   FMT-STAGE-DIR FS:RECLAIM-STAGED
+   FMT-STAGE-LEFT 1 T=
+   child PROCESS:SIGKILL PROCESS:KILL-RAW RC>N 0 T=
+   child PROCESS:WAIT drop
+   s" a killed writer's stage directory is reclaimed, its target untouched"
+   T-LABEL
+   FMT-STAGE-LEFT 1 T=
+   FMT-STAGE-DIR FS:RECLAIM-STAGED
+   FMT-STAGE-LEFT 0 T=
+   FMT-STAGE-OUT FMT-READ-BUF 64 FS:READ-ALL {: got:n :}
+   FMT-READ-BUF got >str s" old" T$=
+   inw FD>N FS:CLOSE-FD 0 T=
+   outr FD>N FS:CLOSE-FD 0 T=
+   prog FS:REMOVE-FILE
+   FMT-STAGE-DIR FS:REMOVE-TREE ;
 
 : FMT-TEST-ATOMIC-RELATIVE ( -- )
    s" ./src/lib/../lib/fs-mutate.f" FS:ATOMIC-TARGET
@@ -2469,10 +2689,11 @@ public
    FMT-COLLIDE FS:FILE? dup TTRUE if FMT-COLLIDE FS:REMOVE-FILE then
    s" a staged sibling forgotten after its callback threw outlives the run" T-LABEL
    FMT-STAGED-FORGOT FS:FILE? dup TTRUE if FMT-STAGED-FORGOT FS:REMOVE-FILE then
+   s" a stage whose removal failed is forgotten and outlives the run" T-LABEL
+   FMT-STAGED-TMP FS:DIR? dup TTRUE if FMT-STAGED-TMP FS:REMOVE-TREE then
    FMT-GROW:GONE?
    FMT-COPY-DST FS:EXISTS? TFALSE
    FMT-ATOMIC-PATH FS:EXISTS? TFALSE
-   FMT-STAGED-TMP FS:EXISTS? TFALSE
    FMT-MKDIR-PATH FS:EXISTS? TFALSE
    FMT-NEST-A FS:EXISTS? TFALSE
    FMT-LINK-DIR FS:EXISTS? TFALSE
@@ -2512,6 +2733,10 @@ public
    FMT-TEST-ATOMIC-PARENT-LINK
    FMT-TEST-STAGED-CONTEXT
    FMT-TEST-STAGED-MODE
+   FMT-TEST-STAGE-DIR
+   FMT-TEST-RECLAIM
+   FMT-TEST-RECLAIM-FAILED
+   FMT-TEST-RECLAIM-KILLED
    FMT-TEST-ATOMIC-FAILURE
    FS-TEST:ATOMIC-SEARCH-DIR
    FS-TEST:ATOMIC-PRIVATE
@@ -2521,6 +2746,7 @@ public
    FS-TEST:CREATE-MANY-SHORT
    FS-TEST:CREATE-MANY-SHORT-THROW
    FS-TEST:CREATE-MANY-NO-DESCRIPTOR
+   FMT-TEST-STAGED-EXTRA
    FMT-TEST-STAGED-PRIMARY
    FMT-TEST-DIRS
    FMT-TEST-DIRS-DENIED

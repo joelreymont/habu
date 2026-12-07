@@ -137,6 +137,15 @@ EXPORT FFI:ERRNO
    HB-TARGET-X86-64? if 16 + LE:U64@ exit then
    20 + LE:U32@ ;
 
+private
+\ The owner's user id in libc's struct stat; the last branch is the generic
+\ layout Linux arm64 uses.
+: LIBC-UID@ ( ^u8 -- n )
+   HB-TARGET-MACOS? if 16 + LE:U32@ exit then
+   HB-TARGET-X86-64? if 28 + LE:U32@ exit then
+   24 + LE:U32@ ;
+
+public
 \ The modification time of libc's struct stat, seconds then nanoseconds.
 : LIBC-MTIME@ ( ^u8 -- n n ) {: buf:^ :}
    HB-TARGET-MACOS? if buf 48 + LE:U64@ buf 56 + LE:U64@ exit then
@@ -453,6 +462,7 @@ FUNCTION: UNMAP-FILE munmap ( ^u8 n -- i32 ) ;FUNCTION
 private
 PROCESS-SYMBOLS
 FUNCTION: GETCWD getcwd ( ^u8 n -- ^u8 ) ;FUNCTION
+FUNCTION: GETEUID geteuid ( -- u32 ) ;FUNCTION
 
 public
 \ getcwd(3)'s directory into dst, no NUL: its length, -2 when it and its NUL
