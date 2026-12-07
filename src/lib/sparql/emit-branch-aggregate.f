@@ -39,6 +39,7 @@ require src/lib/le.f
 require src/lib/siphash.f
 require src/lib/sparql/store.f
 require src/lib/sparql/syntax.f
+require src/lib/sparql/lex.f
 require src/lib/vector.f
 require src/lib/sparql/expression.f
 require src/lib/sparql/validate.f
@@ -85,7 +86,7 @@ STRUCTURE keyed DERIVE addr
 
 : PART-SQL ( ^plan ^relation n bool n -- ^rel )
    {: plan u:^ call:n partial:bool k:n :}
-   partial plan TREE call s" COUNT" CALL-IS? and 0= if
+   partial plan TREE call OP-COUNT OP? and 0= if
       plan u call k CALL-SQL exit
    then
    plan NEW-SQL {: v:^ :} plan v u call +COUNT v ;
@@ -223,7 +224,7 @@ STRUCTURE keyed DERIVE addr
    plan TREE {: state :}
    state query QUERY-AGGREGATES begin dup 0<> while
       {: list:n :}
-      state state list NODE-A@ s" COUNT" CALL-IS? 0= if false exit then
+      state state list NODE-A@ OP-COUNT OP? 0= if false exit then
       state list NODE-B@
    repeat drop true ;
 
@@ -950,13 +951,13 @@ STRUCTURE grouping DERIVE addr
    {: plan call:n c:^ k:n :}
    plan TREE {: state :}
    plan NEW-SQL {: v:^ :}
-   state call s" COUNT" CALL-IS? if
+   state call OP-COUNT OP? if
       k 0< if v s" sparql.number(" +SQL then
       v s" coalesce(sum(" +SQL v c +REL v s" ),0)" +SQL
       k 0< if v s" ,'integer')" +SQL else v s" ::numeric" +SQL then
       v exit
    then
-   k -1 > state call s" MIN MAX" CALL-IN? and if
+   k -1 > state call NODE-OP@ OP-MIN OP-MAX BETWEEN? and if
       plan call k c EXTREME-SQL exit
    then
    v state call FOLD$ +SQL v c +REL v s" )" +SQL v ;
@@ -1063,7 +1064,8 @@ STRUCTURE grouping DERIVE addr
    state query QUERY-AGGREGATES begin dup 0<> while
       {: list:n :} state list NODE-A@ {: call:n :}
       state call NODE-FLAGS@ F-DISTINCT and 0<> if false exit then
-      state call s" COUNT MIN MAX SAMPLE" CALL-IN? 0= if false exit then
+      state call OP-COUNT OP? state call NODE-OP@ OP-MIN OP-MAX BETWEEN? or
+      state call OP-SAMPLE OP? or 0= if false exit then
       state list NODE-B@
    repeat drop
    state query GROUP-BY-NODE {: grouping:n :}

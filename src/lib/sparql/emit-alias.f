@@ -121,7 +121,7 @@ STRUCTURE extension DERIVE addr
    plan TREE {: state :}
    state state call NODE-A@ NODE-A@ {: test:n :}
    state test NODE-K N-CALL <> if -1 exit then
-   state test s" BOUND" CALL-IS? 0= if -1 exit then
+   state test OP-BOUND OP? 0= if -1 exit then
    plan state state test NODE-A@ NODE-A@ FOUND-VAR ;
 
 \ Whether expression e over r's bindings always has a value, variable given
@@ -134,18 +134,18 @@ STRUCTURE extension DERIVE addr
    given -1 > plan e FOUND-VAR given = and if true exit then
    state e NODE-K N-CALL = if
       state e NODE-A@ {: args:n :}
-      state e s" COALESCE" CALL-IS? if
+      state e OP-COALESCE OP? if
          args begin dup 0<> while
             {: each:n :}
             plan r state each NODE-A@ given RECURSE if true exit then
             state each NODE-B@
          repeat drop
       then
-      state e s" STR" CALL-IS? if
+      state e OP-STR OP? if
          plan BLANKLESS? 0= if false exit then
          plan r state args NODE-A@ given RECURSE exit
       then
-      state e s" IF" CALL-IS? if
+      state e OP-IF OP? if
          state args NODE-B@ {: rest:n :}
          state rest NODE-A@ state state rest NODE-B@ NODE-A@
          {: a:n b:n :}

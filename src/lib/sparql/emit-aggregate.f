@@ -35,6 +35,7 @@
 
 require src/lib/sparql/store.f
 require src/lib/sparql/syntax.f
+require src/lib/sparql/lex.f
 require src/lib/vector.f
 require src/lib/sparql/expression.f
 require src/lib/sparql/validate.f
@@ -122,7 +123,7 @@ private
    {: plan r:^ call:n :}
    plan TREE {: state :}
    state call NODE-FLAGS@ F-DISTINCT and 0<> if -1 exit then
-   state call s" SUM AVG" CALL-IN? 0= if -1 exit then
+   state call OP-SUM OP? state call OP-AVG OP? or 0= if -1 exit then
    plan r state state call NODE-A@ NODE-A@ BOUND-SHAPE {: k:n :}
    k 0< if -1 exit then
    plan k NUMBERS? if k else -1 then ;
@@ -151,10 +152,12 @@ private
 : CALL-SHAPE ( ^plan ^relation n -- n )
    {: plan r:^ call:n :}
    plan TREE {: state :}
-   state call s" COUNT" CALL-IS? if plan NUMBER-ROOT exit then
-   state call s" GROUP_CONCAT" CALL-IS? if plan STRING-ROOT exit then
-   state call s" MIN MAX" CALL-IN? if plan r call EXTREME-SHAPE exit then
-   state call s" SAMPLE" CALL-IS? if plan r call SAMPLE-SHAPE exit then
+   state call OP-COUNT OP? if plan NUMBER-ROOT exit then
+   state call OP-GROUP-CONCAT OP? if plan STRING-ROOT exit then
+   state call NODE-OP@ OP-MIN OP-MAX BETWEEN? if
+      plan r call EXTREME-SHAPE exit
+   then
+   state call OP-SAMPLE OP? if plan r call SAMPLE-SHAPE exit then
    GENERIC ;
 
 \ SUM over column c: its datatype decimal where a value has a fractional
@@ -184,7 +187,7 @@ private
 : EXTREME-SQL ( ^plan n n ^rel -- ^rel )
    {: plan call:n k:n c:^ :}
    plan NEW-SQL {: v:^ :}
-   plan TREE call s" MIN" CALL-IS? {: least:bool :}
+   plan TREE call OP-MIN OP? {: least:bool :}
    least if v s" min(" +SQL else v s" max(" +SQL then
    v c +REL
    plan k STRINGS? if v s\"  COLLATE \"C\"" +SQL then
@@ -193,8 +196,8 @@ private
 : NATIVE-SQL ( ^plan n n ^rel -- ^rel )
    {: plan call:n k:n c:^ :}
    plan TREE {: state :}
-   state call s" SUM" CALL-IS? if plan c SUM-SQL exit then
-   state call s" AVG" CALL-IS? if plan c AVG-SQL exit then
+   state call OP-SUM OP? if plan c SUM-SQL exit then
+   state call OP-AVG OP? if plan c AVG-SQL exit then
    plan call k c EXTREME-SQL ;
 
 \ Whether m is an ORDER BY condition whose expression seen does not
@@ -410,17 +413,17 @@ private
 \ `(`: its runtime aggregate, or any_value for SAMPLE.
 : FOLD$ ( ^syntax n -- str )
    {: state call:n :}
-   state call s" SUM" CALL-IS? if s" sparql.sum(" exit then
-   state call s" AVG" CALL-IS? if s" sparql.avg(" exit then
-   state call s" MIN" CALL-IS? if s" sparql.min(" exit then
-   state call s" MAX" CALL-IS? if s" sparql.max(" exit then
+   state call OP-SUM OP? if s" sparql.sum(" exit then
+   state call OP-AVG OP? if s" sparql.avg(" exit then
+   state call OP-MIN OP? if s" sparql.min(" exit then
+   state call OP-MAX OP? if s" sparql.max(" exit then
    s" any_value(" ;
 
 \ Whether the call is a GROUP_CONCAT DISTINCT.
 : FIRSTS? ( ^syntax n -- bool )
    {: state call:n :}
    state call NODE-FLAGS@ F-DISTINCT and 0<>
-   state call s" GROUP_CONCAT" CALL-IS? and ;
+   state call OP-GROUP-CONCAT OP? and ;
 
 \ Appends the call's operand term over r, DISTINCT sparql.normalize of
 \ it for DISTINCT.
@@ -496,7 +499,7 @@ private
 : FOLD-SQL ( ^plan ^relation n -- ^rel )
    {: plan r:^ call:n :}
    plan TREE {: state :}
-   state call s" GROUP_CONCAT" CALL-IS? if
+   state call OP-GROUP-CONCAT OP? if
       plan r call GENERIC CONCAT-SQL exit
    then
    plan NEW-SQL {: v:^ :}
@@ -512,14 +515,14 @@ private
 : VALUE-CALL-SQL ( ^plan ^relation n n -- ^rel )
    {: plan r:^ call:n k:n :}
    plan TREE {: state :}
-   state call s" GROUP_CONCAT" CALL-IS? if
+   state call OP-GROUP-CONCAT OP? if
       plan r call k CONCAT-SQL exit
    then
    plan NEW-SQL {: v:^ :}
-   state call s" COUNT" CALL-IS? if
+   state call OP-COUNT OP? if
       plan v r call +COUNT v s" ::numeric" +SQL v exit
    then
-   state call s" SAMPLE" CALL-IS? if
+   state call OP-SAMPLE OP? if
       v s" any_value(" +SQL plan v r call +OPERAND v s" )" +SQL v exit
    then
    plan v r call +OPERAND plan call k v NATIVE-SQL ;
@@ -529,7 +532,7 @@ private
    k -1 > if plan r call k VALUE-CALL-SQL exit then
    plan TREE {: state :}
    plan r call NATIVE-SHAPE {: x:n :}
-   state call s" COUNT" CALL-IS? x -1 > or 0= if
+   state call OP-COUNT OP? x -1 > or 0= if
       plan r call FOLD-SQL exit
    then
    plan NEW-SQL {: v:^ :}
@@ -544,12 +547,13 @@ private
 : BOUND-CALL? ( ^plan n ^relation n -- bool )
    {: plan query:n r:^ call:n :}
    plan TREE {: state :}
-   state call s" COUNT" CALL-IS? if true exit then
-   state call s" SUM" CALL-IS? plan r call NATIVE-SHAPE -1 > and if
+   state call OP-COUNT OP? if true exit then
+   state call OP-SUM OP? plan r call NATIVE-SHAPE -1 > and if
       true exit
    then
    state query GROUP-BY-NODE 0= if false exit then
-   state call s" MIN MAX SAMPLE" CALL-IN? 0= if false exit then
+   state call NODE-OP@ OP-MIN OP-MAX BETWEEN?
+   state call OP-SAMPLE OP? or 0= if false exit then
    plan r state state call NODE-A@ NODE-A@ BOUND? ;
 
 \ The call of hash h over the relation, a new aggregate of the plan.
@@ -705,7 +709,7 @@ private
    {: state list:n :}
    list begin dup 0<> while
       {: each:n :} state each NODE-A@ {: call:n :}
-      state call s" GROUP_CONCAT" CALL-IS? if true exit then
+      state call OP-GROUP-CONCAT OP? if true exit then
       state each NODE-B@
    repeat drop false ;
 
@@ -766,7 +770,7 @@ private
 : NEW-CONCAT? ( ^plan ^VEC:vector<hashed> n -- bool )
    {: plan seen:^ call:n :}
    plan TREE seen call SEEN? 0=
-   plan TREE call s" GROUP_CONCAT" CALL-IS? and ;
+   plan TREE call OP-GROUP-CONCAT OP? and ;
 
 \ Appends the terms over r of the list's GROUP_CONCAT calls, one for
 \ calls that are one, as AGGREGATES keeps them.
