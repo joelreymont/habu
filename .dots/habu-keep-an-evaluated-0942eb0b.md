@@ -6,4 +6,17 @@ issue-type: task
 created-at: "2026-11-16T07:48:23.368663+01:00"
 ---
 
-Problem: src/habu/interpreter.f DEF-PREFIX-BIND sends every operand that fails to resolve during an evaluate inside a definition to UNDEFINED, losing which construct read it: an evaluated `is if` gets "cannot find word `if`" with help 'define `if` before this point', which no `is` target can satisfy, while the same `is if` written in a body gets '`if` names no word' with defer help. Reproducer: `: X ( -- ) ;  defer D ( -- )  : EV ( -- ) s\" is if\" evaluate-closed ; immediate  `parses: EV 0`  : P ( -- ) ['] X EV ;` (/tmp/jerry-c33/isif.f). Acceptance: an evaluated operand that fails to resolve gets the record its construct gives when written in a body; a test pins the `is` case. Depends: none. Claim: unassigned.
+Problem: an operand that fails to resolve in text evaluated inside a definition gets a record that has lost the construct that read it. In
+
+    : X ( -- ) ;
+    defer D ( -- )
+    : MK ( -- ) s" P" EFFECT:EMPTY define-word s" ['] X is if" evaluate-closed postpone ; ;
+    MK
+
+the record is "`if` is a keyword, not a word", with help to name a word defined with `:` … `;` that uses `if`, which no `is` target can satisfy. The same `['] X is if` written in a body gets "`if` names no word" with the `defer` help.
+
+Cause: `DEF-PREFIX-BIND` (src/habu/interpreter.f:2102) sends every failure to `UNDEFINED` (:377).
+
+Acceptance: an evaluated operand that fails to resolve gets the record its construct gives when written in a body; a test pins the `is` case.
+
+Depends: none. Claim: unassigned.

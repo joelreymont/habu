@@ -1,11 +1,9 @@
 ---
-title: "Retire a part's word with undefine inside its package"
+title: "Test undefine of a part's word inside its package"
 status: open
 priority: 2
 issue-type: task
 created-at: "2026-11-03T13:32:02.060472+02:00"
 ---
 
-Problem (from tim via Maki, 2026-11-03; reproduced by carl on the installed hb, Habu 09565d43): inside a package, undefine resolves its target only at top level (src/habu/xref.f:576-581 UNDEFINE-NAME: XREF-FIND-TARGET-INDEX), while the checker (CHECKER-UNDEFINE) retires the part's symbol, so the engine and the checker retire different records. Probe u2.f: 'package QV public : HELLO ( -- n ) 2 ; ;package  package QU package QV public : HELLO ( -- n ) 1 ; ;package undefine QV:HELLO : T ( -- n ) QV:HELLO ; ;package  QV:HELLO . cr' dies E-UNDEFINED at T's QV:HELLO, rc 70 (the top-level QV:HELLO was retired). Probe u1.f: 'package QU package QV public : HELLO ( -- n ) 1 ; ;package undefine QV:HELLO ;package ." survived" cr' prints 'undefine: word not found', rc 70 (tim: also 'undefine B-P:MAKE' inside A). Acceptance: undefine resolves its path in the loader's current scope as name lookup does, and the engine and the checker retire the same record; u1 prints survived with rc 0; in u2 the part's HELLO is retired and the top-level QV:HELLO still prints 2; both probes become cases in the undefine/package test. Files: src/habu/xref.f (UNDEFINE-NAME, XREF-FIND-TARGET-INDEX), the checker's CHECKER-UNDEFINE resolution if it differs. Verify: the two probes through the real load path, the package and undefine tests. Depends: none. Ownership: unassigned. Claim: unassigned.
-
-Consumers: Maki uses no undefine today.
+Problem: no test found covers `undefine` of a part's word from inside its package, where the engine and the checker must retire the same record (src/habu/xref.f XREF-FIND-TARGET-INDEX :321; they once disagreed). Both programs are right today. `package QU package QV public : HELLO ( -- n ) 1 ; ;package undefine QV:HELLO ;package` loads. With `package QV public : HELLO ( -- n ) 2 ; ;package` before it, `QV:HELLO .` after it prints 2: the part's word was retired, not the top-level one. Inside QU the part still hides the top-level package, so a `QV:HELLO` there after the `undefine` is E-UNDEFINED. Acceptance: test/undefine-binding.f holds the three cases, and shows that a new `QV:HELLO` defined in the reopened part after the `undefine` is the one QU calls. Depends: none. Claim: unassigned.

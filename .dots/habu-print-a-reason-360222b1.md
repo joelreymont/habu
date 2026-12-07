@@ -1,9 +1,9 @@
 ---
-title: "Print a reason rejection's code in its text"
+title: "Match E-LOCAL-ESCAPE, not its prose, in tests"
 status: open
 priority: 2
 issue-type: task
 created-at: "2026-11-11T09:25:46.217346+02:00"
 ---
 
-Problem: src/core/render.f DIAG-PROSE (:1759-1814) leads a rejection's text with its code for most kinds (E-BAD-LOCAL-SHAPE, E-UNDEFINED, E-LINEAR-LOCAL, ...), but a reason rejection (RF-REASON, the 64 MD- reasons) prints only 'at TOKEN reason': measured on the installed hb, ': A ( n -- ) 1 = if 1 then ;' prints "habu: in a: at 'then' the if arm changes the stack's depth ..." with no code, while a locals rejection prints 'E-BAD-LOCAL-SHAPE habu: in c: ...'. MD-CODE$ (:1064) has each reason's code and reaches only the packet (:1563). An agent reading stderr cannot match a reason rejection by code; tests match its prose instead (test/engine-suite.f CBAD-QL- cases, test/c2-memory-rejections.f :41, found by the a2a lane of habu-give-a-quotation-304dcb8d). Acceptance: every rejection's text carries its code in one place and form; the tests that match a reason's prose for want of a code match the code. Files: src/core/render.f, the tests that assert exact rejection text. Verify: full suite (shared checker diagnostics). Depends: none. Ownership: render.f DIAG-PROSE. Claim: unassigned.
+Problem: every rejection now prints its code first (`error[E-…]`), but 19 lines of tests still match the sentence "a quotation that reads a local would outlive it" instead of E-LOCAL-ESCAPE, so a better wording breaks them and another rejection with that wording passes them: test/c2-memory-rejections.f:38 and test/engine-suite.f:1045, 1049, 1053, 1057, 1061, 1065, 1215, 1219, 1223, 1227, 1231, 1244, 1248, 1252, 1269, 1273, 1277 and 1281. The text they search already holds the code (test/engine-suite.f:1036 matches E-BAD-LOCAL-SHAPE in it). Acceptance: each of these lines matches E-LOCAL-ESCAPE, and both suites pass; the sentence itself is matched in one test at most, the one that tests its wording. Depends: none. Claim: unassigned.

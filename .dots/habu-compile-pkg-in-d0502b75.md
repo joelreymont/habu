@@ -1,11 +1,9 @@
 ---
-title: Compile [package] in a body outside any package
+title: "Test [package] in a body outside any package"
 status: open
 priority: 2
 issue-type: task
 created-at: "2026-11-03T10:05:54.405572+02:00"
 ---
 
-Problem: a colon body that uses [package] outside any package, ': X ( -- ) [package] type ;' then 'X cr', compiles and prints an empty line, rc 0, on the installed hb (Maki's report of 2026-11-03 saw it fail with E-LAYOUT-BOUNDS); the body's [package] now goes through src/core/checker.f PKG-LIT-TOK :20846, and no test covers a body outside a package: test/policy/package-literal.f has only the case inside one. Acceptance: a case beside it builds X outside any package and shows it pushes the empty string. No public word changes. Files: the chosen test file. Verify: that test. Depends: none. Claim: unassigned. Tell tim when it lands.
-
-Consumers: no Maki word body uses [package] today.
+Problem: no test covers `[package]` in a colon body outside any package. `: X ( -- ) [package] type ; X cr` prints an empty line, as docs/forth.md "Packages" says (the open package's name, empty outside one), but test/policy/package-literal.f has only a body inside a package, and test/source-root-test.f:355 only the top-level form. The body's literal is compiled by its own path (src/core/checker.f PKG-LIT-TOK :26150), which has failed on the empty name before. Acceptance: a test compiles a word outside any package whose body is `[package]`, runs it and finds a string of length 0. Depends: none. Claim: unassigned.

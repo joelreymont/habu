@@ -1,11 +1,9 @@
 ---
-title: "Reject a bare use of a disabled global parses: row"
+title: "Find a load behind a parsing word used before its parses: line"
 status: open
 priority: 2
 issue-type: task
 created-at: "2026-11-01T16:16:14.330579+02:00"
 ---
 
-Problem: in tools/source-discovery.f a harvest pass reads a bare use ahead of its row as source, so a definer there records a second declaration of the name and disables the row; a disabled global row then lets the bare use through without the E-DISC-SHADOW rejection, and the replay reads the operand as ordinary source. Fixture globoff, entry.f: 'package P : W ( -- ) ; ;package' / ': W ( -- ) parse-name 2drop parse-name 2drop parse-name 2drop ;' / 'W create W \ require dep.f' / 'parses: W 3': the engine prints LOADED, discovery on master and lane disc finds entry.f only. Lane disc's fold-in rejects this shape for package rows; global rows keep master's behaviour. Acceptance: globoff finds dep.f or rejects E-DISC-SHADOW; real-all.f closures unchanged; a tools/source-discovery-test.f case (suite row source-discovery) failing before. Files: tools/source-discovery.f (SD-R-USE-OK?), tools/source-discovery-test.f. Verify: tools/source-discovery-test.f, the fixture. Depends: lane disc landed (habu-key-discovery-records-b367e77e). Ownership: tools/source-discovery.f. Claim: unassigned.
-
-Census 2026-11-04: a disagreement between two implementations of one thing; it is closed by its parent removing the second implementation, not by patching that copy.
+Problem: the LSP's file graph misses a load when a global parsing word is used before its `parses:` line. An entry file of `package P : W ( -- ) ; ;package`, then `: W ( -- ) parse-name drop parse-name drop parse-name drop ;`, then `W create W \ require dep.f`, then `parses: W 3`, each on its own line, loads dep.f, because W takes `create`, `W` and `\`; but LSP-WORKSPACE:REACHING dep.f names neither the entry file nor a file it could not read. tools/source-discovery.f reads the early use as source, so `create W` counts as a second declaration and disables the global record, and SD-R-USE-OK? (:565) lets a bare use of a disabled global record through without the E-DISC-SHADOW it gives a package's. The walk is being replaced by the load itself, `hb --check` (docs/design.md "Machinery being replaced"), so it is not patched; this is a case for the replacement. Acceptance: the files a references request searches include the entry file, or the request names it as one it could not follow; an LSP test holds the program. Depends: none. Claim: unassigned.

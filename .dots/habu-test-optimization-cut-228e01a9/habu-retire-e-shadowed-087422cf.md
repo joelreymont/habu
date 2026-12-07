@@ -6,19 +6,4 @@ issue-type: task
 created-at: "2026-10-03T22:23:00.063915+03:00"
 ---
 
-After 7b3f85de (jerry-ownrec: the compiler reads a compiled definition's own effect record by the checker symbol it was written under, NATIVE-DOES-FINISH-SYM, RECORDS-END/RECORDS-RETRACT), src/core/checker.f SHADOW-ARITY-CK and its E-SHADOWED-ARITY rejection no longer guard anything: the by-name lookup they protected (KEEP-ARITY asking by name; a shadowed or private twin answering for the definition) is gone. Acceptance: show by probe on the ownrec engine that no program reaches a wrong arity without SHADOW-ARITY-CK (shadowed public/private twin, qualified definer, redefinition in one package); then delete SHADOW-ARITY-CK, the error code row and its docs/forth.md entry, and turn test/shadowed-arity-test.f into the cases that now pass (or delete it if native-own-record.f already covers them). If a probe still needs the check, the dot instead states what it guards in the code comment. After 7b3f85de lands. Files: src/core/checker.f (baked), the error table, docs/forth.md, test/shadowed-arity-test.f.
-
-Current qualification supersedes the opening premise: 7b3f85de's unrelated
-global does not supply the package definition's row, but KEEP-ARITY still
-queries by spelling and same-package public forwarders deliberately use the
-private twin's arity. Do not delete SHADOW-ARITY-CK merely because that dot is
-closed. Establish its current purpose through the shadowed/qualified cases
-above; retain the check with a precise explanation if it still guards them.
-
-The qualified-spelled public definition over a private twin from 3f1c283c is
-one of those probes: `: P:F ( n -- n ) 1 + ;` currently gets E-SHADOWED-ARITY
-although KEEP-ARITY binds the qualified public record. If the check can be
-retired, this form must compile and ncomp must read that definition's own row.
-If another form still needs the check, exempt this qualified case or document
-why it is rejected with a truthful diagnostic. Preserve its regression in the
-same shadowed-arity suite.
+Problem: E-SHADOWED-ARITY rejects a public definition whose private twin in the same package moves a different number of cells, even when the public one is named in full and nothing is ambiguous: `package P private : F ( n n -- n ) + ; public : P:F ( n -- n ) 1 + ; ;package`. The rule (src/core/checker.f:18661 SHADOW-ARITY-CK, called from src/core/check-walk.f:1553 and :3827; docs/forth.md:336-349, docs/forth-card.md:93) exists because a definition's contract was read through its bare tail, which binds the private word; KEEP-ARITY, the reader it protected, is no longer in src. Acceptance: it is established whether anything still reads a definition's contract by its bare tail, through a public and private twin, a qualified definition, a redefinition in one package and a forwarder in the same package. If nothing does, the check, its code and its docs are deleted and the rejections in test/shadowed-arity-test.f become programs that load and run the right word. If something does, the comment at the check says what it guards, and the qualified form either loads or is rejected for a reason that is true of it and documented. A test holds the qualified case either way. Depends: none. Claim: unassigned.

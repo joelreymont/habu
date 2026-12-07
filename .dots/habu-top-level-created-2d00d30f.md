@@ -1,9 +1,9 @@
 ---
-title: "Top-level created word takes its definer's created effect"
+title: "Test that a created word's facts name no created effect"
 status: open
 priority: 2
 issue-type: task
 created-at: "2026-11-07T11:58:19.980855+02:00"
 ---
 
-Problem: a word a does> definer creates at top level takes the definer's created effect as its own facts (src/core/checker.f STORE's WRAP-TAKE at the top-level run), and a straight-line reader of it inherits it, cold and warm alike. Reduction: d.f ': MINI-PV ( -- ) create here scratch-cell-mark 0 , does> ( -- ptr ptr a ) ;' then b2.f 'MINI-PV MINI-P  : MINI-P@ ( -- ptr u8 ) MINI-P @ ;' — the facts texts of MINI-P and MINI-P@ carry ' creates-effect ( -- ptr ptr a ) raw a'; MINI-P creates nothing and MINI-P@ is no definer. Same in the tree: xref.f's XREF-A/-B/-SN/-FN (PTR-VARIABLE) and their readers. Acceptance: a created word's facts carry its own effect only; a reader carries none; a rejected-program or facts-text case through the real load path. Files: src/core/checker.f (STORE, WRAP-TAKE), src/core/check-hook.f. Verify: the reduction's facts texts (object FACTS rows) without creates-effect. Depends: none. Ownership: src/core/checker.f. Claim: unassigned.
+Problem: nothing tests that a created word's facts describe that word alone. A word a does> definer makes at top level once stored its definer's created effect as its own, and so did a plain word that read it. Now `: MK ( -- ) create 0 , does> ( -- ^n ) ; MK P : P@ ( -- n ) P @ ;` stores `( -- ^n )` for P and `( -- n )` for P@, and only MK's text has `creates-effect ( -- ^n )`, but no file under test/ checks for that tag, so a change to how the checker hands a wrapper its definer's effect (src/core/checker.f WRAP-TAKE :13531, used at :20193) can bring the false text back. Such a text makes the checker take a word that creates nothing for a definer. Acceptance: a test through the real load path reads the stored facts text of P and P@ and finds no creates-effect, finds it on MK and on a straight-line wrapper of MK, and does so for a build's objects, cold and warm, as well as in a session. Depends: none. Claim: unassigned.

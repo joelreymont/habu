@@ -1,9 +1,9 @@
 ---
-title: "A does> clause's data field holds what no storage holds"
+title: "Test a does> clause that forges a width"
 status: open
 priority: 2
 issue-type: task
 created-at: "2026-11-11T22:23:08.856894+02:00"
 ---
 
-Problem: src/core/check-walk.f DOES-DIN (:1713) gives a does> clause's data-field pointer a plain fresh pointee, so the clause's declared row retypes whatever the creating word compiled with no storage check. Probes (rc 0 under bin/hb --load): does-ptrw.f ': MK ( n -- ) create , does> ( -- ptr width<n> ) ;  7 MK X' then 'X @ width>n' prints 7 (a width forged from an integer); does-ptrxt.f ( -- ptr xt ) and does-ptrptr.f ( -- ptr ptr u8 ), the same MK with that clause and '7 MK X', load, so they forge an xt and a pointer the same way. Acceptance: a does> clause's data-field pointee meets the storage gate (src/core/checker.f STORAGE-TERM-OK? :8245: no width, xt, scheme or hidden term) and the raw-cell fence that rejects a pointer held in raw bytes, checked after CHECK-DOES-RUN (src/core/check-walk.f:1854); the three probes are rejected with E-BAD-STORAGE or the raw-cell code; a clause typed ( -- ptr n ) or ( -- ptr u8 ) still loads; the docs' claims that no storage holds a width or an xt (docs/forth.md width and xt bullets, docs/forth-card.md) are true. Depends: none. Claim: unassigned, owner carl.
+Problem: a `does>` clause that claims what raw storage cannot hold is rejected under two codes: `: MK ( n -- ) create , does> ( -- ^width<n> ) ;` is E-MISMATCH ("an undeclared cell holds only a plain number, flag or character, never a nominal value"), while `^^u8` and `^[ -- ]` in the same place are E-RAW-CELL-PTR. test/compiler/raw-cell-pointer-rejections.f:173-190 covers the pointer, the quotation and a linear token, not a width, so nothing would catch a clause that forges one. Acceptance: a width claimed by a `does>` clause is a rejected case beside the others; the nominal values (a width, a linear token) share one code and one reason, and the test names it. Depends: none. Claim: unassigned.

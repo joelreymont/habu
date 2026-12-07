@@ -1,9 +1,23 @@
 ---
-title: Close the remaining checker registrars to programs
+title: "Make the checker's declaration table private"
 status: open
 priority: 2
 issue-type: task
 created-at: "2026-11-15T22:43:13.070718+01:00"
 ---
 
-Problem: carl's store stack (dot c0627710) closes the rest of what a program could reach to rewrite recorded checker facts, but three words stay visible to a program: the public table CHECKER-REG:DECLARATIONS (src/core/checker.f), whose rows hold TRUST-DECL-REJECTED?, TRUST-DECL? and DECLARED. With a private 'CAST: >ROW? ( n -- [ ^u8 n ^u8 n -- bool ] )', ': TWO ( -- n ) 2 ;', then 's" TWO" s" -- n n" CHECKER-REG:DECLARATIONS CHECKER-OWNER-ABI:TRUST-DECL-OFF + @ >ROW? execute drop', then ': USE ( -- n ) TWO + ;', the program loads and USE underflows at run time, rc 67. TFAM:SUMV-CTOR-SYM! (src/core/type-family.f) registers any symbol as a generated constructor, which lifts linear conservation for that word (checker.f, the CTOR-ROW? use). BODY-ITEMS:EFFECT-CELL (src/habu/layout.f) is public; it is the cell holding the effect read for a body's signature. Five of the xt! registrars in checker.f, check-walk.f and check-hook.f are probed; the others are not. ROOT-MOVER (src/core/include.f) is global and tags a program's own last word; it must follow INTRINSIC's route, both the interpreter.f build routing and the closing. Acceptance: none of these words, and no unprobed registrar, is visible to a program; privacy only, a private section, no caller check. Each probe is E-UNDEFINED at the name it uses, rc 70. Depends: c0627710. Claim: unassigned.
+Problem: the table `CHECKER-REG:DECLARATIONS` (src/core/checker.f:842) is public, and its rows hold the words that record a checked effect, so a program can give its own word a false effect:
+
+    package P
+    : TWO ( -- n ) 2 ;
+    CAST: >ROW ( n -- [ str str -- bool ] )
+    : GO ( -- ) s" TWO" s" -- n n" CHECKER-REG:DECLARATIONS CHECKER-OWNER-ABI:TRUST-DECL-OFF + @ >ROW execute drop ;
+    GO
+    : USE ( -- n ) TWO + ;
+    USE .
+
+The load accepts USE, which then underflows at run time (E-UNDERFLOW, rc 85). `BODY-ITEMS:EFFECT-CELL` (src/habu/layout.f:656), the cell that holds the effect read for a body's signature, is public too.
+
+Acceptance: the program is E-UNDEFINED at `CHECKER-REG:DECLARATIONS`, rc 70, in the load and in tools/check.f, and a program that names `BODY-ITEMS:EFFECT-CELL` is E-UNDEFINED there. Both are private, imported by the engine files that use them; no caller check. A test holds both.
+
+Depends: none. Claim: unassigned.

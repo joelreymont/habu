@@ -1,9 +1,15 @@
 ---
-title: Give strings a checked role
+title: "Delete the split-str marker"
 status: open
 priority: 2
 issue-type: task
 created-at: "2026-11-15T12:52:54.599921+02:00"
 ---
 
-Problem: a string (`^u8 n`) is two stack items with no role, so the checker accepts a rev where a path goes and a reader cannot tell a string from a buffer. Goal: a string is one item, `str`; a role is a NEWTYPE or DEFTYPE over it, which wrap a value of any width (`NEWTYPE path str`, `DEFTYPE REV str`, approved by the user 2026-11-15); one spelling across the tree. Design (approved 2026-11-15): every file is on the str spelling and carries the `split-str` marker; what remains lands on master as a stack, each commit built by the one before (the user's choice): the moves, any file in any order, each dropping its marker; then the marker's deletion with its docs (docs/forth-card.md:122-124, docs/forth.md:1318-1324). While a file is marked, its diagnostics print a str as ^u8 n, and only a file loaded by name carries the marker: one read from stdin cannot. Acceptance: no file carries the marker, the marker and its docs are deleted, and the full suite passes. Depends: none. Claim: unassigned.
+Problem: a file whose first line is `split-str` reads each `str` in the rows its tokens are checked against as `^u8 n`, so one spelling has two meanings in the tree, and a marked file's diagnostics print a `str` as `^u8 n`. Only under the marker, `: F ( ^u8 n -- ) {: a:str :} a 2drop ;` is E-MISMATCH at `:}`, although the rows call `str` and `^u8 n` one type there.
+
+Still marked: src/core/sha256.f, src/lib/span.f, src/lib/process-tree.f and src/lib/c2-memory.f. The marker's code: src/core/checker.f:2013-2019, src/core/render.f:2013, src/habu/interpreter.f:1000 and src/habu/verify-source.f:4120. Its tests: test/split-str-test.f with its split-str-*.f subjects, and the cases that name it in test/gate-stdlib-cases.f, src/lib/ffi-test.f and test/fixtures/ffi-str-unmarked.f. Its docs: docs/forth-card.md:133-134 and docs/forth.md:1405-1409.
+
+Acceptance: the four files are written on `str` and carry no marker, in any order; then the marker's code, tests and docs are deleted, so `split-str` is an undefined word; the full suite passes.
+
+Depends: none. Claim: unassigned.

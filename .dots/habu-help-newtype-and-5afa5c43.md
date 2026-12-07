@@ -1,9 +1,16 @@
 ---
-title: Help NEWTYPE and DEFTYPE wrap bases by their own forms
+title: "Pin the help of a DEFTYPE with a bad base"
 status: open
 priority: 2
 issue-type: task
 created-at: "2026-11-15T23:18:47.653702+01:00"
 ---
 
-Problem: the NEWTYPE/DEFTYPE wrap reuses STRUCTURE's field records: 'DEFTYPE PTR' with no base goes through CHECKER-DEFTYPE and prints 'bad newtype declaration' (test/deftype-suite.f pins it); 'DEFTYPE path path' gets FIELD-FAM?'s 'recursively name its owner' with a ^ help; 'DEFTYPE x a' and 'NEWTYPE x a' get SD-PARAM-FIX$ ('list the parameter in the header, as in STRUCTURE box<a>'); the DEFTYPE family-base label reads as a field (src/core/structure-decl.f). Acceptance: each such record names its own keyword and a help the loader accepts for it; deftype-suite pins one per case. Depends: none. Claim: unassigned.
+Problem: test/deftype-suite.f has no case for two rejected bases, so their records can fall back to a STRUCTURE field's help unseen:
+
+- `DEFTYPE path path`: "type cannot recursively name its owner", with help "name as the base one type declared before this declaration…".
+- `DEFTYPE dtq a`: "unknown type", with the same help.
+
+Acceptance: test/deftype-suite.f pins the message and the help of both, and passes.
+
+Depends: none. Claim: unassigned.
