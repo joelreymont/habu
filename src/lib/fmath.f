@@ -395,6 +395,37 @@ $10000000000000 constant HIDDEN-BIT
 \ which f>s answers alone; below 2^52 a step from its truncation stays a cell.
 : NO-FRACTION? ( r -- bool ) ABS-BITS $4330000000000000 >= ;
 
+\ HYPOT's steps, fdlibm's e_hypot.c, for a >= b > 0 that HYPOT has scaled so
+\ no square overflows or underflows; a high-word split keeps the large
+\ products exact.
+: HIGH-WORD ( r -- n ) IEEE754:F64>BITS 32 rshift ;
+: HIGH>F ( n -- r ) 32 lshift IEEE754:BITS>F64 ;
+
+\ a > 2b: a^2 + b^2 as t1^2 + b^2 + t2 (a + t1), t1 a's high word.
+: HYPOT-FAR ( r r -- r ) {: a:r b:r :}
+   a HIGH-WORD HIGH>F {: t1:r :}  a t1 f- {: t2:r :}
+   t1 t1 f*  b b fnegate f*  t2 a t1 f+ f*  f-  f-  fsqrt ;
+
+\ a <= 2b: a^2 + b^2 as 2ab + (a - b)^2, 2a split as t1 + t2 and b as y1 + y2.
+: HYPOT-NEAR ( r r -- r ) {: a:r b:r :}
+   a b f- {: w:r :}  a a f+ {: a2:r :}
+   b HIGH-WORD HIGH>F {: y1:r :}  b y1 f- {: y2:r :}
+   a HIGH-WORD $100000 + HIGH>F {: t1:r :}  a2 t1 f- {: t2:r :}
+   t1 y1 f*  w w fnegate f*  t1 y2 f*  t2 b f*  f+  f-  f-  fsqrt ;
+
+\ The root of a^2 + b^2 times 2^k, for a and b that HYPOT scaled by 2^-k; the
+\ product rounds only when it is subnormal.
+: HYPOT-SCALED ( r r n -- r ) {: a:r b:r k:n :}
+   a b f- b f> if a b HYPOT-FAR else a b HYPOT-NEAR then
+   k 1023 + 52 lshift IEEE754:BITS>F64 f* ;
+
+\ HYPOT when the larger magnitude's bits a are an infinity or a NaN.
+: HYPOT-SPECIAL ( n n -- r ) {: a:n b:n :}
+   a $7FF0000000000000 =  b $7FF0000000000000 =  or if
+      $7FF0000000000000 IEEE754:BITS>F64 exit
+   then
+   a IEEE754:BITS>F64 b IEEE754:BITS>F64 f+ ;
+
 public
 
 \ Binary64 arithmetic for callers whose admitted vocabulary excludes the
@@ -428,6 +459,41 @@ public
    a a f= if a exit then
    b b f= if b exit then
    a b f+ ;
+\ sqrt(x^2 + y^2) as libm's hypot answers it, fdlibm's e_hypot.c: magnitudes
+\ more than 2^60 apart answer the larger; else both are scaled by 2^-600,
+\ 2^600 or 2^1022 into 2^-500..2^500, so no intermediate overflows or
+\ underflows, the sum of squares is formed from exact high-word products,
+\ and its root is scaled back. The error is under 1 ulp. An infinite operand answers
+\ +inf, even with a NaN beside it; otherwise a NaN operand answers NaN. The
+\ operands are ordered by their whole magnitude bits, where fdlibm compares
+\ high words, so the larger stays first through the subnormal scaling, as
+\ FreeBSD's msun re-reads it there.
+: HYPOT ( r r -- r )
+   {: x:r y:r :}
+   x ABS-BITS y ABS-BITS 2dup < if swap then {: a:n b:n :}
+   a 32 rshift {: ha:n :}  b 32 rshift {: hb:n :}
+   ha hb - $3C00000 > if a IEEE754:BITS>F64 b IEEE754:BITS>F64 f+ exit then
+   ha $5F300000 > if
+      ha $7FF00000 >= if a b HYPOT-SPECIAL exit then
+      a $2580000000000000 - IEEE754:BITS>F64
+      b $2580000000000000 - IEEE754:BITS>F64 600 HYPOT-SCALED exit
+   then
+   hb $20B00000 >= if
+      a IEEE754:BITS>F64 b IEEE754:BITS>F64 0 HYPOT-SCALED exit
+   then
+   b 0= if a IEEE754:BITS>F64 exit then
+   hb $FFFFF <= if
+      a IEEE754:BITS>F64 1022 POW2 f*
+      b IEEE754:BITS>F64 1022 POW2 f* -1022 HYPOT-SCALED exit
+   then
+   a $2580000000000000 + IEEE754:BITS>F64
+   b $2580000000000000 + IEEE754:BITS>F64 -600 HYPOT-SCALED ;
+
+\ The cross product a*d - b*c of the vectors (a, b) and (c, d), evaluated as
+\ written: two rounded products and one rounded subtraction, no fused
+\ multiply-add, so it answers the bits of `a d f* b c f* f-`.
+: CROSS2 ( r r r r -- r ) {: a:r b:r c:r d:r :}
+   a d f*  b c f*  f- ;
 
 \ The fraction is compared before rounding: adding 0.5 first can round the value
 \ just below a half up. Past a cell r saturates, as f>s does; a NaN answers 0.

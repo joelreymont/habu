@@ -1732,9 +1732,44 @@ TYPED-VARIABLE BOUND-RUN PROP:config
    HUGE IEEE754:BITS>F64 1 FMATH:LDEXP INF TBITS
    NAN 1 FMATH:LDEXP TNAN  NAN 0 FMATH:LDEXP TNAN ;
 
+\ HYPOT of a and b, in either order and with either sign, is want, compared by
+\ bits; a NaN only as a quiet one, as SAME-BITS holds it.
+: HYPOT1= ( n n n -- ) {: a:n b:n want:n :}
+   a IEEE754:BITS>F64 b IEEE754:BITS>F64 FMATH:HYPOT IEEE754:F64>BITS want SAME-BITS ;
+: HYPOT= ( n n n -- ) {: a:n b:n want:n :}
+   a b want HYPOT1=  b a want HYPOT1=
+   a $8000000000000000 or b want HYPOT1=  a b $8000000000000000 or want HYPOT1= ;
+
+\ Answers math.hypot gives, correctly rounded: 3 4 5 exactly; 1e300 and 1e308,
+\ whose squares overflow, and 1e-300, whose squares underflow; subnormals,
+\ scaled by 2^1022 and back; and the largest double's overflow to +inf.
+: HYPOT-VALUES ( -- )
+   $4008000000000000 $4010000000000000 $4014000000000000 HYPOT=
+   $7E37E43C8800759C $7E37E43C8800759C $7E40E4D50F99B211 HYPOT=
+   $7FE1CCF385EBC8A0 $7FE1CCF385EBC8A0 $7FE92C80954C51F5 HYPOT=
+   $01A56E1FC2F8F359 $01A56E1FC2F8F359 $01AE4E8D12762225 HYPOT=
+   TINY TINY TINY HYPOT=  3 4 5 HYPOT=  TINY $0010000000000000 $0010000000000000 HYPOT=
+   $000FFFFFFFFFFFFF $000FFFFFFFFFFFFF $0016A09E667F3BCB HYPOT=
+   HUGE HUGE INF HYPOT=  ONE TINY ONE HYPOT= ;
+
+\ Zeros answer +0 or the other magnitude; an infinity answers +inf even
+\ beside a NaN, and otherwise a NaN answers a quiet NaN.
+: HYPOT-SPECIALS ( -- )
+   ZERO ZERO ZERO HYPOT=  -ZERO -ZERO ZERO HYPOT=  ZERO ONE ONE HYPOT=
+   INF QNAN INF HYPOT=  INF SNAN INF HYPOT=  INF PNAN INF HYPOT=
+   INF ONE INF HYPOT=  INF ZERO INF HYPOT=  INF INF INF HYPOT=
+   QNAN ONE QNAN HYPOT=  QNAN ZERO QNAN HYPOT=  QNAN QNAN QNAN HYPOT= ;
+
+\ a = d = 1 + 2^-30, b = 1, c = 1 + 2^-29: a d rounds to 1 + 2^-29, losing
+\ 2^-60, so the plain form answers +0 where a fused one answers 2^-60.
+: CROSS2-PLAIN ( -- )
+   $3FF0000000400000 IEEE754:BITS>F64 {: a:r :}
+   $3FF0000000800000 IEEE754:BITS>F64 {: c:r :}
+   a 1.0 c a FMATH:CROSS2 ZERO TBITS ;
+
 : RUN ( -- )
    T-RESET
-   DIV-IEEE FMAX-PAIRS FMIN-PAIRS
+   DIV-IEEE FMAX-PAIRS FMIN-PAIRS HYPOT-VALUES HYPOT-SPECIALS CROSS2-PLAIN
    INTEGER-ROOTS INTEGER-QUOTIENTS DIVISORS
    FEXP-COMPATIBILITY FEXP-RANGE FEXP-SPECIALS ROUND-VALUES
    ROUND-EDGES FLOOR-CEIL
