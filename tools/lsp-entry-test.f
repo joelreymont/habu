@@ -121,7 +121,7 @@ create BODY 4096 allot
    SB$ PROJECT-PATH ;
 
 \ A child has no deadline: its cold image build takes as long as the host's
-\ load makes it, and a hung row is named by its WAIT line.
+\ load makes it, and a hung server is named by its WAIT line.
 : SERVER-RUN ( str str CMD:command -- CMD:command )
    >r {: entry:str name:str :} r>
    entry STAGE

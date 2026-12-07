@@ -1,7 +1,7 @@
 \ lsp-references.f - textDocument/references for source declarations and built-in words: SELECT
 \ takes the declaration a position of open document D selects and gathers every use that
 \ completed checks of the files whose loads reach its file bound.
-\ A primitive use carries its PRIM-SPEC row as a negative visit, a source-backed engine use visit
+\ A primitive use carries its PRIM-SPEC entry as a negative visit, a source-backed engine use visit
 \ -1 and its image origin; both answer for workspace files, not engine source outside them.
 \ STORAGE CLASS. PROCESS-GLOBAL: the request belongs to the server's one task; SELECT starts each afresh.
 \
@@ -143,7 +143,7 @@ variable PKG-AT                          \ package
 variable PKG-U
 variable KEY-VIS                         \ and visibility,
 variable VISIT                           \ the visit D's check gave it,
-variable PRIM-ROW                        \ a selected built-in's canonical row, else -1,
+variable PRIM-ENTRY                      \ a selected built-in's canonical entry, else -1,
 TYPED-VARIABLE SOURCE-LOCATED bool        \ whether its source token can be placed,
 variable BUILTIN-SYM                     \ a selected source-backed engine symbol, else 0,
 variable D-AT                            \ D's path in POOL,
@@ -200,7 +200,7 @@ DYNAMIC-BUFFER WAVE-DISK? n
 : PKG$ ( -- str )  PKG-AT @ PKG-U @ POOL$ ;
 : D$ ( -- str )  D-AT @ D-U @ POOL$ ;
 
-: IMPLICIT? ( -- bool )  PRIM-ROW @ 0 >= BUILTIN-SYM @ 0 > or ;
+: IMPLICIT? ( -- bool )  PRIM-ENTRY @ 0 >= BUILTIN-SYM @ 0 > or ;
 
 : KNOWN$ ( n -- str )  dup K-PATH KNOWN@ swap K-PATH-U KNOWN@ POOL$ ;
 
@@ -249,7 +249,7 @@ DYNAMIC-BUFFER WAVE-DISK? n
    false FOUND !
    false REJECTED !
    false DECLARED !
-   -1 PRIM-ROW !
+   -1 PRIM-ENTRY !
    false SOURCE-LOCATED !
    0 BUILTIN-SYM !
    true SPELT ! ;
@@ -537,18 +537,18 @@ private
 \ Keep the primitive's binding even when its specification is unavailable.
 \ Only a validated table gives the declaration a source location.
 : FROM-PRIMITIVE ( n -- )
-   {: row:n :}
-   row PRIM-ROW !
+   {: entry:n :}
+   entry PRIM-ENTRY !
    PRIM-SOURCE:ENGINE-PATH$ {: path:str ready:bool :}
    ready 0= if exit then
    path P-PATH!
-   row PRIM-SPEC:NAME$ row PRIM-SPEC:PKG$ NAME!
+   entry PRIM-SPEC:NAME$ entry PRIM-SPEC:PKG$ NAME!
    true FOUND !
    false SOURCE-LOCATED !
    0 TS ! 0 TE !
    [: P$ TEXT-OF! ;] catch {: rc:n :}
    rc 0<> if rc LSP-TEXT:FS-RC? 0= if rc throw then exit then
-   LSP-TEXT:TEXT$ row PRIM-SOURCE:TARGET-IN
+   LSP-TEXT:TEXT$ entry PRIM-SOURCE:TARGET-IN
    {: start:n end:n located:bool :}
    located 0= if exit then
    start TS ! end TE !
@@ -574,9 +574,9 @@ private
 
 : AT-USE ( n n -- )
    {: slot:n u:n :}
-   u USE-PRIMITIVE-ROW {: row:n :}
-   row 0 >= if
-      row FROM-PRIMITIVE
+   u USE-PRIMITIVE-ENTRY {: entry:n :}
+   entry 0 >= if
+      entry FROM-PRIMITIVE
       u USE-BYTES TAIL-FROM 0 < if false SPELT ! then
       exit
    then
@@ -641,7 +641,7 @@ private
       none OF ENDOF
    ;MATCH ;
 
-\ A name token selects the same canonical row as a use of that word.
+\ A name token selects the same canonical entry as a use of that word.
 : AT-PRIMITIVE-TOKEN ( n n -- )
    {: slot:n at:n :}
    PRIM-SOURCE:ENGINE-PATH$ {: path:str ready:bool :}
@@ -681,7 +681,7 @@ private
    slot at DEFS-USE-AT MATCH option
       some OF
          {: u:n :}
-         u USE-PRIMITIVE-ROW 0 >= if slot at AT-TOKEN then
+         u USE-PRIMITIVE-ENTRY 0 >= if slot at AT-TOKEN then
          FOUND @ 0= if slot u AT-USE then
       ENDOF
       none OF
@@ -690,7 +690,7 @@ private
          FOUND @ 0= if slot at AT-BUILTIN-TOKEN then
       ENDOF
    ;MATCH
-   FOUND @ PRIM-ROW @ 0< and BUILTIN-SYM @ 0= and if slot ANCHORED then ;
+   FOUND @ PRIM-ENTRY @ 0< and BUILTIN-SYM @ 0= and if slot ANCHORED then ;
 
 \ The declaration's location, first, and its token's text, while P still has
 \ the revision D's check read.
@@ -928,7 +928,7 @@ private
       PROBE DEFS-USE-RANGE ?do
          BUILTIN-SYM @ 0 > if
             i ORIGIN-USE-SYM if BUILTIN-SYM @ = else drop false then
-         else i USE-PRIMITIVE-ROW PRIM-ROW @ = then
+         else i USE-PRIMITIVE-ENTRY PRIM-ENTRY @ = then
          if i PLACE-USE else i OTHER+ then
       loop
       exit

@@ -215,8 +215,8 @@ variable TARGET-END-V
 variable LINE-AT                         \ and where its strings start in BYTES
 variable CUR-G                           \ the group positions count for, -1 for none
 PATH-CAP 3 * 7 + constant URI-BYTES    \ file:// and each byte of a path escaped
-create URI-ROW URI-BYTES SCRATCH-ALLOT
-: URI-SPAN ( -- SPAN:span<u8> ) URI-ROW URI-BYTES SPAN:MAKE ;
+create URI-BUF URI-BYTES SCRATCH-ALLOT
+: URI-SPAN ( -- SPAN:span<u8> ) URI-BUF URI-BYTES SPAN:MAKE ;
 TYPED-VARIABLE ESC-OUT ^VEC:vector<u8>
 TYPED-VARIABLE ESC-W JSON:writer
 
@@ -991,10 +991,10 @@ public
    {: u:n :}
    u U-TARGET USE@ u U-TARGET-END USE@ ;
 
-\ A primitive use carries the selected PRIM-SPEC row as -2-row in its visit.
+\ A primitive use carries the selected PRIM-SPEC entry as -2-entry in its visit.
 \ A source-backed engine word and an unlocated word keep -1; their target
 \ paths distinguish them. Source declarations have nonnegative visits.
-: USE-PRIMITIVE-ROW ( n -- n )
+: USE-PRIMITIVE-ENTRY ( n -- n )
    U-VISIT USE@ dup -2 <= if -2 swap - else drop -1 then ;
 
 \ The target bytes in the text of the use's group, as LSP positions.

@@ -497,7 +497,7 @@
 \ - a file whose check includes the declaring file twice, declaring the
 \   word at its token in one visit and another package's word there in the
 \   other, not named, or its use of the word not listed ..... references-visits
-\ - a word named in a string literal before a call of a word a names: row
+\ - a word named in a string literal before a call of a word a names: clause
 \   declares, the file's own or the engine's XREF-FIND, not listed among
 \   its uses at the bytes between the quotes ................. references-named
 \ - a check of a file on disk for its uses leaving its lines in the store
@@ -618,7 +618,7 @@
 \   file on disk exports it, answered other than -32803 naming the file that
 \   exports it; prepareRename at the use answered other than -32803
 \   ............................................................. rename-export
-\ - a word named in a string literal before a call of a word a names: row
+\ - a word named in a string literal before a call of a word a names: clause
 \   declares, in a body or at top level, not edited between the quotes, or a
 \   qualified one beyond its tail, beside the declaration and a body use;
 \   asked at the literal, answered other than the same edits; a new name
@@ -5674,7 +5674,7 @@ variable WS-ROOT-U
    SYMBOLS-END
    INCOMPLETE-OFF ;
 
-\ The checker still gives uses their canonical row marker.
+\ The checker still gives uses their canonical entry marker.
 : PRIM-MISSING-TURNS ( -- )
    s" refs-prim-missing" REFS-DIR s" refs-prim-missing/w" REFS-DIR
    s" refs-prim-missing/w/a.f" TEXT-PR-A REFS-FILE

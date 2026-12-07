@@ -23,12 +23,12 @@ TYPED-VARIABLE JSON-ST JSON:cursor
 TYPED-VARIABLE ID-PKG ^VEC:vector<u8> SCRATCH-ONLY
 TYPED-VARIABLE ID-TAIL ^VEC:vector<u8> SCRATCH-ONLY
 variable ID-VIS
-TYPED-VARIABLE ROW-PKG ^VEC:vector<u8> SCRATCH-ONLY
-TYPED-VARIABLE ROW-TAIL ^VEC:vector<u8> SCRATCH-ONLY
-variable ROW-VIS
-variable ROW-START
-variable ROW-END
-variable ROW-FIELDS
+TYPED-VARIABLE DECL-PKG ^VEC:vector<u8> SCRATCH-ONLY
+TYPED-VARIABLE DECL-TAIL ^VEC:vector<u8> SCRATCH-ONLY
+variable DECL-VIS
+variable DECL-START
+variable DECL-END
+variable DECL-FIELDS
 variable MODE                          \ 0: locate a symbol, 1: select at byte
 variable CURSOR
 variable COUNT
@@ -56,60 +56,60 @@ variable RESULT-SYM
    tail ID-TAIL MADE VEC:BYTES STR:= and ;
 
 : VISIBILITY ( JSON:reader -- JSON:reader )
-   s" global" JSON:READ-STR-EQ? if SYM-GLOBAL ROW-VIS ! exit then
-   s" private" JSON:READ-STR-EQ? if SYM-PRIVATE ROW-VIS ! exit then
-   s" public" JSON:READ-STR-EQ? if SYM-PUBLIC ROW-VIS ! then ;
+   s" global" JSON:READ-STR-EQ? if SYM-GLOBAL DECL-VIS ! exit then
+   s" private" JSON:READ-STR-EQ? if SYM-PRIVATE DECL-VIS ! exit then
+   s" public" JSON:READ-STR-EQ? if SYM-PUBLIC DECL-VIS ! then ;
 
 : MEMBER ( JSON:reader -- JSON:reader )
    s" package" JSON:READ-STR-EQ? if
-      JSON:READ-NEXT drop ROW-PKG @ JSON:READ-STR drop 1 ROW-FIELDS +! exit
+      JSON:READ-NEXT drop DECL-PKG @ JSON:READ-STR drop 1 DECL-FIELDS +! exit
    then
    s" decl_name" JSON:READ-STR-EQ? if
-      JSON:READ-NEXT drop ROW-TAIL @ JSON:READ-STR drop 2 ROW-FIELDS +! exit
+      JSON:READ-NEXT drop DECL-TAIL @ JSON:READ-STR drop 2 DECL-FIELDS +! exit
    then
    s" visibility" JSON:READ-STR-EQ? if
-      JSON:READ-NEXT drop VISIBILITY 4 ROW-FIELDS +! exit
+      JSON:READ-NEXT drop VISIBILITY 4 DECL-FIELDS +! exit
    then
    s" byte_start" JSON:READ-STR-EQ? if
-      JSON:READ-NEXT drop JSON:READ-INT ROW-START ! 8 ROW-FIELDS +! exit
+      JSON:READ-NEXT drop JSON:READ-INT DECL-START ! 8 DECL-FIELDS +! exit
    then
    s" byte_end" JSON:READ-STR-EQ? if
-      JSON:READ-NEXT drop JSON:READ-INT ROW-END ! 16 ROW-FIELDS +! exit
+      JSON:READ-NEXT drop JSON:READ-INT DECL-END ! 16 DECL-FIELDS +! exit
    then
    JSON:READ-NEXT drop JSON:READ-SKIP-VALUE ;
 
 : DECODE ( str -- bool )
    {: s:str :}
-   ROW-PKG MADE 0 VEC:RESIZE  ROW-TAIL MADE 0 VEC:RESIZE
-   -1 ROW-VIS !  0 ROW-START !  0 ROW-END !  0 ROW-FIELDS !
+   DECL-PKG MADE 0 VEC:RESIZE  DECL-TAIL MADE 0 VEC:RESIZE
+   -1 DECL-VIS !  0 DECL-START !  0 DECL-END !  0 DECL-FIELDS !
    JSON-ST s JSON:READ-INIT
    JSON:READ-NEXT drop
    begin JSON:READ-NEXT JSON:T-KEY = while MEMBER repeat
    JSON:READ-CLOSE
-   ROW-FIELDS @ 31 = ROW-VIS @ 0 >= and
-   ROW-TAIL @ VEC:COUNT 0 > and ROW-START @ 0 >= and
-   ROW-END @ ROW-START @ > and ;
+   DECL-FIELDS @ 31 = DECL-VIS @ 0 >= and
+   DECL-TAIL @ VEC:COUNT 0 > and DECL-START @ 0 >= and
+   DECL-END @ DECL-START @ > and ;
 
-: ROW-ID ( -- str str n )
-   ROW-PKG @ VEC:BYTES ROW-TAIL @ VEC:BYTES ROW-VIS @ ;
+: DECL-ID ( -- str str n )
+   DECL-PKG @ VEC:BYTES DECL-TAIL @ VEC:BYTES DECL-VIS @ ;
 
-: ROW-SELECT ( -- )
+: DECL-SELECT ( -- )
    MODE @ 0= if
-      ROW-ID ID=? if
+      DECL-ID ID=? if
          1 COUNT +!
-         ROW-START @ START !  ROW-END @ END !
+         DECL-START @ START !  DECL-END @ END !
       then
       exit
    then
-   CURSOR @ ROW-START @ >= CURSOR @ ROW-END @ < and if
+   CURSOR @ DECL-START @ >= CURSOR @ DECL-END @ < and if
       1 COUNT +!
-      ROW-ID ID!
+      DECL-ID ID!
    then ;
 
 : LINE ( str -- )
-   DECODE if ROW-SELECT then ;
+   DECODE if DECL-SELECT then ;
 
-: ROWS ( -- )
+: LINES ( -- )
    LSP-CHECK:VERIFY-INDEX$ {: s:str :}
    0 begin dup s STR:LEN < while
       {: at:n :}
@@ -125,8 +125,8 @@ variable RESULT-SYM
    0 COUNT !
    INDEX-MS >MS
    LSP-CHECK:INDEX-BYTES MATCH LSP-CHECK:verdict
-      verified OF ROWS ENDOF
-      rejected OF ROWS ENDOF
+      verified OF LINES ENDOF
+      rejected OF LINES ENDOF
       engine-provided OF ENDOF
       held OF ENDOF
       incomplete OF drop ENDOF

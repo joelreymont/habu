@@ -315,8 +315,8 @@ variable CUR-ROOT                        \ and the root being walked
    k PATH$ FS:FILE? if [: DISK-TEXT ;] FOLLOW then ;
 
 \ Harvest with the same open-document reader and root as expansion. A source
-\ rejection still gives the loads before it; a later row can let a retry read
-\ farther. The node's edges are built only in the final expansion.
+\ rejection still gives the loads before it; a later declaration can let a
+\ retry read farther. The node's edges are built only in the final expansion.
 : HARVEST-NODE ( n -- )
    {: k:n :}
    k CUR !
@@ -331,7 +331,7 @@ variable CUR-ROOT                        \ and the root being walked
       i SOURCE-EVENT:PATH@ i SOURCE-EVENT:ROOT@ NODE-OF drop
    loop ;
 
-\ A newly found dependency may declare the row needed to read a previous
+\ A newly found dependency may make the declaration needed to read a previous
 \ subject farther. Continue until a pass adds neither a node nor a source
 \ occurrence; repeated file occurrences are deduplicated by discovery.
 : HARVEST-ALL ( -- )

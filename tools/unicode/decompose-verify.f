@@ -5,7 +5,7 @@
 \ names, and the mapping's UTF-8, decoded by UTF8:NEXT, against the field's
 \ scalars. Every other scalar, and the values beside the scalars, must answer
 \ DT-NONE and an empty str. The table must be sorted, its pool spans adjacent
-\ in row order, and the generator must render decompose-data.f byte for byte.
+\ in table order, and the generator must render decompose-data.f byte for byte.
 
 require src/lib/prelude.f
 require src/lib/string.f
@@ -25,7 +25,7 @@ private
 
 $10FFFF constant SCALAR-MAX
 $110000 constant SCALAR-COUNT
-5 constant ROW-WIDTH
+5 constant MAPPING-WIDTH
 10 constant LINE-FEED
 32 constant SPACE
 59 constant SEMICOLON
@@ -172,18 +172,18 @@ variable PREVIOUS
    -1 CHECK-NONE
    SCALAR-MAX 1+ CHECK-NONE ;
 
-\ Rows ascend by scalar, each a one-scalar range, and their pool spans are
-\ adjacent in row order and cover the pool.
+\ Mappings ascend by scalar, each a one-scalar range, and their pool spans are
+\ adjacent in table order and cover the pool.
 : CHECK-TABLE ( -- )
-   UNICODE-DECOMPOSE-DATA:MAPPINGS {: rows:^ count:n :}
+   UNICODE-DECOMPOSE-DATA:MAPPINGS {: mappings:^ count:n :}
    -1 0 count 0 ?do
       {: prev:n off:n :}
-      rows i ROW-WIDTH * cells + {: row:^ :}
-      row @ prev <= if MISMATCH then
-      row cell+ @ row @ <> if MISMATCH then
-      row 3 cells + @ off <> if MISMATCH then
-      row 4 cells + @ 1 < if MISMATCH then
-      row @ off row 4 cells + @ +
+      mappings i MAPPING-WIDTH * cells + {: mapping:^ :}
+      mapping @ prev <= if MISMATCH then
+      mapping cell+ @ mapping @ <> if MISMATCH then
+      mapping 3 cells + @ off <> if MISMATCH then
+      mapping 4 cells + @ 1 < if MISMATCH then
+      mapping @ off mapping 4 cells + @ +
    loop
    UNICODE-DECOMPOSE-DATA:BYTES STR:LEN <> if MISMATCH then drop ;
 

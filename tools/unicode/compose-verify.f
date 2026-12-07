@@ -1,11 +1,11 @@
 \ compose-verify.f - exhaustive verifier for the Unicode composition tables.
 \ UnicodeData.txt and CompositionExclusions.txt are read again, here, by this
-\ file's own field splitter and hex parser. Every scalar's class row must give
-\ its field 3, and every value beside the scalars none. Each field 5 of two
-\ scalars and no tag whose scalar is not listed, has class 0 and whose first
-\ scalar has class 0 must be a pair row composing to that scalar, and the pair
-\ rows must number exactly those. Both tables must be sorted, and the
-\ generator must render compose-data.f byte for byte.
+\ file's own field splitter and hex parser. The class table must give every
+\ scalar its field 3, and every value beside the scalars none. Each field 5 of
+\ two scalars and no tag whose scalar is not listed, has class 0 and whose
+\ first scalar has class 0 must be a pair entry composing to that scalar, and
+\ the pair entries must number exactly those. Both tables must be sorted, and
+\ the generator must render compose-data.f byte for byte.
 
 require src/lib/prelude.f
 require src/lib/string.f
@@ -149,21 +149,21 @@ variable PREVIOUS
    UNICODE-COMPOSE-DATA:CLASSES 3 UNICODE-TABLE:RANGE-ROW
    if 2 cells + @ else drop 0 then ;
 
-\ Rows ascend and are disjoint, each a range of one nonzero class.
-: CHECK-CLASS-ROWS ( -- )
-   UNICODE-COMPOSE-DATA:CLASSES {: rows:^ count:n :}
+\ Ranges ascend and are disjoint, each of one nonzero class.
+: CHECK-CLASS-RANGES ( -- )
+   UNICODE-COMPOSE-DATA:CLASSES {: ranges:^ count:n :}
    -1 count 0 ?do
       {: prev:n :}
-      rows i 3 * cells + {: row:^ :}
-      row @ prev <= if MISMATCH then
-      row cell+ @ row @ < if MISMATCH then
-      row 2 cells + @ 0= if MISMATCH then
-      row cell+ @
+      ranges i 3 * cells + {: range:^ :}
+      range @ prev <= if MISMATCH then
+      range cell+ @ range @ < if MISMATCH then
+      range 2 cells + @ 0= if MISMATCH then
+      range cell+ @
    loop
    SCALAR-MAX > if MISMATCH then ;
 
 : CHECK-CLASSES ( -- )
-   CHECK-CLASS-ROWS
+   CHECK-CLASS-RANGES
    0 begin dup SCALAR-MAX <= while
       dup TABLE-CLASS over CLASS-TRUTH @ <> if MISMATCH then
       1+
@@ -177,16 +177,16 @@ variable PREVIOUS
    cp CLASS-TRUTH @ 0<> if false exit then
    idx PAIR-FIRST @ CLASS-TRUTH @ 0= ;
 
-\ Each composing field 5 is a pair row, and no other pair row exists.
+\ Each composing field 5 is a pair entry, and no other pair entry exists.
 : CHECK-PAIRS ( -- )
-   UNICODE-COMPOSE-DATA:PAIRS {: rows:^ count:n :}
+   UNICODE-COMPOSE-DATA:PAIRS {: pairs:^ count:n :}
    -1 count 0 ?do
-      rows i 2 * cells + @ tuck >= if MISMATCH then
+      pairs i 2 * cells + @ tuck >= if MISMATCH then
    loop drop
    0 PAIR-N @ 0 ?do
       i COMPOSES? if
          i PAIR-FIRST @ i PAIR-SECOND @ UNICODE-COMPOSE-DATA:KEY
-         rows count UNICODE-TABLE:PAIR 0= if MISMATCH then
+         pairs count UNICODE-TABLE:PAIR 0= if MISMATCH then
          i PAIR-CP @ <> if MISMATCH then
          1+
       then

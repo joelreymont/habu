@@ -17,7 +17,7 @@ package UNICODE-DECOMPOSE-TOOL
 
 private
 
-8192 constant ROW-CAPACITY
+8192 constant MAPPING-CAPACITY
 65536 constant POOL-CAPACITY
 4 constant UTF8-MAX
 10 constant OUTPUT-LINE-FEED
@@ -25,11 +25,11 @@ private
 60 constant LESS-THAN
 62 constant GREATER-THAN
 
-ROW-CAPACITY TYPED-BUFFER ROW-CP n
-ROW-CAPACITY TYPED-BUFFER ROW-TYPE n
-ROW-CAPACITY TYPED-BUFFER ROW-OFF n
-ROW-CAPACITY TYPED-BUFFER ROW-LEN n
-variable ROW-N
+MAPPING-CAPACITY TYPED-BUFFER MAPPING-CP n
+MAPPING-CAPACITY TYPED-BUFFER MAPPING-TYPE n
+MAPPING-CAPACITY TYPED-BUFFER MAPPING-OFF n
+MAPPING-CAPACITY TYPED-BUFFER MAPPING-LEN n
+variable MAPPING-N
 create POOL POOL-CAPACITY allot
 variable POOL-N
 variable PREVIOUS
@@ -115,13 +115,13 @@ CODEGEN:BUFFER OUTPUT
       next
    repeat drop ;
 
-: ROW+ ( n n n n -- ) {: cp:n type:n off:n len:n :}
-   ROW-N @ ROW-CAPACITY >= if FULL then
-   cp ROW-N @ ROW-CP !
-   type ROW-N @ ROW-TYPE !
-   off ROW-N @ ROW-OFF !
-   len ROW-N @ ROW-LEN !
-   ROW-N @ 1+ ROW-N ! ;
+: MAPPING+ ( n n n n -- ) {: cp:n type:n off:n len:n :}
+   MAPPING-N @ MAPPING-CAPACITY >= if FULL then
+   cp MAPPING-N @ MAPPING-CP !
+   type MAPPING-N @ MAPPING-TYPE !
+   off MAPPING-N @ MAPPING-OFF !
+   len MAPPING-N @ MAPPING-LEN !
+   MAPPING-N @ 1+ MAPPING-N ! ;
 
 \ s holds the fields after a row's code, field 5 at index 4; the First and Last
 \ rows of a range, the surrogates' included, have no field 5.
@@ -135,11 +135,11 @@ CODEGEN:BUFFER OUTPUT
    field SPLIT-TAG {: type:n rest:str :}
    POOL-N @ {: off:n :}
    rest POOL-SCALARS
-   lo type off POOL-N @ off - ROW+ ;
+   lo type off POOL-N @ off - MAPPING+ ;
 
 : LOAD-PINNED ( -- )
    UNICODE-PATH$ EXPECTED-UNICODE-DIGEST$ UNICODE-CLASS-TOOL:CHECK-FILE-DIGEST
-   0 ROW-N ! 0 POOL-N ! -1 PREVIOUS !
+   0 MAPPING-N ! 0 POOL-N ! -1 PREVIOUS !
    UNICODE-PATH$ READ-INPUT
    [: UNICODE-ROW ;] UNICODE-CLASS-TOOL:RANGE-ROWS ;
 
@@ -174,14 +174,14 @@ CODEGEN:BUFFER OUTPUT
    s"    at 5 cells + ;" OUT-LINE
    s" " OUT-LINE ;
 
-: OUT-ROWS ( -- )
-   ROW-N @ OUT-N s"  constant MAPPING-TABLE-COUNT" OUT-LINE
-   ROW-N @ 5 * OUT-N s"  TYPED-BUFFER MAPPING-TABLE n" OUT-LINE
+: OUT-MAPPINGS ( -- )
+   MAPPING-N @ OUT-N s"  constant MAPPING-TABLE-COUNT" OUT-LINE
+   MAPPING-N @ 5 * OUT-N s"  TYPED-BUFFER MAPPING-TABLE n" OUT-LINE
    s" 0 MAPPING-TABLE" OUT-LINE
-   ROW-N @ 0 ?do
-      s"    " OUT$ i ROW-CP @ OUT-N
-      s"  " OUT$ i ROW-TYPE @ OUT-N s"  " OUT$ i ROW-OFF @ OUT-N
-      s"  " OUT$ i ROW-LEN @ OUT-N s"  D," OUT-LINE
+   MAPPING-N @ 0 ?do
+      s"    " OUT$ i MAPPING-CP @ OUT-N
+      s"  " OUT$ i MAPPING-TYPE @ OUT-N s"  " OUT$ i MAPPING-OFF @ OUT-N
+      s"  " OUT$ i MAPPING-LEN @ OUT-N s"  D," OUT-LINE
    loop
    s" drop" OUT-LINE
    s" " OUT-LINE ;
@@ -189,9 +189,9 @@ CODEGEN:BUFFER OUTPUT
 : OUT-POOL ( -- )
    POOL-N @ OUT-N s"  constant POOL-LENGTH" OUT-LINE
    s" create POOL" OUT-LINE
-   ROW-N @ 0 ?do
+   MAPPING-N @ 0 ?do
       s"   " OUT$
-      i ROW-OFF @ i ROW-LEN @ + i ROW-OFF @ ?do
+      i MAPPING-OFF @ i MAPPING-LEN @ + i MAPPING-OFF @ ?do
          s"  " OUT$ POOL i + c@ OUT-N s"  c," OUT$
       loop
       s" " OUT-LINE
@@ -216,7 +216,7 @@ public
    LOAD-PINNED
    OUTPUT CODEGEN:RESET
    OUT-PREAMBLE
-   OUT-ROWS
+   OUT-MAPPINGS
    OUT-POOL
    OUT-ACCESSORS
    OUTPUT CODEGEN:CONTENTS ;
