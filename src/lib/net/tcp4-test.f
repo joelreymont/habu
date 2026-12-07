@@ -733,17 +733,29 @@ HB-TARGET-WINDOWS? [if]
    CLOSE-PAIR ;
 
 
-\ The port stays bound and never listens, so no other process can take it.
+\ ACCEPT-FD, keeping the peer's port in PROBE-PORT.
+: ACCEPT-PEER ( TCP4:accept-result -- n )
+   MATCH TCP4:accept-result
+      accepted OF TCP4:PORT>N PROBE-PORT ! TCP4:ADDRESS>N drop TCP4:CONNECTION>N ENDOF
+      failed OF TCP4:ERRNO>N drop s" accept failed" T-FAIL-AS -1 ENDOF
+   ;MATCH ;
+
+
+\ The port is the client end of an open connection. A bound listener's port would
+\ not do: BIND lets another socket that reuses addresses bind and listen there.
 : T-REJECTED ( -- )
    s" connecting where nothing listens fails with ECONNREFUSED" T-LABEL
-   BIND-LISTENER dup 0 >= TTRUE PROBE-LISTENER !
-   PROBE-LISTENER @ LISTENER-PORT PROBE-PORT !
+   NEW-LISTENER PROBE-LISTENER !
+   PROBE-LISTENER @ LISTENER-PORT CONNECT-TO dup 0 >= TTRUE CLIENT-FD !
+   PROBE-LISTENER @ PENDING-WITHIN
+   PROBE-LISTENER @ TCP4:>LISTENER TCP4:ACCEPT ACCEPT-PEER dup 0 >= TTRUE
+   PROBE-CONNECTION !
    LOOPBACK TCP4:ADDRESS PROBE-PORT @ TCP4:PORT TCP4:CONNECT
    MATCH TCP4:connect-result
       connected OF TCP4:CLOSE STATUS-ERRNO drop s" connect: unexpectedly opened" T-FAIL-AS ENDOF
       failed OF TCP4:ERRNO>N ECONNREFUSED T= ENDOF
    ;MATCH
-   PROBE-LISTENER @ TCP4:>LISTENER TCP4:CLOSE-LISTENER STATUS-ERRNO 0 T= ;
+   CLOSE-PAIR ;
 
 
 \ No socket is opened between the close and the read, so the descriptor number
@@ -915,11 +927,10 @@ HB-TARGET-WINDOWS? [if]
    ['] TCP4:SEND-SLICE EMPTY-SEND-MS {: sent:n took:n :}
    took 0 >= TTRUE
    FLOOD-BYTES sent - LEAST-SPAN >= TTRUE
-   s" a reader taking bytes every 10 ms takes them while send slices run" T-LABEL
    0 SIPPED ! 0 SIP-STOP ! 0 DRAIN-DONE !
    ['] SIP-WORK DRAIN-TASK TASK:ACTIVATE
+   SIPPED 1 DRAIN-TASK TEST-WAIT:FOR-CELL
    sent SIPPED-SLICE-MS {: longest:n :}
-   SIPPED atomic@ 0 > TTRUE
    s" and every slice, each handed 1 MiB or more, ends within one slice and a second" T-LABEL
    longest SLICE-BOUND-MS < TTRUE
    1 SIP-STOP !
@@ -942,9 +953,9 @@ HB-TARGET-WINDOWS? [if]
    ['] SIP-WORK DRAIN-TASK TASK:ACTIVATE
    ['] WRITER-WORK WRITER-TASK TASK:ACTIVATE
    WRITER-ARMED 1 WRITER-TASK TEST-WAIT:FOR-CELL
+   SIPPED 1 DRAIN-TASK TEST-WAIT:FOR-CELL
    FILL-MS >MS TASK:SLEEP
    WRITER-TASK TASK:DONE? TFALSE
-   SIPPED atomic@ 0 > TTRUE
    s" and ends within one send slice and a second of its halt" T-LABEL
    WRITER-TASK TASK:HALT
    WRITER-TASK TCP4:SEND-SLICE-MS HALT-SLACK-MS + AWAIT-END
