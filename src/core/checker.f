@@ -23055,6 +23055,17 @@ EXPORT CHECKER-TAPE:K-LOCAL-DECL
       dup LOC-DECL-GROUP
       1 +
    REPEAT drop ;
+\ The row locals LGRP..idx bind when their declared row cannot be read: a
+\ typed local its declared type, any other its own type variable.
+: LOC-OWN-FROM ( n -- n ) {: idx:n :}
+   idx LGRP @ < IF FRESH MK-ROW EXIT THEN
+   idx 1 - RECURSE {: row:n :}
+   idx cells LOCTV + @ T-RES {: t:n :}
+   t ISVAR IF t row MK-PUSH EXIT THEN
+   t SPLICE-OPEN? IF FRESH MK-VAR row MK-PUSH EXIT THEN
+   t LOC-DECL-TERM row PUSH-LOGICAL ;
+: LOC-FAIL-GROUPS ( n n -- ) {: decl:n wf0:n :}   \ a failed bind: decl is the declared row, 0 unknown
+   decl 0= IF #LOC @ 1 - LOC-OWN-FROM ELSE decl THEN  wf0 LOC-DECL-GROUPS ;
 : LOC-WIDE-TYPE ( n -- n ) {: idx:n :}   \ the type of the last local LGRP..idx declared wide, -1 for none
    idx LGRP @ < IF -1 EXIT THEN
    idx cells LOCTV + @ {: t:n :}
@@ -23129,15 +23140,22 @@ EXPORT CHECKER-TAPE:K-LOCAL-DECL
    loop -1 ;
 
 : LOC-BIND
-   \ A prior rejection may leave a partially bound row; the names are already parsed.
-   OK @ 0= IF FRESH MK-ROW DCUR ! EXIT THEN
+   \ A failed token leaves the cells the body holds in DCUR, so the locals take theirs from it.
+   OK @ 0= IF
+      DCUR @ {: pre:n :}  pre LOC-DECL-ROW {: decl:n :}
+      decl WF-N @ LOC-FAIL-GROUPS
+      pre  decl 0= IF -1 ELSE decl ROW-CELLS THEN  0 0 SPLICE-ROW
+      0= IF drop FRESH MK-ROW THEN DCUR !
+      EXIT
+   THEN
    FRESH {: tail:n :}
    tail MK-ROW LGRP @ BEGIN dup #LOC @ < WHILE
      dup cells LOCTV + @ T-RES LOC-DECL-TERM rot PUSH-TERM swap 1+
    REPEAT drop
    UNJ-ARMED? {: unj:bool :}
    DCUR @ {: pre:n :}  RCUR @ {: rpre:n :}  WF-N @ {: wf0:n :}
-   unj IF pre LOC-DECL-ROW ELSE 0 THEN {: decl:n :}
+   \ Read before the bind, which unifies the locals' declared terms.
+   pre LOC-DECL-ROW {: decl:n :}
    pre 0 LOC-BUNDLE-ROW {: cap:n :}  cap DCUR !
    cap  #LOC @ LGRP @ -  UNSIZED-FIX
    cap  #LOC @ LGRP @ -  TSTART @ RES-TRUE WF-ROW-SCAN
@@ -23161,7 +23179,10 @@ EXPORT CHECKER-TAPE:K-LOCAL-DECL
    OK @ IF LOC-OPEN-DECL dup 0 >= IF cap swap LOC-OPEN-FAIL ELSE drop THEN THEN
    unj IF   \ a bind that held leaves whole rows: a later rejection of this token splices nothing
       OK @ IF -1 UNJ-SPLICED ! ELSE decl pre rpre wf0 LOC-UNJ-BIND THEN
-   THEN
+   ELSE OK @ 0= IF   \ the body goes on from the row below the locals
+      decl wf0 LOC-FAIL-GROUPS
+      cap  #LOC @ LGRP @ -  XG-READ IF XG-ROW @ DCUR ! THEN
+   THEN THEN
    LOC-SHOW-GROUP
    LIN-LOCAL-BIND-CHECK ;
 

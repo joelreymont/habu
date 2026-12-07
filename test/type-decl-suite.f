@@ -2615,6 +2615,29 @@ REJECTION:CAPTURE
 s" TDLR9 ( SPAN:span<u8> -- n ) {: s:SPAN:span<n> :} s SPAN:LEN" CHECK-CANDIDATE! 0 T=
 REJECTION:BUFFER$ s\" error[E-MISMATCH]: `:}` takes span:span<n>; the stack holds span:span<u8>\n" STR:CONTAINS? TTRUE
 REJECTION:BUFFER$ s\"   = expected: span:span<n>\n  = found: span:span<u8>\n" STR:CONTAINS? TTRUE
+\ A local whose bind failed pushes its declared type, so the inferred line
+\ takes no input the word lacks.
+s\"   = inferred: span:span<u8> -- n\n" TDT-HAS
+REJECTION:BUFFER$ s" span:span<t>" STR:CONTAINS? TFALSE
+\ The body goes on from the row below the locals.
+REJECTION:CAPTURE
+s" TDLR10 ( n u8 -- ) {: s:bool :}" CHECK-CANDIDATE! 0 T=
+s\"   = inferred: n u8 -- n\n" TDT-HAS
+\ A local bound after an earlier rejection pushes its declared type over the
+\ cells the group leaves.
+REJECTION:CAPTURE
+s" TDLR11 ( n u8 -- n ) dup true + drop {: s:u8 :} s" CHECK-CANDIDATE! 0 T=
+s\"   = inferred: n u8 -- n u8\n" TDT-HAS
+REJECTION:CAPTURE
+s" TDLR14 ( n -- ) true + 5 {: s:n :} s" CHECK-CANDIDATE! 0 T=
+s\"   = inferred: n -- n n\n" TDT-HAS
+\ An untyped local there takes its cell's type.
+REJECTION:CAPTURE
+s" TDLR12 ( ^u8 u8 -- n ) dup true + drop {: p s :} s p c! s" CHECK-CANDIDATE! 0 T=
+s\"   = inferred: ^u8 u8 -- u8\n" TDT-HAS
+REJECTION:CAPTURE
+s" TDLR13 ( n u8 -- n ) dup true + drop {: k:u8 s :} k" CHECK-CANDIDATE! 0 T=
+s\"   = inferred: n u8 -- u8\n" TDT-HAS
 
 \ Same test, but the package was declared in UPPER case (TDLR4's `tdlrpk` is
 \ already lowercase). A family stores the package name as the source `package`
