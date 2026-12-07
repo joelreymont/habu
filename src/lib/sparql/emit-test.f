@@ -316,6 +316,16 @@ STRUCTURE scoped DERIVE addr FIELD store ^store FIELD keys str ;STRUCTURE
       s" !=" q VEC:APPEND  i FMT:INT$ q VEC:APPEND  s" )" q VEC:APPEND
    loop ;
 
+\ k EXISTS, each after the ten FILTERs of an OPTIONAL in the one before.
+: HEAVY-OPTIONAL-FILTERS ( ^VEC:vector<u8> n -- ) {: q:^ k:n :}
+   s\" PREFIX zen: <zen:>\nSELECT * WHERE { ?s zen:has ?o0" q VEC:APPEND
+   k 0 ?do
+      q s" FILTER EXISTS" i 2 * HEAVY-LEVEL
+      q s" OPTIONAL" i 2 * 1+ HEAVY-LEVEL
+      q i 2 * 2 + HEAVY-TEN-FILTERS
+   loop
+   q s"  }" k 2 * HEAVY-REPEAT  s"  }" q VEC:APPEND ;
+
 \ k EXISTS, each a lone group: triple, OPTIONAL of ten FILTERs, next.
 : HEAVY-SOLE-EXISTS ( ^VEC:vector<u8> n -- ) {: q:^ k:n :}
    s\" PREFIX zen: <zen:>\nSELECT * WHERE { ?s zen:has ?o0" q VEC:APPEND
@@ -1606,6 +1616,8 @@ HEAVY-SLICE-READ
    s" exists-filters" store q sql [: HEAVY-FILTERS-IN ;] HEAVY-FAMILY
    s" exists-optional" store q sql [: HEAVY-OPTIONAL-NEST ;] HEAVY-FAMILY
    s" exists-optional-filter" store q sql [: HEAVY-OPTIONAL-EXISTS ;]
+   HEAVY-FAMILY
+   s" exists-optional-filters" store q sql [: HEAVY-OPTIONAL-FILTERS ;]
    HEAVY-FAMILY
    s" exists-sole" store q sql [: HEAVY-SOLE-EXISTS ;] HEAVY-FAMILY
    s" minus-filters" store q sql [: HEAVY-MINUS-FILTERS ;] HEAVY-FAMILY

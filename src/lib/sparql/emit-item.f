@@ -775,6 +775,9 @@ STRUCTURE leaf DERIVE addr
 
 \ OPTIONAL { P }: P before the FILTERs it has not applied, which the
 \ LeftJoin holds, and the branches of P's solutions when they are a union's.
+\ P compiles in the enclosing allocator: its item's columns hold every
+\ nested OPTIONAL's, so copying them out of a region of P's own at each
+\ level costs the square of the depth (opt-nested's peak tripled).
 : OPTIONAL-ITEM ( ^plan ^VEC:vector<item> n -- )
    {: plan items:^ node:n :}
    plan PLAN-OPTIONAL @ {: outer:n :}
