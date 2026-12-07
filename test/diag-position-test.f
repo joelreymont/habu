@@ -1981,7 +1981,17 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    s" 300 constant K300 : X ( -- ) K300 U8C ;"
    s" literal `300` does not fit `u8` (`0`..`255`)" LIT-REJECTED
    s" 300 constant K300 K300 U8C"
-   s" literal `300` does not fit `u8` (`0`..`255`)" LIT-REJECTED ;
+   s" literal `300` does not fit `u8` (`0`..`255`)" LIT-REJECTED
+   \ A literal's variable climbs to the lowest type above `u8` that the literal
+   \ fits, whichever argument binds it first.
+   s" : PICK-A ( a a -- a ) drop ; : X ( u8 -- bool ) 300 swap PICK-A ;"
+   s" X ends with u16 on the stack; its signature promises bool" LIT-REJECTED
+   s" : PICK-A ( a a -- a ) drop ; : X ( u8 -- bool ) 300 PICK-A ;"
+   s" X ends with u16 on the stack; its signature promises bool" LIT-REJECTED
+   s" : PICK-A ( a a -- a ) drop ; : X ( u8 -- bool ) 5 swap PICK-A ;"
+   s" X ends with u8 on the stack; its signature promises bool" LIT-REJECTED
+   s" : PICK-A ( a a -- a ) drop ; : X ( u8 -- bool ) 5 PICK-A ;"
+   s" X ends with u8 on the stack; its signature promises bool" LIT-REJECTED ;
 
 
 : TEST-LITERAL-ACCEPTED ( -- )
@@ -1997,8 +2007,8 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    s" : X ( -- ) 300 begin dup U8C 1+ dup 310 = until drop ;" LIT-ACCEPTED
    s" : X ( -- ) 0 begin drop 5 dup 3 = until drop ;" LIT-ACCEPTED
    s" : X ( -- ) 300 0 swap drop U8C ;" LIT-ACCEPTED
-   \ A variable bound from the stack's own cell demands nothing of the literal,
-   \ whichever argument binds it first.
+   \ A variable the stack's own cell binds climbs to the lowest type above `u8`
+   \ that the literal fits, whichever argument binds it first.
    s" : X ( u8 -- ) 300 EQ2 ;" LIT-ACCEPTED
    s" : X ( u8 -- ) 300 swap EQ2 ;" LIT-ACCEPTED
    \ Through a callable's shared variable the `u8` still comes from the stack's

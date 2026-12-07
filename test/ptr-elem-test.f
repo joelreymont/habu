@@ -58,6 +58,29 @@ STRUCTURE feeder<a> FIELD f [ [ a -- ] -- ] ;STRUCTURE
 
 STRUCTURE pass<a> FIELD f [ a -- a ] ;STRUCTURE
 
+: PICK-A ( a a -- a ) drop ;
+: PICK-OUT ( [ -- a ] [ -- a ] -- a ) drop execute ;
+: FEED-BOTH ( a [ a -- ] [ a -- ] -- ) drop execute ;
+: PICK-PTR ( a ^a a -- a ) 2drop ;
+: PICK3 ( a a a -- a ) 2drop ;
+: PICK-N ( n a a -- a ) drop nip ;
+: KEEP-OUT ( a [ a -- ] -- a ) drop ;
+: KEEP-IN ( [ a -- ] a [ a -- ] -- [ a -- ] ) 2drop ;
+: KEEP3 ( u8 i64 i64 -- u8 ) 2drop ;
+: KEEP-BY ( by-value<a> [ a -- ] -- by-value<a> ) drop ;
+: BY-KEEP ( [ a -- ] by-value<a> -- by-value<a> ) nip ;
+: FEED-KEEP ( [ a -- ] a -- [ a -- ] ) drop ;
+: KEEP-FEED ( a [ a -- ] -- [ a -- ] ) nip ;
+STRUCTURE fed<a> FIELD f [ a -- ] ;STRUCTURE
+: KEEP-FED ( by-value<a> fed<a> -- by-value<a> ) drop ;
+\ Its local is the variable PICK-A binds: KEEP3 makes it `u8`.
+: NARROW {: v :} v v PICK-A v v KEEP3 ;
+: KEEPF ( a a a -- [ a -- ] ) 2drop drop [: drop ;] ;
+: U8V ( -- u8 ) 1 ;
+: I64V ( -- i64 ) 1 ;
+\ Its local is the variable PICK3 binds, which I64V then moves up.
+: FOLLOW {: c :} I64V c U8V PICK3 drop ;
+
 STRUCTURE ph<a> FIELD x n ;STRUCTURE
 STRUCTURE op<b> FIELD q [ ph<b> -- ] ;STRUCTURE
 
@@ -180,6 +203,68 @@ private
    REJECTION:BUFFER$ s" `FAM-FIRST` takes by-value<by-value<u8>> by-value<u8>" STR:CONTAINS? TTRUE
    REJECTION:BUFFER-OFF ;
 
+\ ---- a variable several arguments name --------------------------------------
+\ The call's variable ends as a type every argument fits, in either order: the
+\ widest value's, the narrowest a quotation takes, or the pointee's.
+: SHARED-VARIABLE ( -- )
+   s" PE-VALUE-TOP ( u8 i64 -- i64 ) PICK-A" CERTIFIES
+   s" PE-VALUE-DEEP ( i64 u8 -- i64 ) PICK-A" CERTIFIES
+   s" PE-VALUE-TOP-U8 ( u8 i64 -- u8 ) PICK-A" REJECTS
+   s" PE-VALUE-DEEP-U8 ( i64 u8 -- u8 ) PICK-A" REJECTS
+   s" PE-OUT-TOP ( [ -- u8 ] [ -- i64 ] -- i64 ) PICK-OUT" CERTIFIES
+   s" PE-OUT-DEEP ( [ -- i64 ] [ -- u8 ] -- i64 ) PICK-OUT" CERTIFIES
+   s" PE-OUT-DEEP-U8 ( [ -- i64 ] [ -- u8 ] -- u8 ) PICK-OUT" REJECTS
+   s" PE-IN-TOP ( u8 [ i64 -- ] [ u8 -- ] -- ) FEED-BOTH" CERTIFIES
+   s" PE-IN-DEEP ( u8 [ u8 -- ] [ i64 -- ] -- ) FEED-BOTH" CERTIFIES
+   s" PE-IN-TOP-I64 ( i64 [ i64 -- ] [ u8 -- ] -- ) FEED-BOTH" REJECTS
+   s" PE-IN-DEEP-I64 ( i64 [ u8 -- ] [ i64 -- ] -- ) FEED-BOTH" REJECTS
+   s" PE-POINTEE-WIDER ( u8 ^i64 u8 -- i64 ) PICK-PTR" CERTIFIES
+   s" PE-POINTEE-FIXES ( i64 ^u8 u8 -- i64 ) PICK-PTR" REJECTS
+   s" PE-SPLIT ( i64 -- u8 ) NARROW" REJECTS
+   \ Where a pair fits both ways the variable takes the type that takes more.
+   s" PE-TAKES-MORE ( addr cell i64 -- cell ) PICK3" CERTIFIES
+   \ A narrower value turns a variable a quotation's input bound, unless the
+   \ callee returns it as a quotation's input.
+   s" PE-TURN ( u8 [ i64 -- ] -- u8 ) KEEP-OUT" CERTIFIES
+   s" PE-TURN-HELD ( [ i64 -- ] u8 [ i64 -- ] -- [ i64 -- ] ) KEEP-IN" CERTIFIES
+   \ A generic quotation literal and a declared callable meet in either order.
+   s" PE-BACK ( [ i64 -- u8 ] -- ) [: dup drop ;] swap PICK-A drop" CERTIFIES
+   s" PE-BACK-TOP ( [ i64 -- u8 ] -- ) [: dup drop ;] PICK-A drop" CERTIFIES
+   s" PE-BACK-LOCAL ( [ i64 -- u8 ] -- ) {: q :} [: dup drop ;] q PICK-A drop" CERTIFIES
+   s" PE-BACK-LOCAL-TOP ( [ i64 -- u8 ] -- ) {: q :} q [: dup drop ;] PICK-A drop" CERTIFIES
+   \ Moves that could go back and forth through `n` end.
+   s" PE-ROUND ( [ -- n i64 u8 ] [ -- i64 u8 n ] [ -- u8 n i64 ] -- [ -- u8 n i64 ] ) PICK3" REJECTS
+   \ Neither below the other, `addr` and `i64` climb to `cell` in every order.
+   s" PE-CLIMB-1 ( cell i64 addr -- cell ) PICK3" CERTIFIES
+   s" PE-CLIMB-2 ( cell addr i64 -- cell ) PICK3" CERTIFIES
+   s" PE-CLIMB-3 ( i64 cell addr -- cell ) PICK3" CERTIFIES
+   s" PE-CLIMB-4 ( i64 addr cell -- cell ) PICK3" CERTIFIES
+   s" PE-CLIMB-5 ( addr cell i64 -- cell ) PICK3" CERTIFIES
+   s" PE-CLIMB-6 ( addr i64 cell -- cell ) PICK3" CERTIFIES
+   s" PE-CLIMB-U8 ( u8 i64 addr -- cell ) PICK3" CERTIFIES
+   \ A turn follows where the outputs hold the variable: through a family, and
+   \ the other way under a quotation's input; a family's argument turns too.
+   s" PE-TURN-BY ( by-value<u8> [ i64 -- ] -- by-value<u8> ) KEEP-BY" CERTIFIES
+   s" PE-BY-TURN ( [ i64 -- ] by-value<u8> -- by-value<u8> ) BY-KEEP" CERTIFIES
+   s" PE-TURN-FEED ( [ i64 -- ] u8 -- [ i64 -- ] ) FEED-KEEP" CERTIFIES
+   s" PE-FEED-TURN ( u8 [ i64 -- ] -- [ i64 -- ] ) KEEP-FEED" CERTIFIES
+   s" PE-TURN-NEST ( by-value<by-value<u8>> fed<by-value<i64>> -- by-value<by-value<u8>> ) KEEP-FED" CERTIFIES
+   \ In every order the variable climbs to the lowest type above the arguments
+   \ that the literal fits: here `i64`, which `addr` does not fit.
+   s" PE-LIT-1 ( u8 i64 -- [ addr -- ] ) {: p q :} p 300 q KEEPF" REJECTS
+   s" PE-LIT-2 ( u8 i64 -- [ addr -- ] ) {: p q :} q 300 p KEEPF" REJECTS
+   s" PE-LIT-I64 ( u8 i64 -- [ i64 -- ] ) {: p q :} q 300 p KEEPF" CERTIFIES
+   \ A local or a quotation's input the call's variable binds follows its moves.
+   s" PE-FOLLOW ( i64 -- ) FOLLOW" CERTIFIES
+   s" PE-FOLLOW-SWAP ( -- [ i64 -- i64 ] ) [: I64V swap U8V PICK3 ;]" CERTIFIES
+   s" PE-FOLLOW-TOP ( -- [ i64 -- i64 ] ) [: U8V I64V PICK3 ;]" CERTIFIES
+   \ A move that fits after its try failed on a callable's tail leaves the
+   \ rejection to the next pair, here `str` for `n`.
+   REJECTION:CAPTURE
+   s" PE-MOVE-THEN ( R str [ -- S ] -- S ) [: 1 ;] swap PICK-N execute" CHECK-CANDIDATE! REJECTED T=
+   REJECTION:BUFFER$ s" `PICK-N` takes n" STR:CONTAINS? TTRUE
+   REJECTION:BUFFER-OFF ;
+
 \ ---- unchanged behaviour ---------------------------------------------------
 : UNCHANGED ( -- )
    s" PE-PP-SAME ( ^^u8 -- ^u8 ) TAKE-PP" CERTIFIES
@@ -203,6 +288,7 @@ public
    WIDENING
    FAMILY-ARGUMENT
    FAMILY-VARIABLE
+   SHARED-VARIABLE
    UNCHANGED
    T-REPORT ;
 

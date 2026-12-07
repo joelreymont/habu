@@ -207,6 +207,18 @@
 \ edge a callable the entry rows held then is judged again at the types the
 \ edge left (KEEPS-CHECK), since the next pass installs it at those.
 \
+\ Moved variables: a call pairs its topmost argument first, so a callee's
+\ variable starts as that argument's type and moves (U-TYPE): up to a wider
+\ value's, down to a narrower one a quotation takes, or to a pointee's or a
+\ stored argument's, which fixes it. A literal's variable yields to a type the
+\ literal fits, else climbs to the lowest one above it that the literal fits;
+\ one moving up takes any wider, or the lowest above both (INT-JOIN). As the
+\ callee's outputs hold it (OUT-POL), one moving down turns up to a narrower
+\ value's, or one moving up turns down to a wider quotation input's. The rows
+\ pair again until a pass moves nothing (U-ROW). Each move follows one order
+\ (INT-BELOW?) in its variable's direction, and its TVP bits let it yield once
+\ and turn each way once, so the passes end.
+\
 \ Logical and hidden layout cells: a stored effect keeps a layout value as one
 \ logical cell only when its width reads an open argument. At a boundary, a
 \ call site, a join or a loop's back edge that cell can meet the hidden
@@ -1026,7 +1038,7 @@ PTR-VARIABLE EC-TV-P   PTR-VARIABLE EC-RV-P    PTR-VARIABLE EI-TV-P   PTR-VARIAB
 PTR-VARIABLE TVK-P
 PTR-VARIABLE NSCOPE-P   \ orthogonal storage restriction for type and row vars
 PTR-VARIABLE NLINEAR-P  \ why a type var takes no linear value (NLINEAR-WHY)
-PTR-VARIABLE TVP-P      \ a bound type var was bound from a provided side (TV-BIND)
+PTR-VARIABLE TVP-P      \ how a type var was bound (TV-BIND)
 PTR-VARIABLE QCON-IDS-P   PTR-VARIABLE QCON-KINDS-P
 PTR-VARIABLE QCON-RIDS-P  PTR-VARIABLE QCON-NLIN-P
 PTR-VARIABLE QCON-SEEN-P   \ a taint row reached the var before its contract was taken
@@ -1151,8 +1163,12 @@ TV-CLEAR
 : NLINEAR-WHY ( n -- n ) cells NLINEAR + @ ;
 : NLINEAR@ ( n -- bool ) NLINEAR-WHY 0 <> ;
 : NLINEAR! ( n n -- ) {: why:n id:n :} why id cells NLINEAR + ! ;
-: TV-PROV? ( n -- bool ) cells TVP + @ 0 <> ;
-: TV-PROV! ( n bool -- ) IF -1 ELSE 0 THEN swap cells TVP + ARENA-CELL! ;
+\ TVP bits: bound from a provided side; as the first term, so it moves down;
+\ by a strict pair or none, so it stays; by a literal, CP-LIT from bit 16.
+1 constant TVP-PROV   2 constant TVP-DOWN   4 constant TVP-FIX   8 constant TVP-LIT
+16 constant TVP-TURN-UP   32 constant TVP-TURN-DOWN
+: TV-HOW ( n -- n ) cells TVP + @ ;
+: TV-PROV? ( n -- bool ) TV-HOW TVP-PROV and 0 <> ;
 : VRC-TV ( -- ^n ) TV-READY VRC-TV-P @ ; : VRC-RV ( -- ^n ) TV-READY VRC-RV-P @ ;
 : VRI-TV ( -- ^n ) TV-READY VRI-TV-P @ ; : VRI-RV ( -- ^n ) TV-READY VRI-RV-P @ ;
 : EC-TV ( -- ^n ) TV-READY EC-TV-P @ ;   : EC-RV ( -- ^n ) TV-READY EC-RV-P @ ;
@@ -2625,25 +2641,19 @@ PTX-BARRIER-DEFAULT
 
 \ A bound var's chain is provided as its last bound var is: the one bound to a
 \ term that is not a var, or to a var still unbound (TV-BIND).
-: T-PROV? ( n -- bool )
-   BEGIN dup PAY TV@ dup T-BOUND-VAR? WHILE nip REPEAT drop PAY TV-PROV? ;
+: T-BIND-END ( n -- n )
+   BEGIN dup PAY TV@ dup T-BOUND-VAR? WHILE nip REPEAT drop ;
+: T-PROV? ( n -- bool ) T-BIND-END PAY TV-PROV? ;
 
-\ Each link and each provenance that changes is trailed (TRAIL-LINK), so an
-\ unwind or AT-PIN puts it back.
-: T-COMPRESS ( n n -- ) {: root:n :}
-   dup T-BOUND-VAR? IF dup T-PROV? ELSE RES-FALSE THEN {: prov:bool :}
+\ Links each var of a chain to its last bound one, which alone holds the type and
+\ the provenance, so a move of it moves them all. Each link changed is trailed.
+: T-COMPRESS ( n -- )
+   dup T-BIND-END {: end:n :}
    TCMP !
-   BEGIN TCMP @ T-BOUND-VAR? WHILE
+   BEGIN TCMP @ end <> WHILE
       TCMP @ PAY {: id:n :}
       id TV@ {: nxt:n :}
-      nxt root <> IF
-         id TV-LINK  id 12 TRAIL-LINK
-         root 1+ id cells TVT + !
-         id TV-PROV? prov xor IF
-            id cells TVP + @  id 14 TRAIL-LINK
-            id prov TV-PROV!
-         THEN
-      THEN
+      nxt end <> IF id TV-LINK  id 12 TRAIL-LINK  end 1+ id cells TVT + ! THEN
       nxt TCMP !
    REPEAT ;
 
@@ -2655,7 +2665,7 @@ PTX-BARRIER-DEFAULT
    dup PAY TV-LINK dup 0= IF drop EXIT THEN
    1- dup TAG T-VAR <> IF nip EXIT THEN
    dup PAY TV-LINK 0= IF nip EXIT THEN
-   drop dup T-RES-WALK COMPRESS? IF 2dup T-COMPRESS THEN nip ;
+   drop dup T-RES-WALK COMPRESS? IF over T-COMPRESS THEN nip ;
 
 
 : R-RES-WALK ( n -- n )
@@ -2789,7 +2799,7 @@ variable CUR-QUOT   variable CUR-ARG
 \ second's; a set bit is demanded (a declaration), a clear one provided (a value).
 variable CUR-ROLE
 \ Entry cell 8, the pair's literal fact: the actual cell's CP-LIT proof, 0 for
-\ none or when the wanted side's chain is provided (U-TYPE); LIT-FITS? reads it.
+\ none or when the wanted side demands nothing of it (LIT-FREE?); LIT-FITS? reads it.
 variable CUR-LIT
 \ Entry cells 9 and 10, the layouts on the pair's first and second side whose
 \ family argument holds the pair (PARAM-PAIR-SLOT), 0 for none.
@@ -3578,6 +3588,12 @@ EXPORT BOOT:TYPES-WL
    got CT-SIGN@ CS-UNSIGNED = want CT-SIGN@ CS-SIGNED = and
    got CT-WIDTH@ want CT-WIDTH@ < and ;
 
+\ INT-WIDENS? made an order: `n` is above `cell`, and `cell` above the rest.
+: INT-RANK ( n -- n ) dup CC-N = IF drop 2 EXIT THEN  CT-SIGN@ CS-GENERIC = IF 1 ELSE 0 THEN ;
+: INT-BELOW? ( n n -- bool ) {: a:n b:n :}
+   a b INT-WIDENS?  a INT-RANK b INT-RANK <= and ;
+: INT-OF ( n -- n ) dup TAG T-CON = IF PAY dup CT-INT? IF EXIT THEN THEN drop 0 ;
+
 : UNIFY-WIDEN? ( -- bool )
    INPUT-KIND? IF RES-TRUE EXIT THEN
    UNIFY-KIND @ UK-COERCE = ;
@@ -3588,14 +3604,29 @@ EXPORT BOOT:TYPES-WL
    code CC-U32 = IF 4294967295 EXIT THEN
    -1 ;
 
+: LIT-IN? ( n n -- bool ) LIT-HI {: v:n hi:n :}  hi 0 <  v 0 >= v hi <= and  or ;
+
+\ Whether integer type i is above a and b and fits the literal of CP-LIT proof
+\ lit, any for lit 0.
+: JOIN-OK? ( n n n n -- bool ) {: a:n b:n lit:n i:n :}
+   a i INT-BELOW?  b i INT-BELOW? and  lit 0 <> IF lit CP-ID i LIT-IN? and THEN ;
+\ The lowest type JOIN-OK? admits, 0 for none; b where it is one, as types of
+\ one width and sign are below each other.
+: INT-JOIN ( n n n -- n ) {: a:n b:n lit:n :}
+   a b lit b JOIN-OK? IF b EXIT THEN
+   0  CTN @ 1 ?do
+      a b lit i JOIN-OK? IF dup 0= IF drop i ELSE i over INT-BELOW? IF drop i THEN THEN THEN
+   loop ;
+
 : LIT-FITS? ( n -- bool ) {: want:n :}
    CUR-LIT @ 0= IF RES-TRUE EXIT THEN
-   want LIT-HI {: hi:n :}
-   hi 0 < IF RES-TRUE EXIT THEN
    CUR-LIT @ CP-ID {: v:n :}
-   v 0 >=  v hi <=  and IF RES-TRUE EXIT THEN
+   v want LIT-IN? IF RES-TRUE EXIT THEN
    v LIT-V !  want LIT-T !  -1 LIT-HIT !
    RES-FALSE ;
+
+\ Set while MOVE-FITS? pairs by the moves' order.
+variable MOVE-TRY
 
 \ A pointee or a strict family argument (CUR-STRICT) admits neither relaxation: its
 \ type is part of the identity of the pointer or family that names it, and `n`
@@ -3605,7 +3636,7 @@ EXPORT BOOT:TYPES-WL
    CUR-STRICT @ 0 <> IF RES-FALSE EXIT THEN
    UNIFY-WIDEN? IF
       t2 PAY LIT-FITS? 0= IF RES-FALSE EXIT THEN
-      t1 PAY t2 PAY INT-WIDENS? EXIT
+      t1 PAY t2 PAY MOVE-TRY @ IF INT-BELOW? ELSE INT-WIDENS? THEN EXIT
    THEN
    t1 PAY CC-N = t2 PAY INT-FAM? and IF RES-TRUE EXIT THEN
    t2 PAY CC-N = t1 PAY INT-FAM? and IF RES-TRUE EXIT THEN
@@ -4842,7 +4873,12 @@ variable FAILB  variable FAILE   \ the pin's span, the current token's while no 
    {: term:n id:n mask:n :}
    mask ROLE-D1 = IF CUR-HOLD1 @ ELSE mask ROLE-D2 = IF CUR-HOLD2 @ ELSE 0 THEN THEN
    {: hold:n :}
-   term id hold TV-HOLD!  id CUR-ROLE @ mask and 0= TV-PROV! ;
+   term id hold TV-HOLD!
+   CUR-ROLE @ mask and 0= IF TVP-PROV ELSE 0 THEN
+   mask ROLE-D2 = IF TVP-DOWN or THEN
+   CUR-STRICT @ 0 <>  mask 0= or IF TVP-FIX or THEN
+   mask ROLE-D1 =  CUR-LIT @ 0 <> and IF TVP-LIT or  CUR-LIT @ 65536 * or THEN
+   id cells TVP + ARENA-CELL! ;
 
 
 \ Every bit pattern is a valid value, so it lowers as a plain scalar cell;
@@ -5497,34 +5533,32 @@ variable XT-DECL
    RES-TRUE ;
 
 
+: SLOT-PAIR ( n n n n -- ) {: x:n y:n fam:n slot:n :}
+   x T-RES y T-RES {: a:n b:n :}
+   a b fam slot PARAM-BIND-OK? IF b a PAY ROLE-D2 TV-BIND EXIT THEN
+   b a fam slot PARAM-BIND-OK? IF a b PAY ROLE-D1 TV-BIND EXIT THEN
+   x y PAIR ;
+
 \ A family argument held in storage is demanded on both sides; it and one naming a scope
 \ or a region never widen. One held by value pairs as its members do.
 : PARAM-PAIR-SLOT ( n n n -- )
    {: t1:n t2:n slot:n :}
-   t1 slot PARAM>ARG T-RES {: a:n :}
-   t2 slot PARAM>ARG T-RES {: b:n :}
-   t1 PARAM>FAM {: fam:n :}
-   a b fam slot PARAM-BIND-OK? IF
-      b a PAY TV!
-   ELSE b a fam slot PARAM-BIND-OK? IF
-      a b PAY TV!
-   ELSE
-      fam slot TFAM-PAIR-SLOT-XT {: pairs:n :}
-      pairs 0= {: stored:bool :}
-      CUR-ARG @ >r 0 CUR-ARG !   CUR-ROLE @ >r   CUR-HOLD1 @ >r   CUR-HOLD2 @ >r   CUR-STRICT @ >r
-      stored IF CUR-ROLE @ ROLE-NEG and ROLE-D1 or ROLE-D2 or CUR-ROLE ! THEN
-      t1 LAYOUT-PARAM? IF t1 ELSE 0 THEN CUR-HOLD1 !
-      t2 LAYOUT-PARAM? IF t2 ELSE 0 THEN CUR-HOLD2 !
-      fam slot TFAM-SCOPE-SLOT-XT  fam slot TFAM-REGION-SLOT-XT or  stored or
-      POINTEE? 0= and IF STRICT-ARG CUR-STRICT ! THEN
-      stored  pairs PAIRS-FORWARD and 0 <>  or IF a b PAIR THEN
-      pairs PAIRS-FLIPPED and 0 <> IF
-         CUR-ROLE @ ROLE-FLIP CUR-ROLE !
-         CUR-HOLD1 @ CUR-HOLD2 @ CUR-HOLD1 ! CUR-HOLD2 !
-         b a PAIR
-      THEN
-      r> CUR-STRICT !  r> CUR-HOLD2 !  r> CUR-HOLD1 !  r> CUR-ROLE !  r> CUR-ARG !
-   THEN THEN ;
+   t1 slot PARAM>ARG  t2 slot PARAM>ARG  t1 PARAM>FAM {: a:n b:n fam:n :}
+   fam slot TFAM-PAIR-SLOT-XT {: pairs:n :}
+   pairs 0= {: stored:bool :}
+   CUR-ARG @ >r 0 CUR-ARG !   CUR-ROLE @ >r   CUR-HOLD1 @ >r   CUR-HOLD2 @ >r   CUR-STRICT @ >r
+   stored IF CUR-ROLE @ ROLE-NEG and ROLE-D1 or ROLE-D2 or CUR-ROLE ! THEN
+   t1 LAYOUT-PARAM? IF t1 ELSE 0 THEN CUR-HOLD1 !
+   t2 LAYOUT-PARAM? IF t2 ELSE 0 THEN CUR-HOLD2 !
+   fam slot TFAM-SCOPE-SLOT-XT  fam slot TFAM-REGION-SLOT-XT or  stored or
+   POINTEE? 0= and IF STRICT-ARG CUR-STRICT ! THEN
+   stored  pairs PAIRS-FORWARD and 0 <>  or IF a b fam slot SLOT-PAIR THEN
+   pairs PAIRS-FLIPPED and 0 <> IF
+      CUR-ROLE @ ROLE-FLIP CUR-ROLE !
+      CUR-HOLD1 @ CUR-HOLD2 @ CUR-HOLD1 ! CUR-HOLD2 !
+      b a fam slot SLOT-PAIR
+   THEN
+   r> CUR-STRICT !  r> CUR-HOLD2 !  r> CUR-HOLD1 !  r> CUR-ROLE !  r> CUR-ARG ! ;
 
 
 : PARAM-PAIR-ARGS ( n n -- )
@@ -5656,8 +5690,8 @@ PTR-VARIABLE HOLD-IX-P   variable HOLD-IX-CAP
 PTR-VARIABLE HOLD-KF-P   variable HOLD-KF-CAP
 }SCRATCH
 : HOLD-I ( -- ^n ) HOLD-I-P @ ;
-\ HOLD-IX: per var id, the HOLD-I index HOLD-PUT put it at. HOLD-I-N only
-\ grows within a unify, so a stale or unwritten cell fails a bound or the match.
+\ HOLD-IX: per var id, the HOLD-I index HOLD-PUT put it at. UNIFY and U-UNDO
+\ lower HOLD-I-N, so a stale or unwritten cell fails a bound or the match.
 : HOLD-IX ( -- ^n ) HOLD-IX-P @ ;
 \ HOLD-KF: per var id, the frame HOLD-PUT last held it rigid in. HOLD-TAIL
 \ holds no id an active frame holds, so that frame is the only one.
@@ -6131,8 +6165,11 @@ variable RET-ROW   variable RET-FROM   variable RET-ROLE   variable RET-QUOT
    1 UNIFY-GEN +! ;
 
 
+\ A strict pair's and a layout family argument's demand stands whatever its
+\ variable holds.
 : ROLE-ALIAS ( n n -- n n )
    {: a:n b:n :}
+   CUR-STRICT @ CUR-HOLD1 @ or CUR-HOLD2 @ or 0 <> IF a b EXIT THEN
    a T-BOUND-VAR? IF a T-RES TAG T-QUOT = a T-PROV? and IF CUR-ROLE @ ROLE-D1 invert and CUR-ROLE ! THEN THEN
    b T-BOUND-VAR? IF b T-RES TAG T-QUOT = b T-PROV? and IF CUR-ROLE @ ROLE-D2 invert and CUR-ROLE ! THEN THEN
    a b ;
@@ -6164,10 +6201,50 @@ variable RET-ROW   variable RET-FROM   variable RET-ROLE   variable RET-QUOT
    ctx pid cells PARAMUC + !  CUR-LIT @ pid cells PARAMUL + ARENA-CELL!
    RES-FALSE ;
 
-\ A wanted side that is a variable whose chain is provided demands nothing of a
-\ literal.
-: U-TYPE   \ ( t1 t2 -- )
-   ROLE-ALIAS  dup T-BOUND-VAR? IF dup T-PROV? IF 0 CUR-LIT ! THEN THEN
+\ The trail height where the latest call's input unify began, its expected row,
+\ its callee's output row, and whether a variable moved in this pass over the rows.
+variable CALL-MARK   variable CALL-WANT   variable CALL-RET   variable MOVED
+
+\ Whether this call's inputs bound variable v's chain to a type.
+: CALL-VAR? ( n -- bool ) {: v:n :}
+   UNIFY-KIND @ UK-CALL <> IF RES-FALSE EXIT THEN
+   v T-BOUND-VAR? 0= IF RES-FALSE EXIT THEN
+   v T-RES ISVAR IF RES-FALSE EXIT THEN
+   v T-BIND-END PAY 16 * {: e:n :}
+   TRAIL-N @ CALL-MARK @ ?do
+      i cells TRAIL + @ e = IF RES-TRUE unloop EXIT THEN
+   loop RES-FALSE ;
+
+\ A wanted variable whose chain is provided demands nothing of a literal, unless
+\ this call can move it to the literal's type.
+: LIT-FREE? ( n -- bool ) {: t:n :}
+   t T-BOUND-VAR? IF t T-PROV? ELSE RES-FALSE THEN
+   IF t CALL-VAR? 0= ELSE RES-FALSE THEN ;
+
+\ Unbinds var id, trailing its link and its TVP bits.
+: TV-UNLINK ( n -- ) {: id:n :}
+   id TV-LINK  id 12 TRAIL-LINK   id TV-HOW  id 14 TRAIL-LINK
+   0 id cells TVT + ! ;
+
+\ The unbound variable takes the other term, or the chain end e this call bound,
+\ to follow its later moves; unbound meanwhile, e takes the variable's limits.
+: U-BIND ( n n -- ) {: a:n b:n :}
+   a T-RES b T-RES {: x:n y:n :}
+   x ISVAR IF x PAY b ROLE-D2 ELSE y PAY a ROLE-D1 THEN {: id:n t:n mask:n :}
+   t CALL-VAR? {: end:bool :}
+   end IF t T-BIND-END ELSE t T-RES THEN {: u:n :}
+   t T-RES  end IF u PAY TV-HOW  u PAY TV-UNLINK ELSE 0 THEN {: ty:n how:n :}
+   id u TY-OCC? IF x y U-FAIL ELSE
+   id u RAW-BLOCK? IF x y U-FAIL ELSE u id mask TV-BIND THEN THEN
+   end 0= IF EXIT THEN
+   u PAY {: e:n :}
+   e ty TY-OCC? IF x y U-FAIL EXIT THEN
+   e ty RAW-BLOCK? IF x y U-FAIL EXIT THEN
+   ty e 0 TV-HOLD!  how e cells TVP + ARENA-CELL! ;
+
+: U-TERMS ( n n -- )
+   ROLE-ALIAS  CUR-LIT @ IF dup LIT-FREE? IF 0 CUR-LIT ! THEN THEN
+   2dup {: a:n b:n :}
    T-RES swap T-RES swap
    2dup NO-SCOPE-PAIR? 0= IF STORE-HIT SCOPE-HIT ! U-FAIL EXIT THEN
    2dup = IF 2drop EXIT THEN
@@ -6182,7 +6259,7 @@ variable RET-ROW   variable RET-FROM   variable RET-ROLE   variable RET-QUOT
    \ a pointee is read and written: both sides demanded
    over TAG T-PTR =  over TAG T-PTR =  and IF
      CUR-ARG @ >r 0 CUR-ARG !   CUR-ROLE @ >r  CUR-ROLE @ ROLE-NEG and ROLE-D1 or ROLE-D2 or CUR-ROLE !
-     over PTR>INNER T-RES over PTR>INNER T-RES PAIR-STRICT
+     over PTR>INNER over PTR>INNER PAIR-STRICT
      r> CUR-ROLE !  r> CUR-ARG ! 2drop ELSE
    over TAG T-ATOM =  over TAG T-ATOM =  and IF
      2dup ATOM-OK? IF 2drop ELSE U-FAIL THEN ELSE
@@ -6195,15 +6272,175 @@ variable RET-ROW   variable RET-FROM   variable RET-ROLE   variable RET-QUOT
    \ only a whole-bundle transport op may bind a layout cell; a stale layout
    \ cell reaches here: a typed use of the bundle, named E-STALE-READ
    2dup LAYOUT-BLOCK? IF STALE-NOTE U-FAIL ELSE
-   over ISVAR IF
-     over PAY over TY-OCC? IF U-FAIL ELSE
-       over PAY over RAW-BLOCK? IF U-FAIL ELSE swap PAY ROLE-D2 TV-BIND THEN THEN ELSE
-   dup ISVAR IF
-     dup PAY  rot  tuck TY-OCC? IF U-FAIL ELSE
-       over PAY over RAW-BLOCK? IF U-FAIL ELSE swap PAY ROLE-D1 TV-BIND THEN THEN ELSE
+   over ISVAR over ISVAR or IF 2drop a b U-BIND ELSE
    over TAG T-CON =  over TAG T-CON =  and IF
      2dup CON-OK? IF 2drop ELSE U-FAIL THEN
-   ELSE STALE-NOTE U-FAIL THEN THEN THEN THEN THEN THEN THEN THEN THEN THEN THEN THEN THEN ;
+   ELSE STALE-NOTE U-FAIL THEN THEN THEN THEN THEN THEN THEN THEN THEN THEN THEN THEN ;
+
+\ Whether this pair, whose side of v moves it in direction dir, may move v.
+: MOVES? ( n n -- bool ) {: v:n dir:n :}
+   v T-BIND-END PAY TV-HOW {: how:n :}
+   how TVP-FIX and 0 <> IF RES-FALSE EXIT THEN
+   CUR-STRICT @ 0 <>  how TVP-DOWN and dir =  or ;
+
+\ The trail height where the root-spine step being drained began.
+variable STEP-MARK
+
+\ A unify's failure record, UREC-COPY's cells: the UF capture and every hit
+\ flag with its data.
+23 constant UREC-CELLS
+: UREC-CELL ( ^n bool ^n -- ^n bool ) {: p:^ back:bool v:^ :}
+   back IF p @ v ! ELSE v @ p ! THEN  p cell+ back ;
+\ Copies the record into the cells at p, or back from them.
+: UREC-COPY ( ^n bool -- )
+   UF-ACT UREC-CELL  UF-EXP UREC-CELL  UF-SET UREC-CELL  UF-POSN UREC-CELL
+   LIT-HIT UREC-CELL  LIT-V UREC-CELL  LIT-T UREC-CELL  CYCLE-HIT UREC-CELL
+   TAIL-HIT UREC-CELL  TAIL-SKOLEM UREC-CELL  TAIL-ROW UREC-CELL
+   STALE-HIT UREC-CELL  STALE-SELF UREC-CELL  SCOPE-HIT UREC-CELL
+   RAW-FENCE UREC-CELL  CELL-HIT UREC-CELL  CELL-HIT-TYPE UREC-CELL
+   ONE-CELL-VAR UREC-CELL  CELL-HIT-MEM UREC-CELL  FACT-HIT UREC-CELL
+   FACT-TERM UREC-CELL  FACT-KIND UREC-CELL  BASE-PTR-HIT UREC-CELL
+   2drop ;
+
+\ A unify's open trials, innermost last: each saves the trail height, the failure record
+\ and what a drain changes off the trail; QUOT-PAIR restores its frame, UNPAIR CUR- cells.
+9 UREC-CELLS + constant UTRY-WIDTH
+SCRATCH{
+PTR-VARIABLE UTRY   variable UTRY-CAP   variable UTRY-N
+}SCRATCH
+: UTRY-AT ( n -- ^n ) UTRY-WIDTH * cells UTRY @ + ;
+
+: U-TRIAL ( -- )
+   UTRY UTRY-CAP UTRY-N @ 1 + UTRY-WIDTH ARENA-ENTRIES-ENSURE
+   UTRY-N @ UTRY-AT {: e:^ :}
+   TRAIL-N @ e !  USP @ e cell+ !  HOLD-I-N @ e 2 cells + !
+   KEPT-RUN @ e 3 cells + !  KEPT-RUN-T @ e 4 cells + !  MOVED @ e 5 cells + !
+   FORALL-OPEN-N @ e 6 cells + !  INHSET @ e 7 cells + !  STEP-MARK @ e 8 cells + !
+   e 9 cells + RES-FALSE UREC-COPY
+   1 UTRY-N +! ;
+
+: UTRY-TOP ( -- ^n ) UTRY-N @ 1 - UTRY-AT ;
+
+\ Takes back all the innermost trial changed but its failure record; it stays
+\ open. A new UNIFY-GEN drops the PARAM-REPEAT? stamps of binds taken back.
+: U-UNDO ( -- )
+   UTRY-TOP {: e:^ :}
+   e cell+ @ USP !  e @ TRAIL-UNWIND  e 2 cells + @ HOLD-I-N !
+   e 3 cells + @ KEPT-RUN !  e 4 cells + @ KEPT-RUN-T !  e 5 cells + @ MOVED !
+   e 6 cells + @ FORALL-OPEN-N !  e 7 cells + @ INHSET !  e 8 cells + @ STEP-MARK !
+   1 UNIFY-GEN +! ;
+
+\ Gives the failure record back what it held when the innermost trial opened.
+: U-UNFAIL ( -- ) UTRY-TOP 9 cells + RES-TRUE UREC-COPY ;
+
+\ Closes the innermost trial; false takes back all but its failure record.
+: ;U-TRIAL ( bool -- ) 0= IF U-UNDO THEN  -1 UTRY-N +! ;
+
+\ Whether a fits b by the moves' order in the top pair's context, literal and
+\ strictness aside. A query: it leaves the failure record as it found it.
+: MOVE-FITS? ( n n -- bool ) {: a:n b:n :}
+   USP @ {: base:n :}   U-TRIAL
+   UNPAIR 2drop  base USP !  -1 MOVE-TRY !
+   0 CUR-STRICT !  0 CUR-LIT !  1 UNIFY-GEN +!  RES-TRUE UOK !
+   a b PAIR  base U-DRAIN-XT  UOK @
+   0 MOVE-TRY !  U-UNFAIL  RES-FALSE ;U-TRIAL ;
+
+\ Variable v, one term of the pair, takes the other's type; it keeps its turns.
+: U-REBIND ( n n n -- ) PAY {: id:n :}
+   id TV-HOW {: how:n :}
+   id TV-UNLINK  0 CUR-LIT !  -1 MOVED !  U-BIND
+   how TVP-TURN-UP TVP-TURN-DOWN or and  id TV-HOW or  id cells TVP + ARENA-CELL! ;
+
+\ Pairs a with b; where that fails, v, the variable one of them ends in, may
+\ take the other's type. The pair stays on the worklist for its context.
+: U-MOVE ( n n n -- ) {: a:n b:n v:n :}
+   a T-RES b T-RES  CUR-STRICT @ 0 <>  CUR-LIT @ {: x:n y:n fix:bool lit:n :}
+   1 USP +!  USP @ {: base:n :}   U-TRIAL
+   a b U-TERMS  base U-DRAIN-XT
+   UOK @ IF RES-TRUE ;U-TRIAL  -1 USP +! EXIT THEN
+   \ The move is judged with the try taken back; a move that fits drops the
+   \ try's failure, one that does not reports it.
+   U-UNDO  y x MOVE-FITS?  fix IF x y MOVE-FITS? or THEN  dup UOK !
+   dup IF U-UNFAIL THEN  RES-TRUE ;U-TRIAL  0= IF EXIT THEN
+   UNPAIR 2drop
+   y v T-RES = 0= IF v y v U-REBIND EXIT THEN
+   y INT-OF {: t:n :}
+   lit 0 <>  fix 0= and  t 0 <> and IF t t lit INT-JOIN ELSE 0 THEN {: j:n :}
+   j 0 <>  j t <> and IF j MK-CON ELSE x THEN  v v U-REBIND ;
+
+\ A slot's variance places its argument at its family's polarity (VAR-KEEP), the
+\ other (VAR-FLIP) or both; a polarity set is coded alike, 0 none found yet.
+PAIRS-FORWARD constant VAR-KEEP   PAIRS-FLIPPED constant VAR-FLIP   VAR-KEEP VAR-FLIP or constant VAR-BOTH
+: POL-FLIP ( n -- n ) dup VAR-KEEP and 2 * swap VAR-FLIP and 2 / or ;
+\ The polarities an argument at a slot of variance V has in a family at POL.
+: POL-THROUGH ( n n -- n ) {: pol:n v:n :}
+   v VAR-KEEP and 0 <> IF pol ELSE 0 THEN
+   v VAR-FLIP and 0 <> IF pol POL-FLIP or THEN ;
+\ The polarities var id has in term t met at polarity pol: VAR-KEEP where a
+\ narrower id makes t narrower, VAR-FLIP where wider, both where t fixes it.
+: TY-POL ( n n n -- n ) {: t:n id:n pol:n :}
+   id t TY-OCC? 0= IF 0 EXIT THEN
+   t R-RES dup TAG S-PUSH = IF dup P>TYPE id pol RECURSE  swap P>REST id pol RECURSE or EXIT THEN
+   drop t T-RES {: x:n :}
+   x id MK-VAR = IF pol EXIT THEN
+   x TAG T-QUOT = IF x Q>DOUT id pol RECURSE  x Q>DIN id pol POL-FLIP RECURSE or EXIT THEN
+   x TAG T-PARAM <> IF VAR-BOTH EXIT THEN  x PARAM>FAM 0 < IF VAR-BOTH EXIT THEN
+   0  x PARAM>ARGC 0 ?do
+      x i PARAM>ARG id  x PARAM>FAM i TFAM-PAIR-SLOT-XT dup 0= IF drop VAR-BOTH THEN
+      pol swap POL-THROUGH RECURSE or
+   loop ;
+
+\ The polarities var id, unbound meanwhile, has in the callee's outputs.
+: OUT-POL ( n -- n ) {: id:n :}
+   id TV-LINK {: was:n :}  0 id cells TVT + !  CALL-RET @ id VAR-KEEP TY-POL
+   was id cells TVT + ! ;
+
+\ Whether a is strictly below b by the moves' order, in the context of the pair
+\ U-TYPE holds, which stays as it was.
+: TERM-UNDER? ( n n -- bool ) {: a:n b:n :}
+   1 USP +!  a b MOVE-FITS?  b a MOVE-FITS? 0= and  UNPAIR 2drop  RES-TRUE UOK ! ;
+
+\ Sets var id's turn bit, trailed.
+: TV-TURN! ( n n -- ) {: id:n bit:n :}
+   id TV-HOW  id 14 TRAIL-LINK   id TV-HOW bit or  id cells TVP + ARENA-CELL! ;
+
+\ The type var v takes from the pair's other term x, 0 for none; up is set
+\ where v is the second term, the side that moves it up.
+: U-TAKES ( n n bool -- n ) {: v:n x:n up:bool :}
+   v T-BIND-END PAY {: id:n :}  id TV-HOW {: how:n :}
+   v T-RES x T-RES {: tv:n xv:n :}  tv INT-OF xv INT-OF {: t:n y:n :}
+   CUR-STRICT @ CUR-LIT @ or 0 <>  how TVP-FIX and 0 <> or  tv xv = or IF 0 EXIT THEN
+   how TVP-DOWN and 0= {: rising:bool :}
+   up 0= rising and  how TVP-LIT and 0= and IF
+      how TVP-TURN-DOWN and 0 <> IF 0 EXIT THEN
+      tv xv TERM-UNDER? IF id OUT-POL VAR-FLIP = IF id TVP-TURN-DOWN TV-TURN! xv EXIT THEN THEN
+      0 EXIT THEN
+   up rising 0= and IF
+      how TVP-TURN-UP and 0 <> IF 0 EXIT THEN
+      xv tv TERM-UNDER? IF id OUT-POL VAR-FLIP and 0= IF id TVP-TURN-UP TV-TURN! xv EXIT THEN THEN
+      0 EXIT THEN
+   t 0= y 0= or IF 0 EXIT THEN
+   how TVP-LIT and 0 <> IF
+      y y how 65536 / INT-JOIN  dup y =  up or 0= IF drop 0 EXIT THEN
+   ELSE
+      up 0= IF 0 EXIT THEN
+      y t INT-BELOW? IF 0 EXIT THEN
+      t y 0 INT-JOIN
+   THEN
+   dup t = IF drop 0 EXIT THEN
+   dup 0 <> IF MK-CON THEN ;
+
+: U-TYPE ( n n -- ) {: a:n b:n :}
+   MOVE-TRY @ IF a b U-TERMS EXIT THEN
+   b CALL-VAR? IF b T-BIND-END {: v:n :}
+      b a RES-TRUE U-TAKES dup 0 <> IF v v U-REBIND EXIT THEN drop
+      b 0 MOVES? IF a b v U-MOVE EXIT THEN
+   THEN
+   a CALL-VAR? IF a T-BIND-END {: w:n :}
+      a b RES-FALSE U-TAKES dup 0 <> IF w swap w U-REBIND EXIT THEN drop
+      a TVP-DOWN MOVES? IF a b w U-MOVE EXIT THEN
+   THEN
+   a b U-TERMS ;
 
 
 : LOGHID-FAMILY? ( n n -- bool ) {: th:n tl:n :}
@@ -6401,8 +6638,37 @@ variable RET-ROW   variable RET-FROM   variable RET-ROLE   variable RET-QUOT
 \ Past a group wider than one cell the spine cursor is not slot-aligned.
 : GROUP-CURSOR ( n -- ) P>TYPE T-RES T-WIDTH 1 > IF -1 CUR-UPOS ! THEN ;
 
+\ A group meeting a variable that holds its logical type pairs as that type:
+\ LOGHID-EXPAND's fields no longer name the variable.
+: GROUP-PAIR? ( n n bool -- bool ) {: rh:n rl:n rev:bool :}
+   rl TAG S-PUSH <> IF RES-FALSE EXIT THEN
+   rl P>TYPE CALL-VAR? 0= IF RES-FALSE EXIT THEN
+   rh rl LOGHID-JOIN? 0= IF RES-FALSE EXIT THEN
+   rh GROUP-CURSOR  CUR-UPOS @ {: e:n :}
+   e UPOS-REST CUR-UPOS !  rh VALUE-REST drop  rl P>REST  rev IF swap THEN PAIR
+   0 CUR-CALL !
+   e UPOS-TYPE CUR-UPOS !  rh P>TYPE MK-LOGICAL  rl P>TYPE  rev IF swap THEN PAIR
+   RES-TRUE ;
+
+: ROOT-PAIR ( n n -- )
+   1 UNIFY-GEN +!  0 MOVED !
+   0 CUR-STRICT !  0 CUR-QUOT !  0 CUR-HOLD1 !  0 CUR-HOLD2 !  0 CUR-LIT !
+   SCOPE-INTRO-ON @ INPUT-KIND? and CUR-ARG !
+   CALL-ARMED @ CUR-CALL !
+   JOIN-KIND? IF 0 ELSE ROLE-D2 THEN CUR-ROLE !
+   -2 CUR-UPOS !   \ root row pair opens the spine at cursor 0
+   PAIR ;
+
+\ Whether a pass that moved a variable is at the end of the root rows, which lie
+\ at the worklist's foot.
+: PASS-AGAIN? ( n n -- bool ) {: a:n b:n :}
+   MOVED @ 0=  USP @ 0 <>  or IF RES-FALSE EXIT THEN
+   a b =  a TAG S-PUSH <> or  b TAG S-PUSH <> or ;
+
 : U-ROW ( n n -- )
-   R-RES swap R-RES swap 2dup U-CALL-TAIL
+   R-RES swap R-RES swap
+   2dup PASS-AGAIN? IF 2drop FORALL-INPUT-ROOT @ CALL-WANT @ ROOT-PAIR EXIT THEN
+   2dup U-CALL-TAIL
    2dup = IF 2drop EXIT THEN
    2dup HOLD-SECOND? IF swap THEN
    over ISROW IF
@@ -6430,13 +6696,13 @@ variable RET-ROW   variable RET-FROM   variable RET-ROLE   variable RET-QUOT
       2dup MOVE-VAR-AT? IF 2dup ROLE-D1 MOVE-VAR-BIND THEN
       2dup swap MOVE-VAR-AT? IF 2dup swap ROLE-D2 MOVE-VAR-BIND THEN
    THEN
+   2dup RES-FALSE GROUP-PAIR? IF 2drop EXIT THEN
+   2dup swap RES-TRUE GROUP-PAIR? IF 2drop EXIT THEN
    2dup LOGHID-AT? IF over GROUP-CURSOR LOGHID-EXPAND EXIT THEN
    2dup swap LOGHID-AT? IF dup GROUP-CURSOR swap LOGHID-EXPAND-REV EXIT THEN
    U-ROW-DESCEND ;
 
 
-\ The trail height where the root-spine step being drained began.
-variable STEP-MARK
 : STEP-NOTE ( -- ) CUR-UPOS @ -2 <= IF TRAIL-N @ STEP-MARK ! THEN ;
 
 \ Stops at the first failure, so STEP-MARK then holds the failing step's start.
@@ -6456,16 +6722,11 @@ U-DRAIN-INSTALL
 : UNIFY ( n n -- bool )
    TRAIL-N @ {: mark:n :}
    over FORALL-INPUT-ROOT !
-   1 UNIFY-GEN +!
-   0 USP !  RES-TRUE UOK !  0 CUR-STRICT !  0 CUR-QUOT !  0 CUR-HOLD1 !  0 CUR-HOLD2 !
-   0 FORALL-OPEN-N !
-   SCOPE-INTRO-ON @ INPUT-KIND? and CUR-ARG !
-   CALL-ARMED @ CUR-CALL !
-   0 UF-ACT !  0 UF-EXP !  0 UF-SET !  0 TAIL-HIT !  0 LIT-HIT !  0 CYCLE-HIT !  0 CUR-LIT !
-   JOIN-KIND? IF 0 ELSE ROLE-D2 THEN CUR-ROLE !   0 HOLD-N !   0 HOLD-I-N !
-   0 KEPT-ROLE !
-   -2 CUR-UPOS !  -1 UF-POSN !   \ root row pair opens the spine at cursor 0
-   PAIR  0 U-DRAIN
+   mark CALL-MARK !  dup CALL-WANT !  RET-ROW @ CALL-RET !  0 MOVE-TRY !
+   0 USP !  RES-TRUE UOK !  0 FORALL-OPEN-N !
+   0 UF-ACT !  0 UF-EXP !  0 UF-SET !  0 TAIL-HIT !  0 LIT-HIT !  0 CYCLE-HIT !
+   0 HOLD-N !  0 HOLD-I-N !  0 KEPT-ROLE !  -1 UF-POSN !
+   ROOT-PAIR  0 U-DRAIN
    UOK @ 0= IF mark STEP-MARK @ FAIL-UNWIND ELSE 0 FAIL-MARK ! THEN
    UOK @ ;
 
@@ -10234,14 +10495,6 @@ variable PD-ATOM0                        \ the first atom index this signature p
 : SCOPE-INPUT? ( n -- bool ) {: id:n :}
    id PD-IN @ RES-FALSE TYPE-VAR?* IF RES-TRUE EXIT THEN
    id PR-IN @ RES-FALSE TYPE-VAR?* ;
-\ A slot's variance places its argument at its family's polarity (VAR-KEEP), the
-\ other (VAR-FLIP) or both; a polarity set is coded alike, 0 none found yet.
-1 constant VAR-KEEP   2 constant VAR-FLIP   3 constant VAR-BOTH
-: POL-FLIP ( n -- n ) dup VAR-KEEP and 2 * swap VAR-FLIP and 2 / or ;
-\ The polarities an argument at a slot of variance V has in a family at POL.
-: POL-THROUGH ( n n -- n ) {: pol:n v:n :}
-   v VAR-KEEP and 0 <> IF pol ELSE 0 THEN
-   v VAR-FLIP and 0 <> IF pol POL-FLIP or THEN ;
 \ Per family: a stamp, current at ROOT-GEN as a rewind reuses family ids, its
 \ slots' start in ROOT-VAR-P, and -1 once computed, else its computing level.
 SCRATCH{
