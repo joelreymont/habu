@@ -300,7 +300,7 @@ TASK:SEMAPHORE ZIP-START
 $10000 constant WIDE-COUNT
 
 : COUNT-OFFSET! ( n ^u8 -- ) {: value:n data:^ :}
-   4 0 ?do value i 8 * rshift data i + c! loop ;
+   4 0 ?do value i 8 * rshift >U8 data i + c! loop ;
 
 : COUNT-FIXTURE ( ^u8 -- n ) {: data:^ :}
    COUNT-LOCAL$ {: local:str :}
@@ -422,7 +422,7 @@ $10000 constant WIDE-COUNT
 
 
 : FILL-BYTE ( n SPAN:span<u8> -- ) {: byte:n dst :}
-   dst SPAN:LEN 0 ?do byte dst i SPAN:U8! loop ;
+   dst SPAN:LEN 0 ?do byte >U8 dst i SPAN:U8! loop ;
 
 : FAIL-FILL ( n SPAN:span<u8> -- )
    2drop CALLER-CODE throw ;
@@ -497,7 +497,7 @@ $10000 constant WIDE-COUNT
       >r 2drop r> E-HANDLE T=
    archive ZIP:CLOSE ;
 
-: SIZE-CASE ( n -- ) {: declared:n :}
+: SIZE-CASE ( u8 -- ) {: declared:u8 :}
    ORIGINAL$ {: data:str :}
    data STR:DATA RAW data STR:LEN BYTE-COPY
    declared RAW $128 + c!
@@ -531,7 +531,7 @@ $10000 constant WIDE-COUNT
 : BOUNDARY-EFS ( -- n )
    BOUNDARY-EFS$ {: data:str :}
    data STR:DATA RAW data STR:LEN BYTE-COPY data STR:LEN ;
-: BOUNDARY-BYTE ( n n -- ) {: off:n value:n :} value RAW off + c! ;
+: BOUNDARY-BYTE ( n n -- ) {: off:n value:n :} value >U8 RAW off + c! ;
 : BOUNDARY-SAVE ( n -- ) {: len:n :} BOUNDARY-PATH$ RAW len >str FS:WRITE-ALL ;
 : BOUNDARY-OPEN ( -- ) BOUNDARY-PATH$ ZIP:OPEN drop ;
 : BOUNDARY-GOOD ( -- )
@@ -701,7 +701,7 @@ variable INFLATED-CRC
 : INFLATED-SETUP ( -- )
    1 INFLATED-LEN 0 ?do
       1103515245 * 12345 + $FFFFFFFF and
-      dup 16 rshift $FF and INFLATED-PLAIN i + c!
+      dup 16 rshift >U8 INFLATED-PLAIN i + c!
    loop drop
    0 INFLATED-PLAIN$ ZLIB:CRC32-FEED INFLATED-CRC !
    HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: packed:^ :}
@@ -938,7 +938,7 @@ TYPED-VARIABLE EDIT-RUN PROP:config
 
 : DRAW-DATA ( -- str )
    0 begin dup MOST-DATA <  24 PROP:MORE?  and while
-      256 PROP:RND% over DRAWN + c!  1+
+      256 PROP:RND% >U8 over DRAWN + c!  1+
    repeat {: len:n :}
    DRAWN len >str ;
 
@@ -962,7 +962,7 @@ TYPED-VARIABLE EDIT-RUN PROP:config
 
 : OP-NOTE ( str n -- )
    {: s:str k:n :}
-   s PROP:NOTE  [char] 0 k + DRAWN c!  DRAWN 1 >str PROP:NOTE
+   s PROP:NOTE  [char] 0 k + >U8 DRAWN c!  DRAWN 1 >str PROP:NOTE
    s" ; " PROP:NOTE ;
 
 : EDIT-OP ( ZIP:archive -- )
@@ -1046,7 +1046,7 @@ TYPED-VARIABLE EDIT-RUN PROP:config
 : SPLIT-BIG ( ^VEC:vector<u8> -- ) {: big:^ :}
    1 SPLIT-BIG-LEN 0 ?do
       1103515245 * 12345 + $FFFFFFFF and
-      dup 16 rshift $FF and big VEC:PUSH c!
+      dup 16 rshift >U8 big VEC:PUSH c!
    loop drop ;
 
 create SPLIT-FIRST PATH-CAP allot

@@ -24,7 +24,7 @@ TYPED-VARIABLE PROPERTY-RUN PROP:config
 : FAIL ( -- )
    1 0 T= ;
 
-: PREP4 ( n n n n -- ^u8 )
+: PREP4 ( u8 u8 u8 u8 -- ^u8 )
    CANARY CASE-BUF c!
    CANARY CASE-BUF 5 + c!
    CASE-BUF 4 + c!  CASE-BUF 3 + c!
@@ -167,9 +167,9 @@ create CLASSES
    how 1 = if hi exit then
    hi lo - 1+ PROP:RND% lo + ;
 
-: DRAW-BYTE ( -- n )
+: DRAW-BYTE ( -- u8 )
    CLASS-COUNT PROP:RND% 2 * {: k:n :}
-   CLASSES k CELL@  CLASSES k 1+ CELL@ IN-CLASS ;
+   CLASSES k CELL@  CLASSES k 1+ CELL@ IN-CLASS >U8 ;
 
 : DRAW ( -- )
    0 DRAWN-LEN !

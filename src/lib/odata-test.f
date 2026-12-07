@@ -1112,7 +1112,7 @@ variable PARTS
    DRAWN @ VEC:BYTES STR:DATA from +
    i PART-END @ from - >str ;
 
-: BYTE+ ( n -- ) DRAWN @ VEC:PUSH c! ;
+: BYTE+ ( n -- ) >U8 DRAWN @ VEC:PUSH c! ;
 
 \ Scalar U as UTF-8 of LEN bytes, 2 to 4.
 : UTF8+ ( n n -- )
@@ -1180,7 +1180,7 @@ variable PARTS
          drop s ESCAPED-BYTE
       else
          dup UNRESERVED? SOUND-AND
-      then DECODED @ VEC:PUSH c!
+      then >U8 DECODED @ VEC:PUSH c!
    repeat 0 >= SOUND-AND ;
 
 \ SOUND stays only when D is V with each `'` written twice.

@@ -307,7 +307,7 @@ variable BEFORE-CAP
    {: v:^ w:n :}
    v VEC:COUNT 0= if true exit then
    v VEC:COUNT PROP:RND% w * w PROP:RND% + {: at:n :}
-   255 PROP:RND% 1+ {: x:n :}
+   255 PROP:RND% 1+ >U8 {: x:u8 :}
    s" SET " at x NOTE-2
    x  v 0 VEC:AT BYTE-VIEW at +  c!
    x  at MODEL-AT  c!
@@ -453,7 +453,7 @@ variable BEFORE-CAP
 
 : MODELED ( -- )
    MOVER-POOL [: M-ALLOC ;] [: M-RESIZE ;] [: M-FREE ;] MOVER ALLOC:INIT
-   OUTSIDE-BYTES 0 ?do i 1+ OUTSIDE i + c! loop
+   OUTSIDE-BYTES 0 ?do i 1+ >U8 OUTSIDE i + c! loop
    PROPERTY-CASES PROPERTY-RUN PROP-CONFIG:COUNT !
    PROP:DEFAULT-SEED PROPERTY-RUN PROP-CONFIG:SEED !
    s" drawn operations on a vector of u8 match a byte model" T-LABEL

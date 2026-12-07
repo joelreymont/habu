@@ -192,11 +192,11 @@ variable PAT-CMD-U
 
 : PAT-ARG! ( n -- )
    {: k:n :}
-   k 1000 / 10 mod 48 + PAT-ARG c!
-   k 100 / 10 mod 48 + PAT-ARG 1 + c!
-   k 10 / 10 mod 48 + PAT-ARG 2 + c!
-   k 10 mod 48 + PAT-ARG 3 + c!
-   PAT-ARG-TAIL 0 ?do k 26 mod 97 + PAT-ARG 4 + i + c! loop ;
+   k 1000 / 10 mod 48 + >U8 PAT-ARG c!
+   k 100 / 10 mod 48 + >U8 PAT-ARG 1 + c!
+   k 10 / 10 mod 48 + >U8 PAT-ARG 2 + c!
+   k 10 mod 48 + >U8 PAT-ARG 3 + c!
+   PAT-ARG-TAIL 0 ?do k 26 mod 97 + >U8 PAT-ARG 4 + i + c! loop ;
 
 
 \ The child at path says each staged argument followed by PAT-SEP.
@@ -233,12 +233,12 @@ HB-TARGET-WINDOWS? 0= [if]
    PROC-ARGV-RESET
    s" %s," PAT-SAY {: say:str :}
    s" x" PROC-ARGV+
-   PAT-LONG-N 0 ?do i 97 + PAT-LONG! PAT-LONG PAT-LONG-CAP >str PROC-ARGV+ loop
+   PAT-LONG-N 0 ?do i 97 + >U8 PAT-LONG! PAT-LONG PAT-LONG-CAP >str PROC-ARGV+ loop
    s" y" PROC-ARGV+
    say PAT-SAY-ARGS {: outu:n :}
    0 PAT-AT !
    s" x" PAT-NEXT
-   PAT-LONG-N 0 ?do i 97 + PAT-LONG! PAT-LONG PAT-LONG-CAP >str PAT-NEXT loop
+   PAT-LONG-N 0 ?do i 97 + >U8 PAT-LONG! PAT-LONG PAT-LONG-CAP >str PAT-NEXT loop
    s" y" PAT-NEXT
    PAT-AT @ outu T= ;
 [then]

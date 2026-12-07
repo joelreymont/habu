@@ -397,7 +397,7 @@ variable SEEN-U
 
 : SEEN-C+ ( n -- ) {: ch:n :}
    SEEN-U @ 1 + SEEN-CAP > if E-CAPACITY throw then
-   ch SEEN-BUF BYTE-VIEW SEEN-U @ + c!
+   ch >U8 SEEN-BUF BYTE-VIEW SEEN-U @ + c!
    SEEN-U @ 1 + SEEN-U ! ;
 
 : SEEN$ ( -- str )   SEEN-BUF BYTE-VIEW SEEN-U @ >str ;
@@ -651,7 +651,7 @@ variable SEEN-U
 256 BUFFER: EVERY-BYTE
 
 : EVERY-BYTE! ( -- )
-   256 0 ?do i EVERY-BYTE i + c! loop ;
+   256 0 ?do i >U8 EVERY-BYTE i + c! loop ;
 
 
 \ The bytea 00 01 .. ff, built by the server; a text; and the int4 whose
@@ -1407,7 +1407,7 @@ variable STMT-U
 
 
 : FILL-BIG ( -- )
-   BIG-LEN 0 ?do $41 i 26 mod + BIG-BUF BYTE-VIEW i + c! loop ;
+   BIG-LEN 0 ?do $41 i 26 mod + >U8 BIG-BUF BYTE-VIEW i + c! loop ;
 
 
 : BIG-TEXT-CASES ( PG:connection -- PG:connection ) {: c :}
@@ -1438,7 +1438,7 @@ variable STMT-U
 
 : STMT-C+ ( n -- ) {: ch:n :}
    STMT-U @ 1 + STMT-CAP > if E-CAPACITY throw then
-   ch STMT-BUF BYTE-VIEW STMT-U @ + c!
+   ch >U8 STMT-BUF BYTE-VIEW STMT-U @ + c!
    STMT-U @ 1 + STMT-U ! ;
 
 
@@ -2922,8 +2922,8 @@ variable WARN-LINES
 5000 constant PW-LEN
 PW-LEN BUFFER: PW-RIGHT
 
-: PW-BYTE ( n -- n )
-   13 mod dup 12 = if drop $20 else $61 + then ;
+: PW-BYTE ( n -- u8 )
+   13 mod dup 12 = if drop $20 else $61 + then >U8 ;
 
 : PW-RIGHT! ( -- )
    PW-LEN 0 ?do i PW-BYTE PW-RIGHT i + c! loop ;

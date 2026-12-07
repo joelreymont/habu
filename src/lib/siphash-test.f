@@ -43,10 +43,10 @@ TYPED-VARIABLE SIPT-STATE SIPHASH:state
 
 : SIPT-WANT ( n -- n ) cells SIPT-VEC + @ ;
 
-: SIPT-FILL-MSG ( -- ) SIPT-N 0 ?do i SIPT-MSG i + c! loop ;
+: SIPT-FILL-MSG ( -- ) SIPT-N 0 ?do i >U8 SIPT-MSG i + c! loop ;
 
 : SIPT-FILL-HIGH ( -- )
-   SIPT-MSG-N 0 ?do i 37 * $80 + $FF and SIPT-MSG i + c! loop ;
+   SIPT-MSG-N 0 ?do i 37 * $80 + >U8 SIPT-MSG i + c! loop ;
 
 : SIPT-START ( -- ) SIPT-STATE SIPT-K0 SIPT-K1 SIPHASH:INIT ;
 

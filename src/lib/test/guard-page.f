@@ -33,7 +33,7 @@ public
       s" guard-page: a tail is 0 to PAGE-BYTES bytes" EXIT-STATUS:FAILURE die
    then
    PAGE STACK-ABI:PAGE-BYTES u - + {: a:^ :}
-   u 0 ?do c a i + c! loop
+   u 0 ?do c >U8 a i + c! loop
    a ;
 
 ;package

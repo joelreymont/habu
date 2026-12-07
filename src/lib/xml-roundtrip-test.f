@@ -87,7 +87,7 @@ TYPED-VARIABLE ROUNDTRIP-RUN PROP:config
 
 : ASCII-ROUNDTRIPS ( -- )
    $7F $20 ?do
-      i SINGLE c!
+      i >U8 SINGLE c!
       SINGLE 1 >str ROUNDTRIP
    loop ;
 

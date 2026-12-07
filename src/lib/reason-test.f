@@ -39,7 +39,7 @@ TASK:MIN-STACK TASK:TASK WORKER-B
    CODE-A REASON:TEXT$ STR:LEN 0 T= ;
 
 : FILL-LONG ( -- )
-   LONG-U 0 do [char] a i 26 mod + LONG-TEXT i + c! loop ;
+   LONG-U 0 do [char] a i 26 mod + >U8 LONG-TEXT i + c! loop ;
 
 : CHECK-LONG ( -- )
    FILL-LONG

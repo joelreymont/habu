@@ -210,7 +210,7 @@ variable RAW-FOUND
    SERVICE$ s" nul" s\" \x00a\x00\x00b\x00" TEST-FOUND ;
 
 : TEST-SIZE ( -- )
-   2561 0 ?do i 251 mod BIG i + c! loop
+   2561 0 ?do i 251 mod >U8 BIG i + c! loop
    s" a 2560-byte value round-trips" T-LABEL
    SERVICE$ s" max" BIG 2560 >str SECRET:WRITE
    SERVICE$ s" max" BIG 2560 >str TEST-FOUND

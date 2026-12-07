@@ -555,11 +555,11 @@ variable MISSED
    {: unit:n :}
    MARKED-WIRE @ {: at:n :}
    FORM @ 0= if
-      unit $FF and MARKED at + c!
-      unit 8 rshift MARKED at 1+ + c!
+      unit >U8 MARKED at + c!
+      unit 8 rshift >U8 MARKED at 1+ + c!
    else
-      unit 8 rshift MARKED at + c!
-      unit $FF and MARKED at 1+ + c!
+      unit 8 rshift >U8 MARKED at + c!
+      unit >U8 MARKED at 1+ + c!
    then
    at 2 + MARKED-WIRE ! ;
 

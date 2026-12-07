@@ -158,7 +158,7 @@ TYPED-VARIABLE PROPERTY-RUN PROP:config
    kind COUNT-KIND = if k COUNTED then
    2 PROP:RND% k FLAG!  k ;
 
-: PUT ( n -- ) PATTERN @ VEC:PUSH c! ;
+: PUT ( n -- ) >U8 PATTERN @ VEC:PUSH c! ;
 : PUT$ ( str -- ) PATTERN @ VEC:APPEND ;
 : DIGIT ( n -- ) [char] 0 + PUT ;
 : ATOM? ( n -- bool ) KIND@ CLASS-KIND <= ;
@@ -254,8 +254,8 @@ TYPED-VARIABLE PROPERTY-RUN PROP:config
    then
    begin e over RECURSE over or 2dup <> while nip repeat drop ;
 
-: TEXT-CHAR ( -- n )
-   4 PROP:RND% dup 3 = if drop 10 else [char] a + then ;
+: TEXT-CHAR ( -- u8 )
+   4 PROP:RND% dup 3 = if drop 10 else [char] a + then >U8 ;
 
 : DRAW-TEXT ( -- )
    0 TEXT-LEN !

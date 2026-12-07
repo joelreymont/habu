@@ -181,7 +181,7 @@ TYPED-VARIABLE PROPERTY-RUN PROP:config
 : TRIP ( n -- )
    {: b:n :}
    [char] / ONE c!
-   b ONE 1+ c!
+   b >U8 ONE 1+ c!
    ONE 2 >str URI$ PATH$ ONE 2 >str T$= ;
 
 \ Every byte comes back from its URI as it went in.
@@ -204,7 +204,7 @@ TYPED-VARIABLE PROPERTY-RUN PROP:config
 
 : FORM-WANT ( n -- str )
    {: b:n :}
-   b FORM-SAFE? if b WANT c! WANT 1 >str exit then
+   b FORM-SAFE? if b >U8 WANT c! WANT 1 >str exit then
    b STR:SPACE = if [char] + WANT c! WANT 1 >str exit then
    [char] % WANT c!
    HEX$ STR:DATA b 4 rshift + c@ WANT 1+ c!
@@ -212,7 +212,7 @@ TYPED-VARIABLE PROPERTY-RUN PROP:config
    WANT 3 >str ;
 
 : FORM-BYTES ( -- )
-   256 0 do i ONE c! ONE 1 >str FORM$ i FORM-WANT T$= loop ;
+   256 0 do i >U8 ONE c! ONE 1 >str FORM$ i FORM-WANT T$= loop ;
 
 : DECODED$ ( str -- str )
    DECODED @ 0 VEC:RESIZE
@@ -221,7 +221,7 @@ TYPED-VARIABLE PROPERTY-RUN PROP:config
 
 \ Every byte comes back from its form encoding as it went in.
 : FORM-TRIP ( -- )
-   256 0 do i ONE c! ONE 1 >str FORM$ DECODED$ ONE 1 >str T$= loop ;
+   256 0 do i >U8 ONE c! ONE 1 >str FORM$ DECODED$ ONE 1 >str T$= loop ;
 
 \ A `%` at the end, with one digit, or with a non-hex digit in either place
 \ decodes to itself.
@@ -289,7 +289,7 @@ TYPED-VARIABLE PROPERTY-RUN PROP:config
 \ Every byte comes back from its query encoding, which keeps only unreserved
 \ bytes, as it went in.
 : UNESCAPE-TRIP ( -- )
-   256 0 do i EVERY i + c! loop
+   256 0 do i >U8 EVERY i + c! loop
    HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: v:^ :}
    EVERY 256 >str v URI:QUERY-ENCODE
    v VEC:BYTES UNESCAPED$ EVERY 256 >str T$=
@@ -616,12 +616,12 @@ TYPED-VARIABLE PROPERTY-RUN PROP:config
    KEEP c + c@ 0<> ;
 
 : DRAW-KEEP ( -- )
-   256 0 do 2 PROP:RND% KEEP i + c! loop ;
+   256 0 do 2 PROP:RND% >U8 KEEP i + c! loop ;
 
 : DRAW-PLAIN ( -- )
    PLAIN @ 0 VEC:RESIZE
    begin PLAIN @ VEC:COUNT MOST-PLAIN <  40 PROP:MORE?  and while
-      256 PROP:RND% PLAIN @ VEC:PUSH c!
+      256 PROP:RND% >U8 PLAIN @ VEC:PUSH c!
    repeat ;
 
 \ An upper-case hex digit's value, or -1.

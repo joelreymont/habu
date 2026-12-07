@@ -55,7 +55,7 @@ variable SCRIPT-LEN
    script PROCESS:ARG ;
 
 
-: FILL$ ( n n -- str )
+: FILL$ ( n u8 -- str )
    {: len c :}
    len 0 ?do c FILL-BYTES i + c! loop
    FILL-BYTES len >str ;

@@ -385,7 +385,7 @@ create REL PATH-CAP allot   variable REL-U
 create IN IN-BYTES allot
 
 : IN-FILL ( -- )
-   IN-BYTES 0 do i 251 mod IN i + c! loop ;
+   IN-BYTES 0 do i 251 mod >U8 IN i + c! loop ;
 
 : BIG-STDIN ( CMD:command -- CMD:command )
    IN IN-BYTES >str CMD:IN!
@@ -409,10 +409,10 @@ create NAME 5 allot                      \ V and four digits
 
 : NAME! ( n -- ) {: k:n :}
    86 NAME c!
-   k 1000 / 10 mod 48 + NAME 1 + c!
-   k 100 / 10 mod 48 + NAME 2 + c!
-   k 10 / 10 mod 48 + NAME 3 + c!
-   k 10 mod 48 + NAME 4 + c! ;
+   k 1000 / 10 mod 48 + >U8 NAME 1 + c!
+   k 100 / 10 mod 48 + >U8 NAME 2 + c!
+   k 10 / 10 mod 48 + >U8 NAME 3 + c!
+   k 10 mod 48 + >U8 NAME 4 + c! ;
 
 : MANY-ENTRIES ( CMD:command -- CMD:command )
    CMD:ENV-HERMETIC

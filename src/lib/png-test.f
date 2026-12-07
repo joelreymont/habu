@@ -33,7 +33,7 @@ private
 
 : BYTE+ ( n ^VEC:vector<u8> -- )
    {: x:n v:^ :}
-   x v 1 VEC:EXTEND SPAN:$ STR:DATA c! ;
+   x >U8 v 1 VEC:EXTEND SPAN:$ STR:DATA c! ;
 
 \ Length, type, data, and the CRC-32 of type and data.
 : CHUNK ( str str ^VEC:vector<u8> -- )

@@ -123,9 +123,9 @@ TASK:SEMAPHORE PET-ENV-START
 : PET-BIG-NAME$ ( n -- str ) {: i:n :}
    s" HABU_BIG_" {: prefix:str :}
    prefix STR:DATA PET-BIG-NAME prefix STR:LEN BYTE-COPY
-   i 100 / STR:ZERO + PET-BIG-NAME PET-BIG-PREFIX-U + c!
-   i 100 mod 10 / STR:ZERO + PET-BIG-NAME PET-BIG-PREFIX-U 1 + + c!
-   i 10 mod STR:ZERO + PET-BIG-NAME PET-BIG-PREFIX-U 2 + + c!
+   i 100 / STR:ZERO + >U8 PET-BIG-NAME PET-BIG-PREFIX-U + c!
+   i 100 mod 10 / STR:ZERO + >U8 PET-BIG-NAME PET-BIG-PREFIX-U 1 + + c!
+   i 10 mod STR:ZERO + >U8 PET-BIG-NAME PET-BIG-PREFIX-U 2 + + c!
    PET-BIG-NAME PET-BIG-NAME-U >str ;
 
 : PET-ENV-CMD$ ( -- str )
@@ -790,10 +790,10 @@ create LINE LINE-U allot
 DYNAMIC-BUFFER OUT u8
 
 : DIGITS! ( n ^u8 -- ) {: k:n dst:^ :}
-   k 1000 / STR:ZERO + dst c!
-   k 1000 mod 100 / STR:ZERO + dst 1 + c!
-   k 100 mod 10 / STR:ZERO + dst 2 + c!
-   k 10 mod STR:ZERO + dst 3 + c! ;
+   k 1000 / STR:ZERO + >U8 dst c!
+   k 1000 mod 100 / STR:ZERO + >U8 dst 1 + c!
+   k 100 mod 10 / STR:ZERO + >U8 dst 2 + c!
+   k 10 mod STR:ZERO + >U8 dst 3 + c! ;
 
 : LINE! ( n ^u8 -- ) {: k:n prefix:^ :}
    prefix LINE PREFIX-U BYTE-COPY

@@ -127,9 +127,9 @@ TYPED-VARIABLE FIELDS ^VEC:vector<str>
 \ The bytes a field draws, the simplest first; a draw past them is any byte.
 : POOL ( -- str ) s\" a\t\n\r\\tn" ;
 
-: BYTE ( -- n )
+: BYTE ( -- u8 )
    POOL STR:LEN 1+ PROP:RND% {: k:n :}
-   k POOL STR:LEN = if 256 PROP:RND% exit then
+   k POOL STR:LEN = if 256 PROP:RND% >U8 exit then
    POOL STR:DATA k + c@ ;
 
 : DRAW-FIELD ( -- str )

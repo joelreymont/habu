@@ -101,7 +101,7 @@ private
 create BP-BUF 16 allot
 
 : BP-FILL ( -- )
-   16 0 ?do  i BP-BUF i + c!  loop ;
+   16 0 ?do  i >U8 BP-BUF i + c!  loop ;
 
 : BP-AT ( n -- n ) {: off:n :}
    BP-BUF off OKBO NUM:BYTE+ c@ ;

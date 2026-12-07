@@ -246,7 +246,7 @@ STRUCTURE texts DERIVE addr
    {: w:str a:^ :}
    a TEXT-VEC {: out:^ :}
    w STR:LEN 0 ?do
-      w STR:DATA i + c@ dup [char] ' = if drop [char] " then
+      w STR:DATA i + c@ dup [char] ' = if drop [char] " >U8 then
       out VEC:PUSH c!
    loop out ;
 

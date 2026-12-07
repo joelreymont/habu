@@ -191,7 +191,7 @@ variable TAT-SCRIPT-U
 1000 BUFFER: TAT-LONG
 
 : TAT-LONG-FILL ( -- )
-   1000 0 ?do  i 26 mod [char] a +  TAT-LONG i + c!  loop ;
+   1000 0 ?do  i 26 mod [char] a + >U8  TAT-LONG i + c!  loop ;
 
 \ A label of 1000 bytes is answered whole, and a label taken from the label's
 \ own bytes is kept.

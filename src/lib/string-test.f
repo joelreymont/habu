@@ -312,7 +312,7 @@ variable STR-TEST-SEED
 : STR-TEST-RAND$ ( ^u8 n -- str )
    {: buf len:n :}
    len STR-TEST-RAND {: u:n :}
-   u 0 ?do 2 STR-TEST-RAND 97 + buf i + c! loop
+   u 0 ?do 2 STR-TEST-RAND 97 + >U8 buf i + c! loop
    buf u >str ;
 
 \ Against the naive search at every start from -1 to past the end;
@@ -350,7 +350,7 @@ variable STR-TEST-SEED
    {: buf len:n :}
    len STR-TEST-RAND {: u:n :}
    u 0 ?do
-      2 STR-TEST-RAND 97 + 2 STR-TEST-RAND STR:SPACE * - buf i + c!
+      2 STR-TEST-RAND 97 + 2 STR-TEST-RAND STR:SPACE * - >U8 buf i + c!
    loop
    buf u >str ;
 

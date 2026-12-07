@@ -571,7 +571,7 @@ variable URI-LEN
 : WIDE-N+ ( n -- )
    {: value:n :}
    value 10 >= if value 10 / recurse then
-   value 10 mod $30 + WIDE-DOC @ WIDE-LEN @ + c!
+   value 10 mod $30 + >U8 WIDE-DOC @ WIDE-LEN @ + c!
    1 WIDE-LEN +! ;
 
 : URI+ ( str -- )
@@ -714,7 +714,7 @@ variable URI-LEN
 
 \ Level i of the chain is p:aD, D the digit i mod 10.
 : LEVEL-NAME ( n -- str )
-   10 mod [char] 0 + {: digit:n :}
+   10 mod [char] 0 + >U8 {: digit:u8 :}
    s" p:a" STR:DATA DEEP-NAME 3 BYTE-COPY
    digit DEEP-NAME 3 + c!
    DEEP-NAME 4 >str ;
@@ -764,7 +764,7 @@ variable SEEN
 : DEEP-N+ ( n -- )
    {: value:n :}
    value 10 >= if value 10 / recurse then
-   value 10 mod $30 + DEEP-NAME c!
+   value 10 mod $30 + >U8 DEEP-NAME c!
    DEEP-NAME 1 >str DEEP+ ;
 
 \ Read count events, counting each that is not expected in DEEP-BAD.
@@ -1115,7 +1115,9 @@ create XS FILL-LONG allot
 TYPED-VARIABLE FILL-CONFIG PROP:config
 
 : FILL-NEW ( -- ^VEC:vector<u8> ) HEAP:ALLOCATOR 0 [type] u8 VEC:NEW ;
-: B+ ( n ^VEC:vector<u8> -- ) VEC:PUSH c! ;
+: B+ ( n ^VEC:vector<u8> -- )
+   {: b:n v:^ :}
+   b >U8 v VEC:PUSH c! ;
 : LINE+ ( ^VEC:vector<u8> -- ) 10 swap B+ ;
 
 : NUM+ ( n ^VEC:vector<u8> -- )

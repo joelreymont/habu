@@ -394,7 +394,7 @@ DOTTED-AUTHORITY
 : DIGITS ( n ^VEC:vector<u8> -- )
    {: n:n out :}
    n 9 > if n 10 / out RECURSE then
-   n 10 mod 48 + out VEC:PUSH c! ;
+   n 10 mod 48 + >U8 out VEC:PUSH c! ;
 
 \ Appends t with each ?x in it numbered from n on.
 : NUMBERED ( str n ^VEC:vector<u8> -- )
@@ -2520,9 +2520,9 @@ PROGRESS
 : DEEP-VAR ( ^VEC:vector<u8> n -- )
    {: out index:n :}
    s"  ?" out VEC:APPEND
-   index 676 / 97 + out VEC:PUSH c!
-   index 26 / 26 mod 97 + out VEC:PUSH c!
-   index 26 mod 97 + out VEC:PUSH c! ;
+   index 676 / 97 + >U8 out VEC:PUSH c!
+   index 26 / 26 mod 97 + >U8 out VEC:PUSH c!
+   index 26 mod 97 + >U8 out VEC:PUSH c! ;
 
 \ Parses 250 nested groups around 512 triples over 1,536 variables.
 : DEEP ( ^ARENA:arena -- ^syntax )

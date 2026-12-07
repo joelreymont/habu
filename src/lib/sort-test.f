@@ -40,7 +40,7 @@ VARIABLE CALLS
 \ The first n slots' items by first position, one digit each.
 : ORDER$ ( n -- str ) {: n :}
    n 0 ?do
-      i SLOTS @ ITEM-POS @ [char] 0 +  ORDER-BUF i + c!
+      i SLOTS @ ITEM-POS @ [char] 0 + >U8  ORDER-BUF i + c!
    loop
    ORDER-BUF n >str ;
 

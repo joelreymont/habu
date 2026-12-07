@@ -2240,7 +2240,7 @@ FUNCTION: SET-AFFINITY sched_setaffinity ( n n ^u8 -- i32 ) ;FUNCTION
 : CPU-SET-CURRENT ( -- )
    CPU-SET-BYTES 0 ?do 0 CPU-SET-ONE i + c! loop
    GET-CPU {: cpu:n :}
-   1 cpu 8 mod lshift CPU-SET-ONE cpu 8 / + c! ;
+   1 cpu 8 mod lshift >U8 CPU-SET-ONE cpu 8 / + c! ;
 
 \ A thread starts with the affinity of the thread that starts it.
 : ON-ONE-CPU ( [ -- ] -- )

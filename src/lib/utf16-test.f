@@ -266,7 +266,8 @@ TYPED-VARIABLE UNIT-ENDS ^VEC:vector<n>
 variable HAS-STRAY
 variable PAST
 
-: BYTE+ ( n ^VEC:vector<u8> -- ) VEC:PUSH c! ;
+: BYTE+ ( n ^VEC:vector<u8> -- ) {: b:n v:^ :}
+   b >U8 v VEC:PUSH c! ;
 
 : CONT ( n n -- n ) {: c:n shift:n :}
    c shift rshift $3F and $80 or ;
