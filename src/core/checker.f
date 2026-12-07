@@ -11350,6 +11350,11 @@ variable QCON-IN    variable QCON-OUT
    t MK-PTR swap MK-PUSH
    rest RECORDED-STEP t ;
 
+: STEP-FIELD ( n -- )
+   FRESH MK-ROW {: base:n rest:n :}
+   CC-N MK-CON  base rest MK-PUSH  MK-PUSH
+   base rest MK-PUSH  RECORDED-STEP ;
+
 : STEP-ATOMIC-CAS ( -- n )
    FRESH MK-VAR FRESH MK-ROW {: t:n rest:n :}
    t PAY TVK-CELL!
@@ -21331,22 +21336,19 @@ $10 constant WFN-INIT
    bad IF MEM-BYTE-PTR-REJECT THEN
    raw 0= IF t T-RES WHOLE-CELL-REJECT THEN ;
 
-\ `ptr-field` is one primitive entry for every base, so the base is checked here
-\ before the entry applies: a base whose pointee is still a RAW var is rejected.
-: RAW-FIELD-BASE? ( n -- bool )
-   R-RES dup TAG S-PUSH <> IF drop RES-FALSE EXIT THEN        \ the field index
-   P>REST R-RES dup TAG S-PUSH <> IF drop RES-FALSE EXIT THEN \ the base
-   P>TYPE T-RES dup TAG T-PTR <> IF drop RES-FALSE EXIT THEN
-   PTR>INNER T-RES dup ISVAR 0= IF drop RES-FALSE EXIT THEN
-   PAY TVK-RAW? ;
+\ The resolved pointee of `ptr-field`'s base, under the index, true, when a pointer.
+: FIELD-POINTEE ( -- n bool )
+   DCUR @ R-RES dup TAG S-PUSH <> IF drop 0 RES-FALSE EXIT THEN
+   P>REST ROW-TOP-POINTEE ;
 
-\ This one rejects the token outright rather than failing a unify, so it names
-\ itself here: the pin is this token and FAILSET is still clear.
+\ `ptr-field`'s one entry answers a free pointee, so a RAW one is rejected here,
+\ with the pin this token, and a base that holds addresses keeps its type.
 : RAW-FIELD-TOK? ( -- bool )
-   DCUR @ RAW-FIELD-BASE? 0= IF RES-FALSE EXIT THEN
-   MD-RAW-FIELD MDIAG!
-   0 OK !
-   RES-TRUE ;
+   FIELD-POINTEE {: pt:n ptr:bool :}
+   pt ptr RAW-POINTEE? IF MD-RAW-FIELD MDIAG!  0 OK !  RES-TRUE EXIT THEN
+   ptr 0= IF RES-FALSE EXIT THEN
+   pt TAG T-PTR <> IF RES-FALSE EXIT THEN
+   pt MK-PTR STEP-FIELD RES-TRUE ;
 
 \ A build's own C2-MEM entries, kind k's at cell k, k from 2 to 8, 0 for none:
 \ they are new code, which the running engine's scope-kind? does not know. A

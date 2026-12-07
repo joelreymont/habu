@@ -120,10 +120,9 @@ PTR-VARIABLE TSS-PV
    \ ... and one level up the span cell reads back fine, which is the shape
    \ TYPED-VARIABLE TSSP actually mints
    s" U3 ( ^^u8 -- ^u8 ) @"          CHECK-QUIET-CANDIDATE! -1 T=
-   \ a raw pointer cell reached by ptr-field still enforces pointer-ness but NOT
-   \ which pointer: the open pointee takes any of them, the same vacuity a raw
-   \ scalar cell has, one level down
-   s" U4 ( ^a -- ) TSS-PV 0 ptr-field !"   CHECK-QUIET-CANDIDATE! -1 T=
+   \ a pointer cell reached by ptr-field takes the address of any scalar, but
+   \ not a number, nor a declared `^a`, whose `a` the cell's fence would narrow
+   s" U4 ( ^a -- ) TSS-PV 0 ptr-field !"   CHECK-QUIET-CANDIDATE! 0 T=
    s" U5 ( ^u8 -- ) TSS-PV 0 ptr-field !"  CHECK-QUIET-CANDIDATE! -1 T=
    s" U6 ( n -- ) TSS-PV 0 ptr-field !"       CHECK-QUIET-CANDIDATE! 0 T= ;
 

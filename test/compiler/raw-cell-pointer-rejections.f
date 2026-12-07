@@ -15,6 +15,8 @@ create RCP-C 8 allot
 $1234 constant RCP-K
 create RCP-BYTES 256 allot
 TASK:+USER RCP-SLOT n
+PTR-VARIABLE RCP-P
+TYPED-VARIABLE RCP-T ^n
 
 \ DECLARED code cells for the executable-value controls: TYPED-VARIABLE /
 \ TYPED-BUFFER over `[ in -- out ]` mints the quotation type at the storage
@@ -155,6 +157,25 @@ private
    [: s" : RCP-FORGE-N ( n -- rcpthing ) RCP-V ! RCP-V 0 ptr-field @ @ ;" evaluate-closed ;]
       70 TTHROWSQ
    CODE$ HAS?  FIELD-REASON$ HAS?
+   DISARM ;
+
+\ `RCP-V RCP-P !` is admitted, so a field of RCP-P read as the address of a
+\ pointer or code cell would make RCP-V one, for a number stored there to forge.
+: CASE-FIELD-POINTER-CELL ( -- )
+   s" the field of a pointer cell is not the address of an address" T-LABEL
+   ARM
+   [: s" : RCP-FPEEK ( -- ^u8 ) RCP-P 0 ptr-field @ @ ;" evaluate-closed ;] 70 TTHROWSQ
+   NAMED  PTR-HELP$ HAS?
+   DISARM
+   s" nor the address of code" T-LABEL
+   ARM
+   [: s" : RCP-FHOOK ( -- ^[ -- n ] ) RCP-P 0 ptr-field @ ;" evaluate-closed ;] 70 TTHROWSQ
+   NAMED-EXEC  EXEC-HELP$ HAS?
+   DISARM
+   s" a typed pointer cell's field is the address of its type, not of code" T-LABEL
+   ARM
+   [: s" : RCP-FTYPED ( -- ^[ -- n ] ) RCP-T 0 ptr-field @ ;" evaluate-closed ;] 70 TTHROWSQ
+   S\" \"code\":\"E-MISMATCH\"" HAS?
    DISARM ;
 
 \ A `create … does>` clause's address is raw storage, after a step and a bind
@@ -354,6 +375,7 @@ public
    CASE-POINTER-IN
    CASE-FIELD-FORGE
    CASE-FIELD-FORGE-NOMINAL
+   CASE-FIELD-POINTER-CELL
    CASE-DOES-CLAUSE
    CASE-SIGNATURE-BOUNDARY
    CASE-RETURN-JOIN

@@ -1607,7 +1607,9 @@ a RAW cell admits, so `here constant P` is rejected at `constant`.
 
 `ptr-field`'s row `( ^a n -- ^^b )` cannot carry the rejection, so its
 base is checked first: a base whose pointee is still RAW is rejected at the
-`ptr-field` token (`V ! V 0 ptr-field @ @`).
+`ptr-field` token (`V ! V 0 ptr-field @ @`). Over a base that holds
+addresses, `^^t`, `ptr-field` answers `^^t`: `X 0 ptr-field @` answers and
+rejects what `X @` does, for every declared pointer cell.
 
 The seal is applied where the cell is published, so it holds on every load
 path: `: N>ID ( n -- CAD-KIND:region ) V ! V @ ;` rejects with
@@ -1633,12 +1635,15 @@ where it is first used.
 
 Records that mix a pointer field with scalars use `STRUCTURE … DERIVE addr`
 (**Structures And Enums**). Two launders remain open and certify today:
-`ptr-field`'s free result pointee reached through a parameter
-(`: F ( ^a -- ^^u8 ) 0 ptr-field ;` over a `create`d cell, or
-`NULL-PTR swap ptr-field @ @`), and a scalar store through a view of a
-declared pointer cell (`V BYTE-VIEW CELL-VIEW !`). The reach is not closed
-either: `^a n + -- ^a` admits any offset; a span carries the reach for its
-caller to keep within (**Spans: a pointer that carries its reach**).
+`ptr-field`'s free result pointee where the base's pointee is not a pointer at
+the token: a scalar (`TYPED-VARIABLE T n` then `( -- ^u8 ) T 0 ptr-field @`), a
+parameter (`: F ( ^a -- ^^u8 ) 0 ptr-field ;` over a `create`d cell,
+or `NULL-PTR swap ptr-field @ @`), a quotation literal's input
+(`X [: 0 ptr-field @ ;] execute`), or a mapping the body types later; and a
+scalar store through a view of a declared pointer cell
+(`V BYTE-VIEW CELL-VIEW !`). The reach is not closed either: `^a n + -- ^a`
+admits any offset; a span carries the reach for its caller to keep within
+(**Spans: a pointer that carries its reach**).
 
 #### An undeclared cell holds no execution token
 

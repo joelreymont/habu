@@ -33,7 +33,7 @@ PERSISTED-PTR-U8-TABLE-VARIABLE ENTRIES
 PERSISTED-PTR-VARIABLE ENTRY-LENS
 PERSISTED-PTR-VARIABLE ENTRY-IDS
 variable ENTRY-CAP
-PERSISTED-PTR-U8-TABLE-VARIABLE CHUNK
+PERSISTED-PTR-VARIABLE CHUNK
 variable PREFIX-N
 
 ;package
@@ -1066,12 +1066,10 @@ EXPORT LOADER:INCLUDE-DIE
 
 $7FFFFFFFFFFFFFFF constant MAX-BYTES
 $7FFFFFFFFFFFFFFF 3 cells / constant ENTRY-LIMIT
+\ A mapped chunk's head is the previous chunk's address, its room and its used
+\ count; its path bytes follow.
 3 cells constant CHUNK-HEAD
 MAX-BYTES CHUNK-HEAD - constant CHUNK-LIMIT
-
-\ A mapped chunk's room and used counts are the two cells after its prev
-\ pointer, and its path bytes follow them at CHUNK-HEAD.
-CAST: CHUNK-COUNTS ( ^^u8 -- ^n )
 
 : FROZEN-REC ( n -- ^n )
    3 * cells FROZEN @ swap + ;
@@ -1144,22 +1142,27 @@ CAST: CHUNK-COUNTS ( ^^u8 -- ^n )
    NULL-PTR ENTRY-IDS !
    0 ENTRY-CAP ! ;
 
-: CHUNK-PREV@ ( ^^u8 -- ^^u8 )
-   0 ptr-field @ ;
+CAST: CHUNK-LINK ( ^n -- ^^n )
 
-: CHUNK-ROOM@ ( ^^u8 -- n )
-   CHUNK-COUNTS CELL + @ ;
+: CHUNK-PREV@ ( ^n -- ^n )
+   CHUNK-LINK @ ;
 
-: CHUNK-USED@ ( ^^u8 -- n )
-   CHUNK-COUNTS 2 cells + @ ;
+: CHUNK-PREV! ( ^n ^n -- )
+   CHUNK-LINK ! ;
 
-: CHUNK-USED! ( n ^^u8 -- )
-   CHUNK-COUNTS 2 cells + ! ;
+: CHUNK-ROOM@ ( ^n -- n )
+   CELL + @ ;
 
-: CHUNK-DATA ( ^^u8 -- ^u8 )
-   CHUNK-COUNTS byte-view CHUNK-HEAD + ;
+: CHUNK-USED@ ( ^n -- n )
+   2 cells + @ ;
 
-: CHUNK-BYTES ( ^^u8 -- n )
+: CHUNK-USED! ( n ^n -- )
+   2 cells + ! ;
+
+: CHUNK-DATA ( ^n -- ^u8 )
+   byte-view CHUNK-HEAD + ;
+
+: CHUNK-BYTES ( ^n -- n )
    CHUNK-ROOM@ CHUNK-HEAD + ;
 
 : CHUNK-NEW-ROOM ( n -- n ) {: u:n :}
@@ -1175,8 +1178,8 @@ CAST: CHUNK-COUNTS ( ^^u8 -- ^n )
    then
    {: fresh:^ :}
    fresh CHUNK !
-   prev CHUNK @ 0 ptr-field !
-   room CHUNK @ CHUNK-COUNTS CELL + !
+   prev CHUNK @ CHUNK-PREV!
+   room CHUNK @ CELL + !
    0 CHUNK @ CHUNK-USED! ;
 
 : CHUNK-SPACE ( n -- ^u8 ) {: u:n :}
@@ -1198,11 +1201,11 @@ CAST: CHUNK-COUNTS ( ^^u8 -- ^n )
    repeat drop
    NULL-PTR CHUNK ! ;
 
-: CHUNK-CONTAINS? ( ^^u8 ^u8 -- bool ) {: chunk:^ path:^ :}
+: CHUNK-CONTAINS? ( ^n ^u8 -- bool ) {: chunk:^ path:^ :}
    path chunk CHUNK-DATA - {: off:n :}
    off 0 >= off chunk CHUNK-ROOM@ < and ;
 
-: CHUNK-TRIM-TO ( ^^u8 str -- ) {: chunk:^ path:str :}
+: CHUNK-TRIM-TO ( ^n str -- ) {: chunk:^ path:str :}
    path STR:DATA chunk CHUNK-DATA - path STR:LEN + chunk CHUNK-USED!
    chunk CHUNK ! ;
 
