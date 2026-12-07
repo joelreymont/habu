@@ -435,7 +435,7 @@ variable RSEEN-N   0 RSEEN-N !
 \ Saves SEEN's names above the ones saved before, and gives where they start.
 : SEEN-SAVE ( -- n )
    RSEEN-N @ {: at:n :}
-   RSEEN-P RSEEN-CAP at SEEN-HW @ + 1 ARENA-ROWS-ENSURE
+   RSEEN-P RSEEN-CAP at SEEN-HW @ + 1 ARENA-ENTRIES-ENSURE
    SEEN  at cells RSEEN-P @ +  SEEN-HW @ ARENA-CELLS-COPY
    at SEEN-HW @ + RSEEN-N !  at ;
 
@@ -494,7 +494,7 @@ variable RROWS-QB   0 RROWS-QB !   variable RROWS-QN   0 RROWS-QN !
    REPEAT drop RES-FALSE ;
 
 : HIT-NEW ( n -- n ) {: id:n :}
-   RHIT-P RHIT-CAP RHIT-N @ 1 + 3 ARENA-ROWS-ENSURE
+   RHIT-P RHIT-CAP RHIT-N @ 1 + 3 ARENA-ENTRIES-ENSURE
    RHIT-N @ {: k:n :}
    id k RHIT !  0 k RHIT cell+ !  0 k RHIT cell+ cell+ !
    k 1 + RHIT-N !  k ;
@@ -519,7 +519,7 @@ variable RROWS-QB   0 RROWS-QB !   variable RROWS-QN   0 RROWS-QN !
 : LINE-VISIT ( n -- ) {: q:n :}
    COUNTING? 0= IF EXIT THEN
    q RLQ-BASE @ RLQ-N @ QUOT-IN? IF EXIT THEN
-   RLQ-P RLQ-CAP RLQ-N @ 1 + 1 ARENA-ROWS-ENSURE
+   RLQ-P RLQ-CAP RLQ-N @ 1 + 1 ARENA-ENTRIES-ENSURE
    q RLQ-N @ RLQ !  RLQ-N @ 1 + RLQ-N !
    q Q>DIN STALE-TAIL ISROW IF q Q>DIN LINE-HIT THEN
    q Q>DOUT STALE-TAIL ISROW IF q Q>DOUT LINE-HIT THEN ;
@@ -569,7 +569,7 @@ variable RPOS-N   variable RVISIT
 
 : RPOS+ ( n n -- )
    {: t:n owner:n :}
-   RPOS-P RPOS-CAP RPOS-N @ 1 + 2 ARENA-ROWS-ENSURE
+   RPOS-P RPOS-CAP RPOS-N @ 1 + 2 ARENA-ENTRIES-ENSURE
    t RPOS-N @ 2 * cells RPOS + !
    owner RPOS-N @ 2 * 1 + cells RPOS + !
    RPOS-N @ 1 + RPOS-N ! ;
@@ -584,7 +584,7 @@ PTR-VARIABLE RQUOT-P   variable RQUOT-CAP
 : RQUOT ( n -- ^n ) 1 - 2 * cells RQUOT-P @ + ;
 
 : RQUOT+ ( n -- ) {: q:n :}
-   RQUOT-P RQUOT-CAP RVISIT @ 2 ARENA-ROWS-ENSURE
+   RQUOT-P RQUOT-CAP RVISIT @ 2 ARENA-ENTRIES-ENSURE
    q  RVISIT @ RQUOT !
    q Q>BLOCK T-RES  RVISIT @ RQUOT cell+ ! ;
 
@@ -2063,7 +2063,7 @@ PTR-VARIABLE TAKEN-P   variable TAKEN-CAP   variable TAKEN-N
       1 +
    REPEAT drop RES-FALSE ;
 : TAKEN+ ( n n -- ) {: at:n len:n :}
-   TAKEN-P TAKEN-CAP TAKEN-N @ 1 + 2 ARENA-ROWS-ENSURE
+   TAKEN-P TAKEN-CAP TAKEN-N @ 1 + 2 ARENA-ENTRIES-ENSURE
    TAKEN-N @ TAKEN-AT {: ent:^ :}
    at ent !  len ent cell+ !
    TAKEN-N @ 1 + TAKEN-N ! ;

@@ -187,7 +187,7 @@ EXPORT CHECKER-REG:GROW
    s STR:DATA i + 1 - c@ 45 = ;                              \ previous byte also '-' -> 'a--b'
 
 EXPORT CHECK:ARENA-BYTES-ENSURE
-EXPORT CHECK:ARENA-ROWS-ENSURE
+EXPORT CHECK:ARENA-ENTRIES-ENSURE
 EXPORT CHECK:C2-INIT-FAM
 EXPORT CHECK:C2-MUT-FAM
 EXPORT CHECK:C2-READ-FAM
@@ -1186,7 +1186,7 @@ variable TF-CTOR-U               \ derived-name length
 : TF-UPPER-C ( n -- n ) {: c:n :} c TF-LOWER? IF c 32 - EXIT THEN c ;   \ a-z -> A-Z
 
 : TF-CTOR-C, ( n -- )
-   TF-CTOR-P TF-CTOR-CAP  TF-CTOR-U @ CELL / 1 +  1 ARENA-ROWS-ENSURE
+   TF-CTOR-P TF-CTOR-CAP  TF-CTOR-U @ CELL / 1 +  1 ARENA-ENTRIES-ENSURE
    TF-CTOR-BUF TF-CTOR-U @ + c!
    TF-CTOR-U @ 1 + TF-CTOR-U ! ;
 : TF-CTOR-TAIL ( str -- ) {: s:str :}      \ raw uppercased private tail
@@ -2086,7 +2086,7 @@ PTR-VARIABLE PF-MEMO-P   variable PF-MEMO-CAP
 \ Stores node's answer while a generation is current, and answers it.
 : PF-KEEP ( n bool n n -- n bool ) {: kind:n ok:bool owner:n node:n :}
    PF-GEN @ 0 <>  node PF-MEMO-ID? and IF
-      PF-MEMO-P PF-MEMO-CAP node 1 + PF-MEMO-CELLS ARENA-ROWS-ENSURE
+      PF-MEMO-P PF-MEMO-CAP node 1 + PF-MEMO-CELLS ARENA-ENTRIES-ENSURE
       node PF-MEMO-SLOT {: s:^ :}
       PF-GEN @ s !  owner s CELL + !  kind s 2 cells + !  ok IF 1 ELSE 0 THEN s 3 cells + !
    THEN kind ok ;
@@ -2437,7 +2437,7 @@ SCRATCH-VARIABLE TF-INIT-CAP     \ TF-INIT-P's room, in cells
 
 : TFAM-INIT-MEMBER$ ( n bool -- str ) {: fid:n store:bool :}
    fid PF-NAME$ {: s:str :}
-   TF-INIT-P TF-INIT-CAP  s STR:LEN CELL / 1 +  1 ARENA-ROWS-ENSURE
+   TF-INIT-P TF-INIT-CAP  s STR:LEN CELL / 1 +  1 ARENA-ENTRIES-ENSURE
    s STR:LEN 0 ?do s STR:DATA i + c@ TF-UPPER-C TF-INIT-TAIL i + c! loop
    store IF 33 ELSE 64 THEN TF-INIT-TAIL s STR:LEN + c!
    TF-INIT-TAIL s STR:LEN 1 + >str ;
@@ -3538,7 +3538,7 @@ PTR-VARIABLE TFQ-TA   variable TFQ-TU  \ qualified tail token
 variable TFQ-COLON
 
 : TFQ-FOLD-COPY ( str -- ) {: s:str :}
-   TFQ-P TFQ-CAP  s STR:LEN CELL / 1 +  1 ARENA-ROWS-ENSURE
+   TFQ-P TFQ-CAP  s STR:LEN CELL / 1 +  1 ARENA-ENTRIES-ENSURE
    0 BEGIN dup s STR:LEN < WHILE
       {: i:n :}
       s STR:DATA i + c@ STR:ASCII-LOWER  TFQ-BUF i + c!

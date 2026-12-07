@@ -92,7 +92,7 @@ public
 \ The structure declaration arms only a family with fields that derives addr or
 \ init, and rejects any other first; PART-COMMIT serves them in arm order.
 : ARM ( n -- ) {: fam:n :}
-   SM-ARMED-P SM-ARMED-CAP SM-ARMED-N @ 1 + 1 ARENA-ROWS-ENSURE
+   SM-ARMED-P SM-ARMED-CAP SM-ARMED-N @ 1 + 1 ARENA-ENTRIES-ENSURE
    fam SM-ARMED-N @ SM-ARMED !
    SM-ARMED-N @ 1 + SM-ARMED-N ! ;
 

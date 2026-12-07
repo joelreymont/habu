@@ -140,11 +140,11 @@ SCRATCH-VARIABLE SCH-MODE        \ 0 persistent, 1 transient
    id T-NODE? IF RES-TRUE EXIT THEN
    id 0 > id SCH-N @ < and ;
 
-EXPORT CHECK:ARENA-ROWS-ENSURE
-EXPORT CHECK:ARENA-ROWS-RELEASE
+EXPORT CHECK:ARENA-ENTRIES-ENSURE
+EXPORT CHECK:ARENA-ENTRIES-RELEASE
 EXPORT CHECK:WRITE-WINDOW-CK
 : T-NEW-ID ( -- n )
-   SCH-T-P SCH-T-CAP SCH-T-N @ 1 + SCH-REC CELL / ARENA-ROWS-ENSURE
+   SCH-T-P SCH-T-CAP SCH-T-N @ 1 + SCH-REC CELL / ARENA-ENTRIES-ENSURE
    SCH-T-N @ {: i:n :}
    i 1 + SCH-T-N !
    i TRANSIENT-BASE + ;
@@ -157,7 +157,7 @@ EXPORT CHECK:WRITE-WINDOW-CK
    id ;
 
 : T-ROOT+ ( n -- n ) {: node:n :}
-   SCH-T-ROOT-P SCH-T-ROOT-CAP SCH-T-ROOT-N @ 1 + 1 ARENA-ROWS-ENSURE
+   SCH-T-ROOT-P SCH-T-ROOT-CAP SCH-T-ROOT-N @ 1 + 1 ARENA-ENTRIES-ENSURE
    SCH-T-ROOT-N @ {: i:n :}
    node i cells SCH-T-ROOT-P @ + !
    i 1 + SCH-T-ROOT-N !
@@ -244,8 +244,8 @@ EXPORT CHECK:WRITE-WINDOW-CK
 \ An empty region gives its records back.
 : TRANSIENT-RELEASE ( n n n -- ) {: nodes:n roots:n params:n :}
    nodes SCH-T-N !  roots SCH-T-ROOT-N !  params SCH-T-PARAM-N !
-   nodes 0= IF SCH-T-P SCH-T-CAP SCH-REC CELL / ARENA-ROWS-RELEASE THEN
-   roots 0= IF SCH-T-ROOT-P SCH-T-ROOT-CAP 1 ARENA-ROWS-RELEASE THEN ;
+   nodes 0= IF SCH-T-P SCH-T-CAP SCH-REC CELL / ARENA-ENTRIES-RELEASE THEN
+   roots 0= IF SCH-T-ROOT-P SCH-T-ROOT-CAP 1 ARENA-ENTRIES-RELEASE THEN ;
 
 \ --- SCH-ROW effect-side node: one ordered row of schema element type nodes,
 \ referenced by [start, start+count) contiguous schema roots. An empty side has

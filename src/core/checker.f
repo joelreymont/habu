@@ -893,11 +893,11 @@ EXPORT CHECK:REG-GROW1
 ;package
 package CHECK
 
-: ARENA-ROWS-ENSURE ( ^^a ^n n n -- )
-   {: pv:^ capv:^ need:n row:n :}
+: ARENA-ENTRIES-ENSURE ( ^^a ^n n n -- )
+   {: pv:^ capv:^ need:n width:n :}
    need capv @ <= IF EXIT THEN
    need capv @ 2 * max 64 max {: nc:n :}
-   pv capv @ row * cells nc row * cells REG-GROW1
+   pv capv @ width * cells nc width * cells REG-GROW1
    nc capv ! ;
 
 \ Room for need bytes in the scratch store pv points at, its cap in bytes at
@@ -908,9 +908,9 @@ package CHECK
    pv capv @ nc REG-GROW1
    nc capv ! ;
 
-: ARENA-ROWS-RELEASE ( ^^n ^n n -- )
-   {: pv:^ capv:^ row:n :}
-   pv @ capv @ row * cells ARENA-UNMAP
+: ARENA-ENTRIES-RELEASE ( ^^n ^n n -- )
+   {: pv:^ capv:^ width:n :}
+   pv @ capv @ width * cells ARENA-UNMAP
    NULL-PTR pv !  0 capv ! ;
 
 \ --- the scratch region ------------------------------------------------------
@@ -2149,7 +2149,7 @@ CHECKER-PKG-LIVE-DEFAULT
 ;package
 package CHECKER-RESOLVE
 EXPORT BOOT:data-base
-EXPORT CHECK:ARENA-ROWS-ENSURE
+EXPORT CHECK:ARENA-ENTRIES-ENSURE
 EXPORT CHECK:CHECKER-PKG-CONTEXT-REJECT
 EXPORT CHECK:CK-USE-ENGINE-DEPTH
 EXPORT CHECK:PKG-LIVE-XT
@@ -2654,7 +2654,7 @@ PTR-VARIABLE CWIN-BOOT  variable CWIN-BOOT-N  variable CWIN-BOOT-CAP
 CWIN-BOOT-DEFAULT
 
 : PAIR ( n n -- ) {: a:n b:n :}
-   UWL UWL-CAP USP @ 1 + UWL-ROW ARENA-ROWS-ENSURE
+   UWL UWL-CAP USP @ 1 + UWL-ROW ARENA-ENTRIES-ENSURE
    USP @ UWL-AT {: row:^ :}
    a row !  b row cell+ !
    CUR-STRICT @ row 2 cells + !  CUR-UPOS @ row 3 cells + !
@@ -2665,7 +2665,7 @@ CWIN-BOOT-DEFAULT
 
 
 : PAIR-STRICT ( n n -- ) {: a:n b:n :}
-   UWL UWL-CAP USP @ 1 + UWL-ROW ARENA-ROWS-ENSURE
+   UWL UWL-CAP USP @ 1 + UWL-ROW ARENA-ENTRIES-ENSURE
    USP @ UWL-AT {: row:^ :}
    a row !  b row cell+ !
    -1 row 2 cells + !  CUR-UPOS @ row 3 cells + !
@@ -4246,7 +4246,7 @@ PTR-VARIABLE CAST-SEEN-P   variable CAST-SEEN-CAP   variable CAST-SEEN-N
 : CAST-SEEN+ ( n n -- ) {: t:n sign:n :}
    CAST-SEEN-N @ {: i:n :}
    CAST-SEEN-CAP @ {: cap:n :}
-   CAST-SEEN-P CAST-SEEN-CAP i 1 + CAST-SEEN-ROW ARENA-ROWS-ENSURE
+   CAST-SEEN-P CAST-SEEN-CAP i 1 + CAST-SEEN-ROW ARENA-ENTRIES-ENSURE
    t i CAST-SEEN-TERM !  sign i CAST-SEEN-SIGN !
    t sign CAST-INST-HASH i CAST-SEEN-HASH !
    i 1 + CAST-SEEN-N !
@@ -5284,7 +5284,7 @@ variable FORALL-INPUT-ROOT
 }SCRATCH
 : FORALL-OPEN-REC ( n -- ^n ) 4 * cells FORALL-OPEN-RECS @ + ;
 : FORALL-OPEN-ADD ( n n n n -- ) {: var:n parent:n second:n domain:n :}
-   FORALL-OPEN-RECS FORALL-OPEN-CAP FORALL-OPEN-N @ 1 + 4 ARENA-ROWS-ENSURE
+   FORALL-OPEN-RECS FORALL-OPEN-CAP FORALL-OPEN-N @ 1 + 4 ARENA-ENTRIES-ENSURE
    FORALL-OPEN-N @ FORALL-OPEN-REC {: rec:^ :}
    var rec !  parent rec cell+ !  second rec 2 cells + !
    domain rec 3 cells + !
@@ -8490,7 +8490,7 @@ variable SIG-LEVEL         \ the level TERM-DEPTH gives the type SIG-TYPE reads,
 : NMAP-SLOT ( n -- ^n ) {: n:n :}
    NMAP-CAP @ {: oc:n :}
    n oc >= IF
-      NMAP-P NMAP-CAP n 1 + 1 ARENA-ROWS-ENSURE
+      NMAP-P NMAP-CAP n 1 + 1 ARENA-ENTRIES-ENSURE
       NMAP-P @ oc NMAP-CAP @ ARENA-CELLS-UNBOUND
    THEN
    NMAP-P @ n cells + ;
@@ -9168,7 +9168,7 @@ SCRATCH-VARIABLE LINEAR-TEXT-CAP  \ LINEAR-TEXT-P's room, in cells
    p STR:LEN 0= IF s" -" ELSE p THEN {: s:str :}
    HEAD$ {: h:str :}
    h STR:LEN s STR:LEN + {: u:n :}
-   LINEAR-TEXT-P LINEAR-TEXT-CAP  u CELL / 1 +  1 ARENA-ROWS-ENSURE
+   LINEAR-TEXT-P LINEAR-TEXT-CAP  u CELL / 1 +  1 ARENA-ENTRIES-ENSURE
    h 0 TEXT+  s h STR:LEN TEXT+
    LINEAR-TEXT u >str ;
 
@@ -9408,7 +9408,7 @@ PTR-VARIABLE SQUOT-P   variable SQUOT-CAP
 }SCRATCH
 variable SQUOT-N   0 SQUOT-N !
 : SQUOT! ( n n -- ) {: t:n q:n :}
-   SQUOT-P SQUOT-CAP q 1 ARENA-ROWS-ENSURE
+   SQUOT-P SQUOT-CAP q 1 ARENA-ENTRIES-ENSURE
    t q 1 - cells SQUOT-P @ + ! ;
 : SQUOT@ ( n -- n ) 1 - cells SQUOT-P @ + @ ;
 
@@ -9671,7 +9671,7 @@ defer ROOT-VAR-AT-XT ( n -- n )
 : ROOT-VAR-OPEN ( n -- n ) {: fam:n :}
    ROOT-VAR-N @ {: at:n :}
    at fam TFAM-ARITY* + {: end:n :}
-   ROOT-VAR-P ROOT-VAR-CAP end 1 ARENA-ROWS-ENSURE
+   ROOT-VAR-P ROOT-VAR-CAP end 1 ARENA-ENTRIES-ENSURE
    ROOT-VAR-P @ at end ARENA-CELLS-ZERO
    end ROOT-VAR-N !
    ROOT-GEN @ fam 0 ROOT-FAM-CELL !  at fam 1 ROOT-FAM-CELL !
@@ -9693,7 +9693,7 @@ defer ROOT-VAR-AT-XT ( n -- n )
    x READ-VIEW? x MUT-VIEW? or x RECORDS? or IF -1 EXIT THEN
    x PARAM>FAM {: fam:n :}
    fam TFAM-LAYOUT?* 0= IF -1 EXIT THEN
-   ROOT-FAM-P ROOT-FAM-CAP fam 1 + ROOT-FAM-ROW ARENA-ROWS-ENSURE
+   ROOT-FAM-P ROOT-FAM-CAP fam 1 + ROOT-FAM-ROW ARENA-ENTRIES-ENSURE
    fam 0 ROOT-FAM-CELL @ ROOT-GEN @ = IF
       fam 2 ROOT-FAM-CELL @ dup 0 < IF drop ELSE ROOT-LOW @ min ROOT-LOW ! THEN
       fam 1 ROOT-FAM-CELL @ EXIT
@@ -9727,7 +9727,7 @@ variable ROOT-SET-W
 : ROOT-SETS+ ( n -- n ) {: k:n :}
    ROOT-SET-N @ {: at:n :}
    at k ROOT-SET-W @ * + {: end:n :}
-   ROOT-SET-P ROOT-SET-CAP end 1 ARENA-ROWS-ENSURE
+   ROOT-SET-P ROOT-SET-CAP end 1 ARENA-ENTRIES-ENSURE
    ROOT-SET-P @ at end ARENA-CELLS-ZERO
    end ROOT-SET-N !  at ;
 : ROOT-OP ( n n [ n n -- n ] -- ) {: dst:n src:n op :}
@@ -9763,7 +9763,7 @@ variable ROOT-SET-W
 : ROOT-RG+ ( n -- ) {: x:n :}
    x ROOT-RG-IDX 0 < 0= IF EXIT THEN
    ROOT-RG-N @ {: i:n :}
-   ROOT-RG-P ROOT-RG-CAP i 1 + 1 ARENA-ROWS-ENSURE
+   ROOT-RG-P ROOT-RG-CAP i 1 + 1 ARENA-ENTRIES-ENSURE
    x i ROOT-RG !  i 1 + ROOT-RG-N ! ;
 \ Lists the region of each `root<x>` in T.
 : ROOT-REGIONS* ( n -- ) {: t:n :}
@@ -10416,7 +10416,7 @@ variable FB-PASS                     \ 0 mints the caller's names, else makes th
       EXIT
    THEN
    t ATOM>K negate 1- {: idx:n :}
-   FB-P FB-CAP idx 1+ FB-ROW ARENA-ROWS-ENSURE
+   FB-P FB-CAP idx 1+ FB-ROW ARENA-ENTRIES-ENSURE
    idx FB-VAR @ 0= IF
       FRESH {: id:n :}
       t ATOM>A t ATOM>U >str FRESH-REGION-NAME? IF id TVK-REGION! THEN
@@ -11326,7 +11326,7 @@ PTR-VARIABLE PU-P   variable PU-CAP   variable PU-N      \ pending uses, in rows
 \ Room for U more name bytes; the names may move.
 : DLB-ROOM ( n -- )
    {: u:n :}
-   DLB-P DLB-CAP DLB-N @ u + CELL + 1 - CELL / 1 ARENA-ROWS-ENSURE ;
+   DLB-P DLB-CAP DLB-N @ u + CELL + 1 - CELL / 1 ARENA-ENTRIES-ENSURE ;
 
 : DLB-ADD ( str -- n )
    {: s:str :}
@@ -11345,7 +11345,7 @@ PTR-VARIABLE PU-P   variable PU-CAP   variable PU-N      \ pending uses, in rows
          s" checker: declaration location out of record order" EXIT-STATUS:INTERNAL die
       THEN
    THEN
-   DL-P DL-CAP DL-N @ 1 + DL-ROW ARENA-ROWS-ENSURE
+   DL-P DL-CAP DL-N @ 1 + DL-ROW ARENA-ENTRIES-ENSURE
    DL-P DL-N @ DL-ROW NAV-CELL {: p:^ :}
    off p !  visit p CELL + !  start p 2 cells + !  end p 3 cells + !
    noff p 4 cells + !  nu p 5 cells + !
@@ -12027,7 +12027,7 @@ variable EI-REC                \ the record being instantiated: its offset + 1, 
 : EI-AK-NAME ( n -- ^n ) EI-AK-ROW * 2 + cells EI-AK-P @ + ;
 : EI-AK-ENSURE ( n -- ) {: need:n :}
    EI-AK-CAP @ {: oc:n :}
-   EI-AK-P EI-AK-CAP need EI-AK-ROW ARENA-ROWS-ENSURE
+   EI-AK-P EI-AK-CAP need EI-AK-ROW ARENA-ENTRIES-ENSURE
    EI-AK-CAP @ oc ?do UNBOUND i EI-AK ! loop ;
 
 \ Per node address, the param term this instantiation built first; a repeat
@@ -12125,7 +12125,7 @@ NULL-PTR TOP-READ-P !  0 TOP-READ-CAP !  NULL-PTR TOP-WRITE-P !  0 TOP-WRITE-CAP
 : E-WEND! ( n -- ) TOP-COPYING @ IF TOP-WRITE-END ! ELSE UEND ! THEN ;
 : E-WENSURE ( n -- ) {: need:n :}
    TOP-COPYING @ IF
-      TOP-WRITE-P TOP-WRITE-CAP need CELL + 1 - CELL / 1 ARENA-ROWS-ENSURE
+      TOP-WRITE-P TOP-WRITE-CAP need CELL + 1 - CELL / 1 ARENA-ENTRIES-ENSURE
    ELSE need USIGS-ENSURE THEN ;
 : E-WOFF ( ^u8 -- n ) E-WBASE - ;
 : E-WPTR ( n -- ^u8 ) E-WBASE + ;
@@ -12182,7 +12182,7 @@ PTR-VARIABLE ELET-WAIT-P   variable ELET-WAIT-CAP   variable ELET-WAIT-N
       dup EC-AK @ t E-AK-SAME? IF 1+ negate EXIT THEN
       1+
    REPEAT drop
-   EC-AK-P EC-AK-CAP EC-AKN @ 1+ 1 ARENA-ROWS-ENSURE
+   EC-AK-P EC-AK-CAP EC-AKN @ 1+ 1 ARENA-ENTRIES-ENSURE
    t EC-AKN @ EC-AK !
    EC-AKN @ 1+ dup EC-AKN ! negate ;
 
@@ -12235,7 +12235,7 @@ PTR-VARIABLE ELET-WAIT-P   variable ELET-WAIT-CAP   variable ELET-WAIT-N
    loop 0 ;
 
 : ELET-WAIT+ ( n -- )
-   ELET-WAIT-P ELET-WAIT-CAP ELET-WAIT-N @ 1 + 1 ARENA-ROWS-ENSURE
+   ELET-WAIT-P ELET-WAIT-CAP ELET-WAIT-N @ 1 + 1 ARENA-ENTRIES-ENSURE
    ELET-WAIT-N @ cells ELET-WAIT-P @ + !
    ELET-WAIT-N @ 1 + ELET-WAIT-N ! ;
 
@@ -12250,7 +12250,7 @@ PTR-VARIABLE ELET-WAIT-P   variable ELET-WAIT-CAP   variable ELET-WAIT-N
    v ELET-WAIT+ ;
 
 : ELET-ROW+ ( n -- )
-   ELET-ROW-P ELET-ROW-CAP ELET-ROW-N @ 1 + 1 ARENA-ROWS-ENSURE
+   ELET-ROW-P ELET-ROW-CAP ELET-ROW-N @ 1 + 1 ARENA-ENTRIES-ENSURE
    ELET-ROW-N @ cells ELET-ROW-P @ + !
    ELET-ROW-N @ 1 + ELET-ROW-N ! ;
 
@@ -13131,7 +13131,7 @@ ON-USE-DEFAULT
    USES-OPEN @ 0= IF drop drop EXIT THEN
    NAV-USE-AT 0= IF 2drop 2drop 2drop drop EXIT THEN
    {: s:n e:n rec1:n sym:n v:n ds:n de:n :}
-   PU-P PU-CAP PU-N @ 1 + PU-ROW ARENA-ROWS-ENSURE
+   PU-P PU-CAP PU-N @ 1 + PU-ROW ARENA-ENTRIES-ENSURE
    PU-P PU-N @ PU-ROW NAV-CELL {: p:^ :}
    s p !  e p CELL + !  rec1 1 - p 2 cells + !
    sym p 3 cells + !  v p 4 cells + !  ds p 5 cells + !  de p 6 cells + !
@@ -13227,8 +13227,8 @@ CUR-DEFAULT
 \ enumeration lends the spelling for the call only.
 : CUR-PEND ( str n n n -- )
    {: t:str v:n s:n e:n :}
-   CUR-RP CUR-RCAP CUR-RN @ 1 + CUR-ROW ARENA-ROWS-ENSURE
-   CB-P CB-CAP CB-N @ t STR:LEN + CELL + 1 - CELL / 1 ARENA-ROWS-ENSURE
+   CUR-RP CUR-RCAP CUR-RN @ 1 + CUR-ROW ARENA-ENTRIES-ENSURE
+   CB-P CB-CAP CB-N @ t STR:LEN + CELL + 1 - CELL / 1 ARENA-ENTRIES-ENSURE
    t STR:DATA  CB-N @ CB-AT  t STR:LEN >span ARENA-COPY
    CUR-RP CUR-RN @ CUR-ROW NAV-CELL {: p:^ :}
    CB-N @ p !  t STR:LEN p CELL + !  v p 2 cells + !  s p 3 cells + !  e p 4 cells + !
@@ -13250,8 +13250,8 @@ CUR-DEFAULT
    0= IF EXIT THEN
    [: CUR-PUBLISH ;] catch {: rc:n :}
    0 VIS-OPEN !
-   CUR-RP CUR-RCAP CUR-ROW ARENA-ROWS-RELEASE  0 CUR-RN !
-   CB-P CB-CAP 1 ARENA-ROWS-RELEASE  0 CB-N !
+   CUR-RP CUR-RCAP CUR-ROW ARENA-ENTRIES-RELEASE  0 CUR-RN !
+   CB-P CB-CAP 1 ARENA-ENTRIES-RELEASE  0 CB-N !
    CUR-DEFAULT
    rc 0 <> IF rc throw THEN ;
 
@@ -13544,7 +13544,7 @@ SCRATCH-VARIABLE HEAD-KEY-CAP     \ HEAD-KEY-P's room, in cells
    TOP-NAME$ {: t:str :}
    t STR:LEN 1 + s STR:LEN + {: ku:n :}
    t STR:LEN 0= IF NULL-PTR EXIT THEN
-   HEAD-KEY-P HEAD-KEY-CAP  ku CELL / 1 +  1 ARENA-ROWS-ENSURE
+   HEAD-KEY-P HEAD-KEY-CAP  ku CELL / 1 +  1 ARENA-ENTRIES-ENSURE
    t STR:DATA HEAD-KEY t STR:LEN >span ARENA-COPY
    $3A HEAD-KEY t STR:LEN + c!
    s STR:DATA HEAD-KEY t STR:LEN 1 + + s STR:LEN >span ARENA-COPY
@@ -13591,7 +13591,7 @@ variable HOLDER-U                \ derived-name length
 : HOLDER-BUF ( -- ^u8 ) HOLDER-P @ ;
 
 : HOLDER-C, ( n -- )
-   HOLDER-P HOLDER-CAP  HOLDER-U @ CELL / 1 +  1 ARENA-ROWS-ENSURE
+   HOLDER-P HOLDER-CAP  HOLDER-U @ CELL / 1 +  1 ARENA-ENTRIES-ENSURE
    HOLDER-BUF HOLDER-U @ + c!
    HOLDER-U @ 1 + HOLDER-U ! ;
 : HOLDER-ESC ( str -- ) {: s:str :}   \ one uppercased '-'->'--' escaped segment
@@ -13656,7 +13656,7 @@ SCRATCH-VARIABLE HOLDER-WORD-CAP \ HOLDER-WORD-P's room, in cells
 variable HOLDER-WORD-U           \ the name's length
 
 : HOLDER-WORD-C, ( n -- )
-   HOLDER-WORD-P HOLDER-WORD-CAP  HOLDER-WORD-U @ CELL / 1 +  1 ARENA-ROWS-ENSURE
+   HOLDER-WORD-P HOLDER-WORD-CAP  HOLDER-WORD-U @ CELL / 1 +  1 ARENA-ENTRIES-ENSURE
    HOLDER-WORD-P @ HOLDER-WORD-U @ + c!
    HOLDER-WORD-U @ 1 + HOLDER-WORD-U ! ;
 
@@ -15559,7 +15559,7 @@ variable SEALS-N
 : SOURCE-SEAL ( str -- ) {: s:str :}
    SEALS-U @ {: off:n :}  SEALS-N @ {: at:n :}
    SEALS-P SEALS-CAP off s STR:LEN + ARENA-BYTES-ENSURE
-   SEAL-ROWS-P SEAL-ROWS-CAP at 1 + 2 ARENA-ROWS-ENSURE
+   SEAL-ROWS-P SEAL-ROWS-CAP at 1 + 2 ARENA-ENTRIES-ENSURE
    s STR:DATA SEALS off + s STR:LEN >span ARENA-COPY
    off at SEAL-AT !  s STR:LEN at SEAL-AT CELL + !
    off s STR:LEN + SEALS-U !  at 1 + SEALS-N ! ;
@@ -16031,8 +16031,8 @@ variable SNAP-N
    ix t k 2 * ROW!
    wid t k 2 * 1 + ROW! ;
 
-EXPORT CHECK:ARENA-ROWS-ENSURE
-EXPORT CHECK:ARENA-ROWS-RELEASE
+EXPORT CHECK:ARENA-ENTRIES-ENSURE
+EXPORT CHECK:ARENA-ENTRIES-RELEASE
 EXPORT CHECK:CHECKER-COLON-SCAN
 EXPORT CHECK:CHECKER-QBAD-TOK
 EXPORT CHECK:CHECKER-QPKG$
@@ -16049,7 +16049,7 @@ EXPORT CHECK:SYM-ROW
 EXPORT CHECK:SYM.VIS
 : PAIR+ ( n n ^^n ^n ^n -- )
    {: x:n y:n pv:^ capv:^ nv:^ :}
-   pv capv nv @ 1 + 2 ARENA-ROWS-ENSURE
+   pv capv nv @ 1 + 2 ARENA-ENTRIES-ENSURE
    x y pv @ BYTE-VIEW nv @ PAIR!
    nv @ 1 + nv ! ;
 
@@ -16105,7 +16105,7 @@ EXPORT CHECKER-USE:SOURCE-FLOOR
    USE-MAX 0 ?DO p S-WIDS i + ROW@ i cells USE-WIDS-OFF + DATA! LOOP ;
 
 : SNAP-PUSH ( n -- ) {: tag:n :}
-   SNAPS-P SNAPS-CAP SNAP-N @ 1 + ROW-CELLS ARENA-ROWS-ENSURE
+   SNAPS-P SNAPS-CAP SNAP-N @ 1 + ROW-CELLS ARENA-ENTRIES-ENSURE
    SNAP-N @ SNAP SNAP-SAVE
    tag SNAP-N @ SNAP S-TAG ROW!
    SNAP-N @ 1 + SNAP-N ! ;
@@ -16177,11 +16177,11 @@ EXPORT CHECKER-USE:SOURCE-FLOOR
    THEN
    replay-close
    0 UNPAIR
-   LOG-P LOG-CAP 2 ARENA-ROWS-RELEASE
-   PAIRS-P PAIRS-CAP 2 ARENA-ROWS-RELEASE
-   VALUES-P VALUES-CAP 2 ARENA-ROWS-RELEASE
-   UNSTATED-P UNSTATED-CAP 1 ARENA-ROWS-RELEASE
-   SNAPS-P SNAPS-CAP ROW-CELLS ARENA-ROWS-RELEASE
+   LOG-P LOG-CAP 2 ARENA-ENTRIES-RELEASE
+   PAIRS-P PAIRS-CAP 2 ARENA-ENTRIES-RELEASE
+   VALUES-P VALUES-CAP 2 ARENA-ENTRIES-RELEASE
+   UNSTATED-P UNSTATED-CAP 1 ARENA-ENTRIES-RELEASE
+   SNAPS-P SNAPS-CAP ROW-CELLS ARENA-ENTRIES-RELEASE
    FLOOR0 @ SOURCE-FLOOR !
    OUTSIDE0 @ PKG-OUTSIDE-CELL DATA!
    0 FLOOR0 !  0 OPENER !  0 MARK !  0 PREFIX !  0 ON !  0 SNAP-N !  0 OUTSIDE0 ! ;
@@ -16271,7 +16271,7 @@ EXPORT CHECKER-RESOLVE:CK-REC-VALUE
    ON @ 0= IF EXIT THEN
    rec REC>IX {: ix:n :}
    ix MARK @ < IF EXIT THEN
-   UNSTATED-P UNSTATED-CAP UNSTATED-N @ 1 + 1 ARENA-ROWS-ENSURE
+   UNSTATED-P UNSTATED-CAP UNSTATED-N @ 1 + 1 ARENA-ENTRIES-ENSURE
    ix UNSTATED UNSTATED-N @ ROW!
    UNSTATED-N @ 1 + UNSTATED-N ! ;
 
@@ -16584,7 +16584,7 @@ NCOMP-DISPATCH:TARGET-DECL-CELL RESERVED-PTR-U8-CELL TARGET-OWNER-A
    s CHECKER-COLON-SCAN drop 0 <> IF s PACKAGE-COLON-REJECT THEN
    p STR:LEN 0= IF s EXIT THEN
    p STR:LEN 1 + s STR:LEN + {: ku:n :}
-   PATH-KEY-P PATH-KEY-CAP  ku CELL / 1 +  1 ARENA-ROWS-ENSURE
+   PATH-KEY-P PATH-KEY-CAP  ku CELL / 1 +  1 ARENA-ENTRIES-ENSURE
    p STR:DATA PATH-KEY p STR:LEN >span ARENA-COPY
    $3A PATH-KEY p STR:LEN + c!
    s STR:DATA PATH-KEY p STR:LEN 1 + + s STR:LEN >span ARENA-COPY
@@ -18133,7 +18133,7 @@ variable MWIN-KIND                   \ CW-MATCH-CELLS, or CW-PAD-PEND for a PADQ
 
 \ Queues the construction this token judged, its family term and variant.
 : PADQ-ADD ( n n -- ) {: term:n vid:n :}
-   PADQ-P PADQ-CAP PADQ-N @ 1 + PADQ-ROW ARENA-ROWS-ENSURE
+   PADQ-P PADQ-CAP PADQ-N @ 1 + PADQ-ROW ARENA-ENTRIES-ENSURE
    PADQ-N @ PADQ-AT {: p:^ :}
    term p !  vid p CELL + !  TSTART @ p 2 cells + !  0 p 3 cells + !
    REC-ON @ IF PADQ-N @ MWIN-VAL !  CW-PAD-PEND MWIN-KIND !  -1 MWIN-HIT ! THEN
@@ -18218,7 +18218,7 @@ private
    ord EV-LO @ EV-N @ + <> IF
       s" checker: a source-tape event filed out of its token's order" EXIT-STATUS:INTERNAL die
    THEN
-   EV-P EV-CAP EV-N @ 1 + EV-ROW ARENA-ROWS-ENSURE
+   EV-P EV-CAP EV-N @ 1 + EV-ROW ARENA-ENTRIES-ENSURE
    EV-P EV-N @ EV-ROW NAV-CELL {: p:^ :}
    kind p !  a0 p CELL + !  a1 p 2 cells + !
    EV-N @ 1 + EV-N ! ;
@@ -22026,7 +22026,7 @@ variable XG-N   variable XG-TN   variable XG-ROW
    nc XG-GROUP-CAP ! ;
 
 : XG-T+ ( n n -- ) {: term:n node:n :}   \ term and occurrence travel together
-   XG-P XG-CAP XG-TN @ 1 + XG-ROW-CELLS ARENA-ROWS-ENSURE
+   XG-P XG-CAP XG-TN @ 1 + XG-ROW-CELLS ARENA-ENTRIES-ENSURE
    term XG-TN @ XG-TERM !
    node XG-TN @ XG-NODE !
    XG-TN @ 1 + XG-TN ! ;
@@ -23043,7 +23043,7 @@ EXPORT CHECKER-TAPE:K-LOCAL-REF
 \ straight-line-wrapper rule above takes nothing from a body that pushed one.
 : CF-PUSH {: k s0 s1 r0 r1 :}
    -1 WRAPBENT !
-   CFS-P CFS-CAP #CFC @ 1 + CFS-REC CELL / ARENA-ROWS-ENSURE
+   CFS-P CFS-CAP #CFC @ 1 + CFS-REC CELL / ARENA-ENTRIES-ENSURE
    #CFC @ CF-ROW {: rec:^ :}
    k rec CF.KND !  s0 rec CF.SA !  s1 rec CF.SB !
    r0 rec CF.RA !  r1 rec CF.RB !
@@ -25103,7 +25103,7 @@ defer VIS-VISIT ( str n n n -- )
 : VS-MAP ( n -- )
    {: n:n :}
    NULL-PTR VS-P !  0 VS-CAP !
-   VS-P VS-CAP n 1 ARENA-ROWS-ENSURE
+   VS-P VS-CAP n 1 ARENA-ENTRIES-ENSURE
    VS-CAP @ 0 ?do 0 i VS-CELL ! loop ;
 
 : VS-GROW ( -- )
@@ -25118,8 +25118,8 @@ defer VIS-VISIT ( str n n n -- )
    VS-N @ 1 + 2 * VS-CAP @ > IF VS-GROW THEN
    s VS-SLOT {: i:n :}
    i VS-CELL @ 0 <> IF RES-FALSE EXIT THEN
-   VE-P VE-CAP VS-N @ 1 + VE-ROW ARENA-ROWS-ENSURE
-   VB-P VB-CAP VB-N @ s STR:LEN + CELL + 1 - CELL / 1 ARENA-ROWS-ENSURE
+   VE-P VE-CAP VS-N @ 1 + VE-ROW ARENA-ENTRIES-ENSURE
+   VB-P VB-CAP VB-N @ s STR:LEN + CELL + 1 - CELL / 1 ARENA-ENTRIES-ENSURE
    s STR:DATA  VB-N @ VB-AT  s STR:LEN >span ARENA-COPY
    VE-P VS-N @ VE-ROW NAV-CELL {: p:^ :}
    VB-N @ p !  s STR:LEN p CELL + !
@@ -25129,10 +25129,10 @@ defer VIS-VISIT ( str n n n -- )
    RES-TRUE ;
 
 : VS-RELEASE ( -- )
-   VS-P VS-CAP 1 ARENA-ROWS-RELEASE  0 VS-N !
-   VE-P VE-CAP VE-ROW ARENA-ROWS-RELEASE
-   VB-P VB-CAP 1 ARENA-ROWS-RELEASE  0 VB-N !
-   VQ-P VQ-CAP 1 ARENA-ROWS-RELEASE ;
+   VS-P VS-CAP 1 ARENA-ENTRIES-RELEASE  0 VS-N !
+   VE-P VE-CAP VE-ROW ARENA-ENTRIES-RELEASE
+   VB-P VB-CAP 1 ARENA-ENTRIES-RELEASE  0 VB-N !
+   VQ-P VQ-CAP 1 ARENA-ENTRIES-RELEASE ;
 
 : VIS-PREFIX? ( str -- bool )
    {: s:str :}
@@ -25279,7 +25279,7 @@ defer VIS-VISIT ( str n n n -- )
 : VIS-QSPELL ( str str -- str )
    {: qs:str s:str :}
    qs STR:LEN 1 + s STR:LEN + {: len:n :}
-   VQ-P VQ-CAP len CELL + 1 - CELL / 1 ARENA-ROWS-ENSURE
+   VQ-P VQ-CAP len CELL + 1 - CELL / 1 ARENA-ENTRIES-ENSURE
    qs STR:DATA  0 VQ-AT  qs STR:LEN >span ARENA-COPY
    58  qs STR:LEN VQ-AT  c!
    s STR:DATA  qs STR:LEN 1 + VQ-AT  s STR:LEN >span ARENA-COPY
@@ -25895,7 +25895,7 @@ EXPORT CHECKER-TAPE:K-CONSTRUCT
 : PKG-LIT-TOK ( str -- )
    PE-SYM-OF PRIM-FIRST-SYM E-PTR EFF-APPLY
    PKG-LIVE-XT 0= IF CHECKER-PKG-CONTEXT-REJECT THEN {: t:str :}
-   PKG-LIT-P PKG-LIT-CAP  t STR:LEN CELL / 1 +  1 ARENA-ROWS-ENSURE
+   PKG-LIT-P PKG-LIT-CAP  t STR:LEN CELL / 1 +  1 ARENA-ENTRIES-ENSURE
    0 BEGIN dup t STR:LEN < WHILE
       t STR:DATA over PKG-LIT-COPY-C
       1 +

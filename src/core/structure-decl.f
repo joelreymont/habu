@@ -78,9 +78,9 @@ variable MEM-LAST                     \ members of the declaration last ended
 \ Adds a member named ns of family fam, listed or open.
 : MEM-ADD ( str n bool -- ) {: ns:str fam:n listed:bool :}
    MEM-N @ {: i:n :}
-   MEM-NAMES MEM-NAMES-CAP i 1 + 1 ARENA-ROWS-ENSURE
-   MEM-PTEES MEM-PTEES-CAP i 1 + 1 ARENA-ROWS-ENSURE
-   MEM-P MEM-CAP i 1 + MEM-REC ARENA-ROWS-ENSURE
+   MEM-NAMES MEM-NAMES-CAP i 1 + 1 ARENA-ENTRIES-ENSURE
+   MEM-PTEES MEM-PTEES-CAP i 1 + 1 ARENA-ENTRIES-ENSURE
+   MEM-P MEM-CAP i 1 + MEM-REC ARENA-ENTRIES-ENSURE
    ns STR:DATA i MEM-NAME !
    ns STR:LEN i M.NAME-U MEM-CELL !   fam i M.FAM MEM-CELL !   0 i M.PTEE-U MEM-CELL !
    0 i M.CLOSE MEM-CELL !   0 i M.OPAQUE MEM-CELL !
@@ -375,7 +375,7 @@ EXPORT CHECK:WIDTH-IN-FAM
 
 : SD-ARG+ ( n -- )
    SD-ARG-N @ {: i:n :}
-   SD-ARGS SD-ARGS-CAP i 1 + 1 ARENA-ROWS-ENSURE
+   SD-ARGS SD-ARGS-CAP i 1 + 1 ARENA-ENTRIES-ENSURE
    i cells SD-ARGS @ + !
    i 1 + SD-ARG-N ! ;
 
