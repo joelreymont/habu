@@ -42,6 +42,7 @@ require src/lib/net/curl.f
 require src/lib/net/http.f
 require src/lib/net/http-arena.f
 require src/lib/net/bearer.f
+require src/lib/net/test-bearer.f
 require src/lib/reason.f
 require src/lib/json/write.f
 require src/lib/adt/result.f
@@ -937,6 +938,7 @@ TASK:MIN-STACK TASK:TASK CLAIMER
 \ The key set's URL names the port the first START's port 0 chose, and
 \ ISSUER! is rejected while serving: the server starts again on that port.
 : SERVE-CASES ( -- )
+   TEST-BEARER:NO-BOUNDS
    VECTORS
    SET-ONE-FILL SET-TWO-FILL SET-THREE-FILL LONG-FILL
    ROUTES

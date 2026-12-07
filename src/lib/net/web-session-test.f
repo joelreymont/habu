@@ -53,6 +53,7 @@ require src/lib/task.f
 require src/lib/net/http-arena.f
 require src/lib/net/test-issuer.f
 require src/lib/net/bearer.f
+require src/lib/net/test-bearer.f
 require src/lib/net/web-session.f
 
 package WEB-SESSION-TEST
@@ -763,6 +764,7 @@ OVERLONG-LEN BUFFER: OVERLONG
 \ server starts once to take a port and serves again on it. SECOND-START
 \ asks with the session SESSION-ID keeps, which UNRENEWED leaves held.
 : SERVE-CASES ( -- )
+   TEST-BEARER:NO-BOUNDS
    LOG-INIT
    NEW-VEC BODY !  NEW-VEC HEADS !  NEW-VEC KEPT !  NEW-VEC TEXT !
    s" app" s" s3cr&t+1" s" " TEST-ISSUER:CLIENT+

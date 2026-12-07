@@ -18,6 +18,7 @@ require src/lib/reason.f
 require src/lib/net/curl.f
 require src/lib/net/http.f
 require src/lib/net/bearer.f
+require src/lib/net/test-bearer.f
 require src/lib/net/mcp.f
 require src/lib/net/mcp-routes.f
 require src/lib/net/test-issuer.f
@@ -272,6 +273,7 @@ variable CALLS                      \ requests the quotation was given
    PORT @ SERVE-ON ;
 
 : SERVE-CASES ( -- )
+   TEST-BEARER:NO-BOUNDS
    VECTORS
    s" mcp-routes-test" s" 1.0" MCP:SERVER-INFO!
    ADD-WHO

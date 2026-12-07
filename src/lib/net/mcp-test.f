@@ -85,6 +85,7 @@ require src/lib/net/curl.f
 require src/lib/net/http.f
 require src/lib/net/mcp.f
 require src/lib/net/bearer.f
+require src/lib/net/test-bearer.f
 require src/lib/net/http-arena.f
 require src/core/exit-status.f
 require src/lib/process.f
@@ -2043,6 +2044,7 @@ variable KEY-SET-U
 \ ISSUER! and VISIBLE! are rejected while HTTP serves, so the server starts again
 \ on the port /keys's URL names: ADMIT? fetches /keys from this same server.
 : PROTECTED-CASES ( -- )
+   TEST-BEARER:NO-BOUNDS
    KEEP-PORT
    HTTP:STOP
    HTTP:ROUTES-RESET

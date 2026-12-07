@@ -17,6 +17,7 @@ require src/lib/net/http-request.f
 require src/lib/net/http-response.f
 require src/lib/net/http-router.f
 require src/lib/net/bearer.f
+require src/lib/net/test-bearer.f
 require src/lib/pg.f
 require src/lib/pg-identity.f
 
@@ -111,6 +112,7 @@ TYPED-VARIABLE PW-INFO ^VEC:vector<u8>  \ the conninfo, signing in as habu_pw
 : MAIN ( -- )
    SB-RESET 0 SCRIPT-ARGV$ SB-APPEND s"  user=habu_pw" SB-APPEND SB$ TEXT
    PW-INFO !
+   TEST-BEARER:NO-BOUNDS
    HTTP:ROUTES-RESET
    s" GET" s" /metadata/identity/oauth2/token" [: IMDS-ROUTE ;] HTTP:ROUTE
    ROLE

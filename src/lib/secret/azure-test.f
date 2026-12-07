@@ -22,6 +22,7 @@ require src/lib/secret.f
 require src/lib/net/http-request.f
 require src/lib/net/http-response.f
 require src/lib/net/http-router.f
+require src/lib/net/test-bearer.f
 require src/lib/test/assert.f
 require src/lib/test/wait.f
 require src/lib/fmt.f
@@ -380,6 +381,7 @@ TASK:MIN-STACK TASK:TASK READER-7
 
 : TEST-MAIN ( -- )
    T-RESET SETUP
+   TEST-BEARER:NO-BOUNDS
    HTTP:ROUTES-RESET
    s" GET" s" /metadata/identity/oauth2/token" [: IMDS-ROUTE ;] HTTP:ROUTE
    s" GET" s" /secrets/{name}" [: VAULT-ROUTE ;] HTTP:ROUTE

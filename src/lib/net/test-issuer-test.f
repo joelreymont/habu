@@ -82,6 +82,7 @@ require src/lib/net/curl.f
 require src/lib/net/http.f
 require src/lib/net/test-issuer.f
 require src/lib/net/bearer.f
+require src/lib/net/test-bearer.f
 require src/lib/json/read.f
 require src/lib/task.f
 require src/lib/fd.f
@@ -255,12 +256,15 @@ TYPED-VARIABLE OVERSIZE ^VEC:vector<u8>
 
 : GET ( str -- n ) OPEN FINISH ;
 
+variable POSTED-AT                  \ the epoch second before POST's last request
+
 \ The body posted with the media type; the body is copied by libcurl.
 : POST ( str str str -- n )
    {: path:str type:str b:str :}
    path OPEN {: h:CURL:handle :}
    h type CURL:HEADER+ OK
    h b CURL:BODY! OK
+   epoch-seconds POSTED-AT !
    h FINISH ;
 
 : FORM-TYPE ( -- str ) s" Content-Type: application/x-www-form-urlencoded" ;
@@ -385,7 +389,8 @@ TYPED-VARIABLE OVERSIZE ^VEC:vector<u8>
    CLAIMS$ s" aud" MEMBER$ aud T$=
    CLAIMS$ s" azp" MEMBER$ s" app" T$=
    CLAIMS$ s" iat" MEMBER-INT {: iat:n :}
-   iat epoch-seconds 5 - >= TTRUE
+   iat POSTED-AT @ >= TTRUE
+   iat epoch-seconds <= TTRUE
    CLAIMS$ s" nbf" MEMBER-INT iat T=
    CLAIMS$ s" exp" MEMBER-INT iat ISSUED-S + T= ;
 
@@ -1437,6 +1442,7 @@ variable PARKED                     \ PARKER is inside it
 \ BEARER:ISSUER! names this server's URL and is rejected while HTTP serves, so
 \ the server starts once to take a port and serves again on it.
 : SERVE-CASES ( -- )
+   TEST-BEARER:NO-BOUNDS
    LOG-INIT
    HEAP:ALLOCATOR 0 [type] u8 VEC:NEW BODY !
    HEAP:ALLOCATOR 0 [type] u8 VEC:NEW HEADS !

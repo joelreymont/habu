@@ -25,9 +25,10 @@
 \ for tests.
 \ STORAGE CLASS. PROCESS-WIDE: the issuer, the apps APP! lists, the challenges,
 \ resource and scope METADATA! states, and the path METADATA-ROUTES routes,
-\ written before HTTP serves; the key set, read and replaced under KEYS-LOCK and
-\ fetched over CURL outside it by one task at a time, and its keys decoded
-\ and checked once a round, under KEYS-LOCK; the counts of tasks
+\ written before HTTP serves; KEYS-TIMEOUT-MS and TOKEN-TIMEOUT-MS, set at
+\ load and changed only by tests; the key set, read and replaced under
+\ KEYS-LOCK and fetched over CURL outside it by one task at a time, and its
+\ keys decoded and checked once a round, under KEYS-LOCK; the counts of tasks
 \ waiting for that fetch and of fetches returned, under KEYS-LOCK, and the
 \ semaphore that wakes them, which ISSUER! sets up; the client CLIENT!
 \ states, written before any TOKEN, REFRESH or REDEEM; the idle CURL handles
@@ -104,7 +105,8 @@ EXPORT URI:HTTP-READ
 $20 constant DIGEST-BYTES            \ a SHA-256
 SHA256-CTX-BYTES DIGEST-BYTES + constant HASH-BYTES  \ its context, then it
 $10000 constant KEYS-CAP            \ the largest key set text accepted
-5000 constant KEYS-TIMEOUT-MS
+variable KEYS-TIMEOUT-MS            \ protective: the bound on the key set's whole answer
+5000 KEYS-TIMEOUT-MS !
 1000 constant REFETCH-MS
 8 constant EXPONENT-CAP
 
@@ -460,7 +462,7 @@ TASK:+USER FROM n
 : TRANSFER ( CURL:handle -- n )
    {: h:CURL:handle :}
    h KEYS-URL$ CURL:URL! OK? 0= if -1 exit then
-   h KEYS-TIMEOUT-MS >MS CURL:TIMEOUT! OK? 0= if -1 exit then
+   h KEYS-TIMEOUT-MS @ >MS CURL:TIMEOUT! OK? 0= if -1 exit then
    h KEYS-CAP >LEN FETCHED @ CURL:PERFORM FETCHED-LEN ;
 
 : FETCHED$ ( -- str ) FETCHED @ VEC:BYTES ;
@@ -1226,7 +1228,8 @@ public
 
 private
 
-10000 constant TOKEN-TIMEOUT-MS     \ protective: the bound on the token endpoint's whole answer
+variable TOKEN-TIMEOUT-MS           \ protective: the bound on a token endpoint's or IMDS's whole answer
+10000 TOKEN-TIMEOUT-MS !
 $10000 constant TOKEN-CAP           \ protective: the largest token answer read
 
 TYPED-VARIABLE ENDPOINT SPAN:span<u8> SCRATCH-ONLY
@@ -1413,7 +1416,7 @@ private
    h s" Content-Type: application/x-www-form-urlencoded" CURL:HEADER+ SET?
    0= if false exit then
    h s" Accept: application/json" CURL:HEADER+ SET? 0= if false exit then
-   h TOKEN-TIMEOUT-MS >MS CURL:TIMEOUT! SET? ;
+   h TOKEN-TIMEOUT-MS @ >MS CURL:TIMEOUT! SET? ;
 
 : STATUS-ERROR ( CURL:http-status -- n )
    {: status:CURL:http-status :}
@@ -1656,7 +1659,7 @@ POOL-LOCK TASK:FACILITY-INIT
    SET? 0= if false exit then
    h s" Metadata: true" CURL:HEADER+ SET? 0= if false exit then
    h s" " CURL:PROXY! SET? 0= if false exit then
-   h TOKEN-TIMEOUT-MS >MS CURL:TIMEOUT! SET? ;
+   h TOKEN-TIMEOUT-MS @ >MS CURL:TIMEOUT! SET? ;
 
 \ 404 and 410 are E-UNAVAILABLE: Azure answers them while IMDS updates.
 : IMDS-ERROR ( CURL:http-status -- n )
