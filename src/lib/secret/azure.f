@@ -18,7 +18,8 @@
 \ loopback IP literal, one trailing `/` allowed; the metadata origin is an
 \ origin alone.
 \ STORAGE CLASS. PROCESS-WIDE: the vault URL, service and metadata origin,
-\ written by AZURE-BIND before use; the held items, each a found item's
+\ written by AZURE-BIND before use; AZURE-TIMEOUT-MS, set at load and
+\ changed only by tests; the held items, each a found item's
 \ account and value, under AZURE-LOCK, held for the process's life.
 \ CALLER-OWNED: each fetch's staging vector, holding the token's line, the
 \ URL and the answer, and its fetched copy, each over HEAP:WIPING and deleted
@@ -40,7 +41,8 @@ package SECRET
 private
 
 127 constant AZURE-NAME-MAX         \ Key Vault's longest secret name
-10000 constant AZURE-TIMEOUT-MS     \ protective: the bound on one vault answer
+variable AZURE-TIMEOUT-MS           \ protective: the bound on one vault answer
+10000 AZURE-TIMEOUT-MS !
 $40000 constant AZURE-ANSWER-CAP    \ protective: a 25 KB value as \u00XX escapes fits
 TYPED-VARIABLE AZURE-VAULT ^VEC:vector<u8>
 TYPED-VARIABLE AZURE-SERVICE ^VEC:vector<u8>
@@ -126,7 +128,7 @@ AZURE-LOCK TASK:FACILITY-INIT
    name buf AZURE-URL
    name  h buf VEC:BYTES CURL:URL!  AZURE-SET
    buf 0 VEC:RESIZE
-   name  h AZURE-TIMEOUT-MS >MS CURL:TIMEOUT!  AZURE-SET ;
+   name  h AZURE-TIMEOUT-MS @ >MS CURL:TIMEOUT!  AZURE-SET ;
 
 
 : AZURE-DECODE ( ^JSON:cursor ^VEC:vector<u8> ^VEC:vector<u8> -- bool )

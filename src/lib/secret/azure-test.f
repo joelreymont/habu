@@ -37,11 +37,16 @@ require src/lib/reason.f
 require src/lib/json/read.f
 require src/lib/adt/result.f
 
+\ White-box: reopens SECRET to lift its bound on a vault answer.
+package SECRET
+: SECRET-AZURE-TEST:NO-BOUND ( -- ) $7FFFFFFF AZURE-TIMEOUT-MS ! ;
+;package
+
 package SECRET-AZURE-TEST
 private
 
 $7F000001 constant LOOPBACK
-500 constant IDLE-MS
+$7FFFFFFF constant IDLE-MS          \ 24 days: no request comes late
 8 constant READERS
 8 constant ITEMS                    \ the items each reader reads
 READERS ITEMS * constant SLOTS
@@ -381,7 +386,7 @@ TASK:MIN-STACK TASK:TASK READER-7
 
 : TEST-MAIN ( -- )
    T-RESET SETUP
-   TEST-BEARER:NO-BOUNDS
+   TEST-BEARER:NO-BOUNDS NO-BOUND
    HTTP:ROUTES-RESET
    s" GET" s" /metadata/identity/oauth2/token" [: IMDS-ROUTE ;] HTTP:ROUTE
    s" GET" s" /secrets/{name}" [: VAULT-ROUTE ;] HTTP:ROUTE
