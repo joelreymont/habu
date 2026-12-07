@@ -23,6 +23,7 @@ require src/lib/fs-mutate.f
 require src/lib/at-exit.f
 require src/habu/layout.f
 require src/lib/time.f
+require src/lib/adt/result.f
 
 package SIGNAL-TEST
 private
@@ -120,6 +121,7 @@ TASK:MIN-STACK TASK:TASK SIG-RAISER
 TASK:MIN-STACK TASK:TASK RACER-A
 TASK:MIN-STACK TASK:TASK RACER-B
 TASK:MIN-STACK TASK:TASK OUTSIDER
+TASK:MIN-STACK TASK:TASK WAITER
 
 PROCESS-SYMBOLS
 
@@ -431,6 +433,39 @@ FUNCTION: WAITPID-CALL waitpid ( n ^u8 n -- i32 )
    s" a signal raised while the main task slept is still answered" T-LABEL
    -1 >MS SIGNAL:WAIT SIGNAL:SIGUSR1 WANT-SIGNAL ;
 
+\ The signal WAIT-FOREVER's WAIT answered, 0 for a timeout.
+: FOREVER-WORK ( -- )
+   PROCESS:WAIT-FOREVER SIGNAL:WAIT MATCH SIGNAL:signal-result
+      signal OF ENDOF
+      timeout OF 0 ENDOF
+   ;MATCH TASK:RETURN ;
+
+\ WAITER-BLOCKED returns once the waiter is blocked in its wait, given
+\ WAITER-BASE as read before it started.
+HB-TARGET-LINUX? [if]
+: WAITER-BASE ( -- n ) TEST-WAIT:EPOLL-BLOCKED ;
+
+: WAITER-BLOCKED ( n -- ) 1+ WAITER TEST-WAIT:FOR-EPOLL ;
+[then]
+HB-TARGET-LINUX? 0= [if]
+\ No reader of the call a thread is blocked in: the raise may come first.
+: WAITER-BASE ( -- n ) 0 ;
+
+: WAITER-BLOCKED ( n -- ) drop ;
+[then]
+
+: FOREVER-CASE ( -- )
+   WAITER-BASE {: blocked:n :}
+   ['] FOREVER-WORK WAITER TASK:ACTIVATE
+   blocked WAITER-BLOCKED
+   SIGNAL:SIGUSR1 RAISE
+
+   s" WAIT-FOREVER waits for a signal raised after the wait began" T-LABEL
+   WAITER TASK:JOIN MATCH result
+      ok OF SIGNAL:SIGUSR1 T= ENDOF
+      err OF throw ENDOF
+   ;MATCH ;
+
 \ Both tasks are inside one WAIT window when the signal lands, so both waits are
 \ answered with POLLIN and only one of them finds four bytes left to read. Both
 \ wait on the one loop, which costs neither task a thread parked in poll(2).
@@ -722,6 +757,7 @@ public
    TIMEOUT-CASE
    PENDING-CASE
    TASK-CASE
+   FOREVER-CASE
    RACE-CASE
    OWNER-CASE
    RELEASE-CASE

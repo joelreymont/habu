@@ -323,29 +323,38 @@ public
 : PFD-REVENTS ( idx -- n )
    PFD-SLOT @ FD:REVENTS ;
 
-\ Rounds up, so a wait for what is left never ends before the deadline
-\ (src/lib/process-test.f TEST-WAIT-REACHES-DEADLINE).
+\ Rounds up, so a wait for what is left never ends before the deadline; it
+\ adds nothing to the nanoseconds left, so no deadline overflows it.
 : LEFT-MS ( n -- ms ) {: deadline :}
    deadline mono-ns - dup 0 <= if
       drop 0 >MS
    else
-      TIME:NS-PER-MS 1- + TIME:NS-PER-MS / >MS
+      1- TIME:NS-PER-MS / 1+ >MS
    then ;
 
-\ A negative ms names no window: its deadline is the reading itself, and a poll
-\ caller hands the negative ms to poll(2) for an unbounded wait. A window whose
-\ nanoseconds would pass the largest cell is E-PROC-TIMEOUT before anything is
-\ multiplied: it never wraps into the past or saturates to forever.
-: DEADLINE-AT ( ms -- n ) {: timeout:ms :}
+\ The ms of a wait without end.
+: WAIT-FOREVER ( -- ms ) MEM-MAX-N >MS ;
+
+\ WAIT-FOREVER's deadline is the largest cell, which mono-ns never reaches, and
+\ a negative ms's is now; E-PROC-TIMEOUT for any other a cell cannot hold.
+: DEADLINE-AT ( ms -- n )
+   {: timeout:ms :}
+   timeout MS>N WAIT-FOREVER MS>N = if MEM-MAX-N exit then
    mono-ns {: now:n :}
    timeout MS>N 0 < if now exit then
    timeout MS>N MEM-MAX-N now - TIME:NS-PER-MS / > if E-PROC-TIMEOUT throw then
    timeout MS>N TIME:NS-PER-MS * now + ;
 
 private
-\ The one call of OS-FILE:POLL: from POLL on, a bare poll here is POLL.
-: POLL-ONCE ( n n -- n ) {: nfds ms :}
-   PFD BYTE-VIEW nfds ms OS-FILE:POLL ;
+\ This file's one call of OS-FILE:POLL, which takes at most MAX-POLL-MS: a
+\ longer ms is waited out in parts, and an interruption ends it as -EINTR.
+: POLL-ONCE ( n n -- n )
+   {: nfds:n ms:n :}
+   ms begin {: left:n :}
+      PFD BYTE-VIEW nfds left OS-FILE:MAX-POLL-MS min OS-FILE:POLL {: rc:n :}
+      rc 0<> left OS-FILE:MAX-POLL-MS <= or if rc exit then
+      left OS-FILE:MAX-POLL-MS -
+   again ;
 
 public
 \ poll(2) is the one blocking call SA_RESTART never restarts: -EINTR means a
@@ -405,7 +414,7 @@ public
    0 0= 0= ;
 
 \ pid must be a pid_t above zero (wait4's C int would narrow a wider one); a
-\ timeout leaves the child running, its pid for the caller to reap.
+\ timeout, which WAIT-FOREVER never gives, leaves the child for the caller to reap.
 : WAIT-BOUNDED ( pid ms -- ending )
    {: pid:pid timeout:ms :}
    pid PID>N 0 <= if E-PROC-WAIT throw then
@@ -626,18 +635,11 @@ public
    IN-W @ true OS-FILE:NOSIGPIPE! CHECK-MARK
    IN-W @ true OS-FILE:NONBLOCK! CHECK-MARK ;
 
-: WAIT-FOREVER ( -- ms ) MEM-MAX-N >MS ;
-
 : CAPTURE-DEADLINE! ( ms -- ) {: timeout :}
    timeout MS>N 0 < if E-PROC-TIMEOUT throw then
-   timeout MS>N MEM-MAX-N = if MEM-MAX-N DEADLINE ! exit then
    timeout DEADLINE-AT DEADLINE ! ;
 
-\ With no deadline this answers a negative ms: the capture loops never see zero
-\ left, and poll(2) waits unbounded (POLL-RESTART).
-: REMAINING-MS ( -- ms )
-   DEADLINE @ MEM-MAX-N = if -1 >MS exit then
-   DEADLINE @ LEFT-MS ;
+: REMAINING-MS ( -- ms ) DEADLINE @ LEFT-MS ;
 
 private
 \ Each capture poll and reap turn runs STOP when STOP-FD is readable,
@@ -684,8 +686,9 @@ private
 
 \ Where one poll ends: its own window, never past the capture deadline, so a
 \ restart after a signal waits out what is left of the window.
-: POLL-END ( n -- n ) {: ms:n :}
-   ms 0 < if DEADLINE @ exit then
+: POLL-END ( n -- n )
+   {: ms:n :}
+   ms 0 < ms REMAINING-MS MS>N >= or if DEADLINE @ exit then
    ms >MS DEADLINE-AT DEADLINE @ min ;
 
 : POLL-CAPTURE-RC ( n -- n ) {: ms:n :}

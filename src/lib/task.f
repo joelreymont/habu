@@ -1641,13 +1641,13 @@ CAST: >SLOT-AT ( n -- ^t )
    does> ( -- TASK:sem ) CELL-VIEW >SEM ;
 
 \ ---- sleeping ----------------------------------------------------------------
-\ The bound is tested by division before the multiply and the add, so neither
-\ can wrap.
+\ A window whose deadline no cell holds answers TASK-NS-MAX, which mono-ns never
+\ reaches; testing that by division keeps the multiply and the add from wrapping.
 : SLEEP-DEADLINE-AT ( ms -- n ) {: timeout:ms :}
    timeout MS>N {: want:n :}
+   want 0 < if E-TASK-SLEEP-MS throw then
    mono-ns {: now:n :}
-   want 0 <  want TASK-NS-MAX now - TASK-NS-PER-MS / > or
-   if E-TASK-SLEEP-MS throw then
+   want TASK-NS-MAX now - TASK-NS-PER-MS / > if TASK-NS-MAX exit then
    want TASK-NS-PER-MS * now + ;
 
 : SLEEP-LEFT-NS ( n -- n ) {: deadline:n :}
@@ -1657,8 +1657,7 @@ CAST: >SLOT-AT ( n -- ^t )
 
 : TASK-SLEEP ( ms -- ) {: timeout:ms :}
    timeout MS>N 0= if exit then
-   timeout SLEEP-DEADLINE-AT drop        \ rejects a deadline no cell holds
-   timeout MS>N TASK-NS-PER-MS * OS-TASK:SLEEP-NS TASK-RC0 ;
+   timeout SLEEP-DEADLINE-AT SLEEP-LEFT-NS OS-TASK:SLEEP-NS TASK-RC0 ;
 
 \ ---- parking until woken or a deadline ---------------------------------------
 \ One bounded wait on a semaphore: true when it took a count, false when the
@@ -1775,8 +1774,8 @@ TASK-MIN-STACK constant MIN-STACK
 
 \ Parks the calling task in the kernel for at least ms milliseconds, holding
 \ nothing. It observes no TASK:HALT until it wakes, so TASK:KILL on one waits
-\ out the sleep. Zero returns at once; a duration below zero, or one whose
-\ nanosecond deadline past mono-ns would not fit a cell, is E-TASK-SLEEP-MS.
+\ out the sleep. Zero returns at once; a duration below zero is
+\ E-TASK-SLEEP-MS, and one whose deadline would not fit a cell sleeps without end.
 : SLEEP ( ms -- )
    TASK-SLEEP ;
 
@@ -1805,8 +1804,8 @@ TASK-MIN-STACK constant MIN-STACK
 \ so the caller re-checks its own state either way, and a TASK:HALT wakes it
 \ as it wakes WAIT: it answers true and the halt ends the task at its next
 \ TASK:PAUSE. The main thread parks on its one record. Zero takes a pending
-\ hint without blocking; a duration below zero, or one whose nanosecond
-\ deadline past mono-ns would not fit a cell, is E-TASK-SLEEP-MS.
+\ hint without blocking; a duration below zero is E-TASK-SLEEP-MS, and one
+\ whose deadline would not fit a cell waits for a hint without end.
 : WAIT-MS ( ms -- bool )
    SLEEP-DEADLINE-AT TASK-STOP-UNTIL ;
 

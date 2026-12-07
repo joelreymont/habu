@@ -31,7 +31,7 @@
 \ back to itself, the Windows one declines it and Windows' default runs.
 
 s" src/lib/error.f" required
-s" src/lib/process.f" required                \ PROCESS:NO-FD, PROCESS:DEADLINE-AT and PROCESS:LEFT-MS
+s" src/lib/process.f" required                \ PROCESS:NO-FD and the deadline of a WAIT
 s" src/lib/fd.f" required                     \ FD:PIPE, the close-on-exec self-pipe, FD:NONBLOCK! and FD:POLLIN
 s" src/lib/aio.f" required                    \ the WAIT window's POLL and AWAIT
 s" src/lib/task.f" required                   \ TASK:+USER carries the staging span, TASK:SELF-N the owner
@@ -343,9 +343,10 @@ public
    NEED-READY
    0 >MS READABLE-WITHIN? ;
 
-\ The next signal number, or `timeout` once ms has passed; a negative ms waits
-\ unbounded.
-: WAIT ( ms -- signal-result ) {: window:ms :}
+\ The next signal number, or `timeout` once ms has passed; a negative ms, as
+\ PROCESS:WAIT-FOREVER, waits without end.
+: WAIT ( ms -- signal-result )
+   {: window:ms :}
    NEED-READY
    window PROCESS:DEADLINE-AT {: deadline :}
    begin

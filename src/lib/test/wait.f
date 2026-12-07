@@ -3,7 +3,7 @@
 \ it throws E-PROC-TIMEOUT, so the test ends as a timeout and not as a FAIL.
 \
 \ STORAGE CLASS. PROCESS-WIDE: the path and text buffers EPOLL-BLOCKED and
-\ MAIN-PARKED? share and EPOLL-BLOCKED's count, so one task at a time reads.
+\ the MAIN- words share and EPOLL-BLOCKED's count, so one task at a time reads.
 
 require src/lib/error.f
 require src/lib/task.f
@@ -137,12 +137,22 @@ private
 : FUTEX$ ( -- str )
    HB-TARGET-X86-64? if s" 202 " else s" 98 " then ;
 
+\ The same for clock_nanosleep(2), which nanosleep(3) enters.
+: SLEEP$ ( -- str )
+   HB-TARGET-X86-64? if s" 230 " else s" 115 " then ;
+
+\ Whether the main thread's syscall file, its tid the pid, starts with the string.
+: MAIN-IN? ( str -- bool )
+   {: call:str :}
+   getpid FMT:INT$ SYSCALL-PATH SYSCALL-BUF SYSCALL-CAP FS:READ-ALL {: len:n :}
+   SYSCALL-BUF len >str call STR:STARTS-WITH? ;
+
 public
 
-\ Whether the syscall file of the main thread, whose tid is the pid, names futex.
-: MAIN-PARKED? ( -- bool )
-   getpid FMT:INT$ SYSCALL-PATH SYSCALL-BUF SYSCALL-CAP FS:READ-ALL {: len:n :}
-   SYSCALL-BUF len >str FUTEX$ STR:STARTS-WITH? ;
+: MAIN-PARKED? ( -- bool ) FUTEX$ MAIN-IN? ;
+
+\ Whether the main thread is inside a TASK:SLEEP.
+: MAIN-ASLEEP? ( -- bool ) SLEEP$ MAIN-IN? ;
 [then]
 
 ;package

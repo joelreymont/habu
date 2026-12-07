@@ -689,7 +689,7 @@ generates: FAULT ( -- n )
 -3609 s" a join of a task never activated or already released, or a join, kill or restart of one another thread is joining, killing or restarting" ERROR:CODE E-TASK-JOIN
 -3611 s" a semaphore handle that is not a pooled record in use" ERROR:CODE E-TASK-SEM-POOL
 -3612 s" the task ended without storing a result; carried by the err arm of a join" ERROR:CODE E-TASK-NO-RESULT
--3614 s" a TASK:SLEEP or TASK:WAIT-MS duration below zero or past the last deadline a cell holds" ERROR:CODE E-TASK-SLEEP-MS
+-3614 s" a TASK:SLEEP or TASK:WAIT-MS duration below zero" ERROR:CODE E-TASK-SLEEP-MS
 -3800 s" the engine's own executable path cannot be resolved" ERROR:FAULT E-ENGINE-PATH
 -3801 s" the engine's own binary cannot be content-hashed" ERROR:FAULT E-ENGINE-KEY
 -3803 s" an interval handed to prof-rate that is below 0 or past the longest the OS timer holds" ERROR:CODE E-PROF-RATE

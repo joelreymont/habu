@@ -15,6 +15,7 @@ require src/lib/process-argv.f
 require src/lib/signal.f
 require src/lib/task.f
 require src/lib/test/ending.f
+require src/lib/test/wait.f
 require src/lib/test/subject.f
 require src/lib/test/subject-report.f
 require src/lib/spawn.f
@@ -394,7 +395,7 @@ create PT-DRAIN-BUF PT-CHUNK allot
    1 >IDX PROCESS:PFD-REVENTS FD:POLLIN and FD:POLLIN T=
    0 >IDX PROCESS:PFD-REVENTS 0 T=
    a-w FD>N s" a" write 1 T=
-   2 1000 >MS PROCESS:POLL COUNT>N 2 T=
+   2 PROCESS:WAIT-FOREVER PROCESS:POLL COUNT>N 2 T=
    5 2 ?do PROCESS:NO-FD >FD 0 i >IDX PROCESS:PFD-AT! loop
    5 0 >MS PROCESS:POLL COUNT>N 2 T=
    a-r FD>N close  a-w FD>N close  b-r FD>N close  b-w FD>N close ;
@@ -581,6 +582,7 @@ variable PT-WAIT-PID
 variable PT-HOLD-PID                     \ the held child
 variable PT-HOLD-IN                      \ its stdin's write end: closing it releases the child
 variable PT-HOLD-OUT                     \ the read end its stdout and stderr share
+variable PT-WAIT-OVER                    \ true once the main thread's wait has returned
 
 \ A child of /bin/sh running the script, on the test's own stdio.
 : PT-SH ( str -- pid )
@@ -655,7 +657,7 @@ variable PT-HOLD-OUT                     \ the read end its stdout and stderr sh
 : PT-PAST-CELL-MS ( -- n )
    MEM-MAX-N mono-ns - TIME:NS-PER-MS / 1 + ;
 
-\ The largest window WAIT-BOUNDED takes: a case waiting for an exit passes it.
+\ About the longest window with an end: a case waiting for an exit passes it.
 : PT-LONGEST-MS ( -- n )
    PT-PAST-CELL-MS PT-LONGEST-SLACK-MS - ;
 
@@ -702,8 +704,8 @@ variable PT-HOLD-OUT                     \ the read end its stdout and stderr sh
 
 \ Rejected before any waitpid, while the held child lives: pids 0 and -1, a pid
 \ whose low 32 bits are the child's and one whose C int is minus the child's,
-\ its process group; a negative window, the largest cell and the first window
-\ past the cell. Released, the child still exits 5 to us.
+\ its process group; a negative window and the first window past the cell.
+\ Released, the child still exits 5 to us.
 : TEST-WAIT-BOUNDED-REJECTIONS ( -- )
    PT-HOLD
    [: 0 PT-HOLD-MS PT-WAIT-AT drop ;] E-PROC-WAIT TTHROWSQ
@@ -711,14 +713,44 @@ variable PT-HOLD-OUT                     \ the read end its stdout and stderr sh
    [: PT-HOLD-PID @ PT-PID-WRAP + PT-HOLD-MS PT-WAIT-AT drop ;] E-PROC-WAIT TTHROWSQ
    [: PT-PID-WRAP PT-HOLD-PID @ - PT-HOLD-MS PT-WAIT-AT drop ;] E-PROC-WAIT TTHROWSQ
    [: -1 PT-WAIT-HOLD drop ;] E-PROC-TIMEOUT TTHROWSQ
-   [: MEM-MAX-N PT-WAIT-HOLD drop ;] E-PROC-TIMEOUT TTHROWSQ
    [: PT-PAST-CELL-MS PT-WAIT-HOLD drop ;] E-PROC-TIMEOUT TTHROWSQ
    PT-HOLD-RELEASE
    PT-LONGEST-MS PT-WAIT-HOLD {: done :}
    PT-HOLD-OUT @ close
    done PT-HOLD-EXITED= ;
 
-\ The bound is where the cell ends: the longest admitted window reaches
+TASK:MIN-STACK TASK:TASK PT-RELEASER
+
+HB-TARGET-LINUX? [if]
+: PT-WAITING? ( -- bool ) TEST-WAIT:MAIN-ASLEEP? ;
+[then]
+HB-TARGET-LINUX? 0= [if]
+\ No reader of the call a thread is in: the release may come before the wait.
+: PT-WAITING? ( -- bool ) true ;
+[then]
+
+\ Asleep, the main thread has probed the held child and found time left; a
+\ wait that returned early is released too, so its test fails and does not hang.
+: PT-RELEASE-WORK ( -- )
+   [: PT-WAITING? PT-WAIT-OVER @ or ;] TEST-WAIT:POLL
+   PT-HOLD-RELEASE
+   0 TASK:RETURN ;
+
+\ WAIT-FOREVER waits for the held child, released once the wait has begun.
+: TEST-WAIT-BOUNDED-FOREVER ( -- )
+   PT-HOLD
+   false PT-WAIT-OVER !
+   ['] PT-RELEASE-WORK PT-RELEASER TASK:ACTIVATE
+   PROCESS:WAIT-FOREVER MS>N PT-WAIT-HOLD {: done :}
+   true PT-WAIT-OVER !
+   PT-RELEASER TASK:JOIN MATCH result
+      ok OF drop ENDOF
+      err OF throw ENDOF
+   ;MATCH
+   PT-HOLD-OUT @ close
+   done PT-HOLD-EXITED= ;
+
+\ The bound is where the cell ends: the longest window with an end reaches
 \ waitpid, which answers ECHILD for a pid that is no child of ours.
 : TEST-WAIT-BOUNDED-EDGE ( -- )
    [: PT-NOT-A-CHILD PT-LONGEST-MS PT-WAIT-AT drop ;] E-PROC-WAIT TTHROWSQ ;
@@ -1084,6 +1116,7 @@ create PT-SPAWN-ERR PT-SPAWN-ERR-CAP allot
    TEST-WAIT-BOUNDED-STATUS
    TEST-WAIT-BOUNDED-EOF
    TEST-WAIT-BOUNDED-REJECTIONS
+   TEST-WAIT-BOUNDED-FOREVER
    TEST-WAIT-BOUNDED-EDGE
    TEST-DEADLINE-PAST-CELL
    TEST-WAIT-REACHES-DEADLINE
