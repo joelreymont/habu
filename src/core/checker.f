@@ -22887,12 +22887,13 @@ EXPORT CHECKER-TAPE:K-LOCAL-DECL
 
 \ A scalar group unifies with its local's type var exactly as the step would -
 \ under the same LAYOUT-XPORT transport the step runs in. Group i (0 = stack
-\ top) binds local #LOC-1-i.
+\ top) binds local #LOC-1-i. A mismatch names the logical types, never the
+\ hidden tag terms the bind unifies.
 : LOC-ANN-BIND-CHECK ( n n -- ) {: gi:n idx:n :}
    gi XG-TERM0@  idx cells LOCTV + @  UNIFY
    dup 0=  FAILSET @ 0=  and  OK @ and  IF
-      idx cells LOCTV + @ FRESH MK-ROW MK-PUSH
-      gi XG-TERM0@ FRESH MK-ROW MK-PUSH
+      idx cells LOCTV + @ LOC-DECL-TERM FRESH MK-ROW MK-PUSH
+      gi XG-TERM0@ LOC-DECL-TERM FRESH MK-ROW MK-PUSH
       UF-CAPTURE
    THEN
    OK @ and OK ! ;

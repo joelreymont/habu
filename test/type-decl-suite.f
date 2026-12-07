@@ -2609,6 +2609,12 @@ REJECTION:CAPTURE
 s" TDLR4 ( tdlrpk:tdlrfam -- n ) {: q:tdlrpk:tdlrfam :} q dup drop" CHECK-CANDIDATE! 0 T=
 REJECTION:BUFFER$ s\" error[E-MISMATCH]: TDLR4 ends with tdlrpk:tdlrfam on the stack; its signature promises n\n" STR:CONTAINS? TTRUE
 REJECTION:BUFFER$ s\"   = expected: n\n  = found: tdlrpk:tdlrfam\n" STR:CONTAINS? TTRUE
+\ a layout local's `:}` bind unifies the bundle's hidden tag terms; its
+\ mismatch names the logical families.
+REJECTION:CAPTURE
+s" TDLR9 ( SPAN:span<u8> -- n ) {: s:SPAN:span<n> :} s SPAN:LEN" CHECK-CANDIDATE! 0 T=
+REJECTION:BUFFER$ s\" error[E-MISMATCH]: `:}` takes span:span<n>; the stack holds span:span<u8>\n" STR:CONTAINS? TTRUE
+REJECTION:BUFFER$ s\"   = expected: span:span<n>\n  = found: span:span<u8>\n" STR:CONTAINS? TTRUE
 
 \ Same test, but the package was declared in UPPER case (TDLR4's `tdlrpk` is
 \ already lowercase). A family stores the package name as the source `package`
