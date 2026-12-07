@@ -32,6 +32,9 @@
 \ p of all the first's live choices in its graph, stays: that
 \ triple's row matches the object by the `carries` key instead. A triple
 \ that could leave this way is no such other triple, so none is lost.
+\ It stays from a carrier whose row matches no constant where the group
+\ reads its subject's own row anyway and the type proves that row, as an
+\ index of that row may answer the type and none the carried key.
 
 require src/lib/sparql/store.f
 require src/lib/sparql/syntax.f
@@ -908,33 +911,118 @@ INSTALL-NARROW
    it ITEM-KIND @ {: k:kind :}
    it JOINED-ITEM? k KIND-PATH KIND-EQ or k KIND-NARROWING KIND-EQ or ;
 
-\ Whether every item strictly between indexes a and b is a RUN-ITEM?.
-: SAME-RUN? ( ^VEC:vector<item> n n -- bool )
-   {: items:^ a:n b:n :}
-   a b max  a b min 1+ ?do
-      items i VEC:AT RUN-ITEM? 0= if false unloop exit then
+\ The index of the first item of item k's run.
+: RUN-FIRST ( ^VEC:vector<item> n -- n )
+   {: items:^ k:n :}
+   k begin
+      dup 0 > if items over 1- VEC:AT RUN-ITEM? else false then
+   while 1- repeat ;
+
+\ Whether a live choice of the item reads a constant of its triple from a
+\ column.
+: MATCHES-CONSTANT? ( ^plan ^item -- bool )
+   {: plan it:^ :}
+   plan TREE {: state :}
+   it ITEM-NODE @ {: t:n :}
+   it ITEM-CHOICES @ {: cs:^ :}
+   cs VEC:COUNT 0 ?do
+      cs i VEC:AT {: c:^ :}
+      c CHOICE-ALIVE @ if
+         plan c CHOICE-SOURCE @ SOURCE@ {: r:^ :}
+         false 3 0 do
+            state state t i PART CONSTANT? if r i SLOT@ TERM-SLOT? 0= or then
+         loop if true unloop exit then
+      then
+   loop false ;
+
+\ Whether a triple of item k's run, k or another of its subject,
+\ MATCHES-CONSTANT?.
+: ROW-MATCHED? ( ^plan ^VEC:vector<item> n -- bool )
+   {: plan items:^ k:n :}
+   plan TREE {: state :}
+   state items k VEC:AT ITEM-NODE @ 0 PART {: subj:n :}
+   items VEC:COUNT items k RUN-FIRST ?do
+      items i VEC:AT {: x:^ :}
+      x RUN-ITEM? 0= if false unloop exit then
+      x JOINED-TRIPLE? if
+         state state x ITEM-NODE @ 0 PART subj SAME-NODE? if
+            plan x MATCHES-CONSTANT? if true unloop exit then
+         then
+      then
+   loop false ;
+
+\ Whether x, no type triple, as one may leave, has live choices, each reading
+\ its subject by a `unique` column on a source type triple a is COVERED-BY?.
+: ROW-PROVEN? ( ^plan ^item ^item -- bool )
+   {: plan a:^ x:^ :}
+   x FIRST-LIVE 0< if false exit then
+   plan x TYPE-TRIPLE? if false exit then
+   x ITEM-CHOICES @ {: cs:^ :}
+   cs VEC:COUNT 0 ?do
+      cs i VEC:AT {: c:^ :}
+      c CHOICE-ALIVE @ if
+         plan c CHOICE-SOURCE @ SOURCE@ {: r:^ :}
+         r SOURCE-S @ @ SLOT-UNIQUE? 0= if false unloop exit then
+         plan a r COVERED-BY? 0= if false unloop exit then
+      then
    loop true ;
 
-\ The part of item kb CARRIES-AT? holds at for type triple ka, -1 for
-\ none. Only a carrier in ka's run binds ka's subject where ka would: past
-\ an OPTIONAL or MINUS, dropping ka leaves the subject unbound there.
-: CARRIER-PART ( ^plan ^VEC:vector<item> n n -- n )
-   {: plan items:^ ka:n kb:n :}
+\ Whether a triple of type triple k's run reads the row of k's subject,
+\ ROW-PROVEN? by k.
+: SUBJECT-READ? ( ^plan ^VEC:vector<item> n -- bool )
+   {: plan items:^ k:n :}
+   plan TREE {: state :}
+   items k VEC:AT {: a:^ :}
+   state a ITEM-NODE @ 0 PART {: subj:n :}
+   items VEC:COUNT items k RUN-FIRST ?do
+      items i VEC:AT {: x:^ :}
+      x RUN-ITEM? 0= if false unloop exit then
+      x JOINED-TRIPLE? if
+         state state x ITEM-NODE @ 0 PART subj SAME-NODE? if
+            plan a x ROW-PROVEN? if true unloop exit then
+         then
+      then
+   loop false ;
+
+\ Item k's CACHED? verdicts on ROW-MATCHED? and SUBJECT-READ?.
+: MATCHED-VERDICT ( ^VEC:vector<u8> n -- ^u8 ) 2 * VEC:AT ;
+: READ-VERDICT ( ^VEC:vector<u8> n -- ^u8 ) 2 * 1+ VEC:AT ;
+
+\ Whether the verdicts found so far keep type triple ka from item kb's row.
+: FOUND-STAYING? ( ^VEC:vector<u8> n n -- bool )
+   {: asks:^ ka:n kb:n :}
+   asks ka READ-VERDICT c@ 1 =  asks kb MATCHED-VERDICT c@ 2 =  and ;
+
+\ Whether type triple ka stays from carrier kb's row.
+: TYPE-STAYS? ( ^plan ^VEC:vector<item> ^VEC:vector<u8> n n -- bool )
+   {: plan items:^ asks:^ ka:n kb:n :}
+   asks kb MATCHED-VERDICT [: plan items kb ROW-MATCHED? ;] CACHED?
+   if false exit then
+   asks ka READ-VERDICT [: plan items ka SUBJECT-READ? ;] CACHED? ;
+
+\ The part kb CARRIES-AT? for type triple ka, -1 for none or if ka TYPE-STAYS?.
+\ kb is from ka's run: only a carrier there binds ka's subject where ka would.
+: CARRIER-PART ( ^plan ^VEC:vector<item> ^VEC:vector<u8> n n -- n )
+   {: plan items:^ asks:^ ka:n kb:n :}
+   asks ka kb FOUND-STAYING? if -1 exit then
    items ka VEC:AT items kb VEC:AT {: a:^ b:^ :}
-   ka kb =  b JOINED-TRIPLE? 0=  or  b FIRST-LIVE 0<  or
-   items ka kb SAME-RUN? 0=  or if -1 exit then
-   3 0 do plan a b i CARRIES-AT? if i unloop exit then loop -1 ;
+   ka kb =  b JOINED-TRIPLE? 0=  or  b FIRST-LIVE 0<  or if -1 exit then
+   -1 3 0 do plan a b i CARRIES-AT? if drop i leave then loop {: j:n :}
+   j 0< if -1 exit then
+   plan items asks ka kb TYPE-STAYS? if -1 else j then ;
 
 \ One byte per item, 1 where TYPE-TRIPLE? holds and another item carries it.
-: TYPE-FLAGS ( ^plan ^VEC:vector<item> -- ^VEC:vector<u8> )
-   {: plan items:^ :}
+: TYPE-FLAGS ( ^plan ^VEC:vector<item> ^VEC:vector<u8>
+      -- ^VEC:vector<u8> )
+   {: plan items:^ asks:^ :}
    items VEC:COUNT {: n:n :}
    plan WORK-AL n [type] u8 VEC:NEW {: flags:^ :}
    n 0 ?do
       i {: k:n :}
       0 plan items k VEC:AT TYPE-TRIPLE? if
-         n 0 ?do
-            plan items k i CARRIER-PART 0 >= if drop 1 leave then
+         n items k RUN-FIRST ?do
+            items i VEC:AT RUN-ITEM? 0= if leave then
+            plan items asks k i CARRIER-PART 0 >= if drop 1 leave then
          loop
       then flags k VEC:AT c!
    loop flags ;
@@ -963,13 +1051,15 @@ INSTALL-NARROW
 
 \ Whether item k, flagged, moves its object into the row of an item not
 \ flagged that carries it, the first such, noting it there.
-: CARRIED? ( ^plan ^VEC:vector<item> ^VEC:vector<u8> n -- bool )
-   {: plan items:^ flags:^ k:n :}
+: CARRIED? ( ^plan ^VEC:vector<item> ^VEC:vector<u8> ^VEC:vector<u8> n
+      -- bool )
+   {: plan items:^ asks:^ flags:^ k:n :}
    items k VEC:AT {: a:^ :}
-   items VEC:COUNT 0 ?do
+   items VEC:COUNT items k RUN-FIRST ?do
+      items i VEC:AT {: b:^ :}
+      b RUN-ITEM? 0= if false unloop exit then
       flags i VEC:AT c@ 0= if
-         items i VEC:AT {: b:^ :}
-         plan items k i CARRIER-PART {: j:n :}
+         plan items asks k i CARRIER-PART {: j:n :}
          j 0 >= if
             plan b ITEM-NODE @ j  plan TREE a ITEM-NODE @ 2 PART +CARRY
             true unloop exit
@@ -982,12 +1072,13 @@ INSTALL-NARROW
 \ CARRIED? reads each item under its own flag.
 : DROP-CARRIED ( ^plan ^VEC:vector<item> -- )
    {: plan items:^ :}
-   plan items TYPE-FLAGS {: flags:^ :}
    items VEC:COUNT {: n:n :}
+   plan WORK-AL n 2 * [type] u8 VEC:NEW {: asks:^ :}
+   plan items asks TYPE-FLAGS {: flags:^ :}
    plan WORK-AL n [type] u8 VEC:NEW {: drops:^ :}
    n 0 ?do
-      flags i VEC:AT c@ 0<> if plan items flags i CARRIED? else false then
-      bool>n drops i VEC:AT c!
+      flags i VEC:AT c@ 0<> if plan items asks flags i CARRIED?
+      else false then bool>n drops i VEC:AT c!
    loop
    [type] item width>n {: w:n :}
    0 n 0 ?do

@@ -63,7 +63,9 @@
 \ Where a fact source states `carries` on its subject and object, or beside
 \ its object's `cols`, a type triple with a constant object on either reads
 \ no type source: the fact row matches the type's keys; one with a variable
-\ object reads it. A subject's own row tests its c and d beside a carried
+\ object reads it, and so does one whose subject's own row, which the type
+\ proves, the group reads, where no constant matches the fact row.
+\ A subject's own row tests its c and d beside a carried
 \ type, whatever `implies` lists, and is untested beside a type triple of its
 \ group whose reads of that F each prove c and d.
 \ Inside a NOT EXISTS, two columns of different FROM items that read a
@@ -5461,7 +5463,8 @@ HEAVY-SLICE-READ
    s\" , \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true, \"notnull\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}}, \"o\": {\"col\": \"kind\", \"shape\": \"id\", \"key\": {\"col\": \"kind\", \"set\": \"kinds\"}}}, " out VEC:APPEND ;
 
 \ Type sources on `rows` rows and on more unless empty, urn:label on `rows`
-\ node, and t.facts, whose s carries the type.
+\ node, and t.facts, whose s carries the type; urn:object, which carries it by
+\ o_kind, and urn:predicate read a fact's o and p by its id.
 : IMPLIES-STORE ( str str str ^ALLOC:allocator -- str )
    {: rows:str more:str node:str al:^ :}
    al 0 [type] u8 VEC:NEW {: out:^ :}
@@ -5469,7 +5472,9 @@ HEAVY-SLICE-READ
    out VEC:APPEND  rows out +TYPE-SOURCE
    more STR:LEN 0<> if more out +TYPE-SOURCE then
    s\" {\"rows\": " out VEC:APPEND  node out VEC:APPEND
-   s\" , \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true, \"notnull\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:label\"}}, \"o\": {\"col\": \"label\", \"shape\": \"id\", \"notnull\": true}}, {\"from\": \"t.facts\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"notnull\": true, \"carries\": {\"p\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}, \"key\": {\"col\": \"s_kind\", \"set\": \"kinds\"}}}, \"p\": {\"col\": \"p\", \"shape\": \"id\", \"key\": {\"col\": \"p\", \"set\": \"preds\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}]}"
+   s\" , \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true, \"notnull\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:label\"}}, \"o\": {\"col\": \"label\", \"shape\": \"id\", \"notnull\": true}}, {\"from\": \"t.facts\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"notnull\": true, \"carries\": {\"p\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}, \"key\": {\"col\": \"s_kind\", \"set\": \"kinds\"}}}, \"p\": {\"col\": \"p\", \"shape\": \"id\", \"key\": {\"col\": \"p\", \"set\": \"preds\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}, "
+   out VEC:APPEND
+   s\" {\"from\": \"t.facts\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true, \"notnull\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:object\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"carries\": {\"p\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}, \"key\": {\"col\": \"o_kind\", \"set\": \"kinds\"}}}}, {\"from\": \"t.facts\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true, \"notnull\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:predicate\"}}, \"o\": {\"col\": \"p\", \"shape\": \"id\"}}]}"
    out VEC:APPEND out VEC:BYTES ;
 
 \ The query's statement on IMPLIES-STORE of rows and more, urn:label on t.n's
@@ -5518,6 +5523,29 @@ HEAVY-SLICE-READ
    s\" {\"from\": \"t.n\", \"where\": \"type2_ok\", \"implies\": [\"scope\", \"node_ok\"]}"
    al IMPLIES-SQL {: c:str :}
    c 0 1 ROW-TESTED  c s" u.type2_ok" STR:COUNT-SUB 1 T= ;
+
+\ The statement tests node_ok and scope n times and type_ok t times, as
+\ ROW-TESTED, and matches o_kind to urn:k's keys o times.
+: OBJECT-TYPED ( str n n n -- ) {: sql:str n:n t:n o:n :}
+   sql n t ROW-TESTED
+   sql s" .o_kind = (E'{10}'::bigint[])[1]" STR:COUNT-SUB o T=
+   sql s" o_kind" STR:COUNT-SUB o T= ;
+
+: TEST-TYPE-STAYS ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   s" SELECT * WHERE { ?o a <urn:k> ; <urn:label> ?l . ?f <urn:object> ?o }"
+   {: q:str :}
+   s" a type beside its label stays from a row no constant matches" T-LABEL
+   q al COVERED-SQL 0 1 0 OBJECT-TYPED
+   s" a type beside its label moves to a row a constant matches" T-LABEL
+   s" SELECT * WHERE { ?o a <urn:k> ; <urn:label> ?l . ?f <urn:object> ?o ; <urn:predicate> <urn:p> }"
+   al COVERED-SQL 1 0 1 OBJECT-TYPED
+   s" a type whose subject's own row nothing else reads moves" T-LABEL
+   s" SELECT * WHERE { ?o a <urn:k> . ?f <urn:object> ?o }"
+   al COVERED-SQL 0 0 1 OBJECT-TYPED
+   s" a type that does not prove its label's row moves" T-LABEL
+   q s\" {\"from\": \"t.n\", \"where\": \"type_ok\", \"implies\": [\"node_ok\"]}"
+   s" " al IMPLIES-SQL 1 0 1 OBJECT-TYPED ;
 
 \ t.n under m1, which implies m2, with rdf:type and urn:name, and under m2,
 \ which implies m1, with the keyed urn:status and urn:label.
@@ -5605,7 +5633,7 @@ HEAVY-SLICE-READ
    [: TEST-PRESENT ;] ARENA:WITH [: TEST-UNREAD-BIND ;] ARENA:WITH
    [: TEST-GUARDED ;] ARENA:WITH
    [: TEST-TYPE-CARRIES ;] ARENA:WITH [: TEST-TYPE-IMPLIES ;] ARENA:WITH
-   [: TEST-TYPE-UNPROVEN ;] ARENA:WITH
+   [: TEST-TYPE-STAYS ;] ARENA:WITH [: TEST-TYPE-UNPROVEN ;] ARENA:WITH
    [: TEST-ORDERED-BOUND ;] ARENA:WITH
    [: TEST-AFTER-SLICE ;] ARENA:WITH [: TEST-SLICED-SUBQUERY ;] ARENA:WITH
    [: TEST-UNION-ARMS ;] ARENA:WITH [: TEST-GRAPH-ARMS ;] ARENA:WITH
