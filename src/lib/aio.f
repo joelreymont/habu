@@ -923,8 +923,8 @@ $18 constant EV-FAULT
 : ENSURE-SCRUB ( -- )
    TASK:SELF-N 0= if exit then
    AIO-REGISTERED @ 0 <> if exit then
-   1 AIO-REGISTERED !
-   ['] SCRUB TASK:SELF TASK:AT-EXIT ;
+   ['] SCRUB TASK:SELF TASK:AT-EXIT
+   1 AIO-REGISTERED ! ;
 
 \ ---- submission --------------------------------------------------------------
 \ The fd as the kernel's int reads it: its low 32 bits, sign-extended.
