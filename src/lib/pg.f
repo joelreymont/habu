@@ -80,7 +80,7 @@ package PG
 
 public
 
--9250 s" the server rejected the conninfo, or libpq could not build a connection"
+-9250 s" the server rejected the conninfo, libpq could not build a connection, or the metadata service gave no token for it"
    ERROR:CODE E-CONNECT
 -9251 s" readiness failure, no result, a COPY in a pipeline, rejected transaction verb or failed cancel"
    ERROR:CODE E-EXEC
