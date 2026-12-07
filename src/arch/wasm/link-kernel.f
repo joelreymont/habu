@@ -11,6 +11,7 @@ package LINKER
 private
 
 package WASM
+EXPORT XREF:XREF-PRIVATE-WL
 
 \ The name of the dictionary's first record entering at host address a, or an
 \ empty spelling.
@@ -31,6 +32,17 @@ package WASM
    loop
    0 ;
 
+\ The host entry of word t of the package named p, public or private, or 0.
+: ENTRY-OF ( str str -- n )
+   {: p:str t:str :}
+   p t XREF-PUBLIC-ENTRY {: a:n :}
+   a 0<> if a exit then
+   p XREF-PRIVATE-WL {: wid:n :}
+   wid 0= if 0 exit then
+   t wid CHECKER-RESOLVE:WL-PROBE {: rec:^ :}
+   rec XREF-FOUND? 0= if 0 exit then
+   rec XREF-START ;
+
 public
 
 \ The host entry of the kernel-words word that provides the kernel word
@@ -43,7 +55,7 @@ public
       some OF IDX>N {: c:n :}
          w STR:DATA c >str
          w STR:DATA c + 1+  w STR:LEN c - 1-  >str
-         XREF-PUBLIC-ENTRY ENDOF
+         ENTRY-OF ENDOF
    ;MATCH ;
 
 ;package

@@ -2173,10 +2173,12 @@ CB-POOL 2 - constant BIND-SLOT-B
    TASK:SELF-CONTEXT CTX-BUSY-CTX atomic!
    begin CTX-GATE atomic@ 0= while TASK:PAUSE repeat ;
 
+CAST: >CELL ( n -- ^n )
+
 \ Slot k's owner cell, reached as the engine's thunk reaches it: through the
 \ callback table the main region's CB-BINDINGS publishes.
 : SLOT-OWNER ( n -- ^n ) {: k:n :}
-   TASK:MAIN-BASE {: base :}
+   DATA-VA >CELL {: base :}
    base CB-BINDINGS + atomic@ base FFI:>CELL - {: table:n :}
    base table + k CB-BINDING-BYTES * + CB-BINDING-OWNER + ;
 

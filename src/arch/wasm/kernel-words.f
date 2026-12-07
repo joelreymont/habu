@@ -17,6 +17,10 @@ CAST: F>BITS ( r -- n )
 CAST: ZERO>PTR ( n -- ^n )
 CAST: >DATA ( n -- ^n )
 
+\ Private, as `data-base` is: only the link names it.
+: DATA-START ( -- ^n )
+   WPROF:DATA-VA >DATA ;
+
 \ The digits of n read as unsigned: (n >> 1) / 5 is the unsigned n / 10, which
 \ a signed division cannot give past MAX-N.
 : DIGITS ( n -- )
@@ -33,9 +37,6 @@ CAST: >DATA ( n -- ^n )
    repeat drop ;
 
 public
-
-: DATA-START ( -- ^n )
-   WPROF:DATA-VA >DATA ;
 
 : PAGE ( -- n ) WPROF:PAGE-BYTES ;
 

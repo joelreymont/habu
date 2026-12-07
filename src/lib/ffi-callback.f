@@ -1,6 +1,6 @@
 \ ffi-callback.f - C callbacks into checked Habu: CALLBACK: NAME ( in -- out )
-\ clauses ;CALLBACK declares a C entry; FFI-CB:ENTRY binds it to a context
-\ (src/lib/task.f CONTEXT-BIND) and answers the C function pointer.
+\ clauses ;CALLBACK declares a C entry; FFI-CB:ENTRY binds it to a context and
+\ answers the C function pointer.
 \ CALLBACK: NAME ( in -- out ) clauses ;CALLBACK generates
 \   NAME           ( -- FFI-CB:callback )  the descriptor;
 \   NAME-BODY      a TYPED-VARIABLE holding the checked body, typed from the
@@ -20,8 +20,15 @@
 \ not UNBIND its own slot, keep a ^u8 argument past its return, or define:
 \ exit $4F with a task live, exit 106 otherwise. TASK:PAUSE inside it only
 \ yields, so TASK:HALT and TASK:KILL take effect after C returns.
+\ C calling a slot that is unbound, whose context is busy on another thread or
+\ has no outbound call in flight, or that names the caller context from a thread
+\ with no region of its own fails closed: the thunk exits 106
+\ (EXIT-STATUS:CALLBACK). A context admits one thread at a time; a second is
+\ rejected, never made to wait.
 \ A declaration defines words: declare every callback before the first task
-\ starts.
+\ starts. Drain C's calls before a binding ends. A capture drops idle bindings
+\ and ends on a slot with a thread inside, so a stripped application binds in
+\ its entry word.
 \ STORAGE CLASS. PROCESS-WIDE: the slots, descriptor and dispatch tables and
 \ fault cells are one set for the image. The tables grow contiguously and never
 \ give a slot back, so a C pointer stays valid; bindings are task.f's.
@@ -40,11 +47,17 @@ NEWTYPE callback
 
 private
 EXPORT BOOT:data-base
+EXPORT BOOT:MAIN-REGION
 EXPORT CHECK:INTRINSIC
 EXPORT CHECK:INTRINSIC-TOP-ONLY
 EXPORT SOURCE-ROOT:OPENED
 EXPORT SOURCE-ROOT:CLOSED
 EXPORT SOURCE-ROOT:NESTED-REJECT
+
+\ A target word, so a cross build that runs ENTRY is rejected before it stores.
+target
+: MAIN-BASE ( -- ^n ) MAIN-REGION CELL-VIEW ;
+host
 
 CAST: >CALLBACK ( n -- callback )
 CAST: CALLBACK>N ( callback -- n )
@@ -206,22 +219,10 @@ public
 : DECLARED ( -- n ) SLOTS @ ;
 
 \ Publishes the dispatch table into the main region and binds the slot before
-\ answering the stub's address. A call on an unbound slot, on a context busy on
-\ another thread or on one with no outbound call in flight fails closed: the
-\ thunk exits 106 (EXIT-STATUS:CALLBACK). A context admits one thread at a
-\ time; a second is rejected, never made to wait. TASK:SELF-CONTEXT is the
-\ calling task's region (C calls back inside a foreign call it made),
-\ TASK:MAIN-BASE FFI:>CELL the main region (main thread only).
-\ TASK:CALLER-CONTEXT is each calling thread's own region, inside a foreign
-\ call it made, for any number of threads at once; a thread with no region of
-\ its own exits 106.
-\ A binding lasts until UNBIND, the end of the task whose region it names, or a
-\ capture; the caller drains C's calls first. A capture drops idle
-\ bindings and ends on a slot with a thread inside, so a stripped application
-\ binds in its entry word.
+\ answering the stub's address.
 : ENTRY ( callback n -- n ) {: cb ctx:n :}
    cb CALLBACK>N {: k:n :}
-   TABLE @ FFI:>CELL TASK:MAIN-BASE CB-XTS + atomic!
+   TABLE @ FFI:>CELL MAIN-BASE CB-XTS + atomic!
    ctx k TASK:CONTEXT-BIND
    k ENTRY-CELL @ ;
 

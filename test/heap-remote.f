@@ -20,7 +20,6 @@ private
 CAST: >CELL ( n -- ^n )
 CAST: P>N ( ^u8 -- n )
 CAST: N>P ( n -- ^u8 )
-CAST: B>N ( ^n -- n )
 
 10000 constant ROUNDS
 4 constant HANDED                   \ blocks each task takes a round
@@ -75,7 +74,7 @@ TASK:SEMAPHORE GO                   \ the task may end
 : AT ( n -- n ) >CELL @ ;
 : FAIL ( str n -- ) {: s:str v:n :} s type space v . cr 1 BAD +! ;
 
-: TABLE ( -- n ) TASK:MAIN-BASE B>N BLOCK-HEAP-ABI:TABLE-CELL + AT ;
+: TABLE ( -- n ) DATA-VA BLOCK-HEAP-ABI:TABLE-CELL + AT ;
 \ The record of the heap whose take answered the payload.
 : RECORD ( n -- n ) 8 - AT INDEX-SHIFT rshift cells TABLE + AT ;
 

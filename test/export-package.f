@@ -844,6 +844,31 @@ DYNAMIC-BUFFER XPK-ERR u8
    w XPK-SEALED-FORGE$ XPK-RUN-LOAD
    w s" error[E-SEALED-PACKAGE]" XPK-REJECTED ;
 
+\ --load and the verifier alone reject src with record e: it names a private
+\ word answering a main-region address, from which a program reaches any cell.
+: XPK-BASE ( str str -- ) {: src:str e:str :}
+   e T-LABEL
+   src XPK-RUN-LOAD 70 XPK-ASSERT-RC  e XPK-ERR?
+   XPK-RUN-VERIFY 70 XPK-ASSERT-RC  e XPK-ERR? ;
+
+: XPK-BASES ( -- )
+   S\" : P ( n -- ) BOOT:MAIN-REGION NCOMP-DISPATCH:DECL-CELL + cell-view ! ;\n64 P\n: Z ( -- n ) 1 ;\n"
+   s" error[E-UNDEFINED]: cannot find word `BOOT:MAIN-REGION`" XPK-BASE
+   S\" : XG ( -- ) ;\npackage XP\nwordlist BOOT:MAIN-REGION 40 + cell-view !\nEXPORT XG\n;package\n"
+   s" error[E-UNDEFINED]: cannot find word `BOOT:MAIN-REGION`" XPK-BASE
+   S\" : Q ( -- ) 12345 BOOT:EXIT-VECTOR ! ;\nQ\n"
+   s" error[E-UNDEFINED]: cannot find word `BOOT:EXIT-VECTOR`" XPK-BASE
+   S\" require src/lib/task.f\nTASK:MAIN-BASE $7F0 + @ TASK:MAIN-BASE $7F0 + !\n"
+   s" error[E-UNDEFINED]: cannot find word `TASK:MAIN-BASE`" XPK-BASE
+   S\" require src/lib/task.f\n: Z ( -- ) TASK:MAIN-BASE $30 + @ TASK:MAIN-BASE $30 + ! ;\nZ\n"
+   s" error[E-UNDEFINED]: cannot find word `TASK:MAIN-BASE`" XPK-BASE
+   S\" require src/arch/wasm/kernel-words.f\n: Z ( -- ) 1 WKWORDS:DATA-START ! ;\n"
+   s" error[E-UNDEFINED]: cannot find word `WKWORDS:DATA-START`" XPK-BASE
+   s" BOOT:MAIN-REGION" XPK-SEALED-FORGE$
+   s" error[E-SEALED-PACKAGE]: `BOOT:MAIN-REGION` is private to `BOOT`" XPK-BASE
+   s" TASK:MAIN-BASE" XPK-SEALED-FORGE$
+   s" error[E-SEALED-PACKAGE]: `TASK:MAIN-BASE` is private to `TASK`" XPK-BASE ;
+
 : XPK-POSITIVES ( -- )
    s" dual-name execution + checked callers" T-LABEL
    XPK-OK-FORGE$ XPK-RUN-STDIN 0 XPK-ASSERT-RC s" 14" XPK-OUT? s" 10" XPK-OUT?
@@ -1366,6 +1391,7 @@ XPK-PREPARE
 XPK-POSITIVES
 XPK-NEGATIVES
 XPK-READERS
+XPK-BASES
 XPK-WIDE-PARITY
 XPK-WIDE-TAKE
 XPK-WIDE-DROP

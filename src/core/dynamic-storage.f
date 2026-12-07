@@ -15,6 +15,7 @@ public
 1 constant CONTROL-CELLS
 
 private
+EXPORT BOOT:MAIN-REGION
 
 $7FFFFFFFFFFFFFFF constant MAX-BYTES
 
@@ -63,7 +64,7 @@ CAST: >STORAGE ( ^u8 -- ^a )
    then ;
 
 \ The spin lock a remap runs under, one for the process.
-: REMAP-LOCK ( -- ^n ) BOOT:MAIN-REGION REMAP-LOCK-CELL + cell-view ;
+: REMAP-LOCK ( -- ^n ) MAIN-REGION REMAP-LOCK-CELL + cell-view ;
 
 : LOCK ( ^n -- ) begin dup 0 1 rot atomic-cas 0= until drop ;
 : UNLOCK ( ^n -- ) 0 swap atomic! ;

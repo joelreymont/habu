@@ -46,6 +46,7 @@
 package BLOCK-HEAP
 private
 EXPORT BOOT:data-base
+EXPORT BOOT:MAIN-REGION
 
 \ prev is the block before it, NULL for the first; size its payload bytes,
 \ FREE-BIT and the heap's index or'ed in; next-free and prev-free its links,
@@ -112,7 +113,7 @@ CAST: >SLOTS ( ^u8 -- ^^heap )
 CAST: >BAND ( ^u8 -- ^^heap )
 CAST: >TABLE ( ^u8 -- ^^^heap )
 
-: TABLE ( -- ^^^heap ) BOOT:MAIN-REGION BLOCK-HEAP-ABI:TABLE-CELL + >TABLE ;
+: TABLE ( -- ^^^heap ) MAIN-REGION BLOCK-HEAP-ABI:TABLE-CELL + >TABLE ;
 
 : YES ( -- bool ) 0 0= ;
 : NO ( -- bool ) 0 0= 0= ;

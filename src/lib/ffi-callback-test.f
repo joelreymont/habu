@@ -169,7 +169,7 @@ CALLBACK: PAD-D ( -- ) ;CALLBACK
 \ Slot k's cell at offset off of its binding, reached as the thunk reaches it:
 \ through the table the main region's CB-BINDINGS publishes.
 : SLOT-CELL ( n n -- ^n ) {: k:n off:n :}
-   TASK:MAIN-BASE {: base :}
+   DATA-VA >CELL {: base :}
    base CB-BINDINGS + atomic@ base FFI:>CELL - {: table:n :}
    base table + k CB-BINDING-BYTES * + off + ;
 

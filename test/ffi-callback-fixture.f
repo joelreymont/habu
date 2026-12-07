@@ -20,6 +20,8 @@ $5EA1 constant SENTINEL-A
 $5EB2 constant SENTINEL-B
 $1F constant SORTS-ALL               \ SORTS with every case true
 
+CAST: >CELL ( n -- ^n )
+
 HB-TARGET-WINDOWS? [if] LIBRARY ucrtbase.dll [then]
 HB-TARGET-WINDOWS? 0= [if] PROCESS-SYMBOLS [then]
 

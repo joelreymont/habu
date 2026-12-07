@@ -745,7 +745,6 @@ $2840 constant EXIT-OWNER-CELL
 package BOOT
 private
 CAST: >REGION ( n -- ^u8 )
-public
 \ Main's region from any thread; main reads data-base: a cross build's host is not mapped at DATA-VA.
 : MAIN-REGION ( -- ^u8 )
    data-base TASK-TCB-CELL + @ 0= if data-base exit then

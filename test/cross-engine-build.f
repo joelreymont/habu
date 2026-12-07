@@ -2,7 +2,7 @@
 \ of the engine, of a program with a callback and of one whose top level takes,
 \ resizes and frees a heap block, spawned from the tree's root because
 \ hb-build.f reads its argv. Neither file it writes is run. A program whose top
-\ level binds its callback is rejected: binding runs TASK's MAIN-BASE, a target
+\ level binds its callback is rejected: binding runs MAIN-BASE, a target
 \ word; so is one whose top level calls a FUNCTION: word.
 
 require src/lib/string.f

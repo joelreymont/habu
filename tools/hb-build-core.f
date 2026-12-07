@@ -377,6 +377,8 @@ TYPED-VARIABLE RECORD-CELL ^VEC:vector<u8>   \ an inputs file's bytes while KERN
    s" src/lib/byte-buffer.f" REQUIRE-FILE
    s" src/lib/reason.f" REQUIRE-FILE
    s" src/habu/data-floor.f" REQUIRE-FILE
+   \ The seal rejects at-exit.f's EXPORT BOOT:EXIT-VECTOR.
+   s" src/lib/at-exit.f" REQUIRE-FILE
    POSIX? 0= TARGET @ TARGET-WINDOWS? 0= and if exit then
    s" src/lib/ffi-abi.f" REQUIRE-FILE
    s" src/lib/task.f" REQUIRE-FILE

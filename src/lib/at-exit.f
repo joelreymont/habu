@@ -15,6 +15,7 @@ require src/lib/arena.f
 
 package AT-EXIT
 private
+EXPORT BOOT:EXIT-VECTOR
 
 \ An action's entry: the address of the entry added before it, 0 for none, and
 \ the action.
@@ -50,7 +51,7 @@ CAST: >VECTOR ( n -- ^[ -- ] )
 CAST: XT>N ( [ -- ] -- n )
 
 : VECTOR ( -- ^[ -- ] )
-   BOOT:EXIT-VECTOR NULL-PTR - >VECTOR ;
+   EXIT-VECTOR NULL-PTR - >VECTOR ;
 
 \ The newest action, taken off the list, or false when none is left.
 : TAKE ( -- [ -- ] bool )

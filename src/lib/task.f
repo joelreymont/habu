@@ -1705,11 +1705,8 @@ TASK-MIN-STACK constant MIN-STACK
    TASK-SELF-N ;
 
 \ ---- callback contexts -------------------------------------------------------
-\ The main region, from any task.
-: MAIN-BASE ( -- ^n )
-   MAIN-BASE ;
-
-\ The context number of the calling task's own region.
+\ The context number of the calling task's own region, the main region's on
+\ the main thread.
 : SELF-CONTEXT ( -- n )
    SELF-CONTEXT ;
 

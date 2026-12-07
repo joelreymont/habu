@@ -17,7 +17,7 @@ using FFI-CB
 : RAID ( n -- ) {: wait:n :}
    PARK
    wait 0 <> if
-      begin TASK:MAIN-BASE CB-OWNER + atomic@ 0= while TASK:PAUSE repeat
+      begin DATA-VA >CELL CB-OWNER + atomic@ 0= while TASK:PAUSE repeat
    then
    THREAD-ARRAY 200 ARRAY-FILL
    THREAD-ARRAY BYTE-VIEW ARRAY-N CELL CMP-FN @ QSORT ;

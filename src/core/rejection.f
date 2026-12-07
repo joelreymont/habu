@@ -15,6 +15,7 @@
 package REJECTION
 private
 EXPORT BOOT:data-base
+EXPORT BOOT:MAIN-REGION
 EXPORT POINTER-STORAGE:DATA-CELL
 EXPORT POINTER-STORAGE:RESERVED-PTR-U8-CELL
 
@@ -170,14 +171,14 @@ public
 : DEST ( -- ^n ) DEST-OFF CELL-AT ;   \ 0 = stdout, 1 = TEXT (sig recording)
 : TEXT-LEN ( -- ^n ) TEXT-LEN-OFF CELL-AT ;
 private
-: SENT-CELL ( -- ^n ) BOOT:MAIN-REGION REJECTION-SENT-CELL + cell-view ;
+: SENT-CELL ( -- ^n ) MAIN-REGION REJECTION-SENT-CELL + cell-view ;
 : ENDED-CELL ( -- ^n ) data-base REJECTION-ENDED-CELL + cell-view ;
 : TALLY-CELL ( -- ^n ) TALLY-OFF CELL-AT ;
 CAST: >FLAG ( ^n -- ^bool )
 public
 \ True when rejections are written as JSON.
 : JSON ( -- ^bool )
-   BOOT:MAIN-REGION REJECTION-JSON-CELL + cell-view >FLAG ;
+   MAIN-REGION REJECTION-JSON-CELL + cell-view >FLAG ;
 \ QUIET counts nested quiet-check scopes.
 : QUIET ( -- ^n ) QUIET-OFF CELL-AT ;
 \ The error records KEEP ended outside QUIET, sent or captured, in this task.
