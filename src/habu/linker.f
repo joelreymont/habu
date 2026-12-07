@@ -5895,7 +5895,7 @@ public
 : KERNEL ( str -- ) NATIVE:READ ;
 
 \ Appends the bytes to the primitive specs the next kernel build states: the
-\ count, then the specs, as the tree's PRIM-SPEC:ROWS-WRITE writes them.
+\ count, then the specs, as the tree's PRIM-SPEC:ENTRIES-WRITE writes them.
 : PRIM-SPECS ( str -- )
    {: s:str :}
    HELD-U @ s STR:LEN + HELD-RESERVE

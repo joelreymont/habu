@@ -328,10 +328,13 @@ public
 
 \ The entry count, then each entry in table order, which overloads keep: kind, trusted-only, fixed-ABI, name, package, atom
 \ count and atoms, each number eight bytes low byte first. The sink takes them in pieces.
-: ROWS-WRITE ( [ str -- ] -- )
+: ENTRIES-WRITE ( [ str -- ] -- )
    {: sink :}
    ENTRY-N @ sink N-OUT
    ENTRY-N @ 0 ?do  i sink ENTRY-OUT  loop ;
+
+\ The name an hb built before ENTRIES-WRITE looks up in the tree it builds.
+: ROWS-WRITE ( [ str -- ] -- ) ENTRIES-WRITE ;
 
 private
 

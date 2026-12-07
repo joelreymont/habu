@@ -474,7 +474,7 @@ CAST: >WRITER ( n -- [ bool [ str -- ] -- ] )
 : WRITER ( -- [ bool [ str -- ] -- ] )
    s" KERNEL-OBJECT" s" WRITE" TREE-WORD >WRITER ;
 
-\ The tree's PRIM-SPEC:ROWS-WRITE, which the `prims` link compiled.
+\ The tree's PRIM-SPEC:ENTRIES-WRITE, which the `prims` link compiled.
 CAST: >ENTRIES-WRITER ( n -- [ [ str -- ] -- ] )
 
 TYPED-VARIABLE PRIMS-LOADED? bool       \ PRIMS-BODY's walk has loaded src/habu/prims.f
@@ -492,7 +492,7 @@ TYPED-VARIABLE PRIMS-LOADED? bool       \ PRIMS-BODY's walk has loaded src/habu/
    false PRIMS-LOADED? !
    BOOT-FILES:CHECKER ['] LOAD-TO-PRIMS BOOT-FILES:EACH
    [: LINKER:PRIM-SPECS ;]
-   s" PRIM-SPEC" s" ROWS-WRITE" TREE-WORD >ENTRIES-WRITER execute ;
+   s" PRIM-SPEC" s" ENTRIES-WRITE" TREE-WORD >ENTRIES-WRITER execute ;
 
 \ An inputs file is the object's checksum (its bytes 8-40), the object's stamp
 \ after its write (change time seconds, nanoseconds, size), the length of the

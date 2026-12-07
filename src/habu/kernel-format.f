@@ -85,7 +85,7 @@ SHA256-CTX-BYTES BUFFER: SHA-CTX
 : CHECK-ENTRIES+ ( -- )
    OUT-U @ {: at:n :}
    0 U64+
-   [: BYTES+ ;] PRIM-SPEC:ROWS-WRITE
+   [: BYTES+ ;] PRIM-SPEC:ENTRIES-WRITE
    OUT-U @ at - 8 -  0 OUT at + LE:U64! ;
 
 
