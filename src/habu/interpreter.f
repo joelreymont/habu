@@ -218,6 +218,7 @@ private
    -1 ;
 
 EXPORT BOOT:data-base
+EXPORT BOOT:xt!
 EXPORT CHECKER-RESOLVE:USED-ONLY?
 EXPORT CHECKER-RESOLVE:bare-scope-find
 

@@ -10,8 +10,6 @@
 package FILE-OBJECTS-LATE
 private
 : TWO ( -- n ) 2 ;
-\ Keeps the xt, so the program reaches TWO.
-variable KEEP-TWO  ' TWO KEEP-TWO xt!
 ;package
 
 package FILE-OBJECTS-SOLO
@@ -19,19 +17,15 @@ private
 : THREE ( -- n ) 3 ;
 public
 : MAKER ( n -- ) create , does> ( -- n ) @ ;
-private
-\ Keeps the xts, so the program reaches ONE and THREE.
-variable KEEP-ONE  ' ONE KEEP-ONE xt!
-variable KEEP-THREE  ' THREE KEEP-THREE xt!
 ;package
 
 package FILE-OBJECTS-COUNT
 private
 : DOWN ( n -- n ) 1 - ;
-\ Keeps the xt, so the program reaches DOWN.
-variable KEEP-DOWN  ' DOWN KEEP-DOWN xt!
+EXPORT BOOT:ptr-cell-mark
+MARKED ptr-cell-mark
 ;package
 
 : TOP ( -- n ) 4 ;
-' TOP FILE-OBJECTS-COUNT:LATER xt!
-FILE-OBJECTS-COUNT:MARKED ptr-cell-mark
+: LATER! ( -- ) ['] TOP is FILE-OBJECTS-COUNT:LATER ;
+LATER!

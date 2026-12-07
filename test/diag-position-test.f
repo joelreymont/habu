@@ -2068,9 +2068,6 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    s" : C ( u32 u32 ^u32 -- u32 ) atomic-cas ;"
    s" `atomic-cas` moves a whole cell at a time; `u32` takes 4 bytes"
    NARROW-REJECTED
-   s" : C ( u16 ^u16 -- ) xt! ;"
-   s" `xt!` moves a whole cell at a time; `u16` takes 2 bytes"
-   NARROW-REJECTED
    s" : C ( ^n -- n ) atomic@ ;" NARROW-ACCEPTED ;
 
 \ A word compiled once over an open receiver places a member at the offset that

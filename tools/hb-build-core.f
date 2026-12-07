@@ -357,7 +357,7 @@ TYPED-VARIABLE RECORD-CELL ^VEC:vector<u8>   \ an inputs file's bytes while KERN
    SPANS+
    s\" REQUIRES:PERSIST\nRUNTIME:INSTALL\n" TEXT+
    POSIX? if s\" PROFILER:INSTALL\n" TEXT+ then
-   entry if s\" ' MAIN APP-ENTRY:XT!\n" TEXT+ then
+   entry if s\" ' MAIN APP-ENTRY:XT-CELL!\n" TEXT+ then
    END$ 0 TEXT TEXT-U @ >str WRITE-CHANGED
    TEXT-RELEASE ;
 

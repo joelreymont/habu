@@ -1,7 +1,7 @@
 \ link-data.f - a stripped program's DATA, written by LINKER:WRITE and
 \ run, its kernel the tree's kernel object. One build writes the programs. main
-\ prints `12 6 0 11 11 ld-text`: the word an xt cell holds, which reads a
-\ variable through a data address; the quotation an xt cell holds, stored as
+\ prints `12 6 0 11 11 ld-text`: the word a `defer` holds, which reads a
+\ variable through a data address; the quotation a `defer` holds, stored as
 \ the build ran; a scratch cell the build set to 7; a plain cell; a DATA
 \ pointer's target; a string it types after filling 4096 bytes at its `here`,
 \ which shows its DP lies past its data, the string's body included. On a
@@ -103,25 +103,25 @@ $100000 constant OVER-STEP                \ over's first allot step, in bytes
 
 \ LD-LEAF2 is reached only from the quotation LD-MAKE stores.
 : FIXTURE ( -- )
+   s" test/fixtures/defer-unset.f" included
    ENTRIES-WRITE  ENTRIES$ included
+   s" src/core/pointer-storage.f" included
    s" variable LD-V  11 LD-V !" evaluate-closed
-   s" TRUSTED: LD-PTR ( -- ) create here ptr-cell-mark 0 , does> ( -- ^^n ) ;" evaluate-closed
-   s" TRUSTED: LD-CODE ( -- ) create 0 , does> ( -- ^[ n -- n ] ) ;" evaluate-closed
-   s" LD-PTR LD-P  LD-V LD-P !" evaluate-closed
+   s" PERSISTED-PTR-VARIABLE LD-P  LD-V LD-P !" evaluate-closed
    s" : LD-ADDR ( -- ^n ) LD-V ;" evaluate-closed
    s" : LD-LEAF ( n -- n ) LD-ADDR @ + ;" evaluate-closed
    s" : LD-LEAF2 ( n -- n ) 5 + ;" evaluate-closed
-   s" LD-CODE LD-XT  ' LD-LEAF LD-XT xt!" evaluate-closed
-   s" variable LD-SCR  7 LD-SCR !  LD-SCR scratch-cell-mark" evaluate-closed
-   s" LD-CODE LD-Q" evaluate-closed
-   s" : LD-MAKE ( -- ) [: LD-LEAF2 ;] LD-Q xt! ;" evaluate-closed
+   s" defer LD-XT ( n -- n )  : LD-SET ( -- ) ['] LD-LEAF is LD-XT ;  LD-SET" evaluate-closed
+   s" SCRATCH-VARIABLE LD-SCR  7 LD-SCR !" evaluate-closed
+   s" defer LD-Q ( n -- n )" evaluate-closed
+   s" : LD-MAKE ( -- ) [: LD-LEAF2 ;] is LD-Q ;" evaluate-closed
    s" LD-MAKE" evaluate-closed
    s" : LD-PV ( -- n ) LD-P @ @ ;" evaluate-closed
    s" : LD-FILL ( -- ) here {: p:^ :} 4096 allot 4096 0 ?do [char] x p i + c! loop ;" evaluate-closed
    s" : LD-U ( n -- ) dup 9 > if dup 10 / recurse then 10 mod 48 + emit ;" evaluate-closed
    s" : LD-U_ ( n -- ) LD-U 32 emit ;" evaluate-closed
    s" variable LD-AL  0 LD-AL !  variable LD-ST  variable LD-RC" evaluate-closed
-   s\" : LD-MAIN ( -- ) LD-ENTRIES drop  1 LD-XT @ execute LD-U_  1 LD-Q @ execute LD-U_  LD-SCR @ LD-U_  LD-V @ LD-U_  LD-PV LD-U_  LD-FILL  s\" ld-text\" type cr ;" evaluate-closed
+   s\" : LD-MAIN ( -- ) LD-ENTRIES drop  1 LD-XT LD-U_  1 LD-Q LD-U_  LD-SCR @ LD-U_  LD-V @ LD-U_  LD-PV LD-U_  LD-FILL  s\" ld-text\" type cr ;" evaluate-closed
    OVER-SRC evaluate-closed ;
 
 
@@ -131,7 +131,7 @@ DATA-SIZE PROF-CNT-BYTES - DATA-START - constant OVER-ROOM
 
 : STORE-ENTRY ( str -- )
    XREF-FIND XREF-START ENTRY-XT
-   APP-ENTRY:XT! ;
+   APP-ENTRY:XT-CELL! ;
 
 
 DYNAMIC-BUFFER FIRST-LINK u8

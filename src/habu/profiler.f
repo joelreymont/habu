@@ -1180,6 +1180,7 @@ host
 private
 
 EXPORT BOOT:data-base
+EXPORT BOOT:xt!
 
 DATA-VA MAIN-THREAD-CELL + constant MAIN-THREAD
 DATA-VA MAIN-STACK-TOP-CELL + constant MAIN-TOP

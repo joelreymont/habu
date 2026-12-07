@@ -5,7 +5,7 @@
 package FILE-OBJECTS-COUNT
 public
 variable TALLY
-variable LATER
+defer LATER ( -- n )
 variable MARKED
 variable SPARE
 : BUMP ( -- ) TALLY @ 1 + TALLY ! ;
@@ -14,12 +14,6 @@ variable SPARE
 
 \ A package with no private wordlist: reopen.f gives it one.
 : FILE-OBJECTS-LATE:ONE ( -- n ) 1 ;
-
-package FILE-OBJECTS-COUNT
-private
-\ Keeps the xt, so the program reaches FILE-OBJECTS-LATE:ONE.
-variable KEEP-ONE  ' FILE-OBJECTS-LATE:ONE KEEP-ONE xt!
-;package
 
 \ Ends on a cell, so shape.f's data starts where count.f's ends.
 align

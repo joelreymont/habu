@@ -65,7 +65,7 @@ create PROG-BUF PATH-CAP allot
 
 : STORE-ENTRY ( str -- )
    XREF-FIND XREF-START ENTRY-XT
-   APP-ENTRY:XT! ;
+   APP-ENTRY:XT-CELL! ;
 
 
 : WRITE-PROG ( str str -- )

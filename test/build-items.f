@@ -723,14 +723,14 @@ PATH-CAP BUFFER: PATH
    rc 0 T=  rc 0= ;
 
 \ A program keeping more address-cell entries than the band holds runs with
-\ them relocated, and its next entry grows the list by one.
+\ them relocated.
 : CAP-GROWN ( CMD:command -- CMD:command )
    s" cap-grown-cold" CAP-BUILD 0= if exit then
    s" cap-grown-warm" CAP-BUILD 0= if exit then
    s" cap-grown-cold" s" cap-grown-warm" SAME-PROGS
    CMD:RESET  s" cap-grown-cold" IN$ TIME:FOREVER CMD:RUN-OUTCOME
    PROCESS:ENDING>RC RC>N 0 SHOW {: rc:n :}
-   CMD:OUT$ S\" 42\n-1\n1\n" STR:= TTRUE
+   CMD:OUT$ S\" 42\n-1\n" STR:= TTRUE
    rc 0 T= ;
 
 \ The build's own C2-MEM entries are scoped entries too.

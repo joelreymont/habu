@@ -23,6 +23,7 @@ package COMMAND-LINE
 private
 
 EXPORT BOOT:data-base
+EXPORT BOOT:xt!
 EXPORT INTERPRETER:REPL
 
 $2D constant DASH

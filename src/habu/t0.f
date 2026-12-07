@@ -36,6 +36,7 @@ require src/arch/wasm/leb.f
 package COMP
 
 EXPORT BODY-ITEMS:EFFECT-CELL
+EXPORT BOOT:xt!
 EXPORT CHECK:BODY-ARM
 EXPORT CHECK:DISARMER
 EXPORT CHECK:IMM-HELP
@@ -1766,7 +1767,7 @@ CAST: XT>N ( xt -- n )
    r XREF-REC NDICT:REC-DEFER-CELL {: cell:n :}
    cell 0= if tok NOT-DEFER then
    cell PUSH-ADDR
-   ['] xt! XT>N loc DO-CALL ;
+   ['] xt! CALLABLE>N loc DO-CALL ;
 
 \ ---- quotations --------------------------------------------------------------
 \ A quotation is a unit of its own in the same emission (src/habu/t0-emit.f

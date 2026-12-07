@@ -7,6 +7,7 @@ require src/core/exit-status.f
 
 package DEBUG
 EXPORT BOOT:data-base
+EXPORT BOOT:ptr-cell!
 
 8 constant BPW-MAX
 

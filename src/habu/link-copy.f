@@ -667,7 +667,7 @@ variable WEAK-GUARD                  \ PROCESS:REAPER-START's shadow record, -1 
       s"  lies past the program's " REJECTION:EMIT-STR  len REJECTION:EMIT-N
       s"  bytes of data" REJECTION:EMIT-STR
       REJECTION:HELP
-      s" declare a cell (`xt!`, `ptr-cell-mark`) only in data the build allotted, below `here`"
+      s" declare an address cell only in data the build allotted, below `here`"
       REJECTION:EMIT-STR
       EXIT-STATUS:REJECTED REJECTION:STOP
    then ;

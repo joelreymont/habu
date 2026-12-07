@@ -16,6 +16,7 @@ require src/lib/arena.f
 package AT-EXIT
 private
 EXPORT BOOT:EXIT-VECTOR
+EXPORT BOOT:xt!
 
 \ An action's entry: the address of the entry added before it, 0 for none, and
 \ the action.

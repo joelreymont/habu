@@ -314,24 +314,6 @@ private
    [: s" : RCP-DFB ( -- ) [: 7 ;] is RCP-DF ;" evaluate-closed ;] 0 TTHROWSQ
    [: s" : RCP-DFC ( -- n ) RCP-DF ;" evaluate-closed ;] 0 TTHROWSQ ;
 
-\ `xt!` is the sanctioned mint: the one prim whose purpose is to declare that
-\ the cell it writes holds an execution token (the engine installs its persisted
-\ callbacks with it, at an address worked out from a table base and an entry
-\ index). Its token opens the window, and it is the only token that does.
-: CASE-XT-STORE ( -- )
-   s" xt! declares the cell it writes, so it keeps certifying" T-LABEL
-   [: s" : RCP-XTPUT ( -- ) [: 1 ;] RCP-V xt! ;" evaluate-closed ;] 0 TTHROWSQ ;
-
-\ The window closes with the token: the next mention of the same cell is judged
-\ by the rule again.
-: CASE-XT-WINDOW-CLOSES ( -- )
-   s" and the window it opens does not outlive its own token" T-LABEL
-   ARM
-   [: s" : RCP-XTTHEN ( -- ^[ -- n ] ) [: 1 ;] RCP-V xt!  RCP-V ;" evaluate-closed ;]
-      70 TTHROWSQ
-   NAMED-EXEC
-   DISARM ;
-
 \ A TASK:+USER slot of n publishes `-- ^n`: a fetch through the value it
 \ holds is rejected, without the raw-cell code.
 : CASE-TASK-SLOT ( -- )
@@ -389,8 +371,6 @@ public
    CASE-TYPED-VARIABLE-XT
    CASE-TYPED-BUFFER-XT
    CASE-DEFER-IS
-   CASE-XT-STORE
-   CASE-XT-WINDOW-CLOSES
    CASE-TASK-SLOT
    CASE-RESERVED-CELL
    CASE-DATA-CELL

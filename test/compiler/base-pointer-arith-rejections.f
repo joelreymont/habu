@@ -146,15 +146,6 @@ private
    s" a pointer fetched through a null-derived address is rejected too" T-LABEL
    s" BPA-G ( n -- ^n ) NULL-PTR + @" DB-REJECTED ;
 
-\ ptr-cell! takes `!`'s cell-width rule; its prims.f entry alone admits a `^u8`.
-: CASE-BYTE-PTR-CELL ( -- )
-   s" ptr-cell! rejects a byte pointer as its cell, as ! does" T-LABEL
-   ARM
-   s" BPA-PCB ( u8 ^u8 -- ) ptr-cell!" CHECK-CANDIDATE! 0 T=
-   S\" \"code\":\"E-MISMATCH\"" HAS?
-   S\" \"expected\":\"^a\",\"found\":\"^u8\"" HAS?
-   DISARM ;
-
 \ Controls: an undeclared raw cell rejects a two-deep pointer with its own
 \ prose; the rules stay separate.
 : CASE-RAW-DEPTH-2-POINTER ( -- )
@@ -227,11 +218,6 @@ private
 : CASE-NULL-OFFSET-POINTER-IN ( -- )
    s" a real pointer cannot be put into a cell an offset null reaches" T-LABEL
    s" BPA-PS ( ^n n -- ) NULL-PTR + !" DB-REJECTED ;
-
-\ ptr-cell! is checked as `!`, so its declaration does not excuse the cell.
-: CASE-NULL-OFFSET-POINTER-IN-PTR-CELL ( -- )
-   s" nor through ptr-cell!, whose declaration does not excuse it" T-LABEL
-   s" BPA-PCS ( ^n n -- ) NULL-PTR + ptr-cell!" DB-REJECTED ;
 
 \ A quotation's inferred effect carries the pointee: the rejection lands on
 \ `execute`, not on the fetch inside the brackets.
@@ -482,7 +468,6 @@ public
    CASE-NULL-NOMINAL
    CASE-NULL-ZERO
    CASE-NULL-POINTER
-   CASE-BYTE-PTR-CELL
    CASE-RAW-DEPTH-2-POINTER
    CASE-RAW-DEPTH-2-NOMINAL
    CASE-NULL-OFFSET-DEPTH-2
@@ -496,7 +481,6 @@ public
    CASE-NULL-OFFSET-EXCUSE
    CASE-NULL-OFFSET-VIA-WRAPPER
    CASE-NULL-OFFSET-POINTER-IN
-   CASE-NULL-OFFSET-POINTER-IN-PTR-CELL
    CASE-NULL-OFFSET-THROUGH-QUOTATION
    CASE-NULL-OFFSET-THROUGH-DECLARED-CELL
    CASE-NULL-OFFSET-DEPTH-3

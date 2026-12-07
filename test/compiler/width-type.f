@@ -88,11 +88,7 @@ private
 
 : CASE-ONE-CELL-STORE ( -- )
    s" a one-cell store takes no value wider than a cell" T-LABEL
-   S\" TYPED-VARIABLE WPV str : WPS ( -- ) s\" abcde\" WPV ptr-cell! ;"
-   ONE-CELL-REJECTED
    S\" TYPED-VARIABLE WAV str : WAS ( -- ) s\" abcde\" WAV atomic! ;"
-   ONE-CELL-REJECTED
-   S\" TYPED-VARIABLE WXV str : WXS ( -- ) s\" abcde\" WXV xt! ;"
    ONE-CELL-REJECTED ;
 
 : CASE-STORAGE ( -- )

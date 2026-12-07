@@ -69,12 +69,6 @@ public
    s" DYNAMIC-BUFFER C2-DYNAMIC-SLOT read-view<p,q,u8>" 70 SUBJECT:EXITED? TTRUE
    s" a quotation dependency cannot enter typed state" T-LABEL
    s" TYPED-VARIABLE C2-CALLBACK [ read-view<p,q,u8> -- ]" 70 SUBJECT:EXITED? TTRUE
-   s" xt! cannot retain a scoped quotation in raw state" T-LABEL
-   s" variable C2-XT-SLOT : C2-XT-STORE ( [ read-view<p,q,u8> -- ] -- ) C2-XT-SLOT xt! ;" 70 SUBJECT:EXITED? TTRUE
-   s" a generic xt! helper cannot retain a scoped quotation" T-LABEL
-   s" variable C2-GXT-SLOT : C2-GXT-STORE ( [ R -- R ] -- ) C2-GXT-SLOT xt! ; : C2-GXT-BAD ( [ read-view<p,q,u8> -- read-view<p,q,u8> ] -- ) C2-GXT-STORE ;" 70 SUBJECT:EXITED? TTRUE
-   s" a second generic helper preserves the storage restriction" T-LABEL
-   s" variable C2-HXT-SLOT : C2-HXT-STORE ( [ R -- R ] -- ) C2-HXT-SLOT xt! ; : C2-HXT-NEXT ( [ R -- R ] -- ) C2-HXT-STORE ; : C2-HXT-BAD ( [ read-view<p,q,u8> -- read-view<p,q,u8> ] -- ) C2-HXT-NEXT ;" 70 SUBJECT:EXITED? TTRUE
    s" typed quotation state cannot acquire a nested scope by unification" T-LABEL
    s" NEWTYPE c2-holder<a> TYPED-VARIABLE C2-Q-SLOT [ a -- a ] : C2-Q-STORE ( [ c2-holder<read-view<p,q,u8>> -- c2-holder<read-view<p,q,u8>> ] -- ) C2-Q-SLOT ! ;" 70 SUBJECT:EXITED? TTRUE
    s" defer state cannot acquire a scoped quotation" T-LABEL

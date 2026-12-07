@@ -1,6 +1,6 @@
 package FILE-OBJECTS-SCRATCH-FIRST
 private
-variable SLOT   SLOT scratch-cell-mark
+SCRATCH-VARIABLE SLOT
 SCRATCH-VARIABLE VAR
 8 SCRATCH-BUFFER: BUF
 1 c,  8 SCRATCH-ALLOT      \ a reserve after an odd byte: SCRATCH-ALLOT aligns before it marks

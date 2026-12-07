@@ -245,7 +245,7 @@
 \ CTL-CORE-OP marks the engine's own word of a spelling within a family a rule
 \ chooses by spelling, and CTL-INTRINSIC holds a five-bit id naming one engine
 \ word, for the rules that dispatch on the word itself. `undefine` retires
-\ both, a redefinition records none, and an export does not copy them.
+\ both, a redefinition records none, and an export keeps what ALIAS-CTL keeps.
 \
 \ Unjudged scans: a TRUSTED: body's scan is the width authority tier 0 lowers
 \ from whatever its verdict, so a rejected token there still leaves the rows
@@ -875,6 +875,8 @@ $F constant TAG-MASK
 ;package
 package CHECKER-REG
 EXPORT BOOT:data-base
+EXPORT BOOT:scratch-cell-mark
+EXPORT BOOT:xt!
 EXPORT CHECK:REG-GROW1
 \ Grows a store whose boot buffer lies in DATA, so it holds numbers and no
 \ address. One in an open build's space is the program's: it grows there at
@@ -953,6 +955,8 @@ package CHECK
 \ so a take answers zero bytes as map-anon does.
 1024 1024 * constant SR-GRAIN
 
+EXPORT BOOT:scratch-cell-mark
+EXPORT BOOT:xt!
 EXPORT CHECKER-REG:SCRATCH{
 EXPORT CHECKER-REG:}SCRATCH
 
@@ -15732,6 +15736,7 @@ USE-SLOT-BOOT
 package CHECKER-RESYNC
 
 EXPORT BOOT:data-base
+EXPORT BOOT:xt!
 EXPORT CHECK:CHECKER-PACKAGE-COPY
 EXPORT CHECK:CHECKER-PACKAGE-MODE
 EXPORT CHECK:CHECKER-PACKAGE-U

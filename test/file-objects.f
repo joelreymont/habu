@@ -28,55 +28,55 @@ require src/lib/time.f
 
 package FILE-OBJECTS-TEST
 
-7 constant FILES                         \ build A's objects, and D's
-8 constant FILES-B                       \ build B's: A's and pad.f's
-8 constant LOG-FIRST                     \ TAIL$'s numbers for log-first.f's, path-main.f's,
-9 constant PATH-MAIN                     \ stale-spell.f's, sealed-spell.f's, stored-run.f's,
-10 constant STALE-SPELL                  \ retired-spell.f's, order-x2.f's, hidden-spell.f's and
-11 constant SEALED-SPELL                 \ seal-second.f's objects, mid-four.f's last part's,
-12 constant STORED-RUN                   \ unclean.f's last part's, flip.f's second part's and
-13 constant RETIRED-SPELL                \ redo.f's
-14 constant ORDER-X2
-15 constant HIDDEN-SPELL
-16 constant SEAL-SECOND
-17 constant MID-FOUR-LAST
-18 constant UNCLEAN-LAST
-19 constant FLIP-SECOND
-20 constant REDO
-21 constant UNCLEAN-FIRST                \ unclean.f's first part's, which an unclean cut ends,
-22 constant UNCLEAN-SECOND               \ and its second's, which follows that cut
-23 constant ROOT-SET-LAST                \ root-set.f's last part's, after its request from the root its first part sets
-24 constant SPELLED-STRIDE               \ the spelled sequence's stride.f's
-25 constant SPELLED-EFFECT               \ and effect.f's
-26 constant PACKAGED-BARE                \ the packaged sequence's bare.f's
-27 constant PACKAGED-BOXED               \ and boxed.f's
-28 constant CAST-A                       \ the cast sequence's a.f's
-29 constant EVALUATED-LAST               \ the evaluated sequence's main.f's last part's
-30 constant OPENED-LAST                  \ and the opened sequence's
-31 constant CTOR-SUM                     \ ctor-sum.f's
-32 constant EXPORT-MAIN                  \ export-main.f's
-33 constant PT-DEF                       \ pt-def.f's
-34 constant PT-USE                       \ and pt-use.f's
-35 constant PFIELD-PF                    \ the +FIELD sequence's pf.f's
-36 constant PFIELD-MAIN                  \ and pf-main.f's
-37 constant SPELLED-BLOB                 \ the spelled sequence's blob.f's
-38 constant MUTUAL-TYPES                 \ the MUTUAL sequence's mt.f's
-39 constant MUTUAL-MAIN                  \ and mt-main.f's
-40 constant FOLDED-LAST                  \ the folded sequence's main.f's last part's
-41 constant SCOPE-OPEN                   \ scope-open.f's, which leaves its package open,
-42 constant SCOPE-USE                    \ scope-use.f's, which names its SEVEN,
-43 constant INSIDE-I                     \ and inside-i.f's, which loads inside a package or alone
-44 constant AIO-OBJ                      \ src/lib/aio.f's, which kept-aio.f requires
-45 constant MOVED-CALL                   \ the moved sequence's four.f's +3 part's, which calls W,
-46 constant MOVED-LAST                   \ and its last part's
-47 constant ZERO-EXTENT                  \ zero-extent.f's, a 1 MiB buffer nothing writes,
-48 constant ZERO-EXTENT-MAIN             \ and zero-extent-main.f's
-49 constant ADDR-A                       \ the address sequence's a.f's
-50 constant VREC-DECL                    \ the value-record sequence's vr.f's
-51 constant VREC-MID                     \ and vr-mid.f's
-52 constant BUFFER-DECL                  \ buffer-decl.f's, which buffer-filled.f requires
-53 constant TAILS                        \ TAIL$'s tails
-54 constant FILES-C                     \ build C's objects
+9 constant FILES                         \ build A's objects, and D's
+10 constant FILES-B                      \ build B's: A's and pad.f's
+10 constant LOG-FIRST                    \ TAIL$'s numbers for log-first.f's, path-main.f's,
+11 constant PATH-MAIN                    \ stale-spell.f's, sealed-spell.f's, stored-run.f's,
+12 constant STALE-SPELL                  \ retired-spell.f's, order-x2.f's, hidden-spell.f's and
+13 constant SEALED-SPELL                 \ seal-second.f's objects, mid-four.f's last part's,
+14 constant STORED-RUN                   \ unclean.f's last part's, flip.f's second part's and
+15 constant RETIRED-SPELL                \ redo.f's
+16 constant ORDER-X2
+17 constant HIDDEN-SPELL
+18 constant SEAL-SECOND
+19 constant MID-FOUR-LAST
+20 constant UNCLEAN-LAST
+21 constant FLIP-SECOND
+22 constant REDO
+23 constant UNCLEAN-FIRST                \ unclean.f's first part's, which an unclean cut ends,
+24 constant UNCLEAN-SECOND               \ and its second's, which follows that cut
+25 constant ROOT-SET-LAST                \ root-set.f's last part's, after its request from the root its first part sets
+26 constant SPELLED-STRIDE               \ the spelled sequence's stride.f's
+27 constant SPELLED-EFFECT               \ and effect.f's
+28 constant PACKAGED-BARE                \ the packaged sequence's bare.f's
+29 constant PACKAGED-BOXED               \ and boxed.f's
+30 constant CAST-A                       \ the cast sequence's a.f's
+31 constant EVALUATED-LAST               \ the evaluated sequence's main.f's last part's
+32 constant OPENED-LAST                  \ and the opened sequence's
+33 constant CTOR-SUM                     \ ctor-sum.f's
+34 constant EXPORT-MAIN                  \ export-main.f's
+35 constant PT-DEF                       \ pt-def.f's
+36 constant PT-USE                       \ and pt-use.f's
+37 constant PFIELD-PF                    \ the +FIELD sequence's pf.f's
+38 constant PFIELD-MAIN                  \ and pf-main.f's
+39 constant SPELLED-BLOB                 \ the spelled sequence's blob.f's
+40 constant MUTUAL-TYPES                 \ the MUTUAL sequence's mt.f's
+41 constant MUTUAL-MAIN                  \ and mt-main.f's
+42 constant FOLDED-LAST                  \ the folded sequence's main.f's last part's
+43 constant SCOPE-OPEN                   \ scope-open.f's, which leaves its package open,
+44 constant SCOPE-USE                    \ scope-use.f's, which names its SEVEN,
+45 constant INSIDE-I                     \ and inside-i.f's, which loads inside a package or alone
+46 constant AIO-OBJ                      \ src/lib/aio.f's, which kept-aio.f requires
+47 constant MOVED-CALL                   \ the moved sequence's four.f's +3 part's, which calls W,
+48 constant MOVED-LAST                   \ and its last part's
+49 constant ZERO-EXTENT                  \ zero-extent.f's, a 1 MiB buffer nothing writes,
+50 constant ZERO-EXTENT-MAIN             \ and zero-extent-main.f's
+51 constant ADDR-A                       \ the address sequence's a.f's
+52 constant VREC-DECL                    \ the value-record sequence's vr.f's
+53 constant VREC-MID                     \ and vr-mid.f's
+54 constant BUFFER-DECL                  \ buffer-decl.f's, which buffer-filled.f requires
+55 constant TAILS                        \ TAIL$'s tails
+55 constant FILES-C                     \ build C's objects
 256 constant HEADER-BYTES                \ an object's header, INPUT right after it (linker.f)
 240 constant PIECES-FIELD               \ the header's PIECES offset (linker.f WRITE-OBJECT)
 104 constant FILES-LEN-FIELD             \ the header's FILES length offset (linker.f WRITE-OBJECT)
@@ -218,16 +218,17 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
    u STATE-CAP > if -1 exit then
    o STR:DATA dst u BYTE-COPY  u ;
 
-\ A's program, run in its own process: the boundary under test is the written file.
-: RUN-PROG ( CMD:command str -- CMD:command ) {: out:str :}
+\ The named program in A's out root, run in its own process: the boundary under test is the written file.
+: RUN-PROG ( CMD:command str str -- CMD:command ) {: name:str want:str :}
    CMD:RESET
-   out s" prog" IN$ TIME:FOREVER CMD:RUN-OUTCOME PROCESS:ENDING>RC RC>N {: rc:n :}
-   CMD:OUT$ s\" Hi\nok\n" STR:=  rc 0 =  and 0= if rc SHOW then
-   s" the program prints Hi and ok" LABEL  CMD:OUT$ s\" Hi\nok\n" T$=
-   s" the program exits 0" LABEL  rc 0 T= ;
+   A$ name IN$ TIME:FOREVER CMD:RUN-OUTCOME PROCESS:ENDING>RC RC>N {: rc:n :}
+   CMD:OUT$ want STR:=  rc 0 =  and 0= if rc SHOW then
+   s" the program " name s"  prints its lines" LABEL-NAMING  CMD:OUT$ want T$=
+   s" the program " name s"  exits 0" LABEL-NAMING  rc 0 T= ;
 
 
-\ The tail of object i's path: 0 to 6 A's files in load order, 7 pad.f's, then the named tails'.
+\ The tail of object i's path: 0 to 6 A's fixture files in load order, 7 pointer-storage.f's and
+\ 8 defer-unset.f's, which A loads before them, 9 pad.f's, then the named tails'.
 : TAIL$ ( n -- str )
    {: i:n :}
    i 0 = if s" /test/fixtures/file-objects/count.f.hfo" exit then
@@ -237,7 +238,9 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
    i 4 = if s" /test/fixtures/file-objects/mark.f.hfo" exit then
    i 5 = if s" /test/fixtures/file-objects/again.f.hfo" exit then
    i 6 = if s" /test/fixtures/file-objects/again.f.2.hfo" exit then
-   i 7 = if s" /test/fixtures/file-objects/pad.f.hfo" exit then
+   i 7 = if s" /src/core/pointer-storage.f.hfo" exit then
+   i 8 = if s" /test/fixtures/defer-unset.f.hfo" exit then
+   i 9 = if s" /test/fixtures/file-objects/pad.f.hfo" exit then
    i LOG-FIRST = if s" /test/fixtures/file-objects/log-first.f.hfo" exit then
    i PATH-MAIN = if s" /test/fixtures/file-objects/path-main.f.hfo" exit then
    i STALE-SPELL = if s" /test/fixtures/file-objects/stale-spell.f.hfo" exit then
@@ -366,7 +369,7 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
 \ writes; a rejected file writes none, and count.f's holds its INPUT.
 : CHECK-STOP ( -- )
    s" C" WHICH!
-   s" the build wrote fifty-four objects" LABEL  C$ OBJECTS FILES-C T=
+   s" the build wrote fifty-five objects" LABEL  C$ OBJECTS FILES-C T=
    C$ s" C" 0 SAME-OBJECT  C$ s" C" 1 SAME-OBJECT
    C$ s" C" 0 FOUND? 0= if exit then
    FOUND$ BYTES-B CAP FS:READ-ALL {: u:n :}
@@ -430,7 +433,7 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
 \ E's build, a fresh process as every build is: E2's process then holds E's
 \ objects alone, never the checker memory of the process that compiled them.
 : COLD-E ( CMD:command -- CMD:command )
-   s" E" WHICH!  E$ s" facts" s\" facts: compiled 2\n" STATE-E BUILD 0 max STATE-E-U !
+   s" E" WHICH!  E$ s" facts" s\" facts: compiled 3\n" STATE-E BUILD 0 max STATE-E-U !
    CMD:ERR$ {: e:str :}
    s" the build's stderr fits its buffer" LABEL  e STR:LEN STATE-CAP <= TTRUE
    e STR:LEN STATE-CAP min {: u:n :}
@@ -442,37 +445,44 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
    s" the build prints " s STR:DATA s STR:LEN 1 - >str s" " LABEL-NAMING
    STATE-E STATE-E-U @ >str s STR:CONTAINS? TTRUE ;
 
-\ The callers compile and run; the misuse and the dead code are rejected, by TAKE and FAIL.
+\ The callers compile and run; the misuse, the dead code and the byte store through an imported ptr-cell! are rejected.
 : CHECK-E ( -- )
    s" E" WHICH!
    s\" after: 0\n" E-LINE  s\" wrap: 0\n" E-LINE  s\" Hi\n" E-LINE  s\" after ran\n" E-LINE
-   s\" misuse: 70\n" E-LINE  s\" dead: 70\n" E-LINE
+   s\" misuse: 70\n" E-LINE  s\" dead: 70\n" E-LINE  s\" import: 70\n" E-LINE
    s" the misuse rejection names TAKE" LABEL
    ERR-E ERR-E-U @ >str s" error[E-MISMATCH]" STR:CONTAINS? TTRUE
    ERR-E ERR-E-U @ >str s" `FILE-OBJECTS-FACTS:TAKE`" STR:CONTAINS? TTRUE
    s" the dead-code rejection names FAIL" LABEL
-   ERR-E ERR-E-U @ >str s" error[E-DEAD-CODE]: `2` never runs: `FILE-OBJECTS-FACTS:FAIL`" STR:CONTAINS? TTRUE ;
+   ERR-E ERR-E-U @ >str s" error[E-DEAD-CODE]: `2` never runs: `FILE-OBJECTS-FACTS:FAIL`" STR:CONTAINS? TTRUE
+   s" the import's rejection names the byte pointer" LABEL
+   ERR-E ERR-E-U @ >str s" error[E-MISMATCH]: `ptr-cell!` takes ^a; the stack holds ^u8" STR:CONTAINS? TTRUE ;
 
 : COLD ( CMD:command -- CMD:command )
-   s" A" WHICH!  A$ s" " s\" compiled 7\n" STATE-A BUILD 0 max STATE-A-U !
-   A$ RUN-PROG
-   s" B" WHICH!  B$ s" second" s\" compiled 8\n" STATE-B BUILD 0 max STATE-B-U !
-   s" D" WHICH!  D$ s" shifted" s\" compiled 7\n" STATE-W BUILD drop
+   s" A" WHICH!  A$ s" " s\" compiled 9\n" STATE-A BUILD 0 max STATE-A-U !
+   s" prog" s\" Hi\nok\n" RUN-PROG
+   s" marked" s\" marked\n" RUN-PROG
+   s" B" WHICH!  B$ s" second" s\" compiled 10\n" STATE-B BUILD 0 max STATE-B-U !
+   s" D" WHICH!  D$ s" shifted" s\" compiled 9\n" STATE-W BUILD drop
    s" C" WHICH!  C$ s" stop" s\" stopped\n" STATE-W BUILD 0 max STATE-W-U !
    COLD-E ;
 
 : CHECK-COLD ( -- )
    s" A" WHICH!
-   s" the build wrote seven objects" LABEL  A$ OBJECTS FILES T=
+   s" the build wrote nine objects" LABEL  A$ OBJECTS FILES T=
+   s" the build declares the cells of count.f that mark.f and reopen.f mark" LABEL
+   STATE-A STATE-A-U @ >str s\" SPARE holds xt, MARKED data\n" STR:CONTAINS? TTRUE
    s" B" WHICH!
-   s" the build wrote eight objects" LABEL  B$ OBJECTS FILES-B T=
+   s" the build wrote ten objects" LABEL  B$ OBJECTS FILES-B T=
    s" D" WHICH!
-   s" the build wrote seven objects" LABEL  D$ OBJECTS FILES T=
+   s" the build wrote nine objects" LABEL  D$ OBJECTS FILES T=
    s" A" WHICH!  SAME-AS-D
    CHECK-MAP CHECK-STOP CHECK-EDIT CHECK-E ;
 
-\ Moves A's program and map to prog-cold and prog-cold.map, so A2 writes its own.
+\ Moves A's programs and map to prog-cold, marked-cold and prog-cold.map, so A2 writes its own.
 : COLD-ASIDE ( -- )
+   A$ s" marked-cold" JOINED-2 FS:JOIN-PATH {: m:n :}
+   A$ s" marked" IN$ JOINED-2 m >str FS:RENAME-FILE
    A$ s" prog-cold" JOINED-2 FS:JOIN-PATH {: u:n :}
    A$ s" prog" IN$ JOINED-2 u >str FS:RENAME-FILE
    A$ s" prog-cold.map" JOINED-2 FS:JOIN-PATH {: v:n :}
@@ -497,7 +507,7 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
    s" the program has E's bytes" LABEL  E$ s" prog" E$ s" prog-cold" SAME-FILE? TTRUE ;
 
 \ A build of A's files in A's out root, whose last line is the given one:
-\ it prints A's state, writes A's program and map and leaves A's seven objects
+\ it prints A's state, writes A's programs and map and leaves A's objects
 \ with D's bytes from PIECES on.
 : WARM ( CMD:command str -- CMD:command )
    {: last:str :}
@@ -506,7 +516,9 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
    s" the build prints A's state" LABEL  STATE-W u >str STATE-A STATE-A-U @ >str T$=
    s" the program has A's bytes" LABEL  A$ s" prog" A$ s" prog-cold" SAME-FILE? TTRUE
    s" the map has A's bytes" LABEL  A$ s" prog.map" A$ s" prog-cold.map" SAME-FILE? TTRUE
-   s" A's root still holds seven objects" LABEL  A$ OBJECTS FILES T=
+   s" the program of the cells marked out of order has A's bytes" LABEL
+   A$ s" marked" A$ s" marked-cold" SAME-FILE? TTRUE
+   s" A's root still holds nine objects" LABEL  A$ OBJECTS FILES T=
    SAME-AS-D ;
 
 \ A2: every object linked.
@@ -563,15 +575,15 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
 : WARM-FLIP ( CMD:command -- CMD:command )
    s" A6" WHICH!  s"  is not the file hb wrote" FLIP DAMAGED ;
 
-\ Guards a new first file: pad.f compiles, and so do main.f and mark.f, which spell its SCRATCH and FIRST,
-\ and reopen.f, which runs count.f's LATER after main.f stores into count.f's data; the other four link.
+\ Guards a new first file: pad.f compiles, and main.f and mark.f, which spell its SCRATCH and FIRST.
+\ HI-TEXT's text is now pad.f's, so reopen.f, which runs on data main.f stores, compiles; six link.
 : WARM-B ( CMD:command -- CMD:command )
    s" B2" WHICH!
    A$ s" second" s\" compiled 4\n" STATE-W BUILD {: u:n :}
    u 0 < if exit then
    s" the build prints B's state" LABEL  STATE-W u >str STATE-B STATE-B-U @ >str T$=
    s" the program has B's bytes" LABEL  A$ s" prog" B$ s" prog" SAME-FILE? TTRUE
-   s" A's root holds eight objects" LABEL  A$ OBJECTS FILES-B T=
+   s" A's root holds ten objects" LABEL  A$ OBJECTS FILES-B T=
    SAME-AS-B ;
 
 : TOOL-ARGS ( CMD:command -- CMD:command )

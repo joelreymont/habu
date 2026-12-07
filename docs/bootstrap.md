@@ -168,6 +168,15 @@ word, or one whose effect or facts change, is two commits: the first adds the
 word and its entry (src/habu/link-band.f PROVIDED-NAME$ and PROVIDED-PKG$) under
 a new name; the second, built with the first's engine, moves the callers.
 
+A primitive moved from the global table into a package's private rows is two
+commits that land together: the first adds the private rows beside the global
+ones, the second drops the global ones. The first's engine cannot build its own
+tree: src/habu/primitive-registry.f OWNED? matches a private row by its name
+alone, so the global row's body is filed where no lookup searches and the build
+stops `E-UNDEFINED` at the first caller. An hb older than the first builds the
+second only through the first's engine, since src/habu/linker.f OWNED+ lays a
+private primitive's record from the running hb's private wordlist.
+
 The link rejects a kernel object the running hb cannot read
 (src/habu/link-kernel.f READ). A change to the object's format needs a
 stage that changes the reader before the tree changes the writer. READ also

@@ -5,6 +5,7 @@
 package INTERN
 private
 EXPORT BOOT:data-base
+EXPORT BOOT:scratch-cell-mark
 
 \ error.f owns E-INTERN-REWIND but loads later: the same (code, name)
 \ is registered here.

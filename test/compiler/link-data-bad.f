@@ -29,15 +29,16 @@ CAST: ENTRY-XT ( n -- [ -- ] )
 
 
 : DATA-BODY ( -- )
-   s" variable LD-BAD  1 LD-BAD !  LD-BAD ptr-cell-mark" evaluate-closed
-   s" : LD-BAD-READ ( -- ) LD-BAD @ drop ;" evaluate-closed
-   s" LD-BAD-READ" WORD-XT  APP-ENTRY:XT!  WRITE
+   s" src/core/pointer-storage.f" included
+   s" package LD-BAD private CAST: AT ( n -- ^n ) public PERSISTED-PTR-VARIABLE SLOT  1 AT SLOT ! ;package" evaluate-closed
+   s" : LD-BAD-READ ( -- ) LD-BAD:SLOT @ drop ;" evaluate-closed
+   s" LD-BAD-READ" WORD-XT  APP-ENTRY:XT-CELL!  WRITE
    s" link-data-bad: the DATA pointer was not rejected" EXIT-STATUS:FAILURE die ;
 
 
 : EVAL-BODY ( -- )
    s\" : LD-EV ( -- ) s\" \" evaluate-closed ;" evaluate-closed
-   s" LD-EV" WORD-XT  APP-ENTRY:XT!  WRITE
+   s" LD-EV" WORD-XT  APP-ENTRY:XT-CELL!  WRITE
    s" link-data-bad: the evaluate-closed call was not rejected" EXIT-STATUS:FAILURE die ;
 
 

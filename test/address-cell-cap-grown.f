@@ -14,19 +14,7 @@ require src/lib/time.f
 package ADDRESS-CELL-CAP-GROWN
 
 75900 constant ENTRY-N
-create SLOTS ENTRY-N cells allot
-variable BASE-N
-
 : ENTRIES ( -- n ) ADDRESS-CELLS:LIVE-SPAN nip ;
-
-: GROWN ( -- )
-   ENTRIES dup BASE-N !
-   ENTRY-N >= if s" address-cell-growth: fixture has no new entries" EXIT-STATUS:FAILURE die then
-   ENTRY-N BASE-N @ - 0 ?do SLOTS i cells + ptr-cell-mark loop
-   ENTRIES ENTRY-N T=
-   SLOTS ptr-cell-mark
-   SLOTS ENTRY-N BASE-N @ - 1- cells + ptr-cell-mark
-   ENTRIES ENTRY-N T= ;
 
 PATH-CAP BUFFER: DIR  variable DIR-U
 PATH-CAP BUFFER: PATH
@@ -65,6 +53,23 @@ PATH-CAP BUFFER: PATH
 
 : CHECKS ( -- ) [: LINKED ;] CMD:WITH-COMMAND ;
 : REMOVE ( -- ) DIR$ FS:REMOVE-TREE ;
+
+\ The new entries, from FIRST-NEW to LAST-NEW, fill the list to ENTRY-N; nothing
+\ declared after them adds one before GROWN counts.
+ENTRIES constant BASE-N
+: ROOM ( -- )
+   BASE-N 2 + ENTRY-N > if s" address-cell-growth: fixture has no new entries" EXIT-STATUS:FAILURE die then ;
+ROOM
+defer FIRST-NEW ( -- )
+ENTRY-N BASE-N - 2 - PERSISTED-PTR-U8-TABLE SLOTS
+defer LAST-NEW ( -- )
+
+\ A store through `is` declares its cell again: found, it adds no entry.
+: GROWN ( -- )
+   ENTRIES ENTRY-N T=
+   [: ;] is FIRST-NEW
+   [: ;] is LAST-NEW
+   ENTRIES ENTRY-N T= ;
 
 : RUN ( -- )
    T-RESET

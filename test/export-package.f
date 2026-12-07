@@ -851,6 +851,12 @@ DYNAMIC-BUFFER XPK-ERR u8
    SB-RESET  s" `" SB-APPEND  w SB-APPEND  s" `" SB-APPEND
    SB$ XPK-ERR? ;
 
+\ --load and the verifier alone reject src for naming w, a cell word only the
+\ engine's packages reach, with the error e at the source line l.
+: XPK-CELL-WORD ( str str str str -- ) {: src:str w:str e:str l:str :}
+   src XPK-RUN-LOAD  w e XPK-REJECTED  l XPK-ERR?
+   XPK-RUN-VERIFY  w e XPK-REJECTED  l XPK-ERR? ;
+
 \ The program s is rejected for naming w, which only the engine's packages
 \ reach, and so is a user package's EXPORT of w.
 : XPK-ENGINE-ONLY ( str str -- ) {: s:str w:str :}
@@ -943,6 +949,21 @@ DYNAMIC-BUFFER XPK-ERR u8
    s" a program build cannot export BOOT's data-base (E-SEALED-PACKAGE)" T-LABEL
    XPK-RUN-BUILD 70 XPK-ASSERT-RC
    s" error[E-SEALED-PACKAGE]: `BOOT:data-base` is private to `BOOT`" XPK-ERR?
+   s" a program cannot store a quotation with xt! (E-UNDEFINED)" T-LABEL
+   S\" : T ( -- n ) 1 ;\nvariable V\n' T V xt!\n" s" xt!"
+   s" error[E-UNDEFINED]" s" 3 | ' T V xt!" XPK-CELL-WORD
+   s" a program cannot mark a pointer cell (E-UNDEFINED)" T-LABEL
+   S\" variable V\nV ptr-cell-mark\n" s" ptr-cell-mark"
+   s" error[E-UNDEFINED]" s" 2 | V ptr-cell-mark" XPK-CELL-WORD
+   s" a program cannot mark a scratch cell (E-UNDEFINED)" T-LABEL
+   S\" variable V\nV scratch-cell-mark\n" s" scratch-cell-mark"
+   s" error[E-UNDEFINED]" s" 2 | V scratch-cell-mark" XPK-CELL-WORD
+   s" a program cannot store a pointer with ptr-cell! (E-UNDEFINED)" T-LABEL
+   S\" variable V\nTYPED-VARIABLE C ^n\nV C ptr-cell!\n" s" ptr-cell!"
+   s" error[E-UNDEFINED]" s" 3 | V C ptr-cell!" XPK-CELL-WORD
+   s" a user package cannot export BOOT's xt! (E-SEALED-PACKAGE)" T-LABEL
+   s" BOOT:xt!" XPK-SEALED-FORGE$ s" BOOT:xt!"
+   s" error[E-SEALED-PACKAGE]" s" 3 | EXPORT BOOT:xt!" XPK-CELL-WORD
    s" a program cannot reach the checker's declaration table" T-LABEL
    XPK-DECLARATIONS-FORGE$ s" CHECKER-REG:DECLARATIONS" XPK-ENGINE-ONLY
    s" a program cannot reach a built body's effect cell" T-LABEL

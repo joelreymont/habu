@@ -1228,10 +1228,11 @@ DATA-SIZE 8 - constant XTCELL-OFF-MAX
 \ ordinary hb CLI routing; a saved application calls this entry before input.
 package APP-ENTRY
 private EXPORT BOOT:data-base
+EXPORT BOOT:xt!
 public
 $43A0 constant XT-CELL
 
-: XT! ( [ -- renders parses creates nominal roots ] -- )
+: XT-CELL! ( [ -- renders parses creates nominal roots ] -- )
    data-base XT-CELL + xt! ;
 ;package
 

@@ -6,7 +6,6 @@ package ADDRESS-CELL-ROLLBACK
 variable BASE-N
 variable BASE-HERE
 variable FAILED-OFF
-create OLDER CELL allot
 
 : ENTRIES ( -- n ) ADDRESS-CELLS:LIVE-SPAN nip ;
 : OFFSET ( n -- n )
@@ -26,7 +25,7 @@ create OLDER CELL allot
    ENTRIES 1- OFFSET FAILED-OFF @ > TTRUE ;
 
 : FAIL-QUOTATION ( -- )
-   s" TYPED-VARIABLE FAILED [ n -- n ] FAILED @ FAILED xt! DECLARED 12345 throw"
+   s" TYPED-VARIABLE FAILED [ n -- n ] DECLARED 12345 throw"
    evaluate-closed ;
 : FAIL-DEFER ( -- )
    s" defer FAILED ( -- n ) DECLARED 12345 throw" evaluate-closed ;
@@ -43,17 +42,6 @@ create OLDER CELL allot
    START [: FAIL-POINTER ;] catch 1 KEPT
    s" defer AFTER-POINTER ( -- n ) : INSTALL-ANSWER ( -- ) [: 42 ;] is AFTER-POINTER ; INSTALL-ANSWER AFTER-POINTER 42 T="
    evaluate-closed 1 ADDED ;
-
-: FAIL-UNORDERED ( -- )
-   s" PERSISTED-PTR-VARIABLE FAILED DECLARED 0 OLDER xt! 12345 throw"
-   evaluate-closed ;
-: UNORDERED ( -- )
-   s" a failed text's late declaration of an older cell stays" T-LABEL
-   START [: FAIL-UNORDERED ;] catch 2 KEPT
-   \ OLDER's entry is among them: declaring OLDER again adds none.
-   0 OLDER xt!  ENTRIES BASE-N @ 2 + T=
-   s" defer AFTER-UNORDERED ( -- n ) : INSTALL-OLDER ( -- ) [: 42 ;] is AFTER-UNORDERED ; INSTALL-OLDER AFTER-UNORDERED 42 T="
-   evaluate-closed 2 ADDED ;
 
 : INNER-FAILURE ( -- )
    s" PERSISTED-PTR-VARIABLE INNER-FAILED ENTRIES BASE-N @ 2 + T= 12345 throw"
@@ -75,6 +63,6 @@ create OLDER CELL allot
    align ;
 
 : RUN ( -- )
-   T-RESET THREE-SHAPES UNORDERED NESTED CUT-TEXT T-REPORT ;
+   T-RESET THREE-SHAPES NESTED CUT-TEXT T-REPORT ;
 RUN
 ;package

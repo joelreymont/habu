@@ -62,6 +62,7 @@ public
 31 constant A-NOMINAL
 
 private
+EXPORT BOOT:ptr-cell-mark
 
 \ Each entry is a datum laid where it is declared: an aligned header of ENTRY-CELLS
 \ cells, its first an address cell holding the entry declared before it, NULL-PTR
@@ -437,23 +438,13 @@ EPRIM: char+  PE-N PE-IN  PE-N PE-OUT REF PRIM-REF:CHAR-STEP EPRIM;
 
 EPRIM: @          PE-PTR-A PE-IN  PE-A PE-OUT EPRIM;
 EPRIM: !          PE-A PE-IN PE-PTR-A PE-IN EPRIM;
-\ `xt!` is `!` plus the declaration that the cell it writes holds a code-region
-\ address, for a persisted cell whose address the caller works out at run time
-\ from a table base and an entry index.
-\ What the entry still cannot say is that the pointee MUST be an execution token:
-\ there is no quotation-kinded type variable (no TVK kind admits only
-\ quotations), so `xt!` into a plain integer cell type-checks today and would
-\ have the loader shift an ordinary integer.
-\ A plain `!` of a quotation into such a cell is already rejected.
-EPRIM: xt!        PE-A PE-IN PE-PTR-A PE-IN EFIXED-ABI EPRIM;
-EPRIM: ptr-cell-mark PE-PTR-A PE-IN EPRIM;
-EPRIM: scratch-cell-mark PE-PTR-A PE-IN EPRIM;
-\ ptr-cell! is xt!'s store for a cell that holds a DATA pointer: it writes the
-\ value and declares the cell as ptr-cell-mark declares it.
-EPRIM: ptr-cell!  PE-A PE-IN PE-PTR-A PE-IN EFIXED-ABI EPRIM;
+\ `xt!` is `!` plus the declaration that the cell holds a code address. No type-variable kind admits
+\ only quotations, so into an integer cell it type-checks and the loader would shift the integer.
 EPPRIM: BOOT xt!        PE-A PE-IN PE-PTR-A PE-IN EFIXED-ABI ECLOSE-PRIVATE
 EPPRIM: BOOT ptr-cell-mark PE-PTR-A PE-IN ECLOSE-PRIVATE
 EPPRIM: BOOT scratch-cell-mark PE-PTR-A PE-IN ECLOSE-PRIVATE
+\ ptr-cell! is xt!'s store for a cell that holds a DATA pointer: it writes the
+\ value and declares the cell as ptr-cell-mark declares it.
 EPPRIM: BOOT ptr-cell!  PE-A PE-IN PE-PTR-A PE-IN EFIXED-ABI ECLOSE-PRIVATE
 \ ptr-field's b is one cell and no nominal: a field read as a pointer to a
 \ record, a span or a nominal is a pointer mint, which only a private CAST: makes.

@@ -432,9 +432,9 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
    RAN 0 T=
    WASM-HARNESS:OUT$ S\" 8\n5\n" T$=
    SB-RESET
-   S\" package ADV\nprivate\nvariable ACTION\npublic\n" SB-APPEND
+   S\" package ADV\nprivate\nTYPED-VARIABLE ACTION [ ^n -- ]\nCAST: CLAUSE ( xt -- [ ^n -- ] )\npublic\n" SB-APPEND
    S\" : MAKER ( -- ) create 0 , does> ( -- ) drop ;\n: MAIN ( -- ) ACTION @ drop ;\n" SB-APPEND
-   S\" ' MAKER;does ACTION xt!\n;package\n: MAIN ( -- ) ADV:MAIN ;\n" SB-APPEND
+   S\" ' MAKER;does CLAUSE ACTION !\n;package\n: MAIN ( -- ) ADV:MAIN ;\n" SB-APPEND
    SB$ s" clause-cell.f" SOURCE!
    s" a cell naming a does> clause places a definer no live word reaches, and its module runs to status 0" T-LABEL
    s" clause-cell.wasm" BUILD 0 T=
@@ -803,7 +803,7 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
    SB-RESET
    S\" package PROBE\nprivate\nTYPED-VARIABLE ACTION [ [ -- ] -- ]\n" SB-APPEND
    S\" TRUSTED: ACTION-XT ( -- [ [ -- ] -- ] ) ['] execute ;\npublic\n: TARGET ( -- ) 31 . ;\n" SB-APPEND
-   S\" : MAIN ( -- ) ['] TARGET ACTION @ execute ;\nACTION-XT ACTION xt!\n;package\n" SB-APPEND
+   S\" : MAIN ( -- ) ['] TARGET ACTION @ execute ;\nACTION-XT ACTION !\n;package\n" SB-APPEND
    S\" : MAIN ( -- ) PROBE:MAIN ;\n" SB-APPEND
    SB$ s" execute-cell.f" SOURCE! ;
 
@@ -811,7 +811,7 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
    SB-RESET
    S\" package PROBE\nprivate\nTYPED-VARIABLE ACTION [ [ -- ] -- n ]\n" SB-APPEND
    S\" TRUSTED: ACTION-XT ( -- [ [ -- ] -- n ] ) ['] catch ;\npublic\n: TARGET ( -- ) -37 throw ;\n" SB-APPEND
-   S\" : MAIN ( -- ) ['] TARGET ACTION @ execute . ;\nACTION-XT ACTION xt!\n;package\n" SB-APPEND
+   S\" : MAIN ( -- ) ['] TARGET ACTION @ execute . ;\nACTION-XT ACTION !\n;package\n" SB-APPEND
    S\" : MAIN ( -- ) PROBE:MAIN ;\n" SB-APPEND
    SB$ s" catch-cell.f" SOURCE! ;
 
@@ -819,7 +819,7 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
    SB-RESET
    S\" package PROBE\nprivate\nTYPED-VARIABLE ACTION [ -- ]\n" SB-APPEND
    S\" public\n: TARGET ( -- ) 31 . ;\n" SB-APPEND
-   S\" : MAIN ( -- ) ACTION @ execute ;\n' TARGET ACTION xt!\n;package\n" SB-APPEND
+   S\" : MAIN ( -- ) ACTION @ execute ;\n' TARGET ACTION !\n;package\n" SB-APPEND
    S\" : MAIN ( -- ) PROBE:MAIN ;\n" SB-APPEND
    SB$ s" word-cell.f" SOURCE! ;
 

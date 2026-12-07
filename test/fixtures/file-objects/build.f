@@ -10,6 +10,8 @@ require src/lib/fs-mutate.f
 require src/lib/fmt.f
 require src/lib/le.f
 require src/lib/build-out.f
+require src/habu/layout.f
+require src/habu/address-cells.f
 require src/habu/xref.f
 require src/habu/intern.f
 require src/compiler/native/shadow.f
@@ -23,19 +25,22 @@ package FILE-OBJECTS-BUILD
 
 PATH-CAP BUFFER: PROG-BUF
 
-: PROG$ ( -- str )
-   BUILD-OUT:BASE$ s" prog" PROG-BUF FS:JOIN-PATH {: u:n :}
+: OUT$ ( str -- str )
+   {: name:str :}
+   BUILD-OUT:BASE$ name PROG-BUF FS:JOIN-PATH {: u:n :}
    PROG-BUF u >str ;
+
+: PROG$ ( -- str ) s" prog" OUT$ ;
 
 : PAD ( -- ) s" test/fixtures/file-objects/pad.f" included ;
 : RESIDUE ( -- ) s" test/fixtures/file-objects/residue.f" included ;
 : LOAD-AGAIN ( -- ) s" test/fixtures/file-objects/again.f" included ;
 : SHAPE ( -- ) s" test/fixtures/file-objects/shape.f" included ;
 : MARK ( -- ) s" test/fixtures/file-objects/mark.f" included ;
+: DEFER-UNSET ( -- ) s" test/fixtures/defer-unset.f" included ;
+: COUNT-FILE ( -- ) DEFER-UNSET s" test/fixtures/file-objects/count.f" included ;
 
 : ROLLBACK ( -- ) s" test/fixtures/file-objects/rollback.f" included ;
-: UNALIGNED ( -- ) s" test/fixtures/file-objects/unaligned.f" included ;
-: PAST ( -- ) s" test/fixtures/file-objects/past.f" included ;
 : FLAG ( -- ) s" test/fixtures/file-objects/flag.f" included ;
 : GAP ( -- ) s" test/fixtures/file-objects/gap.f" included ;
 : NEW-WORDLIST ( -- ) s" test/fixtures/file-objects/wordlist.f" included ;
@@ -62,7 +67,7 @@ PATH-CAP BUFFER: PROG-BUF
    rc want <> if msg EXIT-STATUS:FAILURE die then ;
 
 : STOP-FILE ( -- )
-   s" test/fixtures/file-objects/count.f" included
+   COUNT-FILE
    ['] RESIDUE catch 70 s" build: STOP-FILE: residue.f not rejected" EXPECT
    ['] RESIDUE catch LINKER:E-FAILED s" build: STOP-FILE: a load after a rejected file ran" EXPECT
    [: PROG$ LINKER:WRITE ;] catch LINKER:E-FAILED
@@ -78,14 +83,6 @@ PATH-CAP BUFFER: PROG-BUF
    ['] ROLLBACK catch LINKER:E-FAILED
    s" build: STOP-INSIDE: a file's caught failed text was not rejected" EXPECT
    [: PROG$ LINKER:WRITE ;] catch LINKER:E-FAILED s" build: STOP-INSIDE: a write after a file's caught failed text ran" EXPECT ;
-
-: STOP-ALIGN ( -- )
-   ['] UNALIGNED catch E-COMP-STATE
-   s" build: STOP-ALIGN: an unaligned address cell was not rejected" EXPECT ;
-
-: STOP-PAST ( -- )
-   ['] PAST catch E-COMP-STATE
-   s" build: STOP-PAST: an address cell past its file's end was not rejected" EXPECT ;
 
 : STOP-STORE ( -- )
    ['] FLAG catch LINKER:E-STORE
@@ -106,12 +103,14 @@ variable STRINGS                      \ the bodies INTERN:EACH-STRING visited
 CAST: >DOUBLE ( n -- [ n -- n ] )
 CAST: >CELL ( n -- [ -- ^n ] )
 CAST: >RUN ( n -- [ -- ] )
+CAST: >ANSWER ( n -- [ -- n ] )
+CAST: >SPACE ( n -- ^u8 )
 
 \ The host entry of the build's word named by the string.
 : ENTRY ( str -- n ) XREF-FIND XREF-START ;
 
 \ The build's word named by the string becomes its program's entry.
-: ENTRY! ( str -- ) ENTRY >RUN APP-ENTRY:XT! ;
+: ENTRY! ( str -- ) ENTRY >RUN APP-ENTRY:XT-CELL! ;
 
 \ The record's name, then its fields.
 : RECORD. ( n -- )
@@ -133,14 +132,48 @@ CAST: >RUN ( n -- [ -- ] )
    s" FILE-OBJECTS-COUNT:TALLY" ENTRY >CELL execute @ .
    s" FILE-OBJECTS-COUNT:HI" ENTRY >RUN execute ;
 
+\ Defines the build's word answering its space's start, which only a package importing BOOT's data-base reads.
+: SPACE-WORD ( -- )
+   SB-RESET
+   s" package FILE-OBJECTS-SPACE private EXPORT BOOT:data-base public : START ( -- n ) data-base " SB-APPEND
+   BOOT:IMAGE-BASE-CELL FMT:SB-INT
+   s"  + @ ; ;package" SB-APPEND
+   SB$ evaluate-closed ;
+
+: SPACE-START ( -- n ) s" FILE-OBJECTS-SPACE:START" ENTRY >ANSWER execute ;
+
+\ The build's cell entries, after SPACE-WORD.
+: CELL-ENTRIES ( -- ^n n )
+   SPACE-START >SPACE {: at:^ :}
+   at  here NULL-PTR - SPACE-START - >str ADDRESS-CELLS:DATA-SPAN ;
+
+\ What the entry of the named variable's cell declares it to hold.
+: HOLDS$ ( str -- str )
+   ENTRY >CELL execute NULL-PTR - SPACE-START - {: off:n :}
+   CELL-ENTRIES {: entries:^ count:n :}
+   count 0 ?do
+      entries i cells + @ {: entry:n :}
+      entry RELOC:XTCELL-OFF-MASK and off = if
+         entry RELOC:XTCELL-DATA-TAG and 0<> if s" data" else s" xt" then
+         unloop exit
+      then
+   loop
+   s" nothing" ;
+
+\ The entries later files gave count.f's cells.
+: LATE-CELLS. ( -- )
+   s" SPARE holds " type  s" FILE-OBJECTS-COUNT:SPARE" HOLDS$ type
+   s" , MARKED " type  s" FILE-OBJECTS-COUNT:MARKED" HOLDS$ type cr ;
+
 : BODY ( -- )
    ndict@ {: first:n :}
    SECOND? if PAD then
+   s" src/core/pointer-storage.f" included   \ main.f's definers: a kernel build defines no require
    SHIFTED? if                     \ moves later files' records, emissions, wordlist ids and data
       s" package FILE-OBJECTS-SHIFT public : ONE ( -- n ) 1 ; ;package" evaluate-closed
       24 allot
    then
-   s" test/fixtures/file-objects/count.f" included
+   COUNT-FILE
    SHAPE
    s" : FILE-OBJECTS-BODY-SUM ( n n -- n ) + ;" evaluate-closed
    8 allot
@@ -150,7 +183,34 @@ CAST: >RUN ( n -- [ -- ] )
    MARK
    LOAD-AGAIN LOAD-AGAIN
    PROG$ LINKER:WRITE
-   first STATE.  RUN-WORDS ;
+   s" FILE-OBJECTS-MARK:RUN" ENTRY!  s" marked" OUT$ LINKER:WRITE
+   first STATE.  RUN-WORDS  SPACE-WORD LATE-CELLS. ;
+
+\ ---- stop mode's caught text that declares an older cell ----
+: ENTRIES-N ( -- n ) CELL-ENTRIES nip ;
+\ The offset of entry i's cell from the space's start.
+: CELL-OFF ( n -- n )
+   cells CELL-ENTRIES drop + @ RELOC:XTCELL-OFF-MASK and ;
+
+: STOP-OLDER ( -- )
+   s" src/core/pointer-storage.f" included
+   DEFER-UNSET
+   SPACE-WORD
+   s" package FILE-OBJECTS-OLDER private EXPORT BOOT:xt! public variable OLDER : DECLARE ( -- ) 0 OLDER xt! ; ;package"
+   evaluate-closed
+   ENTRIES-N {: before:n :}
+   [: s" PERSISTED-PTR-VARIABLE FOB-FAILED FILE-OBJECTS-OLDER:DECLARE 12345 throw" evaluate-closed ;] catch
+   12345 s" build: STOP-OLDER: the text did not throw its code" EXPECT
+   ENTRIES-N before 2 +
+   s" build: STOP-OLDER: a failed text's late declaration of an older cell did not stay" EXPECT
+   s" FILE-OBJECTS-OLDER:DECLARE" ENTRY >RUN execute
+   ENTRIES-N before 2 + s" build: STOP-OLDER: declaring the older cell again added an entry" EXPECT
+   s" defer FOB-AFTER-OLDER ( -- n ) : FOB-INSTALL ( -- ) [: 42 ;] is FOB-AFTER-OLDER ; FOB-INSTALL" evaluate-closed
+   ENTRIES-N before 3 + s" build: STOP-OLDER: a later declaration did not add one entry" EXPECT
+   before 2 + CELL-OFF  before CELL-OFF  > bool>n -1
+   s" build: STOP-OLDER: the later cell does not lie past the failed one" EXPECT
+   s" FOB-AFTER-OLDER" ENTRY >ANSWER execute
+   42 s" build: STOP-OLDER: the later defer does not run its quotation" EXPECT ;
 
 \ ---- stop mode's later builds: a compile after a link, edit sequences, the twins ----
 PATH-CAP BUFFER: DIR-BUF
@@ -201,12 +261,12 @@ PATH-CAP BUFFER: FIFTH-BUF
    s type  one FMT:.INT space  two FMT:.INT space  three FMT:.INT ;
 
 : MIXED-BUILD ( -- n )
-   [: s" app" RTARGET:HOST-TARGET [: s" test/fixtures/file-objects/count.f" included  SHAPE ;] LINKER:WITH ;]
+   [: s" app" RTARGET:HOST-TARGET [: COUNT-FILE  SHAPE ;] LINKER:WITH ;]
    catch RESULT ;
 
 \ count.f alone, then count.f and shape.f twice: shape.f compiles after count.f links.
 : MIXED ( -- )
-   [: s" app" RTARGET:HOST-TARGET [: s" test/fixtures/file-objects/count.f" included ;] LINKER:WITH ;]
+   [: s" app" RTARGET:HOST-TARGET [: COUNT-FILE ;] LINKER:WITH ;]
    catch RESULT {: one:n :}
    MIXED-BUILD {: two:n :}
    MIXED-BUILD {: three:n :}
@@ -443,7 +503,8 @@ PATH-CAP BUFFER: FIFTH-BUF
 \ kernel defines no require (h.f's `require` is E-UNDEFINED).
 : STORES-BUILD ( -- n )
    [: s" app" RTARGET:HOST-TARGET
-      [: s" src/core/pointer-storage.f" included  STORES-H$ included  STORES-S$ included  STORES-R$ included ;]
+      [: s" src/core/pointer-storage.f" included  DEFER-UNSET
+         STORES-H$ included  STORES-S$ included  STORES-R$ included ;]
       LINKER:WITH ;]
    catch RESULT ;
 
@@ -464,16 +525,16 @@ PATH-CAP BUFFER: FIFTH-BUF
    STORES-S$ size FS:APPEND-FILE
    STORES-S$ s\"  FILE-OBJECTS-STORES:SIZE !\n: INSTALL ( -- ) [: " FS:APPEND-FILE
    STORES-S$ lit FS:APPEND-FILE
-   STORES-S$ s\"  ;] FILE-OBJECTS-STORES:HOOK xt! ;\nINSTALL\n" FS:APPEND-FILE ;
+   STORES-S$ s\"  ;] is FILE-OBJECTS-STORES:HOOK ;\nINSTALL\n" FS:APPEND-FILE ;
 
 \ r.f reads h.f's TABLE, SIZE and HOOK, which s.f stores: NOTE's edit compiles s.f alone, and a new entry 0, SIZE, entry
 \ 0 string's bytes or code in HOOK's quotation each compile r.f too. The cold build compiles pointer-storage.f as well.
 : BY-STORES ( -- )
    s" stores" DIR$ FS:MAKE-DIR
-   STORES-H$ s\" package FILE-OBJECTS-STORES public PERSISTED-PTR-U8-TABLE-VARIABLE TABLE variable SIZE variable HOOK ;package\n"
+   STORES-H$ s\" package FILE-OBJECTS-STORES public PERSISTED-PTR-U8-TABLE-VARIABLE TABLE variable SIZE defer HOOK ( -- n ) ;package\n"
    FS:WRITE-ALL
    s" note" s" alpha" s" ALPHA" s" 2" s" 42" STORES-S!
-   STORES-R$ s\" package FILE-OBJECTS-STORES-R\nCAST: XT ( n -- [ -- n ] )\npublic\nFILE-OBJECTS-STORES:SIZE @ constant N\nFILE-OBJECTS-STORES:TABLE @ 0 ptr-field @ c@ constant C\nFILE-OBJECTS-STORES:HOOK @ XT execute constant Q\n;package\n"
+   STORES-R$ s\" package FILE-OBJECTS-STORES-R\npublic\nFILE-OBJECTS-STORES:SIZE @ constant N\nFILE-OBJECTS-STORES:TABLE @ 0 ptr-field @ c@ constant C\nFILE-OBJECTS-STORES:HOOK constant Q\n;package\n"
    FS:WRITE-ALL
    STORES-BUILD {: one:n :}
    s" nota" s" alpha" s" ALPHA" s" 2" s" 42" STORES-S!
@@ -499,8 +560,6 @@ PATH-CAP BUFFER: SEQ-DIR  variable SEQ-DIR-U   \ the directory the build loads f
    d STR:DATA SEQ-DIR d STR:LEN BYTE-COPY  d STR:LEN SEQ-DIR-U ! ;
 : SEQ-DIR$ ( -- str ) SEQ-DIR SEQ-DIR-U @ >str ;
 
-CAST: >ANSWER ( n -- [ -- n ] )
-
 : Q! ( str -- ) ENTRY >ANSWER execute SEEN-Q ! ;
 
 \ The line's text, then four builds' compiled counts and Qs, then a cold build's
@@ -518,20 +577,21 @@ CAST: >ANSWER ( n -- [ -- n ] )
 \ compiles it whatever its bytes, so an edit writes p.f alone.
 : OWN-P! ( str str -- )
    {: d:str lit:str :}
-   d OWN-P$ s\" package FILE-OBJECTS-OWN public variable HOOK\n: INSTALL ( -- ) [: " FS:WRITE-ALL
+   d OWN-P$ s\" package FILE-OBJECTS-OWN public defer HOOK ( -- n )\n: INSTALL ( -- ) [: " FS:WRITE-ALL
    d OWN-P$ lit FS:APPEND-FILE
-   d OWN-P$ s\"  ;] HOOK xt! ;\nINSTALL\n;package\n" FS:APPEND-FILE ;
+   d OWN-P$ s\"  ;] is HOOK ;\nINSTALL\n;package\n" FS:APPEND-FILE ;
 
 \ The directory's r.f, which runs HOOK's quotation.
 : OWN-R! ( str -- )
    {: d:str :}
-   d OWN-R$ s\" package FILE-OBJECTS-OWN-R\nCAST: XT ( n -- [ -- n ] )\npublic\nFILE-OBJECTS-OWN:HOOK @ XT execute constant Q\n;package\n"
+   d OWN-R$ s\" package FILE-OBJECTS-OWN-R\npublic\nFILE-OBJECTS-OWN:HOOK constant Q\n;package\n"
    FS:WRITE-ALL ;
 
 : OWN-BUILD ( str -- n )
    SEQ-DIR!  -1 SEEN-Q !
    [: s" app" RTARGET:HOST-TARGET
-      [: SEQ-DIR$ OWN-P$ included  SEQ-DIR$ OWN-R$ included  s" FILE-OBJECTS-OWN-R:Q" Q! ;]
+      [: DEFER-UNSET
+         SEQ-DIR$ OWN-P$ included  SEQ-DIR$ OWN-R$ included  s" FILE-OBJECTS-OWN-R:Q" Q! ;]
       LINKER:WITH ;]
    catch RESULT ;
 
@@ -564,16 +624,17 @@ CAST: >ANSWER ( n -- [ -- n ] )
 \ The directory's h.f holding HOOK, m.f storing MAKE's answer into HOOK, and r.f running HOOK.
 : THROUGH-REST! ( str -- )
    {: d:str :}
-   d THROUGH-H$ s\" package FILE-OBJECTS-THROUGH public variable HOOK ;package\n" FS:WRITE-ALL
-   d THROUGH-M$ s\" package FILE-OBJECTS-THROUGH-M public\n: STORE ( -- ) FILE-OBJECTS-THROUGH-P:MAKE FILE-OBJECTS-THROUGH:HOOK xt! ;\nSTORE\n;package\n"
+   d THROUGH-H$ s\" package FILE-OBJECTS-THROUGH public defer HOOK ( -- n ) ;package\n" FS:WRITE-ALL
+   d THROUGH-M$ s\" package FILE-OBJECTS-THROUGH-M public\n: STORE ( -- ) FILE-OBJECTS-THROUGH-P:MAKE is FILE-OBJECTS-THROUGH:HOOK ;\nSTORE\n;package\n"
    FS:WRITE-ALL
-   d THROUGH-R$ s\" package FILE-OBJECTS-THROUGH-R\nCAST: XT ( n -- [ -- n ] )\npublic\nFILE-OBJECTS-THROUGH:HOOK @ XT execute constant Q\n;package\n"
+   d THROUGH-R$ s\" package FILE-OBJECTS-THROUGH-R\npublic\nFILE-OBJECTS-THROUGH:HOOK constant Q\n;package\n"
    FS:WRITE-ALL ;
 
 : THROUGH-BUILD ( str -- n )
    SEQ-DIR!  -1 SEEN-Q !
    [: s" app" RTARGET:HOST-TARGET
-      [: SEQ-DIR$ THROUGH-H$ included  SEQ-DIR$ THROUGH-P$ included  SEQ-DIR$ THROUGH-M$ included
+      [: DEFER-UNSET
+         SEQ-DIR$ THROUGH-H$ included  SEQ-DIR$ THROUGH-P$ included  SEQ-DIR$ THROUGH-M$ included
          SEQ-DIR$ THROUGH-R$ included  s" FILE-OBJECTS-THROUGH-R:Q" Q! ;]
       LINKER:WITH ;]
    catch RESULT ;
@@ -700,13 +761,12 @@ RECORD-CAP BUFFER: WARM-RECORD   variable WARM-RECORD-U
    s" app" RTARGET:HOST-TARGET [: STOP-FILE ;] LINKER:WITH
    s" app" RTARGET:HOST-TARGET [: STOP-BODY ;] LINKER:WITH
    s" app" RTARGET:HOST-TARGET [: STOP-INSIDE ;] LINKER:WITH
-   s" app" RTARGET:HOST-TARGET [: STOP-ALIGN ;] LINKER:WITH
-   s" app" RTARGET:HOST-TARGET [: STOP-PAST ;] LINKER:WITH
    s" app" RTARGET:HOST-TARGET [: STOP-STORE ;] LINKER:WITH
    s" app" RTARGET:HOST-TARGET [: STOP-GAP ;] LINKER:WITH
    s" app" RTARGET:HOST-TARGET [: STOP-WORDLIST ;] LINKER:WITH
    MIXED EDITS TAILS SHARES LAIDS PRIVS PARTS TWINS ORDERS NONES BY-WORD BY-RUN
    BY-STORES BY-GAIN BY-OWN BY-THROUGH BY-FULL
+   s" app" RTARGET:HOST-TARGET [: STOP-OLDER ;] LINKER:WITH
    s" stopped" type cr ;
 
 \ ---- facts mode: a body compiled against the words count.f and facts.f define ----
@@ -731,10 +791,15 @@ RECORD-CAP BUFFER: WARM-RECORD   variable WARM-RECORD-U
    [: s" : FOB-DEAD ( -- ) FILE-OBJECTS-FACTS:FAIL 2 drop ;" evaluate-closed ;]
    catch s" dead: " CODE. ;
 
+\ An import of ptr-cell! keeps its cell-width rule; its effect alone, ( a ^a -- ), admits a ^u8.
+: FACTS-IMPORT ( -- )
+   [: s" package FILE-OBJECTS-IMPORT private EXPORT BOOT:ptr-cell! : PUT ( u8 ^u8 -- ) ptr-cell! ; ;package" evaluate-closed ;]
+   catch s" import: " CODE. ;
+
 \ FOB-AFTER, once it compiles, is the program's entry.
 \ The rejections come after the write: a rejected definition fails the build (STOP-BODY).
 : FACTS-BODY ( -- )
-   s" test/fixtures/file-objects/count.f" included
+   COUNT-FILE
    s" test/fixtures/file-objects/facts.f" included
    FACTS-AFTER {: after:n :}
    FACTS-WRAP
@@ -744,7 +809,7 @@ RECORD-CAP BUFFER: WARM-RECORD   variable WARM-RECORD-U
       s" after ran" type cr
    then
    PROG$ LINKER:WRITE
-   FACTS-MISUSE FACTS-DEAD ;
+   FACTS-MISUSE FACTS-DEAD FACTS-IMPORT ;
 
 : FACTS ( -- )
    s" app" RTARGET:HOST-TARGET [: FACTS-BODY ;] LINKER:WITH

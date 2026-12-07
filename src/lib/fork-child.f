@@ -11,6 +11,8 @@
 
 package FORK-CHILD
 private
+EXPORT BOOT:ptr-cell-mark
+EXPORT BOOT:xt!
 
 PERSISTED-PTR-VARIABLE HEAD
 

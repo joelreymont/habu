@@ -45,6 +45,9 @@ require src/lib/ffi-abi.f
 
 package LINKER
 private
+EXPORT BOOT:ptr-cell!
+EXPORT BOOT:scratch-cell-mark
+EXPORT BOOT:xt!
 
 \ The linker's failed build: -9690..-9699, minted here, in the package its codes
 \ belong to (docs/forth-card.md § 6).

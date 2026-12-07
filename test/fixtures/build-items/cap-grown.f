@@ -9,15 +9,13 @@ private
 69999 constant LAST
 : STORE ( -- ) [: 41 + ;] LAST QS ! ;
 STORE
-variable MARKED
 
 : ENTRIES ( -- n ) ADDRESS-CELLS:LIVE-SPAN nip ;
 
 public
 : PRINT ( -- )
    1 LAST QS @ execute .
-   ENTRIES ADDRESS-CELLS:BOOT-CAP > bool>n .
-   ENTRIES {: before:n :}  MARKED ptr-cell-mark  ENTRIES before - . ;
+   ENTRIES ADDRESS-CELLS:BOOT-CAP > bool>n . ;
 ;package
 
 : MAIN ( -- ) BITEM-CAP-GROWN:PRINT ;

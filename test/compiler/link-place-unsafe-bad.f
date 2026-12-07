@@ -21,7 +21,7 @@ CAST: ENTRY-XT ( n -- [ -- ] )
 : BODY ( -- )
    s" test/compiler/link-place-fixture.f" included
    s" PL-MAKE" XREF-FIND XREF-START ENTRY-XT
-   APP-ENTRY:XT!
+   APP-ENTRY:XT-CELL!
    s" LINK-PLACE-UNSAFE-ARMED" type cr
    1 SCRIPT-ARGV$ LINKER:WRITE
    s" link-place-unsafe: PL-MAKE was not rejected" EXIT-STATUS:FAILURE die ;

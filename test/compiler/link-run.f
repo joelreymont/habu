@@ -1,8 +1,8 @@
 \ link-run.f - LINKER:WRITE's stripped programs, run, their kernel the
 \ tree's kernel object. One build stores each of four entries and writes a
 \ program for it: LR-HI prints `Hi` and exits 0; LR-THROW prints nothing and
-\ exits 3, its uncaught throw code; LR-XT stores a quotation with xt! at run
-\ time and prints `Hi` only if the product's MARK accepts its address-cell
+\ exits 3, its uncaught throw code; LR-XT installs a quotation in a `defer` at
+\ run time and prints `Hi` only if the product's MARK accepts its address-cell
 \ header and index; LR-DEEP overflows the machine stack and exits 102 through
 \ the crash path the start-up installs. Each file's text load is under 128 KiB,
 \ which the whole kernel alone exceeds: only the kernel code the program reaches is
@@ -45,17 +45,18 @@ create PROG-BUF PATH-CAP allot
 
 
 : FIXTURE ( -- )
+   s" test/fixtures/defer-unset.f" included
    s" : LR-HI ( -- ) 72 emit 105 emit cr ;" evaluate-closed
    s" : LR-THROW ( -- ) 3 throw ;" evaluate-closed
-   s" variable LR-V" evaluate-closed
-   s" : LR-XT ( -- ) [: ;] LR-V xt!  LR-HI ;" evaluate-closed
+   s" defer LR-V ( -- )" evaluate-closed
+   s" : LR-XT ( -- ) [: ;] is LR-V  LR-HI ;" evaluate-closed
    s" : LR-REC ( n -- n ) 1 + recurse 1 + ;" evaluate-closed
    s" : LR-DEEP ( -- ) 0 LR-REC drop ;" evaluate-closed ;
 
 
 : STORE-ENTRY ( str -- )
    XREF-FIND XREF-START ENTRY-XT
-   APP-ENTRY:XT! ;
+   APP-ENTRY:XT-CELL! ;
 
 
 : WRITE-PROG ( str str -- )

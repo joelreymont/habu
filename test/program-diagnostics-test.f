@@ -46,24 +46,6 @@ package PROGRAM-DIAGNOSTICS
    path RUN-LOAD
    path needle EXPECT-DIAGNOSTIC ;
 
-\ stderr is one engine exit line: the text, " lr 0x", the lr's 16 hex digits
-\ and a newline.
-: EXPECT-DIE-LINE ( str str -- )
-   {: text:str label:str :}
-   SB-RESET text SB-APPEND s"  lr 0x" SB-APPEND
-   SB$ {: want:str :}  want STR:LEN {: wantu:n :}
-   GT-ERR$ {: err:str :}  err STR:LEN {: erru:n :}
-   erru wantu 17 + <> if label GE-FAIL then
-   err STR:DATA wantu >str want STR:= 0= if label GE-FAIL then
-   true erru 1- wantu ?do err STR:DATA i + c@ STR:HEX-DIGIT? and loop
-   0= if label GE-FAIL then
-   err STR:DATA erru + 1- c@ GE-LF <> if label GE-FAIL then ;
-
-: NEGATIVE-LINE ( str n str str -- )
-   {: path:str rc:n marker:str text:str :}
-   path rc marker text NEGATIVE
-   text path EXPECT-DIE-LINE ;
-
 \ A bootstrap-created word's cell rejected where its signature promises another
 \ type: the record names both.
 : CREATED-MISMATCH ( str str str -- )
@@ -77,10 +59,6 @@ package PROGRAM-DIAGNOSTICS
    GT-ERR$ s" error[" STR:COUNT-SUB ;
 
 : NEGATIVES ( -- )
-   s" test/address-cell-kind-bad.f" 96 s" ADDRESS-CELL-KIND-ARMED"
-      s" E-XTKIND habu: address cell kind mismatch" NEGATIVE-LINE
-   s" test/xt-cell-band-bad.f" 96 s" XT-CELL-BAND-ARMED"
-      s" E-XTBAND habu: address cell out of range" NEGATIVE-LINE
    s" test/enum-ctor-collide-bad.f" s" enum-ctor-collide-bad.f:17:1" DIAGNOSTIC
    s" error[E-BAD-DECLARATION]" s" test/enum-ctor-collide-bad.f" GE-EXPECT-ERR-HAS
    s" ^ generated declaration already defined" s" test/enum-ctor-collide-bad.f"

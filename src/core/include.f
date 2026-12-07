@@ -231,6 +231,9 @@ public
 \ layer uses only core bytes, mappings and the bounded realpath OS primitive.
 package SOURCE-ROOT
 EXPORT BOOT:data-base
+EXPORT BOOT:ptr-cell!
+EXPORT BOOT:scratch-cell-mark
+EXPORT BOOT:xt!
 EXPORT CHECK:ROOT-MOVER
 EXPORT LOADER:INCLUDE-FALSE
 EXPORT LOADER:INCLUDE-TRUE
@@ -1993,6 +1996,7 @@ SOURCE-UNIT:RESET
 
 package LOADER
 EXPORT BOOT:data-base
+EXPORT BOOT:xt!
 
 : LOADER-TOK-A ( -- n )   data-base TKA-CELL + @ ;
 : LOADER-TOK-U ( -- n )   data-base TKL-CELL + @ ;
