@@ -1425,7 +1425,7 @@ STRUCTURE leaf DERIVE addr
 \ The members of path's `|` chain.
 : CHAIN-MEMBERS ( ^syntax n -- n )
    {: state path:n :}
-   state path s" |" OPERATOR? 0= if 1 exit then
+   state path OP-ALTERNATIVE OP? 0= if 1 exit then
    state state path NODE-A@ RECURSE state state path NODE-B@ RECURSE + ;
 
 \ Union u, 0 for none, and the groups of s m o for each member m of
@@ -1433,7 +1433,7 @@ STRUCTURE leaf DERIVE addr
 : PATH-UNION ( ^plan n n n n n -- n )
    {: plan u:n at:n s:n path:n o:n :}
    plan TREE {: state :}
-   state path s" |" OPERATOR? if
+   state path OP-ALTERNATIVE OP? if
       plan u at s state path NODE-A@ o RECURSE {: v:n :}
       plan v at s state path NODE-B@ o RECURSE exit
    then
@@ -1454,15 +1454,15 @@ STRUCTURE leaf DERIVE addr
    then
    state path NODE-A@ {: x:n :}
    state path NODE-B@ {: y:n :}
-   state path s" ^" OPERATOR? if plan items at o x s RECURSE exit then
-   state path s" /" OPERATOR? if
+   state path OP-INVERSE OP? if plan items at o x s RECURSE exit then
+   state path OP-SEQUENCE OP? if
       state ANONYMOUS {: f:n :}
       plan items at s x f RECURSE
       plan items at f y o RECURSE
       plan [: plan plan PLAN-FRESH @ plan f VAR +INDEX plan PLAN-FRESH ! ;]
          IN-STATEMENT exit
    then
-   state path s" |" OPERATOR? if
+   state path OP-ALTERNATIVE OP? if
       \ Each member reads at least once: reject a long chain before it is built.
       plan state path CHAIN-MEMBERS CHECK-READS
       plan 0 at s path o PATH-UNION {: u:n :}

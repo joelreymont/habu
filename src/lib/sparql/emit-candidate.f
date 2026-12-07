@@ -7,6 +7,7 @@ require src/lib/sparql/segs.f
 require src/lib/vector.f
 require src/lib/sparql/iri.f
 require src/lib/sparql/pattern.f
+require src/lib/sparql/expression.f
 require src/lib/sparql/statement.f
 require src/lib/sort.f
 require src/lib/sparql/emit-plan.f
@@ -62,7 +63,7 @@ private
    0 list begin dup 0<> while
       {: each:n :}
       state each NODE-A@ {: m:n :}
-      state m s" ^" OPERATOR? inverse xor 0= if
+      state m OP-INVERSE OP? inverse xor 0= if
          inverse if state m NODE-A@ else m then
          state swap rot CONS
       then

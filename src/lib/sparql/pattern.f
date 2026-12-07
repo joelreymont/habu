@@ -158,29 +158,22 @@ defer SUBQUERY ( ^syntax -- n )
       state s" / or |" [: GROUP-FOLLOWS? ;] CLOSE-PAREN exit
    then state [: nested PATH-FOLLOWS? ;] PATH-IRI ;
 
-\ Whether the node is a path of the operator.
-: OPERATOR? ( ^syntax n str -- bool )
-   {: state node:n op:str :}
-   state node NODE-K N-PATH <> if false exit then
-   state node TEXT$ op STR:= ;
-
 \ Whether path n is a walk.
 : WALK? ( ^syntax n -- bool )
-   {: state path:n :}
-   state path s" *" OPERATOR? state path s" +" OPERATOR? or
-   state path s" ?" OPERATOR? or ;
+   NODE-OP@ OP-ZERO-OR-MORE OP-ZERO-OR-ONE BETWEEN? ;
 
 \ Whether path n can take no step: whether it matches the empty path.
 : MATCHES-EMPTY? ( ^syntax n -- bool )
    {: state path:n :}
-   state path s" *" OPERATOR? state path s" ?" OPERATOR? or if true exit then
-   state path s" +" OPERATOR? state path s" ^" OPERATOR? or if
+   state path NODE-OP@ {: op:n :}
+   op OP-ZERO-OR-MORE = op OP-ZERO-OR-ONE = or if true exit then
+   op OP-ONE-OR-MORE = op OP-INVERSE = or if
       state state path NODE-A@ RECURSE exit
    then
-   state path s" |" OPERATOR? if
+   op OP-ALTERNATIVE = if
       state state path NODE-A@ RECURSE state state path NODE-B@ RECURSE or exit
    then
-   state path s" /" OPERATOR? if
+   op OP-SEQUENCE = if
       state state path NODE-A@ RECURSE state state path NODE-B@ RECURSE and exit
    then false ;
 
@@ -188,7 +181,7 @@ defer SUBQUERY ( ^syntax -- n )
 \ operand.
 : UNWALK ( ^syntax n -- n )
    {: state path:n :}
-   state path s" |" OPERATOR? if
+   state path OP-ALTERNATIVE OP? if
       state path state state path NODE-A@ RECURSE NODE-A!
       state path state state path NODE-B@ RECURSE NODE-B! path exit
    then
@@ -200,24 +193,25 @@ defer SUBQUERY ( ^syntax -- n )
    {: state op:str path:n :}
    op s" +" STR:= state path MATCHES-EMPTY? and if s" *" else op then
    {: walk:str :}
+   N-PATH walk OP-OF {: number:n :}
    state path WALK? if
-      state path walk OPERATOR? if path exit then
-      state path s" *" OPERATOR? 0= if
+      state path number OP? if path exit then
+      state path OP-ZERO-OR-MORE OP? 0= if
          state path s" *" TEXT!  state path OP-ZERO-OR-MORE NODE-OP!
       then
       state path state state path NODE-A@ UNWALK NODE-A! path exit
    then
-   walk s" ?" STR:= if state N-PATH walk path 0 OPERATOR-NODE exit then
+   number OP-ZERO-OR-ONE = if state N-PATH walk path 0 OPERATOR-NODE exit then
    state N-PATH walk state path UNWALK 0 OPERATOR-NODE ;
 
 \ The inverse of path n: ^^X is X, ^(X a) is (^X) a, and ^(X|Y) is ^X|^Y.
 : INVERSE-PATH ( ^syntax n -- n )
    {: state path:n :}
-   state path s" ^" OPERATOR? if state path NODE-A@ exit then
+   state path OP-INVERSE OP? if state path NODE-A@ exit then
    state path WALK? if
       state path state state path NODE-A@ RECURSE NODE-A! path exit
    then
-   state path s" |" OPERATOR? if
+   state path OP-ALTERNATIVE OP? if
       state path state state path NODE-A@ RECURSE NODE-A!
       state path state state path NODE-B@ RECURSE NODE-B! path exit
    then state N-PATH s" ^" path 0 OPERATOR-NODE ;
