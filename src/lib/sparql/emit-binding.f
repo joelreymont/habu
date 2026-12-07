@@ -741,7 +741,7 @@ private
    p SPREAD-PART-SQL @ {: sql:^ :}
    sql NULL-PTR <> if v sql +REL exit then
    plan v alias p SPREAD-PART-TEXT @ +COL
-   p SPREAD-PART-COPIES @ v REL-COPIES +! ;
+   p SPREAD-PART-COPIES @ v +COPIES ;
 
 \ The guarded entry whose value is the rel, NULL-PTR for another rel.
 : GUARD-OF ( ^plan ^rel -- ^guarded )

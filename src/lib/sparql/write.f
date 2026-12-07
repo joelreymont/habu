@@ -43,36 +43,41 @@ STRUCTURE sink DERIVE addr
 \ children nest.
 : WRITE-REL ( ^sink ^rel -- )
    {: k:^ r:^ :}
-   r REL-FIRST @ begin dup NULL-PTR <> while
+   r REL-FIRST@ begin dup NULL-PTR <> while
       {: p:^ :} k p PIECE-TEXT @ SINK+ p PIECE-REL @ {: ch:^ :}
       ch NULL-PTR <> if k ch RECURSE then
       r p NEXT-PIECE
    repeat drop
    r OPEN? if k r OPEN$ SINK+ then ;
 
-\ The rel's digest, keyed by k0 k1, taken and kept unless it has one. Each
-\ rel it takes one of gets a state in the arena, cut back once its digest
-\ is taken, so the arena holds one state per level of nesting at most.
+\ The rel's digest, keyed by k0 k1, taken unless its tail keeps one and
+\ kept there; a rel with no tail makes none and is hashed at each call.
+\ Each rel it takes one of gets a state in the arena, cut back once its
+\ digest is taken, so the arena holds one state per level of nesting at
+\ most.
 : DIGEST ( ^ARENA:arena n n ^rel -- n )
    {: work:^ k0:n k1:n r:^ :}
-   r REL-DIGEST @ 0<> if r REL-DIGEST @ exit then
+   r REL-TAIL @ {: tl:^ :}
+   tl NULL-PTR <> if
+      tl TAIL-DIGEST @ 0<> if tl TAIL-DIGEST @ exit then
+   then
    work ARENA:MARK {: mark:n :}
    work ARENA:ALLOCATOR [type] SIPHASH:state ALLOC:NEW {: sip:^ :}
    sip k0 k1 SIPHASH:INIT
-   r REL-FIRST @ begin dup NULL-PTR <> while
+   r REL-FIRST@ begin dup NULL-PTR <> while
       {: p:^ :} sip p PIECE-TEXT @ SIPHASH:ABSORB$ p PIECE-REL @ {: ch:^ :}
       ch NULL-PTR <> if sip work k0 k1 ch RECURSE SIPHASH:ABSORB-WORD then
       r p NEXT-PIECE
    repeat drop
    r OPEN? if sip r OPEN$ SIPHASH:ABSORB$ then
    sip SIPHASH:FINISH {: h:n :} work mark ARENA:CUT
-   h r REL-DIGEST ! h ;
+   tl NULL-PTR <> if h tl TAIL-DIGEST ! then h ;
 
 \ The bytes WRITE-REL writes of the rel, counted without writing or
 \ allocating.
 : SQL-LEN ( ^rel -- n )
    {: r:^ :}
-   0 r REL-FIRST @ begin dup NULL-PTR <> while
+   0 r REL-FIRST@ begin dup NULL-PTR <> while
       {: p:^ :} p PIECE-TEXT @ STR:LEN + p PIECE-REL @ {: ch:^ :}
       ch NULL-PTR <> if ch RECURSE + then
       r p NEXT-PIECE
@@ -83,7 +88,7 @@ STRUCTURE sink DERIVE addr
 \ them, counted without writing or allocating.
 : COPIES ( ^rel -- n )
    {: r:^ :}
-   r REL-COPIES @ r REL-FIRST @ begin dup NULL-PTR <> while
+   r REL-COPIES@ r REL-FIRST@ begin dup NULL-PTR <> while
       {: p:^ :} p PIECE-REL @ {: ch:^ :}
       ch NULL-PTR <> if ch RECURSE + then
       r p NEXT-PIECE
@@ -137,7 +142,7 @@ STRUCTURE cursors DERIVE addr
    {: v:^ r:^ :}
    r NULL-PTR = if exit then
    v VEC:PUSH {: f:^ :} r f FRAME-REL ! 0 f FRAME-OFF !
-   f r REL-FIRST @ AT-PIECE ;
+   f r REL-FIRST@ AT-PIECE ;
 
 \ Moves the cursor past the part it stands at: from a child into its rel,
 \ from the open text out of the rel.

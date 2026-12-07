@@ -201,8 +201,8 @@ private
          c BINDING-SHAPE @ GENERIC =
          c BINDING-DIGEST @ y BINDING-DIGEST @ STR:= 0= or
          if s" " c BINDING-DIGEST ! then
-         c BINDING-SQL @ {: v:^ :} v REL-COPIES @ y COPIED max v REL-COPIES !
-         v REL-COPIES @ c BINDING-SPREAD @ SET-PART-COPIES
+         c BINDING-SQL @ {: v:^ :} v REL-COPIES@ y COPIED max v REL-COPIES!
+         v REL-COPIES@ c BINDING-SPREAD @ SET-PART-COPIES
       then
    loop
    bs VEC:COUNT 0 ?do
@@ -213,7 +213,7 @@ private
          cols LAST {: c:^ :}
          first y BINDING-ALWAYS @ and c BINDING-ALWAYS !
          y BINDING-DIGEST @ c BINDING-DIGEST !
-         y COPIED c BINDING-SQL @ REL-COPIES !
+         y COPIED c BINDING-SQL @ REL-COPIES!
          plan c y first FIRST-FORM
          y COPIED c BINDING-SPREAD @ SET-PART-COPIES
       then
@@ -536,7 +536,7 @@ STRUCTURE chain DERIVE addr
       cs i VEC:AT {: c:^ :}
       ch s"  " +SQL plan ch c BINDING-SHAPE @ +NULL
       ch s"  AS " +SQL ch c BINDING-VAR @ +NAME ch NULL-PTR END-OPEN
-      ch REL-LAST @ ends i VEC:AT !
+      ch REL-LAST@ ends i VEC:AT !
    loop
    al [type] chain ALLOC:NEW {: chain:^ :}
    ch chain CHAIN-REL ! ends chain CHAIN-ENDS ! chain ;
@@ -552,7 +552,7 @@ STRUCTURE chain DERIVE addr
 
 : COLUMN-FIRST ( ^chain n -- ^piece )
    {: c:^ k:n :}
-   k 0= if c CHAIN-REL @ REL-FIRST @ exit then
+   k 0= if c CHAIN-REL @ REL-FIRST@ exit then
    c k 1- COLUMN-LAST PIECE-NEXT @ ;
 
 \ The bytes of the chain's columns k up to j.
@@ -572,10 +572,11 @@ STRUCTURE chain DERIVE addr
    loop cs VEC:COUNT ;
 
 \ Appends presented columns k up to j, none of which the branch binds: a
-\ view of their NULL chain pieces if longer than its rel and piece.
+\ view of their NULL chain pieces if longer than its rel, tail and piece.
 : +RUN ( ^plan ^rel ^VEC:vector<binding> ^chain n n -- )
    {: plan out:^ cs:^ ch:^ k:n j:n :}
-   ch k j RUN-BYTES [type] rel width>n [type] piece width>n + > if
+   ch k j RUN-BYTES
+   [type] rel width>n [type] tail width>n + [type] piece width>n + > if
       out ch CHAIN-REL @ ch k COLUMN-FIRST ch j 1- COLUMN-LAST 0 +SPAN exit
    then
    j k ?do plan out cs i +COLUMN-AT loop ;
@@ -730,7 +731,7 @@ STRUCTURE chain DERIVE addr
    data NULL-PTR <> was STR:LEN 0= and if
       data b BINDING-DATA ! alias b BINDING-ALIAS !
    then
-   copied b BINDING-SQL @ REL-COPIES !
+   copied b BINDING-SQL @ REL-COPIES!
    copied b BINDING-SPREAD @ SET-PART-COPIES ;
 
 \ Each binding of cols becomes, in place, its column of the derived table

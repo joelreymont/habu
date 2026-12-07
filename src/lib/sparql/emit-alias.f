@@ -250,7 +250,7 @@ STRUCTURE extension DERIVE addr
    plan alias cols RELABEL
    cols VEC:COUNT 0 ?do
       cols i VEC:AT {: b:^ :}
-      0 b BINDING-SQL @ REL-COPIES ! 0 b BINDING-SPREAD @ SET-PART-COPIES
+      0 b BINDING-SQL @ REL-COPIES! 0 b BINDING-SPREAD @ SET-PART-COPIES
    loop
    grouped if plan alias RENAME-AGGREGATES then
    from plan NEW-CLAUSE cols r INIT-RELATION ;
@@ -342,7 +342,7 @@ STRUCTURE extension DERIVE addr
    cols var o o BINDING-SQL @ BIND-VALUE  cols LAST {: b:^ :}
    plan ext EXTENSION-LATERAL @ b b BINDING-SHAPE @ +COLUMN
    plan b ext EXTENSION-ALIAS @ b SET-COLUMN
-   0 b BINDING-SQL @ REL-COPIES !  0 b BINDING-SPREAD @ SET-PART-COPIES
+   0 b BINDING-SQL @ REL-COPIES!  0 b BINDING-SPREAD @ SET-PART-COPIES
    plan ext var +INSIDE ;
 
 \ Binds ?x of `(e AS ?x)` or BIND(e AS ?x), item it, in r; one lateral's

@@ -42,7 +42,7 @@ ENUM lifetime lasting framed scratch ;ENUM
 \ A column of a set: its name and SQL type, empty where not known.
 STRUCTURE set-col DERIVE addr FIELD name str FIELD type str ;STRUCTURE
 
-MUTUAL piece cte rel texts
+MUTUAL piece cte rel tail texts
 STRUCTURE piece DERIVE addr
    FIELD text str
    FIELD rel ^rel  \ NULL-PTR for none
@@ -59,12 +59,17 @@ STRUCTURE cte DERIVE addr
    FIELD set ^VEC:vector<set-col>
 ;STRUCTURE
 \ A rel's open text lies in a chunk of its texts, none when empty. Its
-\ digest is 0 until taken.
+\ tail is NULL-PTR until TAIL makes it for a piece, copies or a view, so
+\ a leaf, open text alone, has none.
 STRUCTURE rel DERIVE addr
-   FIELD first ^piece  \ NULL-PTR for no piece, as last is
-   FIELD last ^piece
    FIELD open str
    FIELD texts ^texts
+   FIELD tail ^tail
+;STRUCTURE
+\ A rel's pieces, its copies and its digest, which is 0 until taken.
+STRUCTURE tail DERIVE addr
+   FIELD first ^piece  \ NULL-PTR for no piece, as last is
+   FIELD last ^piece
    FIELD copies n
    FIELD digest n
 ;STRUCTURE
@@ -133,13 +138,41 @@ STRUCTURE ctes DERIVE addr
    last NULL-PTR = if c list CTES-FIRST ! else c last CTE-NEXT ! then
    c list CTES-LAST ! ;
 
-\ A rel of the texts with no text, no copies and no digest.
+\ A rel of the texts with no text and no tail.
 : NEW-REL ( ^texts -- ^rel )
    {: ts:^ :}
    ts TEXTS-AL @ [type] rel ALLOC:NEW {: r:^ :}
-   NULL-PTR r REL-FIRST ! NULL-PTR r REL-LAST !
    NULL-PTR 0 SPAN:MAKE SPAN:$ r REL-OPEN ! ts r REL-TEXTS !
-   0 r REL-COPIES ! 0 r REL-DIGEST ! r ;
+   NULL-PTR r REL-TAIL ! r ;
+
+\ The rel's tail, made with no piece, copies or digest when it has none.
+: TAIL ( ^rel -- ^tail )
+   {: r:^ :}
+   r REL-TAIL @ NULL-PTR = if
+      r REL-TEXTS @ TEXTS-AL @ [type] tail ALLOC:NEW r REL-TAIL !
+   then r REL-TAIL @ ;
+
+: REL-FIRST@ ( ^rel -- ^piece )
+   REL-TAIL @ {: t:^ :}
+   t NULL-PTR = if NULL-PTR exit then t TAIL-FIRST @ ;
+
+: REL-LAST@ ( ^rel -- ^piece )
+   REL-TAIL @ {: t:^ :}
+   t NULL-PTR = if NULL-PTR exit then t TAIL-LAST @ ;
+
+: REL-COPIES@ ( ^rel -- n )
+   REL-TAIL @ {: t:^ :}
+   t NULL-PTR = if 0 exit then t TAIL-COPIES @ ;
+
+: REL-COPIES! ( n ^rel -- )
+   {: k:n r:^ :}
+   k 0= r REL-TAIL @ NULL-PTR = and if exit then
+   k r TAIL TAIL-COPIES ! ;
+
+: +COPIES ( n ^rel -- )
+   {: k:n r:^ :}
+   k 0= if exit then
+   k r TAIL TAIL-COPIES +! ;
 
 : OPEN$ ( ^rel -- str ) REL-OPEN @ ;
 
@@ -149,9 +182,9 @@ STRUCTURE ctes DERIVE addr
    {: r:^ t:str c:^ :}
    r REL-TEXTS @ TEXTS-AL @ [type] piece ALLOC:NEW {: p:^ :}
    t p PIECE-TEXT ! c p PIECE-REL ! NULL-PTR p PIECE-NEXT !
-   r REL-LAST @ {: last:^ :}
-   last NULL-PTR = if p r REL-FIRST ! else p last PIECE-NEXT ! then
-   p r REL-LAST ! ;
+   r TAIL {: tl:^ :} tl TAIL-LAST @ {: last:^ :}
+   last NULL-PTR = if p tl TAIL-FIRST ! else p last PIECE-NEXT ! then
+   p tl TAIL-LAST ! ;
 
 \ Leaves the rel with no open text, so its next byte starts a new range.
 : CLEAR-OPEN ( ^rel -- )
@@ -229,7 +262,7 @@ STRUCTURE ctes DERIVE addr
 \ view's next may pass.
 : NEXT-PIECE ( ^rel ^piece -- ^piece )
    {: r:^ p:^ :}
-   p r REL-LAST @ = if NULL-PTR else p PIECE-NEXT @ then ;
+   p r REL-LAST@ = if NULL-PTR else p PIECE-NEXT @ then ;
 
 \ Whether the rel lasts the compile: its texts are lasting.
 : LASTING? ( ^rel -- bool )
@@ -278,8 +311,8 @@ STRUCTURE ctes DERIVE addr
 \ LASTS?, else copied in.
 : COPY-IN ( ^rel ^rel -- )
    {: r:^ c:^ :}
-   c REL-COPIES @ r REL-COPIES +!
-   c REL-FIRST @ begin dup NULL-PTR <> while
+   c REL-COPIES@ r +COPIES
+   c REL-FIRST@ begin dup NULL-PTR <> while
       {: p:^ :} r p PIECE-TEXT @ +SQL
       p PIECE-REL @ {: ch:^ :} ch NULL-PTR <> if
          r ch LASTS? if r ch END-OPEN else r ch RECURSE then
@@ -293,7 +326,7 @@ STRUCTURE ctes DERIVE addr
 : +REL ( ^rel ^rel -- )
    {: r:^ c:^ :}
    r c LASTS? 0= if r c COPY-IN exit then
-   c REL-FIRST @ NULL-PTR = c SHORT? and
+   c REL-FIRST@ NULL-PTR = c SHORT? and
    r OPEN? 0= r REL-TEXTS @ TEXTS-LAST @ r = or and
    if r c COPY-IN else r c END-OPEN then ;
 
@@ -309,7 +342,7 @@ STRUCTURE ctes DERIVE addr
    first NULL-PTR <> if r s"  " +SQL then ;
 
 : EMPTY? ( ^rel -- bool )
-   {: r:^ :} r REL-FIRST @ NULL-PTR = r OPEN? 0= and ;
+   {: r:^ :} r REL-FIRST@ NULL-PTR = r OPEN? 0= and ;
 
 \ Appends the text unless the rel is empty.
 : +SEP ( ^rel str -- )
@@ -324,8 +357,9 @@ STRUCTURE ctes DERIVE addr
 \ carrying n copies; the child LASTS?. A piece changes only in its next.
 : +SPAN ( ^rel ^rel ^piece ^piece n -- )
    {: r:^ c:^ p:^ q:^ k:n :}
-   c REL-TEXTS @ NEW-REL {: v:^ :}
-   p v REL-FIRST ! q v REL-LAST ! k v REL-COPIES ! r v END-OPEN ;
+   c REL-TEXTS @ NEW-REL {: v:^ :} v TAIL {: tl:^ :}
+   p tl TAIL-FIRST ! q tl TAIL-LAST ! k tl TAIL-COPIES !
+   r v END-OPEN ;
 
 \ Appends the child's text so far: a +SPAN of all its pieces when it
 \ LASTS?, else copied in.
@@ -333,6 +367,6 @@ STRUCTURE ctes DERIVE addr
    {: r:^ c:^ :}
    r c LASTS? 0= if r c COPY-IN exit then
    c NULL-PTR END-OPEN
-   r c c REL-FIRST @ c REL-LAST @ c REL-COPIES @ +SPAN ;
+   r c c REL-FIRST@ c REL-LAST@ c REL-COPIES@ +SPAN ;
 
 ;package
