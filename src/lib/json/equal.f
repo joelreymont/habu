@@ -674,14 +674,11 @@ STRUCTURE walk DERIVE addr
    w a b ;
 
 
-\ VALUE= in walk w; a throw leaves no reader stack or vector behind.
+\ VALUE= in walk w; a throw or a halt leaves no reader stack or vector behind.
 : EQUAL-IN ( str str ^walk -- bool )
    {: a:str b:str w:^ :}
-   false w a b [: EQUAL-SLOT ;] catch
-   {: same pw pa pb code:n :}
-   w WALK-FREE
-   code 0= if same exit then
-   code throw ;
+   false w a b [: EQUAL-SLOT ;] [: w WALK-FREE ;] finally
+   {: same pw pa pb :}  same ;
 
 
 : EQUAL-RUN ( str str -- bool )

@@ -1131,15 +1131,13 @@ TASK:+USER OWN ^exchange
       S\" add `\"type\":\"object\"`" REJECT
    then ;
 
-\ A throw may leave entry idx on the released arena: ADD-TOOL has not counted it.
-: INPUT-SCHEMA ( str n -- )
-   {: in:str idx:n :}
-   ARENA:NEW {: ar:^ :}
+\ Entry idx's input schema, compiled into ar.
+: INPUT-SCHEMA ( str n ^ARENA:arena -- )
+   {: in:str idx:n ar:^ :}
    [: in JSON:PARSE ar JSON-SCHEMA:COMPILE-ASSERTING idx TOOL-INPUT !
       in OBJECT-ROOT ;] catch
    {: code:n :}
    code REASON:TEXT$ {: text:str :}
-   code 0<> if ar ARENA:RELEASE then
    code JSON-SCHEMA:E-SCHEMA = if s" inputSchema" text SAY then
    s" inputSchema" code SAY-FAULT
    code 0<> if code throw then ;
@@ -1686,14 +1684,20 @@ public
    TOOL-COUNT @ {: idx:n :}
    idx 1+ TOOLS-RESERVE
    desc s" name" [: REGISTERED? ;] DECODED-MEMBER {: name :}
-   [: input idx INPUT-SCHEMA ;] catch {: code:n :}
-   code 0<> if name MEM:FREE-SPAN code throw then
-   name SPAN:$ idx TOOL-NAME !
-   desc idx TOOL-TEXT !
-   output idx TOOL-OUTPUT !
-   whole idx TOOL-WHOLE !
-   body idx TOOL-BODY !
-   idx 1+ TOOL-COUNT ! ;
+   [: ARENA:NEW ;] catch {: code:n :}
+   code 0<> if drop name MEM:FREE-SPAN code throw then
+   {: ar:^ :}
+   [: input idx ar INPUT-SCHEMA
+      name SPAN:$ idx TOOL-NAME !
+      desc idx TOOL-TEXT !
+      output idx TOOL-OUTPUT !
+      whole idx TOOL-WHOLE !
+      body idx TOOL-BODY !
+      idx 1+ TOOL-COUNT ! ;]
+   \ A throw or a halt before the count leaves entry idx on the released
+   \ arena: no reader reaches an entry past TOOL-COUNT.
+   [: TOOL-COUNT @ idx = if name MEM:FREE-SPAN  ar ARENA:RELEASE then ;]
+   finally ;
 
 
 \ A borrowed MCP Resource descriptor, with a non-empty string uri and string name and mimeType,
@@ -2392,9 +2396,8 @@ DYNAMIC-BUFFER ENTRY-GEN n          \ an open entry's generation, 0 for a free o
    idx PEER-OF {: rec :}
    construct found nothing rec PEER-FOUND !
    idx DECODER {: d:SSE:decoder :}
-   d reply rec [: DECODE ;] catch {: code:n :} drop drop drop
-   \ Nothing since OPEN pauses, so a halt cannot skip this CLOSE.
-   d SSE:CLOSE
+   d reply rec [: [: DECODE ;] [: d SSE:CLOSE ;] finally ;] catch nip nip nip
+   {: code:n :}
    code SSE:E-UTF8 = if
       s" is an event stream that is not UTF-8" construct reply-text absent exit
    then

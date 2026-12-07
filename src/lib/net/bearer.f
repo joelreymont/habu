@@ -1996,13 +1996,14 @@ private
    then
    r ENTRY-ASKS @ 1+ r ENTRY-ASKS atomic! ;
 
-\ Under the entry's lock.
+\ Under the entry's lock. The answer, which holds the token, is emptied however
+\ KEEP ends, a halt included; the catch stays in this body so its throw throws on.
 : FRESH ( ^entry grant -- )
    {: r:^ g :}
    r STALE? 0= if exit then
-   [: r g KEEP ;] catch {: code:n :}
+   [: [: r g KEEP ;] [: r ENTRY-ANSWER @ 0 VEC:RESIZE ;] finally ;] catch
+   {: code:n :}
    code REASON:KEEP {: why:^ :}
-   r ENTRY-ANSWER @ 0 VEC:RESIZE
    r why code ENDED
    code 0<> if code throw then ;
 

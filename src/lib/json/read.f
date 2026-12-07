@@ -21,6 +21,9 @@ require src/lib/vector.f
 require src/lib/heap.f
 require src/lib/reason.f
 require src/core/rejection.f
+HB-TARGET-MACOS? HB-TARGET-LINUX? or HB-TARGET-WINDOWS? or [if]
+require src/lib/task.f
+[then]
 
 \ The E-JSON-READ-* codes stay global names, as callers spell them.
 -3900 constant E-JSON-READ-FIRST
@@ -82,6 +85,7 @@ STRUCTURE cursor OPAQUE DERIVE addr
    FIELD more ^u8
    FIELD more-cells n
    FIELD escaped bool  \ the last string scanned held a backslash
+   FIELD steps n       \ advances taken, wrapping (NEXT-INNER's halt)
 ;STRUCTURE
 
 private
@@ -571,7 +575,7 @@ private
    source STR:LEN 0 > source STR:DATA 0= and if E-READ-SOURCE throw then ;
 
 : CLEAR-CURSOR ( ^cursor -- ) {: state:^ :}
-   NULL-PTR 0 0 0 0 0 0 0  NULL-PTR 0 0 0 0 0 0 0  NULL-PTR 0 false
+   NULL-PTR 0 0 0 0 0 0 0  NULL-PTR 0 0 0 0 0 0 0  NULL-PTR 0 false 0
    CURSOR-MAKE state ! ;
 
 public
@@ -980,6 +984,18 @@ create UNESC-MAP
    state CURSOR-STATE @ ST-MEMBER = if state c DO-MEMBER exit then
    state c DO-SEP ;
 
+\ A pending halt is served every 16th advance, so a walk ends within 16 tokens
+\ of a halt; a check more often costs PARSE in a task over 1%.
+15 constant HALT-MASK
+
+\ A Wasm program runs no tasks, so nothing there is halted.
+HB-TARGET-MACOS? HB-TARGET-LINUX? or HB-TARGET-WINDOWS? or [if]
+: SERVE-HALT ( -- )  0 TASK:HALT-UNWIND ;
+[then]
+HB-TARGET-MACOS? HB-TARGET-LINUX? or HB-TARGET-WINDOWS? or 0= [if]
+: SERVE-HALT ( -- ) ;
+[then]
+
 \ The token lands in the slot under the state, so catch sees a preserving row.
 : STEP-SLOT ( n ^cursor -- n ^cursor ) {: state:^ :}
    drop
@@ -989,6 +1005,10 @@ create UNESC-MAP
 \ A failed STEP's code is kept and every later advance throws it: the cursor
 \ may lie past the rejected text. Accessor and phase rejections leave it usable.
 : NEXT-INNER ( ^cursor -- n ) {: state:^ :}
+   \ Before the catch, at a token's boundary: a halt leaves the cursor sound and
+   \ skips none of the failure handling below.
+   state CURSOR-STEPS @ 1+ dup state CURSOR-STEPS !
+   HALT-MASK and 0= if SERVE-HALT then
    state REQUIRE-SOUND
    0 state [: STEP-SLOT ;] catch nip {: token code:n :}
    code 0= if token exit then

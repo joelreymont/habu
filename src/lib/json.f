@@ -66,6 +66,8 @@
 \ READ-FINISH: a promise the checker cannot prove. The caller owns the writer
 \ record and its output. A JSON:value owns nothing.
 \ No module state.
+\ In a task, any advance of a reader may serve a pending TASK:HALT, which passes
+\ every catch: a caller gives back what it holds around a read in a finally.
 require src/lib/json/read.f
 require src/lib/json/write.f
 require src/lib/json/copy.f

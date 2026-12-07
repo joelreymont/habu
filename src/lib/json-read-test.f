@@ -26,6 +26,8 @@ require src/lib/json/value.f
 require src/lib/json/copy.f
 require src/lib/json/equal.f
 require src/lib/property.f
+require src/lib/adt/result.f
+require src/lib/task.f
 
 package JSON-TEST
 private
@@ -2360,6 +2362,53 @@ create JRT-NAMES 400 allot
    s" 1:2: expected a string or a member name, found `1`; write that kind of value here, or read this token with the word for its kind"
    JRT-SAID ;
 
+\ A task halted before PARSE starts: PARSE unwinds before it ends, through the
+\ finally around it, and the halt, no body error, reaches the root.
+: JRT-HALT-ALIGN8 ( -- )
+   here FFI:>CELL 7 and 8 swap - 7 and allot ;
+JRT-HALT-ALIGN8
+variable JRT-HALT-PARSED
+variable JRT-HALT-UNWOUND
+TYPED-VARIABLE JRT-HALT-TEXT ^VEC:vector<u8>
+TASK:MIN-STACK TASK:TASK JRT-HALT-TASK
+
+: JRT-HALT-OP$ ( -- str )
+   s\" {\"op\":\"add\",\"kind\":\"extrude\",\"args\":{\"sketch\":12,\"depth\":25.4,\"dir\":[0,0,1]}}" ;
+
+: JRT-HALT-FILL ( n -- ) {: want:n :}
+   JRT-HALT-TEXT @ {: v:^ :}
+   s" [" v VEC:APPEND  JRT-HALT-OP$ v VEC:APPEND
+   begin v VEC:COUNT want < while
+      s" ," v VEC:APPEND  JRT-HALT-OP$ v VEC:APPEND
+   repeat
+   s" ]" v VEC:APPEND ;
+
+: JRT-HALT-PARSE ( -- )
+   JRT-HALT-TEXT @ VEC:BYTES JSON:PARSE drop
+   1 JRT-HALT-PARSED atomic! ;
+
+: JRT-HALT-WORK ( -- )
+   begin TASK:HALTED? until
+   [: JRT-HALT-PARSE ;] [: 1 JRT-HALT-UNWOUND atomic! ;] finally ;
+
+: JRT-TEST-HALT-PARSE ( -- )
+   0 JRT-HALT-PARSED !  0 JRT-HALT-UNWOUND !
+   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW JRT-HALT-TEXT !
+   100 JRT-HALT-FILL
+   ['] JRT-HALT-WORK JRT-HALT-TASK TASK:ACTIVATE
+   JRT-HALT-TASK TASK:HALT
+   begin JRT-HALT-TASK TASK:DONE? 0= while TASK:PAUSE repeat
+   s" a halted task's PARSE unwinds before the parse ends" T-LABEL
+   JRT-HALT-PARSED atomic@ 0 T=
+   JRT-HALT-UNWOUND atomic@ 1 T=
+   s" the halt reaches the task's root, no body error" T-LABEL
+   JRT-HALT-TASK TASK:THROW@ 0 T=
+   JRT-HALT-TASK TASK:JOIN MATCH result
+     ok OF drop T-FAIL ENDOF
+     err OF E-TASK-NO-RESULT T= ENDOF
+   ;MATCH
+   JRT-HALT-TEXT @ VEC:DELETE ;
+
 : JRT-CORE ( -- )
    JRT-TEST-INTS
    JRT-TEST-U64
@@ -2428,6 +2477,7 @@ create JRT-NAMES 400 allot
    JRT-TEST-REASON-MEMBER
    JRT-TEST-READ-LISTED
    JRT-TEST-REASON-WHOLE
+   JRT-TEST-HALT-PARSE
    JRT-TEST-PLACE
    JRT-TEST-ESCAPED ;
 
