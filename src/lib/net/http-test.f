@@ -31,6 +31,7 @@ require src/lib/json.f
 require src/lib/num-types.f
 require src/lib/span.f
 require src/lib/heap.f
+require src/lib/allocator.f
 require src/lib/vector.f
 require src/lib/memory.f
 require src/lib/os-memory.f
@@ -2877,21 +2878,6 @@ variable LAST-SENT                \ mono-ns before the send of the last byte see
    0 HTTP:BODY-TIMEOUT! ;
 
 
-false [if] \ off until dot habu-add-the-checks-a49d054d
-\ The error reply must describe the connection the server closes.
-: READ-FAULT-CASE ( -- )
-   1 HTTP:TEST-READ-FAULT !
-   [: HTTP:TEST-READ-FAULT-START ;] HTTP:ON-WORKER-START
-   LOOPBACK 0 FAR-MS SERVE-ON
-   s\" GET /api/ping HTTP/1.1\r\nHost: x\r\n\r\n" RAW-ONE
-   s" HTTP/1.1 500" BEGINS? TTRUE
-   s" Connection: close" HAS? TTRUE
-   s" GET" s" /api/ping" FETCH 200 T=
-   HTTP:STOP
-   0 HTTP:TEST-READ-FAULT ! ;
-[then]
-
-
 : KEEP-ALIVE-CASE ( -- )
    REQ-RESET
    s\" GET /api/ping HTTP/1.1\r\nHost: x\r\n\r\n" REQ+
@@ -4230,7 +4216,7 @@ variable BODY-SENT
 
 
 \ The address-space limit: Linux rejects a fresh mapping past it, so only
-\ Linux runs the starved-connection case.
+\ Linux runs the starved cases.
 HB-TARGET-LINUX? [if]
 variable SAVED-AS                 \ the soft limit the case restores
 $1000 constant STATUS-CAP
@@ -4286,9 +4272,141 @@ $80000 constant AS-HEADROOM
    READ-STDERR
    ERR$ s"  warn http: connection not started, throw " STR:CONTAINS? TTRUE
    ERR$ s" error http:" STR:COUNT-SUB 0 T= ;
+
+
+$100000 constant HOARD-MOST       \ bytes of a hoarded block, the answer vector's first room
+$400 constant HOARD-LEAST         \ under every buffer a request is read into
+70000 constant STARVED-BODY-BYTES \ past the 64 KiB from which a buffer is its own mapping
+
+STRUCTURE hoarded DERIVE addr
+   FIELD older ^hoarded
+;STRUCTURE
+CAST: >HOARDED ( ^u8 -- ^hoarded )
+TYPED-VARIABLE HOARD ^hoarded
+
+
+: HOARD+ ( n -- ) {: size:n :}
+   HEAP:ALLOCATOR size ALLOC:BYTES drop >HOARDED {: block:^hoarded :}
+   HOARD @ block HOARDED-OLDER !
+   block HOARD ! ;
+
+
+: HOARD-SIZE ( n -- ) {: size:n :}
+   begin [: size HOARD+ ;] catch dup 0= while drop repeat
+   dup E-MEM-MAP <> if throw then
+   drop ;
+
+
+\ From here the heap holds free only what the request gives back to it as it
+\ ends. The wait first makes the task's wait storage, for the linger after a 500.
+: STARVE ( -- )
+   HTTP-TEST:LISTEN-FD AIO:READABLE 1 >MS AIO:WAIT-READY drop
+   0 AS-SOFT!
+   HOARD-MOST
+   begin dup HOARD-LEAST >= while dup HOARD-SIZE 2 / repeat
+   drop ;
+
+
+: FEED ( -- )
+   SAVED-AS @ AS-LIMIT!
+   begin HOARD @ {: block:^hoarded :} block NULL-PTR <> while
+      block HOARDED-OLDER @ HOARD !
+      HEAP:ALLOCATOR block ALLOC:DELETE
+   repeat ;
+
+
+\ The body's block is unmapped as the request ends: the next has none.
+: STARVE-BODY ( HTTP:request HTTP:response -- )
+   {: asked:HTTP:request answer:HTTP:response :}
+   asked HTTP:BODY$ STR:LEN STARVED-BODY-BYTES <> if E-BOOM throw then
+   answer s" starved" HTTP:BODY!
+   STARVE ;
+
+
+\ So is the answer vector, longer than a thread's heap: the next has none.
+: STARVE-ANSWER ( HTTP:request HTTP:response -- )
+   {: asked:HTTP:request answer:HTTP:response :}
+   answer [: dup HUGE-VALUE-BYTES VEC:RESERVE  s" starved" swap VEC:APPEND ;] HTTP:BYTES!
+   STARVE ;
+
+
+: STARVE-ROUTES ( -- )
+   s" POST" s" /api/starve-body" [: STARVE-BODY ;] HTTP:ROUTE
+   s" GET" s" /api/starve-answer" [: STARVE-ANSWER ;] HTTP:ROUTE ;
+
+
+: PING-ASK ( ^VEC:vector<u8> -- )
+   s\" GET /api/ping HTTP/1.1\r\nHost: x\r\n\r\n" swap VEC:APPEND ;
+
+
+: STARVE-BODY-ASK ( ^VEC:vector<u8> -- ) {: ask:^ :}
+   s\" POST /api/starve-body HTTP/1.1\r\nHost: x\r\nContent-Length: " ask VEC:APPEND
+   STARVED-BODY-BYTES FMT:INT$ ask VEC:APPEND
+   s\" \r\n\r\n" ask VEC:APPEND
+   BIG-VALUE STARVED-BODY-BYTES >str ask VEC:APPEND
+   ask PING-ASK ;
+
+
+: STARVE-ANSWER-ASK ( ^VEC:vector<u8> -- ) {: ask:^ :}
+   s\" GET /api/starve-answer HTTP/1.1\r\nHost: x\r\n\r\n" ask VEC:APPEND
+   ask PING-ASK ;
+
+
+\ The ping's access line makes the buffer the task logs its later lines in.
+\ RES holds what the server sends after the ping.
+: STARVED-EXCHANGE ( [ ^VEC:vector<u8> -- ] -- ) {: fill :}
+   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: ask:^VEC:vector<u8> :}
+   ask fill execute
+   RAW-OPEN {: conn:TCP4:connection :}
+   conn PING-KEPT
+   [: conn ask VEC:BYTES RAW-SEND  conn RAW-DRAIN ;] [: FEED ;] finally
+   conn TCP4:CLOSE DROP-TCP-STATUS
+   ask VEC:DELETE ;
+
+
+: STARVED-READS ( -- )
+   LOOPBACK 0 FAR-MS SERVE-ON
+   [: STARVE-BODY-ASK ;] STARVED-EXCHANGE
+   s" a request with no room for its body is answered 500 and closed" T-LABEL
+   RESPONSES 2 T=
+   s" HTTP/1.1 200 OK" BEGINS? TTRUE
+   s" starvedHTTP/1.1 500 Internal Server Error" HAS? TTRUE
+   s" Connection: close" HAS? TTRUE
+   RES$ S\" \qrequest_id\q:\qr0-3\q}" STR:ENDS-WITH? TTRUE
+   s" GET" s" /api/ping" FETCH 200 T=
+   [: STARVE-ANSWER-ASK ;] STARVED-EXCHANGE
+   s" a request with no room for its answer is closed without one" T-LABEL
+   RESPONSES 1 T=
+   s" HTTP/1.1 200 OK" BEGINS? TTRUE
+   RES$ s" starved" STR:ENDS-WITH? TTRUE
+   s" GET" s" /api/ping" FETCH 200 T=
+   HTTP:STOP
+   HTTP:KILLED-TASKS 0 T= ;
+
+
+: STARVED-READ-CASE ( -- )
+   STARVE-ROUTES
+   ADD-ERROR-HOOK
+   OS-LIMIT:ADDRESS-SPACE OS-LIMIT:GET drop SAVED-AS !
+   HTTP:LOG
+   ERR-PATH-MAKE
+   ERR-PATH$ STDERR:CAPTURE
+   [: STARVED-READS ;] [: STDERR:;CAPTURE HTTP-TEST:UNLOG ;] finally
+   READ-STDERR
+   s" a failed read's access line names no other request" T-LABEL
+   ACCESS-LINES 8 T=
+   s" req r0-2 POST /api/starve-body 200 7 B " ACCESS? TTRUE
+   s" req r0-3 - - 500 91 B " ACCESS? TTRUE
+   s" req r2-2 GET /api/starve-answer 200 7 B " ACCESS? TTRUE
+   s" req r2-3 - - unanswered " ACCESS? TTRUE
+   s" each failed read is one fault line" T-LABEL
+   ERR$ s"  error " STR:COUNT-SUB 2 T=
+   ERR$ s"  error http: request r0-3 failed, throw -3201 " STR:CONTAINS? TTRUE
+   ERR$ s"  error http: request r2-3 failed, throw -3201 " STR:CONTAINS? TTRUE ;
 [then]
 HB-TARGET-LINUX? 0= [if]
 : STARVED-CONNECTION-CASE ( -- ) ;
+: STARVED-READ-CASE ( -- ) ;
 [then]
 
 
@@ -4379,6 +4497,7 @@ HB-TARGET-LINUX? 0= [if]
    REPLY-LOG-CASE
    ERROR-HOOK-CASE
    STARVED-CONNECTION-CASE
+   STARVED-READ-CASE
    HB-TARGET-LINUX? if BROKEN-LISTENER-CASE then
    REJECTED-LISTEN-CASE
    SETUP-REJECTION-CASE

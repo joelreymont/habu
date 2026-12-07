@@ -520,28 +520,27 @@ private
 : ANSWER-MADE? ( ^conn -- bool )  CONN-GIVEN-BACK @ 0= ;
 
 
-\ Everything one request owns, cleared before it is parsed, so a request that
-\ the grammar rejects cannot read the spans of the one before it. The input
-\ buffer's own cursor survives: bytes of the next request may already be in it.
+\ The cells come before what can throw, a buffer's making: a request rejected or
+\ failed as it is read is answered and logged from them. The input buffer's
+\ cursor survives: bytes of the next request may already be in it.
 : SLOT-RESET ( ^conn -- ) {: rec:^conn :}
    0 rec CONN-BODY-AT !
    0 rec CONN-METHOD-AT ! 0 rec CONN-METHOD-N !
    0 rec CONN-PATH-AT ! 0 rec CONN-PATH-N !
    0 rec CONN-QUERY-AT ! 0 rec CONN-QUERY-N !
    0 rec CONN-VERSION-AT ! 0 rec CONN-VERSION-N !
-   rec MAKE-ANSWER
-   rec HDR-BUF BUF:CLEAR
    0 rec CONN-JSON-TYPED !
-   rec OUT-BUF BUF:CLEAR
    0 rec CONN-SEG-U !
    0 rec CONN-ID-U !
    0 rec CONN-HEADER-N !
    0 rec CONN-SEGMENT-N !
    -1 rec CONN-ROUTE-AT !
    200 rec CONN-STATUS !
-   0 rec CONN-BODY-LEN !
    1 rec CONN-KEEP-ALIVE !
    rec DROP-BODY
+   rec MAKE-ANSWER
+   rec HDR-BUF BUF:CLEAR
+   rec OUT-BUF BUF:CLEAR
    rec BODY-OPEN ;
 
 
