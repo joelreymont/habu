@@ -98,6 +98,14 @@ SUMTYPE tdopt<a>
   VARIANT some a ;VARIANT
 ;SUMTYPE
 
+\ a variant named as a stack word takes a payload of open width as any other does.
+STRUCTURE tdvbox<a> FIELD v a ;STRUCTURE
+SUMTYPE tdvdrop<a> VARIANT drop tdvbox<a> ;VARIANT VARIANT none ;VARIANT ;SUMTYPE
+: TDV-BUILT ( n -- n )
+   TDVBOX:MAKE construct tdvdrop drop
+   match tdvdrop drop of TDVBOX:UNMAKE endof none of 0 endof ;match ;
+7 TDV-BUILT 7 T=
+
 \ zero-arity sum (payload-free variants only): the enum-shaped sum.
 SUMTYPE tdlight
   VARIANT red   ;VARIANT

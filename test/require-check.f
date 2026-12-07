@@ -28,9 +28,10 @@
 \ (its name's colon first), a name no source defines in a package that declares
 \ an error code or a qualified call of such a package's private word, and a
 \ top-level definer: learned, a storage definer of a library, or FUNCTION:,
-\ whether or not a `using` shadows it. It passes a `using` of a package only
-\ evaluated text makes, and leaves to the run an EXPORT after text that may
-\ open a package. It checks the rest after a definer
+\ whether or not a `using` shadows it. It passes a local or a package's own
+\ word that shares a stack word's name with an unrequired global, and a `using`
+\ of a package only evaluated text makes, and leaves to the run an EXPORT after
+\ text that may open a package. It checks the rest after a definer
 \ it rejects; where it stops, a `(` or a bad string escape after rejects nothing,
 \ nor does one in a block a false `[if]` skips, which it checks past.
 \ A text a word evaluates and a body a definer renders are
@@ -840,6 +841,12 @@ PATH-CAP BUFFER: FOUND   variable FOUND-U
    s" and such a plain call" T-LABEL
    s" test/fixtures/require-check/shadow-plain.f" PLAIN-HEAD
    s" require-check/shadow-plain.f:8:1" VERIFY-REJECTS
+   s" and a call of a global spelled as a stack word" T-LABEL
+   s" test/fixtures/require-check/nip-bad.f"
+   s" error[E-UNREQUIRED]: `nip` is defined in `test/fixtures/require-check/nip.f`, which `test/fixtures/require-check/nip-bad.f` does not require"
+   s" require-check/nip-bad.f:3:41" VERIFY-REJECTS
+   s" test/fixtures/require-check/nip-own.f"
+   s" and passes a local and a package's own word of that name" VERIFIES
    s" and a call in the file after text that requires its file" T-LABEL
    s" test/fixtures/require-check/text-bad.f" TEXT-HEAD
    s" require-check/text-bad.f:6:1" VERIFY-REJECTS

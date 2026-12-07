@@ -565,7 +565,7 @@ EXPORT CHECKER-PREFLIGHT:BODY-TOK?
 \ before any other; true when it took one. A is its unfolded spelling.
 : MODE-TOK? ( ^u8 -- bool ) {: a:^ :}
    TKF TKFU @ >str LIVE-TOKEN? 0= IF
-      PATH-MAY? 0= IF -1 DEADERR !  0 OK !  TKF TKFU @ >str DEAD-TOK  RES-TRUE EXIT THEN
+      PATH-MAY? 0= IF -1 DEADERR !  0 OK !  a TKFU @ >str DEAD-TOK  RES-TRUE EXIT THEN
       DW-MAYDIE LEFT-CALL!  PATH-LIVE PATH!
    THEN
    LMODE @ IF a TKF TKFU @ >str LOC-TOK  RES-TRUE EXIT THEN
@@ -3290,15 +3290,8 @@ EXPORT CHECKER-REG:TS-PTR
 
 : TOP-PUSH ( n -- ) DCUR @ MK-PUSH DCUR ! ;
 
-\ A top step reads its token as the whole scanned text: a rejection pins it at
-\ offset 0, and a parsing word finds nothing after it, since the load parses
-\ that text itself. The per-token setup is DO-TOK1's, on the token the event
-\ stored in TOK-SPELL-A and TOK-SPELL-U; it resolves the token, so it runs inside
-\ the step (TOP-RUN). The row's bottom is the live stack's floor: it is the
-\ step's declared base, so a step that reaches under the live cells is rejected
-\ as a body that reaches under its declared inputs is. A step clears the check
-\ state (CHECK-CLEAR) as a body check does: every result a check leaves is
-\ consumed inside the token that ran it, and no later token reads one.
+\ The token is the whole scanned text: a rejection pins it at offset 0 and a
+\ parsing word reads nothing after it. The live stack's floor is its declared base.
 : TOP-BEGIN ( -- )
    TOK-SPELL-A @ TOK-SPELL-U @ {: a:^ u:n :}
    CHECK-CLEAR
@@ -3309,12 +3302,8 @@ EXPORT CHECKER-REG:TS-PTR
    a TOK-SPELL-A !  u TOK-SPELL-U !  -1 USING-HOLD !
    a u >str TOKFOLD drop
    a u >str CAP-FAIL
-   0 EXEC-OPAQUE !  0 CATCH-OPAQUE !
-   TKF TKFU @ >str LAYOUT-XPORT-TOK? IF
-      TKF TKFU @ >str TOK-CORE-OP?
-   ELSE RES-FALSE THEN LAYOUT-XPORT ! ;
+   0 EXEC-OPAQUE !  0 CATCH-OPAQUE ! ;
 
-\ The spelling is tested first, so no other token is bound for it.
 : TOP-EVALUATE? ( -- bool )
    TKF TKFU @ >str s" evaluate" STR:= 0= IF RES-FALSE EXIT THEN
    TKF TKFU @ >str TOK-CORE-OP? ;
@@ -3346,7 +3335,7 @@ EXPORT CHECKER-REG:TS-PTR
 : TOP-XPORT-K ( -- n )
    TKF TKFU @ >str {: s:str :}
    s s" drop" STR:= IF 0 EXIT THEN
-   LAYOUT-XPORT @ IF s WF-XPORT-K EXIT THEN
+   s TOK-CORE-OP? IF s WF-XPORT-K EXIT THEN
    0 ;
 
 \ The engine word spelled a u, run at top level, would take part of a

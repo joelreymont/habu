@@ -373,6 +373,34 @@ s" an owned primitive leaves a used public's bare tail to it" T-LABEL
 s" package USPN using SPAN public : USPN-R ( -- n ) USING-TEST:SPAN4 LEN ; ;using ;package" UCE-CATCH 0 T=
 USPN:USPN-R 4 T=  T-LABEL-CLEAR
 
+\ === a local or a definition named as an ambiguous stack word ===
+\ UNA and UNB both export a nip. A local, a package's own nip and a variant of
+\ that name call neither; a call of the bare nip is ambiguous.
+package UNA public : nip ( n n -- n ) + ; ;package
+package UNB public : nip ( n n -- n ) - ; ;package
+SUMTYPE unv VARIANT nip n ;VARIANT VARIANT none ;VARIANT ;SUMTYPE
+package USING-TEST public variable UN-V ;package
+s" using UNA using UNB : UN-L ( n -- n ) {: nip:n :} nip 1 + ; ;using ;using 4 UN-L USING-TEST:UN-V !" UCE-CATCH 0 T=
+USING-TEST:UN-V @ 5 T=
+s" using UNA using UNB : UN-LV ( n -- n ) {: nip :} nip 1 + ; ;using ;using" VS-CATCH 0 T=
+s" package UNC using UNA using UNB : nip ( n n -- n ) * ; public : UN-D ( -- n ) 3 4 nip ; ;package UNC:UN-D USING-TEST:UN-V !" UCE-CATCH 0 T=
+USING-TEST:UN-V @ 12 T=
+s" package UNE using UNA using UNB : nip ( n n -- n ) * ; public : UN-D ( -- n ) 3 4 nip ; ;package" VS-CATCH 0 T=
+s" using UNA using UNB : UN-C ( n -- unv ) construct unv nip ; : UN-M ( unv -- n ) match unv nip of endof none of 0 endof ;match ; ;using ;using 6 UN-C UN-M USING-TEST:UN-V !" UCE-CATCH 0 T=
+USING-TEST:UN-V @ 6 T=
+REJECTION:CAPTURE
+s" using UNA using UNB : UN-A ( n -- n ) 2 nip ; ;using ;using" UCE-CATCH 70 T=
+S\" error[E-USING-AMBIGUOUS]: `nip` is public in more than one used package\n" UCE-SAID
+S\" = evaluated: using UNA using UNB : UN-A ( n -- n ) 2 nip ; ;using ;using\n" UCE-SAID
+S\"                                                          ^^^ ambiguous here\n" UCE-SAID  REJECTION:BUFFER-OFF
+REJECTION:CAPTURE
+s" using UNA using UNB : UN-AV ( n -- n ) 2 nip ; ;using ;using" VS-CATCH 70 T=
+S\"  ^^^ ambiguous here\n" UCE-SAID  REJECTION:BUFFER-OFF
+\ UA and UC both export AW; a local of that name no path reaches calls neither.
+REJECTION:CAPTURE
+s" using UA using UC : UN-U ( n -- n ) {: aw:n :} 1 exit aw ; ;using ;using" UCE-CATCH 70 T=
+s" error[E-DEAD-CODE]: " UCE-SAID  REJECTION:BUFFER-OFF
+
 \ === a definition reusing an ambiguous used name ===
 \ A definition binds its own pending name first, so a global AW is admitted
 \ while UA and UC both export AW, at each available tier, and runs as itself. A

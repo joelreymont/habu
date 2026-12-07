@@ -22364,7 +22364,13 @@ EXPORT CHECKER-RESOLVE:BODY-KEYWORD?
       WF-POS-I @ 1 + WF-POS-I !
    REPEAT ;
 
+\ The operands a stack word moves; 0 for any other word.
 : WF-XPORT-K ( str -- n ) {: s:str :}
+   s s" dup"   STR:= IF 1 EXIT THEN
+   s s" drop"  STR:= IF 1 EXIT THEN
+   s s" >r"    STR:= IF 1 EXIT THEN
+   s s" r>"    STR:= IF 1 EXIT THEN
+   s s" r@"    STR:= IF 1 EXIT THEN
    s s" rot"   STR:= IF 3 EXIT THEN
    s s" -rot"  STR:= IF 3 EXIT THEN
    s s" 2swap" STR:= IF 4 EXIT THEN
@@ -22378,7 +22384,7 @@ EXPORT CHECKER-RESOLVE:BODY-KEYWORD?
    s s" 2>r"   STR:= IF 2 EXIT THEN
    s s" 2r>"   STR:= IF 2 EXIT THEN
    s s" 2r@"   STR:= IF 2 EXIT THEN
-   1 ;
+   0 ;
 : WF-XPORT-RROW? ( str -- bool ) {: s:str :}
    s s" r>"  STR:= IF RES-TRUE EXIT THEN
    s s" r@"  STR:= IF RES-TRUE EXIT THEN
@@ -25148,14 +25154,6 @@ variable CPAY-ON
    PATH-LIVE? IF RES-TRUE EXIT THEN
    t DEAD-CLOSE? ;
 
-EXPORT CHECKER-TAPE:K-UNREACHED
-
-\ A token no path reaches is bound as a call and files K-UNREACHED, which T0
-\ rejects.
-: DEAD-TOK ( str -- ) {: s:str :}
-   s BIND-SOURCE-CALL
-   K-UNREACHED 0 0 EVENT! ;
-
 : TOKFOLD ( str -- bool ) {: s:str :}
    s STR:LEN TOKBUF-ENSURE
    0 BEGIN dup s STR:LEN < WHILE
@@ -25366,6 +25364,15 @@ variable RTL-I                        \ retired-token local scan index
          IF RES-TRUE EXIT THEN
       RTL-I @ 1 + RTL-I !
    REPEAT RES-FALSE ;
+
+EXPORT CHECKER-TAPE:K-UNREACHED
+
+\ A token no path reaches, as spelled, moves no cells; its binding answers the
+\ language server.
+: DEAD-TOK ( str -- ) {: s:str :}
+   s LOC-NAME? 0= IF TKF TKFU @ >str BIND-SOURCE-CALL THEN
+   -1 UNJ-SPLICED !
+   K-UNREACHED 0 0 EVENT! ;
 
 \ Locals shadow retirement as they shadow every other resolution: the
 \ checker resolves a local before any dictionary lookup.
@@ -26219,29 +26226,6 @@ EXPORT CHECKER-EFFECT-AUTHORITY:RECOVERY-USED!
    THEN ;
 
 
-\ --- layout stack-op typing -------------------
-\ The stack words that move a layout value as one unit, by folded spelling; a
-\ token is one only when it binds the engine's own word (TOK-CORE-OP?).
-: LAYOUT-XPORT-TOK? ( str -- bool ) {: s:str :}
-   s s" dup"   STR:= IF RES-TRUE EXIT THEN
-   s s" drop"  STR:= IF RES-TRUE EXIT THEN
-   s s" swap"  STR:= IF RES-TRUE EXIT THEN
-   s s" over"  STR:= IF RES-TRUE EXIT THEN
-   s s" nip"   STR:= IF RES-TRUE EXIT THEN
-   s s" tuck"  STR:= IF RES-TRUE EXIT THEN
-   s s" rot"   STR:= IF RES-TRUE EXIT THEN
-   s s" -rot"  STR:= IF RES-TRUE EXIT THEN
-   s s" 2dup"  STR:= IF RES-TRUE EXIT THEN
-   s s" 2drop" STR:= IF RES-TRUE EXIT THEN
-   s s" 2swap" STR:= IF RES-TRUE EXIT THEN
-   s s" 2over" STR:= IF RES-TRUE EXIT THEN
-   s s" >r"    STR:= IF RES-TRUE EXIT THEN
-   s s" r>"    STR:= IF RES-TRUE EXIT THEN
-   s s" r@"    STR:= IF RES-TRUE EXIT THEN
-   s s" 2>r"   STR:= IF RES-TRUE EXIT THEN
-   s s" 2r>"   STR:= IF RES-TRUE EXIT THEN
-   s s" 2r@"   STR:= ;
-
 \ --- construct form: `construct family variant` is a reserved checker token
 \ protocol, not a word lookup. DO-TOK1 captures both operands before locals,
 \ control dispatch and dictionary lookup, and resolves them through the
@@ -26284,6 +26268,18 @@ EXPORT CHECKER-TAPE:K-CONSTRUCT
    famterm LAYOUT-PARAM? 0= IF RES-FALSE EXIT THEN        \ ordinary pointee: the plain row answers
    famterm RECORD-AT-STEP RES-TRUE ;
 
+SCRATCH{
+\ BROW's open tail when a transport token began with no `:` signature in
+\ force, else 0.
+variable XPORT-TAIL
+}SCRATCH
+
+\ Puts the token's step in transport mode, which the next token or TOP-JUDGE ends.
+: XPORT-ARM ( -- )
+   1 LAYOUT-XPORT !
+   QDEPTH @ 0=  SGSEEN @ 0 <>  and IF EXIT THEN
+   BROW @ ROW-TAIL XPORT-TAIL ! ;
+
 \ The steps that type an engine word by what it does, in their one order. Each
 \ is asked only when the token binds that word (TOK-INTRINSIC, TOK-CORE-OP?);
 \ any other binding of the spelling goes on to DO-TOK and is judged by its own
@@ -26291,7 +26287,9 @@ EXPORT CHECKER-TAPE:K-CONSTRUCT
 : SPELLED-STEP? ( str -- bool ) {: s:str :}
    s TOK-INTRINSIC {: id:n :}
    s BIND-SOURCE-CALL
-   LAYOUT-XPORT @ IF s WF-XPORT-RECORD THEN   \ width facts from the pre-op row
+   s TOK-CORE-OP? IF
+      s WF-XPORT-K 0 <> IF XPORT-ARM  s WF-XPORT-RECORD THEN   \ width facts from the pre-op row
+   THEN
    id INTRINSIC-HIDE-ROW = IF HIDROW-STEP? EXIT THEN   \ depth/.s fail closed over a wide or open-width value
    s XPORT-STEP? IF RES-TRUE EXIT THEN
    s s TOK-CORE-OP? RS-TOK? IF RES-TRUE EXIT THEN
@@ -26672,18 +26670,8 @@ variable POST-A0
    TSTART @ s STR:LEN POSTPONED-REC NULL-PTR <> IF RES-FALSE EXIT THEN
    s LOC-REF? ;
 
-SCRATCH{
-\ BROW's open tail when a transport token began with no `:` signature in
-\ force, else 0.
-variable XPORT-TAIL
-}SCRATCH
-
 \ A transport token only moves what it takes from an unsigned definition's or a
-\ quotation literal's open input: each plain var it binds there becomes UNSIZED.
-: XPORT-TAIL-ARM ( -- )
-   0 XPORT-TAIL !
-   LAYOUT-XPORT @ 0=  QDEPTH @ 0=  SGSEEN @ 0 <>  and  or IF EXIT THEN
-   BROW @ ROW-TAIL XPORT-TAIL ! ;
+\ quotation literal's open input: each plain var it bound there becomes UNSIZED.
 : XPORT-TAIL-MOVE ( -- )
    XPORT-TAIL @ dup 0= IF drop EXIT THEN
    BEGIN R-UNSTALE dup TAG S-PUSH = WHILE
@@ -26711,9 +26699,7 @@ variable XPORT-TAIL
    s CAP-FAIL
    0 EXEC-OPAQUE !  0 CATCH-OPAQUE !
    FENCE-OK RAW-FENCE !  0 CELL-HIT !  0 FACT-HIT !  0 BASE-PTR-HIT !  0 STALE-HIT !  0 STALE-SELF !  0 SCOPE-HIT !
-   TKF TKFU @ >str LAYOUT-XPORT-TOK? IF
-      TKF TKFU @ >str TOK-CORE-OP?
-   ELSE RES-FALSE THEN LAYOUT-XPORT !  XPORT-TAIL-ARM
+   0 LAYOUT-XPORT !  0 XPORT-TAIL !
    NZ-OTHER NZ-IN !
    unj ok-in unck-in pin-in ;
 
