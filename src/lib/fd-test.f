@@ -211,12 +211,10 @@ HB-TARGET-WINDOWS? 0= [if]
    after FD:O-NONBLOCK and flags FD:O-NONBLOCK and T=
    s" bounded reader" s" " s" " oc 0 T-ENDING-EXITED= ;
 
-\ The child keeps the read end open and never reads. The deadline must stop a
-\ large write after filling the pipe, with the original descriptor flags put
-\ back even as the operation throws.
-: NEVER-READ ( -- )
-   300 >MS TASK:SLEEP
-   0 CHILD-CODE ! ;
+\ The child keeps the read end open and never reads, until it is killed. The
+\ deadline must stop a large write after filling the pipe, with the original
+\ descriptor flags put back even as the operation throws.
+: NEVER-READ ( -- ) begin 10000 >MS TASK:SLEEP again ;
 
 : BOUNDED-TIMEOUT ( -- )
    FD:PIPE-PAIR {: r:fd w:fd :}
@@ -230,8 +228,9 @@ HB-TARGET-WINDOWS? 0= [if]
    [: UNTIL-WRITE ;] E-FS-TIMEOUT TTHROWSQ
    w FD-FLAGS FD:O-NONBLOCK and flags FD:O-NONBLOCK and T=
    w FD>N close
+   pid PROCESS:SIGKILL PROCESS:KILL-RAW drop
    s" nonreading child" s" " s" "
-   pid PROCESS:WAIT PROCESS:STATUS>ENDING 0 T-ENDING-EXITED= ;
+   pid PROCESS:WAIT PROCESS:STATUS>ENDING PROCESS:SIGKILL T-ENDING-SIGNALED= ;
 
 : BOUNDED-BROKEN ( -- )
    FD:PIPE-PAIR {: r:fd w:fd :}
