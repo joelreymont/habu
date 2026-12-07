@@ -161,15 +161,16 @@ STRUCTURE extension DERIVE addr
 
 : SURE? ( ^plan ^relation n -- bool ) -1 SURE-GIVEN? ;
 
-\ Answers a binding of its own: VALUE-OF's may be in r's bindings. It and
+\ Answers a binding of its own: VALUE-AT's may be in r's bindings. It and
 \ its scope are in the work arena; mark before the call, cut once it is read.
 : VALUE-OVER ( ^plan ^relation n -- ^binding )
    {: plan r:^ e:n :}
    plan PLAN-SCOPE @ {: outer:^ :}
    plan WORK-AL plan r RELATION-BINDINGS @ SEEN plan PLAN-SCOPE !
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
-   plan e FORM-OF VALUED? work mark ARENA:CUT
-   if plan e VALUE-OF else NULL-PTR then {: o:^ :}
+   plan e FORM-OF {: f:^ :} work ARENA:MARK {: m1:n :}
+   f VALUED? if plan e f VALUE-AT plan mark m1 DROP-FORMS
+   else work mark ARENA:CUT NULL-PTR then {: o:^ :}
    outer plan PLAN-SCOPE !
    plan WORK-AL [type] binding ALLOC:NEW {: b:^ :}
    o NULL-PTR <> if
