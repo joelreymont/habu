@@ -64,27 +64,27 @@ const reveal = (el) => {
 
 // Native buttons remain keyboard reachable. A tree sent again with only its
 // selection changed keeps its buttons; a changed tree is rebuilt. A rebuild
-// keeps each row's expansion by key, a row the module sends again keeping its
-// key: a row open before stays open, and a new row starts open as its open
-// member says, else exactly when its children have been sent. When focus was on a row's toggle or label, the
-// same control of the row with the same key has it after the rebuild, where
-// the row still has that control. A row whose dim is true has class dim on its
-// line and is otherwise as any row. A row whose more is true shows a toggle with
-// no children; opening it calls onControl(key, true), once per opening, and
-// the module answers with its children. A selection calls
-// onControl(key, false). A pressed key that differs from the one pressed before
-// opens every ancestor of its row, kept open across rebuilds as any opened row
-// is, and scrolls the row's label into view within the tree's scroller, never
-// the page; the same pressed key sent again changes nothing, so an ancestor
-// closed since stays closed.
+// keeps each entry's expansion by key, an entry the module sends again keeping
+// its key: an entry open before stays open, and a new entry starts open as its
+// open member says, else exactly when its children have been sent. When focus
+// was on an entry's toggle or label, the same control of the entry with the
+// same key has it after the rebuild, where the entry still has that control. An
+// entry whose dim is true has class dim on its line and is otherwise as any
+// entry. An entry whose more is true shows a toggle with no children; opening
+// it calls onControl(key, true), once per opening, and the module answers with
+// its children. A selection calls onControl(key, false). A pressed key that
+// differs from the one pressed before opens every ancestor of its entry, kept
+// open across rebuilds as any opened entry is, and scrolls the entry's label
+// into view within the tree's scroller, never the page; the same pressed key
+// sent again changes nothing, so an ancestor closed since stays closed.
 export function sceneTree(onControl) {
   let snapshot = null;
   let selected = 0;
-  let buttons = new Map(); // a row key -> its label button
-  let toggles = new Map(); // a row key -> its toggle
-  let opens = new Map(); // a row key -> the function that opens or closes it
-  let parents = new Map(); // a built row's key -> its parent's key
-  let expanded = new Map(); // a row key -> whether its children are shown
+  let buttons = new Map(); // an entry key -> its label button
+  let toggles = new Map(); // an entry key -> its toggle
+  let opens = new Map(); // an entry key -> the function that opens or closes it
+  let parents = new Map(); // a built entry's key -> its parent's key
+  let expanded = new Map(); // an entry key -> whether its children are shown
 
   const select = (key) => {
     buttons.get(selected)?.setAttribute("aria-pressed", "false");
@@ -93,48 +93,48 @@ export function sceneTree(onControl) {
     const button = buttons.get(key);
     button?.setAttribute("aria-pressed", "true");
     if (!moved || !button) return;
-    // Parents hold only rows built from the root, so this walk ends there.
+    // Parents hold only entries built from the root, so this walk ends there.
     for (let up = parents.get(key); up; up = parents.get(up))
       opens.get(up)(true);
     reveal(button);
   };
 
-  // The toggle of a row shown with branch, its children's list, and the
+  // The toggle of an entry shown with branch, its children's list, and the
   // function that opens or closes it.
-  const toggle = (row, descendants, branch, open) => {
+  const toggle = (entry, descendants, branch, open) => {
     const button = document.createElement("button");
     button.type = "button";
     const expand = (open) => {
       branch.hidden = !open;
       button.textContent = open ? "▾" : "▸";
       const verb = open ? "Collapse" : "Expand";
-      button.setAttribute("aria-label", `${verb} ${row.label}`);
+      button.setAttribute("aria-label", `${verb} ${entry.label}`);
       button.setAttribute("aria-expanded", String(open));
-      expanded.set(row.key, open);
+      expanded.set(entry.key, open);
     };
     expand(open);
     button.addEventListener("click", () => {
       expand(branch.hidden);
-      if (!branch.hidden && row.more && !descendants.length)
-        onControl(row.key, true);
+      if (!branch.hidden && entry.more && !descendants.length)
+        onControl(entry.key, true);
     });
     return [button, expand];
   };
 
-  // The key of the row whose control in controls has focus, or undefined.
+  // The key of the entry whose control in controls has focus, or undefined.
   const focused = (controls) => {
     for (const [key, button] of controls)
       if (button === document.activeElement) return key;
   };
 
-  return (rows, key) => {
-    const next = JSON.stringify(rows.map(({ key, parent, label, more, open, dim }) =>
+  return (entries, key) => {
+    const next = JSON.stringify(entries.map(({ key, parent, label, more, open, dim }) =>
       [key, parent, label, more === true, open ?? null, dim === true]));
     if (next !== snapshot) {
       const children = new Map([[0, []]]);
-      for (const row of rows) {
-        if (!children.has(row.key)) children.set(row.key, []);
-        children.get(row.parent).push(row);
+      for (const entry of entries) {
+        if (!children.has(entry.key)) children.set(entry.key, []);
+        children.get(entry.parent).push(entry);
       }
       const label = focused(buttons);
       const opener = focused(toggles);
@@ -146,19 +146,19 @@ export function sceneTree(onControl) {
       const nextParents = new Map();
       const build = (parent, depth) => {
         const list = document.createElement("ul");
-        for (const row of children.get(parent)) {
+        for (const entry of children.get(parent)) {
           const item = document.createElement("li");
           const line = document.createElement("div");
-          line.className = row.dim ? "tree-entry dim" : "tree-entry";
+          line.className = entry.dim ? "tree-entry dim" : "tree-entry";
           line.style.setProperty("--depth", depth);
-          const descendants = children.get(row.key);
-          nextParents.set(row.key, parent);
-          if (descendants.length || row.more) {
-            const branch = build(row.key, depth + 1);
-            const open = known.get(row.key) ?? row.open ?? descendants.length > 0;
-            const [button, expand] = toggle(row, descendants, branch, open);
-            nextToggles.set(row.key, button);
-            nextOpens.set(row.key, expand);
+          const descendants = children.get(entry.key);
+          nextParents.set(entry.key, parent);
+          if (descendants.length || entry.more) {
+            const branch = build(entry.key, depth + 1);
+            const open = known.get(entry.key) ?? entry.open ?? descendants.length > 0;
+            const [button, expand] = toggle(entry, descendants, branch, open);
+            nextToggles.set(entry.key, button);
+            nextOpens.set(entry.key, expand);
             line.append(button);
             item.append(line, branch);
           } else {
@@ -170,11 +170,11 @@ export function sceneTree(onControl) {
           const button = document.createElement("button");
           button.type = "button";
           button.className = "tree-label";
-          button.textContent = row.label;
-          button.title = row.label;
-          button.addEventListener("click", () => onControl(row.key, false));
+          button.textContent = entry.label;
+          button.title = entry.label;
+          button.addEventListener("click", () => onControl(entry.key, false));
           line.append(button);
-          nextButtons.set(row.key, button);
+          nextButtons.set(entry.key, button);
           list.append(item);
         }
         return list;
@@ -209,15 +209,15 @@ const icon = (d) => {
   return svg;
 };
 
-// A row's face: its icon, else its label as text.
-const face = (row) => (row.icon === undefined ? document.createTextNode(row.label) : icon(row.icon));
+// An entry's face: its icon, else its label as text.
+const face = (entry) => (entry.icon === undefined ? document.createTextNode(entry.label) : icon(entry.icon));
 
-// "label (shortcut)", or the label when the row has no shortcut.
-const tip = (row) => (row.shortcut === undefined ? row.label : `${row.label} (${row.shortcut})`);
+// "label (shortcut)", or the label when the entry has no shortcut.
+const tip = (entry) => (entry.shortcut === undefined ? entry.label : `${entry.label} (${entry.shortcut})`);
 
-// pressed as aria-pressed, which a row that does not state it lacks.
-const markPressed = (el, row) => {
-  if (typeof row.pressed === "boolean") el.setAttribute("aria-pressed", String(row.pressed));
+// pressed as aria-pressed, which an entry that does not state it lacks.
+const markPressed = (el, entry) => {
+  if (typeof entry.pressed === "boolean") el.setAttribute("aria-pressed", String(entry.pressed));
   else el.removeAttribute("aria-pressed");
 };
 
@@ -226,13 +226,13 @@ const UNTYPED = new Set(["button", "checkbox", "color", "file", "image", "radio"
 const typing = (el) => el instanceof Element && (el.localName === "textarea" || el.isContentEditable ||
   (el.localName === "input" && !UNTYPED.has(el.type)));
 
-// The page's toolbar state, which listen's key handling reads: the rows last
+// The page's toolbar state, which listen's key handling reads: the entries last
 // stated, the renderer's onEvent, and the open help screen, or null.
 let stated = [];
 let press = null;
 let help = null;
 
-const shortcuts = () => stated.filter((row) => row.shortcut !== undefined);
+const shortcuts = () => stated.filter((entry) => entry.shortcut !== undefined);
 
 // The help screen, a modal dialog; closing it, by Escape, ? or its button,
 // removes it and returns focus to the element that had it.
@@ -242,18 +242,18 @@ const openHelp = () => {
   help = document.createElement("dialog");
   help.className = "help";
   help.setAttribute("aria-label", "Keyboard shortcuts");
-  // The help screen's content: every row with a shortcut by group, in the
+  // The help screen's content: every entry with a shortcut by group, in the
   // toolbar's order, each with its icon, label and key.
   const groups = new Map();
-  for (const row of shortcuts()) {
-    const name = row.group ?? "";
+  for (const entry of shortcuts()) {
+    const name = entry.group ?? "";
     if (!groups.has(name)) groups.set(name, []);
-    groups.get(name).push(row);
+    groups.get(name).push(entry);
   }
   const title = document.createElement("h2");
   title.textContent = "Keyboard shortcuts";
   const parts = [title];
-  for (const [name, rows] of groups) {
+  for (const [name, entries] of groups) {
     const section = document.createElement("section");
     if (name !== "") {
       const heading = document.createElement("h3");
@@ -261,14 +261,14 @@ const openHelp = () => {
       section.append(heading);
     }
     const list = document.createElement("dl");
-    for (const row of rows) {
+    for (const entry of entries) {
       const term = document.createElement("dt");
       const key = document.createElement("kbd");
-      key.textContent = row.shortcut;
+      key.textContent = entry.shortcut;
       term.append(key);
       const what = document.createElement("dd");
-      if (row.icon !== undefined) what.append(icon(row.icon));
-      what.append(row.label);
+      if (entry.icon !== undefined) what.append(icon(entry.icon));
+      what.append(entry.label);
       list.append(term, what);
     }
     section.append(list);
@@ -291,13 +291,13 @@ const openHelp = () => {
 
 // A key pressed anywhere in the page, seen before its target sees it. A key
 // the focused control uses is that control's alone: any key in a field that
-// takes typed text (typing), so typing in a text row's field never fires a
+// takes typed text (typing), so typing in a text entry's field never fires a
 // shortcut, and a range's moving keys (RANGE_KEYS) in a range, whose other
 // keys still reach the shortcuts. While the help screen is open, ? and
-// Escape close it and reach nothing else. Elsewhere, ? opens it while a row
+// Escape close it and reach nothing else. Elsewhere, ? opens it while an entry
 // has a shortcut, and away from the canvas, which sends its own keys to the
-// module, a key with no Control, Alt or Meta held that is a row's shortcut
-// presses that row.
+// module, a key with no Control, Alt or Meta held that is an entry's shortcut
+// presses that entry.
 const RANGE_KEYS = new Set(["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End", "PageUp", "PageDown"]);
 const keyed = (e) => {
   if (e.isComposing) return;
@@ -318,14 +318,14 @@ const keyed = (e) => {
     return;
   }
   if (e.target === canvas || e.ctrlKey || e.altKey || e.metaKey) return;
-  const row = stated.find((row) => row.shortcut === e.key);
-  if (!row) return;
+  const entry = stated.find((entry) => entry.shortcut === e.key);
+  if (!entry) return;
   e.preventDefault();
-  press?.({ kind: "key", key: row.key });
+  press?.({ kind: "key", key: entry.key });
 };
 
-// The renderer of the toolbar record's rows (turn.js record 18) into
-// #toolbar, to which [] leaves nothing. Consecutive rows of one group form a
+// The renderer of the toolbar record's entries (turn.js record 18) into
+// #toolbar, to which [] leaves nothing. Consecutive entries of one group form a
 // cluster, a role="group" named by the group, which the stylesheet draws as
 // its own rounded pill. A button or item shows its icon, else its label, with
 // the tooltip "label (shortcut)" or "label", the label as its accessible name,
@@ -336,12 +336,12 @@ const keyed = (e) => {
 // name are the group; the menu lists each item's icon, label and shortcut. A
 // range is an input type=range, beside its icon or else its label, calling
 // onEvent({ kind: "set", key, text }) with its value on each input; a text
-// row an input type=search, its icon leading inside the field when it has
+// entry an input type=search, its icon leading inside the field when it has
 // one and its label the placeholder and accessible name, calling it on
-// change. While any row has a shortcut the toolbar ends with the page's
-// own help button, which opens the help screen. Rows that differ from the
+// change. While any entry has a shortcut the toolbar ends with the page's
+// own help button, which opens the help screen. Entries that differ from the
 // last ones in more than pressed and value rebuild the toolbar, the control
-// of the row with the focused one's key taking focus; others update it in
+// of the entry with the focused one's key taking focus; others update it in
 // place, so a dragged range and a focused button stay as they are, and a
 // range's or text's value is set only when it differs from the value last
 // stated. The page never flips pressed or keeps a value of its own: the
@@ -349,26 +349,26 @@ const keyed = (e) => {
 export function toolbar(onEvent) {
   press = onEvent;
   let snapshot = null;
-  let controls = new Map(); // a row key -> its control: a button, an item's button or an input
+  let controls = new Map(); // an entry key -> its control: a button, an item's button or an input
   let menus = new Map(); // an item's key -> its menu's button and face function
   let values = new Map(); // a range's or text's key -> the value last stated
   let helpButton = null;
 
-  const button = (row, cls) => {
+  const button = (entry, cls) => {
     const el = document.createElement("button");
     el.type = "button";
     el.className = cls;
-    el.title = tip(row);
-    el.setAttribute("aria-label", row.label);
-    if (row.shortcut !== undefined) el.setAttribute("aria-keyshortcuts", row.shortcut);
-    markPressed(el, row);
+    el.title = tip(entry);
+    el.setAttribute("aria-label", entry.label);
+    if (entry.shortcut !== undefined) el.setAttribute("aria-keyshortcuts", entry.shortcut);
+    markPressed(el, entry);
     return el;
   };
 
-  const tool = (row) => {
-    const el = button(row, "tool");
-    el.append(face(row));
-    el.addEventListener("click", () => onEvent({ kind: "key", key: row.key }));
+  const tool = (entry) => {
+    const el = button(entry, "tool");
+    el.append(face(entry));
+    el.addEventListener("click", () => onEvent({ kind: "key", key: entry.key }));
     return el;
   };
 
@@ -393,68 +393,68 @@ export function toolbar(onEvent) {
       list.style.right = `${document.documentElement.clientWidth - r.right}px`;
     });
     list.addEventListener("toggle", (e) => opener.setAttribute("aria-expanded", String(e.newState === "open")));
-    for (const row of items) {
-      const el = button(row, "menu-item");
+    for (const entry of items) {
+      const el = button(entry, "menu-item");
       const mark = document.createElement("span");
       mark.className = "menu-icon";
-      if (row.icon !== undefined) mark.append(icon(row.icon));
+      if (entry.icon !== undefined) mark.append(icon(entry.icon));
       const label = document.createElement("span");
       label.className = "menu-label";
-      label.textContent = row.label;
+      label.textContent = entry.label;
       el.append(mark, label);
-      if (row.shortcut !== undefined) {
+      if (entry.shortcut !== undefined) {
         const key = document.createElement("kbd");
-        key.textContent = row.shortcut;
+        key.textContent = entry.shortcut;
         el.append(key);
       }
       el.addEventListener("click", () => {
         list.hidePopover();
-        onEvent({ kind: "key", key: row.key });
+        onEvent({ kind: "key", key: entry.key });
       });
-      controls.set(row.key, el);
+      controls.set(entry.key, el);
     }
-    list.append(...items.map((row) => controls.get(row.key)));
+    list.append(...items.map((entry) => controls.get(entry.key)));
     // The face of the pressed item, else the first item's; the group's name
     // when that item has no icon.
-    const show = (rows) => {
-      const top = rows.find((row) => row.pressed === true) ?? rows[0];
+    const show = (entries) => {
+      const top = entries.find((entry) => entry.pressed === true) ?? entries[0];
       opener.replaceChildren(top.icon === undefined ? document.createTextNode(group) : icon(top.icon));
     };
     show(items);
     // One owner for every item, so an update shows the menu's face once.
-    const owner = { opener, show, keys: items.map((row) => row.key) };
-    for (const row of items) menus.set(row.key, owner);
+    const owner = { opener, show, keys: items.map((entry) => entry.key) };
+    for (const entry of items) menus.set(entry.key, owner);
     return [opener, list];
   };
 
-  const input = (row) => {
+  const input = (entry) => {
     const wrap = document.createElement("label");
-    wrap.title = row.label;
+    wrap.title = entry.label;
     const el = document.createElement("input");
-    el.setAttribute("aria-label", row.label);
-    if (row.kind === "range") {
+    el.setAttribute("aria-label", entry.label);
+    if (entry.kind === "range") {
       wrap.className = "tool-input";
-      wrap.append(face(row));
+      wrap.append(face(entry));
       el.type = "range";
-      el.min = String(row.min);
-      el.max = String(row.max);
-      el.value = String(row.value);
-      el.addEventListener("input", () => onEvent({ kind: "set", key: row.key, text: el.value }));
+      el.min = String(entry.min);
+      el.max = String(entry.max);
+      el.value = String(entry.value);
+      el.addEventListener("input", () => onEvent({ kind: "set", key: entry.key, text: el.value }));
     } else {
       wrap.className = "tool-search";
-      if (row.icon !== undefined) wrap.append(icon(row.icon));
+      if (entry.icon !== undefined) wrap.append(icon(entry.icon));
       el.type = "search";
-      el.placeholder = row.label;
-      el.value = row.value ?? "";
-      el.addEventListener("change", () => onEvent({ kind: "set", key: row.key, text: el.value }));
+      el.placeholder = entry.label;
+      el.value = entry.value ?? "";
+      el.addEventListener("change", () => onEvent({ kind: "set", key: entry.key, text: el.value }));
     }
-    values.set(row.key, row.value);
-    controls.set(row.key, el);
+    values.set(entry.key, entry.value);
+    controls.set(entry.key, el);
     wrap.append(el);
     return wrap;
   };
 
-  const build = (rows) => {
+  const build = (entries) => {
     const at = document.activeElement;
     let focused;
     for (const [key, el] of controls) if (el === at) focused = key;
@@ -465,33 +465,33 @@ export function toolbar(onEvent) {
     values = new Map();
     helpButton = null;
     const clusters = [];
-    for (let i = 0; i < rows.length;) {
-      const group = rows[i].group;
+    for (let i = 0; i < entries.length;) {
+      const group = entries[i].group;
       const cluster = document.createElement("div");
       cluster.className = "cluster";
       if (group !== undefined) {
         cluster.setAttribute("role", "group");
         cluster.setAttribute("aria-label", group);
       }
-      for (; i < rows.length && rows[i].group === group;) {
-        const row = rows[i];
-        if (row.kind === "item") {
+      for (; i < entries.length && entries[i].group === group;) {
+        const entry = entries[i];
+        if (entry.kind === "item") {
           const items = [];
-          for (; i < rows.length && rows[i].group === group && rows[i].kind === "item"; i++) items.push(rows[i]);
+          for (; i < entries.length && entries[i].group === group && entries[i].kind === "item"; i++) items.push(entries[i]);
           cluster.append(...menu(items));
           continue;
         }
-        if (row.kind === "range" || row.kind === "text") cluster.append(input(row));
+        if (entry.kind === "range" || entry.kind === "text") cluster.append(input(entry));
         else {
-          const el = tool(row);
-          controls.set(row.key, el);
+          const el = tool(entry);
+          controls.set(entry.key, el);
           cluster.append(el);
         }
         i++;
       }
       clusters.push(cluster);
     }
-    if (rows.some((row) => row.shortcut !== undefined)) {
+    if (entries.some((entry) => entry.shortcut !== undefined)) {
       const cluster = document.createElement("div");
       cluster.className = "cluster";
       helpButton = button({ label: "Keyboard shortcuts", shortcut: "?" }, "tool");
@@ -506,20 +506,20 @@ export function toolbar(onEvent) {
   };
 
   // pressed and value stated again, each control kept.
-  const update = (rows) => {
-    const byKey = new Map(rows.map((row) => [row.key, row]));
+  const update = (entries) => {
+    const byKey = new Map(entries.map((entry) => [entry.key, entry]));
     const shownMenus = new Set();
-    for (const row of rows) {
-      const el = controls.get(row.key);
-      if (row.kind === "range" || row.kind === "text") {
-        if (row.value !== values.get(row.key)) {
-          el.value = row.kind === "range" ? String(row.value) : row.value ?? "";
-          values.set(row.key, row.value);
+    for (const entry of entries) {
+      const el = controls.get(entry.key);
+      if (entry.kind === "range" || entry.kind === "text") {
+        if (entry.value !== values.get(entry.key)) {
+          el.value = entry.kind === "range" ? String(entry.value) : entry.value ?? "";
+          values.set(entry.key, entry.value);
         }
         continue;
       }
-      markPressed(el, row);
-      const owner = menus.get(row.key);
+      markPressed(el, entry);
+      const owner = menus.get(entry.key);
       if (owner && !shownMenus.has(owner)) {
         shownMenus.add(owner);
         owner.show(owner.keys.map((key) => byKey.get(key)));
@@ -527,13 +527,13 @@ export function toolbar(onEvent) {
     }
   };
 
-  return (rows) => {
-    stated = rows;
-    const next = JSON.stringify(rows.map(({ pressed, value, ...rest }) => rest));
+  return (entries) => {
+    stated = entries;
+    const next = JSON.stringify(entries.map(({ pressed, value, ...rest }) => rest));
     if (next !== snapshot) {
-      build(rows);
+      build(entries);
       snapshot = next;
-    } else update(rows);
+    } else update(entries);
   };
 }
 

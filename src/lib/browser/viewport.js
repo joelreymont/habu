@@ -15,8 +15,8 @@
 //   rpc(method, paramsJSON) an rpc record's method and params JSON text ->
 //                          Promise of { text, binary }; a rejection is a
 //                          transport failure
-//   onTree(rows, selected) a tree record's rows and selected key (turn.js)
-//   onToolbar(rows)        a toolbar record's checked rows (turn.js), held
+//   onTree(entries, selected) a tree record's entries and selected key (turn.js)
+//   onToolbar(entries)     a toolbar record's checked entries (turn.js), held
 //                          until the next; [] removes the toolbar
 //   onText(text, error)    a text record, error false; a failure after mount
 //                          resolved, error true (it is also logged)
@@ -36,11 +36,11 @@
 //   viewport.post(event)   { kind: "typed", text }, { kind: "control", key,
 //                          opened }, { kind: "key", key } or { kind: "set",
 //                          key, text }: the field's
-//                          submitted text, a tree row's key, selected or, when
+//                          submitted text, a tree entry's key, selected or, when
 //                          opened is true, opened (turn.js's control event),
-//                          a toolbar row's key, sent by its button, its menu
+//                          a toolbar entry's key, sent by its button, its menu
 //                          item or its shortcut, a key turn with no
-//                          modifiers, or a toolbar range's or text row's key
+//                          modifiers, or a toolbar range's or text entry's key
 //                          and value (turn.js's set event); the promise settles
 //                          when the turn has, its failure already reported
 //                          through onText
@@ -114,7 +114,7 @@
 // turned to the side of its vertex normal, unless that normal is zero. A
 // marker's fragment (flags bit 2) is neither discarded nor capped.
 // The key casts the instances' soft shadow on the ground: caster draws every
-// row but the markers, cast-only (flags bit 1) or not, into the map,
+// instance but the markers, cast-only (flags bit 1) or not, into the map,
 // SHADOW_SIDE square, by
 // light.clip, whose x and y run along the key softbox's tangents and cover
 // M, the ground record's, and whose depth runs away from the key over the
@@ -128,13 +128,13 @@
 // fragment, shadow, reads V there. Slice k
 // of 64 holds the heights T 2^((k - 64) / 10) to T 2^((k - 63) / 10), T the
 // casters' greatest height, and slice 0 every height below. The main pass, a
-// pick's probe and so the depth occlude's view test reads take only the rows
+// pick's probe and so the depth occlude's view test reads take only the instances
 // whose bits 1 and 2 are clear; a marker pass after each takes the markers,
 // against a depth of its own cleared to 1, so a marker is drawn and picked
-// over every other row and hides nothing from occlude. The fit is the ground
-// record's, never the rows', so a row
+// over every other instance and hides nothing from occlude. The fit is the ground
+// record's, never the instances', so an instance
 // outside the view still shades the ground in view, and the map's texel is
-// the same whichever rows a module sends. The ground is not in the map: the
+// the same whichever instances a module sends. The ground is not in the map: the
 // plane's depth at light x, y is light.ground.x x + light.ground.y y +
 // light.ground.z, light.reach.xy is the softbox's half extents in light x
 // and y per unit of depth and light.reach.z T in units of depth;
@@ -165,7 +165,7 @@ const KEY = [-0.4, 0.6, 0.7];
 const KEY_BOX = [0.45, 0.27];
 const SHADOW_SIDE = 1024;
 const ALL_CLEAR = 0xFFFF; // clears' bits for a pixel's 16 rays all clear
-const MARKER = 4; // a row's flags bit 2: it is drawn over the model
+const MARKER = 4; // an instance's flags bit 2: it is drawn over the model
 const SHADER = `
 @group(0) @binding(0) var<uniform> clip: mat4x4<f32>;
 @group(0) @binding(1) var<storage, read> words: array<u32>;
@@ -220,7 +220,7 @@ struct Vertex {
   @location(2) c1: vec3<f32>,
   @location(3) c2: vec3<f32>,
   @location(4) c3: vec3<f32>,
-  @location(5) row: vec3<u32>, // the instance's id, flags and offset
+  @location(5) tag: vec3<u32>, // the instance's id, flags and offset
   @location(6) octahedral: vec2<f32>,
   @location(7) paint: vec4<f32>, // r, g, b and the 0 byte
   @location(8) surface: vec2<f32>, // metallic, roughness
@@ -250,7 +250,7 @@ fn unfold(e: vec2<f32>) -> vec3<f32> {
 
 // The vertex in world: its grid position, origin plus u16s added in u32 and
 // taken to f32 once, so a position two meshes reach by different origins
-// has the same bits, through the row's columns.
+// has the same bits, through the instance's columns.
 fn placed(v: Vertex) -> vec3<f32> {
   let g = vec3<f32>(v.grid.xyz + v.origin);
   return v.c0 * g.x + v.c1 * g.y + v.c2 * g.z + v.c3;
@@ -263,8 +263,8 @@ fn placed(v: Vertex) -> vec3<f32> {
   let side = select(1.0, -1.0, dot(v.c0, cofactor[0]) < 0.0);
   let w = side * (cofactor * unfold(v.octahedral));
   let n = select(vec3<f32>(0.0), normalize(w), dot(w, w) > 0.0);
-  return Corner(clip * vec4<f32>(p, 1.0), n, v.grid.w, v.row.yz,
-    v.paint.rgb, v.surface, p, v.row.x);
+  return Corner(clip * vec4<f32>(p, 1.0), n, v.grid.w, v.tag.yz,
+    v.paint.rgb, v.surface, p, v.tag.x);
 }
 
 // Whether world point p is on the side cut keeps.
@@ -272,7 +272,7 @@ fn kept(p: vec3<f32>) -> bool {
   return dot(cut.plane.xyz, p) + cut.plane.w >= 0.0;
 }
 
-// Whether the row's flags are a marker's.
+// Whether the instance's flags are a marker's.
 fn marker(bits: vec2<u32>) -> bool {
   return (bits.x & ${MARKER}u) != 0u;
 }
@@ -426,8 +426,8 @@ struct Cast {
   @location(4) world: vec3<f32>,
 }
 
-// An instance's row as caster reads it.
-struct Row {
+// An instance as caster reads it.
+struct Instance {
   @location(1) c0: vec3<f32>,
   @location(2) c1: vec3<f32>,
   @location(3) c2: vec3<f32>,
@@ -436,11 +436,11 @@ struct Row {
 }
 
 // Vertex i of the mesh in world, as placed takes it there.
-fn vertexAt(row: Row, i: u32) -> vec3<f32> {
+fn vertexAt(inst: Instance, i: u32) -> vec3<f32> {
   let w = 3u * i;
   let grid = vec3<u32>(verts[w] & 0xFFFFu, verts[w] >> 16u, verts[w + 1u] & 0xFFFFu);
-  let g = vec3<f32>(grid + row.origin);
-  return row.c0 * g.x + row.c1 * g.y + row.c2 * g.z + row.c3;
+  let g = vec3<f32>(grid + inst.origin);
+  return inst.c0 * g.x + inst.c1 * g.y + inst.c2 * g.z + inst.c3;
 }
 
 fn onMap(q: vec4<f32>) -> vec3<f32> {
@@ -449,13 +449,13 @@ fn onMap(q: vec4<f32>) -> vec3<f32> {
 
 // Vertex v of a non-indexed draw of the mesh's triangles: corner v % 3 of
 // triangle v / 3, by light.clip.
-@vertex fn caster(@builtin(vertex_index) v: u32, row: Row) -> Cast {
+@vertex fn caster(@builtin(vertex_index) v: u32, inst: Instance) -> Cast {
   let t = v - v % 3u;
   var q: array<vec4<f32>, 3>;
   var w: array<vec3<f32>, 3>;
   for (var k = 0u; k < 3u; k++) {
     let i = t + k;
-    w[k] = vertexAt(row, (tris[i / 2u] >> (16u * (i & 1u))) & 0xFFFFu);
+    w[k] = vertexAt(inst, (tris[i / 2u] >> (16u * (i & 1u))) & 0xFFFFu);
     q[k] = light.clip * vec4<f32>(w[k], 1.0);
   }
   let p = q[v % 3u];
@@ -845,9 +845,9 @@ fn corner(c: u32, lo: vec3<f32>, hi: vec3<f32>) -> vec4<f32> {
 // A pick that finds no instance; 0x3F800000 is 1.0's bits.
 const NONE = [-1, 0, 0x3F800000];
 
-const ROW = 72; // bytes in an instance row
-const PLACED = ROW + 12; // a row with its mesh's origin, as grouped writes it
-const CAST_ONLY = 2; // a row's flags bit 1: it casts and is not drawn
+const INSTANCE = 72; // bytes in an instance
+const PLACED = INSTANCE + 12; // an instance with its mesh's origin, as grouped writes it
+const CAST_ONLY = 2; // an instance's flags bit 1: it casts and is not drawn
 const QUERIES = 4096; // WebGPU's most queries in one query set
 
 // The rows of the inverse of m, a column-major 4x4, in binary64 by
@@ -1032,18 +1032,19 @@ async function gpu(canvas, fail, signal) {
   }
 }
 
-// The rows regrouped, the drawn rows (flags bits 1 and 2 clear), the cast-only
-// rows (bit 1) and the markers (bit 2), each by handle, each handle in the
-// order it first appears, each row followed by origin(handle)'s three u32s in
-// PLACED bytes; and the [handle, first, count] runs over each of the three.
-// A row whose origin(handle) is null, a failed mesh's, is left out.
-function grouped(rows, count, origin) {
-  const v = new DataView(rows.buffer, rows.byteOffset, rows.byteLength);
+// The instances regrouped, the drawn instances (flags bits 1 and 2 clear), the
+// cast-only instances (bit 1) and the markers (bit 2), each by handle, each
+// handle in the order it first appears, each instance followed by
+// origin(handle)'s three u32s in PLACED bytes; and the [handle, first, count]
+// runs over each of the three.
+// An instance whose origin(handle) is null, a failed mesh's, is left out.
+function grouped(instances, count, origin) {
+  const v = new DataView(instances.buffer, instances.byteOffset, instances.byteLength);
   const groups = [new Map(), new Map(), new Map()];
   for (let i = 0; i < count; i++) {
-    const handle = v.getUint32(i * ROW + 48, true);
+    const handle = v.getUint32(i * INSTANCE + 48, true);
     if (origin(handle) === null) continue;
-    const flags = v.getUint32(i * ROW + 56, true);
+    const flags = v.getUint32(i * INSTANCE + 56, true);
     const group = groups[flags & CAST_ONLY ? 1 : flags & MARKER ? 2 : 0];
     if (!group.has(handle)) group.set(handle, []);
     group.get(handle).push(i);
@@ -1053,12 +1054,12 @@ function grouped(rows, count, origin) {
   let at = 0;
   const [runs, casts, markers] = groups.map((group) => {
     const list = [];
-    for (const [handle, rowsOf] of group) {
-      list.push([handle, at, rowsOf.length]);
+    for (const [handle, indices] of group) {
+      list.push([handle, at, indices.length]);
       const o = origin(handle);
-      for (const i of rowsOf) {
-        ordered.set(rows.subarray(i * ROW, (i + 1) * ROW), PLACED * at);
-        o.forEach((v, k) => out.setUint32(PLACED * at + ROW + 4 * k, v, true));
+      for (const i of indices) {
+        ordered.set(instances.subarray(i * INSTANCE, (i + 1) * INSTANCE), PLACED * at);
+        o.forEach((v, k) => out.setUint32(PLACED * at + INSTANCE + 4 * k, v, true));
         at++;
       }
     }
@@ -1069,9 +1070,9 @@ function grouped(rows, count, origin) {
 
 // The renderer holds each mesh by handle as a vertex buffer of its 12-byte
 // vertices and an index buffer of its u16 triangles, and its origin. draw
-// takes its rows, matrix, view, section, light and highlight words as its
+// takes its instances, matrix, view, section, light and highlight words as its
 // record is read; a submitted draw, and a pick's probe of a held draw, write
-// the rows, each with its mesh's origin, to an instance buffer; a submitted
+// the instances, each with its mesh's origin, to an instance buffer; a submitted
 // draw writes its words to a storage buffer, and
 // issues one indexed, instanced draw per handle. Each buffer is padded to
 // the 4 bytes WebGPU's sizes and writes need, and the instance and
@@ -1095,12 +1096,12 @@ function grouped(rows, count, origin) {
 // last draw. clears is
 // made, and cleared outside the catcher, with every ray clear (ALL_CLEAR), as
 // V is 1 there and marks are made empty. A draw while a ground of 21 is held
-// first draws every row but the markers into marks along the key, ORs the
+// first draws every instance but the markers into marks along the key, ORs the
 // marks into their levels, draws V into shade and its clear rays into clears,
 // then draws the
-// catcher first in its main pass, which draws only the rows that are neither
+// catcher first in its main pass, which draws only the instances that are neither
 // cast-only nor markers; so does a pick's probe. With no ground or no shadow a
-// cast-only row draws nothing. A draw with markers keeps its main pass's colour
+// cast-only instance draws nothing. A draw with markers keeps its main pass's colour
 // and draws them over it in a pass of their own that resolves it into the
 // canvas's, against overlay, a 4x depth texture of the drawing buffer's size
 // cleared to 1, made by a submitted draw with markers when none of the drawing
@@ -1113,7 +1114,7 @@ function grouped(rows, count, origin) {
 // one per box, and reads the resolved sample counts back through buffers of
 // its own, released once read, so a box passes a test when any sample does.
 // pick, single-sample, submits its probe draws of the last draw's runs and
-// markers before it returns, with that draw's rows and section written ahead
+// markers before it returns, with that draw's instances and section written ahead
 // of it when that draw is held, so queue order puts it after that draw's
 // writes and before any later write, and maps the pixel by the drawing
 // buffer's size when it is called,
@@ -1144,12 +1145,12 @@ function grouped(rows, count, origin) {
 //            probe: send the probe
 //            done n: idle when n is sent
 //   waiting  draw: none, as last is already replaced
-//            probe: write last's rows and section, send the probe
+//            probe: write last's instances and section, send the probe
 //            done n: when n is sent, idle, then submit, busy
 //            need: submit, busy
 // Every state but ended goes to ended on release; every other pairing is
 // none. A probe thus never submits a held frame: while last is held it
-// writes last's rows and section itself, and a draw read while a probe is
+// writes last's instances and section itself, and a draw read while a probe is
 // on the GPU is held, as behind a draw, until the latest submission's done.
 // An older done arrives only after a need or a probe put two submissions on
 // the GPU, and dones settle in submission order, so none reaches idle early.
@@ -1172,7 +1173,7 @@ function setup(canvas, context, device, release, fail) {
       { shaderLocation: 5, offset: 52, format: "uint32x3" },
       { shaderLocation: 7, offset: 64, format: "unorm8x4" },
       { shaderLocation: 8, offset: 68, format: "unorm16x2" },
-      { shaderLocation: 9, offset: ROW, format: "uint32x3" }] },
+      { shaderLocation: 9, offset: INSTANCE, format: "uint32x3" }] },
   ];
   const pipeline = device.createRenderPipeline({
     layout: "auto",
@@ -1415,9 +1416,9 @@ function setup(canvas, context, device, release, fail) {
   // null before the first.
   let last = null;
 
-  // rows, count instance rows of held meshes (turn.js); 0 rows clears.
-  const draw = (rows, count, clip) => {
-    const [ordered, runs, casts, markers] = grouped(rows, count,
+  // insts, count instances of held meshes (turn.js); a count of 0 clears.
+  const draw = (insts, count, clip) => {
+    const [ordered, runs, casts, markers] = grouped(insts, count,
       (h) => {
         const held = meshes.get(h);
         return held === null ? null : held.origin;
@@ -1433,7 +1434,7 @@ function setup(canvas, context, device, release, fail) {
     step("draw");
   };
 
-  // Writes last's rows and section, all a probe reads of it but probeMatrix.
+  // Writes last's instances and section, all a probe reads of it but probeMatrix.
   const current = () => {
     const { ordered, count } = last;
     if (count) {
@@ -1690,7 +1691,7 @@ function setup(canvas, context, device, release, fail) {
       // is then.
       step("probe", () => {
         const encoder = device.createCommandEncoder();
-        // The drawn rows, then any markers over them.
+        // The drawn instances, then any markers over them.
         const passes = [[last.runs, "clear"],
           ...(last.markers.length ? [[last.markers, "load"]] : [])];
         for (const [list, loadOp] of passes) {
@@ -1976,7 +1977,7 @@ export async function mount(canvas, { Module, module: url, fetch: load, rpc, onT
       section: live((plane, colour) => use((made) => made.section(plane, colour))),
       pick: live((x, y) => ask((made) => made.pick(x, y))),
       occlude: live((boxes) => ask((made) => made.occlude(boxes))),
-      draw: live((rows, count, matrix) => {
+      draw: live((instances, count, matrix) => {
         if (shown) {
           shown = false;
           // Visibility keeps the canvas's layout and drawing-buffer size stable.
@@ -1986,7 +1987,7 @@ export async function mount(canvas, { Module, module: url, fetch: load, rpc, onT
         // The matrix names the module's memory, which a later run rewrites:
         // a draw that waits for the renderer holds this copy.
         const copy = new Float32Array(matrix.slice().buffer);
-        use((made) => made.draw(rows, count, copy));
+        use((made) => made.draw(instances, count, copy));
         clip = copy;
         place();
       }),
