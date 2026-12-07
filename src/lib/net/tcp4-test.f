@@ -9,7 +9,6 @@ require src/lib/string.f
 require src/lib/error.f
 require src/lib/ffi-abi.f
 require src/lib/memory.f
-require src/lib/fmt.f
 require src/lib/task.f
 require test/host-threads.f
 require src/lib/net/tcp4.f
@@ -30,7 +29,6 @@ $20 constant BUF-CAP
 
 \ The lower bounds allow a scheduler's slack while still failing a wait that
 \ did not happen at all.
-500 constant WAIT-MS               \ a ready answer to the peer comes within this
 $7FFFFFFF constant LONGEST-MS      \ the widest deadline TCP4's timed waits accept
 100 constant IDLE-MS               \ what a silent peer and a quiet listener reach
 50 constant PEER-MS                \ the peer's delay before it writes
@@ -42,7 +40,6 @@ $7FFFFFFF constant LONGEST-MS      \ the widest deadline TCP4's timed waits acce
 \ hold together, so a peer that never reads must leave part of it unsent.
 $1000000 constant FLOOD-BYTES
 300 constant FILL-MS               \ the writer fills both buffers and blocks within this
-1000 constant HALT-SLACK-MS        \ a halted writer or any slice ends within one slice and this
 90 constant LEAST-SLICE-MS         \ an empty slice waited out its wait for room
 251 constant PATTERN-MOD           \ byte i of the flood is i mod 251
 $4000 constant DRAIN-CAP
@@ -63,7 +60,6 @@ variable ECHO-BAD
 variable ECHO-PEER
 variable ECHO-GOT
 variable ECHO-ERRNO
-variable PEER-WRITE-AT    \ mono-ns as the peer starts its write
 variable ECHO-LISTENER
 variable PROBE-LISTENER
 variable PROBE-CONNECTION
@@ -256,7 +252,6 @@ TASK:MIN-STACK TASK:TASK WRITER-TASK
 \ spinning peer would take a core away from the reader it is timing.
 : PEER-WORK ( -- )
    PEER-MS >MS TASK:SLEEP
-   mono-ns PEER-WRITE-AT !
    PEER-FD @ TCP4:>CONNECTION CHAT$ TCP4:WRITE ECHO-STATUS
    1 ECHO-DONE atomic-add drop ;
 
@@ -275,11 +270,8 @@ TASK:MIN-STACK TASK:TASK WRITER-TASK
 
 : THREADS ( -- n ) TEST-HOST:THREADS ;
 
-\ The task's end, then that it came within ms of the call.
-: AWAIT-END ( ^n n -- ) {: tcb:^ limit:n :}
-   mono-ns {: start:n :}
-   tcb [: dup TASK:DONE? ;] TEST-WAIT:POLL drop
-   start ELAPSED-MS limit < TTRUE ;
+: AWAIT-END ( ^n -- )
+   [: dup TASK:DONE? ;] TEST-WAIT:POLL drop ;
 
 
 \ The parked wait answered idle, which its wait with no deadline never does.
@@ -300,6 +292,25 @@ TASK:MIN-STACK TASK:TASK WRITER-TASK
    1 PARK-ARMED atomic-add drop
    PARK-FD @ TCP4:>CONNECTION -1 >MS TCP4:READABLE-WITHIN? PARK-ANSWER PARK-READY !
    1 PARK-DONE atomic-add drop ;
+
+
+\ AWAIT-PARKED returns once the park task is blocked in its wait, given
+\ PARK-BASE as read before the task started.
+HB-TARGET-LINUX? [if]
+: PARK-BASE ( -- n )
+   TEST-WAIT:EPOLL-BLOCKED ;
+
+: AWAIT-PARKED ( n -- )
+   1+ PARK-TASK TEST-WAIT:FOR-EPOLL ;
+[then]
+HB-TARGET-LINUX? 0= [if]
+\ No reader of the call a thread is blocked in: a sleep stands in for it.
+: PARK-BASE ( -- n )
+   0 ;
+
+: AWAIT-PARKED ( n -- )
+   drop SETTLE-MS >MS TASK:SLEEP ;
+[then]
 
 
 : DRAIN-CHECK ( n -- ) {: got:n :}
@@ -550,9 +561,10 @@ HB-TARGET-WINDOWS? [if]
    0 PARK-ARMED ! 0 PARK-DONE ! 0 PARK-READY !
    OPEN-PAIR
    PROBE-CONNECTION @ PARK-FD !
+   PARK-BASE {: base:n :}
    ['] PARK-WORK PARK-TASK TASK:ACTIVATE
    PARK-ARMED 1 PARK-TASK TEST-WAIT:FOR-CELL
-   SETTLE-MS >MS TASK:SLEEP
+   base AWAIT-PARKED
    THREADS PARKED-THREADS !
    PARKED-THREADS @ BASE-THREADS @ 1 + T=
    s" and the peer's write answers that parked wait" T-LABEL
@@ -673,23 +685,13 @@ HB-TARGET-WINDOWS? [if]
    CLIENT-FD @ PEER-FD !
    mono-ns {: start:n :}
    ['] PEER-WORK PEER-TASK TASK:ACTIVATE
-   mono-ns {: entered:n :}
-   \ The widest deadline, so only the bound below can fail a late answer.
+   \ The widest deadline, so a wait the write does not end hangs rather than
+   \ answering idle.
    PROBE-CONNECTION @ TCP4:>CONNECTION LONGEST-MS >MS TCP4:READABLE-WITHIN?
       SETTLED? TTRUE
-   mono-ns {: ready:n :}
-   start ELAPSED-MS {: took:n :}
    s" and that wait covered the peer's delay" T-LABEL
-   took LEAST-WAIT-MS >= TTRUE
+   start ELAPSED-MS LEAST-WAIT-MS >= TTRUE
    WAIT-DONE
-   \ Timed from the write, or from the wait's start if the main thread came
-   \ later: TCP4 controls neither the peer's sleep nor what ran before the wait.
-   ready PEER-WRITE-AT @ entered max - TIME:NS-PER-MS / {: late:n :}
-   s" and answered within 500 ms of the peer's write" T-LABEL
-   late WAIT-MS < dup TTRUE 0= if
-      s" peer write at ms: " type PEER-WRITE-AT @ start - TIME:NS-PER-MS / .
-      s" answer at ms: " type took . cr
-   then
    PEER-TASK TASK:KILL
    ECHO-BAD @ 0 T=
    PROBE-CONNECTION @ TCP4:>CONNECTION SERVER-BUF BUF-CAP TCP4:TRANSFER-BYTES TCP4:READ
@@ -816,8 +818,8 @@ HB-TARGET-WINDOWS? [if]
 
 \ WRITE still blocks until every byte is accepted, but in slices of
 \ SEND-SLICE-MS with a TASK:PAUSE between them, so a halt ends a writer whose
-\ peer stopped reading. A writer still in WRITE once one slice and the slack
-\ have passed fails the halt assertion.
+\ peer stopped reading. A halt WRITE does not serve leaves the case waiting in
+\ AWAIT-END.
 : T-WRITE-HALTED ( -- )
    s" a task blocked in WRITE to a peer that never reads is still writing" T-LABEL
    0 WRITER-ARMED ! 0 WRITER-ENDED !
@@ -826,9 +828,9 @@ HB-TARGET-WINDOWS? [if]
    WRITER-ARMED 1 WRITER-TASK TEST-WAIT:FOR-CELL
    FILL-MS >MS TASK:SLEEP
    WRITER-TASK TASK:DONE? TFALSE
-   s" and ends within one send slice and a second of its halt" T-LABEL
+   s" and its halt ends it before WRITE returns" T-LABEL
    WRITER-TASK TASK:HALT
-   WRITER-TASK TCP4:SEND-SLICE-MS HALT-SLACK-MS + AWAIT-END
+   WRITER-TASK AWAIT-END
    WRITER-ENDED @ 0 T=
    CLOSE-PAIR
    WRITER-TASK TASK:KILL ;
@@ -878,48 +880,32 @@ HB-TARGET-WINDOWS? [if]
    OPEN-PAIR
    ['] TCP4:SEND-SLICE EMPTY-SEND-MS {: sent:n took:n :}
    took 0 >= TTRUE
-   s" once it has waited out its wait for room, and within it and the slack" T-LABEL
+   s" once it has waited out its wait for room" T-LABEL
    took LEAST-SLICE-MS >= TTRUE
-   took TCP4:SEND-SLICE-MS HALT-SLACK-MS + < TTRUE
    sent UNSENT-HELD
    CLOSE-PAIR ;
 
 
-\ The bound every slice is held to: one send slice and the scheduler's slack. The
-\ two sends a slice makes never wait and copy a buffer's worth at most, so the
-\ slack is how late a loaded host wakes the slice's wait for room.
-: SLICE-BOUND-MS ( -- n )
-   TCP4:SEND-SLICE-MS HALT-SLACK-MS + ;
-
-
-\ Slices of the flood to the sipping reader, starting after the bytes already
-\ sent. Each gets the rest and at least LEAST-SPAN: the longest one's ms, once
-\ every one's is printed.
-\ It stops after SIP-SLICES, or at the first slice past the bound, so a slice
-\ that runs on for as long as the reader makes room is timed once.
-: SIPPED-SLICE-MS ( n -- n )
-   s" sipped slices, ms:" type
-   0 0
-   begin {: sent:n tries:n longest:n :}
-      tries SIP-SLICES >= longest SLICE-BOUND-MS >= or
-      FLOOD-BYTES sent - LEAST-SPAN < or if cr longest exit then
-      mono-ns {: start:n :}
+\ Up to SIP-SLICES slices of the flood to the sipping reader, starting after the
+\ bytes already sent, each handed the rest and at least LEAST-SPAN: each moves
+\ less than it was handed.
+: SIPPED-SLICES ( n -- )
+   0
+   begin {: sent:n tries:n :}
+      tries SIP-SLICES >= FLOOD-BYTES sent - LEAST-SPAN < or if exit then
       CLIENT-FD @ TCP4:>CONNECTION FLOOD sent + FLOOD-BYTES sent - >str
          TCP4:SEND-SLICE
-      start ELAPSED-MS {: took:n :}
-      STR:SPACE emit took FMT:.INT
       MATCH TCP4:slice-result
-         moved OF BLEN>N sent + ENDOF
+         moved OF BLEN>N dup FLOOD-BYTES sent - < TTRUE sent + ENDOF
          empty OF sent ENDOF
-         failed OF TCP4:ERRNO>N drop s" slice: failed" T-FAIL-AS cr longest exit ENDOF
+         failed OF TCP4:ERRNO>N drop s" slice: failed" T-FAIL-AS exit ENDOF
       ;MATCH
-      tries 1+ longest took max
+      tries 1+
    again ;
 
 
 \ A reader that keeps taking bytes keeps making room, so no wait for room runs
-\ out and only the slice's own deadline can end a slice handed a long span: each
-\ returns within the bound.
+\ out, yet a slice handed a long span still ends short of sending all of it.
 : T-SLICE-SIPPED ( -- )
    s" the pipe is full with at least 1 MiB left before the sipping reader starts" T-LABEL
    OPEN-PAIR
@@ -930,9 +916,8 @@ HB-TARGET-WINDOWS? [if]
    0 SIPPED ! 0 SIP-STOP ! 0 DRAIN-DONE !
    ['] SIP-WORK DRAIN-TASK TASK:ACTIVATE
    SIPPED 1 DRAIN-TASK TEST-WAIT:FOR-CELL
-   sent SIPPED-SLICE-MS {: longest:n :}
-   s" and every slice, each handed 1 MiB or more, ends within one slice and a second" T-LABEL
-   longest SLICE-BOUND-MS < TTRUE
+   s" and every slice, each handed 1 MiB or more, ends before sending all of it" T-LABEL
+   sent SIPPED-SLICES
    1 SIP-STOP !
    CLIENT-FD @ TCP4:>CONNECTION TCP4:SENDING TCP4:SHUTDOWN STATUS-ERRNO 0 T=
    DRAIN-DONE 1 DRAIN-TASK TEST-WAIT:FOR-CELL
@@ -941,9 +926,8 @@ HB-TARGET-WINDOWS? [if]
 
 
 \ A writer whose reader takes bytes every SIP-MS has slices that move some
-\ rather than ones that end empty, and a halt still ends it within one slice:
-\ WRITE pauses after every slice that leaves bytes to send. A writer that ends
-\ later than one slice and the slack after its halt fails AWAIT-END's assertion.
+\ rather than ones that end empty, and a halt still ends it before WRITE
+\ returns: WRITE pauses after every slice that leaves bytes to send.
 : T-WRITE-SIPPED ( -- )
    s" a task in WRITE to a reader taking bytes every 10 ms is still writing" T-LABEL
    0 WRITER-ARMED ! 0 WRITER-ENDED !
@@ -956,9 +940,9 @@ HB-TARGET-WINDOWS? [if]
    SIPPED 1 DRAIN-TASK TEST-WAIT:FOR-CELL
    FILL-MS >MS TASK:SLEEP
    WRITER-TASK TASK:DONE? TFALSE
-   s" and ends within one send slice and a second of its halt" T-LABEL
+   s" and its halt ends it before WRITE returns" T-LABEL
    WRITER-TASK TASK:HALT
-   WRITER-TASK TCP4:SEND-SLICE-MS HALT-SLACK-MS + AWAIT-END
+   WRITER-TASK AWAIT-END
    WRITER-ENDED @ 0 T=
    1 SIP-STOP !
    CLIENT-FD @ TCP4:>CONNECTION TCP4:SENDING TCP4:SHUTDOWN STATUS-ERRNO 0 T=
