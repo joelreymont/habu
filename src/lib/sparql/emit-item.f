@@ -930,11 +930,6 @@ STRUCTURE leaf DERIVE addr
    {: plan items:^ node:n :}
    plan items node KIND-BIND NEW-ITEM drop ;
 
-\ The constant's keys in key set k, their SQL array literal.
-: TERM-KEYS ( ^plan n n -- str )
-   {: plan t:n k:n :}
-   plan k t KEYS-AMONG ;
-
 \ `v<var>k<set>`, the data table's column of variable var's keys in set s.
 : KEY-COLUMN$ ( ^plan n n -- str )
    {: plan var:n s:n :}
@@ -943,31 +938,60 @@ STRUCTURE leaf DERIVE addr
    state a s" k" JOIN$ {: b:str :}
    state b s FMT:INT$ JOIN$ ;
 
-\ Appends to ks the key column of set s for column k of the rows, which
-\ holds variable var, unless the set lists none of its terms.
-: +SET-KEY ( ^plan ^VEC:vector<data-key> n n n n -- )
-   {: plan ks:^ rows:n k:n var:n s:n :}
-   plan rows k [: plan swap s TERM-KEYS s" {}" STR:= ;] ALL-CELLS?
-   if exit then
+\ Appends to ks the key column of set s for variable var, its cells one key
+\ each where one.
+: +SET-KEY ( ^plan ^VEC:vector<data-key> n n bool -- )
+   {: plan ks:^ var:n s:n one:bool :}
    plan AL [type] key ALLOC:NEW {: key:^ :}
    plan var s KEY-COLUMN$ key KEY-COL ! s key KEY-SET !
    s" " key KEY-FROM ! s" " key KEY-ON !
    s" " key KEY-SLOT-COL !
    ks VEC:PUSH {: e:^ :} key e DATA-KEY-KEY !
-   plan rows k [: plan swap s TERM-KEYS ONE-ELEMENT? ;] ALL-CELLS?
-   e DATA-KEY-ONE ! ;
+   one e DATA-KEY-ONE ! ;
+
+\ Ors into the byte at flags of each key set with members 1 where the
+\ term's keys in it are not `{}`, and 2 where they are not one key.
+: +TERM-FLAGS ( ^plan n ^u8 -- )
+   {: plan t:n flags :}
+   plan t KEY-NAME drop {: name:str :}
+   plan PLAN-MEMBERS @ {: sets:^ :}
+   plan PLAN-STORE @ STORE-KEYS @ VEC:COUNT 0 ?do
+      sets i VEC:AT @ {: ms:^ :}
+      ms VEC:COUNT 0<> if
+         ms name FIND-MEMBER {: m:n :}
+         m ms VEC:COUNT = if s" {}" else ms m VEC:AT MEMBER-KEYS @ then
+         {: keys:str :}
+         flags i + {: at :}
+         keys s" {}" STR:= 0= if at c@ 1 or at c! then
+         keys ONE-ELEMENT? 0= if at c@ 2 or at c! then
+      then
+   loop ;
 
 \ Column k's key columns, of variable var, where each of its terms but
-\ UNDEF has a key name; NULL-PTR for none.
+\ UNDEF has a key name; NULL-PTR for none. A set lacks one where it lists
+\ none of the terms.
 : COLUMN-KEYS ( ^plan n n n -- ^data-keys )
    {: plan rows:n k:n var:n :}
+   plan PLAN-STORE @ STORE-KEYS @ VEC:COUNT {: sets:n :}
+   sets 0= if NULL-PTR exit then
    plan rows k [: plan TREE swap NAMED? ;] ALL-CELLS? 0= if
       NULL-PTR exit
    then
+   plan TREE {: state :}
+   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
+   work ARENA:ALLOCATOR sets ALLOC:BYTES drop {: flags :}
+   rows begin dup 0<> while
+      {: list:n :}
+      state state list NODE-A@ k ROW-CELL {: t:n :}
+      state t NODE-K N-UNDEF <> if plan t flags +TERM-FLAGS then
+      state list NODE-B@
+   repeat drop
    plan AL 0 [type] data-key VEC:NEW {: ks:^ :}
-   plan PLAN-STORE @ STORE-KEYS @ VEC:COUNT 0 ?do
-      plan ks rows k var i +SET-KEY
+   sets 0 ?do
+      flags i + c@ {: f:n :}
+      f 1 and 0<> if plan ks var i f 2 and 0= +SET-KEY then
    loop
+   work mark ARENA:CUT
    ks VEC:COUNT 0= if NULL-PTR exit then
    plan AL [type] data-keys ALLOC:NEW {: d:^ :}
    ks d DATA-KEYS-KEYS ! rows d DATA-KEYS-ROWS ! k d DATA-KEYS-COLUMN ! d ;
