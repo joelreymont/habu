@@ -2,8 +2,11 @@
 \ The subject is test/gate-signal-root.f, test/run.f's adapter on a one-suite
 \ registry, started as a child with a private TMPDIR; its suite
 \ (test/gate-signal-row.f) runs a second engine that starts a burst of writers,
-\ each its own process group, writing under the suite's scratch and then sleeping
-\ 20 s. The root is signalled once both engines have reported, mid-burst.
+\ each its own process group, writing under the suite's scratch and then reading
+\ LIFE, a FIFO whose write end this process alone holds. The root is signalled
+\ once both engines have reported, mid-burst except in the nohup case. A root
+\ that waits for its writers, or leaves one, never lets the case end; this
+\ process's end, by any means, ends every writer.
 
 require src/core/exit-status.f
 require src/lib/error.f
@@ -24,11 +27,10 @@ require src/lib/engine-candidate.f
 require src/lib/test/runner.f
 require src/lib/test/fifo.f
 require src/lib/fd.f
-require src/lib/time.f
+require src/lib/adt/option.f
 
 package GATE-SIGNAL-TEST
 
-10000 constant EXIT-MS               \ half the writers' 20 s: a root that waited them out is late
 5 constant AGAIN-GAP-MS              \ the second signal, while the first is being answered
 500 constant IGNORED-MS              \ how long an ignored signal is given to stop the root after all
 10 constant SETTLE-MS
@@ -44,10 +46,13 @@ create TMP PATH-CAP allot
 create LOG PATH-CAP allot
 create NOHUP PATH-CAP allot
 create FIFO PATH-CAP allot
+create LIFE PATH-CAP allot
 
 variable REPORT-U                    \ bytes of REPORTS read so far
 variable FIFO-U
 variable FIFO-RD
+variable LIFE-U
+variable LIFE-WR
 variable ROOT-PID
 variable ROOT-WATCH
 variable CASE-SIG
@@ -64,6 +69,7 @@ true FIFO-DONE !
 false CASE-AGAIN !
 false CASE-NOHUP !
 PROCESS:NO-FD FIFO-RD !
+PROCESS:NO-FD LIFE-WR !
 PROCESS:NO-FD ROOT-WATCH !
 
 : TMP$ ( -- str )    TMP TMP-U @ >str ;
@@ -103,7 +109,7 @@ PROCESS:NO-FD ROOT-WATCH !
    TMP$ FS:REMOVE-TREE
    TMP$ FS:MAKE-DIRS ;
 
-\ ---- the report FIFO --------------------------------------------------------
+\ ---- the two FIFOs ----------------------------------------------------------
 
 : FIFO$ ( -- str )
    FIFO FIFO-U @ >str ;
@@ -117,6 +123,20 @@ PROCESS:NO-FD ROOT-WATCH !
    0 REPORT-U !
    REPORT-N 0 ?do 0 i cells STARTS + ! loop
    false FIFO-DONE ! ;
+
+: LIFE$ ( -- str )
+   LIFE LIFE-U @ >str ;
+
+\ A write end opens only while a read end is open, so MAKE's closes after it.
+: OPEN-LIFE ( -- )
+   GT-ROOT LIFE TEST-FIFO:MAKE {: u:n r:fd :}
+   u LIFE-U !
+   [: LIFE$ FD:TRY-FIFO-WRITER MATCH option
+         none OF E-FS-OPEN throw ENDOF
+         some OF FD>N LIFE-WR ! ENDOF
+      ;MATCH ;]
+   [: r FD>N close ;] finally
+   LIFE-WR @ >FD FD:FD-CLOEXEC! ;
 
 : FD-TEXT$ ( n -- str )
    SB-RESET FMT:SB-INT SB$ ;
@@ -195,7 +215,8 @@ variable STAT-PATH-U
    STARTED-LINUX ;
 
 : REPORT-ENV ( -- )
-   s" GATE_SIGNAL_FIFO" FIFO$ PROC-ENV+ ;
+   s" GATE_SIGNAL_FIFO" FIFO$ PROC-ENV+
+   s" GATE_SIGNAL_LIFE" LIFE$ PROC-ENV+ ;
 
 \ TRUE once fd has bytes to read or has reached end of file, FALSE when ms ran
 \ out first, a negative ms none. A failed poll, or a descriptor the poll
@@ -264,17 +285,10 @@ variable STAT-PATH-U
       SETTLE-MS PAUSE
    again ;
 
-\ A failed case leaves nothing behind, except after a root killed in the middle
-\ of a walk: what the walk stopped stays stopped unless the kernel resumes it
-\ (test/gate-pool.f header), and a writer it does not resume, the helper's,
-\ whose group was orphaned already, holds the sweep's wait to its WAIT line.
-\ The scratch is under this process's runner root, which its registered cleanup
-\ removes. A passing case skips the wait: its FIFO is already at end of file.
-
-\ What a failed case owes: the engines that reported are killed, each only
-\ while it is still the process that reported, and the wait outlasts the
-\ writers nobody could name, which sleep 20 s.
+\ What a failed case owes. The reaper of a killed root's suite outlives the root
+\ and kills what it stopped; a writer it did not reach ends when LIFE closes.
 : SWEEP ( -- )
+   LIFE-WR PROCESS:CLOSE-CELL
    REPORTED# 0 ?do
       i REPORTED-SAME? if i REPORTED PROCESS:SIGKILL PROCESS:KILL-RAW drop then
    loop
@@ -321,6 +335,7 @@ variable STAT-PATH-U
 \ that has already exited.
 : ROOT-START ( -- )
    OPEN-FIFO
+   OPEN-LIFE
    ROOT-ARGV {: exe:str :}
    s" TMPDIR" TMP$ PROC-ENV+
    REPORT-ENV
@@ -337,14 +352,6 @@ variable STAT-PATH-U
 : ROOT-SIGNAL ( n -- ) {: sig:n :}
    ROOT-PID @ >PID sig PROCESS:KILL-RAW drop ;
 
-\ Returns once the root has ended, asserting it ended within EXIT-MS; a failed
-\ poll throws E-PROC-OUTPUT.
-: ROOT-ENDED ( -- )
-   mono-ns {: began:n :}
-   ROOT-WATCH @ -1 READY-WITHIN? drop
-   s" signal: the root ended within EXIT-MS" T-LABEL
-   mono-ns began - EXIT-MS TIME:NS-PER-MS * < TTRUE ;
-
 : ROOT-REAP ( -- PROCESS:status )
    ROOT-PID @ >PID PROCESS:WAIT
    false ROOT-LIVE ! ;
@@ -355,14 +362,13 @@ variable STAT-PATH-U
       signaled OF sig = ENDOF
    ;MATCH ;
 
-\ A root still running is ended here, and its children with it: the pool's reapers
-\ end a child when the pool dies. What it printed says why it was late; the
-\ kill's own outcome is no claim of this test.
+\ A case that threw before the reap leaves the root to end here. The kill's own
+\ outcome is no claim of this test.
 : ROOT-END ( -- )
    ROOT-LIVE @ 0= if exit then
    ROOT-PID @ >PID PROCESS:SIGKILL PROCESS:KILL-RAW drop
    ROOT-REAP drop
-   s" the late root's output:" type cr
+   s" the killed root's output:" type cr
    LOG-TEXT LOG$ LOG-TEXT LOG-CAP FS:READ-ALL >str type cr ;
 
 \ Failure mode 8: SIGHUP is no signal to a root under nohup, so the root and
@@ -381,7 +387,6 @@ variable STAT-PATH-U
    CASE-NOHUP @ if EXPECT-IGNORED then
    CASE-SIG @ ROOT-SIGNAL
    CASE-AGAIN @ if AGAIN-GAP-MS PAUSE CASE-SIG @ ROOT-SIGNAL then
-   ROOT-ENDED
    s" signal: the root's status names the signal" T-LABEL
    ROOT-REAP CASE-SIG @ KILLED-BY? TTRUE
    s" signal: the scratch is gone when the root has ended" T-LABEL
@@ -398,6 +403,7 @@ variable STAT-PATH-U
       [: FIFO-DONE @ 0= if SWEEP then ;] finally ;]
    [: ROOT-WATCH PROCESS:CLOSE-CELL
       FIFO-RD PROCESS:CLOSE-CELL
+      LIFE-WR PROCESS:CLOSE-CELL
       TMP-CLEAR ;] finally ;
 
 \ The signal the root is to answer, whether it is sent twice, and whether the

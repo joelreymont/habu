@@ -11,11 +11,16 @@ require src/lib/process-argv.f
 require src/lib/process-env.f
 require src/lib/engine-candidate.f
 require src/lib/test/fifo.f
+require src/lib/fs.f
+require src/lib/os-file.f
+require src/lib/spawn.f
 require src/lib/fd.f
 require src/lib/adt/result.f
 
 package GATE-SIGNAL-ROW
 
+3 constant HOLD-FD                   \ a writer's number for HOLD
+4 constant LIFE-FD                   \ and for LIFE, as its script spells it
 24 constant BURST-N
 15 constant BURST-GAP-MS             \ the burst outlasts the test's reaction to the second report
 
@@ -25,6 +30,7 @@ create PAUSE-PFD 8 allot
 create SINK 64 allot
 variable HELPER
 variable HOLD                        \ the FIFO's write end
+variable LIFE                        \ the read end of GATE_SIGNAL_LIFE, the leaf's only
 
 \ Each engine's first act opens the write end of the FIFO GATE_SIGNAL_FIFO names
 \ (src/lib/test/fifo.f) and reports its pid there. The leaf maps that end into
@@ -43,34 +49,43 @@ variable HOLD                        \ the FIFO's write end
 : PAUSE ( n -- ) {: ms:n :}
    PAUSE-PFD 0 ms poll drop ;
 
-\ The writer lives 20 s: longer than the test waits for it to be ended, and
-\ short enough that a run which fails to end it still leaves nothing behind.
-: WRITER$ ( -- str )
-   s\" mkdir -p \"$TMPDIR/use\" && : > \"$TMPDIR/use/$$\" && exec sleep 20" ;
+\ A blocking open would wait forever once the test is gone, so the open is
+\ nonblocking and the reads are not: each waits until the test's end closes.
+: OPEN-LIFE ( -- )
+   s" GATE_SIGNAL_LIFE" GETENV FS:>PATHZ FS:O-NONBLOCK 0 open {: rd:n :}
+   rd 0 < if E-FS-OPEN throw then
+   rd >FD FD:FD-CLOEXEC!
+   rd false OS-FILE:NONBLOCK! 0 < if E-FS-IO throw then
+   rd LIFE ! ;
 
-: START-WRITER ( n -- ) {: i:n :}
+\ /bin/sh on the script, its stdout fd, or this process's for a negative one.
+: SPAWN-SH ( str fd -- pid ) {: script:str out:fd :}
    PROC-ARGV-ENV-RESET
    s" -c" PROC-ARGV+
-   WRITER$ PROC-ARGV+
+   script PROC-ARGV+
    PROC-ENV-INHERIT-MISSING
-   s" /bin/sh" -1 >FD -1 >FD -1 >FD HOLD @ >FD TEST-FIFO:SPAWN PID>N
-   i cells WRITERS + ! ;
+   s" /bin/sh" -1 >FD out -1 >FD -1 >FD TEST-FIFO:REQUEST
+   HOLD-FD >FD HOLD @ >FD PROCESS:FD
+   LIFE-FD >FD LIFE @ >FD PROCESS:FD
+   PROCESS:SPAWN ;
+
+: WRITER$ ( -- str )
+   s\" mkdir -p \"$TMPDIR/use\" && : > \"$TMPDIR/use/$$\" && exec cat <&4" ;
+
+: START-WRITER ( n -- ) {: i:n :}
+   WRITER$ -1 >FD SPAWN-SH PID>N i cells WRITERS + ! ;
 
 \ The helper's writer sends its output to /dev/null, so the pipe the helper
 \ writes to reaches its end when the helper has exited: a zombie, since nothing
 \ reaps it.
 : HELPER$ ( -- str )
-   s\" { mkdir -p \"$TMPDIR/use\" && : > \"$TMPDIR/use/$$\" && exec sleep 20; } >/dev/null & exit" ;
+   s\" { mkdir -p \"$TMPDIR/use\" && : > \"$TMPDIR/use/$$\" && exec cat <&4; } >/dev/null & exit" ;
 
 : START-HELPER ( -- )
    FD:PIPE-PAIR {: r:fd w:fd :}
    r FD:FD-CLOEXEC!
    w FD:FD-CLOEXEC!
-   PROC-ARGV-ENV-RESET
-   s" -c" PROC-ARGV+
-   HELPER$ PROC-ARGV+
-   PROC-ENV-INHERIT-MISSING
-   s" /bin/sh" -1 >FD w -1 >FD HOLD @ >FD TEST-FIFO:SPAWN PID>N HELPER !
+   HELPER$ w SPAWN-SH PID>N HELPER !
    w FD>N close
    begin r FD>N SINK 64 SPAN:MAKE read dup 0 > while drop repeat
    r FD>N close
@@ -79,15 +94,16 @@ variable HOLD                        \ the FIFO's write end
    then ;
 
 \ Starts the HELPER, reports its pid and starts BURST-N writers one after
-\ another. Each writer is a /bin/sh that makes a file under TMPDIR and becomes
-\ `sleep`, so it holds the suite's scratch and outlives everything above it unless
-\ something ends it. The helper starts one more writer in the background and
-\ exits at once, unreaped: a zombie under the leaf leading the group its writer
-\ keeps while init adopts the writer, so the only link from the tree to that
-\ writer is its group id, the zombie's pid. That is a suite whose child forked and
-\ exited while what it forked holds the suite's capture pipe.
+\ another. Each writer is a /bin/sh that makes a file under TMPDIR and becomes a
+\ `cat` of LIFE, so it holds the suite's scratch and outlives everything above it
+\ unless something ends it or the test is gone. The helper starts one more writer
+\ in the background and exits at once, unreaped: a zombie under the leaf leading
+\ the group its writer keeps while init adopts the writer, so the only link from
+\ the tree to that writer is its group id, the zombie's pid. That is a suite whose
+\ child forked and exited while what it forked holds the suite's capture pipe.
 : LEAF ( -- )
    OPEN-HOLD
+   OPEN-LIFE
    START-HELPER
    REPORT-PID
    BURST-N 0 ?do
