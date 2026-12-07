@@ -4081,7 +4081,7 @@ package ENGINE-EMIT
    s" policy-seal" ['] BPOLICYSEAL FPRIM
    s" epoch-seconds" ['] BEPOCHSECONDS FPRIM-L
    s" epoch-ns" ['] BEPOCHNS FPRIM-L
-   s" mono-ns" ['] BMONONS FPRIM-L
+   s" mono-ns" ['] BMONONS FPRIM
    s" thread-self" ['] BTHREADSELF FPRIM-L
    s" thread-handle" ['] BTHREADHANDLE FPRIM-L
    s" thread-signal" ['] BTHREADSIGNAL FPRIM-L
