@@ -7448,6 +7448,10 @@ $10 constant LOST-INIT
    dup -1 = IF drop EXIT THEN
    SCAN-LOST ;
 
+\ Row n's tail seen through each stale tail it reaches.
+: ROW-TAIL-UNSTALE ( n -- n )
+   BEGIN R-UNSTALE dup TAG S-PUSH = WHILE P>REST REPEAT ;
+
 \ Cells to pop and terms to push, read before the unify binds din's tail;
 \ -1 cells when the effect cannot be spliced over `pre`.
 : SPLICE-SHAPE ( n n n -- n n ) {: din:n dout:n pre:n :}
@@ -7455,7 +7459,7 @@ $10 constant LOST-INIT
    din ROW-TAIL {: tail:n :}
    tail dout ROW-TAIL <> IF -1 0 EXIT THEN
    tail TAG S-ROW <> IF -1 0 EXIT THEN
-   tail pre ROW-TAIL = IF -1 0 EXIT THEN        \ din already lies over the live row
+   tail pre ROW-TAIL-UNSTALE = IF -1 0 EXIT THEN   \ din already lies over the live row
    din SPLICE-ROW-OPEN? IF -1 0 EXIT THEN
    dout SPLICE-ROW-OPEN? IF -1 0 EXIT THEN
    din ROW-CELLS dout ROW-TERMS ;
