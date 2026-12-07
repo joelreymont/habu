@@ -9,8 +9,10 @@ require src/lib/test/eval.f
 require src/lib/fs.f
 require src/lib/span.f
 require src/lib/fs-mutate.f
+require src/lib/os-file.f
 require src/lib/fmt.f                               \ the TMPDIR child's uncaught code
 require src/lib/process-env.f
+require src/lib/test/fd-limit.f
 require src/lib/engine-candidate.f                  \ the TMPDIR child's engine
 require src/lib/test/ending.f                      \ the TMPDIR child's outcome
 require src/lib/task.f                              \ the two-task tests at the end
@@ -1009,9 +1011,10 @@ public
 ;package
 
 package FS-TEST
-70 constant MANY-COUNT        \ spans two FS:ATOMIC-CREATE-FILES groups of 64
+70 constant MANY-COUNT        \ one group, or several under MANY-SPARE
 5 constant MANY-TAKEN         \ a name written before the call
-66 constant MANY-THROW-AT     \ in the second group
+66 constant MANY-THROW-AT     \ in a later group under MANY-SPARE
+8 constant MANY-SPARE         \ descriptors free under the lowered limit
 8192 constant MANY-CAP
 create MANY-DIR-BUF PATH-CAP allot
 variable MANY-DIR-U
@@ -1060,8 +1063,8 @@ create MANY-GOT-BUF MANY-CAP allot
    0 MANY-COUNT 0 ?do i MANY-TAKEN <> if i MANY-SIZE + then loop ;
 
 public
-\ FS:ATOMIC-CREATE-FILES over two groups: a name taken before it and one taken
-\ since FILL keep their bytes and go uncounted; REMOVE-DIR finds no sibling.
+\ FS:ATOMIC-CREATE-FILES: a name taken before it and one taken since FILL keep
+\ their bytes and go uncounted; REMOVE-DIR finds no sibling.
 : CREATE-MANY ( -- )
    FMT-ROOT$ s" many" MANY-DIR-BUF FS:JOIN-PATH MANY-DIR-U !
    MANY-DIR$ FS:MAKE-DIR
@@ -1089,19 +1092,101 @@ public
    MANY-PATH-BUF twiceu >str FS:REMOVE-FILE
    MANY-COUNT MANY-REMOVE ;
 
-\ A body's throw in the second group: the first group's names hold their
-\ bytes, none of the second's is made, and REMOVE-DIR shows no sibling.
+\ A body's throw in the one group: none of its names is made, and
+\ REMOVE-DIR shows no sibling.
 : CREATE-MANY-THROW ( -- )
    MANY-DIR$ FS:MAKE-DIR
    s" a body's throw passes through FS:ATOMIC-CREATE-FILES" T-LABEL
    [: MANY-DIR$ MANY-COUNT [: MANY-THROWS ;] FS:ATOMIC-CREATE-FILES 2drop ;]
    E-FS-BAND TTHROWSQ
-   s" ... and the first group's names hold their bytes" T-LABEL
-   64 0 ?do i MANY-HOLDS loop
-   s" ... and none of the second group's names is made" T-LABEL
-   MANY-COUNT 64 ?do i MANY-PATH$ FS:TRY-LSTAT TFALSE loop
+   s" ... and none of the group's names is made" T-LABEL
+   MANY-COUNT 0 ?do i MANY-PATH$ FS:TRY-LSTAT TFALSE loop
    T-LABEL-CLEAR
-   64 MANY-REMOVE ;
+   0 MANY-REMOVE ;
+
+HB-TARGET-WINDOWS? 0= [if]
+private
+\ The soft descriptor limit under which spare descriptors are free.
+: MANY-SHORT-SOFT ( n -- n ) {: spare :}
+   0 0 begin over spare < while
+      dup OS-FILE:OPEN? 0= if swap 1+ swap then 1+
+   repeat nip ;
+
+\ How many times the body was asked for each file.
+create MANY-CALLS-BUF MANY-COUNT allot
+
+\ The body: MANY-FILE, counting the call in MANY-CALLS-BUF.
+: MANY-COUNTED ( n -- str str ) {: idx :}
+   MANY-CALLS-BUF idx + {: at:^ :}
+   at c@ 1+ at c!
+   idx MANY-FILE ;
+
+: MANY-SHORT-CALL ( -- n n )
+   MANY-COUNT 0 ?do 0 MANY-CALLS-BUF i + c! loop
+   MANY-DIR$ MANY-COUNT [: MANY-COUNTED ;] FS:ATOMIC-CREATE-FILES ;
+
+: MANY-SHORT-THROW ( -- )
+   [: MANY-DIR$ MANY-COUNT [: MANY-THROWS ;] FS:ATOMIC-CREATE-FILES 2drop ;]
+   E-FS-BAND TTHROWSQ ;
+
+: MANY-NO-DESCRIPTOR ( -- )
+   [: MANY-DIR$ 1 [: MANY-FILE ;] FS:ATOMIC-CREATE-FILES 2drop ;] FS:EMFILE OPEN-REJECTED ;
+
+public
+\ Fewer descriptors free than files: every name is still made, holding its
+\ bytes, and REMOVE-DIR shows no sibling.
+: CREATE-MANY-SHORT ( -- )
+   MANY-DIR$ FS:MAKE-DIR
+   FD-LIMIT:SOFT {: saved:n :}
+   MANY-SPARE MANY-SHORT-SOFT FD-LIMIT:SOFT!
+   [: MANY-SHORT-CALL ;] [: saved FD-LIMIT:SOFT! ;] finally
+   {: published:n bytes:n :}
+   s" FS:ATOMIC-CREATE-FILES short of descriptors publishes every name" T-LABEL
+   published MANY-COUNT T=
+   s" ... and every one holds its bytes" T-LABEL
+   MANY-COUNT 0 ?do i MANY-HOLDS loop
+   s" ... and asks the body once for each file" T-LABEL
+   MANY-COUNT 0 ?do MANY-CALLS-BUF i + c@ 1 T= loop
+   T-LABEL-CLEAR
+   MANY-COUNT MANY-REMOVE ;
+
+\ A body's throw in a later group, short of descriptors: earlier groups'
+\ names hold their bytes, none from the throw on is made, and REMOVE-DIR
+\ shows no sibling.
+: CREATE-MANY-SHORT-THROW ( -- )
+   MANY-DIR$ FS:MAKE-DIR
+   FD-LIMIT:SOFT {: saved:n :}
+   MANY-SPARE MANY-SHORT-SOFT FD-LIMIT:SOFT!
+   s" a body's throw in a later group passes through FS:ATOMIC-CREATE-FILES" T-LABEL
+   [: MANY-SHORT-THROW ;] [: saved FD-LIMIT:SOFT! ;] finally
+   s" ... and earlier groups' names hold their bytes" T-LABEL
+   MANY-THROW-AT MANY-SPARE - 0 ?do i MANY-HOLDS loop
+   s" ... and none from the throw on is made" T-LABEL
+   MANY-COUNT MANY-THROW-AT ?do i MANY-PATH$ FS:TRY-LSTAT TFALSE loop
+   T-LABEL-CLEAR
+   MANY-THROW-AT 0 ?do
+      i MANY-PATH$ FS:TRY-LSTAT if i MANY-PATH$ FS:REMOVE-FILE then
+   loop
+   0 MANY-REMOVE ;
+
+\ No descriptor free and no sibling held: E-FS-OPEN with FS:ERRNO EMFILE, and
+\ REMOVE-DIR shows no sibling.
+: CREATE-MANY-NO-DESCRIPTOR ( -- )
+   MANY-DIR$ FS:MAKE-DIR
+   FD-LIMIT:SOFT {: saved:n :}
+   1 MANY-SHORT-SOFT FD-LIMIT:SOFT!
+   s" FS:ATOMIC-CREATE-FILES with no descriptor free is E-FS-OPEN, EMFILE" T-LABEL
+   [: MANY-NO-DESCRIPTOR ;] [: saved FD-LIMIT:SOFT! ;] finally
+   T-LABEL-CLEAR
+   0 MANY-REMOVE ;
+[then]
+\ Windows has no descriptor limit to lower.
+HB-TARGET-WINDOWS? [if]
+public
+: CREATE-MANY-SHORT ( -- ) ;
+: CREATE-MANY-SHORT-THROW ( -- ) ;
+: CREATE-MANY-NO-DESCRIPTOR ( -- ) ;
+[then]
 ;package
 
 : FMT-TEST-DIRS ( -- )
@@ -2433,6 +2518,9 @@ public
    FS-TEST:ATOMIC-CREATE
    FS-TEST:CREATE-MANY
    FS-TEST:CREATE-MANY-THROW
+   FS-TEST:CREATE-MANY-SHORT
+   FS-TEST:CREATE-MANY-SHORT-THROW
+   FS-TEST:CREATE-MANY-NO-DESCRIPTOR
    FMT-TEST-STAGED-PRIMARY
    FMT-TEST-DIRS
    FMT-TEST-DIRS-DENIED

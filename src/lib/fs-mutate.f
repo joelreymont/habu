@@ -634,16 +634,22 @@ private
 : ATOMIC-OPEN-DIR ( str -- n ) {: dst:str :}
    dst STR:DATA dst ATOMIC-BASE-OFF >str PREFIX-DIR OPEN-DIR-SEARCH ;
 
+\ An open rejected for want of a free descriptor: EMFILE or ENFILE.
+: NO-DESCRIPTOR? ( -- bool )
+   OS-FILE:ERRNO {: e:n :}
+   e EMFILE = e ENFILE = or ;
+
 \ Create the sibling in dir, which path names, exclusively, its name staged
-\ for SIBLING-Z: the name's length and the descriptor.
-: ATOMIC-RESERVE-AT ( n str n n -- n n )
-   {: dir path:str seed mode :}
+\ for SIBLING-Z: its length and descriptor; with spare?, 0 -1 if none is free.
+: ATOMIC-RESERVE ( n str n n bool -- n n )
+   {: dir path:str seed mode spare?:bool :}
    0 begin dup ATOMIC-RETRIES < while
       dup {: attempt:n :}
       s" " seed attempt BUILD-SIBLING {: name:str :}
       name STR:LEN ATOMIC-PATH OS-FILE:CSTR! drop
       dir name STR:DATA EXCL-WRITE-FLAGS mode OS-FILE:OPEN-AT {: fd:n :}
       fd 0 >= if drop name STR:LEN fd exit then
+      spare? NO-DESCRIPTOR? and if drop 0 -1 exit then
       OS-FILE:ERRNO EEXIST <> if path SIBLING-AT-FAIL then
       1+
    repeat drop
@@ -745,7 +751,7 @@ private
 : ATOMIC-IN-DIR ( n str str n n bool -- n str str n n bool )
    {: dir pre:str src:str mode seed claim?:bool :}
    mode 0 >= if MODE-PRIVATE-FILE else MODE-0644 then {: create-mode :}
-   dir pre PREFIX-DIR seed create-mode ATOMIC-RESERVE-AT
+   dir pre PREFIX-DIR seed create-mode false ATOMIC-RESERVE
    {: nameu fd :}
    fd src mode [: ATOMIC-FILL ;] catch {: write-code:n :}
    2drop drop
@@ -827,21 +833,21 @@ public
    path src ATOMIC-SEED true true ATOMIC-WRITE-SEED ;
 
 private
-\ FS:ATOMIC-CREATE-FILES is a machine over groups of at most ATOMIC-GROUP
-\ files. Each group goes FILL (each free name's sibling created, written and
-\ hinted), SYNC (each sibling's data ordered before its rename, then closed
-\ once) and PUBLISH (each sibling renamed to its name, or unlinked if the
-\ name was taken since); after the last group, DIR-SYNC once if a group
-\ renamed a name into the directory. A throw in
-\ FILL, SYNC or PUBLISH goes to ABANDON, which closes the group's open
-\ descriptors, unlinks its unpublished siblings and rethrows. Linux fsyncs
-\ each file; Darwin barriers each, and DIR-SYNC's F_FULLFSYNC flushes the
-\ drive once for them all.
-
-\ Files in flight at once: a descriptor stays open from its write to its
-\ fsync, since a write error is reported to the descriptor open when it
-\ happened, and descriptors are bounded and shared with a server's sockets.
-64 constant ATOMIC-GROUP
+\ FS:ATOMIC-CREATE-FILES is a machine over groups of files, each as many as
+\ free descriptors hold open: a sibling's descriptor stays open from its
+\ write to its fsync, since a write error is reported to the descriptor open
+\ when it happened. FILL asks the body once for each file, in order, and
+\ creates, writes and hints each free name's sibling; no free descriptor
+\ while the group holds a sibling runs SYNC (each sibling's data ordered
+\ before its rename, then closed once) and PUBLISH (each sibling renamed to
+\ its name, or unlinked if the name was taken since) for the group and
+\ starts the next at that file. After the last file, SYNC and PUBLISH run
+\ for the last group, then DIR-SYNC once if a group renamed a name into the
+\ directory. A throw in FILL, SYNC or PUBLISH, no free descriptor for a
+\ group's first sibling included, goes to ABANDON, which closes the group's
+\ open descriptors, unlinks its unpublished siblings and rethrows. Linux
+\ fsyncs each file; Darwin barriers each, and DIR-SYNC's F_FULLFSYNC flushes
+\ the drive once for them all.
 
 \ NAME_MAX, the longest name component, in bytes, on Linux and Darwin.
 255 constant NAME-MAX
@@ -852,7 +858,8 @@ SIBLING-LEN-MAX 1+ constant SIB-ROOM
 3 cells SIB-ROOM + NAME-MAX 1+ + CELL 1- + CELL / cells constant SLOT-ROOM
 
 \ The scope's bytes: the report prefix `<dir>/` in PREFIX-ROOM, a cell
-\ counting the names PUBLISH renamed, one summing their bytes, then slots.
+\ counting the names PUBLISH renamed, one summing their bytes, one holding
+\ the group's first file, then slots.
 : PREFIX-ROOM ( n -- n ) CELL + CELL / cells ;
 
 : GROUP-SLOT ( ^u8 n -- ^n ) SLOT-ROOM * + CELL-VIEW ;
@@ -860,35 +867,12 @@ SIBLING-LEN-MAX 1+ constant SIB-ROOM
 : SLOT-BYTES ( ^n -- ^n ) 2 cells + ;
 : SLOT-SIB ( ^n -- ^u8 ) BYTE-VIEW 3 cells + ;
 : PUB-BYTES ( ^n -- ^n ) CELL + ;
+: PUB-FIRST ( ^n -- ^n ) 2 cells + ;
 : SLOT-NAME ( ^n -- ^u8 ) SLOT-SIB SIB-ROOM + ;
 
 : SLOT-EMPTY ( ^n -- ) {: slot:^ :}
    -1 slot !
    0 slot SLOT-SIB-LEN ! ;
-
-\ FILL for file idx: a taken name is skipped.
-: SLOT-FILL ( R n str ^n n [ R n -- R str str ] -- R )
-   {: dir path:str slot:^ idx body :}
-   idx body execute {: name:str src:str :}
-   name STR:LEN 1 < if CAUSE-CLEAR E-FS-PATH throw then
-   name STR:LEN NAME-MAX > if CAUSE-CLEAR E-FS-CAPACITY throw then
-   src STR:LEN 0 < if CAUSE-CLEAR E-FS-CAPACITY throw then
-   dir name LSTAT-AT? if exit then
-   name STR:DATA slot SLOT-NAME name STR:LEN BYTE-COPY
-   0 slot SLOT-NAME name STR:LEN + c!
-   dir path ATOMIC-SEED MODE-0644 ATOMIC-RESERVE-AT {: sibu fd :}
-   fd slot !
-   SIBLING-Z slot SLOT-SIB sibu 1+ BYTE-COPY
-   sibu slot SLOT-SIB-LEN !
-   src STR:LEN slot SLOT-BYTES !
-   fd src ATOMIC-WRITE-FD
-   fd OS-FILE:WRITEBACK-HINT ;
-
-: CREATE-FILL ( R n str ^u8 n n [ R n -- R str str ] -- R )
-   {: dir path:str slots:^ first size body :}
-   size 0 ?do
-      dir path slots i GROUP-SLOT first i + body SLOT-FILL
-   loop ;
 
 \ SYNC: the slot is marked closed before the close, which runs once.
 : SLOT-SYNC ( ^n -- ) {: slot:^ :}
@@ -908,13 +892,49 @@ SIBLING-LEN-MAX 1+ constant SIB-ROOM
    then
    0 slot SLOT-SIB-LEN ! ;
 
+: GROUP-FLUSH ( n ^n ^u8 n n -- ) {: dir pub:^ slots:^ first end :}
+   end first ?do slots i GROUP-SLOT SLOT-SYNC loop
+   end first ?do dir pub slots i GROUP-SLOT SLOT-PUBLISH loop ;
+
+\ File idx's sibling: its name's length and descriptor; held?, the group
+\ holds a sibling.
+: SLOT-RESERVE ( n str ^n ^u8 n bool -- n n )
+   {: dir path:str pub:^ slots:^ idx held?:bool :}
+   dir path ATOMIC-SEED MODE-0644 held? ATOMIC-RESERVE {: sibu fd :}
+   fd 0 >= if sibu fd exit then
+   dir pub slots pub PUB-FIRST @ idx GROUP-FLUSH
+   idx pub PUB-FIRST !
+   dir path ATOMIC-SEED MODE-0644 false ATOMIC-RESERVE ;
+
+\ FILL for file idx: a taken name is skipped. Answers whether the group
+\ holds a sibling, held? before.
+: SLOT-FILL ( R n str ^n ^u8 n bool [ R n -- R str str ] -- R bool )
+   {: dir path:str pub:^ slots:^ idx held?:bool body :}
+   idx body execute {: name:str src:str :}
+   name STR:LEN 1 < if CAUSE-CLEAR E-FS-PATH throw then
+   name STR:LEN NAME-MAX > if CAUSE-CLEAR E-FS-CAPACITY throw then
+   src STR:LEN 0 < if CAUSE-CLEAR E-FS-CAPACITY throw then
+   dir name LSTAT-AT? if held? exit then
+   dir path pub slots idx held? SLOT-RESERVE {: sibu fd :}
+   slots idx GROUP-SLOT {: slot:^ :}
+   name STR:DATA slot SLOT-NAME name STR:LEN BYTE-COPY
+   0 slot SLOT-NAME name STR:LEN + c!
+   fd slot !
+   SIBLING-Z slot SLOT-SIB sibu 1+ BYTE-COPY
+   sibu slot SLOT-SIB-LEN !
+   src STR:LEN slot SLOT-BYTES !
+   fd src ATOMIC-WRITE-FD
+   fd OS-FILE:WRITEBACK-HINT true ;
+
 \ Stack-preserving under `catch`.
-: CREATE-GROUP ( R n str ^n ^u8 n n [ R n -- R str str ] -- R n str ^n ^u8 n n [ R n -- R str str ] )
-   {: dir path:str pub:^ slots:^ first size body :}
-   dir path slots first size body CREATE-FILL
-   size 0 ?do slots i GROUP-SLOT SLOT-SYNC loop
-   size 0 ?do dir pub slots i GROUP-SLOT SLOT-PUBLISH loop
-   dir path pub slots first size body ;
+: CREATE-FILL ( R n str ^n ^u8 n [ R n -- R str str ] -- R n str ^n ^u8 n [ R n -- R str str ] )
+   {: dir path:str pub:^ slots:^ count body :}
+   false count 0 ?do
+      {: held?:bool :}
+      dir path pub slots i held? body SLOT-FILL
+   loop drop
+   dir pub slots pub PUB-FIRST @ count GROUP-FLUSH
+   dir path pub slots count body ;
 
 : SLOT-ABANDON ( n str ^n -- ) {: dir pre:str slot:^ :}
    slot @ {: fd :}
@@ -922,11 +942,12 @@ SIBLING-LEN-MAX 1+ constant SIB-ROOM
    slot SLOT-SIB-LEN @ {: sibu :}
    sibu 0 > if dir pre slot SLOT-SIB sibu >str ATOMIC-DISCARD then ;
 
-\ ABANDON: answers the cause it found, after the group's cleanup.
-: CREATE-ABANDON ( n str ^u8 n -- n )
-   {: dir pre:str slots:^ size :}
+\ ABANDON over slots first to count, of which only the group's can hold a
+\ sibling: answers the cause it found, after the cleanup.
+: CREATE-ABANDON ( n str ^u8 n n -- n )
+   {: dir pre:str slots:^ first count :}
    ERRNO {: cause :}
-   size 0 ?do dir pre slots i GROUP-SLOT SLOT-ABANDON loop
+   count first ?do dir pre slots i GROUP-SLOT SLOT-ABANDON loop
    cause ;
 
 : CREATE-SCOPE ( R n str n [ R n -- R str str ] ^u8 NUM:alloc-byte-len -- R n n )
@@ -937,24 +958,23 @@ SIBLING-LEN-MAX 1+ constant SIB-ROOM
    at CELL-VIEW {: pub:^ :}
    0 pub !
    0 pub PUB-BYTES !
-   at 2 cells + {: slots:^ :}
-   count 0 ?do
-      i  count i - ATOMIC-GROUP min {: first size :}
-      size 0 ?do slots i GROUP-SLOT SLOT-EMPTY loop
-      dir path pub slots first size body [: CREATE-GROUP ;] catch
-      {: code:n :}
-      2drop 2drop 2drop drop
-      code 0<> if
-         dir pre preu >str slots size CREATE-ABANDON CAUSE!  code throw
-      then
-   ATOMIC-GROUP +loop
+   0 pub PUB-FIRST !
+   at 3 cells + {: slots:^ :}
+   count 0 ?do slots i GROUP-SLOT SLOT-EMPTY loop
+   dir path pub slots count body [: CREATE-FILL ;] catch
+   {: code:n :}
+   2drop 2drop 2drop
+   code 0<> if
+      dir pre preu >str slots pub PUB-FIRST @ count CREATE-ABANDON
+      CAUSE!  code throw
+   then
    pub @ 0 > if dir ATOMIC-SYNC-DIR drop then
    pub @  pub PUB-BYTES @ ;
 
 : CREATE-RUN ( R n str n [ R n -- R str str ] -- R n n )
    {: dir path:str count body :}
    dir path count body
-   path STR:LEN PREFIX-ROOM 2 cells +  count ATOMIC-GROUP min SLOT-ROOM * +
+   path STR:LEN PREFIX-ROOM 3 cells +  count SLOT-ROOM * +
    MEM:BYTES-ALLOC-LEN [: CREATE-SCOPE ;] MEM:WITH-BYTES ;
 
 public
@@ -964,11 +984,14 @@ public
 \ component: an empty one is E-FS-PATH, one over NAME_MAX bytes
 \ E-FS-CAPACITY. Count 0 does nothing; a negative count is E-FS-CAPACITY.
 \ It answers the count of names it published and the sum of their bytes.
-\ On return every name it published is on disk as ATOMIC-SYNC-DIR says. A throw unlinks
-\ its group's unpublished siblings, reporting on fd 2 one it cannot, and
-\ leaves earlier groups' names whole: one in FILL or SYNC publishes none of
-\ its group's names, one in PUBLISH keeps those it renamed; E-FS-SYNC leaves
-\ every name in place. A throw sets FS:ERRNO.
+\ On return every name it published is on disk as ATOMIC-SYNC-DIR says. It
+\ works in groups of as many files as free descriptors hold open, so the body
+\ may be asked with none free; none free for a group's first sibling is
+\ E-FS-OPEN with FS:ERRNO EMFILE or ENFILE. A throw unlinks its group's
+\ unpublished siblings, reporting on fd 2 one it cannot, and leaves earlier
+\ groups' names whole: one in FILL or SYNC publishes none of its group's
+\ names, one in PUBLISH keeps those it renamed; E-FS-SYNC leaves every name
+\ in place. A throw sets FS:ERRNO.
 : ATOMIC-CREATE-FILES ( R str n [ R n -- R str str ] -- R n n )
    {: path:str count body :}
    count 0 < if CAUSE-CLEAR E-FS-CAPACITY throw then
