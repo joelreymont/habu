@@ -738,15 +738,19 @@ TASK:MIN-STACK TASK:TASK PARKER
    PARKER TASK:JOIN MATCH result ok OF drop 1 0 T= ENDOF err OF E-TASK-NO-RESULT T= ENDOF ;MATCH
    PARK-ADDR @ MAPPED -1 T= ;
 
-\ `yes` writes until the deadline kills it. The run answers the timeout outcome
-\ with the capture grown past a page and the killed child's peak, and the
+\ `yes` writes until the deadline kills it, and is run again for twice as long
+\ when the deadline came before it had written a page. The run answers the timeout
+\ outcome with the capture grown past a page and the killed child's peak, and the
 \ capture's mapping is gone once the scope ends.
 variable YES-ADDR
 
 : RUNAWAY ( CMD:command -- CMD:command )
-   s" /usr/bin/yes" SHORT-TIMEOUT-MS >MS CMD:RUN-OUTCOME T-ENDING-TIMEOUT
+   SHORT-TIMEOUT-MS
+   begin {: ms:n :}
+      s" /usr/bin/yes" ms >MS CMD:RUN-OUTCOME T-ENDING-TIMEOUT
+      CMD:OUT$ STR:LEN PAGE-PROBE > 0=
+   while ms 2 * repeat
    CMD:OUT$ {: out:str :}
-   out STR:LEN PAGE-PROBE > TTRUE
    s" the deadline-killed child's reap answers its peak" T-LABEL
    CMD:PEAK-KIB@ 0 > TTRUE
    T-LABEL-CLEAR

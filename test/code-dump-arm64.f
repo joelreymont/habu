@@ -42,17 +42,17 @@ DYNAMIC-BUFFER DUMP-DB n
    0 1 rot atomic-cas ;
 private
 
-\ A buffer element access lowers in its caller: the stride's multiply, no call.
+\ A buffer element access lowers in its caller: the stride's shift, no call.
 : CHECK-ELEMENTS ( -- )
    [: s" CODE-DUMP-ARM64-TEST:DUMP-TB@" XREF-FIND XREF-START CODE-DUMP:DECODE ;]
       GE-CAPTURE-ACTION
    s" typed element access" GE-EXPECT-OK
-   s" mul" s" typed element stride" GE-EXPECT-OUT-HAS
+   s" lsl" s" typed element stride" GE-EXPECT-OUT-HAS
    s" bl" s" typed element without a call" GE-EXPECT-OUT-LACKS
    [: s" CODE-DUMP-ARM64-TEST:DUMP-DB@" XREF-FIND XREF-START CODE-DUMP:DECODE ;]
       GE-CAPTURE-ACTION
    s" movable element access" GE-EXPECT-OK
-   s" mul" s" movable element stride" GE-EXPECT-OUT-HAS
+   s" lsl" s" movable element stride" GE-EXPECT-OUT-HAS
    s" bl" s" movable element without a call" GE-EXPECT-OUT-LACKS ;
 
 \ The zero counts lower in their caller: clz, and rbit then clz, no call.
