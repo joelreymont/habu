@@ -2,6 +2,10 @@
 \ child started. An overflow ends the sleeper the child started
 \ (test/check-signal-subject.f), which leads its own process group as every
 \ spawn does: a kill of the child's pid or group reaches neither.
+\ A capture ends on its child's exit while a process the child left holds its
+\ pipes, idle or writing, and the capture ends that holder. One that holds no
+\ pipe lives on, and a writer outside the child's tree ends once the capture
+\ closes the pipes.
 
 require src/lib/error.f
 require src/lib/fs.f
@@ -13,6 +17,8 @@ require src/lib/process-argv.f
 require src/lib/process-env.f
 require src/lib/engine-candidate.f
 require src/lib/fd.f
+require src/lib/os-file.f
+require src/lib/adt/option.f
 require src/lib/adt/result.f
 
 package CAPTURE-TREE-TEST
@@ -25,16 +31,20 @@ create REPORT REPORT-BYTES allot
 create OUT-BUF CAP allot
 create ERR-BUF CAP allot
 create FIFO PATH-CAP allot
+create IN PATH-CAP allot
 
 variable REPORT-U                    \ bytes of REPORT read so far
 variable FIFO-U
 variable FIFO-RD
+variable IN-U
+variable IN-RD
 
 TYPED-VARIABLE REPORTED bool         \ the subject's pid arrived
 TYPED-VARIABLE FIFO-DONE bool        \ the read end has reported end of file
 false REPORTED !
 true FIFO-DONE !
 PROCESS:NO-FD FIFO-RD !
+PROCESS:NO-FD IN-RD !
 
 \ ---- the report FIFO --------------------------------------------------------
 \ The subject first opens the write end, by the path CHECK_SIGNAL_FIFO names,
@@ -45,6 +55,9 @@ PROCESS:NO-FD FIFO-RD !
 : FIFO$ ( -- str )
    FIFO FIFO-U @ >str ;
 
+: IN$ ( -- str )
+   IN IN-U @ >str ;
+
 \ A new FIFO for the case, its read end open before the capture starts, so the
 \ subject's open of the write end does not wait.
 : OPEN-FIFO ( -- )
@@ -54,6 +67,13 @@ PROCESS:NO-FD FIFO-RD !
    0 REPORT-U !
    false REPORTED !
    false FIFO-DONE ! ;
+
+\ IN, its read end kept so the test's write finds a reader whatever the
+\ capture left.
+: OPEN-IN ( -- )
+   GT-ROOT IN TEST-FIFO:MAKE {: u:n r:fd :}
+   u IN-U !
+   r FD>N IN-RD ! ;
 
 \ The read end within ms: a positive count once it has bytes or has reached end
 \ of file, 0 when ms ran out first, a negative errno when the poll failed.
@@ -105,6 +125,34 @@ PROCESS:NO-FD FIFO-RD !
    ENGINE-CANDIDATE:PATH$ OUT-BUF SHORT-CAP >LEN ERR-BUF CAP >LEN
    PROCESS:WAIT-FOREVER RUN-ARGV-ENV-CAPTURE DROP-RESULT ;
 
+\ The script opens the FIFO read and write as fd 3, which the holder keeps, so
+\ the FIFO's end of file says the holder is gone.
+: HOLDER-ARGS ( str -- ) {: script:str :}
+   PROC-ARGV-ENV-RESET
+   s" -c" PROC-ARGV+
+   script PROC-ARGV+
+   s" CAPTURE_TREE_FIFO" FIFO$ PROC-ENV+
+   s" CAPTURE_TREE_IN" IN$ PROC-ENV+
+   PROC-ENV-INHERIT-MISSING ;
+
+: LINE$ ( -- str )
+   s\" before-exit\n" ;
+
+: WRITE-LINE ( fd -- ) {: w:fd :}
+   s\" end\n" {: line:str :}
+   w FD>N line write {: put:n :}
+   w FD>N close
+   put line STR:LEN <> if E-FS-IO throw then ;
+
+DYNAMIC-BUFFER HELD-OUT u8
+DYNAMIC-BUFFER HELD-ERR u8
+
+: HELD-OUT-ROOM ( n -- ^u8 )
+   HELD-OUT-RESERVE 0 HELD-OUT ;
+
+: HELD-ERR-ROOM ( n -- ^u8 )
+   HELD-ERR-RESERVE 0 HELD-ERR ;
+
 \ ---- the cases ---------------------------------------------------------------
 
 : ASSERT-KILLED ( -- )
@@ -123,6 +171,87 @@ PROCESS:NO-FD FIFO-RD !
    s" nothing the subject started is left" T-LABEL
    GONE? TTRUE ;
 
+\ The child writes its line and exits; the holder only reads the FIFO.
+: IDLE-BODY ( -- )
+   OPEN-FIFO
+   s\" exec 3<>\"$CAPTURE_TREE_FIFO\"; read x <&3 & echo before-exit"
+   HOLDER-ARGS
+   s" /bin/sh" OUT-BUF CAP >LEN ERR-BUF CAP >LEN PROCESS:WAIT-FOREVER
+   RUN-ARGV-ENV-CAPTURE-OUTCOME {: outu:len erru:len oc :}
+   s" an idle holder: the child's line, whole" T-LABEL
+   outu LEN>N LINE$ STR:LEN T=
+   OUT-BUF LINE$ STR:LEN >str LINE$ T$=
+   erru LEN>N 0 T=
+   s" an idle holder: the child's status, the child reaped" T-LABEL
+   oc PROCESS:ENDING>RC RC>N 0 T=
+   PROCESS:PID @ PROCESS:NO-PID T=
+   s" an idle holder: the capture ended it" T-LABEL
+   GONE? TTRUE ;
+
+\ The holder writes stdout for as long as it lives.
+: WRITING-BODY ( -- )
+   OPEN-FIFO
+   s\" exec 3<>\"$CAPTURE_TREE_FIFO\"; echo before-exit; /usr/bin/yes &"
+   HOLDER-ARGS
+   s" /bin/sh" s" " [: HELD-OUT-ROOM ;] [: HELD-ERR-ROOM ;] PROCESS:WAIT-FOREVER
+   RUN-ARGV-ENV-STDIN-GROWING-BOTH-CAPTURE-OUTCOME {: outu:len erru:len oc :}
+   s" a writing holder: the child's line, first" T-LABEL
+   outu LEN>N LINE$ STR:LEN >= TTRUE
+   0 HELD-OUT LINE$ STR:LEN >str LINE$ T$=
+   erru LEN>N 0 T=
+   s" a writing holder: the child's status, the child reaped" T-LABEL
+   oc PROCESS:ENDING>RC RC>N 0 T=
+   PROCESS:PID @ PROCESS:NO-PID T=
+   s" a writing holder: the capture ended it" T-LABEL
+   GONE? TTRUE ;
+
+\ The script gives up both pipes before it starts the reader, which keeps the
+\ FIFO and reads a second one, IN: a line written into IN after the capture
+\ returns is taken only by a reader the capture left running.
+: DETACHED-BODY ( -- )
+   OPEN-FIFO
+   OPEN-IN
+   s\" exec 3<>\"$CAPTURE_TREE_FIFO\" 4<>\"$CAPTURE_TREE_IN\"; echo before-exit; exec >/dev/null 2>&1; read x <&4 &"
+   HOLDER-ARGS
+   s" /bin/sh" OUT-BUF CAP >LEN ERR-BUF CAP >LEN PROCESS:WAIT-FOREVER
+   RUN-ARGV-ENV-CAPTURE-OUTCOME {: outu:len erru:len oc :}
+   s" a detached reader: the child's line and status" T-LABEL
+   outu LEN>N LINE$ STR:LEN T=
+   OUT-BUF LINE$ STR:LEN >str LINE$ T$=
+   oc PROCESS:ENDING>RC RC>N 0 T=
+   IN$ FD:TRY-FIFO-WRITER MATCH option
+      none OF E-FS-OPEN throw ENDOF
+      some OF WRITE-LINE ENDOF
+   ;MATCH
+   s" a detached reader: a line ends it" T-LABEL
+   GONE? TTRUE
+   s" a detached reader: the capture left it running to take the line" T-LABEL
+   IN-RD @ OS-FILE:QUEUED 0 T= ;
+
+\ hb spawns the writer, which leads a group of its own, and exits.
+: OUTSIDE-BODY ( -- )
+   OPEN-FIFO
+   PROC-ARGV-ENV-RESET
+   s" --load" PROC-ARGV+
+   s" test/capture-tree-subject.f" PROC-ARGV+
+   s" CAPTURE_TREE_FIFO" FIFO$ PROC-ENV+
+   PROC-ENV-INHERIT-MISSING
+   ENGINE-CANDIDATE:PATH$ s" " [: HELD-OUT-ROOM ;] [: HELD-ERR-ROOM ;]
+   PROCESS:WAIT-FOREVER
+   RUN-ARGV-ENV-STDIN-GROWING-BOTH-CAPTURE-OUTCOME {: outu:len erru:len oc :}
+   s" an outside writer: the child's line, first" T-LABEL
+   outu LEN>N LINE$ STR:LEN >= TTRUE
+   0 HELD-OUT LINE$ STR:LEN >str LINE$ T$=
+   erru LEN>N 0 T=
+   s" an outside writer: the child's status, the child reaped" T-LABEL
+   oc PROCESS:ENDING>RC RC>N 0 T=
+   PROCESS:PID @ PROCESS:NO-PID T=
+   s" an outside writer: it is gone" T-LABEL
+   GONE? TTRUE ;
+
+: HELD-RELEASE ( -- )
+   HELD-OUT-RELEASE HELD-ERR-RELEASE ;
+
 \ What a failed case left ends on its own.
 : LEFT-ENDED ( -- )
    FIFO-DONE @ 0= if
@@ -130,10 +259,13 @@ PROCESS:NO-FD FIFO-RD !
       GONE? TTRUE
    then ;
 
+: CLOSE-ENDS ( -- )
+   [: FIFO-RD PROCESS:CLOSE-CELL ;] [: IN-RD PROCESS:CLOSE-CELL ;] finally ;
+
 \ Whatever the body asserted or threw. Every step is a no-op for a case that
 \ passed.
 : CASE-END ( -- )
-   [: LEFT-ENDED ;] [: FIFO-RD PROCESS:CLOSE-CELL ;] finally ;
+   [: LEFT-ENDED ;] [: CLOSE-ENDS ;] finally ;
 
 public
 
@@ -142,6 +274,14 @@ public
    s" capture-tree" GT-START
    s" capture-tree: an overflow" type cr
    [: OVERFLOW-BODY ;] [: CASE-END ;] finally
+   s" capture-tree: an idle holder of the child's pipes" type cr
+   [: IDLE-BODY ;] [: CASE-END ;] finally
+   s" capture-tree: a writing holder of the child's pipes" type cr
+   [: WRITING-BODY ;] [: [: CASE-END ;] [: HELD-RELEASE ;] finally ;] finally
+   s" capture-tree: a reader that holds no pipe" type cr
+   [: DETACHED-BODY ;] [: CASE-END ;] finally
+   s" capture-tree: a writer outside the child's tree" type cr
+   [: OUTSIDE-BODY ;] [: [: CASE-END ;] [: HELD-RELEASE ;] finally ;] finally
    GT-CLEANUP ;
 
 ;package

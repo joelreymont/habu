@@ -6,8 +6,7 @@
 
 \ With CHECK_SIGNAL_CLOSED set, the subject closes stdout and stderr first and
 \ the sleeper starts without them, so the capture reads end of file on both
-\ while the subject runs: it then waits in the reap (src/lib/process.f
-\ PROCESS:REAP-CAPTURE-BOUNDED), not in the capture's poll.
+\ while the subject runs: the capture then waits for its exit alone.
 
 require src/core/exit-status.f
 require src/lib/error.f

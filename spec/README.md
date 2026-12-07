@@ -1350,3 +1350,38 @@ tlc -workers auto -metadir /tmp/habu-tlc -config spec/Staged-wcheck.cfg spec/Sta
 tlc -workers auto -metadir /tmp/habu-tlc -config spec/Staged-lockfail.cfg spec/Staged.tla
 tlc -workers auto -metadir /tmp/habu-tlc -config spec/Staged-rcheck.cfg spec/Staged.tla
 ```
+
+## Capture
+
+`Capture.tla` models one capture (`src/lib/process.f`) of a child's output
+pipe, with one process the child started that holds the pipe's write end or
+not: in the child's tree, which a tree kill reaches, or outside it. The child
+writes and exits; the holder writes at any time, for ever if it likes, and may
+end on its own; the deadline may pass at any time. RUNNING reads, closes the
+pipe at end of file and goes DRAINING on the exit watch; DRAINING polls for a
+hang-up, takes the pipe's queued count, kills the tree when the pipe was not
+hung up, reads exactly the counted bytes, closes every descriptor and reaps
+the child. Fail, a throw in either phase (a stop or cancellation heard, a read,
+poll or count that fails, a byte past a span), kills the tree, closes every
+descriptor and reaps the child, and AnswerWhole leaves out a capture it ended.
+It proves that what the child wrote is in the answer of a capture
+the deadline did not end (AnswerWhole), that a counted read finds its bytes in
+the pipe (CountedThere), that the child is reaped at most once (ReapedOnce),
+that each descriptor is closed at most once (ClosedOnce), that nothing is open
+and the child is reaped once the capture ends (NoneOpen), and that the capture
+ends once the child exits, a holder outside the tree writing for ever included
+(EndsOnExit). Each of the capture's steps but Fail is weakly fair. The bounds
+are two bytes written into a pipe of two.
+
+Check it from the repository root:
+
+```sh
+tlc -workers auto -metadir /tmp/habu-tlc -config spec/Capture.cfg spec/Capture.tla
+```
+
+A pass ends "Model checking completed. No error has been found."
+
+Two mutants, each a copy of `Capture.tla` with one change, must fail: a
+DRAINING that reads to end of file instead of the count violates EndsOnExit,
+a holder outside the tree writing for ever; a Finish enabled before the
+counted reads violates AnswerWhole.

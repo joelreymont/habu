@@ -21,9 +21,21 @@
 \ throws E-PROC-SPAWN, its errno in ERRNO; a read or poll that fails once it
 \ runs, E-PROC-OUTPUT.
 \ A child that closes its input, or ends, before taking all of a stdin capture
-\ is no error: the capture stops writing, reads both streams to their end
-\ and answers the exit status, since whether the child read the bytes the
-\ pipe took cannot be seen.
+\ is no error: the capture stops writing, reads what the child wrote and
+\ answers the exit status, since whether the child read the bytes the pipe
+\ took cannot be seen.
+\ A capture ends on its child's exit, not on end of file, and runs one machine
+\ (spec/Capture.tla). RUNNING: each poll covers both pipes, stdin, the stop and
+\ cancel descriptors and the child's exit watch (OS-PROCESS:WATCH); it drains a
+\ ready pipe, writes stdin and, with both pipes at end of file, waits for the
+\ exit alone. The deadline ends the tree and reaps the child. DRAINING: once
+\ the child has exited, all it wrote is in the pipes, so each open pipe's
+\ queued count is taken once and exactly that many bytes are read, a byte past
+\ a span among them throwing its overflow code. A pipe a poll before the counts
+\ finds hung up has no writer left; any other has a holder, and the tree is
+\ killed after the counts. What a holder writes after the counts is lost, and
+\ a holder outside the child's tree lives on. stdin not yet written is dropped.
+\ ENDED: the child is reaped and every descriptor, the watch's too, closed.
 \
 \ RUN. Runs a spawn.f request with stdin, stdout and stderr each chosen
 \ (stdio) and waits for it with no deadline, on this file's per-task capture
@@ -119,7 +131,7 @@ private
 \ guard is `0 >`, treating 0 like NO-PID. KILL-CAPTURE also runs outside a
 \ capture (tools/check-core.f answering a stop), where they can read 0, and
 \ kill(0) or wait4(0) would reach the caller's whole process group.
-5 constant PFD-SLOTS                     \ stdout, stderr, stdin, stop, per-call cancellation
+6 constant PFD-SLOTS                     \ stdout, stderr, stdin, stop, per-call cancellation, exit watch
 
 PATHZ-CAP TASK:+USERS PATHZ-BYTES u8
 PFD-SLOTS TASK:+USERS PFD-TABLE FD:pollfd
@@ -143,6 +155,7 @@ STRUCTURE capture DERIVE addr
   FIELD status n
   FIELD timed-out n
   FIELD cancel-fd n
+  FIELD watch n
   FIELD cpu n
   FIELD peak n
 ;STRUCTURE
@@ -179,6 +192,8 @@ private
 : RD ( -- ^n ) CAPTURE CAPTURE-RD ;
 : STATUS ( -- ^n ) CAPTURE CAPTURE-STATUS ;
 : TIMED-OUT ( -- ^n ) CAPTURE CAPTURE-TIMED-OUT ;
+\ OS-PROCESS:WATCH's descriptor for the capture child.
+: WATCH ( -- ^n ) CAPTURE CAPTURE-WATCH ;
 public
 \ Borrowed, never read, duplicated or closed. CMD installs it after BEGIN.
 : CANCEL-FD ( -- ^n ) CAPTURE CAPTURE-CANCEL-FD ;
@@ -436,6 +451,7 @@ public
    NO-FD IN-R !
    NO-FD IN-W !
    NO-FD CANCEL-FD !
+   NO-FD WATCH !
    0 OUT-LEN !
    0 ERR-LEN !
    0 IN-OFF !
@@ -464,7 +480,8 @@ public
 
 : CLOSE-ALL-CAPTURE-FDS ( -- )
    CLOSE-STDIN-FDS
-   CLOSE-CAPTURE-FDS ;
+   CLOSE-CAPTURE-FDS
+   WATCH CLOSE-CELL ;
 
 private
 \ Keeps the reaped capture child's usage and rc and forgets its pid. Its
@@ -676,12 +693,15 @@ private
    events FD:POLLERR FD:POLLNVAL or and 0<> if E-PROC-OUTPUT THROW-CAPTURE then
    events FD:POLLIN FD:POLLHUP or and 0<> if E-PROC-CANCELLED THROW-CAPTURE then ;
 
+5 constant WATCH-SLOT
+
 \ A capture without stdin leaves that slot empty: every capture poll covers
 \ every slot, the stop descriptor's included.
 : ARM-CAPTURE-PFD ( -- )
    OUT-R @ >FD FD:POLLIN 0 >IDX PFD-AT!
    ERR-R @ >FD FD:POLLIN 1 >IDX PFD-AT!
-   NO-FD >FD 0 2 >IDX PFD-AT! ;
+   NO-FD >FD 0 2 >IDX PFD-AT!
+   WATCH @ >FD FD:POLLIN WATCH-SLOT >IDX PFD-AT! ;
 
 \ Where one poll ends: its own window, never past the capture deadline, so a
 \ restart after a signal waits out what is left of the window.
@@ -697,32 +717,23 @@ private
    rc 0 > if STOP-HEARD CANCEL-HEARD then
    rc ;
 
-: POLL-CAPTURE ( ms -- count ) {: ms :}
-   ARM-CAPTURE-PFD
-   ms MS>N POLL-CAPTURE-RC {: rc :}
-   rc 0 < if E-PROC-OUTPUT THROW-CAPTURE then
-   rc 0= if E-PROC-TIMEOUT THROW-CAPTURE then
-   rc >COUNT ;
-
-public
-: POLL-CAPTURE-ENDING ( ms -- count ) {: ms :}
-   ARM-CAPTURE-PFD
-   ms MS>N POLL-CAPTURE-RC {: rc :}
-   rc 0 < if E-PROC-OUTPUT THROW-CAPTURE then
-   rc >COUNT ;
-
-: READ-STREAM ( ^n ^u8 len ^n -- ) {: fdp:^ buf:^ cap lenp:^ :}
-   lenp @ 0 < if E-PROC-OUTPUT THROW-CAPTURE then
-   lenp @ cap LEN>N > if E-PROC-OUTPUT THROW-CAPTURE then
-   cap LEN>N lenp @ - 0 <= if E-PROC-OUTPUT THROW-CAPTURE then
-   fdp @ buf lenp @ + cap LEN>N lenp @ - SPAN:MAKE OS-FILE:READ RD !
+\ Reads up to want bytes into buf past lenp's count; end of file closes fdp.
+: READ-UPTO ( ^n ^u8 n ^n -- ) {: fdp:^ buf:^ want:n lenp:^ :}
+   fdp @ buf lenp @ + want SPAN:MAKE OS-FILE:READ RD !
    RD @ 0 < if E-PROC-OUTPUT THROW-CAPTURE then
-   RD @ cap LEN>N lenp @ - > if E-PROC-OUTPUT THROW-CAPTURE then
+   RD @ want > if E-PROC-OUTPUT THROW-CAPTURE then
    RD @ 0= if
       fdp CLOSE-CELL
    else
       lenp @ RD @ + lenp !
    then ;
+
+public
+: READ-STREAM ( ^n ^u8 len ^n -- ) {: fdp:^ buf:^ cap lenp:^ :}
+   lenp @ 0 < if E-PROC-OUTPUT THROW-CAPTURE then
+   lenp @ cap LEN>N > if E-PROC-OUTPUT THROW-CAPTURE then
+   cap LEN>N lenp @ - 0 <= if E-PROC-OUTPUT THROW-CAPTURE then
+   fdp buf cap LEN>N lenp @ - lenp READ-UPTO ;
 
 private
 \ code is the stream's overflow code, E-PROC-STDOUT-CAPACITY or
@@ -746,27 +757,28 @@ private
    ready 0 < if E-PROC-OUTPUT THROW-CAPTURE then
    ready 0 > if fdp code PROBE-FULL-STREAM then ;
 
-: READ-OR-PROBE-STREAM ( ^n ^u8 len ^n n -- )
-   {: fdp:^ buf:^ cap lenp:^ code:n :}
-   cap LEN>N lenp @ - 0 <= if
-      fdp code PROBE-FULL-STREAM
-   else
-      fdp buf cap lenp READ-STREAM
-      cap LEN>N lenp @ = if fdp code PROBE-READY-FULL-STREAM then
+\ Reads at most limit bytes. A span left full with limit not yet read probes
+\ for a byte past it.
+: READ-OR-PROBE-STREAM ( ^n ^u8 len ^n n n -- )
+   {: fdp:^ buf:^ cap lenp:^ code:n limit:n :}
+   cap LEN>N lenp @ - {: room:n :}
+   room 0 <= if fdp code PROBE-FULL-STREAM exit then
+   fdp buf room limit min lenp READ-UPTO
+   cap LEN>N lenp @ = limit RD @ > and if
+      fdp code PROBE-READY-FULL-STREAM
    then ;
 
-public
-: DRAIN-READY ( ^u8 len ^u8 len -- ) {: out:^ outcap err:^ errcap :}
-   0 >IDX PFD-REVENTS 0 <> if
-      OUT-R out outcap OUT-LEN
-      E-PROC-STDOUT-CAPACITY READ-OR-PROBE-STREAM
+\ A drain reads at most its first limit from stdout and its second from
+\ stderr; a limit of 0 leaves that stream.
+: DRAIN-FIXED ( n n ^u8 len ^u8 len -- )
+   {: olim:n elim:n out:^ outcap err:^ errcap :}
+   olim 0 > if
+      OUT-R out outcap OUT-LEN E-PROC-STDOUT-CAPACITY olim READ-OR-PROBE-STREAM
    then
-   1 >IDX PFD-REVENTS 0 <> if
-      ERR-R err errcap ERR-LEN
-      E-PROC-STDERR-CAPACITY READ-OR-PROBE-STREAM
+   elim 0 > if
+      ERR-R err errcap ERR-LEN E-PROC-STDERR-CAPACITY elim READ-OR-PROBE-STREAM
    then ;
 
-private
 \ A growing capture keeps an output stream in caller-owned storage: SINK, given
 \ a byte count, makes it hold at least that many bytes, keeping its bytes, and
 \ answers its byte 0, as a DYNAMIC-BUFFER u8's reserve then byte 0 do. A
@@ -779,41 +791,23 @@ $10000 constant GROW-CHUNK
    {: old:^ sink lenp:^ :}
    lenp @ GROW-CHUNK + sink execute sink lenp ;
 
-: READ-INTO-ROOM ( ^n ^u8 ^n -- )
-   {: fdp:^ buf:^ lenp:^ :}
-   fdp @ buf lenp @ + GROW-CHUNK SPAN:MAKE OS-FILE:READ RD !
-   RD @ 0 < if E-PROC-OUTPUT THROW-CAPTURE then
-   RD @ GROW-CHUNK > if E-PROC-OUTPUT THROW-CAPTURE then
-   RD @ 0= if
-      fdp CLOSE-CELL
-   else
-      lenp @ RD @ + lenp !
-   then ;
-
-: READ-GROWING ( ^n ^n [ n -- ^u8 ] -- )
-   {: fdp:^ lenp:^ sink :}
+: READ-GROWING ( ^n ^n [ n -- ^u8 ] n -- )
+   {: fdp:^ lenp:^ sink limit:n :}
    NULL$ STR:DATA sink lenp [: SINK-ROOM ;] catch {: buf s lp code:n :}
-   code 0= if fdp buf lp READ-INTO-ROOM exit then
+   code 0= if fdp buf GROW-CHUNK limit min lp READ-UPTO exit then
    code THROW-CAPTURE ;
 
-: DRAIN-READY-GROWING ( [ n -- ^u8 ] ^u8 len -- )
-   {: sink err:^ errcap :}
-   0 >IDX PFD-REVENTS 0 <> if
-      OUT-R OUT-LEN sink READ-GROWING
-   then
-   1 >IDX PFD-REVENTS 0 <> if
-      ERR-R err errcap ERR-LEN
-      E-PROC-STDERR-CAPACITY READ-OR-PROBE-STREAM
+: DRAIN-GROWING ( n n [ n -- ^u8 ] ^u8 len -- )
+   {: olim:n elim:n sink err:^ errcap :}
+   olim 0 > if OUT-R OUT-LEN sink olim READ-GROWING then
+   elim 0 > if
+      ERR-R err errcap ERR-LEN E-PROC-STDERR-CAPACITY elim READ-OR-PROBE-STREAM
    then ;
 
-: DRAIN-READY-GROWING-BOTH ( [ n -- ^u8 ] [ n -- ^u8 ] -- )
-   {: out err :}
-   0 >IDX PFD-REVENTS 0 <> if
-      OUT-R OUT-LEN out READ-GROWING
-   then
-   1 >IDX PFD-REVENTS 0 <> if
-      ERR-R ERR-LEN err READ-GROWING
-   then ;
+: DRAIN-GROWING-BOTH ( n n [ n -- ^u8 ] [ n -- ^u8 ] -- )
+   {: olim:n elim:n out err :}
+   olim 0 > if OUT-R OUT-LEN out olim READ-GROWING then
+   elim 0 > if ERR-R ERR-LEN err elim READ-GROWING then ;
 
 public
 : CAPTURE-DONE? ( -- bool )
@@ -864,29 +858,13 @@ private
       NO-FD >FD 0 2 >IDX PFD-AT!
    then ;
 
-: POLL-IO ( ms -- count ) {: ms :}
-   ARM-IO-PFD
-   ms MS>N POLL-CAPTURE-RC {: rc :}
-   rc 0 < if E-PROC-OUTPUT THROW-CAPTURE then
-   rc 0= if E-PROC-TIMEOUT THROW-CAPTURE then
-   rc >COUNT ;
-
 public
-: POLL-IO-ENDING ( ms -- count ) {: ms :}
-   ARM-IO-PFD
-   ms MS>N POLL-CAPTURE-RC {: rc :}
-   rc 0 < if E-PROC-OUTPUT THROW-CAPTURE then
-   rc >COUNT ;
-
 : DRIVE-STDIN ( str -- ) {: in:str :}
    2 >IDX PFD-REVENTS {: events :}
    events BROKEN-STDIN? if IN-W CLOSE-CELL exit then
    events FD:POLLOUT and 0= 0= if
       in WRITE-STDIN
    then ;
-
-: STDIN-CAPTURE-DONE? ( -- bool )
-   CAPTURE-DONE? IN-W @ 0 < and ;
 
 \ Interrupted zero-time polls retry without waiting out the deadline. CMD calls
 \ this before spawning, so an interruption cannot skip a pending cancellation.
@@ -902,121 +880,135 @@ public
    rc 0 > if STOP-HEARD CANCEL-HEARD then ;
 
 private
-\ EOF says the child closed its pipes, not that it exited: its status is waited
-\ for under the same deadline, and only the timeout path waits blocking, after
-\ SIGKILL.
-: REAP-CAPTURE-BOUNDED ( -- )
-   begin PID @ 0 > while
-      0 STATUS !
-      PID @ STATUS BYTE-VIEW USAGE OS-PROCESS:TRY-STATUS {: got:n :}
-      got PID @ = if
-         CAPTURE-REAPED
-      else
-         got 0<> if
-            got negate FD:EINTR# <> if E-PROC-WAIT THROW-CAPTURE then
-         then
-         REMAINING-MS MS>N {: left:n :}
-         left 0= if REAP-CAPTURE-TIMEOUT exit then
-         STOP-ASK
-         \ A halt at PAUSE would unwind out of this loop and leave the child
-         \ unreaped. SLEEP returns here to reap it, and does not burn a core while
-         \ the child runs.
-         1 >MS TASK:SLEEP
-      then
-   repeat ;
+\ The capture's machine; this file's header says what each phase does.
+ENUM phase running draining ended ;ENUM
+
+: ENDED? ( phase -- bool )
+   MATCH phase
+     running OF false ENDOF
+     draining OF false ENDOF
+     ended OF true ENDOF
+   ;MATCH ;
+
+\ ESRCH: the child has exited (macOS gives no watch of an unreaped one) or
+\ was reaped elsewhere (Linux), so its exit is heard.
+: WATCH-START ( -- phase )
+   PID @ 0 <= if E-PROC-WAIT THROW-CAPTURE then
+   PID @ OS-PROCESS:WATCH {: w:n :}
+   w ESRCH# negate = if construct phase draining exit then
+   w 0 < if E-PROC-OUTPUT THROW-CAPTURE then
+   w WATCH !
+   construct phase running ;
+
+: EXIT-HEARD? ( -- bool )
+   WATCH-SLOT >IDX PFD-REVENTS {: events:n :}
+   events FD:POLLERR FD:POLLNVAL or and 0<> if E-PROC-OUTPUT THROW-CAPTURE then
+   events FD:POLLIN FD:POLLHUP or and 0<> ;
+
+\ A ready slot's stream drains without bound, any other not at all.
+: READY-LIMIT ( n -- n )
+   >IDX PFD-REVENTS 0<> if MEM-MAX-N else 0 then ;
+
+: DEADLINE-PASSED ( bool -- phase ) {: throws:bool :}
+   throws if E-PROC-TIMEOUT THROW-CAPTURE then
+   REAP-CAPTURE-TIMEOUT
+   construct phase ended ;
+
+\ One ready read per stream survives an expired deadline, and the check after
+\ the drain ends the capture before another poll, even when a child floods
+\ output.
+: RUNNING-TURN ( str [ n n -- ] bool -- phase ) {: in:str drain throws:bool :}
+   ARM-IO-PFD
+   REMAINING-MS MS>N POLL-CAPTURE-RC {: rc:n :}
+   rc 0 < if E-PROC-OUTPUT THROW-CAPTURE then
+   rc 0= if throws DEADLINE-PASSED exit then
+   EXIT-HEARD? {: heard:bool :}
+   in DRIVE-STDIN
+   0 READY-LIMIT 1 READY-LIMIT drain execute
+   heard if construct phase draining exit then
+   REMAINING-MS MS>N 0= if throws DEADLINE-PASSED exit then
+   construct phase running ;
+
+\ Slots 0 and 1 without waiting, for POLLHUP.
+: HANGUP-POLL ( -- )
+   ARM-CAPTURE-PFD
+   begin
+      2 0 POLL-ONCE
+      dup FD:EINTR# negate =
+   while drop repeat {: rc:n :}
+   rc 0 < if E-PROC-OUTPUT THROW-CAPTURE then ;
+
+\ Whether an open pipe may have a writer besides the exited child.
+: HELD? ( ^n n -- bool ) {: fdp:^ slot:n :}
+   fdp @ 0 < if false exit then
+   slot >IDX PFD-REVENTS FD:POLLHUP and 0= ;
+
+\ The stream's count once its queued bytes are read.
+: COUNT-END ( ^n ^n -- n ) {: fdp:^ lenp:^ :}
+   fdp @ 0 < if lenp @ exit then
+   fdp @ OS-FILE:QUEUED {: queued:n :}
+   queued 0 < if E-PROC-OUTPUT THROW-CAPTURE then
+   lenp @ queued + ;
+
+: LEFT ( ^n ^n n -- n ) {: fdp:^ lenp:^ end:n :}
+   fdp @ 0 < if 0 exit then
+   end lenp @ - ;
+
+: READ-COUNTED ( [ n n -- ] n n -- ) {: drain out-end:n err-end:n :}
+   begin
+      OUT-R OUT-LEN out-end LEFT ERR-R ERR-LEN err-end LEFT
+      2dup 0 > swap 0 > or
+   while drain execute repeat
+   2drop ;
+
+: DRAIN-STEP ( [ n n -- ] -- phase ) {: drain :}
+   WATCH CLOSE-CELL
+   HANGUP-POLL
+   OUT-R 0 HELD? ERR-R 1 HELD? or {: held:bool :}
+   OUT-R OUT-LEN COUNT-END {: out-end:n :}
+   ERR-R ERR-LEN COUNT-END {: err-end:n :}
+   held if PID @ >PID KILL-TREE then
+   drain out-end err-end READ-COUNTED
+   CLOSE-ALL-CAPTURE-FDS
+   REAP-CAPTURE
+   construct phase ended ;
+
+\ drain takes the stdout and stderr limits; a throwing capture throws
+\ E-PROC-TIMEOUT at the deadline, any other records it.
+: RUN-MACHINE ( str [ n n -- ] bool -- ) {: in:str drain throws:bool :}
+   in STR:LEN 0 <= if IN-W CLOSE-CELL then
+   WATCH-START
+   begin dup ENDED? 0= while
+      MATCH phase
+        running OF in drain throws RUNNING-TURN ENDOF
+        draining OF drain DRAIN-STEP ENDOF
+        ended OF construct phase ended ENDOF
+      ;MATCH
+   repeat
+   drop ;
 
 public
-\ One ready read per stream survives an expired deadline. The check after the
-\ drain ends the capture before another poll, even when a child floods output.
 : RUN-CAPTURE-LOOP ( ^u8 len ^u8 len -- ) {: out:^ outcap err:^ errcap :}
-   begin CAPTURE-DONE? 0= while
-      REMAINING-MS POLL-CAPTURE drop
-      out outcap err errcap DRAIN-READY
-      REMAINING-MS MS>N 0= CAPTURE-DONE? 0= and if
-         E-PROC-TIMEOUT THROW-CAPTURE
-      then
-   repeat ;
+   NULL$ [: out outcap err errcap DRAIN-FIXED ;] true RUN-MACHINE ;
 
 : RUN-CAPTURE-ENDING-LOOP ( ^u8 len ^u8 len -- ) {: out:^ outcap err:^ errcap :}
-   begin CAPTURE-DONE? 0= while
-      REMAINING-MS POLL-CAPTURE-ENDING dup COUNT>N 0= if
-         drop
-         REAP-CAPTURE-TIMEOUT
-         exit
-      then
-      drop
-      out outcap err errcap DRAIN-READY
-      REMAINING-MS MS>N 0= CAPTURE-DONE? 0= and if
-         REAP-CAPTURE-TIMEOUT exit
-      then
-   repeat
-   REAP-CAPTURE-BOUNDED ;
+   NULL$ [: out outcap err errcap DRAIN-FIXED ;] false RUN-MACHINE ;
 
 : RUN-STDIN-CAPTURE-LOOP ( str ^u8 len ^u8 len -- )
    {: in:str out:^ outcap err:^ errcap :}
-   in STR:LEN 0 <= if IN-W CLOSE-CELL then
-   begin STDIN-CAPTURE-DONE? 0= while
-      REMAINING-MS POLL-IO drop
-      in DRIVE-STDIN
-      out outcap err errcap DRAIN-READY
-      REMAINING-MS MS>N 0= STDIN-CAPTURE-DONE? 0= and if
-         E-PROC-TIMEOUT THROW-CAPTURE
-      then
-   repeat ;
+   in [: out outcap err errcap DRAIN-FIXED ;] true RUN-MACHINE ;
 
 : RUN-STDIN-CAPTURE-ENDING-LOOP ( str ^u8 len ^u8 len -- )
    {: in:str out:^ outcap err:^ errcap :}
-   in STR:LEN 0 <= if IN-W CLOSE-CELL then
-   begin STDIN-CAPTURE-DONE? 0= while
-      REMAINING-MS POLL-IO-ENDING dup COUNT>N 0= if
-         drop
-         REAP-CAPTURE-TIMEOUT
-         exit
-      then
-      drop
-      in DRIVE-STDIN
-      out outcap err errcap DRAIN-READY
-      REMAINING-MS MS>N 0= STDIN-CAPTURE-DONE? 0= and if
-         REAP-CAPTURE-TIMEOUT exit
-      then
-   repeat
-   REAP-CAPTURE-BOUNDED ;
+   in [: out outcap err errcap DRAIN-FIXED ;] false RUN-MACHINE ;
 
 : RUN-STDIN-GROWING-CAPTURE-ENDING-LOOP ( str [ n -- ^u8 ] ^u8 len -- )
    {: in:str sink err:^ errcap :}
-   in STR:LEN 0 <= if IN-W CLOSE-CELL then
-   begin STDIN-CAPTURE-DONE? 0= while
-      REMAINING-MS POLL-IO-ENDING dup COUNT>N 0= if
-         drop
-         REAP-CAPTURE-TIMEOUT
-         exit
-      then
-      drop
-      in DRIVE-STDIN
-      sink err errcap DRAIN-READY-GROWING
-      REMAINING-MS MS>N 0= STDIN-CAPTURE-DONE? 0= and if
-         REAP-CAPTURE-TIMEOUT exit
-      then
-   repeat
-   REAP-CAPTURE-BOUNDED ;
+   in [: sink err errcap DRAIN-GROWING ;] false RUN-MACHINE ;
 
 : RUN-STDIN-GROWING-BOTH-CAPTURE-ENDING-LOOP ( str [ n -- ^u8 ] [ n -- ^u8 ] -- )
    {: in:str out err :}
-   in STR:LEN 0 <= if IN-W CLOSE-CELL then
-   begin STDIN-CAPTURE-DONE? 0= while
-      REMAINING-MS POLL-IO-ENDING dup COUNT>N 0= if
-         drop
-         REAP-CAPTURE-TIMEOUT
-         exit
-      then
-      drop
-      in DRIVE-STDIN
-      out err DRAIN-READY-GROWING-BOTH
-      REMAINING-MS MS>N 0= STDIN-CAPTURE-DONE? 0= and if
-         REAP-CAPTURE-TIMEOUT exit
-      then
-   repeat
-   REAP-CAPTURE-BOUNDED ;
+   in [: out err DRAIN-GROWING-BOTH ;] false RUN-MACHINE ;
 
 : CAPTURE-CHECK-CAP ( len -- )
    {: cap :}
@@ -1063,8 +1055,6 @@ public
 
 : CAPTURE-FINISH-RC ( -- result<pcap:captured,pcap:failed> )
    CLOSE-ALL-CAPTURE-FDS
-   REAP-CAPTURE-BOUNDED
-   TIMED-OUT @ 0<> if E-PROC-TIMEOUT throw then
    CAPTURE-RC@ ;
 
 : CAPTURE-FINISH-ENDING ( -- len len ending )

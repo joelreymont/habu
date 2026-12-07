@@ -6,6 +6,7 @@ HB-TARGET-MACOS? HB-TARGET-LINUX? or
    HB-TARGET-ARM64? HB-TARGET-X86-64? or and ?TARGET
 require src/lib/ffi-abi.f
 require src/lib/le.f
+require src/lib/memory.f
 
 package OS-FILE
 
@@ -272,6 +273,21 @@ public
 
 \ poll(2) over n struct pollfd records in its layout, waiting at most n ms.
 : POLL ( ^u8 n n -- n ) poll ;
+
+private
+\ FIONREAD: Linux asm-generic/ioctls.h on every arch, Darwin sys/filio.h.
+: FIONREAD ( -- n ) HB-TARGET-LINUX? if $541B else $4004667F then ;
+
+\ FIONREAD writes a C int.
+: QUEUED-INTO ( n ^u8 NUM:alloc-byte-len -- n ) drop {: fd buf:^ :}
+   fd FIONREAD buf ioctl {: rc :}
+   rc 0 < if rc exit then
+   buf LE:U32@ ;
+
+public
+\ The bytes a read of the descriptor's pipe takes without waiting: FIONREAD.
+: QUEUED ( n -- n )
+   8 MEM:BYTES-ALLOC-LEN [: QUEUED-INTO ;] MEM:WITH-BYTES ;
 
 \ Marks the descriptor close-on-exec: 0.
 : CLOEXEC! ( n -- n ) F-SETFD FD-CLOEXEC fcntl ;

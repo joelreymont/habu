@@ -2411,4 +2411,11 @@ public
    {: deadline :}
    begin fds nfds deadline POLL-PASS 0= while drop repeat ;
 
+\ The bytes a read of the pipe takes without waiting: PeekNamedPipe's
+\ TotalBytesAvail, 0 once it is empty and its writer gone.
+: QUEUED ( n -- n )
+   HANDLE-OF 0 0 0 GOT 0 PEEK-PIPE 0<> if GOT LE:U32@ exit then
+   FFI:ERRNO ERROR-BROKEN-PIPE = if 0 exit then
+   FFI:ERRNO WIN>ERRNO negate ;
+
 ;package

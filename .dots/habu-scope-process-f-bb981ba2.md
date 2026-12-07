@@ -12,5 +12,5 @@ Problem: package PROCESS (src/lib/process.f) exposes a capture's state as public
 Acceptance: a design listing the capture package's public words and names, approved by Joel and recorded here; then the cells are private, and every adopter outside src/lib/process*.f goes through those words.
 Files: src/lib/process.f, src/lib/process-argv.f, src/lib/process-env.f, src/lib/process-cwd.f, src/lib/process-fork.f, test/gate-common-lib.f, src/lib/test/subject.f and the other adopters named above.
 Verify: rg -n 'PROCESS:(PID|RC|OUT-R|OUT-W|ERR-R|ERR-W|IN-R|IN-W|OUT-LEN|ERR-LEN|IN-OFF)\b' outside src/lib/process*.f prints nothing; hb --load src/lib/process-test.f, src/lib/process-env-test.f and test/capture-tree-test.f each rc 0.
-Depends: habu-end-a-capture-ce0c5a71 (timer lane 1, which reworks capture ending, lands first).
+Depends: none.
 Ownership: unassigned. Claim: unassigned.

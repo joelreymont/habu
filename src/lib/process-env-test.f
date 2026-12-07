@@ -431,8 +431,8 @@ DYNAMIC-BUFFER ERR u8
    0 OUT 10 >str s" before-out" T$=
    0 ERR 10 >str s" before-err" T$= ;
 
-\ The child closes its pipes and lives on, so the reap after EOF waits on a
-\ running child with no deadline (PROCESS:REAP-CAPTURE-BOUNDED).
+\ The child closes its pipes and lives on, so the capture waits past end of
+\ file for its exit, with no deadline.
 : NO-DEADLINE ( -- )
    s" printf out; printf err >&2; exec >&- 2>&-; exec /bin/sleep 0.2" SHELL
    s" " [: OUT-ROOM ;] [: ERR-ROOM ;] PROCESS:WAIT-FOREVER CAPTURE

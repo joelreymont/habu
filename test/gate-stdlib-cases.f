@@ -1591,7 +1591,9 @@ SUITE check-signal
    test/check-signal-test.f
 ;SUITE
 
-\ A capture an overflow ends early leaves nothing its child started.
+\ A capture an overflow ends early leaves nothing its child started. One that
+\ ends on the child's exit ends what still holds its pipes, and leaves what
+\ does not.
 SUITE capture-tree
    test/capture-tree-test.f
 ;SUITE
