@@ -3190,7 +3190,7 @@ HEAVY-SLICE-READ
    s" its FILTER reads a variable carried past the slice" T-LABEL
    s" SELECT ?s ?a WHERE { ?s <urn:t> ?k OPTIONAL { ?s <urn:a> ?a FILTER(?a != ?k) } } LIMIT 5"
    al AFTER-LIMIT {: f:str :}
-   f s"  LEFT JOIN " STR:COUNT-SUB 1 T=  f s" NOT sparql.equal(" STR:COUNT-SUB 1 T=
+   f s"  LEFT JOIN " STR:COUNT-SUB 1 T=  f s"  <> " STR:COUNT-SUB 1 T=
    s" the slice carries what it reads, the projection does not" T-LABEL
    s" SELECT ?a (UUID() AS ?u) WHERE { ?s <urn:t> ?k OPTIONAL { ?s <urn:a> ?a FILTER(?a != ?k) } } LIMIT 5"
    al AFTER-LIMIT {: g:str :}
@@ -5013,6 +5013,41 @@ HEAVY-SLICE-READ
    NATIVE-OBJECT al OBJECT-QUERY-SQL
    s" sparql.in(" STR:COUNT-SUB 1 T= ;
 
+\ The query's statement on CHOICE-STORE holds want once and builds no term
+\ where it compares.
+: COMPARES-IRIS ( str str str ^ALLOC:allocator -- )
+   {: label:str q:str want:str al:^ :}
+   label T-LABEL
+   q CHOICE-STORE al PAIR-SQL {: got:str :}
+   got want STR:COUNT-SUB 1 T=
+   got s"  WHERE " TEXT-AFTER s" t.term(" STR:COUNT-SUB 0 T= ;
+
+: TEST-IRI-COLUMNS ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   s" = of two IRI columns is the columns'"
+   s" SELECT ?s WHERE { ?s <urn:line> ?a . ?s <urn:p> ?b FILTER(?a = ?b) }"
+   s" (t1.o = t2.o)" al COMPARES-IRIS
+   s" != of two IRI columns is the columns'"
+   s" SELECT ?s WHERE { ?s <urn:line> ?a . ?s <urn:p> ?b FILTER(?a != ?b) }"
+   s" (t1.o <> t2.o)" al COMPARES-IRIS
+   s" sameTerm of two IRI columns is the columns'"
+   s" SELECT ?s WHERE { ?s <urn:line> ?a . ?s <urn:p> ?b FILTER(sameTerm(?a, ?b)) }"
+   s" (t1.o = t2.o)" al COMPARES-IRIS
+   s" IN of IRI columns is the columns'"
+   s" SELECT ?s WHERE { ?s <urn:line> ?a . ?s <urn:p> ?b FILTER(?a IN (?b, ?s)) }"
+   s" (t1.o IN (t2.o,t1.s))" al COMPARES-IRIS
+   s" = of an IRI column and a spread compares its IRI column" T-LABEL
+   s" SELECT ?s WHERE { ?s <urn:line> ?a . ?s <urn:v> ?b FILTER(?a = ?b) }"
+   CHOICE-STORE al PAIR-SQL
+   s" ((t2.o_ref IS NOT NULL AND (t1.o = t2.o_ref)) OR (t2.o_ref IS NULL AND sparql.equal("
+   STR:COUNT-SUB 1 T=
+   s" = of an IRI column and a term is generic" T-LABEL
+   s" SELECT ?s WHERE { ?s <urn:line> ?a BIND(IRI(CONCAT(STR(?s), 'x')) AS ?b) FILTER(?a = ?b) }"
+   CHOICE-STORE al PAIR-SQL s" sparql.equal(" STR:COUNT-SUB 1 T=
+   s" < of two IRI columns is generic" T-LABEL
+   s" SELECT ?s WHERE { ?s <urn:line> ?a . ?s <urn:p> ?b FILTER(?a < ?b) }"
+   CHOICE-STORE al PAIR-SQL s" sparql.relation(" STR:COUNT-SUB 1 T= ;
+
 : +CELL ( ^VEC:vector<n> n -- ) swap VEC:PUSH ! ;
 
 \ Appends nodes 0 to k-1, each its packed cell, a and b.
@@ -5491,7 +5526,10 @@ HEAVY-SLICE-READ
    sql VEC:BYTES s" (t1.object_ok AND t1.o_ref = t.id(" STR:CONTAINS? TTRUE
    s" SELECT * WHERE {?s <urn:p> ?o.?o <urn:p> ?x FILTER(?o IN (<urn:a>,<urn:b>))}"
    0 GUARD-STORE s" {}" arena SCOPED-READ sql HEAVY-COMPILE drop TTRUE
-   sql VEC:BYTES s" (t1.object_ok AND t1.o_ref IN (t.id(" STR:CONTAINS? TTRUE ;
+   sql VEC:BYTES s" (t1.object_ok AND t1.o_ref IN (t.id(" STR:CONTAINS? TTRUE
+   s" SELECT * WHERE { ?s <urn:p> ?o . ?o <urn:p> ?x FILTER(?s = ?o) }"
+   0 GUARD-STORE s" {}" arena SCOPED-READ sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES s" (t1.object_ok AND t1.s = t1.o_ref)" STR:CONTAINS? TTRUE ;
 
 \ t.node's kinds by rdf:type through key set kinds; t.facts keyed on p
 \ through preds, stating `carries` rdf:type on s by s_kind, on o by o_kind.
@@ -5808,7 +5846,7 @@ HEAVY-SLICE-READ
    [: TEST-KIND-HOLDS ;] ARENA:WITH
    [: TEST-COLS-NOTNULL ;] ARENA:WITH [: TEST-NODE-COLS ;] ARENA:WITH
    [: TEST-CARRIED ;] ARENA:WITH [: TEST-CARRIED-CONSTANT ;] ARENA:WITH
-   [: TEST-IRI-COMPARE ;] ARENA:WITH
+   [: TEST-IRI-COMPARE ;] ARENA:WITH [: TEST-IRI-COLUMNS ;] ARENA:WITH
    [: TEST-DIGEST ;] ARENA:WITH [: TEST-UNION-DIGEST ;] ARENA:WITH
    [: TEST-BOUND-DIGEST ;] ARENA:WITH [: TEST-DIGEST-HEAVY ;] ARENA:WITH
    [: TEST-UNION-HEAVY ;] ARENA:WITH

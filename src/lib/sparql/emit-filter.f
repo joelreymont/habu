@@ -25,7 +25,9 @@
 \ as UTC's, where a cast reads it in the session's zone; a time literal
 \ by sparql.time_of_day. A date compares as date with timestamp, never
 \ timestamptz, which reads the session's zone; a year's or month's `day`
-\ is NULL, as the generic call is. A settled IF, one whose test the
+\ is NULL, as the generic call is. `=`, `!=`, IN, NOT IN and sameTerm of
+\ values natively bound in shapes of one root that holds IRIs alone compare
+\ their columns: there one value is one IRI. A settled IF, one whose test the
 \ operand shapes answer, stands for the variable it chooses wherever this
 \ names a native binding or a natively bound variable. Strings order by
 \ code point, as SPARQL's do: COLLATE "C", which only an index COLLATE "C"
@@ -179,6 +181,8 @@ private
 4 constant DAY
 5 constant TIME
 6 constant BOOLEAN
+\ An IRI's class is IRIS plus its shape's root, so IRIS stays the last class.
+7 constant IRIS
 
 \ Whether the time has no zone or UTC's, which keeps it on its day; an
 \ ill-formed one that passes is NULL natively and generically.
@@ -249,7 +253,8 @@ private
    plan y INSTANTS? if INSTANT exit then
    plan y DAYS? if DAY exit then
    plan y TIMES? if TIME exit then
-   plan y BOOLEANS? if BOOLEAN else 0 then ;
+   plan y BOOLEANS? if BOOLEAN exit then
+   plan y IRIS? if IRIS plan y ROOT + else 0 then ;
 
 \ Folds class x into class c of the operands before it, -1 before the
 \ first: 0 once two differ or one has none.
@@ -287,7 +292,8 @@ private
    {: f:^ :} f FIRST-NATIVE {: i:n :}
    i 0< if -1 else f i ARG-FORM FORM-SHAPE @ then ;
 
-\ The class comparison e of form f compares its operands in, else 0.
+\ The class comparison e of form f compares its operands in, else 0, as for
+\ `<`, `<=`, `>` or `>=` of IRIs, an error in SPARQL.
 : PAIR-CLASS ( ^plan n ^form -- n )
    {: plan e:n f:^ :} plan TREE {: state :}
    f 0 ARG-FORM FORM-SHAPE @ {: ya:n :}
@@ -295,6 +301,7 @@ private
    ya 0< yb 0< and if 0 exit then
    plan state e NODE-A@ ya OPERAND-CLASS
    plan state e NODE-B@ yb OPERAND-CLASS JOIN-CLASS {: c:n :}
+   c IRIS >= state e NODE-OP@ OP-EQ OP-NE BETWEEN? 0= and if 0 exit then
    c DAY <> if c exit then
    ya 0< yb 0< or if c else 0 then ;
 
@@ -771,14 +778,29 @@ private
    dup if drop f 0 ARG-FORM LEAF? then
    work mark ARENA:CUT ;
 
-\ The operands whose column a lowered comparison, a native boolean test or
-\ a PATTERN-TEST? drops a NULL of, 0 for none: IN's left only, as
-\ `1 IN (1, NULL)` holds; a DAY compares a call.
+\ Whether the call of form f is sameTerm of IRIs of one root.
+: SAME-IRIS? ( ^plan n ^form -- bool )
+   {: plan call:n f:^ :}
+   plan TREE call OP-SAMETERM OP? 0= if false exit then
+   f 0 ARG-FORM FORM-SHAPE @ {: x:n :} f 1 ARG-FORM FORM-SHAPE @ {: y:n :}
+   plan x y ONE-ROOT? if plan x IRIS? else false then ;
+
+\ SAME-IRIS? of node e, formed here.
+: SAME-IRIS-OF? ( ^plan n -- bool )
+   {: plan e:n :}
+   plan TREE e OP-SAMETERM OP? 0= if false exit then
+   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
+   plan e plan e FORM-OF SAME-IRIS? work mark ARENA:CUT ;
+
+\ The operands whose column a lowered comparison, a native boolean test, a
+\ PATTERN-TEST? or a SAME-IRIS? drops a NULL of, 0 for none: IN's left only,
+\ as `1 IN (1, NULL)` holds; a DAY compares a call.
 : COMPARED ( ^plan n -- n n )
    {: plan e:n :}
    plan TREE {: state :}
    plan e BOOLEAN-VAR NULL-PTR <> if e 0 exit then
    plan e PATTERN-TEST? if state state e NODE-A@ NODE-A@ 0 exit then
+   plan e SAME-IRIS-OF? if state e 0 ARGUMENT@ state e 1 ARGUMENT@ exit then
    state e NODE-K N-BINARY <> if 0 0 exit then
    state e IN? if
       plan e IN-CLASS-OF {: c:n :}

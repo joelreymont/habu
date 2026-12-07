@@ -739,11 +739,26 @@ defer +IS-BOUND ( ^plan ^binding -- )
       plan negated MISSED+
    ;] ANSWER+ true ;
 
-\ Appends sameTerm of an IRI-PAIR as +IRI-EQUAL does; whether it did.
-: +SAME-TERM ( ^plan n -- bool )
-   {: plan call:n :} plan TREE {: state :}
+\ Appends e's `(a = b)` of IRIs a and b of one root, of forms fa and fb; in
+\ a condition as a join meets them, which is empty for one column twice.
+: SAME-IRIS+ ( ^plan n n ^form n ^form -- )
+   {: plan e:n a:n fa:^ b:n fb:^ :} plan PLAN-OUT @ {: out:^ :}
+   plan a fa VALUE-AT {: x:^ :} plan b fb VALUE-AT {: y:^ :}
+   plan e CONDITION? if plan x y SAME-SQL else plan PLAN-EMPTY @ then
+   {: eq:^ :}
+   plan s" (" SQL+
+   eq EMPTY? if out x +BINDING plan s"  = " SQL+ out y +BINDING
+   else out eq +REL then plan s" )" SQL+ ;
+
+\ Appends sameTerm of IRIs of one root, or of an IRI binding and an IRI;
+\ whether it did.
+: +SAME-TERM ( ^plan n ^form -- bool )
+   {: plan call:n f:^ :} plan TREE {: state :}
    state call OP-SAMETERM OP? 0= if false exit then
-   plan call state call 0 ARGUMENT@ state call 1 ARGUMENT@ false +IRI-EQUAL ;
+   state call 0 ARGUMENT@ state call 1 ARGUMENT@ {: a:n b:n :}
+   plan call f SAME-IRIS? if
+      plan call a f 0 ARG-FORM b f 1 ARG-FORM SAME-IRIS+ true exit
+   then plan call a b false +IRI-EQUAL ;
 
 : CALL-TEST+ ( ^plan n ^form -- )
    {: plan call:n f:^ :} plan TREE {: state :}
@@ -752,7 +767,7 @@ defer +IS-BOUND ( ^plan ^binding -- )
    plan call f +KIND if exit then
    plan call f TEXT-TEST? if plan call f TEXT-TEST+ exit then
    plan call f REGEX-TEST? if plan call f REGEX-TEST+ exit then
-   plan call +SAME-TERM if exit then
+   plan call f +SAME-TERM if exit then
    plan call f NAMED+ ;
 
 : LOGICAL? ( ^plan n -- bool )
@@ -948,6 +963,10 @@ defer +IS-BOUND ( ^plan ^binding -- )
    {: plan node:n f:^ :} plan TREE {: state :}
    plan node f +DATATYPE-EQUAL if exit then
    plan node f PAIR-CLASS {: c:n :}
+   c IRIS >= state node OP-EQ OP? and if
+      plan node state node NODE-A@ f 0 ARG-FORM
+      state node NODE-B@ f 1 ARG-FORM SAME-IRIS+ exit
+   then
    c 0<> if
       state node OP-NE OP? if s" <>" else s" =" then {: op:str :}
       plan node f c op false NATIVE-PAIR+ exit

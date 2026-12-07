@@ -3492,6 +3492,40 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" SELECT ?s ?x ?d WHERE { ?s t:93 ?x OPTIONAL { ?s t:97 ?w } BIND(DATATYPE(COALESCE(?w, ?nope)) AS ?d) }"
    s" sparql.datatype(" GENERIC-ALIKE ;
 
+\ `=`, `!=`, sameTerm, IN and NOT IN of two IRI columns, ?r unbound in some
+\ rows, answer as the generic calls do, in a FILTER and in a BIND.
+: IRI-COLUMNS ( -- )
+   s" SELECT ?s ?x ?r WHERE { ?s t:97 ?x OPTIONAL { ?r t:96 ?w FILTER(?x < 2) } FILTER(?s = ?r) }"
+   s" SELECT ?s ?x ?r WHERE { ?s t:97 ?x OPTIONAL { ?r t:96 ?w FILTER(?x < 2) } FILTER(?s = IF(RAND() < 2, ?r, ?r)) }"
+   EQUAL-CALL GENERIC-ALIKE
+   s" SELECT ?s ?x ?r WHERE { ?s t:97 ?x OPTIONAL { ?r t:96 ?w FILTER(?x < 2) } FILTER(!(?s = ?r)) }"
+   s" SELECT ?s ?x ?r WHERE { ?s t:97 ?x OPTIONAL { ?r t:96 ?w FILTER(?x < 2) } FILTER(!(?s = IF(RAND() < 2, ?r, ?r))) }"
+   EQUAL-CALL GENERIC-ALIKE
+   s" SELECT ?s ?x ?r WHERE { ?s t:97 ?x OPTIONAL { ?r t:96 ?w FILTER(?x < 2) } FILTER(?s != ?r || ?x > 3) }"
+   s" SELECT ?s ?x ?r WHERE { ?s t:97 ?x OPTIONAL { ?r t:96 ?w FILTER(?x < 2) } FILTER(?s != IF(RAND() < 2, ?r, ?r) || ?x > 3) }"
+   EQUAL-CALL GENERIC-ALIKE
+   s" SELECT ?s ?x ?r WHERE { ?s t:97 ?x OPTIONAL { ?r t:96 ?w FILTER(?x < 2) } FILTER(sameTerm(?s, ?r) || ?x > 3) }"
+   s" SELECT ?s ?x ?r WHERE { ?s t:97 ?x OPTIONAL { ?r t:96 ?w FILTER(?x < 2) } FILTER(sameTerm(?s, IF(RAND() < 2, ?r, ?r)) || ?x > 3) }"
+   s" sparql.sameterm(" GENERIC-ALIKE
+   s" SELECT ?s ?x ?r WHERE { ?s t:97 ?x OPTIONAL { ?r t:96 ?w FILTER(?x < 2) } FILTER(!sameTerm(?s, ?r)) }"
+   s" SELECT ?s ?x ?r WHERE { ?s t:97 ?x OPTIONAL { ?r t:96 ?w FILTER(?x < 2) } FILTER(!sameTerm(?s, IF(RAND() < 2, ?r, ?r))) }"
+   s" sparql.sameterm(" GENERIC-ALIKE
+   s" SELECT ?s ?x ?r WHERE { ?s t:97 ?x OPTIONAL { ?r t:96 ?w FILTER(?x < 2) } FILTER(?s IN (?r, ?r)) }"
+   s" SELECT ?s ?x ?r WHERE { ?s t:97 ?x OPTIONAL { ?r t:96 ?w FILTER(?x < 2) } FILTER(?s IN (IF(RAND() < 2, ?r, ?r), ?r)) }"
+   IN-CALL GENERIC-ALIKE
+   s" SELECT ?s ?x ?r WHERE { ?s t:97 ?x OPTIONAL { ?r t:96 ?w FILTER(?x < 2) } FILTER(?s NOT IN (?r, ?r)) }"
+   s" SELECT ?s ?x ?r WHERE { ?s t:97 ?x OPTIONAL { ?r t:96 ?w FILTER(?x < 2) } FILTER(?s NOT IN (IF(RAND() < 2, ?r, ?r), ?r)) }"
+   IN-CALL GENERIC-ALIKE
+   s" SELECT ?s ?r ?a ?b ?c ?d WHERE { ?s t:97 ?x OPTIONAL { ?r t:96 ?w FILTER(?x < 2) } BIND((?s = ?r) AS ?a) BIND((?s != ?r) AS ?b) BIND(IF(?s = ?r, 1, 2) AS ?c) BIND(COALESCE(?s != ?r, 3) AS ?d) }"
+   s" SELECT ?s ?r ?a ?b ?c ?d WHERE { ?s t:97 ?x OPTIONAL { ?r t:96 ?w FILTER(?x < 2) } BIND((?s = IF(RAND() < 2, ?r, ?r)) AS ?a) BIND((?s != IF(RAND() < 2, ?r, ?r)) AS ?b) BIND(IF(?s = IF(RAND() < 2, ?r, ?r), 1, 2) AS ?c) BIND(COALESCE(?s != IF(RAND() < 2, ?r, ?r), 3) AS ?d) }"
+   EQUAL-CALL GENERIC-ALIKE
+   s" SELECT ?s ?r ?a WHERE { ?s t:97 ?x OPTIONAL { ?r t:96 ?w FILTER(?x < 2) } BIND(sameTerm(?s, ?r) AS ?a) }"
+   s" SELECT ?s ?r ?a WHERE { ?s t:97 ?x OPTIONAL { ?r t:96 ?w FILTER(?x < 2) } BIND(sameTerm(?s, IF(RAND() < 2, ?r, ?r)) AS ?a) }"
+   s" sparql.sameterm(" GENERIC-ALIKE
+   s" SELECT ?s ?r ?a ?b ?c WHERE { ?s t:97 ?x OPTIONAL { ?r t:96 ?w FILTER(?x < 2) } BIND((?s IN (?r, ?s)) AS ?a) BIND((?r IN (?s, ?r)) AS ?b) BIND((?s NOT IN (?r, ?r)) AS ?c) }"
+   s" SELECT ?s ?r ?a ?b ?c WHERE { ?s t:97 ?x OPTIONAL { ?r t:96 ?w FILTER(?x < 2) } BIND((?s IN (IF(RAND() < 2, ?r, ?r), ?s)) AS ?a) BIND((IF(RAND() < 2, ?r, ?r) IN (?s, ?r)) AS ?b) BIND((?s NOT IN (IF(RAND() < 2, ?r, ?r), ?r)) AS ?c) }"
+   IN-CALL GENERIC-ALIKE ;
+
 \ No two solutions share every ORDER BY key, so ordered ones compare in
 \ order.
 : AGGREGATE-VALUES ( -- )
@@ -5717,7 +5751,7 @@ TYPED-VARIABLE DRAWS PROP:config
    IRI-COMPARES
    TYPED-FILTERS PROMOTED-FILTERS TYPED-STRINGS TYPED-GROWTHS TYPED-INSTANTS
    TYPED-DATES TYPED-TIMES TYPED-BOOLEANS TYPED-SCALARS INTEGER-LEXICALS
-   SELECTED-FORMS
+   SELECTED-FORMS IRI-COLUMNS
    CHOICE-FORMS ROOTED-CHOICES
    BRANCH-GROUPING
    UNHASHED-GROUPS ORDERS DISTINCTS
