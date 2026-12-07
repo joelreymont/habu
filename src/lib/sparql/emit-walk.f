@@ -955,10 +955,11 @@ STRUCTURE term-list DERIVE addr
       v s"  AS an" +SQL
    then plan v r +FROM-WHERE ;
 
-\ The walk's pairs CTE is a set (emit-sets.f) of the columns +PAIRS
+\ Where the plan splits, the walk's pairs CTE is a set of the columns +PAIRS
 \ writes, the forms' types, or of the empty steps' terms a and b.
 : PAIRS-SET ( ^plan ^walk -- )
    {: plan w:^ :}
+   plan PLAN-SPLIT @ 0= if exit then
    w WALK-PAIRS-CTE @ {: c:^ :}
    plan c START-SET
    w WALK-STEPS @ NULL-PTR = if

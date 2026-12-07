@@ -260,16 +260,16 @@ private
    loop filters swap VEC:RESIZE
    work mark ARENA:CUT ;
 
-\ Appends to the plan's ctes r's solutions as a CTE written as given, a
-\ set of their columns (emit-sets.f); answers its name.
+\ Appends to the plan's ctes r's solutions as a CTE written as given;
+\ answers its name.
 : HOIST ( ^plan ^relation cte-as -- str )
    {: plan r:^ as:cte-as :}
    plan NEXT-ALIAS {: name:str :}
    plan [: plan AL plan PLAN-CTES @ name as false plan r SUBSELECT drop +CTE
       plan r RELATION-SET ;] IN-STATEMENT name ;
 
-\ Appends to the plan's ctes r's distinct solutions as a materialized CTE,
-\ a set of their columns (emit-sets.f); answers its name.
+\ Appends to the plan's ctes r's distinct solutions as a materialized CTE;
+\ answers its name.
 : HOIST-DISTINCT ( ^plan ^relation -- str )
    {: plan r:^ :}
    plan NEXT-ALIAS {: name:str :}

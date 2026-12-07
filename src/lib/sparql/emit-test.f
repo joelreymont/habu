@@ -161,6 +161,25 @@ STRUCTURE scoped DERIVE addr FIELD store ^store FIELD keys str ;STRUCTURE
 : HEAVY-COMPILE ( str ^scoped ^VEC:vector<u8> -- bool n )
    [: HEAVY-MEASURE ;] ARENA:WITH ;
 
+: HEAVY-MEASURE-SETS
+   ( str ^scoped ^VEC:vector<u8> ^VEC:vector<u8> ^ARENA:arena -- bool n )
+   {: query:str sc:^ sets:^ sql:^ arena:^ :}
+   sets 0 VEC:RESIZE  sql 0 VEC:RESIZE
+   [: query arena PARSE-IN dup [: drop ;] TERM-NAMES
+      sc SCOPED-STORE @ sc SCOPED-KEYS @ sets sql [: 2drop ;]
+      COMPILE-SETS-IN ;] catch
+   HEAVY-OK? arena ARENA:PEAK ;
+
+\ The sets statement is made in outer, outside the arena measured.
+: HEAVY-SETS-IN ( str ^scoped ^VEC:vector<u8> ^ARENA:arena -- bool n )
+   {: query:str sc:^ sql:^ outer:^ :}
+   outer ARENA:ALLOCATOR VEC:NEW-BYTES {: sets:^ :}
+   query sc sets sql [: HEAVY-MEASURE-SETS ;] ARENA:WITH ;
+
+\ HEAVY-COMPILE through COMPILE-SETS.
+: HEAVY-SETS-COMPILE ( str ^scoped ^VEC:vector<u8> -- bool n )
+   [: HEAVY-SETS-IN ;] ARENA:WITH ;
+
 : HEAVY-PARSE ( str ^ARENA:arena -- bool )
    {: query:str arena:^ :}
    [: query arena PARSE-IN drop ;] catch HEAVY-OK? ;
@@ -833,6 +852,19 @@ STRUCTURE scoped DERIVE addr FIELD store ^store FIELD keys str ;STRUCTURE
       s" )" q VEC:APPEND
    loop  q s" }" k HEAVY-REPEAT  s" }" q VEC:APPEND ;
 
+\ A VALUES of 250 variables, then k UNIONs of two branches, each branch
+\ binding a variable of its own.
+: HEAVY-VALUES-UNIONS ( ^VEC:vector<u8> n -- ) {: q:^ k:n :}
+   s" SELECT * WHERE { ?x <urn:p:0> ?s VALUES (" q VEC:APPEND
+   250 0 ?do s"  ?a" q VEC:APPEND  i FMT:INT$ q VEC:APPEND loop
+   s"  ) { (" q VEC:APPEND  q s"  1" 250 HEAVY-REPEAT  s"  ) }" q VEC:APPEND
+   k 0 ?do
+      i FMT:INT$ {: n:str :}
+      s"  { ?x <urn:p:0> ?u" q VEC:APPEND  n q VEC:APPEND
+      s"  } UNION { ?x <urn:p:0> ?w" q VEC:APPEND  n q VEC:APPEND
+      s"  }" q VEC:APPEND
+   loop  s"  }" q VEC:APPEND ;
+
 \ A count over k unions, each the first branch of the one around it.
 : HEAVY-NESTED ( ^VEC:vector<u8> n -- ) {: q:^ k:n :}
    s" SELECT (COUNT(*) AS ?n) WHERE{" q VEC:APPEND
@@ -1214,6 +1246,14 @@ STRUCTURE scoped DERIVE addr FIELD store ^store FIELD keys str ;STRUCTURE
    ( n str ^scoped ^VEC:vector<u8> ^VEC:vector<u8> [ ^VEC:vector<u8> n -- ] -- )
    {: k:n name:str store:^ q:^ sql:^ make :}
    k q make HEAVY-TEXT store sql HEAVY-COMPILE
+   {: ok:bool peak:n :}
+   name k ok peak q HEAVY-LABEL T-LABEL
+   ok peak HEAVY-MAP <= and TTRUE ;
+
+: HEAVY-SETS-ACCEPTED
+   ( n str ^scoped ^VEC:vector<u8> ^VEC:vector<u8> [ ^VEC:vector<u8> n -- ] -- )
+   {: k:n name:str store:^ q:^ sql:^ make :}
+   k q make HEAVY-TEXT store sql HEAVY-SETS-COMPILE
    {: ok:bool peak:n :}
    name k ok peak q HEAVY-LABEL T-LABEL
    ok peak HEAVY-MAP <= and TTRUE ;
@@ -1732,6 +1772,10 @@ HEAVY-SLICE-READ
    al 0 [type] u8 VEC:NEW 2 HEAVY-OWN-ROWS
    s" {}" arena SCOPED-READ {: two:^ :}
    s" 2 own rows" two q sql [: HEAVY-ONE-SUBJECT ;] HEAVY-FAMILY
+   s" 2 own rows values unions" two q sql [: HEAVY-VALUES-UNIONS ;]
+   HEAVY-FAMILY
+   23 s" 2 own rows values unions sets" two q sql [: HEAVY-VALUES-UNIONS ;]
+   HEAVY-SETS-ACCEPTED
    s" nested" store q sql [: HEAVY-NESTED ;] HEAVY-FAMILY
    63 s" last branch" store q sql [: HEAVY-LAST-BRANCH ;] HEAVY-ACCEPTED
    s" last branch" store q sql [: HEAVY-LAST-BRANCH ;] HEAVY-FAMILY

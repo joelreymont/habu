@@ -2,9 +2,10 @@
 \ compile hoists, so the main statement takes their rows as arrays and
 \ PostgreSQL plans its joins on their actual row counts, which it cannot
 \ estimate for a materialized CTE.
-\ A hoist that writes a CTE of a set of rows records its columns, each
-\ named as its body's select list names it and typed as its form: a term's
-\ jsonb, else its shape's `type`, empty where the description gives none.
+\ Where the sets are split, a hoist that writes a CTE that can still be a
+\ set records its columns, each named as its body's select list names it
+\ and typed as its form: a term's jsonb, else its shape's `type`, empty
+\ where the description gives none.
 \ The hoists are HOIST-DISTINCT's reach, HOIST's union arms written AS
 \ MATERIALIZED, both in emit-arms.f, and PAIRS-CTE's walk steps in
 \ emit-walk.f; a WITH inside a derived table (JOIN-MET's, THROUGH-CTE's, a
@@ -65,15 +66,6 @@ private
       plan sp i PART-AT SPREAD-PART-SHAPE @ FORM-TYPE +SET-COL
    loop ;
 
-\ The plan's last CTE, of r's solutions as +SELECT-LIST writes them, is a
-\ set of their columns.
-: RELATION-SET ( ^plan ^relation -- )
-   {: plan r:^ :}
-   plan PLAN-CTES @ CTES-LAST @ {: c:^ :}
-   plan c START-SET
-   r RELATION-BINDINGS @ {: bs:^ :}
-   bs LEN 0 ?do plan c bs i VEC:AT +BINDING-SET loop ;
-
 \ Whether the byte may stand in an unquoted SQL identifier.
 : IDENT? ( n -- bool )
    {: byte:n :}
@@ -124,6 +116,16 @@ private
       inlined OF false ENDOF
    ;MATCH ;
 
+\ Whether c's body reads a CTE of the list from first other than c.
+: READS-CTE? ( ^plan ^cte ^cte -- bool )
+   {: plan first:^ c:^ :}
+   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
+   work ARENA:ALLOCATOR {: al:^ :}
+   al 0 [type] u8 VEC:NEW {: text:^ :}
+   al text NEW-SINK c CTE-BODY @ WRITE-REL
+   text VEC:BYTES first c READS-OTHER?
+   work mark ARENA:CUT ;
+
 \ Whether c of the list from first is a set.
 : SET? ( ^plan ^cte ^cte -- bool )
    {: plan first:^ c:^ :}
@@ -131,12 +133,20 @@ private
    c CTE-SET @ {: cols:^ :}
    cols NULL-PTR = if false exit then
    cols TYPED? 0= if false exit then
-   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
-   work ARENA:ALLOCATOR {: al:^ :}
-   al 0 [type] u8 VEC:NEW {: text:^ :}
-   al text NEW-SINK c CTE-BODY @ WRITE-REL
-   text VEC:BYTES first c READS-OTHER? 0=
-   work mark ARENA:CUT ;
+   plan first c READS-CTE? 0= ;
+
+\ Where the plan splits, the last CTE is a set of r's columns as +SELECT-LIST
+\ writes them, unless its AS or body fails SET? now: nothing later undoes it.
+: RELATION-SET ( ^plan ^relation -- )
+   {: plan r:^ :}
+   plan PLAN-SPLIT @ 0= if exit then
+   plan PLAN-CTES @ {: cs:^ :}
+   cs CTES-LAST @ {: c:^ :}
+   c MATERIALIZED? 0= if exit then
+   plan cs CTES-FIRST @ c READS-CTE? if exit then
+   plan c START-SET
+   r RELATION-BINDINGS @ {: bs:^ :}
+   bs LEN 0 ?do plan c bs i VEC:AT +BINDING-SET loop ;
 
 \ Appends `$k::type[]`.
 : +ARRAY-PARAM ( ^rel n str -- )

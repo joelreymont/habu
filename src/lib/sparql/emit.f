@@ -430,6 +430,7 @@ private
       plan PLAN-SHARE !
    al plan PLAN-SPARE REUSING-REGION
       REGION-ALLOCATOR {: lasting:^ :}
+   sets NULL-PTR <> plan PLAN-SPLIT !
    lasting NEW-CTES plan PLAN-CTES ! lasting NEW-TEXTS plan PLAN-TEXTS !
    plan TEXTS plan PLAN-STATEMENT ! plan TEXTS plan PLAN-LEAVES !
    plan NEW-SQL plan PLAN-EMPTY !
