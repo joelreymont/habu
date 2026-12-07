@@ -27,4 +27,4 @@ Dropped groups, each with its reason:
 - test/aot-registry-identity.f, test/field-proj-boundary.f argv: code-span position and extra files.
 - test/field-proj-boundary-child.f TRY: the child runs on the build window's core prefix, which has no prelude, so src/lib/test/eval.f cannot load (`E-UNDEFINED: 0<>`); a comment beside TRY says so.
 - PCAP: address-cell-storage-oom.f, native-defer-image.f, capture-tree-test.f (different arms or one copy).
-- `timeout OF false` arms outside SUBJECT probes stay: tools/check-verify-core.f:893, test/gate-signal-test.f:393, src/lib/process-tree-test.f:85, test/process-image-subject.f:102, test/gate-pool-orphan-test.f:69, test/check-signal-test.f:302; after A and B, four one-file SUBJECT probes still answer `false` on a deadline, against test/AGENTS.md.
+- `timeout OF false` arms outside SUBJECT probes stay: tools/check-verify-core.f:893, test/gate-signal-test.f:393, src/lib/process-tree-test.f:85, test/process-image-subject.f:102, test/check-signal-test.f:302; after A and B, four one-file SUBJECT probes still answer `false` on a deadline, against test/AGENTS.md.

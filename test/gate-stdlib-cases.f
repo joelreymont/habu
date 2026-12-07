@@ -1584,10 +1584,6 @@ SUITE gate-pool
    test/gate-pool-test.f
 ;SUITE
 
-SUITE gate-pool-orphan
-   test/gate-pool-orphan-test.f
-;SUITE
-
 \ A signalled gate root leaves no process and no scratch behind.
 SUITE gate-signal
    test/gate-signal-test.f

@@ -1,12 +1,8 @@
-\ process-fork.f - checked fork wrappers (package PROC-FORK) and the reaper
-\ that kills a spawned pool child's process group when its pool parent dies.
-\ CHECKED and SET-PGID are not named FORK and SETPGID: those tails would
-\ case-insensitively shadow the core `fork` / `setpgid` their bodies call.
-\ STORAGE CLASS. PROCESS-WIDE: the reaper's pollfd belongs to the process, not
-\ to a task.
+\ process-fork.f - checked fork wrappers (package PROC-FORK).
+\ CHECKED is not named FORK: that tail would case-insensitively shadow the core
+\ `fork`, which RAW reaches.
 
 HB-TARGET-MACOS? HB-TARGET-LINUX? or ?TARGET
-require src/core/exit-status.f
 require src/lib/error.f
 require src/core/compile-reads.f
 require src/lib/task.f                       \ TASK:CHILD-RESET, registered below
@@ -14,7 +10,6 @@ require src/core/dynamic-storage.f
 require src/habu/address-cells.f
 require src/habu/profiler.f                 \ PROFILER:CHILD-RESET, registered below, and ACROSS-FORK
 require src/lib/process.f
-require src/lib/fd.f                         \ FD:PIPE, the death pipe
 require src/lib/fd-lock.f                    \ FD-LOCK:WITH, held around the fork
 require src/lib/fs-mutate.f                  \ FS:CLEANUP-RESET, registered below
 require src/lib/at-exit.f                    \ AT-EXIT:CHILD-RESET, registered below
@@ -125,95 +120,11 @@ public
    pid PID>N 0 < if E-PROC-SPAWN throw then
    pid ;
 
-\ setpgid(pid, pgid): place pid into process group pgid. `0 0 PROC-FORK:SET-PGID`
-\ makes the caller its own group leader (pgid == pid) so a later group signal
-\ reaches its whole subtree.
-: SET-PGID ( pid pid -- rc ) {: pid:pid pgid:pid :}
-   pid PID>N pgid PID>N setpgid >RC ;
-
-\ Signal the process group led by pid (kill(-pid, sig)); pid must be a group
-\ leader (its child set `0 0 PROC-FORK:SET-PGID`), so this reaches its grandchildren.
-\ A pid at or below 1 leads no such group: kill(0) is the caller's own group and
-\ kill(-1) every process the caller may signal, so it is rejected, as
-\ src/lib/process-tree.f KILL-TREE rejects one.
-: KILL-GROUP ( pid n -- rc ) {: pid:pid sig:n :}
-   pid PID>N 1 <= if E-PROC-OUTPUT throw then
-   pid PID>N negate >PID sig PROCESS:KILL-RAW ;
-
-\ A reaper in a spawned pool child's process group watches the pool parent's
-\ death-pipe write end. When the parent is SIGKILLed - the exact case where the
-\ pool's own group-kill cleanup can never run - the write end closes, the
-\ reaper's blocking read EOFs, and it SIGKILLs its own group, reaping the
-\ orphaned child subtree. Built only from pipe/poll/close-range/kill/setpgid,
-\ so it is portable (no PR_SET_PDEATHSIG/kqueue, which are not primitives here).
-
-private
-
-\ A descriptor is valid only in its process.
-TYPED-VARIABLE PROC-REAP-PFD FD:pollfd SCRATCH-ONLY
-
-public
-
-\ Death pipe: parent keeps the write end, each worker's reaper keeps the read
-\ end. Both ends are close-on-exec so an exec'd grandchild never inherits a
-\ write-end copy that would wedge the reaper's EOF.
-: DEATH-PIPE ( -- fd fd )
-   FD:PIPE ;
-
 \ Closes every descriptor from n up but fd; a last of -1 means all, so the
 \ range below fd is skipped when fd is n.
 : CLOSE-EXCEPT ( n fd -- )
    FD>N {: first:n keep:n :}
    keep first > if first keep 1 - close-range drop then
    keep 1 + first max -1 close-range drop ;
-
-private
-
-: PROC-REAP-KILL-GROUP ( -- )
-   0 >PID PROCESS:SIGKILL PROCESS:KILL-RAW drop ;
-
-\ Reaper body for a spawned (exec'd) child: block until the single parent-death
-\ read end (pd) EOFs, then reap the reaper's own process group. The reaper has
-\ already joined the child's group, so this kills the child subtree. Loops only
-\ over EINTR; any other errno means the watch is broken, and the reaper leaves
-\ without signalling rather than spinning.
-: PROC-REAP-WATCH1 ( fd -- ) {: pd:fd :}
-   begin
-      pd FD:POLLIN FD:>POLLFD PROC-REAP-PFD !
-      PROC-REAP-PFD 1 -1 poll {: rc:n :}
-      rc 0 > if
-         PROC-REAP-PFD @ FD:REVENTS 0 <> if PROC-REAP-KILL-GROUP then
-         exit
-      then
-      rc FD:EINTR# negate <> if exit then
-   again ;
-
-public
-
-\ Co-located reaper for a SPAWNED (exec'd) child the pool tracks by pid. The
-\ pool parent that arms this reaper reaps by specific pid and never wait(-1)s, so
-\ this reaper is a single-fork direct child the pool kills+waits by the returned
-\ pid on slot cleanup.
-\
-\ The spawn primitive makes the child lead its own process group before exec.
-\ The reaper joins that group with setpgid(0,cpid) and ONLY then may signal. If
-\ the join fails because the child is already gone, the reaper exits WITHOUT
-\ killing, so it can never signal the arming parent's own group. After a
-\ successful join it closes every inherited fd but the pool-death read end and
-\ blocks; when the pool parent is SIGKILLed the write end EOFs and the reaper
-\ SIGKILLs the child's group. A failed fork throws E-PROC-SPAWN; no reaper
-\ watches the child, and its caller ends it.
-: SPAWN-REAPER ( fd pid -- pid ) {: pd:fd cpid:pid :}
-   CHECKED {: rpid:pid :}
-   rpid PID>N 0= if
-      0 >PID cpid SET-PGID RC>N 0 < if
-         s" " EXIT-STATUS:SUCCESS die
-      then
-      \ A write-end copy left open here would wedge the reaper's own EOF.
-      0 pd CLOSE-EXCEPT
-      pd PROC-REAP-WATCH1
-      s" " EXIT-STATUS:SUCCESS die
-   then
-   rpid ;
 
 ;package

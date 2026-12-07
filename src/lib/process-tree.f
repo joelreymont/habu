@@ -10,9 +10,8 @@ split-str
 \ THE TREE is the process named, every process whose parent is in it, and every
 \ process whose group a member leads (a forked orphan keeps its group). A zombie
 \ is a member: the group it led may hold what it forked and nothing else names.
-\ Never the caller or another child of the caller, zombie or not: a pool's
-\ reaper joins its entry's group and is the pool's to end. Out of reach: a
-\ process whose parent is outside the tree and whose group names no member,
+\ Never the caller or another child of the caller, zombie or not. Out of reach:
+\ a process whose parent is outside the tree and whose group names no member,
 \ such as a daemon that called setsid.
 \ A PEER WALK (KILL-PEERS) has no named pid: every process in the group the
 \ caller leads but the caller's children is a member, and the tree grows from

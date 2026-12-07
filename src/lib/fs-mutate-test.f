@@ -258,9 +258,9 @@ create FMT-STREAM-DST-DATA FMT-STREAM-LEN allot
 
 \ The root prefers HB_SOCK_TMP to TMPDIR: REMOVE-SPECIAL-TREE binds a Unix
 \ socket at <root>/remove-tree/root.txt, sun_path holds 107 bytes on Linux and
-\ 103 on macOS, which a pool slot's nested TMPDIR can outgrow. HB_SOCK_TMP is
-\ the short directory the gate pool makes per slot and removes when the slot
-\ retires or is killed (test/gate-pool.f GT-POOL-CHILD-SOCK!). Without it the
+\ 103 on macOS, which a pool child's nested TMPDIR can outgrow. HB_SOCK_TMP is
+\ the short directory the gate pool makes for each child and removes at its end
+\ (test/gate-pool.f GT-POOL-CHILD-SOCK!). Without it the
 \ root goes under TMPDIR, then /tmp. FMT-PREPARE registers the root as a tree,
 \ so a throw before FMT-TEST-CLEANUP still removes it at exit.
 : FMT-ROOT-COPY! ( str -- ) {: s:str :}

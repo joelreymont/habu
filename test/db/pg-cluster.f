@@ -317,8 +317,8 @@ false STOPPED !
 
 
 \ SIGTERM, SIGINT and SIGHUP are caught as the gate root catches them
-\ (src/lib/signal.f CATCH-STOPS); a gate pool sends a row's root SIGTERM before
-\ it kills the row's tree (test/gate-pool.f GT-POOL-ASK-END). No Forth word runs
+\ (src/lib/signal.f CATCH-STOPS); a gate pool sends a test's root SIGTERM before
+\ it kills the test's tree (test/gate-pool.f GT-POOL-ASK-END). No Forth word runs
 \ in a handler: the signal is a number on a pipe that every wait polls beside
 \ its process.
 \ SIGKILL cannot be answered: the server runs on under init and both directories
