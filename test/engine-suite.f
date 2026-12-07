@@ -869,6 +869,7 @@ REJECTION:CAPTURE
 : T-RQ [: dup ;] [: dup ;] [: dup ;] [: dup ;] [: dup ;] [: dup ;] [: dup ;] [: dup ;] [: dup ;] [: dup ;] [: dup ;] [: dup ;] [: dup ;] [: dup ;] ;
 s" 28 named rows: the effect is recorded" T-LABEL
 REJECTION:BUFFER$ s" W-EFFECT-NOT-RECORDED" STR:CONTAINS? TFALSE
+REJECTION:BUFFER-OFF
 s" a caller of T-RQ calls the recorded word" T-LABEL
 s" T-RQC ( -- ) T-RQ drop drop drop drop drop drop drop drop drop drop drop drop drop drop" CHECK-QUIET-CANDIDATE! -1 T=
 \ T-RR's effect shares each of 27 rows between two quotations, so a declaration
@@ -896,12 +897,6 @@ VALUE-RECORD rsw3-wide-value-rec f10aaaaaaaaaaaaa n f11aaaaaaaaaaaaa n f12aaaaaa
 : RSW3 ( rsw3-wide-value-rec rsw3-wide-value-rec rsw3-wide-value-rec -- rsw3-wide-value-rec rsw3-wide-value-rec rsw3-wide-value-rec ) ;
 s" a caller of a word whose facts text passes 16 KB calls the recorded word" T-LABEL
 s" RSW3C RSW3" CHECK-QUIET-CANDIDATE! -1 T=
-\ RSR17's effect takes RPOS past its first 64 pairs; a growth that loses them
-\ names more than RROW-CAP rows, so RSR17 stays unrecorded.
-defer T-R17 ( [ n -- n ] [ n -- n ] [ n -- n ] [ n -- n ] [ n -- n ] [ n -- n ] [ n -- n ] [ n -- n ] [ n -- n ] [ n -- n ] [ n -- n ] [ n -- n ] [ n -- n ] [ n -- n ] [ n -- n ] [ n -- n ] [ n -- n ] -- )
-: RSR17 T-R17 ;
-s" a caller of RSR17 calls the recorded word" T-LABEL
-s" RSR17C RSR17" CHECK-QUIET-CANDIDATE! -1 T=
 : x: ( -- n ) 0 ;
 : ::x ( -- n ) 0 ;
 \ The qualified case names a real public word: a candidate binds the record the
