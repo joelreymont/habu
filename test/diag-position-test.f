@@ -5138,17 +5138,22 @@ HB-TARGET-LINUX? 0= [if]
    s" " 0 LOADED ;
 
 \ The load prints each `?` local's type on its output: a layout local's is the
-\ layout type, not the tag term its group's top cell carries.
+\ layout type, not the tag term its group's top cell carries, and a local shown
+\ after an effect that names 28 rows names its own rows from A.
 : TEST-SHOW-LAYOUT-LOCAL ( -- )
-   s" a ? local over an option<n> and over an n" T-LABEL
+   s" a ? local over an option<n>, an n, and after a 28-row effect" T-LABEL
    SB-RESET
    s" require src/lib/adt/option.f" SB-APPEND LF+
    s" : Q ( option<n> -- ) {: c:? :} ;" SB-APPEND LF+
    s" : Q1 ( n -- ) {: c:? :} ;" SB-APPEND LF+
+   s" defer T-QQ ( -- [ A -- B n ] )" SB-APPEND LF+
+   s" : T-RQ [: dup ;] [: dup ;] [: dup ;] [: dup ;] [: dup ;] [: dup ;] [: dup ;] [: dup ;] [: dup ;] [: dup ;] [: dup ;] [: dup ;] [: dup ;] [: dup ;] ;" SB-APPEND LF+
+   s" : LQ ( -- ) T-QQ {: q:? :} ;" SB-APPEND LF+
    s" show-layout-local.f" FIXTURE!
    s" " 0 LOADED
    GT-OUT$ s\" inferred c: option<n>\n" STR:CONTAINS? TTRUE
-   GT-OUT$ s\" inferred c: n\n" STR:CONTAINS? TTRUE ;
+   GT-OUT$ s\" inferred c: n\n" STR:CONTAINS? TTRUE
+   GT-OUT$ s\" inferred q: [ A -- B n ]\n" STR:CONTAINS? TTRUE ;
 
 \ The top-level dp-held, after DP-HOLD's public dp-held, is rejected in
 \ each check mode, and the last run names DP-HOLD in its help.

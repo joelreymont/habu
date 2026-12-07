@@ -1162,7 +1162,7 @@ package CAST-ERROR
    s" ` is " REJECTION:EMIT-STR  row CAST-ROW-WIDTH REJECTION:EMIT-N ;
 \ The terms atop rows in and out and their widths, as "`str` is 2 cells, `n` is 1".
 : WIDTHS ( n n -- ) {: in:n out:n :}
-   SEEN-RESET RATOM-RESET 0 NLET !
+   NAMES-RESET
    [: in TERM-WIDTH  s"  cell" REJECTION:EMIT-STR
       in CAST-ROW-WIDTH 1 <> IF 115 REJECTION:EMIT1 THEN
       s" , " REJECTION:EMIT-STR  out TERM-WIDTH ;] LINE ;
@@ -3581,7 +3581,7 @@ variable TG-GEN    variable TG-TERM-NAME
 : TOP-CONSTANT-REJECT ( str str -- )
    {: kw:str name:str :}
    DCUR @ R-RES P>TYPE  dup HIDDEN-PARAM? IF MK-LOGICAL THEN {: ty:n :}
-   SEEN-RESET RATOM-RESET 0 NLET !
+   NAMES-RESET
    s" E-LAYOUT-VALUE" REJECTION:OPEN
    s" `constant` would take one cell of `" REJECTION:EMIT-STR  ty REND-TYPE
    s" `, a value held in more than one cell" REJECTION:EMIT-STR
@@ -3645,7 +3645,7 @@ variable TOP-MOVE-N
 \ `drop`, spelled a u, over an item whose cell count is not known here.
 : TOP-OPEN-DROP-REJECT ( str -- ) {: s:str :}
    DCUR @ R-RES P>TYPE {: ty:n :}
-   SEEN-RESET RATOM-RESET 0 NLET !
+   NAMES-RESET
    s" E-LAYOUT-VALUE" REJECTION:OPEN
    s" `drop` cannot drop `" REJECTION:EMIT-STR  ty REND-TYPE
    s" `, a value whose cell count is not known here" REJECTION:EMIT-STR
@@ -3797,7 +3797,7 @@ variable TOP-MOVE-N
    TOP-ROW-CELLS @ n <> IF EXIT THEN
    s" left" REJECTION:NOTE
    n CHECKER-TOP-LOAD
-   0 RQM !  SEEN-RESET  0 NLET !  0 RROW-N !
+   0 RQM !  NAMES-RESET
    DCUR @ ROW-NOTE  TOP-RELEASE ;
 
 \ PUBLISH-REJECTIONS' shadow rule, asked of the colon definition na nu whose

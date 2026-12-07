@@ -92,18 +92,6 @@ $7FFFFFFFFFFFFFFF CELL / constant SEEN-MAX-CAP
 
 : SEEN ( -- ^n ) SEEN-ENSURE SEEN-P @ ;
 
-: SEEN-RESET ( -- )
-   SEEN-ENSURE
-   0 BEGIN dup SEEN-HW @ < WHILE
-      UNBOUND over cells SEEN + !
-      1 +
-   REPEAT drop
-   0 SEEN-HW ! 0 RBIND-N !  0 RLETS !  0 RNAMED ! ;
-
-
-: RATOM-RESET ( -- )
-   0 RATOM-N ! ;
-
 : NAME-TAKE ( n -- n ) {: idx:n :}
    idx VAR-LETTERS < IF RLETS @ 1 idx lshift or RLETS ! THEN
    idx 1 + NLET @ max NLET !
@@ -461,6 +449,17 @@ variable RSEEN-N   0 RSEEN-N !
    RROW-N !  NLET !  RNAMED !  RLETS !  SEEN-BACK ;
 
 
+\ Forgets every name given, so the text an entry starts names everything from
+\ its first letter.
+: NAMES-RESET ( -- )
+   SEEN-ENSURE
+   0 BEGIN dup SEEN-HW @ < WHILE
+      UNBOUND over cells SEEN + !
+      1 +
+   REPEAT drop
+   0 SEEN-HW !  0 RBIND-N !  0 RLETS !  0 RNAMED !
+   0 RATOM-N !  0 NLET !  0 RROW-N ! ;
+
 \ RLINE: 1 in a counted line's count pass, which counts the row tails QREND and an
 \ effect pass visit; 2 in its write pass, which letters by those counts; else 0.
 variable RLINE   0 RLINE !
@@ -767,7 +766,7 @@ PTR-VARIABLE RQUOT-P   variable RQUOT-CAP
 
 \ Type T as a diagnostic spells it, in TEXT until TEXT is next written.
 : TYPE-TEXT ( n -- str ) {: t:n :}
-   1 DEST !  0 TEXT-LEN !  SEEN-RESET RATOM-RESET 0 NLET !
+   1 DEST !  0 TEXT-LEN !  NAMES-RESET
    t REND-TYPE
    0 DEST !  TEXT TEXT-LEN @ >str ;
 variable RSHOW-DST
@@ -780,7 +779,7 @@ variable RSHOW-DST
    s" inferred " RSTR
    name RSTR
    s" : " RSTR
-   SEEN-RESET RATOM-RESET 0 NLET !
+   NAMES-RESET
    t REND-TYPE
    10 EMIT1
    RSHOW-DST @ DEST ! ;
@@ -808,7 +807,7 @@ LOCSHOW-INSTALL
 
 : REND-PASS ( n n n n bool -- )
    {: din:n dout:n rin:n rout:n hasr:bool :}
-   0 RQM !  SEEN-RESET RATOM-RESET 0 NLET !  0 RROW-N !  0 RVISIT !
+   0 RQM !  NAMES-RESET  0 RVISIT !
    din 0 RROW-NAME  din DROW
    hasr IF  s" | " EMIT-STR  rin 1 RROW-NAME  rin DROW  THEN
    45 EMIT1  45 EMIT1
@@ -1178,7 +1177,7 @@ variable TCAP-INF   variable TCAP-EXP   variable TCAP-ACT   variable TCAP-HELD
 
 : TAIL-CAPTURE ( -- )
    DEST @ {: dst:n :}  TEXT-LEN @ {: base:n :}  RQM @ {: qm:n :}
-   1 DEST !  SEEN-RESET 0 NLET !  0 RROW-N !  DECLARED-NAMES
+   1 DEST !  NAMES-RESET  DECLARED-NAMES
    -1 RTAILS !
    DF-EXP @ REND-TYPE 32 EMIT1  TEXT-LEN @ base - TCAP-EXP !
    DF-ACT @ REND-TYPE 32 EMIT1  TEXT-LEN @ base - TCAP-ACT !
@@ -3105,7 +3104,7 @@ PTR-VARIABLE HOLDER-FIRST
    REJECTION:KEEP ;
 \ A return-stack rejection shows its return rows, any other its stack rows.
 : DIAG-PRINT
-   0 RQM !  SEEN-RESET 0 NLET !  0 RROW-N !  AT-PIN DECLARED-NAMES ;AT-PIN
+   0 RQM !  NAMES-RESET  AT-PIN DECLARED-NAMES ;AT-PIN
    DKIND RF-RETURN = IF RS-ROWS ELSE DEXP @ DACT @ THEN
    [: DIAG-RECORD ;] ROWS-COUNTED ;
 
