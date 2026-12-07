@@ -1,11 +1,10 @@
 split-str
 \ process-tree.f - end a process and every process descended from it
 \ (KILL-TREE), read the CPU time they have run (CPU-NS), or ask whether any
-\ process runs a file (RUNS?). macOS asks libproc; Linux reads /proc, written
-\ from proc(5).
-\ STORAGE CLASS. PROCESS-WIDE, one walk, CPU reading or RUNS? at a time
-\ (WALKING): the member table and listings grow with the tree and are released
-\ as each ends.
+\ process runs a file (RUNS?) or a group has a live member (GROUP-LIVE?).
+\ macOS asks libproc; Linux reads /proc, written from proc(5).
+\ STORAGE CLASS. PROCESS-WIDE, one walk or reading at a time (WALKING): the
+\ member table and listings grow with the tree and are released as each ends.
 \
 \ THE TREE is the process named, every process whose parent is in it, and every
 \ process whose group a member leads (a forked orphan keeps its group). A zombie
@@ -93,7 +92,7 @@ SCRATCH-VARIABLE ADDED
 SCRATCH-VARIABLE AWAKE
 SCRATCH-VARIABLE STOPPING
 SCRATCH-VARIABLE SPENT              \ CPU nanoseconds of the passes that count
-SCRATCH-VARIABLE WALKING            \ 1 while a walk, a CATCHES?, a CPU-NS or a RUNS? holds the storage above and below
+SCRATCH-VARIABLE WALKING            \ 1 while a walk or a reading holds the storage above and below
 
 \ SIGKILL is 9 on every host; SIGSTOP is not one number.
 9 constant SIGKILL
@@ -327,7 +326,7 @@ ENUM load DERIVE eq loaded gone rejected ;ENUM
    fd buf cap SPAN:MAKE read {: got:n :}
    got 0 < if FAILURE fd close exit then
    fd close
-   got 0= if LOAD-REJECTED exit then
+   got 0= if FS:CAUSE-CLEAR LOAD-REJECTED exit then
    got used !
    LOAD-LOADED ;
 
@@ -923,11 +922,13 @@ SCRATCH-VARIABLE RUN-N
    ;MATCH ;
 
 \ A /proc that will not open or read is a process table that cannot be listed.
-: RUNS-LINUX ( -- )
-   [: s" /proc" [: EXE-VISIT-LINUX ;] FS-LIST:EACH ;] catch {: code:n :}
+: PROC-THROW ( n -- ) {: code:n :}
    code 0= if exit then
    code FS-LIST:E-OPEN = code FS-LIST:E-READ = or if E-PROC-OUTPUT throw then
    code throw ;
+
+: RUNS-LINUX ( -- )
+   [: s" /proc" [: EXE-VISIT-LINUX ;] FS-LIST:EACH ;] catch PROC-THROW ;
 
 : RUNS-SCAN ( n n -- bool )
    RUN-INODE ! RUN-DEVICE !
@@ -938,6 +939,84 @@ SCRATCH-VARIABLE RUN-N
 \ RUNS?'s scan, run with WALKING held.
 : RUNS-READ ( n n -- bool )
    [: RUNS-SCAN ;] [: STORAGE-RELEASE ;] finally ;
+
+SCRATCH-VARIABLE LIVE-GROUP
+SCRATCH-VARIABLE LIVE-N
+
+\ Only a zombie is not live: a pid with no record even with ZOMBIE-TOO may be
+\ unborn, and a later scan no longer lists one reaped since.
+: LIVE-MACOS ( -- )
+   LIST-GROUP LIVE-GROUP @ LIST! 0 ?do
+      i LISTED@ dup SHORT? if drop 1 LIVE-N +! else BORN? 0= if 1 LIVE-N +! then then
+   loop ;
+
+\ Called straight after the failed load, while FS:ERRNO is still its failure's.
+: UNREAD ( load -- )
+   LOAD-GONE LOAD-EQ if exit then
+   FS:ERRNO FS:EACCES = FS:ERRNO FS:EPERM = or if exit then
+   E-PROC-OUTPUT throw ;
+
+: STAT-READ? ( ^u8 -- bool )
+   LOAD-STAT {: got:load :}
+   got LOAD-LOADED LOAD-EQ if true exit then
+   got UNREAD false ;
+
+\ STAT's line read past state c: a thread neither exited nor exiting.
+: ALIVE? ( n -- bool ) {: c:n :}
+   c [char] Z = c [char] X = or if false exit then
+   EXITING? 0= ;
+
+: THREAD-LIVE ( str -- ) {: tid:^ tidu:n :}
+   tid tidu s" /stat" THREAD-PATHZ STAT-READ? 0= if exit then
+   TAKE-STATE ALIVE? if 1 LIVE-N +! then ;
+
+: THREADS-EACH ( -- )
+   TASK-DIR TASK-DIR-U BUF-LEN@ [: THREAD-LIVE ;] FS-LIST:EACH ;
+
+\ A process whose task directory is gone has ended; a denial, which only a
+\ credential change since its stat was read can bring, is not counted.
+: THREADS-LIVE ( str -- ) {: name:^ nameu:n :}
+   TASK-DIR-U BUF-RESET
+   s" /proc/" TASK-DIR+
+   name nameu TASK-DIR+
+   s" /task" TASK-DIR+
+   [: THREADS-EACH ;] catch {: code:n :}
+   code 0= if exit then
+   code FS-LIST:E-OPEN = code FS-LIST:E-READ = or if FAILURE UNREAD exit then
+   code throw ;
+
+\ CUR stays past the state.
+: IN-GROUP? ( -- bool )
+   CUR @ {: past:n :}
+   TAKE-INT drop TAKE-INT LIVE-GROUP @ =
+   past CUR ! ;
+
+\ A stat denied (EACCES under hidepid) names no group, so its process is not
+\ counted; a gone one has ended; any other failure is a table that cannot be read.
+: LIVE-STAT ( str -- ) {: name:^ nameu:n :}
+   name nameu STAT-PATHZ STAT-READ? 0= if exit then
+   TAKE-STATE IN-GROUP? 0= if drop exit then
+   ALIVE? if 1 LIVE-N +! exit then
+   name nameu THREADS-LIVE ;
+
+: LIVE-VISIT-LINUX ( str -- ) {: name:^ nameu:n :}
+   name nameu STR:>NUMBER? MATCH option
+      none OF ENDOF
+      some OF drop name nameu LIVE-STAT ENDOF
+   ;MATCH ;
+
+: LIVE-LINUX ( -- )
+   [: s" /proc" [: LIVE-VISIT-LINUX ;] FS-LIST:EACH ;] catch PROC-THROW ;
+
+: LIVE-SCAN ( n -- bool )
+   LIVE-GROUP !
+   0 LIVE-N !
+   HB-TARGET-MACOS? if LIVE-MACOS else LIVE-LINUX then
+   LIVE-N @ 0 > ;
+
+\ GROUP-LIVE?'s scan, run with WALKING held.
+: LIVE-READ ( n -- bool )
+   [: LIVE-SCAN ;] [: STORAGE-RELEASE ;] finally ;
 
 public
 
@@ -988,6 +1067,13 @@ public
    FS:PATH-IDENTITY {: device:n inode:n :}
    WALK-GET
    device inode [: RUNS-READ ;] [: WALK-RELEASE ;] finally ;
+
+\ TRUE while a process of group n that the caller may read is neither a zombie
+\ nor exiting. E-PROC-OUTPUT: n at or below 0, or no process list.
+: GROUP-LIVE? ( n -- bool ) {: g:n :}
+   g 0 <= if E-PROC-OUTPUT throw then
+   WALK-GET
+   g [: LIVE-READ ;] [: WALK-RELEASE ;] finally ;
 
 \ Frees the walk a forked child inherits held (no walk forks), or its first walk
 \ waits for ever; it runs in the child alone.

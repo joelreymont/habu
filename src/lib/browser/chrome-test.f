@@ -3,10 +3,10 @@
 \ evaluated in its session, a 3 MB reply, a SEND past its limit and the SEND
 \ after it, the attach event that SEND queued delivered by EVENT, an unknown
 \ method's E-COMMAND naming the method and Chrome's message, a quiet EVENT's
-\ false, and neither a member of Chrome's process group nor its /tmp directory
-\ left after CLOSE, of a killed Chrome too, whose fd turns readable and whose
-\ SENDs and EVENT are E-CLOSED. An OPEN with no descriptor free states its
-\ cause and leaves no directory.
+\ false, and neither a live member of Chrome's process group nor its /tmp
+\ directory left after CLOSE, of a killed Chrome too, whose fd turns readable
+\ and whose SENDs and EVENT are E-CLOSED. An OPEN with no descriptor free
+\ states its cause and leaves no directory.
 \ Chrome is a suite requirement (docs/bootstrap.md "Requirements").
 \ Run: bin/hb --load src/lib/browser/chrome-test.f
 
@@ -21,6 +21,7 @@ require src/lib/fs-list.f
 require src/lib/heap.f
 require src/lib/vector.f
 require src/lib/process.f
+require src/lib/process-tree.f
 require src/lib/process-env.f
 require src/lib/fmt.f
 require src/lib/reason.f
@@ -62,7 +63,7 @@ TYPED-VARIABLE CUR2 JSON:cursor
    FS-LIST:EACH
    DIR-N @ ;
 
-: GROUP ( -- n ) BROWSER @ negate 0 kill-errno ;
+: LIVE? ( -- bool ) BROWSER @ PROC-TREE:GROUP-LIVE? ;
 
 \ kill(2) of group 0 would signal this engine's own group.
 : KILL-BROWSER ( -- )
@@ -176,7 +177,7 @@ TYPED-VARIABLE CUR2 JSON:cursor
    c s" " s" SystemInfo.getProcessInfo" s" {}"
    TIME:FOREVER CHROME:SEND BROWSER!
    s" Chrome leads its own process group" T-LABEL
-   GROUP 0 T=
+   LIVE? TTRUE
    c ATTACH
    c EVALUATE
    c BIG
@@ -224,8 +225,8 @@ TYPED-VARIABLE CUR2 JSON:cursor
    s" CLOSE of a killed Chrome throws nothing" T-LABEL
    [: c CHROME:CLOSE ;] catch 0 T=
    code 0<> if code throw then
-   s" after CLOSE no process of the killed Chrome's group is left" T-LABEL
-   GROUP PROCESS:ESRCH# negate T=
+   s" after CLOSE no live process of the killed Chrome's group is left" T-LABEL
+   LIVE? TFALSE
    s" CLOSE removes a killed Chrome's directory, its temp entries in it" T-LABEL
    DIRS before T= ;
 
@@ -255,8 +256,8 @@ TYPED-VARIABLE CUR2 JSON:cursor
    s" OPEN makes one directory under /tmp" T-LABEL
    DIRS before 1+ T=
    [: c BODY ;] [: c CHROME:CLOSE ;] finally
-   s" after CLOSE no process of Chrome's group is left" T-LABEL
-   GROUP PROCESS:ESRCH# negate T=
+   s" after CLOSE no live process of Chrome's group is left" T-LABEL
+   LIVE? TFALSE
    s" CLOSE removes the directory" T-LABEL
    DIRS before T=
    KILLED ;

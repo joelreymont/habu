@@ -22,6 +22,7 @@ require src/lib/fs.f
 require src/lib/fs-mutate.f
 require src/lib/spawn.f
 require src/lib/process.f
+require src/lib/process-tree.f
 require src/lib/json.f
 require src/lib/json/read.f
 require src/lib/json/write.f
@@ -460,11 +461,6 @@ $10000 constant CHUNK                   \ the bytes one read asks for
 : KILL-GROUP ( n -- )
    negate >PID PROCESS:SIGKILL PROCESS:KILL-RAW drop ;
 
-\ Whether no process is left in the group; Darwin answers EPERM, not ESRCH,
-\ while its last members are unreaped zombies.
-: GONE? ( n -- bool )
-   negate 0 kill-errno PROCESS:ESRCH# negate = ;
-
 \ PUT, not POST: a Chrome that is gone is no failure here.
 : ASK-CLOSE ( ^state -- ^state )
    {: s:^ :}
@@ -520,13 +516,13 @@ $10000 constant CHUNK                   \ the bytes one read asks for
    ;MATCH
    s ;
 
-\ SIGKILLs what is left of the group, Chrome's helpers, until none is left;
-\ E-PROC-TIMEOUT past GROUP-MS.
+\ SIGKILLs the group's helpers until none is live, not until they are reaped,
+\ which their new parent may take seconds to do; E-PROC-TIMEOUT past GROUP-MS.
 : EMPTY-GROUP ( ^state -- ^state )
    {: s:^ :}
    s STATE-PID @ {: g:n :}
    GROUP-MS >MS PROCESS:DEADLINE-AT {: deadline:n :}
-   begin g GONE? 0= while
+   begin g PROC-TREE:GROUP-LIVE? while
       g KILL-GROUP
       deadline PROCESS:LEFT-MS MS>N 0= if E-PROC-TIMEOUT throw then
       1 >MS TASK:SLEEP

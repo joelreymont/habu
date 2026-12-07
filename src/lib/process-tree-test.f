@@ -30,6 +30,7 @@ require src/lib/adt/result.f
 require src/lib/arena.f
 require src/lib/test/stderr.f
 require src/lib/time.f
+require src/lib/os-limit.f
 
 package PROC-TREE-TEST
 
@@ -494,6 +495,134 @@ FUNCTION: RAW-CLONE syscall ( n n n n n n -- n ) 1 VARIADIC ;FUNCTION
    s" ended: CPU-NS of a reaped process answers 0" T-LABEL
    VICTIM @ >PID PROC-TREE:CPU-NS 0 T= ;
 
+\ GROUP-LIVE: a sleeper leading its own group is live; SIGKILLed and left
+\ unreaped, a zombie kill(2) still finds, it is not.
+5000 constant ZOMBIE-MS              \ a SIGKILLed sleeper is a zombie long before
+1 constant EPERM
+
+\ Darwin's kill(2) answers EPERM while a group's last members are zombies.
+: ZOMBIE? ( -- bool )
+   HB-TARGET-MACOS? if
+      VICTIM @ negate 0 kill-errno EPERM negate = exit
+   then
+   VICTIM @ s" ) Z " IN-STATE? ;
+
+\ FALSE past ZOMBIE-MS.
+: ZOMBIE-WAIT ( -- bool )
+   ZOMBIE-MS >MS PROCESS:DEADLINE-AT {: deadline:n :}
+   begin ZOMBIE? 0= while
+      deadline PROCESS:LEFT-MS MS>N 0= if false exit then
+      1 >MS TASK:SLEEP
+   repeat
+   true ;
+
+: GROUP-LIVE ( -- )
+   VICTIM-START
+   s" group-live: a sleeper leading its own group is live" T-LABEL
+   VICTIM @ PROC-TREE:GROUP-LIVE? TTRUE
+   VICTIM @ PROCESS:SIGKILL kill drop
+   s" group-live: the SIGKILLed sleeper turns zombie unreaped" T-LABEL
+   ZOMBIE-WAIT TTRUE
+   s" group-live: a group of one zombie is not live" T-LABEL
+   VICTIM @ PROC-TREE:GROUP-LIVE? TFALSE
+   VICTIM @ >PID PROCESS:WAIT drop
+   s" group-live: group 0 throws E-PROC-OUTPUT" T-LABEL
+   [: 0 PROC-TREE:GROUP-LIVE? drop ;] E-PROC-OUTPUT TTHROWSQ ;
+
+\ ONE-FD, Linux only: with one descriptor free the /proc listing takes it, so
+\ no stat opens: a process table that cannot be read, not a group gone.
+8 constant SPARE-FDS                 \ the soft limit, past the lowest free fd
+SPARE-FDS TYPED-BUFFER FILLED n
+variable FILLED-N
+variable FDS-SOFT
+variable FDS-HARD
+
+: FIRST-FREE ( -- n )
+   s" /dev/null" FS:>PATHZ open-rd {: fd:n :}
+   fd 0 >= if fd close then
+   fd ;
+
+: FILL-ONE ( -- bool )
+   FILLED-N @ SPARE-FDS >= if false exit then
+   s" /dev/null" FS:>PATHZ open-rd {: fd:n :}
+   fd 0 < if false exit then
+   fd FILLED-N @ FILLED !
+   1 FILLED-N +!
+   true ;
+
+: UNFILL ( -- )
+   FILLED-N @ 0 ?do i FILLED @ close loop
+   0 FILLED-N ! ;
+
+: FREE-LAST ( -- )
+   FILLED-N @ 1- {: last:n :}
+   last FILLED @ close
+   last FILLED-N ! ;
+
+: ONE-FD-IN ( -- )
+   FIRST-FREE SPARE-FDS + FDS-HARD @ OS-LIMIT:OPEN-FILES OS-LIMIT:SET
+   begin FILL-ONE while repeat
+   s" one-fd: a descriptor was free below the lowered limit" T-LABEL
+   FILLED-N @ 0 > dup TTRUE
+   0= if exit then
+   FREE-LAST
+   s" one-fd: GROUP-LIVE? with one descriptor free throws E-PROC-OUTPUT" T-LABEL
+   [: VICTIM @ PROC-TREE:GROUP-LIVE? drop ;] E-PROC-OUTPUT TTHROWSQ ;
+
+: ONE-FD-END ( -- )
+   UNFILL
+   FDS-SOFT @ FDS-HARD @ OS-LIMIT:OPEN-FILES OS-LIMIT:SET
+   VICTIM @ PROCESS:SIGKILL kill drop
+   VICTIM @ >PID PROCESS:WAIT drop ;
+
+: ONE-FD ( -- )
+   OS-LIMIT:OPEN-FILES OS-LIMIT:GET FDS-HARD ! FDS-SOFT !
+   0 FILLED-N !
+   VICTIM-START
+   [: ONE-FD-IN ;] [: ONE-FD-END ;] finally ;
+
+\ LEADERLESS, Linux only: a group whose leader's main thread has ended while
+\ another of its threads sleeps is live.
+TASK:MIN-STACK TASK:TASK NAPPER
+
+PROCESS-SYMBOLS
+FUNCTION: RAW-EXIT syscall ( n n -- n ) 1 VARIADIC ;FUNCTION
+
+\ SYS_exit ends the calling thread alone; pthread_exit faults on the engine's
+\ main thread, for which libc's unwind finds no jump buffer.
+: EXIT-NR ( -- n )
+   HB-TARGET-ARM64? if 93 else 60 then ;
+
+: NAP ( -- )
+   begin 1000 >MS TASK:SLEEP again ;
+
+: LEADERLESS-RUN ( -- )
+   0 0 setpgid drop
+   ['] NAP NAPPER TASK:ACTIVATE
+   EXIT-NR 0 RAW-EXIT drop
+   s" " 1 die ;
+
+: LEADERLESS-BODY ( -- )
+   PROC-FORK:CHECKED PID>N {: pid:n :}
+   pid 0= if LEADERLESS-RUN then
+   pid VICTIM !
+   s" leaderless: the child's main thread ended" T-LABEL
+   ZOMBIE-WAIT dup TTRUE
+   0= if exit then
+   s" leaderless: a group whose main thread ended beside a sleeping one is live"
+   T-LABEL
+   VICTIM @ PROC-TREE:GROUP-LIVE? TTRUE ;
+
+: LEADERLESS-END ( -- )
+   VICTIM @ PROCESS:NO-PID = if exit then
+   VICTIM @ PROCESS:SIGKILL kill drop
+   VICTIM @ >PID PROCESS:WAIT drop
+   PROCESS:NO-PID VICTIM ! ;
+
+: LEADERLESS ( -- )
+   PROCESS:NO-PID VICTIM !
+   [: LEADERLESS-BODY ;] [: LEADERLESS-END ;] finally ;
+
 create RUNS-DIR PATH-CAP allot
 variable RUNS-DIR-U
 create IDLE-COPY PATH-CAP allot
@@ -629,9 +758,12 @@ variable IDLE-COPY-U
    CROWD
    RESUME
    ENDED
+   GROUP-LIVE
    NESTED
    RUNS
    HB-TARGET-MACOS? 0= if
+      ONE-FD
+      LEADERLESS
       HALF-SPAWN
       s" process-tree-test: the rejection cases need macOS sandbox-exec" type cr
       exit
