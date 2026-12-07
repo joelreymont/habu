@@ -37,8 +37,9 @@
 \   NK    one root: NK NK        T                T     NK
 \   S     T            T         same roots: S    T     T
 \
-\ S and K are T past a branch that binds none, as PostgreSQL inlines and
-\ folds each in(NULL) such a branch would write while it plans.
+\ S and K are T past a branch that binds none, as PostgreSQL plans the
+\ term faster than a NULL per part of S in each such branch, or than K's
+\ constants each through `in`.
 \
 \ [NOT] EXISTS substitutes the solution it reads (SPARQL 1.1 section
 \ 18.6): each binding of a variable that solution binds meets its binding
@@ -432,11 +433,14 @@ private
    v s"  " +SQL plan v b shape +VALUE
    v s"  AS " +SQL v b BINDING-VAR @ +NAME ;
 
-\ Appends NULL typed as form shape.
+\ Appends NULL typed as form shape: of the type the shape states, else
+\ through its `in`, which PostgreSQL inlines while it plans.
 : +NULL ( ^plan ^rel n -- )
    {: plan v:^ shape:n :}
-   shape 0< if v s" NULL::jsonb" +SQL
-   else v plan shape SHAPE@ SHAPE-IN @ s" NULL::jsonb" +CALL then ;
+   shape 0< if v s" NULL::jsonb" +SQL exit then
+   plan shape SHAPE@ {: y:^ :} y SHAPE-TYPE @ {: t:str :}
+   t STR:LEN 0= if v y SHAPE-IN @ s" NULL::jsonb" +CALL exit then
+   v s" NULL::" +SQL v t +SQL ;
 
 \ Appends each of c's column names after prefix: `vK`, or its spread's
 \ parts' `vK_i`, `, ` between two.

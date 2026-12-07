@@ -3588,6 +3588,13 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" SELECT ?z WHERE { { ?s t:97 ?x OPTIONAL { ?s t:96 ?w } BIND(COALESCE(?w, ?x, IF(RAND() < 2, ?w, ?w)) AS ?z) } UNION { ?s t:98 ?w OPTIONAL { ?s t:95 ?x } BIND(IF(?x > 2, ?x, COALESCE(?w, IF(RAND() < 2, ?w, ?w))) AS ?z) } } ORDER BY DESC(?z)"
    s" coalesce(sparql_test." ORDER-GENERIC ;
 
+\ A branch writes a native column it leaves unbound as NULL of the type its
+\ shape states, else through the shape's input function.
+: UNBOUND-COLUMNS ( -- )
+   s" SELECT * WHERE { { ?s t:97 ?x } UNION { ?s t:96 ?w } UNION { ?s t:89 ?i } UNION { ?s t:79 ?b } UNION { ?o t:87 ?t } } ORDER BY ?x ?w ?i ?b ?t ?s"
+   false s" sparql_test.number(NULL::jsonb) sparql_test.string(NULL::jsonb) sparql_test.instant(NULL::jsonb) sparql_test.flag(NULL::jsonb) sparql_test.time(NULL::jsonb) sparql_test.id(NULL::jsonb)"
+   TYPED-IN-ORDER ;
+
 \ A union's column of numbers, or strings, and constants their shape keeps
 \ is native, NULL where a branch leaves it unbound, and orders natively.
 : KEPT-CONSTANTS ( -- )
@@ -5704,7 +5711,8 @@ TYPED-VARIABLE DRAWS PROP:config
    UNIONS MINUSES FILTER-EXISTS
    SUBSTITUTIONS MANY BRANCHED DISTINCT-CONSTANTS WIDE FORMS
    PROJECTIONS GROUPING DECIDED-KEYS AGGREGATES ORDERED-CONCATS ONCE-CONCATS
-   TYPED-AGGREGATES AGGREGATE-VALUES SPREAD-ORDERS KEPT-CONSTANTS
+   TYPED-AGGREGATES AGGREGATE-VALUES SPREAD-ORDERS UNBOUND-COLUMNS
+   KEPT-CONSTANTS
    ONLY-COLUMNS NESTED-ONLY SPREAD-USES CARRIED CARRIED-CONSTANTS
    IRI-COMPARES
    TYPED-FILTERS PROMOTED-FILTERS TYPED-STRINGS TYPED-GROWTHS TYPED-INSTANTS
