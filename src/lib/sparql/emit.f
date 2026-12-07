@@ -432,8 +432,8 @@ private
    plan NEW-SQL plan PLAN-EMPTY !
    al [type] binding ALLOC:NEW plan PLAN-COLUMN !
    state SYNTAX-ARENA @ NEW-WRITER plan PLAN-WRITER !
-   al [type] n SEG-NEW plan PLAN-ARGUMENTS !
-   al [type] argument SEG-NEW plan PLAN-TEXTED !
+   al SEG-NEW plan PLAN-ARGUMENTS !
+   al SEG-NEW plan PLAN-TEXTED !
    al state NEW-VARIABLES plan PLAN-VARIABLES !
    al state NEW-HEADS plan PLAN-HEADS !
    NULL-PTR plan PLAN-OUTER ! NULL-PTR plan PLAN-REGION !

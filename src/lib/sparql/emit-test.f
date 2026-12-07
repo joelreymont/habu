@@ -4834,20 +4834,20 @@ HEAVY-SLICE-READ
 : +NODE-CELLS ( ^syntax n ^VEC:vector<n> -- )
    {: state k:n out:^ :}
    k 0 ?do
-      state SYNTAX-NODES @ i SEG-AT {: node :}
+      state i NODE {: node :}
       out node NODE-PACKED @ +CELL
       out node NODE-A @ +CELL  out node NODE-B @ +CELL
    loop ;
 
 : +EXTRA-CELLS ( ^syntax n ^VEC:vector<n> -- )
    {: state k:n out:^ :}
-   k 0 ?do out state SYNTAX-EXTRAS @ i SEG-AT @ +CELL loop ;
+   k 0 ?do out state SYNTAX-EXTRAS @ i [type] n SEG-AT @ +CELL loop ;
 
 \ Appends side texts 0 to k-1, each its address, length and bytes.
 : +SIDE-CELLS ( ^syntax n ^VEC:vector<n> -- )
    {: state k:n out:^ :}
    k 0 ?do
-      state SYNTAX-SIDE @ i SEG-AT @ str> {: at len:n :}
+      state SYNTAX-SIDE @ i [type] str SEG-AT @ str> {: at len:n :}
       out at NULL-PTR - +CELL  out len +CELL
       len 0 ?do out at i + c@ +CELL loop
    loop ;

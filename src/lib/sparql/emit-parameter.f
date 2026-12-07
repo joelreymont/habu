@@ -96,28 +96,28 @@ private
    plan TREE plan PLAN-NODE @ most fix REJECT-NODE ;
 
 : PARAMETER@ ( ^plan n -- ^n )
-   {: plan k:n :} plan PLAN-ARGUMENTS @ k 1- SEG-AT ;
+   {: plan k:n :} plan PLAN-ARGUMENTS @ k 1- [type] n SEG-AT ;
 
 \ Parameter k's text, empty for a term TERM-TEXT has not copied.
 : PARAMETER-TEXT ( ^plan n -- str )
    {: plan k:n :}
    plan k PARAMETER@ @ {: v:n :}
    v 0< 0= if s" " exit then
-   plan PLAN-TEXTED @ v invert SEG-AT ARGUMENT-TEXT @ ;
+   plan PLAN-TEXTED @ v invert [type] argument SEG-AT ARGUMENT-TEXT @ ;
 
 \ Parameter k's term node, 0 for a string.
 : PARAMETER-NODE ( ^plan n -- n )
    {: plan k:n :}
    plan k PARAMETER@ @ {: v:n :}
    v 0< 0= if v exit then
-   plan PLAN-TEXTED @ v invert SEG-AT ARGUMENT-NODE @ ;
+   plan PLAN-TEXTED @ v invert [type] argument SEG-AT ARGUMENT-NODE @ ;
 
 \ Appends the node, 0 for a string, and the text to texted; the value of
 \ their parameter.
 : +TEXTED ( ^plan n str -- n )
    {: plan node:n text:str :}
    plan PLAN-TEXTED @ {: all:^ :}
-   all SEG-PUSH {: a:^ :}
+   all [type] argument SEG-PUSH {: a:^ :}
    node a ARGUMENT-NODE ! text a ARGUMENT-TEXT !
    all SEG-COUNT 1- invert ;
 
@@ -126,7 +126,7 @@ private
 : NEW-PARAMETER ( ^plan n -- n )
    {: plan v:n :}
    plan PLAN-ARGUMENTS @ {: args:^ :}
-   v args SEG-PUSH ! args SEG-COUNT ;
+   v args [type] n SEG-PUSH ! args SEG-COUNT ;
 
 \ The term node's parameter number in this compile, given at its first use.
 : TERM-PARAMETER ( ^plan n -- n )

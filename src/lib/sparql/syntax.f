@@ -429,7 +429,7 @@ STRUCTURE syntax DERIVE addr
    text str> drop at >str state SYNTAX-SOURCE ! ;
 
 : NODE ( ^syntax n -- ^node )
-   swap SYNTAX-NODES @ swap SEG-AT ;
+   swap SYNTAX-NODES @ swap [type] node SEG-AT ;
 
 : PACKED@ ( ^node n n -- n )
    {: node at:n width:n :}
@@ -465,7 +465,7 @@ STRUCTURE syntax DERIVE addr
 \ Extra cell n of the node.
 : EXTRA ( ^syntax ^node n -- ^n )
    {: state node slot:n :}
-   state SYNTAX-EXTRAS @ node NODE-B @ slot + SEG-AT ;
+   state SYNTAX-EXTRAS @ node NODE-B @ slot + [type] n SEG-AT ;
 
 : PART@ ( ^syntax n n -- n )
    {: state index:n part:n :}
@@ -486,12 +486,12 @@ STRUCTURE syntax DERIVE addr
    state index NODE {: node :}
    state SYNTAX-EXTRAS @ {: cells:^ :}
    cells SEG-COUNT {: at:n :}
-   cells at size + SEG-ENSURE
+   cells at size + [type] n SEG-ENSURE
    node EXTRA? if
       state index FIELD-CELLS 0 ?do
-         state node i EXTRA @ cells at i + SEG-AT !
+         state node i EXTRA @ cells at i + [type] n SEG-AT !
       loop
-   else node NODE-B @ cells at SEG-AT ! then
+   else node NODE-B @ cells at [type] n SEG-AT ! then
    at node NODE-B ! node 1 EXTRA-BITS PACKED! ;
 
 \ A kind keeps only the fields its row in INSTALL-LAYOUTS names: a write
@@ -514,7 +514,7 @@ STRUCTURE syntax DERIVE addr
    {: state index:n :}
    state SYNTAX-SIDE @
    state state index NODE state index FIELD-CELLS EXTRA @
-   SEG-AT ;
+   [type] str SEG-AT ;
 
 : TEXT$ ( ^syntax n -- str )
    {: state index:n :}
@@ -550,7 +550,7 @@ STRUCTURE syntax DERIVE addr
       state index FIELD-CELLS {: slot:n :}
       state index slot 1+ MOVE-EXTRAS
       side SEG-COUNT state node slot EXTRA !
-      side SEG-PUSH drop node 1 SIDE-BITS PACKED!
+      side [type] str SEG-PUSH drop node 1 SIDE-BITS PACKED!
    then text state index SIDE ! ;
 
 : NODE-A@ ( ^syntax n -- n ) PART-A PART@ ;
@@ -602,7 +602,7 @@ STRUCTURE syntax DERIVE addr
 : ADD-NODE ( ^syntax n -- n )
    {: state kind:n :}
    state SYNTAX-NODES @ SEG-COUNT {: index:n :}
-   state SYNTAX-NODES @ SEG-PUSH {: node :}
+   state SYNTAX-NODES @ [type] node SEG-PUSH {: node :}
    node kind KIND-BITS PACKED!
    node state SYNTAX-CURSOR @ OFFSET-BITS PACKED! index ;
 
@@ -792,10 +792,10 @@ CAST: >TABLE ( ^u8 -- ^intern-table )
    -1 state SYNTAX-CUT-TOKEN !
    arena ARENA:ALLOCATOR 0 [type] escape VEC:NEW
       state SYNTAX-ESCAPES !
-   arena ARENA:ALLOCATOR [type] n SEG-NEW state SYNTAX-EXTRAS !
-   arena ARENA:ALLOCATOR [type] str SEG-NEW state SYNTAX-SIDE !
-   arena ARENA:ALLOCATOR [type] node SEG-NEW {: nodes:^ :}
-   nodes 1 SEG-ENSURE  nodes state SYNTAX-NODES ! state ;
+   arena ARENA:ALLOCATOR SEG-NEW state SYNTAX-EXTRAS !
+   arena ARENA:ALLOCATOR SEG-NEW state SYNTAX-SIDE !
+   arena ARENA:ALLOCATOR SEG-NEW {: nodes:^ :}
+   nodes 1 [type] node SEG-ENSURE  nodes state SYNTAX-NODES ! state ;
 
 \ A copy of the record, made in its arena, whose pushes write no segment of
 \ the original; the nodes parsed are shared, so a compile only reads them.
@@ -804,9 +804,9 @@ CAST: >TABLE ( ^u8 -- ^intern-table )
    state SYNTAX-ARENA @ ARENA:ALLOCATOR {: al:^ :}
    al [type] syntax ALLOC:NEW {: fork:^ :}
    state BYTE-VIEW fork BYTE-VIEW [type] syntax width>n BYTE-COPY
-   state SYNTAX-NODES @ al SEG-FORK fork SYNTAX-NODES !
-   state SYNTAX-EXTRAS @ al SEG-FORK fork SYNTAX-EXTRAS !
-   state SYNTAX-SIDE @ al SEG-FORK fork SYNTAX-SIDE ! fork ;
+   state SYNTAX-NODES @ al [type] node SEG-FORK fork SYNTAX-NODES !
+   state SYNTAX-EXTRAS @ al [type] n SEG-FORK fork SYNTAX-EXTRAS !
+   state SYNTAX-SIDE @ al [type] str SEG-FORK fork SYNTAX-SIDE ! fork ;
 
 : VARIABLE? ( ^syntax n -- bool )
    NODE-K dup N-VAR = swap N-BNODE = or ;
