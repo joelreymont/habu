@@ -979,9 +979,9 @@ LOCSHOW-INSTALL
    0 DEST !  TEXT TEXT-LEN @ >str ;
 
 
-\ A PE row's flags as facts tags appended at TEXT-LEN; the PE-ACTIVE,
+\ A PE entry's flags as facts tags appended at TEXT-LEN; the PE-ACTIVE,
 \ PE-TRUSTED-ONLY and PE-TOP-ONLY bits are facts a caller's check reads.
-\ `primitive` (PE-ACTIVE) makes the read a primitive row, whose tick is an
+\ `primitive` (PE-ACTIVE) makes the read a primitive entry, whose tick is an
 \ opaque xt: without it a text reads as the word's declaration, whose tick is
 \ its quotation (`['] die`).
 : REND-PE ( n -- str )
@@ -993,7 +993,7 @@ LOCSHOW-INSTALL
    0 DEST !  TEXT TEXT-LEN @ >str ;
 
 
-\ A `parses:` row as a facts tag appended at TEXT-LEN, spelled as the row:
+\ A `parses:` declaration as a facts tag appended at TEXT-LEN, spelled as the declaration:
 \ `parses N`, or `parses-through N ( E1 E2 )` for terminators T, each
 \ followed by a blank; nothing for a count of -1.
 : REND-PARSES ( n str -- str )
@@ -1194,7 +1194,7 @@ TAIL-CAPTURE-INSTALL
 \ Match/construct reasons (docs/forth.md "Structures And Enums"): MDIAG's latched
 \ code maps to a code, suggestion and prose. MD-NONEXH names
 \ the missing variants from the latched (family, seen-bitset, count):
-\ declaration-order tags index the family's contiguous SUMV rows.
+\ declaration-order tags index the family's contiguous variants.
 variable MDV-I   variable MDV-F
 
 \ A row pair's repair by depth, counted in cells.
@@ -2351,7 +2351,7 @@ PTR-VARIABLE DOES-NA   variable DOES-NU
       s"  may run the entry `" EMIT-STR  CK-ENTRY-A @ CK-ENTRY-U @ >str EMIT-STR
       s" ` while the build loads" EMIT-STR EXIT
    THEN
-   s"  reads the source after it and no `parses:` row says how many tokens" EMIT-STR ;
+   s"  reads the source after it and no `parses:` declaration says how many tokens" EMIT-STR ;
 
 \ A message naming the rows that failed to meet (RSBAD 5 to 8).
 : RS-MEET ( str str -- ) {: a:str b:str :}
@@ -2715,11 +2715,11 @@ PTR-VARIABLE HOLDER-FIRST
    t STR:DATA ci >str {: h:str :}
    t STR:DATA ci + 1 +  t STR:LEN ci - 1 - >str {: w:str :}
    h PART-ROW NULL-PTR = IF h RES-FALSE EXIT THEN
-   h BOOT:NAMESPACE-WL CHECKER-RESOLVE:WL-PROBE {: row:^ :}
-   row NULL-PTR = IF h RES-FALSE EXIT THEN
-   row @ {: wid:n :}
+   h BOOT:NAMESPACE-WL CHECKER-RESOLVE:WL-PROBE {: rec:^ :}
+   rec NULL-PTR = IF h RES-FALSE EXIT THEN
+   rec @ {: wid:n :}
    wid 0= IF h RES-FALSE EXIT THEN
-   row CK-REC-NAME$  w wid CHECKER-RESOLVE:WL-PROBE NULL-PTR <> ;
+   rec CK-REC-NAME$  w wid CHECKER-RESOLVE:WL-PROBE NULL-PTR <> ;
 \ The help for t, which nothing defines and which closes no locals list,
 \ used in the body of d, empty outside one: a body's own name is found only
 \ after its `;`. Names fold case.
@@ -2945,7 +2945,7 @@ PTR-VARIABLE HOLDER-FIRST
       THEN
    loop ;
 
-\ The type that keeps it may be a primitive's row (`compile,`), which no program
+\ The type that keeps it may be a primitive's entry (`compile,`), which no program
 \ changes, so the help names the other fix too.
 : FACT-HELP ( -- )
    MDIAG @ MD-SUGGEST$ EMIT-STR  s"  `" EMIT-STR  FACT-NAMES

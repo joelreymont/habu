@@ -3919,7 +3919,7 @@ HB-TARGET-LINUX? 0= [if]
    s" E-UNMODELED-IMMEDIATE" REJECTED-AS
    0 s" M" 4 12 96 97 AT
    0 s" message"
-   s" `M` reads the source after it and no `parses:` row says how many tokens" FIELD= ;
+   s" `M` reads the source after it and no `parses:` declaration says how many tokens" FIELD= ;
 
 \ The check, --verify-only and the load agree: rc 0, and the load's stderr
 \ is empty.
@@ -3958,7 +3958,7 @@ HB-TARGET-LINUX? 0= [if]
    s" E-UNMODELED-IMMEDIATE" REJECTED-AS
    0 s" V" 3 14 79 80 AT
    0 s" message"
-   s" `V` reads the source after it and no `parses:` row says how many tokens" FIELD= ;
+   s" `V` reads the source after it and no `parses:` declaration says how many tokens" FIELD= ;
 
 \ The check with FLAG gives one record, the unread immediate `V` at 5:16.
 : TJ-UNREAD ( str -- )
