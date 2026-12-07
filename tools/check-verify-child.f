@@ -38,8 +38,9 @@
 \ `--index` scans only the supplied subject bytes, including for an
 \ engine-provided path. It emits surviving declarations after a completed
 \ scan, while their checker scopes are still open. A top-level dictionary call
-\ defers the whole index; the parent consumes no rows from a deferred result.
-\ A scan a throw ends emits no declarations, even if earlier ones survived.
+\ defers the whole index; the parent consumes no index lines from a deferred
+\ result. A scan a throw ends emits no declarations, even if earlier ones
+\ survived.
 \
 \ stdout is the records, one per rejection in verification order, each written
 \ where the rejection is made, so a child that dies has passed on every record
@@ -93,14 +94,14 @@
 \ A use line names each use the checker bound: S and N where the use starts and
 \ ends in I, the file it is in as its records name it, a token, or the bytes
 \ between the quotes of a string literal naming a word before a call of a word
-\ a `names:` row marks, F the path the
+\ a `names:` declaration marks, F the path the
 \ declaration's file was resolved to, TS and TN where the token that declared
 \ it starts and ends there, and D, T, P and V the selected binding's local
 \ visit, canonical tail, package and visibility. For an engine primitive in
-\ PRIM-SPEC, D is -2 minus its selected row. F names src/habu/prims.f when
-\ its path is known. TS and TN span its name only when that source matches
+\ PRIM-SPEC, D is -2 minus the index of its entry. F names src/habu/prims.f
+\ when its path is known. TS and TN span its name only when that source matches
 \ the running table; otherwise they are zero while D stays distinct.
-\ A word without a source target or primitive row has D of -1. An accepted
+\ A word without a source target or primitive entry has D of -1. An accepted
 \ engine definition can also have D of -1 with F, TS and TN naming its source.
 \
 \ A load line names what src/habu/verify-source.f ON-LOADER reports, a

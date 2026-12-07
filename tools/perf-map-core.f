@@ -50,7 +50,7 @@ variable MAPPED    \ has this line's address column been rewritten already
    dup 10 / RECURSE  10 mod DIGIT+ ;
 
 \ ---- the package qualifier table ---------------------------------------------
-\ A namespace row publishes its public wid in the cell a word uses for its code
+\ A namespace record publishes its public wid in the cell a word uses for its code
 \ start and its private wid in the cell a word uses for its length; XREF names
 \ both. Collected once: a dictionary scan per address would cost more than the
 \ whole rewrite.

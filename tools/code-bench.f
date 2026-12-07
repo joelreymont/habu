@@ -8,8 +8,8 @@
 \ kernels.
 \ `heap` times a 64-byte BLOCK-HEAP pair split off a region's free remainder,
 \ the path a fresh heap takes, and `heap-fit` one landing in an exact-fit hole
-\ between used blocks; the bar heap <= libc is judged on `heap`. The task rows
-\ time `heap`'s path on each task's own heap.
+\ between used blocks; the bar heap <= libc is judged on `heap`. The task
+\ benchmarks time `heap`'s path on each task's own heap.
 
 \ THREAD-CPU-NS moves in 15.625 ms ticks on Windows.
 HB-TARGET-WINDOWS? 0= ?TARGET
@@ -71,27 +71,27 @@ variable DEC-V                      \ overwrite the digit EMIT-DEC has not read 
 variable DEC-K
 
 \ RUN-NS holds RUNS samples per benchmark, one row per benchmark.
-0 constant HARNESS-ROW
-1 constant ARITH-ROW
-2 constant BRANCH-ROW
-3 constant SEARCH-ROW
-4 constant FOLD-ROW
-5 constant MOVE-ROW
-6 constant LINES-ROW
-7 constant HEAP-ROW
-8 constant HEAP-FIT-ROW
-9 constant HEAP-1K-ROW
-10 constant HEAP-TASK-ROW            \ one task alone, beside heap-tasks
-11 constant HEAP-TASKS-ROW           \ TASKS-N tasks at once, CPU summed
-12 constant HEAP-ACROSS-ROW
-13 constant LIBC-ROW
+0 constant HARNESS-BENCH
+1 constant ARITH-BENCH
+2 constant BRANCH-BENCH
+3 constant SEARCH-BENCH
+4 constant FOLD-BENCH
+5 constant MOVE-BENCH
+6 constant LINES-BENCH
+7 constant HEAP-BENCH
+8 constant HEAP-FIT-BENCH
+9 constant HEAP-1K-BENCH
+10 constant HEAP-TASK-BENCH          \ one task alone, beside heap-tasks
+11 constant HEAP-TASKS-BENCH         \ TASKS-N tasks at once, CPU summed
+12 constant HEAP-ACROSS-BENCH
+13 constant LIBC-BENCH
 \ HEAP is libc's calloc and free on Linux and macOS only, elsewhere BLOCK-HEAP
-\ itself, so there the last row, libc's, is left out.
-HB-TARGET-LINUX? HB-TARGET-MACOS? or [if] LIBC-ROW 1 + constant ROWS [then]
-HB-TARGET-LINUX? HB-TARGET-MACOS? or 0= [if] LIBC-ROW constant ROWS [then]
-create RUN-NS ROWS RUNS * cells allot
-create SORTED RUNS cells allot      \ one row's samples, ascending: its median
-create RESULTS ROWS cells allot     \ each benchmark's SINK after run 0
+\ itself, so there the last benchmark, libc, is left out.
+HB-TARGET-LINUX? HB-TARGET-MACOS? or [if] LIBC-BENCH 1 + constant BENCH-N [then]
+HB-TARGET-LINUX? HB-TARGET-MACOS? or 0= [if] LIBC-BENCH constant BENCH-N [then]
+create RUN-NS BENCH-N RUNS * cells allot
+create SORTED RUNS cells allot      \ one benchmark's samples, ascending: its median
+create RESULTS BENCH-N cells allot  \ each benchmark's SINK after run 0
 create MSG MSG-CAP allot            \ KEEP's message, which names the benchmark
 TYPED-VARIABLE MSG-N len
 
@@ -135,33 +135,33 @@ TASK:SEMAPHORE EMPTIED              \ and the freer has emptied
 : EMIT-FIELD ( n -- ) SP EMIT-C EMIT-DEC ;
 
 
-: ROW-NAME$ ( n -- str ) {: row :}
-   row HARNESS-ROW = if s" harness" exit then
-   row ARITH-ROW = if s" arith" exit then
-   row BRANCH-ROW = if s" branch" exit then
-   row SEARCH-ROW = if s" search" exit then
-   row FOLD-ROW = if s" fold" exit then
-   row MOVE-ROW = if s" move" exit then
-   row LINES-ROW = if s" lines" exit then
-   row HEAP-ROW = if s" heap" exit then
-   row HEAP-FIT-ROW = if s" heap-fit" exit then
-   row HEAP-1K-ROW = if s" heap-1k" exit then
-   row HEAP-TASK-ROW = if s" heap-task" exit then
-   row HEAP-TASKS-ROW = if s" heap-tasks" exit then
-   row HEAP-ACROSS-ROW = if s" heap-across" exit then
-   row LIBC-ROW = if s" libc" exit then
-   s" code-bench: no such benchmark row" EXIT-STATUS:FAILURE die ;
+: BENCH-NAME$ ( n -- str ) {: bench :}
+   bench HARNESS-BENCH = if s" harness" exit then
+   bench ARITH-BENCH = if s" arith" exit then
+   bench BRANCH-BENCH = if s" branch" exit then
+   bench SEARCH-BENCH = if s" search" exit then
+   bench FOLD-BENCH = if s" fold" exit then
+   bench MOVE-BENCH = if s" move" exit then
+   bench LINES-BENCH = if s" lines" exit then
+   bench HEAP-BENCH = if s" heap" exit then
+   bench HEAP-FIT-BENCH = if s" heap-fit" exit then
+   bench HEAP-1K-BENCH = if s" heap-1k" exit then
+   bench HEAP-TASK-BENCH = if s" heap-task" exit then
+   bench HEAP-TASKS-BENCH = if s" heap-tasks" exit then
+   bench HEAP-ACROSS-BENCH = if s" heap-across" exit then
+   bench LIBC-BENCH = if s" libc" exit then
+   s" code-bench: no such benchmark" EXIT-STATUS:FAILURE die ;
 
-\ The steps a heap row's sample holds, which it reports nanoseconds per; every
-\ other row reports microseconds per run.
-: UNIT ( n -- n ) {: row :}
-   row HEAP-ROW = if HEAP-REPS exit then
-   row HEAP-FIT-ROW = if HEAP-REPS exit then
-   row HEAP-1K-ROW = if HEAP-1K-REPS exit then
-   row HEAP-TASK-ROW = if HEAP-REPS exit then
-   row HEAP-TASKS-ROW = if HEAP-REPS TASKS-N * exit then
-   row HEAP-ACROSS-ROW = if ACROSS-REPS exit then
-   row LIBC-ROW = if LIBC-REPS exit then
+\ The steps a heap benchmark's sample holds, which it reports nanoseconds per;
+\ every other benchmark reports microseconds per run.
+: UNIT ( n -- n ) {: bench :}
+   bench HEAP-BENCH = if HEAP-REPS exit then
+   bench HEAP-FIT-BENCH = if HEAP-REPS exit then
+   bench HEAP-1K-BENCH = if HEAP-1K-REPS exit then
+   bench HEAP-TASK-BENCH = if HEAP-REPS exit then
+   bench HEAP-TASKS-BENCH = if HEAP-REPS TASKS-N * exit then
+   bench HEAP-ACROSS-BENCH = if ACROSS-REPS exit then
+   bench LIBC-BENCH = if LIBC-REPS exit then
    NS-PER-US ;
 
 \ ---- the source under the text benchmarks -----------------------------------
@@ -378,8 +378,8 @@ TASK:SEMAPHORE EMPTIED              \ and the freer has emptied
 
 \ ---- timing -----------------------------------------------------------------
 
-: SAMPLE ( n n -- ^n ) {: row run :}
-   RUN-NS row RUNS * run + cells + ;
+: SAMPLE ( n n -- ^n ) {: bench run :}
+   RUN-NS bench RUNS * run + cells + ;
 
 : SORTED-AT ( n -- ^n ) cells SORTED + ;
 : RESULT-AT ( n -- ^n ) cells RESULTS + ;
@@ -395,22 +395,22 @@ TASK:SEMAPHORE EMPTIED              \ and the freer has emptied
    SORTED-AT v swap ! ;
 
 \ RUNS is odd, so the median is one sample.
-: MEDIAN ( n -- n ) {: row :}
-   RUNS 0 ?do row i SAMPLE @ i INSERT loop
+: MEDIAN ( n -- n ) {: bench :}
+   RUNS 0 ?do bench i SAMPLE @ i INSERT loop
    RUNS 2 / SORTED-AT @ ;
 
-: REPORT ( n -- ) {: row :}
+: REPORT ( n -- ) {: bench :}
    s" B " type
-   row ROW-NAME$ type
-   RUNS 0 ?do row i SAMPLE @ row UNIT / EMIT-FIELD loop
-   row MEDIAN row UNIT / EMIT-FIELD
+   bench BENCH-NAME$ type
+   RUNS 0 ?do bench i SAMPLE @ bench UNIT / EMIT-FIELD loop
+   bench MEDIAN bench UNIT / EMIT-FIELD
    LF EMIT-C ;
 
 
-: RESULT ( n -- ) {: row :}
+: RESULT ( n -- ) {: bench :}
    s" R " type
-   row ROW-NAME$ type
-   row RESULT-AT @ EMIT-FIELD
+   bench BENCH-NAME$ type
+   bench RESULT-AT @ EMIT-FIELD
    LF EMIT-C ;
 
 
@@ -420,12 +420,12 @@ TASK:SEMAPHORE EMPTIED              \ and the freer has emptied
 \ Run 0 records each benchmark's result; a later round that computes another
 \ one has run a miscompiled word, whose time would mean nothing. Called after
 \ the window's closing clock read, so the check is not timed.
-: KEEP ( n n -- ) {: row run :}
-   run 0= if SINK @ row RESULT-AT ! exit then
-   SINK @ row RESULT-AT @ = if exit then
+: KEEP ( n n -- ) {: bench run :}
+   run 0= if SINK @ bench RESULT-AT ! exit then
+   SINK @ bench RESULT-AT @ = if exit then
    MSG-N BUF-RESET
    s" code-bench: " MSG+
-   row ROW-NAME$ MSG+
+   bench BENCH-NAME$ MSG+
    s"  computed a different result in a later round" MSG+
    MSG MSG-N BUF-LEN@ >str EXIT-STATUS:FAILURE die ;
 
@@ -434,70 +434,70 @@ TASK:SEMAPHORE EMPTIED              \ and the freer has emptied
 \ loop; naming the bodies and timing each in its own word costs one line each
 \ and keeps every body a plain checked call.
 : TIME-HARNESS ( n -- ) {: run :}
-   TIME:THREAD-CPU-NS B-HARNESS TIME:THREAD-CPU-NS swap - HARNESS-ROW run SAMPLE !
-   HARNESS-ROW run KEEP ;
+   TIME:THREAD-CPU-NS B-HARNESS TIME:THREAD-CPU-NS swap - HARNESS-BENCH run SAMPLE !
+   HARNESS-BENCH run KEEP ;
 : TIME-ARITH ( n -- ) {: run :}
-   TIME:THREAD-CPU-NS B-ARITH TIME:THREAD-CPU-NS swap - ARITH-ROW run SAMPLE !
-   ARITH-ROW run KEEP ;
+   TIME:THREAD-CPU-NS B-ARITH TIME:THREAD-CPU-NS swap - ARITH-BENCH run SAMPLE !
+   ARITH-BENCH run KEEP ;
 : TIME-BRANCH ( n -- ) {: run :}
-   TIME:THREAD-CPU-NS B-BRANCH TIME:THREAD-CPU-NS swap - BRANCH-ROW run SAMPLE !
-   BRANCH-ROW run KEEP ;
+   TIME:THREAD-CPU-NS B-BRANCH TIME:THREAD-CPU-NS swap - BRANCH-BENCH run SAMPLE !
+   BRANCH-BENCH run KEEP ;
 : TIME-SEARCH ( n -- ) {: run :}
-   TIME:THREAD-CPU-NS B-SEARCH TIME:THREAD-CPU-NS swap - SEARCH-ROW run SAMPLE !
-   SEARCH-ROW run KEEP ;
+   TIME:THREAD-CPU-NS B-SEARCH TIME:THREAD-CPU-NS swap - SEARCH-BENCH run SAMPLE !
+   SEARCH-BENCH run KEEP ;
 : TIME-FOLD ( n -- ) {: run :}
    CLEAR-DEST
-   TIME:THREAD-CPU-NS B-FOLD TIME:THREAD-CPU-NS swap - FOLD-ROW run SAMPLE !
-   SUM-DEST FOLD-ROW run KEEP ;
+   TIME:THREAD-CPU-NS B-FOLD TIME:THREAD-CPU-NS swap - FOLD-BENCH run SAMPLE !
+   SUM-DEST FOLD-BENCH run KEEP ;
 : TIME-MOVE ( n -- ) {: run :}
    CLEAR-DEST
-   TIME:THREAD-CPU-NS B-MOVE TIME:THREAD-CPU-NS swap - MOVE-ROW run SAMPLE !
-   SUM-DEST MOVE-ROW run KEEP ;
+   TIME:THREAD-CPU-NS B-MOVE TIME:THREAD-CPU-NS swap - MOVE-BENCH run SAMPLE !
+   SUM-DEST MOVE-BENCH run KEEP ;
 : TIME-LINES ( n -- ) {: run :}
-   TIME:THREAD-CPU-NS B-LINES TIME:THREAD-CPU-NS swap - LINES-ROW run SAMPLE !
-   LINES-ROW run KEEP ;
+   TIME:THREAD-CPU-NS B-LINES TIME:THREAD-CPU-NS swap - LINES-BENCH run SAMPLE !
+   LINES-BENCH run KEEP ;
 : TIME-HEAP ( n -- ) {: run :}
    PLUG
-   TIME:THREAD-CPU-NS B-HEAP TIME:THREAD-CPU-NS swap - HEAP-ROW run SAMPLE !
+   TIME:THREAD-CPU-NS B-HEAP TIME:THREAD-CPU-NS swap - HEAP-BENCH run SAMPLE !
    UNPLUG
-   HEAP-ROW run KEEP ;
+   HEAP-BENCH run KEEP ;
 : TIME-HEAP-FIT ( n -- ) {: run :}
    PLUG OPEN-HOLE
    TIME:THREAD-CPU-NS B-HEAP TIME:THREAD-CPU-NS swap -
-   HEAP-FIT-ROW run SAMPLE !
+   HEAP-FIT-BENCH run SAMPLE !
    CLOSE-HOLE UNPLUG
-   HEAP-FIT-ROW run KEEP ;
+   HEAP-FIT-BENCH run KEEP ;
 : TIME-HEAP-1K ( n -- ) {: run :}
    TIME:THREAD-CPU-NS B-HEAP-1K TIME:THREAD-CPU-NS swap -
-   HEAP-1K-ROW run SAMPLE !
-   HEAP-1K-ROW run KEEP ;
+   HEAP-1K-BENCH run SAMPLE !
+   HEAP-1K-BENCH run KEEP ;
 
 \ A task's sample is the thread CPU it answered, timed on its own thread.
 : TIME-HEAP-TASK ( n -- ) {: run :}
    CLOSE-GATE
    0 WORKER-A START-PAIRS
    1 OPEN-GATE
-   WORKER-A JOINED HEAP-TASK-ROW run SAMPLE !
+   WORKER-A JOINED HEAP-TASK-BENCH run SAMPLE !
    0 SUMS @ SINK !
-   HEAP-TASK-ROW run KEEP ;
+   HEAP-TASK-BENCH run KEEP ;
 : TIME-HEAP-TASKS ( n -- ) {: run :}
    CLOSE-GATE
    0 WORKER-A START-PAIRS  1 WORKER-B START-PAIRS
    2 WORKER-C START-PAIRS  3 WORKER-D START-PAIRS
    TASKS-N OPEN-GATE
-   JOIN-ALL HEAP-TASKS-ROW run SAMPLE !
+   JOIN-ALL HEAP-TASKS-BENCH run SAMPLE !
    SUM-ALL SINK !
-   HEAP-TASKS-ROW run KEEP ;
+   HEAP-TASKS-BENCH run KEEP ;
 : TIME-HEAP-ACROSS ( n -- ) {: run :}
    0 FILLED TASK:SEMAPHORE-INIT  BANKS EMPTIED TASK:SEMAPHORE-INIT
    0 SUMS ['] TAKER WORKER-A TASK:ACTIVATE-WITH
    1 SUMS ['] FREER WORKER-B TASK:ACTIVATE-WITH
-   WORKER-A JOINED WORKER-B JOINED + HEAP-ACROSS-ROW run SAMPLE !
+   WORKER-A JOINED WORKER-B JOINED + HEAP-ACROSS-BENCH run SAMPLE !
    FILLED TASK:SEMAPHORE-DESTROY  EMPTIED TASK:SEMAPHORE-DESTROY
    0 SUMS @ 1 SUMS @ + SINK !
-   HEAP-ACROSS-ROW run KEEP ;
+   HEAP-ACROSS-BENCH run KEEP ;
 
-\ glibc's malloc locks once the process has made a thread, so this row's
+\ glibc's malloc locks once the process has made a thread, so this benchmark's
 \ runs come back to back before the first round: they time the process
 \ before any thread.
 HB-TARGET-LINUX? HB-TARGET-MACOS? or [if]
@@ -510,8 +510,8 @@ HB-TARGET-LINUX? HB-TARGET-MACOS? or [if]
 : B-LIBC ( -- ) LIBC-REPS LIBC-PAIRS SINK ! ;
 
 : TIME-LIBC ( n -- ) {: run :}
-   TIME:THREAD-CPU-NS B-LIBC TIME:THREAD-CPU-NS swap - LIBC-ROW run SAMPLE !
-   LIBC-ROW run KEEP ;
+   TIME:THREAD-CPU-NS B-LIBC TIME:THREAD-CPU-NS swap - LIBC-BENCH run SAMPLE !
+   LIBC-BENCH run KEEP ;
 [then]
 HB-TARGET-LINUX? HB-TARGET-MACOS? or 0= [if]
 : TIME-LIBC ( n -- ) drop ;
@@ -550,8 +550,8 @@ public
    FILL-CELLS
    RUNS 0 ?do i TIME-LIBC loop
    RUNS 0 ?do i ROUND loop
-   ROWS 0 ?do i REPORT loop
-   ROWS 0 ?do i RESULT loop ;
+   BENCH-N 0 ?do i REPORT loop
+   BENCH-N 0 ?do i RESULT loop ;
 
 ;package
 

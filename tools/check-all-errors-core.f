@@ -95,19 +95,21 @@ TYPED-VARIABLE CA-COMPOSE-ENTRY bool    \ the composed bytes are entry text
    CA-SRC-A@ CA-SRC-U @ >str 1 1 0 REJECTION:SOURCE! ;
 
 \ The token a lexer defect sits at, read out of the source at its own width: a
-\ string's opener, the token a row's rule rejects, or empty at the source's end.
+\ string's opener, the token a primitive entry's rule rejects, or empty at
+\ the source's end.
 : CA-LEX-TOKEN$ ( -- str )
    LINT-LEX:ERROR-BYTE@ {: at:n :}
    CA-SRC-A@ at +  at CA-WORD-END at - >str ;
 
-: CA-LEX-ROW? ( -- bool )
+: CA-LEX-ENTRY? ( -- bool )
    LINT-LEX:ERROR-KIND@ LINT-LEX:MALFORMED-REGISTRY = ;
 
-\ A string defect gets the load's record, a malformed row its own code and help:
-\ a caller told to close a string would look for a quote that is not there.
+\ A string defect gets the load's record, a malformed primitive entry its own
+\ code and help: a caller told to close a string would look for a quote that is
+\ not there.
 : CA-LEX-RECORD ( -- )
    CA-ARM
-   CA-LEX-ROW? IF
+   CA-LEX-ENTRY? IF
       CA-LEX-TOKEN$ LINT-LEX:ROW-LINE@ LINT-LEX:ROW-COL@ VERIFY:ROW-REJECT
    ELSE CA-LEX-TOKEN$ INTERPRETER:LITERAL-REJECT THEN
    REJECTION:KEEP

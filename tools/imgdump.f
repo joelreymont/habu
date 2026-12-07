@@ -1,6 +1,6 @@
 \ imgdump.f - habu image inspector.
 \ Run: bin/hb --load tools/imgdump.f -- <image> [image2]; --pc takes one or more
-\ addresses. One line per word: name $start $len (namespace rows carry their
+\ addresses. One line per word: name $start $len (namespace lines carry their
 \ public/private WIDs). Two images: name and length compared first, then
 \ offset-only shifts.
 

@@ -345,10 +345,10 @@ TYPED-VARIABLE JSON? bool   true JSON? ! \ records are JSON, false after `--pros
 : IDX-DEFINITION ( str str n str n n n n -- )
    {: kind:str name:str sym:n eff:str at:n end:n class:n visit:n :}
    IDX-N @ 1+ 3 * IDX-EVENTS-RESERVE
-   IDX-N @ 3 * {: row:n :}
-   sym row IDX-EVENTS !
-   at row 1+ IDX-EVENTS !
-   end row 2 + IDX-EVENTS !
+   IDX-N @ 3 * {: rec:n :}
+   sym rec IDX-EVENTS !
+   at rec 1+ IDX-EVENTS !
+   end rec 2 + IDX-EVENTS !
    1 IDX-N +! ;
 
 : IDX-LINE ( n n n -- )
@@ -371,8 +371,8 @@ TYPED-VARIABLE JSON? bool   true JSON? ! \ records are JSON, false after `--pros
 
 : IDX-SELECT ( -- )
    IDX-N @ 0 ?do
-      i 3 * {: row:n :}
-      row IDX-EVENTS @ row 1+ IDX-EVENTS @ row 2 + IDX-EVENTS @ IDX-LINE
+      i 3 * {: rec:n :}
+      rec IDX-EVENTS @ rec 1+ IDX-EVENTS @ rec 2 + IDX-EVENTS @ IDX-LINE
    loop ;
 
 : INDEX-CUR ( -- )

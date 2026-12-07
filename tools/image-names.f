@@ -20,7 +20,7 @@ variable COL-KIND variable COL-ORIGIN variable COL-SOURCE
 STRUCTURE pkg DERIVE addr
    FIELD pub n FIELD priv n FIELD name ^u8 FIELD size n
 ;STRUCTURE
-DYNAMIC-BUFFER NS-ROWS pkg
+DYNAMIC-BUFFER NS-PKGS pkg
 variable NS-N
 \ One line of a group's report, in the order its key first appears.
 STRUCTURE owner DERIVE addr
@@ -86,8 +86,8 @@ variable ATTR-GENERATED variable ATTR-UNKNOWN variable ATTR-OK
    ATTR-UNKNOWN @ bytes + ATTR-UNKNOWN ! ;
 
 : NS+ ( str -- ) {: row:str :}
-   NS-N @ 1+ NS-ROWS-RESERVE
-   NS-N @ NS-ROWS {: pkg:^ :}
+   NS-N @ 1+ NS-PKGS-RESERVE
+   NS-N @ NS-PKGS {: pkg:^ :}
    row COL-START @ NUM-COL pkg PKG-PUB !
    row COL-LEN @ NUM-COL pkg PKG-PRIV !
    row COL-NAME @ FIELD$ dup STR:LEN pkg PKG-SIZE ! STR:DATA pkg PKG-NAME !
@@ -236,7 +236,7 @@ private
    wid 0= if s" global" exit then
    wid -1 = if s" -" exit then
    NS-N @ 0 ?do
-      i NS-ROWS {: pkg:^ :}
+      i NS-PKGS {: pkg:^ :}
       pkg PKG-PUB @ wid = pkg PKG-PRIV @ wid = or if
          pkg PKG-NAME @ pkg PKG-SIZE @ >str unloop exit
       then

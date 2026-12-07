@@ -73,10 +73,10 @@ DYNAMIC-BUFFER CHK-SRC-MEM u8
 DYNAMIC-BUFFER CHK-RUN-MEM u8
 DYNAMIC-BUFFER CHK-SEL-SRC-MEM u8
 DYNAMIC-BUFFER CHK-REPORT-MEM u8
-\ Each positional path whole: CHK-POS-MEM holds its bytes, CHK-POS-ROWS its
+\ Each positional path whole: CHK-POS-MEM holds its bytes, CHK-POS-SPANS its
 \ offset then length. CHK-POS-SET may move a span an earlier CHK-POS$ answered.
 DYNAMIC-BUFFER CHK-POS-MEM u8
-DYNAMIC-BUFFER CHK-POS-ROWS n
+DYNAMIC-BUFFER CHK-POS-SPANS n
 variable CHK-ARG-I
 variable CHK-POS-N
 variable CHK-POS-U
@@ -253,17 +253,17 @@ variable CHK-EXP-OUT-U
 
 \ Positional path idx; every caller passes an idx from 0 below CHK-POS-N.
 : CHK-POS$ ( n -- str ) {: idx:n :}
-   idx 2 * CHK-POS-ROWS @ CHK-POS-MEM
-   idx 2 * 1+ CHK-POS-ROWS @ >str ;
+   idx 2 * CHK-POS-SPANS @ CHK-POS-MEM
+   idx 2 * 1+ CHK-POS-SPANS @ >str ;
 
 : CHK-POS-SET ( str n -- ) {: s:str idx:n :}
    CHK-POS-U @ {: off:n :}
    off s STR:LEN + 1+ CHK-POS-MEM-RESERVE
    s STR:DATA off CHK-POS-MEM s STR:LEN BYTE-COPY
    off s STR:LEN + CHK-POS-U !
-   idx 2 * {: row:n :}
-   row 2 + CHK-POS-ROWS-RESERVE
-   off row CHK-POS-ROWS !  s STR:LEN row 1+ CHK-POS-ROWS ! ;
+   idx 2 * {: at:n :}
+   at 2 + CHK-POS-SPANS-RESERVE
+   off at CHK-POS-SPANS !  s STR:LEN at 1+ CHK-POS-SPANS ! ;
 
 : CHK-ADD-POS ( str -- )
    CHK-POS-N @ CHK-POS-SET
@@ -585,7 +585,7 @@ private
 \ file below it (src/core/include.f SEARCH-ROOTS), and resolve them there.
 \ Boot-owned dependencies are recorded portably relative to the current tree.
 \ Materializing their canonical absolute spelling makes the child miss its boot
-\ row and reload a family such as option; paths outside the tree remain
+\ entry and reload a family such as option; paths outside the tree remain
 \ absolute and retain their distinct application identity.
 : CHK-APPEND-LISTED ( str -- )
    SOURCE-ROOT:CWD$ SOURCE-ROOT:RELATIVE CHK-APPEND-ENTRY ;
