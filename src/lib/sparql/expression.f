@@ -735,9 +735,10 @@ defer ORDER-CONDITION ( ^syntax [ ^syntax -- bool ] -- n )
 \ Whether two nodes are one variable, or constants that are one term.
 : SAME-NODE? ( ^syntax n n -- bool )
    {: state a:n b:n :}
-   state a VARIABLE? {: var:bool :}
-   state b VARIABLE? var xor if false exit then
-   var if state a b ONE-NAME? exit then
+   state a NODE-K {: k:n :}
+   state b NODE-K k <> if false exit then
+   k N-VAR = if state a NODE-VALUE@ state b NODE-VALUE@ = exit then
+   k N-BNODE = if state a b ONE-NAME? exit then
    a b = ;
 
 : HEADED? ( ^syntax n -- bool )

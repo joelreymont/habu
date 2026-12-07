@@ -847,12 +847,10 @@ ENUM row-test scoped unscoped untested ;ENUM
 \ Whether the row is the source's by its subject slot for the node.
 : ROW-OF? ( ^plan ^subject-row n ^source -- bool )
    {: plan row:^ node:n src:^ :}
+   plan TREE row SUBJECT-ROW-NODE @ node SAME-NODE? 0= if false exit then
    row SUBJECT-ROW-FROM @ src SOURCE-ORIGIN @ ORIGIN-FROM @ STR:=
    0= if false exit then
-   row SUBJECT-ROW-SLOT @ src SOURCE-S @ @ SAME-SLOT? 0= if
-      false exit
-   then
-   plan TREE row SUBJECT-ROW-NODE @ node SAME-NODE? ;
+   row SUBJECT-ROW-SLOT @ src SOURCE-S @ @ SAME-SLOT? ;
 
 \ The group's row the reader's records read for its subject, else -1.
 : FIND-ROW ( ^plan ^reader ^relation -- n )
