@@ -116,6 +116,7 @@ variable SAVED-COMMA-BASE
 variable SAVED-DATUM
 variable SAVED-LASTC
 variable SAVED-CURRENT
+variable SAVED-WIDN                  \ read before MOVE-IN mints the space's wordlists
 variable SAVED-FLAGS                 \ hb's newest record's flags (NEWEST-FLAGS)
 \ hb's GENIO-ABI band: a device a build selects has its handler in the space.
 GENIO-ABI:END GENIO-ABI:OUT-CELL - BUFFER: SAVED-ROUTING
@@ -5019,6 +5020,7 @@ TYPED-VARIABLE EXITER [ -- ]
 \ DATA-FLOOR-CELL is an offset from hb's data-base (layout.f). The wordlists
 \ come before any host cell moves: `wordlist` throws E-OVERLAY-OPEN in a replay.
 : MOVE-IN ( -- )
+   WIDN-CELL HOST@ SAVED-WIDN !
    wordlist wordlist negate wordlist {: global:n ns:n types:n :}
    ndict@ FIRST-REC !
    SAVE
@@ -5782,6 +5784,7 @@ EXPORT CHECK:DROP-FACTS
    SAVED-COMMA-BASE @ COMMA-BASE-CELL HOST!
    SAVED-DATUM @ POINTER-STORAGE:DATUM-CELL HOST!
    SAVED-LASTC @ LASTC-CELL HOST!
+   SAVED-WIDN @ WIDN-CELL HOST!
    SAVED-ROUTING  data-base BYTE-VIEW GENIO-ABI:OUT-CELL +
    GENIO-ABI:END GENIO-ABI:OUT-CELL - BYTE-COPY
    SAVED-POLICY  data-base BYTE-VIEW POLICY-NDICT-CELL +  POLICY-BAND-BYTES BYTE-COPY

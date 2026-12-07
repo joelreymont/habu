@@ -413,6 +413,23 @@ CASE-S
 
 CASE-V
 
+\ A body that makes a package and a wordlist of its own: the close gives their
+\ ids back, so hb's next wordlist id is the one it would be had the build not run.
+variable WID0
+
+: BODY-W ( -- )
+   s" package LK-W public : W-WORD ( -- ) ; ;package" evaluate-closed
+   wordlist drop ;
+
+: CASE-W ( -- )
+   TAKE-HOST  wordlist WID0 !
+   [: BODY-W ;] BUILD
+   wordlist WID0 @ 1 + T=
+   HOST-CHECK
+   s" w: a build's close gives back the wordlist ids it took" SAY ;
+
+CASE-W
+
 variable T-AT                        \ LK-T0's record index, below the build's first
 : LK-T0 ( -- n ) 7 ;
 
