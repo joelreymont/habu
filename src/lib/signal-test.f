@@ -310,10 +310,7 @@ FUNCTION: WAITPID-CALL waitpid ( n ^u8 n -- i32 )
    [: SIGNAL:SIGUSR1 SIGNAL:IGNORE ;] E-SIGNAL-STATE TTHROWSQ
 
    s" RELEASE before INIT is rejected by name" T-LABEL
-   [: SIGNAL:RELEASE drop ;] E-SIGNAL-STATE TTHROWSQ
-
-   s" CATCH-STOPS before INIT is rejected by name" T-LABEL
-   [: SIGNAL:CATCH-STOPS ;] E-SIGNAL-STATE TTHROWSQ ;
+   [: SIGNAL:RELEASE drop ;] E-SIGNAL-STATE TTHROWSQ ;
 
 : ARMED-CASE ( -- )
    s" INIT armed the fd word with a descriptor" T-LABEL
@@ -330,6 +327,15 @@ FUNCTION: WAITPID-CALL waitpid ( n ^u8 n -- i32 )
 
    s" a second INIT without RELEASE is rejected by name" T-LABEL
    [: SIGNAL:INIT ;] E-SIGNAL-STATE TTHROWSQ ;
+
+\ The facility already ON, as a program that caught SIGUSR1 before its stops.
+: STOPS-CASE ( -- )
+   s" CATCH-STOPS after INIT and a CATCH is not rejected" T-LABEL
+   [: SIGNAL:CATCH-STOPS ;] 0 TTHROWSQ
+
+   s" ... and SIGTERM's handler is the engine's stub" T-LABEL
+   SIGNAL:SIGTERM REINSTALL
+   OLD-HANDLER SIGNAL-ABI:STUB T= ;
 
 : CAUGHT-CASE ( -- )
    SIGNAL:SIGUSR1 REINSTALL
@@ -708,6 +714,7 @@ public
    ARMED-CASE
    SIGNAL:SIGUSR1 SIGNAL:CATCH
    SIGNAL:SIGUSR2 SIGNAL:CATCH
+   STOPS-CASE
    CAUGHT-CASE
    DELIVERED-CASE
    ORDER-CASE

@@ -715,7 +715,7 @@ false GT-POOL-CATCHING !
 
 : GT-POOL-CATCH-SIGNALS ( -- )
    GT-POOL-CATCHING @ if exit then
-   SIGNAL:INIT SIGNAL:CATCH-STOPS
+   SIGNAL:CATCH-STOPS
    true GT-POOL-CATCHING ! ;
 
 \ A start step the host rejected: the child, rejected, keeps the step and errno;

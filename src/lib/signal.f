@@ -13,6 +13,9 @@
 \   OFF  INIT      -> ON         the pipe opened, then the fd word armed
 \   ON   CATCH n   -> n STUBBED  the STUBBED bit set, then the stub installed
 \   ON   IGNORE n  -> n IGNORED  the ignore installed, then the STUBBED bit cleared
+\   ON   CATCH-STOPS -> ON       SIGTERM, SIGINT and SIGHUP each STUBBED unless
+\                                IGNORED
+\   OFF  CATCH-STOPS -> ON       INIT, then as ON CATCH-STOPS
 \   ON   RELEASE   -> OFF        defaults back, fd word 0, stubs waited out, pipe
 \                                drained and closed: a number written before
 \                                DISARM is drained, a later signal reaches its
@@ -370,8 +373,8 @@ public
 \ program that runs children or makes scratch ends where it stands, and what it
 \ started and made outlives it: a spawned child that is not REAPED leads a
 \ process group of its own (src/lib/process.f) and runs on under init, and
-\ nothing removes the scratch. Such a program calls INIT, then CATCH-STOPS
-\ before it starts either, asks TAKE wherever it waits, and answers a signal by
+\ nothing removes the scratch. Such a program calls CATCH-STOPS before it
+\ starts either, asks TAKE wherever it waits, and answers a signal by
 \ ending what it started, then DIE-OF, which runs the exit actions and so removes
 \ the paths registered for removal (src/lib/fs-mutate.f). The gate root
 \ (test/gate-pool.f), the pg cluster (test/db/pg-cluster.f) and check.f
@@ -389,6 +392,7 @@ private
 public
 
 : CATCH-STOPS ( -- )
+   READY @ 0= if INIT then
    SIGTERM CATCH-STOP
    SIGINT CATCH-STOP
    SIGHUP CATCH-STOP ;

@@ -461,7 +461,7 @@ false STOPPED !
 \ server that ran the cases may write.
 : MAIN ( -- )
    OPEN-HOLD
-   SIGNAL:INIT SIGNAL:CATCH-STOPS
+   SIGNAL:CATCH-STOPS
    s" initdb" INITDB TOOL INITDB-U !
    s" postgres" POSTGRES TOOL POSTGRES-U !
    MAKE-DIRS TEXTS!
