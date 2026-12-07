@@ -1,8 +1,8 @@
-\ pg-kill-test.f - a pg row the pool kills leaves no server process, no
+\ pg-kill-test.f - a pg child the pool kills leaves no server process, no
 \ shared-memory segment and no socket directory behind. It runs
-\ test/db/pg-cluster.f as a pool's one row with test/db/pg-hold.f as its case
+\ test/db/pg-cluster.f as a pool's one child with test/db/pg-hold.f as its case
 \ file, which reports the socket directory and SysV segment and waits in
-\ pg_sleep; the pool's walk starts at the row's child and this test sees the
+\ pg_sleep; the pool's walk starts at the child and this test sees the
 \ tree only through its FIFO.
 
 require src/lib/error.f
@@ -53,7 +53,7 @@ PROCESS:NO-FD FIFO-RD !
 
 : FIFO$ ( -- str )    FIFO FIFO-U @ >str ;
 
-\ A new FIFO for the case, its read end open before the row starts, so the
+\ A new FIFO for the case, its read end open before the child starts, so the
 \ harness's open of the write end does not wait. The harness and the case
 \ engine open it by path (PG_HOLD_FIFO), the harness maps it into initdb and the
 \ postmaster, and every process the postmaster forks inherits it (measured:
@@ -130,9 +130,9 @@ PROCESS:NO-FD FIFO-RD !
    s" pg-kill: segment " type SHMID FMT:.INT
    s"  outlived its server; `ipcrm -m " type SHMID FMT:.INT
    s" ` removes it" type cr ;
-\ End of file: nothing under the row holds the write end. A failed read or poll
-\ answers false. A FIFO no writer has opened reads end of file too, so it means
-\ anything only after the case's report.
+\ End of file: nothing under the child holds the write end. A failed read or
+\ poll answers false. A FIFO no writer has opened reads end of file too, so it
+\ means anything only after the case's report.
 : GONE? ( -- bool )
    FIFO-DONE @ if true exit then
    FIFO-RD @ >FD -1 TEST-FIFO:EOF-WITHIN {: eof:n :}
@@ -143,8 +143,8 @@ PROCESS:NO-FD FIFO-RD !
 : REPORT-ENV ( -- )
    s" PG_HOLD_FIFO" FIFO$ PROC-ENV+ ;
 
-\ The case ends the row itself once the case file has reported.
-: ROW-START ( -- )
+\ The case ends the child itself once the case file has reported.
+: CHILD-START ( -- )
    OPEN-FIFO
    PROC-ARGV-ENV-RESET
    s" --load" PROC-ARGV+
@@ -153,19 +153,19 @@ PROCESS:NO-FD FIFO-RD !
    s" test/db/pg-hold.f" PROC-ARGV+
    REPORT-ENV
    PROC-ENV-INHERIT-MISSING
-   ENGINE-CANDIDATE:PATH$ s" pg row" GT-POOL-START ;
+   ENGINE-CANDIDATE:PATH$ s" pg child" GT-POOL-START ;
 
-\ The row runs two pools deep (the gate's and this file's); its server starting
-\ and reporting is the check.
+\ The child runs two pools deep (the gate's and this file's); its server
+\ starting and reporting is the check.
 : EXPECT-LIVE ( -- )
    s" the case reported the server's socket directory and segment" T-LABEL
    REPORT-READ? TTRUE
-   s" the socket directory is there while the row runs" T-LABEL
+   s" the socket directory is there while the child runs" T-LABEL
    REPORTED @ if SOCKETS$ FS:EXISTS? else false then TTRUE
-   s" the server's shared-memory segment is there while the row runs" T-LABEL
+   s" the server's shared-memory segment is there while the child runs" T-LABEL
    REPORTED @ if SEGMENT? else false then TTRUE ;
 
-\ Asked once the pool has ended the row; each catches one way a kill leaks:
+\ Asked once the pool has ended the child; each catches one way a kill leaks:
 \ - a postmaster outside the tree: pg_ctl (or a shell's `&`, a setsid) leaves
 \   it in a session of its own under init, out of the walk's reach
 \   (src/lib/process-tree.f), running until its lock-file recheck notices the
@@ -181,17 +181,17 @@ PROCESS:NO-FD FIFO-RD !
 \   segments host-wide (32 here), so each one left is one PostgreSQL fewer on
 \   the host for good (measured: one per kill). The segment is postmaster.pid
 \   line 7;
-\ - directories a SIGKILL leaves: the socket directory and the row's scratch,
+\ - directories a SIGKILL leaves: the socket directory and the child's scratch,
 \   which holds the data directory.
 \ Not asserted: a kill racing the postmaster's spawn (the walk's macOS limit for
 \ a spawn blocked in the kernel remains); a root that has not ended inside
 \ test/gate-pool.f GT-POOL-GRACE-MS (walked and killed as it stands); a kill
 \ during initdb, whose backend holds a segment (the harness sends initdb
-\ SIGTERM; a case would need initdb slowed past the grace); two rows colliding
-\ (no TCP port; mkdir fails on an existing name). test/db/pg-cluster.f ends red
-\ unless its server's clean stop exits 0.
+\ SIGTERM; a case would need initdb slowed past the grace); two children
+\ colliding (no TCP port; mkdir fails on an existing name).
+\ test/db/pg-cluster.f ends red unless its server's clean stop exits 0.
 : EXPECT-GONE ( -- )
-   s" no process under the row is left" T-LABEL
+   s" no process under the child is left" T-LABEL
    GONE? TTRUE
    s" the server's shared-memory segment is gone" T-LABEL
    REPORTED @ if SEGMENT? 0= else false then {: freed:bool :}
@@ -199,20 +199,20 @@ PROCESS:NO-FD FIFO-RD !
    freed 0= REPORTED @ and if SEGMENT-LEFT. then
    s" the socket directory is gone" T-LABEL
    REPORTED @ if SOCKETS$ FS:EXISTS? 0= else false then TTRUE
-   s" the row's scratch, and the data directory in it, is gone" T-LABEL
+   s" the child's scratch, and the data directory in it, is gone" T-LABEL
    0 >IDX GT-POOL-TMP$ FS:EXISTS? TFALSE ;
 
-\ The case ends the live row with GT-POOL-KILL-ALL, how a signalled gate root
-\ ends its rows (test/gate-pool.f GT-POOL-SIGNAL-DIE).
+\ The case ends the live child with GT-POOL-KILL-ALL, how a signalled gate root
+\ ends its children (test/gate-pool.f GT-POOL-SIGNAL-DIE).
 : KILL-ALL-BODY ( -- )
-   ROW-START
+   CHILD-START
    EXPECT-LIVE
    GT-POOL-KILL-ALL
    EXPECT-GONE ;
 
 \ What a failed case owes. A server the kill missed stops itself once its
 \ lock-file recheck, which runs once a minute, finds its data directory gone,
-\ so the row's directories go first. The socket directory the case reported
+\ so the child's directories go first. The socket directory the case reported
 \ goes last, wherever it was, even when a step before it throws.
 : SWEEP ( -- )
    [: 0 >IDX GT-POOL-CHILD-TMP-REMOVE
@@ -230,7 +230,7 @@ PROCESS:NO-FD FIFO-RD !
       [: FIFO-DONE @ 0= if SWEEP then ;] finally ;]
    [: FIFO-RD PROCESS:CLOSE-CELL ;] finally ;
 
-\ The pool is reset before the body: GT-POOL-KILL-ALL reads the row table the
+\ The pool is reset before the body: GT-POOL-KILL-ALL reads the child table the
 \ reset makes.
 : POOL-RESET ( -- )
    GT-POOL-RESET

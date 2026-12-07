@@ -2667,7 +2667,7 @@ sections above.
   address in one variant's cell and a number or quotation in another's at the
   same cell cannot be relocated; a tag, an enum and a byte buffer's cells count
   as numbers. `SUMTYPE zmix VARIANT ref ^n ;VARIANT VARIANT num n ;VARIANT
-  ;SUMTYPE` in `1 TYPED-BUFFER ZAM-ROW zmix` is rejected `E-BAD-STORAGE` ("holds
+  ;SUMTYPE` in `1 TYPED-BUFFER ZAM-BUF zmix` is rejected `E-BAD-STORAGE` ("holds
   an address and a number in cell 0 of an element, each in another variant");
   `option<^n>` loads, since `none` uses no cell. Scratch storage is not saved
   and takes any sum.
