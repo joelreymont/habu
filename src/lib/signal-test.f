@@ -75,7 +75,6 @@ $FFFFFFFF constant INT-MASK        \ sa_flags is an int; the cell read carries i
 120 constant TASK-SLEEP-MS
 
 400 constant RACE-WINDOW-MS        \ the window both racing tasks give their WAIT
-250 constant RACE-SLACK-MS         \ what a loaded host may add to it
 80 constant RACE-ARM-MS            \ both tasks are inside poll before the raise
 1 constant RACE-SIGNAL             \ the kinds a racing task records
 2 constant RACE-TIMEOUT
@@ -480,8 +479,10 @@ FUNCTION: WAITPID-CALL waitpid ( n ^u8 n -- i32 )
    s" ... and the one that answered carried the number raised" T-LABEL
    A-SIGNO @ B-SIGNO @ + SIGNAL:SIGUSR1 T=
 
-   s" the loser closed on its own deadline, not on the next signal" T-LABEL
-   A-MS @ B-MS @ max RACE-WINDOW-MS RACE-SLACK-MS + <= TTRUE ;
+   \ A host may run the loser late, so only the lower bound holds; a loser
+   \ parked in read for the next signal never joins.
+   s" the loser waited out its whole window after its rejected read" T-LABEL
+   A-KIND @ RACE-TIMEOUT = if A-MS @ else B-MS @ then RACE-WINDOW-MS >= TTRUE ;
 
 \ They install through the one SA-ACT and read back the one SA-OLD, so a second
 \ task in either would be overwriting a record the owner is using. FD shares
