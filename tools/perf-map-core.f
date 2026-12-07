@@ -10,7 +10,6 @@ require src/lib/fs.f
 require src/lib/engine-id.f
 require src/lib/heap.f
 require src/lib/vector.f
-require src/lib/crypto/sha256.f
 require src/core/exit-status.f
 require tools/image-names.f
 
@@ -158,16 +157,14 @@ CAST: XT>N ( xt -- n )
    at 0 < if map MAP-STOP then
    ['] + XT>N at - BASE ! ;
 
-\ Whether the loaded map names the file at hb by its SHA-256: another build's
-\ map can agree at `+` and differ after it.
+\ Whether the loaded map was written with the file at hb: another build's map
+\ can agree at `+` and differ after it.
 : SAME-IMAGE? ( str -- bool )
    {: hb:str :}
    HEAP:ALLOCATOR VEC:NEW-BYTES {: file:^ :}
-   HEAP:ALLOCATOR VEC:NEW-BYTES {: hash:^ :}
    hb file FS:READ-FILE+ drop
-   file VEC:BYTES hash SHA256:HEX+
-   hash VEC:BYTES IMAGE-NAMES:IMAGE-HASH$ STR:=
-   file VEC:DELETE  hash VEC:DELETE ;
+   file VEC:BYTES IMAGE-NAMES:MAP-OF?
+   file VEC:DELETE ;
 
 public
 \ Reads the map once; a missing or unreadable one, or one of another image,

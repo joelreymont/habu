@@ -8,6 +8,9 @@ require src/lib/string.f
 require src/lib/memory.f
 require src/lib/fs.f
 require src/lib/fmt.f
+require src/lib/heap.f
+require src/lib/vector.f
+require src/lib/crypto/sha256.f
 require src/core/exit-status.f
 
 package IMAGE-NAMES
@@ -190,8 +193,7 @@ public
    INDEX-NAMESPACES ;
 
 \ The ordered rows must tile the physical app/code region without a duplicate
-\ or a gap; a map from another image attributes nothing unless they do. An
-\ alias row names code a row before it charged.
+\ or a gap. An alias row names code a row before it charged.
 : CODE-ATTR ( n -- bool ) {: size:n :}
    0 ATTR-TOTAL ! 0 ATTR-BAKED ! 0 ATTR-LOADED !
    0 ATTR-GENERATED ! 0 ATTR-UNKNOWN ! 0 ATTR-OK !
@@ -401,5 +403,14 @@ public
 : IMAGE-HASH$ ( -- str )
    LOADED? 0= if s" " exit then
    HASH HASH-LEN >str ;
+
+\ Whether the loaded map was written with the image whose bytes these are;
+\ false when no map is loaded.
+: MAP-OF? ( str -- bool )
+   {: img:str :}
+   HEAP:ALLOCATOR VEC:NEW-BYTES {: hash:^ :}
+   img hash SHA256:HEX+
+   hash VEC:BYTES IMAGE-HASH$ STR:=
+   hash VEC:DELETE ;
 
 ;package

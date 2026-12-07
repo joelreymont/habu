@@ -15,6 +15,7 @@ require src/lib/vector.f
 require src/lib/engine-id.f
 require src/lib/process.f
 require src/lib/process-argv.f
+require src/lib/process-command.f
 require test/pcap-result.f
 require tools/image-names.f
 require tools/perf-map-core.f
@@ -125,13 +126,20 @@ variable COPY-U
    VEC:BYTES STR:DATA HASH-AT + {: at:^ :}
    IMAGE-NAMES:IMAGE-HASH$ STR:LEN 0 ?do [char] 0 at i + c! loop ;
 
-: STALE-COPY ( -- )
+: OWN-MAP ( -- ^VEC:vector<u8> )
+   HEAP:ALLOCATOR VEC:NEW-BYTES {: map:^ :}
+   ENGINE-ID:OWN-PATH IMAGE-NAMES:MAP$ drop map FS:READ-FILE+ drop
+   map ;
+
+: ENGINE-COPY ( -- )
    s" perf-map-stale" FS:MKTEMP-DIR {: dir:str :}
    dir FS:CLEANUP-TREE+
    dir s" hb" COPY FS:JOIN-PATH COPY-U !
-   ENGINE-ID:OWN-PATH COPY$ FS:COPY-FILE-STREAM  COPY$ FS:CHMOD-X
-   HEAP:ALLOCATOR VEC:NEW-BYTES {: map:^ :}
-   ENGINE-ID:OWN-PATH IMAGE-NAMES:MAP$ drop map FS:READ-FILE+ drop
+   ENGINE-ID:OWN-PATH COPY$ FS:COPY-FILE-STREAM  COPY$ FS:CHMOD-X ;
+
+: STALE-COPY ( -- )
+   ENGINE-COPY
+   OWN-MAP {: map:^ :}
    map HASH-ZERO
    COPY$ IMAGE-NAMES:MAP$ drop map VEC:BYTES FS:WRITE-ALL
    map VEC:DELETE ;
@@ -145,6 +153,76 @@ variable COPY-U
    rc EXIT-STATUS:NOINPUT T=
    ERR erru >str s" perf-map: cannot read " STR:CONTAINS? TTRUE ;
 
+\ ---- engine-size and a map of another image -----------------------------------
+\ A map with no rows names another hash: CONTAINER rejects it first unless
+\ the image check comes before measuring.
+: AFTER-LINE ( str -- str )
+   STR:LF STR:CUT {: line:str rest:str ok:bool :} rest ;
+
+\ The bytes of text before its suffix tail.
+: BEFORE ( str str -- str )
+   {: text:str tail:str :}
+   text 0 text STR:LEN tail STR:LEN - STR:SLICE ;
+
+\ The engine's map cut after its columns line, with its hash zeroed.
+: ROWLESS-MAP ( -- )
+   OWN-MAP {: map:^ :}
+   map HASH-ZERO
+   map VEC:BYTES {: text:str :}
+   COPY$ IMAGE-NAMES:MAP$ drop
+   text  text AFTER-LINE AFTER-LINE AFTER-LINE  BEFORE FS:WRITE-ALL
+   map VEC:DELETE ;
+
+: NO-IMAGE-MAP ( -- )
+   OWN-MAP {: map:^ :}
+   map VEC:BYTES {: text:str :}
+   text AFTER-LINE {: rest:str :}
+   COPY$ IMAGE-NAMES:MAP$ drop {: path:str :}
+   path  text rest BEFORE FS:WRITE-ALL
+   path  rest AFTER-LINE FS:APPEND-FILE
+   map VEC:DELETE ;
+
+: SIZE-RUN ( CMD:command str -- CMD:command n )
+   {: img:str :}
+   CMD:RESET
+   s" --load" CMD:ARG+  s" tools/engine-size.f" CMD:ARG+
+   s" --" CMD:ARG+  img CMD:ARG+
+   ENGINE-ID:OWN-PATH PROCESS:WAIT-FOREVER CMD:RUN-OUTCOME
+   PROCESS:ENDING>RC RC>N ;
+
+: SAID-OTHER? ( CMD:command -- CMD:command bool )
+   CMD:ERR$
+   s" does not name this image: rebuild the image to write its map"
+   STR:CONTAINS? ;
+
+: T-SIZE-HASH-DIGITS ( CMD:command -- CMD:command )
+   STALE-COPY
+   COPY$ SIZE-RUN {: rc:n :}
+   s" engine-size rejects a map naming another image's hash" T-LABEL
+   rc EXIT-STATUS:DATAERR T=  SAID-OTHER? TTRUE ;
+
+: T-SIZE-OTHER-MAP ( CMD:command -- CMD:command )
+   ENGINE-COPY  ROWLESS-MAP
+   COPY$ SIZE-RUN {: rc:n :}
+   s" engine-size rejects a rowless map of another image" T-LABEL
+   rc EXIT-STATUS:DATAERR T=  SAID-OTHER? TTRUE ;
+
+: T-SIZE-NO-IMAGE ( CMD:command -- CMD:command )
+   ENGINE-COPY  NO-IMAGE-MAP
+   COPY$ SIZE-RUN {: rc:n :}
+   s" engine-size rejects a map that names no image" T-LABEL
+   rc EXIT-STATUS:DATAERR T=  SAID-OTHER? TTRUE ;
+
+: T-SIZE-OWN-MAP ( CMD:command -- CMD:command )
+   ENGINE-ID:OWN-PATH SIZE-RUN {: rc:n :}
+   s" engine-size measures the engine with its own map" T-LABEL
+   rc 0 T=  CMD:ERR$ STR:LEN 0 T=
+   CMD:OUT$ s\" \ntotal\t" STR:CONTAINS? TTRUE ;
+
+: SIZE-CASES ( -- )
+   [: T-SIZE-HASH-DIGITS T-SIZE-OTHER-MAP T-SIZE-NO-IMAGE T-SIZE-OWN-MAP ;]
+   CMD:WITH-COMMAND ;
+
 : RUN ( -- )
    FS:CLEANUP-RESET
    PERF-MAP:ARM
@@ -157,6 +235,7 @@ variable COPY-U
    T-PROGRAM-WORD-STAYS-HEX
    T-PID-NOT-AN-ADDRESS
    T-OTHER-IMAGE-STOPS
+   SIZE-CASES
    FS:CLEANUP-RUN
    T-REPORT ;
 

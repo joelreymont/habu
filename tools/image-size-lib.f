@@ -215,18 +215,29 @@ variable OTHER-SIZE
    {: name:str bytes:n :}
    name type TAB bytes FMT:.U TAB bytes SHARE cr ;
 
-public
-
-: MEASURE ( str -- )
+: LOAD-IMAGE ( str -- )
    {: path:str :}
    path READ-IMAGE
    REJECT
    OPEN
    path MAP-CHECK
-   path IMAGE-NAMES:LOAD
+   path IMAGE-NAMES:LOAD ;
+
+: CLASSIFY ( -- )
    CONTAINER
    MAP-CLASSES
    SUMS ;
+
+: OTHER-IMAGE ( str -- )
+   IMAGE-NAMES:MAP$ drop {: map:str :}
+   2 s" image-size: " write drop  2 map write drop
+   s"  does not name this image: rebuild the image to write its map"
+   EXIT-STATUS:DATAERR die ;
+
+public
+
+: MEASURE ( str -- )
+   LOAD-IMAGE CLASSIFY ;
 
 : TOTAL-BYTES ( -- n ) ILEN @ ;
 : CODE-BYTES ( -- n ) CODE-SIZE @ ;
@@ -260,7 +271,10 @@ public
    SCRIPT-ARGC 1 <> if
       s" usage: <engine> --load tools/engine-size.f -- <program>" EXIT-STATUS:USAGE die
    then
-   0 SCRIPT-ARGV$ MEASURE
+   0 SCRIPT-ARGV$ {: path:str :}
+   path LOAD-IMAGE
+   IMG@ ILEN @ >str IMAGE-NAMES:MAP-OF? 0= if path OTHER-IMAGE then
+   CLASSIFY
    REPORT ;
 
 ;package
