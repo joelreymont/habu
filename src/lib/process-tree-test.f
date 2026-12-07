@@ -354,8 +354,8 @@ PROCESS:NO-FD PING-WR !
    [: RESUME-BODY ;] [: RESUME-END ;] finally ;
 
 \ HALF-SPAWN, Linux only: the spawner waits, in state D, for the exec of its
-\ CLONE_VFORK child, which stops before any exec, beside a sibling thread that
-\ idles or spins. The walk must still settle.
+\ CLONE_VFORK child, which stops before any exec, beside a spinning sibling
+\ thread. The walk must still settle.
 
 19 constant SIGSTOP-LINUX
 $4000 constant CLONE-VFORK
@@ -363,7 +363,6 @@ $4000 constant CLONE-VFORK
 512 constant HALF-STAT-CAP
 
 TASK:MIN-STACK TASK:TASK SIBLING
-TYPED-VARIABLE SIBLING-BODY [ -- ]
 create HALF-STAT HALF-STAT-CAP allot
 variable SPAWNER
 variable HALF-CHILD                  \ the child's pid, as it wrote it
@@ -385,17 +384,13 @@ FUNCTION: RAW-CLONE syscall ( n n n n n n -- n ) 1 VARIADIC ;FUNCTION
    HALF-WR @ HALF-CHILD BYTE-VIEW CELL >str write drop
    begin getpid SIGSTOP-LINUX kill drop again ;
 
-: IDLE ( -- )
-   begin TASK:WAIT again ;
-
 : SPIN ( -- )
    begin again ;
 
-\ The sibling takes no stop sent to the process: the main thread, which cannot
-\ stop before the exec, is given it. A spinning one shows that stop pending and
-\ runs on: a walk that took it for stopping would never end.
+\ The process's stop goes to the main thread, which cannot take it before the
+\ exec: the sibling shows it pending and spins on until sent a stop of its own.
 : SPAWNER-RUN ( -- )
-   SIBLING-BODY @ SIBLING TASK:ACTIVATE
+   ['] SPIN SIBLING TASK:ACTIVATE
    CLONE-NR CLONE-VFORK SIGCHLD-LINUX or 0 0 0 0 RAW-CLONE
    0= if HALF-CHILD-RUN then
    s" " 1 die ;
@@ -486,9 +481,7 @@ FUNCTION: RAW-CLONE syscall ( n n n n n n -- n ) 1 VARIADIC ;FUNCTION
       PROCESS:NO-PID SPAWNER !
    then ;
 
-: HALF-SPAWN ( [ -- ] -- )
-   SIBLING-BODY !
-   [: HALF-BODY ;] [: HALF-END ;] finally ;
+: HALF-SPAWN ( -- ) [: HALF-BODY ;] [: HALF-END ;] finally ;
 
 \ ENDED: a reaped process's /proc files are gone, which CATCHES? and CPU-NS
 \ read as a process that ended, never as a rejection that throws.
@@ -639,8 +632,7 @@ variable IDLE-COPY-U
    NESTED
    RUNS
    HB-TARGET-MACOS? 0= if
-      ['] IDLE HALF-SPAWN
-      ['] SPIN HALF-SPAWN
+      HALF-SPAWN
       s" process-tree-test: the rejection cases need macOS sandbox-exec" type cr
       exit
    then

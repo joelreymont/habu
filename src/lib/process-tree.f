@@ -32,10 +32,12 @@ split-str
 \ QUIET-PASSES passes in a row that find every member settled and none new. A
 \ member found running is stopped again, on every host.
 \ A RUNNABLE THREAD WITH ITS OWN STOP PENDING IS STOPPING: it returns to none of
-\ its own code, but may still be finishing a spawn, so it is not settled. A pass
-\ that adds no member and finds threads stopping but none awake does not count
-\ toward the limit, and the walk then sleeps, to leave them the CPU. macOS shows
-\ no pending stop: there a runnable thread is awake, and every pass counts.
+\ its own code, but may still be finishing a spawn, so it is not settled. So is
+\ a runnable thread with SIGKILL pending or in its exit, which drops every stop:
+\ its death resumes any stopped group it orphans. A pass that adds no member and
+\ finds threads stopping but none awake does not count toward the limit, and the
+\ walk then sleeps, to leave them the CPU. macOS shows no pending stop: there a
+\ runnable thread is awake, and every pass counts.
 \ A pass that adds a member or finds one awake cuts the walk off once the passes
 \ that count have taken SETTLE-MS of its thread's CPU time: the members are
 \ killed as they stand, and one line, in one write, says so on fd 2. Wall time
@@ -288,6 +290,7 @@ FUNCTION: PID-INFO proc_pidinfo ( n n n ^u8 n -- i32 ) ;FUNCTION
 32 constant TASK-DIR-CAP
 $29 constant CLOSE-PAREN
 10 constant RADIX
+4 constant PF-EXITING               \ in a stat line's flags, field 9
 
 create STAT STAT-CAP SCRATCH-ALLOT
 create STAT-PATH STAT-PATH-CAP SCRATCH-ALLOT
@@ -366,6 +369,11 @@ ENUM load DERIVE eq loaded gone rejected ;ENUM
    STAT CUR @ + c@
    CUR @ 1+ CUR ! ;
 
+\ CUR past the state.
+: EXITING? ( -- bool )
+   5 0 ?do TAKE-INT drop loop
+   TAKE-INT PF-EXITING and 0<> ;
+
 : VISIT ( n n n -- ) {: pid:n ppid:n pgid:n :}
    pid MEMBER? if exit then
    pid SELF @ = if exit then
@@ -413,12 +421,22 @@ ENUM load DERIVE eq loaded gone rejected ;ENUM
 
 \ A /proc status file holds a signal set as a line, its name and sixteen hex
 \ digits (proc(5)).
-4096 constant STATUS-CAP
-create STATUS STATUS-CAP SCRATCH-ALLOT
+4096 constant STATUS-FIRST
+DYNAMIC-BUFFER STATUS u8
+SCRATCH-VARIABLE STATUS-BYTES       \ what STATUS offers the kernel, 0 outside a walk
 SCRATCH-VARIABLE STATUS-U
 
-: LOAD-STATUS ( ^u8 -- load )
-   STATUS STATUS-CAP STATUS-U LOAD-INTO ;
+\ A read that fills the buffer may have been cut, so it is asked again in twice
+\ the room: the Groups line before the sets has no small bound.
+: LOAD-STATUS ( ^u8 -- load ) {: pathz:^ :}
+   STATUS-BYTES @ 0= if STATUS-FIRST STATUS-BYTES ! then
+   begin
+      STATUS-BYTES @ STATUS-RESERVE
+      pathz 0 STATUS STATUS-BYTES @ STATUS-U LOAD-INTO {: got:load :}
+      got LOAD-LOADED LOAD-EQ 0= if got exit then
+      STATUS-U @ STATUS-BYTES @ < if got exit then
+      STATUS-BYTES @ 2 * STATUS-BYTES !
+   again ;
 
 \ Each host keeps a signal set as one bit per signal, bit n-1 for signal n.
 : SIGNAL-IN? ( n n -- bool ) {: set:n sig:n :}
@@ -431,9 +449,9 @@ SCRATCH-VARIABLE STATUS-U
 
 : STATUS-LINE-AT ( str -- n ) {: key:^ keyu:n :}
    STATUS-U @ 0 ?do
-      i 0= if true else STATUS i 1- + c@ 10 = then
+      i 0= if true else i 1- STATUS c@ 10 = then
       if
-         STATUS i + STATUS-U @ i - key keyu STR:STARTS-WITH? if i keyu + unloop exit then
+         i STATUS STATUS-U @ i - key keyu STR:STARTS-WITH? if i keyu + unloop exit then
       then
    loop
    E-PROC-OUTPUT throw ;
@@ -443,17 +461,18 @@ SCRATCH-VARIABLE STATUS-U
 
 : HEX-AT ( n -- n ) {: at:n :}
    at begin
-      dup STATUS-U @ < if STATUS over + c@ BLANK? else false then
+      dup STATUS-U @ < if dup STATUS c@ BLANK? else false then
    while 1+ repeat
    0 swap begin
-      dup STATUS-U @ < if STATUS over + c@ HEX-DIGIT 0 >= else false then
+      dup STATUS-U @ < if dup STATUS c@ HEX-DIGIT 0 >= else false then
    while
-      STATUS over + c@ HEX-DIGIT rot 4 lshift or swap 1+
+      dup STATUS c@ HEX-DIGIT rot 4 lshift or swap 1+
    repeat drop ;
 
 : STATUS-SET ( str -- n )
    STATUS-LINE-AT HEX-AT ;
 
+\ A kernel that names this wait otherwise costs only the cut-off.
 : EXEC-WAIT? ( str -- bool )
    s" /wchan" THREAD-PATHZ LOAD-STAT LOAD-LOADED LOAD-EQ 0= if false exit then
    s" kernel_clone" STAT-IS?
@@ -469,12 +488,13 @@ SCRATCH-VARIABLE STATUS-U
 
 \ The shared set does not count for a runnable thread: the kernel marks one
 \ thread to take a stop from it, and a sibling in user code never looks.
-: OWN-STOP-PENDING? ( str -- bool )
+: OWN-HALT-PENDING? ( str -- bool )
    THREAD-STATUS? 0= if false exit then
-   s" SigPnd:" STATUS-SET SIGSTOP SIGNAL-IN? ;
+   s" SigPnd:" STATUS-SET {: own:n :}
+   own SIGSTOP SIGNAL-IN? own SIGKILL SIGNAL-IN? or ;
 
-\ A thread in D is settled while it waits for its child's exec with a stop
-\ pending. A kernel that names the wait otherwise costs only the cut-off.
+\ The wait is read before the stop: the other way round, a SIGCONT between the
+\ two lets the thread spawn again and still read as settled.
 : THREAD-SETTLED? ( n str -- bool )
    {: state:n tid:^ tidu:n :}
    state SETTLED-STATE? if true exit then
@@ -483,10 +503,11 @@ SCRATCH-VARIABLE STATUS-U
 
 : THREAD-STOPPING? ( n str -- bool )
    {: state:n tid:^ tidu:n :}
-   state [char] R = if tid tidu OWN-STOP-PENDING? else false then ;
+   state [char] R = if tid tidu OWN-HALT-PENDING? else false then ;
 
-: THREAD-FREEZE ( n str -- freeze )
-   {: state:n tid:^ tidu:n :}
+: THREAD-FREEZE ( n bool str -- freeze )
+   {: state:n exiting:bool tid:^ tidu:n :}
+   state [char] R = exiting and if FREEZE-STOPPING exit then
    state tid tidu THREAD-SETTLED? if FREEZE-SETTLED exit then
    state tid tidu THREAD-STOPPING? if FREEZE-STOPPING exit then
    FREEZE-AWAKE ;
@@ -495,10 +516,11 @@ FUNCTION: TGKILL-CALL syscall ( n n n n -- n ) 1 VARIADIC ;FUNCTION
 
 : NR-TGKILL ( -- n ) HB-TARGET-X86-64? if 234 else 131 then ;
 
-\ The thread itself is sent the stop: kill gives it to the main thread, which
-\ may be in that wait, and a second one is dropped while the first is pending.
+\ The process's stop also holds a thread being made. The thread's own reaches one
+\ asleep while the main thread, waiting for an exec, keeps the other pending.
 : THREAD-STOP ( n str -- )
    {: pid:n tid:^ tidu:n :}
+   pid SIGSTOP kill drop
    tid tidu STR:>NUMBER? MATCH option
       none OF E-PROC-OUTPUT throw ENDOF
       some OF NR-TGKILL pid rot SIGSTOP TGKILL-CALL drop ENDOF
@@ -507,7 +529,7 @@ FUNCTION: TGKILL-CALL syscall ( n n n n -- n ) 1 VARIADIC ;FUNCTION
 : THREAD-VISIT ( str n -- )
    {: tid:^ tidu:n pid:n :}
    tid tidu s" /stat" THREAD-PATHZ LOAD-STAT MATCH load
-      loaded OF TAKE-STATE tid tidu THREAD-FREEZE ENDOF
+      loaded OF TAKE-STATE EXITING? tid tidu THREAD-FREEZE ENDOF
       gone OF FREEZE-SETTLED ENDOF
       rejected OF FREEZE-AWAKE ENDOF
    ;MATCH MATCH freeze
@@ -611,7 +633,9 @@ FUNCTION: TGKILL-CALL syscall ( n n n n -- n ) 1 VARIADIC ;FUNCTION
    OWNERS-RELEASE
    TIMES-RELEASE
    LIST-RELEASE
-   0 LIST-BYTES ! ;
+   0 LIST-BYTES !
+   STATUS-RELEASE
+   0 STATUS-BYTES ! ;
 
 : WALK-MEMBERS ( n -- ) {: pid:n :}
    0 MEMBER-N !
@@ -940,7 +964,7 @@ public
 \ or SIG_IGN takes it, or when nobody has pid.
 : CATCHES? ( pid n -- bool ) {: pid:pid sig:n :}
    WALK-GET
-   pid PID>N sig [: CATCHES-HOST? ;] [: WALK-RELEASE ;] finally ;
+   pid PID>N sig [: CATCHES-HOST? ;] [: STORAGE-RELEASE WALK-RELEASE ;] finally ;
 
 \ The CPU time, in nanoseconds, pid and every live process descended from it
 \ have run, user and system, with what each of them reaped; 0 once pid is
