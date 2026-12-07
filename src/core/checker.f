@@ -1206,8 +1206,6 @@ $300 constant MEM-MARK
 \ Sets var id's least stored size to bytes, untrailed.
 : MEM-SET ( n n -- ) {: bytes:n id:n :}
    id KIND-CELL dup @ MEM-MARK invert and  bytes BYTES>MARK or  swap ! ;
-\ The cell mark, exported for the member effects.
-: MEM-CELL! ( n -- ) CELL swap MEM-SET ;
 : TVO@ ( n -- n ) cells TVO + @ ;
 : TVO! ( n n -- ) cells TVO + ! ;
 : TVI@ ( n -- n ) cells TVI + @ ;
@@ -2913,10 +2911,43 @@ variable CT-STR-CAP-V   CT-STR-INIT CT-STR-CAP-V !
 3 constant CS-UNSIGNED
 4 constant CS-ADDR
 
+private
+\ The narrowest type a mark of bytes admits, u8 for none.
+: MARK>TYPE ( n -- n ) {: bytes:n :}
+   bytes CELL = IF CC-N MK-CON EXIT THEN
+   bytes 4 = IF CC-U32 MK-CON EXIT THEN
+   bytes 2 = IF CC-U16 MK-CON EXIT THEN
+   CC-U8 MK-CON ;
+
+\ Family term with argument slot as type t and every other variable argument
+\ as the type its mark admits.
+: TERM-AT-MARKS ( n n n -- n ) {: term:n slot:n t:n :}
+   PARAM-SCR-N @ {: base:n :}
+   0 BEGIN dup term PARAM>ARGC < WHILE
+      dup slot = IF t ELSE
+         term over PARAM>ARG T-RES
+         dup ISVAR IF PAY MEM-BYTES MARK>TYPE THEN
+      THEN PARAM-SCR+
+      1 +
+   REPEAT drop
+   base term PARAM>NAME-A term PARAM>NAME-U >str term PARAM>FAM MK-PARAM ;
+
+: KEPT-AT? ( n n n [ n -- bool ] -- bool ) {: term:n slot:n bytes:n keeps? :}
+   term slot bytes MARK>TYPE TERM-AT-MARKS keeps? execute ;
+
+\ The least bytes argument slot of family term may be stored in while
+\ keeps? holds of the term rebuilt so: 0, 2, 4 or CELL. A number grows with
+\ each argument and is largest at the declared one, all cells, so a size
+\ that keeps it keeps it at every wider binding.
+: MEASURED-MARK ( n n [ n -- bool ] -- n ) {: term:n slot:n keeps? :}
+   term slot 0 keeps? KEPT-AT? IF 0 EXIT THEN
+   term slot 2 keeps? KEPT-AT? IF 2 EXIT THEN
+   term slot 4 keeps? KEPT-AT? IF 4 EXIT THEN
+   CELL ;
+
 \ A store registers here the arena where it holds only its prefix, the records
 \ every program starts with; CHECK:STORES-OPEN and CHECK:STORES-CLOSE walk the
 \ stores.
-private
 64 constant STORE-CAP
 4 constant STORE-WIDTH
 create STORE-TABLE STORE-CAP STORE-WIDTH * cells allot
@@ -25961,18 +25992,19 @@ EXPORT CHECKER-TAPE:K-CONSTRUCT
 \ size, or of one still open, is rejected.
 : RECORD-AT-REJECT ( -- )
    MD-RECORD-AT-LAYOUT MDIAG!  TKF TKFU @ >str CAP-FAIL  0 OK ! ;
-\ A variable argument F's size reads stays one cell, and one stored cell in a
-\ product: a call binding it to a type of another size is rejected at the call.
+\ A variable argument F's size reads stays one cell wide, stored in at least
+\ the bytes that keep F's size: a call binding it narrower is rejected at the
+\ call.
 : RECORD-AT-STEP ( n -- )
    {: famterm:n :}
    famterm PARAM>FAM {: fam:n :}
-   famterm TFAM-INST-LAYOUT-XT nip 0 > {: bytes:bool :}
    famterm PARAM>ARGC 0 ?do
       fam i TFAM-WIDTH-SLOT-XT IF
          famterm i PARAM>ARG T-RES {: arg:n :}
          arg ISVAR IF
-            arg PAY dup TVK-CELL TVK-RAISE-TO
-            bytes IF CELL swap MEM-RAISE ELSE drop THEN
+            arg PAY TVK-CELL TVK-RAISE-TO
+            famterm i [: TFAM-INST-STRIDE?-XT ;] MEASURED-MARK
+            arg PAY MEM-RAISE
          ELSE arg LAYOUT-PARAM? IF
             TWALK-RESET arg LAYOUT-WIDTH-OPEN? IF RECORD-AT-REJECT unloop EXIT THEN
          THEN THEN

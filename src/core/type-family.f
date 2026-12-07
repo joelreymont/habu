@@ -244,7 +244,8 @@ EXPORT CHECK:LAYOUT-PARAM?
 EXPORT CHECK:LAYOUT-WIDTH-OPEN?
 EXPORT CHECK:LOAN-FIELD-FAM
 EXPORT CHECK:MDIAG-COMPILE!
-EXPORT CHECK:MEM-CELL!
+EXPORT CHECK:MEASURED-MARK
+EXPORT CHECK:MEM-RAISE
 EXPORT CHECK:MK-ATOM
 EXPORT CHECK:MK-CON
 EXPORT CHECK:MK-LOGICAL
@@ -3968,20 +3969,30 @@ TFC-QUOT-ROW-INSTALL
    loop
    CELL mod 0 <> ;
 
-\ Whether member SHAPE PARAM's number reads slot SLOT: an offset reads earlier
-\ fields' storage (a BUFFER's none), its own type where alignment moves it.
-: MEMBER-READS? ( n n n -- bool ) {: shape:n param:n slot:n :}
+\ Whether member SHAPE PARAM's number reads slot SLOT's storage: AT's stride,
+\ or an offset over the earlier fields (a BUFFER's none).
+: MEMBER-STORE-READS? ( n n n -- bool ) {: shape:n param:n slot:n :}
    shape param MEMBER-FAM {: fam:n :}
    shape CHILD-ABI:INDEX = IF fam slot TFAM-WIDTH-SLOT? EXIT THEN
-   param PF-FLAGS@ PF-FLAG-BUFFER <>  param fam ALIGN-MOVES?  and IF
-      param PF-SCH@ SCHEMA-ROOT@ {: root:n :}
-      root SCHEMA-PARAM? IF root SCHEMA-A@ slot = IF RES-TRUE EXIT THEN THEN
-   THEN
    param fam TFAM-FLD-START@ ?do
       i PF-FLAGS@ PF-FLAG-BUFFER <> IF
          i PF-SCH@ SCHEMA-ROOT@ slot SCH-ROOT-WIDTH-SLOT? IF RES-TRUE unloop EXIT THEN
       THEN
    loop RES-FALSE ;
+
+\ Whether field PARAM's own type is slot SLOT where alignment moves it: its
+\ offset reads that type's alignment alone.
+: MEMBER-OWN-READS? ( n n n -- bool ) {: shape:n param:n slot:n :}
+   shape CHILD-ABI:INDEX = IF RES-FALSE EXIT THEN
+   param PF-FLAGS@ PF-FLAG-BUFFER = IF RES-FALSE EXIT THEN
+   param shape param MEMBER-FAM ALIGN-MOVES? 0= IF RES-FALSE EXIT THEN
+   param PF-SCH@ SCHEMA-ROOT@ {: root:n :}
+   root SCHEMA-PARAM? IF root SCHEMA-A@ slot = EXIT THEN
+   RES-FALSE ;
+
+: MEMBER-READS? ( n n n -- bool ) {: shape:n param:n slot:n :}
+   shape param slot MEMBER-STORE-READS?
+   shape param slot MEMBER-OWN-READS? or ;
 
 \ Member SHAPE PARAM's number for the instance TERM, false when TERM is no
 \ instance of the member's family or a slot the number reads is open.
@@ -3999,6 +4010,12 @@ TFC-QUOT-ROW-INSTALL
    loop
    shape CHILD-ABI:INDEX = IF term T-STORE drop RES-TRUE EXIT THEN
    term param TFAM-INST-FIELD@ drop RES-TRUE ;
+
+\ Whether NUM differs from the number member SHAPE PARAM's own word adds: a
+\ field's or span's declared offset, AT's declared stride.
+: MEMBER-MOVED? ( n n n -- bool ) {: shape:n param:n num:n :}
+   shape CHILD-ABI:INDEX = IF param TFAM-BYTES@ ELSE param PF-BYTE-OFF@ THEN
+   num <> ;
 
 \ The initialized-record surface is a bounded view of a product family's
 \ committed fields. The physical record is canonical cell storage, and each
@@ -4355,12 +4372,24 @@ TFAM-MEMBERS-INSTALL
    FRESH MK-ROW {: base:n :}
    term MK-PTR base MK-PUSH  base  term ;
 
-\ A variable member SHAPE PARAM's number reads stays one cell, the width the
-\ number counts it as: the stored kinds a pointer gives promote only ANY. The
-\ number counts it as one cell of storage too, so it is marked MEM-CELL.
+\ Whether instance TERM keeps member SHAPE PARAM's declared number.
+: MEMBER-KEPT? ( n n n -- bool ) {: shape:n param:n term:n :}
+   shape CHILD-ABI:INDEX = IF term TFAM-INST-STRIDE? EXIT THEN
+   shape param term MEMBER-AT IF shape param rot MEMBER-MOVED? 0= EXIT THEN
+   drop RES-FALSE ;
+
+\ Each variable member SHAPE PARAM's number reads is stored in at least the
+\ bytes that keep the number. One read as storage is also one cell wide, the
+\ width the number counts it as: the stored kinds a pointer gives promote
+\ only ANY. One only the member's alignment reads takes any width, since no
+\ type aligns beyond CELL.
 : MEMBER-CELLS ( n n n -- ) {: shape:n param:n term:n :}
    term PARAM>ARGC 0 ?do
-      shape param i MEMBER-READS? IF term i PARAM>ARG PAY dup TVK-CELL! MEM-CELL! THEN
+      shape param i MEMBER-READS? IF
+         term i PARAM>ARG PAY {: id:n :}
+         shape param i MEMBER-STORE-READS? IF id TVK-CELL! THEN
+         term i [: shape param rot MEMBER-KEPT? ;] MEASURED-MARK id MEM-RAISE
+      THEN
    loop ;
 
 : SPAN-U8 ( -- n )
@@ -4885,12 +4914,6 @@ EXPORT CHECK:OK
       REC-IX @ num param PF-BYTES@ CW-MEMBER-SPAN CWIN-ADD EXIT
    THEN
    REC-IX @ num 0 CW-MEMBER-OFFSET CWIN-ADD ;
-
-\ Whether NUM differs from the number member SHAPE PARAM's own word adds: a
-\ field's or span's declared offset, AT's declared stride.
-: MEMBER-MOVED? ( n n n -- bool ) {: shape:n param:n num:n :}
-   shape CHILD-ABI:INDEX = IF param TFAM-BYTES@ ELSE param PF-BYTE-OFF@ THEN
-   num <> ;
 
 \ Records the entry name of TERM's family and, unless its width is one cell
 \ whatever its arguments, each argument's, as T-WIDTH measures them.

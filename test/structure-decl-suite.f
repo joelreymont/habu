@@ -1396,6 +1396,14 @@ s" SDAW4 ( ^sdagen<sdaw1> n -- ^sdagen<sdaw1> ) record-at" CHECK-QUIET-CANDIDATE
 s" SDAW5 ( ^sdaddr n -- ^sdaddr ) record-at" CHECK-QUIET-CANDIDATE! -1 T=
 \ off a layout pointee the plain row answers, and it is `cells +` on any pointer.
 s" SDAW6 ( ^u8 n -- ^u8 ) record-at" CHECK-QUIET-CANDIDATE! -1 T=
+
+\ A field's own type moves it only by its alignment, which no type takes
+\ beyond a cell, so a generic D takes a two-cell t. With s at u8 and t open,
+\ D's offset follows t's alignment: no one offset is right, so it is rejected.
+STRUCTURE sds2<s,t> DERIVE addr FIELD a s FIELD d t ;STRUCTURE
+: SDS2-D ( ^sds2<s,t> -- ^t ) SDS2:D ;
+s" SDS2-STR ( ^sds2<n,str> -- ^str ) SDS2-D" CHECK-QUIET-CANDIDATE! -1 T=
+s" SDS2-U8 ( ^sds2<u8,t> -- ^t ) SDS2:D" CHECK-QUIET-CANDIDATE! 0 T=
 \ the wide instantiation itself stays a perfectly ordinary type: what is rejected
 \ is the address surface over it, not the pointer.
 s" SDAW7 ( ^sdagen<sdaw2> -- n ) drop 0" CHECK-QUIET-CANDIDATE! -1 T=

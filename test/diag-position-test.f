@@ -2073,12 +2073,31 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    s" : C ( ^bx<n> -- n ) GET-E ;" MEMBER-NARROW-FIXTURE
    s" " 0 CHECK-EXIT ;
 
+\ zth keeps its declared stride from u32 up, so a word compiled once over an
+\ open receiver stores `a` in at least 4 bytes.
+: STRIDE-NARROW-FIXTURE ( str -- )
+   {: text:str :}
+   SB-RESET
+   s" STRUCTURE zth<t> DERIVE addr FIELD p n FIELD a t FIELD b u16 FIELD c u16 FIELD d u16 ;STRUCTURE" SB-APPEND LF+
+   s" : G ( ^zth<a> n -- ^zth<a> ) ZTH:AT ;" SB-APPEND LF+
+   text SB-APPEND LF+
+   s" stride-narrow.f" FIXTURE! ;
+
+: TEST-NARROW-STRIDE ( -- )
+   s" : C ( ^zth<u16> n -- ^zth<u16> ) G ;" T-LABEL
+   s" : C ( ^zth<u16> n -- ^zth<u16> ) G ;" STRIDE-NARROW-FIXTURE
+   s" " CHECK
+   s" E-MISMATCH" REJECTED-AS
+   0 s" message" s" `a` in `G`'s effect is stored in at least 4 bytes, because the word places a member by its width; `u16` takes 2 bytes" FIELD=
+   0 s" help" s" call it with a type at least 4 bytes wide in place of `u16`" FIELD= ;
+
 : TEST-NARROW-POINTEE ( -- )
    TEST-NARROW-CALL
    TEST-NARROW-LITERAL
    TEST-NARROW-ACCEPTED
    TEST-NARROW-ATOMIC
-   TEST-NARROW-MEMBER ;
+   TEST-NARROW-MEMBER
+   TEST-NARROW-STRIDE ;
 
 \ A match whose scrutinee does not fit, and a match or case one of whose
 \ branches fails, still has live words that the load compiles.

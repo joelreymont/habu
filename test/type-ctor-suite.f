@@ -616,12 +616,14 @@ s" WAPAT ( ^wapplied<wleaf> n -- ^wapplied<wleaf> ) record-at" CHECK-QUIET-CANDI
 s" WAPAT1 ( ^wapplied<n> n -- ^wapplied<n> ) record-at" CHECK-QUIET-CANDIDATE! -1 T=
 \ record-at takes an instance of its family's storage size whatever its field
 \ offsets: wpr<u32> lays b at 4, not 8, in 16 bytes; wbx<u32> takes only 8.
-s" STRUCTURE wpr<t> FIELD a t FIELD b u32 FIELD c u32 ;STRUCTURE" TCE-CATCH 0 T=
-s" STRUCTURE wbx<t> FIELD a t FIELD b t ;STRUCTURE" TCE-CATCH 0 T=
+s" STRUCTURE wpr<t> DERIVE addr FIELD a t FIELD b u32 FIELD c u32 ;STRUCTURE" TCE-CATCH 0 T=
+s" STRUCTURE wbx<t> DERIVE addr FIELD a t FIELD b t ;STRUCTURE" TCE-CATCH 0 T=
 s" WPRAT ( ^wpr<u32> n -- ^wpr<u32> ) record-at" CHECK-QUIET-CANDIDATE! -1 T=
 REJECTION:CAPTURE  s" : WBXAT ( ^wbx<u32> n -- ^wbx<u32> ) record-at ;" TCE-CATCH 70 T=
 REJECTION:BUFFER$ s" error[E-RECORD-AT-LAYOUT]" STR:CONTAINS? TTRUE
 REJECTION:BUFFER-OFF
+\ AT steps by the instance's own stride, 8 bytes.
+s" WBXAT1 ( ^wbx<u32> n -- ^wbx<u32> ) WBX:AT" CHECK-QUIET-CANDIDATE! -1 T=
 \ A generic record-at leaves wbx's argument one cell, so a caller that binds it
 \ wider or narrower is rejected at the call.
 : WBXG ( ^wbx<a> n -- ^wbx<a> ) record-at ;
@@ -632,6 +634,42 @@ s" WBXGN ( ^wbx<n> n -- ^wbx<n> ) WBXG" CHECK-QUIET-CANDIDATE! -1 T=
 \ rejects it where written.
 s" STRUCTURE wone<a> FIELD v a ;STRUCTURE" TCE-CATCH 0 T=
 s" WBXP ( ^wbx<wone<b>> n -- ^wbx<wone<b>> ) record-at" CHECK-QUIET-CANDIDATE! 0 T=
+\ A generic record-at or AT stores an argument the size reads in the fewest
+\ bytes that keep the size: wkp, wpr and wz are 16 bytes from u8 up, zth 24
+\ from u32 up and 16 below, wbx 8 below a cell.
+s" STRUCTURE wkp<t> DERIVE addr FIELD p n FIELD a t ;STRUCTURE" TCE-CATCH 0 T=
+s" STRUCTURE wz<t> DERIVE addr FIELD a t FIELD b n ;STRUCTURE" TCE-CATCH 0 T=
+s" STRUCTURE zth<t> DERIVE addr FIELD p n FIELD a t FIELD b u16 FIELD c u16 FIELD d u16 ;STRUCTURE" TCE-CATCH 0 T=
+: WKPG ( ^wkp<a> n -- ^wkp<a> ) record-at ;
+: WKPA ( ^wkp<a> n -- ^wkp<a> ) WKP:AT ;
+: WPRG ( ^wpr<a> n -- ^wpr<a> ) record-at ;
+: WPRA ( ^wpr<a> n -- ^wpr<a> ) WPR:AT ;
+: WZG ( ^wz<a> n -- ^wz<a> ) record-at ;
+: WZA ( ^wz<a> n -- ^wz<a> ) WZ:AT ;
+: ZTHG ( ^zth<a> n -- ^zth<a> ) record-at ;
+: ZTHA ( ^zth<a> n -- ^zth<a> ) ZTH:AT ;
+: WBXA ( ^wbx<a> n -- ^wbx<a> ) WBX:AT ;
+s" WKPG4 ( ^wkp<u32> n -- ^wkp<u32> ) WKPG" CHECK-QUIET-CANDIDATE! -1 T=
+s" WKPA4 ( ^wkp<u32> n -- ^wkp<u32> ) WKPA" CHECK-QUIET-CANDIDATE! -1 T=
+s" WPRG4 ( ^wpr<u32> n -- ^wpr<u32> ) WPRG" CHECK-QUIET-CANDIDATE! -1 T=
+s" WPRA4 ( ^wpr<u32> n -- ^wpr<u32> ) WPRA" CHECK-QUIET-CANDIDATE! -1 T=
+s" WZG1 ( ^wz<u8> n -- ^wz<u8> ) WZG" CHECK-QUIET-CANDIDATE! -1 T=
+s" WZA1 ( ^wz<u8> n -- ^wz<u8> ) WZA" CHECK-QUIET-CANDIDATE! -1 T=
+s" ZTHG4 ( ^zth<u32> n -- ^zth<u32> ) ZTHG" CHECK-QUIET-CANDIDATE! -1 T=
+s" ZTHA4 ( ^zth<u32> n -- ^zth<u32> ) ZTHA" CHECK-QUIET-CANDIDATE! -1 T=
+s" ZTHG2 ( ^zth<u16> n -- ^zth<u16> ) ZTHG" CHECK-QUIET-CANDIDATE! 0 T=
+s" ZTHA2 ( ^zth<u16> n -- ^zth<u16> ) ZTHA" CHECK-QUIET-CANDIDATE! 0 T=
+s" WBXG4 ( ^wbx<u32> n -- ^wbx<u32> ) WBXG" CHECK-QUIET-CANDIDATE! 0 T=
+s" WBXA4 ( ^wbx<u32> n -- ^wbx<u32> ) WBXA" CHECK-QUIET-CANDIDATE! 0 T=
+\ zpp is 16 bytes unless both arguments are narrow: a is measured with b at
+\ u8 and holds a cell, b with a a cell and takes any size.
+s" STRUCTURE zpp<a,b> DERIVE addr FIELD x a FIELD y b ;STRUCTURE" TCE-CATCH 0 T=
+: ZPPG ( ^zpp<a,b> n -- ^zpp<a,b> ) record-at ;
+: ZPPA ( ^zpp<a,b> n -- ^zpp<a,b> ) ZPP:AT ;
+s" ZPPG81 ( ^zpp<n,u8> n -- ^zpp<n,u8> ) ZPPG" CHECK-QUIET-CANDIDATE! -1 T=
+s" ZPPA81 ( ^zpp<n,u8> n -- ^zpp<n,u8> ) ZPPA" CHECK-QUIET-CANDIDATE! -1 T=
+s" ZPPG41 ( ^zpp<u32,u8> n -- ^zpp<u32,u8> ) ZPPG" CHECK-QUIET-CANDIDATE! 0 T=
+s" ZPPA41 ( ^zpp<u32,u8> n -- ^zpp<u32,u8> ) ZPPA" CHECK-QUIET-CANDIDATE! 0 T=
 \ A sum steps by its width in cells, so a u8 payload steps as one cell does.
 : WOPG ( ^wopt<a> n -- ^wopt<a> ) record-at ;
 s" WOPG8 ( ^wopt<u8> n -- ^wopt<u8> ) WOPG" CHECK-QUIET-CANDIDATE! -1 T=
