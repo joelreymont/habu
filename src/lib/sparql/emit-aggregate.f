@@ -318,8 +318,8 @@ private
    {: plan b:^ :} b BINDING-SPREAD @ {: sp:^ :}
    sp NULL-PTR <> if sp exit then
    plan AL 1 [type] spread-part VEC:NEW {: ps:^ :} ps 0 VEC:AT {: p:^ :}
-   b BINDING-SHAPE @ p SPREAD-PART-SHAPE ! s" " p SPREAD-PART-TEXT !
-   b BINDING-SQL @ p SPREAD-PART-SQL ! 0 p SPREAD-PART-COPIES !
+   b BINDING-SHAPE @ p SPREAD-PART-SHAPE !
+   b BINDING-SQL @ PART-SOURCE-WRITTEN p SPREAD-PART-SOURCE !
    plan AL [type] spread ALLOC:NEW {: c:^ :}
    s" " c SPREAD-ALIAS ! ps c SPREAD-PARTS ! NULL-PTR c SPREAD-CHOSEN ! c ;
 
@@ -634,7 +634,7 @@ private
          o BINDING-SHAPE @ o BINDING-SPREAD @ o BINDING-SQL @
          {: shape:n sp:^ sql:^ :}
          work mark ARENA:CUT gs var shape sp sql BIND-SPREAD
-      then plan r x SURE? gs LAST BINDING-ALWAYS ! exit
+      then plan r x SURE? gs LAST BINDING-ALWAYS! exit
    then
    state e NODE-K N-VAR <> if
       x 0= if exit then

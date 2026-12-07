@@ -459,7 +459,7 @@ STRUCTURE keyed DERIVE addr
    state e NODE-K N-VAR <> if false exit then
    u RELATION-BINDINGS @ {: bs:^ :} bs plan e VAR FIND-VAR {: k:n :}
    k 0< if false exit then
-   bs k VEC:AT BINDING-ALWAYS @ ;
+   bs k VEC:AT BINDING-ALWAYS? ;
 
 \ Appends ` AND ` after any text, then the null test of COUNT's operand
 \ over u; nothing for COUNT(*) or a variable u binds always.

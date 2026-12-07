@@ -500,13 +500,12 @@ STRUCTURE reader DERIVE addr
       plan node sl alias v +COLUMN-COND
    loop v s" )" +SQL plan where v +CONDITION ;
 
-\ The slot's part under the alias; a guarded entry's value, which no
-\ column name gives, is its sql.
-: SLOT-PART ( ^plan slot str ^spread-part -- )
-   {: plan sl alias:str p:^ :}
-   sl SLOT-KIND drop p SPREAD-PART-SHAPE ! sl SLOT-COL p SPREAD-PART-TEXT !
-   sl SLOT-GUARD STR:LEN 0= if exit then
-   plan sl alias GUARDED-SQL p SPREAD-PART-SQL ! ;
+\ The part of a spread that reads the store's slot.
+: SLOT-PART ( ^slot ^spread-part -- )
+   {: at:^ p:^ :}
+   at @ {: sl :} sl SLOT-KIND drop p SPREAD-PART-SHAPE !
+   sl SLOT-GUARD STR:LEN 0= if sl SLOT-COL 0 PART-SOURCE-NAMED
+   else at PART-SOURCE-GUARDED then p SPREAD-PART-SOURCE ! ;
 
 \ The spread of the records' columns at slot k under the alias, in record
 \ order, in AL, which may be the work arena's.
@@ -514,7 +513,7 @@ STRUCTURE reader DERIVE addr
    {: plan recs:^ k:n alias:str :}
    plan AL recs LEN [type] spread-part VEC:NEW {: ps:^ :}
    recs LEN 0 ?do
-      plan plan recs i VEC:AT @ k RECORD-SLOT alias ps i VEC:AT SLOT-PART
+      plan recs i VEC:AT @ SOURCE@ k SLOT-AT ps i VEC:AT SLOT-PART
    loop
    plan AL [type] spread ALLOC:NEW {: sp:^ :}
    alias sp SPREAD-ALIAS ! ps sp SPREAD-PARTS !

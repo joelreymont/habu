@@ -133,14 +133,7 @@ STRUCTURE leaf DERIVE addr
 \ each arm copied as COPY-BINDINGS copies a binding; the rels as they are.
 : COPY-SPREAD ( ^ALLOC:allocator ^spread -- ^spread )
    {: al:^ sp:^ :}
-   al sp PART-COUNT [type] spread-part VEC:NEW {: ps:^ :}
-   sp PART-COUNT 0 ?do
-      sp i PART-AT {: p:^ :} ps i VEC:AT {: c:^ :}
-      p SPREAD-PART-SHAPE @ c SPREAD-PART-SHAPE !
-      p SPREAD-PART-TEXT @ c SPREAD-PART-TEXT !
-      p SPREAD-PART-SQL @ c SPREAD-PART-SQL !
-      p SPREAD-PART-COPIES @ c SPREAD-PART-COPIES !
-   loop
+   al sp SPREAD-PARTS @ [type] spread-part COPY-VEC {: ps:^ :}
    al [type] spread ALLOC:NEW {: c:^ :}
    sp SPREAD-ALIAS @ c SPREAD-ALIAS ! ps c SPREAD-PARTS !
    NULL-PTR c SPREAD-CHOSEN !
@@ -761,10 +754,10 @@ STRUCTURE leaf DERIVE addr
    bs var FIND-VAR {: k:n :}
    k 0< if false exit then
    bs k VEC:AT {: v:^ :}
-   v BINDING-ALWAYS @ 0= if false exit then
+   v BINDING-ALWAYS? 0= if false exit then
    \ A maybe b may copy the substitution's value, one ranked below v a
    \ constant: an item after the BIND gave the variable v's column.
-   b BINDING-ALWAYS @ 0= b RANK v RANK < or if false exit then
+   b BINDING-ALWAYS? 0= b RANK v RANK < or if false exit then
    binds VEC:COUNT 0 ?do
       plan state binds i VEC:AT @ NODE-B@ VAR var = if false unloop exit then
    loop true ;
@@ -772,25 +765,27 @@ STRUCTURE leaf DERIVE addr
 \ Whether the binding is a constant on every row, so not NULL where a LEFT
 \ JOIN extends it; one bound maybe is a nested OPTIONAL's column.
 : KNOWN-ALWAYS? ( ^binding -- bool )
-   {: b:^ :} b BINDING-SHAPE @ KNOWN = b BINDING-ALWAYS @ and ;
+   {: b:^ :} b BINDING-SHAPE @ KNOWN = b BINDING-ALWAYS? and ;
 
-\ r's bindings not NULL on rows a LEFT JOIN extends, as their indexes: each
-\ KNOWN-ALWAYS? and the group's other BINDs' but a NULL-COPY?.
-: LATERAL-PICKS ( ^plan n ^relation -- ^VEC:vector<n> )
+\ r's bindings not NULL on rows a LEFT JOIN extends: each KNOWN-ALWAYS? and
+\ the group's other BINDs' but a NULL-COPY?.
+: LATERAL-PICKS ( ^plan n ^relation -- ^VEC:vector<^binding> )
    {: plan group:n r:^ :}
    plan TREE {: state :}
    plan WORK-AL 0 [type] n VEC:NEW {: binds:^ :}
    plan group binds +BINDS
    r RELATION-BINDINGS @ {: bs:^ :}
-   plan WORK-AL 0 [type] n VEC:NEW {: picks:^ :}
-   bs VEC:COUNT 0 ?do bs i VEC:AT KNOWN-ALWAYS? if i picks VEC:PUSH ! then loop
+   plan WORK-AL 0 [type] ^binding VEC:NEW {: picks:^ :}
+   bs VEC:COUNT 0 ?do
+      bs i VEC:AT {: b:^ :} b KNOWN-ALWAYS? if b picks VEC:PUSH ! then
+   loop
    binds VEC:COUNT 0 ?do
       binds i VEC:AT @ {: bind:n :}
       bs plan state bind NODE-B@ VAR FIND-VAR {: k:n :}
       k -1 > if
          bs k VEC:AT {: b:^ :}
          b KNOWN-ALWAYS? plan binds r bind b NULL-COPY? or 0=
-         if k picks VEC:PUSH ! then
+         if b picks VEC:PUSH ! then
       then
    loop picks ;
 
@@ -800,20 +795,8 @@ STRUCTURE leaf DERIVE addr
    {: plan group:n r:^ :}
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
    plan group r LATERAL-PICKS {: picks:^ :}
-   r RELATION-BINDINGS @ {: bs:^ :}
    picks VEC:COUNT 0<> if
-      plan NEW-SQL {: t:^ :}
-      t s" (SELECT" +SQL
-      picks VEC:COUNT 0 ?do
-         i 0<> if t s" ," +SQL then
-         bs picks i VEC:AT @ VEC:AT {: b:^ :}
-         plan t b b BINDING-SHAPE @ +COLUMN
-      loop t s" )" +SQL
-      r s"  CROSS JOIN LATERAL " +JOIN
-      plan t r RELATION-FROM @ +AS {: alias:str :}
-      picks VEC:COUNT 0 ?do
-         bs picks i VEC:AT @ VEC:AT {: b:^ :} plan b alias b SET-COLUMN
-      loop
+      plan r picks s" )" plan NEXT-ALIAS +LATERAL-COLUMNS
    then work mark ARENA:CUT ;
 
 \ The item becomes r as it is: its FROM, its bindings and its WHERE.
@@ -1072,7 +1055,7 @@ STRUCTURE leaf DERIVE addr
       {: k:n list:n :}
       cols plan state list NODE-A@ VAR GENERIC plan PLAN-EMPTY @ s" " BIND
       cols LAST {: b:^ :}
-      state rows k UNDEF-AT? 0= b BINDING-ALWAYS !
+      state rows k UNDEF-AT? 0= b BINDING-ALWAYS!
       plan rows k b BINDING-VAR @ COLUMN-KEYS b BINDING-DATA !
       k 1+ state list NODE-B@
    repeat 2drop cols ;

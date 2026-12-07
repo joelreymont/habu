@@ -223,7 +223,7 @@ private
    {: plan var:n y:n t:str :}
    plan plan PLAN-OUTER @ var BOUND-IN {: o:^ :}
    o NULL-PTR = if false exit then
-   o BINDING-ALWAYS @
+   o BINDING-ALWAYS?
    plan o BINDING-SHAPE @ o BINDING-TERM @ y t KINDS-COMPATIBLE? 0= and ;
 
 : SUBSTITUTABLE? ( ^plan ^item ^choice -- bool )

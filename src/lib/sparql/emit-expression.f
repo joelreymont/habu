@@ -365,7 +365,7 @@ defer +IS-BOUND ( ^plan ^binding -- )
 \ unbound, the answer is NULL there, as a function's of a NULL term is.
 : ANSWER+ ( ^plan ^binding [ -- ] -- )
    {: plan b:^ q :}
-   b BINDING-ALWAYS @ if q execute exit then
+   b BINDING-ALWAYS? if q execute exit then
    plan s" (CASE WHEN " SQL+ plan PLAN-OUT @ b +BINDING
    plan s"  IS NOT NULL THEN " SQL+ q execute plan s"  END)" SQL+ ;
 
@@ -467,7 +467,7 @@ defer +IS-BOUND ( ^plan ^binding -- )
    {: plan call:n f:^ :}
    plan call f NATIVE-ARGUMENT {: b:^ :}
    b NULL-PTR = if b exit then
-   b BINDING-ALWAYS @ if b else NULL-PTR then ;
+   b BINDING-ALWAYS? if b else NULL-PTR then ;
 
 : STATIC-TEST$ ( ^plan n ^form -- str )
    {: plan t:n ft:^ :}
@@ -1238,8 +1238,7 @@ defer +IS-BOUND ( ^plan ^binding -- )
       natives i VEC:AT @ if
          0<> if plan s"  OR " SQL+ then
          plan s" (" SQL+
-         plan plan PLAN-OUT @ plan sp i PART-AT SPREAD-PART-SQL @ GUARD-OF
-         +GUARDED-AND
+         plan plan PLAN-OUT @ sp i PART-AT sp SPREAD-ALIAS @ +PART-GUARD
          plan e q l ts sp i true COLUMN-ARM+ plan s" )" SQL+ 1
       then
    loop drop
@@ -1897,9 +1896,10 @@ defer +IS-BOUND ( ^plan ^binding -- )
    plan AL rs VEC:COUNT [type] spread-part VEC:NEW {: ps:^ :}
    rs VEC:COUNT 0 ?do
       rs i VEC:AT @ {: x:n :}  ps i VEC:AT {: p:^ :}
-      x p SPREAD-PART-SHAPE ! s" " p SPREAD-PART-TEXT !
+      x p SPREAD-PART-SHAPE !
       x 0< if GENERIC else plan x ROOT then {: r:n :}
-      plan e c CHOSEN-TEST @ bs r false ROOT-SQL p SPREAD-PART-SQL !
+      plan e c CHOSEN-TEST @ bs r false ROOT-SQL PART-SOURCE-WRITTEN
+      p SPREAD-PART-SOURCE !
    loop
    plan AL [type] spread ALLOC:NEW {: sp:^ :}
    s" " sp SPREAD-ALIAS ! ps sp SPREAD-PARTS ! c sp SPREAD-CHOSEN ! sp ;
@@ -1930,7 +1930,7 @@ defer +IS-BOUND ( ^plan ^binding -- )
       plan e f bs SELECT-SPREAD {: sp:^ :}
       plan sp SPREAD-CHOSEN @ CHOSEN-TERM {: term:^ :}
       b -1 GENERIC term s" " SET-BINDING sp b BINDING-SPREAD !
-   then false b BINDING-ALWAYS ! b ;
+   then false b BINDING-ALWAYS! b ;
 
 : VALUE-SQL+ ( ^plan n ^form -- )
    {: plan e:n f:^ :} plan TREE {: state :}
@@ -1963,7 +1963,7 @@ defer +IS-BOUND ( ^plan ^binding -- )
    {: plan e:n f:^ b:^ :}
    plan PLAN-OUT @ {: out:^ :} plan NEW-SQL {: v:^ :}
    v plan PLAN-OUT ! plan e f VALUE-SQL+ out plan PLAN-OUT !
-   b -1 f FORM-SHAPE @ v s" " SET-BINDING false b BINDING-ALWAYS ! ;
+   b -1 f FORM-SHAPE @ v s" " SET-BINDING false b BINDING-ALWAYS! ;
 
 : COMPUTE-VALUE ( ^plan n ^form -- ^binding )
    {: plan e0:n f0:^ :} plan e0 f0 MADE-VALUE {: e:n f:^ made:^ :}

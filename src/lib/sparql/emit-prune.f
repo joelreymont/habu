@@ -103,7 +103,7 @@ STRUCTURE pruning DERIVE addr
    it ITEM-COLUMNS @ {: cols:^ :}
    cols VEC:COUNT 0 ?do
       cols i VEC:AT {: b:^ :}
-      b BINDING-ALWAYS @ if w it i b BINDING-VAR @ first +SITE then
+      b BINDING-ALWAYS? if w it i b BINDING-VAR @ first +SITE then
    loop ;
 
 \ How many sites the item can have: its columns when it has choices.

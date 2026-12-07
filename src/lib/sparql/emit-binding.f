@@ -7,8 +7,12 @@
 \ in(term)` against a term, a keyed column's key `=` or `= ANY` a VALUES
 \ column's keys in its set, JSONB `=` between terms. A maybe binding
 \ meets also where either is NULL, and the variable is then the first
-\ bound of the two. Each condition is written once, a volatile one
-\ (RAND, UUID, STRUUID) at each writing.
+\ bound of the two, their COALESCE: a merged value. One that a meeting would
+\ merge again is first a column, `CROSS JOIN LATERAL (SELECT COALESCE(..) AS
+\ vK OFFSET 0)`, so k meetings of a variable write k values, not k squared.
+\ A native COALESCE of two unmerged values stays as it is: the planner reads
+\ its columns, and the one merging it is named. Each condition is written
+\ once, a volatile one (RAND, UUID, STRUUID) at each writing.
 
 require src/lib/sparql/store.f
 require src/lib/fmt.f
@@ -144,6 +148,11 @@ private
 
 : NEXT-ALIAS ( ^plan -- str ) dup 1 TAKE-ALIASES ALIAS-AT ;
 
+\ The next alias, of a lateral naming values, uncounted by MOST: the lateral
+\ takes less planner memory than the copies of the values it replaces.
+: NAMING-ALIAS ( ^plan -- str )
+   {: plan :} 1 plan PLAN-SERIAL +! plan plan PLAN-SERIAL @ ALIAS-AT ;
+
 \ The next alias, for a read of the source, and its rows read where the
 \ source has `rows`, in the statement's allocator: no region's end frees it.
 : NEXT-READ-ALIAS ( ^plan ^source -- str )
@@ -232,12 +241,13 @@ private
    NULL-PTR b BINDING-DATA !
    kept 0= if s" " b BINDING-DIGEST ! then ;
 
-\ b binds var in the shape to sql and the term, always, through no key.
+\ b binds var in the shape to sql and the term, always, unmerged, through no
+\ key.
 : SET-BINDING ( ^binding n n ^rel str -- )
    {: b:^ var:n shape:n sql:^ term:str :}
    var b BINDING-VAR ! shape b BINDING-SHAPE !
    sql b BINDING-SQL ! term b BINDING-TERM !
-   true b BINDING-ALWAYS ! NULL-PTR b BINDING-SPREAD ! b false UNKEYED ;
+   1 b BINDING-FLAGS ! NULL-PTR b BINDING-SPREAD ! b false UNKEYED ;
 
 \ Appends a binding as SET-BINDING fills it.
 : BIND ( ^VEC:vector<binding> n n ^rel str -- )
@@ -584,7 +594,7 @@ private
    {: b:^ list:^ :}
    list b BINDING-VAR @ b BINDING-SHAPE @ b BINDING-SQL @
    b BINDING-TERM @ BIND list LAST {: c:^ :}
-   b BINDING-ALWAYS @ c BINDING-ALWAYS !
+   b BINDING-FLAGS @ c BINDING-FLAGS !
    b BINDING-SPREAD @ c BINDING-SPREAD !
    b BINDING-KEY @ c BINDING-KEY ! b BINDING-ALIAS @ c BINDING-ALIAS !
    b BINDING-DIGEST @ c BINDING-DIGEST ! b BINDING-DATA @ c BINDING-DATA ! ;
@@ -594,11 +604,13 @@ private
    plan scope VEC:COUNT NEW-BINDINGS {: copy:^ :}
    scope VEC:COUNT 0 ?do scope i VEC:AT copy COPY-BINDING loop copy ;
 
-: SLOT@ ( ^source n -- slot )
+: SLOT-AT ( ^source n -- ^slot )
    {: src:^ k:n :}
-   k 0= if src SOURCE-S @ @ exit then
-   k 1 = if src SOURCE-P @ @ exit then
-   src SOURCE-O @ @ ;
+   k 0= if src SOURCE-S @ exit then
+   k 1 = if src SOURCE-P @ exit then
+   src SOURCE-O @ ;
+
+: SLOT@ ( ^source n -- slot ) SLOT-AT @ ;
 
 \ The column's shape and no term, or known and the term's text.
 : SLOT-KIND ( slot -- n str )
@@ -734,20 +746,42 @@ private
 \ the terms its other part's shape does not.
 : TERM-PART? ( ^spread -- bool ) LAST-PART SPREAD-PART-SHAPE @ 0< ;
 
-\ Each part of the spread, where there is one, copies n bytes.
+\ A read of each named column of the spread, where there is one, copies n bytes.
 : SET-PART-COPIES ( n ^spread -- )
    {: k:n sp:^ :}
    sp NULL-PTR = if exit then
-   sp PART-COUNT 0 ?do k sp i PART-AT SPREAD-PART-COPIES ! loop ;
+   sp PART-COUNT 0 ?do
+      sp i PART-AT SPREAD-PART-SOURCE {: at:^ :}
+      at @ MATCH part-source
+         named OF drop k PART-SOURCE-NAMED at ! ENDOF
+         guarded OF drop ENDOF
+         written OF drop ENDOF
+      ;MATCH
+   loop ;
 
-\ Appends the part's value: its sql where set, else its column under
-\ alias, with the copies behind it.
+\ Appends the part's value, a named or guarded column's read under alias.
 : +PART-UNDER ( ^plan ^rel ^spread-part str -- )
    {: plan v:^ p:^ alias:str :}
-   p SPREAD-PART-SQL @ {: sql:^ :}
-   sql NULL-PTR <> if v sql +REL exit then
-   plan v alias p SPREAD-PART-TEXT @ +COL
-   p SPREAD-PART-COPIES @ v +COPIES ;
+   p SPREAD-PART-SOURCE @ MATCH part-source
+      named OF {: col:str copies:n :} plan v alias col +COL copies v +COPIES
+      ENDOF
+      guarded OF {: sl:^ :} plan v sl @ alias NULL-PTR +SLOT-SQL ENDOF
+      written OF {: sql:^ :} v sql +REL ENDOF
+   ;MATCH ;
+
+\ The part's guarded slot, NULL-PTR for none.
+: PART-SLOT ( ^spread-part -- ^slot )
+   SPREAD-PART-SOURCE @ MATCH part-source
+      named OF 2drop NULL-PTR ENDOF
+      guarded OF ENDOF
+      written OF drop NULL-PTR ENDOF
+   ;MATCH ;
+
+\ Appends `<guard> AND ` for a guarded part, nothing for another.
+: +PART-GUARD ( ^plan ^rel ^spread-part str -- )
+   {: plan v:^ p:^ alias:str :}
+   p PART-SLOT {: sl:^ :}
+   sl NULL-PTR <> if plan v sl @ alias +GUARD-AND then ;
 
 \ The guarded entry whose value is the rel, NULL-PTR for another rel.
 : GUARD-OF ( ^plan ^rel -- ^guarded )
@@ -790,12 +824,12 @@ private
    {: plan v:^ f:str x:^ :}
    v f +SQL v s" (" +SQL plan v x +BARE v s" )" +SQL ;
 
-\ +PART-UNDER, a guarded entry's part as +BARE writes its value.
+\ +PART-UNDER, a guarded part as its bare column: only after +PART-GUARD.
 : +BARE-PART ( ^plan ^rel ^spread-part str -- )
    {: plan v:^ p:^ alias:str :}
-   plan p SPREAD-PART-SQL @ GUARD-OF {: e:^ :}
-   e NULL-PTR = if plan v p alias +PART-UNDER exit then
-   plan v e GUARDED-ALIAS @ e GUARDED-COL @ +COL ;
+   p PART-SLOT {: sl:^ :}
+   sl NULL-PTR = if plan v p alias +PART-UNDER exit then
+   plan v sl @ alias NULL-PTR +UNGUARDED-SQL ;
 
 \ Column i of the spread: its shape and its SQL.
 : SPREAD-PART ( ^plan ^spread n -- n ^rel )
@@ -874,7 +908,7 @@ private
    sp PART-COUNT 0 ?do
       ps i VEC:AT {: c:^ :}
       sp i PART-AT SPREAD-PART-SHAPE @ c SPREAD-PART-SHAPE !
-      plan var i PART-NAME$ c SPREAD-PART-TEXT !
+      plan var i PART-NAME$ 0 PART-SOURCE-NAMED c SPREAD-PART-SOURCE !
    loop
    al [type] spread ALLOC:NEW {: c:^ :}
    alias c SPREAD-ALIAS ! ps c SPREAD-PARTS ! NULL-PTR c SPREAD-CHOSEN ! c ;
@@ -963,10 +997,11 @@ private
    plan t sp LONE-ROOT {: k:n :}
    k -1 > if
       plan NEW-SQL {: v:^ :}
-      sp k PART-AT {: p:^ :} p SPREAD-PART-SQL @ {: ps:^ :}
-      plan v xs +OPEN-GUARD plan v ps +OPEN-GUARD
+      sp k PART-AT {: p:^ :} p PART-SLOT NULL-PTR <> {: guarded:bool :}
+      plan v xs +OPEN-GUARD
+      guarded if v s" (" +SQL plan v p alias +PART-GUARD then
       plan v xs +BARE v s"  = " +SQL plan v p alias +BARE-PART
-      plan v ps +CLOSE-GUARD plan v xs +CLOSE-GUARD v exit
+      guarded if v s" )" +SQL then plan v xs +CLOSE-GUARD v exit
    then
    plan t sp ROOT-COLUMNS {: cs:^ :}
    cs EMPTY? 0= sp TERM-PART? or 0= if
@@ -1019,7 +1054,7 @@ private
 
 : +NULL-OR ( ^rel ^binding -- )
    {: v:^ b:^ :}
-   b BINDING-ALWAYS @ if exit then
+   b BINDING-ALWAYS? if exit then
    v b +BINDING v s"  IS NULL OR " +SQL ;
 
 \ Adds to where that s and o meet: one term, or a maybe one NULL.
@@ -1028,7 +1063,7 @@ private
    {: plan s:^ o:^ where:^ :}
    plan s o SAME-SQL {: eq:^ :}
    eq EMPTY? if false exit then
-   s BINDING-ALWAYS @ o BINDING-ALWAYS @ and if
+   s BINDING-ALWAYS? o BINDING-ALWAYS? and if
       plan where eq s BINDING-SQL @ o BINDING-SQL @ +STRICT true exit
    then
    plan NEW-SQL {: v:^ :}
@@ -1039,7 +1074,8 @@ private
 : TAKE ( ^binding ^binding -- )
    {: s:^ o:^ :}
    o BINDING-SHAPE @ s BINDING-SHAPE !
-   o BINDING-SQL @ s BINDING-SQL !
+   o BINDING-SQL @ s BINDING-SQL ! o BINDING-MERGED? s BINDING-MERGED!
+   o BINDING-PAIR? s BINDING-PAIR!
    o BINDING-SPREAD @ s BINDING-SPREAD !
    o BINDING-TERM @ s BINDING-TERM !
    o BINDING-KEY @ s BINDING-KEY ! o BINDING-ALIAS @ s BINDING-ALIAS !
@@ -1049,7 +1085,8 @@ private
 \ b's column through a derived table, so its digest still holds.
 : SET-SQL ( ^rel ^binding bool -- )
    {: sql:^ b:^ kept:bool :}
-   sql b BINDING-SQL ! NULL-PTR b BINDING-SPREAD ! b kept UNKEYED ;
+   sql b BINDING-SQL ! false b BINDING-MERGED! false b BINDING-PAIR!
+   NULL-PTR b BINDING-SPREAD ! b kept UNKEYED ;
 
 \ b reads sp's parts as its variable's columns vK_i of a derived table
 \ under alias: GENERIC, its term their COALESCE, a leaf.
@@ -1102,17 +1139,20 @@ private
       plan v s +TERM v s" ," +SQL plan v o +TERM
       GENERIC s BINDING-SHAPE !
    then
-   s" " s BINDING-TERM ! v s" )" +SQL v s false SET-SQL ;
+   s BINDING-MERGED? s BINDING-PAIR? or o BINDING-MERGED? or
+   o BINDING-PAIR? or 0= s BINDING-SHAPE @ -1 > and {: pair:bool :}
+   s" " s BINDING-TERM ! v s" )" +SQL v s false SET-SQL
+   pair s BINDING-PAIR! pair 0= s BINDING-MERGED! ;
 
 \ s becomes its variable's value once o joins it; under an OPTIONAL o's
 \ side may be missing.
 : MERGE ( ^plan ^binding ^binding bool -- )
    {: plan s:^ o:^ optional:bool :}
-   o BINDING-ALWAYS @ optional 0= and {: sure:bool :}
-   s BINDING-ALWAYS @ if
+   o BINDING-ALWAYS? optional 0= and {: sure:bool :}
+   s BINDING-ALWAYS? if
       sure o RANK s RANK > and if s o TAKE then exit
    then
-   sure if s o TAKE true s BINDING-ALWAYS ! exit then
+   sure if s o TAKE true s BINDING-ALWAYS! exit then
    plan s o COALESCED ;
 
 \ A copy of b in the plan's allocator, COALESCED with o.
@@ -1152,10 +1192,10 @@ private
 \ b where not.
 : JOINED ( ^plan ^binding ^binding bool -- ^binding )
    {: plan b:^ o:^ merges:bool :}
-   o BINDING-ALWAYS @ if
-      b BINDING-ALWAYS @ 0= o RANK b RANK > or if o else b then exit
+   o BINDING-ALWAYS? if
+      b BINDING-ALWAYS? 0= o RANK b RANK > or if o else b then exit
    then
-   b BINDING-ALWAYS @ merges 0= or if b exit then
+   b BINDING-ALWAYS? merges 0= or if b exit then
    plan b o COALESCED-PAIR ;
 
 \ Variable n's binding in the scope, NULL-PTR where no layer binds it; the
@@ -1180,7 +1220,7 @@ private
 : LOOKUP ( ^plan ^layer n -- ^binding ) true SCOPE-BINDING ;
 
 \ LOOKUP's answer, but the lower of two maybe bindings where LOOKUP would
-\ merge them: NULL-PTR and BINDING-ALWAYS as LOOKUP's, with no merge built.
+\ merge them: NULL-PTR and BINDING-ALWAYS? as LOOKUP's, with no merge built.
 : BOUND-IN ( ^plan ^layer n -- ^binding ) false SCOPE-BINDING ;
 
 \ Whether the substitution binds variable n on every row: SPARQL 18.6 makes
@@ -1188,7 +1228,7 @@ private
 : SUBSTITUTED? ( ^plan n -- bool )
    {: plan var:n :}
    plan plan PLAN-OUTER @ var BOUND-IN {: o:^ :}
-   o NULL-PTR = if false exit then o BINDING-ALWAYS @ ;
+   o NULL-PTR = if false exit then o BINDING-ALWAYS? ;
 
 \ Joins o into the scope, its condition to where unless that is NULL-PTR;
 \ an OPTIONAL's ON drops no row of the scope.
@@ -1197,7 +1237,7 @@ private
    scope o BINDING-VAR @ FIND-VAR {: k:n :}
    k 0< if
       o scope COPY-BINDING
-      optional if false scope LAST BINDING-ALWAYS ! then exit
+      optional if false scope LAST BINDING-ALWAYS! then exit
    then
    scope k VEC:AT {: s:^ :}
    where NULL-PTR <> if plan s o where +MEETS drop then

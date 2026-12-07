@@ -174,7 +174,7 @@ STRUCTURE extension DERIVE addr
    outer plan PLAN-SCOPE !
    plan WORK-AL [type] binding ALLOC:NEW {: b:^ :}
    o NULL-PTR <> if
-      b o TAKE o BINDING-ALWAYS @ b BINDING-ALWAYS ! b exit
+      b o TAKE o BINDING-ALWAYS? b BINDING-ALWAYS! b exit
    then
    plan TREE e CONSTANT? if plan e TERM-TEXT else s" " then {: term:str :}
    b -1 GENERIC plan r e EXPRESSION-SQL term SET-BINDING b ;
@@ -287,13 +287,19 @@ STRUCTURE extension DERIVE addr
    {: kept:bool :}
    work mark ARENA:CUT kept ;
 
-\ The bytes of the spread's parts' sql and their copies, 0 for no spread.
-: PART-BYTES ( ^spread -- n )
-   {: sp:^ :} sp NULL-PTR = if 0 exit then
-   0 sp PART-COUNT 0 ?do
-      sp i PART-AT SPREAD-PART-SQL @ dup NULL-PTR = if drop
-      else dup SQL-LEN swap COPIES + + then
-   loop ;
+\ The bytes a read of each part of the spread that is no bare column
+\ writes and copies, 0 for no spread.
+: PART-BYTES ( ^plan ^spread -- n )
+   {: plan sp:^ :} sp NULL-PTR = if 0 exit then
+   plan WORK-AL NEW-TRANSIENT NEW-REL {: v:^ :}
+   sp PART-COUNT 0 ?do
+      sp i PART-AT {: p:^ :}
+      p SPREAD-PART-SOURCE @ MATCH part-source
+         named OF 2drop false ENDOF
+         guarded OF drop true ENDOF
+         written OF drop true ENDOF
+      ;MATCH if plan v p sp SPREAD-ALIAS @ +PART-UNDER then
+   loop v SQL-LEN v COPIES + ;
 
 : NEW-EXTENSION ( ^plan ^relation -- ^extension )
    {: plan r:^ :}
@@ -375,7 +381,8 @@ STRUCTURE extension DERIVE addr
    volatile if
       plan it r 0 DROP-BEFORE-NODE  plan r var o it NULL-PTR = +EVALUATED
    else builds
-   x SQL-LEN x COPIES + o BINDING-SPREAD @ PART-BYTES + MOST-COPIED > or if
+   x SQL-LEN x COPIES + plan o BINDING-SPREAD @ PART-BYTES + MOST-COPIED >
+   or if
       inside if plan r ext CLOSE-LATERAL then
       plan r ext var o +LATERAL
    else
@@ -384,7 +391,7 @@ STRUCTURE extension DERIVE addr
    then then
    work mark ARENA:CUT
    r RELATION-BINDINGS @ LAST {: b:^ :}
-   plan r value SURE? b BINDING-ALWAYS !
+   plan r value SURE? b BINDING-ALWAYS!
    plan b r RELATION-WHERE @ +OUTER ;
 
 ;package

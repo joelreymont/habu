@@ -81,8 +81,8 @@ private
       then
    loop
    sp SPREAD-PARTS @ VEC:PUSH {: p:^ :}
-   t p SPREAD-PART-SHAPE ! s" " p SPREAD-PART-TEXT !
-   NULL-PTR p SPREAD-PART-SQL ! ;
+   t p SPREAD-PART-SHAPE !
+   s" " 0 PART-SOURCE-NAMED p SPREAD-PART-SOURCE ! ;
 
 \ A spread of no parts, in the syntax arena: it lasts as long as the
 \ columns it describes.
@@ -202,12 +202,12 @@ private
       cols i VEC:AT {: c:^ :}
       bs c BINDING-VAR @ FIND-VAR {: k:n :}
       k 0< if
-         false c BINDING-ALWAYS !
+         false c BINDING-ALWAYS!
          c BINDING-SPREAD @ NULL-PTR <> c TERM-BESIDE? 0= and
          if c TERM-COLUMN then
       else
          bs k VEC:AT {: y:^ :}
-         y BINDING-ALWAYS @ 0= if false c BINDING-ALWAYS ! then
+         y BINDING-ALWAYS? 0= if false c BINDING-ALWAYS! then
          plan c y +BRANCH-FORM
          c BINDING-SHAPE @ GENERIC =
          c BINDING-DIGEST @ y BINDING-DIGEST @ STR:= 0= or
@@ -221,7 +221,7 @@ private
       cols y BINDING-VAR @ FIND-VAR 0< if
          cols y BINDING-VAR @ y UNION-FORM ts NEW-REL s" " BIND
          cols LAST {: c:^ :}
-         first y BINDING-ALWAYS @ and c BINDING-ALWAYS !
+         first y BINDING-ALWAYS? and c BINDING-ALWAYS!
          y BINDING-DIGEST @ c BINDING-DIGEST !
          y COPIED c BINDING-SQL @ REL-COPIES!
          plan c y first FIRST-FORM
@@ -260,7 +260,7 @@ private
    {: plan branches:^ cols:^ :}
    cols VEC:COUNT 0 ?do
       cols i VEC:AT {: c:^ :}
-      c BINDING-SHAPE @ KNOWN = c BINDING-ALWAYS @ and c TERM-BESIDE? or if
+      c BINDING-SHAPE @ KNOWN = c BINDING-ALWAYS? and c TERM-BESIDE? or if
          plan branches c KEEPING-ROOT {: k:n :}
          k -1 > if k c BINDING-SHAPE ! NULL-PTR c BINDING-SPREAD ! then
       then
@@ -271,7 +271,7 @@ private
    {: cols:^ :}
    cols VEC:COUNT 0 ?do
       cols i VEC:AT {: c:^ :}
-      c BINDING-ALWAYS @ 0= c TERM-BESIDE? and c BINDING-SHAPE @ KNOWN = or
+      c BINDING-ALWAYS? 0= c TERM-BESIDE? and c BINDING-SHAPE @ KNOWN = or
       if c TERM-COLUMN then
    loop ;
 
@@ -338,7 +338,7 @@ private
       bs vars i VEC:AT @ FIND-VAR {: k:n :}
       k -1 > if
          bs k VEC:AT {: b:^ :}
-         b BINDING-ALWAYS @ if b cols COPY-BINDING then
+         b BINDING-ALWAYS? if b cols COPY-BINDING then
       then
    loop cols r RELATION-BINDINGS ! ;
 
@@ -346,7 +346,7 @@ private
 : MOVE-BINDING ( ^binding ^binding -- )
    {: s:^ o:^ :}
    o BINDING-VAR @ s BINDING-VAR ! s o TAKE
-   o BINDING-ALWAYS @ s BINDING-ALWAYS ! ;
+   o BINDING-ALWAYS? s BINDING-ALWAYS! ;
 
 \ r drops its binding of the variable; the later bindings move down.
 : FORGET ( ^relation n -- )
@@ -525,8 +525,8 @@ private
    al sp PART-COUNT [type] spread-part VEC:NEW {: ps:^ :}
    sp PART-COUNT 0 ?do
       ps i VEC:AT {: p:^ :} sp i PART-AT SPREAD-PART-SHAPE @ {: x:n :}
-      x p SPREAD-PART-SHAPE ! s" " p SPREAD-PART-TEXT !
-      plan ts y sp i PRESENTED-PART p SPREAD-PART-SQL !
+      x p SPREAD-PART-SHAPE !
+      plan ts y sp i PRESENTED-PART PART-SOURCE-WRITTEN p SPREAD-PART-SOURCE !
    loop
    al [type] spread ALLOC:NEW {: c:^ :}
    s" " c SPREAD-ALIAS ! ps c SPREAD-PARTS ! NULL-PTR c SPREAD-CHOSEN ! c ;
@@ -544,7 +544,7 @@ private
    k 0< if
       ts NEW-REL {: v:^ :}
       plan v shape +NULL list var shape v s" " BIND
-      false list LAST BINDING-ALWAYS ! exit
+      false list LAST BINDING-ALWAYS! exit
    then
    bs k VEC:AT {: y:^ :}
    sp NULL-PTR = if NULL-PTR else plan ts y sp PRESENTED-SPREAD then {: p:^ :}
@@ -554,7 +554,7 @@ private
       plan ts [: plan p [: drop true ;] TERM-COLUMNS ;] IN-TEXTS-REL
    then {: v:^ :}
    list var shape v s" " BIND
-   y BINDING-ALWAYS @ list LAST BINDING-ALWAYS !
+   y BINDING-ALWAYS? list LAST BINDING-ALWAYS!
    p list LAST BINDING-SPREAD ! ;
 
 \ Branch b as the union of columns cols presents it, u and its values
@@ -777,9 +777,9 @@ STRUCTURE chain DERIVE addr
 : SET-COLUMN ( ^plan ^binding str ^binding -- )
    {: plan b:^ alias:str c:^ :}
    c BINDING-VAR @ {: var:n :}
-   c BINDING-ALWAYS @ {: always:bool :} c COPIED {: copied:n :}
+   c BINDING-ALWAYS? {: always:bool :} c COPIED {: copied:n :}
    c BINDING-DATA @ {: data:^ :} c BINDING-ALIAS @ {: was:str :}
-   var b BINDING-VAR ! always b BINDING-ALWAYS ! b c TAKE
+   var b BINDING-VAR ! always b BINDING-ALWAYS! b c TAKE
    plan b alias COLUMN-READ
    \ Only the first table c is read under selects c's key columns.
    data NULL-PTR <> was STR:LEN 0= and if
@@ -830,7 +830,7 @@ STRUCTURE chain DERIVE addr
    plan plan t from +AS cols ALIASED ;
 
 \ b's variable may be missing on a row.
-: MAY-MISS ( ^binding -- ) false swap BINDING-ALWAYS ! ;
+: MAY-MISS ( ^binding -- ) false swap BINDING-ALWAYS! ;
 
 \ The list drops its bindings of the variables the scope binds; the
 \ others keep their order.
@@ -882,12 +882,59 @@ STRUCTURE chain DERIVE addr
    scope list DROP-MET scope list SCOPE-FIRST
    list r RELATION-BINDINGS ! ;
 
+\ r's FROM gains a lateral table of the bindings' values, its SELECT closed
+\ by end, and each binding becomes its column under the alias.
+: +LATERAL-COLUMNS ( ^plan ^relation ^VEC:vector<^binding> str str -- )
+   {: plan r:^ list:^ end:str alias:str :}
+   plan NEW-SQL {: t:^ :}
+   t s" (SELECT" +SQL
+   list VEC:COUNT 0 ?do
+      i 0<> if t s" ," +SQL then
+      list i VEC:AT @ {: b:^ :} plan t b b BINDING-SHAPE @ +COLUMN
+   loop t end +SQL
+   r s"  CROSS JOIN LATERAL " +JOIN  t r RELATION-FROM @ alias +AS-OF
+   list VEC:COUNT 0 ?do list i VEC:AT @ {: b:^ :} plan b alias b SET-COLUMN loop ;
+
+\ Each merged value of the list becomes a column on r's FROM, which its
+\ reads do not copy: OFFSET 0 keeps PostgreSQL from pulling the lateral up.
+: NAME-MERGES ( ^plan ^relation ^VEC:vector<^binding> -- )
+   {: plan r:^ list:^ :}
+   list VEC:COUNT 0= if exit then
+   plan r list s"  OFFSET 0)" plan NAMING-ALIAS +LATERAL-COLUMNS
+   list VEC:COUNT 0 ?do 0 list i VEC:AT @ BINDING-SQL @ REL-COPIES! loop ;
+
+\ The merged bindings of bs that a meeting with cols merges again, in the
+\ work arena; optional: cols may be missing.
+: MERGED-AGAIN ( ^plan ^VEC:vector<binding> ^VEC:vector<binding> bool
+      -- ^VEC:vector<^binding> )
+   {: plan bs:^ cols:^ optional:bool :}
+   plan WORK-AL 0 [type] ^binding VEC:NEW {: list:^ :}
+   bs VEC:COUNT 0 ?do
+      bs i VEC:AT {: b:^ :}
+      b BINDING-MERGED? if
+         cols b BINDING-VAR @ FIND-VAR {: k:n :}
+         k -1 > if
+            cols k VEC:AT BINDING-ALWAYS? 0= optional or
+            if b list VEC:PUSH ! then
+         then
+      then
+   loop list ;
+
+\ Names r's values that a meeting with cols merges again.
+: NAME-MET ( ^plan ^relation ^VEC:vector<binding> bool -- )
+   {: plan r:^ cols:^ optional:bool :}
+   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
+   plan r  plan r RELATION-BINDINGS @ cols optional MERGED-AGAIN  NAME-MERGES
+   work mark ARENA:CUT ;
+
 \ Joins the derived table into r under the alias it answers, less what it
 \ SETTLED, meeting by the plan's column binding; the item's stay for late folds.
 : JOIN-TABLE ( ^plan ^rel ^VEC:vector<binding> ^relation -- str )
    {: plan t:^ cols:^ r:^ :}
    r RELATION-BINDINGS @ {: scope:^ :}
    plan scope cols SETTLED {: done:^ :}
+   plan r cols false NAME-MET
+   r s"  CROSS JOIN " +JOIN
    plan t r RELATION-FROM @ +AS {: alias:str :}
    plan PLAN-COLUMN @ {: b:^ :}
    cols VEC:COUNT 0 ?do

@@ -43,13 +43,20 @@ STRUCTURE name DERIVE addr
    FIELD prev n  \ the variable with its key made before it, else -1
 ;STRUCTURE
 
-\ A column of a spread: its shape and its name under the spread's alias, a
-\ string every copy shares.
+\ What a spread's part reads: a column or a guarded slot under the spread's
+\ alias, or SQL written for it. A name is a string every copy shares.
+ENUM part-source
+   VARIANT named FIELD col str
+      FIELD copies n  \ the bytes each read of the column copies, else 0
+   ;VARIANT
+   VARIANT guarded FIELD slot ^slot ;VARIANT  \ the store's
+   VARIANT written FIELD sql ^rel ;VARIANT
+;ENUM
+
+\ A column of a spread.
 STRUCTURE spread-part DERIVE addr
    FIELD shape n
-   FIELD text str
-   FIELD sql ^rel  \ the part's value, else NULL-PTR
-   FIELD copies n  \ the bytes each read of its column copies, else 0
+   FIELD source part-source
 ;STRUCTURE
 
 \ A VALUES column's key column of one key set: its name and set, and whether
@@ -86,7 +93,9 @@ STRUCTURE binding DERIVE addr
    FIELD shape n  \ a native column's shape, else GENERIC or KNOWN
    FIELD sql ^rel
    FIELD term str  \ a KNOWN or a GENERIC constant's text, else empty
-   FIELD always bool
+   \ Bit 0: always, every row binds it; bit 1: merged, sql a COALESCE a
+   \ meeting names; bit 2: a pair, a native COALESCE of two unmerged values.
+   FIELD flags n
    FIELD spread ^spread  \ a GENERIC binding's columns, else NULL-PTR
    FIELD key ^key  \ sql's slot's key, else NULL-PTR
    FIELD alias str  \ the FROM item key or data keys are read under, else empty
@@ -278,18 +287,25 @@ STRUCTURE joined DERIVE addr
    FIELD keys ^VEC:vector<^key>
 ;STRUCTURE
 
-: RELATION-FLAG? ( ^relation n -- bool ) swap RELATION-FLAGS @ and 0<> ;
+: FLAG? ( ^n n -- bool ) swap @ and 0<> ;
 
-: RELATION-FLAG! ( bool ^relation n -- )
-   {: on:bool r:^ bit:n :}
-   r RELATION-FLAGS @ bit invert and on if bit or then r RELATION-FLAGS ! ;
+: FLAG! ( bool ^n n -- )
+   {: on:bool flags:^ bit:n :}
+   flags @ bit invert and on if bit or then flags ! ;
 
-: RELATION-EMPTY? ( ^relation -- bool ) 1 RELATION-FLAG? ;
-: RELATION-EMPTY! ( bool ^relation -- ) 1 RELATION-FLAG! ;
-: RELATION-JOINED? ( ^relation -- bool ) 2 RELATION-FLAG? ;
-: RELATION-JOINED! ( bool ^relation -- ) 2 RELATION-FLAG! ;
-: RELATION-UNFOLDED? ( ^relation -- bool ) 4 RELATION-FLAG? ;
-: RELATION-UNFOLDED! ( bool ^relation -- ) 4 RELATION-FLAG! ;
+: RELATION-EMPTY? ( ^relation -- bool ) RELATION-FLAGS 1 FLAG? ;
+: RELATION-EMPTY! ( bool ^relation -- ) RELATION-FLAGS 1 FLAG! ;
+: RELATION-JOINED? ( ^relation -- bool ) RELATION-FLAGS 2 FLAG? ;
+: RELATION-JOINED! ( bool ^relation -- ) RELATION-FLAGS 2 FLAG! ;
+: RELATION-UNFOLDED? ( ^relation -- bool ) RELATION-FLAGS 4 FLAG? ;
+: RELATION-UNFOLDED! ( bool ^relation -- ) RELATION-FLAGS 4 FLAG! ;
+
+: BINDING-ALWAYS? ( ^binding -- bool ) BINDING-FLAGS 1 FLAG? ;
+: BINDING-ALWAYS! ( bool ^binding -- ) BINDING-FLAGS 1 FLAG! ;
+: BINDING-MERGED? ( ^binding -- bool ) BINDING-FLAGS 2 FLAG? ;
+: BINDING-MERGED! ( bool ^binding -- ) BINDING-FLAGS 2 FLAG! ;
+: BINDING-PAIR? ( ^binding -- bool ) BINDING-FLAGS 4 FLAG? ;
+: BINDING-PAIR! ( bool ^binding -- ) BINDING-FLAGS 4 FLAG! ;
 
 \ Whether the item joins its group's relation.
 : JOINED-ITEM? ( ^item -- bool )

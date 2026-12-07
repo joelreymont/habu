@@ -1526,6 +1526,26 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" {'head':{'vars':['l','m','k']},'results':{'bindings':[{'l':{'type':'literal','value':'Machine'}},{'l':{'type':'literal','value':'Lathe'},'m':{'type':'uri','value':'urn:test:10'},'k':{'type':'uri','value':'urn:test:10'}}]}}"
    NODES ;
 
+\ Three sources, each of one table: t:90 node's kind, t:91 its id and t:92
+\ mark's object.
+: SIBLING-STORE ( ^ARENA:arena -- ^texts )
+   {: a:^ :}
+   s\" select jsonb_set(s,'{sources}','[{\"from\":\"sparql_test.node\",\"graph\":null,\"s\":{\"col\":\"id\",\"shape\":\"id\",\"unique\":true},\"p\":{\"term\":{\"type\":\"uri\",\"value\":\"urn:test:90\"}},\"o\":{\"col\":\"kind\",\"shape\":\"id\"}},{\"from\":\"sparql_test.node\",\"graph\":null,\"s\":{\"col\":\"id\",\"shape\":\"id\",\"unique\":true},\"p\":{\"term\":{\"type\":\"uri\",\"value\":\"urn:test:91\"}},\"o\":{\"col\":\"id\",\"shape\":\"id\",\"notnull\":true}},{\"from\":\"sparql_test.mark\",\"graph\":null,\"s\":{\"col\":\"s\",\"shape\":\"id\"},\"p\":{\"term\":{\"type\":\"uri\",\"value\":\"urn:test:92\"}},\"o\":{\"col\":\"o\",\"shape\":\"id\",\"notnull\":true}}]')::text from sparql_test.store($1::bigint) s"
+   s" 1048576" a KEYED-STORE ;
+
+\ Each row takes ?v from the first OPTIONAL that binds it, and a later one
+\ of another value keeps the row; met again, ?v is a column of its own.
+: MET-AGAIN ( -- )
+   s" SELECT ?s ?v WHERE { VALUES ?s { t:1 t:3 t:10 t:99 } OPTIONAL { ?s t:92 ?v } OPTIONAL { ?s t:90 ?v } OPTIONAL { ?s t:91 ?v } OPTIONAL { ?s t:92 ?v } OPTIONAL { ?s t:90 ?v } OPTIONAL { ?s t:91 ?v } OPTIONAL { ?s t:92 ?v } OPTIONAL { ?s t:90 ?v } }"
+   s" CROSS JOIN LATERAL (SELECT COALESCE("
+   s" {'head':{'vars':['s','v']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:1'},'v':{'type':'uri','value':'urn:test:7'}},{'s':{'type':'uri','value':'urn:test:3'},'v':{'type':'uri','value':'urn:test:11'}},{'s':{'type':'uri','value':'urn:test:10'},'v':{'type':'uri','value':'urn:test:10'}},{'s':{'type':'uri','value':'urn:test:99'}}]}}"
+   [: SIBLING-STORE ;] HOLDS-ON
+   \ Joined groups drop a row where two bind ?v to two values.
+   s" SELECT ?s ?v WHERE { { VALUES ?s { t:1 t:2 t:3 t:4 t:10 t:99 } OPTIONAL { ?s t:22 ?v } } { VALUES ?s { t:1 t:2 t:3 t:4 t:10 t:99 } OPTIONAL { ?s t:21 ?v } } { VALUES ?s { t:1 t:2 t:3 t:4 t:10 t:99 } OPTIONAL { ?s t:20 ?v } } { VALUES ?s { t:1 t:2 t:3 t:4 t:10 t:99 } OPTIONAL { ?s a ?v } } }"
+   s" CROSS JOIN LATERAL (SELECT COALESCE("
+   s" {'head':{'vars':['s','v']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:2'},'v':{'type':'uri','value':'urn:test:10'}},{'s':{'type':'uri','value':'urn:test:10'}},{'s':{'type':'uri','value':'urn:test:99'}}]}}"
+   HOLDS ;
+
 \ Patterns of one subject read its row once where the source's subject
 \ column is unique, while the FROM holds that row.
 : SUBJECT-ROWS ( -- )
@@ -5773,7 +5793,7 @@ TYPED-VARIABLE DRAWS PROP:config
    MISSING-ROWS
    SCOPE-READS SCOPE-JOINS SCOPE-TERMS
    ROWS-READS ROWS-KEYED ROW-JOINS ONE-EXISTS TYPED-COLUMNS DRIVEN JOINS
-   NULL-TESTS PRESENT-TESTS SHARED-ROWS SUBJECT-ROWS FILTERS FILTER-EQUALITIES DECIDED-EQUALS DECIDED-INS
+   NULL-TESTS PRESENT-TESTS SHARED-ROWS MET-AGAIN SUBJECT-ROWS FILTERS FILTER-EQUALITIES DECIDED-EQUALS DECIDED-INS
    DECIDED-SAMETERMS DECIDED-KINDS DECIDED-STRS DECIDED-STARTS DECIDED-ENDS
    DECIDED-CONTAINS DECIDED-LOGIC ID-KINDS TEXT-KINDS NUMBER-KINDS
    GRAPHS NAMED-GRAPHS PICKED-GRAPHS OPTIONALS UNMET-ROWS

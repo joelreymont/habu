@@ -5303,6 +5303,46 @@ HEAVY-SLICE-READ
    s" SELECT $1||coalesce(string_agg(r.b,',' ORDER BY r.n),'')||']}}' FROM (SELECT q.b,sparql.within(52+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1048576) AS n FROM (SELECT (jsonb_build_object($2,t.term(t5.v0),$3,t.term(t5.v1)))::text AS b FROM (SELECT t1.s AS v0, t1.o AS v1 FROM t.facts AS t1 WHERE EXISTS (SELECT 1 FROM t.facts AS t3 LEFT JOIN t.facts AS t2 ON t3.o = t2.s AND t2.o IS NOT NULL WHERE t3.s = t1.o AND EXISTS (SELECT 1 FROM t.facts AS t4 WHERE t4.s = t3.o AND (t2.o IS NULL OR t4.o = t2.o) AND t4.o IS NOT NULL) AND t3.o IS NOT NULL) AND t1.s IS NOT NULL AND t1.o IS NOT NULL) AS t5 OFFSET 0) AS q) AS r"
    T$= ;
 
+\ k OPTIONALs of ?v beside one triple.
+: HEAVY-MET ( ^VEC:vector<u8> n -- ) {: q:^ k:n :}
+   s" SELECT * WHERE { ?s <zen:of> ?x" q VEC:APPEND
+   q s"  OPTIONAL { ?s <zen:has> ?v }" k HEAVY-REPEAT  s"  }" q VEC:APPEND ;
+
+\ k joined groups, each binding ?v in an OPTIONAL.
+: HEAVY-MET-GROUPS ( ^VEC:vector<u8> n -- ) {: q:^ k:n :}
+   s" SELECT * WHERE {" q VEC:APPEND
+   q s"  { ?s <zen:of> ?x OPTIONAL { ?s <zen:has> ?v } }" k HEAVY-REPEAT
+   s"  }" q VEC:APPEND ;
+
+\ k OPTIONALs, each after an OPTIONAL of ?v in the one before.
+: HEAVY-MET-NEST ( ^VEC:vector<u8> n -- ) {: q:^ k:n :}
+   s" SELECT * WHERE { ?s <zen:of> ?x" q VEC:APPEND
+   q s"  OPTIONAL { ?s <zen:has> ?v } OPTIONAL { ?s <zen:of> ?x" k HEAVY-REPEAT
+   q s"  }" k 1+ HEAVY-REPEAT ;
+
+\ A variable many OPTIONALs bind is written once for each.
+: TEST-MET-AGAIN ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   al 0 [type] u8 VEC:NEW {: file:^ :}
+   s" test/sparql/wide-store.json" file FS:READ-FILE+ TTRUE
+   al 0 [type] u8 VEC:NEW {: kf:^ :}
+   s" test/sparql/wide-keys.json" kf FS:READ-FILE+ TTRUE
+   file VEC:BYTES kf VEC:BYTES arena SCOPED-READ {: store:^ :}
+   al 0 [type] u8 VEC:NEW {: text:^ :}
+   file VEC:BYTES s\" \"col\": \"o_"
+   s\" \"guard\": \"is_set\", \"col\": \"o_" text PAIR-REPLACE
+   text VEC:BYTES kf VEC:BYTES arena SCOPED-READ {: guarded:^ :}
+   al 0 [type] u8 VEC:NEW {: q:^ :}
+   al 0 [type] u8 VEC:NEW {: sql:^ :}
+   s" met again guarded" guarded q sql [: HEAVY-MET ;] HEAVY-FAMILY
+   8 s" siblings grow linearly" store q sql [: HEAVY-MET ;] HEAVY-LINEAR
+   8 s" guarded siblings grow linearly" guarded q sql [: HEAVY-MET ;]
+   HEAVY-LINEAR
+   8 s" joined groups grow linearly" store q sql [: HEAVY-MET-GROUPS ;]
+   HEAVY-LINEAR
+   8 s" nested OPTIONALs grow linearly" store q sql [: HEAVY-MET-NEST ;]
+   HEAVY-LINEAR ;
+
 : TEST-OPTIONAL-OWN ( ^ARENA:arena -- ) {: arena:^ :}
    arena ARENA:ALLOCATOR {: al:^ :}
    s" an OPTIONAL's FILTER meets the group's own variable with a strict =" T-LABEL
@@ -5889,6 +5929,7 @@ HEAVY-SLICE-READ
    [: TEST-PART-VALUES ;] ARENA:WITH [: TEST-EXISTS-SLOTS ;] ARENA:WITH
    [: TEST-EXISTS-CONSTANT ;] ARENA:WITH [: TEST-MINUS-UNSHARED ;] ARENA:WITH
    [: TEST-EXISTS-OPTIONAL ;] ARENA:WITH [: TEST-MERGE-NAMES ;] ARENA:WITH
+   [: TEST-MET-AGAIN ;] ARENA:WITH
    [: TEST-OPTIONAL-OWN ;] ARENA:WITH [: TEST-REACH ;] ARENA:WITH
    [: TEST-DEAD-FILTERS ;] ARENA:WITH ;
 

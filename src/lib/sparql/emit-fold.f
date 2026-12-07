@@ -15,30 +15,32 @@
 \ A group folds its items in order (SPARQL 1.1 section 18.2.2.6) into one
 \ FROM of CROSS JOINs: a joined item meets the bindings so far in the
 \ WHERE, an OPTIONAL is a LEFT JOIN whose ON holds the meeting and the
-\ OPTIONAL's FILTERs, a MINUS is a correlated NOT EXISTS. An OPTIONAL
-\ whose group is one triple ?s p ?o, no path and no FILTER, whose subject
-\ the bindings so far read a row of by the unique subject slot the triple
-\ reads, p a constant at a term and ?o a variable they do not bind, at a
-\ column slot with no `key` (a key column may hold a key where the slot has
-\ no value, which a negated key test would read as a value), joins no
+\ OPTIONAL's FILTERs, a MINUS is a correlated NOT EXISTS. A merged value of
+\ the bindings so far that the item binds maybe, or that an OPTIONAL binds,
+\ is named before the item joins; so is one an EXISTS's substitution merges
+\ that the group's FILTERs read, which each of its lookups merges again. An
+\ OPTIONAL whose group is one triple ?s p ?o, no path and no FILTER, whose
+\ subject the bindings so far read a row of by the unique subject slot the
+\ triple reads, p a constant at a term and ?o a variable they do not bind,
+\ at a column slot with no `key` (a key column may hold a key where the slot
+\ has no value, which a negated key test would read as a value), joins no
 \ table: ?o is that column of the row, NULL where it holds none, as the row
 \ is the triple's one match. A group that may be so read stays unfolded
 \ until the OPTIONAL's turn, which folds it where it reads no row. Two or
 \ more such OPTIONALs in a row, or with OPTIONALs not joined by branch
 \ between them, share a row the bindings so far read none of where their
-\ subject is bound always, by those bindings or by an EXISTS's
-\ substitution, and each reads a variable no OPTIONAL before it binds: the
-\ first is a LEFT JOIN of the row ON its subject slot alone and each reads
-\ its column, NULL where the subject has no row, as where the row holds
-\ none. Another OPTIONAL of the statement's WHERE whose group is one
-\ triple, no path, reading one row by a unique subject slot of a variable
-\ the solutions so far bind always, and FILTERs reading only its variables
-\ and theirs bound always, joins after the slice of a SELECT with LIMIT or
-\ OFFSET that neither groups nor is DISTINCT, where nothing after it reads
-\ a variable it adds but as a projected name: it extends each solution by
-\ at most one row, and PostgreSQL never moves a LIMIT below a join. Those
-\ that share a row join after the slice only where each of them may, and
-\ share it there.
+\ subject is bound always, by those bindings or by an EXISTS's substitution,
+\ and each reads a variable no OPTIONAL before it binds: the first is a LEFT
+\ JOIN of the row ON its subject slot alone and each reads its column, NULL
+\ where the subject has no row, as where the row holds none. Another
+\ OPTIONAL of the statement's WHERE whose group is one triple, no path,
+\ reading one row by a unique subject slot of a variable the solutions so
+\ far bind always, and FILTERs reading only its variables and theirs bound
+\ always, joins after the slice of a SELECT with LIMIT or OFFSET that
+\ neither groups nor is DISTINCT, where nothing after it reads a variable it
+\ adds but as a projected name: it extends each solution by at most one row,
+\ and PostgreSQL never moves a LIMIT below a join. Those that share a row
+\ join after the slice only where each of them may, and share it there.
 \
 \ The joined items up to the next OPTIONAL, MINUS
 \ or BIND fold in connected order,
@@ -117,7 +119,6 @@ private
 
 : TABLE-STEP ( ^plan ^item ^relation -- )
    {: plan it:^ r:^ :}
-   r s"  CROSS JOIN " +JOIN
    plan it ITEM-TABLE @ it ITEM-COLUMNS @ r JOIN-TABLE drop ;
 
 \ Joins the group union item into r: unjoined where BRANCHES-READ?, else as
@@ -128,7 +129,6 @@ private
    plan it BRANCHES-READ? if b cols r UNJOINED exit then
    plan b WRITE-KEPT
    plan NEW-SQL {: t:^ :} plan t b BRANCHES-KEPT @ cols false +UNION-TEXT
-   r s"  CROSS JOIN " +JOIN
    plan t cols r JOIN-TABLE drop ;
 
 \ Gives each binding of the scope that took an occurrence's spread a copy
@@ -187,6 +187,19 @@ private
    plan u WRITE-WHOLE plan u SUBSELECT drop
    work mark ARENA:CUT ;
 
+\ The FROM of an OPTIONAL's group that joins as it is, the values its
+\ meeting with r merges again named on it.
+: MET-FROM ( ^plan ^item ^relation -- ^rel )
+   {: plan it:^ r:^ :}
+   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
+   it ITEM-COLUMNS @ {: cols:^ :}
+   plan cols r RELATION-BINDINGS @ false MERGED-AGAIN {: list:^ :}
+   list VEC:COUNT 0= if it ITEM-TABLE @ else
+      plan NEW-SQL {: from:^ :} from it ITEM-TABLE @ +REL
+      plan WORK-AL from it ITEM-WHERE @ cols RELATION-IN {: u:^ :}
+      plan u list NAME-MERGES  plan u JOINED-TABLE
+   then work mark ARENA:CUT ;
+
 \ Appends the OPTIONAL's table to r's FROM, its columns meeting r's bindings
 \ in on: a group's FROM as it is, its WHERE in on, else a derived table.
 : +OPTIONAL-TABLE ( ^plan ^item ^relation ^clause -- ^VEC:vector<binding> )
@@ -194,7 +207,7 @@ private
    it ITEM-WHERE @ {: where:^ :} it ITEM-COLUMNS @ {: cols:^ :}
    r RELATION-FROM @ {: from:^ :}
    it ITEM-BRANCHES @ NULL-PTR = where NULL-PTR <> and {: view:bool :}
-   view if from it ITEM-TABLE @ +REL
+   view if from plan it r MET-FROM +REL
    else plan plan plan it SIDE-TABLE from +AS cols RELABEL then
    \ Before ADOPT-ALL, which consumes a list longer than the scope.
    plan it r RELATION-BINDINGS @ FILTER-SCOPE {: seen:^ :}
@@ -210,6 +223,7 @@ private
    from EMPTY? if
       plan plan TEXTS s" (SELECT)" TEXT-REL from +AS drop
    then
+   plan r it ITEM-COLUMNS @ true NAME-MET
    r s"  LEFT JOIN " +JOIN
    \ on is read only until the ON is written: outside any region it goes in
    \ one of its own; a sub-region would cost the enclosing region a block.
@@ -314,7 +328,7 @@ private
       list i VEC:AT {: o:^ :}
       scope o BINDING-VAR @ FIND-VAR {: k:n :}
       k -1 > if
-         scope k VEC:AT BINDING-ALWAYS @ o BINDING-ALWAYS @ and
+         scope k VEC:AT BINDING-ALWAYS? o BINDING-ALWAYS? and
          plan plan PLAN-OUTER @ o BINDING-VAR @ BOUND-IN NULL-PTR = and
          if drop 2 unloop exit then drop 1
       then
@@ -322,7 +336,7 @@ private
 
 : +NOT-NULL ( ^rel ^binding -- )
    {: v:^ b:^ :}
-   b BINDING-ALWAYS @ if exit then
+   b BINDING-ALWAYS? if exit then
    v s"  AND " +SEP v b +BINDING v s"  IS NOT NULL" +SQL ;
 
 \ Adds to where that some variable of occs the scope binds is bound on
@@ -401,7 +415,7 @@ private
    plan WORK-AL {: al:^ :}
    al cols VEC:COUNT bs VEC:COUNT + BINDINGS-IN {: held:^ :}
    cols VEC:COUNT 0 ?do
-      cols i VEC:AT held COPY-BINDING true held LAST BINDING-ALWAYS !
+      cols i VEC:AT held COPY-BINDING true held LAST BINDING-ALWAYS!
    loop
    bs VEC:COUNT 0 ?do bs i VEC:AT held COPY-BINDING loop
    al NULL-PTR NULL-PTR held RELATION-IN ;
@@ -805,7 +819,7 @@ ENUM fold-on unlinked end ;ENUM
    {: list:^ bound:^ :}
    list VEC:COUNT 0 ?do
       list i VEC:AT {: b:^ :}
-      b BINDING-ALWAYS @ if
+      b BINDING-ALWAYS? if
          true bound b BINDING-VAR @ VEC:AT !
       then
    loop ;
@@ -943,7 +957,7 @@ ENUM fold-on unlinked end ;ENUM
    bs var FIND-VAR {: k:n :}
    k 0< if false exit then
    bs k VEC:AT {: x:^ :}
-   x BINDING-SHAPE @ KNOWN <> x BINDING-ALWAYS @ 0= or if false exit then
+   x BINDING-SHAPE @ KNOWN <> x BINDING-ALWAYS? 0= or if false exit then
    x BINDING-TERM @ {: t:str :}
    terms t MAP:HAS? if false exit then
    0 terms t MAP:SET true ;
@@ -1464,40 +1478,22 @@ STRUCTURE unshared DERIVE addr FIELD var n FIELD terms ^n ;STRUCTURE
    b plan PLAN-REGION !
    plan c RELATION-BINDINGS @ fs c RELATION-WHERE @ +FILTERS c b ;
 
-\ Whether later lookups answer m itself, so a column naming it gets read.
-: MEMOIZED? ( ^plan ^binding -- bool )
-   {: plan m:^ :}
-   plan PLAN-MERGES @ {: ms:^ :}
-   ms VEC:COUNT 0 ?do
-      ms i VEC:AT MERGED-BINDING @ m = if true unloop exit then
-   loop false ;
-
-\ Each value r merges from the substitution and r's FILTERs read is a column
-\ of one lateral on r's FROM, which OFFSET 0 keeps PostgreSQL from inlining.
-: +MERGE-NAMES ( ^plan ^relation ^VEC:vector<n> -- )
+\ Names each value r merges from the substitution that r's FILTERs read.
+: NAME-SUBSTITUTED ( ^plan ^relation ^VEC:vector<n> -- )
    {: plan r:^ fs:^ :}
    r RELATION-BINDINGS @ {: bs:^ :}
    plan AL plan bs SEEN {: seen:^ :}
    plan AL 0 [type] ^binding VEC:NEW {: ms:^ :}
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
-   plan PLAN-MARKS @ {: saved:^ :} plan NEW-MARKS plan fs +FILTER-READS
+   plan NEW-MARKS plan fs +FILTER-READS
    bs VEC:COUNT 0 ?do
       bs i VEC:AT {: o:^ :} o BINDING-VAR @ {: var:n :}
-      bs var FIND-VAR i = o BINDING-ALWAYS @ 0= and plan var LIVE? and if
+      bs var FIND-VAR i = o BINDING-ALWAYS? 0= and plan var LIVE? and if
          plan seen var LOOKUP {: m:^ :}
-         plan m MEMOIZED? if m ms VEC:PUSH ! then
+         m o <> m BINDING-MERGED? and if m ms VEC:PUSH ! then
       then
-   loop saved plan PLAN-MARKS ! work mark ARENA:CUT
-   ms VEC:COUNT 0= if exit then
-   plan NEW-SQL {: t:^ :}
-   t s" (SELECT" +SQL
-   ms VEC:COUNT 0 ?do
-      i 0<> if t s" ," +SQL then
-      ms i VEC:AT @ {: m:^ :} plan t m m BINDING-SHAPE @ +COLUMN
-   loop t s"  OFFSET 0)" +SQL
-   r s"  CROSS JOIN LATERAL " +JOIN
-   plan t r RELATION-FROM @ +AS {: alias:str :}
-   ms VEC:COUNT 0 ?do plan ms i VEC:AT @ alias COLUMN-READ loop ;
+   loop work mark ARENA:CUT
+   plan r ms NAME-MERGES ;
 
 \ Appends [NOT] EXISTS (SELECT 1 ...) of the call's group, the scope its
 \ substitution, to out; the group's rels but the leaves are the statement's.
@@ -1518,7 +1514,7 @@ STRUCTURE unshared DERIVE addr FIELD var n FIELD terms ^n ;STRUCTURE
    copy if
       plan plan group NULL-PTR FILTERED-GROUP
       over RELATION-EMPTY? if drop nip a
-      else 2dup plan -rot +MERGE-NAMES a enclosing FILTER-COPY then
+      else 2dup plan -rot NAME-SUBSTITUTED a enclosing FILTER-COPY then
    else plan group NULL-PTR CLOSED a then
    {: r:^ rg:^ :}
    plan POP-LEVEL

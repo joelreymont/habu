@@ -121,7 +121,7 @@ private
    names VEC:COUNT 0 ?do
       bs plan names i VEC:AT @ VAR FIND-VAR {: k:n :}
       k -1 > if
-         bs k VEC:AT BINDING-ALWAYS @ 0= if true unloop exit then
+         bs k VEC:AT BINDING-ALWAYS? 0= if true unloop exit then
       then
    loop false ;
 

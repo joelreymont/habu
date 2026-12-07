@@ -59,8 +59,8 @@ private
    bs VEC:COUNT 0 ?do
       bs i VEC:AT {: o:^ :}
       scope o BINDING-VAR @ FIND-VAR {: k:n :}
-      o BINDING-ALWAYS @ k -1 > and if
-         scope k VEC:AT BINDING-ALWAYS @ if true unloop exit then
+      o BINDING-ALWAYS? k -1 > and if
+         scope k VEC:AT BINDING-ALWAYS? if true unloop exit then
       then
    loop false ;
 
@@ -189,7 +189,7 @@ private
 : BINDS-ALWAYS? ( ^VEC:vector<binding> n -- bool )
    {: bs:^ var:n :}
    bs var FIND-VAR {: k:n :}
-   k 0< if false exit then bs k VEC:AT BINDING-ALWAYS @ ;
+   k 0< if false exit then bs k VEC:AT BINDING-ALWAYS? ;
 
 \ Whether the node is a variable r binds always.
 : BOUND? ( ^plan ^relation n -- bool )
@@ -373,7 +373,7 @@ private
    plan TREE node VARIABLE? 0= if NULL-PTR exit then
    plan plan PLAN-OUTER @ plan node VAR BOUND-IN {: b:^ :}
    b NULL-PTR = if b exit then
-   b BINDING-ALWAYS @ if b else NULL-PTR then ;
+   b BINDING-ALWAYS? if b else NULL-PTR then ;
 
 \ Whether the end's value is given: a constant, or a variable the
 \ substitution binds always.
@@ -446,7 +446,7 @@ private
    cols VEC:COUNT 0 ?do
       bs cols i VEC:AT BINDING-VAR @ FIND-VAR {: k:n :}
       k -1 > if
-         bs k VEC:AT BINDING-ALWAYS @ 0= if false unloop exit then
+         bs k VEC:AT BINDING-ALWAYS? 0= if false unloop exit then
       then
    loop true ;
 

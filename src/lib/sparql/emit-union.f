@@ -519,7 +519,7 @@ private
 : SAME-BINDING? ( ^plan ^binding ^binding -- bool )
    {: plan a:^ o:^ :}
    a BINDING-SHAPE @ o BINDING-SHAPE @ <> if false exit then
-   a BINDING-ALWAYS @ o BINDING-ALWAYS @ xor if false exit then
+   a BINDING-ALWAYS? o BINDING-ALWAYS? xor if false exit then
    a BINDING-SPREAD @ o BINDING-SPREAD @ <> if false exit then
    plan PLAN-CURSORS @ a BINDING-SQL @ o BINDING-SQL @ REL= ;
 
@@ -760,7 +760,7 @@ STRUCTURE from-run DERIVE addr
 : +MEET-COPY ( ^texts ^VEC:vector<binding> ^binding -- )
    {: ts:^ list:^ o:^ :}
    list o BINDING-VAR @ o BINDING-SHAPE @ ts o BINDING-SQL @ COPY-REL
-   s" " BIND o BINDING-ALWAYS @ list LAST BINDING-ALWAYS ! ;
+   s" " BIND o BINDING-ALWAYS? list LAST BINDING-ALWAYS! ;
 
 \ Branch b's bindings of the variables of shared with no spread, copied
 \ into the texts: a spread is its branch's own, so no other branch's
@@ -1071,7 +1071,6 @@ STRUCTURE from-run DERIVE addr
       work mark ARENA:CUT
       b cols group UNJOINED exit
    then
-   group s"  CROSS JOIN " +JOIN
    plan NEW-SQL {: t:^ :} plan t it cols rows +UNION-OF
    plan t cols group JOIN-TABLE {: alias:str :}
    rows 0= if exit then

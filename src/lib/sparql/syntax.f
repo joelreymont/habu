@@ -50,9 +50,9 @@ public
 
 private
 
-\ The reads, items, aliases and variables, a statement may have.
-\ PostgreSQL's planner memory grows with them and no setting of its own
-\ bounds it: a 4 KB query of nested OPTIONALs took 8 GB.
+\ The reads, items, aliases but a naming lateral's, and variables a statement
+\ may have. PostgreSQL's planner memory grows with them and no setting of its
+\ own bounds it: a 4 KB query of nested OPTIONALs took 8 GB.
 512 constant MOST
 
 \ What a rejection past MOST expects, and its fix.
