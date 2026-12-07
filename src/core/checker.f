@@ -337,21 +337,21 @@
 \ the record it retained (DL-TAKE), copying the name; DL-NEW is that record when
 \ the registrar's own step built one, and the registrar zeroes it before a step
 \ that may retain nothing. While the verifier's window is open, a registrar
-\ that runs unarmed, as a generated one does, gives its record a row with the
-\ name it registered and location 0 0 0, which reads as none. DECL-LOCS holds
-\ one row per named record, ascending by offset, its names appended in row order
-\ to their own bytes; a use copies a row out when it binds (NAV-USE). The tables
-\ are process-local: no record field, wire format, unit file or image carries
-\ them.
+\ that runs unarmed, as a generated one does, gives its record an entry with
+\ the name it registered and location 0 0 0, which reads as none. DECL-LOCS
+\ holds one entry per named record, ascending by offset, its names appended in
+\ entry order to their own bytes; a use copies an entry out when it binds
+\ (NAV-USE). The tables are process-local: no record field, wire format, unit
+\ file or image carries them.
 \
 \ The symbol hash index: a process-local mmap cache; SYMS and the
 \ USIGS/NORETS/DFERS/PES stores stay authoritative. Buckets map folded
 \ (pkg,vis,name) to a symbol id and mirror SYMS exactly: SYM-INTERN pushes new
-\ rows front, scope exit retires rows newest-first (each retired row is at its
-\ bucket head), anything else rebuilds from SYMS. The table is sized and masked
-\ by SYM-CAP and is rehashed at a new cap on the next lookup. Per-symbol cells
-\ memoize the current effect record offset, control flags, defer flag and first
-\ prim slot, valid only while their epoch cell equals HIDX-EPOCH; the sync
+\ symbols front, scope exit retires symbols newest-first (each retired symbol is
+\ at its bucket head), anything else rebuilds from SYMS. The table is sized and
+\ masked by SYM-CAP and is rehashed at a new cap on the next lookup. Per-symbol
+\ cells memoize the current effect record offset, control flags, defer flag and
+\ first prim slot, valid only while their epoch cell equals HIDX-EPOCH; the sync
 \ words catch every store rewind or swap (UEND/USIGS-P, NORET-END) and bump the
 \ epoch, invalidating the whole cache at once. Snapshot prepare drops the
 \ mapping; a restored image rebuilds lazily.
@@ -443,8 +443,8 @@
 \ it keeps the spellings that bind there in the pending table, and at its exit
 \ it publishes them with its uses and disarms (PUBLISH-EXIT). A
 \ visitor gets a spelling, borrowed for the call, and the file visit and
-\ half-open byte range of the declaration row that gave it, or 0 0 0 when no
-\ row locates it. One arm at a time: arming over an arm, and arming, disarming
+\ half-open byte range of the declaration that gave it, or 0 0 0 when no
+\ entry locates it. One arm at a time: arming over an arm, and arming, disarming
 \ or enumerating while a check owns one or a visitor runs, is rejected before
 \ it touches either.
 \
@@ -751,7 +751,7 @@
 \ spelling that starts with a prefix and that a position's own selection binds:
 \ a body token's walk (VISIBLE-BODY), a top-level token's (VISIBLE-TOP), or a
 \ body's named operand, a tick or `is` target no local answers
-\ (VISIBLE-NAMED). A word comes with its selected record's DECL-LOCS row
+\ (VISIBLE-NAMED). A word comes with its selected record's DECL-LOCS entry
 \ (visit, start, end; 0 0 0 for none), a local with 0 0 0. A spelling is taken
 \ only when its walk answers why = 0 and binds a symbol or, under live
 \ authority, the record the engine's lookup found. Every walk output is put
@@ -801,11 +801,11 @@
 \ them. A top-level `evaluate` step widens its segment one level
 \ (TOP-WORD-STEP), so the text it reads continues the row. The live segment
 \ sits in TOP-READ-P / TOP-WRITE-P and their kin; the enclosing segments are
-\ parked in TOP-SEG rows, newest last. EVALD is process-wide, so an event at
+\ parked in TOP-SEG entries, newest last. EVALD is process-wide, so an event at
 \ level lvl means no evaluate frame deeper than lvl is linked: a segment that
 \ entered deeper is dead and is released (TOP-SEG-PRUNE). A fresh segment
 \ enters at the event's level, which no surviving segment exceeds, so the
-\ parked rows and the live one are ordered by ENTRY and the dead ones are
+\ parked segments and the live one are ordered by ENTRY and the dead ones are
 \ always on top. An event selects the segment spanning its stack base at its
 \ evaluate level, once the dead ones are gone: the live one, a parked one
 \ (dropping the segments above it), or a fresh empty one parked over the live
@@ -1575,11 +1575,11 @@ variable ENTRIES-PENDING   -1 ENTRIES-PENDING !
 
 : LIN-ANY? ( -- bool ) LIN-NDECL @ 0 <> ENTRIES-PENDING @ 0 <> or ;
 
-\ Taint rows, reset by NEW: a var copied, dropped, bound to a local or moved
+\ Taint entries, reset by NEW: a var copied, dropped, bound to a local or moved
 \ through memory while polymorphic, its token and its reason; only a committed
 \ step appends one.
 4096 constant LTNT-INIT
-4 constant LTNT-ROW
+4 constant LTNT-WIDTH
 SCRATCH{
 PTR-VARIABLE LTNT-P   variable LTNT-CAP   variable LTNT-N
 }SCRATCH
@@ -1760,14 +1760,14 @@ variable RIGID-N
 variable RGN-N   variable EXT-N   variable GEN-N
 variable RGN-MARK   \ the first region id a definition body mints (SIG-INPUT-FRESH)
 variable FB-N       \ fresh-name keys below FB-N may be body-supplied (SIG-BODY-FRESH)
-\ One row per fresh-name key: the body's variable, 0 if none, and one atom
+\ One entry per fresh-name key: the body's variable, 0 if none, and one atom
 \ spelling the name.
 SCRATCH{
 PTR-VARIABLE FB-P   variable FB-CAP
 }SCRATCH
-2 constant FB-ROW
-: FB-VAR ( n -- ^n ) FB-ROW * cells FB-P @ + ;
-: FB-NAME ( n -- ^n ) FB-ROW * 1 + cells FB-P @ + ;
+2 constant FB-WIDTH
+: FB-VAR ( n -- ^n ) FB-WIDTH * cells FB-P @ + ;
+: FB-NAME ( n -- ^n ) FB-WIDTH * 1 + cells FB-P @ + ;
 variable SCOPE-N   1 SCOPE-N !
 256 constant SCOPE-PARENT-INIT
 create SCOPE-PARENT-BOOT SCOPE-PARENT-INIT cells allot
@@ -2596,13 +2596,14 @@ variable JOIN-FACTS
 : R-UNSTALE ( n -- n )
    R-RES BEGIN dup STALE-ROW? WHILE STALE>INNER R-RES REPEAT ;
 
-\ The unify worklist: one row per queued pair, USP rows in use. A row holds the
-\ actual term, the expected term, then the pair's CUR- cells declared below.
+\ The unify worklist: one entry per queued pair, USP entries in use. An entry
+\ holds the actual term, the expected term, then the pair's CUR- cells declared
+\ below.
 SCRATCH{
 PTR-VARIABLE UWL   variable UWL-CAP   variable USP
 }SCRATCH
-11 constant UWL-ROW
-: UWL-AT ( n -- ^n ) UWL-ROW * cells UWL @ + ;
+11 constant UWL-WIDTH
+: UWL-AT ( n -- ^n ) UWL-WIDTH * cells UWL @ + ;
 variable UOK
 variable UF-ACT   variable UF-EXP   variable UF-SET
 variable TAIL-HIT   \ this unify let a declared callable's implicit tail escape
@@ -2610,28 +2611,28 @@ variable TAIL-SKOLEM   variable TAIL-ROW   \ TAIL-HIT: the held tail and the row
 variable LIT-HIT   \ this unify met a literal that does not fit its type
 variable LIT-V   variable LIT-T   \ LIT-HIT: the literal's value and the type code it did not fit
 variable CYCLE-HIT   \ this unify met a row cycle at a call's input (U-ROW CALL-CYCLE?)
-\ Row cell 2. Strict pairs (pointer pointees) unify by equality/var-binding
+\ Entry cell 2. Strict pairs (pointer pointees) unify by equality/var-binding
 \ only, so a concrete `^u8` never satisfies `^cell`/`^u32`.
 variable CUR-STRICT
-\ Row cell 3. >= 0 is a slot counted from the TOP of the root expected row; -1
+\ Entry cell 3. >= 0 is a slot counted from the TOP of the root expected row; -1
 \ is no position; <= -2 is the root-spine cursor c encoded as -(c+2).
 variable CUR-UPOS
 variable UF-POSN
 
-\ Row cell 4. A recorded call freezes its specialized rows when the input
+\ Entry cell 4. A recorded call freezes its specialized rows when the input
 \ spine reaches its open tail, before that tail is bound to the caller's
 \ untouched stack. Keep this bit separate from diagnostic positions: layout
 \ expansion may lose a source slot while still descending the same input spine.
 variable CUR-CALL
-\ Row cells 5 and 6.
+\ Entry cells 5 and 6.
 variable CUR-QUOT   variable CUR-ARG
-\ Row cell 7, the pair's roles: bit 0 the first (actual) term's, bit 1 the
+\ Entry cell 7, the pair's roles: bit 0 the first (actual) term's, bit 1 the
 \ second's; a set bit is demanded (a declaration), a clear one provided (a value).
 variable CUR-ROLE
-\ Row cell 8, the pair's literal fact: the actual cell's CP-LIT proof, 0 for
+\ Entry cell 8, the pair's literal fact: the actual cell's CP-LIT proof, 0 for
 \ none or when the wanted side's chain is provided (U-TYPE); LIT-FITS? reads it.
 variable CUR-LIT
-\ Row cells 9 and 10, the layouts on the pair's first and second side whose
+\ Entry cells 9 and 10, the layouts on the pair's first and second side whose
 \ family argument holds the pair (PARAM-PAIR-SLOT), 0 for none.
 variable CUR-HOLD1   variable CUR-HOLD2
 1 constant ROLE-D1   2 constant ROLE-D2
@@ -2647,31 +2648,32 @@ variable REC-IX                      \ the ordinal the next reported token takes
 defer CALL-FREEZE-XT ( -- )
 defer CWIN-STATE ( -- ^^n ^n ^n )
 
-\ The bootstrap call-window store: the scan records a row per call site through
-\ CWIN-STATE until the checked storage loads and takes these without copying.
+\ The bootstrap call-window store: the scan records an entry per call site
+\ through CWIN-STATE until the checked storage loads and takes these without
+\ copying.
 PTR-VARIABLE CWIN-BOOT  variable CWIN-BOOT-N  variable CWIN-BOOT-CAP
 : CWIN-BOOT-DEFAULT ( -- ) [: CWIN-BOOT CWIN-BOOT-N CWIN-BOOT-CAP ;] is CWIN-STATE ;
 CWIN-BOOT-DEFAULT
 
 : PAIR ( n n -- ) {: a:n b:n :}
-   UWL UWL-CAP USP @ 1 + UWL-ROW ARENA-ENTRIES-ENSURE
-   USP @ UWL-AT {: row:^ :}
-   a row !  b row cell+ !
-   CUR-STRICT @ row 2 cells + !  CUR-UPOS @ row 3 cells + !
-   CUR-CALL @ row 4 cells + !  CUR-QUOT @ row 5 cells + !
-   CUR-ARG @ row 6 cells + !  CUR-ROLE @ row 7 cells + !
-   CUR-LIT @ row 8 cells + !  CUR-HOLD1 @ row 9 cells + !  CUR-HOLD2 @ row 10 cells + !
+   UWL UWL-CAP USP @ 1 + UWL-WIDTH ARENA-ENTRIES-ENSURE
+   USP @ UWL-AT {: entry:^ :}
+   a entry !  b entry cell+ !
+   CUR-STRICT @ entry 2 cells + !  CUR-UPOS @ entry 3 cells + !
+   CUR-CALL @ entry 4 cells + !  CUR-QUOT @ entry 5 cells + !
+   CUR-ARG @ entry 6 cells + !  CUR-ROLE @ entry 7 cells + !
+   CUR-LIT @ entry 8 cells + !  CUR-HOLD1 @ entry 9 cells + !  CUR-HOLD2 @ entry 10 cells + !
    USP @ 1 + USP ! ;
 
 
 : PAIR-STRICT ( n n -- ) {: a:n b:n :}
-   UWL UWL-CAP USP @ 1 + UWL-ROW ARENA-ENTRIES-ENSURE
-   USP @ UWL-AT {: row:^ :}
-   a row !  b row cell+ !
-   -1 row 2 cells + !  CUR-UPOS @ row 3 cells + !
-   0 row 4 cells + !  CUR-QUOT @ row 5 cells + !
-   CUR-ARG @ row 6 cells + !  CUR-ROLE @ row 7 cells + !
-   0 row 8 cells + !  CUR-HOLD1 @ row 9 cells + !  CUR-HOLD2 @ row 10 cells + !
+   UWL UWL-CAP USP @ 1 + UWL-WIDTH ARENA-ENTRIES-ENSURE
+   USP @ UWL-AT {: entry:^ :}
+   a entry !  b entry cell+ !
+   -1 entry 2 cells + !  CUR-UPOS @ entry 3 cells + !
+   0 entry 4 cells + !  CUR-QUOT @ entry 5 cells + !
+   CUR-ARG @ entry 6 cells + !  CUR-ROLE @ entry 7 cells + !
+   0 entry 8 cells + !  CUR-HOLD1 @ entry 9 cells + !  CUR-HOLD2 @ entry 10 cells + !
    USP @ 1 + USP ! ;
 
 
@@ -2685,12 +2687,12 @@ CWIN-BOOT-DEFAULT
 
 : UNPAIR ( -- n n )
    USP @ 1 - USP !
-   USP @ UWL-AT {: row:^ :}
-   row 2 cells + @ CUR-STRICT !  row 3 cells + @ CUR-UPOS !
-   row 4 cells + @ CUR-CALL !  row 5 cells + @ CUR-QUOT !
-   row 6 cells + @ CUR-ARG !  row 7 cells + @ CUR-ROLE !
-   row 8 cells + @ CUR-LIT !  row 9 cells + @ CUR-HOLD1 !  row 10 cells + @ CUR-HOLD2 !
-   row @  row cell+ @ ;
+   USP @ UWL-AT {: entry:^ :}
+   entry 2 cells + @ CUR-STRICT !  entry 3 cells + @ CUR-UPOS !
+   entry 4 cells + @ CUR-CALL !  entry 5 cells + @ CUR-QUOT !
+   entry 6 cells + @ CUR-ARG !  entry 7 cells + @ CUR-ROLE !
+   entry 8 cells + @ CUR-LIT !  entry 9 cells + @ CUR-HOLD1 !  entry 10 cells + @ CUR-HOLD2 !
+   entry @  entry cell+ @ ;
 
 
 : U-FAIL ( n n -- ) {: act:n exp:n :}
@@ -4184,20 +4186,21 @@ package CHECK
 \ its callers.
 : MINT-HIT? ( n -- bool ) {: t:n :}
    t TAG T-PTR =  t TAG T-QUOT =  or ;
-\ One row per layout instance the walk has expanded and the sign it was reached
-\ at. Row i's head cell is bucket i; a link is a row plus one, 0 ends a chain.
+\ One entry per layout instance the walk has expanded and the sign it was
+\ reached at. Entry i's head cell is bucket i; a link is an entry plus one, 0
+\ ends a chain.
 SCRATCH{
 PTR-VARIABLE CAST-SEEN-P   variable CAST-SEEN-CAP   variable CAST-SEEN-N
 }SCRATCH
-5 constant CAST-SEEN-ROW
+5 constant CAST-SEEN-WIDTH
 : CAST-SEEN-CELL ( n n -- ^n )
-   swap CAST-SEEN-ROW * + cells CAST-SEEN-P @ + ;
+   swap CAST-SEEN-WIDTH * + cells CAST-SEEN-P @ + ;
 : CAST-SEEN-TERM ( n -- ^n ) 0 CAST-SEEN-CELL ;
 : CAST-SEEN-SIGN ( n -- ^n ) 1 CAST-SEEN-CELL ;
 : CAST-SEEN-HASH ( n -- ^n ) 2 CAST-SEEN-CELL ;
 : CAST-SEEN-NEXT ( n -- ^n ) 3 CAST-SEEN-CELL ;
 : CAST-SEEN-HEAD ( n -- ^n ) 4 CAST-SEEN-CELL ;
-\ CAST-SEEN+ adds one row at a time, so CAST-SEEN-CAP doubles from 64 and the
+\ CAST-SEEN+ adds one entry at a time, so CAST-SEEN-CAP doubles from 64 and the
 \ mask reaches every bucket.
 : CAST-SEEN-BKT ( n -- ^n ) CAST-SEEN-CAP @ 1 - and CAST-SEEN-HEAD ;
 : CAST-SEEN-LINK ( n -- ) {: i:n :}
@@ -4234,20 +4237,20 @@ PTR-VARIABLE CAST-SEEN-P   variable CAST-SEEN-CAP   variable CAST-SEEN-N
       dup CAST-POS = IF drop CAST-NEG THEN
    THEN
    sign CAST-ARG and or ;
-: CAST-SEEN-ROW? ( n n n -- bool ) {: i:n t:n sign:n :}
+: CAST-SEEN-MATCH? ( n n n -- bool ) {: i:n t:n sign:n :}
    i CAST-SEEN-SIGN @ sign <> IF RES-FALSE EXIT THEN
    i CAST-SEEN-TERM @ t CAST-SAME-INSTANCE? ;
 : CAST-SEEN? ( n n -- bool ) {: t:n sign:n :}
    CAST-SEEN-N @ 0= IF RES-FALSE EXIT THEN
    t sign CAST-INST-HASH CAST-SEEN-BKT @
    BEGIN dup 0 <> WHILE
-      1 - dup t sign CAST-SEEN-ROW? IF drop RES-TRUE EXIT THEN
+      1 - dup t sign CAST-SEEN-MATCH? IF drop RES-TRUE EXIT THEN
       CAST-SEEN-NEXT @
    REPEAT drop RES-FALSE ;
 : CAST-SEEN+ ( n n -- ) {: t:n sign:n :}
    CAST-SEEN-N @ {: i:n :}
    CAST-SEEN-CAP @ {: cap:n :}
-   CAST-SEEN-P CAST-SEEN-CAP i 1 + CAST-SEEN-ROW ARENA-ENTRIES-ENSURE
+   CAST-SEEN-P CAST-SEEN-CAP i 1 + CAST-SEEN-WIDTH ARENA-ENTRIES-ENSURE
    t i CAST-SEEN-TERM !  sign i CAST-SEEN-SIGN !
    t sign CAST-INST-HASH i CAST-SEEN-HASH !
    i 1 + CAST-SEEN-N !
@@ -6536,18 +6539,18 @@ variable QDEPTH
    0 FAILIX !  kind REJECTION !  -1 FAILSET !
    CRTGT @ 0=  QDEPTH @ 0=  and PIN-BODY-CALL ! ;
 
-: LTNT-ENTRY ( n -- ^n ) LTNT-ROW * cells LTNT + ;
+: LTNT-ENTRY ( n -- ^n ) LTNT-WIDTH * cells LTNT + ;
 
 \ Taints var id, keeping token tok's offset and length in the checked text and
 \ the reason why a hit rejects with.
 : LIN-TAINT ( n str n -- ) {: id:n tok:str why:n :}
-   LTNT-N @ 1 + LTNT-ROW * LTNT-ENSURE
+   LTNT-N @ 1 + LTNT-WIDTH * LTNT-ENSURE
    LTNT-N @ LTNT-ENTRY {: e:^n :}
    id e !  tok CHECKED-OFF e 1 cells + !  tok STR:LEN e 2 cells + !  why e 3 cells + !
    LTNT-N @ 1 + LTNT-N ! ;
 
 \ Whether a tainted var now holds a linear value, itself or as a layout's member;
-\ latches the first with its row's reason, pinned at its token.
+\ latches the first with its entry's reason, pinned at its token.
 : LIN-TAINT-HIT? ( -- bool )
    0 BEGIN dup LTNT-N @ < WHILE
       dup LTNT-ENTRY @ MK-VAR LIN-TYPE-COUNT 0 > IF
@@ -7180,14 +7183,14 @@ $10 constant LOST-INIT
    LOSTS-P @ LOST-CAP @ LOST-REC * cap LOST-REC * SR-GROW LOSTS-P !
    cap LOST-CAP ! ;
 
-: LOST-ROW ( n -- ^n ) LOST-REC * LOSTS + ;
+: LOST-ENTRY ( n -- ^n ) LOST-REC * LOSTS + ;
 : LOST-N@ ( -- n ) LOST-N @ ;
-: LOST-ORD@ ( n -- n ) LOST-ROW LOST.ORD @ ;
-: LOST-FAM@ ( n -- n ) LOST-ROW LOST.FAM @ ;
+: LOST-ORD@ ( n -- n ) LOST-ENTRY LOST.ORD @ ;
+: LOST-FAM@ ( n -- n ) LOST-ENTRY LOST.FAM @ ;
 
 : LOST-ADD ( n n -- ) {: ord:n fam:n :}
    LOST-N @ 1 + LOST-ENSURE
-   LOST-N @ LOST-ROW {: r:^ :}
+   LOST-N @ LOST-ENTRY {: r:^ :}
    ord r LOST.ORD !  fam r LOST.FAM !
    LOST-N @ 1 + LOST-N ! ;
 
@@ -9607,8 +9610,8 @@ variable ROOT-GEN   variable ROOT-LEVEL   variable ROOT-LOW
 PTR-VARIABLE ROOT-FAM-P   variable ROOT-FAM-CAP
 PTR-VARIABLE ROOT-VAR-P   variable ROOT-VAR-CAP   variable ROOT-VAR-N
 }SCRATCH
-3 constant ROOT-FAM-ROW
-: ROOT-FAM-CELL ( n n -- ^n ) swap ROOT-FAM-ROW * + cells ROOT-FAM-P @ + ;
+3 constant ROOT-FAM-WIDTH
+: ROOT-FAM-CELL ( n n -- ^n ) swap ROOT-FAM-WIDTH * + cells ROOT-FAM-P @ + ;
 : ROOT-SLOT ( n -- ^n ) cells ROOT-VAR-P @ + ;
 \ Slot I's variance in family term X whose slots start at AT, -1 when they
 \ are not computed.
@@ -9694,7 +9697,7 @@ defer ROOT-VAR-AT-XT ( n -- n )
    x READ-VIEW? x MUT-VIEW? or x RECORDS? or IF -1 EXIT THEN
    x PARAM>FAM {: fam:n :}
    fam TFAM-LAYOUT?* 0= IF -1 EXIT THEN
-   ROOT-FAM-P ROOT-FAM-CAP fam 1 + ROOT-FAM-ROW ARENA-ENTRIES-ENSURE
+   ROOT-FAM-P ROOT-FAM-CAP fam 1 + ROOT-FAM-WIDTH ARENA-ENTRIES-ENSURE
    fam 0 ROOT-FAM-CELL @ ROOT-GEN @ = IF
       fam 2 ROOT-FAM-CELL @ dup 0 < IF drop ELSE ROOT-LOW @ min ROOT-LOW ! THEN
       fam 1 ROOT-FAM-CELL @ EXIT
@@ -10417,7 +10420,7 @@ variable FB-PASS                     \ 0 mints the caller's names, else makes th
       EXIT
    THEN
    t ATOM>K negate 1- {: idx:n :}
-   FB-P FB-CAP idx 1+ FB-ROW ARENA-ENTRIES-ENSURE
+   FB-P FB-CAP idx 1+ FB-WIDTH ARENA-ENTRIES-ENSURE
    idx FB-VAR @ 0= IF
       FRESH {: id:n :}
       t ATOM>A t ATOM>U >str FRESH-REGION-NAME? IF id TVK-REGION! THEN
@@ -10471,7 +10474,7 @@ variable FB-PASS                     \ 0 mints the caller's names, else makes th
 \ Each body-supplied name becomes one variable for the body to bind. Run after
 \ SIG-EFF-CACHE!, so a recursive call still mints the name per call.
 : SIG-BODY-FRESH ( -- )
-   FB-P @ 0 FB-CAP @ FB-ROW * ARENA-CELLS-ZERO
+   FB-P @ 0 FB-CAP @ FB-WIDTH * ARENA-CELLS-ZERO
    -1 FB-PASS !  FB-WALK-SIG ;
 
 SCRATCH{
@@ -11299,15 +11302,15 @@ variable CHX-HI
 variable DL-ON   variable DL-VISIT   variable DL-START   variable DL-END
 PTR-VARIABLE DL-NA   variable DL-NU    \ the armed name, until DL-TAKE copies it
 variable DL-NEW                        \ offset+1 of the record E-ADD-EFFECT built last
-PTR-VARIABLE DL-P   variable DL-CAP   variable DL-N      \ DECL-LOCS, in rows
+PTR-VARIABLE DL-P   variable DL-CAP   variable DL-N      \ DECL-LOCS, in entries
 PTR-VARIABLE DLB-P  variable DLB-CAP  variable DLB-N     \ their names: cells, bytes
-PTR-VARIABLE PU-P   variable PU-CAP   variable PU-N      \ pending uses, in rows
-6 constant DL-ROW                      \ record offset, visit, start, end, name offset, length
-7 constant PU-ROW                      \ use start, end, record offset, symbol, visit, start, end
+PTR-VARIABLE PU-P   variable PU-CAP   variable PU-N      \ pending uses, in entries
+6 constant DL-WIDTH                    \ record offset, visit, start, end, name offset, length
+7 constant PU-WIDTH                    \ use start, end, record offset, symbol, visit, start, end
 
 : NAV-CELL ( ^^n n n -- ^n )
-   {: pv:^ i:n row:n :}
-   pv @ i row * cells + ;
+   {: pv:^ i:n width:n :}
+   pv @ i width * cells + ;
 
 : NAV-CLEAR ( -- )
    0 DL-N !  0 DLB-N !  0 PU-N !  0 DL-NEW ! ;
@@ -11320,9 +11323,9 @@ PTR-VARIABLE PU-P   variable PU-CAP   variable PU-N      \ pending uses, in rows
 : CHECKER-DECL-AT-OFF ( -- )
    0 DL-ON !  NULL-PTR DL-NA !  0 DL-NU ! ;
 
-: DL-ROW-OFF ( n -- n )
+: DL-OFF ( n -- n )
    {: i:n :}
-   DL-P i DL-ROW NAV-CELL @ ;
+   DL-P i DL-WIDTH NAV-CELL @ ;
 
 \ Room for U more name bytes; the names may move.
 : DLB-ROOM ( n -- )
@@ -11337,25 +11340,25 @@ PTR-VARIABLE PU-P   variable PU-CAP   variable PU-N      \ pending uses, in rows
    off s STR:LEN + DLB-N !
    off ;
 
-\ Records only append above the rows a rewind kept, so the table stays
-\ ascending; a row out of order is a lost truncation.
-: DL-ROW+ ( n n n n n n -- )
+\ Records only append above the entries a rewind kept, so the table stays
+\ ascending; an entry out of order is a lost truncation.
+: DL-ADD ( n n n n n n -- )
    {: off:n visit:n start:n end:n noff:n nu:n :}
    DL-N @ 0 > IF
-      DL-N @ 1 - DL-ROW-OFF off >= IF
+      DL-N @ 1 - DL-OFF off >= IF
          s" checker: declaration location out of record order" EXIT-STATUS:INTERNAL die
       THEN
    THEN
-   DL-P DL-CAP DL-N @ 1 + DL-ROW ARENA-ENTRIES-ENSURE
-   DL-P DL-N @ DL-ROW NAV-CELL {: p:^ :}
+   DL-P DL-CAP DL-N @ 1 + DL-WIDTH ARENA-ENTRIES-ENSURE
+   DL-P DL-N @ DL-WIDTH NAV-CELL {: p:^ :}
    off p !  visit p CELL + !  start p 2 cells + !  end p 3 cells + !
    noff p 4 cells + !  nu p 5 cells + !
    DL-N @ 1 + DL-N ! ;
 
-: DL-ROW-NAMED ( n str n n n -- )
+: DL-ADD-NAMED ( n str n n n -- )
    {: rec1:n s:str visit:n start:n end:n :}
    s DLB-ADD {: noff:n :}
-   rec1 1 - visit start end noff s STR:LEN DL-ROW+ ;
+   rec1 1 - visit start end noff s STR:LEN DL-ADD ;
 
 \ A generated registration runs between NAV-PAUSE and NAV-RESUME so it does
 \ not take the location armed for the statement that generates it.
@@ -11365,60 +11368,60 @@ PTR-VARIABLE PU-P   variable PU-CAP   variable PU-N      \ pending uses, in rows
 : NAV-RESUME ( n n -- )
    DL-NEW !  DL-ON ! ;
 
-\ Rows for records at or above offset N belong to a rewound store, and so do
-\ their names: each row's are the ones appended after the row before's.
+\ Entries for records at or above offset N belong to a rewound store, and so do
+\ their names: each entry's are the ones appended after the entry before's.
 : DL-TRUNCATE ( n -- )
    {: n:n :}
-   BEGIN DL-N @ 0 > IF DL-N @ 1 - DL-ROW-OFF n >= ELSE RES-FALSE THEN WHILE
+   BEGIN DL-N @ 0 > IF DL-N @ 1 - DL-OFF n >= ELSE RES-FALSE THEN WHILE
       DL-N @ 1 - DL-N !
-      DL-P DL-N @ DL-ROW NAV-CELL 4 cells + @ DLB-N !
+      DL-P DL-N @ DL-WIDTH NAV-CELL 4 cells + @ DLB-N !
    REPEAT ;
 
 : PU-MOVE ( n n -- )
    {: from:n to:n :}
-   PU-P from PU-ROW NAV-CELL {: src:^ :}
-   PU-P to PU-ROW NAV-CELL {: dst:^ :}
-   PU-ROW 0 ?do src i cells + @  dst i cells + ! loop ;
+   PU-P from PU-WIDTH NAV-CELL {: src:^ :}
+   PU-P to PU-WIDTH NAV-CELL {: dst:^ :}
+   PU-WIDTH 0 ?do src i cells + @  dst i cells + ! loop ;
 
 \ A primitive has no record; its offset is -1 and survives a store rewind.
 : PU-TRUNCATE ( n -- )
    {: n:n :}
    0 PU-N @ 0 ?do                          \ the count kept so far
-      PU-P i PU-ROW NAV-CELL 2 cells + @ n < IF  i over PU-MOVE  1 +  THEN
+      PU-P i PU-WIDTH NAV-CELL 2 cells + @ n < IF  i over PU-MOVE  1 +  THEN
    loop
    PU-N ! ;
 
-\ DL-SEEK halves [lo, hi) to the first row whose offset is not below OFF.
+\ DL-SEEK halves [lo, hi) to the first entry whose offset is not below OFF.
 : DL-SEEK ( n -- n )
    {: off:n :}
    0 DL-N @
    BEGIN 2dup < WHILE
-      2dup + 2 /  dup DL-ROW-OFF off < IF rot drop 1 + swap ELSE nip THEN
+      2dup + 2 /  dup DL-OFF off < IF rot drop 1 + swap ELSE nip THEN
    REPEAT drop ;
 
 : DL-AT ( n -- n n n bool )
    {: i:n :}
-   DL-P i DL-ROW NAV-CELL {: p:^ :}
+   DL-P i DL-WIDTH NAV-CELL {: p:^ :}
    p CELL + @  p 2 cells + @  p 3 cells + @  RES-TRUE ;
 
 : DL-NAME-AT ( n -- n n )
    {: i:n :}
-   DL-P i DL-ROW NAV-CELL {: p:^ :}
+   DL-P i DL-WIDTH NAV-CELL {: p:^ :}
    p 4 cells + @  p 5 cells + @ ;
 
-: DL-NAME$ ( n -- str )            \ borrowed until the next row
+: DL-NAME$ ( n -- str )            \ borrowed until the next entry
    DL-NAME-AT {: off:n u:n :}
    DLB-P @ off +  u >str ;
 
-: DL-ROW-OF ( n -- n bool )
+: DL-ENTRY-OF ( n -- n bool )
    {: rec1:n :}
    rec1 0= IF 0 RES-FALSE EXIT THEN
    rec1 1 - DL-SEEK {: i:n :}
    i DL-N @ >= IF 0 RES-FALSE EXIT THEN
-   i  i DL-ROW-OFF rec1 1 - = ;
+   i  i DL-OFF rec1 1 - = ;
 
 : CHECKER-REC-DECL-AT ( n -- n n n bool )
-   DL-ROW-OF IF DL-AT EXIT THEN
+   DL-ENTRY-OF IF DL-AT EXIT THEN
    drop 0 0 0 RES-FALSE ;
 
 EXPORT CHECKER-EFFECT-AUTHORITY:RECOVERY-START
@@ -11594,7 +11597,7 @@ private
 14 constant HT-PKG-BKT
 15 constant HT-PKG-NEXT
 \ The name-only chains reuse folded name bytes across package and visibility
-\ keys. Every row is linked so a scope can retire its rows newest-first.
+\ keys. Every symbol is linked so a scope can retire its symbols newest-first.
 16 constant HT-NAME-BKT
 17 constant HT-NAME-NEXT
 18 constant HIDX-TABLES
@@ -11611,7 +11614,7 @@ variable HIDX-EPOCH
 variable HIDX-EFF-HI
 variable HIDX-CTL-HI
 variable HIDX-DFR-HI    \ max DFER-END a cached defer answer depends on (rollback sync)
-variable HIDX-DFR-FULL  \ the epoch whose defer answers cover every row (DFER-FILL)
+variable HIDX-DFR-FULL  \ the epoch whose defer answers cover every symbol (DFER-FILL)
 variable HIDX-H
 variable HIDX-I
 variable HIDX-CUR
@@ -11674,7 +11677,7 @@ HIDX-MEM-CLEAR
 : HIDX-NAME-BKT ( str -- ^n )
    HT-NAME-BKT HIDX-STR-BKT ;
 
-: HIDX-ROW-HASH ( n -- n ) {: id:n :}
+: HIDX-SYM-HASH ( n -- n ) {: id:n :}
    id SYM-PKG$ id SYM-ROW SYM.VIS @ id SYM-NAME$ HIDX-HASH ;
 
 : HIDX-EP0 ( n -- ) {: id:n :}
@@ -11685,7 +11688,7 @@ HIDX-MEM-CLEAR
 
 : HIDX-SYM+ ( n -- ) {: id:n :}
    id HIDX-EP0
-   id HIDX-ROW-HASH HIDX-BKT {: b:^ :}
+   id HIDX-SYM-HASH HIDX-BKT {: b:^ :}
    b @ id HT-NEXT HIDX-CELL !
    id b !
    id SYM-PKG$ HIDX-PKG-BKT {: pb:^ :}
@@ -11696,7 +11699,7 @@ HIDX-MEM-CLEAR
    id nb ! ;
 
 : HIDX-SYM-POP ( n -- ) {: id:n :}
-   id HIDX-ROW-HASH HIDX-BKT {: b:^ :}
+   id HIDX-SYM-HASH HIDX-BKT {: b:^ :}
    b @ id <> IF s" checker: symbol index corrupt" EXIT-STATUS:INTERNAL die THEN
    id HT-NEXT HIDX-CELL @ b !
    id SYM-PKG$ HIDX-PKG-BKT {: pb:^ :}
@@ -11706,7 +11709,7 @@ HIDX-MEM-CLEAR
    nb @ id <> IF s" checker: name index corrupt" EXIT-STATUS:INTERNAL die THEN
    id HT-NAME-NEXT HIDX-CELL @ nb ! ;
 
-\ Pops rows [n, SYM-N) before a scope restores SYM-N.
+\ Pops symbols [n, SYM-N) before a scope restores SYM-N.
 : HIDX-SYMS-RETIRE {: keep:n :}
    HIDX-VALID @ 0= IF EXIT THEN
    SYM-N @ 1 -
@@ -11733,7 +11736,7 @@ HIDX-MEM-CLEAR
    u map-anon 0 <> IF drop u s" the checker's symbol index" REJECTION:MAP-PASS THEN
    HIDX-MEM!  u HIDX-MEM-U ! ;
 
-\ Every invalidation drops the mapping, so a build maps fresh zeroed rows.
+\ Every invalidation drops the mapping, so a build maps fresh zeroed entries.
 : HIDX-BUILD ( -- )
    HIDX-ALLOC
    1 HIDX-I !
@@ -13034,15 +13037,15 @@ RECORD-HOOK-DEFAULTS
    sym USX@ ;
 
 \ The verifier learns a generated constructor's declaring token after replay,
-\ and places there the row its unarmed registration took.
+\ and places there the entry its unarmed registration took.
 : CHECKER-CTOR-DECL-AT! ( n n n n -- )
    {: sym:n visit:n start:n end:n :}
-   sym USIG-NEWEST DL-ROW-OF {: i:n named:bool :}
+   sym USIG-NEWEST DL-ENTRY-OF {: i:n named:bool :}
    named 0= IF
-      s" checker: generated constructor without a declaration row"
+      s" checker: generated constructor without a declaration location"
       EXIT-STATUS:INTERNAL die
    THEN
-   DL-P i DL-ROW NAV-CELL {: p:^ :}
+   DL-P i DL-WIDTH NAV-CELL {: p:^ :}
    visit p CELL + !  start p 2 cells + !  end p 3 cells + ! ;
 
 \ ---- source-order visibility under the binding horizon ------------------------
@@ -13132,8 +13135,8 @@ ON-USE-DEFAULT
    USES-OPEN @ 0= IF drop drop EXIT THEN
    NAV-USE-AT 0= IF 2drop 2drop 2drop drop EXIT THEN
    {: s:n e:n rec1:n sym:n v:n ds:n de:n :}
-   PU-P PU-CAP PU-N @ 1 + PU-ROW ARENA-ENTRIES-ENSURE
-   PU-P PU-N @ PU-ROW NAV-CELL {: p:^ :}
+   PU-P PU-CAP PU-N @ 1 + PU-WIDTH ARENA-ENTRIES-ENSURE
+   PU-P PU-N @ PU-WIDTH NAV-CELL {: p:^ :}
    s p !  e p CELL + !  rec1 1 - p 2 cells + !
    sym p 3 cells + !  v p 4 cells + !  ds p 5 cells + !  de p 6 cells + !
    PU-N @ 1 + PU-N ! ;
@@ -13147,7 +13150,7 @@ ON-USE-DEFAULT
 
 : PU-SEND ( n -- )
    {: i:n :}
-   PU-P i PU-ROW NAV-CELL {: p:^ :}
+   PU-P i PU-WIDTH NAV-CELL {: p:^ :}
    p @  p CELL + @  p 3 cells + @
    p 4 cells + @  p 5 cells + @  p 6 cells + @  CHECKER-ON-USE ;
 
@@ -18367,10 +18370,10 @@ EXPORT CHECKER-RESOLVE:REJECT-QUALIFIED
    0 DL-NEW !
    rec1 0= IF EXIT THEN
    DL-ON @ IF
-      rec1 s DL-VISIT @ DL-START @ DL-END @ DL-ROW-NAMED EXIT
+      rec1 s DL-VISIT @ DL-START @ DL-END @ DL-ADD-NAMED EXIT
    THEN
    CHECKER-VERIFY-WINDOW @ VERIFY-WINDOW-NONE <> IF
-      rec1 CHECKER-REC-A@ CHECKER-REC-U@ >str ROW-TAIL$ 0 0 0 DL-ROW-NAMED
+      rec1 CHECKER-REC-A@ CHECKER-REC-U@ >str ROW-TAIL$ 0 0 0 DL-ADD-NAMED
    THEN ;
 
 : DL-TAKE ( -- )
@@ -18491,7 +18494,7 @@ private
 \ The verifier compiles nothing, so only a declaration keeps the source's case;
 \ it may write a qualifier first.
 : SYM-SPELLING$ ( n -- str ) {: sym:n :}
-   sym USIG-NEWEST-VISIBLE DL-ROW-OF {: i:n named:bool :}
+   sym USIG-NEWEST-VISIBLE DL-ENTRY-OF {: i:n named:bool :}
    named IF
       i DL-NAME$ sym SYM-NAME$ DECL-TAIL IF EXIT THEN drop
    THEN
@@ -25301,7 +25304,7 @@ defer VIS-VISIT ( str n n n -- )
 \ 0 0 0 where it has no location.
 : VIS-NAME ( n n ^n -- str n n n )
    {: sym:n rec1:n drec:^ :}
-   rec1 DL-ROW-OF {: i:n named:bool :}
+   rec1 DL-ENTRY-OF {: i:n named:bool :}
    named IF
       i DL-NAME$ sym SYM-NAME$ DECL-TAIL IF i DL-AT drop EXIT THEN drop
    THEN
