@@ -570,13 +570,14 @@ PATH-CAP 16 / 16 * constant SDT-FIT
 
 
 \ A parsing word's raw operands are data even when they spell loaders or
-\ source delimiters. Rows are collected before any consumer walks its files.
+\ source delimiters. Parsing records are collected before any consumer walks
+\ its files.
 : SDT-HARVEST-ENTRY ( -- )
    [: SDT-DISCOVER ;] DISCOVER:HARVEST ;
 
-\ A pass's end decides which rows a spelling may use; a pass over files already
-\ harvested decides only that.
-: SDT-SETTLE ( -- )  DISCOVER:ROWS-PASS-BEGIN DISCOVER:ROWS-PASS-END ;
+\ A pass's end decides which parsing records a spelling may use; a pass over
+\ files already harvested decides only that.
+: SDT-SETTLE ( -- )  DISCOVER:PASS-BEGIN DISCOVER:PASS-END ;
 
 : SDT-SELECT-NAMED ( str -- ) {: name:str :}
    SDT-ROOT$ name SDT-ENTRY FS:JOIN-PATH SDT-ENTRY-U ! ;
@@ -584,88 +585,90 @@ PATH-CAP 16 / 16 * constant SDT-FIT
 : SDT-HARVEST-NAMED ( str -- )
    SDT-SELECT-NAMED SDT-HARVEST-ENTRY ;
 
-: SDT-ROW-LIB ( -- )
+: SDT-PARSING-LIB ( -- )
    s" row-lib.f"
    S\" package SDT-R public\n: W ( -- ) ;\nparses-through: W 1 ( ;W SDT-R:;W )\n;package\n"
    SDT-WRITE-ENTRY SDT-HARVEST-ENTRY ;
 
-: SDT-TEST-ROWS ( -- )
-   DISCOVER:ROWS-RESET
-   SDT-ROW-LIB
-   DISCOVER:ROWS-VERSION SDT-ROW-LIB DISCOVER:ROWS-VERSION T=
+: SDT-TEST-PARSING ( -- )
+   DISCOVER:RECORDS-RESET
+   SDT-PARSING-LIB
+   DISCOVER:RECORDS-VERSION SDT-PARSING-LIB DISCOVER:RECORDS-VERSION T=
    S\" SDT-R:W required : ( s\" ;W\nrequire sd-raw.f\n"
    s" sd-raw.f" SDT-ONE-EVENT
    S\" SDT-R:W include missing.f SDT-R:;W\nrequire sd-raw.f\n"
    s" sd-raw.f" SDT-ONE-EVENT
    \ Harvesting the same file twice must not invent a second declaration.
-   SDT-ROW-LIB
+   SDT-PARSING-LIB
    S\" SDT-R:W required SDT-R:;W\nrequire sd-raw.f\n"
    s" sd-raw.f" SDT-ONE-EVENT
-   \ A normal walk records no rows, and reset removes the earlier harvest.
-   DISCOVER:ROWS-RESET
+   \ A normal walk records no parsing records, and reset removes the earlier
+   \ harvest.
+   DISCOVER:RECORDS-RESET
    s" row-lib.f" S\" package SDT-R : W ( -- ) ; parses: W 1 ;package\n"
    SDT-WRITE-ENTRY SDT-DISCOVER
    s" row-use.f" s" SDT-R:W required" SDT-WRITE-ENTRY
    [: SDT-DISCOVER ;] E-DISC-DYNAMIC SDT-STOPS ;
 
-: SDT-TEST-ROW-KEYS ( -- )
-   DISCOVER:ROWS-RESET
-   SDT-ROW-LIB
+: SDT-TEST-PARSING-KEYS ( -- )
+   DISCOVER:RECORDS-RESET
+   SDT-PARSING-LIB
    s" row-use.f" s" OTHER:W required" SDT-WRITE-ENTRY
    [: SDT-DISCOVER ;] E-DISC-DYNAMIC SDT-STOPS
    s" row-use.f" s" package SDT-R W required" SDT-WRITE-ENTRY
    [: SDT-DISCOVER ;] E-DISC-DYNAMIC SDT-STOPS
-   DISCOVER:ROWS-RESET
+   DISCOVER:RECORDS-RESET
    s" row-bare.f" s" : PN ( -- ) ; parses: PN 1 parses: PN 2" SDT-WRITE-ENTRY
    SDT-HARVEST-ENTRY
    S\" PN required\nrequire sd-raw.f\n" s" sd-raw.f" SDT-ONE-EVENT
-   DISCOVER:ROWS-RESET
+   DISCOVER:RECORDS-RESET
    s" row-qualified.f"
    s" package SDT-Q : W ( -- ) ; ;package package OTHER parses: SDT-Q:W 1 ;package"
    SDT-WRITE-ENTRY SDT-HARVEST-ENTRY
    S\" SDT-Q:W required\nrequire sd-raw.f\n" s" sd-raw.f" SDT-ONE-EVENT
-   \ Inside SDT-P, `SDT-Q:W` names the W of part SDT-P:SDT-Q and runs its row.
-   DISCOVER:ROWS-RESET
+   \ Inside SDT-P, `SDT-Q:W` names the W of part SDT-P:SDT-Q and runs its
+   \ parsing record.
+   DISCOVER:RECORDS-RESET
    s" row-part.f"
    S\" package SDT-P package SDT-Q public : W ( -- ) parse-name drop ; parses: W 1 ;package\nSDT-Q:W required\nrequire sd-raw.f\n;package\n"
    SDT-WRITE-ENTRY SDT-HARVEST-ENTRY
    s" sd-raw.f" SDT-ONE-LOAD
-   \ The part's W also counts against top-level SDT-Q's row, so the row selects
-   \ no word and the load after `SDT-Q:W` is found.
-   DISCOVER:ROWS-RESET
+   \ The part's W also counts against top-level SDT-Q's parsing record, so it
+   \ selects no word and the load after `SDT-Q:W` is found.
+   DISCOVER:RECORDS-RESET
    s" row-part-twin.f"
    S\" package SDT-Q public : W ( -- ) parse-name drop ; parses: W 1 ;package\npackage SDT-P package SDT-Q public : W ( -- ) ; ;package\nSDT-Q:W require sd-raw.f\n;package\n"
    SDT-WRITE-ENTRY SDT-HARVEST-ENTRY SDT-SETTLE
    s" sd-raw.f" SDT-ONE-LOAD
    \ A W in SDT-R's global section is top-level, not SDT-R's, so `SDT-R:W` still
-   \ selects the row.
-   DISCOVER:ROWS-RESET
+   \ selects the parsing record.
+   DISCOVER:RECORDS-RESET
    s" row-global.f" s" package SDT-R global : W ( -- ) ; ;package" SDT-WRITE-ENTRY
    SDT-HARVEST-ENTRY
-   SDT-ROW-LIB SDT-SETTLE
+   SDT-PARSING-LIB SDT-SETTLE
    S\" SDT-R:W required SDT-R:;W\nrequire sd-raw.f\n" s" sd-raw.f" SDT-ONE-EVENT ;
 
 \ A redeclaration or retirement makes a spelling insufficient to select the
-\ row's word. This holds whichever file was harvested first.
-: SDT-TEST-ROW-CONFLICT ( -- )
-   DISCOVER:ROWS-RESET
+\ parsing record's word. This holds whichever file was harvested first.
+: SDT-TEST-PARSING-CONFLICT ( -- )
+   DISCOVER:RECORDS-RESET
    s" row-other.f" s" package SDT-R : W ( -- ) ; ;package" SDT-WRITE-ENTRY
    SDT-HARVEST-ENTRY
-   SDT-ROW-LIB SDT-SETTLE
+   SDT-PARSING-LIB SDT-SETTLE
    s" row-use.f" s" SDT-R:W required" SDT-WRITE-ENTRY
    [: SDT-DISCOVER ;] E-DISC-DYNAMIC SDT-STOPS
-   DISCOVER:ROWS-RESET
-   SDT-ROW-LIB
+   DISCOVER:RECORDS-RESET
+   SDT-PARSING-LIB
    s" row-retire.f" s" undefine SDT-R:W" SDT-WRITE-ENTRY SDT-HARVEST-ENTRY SDT-SETTLE
    s" row-use.f" s" SDT-R:W required" SDT-WRITE-ENTRY
    [: SDT-DISCOVER ;] E-DISC-DYNAMIC SDT-STOPS
-   DISCOVER:ROWS-RESET
+   DISCOVER:RECORDS-RESET
    s" row-bare.f" s" : PN ( -- ) ; parses: PN 1" SDT-WRITE-ENTRY SDT-HARVEST-ENTRY
    s" row-other.f" s" package OTHER : PN ( -- ) ; ;package" SDT-WRITE-ENTRY SDT-HARVEST-ENTRY
    SDT-SETTLE
    s" row-use.f" s" PN required" SDT-WRITE-ENTRY
    [: SDT-DISCOVER ;] E-DISC-DYNAMIC SDT-STOPS
-   DISCOVER:ROWS-RESET ;
+   DISCOVER:RECORDS-RESET ;
 
 : SDT-TEST-MISSING-PATH ( -- )
    s" missing-path.f" s" include" SDT-WRITE-ENTRY
@@ -690,7 +693,7 @@ PATH-CAP 16 / 16 * constant SDT-FIT
 : SDT-HARVEST-OTHER ( -- ) E-TBL-BOUNDS throw ;
 
 : SDT-TEST-HARVEST-FAULT ( -- )
-   DISCOVER:ROWS-RESET
+   DISCOVER:RECORDS-RESET
    s" harvest-fault.f" S\" require sd-first.f\nrequired\n" SDT-WRITE-ENTRY
    [: SDT-DISCOVER ;] DISCOVER:HARVEST
    SOURCE-EVENT:COUNT 1 T=
@@ -701,99 +704,100 @@ PATH-CAP 16 / 16 * constant SDT-FIT
 
 \ A compiled parsing call does not consume the definition's source text, and a
 \ body's `require` loads nothing: the string load after them is the one event.
-: SDT-TEST-ROW-BODY ( -- )
-   DISCOVER:ROWS-RESET
-   SDT-ROW-LIB
+: SDT-TEST-PARSING-BODY ( -- )
+   DISCOVER:RECORDS-RESET
+   SDT-PARSING-LIB
    S\" : B ( -- ) SDT-R:W require sd-none.f s\" sd-body.f\" required SDT-R:;W ;\n"
    s" sd-body.f" SDT-ONE-EVENT ;
 
 \ A prior partial scan may mistake raw operands for declarations. Replacing
 \ that file's evidence on retry removes those false declarations, while a
 \ genuine later declaration remains a conflict on every retry.
-: SDT-TEST-ROW-ORDER ( -- )
-   DISCOVER:ROWS-RESET
+: SDT-TEST-PARSING-ORDER ( -- )
+   DISCOVER:RECORDS-RESET
    s" row-use.f"
    S\" require row-lib.f\npackage SDT-R\nSDT-R:W : W ; required SDT-R:;W\n;package\n"
    SDT-WRITE-ENTRY SDT-HARVEST-ENTRY
-   SDT-ROW-LIB
+   SDT-PARSING-LIB
    s" row-use.f" S\" require row-lib.f\npackage SDT-R\nSDT-R:W : W ; required SDT-R:;W\n;package\n"
    SDT-WRITE-ENTRY SDT-HARVEST-ENTRY
    [: SDT-DISCOVER ;] 0 TTHROWSQ
    SOURCE-EVENT:COUNT 1 T=
-   DISCOVER:ROWS-RESET
-   SDT-ROW-LIB
+   DISCOVER:RECORDS-RESET
+   SDT-PARSING-LIB
    s" row-real.f" S\" require row-lib.f\nSDT-R:W required SDT-R:;W\npackage SDT-R : W ( -- ) ; ;package\n"
    SDT-WRITE-ENTRY SDT-HARVEST-ENTRY SDT-HARVEST-ENTRY SDT-SETTLE
    [: SDT-DISCOVER ;] E-DISC-DYNAMIC SDT-STOPS ;
 
 : SDT-CROSS-PASS ( bool -- ) {: lib-first:bool :}
-   DISCOVER:ROWS-PASS-BEGIN
+   DISCOVER:PASS-BEGIN
    lib-first if s" cross-lib.f" SDT-HARVEST-NAMED then
    s" cross-a.f" SDT-HARVEST-NAMED
    s" cross-b.f" SDT-HARVEST-NAMED
    lib-first 0= if s" cross-lib.f" SDT-HARVEST-NAMED then
-   DISCOVER:ROWS-PASS-END ;
+   DISCOVER:PASS-END ;
 
 : SDT-CROSS-SETTLE ( bool -- ) {: lib-first:bool :}
    8 0 ?do
-      DISCOVER:ROWS-VERSION
+      DISCOVER:RECORDS-VERSION
       lib-first SDT-CROSS-PASS
-      DISCOVER:ROWS-VERSION = DISCOVER:ROWS-PASS-STABLE? and
+      DISCOVER:RECORDS-VERSION = DISCOVER:PASS-STABLE? and
       if unloop exit then
    loop
    false TTRUE ;
 
 \ The first scan of either consumer sees the other's raw `: W` or `: V`.
-\ A complete pass with both library rows must remove both false declarations.
-: SDT-TEST-ROW-CROSS ( -- )
+\ A complete pass with both library parsing records must remove both false
+\ declarations.
+: SDT-TEST-PARSING-CROSS ( -- )
    s" cross-lib.f"
    S\" package SDT-CROSS public\n: W ( -- ) ;\nparses-through: W 1 ( ;W )\n: V ( -- ) ;\nparses-through: V 1 ( ;V )\n;package\n"
    SDT-WRITE-ENTRY
    s" cross-a.f" S\" require cross-lib.f\npackage SDT-CROSS\nSDT-CROSS:W : V ; required ;W\n;package\nrequire cross-dep.f\n" SDT-WRITE-ENTRY
    s" cross-b.f" S\" require cross-lib.f\npackage SDT-CROSS\nSDT-CROSS:V : W ; required ;V\n;package\nrequire cross-dep.f\n" SDT-WRITE-ENTRY
-   DISCOVER:ROWS-RESET
+   DISCOVER:RECORDS-RESET
    false SDT-CROSS-SETTLE
    s" cross-a.f" SDT-SELECT-NAMED [: SDT-DISCOVER ;] 0 TTHROWSQ
    SOURCE-EVENT:COUNT 2 T=
    s" cross-b.f" SDT-SELECT-NAMED [: SDT-DISCOVER ;] 0 TTHROWSQ
    SOURCE-EVENT:COUNT 2 T=
-   DISCOVER:ROWS-RESET
+   DISCOVER:RECORDS-RESET
    true SDT-CROSS-SETTLE
    s" cross-a.f" SDT-SELECT-NAMED [: SDT-DISCOVER ;] 0 TTHROWSQ
    SOURCE-EVENT:COUNT 2 T= ;
 
 : SDT-CASCADE-PASS ( -- )
-   DISCOVER:ROWS-PASS-BEGIN
+   DISCOVER:PASS-BEGIN
    s" cascade-lib.f" SDT-HARVEST-NAMED
    s" cascade-dup.f" SDT-HARVEST-NAMED
    s" cascade-bridge.f" SDT-HARVEST-NAMED
    s" cascade-use.f" SDT-HARVEST-NAMED
-   DISCOVER:ROWS-PASS-END ;
+   DISCOVER:PASS-END ;
 
 \ Disabling W exposes a second real V declaration. A later complete pass
 \ must disable V too, so its `required` operand is no longer hidden.
-: SDT-TEST-ROW-CASCADE ( -- )
+: SDT-TEST-PARSING-CASCADE ( -- )
    s" cascade-lib.f"
    S\" package SDT-CASCADE public\n: W ( -- ) ;\nparses: W 1\n: V ( -- ) ;\nparses: V 1\n;package\n"
    SDT-WRITE-ENTRY
    s" cascade-dup.f" s" package SDT-CASCADE : W ( -- ) ; ;package" SDT-WRITE-ENTRY
    s" cascade-bridge.f" s" package SDT-CASCADE SDT-CASCADE:W : V ; ;package" SDT-WRITE-ENTRY
    s" cascade-use.f" S\" SDT-CASCADE:V required\nrequire cascade-dep.f\n" SDT-WRITE-ENTRY
-   DISCOVER:ROWS-RESET
+   DISCOVER:RECORDS-RESET
    8 0 ?do
-      DISCOVER:ROWS-VERSION
+      DISCOVER:RECORDS-VERSION
       SDT-CASCADE-PASS
-      DISCOVER:ROWS-VERSION = DISCOVER:ROWS-PASS-STABLE? and
+      DISCOVER:RECORDS-VERSION = DISCOVER:PASS-STABLE? and
       if leave then
    loop
-   DISCOVER:ROWS-PASS-STABLE? TTRUE
+   DISCOVER:PASS-STABLE? TTRUE
    s" cascade-use.f" SDT-SELECT-NAMED
    [: SDT-DISCOVER ;] E-DISC-DYNAMIC SDT-STOPS ;
 
-\ Replacing an unchanged early row must not let a later row for the same
-\ spelling take precedence, including while the early file is being read.
-: SDT-TEST-ROW-REPEAT ( -- )
-   DISCOVER:ROWS-RESET
+\ Replacing an unchanged early parsing record must not let a later one for the
+\ same spelling take precedence, including while the early file is being read.
+: SDT-TEST-PARSING-REPEAT ( -- )
+   DISCOVER:RECORDS-RESET
    s" repeat-a.f"
    S\" package SDT-REP public\n: W ( -- ) ;\nparses: W 1\nSDT-REP:W : variable X\n;package\n"
    SDT-WRITE-ENTRY SDT-HARVEST-ENTRY
@@ -801,43 +805,43 @@ PATH-CAP 16 / 16 * constant SDT-FIT
    s" repeat-use.f" S\" SDT-REP:W required\nrequire repeat-dep.f\n" SDT-WRITE-ENTRY
    [: SDT-DISCOVER ;] 0 TTHROWSQ
    SOURCE-EVENT:COUNT 1 T=
-   DISCOVER:ROWS-VERSION
+   DISCOVER:RECORDS-VERSION
    10 0 ?do
       s" repeat-a.f" SDT-HARVEST-NAMED
       s" repeat-b.f" SDT-HARVEST-NAMED
    loop
-   DISCOVER:ROWS-VERSION T=
+   DISCOVER:RECORDS-VERSION T=
    s" repeat-use.f" SDT-SELECT-NAMED
    [: SDT-DISCOVER ;] 0 TTHROWSQ
    SOURCE-EVENT:COUNT 1 T= ;
 
 : SDT-CYCLE-PASS ( -- )
-   DISCOVER:ROWS-PASS-BEGIN
+   DISCOVER:PASS-BEGIN
    s" cycle-lib.f" SDT-HARVEST-NAMED
    s" cycle-a.f" SDT-HARVEST-NAMED
    s" cycle-b.f" SDT-HARVEST-NAMED
-   DISCOVER:ROWS-PASS-END ;
+   DISCOVER:PASS-END ;
 
-\ Both apparent rows are operands of the other's parsing word. They vanish
-\ under provisional use, so each vanished identity must stay disabled.
-: SDT-TEST-ROW-CYCLE ( -- )
+\ Both apparent parsing records are operands of the other's parsing word. They
+\ vanish under provisional use, so each vanished identity must stay disabled.
+: SDT-TEST-PARSING-CYCLE ( -- )
    s" cycle-lib.f" s" package SDT-CYC public : W ( -- ) ; : V ( -- ) ; ;package"
    SDT-WRITE-ENTRY
    s" cycle-a.f" s" SDT-CYC:W parses-through: SDT-CYC:V 0 ( ;V ) ;W"
    SDT-WRITE-ENTRY
    s" cycle-b.f" s" SDT-CYC:V parses-through: SDT-CYC:W 0 ( ;W ) ;V"
    SDT-WRITE-ENTRY
-   DISCOVER:ROWS-RESET
+   DISCOVER:RECORDS-RESET
    8 0 ?do
-      DISCOVER:ROWS-VERSION
+      DISCOVER:RECORDS-VERSION
       SDT-CYCLE-PASS
-      DISCOVER:ROWS-VERSION = DISCOVER:ROWS-PASS-STABLE? and
+      DISCOVER:RECORDS-VERSION = DISCOVER:PASS-STABLE? and
       if leave then
    loop
-   DISCOVER:ROWS-PASS-STABLE? TTRUE
-   DISCOVER:ROWS-VERSION
+   DISCOVER:PASS-STABLE? TTRUE
+   DISCOVER:RECORDS-VERSION
    8 0 ?do SDT-CYCLE-PASS loop
-   DISCOVER:ROWS-VERSION T=
+   DISCOVER:RECORDS-VERSION T=
    s" cycle-use.f" s" SDT-CYC:W required" SDT-WRITE-ENTRY
    [: SDT-DISCOVER ;] E-DISC-DYNAMIC SDT-STOPS ;
 
@@ -881,18 +885,18 @@ public
    SDT-TEST-LOCAL-CASE
    SDT-TEST-LOCAL-LIFETIME
    SDT-TEST-LOCAL-CONTROL
-   SDT-TEST-ROWS
-   SDT-TEST-ROW-KEYS
-   SDT-TEST-ROW-CONFLICT
+   SDT-TEST-PARSING
+   SDT-TEST-PARSING-KEYS
+   SDT-TEST-PARSING-CONFLICT
    SDT-TEST-MISSING-PATH
    SDT-TEST-ROOT-MOVE
    SDT-TEST-HARVEST-FAULT
-   SDT-TEST-ROW-BODY
-   SDT-TEST-ROW-ORDER
-   SDT-TEST-ROW-CROSS
-   SDT-TEST-ROW-CASCADE
-   SDT-TEST-ROW-REPEAT
-   SDT-TEST-ROW-CYCLE
+   SDT-TEST-PARSING-BODY
+   SDT-TEST-PARSING-ORDER
+   SDT-TEST-PARSING-CROSS
+   SDT-TEST-PARSING-CASCADE
+   SDT-TEST-PARSING-REPEAT
+   SDT-TEST-PARSING-CYCLE
    SOURCE-EVENT:OFF SOURCE-EVENT:DISCOVERY-OFF SOURCE-EVENT:RESET
    FS:CLEANUP-RUN
    T-REPORT

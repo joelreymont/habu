@@ -7,13 +7,13 @@
 \ Recorded loader-token spans are entry-file offsets.
 \
 \ A harvest collects all declarations and retirements the walk understands, even
-\ before their row is known, and decides a row's safety from the complete set.
-\ A walk reads its file alone, from outside every package, and tracks the open
-\ package from the file's package records. Passes repeat until the rows settle:
-\ a changed candidate set needs a complete scan under its new assumptions, and a
-\ fixed one can only lose enabled rows; finite source occurrences make this
-\ settle without a pass count.
-\ Re-enabling a row could hide evidence exposed by a disable.
+\ before their parsing record is known, and decides its safety from the complete
+\ set. A walk reads its file alone, from outside every package, and tracks the
+\ open package from the file's package records. Passes repeat until the parsing
+\ records settle: a changed candidate set needs a complete scan under its new
+\ assumptions, and a fixed one can only lose enabled parsing records; finite
+\ source occurrences make this settle without a pass count.
+\ Re-enabling a parsing record could hide evidence exposed by a disable.
 
 require src/lib/error.f
 require src/lib/string.f
@@ -74,7 +74,7 @@ variable SD-NAME-OFF                     \ the open definition's name, 0 0 for n
 variable SD-NAME-LEN
 variable SD-SHADOWED                     \ loader and family words the file defined
 variable SD-RETIRED                      \ and those it retired
-variable SD-HARVESTING                  \ only the harvest records declarations and rows
+variable SD-HARVESTING                  \ only the harvest makes records
 variable SD-FILE-ID
 
 1 constant SD-R-DECL
@@ -112,11 +112,11 @@ DYNAMIC-BUFFER SD-R-TERMS n
 DYNAMIC-BUFFER SD-R-TERMS-U n
 DYNAMIC-BUFFER SD-R-ACTIVE n
 DYNAMIC-BUFFER SD-R-DISABLED n
-DYNAMIC-BUFFER SD-R-BARE-OFF n             \ a row no bare spelling may use
-DYNAMIC-BUFFER SD-R-ROWS n
+DYNAMIC-BUFFER SD-R-BARE-OFF n             \ a record no bare spelling may use
+DYNAMIC-BUFFER SD-R-PARSING n
 DYNAMIC-BUFFER SD-R-FROZEN n
 variable SD-R-N
-variable SD-R-ROWS-N
+variable SD-R-PARSING-N
 variable SD-R-VERSION
 variable SD-R-F-N
 variable SD-R-F-LOOKUP-N
@@ -125,9 +125,9 @@ variable SD-R-PASS-STABLE
 variable SD-R-OLD-HEAD
 variable SD-R-START-N
 variable SD-R-START-BYTES
-\ The package row open where a walk stands, -1 for none.
+\ The package record open where a walk stands, -1 for none.
 variable SD-C-PKG
-\ The package row a part returns to, -1 for none.
+\ The package record a part returns to, -1 for none.
 variable SD-C-OUTER
 \ 1 from `global` to `public`, `private`, `package` or `;package`: a word
 \ defined there is global, keyed as one defined outside every package is.
@@ -229,16 +229,16 @@ variable SD-SCOPES
 : SD-R-OUTER$ ( n -- str ) {: r:n :}
    r SD-R-OUTER @ SD-R-BYTES r SD-R-OUTER-U @ >str ;
 
-: SD-C-NAME ( n -- n n ) {: row:n :}
-   row 0 < if 0 0 exit then
-   row SD-R-NAME @ row SD-R-NAME-U @ ;
+: SD-C-NAME ( n -- n n ) {: rec:n :}
+   rec 0 < if 0 0 exit then
+   rec SD-R-NAME @ rec SD-R-NAME-U @ ;
 
 \ Records by file and offset, so a lookup need not walk a file's chain. An entry
 \ may outlive its record's place in the chain; SD-R-AT checks the record it names.
 DYNAMIC-BUFFER SD-X-FILES n
 DYNAMIC-BUFFER SD-X-OFFS n
 DYNAMIC-BUFFER SD-X-USED n
-DYNAMIC-BUFFER SD-X-ROW n
+DYNAMIC-BUFFER SD-X-RECORD n
 variable SD-X-CAP
 variable SD-X-N
 
@@ -247,7 +247,7 @@ variable SD-X-N
 
 : SD-X-EMPTY ( n -- ) {: cap:n :}
    cap SD-X-FILES-RESERVE  cap SD-X-OFFS-RESERVE  cap SD-X-USED-RESERVE
-   cap SD-X-ROW-RESERVE
+   cap SD-X-RECORD-RESERVE
    0 SD-X-USED cap HM:CLEAR
    cap SD-X-CAP !
    0 SD-X-N ! ;
@@ -258,7 +258,7 @@ variable SD-X-N
    s SD-X-USED @ 0= if
       1 s SD-X-USED !  file s SD-X-FILES !  off s SD-X-OFFS !  1 SD-X-N +!
    then
-   r s SD-X-ROW ! ;
+   r s SD-X-RECORD ! ;
 
 \ An entry that would fill more than half the table first refiles it at twice
 \ the size. Only active records' entries can answer, so only they are refiled.
@@ -276,7 +276,7 @@ variable SD-X-N
    file 0 < SD-X-CAP @ 0= or if -1 exit then
    file off SD-X-SLOT {: s:n :}
    s SD-X-USED @ 0= if -1 exit then
-   s SD-X-ROW @ {: r:n :}
+   s SD-X-RECORD @ {: r:n :}
    r SD-R-N @ >= if -1 exit then
    r SD-R-ACTIVE @ 0<>  r SD-R-FILE @ file = and  r SD-R-OFF @ off = and
    if r else -1 then ;
@@ -304,7 +304,7 @@ variable SD-X-N
    nu r SD-R-NAME-U !
    \ Keyed by the package open here and its outer, as their `package` spells
    \ them: (A, B) in part A:B, (none, B) in top-level B, a global section's
-   \ definition by none. Both share rows' bytes.
+   \ definition by none. Both share records' bytes.
    kind SD-R-DECL = SD-C-GLOBAL @ 0<> and if -1 -1 else SD-C-PKG @ SD-C-OUTER @ then
    {: pkg:n outer:n :}
    pkg SD-C-NAME r SD-R-PKG-U ! r SD-R-PKG !
@@ -345,11 +345,11 @@ variable SD-X-N
    then
    r SD-R-PKG$ s ;
 
-\ No package row, outside every package, spells as empty: a declaration made
+\ No package record, outside every package, spells as empty: a declaration made
 \ there is reached from every package.
-: SD-C-PKG$ ( n -- str ) {: row:n :}
-   row 0 < if 0 SD-R-BYTES 0 >str exit then
-   row SD-R-NAME$ ;
+: SD-C-PKG$ ( n -- str ) {: rec:n :}
+   rec 0 < if 0 SD-R-BYTES 0 >str exit then
+   rec SD-R-NAME$ ;
 
 \ A bare name reaches package (outer, name) open here and, inside part A:B,
 \ (none, A) as well.
@@ -399,32 +399,32 @@ variable SD-X-N
 
 \ A package opened inside another is a part (the engine rejects every other
 \ nested `package`), whose close returns to it.
-: SD-C-PACKAGE-OPEN ( n -- ) {: row:n :}
+: SD-C-PACKAGE-OPEN ( n -- ) {: rec:n :}
    SD-C-PKG @ -1 <> if SD-C-PKG @ SD-C-OUTER ! then
-   row SD-C-PKG ! ;
+   rec SD-C-PKG ! ;
 
 : SD-C-PACKAGE-CLOSE ( -- )
    SD-C-OUTER @ SD-C-PKG !
    -1 SD-C-OUTER ! ;
 
-: SD-R-BEFORE? ( n n -- bool ) {: row:n next:n :}
-   row SD-R-FILE @ next SD-R-FILE @ <> if
-      row SD-R-FILE @ next SD-R-FILE @ < exit
+: SD-R-BEFORE? ( n n -- bool ) {: rec:n next:n :}
+   rec SD-R-FILE @ next SD-R-FILE @ <> if
+      rec SD-R-FILE @ next SD-R-FILE @ < exit
    then
-   row SD-R-OFF @ next SD-R-OFF @ < ;
+   rec SD-R-OFF @ next SD-R-OFF @ < ;
 
-: SD-R-ROWS+ ( n -- ) {: row:n :}
-   SD-R-ROWS-N @ {: at:n :}
-   at 1+ SD-R-ROWS-RESERVE
-   row at SD-R-ROWS !
-   at 1+ SD-R-ROWS-N ! ;
+: SD-R-PARSING+ ( n -- ) {: rec:n :}
+   SD-R-PARSING-N @ {: at:n :}
+   at 1+ SD-R-PARSING-RESERVE
+   rec at SD-R-PARSING !
+   at 1+ SD-R-PARSING-N ! ;
 
-: SD-R-ROWS-REBUILD ( -- )
-   0 SD-R-ROWS-N !
+: SD-R-PARSING-REBUILD ( -- )
+   0 SD-R-PARSING-N !
    SD-R-N @ 0 ?do
       i SD-R-ACTIVE @ 0<> i SD-R-KIND @ SD-R-PARSES >= and
       i SD-R-KIND @ SD-R-FAMILY < and if
-         i SD-R-ROWS+
+         i SD-R-PARSING+
       then
    loop ;
 
@@ -439,18 +439,19 @@ variable SD-X-N
    old SD-R-TERMS @ SD-R-BYTES old SD-R-TERMS-U @ >str
    new SD-R-TERMS @ SD-R-BYTES new SD-R-TERMS-U @ >str STR:= ;
 
-: SD-R-FROZEN-OF ( n -- n ) {: row:n :}
+: SD-R-FROZEN-OF ( n -- n ) {: rec:n :}
    SD-R-F-N @ 0 ?do
-      i SD-R-FROZEN @ dup row SD-R-SAME? if unloop exit then drop
+      i SD-R-FROZEN @ dup rec SD-R-SAME? if unloop exit then drop
    loop
    -1 ;
 
 : SD-R-FREEZE ( -- )
-   SD-R-ROWS-N @ SD-R-FROZEN-RESERVE
-   SD-R-ROWS-N @ 0 ?do i SD-R-ROWS @ i SD-R-FROZEN ! loop
-   SD-R-ROWS-N @ dup SD-R-F-N ! SD-R-F-LOOKUP-N !
-   \ A vanished row stays frozen, without a lookup slot, once PASS-END disabled
-   \ it: a row that reappears inherits its DISABLED there instead of cycling.
+   SD-R-PARSING-N @ SD-R-FROZEN-RESERVE
+   SD-R-PARSING-N @ 0 ?do i SD-R-PARSING @ i SD-R-FROZEN ! loop
+   SD-R-PARSING-N @ dup SD-R-F-N ! SD-R-F-LOOKUP-N !
+   \ A vanished parsing record stays frozen, without a lookup slot, once
+   \ PASS-END disabled it: a parsing record that reappears inherits its DISABLED
+   \ there instead of cycling.
    SD-R-N @ 0 ?do
       i SD-R-ACTIVE @ 0= i SD-R-DISABLED @ 0<> and if
          i SD-R-FROZEN-OF 0 < if
@@ -493,12 +494,12 @@ variable SD-X-N
    else
       1 SD-R-VERSION +!
    then
-   SD-R-PASS @ 0= if SD-R-ROWS-REBUILD then ;
+   SD-R-PASS @ 0= if SD-R-PARSING-REBUILD then ;
 
-\ R, of ROW's tail, counts for a qualified spelling under ROW's key spelled:
+\ R, of REC's tail, counts for a qualified spelling under REC's key spelled:
 \ part A:B and top-level B count under one key B.
-: SD-R-AFFECTS? ( n n -- bool ) {: row:n r:n :}
-   row SD-R-KEY$ {: pkg:str tail:str :}
+: SD-R-AFFECTS? ( n n -- bool ) {: rec:n r:n :}
+   rec SD-R-KEY$ {: pkg:str tail:str :}
    pkg STR:LEN 0= if true exit then
    r SD-R-NAME$ {: name:str :}
    name SD-QCOLON {: col:n :}
@@ -520,17 +521,17 @@ variable SD-X-N
    loop
    false ;
 
-\ R, of ROW's tail, counts for a bare spelling when their packages share a scope.
-: SD-R-SHARES? ( n n -- bool ) {: row:n r:n :}
-   row SD-R-IDS 0 ?do
-      row i SD-R-ID r SD-R-SHARES-ID? if true unloop exit then
+\ R, of REC's tail, counts for a bare spelling when their packages share a scope.
+: SD-R-SHARES? ( n n -- bool ) {: rec:n r:n :}
+   rec SD-R-IDS 0 ?do
+      rec i SD-R-ID r SD-R-SHARES-ID? if true unloop exit then
    loop
    false ;
 
-\ Whether ROW's tail admits a qualified and a bare spelling (SD-R-USE-OK?): one
+\ Whether REC's tail admits a qualified and a bare spelling (SD-R-USE-OK?): one
 \ declaration and no retirement of it count for each. A retirement weighs two.
-: SD-R-USABLE? ( n -- bool bool ) {: row:n :}
-   row SD-R-NAME$ SD-TAIL$ {: tail:str :}
+: SD-R-USABLE? ( n -- bool bool ) {: rec:n :}
+   rec SD-R-NAME$ SD-TAIL$ {: tail:str :}
    0 0
    SD-R-N @ 0 ?do
       i SD-R-KIND @ {: kind:n :}
@@ -538,37 +539,37 @@ variable SD-X-N
       {: w:n :}
       w 0<> i SD-R-ACTIVE @ 0<> and if
          i SD-R-NAME$ SD-TAIL$ tail STR:=CI if
-            row i SD-R-AFFECTS? if swap w + swap then
-            row i SD-R-SHARES? if w + then
+            rec i SD-R-AFFECTS? if swap w + swap then
+            rec i SD-R-SHARES? if w + then
          then
       then
    loop
    {: qual:n bare:n :}
    qual 1 = bare 1 = ;
 
-\ ROW lies earlier in this file than OFF, after a declaration of its tail in its
-\ package: a row before that binds another word.
-: SD-R-SEEN? ( n n -- bool ) {: row:n off:n :}
-   row SD-R-FILE @ SD-FILE-ID @ <> row SD-R-OFF @ off >= or if false exit then
-   row SD-R-NAME$ SD-TAIL$ {: tail:str :}
-   row SD-R-NEXT @
+\ REC lies earlier in this file than OFF, after a declaration of its tail in its
+\ package: a record before that binds another word.
+: SD-R-SEEN? ( n n -- bool ) {: rec:n off:n :}
+   rec SD-R-FILE @ SD-FILE-ID @ <> rec SD-R-OFF @ off >= or if false exit then
+   rec SD-R-NAME$ SD-TAIL$ {: tail:str :}
+   rec SD-R-NEXT @
    begin dup 0 >= while
       {: r:n :}
       r SD-R-KIND @ SD-R-DECL = r SD-R-NAME$ SD-TAIL$ tail STR:=CI and
-      row r SD-R-AFFECTS? and if true exit then
+      rec r SD-R-AFFECTS? and if true exit then
       r SD-R-NEXT @
    repeat drop false ;
 
-\ A bare spelling uses a package's enabled, not bare-off ROW only where
+\ A bare spelling uses a package's enabled, not bare-off REC only where
 \ SD-R-SEEN?; elsewhere the replay rejects and a harvest reads on to record it.
-: SD-R-USE-OK? ( n n n -- bool ) {: off:n len:n row:n :}
-   row SD-R-DISABLED @ 0= {: on:bool :}
+: SD-R-USE-OK? ( n n n -- bool ) {: off:n len:n rec:n :}
+   rec SD-R-DISABLED @ 0= {: on:bool :}
    off len SD-TOK$ SD-QCOLON 0 >= if on exit then
-   row SD-R-KEY$ drop STR:LEN 0= if
+   rec SD-R-KEY$ drop STR:LEN 0= if
       on 0= if false exit then
-      row SD-R-BARE-OFF @ 0= if true exit then
+      rec SD-R-BARE-OFF @ 0= if true exit then
    else
-      on row SD-R-BARE-OFF @ 0= and row off SD-R-SEEN? and if true exit then
+      on rec SD-R-BARE-OFF @ 0= and rec off SD-R-SEEN? and if true exit then
    then
    SD-HARVESTING @ if false exit then
    SD-SHADOW-STOP ;
@@ -577,10 +578,10 @@ variable SD-X-N
    off len SD-TOK$ {: s:str :}
    -1
    SD-R-F-LOOKUP-N @ 0 ?do
-      i SD-R-FROZEN @ {: row:n :}
-      s row SD-R-KEY-MATCH? if
-         dup 0 < if drop row else
-            row over SD-R-BEFORE? if drop row then
+      i SD-R-FROZEN @ {: rec:n :}
+      s rec SD-R-KEY-MATCH? if
+         dup 0 < if drop rec else
+            rec over SD-R-BEFORE? if drop rec then
          then
       then
    loop
@@ -593,11 +594,11 @@ variable SD-X-N
    SD-HARVESTING @ SD-R-PASS @ and 0<> if off len SD-R-FROZEN-FIND exit then
    off len SD-TOK$ {: s:str :}
    -1
-   SD-R-ROWS-N @ 0 ?do
-      i SD-R-ROWS @ {: row:n :}
-      row SD-R-ACTIVE @ 0<> s row SD-R-KEY-MATCH? and if
-         dup 0 < if drop row else
-            row over SD-R-BEFORE? if drop row then
+   SD-R-PARSING-N @ 0 ?do
+      i SD-R-PARSING @ {: rec:n :}
+      rec SD-R-ACTIVE @ 0<> s rec SD-R-KEY-MATCH? and if
+         dup 0 < if drop rec else
+            rec over SD-R-BEFORE? if drop rec then
          then
       then
    loop
@@ -657,7 +658,7 @@ variable SD-X-N
       loop
    then
    0 SD-R-PASS !
-   SD-R-ROWS-REBUILD ;
+   SD-R-PARSING-REBUILD ;
 
 : SD-R-SPACE-END ( n n -- n ) {: end:n :}
    begin dup end < while
@@ -674,9 +675,9 @@ variable SD-X-N
 : SD-R-TERM-MATCH? ( n n n n -- bool ) {: off:n len:n start:n stop:n :}
    off len SD-TOK$ start SD-R-BYTES stop start - >str STR:= ;
 
-: SD-R-TERM? ( n n n -- bool ) {: off:n len:n row:n :}
-   row SD-R-TERMS @
-   row SD-R-TERMS @ row SD-R-TERMS-U @ + {: end:n :}
+: SD-R-TERM? ( n n n -- bool ) {: off:n len:n rec:n :}
+   rec SD-R-TERMS @
+   rec SD-R-TERMS @ rec SD-R-TERMS-U @ + {: end:n :}
    begin dup end < while
       end SD-R-SPACE-END
       dup end >= if drop false exit then
@@ -712,20 +713,20 @@ variable SD-X-N
    then
    off len ;
 
-: SD-R-CONSUME ( n -- ) {: row:n :}
-   row SD-R-COUNT @ 0 ?do SD-RAW nip 0= if unloop exit then loop
-   row SD-R-KIND @ SD-R-THROUGH <> if exit then
+: SD-R-CONSUME ( n -- ) {: rec:n :}
+   rec SD-R-COUNT @ 0 ?do SD-RAW nip 0= if unloop exit then loop
+   rec SD-R-KIND @ SD-R-THROUGH <> if exit then
    begin
       SD-RAW {: off:n len:n :}
       len 0= if exit then
-      off len row SD-R-TERM?
+      off len rec SD-R-TERM?
    until ;
 
 : SD-R-USE? ( n n -- bool ) {: off:n len:n :}
    SD-BODY? if false exit then
-   off len SD-R-FIND {: row:n :}
-   row 0 < if false exit then
-   row SD-R-CONSUME
+   off len SD-R-FIND {: rec:n :}
+   rec 0 < if false exit then
+   rec SD-R-CONSUME
    true ;
 
 variable SD-TERM-START
@@ -744,22 +745,22 @@ variable SD-TERM-END
       off len + SD-TERM-END !
    again ;
 
-: SD-R-ROW ( n -- ) {: kind:n :}
+: SD-R-PARSING-DECL ( n -- ) {: kind:n :}
    SD-RAW {: noff:n nu:n :}
    SD-RAW {: coff:n cu:n :}
    kind SD-R-THROUGH = if SD-R-LIST 0= if exit then then
    nu 0= cu 0= or if exit then
    coff cu SD-TOK$ num-parse {: count:n flt:bool ok:bool :}
    ok 0= flt or count 0 < or if exit then
-   noff noff nu kind SD-R-RECORD {: row:n :}
-   row 0 < if exit then
-   count row SD-R-COUNT !
+   noff noff nu kind SD-R-RECORD {: rec:n :}
+   rec 0 < if exit then
+   count rec SD-R-COUNT !
    kind SD-R-THROUGH = if
       SD-TERM-END @ SD-TERM-START @ - {: u:n :}
-      SD-TERM-START @ u SD-TOK$ SD-R-COPY row SD-R-TERMS !
-      u row SD-R-TERMS-U !
+      SD-TERM-START @ u SD-TOK$ SD-R-COPY rec SD-R-TERMS !
+      u rec SD-R-TERMS-U !
    then
-   SD-R-PASS @ 0= if row SD-R-ROWS+ then ;
+   SD-R-PASS @ 0= if rec SD-R-PARSING+ then ;
 
 : SD-R-DECL-NAME ( n n -- ) {: off:n len:n :}
    len 0= if exit then
@@ -1180,10 +1181,10 @@ DYNAMIC-BUFFER SD-DEC u8
       noff nu SD-R-RETIRE-NAME noff nu SD-TOK$ SD-RETIRE exit
    then
    SD-BODY? 0= off len SD-TOK$ s" parses:" STR:=CI and if
-      SD-R-PARSES SD-R-ROW exit
+      SD-R-PARSES SD-R-PARSING-DECL exit
    then
    SD-BODY? 0= off len SD-TOK$ s" parses-through:" STR:=CI and if
-      SD-R-THROUGH SD-R-ROW exit
+      SD-R-THROUGH SD-R-PARSING-DECL exit
    then
    off len SD-TOK$ s" include" STR:=CI if off len SD-K-INCLUDED SD-LOADER-IMM exit then
    off len SD-TOK$ s" require" STR:=CI if off len SD-K-REQUIRED SD-LOADER-IMM exit then
@@ -1260,13 +1261,13 @@ DYNAMIC-BUFFER SD-DEC u8
 
 public
 
-: ROWS-RESET ( -- )
+: RECORDS-RESET ( -- )
    -1 SD-C-PKG !
    -1 SD-C-OUTER !
    0 SD-C-GLOBAL !
    0 SD-R-N !
    0 SD-F-N !
-   0 SD-R-ROWS-N !
+   0 SD-R-PARSING-N !
    0 SD-R-F-N !
    0 SD-R-F-LOOKUP-N !
    0 SD-R-PASS !
@@ -1282,16 +1283,17 @@ public
    SD-R-PKG-RELEASE SD-R-PKG-U-RELEASE SD-R-OUTER-RELEASE SD-R-OUTER-U-RELEASE
    SD-R-COUNT-RELEASE SD-R-TERMS-RELEASE SD-R-TERMS-U-RELEASE
    SD-R-ACTIVE-RELEASE SD-R-DISABLED-RELEASE SD-R-BARE-OFF-RELEASE
-   SD-R-ROWS-RELEASE SD-R-FROZEN-RELEASE
-   SD-X-FILES-RELEASE SD-X-OFFS-RELEASE SD-X-USED-RELEASE SD-X-ROW-RELEASE ;
+   SD-R-PARSING-RELEASE SD-R-FROZEN-RELEASE
+   SD-X-FILES-RELEASE SD-X-OFFS-RELEASE SD-X-USED-RELEASE SD-X-RECORD-RELEASE ;
 
-: ROWS-VERSION ( -- n ) SD-R-VERSION @ ;
+: RECORDS-VERSION ( -- n ) SD-R-VERSION @ ;
 
-\ A pass reads only rows frozen before any file in it was scanned. Its new
-\ evidence cannot make a row valid or invalid halfway through the pass.
-: ROWS-PASS-BEGIN ( -- ) SD-R-FREEZE 1 SD-R-PASS ! ;
-: ROWS-PASS-END ( -- ) SD-R-PASS-END ;
-: ROWS-PASS-STABLE? ( -- bool ) SD-R-PASS-STABLE @ 0<> ;
+\ A pass reads only parsing records frozen before any file in it was scanned.
+\ Its new evidence cannot make a parsing record valid or invalid halfway through
+\ the pass.
+: PASS-BEGIN ( -- ) SD-R-FREEZE 1 SD-R-PASS ! ;
+: PASS-END ( -- ) SD-R-PASS-END ;
+: PASS-STABLE? ( -- bool ) SD-R-PASS-STABLE @ 0<> ;
 
 \ The caller's discovery run keeps its events up to a source rejection. They
 \ give consumers a closure to harvest before their final expansion.

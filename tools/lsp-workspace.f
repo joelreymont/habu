@@ -336,12 +336,12 @@ variable CUR-ROOT                        \ and the root being walked
 \ occurrence; repeated file occurrences are deduplicated by discovery.
 : HARVEST-ALL ( -- )
    begin
-      NODE-N @ DISCOVER:ROWS-VERSION
-      DISCOVER:ROWS-PASS-BEGIN
+      NODE-N @ DISCOVER:RECORDS-VERSION
+      DISCOVER:PASS-BEGIN
       0 begin dup NODE-N @ < while dup HARVEST-NODE 1+ repeat drop
-      DISCOVER:ROWS-PASS-END
-      DISCOVER:ROWS-VERSION = swap NODE-N @ = and
-      DISCOVER:ROWS-PASS-STABLE? and
+      DISCOVER:PASS-END
+      DISCOVER:RECORDS-VERSION = swap NODE-N @ = and
+      DISCOVER:PASS-STABLE? and
    until ;
 
 : EXPAND-ALL ( -- )
@@ -429,7 +429,7 @@ private
    0 BAD BAD-N @ [: BAD< ;] SORT:SORT! ;
 
 : RESET ( -- )
-   DISCOVER:ROWS-RESET
+   DISCOVER:RECORDS-RESET
    0 POOL-U !
    0 NODE-N !
    0 SLOT-CAP !
