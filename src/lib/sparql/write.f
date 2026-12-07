@@ -50,17 +50,13 @@ STRUCTURE sink DERIVE addr
    repeat drop
    r OPEN? if k r OPEN$ SINK+ then ;
 
-\ The rel's digest, keyed by k0 k1, taken unless its tail keeps one and
-\ kept there; a rel with no tail makes none and is hashed at each call.
-\ Each rel it takes one of gets a state in the arena, cut back once its
-\ digest is taken, so the arena holds one state per level of nesting at
-\ most.
+\ The rel's digest, keyed by k0 k1, kept in its tail; a rel with no tail is
+\ hashed at each call. The arena holds at most one state per nesting level.
 : DIGEST ( ^ARENA:arena n n ^rel -- n )
    {: work:^ k0:n k1:n r:^ :}
    r REL-TAIL @ {: tl:^ :}
-   tl NULL-PTR <> if
-      tl TAIL-DIGEST @ 0<> if tl TAIL-DIGEST @ exit then
-   then
+   tl NULL-PTR = if k0 k1 r OPEN$ SIPHASH:BYTES exit then
+   tl TAIL-DIGEST @ 0<> if tl TAIL-DIGEST @ exit then
    work ARENA:MARK {: mark:n :}
    work ARENA:ALLOCATOR [type] SIPHASH:state ALLOC:NEW {: sip:^ :}
    sip k0 k1 SIPHASH:INIT
@@ -71,7 +67,7 @@ STRUCTURE sink DERIVE addr
    repeat drop
    r OPEN? if sip r OPEN$ SIPHASH:ABSORB$ then
    sip SIPHASH:FINISH {: h:n :} work mark ARENA:CUT
-   tl NULL-PTR <> if h tl TAIL-DIGEST ! then h ;
+   h tl TAIL-DIGEST ! h ;
 
 \ The bytes WRITE-REL writes of the rel, counted without writing or
 \ allocating.
