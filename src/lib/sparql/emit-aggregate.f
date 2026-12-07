@@ -224,7 +224,7 @@ private
    plan TREE e VARIABLE? if v plan r e VAR-BINDING +BINDING exit then
    plan PLAN-SCOPE @ {: outer:^ :}
    v REL-TEXTS @ TEXTS-AL @ plan r RELATION-BINDINGS @ SEEN
-   plan PLAN-SCOPE ! v plan e VALUE-OF +BINDING outer plan PLAN-SCOPE ! ;
+   plan PLAN-SCOPE ! plan v e +VALUE-OF outer plan PLAN-SCOPE ! ;
 
 : FORM-OVER ( ^plan ^relation n -- n )
    {: plan r:^ e:n :}
@@ -260,9 +260,10 @@ private
    v REL-TEXTS @ TEXTS-AL @ plan r RELATION-BINDINGS @ SEEN
    plan PLAN-SCOPE !
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
-   plan e FORM-OF {: f:^ :} work ARENA:MARK {: m1:n :}
+   plan e FORM-OF {: f:^ :}
    f FORM-ROOTS @ NULL-PTR <> if
-      plan e f VALUE-AT plan mark m1 DROP-FORMS BINDING-SPREAD @
+      plan e f WORK-VALUE nip {: b:^ m1:n :}
+      b BINDING-SPREAD @ plan mark m1 DROP-FORMS
    else work mark ARENA:CUT NULL-PTR then outer plan PLAN-SCOPE ! ;
 
 : +PART-FIELD ( ^plan ^rel ^spread-part str str -- )

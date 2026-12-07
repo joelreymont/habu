@@ -521,9 +521,9 @@ private
    c 0= c DAY = or state x CONSTANT? 0= or plan d c x DIGEST-READ? 0= or if
       work m0 ARENA:CUT exit
    then
-   f FIRST-NATIVE {: i:n :} work ARENA:MARK {: m1:n :}
-   plan state e i PAIR-OPERAND f i ARG-FORM VALUE-AT {: k:^ :}
-   plan m0 m1 DROP-FORMS plan k c x where +VALUE-DIGEST ;
+   f FIRST-NATIVE {: i:n :}
+   plan state e i PAIR-OPERAND f i ARG-FORM WORK-VALUE nip {: k:^ m1:n :}
+   plan k c x where +VALUE-DIGEST plan m0 m1 DROP-FORMS ;
 
 : +SAME-FIXED ( ^plan n ^clause -- )
    {: plan call:n where:^ :}
@@ -720,13 +720,13 @@ private
    plan e f PAIR-CLASS {: c:n :} plan e f PAIR-DIGEST {: d:str :}
    c NUMERIC <> c INSTANT <> and c TIME <> and plan d ORDERED-DIGEST? 0= or
    if work m0 ARENA:CUT exit then
-   f FIRST-NATIVE {: i:n :} work ARENA:MARK {: m1:n :}
-   plan state e i PAIR-OPERAND f i ARG-FORM VALUE-AT {: k:^ :}
-   plan m0 m1 DROP-FORMS
+   f FIRST-NATIVE {: i:n :}
+   plan state e i PAIR-OPERAND f i ARG-FORM WORK-VALUE nip {: k:^ m1:n :}
    state e NODE-A@ state e NODE-B@ state e TEXT$ {: a:n b:n text:str :}
    op OP-EQ = {: equal:bool :}
-   i 0= if plan k c b text equal where +BOUNDS-OF exit then
-   plan k c a text MIRRORED equal where +BOUNDS-OF ;
+   i 0= if plan k c b text equal where +BOUNDS-OF
+   else plan k c a text MIRRORED equal where +BOUNDS-OF then
+   plan m0 m1 DROP-FORMS ;
 
 : +OPERAND-READ ( ^plan n ^clause -- )
    {: plan e:n where:^ :}

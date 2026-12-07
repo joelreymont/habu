@@ -1045,11 +1045,14 @@ private
    plan v xs +BARE v s"  = " +SQL plan v ys +BARE
    plan v ys +CLOSE-GUARD plan v xs +CLOSE-GUARD v ;
 
-\ The constant's value, a binding outside any scope.
+\ b becomes the constant's value, a binding outside any scope.
+: SET-CONSTANT ( ^plan n ^binding -- )
+   {: plan node:n b:^ :}
+   b -1 KNOWN plan node TERM-ARG plan node TERM-TEXT SET-BINDING ;
+
 : CONSTANT-VALUE ( ^plan n -- ^binding )
    {: plan node:n :}
-   plan AL [type] binding ALLOC:NEW {: b:^ :}
-   b -1 KNOWN plan node TERM-ARG plan node TERM-TEXT SET-BINDING b ;
+   plan AL [type] binding ALLOC:NEW {: b:^ :} plan node b SET-CONSTANT b ;
 
 : +NULL-OR ( ^rel ^binding -- )
    {: v:^ b:^ :}

@@ -652,10 +652,10 @@ defer SQL-EXPRESSION ( ^plan n -- )
 defer SQL-TEST ( ^plan n -- )
 \ The expression's form in the scope, in the work arena. It writes nothing.
 defer FORM-OF ( ^plan n -- ^form )
-\ The expression's value, a binding outside any scope.
-defer VALUE-OF ( ^plan n -- ^binding )
-\ An expression's value, written by its form, FORM-OF's.
-defer VALUE-AT ( ^plan n ^form -- ^binding )
+\ Appends the expression's value.
+defer +VALUE-OF ( ^plan ^rel n -- )
+\ The binding becomes an expression's value, written by its form, FORM-OF's.
+defer VALUE-AT ( ^plan n ^form ^binding -- )
 \ A group's `{ SELECT ... }`, the node, as a joined item.
 defer SUBQUERY-ITEM ( ^plan ^VEC:vector<item> n -- )
 \ A group's relation before its FILTERs, and the FILTER nodes; the
@@ -692,7 +692,7 @@ defer GROUP-SQL ( ^plan n ^VEC:vector<item> -- ^relation ^VEC:vector<n> )
    plan WORK-ARENA {: work:^ :}
    work ARENA:MARK m1 = if work m0 ARENA:CUT then ;
 
-\ Whether VALUE-OF a form is native or has a spread.
+\ Whether a form's value is native or has a spread.
 : VALUED? ( ^form -- bool )
    dup FORM-SHAPE @ 0< 0= swap FORM-ROOTS @ NULL-PTR <> or ;
 
@@ -719,6 +719,15 @@ defer GROUP-SQL ( ^plan n ^VEC:vector<item> -- ^relation ^VEC:vector<n> )
 \ A record made here is read only until the word that asked for it
 \ returns; that word, or one around it, cuts the work arena back.
 : WORK-AL ( ^plan -- ^ALLOC:allocator ) WORK-ARENA ARENA:ALLOCATOR ;
+
+\ A binding in the work arena, and the marks DROP-FORMS cuts it by.
+: WORK-BINDING ( ^plan -- ^binding n n )
+   {: plan :} plan WORK-ARENA {: work:^ :} work ARENA:MARK {: m0:n :}
+   plan WORK-AL [type] binding ALLOC:NEW m0 work ARENA:MARK ;
+
+: WORK-VALUE ( ^plan n ^form -- ^binding n n )
+   {: plan e:n f:^ :} plan WORK-BINDING {: b:^ m0:n m1:n :}
+   plan e f b VALUE-AT b m0 m1 ;
 
 : TEXTS ( ^plan -- ^texts ) PLAN-TEXTS @ ;
 

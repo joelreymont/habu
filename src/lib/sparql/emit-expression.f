@@ -134,11 +134,8 @@ private
 \ An expression's term and test, written by its form, FORM-OF's.
 defer TERM-OF+ ( ^plan n ^form -- )
 defer TEST-OF+ ( ^plan n ^form -- )
-\ The SQL of VALUE-AT's binding; a value written only here makes no
-\ binding or rel.
+\ The SQL of VALUE-AT's value; a computed one written only here makes no rel.
 defer VALUE-OF+ ( ^plan n ^form -- )
-\ Sets the binding to VALUE-AT's.
-defer SET-VALUE ( ^plan n ^form ^binding -- )
 \ Whether b's value is bound, as SQL; +CHOOSE and ANY-PART+ call it before
 \ its definition.
 defer +IS-BOUND ( ^plan ^binding -- )
@@ -299,11 +296,11 @@ defer +IS-BOUND ( ^plan ^binding -- )
 
 : TERMS+ ( ^plan n ^form ^VEC:vector<n> [ ^plan n ^form -- ] -- )
    {: plan call:n f:^ places:^ q :} plan TREE {: state :}
-   plan AL 0 [type] n VEC:NEW {: vars:^ :}
+   plan AL 0 [type] n VEC:NEW {: vars:^ :} vars places VEC:COUNT VEC:RESERVE
    0 state call NODE-A@ begin dup 0<> while
       {: j:n list:n :} state list NODE-A@ {: arg:n :}
       plan vars arg CONCAT-PLACE {: k:n new:bool :}
-      k places VEC:PUSH !
+      k places j VEC:AT !
       new if
          k 0<> if plan s" ," SQL+ then
          plan arg f j ARG-FORM q execute
@@ -321,7 +318,7 @@ defer +IS-BOUND ( ^plan ^binding -- )
 
 : CONCAT-BY+ ( ^plan n ^form [ ^plan n ^form -- ] -- )
    {: plan call:n f:^ q :}
-   plan AL 0 [type] n VEC:NEW {: places:^ :}
+   plan AL plan TREE call CALL-COUNT [type] n VEC:NEW {: places:^ :}
    plan s" sparql.concat(" SQL+ plan LIMIT+
    plan s" ARRAY[" SQL+ plan call f places q TERMS+
    plan s" ]::jsonb[],ARRAY[" SQL+ plan places PLACES+
@@ -629,7 +626,8 @@ defer +IS-BOUND ( ^plan ^binding -- )
    k N-LITERAL = if plan state e TEXT$ STRING+ exit then
    k N-CALL = if
       state e OP-STR OP? if
-         plan plan state e 0 ARGUMENT@ f 0 ARG-FORM VALUE-AT STR-VALUE+ exit
+         plan state e 0 ARGUMENT@ f 0 ARG-FORM WORK-VALUE {: b:^ m0:n m1:n :}
+         plan b STR-VALUE+ plan m0 m1 DROP-FORMS exit
       then
    then
    plan e f VALUE-OF+ ;
@@ -815,12 +813,14 @@ defer +IS-BOUND ( ^plan ^binding -- )
 \ a condition as a join meets them, which is empty for one column twice.
 : SAME-IRIS+ ( ^plan n n ^form n ^form -- )
    {: plan e:n a:n fa:^ b:n fb:^ :} plan PLAN-OUT @ {: out:^ :}
-   plan a fa VALUE-AT {: x:^ :} plan b fb VALUE-AT {: y:^ :}
+   plan a fa WORK-VALUE {: x:^ m0:n m1:n :}
+   plan b fb WORK-VALUE {: y:^ m2:n m3:n :}
    plan e CONDITION? if plan x y SAME-SQL else plan PLAN-EMPTY @ then
    {: eq:^ :}
    plan s" (" SQL+
    eq EMPTY? if out x +BINDING plan s"  = " SQL+ out y +BINDING
-   else out eq +REL then plan s" )" SQL+ ;
+   else out eq +REL then plan s" )" SQL+
+   plan m2 m3 DROP-FORMS plan m0 m1 DROP-FORMS ;
 
 \ Appends sameTerm of IRIs of one root, or of an IRI binding and an IRI;
 \ whether it did.
@@ -882,8 +882,9 @@ defer +IS-BOUND ( ^plan ^binding -- )
 \ shape y, a native e written from fe.
 : NATIVE+ ( ^plan n n n ^form -- )
    {: plan c:n y:n e:n fe:^ :}
-   fe FORM-SHAPE @ 0< if NULL-PTR else plan e fe VALUE-AT then {: b:^ :}
-   plan plan PLAN-OUT @ c y e b +NATIVE ;
+   fe FORM-SHAPE @ 0< if plan plan PLAN-OUT @ c y e NULL-PTR +NATIVE exit then
+   plan e fe WORK-VALUE {: b:^ m0:n m1:n :}
+   plan plan PLAN-OUT @ c y e b +NATIVE plan m0 m1 DROP-FORMS ;
 
 \ Appends `x <= e AND x <> o`, `>=` for op `>` or `>=`, of the edges of
 \ `x op d`, x a number of form fx and d a float or double literal, y the
@@ -1802,7 +1803,7 @@ defer +IS-BOUND ( ^plan ^binding -- )
 
 : CHOICE-VALUE ( ^plan n ^form n ^VEC:vector<binding> -- )
    {: plan arg:n f:^ i:n bs:^ :}
-   bs VEC:PUSH {: b:^ :} plan arg f i ARG-FORM b SET-VALUE
+   bs VEC:PUSH {: b:^ :} plan arg f i ARG-FORM b VALUE-AT
    f i ARG-FORM FORM-HELD @ {: h:n :}
    h 0< 0= if plan b h KEEP-HELD then ;
 
@@ -1935,10 +1936,9 @@ defer +IS-BOUND ( ^plan ^binding -- )
       loop plan s" )" SQL+
    then out plan PLAN-OUT ! v ;
 
-: SELECT-VALUE ( ^plan n ^form -- ^binding )
-   {: plan e:n f:^ :}
+: SELECT-VALUE ( ^plan n ^form ^binding -- )
+   {: plan e:n f:^ b:^ :}
    plan e f CHOICE-VALUES {: bs:^ :}
-   plan AL [type] binding ALLOC:NEW {: b:^ :}
    f FORM-ROOTS @ NULL-PTR = if
       f FORM-SHAPE @ {: x:n :}
       plan e plan e f IF-TEST bs plan x ROOT true ROOT-SQL {: v:^ :}
@@ -1947,7 +1947,7 @@ defer +IS-BOUND ( ^plan ^binding -- )
       plan e f bs SELECT-SPREAD {: sp:^ :}
       plan sp SPREAD-CHOSEN @ CHOSEN-TERM {: term:^ :}
       b -1 GENERIC term s" " SET-BINDING sp b BINDING-SPREAD !
-   then false b BINDING-ALWAYS! b ;
+   then false b BINDING-ALWAYS! ;
 
 : VALUE-SQL+ ( ^plan n ^form -- )
    {: plan e:n f:^ :} plan TREE {: state :}
@@ -1960,42 +1960,32 @@ defer +IS-BOUND ( ^plan ^binding -- )
    state e INTEGER-CAST? if plan e f INTEGER+ exit then
    plan e f TEXT+ ;
 
-\ Operand e0 of form f0 RESOLVED, and its value where that is a binding
-\ before its SQL is written, a variable's, a constant's or a choice's;
-\ else NULL-PTR.
-: MADE-VALUE ( ^plan n ^form -- n ^form ^binding )
-   {: plan e0:n f0:^ :} plan e0 f0 RESOLVED {: e:n f:^ b:^ :}
-   b NULL-PTR <> if e f b exit then
+\ Operand e0 of form f0 RESOLVED, and whether b became its value: a variable's,
+\ a constant's or a choice's is a binding before its SQL is written.
+: MADE-VALUE ( ^plan n ^form ^binding -- n ^form bool )
+   {: plan e0:n f0:^ b:^ :} plan e0 f0 RESOLVED {: e:n f:^ o:^ :}
+   o NULL-PTR <> if o @ b ! e f true exit then
    plan TREE {: state :}
-   state e CONSTANT? if e f plan e CONSTANT-VALUE exit then
+   state e CONSTANT? if plan e b SET-CONSTANT e f true exit then
    state e NODE-K N-CALL = if
       state e NODE-OP@ {: op:n :}
       op OP-COALESCE OP-IF BETWEEN? f VALUED? and if
-         e f plan e f SELECT-VALUE exit
+         plan e f b SELECT-VALUE e f true exit
       then
-   then e f NULL-PTR ;
+   then e f false ;
 
-\ b becomes the value VALUE-SQL+ writes of e.
-: SET-COMPUTED ( ^plan n ^form ^binding -- )
-   {: plan e:n f:^ b:^ :}
+: COMPUTE-VALUE ( ^plan n ^form ^binding -- )
+   {: plan e0:n f0:^ b:^ :} plan e0 f0 b MADE-VALUE {: e:n f:^ made:bool :}
+   made if exit then
    plan PLAN-OUT @ {: out:^ :} plan NEW-SQL {: v:^ :}
    v plan PLAN-OUT ! plan e f VALUE-SQL+ out plan PLAN-OUT !
    b -1 f FORM-SHAPE @ v s" " SET-BINDING false b BINDING-ALWAYS! ;
 
-: COMPUTE-VALUE ( ^plan n ^form -- ^binding )
-   {: plan e0:n f0:^ :} plan e0 f0 MADE-VALUE {: e:n f:^ made:^ :}
-   made NULL-PTR <> if made exit then
-   plan AL [type] binding ALLOC:NEW {: b:^ :} plan e f b SET-COMPUTED b ;
-
-: FILL-VALUE ( ^plan n ^form ^binding -- )
-   {: plan e0:n f0:^ b:^ :} plan e0 f0 MADE-VALUE {: e:n f:^ made:^ :}
-   made NULL-PTR <> if b made TAKE exit then
-   plan e f b SET-COMPUTED ;
-
 : WRITE-VALUE ( ^plan n ^form -- )
-   {: plan e0:n f0:^ :} plan e0 f0 MADE-VALUE {: e:n f:^ made:^ :}
-   made NULL-PTR <> if plan PLAN-OUT @ made +BINDING exit then
-   plan e f VALUE-SQL+ ;
+   {: plan e0:n f0:^ :} plan WORK-BINDING {: b:^ m0:n m1:n :}
+   plan e0 f0 b MADE-VALUE {: e:n f:^ made:bool :}
+   made if plan PLAN-OUT @ b +BINDING then plan m0 m1 DROP-FORMS
+   made 0= if plan e f VALUE-SQL+ then ;
 
 : VALUE+ ( ^plan n ^form -- )
    {: plan node:n f:^ :}
@@ -2025,19 +2015,19 @@ defer +IS-BOUND ( ^plan ^binding -- )
    plan PLAN-CONDITION @ {: was:n :} e plan PLAN-CONDITION !
    plan e NULL-PTR LOGICAL+ was plan PLAN-CONDITION ! ;
 
-: WHOLE-VALUE ( ^plan n -- ^binding )
-   {: plan e:n :} plan WORK-ARENA {: work:^ :}
+: +WHOLE-VALUE ( ^plan ^rel n -- )
+   {: plan v:^ e:n :} plan WORK-ARENA {: work:^ :}
    work ARENA:MARK {: m0:n :} plan e FORM-OF {: f:^ :}
-   work ARENA:MARK {: m1:n :} plan e f VALUE-AT {: b:^ :}
-   plan m0 m1 DROP-FORMS b ;
+   plan e f WORK-VALUE nip {: b:^ m1:n :}
+   v b +BINDING plan m0 m1 DROP-FORMS ;
 
 : INSTALL-FORMS ( -- )
    ['] EXPRESSION+ is TERM-OF+ ['] TEST+ is TEST-OF+
    ['] +BINDING-BOUND is +IS-BOUND
-   ['] WRITE-VALUE is VALUE-OF+ ['] FILL-VALUE is SET-VALUE
-   ['] COMPUTE-VALUE is VALUE-AT ['] NODE-FORM is FORM-OF
+   ['] WRITE-VALUE is VALUE-OF+ ['] COMPUTE-VALUE is VALUE-AT
+   ['] NODE-FORM is FORM-OF
    ['] WHOLE-TERM+ is SQL-EXPRESSION ['] WHOLE-TEST+ is SQL-TEST
-   ['] WHOLE-VALUE is VALUE-OF ;
+   ['] +WHOLE-VALUE is +VALUE-OF ;
 
 INSTALL-FORMS
 
