@@ -2097,7 +2097,13 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    EXPECT
    s" SELECT ?n WHERE { VALUES ?n { t:1 t:2 t:3 t:4 } FILTER EXISTS { ?h t:20 ?n . ?n a t:10 } }"
    s" {'head':{'vars':['n']},'results':{'bindings':[{'n':{'type':'uri','value':'urn:test:1'}},{'n':{'type':'uri','value':'urn:test:2'}}]}}"
-   EXPECT ;
+   EXPECT
+   \ The nested EXISTS reads, through the lateral, ?x of the outer OPTIONAL
+   \ where it binds, else the level's: t:1's t:2 and t:4's have no t:21.
+   s" SELECT ?s ?x WHERE { ?s t:30 ?w OPTIONAL { ?s t:20 ?x } FILTER EXISTS { ?s a ?k OPTIONAL { ?s t:21 ?x } FILTER EXISTS { ?x t:21 ?z } } }"
+   s"  CROSS JOIN LATERAL (SELECT COALESCE("
+   s" {'head':{'vars':['s','x']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:2'}},{'s':{'type':'uri','value':'urn:test:3'},'x':{'type':'uri','value':'urn:test:1'}}]}}"
+   HOLDS ;
 
 \ EXISTS substitutes the outer solution in its whole pattern.
 : SUBSTITUTIONS ( -- )

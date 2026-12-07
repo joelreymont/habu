@@ -1512,6 +1512,25 @@ HEAVY-SLICE-READ
    loop
    s"  } GRAPH ?g { ?s ?p ?o } } GROUP BY ?g" q VEC:APPEND ;
 
+\ Lengths at d, 2d and 4d levels: the second step is at most three times
+\ the first; linear gives 2, quadratic 4, a fixed step a little more than 2.
+: LINEAR-GROWTH ( n n n -- ) {: low:n mid:n high:n :}
+   high mid -  mid low - 3 *  <= TTRUE ;
+
+\ The statement's length of HEAVY-OPTIONAL-NEST at k levels.
+: OPTIONAL-NEST-LEN ( n ^scoped ^VEC:vector<u8> ^VEC:vector<u8> -- n )
+   {: k:n store:^ q:^ sql:^ :}
+   k q [: HEAVY-OPTIONAL-NEST ;] HEAVY-TEXT store sql HEAVY-COMPILE
+   drop TTRUE  sql VEC:BYTES STR:LEN ;
+
+\ Each level of HEAVY-OPTIONAL-NEST that nests another writes the ?x it
+\ merges once, so the statement grows linearly.
+: TEST-OPTIONAL-NEST-GROWTH ( ^scoped ^VEC:vector<u8> ^VEC:vector<u8> -- )
+   {: store:^ q:^ sql:^ :}
+   s" exists-optional grows linearly" T-LABEL
+   4 store q sql OPTIONAL-NEST-LEN  8 store q sql OPTIONAL-NEST-LEN
+   16 store q sql OPTIONAL-NEST-LEN  LINEAR-GROWTH ;
+
 : TEST-HEAVY ( ^ARENA:arena -- ) {: arena:^ :}
    arena ARENA:ALLOCATOR {: al:^ :}
    al 0 [type] u8 VEC:NEW {: file:^ :}
@@ -1615,6 +1634,7 @@ HEAVY-SLICE-READ
    s" exists-filtered" store q sql [: HEAVY-FILTERED-NEST ;] HEAVY-FAMILY
    s" exists-filters" store q sql [: HEAVY-FILTERS-IN ;] HEAVY-FAMILY
    s" exists-optional" store q sql [: HEAVY-OPTIONAL-NEST ;] HEAVY-FAMILY
+   store q sql TEST-OPTIONAL-NEST-GROWTH
    s" exists-optional-filter" store q sql [: HEAVY-OPTIONAL-EXISTS ;]
    HEAVY-FAMILY
    s" exists-optional-filters" store q sql [: HEAVY-OPTIONAL-FILTERS ;]
@@ -4246,13 +4266,6 @@ HEAVY-SLICE-READ
 : EVEN-GROWTH ( n n n -- ) {: six:n seven:n eight:n :}
    eight seven -  seven six -  T= ;
 
-\ Lengths at d, 2d and 4d levels: from 2d to 4d grows at most three times
-\ as much as from d to 2d. Linear growth gives 2, a fixed step such as an
-\ alias becoming a column or a name gaining a digit a little more,
-\ quadratic 4.
-: LINEAR-GROWTH ( n n n -- ) {: low:n mid:n high:n :}
-   high mid -  mid low - 3 *  <= TTRUE ;
-
 : FILTER-GROWTH ( str str str ^ALLOC:allocator -- )
    {: open:str close:str tail:str al:^ :}
    open close tail 6 al FILTER-LEN  open close tail 7 al FILTER-LEN
@@ -4777,6 +4790,22 @@ HEAVY-SLICE-READ
    b s" IS NULL OR" STR:COUNT-SUB 0 T=
    b s" NULL::jsonb" STR:COUNT-SUB 0 T= ;
 
+\ An EXISTS level holding an EXISTS names in a lateral only a value it
+\ merges with the substitution's that its FILTERs read.
+: TEST-MERGE-NAMES ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   al 0 [type] u8 VEC:NEW 4 [: HEAVY-COLUMN ;] HEAVY-SOURCES {: src:str :}
+   s" a merged ?x no FILTER of its EXISTS level reads takes no lateral" T-LABEL
+   s" SELECT * WHERE { ?s <urn:seed> ?o OPTIONAL { ?o <urn:p:1> ?x } FILTER EXISTS { ?o <urn:p:2> ?y OPTIONAL { ?y <urn:p:1> ?x } FILTER EXISTS { ?y <urn:p:3> ?z } } }"
+   src al PAIR-SQL
+   s" SELECT $1||coalesce(string_agg(r.b,',' ORDER BY r.n),'')||']}}' FROM (SELECT q.b,sparql.within(56+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1048576) AS n FROM (SELECT jsonb_strip_nulls(jsonb_build_object($2,t.term(t6.v0),$3,t.term(t6.v1),$4,t.term(t6.v2)))::text AS b FROM (SELECT t2.s AS v0, t2.o AS v1, t1.o AS v2 FROM t.facts AS t2 LEFT JOIN t.facts AS t1 ON t2.o = t1.s AND t1.o IS NOT NULL WHERE EXISTS (SELECT 1 FROM t.facts AS t4 LEFT JOIN t.facts AS t3 ON t4.o = t3.s AND (t1.o IS NULL OR t3.o = t1.o) AND t3.o IS NOT NULL WHERE t4.s = t2.o AND EXISTS (SELECT 1 FROM t.facts AS t5 WHERE t5.s = t4.o AND t5.o IS NOT NULL) AND t4.o IS NOT NULL) AND t2.s IS NOT NULL AND t2.o IS NOT NULL) AS t6 OFFSET 0) AS q) AS r"
+   T$=
+   s" an EXISTS level's ?x the substitution does not bind takes no lateral" T-LABEL
+   s" SELECT * WHERE { ?s <urn:seed> ?o FILTER EXISTS { ?o <urn:p:2> ?y OPTIONAL { ?y <urn:p:1> ?x } FILTER EXISTS { ?y <urn:p:3> ?x } } }"
+   src al PAIR-SQL
+   s" SELECT $1||coalesce(string_agg(r.b,',' ORDER BY r.n),'')||']}}' FROM (SELECT q.b,sparql.within(52+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1048576) AS n FROM (SELECT (jsonb_build_object($2,t.term(t5.v0),$3,t.term(t5.v1)))::text AS b FROM (SELECT t1.s AS v0, t1.o AS v1 FROM t.facts AS t1 WHERE EXISTS (SELECT 1 FROM t.facts AS t3 LEFT JOIN t.facts AS t2 ON t3.o = t2.s AND t2.o IS NOT NULL WHERE t3.s = t1.o AND EXISTS (SELECT 1 FROM t.facts AS t4 WHERE t4.s = t3.o AND (t2.o IS NULL OR t4.o = t2.o) AND t4.o IS NOT NULL) AND t3.o IS NOT NULL) AND t1.s IS NOT NULL AND t1.o IS NOT NULL) AS t5 OFFSET 0) AS q) AS r"
+   T$= ;
+
 : TEST-OPTIONAL-OWN ( ^ARENA:arena -- ) {: arena:^ :}
    arena ARENA:ALLOCATOR {: al:^ :}
    s" an OPTIONAL's FILTER meets the group's own variable with a strict =" T-LABEL
@@ -5237,7 +5266,7 @@ HEAVY-SLICE-READ
    [: TEST-KEPT ;] ARENA:WITH
    [: TEST-PART-VALUES ;] ARENA:WITH [: TEST-EXISTS-SLOTS ;] ARENA:WITH
    [: TEST-EXISTS-CONSTANT ;] ARENA:WITH [: TEST-MINUS-UNSHARED ;] ARENA:WITH
-   [: TEST-EXISTS-OPTIONAL ;] ARENA:WITH
+   [: TEST-EXISTS-OPTIONAL ;] ARENA:WITH [: TEST-MERGE-NAMES ;] ARENA:WITH
    [: TEST-OPTIONAL-OWN ;] ARENA:WITH [: TEST-REACH ;] ARENA:WITH
    [: TEST-DEAD-FILTERS ;] ARENA:WITH ;
 

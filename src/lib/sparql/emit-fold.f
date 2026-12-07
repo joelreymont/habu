@@ -1316,6 +1316,41 @@ STRUCTURE unshared DERIVE addr FIELD var n FIELD terms ^n ;STRUCTURE
    a END-REGION b plan PLAN-REGION !
    plan c RELATION-BINDINGS @ fs c RELATION-WHERE @ +FILTERS c b ;
 
+\ Whether later lookups answer m itself, so a column naming it gets read.
+: MEMOIZED? ( ^plan ^binding -- bool )
+   {: plan m:^ :}
+   plan PLAN-MERGES @ {: ms:^ :}
+   ms VEC:COUNT 0 ?do
+      ms i VEC:AT MERGED-BINDING @ m = if true unloop exit then
+   loop false ;
+
+\ Each value r merges from the substitution and r's FILTERs read is a column
+\ of one lateral on r's FROM, which OFFSET 0 keeps PostgreSQL from inlining.
+: +MERGE-NAMES ( ^plan ^relation ^VEC:vector<n> -- )
+   {: plan r:^ fs:^ :}
+   r RELATION-BINDINGS @ {: bs:^ :}
+   plan AL plan bs SEEN {: seen:^ :}
+   plan AL 0 [type] ^binding VEC:NEW {: ms:^ :}
+   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
+   plan PLAN-MARKS @ {: saved:^ :} plan NEW-MARKS plan fs +FILTER-READS
+   bs VEC:COUNT 0 ?do
+      bs i VEC:AT {: o:^ :} o BINDING-VAR @ {: var:n :}
+      bs var FIND-VAR i = o BINDING-ALWAYS @ 0= and plan var LIVE? and if
+         plan seen var LOOKUP {: m:^ :}
+         plan m MEMOIZED? if m ms VEC:PUSH ! then
+      then
+   loop saved plan PLAN-MARKS ! work mark ARENA:CUT
+   ms VEC:COUNT 0= if exit then
+   plan NEW-SQL {: t:^ :}
+   t s" (SELECT" +SQL
+   ms VEC:COUNT 0 ?do
+      i 0<> if t s" ," +SQL then
+      ms i VEC:AT @ {: m:^ :} plan t m m BINDING-SHAPE @ +COLUMN
+   loop t s"  OFFSET 0)" +SQL
+   r s"  CROSS JOIN LATERAL " +JOIN
+   plan t r RELATION-FROM @ +AS {: alias:str :}
+   ms VEC:COUNT 0 ?do plan ms i VEC:AT @ alias COLUMN-READ loop ;
+
 \ [NOT] EXISTS (SELECT 1 ...) of the call's group, the scope its substitution,
 \ in the statement's texts; the group in a new region if a FILTER calls EXISTS.
 : EXISTS+ ( ^plan n -- )
@@ -1334,7 +1369,8 @@ STRUCTURE unshared DERIVE addr FIELD var n FIELD terms ^n ;STRUCTURE
    plan EDGE-EXISTS call NULL-PTR NULL-PTR PUSH-LEVEL
    copy if
       plan plan group NULL-PTR FILTERED-GROUP
-      over RELATION-EMPTY? if drop nip a else a enclosing FILTER-COPY then
+      over RELATION-EMPTY? if drop nip a
+      else 2dup plan -rot +MERGE-NAMES a enclosing FILTER-COPY then
    else plan group NULL-PTR CLOSED a then
    {: r:^ rg:^ :}
    plan POP-LEVEL
