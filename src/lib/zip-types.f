@@ -24,6 +24,8 @@ $7A08 s" the new archive could not be built or written beside the old: the handl
 $7A09 s" an empty archive path" ERROR:CODE E-PATH
 $7A0A s" a member that is encrypted" ERROR:CODE E-LOCKED
 $7A0B s" a member compressed by a method other than stored or deflated" ERROR:CODE E-METHOD
+$7A0C s" a split archive given fewer or more parts than it was split into"
+   ERROR:CODE E-PARTS
 private
 CAST: >ARCHIVE ( n -- archive )
 CAST: ARCHIVE>N ( archive -- n )

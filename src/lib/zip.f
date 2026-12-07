@@ -21,6 +21,7 @@ require src/lib/zip-state.f
 require src/lib/zip-types.f
 require src/lib/utf8-scalar.f
 require src/lib/os-file.f
+require src/lib/vector.f
 
 package ZIP
 using FFI
@@ -48,10 +49,12 @@ PATH-CAP CSTR-ROOM constant SNAPSHOT-ROOM   \ a temp path and its terminator
    path FS:CLEANUP+
    node copy ;
 
+\ The snapshot file made, and the buffer a source is copied into it through.
 : SNAPSHOT-OPEN ( ^n -- )
    {: node:^ :}
    node SNAPSHOT-ROOM BUFFER-ALLOC {: copy:^ :}
-   node copy SNAPSHOT-WORK 2drop ;
+   node copy SNAPSHOT-WORK 2drop
+   node FILE-CHUNK BUFFER-ALLOC node COPY-BUF ! ;
 
 : SOURCE-STEP ( ^n ^u8 n -- n ) {: node:^ buf:^ cap:n :}
    node SOURCE-FD @ buf cap SPAN:MAKE OS-FILE:READ {: got:n :}
@@ -60,9 +63,9 @@ PATH-CAP CSTR-ROOM constant SNAPSHOT-ROOM   \ a temp path and its terminator
    got ;
 
 : COPY-SOURCE ( ^n -- ) {: node:^ :}
-   node FILE-CHUNK BUFFER-ALLOC {: buf:^ :}
-   buf node COPY-BUF !
-   0 begin node buf FILE-CHUNK SOURCE-STEP dup 0 > while SAFE+ repeat
+   node COPY-BUF @ {: buf:^ :}
+   node RAW-LEN @
+   begin node buf FILE-CHUNK SOURCE-STEP dup 0 > while SAFE+ repeat
    drop node RAW-LEN ! ;
 
 : CLOSE-SOURCE-FD ( ^n -- ) {: node:^ :}
@@ -70,16 +73,16 @@ PATH-CAP CSTR-ROOM constant SNAPSHOT-ROOM   \ a temp path and its terminator
    -1 node SOURCE-FD !
    fd OS-FILE:CLOSE-ERRNO 0<> if E-FS-IO throw then ;
 
-: OPEN-WORK ( ^n str n -- ^n str n )
-   {: node:^ path:str flags:n :}
-   flags node MODE !
+\ The file at the path appended to the snapshot; the node names it after.
+: PART-COPY ( ^n str -- ) {: node:^ path:str :}
    path STR:LEN CSTR-ROOM {: room:n :}
    path node room BUFFER-ALLOC room SPAN:MAKE CSTR node PATH-PTR !
    path STR:LEN node PATH-LEN !
-   node SNAPSHOT-OPEN
    node PATH-PTR @ COMPILE-READS:FILE+ OS-FILE:OPEN-RD {: src:n :}
    src 0 < if path FS:OPEN-FAIL then src node SOURCE-FD !
-   node COPY-SOURCE node CLOSE-SOURCE-FD
+   node COPY-SOURCE node CLOSE-SOURCE-FD ;
+
+: SNAPSHOT-PARSE ( ^n -- ) {: node:^ :}
    node RAW-LEN @ dup END-BYTES < if E-OPEN throw then
    node SNAP-FD @ swap OS-FILE:MAP-READ {: mapped:^ :}
    mapped NULL? if E-FS-IO throw then
@@ -88,7 +91,14 @@ PATH-CAP CSTR-ROOM constant SNAPSHOT-ROOM   \ a temp path and its terminator
    node $10000 BUFFER-ALLOC node RAW-SCRATCH !
    node RAW-PTR @ node RAW-LEN @ OS-FILE:UNMAP-FILE 0<>
    if E-FS-IO throw then
-   NULL-PTR node RAW-PTR !
+   NULL-PTR node RAW-PTR ! ;
+
+: OPEN-WORK ( ^n str n -- ^n str n )
+   {: node:^ path:str flags:n :}
+   flags node MODE !
+   node SNAPSHOT-OPEN
+   node path PART-COPY
+   node SNAPSHOT-PARSE
    node path flags ;
 
 : OPEN-CHECKED ( str n -- archive )
@@ -96,6 +106,37 @@ PATH-CAP CSTR-ROOM constant SNAPSHOT-ROOM   \ a temp path and its terminator
    path STR:LEN PATH-CHECK REGISTER {: archive:archive :}
    archive ARCHIVE-NODE {: node:^ :}
    node path flags [: OPEN-WORK ;] catch >r drop drop drop r>
+   {: code:n :}
+   code 0<> if node code DISCARD-FAILED then
+   archive ;
+
+\ Each part appended in order, its first byte's offset kept as its start.
+: PARTS-COPY ( ^n ^VEC:vector<str> -- ) {: node:^ parts:^ :}
+   parts VEC:COUNT {: count:n :}
+   node count cells BUFFER-ALLOC CELL-VIEW node PART-STARTS !
+   count node PART-COUNT !
+   count 0 ?do
+      node RAW-LEN @ node PART-STARTS @ i cells + !
+      node parts i VEC:AT @ PART-COPY
+   loop ;
+
+: PARTS-WORK ( ^n ^VEC:vector<str> -- ^n ^VEC:vector<str> )
+   {: node:^ parts:^ :}
+   READONLY-FLAG node MODE !
+   node SNAPSHOT-OPEN
+   node parts PARTS-COPY
+   node SNAPSHOT-PARSE
+   node parts ;
+
+: PARTS-CHECK ( ^VEC:vector<str> -- ) {: parts:^ :}
+   parts VEC:COUNT 0= if E-PARTS throw then
+   parts VEC:COUNT 0 ?do parts i VEC:AT @ STR:LEN PATH-CHECK loop ;
+
+: PARTS-CHECKED ( ^VEC:vector<str> -- archive )
+   {: parts:^ :}
+   parts PARTS-CHECK REGISTER {: archive:archive :}
+   archive ARCHIVE-NODE {: node:^ :}
+   node parts [: PARTS-WORK ;] catch >r drop drop r>
    {: code:n :}
    code 0<> if node code DISCARD-FAILED then
    archive ;
@@ -446,6 +487,11 @@ public
 : EDIT ( str -- archive ) 0 OPEN-CHECKED ;
 : OPEN-FILE ( str -- archive ) OPEN ;
 : EDIT-FILE ( str -- archive ) EDIT ;
+\ OPEN of an archive split into parts, given their paths in the order they
+\ were written (<name>.z01 first, <name>.zip last): the snapshot holds them
+\ end to end. A count of parts other than the archive's is ZIP:E-PARTS, so
+\ OPEN of one part of a split archive is too.
+: OPEN-PARTS ( ^VEC:vector<str> -- archive ) PARTS-CHECKED ;
 \ The original snapshot, which pending changes do not alter. SOURCE$, NAME$ and
 \ READ answer archive-owned copies valid until a successful COMMIT or CLOSE.
 : SOURCE$ ( archive -- str )

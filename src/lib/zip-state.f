@@ -22,7 +22,7 @@ using MEM
 
 $7FFFFFFFFFFFFFFF constant MAX-SIZE
 31 constant NODE-CELLS
-NODE-CELLS 1+ constant ARCHIVE-CELLS
+NODE-CELLS 3 + constant ARCHIVE-CELLS
 3 constant ENTRY-CELLS
 $4000 constant CHUNK-BYTES
 3 cells constant CHUNK-HEADER-BYTES
@@ -76,6 +76,10 @@ variable SERIAL
 : DIRECTORY-PTR ( ^n -- ^^u8 ) 29 ptr-field ;
 : RAW-SCRATCH ( ^n -- ^^u8 ) 30 ptr-field ;
 : CHUNKS ( ^n -- ^^n ) 31 ptr-field ;
+\ A split archive's parts: each part's first byte's offset in the snapshot,
+\ which holds them in order, and how many there are; 0 for one file.
+: PART-STARTS ( ^n -- ^^n ) 32 ptr-field ;
+: PART-COUNT ( ^n -- ^n ) 33 cells + ;
 : INDEX ( ^n -- ^n ) 2 cells + ;
 : DATA-PTR ( ^n -- ^^u8 ) 1 ptr-field ;
 : CHUNK-LINK ( ^n -- ^^n ) 0 ptr-field ;

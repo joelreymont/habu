@@ -59,6 +59,7 @@ $14 constant LOCATOR-BYTES
 : PAYLOAD-OFF ( ^n -- ^n ) 11 cells + ;
 : REMOVED ( ^n -- ^n ) 12 cells + ;
 : REMOVED? ( ^n -- bool ) REMOVED @ 0<> ;
+: MEMBER-DISK ( ^n -- ^n ) 13 cells + ;
 
 : SAFE+ ( n n -- n ) + dup SIZE-CHECK ;
 : SAFE* ( n n -- n ) {: left:n right:n :}
@@ -107,6 +108,13 @@ $14 constant LOCATOR-BYTES
    node off len node RAW-SCRATCH @ RAW-READ
    node RAW-SCRATCH @ ;
 : RAW-U16 ( ^n n -- n ) 2 RAW-SPAN U16@ ;
+: PARTS ( ^n -- n ) PART-COUNT @ 1 max ;
+\ The snapshot offset of part disk's first byte, from which the offsets the
+\ records give on that part count (APPNOTE 4.4.16); one file is part 0.
+: PART-START ( ^n n -- n ) {: node:^ disk:n :}
+   disk 0 < disk node PARTS >= or if E-READ throw then
+   disk 0= if 0 exit then
+   node PART-STARTS @ disk cells + @ ;
 : RAW-U32 ( ^n n -- n ) 4 RAW-SPAN U32@ ;
 : RAW-U64 ( ^n n -- n ) 8 RAW-SPAN U64@ ;
 : SIGNATURE! ( ^n n n -- ) {: node:^ off:n sig:n :}
@@ -129,8 +137,9 @@ $14 constant LOCATOR-BYTES
    node off 4 + 8 RAW-SPAN 8 >str LE@
    node END-OFF @ LOCATOR-BYTES - off - $C - = ;
 
-: LOCATOR-OFFSET ( ^n -- n )
-   dup END-OFF @ LOCATOR-BYTES - 8 + RAW-U64 ;
+: LOCATOR-OFFSET ( ^n -- n ) {: node:^ :}
+   node END-OFF @ LOCATOR-BYTES - {: loc:n :}
+   node loc 8 + RAW-U64 node node loc 4 + RAW-U32 PART-START SAFE+ ;
 
 : DIRECT-END64? ( ^n n -- bool ) {: node:^ off:n :}
    off node END-OFF @ LOCATOR-BYTES - END64-BYTES - > if false exit then
@@ -156,7 +165,9 @@ $14 constant LOCATOR-BYTES
    off located < if false exit then
    node off $28 + 8 RAW-SPAN 8 >str LE@ {: size:n :}
    size 0 < size located > or if false exit then
-   node off $30 + 8 RAW-SPAN 8 >str LE@ located size - <> if false exit then
+   node off $14 + RAW-U32 dup node PARTS >= if drop false exit then
+   node swap PART-START node off $30 + 8 RAW-SPAN 8 >str LE@ +
+   located size - <> if false exit then
    node off $20 + 8 RAW-SPAN 8 >str LE@ {: count:n :}
    node off size - size count DIRECTORY-STRUCTURE? ;
 
@@ -167,33 +178,54 @@ $14 constant LOCATOR-BYTES
       node over PREFIX-END64? if exit then 1-
    repeat E-READ throw ;
 
+\ A split archive's last part holds only the directory entries written to it.
+: ENTRIES-CHECK ( n n ^n -- ) {: here:n total:n node:^ :}
+   node PARTS 1 = if here total <> else here total > then
+   if E-READ throw then ;
+
+\ The base: the directory's offset in the snapshot less its offset recorded
+\ on its part. Only a split archive's first part could carry a prefix, which
+\ would shift its records alone, so a split archive with one is E-OPEN.
+: BASE! ( ^n n n -- ) {: node:^ disk:n recorded:n :}
+   node DIRECTORY-OFF @ node disk PART-START - recorded - {: base:n :}
+   base node ZIP-BASE !
+   node PARTS 1 > base 0<> and if E-OPEN throw then ;
+
+\ The end record is on the last part, and names the part the directory
+\ starts on.
 : END-CLASSIC ( ^n -- ) {: node:^ :}
    node END-OFF @ {: off:n :}
-   node off 4 + RAW-U32 0 <> if E-READ throw then
-   node off 8 + RAW-U16 node off $A + RAW-U16 <> if E-READ throw then
+   node off 4 + RAW-U16 1+ node PARTS <> if E-PARTS throw then
+   node off 8 + RAW-U16 node off $A + RAW-U16 node ENTRIES-CHECK
    node off $A + RAW-U16 node MEMBER-COUNT !
    node off $C + RAW-U32 node DIRECTORY-SIZE !
    off node DIRECTORY-SIZE @ - node DIRECTORY-OFF !
-   node DIRECTORY-OFF @ node off $10 + RAW-U32 - node ZIP-BASE ! ;
+   node node off 6 + RAW-U16 node off $10 + RAW-U32 BASE! ;
 
 : END-FIELD-MATCH? ( n n n -- bool )
    {: found:n expected:n sentinel:n :}
    found expected = found sentinel = or ;
 
+: LOCATOR-CHECK ( ^n -- ) {: node:^ :}
+   node END-OFF @ LOCATOR-BYTES - {: loc:n :}
+   node loc $10 + RAW-U32 node PARTS <> if E-PARTS throw then
+   node loc 4 + RAW-U32 node PARTS >= if E-OPEN throw then ;
+
 : END-WIDE ( ^n -- ) {: node:^ :}
+   node LOCATOR-CHECK
    node FIND-END64 {: off:n :}
    off node END64-OFF !
-   node END-OFF @ LOCATOR-BYTES - {: loc:n :}
-   node loc 4 + RAW-U32 0 <> if E-OPEN throw then
-   node loc $10 + RAW-U32 1 <> if E-OPEN throw then
-   node off $10 + RAW-U64 0 <> if E-READ throw then
-   node off $18 + RAW-U64 node off $20 + RAW-U64 <> if E-READ throw then
+   node off $10 + RAW-U32 {: last:n :}
+   node off $14 + RAW-U32 {: first:n :}
+   node off $18 + RAW-U64 {: here:n :}
+   last 1+ node PARTS <> if E-READ throw then
+   here node off $20 + RAW-U64 node ENTRIES-CHECK
    node off $20 + RAW-U64 node MEMBER-COUNT !
    node off $28 + RAW-U64 node DIRECTORY-SIZE !
    node END-OFF @ {: classic:n :}
-   node classic 4 + RAW-U16 0 U16-MAX END-FIELD-MATCH? 0= if E-OPEN throw then
-   node classic 6 + RAW-U16 0 U16-MAX END-FIELD-MATCH? 0= if E-OPEN throw then
-   node classic 8 + RAW-U16 node MEMBER-COUNT @ U16-MAX
+   node classic 4 + RAW-U16 last U16-MAX END-FIELD-MATCH? 0= if E-OPEN throw then
+   node classic 6 + RAW-U16 first U16-MAX END-FIELD-MATCH? 0= if E-OPEN throw then
+   node classic 8 + RAW-U16 here U16-MAX
       END-FIELD-MATCH? 0= if E-OPEN throw then
    node classic $A + RAW-U16 node MEMBER-COUNT @ U16-MAX
       END-FIELD-MATCH? 0= if E-OPEN throw then
@@ -202,7 +234,7 @@ $14 constant LOCATOR-BYTES
    node classic $10 + RAW-U32 node off $30 + RAW-U64 U32-MAX
       END-FIELD-MATCH? 0= if E-OPEN throw then
    off node DIRECTORY-SIZE @ - node DIRECTORY-OFF !
-   node DIRECTORY-OFF @ node off $30 + RAW-U64 - node ZIP-BASE ! ;
+   node first node off $30 + RAW-U64 BASE! ;
 
 : MEMBER-AT ( ^n n -- ^n ) {: node:^ idx:n :}
    node MEMBERS @ idx MEMBER-CELLS * cells + ;
@@ -263,9 +295,9 @@ $7075 constant UNICODE-PATH-TAG
 : WIDE-FIELD ( str -- str n ) {: data:str :}
    data STR:LEN 8 < if E-READ throw then
    data STR:DATA 8 + data STR:LEN 8 - >str data STR:DATA U64@ ;
-: WIDE-DISK ( str -- str ) {: data:str :}
+: WIDE-DISK ( str ^n -- str ) {: data:str member:^ :}
    data STR:LEN 4 < if E-READ throw then
-   data STR:DATA U32@ 0 <> if E-READ throw then
+   data STR:DATA U32@ member MEMBER-DISK !
    data STR:DATA 4 + data STR:LEN 4 - >str ;
 : PARSE-WIDE ( ^n ^n -- ) {: node:^ member:^ :}
    node member CENTRAL-PTR {: central:^ :}
@@ -287,13 +319,15 @@ $7075 constant UNICODE-PATH-TAG
       dup STR:DATA node RAW-PTR @ - member ZIP64-OFFSET !
       WIDE-FIELD member LOCAL-OFF !
    then
-   central $22 + U16@ U16-MAX = if WIDE-DISK then
+   central $22 + U16@ U16-MAX = if member WIDE-DISK then
    dup STR:LEN 0<> if
       size 24 <> size 28 <> and if E-OPEN throw then
       extra STR:DATA 4 + U64@ member PLAIN-SIZE @ <> if E-OPEN throw then
       extra STR:DATA $C + U64@ member PACKED-SIZE @ <> if E-OPEN throw then
       extra STR:DATA $14 + U64@ member LOCAL-OFF @ <> if E-OPEN throw then
-      size 28 = if extra STR:DATA $1C + U32@ 0 <> if E-OPEN throw then then
+      size 28 = if
+         extra STR:DATA $1C + U32@ member MEMBER-DISK @ <> if E-OPEN throw then
+      then
    then drop ;
 
 : MEMBER-CENTRAL ( ^n ^n n -- n ) {: node:^ member:^ off:n :}
@@ -306,7 +340,7 @@ $7075 constant UNICODE-PATH-TAG
    data $14 + U32@ member PACKED-SIZE !
    data $18 + U32@ member PLAIN-SIZE !
    data $2A + U32@ member LOCAL-OFF !
-   data $22 + U16@ dup 0 <> swap U16-MAX <> and if E-READ throw then
+   data $22 + U16@ member MEMBER-DISK !
    node member EXTRA-SPAN EXTRA-VALIDATE
    data 8 + U16@ $800 and 0<> if
       node member CENTRAL-NAME UTF8:VALID? 0= if E-OPEN throw then
@@ -339,7 +373,8 @@ $7075 constant UNICODE-PATH-TAG
    node member off wide DESCRIPTOR-MATCH? 0= if E-READ throw then len ;
 
 : MEMBER-LOCAL ( ^n ^n -- ) {: node:^ member:^ :}
-   member LOCAL-OFF @ node ZIP-BASE @ SAFE+ {: off:n :}
+   member LOCAL-OFF @ node ZIP-BASE @ SAFE+
+   node member MEMBER-DISK @ PART-START SAFE+ {: off:n :}
    off member LOCAL-OFF ! node off LOCAL-SIG SIGNATURE!
    node off LOCAL-BYTES RAW-SPAN {: data:^ :}
    LOCAL-BYTES data $1A + U16@ + data $1C + U16@ +

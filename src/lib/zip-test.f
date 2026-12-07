@@ -8,6 +8,7 @@ require src/lib/zip-count-fixture.f
 require src/lib/zip-boundary-fixture.f
 require src/lib/zip-name-fixture.f
 require src/lib/zip-kind-fixture.f
+require src/lib/zip-split-fixture.f
 require src/lib/test/assert.f
 require src/lib/zip-types.f
 require src/lib/fs.f
@@ -673,7 +674,8 @@ $10000 constant WIDE-COUNT
       $FFFFFFFF $36A 4 BOUNDARY-NUM!
       BOUNDARY-SAVE WIDE-BOUNDARY-GOOD
    WIDE-BOUNDARY-BASE 1 $34A 4 BOUNDARY-NUM! BOUNDARY-SAVE WIDE-BOUNDARY-BAD
-   WIDE-BOUNDARY-BASE 2 $356 4 BOUNDARY-NUM! BOUNDARY-SAVE WIDE-BOUNDARY-BAD
+   WIDE-BOUNDARY-BASE 2 $356 4 BOUNDARY-NUM! BOUNDARY-SAVE
+   [: BOUNDARY-OPEN ;] E-PARTS TTHROWSQ
    WIDE-BOUNDARY-BASE 1 $35E 2 BOUNDARY-NUM! BOUNDARY-SAVE WIDE-BOUNDARY-BAD
    WIDE-BOUNDARY-BASE 2 $362 2 BOUNDARY-NUM! BOUNDARY-SAVE WIDE-BOUNDARY-BAD
    WIDE-BOUNDARY-BASE 2 $364 2 BOUNDARY-NUM! BOUNDARY-SAVE WIDE-BOUNDARY-BAD
@@ -1035,6 +1037,61 @@ TYPED-VARIABLE EDIT-RUN PROP:config
    EDIT-RUN [: EDITS-OK? ;] PROP:CHECK TTRUE
    T-LABEL-CLEAR ;
 
+\ big.bin's bytes: the high bytes of a 32-bit LCG, which zip stores as they
+\ are.
+: SPLIT-BIG ( ^VEC:vector<u8> -- ) {: big:^ :}
+   1 SPLIT-BIG-LEN 0 ?do
+      1103515245 * 12345 + $FFFFFFFF and
+      dup 16 rshift $FF and big VEC:PUSH c!
+   loop drop ;
+
+create SPLIT-FIRST PATH-CAP allot
+create SPLIT-LAST PATH-CAP allot
+: SPLIT-FIRST$ ( -- str )
+   BASE$ s" split.z01" SPLIT-FIRST FS:JOIN-PATH SPLIT-FIRST swap >str ;
+: SPLIT-LAST$ ( -- str )
+   BASE$ s" split.zip" SPLIT-LAST FS:JOIN-PATH SPLIT-LAST swap >str ;
+
+\ The two parts written, big.bin cut where the first part reaches 64 KiB.
+: SPLIT-WRITE ( str str ^VEC:vector<u8> -- ) {: head:str tail:str big:^ :}
+   big VEC:BYTES {: data:str :}
+   $10000 head STR:LEN - {: cut:n :}
+   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: part:^ :}
+   head part VEC:APPEND  data STR:DATA cut >str part VEC:APPEND
+   SPLIT-FIRST$ part VEC:BYTES FS:WRITE-ALL
+   part 0 VEC:RESIZE
+   data STR:DATA cut + data STR:LEN cut - >str part VEC:APPEND
+   tail part VEC:APPEND
+   SPLIT-LAST$ part VEC:BYTES FS:WRITE-ALL
+   part VEC:DELETE ;
+
+: SPLIT-OPEN ( ^VEC:vector<str> -- ) ZIP:OPEN-PARTS ZIP:CLOSE ;
+: SPLIT-ALONE ( -- ) SPLIT-LAST$ ZIP:OPEN ZIP:CLOSE ;
+
+\ Both members read through the parts, small.txt's from the second part's
+\ own offsets; the last part alone, too few parts or too many are E-PARTS.
+: SPLIT-READ ( ^VEC:vector<u8> -- ) {: big:^ :}
+   HEAP:ALLOCATOR 0 [type] str VEC:NEW {: parts:^ :}
+   [: parts SPLIT-OPEN ;] ZIP:E-PARTS TTHROWSQ
+   SPLIT-FIRST$ parts VEC:PUSH !  SPLIT-LAST$ parts VEC:PUSH !
+   parts ZIP:OPEN-PARTS {: archive:ZIP:archive :}
+   archive ZIP:COUNT 2 T=
+   archive 0 s" big.bin" NAME=  archive 0 big VEC:BYTES MEMBER=
+   archive 1 s" small.txt" NAME=
+   archive 1 S\" second part\n" MEMBER=
+   archive ZIP:CLOSE
+   [: SPLIT-ALONE ;] ZIP:E-PARTS TTHROWSQ
+   SPLIT-LAST$ parts VEC:PUSH !
+   [: parts SPLIT-OPEN ;] ZIP:E-PARTS TTHROWSQ
+   parts VEC:DELETE ;
+
+: SPLIT-PARTS ( -- )
+   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: big:^ :}
+   big SPLIT-BIG
+   SPLIT-HEAD$ SPLIT-TAIL$ big SPLIT-WRITE  big SPLIT-READ
+   SPLIT-WIDE-HEAD$ SPLIT-WIDE-TAIL$ big SPLIT-WRITE  big SPLIT-READ
+   big VEC:DELETE ;
+
 : RUN ( -- )
    T-RESET FS:CLEANUP-RESET SETUP
    REJECT-INDICES REJECT-HANDLES BAD-PATHS
@@ -1045,7 +1102,7 @@ TYPED-VARIABLE EDIT-RUN PROP:config
    FILE-INPUT-RETIRE FILE-INSTALL-FAILURE
    BOUNDARY-OPEN-ERRORS BOUNDARY-READ-ERRORS BOUNDARY-DISAGREEMENT BOUNDARY-CURSORS
    BOUNDARY-ZIP64-CASES COMPRESSED-SIZES WIDE-EOCD-CASES INFLATED-MEMBER
-   FILE-REPLACE TASK-READERS NAME-DECODING MEMBER-KINDS
+   FILE-REPLACE TASK-READERS NAME-DECODING MEMBER-KINDS SPLIT-PARTS
    FS:CLEANUP-RUN T-REPORT ;
 
 RUN
