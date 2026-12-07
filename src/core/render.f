@@ -24,10 +24,10 @@ EXPORT TFAM:SPLIT-NAME
 \ RQM: the text cannot say the effect, so REC-SIG does not record it; set where the
 \ text writes `?` and where it meets a type or row no signature spells.
 variable RQM
-\ RORDINAL: the text names a type variable by its ordinal, which no source
-\ signature spells.
+\ RORDINAL: the text names a type variable or a row by its ordinal, which no
+\ source signature spells.
 variable RORDINAL
-\ RROW-UNSAID: the unsaid part is a row, for REC-REJECT-WHY.
+\ RROW-UNSAID: the text cannot say a quotation's return clause, for REC-REJECT-WHY.
 variable RROW-UNSAID
 \ RBIND-FULL: a forall past BINDER-DEPTH-MAX nested binders, for REC-REJECT-WHY.
 variable RBIND-FULL
@@ -362,34 +362,45 @@ variable RBUF-TAIL   \ the tail of the row pushed last
 
 : QRET? ( n -- bool ) {: q:n :}  q Q>RIN R-RES  q Q>ROUT R-RES  <> ;
 
-\ Rows letter in their own namespace, A to Z, then '?'.
-26 constant RROW-CAP
-create RROW-KEY RROW-CAP cells allot   variable RROW-N   0 RROW-N !
-create RROW-LTR RROW-CAP cells allot   \ the letter each RROW-KEY row prints by
+\ Rows are named in their own namespace by a name index: A to Z, then `$26` on.
+\ RROW holds, below RROW-N, two cells per named row: its id and its name index.
+SCRATCH{
+PTR-VARIABLE RROW-P   variable RROW-CAP
+}SCRATCH
+variable RROW-N   0 RROW-N !
+
+: ROW-NAME ( n -- ) {: n:n :}
+   n 26 < IF n 65 + EMIT1 EXIT THEN
+   1 RORDINAL !  36 EMIT1  n RNUM ;
 
 \ A diagnostic names its declared rows by the letters ROWMAP holds.
 : RROW-MAP? ( -- bool ) RFACTS? 0= ;
 
 \ Whether ROWMAP slot i's row is row id, or bound to it alone.
 : RROW-IS? ( n n -- bool ) {: i:n id:n :}
-   i cells ROWMAP + @ {: v:n :}
+   i ROWMAP-SLOT @ {: v:n :}
    v UNBOUND = IF RES-FALSE EXIT THEN
    v MK-ROW R-RES {: r:n :}
    r ISROW IF r PAY id = EXIT THEN
    RES-FALSE ;
 
-: RROW-DECLARED ( n -- n )   \ row id's declared letter, 0 for none
+: RROW-DECLARED-INDEX ( n -- n )   \ row id's declared name index, -1 for none
    {: id:n :}
-   RROW-MAP? 0= IF 0 EXIT THEN
-   26 0 ?do i id RROW-IS? IF i 65 + unloop EXIT THEN loop 0 ;
+   RROW-MAP? 0= IF -1 EXIT THEN
+   26 0 ?do i id RROW-IS? IF i unloop EXIT THEN loop -1 ;
 
-: RROW-FREE? ( n -- bool )   \ letter c names no declared or lettered row
-   {: c:n :}
-   RROW-MAP? IF c 65 - cells ROWMAP + @ UNBOUND <> IF RES-FALSE EXIT THEN THEN
-   RROW-N @ 0 ?do i cells RROW-LTR + @ c = IF RES-FALSE unloop EXIT THEN loop
+: RROW-FREE? ( n -- bool )   \ letter index x names no declared or named row
+   {: x:n :}
+   RROW-MAP? IF x ROWMAP-SLOT @ UNBOUND <> IF RES-FALSE EXIT THEN THEN
+   RROW-N @ 0 ?do i 2 * 1 + cells RROW-P @ + @ x = IF RES-FALSE unloop EXIT THEN loop
    RES-TRUE ;
 
-: RROW-NEXT ( -- n ) 91 65 ?do i RROW-FREE? IF i unloop EXIT THEN loop 63 ;
+\ A free letter while fewer than 26 rows are named; past that, and once the
+\ letters run out, one past the newest row's index, which is the largest.
+: RROW-NEXT ( -- n )
+   RROW-N @ 26 < IF 26 0 ?do i RROW-FREE? IF i unloop EXIT THEN loop THEN
+   RROW-N @ 0= IF 26 EXIT THEN
+   RROW-N @ 1 - 2 * 1 + cells RROW-P @ + @ 1 + 26 max ;
 
 
 \ A stale row wraps a var a later unify may bind to a row ending in another
@@ -398,17 +409,17 @@ create RROW-LTR RROW-CAP cells allot   \ the letter each RROW-KEY row prints by
    ROW-TAIL BEGIN dup STALE-ROW? WHILE STALE>INNER ROW-TAIL REPEAT ;
 
 
-: RROW-LETTER ( n -- n )
+: RROW-INDEX ( n -- n )
    STALE-TAIL PAY {: id:n :}
-   id RROW-DECLARED dup 0 <> IF EXIT THEN drop
+   id RROW-DECLARED-INDEX dup 0 >= IF EXIT THEN drop
    0 BEGIN dup RROW-N @ < WHILE
-      dup cells RROW-KEY + @ id = IF cells RROW-LTR + @ EXIT THEN
+      dup 2 * cells RROW-P @ + @ id = IF 2 * 1 + cells RROW-P @ + @ EXIT THEN
       1 +
    REPEAT drop
-   RROW-NEXT {: c:n :}
-   c 63 = IF 1 RROW-UNSAID !  1 RQM !  63 EXIT THEN
-   id RROW-N @ cells RROW-KEY + !  c RROW-N @ cells RROW-LTR + !
-   RROW-N @ 1 + RROW-N !  c ;
+   RROW-NEXT {: x:n :}
+   RROW-P RROW-CAP RROW-N @ 1 + 2 ARENA-ENTRIES-ENSURE
+   id RROW-N @ 2 * cells RROW-P @ + !  x RROW-N @ 2 * 1 + cells RROW-P @ + !
+   RROW-N @ 1 + RROW-N !  x ;
 
 
 \ Whether rows a and b end in one row, past the stale rows that wrap it.
@@ -424,7 +435,7 @@ create RROW-LTR RROW-CAP cells allot   \ the letter each RROW-KEY row prints by
    \ RBUF-ROW prints a stale tail among the values
    row ROW-TAIL ISROW 0= IF EXIT THEN
    RTAILS @ 1 =  row PAIR-ROW? 0=  and IF EXIT THEN
-   row ROW-TAIL RROW-LETTER EMIT1  32 EMIT1 ;
+   row ROW-TAIL RROW-INDEX ROW-NAME  32 EMIT1 ;
 
 
 \ RSEEN holds, below RSEEN-N, the names each open NAMES-MARK saved, the newest
@@ -621,27 +632,27 @@ PTR-VARIABLE RQUOT-P   variable RQUOT-CAP
    hits 2 <>  others 0 <>  or ;
 
 
-\ The letter a second pass (RNAMES 2) writes at the bottom of a row, 0 for none.
-: RPOS-LETTER ( n n -- n )
+\ The name index a second pass (RNAMES 2) writes at the bottom of a row, -1 for none.
+: RPOS-INDEX ( n n -- n )
    {: row:n owner:n :}
    \ RBUF-ROW prints a stale tail among the values, named by the tail it wraps
    row ROW-TAIL STALE-ROW? IF
       RNAMES @ 1 = IF row STALE-TAIL owner RPOS+ THEN
-      0 EXIT
+      -1 EXIT
    THEN
    row ROW-TAIL {: t:n :}
    RNAMES @ 1 = IF
       t ISROW  owner 2 <  and IF row LINE-HIT THEN
-      t owner RPOS+ 0 EXIT
+      t owner RPOS+ -1 EXIT
    THEN
-   t owner RPOS-NAMED? IF t RROW-LETTER ELSE 0 THEN ;
+   t owner RPOS-NAMED? IF t RROW-INDEX ELSE -1 THEN ;
 
 
 : RROW-NAME ( n n -- )
    {: row:n owner:n :}
    RNAMES @ 0= IF EXIT THEN
-   row owner RPOS-LETTER {: l:n :}
-   l 0 <> IF l EMIT1 32 EMIT1 THEN ;
+   row owner RPOS-INDEX {: l:n :}
+   l 0 >= IF l ROW-NAME 32 EMIT1 THEN ;
 
 
 \ The return clause of quotation q whose sides resolve to one row. The parser
@@ -649,10 +660,10 @@ PTR-VARIABLE RQUOT-P   variable RQUOT-CAP
 : QRET-NAME ( n n -- )
    {: q:n owner:n :}
    q Q>RIN R-RES TAG S-PUSH = IF 1 RQM !  1 RROW-UNSAID ! EXIT THEN
-   q Q>RIN owner RPOS-LETTER {: l:n :}
-   q Q>ROUT owner RPOS-LETTER drop
-   l 0 = IF EXIT THEN
-   124 EMIT1 32 EMIT1  l EMIT1 32 EMIT1  45 EMIT1 45 EMIT1 32 EMIT1  l EMIT1 32 EMIT1 ;
+   q Q>RIN owner RPOS-INDEX {: l:n :}
+   q Q>ROUT owner RPOS-INDEX drop
+   l 0 < IF EXIT THEN
+   124 EMIT1 32 EMIT1  l ROW-NAME 32 EMIT1  45 EMIT1 45 EMIT1 32 EMIT1  l ROW-NAME 32 EMIT1 ;
 
 
 \ QREND ( x d mode -- ): mode>0 renders row x bottom value first, each value
@@ -677,7 +688,7 @@ PTR-VARIABLE RQUOT-P   variable RQUOT-CAP
       T-STALE of
         1 RQM !
         s" stale<" RSTR
-        r STALE-ROW? IF r LINE-HIT  r RROW-LETTER EMIT1
+        r STALE-ROW? IF r LINE-HIT  r RROW-INDEX ROW-NAME
         ELSE r STALE>INNER d 0 RECURSE THEN
         62 EMIT1
       endof
@@ -794,7 +805,7 @@ LOCSHOW-INSTALL
 
 : DROW-TEXT ( n -- ) {: s :}  s REND-COLLECT  RBUF-TAIL @ {: t:n :}
    s PAIR-STALE? {: pair:bool :}  RTAILS @ {: tails:n :}
-   pair  t ISROW  and IF t RROW-LETTER EMIT1 32 EMIT1 THEN
+   pair  t ISROW  and IF t RROW-INDEX ROW-NAME 32 EMIT1 THEN
    CUT-MARK
    pair  tails 0=  and IF 1 RTAILS ! THEN
    RBN @ BEGIN dup 0 > WHILE 1 - dup cells RBUF + @ REND-TYPE 32 EMIT1 REPEAT drop
@@ -810,8 +821,8 @@ LOCSHOW-INSTALL
    din 0 RROW-NAME  din DROW
    hasr IF  s" | " EMIT-STR  rin 1 RROW-NAME  rin DROW  THEN
    45 EMIT1  45 EMIT1
-   dout 0 RPOS-LETTER {: lo:n :}
-   lo 0 <> IF 32 EMIT1 lo EMIT1 THEN
+   dout 0 RPOS-INDEX {: lo:n :}
+   lo 0 >= IF 32 EMIT1 lo ROW-NAME THEN
    dout REND-COLLECT
    RBN @ BEGIN dup 0 > WHILE 1 - 32 EMIT1 dup cells RBUF + @ REND-TYPE REPEAT drop
    hasr IF  s"  | " EMIT-STR  rout 1 RROW-NAME  rout DROW  THEN ;
@@ -829,8 +840,8 @@ LOCSHOW-INSTALL
    0 RNAMES !  0 RFACTS !  0 DEST !  TEXT TEXT-LEN @ >str ;
 
 
-: FACT-TAG ( str n -- ) {: s:str letter:n :}
-   s EMIT-STR  32 EMIT1  letter EMIT1  32 EMIT1 ;
+: FACT-TAG ( str n -- ) {: s:str idx:n :}
+   s EMIT-STR  32 EMIT1  idx ROW-NAME  32 EMIT1 ;
 
 
 : VAR-FACT-TAG ( str n -- )
@@ -867,14 +878,16 @@ LOCSHOW-INSTALL
    endcase ;
 
 : ROW-SCOPE-TAG ( n -- ) {: idx:n :}
-   idx cells RROW-KEY + @ NSCOPE@ IF s" noscope" idx 65 + FACT-TAG THEN ;
+   idx 2 * cells RROW-P @ + @ NSCOPE@ IF
+      s" noscope" idx 2 * 1 + cells RROW-P @ + @ FACT-TAG
+   THEN ;
 
 : ROW-KIND-TAG ( n -- ) {: idx:n :}
-   idx cells RROW-KEY + @ TVK@ {: kind:n :}
+   idx 2 * cells RROW-P @ + @ TVK@ {: kind:n :}
    kind 0 = IF EXIT THEN
    kind KIND>TAG$ {: s:str :}
    s STR:LEN 0 = IF 1 RQM ! EXIT THEN
-   s idx 65 + FACT-TAG ;
+   s idx 2 * 1 + cells RROW-P @ + @ FACT-TAG ;
 
 \ The first quotation whose block part is quotation q's, q when none before it is.
 : RQUOT-FIRST ( n -- n ) {: q:n :}
@@ -1179,7 +1192,7 @@ variable TCAP-INF   variable TCAP-EXP   variable TCAP-ACT   variable TCAP-HELD
    -1 RTAILS !
    DF-EXP @ REND-TYPE 32 EMIT1  TEXT-LEN @ base - TCAP-EXP !
    DF-ACT @ REND-TYPE 32 EMIT1  TEXT-LEN @ base - TCAP-ACT !
-   TAIL-SKOLEM @ ROW-TAIL RROW-LETTER EMIT1  s"  would escape into " EMIT-STR
+   TAIL-SKOLEM @ ROW-TAIL RROW-INDEX ROW-NAME  s"  would escape into " EMIT-STR
    TAIL-ROW @ TCAP-ROW  TEXT-LEN @ base - TCAP-HELD !
    0 RTAILS !
    INFERRED-EFFECT  TEXT-LEN @ base - TCAP-INF !
@@ -3127,8 +3140,7 @@ PTR-VARIABLE HOLDER-FIRST
 : REC-REJECT-WHY ( -- )
    RBIND-FULL @ IF BINDERS-REASON s"  in inferred effect" EMIT-STR EXIT THEN
    RROW-UNSAID @ IF
-      s" quotation return-stack clause or more than " EMIT-STR  RROW-CAP EMIT-U
-      s"  named rows the effect text cannot say" EMIT-STR EXIT
+      s" quotation return-stack clause the effect text cannot say" EMIT-STR EXIT
    THEN
    s" unmodeled type tag in inferred effect" EMIT-STR ;
 
@@ -3140,8 +3152,7 @@ PTR-VARIABLE HOLDER-FIRST
    THEN
    RROW-UNSAID @ IF
       s" balance `>r` and `r>` inside each quotation `" EMIT-STR  ns EMIT-STR
-      s" ` returns, and split it if its effect names more than " EMIT-STR
-      RROW-CAP EMIT-U  s"  rows" EMIT-STR EXIT
+      s" ` returns" EMIT-STR EXIT
    THEN
    s" declare the stack effect after the name, as `: " EMIT-STR  ns EMIT-STR
    s"  ( inputs -- outputs )`, so a call is checked against it" EMIT-STR ;

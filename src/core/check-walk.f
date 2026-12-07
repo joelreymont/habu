@@ -3903,9 +3903,9 @@ package CHECK
 \ there, as a top step is (TOP-GUEST): it parses above the term pools' marks,
 \ and the parser's and recorder's cells, which the caller may hold, are saved
 \ and given back however the read ends. One read is open at a time.
-\ GUEST-POOLS saves 16 cells, GUEST-PARSER 41 and its two tables,
+\ GUEST-POOLS saves 16 cells, GUEST-PARSER 41 and its table,
 \ GUEST-LATCHES 8; GUEST-POINTERS saves 10 pointers.
-16 41 + 8 +  BINDER-DEPTH-MAX +  26 +  constant GUEST-CAP
+16 41 + 8 +  BINDER-DEPTH-MAX +  constant GUEST-CAP
 10 constant GUEST-PTRS-CAP
 SCRATCH{
 create GUEST-SAVED GUEST-CAP cells allot
@@ -3914,6 +3914,7 @@ variable GUEST-OPEN
 PTR-U8-TABLE-VARIABLE GUEST-FAM-A-P
 PTR-VARIABLE GUEST-FAM-U-P   variable GUEST-FAM-CAP
 PTR-VARIABLE GUEST-NMAP-P   variable GUEST-NMAP-CAP
+PTR-VARIABLE GUEST-ROWMAP-P   variable GUEST-ROWMAP-CAP
 }SCRATCH
 
 : GUEST-CELLS ( n ^n n bool -- n )
@@ -3950,7 +3951,6 @@ PTR-VARIABLE GUEST-NMAP-P   variable GUEST-NMAP-CAP
    RR-SHARED save GUEST-CELL  SL save GUEST-CELL  SI save GUEST-CELL  PKU save GUEST-CELL
    PKHAVE save GUEST-CELL  BIND-DEPTH save GUEST-CELL
    BIND-DOMAINS BINDER-DEPTH-MAX save GUEST-CELLS
-   ROWMAP 26 save GUEST-CELLS
    FAM-N save GUEST-CELL  FAM-I save GUEST-CELL  FAM-K save GUEST-CELL
    NRES save GUEST-CELL  NDI save GUEST-CELL  NDH save GUEST-CELL
    SGBAD save GUEST-CELL  SGBAD-U save GUEST-CELL  SGBAD-KIND save GUEST-CELL
@@ -3984,14 +3984,16 @@ PTR-VARIABLE GUEST-NMAP-P   variable GUEST-NMAP-CAP
    FAM-U-P @  GUEST-FAM-U-P @ FAM-U-P !  GUEST-FAM-U-P !
    FAM-CAP @  GUEST-FAM-CAP @ FAM-CAP !  GUEST-FAM-CAP ! ;
 
-\ The same for its type-variable names.
-: GUEST-NMAP ( -- )
+\ The same for its type-variable and row names.
+: GUEST-MAPS ( -- )
    NMAP-P @  GUEST-NMAP-P @ NMAP-P !  GUEST-NMAP-P !
-   NMAP-CAP @  GUEST-NMAP-CAP @ NMAP-CAP !  GUEST-NMAP-CAP ! ;
+   NMAP-CAP @  GUEST-NMAP-CAP @ NMAP-CAP !  GUEST-NMAP-CAP !
+   ROWMAP-P @  GUEST-ROWMAP-P @ ROWMAP-P !  GUEST-ROWMAP-P !
+   ROWMAP-CAP @  GUEST-ROWMAP-CAP @ ROWMAP-CAP !  GUEST-ROWMAP-CAP ! ;
 
 : GUEST-KEEP ( bool -- ) {: save:bool :}
    0 save GUEST-POOLS save GUEST-PARSER save GUEST-LATCHES drop
-   save GUEST-POINTERS  GUEST-FAMS  GUEST-NMAP ;
+   save GUEST-POINTERS  GUEST-FAMS  GUEST-MAPS ;
 
 : READ-ENTER ( -- )
    GUEST-OPEN @ IF s" checker: a facts read inside another" EXIT-STATUS:INTERNAL die THEN

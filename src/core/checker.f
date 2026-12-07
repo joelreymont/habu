@@ -6180,11 +6180,21 @@ PTR-VARIABLE DEADTA  variable DEADTU
 \ NMAP and ROWMAP hold variable ids NEW gives out, so NEW clears them.
 SCRATCH{
 PTR-VARIABLE NMAP-P   variable NMAP-CAP   \ the slots and their count
+PTR-VARIABLE ROWMAP-P   variable ROWMAP-CAP   \ a row name's slot (SIG-ROW-SLOT)
 }SCRATCH
-create ROWMAP 26 cells allot
 : NMAP-RESET ( -- )
    NMAP-P @ 0 NMAP-CAP @ ARENA-CELLS-UNBOUND ;
-: ROWMAP-RESET 0 BEGIN dup cells ROWMAP + UNBOUND swap ! 1 + dup 25 > UNTIL drop ;
+: ROWMAP-RESET ( -- )
+   ROWMAP-P @ 0 ROWMAP-CAP @ ARENA-CELLS-UNBOUND ;
+
+\ Row slot N's cell, the table doubled to hold it when N is past its end.
+: ROWMAP-SLOT ( n -- ^n ) {: n:n :}
+   ROWMAP-CAP @ {: oc:n :}
+   n oc >= IF
+      ROWMAP-P ROWMAP-CAP n 1 + 1 ARENA-ENTRIES-ENSURE
+      ROWMAP-P @ oc ROWMAP-CAP @ ARENA-CELLS-UNBOUND
+   THEN
+   ROWMAP-P @ n cells + ;
 
 : NEW ( -- )
    TV-RESET 0 FV ! 0 SPN ! 0 QEN ! 0 PTRN !  0 STLN !
@@ -9069,9 +9079,25 @@ variable PKHAVE
    NEXT-SIG-TOK es SIG-EXPECTED ;
 
 : UPPER? ( n -- bool ) {: c:n :} c 64 > c 91 < and ;
-: ROW-LEAD? ( str -- bool ) {: s:str :}
-   s STR:LEN 1 <> IF RES-FALSE EXIT THEN
-   s STR:DATA c@ UPPER? ;
+
+\ The ROWMAP slot a row token names, -1 for none: a letter or, in facts text
+\ only, `$` and a decimal that runs densely from 26, so below SL plus 26.
+: SIG-ROW-SLOT ( str -- n )
+   {: s:str :}
+   s STR:LEN 1 = IF
+      s STR:DATA c@ dup UPPER? IF 65 - ELSE drop -1 THEN EXIT
+   THEN
+   SIG-FACTS-MODE @ 0= s STR:LEN 2 < or IF -1 EXIT THEN
+   s STR:DATA c@ 36 <> IF -1 EXIT THEN
+   s STR:DATA 1 + c@ 48 = IF -1 EXIT THEN
+   \ The value stops growing at SL plus 26, so no digit run overflows.
+   0 1 BEGIN over SL @ 26 + < over s STR:LEN < and WHILE
+      s STR:DATA over + c@ dup DIGIT? 0= IF drop 2drop -1 EXIT THEN
+      48 - rot 10 * + swap 1 +
+   REPEAT drop
+   dup 26 < over SL @ 26 + >= or IF drop -1 THEN ;
+
+: ROW-LEAD? ( str -- bool ) SIG-ROW-SLOT 0 >= ;
 : DELIM? ( str -- bool )                       \ stack terminator
    {: s:str :}
    s STR:LEN 0 = IF RES-TRUE EXIT THEN
@@ -9418,7 +9444,7 @@ SIG-BINDER-BODY-INSTALL
    0= IF drop s BAD-LOC-ANN THEN
    SGBAD @ sg0 0= and IF s BAD-LOC-ANN nip THEN ;
 
-: RVAR-OF {: c :}  c 65 - cells ROWMAP +  dup @ UNBOUND = IF FRESH over ! THEN  @ MK-ROW ;
+: RVAR-OF ( n -- n ) ROWMAP-SLOT  dup @ UNBOUND = IF FRESH over ! THEN  @ MK-ROW ;
 
 \ SQUOT holds each quotation a signature text gives, numbered from 1 as its `[`
 \ is read, for the facts tags that name it.
@@ -9439,7 +9465,7 @@ variable SQUOT-N   0 SQUOT-N !
 : SG-ROWS-COLLECT ( -- )
    SG-ROWS-RESET
    26 0 do
-      i cells ROWMAP + @ dup UNBOUND <> IF
+      i ROWMAP-SLOT @ dup UNBOUND <> IF
          MK-ROW SG-ROWS-N @ cells SG-ROWS + !
          i 65 + SG-ROWS-N @ cells SG-ROWS-LET + !
          1 SG-ROWS-N +!
@@ -9512,9 +9538,9 @@ variable SQUOT-N   0 SQUOT-N !
 
 \ Answers a stack side's row on TAIL and the facts it states, 0 when none.
 : PSTACK ( n bool -- n n ) {: tail:n ok:bool :}
-   NEXT-SIG-TOK dup ROW-LEAD? IF
-      STR:DATA c@ RVAR-OF
-   ELSE PK! tail THEN
+   NEXT-SIG-TOK dup SIG-ROW-SLOT dup 0 >= IF
+      nip RVAR-OF
+   ELSE drop PK! tail THEN
    0
    BEGIN
      NEXT-SIG-TOK dup DELIM? IF PK! EXIT THEN
@@ -10156,8 +10182,10 @@ variable ROOT-SET-W
       s SIG-VAR-SLOT dup 0 >= IF NMAP-SLOT @ dup 0 < IF drop -1 THEN EXIT THEN
       drop
    THEN
-   s STR:LEN 1 <> IF -1 EXIT THEN
-   rows s STR:DATA c@ UPPER? and IF s STR:DATA c@ 65 - cells ROWMAP + @ dup 0 < IF drop -1 THEN EXIT THEN
+   rows IF
+      s SIG-ROW-SLOT dup 0 >= IF ROWMAP-SLOT @ dup 0 < IF drop -1 THEN EXIT THEN
+      drop
+   THEN
    -1 ;
 
 
@@ -10568,7 +10596,7 @@ variable LBI-ROW      \ the rejected stored type parsed and names a row: the row
       r P>TYPE TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT
    THEN
    r ISROW IF
-      26 0 ?do i cells ROWMAP + @ r PAY = IF i 65 + unloop EXIT THEN loop
+      26 0 ?do i ROWMAP-SLOT @ r PAY = IF i 65 + unloop EXIT THEN loop
       0 EXIT
    THEN
    t0 T-RES {: t:n :}

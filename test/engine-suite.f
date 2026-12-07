@@ -854,6 +854,25 @@ REJECTION:BUFFER$ s" W-EFFECT-NOT-RECORDED" STR:CONTAINS? TFALSE
 REJECTION:BUFFER-OFF
 s" a caller of 27 fresh atoms certifies" T-LABEL
 s" RSA27C ( -- ) RSA27 drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop" CHECK-QUIET-CANDIDATE! -1 T=
+\ T-RQ's effect names 28 rows, the two past Z as `$26` and `$27`.
+REJECTION:CAPTURE
+: T-RQ [: dup ;] [: dup ;] [: dup ;] [: dup ;] [: dup ;] [: dup ;] [: dup ;] [: dup ;] [: dup ;] [: dup ;] [: dup ;] [: dup ;] [: dup ;] [: dup ;] ;
+s" 28 named rows: the effect is recorded" T-LABEL
+REJECTION:BUFFER$ s" W-EFFECT-NOT-RECORDED" STR:CONTAINS? TFALSE
+s" a caller of T-RQ calls the recorded word" T-LABEL
+s" T-RQC ( -- ) T-RQ drop drop drop drop drop drop drop drop drop drop drop drop drop drop" CHECK-QUIET-CANDIDATE! -1 T=
+\ T-RR's effect shares each of 27 rows between two quotations, so a declaration
+\ must name the 27th as `$26`, which no source signature spells.
+defer T-QR ( -- [ A -- A n ] [ A n -- A ] )
+: T-RR T-QR T-QR T-QR T-QR T-QR T-QR T-QR T-QR T-QR T-QR T-QR T-QR T-QR T-QR T-QR T-QR T-QR T-QR T-QR T-QR T-QR T-QR T-QR T-QR T-QR T-QR T-QR ;
+REJECTION:CAPTURE
+s" a body leaving rows past Z rejects" T-LABEL
+s" T-RRL ( -- ) T-RR" CHECK-CANDIDATE! 0 T=
+s" its help leaves nothing" T-LABEL
+REJECTION:BUFFER$ S\" = help: leave nothing after `T-RR`\n" STR:CONTAINS? TTRUE
+s" its help offers no declaration of rows past Z" T-LABEL
+REJECTION:BUFFER$ s" or declare" STR:CONTAINS? TFALSE
+REJECTION:BUFFER-OFF
 s" a source signature cannot name a type variable by its ordinal" T-LABEL
 s" RSO23 ( 23 -- 23 )" CHECK-QUIET-CANDIDATE! -1 = TFALSE
 s" recurse against declared sig certifies" T-LABEL
