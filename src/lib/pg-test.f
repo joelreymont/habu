@@ -2213,11 +2213,11 @@ TASK:MIN-STACK TASK:TASK SILENT-WORKER
 : PEER-WRITE ( TCP4:connection str -- ) {: peer s:str :}
    peer s TCP4:WRITE STATUS-ERRNO 0 T= ;
 
-\ libpq drops a connection whose reply breaks the protocol, so pg.f's next send
-\ on it fails: E-LOST, and the connection is closed with it.
-: FAILED-SEND-CASES ( -- )
-   s" a failed send throws E-LOST and closes the connection" T-LABEL
+\ libpq drops a connection whose reply breaks the protocol and answers the
+\ query with an error result of its own.
+: BROKEN-REPLY-CASES ( -- )
    FILL-PEER
+   CONNS-IN-USE RESULTS-IN-USE {: conns:n results:n :}
    LISTENER {: lis :}
    LISTENER-CONNINFO$ s" " CONNECT-START {: c :}
    lis ACCEPT-PEER {: peer :}
@@ -2226,15 +2226,15 @@ TASK:MIN-STACK TASK:TASK SILENT-WORKER
    c s" select 1" SEND
    s" CANCEL does nothing on a connection whose server sent no cancel key" T-LABEL
    c 0 >MS PG:CANCEL
-   s" a failed send throws E-LOST and closes the connection" T-LABEL
+   s" a reply that breaks the protocol ends its query with E-LOST and libpq's text" T-LABEL
    peer PEER-BYTES STARTUP-LEN + 5 >str PEER-WRITE
-   c RESULT-POLL CLEAR
-   RESULTS-IN-USE {: before:n :}
-   c [: SEND-SELECT ;] catch {: held code:n :}
-   code E-LOST T=
+   [: c RESULT-POLL CLEAR ;] E-LOST TTHROWSQ
+   PG:REJECTED$
+   s\" lost synchronization with server: got message type \qC\q, length 0" T$=
    c PG:LIVE? TFALSE
-   s" a failed send gives back its result" T-LABEL
-   RESULTS-IN-USE before T=
+   s" a query whose reply broke the protocol gives back its connection and result" T-LABEL
+   CONNS-IN-USE conns T=
+   RESULTS-IN-USE results T=
    peer TCP4:CLOSE STATUS-ERRNO 0 T=
    lis TCP4:CLOSE-LISTENER STATUS-ERRNO 0 T= ;
 
@@ -2493,8 +2493,25 @@ PIPE-MSG-CAP BUFFER: PIPE-MSG
    PIPE-FLUSH-BYTES 0 ?do $78 STMT-C+ loop
    STMT$ ;
 
-\ libpq takes its first write to a closed peer as sent and fails the next, so
-\ the second long statement's send fails, before the Sync.
+\ libpq takes its first write to a closed peer as sent and fails the next: a
+\ long statement's own flush, and a pipeline's second long statement.
+: SEND-LONG ( PG:connection -- PG:connection )
+   dup LONG-SELECT$ SEND ;
+
+: FAILED-SEND-CASES ( -- )
+   s" a failed send throws E-LOST and closes the connection" T-LABEL
+   FILL-KEYED
+   LISTENER {: lis :}
+   lis PEER-CONNECTED {: c peer :}
+   peer CLOSE-PEER
+   RESULTS-IN-USE {: before:n :}
+   c [: SEND-LONG ;] catch {: held code:n :}
+   code E-LOST T=
+   c PG:LIVE? TFALSE
+   s" a failed send gives back its result" T-LABEL
+   RESULTS-IN-USE before T=
+   lis TCP4:CLOSE-LISTENER STATUS-ERRNO 0 T= ;
+
 : PIPE-LOST-CASES ( -- )
    FILL-KEYED
    LISTENER {: lis :}
@@ -3143,8 +3160,9 @@ PW-RIGHT!
    RESULT-CAPACITY-CASES
    CONNECT-CASES REJECTION-TEXT-CASES SOCKET-REJECTION-CASES MALFORMED-CASES
    CONNECT-TEXT-CASES CAPACITY-CASES GROWTH-CASES IDENTITY-CASES
-   HALT-CONNECT-CASES FAILED-SEND-CASES SILENT-CANCEL-CASES
-   DROPPED-CANCEL-CASES OWN-CANCEL-CASES PIPE-PEER-CASES PIPE-LOST-CASES
+   HALT-CONNECT-CASES BROKEN-REPLY-CASES SILENT-CANCEL-CASES
+   DROPPED-CANCEL-CASES OWN-CANCEL-CASES PIPE-PEER-CASES FAILED-SEND-CASES
+   PIPE-LOST-CASES
    SERVER-CASES ;
 
 T-RESET

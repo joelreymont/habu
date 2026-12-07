@@ -1430,7 +1430,9 @@ CALLBACK: NOTICE ( ^u8 ^u8 -- ) ;CALLBACK
       pg NULL-ADDR? if slot QUERY-DONE exit then
       pg slot DRAIN-STEP {: events:n :}
       events 0<> if slot events WAITING exit then
-      \ No flush here: PQflush answers -1 once libpq has dropped the connection.
+      \ A reply that breaks the protocol is an error result on a connection
+      \ libpq has dropped; another PQgetResult would add to its message.
+      slot CONN-PG@ LIB-STATUS CONNECTION-BAD = if slot CONN-LOST then
       slot CONN-PG@ LIB-IS-BUSY 0<> if slot AIO:READABLE WAITING exit then
    again ;
 
