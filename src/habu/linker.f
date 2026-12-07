@@ -301,13 +301,15 @@ variable OWNED-N
 DYNAMIC-BUFFER OWNED-TEXT u8
 variable OWNED-TEXT-N
 
-\ As a file's compile starts (COPY-BELOW): the space's touched cells BELOW at their offsets from BASE, in a fresh
-\ mapping where any other cell reads zero as in the space; the records [FIRST-REC - 1, FILE-REC), and NSHADOW:PATCHES.
+\ As a file's compile starts (COPY-BELOW): the space's touched cells BELOW at their offsets from BASE, the records
+\ [FIRST-REC - 1, FILE-REC), and NSHADOW:PATCHES. A page stays touched until UNMAP, so a cell OLD-SPACE never copied reads zero.
 DYNAMIC-BUFFER OLD-SPACE u8
 TYPED-VARIABLE OLD-RECS ^VEC:vector<u8>
 variable OLD-PATCHES
 DYNAMIC-BUFFER STORED n              \ the stores' cells as distances from NULL-PTR (FIND-STORES)
 variable STORED-N
+DYNAMIC-BUFFER DIFF-RECS n           \ ascending OLD-REC indexes whose copy differs from the record (DIFF-RECS!)
+variable DIFF-RECS-N
 \ The running piece's anchors (ANCHOR+), 3 cells each: the address as a distance from NULL-PTR, its
 \ rank at one address (1 a record, 2 a string), the record's index or the string's body.
 DYNAMIC-BUFFER ANCHORS n
@@ -549,7 +551,7 @@ variable RUN-AT                      \ the offset in SPELLS of the running run's
    ENTRY-OFFS-RELEASE  GRANTS-RELEASE  EM-OFFS-RELEASE
    FILES-BUILT-RELEASE
    ALIASES-RELEASE
-   BUILT-PATHS-RELEASE  LOAD-PATHS BYTES-DELETE  KEY-PATHS BYTES-DELETE  OBJ-PATHS BYTES-DELETE  OBJ-NAME BYTES-DELETE  CODE-COPY BYTES-DELETE  OLD-RECS BYTES-DELETE  OLD-SPACE-RELEASE
+   BUILT-PATHS-RELEASE  LOAD-PATHS BYTES-DELETE  KEY-PATHS BYTES-DELETE  OBJ-PATHS BYTES-DELETE  OBJ-NAME BYTES-DELETE  CODE-COPY BYTES-DELETE  OLD-RECS BYTES-DELETE  OLD-SPACE-RELEASE  DIFF-RECS-RELEASE
    LATE BYTES-DELETE  PRIOR BYTES-DELETE  OBJECT BYTES-DELETE  REQ-PATH BYTES-DELETE  INPUTS BYTES-DELETE
    ENTRY-ROOT BYTES-DELETE  EXIT-ROOT BYTES-DELETE  PART-READS BYTES-DELETE  PART-TEXTS BYTES-DELETE
    CALL-RECS BYTES-DELETE  CALLS BYTES-DELETE  CALLED-BY-RELEASE  ACT-IDS-RELEASE
@@ -2433,9 +2435,6 @@ EXPORT CHECKER-RESOLVE:REC>INDEX
    DATA-START CELL / 0 ?do 0 i cells MARK-AT ! loop  0 ANY-MARK ! ;
 
 
-: COPY-REC ( n -- ) XREF-REC BYTE-VIEW DREC >str OLD-RECS @ VEC:APPEND ;
-
-
 \ Appends the runs of the n bytes at the address touched now, each widened to
 \ whole cells counted from the address and cut to the bytes' whole cells.
 : CELL-RUNS+ ( ^u8 n ^VEC:vector<n> -- )
@@ -2471,9 +2470,12 @@ EXPORT CHECKER-RESOLVE:REC>INDEX
 \ What the file's compile may change below its own data that no mark shows, as it starts, and
 \ no routed store's mark.
 : COPY-BELOW ( -- )
-   OLD-SPACE-RELEASE  OLD-RECS @ 0 VEC:RESIZE  CLEAR-MARKS
+   CLEAR-MARKS
    BELOW dup OLD-SPACE-RESERVE  COPY-RANGE
-   FILE-REC @ FIRST-REC @ 1 - ?do i COPY-REC loop
+   FIRST-REC @ 1 - {: first:n :}
+   FILE-REC @ first - DREC * {: len:n :}
+   OLD-RECS @ len VEC:RESIZE
+   first XREF-REC BYTE-VIEW  OLD-RECS @ BYTES$ STR:DATA  len BYTE-COPY
    NSHADOW:PATCHES OLD-PATCHES !
    CELL-ENTRIES nip FILE-CELLS ! ;
 
@@ -2484,6 +2486,18 @@ EXPORT CHECKER-RESOLVE:REC>INDEX
    OLD-RECS @ BYTES$ STR:DATA  k DREC * +  FIRST-REC @ 1 - k + ;
 
 : OLD-RECS-N ( -- n ) OLD-RECS @ BYTES$ STR:LEN DREC / ;
+
+: DIFF-RECS! ( -- )
+   0 DIFF-RECS-N !
+   OLD-RECS @ BYTES$ {: old:str :}
+   old  FIRST-REC @ 1 - XREF-REC BYTE-VIEW old STR:LEN >str  STR:= if exit then
+   OLD-RECS-N DIFF-RECS-RESERVE
+   OLD-RECS-N 0 ?do
+      i OLD-REC {: at:^ idx:n :}
+      at DREC >str  idx XREF-REC BYTE-VIEW DREC >str  STR:= 0= if
+         i DIFF-RECS-N @ DIFF-RECS !  1 DIFF-RECS-N +!
+      then
+   loop ;
 
 
 \ True when the file's compile sealed the build's package record, given its copy: the flags
@@ -2517,7 +2531,8 @@ EXPORT CHECKER-RESOLVE:REC>INDEX
 \ E-STORE when the compile changed an earlier record or patched an earlier emission's does>
 \ slot. The shadow changes no other part of an emission once it is published.
 : CHECK-EARLIER ( -- )
-   OLD-RECS-N 0 ?do i OLD-REC REC-CHANGED? if E-STORE throw then loop
+   DIFF-RECS!
+   DIFF-RECS-N @ 0 ?do i DIFF-RECS @ OLD-REC REC-CHANGED? if E-STORE throw then loop
    NSHADOW:PATCHES OLD-PATCHES @ ?do
       i NSHADOW:PATCHED@ FILE-EM @ < if E-STORE throw then
    loop ;
@@ -2743,7 +2758,7 @@ EXPORT CHECK:HELD-AMENDED
    HELD-FACTS FILE-HELD @ ?do  i KEPT? if i WORD-FACT+ then  loop ;
 
 
-: SEALED-N ( -- n ) 0  OLD-RECS-N 0 ?do i OLD-REC SEALED-NOW? if 1 + then loop ;
+: SEALED-N ( -- n ) 0  DIFF-RECS-N @ 0 ?do i DIFF-RECS @ OLD-REC SEALED-NOW? if 1 + then loop ;
 
 \ A KIND-SEALED entry for the earlier record when the file's compile sealed it.
 : SEAL+ ( ^u8 n -- )
@@ -2863,7 +2878,7 @@ EXPORT CHECK:HELD-AMENDED
    0  ndict@ FILE-REC @ ?do  i RECORD-MARK LATE-BELOW  i WORD-RECORD+  loop
    LATE-REST
    LATE-N 0 ?do i LATE-P CHANGER+ loop
-   OLD-RECS-N 0 ?do i OLD-REC SEAL+ loop
+   DIFF-RECS-N @ 0 ?do i DIFF-RECS @ OLD-REC SEAL+ loop
    CODE+  DATA+  EDGES-N @ {: start:n :}
    PIECES @ BYTES$ STR:LEN STORES-AT !  STORES+  BUILT-N start ENTRY-EDGES!
    PIECES @ BYTES$ STR:LEN FACTS-AT !  FACTS+
