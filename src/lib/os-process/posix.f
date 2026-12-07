@@ -1,7 +1,7 @@
 \ os-process/posix.f - OS-PROCESS on macOS and Linux: the process primitives,
 \ libc's process calls and src/lib/process-tree.f's walks.
-\ STORAGE CLASS. PROCESS-WIDE: SA-ACT and SA-OLD, scratch each signal call
-\ fills.
+\ STORAGE CLASS. PROCESS-WIDE: SA-ACT, SA-OLD and MASK-SET, scratch each signal
+\ call fills.
 
 HB-TARGET-MACOS? HB-TARGET-LINUX? or ?TARGET
 require src/lib/ffi-abi.f
@@ -36,6 +36,7 @@ PROCESS-SYMBOLS
 FUNCTION: WAIT4 wait4 ( n ^u8 n ^u8 -- i32 ) ;FUNCTION
 FUNCTION: SELF-PATH proc_pidpath ( n ^u8 n -- n ) ;FUNCTION
 FUNCTION: SIGACTION-CALL sigaction ( n ^u8 ^u8 -- i32 ) ;FUNCTION
+FUNCTION: SIGMASK-CALL pthread_sigmask ( n ^u8 ^u8 -- i32 ) ;FUNCTION
 FUNCTION: GETPGRP getpgrp ( -- i32 ) ;FUNCTION
 
 : PGROUP-CELL ( ^n -- ^n ) SPAWN-ABI:PGROUP + ;
@@ -158,14 +159,33 @@ create SA-OLD SA-BUF-BYTES allot   \ sigaction fills this; its prior content is 
    SA-HANDLER!
    SA-NO-FLAGS SA-FLAGS! ;
 
+\ sigset_t is 128 bytes on glibc and 4 on macOS, signal n at bit n-1 of both.
+128 constant MASK-BYTES
+create MASK-SET MASK-BYTES allot
+
+: SIG-UNBLOCK ( -- n )
+   HB-TARGET-LINUX? if 1 else 2 then ;
+
+: MASK-SET! ( n -- ) {: sig :}
+   0 MASK-SET MASK-BYTES SPAN:MAKE SPAN:FILL
+   1 sig 1 - lshift MASK-SET cell-view ! ;
+
+\ pthread_sigmask answers an errno, not -1: 0 or -1.
+: UNBLOCK-SIGNAL ( n -- n )
+   MASK-SET!
+   SIG-UNBLOCK MASK-SET NULL-PTR SIGMASK-CALL
+   0 <> if -1 else 0 then ;
+
 public
 \ sigaction of the signal to the handler at the address, with SA_RESTART so a
-\ read, write or wait a program is blocked in resumes after it: 0 or -1.
+\ read, write or wait a program is blocked in resumes after it: 0 or -1. It
+\ then unblocks the signal in the calling thread, since exec keeps a blocked one.
 : CATCH-SIGNAL ( n n -- n ) {: sig stub :}
    SA-CLEAR
    stub SA-HANDLER!
    SA-RESTART SA-FLAGS!
-   sig SIGACTION ;
+   sig SIGACTION 0 <> if -1 exit then
+   sig UNBLOCK-SIGNAL ;
 
 \ sigaction of the signal to SIG_IGN: 0 or -1.
 : IGNORE-SIGNAL ( n -- n )

@@ -288,7 +288,8 @@ public
    1 READY !
    WRITE-FD-CELL @ ARM ;
 
-\ Deliver signal n to the descriptor instead of its default disposition.
+\ Deliver signal n to the descriptor instead of its default disposition. A
+\ signal the process was started with blocked is delivered too.
 : CATCH ( n -- ) {: sig:n :}
    NEED-READY
    NEED-OWNER

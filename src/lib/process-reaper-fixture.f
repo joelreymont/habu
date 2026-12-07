@@ -4,7 +4,9 @@
 \ `child` spawns a sleeper that leads its own group and writes its pid; the sh
 \ child writes its group, the reaper's pid. Every line is one write, so lines
 \ from four processes never mix. With `stopped` the sh child stops itself
-\ before it execs its sleeper. What nothing kills ends within 30 s.
+\ before it execs its sleeper. With `catch` it is no pool: it catches SIGHUP,
+\ writes 0, waits for a signal with no deadline and writes its number. What
+\ nothing kills in the other cases ends within 30 s.
 
 require src/lib/error.f
 require src/lib/string.f
@@ -13,6 +15,7 @@ require src/lib/fd.f
 require src/lib/process.f
 require src/lib/spawn.f
 require src/lib/process-reaper.f
+require src/lib/signal.f
 
 package PROCESS-REAPER-FIXTURE
 private
@@ -62,11 +65,21 @@ private
    g PID>N LINE
    g PROCESS:WAIT drop ;
 
+: CATCHER ( -- )
+   SIGNAL:INIT
+   SIGNAL:SIGHUP SIGNAL:CATCH
+   0 LINE
+   -1 >MS SIGNAL:WAIT MATCH SIGNAL:signal-result
+      signal OF LINE ENDOF
+      timeout OF ENDOF
+   ;MATCH ;
+
 public
 
 : RUN ( -- )
    SCRIPT-ARGC 0= if SH-RUNS PARENT exit then
    0 SCRIPT-ARGV$ s" stopped" STR:= if SH-STOPS PARENT exit then
+   0 SCRIPT-ARGV$ s" catch" STR:= if CATCHER exit then
    CHILD ;
 
 ;package

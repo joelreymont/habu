@@ -1,10 +1,11 @@
 \ process-reaper-test.f - a reaper kills what its pool spawned REAPED, a
 \ grandchild leading its own group included, when the pool dies by SIGKILL or
 \ stops it; REAPER-STOP names a reaper that did not exit 0; a program started
-\ with the reaper's mark in a group it does not lead kills nothing. A test reads
-\ the reaper's pid as the group a REAPED child reports. The pool that dies is
-\ the fixture built stripped outside any tree, so its reaper is that program's.
-\ A stripped program that never starts a reaper links no REAPER-ENTRY.
+\ with the reaper's mark in a group it does not lead kills nothing; a REAPED
+\ child that catches SIGHUP receives it. A test reads the reaper's pid as the
+\ group a REAPED child reports. The pool that dies is the fixture built stripped
+\ outside any tree, so its reaper is that program's. A stripped program that
+\ never starts a reaper links no REAPER-ENTRY.
 
 require src/lib/error.f
 require src/lib/string.f
@@ -17,6 +18,7 @@ require src/lib/test/runner.f
 require src/lib/test/wait.f
 require src/lib/process.f
 require src/lib/process-reaper.f
+require src/lib/signal.f
 require src/lib/spawn.f
 
 package PROCESS-REAPER-TEST
@@ -42,15 +44,20 @@ variable ACC
 : LINES ( -- n )
    0 OUT-LEN @ 0 ?do OUT i + c@ LF-BYTE = if 1+ then loop ;
 
+\ Reads on until OUT holds n lines or the writers are gone.
+: READ-ON ( fd n -- )
+   {: r:fd want:n :}
+   begin LINES want < OUT-LEN @ CAP < and while
+      r FD>N OUT OUT-LEN @ + CAP OUT-LEN @ - SPAN:MAKE read
+      dup 0 <= if drop exit then
+      OUT-LEN +!
+   repeat ;
+
 \ Reads until n lines have come or the writers are gone, then closes r.
 : READ-LINES ( fd n -- )
    {: r:fd want:n :}
    0 OUT-LEN !
-   begin LINES want < OUT-LEN @ CAP < and while
-      r FD>N OUT OUT-LEN @ + CAP OUT-LEN @ - SPAN:MAKE read
-      dup 0 <= if drop r FD>N close exit then
-      OUT-LEN +!
-   repeat
+   r want READ-ON
    r FD>N close ;
 
 : DIGIT ( n -- )
@@ -218,7 +225,24 @@ variable PING-U
    OUT OUT-LEN @ >str s" 85" T$=
    c RC 0 T= ;
 
-\ 6
+\ 6: the child starts with SIGHUP blocked.
+: TEST-CATCH-HUP ( -- )
+   PROCESS:REAPER-START {: rp :}
+   FD:PIPE-PAIR {: r:fd w:fd :}
+   w FIXTURE s" catch" PROCESS:ARG
+   rp PROCESS:REAPED PROCESS:SPAWN {: c:pid :}
+   w FD>N close
+   0 OUT-LEN !
+   r 1 READ-ON
+   c PID>N SIGNAL:SIGHUP kill drop
+   r 2 READ-ON
+   r FD>N close
+   s" a REAPED child that catches SIGHUP receives it" T-LABEL
+   OUT OUT-LEN @ >str s\" 0\n1\n" T$=
+   c RC 0 T=
+   rp PROCESS:REAPER-STOP ;
+
+\ 7
 : TEST-NO-REAPER ( -- )
    s" idle.f" SRC-BUF AT {: src:str :}
    src s\" : MAIN ( -- ) ;\n" FS:WRITE-ALL
@@ -236,10 +260,12 @@ HB-TARGET-WINDOWS? 0= [if]
    TEST-STOP-KILLED
    TEST-POOL-DEATH-STOPPED
    TEST-NO-LEADER
+   TEST-CATCH-HUP
    TEST-NO-REAPER ;
 [then]
 \ Windows has no process groups or signals, and the fixture runs /bin/sh, ps
-\ and /bin/sleep: the pool-death, killed-reaper and no-leader cases are off.
+\ and /bin/sleep: the pool-death, killed-reaper, no-leader and caught-SIGHUP
+\ cases are off.
 HB-TARGET-WINDOWS? [if]
 : CASES ( -- )
    s" process-reaper" GT-START
