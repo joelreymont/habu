@@ -92,7 +92,7 @@ STRUCTURE listing DERIVE addr
          ls RECORD >r dup FS:SKIP-SELF-ENTRY? 0= if r> true exit then
          drop r> drop
       else
-         2drop ls READ-BLOCK dup 0= if 0 s" " 0 false exit then 0
+         2drop ls READ-BLOCK dup 0= if 0 s" " 0 >U8 false exit then 0
       then
    again ;
 

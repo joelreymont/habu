@@ -127,7 +127,7 @@ create JW-ESC-W
    w ;
 
 : JW-C ( ^writer n -- ^writer ) {: w c:n :}
-   c w JW-OUT VEC:PUSH c!
+   c >U8 w JW-OUT VEC:PUSH c!
    w ;
 
 \ The indent is the one size memory does not bound: a break is at most half
@@ -241,8 +241,8 @@ public
 private
 
 \ A nibble's hex digit, lowercase as JSON.stringify and Python's json write it.
-: JW-HEX ( n -- n )
-   dup 10 < if JW-ZERO + else 87 + then ;
+: JW-HEX ( n -- u8 )
+   dup 10 < if JW-ZERO + else 87 + then >U8 ;
 
 \ A width is at most six, so the sum fits a cell for any span in memory.
 : JW-ESC-N ( str -- n ) {: s:str :}
@@ -263,7 +263,7 @@ private
    c JW-TAB = if 116 exit then
    0 ;
 
-: JW-NIBBLE ( n n -- n ) {: u:n k:n :}   \ k counts from the high nibble
+: JW-NIBBLE ( n n -- u8 ) {: u:n k:n :}   \ k counts from the high nibble
    u 3 k - 4 * rshift $F and JW-HEX ;
 
 \ Write \uXXXX of the 16-bit unit u at at; answer the offset after it.
@@ -277,7 +277,7 @@ private
    c JW-ESC-LETTER {: l:n :}
    l 0= if s at c JW-U4 exit then
    JW-BACKSLASH s at SPAN:U8!
-   l s at 1+ SPAN:U8!
+   l >U8 s at 1+ SPAN:U8!
    at 2 + ;
 
 \ The offset of the first byte at or after start that escapes, or u.
@@ -340,7 +340,7 @@ private
    c JW-BMP-LAST > if s at c JW-PAIR exit then
    c JW-DEL >= if s at c JW-U4 exit then
    c JW-ESC-W@ JW-PLAIN-N > if s at c JW-ESC exit then
-   c s at SPAN:U8! at 1+ ;
+   c >U8 s at SPAN:U8! at 1+ ;
 
 : JW-ASCII-STEP ( n n str SPAN:span<u8> -- n n )
    {: at:n i:n t:str s :}

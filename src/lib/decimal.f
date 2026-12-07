@@ -349,13 +349,13 @@ private
    v VEC:COUNT 1- LIMB-DIGITS *  v TOP
    begin dup 0<> while 10 /  swap 1+ swap repeat drop ;
 
-: PUT ( n ^VEC:vector<u8> -- ) VEC:PUSH c! ;
+: PUT ( u8 ^VEC:vector<u8> -- ) VEC:PUSH c! ;
 
 \ Appends digits n-1 down to the second n.
 : DIGITS+ ( ^VEC:vector<n> n n ^VEC:vector<u8> -- )
    {: v:^ hi:n lo:n out:^ :}
    hi lo <= if exit then
-   lo hi 1- do v i DIGIT ZERO +  out PUT -1 +loop ;
+   lo hi 1- do v i DIGIT ZERO + >U8  out PUT -1 +loop ;
 
 : QUOTED ( str -- )
    {: s:str :}

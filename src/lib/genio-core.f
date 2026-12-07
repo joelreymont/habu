@@ -166,7 +166,7 @@ private
    STDOUT-FD bytes write drop ;
 
 : TERMINAL-EMIT ( n -- ) {: c:n :}
-   c SCRATCH c!
+   c >U8 SCRATCH c!
    STDOUT-FD SCRATCH 1 >str write drop ;
 
 : TERMINAL-READ ( ^u8 n -- n ) {: bytes:^ cap:n :}

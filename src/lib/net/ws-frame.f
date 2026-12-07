@@ -95,7 +95,7 @@ $FFFFFFFF constant KEY-MAX
    0 s STR:LEN 0 ?do 8 lshift s STR:DATA i + c@ or loop ;
 
 : BE! ( n str -- ) {: v s:str :}
-   s STR:LEN 0 ?do v s STR:LEN 1- i - 8 * rshift $FF and s STR:DATA i + c! loop ;
+   s STR:LEN 0 ?do v s STR:LEN 1- i - 8 * rshift >U8 s STR:DATA i + c! loop ;
 
 
 : EXT-BYTES ( n -- n ) {: len:n :}
@@ -158,8 +158,8 @@ public
    len EXT-BYTES {: ext:n :}
    2 ext + masked KEY-SIZE + {: size:n :}
    s SPAN:$ dup STR:LEN size < if E-SPAN-CAPACITY throw then STR:DATA {: out :}
-   fin if FIN-BIT else 0 then op OPCODE>WIRE or out c!
-   masked if MASK-BIT else 0 then len LEN7 or out 1+ c!
+   fin if FIN-BIT else 0 then op OPCODE>WIRE or >U8 out c!
+   masked if MASK-BIT else 0 then len LEN7 or >U8 out 1+ c!
    len out 2 + ext >str BE!
    key out 2 + ext + masked KEY-SIZE >str BE!
    size ;
@@ -195,7 +195,7 @@ public
    key 0 < key KEY-MAX > or if E-WS-MASK throw then
    s SPAN:$ {: buf:str :}
    buf STR:LEN 0 ?do
-      buf STR:DATA i + c@ key 3 i 3 and - 8 * rshift xor $FF and buf STR:DATA i + c!
+      buf STR:DATA i + c@ key 3 i 3 and - 8 * rshift xor >U8 buf STR:DATA i + c!
    loop ;
 
 

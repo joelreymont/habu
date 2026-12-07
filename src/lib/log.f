@@ -192,7 +192,7 @@ NOTICE-TEXT$ STR:LEN BYTE-COPY
    b TAB-B = b LF = or b CR-B = or ;
 
 
-: BYTE+ ( n -- )  BUF @ VEC:PUSH c! ;
+: BYTE+ ( u8 -- )  BUF @ VEC:PUSH c! ;
 
 
 : HEX+ ( n -- )  s" 0123456789abcdef" STR:DATA + c@ BYTE+ ;

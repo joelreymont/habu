@@ -140,7 +140,7 @@ private
 \ Writers project their destination from the block that receives the bytes.
 : APPEND-BYTE-RAW ( n ^a -- ) {: v:n buf:^ :}
    buf  buf LEN-RAW@ 1 +  ENSURE-RAW
-   v  buf BUF-SPAN buf LEN-RAW@ SPAN:U8!
+   v >U8  buf BUF-SPAN buf LEN-RAW@ SPAN:U8!
    buf LEN-RAW@ 1 + buf SET-LEN ;
 
 : APPEND-SPAN-RAW ( str ^a -- )

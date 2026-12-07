@@ -13,10 +13,10 @@ using F32
 public
 
 : STORE ( n ^u8 -- ) {: value:n dst:^ :}
-   value           $FF and  dst     c!
-   value 8 rshift  $FF and  dst 1 + c!
-   value 16 rshift $FF and  dst 2 + c!
-   value 24 rshift $FF and  dst 3 + c! ;
+   value           >U8  dst     c!
+   value 8 rshift  >U8  dst 1 + c!
+   value 16 rshift >U8  dst 2 + c!
+   value 24 rshift >U8  dst 3 + c! ;
 
 : LOAD ( ^u8 -- n ) {: src:^ :}
    src     c@

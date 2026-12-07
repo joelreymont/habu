@@ -610,7 +610,7 @@ CAST: >RECORD ( n -- ^t )
    {: d:^ k:kind :}
    0 d DOC-KEY-LEN !
    d 1 KEY-ROOM
-   k KIND-TAG d DOC-KEY @ c!
+   k KIND-TAG >U8 d DOC-KEY @ c!
    1 d DOC-KEY-LEN ! ;
 
 : KEY$ ( ^doc -- str ) dup DOC-KEY @ swap DOC-KEY-LEN @ >str ;
@@ -1056,7 +1056,7 @@ CAST: >RECORD ( n -- ^t )
    d from end SAME-BODY? if exit then
    d name REPEAT-PLACE s" a different body" SAME$ FOUND ;
 
-: NAME-BYTE? ( u8 -- bool )
+: NAME-BYTE? ( n -- bool )
    dup 127 > if drop true exit then
    dup [char] _ = if drop true exit then
    STR:ALNUM? ;

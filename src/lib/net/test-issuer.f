@@ -418,7 +418,7 @@ FIELDS TASK:+USERS FIELD-LEN n
    VEC:BYTES {: t:str :}
    t t 0 [char] . FIND 1+ [char] . FIND 1+ {: at:n :}
    t STR:DATA at + {: c:^ :}
-   c c@ [char] A = if [char] B else [char] A then c c! ;
+   c c@ [char] A = if [char] B else [char] A then >U8 c c! ;
 
 \ MINT's JWS, its signature forged when the flag is true.
 : JWS ( str ^VEC:vector<u8> bool -- str )
@@ -882,7 +882,7 @@ STAMP-BYTES TASK:+USERS STAMPS u8
    REDIRECT-URI FIELD$ drop {: r:str :}
    v 0 VEC:RESIZE
    r v VEC:APPEND
-   r 0 [char] ? FIND r STR:LEN < if [char] & else [char] ? then v VEC:PUSH c! ;
+   r 0 [char] ? FIND r STR:LEN < if [char] & else [char] ? then >U8 v VEC:PUSH c! ;
 
 \ name=value appended to NOTE, the value query-encoded; neither lies in NOTE.
 : PARAM+ ( str str -- )

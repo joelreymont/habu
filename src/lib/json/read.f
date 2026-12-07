@@ -1098,7 +1098,7 @@ private
 
 : WRITE-BYTE ( ^cursor n -- ) {: state:^ byte:n :}
    state CURSOR-OUT @ state CURSOR-DST-CAP @ >= if E-SPAN-CAPACITY throw then
-   byte state CURSOR-DST @ state CURSOR-OUT @ + c! ;
+   byte >U8 state CURSOR-DST @ state CURSOR-OUT @ + c! ;
 
 : MATCH-BYTE ( ^cursor n -- ) {: state:^ byte:n :}
    state CURSOR-MATCHED @ 0= if exit then

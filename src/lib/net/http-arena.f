@@ -461,7 +461,7 @@ private
 \ A segment's value is decoded text in the record's segment buffer, not a span
 \ of the request line: percent escapes make the two different strings.
 : SEGMENT+C ( n ^conn -- ) {: byte:n rec:^conn :}
-   byte rec SEG-BUF rec SEG-U@ SPAN:U8!
+   byte >U8 rec SEG-BUF rec SEG-U@ SPAN:U8!
    rec SEG-U@ 1+ rec SEG-U! ;
 
 

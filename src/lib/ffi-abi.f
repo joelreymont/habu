@@ -140,7 +140,7 @@ CAST: CELL>PTR ( n -- ^u8 )
    v off FFI-STACK-FSLOT ! ;
 : STACK-U8! ( n n -- )
    {: v:n off:n :}
-   v $FF and off FFI-STACK-AT c! ;
+   v >U8 off FFI-STACK-AT c! ;
 : STACK-U16! ( n n -- )
    {: v:n off:n :}
    v off FFI-STACK-AT LE:U16! ;
@@ -751,7 +751,7 @@ HB-TARGET-WINDOWS? 0= [if]
 [then]
 
 : REG-STORE ( n str -- ) {: v:n dst:str :}
-   dst STR:LEN 0 ?do v i 8 * rshift $FF and dst STR:DATA i + c! loop ;
+   dst STR:LEN 0 ?do v i 8 * rshift >U8 dst STR:DATA i + c! loop ;
 
 \ A by-value record is read at exactly its width: cell k holds bytes
 \ 8k..8k+7, little-endian, and the last cell's bytes past len are zero.
@@ -1820,9 +1820,9 @@ private
    RES-NULLABLE @ 0<> if postpone NULLABLE:SOME exit then
    RES-KIND @ R-NONE = if postpone drop exit then
    RES-KIND @ R-I32 = if postpone >I32 exit then
-   RES-KIND @ R-U32 = if $FFFFFFFF literal postpone and exit then
-   RES-KIND @ R-U16 = if $FFFF literal postpone and exit then
-   RES-KIND @ R-U8 = if $FF literal postpone and then ;
+   RES-KIND @ R-U32 = if postpone >U32 exit then
+   RES-KIND @ R-U16 = if postpone >U16 exit then
+   RES-KIND @ R-U8 = if postpone >U8 then ;
 
 : STAGE-RECORD ( n -- ) {: i:n :}
    i ARG-SBYTES@ literal postpone >str

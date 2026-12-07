@@ -350,8 +350,8 @@ public
    s 1 8 HEX-AT g LE:U32!
    s 10 4 HEX-AT g 4 + LE:U16!
    s 15 4 HEX-AT g 6 + LE:U16!
-   2 0 ?do s 20 i 2 * + 2 HEX-AT g 8 + i + c! loop
-   6 0 ?do s 25 i 2 * + 2 HEX-AT g 10 + i + c! loop
+   2 0 ?do s 20 i 2 * + 2 HEX-AT >U8 g 8 + i + c! loop
+   6 0 ?do s 25 i 2 * + 2 HEX-AT >U8 g 10 + i + c! loop
    true ;
 
 \ The GUID's registry-format text, upper case as StringFromGUID2 writes it.

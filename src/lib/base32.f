@@ -25,7 +25,6 @@ private
 
 $3D constant PAD-CHAR            \ '='
 $20 constant SPACE-CHAR
-$FF constant OCTET
 8 constant GROUP-DIGITS          \ 8 digits carry 40 bits, 5 bytes
 
 \ RFC 4648 section 6, Table 3: the digit for each five-bit value, in order.
@@ -129,7 +128,7 @@ INVERT
 : FLUSH ( n n ^u8 -- n n ^u8 ) {: acc:n bits:n out :}
    bits 8 < if acc bits out exit then
    bits 8 - {: rest:n :}
-   acc rest rshift OCTET and out c!
+   acc rest rshift >U8 out c!
    acc 1 rest lshift 1- and rest out 1+ ;
 
 \ The byte c's five bits taken into acc, a space taken as nothing.

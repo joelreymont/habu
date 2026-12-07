@@ -47,7 +47,7 @@ BAND-AGREE
    data-base FMT-ABI:NUM-U-OFF + ;
 
 : NUM-C+ ( n -- )
-   FMT-NUM-BUF FMT-NUM-U @ + c!
+   >U8 FMT-NUM-BUF FMT-NUM-U @ + c!
    FMT-NUM-U @ 1+ FMT-NUM-U ! ;
 
 : NUM$ ( -- str )

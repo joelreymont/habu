@@ -49,7 +49,7 @@ public
 
 : APPEND-BYTE ( n ^n -- ) {: c:n d:^ :}
    d CB-ROOM
-   c  d CB-DATA d CB-LEN@ +  c!
+   c >U8  d CB-DATA d CB-LEN@ +  c!
    d CB-LEN@ 1 + d CB-LEN! ;
 
 : APPEND-STRING ( str ^n -- ) {: s:str d:^ :}

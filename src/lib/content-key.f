@@ -49,7 +49,7 @@ LINEAR: ERASE ( CONTENT-KEY:fold -- ^u8 )
 : U8+ ( ^u8 n -- ) {: st:^ c:n :}
    c 0 < if E-STR-BOUNDS throw then
    c STR:BYTE-MAX > if E-STR-BOUNDS throw then
-   c st BYTE-OFF + c!
+   c >U8 st BYTE-OFF + c!
    st st BYTE-OFF + 1 >str SHA256-FEED ;
 
 : BYTES+ ( ^u8 str -- ) {: st:^ s:str :}

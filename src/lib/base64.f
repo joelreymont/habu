@@ -19,7 +19,6 @@ private
 
 $3D constant PAD-CHAR            \ '='
 $3F constant SEXTET              \ the six bits one character carries
-$FF constant OCTET
 $0F constant ONE-BYTE-SPARE      \ "xx==" carries 12 bits for 8: the second character's low 4
 $03 constant TWO-BYTE-SPARE      \ "xxx=" carries 18 bits for 16: the third character's low 2
 
@@ -30,10 +29,10 @@ $03 constant TWO-BYTE-SPARE      \ "xxx=" carries 18 bits for 16: the third char
 : URL-ALPHABET ( -- str )
    s" ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_" ;
 
-: SEXTET>CHAR ( n -- n ) {: v:n :}
+: SEXTET>CHAR ( n -- u8 ) {: v:n :}
    ALPHABET STR:DATA v + c@ ;
 
-: URL-SEXTET>CHAR ( n -- n ) {: v:n :}
+: URL-SEXTET>CHAR ( n -- u8 ) {: v:n :}
    URL-ALPHABET STR:DATA v + c@ ;
 
 
@@ -128,7 +127,7 @@ URL-ALPHABET 0 URL-SEXTETS INVERT
 \ k bytes make k + 1 characters, and '=' fills the group out to four.
 : SCATTER ( n ^u8 n -- ) {: v out k:n :}
    4 0 do
-      i k <= if v 18 i 6 * - rshift SEXTET and SEXTET>CHAR else PAD-CHAR then
+      i k <= if v 18 i 6 * - rshift SEXTET and SEXTET>CHAR else PAD-CHAR >U8 then
       out i + c!
    loop ;
 
@@ -192,12 +191,12 @@ URL-ALPHABET 0 URL-SEXTETS INVERT
    0 k 1+ 0 ?do g i + c@ t SEXTET@ 18 i 6 * - lshift or loop ;
 
 : PUT ( n ^u8 n -- ) {: v out k:n :}
-   k 0 ?do v 16 i 8 * - rshift OCTET and out i + c! loop ;
+   k 0 ?do v 16 i 8 * - rshift >U8 out i + c! loop ;
 
 : PUT3 ( n ^u8 -- ) {: v out :}
-   v 16 rshift out c!
-   v 8 rshift OCTET and out 1+ c!
-   v OCTET and out 2 + c! ;
+   v 16 rshift >U8 out c!
+   v 8 rshift >U8 out 1+ c!
+   v >U8 out 2 + c! ;
 
 \ The len bytes src's checked characters decode to by table t, written at out.
 : PUT-GROUPS ( str ^n ^u8 n -- ) {: src:str t:^ out len:n :}

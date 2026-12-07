@@ -61,15 +61,15 @@ private
 
 \ The byte at in, an escape decoded, and the offset past it. POINTER? passed
 \ every tilde, so the byte after one is 0 or 1.
-: UNESCAPE-STEP ( ^u8 n -- n n )
+: UNESCAPE-STEP ( ^u8 n -- u8 n )
    {: p:^ in:n :}
-   p in + c@ {: c:n :}
+   p in + c@ {: c:u8 :}
    c TILDE <> if c in 1+ exit then
-   p in 1+ + c@ ZERO = if TILDE else SLASH then in 2 + ;
+   p in 1+ + c@ ZERO = if TILDE else SLASH then >U8 in 2 + ;
 
 : UNESCAPE-PUT ( n ^u8 ^VEC:vector<u8> -- n )
    {: in:n p:^ out:^ :}
-   p in UNESCAPE-STEP {: c:n next:n :}
+   p in UNESCAPE-STEP {: c:u8 next:n :}
    c out VEC:PUSH c!
    next ;
 

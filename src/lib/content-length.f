@@ -248,7 +248,7 @@ HEADER-CAP TASK:+USERS HEADER-SLOT u8
 : DIGITS! ( n ^u8 n -- n )
    {: u:n h:^ i:n :}
    u 9 > if u 10 / h i RECURSE else i then {: j:n :}
-   u 10 mod [char] 0 +  h j + c!
+   u 10 mod [char] 0 + >U8  h j + c!
    j 1+ ;
 
 \ The header for a body of u bytes, built in this task's header slot.

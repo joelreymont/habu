@@ -245,7 +245,7 @@ public
 : WIDTH! ( n n ^u8 n -- )
    {: n:n width:n dst:^ pos:n :}
    n width 0 ?do
-      dup DATE-BASE mod DATE-ZERO +  dst pos + width 1- i - + c!
+      dup DATE-BASE mod DATE-ZERO + >U8  dst pos + width 1- i - + c!
       DATE-BASE /
    loop drop ;
 

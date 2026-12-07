@@ -28,7 +28,6 @@ $7A constant ZERO-CHAR           \ 'z'
 5 constant GROUP-DIGITS
 4 constant GROUP-BYTES
 $FFFFFFFF constant MAX-VALUE
-$FF constant OCTET
 
 : B85-DIGIT? ( n -- bool )
    {: c:n :}
@@ -43,7 +42,7 @@ $FF constant OCTET
 
 : PUT ( n ^u8 n -- )
    {: v out k:n :}
-   k 0 ?do v 24 i 8 * - rshift OCTET and out i + c! loop ;
+   k 0 ?do v 24 i 8 * - rshift >U8 out i + c! loop ;
 
 
 : GROUP! ( n ^u8 n bool -- )

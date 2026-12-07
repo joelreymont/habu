@@ -440,7 +440,7 @@ FUNCTION: CLOSE-CALL close ( n -- i32 ) ;FUNCTION
    s STR:LEN c CONN-USED +! ;
 
 : CHAR+ ( ^conn n -- ) {: c b:n :}
-   b c CONN-BYTE c!  c c CONN-BYTE 1 >str APPEND ;
+   b >U8 c CONN-BYTE c!  c c CONN-BYTE 1 >str APPEND ;
 
 : CRLF+ ( ^conn -- ) {: c :} c 13 CHAR+ c 10 CHAR+ ;
 

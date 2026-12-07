@@ -450,7 +450,7 @@ private
       off exit
    then
    value 10 / dst off width 1- RECURSE {: next:n :}
-   value 10 mod 48 + dst next SPAN:U8!
+   value 10 mod 48 + >U8 dst next SPAN:U8!
    next 1+ ;
 
 : PATH-COLLISION? ( str -- bool ) {: s:str :}
@@ -1061,8 +1061,8 @@ private
    attempt $9E3779B97F4A7C15 * seed + ;
 
 \ The base-32 digit `0-9a-v` of a value below 32.
-: B32-DIGIT ( n -- n )
-   dup 10 < if [char] 0 else [char] a 10 - then + ;
+: B32-DIGIT ( n -- u8 )
+   dup 10 < if [char] 0 else [char] a 10 - then + >U8 ;
 
 : TEMP-DIGITS+ ( n SPAN:span<u8> n -- n ) {: draw:n dst off:n :}
    TEMP-DIGITS 0 ?do

@@ -233,7 +233,7 @@ TASK:+USER RENEWAL-CELL ^VEC:vector<u8>
 \ The cell's eight bytes, low first.
 : CELL-BYTES! ( n ^u8 -- )
    {: v:n at :}
-   8 0 ?do v i 8 * rshift $FF and at i + c! loop ;
+   8 0 ?do v i 8 * rshift >U8 at i + c! loop ;
 
 \ RAW-BYTES random bytes in unpadded base64url, into the secret's room.
 : DRAWN ( -- str )
@@ -543,7 +543,7 @@ TASK:+USER RENEWAL-CELL ^VEC:vector<u8>
    buf VEC:COUNT {: t:n :}
    AUTHORIZE$ {: url:str :}
    url buf VEC:APPEND
-   url s" ?" STR:CONTAINS? if [char] & else [char] ? then buf VEC:PUSH c!
+   url s" ?" STR:CONTAINS? if [char] & else [char] ? then >U8 buf VEC:PUSH c!
    s" response_type=code" buf VEC:APPEND
    s" client_id" CLIENT-ID @ SPAN:$ buf PARAM
    s" redirect_uri" BACK$ buf PARAM

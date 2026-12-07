@@ -160,8 +160,8 @@ $BF constant BOM-THIRD
    then
    state LINE 0 VEC:RESIZE ;
 
-: BYTE ( ^state n a [ a str str -- ] -- )
-   {: state:^ byte:n ctx:a cb :}
+: BYTE ( ^state u8 a [ a str str -- ] -- )
+   {: state:^ byte:u8 ctx:a cb :}
    state CR@ if
       false state CR!
       byte LF = if exit then
@@ -174,8 +174,8 @@ $BF constant BOM-THIRD
    byte LF = if state ctx cb END-LINE exit then
    byte state LINE VEC:PUSH c! ;
 
-: BOM-BYTE ( ^state n a [ a str str -- ] -- )
-   {: state:^ byte:n ctx:a cb :}
+: BOM-BYTE ( ^state u8 a [ a str str -- ] -- )
+   {: state:^ byte:u8 ctx:a cb :}
    state BOM@ BOM-START = if
       byte BOM-FIRST = if BOM-EF state BOM! exit then
       BOM-DONE state BOM!

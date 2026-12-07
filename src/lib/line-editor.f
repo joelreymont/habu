@@ -43,10 +43,10 @@ SCRATCH-VARIABLE DONE           \ 0 editing, 1 accepted, 2 eof
    a 3 + c@ 24 lshift or ;
 
 : TIO32! ( n ^u8 -- ) {: x a:^ :}
-   x $FF and a c!
-   x 8 rshift $FF and a 1 + c!
-   x 16 rshift $FF and a 2 + c!
-   x 24 rshift $FF and a 3 + c! ;
+   x >U8 a c!
+   x 8 rshift >U8 a 1 + c!
+   x 16 rshift >U8 a 2 + c!
+   x 24 rshift >U8 a 3 + c! ;
 
 HB-TARGET-WINDOWS? [if]
 LIBRARY KERNEL32.dll
@@ -149,7 +149,7 @@ private
    LLEN @ LLINE-MAX < 0= IF LOVER @ 1 + LOVER ! exit THEN
    LLEN @ begin dup LPOS @ > while
       dup 1 - LBUF + c@  over LBUF + c!  1 - repeat drop
-   c LPOS @ LBUF + c!
+   c >U8 LPOS @ LBUF + c!
    LLEN @ 1 + LLEN !  LPOS @ 1 + LPOS ! ;
 
 : DELCH ( -- )
@@ -163,7 +163,7 @@ private
 : HSAVE ( -- )
    LLEN @ 0 > IF
       HN @ HSLOT HS!
-      LLEN @ HS@ c!                      \ len byte (INSCH holds LLEN at LLINE-MAX)
+      LLEN @ >U8 HS@ c!                  \ len byte (INSCH holds LLEN at LLINE-MAX)
       LLEN @ 0 ?do LBUF i + c@  HS@ 1 + i + c! loop
       HN @ 1 + HN ! THEN ;
 
@@ -206,7 +206,7 @@ private
 \ and in order; 24 bytes hold any i64 (a paste can ask for a great many bytes).
 : LDEC-C! ( n -- ) {: c :}
    LDEC-I @ 1 - LDEC-I !
-   c LDEC LDEC-I @ + c! ;
+   c >U8 LDEC LDEC-I @ + c! ;
 
 : LDEC! ( n -- ) {: v :}
    24 LDEC-I !

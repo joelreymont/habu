@@ -158,7 +158,7 @@ CAST: N>BLEN ( n -- NUM:byte-len )
 
 
 : BE16! ( n ^u8 -- ) {: value:n target :}
-   value 8 rshift $FF and target c! value $FF and target $01 + c! ;
+   value 8 rshift >U8 target c! value >U8 target $01 + c! ;
 
 
 : BE16@ ( ^u8 -- n ) {: source :}

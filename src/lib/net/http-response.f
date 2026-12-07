@@ -45,7 +45,7 @@ $30 constant ZERO-BYTE
 
 : NUM-DIGITS ( n ^conn n -- n ) {: value:n rec:^conn at:n :}
    value DECIMAL >= if value DECIMAL / rec at RECURSE else at then {: next:n :}
-   value DECIMAL mod ZERO-BYTE + rec NUM-BUF next SPAN:U8!
+   value DECIMAL mod ZERO-BYTE + >U8 rec NUM-BUF next SPAN:U8!
    next 1+ ;
 
 
@@ -57,7 +57,7 @@ $30 constant ZERO-BYTE
    rec NUM-BUF len SPAN:TAKE SPAN:$ ;
 
 
-: ID+C ( n ^conn -- ) {: byte:n rec:^conn :}
+: ID+C ( u8 ^conn -- ) {: byte:u8 rec:^conn :}
    byte rec ID-BUF rec ID-U@ SPAN:U8!
    rec ID-U@ 1+ rec ID-U! ;
 

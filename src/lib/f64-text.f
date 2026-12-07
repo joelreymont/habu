@@ -61,7 +61,7 @@ BIG-AT FORMAT-LIMBS BIGNUM:BYTES + constant FORMAT-BYTES
 
 : POW10 ( n -- n ) 1 swap 0 ?do 10 * loop ;
 : PUT-DIGITS ( n ^u8 n -- ) {: value:n out:^ width:n :}
-   value width 0 ?do 10 /mod swap $30 + out width i - 1- + c! loop drop ;
+   value width 0 ?do 10 /mod swap $30 + >U8 out width i - 1- + c! loop drop ;
 
 1000000000 constant BILLION
 : BIG-MUL-TENS ( n ^n -- ) {: power:n big:^ :}

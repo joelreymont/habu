@@ -560,7 +560,7 @@ public
       ns dst ps STR:LEN SPAN:SKIP SPAN:COPY
       ps STR:LEN ns STR:LEN + exit
    then
-   ps JOIN-SEPARATOR dst ps STR:LEN SPAN:U8!
+   ps JOIN-SEPARATOR >U8 dst ps STR:LEN SPAN:U8!
    ns dst ps STR:LEN 1 + SPAN:SKIP SPAN:COPY
    ps STR:LEN 1 + ns STR:LEN + ;
 
