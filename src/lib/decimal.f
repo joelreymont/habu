@@ -230,12 +230,14 @@ public
 : INTEGER ( str -- option<i64> )
    true CONVERT ;
 
+\ PostgreSQL numeric's limits: the digits before and after a number's point.
+131072 constant MOST-WHOLE
+16383 constant MOST-DECIMALS
+
 private
 
 1000000000000000000 constant BASE
 18 constant LIMB-DIGITS
-131072 constant MOST-WHOLE
-16383 constant MOST-DECIMALS
 
 \ Passes either limit by more than the text's length, so every exponent at or
 \ past it gets the same answer.
