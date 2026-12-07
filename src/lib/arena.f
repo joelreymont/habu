@@ -7,8 +7,8 @@
 \ 64 KiB. Every mapping starts at a multiple of LARGEST and no chunk is larger,
 \ as no target's page is: a chain block's chunk is its address rounded down to
 \ LARGEST, and as every chunk starts with its record, a block is alone just
-\ when it starts at such a multiple. A request that fits neither the newest
-\ chunk nor a span on the list grows the chain, unless it is ALONE-FROM or more
+\ when it starts at such a multiple. A request the newest chunk has no room for
+\ and no listed span serves grows the chain, unless it is ALONE-FROM or more
 \ (a granule, or half of LARGEST when that is less) and the newest chunk has
 \ room for its record; such a request, or one the grown chunk cannot hold, is
 \ mapped alone in whole granules. It goes on a list beside the chain; its
@@ -25,17 +25,19 @@
 \ the span's size. A chunk's tail and a moved block's old bytes go on it. The
 \ list is one list per size class, each newest first: class k holds the spans of
 \ 2^k bytes up to 2^(k+1). A request of n bytes the newest chunk has no room for
-\ takes the first span of n's class that holds n, else the first of the lowest
-\ class above n's that has one, which holds n whatever its size, so only n's own
-\ class is walked. It is taken from the span's start, and the rest goes on its
-\ own class when it is two cells or more; MARK, CUT, RESET and RELEASE empty
-\ every class. A child is an arena with a chain of its own, linked to its parent
-\ only to end with it and to count in its PEAK: PEAK is the most bytes the
-\ arena, its blocks alone and its children have mapped at once. CUT leaves
-\ children; it unmaps each block alone born at or above its mark and each chunk
-\ whose positions start at or above it, and zeroes the bytes above the mark in
-\ the chunk left newest. RESET is a CUT to the start that ends every child too.
-\ RELEASE ends every child and gives back every mapping. No lock: one task uses
+\ takes the first span of n's class when that holds n, else the first of the
+\ lowest class above n's that has one, which holds n whatever its size. No list
+\ is walked: equal blocks leave a tail a chunk, all of their class and too small,
+\ so a walk would cost each growth every chunk before it. It is taken from the
+\ span's start, and the rest goes on its own class when it is two cells or more;
+\ MARK, CUT, RESET and RELEASE empty every class. A child is an arena with a
+\ chain of its own, linked to its parent only to end with it and to count in its
+\ PEAK: PEAK is the most bytes the arena, its blocks alone and its children have
+\ mapped at once. CUT leaves children; it unmaps each block alone born at or
+\ above its mark and each chunk whose positions start at or above it, and zeroes
+\ the bytes above the mark in the chunk left newest. RESET is a CUT to the start
+\ that ends every child too. RELEASE ends every child and gives back every
+\ mapping. No lock: one task uses
 \ an arena at a time. A handle used after RELEASE is undefined.
 \ The arena's allocator frees without a size: its free unmaps a block alone and
 \ leaves any other. Its resize grows a block alone within its mapping while
@@ -207,14 +209,12 @@ CAST: >HEAD ( ^u8 -- ^^free-span )
    true a ARENA-LISTED ! ;
 
 
-\ The first link cell, from the one given on along its list, whose span holds
-\ `n` bytes, else NULL-PTR.
-: FIT ( ^^free-span n -- ^^free-span )
-   {: n:n :}
-   begin
-      dup @ dup NULL-PTR = if 2drop NULL-PTR exit then
-      FREE-SPAN-SIZE @ n <
-   while @ FREE-SPAN-NEXT repeat ;
+\ True when `head` links a span and it holds `n` bytes.
+: FITS? ( ^^free-span n -- bool )
+   {: head:^ n:n :}
+   head @ {: s:^ :}
+   s NULL-PTR = if false exit then
+   s FREE-SPAN-SIZE @ n >= ;
 
 
 \ The first `n` bytes of the span `head` links, their two cells zeroed.
@@ -233,9 +233,7 @@ CAST: >HEAD ( ^u8 -- ^^free-span )
 : FROM-SPANS ( ^arena n -- ^u8 )
    {: a:^ n:n :}
    PAST n CLASS LOWEST max PAST min ?do
-      a i HEAD n FIT dup NULL-PTR <> if
-         a swap n CARVE unloop exit
-      then drop
+      a i HEAD n FITS? if a a i HEAD n CARVE unloop exit then
    loop NULL-PTR ;
 
 

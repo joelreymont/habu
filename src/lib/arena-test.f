@@ -30,22 +30,24 @@
 \ since or not; or that moves a block alone its mapping has room to grow in,
 \ leaves mapped one it moved or freed, or unmaps a freed one again; or that maps
 \ more while a chunk's tail or a moved block's old bytes, in any chunk at or
-\ above the floor, hold a request, serves only one of two spans, serves from a
-\ span a CUT ended, lists a rest under two cells or anywhere but past the bytes
-\ taken, maps more while only a class above a request's holds it, serves a rest
-\ other than first in its class, lists the old bytes of a block that moved after
-\ a MARK above it, hands a span's bytes out not zeroed, leaves them written past
-\ a CUT to a mark taken before them or runs an action they hold at a CUT to a
-\ MARK taken after it; or whose child takes bytes of its parent or maps more
-\ than its first chunk while its blocks fit in it; or whose parent maps more for
-\ children it opens and releases one at a time than one first chunk; or that
-\ maps a chunk or a block alone off a multiple of LARGEST; or that, in random op
-\ lists checked against MODEL, changes a live block's bytes, a child's included
-\ across its parent's CUT, hands out or grows one with bytes not zeroed, not
-\ cell-aligned or shared with another live block, runs an action twice, before
-\ the CUT, RESET or RELEASE that ends it or out of order, lets NEW-IN move its
-\ parent's position, or whose PEAK falls, stays below the bytes its blocks hold
-\ or passes the most the chunk rule lets its pieces and open arenas map.
+\ above the floor and first in their class, hold a request, serves only one of
+\ two spans, serves from a span a CUT ended, lists a rest under two cells or
+\ anywhere but past the bytes taken, maps more while only a class above a
+\ request's holds it, serves a rest other than first in its class, walks a
+\ class past a first span too small, lists the old bytes of a block that moved
+\ after a MARK above it, hands a span's bytes out not zeroed, leaves them
+\ written past a CUT to a mark taken before them or runs an action they hold at
+\ a CUT to a MARK taken after it; or whose child takes bytes of its parent or
+\ maps more than its first chunk while its blocks fit in it; or whose parent
+\ maps more for children it opens and releases one at a time than one first
+\ chunk; or that maps a chunk or a block alone off a multiple of LARGEST; or
+\ that, in random op lists checked against MODEL, changes a live block's bytes,
+\ a child's included across its parent's CUT, hands out or grows one with bytes
+\ not zeroed, not cell-aligned or shared with another live block, runs an action
+\ twice, before the CUT, RESET or RELEASE that ends it or out of order, lets
+\ NEW-IN move its parent's position, or whose PEAK falls, stays below the bytes
+\ its blocks hold or passes the most the chunk rule lets its pieces and open
+\ arenas map.
 \ MODEL stamps each block, old copy, action, child and mark it makes with a
 \ clock, so a CUT to a mark drops from the model what the mark's arena gained
 \ after the mark's stamp; a RESET or RELEASE drops all of it and its children.
@@ -904,21 +906,26 @@ TASK:MIN-STACK TASK:TASK HALT-TASK
    a ARENA:RELEASE ;
 
 
-\ 22j. A request takes the first span of its own class that holds it, past a
-\ head too small, before the chain grows.
+\ 22j. A request its class's first span is too small for takes one of a class
+\ above, not the span behind that first one, which serves once it is first.
 : SPAN-FITS ( -- )
    s" span fits" T-LABEL
    ARENA:NEW {: a:^ :}
    a ARENA:ALLOCATOR {: al:^ :}
-   a FIRST-ROOM 4816 - {: fill:n :}
+   a FIRST-ROOM 11824 - {: fill:n :}
+   al 3000 ALLOC:BYTES drop {: large:^ :}
+   a 8 ARENA:ALLOC 2drop
    al 1000 ALLOC:BYTES drop {: held:^ :}
    a 8 ARENA:ALLOC 2drop
    al 600 ALLOC:BYTES drop {: head:^ :}
    a 8 ARENA:ALLOC 2drop
+   al large 3000 4000 ALLOC:RESIZE 2drop
    al held 1000 2000 ALLOC:RESIZE 2drop
    al head 600 1200 ALLOC:RESIZE 2drop
    a fill ARENA:ALLOC 2drop
-   a 800 ARENA:ALLOC drop held = TTRUE
+   a 800 ARENA:ALLOC drop large = TTRUE
+   a 600 ARENA:ALLOC drop head = TTRUE
+   a 1000 ARENA:ALLOC drop held = TTRUE
    a ARENA:PEAK FIRST T=
    a ARENA:RELEASE ;
 
