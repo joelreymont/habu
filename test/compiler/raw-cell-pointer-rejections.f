@@ -259,6 +259,30 @@ private
    NAMED-EXEC
    DISARM ;
 
+\ The engine's own `xt!` declares a code cell; a program's word of that name is
+\ an ordinary store.
+: CASE-XT-STORE-NAME ( -- )
+   s" a program's word named xt! stores no quotation into a raw cell" T-LABEL
+   ARM
+   [: s" : xt! ( a ^a -- ) ! ;  : RCP-XTPUT ( -- ) [: 1 ;] RCP-V xt! ;" evaluate-closed ;]
+      70 TTHROWSQ
+   NAMED-EXEC
+   DISARM
+   s" nor does a package's" T-LABEL
+   ARM
+   [: s" package RCP-XTPKG : xt! ( a ^a -- ) ! ; : PUT ( -- ) [: 1 ;] RCP-V xt! ; ;package"
+      evaluate-closed ;] 70 TTHROWSQ
+   NAMED-EXEC
+   DISARM
+   s" two used packages' xt! leave a local of that name unambiguous" T-LABEL
+   [: s" package RCP-XTP public : xt! ( n -- ) drop ; ;package" evaluate-closed ;] 0 TTHROWSQ
+   [: s" package RCP-XTR public : xt! ( n -- ) drop ; ;package" evaluate-closed ;] 0 TTHROWSQ
+   [: s" using RCP-XTP using RCP-XTR : RCP-XTLOC ( n -- n ) {: xt!:n :} xt! 1 + ; ;using ;using"
+      evaluate-closed ;] 0 TTHROWSQ
+   s" and a package's own definition of it" T-LABEL
+   [: s" using RCP-XTP using RCP-XTR package RCP-XTOWN : xt! ( n -- n ) 1 + ; ;package ;using ;using"
+      evaluate-closed ;] 0 TTHROWSQ ;
+
 : CASE-OPAQUE-XT-STORE ( -- )
    s" a compiled opaque tick cannot enter raw storage" T-LABEL
    ARM
@@ -366,6 +390,7 @@ public
    CASE-VARIABLE-AS-XT-CELL
    CASE-CREATE-AS-XT-CELL
    CASE-QUOTATION-STORE
+   CASE-XT-STORE-NAME
    CASE-OPAQUE-XT-STORE
    CASE-BYTE-BUFFER
    CASE-TYPED-VARIABLE-XT

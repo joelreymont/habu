@@ -5086,8 +5086,8 @@ variable STALE-SELF
 \ Records a stale hit as a cell read; only SELF-STALE-NOTE marks it the row.
 : STALE-HIT! ( n -- ) STALE-HIT !  0 STALE-SELF ! ;
 
-\ `xt!` is the sanctioned code-cell mint: DO-TOK1 opens the window on the
-\ token and the token's latches close it.
+\ Set while a token bound to BOOT's `xt!`, the code-cell declaration, is
+\ checked: a raw cell then takes a quotation or an execution token.
 variable XT-DECL
 }SCRATCH
 
@@ -7205,12 +7205,12 @@ CHECKER-OWNER-ABI:BINDING-THROUGH-ID constant INTRINSIC-PARSES-THROUGH \ parses-
 CHECKER-OWNER-ABI:BINDING-NAMES-ID constant INTRINSIC-NAMES      \ names:
 CHECKER-OWNER-ABI:BINDING-DECLARATION-ID constant INTRINSIC-DECLARATION
 CHECKER-OWNER-ABI:BINDING-TOP-ONLY-ID constant INTRINSIC-TOP-ONLY
-16 constant INTRINSIC-ONE-CELL-STORE           \ atomic! xt! ptr-cell!
+16 constant INTRINSIC-ONE-CELL-STORE           \ atomic! ptr-cell!
 17 constant INTRINSIC-ATOMIC-FETCH             \ atomic@
 18 constant INTRINSIC-ATOMIC-CAS               \ atomic-cas
 19 constant INTRINSIC-INCLUDE                  \ include
 20 constant INTRINSIC-REQUIRE                  \ require
-21 constant INTRINSIC-CODE-CELL-STORE
+21 constant INTRINSIC-CODE-CELL-STORE          \ xt!
 : INTRINSIC>CTL ( n -- n ) CTL-INTRINSIC-SHIFT lshift ;
 : CTL>INTRINSIC ( n -- n ) CTL-INTRINSIC-MASK and CTL-INTRINSIC-SHIFT rshift ;
 : ONE-CELL-STORE? ( n -- bool ) {: id:n :}
@@ -19760,7 +19760,7 @@ package CHECK
    s" atomic@" INTRINSIC-ATOMIC-FETCH INTRINSIC>CTL NORET-AXIOM
    s" atomic!" INTRINSIC-ONE-CELL-STORE INTRINSIC>CTL NORET-AXIOM
    s" atomic-cas" INTRINSIC-ATOMIC-CAS INTRINSIC>CTL NORET-AXIOM
-   s" BOOT" s" xt!" INTRINSIC-ONE-CELL-STORE INTRINSIC>CTL NORET-PRIVATE-AXIOM
+   s" BOOT" s" xt!" INTRINSIC-CODE-CELL-STORE INTRINSIC>CTL NORET-PRIVATE-AXIOM
    s" BOOT" s" ptr-cell!" INTRINSIC-ONE-CELL-STORE INTRINSIC>CTL NORET-PRIVATE-AXIOM
    s" depth" INTRINSIC-HIDE-ROW INTRINSIC>CTL NORET-AXIOM
    s" .s" INTRINSIC-HIDE-ROW INTRINSIC>CTL NORET-AXIOM
@@ -26679,7 +26679,6 @@ variable XPORT-TAIL
    s CAP-FAIL
    0 EXEC-OPAQUE !  0 CATCH-OPAQUE !
    FENCE-OK RAW-FENCE !  0 CELL-HIT !  0 FACT-HIT !  0 BASE-PTR-HIT !  0 STALE-HIT !  0 STALE-SELF !  0 SCOPE-HIT !
-   TKF TKFU @ >str s" xt!" STR:= XT-DECL !          \ the sanctioned code-cell declaration point, open for this token only
    TKF TKFU @ >str LAYOUT-XPORT-TOK? IF
       TKF TKFU @ >str TOK-CORE-OP?
    ELSE RES-FALSE THEN LAYOUT-XPORT !  XPORT-TAIL-ARM
