@@ -84,11 +84,11 @@ ENUM wait-input handed vacated halted ;ENUM
 ENUM reset-input ready failed ;ENUM
 ENUM return-input clean dirty broken ;ENUM
 
-MUTUAL pool-row borrow closing
+MUTUAL pool-rec borrow closing
 \ The pool: its facility, how to connect and set up, idle ids (newest last),
 \ drains, the queue's ends, its live count (idle, lent or closing) and how
 \ many times that count fell (`freed`).
-STRUCTURE pool-row DERIVE addr
+STRUCTURE pool-rec DERIVE addr
    FIELD lock SPAN:span<u8>
    FIELD connect [ -- connect-result ]
    FIELD setup [ connection -- ]
@@ -103,7 +103,7 @@ STRUCTURE pool-row DERIVE addr
 \ read unlocked), next waiter, `heir` (told to connect), the pool's `freed`
 \ as its connect began, and its machine state.
 STRUCTURE borrow DERIVE addr
-   FIELD pool ^pool-row
+   FIELD pool ^pool-rec
    FIELD task ^n
    FIELD owner n
    FIELD conn n
@@ -116,54 +116,54 @@ STRUCTURE borrow DERIVE addr
 \ A closing connection's drain: its pool, the connection's id and the task
 \ reading it.
 STRUCTURE closing DERIVE addr
-   FIELD pool ^pool-row
+   FIELD pool ^pool-rec
    FIELD conn n
    FIELD task ^n
 ;STRUCTURE
 ;MUTUAL
 
-CAST: N>POOL-ROW ( n -- ^pool-row )
+CAST: N>POOL-REC ( n -- ^pool-rec )
 CAST: >POOL ( n -- pool )
 
-: ROW ( pool -- ^pool-row ) POOL>N N>POOL-ROW ;
+: REC ( pool -- ^pool-rec ) POOL>N N>POOL-REC ;
 
 
 \ ---- the lists, under the pool's facility ----
 
-: FACILITY ( ^pool-row -- ^n ) POOL-ROW-LOCK @ SPAN:$ STR:DATA CELL-VIEW ;
+: FACILITY ( ^pool-rec -- ^n ) POOL-REC-LOCK @ SPAN:$ STR:DATA CELL-VIEW ;
 \ No halt unwinds while the facility is held, which would keep it held for
 \ ever; a pending halt is served at the next halt point after UNLOCK.
-: LOCK ( ^pool-row -- ) TASK:DEFER-ENTER FACILITY TASK:GET ;
-: UNLOCK ( ^pool-row -- ) FACILITY TASK:RELEASE TASK:DEFER-LEAVE ;
+: LOCK ( ^pool-rec -- ) TASK:DEFER-ENTER FACILITY TASK:GET ;
+: UNLOCK ( ^pool-rec -- ) FACILITY TASK:RELEASE TASK:DEFER-LEAVE ;
 
-: WAITING? ( ^pool-row -- bool ) POOL-ROW-HEAD @ NULL-PTR <> ;
+: WAITING? ( ^pool-rec -- bool ) POOL-REC-HEAD @ NULL-PTR <> ;
 
-: ENQUEUE-TAIL ( ^borrow ^pool-row -- ) {: b:^ p:^ :}
+: ENQUEUE-TAIL ( ^borrow ^pool-rec -- ) {: b:^ p:^ :}
    NULL-PTR b BORROW-NEXT !
-   p POOL-ROW-TAIL @ NULL-PTR = if
-      b p POOL-ROW-HEAD !
+   p POOL-REC-TAIL @ NULL-PTR = if
+      b p POOL-REC-HEAD !
    else
-      b p POOL-ROW-TAIL @ BORROW-NEXT !
+      b p POOL-REC-TAIL @ BORROW-NEXT !
    then
-   b p POOL-ROW-TAIL ! ;
+   b p POOL-REC-TAIL ! ;
 
-: DEQUEUE ( ^pool-row -- ^borrow ) {: p:^ :}
-   p POOL-ROW-HEAD @ {: b:^ :}
-   b BORROW-NEXT @ p POOL-ROW-HEAD !
-   p POOL-ROW-HEAD @ NULL-PTR = if NULL-PTR p POOL-ROW-TAIL ! then
+: DEQUEUE ( ^pool-rec -- ^borrow ) {: p:^ :}
+   p POOL-REC-HEAD @ {: b:^ :}
+   b BORROW-NEXT @ p POOL-REC-HEAD !
+   p POOL-REC-HEAD @ NULL-PTR = if NULL-PTR p POOL-REC-TAIL ! then
    b ;
 
 \ The waiter's predecessor in the queue, or NULL-PTR when it is the head.
-: BEFORE ( ^borrow ^pool-row -- ^borrow ) {: b:^ p:^ :}
-   NULL-PTR p POOL-ROW-HEAD @
+: BEFORE ( ^borrow ^pool-rec -- ^borrow ) {: b:^ p:^ :}
+   NULL-PTR p POOL-REC-HEAD @
    begin dup b <> while nip dup BORROW-NEXT @ repeat
    drop ;
 
-: UNLINK ( ^borrow ^pool-row -- ) {: b:^ p:^ :}
+: UNLINK ( ^borrow ^pool-rec -- ) {: b:^ p:^ :}
    b p BEFORE {: prev:^ :}
    prev NULL-PTR = if p DEQUEUE drop exit then
    b BORROW-NEXT @ prev BORROW-NEXT !
-   p POOL-ROW-TAIL @ b = if prev p POOL-ROW-TAIL ! then ;
+   p POOL-REC-TAIL @ b = if prev p POOL-REC-TAIL ! then ;
 
 : WAKE-WITH ( n ^borrow -- ) {: g:n b:^ :}
    g b BORROW-GIVEN atomic!
@@ -176,32 +176,32 @@ CAST: >POOL ( n -- pool )
    owner slot CONN-OWNER! ;
 
 \ The head waiter takes connection id, owned by its task before it wakes.
-: HAND-ON ( n ^pool-row -- ) {: id:n p:^ :}
+: HAND-ON ( n ^pool-rec -- ) {: id:n p:^ :}
    p DEQUEUE {: w:^ :}
    id w BORROW-OWNER @ ADOPT
    id w BORROW-CONN !
    GOT-HANDED w WAKE-WITH ;
 
 \ The head waiter, if any, connects itself.
-: VACATE ( ^pool-row -- ) {: p:^ :}
+: VACATE ( ^pool-rec -- ) {: p:^ :}
    p WAITING? if GOT-VACATED p DEQUEUE WAKE-WITH then ;
 
-: UNCOUNT ( ^pool-row -- ) {: p:^ :}
-   p POOL-ROW-LIVE @ 1 - p POOL-ROW-LIVE !
-   1 p POOL-ROW-FREED atomic-add drop ;
+: UNCOUNT ( ^pool-rec -- ) {: p:^ :}
+   p POOL-REC-LIVE @ 1 - p POOL-REC-LIVE !
+   1 p POOL-REC-FREED atomic-add drop ;
 
 \ The pool lost a live connection: the head waiter connects itself.
-: LOSE ( ^pool-row -- ) dup UNCOUNT VACATE ;
+: LOSE ( ^pool-rec -- ) dup UNCOUNT VACATE ;
 
-: IDLE-N ( ^pool-row -- n ) POOL-ROW-IDLES @ VEC:COUNT ;
+: IDLE-N ( ^pool-rec -- n ) POOL-REC-IDLES @ VEC:COUNT ;
 
 : POP ( ^VEC:vector<n> -- n ) {: v:^ :}
    v v VEC:COUNT 1 - VEC:AT @
    v v VEC:COUNT 1 - VEC:RESIZE ;
 
-: POP-IDLE ( ^pool-row -- n ) POOL-ROW-IDLES @ POP ;
+: POP-IDLE ( ^pool-rec -- n ) POOL-REC-IDLES @ POP ;
 
-: PUSH-IDLE ( n ^pool-row -- ) POOL-ROW-IDLES @ VEC:PUSH ! ;
+: PUSH-IDLE ( n ^pool-rec -- ) POOL-REC-IDLES @ VEC:PUSH ! ;
 
 \ True when the connection ended, closed: by ENDED?, or here when ENDED? threw.
 : GONE? ( n -- bool ) {: id:n :}
@@ -216,7 +216,7 @@ CAST: >POOL ( n -- pool )
 
 \ The newest idle connection that has not ended, owned by the calling task, or
 \ 0; ENDED? closes each one that ended.
-: TAKE-IDLE ( ^pool-row -- n ) {: p:^ :}
+: TAKE-IDLE ( ^pool-rec -- n ) {: p:^ :}
    begin p IDLE-N 0 > while
       p POP-IDLE {: id:n :}
       id TASK:SELF-N ADOPT
@@ -297,12 +297,12 @@ SINK-LEN SCRATCH-BUFFER: SINK
    k 1 + ;
 
 \ Gives back each listed drain whose task has ended.
-: REAP ( ^pool-row -- ) {: p:^ :}
-   p POOL-ROW-CLOSINGS @ {: v:^ :}
+: REAP ( ^pool-rec -- ) {: p:^ :}
+   p POOL-REC-CLOSINGS @ {: v:^ :}
    0 v VEC:COUNT 0 ?do v i VEC:AT @ v KEEP loop
    v swap VEC:RESIZE ;
 
-: DRAIN-NEW ( n ^pool-row -- ^closing ) {: id:n p:^ :}
+: DRAIN-NEW ( n ^pool-rec -- ^closing ) {: id:n p:^ :}
    HEAP:ALLOCATOR [type] closing ALLOC:NEW {: d:^ :}
    p d CLOSING-POOL !
    id d CLOSING-CONN !
@@ -321,8 +321,8 @@ SINK-LEN SCRATCH-BUFFER: SINK
 
 \ Lists a drain of connection id, its task running. The list has room for
 \ it before the task starts, so the push cannot fail once it runs.
-: DRAIN-START ( n ^pool-row -- ) {: id:n p:^ :}
-   p POOL-ROW-CLOSINGS @ {: v:^ :}
+: DRAIN-START ( n ^pool-rec -- ) {: id:n p:^ :}
+   p POOL-REC-CLOSINGS @ {: v:^ :}
    v v VEC:COUNT 1 + VEC:RESERVE
    id p DRAIN-NEW {: d:^ :}
    [: d DRAIN-RUN ;] catch {: code:n :}
@@ -331,7 +331,7 @@ SINK-LEN SCRATCH-BUFFER: SINK
 
 \ Starts the half-closed connection's drain, which keeps it counted live, and
 \ releases the facility; a drain that cannot start closes it and loses it.
-: SHELVE ( n ^pool-row -- ) {: id:n p:^ :}
+: SHELVE ( n ^pool-rec -- ) {: id:n p:^ :}
    [: p REAP id p DRAIN-START ;] catch {: code:n :}
    code 0= if p UNLOCK exit then
    id FINISH  p LOSE  p UNLOCK
@@ -339,7 +339,7 @@ SINK-LEN SCRATCH-BUFFER: SINK
 
 \ Idle connections go to head waiters while both are there. TAKE-IDLE's
 \ LOSE may tell the last waiter to connect; its find then stays idle.
-: SERVE-IDLE ( ^pool-row -- ) {: p:^ :}
+: SERVE-IDLE ( ^pool-rec -- ) {: p:^ :}
    begin p WAITING? while
       p TAKE-IDLE dup 0= if drop exit then
       p WAITING? 0= if p PUSH-IDLE exit then
@@ -349,7 +349,7 @@ SINK-LEN SCRATCH-BUFFER: SINK
 
 \ ---- the machine's senses and actions; the context is the borrow ----
 
-: POOL-OF ( ^borrow -- ^pool-row ) BORROW-POOL @ ;
+: POOL-OF ( ^borrow -- ^pool-rec ) BORROW-POOL @ ;
 : HELD ( ^borrow -- connection ) BORROW-CONN @ >CONNECTION ;
 
 \ An idle connection, adopted; `behind` holds the facility for JOIN-TAIL.
@@ -373,7 +373,7 @@ SINK-LEN SCRATCH-BUFFER: SINK
    id b BORROW-CONN !
    false b BORROW-HEIR !
    p LOCK
-   p POOL-ROW-LIVE @ 1 + p POOL-ROW-LIVE !
+   p POOL-REC-LIVE @ 1 + p POOL-REC-LIVE !
    p UNLOCK
    construct connect-input connected ;
 
@@ -386,17 +386,17 @@ SINK-LEN SCRATCH-BUFFER: SINK
    REJECTED-STATE @ TOO-MANY <> if construct connect-input failed exit then
    b POOL-OF {: p:^ :}
    p LOCK
-   p POOL-ROW-LIVE @ 0 > if
+   p POOL-REC-LIVE @ 0 > if
       construct connect-input full exit
    then
-   p POOL-ROW-FREED @ b BORROW-SEEN @ <> if
+   p POOL-REC-FREED @ b BORROW-SEEN @ <> if
       p UNLOCK construct connect-input freed exit
    then
    p UNLOCK construct connect-input failed ;
 
 : CONNECTED? ( ^borrow -- connect-input ) {: b:^ :}
-   b POOL-OF POOL-ROW-FREED atomic@ b BORROW-SEEN !
-   b POOL-OF POOL-ROW-CONNECT @ execute MATCH connect-result
+   b POOL-OF POOL-REC-FREED atomic@ b BORROW-SEEN !
+   b POOL-OF POOL-REC-CONNECT @ execute MATCH connect-result
       connected OF CONNECTION>N b MADE ENDOF
       rejected OF drop b REFUSED ENDOF
    ;MATCH ;
@@ -480,7 +480,7 @@ SINK-LEN SCRATCH-BUFFER: SINK
 : PREPARE ( ^borrow -- ) {: b:^ :}
    b HELD s" set client_connection_check_interval = 1000"
    [: COMMAND-OK ;] WITH-RESULT
-   b HELD b POOL-OF POOL-ROW-SETUP @ execute ;
+   b HELD b POOL-OF POOL-REC-SETUP @ execute ;
 
 \ A throw or a halt out of it ends the borrow outside the table, with its
 \ fault (BORROW-FINISH).
@@ -584,7 +584,7 @@ FSM:DEFINE BORROW-MACHINE ( ^borrow ) borrow-state ask-input
    [: b BORROW-FINISH ;] [: HEAP:ALLOCATOR b ALLOC:DELETE ;] finally ;
 
 : BORROW-NEW ( pool -- ^borrow ) {: pl:pool :}
-   pl ROW {: p:^ :}
+   pl REC {: p:^ :}
    HEAP:ALLOCATOR [type] borrow ALLOC:NEW {: b:^ :}
    p b BORROW-POOL !
    TASK:SELF b BORROW-TASK !
@@ -597,16 +597,16 @@ public
 \ once, before its first lend. Opens no connection.
 : POOL-OPEN ( [ -- connect-result ] [ connection -- ] -- pool )
    {: make setup :}
-   HEAP:ALLOCATOR [type] pool-row ALLOC:NEW {: p:^ :}
-   TASK:FACILITY-BYTES MEM:BYTES-ALLOC-LEN MEM:ALLOC-SPAN p POOL-ROW-LOCK !
-   0 p POOL-ROW-LOCK @ SPAN:FILL
+   HEAP:ALLOCATOR [type] pool-rec ALLOC:NEW {: p:^ :}
+   TASK:FACILITY-BYTES MEM:BYTES-ALLOC-LEN MEM:ALLOC-SPAN p POOL-REC-LOCK !
+   0 p POOL-REC-LOCK @ SPAN:FILL
    p FACILITY TASK:FACILITY-INIT
-   make p POOL-ROW-CONNECT !
-   setup p POOL-ROW-SETUP !
-   HEAP:ALLOCATOR 0 [type] n VEC:NEW p POOL-ROW-IDLES !
-   HEAP:ALLOCATOR 0 [type] ^closing VEC:NEW p POOL-ROW-CLOSINGS !
-   NULL-PTR p POOL-ROW-HEAD !
-   NULL-PTR p POOL-ROW-TAIL !
+   make p POOL-REC-CONNECT !
+   setup p POOL-REC-SETUP !
+   HEAP:ALLOCATOR 0 [type] n VEC:NEW p POOL-REC-IDLES !
+   HEAP:ALLOCATOR 0 [type] ^closing VEC:NEW p POOL-REC-CLOSINGS !
+   NULL-PTR p POOL-REC-HEAD !
+   NULL-PTR p POOL-REC-TAIL !
    p FFI:>CELL >POOL ;
 
 \ Lends a connection for the body's run, the only way to borrow one.
@@ -618,17 +618,17 @@ public
 \ Called once no borrow runs, which would use the record, facility and
 \ lists; each drain still reading is halted and closes its connection.
 : POOL-CLOSE ( pool -- ) {: pl:pool :}
-   pl ROW {: p:^ :}
-   p POOL-ROW-IDLES @ {: v:^ :}
+   pl REC {: p:^ :}
+   p POOL-REC-IDLES @ {: v:^ :}
    v VEC:COUNT 0 ?do
       v i VEC:AT @ dup TASK:SELF-N ADOPT >CONNECTION CLOSE
    loop
    v VEC:DELETE
-   p POOL-ROW-CLOSINGS @ {: w:^ :}
+   p POOL-REC-CLOSINGS @ {: w:^ :}
    w VEC:COUNT 0 ?do w i VEC:AT @ CLOSING-TASK @ TASK:HALT loop
    w VEC:COUNT 0 ?do w i VEC:AT @ DRAIN-END loop
    w VEC:DELETE
-   p POOL-ROW-LOCK @ MEM:FREE-SPAN
+   p POOL-REC-LOCK @ MEM:FREE-SPAN
    HEAP:ALLOCATOR p ALLOC:DELETE ;
 
 ;package

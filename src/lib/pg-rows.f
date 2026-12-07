@@ -329,7 +329,7 @@ STRUCTURE copy DERIVE addr
 
 
 : HOLD-ROW ( ^copy n n -- ) {: c slot:n got:n :}
-   slot COPY-ROW-CELL @ got >str c COPY-ROW ! ;
+   slot CONN-COPY-ROW @ got >str c COPY-ROW ! ;
 
 
 : READ-ROW ( ^copy -- copy-event ) {: c :}

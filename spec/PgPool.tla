@@ -36,7 +36,7 @@
 \* connection takes no room, and the pool finds it ended only when ENDED?,
 \* RETURNED or a closing connection's end of file reads it; none need find
 \* it at once. Other clients take and leave room. The pool's live count
-\* (POOL-ROW-LIVE) is Live's size here.
+\* (POOL-REC-LIVE) is Live's size here.
 EXTENDS Naturals, Sequences, FiniteSets
 
 CONSTANTS Borrowers, NConns, Limit, NoOne
@@ -52,7 +52,7 @@ Conns == 1..NConns
 \* server ended it, busy whether it is not IDLE? (a statement in flight, an
 \* open or failed transaction), dirty whether it is marked for a reset.
 \* queue: the pool's waiters, head first. others: room other clients hold.
-\* freedSince: a session's count ended (POOL-ROW-FREED moved) since the
+\* freedSince: a session's count ended (POOL-REC-FREED moved) since the
 \* borrower's connect began (BORROW-SEEN). heldRoom: history, the pool held
 \* an unended session when the borrower's connect was rejected.
 VARIABLES bst, given, heir, rej, halting, conn, cst, holder, dead, busy,

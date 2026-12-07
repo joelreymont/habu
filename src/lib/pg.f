@@ -235,7 +235,7 @@ CAST: >PARAM ( ^u8 -- ^param )
 \ PGconn, 0 when there is none; CANCEL-BUSY marks a dispatch, which libpq's
 \ aligned allocations never set. `dirty` is nonzero while the connection must
 \ be reset before its next use (DIRTY!), until RESET-SESSION or its close.
-STRUCTURE conn-row DERIVE addr
+STRUCTURE conn-entry DERIVE addr
    FIELD pg ^u8
    FIELD owner n
    FIELD tx n
@@ -258,7 +258,7 @@ STRUCTURE conn-row DERIVE addr
 ;STRUCTURE
 
 \ `handle` is the handle POOL:OPEN answered, by which FINISH-SLOT retires it.
-STRUCTURE res-row DERIVE addr
+STRUCTURE res-entry DERIVE addr
    FIELD pg ^u8
    FIELD owner n
    FIELD conn n
@@ -271,39 +271,39 @@ STRUCTURE res-row DERIVE addr
 
 \ The connection and result records, each an entry of its pool, named by the
 \ number POOL:CLAIM answered until its POOL:OPEN and by its handle from then on.
-TYPED-VARIABLE CONNS POOL:pool<conn-row> SCRATCH-ONLY
-TYPED-VARIABLE RESULTS POOL:pool<res-row> SCRATCH-ONLY
+TYPED-VARIABLE CONNS POOL:pool<conn-entry> SCRATCH-ONLY
+TYPED-VARIABLE RESULTS POOL:pool<res-entry> SCRATCH-ONLY
 
-: CONN-ROW ( n -- ^conn-row )   CONNS swap POOL:AT ;
-: RES-ROW ( n -- ^res-row )   RESULTS swap POOL:AT ;
+: CONN-ENTRY ( n -- ^conn-entry )   CONNS swap POOL:AT ;
+: RES-ENTRY ( n -- ^res-entry )   RESULTS swap POOL:AT ;
 
-: CONN-PG ( n -- ^^u8 ) CONN-ROW CONN-ROW-PG ;
-: CONN-OWNER ( n -- ^n ) CONN-ROW CONN-ROW-OWNER ;
-: CONN-TX ( n -- ^n ) CONN-ROW CONN-ROW-TX ;
-: CONN-PARAM-N ( n -- ^n ) CONN-ROW CONN-ROW-PARAM-N ;
-: CONN-ARENA ( n -- ^^u8 ) CONN-ROW CONN-ROW-ARENA ;
-: CONN-ARENA-CAP ( n -- ^n ) CONN-ROW CONN-ROW-ARENA-CAP ;
-: CONN-ARENA-U ( n -- ^n ) CONN-ROW CONN-ROW-ARENA-U ;
-: CONN-LAST-RESULT ( n -- ^^u8 ) CONN-ROW CONN-ROW-LAST-RESULT ;
-: CONN-PENDING ( n -- ^n ) CONN-ROW CONN-ROW-PENDING ;
-: CONN-ARMED ( n -- ^n ) CONN-ROW CONN-ROW-ARMED ;
-: CONN-EXCHANGE ( n -- ^n ) CONN-ROW CONN-ROW-EXCHANGE ;
-: CONN-PARAMS ( n -- ^^param ) CONN-ROW CONN-ROW-PARAMS ;
-: CONN-PARAM-CAP ( n -- ^n ) CONN-ROW CONN-ROW-PARAM-CAP ;
-: CONN-BOUND ( n -- ^n ) CONN-ROW CONN-ROW-BOUND ;
-: CONN-COPY-ROW ( n -- ^^u8 ) CONN-ROW CONN-ROW-COPY-ROW ;
-: CONN-CANCEL ( n -- ^n ) CONN-ROW CONN-ROW-CANCEL ;
-: CONN-RESULT-FORMAT ( n -- ^n ) CONN-ROW CONN-ROW-RESULT-FORMAT ;
-: CONN-DIRTY ( n -- ^n ) CONN-ROW CONN-ROW-DIRTY ;
+: CONN-PG ( n -- ^^u8 ) CONN-ENTRY CONN-ENTRY-PG ;
+: CONN-OWNER ( n -- ^n ) CONN-ENTRY CONN-ENTRY-OWNER ;
+: CONN-TX ( n -- ^n ) CONN-ENTRY CONN-ENTRY-TX ;
+: CONN-PARAM-N ( n -- ^n ) CONN-ENTRY CONN-ENTRY-PARAM-N ;
+: CONN-ARENA ( n -- ^^u8 ) CONN-ENTRY CONN-ENTRY-ARENA ;
+: CONN-ARENA-CAP ( n -- ^n ) CONN-ENTRY CONN-ENTRY-ARENA-CAP ;
+: CONN-ARENA-U ( n -- ^n ) CONN-ENTRY CONN-ENTRY-ARENA-U ;
+: CONN-LAST-RESULT ( n -- ^^u8 ) CONN-ENTRY CONN-ENTRY-LAST-RESULT ;
+: CONN-PENDING ( n -- ^n ) CONN-ENTRY CONN-ENTRY-PENDING ;
+: CONN-ARMED ( n -- ^n ) CONN-ENTRY CONN-ENTRY-ARMED ;
+: CONN-EXCHANGE ( n -- ^n ) CONN-ENTRY CONN-ENTRY-EXCHANGE ;
+: CONN-PARAMS ( n -- ^^param ) CONN-ENTRY CONN-ENTRY-PARAMS ;
+: CONN-PARAM-CAP ( n -- ^n ) CONN-ENTRY CONN-ENTRY-PARAM-CAP ;
+: CONN-BOUND ( n -- ^n ) CONN-ENTRY CONN-ENTRY-BOUND ;
+: CONN-COPY-ROW ( n -- ^^u8 ) CONN-ENTRY CONN-ENTRY-COPY-ROW ;
+: CONN-CANCEL ( n -- ^n ) CONN-ENTRY CONN-ENTRY-CANCEL ;
+: CONN-RESULT-FORMAT ( n -- ^n ) CONN-ENTRY CONN-ENTRY-RESULT-FORMAT ;
+: CONN-DIRTY ( n -- ^n ) CONN-ENTRY CONN-ENTRY-DIRTY ;
 
-: RES-PG ( n -- ^^u8 ) RES-ROW RES-ROW-PG ;
-: RES-OWNER ( n -- ^n ) RES-ROW RES-ROW-OWNER ;
-: RES-CONN ( n -- ^n ) RES-ROW RES-ROW-CONN ;
-: RES-OUTER ( n -- ^n ) RES-ROW RES-ROW-OUTER ;
-: RES-SCOPED ( n -- ^n ) RES-ROW RES-ROW-SCOPED ;
-: RES-ROWS ( n -- ^n ) RES-ROW RES-ROW-ROWS ;
-: RES-COLS ( n -- ^n ) RES-ROW RES-ROW-COLS ;
-: RES-HANDLE ( n -- ^n ) RES-ROW RES-ROW-HANDLE ;
+: RES-PG ( n -- ^^u8 ) RES-ENTRY RES-ENTRY-PG ;
+: RES-OWNER ( n -- ^n ) RES-ENTRY RES-ENTRY-OWNER ;
+: RES-CONN ( n -- ^n ) RES-ENTRY RES-ENTRY-CONN ;
+: RES-OUTER ( n -- ^n ) RES-ENTRY RES-ENTRY-OUTER ;
+: RES-SCOPED ( n -- ^n ) RES-ENTRY RES-ENTRY-SCOPED ;
+: RES-ROWS ( n -- ^n ) RES-ENTRY RES-ENTRY-ROWS ;
+: RES-COLS ( n -- ^n ) RES-ENTRY RES-ENTRY-COLS ;
+: RES-HANDLE ( n -- ^n ) RES-ENTRY RES-ENTRY-HANDLE ;
 
 \ The handle of the running task's innermost result scope.
 TASK:+USER SCOPE-HEAD n
@@ -398,28 +398,11 @@ FUNCTION: LIB-PUT-COPY-DATA PQputCopyData ( ^u8 str -- i32 ) ;FUNCTION
    dup ZLEN >str ;
 
 
-: CONN-PG-CELL ( n -- ^^u8 ) {: slot:n :}
-   slot CONN-PG ;
+: CONN-PG@ ( n -- ^u8 )   CONN-PG @ ;
+: CONN-PG! ( ^u8 n -- ) {: p slot:n :}   p slot CONN-PG ! ;
 
-
-: CONN-PG@ ( n -- ^u8 )   CONN-PG-CELL @ ;
-: CONN-PG! ( ^u8 n -- ) {: p slot:n :}   p slot CONN-PG-CELL ! ;
-
-: ARENA-CELL ( n -- ^^u8 ) {: slot:n :}
-   slot CONN-ARENA ;
-
-: PARAMS-CELL ( n -- ^^param ) {: slot:n :}
-   slot CONN-PARAMS ;
-
-: DRAIN-LAST-CELL ( n -- ^^u8 ) {: slot:n :}
-   slot CONN-LAST-RESULT ;
-
-: DRAIN-LAST@ ( n -- ^u8 )   DRAIN-LAST-CELL @ ;
-: DRAIN-LAST! ( ^u8 n -- ) {: p slot:n :}   p slot DRAIN-LAST-CELL ! ;
-
-\ PQgetCopyData's char** out-parameter: the row libpq allocated.
-: COPY-ROW-CELL ( n -- ^^u8 ) {: slot:n :}
-   slot CONN-COPY-ROW ;
+: DRAIN-LAST@ ( n -- ^u8 )   CONN-LAST-RESULT @ ;
+: DRAIN-LAST! ( ^u8 n -- ) {: p slot:n :}   p slot CONN-LAST-RESULT ! ;
 
 : PENDING@ ( n -- n ) CONN-PENDING @ ;
 : PENDING! ( n n -- ) CONN-PENDING ! ;
@@ -532,10 +515,10 @@ FSM:DEFINE EXCHANGE ( exchange-event ) exchange exchange-event
    slot construct exchange idle EXCHANGE? 0= if E-STATEMENT throw then ;
 
 
-: ARENA-BASE ( n -- ^u8 )   ARENA-CELL @ ;
-: ARENA-BASE! ( ^u8 n -- ) {: p slot:n :}   p slot ARENA-CELL ! ;
-: PARAMS@ ( n -- ^param )   PARAMS-CELL @ ;
-: PARAMS! ( ^param n -- ) {: p slot:n :}   p slot PARAMS-CELL ! ;
+: ARENA-BASE ( n -- ^u8 )   CONN-ARENA @ ;
+: ARENA-BASE! ( ^u8 n -- ) {: p slot:n :}   p slot CONN-ARENA ! ;
+: PARAMS@ ( n -- ^param )   CONN-PARAMS @ ;
+: PARAMS! ( ^param n -- ) {: p slot:n :}   p slot CONN-PARAMS ! ;
 
 : CONN-OWNER@ ( n -- n ) {: slot:n :}   slot CONN-OWNER @ ;
 : CONN-OWNER! ( n n -- ) {: v:n slot:n :}   v slot CONN-OWNER ! ;
@@ -557,7 +540,7 @@ FSM:DEFINE EXCHANGE ( exchange-event ) exchange exchange-event
 : FORMAT! ( n n -- ) {: v:n slot:n :}   v slot CONN-RESULT-FORMAT ! ;
 
 : VERB-BUF ( n -- ^u8 ) {: slot:n :}
-   slot CONN-ROW CONN-ROW-VERB SPAN:$ STR:DATA ;
+   slot CONN-ENTRY CONN-ENTRY-VERB SPAN:$ STR:DATA ;
 
 : PARAM-CHECK ( n n -- ) {: slot:n idx:n :}
    idx 0 < if E-CAPACITY throw then
@@ -895,8 +878,8 @@ FSM:DEFINE EXCHANGE ( exchange-event ) exchange exchange-event
    raw ;
 
 
-: CLAIM-CONN-SLOT ( -- n )   CONNS [type] conn-row POOL:CLAIM ;
-: CLAIM-RES-SLOT ( -- n )   RESULTS [type] res-row POOL:CLAIM ;
+: CLAIM-CONN-SLOT ( -- n )   CONNS [type] conn-entry POOL:CLAIM ;
+: CLAIM-RES-SLOT ( -- n )   RESULTS [type] res-entry POOL:CLAIM ;
 
 
 : FIELD$ ( ^u8 -- str ) {: p :}
@@ -1385,11 +1368,12 @@ CALLBACK: NOTICE ( ^u8 ^u8 -- ) ;CALLBACK
 
 
 \ PQgetCopyData without blocking: a row's length, 0 when no whole row has
-\ arrived, -1 at the copy's end, -2 on a failure.
+\ arrived, -1 at the copy's end, -2 on a failure. Its char** out-parameter
+\ takes the row libpq allocated.
 : NEXT-COPY-ROW ( n -- n ) {: slot:n :}
-   slot CONN-PG@ slot COPY-ROW-CELL BYTE-VIEW 1 LIB-GET-COPY-DATA ;
+   slot CONN-PG@ slot CONN-COPY-ROW BYTE-VIEW 1 LIB-GET-COPY-DATA ;
 
-: FREE-COPY-ROW ( n -- ) COPY-ROW-CELL @ LIB-FREEMEM ;
+: FREE-COPY-ROW ( n -- ) CONN-COPY-ROW @ LIB-FREEMEM ;
 
 
 \ Reads and frees the copy's rows: true at its end, false when the next row

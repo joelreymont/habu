@@ -41,7 +41,7 @@ package PG
 \ The entries of RESULTS in use, read while no other task claims or gives back.
 : PG-TEST:RESULTS-IN-USE ( -- n )
    RESULTS POOL:BOUNDS {: end:n start:n :}
-   end [: RESULTS [type] res-row POOL:CLAIM ;] [: RESULTS swap POOL:RELEASE ;]
+   end [: RESULTS [type] res-entry POOL:CLAIM ;] [: RESULTS swap POOL:RELEASE ;]
    FREE-ENTRIES {: free:n :}
    end start - free - ;
 

@@ -45,14 +45,14 @@ package PG
 \ The entries of CONNS in use, read while no other task claims or gives back.
 : PG-TEST:CONNS-IN-USE ( -- n )
    CONNS POOL:BOUNDS {: end:n start:n :}
-   end [: CONNS [type] conn-row POOL:CLAIM ;] [: CONNS swap POOL:RELEASE ;]
+   end [: CONNS [type] conn-entry POOL:CLAIM ;] [: CONNS swap POOL:RELEASE ;]
    FREE-ENTRIES {: free:n :}
    end start - free - ;
 
 \ The entries of RESULTS in use, read while no other task claims or gives back.
 : PG-TEST:RESULTS-IN-USE ( -- n )
    RESULTS POOL:BOUNDS {: end:n start:n :}
-   end [: RESULTS [type] res-row POOL:CLAIM ;] [: RESULTS swap POOL:RELEASE ;]
+   end [: RESULTS [type] res-entry POOL:CLAIM ;] [: RESULTS swap POOL:RELEASE ;]
    FREE-ENTRIES {: free:n :}
    end start - free - ;
 

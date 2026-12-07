@@ -18,7 +18,7 @@ require src/lib/pg-pool.f
 \ A case acts once its waiter is queued, which no public word answers.
 package PG
 global
-: PG-POOL-TEST-QUEUED? ( pool -- bool ) ROW WAITING? ;
+: PG-POOL-TEST-QUEUED? ( pool -- bool ) REC WAITING? ;
 ;package
 
 package PG-POOL-TEST
