@@ -451,6 +451,10 @@ EPRIM: scratch-cell-mark PE-PTR-A PE-IN EPRIM;
 \ ptr-cell! is xt!'s store for a cell that holds a DATA pointer: it writes the
 \ value and declares the cell as ptr-cell-mark declares it.
 EPRIM: ptr-cell!  PE-A PE-IN PE-PTR-A PE-IN EFIXED-ABI EPRIM;
+EPPRIM: BOOT xt!        PE-A PE-IN PE-PTR-A PE-IN EFIXED-ABI ECLOSE-PRIVATE
+EPPRIM: BOOT ptr-cell-mark PE-PTR-A PE-IN ECLOSE-PRIVATE
+EPPRIM: BOOT scratch-cell-mark PE-PTR-A PE-IN ECLOSE-PRIVATE
+EPPRIM: BOOT ptr-cell!  PE-A PE-IN PE-PTR-A PE-IN EFIXED-ABI ECLOSE-PRIVATE
 \ ptr-field's b is one cell and no nominal: a field read as a pointer to a
 \ record, a span or a nominal is a pointer mint, which only a private CAST: makes.
 EPRIM: ptr-field  PE-PTR-A PE-IN PE-N PE-IN  PE-PTR-PTR-B PE-OUT EPRIM;

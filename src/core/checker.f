@@ -7206,12 +7206,16 @@ CHECKER-OWNER-ABI:BINDING-TOP-ONLY-ID constant INTRINSIC-TOP-ONLY
 18 constant INTRINSIC-ATOMIC-CAS               \ atomic-cas
 19 constant INTRINSIC-INCLUDE                  \ include
 20 constant INTRINSIC-REQUIRE                  \ require
+21 constant INTRINSIC-CODE-CELL-STORE
 : INTRINSIC>CTL ( n -- n ) CTL-INTRINSIC-SHIFT lshift ;
 : CTL>INTRINSIC ( n -- n ) CTL-INTRINSIC-MASK and CTL-INTRINSIC-SHIFT rshift ;
-\ An alias's control word: no operator identity, which matches a spelling,
-\ but a top-only mark, which belongs to the word under any name.
+: ONE-CELL-STORE? ( n -- bool ) {: id:n :}
+   id INTRINSIC-ONE-CELL-STORE = id INTRINSIC-CODE-CELL-STORE = or ;
+\ An alias's control word: no operator identity, which matches a spelling, but
+\ a top-only mark or a one-cell store, which belong to the word under any name.
 : ALIAS-CTL ( n -- n ) {: n:n :}
-   n CTL>INTRINSIC INTRINSIC-TOP-ONLY = IF n CTL-CORE-OP invert and EXIT THEN
+   n CTL>INTRINSIC {: id:n :}
+   id INTRINSIC-TOP-ONLY = id ONE-CELL-STORE? or IF n CTL-CORE-OP invert and EXIT THEN
    n CTL-IDENTITY invert and ;
 
 global
@@ -7245,6 +7249,7 @@ CHECKER-OWNER-ABI:BINDING-NAMES constant CTL-NAMES
    id INTRINSIC-ATOMIC-CAS = IF s" atomic-cas" EXIT THEN
    id INTRINSIC-INCLUDE = IF s" include" EXIT THEN
    id INTRINSIC-REQUIRE = IF s" require" EXIT THEN
+   id INTRINSIC-CODE-CELL-STORE = IF s" code-cell-store" EXIT THEN
    s" " ;
 
 
@@ -19750,8 +19755,8 @@ package CHECK
    s" atomic@" INTRINSIC-ATOMIC-FETCH INTRINSIC>CTL NORET-AXIOM
    s" atomic!" INTRINSIC-ONE-CELL-STORE INTRINSIC>CTL NORET-AXIOM
    s" atomic-cas" INTRINSIC-ATOMIC-CAS INTRINSIC>CTL NORET-AXIOM
-   s" xt!" INTRINSIC-ONE-CELL-STORE INTRINSIC>CTL NORET-AXIOM
-   s" ptr-cell!" INTRINSIC-ONE-CELL-STORE INTRINSIC>CTL NORET-AXIOM
+   s" BOOT" s" xt!" INTRINSIC-ONE-CELL-STORE INTRINSIC>CTL NORET-PRIVATE-AXIOM
+   s" BOOT" s" ptr-cell!" INTRINSIC-ONE-CELL-STORE INTRINSIC>CTL NORET-PRIVATE-AXIOM
    s" depth" INTRINSIC-HIDE-ROW INTRINSIC>CTL NORET-AXIOM
    s" .s" INTRINSIC-HIDE-ROW INTRINSIC>CTL NORET-AXIOM
    s" ptr-field" INTRINSIC-RAW-FIELD INTRINSIC>CTL NORET-AXIOM ;
