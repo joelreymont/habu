@@ -1,11 +1,13 @@
 ---
-title: One public deadline word pair for the private copies
+title: One word for the time left before a deadline
 status: open
 priority: 2
 issue-type: task
 created-at: "2026-11-04T19:43:36.639842+02:00"
 ---
 
-From tim (Maki), 2026-11-04: 'deadline = now + ms' and 'ms left until a deadline', saturating, is written privately in Habu at src/lib/pg.f:935-950 (DEADLINE bound, LEFT-MS), src/lib/task.f:1725-1733 (SLEEP-DEADLINE-AT, SLEEP-LEFT-NS, the shape process.f states as PROC-DEADLINE-AT and PROC-LEFT-MS), src/lib/process.f, src/lib/net/http.f:656 BOUND+; and in Maki at src/tool.f WAIT-RUN, src/project-job.f WAIT/LEFT, src/job.f LEFT-MS. Needs a design: one owner (TIME), its words and effects, and each Habu caller moved onto them; new public words go to Joel.
+Problem: "the milliseconds left before a mono-ns deadline, rounded up" is written out privately in about a dozen places, each with its own answer for a passed deadline and for one no clock reaches: in src/lib, process.f LEFT-MS, pg.f LEFT-MS and REMAINING, serial.f and serial-xmodem.f REMAINING, net/tcp4.f LEFT-MS, net/ws.f and net/http-request.f REMAINING, net/httpc.f, net/model.f, aio.f and fd.f inline, and os-file/windows.f LEFT-MS; and in Maki, src/project-job.f LEFT, src/job.f LEFT-MS and src/tool.f WAIT-RUN. TIME:DEADLINE makes the deadline; nothing public reads it back. Copies that rounded down woke a poll up to a millisecond early.
 
-Consumers: Maki's three private copies are src/project-job.f:263 LEFT and :431-432, src/job.f:321-324 LEFT-MS and src/tool.f:474-478 WAIT-RUN.
+Acceptance: `TIME:LEFT ( n -- ms )` answers 0 for a passed deadline, TIME:FOREVER for one no cell holds, and what is left rounded up otherwise, with one test that a wait for it reaches its deadline. Every copy in src/lib uses it, a host's own cap on one poll staying beside that poll, and PROCESS:LEFT-MS is gone. Maki and Tender, which calls PROCESS:LEFT-MS in test/corpus.f, are told before the install that has it.
+
+Depends: habu-give-one-meaning-d309930d (the wait words take one meaning of a window). Claim: unassigned.
