@@ -243,7 +243,11 @@ TASK:SEMAPHORE ZIP-START
    archive 0 s" Juodup╙s.txt" NAME=
    archive 1 ZIP-CODE--PAGE:CP775 s" Juodupės.txt" PAGE-NAME=
    archive 1 ZIP-CODE--PAGE:CP437 s" Juodupės.txt" PAGE-NAME=
-   archive ZIP:CLOSE ;
+   archive ZIP:CLOSE
+   INPUT$ CP852$ FS:WRITE-ALL INPUT$ ZIP:OPEN {: dos:ZIP:archive :}
+   dos 0 ZIP-CODE--PAGE:CP852 s" műszaki leírás zażółć příloha.txt" PAGE-NAME=
+   dos 0 s" m√szaki leírás za╛óêå p²íloha.txt" NAME=
+   dos ZIP:CLOSE ;
 
 \ The field's CRC-32 covers the raw name, so it still matches.
 : BAD-PATH-NAME ( -- )
