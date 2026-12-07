@@ -1580,13 +1580,14 @@ public
 
 private
 \ One RECLAIM-STAGED call: the entry's path, and the first failure's code, 0
-\ before one, its errno and its path.
+\ before one, its errno and its path. Each path's room is PATH-CAP bytes, which
+\ on Windows are more than a record may hold.
 STRUCTURE reclaim DERIVE addr
    FIELD code n
    FIELD cause n
    FIELD len n
-   BUFFER failed PATH-CAP
-   BUFFER path PATH-CAP
+   FIELD failed SPAN:span<u8>
+   FIELD path SPAN:span<u8>
 ;STRUCTURE
 
 : B32-DIGIT? ( n -- bool ) {: c:n :}
@@ -1622,7 +1623,7 @@ STRUCTURE reclaim DERIVE addr
 : FAILED! ( str n n ^reclaim -- )
    {: stage:str cause:n code:n pass:^ :}
    pass RECLAIM-CODE @ 0<> if exit then
-   stage pass RECLAIM-FAILED SPAN:COPY
+   stage pass RECLAIM-FAILED @ SPAN:COPY
    stage STR:LEN pass RECLAIM-LEN !
    cause pass RECLAIM-CAUSE !
    code pass RECLAIM-CODE ! ;
@@ -1630,8 +1631,8 @@ STRUCTURE reclaim DERIVE addr
 : RECLAIM-ENTRY ( str str ^reclaim -- )
    {: name:str base:str pass:^ :}
    name STAGE-NAME? 0= if exit then
-   base name pass RECLAIM-PATH JOIN-PATH-INTO {: u:n :}
-   pass RECLAIM-PATH u SPAN:TAKE SPAN:$ {: stage:str :}
+   base name pass RECLAIM-PATH @ JOIN-PATH-INTO {: u:n :}
+   pass RECLAIM-PATH @ u SPAN:TAKE SPAN:$ {: stage:str :}
    [: stage STAGE-RECLAIM ;] catch ERRNO {: code:n cause:n :}
    code 0<> if stage cause code pass FAILED! then ;
 
@@ -1640,7 +1641,7 @@ STRUCTURE reclaim DERIVE addr
 
 : RECLAIM-STOP ( ^reclaim -- ) {: pass:^ :}
    s" remove"
-   pass RECLAIM-FAILED pass RECLAIM-LEN @ SPAN:TAKE SPAN:$
+   pass RECLAIM-FAILED @ pass RECLAIM-LEN @ SPAN:TAKE SPAN:$
    pass RECLAIM-CAUSE @ pass RECLAIM-CODE @ CANNOT-STOP ;
 
 : RECLAIM-SCOPE ( str ^reclaim -- ) {: base:str pass:^ :}
@@ -1651,13 +1652,21 @@ STRUCTURE reclaim DERIVE addr
    cause 0= if code throw then
    s" list" base cause code CANNOT-STOP ;
 
+: RECLAIM-PATHS ( str ^u8 NUM:alloc-byte-len ^reclaim -- )
+   {: pass:^ :}
+   MEM:ALLOCATION>SPAN {: room :}
+   room PATH-CAP SPAN:TAKE pass RECLAIM-FAILED !
+   room PATH-CAP SPAN:SKIP pass RECLAIM-PATH !
+   pass RECLAIM-SCOPE ;
+
 public
 \ Removes from directory path each `.habu-stage-*` directory REPLACE-STAGED or
 \ REPLACE-CACHED left when its process died. A live writer's stays, and one the
 \ effective user does not own, so all on a mount that maps the user to another.
 \ Each is tried, then the first failure is thrown. A throw sets FS:ERRNO.
 : RECLAIM-STAGED ( str -- )
-   [type] reclaim [: RECLAIM-SCOPE ;] MEM:WITH-RECORD ;
+   PATH-CAP 2 * MEM:BYTES-ALLOC-LEN [:
+      [type] reclaim [: RECLAIM-PATHS ;] MEM:WITH-RECORD ;] MEM:WITH-BYTES ;
 
 private
 \ A group entry: the sibling's and the target's byte counts, a cell each, then their bytes.
