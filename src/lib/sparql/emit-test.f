@@ -1472,7 +1472,7 @@ HEAVY-SLICE-READ
    tag s" patterns" buf HEAVY-TAGGED many q sql [: HEAVY-PATTERNS ;]
    HEAVY-FAMILY
    tag s" exists-filter" buf HEAVY-TAGGED many q sql
-   [: HEAVY-EXISTS-FILTER ;] HEAVY-SHAPE
+   [: HEAVY-EXISTS-FILTER ;] HEAVY-FAMILY
    tag s" exists-siblings" buf HEAVY-TAGGED many q sql
    [: HEAVY-EXISTS-SIBLINGS ;] HEAVY-FAMILY
    tag s" exists-nested" buf HEAVY-TAGGED many q sql
