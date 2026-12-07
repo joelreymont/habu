@@ -28,19 +28,16 @@
 \ that moves a block alone its mapping has room to grow in, leaves mapped one
 \ it moved or freed, or unmaps a freed one again; or whose CUT unmaps
 \ the lowest chunk it ends, whose next growth maps another or hands it out not
-\ zeroed, or whose RELEASE leaves it mapped; or whose RELEASE unmaps a first
-\ chunk while a spare cell is free, whose NEW maps a first chunk while one a
-\ RELEASE gave back is spare, or hands that one out not zeroed; or whose child
-\ takes bytes of its parent or maps more than its first chunk while its blocks
-\ fit in it; or whose parent maps more for children it opens and releases one
-\ at a time than one first chunk, or hands the next child a released child's
-\ first chunk not zeroed; or that, in random op lists checked against MODEL,
-\ changes a live block's bytes, a child's included across its parent's CUT,
-\ hands out or grows one with bytes not zeroed, not cell-aligned or shared
-\ with another live block, runs an action twice, before the CUT, RESET or
-\ RELEASE that ends it or out of order, lets NEW-IN move its parent's
-\ position, or whose PEAK falls, stays below the bytes its blocks hold or
-\ passes the most the chunk rule lets its pieces and open arenas map.
+\ zeroed, or whose RELEASE leaves it mapped; or whose child takes bytes of its
+\ parent or maps more than its first chunk while its blocks fit in it; or whose
+\ parent maps more for children it opens and releases one at a time than one
+\ first chunk; or that, in random op lists checked against MODEL, changes a
+\ live block's bytes, a child's included across its parent's CUT, hands out or
+\ grows one with bytes not zeroed, not cell-aligned or shared with another live
+\ block, runs an action twice, before the CUT, RESET or RELEASE that ends it or
+\ out of order, lets NEW-IN move its parent's position, or whose PEAK falls,
+\ stays below the bytes its blocks hold or passes the most the chunk rule lets
+\ its pieces and open arenas map.
 \ MODEL stamps each block, old copy, action, child and mark it makes with a
 \ clock, so a CUT to a mark drops from the model what the mark's arena gained
 \ after the mark's stamp; a RESET or RELEASE drops all of it and its children.
@@ -581,16 +578,6 @@ TASK:MIN-STACK TASK:TASK HALT-TASK
    a ARENA:RELEASE ;
 
 
-\ Leaves every spare cell full: `n` root arenas, more than there are cells,
-\ end here.
-: FILL-SPARES ( n -- )
-   {: n:n :}
-   n 0= if exit then
-   ARENA:NEW {: held:^ :}
-   n 1- RECURSE
-   held ARENA:RELEASE ;
-
-
 \ 19. A chunk a RELEASE, a parent's RELEASE or a CUT gives back is unmapped to
 \ its last page; `home`'s LIVE? runs before any give-back, so no check maps.
 : GIVEN-BACK ( -- )
@@ -601,7 +588,6 @@ TASK:MIN-STACK TASK:TASK HALT-TASK
    p ARENA:NEW-IN {: kid:^ :}
    kid 8 ARENA:ALLOC drop {: kin:^ :}
    kid BIG ARENA:ALLOC drop {: bulk:^ :}
-   64 FILL-SPARES
    p ARENA:RELEASE
    home MAPPED:LIVE? TFALSE  kin MAPPED:LIVE? TFALSE
    bulk MAPPED:LIVE? TFALSE  bulk BIG + 1- MAPPED:LIVE? TFALSE
@@ -617,27 +603,7 @@ TASK:MIN-STACK TASK:TASK HALT-TASK
    a ARENA:RELEASE ;
 
 
-\ 20. While a spare cell is free, RELEASE keeps a first chunk mapped and the
-\ next NEW takes it, zeroed. `a`'s NEW takes a spare or finds none, so a
-\ cell is free at its RELEASE.
-: SPARE-FIRST ( -- )
-   s" spare first" T-LABEL
-   0 ORDER !
-   ARENA:NEW {: a:^ :}
-   a 1 TAGGED
-   a 100 ARENA:ALLOC {: kept:^ kn:n :}
-   kept kn >str FILL-FF
-   a ARENA:RELEASE
-   kept MAPPED:LIVE? TTRUE
-   ORDER @ 1 T=
-   ARENA:NEW {: b:^ :}
-   b a = TTRUE
-   b 100 ARENA:ALLOC >str ZEROED? TTRUE
-   b ARENA:RELEASE
-   ORDER @ 1 T= ;
-
-
-\ 21. A child takes none of its parent's bytes: NEW-IN and RELEASE leave the
+\ 20. A child takes none of its parent's bytes: NEW-IN and RELEASE leave the
 \ parent's position as it was, and its PEAK rises by the child's first chunk
 \ alone while the child's blocks fit in it.
 : KID-INSIDE ( -- )
@@ -670,7 +636,7 @@ TASK:MIN-STACK TASK:TASK HALT-TASK
    a ARENA:PEAK  a ARENA:RELEASE ;
 
 
-\ 22. A parent that opens a child, allocates in itself and releases the child,
+\ 21. A parent that opens a child, allocates in itself and releases the child,
 \ 1,000 times, maps no more than its blocks and one first chunk.
 : KID-TURNS ( -- )
    s" kid turns" T-LABEL
@@ -682,20 +648,6 @@ TASK:MIN-STACK TASK:TASK HALT-TASK
 
 \ The bytes of a new arena's first chunk past its records.
 : FIRST-ROOM ( ^ARENA:arena -- n ) ARENA:MARK FIRST RECORD - swap - ;
-
-
-\ 23. A released child's first chunk, written full, is kept spare and is the
-\ next child's, zeroed.
-: KID-ZEROED ( -- )
-   s" kid zeroed" T-LABEL
-   ARENA:NEW {: a:^ :}
-   a ARENA:NEW-IN {: kid:^ :}
-   kid kid FIRST-ROOM ARENA:ALLOC >str FILL-FF
-   kid ARENA:RELEASE
-   a ARENA:NEW-IN {: son:^ :}
-   son kid = TTRUE
-   son son FIRST-ROOM ARENA:ALLOC >str ZEROED? TTRUE
-   a ARENA:RELEASE ;
 
 
 \ Fills the first chunk of `a`, empty, and the second, then starts the next:
@@ -710,7 +662,7 @@ TASK:MIN-STACK TASK:TASK HALT-TASK
    low up ;
 
 
-\ 24. A CUT ending two chunks keeps the lower, zeroed, for the next growth and
+\ 22. A CUT ending two chunks keeps the lower, zeroed, for the next growth and
 \ unmaps the upper; RELEASE unmaps the kept one.
 : KEPT-CHUNK ( -- )
    s" kept chunk" T-LABEL
@@ -741,7 +693,7 @@ TASK:MIN-STACK TASK:TASK HALT-TASK
    a ARENA:PEAK before - ;
 
 
-\ 25. A block alone grows within its mapping while it has room, at the same
+\ 23. A block alone grows within its mapping while it has room, at the same
 \ address, keeping its bytes and reading zero past them, after a shrink too.
 : LONE-GROWS ( -- )
    s" lone grows" T-LABEL
@@ -762,7 +714,7 @@ TASK:MIN-STACK TASK:TASK HALT-TASK
    a ARENA:RELEASE ;
 
 
-\ 26. A block alone grown past its mapping moves, its bytes kept and zero past
+\ 24. A block alone grown past its mapping moves, its bytes kept and zero past
 \ them; its old mapping is unmapped though PEAK counted both.
 : LONE-MOVES ( -- )
    s" lone moves" T-LABEL
@@ -781,7 +733,7 @@ TASK:MIN-STACK TASK:TASK HALT-TASK
    a ARENA:RELEASE ;
 
 
-\ 27. ALLOC:FREE unmaps a block alone, older or newest, and drops its record:
+\ 25. ALLOC:FREE unmaps a block alone, older or newest, and drops its record:
 \ the one left keeps its bytes; a RESET takes off no freed block's bytes again.
 : LONE-FREES ( -- )
    s" lone frees" T-LABEL
@@ -803,7 +755,7 @@ TASK:MIN-STACK TASK:TASK HALT-TASK
    a ARENA:RELEASE ;
 
 
-\ 28. A CUT keeps a block alone made before its MARK and moved after it, with
+\ 26. A CUT keeps a block alone made before its MARK and moved after it, with
 \ its bytes, and takes off no freed block's bytes again; RELEASE unmaps it.
 : LONE-CROSSES ( -- )
    s" lone crosses" T-LABEL
@@ -1368,7 +1320,7 @@ variable HEAD                      \ an empty arena's position: its record's byt
    CHECK-RUNS true ;
 
 
-\ 29. Random op lists, each checked against the model after every op.
+\ 27. Random op lists, each checked against the model after every op.
 : MODEL ( -- )
    s" model" T-LABEL
    ARENA:NEW dup ARENA:MARK HEAD !  ARENA:RELEASE
@@ -1382,8 +1334,8 @@ public
    T-RESET
    MANY RESET-ZEROES WITH-RELEASES ACTION-THROWS ACTION-TEXT
    EDGES HELD HALTED RESIZES COPIES CUTS CUT-SHRUNK CUT-KIDS
-   PEAKS FILLS GROWTH ALONE CUT-CHUNKS RESIZE-CHUNK GIVEN-BACK SPARE-FIRST
-   KID-INSIDE KID-TURNS KID-ZEROED KEPT-CHUNK LONE-GROWS LONE-MOVES LONE-FREES
+   PEAKS FILLS GROWTH ALONE CUT-CHUNKS RESIZE-CHUNK GIVEN-BACK
+   KID-INSIDE KID-TURNS KEPT-CHUNK LONE-GROWS LONE-MOVES LONE-FREES
    LONE-CROSSES MODEL T-REPORT ;
 
 RUN

@@ -22,18 +22,15 @@
 \ its record, for the next growth, which the ladder makes the same size; it
 \ zeroes the bytes above the mark in the chunk left newest. RESET is a CUT to
 \ the start that ends every child too. RELEASE ends every child and gives back
-\ every mapping but the first chunk, which it zeroes and keeps for the next
-\ NEW or NEW-IN while fewer than SPARE-N are kept, so a NEW paired with
-\ RELEASE maps nothing in steady state. No lock: one task uses an arena at a
-\ time. A handle used after RELEASE is undefined. An arena provides an
-\ allocator that gives back a block alone at once: its free unmaps it, and its
-\ resize grows it within its mapping while that has room, else maps the new
-\ size, copies and unmaps the old mapping. The block keeps its record, so it
-\ keeps its birth: a CUT to a mark taken after it was made keeps it however it
-\ moved since. Any other block's free does nothing, and its resize leaves a
-\ moved block's old bytes in place until a CUT, RESET or RELEASE.
+\ every mapping. No lock: one task uses an arena at a time. A handle used after
+\ RELEASE is undefined. An arena provides an allocator that gives back a block
+\ alone at once: its free unmaps it, and its resize grows it within its mapping
+\ while that has room, else maps the new size, copies and unmaps the old
+\ mapping. The block keeps its record, so it keeps its birth: a CUT to a mark
+\ taken after it was made keeps it however it moved since. Any other block's
+\ free does nothing, and its resize leaves a moved block's old bytes in place
+\ until a CUT, RESET or RELEASE.
 \ STORAGE CLASS. CALLER-OWNED: the caller releases each arena NEW makes.
-\ PROCESS-WIDE: the spare first chunks, a CAS per move; a build leaves them out.
 
 require src/lib/span.f
 require src/lib/allocator.f
@@ -96,16 +93,10 @@ EXPORT BOOT:page-bytes
 : ALONE-FROM ( -- n ) GRANULE LARGEST 2 / min ;
 ARENA-BYTES constant EMPTY         \ an empty arena's position
 
-\ Each cell is 0 or a zeroed first chunk no arena holds. A task takes or gives
-\ one by a compare-and-swap of its cell, so each kept chunk goes to one arena.
-4 constant SPARE-N
-create SPARES SPARE-N cells SCRATCH-ALLOT
-
 \ The records laid in chunk bytes.
 CAST: >ARENA ( ^u8 -- ^arena )
 CAST: >CHUNK ( ^u8 -- ^chunk )
 CAST: >LONE ( ^u8 -- ^lone )
-CAST: SPARE>CHUNK ( n -- ^chunk )
 CAST: >ACTION ( ^u8 -- ^action )
 
 : FIRST-ERROR ( n n -- n ) over 0<> if drop else nip then ;
@@ -354,45 +345,19 @@ private
    mark a ARENA-TOP ! ;
 
 
-\ Unmaps the kept chunk, every block alone and every chunk after the first,
-\ and answers the first chunk's used bytes, its chunk record included.
-: DROP-LATER ( ^arena -- n )
+\ Unmaps the kept chunk, every block alone and every chunk after the first.
+: DROP-LATER ( ^arena -- )
    {: a:^ :}
    a UNMAP-KEPT
    a EMPTY DROP-ALONE
-   a ARENA-TOP @
-   begin a ARENA-NEWEST @ CHUNK-OLDER @ NULL-PTR <> while drop a DROP-NEWEST repeat
-   CHUNK-BYTES + ;
+   begin a ARENA-NEWEST @ CHUNK-OLDER @ NULL-PTR <> while a DROP-NEWEST drop repeat ;
 
 
-: SPARE ( n -- ^n ) cells SPARES + ;
-
-
-\ A spare first chunk's address, 0 when none is spare.
-: TAKE-SPARE ( -- n )
-   SPARE-N 0 do
-      i SPARE atomic@ dup 0<> if
-         dup 0 i SPARE atomic-cas over = if unloop exit then
-      then drop
-   loop 0 ;
-
-
-\ True when a free spare cell took the zeroed chunk at `c`.
-: KEEP-SPARE ( n -- bool )
-   {: c:n :}
-   SPARE-N 0 do
-      0 c i SPARE atomic-cas 0= if true unloop exit then
-   loop false ;
-
-
-\ The released arena's first chunk, which holds its record, is zeroed and
-\ kept, or unmapped when every spare cell is full.
+\ Unmaps every mapping of the released arena, its first chunk last.
 : GIVE-BACK ( ^arena -- )
    {: a:^ :}
-   a DROP-LATER {: used:n :}
+   a DROP-LATER
    a ARENA-NEWEST @ {: c:^ :}
-   0 c BYTE-VIEW used SPAN:MAKE SPAN:FILL
-   c NULL-PTR - KEEP-SPARE if exit then
    c BYTE-VIEW GRANULE MEM:BYTES-ALLOC-LEN MEM:RELEASE-BYTES ;
 
 
@@ -515,15 +480,10 @@ private
    a r UNLINK-LONE
    a r UNMAP-LONE ;
 
-: FIRST-CHUNK ( -- ^chunk )
-   TAKE-SPARE {: c:n :}
-   c 0<> if c SPARE>CHUNK exit then
-   GRANULE MAP-CHUNK ;
-
 \ An empty arena whose record follows a zeroed first chunk's; `mapped` and
 \ `peak` stay 0.
 : START ( -- ^arena )
-   FIRST-CHUNK {: c:^chunk :}
+   GRANULE MAP-CHUNK {: c:^chunk :}
    GRANULE c CHUNK-SIZE !
    c BYTE-VIEW CHUNK-BYTES + >ARENA {: a:^arena :}
    c a ARENA-NEWEST !
