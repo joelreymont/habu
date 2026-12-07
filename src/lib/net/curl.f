@@ -5,12 +5,13 @@
 \ NO_PROXY are read as the process started. Every setter but BORROW-BODY!
 \ copies its span before it returns.
 \
-\ A handle under PUBLIC-ONLY! speaks HTTPS alone, follows no redirect, takes no
-\ proxy, whatever the environment names, and no pooled connection, and connects
-\ only to a public address: libcurl hands each address it would connect to,
-\ resolved, to a check before any socket exists, so a name that resolves or
-\ rebinds to one that is not public fails as NOT-PUBLIC before a byte is sent.
-\ The URL's host stays the name TLS verifies. A later FOLLOW!, PROXY!,
+\ A handle under HTTPS-DIRECT! speaks HTTPS alone, follows no redirect, takes
+\ no proxy, whatever the environment names, and no pooled connection, and
+\ leaves the address check as it was. A handle under PUBLIC-ONLY! does all that
+\ and connects only to a public address: libcurl hands each address it would
+\ connect to, resolved, to a check before any socket exists, so a name that
+\ resolves or rebinds to one that is not public fails as NOT-PUBLIC before a
+\ byte is sent. The URL's host stays the name TLS verifies. A later FOLLOW!, PROXY!,
 \ FRESH-CONNECT! or RESET undoes its part. Public is the IANA IPv4 and IPv6
 \ Special-Purpose Address Registries' rule: a range they mark not globally
 \ reachable is not public, 192.0.0/24 and 2001::/23 whole, and neither is
@@ -954,17 +955,27 @@ private
    easy OPT-PROTOCOLS PROTO-HTTPS SETOPT-NUM dup CURLE-OK <> if exit then drop
    easy OPT-REDIR-PROTO PROTO-HTTPS SETOPT-NUM ;
 
-public
 
-\ The file's header says what this guarantees. An empty proxy is libcurl's
-\ way to take none, and a fresh connection is one whose address was checked.
-: PUBLIC-ONLY! ( handle -- status ) {: subject:handle :}
+\ An empty proxy is libcurl's way to take none.
+: DIRECT ( handle -- n ) {: subject:handle :}
    subject HANDLE-CELL {: easy:n :}
    easy HTTPS-ONLY
    [: easy OPT-FOLLOW 0 SETOPT-NUM ;] OK-THEN
    [: subject OPT-PROXY s" " SET-TEXT-RAW ;] OK-THEN
-   [: easy OPT-FRESH-CONNECT 1 SETOPT-NUM ;] OK-THEN
-   [: 1 easy STATE-GET STATE-PUBLIC! CURLE-OK ;] OK-THEN CODE>STATUS ;
+   [: easy OPT-FRESH-CONNECT 1 SETOPT-NUM ;] OK-THEN ;
+
+public
+
+\ The file's header says what this guarantees.
+: HTTPS-DIRECT! ( handle -- status ) DIRECT CODE>STATUS ;
+
+
+\ The file's header says what this guarantees. A fresh connection is one
+\ whose address was checked.
+: PUBLIC-ONLY! ( handle -- status ) {: subject:handle :}
+   subject DIRECT
+   [: 1 subject HANDLE-CELL STATE-GET STATE-PUBLIC! CURLE-OK ;] OK-THEN
+   CODE>STATUS ;
 
 
 \ libcurl's static text for the code, never freed and valid for the process;

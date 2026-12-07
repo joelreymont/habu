@@ -3,9 +3,10 @@
 \ loopback port, publishes the port in a shared cell and accepts one connection
 \ at a time while the main task drives CURL. It speaks HTTP/1, and cleartext
 \ HTTP/2 to a client that opens with the HTTP/2 preface. A second listener is
-\ never accepted on: the peer that never answers. HABU_NET_TESTS=1 adds one real
-\ HTTPS request. A case that reads http_proxy, no_proxy or NO_PROXY runs in a
-\ child engine of this file, `-- MODE PORT`, started with the environment it
+\ never accepted on: the peer that never answers. Off Windows, HTTPS cases speak
+\ to TEST-TLS-PEER's `openssl s_server` on loopback. HABU_NET_TESTS=1 adds one
+\ real HTTPS request. A case that reads http_proxy, no_proxy or NO_PROXY runs in
+\ a child engine of this file, `-- MODE PORT`, started with the environment it
 \ needs, against this process's server on PORT.
 \ Run: bin/hb --load src/lib/net/curl-test.f
 \
@@ -37,6 +38,7 @@ require src/lib/net/udp4.f
 require src/lib/net/datagram.f            \ a receive, which UDP4 lacks
 require src/lib/os-socket.f
 require src/lib/net/curl.f
+HB-TARGET-WINDOWS? 0= [if] require src/lib/net/test-tls-peer.f [then]
 require src/lib/arena.f
 require src/lib/heap.f
 require src/lib/vector.f
@@ -92,7 +94,8 @@ OPT-LONG 84 + constant OPT-HTTP-VERSION   \ CURLOPT_HTTP_VERSION
 : CURL-TEST:DROP-AFTER ( -- n ) DEAD-SECONDS OS-SOCKET:DROP-AFTER ;
 
 
-\ Takes the HTTPS limit off a PUBLIC-ONLY! handle; the address check stays.
+\ Takes the HTTPS limit off an HTTPS-DIRECT! or PUBLIC-ONLY! handle; the
+\ address check, if any, stays.
 : CURL-TEST:HTTP-ADMIT ( CURL:handle -- CURL:status )
    {: subject:CURL:handle :}
    subject OPT-PROTOCOLS PROTO-WEB SET-NUM-RAW CODE>STATUS ;
@@ -113,6 +116,14 @@ $800 constant PROTO-TFTP                  \ CURLPROTO_TFTP
 : CURL-TEST:TFTP-ADMIT ( CURL:handle -- CURL:status )
    {: subject:CURL:handle :}
    subject OPT-PROTOCOLS PROTO-TFTP SET-NUM-RAW CODE>STATUS ;
+
+
+OPT-OBJECT 65 + constant OPT-CA-FILE      \ CURLOPT_CAINFO
+
+\ Trusts the CAs of the file alone, as TEST-TLS-PEER's server needs.
+: CURL-TEST:TRUST ( CURL:handle str -- CURL:status )
+   {: subject:CURL:handle path:str :}
+   subject OPT-CA-FILE path SET-TEXT-RAW CODE>STATUS ;
 
 ;package
 
@@ -2484,6 +2495,71 @@ HB-TARGET-WINDOWS? [if]
    PUBLIC-REDIRECT ;
 
 
+HB-TARGET-WINDOWS? 0= [if]
+\ TEST-TLS-PEER's server on loopback, trusted, under the CA it signs with.
+: PEER-READY ( -- CURL:handle )
+   OPEN-HANDLE {: subject:CURL:handle :}
+   SB-RESET
+   s" https://localhost:" SB-APPEND  TEST-TLS-PEER:PORT FMT:SB-U
+   s" /" SB-APPEND
+   subject SB$ CURL:URL! EXPECT-OK
+   subject s" ca.pem" TEST-TLS-PEER:IN-DIR CURL-TEST:TRUST EXPECT-OK
+   subject ;
+
+
+: PEER-PUBLIC ( -- )
+   PEER-READY {: subject:CURL:handle :}
+   subject CURL:PUBLIC-ONLY! EXPECT-OK
+   subject BODY-CAP >LEN FETCH
+   subject CURL:CLEANUP
+   s" PUBLIC-ONLY! refuses the loopback TLS peer" T-LABEL
+   REFUSED-AS-NOT-PUBLIC ;
+
+
+: PEER-DIRECT ( -- )
+   PEER-READY {: subject:CURL:handle :}
+   subject CURL:HTTPS-DIRECT! EXPECT-OK
+   subject BODY-CAP >LEN FETCH
+   subject CURL:CLEANUP
+   s" HTTPS-DIRECT! reaches the loopback TLS peer" T-LABEL
+   LAST-KIND @ KIND-RESPONSE T=
+   LAST-STATUS @ 200 T= ;
+
+
+: TEST-PEER ( -- )
+   s" habu-curl-tls" TEST-TLS-PEER:SCRATCH
+   [: TEST-TLS-PEER:CERTS  false TEST-TLS-PEER:WWW-SERVE
+      PEER-PUBLIC PEER-DIRECT ;]
+   [: TEST-TLS-PEER:CLEAN ;] finally ;
+[then]
+HB-TARGET-WINDOWS? [if]
+: TEST-PEER ( -- ) ;
+[then]
+
+
+\ FOLLOW! before HTTPS-DIRECT! asks for the redirect HTTPS-DIRECT! turns off.
+: TEST-HTTPS-DIRECT ( -- )
+   OPEN-HANDLE {: plain:CURL:handle :}
+   plain PATH-HELLO$ URL-FOR CURL:URL! EXPECT-OK
+   plain CURL:HTTPS-DIRECT! EXPECT-OK
+   plain BODY-CAP >LEN FETCH
+   plain CURL:CLEANUP
+   s" HTTPS-DIRECT! rejects an http:// URL before anything opens" T-LABEL
+   LAST-KIND @ KIND-FAILED T=
+   LAST-CODE @ 1 T=
+   UNTOUCHED? TTRUE
+   OPEN-HANDLE {: subject:CURL:handle :}
+   subject PATH-REDIRECT$ URL-FOR CURL:URL! EXPECT-OK
+   subject true CURL:FOLLOW! EXPECT-OK
+   subject CURL:HTTPS-DIRECT! EXPECT-OK
+   subject CURL-TEST:HTTP-ADMIT EXPECT-OK
+   subject BODY-CAP >LEN FETCH
+   subject CURL:CLEANUP
+   s" HTTPS-DIRECT! follows no redirect" T-LABEL
+   LAST-KIND @ KIND-RESPONSE T=
+   LAST-STATUS @ 302 T= ;
+
+
 \ A client its ceiling ended can return while the serial server still drains
 \ and closes that connection, so the next timed case waits for this answer: the
 \ server answers a request made now only once it is done with every earlier one.
@@ -4241,7 +4317,7 @@ TIGHT-FILL
    SERVER-BAD @ 0 T=
    SERVER-ERRNO @ 0 T=
    SERVER-HITS atomic@
-   150 MANY-N MANY-ROUNDS * + CEILING-HITS @ + T= ;
+   151 MANY-N MANY-ROUNDS * + CEILING-HITS @ + T= ;
 
 
 : NET-TESTS? ( -- bool )
@@ -4441,6 +4517,8 @@ public
    TEST-TLS-PLAIN
    TEST-PUBLIC-ADDRESS
    TEST-PUBLIC-ONLY
+   TEST-HTTPS-DIRECT
+   TEST-PEER
    TEST-LOW-SPEED
    TEST-NO-URL
    TEST-FILE-SCHEME

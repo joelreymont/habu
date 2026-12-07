@@ -77,7 +77,7 @@ libpng16.16.dylib) on the loader path.
 On Linux the TLS and HTTPC tests need mbedTLS 4 on the loader path
 (libmbedtls.so.23, libmbedx509.so.9 and libtfpsacrypto.so.2) and openssl
 on PATH for their loopback server; where the distribution ships an older
-mbedTLS, build 4.x from source.
+mbedTLS, build 4.x from source. The curl test needs the same openssl.
 On Linux the secret-linux test needs dbus-daemon, gnome-keyring-daemon,
 gdbus and secret-tool on PATH.
 On macOS the library tests use Homebrew openssl@3, libpq and
