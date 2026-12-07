@@ -10,6 +10,8 @@ require src/lib/span.f
 64 SPAN-BUFFER: ST-BUF
 8 SPAN-CELLS: ST-CELLS          \ 8 cells = 64 bytes of reach
 8 SPAN-BUFFER: ST-TINY          \ exactly one cell wide
+131072 constant ST-LARGE-BYTES
+ST-LARGE-BYTES 16 + SPAN-BUFFER: ST-LARGE
 4 TYPED-BUFFER ST-IDX NUM:index
 
 package SPANT
@@ -103,6 +105,20 @@ private
 : T-FILL-ENDS ( -- )
    true 9 0 ?do 18 0 ?do j i FILLED? and loop loop TTRUE ;
 
+\ 128 KiB from each start within a cell: every byte of the buffer is read, the
+\ ones before and after the span too.
+: LARGE-FILLED? ( n -- bool )
+   {: at:n :}
+   0 ST-LARGE SPAN:FILL
+   $A5 ST-LARGE at ST-LARGE-BYTES SPAN:SUB SPAN:FILL
+   true ST-LARGE SPAN:LEN 0 ?do
+      ST-LARGE i SPAN:U8@
+      i at >= i at ST-LARGE-BYTES + < and if $A5 else 0 then = and
+   loop ;
+
+: T-FILL-LARGE ( -- )
+   true 8 0 ?do i LARGE-FILLED? and loop TTRUE ;
+
 : T-MAKE ( -- )
    ST-BUF SPAN:$ str> SPAN:MAKE SPAN:LEN 64 T=
    ST-BUF SPAN:$ STR:DATA 0 SPAN:MAKE SPAN:LEN 0 T= ;
@@ -178,6 +194,7 @@ public
    T-COPY-NARROWED
    T-FILL
    T-FILL-ENDS
+   T-FILL-LARGE
    T-MAKE
    T-ALLOC
    T-GENERIC

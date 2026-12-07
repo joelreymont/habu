@@ -324,7 +324,7 @@ These classic words are absent — naming one is `E-UNDEFINED`.
 | `?dup` | `dup 0<> if … else drop then` |
 | `within` | `{: v lo hi :} v lo >= v hi < and` |
 | `move` | `BYTE-COPY`, `src/core/bytes.f` |
-| `fill`, `erase` | none; write it: `u 0 ?do 0 a i + c! loop` |
+| `fill`, `erase` | `SPAN:FILL ( u8 SPAN:span<u8> -- )`, `src/lib/span.f` |
 | `bl` | `STR:SPACE`, `src/lib/string.f` |
 | `*/` | none; `*` then `/` |
 | `s>number?` | `STR:>NUMBER?`, `src/lib/string-option.f` |

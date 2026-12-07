@@ -74,26 +74,7 @@ public
 : COPY ( str span<u8> -- ) {: src u s :}
    src s span> drop u BYTE-COPY ;
 
-private
-
-\ A cell holding the byte in each of its bytes.
-: SPREAD ( u8 -- n ) $FF and $0101010101010101 * ;
-
-\ The bytes from an address to the next cell boundary, at most n.
-: LEAD ( ^u8 n -- n ) {: p:^ l :} p PTR>N negate CELL-BYTES 1- and l min ;
-
-: SET-BYTES ( u8 str -- ) {: v p:^ l :} l 0 ?do v p i + c! loop ;
-
-public
-
-\ Bytes up to a cell boundary, whole cells, then the bytes after them.
-: FILL ( u8 span<u8> -- ) {: v s :}
-   s span> {: b l :}
-   b l LEAD {: k :}
-   l k - CELL-BYTES / CELL-BYTES * {: m :}
-   v b k SET-BYTES
-   m 0 ?do v SPREAD b k + i + CELL-VIEW ! CELL-BYTES +loop
-   v b k + m + l k - m - SET-BYTES ;
+: FILL ( u8 span<u8> -- ) fill-bytes ;
 
 ;package
 
