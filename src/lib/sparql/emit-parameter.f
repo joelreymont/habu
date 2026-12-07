@@ -155,12 +155,16 @@ private
    kept k 4 * VEC:AT LE:U32!
    k 1+ plan PLAN-NUMBERS @ node ENTRY 2 + LE:U16! k ;
 
+: TEXT-PLACE ( ^plan n -- n )
+   {: plan k:n :}
+   plan PLAN-KEPT @ k 4 * VEC:AT LE:U32@ ;
+
 \ Kept place k's text among the store's texts and true, or false where
 \ the store states none: an absent store term fits no slot or graph.
 : KEPT-TEXT ( ^plan n -- str bool )
    {: plan k:n :}
    plan PLAN-STORE @ STORE-TEXTS @ {: texts:^ :}
-   plan PLAN-KEPT @ k 4 * VEC:AT LE:U32@ {: m:n :}
+   plan k TEXT-PLACE {: m:n :}
    m texts VEC:COUNT = if s" " false exit then
    texts m VEC:AT MEMBER-NAME @ true ;
 

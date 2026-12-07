@@ -296,8 +296,8 @@ STRUCTURE store OPAQUE DERIVE addr
    FIELD keys ^VEC:vector<key-set>
    FIELD ordered ^VEC:vector<str>
    FIELD sources ^VEC:vector<source>
-   \ Records whose `p` is a term, by its text, a uri's being its value
-   \ alone, then record order: one IRI's records are a run.
+   \ Records whose `p` is a term, by its text, then record order: one
+   \ IRI's records are a run.
    FIELD terms ^VEC:vector<n>
    \ Records whose `p` is a column, by their graph's text, then record
    \ order: one graph's records are a run.
@@ -306,6 +306,9 @@ STRUCTURE store OPAQUE DERIVE addr
    \ Each slot's term text and each named graph's text once, as members
    \ with empty keys sorted by name.
    FIELD texts ^VEC:vector<member>
+   \ Per text of `texts`, the count of `terms` whose `p` text sorts before
+   \ it, then `terms`' count: text m's run is runs[m] to before runs[m+1].
+   FIELD runs ^VEC:vector<n>
 ;STRUCTURE
 
 private
@@ -2181,6 +2184,19 @@ STRUCTURE reading DERIVE addr
    rd read order KEEP-SORTED store STORE-TEXTS !
    work mark ARENA:CUT ;
 
+: KEEP-RUNS ( ^reading -- ) {: rd:^ :}
+   rd READING-STORE @ {: store:^ :}
+   store STORE-TERMS @ {: terms:^ :}  store STORE-TEXTS @ {: texts:^ :}
+   terms VEC:COUNT {: k:n :}  texts VEC:COUNT {: c:n :}
+   rd READING-ARENA @ ARENA:ALLOCATOR c 1+ [type] n VEC:NEW {: runs:^ :}
+   0 c 0 ?do
+      texts i VEC:AT MEMBER-NAME @ {: t:str :}
+      k [: terms swap VEC:AT @ store swap P-TEXT t STR:< ;]
+      SORT:PARTITION-POINT
+      dup runs i VEC:AT !
+   loop drop
+   k runs c VEC:AT !  runs store STORE-RUNS ! ;
+
 : INDEX-RECORDS ( ^reading -- ) {: rd:^ :}
    rd READING-STORE @ {: store:^ :}
    store STORE-TERMS @ {: terms:^ :}  store STORE-COLUMNS @ {: columns:^ :}
@@ -2193,7 +2209,7 @@ STRUCTURE reading DERIVE addr
    k 1 > if terms 0 VEC:AT k [: store TERM-BEFORE? ;] SORT:SORT! then
    columns VEC:COUNT {: c:n :}
    c 1 > if columns 0 VEC:AT c [: store GRAPH-BEFORE? ;] SORT:SORT! then
-   rd KEEP-TEXTS ;
+   rd KEEP-TEXTS rd KEEP-RUNS ;
 
 \ Keeps the block's origin at org and its sources as the store's from
 \ first on, which point at it; answers the record after them.

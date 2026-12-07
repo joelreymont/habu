@@ -424,20 +424,18 @@ STRUCTURE part-test DERIVE addr
    loop drop ;
 
 \ The records that fit the parts among those whose `p` can be the IRI: its
-\ term's run of the store's terms, and the graph's run of the columns.
+\ term's run of the store's terms, empty for a text the store lacks, and
+\ the graph's run of the columns.
 : IRI-FITTING ( ^plan ^VEC:vector<part-test> -- ^VEC:vector<n> )
    {: plan parts:^ :}
    plan PLAN-STORE @ {: st:^ :}
    st STORE-TERMS @ {: terms:^ :}
    st STORE-COLUMNS @ {: columns:^ :}
-   plan parts 1 VEC:AT PART-TEST-KEPT @ KEPT-TEXT {: t:str has:bool :}
+   st STORE-RUNS @ {: runs:^ :}
+   plan parts 1 VEC:AT PART-TEST-KEPT @ TEXT-PLACE {: m:n :}
    plan PLAN-GRAPH @ {: g:str :}
-   0 terms VEC:COUNT [: terms swap VEC:AT @ st swap P-TEXT t STR:< ;]
-   SORT:PARTITION-POINT {: lo:n :}
-   has 0= if lo else
-      lo terms VEC:COUNT [: terms swap VEC:AT @ st swap P-TEXT t STR:= ;]
-      SORT:PARTITION-POINT
-   then {: hi:n :}
+   runs m VEC:AT @ {: lo:n :}
+   m st STORE-TEXTS @ VEC:COUNT = if lo else runs m 1+ VEC:AT @ then {: hi:n :}
    0 columns VEC:COUNT [: columns swap VEC:AT @ st swap GRAPH-OF g STR:< ;]
    SORT:PARTITION-POINT {: from:n :}
    from columns VEC:COUNT
