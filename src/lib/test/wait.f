@@ -141,6 +141,10 @@ private
 : SLEEP$ ( -- str )
    HB-TARGET-X86-64? if s" 230 " else s" 115 " then ;
 
+\ The same for poll(3); arm64 has only ppoll.
+: POLL$ ( -- str )
+   HB-TARGET-X86-64? if s" 7 " else s" 73 " then ;
+
 \ Whether the main thread's syscall file, its tid the pid, starts with the string.
 : MAIN-IN? ( str -- bool )
    {: call:str :}
@@ -153,6 +157,8 @@ public
 
 \ Whether the main thread is inside a TASK:SLEEP.
 : MAIN-ASLEEP? ( -- bool ) SLEEP$ MAIN-IN? ;
+
+: MAIN-POLLING? ( -- bool ) POLL$ MAIN-IN? ;
 [then]
 
 ;package

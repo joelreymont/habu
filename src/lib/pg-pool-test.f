@@ -5,6 +5,7 @@
 
 require src/core/exit-status.f
 require src/lib/test/assert.f
+require src/lib/test/wait.f
 require src/lib/string.f
 require src/lib/task.f
 require src/lib/heap.f
@@ -54,7 +55,6 @@ variable FIRST-PID                        \ backend of the case's first borrow
 variable SEEN-PID                         \ backend the waiter's body ran on, 0 none
 TYPED-VARIABLE SEEN-IDLE bool             \ the waiter's connection was IDLE?
 TYPED-VARIABLE KEPT PG:connection          \ the connection a body kept past its borrow
-5000000000 constant DRAIN-NS              \ a dropped session's end, at the latest
 
 TASK:MIN-STACK TASK:TASK SERVED-WAITER
 TASK:MIN-STACK TASK:TASK DIRTY-WAITER
@@ -321,6 +321,20 @@ TASK:MIN-STACK TASK:TASK SETUP-WAITER
    ONE @ BORROWED 0 T= ;
 
 
+: PID-GONE? ( PG:connection -- bool ) {: c :}
+   c PARAMS c FIRST-PID @ INT+
+   c s" select count(*) from pg_stat_activity where pid=$1"
+   [: 0 >ROW 0 >COL INT swap ;] WITH-RESULT 0= ;
+
+\ Waits until FIRST-PID's session has ended. One that never ends hangs here,
+\ so the case is printed first: the hung run's output ends with its name.
+: AWAIT-GONE ( -- )
+   T-LABEL.
+   SUPER {: c :}
+   [: c PID-GONE? ;] TEST-WAIT:POLL
+   c PG:CLOSE ;
+
+
 \ A borrower halted in its setup leaves no session behind: once its drain
 \ ends, the next borrow's session is the only one SLOW's conninfo names.
 : SLOW-CONNECT ( -- PG:connect-result )
@@ -346,40 +360,28 @@ TASK:MIN-STACK TASK:TASK SETUP-WAITER
    SETTING-UP TASK:HALT
    SETTING-UP E-TASK-NO-RESULT JOINED-ERR
    0 SLOWING !
-   mono-ns DRAIN-NS + {: end:n :}
-   begin SLOW-ALONE? 0= mono-ns end < and while TASK:PAUSE repeat
+   AWAIT-GONE
    SLOW-ALONE? TTRUE ;
 
 
-\ Halted mid large result, nobody borrowing: only its drain reads the
-\ socket, and a session whose output nobody reads blocks in ClientWrite.
+\ The holder reads none of its large result, so it is halted with the session
+\ blocked in ClientWrite, nobody borrowing: only a drain that reads ends it.
 TASK:MIN-STACK TASK:TASK STREAMER
 
 : STREAMING ( -- )
    CASE-POOL @ [: dup PID FIRST-PID !
-      s" select repeat('x', 1000) from generate_series(1, 10000000)" SQL ;]
-   WITH-CONNECTION 0 TASK:RETURN ;
+      s" select repeat('x', 1000) from generate_series(1, 10000000)" SEND
+      begin TASK:WAIT 0 TASK:HALT-UNWIND again ;]
+   WITH-CONNECTION ;
 
-: STREAMS? ( PG:connection -- bool ) {: c :}
+: WRITE-BLOCKED? ( PG:connection -- bool ) {: c :}
    c PARAMS c FIRST-PID @ INT+
-   c s" select count(*) from pg_stat_activity where pid=$1 and state='active' and query like 'select repeat%'"
+   c s" select count(*) from pg_stat_activity where pid=$1 and wait_event='ClientWrite'"
    [: 0 >ROW 0 >COL INT swap ;] WITH-RESULT 1 = ;
-
-: PID-GONE? ( PG:connection -- bool ) {: c :}
-   c PARAMS c FIRST-PID @ INT+
-   c s" select count(*) from pg_stat_activity where pid=$1"
-   [: 0 >ROW 0 >COL INT swap ;] WITH-RESULT 0= ;
 
 : STREAM-BODY ( PG:connection -- ) {: c :}
    [: STREAMING ;] STREAMER TASK:ACTIVATE
-   begin c STREAMS? STREAMER TASK:DONE? or 0= while TASK:PAUSE repeat ;
-
-: AWAIT-GONE ( -- )
-   SUPER {: c :}
-   mono-ns DRAIN-NS + {: end:n :}
-   begin c PID-GONE? 0= mono-ns end < and while TASK:PAUSE repeat
-   c PID-GONE? TTRUE
-   c PG:CLOSE ;
+   begin c WRITE-BLOCKED? STREAMER TASK:DONE? or 0= while TASK:PAUSE repeat ;
 
 \ A pool of the script's own conninfo, its idle bound in ms.
 : SUPER-POOL ( n -- PG:pool ) {: bound:n :}

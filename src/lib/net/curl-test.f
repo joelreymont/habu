@@ -79,6 +79,12 @@ OPT-LONG 84 + constant OPT-HTTP-VERSION   \ CURLOPT_HTTP_VERSION
    subject OPT-HTTP-VERSION HTTP-2-PRIOR SET-NUM-RAW CODE>STATUS ;
 
 
+\ The longest wait for a 100 before the body goes out.
+: CURL-TEST:EXPECT-LONG ( CURL:handle -- CURL:status )
+   {: subject:CURL:handle :}
+   subject OPT-EXPECT-100-MS MAX-TIMEOUT SET-NUM-RAW CODE>STATUS ;
+
+
 : CURL-TEST:EASY ( CURL:handle -- ^u8 )
    HANDLE>ADDR ;
 
@@ -126,18 +132,6 @@ OPT-OBJECT 97 + constant OPT-CA-DIR       \ CURLOPT_CAPATH
    subject OPT-CA-DIR 0 SET-NUM-RAW CODE>STATUS ;
 
 ;package
-
-HB-TARGET-LINUX? [if]
-\ White-box: reopens TEST-WAIT for its private MAIN-IN?.
-package TEST-WAIT
-
-\ Whether the main thread is blocked in poll(3), where curl_easy_perform waits;
-\ arm64 has only ppoll.
-: CURL-TEST:MAIN-POLLING? ( -- bool )
-   HB-TARGET-X86-64? if s" 7 " else s" 73 " then MAIN-IN? ;
-
-;package
-[then]
 
 package CURL-TEST
 
@@ -190,7 +184,6 @@ $61 constant DRIBBLE-BYTE               \ the body's filler, never the sentinel
 CURL:MAX-TIMEOUT 1000 / 1+ constant OVER-LONG
 $4000001 constant HUGE-BODY-U           \ one past 64 MiB: a request body has no fixed cap
 $200000 constant WAIT-BODY-U            \ 2 MiB: past 1 MiB libcurl asks for 100-continue
-500 constant WAIT-LIMIT-MS              \ under libcurl's 1 s wait for that 100
 $4001000 constant HUGE-U                \ a page past 64 MiB: a reply has no fixed cap
 251 constant HUGE-PERIOD                \ a prime period, so a shifted copy cannot match
 
@@ -1703,12 +1696,14 @@ HB-TARGET-WINDOWS? [if]
    HUGE-BODY-U COUNT-ANSWERED ;
 
 
-\ The test server never sends 100: a wait for it ends the transfer as 28.
+\ The test server never sends 100, so unless BODY! takes the long wait off, the
+\ transfer hangs; the case is printed first, so the hung run's output names it.
 : TEST-NO-EXPECT-WAIT ( -- )
+   s" a body past 1 MiB goes out with no 100-continue wait" T-LABEL
+   T-LABEL.
    PATH-COUNT$ GET-READY {: subject:CURL:handle :}
-   subject WAIT-LIMIT-MS >MS CURL:TIMEOUT! EXPECT-OK
+   subject CURL-TEST:EXPECT-LONG EXPECT-OK
    subject WAIT-BODY-U POST-COUNT
-   s" a body past 1 MiB goes out at once, with no 100-continue wait" T-LABEL
    WAIT-BODY-U COUNT-ANSWERED ;
 
 
@@ -2841,7 +2836,7 @@ HB-TARGET-LINUX? [if]
 
 \ The main thread waits inside its transfer, or AWAIT-END sleeps after it.
 : PASS-ENDED ( -- )
-   [: CURL-TEST:MAIN-POLLING? TEST-WAIT:MAIN-ASLEEP? or ;] TEST-WAIT:POLL ;
+   [: TEST-WAIT:MAIN-POLLING? TEST-WAIT:MAIN-ASLEEP? or ;] TEST-WAIT:POLL ;
 
 
 \ A peer that never answers the handshake and cuts it only while libcurl waits
