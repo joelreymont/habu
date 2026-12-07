@@ -191,7 +191,7 @@ TASK:MIN-STACK TASK:TASK RELEASER
 : BIG-MAKE ( -- )
    HEAP:ALLOCATOR BIG-U [type] u8 VEC:NEW BIG-B !
    BIG-B @ VEC:BYTES {: at:str :}
-   at STR:LEN 0 ?do i 26 mod [char] a + at STR:DATA i + c! loop ;
+   at STR:LEN 0 ?do i 26 mod [char] a + >U8 at STR:DATA i + c! loop ;
 
 
 : BIG$ ( -- str )  BIG-B @ VEC:BYTES ;

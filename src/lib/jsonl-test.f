@@ -33,10 +33,10 @@ TYPED-VARIABLE ENDS ^VEC:vector<n>
 \ but LF.
 : POOL ( -- str ) s\" a\r{" ;
 
-: BYTE ( -- n )
+: BYTE ( -- u8 )
    POOL STR:LEN 1+ PROP:RND% {: k:n :}
    k POOL STR:LEN < if POOL STR:DATA k + c@ exit then
-   255 PROP:RND% dup STR:LF >= if 1+ then ;
+   255 PROP:RND% dup STR:LF >= if 1+ then >U8 ;
 
 : DRAW-LINE ( -- )
    begin 4 PROP:MORE? while BYTE TEXT @ VEC:PUSH c! repeat

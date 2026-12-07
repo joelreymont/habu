@@ -406,7 +406,7 @@ variable POSTED-AT                  \ the epoch second before POST's last reques
 \ One signature byte changed, away from the last character's padding bits.
 : FLIP ( -- )
    ASSERTION @ dup VEC:COUNT 10 - VEC:AT {: at:^ :}
-   at c@ [char] A = if [char] B else [char] A then at c! ;
+   at c@ [char] A = if [char] B else [char] A then >U8 at c! ;
 
 
 : DISCOVERY ( -- )

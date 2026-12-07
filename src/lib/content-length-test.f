@@ -98,7 +98,7 @@ variable CHILD-CODE
 
 : PATTERN! ( SPAN:span<u8> -- )
    $ {: p:str :}
-   p STR:LEN 0 ?do i PATTERN-MOD mod p STR:DATA i + c! loop ;
+   p STR:LEN 0 ?do i PATTERN-MOD mod >U8 p STR:DATA i + c! loop ;
 
 : PATTERN? ( SPAN:span<u8> -- bool )
    $ {: p:str :}
@@ -165,7 +165,7 @@ TYPED-VARIABLE PROPERTY-RUN PROP:config
 : BYTE+ ( n -- )
    {: c:n :}
    STREAM-U @ 1+ STREAM-CAP > if E-SPAN-CAPACITY throw then
-   c STREAM STREAM-U @ + c!
+   c >U8 STREAM STREAM-U @ + c!
    STREAM-U @ 1+ STREAM-U ! ;
 
 : GROW? ( n -- bool )

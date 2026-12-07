@@ -456,7 +456,7 @@ public
    {: n:n :}
    FMT-ROOT$ FMT-REAL STR:LEN {: r:n :}
    n r ?do
-      i r - 201 mod 0= i n 1- < and if FS:SLASH else 97 then
+      i r - 201 mod 0= i n 1- < and if FS:SLASH else 97 then >U8
       FMT-REAL-BUF i + c!
    loop
    FMT-REAL-BUF n >str FS:MAKE-DIRS
@@ -651,7 +651,7 @@ HB-TARGET-WINDOWS? [if]
 
 : FMT-FILL-STREAM-DATA ( -- )
    0 begin dup FMT-STREAM-LEN < while
-      dup 251 mod over FMT-STREAM-SRC-DATA + c!
+      dup 251 mod >U8 over FMT-STREAM-SRC-DATA + c!
       1+
    repeat drop ;
 
@@ -1255,7 +1255,7 @@ create MANY-GOT-BUF MANY-CAP allot
 \ File i's bytes.
 : MANY-BYTES ( n -- str ) {: idx :}
    idx MANY-SIZE {: size :}
-   size 0 ?do i idx 7 * + 255 and MANY-BYTES-BUF i + c! loop
+   size 0 ?do i idx 7 * + >U8 MANY-BYTES-BUF i + c! loop
    MANY-BYTES-BUF size >str ;
 
 \ The body: file i's name and bytes.
@@ -1339,7 +1339,7 @@ create MANY-CALLS-BUF MANY-COUNT allot
 \ The body: MANY-FILE, counting the call in MANY-CALLS-BUF.
 : MANY-COUNTED ( n -- str str ) {: idx :}
    MANY-CALLS-BUF idx + {: at:^ :}
-   at c@ 1+ at c!
+   at c@ 1+ >U8 at c!
    idx MANY-FILE ;
 
 : MANY-SHORT-CALL ( -- n n )
@@ -2453,7 +2453,7 @@ variable T7-B-BAD
 variable T7-READY
 
 : T7-FILL ( ^u8 n -- ) {: buf:^ mask :}
-   T7-LEN 0 ?do i 251 mod mask xor buf i + c! loop ;
+   T7-LEN 0 ?do i 251 mod mask xor >U8 buf i + c! loop ;
 
 \ Counts a round whose destination is not byte for byte its own source.
 : T7-CHECK ( str ^u8 ^u8 ^n -- )

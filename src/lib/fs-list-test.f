@@ -153,8 +153,8 @@ create FLT-DIRENT-TYPE-FIXTURE 24 allot
 
 : FLT-MANY-PATH ( n -- str ) {: idx:n :}
    [char] m FLT-MANY-NAME c!
-   idx 16 / 65 + FLT-MANY-NAME 1 + c!
-   idx 16 mod 65 + FLT-MANY-NAME 2 + c!
+   idx 16 / 65 + >U8 FLT-MANY-NAME 1 + c!
+   idx 16 mod 65 + >U8 FLT-MANY-NAME 2 + c!
    FLT-MANY-NAME 3 >str FLT-PATH ;
 
 : FLT-TEST-REFILL ( -- )

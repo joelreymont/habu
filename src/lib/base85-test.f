@@ -29,8 +29,8 @@ variable STAGED-LEN
 
 
 \ k bytes of value b, then the text t: what WANT holds after it.
-: BYTES ( n n str -- str )
-   {: b:n k:n t:str :}
+: BYTES ( u8 n str -- str )
+   {: b:u8 k:n t:str :}
    k 0 ?do b WANT i SPAN:U8! loop
    t STR:LEN 0 ?do t STR:DATA i + c@ WANT k i + SPAN:U8! loop
    WANT SPAN:$ STR:DATA k t STR:LEN + >str ;

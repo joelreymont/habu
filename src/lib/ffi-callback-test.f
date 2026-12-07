@@ -64,7 +64,7 @@ CALLBACK: PAD-D ( -- ) ;CALLBACK
    s STR:DATA SCRIPT-BUF SCRIPT-U @ + s STR:LEN BYTE-COPY
    s STR:LEN SCRIPT-U +! ;
 
-: SCRIPT+C ( n -- ) {: c:n :}
+: SCRIPT+C ( u8 -- ) {: c:u8 :}
    SCRIPT-U @ SCRIPT-CAP >= if E-STR-CAPACITY throw then
    c SCRIPT-BUF SCRIPT-U @ + c!
    1 SCRIPT-U +! ;

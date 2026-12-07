@@ -172,7 +172,7 @@ variable DECODED-LEN
    BYTES @ {: v:^ :}
    v 0 VEC:RESIZE
    begin v VEC:COUNT MOST-BYTES <  24 PROP:MORE?  and while
-      256 PROP:RND% v VEC:PUSH c!
+      256 PROP:RND% >U8 v VEC:PUSH c!
    repeat ;
 
 : TRIP-OK? ( bool -- bool ) {: url:bool :}
@@ -184,9 +184,9 @@ variable DECODED-LEN
 
 \ Draw i of 66: the table's 64 characters, `=`, or one of the other table's
 \ two symbols.
-: SYMBOL ( n bool -- n ) {: i:n url:bool :}
+: SYMBOL ( n bool -- u8 ) {: i:n url:bool :}
    i 64 < if url TABLE$ STR:DATA i + c@ exit then
-   i 64 = if [char] = exit then
+   i 64 = if [char] = >U8 exit then
    url 0= TABLE$ STR:DATA 62 + 2 PROP:RND% + c@ ;
 
 \ Characters, then up to two `=`, so a padded last group is drawn often.
@@ -333,7 +333,7 @@ variable DECODED-LEN
 : JUDGES ( str [ -- ] -- )
    {: s:str q :}
    256 0 do
-      s" ?AAA" STAGE i STAGED 0 SPAN:U8!
+      s" ?AAA" STAGE i >U8 STAGED 0 SPAN:U8!
       s" each byte as a group's first character" T-LABEL
       q DECODED s i WANT T=
    loop ;

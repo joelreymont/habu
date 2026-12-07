@@ -73,7 +73,7 @@ variable FILLED                   \ FILLER's descriptors still open
 
 : PATTERN! ( SPAN:span<u8> -- )
    $ {: s:str :}
-   s STR:LEN 0 ?do i PATTERN-MOD mod s STR:DATA i + c! loop ;
+   s STR:LEN 0 ?do i PATTERN-MOD mod >U8 s STR:DATA i + c! loop ;
 
 : PATTERN? ( SPAN:span<u8> -- bool )
    $ {: s:str :}

@@ -42,7 +42,7 @@ variable MEMT-HERE
 : MEMT-TOUCH-SLOTS ( str n -- ) {: s:str count :}
    count MEM-64K * s STR:LEN T=
    count 0 ?do
-      MEMT-MARK-A i + s STR:DATA i MEM-64K * + c!
+      MEMT-MARK-A i + >U8 s STR:DATA i MEM-64K * + c!
       s STR:DATA i MEM-64K * + c@ MEMT-MARK-A i + T=
    loop ;
 
@@ -559,7 +559,7 @@ PTR-VARIABLE WBP-LAST
 variable WBP-THROW-DEEP
 TASK:MIN-STACK TASK:TASK WBP-TASK
 
-: WBP-FILL ( ^u8 n -- )
+: WBP-FILL ( ^u8 u8 -- )
    {: a:^ c :}
    WBP-LEN 0 ?do c a i + c! loop ;
 
@@ -647,8 +647,8 @@ TASK:MIN-STACK TASK:TASK WBP-TASK
 defer WBP-NEST ( n -- )
 
 \ Never 0, so a level's bytes differ from a fresh body's and its neighbours'.
-: WBP-LEVEL-MARK ( n -- n )
-   251 mod 1 + ;
+: WBP-LEVEL-MARK ( n -- u8 )
+   251 mod 1 + >U8 ;
 
 : WBP-LEVEL-BODY ( n ^u8 NUM:alloc-byte-len -- )
    drop {: lvl buf:^ :}

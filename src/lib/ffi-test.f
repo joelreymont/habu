@@ -133,9 +133,9 @@ FUNCTION: FFI-T-LABS-ADDR labs ( addr -- addr ) ;FUNCTION
 
 : FFI-T-WHOLE-REGISTER ( -- )
    s" i64, cell and addr pass a whole register" T-LABEL
-   $123456789 negate FFI-T-LABS-I64 $123456789 T=
-   $123456789 negate FFI-T-LABS-CELL $123456789 T=
-   $123456789 negate FFI-T-LABS-ADDR $123456789 T= ;
+   -$123456789 FFI-T-LABS-I64 $123456789 T=
+   -$123456789 FFI-T-LABS-CELL $123456789 T=
+   -$123456789 FFI-T-LABS-ADDR $123456789 T= ;
 [then]
 HB-TARGET-WINDOWS? [if]
 \ The C runtime's _close(-1) ends the process through its invalid-parameter

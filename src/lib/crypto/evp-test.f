@@ -87,7 +87,7 @@ variable FILL-N
 
 : BYTE, ( n -- ) {: value:n :}
    FILL-N @ 1+ FILL-CAP @ > if E-VECTOR throw then
-   value FILL-AT FILL-N @ + c!
+   value >U8 FILL-AT FILL-N @ + c!
    FILL-N @ 1+ FILL-N ! ;
 
 : HEX, ( str -- ) {: text:str :}
@@ -318,9 +318,9 @@ variable JWS-N
    RFC-SIGN RSA-BYTES T=
    RSA-OUT RSA-BYTES >str RSA-SIG RSA-BYTES >str T$=
    s" tampered payload is a signature mismatch" T-LABEL
-   JWS-MSG dup c@ 1 xor swap c!
+   JWS-MSG dup c@ 1 xor >U8 swap c!
    RFC-VERIFY TFALSE
-   JWS-MSG dup c@ 1 xor swap c!
+   JWS-MSG dup c@ 1 xor >U8 swap c!
    s" a shortened signature is a mismatch" T-LABEL
    RSA-N RSA-BYTES >str RSA-E 3 >str JWS-MSG JWS-N @ >str RSA-SIG RSA-BYTES 1- >str
    CRYPTO:RS256-VERIFY? TFALSE ;
@@ -434,9 +434,9 @@ variable RSA-ISSUE-N
       CRYPTO:RS256-VERIFY? drop ;] CRYPTO:E-KEY TTHROWSQ
    $80 RSA-BAD c!
    [: RSA-VERIFY-LONG-N drop ;] CRYPTO:E-KEY TTHROWSQ
-   RSA-N RSA-BYTES 1- + dup c@ 1 xor swap c!
+   RSA-N RSA-BYTES 1- + dup c@ 1 xor >U8 swap c!
    [: RFC-VERIFY drop ;] CRYPTO:E-KEY TTHROWSQ
-   RSA-N RSA-BYTES 1- + dup c@ 1 xor swap c!
+   RSA-N RSA-BYTES 1- + dup c@ 1 xor >U8 swap c!
    [: RSA-N RSA-BYTES >str RSA-N RSA-BYTES >str JWS-MSG JWS-N @ >str RSA-SIG RSA-BYTES >str
       CRYPTO:RS256-VERIFY? drop ;] CRYPTO:E-KEY TTHROWSQ
    s" malformed and non-PKCS#8 PEM is a key error" T-LABEL
@@ -467,9 +467,9 @@ variable RSA-ISSUE-N
    CRYPTO:RS256-VERIFY? TFALSE
    RSA-N RSA-BYTES >str RSA-E 3 >str JWS-MSG JWS-N @ >str RSA-OUT 0 >str
    CRYPTO:RS256-VERIFY? TFALSE
-   RSA-SIG dup c@ 1 xor swap c!
+   RSA-SIG dup c@ 1 xor >U8 swap c!
    RFC-VERIFY TFALSE
-   RSA-SIG dup c@ 1 xor swap c!
+   RSA-SIG dup c@ 1 xor >U8 swap c!
    s" empty and binary messages sign and verify" T-LABEL
    RSA-PEM PEM-N @ >str JWS-MSG 0 >str RSA-OUT SIGN-TO RSA-BYTES T=
    RSA-N RSA-BYTES >str RSA-E 3 >str JWS-MSG 0 >str RSA-OUT RSA-BYTES >str
@@ -559,11 +559,11 @@ variable RSA-ISSUE-N
    RSA-PEM PEM-N @ >str JWS-MSG JWS-N @ >str RSA-OUT SIGN-TO RSA-BYTES T=
    RSA-N RSA-BYTES >str RSA-E 3 >str JWS-MSG JWS-N @ >str RSA-OUT RSA-BYTES >str
    CRYPTO:RS256-VERIFY? TTRUE
-   RSA-NONCE dup c@ 1 xor swap c!
+   RSA-NONCE dup c@ 1 xor >U8 swap c!
    RSA-ISSUE-FROM-NONCE
    RSA-N RSA-BYTES >str RSA-E 3 >str JWS-MSG JWS-N @ >str RSA-OUT RSA-BYTES >str
    CRYPTO:RS256-VERIFY? TFALSE
-   RSA-NONCE dup c@ 1 xor swap c!
+   RSA-NONCE dup c@ 1 xor >U8 swap c!
    RSA-ISSUE-FROM-NONCE
    RSA-N RSA-BYTES >str RSA-E 3 >str JWS-MSG JWS-N @ >str RSA-OUT RSA-BYTES >str
    CRYPTO:RS256-VERIFY? TTRUE
@@ -1261,7 +1261,7 @@ variable GCM-WANT-N
 \ Test Case 16's sealed value with the byte at the index flipped.
 : FLIPPED ( n -- str ) {: at:n :}
    GCM-WANT-BUF GCM-TAMPER-BUF GCM-WANT-N @ BYTE-COPY
-   GCM-TAMPER-BUF at + dup c@ 1 xor swap c!
+   GCM-TAMPER-BUF at + dup c@ 1 xor >U8 swap c!
    GCM-TAMPER-BUF GCM-WANT-N @ >str ;
 
 : TAMPERED ( n -- ) {: at:n :}
@@ -1282,7 +1282,7 @@ variable GCM-WANT-N
    GCM-16
    s" OPEN rejects a changed byte of the additional data" T-LABEL
    GCM-AAD-BUF GCM-TAMPER-BUF GCM-AAD-N @ BYTE-COPY
-   GCM-TAMPER-BUF dup c@ 1 xor swap c!
+   GCM-TAMPER-BUF dup c@ 1 xor >U8 swap c!
    GCM-KEY$ GCM-TAMPER-BUF GCM-AAD-N @ >str GCM-WANT$
    CRYPTO:E-OPEN OPEN-REJECTED
    s" OPEN and SEAL reject a key that is not 32 bytes" T-LABEL
@@ -1415,7 +1415,7 @@ create LOG-TEXT LOG-CAP allot
 \ SAME? of the text and a copy with the byte at the index changed.
 : SAME-CHANGED? ( n -- bool ) {: at:n :}
    TEXT-COPY {: v:^ :}
-   v at VEC:AT dup c@ 1 xor swap c!
+   v at VEC:AT dup c@ 1 xor >U8 swap c!
    SAME-TEXT$ v VEC:BYTES CRYPTO:SAME?
    v VEC:DELETE ;
 

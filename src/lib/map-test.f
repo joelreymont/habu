@@ -239,7 +239,7 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
    MT-CAP 0 ?do i MT-ASSERT-CLEAR-SLOT loop ;
 
 : MT-FILL-LETTERS ( -- )
-   26 0 ?do 97 i + MT-LETTERS i + c! loop ;
+   26 0 ?do 97 i + >U8 MT-LETTERS i + c! loop ;
 
 : MT-LETTER ( n -- ^u8 )
    MT-LETTERS + ;
@@ -520,7 +520,7 @@ TYPED-VARIABLE MT-PROP-RUN PROP:config
 : MT-DRAW-BYTES ( -- str )
    MT-POOL MT-POOL-LEN @ + {: at:^ :}
    0 begin dup MT-PROP-KEY-MOST <  24 PROP:MORE?  and while
-      2 PROP:RND% 97 + over at + c!  1+
+      2 PROP:RND% 97 + >U8 over at + c!  1+
    repeat {: len:n :}
    len MT-POOL-LEN +!
    at len >str ;

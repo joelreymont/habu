@@ -243,7 +243,7 @@ create JRT-LONG-KEY JRT-LONG-KEY-CAP allot
 JRT-COPY-DEPTH 2 * 1+ constant JRT-DEEP-CAP
 create JRT-DEEP-BUF JRT-DEEP-CAP allot
 
-: JRT-FILL ( n n n -- ) {: at:n count:n byte:n :}
+: JRT-FILL ( n n u8 -- ) {: at:n count:n byte:u8 :}
    count 0 ?do byte JRT-DEEP-BUF at i + + c! loop ;
 
 : JRT-DEEP$ ( n -- str ) {: depth:n :}       \ depth '[' then depth ']'
@@ -252,7 +252,7 @@ create JRT-DEEP-BUF JRT-DEEP-CAP allot
    JRT-DEEP-BUF depth 2 * >str ;
 
 \ depth '[' around one digit byte, then depth ']', at offset at of the buffer.
-: JRT-DEEP-ONE$ ( n n n -- str ) {: at:n depth:n digit:n :}
+: JRT-DEEP-ONE$ ( n n u8 -- str ) {: at:n depth:n digit:u8 :}
    at depth JRT-LBRACK JRT-FILL
    at depth + 1 digit JRT-FILL
    at depth + 1+ depth JRT-RBRACK JRT-FILL
@@ -281,7 +281,7 @@ create JRT-DEEP-BUF JRT-DEEP-CAP allot
 
 \ Byte c at offset at of the deep buffer; answers the next offset.
 : JRT-PUT ( n n -- n ) {: at:n c:n :}
-   c JRT-DEEP-BUF at + c!  at 1+ ;
+   c >U8 JRT-DEEP-BUF at + c!  at 1+ ;
 
 \ The text from offset at of the deep buffer to offset end.
 : JRT-SINCE$ ( n n -- str ) {: end:n at:n :}
@@ -830,7 +830,7 @@ create JRT-DEEP-BUF JRT-DEEP-CAP allot
 500 constant JRT-PROPERTY-CASES
 TYPED-VARIABLE JRT-PROPERTY-RUN PROP:config
 
-: JRT-C+ ( n ^VEC:vector<u8> -- ) VEC:PUSH c! ;
+: JRT-C+ ( n ^VEC:vector<u8> -- ) swap >U8 swap VEC:PUSH c! ;
 
 8 constant JRT-KEY-MOST
 20 constant JRT-MEMBERS-MOST
@@ -1262,7 +1262,7 @@ FUNCTION: JRT-SET-AFFINITY sched_setaffinity ( n n ^u8 -- i32 ) ;FUNCTION
    JRT-GET-CPU {: cpu:n :}
    cpu 0< s" sched_getcpu" JRT-CHECK
    JRT-MASK-BYTES 0 do 0 JRT-PIN-MASK i + c! loop
-   1 cpu 8 mod lshift  JRT-PIN-MASK cpu 8 / + c!
+   1 cpu 8 mod lshift >U8  JRT-PIN-MASK cpu 8 / + c!
    0 JRT-MASK-BYTES JRT-PIN-MASK JRT-SET-AFFINITY 0<> s" sched_setaffinity" JRT-CHECK ;
 
 : JRT-UNPIN ( -- )

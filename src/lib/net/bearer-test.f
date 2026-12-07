@@ -248,7 +248,7 @@ TASK:MIN-STACK TASK:TASK CLAIMER
 
 : FLAG! ( bool n -- )
    {: at:n :}
-   if [char] t else [char] f then
+   if [char] t else [char] f then >U8
    HELD at 1 SPAN:SUB SPAN:$ STR:DATA c! ;
 
 : HELD! ( str str n -- )
@@ -451,7 +451,7 @@ TASK:MIN-STACK TASK:TASK CLAIMER
 \ One signature byte changed, away from the last character's padding bits.
 : FLIP ( -- )
    TOKEN$ {: t:str :}  t STR:DATA t STR:LEN + 10 - {: at :}
-   at c@ [char] A = if [char] B else [char] A then at c!
+   at c@ [char] A = if [char] B else [char] A then >U8 at c!
    AUTHORIZE ;
 
 : CLAIMS ( str n str -- str )

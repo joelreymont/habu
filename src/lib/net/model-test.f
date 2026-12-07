@@ -3127,7 +3127,7 @@ variable PAUSED-RECORDS
 create PURPOSE-NAME 1 allot
 \ A one-letter purpose from "a"; its model and effort do not matter.
 : NTH-PURPOSE ( n -- )
-   [char] a + PURPOSE-NAME c!
+   [char] a + >U8 PURPOSE-NAME c!
    PURPOSE-NAME 1 >str s" entry-model" s" " s" " M MODEL:PURPOSE-MODEL! ;
 : SAME-PURPOSE ( n -- n ) s" extract" s" again" s" " s" " M MODEL:PURPOSE-MODEL! ;
 : EMPTY-MODEL ( n -- n ) s" y" s" " s" " s" " M MODEL:PURPOSE-MODEL! ;

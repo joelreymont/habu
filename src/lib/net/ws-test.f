@@ -312,7 +312,7 @@ TASK:MIN-STACK TASK:TASK STOP-TASK \ runs WS:STOP while this task answers a clos
    s STR:LEN SCRIPT-U +! ;
 
 : LOG-C ( n -- ) {: c:n :}
-   c SCRIPT-BUF SCRIPT-U @ SPAN:U8!
+   c >U8 SCRIPT-BUF SCRIPT-U @ SPAN:U8!
    1 SCRIPT-U +! ;
 
 : LOG-LINE ( str -- )
@@ -373,9 +373,9 @@ TASK:MIN-STACK TASK:TASK STOP-TASK \ runs WS:STOP while this task answers a clos
    HB-TARGET-MACOS? if SOCKADDR-N PEER-SA 0 SPAN:U8! 2 PEER-SA 1 SPAN:U8!
    else 2 PEER-SA 0 SPAN:U8! then
    HTTP:PORT {: port:n :}
-   port 8 rshift $FF and PEER-SA 2 SPAN:U8!
-   port $FF and PEER-SA 3 SPAN:U8!
-   4 0 ?do LOOPBACK 3 i - 8 * rshift $FF and PEER-SA i 4 + SPAN:U8! loop ;
+   port 8 rshift >U8 PEER-SA 2 SPAN:U8!
+   port >U8 PEER-SA 3 SPAN:U8!
+   4 0 ?do LOOPBACK 3 i - 8 * rshift >U8 PEER-SA i 4 + SPAN:U8! loop ;
 
 \ The socket is non-blocking, so its connect completes when POLL finds it
 \ writable; an error or hang-up there is a failed connect.
@@ -394,7 +394,7 @@ TASK:MIN-STACK TASK:TASK STOP-TASK \ runs WS:STOP while this task answers a clos
 \ ones take a whole push into the kernel, where no byte waits in WS's queue.
 : SOCKET-OPT! ( n n n -- n )
    {: fd:n opt:n val:n :}
-   4 0 ?do val i 8 * rshift $FF and OPT-VAL i SPAN:U8! loop
+   4 0 ?do val i 8 * rshift >U8 OPT-VAL i SPAN:U8! loop
    fd OS-SOCKET:SOL-SOCKET opt OPT-VAL SPAN:$ OS-SOCKET:OPTION! ;
 
 \ PEER-RCVBUF and the server end's SERVER-SNDBUF hold from the first byte. The
@@ -527,7 +527,7 @@ TASK:MIN-STACK TASK:TASK STOP-TASK \ runs WS:STOP while this task answers a clos
    s STR:LEN 2 / {: k:n :}
    k 0 ?do
       s STR:DATA i 2 * + c@ NIBBLE 4 lshift
-      s STR:DATA i 2 * + 1+ c@ NIBBLE or $FF and
+      s STR:DATA i 2 * + 1+ c@ NIBBLE or >U8
       RAW-BUF i SPAN:U8!
    loop
    RAW-BUF k SPAN:TAKE SPAN:$ ;
@@ -537,8 +537,8 @@ TASK:MIN-STACK TASK:TASK STOP-TASK \ runs WS:STOP while this task answers a clos
    conn s BYTES SEND-RAW ;
 
 : STATUS$ ( n -- str ) {: code:n :}
-   code 8 rshift $FF and STATUS-BUF 0 SPAN:U8!
-   code $FF and STATUS-BUF 1 SPAN:U8!
+   code 8 rshift >U8 STATUS-BUF 0 SPAN:U8!
+   code >U8 STATUS-BUF 1 SPAN:U8!
    STATUS-BUF SPAN:$ ;
 
 : KEEP-HEADER ( WS:header n -- bool ) {: h size:n :}
@@ -2286,7 +2286,7 @@ TASK:MIN-STACK TASK:TASK STOP-TASK \ runs WS:STOP while this task answers a clos
    dir s" transcript.txt" SCRIPT-PATH-BUF FS:JOIN-PATH SCRIPT-PATH-U ! ;
 
 : FILL-BUFFERS ( -- )
-   BUF-CAP 0 ?do i 31 * 7 + $FF and PATTERN i SPAN:U8! loop
+   BUF-CAP 0 ?do i 31 * 7 + >U8 PATTERN i SPAN:U8! loop
    PUSH-BYTE PUSH-BUF SPAN:FILL
    HANDLER-BYTE HANDLER-BUF SPAN:FILL
    $C3 NOT-UTF8 0 SPAN:U8!

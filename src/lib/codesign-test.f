@@ -285,7 +285,7 @@ create CST-IMG-B 128 allot
 : CST-BLOB ( n n ^u8 n -- ) {: magic:n fill:n a:^ off:n :}
    magic a off + BE:U32!
    16 a off + 4 + BE:U32!
-   8 0 ?do fill i + a off CST-BLOB-HEAD + i + + c! loop ;
+   8 0 ?do fill i + >U8 a off CST-BLOB-HEAD + i + + c! loop ;
 
 : CST-SUPERBLOB ( ^u8 -- ) {: a:^ :}
    $FADE0CC0 a CST-SIG-OFF + BE:U32!
@@ -309,7 +309,7 @@ create CST-IMG-B 128 allot
    16 a 36 + LE:U32!
    sig a 40 + LE:U32!
    CST-SIG-BYTES a 44 + LE:U32!
-   CST-SIG-OFF CST-CODE-OFF - 0 ?do i 1 + a CST-CODE-OFF + i + c! loop
+   CST-SIG-OFF CST-CODE-OFF - 0 ?do i 1 + >U8 a CST-CODE-OFF + i + c! loop
    a CST-SUPERBLOB ;
 
 \ A header and one 8-byte LC_CODE_SIGNATURE that ends the image; the bytes
@@ -333,7 +333,7 @@ create CST-IMG-B 128 allot
    CST-IMG-B cmd sig CST-IMAGE ;
 
 : CST-FLIP ( n -- ) {: off:n :}
-   CST-IMG-B off + c@ 1 xor CST-IMG-B off + c! ;
+   CST-IMG-B off + c@ 1 xor >U8 CST-IMG-B off + c! ;
 
 : CST-SAME-IMAGE? ( n -- bool ) {: bu:n :}
    CST-IMG-A CST-IMG-BYTES >str CST-IMG-B bu >str

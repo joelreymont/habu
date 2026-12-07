@@ -473,7 +473,7 @@ $40 BUFFER: NAMED
    {: k:n :}
    s" __Host-signin-" NAMED COPY {: p:n :}
    SECRET-LEN 0 ?do [char] A NAMED p + i + c! loop
-   [char] 0 k + NAMED p + c!
+   [char] 0 k + >U8 NAMED p + c!
    NAMED p SECRET-LEN + >str ;
 
 : CROWDED ( -- )

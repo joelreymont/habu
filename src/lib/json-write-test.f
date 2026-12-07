@@ -306,7 +306,7 @@ $80 constant JWT-EVERY-N
    key if JSON:WRITE-KEY else JSON:WRITE-STRING then ;
 
 : JWT-EVERY ( bool -- ) {: key:bool :}
-   JWT-EVERY-N 0 ?do i JWT-LARGE-CHUNK i + c! loop
+   JWT-EVERY-N 0 ?do i >U8 JWT-LARGE-CHUNK i + c! loop
    JWT-OPEN-A key JWT-EVERY-EMIT JSON:WRITTEN$ {: f:str :}
    JWT-GROW-OPEN s" pre" JSON:WRITE-RAW key JWT-EVERY-EMIT
    JSON:WRITTEN$ {: g:str :}
@@ -425,7 +425,7 @@ $80 constant JWT-EVERY-N
    then
    c 6 JWT-STR-CONT PROP:BUF-C+  c 0 JWT-STR-CONT PROP:BUF-C+ ;
 
-: JWT-STR-PUT ( n -- ) JWT-STR-WANT @ VEC:PUSH c! ;
+: JWT-STR-PUT ( n -- ) >U8 JWT-STR-WANT @ VEC:PUSH c! ;
 
 : JWT-STR-HEX ( n -- n ) dup 10 < if 48 + else 87 + then ;
 

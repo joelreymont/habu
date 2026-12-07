@@ -48,7 +48,7 @@ TYPED-VARIABLE WHO WS:sender
    s STR:LEN 2 / {: k:n :}
    k 0 ?do
       s STR:DATA i 2 * + c@ NIBBLE 4 lshift
-      s STR:DATA i 2 * + 1+ c@ NIBBLE or $FF and
+      s STR:DATA i 2 * + 1+ c@ NIBBLE or >U8
       STAGED i SPAN:U8!
    loop
    k STAGED-LEN !
@@ -232,7 +232,7 @@ TYPED-VARIABLE WHO WS:sender
 : MASK-OK? ( -- bool )
    0 KEY-MAX 32 NEAR {: key:n :}
    PAYLOAD-MAX 1+ PROP:RND% {: len:n :}
-   len 0 ?do 256 PROP:RND% $FF and CLEAR i SPAN:U8! loop
+   len 0 ?do 256 PROP:RND% >U8 CLEAR i SPAN:U8! loop
    s" key " key PROP:NOTE-N  s" payload " PROP:NOTE  len CLEAR$ HEX$ PROP:NOTE
    len CLEAR$ STAGED SPAN:COPY
    key STAGED len SPAN:TAKE WS:MASK
@@ -253,7 +253,7 @@ TYPED-VARIABLE WHO WS:sender
    E-SPAN-LENGTH TTHROWSQ ;
 
 : RESERVED-OPCODE ( n -- ) {: b:n :}
-   b $FF and STAGED 0 SPAN:U8!
+   b >U8 STAGED 0 SPAN:U8!
    1 STAGED-LEN !
    WS-SENDER:SERVER WHO !
    LEN-MAX BOUND !

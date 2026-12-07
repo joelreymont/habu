@@ -71,7 +71,7 @@ create SIG MAX-BYTES allot
 variable SIG-LEN
 variable SIG-POWER
 
-: SIG+ ( n -- ) {: c:n :}
+: SIG+ ( u8 -- ) {: c:u8 :}
    SIG-LEN @ 0= c $30 = and if exit then
    c SIG SIG-LEN @ + c!  SIG-LEN @ 1+ SIG-LEN ! ;
 

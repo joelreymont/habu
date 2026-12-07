@@ -492,8 +492,8 @@ AIO:GROUP PASS-GROUP
    FAN-DURING @ BASE-THREADS @ FAN-TASKS + T=
    FAN-TASKS 0 ?do FAN-R CELL-VIEW i SLOT FAN-W CELL-VIEW i SLOT PIPE-CLOSE loop ;
 
-: PAT-C ( n -- n )
-   PAT-MOD mod ;
+: PAT-C ( n -- u8 )
+   PAT-MOD mod >U8 ;
 
 : PAT-FILL ( ^u8 -- ) {: buf :}
    BUF-N 0 ?do i PAT-C buf i + c! loop ;

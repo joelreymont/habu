@@ -126,7 +126,7 @@ variable SOCK-S
 \ A datagram whose every byte says where in the datagram it was, so a truncated
 \ answer can be checked to be the datagram's first bytes.
 : PAT-FILL ( -- )
-   PAYLOAD-N 0 do i 7 * 3 + $FF and SEND-BUF i + c! loop ;
+   PAYLOAD-N 0 do i 7 * 3 + >U8 SEND-BUF i + c! loop ;
 
 
 : PAT? ( str -- bool ) {: got:str :}

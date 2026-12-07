@@ -237,8 +237,8 @@ create LONG-SRC 1048600 allot
 131072 constant MOST-WHOLE
 
 \ v gains n copies of the digit.
-: REPEATED ( ^VEC:vector<u8> n n -- )
-   {: v:^ ch:n k:n :}
+: REPEATED ( ^VEC:vector<u8> u8 n -- )
+   {: v:^ ch:u8 k:n :}
    k 0 ?do ch v VEC:PUSH c! loop ;
 
 \ A sum past 131072 whole digits is rejected and X keeps its value; one at
@@ -389,7 +389,7 @@ TYPED-VARIABLE W ^DECIMAL:number
 
 : BYTES ( -- ^VEC:vector<u8> ) HEAP:ALLOCATOR 0 [type] u8 VEC:NEW ;
 
-: PUT ( n ^VEC:vector<u8> -- ) VEC:PUSH c! ;
+: PUT ( n ^VEC:vector<u8> -- ) swap >U8 swap VEC:PUSH c! ;
 
 : EMPTY ( ^VEC:vector<u8> -- ) 0 VEC:RESIZE ;
 
@@ -397,9 +397,9 @@ TYPED-VARIABLE W ^DECIMAL:number
 : DIGIT ( -- n )
    14 PROP:RND% dup 9 > if 11 > if 0 else 9 then then ;
 
-: COLUMN ( ^VEC:vector<u8> n -- n )
+: COLUMN ( ^VEC:vector<u8> n -- u8 )
    {: v:^ at:n :}
-   at 0 <  at v VEC:COUNT >=  or if 0 else v at VEC:AT c@ then ;
+   at 0 <  at v VEC:COUNT >=  or if 0 else v at VEC:AT c@ then >U8 ;
 
 \ The highest nonzero column, -1 for zero.
 : TOP ( ^VEC:vector<u8> -- n )
@@ -543,7 +543,7 @@ TYPED-VARIABLE W ^DECIMAL:number
    A @ VEC:COUNT 0 ?do A @ i COLUMN B @ PUT loop
    A @ VEC:COUNT 1+ PROP:RND% {: at:n :}
    at B @ VEC:COUNT = if 0 B @ PUT then
-   B @ at COLUMN  1+ 9 PROP:RND% +  10 mod  B @ at VEC:AT c! ;
+   B @ at COLUMN  1+ 9 PROP:RND% +  10 mod >U8  B @ at VEC:AT c! ;
 
 : SAME-BOTH ( bool -- )
    {: want:bool :}
@@ -600,9 +600,9 @@ TYPED-VARIABLE W ^DECIMAL:number
       A @ i COLUMN {: d:n :}
       0 B @ VEC:COUNT 0 ?do
          R @ j i + COLUMN +  B @ i COLUMN d * +
-         dup 10 mod  R @ j i + VEC:AT c!  10 /
+         dup 10 mod >U8  R @ j i + VEC:AT c!  10 /
       loop
-      R @ i B @ VEC:COUNT + VEC:AT c!
+      >U8 R @ i B @ VEC:COUNT + VEC:AT c!
    loop ;
 
 : DRAW-COLUMNS ( ^VEC:vector<u8> -- )
@@ -635,7 +635,7 @@ TYPED-VARIABLE W ^DECIMAL:number
       v at COLUMN 9 = if
          0 v at VEC:AT c!  at 1+ false
       else
-         v at COLUMN 1+  v at VEC:AT c!  0 true
+         v at COLUMN 1+ >U8  v at VEC:AT c!  0 true
       then
    until drop ;
 
@@ -689,13 +689,13 @@ TYPED-VARIABLE W ^DECIMAL:number
    0 v VEC:COUNT 0 ?do
       v i COLUMN  w i COLUMN -  swap -
       dup 0 < if 10 + 1 else 0 then
-      swap v i VEC:AT c!
+      swap >U8 v i VEC:AT c!
    loop drop ;
 
 : TWICE ( ^VEC:vector<u8> -- )
    {: v:^ :}
    0 v VEC:COUNT 0 ?do
-      v i COLUMN 2 * +  dup 10 mod  v i VEC:AT c!  10 /
+      v i COLUMN 2 * +  dup 10 mod >U8  v i VEC:AT c!  10 /
    loop
    dup 0<> if v PUT else drop then ;
 
@@ -708,7 +708,7 @@ TYPED-VARIABLE W ^DECIMAL:number
    k 0 ?do
       REST @ 1 RAISE  A @ k 1- i - COLUMN  REST @ 0 VEC:AT c!
       0 begin REST @ B @ AT-LEAST? while REST @ B @ LESS 1+ repeat
-      R @ k 1- i - VEC:AT c!
+      >U8 R @ k 1- i - VEC:AT c!
       REST @  REST @ TOP 1+  VEC:RESIZE
    loop
    REST @ TWICE  REST @ B @ AT-LEAST? if R @ PLUS-ONE then ;

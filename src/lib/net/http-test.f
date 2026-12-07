@@ -1053,7 +1053,7 @@ variable BODY-UNTAKEN              \ nonzero: LATE-BODY's read took no late budg
    REQ-U @ bytes STR:LEN + REQ-U ! ;
 
 
-: REQ-FILL ( n n -- ) {: byte:n count:n :}
+: REQ-FILL ( u8 n -- ) {: byte:u8 count:n :}
    REQ-U @ count + REQ-CAP > if E-BOOM throw then
    count 0 ?do byte REQ-BUF REQ-U @ i + SPAN:U8! loop
    REQ-U @ count + REQ-U ! ;
@@ -1118,7 +1118,7 @@ $32 constant SPLIT-MS             \ long enough for the server to read the first
    SCRIPT-U @ bytes STR:LEN + SCRIPT-U ! ;
 
 
-: SCRIPT+C ( n -- ) {: byte:n :}
+: SCRIPT+C ( u8 -- ) {: byte:u8 :}
    byte SCRIPT-BUF SCRIPT-U @ SPAN:U8!
    SCRIPT-U @ 1+ SCRIPT-U ! ;
 
@@ -2565,7 +2565,7 @@ variable V6-TARGET
    T-LABEL-CLEAR ;
 
 
-: LONG-RUN+ ( n ^VEC:vector<u8> -- ) {: byte:n ask:^ :}
+: LONG-RUN+ ( u8 ^VEC:vector<u8> -- ) {: byte:u8 ask:^ :}
    LONG-RUN-BYTES 0 ?do byte ask VEC:PUSH c! loop ;
 
 

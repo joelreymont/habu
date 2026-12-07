@@ -52,7 +52,7 @@ TYPED-VARIABLE IJT-IN ^VEC:vector<u8>
 TYPED-VARIABLE IJT-WANT ^VEC:vector<u8>
 TYPED-VARIABLE IJT-NOTE ^VEC:vector<u8>
 
-: IJT-C+ ( n ^VEC:vector<u8> -- ) VEC:PUSH c! ;
+: IJT-C+ ( n ^VEC:vector<u8> -- ) swap >U8 swap VEC:PUSH c! ;
 : IJT-B+ ( n -- ) IJT-IN @ IJT-C+ ;
 : IJT-S+ ( n -- ) IJT-WANT @ UTF8:APPEND-SCALAR ;
 

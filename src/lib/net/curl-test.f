@@ -432,7 +432,7 @@ TASK:MIN-STACK TASK:TASK GATE-TASK      \ the plain peer again, for PUBLIC-ONLY!
 
 : RES-C+ ( n -- ) {: c:n :}
    RES-U @ RES-CAP >= if E-STR-CAPACITY throw then
-   c RES-BUF RES-U @ + c!
+   c >U8 RES-BUF RES-U @ + c!
    RES-U @ 1+ RES-U ! ;
 
 
@@ -449,7 +449,7 @@ TASK:MIN-STACK TASK:TASK GATE-TASK      \ the plain peer again, for PUBLIC-ONLY!
 : NUM-BUILD ( n -- ) {: value:n :}    \ least significant digit first
    0 NUM-N !
    value begin dup 0 > while
-      dup 10 mod $30 + NUM-BUF NUM-N @ + c!
+      dup 10 mod $30 + >U8 NUM-BUF NUM-N @ + c!
       NUM-N @ 1+ NUM-N !
       10 /
    repeat drop ;
@@ -2057,7 +2057,7 @@ HB-TARGET-WINDOWS? [if]
 
 : HUGE-FILL ( -- )
    SENT-BYTES {: p :}
-   HUGE-U 0 do i HUGE-PERIOD mod p i + c! loop ;
+   HUGE-U 0 do i HUGE-PERIOD mod >U8 p i + c! loop ;
 
 
 : HUGE-PERFORM ( CURL:handle ^VEC:vector<u8> -- )

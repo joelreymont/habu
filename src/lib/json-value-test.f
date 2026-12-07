@@ -374,7 +374,7 @@ TYPED-VARIABLE DOC ^VEC:vector<u8>
 TYPED-VARIABLE WANT ^VEC:vector<u8>
 TYPED-VARIABLE WALKED ^VEC:vector<u8>
 
-: DOC-C+ ( n -- )  DOC @ VEC:PUSH c! ;
+: DOC-C+ ( n -- )  >U8 DOC @ VEC:PUSH c! ;
 : DOC-LEN ( -- n )  DOC @ VEC:COUNT ;
 
 \ Appends the tag, DOC's bytes from `from` to its end, and a `;` to WANT.

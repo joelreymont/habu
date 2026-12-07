@@ -142,7 +142,7 @@ create LEAF NAME-LEN allot
 : LONG! ( n -- )
    {: k:n :}
    NAME-LEN 0 do [char] n LEAF i + c! loop
-   [char] a k + LEAF NAME-LEN 1 - + c!
+   [char] a k + >U8 LEAF NAME-LEN 1 - + c!
    ROOT$ LEAF NAME-LEN >str LONG FS:JOIN-PATH LONG-U ! ;
 
 : DRAINS ( -- )

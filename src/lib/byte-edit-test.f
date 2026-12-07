@@ -95,7 +95,7 @@ variable WRONG-CODES
 
 : ORIGINAL-DRAW ( -- )
    0 begin dup ORIGINAL-MOST <  4 PROP:MORE?  and while
-      26 PROP:RND% [char] a +  over ORIGINAL + c!  1+
+      26 PROP:RND% [char] a + >U8  over ORIGINAL + c!  1+
    repeat ORIGINAL-LEN ! ;
 
 : MODEL-RESET ( -- )
@@ -108,7 +108,7 @@ variable WRONG-CODES
 : PUT-DRAW ( -- str )
    POOL POOL-LEN @ + {: base:^ :}
    0 begin dup PUT-MOST <  3 PROP:MORE?  and while
-      26 PROP:RND% [char] A +  over base + c!  1+
+      26 PROP:RND% [char] A + >U8  over base + c!  1+
    repeat {: k:n :}
    POOL-LEN @ k + POOL-LEN !
    base k >str ;

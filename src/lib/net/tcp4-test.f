@@ -366,7 +366,7 @@ HB-TARGET-LINUX? 0= [if]
 
 
 : FILL-PATTERN ( str -- ) {: bytes:str :}
-   bytes STR:LEN 0 ?do i PATTERN-MOD mod bytes STR:DATA i + c! loop ;
+   bytes STR:LEN 0 ?do i PATTERN-MOD mod >U8 bytes STR:DATA i + c! loop ;
 
 
 : FLOOD ( -- ^u8 )

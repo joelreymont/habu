@@ -84,11 +84,11 @@ TASK:MIN-STACK TASK:TASK WRITER
 
 \ ---- the source --------------------------------------------------------------
 
-: PUT-BYTES ( n n -- ) {: len:n c:n :}
+: PUT-BYTES ( n u8 -- ) {: len:n c:u8 :}
    len 0 ?do c SRC SRC-LEN @ + i + c! loop
    SRC-LEN @ len + SRC-LEN ! ;
 
-: PUT-LINE ( n n -- )
+: PUT-LINE ( n u8 -- )
    PUT-BYTES
    LF SRC SRC-LEN @ + c!
    SRC-LEN @ 1+ SRC-LEN ! ;

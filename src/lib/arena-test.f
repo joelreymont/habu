@@ -110,8 +110,8 @@ variable ORDER                     \ the ids actions saw in run order, a digit e
 
 : NOTE ( ^u8 -- ) c@ ORDER @ 10 * + ORDER ! ;
 
-: TAGGED ( ^ARENA:arena n -- )
-   {: a:^ id:n :}
+: TAGGED ( ^ARENA:arena u8 -- )
+   {: a:^ id:u8 :}
    a 8 [: NOTE ;] ARENA:ALLOC-DISPOSE drop id swap c! ;
 
 
@@ -135,7 +135,7 @@ variable ORDER                     \ the ids actions saw in run order, a digit e
    fn 5 T=
    first fn >str ZEROED? TTRUE
    first ALIGNED? TTRUE
-   5 0 do i 1+ first i + c! loop
+   5 0 do i 1+ >U8 first i + c! loop
    a 1000 ARENA:ALLOC {: prev:^ pn:n :}
    prev first - 8 T=
    prev pn >str FILL-FF
@@ -1100,7 +1100,7 @@ variable HEAD                      \ an empty arena's position: its record's byt
 : TICK ( -- n ) CLOCK @ 1+ dup CLOCK ! ;
 : EXTENT ( n -- n ) CELL 1- + CELL negate and ;
 : SPREAD ( n -- n ) $FF and $0101010101010101 * ;
-: NEW-TAG ( -- n ) NEXT-TAG @ 255 mod 1+ dup NEXT-TAG ! ;
+: NEW-TAG ( -- u8 ) NEXT-TAG @ 255 mod 1+ dup NEXT-TAG ! >U8 ;
 : ROOM? ( -- bool ) PIECE-N @ PIECE-CAP < ;
 : HANDLE ( n -- ^ARENA:arena ) NODES NODE-ARENA @ ;
 
@@ -1134,8 +1134,8 @@ variable HEAD                      \ an empty arena's position: its record's byt
    {: p:^ len:n tag:n :}
    p c@ tag =  p len + 1- c@ tag = and ;
 
-: FILL-TAG ( ^u8 n n -- )
-   {: p:^ len:n tag:n :}
+: FILL-TAG ( ^u8 n u8 -- )
+   {: p:^ len:n tag:u8 :}
    tag p len SPAN:MAKE SPAN:FILL ;
 
 
@@ -1331,7 +1331,7 @@ variable HEAD                      \ an empty arena's position: its record's byt
 
 : ADD-BLOCK ( ^u8 n n -- )
    {: p:^ len:n k:n :}
-   NEW-TAG {: tag:n :}
+   NEW-TAG {: tag:u8 :}
    p len tag FILL-TAG
    p len tag K-BLOCK k TICK ADD-PIECE ;
 
@@ -1368,7 +1368,7 @@ variable HEAD                      \ an empty arena's position: its record's byt
    {: r:^ q:^ new:n :}
    new r PIECE-LEN @ > if TICK r PIECE-BORN !  new r PIECE-MOST ! then
    q r PIECE-BASE !  new r PIECE-LEN !
-   NEW-TAG {: tag:n :}
+   NEW-TAG {: tag:u8 :}
    tag r PIECE-FILL !  q new tag FILL-TAG ;
 
 

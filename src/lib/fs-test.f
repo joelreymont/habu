@@ -146,7 +146,7 @@ create FS-TEST-READ-BUF FS-TEST-READ-CAP allot
 
 \ Fills dst[0,u) with c; FS-TEST-PARALLEL compares the bytes, so a wrong fill
 \ fails there.
-: FS-TEST-FILL ( ^u8 n n -- ) {: dst:^ u c :}
+: FS-TEST-FILL ( ^u8 n u8 -- ) {: dst:^ u c :}
    0 begin dup u < while
       c over dst + c!
       1+
@@ -825,7 +825,7 @@ TASK:MIN-STACK TASK:TASK FS-TEST-PAR-B-TASK
 : FS-TEST-PAR-WORK-B ( -- )
    FS-TEST-PAR-B FS-TEST-PAR-B-DATA FS-TEST-PAR-B-N FS-TEST-PAR-B-C FS-TEST-PAR-WORK ;
 
-: FS-TEST-PAR-WRITE ( str n n -- ) {: ps:str n c :}
+: FS-TEST-PAR-WRITE ( str n u8 -- ) {: ps:str n c :}
    FS-TEST-PAR-SEED n c FS-TEST-FILL
    ps FS-TEST-PAR-SEED n >str FS:WRITE-ALL
    ps FS:CLEANUP+ ;

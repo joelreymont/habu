@@ -79,7 +79,7 @@ TYPED-VARIABLE TARGET ^VEC:vector<u8>   \ the key the pointer names
 TYPED-VARIABLE ENTRIES ^VEC:vector<n>   \ ENTRY-CELLS per member
 TYPED-VARIABLE WANT ^VEC:vector<u8>     \ the bytes the pointer names
 
-: PUT ( n ^VEC:vector<u8> -- ) VEC:PUSH c! ;
+: PUT ( n ^VEC:vector<u8> -- ) swap >U8 swap VEC:PUSH c! ;
 
 : ENTRY@ ( n n -- n ) swap ENTRY-CELLS * + ENTRIES @ swap VEC:AT @ ;
 
