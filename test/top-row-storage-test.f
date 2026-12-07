@@ -27,6 +27,13 @@ TYPED-VARIABLE TS-HK [ -- ]
 : TS-RR ( r -- ) drop ;
 : TS-NN ( n -- ) drop ;
 TYPED-VARIABLE TS-SV str
+DYNAMIC-BUFFER TS-H u16
+DYNAMIC-BUFFER TS-Q u32
+DYNAMIC-BUFFER TS-CH char
+STRUCTURE tsnd DERIVE addr FIELD p n FIELD a u32 FIELD b u32 ;STRUCTURE
+DYNAMIC-BUFFER TS-NDB tsnd
+STRUCTURE tsbx<t> DERIVE addr FIELD c u8 FIELD d t FIELD e n ;STRUCTURE
+DYNAMIC-BUFFER TS-BXB tsbx<u32>
 : TS-SV-LEN ( -- n ) TS-SV @ str> nip ;
 : TS-SV-SET ( -- ) s" xyz" TS-SV ! ;
 
@@ -492,6 +499,51 @@ private
    [: s" TS-SV @ str> nip TS-V !  TS-SV @ str> drop c@ TS-BC c!" evaluate-closed ;] 0 TTHROWSQ
    TS-V @ 3 T=  TS-BC c@ 120 T= ;
 
+\ A `^u16` or `^u32` element moves its bytes at top level as in a body: a cell
+\ move would read the next element's bytes and overwrite them.
+: CASE-NARROW-STORAGE ( -- )
+   s" ! then @ through a ^u16 and a ^u32 element move their bytes" T-LABEL
+   CLEAR  8 TS-H-RESERVE  8 TS-Q-RESERVE
+   7 2 TS-H !  9 2 TS-Q !
+   [: s" $FFFF 1 TS-H !  1 TS-H @ TS-V !" evaluate-closed ;] 0 TTHROWSQ
+   TS-V @ $FFFF T=  2 TS-H @ 7 T=
+   [: s" $FFFFFFFF 1 TS-Q !  1 TS-Q @ TS-V !" evaluate-closed ;] 0 TTHROWSQ
+   TS-V @ $FFFFFFFF T=  2 TS-Q @ 9 T=
+   TS-H-RELEASE  TS-Q-RELEASE ;
+
+\ A `^char` element moves one byte at top level: a cell move would read and
+\ overwrite the elements after it.
+: CASE-CHAR-STORAGE ( -- )
+   s" ! then @ through a ^char element move one byte" T-LABEL
+   CLEAR  16 TS-CH-RESERVE
+   7 2 TS-CH !
+   [: s" $FF 1 TS-CH !  1 TS-CH @ TS-V !" evaluate-closed ;] 0 TTHROWSQ
+   TS-V @ $FF T=  2 TS-CH @ 7 T=
+   TS-CH-RELEASE ;
+
+: TS-ND-FIELDS ( n -- n n n ) {: k:n :}
+   k TS-NDB TSND:P @  k TS-NDB TSND:A @  k TS-NDB TSND:B @ ;
+
+: TS-BX-FIELDS ( n -- n n n ) {: k:n :}
+   k TS-BXB TSBX:C c@  k TS-BXB TSBX:D @  k TS-BXB TSBX:E @ ;
+
+\ A whole record moves each field at its place at top level as in a body: a
+\ tsnd and a tsbx<u32> lay 16 bytes, which a move of whole cells overruns.
+: CASE-RECORD-STORAGE ( -- )
+   s" @ then ! of a whole tsnd and tsbx<u32> move each field at its place" T-LABEL
+   CLEAR  3 TS-NDB-RESERVE  3 TS-BXB-RESERVE
+   7 0 TS-NDB TSND:P !  $11223344 0 TS-NDB TSND:A !  $55667788 0 TS-NDB TSND:B !
+   9 2 TS-NDB TSND:P !  $99 2 TS-NDB TSND:A !  $AA 2 TS-NDB TSND:B !
+   [: s" 0 TS-NDB @  1 TS-NDB !" evaluate-closed ;] 0 TTHROWSQ
+   1 TS-ND-FIELDS $55667788 T= $11223344 T= 7 T=
+   2 TS-ND-FIELDS $AA T= $99 T= 9 T=
+   $AB 0 TS-BXB TSBX:C c!  $11223344 0 TS-BXB TSBX:D !  7 0 TS-BXB TSBX:E !
+   $CD 2 TS-BXB TSBX:C c!  $55667788 2 TS-BXB TSBX:D !  9 2 TS-BXB TSBX:E !
+   [: s" 0 TS-BXB @  1 TS-BXB !" evaluate-closed ;] 0 TTHROWSQ
+   1 TS-BX-FIELDS 7 T= $11223344 T= $AB T=
+   2 TS-BX-FIELDS 9 T= $55667788 T= $CD T=
+   TS-NDB-RELEASE  TS-BXB-RELEASE ;
+
 : CASE-ACROSS-COLON ( -- )
    s" a pointer kept across a : definition is stored typed" T-LABEL
    CLEAR
@@ -594,6 +646,9 @@ public
    CASE-TICKED
    CASE-RETURN-ROW
    CASE-WIDE-STORAGE
+   CASE-NARROW-STORAGE
+   CASE-CHAR-STORAGE
+   CASE-RECORD-STORAGE
    CASE-ACROSS-COLON
    CASE-ACROSS-REQUIRE
    CASE-SIBLINGS

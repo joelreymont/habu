@@ -18,6 +18,7 @@ EXPORT TFAM:TFAM-CONSTRUCT-NODE
 EXPORT TFAM:TFAM-CONSTRUCT-STEP
 EXPORT TFAM:TFAM-CTOR-STEP?
 EXPORT TFAM:TFAM-ENUM?
+EXPORT TFAM:TFAM-INST-PLACES
 EXPORT TFAM:TFAM-MATCH-FAM
 EXPORT TFAM:TFAM-MATCH-NODE
 EXPORT TFAM:TFAM-MATCH-PAY
@@ -3620,6 +3621,7 @@ variable TG-GEN    variable TG-TERM-NAME
    TOP-RELEASE ;
 
 variable TOP-MOVE-N
+variable TOP-MOVE-PLACES
 
 : TOP-OPEN-TOP? ( -- bool )
    DCUR @ R-RES dup TAG S-PUSH <> IF drop RES-FALSE EXIT THEN
@@ -3668,23 +3670,38 @@ variable TOP-MOVE-N
    s" !" TOP-SPELLED? IF pre post - 1 - EXIT THEN
    pre post - ;
 
-\ An item of open width has no cell count to drop, so it is rejected at
-\ `drop`; otherwise a body's step judges the word. A rejection is placed at the
-\ source token the engine read last, the word as the program spells it.
+\ The resolved pointee of the pointer atop the row, true, when the word is `@`
+\ or `!` through one.
+: TOP-POINTEE ( -- n bool )
+   s" @" TOP-SPELLED?  s" !" TOP-SPELLED?  or 0= IF 0 RES-FALSE EXIT THEN
+   DCUR @ ROW-TOP-POINTEE ;
+
+\ `drop` of open width is rejected as spelled; a move takes its pointee's width
+\ after the step, a cell if raw; places follow the step, which clears them.
 : TOP-MOVE-STEP ( -- )
    s" drop" TOP-SPELLED? TOP-OPEN-TOP? and IF
       TOK-SPELL-A @ TOK-SPELL-U @ >str TOP-OPEN-DROP-REJECT
    THEN
    DCUR @ ROW-CELLS {: pre:n :}
+   TOP-POINTEE {: pt:n has:bool :}
+   pt has RAW-POINTEE? {: raw:bool :}
    TOP-WORD-STEP
-   pre DCUR @ ROW-CELLS TOP-MOVED TOP-MOVE-N ! ;
+   pre DCUR @ ROW-CELLS TOP-MOVED TOP-MOVE-N !
+   0 TOP-MOVE-PLACES !
+   has 0= raw or IF EXIT THEN
+   pt T-RES {: p:n :}
+   p STORAGE-BYTE-W {: bytes:n :}
+   bytes 0 <> IF bytes WF-SUBCELL-PLACE TOP-MOVE-PLACES ! EXIT THEN
+   p TFAM-INST-PLACES TOP-MOVE-PLACES ! ;
 
-: CHECKER-TOP-MOVE ( n -- n )
+\ The cells of the value moved, then the places column of a sub-cell pointee or
+\ a placed record, else 0, filed until the next step clears the check state.
+: CHECKER-TOP-MOVE ( n -- n n )
    {: live:n :}
    SRCLOC:TOKEN$ TOK-SPELL-U !  TOK-SPELL-A !
    ['] TOP-MOVE-STEP live TOP-STEP-LOAD
    CHECKER-TOP-SAVE
-   TOP-MOVE-N @ ;
+   TOP-MOVE-N @  TOP-MOVE-PLACES @ ;
 
 \ ---- a literal event: pushed onto the saved row ------------------------------
 \ A number, counted-string or character literal's cells have constant types, so

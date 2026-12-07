@@ -1182,8 +1182,16 @@ private
 \ TVK-NOMINAL: a var `=` compares by identity; NOMINAL-TAKES? says what it takes.
 \ Its facts tag is `newtype`: `nominal` tags a control fact.
 15 constant TVK-NOMINAL
-: TVK@ ( n -- n ) cells TVK + @ ;
-: TVK! ( n n -- ) cells TVK + ! ;
+\ MEM-CELL, a bit beside the kind in a var's TVK cell: a word compiled once
+\ stores the var as one cell, so no sub-cell type binds it.
+$100 constant MEM-CELL
+: KIND-CELL ( n -- ^n ) cells TVK + ;
+\ The kind in a TVK cell or a saved one, without MEM-CELL.
+: KIND-OF ( n -- n ) $FF and ;
+: TVK@ ( n -- n ) KIND-CELL @ KIND-OF ;
+: TVK! ( n n -- ) KIND-CELL dup @ MEM-CELL and rot or swap ! ;
+: MEM-CELL? ( n -- bool ) KIND-CELL @ MEM-CELL and 0 <> ;
+: MEM-CELL! ( n -- ) KIND-CELL dup @ MEM-CELL or swap ! ;
 : TVO@ ( n -- n ) cells TVO + @ ;
 : TVO! ( n n -- ) cells TVO + ! ;
 : TVI@ ( n -- n ) cells TVI + @ ;
@@ -1197,22 +1205,25 @@ private
    dup TVK-ANY = over TVK-STORED = or swap TVK-ADDR = or ;
 \ Permanent (untrailed) marks for build-time contexts (prim and signature build,
 \ freshening); unification uses the trailed TVK-RAISE-TO.
-: TVK-RAW! ( n -- ) TVK-RAW swap cells TVK + ! ;
-: TVK-NULL! ( n -- ) TVK-NULL swap cells TVK + ! ;
-: TVK-DBASE! ( n -- ) TVK-DBASE swap cells TVK + ! ;
-: TVK-OFF! ( n -- ) TVK-OFF swap cells TVK + ! ;
-: TVK-SCOPE! ( n -- ) TVK-SCOPE swap cells TVK + ! ;
-: TVK-REGION! ( n -- ) TVK-REGION swap cells TVK + ! ;
-: TVK-CELL! ( n -- ) TVK-CELL swap cells TVK + ! ;
-: TVK-BASE-ONLY! ( n -- ) TVK-BASE-ONLY swap cells TVK + ! ;
-: TVK-STORED! ( n -- ) TVK-STORED swap cells TVK + ! ;
-: TVK-ADDR! ( n -- ) TVK-ADDR swap cells TVK + ! ;
-: TVK-MOVED! ( n -- ) TVK-MOVED swap cells TVK + ! ;
-: TVK-NOMINAL! ( n -- ) TVK-NOMINAL swap cells TVK + ! ;
-: TVK-UNSIZED! ( n -- ) TVK-UNSIZED swap cells TVK + ! ;
+: TVK-RAW! ( n -- ) TVK-RAW swap TVK! ;
+: TVK-NULL! ( n -- ) TVK-NULL swap TVK! ;
+: TVK-DBASE! ( n -- ) TVK-DBASE swap TVK! ;
+: TVK-OFF! ( n -- ) TVK-OFF swap TVK! ;
+: TVK-SCOPE! ( n -- ) TVK-SCOPE swap TVK! ;
+: TVK-REGION! ( n -- ) TVK-REGION swap TVK! ;
+: TVK-CELL! ( n -- ) TVK-CELL swap TVK! ;
+: TVK-BASE-ONLY! ( n -- ) TVK-BASE-ONLY swap TVK! ;
+: TVK-STORED! ( n -- ) TVK-STORED swap TVK! ;
+: TVK-ADDR! ( n -- ) TVK-ADDR swap TVK! ;
+: TVK-MOVED! ( n -- ) TVK-MOVED swap TVK! ;
+: TVK-NOMINAL! ( n -- ) TVK-NOMINAL swap TVK! ;
+: TVK-UNSIZED! ( n -- ) TVK-UNSIZED swap TVK! ;
 : MOVE-KIND? ( n -- bool ) dup TVK-MOVED = swap TVK-UNSIZED = or ;
 \ The kind an effect stores: an UNSIZED var nothing named is one cell.
 : PUBLISH-KIND ( n -- n ) dup TVK-UNSIZED = IF drop TVK-MOVED THEN ;
+\ The kind var id's effect node saves, MEM-CELL included.
+: SAVED-KIND ( n -- n ) {: id:n :}
+   id TVK@ PUBLISH-KIND  id MEM-CELL? IF MEM-CELL or THEN ;
 
 \ A meet keeps the stricter of ADDR < STORED < ANY < CELL < NOMINAL < NULL <
 \ DBASE < RAW. Row kinds rank 0: no row var meets a type var.
@@ -1542,14 +1553,20 @@ PTR-VARIABLE FAIL-REC-P   variable FAIL-REC-CAP   variable FAIL-N
 : TVK-RAISE-TO ( n n -- ) {: id:n kind:n :}
    id TVK@ kind TVK-MEET
    dup id TVK@ = IF drop EXIT THEN
-   id TVK@  id 2 TRAIL-LINK
-   id cells TVK + ! ;
+   id KIND-CELL @  id 2 TRAIL-LINK
+   id TVK! ;
 
 \ Sets var id's kind, trailed, even below its meet.
 : TVK-LOWER-TO ( n n -- ) {: id:n kind:n :}
    id TVK@ kind = IF EXIT THEN
-   id TVK@  id 2 TRAIL-LINK
-   kind id cells TVK + ! ;
+   id KIND-CELL @  id 2 TRAIL-LINK
+   kind id TVK! ;
+
+\ Sets var id's MEM-CELL bit, trailed.
+: MEM-CELL-RAISE ( n -- ) {: id:n :}
+   id MEM-CELL? IF EXIT THEN
+   id KIND-CELL @  id 2 TRAIL-LINK
+   id MEM-CELL! ;
 
 : NSCOPE-RAISE-TO ( n n -- ) {: id:n state:n :}
    id NSCOPE-OF {: old:n :}
@@ -1954,7 +1971,9 @@ defer TFAM-PKG-XT ( n -- str )                     \ family id -> declaring pack
 defer REG-EXT-AOT-FAMILY-NAME-XT ( n -- str )      \ canonical persisted family spelling
 defer PKG-LIVE-XT ( -- str bool )                  \ authenticated engine open package name
 defer TFAM-WIDTH-XT ( n -- n )                           \ declared logical width in stack cells, params-as-cells
-defer TFAM-INST-WIDTH-XT ( n -- n )                     \ INSTANTIATED logical width of a resolved layout term, arg-aware
+defer TFAM-INST-LAYOUT-XT ( n -- n n )                  \ resolved term -> INSTANTIATED width in stack cells, storage bytes (0 unless a product)
+defer TFAM-INST-PLACES-XT ( n -- n )                    \ resolved term -> places column of its cells in its storage, 0 when each lies at its cell
+defer TFAM-INST-STRIDE?-XT ( n -- bool )                \ resolved layout term steps by its family's committed stride
 defer TFAM-WIDTH-SLOT-XT ( n n -- bool )                \ family id + arg slot -> the instantiated width READS that slot
 defer TFAM-SCOPE-SLOT-XT ( n n -- bool )                \ family id + arg slot -> a scope parameter
 defer TFAM-REGION-SLOT-XT ( n n -- bool )               \ family id + arg slot -> a region identity
@@ -2440,7 +2459,9 @@ variable EXT-REDX-FAM   0 EXT-REDX-FAM !
    [: drop s" " ;] is TFAM-PKG-XT
    [: drop s" " ;] is REG-EXT-AOT-FAMILY-NAME-XT
    [: drop 1 ;] is TFAM-WIDTH-XT
-   [: PARAM>FAM TFAM-WIDTH@* ;] is TFAM-INST-WIDTH-XT
+   [: PARAM>FAM TFAM-WIDTH@* 0 ;] is TFAM-INST-LAYOUT-XT
+   [: drop 0 ;] is TFAM-INST-PLACES-XT
+   [: drop RES-TRUE ;] is TFAM-INST-STRIDE?-XT
    [: 2drop RES-TRUE ;] is TFAM-WIDTH-SLOT-XT
    [: 2drop RES-FALSE ;] is TFAM-SCOPE-SLOT-XT
    [: 2drop RES-FALSE ;] is TFAM-REGION-SLOT-XT
@@ -4419,6 +4440,7 @@ SCRATCH{
 102 constant MD-ONE-CELL     \ a one-cell variable met a declared (T-PARAM) type
 103 constant MD-OFF-STEP     \ a stepped pointee's variable met a layout type
 110 constant MD-MOVED-LINEAR \ a MOVED variable met a one-cell type, or an UNSIZED one a type, that may be linear
+124 constant MD-CELL-NARROW  \ a MEM-CELL variable met u8, u16, u32 or char
 variable CELL-HIT
 \ The type the variable met, set with CELL-HIT.
 variable CELL-HIT-TYPE
@@ -4458,7 +4480,7 @@ variable ONE-CELL-VAR
    r PARAM>FAM {: fam:n :}
    fam 0 < IF 1 EXIT THEN
    fam TFAM-LAYOUT?* 0= IF 1 EXIT THEN
-   r TFAM-INST-WIDTH-XT ;
+   r TFAM-INST-LAYOUT-XT drop ;
 
 : HIDDEN-PARAM? ( n -- bool ) {: t:n :}
    t T-UNSTALE {: r:n :}
@@ -5190,8 +5212,31 @@ variable XT-DECL
    k ANY-KIND?  k TVK-CELL = or  k MOVE-KIND? or  k TVK-NOMINAL = or 0= IF RES-TRUE EXIT THEN
    t PAY TVK-NOMINAL TVK-RAISE-TO RES-FALSE ;
 
+\ A sub-cell con's size in bytes, else 0.
+: STORAGE-BYTE-W ( n -- n ) {: t:n :}
+   t TAG T-CON <> IF 0 EXIT THEN
+   t PAY {: c:n :}
+   c CC-U8 = IF 1 EXIT THEN
+   c CC-CHAR = IF 1 EXIT THEN
+   c CC-U16 = IF 2 EXIT THEN
+   c CC-U32 = IF 4 EXIT THEN
+   0 ;
+
+\ A MEM-CELL var vid meets term: the mark rides onto a variable term, and a
+\ sub-cell con is rejected unless vid's kind is one a cell move never reached.
+: MEM-NARROW? ( n n -- bool ) {: vid:n term:n :}
+   vid MEM-CELL? 0= IF RES-FALSE EXIT THEN
+   term T-RES {: t:n :}
+   t ISVAR IF t PAY MEM-CELL-RAISE RES-FALSE EXIT THEN
+   t STORAGE-BYTE-W 0= IF RES-FALSE EXIT THEN
+   vid TVK@ {: k:n :}
+   k TVK-CELL =  k MOVE-KIND? or  k ANY-KIND? or 0= IF RES-FALSE EXIT THEN
+   MD-CELL-NARROW t vid CELL-HIT!
+   RES-TRUE ;
+
 : RAW-BLOCK? ( n n -- bool )
    {: vid:n term:n :}
+   vid term MEM-NARROW? IF RES-TRUE EXIT THEN
    vid TVK@ TVK-NOMINAL =  term NOMINAL-VAR? or IF vid term NOMINAL-BLOCK? EXIT THEN
    vid TVK@ TVK-BASE-ONLY =  term BASE-ONLY-VAR? or IF vid term BASE-ONLY-BLOCK? EXIT THEN
    vid term SCOPE-BLOCK? IF RES-TRUE EXIT THEN
@@ -6384,7 +6429,7 @@ private
 73 constant MD-FINALLY-CLEANUP \ a cleanup `finally` or a C2 invoke runs is not `[ -- ]` (CLEANUP-QUOT?, C2-FINISH-QUOT?)
 74 constant MD-CALLABLE-NARROW \ a callable stored or installed takes fewer types than the cell's or defer's effect (QCON-OK?)
 75 constant MD-CALLABLE-CHOSEN \ a callable installed takes types its word's caller or a quotation's runner chose (ROOT-HOLDER)
-76 constant MD-RECORD-AT-WIDE \ `record-at` met an instantiation wider than its family's declared width (RECORD-AT-STEP)
+76 constant MD-RECORD-AT-LAYOUT \ `record-at` met an instance whose storage size differs from its family's (RECORD-AT-STEP)
 77 constant MD-CONSTRUCT-WIDE \ a construct's instantiated variant is wider than the declared widest one
 78 constant MD-LINEAR-DROP   \ a step left fewer linear values than it found (LIN-REJECT)
 79 constant MD-LINEAR-COPY   \ a step left more linear values than it found (LIN-REJECT)
@@ -6419,6 +6464,7 @@ private
 117 constant MD-TYPE-SCOPE   \ it is open in a scope
 118 constant MD-TYPE-MEMBER  \ a member it holds by value names a variable other than its first outside a pointer
 120 constant MD-DOES-ENTRY   \ a does> clause may run the stated entry, so a word it creates may run it at build time
+125 constant MD-WHOLE-CELL   \ `atomic@`, `atomic-cas` or a one-cell store met a pointee of u16, u32 or char (WHOLE-CELL-REJECT)
 48 constant MD-LOOP-DEPTH    \ a loop's back edge or leave holds another data depth than its start (CF-CARRIED=)
 49 constant MD-LOOP-RDEPTH   \ a loop's back edge or leave holds another return depth than its start (CF-CARRIED=)
 50 constant MD-LOOP-CARRIED  \ a loop's back edge or leave carries a cell whose lineage differs or whose proof does not carry the entry's (CP-CARRIES?), at the same depths (CF-CARRIED=)
@@ -10353,9 +10399,10 @@ variable ROOT-SET-W
    ts s" noblock" STR:= IF ts SIG-NOBLOCK-TAG EXIT THEN
    ts TAG>KIND {: kind:n :}
    ts s" noscope" STR:= {: ns:bool :}
+   ts s" mem-cell" STR:= {: mc:bool :}
    ts SIG-NOLINEAR-WHY {: nl:n :}
    kind RVK-QUOT =  kind RVK-INFERRED =  or {: rk:bool :}
-   kind TVK-ANY =  ns 0=  and  nl 0=  and IF
+   kind TVK-ANY =  ns 0=  and  nl 0=  and  mc 0= and IF
       ts SIG-CTL-TAG 0= IF ts SGBAD-SYNTAX! THEN EXIT
    THEN
    NEXT-SIG-TOK {: l:str :}
@@ -10363,6 +10410,7 @@ variable ROOT-SET-W
    l rk 0=  ns rk or  TAG-VAR {: id:n :}
    id 0 < IF l SGBAD-SYNTAX! EXIT THEN
    ns IF id NSCOPE! EXIT THEN
+   mc IF id MEM-CELL! EXIT THEN
    nl 0 <> IF nl id NLINEAR! EXIT THEN
    kind id TVK! ;
 
@@ -10647,6 +10695,22 @@ variable LBI-ROW      \ the rejected stored type parsed and names a row: the row
    STORAGE-PARSE? 0= IF RES-FALSE EXIT THEN
    STORAGE-TERM-OK? ;
 
+\ A stored type's size and alignment in bytes: a sub-cell con its bytes, a
+\ product its storage size at CELL, any other type its cells at CELL.
+: T-STORE ( n -- n n ) {: t:n :}
+   t T-UNSTALE {: r:n :}
+   r STORAGE-BYTE-W {: w:n :}
+   w 0 <> IF w w EXIT THEN
+   r TAG T-PARAM = IF
+      r PARAM>FAM 0 >= IF
+         r TFAM-INST-LAYOUT-XT nip dup 0 > IF CELL EXIT THEN drop
+      THEN
+   THEN
+   r T-WIDTH CELL * CELL ;
+
+\ Exact for every type but a sub-cell con, which stores in fewer than a cell.
+: STORED-CELLS ( n -- n ) T-STORE drop CELL / ;
+
 \ The allocation-certificate gate. Ordinary unification never receives this
 \ authority.
 : CHECKER-LAYOUT-INFO ( str -- n n bool )
@@ -10656,15 +10720,12 @@ variable LBI-ROW      \ the rejected stored type parsed and names a row: the row
       LBI-T @ LAYOUT-MEM-OK? 0= IF 0 0 RES-FALSE EXIT THEN
    THEN
    ROW-FREE? 0= IF 0 0 RES-FALSE EXIT THEN
-   LBI-T @ PARAM>FAM  LBI-T @ T-WIDTH  RES-TRUE ;
+   LBI-T @ PARAM>FAM  LBI-T @ STORED-CELLS  RES-TRUE ;
 
-\ A sub-cell integer con is rejected as the direct stored type: a stored `u8`
-\ would mint `( -- ^u8 )`, and cell `@` over `^u8` is rejected.
-: STORAGE-SUBCELL-CON? ( n -- bool ) {: c:n :}
-   c CC-U8 = c CC-U16 = or c CC-U32 = or c CC-CHAR = or ;
+\ A con a fixed definer stores directly: any but a sub-cell one, whose bytes do
+\ not fill the cells the definer counts.
 : STORAGE-STRUCT-CON? ( n -- bool ) {: t:n :}
-   t TAG T-CON <> IF RES-FALSE EXIT THEN
-   t PAY STORAGE-SUBCELL-CON? 0= ;
+   t TAG T-CON =  t STORAGE-BYTE-W 0=  and ;
 \ A layout pointee's variable argument passes when NLINEAR restricts it.
 : STORAGE-PTR-POINTEE-OK? ( n -- bool ) {: t:n :}
    t NOM-SCALAR? IF RES-TRUE EXIT THEN
@@ -10680,15 +10741,15 @@ variable LBI-ROW      \ the rejected stored type parsed and names a row: the row
 : STORAGE-TYPED-PTR? ( n -- bool ) {: t:n :}
    t TAG T-PTR <> IF RES-FALSE EXIT THEN
    t PTR>INNER T-RES STORAGE-PTR-POINTEE-OK? ;
-: STORAGE-CELL-W ( -- n bool )   \ width in CELLS
+: STORAGE-CELL-W ( -- n bool )   \ storage in cells
    LBI-T @ SCOPED-TYPE? IF 0 RES-FALSE EXIT THEN
    LBI-T @ TAG T-QUOT = IF 1 RES-TRUE EXIT THEN
    LBI-T @ STORAGE-STRUCT-CON? IF 1 RES-TRUE EXIT THEN
-   LBI-T @ NOM-SCALAR? IF LBI-T @ T-WIDTH RES-TRUE EXIT THEN
-   LBI-T @ STORAGE-TYPED-PTR? IF LBI-T @ T-WIDTH RES-TRUE EXIT THEN
+   LBI-T @ NOM-SCALAR? IF LBI-T @ STORED-CELLS RES-TRUE EXIT THEN
+   LBI-T @ STORAGE-TYPED-PTR? IF LBI-T @ STORED-CELLS RES-TRUE EXIT THEN
    LBI-T @ LAYOUT-PARAM? 0= IF 0 RES-FALSE EXIT THEN
    LBI-T @ LAYOUT-MEM-OK? 0= IF 0 RES-FALSE EXIT THEN
-   LBI-T @ T-WIDTH RES-TRUE ;
+   LBI-T @ STORED-CELLS RES-TRUE ;
 
 \ The cells the type read into LBI-T takes, if it may be stored.
 : LBI-CELLS ( -- n bool )
@@ -10699,18 +10760,8 @@ variable LBI-ROW      \ the rejected stored type parsed and names a row: the row
    STORAGE-PARSE? 0= IF 0 RES-FALSE EXIT THEN
    LBI-CELLS ;
 
-\ Admissibility for the DYNAMIC definer, in bytes, because its accessor scales
-\ the index by the element width: the CHECKER-STORAGE-INFO surface plus `u8`,
-\ `u16` and `u32`, the sub-cell cons with an accessor pair (`c@`/`c!`,
-\ `w@`/`w!`, `l@`/`l!`). A sub-cell con's width in bytes, else 0.
-: STORAGE-BYTE-W ( n -- n ) {: t:n :}
-   t TAG T-CON <> IF 0 EXIT THEN
-   t PAY {: c:n :}
-   c CC-U8 = IF 1 EXIT THEN
-   c CC-U16 = IF 2 EXIT THEN
-   c CC-U32 = IF 4 EXIT THEN
-   0 ;
-
+\ DYNAMIC's admissibility in bytes, as its accessor scales the index by the
+\ element width: the CHECKER-STORAGE-INFO surface plus the sub-cell cons.
 : DYNAMIC-BYTES ( -- n bool )
    LBI-T @ STORAGE-BYTE-W {: w:n :}
    w 0 <> IF w RES-TRUE EXIT THEN
@@ -10721,10 +10772,8 @@ variable LBI-ROW      \ the rejected stored type parsed and names a row: the row
    STORAGE-RESOLVE? 0= IF 0 RES-FALSE EXIT THEN
    DYNAMIC-BYTES ROW-FREE ;
 
-\ LBI-T, if the type read into it may be stored as DYNAMIC stores it. The term
-\ is live until the next checker parse; its family name alone loses the
-\ arguments of an applied product such as entry<n>. A `u8`, `u16` or `u32`
-\ element has one.
+\ LBI-T if DYNAMIC may store it, live until the next checker parse: a family
+\ name alone loses an applied product's arguments, such as entry<n>'s.
 : LBI-TERM ( -- n bool )
    STORAGE-TERM-OK? 0= IF 0 RES-FALSE EXIT THEN
    DYNAMIC-BYTES 0= IF drop 0 RES-FALSE EXIT THEN
@@ -12655,7 +12704,7 @@ UIX-RESET
       T-VAR of
          EN-VAR E-NODE-NEW E-WOFF >r
          x E-RES PAY E-TV-ID r@ E-WPTR EN.A !
-         x E-RES PAY TVK@ PUBLISH-KIND r@ E-WPTR EN.B !   \ persist the var kind for freshening + snapshot
+         x E-RES PAY SAVED-KIND r@ E-WPTR EN.B !   \ persist the var kind for freshening + snapshot
          x E-RES PAY NSCOPE-OF r@ E-WPTR EN.C !
          x E-RES PAY NLINEAR-WHY r@ E-WPTR EN.D !
          x E-RES PAY E-VAR-LETTER r@ E-WPTR EN.E !
@@ -14159,18 +14208,19 @@ package CHECK
       EN-CON of  r@ EN.A @ MK-CON r> drop  endof
       EN-VAR of
          r@ EN.A @ r@ EN.E @ E-I-TV
-         r@ EN.B @ TVK-RAW = IF dup PAY TVK-RAW! THEN       \ restore persisted RAW kind on the fresh var
-         r@ EN.B @ TVK-NULL  = IF dup PAY TVK-NULL!  THEN   \ and the base-address kinds: `NULL-PTR`
-         r@ EN.B @ TVK-DBASE = IF dup PAY TVK-DBASE! THEN   \ and `data-base`
-         r@ EN.B @ TVK-OFF   = IF dup PAY TVK-OFF!   THEN   \ and an offset row's pointee provenance
-         r@ EN.B @ TVK-SCOPE = IF dup PAY TVK-SCOPE! THEN
-         r@ EN.B @ TVK-REGION = IF dup PAY TVK-REGION! THEN
-         r@ EN.B @ TVK-CELL = IF dup PAY TVK-CELL! THEN
-         r@ EN.B @ TVK-BASE-ONLY = IF dup PAY TVK-BASE-ONLY! THEN
-         r@ EN.B @ TVK-STORED = IF dup PAY TVK-STORED! THEN
-         r@ EN.B @ TVK-ADDR = IF dup PAY TVK-ADDR! THEN
-         r@ EN.B @ TVK-MOVED = IF dup PAY TVK-MOVED! THEN
-         r@ EN.B @ TVK-NOMINAL = IF dup PAY TVK-NOMINAL! THEN
+         r@ EN.B @ KIND-OF TVK-RAW = IF dup PAY TVK-RAW! THEN       \ restore persisted RAW kind on the fresh var
+         r@ EN.B @ KIND-OF TVK-NULL  = IF dup PAY TVK-NULL!  THEN   \ and the base-address kinds: `NULL-PTR`
+         r@ EN.B @ KIND-OF TVK-DBASE = IF dup PAY TVK-DBASE! THEN   \ and `data-base`
+         r@ EN.B @ KIND-OF TVK-OFF   = IF dup PAY TVK-OFF!   THEN   \ and an offset row's pointee provenance
+         r@ EN.B @ KIND-OF TVK-SCOPE = IF dup PAY TVK-SCOPE! THEN
+         r@ EN.B @ KIND-OF TVK-REGION = IF dup PAY TVK-REGION! THEN
+         r@ EN.B @ KIND-OF TVK-CELL = IF dup PAY TVK-CELL! THEN
+         r@ EN.B @ KIND-OF TVK-BASE-ONLY = IF dup PAY TVK-BASE-ONLY! THEN
+         r@ EN.B @ KIND-OF TVK-STORED = IF dup PAY TVK-STORED! THEN
+         r@ EN.B @ KIND-OF TVK-ADDR = IF dup PAY TVK-ADDR! THEN
+         r@ EN.B @ KIND-OF TVK-MOVED = IF dup PAY TVK-MOVED! THEN
+         r@ EN.B @ KIND-OF TVK-NOMINAL = IF dup PAY TVK-NOMINAL! THEN
+         r@ EN.B @ MEM-CELL and 0 <> IF dup PAY MEM-CELL! THEN
          r@ EN.C @ 0 <> IF r@ EN.C @ over PAY NSCOPE-SET THEN
          r@ EN.D @ 0 <> IF r@ EN.D @ over PAY NLINEAR! THEN
          r> drop
@@ -14469,6 +14519,7 @@ create RECUR-MARK NP-CAP cells allot
    MK-VAR T-RES PAY {: r:n :}
    FRESH {: f:n :}
    r TVK@ f TVK!
+   r MEM-CELL? IF f MEM-CELL! THEN
    r NSCOPE@ IF f NSCOPE! THEN
    r NLINEAR-WHY f NLINEAR!
    f MK-VAR ;
@@ -20800,8 +20851,22 @@ EXPORT CHECKER-TAPE:K-REAL
 : BYTE-PTR? ( n -- bool )
    T-RES dup TAG T-PTR = IF PTR>INNER BYTE-CON? EXIT THEN drop RES-FALSE ;
 
+\ The resolved pointee of the pointer atop row s, true, when its top is one.
+: ROW-TOP-POINTEE ( n -- n bool ) {: s:n :}
+   s R-RES {: top:n :}
+   top TAG S-PUSH <> IF 0 RES-FALSE EXIT THEN
+   top P>TYPE T-RES {: pt:n :}
+   pt TAG T-PTR <> IF 0 RES-FALSE EXIT THEN
+   pt PTR>INNER T-RES RES-TRUE ;
+
+\ Whether pointee pt, read before the step, is a raw storage variable: a move
+\ through it takes a whole cell whatever the step binds it to.
+: RAW-POINTEE? ( n bool -- bool ) {: pt:n ptr:bool :}
+   ptr 0= IF RES-FALSE EXIT THEN
+   pt ISVAR IF pt PAY TVK-RAW? ELSE RES-FALSE THEN ;
+
 : ROW-TOP-BYTE-PTR? ( n -- bool )
-   R-RES dup TAG S-PUSH = IF P>TYPE BYTE-PTR? EXIT THEN drop RES-FALSE ;
+   ROW-TOP-POINTEE IF BYTE-CON? EXIT THEN drop RES-FALSE ;
 
 \ --- width facts -------------
 $0 constant WF.OFF-OFF
@@ -20809,12 +20874,19 @@ $8 constant WF.POS-OFF
 $10 constant WF.FAM-OFF
 $18 constant WF.W-OFF
 $20 constant WF.TERM-OFF
-$28 constant WF-REC
+\ 0 when cell i of the fact's W cells is the pointee's bytes at i x CELL, else
+\ 1 + the WFP index of the first of W places, one per cell.
+$28 constant WF.PLACES-OFF
+$30 constant WF-REC
 : WF.OFF ( ^a -- ^a ) WF.OFF-OFF + ;
 : WF.POS ( ^a -- ^a ) WF.POS-OFF + ;
 : WF.FAM ( ^a -- ^a ) WF.FAM-OFF + ;
 : WF.W ( ^a -- ^a ) WF.W-OFF + ;
 : WF.TERM ( ^a -- ^a ) WF.TERM-OFF + ;
+: WF.PLACES ( ^a -- ^a ) WF.PLACES-OFF + ;
+\ A place: a cell's byte offset in the pointee, then its width in bytes.
+$10 constant WFP-REC
+$10 constant WFP-INIT
 
 
 $80 constant WF-INIT
@@ -20825,6 +20897,7 @@ PTR-VARIABLE WFNS-P   variable WFN-CAP   variable WFN-N   \ the noted tokens
 \ The current token's transport read: its offset, row and operand count, 0 for
 \ no read.
 variable WFN-OFF   variable WFN-ROW   variable WFN-K
+PTR-VARIABLE WFPS-P   variable WFP-CAP   variable WFP-N   \ the places
 }SCRATCH
 
 : WFS ( -- ^n ) WFS-P @ ;
@@ -20850,6 +20923,46 @@ variable WFN-OFF   variable WFN-ROW   variable WFN-K
 : WF-TERM@ ( n -- n ) WF-ENTRY@ WF.TERM @ ;
 : WF-FACT@ ( n -- n n n ) {: i:n :} i WF-OFF@  i WF-POS@  i WF-WIDTH@ ;
 
+: WFP-ENSURE ( n -- ) {: need:n :}
+   need WFP-CAP @ <= IF EXIT THEN
+   need WFP-CAP @ 2 * max WFP-INIT max {: cap:n :}
+   WFPS-P @ WFP-CAP @ WFP-REC * cap WFP-REC * SR-GROW WFPS-P !
+   cap WFP-CAP ! ;
+
+: WFP@ ( n -- ^n ) WFP-REC * WFPS-P @ + ;
+
+\ Files the next place of the fact being built.
+: WF-PLACE+ ( n n -- ) {: off:n bytes:n :}
+   WFP-N @ 1 + WFP-ENSURE
+   WFP-N @ WFP@ {: r:^ :}
+   off r !  bytes r CELL + !
+   WFP-N @ 1 + WFP-N ! ;
+
+\ Files one place of bytes at offset 0, a sub-cell pointee's, and answers its
+\ places column.
+: WF-SUBCELL-PLACE ( n -- n ) {: bytes:n :}
+   WFP-N @ 1 +  0 bytes WF-PLACE+ ;
+
+\ Cell j's place in fact i: its byte offset and byte width, width 0 when the
+\ fact files no places.
+: WF-PLACE@ ( n n -- n n ) {: i:n j:n :}
+   i WF-ENTRY@ WF.PLACES @ {: p:n :}
+   p 0= IF 0 0 EXIT THEN
+   p 1 - j + WFP@ {: r:^ :}
+   r @  r CELL + @ ;
+
+: WFP= ( n n -- bool ) {: a:n b:n :}
+   a WFP@ @  b WFP@ @ =
+   a WFP@ CELL + @  b WFP@ CELL + @ =  and ;
+
+\ Whether places columns p and q hold the same w places.
+: WF-PLACES= ( n n n -- bool ) {: p:n q:n w:n :}
+   p 0=  q 0=  or IF p q = EXIT THEN
+   w 0 ?do
+      p 1 - i +  q 1 - i +  WFP= 0= IF RES-FALSE unloop EXIT THEN
+   loop
+   RES-TRUE ;
+
 : WF-ENTRY-COPY ( n n -- ) {: src:n dst:n :}
    src WF-ENTRY BYTE-VIEW dst WF-ENTRY BYTE-VIEW WF-REC >span ARENA-COPY ;
 
@@ -20860,10 +20973,11 @@ variable WFN-OFF   variable WFN-ROW   variable WFN-K
 : WF-KEY= ( n n n -- bool ) {: off:n pos:n idx:n :}
    off idx WF-OFF@ = pos idx WF-POS@ = and ;
 
-: WF-SAME? ( n n n n -- bool ) {: fam:n term:n w:n idx:n :}
+: WF-SAME? ( n n n n n -- bool ) {: fam:n term:n w:n places:n idx:n :}
    fam idx WF-FAM@ =
    term idx WF-TERM@ = and
-   w idx WF-WIDTH@ = and ;
+   w idx WF-WIDTH@ = and
+   places idx WF-ENTRY@ WF.PLACES @ w WF-PLACES= and ;
 
 : WF-SEEK ( n n -- n )
    {: off:n pos:n :}
@@ -20873,12 +20987,12 @@ variable WFN-OFF   variable WFN-ROW   variable WFN-K
       1 +
    repeat ;
 
-: WF-ADD-FULL ( n n n n n -- )
-   {: off:n pos:n fam:n term:n w:n :}
+: WF-ADD-PLACED ( n n n n n n -- )
+   {: off:n pos:n fam:n term:n w:n places:n :}
    off pos WF-SEEK {: idx:n :}
    idx WF-N @ < if
       off pos idx WF-KEY= if
-         fam term w idx WF-SAME? 0= if
+         fam term w places idx WF-SAME? 0= if
             s" checker: conflicting width fact" EXIT-STATUS:INTERNAL die
          then
          exit
@@ -20891,14 +21005,17 @@ variable WFN-OFF   variable WFN-ROW   variable WFN-K
    repeat drop
    idx WF-ENTRY {: r:^ :}
    off r WF.OFF !  pos r WF.POS !  fam r WF.FAM !  w r WF.W !
-   term r WF.TERM !
+   term r WF.TERM !  places r WF.PLACES !
    WF-N @ 1 + WF-N ! ;
+
+: WF-ADD-FULL ( n n n n n -- ) 0 WF-ADD-PLACED ;
 
 : WF-ADD ( n n n n -- ) {: off:n pos:n fam:n w:n :}
    off pos fam 0 w WF-ADD-FULL ;
 
 : WF-MEM-AT ( n n -- ) {: off:n t:n :}
-   off 0 t PARAM>FAM t t T-WIDTH WF-ADD-FULL ;
+   t TFAM-INST-PLACES-XT {: places:n :}
+   off 0 t PARAM>FAM t t T-WIDTH places WF-ADD-PLACED ;
 
 : WF-MEM-RECORD ( n -- ) TSTART @ swap WF-MEM-AT ;
 
@@ -21031,8 +21148,11 @@ $10 constant WFN-INIT
 \ ends and its linearity judged once it settles; any other is one cell.
 : OPEN-POINTEE ( -- n bool )
    OPEN-PTR? IF TVK-UNSIZED RES-TRUE ELSE TVK-CELL RES-FALSE THEN ;
+\ A pointee still a variable after the step is marked MEM-CELL: the move compiled
+\ now is a cell or wider, which overruns a sub-cell type bound later.
 : MEM-MOVE-NOTE ( n bool -- ) {: t:n open:bool :}
    open OK @ 0 <> and IF TSTART @ t 0 WFN-MEM WFN-ADD THEN
+   t T-RES dup ISVAR IF PAY MEM-CELL-RAISE ELSE drop THEN
    t MD-LINEAR-MEMORY LIN-TAINT-CELL ;
 
 \ Whether the pointee of the pointer atop DCUR already counts linear.
@@ -21043,16 +21163,36 @@ $10 constant WFN-INIT
    pt TAG T-PTR <> IF RES-FALSE EXIT THEN
    pt PTR>INNER LIN-TYPE-COUNT 0 > ;
 
+\ A `@` or `!` at the token through a pointer to a sub-cell con t moves its
+\ bytes: one cell, at one place at offset 0.
+: WF-NARROW-RECORD ( n -- ) {: t:n :}
+   t STORAGE-BYTE-W {: bytes:n :}
+   bytes 0= IF EXIT THEN
+   TSTART @ 0 0 0 1 bytes WF-SUBCELL-PLACE WF-ADD-PLACED ;
+
+\ `atomic@`, `atomic-cas` and the one-cell stores move a whole cell, which
+\ overruns a pointee c of a sub-cell con.
+: WHOLE-CELL-REJECT ( n -- ) {: c:n :}
+   OK @ 0= IF EXIT THEN
+   c STORAGE-BYTE-W 0= IF EXIT THEN
+   MDIAG @ 0=  FAILSET @ 0= and IF c MDIAG-CELL ! THEN
+   MD-WHOLE-CELL MDIAG!  0 OK !  -1 FAILSET ! ;
+
 \ A linear pointee is rejected before the step would call the fetch a copy. The
 \ cell's class is filed at the end: it may become a float or an output's type.
 : CELL-FETCH-STEP ( bool -- ) {: layout:bool :}
-   DCUR @ ROW-TOP-BYTE-PTR? {: bad :}
+   DCUR @ ROW-TOP-POINTEE {: pt:n ptr:bool :}
+   ptr IF pt BYTE-CON? ELSE RES-FALSE THEN {: bad :}
+   pt ptr RAW-POINTEE? {: raw:bool :}
    layout IF OPEN-POINTEE ELSE TVK-CELL RES-FALSE THEN {: k:n open:bool :}
    FETCHED-LINEAR? IF MD-LINEAR-MEMORY MDIAG!  0 OK !  -1 FAILSET ! EXIT THEN
    k STEP-FETCH {: t:n :}
    t open MEM-MOVE-NOTE
    bad IF MEM-BYTE-PTR-REJECT THEN
-   OK @ IF TSTART @ DCUR @ 1 WFN-CLASS WFN-ADD THEN ;
+   layout 0=  raw 0= and IF t T-RES WHOLE-CELL-REJECT THEN
+   OK @ 0= IF EXIT THEN
+   TSTART @ DCUR @ 1 WFN-CLASS WFN-ADD
+   raw 0= IF t T-RES WF-NARROW-RECORD THEN ;
 : CELL-FETCH-TOK ( -- )
    LAYOUT-MEM-INNER IF LAYOUT-FETCH-STEP EXIT THEN drop
    RES-TRUE CELL-FETCH-STEP ;
@@ -21083,10 +21223,13 @@ $10 constant WFN-INIT
    node P>TYPE LIN-TYPE-COUNT 0 > ;
 
 \ A linear value is rejected before the step would call its store a drop.
+\ `layout` is false for the one-cell stores, which store a whole cell.
 : CELL-STORE-TOK ( bool -- ) {: layout:bool :}
    1 STORE-STALE-REJECT? IF EXIT THEN
    layout IF LAYOUT-MEM-INNER IF LAYOUT-STORE-STEP EXIT THEN drop THEN
-   DCUR @ ROW-TOP-BYTE-PTR? {: bad :}
+   DCUR @ ROW-TOP-POINTEE {: pt:n ptr:bool :}
+   ptr IF pt BYTE-CON? ELSE RES-FALSE THEN {: bad :}
+   pt ptr RAW-POINTEE? {: raw:bool :}
    layout IF OPEN-POINTEE ELSE TVK-CELL RES-FALSE THEN {: k:n open:bool :}
    STORED-LINEAR? IF MD-LINEAR-MEMORY MDIAG!  0 OK !  -1 FAILSET ! EXIT THEN
    STORE-QUOT-CONTRACT {: contract:n retained:bool :}
@@ -21096,11 +21239,15 @@ $10 constant WFN-INIT
    retained OK @ and IF QCON-OK? 0= IF
       MD-CALLABLE-NARROW MDIAG!  0 OK !  -1 FAILSET !
    THEN THEN
-   bad IF MEM-BYTE-PTR-REJECT THEN ;
+   bad IF MEM-BYTE-PTR-REJECT THEN
+   layout 0=  raw 0= and IF t T-RES WHOLE-CELL-REJECT THEN
+   OK @  raw 0= and IF t T-RES WF-NARROW-RECORD THEN ;
 
 : ATOMIC-CAS-TOK ( -- )
    2 STORE-STALE-REJECT? IF EXIT THEN
-   DCUR @ ROW-TOP-BYTE-PTR? {: bad :}
+   DCUR @ ROW-TOP-POINTEE {: pt:n ptr:bool :}
+   ptr IF pt BYTE-CON? ELSE RES-FALSE THEN {: bad :}
+   pt ptr RAW-POINTEE? {: raw:bool :}
    FETCHED-LINEAR? STORED-LINEAR? or IF
       MD-LINEAR-MEMORY MDIAG!  0 OK !  -1 FAILSET ! EXIT
    THEN
@@ -21111,7 +21258,8 @@ $10 constant WFN-INIT
    retained OK @ and IF QCON-OK? 0= IF
       MD-CALLABLE-NARROW MDIAG!  0 OK !  -1 FAILSET !
    THEN THEN
-   bad IF MEM-BYTE-PTR-REJECT THEN ;
+   bad IF MEM-BYTE-PTR-REJECT THEN
+   raw 0= IF t T-RES WHOLE-CELL-REJECT THEN ;
 
 \ `ptr-field` is one primitive entry for every base, so the base is checked here
 \ before the entry applies: a base whose pointee is still a RAW var is rejected.
@@ -25783,17 +25931,13 @@ EXPORT CHECKER-TAPE:K-CONSTRUCT
 : CONSTRUCT-NONE ( -- )
    K-CONSTRUCT -1 0 EVENT! ;
 
-\ --- record-at consumes `^F` and a cell count and answers `^F`,
-\ preserving the family, so nothing is retyped and bounds stay the caller's.
-\ A WIDE INSTANTIATION IS REJECTED: `F:AT` bakes the family's committed width,
-\ which describes the layout only while every type argument is one cell.
+\ --- record-at answers the `^F` it took, leaving bounds to the caller. Its
+\ count steps by F's declared storage size: an instance of another is rejected.
 : RECORD-AT-REJECT ( -- )
-   MD-RECORD-AT-WIDE MDIAG!  TKF TKFU @ >str CAP-FAIL  0 OK ! ;
-: RECORD-AT-EXACT? ( n -- bool ) {: famterm:n :}   \ declared layout == instantiated layout
-   famterm TFAM-INST-WIDTH-XT  famterm PARAM>FAM TFAM-WIDTH@*  = ;
+   MD-RECORD-AT-LAYOUT MDIAG!  TKF TKFU @ >str CAP-FAIL  0 OK ! ;
 : RECORD-AT-STEP ( n -- )
    {: famterm:n :}
-   famterm RECORD-AT-EXACT? 0= IF RECORD-AT-REJECT EXIT THEN
+   famterm TFAM-INST-STRIDE?-XT 0= IF RECORD-AT-REJECT EXIT THEN
    FRESH MK-ROW {: base:n :}
    famterm MK-PTR base MK-PUSH  CC-N MK-CON swap MK-PUSH {: din:n :}   \ base, ^family<args>, count (an integer: a pointer is no stride)
    famterm MK-PTR base MK-PUSH {: dout:n :}                            \ base, ^family<args>
@@ -26886,7 +27030,7 @@ EXPORT CHECKER-QUOT-FRESH:CLEAR
    CLEAR  SG-ROWS-RESET
    0 NPBAD !  0 NPBAD-KIND !  0 NPBAD-Q1 !  0 NPBAD-Q2 !  0 NPBAD-TERM !
    0 LOCSEQ !
-   0 WF-N !  0 WFN-N !  0 WFN-K !  0 RECW !  0 LOST-N !  0 UNJ-TOK !
+   0 WF-N !  0 WFP-N !  0 WFN-N !  0 WFN-K !  0 RECW !  0 LOST-N !  0 UNJ-TOK !
    0 RECEFF !  0 RECEFF-ON !  0 RECEFF-UEND !  0 CLAUSE-WALK !  0 WALK-ITEMS !
    NZ-RESET ;
 

@@ -3,6 +3,12 @@
 \ prefix after type-schema.f. Records key on (package, canonical lowercase tail);
 \ names are byte offsets into one string pool, so records hold only integers.
 \ Registries roll back through RBF-PUSH / RBF-POP.
+\ Storage size: a product's fields lie in declared order, each at the running
+\ byte offset rounded up to its type's alignment, a buffer at the next cell in
+\ whole cells; the record ends at whole cells, aligned to CELL. A walk reads
+\ argument storage from a frame [base, top) of TFS, cell 2*i holding argument
+\ i's size and 2*i+1 its alignment, and argument cells from the TFW frame at
+\ the same indices: a family that is no product takes its width in cells.
 
 \ TFAM's words are private except its error codes; an engine package takes one
 \ with `EXPORT TFAM:NAME`. The inner packages this file opens (TYPE-NAME,
@@ -238,6 +244,7 @@ EXPORT CHECK:LAYOUT-PARAM?
 EXPORT CHECK:LAYOUT-WIDTH-OPEN?
 EXPORT CHECK:LOAN-FIELD-FAM
 EXPORT CHECK:MDIAG-COMPILE!
+EXPORT CHECK:MEM-CELL!
 EXPORT CHECK:MK-ATOM
 EXPORT CHECK:MK-CON
 EXPORT CHECK:MK-LOGICAL
@@ -290,6 +297,7 @@ EXPORT CHECK:SLOT>VAR
 EXPORT CHECK:SPAN-FAM
 EXPORT CHECK:STR-FAM
 EXPORT CHECK:T-RES
+EXPORT CHECK:T-STORE
 EXPORT CHECK:T-UNSTALE
 EXPORT CHECK:T-WIDTH
 EXPORT CHECK:TAG
@@ -298,7 +306,9 @@ EXPORT CHECK:TFAM-CELL?-XT
 EXPORT CHECK:TFAM-WRAP?-XT
 EXPORT CHECK:TFAM-CLAIMED?-XT
 EXPORT CHECK:TFAM-CON-LIN-XT
-EXPORT CHECK:TFAM-INST-WIDTH-XT
+EXPORT CHECK:TFAM-INST-LAYOUT-XT
+EXPORT CHECK:TFAM-INST-PLACES-XT
+EXPORT CHECK:TFAM-INST-STRIDE?-XT
 EXPORT CHECK:TFAM-LAYOUT?-XT
 EXPORT CHECK:TFAM-LIN-N-XT
 EXPORT CHECK:TFAM-MAY-LIN-XT
@@ -325,6 +335,9 @@ EXPORT CHECK:TYPE-REP-CLOSED?
 EXPORT CHECK:TYPE-USE-CHECK
 EXPORT CHECK:UNMAKE-SEED-LAYOUT
 EXPORT CHECK:VREC-FIND
+EXPORT CHECK:WF-PLACE+
+EXPORT CHECK:WFP-N
+EXPORT CHECK:WFP@
 EXPORT CHECK:WIDTH-FAM
 EXPORT CHECK:WIDTH-IN-FAM
 EXPORT CHECK:WIDTH-OPEN-VALUE?
@@ -409,8 +422,10 @@ variable TF-PK-N   0 TF-PK-N !
 \ no file's; TF.SEAL: the seal in force when its source declared it, 0 for none.
 20 cells constant TF.FILE-OFF
 21 cells constant TF.SEAL-OFF
+\ TF.BYTES: a product's storage size in bytes, whole cells; 0 for any other kind.
+22 cells constant TF.BYTES-OFF
 
-22 cells constant TF-REC
+23 cells constant TF-REC
 
 : TF.PKG-OFF ( ^a -- ^a ) TF.PKG-OFF-AT + ;
 : TF.PKG-U ( ^a -- ^a ) TF.PKG-U-OFF + ;
@@ -436,6 +451,7 @@ variable TF-PK-N   0 TF-PK-N !
 : TF.AT-SYM ( ^a -- ^a ) TF.AT-SYM-OFF + ;
 : TF.FILE ( ^a -- ^a ) TF.FILE-OFF + ;
 : TF.SEAL ( ^a -- ^a ) TF.SEAL-OFF + ;
+: TF.BYTES ( ^a -- ^a ) TF.BYTES-OFF + ;
 
 
 \ Each boot store holds the built-in families this file declares, so a written
@@ -482,6 +498,7 @@ private
 : TFAM-LAYOUT-POLICY@ ( n -- n ) TF-REC@ TF.LAYOUT @ ;
 : TFAM-NICHE? ( n -- bool ) TFAM-LAYOUT-POLICY@ TL-NICHE = ;
 : TFAM-SLOTS@ ( n -- n ) TF-REC@ TF.SLOTS @ ;
+: TFAM-BYTES@ ( n -- n ) TF-REC@ TF.BYTES @ ;
 : TFAM-VAR-START@ ( n -- n ) TF-REC@ TF.VAR-START @ ;
 : TFAM-VAR-COUNT@ ( n -- n ) TF-REC@ TF.VAR-COUNT @ ;
 : TFAM-FLD-START@ ( n -- n ) TF-REC@ TF.FLD-START @ ;
@@ -579,6 +596,7 @@ variable TFM-EPOCH   1 TFM-EPOCH !
    p id TF-REC@ TF.LAYOUT !
    TFM-EPOCH+ ;
 : TFAM-SLOTS! ( n n -- ) swap TF-REC@ TF.SLOTS !  TFM-EPOCH+ ;
+: TFAM-BYTES! ( n n -- ) swap TF-REC@ TF.BYTES !  TFM-EPOCH+ ;
 
 \ A STRUCTURE learns its kind at its close: one with no field is a cell family.
 : TFAM-KIND! ( n n -- ) swap TF-REC@ TF.KIND !  TFM-EPOCH+ ;
@@ -1619,8 +1637,7 @@ variable TFM-CAP   TF-CAP-INIT TFM-CAP !   \ families TFM-P holds
 \ holding argument i's width. An application measures its arguments into the
 \ frame above top, so frames never overlap and every cell is written before it
 \ is read; base and top are passed explicitly, so a throw leaks nothing. T-WIDTH
-\ (checker.f) reads TFAM-INST-WIDTH@; typed storage, generated constructors and
-\ MATCH read T-WIDTH.
+\ (checker.f) reads this width; generated constructors and MATCH read T-WIDTH.
 
 16 constant TFW-INIT
 create TFW-BOOT   TFW-INIT cells allot
@@ -2673,6 +2690,140 @@ variable LAY-N   0 LAY-N !
       dup LAY-SIZE@ swap LAY-ALIGN@ RES-TRUE
    ELSE drop 0 0 RES-FALSE THEN ;
 
+\ --- storage size
+
+create TFS-BOOT   TFW-INIT 2 * cells allot
+PERSISTED-PTR-VARIABLE TFS-P   TFS-BOOT TFS-P !
+variable TFS-CAP   TFW-INIT TFS-CAP !   \ frame entries TFS-P holds
+
+\ Grown, never zeroed: every frame entry is written before it is read.
+: TFS-ENSURE ( n -- ) {: need:n :}
+   need TFS-CAP @ <= IF EXIT THEN
+   need TFS-CAP @ 2 * max {: cap:n :}
+   TFS-P  TFS-CAP @ 2 * cells  cap 2 * cells  GROW
+   cap TFS-CAP ! ;
+
+: TFS@ ( n -- n n ) {: idx:n :}
+   idx 2 * cells TFS-P @ + @  idx 2 * 1 + cells TFS-P @ + @ ;
+: TFS! ( n n n -- ) {: size:n align:n idx:n :}
+   idx 1 + TFS-ENSURE
+   size idx 2 * cells TFS-P @ + !
+   align idx 2 * 1 + cells TFS-P @ + ! ;
+
+\ The offset a field of size and alignment takes after the fields ending at
+\ end, and their new end.
+: LAY-FIELD ( n n n -- n n ) {: end:n size:n align:n :}
+   end align PACKED-ALIGN-UP {: off:n :}
+   off  off size + ;
+\ The storage size of a record whose fields end at end.
+: RECORD-BYTES ( n -- n ) CELL PACKED-ALIGN-UP ;
+
+defer TFS-FAM ( n n n -- n n )   \ ( fam base top -- size align ) forward ref for a nested application
+
+: TFS-NODE ( n n n -- n n ) {: node:n base:n top:n :}   \ storage of one schema node under the frame [base, top)
+   node SCHEMA-PARAM? IF base node SCHEMA-A@ + TFS@ EXIT THEN
+   node SCHEMA-CON? IF node SCHEMA-A@ MK-CON T-STORE EXIT THEN
+   node SCHEMA-APP? IF
+      node SCHEMA-B@ {: start:n :}
+      node SCHEMA-C@ {: cnt:n :}
+      cnt 0 ?do
+         start i + SCHEMA-ROOT@ base top cnt + TFW-NODE  top i + TFW!
+         start i + SCHEMA-ROOT@ base top cnt + RECURSE  top i + TFS!
+      loop
+      node SCHEMA-A@ top top cnt + TFS-FAM EXIT
+   THEN
+   CELL CELL ;
+
+: TFS-FIELD ( n n n -- n n ) {: id:n base:n top:n :}
+   id PF-REC@ {: r:^ :}
+   r PF.FLAGS @ PF-FLAG-BUFFER = IF r PF.CELLS @ CELL * CELL EXIT THEN
+   r PF.SCH @ SCHEMA-ROOT@ base top TFS-NODE ;
+
+: TFS-PRODUCT ( n n n -- n ) {: fam:n base:n top:n :}
+   fam TFAM-FLD-START@ {: fs:n :}
+   0
+   fam TFAM-FLD-COUNT@ 0 ?do
+      fs i + base top TFS-FIELD LAY-FIELD nip
+   loop
+   RECORD-BYTES ;
+
+\ A closed product answers from its record, so a chain of closed records
+\ holding one another costs no walk.
+: TFS-FAM-IMPL ( n n n -- n n ) {: fam:n base:n top:n :}
+   fam TFAM-PRODUCT? fam TFAM-BOXED-OR-NICHE? 0= and IF
+      fam TFAM-ARITY@ 0= IF fam TFAM-BYTES@ CELL EXIT THEN
+      fam base top TFS-PRODUCT CELL EXIT
+   THEN
+   fam base top TFW-FAM CELL * CELL ;
+: TFS-FAM-INSTALL ( -- ) [: TFS-FAM-IMPL ;] is TFS-FAM ;
+TFS-FAM-INSTALL
+
+\ Storage of a schema node of fam at its declaration: each parameter one cell.
+: TFAM-SCH-STORE ( n n -- n n ) {: fam:n node:n :}
+   fam TFAM-ARITY@ {: ar:n :}
+   ar 0 ?do 1 i TFW!  CELL CELL i TFS! loop
+   node 0 ar TFS-NODE ;
+
+\ A type argument's width, storage size and alignment from one walk of a
+\ family instance's layout: two walks would double at every level of nesting.
+: ARG-LAYOUT ( n -- n n n ) {: t:n :}
+   t T-UNSTALE {: r:n :}
+   r TAG T-PARAM = IF
+      r PARAM>FAM 0 >= IF
+         r TFAM-INST-LAYOUT-XT {: w:n size:n :}
+         size 0 > IF w size CELL EXIT THEN
+         w  w CELL *  CELL EXIT
+      THEN
+   THEN
+   r T-WIDTH  r T-STORE ;
+
+\ Every argument is measured before any frame entry is written: an argument's
+\ layout re-enters these walks at entry 0.
+: TERM-STORE-FRAME ( n n n -- ) {: term:n idx:n count:n :}
+   idx count >= IF EXIT THEN
+   term idx PARAM>ARG ARG-LAYOUT {: w:n size:n align:n :}
+   term idx 1 + count RECURSE
+   w idx TFW!  size align idx TFS! ;
+
+: TFAM-INST-LAYOUT@ ( n -- n n ) {: term:n :}      \ instantiated width in stack cells and storage bytes of a resolved term, bytes 0 unless a product
+   term PARAM>FAM {: fam:n :}
+   fam TFAM-PRODUCT? 0= fam TFAM-BOXED-OR-NICHE? or IF term TFAM-INST-WIDTH@ 0 EXIT THEN
+   fam TFAM-ARITY@ 0= IF fam TFAM-WIDTH@ fam TFAM-BYTES@ EXIT THEN
+   term PARAM>ARGC {: count:n :}
+   term 0 count TERM-STORE-FRAME
+   fam 0 count TFW-FAM  fam 0 count TFS-PRODUCT ;
+
+\ Whether an instance steps by its family's committed stride: a product's
+\ storage size against the family's, any other family's width against its own.
+: TFAM-INST-STRIDE? ( n -- bool ) {: term:n :}
+   term PARAM>FAM {: fam:n :}
+   fam TFAM-PRODUCT? 0= fam TFAM-BOXED-OR-NICHE? or IF
+      term TFAM-INST-WIDTH@ fam TFAM-WIDTH@ = EXIT
+   THEN
+   fam TFAM-ARITY@ 0= IF RES-TRUE EXIT THEN
+   term TFAM-INST-LAYOUT@ nip  fam TFAM-BYTES@ = ;
+
+\ Field fid's byte offset and storage bytes in fam laid under the frame
+\ [base, top).
+: TFS-FIELD-AT ( n n n n -- n n ) {: fam:n fid:n base:n top:n :}
+   0  fid fam TFAM-FLD-START@ ?do i base top TFS-FIELD LAY-FIELD nip loop
+   fid base top TFS-FIELD {: size:n align:n :}
+   size align LAY-FIELD drop  size ;
+
+\ Field fid's byte offset and storage bytes in the resolved product term.
+: TFAM-INST-FIELD@ ( n n -- n n ) {: term:n fid:n :}
+   term PARAM>ARGC {: count:n :}
+   term 0 count TERM-STORE-FRAME
+   term PARAM>FAM fid 0 count TFS-FIELD-AT ;
+
+\ A product's storage size its committed field rows give; 0 for any other kind.
+: FAM-BYTES ( n -- n ) {: id:n :}
+   id TFAM-PRODUCT? 0= IF 0 EXIT THEN
+   0  id TFAM-FLD-START@ dup id TFAM-FLD-COUNT@ + swap ?do
+      i PF-BYTE-OFF@ i PF-BYTES@ + max
+   loop
+   RECORD-BYTES ;
+
 \ A retired family read from its type entry can be read again.
 : ENTRIES-RETIRED ( n n -- ) {: lo:n hi:n :}
    hi lo ?do
@@ -2776,7 +2927,8 @@ variable VIEW-FIELD-BASE
       1 1 CELL CELL CELL PF-FLAGS-NONE PF-ADD
    PF-COMMIT
    STR-FAM VIEW-FIELD-BASE @ 2 TFAM-FLD-RANGE!
-   STR-FAM 2 TFAM-SLOTS! ;
+   STR-FAM 2 TFAM-SLOTS!
+   STR-FAM STR-FAM FAM-BYTES TFAM-BYTES! ;
 REGISTER-STR
 
 \ Built-in parametric cell families: the parser's parametric type constructors.
@@ -2894,7 +3046,8 @@ variable STOW-FAM
       1 1 CELL CELL CELL PF-FLAGS-NONE PF-ADD
    PF-COMMIT
    fam VIEW-FIELD-BASE @ 2 TFAM-FLD-RANGE!
-   fam 2 TFAM-SLOTS! ;
+   fam 2 TFAM-SLOTS!
+   fam fam FAM-BYTES TFAM-BYTES! ;
 
 : REGISTER-READ-VIEW ( -- )
    s" " CHECKER-PACKAGE-PUBLIC s" read-view" 3 TK-PRODUCT TFAM-DECL READ-FAM !
@@ -2933,7 +3086,8 @@ variable STOW-FAM
       0 1 0 CELL CELL PF-FLAGS-NONE PF-ADD
    PF-COMMIT
    INIT-FAM @ VIEW-FIELD-BASE @ 1 TFAM-FLD-RANGE!
-   INIT-FAM @ 1 TFAM-SLOTS! ;
+   INIT-FAM @ 1 TFAM-SLOTS!
+   INIT-FAM @ INIT-FAM @ FAM-BYTES TFAM-BYTES! ;
 
 \ `SPAN:span<a>`: a base `^a` below a reach in bytes, because `span<u8>`
 \ passes where `span<cell>` is declared, whose cell reads must stay inside it.
@@ -2949,7 +3103,8 @@ variable STOW-FAM
       1 1 CELL CELL CELL PF-FLAGS-NONE PF-ADD
    PF-COMMIT
    fam VIEW-FIELD-BASE @ 2 TFAM-FLD-RANGE!
-   fam 2 TFAM-SLOTS! ;
+   fam 2 TFAM-SLOTS!
+   fam fam FAM-BYTES TFAM-BYTES! ;
 
 \ `width<t>`: one cell holding the bytes t takes in storage. Its slot is
 \ PK-TYPE, so t may be a type of any width, a record's included.
@@ -2995,7 +3150,8 @@ variable STOW-FAM
       2 1 2 CELL * CELL CELL PF-FLAGS-NONE PF-ADD
    PF-COMMIT
    STOW-FAM @ VIEW-FIELD-BASE @ 3 TFAM-FLD-RANGE!
-   STOW-FAM @ 3 TFAM-SLOTS! ;
+   STOW-FAM @ 3 TFAM-SLOTS!
+   STOW-FAM @ STOW-FAM @ FAM-BYTES TFAM-BYTES! ;
 
 REGISTER-READ-VIEW
 REGISTER-MUT-VIEW
@@ -3399,6 +3555,7 @@ PTR-VARIABLE ER-P   variable ER-U          \ the rest of the text being read
       id base nf TFAM-FLD-RANGE!
    THEN
    id id FAM-SLOTS TFAM-SLOTS!
+   id id FAM-BYTES TFAM-BYTES!
    ER-NUM 0 ?do id ER-LAYOUT loop ;
 
 EXPORT CHECKER-RESOLVE:REC>INDEX
@@ -3780,8 +3937,9 @@ defer TFC-QUOT-ROW ( n n n -- n )   \ ( rownode base mode -- row )
 TFC-QUOT-ROW-INSTALL
 
 \ A generic member's number: the bytes a field's accessor (FIELD, SPAN) adds to
-\ the record's address, or AT's stride (INDEX). The declaration fixes it with
-\ every parameter one cell; an instance with a wide argument moves it.
+\ the record's address, or AT's stride (INDEX), as the field rows lay the
+\ record. The declaration fixes it with every parameter one cell; an instance
+\ whose argument stores in more or fewer bytes than a cell moves it.
 : MEMBER-FAM ( n n -- n ) {: shape:n param:n :}
    shape CHILD-ABI:INDEX = IF param EXIT THEN
    param PF-FAM@ ;
@@ -3792,11 +3950,15 @@ TFC-QUOT-ROW-INSTALL
    arg TAG T-PARAM = IF arg LAYOUT-WIDTH-OPEN? EXIT THEN
    RES-FALSE ;
 
-\ Whether member SHAPE PARAM's number reads argument slot SLOT: an offset reads
-\ the widths of the fields before it, a BUFFER field's none.
+\ Whether member SHAPE PARAM's number reads slot SLOT: an offset reads earlier
+\ fields' storage (a BUFFER's none), an alignment its own field's type.
 : MEMBER-READS? ( n n n -- bool ) {: shape:n param:n slot:n :}
    shape param MEMBER-FAM {: fam:n :}
    shape CHILD-ABI:INDEX = IF fam slot TFAM-WIDTH-SLOT? EXIT THEN
+   param PF-FLAGS@ PF-FLAG-BUFFER <> IF
+      param PF-SCH@ SCHEMA-ROOT@ {: root:n :}
+      root SCHEMA-PARAM? IF root SCHEMA-A@ slot = IF RES-TRUE EXIT THEN THEN
+   THEN
    param fam TFAM-FLD-START@ ?do
       i PF-FLAGS@ PF-FLAG-BUFFER <> IF
          i PF-SCH@ SCHEMA-ROOT@ slot SCH-ROOT-WIDTH-SLOT? IF RES-TRUE unloop EXIT THEN
@@ -3817,10 +3979,8 @@ TFC-QUOT-ROW-INSTALL
          term i SLOT-OPEN? IF 0 RES-FALSE unloop EXIT THEN
       THEN
    loop
-   shape CHILD-ABI:INDEX = IF term TFAM-INST-WIDTH@ CELL * RES-TRUE EXIT THEN
-   term 0 count TERM-FRAME
-   0  param fam TFAM-FLD-START@ ?do i 0 count TFW-FIELD + loop
-   CELL * RES-TRUE ;
+   shape CHILD-ABI:INDEX = IF term T-STORE drop RES-TRUE EXIT THEN
+   term param TFAM-INST-FIELD@ drop RES-TRUE ;
 
 \ The initialized-record surface is a bounded view of a product family's
 \ committed fields. The physical record is canonical cell storage, and each
@@ -3848,6 +4008,19 @@ TFC-QUOT-ROW-INSTALL
    fid PF-CELLS@ width <> IF 0 RES-FALSE EXIT THEN
    fid PF-BYTES@ width CELL * <> IF 0 RES-FALSE EXIT THEN
    width RES-TRUE ;
+
+\ The first plain field of product family fam whose row INIT-FIELD-WIDTH?
+\ fails on storage alone: it does not fill whole cells at a cell offset.
+: INIT-NARROW-FIELD? ( n -- n bool ) {: fam:n :}
+   fam TFAM-FLD-START@ {: base:n :}
+   fam TFAM-FLD-COUNT@ 0 ?do
+      base i + {: fid:n :}
+      fid PF-VAR@ PF-NO-VARIANT =  fid PF-FLAGS@ PF-FLAGS-NONE =  and IF
+         fid PF-BYTES@ fid PF-CELLS@ CELL * <>
+         fid PF-BYTE-OFF@ fid PF-SLOT@ CELL * <>  or
+         fid PF-ALIGN@ CELL <>  or IF fid RES-TRUE unloop EXIT THEN
+      THEN
+   loop 0 RES-FALSE ;
 
 : INIT-RECORD? ( n -- n n n bool ) {: term:n :}
    term T-RES {: record:n :}
@@ -4075,6 +4248,54 @@ TFAM-INST-LIN-INSTALL
 : TFAM-MEMBERS-INSTALL ( -- ) [: TFAM-MEMBERS ;] is TFAM-MEMBERS-XT ;
 TFAM-MEMBERS-INSTALL
 
+\ Whether term lays its fields in storage: a product no policy collapses.
+: PLACED-PRODUCT? ( n -- bool ) {: term:n :}
+   term TAG T-PARAM <> IF RES-FALSE EXIT THEN
+   term PARAM>FAM {: fam:n :}
+   fam 0 < IF RES-FALSE EXIT THEN
+   fam TFAM-PRODUCT?  fam TFAM-BOXED-OR-NICHE? 0=  and ;
+
+\ Field id's byte offset and storage bytes in the product term: a family
+\ without arguments reads its committed row.
+: FIELD-PLACE ( n n -- n n ) {: term:n id:n :}
+   term PARAM>FAM TFAM-ARITY@ 0= IF id PF-BYTE-OFF@ id PF-BYTES@ EXIT THEN
+   term id TFAM-INST-FIELD@ ;
+
+\ Files the places of term's stack cells, in stack order, for its value at byte
+\ off in size bytes: a field in its own place, any other cell a cell each.
+: TERM-PLACES+ ( n n n -- ) {: term0:n off:n size:n :}
+   term0 T-UNSTALE {: term:n :}
+   term PLACED-PRODUCT? IF
+      term PARAM>FAM {: fam:n :}
+      fam TFAM-FLD-COUNT@ 0 ?do
+         fam TFAM-FLD-START@ i + {: id:n :}
+         term id FIELD-PLACE {: at:n bytes:n :}
+         id PF-FLAGS@ PF-FLAG-BUFFER = IF
+            id PF-CELLS@ 0 ?do off at + i CELL * + CELL WF-PLACE+ loop
+         ELSE
+            term id PF-SCH@ SCHEMA-ROOT@ TFC-ASK SCHEMA-TERM-FOR
+            off at +  bytes  RECURSE
+         THEN
+      loop
+      EXIT
+   THEN
+   term T-WIDTH {: w:n :}
+   w 1 = IF off size WF-PLACE+ EXIT THEN
+   w 0 ?do off i CELL * + CELL WF-PLACE+ loop ;
+
+\ The places column of a value of the resolved term in its storage, 0 when
+\ each stack cell lies at its own cell, which files nothing.
+: TFAM-INST-PLACES ( n -- n ) {: term:n :}
+   term T-UNSTALE PLACED-PRODUCT? 0= IF 0 EXIT THEN
+   WFP-N @ {: start:n :}
+   term 0 CELL TERM-PLACES+
+   start BEGIN dup WFP-N @ < WHILE
+      dup WFP@ {: r:^ :}
+      r @  over start - CELL * <>  r CELL + @ CELL <>  or IF drop start 1 + EXIT THEN
+      1 +
+   REPEAT drop
+   start WFP-N !  0 ;
+
 \ What an offset child's output points at, from the record's pointee A.
 : CHILD-POINTEE ( n n -- n ) {: shape:n a:n :}
    shape CHILD-ABI:CELL-OFF = IF a EXIT THEN
@@ -4117,10 +4338,11 @@ TFAM-MEMBERS-INSTALL
    term MK-PTR base MK-PUSH  base  term ;
 
 \ A variable member SHAPE PARAM's number reads stays one cell, the width the
-\ number counts it as: the stored kinds a pointer gives promote only ANY.
+\ number counts it as: the stored kinds a pointer gives promote only ANY. The
+\ number counts it as one cell of storage too, so it is marked MEM-CELL.
 : MEMBER-CELLS ( n n n -- ) {: shape:n param:n term:n :}
    term PARAM>ARGC 0 ?do
-      shape param i MEMBER-READS? IF term i PARAM>ARG PAY TVK-CELL! THEN
+      shape param i MEMBER-READS? IF term i PARAM>ARG PAY dup TVK-CELL! MEM-CELL! THEN
    loop ;
 
 : SPAN-U8 ( -- n )
@@ -4154,7 +4376,7 @@ TFAM-MEMBERS-INSTALL
    FRESH MK-ROW {: base:n :}
    term MK-PTR base MK-PUSH  CC-N MK-CON swap MK-PUSH
    term MK-PTR base MK-PUSH
-   fam TFAM-SLOTS@ CELL * ;
+   fam TFAM-BYTES@ ;
 
 \ An initialized record's receiver over the family term TERM of arity AR,
 \ `mut-view<p,q,a,init<i,TERM>>`, its variables lettered after TERM's.
@@ -4649,7 +4871,7 @@ EXPORT CHECK:OK
 \ Whether NUM differs from the number member SHAPE PARAM's own word adds: a
 \ field's or span's declared offset, AT's declared stride.
 : MEMBER-MOVED? ( n n n -- bool ) {: shape:n param:n num:n :}
-   shape CHILD-ABI:INDEX = IF param TFAM-SLOTS@ CELL * ELSE param PF-BYTE-OFF@ THEN
+   shape CHILD-ABI:INDEX = IF param TFAM-BYTES@ ELSE param PF-BYTE-OFF@ THEN
    num <> ;
 
 \ Records the entry name of TERM's family and, unless its width is one cell
@@ -4717,8 +4939,9 @@ EXPORT CHECK:OK
    vid term TFAM-MATCH-PADS-RECORD
    vid row RES-FALSE TFC-PAY-ROW ;
 
-\ Fixed storage walks a field's instantiated schema but computes its own
-\ offsets: a wide argument moves every following field.
+\ Fixed storage walks a field's instantiated schema. A stored product lays its
+\ fields as its rows do, at the instance's offsets; a sum holds its stack image,
+\ each payload in its cells, a product among them one cell per field.
 \ The stored type has already passed CHECKER-STORAGE-INFO's closed-layout gate.
 : TFAM-STORAGE-QUOT? ( n -- bool ) T-RES TAG T-QUOT = ;
 : TFAM-STORAGE-PRODUCT? ( n -- n bool )
@@ -4731,7 +4954,12 @@ EXPORT CHECK:OK
 : TFAM-FIELD-TERM ( n n -- n ) {: term:n field:n :}
    term TFC-ARGS!
    field PF-SCH@ SCHEMA-ROOT@ TFC-USE TFC-SCH-TERM ;
-: TFAM-STORAGE-FIELD ( n n -- n n ) {: term:n field:n :}
+\ A field's type, byte offset and storage bytes in a stored product term.
+: TFAM-STORAGE-FIELD ( n n -- n n n ) {: term:n field:n :}
+   term T-RES field TFAM-INST-FIELD@ {: off:n bytes:n :}
+   term field TFAM-FIELD-TERM  off bytes ;
+\ A field's type and cells in a product term's stack image.
+: TFAM-STACK-FIELD ( n n -- n n ) {: term:n field:n :}
    term field TFAM-FIELD-TERM
    field PF-FLAGS@ PF-FLAG-BUFFER = IF field PF-CELLS@ EXIT THEN   \ a buffer: its cells
    dup T-WIDTH ;
@@ -4810,7 +5038,9 @@ EXPORT CHECK:OK
    [: TFAM-WRAP? ;] is TFAM-WRAP?-XT
    [: TFAM-PKG$ ;]    is TFAM-PKG-XT       \ a signature graph's family package
    [: TFAM-WIDTH@ ;]  is TFAM-WIDTH-XT     \ checker reads DECLARED logical widths (params-as-cells) for the boot fallback
-   [: TFAM-INST-WIDTH@ ;] is TFAM-INST-WIDTH-XT   \ arg-aware instantiated width for T-WIDTH and the WF fact surface
+   [: TFAM-INST-LAYOUT@ ;] is TFAM-INST-LAYOUT-XT   \ arg-aware instantiated width and storage size for T-WIDTH and T-STORE
+   [: TFAM-INST-PLACES ;] is TFAM-INST-PLACES-XT   \ where a whole value's cells lie in its storage
+   [: TFAM-INST-STRIDE? ;] is TFAM-INST-STRIDE?-XT   \ record-at's stride check
    [: TFAM-WIDTH-SLOT? ;] is TFAM-WIDTH-SLOT-XT   \ which argument slots that width reads: an open slot it does not read is still placeable
    [: TFAM-PK@ PK-SCOPE = ;] is TFAM-SCOPE-SLOT-XT
    [: TFAM-PK@ PK-REGION = ;] is TFAM-REGION-SLOT-XT

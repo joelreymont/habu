@@ -848,6 +848,7 @@ LOCSHOW-INSTALL
 : VAR-KIND-TAG ( n -- ) {: idx:n :}
    idx SEEN-VAR {: id:n :}
    id 0 < IF EXIT THEN
+   id MEM-CELL? IF s" mem-cell" idx VAR-FACT-TAG THEN
    id TVK@ KIND>TAG$ {: s:str :}
    s STR:LEN 0 = IF EXIT THEN
    s idx VAR-FACT-TAG ;
@@ -900,7 +901,7 @@ LOCSHOW-INSTALL
    q RQUOT@ PAY NSCOPE@ 0= IF EXIT THEN
    s" noblock " EMIT-STR  q RNUM  32 EMIT1 ;
 
-\ Facts text, `( E ) offset a noscope A nolinear a block 1 2 noblock 1 `, written
+\ Facts text, `( E ) offset a mem-cell b noscope A nolinear a block 1 2 noblock 1 `, written
 \ from the TEXT-LEN it is called with: set `0 TEXT-LEN !` first for a fresh one.
 : REND-FACTS ( n n n n bool -- str )
    {: din:n dout:n rin:n rout:n hasr:bool :}
@@ -1298,12 +1299,14 @@ variable MDV-I   variable MDV-F
       MD-FINALLY-CLEANUP of s" E-FINALLY-CLEANUP" endof
       MD-CALLABLE-NARROW of s" E-CALLABLE-NARROW" endof
       MD-CALLABLE-CHOSEN of s" E-CALLABLE-NARROW" endof
-      MD-RECORD-AT-WIDE of s" E-RECORD-AT-WIDE" endof
+      MD-RECORD-AT-LAYOUT of s" E-RECORD-AT-LAYOUT" endof
       MD-MEMBER-TOP of s" E-LAYOUT-VALUE" endof
       MD-CATCH-TOP  of s" E-LAYOUT-VALUE" endof
       MD-CATCH-LINEAR of s" E-LINEAR-DROP" endof
       MD-ONE-CELL   of s" E-MISMATCH" endof
       MD-OFF-STEP   of s" E-MISMATCH" endof
+      MD-CELL-NARROW of s" E-MISMATCH" endof
+      MD-WHOLE-CELL of s" E-MISMATCH" endof
       MD-MOVED-LINEAR of s" E-LINEAR-COPY" endof
       MD-MEMORY-OPEN of s" E-MISMATCH" endof
       MD-FACT-UNSTATED of s" E-MISMATCH" endof
@@ -1439,7 +1442,7 @@ variable MDV-I   variable MDV-F
       MD-FINALLY-CLEANUP of s" put a cleanup of effect `[ -- ]` on top, as `[: body ;] [: cleanup ;] finally`" endof
       MD-CALLABLE-NARROW of s" store a callable whose effect works for every type the cell's effect names, or declare the cell's effect with the types this one takes" endof
       MD-CALLABLE-CHOSEN of s" install a quotation or word made in " endof
-      MD-RECORD-AT-WIDE of s" index a `LAYOUT-BUFFER` or `TYPED-BUFFER` of the instantiated type, which steps by its width" endof
+      MD-RECORD-AT-LAYOUT of s" index a `LAYOUT-BUFFER` or `TYPED-BUFFER` of the instantiated type, which steps by its storage size" endof
       MD-MEMBER-TOP of s" move the call inside a definition, which uses the receiver's layout" endof
       MD-CATCH-TOP  of s" move the catch inside a definition" endof
       MD-CATCH-LINEAR of s" open the handle inside the caught body" endof
@@ -1559,12 +1562,14 @@ variable MDV-I   variable MDV-F
       MD-FINALLY-CLEANUP of s" the cleanup `finally` runs must take and leave nothing" endof
       MD-CALLABLE-NARROW of s" the callable works on fewer types than the cell or defer it goes into holds" endof
       MD-CALLABLE-CHOSEN of s" chooses this callable's types, so it may not work for every type " endof
-      MD-RECORD-AT-WIDE of s" `record-at` steps by the record's declared width, and this instantiation is wider" endof
+      MD-RECORD-AT-LAYOUT of s" `record-at` steps by the record's storage size, and this instance's storage size differs from it" endof
       MD-MEMBER-TOP of s" at top level the word runs with its declared layout, and the receiver's instance moves this member" endof
       MD-CATCH-TOP  of s" at top level a throw gives back the stack the caught body took, and this body leaves another" endof
       MD-CATCH-LINEAR of s" a throw out of the caught body loses the cells it took, and this body changes the stack" endof
       MD-ONE-CELL   of s"  is one cell" endof
       MD-OFF-STEP   of s"  is stepped by an offset" endof
+      MD-CELL-NARROW of s"  is stored as one cell, because the word moves it through memory or places a member after it" endof
+      MD-WHOLE-CELL of s"  moves a whole cell at a time" endof
       MD-MOVED-LINEAR of s"  is moved by stack words that may copy or drop it" endof
       MD-MEMORY-OPEN of s" a value whose width is open cannot go through memory" endof
       MD-FACT-UNSTATED of s" this quotation does more than the type that keeps it states" endof
@@ -1653,12 +1658,14 @@ variable MDV-I   variable MDV-F
       MD-FINALLY-CLEANUP of s" cleanup not stack-neutral" endof
       MD-CALLABLE-NARROW of s" callable narrower than the cell" endof
       MD-CALLABLE-CHOSEN of s" typed by the caller" endof
-      MD-RECORD-AT-WIDE of s" wide instantiation" endof
+      MD-RECORD-AT-LAYOUT of s" storage size differs" endof
       MD-MEMBER-TOP of s" runs with its declared layout" endof
       MD-CATCH-TOP  of s" changes the stack at top level" endof
       MD-CATCH-LINEAR of s" may lose a linear value" endof
       MD-ONE-CELL   of s" takes one cell" endof
       MD-OFF-STEP   of s" steps by an offset" endof
+      MD-CELL-NARROW of s" stores it as one cell" endof
+      MD-WHOLE-CELL of s" moves a whole cell" endof
       MD-MOVED-LINEAR of s" may copy a linear value" endof
       MD-MEMORY-OPEN of s" open width in memory" endof
       MD-FACT-UNSTATED of s" kept here" endof
@@ -1799,6 +1806,11 @@ variable MDV-I   variable MDV-F
    THEN
    ;AT-PIN ;
 
+: CELL-NARROW-COUNTS ( -- )
+   s" ; `" EMIT-STR  CELL-TYPE REND-TYPE  s" ` takes " EMIT-STR
+   CELL-TYPE STORAGE-BYTE-W dup EMIT-U
+   1 = IF s"  byte" ELSE s"  bytes" THEN EMIT-STR ;
+
 : OFF-STEP-COUNTS ( -- )
    AT-PIN  s" ; `" EMIT-STR  CELL-TYPE REND-TYPE  s" ` is not a plain cell type" EMIT-STR  ;AT-PIN ;
 
@@ -1850,6 +1862,8 @@ variable MDV-I   variable MDV-F
    MDIAG @ MD-DEPTH-WIDE = IF DEPTH-WIDE-COUNTS EXIT THEN
    MDIAG @ MD-ONE-CELL = IF ONE-CELL-COUNTS EXIT THEN
    MDIAG @ MD-OFF-STEP = IF OFF-STEP-COUNTS EXIT THEN
+   MDIAG @ MD-CELL-NARROW =  MDIAG @ MD-WHOLE-CELL = or
+   IF CELL-NARROW-COUNTS EXIT THEN
    MDIAG @ MD-MOVED-LINEAR =  MDIAG @ MD-CATCH-LINEAR = or IF MOVED-LIN-COUNTS EXIT THEN
    MDIAG @ MD-UNDERFLOW = IF MDIAG-UF-COUNTS EXIT THEN
    MDIAG @ MD-TYPE-MEMBER =  MDIAG @ MD-MEMORY-OPEN = or
@@ -2278,12 +2292,14 @@ PTR-VARIABLE DOES-NA   variable DOES-NU
    THEN
    MDIAG @ MD-SCOPED-TICK =  MDIAG @ MD-IS-UNKNOWN = or  MDIAG @ MD-IS-NOT-DEFER = or
    MDIAG @ MD-LOCAL-STRAY = or  MDIAG @ MD-ROW-CYCLE = or
+   MDIAG @ MD-WHOLE-CELL = or
    IF TOK-SPAN THEN
    \ A built local's read leads with the type its `{:` group gave it, which a
    \ read of an index no group declared lacks.
    MDIAG @ MD-LOCAL-ENDED =  MDIAG @ MD-LOCAL-UNBOUND = or
    PIN-TOK$ STR:LEN 0 <>  and IF TOK-SPAN 32 EMIT1 THEN
    MDIAG @ MD-ONE-CELL =  MDIAG @ MD-OFF-STEP = or  MDIAG @ MD-MOVED-LINEAR = or
+   MDIAG @ MD-CELL-NARROW = or
    IF ONE-CELL-LEAD THEN
    MDIAG @ MD-CALLABLE-CHOSEN = IF CHOOSER  32 EMIT1 THEN
    NARROW-AT-IS? IF
@@ -2931,6 +2947,16 @@ PTR-VARIABLE HOLDER-FIRST
    s"  for the plain cell type it steps, or step `" EMIT-STR
    AT-PIN  CELL-TYPE REND-TYPE  ;AT-PIN  s" ` with `record-at`, which counts in cells" EMIT-STR ;
 
+\ A type one cell wide fills the cell the word moves or places a member past.
+: CELL-NARROW-HELP ( -- )
+   s" call it with a type one cell wide in place of `" EMIT-STR  CELL-TYPE REND-TYPE
+   s" `, such as `n`" EMIT-STR ;
+
+: WHOLE-CELL-HELP ( -- )
+   s" give " EMIT-STR  TOK-SPAN
+   s"  a pointer to a cell-wide type, as `^n`, in place of `^" EMIT-STR
+   CELL-TYPE REND-TYPE  s" `" EMIT-STR ;
+
 \ A word whose effect names the type is checked as linear; a mover's var is not.
 : MOVED-LIN-HELP ( -- )
    s" call a word whose effect names `" EMIT-STR  AT-PIN  CELL-TYPE REND-TYPE  ;AT-PIN
@@ -3052,6 +3078,8 @@ PTR-VARIABLE HOLDER-FIRST
       MDIAG @ MD-SCOPED-TICK = IF SCOPED-TICK-HELP EXIT THEN
       MDIAG @ MD-ONE-CELL = IF ONE-CELL-HELP EXIT THEN
       MDIAG @ MD-OFF-STEP = IF OFF-STEP-HELP EXIT THEN
+      MDIAG @ MD-CELL-NARROW = IF CELL-NARROW-HELP EXIT THEN
+      MDIAG @ MD-WHOLE-CELL = IF WHOLE-CELL-HELP EXIT THEN
       MDIAG @ MD-MOVED-LINEAR = IF MOVED-LIN-HELP EXIT THEN
       MDIAG @ MD-MEMORY-OPEN = IF MEMORY-OPEN-HELP EXIT THEN
       MDIAG @ MD-DOES-ENTRY = IF

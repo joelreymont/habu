@@ -28,6 +28,9 @@ DYNAMIC-BUFFER BYTES u8
 \ width, and a reserve counts elements.
 DYNAMIC-BUFFER HALVES u16
 DYNAMIC-BUFFER QUADS u32
+\ The char buffer: the accessor is `^char` at byte i. A buffer named CHARS
+\ collides with the built-in `chars`.
+DYNAMIC-BUFFER LETTERS char
 DYNAMIC-BUFFER CELL-BUF n
 STRUCTURE triple DERIVE addr FIELD a n FIELD b n FIELD c n ;STRUCTURE
 DYNAMIC-BUFFER WIDE triple
@@ -114,6 +117,72 @@ variable DB-EVAL-U
    19998 QUADS l@ $FFFFFFFF T=
    19997 19998 QUAD-MISSES 0 T=  19999 20000 QUAD-MISSES 0 T=
    QUADS-RELEASE ;
+
+: HALF@ ( ^u16 -- u16 ) @ ;
+: HALF! ( u16 ^u16 -- ) ! ;
+: QUAD@ ( ^u32 -- u32 ) @ ;
+: QUAD! ( u32 ^u32 -- ) ! ;
+
+\ `@` and `!` through a u16 or u32 element move only its bytes and read them
+\ back unsigned, in these bodies and through the words above, whose one step
+\ a caller replays.
+: HALF-MOVES ( -- )
+   8 HALVES-RESERVE  8 0 ?do i HALF i HALVES w! loop
+   $FFFF 2 HALVES !  2 HALVES @ $FFFF T=
+   $FFFF 5 HALVES HALF!  5 HALVES HALF@ $FFFF T=
+   0 2 HALF-MISSES 0 T=  3 5 HALF-MISSES 0 T=  6 8 HALF-MISSES 0 T=
+   HALVES-RELEASE ;
+: QUAD-MOVES ( -- )
+   8 QUADS-RESERVE  8 0 ?do i QUAD i QUADS l! loop
+   $FFFFFFFF 2 QUADS !  2 QUADS @ $FFFFFFFF T=
+   $FFFFFFFF 5 QUADS QUAD!  5 QUADS QUAD@ $FFFFFFFF T=
+   0 2 QUAD-MISSES 0 T=  3 5 QUAD-MISSES 0 T=  6 8 QUAD-MISSES 0 T=
+   QUADS-RELEASE ;
+
+\ Element i of LETTERS read and written as a byte, apart from `@` and `!`.
+: LETTER ( n -- n ) $C1 + ;
+: LETTER-MISSES ( n n -- n ) {: from:n to:n :}
+   0 to from ?do i LETTERS byte-view c@ i LETTER <> if 1+ then loop ;
+
+\ Char elements lie a byte apart; `@` and `!` through one move only its byte and
+\ read it back unsigned.
+: CHAR-MOVES ( -- )
+   8 LETTERS-RESERVE
+   1 LETTERS PTR>N 0 LETTERS PTR>N - 1 T=
+   8 0 ?do i LETTER i LETTERS byte-view c! loop
+   $FF 2 LETTERS !  2 LETTERS @ $FF T=
+   0 2 LETTER-MISSES 0 T=  3 8 LETTER-MISSES 0 T=
+   LETTERS-RELEASE ;
+
+\ A u8 from `c@` and a u16 element stored through a raw cell holding -1 write
+\ the whole cell, in this body and at top level below.
+variable WHOLE
+create BYTE-SRC 1 allot
+$41 BYTE-SRC c!
+: RAW-CELL-STORES ( -- )
+   -1 WHOLE !  BYTE-SRC c@ WHOLE !  WHOLE @ $41 T=
+   1 HALVES-RESERVE  $8001 0 HALVES !
+   -1 WHOLE !  0 HALVES @ WHOLE !  WHOLE @ $8001 T=
+   HALVES-RELEASE ;
+-1 WHOLE !  BYTE-SRC c@ WHOLE !  WHOLE @ $41 T=
+1 HALVES-RESERVE  $8001 0 HALVES !
+-1 WHOLE !  0 HALVES @ WHOLE !  WHOLE @ $8001 T=
+HALVES-RELEASE
+
+\ A store through a pointer whose pointee is open before the step, an unsigned
+\ word's input or a CAST's `^t`, writes only the element's bytes.
+: OPEN-STORE 0 HALVES @ swap ! ;
+: OPEN-STORES ( -- )
+   8 HALVES-RESERVE  8 0 ?do i HALF i HALVES w! loop
+   3 HALVES OPEN-STORE  3 HALVES w@ $FFFF T=
+   0 3 HALF-MISSES 0 T=  4 8 HALF-MISSES 0 T=
+   HALVES-RELEASE ;
+CAST: >ANY ( ^u8 -- ^t )
+: BYTE-FILL ( -- ) 8 0 ?do $EE i BYTES c! loop ;
+8 BYTES-RESERVE  BYTE-FILL
+BYTE-SRC c@ 2 BYTES >ANY !
+2 BYTES c@ $41 T=  1 BYTES c@ $EE T=  3 BYTES c@ $EE T=
+BYTES-RELEASE
 
 : RAW-RESERVE ( -- ) 3 RAW-CTRL RAW-CTL 24 DYNAMIC-STORAGE:RESERVE ;
 : WIDE-MAP-FAIL ( -- ) $7FFFFFFFFFFFFFFF 24 / WIDE-RESERVE ;
@@ -265,6 +334,11 @@ TYPED-VARIABLE DB-RUN PROP:config
    ADDRS-RELEASE
    BYTE-BUFFER
    SUBCELL-BUFFERS
+   HALF-MOVES
+   QUAD-MOVES
+   CHAR-MOVES
+   RAW-CELL-STORES
+   OPEN-STORES
    DB-PROPERTY
    GROWN-BUFFER
    MREMAP-RESIZE

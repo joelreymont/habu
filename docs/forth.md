@@ -626,9 +626,15 @@ multi-cell type rationale is `docs/design.md` "Types".
   `BUFFER b N` field's accessor answers its bytes as a span,
   `( ^point -- SPAN:span<u8> )` of N bytes
   (`docs/design.md` "Families and layout policies" gives the layout
-  policies). A call of a field accessor or `AT` on a known instance uses that
+  policies). A `FIELD` of `u8`, `char`, `u16` or `u32` takes 1, 1, 2 or 4
+  bytes at that alignment, every other field whole cells, and the record
+  ends at a whole cell; `BYTES`, `CELLS`, `AT` and `[type]` give that
+  storage size. `@` and `!` of a whole record move each field at its place.
+  `DERIVE init` rejects a record with such a field. A call of a field accessor or `AT` on a known instance uses that
   instance's layout; on an open receiver, a type variable the field's offset
-  or `AT`'s stride reads stands for one cell. `DERIVE eq`/`DERIVE hash` on an
+  or `AT`'s stride reads stands for one cell of storage, so a word compiled
+  over an open receiver rejects a call that binds it to `u8`, `u16`, `u32` or
+  `char`. `DERIVE eq`/`DERIVE hash` on an
   arity-0 family generate those operations; compare an enum with its family's
   derived `EQ`, never raw `=`. `DERIVE tag` on an arity-0 enum whose variants
   carry no payload adds `PKG-FAMILY:TAG> ( n -- family )`, the inverse of the
@@ -1562,8 +1568,9 @@ a stored type, so a word that measures a family pointer names the family
 A **byte view** re-reads a pointer as bytes: `: NAME ( ^a -- ^u8 ) ;`
 certifies, because the input pointee stays generalized. `BYTE-VIEW` takes a
 pointer to any stored type, a closed record or family included. A `^u8` uses
-`c@`/`c!`, a `^u16` `w@`/`w!` and a `^u32` `l@`/`l!`; cell `@`/`!` on any of
-them is rejected.
+`c@`/`c!`; cell `@`/`!` on it is rejected. `@` and `!` through a `^u16`,
+`^u32` or `^char` move its bytes, a fetch zero-extending; the global
+`w@`/`w!` and `l@`/`l!` stay.
 
 A pointee is **invariant**: widening never applies inside a `^`, so
 `^u8` never satisfies `^cell` or `^u32`, at any depth. A byte pointer
@@ -2379,8 +2386,8 @@ runtime or analysis layer.
   `XREF`/`SEE`/`USES`/`USED-BY` in the live image, with CLIs as thin wrappers;
   source search where it answers, native inspection where runtime state matters.
 - **`DYNAMIC-BUFFER NAME Type` for growing typed tables**: the stored types of
-  `TYPED-BUFFER`, closed non-linear layouts included, **and `u8`, `u16` and
-  `u32`**, the growable arrays of sub-cell integers; it and `ARENA` are the
+  `TYPED-BUFFER`, closed non-linear layouts included, **and `u8`, `u16`,
+  `u32` and `char`**, the growable arrays of sub-cell integers; it and `ARENA` are the
   definers that take them. `count NAME-RESERVE` allocates at least that many elements
   and keeps contents; `index NAME` answers `^Type` and checks no index; a
   smaller reserve keeps the allocation; growth may move it, so retain indices
@@ -2390,9 +2397,11 @@ runtime or analysis layer.
   `NAME-RELEASE` frees the storage and is safe to repeat. The storage is
   transient: release before saving an image; image-retained values use
   dictionary storage. With `u8`, `index NAME` is `( n -- ^u8 )` at byte
-  `index`, read and written with `c@`/`c!`, never cell `@`; with `u16` or `u32`
-  it is `( n -- ^u16 )` or `( n -- ^u32 )` at byte `index` times 2 or 4, read
-  and written with `w@`/`w!` or `l@`/`l!`. `count NAME-RESERVE` counts
+  `index`, read and written with `c@`/`c!`, never cell `@`; with `char` it is
+  `( n -- ^char )` at byte `index`; with `u16` or `u32` it is `( n -- ^u16 )`
+  or `( n -- ^u32 )` at byte `index` times 2 or 4. `@` and `!` through a
+  `^char`, `^u16` or `^u32` element move its bytes, a fetch zero-extending.
+  `count NAME-RESERVE` counts
   elements, and the capacity is the request's bytes rounded up to a cell.
 - **An arena is a `^ARENA:arena` for records that share one lifetime**
   (`src/lib/arena.f`). `ARENA:NEW ( -- ^ARENA:arena )` makes one;
@@ -2668,8 +2677,9 @@ sections above.
   and takes any sum.
 - **Fixed `TYPED-BUFFER` elements occupy whole cells.** `2 TYPED-BUFFER TB
   u8` is rejected `E-BAD-STORAGE`. Use `n BUFFER: B` for fixed bytes, yielding
-  `( -- ^u8 )`. `DYNAMIC-BUFFER` and `ARENA` store `u8`, `u16` and `u32`,
-  with `c@`/`c!`, `w@`/`w!` and `l@`/`l!`. `create … allot`, `BUFFER:` and `TYPED-BUFFER`
+  `( -- ^u8 )`. `DYNAMIC-BUFFER` and `ARENA` store `u8`, `u16`, `u32` and
+  `char` (one byte): `c@`/`c!` move a `u8`, and `@`/`!` move a `u16`, `u32`
+  or `char` at its width, a fetch zero-extending. `create … allot`, `BUFFER:` and `TYPED-BUFFER`
   allocate zeroed, cell-aligned storage; `allot`, `c,` and `,` do not realign
   following storage (see **Habu Native Tooling Gotchas**).
 - **A fixed buffer's count may be a literal, `( -- n )` word or expression.**

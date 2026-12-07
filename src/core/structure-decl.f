@@ -14,8 +14,12 @@ package STRUCTURE-DECL
 using DECL-FRONT
 EXPORT TFAM:PF-KIND-MEMO-END
 EXPORT TFAM:PF-KIND-MEMO-START
+EXPORT TFAM:LAY-FIELD
+EXPORT TFAM:RECORD-BYTES
+EXPORT TFAM:TFAM-BYTES!
 EXPORT TFAM:TFAM-FLD-RANGE!
 EXPORT TFAM:TFAM-PK!
+EXPORT TFAM:TFAM-SCH-STORE
 EXPORT SCHEMA-REG:SCHEMA-PARAM?
 
 \ Transient parse state, not declaration state: STRUCTURE is top-level
@@ -24,7 +28,8 @@ variable FAM        \ family id of the open member
 variable FLDBASE    \ the open member's first field (field range start)
 variable NFLD       \ field count of the open member
 variable SD-FLDS    \ fields the declaration's closed members added
-variable SD-CELLS      \ running field cell width (next field's slot / byte offset)
+variable SD-CELLS      \ running field cell width (next field's slot)
+variable SD-BYTES      \ running end in bytes of the fields laid
 variable SD-ITEMS   \ MAKE's inputs so far: one per FIELD, one per buffer cell
 variable SEEN-FIELD \ a FIELD has appeared (header clauses must precede fields)
 variable POINTEE    \ resolving the pointee of `^`: the declared family may be named
@@ -860,13 +865,16 @@ private
 : EMIT-FIELD ( str n -- )
    SCHEMA-ROOT+ {: sch:n :}
    FAM @ sch SCHEMA-ROOT@ TFAM-SCH-WIDTH {: fw:n :}
+   FAM @ sch SCHEMA-ROOT@ TFAM-SCH-STORE {: size:n align:n :}
+   SD-BYTES @ size align LAY-FIELD {: off:n end:n :}
    dup DECL-REJECT:TOKEN!
    s" duplicate field name"
    SD-FIELD-FIX$ TFAM:E-TFAM-DUP DECL-REJECT:EXPECT
    FAM @ swap sch
-   SD-CELLS @  fw  SD-CELLS @ CELL *  fw CELL *  CELL  PF-FLAGS-NONE
+   SD-CELLS @  fw  off  size  align  PF-FLAGS-NONE
    DECL-EVENT:FIELD
    fw SD-CELLS @ + SD-CELLS !
+   end SD-BYTES !
    NFLD @ 1 + NFLD ! ;
 \ A field named like a generated member (MAKE, UNMAKE, F:AT, F:BYTES, F:CELLS, a
 \ derived tail) would make the generator define a name twice, a die inside the
@@ -970,14 +978,16 @@ EXPORT CHECK:UNSEEN-COVERS?
    v ;
 : EMIT-BUFFER ( str n -- ) {: ns:str bytes:n :}
    bytes 1 - CELL / 1 + {: fw:n :}
+   SD-BYTES @ fw CELL * CELL LAY-FIELD {: off:n end:n :}
    CC-U8 SCHEMA-CON SCHEMA-ROOT+ {: sch:n :}
    ns DECL-REJECT:TOKEN!
    s" duplicate field name"
    SD-FIELD-FIX$ TFAM:E-TFAM-DUP DECL-REJECT:EXPECT
    FAM @ ns sch
-   SD-CELLS @  fw  SD-CELLS @ CELL *  bytes  CELL  PF-FLAG-BUFFER
+   SD-CELLS @  fw  off  bytes  CELL  PF-FLAG-BUFFER
    DECL-EVENT:FIELD
    fw SD-CELLS @ + SD-CELLS !
+   end SD-BYTES !
    NFLD @ 1 + NFLD ! ;
 \ Derived eq and hash compare and hash whole cells, and a buffer's last cell
 \ may hold bytes past its count, so neither may read one. DERIVE precedes the
@@ -1015,7 +1025,7 @@ EXPORT CHECK:UNSEEN-COVERS?
 : SD-OPEN ( n -- )
    FAM !
    TYPE-FIELD:COUNT SD-FLDS @ + FLDBASE !
-   0 NFLD !   0 SD-CELLS !   0 SD-ITEMS ! ;
+   0 NFLD !   0 SD-CELLS !   0 SD-BYTES !   0 SD-ITEMS ! ;
 : SD-REGISTER ( str str n -- ) SD-DECL SD-OPEN ;
 
 : SD-MAKEABLE? ( -- bool )
@@ -1030,15 +1040,14 @@ EXPORT CHECK:UNSEEN-COVERS?
       s" add a `FIELD` to the structure, or drop `addr` and `init` from `DERIVE`"
       TYPE-DECL:E-TDECL-DERIVE DECL-REJECT:REJECT throw THEN
    FAM @ TFAM-DERIVE-INIT? IF
-      s" derive init requires a canonical fixed-cell record"
-      s" drop `init` from `DERIVE`, or give every field a fixed cell width"
-      TYPE-DECL:E-TDECL-DERIVE DECL-REJECT:EXPECT THEN
+      FAM @ TDINIT-WHY TYPE-DECL:E-TDECL-DERIVE DECL-REJECT:EXPECT THEN
    FAM @ STRUCTURE-MAKE:ARM ;
-\ The open family's field range and width, set at its end so a later member
-\ may hold it by value.
+\ The open family's field range, width and storage size, set at its end so a
+\ later member may hold it by value.
 : SD-SHAPE ( -- )
    FAM @ FLDBASE @ NFLD @ TFAM-FLD-RANGE!
-   FAM @ SD-CELLS @ TFAM-SLOTS! ;
+   FAM @ SD-CELLS @ TFAM-SLOTS!
+   FAM @ SD-BYTES @ RECORD-BYTES TFAM-BYTES! ;
 \ Judges the family's fields, its range set (SD-SHAPE), again once every member
 \ has its fields: a pointee was read while it had none. The fault is placed
 \ first: by CLOSE-ALL (through SD-CLOSE) at the member and the token its caller

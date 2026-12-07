@@ -284,7 +284,7 @@ CAST: TRUST-XT ( n -- [ str str -- bool ] )
    shape swap TFAM-STORED-ROWS ;
 
 \ Type t's bytes in storage: whole cells only when WHOLE, else as DYNAMIC
-\ admits, which takes `u8`, `u16` and `u32` too.
+\ admits, which takes `u8`, `char`, `u16` and `u32` too.
 : TYPE-BYTES ( str bool -- n bool )
    {: ts:str whole:bool :}
    whole 0= if ts CHECKER-DYNAMIC-INFO exit then

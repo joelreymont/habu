@@ -33,8 +33,8 @@ package CHECK
    kw name live CHECKER-TOP-TAKE ;
 
 \ Judges the engine `drop`, `@` or `!` as a body's (a linear item rejected,
-\ rc 70), steps the row and answers the width in cells of the value it moves.
-: TOP-MOVE ( -- n )
+\ rc 70) and steps the row.
+: TOP-MOVE ( -- n n )
    data-base STACK-ABI:BASE-CELL + @ CHECKER-TOP-SEGMENT
    depth CHECKER-TOP-MOVE ;
 

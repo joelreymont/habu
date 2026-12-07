@@ -770,12 +770,12 @@ variable STEPS-LEFT
 \ ---- the scans' measures -----------------------------------------------------
 \ A stack word moves whole values, by the cells the checker measured for each
 \ operand at the token (position 0 the top; r> r@ 2r> 2r@ from the return row).
-\ An unmeasured operand is one cell: the checker files only layout values. `>r`
-\ moves a value's cells as one cell each would, so they sit reversed on the
-\ return stack and `r>` restores their order. `@` and `!` move the measured
-\ cells, `!` once per cell. Any other inlined operation
-\ over a width other than one cell, and `@` or `!` under one cell, is
-\ E-T0-BUNDLE.
+\ An unmeasured operand is one cell: the checker files only layout values and
+\ sub-cell pointees. `>r` moves a value's cells as one cell each would, so they
+\ sit reversed on the return stack and `r>` restores their order. `@` and `!`
+\ move the measured cells, each at its place, `!` once per cell. Any other
+\ inlined operation over a width other than one cell, and `@` or `!` under one
+\ cell, is E-T0-BUNDLE.
 \
 \ ON-DONE keeps each scan's measures because a does> definer's clause scan
 \ replaces the head's facts before the walk. An entry: the token's offset in the
@@ -785,17 +785,37 @@ DYNAMIC-BUFFER MEASURE-AT n
 DYNAMIC-BUFFER MEASURE-POS n
 DYNAMIC-BUFFER MEASURE-CELLS n
 DYNAMIC-BUFFER MEASURE-FAM n         \ the family or class the checker filed
+DYNAMIC-BUFFER MEASURE-PLACES n      \ the first of its cells' places, -1 for none
 variable MEASURES
+\ A place: where a cell of a memory operand moves, its byte offset in the
+\ pointee and its width in bytes. Cell i of an operand with none is at i x CELL.
+DYNAMIC-BUFFER PLACE-OFF n
+DYNAMIC-BUFFER PLACE-BYTES n
+variable PLACES
 DYNAMIC-BUFFER BIND-WIDTHS n
 DYNAMIC-BUFFER BIND-CLASS n          \ beside BIND-WIDTHS: the bind's class
 variable BIND-COUNT
 variable HEAD-BINDS                  \ the binds of the scan at the text's start
 
-: OPERAND-CELLS ( n n -- n ) {: at:n pos:n :}
+\ The measure filed for the operand, -1 for none.
+: MEASURE-OF ( n n -- n ) {: at:n pos:n :}
    MEASURES @ 0 ?do
-      i MEASURE-AT @ at =  i MEASURE-POS @ pos =  and if i MEASURE-CELLS @ unloop exit then
+      i MEASURE-AT @ at =  i MEASURE-POS @ pos =  and if i unloop exit then
    loop
-   1 ;
+   -1 ;
+
+: OPERAND-CELLS ( n n -- n )
+   MEASURE-OF {: m:n :}
+   m 0< if 1 else m MEASURE-CELLS @ then ;
+
+: OPERAND-PLACES ( n n -- n )
+   MEASURE-OF {: m:n :}
+   m 0< if -1 else m MEASURE-PLACES @ then ;
+
+\ Cell i of an operand whose first place is p: its byte offset and width.
+: CELL-PLACE ( n n -- n width ) {: p:n i:n :}
+   p 0< if i cells CELL-W exit then
+   p i + PLACE-OFF @  p i + PLACE-BYTES @ >WIDTH ;
 
 \ The family filed for the operand, -1 for none.
 : OPERAND-FAM ( n n -- n ) {: at:n pos:n :}
@@ -819,15 +839,17 @@ EXPORT CHECK:WF-FAM-OPEN
 
 \ ---- whole-width moves -------------------------------------------------------
 DYNAMIC-BUFFER WS n                  \ the operands' cells, position 0 the top
+DYNAMIC-BUFFER WP n                  \ beside WS: the operand's first place
 variable WS-K                        \ operands the word moves
 
-\ A replayed step's operands are one cell each, whatever the caller's token
-\ measured.
+\ A replayed step's operands are one cell each at no place, whatever the
+\ caller's token measured.
 : WIDTHS ( ^u8 n -- ) {: a:^ k:n :}
    a TXT$ - {: at:n :}
-   k WS-RESERVE
+   k WS-RESERVE  k WP-RESERVE
    k 0 ?do
       REPLAYING? if 1 else at i OPERAND-CELLS then  i WS !
+      REPLAYING? if -1 else at i OPERAND-PLACES then  i WP !
    loop
    k WS-K ! ;
 
@@ -1580,9 +1602,10 @@ DYNAMIC-BUFFER RS-V vreg     \ reserved to EMIT-VREGS by RESET-STATE: one
 \ ---- whole-width memory ------------------------------------------------------
 : CELLS0 ( ^u8 -- n ) {: a:^ :} a 1 WIDTHS 0 WS @ ;
 
+\ Adds k bytes to the top.
 : ADDR+ ( n -- ) {: k:n :}
    k 0= if exit then
-   k cells PUSH-CONST [: + ;] OP-ADD true ALU2 ;
+   k PUSH-CONST [: + ;] OP-ADD true ALU2 ;
 
 : PUSH-ADDR ( n -- ) {: v:n :}
    ROOM false ALLOC {: r:vreg :}
@@ -1592,19 +1615,19 @@ DYNAMIC-BUFFER RS-V vreg     \ reserved to EMIT-VREGS by RESET-STATE: one
 : PUSH-BASE ( -- ) ROOM false ALLOC {: r:vreg :}  r EMIT-BASE  r PUSH-REG ;
 
 : DO-FETCH ( ^u8 -- ) {: a:^ :}
-   a CELLS0 {: w:n :}
+   a CELLS0 {: w:n :}  0 WP @ {: p:n :}
    w 1 < if E-T0-BUNDLE throw then
-   w 1 = if CELL-W a FLOAT-CELL? FETCH exit then
-   w 0 ?do i DEEP i ADDR+ CELL-W false FETCH loop
+   w 1 = if p 0 CELL-PLACE swap ADDR+ a FLOAT-CELL? FETCH exit then
+   w 0 ?do i DEEP  p i CELL-PLACE swap ADDR+ false FETCH loop
    w 1 NIP-CELLS ;
 
 : DO-STORE ( ^u8 -- ) {: a:^ :}
-   a CELLS0 {: w:n :}
+   a CELLS0 {: w:n :}  0 WP @ {: p:n :}
    w 1 < if E-T0-BUNDLE throw then
-   w 1 = if CELL-W STORE exit then
+   w 1 = if p 0 CELL-PLACE swap ADDR+ STORE exit then
    w 0 ?do
-      w i - DEEP  1 DEEP  i ADDR+
-      CELL-W STORE
+      w i - DEEP  1 DEEP  p i CELL-PLACE swap ADDR+
+      STORE
    loop
    0 w 1+ NIP-CELLS ;
 
@@ -2439,6 +2462,24 @@ DYNAMIC-BUFFER GIVEN-VAL n
    then
    5 0 STEP+ ;
 
+\ The step of a one-cell `@` (code 5) or `!` (6) moving bytes at offset 0:
+\ INLINE's code of that width, -1 for none.
+: WIDTH-CODE ( n n -- n ) {: code:n bytes:n :}
+   code 5 = {: fetch:bool :}
+   bytes 1 = if fetch if 13 else 47 then exit then
+   bytes 2 = if fetch if 54 else 56 then exit then
+   bytes 4 = if fetch if 55 else 57 then exit then
+   bytes CELL = if code exit then
+   -1 ;
+
+\ The step of the one-cell `@` or `!` at text offset at, -1 when its place is
+\ not at offset 0.
+: PLACED-CODE ( n n -- n ) {: code:n at:n :}
+   at 0 OPERAND-PLACES {: p:n :}
+   p 0< if code exit then
+   p PLACE-OFF @ 0<> if -1 exit then
+   code p PLACE-BYTES @ WIDTH-CODE ;
+
 \ Operation code at text offset at, just lowered. A comparison of literal steps
 \ lowered to a constant, which takes their place.
 : OP+ ( n n -- ) {: code:n at:n :}
@@ -2449,8 +2490,10 @@ DYNAMIC-BUFFER GIVEN-VAL n
    k 0<> if k LITS? else false then if
       STEPS-N @ k - STEPS-N !  TOP VS-VAL @ LIT+ exit
    then
-   code 5 = if at FETCH-STEP+ exit then
-   code 0 STEP+ ;
+   code 5 = code 6 = or if code at PLACED-CODE else code then {: c:n :}
+   c 0< if LOSE exit then
+   c 5 = if at FETCH-STEP+ exit then
+   c 0 STEP+ ;
 
 \ A K-LOCAL-DECL token of bind sequence seq at text offset at, after DECLARE: a
 \ one-cell local takes the number after the steps' binds so far and its
@@ -2646,6 +2689,7 @@ EXPORT CHECK:LOCW-CLASS@
 EXPORT CHECK:NAME-IMM-READS
 EXPORT CHECK:WF-FACT@
 EXPORT CHECK:WF-FAM@
+EXPORT CHECK:WF-PLACE@
 EXPORT CHECK:WF-N@
 \ ---- one token ---------------------------------------------------------------
 \ THE EVENTS. A token is what the checker filed it as (CHECKER-TAPE's kinds). A
@@ -2969,18 +3013,33 @@ variable SCAN-LO                     \ the ordinal of its first token
    then
    k 0= if at NAME-A !  ru NAME-U ! then ;
 
+\ Fact's w places, appended to PLACE-OFF and PLACE-BYTES: the first's index,
+\ -1 when the fact files none.
+: KEEP-PLACES ( n n -- n ) {: fact:n w:n :}
+   fact 0 WF-PLACE@ nip 0= if -1 exit then
+   PLACES @ {: p:n :}
+   p w + PLACE-OFF-RESERVE  p w + PLACE-BYTES-RESERVE
+   w 0 ?do
+      fact i WF-PLACE@  p i + PLACE-BYTES !  p i + PLACE-OFF !
+   loop
+   p w + PLACES !
+   p ;
+
+\ With no measures kept no place is read, so the places start over.
 : KEEP-MEASURES ( -- )
    SCAN-BASE @ {: base:n :}
    WF-N@ {: facts:n :}
    MEASURES @ {: m:n :}
+   m 0= if 0 PLACES ! then
    m facts + {: total:n :}
    total MEASURE-AT-RESERVE  total MEASURE-POS-RESERVE  total MEASURE-CELLS-RESERVE
-   total MEASURE-FAM-RESERVE
+   total MEASURE-FAM-RESERVE  total MEASURE-PLACES-RESERVE
    facts 0 ?do
       i WF-FACT@ {: off:n pos:n w:n :}
       m i + {: k:n :}
       off base + k MEASURE-AT !  pos k MEASURE-POS !  w k MEASURE-CELLS !
       i WF-FAM@ k MEASURE-FAM !
+      i w KEEP-PLACES k MEASURE-PLACES !
    loop
    total MEASURES !
    LOCW-HW-N@ {: binds:n :}

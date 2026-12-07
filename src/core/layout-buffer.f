@@ -23,6 +23,7 @@ EXPORT TFAM:SUMV-PAY-N
 EXPORT TFAM:TFAM-FLD-COUNT@
 EXPORT TFAM:TFAM-FLD-START@
 EXPORT TFAM:TFAM-NICHE?
+EXPORT TFAM:TFAM-STACK-FIELD
 EXPORT TFAM:TFAM-STORAGE-FIELD
 EXPORT TFAM:TFAM-STORAGE-PAY
 EXPORT TFAM:TFAM-STORAGE-PRODUCT?
@@ -92,7 +93,7 @@ EXPORT CHECK:STG-NO-NAME
 EXPORT CHECK:STGR-END
 EXPORT CHECK:STORAGE-RESET
 EXPORT CHECK:T-RES
-EXPORT CHECK:T-WIDTH
+EXPORT CHECK:T-STORE
 EXPORT CHECK:TAG
 EXPORT TYPE-DECL:TDECL-STORED-CHILD
 EXPORT TYPE-DECL:TDECL-NODE-CHILD
@@ -188,8 +189,8 @@ SCRATCH-VARIABLE CLS-CAP
 : CLS-SPAN ( n n n -- ) {: at:n width:n class:n :}
    width 0 ?do at i + class CLS-PUT loop ;
 
-\ Classes the cells of term from cell at, every sum variant over the same
-\ cells; a tag and every cell of a byte buffer are numbers.
+\ Classes the cells of term's stack image from cell at, every sum variant over
+\ the same cells; a tag and every cell of a byte buffer are numbers.
 : CLASSIFY ( n n n -- ) {: at:n width:n term:n :}
    term TFAM-STORAGE-QUOT? if at CELL-CODE CLS-PUT exit then
    term T-RES TAG T-PTR = if at CELL-PTR CLS-PUT exit then
@@ -198,7 +199,7 @@ SCRATCH-VARIABLE CLS-CAP
       at
       fam TFAM-FLD-COUNT@ 0 ?do
          fam TFAM-FLD-START@ i + {: field:n :}
-         term field TFAM-STORAGE-FIELD {: child:n cw:n :}
+         term field TFAM-STACK-FIELD {: child:n cw:n :}
          dup cw child recurse
          cw +
       loop drop
@@ -221,12 +222,30 @@ SCRATCH-VARIABLE CLS-CAP
    then drop
    at width CELL-SCALAR CLS-SPAN ;
 
-\ Classifies the cells of an element of term and answers their count.
+\ Cells holding bytes.
+: CELLS-OF ( n -- n ) CELL 1 - + CELL / ;
+
+\ Classes the cells of term stored at byte at in bytes: a product's fields at
+\ their offsets, a narrower field a number in its cell, else its stack image.
+: CLASSIFY-STORED ( n n n -- ) {: at:n bytes:n term:n :}
+   term TFAM-STORAGE-PRODUCT? if
+      {: fam:n :}
+      fam TFAM-FLD-COUNT@ 0 ?do
+         term fam TFAM-FLD-START@ i + TFAM-STORAGE-FIELD {: child:n off:n size:n :}
+         at off + size child recurse
+      loop
+      exit
+   then drop
+   at CELL /  bytes CELLS-OF  term CLASSIFY ;
+
+\ Classifies the cells of an element of term as it is stored and answers their
+\ count.
 : CLASSIFY-ELEMENT ( n -- n ) {: term:n :}
-   term T-WIDTH {: width:n :}
+   term T-STORE drop {: bytes:n :}
+   bytes CELLS-OF {: width:n :}
    CLS-P CLS-CAP width 1 max ARENA-BYTES-ENSURE
    width 0 ?do CELL-ABSENT i CLS c! loop
-   0 width term CLASSIFY
+   0 bytes term CLASSIFY-STORED
    width ;
 
 \ The first of the width cells of the element that holds more than one kind,

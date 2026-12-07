@@ -16,6 +16,7 @@ EXPORT CHECK:INTRINSIC
 EXPORT CHECK:INTRINSIC-DECLARATION
 EXPORT CHECK:DEF-NAME-BAD?
 EXPORT CHECK:DEF-NAME-REJECT?
+EXPORT CHECK:TYPE-TEXT
 EXPORT TFAM:DRV-ADDR
 EXPORT TFAM:DRV-EQ
 EXPORT TFAM:DRV-HASH
@@ -23,12 +24,14 @@ EXPORT TFAM:DRV-INIT
 EXPORT TFAM:DRV-NAME
 EXPORT TFAM:DRV-TAG
 EXPORT TFAM:INIT-FIELD?
+EXPORT TFAM:INIT-NARROW-FIELD?
 EXPORT TFAM:INIT-RECORD?
 EXPORT TFAM:LAY-ADD
 EXPORT TFAM:LAY-N
 EXPORT TFAM:MEMBER-SYM!
 EXPORT TFAM:PACKED-DESC
 EXPORT TFAM:PF-ADD
+EXPORT TFAM:PF-BYTES@
 EXPORT TFAM:PF-COMMIT
 EXPORT TFAM:PF-FLAG-BUFFER
 EXPORT TFAM:PF-FLAGS-NONE
@@ -72,6 +75,7 @@ EXPORT TFAM:TF-UPPER-C
 EXPORT TFAM:TFAM-ACTIVE-PKG$
 EXPORT TFAM:TFAM-ADDR-FIXED-TAIL?
 EXPORT TFAM:TFAM-ARITY@
+EXPORT TFAM:TFAM-BYTES@
 EXPORT TFAM:TFAM-CELL?
 EXPORT TFAM:TFAM-CHILD-ROWS
 EXPORT TFAM:TFAM-CONCRETE-LINEAR?
@@ -95,6 +99,7 @@ EXPORT TFAM:TFAM-DERIVE-TAG!
 EXPORT TFAM:TFAM-DERIVE-TAG?
 EXPORT TFAM:TFAM-DERIVED-TAIL?
 EXPORT TFAM:TFAM-ENUM?
+EXPORT TFAM:TFAM-FIELD-TERM
 EXPORT TFAM:TFAM-FLD-COUNT@
 EXPORT TFAM:TFAM-FLD-START@
 EXPORT TFAM:TFAM-FRESH-TERM
@@ -2167,8 +2172,8 @@ EXPORT CHECKER-RESOLVE:PUBLIC-SECTION
 \ parameter: no text, so no word of the declaring package can capture one. A
 \ field's parameter is its committed field id, a BUFFER field's child a SPAN
 \ and any other's a FIELD; AT's parameter is the family id; BYTES and
-\ CELLS are numbers, and a family whose width reads a parameter has neither,
-\ since its width is the instance's. Generation runs at commit: a field id is
+\ CELLS are the family's storage size, and a family whose width reads a
+\ parameter has neither, since its storage is the instance's. Generation runs at commit: a field id is
 \ an authority only once TYPE-FIELD has committed the record, which the runner's
 \ commit order (DECL-EVENT before the address surface) guarantees.
 
@@ -2192,9 +2197,9 @@ EXPORT CHECKER-RESOLVE:PUBLIC-SECTION
    fam s" at" TDECL-ADDR-NAME  CHILD-ABI:INDEX fam  xt execute
    fam TDECL-ADDR-SIZED? 0= IF EXIT THEN
    fam s" bytes" TDECL-ADDR-NAME
-   CHILD-ABI:VALUE  fam TFAM-SLOTS@ CELL *  xt execute
+   CHILD-ABI:VALUE  fam TFAM-BYTES@  xt execute
    fam s" cells" TDECL-ADDR-NAME
-   CHILD-ABI:VALUE  fam TFAM-SLOTS@  xt execute ;
+   CHILD-ABI:VALUE  fam TFAM-BYTES@ CELL /  xt execute ;
 
 \ A name the checker already holds in this scope, or one the name preflight
 \ rejects, is the declaration's error, asked of every child before any is made.
@@ -2266,12 +2271,30 @@ EXPORT CHECKER-RESOLVE:PUBLIC-SECTION
 
 : TDINIT-TERM ( n -- n ) TFAM-FRESH-TERM ;
 
+: TDINIT-CANON-WHY ( -- str str )
+   s" derive init requires a canonical fixed-cell record"
+   s" drop `init` from `DERIVE`, or give every field a fixed cell width" ;
+
+\ The reason and fix that name fam's first field narrower than whole cells, if
+\ it has one.
+: TDINIT-WHY ( n -- str str ) {: fam:n :}
+   fam INIT-NARROW-FIELD? 0= IF drop TDINIT-CANON-WHY EXIT THEN {: fid:n :}
+   LABEL-START
+   s" derive init requires every field to fill whole cells, and field `" LABEL+
+   fid PF-NAME$ LABEL+
+   s" ` is `" LABEL+
+   fam TDINIT-TERM fid TFAM-FIELD-TERM TYPE-TEXT LABEL+
+   s" `, " LABEL+
+   fid PF-BYTES@ REJECTION:DIGITS LABEL+
+   fid PF-BYTES@ 1 = IF s"  byte" ELSE s"  bytes" THEN LABEL+
+   LABEL$
+   s" give that field a cell-wide type, or drop `init` from `DERIVE`" ;
+
 \ Names the family by its committed record: TDN is the SUMTYPE front end's, which
 \ a STRUCTURE never sets.
-: TDINIT-REJECT ( n -- ) {: fam:n :}
-   fam TFAM-NAME$ s" derive init requires a canonical fixed-cell record"
-   s" drop `init` from `DERIVE`, or give every field a fixed cell width"
-   E-TDECL-DERIVE TDECL-THROW ;
+: TDINIT-THROW ( n str str -- ) {: fam:n ws:str fs:str :}
+   fam TFAM-NAME$ ws fs E-TDECL-DERIVE TDECL-THROW ;
+: TDINIT-REJECT ( n -- ) TDINIT-CANON-WHY TDINIT-THROW ;
 
 \ INIT-RECORD? proves the whole fixed canonical layout; INIT-FIELD? then proves
 \ every id and field extent against that same instantiation. These queries read
@@ -2280,7 +2303,7 @@ EXPORT CHECKER-RESOLVE:PUBLIC-SECTION
    fam TFAM-DERIVE-INIT? 0= fam TFAM-PRODUCT? 0= or IF fam TDINIT-REJECT THEN
    fam TFAM-ARITY@ TFAM-DECL-PARAM-COUNT 4 - > IF fam TDINIT-REJECT THEN
    fam TDINIT-TERM {: term:n :}
-   term INIT-RECORD? 0= IF 2drop drop fam TDINIT-REJECT THEN
+   term INIT-RECORD? 0= IF 2drop drop fam dup TDINIT-WHY TDINIT-THROW THEN
    2drop drop
    fam TFAM-FLD-COUNT@ 0 ?do
       fam TFAM-FLD-START@ i + term INIT-FIELD? 0= IF

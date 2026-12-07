@@ -40,7 +40,8 @@ $10000 constant OWN-MAP
 : COPY ( ^a ^a n -- ) {: src:^ dst:^ bytes:n :}
    bytes CELL / 0 ?do
       src i cells + BYTE-VIEW CELL-VIEW @ 0 <> if
-         src i cells + @ dst i cells + !
+         src i cells + BYTE-VIEW CELL-VIEW @
+         dst i cells + BYTE-VIEW CELL-VIEW !
       then
    loop ;
 

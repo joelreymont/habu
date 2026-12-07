@@ -1,6 +1,7 @@
 \ layout-buffer.f - generative typed ADT storage and provenance regressions.
 
 require src/lib/test/assert.f
+require src/habu/address-cells.f
 
 T-RESET
 
@@ -218,6 +219,28 @@ LBP-FILL
 1 LBP-HUE@ 1 T=   1 LBP-CNT@ 20 T=
 2 LBP-HUE@ 2 T=   2 LBP-CNT@ 30 T=
 LBP-WALK-SUM 360 T=
+
+\ A stored record's narrow fields share a cell: each element declares the
+\ pointer's cell at its storage offset as an address, and no other cell.
+STRUCTURE lbnar
+  FIELD a u32
+  FIELD b u32
+  FIELD p ^n
+;STRUCTURE
+
+: LBN-ENTRIES ( -- n ) ADDRESS-CELLS:LIVE-SPAN nip ;
+: LBN-OFFSET ( n -- n ) ADDRESS-CELLS:ENTRY@ RELOC:XTCELL-OFF-MASK and ;
+PERSISTED-PTR-VARIABLE LBN-BEFORE
+LBN-ENTRIES constant LBN-BASE-N
+2 LAYOUT-BUFFER LBN-BUF lbnar
+LBN-ENTRIES LBN-BASE-N 2 + T=
+
+\ Entry k's offset from LBN-BEFORE's entry, and element k's pointer's from
+\ LBN-BEFORE: the two u32 share the element's first 8 bytes.
+: LBN-AT ( n -- n ) LBN-BASE-N + LBN-OFFSET  LBN-BASE-N 1- LBN-OFFSET - ;
+: LBN-PTR-AT ( n -- n ) LBN-BUF PTR>N 8 +  LBN-BEFORE PTR>N - ;
+0 LBN-AT 0 LBN-PTR-AT T=
+1 LBN-AT 1 LBN-PTR-AT T=
 
 \ A declaring package's own words named as the storage accessors' calls capture
 \ none of them: LBFW's accessors answer what LBFC's do, and no fake runs.

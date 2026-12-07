@@ -42,7 +42,9 @@ global
 \ whole cells at a build's `here`, or an SR-TAKE, which starts the next take on
 \ a cell boundary past it.
 : ARENA-CELLS-COPY ( ^a ^a n -- ) {: src:^ dst:^ n:n :}
-   n 0 ?do src i cells + @ dst i cells + ! loop ;
+   n 0 ?do
+      src i cells + BYTE-VIEW CELL-VIEW @  dst i cells + BYTE-VIEW CELL-VIEW !
+   loop ;
 
 \ Copies into a fresh map-anon mapping, which reads zero already: no zero cell is
 \ written, so a page of zeroes holds no memory.

@@ -35,6 +35,7 @@
 require src/core/exit-status.f
 require src/lib/prelude.f
 require src/core/bytes.f
+require src/lib/le.f
 require src/habu/boot-cells.f
 require src/habu/layout.f
 require src/habu/wl.f
@@ -255,6 +256,7 @@ EXPORT CHECK:EFFECT-TEXT
 EXPORT CHECK:TOP-LEVEL
 EXPORT CHECK:TOP-TAKE
 EXPORT CHECK:TOP-MOVE
+EXPORT CHECK:WFP@
 EXPORT CHECK:USING-AMBIGUOUS-REJECT
 EXPORT CHECK:USING-SHADOW-REJECT
 EXPORT CHECK:CHECKER-VERIFY-TOP-BINDING
@@ -655,35 +657,59 @@ variable MOVE-AT
 : PUSH-MOVE-AT ( -- )
    [: MOVE-AT @ ;] CELL-LITERAL RUN-LITERAL ;
 
-\ The engine `@` over a value of w cells fetches cell i from the address plus
-\ i cells, cell 0 deepest, as a body's fetch leaves them.
-: FETCH-CELLS ( n -- ) {: w:n :}
-   [: MOVE-AT ! ;] CELL-TAKE RUN-LITERAL
-   w 0 ?do
-      PUSH-MOVE-AT  ['] @ COMP:XT>N execute-floor FLOORED
-      1 cells MOVE-AT +!
-   loop ;
+\ The engine's fetch and store of 2 or 4 bytes, run as the program's words.
+CAST: BYTES-FETCH ( [ ^u8 -- n ] -- n )
+CAST: BYTES-STORE ( [ n ^u8 -- ] -- n )
 
-\ The engine `!` over a value of w cells stores cell i at the address plus i
-\ cells, where a body's store puts it, taking the top cell first.
-: STORE-CELLS ( n -- ) {: w:n :}
-   [: MOVE-AT ! ;] CELL-TAKE RUN-LITERAL
-   w 1 - cells MOVE-AT +!
-   w 0 ?do
-      PUSH-MOVE-AT  ['] ! COMP:XT>N execute-floor FLOORED
-      -1 cells MOVE-AT +!
-   loop ;
-
-\ The checker answers the width of the value the word moves; `drop` runs once
-\ per cell.
-: RUN-MOVE ( n -- ) {: xt:n :}
-   TOP-MOVE {: w:n :}
-   RUN-COUNTED
-   w 1 > if
-      xt ['] @ COMP:XT>N = if w FETCH-CELLS exit then
-      xt ['] ! COMP:XT>N = if w STORE-CELLS exit then
+\ The engine's move of bytes for `@` or `!`; a fetch zero-extends.
+: NARROW-XT ( n n -- n ) {: xt:n bytes:n :}
+   xt ['] @ COMP:XT>N = if
+      bytes 1 = if ['] c@ COMP:XT>N exit then
+      bytes 2 = if ['] LE:u16@ BYTES-FETCH exit then
+      ['] LE:u32@ BYTES-FETCH exit
    then
-   w 0 ?do xt execute-floor FLOORED loop ;
+   bytes 1 = if ['] c! COMP:XT>N exit then
+   bytes 2 = if ['] LE:u16! BYTES-STORE exit then
+   ['] LE:u32! BYTES-STORE ;
+
+\ Cell i's byte offset and byte width in the value's storage: its place in the
+\ places column, or with none the whole cell i cells on.
+: MOVE-PLACE ( n n -- n n ) {: places:n i:n :}
+   places 0= if i cells  1 cells exit then
+   places 1 - i + WFP@ {: r:^ :}
+   r @  r 1 cells + @ ;
+
+\ The engine `@` or `!` over cell i at its place from the base address, a
+\ sub-cell place through the move of its bytes.
+: MOVE-CELL ( n n n n -- ) {: xt:n base:n places:n i:n :}
+   places i MOVE-PLACE {: off:n bytes:n :}
+   base off + MOVE-AT !
+   PUSH-MOVE-AT
+   bytes 1 cells = if xt else xt bytes NARROW-XT then execute-floor FLOORED ;
+
+\ The engine `@` over a value of w cells fetches each cell from its place,
+\ cell 0 deepest, as a body's fetch leaves them.
+: FETCH-CELLS ( n n -- ) {: w:n places:n :}
+   [: MOVE-AT ! ;] CELL-TAKE RUN-LITERAL
+   MOVE-AT @ {: base:n :}
+   w 0 ?do ['] @ COMP:XT>N base places i MOVE-CELL loop ;
+
+\ The engine `!` over a value of w cells stores each cell at its place, where a
+\ body's store puts it, taking the top cell first.
+: STORE-CELLS ( n n -- ) {: w:n places:n :}
+   [: MOVE-AT ! ;] CELL-TAKE RUN-LITERAL
+   MOVE-AT @ {: base:n :}
+   w 0 ?do ['] ! COMP:XT>N base places w 1 - i - MOVE-CELL loop ;
+
+\ `drop` runs once per cell; `@` and `!` move a sub-cell pointee at its bytes
+\ and a placed record's cells each at its place.
+: RUN-MOVE ( n -- ) {: xt:n :}
+   TOP-MOVE {: w:n places:n :}
+   RUN-COUNTED
+   w 1 =  places 0=  and  xt ['] drop COMP:XT>N =  or if
+      w 0 ?do xt execute-floor FLOORED loop exit
+   then
+   xt ['] @ COMP:XT>N = if w places FETCH-CELLS else w places STORE-CELLS then ;
 
 \ The xt is read before the hooks run. The engine `drop`, `@` and `!` move a
 \ multi-cell value whole, as in a body; any other word runs once outside a

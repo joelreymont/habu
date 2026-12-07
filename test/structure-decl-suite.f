@@ -1337,6 +1337,25 @@ SDADDR:CELLS 3 T=
 SDA-NEXT 40 T=
 SDA-PREV 30 T=
 
+\ A field narrower than a cell lies at its own bytes, aligned to its size, and
+\ the accessors and AT follow those offsets: two u32 fields share a cell, a
+\ store through one leaves the other, and the record strides 16 bytes. A cell
+\ field after a u8 starts at the next cell.
+STRUCTURE nd DERIVE addr FIELD p n FIELD a u32 FIELD b u32 ;STRUCTURE
+1 TYPED-BUFFER ND-BUF nd
+: ND-OFF ( ^u8 -- n ) PTR>N 0 ND-BUF PTR>N - ;
+0 ND-BUF ND:P byte-view ND-OFF 0 T=
+0 ND-BUF ND:A byte-view ND-OFF 8 T=
+0 ND-BUF ND:B byte-view ND-OFF 12 T=
+0 ND-BUF 1 ND:AT byte-view ND-OFF 16 T=
+: ND-A-B ( -- n n )
+   $11223344 0 ND-BUF ND:B !  $FFFFFFFF 0 ND-BUF ND:A !
+   0 ND-BUF ND:A @  0 ND-BUF ND:B @ ;
+ND-A-B $11223344 T= $FFFFFFFF T=
+STRUCTURE ndc DERIVE addr FIELD c u8 FIELD d n ;STRUCTURE
+1 TYPED-BUFFER NDC-BUF ndc
+0 NDC-BUF NDC:D PTR>N 0 NDC-BUF PTR>N - 8 T=
+
 \ the declared output type is the FIELD's type: a pointer field projects as
 \ `^^u8` and nothing else, and a scalar field does not coerce.
 s" SDAX1 ( ^sdaddr -- ^^u8 ) SDADDR:P" CHECK-QUIET-CANDIDATE! -1 T=
@@ -1368,11 +1387,10 @@ STRUCTURE sdaw2 FIELD z n FIELD w n ;STRUCTURE       \ two cells
 s" SDAW1 ( ^sdagen<sdaw1> -- ^sdaw1 ) SDAGEN:V" CHECK-QUIET-CANDIDATE! -1 T=
 s" SDAW2 ( ^sdagen<sdaw2> -- ^n ) SDAGEN:K" CHECK-QUIET-CANDIDATE! -1 T=
 
-\ `record-at` scales by the caller's count, so it rejects a pointee whose
-\ instantiated width is not the committed width: an argument wider than one
-\ cell moves every field past the first, which F:AT's baked multiplier and an
-\ accessor's baked offset assume away. A one-cell argument is not wide, so the
-\ rejection is about width, not about a family argument.
+\ `record-at` steps by the family's committed storage size, as F:AT does, so it
+\ rejects an instance of another size: an argument wider than one cell makes
+\ the instance larger. A one-cell argument keeps the size, so the rejection is
+\ about size, not about a family argument.
 s" SDAW3 ( ^sdagen<sdaw2> n -- ^sdagen<sdaw2> ) record-at" CHECK-QUIET-CANDIDATE! 0 T=
 s" SDAW4 ( ^sdagen<sdaw1> n -- ^sdagen<sdaw1> ) record-at" CHECK-QUIET-CANDIDATE! -1 T=
 s" SDAW5 ( ^sdaddr n -- ^sdaddr ) record-at" CHECK-QUIET-CANDIDATE! -1 T=
@@ -1799,6 +1817,12 @@ s" STRUCTURE sdbinit DERIVE init BUFFER b 13 ;STRUCTURE" TEST-EVAL:RC 70 T=
 s\" error[E-BAD-DECLARATION]: bad structure declaration `sdbinit`\n" DECL-DIAG:HAS? TTRUE
 s" sdbinit" s" derive init requires a canonical fixed-cell record" DECL-DIAG:CAUSE? TTRUE
 s\"   = help: drop `init` from `DERIVE`, or give every field a fixed cell width\n" DECL-DIAG:HAS? TTRUE
+\ DERIVE init names the first field narrower than whole cells.
+DECL-DIAG:PROSE
+s" STRUCTURE sdninit DERIVE init FIELD p n FIELD a u32 ;STRUCTURE" TEST-EVAL:RC 70 T=
+s\" error[E-BAD-DECLARATION]: bad structure declaration `sdninit`\n" DECL-DIAG:HAS? TTRUE
+s" sdninit" s" derive init requires every field to fill whole cells, and field `a` is `u32`, 4 bytes" DECL-DIAG:CAUSE? TTRUE
+s\"   = help: give that field a cell-wide type, or drop `init` from `DERIVE`\n" DECL-DIAG:HAS? TTRUE
 
 \ `buffer` is a clause keyword, so it names no family and no field.
 DECL-DIAG:PROSE
@@ -1812,6 +1836,73 @@ s\" error[E-BAD-DECLARATION]: bad structure declaration `sdbfld`\n" DECL-DIAG:HA
 s" buffer" s" reserved field name" DECL-DIAG:CAUSE? TTRUE
 s\"   = help: rename the field: a declaration word such as `field` or a generated word such as `make`, `tag` or `eq` is taken\n" DECL-DIAG:HAS? TTRUE
 DECL-DIAG:OFF
+
+\ 19. A FIELD narrower than a cell takes its type's bytes at its alignment, and
+\     the record's storage ends at the next whole cell past its last field:
+\     BYTES, CELLS, `[type]` and a DYNAMIC-BUFFER's stride read that storage,
+\     never the record's stack cells.
+STRUCTURE sdnd DERIVE addr FIELD p n FIELD a u32 FIELD b u32 ;STRUCTURE
+SDND:BYTES 16 T=
+SDND:CELLS 2 T=
+: SDND-TYPE ( -- n ) [type] sdnd width>n ;
+SDND-TYPE 16 T=
+DYNAMIC-BUFFER SDND-DB sdnd
+2 SDND-DB-RESERVE
+: SDND-STRIDE ( -- n ) 1 SDND-DB NULL-PTR -  0 SDND-DB NULL-PTR -  - ;
+SDND-STRIDE 16 T=
+SDND-DB-RELEASE
+STRUCTURE sdnc DERIVE addr FIELD c u8 FIELD d n ;STRUCTURE
+SDNC:BYTES 16 T=
+SDNC:CELLS 2 T=
+
+\ 20. `@` and `!` of a whole record in a compiled word move each field at its
+\     place in the record's storage: a whole sdnd moves 16 bytes, two u32
+\     fields in one cell, and leaves the element after it intact.
+DYNAMIC-BUFFER SDND-MV sdnd
+3 SDND-MV-RESERVE
+: SDND-FILL ( -- )
+   7 0 SDND-MV SDND:P !  $11223344 0 SDND-MV SDND:A !  $55667788 0 SDND-MV SDND:B !
+   9 2 SDND-MV SDND:P !  $99 2 SDND-MV SDND:A !  $AA 2 SDND-MV SDND:B ! ;
+: SDND-MOVE ( -- ) 0 SDND-MV @  1 SDND-MV ! ;
+: SDND-FIELDS ( n -- n n n ) {: k:n :}
+   k SDND-MV SDND:P @  k SDND-MV SDND:A @  k SDND-MV SDND:B @ ;
+SDND-FILL SDND-MOVE
+1 SDND-FIELDS $55667788 T= $11223344 T= 7 T=
+2 SDND-FIELDS $AA T= $99 T= 9 T=
+SDND-MV-RELEASE
+\ An instance lays its fields at its argument's width: a whole sdbx<u32>
+\ moves 16 bytes, c at 0, d at 4 and e at 8.
+STRUCTURE sdbx<t> DERIVE addr FIELD c u8 FIELD d t FIELD e n ;STRUCTURE
+DYNAMIC-BUFFER SDBX-MV sdbx<u32>
+3 SDBX-MV-RESERVE
+: SDBX-FILL ( -- )
+   $AB 0 SDBX-MV SDBX:C c!  $11223344 0 SDBX-MV SDBX:D !  7 0 SDBX-MV SDBX:E !
+   $CD 2 SDBX-MV SDBX:C c!  $55667788 2 SDBX-MV SDBX:D !  9 2 SDBX-MV SDBX:E ! ;
+: SDBX-MOVE ( -- ) 0 SDBX-MV @  1 SDBX-MV ! ;
+: SDBX-FIELDS ( n -- n n n ) {: k:n :}
+   k SDBX-MV SDBX:C c@  k SDBX-MV SDBX:D @  k SDBX-MV SDBX:E @ ;
+SDBX-FILL SDBX-MOVE
+1 SDBX-FIELDS 7 T= $11223344 T= $AB T=
+2 SDBX-FIELDS 9 T= $55667788 T= $CD T=
+SDBX-MV-RELEASE
+\ A record inside a record moves at its own place: a whole sdout moves 24
+\ bytes, q at 0 and its sdnd at 8.
+STRUCTURE sdout DERIVE addr FIELD q u16 FIELD in sdnd ;STRUCTURE
+DYNAMIC-BUFFER SDOUT-MV sdout
+3 SDOUT-MV-RESERVE
+: SDOUT-FILL ( -- )
+   $1234 0 SDOUT-MV SDOUT:Q !  7 0 SDOUT-MV SDOUT:IN SDND:P !
+   $11223344 0 SDOUT-MV SDOUT:IN SDND:A !  $55667788 0 SDOUT-MV SDOUT:IN SDND:B !
+   $5678 2 SDOUT-MV SDOUT:Q !  9 2 SDOUT-MV SDOUT:IN SDND:P !
+   $99 2 SDOUT-MV SDOUT:IN SDND:A !  $AA 2 SDOUT-MV SDOUT:IN SDND:B ! ;
+: SDOUT-MOVE ( -- ) 0 SDOUT-MV @  1 SDOUT-MV ! ;
+: SDOUT-FIELDS ( n -- n n n n ) {: k:n :}
+   k SDOUT-MV SDOUT:Q @  k SDOUT-MV SDOUT:IN SDND:P @
+   k SDOUT-MV SDOUT:IN SDND:A @  k SDOUT-MV SDOUT:IN SDND:B @ ;
+SDOUT-FILL SDOUT-MOVE
+1 SDOUT-FIELDS $55667788 T= $11223344 T= 7 T= $1234 T=
+2 SDOUT-FIELDS $AA T= $99 T= 9 T= $5678 T=
+SDOUT-MV-RELEASE
 
 \ MAKE takes one item per FIELD and one per buffer cell, and its effect holds
 \ EFFECT-DEPTH-MAX at most: the clause that passes it is rejected.

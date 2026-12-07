@@ -614,6 +614,14 @@ s" WAPDROP-W ( wapplied<wleaf> -- ) WAPDROP-D" CHECK-QUIET-CANDIDATE! 0 T=
 \ record-at reaches the width condition.
 s" WAPAT ( ^wapplied<wleaf> n -- ^wapplied<wleaf> ) record-at" CHECK-QUIET-CANDIDATE! 0 T=
 s" WAPAT1 ( ^wapplied<n> n -- ^wapplied<n> ) record-at" CHECK-QUIET-CANDIDATE! -1 T=
+\ record-at takes an instance of its family's storage size whatever its field
+\ offsets: wpr<u32> lays b at 4, not 8, in 16 bytes; wbx<u32> takes only 8.
+s" STRUCTURE wpr<t> FIELD a t FIELD b u32 FIELD c u32 ;STRUCTURE" TCE-CATCH 0 T=
+s" STRUCTURE wbx<t> FIELD a t FIELD b t ;STRUCTURE" TCE-CATCH 0 T=
+s" WPRAT ( ^wpr<u32> n -- ^wpr<u32> ) record-at" CHECK-QUIET-CANDIDATE! -1 T=
+REJECTION:CAPTURE  s" : WBXAT ( ^wbx<u32> n -- ^wbx<u32> ) record-at ;" TCE-CATCH 70 T=
+REJECTION:BUFFER$ s" error[E-RECORD-AT-LAYOUT]" STR:CONTAINS? TTRUE
+REJECTION:BUFFER-OFF
 \ UNMAKE's empty body must give back exactly the bundle's cells: wapplied<wleaf>
 \ is 4 cells and its fields wholder<wleaf> n are 4.
 s" WAPUN ( wapplied<wleaf> -- wholder<wleaf> n ) WAPPLIED:UNMAKE" CHECK-QUIET-CANDIDATE! -1 T=

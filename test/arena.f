@@ -208,7 +208,7 @@ private
 
 : REJECTIONS ( -- )
    s" a rejected element type defines neither of the two words" T-LABEL
-   s" ARENA BAD char" EVAL 70 T=
+   s" ARENA BAD xt" EVAL 70 T=
    s" BAD" NO-WORDS
    s" ARENA WORSE no-such-type" EVAL 70 T=
    s" WORSE" NO-WORDS
@@ -227,7 +227,7 @@ private
    s" ARENA TAKEN n" QUIET-EVAL 70 T=
    s" TAKEN" s" -NEW" ABSENT
    s" a rejection counted by a multi-error load defines nothing" T-LABEL
-   s" ARENA MBAD char" MULTI 1 T= 0 T=
+   s" ARENA MBAD xt" MULTI 1 T= 0 T=
    s" MBAD" NO-WORDS
    s" a name whose word is taken in the other section defines neither word" T-LABEL
    s" public ARENA PUBDIS n" QUIET-EVAL 70 T=  s" private" EVAL 0 T=

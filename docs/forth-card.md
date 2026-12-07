@@ -138,8 +138,9 @@ and a field typed with `q` takes only pointers made there.
 - A cell address is `^a`, `n` only a genuine scalar.
   `^a` needs a body that keeps the pointee parametric — a `^` local admits
   `@` and `!`, but reading the cell specialises `a`; read it as a number and
-  declare `( ^n -- n )`. `^u8` is a byte span — `c@`/`c!`; a `^u16` uses
-  `w@`/`w!` and a `^u32` `l@`/`l!`; cell `@` on any of them is `E-MISMATCH`.
+  declare `( ^n -- n )`. `^u8` is a byte span — `c@`/`c!`; cell `@` on it
+  is `E-MISMATCH`. `@` and `!` through a `^u16`, `^u32` or `^char` move its
+  bytes, a fetch zero-extending; the global `w@`/`w!` and `l@`/`l!` stay.
 
   ```forth
   : PEEK-A ( ^a -- n )    \ E-NONPARAMETRIC-EFFECT: a is specialised
@@ -458,7 +459,7 @@ width, cell count or byte count worked out by hand: a type's width can change.
 | `HEAP H t` | one record with its own lifetime, never moved | `H-NEW ( -- ^t )` a zero-filled record, `H-RELEASE ( ^t -- )` frees it; a pointer kept across it is stale, and a second RELEASE corrupts the heap (later NEWs can answer one record twice); nothing registers a record, so release it before an image save |
 | `n LAYOUT-BUFFER LB fam` | capacity for a declared family | `( n -- ^fam )` |
 | `STRUCTURE p … BUFFER b N … ;STRUCTURE` | N bytes inline in a record, N a number literal or a `constant`'s name above 0, from the next cell; a constant whose value only the run computes leaves the declaration to the run (`warning[W-CHECK-DEFERRED]`); the record stays whole cells; `MAKE` takes ceil(N / CELL) `n` for it; a record too wide to make is rejected (`error[E-BAD-DECLARATION]`), and one with a `BUFFER` rejects `DERIVE eq`, `hash` and `init` | under `DERIVE addr`, `P:B ( ^p -- SPAN:span<u8> )`, N bytes |
-| `STRUCTURE p FIELD x n … ;STRUCTURE` | a by-value record | `P:MAKE` / `P:UNMAKE`; under `package PKG` the tail is `PKG-P:MAKE`, hyphens doubled in both names (`package A-B`, `STRUCTURE c-d` gives `A--B-C--D:MAKE`), in part `A:B` it is `B-P:MAKE`, reached inside A only; `STRUCTURE p OPAQUE …` keeps `PKG:p` public and makes the pair PKG's private `P-MAKE` / `P-UNMAKE`, as a `STRUCTURE` in a private section does; a private `ENUM` or `SUMTYPE` likewise gets `FAMILY-VARIANT` and its `DERIVE` words |
+| `STRUCTURE p FIELD x n … ;STRUCTURE` | a by-value record; a `u8`, `char`, `u16` or `u32` field takes its bytes at its alignment, the record ends at a whole cell, and `@` / `!` of the whole record move each field at its place | `P:MAKE` / `P:UNMAKE`; under `package PKG` the tail is `PKG-P:MAKE`, hyphens doubled in both names (`package A-B`, `STRUCTURE c-d` gives `A--B-C--D:MAKE`), in part `A:B` it is `B-P:MAKE`, reached inside A only; `STRUCTURE p OPAQUE …` keeps `PKG:p` public and makes the pair PKG's private `P-MAKE` / `P-UNMAKE`, as a `STRUCTURE` in a private section does; a private `ENUM` or `SUMTYPE` likewise gets `FAMILY-VARIANT` and its `DERIVE` words |
 | `MUTUAL a b … ;MUTUAL` | structures that point at each other: one `STRUCTURE … ;STRUCTURE` per listed family, in any order, as one declaration; a member before its `;STRUCTURE` is named only beneath `^`; no `ENUM` or `SUMTYPE` member | each member's `STRUCTURE` words |
 
 A build tracks a compile-time read of storage as a read of the record whose

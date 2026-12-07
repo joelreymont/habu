@@ -1865,6 +1865,7 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    s" : I64C ( i64 -- ) drop ;" SB-APPEND LF+
    s" : NC ( n -- ) drop ;" SB-APPEND LF+
    s" : EQ2 ( a a -- ) 2drop ;" SB-APPEND LF+
+   s" : PT ( t ^t -- ) 2drop ;" SB-APPEND LF+
    s" : K ( a b [ a b -- ] -- ) execute ;" SB-APPEND LF+
    text SB-APPEND LF+
    s" literal.f" FIXTURE! ;
@@ -1907,7 +1908,7 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    s" literal `70000` does not fit `u16` (`0`..`65535`)" LIT-REJECTED
    \ The callable's variable takes `u16` from the pointee, which is demanded; a
    \ rule that treats every link between variables as provided accepts this.
-   s" : X ( ^u16 -- ) 70000 swap [: ! ;] K ;"
+   s" : X ( ^u16 -- ) 70000 swap [: PT ;] K ;"
    s" literal `70000` does not fit `u16` (`0`..`65535`)" LIT-REJECTED
    s" : X ( -- ) 300 {: c :} c U8C ;"
    s" literal `300` does not fit `u8` (`0`..`255`)" LIT-REJECTED ;
@@ -1935,12 +1936,149 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    s" : X ( u8 -- ) 300 [: EQ2 ;] K ;" LIT-ACCEPTED
    s" : X ( u8 -- ) 300 swap [: EQ2 ;] K ;" LIT-ACCEPTED
    \ A chain the pointee demands still admits a literal that fits.
-   s" : X ( ^u16 -- ) 65 swap [: ! ;] K ;" LIT-ACCEPTED ;
+   s" : X ( ^u16 -- ) 65 swap [: PT ;] K ;" LIT-ACCEPTED ;
 
 
 : TEST-LITERAL-FIT ( -- )
    TEST-LITERAL-REJECTED
    TEST-LITERAL-ACCEPTED ;
+
+
+\ A word compiled once that moves a cell through `^t`, or a literal's `@` or `!`
+\ through its input, is rejected where a call binds `t` to a sub-cell type the
+\ cell would overrun.
+: NARROW-FIXTURE ( str -- )
+   {: text:str :}
+   SB-RESET
+   s" : G ( ^t -- t ) @ ;" SB-APPEND LF+
+   s" : S ( t ^t -- ) ! ;" SB-APPEND LF+
+   s" : M ( t -- t ) dup drop ;" SB-APPEND LF+
+   text SB-APPEND LF+
+   s" narrow.f" FIXTURE! ;
+
+: NARROW-REJECTED ( str str -- )
+   {: text:str why:str :}
+   text T-LABEL
+   text NARROW-FIXTURE
+   s" " CHECK
+   s" E-MISMATCH" REJECTED-AS
+   0 s" message" why FIELD= ;
+
+: NARROW-ACCEPTED ( str -- )
+   {: text:str :}
+   text T-LABEL
+   text NARROW-FIXTURE
+   s" " 0 CHECK-EXIT ;
+
+: TEST-NARROW-CALL ( -- )
+   s" : C ( ^u8 -- u8 ) G ;"
+   s" `t` in `G`'s effect is stored as one cell, because the word moves it through memory or places a member after it; `u8` takes 1 byte"
+   NARROW-REJECTED
+   s" : C ( ^u16 -- u16 ) G ;"
+   s" `t` in `G`'s effect is stored as one cell, because the word moves it through memory or places a member after it; `u16` takes 2 bytes"
+   NARROW-REJECTED
+   0 s" help" s" call it with a type one cell wide in place of `u16`, such as `n`" FIELD=
+   s" : C ( ^u32 -- u32 ) G ;"
+   s" `t` in `G`'s effect is stored as one cell, because the word moves it through memory or places a member after it; `u32` takes 4 bytes"
+   NARROW-REJECTED
+   s" : C ( ^char -- char ) G ;"
+   s" `t` in `G`'s effect is stored as one cell, because the word moves it through memory or places a member after it; `char` takes 1 byte"
+   NARROW-REJECTED
+   s" : C ( u16 ^u16 -- ) S ;"
+   s" `t` in `S`'s effect is stored as one cell, because the word moves it through memory or places a member after it; `u16` takes 2 bytes"
+   NARROW-REJECTED ;
+
+: TEST-NARROW-LITERAL ( -- )
+   s" : R ( ^u8 [ ^u8 -- u8 ] -- u8 ) execute ; : B ( ^u8 -- u8 ) [: @ ;] R ;"
+   s" `a` is stored as one cell, because the word moves it through memory or places a member after it; `u8` takes 1 byte"
+   NARROW-REJECTED
+   s" : R ( ^u16 [ ^u16 -- u16 ] -- u16 ) execute ; : B ( ^u16 -- u16 ) [: @ ;] R ;"
+   s" `a` is stored as one cell, because the word moves it through memory or places a member after it; `u16` takes 2 bytes"
+   NARROW-REJECTED
+   s" : R ( ^u32 [ ^u32 -- u32 ] -- u32 ) execute ; : B ( ^u32 -- u32 ) [: @ ;] R ;"
+   s" `a` is stored as one cell, because the word moves it through memory or places a member after it; `u32` takes 4 bytes"
+   NARROW-REJECTED
+   s" : R ( ^char [ ^char -- char ] -- char ) execute ; : B ( ^char -- char ) [: @ ;] R ;"
+   s" `a` is stored as one cell, because the word moves it through memory or places a member after it; `char` takes 1 byte"
+   NARROW-REJECTED ;
+
+\ `0=` makes its operand one cell and a mover only moves it: neither moves a
+\ cell through memory.
+: TEST-NARROW-ACCEPTED ( -- )
+   s" : C ( u16 -- bool ) 0= ;" NARROW-ACCEPTED
+   s" : C ( u16 -- u16 ) M ;" NARROW-ACCEPTED
+   s" : C ( ^n -- n ) G ;" NARROW-ACCEPTED ;
+
+\ `atomic@`, `atomic-cas` and the one-cell stores move a whole cell, so a
+\ sub-cell pointee is rejected at the token.
+: TEST-NARROW-ATOMIC ( -- )
+   s" : C ( ^u16 -- u16 ) atomic@ ;"
+   s" `atomic@` moves a whole cell at a time; `u16` takes 2 bytes"
+   NARROW-REJECTED
+   s" : C ( ^u32 -- u32 ) atomic@ ;"
+   s" `atomic@` moves a whole cell at a time; `u32` takes 4 bytes"
+   NARROW-REJECTED
+   s" : C ( u16 ^u16 -- ) atomic! ;"
+   s" `atomic!` moves a whole cell at a time; `u16` takes 2 bytes"
+   NARROW-REJECTED
+   0 s" help" s" give `atomic!` a pointer to a cell-wide type, as `^n`, in place of `^u16`" FIELD=
+   s" : C ( u32 ^u32 -- ) atomic! ;"
+   s" `atomic!` moves a whole cell at a time; `u32` takes 4 bytes"
+   NARROW-REJECTED
+   s" create SRC 1 allot : C SRC c@ swap atomic! ;"
+   s" `atomic!` moves a whole cell at a time; `u8` takes 1 byte"
+   NARROW-REJECTED
+   s" : C ( u16 u16 ^u16 -- u16 ) atomic-cas ;"
+   s" `atomic-cas` moves a whole cell at a time; `u16` takes 2 bytes"
+   NARROW-REJECTED
+   s" : C ( u32 u32 ^u32 -- u32 ) atomic-cas ;"
+   s" `atomic-cas` moves a whole cell at a time; `u32` takes 4 bytes"
+   NARROW-REJECTED
+   s" : C ( u16 ^u16 -- ) xt! ;"
+   s" `xt!` moves a whole cell at a time; `u16` takes 2 bytes"
+   NARROW-REJECTED
+   s" : C ( ^n -- n ) atomic@ ;" NARROW-ACCEPTED ;
+
+\ A word compiled once over an open receiver places a member at the offset that
+\ counts `a` as one cell of storage, so a call binding `a` narrower is rejected.
+: MEMBER-NARROW-FIXTURE ( str -- )
+   {: text:str :}
+   SB-RESET
+   s" STRUCTURE bx<t> DERIVE addr FIELD c u8 FIELD d t FIELD e n ;STRUCTURE" SB-APPEND LF+
+   s" : GET-E ( ^bx<a> -- n ) BX:E @ ;" SB-APPEND LF+
+   s" : D-ADDR ( ^bx<a> -- ^a ) BX:D ;" SB-APPEND LF+
+   text SB-APPEND LF+
+   s" member-narrow.f" FIXTURE! ;
+
+: MEMBER-NARROW-REJECTED ( str str -- )
+   {: text:str why:str :}
+   text T-LABEL
+   text MEMBER-NARROW-FIXTURE
+   s" " CHECK
+   s" E-MISMATCH" REJECTED-AS
+   0 s" message" why FIELD= ;
+
+: TEST-NARROW-MEMBER ( -- )
+   s" : C ( ^bx<u32> -- n ) GET-E ;"
+   s" `a` in `GET-E`'s effect is stored as one cell, because the word moves it through memory or places a member after it; `u32` takes 4 bytes"
+   MEMBER-NARROW-REJECTED
+   0 s" help" s" call it with a type one cell wide in place of `u32`, such as `n`" FIELD=
+   s" : C ( ^bx<u32> -- ^u32 ) D-ADDR ;"
+   s" `a` in `D-ADDR`'s effect is stored as one cell, because the word moves it through memory or places a member after it; `u32` takes 4 bytes"
+   MEMBER-NARROW-REJECTED
+   s" : C ( ^bx<u8> -- n ) GET-E ;"
+   s" `a` in `GET-E`'s effect is stored as one cell, because the word moves it through memory or places a member after it; `u8` takes 1 byte"
+   MEMBER-NARROW-REJECTED
+   s" : C ( ^bx<n> -- n ) GET-E ;" T-LABEL
+   s" : C ( ^bx<n> -- n ) GET-E ;" MEMBER-NARROW-FIXTURE
+   s" " 0 CHECK-EXIT ;
+
+: TEST-NARROW-POINTEE ( -- )
+   TEST-NARROW-CALL
+   TEST-NARROW-LITERAL
+   TEST-NARROW-ACCEPTED
+   TEST-NARROW-ATOMIC
+   TEST-NARROW-MEMBER ;
 
 \ A match whose scrutinee does not fit, and a match or case one of whose
 \ branches fails, still has live words that the load compiles.
@@ -5368,6 +5506,7 @@ HB-TARGET-LINUX? 0= [if]
    TEST-PARSES-PAYLOAD
    TEST-SHOW-LAYOUT-LOCAL
    TEST-LITERAL-FIT
+   TEST-NARROW-POINTEE
    FS:CLEANUP-RUN
    T-REPORT
    s" diag-position-test: ok" type cr ;
