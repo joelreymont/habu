@@ -887,11 +887,12 @@ private
    plan PLAN-SCOPE @ {: outer:^ :}
    plan PLAN-OUT @ {: out:^ :}
    plan NEW-SQL {: v:^ :}
-   plan AL plan scope SEEN plan PLAN-SCOPE ! v plan PLAN-OUT !
+   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
+   plan WORK-AL plan scope SEEN plan PLAN-SCOPE ! v plan PLAN-OUT !
    plan e +CONJUNCTS out plan PLAN-OUT !
    plan TREE e VOLATILE? if plan where v +FRESH
    else plan where v +CONDITION then
-   plan e where +IMPLIED outer plan PLAN-SCOPE ! ;
+   plan e where +IMPLIED outer plan PLAN-SCOPE ! work mark ARENA:CUT ;
 
 : +FILTER ( ^plan ^VEC:vector<binding> n ^clause -- )
    {: plan scope:^ filter:n where:^ :}
