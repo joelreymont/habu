@@ -362,7 +362,7 @@ private
    out plan PLAN-OUT ! as plan PLAN-AGGREGATES !
    plan items query plan table cols SUBSTITUTED cols false CHILD-ITEM ;
 
-\ The statement: the plan's CTEs, then the query's text.
+\ The query's text, which the statement writes after the plan's CTEs.
 : STATEMENT ( ^plan -- ^rel )
    {: plan :}
    plan TREE {: state :}
@@ -373,8 +373,7 @@ private
    plan query SOLUTIONS {: r:^ :}
    kind N-SELECT = if plan query r SELECT-SQL
    else plan query r ASK-SQL then {: t:^ :}
-   plan POP-LEVEL
-   plan PLAN-CTES @ CTES-FIRST @ t REL-WITH ! t ;
+   plan POP-LEVEL t ;
 
 \ The values one solution builds hold at most so many times the store's
 \ byte limit, shared among the query's value-building calls.
@@ -459,9 +458,14 @@ private
    al NEW-CURSORS plan PLAN-CURSORS !
    al 0 [type] level VEC:NEW plan PLAN-LEVELS !
    NULL-PTR plan PLAN-COLLECTED !
-   plan STATEMENT {: r:^ :}
+   plan STATEMENT {: t:^ :}
    plan FILL-READ-LISTS
-   sets NULL-PTR <> if plan r sets SPLIT-SETS then
+   sets NULL-PTR <> if plan sets SPLIT-SETS then
+   \ SPLIT-SETS rewrites the set CTEs, so the WITH is written after it.
+   plan PLAN-CTES @ CTES-FIRST @ {: first:^ :}
+   first NULL-PTR <> if
+      plan PLAN-STATEMENT @ NEW-REL dup first +WITH dup t +REL
+   else t then {: r:^ :}
    al NULL-PTR NEW-SINK {: count:^ :}
    count r WRITE-REL
    sql  sql VEC:COUNT count SINK-COUNT @ +  VEC:RESERVE

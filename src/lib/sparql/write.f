@@ -3,8 +3,8 @@
 \ vector, unless that is NULL-PTR, so one writing sizes the text and the
 \ next writes it. The writer takes no plan and cannot reject.
 \ A rel's digest is SipHash over the bytes the writer writes of it, each
-\ CTE body and child rel taken as that rel's own digest, one word, in place
-\ of its bytes, so each byte is hashed once however deeply rels nest. Rels
+\ child rel taken as that rel's own digest, one word, in place of its
+\ bytes, so each byte is hashed once however deeply rels nest. Rels
 \ of one text digest apart where their children split it differently, so
 \ a digest only filters what REL= decides.
 \ HEAD= reads two rels' texts at once, with a cursor each: a stack of
@@ -39,27 +39,16 @@ STRUCTURE sink DERIVE addr
    s STR:LEN k SINK-COUNT +!
    k SINK-OUT @ NULL-PTR <> if s k SINK-OUT @ VEC:APPEND then ;
 
-\ The rel's WITH and a space when it has CTEs, its pieces, each its text
-\ then its child, and its open text; CTE bodies and children nest either way.
+\ The rel's pieces, each its text then its child, and its open text;
+\ children nest.
 : WRITE-REL ( ^sink ^rel -- )
    {: k:^ r:^ :}
-   r REL-WITH @ begin dup NULL-PTR <> while
-      {: c:^ :} k r c CTE-SEP$ SINK+ k c CTE-NAME @ SINK+
-      k c CTE-AS$ SINK+ k c CTE-BODY @ RECURSE c CTE-NEXT @
-   repeat drop
-   r REL-WITH @ NULL-PTR <> if k s"  " SINK+ then
    r REL-FIRST @ begin dup NULL-PTR <> while
       {: p:^ :} k p PIECE-TEXT @ SINK+ p PIECE-REL @ {: ch:^ :}
       ch NULL-PTR <> if k ch RECURSE then
       r p NEXT-PIECE
    repeat drop
    r OPEN? if k r OPEN$ SINK+ then ;
-
-\ Absorbs what WRITE-REL writes of the CTE before its body.
-: ABSORB-CTE ( ^SIPHASH:state ^rel ^cte -- )
-   {: sip:^ r:^ c:^ :}
-   sip r c CTE-SEP$ SIPHASH:ABSORB$ sip c CTE-NAME @ SIPHASH:ABSORB$
-   sip c CTE-AS$ SIPHASH:ABSORB$ ;
 
 \ The rel's digest, keyed by k0 k1, taken and kept unless it has one. Each
 \ rel it takes one of gets a state in the arena, cut back once its digest
@@ -70,11 +59,6 @@ STRUCTURE sink DERIVE addr
    work ARENA:MARK {: mark:n :}
    work ARENA:ALLOCATOR [type] SIPHASH:state ALLOC:NEW {: sip:^ :}
    sip k0 k1 SIPHASH:INIT
-   r REL-WITH @ begin dup NULL-PTR <> while
-      {: c:^ :} sip r c ABSORB-CTE
-      sip work k0 k1 c CTE-BODY @ RECURSE SIPHASH:ABSORB-WORD c CTE-NEXT @
-   repeat drop
-   r REL-WITH @ NULL-PTR <> if sip s"  " SIPHASH:ABSORB$ then
    r REL-FIRST @ begin dup NULL-PTR <> while
       {: p:^ :} sip p PIECE-TEXT @ SIPHASH:ABSORB$ p PIECE-REL @ {: ch:^ :}
       ch NULL-PTR <> if sip work k0 k1 ch RECURSE SIPHASH:ABSORB-WORD then
@@ -88,26 +72,18 @@ STRUCTURE sink DERIVE addr
 \ allocating.
 : SQL-LEN ( ^rel -- n )
    {: r:^ :}
-   0 r REL-WITH @ begin dup NULL-PTR <> while
-      {: c:^ :} r c CTE-SEP$ STR:LEN + c CTE-NAME @ STR:LEN +
-      c CTE-AS$ STR:LEN + c CTE-BODY @ RECURSE + c CTE-NEXT @
-   repeat drop
-   r REL-WITH @ NULL-PTR <> if 1+ then
-   r REL-FIRST @ begin dup NULL-PTR <> while
+   0 r REL-FIRST @ begin dup NULL-PTR <> while
       {: p:^ :} p PIECE-TEXT @ STR:LEN + p PIECE-REL @ {: ch:^ :}
       ch NULL-PTR <> if ch RECURSE + then
       r p NEXT-PIECE
    repeat drop
    r OPEN$ STR:LEN + ;
 
-\ The rel's copies and those of each CTE body and child rel it holds, as
-\ SQL-LEN walks them, counted without writing or allocating.
+\ The rel's copies and those of each child rel it holds, as SQL-LEN walks
+\ them, counted without writing or allocating.
 : COPIES ( ^rel -- n )
    {: r:^ :}
-   r REL-COPIES @ r REL-WITH @ begin dup NULL-PTR <> while
-      {: c:^ :} c CTE-BODY @ RECURSE + c CTE-NEXT @
-   repeat drop
-   r REL-FIRST @ begin dup NULL-PTR <> while
+   r REL-COPIES @ r REL-FIRST @ begin dup NULL-PTR <> while
       {: p:^ :} p PIECE-REL @ {: ch:^ :}
       ch NULL-PTR <> if ch RECURSE + then
       r p NEXT-PIECE
@@ -121,15 +97,14 @@ STRUCTURE sink DERIVE addr
 : STR-TAKE ( str n -- str )
    {: s:str k:n :} s STR:DATA k SPAN:MAKE SPAN:$ ;
 
-\ Where in its rel a cursor stands: its CTE's separator, name, AS or body,
-\ the space after the WITH, its piece's text or child, the open text.
-ENUM part sep name as body space text child open ;ENUM
+\ Where in its rel a cursor stands: its piece's text or child, the open
+\ text.
+ENUM part text child open ;ENUM
 
-\ A rel a cursor is inside: the part it stands at, of the CTE or piece
-\ named, and the bytes of that part passed.
+\ A rel a cursor is inside: the part it stands at, of the piece named, and
+\ the bytes of that part passed.
 STRUCTURE frame DERIVE addr
    FIELD rel ^rel
-   FIELD cte ^cte
    FIELD piece ^piece
    FIELD part part
    FIELD off n
@@ -150,13 +125,6 @@ STRUCTURE cursors DERIVE addr
 : INNER ( ^VEC:vector<frame> -- ^frame )
    {: v:^ :} v v VEC:COUNT 1- VEC:AT ;
 
-\ The frame stands at the CTE's separator, or past the last CTE at the
-\ space after the WITH.
-: AT-CTE ( ^frame ^cte -- )
-   {: f:^ c:^ :}
-   c f FRAME-CTE !
-   c NULL-PTR = if PART-SPACE else PART-SEP then f FRAME-PART ! ;
-
 \ The frame stands at the piece's text, or past the last piece at the
 \ open text.
 : AT-PIECE ( ^frame ^piece -- )
@@ -169,22 +137,15 @@ STRUCTURE cursors DERIVE addr
    {: v:^ r:^ :}
    r NULL-PTR = if exit then
    v VEC:PUSH {: f:^ :} r f FRAME-REL ! 0 f FRAME-OFF !
-   r REL-WITH @ NULL-PTR = if f r REL-FIRST @ AT-PIECE exit then
-   f r REL-WITH @ AT-CTE ;
+   f r REL-FIRST @ AT-PIECE ;
 
-\ Moves the cursor past the part it stands at: from a body or child into
-\ its rel, from the open text out of the rel.
+\ Moves the cursor past the part it stands at: from a child into its rel,
+\ from the open text out of the rel.
 : NEXT-PART ( ^VEC:vector<frame> -- )
    {: v:^ :}
    v INNER {: f:^ :} 0 f FRAME-OFF !
-   f FRAME-REL @ {: r:^ :} f FRAME-CTE @ {: c:^ :}
-   f FRAME-PIECE @ {: p:^ :}
+   f FRAME-REL @ {: r:^ :} f FRAME-PIECE @ {: p:^ :}
    f FRAME-PART @ MATCH part
-      sep OF PART-NAME f FRAME-PART ! ENDOF
-      name OF PART-AS f FRAME-PART ! ENDOF
-      as OF PART-BODY f FRAME-PART ! ENDOF
-      body OF f c CTE-NEXT @ AT-CTE v c CTE-BODY @ ENTER-REL ENDOF
-      space OF f r REL-FIRST @ AT-PIECE ENDOF
       text OF PART-CHILD f FRAME-PART ! ENDOF
       child OF
          f r p NEXT-PIECE AT-PIECE v p PIECE-REL @ ENTER-REL
@@ -192,16 +153,11 @@ STRUCTURE cursors DERIVE addr
       open OF v v VEC:COUNT 1- VEC:RESIZE ENDOF
    ;MATCH ;
 
-\ The part's string past the bytes passed; empty at a body or child.
+\ The part's string past the bytes passed; empty at a child.
 : PART$ ( ^frame -- str )
    {: f:^ :}
-   f FRAME-REL @ {: r:^ :} f FRAME-CTE @ {: c:^ :}
+   f FRAME-REL @ {: r:^ :}
    f FRAME-PART @ MATCH part
-      sep OF r c CTE-SEP$ ENDOF
-      name OF c CTE-NAME @ ENDOF
-      as OF c CTE-AS$ ENDOF
-      body OF s" " ENDOF
-      space OF s"  " ENDOF
       text OF f FRAME-PIECE @ PIECE-TEXT @ ENDOF
       child OF s" " ENDOF
       open OF r OPEN? if r OPEN$ else s" " then ENDOF

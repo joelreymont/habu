@@ -671,7 +671,7 @@ defer GROUP-SQL ( ^plan n ^VEC:vector<item> -- ^relation ^VEC:vector<n> )
 
 : TEXTS ( ^plan -- ^texts ) PLAN-TEXTS @ ;
 
-\ TEXTS's allocator: a rel's WITH list lives as long as the rel.
+\ TEXTS's allocator: a CTE list lives until its WITH is written.
 : SQL-AL ( ^plan -- ^ALLOC:allocator ) TEXTS TEXTS-AL @ ;
 
 \ Runs q with TEXTS ts and AL its allocator, then puts both back.

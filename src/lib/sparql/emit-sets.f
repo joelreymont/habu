@@ -184,15 +184,15 @@ private
    plan c k UNNEST-BODY c CTE-BODY ! CTE-AS-INLINED c CTE-AS !
    k c CTE-SET @ VEC:COUNT + ;
 
-\ Appends to sets the sets statement of r, the main statement, and makes r
-\ read each set from its arrays, numbered after the plan's parameters;
-\ appends nothing where r's WITH holds no set.
-: SPLIT-SETS ( ^plan ^rel ^VEC:vector<u8> -- )
-   {: plan r:^ sets:^ :}
+\ Appends to sets the sets statement of the main statement, and makes the
+\ main statement read each set from its arrays, numbered after the plan's
+\ parameters; appends nothing where the plan's CTEs hold no set.
+: SPLIT-SETS ( ^plan ^VEC:vector<u8> -- )
+   {: plan sets:^ :}
    plan PLAN-STATEMENT @ {: ts:^ :}
    ts TEXTS-AL @ NEW-CTES {: ws:^ :}
    ts NEW-REL {: from:^ :}
-   r REL-WITH @ {: first:^ :}
+   plan PLAN-CTES @ CTES-FIRST @ {: first:^ :}
    plan PLAN-ARGUMENTS @ SEG-COUNT 1+
    first begin dup NULL-PTR <> while
       {: k:n c:^ :}
@@ -201,7 +201,7 @@ private
    repeat 2drop
    ws CTES-FIRST @ NULL-PTR = if exit then
    ts NEW-REL {: s:^ :}
-   ws CTES-FIRST @ s REL-WITH ! s s" SELECT * FROM " +SQL s from +REL
+   s ws CTES-FIRST @ +WITH s s" SELECT * FROM " +SQL s from +REL
    plan AL NULL-PTR NEW-SINK {: count:^ :}
    count s WRITE-REL
    sets  sets VEC:COUNT count SINK-COUNT @ +  VEC:RESERVE

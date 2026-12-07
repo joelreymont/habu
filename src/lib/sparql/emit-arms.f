@@ -477,7 +477,7 @@ private
    plan SQL-AL ws name CTE-AS-MATERIALIZED false t +CTE
    plan SQL-AL ws met CTE-AS-MATERIALIZED false mb +CTE
    plan NEW-SQL {: u:^ :}
-   ws CTES-FIRST @ u REL-WITH !
+   u ws CTES-FIRST @ +WITH
    plan u outs ucols false +UNION-ALL
    plan NEW-SQL {: out:^ :}
    out s" (" +TEXT out u +REL out s" )" +TEXT

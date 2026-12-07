@@ -1041,11 +1041,10 @@ STRUCTURE term-list DERIVE addr
    v s" SELECT " +SQL v list +REL v s"  FROM " +SQL v t +SQL
    plan v cond +WHERE cols ;
 
-\ Gives the rel the walk's CTE list as its WITH; the final write writes
-\ the list as it then stands.
+\ Writes the walk's CTE list into the empty rel as its WITH.
 : WALK-WITH! ( ^walk ^rel -- )
    {: w:^ r:^ :}
-   w WALK-CTES @ CTES-FIRST @ r REL-WITH ! ;
+   r w WALK-CTES @ CTES-FIRST @ +WITH ;
 
 : PARENS ( ^plan ^rel -- ^rel )
    {: plan r:^ :}
@@ -1059,6 +1058,7 @@ STRUCTURE term-list DERIVE addr
    w WALK-KIND @ {: kind:n :} w WALK-END @ {: end:n :}
    w PLUS? kind end = or if end else GENERIC then {: form:n :}
    plan NEW-SQL {: v:^ :}
+   w WALK-REST @ w WALK-SHARED @ or 0= if w v WALK-WITH! then
    plan w plan w s" w" WALK-CTE-NAME plan kind s" k" VALUE plan end s" e" VALUE
       form v +PART {: cols:^ :}
    w PLUS? 0= if
@@ -1066,7 +1066,6 @@ STRUCTURE term-list DERIVE addr
       plan w plan w s" s" WALK-CTE-NAME plan kind s" k" VALUE
          plan kind s" k" VALUE form v +PART drop
    then
-   w WALK-REST @ w WALK-SHARED @ or 0= if w v WALK-WITH! then
    plan v PARENS cols ;
 
 \ r, reading nameR joined with the walk, becomes one derived table under

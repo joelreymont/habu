@@ -1,12 +1,12 @@
-\ statement.f - the statement's records: a rel is a statement, its WITH's
-\ CTEs and its text, which is its pieces in order, then its open text; a
-\ piece is one string of that text, held as given, not copied, then a
-\ child rel when it has one, whose WITH and text it stands for; the open
-\ text is the bytes copied in since the last piece, which the next piece
-\ takes as its string; a cte is one WITH entry, its name and body, a rel
-\ that reads only the CTEs before it in the list, and, for one a hoist
-\ wrote as a set of rows, its columns; a ctes is a list of CTEs
-\ in written order. A WITH is WITH RECURSIVE when one of its CTEs is
+\ statement.f - the statement's records: a rel is a statement and its
+\ text, which is its pieces in order, then its open text; a piece is one
+\ string of that text, held as given, not copied, then a child rel when it
+\ has one, whose text it stands for; the open text is the bytes copied in
+\ since the last piece, which the next piece takes as its string; a cte is
+\ one WITH entry, its name and body, a rel that reads only the CTEs before
+\ it in the list, and, for one a hoist wrote as a set of rows, its
+\ columns; a ctes is a list of CTEs in written order, which a rel holds as
+\ the text of its WITH. A WITH is WITH RECURSIVE when one of its CTEs is
 \ recursive. A rel's copies are the hidden bytes behind the text copied
 \ into it, open or since turned into pieces: those of the expressions
 \ PostgreSQL copies in for the derived tables' columns that text reads.
@@ -61,7 +61,6 @@ STRUCTURE cte DERIVE addr
 \ A rel's open text lies in a chunk of its texts, none when empty. Its
 \ digest is 0 until taken.
 STRUCTURE rel DERIVE addr
-   FIELD with ^cte  \ NULL-PTR for no CTE
    FIELD first ^piece  \ NULL-PTR for no piece, as last is
    FIELD last ^piece
    FIELD open str
@@ -134,11 +133,10 @@ STRUCTURE ctes DERIVE addr
    last NULL-PTR = if c list CTES-FIRST ! else c last CTE-NEXT ! then
    c list CTES-LAST ! ;
 
-\ A rel of the texts with no CTE, no text, no copies and no digest.
+\ A rel of the texts with no text, no copies and no digest.
 : NEW-REL ( ^texts -- ^rel )
    {: ts:^ :}
    ts TEXTS-AL @ [type] rel ALLOC:NEW {: r:^ :}
-   NULL-PTR r REL-WITH !
    NULL-PTR r REL-FIRST ! NULL-PTR r REL-LAST !
    NULL-PTR 0 SPAN:MAKE SPAN:$ r REL-OPEN ! ts r REL-TEXTS !
    0 r REL-COPIES ! 0 r REL-DIGEST ! r ;
@@ -261,11 +259,11 @@ STRUCTURE ctes DERIVE addr
       dup CTE-RECURSIVE @ if drop true exit then CTE-NEXT @
    repeat drop false ;
 
-\ `WITH ` or `WITH RECURSIVE ` before the rel's first CTE, a comma
+\ `WITH ` or `WITH RECURSIVE ` before the list's first CTE, a comma
 \ before any other.
-: CTE-SEP$ ( ^rel ^cte -- str )
-   {: r:^ c:^ :}
-   c r REL-WITH @ <> if s" ," exit then
+: CTE-SEP$ ( ^cte ^cte -- str )
+   {: first:^ c:^ :}
+   c first <> if s" ," exit then
    c RECURSIVE? if s" WITH RECURSIVE " else s" WITH " then ;
 
 \ The AS after the CTE's name, which its body follows.
@@ -276,17 +274,11 @@ STRUCTURE ctes DERIVE addr
       inlined OF s"  AS NOT MATERIALIZED " ENDOF
    ;MATCH ;
 
-\ Copies the child's WITH, text and copies in, each CTE body and piece's
-\ child linked when it LASTS?, else copied in.
+\ Copies the child's text and copies in, each piece's child linked when it
+\ LASTS?, else copied in.
 : COPY-IN ( ^rel ^rel -- )
    {: r:^ c:^ :}
    c REL-COPIES @ r REL-COPIES +!
-   c REL-WITH @ begin dup NULL-PTR <> while
-      {: e:^ :} r c e CTE-SEP$ +SQL r e CTE-NAME @ +SQL r e CTE-AS$ +SQL
-      e CTE-BODY @ {: b:^ :}
-      r b LASTS? if r b END-OPEN else r b RECURSE then e CTE-NEXT @
-   repeat drop
-   c REL-WITH @ NULL-PTR <> if r s"  " +SQL then
    c REL-FIRST @ begin dup NULL-PTR <> while
       {: p:^ :} r p PIECE-TEXT @ +SQL
       p PIECE-REL @ {: ch:^ :} ch NULL-PTR <> if
@@ -296,14 +288,25 @@ STRUCTURE ctes DERIVE addr
    repeat drop
    c OPEN? if r c OPEN$ +SQL then ;
 
-\ Appends the child, its WITH and text: copied in when it does not last or is
-\ SHORT? open text alone and r's is empty or ends at the used end, else linked.
+\ Appends the child's text: copied in when it does not last or is SHORT?
+\ open text alone and r's is empty or ends at the used end, else linked.
 : +REL ( ^rel ^rel -- )
    {: r:^ c:^ :}
    r c LASTS? 0= if r c COPY-IN exit then
-   c REL-WITH @ NULL-PTR = c REL-FIRST @ NULL-PTR = and c SHORT? and
+   c REL-FIRST @ NULL-PTR = c SHORT? and
    r OPEN? 0= r REL-TEXTS @ TEXTS-LAST @ r = or and
    if r c COPY-IN else r c END-OPEN then ;
+
+\ Appends to the empty rel the WITH of the CTEs from first on, NULL-PTR
+\ for none: each CTE's name, AS and body, then a space. The list must be
+\ final: a CTE added or a body replaced after is not written.
+: +WITH ( ^rel ^cte -- )
+   {: r:^ first:^ :}
+   first begin dup NULL-PTR <> while
+      {: c:^ :} r first c CTE-SEP$ +SQL r c CTE-NAME @ +SQL
+      r c CTE-AS$ +SQL r c CTE-BODY @ +REL c CTE-NEXT @
+   repeat drop
+   first NULL-PTR <> if r s"  " +SQL then ;
 
 : EMPTY? ( ^rel -- bool )
    {: r:^ :} r REL-FIRST @ NULL-PTR = r OPEN? 0= and ;
