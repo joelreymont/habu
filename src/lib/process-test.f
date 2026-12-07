@@ -133,7 +133,7 @@ create PT-DRAIN-BUF PT-CHUNK allot
    PT-CAPTURE-HANG s" : HANG ( -- ) begin again ; HANG" PT-WRITE-SCRIPT
    PT-CAPTURE-ERR-LONG s" create E 97 c, 98 c, 99 c, 100 c, 101 c, 102 c, 2 E 6 >str write drop" PT-WRITE-SCRIPT
    PT-CAPTURE-FALSE s\" s\q \q 1 die" PT-WRITE-SCRIPT
-   PT-CAPTURE-EOF s" 111 emit 107 emit 1 close 2 close : PT-WAIT ( -- ) mono-ns 1000000000 + begin dup mono-ns > while repeat drop ; PT-WAIT" PT-WRITE-SCRIPT ;
+   PT-CAPTURE-EOF s" 111 emit 107 emit 1 close 2 close : HANG ( -- ) begin again ; HANG" PT-WRITE-SCRIPT ;
 
 : PT-PREPARE ( -- )
    FS:CLEANUP-RESET
@@ -451,8 +451,8 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
    PROCESS:OUT-R @ >FD -1 >MS PROCESS:POLL-IN COUNT>N 1 T=
    PT-SHORT-TIMEOUT-MS >MS PROCESS:CAPTURE-DEADLINE! ;
 
-\ The child closes its output pipes but remains alive for one second. The
-\ prefix proves it reached that path before the shorter capture deadline.
+\ The child closes its output pipes and never ends: only the deadline ends the
+\ capture.
 : PT-RUN-EARLY-EOF ( -- )
    PT-EOF-START
    PT-OUT 32 >LEN PT-ERR 32 >LEN PROCESS:RUN-CAPTURE-LOOP

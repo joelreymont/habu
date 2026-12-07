@@ -541,14 +541,15 @@ variable PTT-CANCEL-CODE
 variable PTT-CANCEL-PID
 create PTT-CANCEL-BYTE 99 c,
 
+\ No child ends within the run: only the cancel lets its call return.
 : PTT-CANCEL-SCRIPT ( -- str )
    PTT-CANCEL-MODE @ 1 = if
-      s" sleep 10 & printf out; printf err >&2; wait" exit
+      s" sleep 100000 & printf out; printf err >&2; wait" exit
    then
    PTT-CANCEL-MODE @ 2 = if
-      s" printf out; printf err >&2; exec 0<&- 1>&- 2>&-; exec sleep 10" exit
+      s" printf out; printf err >&2; exec 0<&- 1>&- 2>&-; exec sleep 100000" exit
    then
-   s" printf out; printf err >&2; exec sleep 10" ;
+   s" printf out; printf err >&2; exec sleep 100000" ;
 
 \ Mode 3 runs through RUN-RC, the others through RUN-OUTCOME.
 : PTT-CANCEL-RUN ( CMD:command -- CMD:command )
@@ -609,10 +610,8 @@ create PTT-CANCEL-BYTE 99 c,
    ['] PTT-CANCEL-BODY PTT-A TASK:ACTIVATE
    ['] PTT-CANCEL-CONTROL PTT-B TASK:ACTIVATE
    [: PTT-CANCEL-READY? ;] TEST-WAIT:POLL
-   mono-ns {: start:n :}
    PTT-CANCEL-SIGNAL
    PTT-A 0 PTT-JOIN=
-   mono-ns start - 1000000000 < TTRUE
    PTT-B 0 PTT-JOIN=
    PTT-CANCEL-CODE @ E-PROC-CANCELLED T=
    PTT-CANCEL-CLEAN atomic@ 1 T=
