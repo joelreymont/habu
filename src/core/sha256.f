@@ -51,13 +51,13 @@ SHA-FILE-PATH-OFF PATH-CAP + CELL + constant SHA256-FILE-CTX-BYTES
    over 2 ZBYTE@ 8 lshift or  swap 3 ZBYTE@ or ;
 
 : BE32! ( n ^u8 -- ) {: w:n p :}
-   w 24 rshift $FF and  p 0 ZBYTE!
-   w 16 rshift $FF and  p 1 ZBYTE!
-   w 8 rshift $FF and   p 2 ZBYTE!
-   w $FF and            p 3 ZBYTE! ;
+   w 24 rshift >U8  p 0 ZBYTE!
+   w 16 rshift >U8  p 1 ZBYTE!
+   w 8 rshift >U8   p 2 ZBYTE!
+   w >U8            p 3 ZBYTE! ;
 
 : BE64! ( n ^u8 -- ) {: w:n p :}
-   8 0 DO  w 56 i 8 * - rshift $FF and  p i ZBYTE!  LOOP ;
+   8 0 DO  w 56 i 8 * - rshift >U8  p i ZBYTE!  LOOP ;
 
 : ZFILL ( str -- ) {: p n:n :}
    n 0 DO  0 p i ZBYTE!  LOOP ;
@@ -212,8 +212,8 @@ SHA-FILE-PATH-OFF PATH-CAP + CELL + constant SHA256-FILE-CTX-BYTES
    ctx a u SHA256-FEED
    ctx out SHA256-END ;
 
-: NIB>HEX ( n -- n )
-   dup 10 < if $30 + else $57 + then ;
+: NIB>HEX ( n -- u8 )
+   dup 10 < if $30 + else $57 + then >U8 ;
 
 : BYTE>HEX ( n ^u8 -- ) {: w:n p :}
    w 4 rshift $F and NIB>HEX  p 0 ZBYTE!

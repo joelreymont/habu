@@ -1844,7 +1844,7 @@ variable TDPLAN-SYM-HI        \ the largest symbol an entry of this plan holds
    TDPLAN-PREFLIGHT-CHECKER ;
 
 : TDGEN-CLEAR ( -- ) 0 TDGEN-U ! ;
-: TDGEN-C, ( n -- )
+: TDGEN-C, ( u8 -- )
    TDGEN-P TDGEN-CAP  TDGEN-U @ CELL / 1 +  1 ARENA-ENTRIES-ENSURE
    TDGEN-BUF TDGEN-U @ + c!
    TDGEN-U @ 1 + TDGEN-U ! ;
@@ -2375,7 +2375,7 @@ EXPORT CHECKER-RESOLVE:PUBLIC-SECTION
 : TDECL-BUF-ENSURE ( n -- ) {: need:n :}
    TDECL-BUF-P TDECL-BUF-CAP  need CELL + 1 - CELL /  1
    ARENA-ENTRIES-ENSURE ;
-: TDECL-C, ( n -- )
+: TDECL-C, ( u8 -- )
    TDECL-U @ 1 + {: need:n :}
    need TDECL-BUF-ENSURE
    TDECL-BUF TDECL-U @ + c!

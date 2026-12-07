@@ -173,7 +173,7 @@ variable HELP-U
 
 : HELP-C+ ( n -- ) {: c:n :}
    HELP-P HELP-CAP HELP-FIRST HELP-U @ 1 + ARENA-ROOM
-   c HELP-P @ HELP-U @ + c!
+   c >U8 HELP-P @ HELP-U @ + c!
    HELP-U @ 1 + HELP-U ! ;
 : HELP+ ( str -- ) {: s:str :}
    s STR:LEN 0 ?do s STR:DATA i + c@ HELP-C+ loop ;

@@ -49,7 +49,7 @@ variable LBUF-BYTES
 
 : LBUF-GEN ( -- ^u8 ) LBUF-GEN-P @ ;
 
-: LBUF-C, ( n -- ) {: c:n :}
+: LBUF-C, ( u8 -- ) {: c:u8 :}
    LBUF-GEN-P LBUF-GEN-CAP LBUF-GEN-U @ 1 + ARENA-BYTES-ENSURE
    c LBUF-GEN LBUF-GEN-U @ + c!
    LBUF-GEN-U @ 1 + LBUF-GEN-U ! ;
@@ -184,7 +184,7 @@ SCRATCH-VARIABLE CLS-CAP
 : CLS ( n -- ^u8 ) {: at:n :} CLS-BASE at + ;
 
 : CLS-PUT ( n n -- ) {: at:n class:n :}
-   at CLS c@ class or at CLS c! ;
+   at CLS c@ class or >U8 at CLS c! ;
 
 : CLS-SPAN ( n n n -- ) {: at:n width:n class:n :}
    width 0 ?do at i + class CLS-PUT loop ;

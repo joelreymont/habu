@@ -72,7 +72,7 @@ EXPORT CHECK:SR-GROW
    s DTC+
    DTC-BUF DTC-U @ s STR:LEN - + {: at:^ :}
    0 BEGIN dup s STR:LEN < WHILE
-      dup at + c@ dup 97 < over 122 > or 0= IF 32 - THEN  over at + c!
+      dup at + c@ dup 97 < over 122 > or 0= IF 32 - >U8 THEN  over at + c!
       1+
    REPEAT drop ;
 

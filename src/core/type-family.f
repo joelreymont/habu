@@ -121,8 +121,8 @@ create TFAM-DECL-PARAM-ALPHABET
    115 c, 116 c, 117 c, 118 c, 119 c,
    120 c, 121 c, 122 c,
 
-: TFAM-DECL-PARAM>CHAR ( n -- n bool ) {: index:n :}
-   index 0 < index TFAM-DECL-PARAM-COUNT >= or IF 0 RES-FALSE EXIT THEN
+: TFAM-DECL-PARAM>CHAR ( n -- u8 bool ) {: index:n :}
+   index 0 < index TFAM-DECL-PARAM-COUNT >= or IF 0 >U8 RES-FALSE EXIT THEN
    TFAM-DECL-PARAM-ALPHABET index + c@ RES-TRUE ;
 
 : TFAM-DECL-CHAR>PARAM ( n -- n bool ) {: char:n :}
@@ -171,7 +171,7 @@ EXPORT CHECKER-REG:GROW
 \ Package names compare ignoring case, so the registry and the type entries
 \ hold a package in upper case.
 : TF-UPPER ( ^u8 n -- ) {: a:^ u:n :}
-   u 0 ?do a i + c@ STR:ASCII-UPPER  a i + c! loop ;
+   u 0 ?do a i + c@ STR:ASCII-UPPER >U8  a i + c! loop ;
 
 \ Canonical tail validation: the registry keeps a tail as written, so a
 \ declaration takes only a lowercase tail and rejects any other here.
@@ -1203,9 +1203,9 @@ SCRATCH-VARIABLE TF-CTOR-CAP     \ TF-CTOR-P's room, in cells
 variable TF-CTOR-U               \ derived-name length
 : TF-CTOR-BUF ( -- ^u8 ) TF-CTOR-P @ ;
 
-: TF-UPPER-C ( n -- n ) {: c:n :} c TF-LOWER? IF c 32 - EXIT THEN c ;   \ a-z -> A-Z
+: TF-UPPER-C ( u8 -- u8 ) {: c:u8 :} c TF-LOWER? IF c 32 - >U8 EXIT THEN c ;   \ a-z -> A-Z
 
-: TF-CTOR-C, ( n -- )
+: TF-CTOR-C, ( u8 -- )
    TF-CTOR-P TF-CTOR-CAP  TF-CTOR-U @ CELL / 1 +  1 ARENA-ENTRIES-ENSURE
    TF-CTOR-BUF TF-CTOR-U @ + c!
    TF-CTOR-U @ 1 + TF-CTOR-U ! ;
@@ -2493,7 +2493,7 @@ SCRATCH-VARIABLE TF-INIT-CAP     \ TF-INIT-P's room, in cells
    fid PF-NAME$ {: s:str :}
    TF-INIT-P TF-INIT-CAP  s STR:LEN CELL / 1 +  1 ARENA-ENTRIES-ENSURE
    s STR:LEN 0 ?do s STR:DATA i + c@ TF-UPPER-C TF-INIT-TAIL i + c! loop
-   store IF 33 ELSE 64 THEN TF-INIT-TAIL s STR:LEN + c!
+   store IF 33 ELSE 64 THEN >U8 TF-INIT-TAIL s STR:LEN + c!
    TF-INIT-TAIL s STR:LEN 1 + >str ;
 
 : TFAM-INIT-TAIL? ( str n -- bool ) {: s:str fam:n :}
@@ -3242,7 +3242,7 @@ create ET-CH 8 allot
    nv @ s STR:LEN + nv ! ;
 
 : ET-S, ( str -- ) ET-BUF ET-CAP ET-N ENTRY-S, ;
-: ET-C, ( n -- ) ET-CH c!  ET-CH 1 >str ET-S, ;
+: ET-C, ( n -- ) >U8 ET-CH c!  ET-CH 1 >str ET-S, ;
 : ET-SEP ( -- ) ET-N @ 0 <> IF 32 ET-C, THEN ;
 
 
@@ -3734,7 +3734,7 @@ variable TFQ-COLON
    TFQ-P TFQ-CAP  s STR:LEN CELL / 1 +  1 ARENA-ENTRIES-ENSURE
    0 BEGIN dup s STR:LEN < WHILE
       {: i:n :}
-      s STR:DATA i + c@ STR:ASCII-LOWER  TFQ-BUF i + c!
+      s STR:DATA i + c@ STR:ASCII-LOWER >U8  TFQ-BUF i + c!
       i 1 +
    REPEAT drop
    s STR:LEN TFQ-U ! ;

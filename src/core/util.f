@@ -45,7 +45,7 @@ variable DIGIT-AT
 
 : DIGIT+ ( n -- ) {: c:n :}
    DIGIT-AT @ 1 - DIGIT-AT !
-   c DIGITS DIGIT-AT @ + c! ;
+   c >U8 DIGITS DIGIT-AT @ + c! ;
 
 public
 

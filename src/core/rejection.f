@@ -250,7 +250,7 @@ private
 
 public
 : EMIT-RAW ( n -- )
-   {: c:n :}
+   >U8 {: c:u8 :}
    DEST @ 0= 0= IF
      TEXT-LEN @ TEXT-CAP @ 2 - > IF TEXT-GROW THEN
      c TEXT TEXT-LEN @ + c!  TEXT-LEN @ 1 + TEXT-LEN !
@@ -258,7 +258,7 @@ public
 private
 
 
-: HEX-CHAR ( n -- n ) {: d:n :} d 10 < IF d 48 + ELSE d 55 + THEN ;
+: HEX-CHAR ( n -- u8 ) {: d:n :} d 10 < IF d 48 + ELSE d 55 + THEN >U8 ;
 
 \ ESCAPES: for each byte up to `\`, its escape's length, then the escape.
 \ RFC 8259 section 7: \n \r \t \" \\ by letter, else \u00XX, uppercase hex.
@@ -350,7 +350,7 @@ private
    UTF-N @ 8 lshift  UTF-NEED @ or  8 lshift  UTF-HI @ or  8 lshift  UTF-LO @ or
    3 0 ?do  8 lshift  UTF-BUF 2 i - + c@ or  loop ;
 : UTF-BACK ( n -- ) {: m:n :}
-   3 0 ?do  m i 8 * rshift $FF and  UTF-BUF i + c!  loop
+   3 0 ?do  m i 8 * rshift >U8  UTF-BUF i + c!  loop
    m 24 rshift $FF and UTF-LO !   m 32 rshift $FF and UTF-HI !
    m 40 rshift $FF and UTF-NEED !   m 48 rshift $FF and UTF-N ! ;
 
@@ -423,12 +423,12 @@ public
    NUM-V !  20 NUM-N !
    NUM-V @ 0 < IF
       NUM-V @ 1 rshift 5 /
-      NUM-V @ over 10 * - 48 +  NUM-BUF 19 + c!
+      NUM-V @ over 10 * - 48 + >U8  NUM-BUF 19 + c!
       19 NUM-N !  NUM-V !
    THEN
    BEGIN
       NUM-N @ 1 - NUM-N !
-      NUM-V @ 10 mod 48 +  NUM-BUF NUM-N @ + c!
+      NUM-V @ 10 mod 48 + >U8  NUM-BUF NUM-N @ + c!
       NUM-V @ 10 / NUM-V !
    NUM-V @ 0= UNTIL
    NUM-BUF NUM-N @ +  20 NUM-N @ - >str ;
@@ -686,7 +686,7 @@ TKA-CELL RESERVED-PTR-U8-CELL RUNNING
       dup s STR:DATA + c@ c = IF EXIT THEN
       1 +
    REPEAT ;
-: ESC-BYTE ( n -- ) {: c:n :}
+: ESC-BYTE ( u8 -- ) {: c:u8 :}
    c 92 = IF 92 EMIT1 92 EMIT1 EXIT THEN
    c 10 = IF 92 EMIT1 110 EMIT1 EXIT THEN
    c 13 = IF 92 EMIT1 114 EMIT1 EXIT THEN
@@ -1065,7 +1065,7 @@ private
 : LEAD ( str -- ) {: s:str :}
    0 BEGIN dup s STR:LEN < WHILE
       dup s STR:DATA + c@ {: c:n :}
-      c CONT? 0= IF c 9 = IF 9 ELSE 32 THEN EMIT1 THEN
+      c CONT? 0= IF c 9 = IF 9 ELSE 32 THEN >U8 EMIT1 THEN
       1 +
    REPEAT drop ;
 \ A caret under each character of the token t tu, one under an empty token.

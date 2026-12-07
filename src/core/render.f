@@ -147,10 +147,10 @@ $7FFFFFFFFFFFFFFF CELL / constant SEEN-MAX-CAP
    NP-ORIG-N @ 0 ?do i cells NP-ORIG + @ NAME-CLAIM loop ;
 : RNUM ( n -- )                 \ a non-negative number, in decimal
    dup 10 >= IF dup 10 / RECURSE THEN
-   10 mod 48 + EMIT1 ;
+   10 mod 48 + >U8 EMIT1 ;
 
 : ATOM-ORD ( n -- ) {: idx:n :}
-   idx 26 < IF idx 97 + EMIT1 EXIT THEN
+   idx 26 < IF idx 97 + >U8 EMIT1 EXIT THEN
    idx RNUM ;
 : RATOM-FIND ( n -- n bool ) {: key:n :}
    0 RATOM-I !
@@ -173,7 +173,7 @@ $7FFFFFFFFFFFFFFF CELL / constant SEEN-MAX-CAP
 
 \ A diagnostic prints a package in lower case: packages compare ignoring case.
 : RFOLD ( str -- ) {: s:str :}
-   0 BEGIN dup s STR:LEN < WHILE dup s STR:DATA + c@ STR:ASCII-LOWER EMIT1 1 + REPEAT drop ;
+   0 BEGIN dup s STR:LEN < WHILE dup s STR:DATA + c@ STR:ASCII-LOWER >U8 EMIT1 1 + REPEAT drop ;
 
 : RDECL-TOKEN ( str -- )
    {: t:str :}
@@ -356,7 +356,7 @@ PTR-VARIABLE RROW-P   variable RROW-CAP
 variable RROW-N   0 RROW-N !
 
 : ROW-NAME ( n -- ) {: n:n :}
-   n 26 < IF n 65 + EMIT1 EXIT THEN
+   n 26 < IF n 65 + >U8 EMIT1 EXIT THEN
    1 RORDINAL !  36 EMIT1  n RNUM ;
 
 \ A diagnostic names its declared rows by the letters ROWMAP holds.
@@ -2252,19 +2252,19 @@ PTR-VARIABLE DOES-NA   variable DOES-NU
    fam 0 >= IF s" family `" EMIT-STR  fam FAM-QNAME-REND  96 EMIT1
    ELSE s" a concrete type" EMIT-STR THEN ;
 : NP-VAR ( n -- ) {: q:n :}
-   s" declared type variable `" EMIT-STR  q EMIT1  96 EMIT1 ;
+   s" declared type variable `" EMIT-STR  q >U8 EMIT1  96 EMIT1 ;
 : NP-KEEP ( -- ) s" ; its declared kind must stay unchanged" EMIT-STR ;
 : NP-ROWS ( -- )
-   s" declared row variable `" EMIT-STR  NPBAD-Q1 @ EMIT1
-   NPBAD-Q2 @ IF s" ` and row `" EMIT-STR  NPBAD-Q2 @ EMIT1  96 EMIT1
+   s" declared row variable `" EMIT-STR  NPBAD-Q1 @ >U8 EMIT1
+   NPBAD-Q2 @ IF s" ` and row `" EMIT-STR  NPBAD-Q2 @ >U8 EMIT1  96 EMIT1
    ELSE s" ` and the unnamed row" EMIT-STR THEN
    s"  are unified; each declared row must stay a distinct row variable" EMIT-STR ;
 : NP-ROW-FIXED ( -- )
-   NPBAD-Q1 @ IF s" declared row variable `" EMIT-STR  NPBAD-Q1 @ EMIT1  96 EMIT1
+   NPBAD-Q1 @ IF s" declared row variable `" EMIT-STR  NPBAD-Q1 @ >U8 EMIT1  96 EMIT1
    ELSE s" the unnamed row" EMIT-STR THEN
    s"  is bound to fixed cells; a declared effect must stay polymorphic over its row" EMIT-STR ;
 : VAR-SPAN ( n -- ) {: q:n :}
-   96 EMIT1  q EMIT1  96 EMIT1 ;
+   96 EMIT1  q >U8 EMIT1  96 EMIT1 ;
 : NP-ROW ( -- )
    NPBAD-Q1 @ IF s" row " EMIT-STR  NPBAD-Q1 @ VAR-SPAN EXIT THEN
    s" the unnamed row" EMIT-STR ;
@@ -2277,8 +2277,8 @@ PTR-VARIABLE DOES-NA   variable DOES-NU
       3 of NPBAD-Q1 @ NP-VAR  s"  is restricted by raw storage" EMIT-STR  NP-KEEP endof
       0 of NPBAD-Q1 @ NP-VAR  s"  is specialized to " EMIT-STR  NP-FAM-REND
          s" ; a declared effect must stay parametric over its quantifier" EMIT-STR endof
-      1 of s" declared type variables `" EMIT-STR  NPBAD-Q1 @ EMIT1
-         s" ` and `" EMIT-STR  NPBAD-Q2 @ EMIT1
+      1 of s" declared type variables `" EMIT-STR  NPBAD-Q1 @ >U8 EMIT1
+         s" ` and `" EMIT-STR  NPBAD-Q2 @ >U8 EMIT1
          s" ` are unified; each declared quantifier must stay a distinct variable" EMIT-STR endof
       6 of NP-ROWS endof
       8 of NP-ROWS endof
@@ -2920,7 +2920,7 @@ PTR-VARIABLE HOLDER-FIRST
    t REGION-ATOM? 0= IF EXIT THEN
    t ATOM>K RGN-MARK @ < IF EXIT THEN
    s" , or, where only outputs name " EMIT-STR  NPBAD-Q1 @ VAR-SPAN
-   s" , declare `fresh-region-" EMIT-STR  NPBAD-Q1 @ EMIT1
+   s" , declare `fresh-region-" EMIT-STR  NPBAD-Q1 @ >U8 EMIT1
    s" ` in its place: each call makes a new region" EMIT-STR ;
 : NP-POINTEE ( str -- ) {: s:str :}
    s" declare the pointee the " EMIT-STR  s EMIT-STR

@@ -8734,8 +8734,8 @@ defer VREC-READ-XT ( str n -- n nominal )
 23 constant VAR-LETTERS
 
 \ Name index idx's letter: a..z without f, n and r, which the parser reads as types.
-: IDX>LETTER ( n -- n )
-   97 +  dup 102 >= IF 1+ THEN  dup 110 >= IF 1+ THEN  dup 114 >= IF 1+ THEN ;
+: IDX>LETTER ( n -- u8 )
+   97 +  dup 102 >= IF 1+ THEN  dup 110 >= IF 1+ THEN  dup 114 >= IF 1+ THEN >U8 ;
 : LETTER>IDX ( n -- n )
    dup 114 > IF 1- THEN  dup 110 > IF 1- THEN  dup 102 > IF 1- THEN  97 - ;
 SCRATCH{
@@ -11835,7 +11835,7 @@ variable SYM-ID
    s STR:LEN SYM-STR-ENSURE
    SYM-STR-U @ {: off:n :}
    SYM-STR off + {: dst:^ :}
-   s STR:LEN 0 ?do s STR:DATA i + c@ STR:ASCII-LOWER dst i + c! loop
+   s STR:LEN 0 ?do s STR:DATA i + c@ STR:ASCII-LOWER >U8 dst i + c! loop
    SYM-STR-U @ s STR:LEN + SYM-STR-U !
    off s STR:LEN ;
 
@@ -13882,7 +13882,7 @@ variable HOLDER-U                \ derived-name length
 
 : HOLDER-C, ( n -- )
    HOLDER-P HOLDER-CAP  HOLDER-U @ CELL / 1 +  1 ARENA-ENTRIES-ENSURE
-   HOLDER-BUF HOLDER-U @ + c!
+   >U8 HOLDER-BUF HOLDER-U @ + c!
    HOLDER-U @ 1 + HOLDER-U ! ;
 : HOLDER-ESC ( str -- ) {: s:str :}   \ one uppercased '-'->'--' escaped segment
    0 BEGIN dup s STR:LEN < WHILE
@@ -13947,7 +13947,7 @@ variable HOLDER-WORD-U           \ the name's length
 
 : HOLDER-WORD-C, ( n -- )
    HOLDER-WORD-P HOLDER-WORD-CAP  HOLDER-WORD-U @ CELL / 1 +  1 ARENA-ENTRIES-ENSURE
-   HOLDER-WORD-P @ HOLDER-WORD-U @ + c!
+   >U8 HOLDER-WORD-P @ HOLDER-WORD-U @ + c!
    HOLDER-WORD-U @ 1 + HOLDER-WORD-U ! ;
 
 \ The word tail ts names in holder h, which is spelled past its part's `A:`;
@@ -15683,7 +15683,7 @@ CTOR-PROT-DEFAULTS
    s" ` bears the name of the constructor package of the family `"
    REJECTION:EMIT-STR
    ps STR:LEN 0 <> IF
-      ps STR:LEN 0 ?do ps STR:DATA i + c@ STR:ASCII-LOWER REJECTION:EMIT1 loop
+      ps STR:LEN 0 ?do ps STR:DATA i + c@ STR:ASCII-LOWER >U8 REJECTION:EMIT1 loop
       58 REJECTION:EMIT1
    THEN
    ns REJECTION:EMIT-STR
@@ -15697,7 +15697,7 @@ CTOR-PROT-DEFAULTS
 \ The name with each `:` spelled `-`: a bare name outside the package.
 : CTOR-BARE ( str -- ) {: s:str :}
    0 BEGIN dup s STR:LEN < WHILE
-      dup s STR:DATA + c@ dup $3A = IF drop $2D THEN REJECTION:EMIT1
+      dup s STR:DATA + c@ dup $3A = IF drop $2D >U8 THEN REJECTION:EMIT1
       1 +
    REPEAT drop ;
 
@@ -17190,7 +17190,7 @@ private
 \ The label at the type: STGR-REASON$, or the row the type names.
 : STGR-LABEL ( n -- ) {: why:n :}
    why STG-ROW-TYPE = IF
-      s" stored type names row `" REJECTION:EMIT-STR  LBI-ROW @ REJECTION:EMIT1
+      s" stored type names row `" REJECTION:EMIT-STR  LBI-ROW @ >U8 REJECTION:EMIT1
       96 REJECTION:EMIT1 EXIT
    THEN
    why STGR-REASON$ REJECTION:EMIT-STR ;
@@ -18910,7 +18910,7 @@ variable LBUF-INFO-W
 
 : LBUF-SIG-BUF ( -- ^u8 ) LBUF-SIG-P @ ;
 
-: LBUF-SIG-C, ( n -- ) {: c:n :}
+: LBUF-SIG-C, ( u8 -- ) {: c:u8 :}
    LBUF-SIG-P LBUF-SIG-CAP LBUF-SIG-U @ 1 + ARENA-BYTES-ENSURE
    c LBUF-SIG-BUF LBUF-SIG-U @ + c!
    LBUF-SIG-U @ 1 + LBUF-SIG-U ! ;
@@ -19892,7 +19892,7 @@ PDECL-P PDECL-CAP-V 1 PDECL-END STORE+
 : HOLD-UNDEFINE ( n -- )
    CHECKER-SYM-IDENTITY {: pkg:str name:str vis:n :}
    CELL 1 + pkg STR:LEN + name STR:LEN +  HELD-UNDEFINE HOLD {: at:^ :}
-   pkg STR:LEN at CELL-VIEW !   vis at CELL + c!
+   pkg STR:LEN at CELL-VIEW !   vis >U8 at CELL + c!
    pkg STR:DATA  at CELL 1 + +  pkg STR:LEN >span ARENA-COPY
    name STR:DATA  at CELL 1 + + pkg STR:LEN +  name STR:LEN >span ARENA-COPY ;
 \ `undefine` of the name the checker resolved to sym, held while a build's
@@ -25117,7 +25117,7 @@ EXPORT CHECKER-TAPE:K-UNREACHED
 : TOKFOLD ( str -- bool ) {: s:str :}
    s STR:LEN TOKBUF-ENSURE
    0 BEGIN dup s STR:LEN < WHILE
-     dup s STR:DATA + c@  dup 64 >  over 91 <  and IF 32 or THEN
+     dup s STR:DATA + c@  dup 64 >  over 91 <  and IF 32 or >U8 THEN
      over TKF + c!  1 +
    REPEAT drop
    s STR:LEN TKFU !  RES-TRUE ;
@@ -26357,7 +26357,7 @@ EXPORT CHECKER-TAPE:K-CONSTRUCT
    CPAY-ON @ IF CPAY-B @ TADDR c@ LIT-FACT! THEN ;
 
 : PKG-LIT-COPY-C ( ^u8 n -- ) {: a:^ i:n :}
-   a i + c@ CHECKER-FOLD-C PKG-LIT-NAME i + c! ;
+   a i + c@ CHECKER-FOLD-C >U8 PKG-LIT-NAME i + c! ;
 
 : PKG-LIT-NAME$ ( -- str )
    PKG-LIT-NAME PKG-LIT-U @ >str ;

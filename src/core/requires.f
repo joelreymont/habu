@@ -466,7 +466,7 @@ private
    s STR:LEN 0 ?do
       s STR:DATA i + c@
       dup 34 = over 92 = or if 92 REJECTION:EMIT1 then
-      dup 34 = if drop 113 then REJECTION:EMIT1
+      dup 34 = if drop 113 >U8 then REJECTION:EMIT1
    loop ;
 
 \ Writes the require of SPELLED's answer: n `..`, then s.
