@@ -346,6 +346,16 @@ STRUCTURE scoped DERIVE addr FIELD store ^store FIELD keys str ;STRUCTURE
    loop
    q s"  }" k 2 * HEAVY-REPEAT  s"  }" q VEC:APPEND ;
 
+\ An OPTIONAL of k triples, each in a group inside the one before, around j
+\ runs of five FILTERs.
+: HEAVY-JOINS-FILTERS ( ^VEC:vector<u8> n n -- ) {: q:^ k:n j:n :}
+   s" PREFIX z:<urn:zen:>PREFIX y:<zen:>" q VEC:APPEND
+   s" SELECT * WHERE{?s z:base ?b OPTIONAL" q VEC:APPEND
+   q s" {?s y:of ?o." k HEAVY-REPEAT  s" {" q VEC:APPEND
+   q s" FILTER(?s!=5)FILTER(?s=5)FILTER(?b=5)FILTER(?b)FILTER(?o=5)" j
+   HEAVY-REPEAT
+   q s" }" k 2 + HEAVY-REPEAT ;
+
 \ k EXISTS, each a lone group: triple, OPTIONAL of ten FILTERs, next.
 : HEAVY-SOLE-EXISTS ( ^VEC:vector<u8> n -- ) {: q:^ k:n :}
    s\" PREFIX zen: <zen:>\nSELECT * WHERE { ?s zen:has ?o0" q VEC:APPEND
@@ -1145,6 +1155,11 @@ STRUCTURE scoped DERIVE addr FIELD store ^store FIELD keys str ;STRUCTURE
    q [: k swap HEAVY-WALKS-CHAIN ;] HEAVY-TOP {: j:n :}
    q 0 VEC:RESIZE  q k j HEAVY-WALKS-CHAIN ;
 
+\ k triples in the OPTIONAL, then the most runs of FILTERs whose text fits.
+: HEAVY-OPTIONAL-JOINS ( ^VEC:vector<u8> n -- ) {: q:^ k:n :}
+   q [: k swap HEAVY-JOINS-FILTERS ;] HEAVY-TOP {: j:n :}
+   q 0 VEC:RESIZE  q k j HEAVY-JOINS-FILTERS ;
+
 : HEAVY-LABEL ( str n bool n ^VEC:vector<u8> -- str )
    {: name:str k:n ok:bool peak:n q:^ :}
    q 0 VEC:RESIZE  name q VEC:APPEND
@@ -1708,6 +1723,7 @@ HEAVY-SLICE-READ
    HEAVY-FAMILY
    s" exists-optional-filters" store q sql [: HEAVY-OPTIONAL-FILTERS ;]
    HEAVY-FAMILY
+   s" optional-joins" store q sql [: HEAVY-OPTIONAL-JOINS ;] HEAVY-FAMILY
    s" exists-sole" store q sql [: HEAVY-SOLE-EXISTS ;] HEAVY-FAMILY
    s" minus-filters" store q sql [: HEAVY-MINUS-FILTERS ;] HEAVY-FAMILY
    s" minus" store q sql [: s" MINUS" HEAVY-NEST ;] HEAVY-FAMILY

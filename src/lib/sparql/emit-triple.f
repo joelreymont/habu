@@ -1149,6 +1149,14 @@ ENUM row-test scoped unscoped untested ;ENUM
    plan node r HELD-SUBJECT? if exit then
    node plan r SUBJECTS VEC:PUSH ! ;
 
+\ SLOTS-SQL with AL the work arena's: the occurrences' spreads go with
+\ the occurrences, and a caller copies each one it keeps.
+: SCRATCH-SLOTS ( ^plan ^reader str ^joins ^VEC:vector<binding> ^clause n -- )
+   {: plan rd:^ alias:str j:^ occs:^ where:^ first:n :}
+   plan AL {: al:^ :} plan WORK-AL plan PLAN-AL !
+   plan rd alias j occs where first SLOTS-SQL
+   al plan PLAN-AL ! ;
+
 \ Item at, rd's pattern over one description source's live records, and its
 \ occurrences, in the work arena: it reads its subject's row in the group,
 \ else joins it.
@@ -1163,7 +1171,7 @@ ENUM row-test scoped unscoped untested ;ENUM
       group RELATION-ROWS @ k VEC:AT {: row:^ :}
       plan rd LOOKUP-READER? {: lookup:bool :}
       plan group row SUBJECT-ROW-ALIAS @ lookup JOINS-THROUGH {: j:^ :}
-      plan rd row SUBJECT-ROW-ALIAS @ j occs where 1 SLOTS-SQL occs exit
+      plan rd row SUBJECT-ROW-ALIAS @ j occs where 1 SCRATCH-SLOTS occs exit
    then
    plan WORK-AL plan triple 0 OCCURRENCES BINDINGS-IN {: occs:^ :}
    plan plan rd READER-RECS @ 0 VEC:AT @ SOURCE@ NEXT-READ-ALIAS
@@ -1175,7 +1183,7 @@ ENUM row-test scoped unscoped untested ;ENUM
    plan group row rs ROW-JOINS {: j:^ :}
    plan rs alias j group held typed +TRIPLE-FROM
    plan rd group +SUBJECT
-   plan rd alias j occs where 0 SLOTS-SQL occs ;
+   plan rd alias j occs where 0 SCRATCH-SLOTS occs ;
 
 \ col under u, NULL-PTR where col is empty.
 : U-COLUMN ( ^plan str -- ^rel )

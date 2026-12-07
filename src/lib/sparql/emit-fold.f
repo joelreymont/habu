@@ -131,6 +131,21 @@ private
    r s"  CROSS JOIN " +JOIN
    plan t cols r JOIN-TABLE drop ;
 
+\ Gives each binding of the scope that took an occurrence's spread a copy
+\ in AL: the work arena's next cut ends the occurrences' spreads.
+: KEEP-SPREADS ( ^plan ^VEC:vector<binding> ^VEC:vector<binding> -- )
+   {: plan scope:^ occs:^ :}
+   occs VEC:COUNT 0 ?do
+      occs i VEC:AT {: o:^ :} o BINDING-SPREAD @ {: sp:^ :}
+      sp NULL-PTR = if -1 else scope o BINDING-VAR @ FIND-VAR then {: k:n :}
+      k -1 > if
+         scope k VEC:AT {: b:^ :}
+         b BINDING-SPREAD @ sp = if
+            plan AL sp COPY-SPREAD b BINDING-SPREAD !
+         then
+      then
+   loop ;
+
 \ Joins item at, a triple of one description source, a group union or
 \ another derived table, into r less settled variables; the drivers after
 \ it before index to join this r.
@@ -146,6 +161,7 @@ private
       plan scope occs SETTLED {: done:^ :}
       plan scope occs r RELATION-WHERE @ false MEET-ALL
       r done FORGET-ALL
+      plan scope occs KEEP-SPREADS
       work mark ARENA:CUT exit
    then
    it ITEM-BRANCHES @ NULL-PTR <> if plan it r GROUP-UNION-STEP exit then
@@ -195,12 +211,17 @@ private
       plan plan TEXTS s" (SELECT)" TEXT-REL from +AS drop
    then
    r s"  LEFT JOIN " +JOIN
-   plan NEW-CLAUSE {: on:^ :}
+   \ on is read only until the ON is written: outside any region it goes in
+   \ one of its own; a sub-region would cost the enclosing region a block.
+   plan PLAN-REGION @ NULL-PTR = if plan OWN-REGION else NULL-PTR then
+   {: rg:^ :}
+   plan rg NULL-PTR = if plan AL else rg REGION-ALLOCATOR then CLAUSE-IN
+   {: on:^ :}
    plan it r on +OPTIONAL-TABLE {: seen:^ :}
    plan seen it ITEM-FILTERS @ on +FILTERS
    from s"  ON " +TEXT
-   on CLAUSE-EMPTY? if from s" true" +TEXT exit then
-   plan from on +CLAUSE ;
+   on CLAUSE-EMPTY? if from s" true" +TEXT else plan from on +CLAUSE then
+   rg NULL-PTR <> if rg END-REGION then ;
 
 \ Whether record rec reads its predicate at a term and its object at a
 \ column slot with no `key`: the column is the object, NULL for none.
