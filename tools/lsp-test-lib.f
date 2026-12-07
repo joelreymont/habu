@@ -236,12 +236,12 @@
 \   from the uses of the text before it, or the definitions of the last check
 \   that completed not listed .......................... definition-incomplete
 \ - a use of a primitive, in a body, at top level or ticked, not answered, by
-\   definition and declaration, with its `EPRIM:` row in its source; a use of
+\   definition and declaration, with its `EPRIM:` entry in its source; a use of
 \   an engine word declared in source not answered with its declaration
 \   there; either, after `undefine` and a definition of its spelling, not
 \   answered with that definition ......................... definition-primitive
 \ - a use of a primitive answered while the primitives' source is open with
-\   other text, unsaved, whose rows no longer match the engine's, or not
+\   other text, unsaved, whose entries no longer match the engine's, or not
 \   answered from disk once it closes ................ definition-primitive-open
 \ - with an engine file open, one of its declarations turned into a call that
 \   keeps its spelling at the bytes the engine saved, a use of that word or of
@@ -432,7 +432,7 @@
 \   word, in an open document whose check was verified, not answered with
 \   every use of the word there, the declaration first when the request
 \   includes it and only then; a primitive's use not answered with its `EPRIM:`
-\   row in its source and the use ................................... references
+\   entry in its source and the use ................................. references
 \ - a document not open answered other than -32602 ...... references-not-open
 \ - params without context.includeDeclaration true or false, or with a
 \   negative character, answered other than -32602 ......... references-params
@@ -504,12 +504,12 @@
 \   once its gather returns or throws, in the test's own process, since no
 \   conversation can make a gather throw .................. references-probe
 \ - a primitive's use, in files of the folder open, unsaved or on disk, not
-\   answered with every use that binds the primitive, its row in its source
+\   answered with every use that binds the primitive, its entry in its source
 \   first when the request includes the declaration; a use of a later
 \   definition of its spelling listed; an elaborated primitive's use not
-\   answered with its `ELAB:` row; prepareRename or rename of a primitive
+\   answered with its `ELAB:` entry; prepareRename or rename of a primitive
 \   answered other than -32803 ............................ references-primitive
-\ - a primitive whose row spells its name in capitals not matched to the
+\ - a primitive whose entry spells its name in capitals not matched to the
 \   checker's lower-case binding, so a use another file's check gathers is
 \   left out .................................... references-primitive-uppercase
 \ - a file that redefines the primitive, a rejected one with no use of it or
@@ -524,13 +524,13 @@
 \   uses left out, or the declaration, asked for, given, or no warning naming
 \   that source as unable to place it; asked without the declaration, the
 \   source not named engine-provided ....... references-primitive-source-changed
-\ - in the primitives' source, open, a row's name, at its first character or
+\ - in the primitives' source, open, an entry's name, at its first character or
 \   just after its last, not answered as a use of the primitive is, with the
 \   source named engine-provided, or the byte before it answered with any
-\   location; a later row of an overloaded primitive not answered as its
-\   first row is .............................. references-primitive-declaration
+\   location; a later entry of an overloaded primitive not answered as its
+\   first entry is ............................ references-primitive-declaration
 \ - a rejected file's known use of a primitive left out, the file not named
-\   rejected, or the primitive's row left out because a file is not covered
+\   rejected, or the primitive's entry left out because a file is not covered
 \   .............................................. references-primitive-coverage
 \ - a primitive's use in a file that another file's check, including it
 \   into a package, binds to that package's word, left out, or the file not

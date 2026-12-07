@@ -124,9 +124,9 @@ $10000 constant READ-SIZE
    then
    p 1 >str APPEND ;
 
-\ One `s\" <path>" <word>` row. Through script-required the registry loads
+\ One `s\" <path>" <word>` line. Through script-required the registry loads
 \ each file in its own include frame and skips one the engine holds.
-: ROW ( str str -- ) {: path:str word:str :}
+: LINE ( str str -- ) {: path:str word:str :}
    S\" s\\\" " APPEND
    path STR:LEN 0 ?do path STR:DATA i + APPEND-ESCAPED loop
    S\" \" " APPEND  word APPEND  NL 1 >str APPEND ;
@@ -155,12 +155,12 @@ $10000 constant READ-SIZE
 : PROGRAM-ARG ( -- ^^u8 )
    data-base PROGRAM-FILE-CELL + 0 ptr-field ;
 
-\ The stream for files [first, end): one row per file, a newline between.
+\ The stream for files [first, end): one line per file, a newline between.
 : STREAM ( ^^u8 n n -- str ) {: argv:^ first:n end:n :}
    START-STREAM
    end first ?do
       i first > if NL 1 >str APPEND then
-      argv i ARG s" script-required" ROW
+      argv i ARG s" script-required" LINE
    loop
    0 TEXT USED @ >str ;
 

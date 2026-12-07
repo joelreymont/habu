@@ -541,9 +541,9 @@ violate NoStranded, a block pushed on a FREE heap staying there; `ClaimCas
 expected to violate OnlyHolder, two regions both reading FREE and both
 storing HELD.
 
-## BearerRows
+## BearerEntries
 
-`BearerRows.tla` models BEARER's kept entries and its pool of CURL handles
+`BearerEntries.tla` models BEARER's kept entries and its pool of CURL handles
 (`src/lib/net/bearer.f`) as tasks calling CURRENT move them. A task calls
 CURRENT on the own key or a person's key any number of times: ENTRY-FOR under
 ENTRIES-LOCK finds the key's entry or links a new one, a person's new key
@@ -575,12 +575,12 @@ two tasks, the keys own, p1 and p2, and two handles: 147,680 distinct states.
 Check it from the repository root:
 
 ```sh
-tlc -workers 4 -metadir /tmp/habu-tlc -config spec/BearerRows.cfg spec/BearerRows.tla
+tlc -workers 4 -metadir /tmp/habu-tlc -config spec/BearerEntries.cfg spec/BearerEntries.tla
 ```
 
 A pass ends "Model checking completed. No error has been found."
 
-Four mutants, each a copy of `BearerRows.tla` with one change, must fail: the
+Four mutants, each a copy of `BearerEntries.tla` with one change, must fail: the
 sweep freeing an entry with users violates EntriesHeld, and FreedIdle with
 EntriesHeld left out of the config; GIVEN-BACK's push outside POOL-LOCK
 violates HandleOnce, two pushes storing to one cell; ADDED's sweep run while

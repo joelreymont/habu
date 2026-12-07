@@ -1,15 +1,15 @@
 ------------------------------- MODULE PgCancel -------------------------------
-\* A PG connection row's cancel cell (CONN-CANCEL, src/lib/pg.f): the
+\* A PG connection entry's cancel cell (CONN-CANCEL, src/lib/pg.f): the
 \* PGcancelConn its owner makes at connect, which any task's CANCEL takes to
 \* dispatch through and gives back. The cell holds 0, obj, or obj|BUSY while a
 \* task dispatches through obj. The owner makes the object into the cell once
 \* connected, and at FINISH-SLOT empties the cell and finishes what it took,
 \* unless it was BUSY: then the dispatcher finishes it, when its give-back
-\* finds the cell changed. A dispatcher names the row by a handle, then takes,
-\* so the row may close and reopen for the owner's next connect in between;
+\* finds the cell changed. A dispatcher names the entry by a handle, then takes,
+\* so the entry may close and reopen for the owner's next connect in between;
 \* a take then finds the next connect's object, or none.
 \*
-\* The row is an entry of the CONNS pool (pg.f:273): free, held by the
+\* The entry, in the CONNS pool (pg.f:273), is free, held by the
 \* owner, open with generation gen, or closed by a retire whose use has not
 \* ended. Each POOL word is one atomic step of the entry's state, with the
 \* meaning Pool.tla proves: CLAIM-CONN-SLOT's POOL:CLAIM, CONNECT-START's
@@ -40,8 +40,8 @@
 EXTENDS Naturals
 
 \* Dispatchers: tasks calling CANCEL; Calls: CANCELs each makes, each on a
-\* handle of any generation the row's opens reach; Connects: the owner's
-\* connects on the row, object k being connect k's; Addrs: the addresses
+\* handle of any generation the entry's opens reach; Connects: the owner's
+\* connects on the entry, object k being connect k's; Addrs: the addresses
 \* libpq allocates objects at.
 CONSTANTS Dispatchers, Calls, Connects, Addrs
 
@@ -50,12 +50,12 @@ Empty == [a |-> 0, busy |-> FALSE, k |-> 0]
 Cells == {Empty} \cup [a : 1..Addrs, busy : BOOLEAN, k : Objs]
 \* What the code's cell holds.
 Bits(c) == <<c.a, c.busy>>
-\* The generations the row's handles hold.
+\* The generations the entry's handles hold.
 Gens == {2 * k - 1 : k \in Objs}
 
-\* cell: the row's cancel cell. at: the object live at each address, 0 for
+\* cell: the entry's cancel cell. at: the object live at each address, 0 for
 \* none. fin: the finishes of each object. made: the objects made. est,
-\* gen: the row's POOL state and generation, odd while open. opc: the
+\* gen: the entry's POOL state and generation, odd while open. opc: the
 \* owner's place; conn: its connect; oread, ogot: what its CANCEL-CLEAR read
 \* and took. dpc: each dispatcher's place; dk: the generation its handle
 \* names; dread, dheld: what its CANCEL-TRY read and took; calls:
@@ -213,7 +213,7 @@ Call(d) ==
     /\ UNCHANGED <<cell, at, fin, dread, dheld>>
     /\ UNCHANGED OVars
 
-\* NAMED-SLOT's POOL:FIND (pg.f:2238, 883, 857): the row while its entry is
+\* NAMED-SLOT's POOL:FIND (pg.f:2238, 883, 857): the entry while it is
 \* open with the handle's generation, else NO-CONN, which ends the CANCEL
 \* (pg.f:2239).
 Named(d) ==

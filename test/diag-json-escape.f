@@ -6,7 +6,7 @@
 \ 0x1F into an unknown-signature-type packet's source text. A comment after
 \ that definition carries UTF-8, well-formed or not, and the packet writes each
 \ maximal ill-formed subpart of it as one U+FFFD (Unicode section 3.9). Every
-\ row of a stream must parse as strict JSON, its "source_line" must decode to
+\ line of a stream must parse as strict JSON, its "source_line" must decode to
 \ the line written, replacements included, and its "token" to jesc-nosuch
 \ alone. A line feed ends the line, so its "source_line" is the token's line,
 \ after it. A type name ending on a lead byte comes back in the "found" note as
@@ -104,7 +104,7 @@ TYPED-VARIABLE READER-STORAGE JSON:cursor
       0= if false unloop exit then
    loop true ;
 
-: ROW ( str bool [ str -- ] -- )
+: LINE ( str bool [ str -- ] -- )
    {: s:str first:bool check :}
    READER-STORAGE s JSON:READ-INIT JSON:READ-NEXT JSON:T-OBJ <> if
       JSON:READ-CLOSE s" packet stream has a non-object" FAIL
@@ -112,7 +112,7 @@ TYPED-VARIABLE READER-STORAGE JSON:cursor
    JSON:READ-SKIP-VALUE JSON:READ-FINISH
    first if s check execute then ;
 
-\ Every row of the stream parses strictly; the first object is the packet,
+\ Every line of the stream parses strictly; the first object is the packet,
 \ which check reads.
 : STREAM ( [ str -- ] -- ) {: check :}
    GT-ERR$ {: err:str :}
@@ -121,7 +121,7 @@ TYPED-VARIABLE READER-STORAGE JSON:cursor
    begin POS @ err STR:LEN < while
       err POS @ JSONL:SPLIT-LINE drop {: line:str next:n :}
       line BLANK? 0= if
-         line COUNT @ 0= check ROW
+         line COUNT @ 0= check LINE
          COUNT @ 1+ COUNT !
       then
       next POS !

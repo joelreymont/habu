@@ -1,4 +1,4 @@
------------------------------ MODULE BearerRows -----------------------------
+--------------------------- MODULE BearerEntries ----------------------------
 \* BEARER's kept entries and its pool of CURL handles (src/lib/net/bearer.f),
 \* as tasks calling CURRENT move them. A task calls CURRENT on a key, the
 \* client's own scope or a person's assertion, any number of times.
