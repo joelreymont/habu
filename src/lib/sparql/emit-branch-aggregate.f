@@ -272,10 +272,10 @@ STRUCTURE keyed DERIVE addr
    loop true ;
 
 \ r's bindings of the variables the query's aggregate calls and GROUP BY
-\ keys read, in the work arena; the plan's marks stay as they were.
+\ keys read, in the work arena; replaces the plan's marks.
 : READ-COLUMNS ( ^plan n ^relation -- ^VEC:vector<binding> )
    {: plan query:n r:^ :}
-   plan PLAN-MARKS @ {: saved:^ :} plan NEW-MARKS
+   plan NEW-MARKS
    plan plan TREE query QUERY-AGGREGATES +NODE-READS
    plan plan TREE query GROUP-BY-NODE +NODE-READS
    r RELATION-BINDINGS @ {: bs:^ :}
@@ -283,7 +283,7 @@ STRUCTURE keyed DERIVE addr
    bs VEC:COUNT 0 ?do
       bs i VEC:AT {: b:^ :}
       plan b BINDING-VAR @ LIVE? if b cols COPY-BINDING then
-   loop saved plan PLAN-MARKS ! cols ;
+   loop cols ;
 
 \ The shape root of branch b's binding of g's variable where b binds it
 \ native, else -1.
