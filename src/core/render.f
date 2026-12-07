@@ -966,6 +966,14 @@ LOCSHOW-INSTALL
    0 DEST !  TEXT TEXT-LEN @ >str ;
 
 
+\ N as the tag `passes N` appended at TEXT-LEN; 0 appends nothing.
+: REND-PASSES ( n -- str )
+   {: n:n :}
+   1 DEST !
+   n 0 <> IF s" passes " EMIT-STR  n RNUM  32 EMIT1 THEN
+   0 DEST !  TEXT TEXT-LEN @ >str ;
+
+
 : CTL-INTRINSIC-TAG ( n -- )
    {: ctl:n :}
    ctl CTL>INTRINSIC {: id:n :}

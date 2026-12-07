@@ -39,12 +39,12 @@
 \ facts, as a literal's input term is also its output, and a callee that only
 \ runs the quotation charges the caller.
 \
-\ Divisor inputs: SIG-INSTALL seeds each of the top NONZERO-INPUTS declared
-\ inputs that is one integer cell with a CP-ARG fact, its id the input's index
-\ j from the top. A machine over the body's tokens then learns which seeded
-\ inputs reach a divisor or `throw` unchanged on every path. State: NZ-TAKEN,
-\ the inputs something other than a move took; NZ-DIV and NZ-THROW, the inputs
-\ a marking call took while untaken. Each token is one input, NZ-IN:
+\ Divisor inputs: a machine over the body's tokens learns which of the top
+\ NONZERO-INPUTS declared inputs that are one integer cell reach a divisor or
+\ `throw` unchanged on every path, reading each by its CP-ARG fact (Throw
+\ masks), whose id is the input's index j from the top. State: NZ-TAKEN, the
+\ inputs something other than a move took; NZ-DIV and NZ-THROW, the inputs a
+\ marking call took while untaken. Each token is one input, NZ-IN:
 \ DO-TOK-HEAD sets NZ-OTHER, the step names a move, and DO-TOK-TAIL applies it:
 \   NZ-MOVE   a locals group's token, a local read, an integer literal, a
 \             data stack word the transport step took, or a call: no change.
@@ -54,7 +54,7 @@
 \ of NZ-DIV or NZ-THROW where the callee's NORET.NONZERO marks that input and
 \ bit j of NZ-TAKEN is clear; otherwise it sets bit j of NZ-TAKEN. A cell at or
 \ under a value wider than one cell pairs inexactly: taken. A check starts with
-\ every input taken; SIG-INSTALL clears an input's NZ-TAKEN bit as it seeds it,
+\ every input taken; SIG-INSTALL clears such an input's NZ-TAKEN bit as it seeds it,
 \ so only a declared signature's inputs are ever marked.
 \ NZ-UNSET holds the inputs the run may still divide by or throw where the
 \ check cannot see: those untaken when a token leaves the rest of the body to
@@ -232,10 +232,29 @@
 \ `;]`: a cell popped after an edge lay below that edge's stack pointer and is
 \ intact there, and top-relative bits keep naming the same cell as the window
 \ deepens. Bits above the recorded width mean intact too, so a window wider
-\ than the mask, or a row an edge cannot be compared against, records zero. A
-\ cell is intact only when the edge holds the same term, not one that unifies
-\ with it: a quotation literal's window cells are unbound until the catch site
-\ fits them, and binding one would choose a type for the caller.
+\ than the mask, or a row an edge cannot be compared against, records zero.
+\ A cell is intact only when the edge holds there the value the body was given
+\ there, never by its type: another value of that type is not evidence. Each
+\ window cell j starts with a CP-ARG fact of id j, its seed: a declared input's
+\ from SIG-INSTALL, a quotation literal's as the window grows down to the cell.
+\ The stack words carry the fact; a join keeps it where both paths hold it; a
+\ quotation run or caught gives it back to each cell its literal body or ticked
+\ word leaves in place (Q>KEPT); a called word gives it to each output its
+\ NORET.PASS names (CALL-PASS), and a cast to its output. Any other call's
+\ output has none. A local's read in the body carries its bound cell's fact,
+\ and one inside a quotation gives it lost.
+\
+\ Inputs in a loop: an edge early in a loop's body also meets what a later pass
+\ carries round, which the walk has not reached yet. So a loop's entry puts
+\ each input's cell under a fact of the loop's own, made from the one it held:
+\   open   the cell is the input; a throw edge that counts it marks it used.
+\   lost   a back edge or `leave` held something else there: no edge after it
+\          counts the cell, and if used, bit j of the mask is cleared.
+\   kept   the loop closed with the fact open: it stands for the one it was
+\          made from.
+\ A literal's cell first reached inside a loop is the tail of the entry row, so
+\ its seed is compared as a loop's fact is; it starts used when an edge since
+\ the outermost open loop began counted that tail.
 \
 \ Engine-word identity: a rule that types an engine word by what it does may
 \ judge a token only when the token binds that word, since `@` in a package
@@ -1643,7 +1662,7 @@ variable TCMP                            \ path-compression walk cursor
 SCRATCH{
 variable QEN
 PTR-VARIABLE QEA-P   PTR-VARIABLE QXDA-P   PTR-VARIABLE QXRA-P
-PTR-VARIABLE QXBA-P   PTR-VARIABLE QXFA-P
+PTR-VARIABLE QXBA-P   PTR-VARIABLE QXFA-P   PTR-VARIABLE QXKA-P
 variable QE-CAP
 }SCRATCH
 : QEA ( -- ^n ) QEA-P @ ;
@@ -1654,6 +1673,10 @@ variable QE-CAP
 \ QXFA: what running each quotation adds to its runner's facts (a literal's body's, `['] W`'s W's,
 \ else its type's), CTL-THROW if it may throw; unified terms share them unless one keeps the other.
 : QXFA ( -- ^n ) QXFA-P @ ;
+\ QXKA: the window cells, as a throw mask names them, that still hold their inputs when a
+\ literal's body returns, or a ticked word's NORET.PASS leaves in place; a
+\ quotation known only by its type keeps none.
+: QXKA ( -- ^n ) QXKA-P @ ;
 
 : QE-ENSURE ( n -- ) {: need:n :}
    need QE-CAP @ <= IF exit THEN
@@ -1663,6 +1686,7 @@ variable QE-CAP
    QXRA-P @ QE-CAP @ cells nc cells SR-GROW QXRA-P !
    QXBA-P @ QE-CAP @ cells nc cells SR-GROW QXBA-P !
    QXFA-P @ QE-CAP @ cells nc cells SR-GROW QXFA-P !
+   QXKA-P @ QE-CAP @ cells nc cells SR-GROW QXKA-P !
    nc QE-CAP ! ;
 
 variable FV   0 FV !   \ the next var id FRESH hands out
@@ -1722,6 +1746,7 @@ CTL-RENDERS CTL-PARSES or CTL-CREATES or CTL-NOMINAL or CTL-ROOTS or constant CT
    din a !  dout a 8 + !  rin a 16 + !  rout a 24 + !
    0 QEN @ cells QXDA + !
    0 QEN @ cells QXRA + !
+   0 QEN @ cells QXKA + !
    CTL-THROW QEN @ cells QXFA + !
    FRESH MK-VAR QEN @ cells QXBA + !
    QEN @ TAG-SHIFT lshift T-QUOT or  QEN @ 1 + QEN ! ;
@@ -1756,6 +1781,8 @@ $10000 constant BVAR-REGION-BIT
 : Q-BLOCK! ( n n -- ) PAY cells QXBA + ! ;
 : Q>FACTS ( n -- n ) PAY cells QXFA + @ ;
 : Q-FACTS! ( n n -- ) PAY cells QXFA + ! ;
+: Q>KEPT ( n -- n ) PAY cells QXKA + @ ;
+: Q-KEPT! ( n n -- ) PAY cells QXKA + ! ;
 SCRATCH{
 \ The CTL-INHERITED facts of what the body calls or runs, sticky per body; an open
 \ literal's body has its own.
@@ -2377,9 +2404,13 @@ variable CATCH-N  variable FACTS
 \ A number token's cell holds its value in CP-ID; stack words and equal joins
 \ carry it, and of the stores only the interpret row keeps it.
 6 constant CP-LIT
-\ A declared one-cell integer input's cell holds its index from the top in
-\ CP-ID; the moves that carry a literal carry it, and no store keeps it.
+\ A cell holding the body's input CP-ID, from the top of its window: CP-TYPE is
+\ the fact a loop entry made this one from, 0 for the input's seed, and CP-OTHER
+\ the ARG- marks. The moves that carry a literal carry it, and no store keeps it.
 7 constant CP-ARG
+1 constant ARG-USED     \ a throw edge counted the cell intact by this fact
+2 constant ARG-LOST     \ the cell need not be the input's own: only CP-ID holds
+4 constant ARG-KEPT     \ its loop is closed and kept it: it stands for CP-TYPE
 \ A quotation literal whose body ends dead with no `exit`: the cell holds the
 \ quotation compiled from it, whose term is CP-TYPE, so the cell never returns.
 8 constant CP-NORET
@@ -2449,22 +2480,45 @@ private
    pf 0= IF RES-FALSE EXIT THEN
    pf CP-KIND CP-ARG = ;
 
+: ARG-MARK ( n n -- ) {: pf:n mark:n :}
+   pf CP-AT 24 + {: p:^ :}
+   p @ mark or p ! ;
+: ARG-MARK? ( n n -- bool ) {: pf:n mark:n :}
+   pf CP-OTHER mark and 0 <> ;
+
+\ The fact PF stands for now; 0 when it names no input's own cell.
+: ARG-NOW ( n -- n ) {: pf:n :}
+   pf CP-ARG? 0= IF 0 EXIT THEN
+   pf ARG-LOST ARG-MARK? IF 0 EXIT THEN
+   pf ARG-KEPT ARG-MARK? IF pf CP-TYPE RECURSE EXIT THEN
+   pf ;
+
+\ Whether a throw edge's cell under fact PF is the input SEED names; each fact
+\ the answer rests on is marked used.
+: ARG-HELD? ( n n -- bool ) {: pf:n seed:n :}
+   pf ARG-NOW {: now:n :}
+   now 0= IF RES-FALSE EXIT THEN
+   now BEGIN dup CP-TYPE 0 <> WHILE CP-TYPE REPEAT
+   seed <> IF RES-FALSE EXIT THEN
+   now BEGIN dup 0 <> WHILE dup ARG-USED ARG-MARK CP-TYPE REPEAT drop
+   RES-TRUE ;
+
 : CP-NORET? ( n -- bool ) {: pf:n :}
    pf 0= IF RES-FALSE EXIT THEN
    pf CP-KIND CP-NORET = ;
 
-\ The facts a loop entry drops: a literal's, a declared input's and a
-\ never-returning quotation's.
+\ The facts a loop's carried cell need not hold again: a literal's, an input's
+\ and a never-returning quotation's.
 : CP-VALUE? ( n -- bool ) {: pf:n :}
    pf CP-LIT?  pf CP-ARG? or  pf CP-NORET? or ;
 
-\ A loop's carried-cell comparison reads a CP-VALUE? fact as none: a
-\ loop entry drops every such fact (ROW-NO-LIT).
+\ A loop's carried-cell comparison reads a CP-VALUE? fact as none.
 : PF-NO-LIT ( n -- n ) dup CP-VALUE? IF drop 0 THEN ;
 
 : CP-SAME? ( n n -- bool ) {: a:n b:n :}
    a b = IF RES-TRUE EXIT THEN
    a 0= b 0= or IF RES-FALSE EXIT THEN
+   a CP-ARG? IF a ARG-NOW dup 0 <> swap b ARG-NOW = and EXIT THEN
    a CP-KIND b CP-KIND =
    a CP-ID b CP-ID = and
    a CP-TYPE b CP-TYPE = and
@@ -2628,13 +2682,19 @@ PTX-BARRIER-DEFAULT
    node P>REST RECURSE node swap P-COPY {: copy:n :}
    0 copy P-PROOF!
    copy ;
-: ROW-NO-LIT ( n -- n )
+\ A CP-VALUE? fact as a loop's body starts with it: an input's under a fact of
+\ the loop's own, which the loop may lose, any other dropped.
+: PF-ENTRY ( n -- n )
+   ARG-NOW {: now:n :}
+   now 0= IF 0 EXIT THEN
+   CP-ARG now CP-ID now 0 CP-NEW ;
+: ROW-ENTRY ( n -- n )
    R-RES {: node:n :}
    node TAG S-PUSH <> IF node EXIT THEN
    node P>REST RECURSE {: rest:n :}
    node P>PROOF CP-VALUE? 0=  rest node P>REST R-RES =  and IF node EXIT THEN
    node rest P-COPY {: copy:n :}
-   node P>PROOF CP-VALUE? IF 0 copy P-PROOF! THEN
+   node P>PROOF dup CP-VALUE? IF PF-ENTRY copy P-PROOF! ELSE drop THEN
    copy ;
 
 SCRATCH{
@@ -3944,10 +4004,12 @@ EXPORT CHECK:PAY
 EXPORT CHECK:PTR>INNER
 EXPORT CHECK:Q-BLOCK!
 EXPORT CHECK:Q-FACTS!
+EXPORT CHECK:Q-KEPT!
 EXPORT CHECK:Q>BLOCK
 EXPORT CHECK:Q>DIN
 EXPORT CHECK:Q>DOUT
 EXPORT CHECK:Q>FACTS
+EXPORT CHECK:Q>KEPT
 EXPORT CHECK:Q>RIN
 EXPORT CHECK:Q>ROUT
 EXPORT CHECK:Q>XDFIELD
@@ -4163,6 +4225,7 @@ EXPORT CHECK:TWALK-SHALLOWER
    din dout rin rout MK-QUOT {: copy:n :}
    x Q>BLOCK copy Q-BLOCK!
    copy x Q>XDFIELD x Q>XRFIELD QX!
+   x Q>KEPT copy Q-KEPT!
    x Q>FACTS copy Q-FACTS!
    copy ;
 
@@ -4940,9 +5003,11 @@ variable NMOFF                           \ its token's offset in the checked tex
 
 \ A field's proof from its cell's: a normal proof names the field's own type.
 \ A catch does not reach that branch: each field gets a normal proof of its own.
+\ An input's fact names one cell, so no field of it keeps the fact.
 : FIELD-PROOF ( n n -- n )
    {: pf:n t:n :}
    pf 0= IF 0 EXIT THEN
+   pf CP-ARG? IF 0 EXIT THEN
    pf CP-KIND CP-NORMAL <> IF pf EXIT THEN
    CP-NORMAL pf CP-ID t dup MK-STALE CP-NEW ;
 
@@ -5697,6 +5762,7 @@ EXPORT CHECKER-QUOT-FRESH:UNLIST
    q Q>RIN q pair? QAPP-ROW  q Q>ROUT q pair? QAPP-ROW  MK-QUOT {: fresh:n :}
    q Q>BLOCK fresh Q-BLOCK!
    fresh q Q>XDFIELD q Q>XRFIELD QX!
+   q Q>KEPT fresh Q-KEPT!
    q Q>FACTS fresh Q-FACTS!
    fresh ;
 
@@ -5948,7 +6014,10 @@ variable RET-ROW   variable RET-FROM   variable RET-ROLE   variable RET-QUOT
          run KEPT-RUN @ FACTS-JOIN KEPT-RUN !
          run CTL-STATABLE and KEPT-WANT @ invert and 0 <> IF got KEPT-RUN-T ! THEN
       THEN
-      join IF g Q>FACTS w Q>FACTS or {: f:n :}  f g Q-FACTS!  f w Q-FACTS! THEN
+      join IF
+         g Q>FACTS w Q>FACTS or {: f:n :}  f g Q-FACTS!  f w Q-FACTS!
+         g Q>KEPT w Q>KEPT and {: k:n :}  k g Q-KEPT!  k w Q-KEPT!
+      THEN
       runs IF got Q>FACTS w Q>FACTS or w Q-FACTS! THEN
       \ The load rejects a left quotation its callee keeps, so one it accepts is
       \ run. No effect says how often a callee runs its input.
@@ -6355,9 +6424,14 @@ U-DRAIN-INSTALL
 
 : TV-RESET ( -- ) 0 TV-CLEAR-FROM ;
 \ THDMASK/THRMASK: the running AND-fold of the intact masks of every throw edge
-\ of the body being checked. THSET says whether any edge was seen.
+\ of the body being checked. THSET counts those edges, and LOOP-EDGES is its
+\ value where the body's outermost open loop began, -1 outside any loop.
+\ XIN is the declared input row with each cell's seed. WIN-N counts the cells
+\ of a quotation literal's window that hold theirs, and WIN-TAIL is the window
+\ below them.
 SCRATCH{
-variable THDMASK  variable THRMASK  variable THSET
+variable THDMASK  variable THRMASK  variable THSET  variable LOOP-EDGES
+variable XIN  variable WIN-N  variable WIN-TAIL
 }SCRATCH
 variable XROW  variable XRROW
 SCRATCH{
@@ -7176,6 +7250,13 @@ $FFFFF 1 60 lshift or 1 61 lshift or 1 62 lshift or 1 63 lshift or constant XFER
    n NONZERO-INPUTS rshift XFER-MASK-ALL and
    n NONZERO-INPUTS 2 * rshift XFER-MASK-ALL and ;
 
+\ NORET.PASS: output node k from the top holds, in bits 5k to 5k+4, its input
+\ node's place from the top plus one, 0 for none.
+12 constant PASS-OUTS
+5 constant PASS-BITS
+31 constant PASS-MASK
+: PASS-INPUT ( n n -- n ) PASS-BITS * rshift PASS-MASK and ;
+
 : Q>XHAS ( n -- bool ) Q>FACTS CTL-THROW and 0 <> ;
 global
 \ Positive provenance: this binding's effect was explicitly declared or its
@@ -7318,7 +7399,7 @@ variable XE-PD  variable XE-PR       \ the rows a token step started from
 
 
 \ `x` is the exceptional row and `b` the body's base row. Position j is intact
-\ when it is THE SAME TERM: identity, not unification.
+\ when the edge holds there the input the base cell's seed names.
 : XMASK-OF ( n n -- n ) {: x:n b:n :}
    x ROW-TAIL b ROW-TAIL <> IF 0 EXIT THEN
    b ROW-TERMS {: k:n :}
@@ -7333,8 +7414,7 @@ variable XE-PD  variable XE-PR       \ the rows a token step started from
       XM-I @ XM-CLEAR  XM-I @ 1 + XM-I !
    REPEAT
    BEGIN XM-I @ k < WHILE
-      dup R-RES P>LOST 0 <> IF XM-I @ XM-CLEAR THEN
-      over R-RES P>TYPE T-RES  over R-RES P>TYPE T-RES  <> IF XM-I @ XM-CLEAR THEN
+      2dup R-RES P>PROOF swap R-RES P>PROOF ARG-HELD? 0= IF XM-I @ XM-CLEAR THEN
       swap R-RES P>REST swap  R-RES P>REST
       XM-I @ 1 + XM-I !
    REPEAT
@@ -7343,7 +7423,7 @@ variable XE-PD  variable XE-PR       \ the rows a token step started from
 \ WHICH ROW A MASK'S BITS INDEX. At definition level it is the DECLARED input
 \ row: a signature is parsed onto a base of its own.
 : XBASE-D ( -- n )
-   QDEPTH @ 0=  SGSEEN @ 0 <>  and IF SGIN @ ELSE BROW @ THEN ;
+   QDEPTH @ 0=  SGSEEN @ 0 <>  and IF XIN @ ELSE BROW @ THEN ;
 
 \ A signature with no `| rin -- rout` clause leaves SGRIN 0 and its sealed base
 \ row IS RBROW.
@@ -7363,6 +7443,72 @@ variable XE-PD  variable XE-PR       \ the rows a token step started from
       swap P>REST R-RES swap P>REST R-RES
    REPEAT
    drop ;
+
+\ ---- the seeds of a quotation literal's window -----------------------------
+\ An unbound window reaches no cell to seed: each is seeded as the window grows
+\ down to it. A trial's binds may be taken back, so it seeds nothing.
+: WIN-GROWN? ( -- bool )
+   QDEPTH @ 0=  TRIAL-DEPTH @ 0 <>  or IF RES-FALSE EXIT THEN
+   WIN-TAIL @ R-RES TAG S-PUSH = ;
+
+\ An edge since the outermost open loop began counted this cell intact as part
+\ of the window's unbound tail, so its seed starts used.
+: SEED-MARKS ( -- n )
+   LOOP-EDGES @ 0 >=  THSET @ LOOP-EDGES @ >  and IF ARG-USED ELSE 0 THEN ;
+
+: WIN-SEED ( -- )
+   BEGIN WIN-GROWN? WHILE
+      WIN-TAIL @ R-RES {: node:n :}
+      WIN-N @ XMASK-BITS < IF CP-ARG WIN-N @ 0 SEED-MARKS CP-NEW ELSE 0 THEN
+      node P-PROOF!
+      WIN-N @ 1 + WIN-N !  node P>REST WIN-TAIL !
+   REPEAT ;
+
+\ ROW with the cells from node CUT down without proofs.
+: ROW-CUT-PROOF ( n n -- n ) {: row:n cut:n :}
+   row R-RES {: node:n :}
+   node cut = IF node ROW-NO-PROOF EXIT THEN
+   node  node P>REST cut RECURSE  P-COPY ;
+
+\ Seeds what the token just walked grew the window by. A grown cell the live
+\ row still runs through was reached by a row variable, so a quotation the
+\ token ran may have changed it: the live row's copy names no input.
+: WIN-STEP ( -- )
+   WIN-GROWN? 0= IF EXIT THEN
+   DCUR @ WIN-TAIL @ ROW-COMMON R-RES {: cut:n :}
+   cut TAG S-PUSH = IF DCUR @ cut ROW-CUT-PROOF DCUR ! THEN
+   WIN-SEED ;
+
+\ The window of the body whose base row is BROW, each cell of it seeded.
+: WIN-RESUME ( -- )
+   BROW @ ROW-TERMS WIN-N !  BROW @ ROW-TAIL WIN-TAIL ! ;
+
+\ ---- the inputs a loop carries ---------------------------------------------
+\ A pass after the first may hold another value where PF named the input, so an
+\ edge that counted the cell by PF no longer keeps it.
+: ARG-LOSE ( n -- ) {: pf:n :}
+   pf ARG-LOST ARG-MARK
+   pf ARG-USED ARG-MARK? IF  1 pf CP-ID lshift invert THDMASK @ and THDMASK !  THEN ;
+
+\ Loses each input fact of loop entry row A that edge row B, back to the entry
+\ or out past the loop, does not hold at the same cell.
+: ARGS-EDGE ( n n -- ) {: a:n b:n :}
+   a R-RES {: an:n :}  b R-RES {: bn:n :}
+   an bn =  an TAG S-PUSH <>  or IF EXIT THEN
+   bn TAG S-PUSH = IF an VALUE-CELLS bn VALUE-CELLS = ELSE RES-FALSE THEN {: pair:bool :}
+   an P>PROOF ARG-NOW {: now:n :}
+   now 0 <> IF
+      pair IF bn P>PROOF ARG-NOW now <> ELSE RES-TRUE THEN IF now ARG-LOSE THEN
+   THEN
+   an P>REST  pair IF bn P>REST ELSE bn ROW-TAIL THEN  RECURSE ;
+
+\ Entry row A's facts once its loop is closed.
+: ARGS-KEEP ( n -- )
+   BEGIN R-RES dup TAG S-PUSH = WHILE
+      dup P>PROOF ARG-NOW {: now:n :}
+      now 0 <> IF now CP-TYPE 0 <> IF now ARG-KEPT ARG-MARK THEN THEN
+      P>REST
+   REPEAT drop ;
 
 \ Explicit effect windows lose positive value identity. Lost lineage flows from
 \ every consumed cell to every explicit result, on either stack.
@@ -7838,12 +7984,13 @@ variable XM-K   variable XM-CT   variable XM-ET   \ callee term; a pair's caller
    ELSE
       dm THDMASK !  rm THRMASK !
    THEN
-   -1 THSET ! ;
+   1 THSET +! ;
 
 \ The edge a token leaves that proves nothing about the cells it popped: the
 \ exceptional rows measured against the bases.
 : THROW-EDGE-ROWS ( n n -- )    \ exceptional data row, exceptional return row
    {: xd:n xr:n :}
+   WIN-SEED
    xd XBASE-D XMASK-OF  xr XBASE-R XMASK-OF  THROW-EDGE ;
 
 \ A quotation whose declared rows name a concrete linear con is an explicit
@@ -7862,6 +8009,7 @@ variable CATCH-OPAQUE  \ RSCATCH rejected a catch of an opaque (untyped-memory) 
 variable CWIN-DTERMS  variable CWIN-RTERMS   \ the window in row terms (mask positions)
 variable CWIN-DOUT-TERMS  variable CWIN-ROUT-TERMS
 variable CWIN-DMASK                 \ the callee's intact bits over the live window's cells
+variable CWIN-KEPT                  \ its Q>KEPT bits, none when a cell wider than its term moves the places
 
 : QUOT-WINDOW ( -- )
    \ Counted before UNIFY-CALL: after it the quotation's own tail IS the live row
@@ -7898,7 +8046,24 @@ variable CWIN-DMASK                 \ the callee's intact bits over the live win
 : CWIN-LIVE ( -- )
    QTT @ Q>DIN CWIN-DTERMS @ QTT @ Q>XDMASK 0 0 CWIN-SPREAD CWIN-DMASK ! {: live:n :}
    DCUR @ live ROW-EXPAND-TERMS DCUR !
-   live CWIN-DTERMS ! ;
+   QTT @ Q>DOUT CWIN-DOUT-TERMS @ 0 0 0 CWIN-SPREAD drop CWIN-DOUT-TERMS @ =
+   live CWIN-DTERMS @ =  and IF QTT @ Q>KEPT ELSE 0 THEN CWIN-KEPT !
+   live CWIN-DTERMS !
+   WIN-SEED ;
+
+\ Row PRE's top cells are the window of the quotation just run and the live
+\ row's top OUTS are copies the step made: each window cell with its bit in MASK
+\ is back at its place and holds its input fact again.
+: ARGS-RETURN ( n n n -- ) {: pre:n outs:n mask:n :}
+   outs CWIN-DTERMS @ - {: shift:n :}
+   pre CWIN-DTERMS @ XMASK-BITS min 0 ?do
+      R-RES dup TAG S-PUSH <> IF leave THEN
+      mask i rshift 1 and 0 <>  shift i + 0 >=  and IF
+         dup P>PROOF ARG-NOW {: now:n :}
+         now 0 <> IF now  DCUR @ shift i + ROW-SKIP R-RES  P-PROOF! THEN
+      THEN
+      P>REST
+   loop drop ;
 
 
 : QUOT-TAIL-HELD? ( n n n -- bool ) {: t:n floor:n mark:n :}
@@ -7965,6 +8130,7 @@ variable QUOT-LOSS
      QTT @ RSEXEC-LIN-EXPLICIT? RSEXEC-EXP !
      QTT @ QUOT-STEP-IN {: miss:bool :}
      CWIN-LIVE
+     DCUR @ {: window:n :}
      DCUR @ CWIN-DTERMS @ ROW-TOP-LOST
      RCUR @ CWIN-RTERMS @ ROW-TOP-LOST or QUOT-LOSS !
      QTT @ Q>XHAS IF
@@ -7978,6 +8144,7 @@ variable QUOT-LOSS
         QTT @ Q>DOUT DCUR !  QTT @ Q>ROUT RCUR !
         miss IF QTT @ Q>DIN QTT @ Q>DOUT bef JUDGED-SPLICE THEN
         DCUR @ CWIN-DOUT-TERMS @ QUOT-LOSS @ ROW-TOP-OUTPUT-LOSS DCUR !
+        window CWIN-DOUT-TERMS @ CWIN-KEPT @ ARGS-RETURN
         RCUR @ CWIN-ROUT-TERMS @ QUOT-LOSS @ ROW-TOP-OUTPUT-LOSS RCUR !
         OK @  RSEXEC-EXP @ 0=  and IF bef rbef LIN-CHECK THEN
      THEN
@@ -8149,6 +8316,7 @@ variable QUOT-LOSS
      \ the body's return output, no call's input: its view keeps no failed binds
      noret 0= IF RCUR @ QTT @ Q>ROUT UNIFY-IN  QTT @ Q>ROUT 7 RSUNI-END THEN
      CWIN-LIVE
+     DCUR @ {: window:n :}
      DCUR @ CWIN-DTERMS @ ROW-TOP-LOST
      RCUR @ CWIN-RTERMS @ ROW-TOP-LOST or QUOT-LOSS !
      reshape IF QTT @ Q>DOUT ELSE miss THEN {: out:n :}
@@ -8166,6 +8334,7 @@ variable QUOT-LOSS
            \ the normal row walks beside the live one, so it is expanded alike
            noret IF 0 ELSE QTT @ Q>DOUT CWIN-DTERMS @ ROW-EXPAND-TERMS THEN {: nd:n :}
            DCUR @ nd CWIN-DTERMS @ CWIN-DMASK @ QTT @ Q>XHAS dopen ROW-STALE-TOP DCUR !
+           window CWIN-DTERMS @  CWIN-KEPT @ QTT @ Q>XHAS IF CWIN-DMASK @ and THEN  ARGS-RETURN
         THEN
         RCUR @ nr CWIN-RTERMS @ QTT @ Q>XRMASK QTT @ Q>XHAS ropen ROW-STALE-TOP RCUR !
      THEN
@@ -9057,6 +9226,7 @@ variable SIG-CAST-MODE   0 SIG-CAST-MODE !
 variable SIG-EXACT-MODE   0 SIG-EXACT-MODE !
 variable SIG-CTL   \ the control word, XFER-PACK form, the last facts text's tags gave
 variable SIG-NONZERO   \ the NORET.NONZERO masks, NONZERO-PACK form, the last facts text's tags gave
+variable SIG-PASS      \ the NORET.PASS places the last facts text's tags gave
 variable SIG-PE     \ the PE-TRUSTED-ONLY and PE-TOP-ONLY bits the last facts text's tags gave
 variable SIG-PARSES   -1 SIG-PARSES !   \ the parses count the last facts text's tags gave, -1 for none
 \ Its terminators inside the last facts text, blank-separated, 0 0 for none.
@@ -10496,6 +10666,14 @@ variable ROOT-SET-W
    nz 0 = IF ts SGBAD-SYNTAX! THEN
    nz SIG-NONZERO ! ;
 
+: SIG-PASS-TAG ( str -- )
+   {: ts:str :}
+   SIG-PASS @ 0 <> IF ts SGBAD-SYNTAX! THEN
+   NEXT-SIG-TOK {: t:str :}
+   t num-parse {: v:n flt:bool ok:bool :}
+   ok  flt 0=  and  v 0 >  and  v 1 PASS-OUTS PASS-BITS * lshift <  and
+   IF v SIG-PASS ! ELSE t SGBAD-SYNTAX! THEN ;
+
 
 : SIG-INTRINSIC ( str -- )
    {: ts:str :}
@@ -10519,6 +10697,7 @@ variable ROOT-SET-W
    THEN
    ts s" throws" STR:= IF ts SIG-THROWS RES-TRUE EXIT THEN
    ts s" nonzero" STR:= IF ts SIG-NONZERO-TAG RES-TRUE EXIT THEN
+   ts s" passes" STR:= IF ts SIG-PASS-TAG RES-TRUE EXIT THEN
    ts s" intrinsic" STR:= IF ts SIG-INTRINSIC RES-TRUE EXIT THEN
    RES-FALSE ;
 
@@ -10702,7 +10881,7 @@ variable ROOT-SET-W
 
 : PARSE-FACTS ( -- n n n n )
    SL @ {: len:n :}
-   0 SIG-CTL !  0 SIG-NONZERO !  0 SIG-PE !
+   0 SIG-CTL !  0 SIG-NONZERO !  0 SIG-PASS !  0 SIG-PE !
    RES-FALSE SIG-TAGS-ONLY !
    -1 SIG-PARSES !  NULL-PTR SIG-PARSES-A !  0 SIG-PARSES-U !
    NULL-PTR SIG-CREATES-A !  0 SIG-CREATES-U !
@@ -12362,8 +12541,7 @@ variable EI-REC                \ the record being instantiated: its offset + 1, 
    EI-AK-P EI-AK-CAP need EI-AK-CELLS ARENA-ENTRIES-ENSURE
    EI-AK-CAP @ oc ?do UNBOUND i EI-AK ! loop ;
 
-\ Per node address, the param term this instantiation built first; a repeat
-\ gets its own top term, as XMASK-OF reads a shared one as an unchanged cell.
+\ Per node address, the param term this instantiation built.
 SCRATCH{
 PTR-VARIABLE EI-MEMO-P   variable EI-MEMO-CAP
 variable EI-MEMO-N   variable EI-MEMO-GEN
@@ -14541,14 +14719,6 @@ package CHECK
             np pool E-I-STR np EN.H @ MK-PARAM           \ ( base a u fam -- t )
             dup np EN.E @ swap PAY cells PARAMHID + !
             key over EI-MEMO!
-         ELSE
-            PARAM-SCR-N @ swap                      \ ( base hit )
-            0 BEGIN dup argc < WHILE
-               2dup PARAM>ARG PARAM-SCR+
-               1 +
-            REPEAT 2drop
-            np pool E-I-STR np EN.H @ MK-PARAM
-            dup np EN.E @ swap PAY cells PARAMHID + !
          THEN
          r> drop
       endof
@@ -18369,6 +18539,7 @@ $7FFFFFFFFFFFFFFF 4 cells / constant CWIN-SITE-MAX
    q Q>RIN q Q>ROUT MK-QUOT {: copy:n :}
    q Q>BLOCK copy Q-BLOCK!
    copy q Q>XDFIELD q Q>XRFIELD QX!
+   q Q>KEPT copy Q-KEPT!
    q Q>FACTS copy Q-FACTS!
    copy ;
 
@@ -19220,9 +19391,9 @@ PTR-VARIABLE SFX-GEN-A   variable SFX-GEN-U
    CERTIFIED? E-ADD-EFFECT DL-TAKE
    RECOVERY-USED? IF RECOVERY-RECORD THEN ;
 
-\ 64 six-cell entries. The boot holds the grammar a product starts with
+\ 64 seven-cell entries. The boot holds the grammar a product starts with
 \ (KEYWORD-AXIOMS); a load grows it on demand.
-$C00 constant NORET-INIT-CAP
+$E00 constant NORET-INIT-CAP
 
 \   SYM      the symbol the facts are about; 0 terminates the store.
 \   FLAG     the symbol's whole CONTROL WORD in the XFER-PACK format: the flags
@@ -19242,19 +19413,23 @@ $C00 constant NORET-INIT-CAP
 \            past where the check left the body to it, bits 40-59; bit j
 \            counted from the top as FLAG's masks are (NONZERO-PACK); an
 \            input past the 20th claims nothing.
+\   PASS     which declared input each output is on every return, counted
+\            from the tops in nodes (PASS-INPUT); 0 for a word with no body.
 $0 constant NORET-SYM-OFF
 $8 constant NORET-FLAG-OFF
 $10 constant NORET-SYMPREV-OFF
 $18 constant NORET-CREATES-OFF
 $20 constant NORET-SOURCE-OFF
 $28 constant NORET-NONZERO-OFF
-$30 constant NORET-ENTRY
+$30 constant NORET-PASS-OFF
+$38 constant NORET-ENTRY
 : NORET.SYM ( ^a -- ^a ) NORET-SYM-OFF + ;
 : NORET.FLAG ( ^a -- ^a ) NORET-FLAG-OFF + ;
 : NORET.SYMPREV ( ^a -- ^a ) NORET-SYMPREV-OFF + ;
 : NORET.CREATES ( ^a -- ^a ) NORET-CREATES-OFF + ;
 : NORET.SOURCE ( ^a -- ^a ) NORET-SOURCE-OFF + ;
 : NORET.NONZERO ( ^a -- ^a ) NORET-NONZERO-OFF + ;
+: NORET.PASS ( ^a -- ^a ) NORET-PASS-OFF + ;
 
 
 create NORETS-BOOT NORET-INIT-CAP allot
@@ -19387,6 +19562,7 @@ variable NRX-POS                        \ byte offset cursor over the entry arra
 : NORET-SOURCE@ ( n -- n ) NORET-SOURCE-OFF NORET-NEWEST@ ;
 
 : NORET-NONZERO@ ( n -- n ) NORET-NONZERO-OFF NORET-NEWEST@ ;
+: NORET-PASS@ ( n -- n ) NORET-PASS-OFF NORET-NEWEST@ ;
 
 \ A source the capture swept (a private word of a sealed package) keeps its id
 \ and answers no identity.
@@ -19404,7 +19580,7 @@ variable NRX-POS                        \ byte offset cursor over the entry arra
 \ Every appender carries forward the facts it has nothing to say about: the
 \ newest entry wins, so an appender writing only its own part would retire the
 \ rest.
-: NORET-APPEND {: sym:n flag:n dmask:n rmask:n creates:n source:n nonzero:n :}
+: NORET-APPEND {: sym:n flag:n dmask:n rmask:n creates:n source:n nonzero:n pass:n :}
    WRITE-WINDOW-CK
    sym 0= IF EXIT THEN
    flag dmask rmask XFER-PACK {: ctl:n :}
@@ -19417,6 +19593,7 @@ variable NRX-POS                        \ byte offset cursor over the entry arra
    creates NORET-REC NORET.CREATES !
    source NORET-REC NORET.SOURCE !
    nonzero NORET-REC NORET.NONZERO !
+   pass NORET-REC NORET.PASS !
    NORET-END @ sym NRX-LINK
    NORET-END @ NORET-ENTRY + NORET-END !
    NORET-TERM
@@ -19426,9 +19603,13 @@ variable NRX-POS                        \ byte offset cursor over the entry arra
       NORET-END @ HIDX-CTL-DEP+
    THEN ;
 
+: NORET-ADD-PASS ( n n n n n n n -- )
+   {: sym:n flag:n dmask:n rmask:n creates:n nonzero:n pass:n :}
+   sym flag dmask rmask creates sym NORET-SOURCE@ nonzero pass NORET-APPEND ;
+
 : NORET-ADD-CREATES ( n n n n n n -- )
    {: sym:n flag:n dmask:n rmask:n creates:n nonzero:n :}
-   sym flag dmask rmask creates sym NORET-SOURCE@ nonzero NORET-APPEND ;
+   sym flag dmask rmask creates nonzero sym NORET-PASS@ NORET-ADD-PASS ;
 
 : NORET-ADD-SYM {: sym:n flag:n dmask:n rmask:n :}
    sym flag dmask rmask sym NORET-CREATES@ sym NORET-NONZERO@
@@ -19712,7 +19893,7 @@ package CHECK
       S\" , which a no-return axiom names\n" ERROR-TEXT:TYPE
       s" " EXIT-STATUS:INTERNAL die
    THEN
-   sym flag 0 0 sym NORET-CREATES@ sym NORET-SOURCE@ nonzero NORET-APPEND ;
+   sym flag 0 0 sym NORET-CREATES@ sym NORET-SOURCE@ nonzero sym NORET-PASS@ NORET-APPEND ;
 
 : NORET-AXIOM {: s:str flag:n :}
    s PE-SYM-OF s flag 0 NORET-SYM-AXIOM ;
@@ -19813,7 +19994,8 @@ private
    sym NORET-NEWEST off 1 + <> IF EXIT THEN
    off NORET-CELL NORET-CTL@ {: ctl:n :}
    sym ctl XFER-FLAGS ctl XFER-DMASK ctl XFER-RMASK
-   off NORET-CELL NORET.CREATES @ 0 off NORET-CELL NORET.NONZERO @ NORET-APPEND ;
+   off NORET-CELL NORET.CREATES @ 0 off NORET-CELL NORET.NONZERO @
+   off NORET-CELL NORET.PASS @ NORET-APPEND ;
 
 \ --- kept `parses:` declarations.
 \ The `parses:` and `parses-through:` declarations the load and the source
@@ -19927,7 +20109,7 @@ PDECL-P PDECL-CAP-V 1 PDECL-END STORE+
    E-ADD-DELETED
    sym RES-FALSE DFER-ADD-SYM
    sym -1 0 PDECL-ADD
-   sym 0 0 0 0 0 0 NORET-APPEND
+   sym 0 0 0 0 0 0 0 NORET-APPEND
    NORET-END @ NORET-ENTRY / 0 ?do i NORET-ENTRY * sym NORET-SOURCE-RETIRE loop ;
 
 
@@ -20377,6 +20559,8 @@ EXPORT CHECK:MADE-FACTS
 EXPORT CHECK:NORET-ADD-CREATES
 EXPORT CHECK:NORET-CREATES@
 EXPORT CHECK:NORET-NONZERO@
+EXPORT CHECK:NORET-PASS@
+EXPORT CHECK:NORET-ADD-PASS
 EXPORT CHECK:WRAP-TAKE
 \ Both takes are unconditional, so a latch never outlives one record. An entry
 \ appended for the authority bit alone carries the symbol's masks forward.
@@ -20444,10 +20628,71 @@ variable CURSYM
 \ A symbol with no entry answers 0 0: every input overwritten. The return row
 \ pairs nothing: a signature declares no return input (`| U -- U` only).
 : CALL-THROW-EDGE ( -- )
+   WIN-STEP
    CURSYM @ CTL-MASKS-SYM {: dk:n rk:n :}
    XE-PD @ DCUR @ dk XBASE-D CALL-DIN @ CALL-EDGE-MASK
    XE-PR @ RCUR @ rk XBASE-R 0 CALL-EDGE-MASK
    THROW-EDGE ;
+
+\ ---- the inputs a word returns -------------------------------------------
+\ Node AT from the top of ROW, where DECL, the declared row the step applied,
+\ has its node AT; 0 when a value above it spans other cells in the two.
+: ROW-NODE-AT ( n n n -- n ) {: row:n decl:n at:n :}
+   row R-RES {: r:n :}  decl R-RES {: d:n :}
+   r TAG S-PUSH <>  d TAG S-PUSH <> or IF 0 EXIT THEN
+   r VALUE-CELLS {: w:n :}
+   d VALUE-CELLS w <> IF 0 EXIT THEN
+   at w < IF row at ROW-SKIP R-RES EXIT THEN
+   row VALUE-REST 0= IF drop 0 EXIT THEN
+   decl VALUE-REST 0= IF 2drop 0 EXIT THEN
+   at w - RECURSE ;
+
+\ The NORET.PASS places of the exit row DCUR against the declared rows.
+: PASS-FACT ( -- n )
+   0  PASS-OUTS 0 ?do
+      DCUR @ SGOUT @ i ROW-NODE-AT {: node:n :}
+      node 0= IF leave THEN
+      node P>PROOF ARG-NOW {: now:n :}
+      now 0 <> IF
+         now BEGIN dup CP-TYPE 0 <> WHILE CP-TYPE REPEAT CP-ID 1 + {: j:n :}
+         j PASS-MASK <= IF j i PASS-BITS * lshift or THEN
+      THEN
+   loop ;
+
+\ The outputs of the call just stepped that its callee's NORET.PASS names hold
+\ the facts of the inputs they are.
+: CALL-PASS ( -- )
+   CURSYM @ NORET-PASS@ {: pass:n :}
+   pass 0= IF EXIT THEN
+   DCUR @ ROW-TERMS  XE-PD @ DCUR @ ROW-COMMON ROW-TERMS - {: made:n :}
+   PASS-OUTS made min 0 ?do
+      pass i PASS-INPUT {: j:n :}
+      j 0 <> IF
+         XE-PD @ CALL-DIN @ j 1 - ROW-NODE-AT {: in:n :}
+         DCUR @ CALL-DOUT @ i ROW-NODE-AT {: out:n :}
+         in 0 <>  out 0 <> and IF
+            in P>PROOF ARG-NOW {: now:n :}
+            now 0 <> IF now out P-PROOF! THEN
+         THEN
+      THEN
+   loop ;
+
+\ The kept mask of quotation Q (QXKA) its word's NORET.PASS gives: input j
+\ kept where it is output j plus the outputs over the inputs.
+: PASS-KEPT ( n n -- n ) {: pass:n q:n :}
+   q Q>DOUT ROW-TERMS  q Q>DIN ROW-TERMS - {: shift:n :}
+   0  PASS-OUTS 0 ?do
+      pass i PASS-INPUT 1 - {: j:n :}
+      j 0 >=  j shift + i = and IF 1 j lshift or THEN
+   loop ;
+
+\ A cast's output nodes are its input's.
+: CAST-PASS ( n -- ) {: sym:n :}
+   SGIN @ ROW-TERMS {: k:n :}
+   SGOUT @ ROW-TERMS k <>  k PASS-OUTS >  or IF EXIT THEN
+   0  k 0 ?do  i 1 + i PASS-BITS * lshift or  loop {: pass:n :}
+   sym  sym CTL-FLAGS-SYM  sym CTL-MASKS-SYM  sym NORET-CREATES@  sym NORET-NONZERO@
+   pass NORET-ADD-PASS ;
 
 \ ---- the inputs a body always divides by or throws ------------------------
 0 constant NZ-OTHER
@@ -20463,30 +20708,27 @@ variable NZ-UNSET
 
 : NZ-MOVED ( -- ) NZ-MOVE NZ-IN ! ;
 
-: NZ-SEED? ( n -- bool )
+: NZ-INPUT? ( n -- bool )
    P>TYPE T-RES {: t:n :}
    t TAG T-CON <> IF RES-FALSE EXIT THEN
    t PAY INT-FAM? ;
 
-\ Row ROW with CP-ARG on each seeded input, its top at index I; the nodes are
-\ copies, so the declared row keeps no fact.
-: NZ-SEED-ROW ( n n -- n ) {: row:n i:n :}
+\ Row ROW with each input's seed, its top at index I; the nodes are copies, so
+\ the declared row keeps no fact.
+: SEED-ROW ( n n -- n ) {: row:n i:n :}
    row R-RES {: node:n :}
    node TAG S-PUSH <> IF node EXIT THEN
-   i NONZERO-INPUTS >= IF node EXIT THEN
-   node P>REST i 1 + RECURSE {: rest:n :}
-   node NZ-SEED? {: seed:bool :}
-   seed 0=  rest node P>REST R-RES =  and IF node EXIT THEN
-   node rest P-COPY {: copy:n :}
-   seed IF
-      CP-ARG i 0 0 CP-NEW copy P-PROOF!
+   i XMASK-BITS >= IF node EXIT THEN
+   node  node P>REST i 1 + RECURSE  P-COPY {: copy:n :}
+   CP-ARG i 0 0 CP-NEW copy P-PROOF!
+   i NONZERO-INPUTS <  node NZ-INPUT? and IF
       NZ-TAKEN @  1 i lshift invert and  NZ-TAKEN !
    THEN
    copy ;
 
-: NZ-SEED ( -- )
+: INPUTS-SEED ( -- )
    XFER-MASK-ALL NZ-TAKEN !
-   DCUR @ 0 NZ-SEED-ROW DCUR ! ;
+   DCUR @ 0 SEED-ROW  dup XIN !  DCUR ! ;
 
 \ Whether MARKS has input I always divided by, and always thrown.
 : NZ-MARKS ( n n -- bool bool ) {: i:n marks:n :}
@@ -20549,7 +20791,7 @@ variable NZ-UNSET
 \ own body.
 
 \ True when input I, from the top, of the encoded row at OFF is declared an
-\ integer: only such an input is seeded (NZ-SEED?), so only it can be marked.
+\ integer: only such an input starts untaken (NZ-INPUT?), so only it can be marked.
 : EN-INT-AT? ( n n -- bool ) {: off:n i:n :}
    off 0= IF RES-FALSE EXIT THEN
    off E-PTR {: e:^ :}
@@ -20844,7 +21086,7 @@ EXPORT CHECKER-RESOLVE:PACKAGE-SEALED?
    src CTL-MASKS-SYM {: dm:n rm:n :}
    src NORET-CREATES@ {: creates:n :}
    s EXPORT-TAIL$ CHECKER-RECORD-SYM ctl dm rm creates
-   src CHECKER-SYM-SOURCE src NORET-NONZERO@ NORET-APPEND ;
+   src CHECKER-SYM-SOURCE src NORET-NONZERO@ src NORET-PASS@ NORET-APPEND ;
 
 EXPORT CHECKER-OVERLAY:CARRIES?
 
@@ -21627,6 +21869,7 @@ private
       MK-QUOT {: copy:n :}
       x Q>BLOCK copy Q-BLOCK!
       copy x Q>XDFIELD x Q>XRFIELD QX!
+      x Q>KEPT copy Q-KEPT!
       x Q>FACTS copy Q-FACTS!
       copy EXIT
    THEN
@@ -22512,6 +22755,7 @@ variable XG-N   variable XG-TN   variable XG-ROW
    FRESH MK-VAR {: tv:n :}
    FRESH MK-ROW {: rest:n :}
    XG-ROW @  tv rest MK-PUSH  UNIFY 0= IF 0 OK ! RES-FALSE EXIT THEN
+   WIN-SEED
    tv XG-ROW @ R-RES XG-T+
    rest XG-ROW !
    RES-TRUE ;
@@ -22712,10 +22956,14 @@ variable XG-N   variable XG-TN   variable XG-ROW
       1 +
    REPEAT 2drop RES-FALSE ;
 
+\ A quotation literal's window below its seeded cells grows under the moved
+\ cell, which then holds its seed.
 : XP-META-IN-K? ( n n -- bool ) {: row0:n k:n :}
    row0
    0 BEGIN dup k < WHILE
-      over R-RES TAG S-PUSH <> IF 2drop RES-FALSE EXIT THEN
+      over R-RES TAG S-PUSH <> IF
+         drop R-RES  WIN-TAIL @ R-RES =  QDEPTH @ 0 >  and EXIT
+      THEN
       over R-RES dup P>PROOF swap P>LOST or 0 <> IF 2drop RES-TRUE EXIT THEN
       swap R-RES P>REST swap
       1 +
@@ -23286,12 +23534,17 @@ EXPORT CHECKER-TAPE:K-LOCAL-CLOSE
    QDEPTH @ 0 >  PATH-DEAD? or IF LOC-REJECT ELSE
    1 LMODE !  #LOC @ LGRP ! THEN ;
 
+\ A local binds once, so its read in the body holds the bound cell's input as
+\ `dup` would; read in a quotation, whose window has other inputs, it names the
+\ input but is not the input's own cell.
 : LOC-REF-ROW ( n n -- n ) {: head:n rest:n :}
    head 0= IF rest EXIT THEN
    head CP-OTHER rest RECURSE {: tail:n :}
    QDEPTH @ 0 > IF head CP-ID ELSE head CP-TYPE THEN {: node:n :}
    node FACTS @ P-VIEW-TYPE tail MK-PUSH {: copy:n :}
-   node P>PROOF copy P-PROOF!
+   node P>PROOF  dup CP-ARG?  QDEPTH @ 0 > and IF
+      CP-ID CP-ARG swap 0 ARG-LOST CP-NEW
+   THEN copy P-PROOF!
    node P>LOST copy P-LOST!
    copy ;
 
@@ -23332,7 +23585,8 @@ $B0 constant CF.QRD-OFF
 $B8 constant CF.TXI-OFF
 $C0 constant CF.TM-OFF
 $C8 constant CF.LPD-OFF
-$D0 constant CFS-REC
+$D0 constant CF.LED-OFF
+$D8 constant CFS-REC
 : CF.KND ( ^a -- ^a ) CF.KND-OFF + ;
 : CF.SA ( ^a -- ^a ) CF.SA-OFF + ;
 : CF.SB ( ^a -- ^a ) CF.SB-OFF + ;
@@ -23348,6 +23602,8 @@ $D0 constant CFS-REC
 : CF.TXR ( ^a -- ^a ) CF.TXR-OFF + ;
 : CF.TXS ( ^a -- ^a ) CF.TXS-OFF + ;
 : CF.TXI ( ^a -- ^a ) CF.TXI-OFF + ;
+\ CF.LED: LOOP-EDGES outside the frame of a loop or a quotation.
+: CF.LED ( ^a -- ^a ) CF.LED-OFF + ;
 \ CF.TM: the trail height at the frame's start; the run records above it are
 \ the region's (RUNS-CHECK).
 : CF.TM ( ^a -- ^a ) CF.TM-OFF + ;
@@ -24484,19 +24740,33 @@ PTR-VARIABLE OWNB-P   variable OWNB-CAP   variable OWNB-N   \ (id, term) pairs, 
    dup 0 < IF drop MD-NO-LOOP CF-FAIL EXIT THEN
    CF-FRAME CF.LA @ CF-LOOPS ! ;
 
-\ A loop entry drops every CP-VALUE? fact: on the second pass a carried cell
-\ need not hold the literal, input or quotation it held on the first.
-: CF-LOOP-ENTRY ( -- )
-   DCUR @ ROW-NO-LIT DCUR !  RCUR @ ROW-NO-LIT RCUR ! ;
+\ Opens the loop frame of kind K. On the second pass a carried cell need not
+\ hold the literal, input or quotation it held on the first.
+: CF-LOOP-OPEN ( n -- ) {: k:n :}
+   DCUR @ ROW-ENTRY DCUR !  RCUR @ ROW-ENTRY RCUR !
+   k DCUR @ 0 RCUR @ 0 CF-PUSH
+   LOOP-EDGES @ CF-TOP CF.LED !
+   LOOP-EDGES @ 0 < IF THSET @ LOOP-EDGES ! THEN ;
+
+\ The live path's inputs against those at the entry of loop frame IDX. It
+\ stands outside the join, which a trial may run and take back.
+: CF-LOOP-ARGS ( n -- ) {: idx:n :}
+   idx CF-FRAME CF.SA @ DCUR @ ARGS-EDGE
+   idx CF-FRAME CF.RA @ RCUR @ ARGS-EDGE ;
+
+: CF-LOOP-CLOSE ( -- )
+   CF@A ARGS-KEEP  CF@RA ARGS-KEEP
+   CF-TOP CF.LED @ LOOP-EDGES !
+   CF-LOC-REST  CF-DROP ;
 
 : CF-BEGIN ( -- )
-   CF-LOOP-ENTRY
-   3 DCUR @ 0 RCUR @ 0 CF-PUSH ;
+   3 CF-LOOP-OPEN ;
 
 
 : CF-UNTIL
    STEP-BOOL-IN
    3 3 MD-CLOSES-NOTHING CF-AT? IF
+     PATH-DEAD? 0= IF #CFC @ 1 - CF-LOOP-ARGS THEN
      PATH-LIVE? IF
         CF@A DCUR @ CF@RA RCUR @ CFM-LOOP CF-MEET
         CF@A DCUR @ CF@RA RCUR @ CF-CARRIED=
@@ -24508,7 +24778,7 @@ PTR-VARIABLE OWNB-P   variable OWNB-CAP   variable OWNB-N   \ (id, term) pairs, 
      THEN
      CF@A DCUR !  CF@RA RCUR !  CF-LOOP-FACTS
      CF@LA CF-LOOPS=
-     CF-LOC-REST  CF-DROP THEN ;
+     CF-LOOP-CLOSE THEN ;
 
 
 \ The body's end joins the loop's entry row, with LOOPS the live loops there.
@@ -24525,9 +24795,9 @@ PTR-VARIABLE OWNB-P   variable OWNB-CAP   variable OWNB-N   \ (id, term) pairs, 
 : CF-AGAIN ( -- )
    3 3 MD-CLOSES-NOTHING CF-AT? IF
      [: CF@LA CF-BACK-JOIN ;] PATH-LIVE MAY-JOIN drop
-     PATH-DEAD? 0= IF CF@LA CF-BACK-JOIN THEN
+     PATH-DEAD? 0= IF #CFC @ 1 - CF-LOOP-ARGS  CF@LA CF-BACK-JOIN THEN
      CF@A DCUR !  CF@RA RCUR !  CF-LOOP-FACTS
-     CF-LOC-REST  CF-DROP  PATH-DEAD PATH! THEN ;
+     CF-LOOP-CLOSE  PATH-DEAD PATH! THEN ;
 
 
 : CF-WHILE
@@ -24543,16 +24813,15 @@ PTR-VARIABLE OWNB-P   variable OWNB-CAP   variable OWNB-N   \ (id, term) pairs, 
 : CF-REPEAT
    4 4 MD-CLOSES-NOTHING CF-AT? IF
      [: CF@LA CF-BACK-JOIN ;] PATH-LIVE MAY-JOIN drop
-     PATH-DEAD? 0= IF CF@LA CF-BACK-JOIN THEN
+     PATH-DEAD? 0= IF #CFC @ 1 - CF-LOOP-ARGS  CF@LA CF-BACK-JOIN THEN
      CF@B DCUR !  CF@RB RCUR !  CF-LOOP-FACTS
      CF@LB CF-LOOPS !  PATH-LIVE PATH!
-     CF-LOC-REST  CF-DROP THEN ;
+     CF-LOOP-CLOSE THEN ;
 
 
 : CF-DO ( -- )
    STEP-NN-IN
-   CF-LOOP-ENTRY
-   5 DCUR @ 0 RCUR @ 0 CF-PUSH
+   5 CF-LOOP-OPEN
    PATH-DEAD CF-TOP CF.DED !
    #CFC @ CF-LOOPS ! ;
 
@@ -24582,12 +24851,13 @@ PTR-VARIABLE OWNB-P   variable OWNB-CAP   variable OWNB-N   \ (id, term) pairs, 
      [: #CFC @ CF-BACK-JOIN ;] PATH-LIVE MAY-JOIN drop
      PATH-DEAD? IF CF@DED PATH!
      ELSE
+        #CFC @ 1 - CF-LOOP-ARGS
         #CFC @ CF-BACK-JOIN
         CF@DED PATH @ PATH-JOIN PATH!
      THEN
      CF@LA CF-LOOPS !
      CF@A DCUR !  CF@RA RCUR !  CF-LOOP-FACTS
-     CF-LOC-REST  CF-DROP THEN ;
+     CF-LOOP-CLOSE THEN ;
 
 
 : CF-+LOOP
@@ -24620,6 +24890,7 @@ PTR-VARIABLE OWNB-P   variable OWNB-CAP   variable OWNB-N   \ (id, term) pairs, 
       MD-NO-LOOP CF-FAIL
    ELSE
      doidx 1 + CF-LOOPS=
+     doidx CF-LOOP-ARGS
      doidx CF-FRAME CF.SA @ DCUR @
      doidx CF-FRAME CF.RA @ RCUR @ CFM-LOOP CF-MEET
      doidx CF-FRAME CF.SA @ DCUR @
@@ -24638,9 +24909,10 @@ PTR-VARIABLE OWNB-P   variable OWNB-CAP   variable OWNB-N   \ (id, term) pairs, 
    XSET @ CF-TOP CF.XST !  PATH @ CF-TOP CF.XDP !
    THDMASK @ CF-TOP CF.TXD !  THRMASK @ CF-TOP CF.TXR !
    THSET @ CF-TOP CF.TXS !  INHSET @ CF-TOP CF.TXI !
+   LOOP-EDGES @ CF-TOP CF.LED !  -1 LOOP-EDGES !
    0 XSET !  0 XFACT !  PATH-LIVE PATH!  0 THSET !  0 INHSET !  0 FACTS !
    QDEPTH @ 1 + QDEPTH !
-   FRESH MK-ROW dup BROW ! DCUR !
+   FRESH MK-ROW dup BROW ! DCUR !  WIN-RESUME
    FRESH MK-ROW dup RBROW ! RCUR ! ;
 
 SCRATCH{
@@ -24674,8 +24946,11 @@ variable QTMP
    6 6 MD-CLOSES-NOTHING CF-AT? IF
      FOLD-EXITS
      QUOT-RSEAL
+     PATH-DEAD? XSET @ 0= and {: noret:bool :}
+     noret IF XMASK-ALL ELSE DCUR @ BROW @ XMASK-OF THEN {: kept:n :}
      DCUR @ ROW-NO-PROOF DCUR !  RCUR @ ROW-NO-PROOF RCUR !
      BROW @  DCUR @  RBROW @  RCUR @  MK-QUOT QTMP !
+     kept QTMP @ Q-KEPT!
      QUOT-BLOCK-BIND
      \ The fixed window is inferred before the tails generalize. BROW, minted
      \ first at CF-QUOT, is the floor of the vars the literal owns.
@@ -24683,7 +24958,6 @@ variable QTMP
      QTMP @ MARK
      BROW @ RBROW @ CF-TOP CF.TM @ MD-INPUT-NARROWED RUNS-CHECK
      BROW @ RBROW @ CF-TOP CF.TM @ RUNS-PROMOTE
-     PATH-DEAD? XSET @ 0= and {: noret:bool :}
      QTMP @ THDMASK @ XMASK THRMASK @ XMASK QX!
      INHSET @ CTL-INHERITED and  THSET @ IF CTL-THROW or THEN  QTMP @ Q-FACTS!
      CF-TOP CF.XRO @ XROW !  CF-TOP CF.XRR @ XRROW !
@@ -24691,9 +24965,10 @@ variable QTMP
      CF-TOP CF.XST @ XSET !  CF-TOP CF.XDP @ PATH!
      CF-TOP CF.TXD @ THDMASK !  CF-TOP CF.TXR @ THRMASK !
      CF-TOP CF.TXS @ THSET !  CF-TOP CF.TXI @ INHSET !
+     CF-TOP CF.LED @ LOOP-EDGES !
      CF@LA CF-LOOPS !
      QDEPTH @ 1 - QDEPTH !
-     CF@B BROW !  CF@RB RBROW !
+     CF@B BROW !  CF@RB RBROW !  WIN-RESUME
      CF@RA RCUR !
      CF-TOP CF.FA @ FACTS !
      QTMP @  CF@A  MK-PUSH {: lit:n :}
@@ -25011,6 +25286,7 @@ variable TOK0
 variable CTLNEW
 variable CTLDNEW   variable CTLRNEW   \ the intact masks recorded beside them
 variable CTLZNEW   \ the NORET.NONZERO masks
+variable CTLPNEW   \ the NORET.PASS places
 \ the engine folds A-Z in keyword and dict matching — fold every token the same
 \ way (into a scratch copy: the source text may live in the read-only image).
 variable TKFU
@@ -26143,6 +26419,7 @@ EXPORT CHECKER-TAPE:K-IS
 \ `['] W` pushes a term with W's facts and W's throw
 \ edge, and its cell no CP-NORET: with one `['] WDEAD catch` would certify code `hb` cannot compile.
 : BTICK-EDGE ( n n -- n ) {: q:n sym:n :}
+   sym NORET-PASS@ q PASS-KEPT q Q-KEPT!
    sym CTL-WORD-SYM {: ctl:n :}
    sym CTL-INHERITED-SYM
    ctl XFER-FLAGS CTL-THROW and or  q Q-FACTS!
@@ -26706,7 +26983,7 @@ variable POST-A0
 
 : DO-TOK-TAIL ( str bool n n n -- )
    {: s:str unj:bool ok-in:n unck-in:n pin-in:n :}
-   XPORT-TAIL-MOVE  WF-NOTE-STEP
+   XPORT-TAIL-MOVE  WF-NOTE-STEP  WIN-STEP
    EXEC-OPAQUE @ IF MD-EXEC-OPAQUE MDIAG! THEN   \ name the opaque-execute reject on the pinned 'execute' token
    CATCH-OPAQUE @ IF MD-CATCH-OPAQUE MDIAG! THEN   \ name the opaque-catch reject on the pinned 'catch' token
    \ The raw-cell and base-address rejections name themselves where they are
@@ -27339,7 +27616,7 @@ EXPORT CHECKER-QUOT-FRESH:CLEAR
    NULL-PTR SGA !  0 SGU !
    0 TOKIX !  0 FAILIX !  VERDICT-NONE DVERD !  0 BIND-HORIZON !
    0 FAILB !  0 FAILE !  0 XSET !  0 DEF-LSC !  0 XFACT !  PATH-LIVE PATH!  0 DEADERR !  NULL-PTR DEADTA !  0 DEADTU !
-   0 THDMASK !  0 THRMASK !  0 THSET !  0 INHSET !  0 LOOPED !  0 RECURSED !
+   0 THDMASK !  0 THRMASK !  0 THSET !  -1 LOOP-EDGES !  0 XIN !  0 INHSET !  0 LOOPED !  0 RECURSED !
    0 REJECTION !  0 CREJECT !  0 CRTGT !  0 RCOMPILE !  0 CUSING !  0 PIN-BODY-CALL !
    SGBAD-CLEAR  SIG-UNRES-CLEAR
    0 UNSAFE !  0 RETIRED !  0 IMMERR !  0 LOCALBAD !  0 LOCALBAD-KIND !  0 LINLOCBAD !  0 UNDEFERR !  0 UNSEEN !  0 LEFT-CALL !  0 TAKES-LEFT !  0 QUALBAD !  0 CAPREQ !
@@ -27535,7 +27812,7 @@ variable CUR-OPEN   variable CUR-PSIG
    NP-COLLECT
    SIG-BODY-FRESH
    SGBAD @ UNFIT @ or SGDECL-BAD !
-   NZ-SEED
+   INPUTS-SEED
    RES-FALSE ;
 
 \ The `cast:` or `linear:` declaration being certified and the token its

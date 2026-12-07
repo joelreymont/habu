@@ -129,6 +129,7 @@ BODY-TEXT:BASE-CELL RESERVED-PTR-U8-CELL BODY-BASE
    sym CTL-WORD-SYM  sym DFER-FIND-SYM if CHECKER-OWNER-ABI:BINDING-DEFER or then
    REND-CTL drop
    sym NORET-NONZERO@ REND-NONZERO drop
+   sym NORET-PASS@ REND-PASSES drop
    sym PRIM-FIRST-IDX {: prim:n :}
    prim 0 <> if prim 1 - PE-FLAGS@ else 0 then REND-PE drop
    kept if cnt else -1 then t REND-PARSES drop

@@ -553,7 +553,7 @@ EXPORT CHECKER-PREFLIGHT:BODY-TOK?
    DCUR @ XE-PD !  RCUR @ XE-PR !          \ the pre-op rows ROW-COMMON needs below
    0 CALL-DEAD !
    TKF TKFU @ >str DO-TOK
-   OK @ IF THROW-CUR? IF CALL-THROW-EDGE THEN THEN
+   OK @ IF THROW-CUR? IF CALL-THROW-EDGE THEN CALL-PASS THEN
    OK @ IF
       DEAD-CUR?  CALL-DEAD @ 0 <> or IF s DEAD-OWNER! PATH-DEAD PATH! ELSE
       MAYDEAD-CUR? IF s MAY-CALL! PATH-MAY PATH! THEN THEN
@@ -1623,6 +1623,7 @@ EXPORT CHECKER-QUOT-FRESH:FITS?
    CHECK-NO-BORROW
    PATH-MAY? {: may:bool :}
    DOES-SPLIT @ 0 <> IF s" does>" ELSE s" ;" THEN MAY-END
+   CHECK-SIG? CHECK-RETURNS? and OK @ and IF PASS-FACT ELSE 0 THEN CTLPNEW !
    END-COERCES? {: coerces:bool :}
    CHECK-SIG? CHECK-RETURNS? and coerces and IF
       CHECK-FRESH-OUTPUT
@@ -1704,9 +1705,10 @@ EXPORT CHECKER-QUOT-FRESH:FITS?
       \ symbol.
       sym CTL-WORD-SYM
       CTLNEW @ CTLDNEW @ CTLRNEW @ XFER-PACK <>
-      sym NORET-NONZERO@ CTLZNEW @ <> or IF
+      sym NORET-NONZERO@ CTLZNEW @ <> or
+      sym NORET-PASS@ CTLPNEW @ <> or IF
          sym CTLNEW @ CTLDNEW @ CTLRNEW @
-         sym NORET-CREATES@ sym NORET-SOURCE@ CTLZNEW @ NORET-APPEND
+         sym NORET-CREATES@ sym NORET-SOURCE@ CTLZNEW @ CTLPNEW @ NORET-APPEND
       THEN
       CHECK-SIG? IF
          NMA @ NMU @ >str  CHECKER-USIG-CERT-PARSED
@@ -1722,7 +1724,7 @@ EXPORT CHECKER-QUOT-FRESH:FITS?
       NMA @ NMU @ >str CHECK-REC-ADMIT
       NMA @ NMU @ >str CHECKER-RECORD-SYM {: lsym:n :}
       lsym  INH-FACTS CTL-OPAQUE or CTL-MAYDEAD or  0 0  lsym NORET-CREATES@
-      NZ-LEFT-FACT NORET-ADD-CREATES
+      NZ-LEFT-FACT 0 NORET-ADD-PASS
       NMA @ NMU @ >str  NMOFF @ TADDR NMU @ >str  RES-TRUE CHECKER-USIG-CERT-ADD-PENDING
    THEN
    dup 0 =  over 1 = or  MULTI-ERR? and  NMU @ 0 > and
@@ -2420,6 +2422,7 @@ public
       THEN
       ss ns CHECKER-USIG-CERT-ROWS
    THEN
+   CHECKER-REC-SYM @ CAST-PASS
    CHECKER-REC-SYM @ CK-CLOSE! ;
 
 : LINEAR ( str str -- ) {: ns:str ss:str :}
@@ -2432,6 +2435,7 @@ public
       E-LINEAR-SCOPE CAST-ERROR:RAISE
    THEN
    ss ns CHECKER-USIG-CERT-ADD
+   CHECKER-REC-SYM @ CAST-PASS
    CHECKER-REC-SYM @ CK-CLOSE! ;
 ;package
 : CHECKER-DEFCAST ( str str -- )
@@ -3954,9 +3958,9 @@ package CHECK
 \ there, as a top step is (TOP-GUEST): it parses above the term pools' marks,
 \ and the parser's and recorder's cells, which the caller may hold, are saved
 \ and given back however the read ends. One read is open at a time.
-\ GUEST-POOLS saves 16 cells, GUEST-PARSER 41, GUEST-LATCHES 8; GUEST-POINTERS
+\ GUEST-POOLS saves 16 cells, GUEST-PARSER 42, GUEST-LATCHES 8; GUEST-POINTERS
 \ saves 10 pointers.
-16 41 + 8 +  constant GUEST-CAP
+16 42 + 8 +  constant GUEST-CAP
 10 constant GUEST-PTRS-CAP
 SCRATCH{
 create GUEST-SAVED GUEST-CAP cells allot
@@ -4008,7 +4012,7 @@ PTR-VARIABLE GUEST-ROWMAP-P   variable GUEST-ROWMAP-CAP
    SGBAD-EXP-U save GUEST-CELL  SGBAD-USED save GUEST-CELL  SGBAD-LOCAL save GUEST-CELL
    SIG-UNRES save GUEST-CELL  SIG-UNRES-U save GUEST-CELL
    SIG-RAW-MODE save GUEST-CELL  SIG-FACTS-MODE save GUEST-CELL  SIG-CTL save GUEST-CELL
-   SIG-NONZERO save GUEST-CELL  SIG-TAGS-ONLY save GUEST-CELL
+   SIG-NONZERO save GUEST-CELL  SIG-PASS save GUEST-CELL  SIG-TAGS-ONLY save GUEST-CELL
    SIG-PE save GUEST-CELL  SIG-CREATES-U save GUEST-CELL
    SIG-PARSES save GUEST-CELL  SIG-PARSES-U save GUEST-CELL
    SIG-OVERLOAD-U save GUEST-CELL  SIGSCOPE-ON save GUEST-CELL  SIGSCOPE-U save GUEST-CELL ;
@@ -4154,8 +4158,8 @@ PTR-VARIABLE GUEST-ROWMAP-P   variable GUEST-ROWMAP-CAP
    ix 0 sym NORET-NEWEST occurrence RECORD-LINK-WRITE
    ix mark 1 + RECORD-LINK-READ! ;
 
-: READ-TAGS ( n n n n n -- ) {: ix:n sym:n ctl:n nz:n mark:n :}
-   sym sym ctl READ-FLAGS ctl XFER-DMASK ctl XFER-RMASK 0 nz NORET-ADD-CREATES
+: READ-TAGS ( n n n n n n -- ) {: ix:n sym:n ctl:n nz:n pass:n mark:n :}
+   sym sym ctl READ-FLAGS ctl XFER-DMASK ctl XFER-RMASK 0 nz pass NORET-ADD-PASS
    ix sym mark READ-LINK ;
 
 : READ-BODY ( str n -- )
@@ -4171,21 +4175,21 @@ PTR-VARIABLE GUEST-ROWMAP-P   variable GUEST-ROWMAP-CAP
    ok 0= IF s name READ-REJECT EXIT THEN
    SIG-CTL @  SIG-PE @  SIG-CREATES-A @  SIG-CREATES-U @  SGHASR @
       {: ctl:n pe:n ca:^ cu:n hasr:bool :}
-   SIG-OVERLOAD-A @  SIG-OVERLOAD-U @  SIG-NONZERO @ {: oa:^ ou:n nz:n :}
+   SIG-OVERLOAD-A @  SIG-OVERLOAD-U @  SIG-NONZERO @  SIG-PASS @ {: oa:^ ou:n nz:n pass:n :}
    SIG-PARSES @  SIG-PARSES-A @  SIG-PARSES-U @ {: pn:n pa:^ pu:n :}
    SIG-TAGS-ONLY @ IF
       pe 0 <>  pn 0 >= or  cu 0 <> or  ou 0 <> or
       ctl XFER-FLAGS CHECKER-OWNER-ABI:BINDING-DEFER and 0 <> or IF
          s name READ-REJECT EXIT
       THEN
-      ix sym ctl nz mark READ-TAGS EXIT
+      ix sym ctl nz pass mark READ-TAGS EXIT
    THEN
    din dout rin rout hasr sym pe ou 0 <> READ-FIRST
    oa ou >str sym READ-OVERLOADS 0= IF s name READ-REJECT EXIT THEN
    ca cu >str READ-MADE {: made:n good:bool :}
    good 0= IF s name READ-REJECT EXIT THEN
-   sym sym ctl READ-FLAGS ctl XFER-DMASK ctl XFER-RMASK made nz
-   NORET-ADD-CREATES
+   sym sym ctl READ-FLAGS ctl XFER-DMASK ctl XFER-RMASK made nz pass
+   NORET-ADD-PASS
    ctl XFER-FLAGS CHECKER-OWNER-ABI:BINDING-DEFER and 0 <> IF sym RES-TRUE DFER-ADD-SYM THEN
    pn 0 >= IF sym pn pa pu >str PDECL-ADD-TEXT THEN
    ix sym mark READ-LINK ;
@@ -4216,7 +4220,8 @@ PTR-VARIABLE GUEST-ROWMAP-P   variable GUEST-ROWMAP-CAP
    src CTL-FLAGS-SYM ALIAS-CTL {: ctl:n :}
    src CTL-MASKS-SYM {: dm:n rm:n :}
    src NORET-CREATES@ {: creates:n :}
-   sym ctl dm rm creates src CHECKER-SYM-SOURCE src NORET-NONZERO@ NORET-APPEND ;
+   sym ctl dm rm creates src CHECKER-SYM-SOURCE src NORET-NONZERO@ src NORET-PASS@
+   NORET-APPEND ;
 
 \ The effect an export of sym takes: its newest signature, else its first
 \ primitive effect, which lies below the user records USIG-NEWEST indexes.

@@ -50,7 +50,30 @@ variable CS-TICK
    dup c@ 0= IF E-CS-BOOM throw THEN
    dup c@ 65 = IF drop 5 E-CS-BOOM throw THEN ;
 : WSWAPT ( n ^u8 -- n ^u8 ) swap E-CS-BOOM throw ;
+: WSWAPN ( n n -- n n ) swap E-CS-BOOM throw ;
+: WSWAPBACK ( n n -- n n ) swap swap E-CS-BOOM throw ;
+: WREPLN ( n -- n ) drop 5 E-CS-BOOM throw ;
+: WLOOPSWAP ( n n -- n n )
+   begin CS-TICK @ 0= if E-CS-BOOM throw then swap again ;
+: WLOOPBACK ( n n -- n n )
+   begin CS-TICK @ 0= if E-CS-BOOM throw then swap swap again ;
+: WLEAVESWAP ( n n -- n n ) 2 0 do swap CS-TICK @ IF leave THEN swap loop E-CS-BOOM throw ;
+: WFLIP ( n n -- n n ) swap ;
+: WOTHER ( n -- n ) drop 5 ;
+: WFLIPS ( n n -- n n ) WFLIP WFLIP E-CS-BOOM throw ;
+: WFLIPT ( n n -- n n ) WFLIP E-CS-BOOM throw ;
+: WREPLCALL ( n -- n ) WOTHER E-CS-BOOM throw ;
+: WMAYFLIPS ( n n -- n n ) CS-TICK @ 0= IF E-CS-BOOM throw THEN WFLIP WFLIP ;
+: WMAYFLIP ( n n -- n n ) CS-TICK @ 0= IF E-CS-BOOM throw THEN WFLIP ;
+: WCATCHFLIPS ( n n -- n n ) ['] WMAYFLIPS catch drop E-CS-BOOM throw ;
+: WCATCHFLIP ( n n -- n n ) ['] WMAYFLIP catch drop E-CS-BOOM throw ;
 : WBIND ( ^u8 -- ^u8 ) {: p :} p drop E-CS-BOOM throw ;
+: WKEEPACT ( n n [ n n -- ] -- n n [ n n -- ] )
+   {: c s action :}
+   c s action c s action execute ;
+: WKEEPSWAP ( n n [ n n -- ] -- n n [ n n -- ] )
+   {: c s action :}
+   s c action c s action execute ;
 : WKEEPTOP ( ^u8 n -- ^u8 n )
    swap drop 5 swap E-CS-BOOM throw ;
 : WNUMBER-NEW ( -- n )
@@ -58,7 +81,7 @@ variable CS-TICK
    31 ;
 : WNUMBER ( n -- n )
    drop WNUMBER-NEW ;
-: KEEPN ( n -- n ) ;                     \ its output has no proof
+: KEEPN ( n -- n ) ;                     \ its output keeps no catch proof
 : KEEPO ( option<n> -- option<n> ) ;
 : SETO ( option<n> -- option<n> )
    drop 4 OPTION:SOME CS-TICK @ 0= IF E-CS-BOOM throw THEN ;
@@ -82,6 +105,7 @@ variable CS-TICK
 : SWAP-CODES ( a a -- a a ) swap ;
 : ORDINARY-ZERO ( -- n ) 0 ;
 : ANY-ZERO? ( n -- bool ) drop true ;
+: CS-APPLY ( R [ R -- R ] -- R ) execute ;
 
 : CS-CODE< ( str -- )
    REJECTION:CAPTURE  true REJECTION:JSON!
@@ -332,22 +356,20 @@ variable CS-CHILD-ERR-U
    s" R8 ( ^u8 -- ^u8 ) begin [: WMAYBE ;] catch 0= until" CHECK-QUIET-CANDIDATE! -1 T=
    s" R8B ( ^u8 -- ^u8 ) begin [: WBOOM CS-BUF ;] catch 0= until" CS-CODE<
    CS-CODE-END
-   \ A quotation literal infers its window on a fresh row, so at the edge the
-   \ window cell is still an unbound variable and a rewrite with a value of the
-   \ same type is not evidence that the cell survived: only identity of the term
-   \ is, and identity neither binds the quotation (which would make it
-   \ monomorphic where it is merely executed) nor keeps a transient row id.
-   \ The repair binds the cell to a local before the catch, or pushes the
-   \ literal after it.
+   \ a value of the same type in the cell's place is not the cell's own ...
    s" R9 ( n -- n n ) [: drop 5 -99 throw ;] catch" CS-CODE<
-   CS-STALE?  CS-CODE-END ;
+   CS-STALE?  CS-CODE-END
+   \ ... nor is the other input once `+` has made both one type
+   s" R10 ( n n -- n n n ) [: 2dup + drop swap -99 throw ;] catch" CS-CODE<
+   CS-STALE?  CS-CODE-END
+   s" R11 ( n n -- n n n ) [: begin CS-TICK @ 0= if -99 throw then swap again ;] catch" CS-CODE< CS-STALE? CS-CODE-END
+   s" R12 ( n n -- n n n ) [: [: swap ;] CS-APPLY -99 throw ;] catch" CS-CODE< CS-STALE? CS-CODE-END ;
 
 \ The evidence is per declared input, folded with AND over every throw path of
 \ the callee's body and measured as a quotation's is: the cell at that position
-\ is still the same term at the edge. A cell that went into a locals frame is
-\ gone from the row (the frame owns a fresh base), a cell the body swapped or
-\ replaced is a different term, and one arm that overwrites clears the bit for
-\ every path.
+\ is still the value the body was given there. A cell the body bound to a local,
+\ swapped or replaced is not, whatever its type, and one arm that overwrites
+\ clears the bit for every path.
 : CS-SECTION-CALLEES ( -- )
    s" callees" T-LABEL
    \ both throw paths leave the input where it was
@@ -358,6 +380,32 @@ variable CS-CHILD-ERR-U
    \ R1's body as a callee: the throw path swapped the two cells
    s" C3 ( n ^u8 -- n ^u8 n ) [: WSWAPT ;] catch" CS-CODE<
    CS-STALE?  CS-CODE-END
+   \ the same with two inputs of one type
+   s" C8 ( n n -- n n n ) [: WSWAPN ;] catch" CS-CODE<
+   CS-STALE?  CS-CODE-END
+   \ a number in place of the number given
+   s" C9 ( n -- n n ) [: WREPLN ;] catch" CS-CODE<
+   CS-STALE?  CS-CODE-END
+   \ the second swap put both inputs back
+   s" C10 ( n n -- n n n ) [: WSWAPBACK ;] catch" CHECK-QUIET-CANDIDATE! -1 T=
+   \ the pass after the first throws over the inputs swapped
+   s" C11 ( n n -- n n n ) [: WLOOPSWAP ;] catch" CS-CODE<
+   CS-STALE?  CS-CODE-END
+   s" C12 ( n n -- n n n ) [: WLOOPBACK ;] catch" CHECK-QUIET-CANDIDATE! -1 T=
+   \ a called word's outputs are the inputs its body returns, at their places
+   s" C13 ( n n -- n n n ) [: WFLIPS ;] catch" CHECK-QUIET-CANDIDATE! -1 T=
+   s" C14 ( n n -- n n n ) [: WFLIPT ;] catch" CS-CODE<
+   CS-STALE?  CS-CODE-END
+   s" C15 ( n -- n n ) [: WREPLCALL ;] catch" CS-CODE<
+   CS-STALE?  CS-CODE-END
+   \ a local holds the input it was bound from: pushed back in its place, it
+   \ is that input; pushed back in another's place, the cell is replaced
+   s" C16 ( n n [ n n -- ] -- n n [ n n -- ] n ) [: WKEEPACT ;] catch"
+      CHECK-QUIET-CANDIDATE! -1 T=
+   s" C17 ( n n [ n n -- ] -- n n [ n n -- ] n ) [: WKEEPSWAP ;] catch"
+      CS-CODE<
+   CS-STALE?  CS-CODE-END
+   s" C18 ( n n -- n n n ) [: WLEAVESWAP ;] catch" CS-CODE< CS-STALE? CS-CODE-END
    \ the input was bound to a local: the cells the callee was given are spent
    s" C4 ( ^u8 -- ^u8 n ) [: WBIND ;] catch" CS-CODE<
    CS-STALE?  CS-CODE-END
@@ -561,6 +609,16 @@ TYPED-VARIABLE CS-XT [ ^u8 -- ^u8 ]
    s" ticked callees" T-LABEL
    \ R1's twin with the body as a callee: the tick carries its evidence
    s" T1 ( n ^u8 -- n ^u8 n ) ['] WSWAPT catch" CS-CODE<
+   CS-STALE?  CS-CODE-END
+   \ C8, C9 and C10 through the tick
+   s" T12 ( n n -- n n n ) ['] WSWAPN catch" CS-CODE<
+   CS-STALE?  CS-CODE-END
+   s" T13 ( n -- n n ) ['] WREPLN catch" CS-CODE<
+   CS-STALE?  CS-CODE-END
+   s" T14 ( n n -- n n n ) ['] WSWAPBACK catch" CHECK-QUIET-CANDIDATE! -1 T=
+   \ a caught tick gives back the inputs its word returns in place
+   s" T15 ( n n -- n n n ) ['] WCATCHFLIPS catch" CHECK-QUIET-CANDIDATE! -1 T=
+   s" T16 ( n n -- n n n ) ['] WCATCHFLIP catch" CS-CODE<
    CS-STALE?  CS-CODE-END
    \ R6's twin: the callee that only reads its input keeps the address typed
    s" T2 ( ^u8 -- ^u8 n ) ['] WMAYBE catch" CHECK-QUIET-CANDIDATE! -1 T=

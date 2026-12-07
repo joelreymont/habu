@@ -3016,7 +3016,7 @@ sections above.
 
 - **A caught literal leaves possibly overwritten inputs stale.** In its
   fixed input window, a cell keeps its type only if every throw path leaves
-  that exact term in place. Other cells become `stale<t>`;
+  that exact value in place. Other cells become `stale<t>`;
   `E-STALE-READ` (`keep_value_before_catch`) rejects `@`, `c@`, arithmetic,
   typed locals, a declared output and other typed reads. A stale value may be
   moved, dropped (unless linear), or bound to an untyped local. An open row
@@ -3038,8 +3038,14 @@ sections above.
   not a particular catch's status.
 - **Callee throw evidence follows the callable term.** A callee records which
   of its top declared input cells, up to a fixed depth, every throw path
-  leaves untouched; deeper inputs count as not intact. A drop, swap,
-  overwrite, or local bind and pushback loses evidence. A called word that
+  leaves untouched; deeper inputs count as not intact.
+  A drop, swap or overwrite loses evidence even when the cell then holds
+  another value of the same type, and so do a local pushed back in another
+  input's place and a local read inside a quotation; a local pushed back in
+  its own input's place keeps it (catch-stale-suite.f C16, C17).
+  A cast, or a word whose body
+  returns an input unchanged, hands that input's evidence to the output it
+  becomes (`ERASE dup MINT swap` included). A called word that
   throws is assumed to overwrite its declared inputs unless its own body
   proves otherwise. The literal and `['] W` carry W's evidence, including
   through a local bound to that same tick. A declared quotation
