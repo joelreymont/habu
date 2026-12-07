@@ -10,6 +10,7 @@ require src/lib/engine-candidate.f
 require src/lib/fs-mutate.f
 require src/lib/fs.f
 require src/lib/process.f
+require src/lib/time.f
 require src/lib/codegen.f
 require src/lib/ffi-test.f
 require src/lib/test/assert.f

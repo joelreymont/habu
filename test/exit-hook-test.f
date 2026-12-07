@@ -213,7 +213,7 @@ variable WANT-U
 : CASE-SPAWN-CAUSE ( -- )
    s" spawn.f" s" spawn-tree" CASE-PATHS
    S\" require src/lib/error.f\nrequire src/lib/process.f\n" TEXT+
-   S\" require src/lib/process-command.f\n" TEXT+
+   S\" require src/lib/process-command.f\nrequire src/lib/time.f\n" TEXT+
    S\" : CHILD-RUN ( CMD:command -- CMD:command )\n" TEXT+
    S\"    s\q /nonexistent-exit-hook\q TIME:FOREVER CMD:RUN-RC drop ;\n" TEXT+
    S\" : CHILD-MAIN ( -- ) [: CHILD-RUN ;] CMD:WITH-COMMAND ;\n" TEXT+

@@ -2111,7 +2111,7 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
 : WRITE-SPAWN ( -- )
    L$ s" spawn" NEST-DIR FS:JOIN-PATH NEST-DIR-U !  NEST-DIR NEST-DIR-U @ >str FS:MAKE-DIR
    s" 1" WRITE-DATA
-   s\" require src/lib/process-command.f\nrequire src/lib/process.f\npackage FILE-OBJECTS-SPAWN\nvariable N\n" SRC+
+   s\" require src/lib/process-command.f\nrequire src/lib/process.f\nrequire src/lib/time.f\npackage FILE-OBJECTS-SPAWN\nvariable N\n" SRC+
    s\" : CAT ( CMD:command -- CMD:command ) s\" " SRC+  s" d.txt" NEST-PATH$ SRC+
    s\" \" CMD:ARG+ s\" /bin/cat\" TIME:FOREVER 1 CMD:RUN CMD:OUT$ str> drop c@ N ! ;\n" SRC+
    s\" : RUN-CAT ( -- ) [: CAT ;] CMD:WITH-COMMAND ;\nRUN-CAT public N @ constant K ;package\n" SRC+
