@@ -28,6 +28,7 @@ require src/lib/json/read.f
 require src/lib/json/write.f
 require src/lib/reason.f
 require src/lib/log.f
+require src/lib/time.f
 
 package CHROME
 public
@@ -465,7 +466,7 @@ $10000 constant CHUNK                   \ the bytes one read asks for
 : ASK-CLOSE ( ^state -- ^state )
    {: s:^ :}
    s s" " s" Browser.close" s" {}" REQUEST
-   s CLOSE-MS >MS PROCESS:DEADLINE-AT PUT drop ;
+   s CLOSE-MS >MS TIME:DEADLINE PUT drop ;
 
 \ Browser.close written, else false: Chrome is gone or does not read.
 : SENT? ( ^state -- bool )
@@ -521,7 +522,7 @@ $10000 constant CHUNK                   \ the bytes one read asks for
 : EMPTY-GROUP ( ^state -- ^state )
    {: s:^ :}
    s STATE-PID @ {: g:n :}
-   GROUP-MS >MS PROCESS:DEADLINE-AT {: deadline:n :}
+   GROUP-MS >MS TIME:DEADLINE {: deadline:n :}
    begin g PROC-TREE:GROUP-LIVE? while
       g KILL-GROUP
       deadline PROCESS:LEFT-MS MS>N 0= if E-PROC-TIMEOUT throw then
@@ -561,7 +562,7 @@ $10000 constant CHUNK                   \ the bytes one read asks for
 \ The steps after the spawn; sent says Browser.close was written.
 : END-SPAWNED ( ^state bool -- )
    {: s:^ sent:bool :}
-   EXIT-MS >MS PROCESS:DEADLINE-AT {: deadline:n :}
+   EXIT-MS >MS TIME:DEADLINE {: deadline:n :}
    [: sent if s [: deadline DRAIN ;] STEP then ;]
    [: s deadline sent REAP-STEPS ;] finally ;
 
@@ -620,7 +621,7 @@ public
    {: c:chrome sid:str method:str params:str limit:ms :}
    c CHROME> {: s:^ :}
    s INTACT
-   limit PROCESS:DEADLINE-AT {: deadline:n :}
+   limit TIME:DEADLINE {: deadline:n :}
    s params CHECK-PARAMS
    \ The session and params, which may be an earlier answer's, are copied
    \ before SETTLE.
@@ -638,7 +639,7 @@ public
    s INTACT
    s SETTLE
    s STATE-QUEUE @ VEC:COUNT 0= if
-      limit PROCESS:DEADLINE-AT {: deadline:n :}
+      limit TIME:DEADLINE {: deadline:n :}
       begin
          s deadline RECEIVE 0= if s" " s" " s" " false exit then
          s STATE-REPLY-ID @ 0< 0=

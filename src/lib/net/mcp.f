@@ -2213,11 +2213,13 @@ DYNAMIC-BUFFER ENTRY-GEN n          \ an open entry's generation, 0 for a free o
 
 
 \ A fresh handle, held by the entry, posting the request vector to the URL; a
-\ handle a halt left is retired first. E-TRANSFER once REQUEST-STOP stopped the entry.
+\ handle a halt left is retired first. E-TRANSFER, sending nothing, once
+\ REQUEST-STOP stopped the entry or for a limit of 0 or less, which has passed.
 : PREPARE ( n str ms -- CURL:handle )
    {: idx:n line:str limit:ms :}
    idx RETIRE
    idx STOP@ if E-TRANSFER throw then
+   limit MS>N 0 <= if E-TRANSFER throw then
    CURL:INIT
    MATCH CURL:init-result
       ready OF ENDOF
@@ -2531,14 +2533,14 @@ DYNAMIC-BUFFER ENTRY-GEN n          \ an open entry's generation, 0 for a free o
    inner buf BUF+ ;
 
 \ What is left of a TOOLS limit taken at the MONO-NS reading, rounded down to
-\ whole ms; E-TRANSFER when none is. No limit (0), and a negative one that
-\ TIMEOUT! rejects, pass through.
+\ whole ms; E-TRANSFER when none is, a limit of 0 or less at once. What is left
+\ of TIME:FOREVER is past any deadline a cell holds, so still no limit.
 : LEFT ( ms n -- ms )
    {: limit:ms start:n :}
    limit MS>N {: total:n :}
-   total 0 <= if limit exit then
    TIME:MONO-NS start - TIME:NS-PER-MS 1 - + TIME:NS-PER-MS / {: spent:n :}
-   total spent - dup 0 <= if E-TRANSFER throw then >MS ;
+   total spent <= if E-TRANSFER throw then
+   total spent - >MS ;
 
 \ One page of tools/list from the cursor, its transfer within ms, the time its
 \ TOOLS has left: answers the next page's cursor and true, or an empty text and
@@ -2638,7 +2640,8 @@ public
 
 
 \ Every tool the server lists, following nextCursor to the last page, as one JSON
-\ array in order, the whole call within ms (0: no limit); E-TRANSFER past ms.
+\ array in order, the whole call within ms (TIME:FOREVER: no limit); E-TRANSFER
+\ past ms.
 : TOOLS ( client ms -- str )
    {: who:client limit:ms :}
    TIME:MONO-NS {: start:n :}
@@ -2653,7 +2656,8 @@ public
 
 
 \ tools/call of the named tool with the arguments' JSON object, within ms for the
-\ whole transfer (0: no limit): the result object's JSON text and its isError.
+\ whole transfer (TIME:FOREVER: no limit): the result object's JSON text and its
+\ isError.
 : CALL ( client str str ms -- str bool )
    {: who:client name:str args:str limit:ms :}
    who LIVE {: idx:n :}
@@ -2691,8 +2695,8 @@ public
    then ;
 
 
-\ resources/read of the uri, within ms for the whole transfer (0: no limit): the
-\ result object's JSON text, borrowed as CALL's result is.
+\ resources/read of the uri, within ms for the whole transfer (TIME:FOREVER: no
+\ limit): the result object's JSON text, borrowed as CALL's result is.
 : READ ( client str ms -- str )
    {: who:client uri:str limit:ms :}
    who LIVE {: idx:n :}

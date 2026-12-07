@@ -38,7 +38,10 @@
 \ A record whose deadline fell inside the kernel wait, after it began and at
 \ or before it returned, is left on the chain though the event meets it.
 \ Then each record whose deadline has passed goes DONE timed-out, disarmed;
-\ and the wait goes round. The kernel wait's timeout is the only timer.
+\ and the wait goes round. The kernel wait's timeout is the only timer. Both
+\ deadline ends take only a record in the heap before the kernel wait began,
+\ as its RECORD-PASS below PASSES shows: one adopted after it stays armed,
+\ and its passed deadline makes the next kernel wait look once.
 \ GROUPS. A group's entry holds its ticket count, the task that holds it, that
 \ task's queue and sleep end, its inbox and its done list. The entries live in a
 \ chain of chunks of GROUPS-FIRST each, the first static; a chunk is appended
@@ -58,9 +61,9 @@
 \ to its FREE, and the group chunks; G.INBOX, written by any task, lock-free;
 \ G.END, written by its holder only; SINK, which every waker's task writes and
 \ none reads.
-\ TASK-LOCAL: AIO-REGISTERED, AIO-PARKED, HELD, OWNED, FLOOR, the deadline
-\ heap and the descriptor table (TASK:+USER slots), and the host layer's event
-\ buffers.
+\ TASK-LOCAL: AIO-REGISTERED, AIO-PARKED, HELD, OWNED, FLOOR, PASSES, the
+\ deadline heap and the descriptor table (TASK:+USER slots), and the host
+\ layer's event buffers.
 
 require src/lib/error.f
 require src/lib/memory.f
@@ -137,10 +140,11 @@ STRUCTURE record DERIVE addr
    FIELD deadline n                 \ mono-ns, while the record is in the heap; a
                                     \ POLL-INTO record's from its claim, or -1
    FIELD heap-pos n                 \ its entry in the owner's heap, or -1
+   FIELD pass n                     \ PASSES when it entered the heap
    FIELD group n                    \ its group plus 1, 0 for none
    FIELD group-tag n                \ the tag it joined its group with
    FIELD next n                     \ the next on its group's done list or
-                                    \ inbox, or 0
+                                    \ inbox or EXPIRE's held list, or 0
    FIELD out n
    FIELD res n
    FIELD owned-prev n               \ its OWNED neighbours, index plus 1, or 0
@@ -208,6 +212,9 @@ TASK:+USER OWNED n
 \ The deadline of the record whose event last ended a wait, mono-ns: a later
 \ POLL-INTO's deadline is past it, so a holder that sleeps to it is not woken.
 TASK:+USER FLOOR n
+
+\ The kernel waits the task has begun.
+TASK:+USER PASSES n
 
 : CHUNK-NEXT ( n -- n )
    AIO-N>PTR atomic@ ;
@@ -442,6 +449,7 @@ TASK:+USER FLOOR n
    cap HEAP-CAP ! ;
 
 : H-PUSH ( ^record -- ) {: r:^ :}
+   PASSES @ r RECORD-PASS !
    r HEAP-LEN @ H-PUT
    HEAP-LEN @ 1 + HEAP-LEN !
    HEAP-LEN @ 1 - H-UP ;
@@ -588,11 +596,12 @@ TASK:+USER FLOOR n
    r DISARM
    r OUT-CANCELLED 0 FINISH ;
 
-\ The deadline ms after start, mono-ns, or -1 for none: at a negative ms, or
-\ one whose deadline would pass END-NEVER and wrap into the past.
+\ The deadline ms after start, mono-ns: start itself at a negative ms, which
+\ has passed, or -1 for none at one whose deadline would pass END-NEVER and
+\ wrap into the past, as TIME:FOREVER's does.
 : DEADLINE ( n n -- n )
    {: ms:n start:n :}
-   ms 0 < if -1 exit then
+   ms 0 < if start exit then
    ms END-NEVER start - TIME:NS-PER-MS / > if -1 exit then
    start ms TIME:NS-PER-MS * + ;
 
@@ -732,11 +741,16 @@ $18 constant EV-FAULT
    revents EV-FAULT and 0<> if true exit then
    r RECORD-EVENTS @ revents and 0<> ;
 
+\ Whether the record was in the heap before the kernel wait now ending began.
+: WAITED? ( ^record -- bool )
+   RECORD-PASS @ PASSES @ < ;
+
 \ Whether the record's armed deadline lies in the kernel wait from start to
-\ end, mono-ns.
+\ end, mono-ns, and the record was in that wait.
 : LAPSED? ( ^record n n -- bool )
    {: r:^ start:n end:n :}
    r RECORD-HEAP-POS @ 0 < if false exit then
+   r WAITED? 0= if false exit then
    r RECORD-DEADLINE @ {: dl:n :}
    dl start > dl end <= and ;
 
@@ -781,17 +795,29 @@ $18 constant EV-FAULT
       then
    loop ;
 
-\ Ends the earliest deadline if it has passed, answering whether it did.
-: EXPIRE-TOP ( n -- bool ) {: now:n :}
-   HEAP-LEN @ 0= if false exit then
+\ Takes the record out of the heap onto the held list, answering the list.
+: HOLD ( n ^record -- n ) {: held:n r:^ :}
+   r H-REMOVE
+   held r RECORD-NEXT !
+   r FFI:>CELL ;
+
+\ Answers whether the earliest deadline has passed, having ended it, or held
+\ its record when the kernel wait did not see it.
+: EXPIRE-TOP ( n n -- n bool ) {: held:n now:n :}
+   HEAP-LEN @ 0= if held false exit then
    0 H-REC {: r:^ :}
-   r RECORD-DEADLINE @ now > if false exit then
+   r RECORD-DEADLINE @ now > if held false exit then
+   r WAITED? 0= if held r HOLD true exit then
    r DISARM
    r OUT-TIMED-OUT 0 FINISH
-   true ;
+   held true ;
 
+\ The held records go back in the heap, armed, for the next kernel wait.
 : EXPIRE ( -- )
-   mono-ns begin dup EXPIRE-TOP 0= until drop ;
+   0 mono-ns {: now:n :}
+   begin now EXPIRE-TOP 0= until
+   begin dup 0<> while N>REC dup RECORD-NEXT @ swap H-PUSH repeat
+   drop ;
 
 \ One kernel wait and what it ended, answering whether the queue's wake was
 \ among its events. The queue is made and fenced before the halt check, so a
@@ -801,6 +827,7 @@ $18 constant EV-FAULT
    0 TASK:HALT-UNWIND
    mono-ns {: start:n :}
    SLEEP-END start WAIT-MS {: ms:n :}
+   PASSES @ 1 + PASSES !
    ms Q-WAIT {: count:n :}
    mono-ns {: end:n :}
    ADOPT-HELD
@@ -971,9 +998,9 @@ public
 : WRITABLE ( -- n )
    EV-WRITABLE ;
 
-\ Waits up to ms from the call, -1 for no bound, for one of the mask's events.
-\ A reader reads non-blocking: a `ready` can be spurious. On Windows, one task
-\ per socket.
+\ Waits up to ms from the call for one of the mask's events: at 0 or less it
+\ looks once, at TIME:FOREVER without end. A reader reads non-blocking: a
+\ `ready` can be spurious. On Windows, one task per socket.
 : POLL ( fd n ms -- ticket ) {: f:fd events:n timeout:ms :}
    mono-ns {: start:n :}
    f FD-INT ROOM {: rc:n :}
@@ -989,8 +1016,9 @@ public
 : RESERVE ( fd -- )
    FD-INT ROOM drop ;
 
-\ Fires once, ms milliseconds after the call; at -1 ms it never fires. The
-\ outcome is timed-out, or cancelled when a CANCEL reached it first.
+\ Fires once, ms milliseconds after the call: in the first wait at 0 or less,
+\ never at TIME:FOREVER. The outcome is timed-out, or cancelled when a CANCEL
+\ reached it first.
 : TIMEOUT ( ms -- ticket ) {: timeout:ms :}
    mono-ns {: start:n :}
    ENSURE-SCRUB
@@ -1102,7 +1130,7 @@ public
 \ The read end polled for readable, with no deadline, for the parked task to
 \ add to its group: ready once a WAKE has written.
 : WAKER-POLL ( ^waker -- ticket ) {: w:^ :}
-   w WAKER-READ-END @ READABLE -1 >MS POLL ;
+   w WAKER-READ-END @ READABLE TIME:FOREVER POLL ;
 
 \ On the parked task, once WAKER-POLL's ticket is ready: reads the one byte
 \ owed, then clears the flag and fences, so a WAKE after it writes again and the

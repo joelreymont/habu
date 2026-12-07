@@ -290,7 +290,7 @@ TASK:MIN-STACK TASK:TASK WRITER-TASK
 \ Arms, then parks in the wait until the main thread's write reaches it.
 : PARK-WORK ( -- )
    1 PARK-ARMED atomic-add drop
-   PARK-FD @ TCP4:>CONNECTION -1 >MS TCP4:READABLE-WITHIN? PARK-ANSWER PARK-READY !
+   PARK-FD @ TCP4:>CONNECTION TIME:FOREVER TCP4:READABLE-WITHIN? PARK-ANSWER PARK-READY !
    1 PARK-DONE atomic-add drop ;
 
 
@@ -434,11 +434,11 @@ HB-TARGET-LINUX? 0= [if]
 
 \ Waits with no deadline; a failed poll fails the case.
 : PENDING-WITHIN ( n -- )
-   TCP4:>LISTENER -1 >MS TCP4:PENDING-WITHIN? SETTLED? TTRUE ;
+   TCP4:>LISTENER TIME:FOREVER TCP4:PENDING-WITHIN? SETTLED? TTRUE ;
 
 
 : READABLE-WITHIN ( n -- )
-   TCP4:>CONNECTION -1 >MS TCP4:READABLE-WITHIN? SETTLED? TTRUE ;
+   TCP4:>CONNECTION TIME:FOREVER TCP4:READABLE-WITHIN? SETTLED? TTRUE ;
 
 
 \ Returns once a connection is pending on the listener.

@@ -285,14 +285,8 @@ public
 : END-INPUT ( process-pty-handle -- process-pty-handle )
    HANDLE-REC PTY-TARGET-DONE FD-TAKE IO-CLOSE-FD ;
 
-\ Wait up to ms for the target's output and append at most n bytes of what is
-\ there: the count appended, 0 when nothing arrived in time, -1 once the
-\ target's side is gone (hang-up or end of file). A broken descriptor throws,
-\ and so does an n below one, which could otherwise only masquerade as a
-\ hang-up. The wait is one POLL and one AWAIT, with ms -1 the unbounded wait
-\ POLL spells the same way. It answers ONE read, never a whole reply: a
-\ caller waiting for text loops to its marker under one absolute deadline
-\ (PROCESS:DEADLINE-AT).
+\ Appends at most n bytes the target writes within ms: the count, 0 when none
+\ came in time, -1 once its side is gone. One read, never a whole reply.
 : AWAIT-BYTES ( process-pty-handle ^VEC:vector<u8> n n -- process-pty-handle n )
    {: v:^ cap:n ms:n :}
    cap 0 <= if E-PROC-OUTPUT throw then
@@ -318,8 +312,8 @@ public
 : TARGET ( process-pty-handle -- process-pty-handle pid )
    HANDLE-TARGET@ ;
 
-\ Poll the target's lifetime watch up to ms, a negative ms with no deadline;
-\ true once its exit is signalled.
+\ Poll the target's lifetime watch up to ms, once at 0 or less, without end
+\ at TIME:FOREVER; true once its exit is signalled.
 : AWAIT ( process-pty-handle n -- process-pty-handle bool ) {: ms:n :}
    HANDLE-REC PTY-TARGET-WATCH @ ms IO-POLL-READY? ;
 

@@ -129,12 +129,11 @@ PROCESS:NO-FD FEED-WR !
    SB-RESET FMT:SB-INT SB$ ;
 
 \ fd within ms: a positive count once it answers one of the poll events, 0 when
-\ ms ran out first, a negative errno when the poll failed; a negative ms has no
-\ limit.
+\ ms ran out first, a negative errno when the poll failed.
 : POLL-WITHIN ( n n n -- n )
    {: fd:n events:n ms:n :}
    fd >FD events PROCESS:PFD!
-   1 ms ms >MS PROCESS:DEADLINE-AT PROCESS:POLL-RESTART ;
+   1 ms >MS TIME:DEADLINE PROCESS:POLL-RESTART ;
 
 \ fd within ms, answered as POLL-WITHIN answers: ready once it has bytes to read
 \ or has reached end of file. A descriptor the poll reports broken is no answer
@@ -161,7 +160,7 @@ PROCESS:NO-FD FEED-WR !
 \ anything only after the subject's report.
 : GONE? ( -- bool )
    FIFO-DONE @ if true exit then
-   FIFO-RD @ >FD -1 TEST-FIFO:EOF-WITHIN {: eof:n :}
+   FIFO-RD @ >FD TIME:FOREVER MS>N TEST-FIFO:EOF-WITHIN {: eof:n :}
    eof 0 <= if false exit then
    true FIFO-DONE !
    true ;
@@ -241,7 +240,7 @@ PROCESS:NO-FD FEED-WR !
 \ answers false.
 : FEED? ( str -- bool )
    {: s:str :}
-   FEED-WR @ FD:POLLOUT -1 POLL-WITHIN {: ready:n :}
+   FEED-WR @ FD:POLLOUT TIME:FOREVER MS>N POLL-WITHIN {: ready:n :}
    ready 0 < if false exit then
    FEED-WR @ s write s STR:LEN = ;
 
@@ -270,7 +269,7 @@ PROCESS:NO-FD FEED-WR !
 : CHECK-ENDED-WITHIN ( n -- )
    {: ms:n :}
    mono-ns {: began:n :}
-   CHECK-WATCH @ -1 READY-WITHIN {: ready:n :}
+   CHECK-WATCH @ TIME:FOREVER MS>N READY-WITHIN {: ready:n :}
    ready 0 < if E-PROC-OUTPUT throw then
    s" check.f ended within its bound" T-LABEL
    mono-ns began - ms TIME:NS-PER-MS * < TTRUE ;

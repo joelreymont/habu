@@ -26,4 +26,12 @@ public
 \ The window of a wait without end: no clock reaches its deadline.
 : FOREVER ( -- ms ) MEM-MAX-N >MS ;
 
+\ When a window of ms from now ends: now for 0 or less; MEM-MAX-N, which mono-ns
+\ never reaches, past what a cell holds, tested by dividing so nothing wraps.
+: DEADLINE ( ms -- n ) {: window:ms :}
+   window MS>N 0 max {: want:n :}
+   mono-ns {: now:n :}
+   want MEM-MAX-N now - NS-PER-MS / > if MEM-MAX-N exit then
+   want NS-PER-MS * now + ;
+
 ;package

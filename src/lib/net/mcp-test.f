@@ -1290,7 +1290,7 @@ $4000000 constant HUGE-BYTES
 
 : ASK ( str str -- str bool )
    {: name:str args:str :}
-   CLIENT @ name args 0 >MS MCP:CALL ;
+   CLIENT @ name args TIME:FOREVER MCP:CALL ;
 
 : JSON-HEADER ( HTTP:response -- )
    s" Content-Type" s" application/json" HTTP:HEADER! ;
@@ -1410,7 +1410,7 @@ $4000000 constant HUGE-BYTES
 
 : CLIENT-LIST ( -- )
    s" TOOLS answers every tool object in order" T-LABEL
-   CLIENT @ 0 >MS MCP:TOOLS W-RESET TOOL-ARRAY W$ T$= ;
+   CLIENT @ TIME:FOREVER MCP:TOOLS W-RESET TOOL-ARRAY W$ T$= ;
 
 : CLIENT-RESULT ( -- )
    s" CALL answers the result object, isError false" T-LABEL
@@ -1434,12 +1434,12 @@ $4000000 constant HUGE-BYTES
 
 : CLIENT-STRUCTURED ( -- )
    s" CALL-STRUCTURED answers the result's structuredContent" T-LABEL
-   CLIENT @ s" echo" S\" {\"a\":1}" 0 >MS MCP:CALL-STRUCTURED
+   CLIENT @ s" echo" S\" {\"a\":1}" TIME:FOREVER MCP:CALL-STRUCTURED
    S\" {\"data\":{\"a\":1}}" T$= ;
 
 : CLIENT-READ ( -- )
    s" READ answers the result object, its contents' text the page" T-LABEL
-   CLIENT @ s" ui://test/widget.html" 0 >MS MCP:READ
+   CLIENT @ s" ui://test/widget.html" TIME:FOREVER MCP:READ
    W-RESET S\" {\"resultType\":\"complete\"," W+
    W-CONTENTS S\" ,\"ttlMs\":0,\"cacheScope\":\"private\"," W+ W-SERVER s" }" W+ W$ T$= ;
 
@@ -1527,7 +1527,7 @@ $A constant LF
 : CLIENT-READ-UNKNOWN ( -- )
    s" READ of an unknown uri is E-BAD-REQUEST stating the server's -32002, logged, and the client serves the next call"
    T-LABEL
-   [: [: CLIENT @ s" ui://test/none.html" 0 >MS MCP:READ drop ;]
+   [: [: CLIENT @ s" ui://test/none.html" TIME:FOREVER MCP:READ drop ;]
       MCP:E-BAD-REQUEST TTHROWSQ ;] CAPTURED
    MCP:E-BAD-REQUEST REASON:TEXT$ s" JSON-RPC error -32002: Resource not found" T$=
    REASON:RELEASE
@@ -1537,7 +1537,7 @@ $A constant LF
 
 : CLIENT-TOOL-ERROR ( -- )
    s" CALL-STRUCTURED of an error result is E-TOOL-ERROR stating content[0].text, logged" T-LABEL
-   [: [: CLIENT @ s" reject" s" {}" 0 >MS MCP:CALL-STRUCTURED drop ;]
+   [: [: CLIENT @ s" reject" s" {}" TIME:FOREVER MCP:CALL-STRUCTURED drop ;]
       MCP:E-TOOL-ERROR TTHROWSQ ;] CAPTURED
    MCP:E-TOOL-ERROR REASON:TEXT$ s" nope" T$=
    REASON:RELEASE
@@ -1555,7 +1555,7 @@ $A constant LF
    HTTP:PORT FMT:SB-U s"  failed: curl 28: Timeout was reached" SB-APPEND
    LOG$ SB$ STR:CONTAINS? TTRUE
    1 RELEASED atomic!
-   CLIENT @ s" echo" s" {}" 0 >MS MCP:CALL TFALSE drop SETTLE ;
+   CLIENT @ s" echo" s" {}" TIME:FOREVER MCP:CALL TFALSE drop SETTLE ;
 
 8000001 constant PAST-CURL-INPUT          \ CURL_MAX_INPUT_LENGTH + 1
 
@@ -1563,7 +1563,7 @@ $A constant LF
 \ logged line; valid until the next read.
 : FAILED-ON ( str -- str )
    MCP:OPEN ROUTE-CLIENT !
-   [: [: ROUTE-CLIENT @ s" echo" s" {}" 0 >MS MCP:CALL drop drop ;]
+   [: [: ROUTE-CLIENT @ s" echo" s" {}" TIME:FOREVER MCP:CALL drop drop ;]
       MCP:E-TRANSFER TTHROWSQ ;] CAPTURED
    ROUTE-CLIENT @ MCP:CLOSE
    LINES 1 T=  LOG$ ;
@@ -1615,53 +1615,53 @@ $A constant LF
 : CLIENT-PAGES ( -- )
    s" TOOLS follows nextCursor across pages" T-LABEL
    s" /paged" URL MCP:OPEN {: paged:MCP:client :}
-   paged 0 >MS MCP:TOOLS S\" [{\"name\":\"a\"},{\"name\":\"b\"}]" T$=
+   paged TIME:FOREVER MCP:TOOLS S\" [{\"name\":\"a\"},{\"name\":\"b\"}]" T$=
    paged MCP:CLOSE ;
 
 : CLIENT-NAMES ( -- )
    s" Mcp-Name is plain for visible ASCII, else base64" T-LABEL
    s" /names" URL MCP:OPEN {: named:MCP:client :}
-   named s" echo" s" {}" 0 >MS MCP:CALL TFALSE S\" {\"name\":\"echo\"}" T$=
-   named s" say hi" s" {}" 0 >MS MCP:CALL TFALSE
+   named s" echo" s" {}" TIME:FOREVER MCP:CALL TFALSE S\" {\"name\":\"echo\"}" T$=
+   named s" say hi" s" {}" TIME:FOREVER MCP:CALL TFALSE
    S\" {\"name\":\"=?base64?c2F5IGhp?=\"}" T$=
    named MCP:CLOSE ;
 
 : CLIENT-EVENTS ( -- )
    s" /events" URL MCP:OPEN ROUTE-CLIENT !
    s" TOOLS takes the response past a notification event" T-LABEL
-   ROUTE-CLIENT @ 0 >MS MCP:TOOLS S\" [{\"name\":\"s\"}]" T$=
+   ROUTE-CLIENT @ TIME:FOREVER MCP:TOOLS S\" [{\"name\":\"s\"}]" T$=
    s" CALL takes the response past a notification and a request event" T-LABEL
-   ROUTE-CLIENT @ s" echo" s" {}" 0 >MS MCP:CALL TFALSE
+   ROUTE-CLIENT @ s" echo" s" {}" TIME:FOREVER MCP:CALL TFALSE
    S\" {\"content\":[],\"isError\":false}" T$=
    s" CALL takes the response past events that are not JSON-RPC" T-LABEL
-   ROUTE-CLIENT @ s" stray" s" {}" 0 >MS MCP:CALL TFALSE
+   ROUTE-CLIENT @ s" stray" s" {}" TIME:FOREVER MCP:CALL TFALSE
    S\" {\"content\":[],\"isError\":false}" T$=
    s" a stream with no response is E-RESPONSE and the client serves the next call" T-LABEL
-   [: [: ROUTE-CLIENT @ s" none" s" {}" 0 >MS MCP:CALL drop drop ;]
+   [: [: ROUTE-CLIENT @ s" none" s" {}" TIME:FOREVER MCP:CALL drop drop ;]
       MCP:E-RESPONSE TTHROWSQ ;] CAPTURED
    s" has no event answering the request: status 200" REPLY-LOGGED
-   ROUTE-CLIENT @ s" echo" s" {}" 0 >MS MCP:CALL TFALSE drop
+   ROUTE-CLIENT @ s" echo" s" {}" TIME:FOREVER MCP:CALL TFALSE drop
    s" an event that is not UTF-8 is E-RESPONSE and the client serves the next call" T-LABEL
-   [: [: ROUTE-CLIENT @ s" bad" s" {}" 0 >MS MCP:CALL drop drop ;]
+   [: [: ROUTE-CLIENT @ s" bad" s" {}" TIME:FOREVER MCP:CALL drop drop ;]
       MCP:E-RESPONSE TTHROWSQ ;] CAPTURED
    s" is an event stream that is not UTF-8: status 200" REPLY-LOGGED
-   ROUTE-CLIENT @ s" echo" s" {}" 0 >MS MCP:CALL TFALSE drop
+   ROUTE-CLIENT @ s" echo" s" {}" TIME:FOREVER MCP:CALL TFALSE drop
    s" an event holding a JSON-RPC -32600 error with the null id is E-BAD-REQUEST stating it" T-LABEL
-   [: [: ROUTE-CLIENT @ s" null" s" {}" 0 >MS MCP:CALL drop drop ;]
+   [: [: ROUTE-CLIENT @ s" null" s" {}" TIME:FOREVER MCP:CALL drop drop ;]
       MCP:E-BAD-REQUEST TTHROWSQ ;] CAPTURED
    MCP:E-BAD-REQUEST REASON:TEXT$ s" JSON-RPC error -32600: Invalid Request" T$=
    REASON:RELEASE
    s" an event holding MCP's -32020 error for the request is E-BAD-REQUEST stating it" T-LABEL
-   [: [: ROUTE-CLIENT @ s" mismatch" s" {}" 0 >MS MCP:CALL drop drop ;]
+   [: [: ROUTE-CLIENT @ s" mismatch" s" {}" TIME:FOREVER MCP:CALL drop drop ;]
       MCP:E-BAD-REQUEST TTHROWSQ ;] CAPTURED
    MCP:E-BAD-REQUEST REASON:TEXT$ s" JSON-RPC error -32020: Header mismatch" T$=
    REASON:RELEASE
    s" CALL-STRUCTURED of a result without structuredContent is E-RESPONSE" T-LABEL
-   [: [: ROUTE-CLIENT @ s" echo" s" {}" 0 >MS MCP:CALL-STRUCTURED drop ;]
+   [: [: ROUTE-CLIENT @ s" echo" s" {}" TIME:FOREVER MCP:CALL-STRUCTURED drop ;]
       MCP:E-RESPONSE TTHROWSQ ;] CAPTURED
    s" has no structuredContent: status 200" REPLY-LOGGED
    s" CALL-STRUCTURED of a structuredContent that is not an object is E-RESPONSE" T-LABEL
-   [: [: ROUTE-CLIENT @ s" bare" s" {}" 0 >MS MCP:CALL-STRUCTURED drop ;]
+   [: [: ROUTE-CLIENT @ s" bare" s" {}" TIME:FOREVER MCP:CALL-STRUCTURED drop ;]
       MCP:E-RESPONSE TTHROWSQ ;] CAPTURED
    s" has a structuredContent that is not an object: status 200" REPLY-LOGGED
    ROUTE-CLIENT @ MCP:CLOSE ;
@@ -1669,7 +1669,7 @@ $A constant LF
 : CLIENT-TWICE ( -- )
    s" a reply naming isError twice is E-RESPONSE, logged with the reader's text" T-LABEL
    s" /twice" URL MCP:OPEN ROUTE-CLIENT !
-   [: [: ROUTE-CLIENT @ s" echo" s" {}" 0 >MS MCP:CALL drop drop ;]
+   [: [: ROUTE-CLIENT @ s" echo" s" {}" TIME:FOREVER MCP:CALL drop drop ;]
       MCP:E-RESPONSE TTHROWSQ ;] CAPTURED
    W-RESET s" is not JSON-RPC: 1:64: expected a member name not used before in this object, " W+
    S\" found `\"isError\"`; remove the repeated member: status 200" W+
@@ -1679,7 +1679,7 @@ $A constant LF
 : CLIENT-EVENT-TWICE ( -- )
    s" an event naming isError twice is E-RESPONSE, logged with the reader's text" T-LABEL
    s" /events" URL MCP:OPEN ROUTE-CLIENT !
-   [: [: ROUTE-CLIENT @ s" twice" s" {}" 0 >MS MCP:CALL drop drop ;]
+   [: [: ROUTE-CLIENT @ s" twice" s" {}" TIME:FOREVER MCP:CALL drop drop ;]
       MCP:E-RESPONSE TTHROWSQ ;] CAPTURED
    W-RESET s" is not JSON-RPC: 1:64: expected a member name not used before in this object, " W+
    S\" found `\"isError\"`; remove the repeated member: status 200" W+
@@ -1692,7 +1692,7 @@ $A constant LF
    s" /slow" URL MCP:OPEN ROUTE-CLIENT !
    [: ROUTE-CLIENT @ 300 >MS MCP:TOOLS drop ;] MCP:E-TRANSFER TTHROWSQ
    1 RELEASED atomic!
-   ROUTE-CLIENT @ 0 >MS MCP:TOOLS s" []" T$=
+   ROUTE-CLIENT @ TIME:FOREVER MCP:TOOLS s" []" T$=
    ROUTE-CLIENT @ MCP:CLOSE SETTLE ;
 
 : CLIENT-LIST-PAGES-TIMEOUT ( -- )
@@ -1702,7 +1702,7 @@ $A constant LF
    [: ROUTE-CLIENT @ LIST-MS >MS MCP:TOOLS drop ;] MCP:E-TRANSFER TTHROWSQ
    s" the client then serves a TOOLS to the last page" T-LABEL
    0 PAGES-END atomic!
-   ROUTE-CLIENT @ 0 >MS MCP:TOOLS s" []" T$=
+   ROUTE-CLIENT @ TIME:FOREVER MCP:TOOLS s" []" T$=
    ROUTE-CLIENT @ MCP:CLOSE ;
 
 : CLIENT-LIST-LATE-PAGE ( -- )
@@ -1711,11 +1711,11 @@ $A constant LF
    s" /late" URL MCP:OPEN ROUTE-CLIENT !
    [: ROUTE-CLIENT @ LATE-MS >MS MCP:TOOLS drop ;] MCP:E-TRANSFER TTHROWSQ
    s" the client then serves a TOOLS to the last page" T-LABEL
-   ROUTE-CLIENT @ 0 >MS MCP:TOOLS s" []" T$=
+   ROUTE-CLIENT @ TIME:FOREVER MCP:TOOLS s" []" T$=
    ROUTE-CLIENT @ MCP:CLOSE SETTLE ;
 
 
-: STALL-CALL ( -- ) STALL-CLIENT @ s" stall" s" {}" 0 >MS MCP:CALL drop drop ;
+: STALL-CALL ( -- ) STALL-CLIENT @ s" stall" s" {}" TIME:FOREVER MCP:CALL drop drop ;
 : STALL-CLOSE ( -- ) STALL-CLIENT @ MCP:CLOSE 1 CLOSED atomic! ;
 : STALL-WORK ( -- ) [: STALL-CALL ;] [: STALL-CLOSE ;] finally ;
 
@@ -1739,7 +1739,7 @@ $A constant LF
 
 : CANCEL-STORE ( [ -- ] -- ) catch CANCEL-CODE atomic! ;
 : CANCEL-CALL ( -- ) [: STALL-CALL ;] CANCEL-STORE ;
-: CANCEL-TOOLS ( -- ) [: ROUTE-CLIENT @ 0 >MS MCP:TOOLS drop ;] CANCEL-STORE ;
+: CANCEL-TOOLS ( -- ) [: ROUTE-CLIENT @ TIME:FOREVER MCP:TOOLS drop ;] CANCEL-STORE ;
 
 \ Runs the call on STALLER and stops the client once the server has its
 \ request: the call ends E-TRANSFER while the server still holds it.
@@ -1764,8 +1764,8 @@ $A constant LF
    ['] CANCEL-TOOLS ROUTE-CLIENT @ ['] MCP:REQUEST-STOP CANCELLED
    ROUTE-CLIENT @ MCP:CLOSE ;
 
-: STOP-CALL ( -- ) STALL-CLIENT @ s" echo" s" {}" 0 >MS MCP:CALL drop drop ;
-: STOP-TOOLS ( -- ) STALL-CLIENT @ 0 >MS MCP:TOOLS drop ;
+: STOP-CALL ( -- ) STALL-CLIENT @ s" echo" s" {}" TIME:FOREVER MCP:CALL drop drop ;
+: STOP-TOOLS ( -- ) STALL-CLIENT @ TIME:FOREVER MCP:TOOLS drop ;
 
 \ A stopped client's CALL and TOOLS throw at once: /counted has had no
 \ request past the hits it had.
@@ -1786,7 +1786,7 @@ $A constant LF
    STALL-CLIENT @ MCP:CLOSE
    s" a client OPEN gives the stopped one's entry calls normally" T-LABEL
    s" /counted" URL MCP:OPEN STALL-CLIENT !
-   STALL-CLIENT @ s" echo" s" {}" 0 >MS MCP:CALL TFALSE drop
+   STALL-CLIENT @ s" echo" s" {}" TIME:FOREVER MCP:CALL TFALSE drop
    HITS atomic@ 1 T=
    s" REQUEST-STOP during a CALL ends it with E-TRANSFER" T-LABEL
    [: ['] CANCEL-CALL STALL-CLIENT @ ['] MCP:REQUEST-STOP CANCELLED ;] CAPTURED
@@ -1797,6 +1797,35 @@ $A constant LF
    STALL-CLIENT @ MCP:CLOSE
    s" REQUEST-STOP rejects a closed client" T-LABEL
    [: STALL-CLIENT @ MCP:REQUEST-STOP ;] MCP:E-STATE TTHROWSQ ;
+
+: PASSED-CALL ( ms -- )
+   {: limit:ms :}
+   [: STALL-CLIENT @ s" echo" s" {}" limit MCP:CALL drop drop ;]
+   MCP:E-TRANSFER TTHROWSQ ;
+
+: PASSED-TOOLS ( ms -- )
+   {: limit:ms :}
+   [: STALL-CLIENT @ limit MCP:TOOLS drop ;] MCP:E-TRANSFER TTHROWSQ ;
+
+: PASSED-READ ( ms -- )
+   {: limit:ms :}
+   [: STALL-CLIENT @ s" ui://test/widget.html" limit MCP:READ drop ;]
+   MCP:E-TRANSFER TTHROWSQ ;
+
+\ A limit of 0 or less has passed: CALL, TOOLS and READ throw, and /counted
+\ has had no request; TIME:FOREVER is no limit.
+: CLIENT-PASSED ( -- )
+   s" a limit of 0 or less is E-TRANSFER, sending nothing" T-LABEL
+   0 HITS atomic!
+   s" /counted" URL MCP:OPEN STALL-CLIENT !
+   0 >MS PASSED-CALL -1 >MS PASSED-CALL
+   0 >MS PASSED-TOOLS -1 >MS PASSED-TOOLS
+   0 >MS PASSED-READ -1 >MS PASSED-READ
+   HITS atomic@ 0 T=
+   s" a CALL with no limit, TIME:FOREVER, completes" T-LABEL
+   STALL-CLIENT @ s" echo" s" {}" TIME:FOREVER MCP:CALL TFALSE drop
+   HITS atomic@ 1 T=
+   STALL-CLIENT @ MCP:CLOSE ;
 
 TYPED-VARIABLE NEVER MCP:client
 
@@ -1815,7 +1844,7 @@ TYPED-VARIABLE NEVER MCP:client
    CLIENT-NAMES CLIENT-EVENTS CLIENT-TWICE CLIENT-EVENT-TWICE CLIENT-LIST-TIMEOUT CLIENT-LIST-PAGES-TIMEOUT
    CLIENT-LIST-LATE-PAGE
    CLIENT @ MCP:CLOSE
-   CLIENT-HALTED CLIENT-STOP-PAGE CLIENT-STOP CLIENT-NEVER
+   CLIENT-HALTED CLIENT-STOP-PAGE CLIENT-STOP CLIENT-PASSED CLIENT-NEVER
    s" no transfer is left in flight" T-LABEL
    [: CURL:LOOP-STOP ;] catch 0 T= ;
 
@@ -1959,7 +1988,7 @@ variable KEY-SET-U
    200 SB$ ANSWERED ;
 
 
-: WHOAMI-CALL ( -- ) CLIENT @ s" whoami" s" {}" 0 >MS MCP:CALL drop drop ;
+: WHOAMI-CALL ( -- ) CLIENT @ s" whoami" s" {}" TIME:FOREVER MCP:CALL drop drop ;
 
 : CAPTURED-CALL ( -- ) ['] WHOAMI-CALL CAPTURED ;
 
@@ -2004,7 +2033,8 @@ variable KEY-SET-U
    s" TOKEN! sends the token on TOOLS and CALL" T-LABEL
    ZEN CLIENT @ TOKEN$ MCP:TOKEN!
    OWNER
-   CLIENT @ 0 >MS MCP:TOOLS W-RESET s" [" W+ LATER-ITEMS WHOAMI-ENTRY s" ]" W+ W$ T$=
+   CLIENT @ TIME:FOREVER MCP:TOOLS
+   W-RESET s" [" W+ LATER-ITEMS WHOAMI-ENTRY s" ]" W+ W$ T$=
    s" whoami" s" {}" ASK TFALSE
    W-RESET S\" {\"resultType\":\"complete\",\"content\":[]," W+
    S\" \"structuredContent\":{\"data\":{\"azp\":\"zen-app\",\"oid\":\"o-1\"}},\"isError\":false," W+

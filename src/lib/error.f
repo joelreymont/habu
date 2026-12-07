@@ -690,7 +690,6 @@ generates: FAULT ( -- n )
 -3609 s" a join of a task never activated or already released, or a join, kill or restart of one another thread is joining, killing or restarting" ERROR:CODE E-TASK-JOIN
 -3611 s" a semaphore handle that is not a pooled record in use" ERROR:CODE E-TASK-SEM-POOL
 -3612 s" the task ended without storing a result; carried by the err arm of a join" ERROR:CODE E-TASK-NO-RESULT
--3614 s" a TASK:SLEEP or TASK:WAIT-MS duration below zero" ERROR:CODE E-TASK-SLEEP-MS
 -3800 s" the engine's own executable path cannot be resolved" ERROR:FAULT E-ENGINE-PATH
 -3801 s" the engine's own binary cannot be content-hashed" ERROR:FAULT E-ENGINE-KEY
 -3803 s" an interval handed to prof-rate that is below 0 or past the longest the OS timer holds" ERROR:CODE E-PROF-RATE
@@ -787,7 +786,7 @@ generates: FAULT ( -- n )
 -9110 s" a serial argument out of range: a negative length, or a baud outside 1 to 4294967295" ERROR:CODE E-SERIAL-OPERAND
 -9120 s" an XMODEM argument out of range: a sequence past 255, a block other than 128 or 1024 bytes, an unknown check kind, or a payload longer than its block" ERROR:CODE E-XMODEM-OPERAND
 -9121 s" a received XMODEM frame is malformed: a bad header byte, length, sequence complement or check value" ERROR:CODE E-XMODEM-FRAME
--9122 s" an XMODEM transfer argument out of range: a wait outside 1..2147483647 ms, a negative length or a bad serial handle" ERROR:CODE E-SXMODEM-OPERAND
+-9122 s" an XMODEM transfer argument out of range: a negative length or a bad serial handle" ERROR:CODE E-SXMODEM-OPERAND
 -9123 s" the XMODEM transfer ran past its deadline" ERROR:CODE E-SXMODEM-TIMEOUT
 -9124 s" the serial port closed during the XMODEM transfer" ERROR:CODE E-SXMODEM-CLOSED
 -9125 s" a serial read or write failed during the XMODEM transfer" ERROR:CODE E-SXMODEM-IO
@@ -836,7 +835,7 @@ generates: FAULT ( -- n )
 -9340 s" START on a running server, STOP on a stopped one, a hook installed while one runs, a second STATIC-ROOT, a TAKE-OVER outside a running handler or a second one inside it, a BODY$ outside its running handler or after its TAKE-OVER, BEARER:ISSUER!, BEARER:METADATA!, BEARER:METADATA-ROUTES, BEARER:APP! or TEST-ISSUER:CLIENT+ while serving, BEARER:ADMIT? or BEARER:RESOURCE-METADATA before ISSUER!, BEARER:RESOURCE-METADATA or BEARER:METADATA-ROUTES with no METADATA! URL stated, BEARER:CALLER-KEY outside an admitted request of a person or a listed app, or BEARER:TOKEN or BEARER:REFRESH before CLIENT!" ERROR:CODE E-HTTP-STATE
 -9341 s" a request or response handle past its request or not the calling task's, or a request asked of a task that serves none" ERROR:CODE E-HTTP-HANDLE
 -9342 s" an idle deadline under 1 ms" ERROR:CODE E-HTTP-IDLE
--9343 s" more headers or bound segments than a table holds, or a negative body length" ERROR:CODE E-HTTP-CAPACITY
+-9343 s" more headers or bound segments than a table holds, or a negative body length or body timeout" ERROR:CODE E-HTTP-CAPACITY
 -9344 s" an empty method, a pattern not starting with /, or a route an earlier route of its method covers" ERROR:CODE E-HTTP-ROUTE
 -9345 s" a bad or non-directory static root, a URL wider than PATH-CAP, or a directory cycle" ERROR:CODE E-HTTP-STATIC
 -9346 s" the listener could not be bound, put to listen or asked its own address" ERROR:CODE E-HTTP-SOCKET

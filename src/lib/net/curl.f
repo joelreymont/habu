@@ -152,7 +152,9 @@ E-CURL-STATE constant E-STATE
 E-CURL-LOOP constant E-LOOP
 E-CURL-RESULT constant E-RESULT
 
-$7FFFFFFF constant MAX-TIMEOUT            \ a C long option's own ceiling
+\ A C long option's largest value: 32 bits on Windows, 64 elsewhere.
+HB-TARGET-WINDOWS? [if] $7FFFFFFF constant MAX-TIMEOUT [then]
+HB-TARGET-WINDOWS? 0= [if] MEM-MAX-N constant MAX-TIMEOUT [then]
 
 private
 
@@ -294,6 +296,11 @@ FUNCTION: MULTI-WAKEUP curl_multi_wakeup ( n -- i32 ) ;FUNCTION
 \ caller's own storage, bounded only by what the caller allocated.
 : AT-LEAST ( n n -- ) {: value:n minimum:n :}
    value minimum < if E-OPERAND throw then ;
+
+
+\ A window in libcurl's ms, 1 ms, its smallest bound, for one of 0 or less,
+\ which has passed.
+: LIBCURL-MS ( ms -- n ) MS>N 1 max ;
 
 
 \ Every foreign cell here is little-endian.
@@ -885,23 +892,27 @@ public
    subject OPT-COOKIE-LIST line SET-TEXT ;
 
 
-\ The whole transfer's limit, not one read's. Zero removes it.
+\ The whole transfer's limit, not one read's; TIME:FOREVER sets none. A window
+\ longer than the linked libcurl holds ends at libcurl's own limit.
 : TIMEOUT! ( handle ms -- status ) {: subject:handle limit:ms :}
-   limit MS>N 0 MAX-TIMEOUT WITHIN-RANGE
-   subject OPT-TIMEOUT-MS limit MS>N SET-NUM-RAW CODE>STATUS ;
+   limit TIME:DEADLINE MEM-MAX-N = if 0 else limit LIBCURL-MS MAX-TIMEOUT min then
+   {: raw:n :}
+   subject OPT-TIMEOUT-MS raw SET-NUM-RAW CODE>STATUS ;
 
 
-\ Ends a connect (DNS, TCP, TLS) past ms; zero restores libcurl's default.
+\ Ends a connect (DNS, TCP, TLS) past ms. TIME:FOREVER sets MAX-TIMEOUT, since
+\ libcurl's 0 is its 300 s default.
 : CONNECT-TIMEOUT! ( handle ms -- status ) {: subject:handle limit:ms :}
-   limit MS>N 0 MAX-TIMEOUT WITHIN-RANGE
-   subject OPT-CONNECT-MS limit MS>N SET-NUM-RAW CODE>STATUS ;
+   limit LIBCURL-MS MAX-TIMEOUT min {: raw:n :}
+   subject OPT-CONNECT-MS raw SET-NUM-RAW CODE>STATUS ;
 
 
 \ Ends a transfer under `rate` bytes a second for `seconds` s, and a connect
 \ (DNS, TCP, TLS) past `seconds`; zero in either restores libcurl's defaults.
+\ `seconds` is at most MAX-TIMEOUT / 1000, so its connect ms fit a C long.
 : LOW-SPEED! ( handle n n -- status ) {: subject:handle rate:n seconds:n :}
    rate 0 MAX-TIMEOUT WITHIN-RANGE
-   seconds 0 MAX-TIMEOUT WITHIN-RANGE
+   seconds 0 MAX-TIMEOUT 1000 / WITHIN-RANGE
    subject OPT-LOW-SPEED-LIMIT rate SET-NUM-RAW dup CURLE-OK <> if
       CODE>STATUS exit
    then drop

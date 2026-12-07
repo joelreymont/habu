@@ -157,6 +157,7 @@ $20 constant NUM-CAP
 8 constant DRAIN-TRIES                  \ reads that finish a connection the peer is closing
 1000 constant PAUSED-MS                 \ long enough for /stream-past to pause
 100 constant STALL-MS                   \ well under the stall path's forever
+200 constant LATE-MS                    \ how long the late path holds its answer
 1000 constant QUIET-MS                  \ long enough for a TFTP read request to go out
 $FE constant FILL-BYTE                  \ the sentinel NEXT must not write past a chunk
 $300 constant DRIBBLE-U                 \ the dribble body, served whole but slowly
@@ -173,7 +174,8 @@ $61 constant DRIBBLE-BYTE               \ the body's filler, never the sentinel
 2 constant TRICKLE-GAP-MS               \ transfer is in flight whenever its waiter is halted
 10 constant LOW-RATE                    \ bytes a second, far under the dribble's own
 1 constant LOW-SECONDS                  \ the shortest window libcurl measures
-$80000000 constant OVER-LONG            \ one past the C long ceiling CURL checks
+\ One past the longest window LOW-SPEED! takes.
+CURL:MAX-TIMEOUT 1000 / 1+ constant OVER-LONG
 $4000001 constant HUGE-BODY-U           \ one past 64 MiB: a request body has no fixed cap
 $200000 constant WAIT-BODY-U            \ 2 MiB: past 1 MiB libcurl asks for 100-continue
 500 constant WAIT-LIMIT-MS              \ under libcurl's 1 s wait for that 100
@@ -240,7 +242,7 @@ variable CLOSED-LISTENER                \ opened only to learn a free port, then
 variable CLOSED-PORT
 variable PLAIN-LISTENER                 \ the one-shot peer that answers TLS with plain HTTP
 variable PLAIN-PORT
-variable CEILING-HITS                   \ the cut dribble's request, if it got out
+variable CEILING-HITS                   \ requests a ceiling cut, those that got out
 variable DRIBBLE-SENT                   \ body bytes the last dribble wrote before it ended
 variable DRIBBLE-ENDS                   \ dribbles served to the end or cut by the client
 variable STREAM-ACK                     \ the peer may finish only after NEXT delivered
@@ -286,6 +288,7 @@ TASK:MIN-STACK TASK:TASK GATE-TASK      \ the plain peer again, for PUBLIC-ONLY!
 : PATH-HELLO$ ( -- str ) s" /hello.txt" ;
 : PATH-COOKIE$ ( -- str ) s" /cookie" ;
 : PATH-STALL$ ( -- str ) s" /stall" ;
+: PATH-LATE$ ( -- str ) s" /late" ;
 : PATH-DRIBBLE$ ( -- str ) s" /dribble" ;
 : PATH-TRICKLE$ ( -- str ) s" /trickle" ;
 : PATH-STREAM$ ( -- str ) s" /stream" ;
@@ -826,6 +829,17 @@ CURL-TEST:HOLD STREAM-U / 1+ constant PAST-COPIES
    conn SEND-RESPONSE ;
 
 
+\ HELLO$ after LATE-MS. A client whose limit ended it has gone by then, and a
+\ write it fails is its departure, not a fault of this server.
+: SERVE-LATE ( TCP4:connection -- ) {: conn:TCP4:connection :}
+   LATE-MS >MS TASK:SLEEP
+   s" 200 OK" HELLO$ RESPOND
+   conn RES-BUF RES-U @ >str TCP4:WRITE PEER-STATUS
+   conn TCP4:SENDING TCP4:SHUTDOWN PEER-STATUS
+   conn DRAIN
+   conn TCP4:CLOSE PEER-STATUS ;
+
+
 : COOKIE-SENT? ( -- bool )
    s" Cookie:" REQ-HAS-CI? 0= if false exit then
    COOKIE-PAIR$ REQ-HAS? ;
@@ -1081,6 +1095,7 @@ HB-TARGET-WINDOWS? [if]
    s" POST" METHOD-IS? if conn SERVE-UNIMPLEMENTED exit then
    s" DELETE" METHOD-IS? if conn SERVE-UNIMPLEMENTED exit then
    PATH-STALL$ PATH-IS? if conn SERVE-STALL exit then
+   PATH-LATE$ PATH-IS? if conn SERVE-LATE exit then
    PATH-DRIBBLE$ PATH-IS? if conn DRIBBLE-STEP DRIBBLE-GAP-MS SERVE-DRIBBLE exit then
    PATH-TRICKLE$ PATH-IS? if conn TRICKLE-STEP TRICKLE-GAP-MS SERVE-DRIBBLE exit then
    PATH-STREAM$ PATH-IS? if conn 0 SERVE-STREAM exit then
@@ -2686,7 +2701,7 @@ HB-TARGET-WINDOWS? [if]
    SERVER-HITS atomic@ before - 1- {: arrived:n :}
    s" the dribble a ceiling ended reached the server at most once" T-LABEL
    arrived 1 <= TTRUE
-   arrived CEILING-HITS ! ;
+   arrived CEILING-HITS +! ;
 
 
 : DRIBBLE-LOW-SPEED ( -- )
@@ -2716,7 +2731,8 @@ HB-TARGET-WINDOWS? [if]
    elapsed limit 2 / >= ;
 
 
-\ A LOW-SPEED! window whose connect bound is the longest libcurl takes.
+\ A LOW-SPEED! window past any run, whose connect bound is the longest
+\ LOW-SPEED! sets.
 CURL:MAX-TIMEOUT 1000 / constant FAR-SECONDS
 
 
@@ -2785,6 +2801,44 @@ CURL:MAX-TIMEOUT 1000 / constant FAR-SECONDS
    STALL-LOW-SPEED
    STALL-CONNECT
    STALL-CONNECT-TIMEOUT ;
+
+
+: LATE-FETCH ( ms -- ) {: limit:ms :}
+   PATH-LATE$ GET-READY {: subject:CURL:handle :}
+   subject limit CURL:TIMEOUT! EXPECT-OK
+   subject BODY-CAP >LEN FETCH
+   subject CURL:CLEANUP ;
+
+
+: LATE-PASSED ( ms -- )
+   LATE-FETCH
+   s" a limit of 0 or less ends the transfer at once, timed out" T-LABEL
+   LAST-KIND @ KIND-FAILED T=
+   LAST-CODE @ 28 T= ;
+
+
+: LATE-ANSWERED ( -- )
+   LAST-KIND @ KIND-RESPONSE T=
+   LAST-STATUS @ 200 T=
+   BODY$ HELLO$ T$= ;
+
+
+\ The transfers 0 and -1 end may end before their requests are sent, so how
+\ many arrived is found after the barrier, as DRIBBLE-CEILING finds it.
+: TEST-WINDOW ( -- )
+   SERVER-HITS atomic@ {: before:n :}
+   0 >MS LATE-PASSED
+   -1 >MS LATE-PASSED
+   SERVER-BARRIER
+   SERVER-HITS atomic@ before - 1- {: arrived:n :}
+   arrived 2 <= TTRUE
+   arrived CEILING-HITS +!
+   TIME:FOREVER LATE-FETCH
+   s" TIME:FOREVER sets no limit: the late answer completes" T-LABEL
+   LATE-ANSWERED
+   $80000000 >MS LATE-FETCH
+   s" a window past $7FFFFFFF ms keeps its far limit" T-LABEL
+   LATE-ANSWERED ;
 
 
 : TEST-NO-URL ( -- )
@@ -2870,7 +2924,7 @@ CURL:MAX-TIMEOUT 1000 / constant FAR-SECONDS
    [: NEGATIVE-BODY ;] CURL:E-OPERAND TTHROWSQ
    s" a low-speed rate below zero is rejected" T-LABEL
    [: LOW-SPEED-RATE ;] CURL:E-OPERAND TTHROWSQ
-   s" a low-speed window past the C long ceiling is rejected" T-LABEL
+   s" a low-speed window past the longest is rejected" T-LABEL
    [: LOW-SPEED-WINDOW ;] CURL:E-OPERAND TTHROWSQ
    s" a handle takes the disabling pair, a real one and the largest window" T-LABEL
    LOW-SPEED-PAIRS ;
@@ -4423,13 +4477,13 @@ TIGHT-FILL
 
 
 \ Every request whose arrival the test guarantees arrived exactly once, and the
-\ dribble its ceiling ended arrived as DRIBBLE-CEILING found it.
+\ transfers their ceilings ended arrived as their cases found.
 : TEST-SERVER ( -- )
    s" the server task served every request and reported no fault" T-LABEL
    SERVER-BAD @ 0 T=
    SERVER-ERRNO @ 0 T=
    SERVER-HITS atomic@
-   153 MANY-N MANY-ROUNDS * + CEILING-HITS @ + T= ;
+   156 MANY-N MANY-ROUNDS * + CEILING-HITS @ + T= ;
 
 
 : TEST-HTTPS ( -- )
@@ -4629,6 +4683,7 @@ public
    TEST-HTTPS-DIRECT
    TEST-PEER
    TEST-LOW-SPEED
+   TEST-WINDOW
    TEST-NO-URL
    TEST-FILE-SCHEME
    TEST-REJECTIONS

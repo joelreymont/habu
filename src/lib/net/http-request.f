@@ -140,18 +140,12 @@ private
    RUNNING? if E-STATE throw then ;
 
 
-: DEADLINE-AT ( n -- n ) {: ms:n :}
-   mono-ns {: now:n :}
-   ms MEM-MAX-N now - TIME:NS-PER-MS / > if MEM-MAX-N exit then
-   now ms TIME:NS-PER-MS * + ;
-
-
 -1 constant UNTAKEN                 \ the late budget before a read finds the deadline passed
 
 \ A record's next deadline, ms from now, with no late budget taken against it.
 : READ-DEADLINE ( ^conn n -- n ) {: rec:^conn ms:n :}
    UNTAKEN rec LATE-LEFT!
-   ms DEADLINE-AT ;
+   ms >MS TIME:DEADLINE ;
 
 
 \ What is left of the request's deadline, as the timed poll takes it: a

@@ -345,7 +345,7 @@ SINK-LEN SCRATCH-BUFFER: SINK
 
 \ Waits until the socket has bytes or end of file; a TASK:HALT ends the wait.
 : READ-WAIT ( n -- )
-   SOCKET >FD AIO:READABLE -1 >MS AIO:WAIT-READY
+   SOCKET >FD AIO:READABLE TIME:FOREVER AIO:WAIT-READY
    MATCH AIO:readiness
       ready OF drop ENDOF
       timed-out OF ENDOF

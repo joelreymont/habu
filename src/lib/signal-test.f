@@ -357,7 +357,7 @@ FUNCTION: WAITPID-CALL waitpid ( n ^u8 n -- i32 )
    SIGNAL:SIGUSR1 RAISE
 
    s" a raised signal is answered by WAIT as its own number" T-LABEL
-   -1 >MS SIGNAL:WAIT SIGNAL:SIGUSR1 WANT-SIGNAL
+   TIME:FOREVER SIGNAL:WAIT SIGNAL:SIGUSR1 WANT-SIGNAL
 
    s" ... once, not once per WAIT" T-LABEL
    0 >MS SIGNAL:WAIT WANT-TIMEOUT ;
@@ -367,10 +367,10 @@ FUNCTION: WAITPID-CALL waitpid ( n ^u8 n -- i32 )
    SIGNAL:SIGUSR2 RAISE
 
    s" two signals raised before one WAIT answer in the order raised" T-LABEL
-   -1 >MS SIGNAL:WAIT SIGNAL:SIGUSR1 WANT-SIGNAL
+   TIME:FOREVER SIGNAL:WAIT SIGNAL:SIGUSR1 WANT-SIGNAL
 
    s" ... and the second WAIT answers the second" T-LABEL
-   -1 >MS SIGNAL:WAIT SIGNAL:SIGUSR2 WANT-SIGNAL ;
+   TIME:FOREVER SIGNAL:WAIT SIGNAL:SIGUSR2 WANT-SIGNAL ;
 
 : TIMEOUT-CASE ( -- )
    mono-ns {: started :}
@@ -381,6 +381,21 @@ FUNCTION: WAITPID-CALL waitpid ( n ^u8 n -- i32 )
 
    s" ... after waiting out the window it was given" T-LABEL
    started ELAPSED-MS QUIET-MS >= TTRUE ;
+
+: PASSED-CASE ( -- )
+   s" a negative window with nothing raised answers a timeout" T-LABEL
+   -1 >MS SIGNAL:WAIT WANT-TIMEOUT
+
+   s" ... and so does a window of 0" T-LABEL
+   0 >MS SIGNAL:WAIT WANT-TIMEOUT
+
+   SIGNAL:SIGUSR1 RAISE
+   s" a negative window answers a signal already raised" T-LABEL
+   -1 >MS SIGNAL:WAIT SIGNAL:SIGUSR1 WANT-SIGNAL
+
+   SIGNAL:SIGUSR2 RAISE
+   s" ... and so does a window of 0" T-LABEL
+   0 >MS SIGNAL:WAIT SIGNAL:SIGUSR2 WANT-SIGNAL ;
 
 : PENDING-CASE ( -- )
    s" PENDING? is false with nothing on the descriptor" T-LABEL
@@ -395,7 +410,7 @@ FUNCTION: WAITPID-CALL waitpid ( n ^u8 n -- i32 )
    SIGNAL:PENDING? TTRUE
 
    s" the WAIT that answers it is what consumes it" T-LABEL
-   -1 >MS SIGNAL:WAIT SIGNAL:SIGUSR2 WANT-SIGNAL
+   TIME:FOREVER SIGNAL:WAIT SIGNAL:SIGUSR2 WANT-SIGNAL
 
    s" ... after which PENDING? is false again" T-LABEL
    SIGNAL:PENDING? 0= TTRUE ;
@@ -431,7 +446,7 @@ FUNCTION: WAITPID-CALL waitpid ( n ^u8 n -- i32 )
    TASK-FD-WORD @ 0 <> TTRUE
 
    s" a signal raised while the main task slept is still answered" T-LABEL
-   -1 >MS SIGNAL:WAIT SIGNAL:SIGUSR1 WANT-SIGNAL ;
+   TIME:FOREVER SIGNAL:WAIT SIGNAL:SIGUSR1 WANT-SIGNAL ;
 
 \ The signal TIME:FOREVER's WAIT answered, 0 for a timeout.
 : FOREVER-WORK ( -- )
@@ -624,7 +639,7 @@ HB-TARGET-LINUX? 0= [if]
    SIGNAL:SIGUSR2 SIGNAL:IGNORE
    SIGNAL:SIGUSR2 SIGNAL:CATCH
    SIGNAL:SIGUSR2 RAISE
-   -1 >MS SIGNAL:WAIT SIGNAL:SIGUSR2 WANT-SIGNAL
+   TIME:FOREVER SIGNAL:WAIT SIGNAL:SIGUSR2 WANT-SIGNAL
 
    s" IGNORE rejects a signal number outside the range by name" T-LABEL
    [: SIG-ABOVE SIGNAL:IGNORE ;] E-SIGNAL-NUMBER TTHROWSQ
@@ -755,6 +770,7 @@ public
    DELIVERED-CASE
    ORDER-CASE
    TIMEOUT-CASE
+   PASSED-CASE
    PENDING-CASE
    TASK-CASE
    FOREVER-CASE

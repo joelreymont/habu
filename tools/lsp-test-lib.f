@@ -1327,10 +1327,9 @@ TYPED-VARIABLE GATE-W fd                 \ the test's end of the gate's FIFO
    {: i:fd o:fd e:fd :}
    STAGED i o e PROC-SPAWN-ARGV-ENV-IO ;
 
-\ Waits until the descriptor holds a byte or its end, however long that takes:
-\ a negative ms is an unbounded poll.
+\ Waits until the descriptor holds a byte or its end, however long that takes.
 : AWAIT ( fd -- )
-   -1 >MS PROCESS:POLL-IN-OR-TIMEOUT drop ;
+   TIME:FOREVER PROCESS:POLL-IN-OR-TIMEOUT drop ;
 
 \ A wait promises one byte, and READ-EXACT reads until its span is full, so each
 \ read asks for one.
@@ -1560,7 +1559,7 @@ TYPED-VARIABLE GATE-W fd                 \ the test's end of the gate's FIFO
 
 : WRITABLE ( -- )
    IN-W @ FD:POLLOUT PROCESS:PFD!
-   1 -1 >MS PROCESS:POLL drop ;
+   1 TIME:FOREVER PROCESS:POLL drop ;
 
 : PIECE ( -- )
    IN$ {: a:str :}

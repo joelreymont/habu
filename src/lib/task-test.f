@@ -1627,9 +1627,18 @@ HB-TARGET-WINDOWS? [if]
    SLEEP-WORKER TASK:KILL
    SLEEP-W-NS @ SLEEP-W-CPU @ SLEEP-CHECK ;
 
+\ Runs q until one run is shorter than SLEEP-MS: a loaded host only lengthens a
+\ run. A q that always parks that long hangs here.
+: UNTIL-SHORT ( [ -- ] -- ) {: q :}
+   begin
+      mono-ns {: t0:n :}
+      q execute
+      mono-ns t0 - SLEEP-LEAST-NS <
+   until ;
+
 : TASK-TEST-SLEEP-EDGES ( -- )
-   0 >MS TASK:SLEEP
-   [: -1 >MS TASK:SLEEP ;] E-TASK-SLEEP-MS TTHROWSQ ;
+   [: 0 >MS TASK:SLEEP ;] UNTIL-SHORT
+   [: -1 >MS TASK:SLEEP ;] UNTIL-SHORT ;
 
 : SLEEP-SLEEPER-BODY ( -- )
    begin
@@ -1843,32 +1852,41 @@ variable STOP-FOR-READY
 variable STOP-FOR-WOKEN
 variable STOP-FOR-SEEN
 
+: STOP-FOR-LATE-WORK ( -- )
+   SLEEP-MS >MS TASK:SLEEP
+   STOP-MAIN-TCB@ TASK:WAKE ;
+
 \ Empties the main park, whatever earlier cases left in it.
 : STOP-FOR-DRAIN ( -- )
    begin 0 >MS TASK:WAIT-MS 0= until ;
+
+\ A window of 0 or less has passed: it answers at once, taking a pending hint.
+: STOP-FOR-PASSED ( -- )
+   [: 0 >MS TASK:WAIT-MS TFALSE ;] UNTIL-SHORT
+   [: -1 >MS TASK:WAIT-MS TFALSE ;] UNTIL-SHORT
+   TASK:SELF TASK:WAKE  0 >MS TASK:WAIT-MS TTRUE
+   TASK:SELF TASK:WAKE  -1 >MS TASK:WAIT-MS TTRUE ;
+
+: STOP-FOR-FOREVER ( -- )
+   TASK:SELF STOP-MAIN-TCB !
+   mono-ns {: t0:n :}
+   ['] STOP-FOR-LATE-WORK STOP-FOR-WAKER TASK:ACTIVATE
+   TIME:FOREVER TASK:WAIT-MS TTRUE
+   mono-ns t0 - SLEEP-LEAST-NS >= TTRUE
+   STOP-FOR-WAKER APP-WAIT-DONE
+   STOP-FOR-WAKER TASK:THROW@ 0 T=
+   STOP-FOR-WAKER TASK:KILL ;
 
 : TASK-TEST-STOP-FOR-MAIN ( -- )
    STOP-FOR-DRAIN
    mono-ns {: t0:n :}
    SLEEP-MS >MS TASK:WAIT-MS TFALSE
    mono-ns t0 - SLEEP-LEAST-NS >= TTRUE
-   0 >MS TASK:WAIT-MS TFALSE
+   STOP-FOR-PASSED
    1 63 lshift TASK:WAIT-UNTIL TFALSE
-   [: -1 >MS TASK:WAIT-MS drop ;] E-TASK-SLEEP-MS TTHROWSQ
    TASK:SELF TASK:WAKE
    STOP-FOR-NEVER-MS >MS TASK:WAIT-MS TTRUE
-   0 STOP-WAKED !
-   TASK:SELF STOP-MAIN-TCB !
-   ['] STOP-WAKER-WORK STOP-FOR-WAKER TASK:ACTIVATE
-   TIME:FOREVER TASK:WAIT-MS TTRUE
-   STOP-WAKED @ 1 T=
-   STOP-FOR-WAKER APP-WAIT-DONE
-   STOP-FOR-WAKER TASK:THROW@ 0 T=
-   STOP-FOR-WAKER TASK:KILL ;
-
-: STOP-FOR-LATE-WORK ( -- )
-   SLEEP-MS >MS TASK:SLEEP
-   STOP-MAIN-TCB@ TASK:WAKE ;
+   STOP-FOR-FOREVER ;
 
 \ The worker's wake and the main thread's deadline fall on the same instant, so
 \ some rounds take the wake and some time out with it landing just after. Once

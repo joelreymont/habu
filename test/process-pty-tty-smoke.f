@@ -16,6 +16,7 @@ require src/lib/engine-candidate.f
 require src/lib/heap.f
 require src/lib/process.f
 require src/lib/vector.f
+require src/lib/time.f
 
 package PTY-TTY-SMOKE
 
@@ -82,7 +83,7 @@ TYPED-VARIABLE STEP-BYTES ^VEC:vector<u8>   \ RUN's, emptied for every read
 
 \ The target's exit. A watch that answers with no exit fails the case.
 : EXPECT-EXIT ( process-pty-handle -- process-pty-handle )
-   -1 PROCESS-PTY:AWAIT TTRUE ;
+   TIME:FOREVER MS>N PROCESS-PTY:AWAIT TTRUE ;
 
 \ A wait the target hung up on fails its case with what it waited for and what
 \ the target said.

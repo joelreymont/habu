@@ -2,8 +2,8 @@
 \ a write with SIGPIPE held off, how far a tried write got, one write that never
 \ waits; a temp file cut back and appended to, a directory synced, and a temp
 \ file's mode changed and read from an offset; a rejected call's errno; a
-\ bounded wait for a readable pipe; a copied descriptor, and standard output and
-\ error sent to a pipe and given back.
+\ bounded wait for a readable pipe; a poll's window; a copied descriptor, and
+\ standard output and error sent to a pipe and given back.
 \ Run: bin/hb --load src/lib/fd-test.f
 \ A pipe holds far less than PAYLOAD, so one read answers short and READ-EXACT
 \ loops; a blocking write answers short only when a caught signal lands after
@@ -15,6 +15,7 @@ require src/lib/test/assert.f
 require src/lib/span.f
 require src/lib/memory.f
 require src/lib/process.f
+require src/lib/time.f
 \ Windows has no fork.
 HB-TARGET-WINDOWS? 0= [if] require src/lib/process-fork.f [then]
 require src/lib/process-argv.f
@@ -25,6 +26,8 @@ require src/lib/task.f
 require src/lib/fs.f
 require src/lib/ffi-abi.f
 require src/lib/test/fd-limit.f
+require src/lib/os-file.f
+require src/lib/adt/result.f
 \ Windows' engine builds in no profiler.
 HB-TARGET-WINDOWS? 0= [if] require src/habu/profiler.f [then]
 
@@ -94,7 +97,7 @@ variable FILLED                   \ FILLER's descriptors still open
 \ Waits for the writer's first bytes, so the writer is about to block on a full
 \ pipe, then leaves it blocked for READER-DELAY-MS while the storm lands.
 : HOLD-BACK ( -- )
-   CHILD-FD @ >FD -1 >MS PROCESS:POLL-IN-OR-TIMEOUT drop
+   CHILD-FD @ >FD TIME:FOREVER PROCESS:POLL-IN-OR-TIMEOUT drop
    READER-DELAY-MS >MS TASK:SLEEP ;
 
 : DRAIN ( -- )
@@ -250,6 +253,25 @@ HB-TARGET-WINDOWS? [if]
 : BOUNDED-BROKEN ( -- ) ;
 [then]
 
+HB-TARGET-LINUX? [if]
+PROCESS-SYMBOLS
+FUNCTION: EVENTFD-CALL eventfd ( n n -- i32 ) ;FUNCTION
+variable EVENT-ADD                \ the 8 bytes an eventfd write adds to its count
+
+\ An eventfd at 1 polls writable yet never takes 2^64-2, so every wait finds
+\ room: past the deadline the first one looks and the second ends the write.
+: BOUNDED-READY ( -- )
+   1 0 EVENTFD-CALL {: e:n :}
+   e 0 >= TTRUE
+   -2 EVENT-ADD !
+   [: e >FD EVENT-ADD BYTE-VIEW 8 >str mono-ns 1- WRITE-FULL-UNTIL ;]
+   E-FS-TIMEOUT TTHROWSQ
+   e close ;
+[then]
+HB-TARGET-LINUX? 0= [if]
+: BOUNDED-READY ( -- ) ;
+[then]
+
 \ An empty span is full before any read, so it cannot mistake read's zero for
 \ end of file or block on a pipe with nothing in it; an empty write writes
 \ nothing.
@@ -283,6 +305,51 @@ HB-TARGET-WINDOWS? [if]
    w FD>N close
    r SMALL 1 TAKE READ-EXACT OUTCOME FULL-MARK T=
    r 0 FD:READABLE-WITHIN TTRUE
+   r FD>N close ;
+
+TASK:MIN-STACK TASK:TASK LATE-WRITER
+variable LATE-FD                  \ the pipe end LATE-WRITER writes a byte to
+100 constant LATE-MS              \ how long LATE-WRITER waits before it writes
+TYPED-VARIABLE PFD pollfd
+
+\ One OS-FILE:POLL of fd for POLLIN within n ms: its count.
+: POLL-FOR ( fd n -- n )
+   {: r:fd ms:n :}
+   r POLLIN >POLLFD PFD !
+   PFD BYTE-VIEW 1 ms OS-FILE:POLL ;
+
+: WRITE-LATE ( -- )
+   LATE-MS >MS TASK:SLEEP
+   LATE-FD @ s" x" write drop
+   0 TASK:RETURN ;
+
+\ A poll of the read end within n ms while LATE-WRITER writes to the write end
+\ LATE-MS in: its count, once the writer is joined and its byte read.
+: POLL-LATE ( fd fd n -- n )
+   {: r:fd w:fd ms:n :}
+   w FD>N LATE-FD !
+   ['] WRITE-LATE LATE-WRITER TASK:ACTIVATE
+   r ms POLL-FOR {: count:n :}
+   LATE-WRITER TASK:JOIN MATCH result
+      ok OF drop ENDOF
+      err OF throw ENDOF
+   ;MATCH
+   r SMALL 1 TAKE READ-EXACT OUTCOME FULL-MARK T=
+   count ;
+
+\ A window past MAX-POLL-MS, 2^32 ms, which Darwin's poll(2) int reads as 0,
+\ and TIME:FOREVER wait for a byte written later. A window of 0 or less checks
+\ once: an empty pipe answers 0, one holding a byte 1.
+: POLL-WINDOWS ( -- )
+   FD:PIPE-PAIR {: r:fd w:fd :}
+   r w OS-FILE:MAX-POLL-MS 1+ 2 * POLL-LATE 1 T=
+   r w TIME:FOREVER MS>N POLL-LATE 1 T=
+   r -1 POLL-FOR 0 T=
+   r 0 POLL-FOR 0 T=
+   w FD>N s" x" write 1 T=
+   r -1 POLL-FOR 1 T=
+   r 0 POLL-FOR 1 T=
+   w FD>N close
    r FD>N close ;
 
 \ The copy reads the same pipe after the original end closes.
@@ -475,7 +542,7 @@ HB-TARGET-WINDOWS? 0= [if]
    pid PID>N 0= if [: SLEEPER ;] IN-CHILD then
    w FD>N close
    copy FD>N close
-   r -1 >MS PROCESS:POLL-IN COUNT>N {: ready:n :}
+   r TIME:FOREVER PROCESS:POLL-IN COUNT>N {: ready:n :}
    ready 1 T=
    ready 1 = if r SMALL READ-EXACT OUTCOME 0 T= then
    r FD>N close
@@ -704,6 +771,7 @@ HB-TARGET-WINDOWS? [if]
    EMPTY-REQUEST
    EOF-INSIDE
    READABLE-WAIT
+   POLL-WINDOWS
    DUPLICATE-READS
    STDOUT-MOVED
    STDERR-MOVED
@@ -716,6 +784,7 @@ HB-TARGET-WINDOWS? [if]
    BOUNDED-SUCCESS
    BOUNDED-TIMEOUT
    BOUNDED-BROKEN
+   BOUNDED-READY
    CUT-THEN-APPEND
    DIR-SYNC
    MODE-THEN-SEEK

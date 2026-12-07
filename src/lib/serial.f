@@ -187,15 +187,8 @@ FUNCTION: CLOSE-CALL close ( n -- i32 ) ;FUNCTION
    else handle SAVED SET-RAW drop SERIAL-OPEN--RESULT:UNSUPPORTED then ;
 
 
-\ No deadline is -1 ns, which no mono-ns reading is, and REMAINING answers -1 ms.
-\ A wait longer than $7FFFFFFF ms, poll(2)'s widest, waits that long.
-: DEADLINE ( ms -- ns )
-   MS>N dup 0 < if drop -1 >NS exit then
-   $7FFFFFFF min TIME:NS-PER-MS * mono-ns + >NS ;
-
-
 : REMAINING ( ns -- ms )
-   NS>N dup 0 < if drop -1 >MS exit then
+   NS>N dup MEM-MAX-N = if drop TIME:FOREVER exit then
    mono-ns - dup 0 <= if drop 0 >MS exit then
    TIME:NS-PER-MS 1 - + TIME:NS-PER-MS / >MS ;
 
@@ -248,12 +241,12 @@ public
 
 \ Appends one available chunk of at most n bytes, possibly short; a zero-byte
 \ request transfers nothing at once. Any answer but `transferred` leaves COUNT
-\ as it was. Timeout is milliseconds, negative for no deadline; zero never
-\ waits for future readiness.
+\ as it was. Timeout is milliseconds: at 0 or less it checks once, at
+\ TIME:FOREVER it waits without end.
 : READ ( handle ^VEC:vector<u8> NUM:byte-len ms -- io-result )
    {: handle:handle v:^ capacity:NUM:byte-len timeout:ms :}
    capacity BLEN>N 0= if capacity SERIAL-IO--RESULT:TRANSFERRED exit then
-   timeout DEADLINE {: deadline:ns :}
+   timeout TIME:DEADLINE >NS {: deadline:ns :}
    begin
       handle AIO:READABLE deadline AWAIT {: events:n :}
       events 0 < if events negate >ERRNO SERIAL-IO--RESULT:FAILED exit then
@@ -268,11 +261,11 @@ public
 
 \ Accepts one chunk into the kernel queue, possibly short; a zero-byte request
 \ transfers nothing at once. Success does not prove bytes reached the device. Input is
-\ borrowed for this call. Timeout is milliseconds, negative for no deadline.
+\ borrowed for this call. Timeout is milliseconds, as READ's.
 : WRITE ( handle str ms -- io-result )
    {: handle:handle bytes:str timeout:ms :}
    bytes STR:LEN 0= if bytes STR:LEN TRANSFERRED exit then
-   timeout DEADLINE {: deadline:ns :}
+   timeout TIME:DEADLINE >NS {: deadline:ns :}
    begin
       handle AIO:WRITABLE deadline AWAIT {: events:n :}
       events 0 < if events negate >ERRNO SERIAL-IO--RESULT:FAILED exit then

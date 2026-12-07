@@ -10,4 +10,4 @@ Problem: "the milliseconds left before a mono-ns deadline, rounded up" is writte
 
 Acceptance: `TIME:LEFT ( n -- ms )` answers 0 for a passed deadline, TIME:FOREVER for one no cell holds, and what is left rounded up otherwise, with one test that a wait for it reaches its deadline. Every copy in src/lib uses it, a host's own cap on one poll staying beside that poll, and PROCESS:LEFT-MS is gone. Maki and Tender, which calls PROCESS:LEFT-MS in test/corpus.f, are told before the install that has it.
 
-Depends: habu-give-one-meaning-d309930d (the wait words take one meaning of a window). Claim: unassigned.
+Depends: none. Claim: unassigned.

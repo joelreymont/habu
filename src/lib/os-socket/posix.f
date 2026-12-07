@@ -111,8 +111,8 @@ public
 \ A socket error code as ERRNO numbers it: libc's own.
 : >ERRNO ( n -- n ) ;
 
-\ One poll(2) of socket n for events n, waiting n ms or, at -1, until ready: its
-\ revents, 0 unless the count is 1, then the count, 0 on timeout, or -errno.
+\ poll(2) of socket n for events n within n ms: its revents (0 unless the count
+\ is 1), then the count, 0 on timeout, or -errno.
 : POLL ( n n n -- n n )
    {: fd:n events:n timeout:n :}
    fd >FD events FD:>POLLFD POLLFD-SLOT !

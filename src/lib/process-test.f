@@ -229,7 +229,7 @@ create PT-DRAIN-BUF PT-CHUNK allot
       0 PT-FORK-EXIT
    then
    PT-W @ close
-   PT-R @ -1 >MS PROCESS:POLL-IN COUNT>N 1 T=
+   PT-R @ TIME:FOREVER PROCESS:POLL-IN COUNT>N 1 T=
    PT-R @ PT-READ 1 T=
    PT-BUF c@ 102 T=
    pid >PID PROCESS:WAIT PROCESS:STATUS>RC RC>N 0 T=
@@ -449,7 +449,7 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
       TIME:FOREVER PROCESS:CAPTURE-BEGIN
       PROC-SPAWN-ARGV-CAPTURE ;]
    [: PROC-ARGV-RESET ;] finally
-   PROCESS:OUT-R @ >FD -1 >MS PROCESS:POLL-IN COUNT>N 1 T=
+   PROCESS:OUT-R @ >FD TIME:FOREVER PROCESS:POLL-IN COUNT>N 1 T=
    PT-SHORT-TIMEOUT-MS >MS PROCESS:CAPTURE-DEADLINE! ;
 
 \ The child closes its output pipes and never ends: only the deadline ends the
@@ -616,7 +616,7 @@ variable PT-WAIT-OVER                    \ true once the main thread's wait has 
 
 \ What one read at the shared end takes once it is readable: 0 is EOF.
 : PT-HOLD-EOF ( -- n )
-   PT-HOLD-OUT @ >FD -1 >MS PROCESS:POLL-IN COUNT>N 1 T=
+   PT-HOLD-OUT @ >FD TIME:FOREVER PROCESS:POLL-IN COUNT>N 1 T=
    PT-HOLD-OUT @ PT-READ ;
 
 \ The pid and the window as plain cells, so a case can name any value.
@@ -704,14 +704,15 @@ variable PT-WAIT-OVER                    \ true once the main thread's wait has 
 
 \ Rejected before any waitpid, while the held child lives: pids 0 and -1, a pid
 \ whose low 32 bits are the child's and one whose C int is minus the child's,
-\ its process group; a negative window. Released, the child still exits 5 to us.
+\ its process group. A negative window has passed: it answers a timeout.
+\ Released, the child still exits 5 to us.
 : TEST-WAIT-BOUNDED-REJECTIONS ( -- )
    PT-HOLD
    [: 0 PT-HOLD-MS PT-WAIT-AT drop ;] E-PROC-WAIT TTHROWSQ
    [: -1 PT-HOLD-MS PT-WAIT-AT drop ;] E-PROC-WAIT TTHROWSQ
    [: PT-HOLD-PID @ PT-PID-WRAP + PT-HOLD-MS PT-WAIT-AT drop ;] E-PROC-WAIT TTHROWSQ
    [: PT-PID-WRAP PT-HOLD-PID @ - PT-HOLD-MS PT-WAIT-AT drop ;] E-PROC-WAIT TTHROWSQ
-   [: -1 PT-WAIT-HOLD drop ;] E-PROC-TIMEOUT TTHROWSQ
+   -1 PT-WAIT-HOLD T-ENDING-TIMEOUT
    PT-HOLD-RELEASE
    PT-LONGEST-MS PT-WAIT-HOLD {: done :}
    PT-HOLD-OUT @ close
@@ -758,18 +759,43 @@ HB-TARGET-LINUX? 0= [if]
 \ The deadline every capture, poll and signal wait derives has no end for the
 \ first window past the cell, rather than wrapping to a deadline already gone.
 : TEST-DEADLINE-PAST-CELL ( -- )
-   PT-PAST-CELL-MS >MS PROCESS:DEADLINE-AT MEM-MAX-N T= ;
+   PT-PAST-CELL-MS >MS TIME:DEADLINE MEM-MAX-N T= ;
 
 \ Cut down to whole milliseconds, a wait for what is left of a 3 ms window
 \ wakes before its deadline in most rounds.
 : PT-LEFT-REACHED? ( -- bool )
-   3 >MS PROCESS:DEADLINE-AT {: deadline:n :}
-   1 deadline PROCESS:LEFT-MS MS>N deadline PROCESS:POLL-RESTART drop
+   3 >MS TIME:DEADLINE {: deadline:n :}
+   1 deadline PROCESS:POLL-RESTART drop
    mono-ns deadline >= ;
 
 : TEST-WAIT-REACHES-DEADLINE ( -- )
    PROCESS:NO-FD >FD 0 PROCESS:PFD!
    0 10 0 ?do PT-LEFT-REACHED? 0= if 1+ then loop 0 T= ;
+
+\ A window of 0 or less has passed: POLL-IN polls once, ready only for a byte
+\ already in the pipe.
+: TEST-POLL-IN-PASSED ( -- )
+   FD:PIPE-PAIR PT-W ! PT-R !
+   PT-R @ -1 >MS PROCESS:POLL-IN COUNT>N 0 T=
+   PT-R @ 0 >MS PROCESS:POLL-IN COUNT>N 0 T=
+   PT-W @ s" x" write 1 T=
+   PT-R @ -1 >MS PROCESS:POLL-IN COUNT>N 1 T=
+   PT-R @ 0 >MS PROCESS:POLL-IN COUNT>N 1 T=
+   PT-R @ close
+   PT-W @ close ;
+
+\ TIME:FOREVER waits for the byte a child writes after about 100 ms.
+: TEST-POLL-IN-FOREVER ( -- )
+   FD:PIPE-PAIR {: r:fd w:fd :}
+   r FD:FD-CLOEXEC!  w FD:FD-CLOEXEC!
+   PROC-ARGV-RESET
+   s" -c" PROC-ARGV+
+   s" sleep 0.1; printf x" PROC-ARGV+
+   s" /bin/sh" -1 >FD w -1 >FD PROC-SPAWN-ARGV-IO {: pid:pid :}
+   w FD>N close
+   r TIME:FOREVER PROCESS:POLL-IN COUNT>N 1 T=
+   pid PROCESS:WAIT PROCESS:STATUS>RC RC>N 0 T=
+   r FD>N close ;
 
 \ A child's stdio end may be close-on-exec, and one above 2 may be unmarked: the
 \ spawn keeps each on its stdio number and closes the source in the child.
@@ -806,7 +832,7 @@ create PT-SPAWN-ERR PT-SPAWN-ERR-CAP allot
    s" /bin/sh" in-r out-w -1 >FD PROC-SPAWN-ARGV-IO {: child:pid :}
    in-r FD>N close
    out-w FD>N close
-   out-r -1 >MS PROCESS:POLL-IN COUNT>N {: ready:n :}
+   out-r TIME:FOREVER PROCESS:POLL-IN COUNT>N {: ready:n :}
    ready 1 = if out-r FD>N PT-READ else -1 then {: got:n :}
    child PROCESS:SIGKILL PROCESS:KILL-RAW RC>N {: killed:n :}
    child PROCESS:WAIT PROCESS:STATUS>ENDING {: oc :}
@@ -893,7 +919,7 @@ create PT-SPAWN-ERR PT-SPAWN-ERR-CAP allot
    ENGINE-CANDIDATE:PATH$ PROC-ARGV-PREPARE {: pathz:^ argv:^ :}
    TIME:FOREVER PROCESS:CAPTURE-BEGIN
    pathz argv PROC-SPAWN-ARGV-CAPTURE
-   PROCESS:OUT-R @ >FD -1 >MS PROCESS:POLL-IN COUNT>N
+   PROCESS:OUT-R @ >FD TIME:FOREVER PROCESS:POLL-IN COUNT>N
    {: ready:n :}
    ready 1 = if PROCESS:OUT-R @ PT-BUF PT-READY-U SPAN:MAKE read else -1 then
    PT-READY-U T= ;
@@ -1121,6 +1147,8 @@ create PT-SPAWN-ERR PT-SPAWN-ERR-CAP allot
    TEST-WAIT-BOUNDED-EDGE
    TEST-DEADLINE-PAST-CELL
    TEST-WAIT-REACHES-DEADLINE
+   TEST-POLL-IN-PASSED
+   TEST-POLL-IN-FOREVER
    TEST-SPAWN-SAME-NUMBER
    TEST-SPAWN-UNMARKED-SOURCE
    TEST-PIPE

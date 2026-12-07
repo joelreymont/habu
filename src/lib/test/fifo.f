@@ -18,6 +18,7 @@ require src/lib/fmt.f
 require src/lib/string.f
 require src/lib/fs.f
 require src/lib/process.f
+require src/lib/time.f
 require src/lib/process-argv.f
 require src/lib/process-env.f
 require src/lib/spawn.f
@@ -95,21 +96,19 @@ public
    REQUEST PROCESS:SPAWN ;
 
 \ End of file within ms, past bytes still in it: 1 at end of file, 0 when ms
-\ ran out, a negative errno on failure; 0 ms is one read, negative ms no limit.
+\ ran out, a negative errno on failure; 0 ms or less is one read.
 : EOF-WITHIN ( fd n -- n ) {: rd:fd ms:n :}
-   ms >MS PROCESS:DEADLINE-AT {: deadline:n :}
+   ms >MS TIME:DEADLINE {: deadline:n :}
    begin
       rd FD>N SINK SINK-CAP READ-CALL {: got:n :}
       got 0= if 1 exit then
       got 0 < if
          FFI:ERRNO {: cause:n :}
          cause FD:EAGAIN# <> cause FD:EINTR# <> and if cause negate exit then
-         ms 0 < if SLICE-MS else
-            deadline PROCESS:LEFT-MS MS>N SLICE-MS min
-         then {: left:n :}
+         deadline PROCESS:LEFT-MS MS>N SLICE-MS min {: left:n :}
          left 0= if 0 exit then
          rd FD:POLLIN PROCESS:PFD!
-         1 left left >MS PROCESS:DEADLINE-AT PROCESS:POLL-RESTART {: rc:n :}
+         1 left >MS TIME:DEADLINE PROCESS:POLL-RESTART {: rc:n :}
          rc 0 < if rc exit then
       then
    again ;
@@ -123,7 +122,7 @@ public
 : REPORT-OR-END ( fd fd -- ) {: rd:fd watch:fd :}
    rd FD:POLLIN 0 >IDX PROCESS:PFD-AT!
    watch FD:POLLIN 1 >IDX PROCESS:PFD-AT!
-   2 -1 -1 >MS PROCESS:DEADLINE-AT PROCESS:POLL-RESTART
+   2 TIME:FOREVER TIME:DEADLINE PROCESS:POLL-RESTART
    0 < if E-PROC-OUTPUT throw then
    0 >IDX BROKEN? 1 >IDX BROKEN? or if E-PROC-OUTPUT throw then ;
 

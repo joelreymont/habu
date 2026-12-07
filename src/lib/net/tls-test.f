@@ -13,6 +13,7 @@ require src/lib/string.f
 require src/lib/fmt.f
 require src/lib/fd.f
 require src/lib/process.f
+require src/lib/time.f
 require src/lib/net/tcp4.f
 require src/lib/net/tls.f
 require src/lib/net/test-tls-peer.f
@@ -47,7 +48,7 @@ create LONG PATH-CAP 1 + allot      \ a trust path FS cannot spell
 
 
 : AWAIT ( fd n -- )
-   PROCESS:PFD!  1 -1 >MS PROCESS:POLL drop ;
+   PROCESS:PFD!  1 TIME:FOREVER PROCESS:POLL drop ;
 
 
 \ A connected, non-blocking socket to the loopback port.
@@ -228,7 +229,7 @@ create LONG PATH-CAP 1 + allot      \ a trust path FS cannot spell
    {: peer:TCP4:connection far:TCP4:connection :}
    peer TCP4:CONNECTION-FD FD:POLLIN 0 >IDX PROCESS:PFD-AT!
    far TCP4:CONNECTION-FD FD:POLLIN 1 >IDX PROCESS:PFD-AT!
-   2 -1 >MS PROCESS:POLL drop
+   2 TIME:FOREVER PROCESS:POLL drop
    0 >IDX PROCESS:PFD-REVENTS 0<> if
       peer far MOVE 0= if false exit then
    then

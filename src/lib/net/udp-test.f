@@ -2,7 +2,7 @@
 \ else under TMPDIR, and abstract names.
 \
 \ A unix datagram is queued before sendto returns, so every receive is one
-\ try with timeout zero and AIO never starts.
+\ try at a window of 0 or less and AIO never starts.
 \ Run: bin/hb --load src/lib/net/udp-test.f
 \ Off on Windows: it has no unix-domain datagram socket.
 HB-TARGET-WINDOWS? 0= [if]
@@ -87,6 +87,15 @@ variable SOCK-S
    ;MATCH ;
 
 
+: WANT-TIMEOUT ( UDP:receive-result -- )
+   MATCH UDP:receive-result
+      packet OF drop s" receive: unexpected packet" T-FAIL-AS ENDOF
+      truncated OF drop s" receive: unexpectedly truncated" T-FAIL-AS ENDOF
+      timeout OF true TTRUE ENDOF
+      failed OF UDP:ERRNO>N drop s" receive: failed" T-FAIL-AS ENDOF
+   ;MATCH ;
+
+
 \ ---- the sockets the cases share ---------------------------------------------
 
 : PATH! ( str -- )
@@ -147,6 +156,11 @@ variable SOCK-S
    SOCK-R @ UDP:>SOCKET v most CAP-LEN 0 >MS UDP:RECEIVE ;
 
 
+: RECEIVE-PASSED ( ^VEC:vector<u8> -- UDP:receive-result )
+   {: v:^ :}
+   SOCK-R @ UDP:>SOCKET v BUF-CAP CAP-LEN -1 >MS UDP:RECEIVE ;
+
+
 \ ---- cases -------------------------------------------------------------------
 
 : T-PATH ( -- )
@@ -191,6 +205,22 @@ variable SOCK-S
    v SMALL-CAP RECEIVE-R PAYLOAD-N WANT-TRUNCATED
    s" and the bytes appended are the datagram's first ones" T-LABEL
    v 0 SMALL-CAP PAT-CHECK TTRUE
+   v VEC:DELETE
+   CLOSE-BOTH
+   PATH$ FS:REMOVE-FILE ;
+
+
+: T-PASSED ( -- )
+   s" a receive at a negative window on an empty socket times out" T-LABEL
+   PAT-FILL
+   s" passed" PATH!
+   PATH$ BIND-RECEIVER OPEN-SENDER
+   FRESH {: v:^ :}
+   v RECEIVE-PASSED WANT-TIMEOUT
+   s" and one on a socket holding a datagram delivers it" T-LABEL
+   PATH$ SEND-TO
+   v RECEIVE-PASSED PAYLOAD-N WANT-PACKET
+   v 0 PAYLOAD-N PAT-CHECK TTRUE
    v VEC:DELETE
    CLOSE-BOTH
    PATH$ FS:REMOVE-FILE ;
@@ -272,6 +302,7 @@ HB-TARGET-MACOS? [if]
    T-PATH
    T-APPENDS
    T-TRUNCATED
+   T-PASSED
    T-ABSTRACT
    T-LONG
    T-NAME-BOUNDARY

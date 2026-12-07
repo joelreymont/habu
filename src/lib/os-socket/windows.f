@@ -80,6 +80,7 @@ $10 constant WRNORM
 $1 constant WSA-ERR
 $2 constant WSA-HUP
 $4 constant WSA-NVAL
+$7FFFFFFF constant MAX-POLL-MS     \ WSAPoll's timeout is an int of ms.
 \ WSAEventSelect's network events.
 1 constant FD-READ
 2 constant FD-WRITE
@@ -209,16 +210,27 @@ public
 \ The errno of the calling thread's last failed socket call.
 : ERRNO ( -- n ) LAST-ERROR >ERRNO ;
 
-\ One WSAPoll of socket n for poll(2)'s events n, waiting n ms or, at -1,
-\ until ready: its revents, 0 unless the count is 1, then the count, 0 on
-\ timeout, or -errno.
+private
+\ WSAPoll's count as POLL answers it.
+: POLLED ( n -- n n )
+   {: count:n :}
+   count 0 < if 0 ERRNO negate exit then
+   count 1 = if POLLFD REVENTS-OFF + LE:U16@ >REVENTS else 0 then count ;
+
+public
+\ WSAPoll of socket n for poll(2)'s events n, waiting at most n ms: a window
+\ of 0 or less checks once, and a longer one than MAX-POLL-MS waits in parts.
+\ A count or an error ends it. Its revents, 0 unless the count is 1, then the
+\ count, 0 on timeout, or -errno.
 : POLL ( n n n -- n n )
    {: sock:n events:n timeout:n :}
    sock POLLFD LE:U64!
    events >WSA-EVENTS POLLFD EVENTS-OFF + LE:U16!
    0 POLLFD REVENTS-OFF + LE:U16!
-   POLLFD 1 timeout WSA-POLL {: count:n :}
-   count 0 < if 0 ERRNO negate exit then
-   count 1 = if POLLFD REVENTS-OFF + LE:U16@ >REVENTS else 0 then count ;
+   timeout 0 max begin {: left:n :}
+      POLLFD 1 left MAX-POLL-MS min WSA-POLL {: count:n :}
+      count 0<> left MAX-POLL-MS <= or if count POLLED exit then
+      left MAX-POLL-MS -
+   again ;
 
 ;package

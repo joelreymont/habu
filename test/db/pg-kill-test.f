@@ -12,6 +12,7 @@ require src/lib/test/assert.f
 require src/lib/fs.f
 require src/lib/fs-mutate.f
 require src/lib/process.f
+require src/lib/time.f
 require src/lib/process-argv.f
 require src/lib/process-env.f
 require src/lib/engine-candidate.f
@@ -73,7 +74,7 @@ PROCESS:NO-FD FIFO-RD !
 : READY-WITHIN ( n n -- n )
    {: fd:n ms:n :}
    fd >FD FD:POLLIN PROCESS:PFD!
-   1 ms ms >MS PROCESS:DEADLINE-AT PROCESS:POLL-RESTART ;
+   1 ms >MS TIME:DEADLINE PROCESS:POLL-RESTART ;
 
 \ The pool has reaped the inner test, naming it with its output tail if red; the
 \ FIFO's poll says nothing before a writer opens it, nor ever on macOS
@@ -135,7 +136,7 @@ PROCESS:NO-FD FIFO-RD !
 \ means anything only after the case's report.
 : GONE? ( -- bool )
    FIFO-DONE @ if true exit then
-   FIFO-RD @ >FD -1 TEST-FIFO:EOF-WITHIN {: eof:n :}
+   FIFO-RD @ >FD TIME:FOREVER MS>N TEST-FIFO:EOF-WITHIN {: eof:n :}
    eof 0 <= if false exit then
    true FIFO-DONE !
    true ;

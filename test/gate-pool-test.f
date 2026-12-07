@@ -12,6 +12,7 @@ require src/lib/fd.f
 require src/lib/process-argv.f
 require src/lib/process-env.f
 require src/lib/task.f
+require src/lib/time.f
 require src/lib/test/assert.f
 require src/lib/test/fifo.f
 require src/lib/test/runner.f
@@ -102,7 +103,7 @@ TASK:MIN-STACK TASK:TASK RESUMER
    GT-POOL-DRAIN
    s" a child that leaves a process behind passes" T-LABEL
    GT-POOL-RED# 0 T=
-   rd -1 TEST-FIFO:EOF-WITHIN {: ended:n :}
+   rd TIME:FOREVER MS>N TEST-FIFO:EOF-WITHIN {: ended:n :}
    rd FD>N close
    s" every process it left has ended" T-LABEL
    ended 1 T=

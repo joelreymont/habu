@@ -12,7 +12,14 @@ from xmodem import packet
 
 
 ROOT = Path(__file__).resolve().parents[1]
+FOREVER = 'TIME:FOREVER MS>N'
 SETUP = '''
+require src/lib/num-types.f
+require src/lib/time.f
+require src/lib/task.f
+require src/lib/xmodem.f
+require src/lib/serial.f
+require src/lib/serial-xmodem.f
 require src/lib/fs.f
 require src/lib/heap.f
 require src/lib/vector.f
@@ -102,7 +109,7 @@ class Checks:
 
     def exchange(self, name, peer, *, sending=True, data=b'payload', block=128,
                  wait=100, total=5000, maximum=65536, expected=None, received=None,
-                 close_before=False, elapsed_max=None, actions=None, ack_wait=None):
+                 elapsed_max=None, actions=None, ack_wait=None):
         master, slave = os.openpty()
         port = Port(master)
         source = self.out / 'source.bin'
@@ -122,11 +129,10 @@ FRESH OUTPUT !
 : RUN ( -- )
    s" {os.ttyname(slave)}" OPEN-HANDLE {{: handle:SERIAL:handle :}}
    handle {wait if ack_wait is None else ack_wait} >MS {wait} >MS SESSION SERIAL-XMODEM:INIT
-   {'handle CLOSE-HANDLE' if close_before else ''}
    s" READY" type cr
    {call} REPORT
    s" {output}" OUTPUT @ VEC:BYTES FS:WRITE-ALL
-   SESSION SERIAL-XMODEM:DISPOSE {'handle CLOSE-HANDLE' if not close_before else ''}
+   SESSION SERIAL-XMODEM:DISPOSE handle CLOSE-HANDLE
    INPUT @ VEC:DELETE OUTPUT @ VEC:DELETE ;
 RUN
 ;package
@@ -247,11 +253,37 @@ RUN
                     break
                 time.sleep(0.015)
         self.exchange('send-noise-deadline', noise, total=80, expected='timeout', elapsed_max=0.7)
-        self.exchange('send-closed-handle', lambda p: None, close_before=True, expected='failed 9')
         self.exchange('send-disconnected', lambda p: p.close(), expected='closed')
+
+        def acknowledge(port):
+            port.write(b'C')
+            port.frame(128)
+            port.write(b'\x06')
+            port.expect(b'\x04')
+            port.write(b'\x06')
+        self.exchange('send-endless', acknowledge, wait=FOREVER, total=FOREVER)
+
+        def unanswered(port):
+            port.write(b'C')
+            for _ in range(10):
+                port.frame(128)
+            port.expect(b'\x18' * 3)
+        for passed in (0, -1):
+            self.exchange('send-passed-waits', unanswered, wait=passed, expected='retry-limit')
+        for total in (0, -1):
+            self.exchange('send-passed-idle', lambda p: p.expect(b'\x18' * 3),
+                          total=total, expected='timeout')
+            # The read waits for the hang-up, which only a session that checks meets.
+            hung = ('handle OUTPUT @ 1 SERIAL:BYTES TIME:FOREVER SERIAL:READ drop '
+                    f'INPUT @ VEC:BYTES 128 BLOCK {total} >MS SESSION SERIAL-XMODEM:SEND')
+            self.exchange('send-passed-closed', lambda p: p.close(), actions=hung,
+                          expected='closed')
 
     def receive_cases(self):
         payload = bytes(range(128))
+        for total in (0, -1):
+            self.exchange('receive-passed', lambda p: p.expect(b'C' + b'\x18' * 3),
+                          sending=False, total=total, expected='timeout', received=b'')
 
         def fragmented(port):
             port.expect(b'C')
@@ -366,8 +398,6 @@ RUN
 
         self.exchange('receive-silent-retry-limit', lambda p: p.expect(b'CCC' + b'\x15' * 7 + b'\x18' * 3),
                       sending=False, wait=20, expected='retry-limit', received=b'')
-        self.exchange('receive-closed-handle', lambda p: None, sending=False,
-                      close_before=True, expected='failed 9', received=b'')
 
         def disconnect(port):
             port.expect(b'C')
@@ -429,14 +459,10 @@ INPUT @ VEC:BYTES 128 BLOCK 5000 >MS SESSION SERIAL-XMODEM:SEND
         return result.stdout.split()
 
     def validation(self):
-        for handle, ack_wait, receive_wait in [
-            (0, 0, 100), (0, -1, 100), (0, 2147483648, 100),
-            (0, 100, 0), (0, 100, -1), (0, 100, 2147483648),
-            (-1, 100, 100), (2147483648, 100, 100),
-        ]:
+        for handle in (-1, 2147483648):
             code = f'''
 : RUN ( -- )
-   [: {handle} SERIAL:>HANDLE {ack_wait} >MS {receive_wait} >MS SESSION SERIAL-XMODEM:INIT ;] catch . ;
+   [: {handle} SERIAL:>HANDLE 100 >MS 100 >MS SESSION SERIAL-XMODEM:INIT ;] catch . ;
 RUN
 '''
             assert self.native(code) == ['-9122']

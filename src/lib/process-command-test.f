@@ -188,6 +188,11 @@ create NUL-NAME 74 c, 74 c, 0 c, 88 c,      \ J J NUL X
    CMD:OUT$ STR:LEN 0 T=
    CMD:ERR$ STR:LEN 0 T= ;
 
+\ A negative window has passed: the run starts and answers the timeout.
+: PASSED ( CMD:command -- CMD:command )
+   s" 5" CMD:ARG+
+   s" /bin/sleep" -1 >MS CMD:RUN-OUTCOME T-ENDING-TIMEOUT ;
+
 \ RLIMIT_CPU ends the spin with SIGXCPU once the shell has spent SPIN-MS of
 \ CPU; dd, a child the shell waits for, has read 64 MiB of zeros into one
 \ buffer first. The core limit keeps SIGXCPU from writing a core.
@@ -252,8 +257,8 @@ create NUL-NAME 74 c, 74 c, 0 c, 88 c,      \ J J NUL X
    [: CMD:OUTCOME@ drop ;] catch E-PROC-SPAWN T=
    [: CMD:RC@ drop ;] catch E-PROC-SPAWN T= ;
 
-\ A deadline, path or closed placed fd rejected before the run starts throws its
-\ own code and keeps the previous run's outcome and capture.
+\ A path or closed placed fd rejected before the run starts throws its own
+\ code and keeps the previous run's outcome and capture.
 : EXIT3$ ( -- str )  s" printf x; exit 3" ;
 
 : EXIT3-KEPT ( CMD:command -- CMD:command )
@@ -267,8 +272,6 @@ create NUL-NAME 74 c, 74 c, 0 c, 88 c,      \ J J NUL X
    s" -c" CMD:ARG+
    EXIT3$ CMD:ARG+
    s" /bin/sh" TIME:FOREVER CMD:RUN-OUTCOME drop
-   [: s" /bin/sh" -1 >MS CMD:RUN-OUTCOME drop ;] catch E-PROC-TIMEOUT T=
-   EXIT3-KEPT
    [: s" " CMD-TIMEOUT-MS >MS CMD:RUN-OUTCOME drop ;] catch E-PROC-OUTPUT T=
    EXIT3-KEPT
    FD:PIPE FD>N {: w :} FD>N {: r :}
@@ -808,6 +811,7 @@ public
    [: RC-ARMS ;] CMD:WITH-COMMAND
    [: USAGE ;] CMD:WITH-COMMAND
    [: TIMEOUT ;] CMD:WITH-COMMAND
+   [: PASSED ;] CMD:WITH-COMMAND
    [: [: TIMEOUT-RC@ ;] CMD:WITH-COMMAND ;] E-PROC-TIMEOUT TTHROWSQ
    [: [: TIMEOUT-RUN-RC ;] CMD:WITH-COMMAND ;] E-PROC-TIMEOUT TTHROWSQ
    [: RUN-OK ;] CMD:WITH-COMMAND

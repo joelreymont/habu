@@ -98,8 +98,6 @@ public
    ERROR:CODE E-STATEMENT
 -9560 s" a wait past its bound: the connection's DEADLINE! bound, which closed it only in a COPY or a pipeline, or CANCEL's, which left it open with the request perhaps sent"
    ERROR:CODE E-DEADLINE
--9561 s" a DEADLINE! or CANCEL bound outside 0..WAIT-MAX ms, or a negative NOTIFIED? or NOTIFIED wait"
-   ERROR:CODE E-BOUND
 -9562 s" the connection closed under the operation: libpq reported it lost or answered out of a pipeline's order, or the server ended the session"
    ERROR:CODE E-LOST
 
@@ -213,8 +211,7 @@ $7FFFFFFF constant BINARY-MAX             \ libpq takes a value's or a copy piec
 -1 constant CANCEL-RACED                  \ a CONN-CANCEL swap another task's change beat
 10 constant DEC-BASE
 $30 constant DIGIT-ZERO
-0 constant NO-DEADLINE                    \ an operation on a connection with no bound
-$7FFFFFFF constant WAIT-MAX               \ the longest one NOTIFIED? or NOTIFIED poll waits, in ms; BOUND>N's largest bound
+MEM-MAX-N constant NO-DEADLINE            \ an operation with no bound: no clock reaches it
 65535 constant PARAM-MAX                  \ a Bind message counts its parameters in 16 bits
 \ CANCEL's interval between requests: PostgreSQL drops a cancel that reaches a
 \ backend still reading its command.
@@ -978,7 +975,7 @@ CAST: N>CANCEL ( n -- ^u8 )
    TASK:SELF-N slot CONN-OWNER!
    NULL-ARG slot DRAIN-LAST!
    0 slot CONN-TX!
-   0 slot BOUND!
+   TIME:FOREVER MS>N slot BOUND!
    0 slot DIRTY!
    slot RESET-STAGED ;
 
@@ -1079,7 +1076,7 @@ CAST: N>CANCEL ( n -- ^u8 )
 \ unreachable server past the bound.
 : ABANDON-SLOT ( n -- )
    {: slot:n :}
-   slot BOUND@ 0<> if slot FINISH-SLOT exit then
+   slot BOUND@ >MS TIME:DEADLINE NO-DEADLINE <> if slot FINISH-SLOT exit then
    slot CLOSE-SLOT drop ;
 
 
@@ -1443,30 +1440,14 @@ CALLBACK: NOTICE ( ^u8 ^u8 -- ) ;CALLBACK
    slot POLL-QUERY ;
 
 
-: BOUND>N ( ms -- n )
-   MS>N {: v:n :}
-   v 0 < v WAIT-MAX > or if E-BOUND throw then
-   v ;
-
-
-\ The deadline a bound of that many ms sets from now; 0, or a bound whose
-\ deadline no cell holds, sets none.
-: DEADLINE-AFTER ( n -- n )
-   {: bound:n :}
-   bound 0= if NO-DEADLINE exit then
-   mono-ns {: now:n :}
-   bound MEM-MAX-N now - TIME:NS-PER-MS / > if NO-DEADLINE exit then
-   now bound TIME:NS-PER-MS * + ;
-
-
 \ An operation's deadline on the monotonic clock, fixed when it starts so one
 \ bound covers every wait the operation makes.
 : OP-DEADLINE ( n -- n )
-   BOUND@ DEADLINE-AFTER ;
+   BOUND@ >MS TIME:DEADLINE ;
 
 
 \ The milliseconds left before a deadline, rounded up so a poll cannot end
-\ before it; 0 once it has passed.
+\ before it; 0 once it has passed, so a wait polls once.
 : LEFT-MS ( n -- n )
    {: deadline:n :}
    deadline mono-ns - {: left:n :}
@@ -1474,24 +1455,27 @@ CALLBACK: NOTICE ( ^u8 ^u8 -- ) ;CALLBACK
    left TIME:NS-PER-MS 1- + TIME:NS-PER-MS / ;
 
 
+: PASSED? ( n -- bool )   LEFT-MS 0= ;
+
+
 : REMAINING ( n -- ms )
    {: deadline:n :}
-   deadline NO-DEADLINE = if -1 >MS exit then
-   deadline LEFT-MS {: left:n :}
-   left 0= if E-DEADLINE throw then
-   left >MS ;
+   deadline NO-DEADLINE = if TIME:FOREVER exit then
+   deadline LEFT-MS >MS ;
 
 
-\ Only the convenience words wait. A dispatcher consumes progress directly.
-: WAIT-EVENT ( fd n n -- fd n n )
-   {: socket:fd events:n deadline:n :}
+\ The flag says the operation has waited before: only its first wait may look
+\ at a passed deadline, so a socket that stays ready cannot outlast the bound.
+: WAIT-EVENT ( fd n n bool -- fd n n bool )
+   {: socket:fd events:n deadline:n waited:bool :}
+   waited deadline PASSED? and if E-DEADLINE throw then
    socket events deadline REMAINING AIO:WAIT-READY
    MATCH AIO:readiness
-      ready OF drop deadline REMAINING drop ENDOF
+      ready OF drop ENDOF
       timed-out OF deadline NO-DEADLINE = if E-EXEC else E-DEADLINE then throw ENDOF
       rejected OF drop E-EXEC throw ENDOF
    ;MATCH
-   socket events deadline ;
+   socket events deadline waited ;
 
 
 \ Leaves a live connection mid-session for its owner, marked for a reset.
@@ -1506,19 +1490,20 @@ CALLBACK: NOTICE ( ^u8 ^u8 -- ) ;CALLBACK
    slot LEAVE-OPEN ;
 
 
-: WAIT-OR-ABANDON ( fd n n n -- )
-   {: socket:fd events:n slot:n deadline:n :}
-   socket events deadline [: WAIT-EVENT ;] catch {: code:n :}
-   2drop drop   \ WAIT-EVENT's cells, stale after a caught throw
+: WAIT-OR-ABANDON ( bool fd n n n -- )
+   {: waited:bool socket:fd events:n slot:n deadline:n :}
+   socket events deadline waited [: WAIT-EVENT ;] catch {: code:n :}
+   2drop 2drop   \ WAIT-EVENT's cells, stale after a caught throw
    code 0<> if slot WAIT-FAILED OP-START code throw then ;
 
 
-: WAIT-PROGRESS ( n n -- progress )
+\ Takes and answers whether the operation has waited.
+: WAIT-PROGRESS ( bool n n -- bool progress )
    {: slot:n deadline:n :}
    begin
       slot POLL-SLOT MATCH progress
          waiting OF
-            slot deadline WAIT-OR-ABANDON
+            slot deadline WAIT-OR-ABANDON true
          ENDOF
          connected OF PG-PROGRESS:CONNECTED exit ENDOF
          completed OF PG-PROGRESS:COMPLETED exit ENDOF
@@ -1527,13 +1512,20 @@ CALLBACK: NOTICE ( ^u8 ^u8 -- ) ;CALLBACK
    again ;
 
 
-: WAIT-QUERY ( n n -- n )
+\ One of an operation's several results, the flag as WAIT-PROGRESS's.
+: WAIT-RESULT ( bool n n -- bool n )
    WAIT-PROGRESS MATCH progress
       completed OF RESULT>N ENDOF
       connected OF drop E-EXEC throw ENDOF
       rejected OF drop E-EXEC throw ENDOF
       waiting OF 2drop E-EXEC throw ENDOF
    ;MATCH ;
+
+
+\ An operation's only result.
+: WAIT-QUERY ( n n -- n )
+   {: slot:n deadline:n :}
+   false slot deadline WAIT-RESULT nip ;
 
 
 \ libpq NUL-ends a notification's channel and payload.
@@ -1590,12 +1582,12 @@ CALLBACK: NOTICE ( ^u8 ^u8 -- ) ;CALLBACK
 \ partial message), so the wait goes on until one arrives or the deadline.
 : NOTIFY-WAIT ( n n [ str str -- ] -- bool )
    {: slot:n deadline:n act :}
-   begin deadline LEFT-MS WAIT-MAX min dup 0 > while
-      slot swap READABLE-WITHIN if
+   begin
+      slot deadline LEFT-MS READABLE-WITHIN if
          slot act TAKE-NOTIFIES if true exit then
       then
-   repeat
-   drop false ;
+      deadline LEFT-MS 0=
+   until false ;
 
 
 \ The result entry is claimed before libpq runs, so a claim that throws leaves
@@ -1998,7 +1990,8 @@ public
 
 
 : AWAIT ( connection -- progress )
-   CONN-SLOT NO-DEADLINE WAIT-PROGRESS ;
+   CONN-SLOT {: slot:n :}
+   false slot NO-DEADLINE WAIT-PROGRESS nip ;
 
 
 \ A task retaining a CONNECT-START handle may need to clean it up after AWAIT
@@ -2098,20 +2091,21 @@ private
 
 
 \ Waits on the cancel's socket, which may change between polls.
-: CANCEL-WAIT ( ^u8 n n -- ) {: cancel events:n deadline:n :}
+: CANCEL-WAIT ( bool ^u8 n n -- )
+   {: waited:bool cancel events:n deadline:n :}
    cancel LIB-CANCEL-SOCKET {: socket:n :}
    socket 0 < if cancel LOG:ERROR CANCEL-FAILED E-EXEC throw then
-   socket >FD events deadline WAIT-EVENT 2drop drop ;
+   socket >FD events deadline waited WAIT-EVENT 2drop 2drop ;
 
 
 \ Drives a started cancel to its end. libpq asks for writable readiness before
 \ the first poll.
 : CANCEL-DRIVE ( ^u8 n -- ) {: cancel deadline:n :}
-   AIO:WRITABLE
+   false AIO:WRITABLE
    begin dup 0<> while
       cancel swap deadline CANCEL-WAIT
-      cancel CANCEL-NEXT
-   repeat drop ;
+      true cancel CANCEL-NEXT
+   repeat 2drop ;
 
 
 \ Starts the cancel and drives it to its end or the deadline.
@@ -2167,18 +2161,12 @@ SUMTYPE hold
 \ The next dispatch's time: CANCEL-REPEAT-MS from now, or the deadline first.
 : NEXT-DISPATCH ( n -- n ) {: deadline:n :}
    mono-ns CANCEL-REPEAT-MS TIME:NS-PER-MS * + {: next:n :}
-   deadline NO-DEADLINE = if next exit then
    next deadline min ;
 
 
 \ A hint wakes the park early and it parks again; a halt ends the task here.
 : PARK ( n -- ) {: at:n :}
    begin at TASK:WAIT-UNTIL while 0 TASK:HALT-UNWIND repeat ;
-
-
-: PASSED? ( n -- bool ) {: deadline:n :}
-   deadline NO-DEADLINE = if false exit then
-   deadline LEFT-MS 0= ;
 
 
 : PARK-STEP ( connection n n bool n -- hold )
@@ -2208,32 +2196,10 @@ SUMTYPE hold
 public
 
 
-\ CANCEL asks the server to stop the statement pending, or being sent, on a
-\ connection when it is called, from any task, the owner's or another: with
-\ none pending, the connection connecting or closed, its cancel object not
-\ made at connect (logged then), or another task's cancel of it under way, it
-\ does nothing. Otherwise it holds until that statement ends, sending the
-\ request again every CANCEL-REPEAT-MS while the statement is pending, and the
-\ owner's statement fails with SQLSTATE 57014 unless it ends first; the
-\ connection stays usable. A WITH-PIPELINE is one such statement from its
-\ first send to its Sync's result: a request the server ignores between
-\ statements is sent again, and the server skips every statement after the
-\ one that fails. The owner's own CANCEL sends its first request, then
-\ holds until the statement's first result has arrived, a script's first
-\ statement's, which it leaves to the owner's next read; it closes a connection
-\ lost meanwhile and throws E-LOST, as that read would. It keeps the cancel
-\ object the owner made at connect for the whole hold and dispatches through
-\ it, never through the owner's PGconn, giving it back on every exit, a halt's
-\ unwind included.
-\ It waits in the calling task through AIO and TASK:WAIT-UNTIL, never blocking
-\ its thread: ms bounds the whole hold from when CANCEL starts, 0 sets no bound
-\ and one outside 0..WAIT-MAX ms is E-BOUND. Past the bound it throws
-\ E-DEADLINE. It cannot undo a statement the server already completed, and a
-\ cancel that crosses the statement's end may stop the owner's next one. A
-\ failed dispatch throws E-EXEC; either throw leaves the connection open, and a
-\ request already sent may still stop its statement.
+\ Holds until the pending statement ends, for the owner until its first result
+\ arrives. A cancel crossing the statement's end may stop the owner's next one.
 : CANCEL ( connection ms -- ) {: handle:connection bound:ms :}
-   bound BOUND>N DEADLINE-AFTER {: deadline:n :}
+   bound TIME:DEADLINE {: deadline:n :}
    handle NAMED-SLOT {: slot:n :}
    slot NO-CONN = if exit then
    slot CANCEL-TAKE {: held:n :}
@@ -2363,6 +2329,7 @@ STRUCTURE pipe DERIVE addr
    FIELD handle connection
    FIELD slot n
    FIELD deadline n
+   FIELD waited bool
    FIELD staged ^VEC:vector<staged>
    FIELD offsets ^VEC:vector<n>
    FIELD head n
@@ -2505,7 +2472,9 @@ STRUCTURE pipe DERIVE addr
    p PIPE-SLOT @ {: slot:n :}
    slot CONN-PG@ LIB-SOCKET {: socket:n :}
    socket 0 < if slot PIPE-LOST then
-   socket >FD events p PIPE-DEADLINE @ WAIT-EVENT 2drop drop ;
+   socket >FD events p PIPE-DEADLINE @ p PIPE-WAITED @
+   WAIT-EVENT 2drop 2drop
+   true p PIPE-WAITED ! ;
 
 
 : PIPE-READY ( ^pipe -- ) {: p :}
@@ -2678,6 +2647,7 @@ FSM:DEFINE DRAIN-PIPE ( ^pipe ) drain drain-event
      [ R origin PG:result -- R PG:result ] -- R )
    {: p handle:connection v body :}
    NO-FAILURE p PIPE-FAILED !
+   false p PIPE-WAITED !
    [: p handle v PIPE-OPEN
       p PIPE-COUNT 0<> if
          p PIPE-SEND
@@ -2754,32 +2724,23 @@ public
    slot OP-DEADLINE {: deadline:n :}
    slot RESET-STAGED
    slot s" " s PREPARE-SEND
-   slot deadline WAIT-QUERY {: prepared:n :}
+   false slot deadline WAIT-RESULT {: waited:bool prepared:n :}
    prepared RESULT-SLOT {: res:n :}
    res RESULT-STATUS PGRES-COMMAND-OK <> if
       prepared body RESULT-SCOPE
    else
       res CLEAR-SLOT
       slot DESCRIBE-START
-      slot deadline WAIT-QUERY body RESULT-SCOPE
+      waited slot deadline WAIT-RESULT nip body RESULT-SCOPE
    then ;
 
 
-\ DEADLINE! bounds every later WITH- scope's operation and transaction verb on
-\ the connection: each operation's whole wait ends that many milliseconds after
-\ it starts; one in flight keeps the deadline it started with. 0, the default,
-\ sets no bound; a bound outside 0..$7FFFFFFF ms is E-BOUND. CONNECT, AWAIT,
-\ NOTIFIED? and NOTIFIED are not bounded. On expiry the operation throws
-\ E-DEADLINE and, but in a COPY, the connection stays open, marked for a reset
-\ (LEAVE-OPEN), its statement running on until the owner's CLOSE cancels it.
-\ While the bound is nonzero, every close but an explicit CLOSE - a transport
-\ failure, a failed ROLLBACK, a lost COPY step - finishes it without the
-\ cancel, as ABANDON does, since a cancel to an unreachable server would
-\ stretch the bound; the primary exception stands.
+\ Bounds the whole wait of each later operation from its start, but not CONNECT,
+\ AWAIT or the NOTIFIED words. An expiry sends the server no cancel.
 : DEADLINE! ( connection ms -- )
    {: handle:connection bound:ms :}
    handle CONN-SLOT {: slot:n :}
-   bound BOUND>N slot BOUND! ;
+   bound MS>N slot BOUND! ;
 
 
 : DEADLINE@ ( connection -- ms )
@@ -2792,15 +2753,10 @@ private
 : WAIT-NOTIFIES ( connection ms [ str str -- ] -- bool )
    {: handle:connection timeout:ms act :}
    handle OP-SLOT {: slot:n :}
-   timeout MS>N {: limit:n :}
-   limit 0 < if E-BOUND throw then
    slot IDLE-CHECK
    slot CONN-PG@ LIB-TRANSACTION-STATUS {: status:n :}
    status TRANS-INTRANS = status TRANS-INERROR = or if E-TRANSACTION throw then
-   mono-ns {: now:n :}
-   MEM-MAX-N {: latest:n :}
-   limit latest now - TIME:NS-PER-MS / > if latest else now limit TIME:NS-PER-MS * + then
-   {: deadline:n :}
+   timeout TIME:DEADLINE {: deadline:n :}
    slot act TAKE-NOTIFIES if true exit then
    slot deadline act NOTIFY-WAIT ;
 
@@ -2810,15 +2766,8 @@ private
 public
 
 
-\ NOTIFIED? waits up to ms for a notification on a connection that ran LISTEN;
-\ 0 reads only what has arrived, including what libpq queued during earlier
-\ operations. It takes every notification queued, so one answer covers several
-\ NOTIFYs, and keeps neither channel nor payload. It waits through AIO:AWAIT,
-\ so it ends at a TASK:HALT. A connecting or pending
-\ connection is E-STATEMENT; one inside a transaction, which holds
-\ notifications back until it ends, is E-TRANSACTION; a negative ms is E-BOUND.
-\ A failed read closes the connection and throws E-LOST; a readiness wait AIO
-\ rejects throws E-EXEC, or AIO's own code, and leaves it open.
+\ One true covers every notification queued, those libpq took during earlier
+\ operations included; the server holds them back inside a transaction.
 : NOTIFIED? ( connection ms -- bool )
    [: FORGET-NOTE ;] WAIT-NOTIFIES ;
 
@@ -2884,10 +2833,10 @@ private
 : RESET-SESSION ( connection -- ) {: handle:connection :}
    handle CONN-SLOT {: slot:n :}
    0 slot DIRTY!
-   0 slot BOUND!
+   TIME:FOREVER MS>N slot BOUND!
    slot construct exchange copying EXCHANGE? if E-STATEMENT throw then
    slot EXCHANGE@ IN-FLIGHT? if
-      handle 0 >MS CANCEL
+      handle TIME:FOREVER CANCEL
       slot NO-DEADLINE WAIT-QUERY RESULT-SLOT CLEAR-SLOT
    then
    handle ROLLBACK

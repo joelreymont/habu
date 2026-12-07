@@ -466,7 +466,7 @@ $300000 constant BIG-U
    {: conn:TCP4:connection :}
    HELD TASK:SIGNAL-SEM
    TURN TASK:SIGNAL-SEM
-   conn [: TCP4:CONNECTION-FD AIO:READABLE -1 >MS AIO:WAIT-READY ;]
+   conn [: TCP4:CONNECTION-FD AIO:READABLE TIME:FOREVER AIO:WAIT-READY ;]
    [: TURN TASK:WAIT-SEM ;] finally
    MATCH AIO:readiness
       ready OF drop ENDOF

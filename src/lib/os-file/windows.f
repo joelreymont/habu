@@ -49,6 +49,7 @@ require src/lib/ffi-abi.f
 require src/lib/le.f
 require src/lib/memory.f
 require src/lib/utf16.f
+require src/lib/time.f
 
 package OS-FILE
 
@@ -2095,7 +2096,8 @@ public
 4 constant O-NONBLOCK
 1030 constant F-DUPFD-CLOEXEC
 
-\ The longest wait POLL takes: WaitForMultipleObjects counts a DWORD of ms.
+\ The longest wait one pass of POLL takes: WaitForMultipleObjects counts a
+\ DWORD of ms.
 $7FFFFFFF constant MAX-POLL-MS
 
 \ The words below answer as the POSIX form's do: the result, or the errno
@@ -2372,10 +2374,11 @@ CAST: >FLAG ( ^n -- ^bool )
 
 1000000 constant NS-PER-MS
 
-\ The ms left before the mono-ns deadline, rounded up; INFINITE for none.
+\ The ms left before the mono-ns deadline, rounded up and at most
+\ MAX-POLL-MS, so a longer wait runs in passes; INFINITE for none.
 : LEFT-MS ( n -- n ) {: deadline :}
-   deadline 0 < if INFINITE exit then
-   deadline mono-ns - 0 max NS-PER-MS 1- + NS-PER-MS / ;
+   deadline MEM-MAX-N = if INFINITE exit then
+   deadline mono-ns - 0 max NS-PER-MS 1- + NS-PER-MS / MAX-POLL-MS min ;
 
 \ Waits up to ms for an armed read, write or process to end: 0 or the errno.
 : WAIT-ARMED ( n -- n ) {: ms :}
@@ -2399,16 +2402,11 @@ CAST: >FLAG ( ^n -- ^bool )
    0 false ;
 
 public
-\ poll(2) over n struct pollfd rows in its layout, waiting at most n ms, or
-\ without end for a negative n or one whose deadline no cell holds. A pipe's
-\ read end PIPE made, and a write end whose write is in flight, is waited on; a
-\ process HANDLE is readable once the process ended; a file or device is always
-\ ready.
+\ poll(2) over n struct pollfd rows: a pipe end PIPE made waits for data or for its
+\ write in flight; a process HANDLE is ready once it ended; a file or device always is.
 : POLL ( ^u8 n n -- n ) {: fds:^ nfds ms :}
    REAP
-   mono-ns {: now :}
-   ms 0 < ms MEM-MAX-N now - NS-PER-MS / > or if -1 else ms NS-PER-MS * now + then
-   {: deadline :}
+   ms >MS TIME:DEADLINE {: deadline :}
    begin fds nfds deadline POLL-PASS 0= while drop repeat ;
 
 \ The bytes a read of the pipe takes without waiting: PeekNamedPipe's

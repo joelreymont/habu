@@ -63,7 +63,7 @@ TASK:MIN-STACK TASK:TASK HALTEE
    TRUE-PATH [:
       PROCESS-PTY:ALIVE? TTRUE
       PROCESS-PTY:LAUNCH
-      -1 PROCESS-PTY:AWAIT TTRUE
+      TIME:FOREVER MS>N PROCESS-PTY:AWAIT TTRUE
       PROCESS-PTY:TARGET SAVE-TGT
    ;] PROCESS-PTY:WITH-TARGET
    TGT-PID @ SIG-PROBE kill-errno ESRCH# negate T= ;
@@ -202,8 +202,8 @@ defer NEST ( process-pty-handle -- process-pty-handle )
    SIGNAL-BYTES @ 64 100 PROCESS-PTY:AWAIT-BYTES {: quiet:n :}
    mono-ns started - {: elapsed:n :}
    PROCESS-PTY:LAUNCH
-   \ A negative timeout is POLL's own unbounded wait, signals or not.
-   SIGNAL-BYTES @ 64 -1 PROCESS-PTY:AWAIT-BYTES drop
+   \ An endless window: POLL waits through signals.
+   SIGNAL-BYTES @ 64 TIME:FOREVER MS>N PROCESS-PTY:AWAIT-BYTES drop
    prof-off
    quiet 0 T=
    elapsed 90000000 >= TTRUE
@@ -253,7 +253,7 @@ defer NEST ( process-pty-handle -- process-pty-handle )
 
 : HIGH-FD-BODY ( process-pty-handle -- process-pty-handle )
    PROCESS-PTY:LAUNCH
-   begin HIGH-BYTES @ 64 -1 PROCESS-PTY:AWAIT-BYTES 0 < until ;
+   begin HIGH-BYTES @ 64 TIME:FOREVER MS>N PROCESS-PTY:AWAIT-BYTES 0 < until ;
 
 : HIGH-FD-CLOSED ( -- )
    s" dup2 copies standard output to descriptor 1500" T-LABEL
@@ -278,7 +278,7 @@ variable OUTER-PID   variable INNER-PID
 : EMPTY-INNER ( process-pty-handle -- process-pty-handle )
    PROCESS-PTY:TARGET PID>N INNER-PID !
    PROCESS-PTY:LAUNCH
-   begin EMPTY-BYTES @ 64 -1 PROCESS-PTY:AWAIT-BYTES 0 < until ;
+   begin EMPTY-BYTES @ 64 TIME:FOREVER MS>N PROCESS-PTY:AWAIT-BYTES 0 < until ;
 
 : EMPTY-OUTER ( process-pty-handle -- process-pty-handle )
    PROCESS-PTY:TARGET PID>N OUTER-PID !

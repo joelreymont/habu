@@ -1297,17 +1297,12 @@ CAST: >VEC-CELL ( ^u8 -- ^^VEC:vector<u8> )
       compaction OF c COMPACT-URL$ ENDOF
    ;MATCH ;
 
-: DIMS-DEADLINE? ( n n -- )
-   {: dims:n deadline:n :}
+: DIMS? ( n -- )
+   {: dims:n :}
    dims 0 <= if
       s" an embedding dimension count of 1 or more"
       dims FMT:INT$
       s" pass the length of the model's vectors" CONFIG-REJECT
-   then
-   deadline 0 <= deadline CURL:MAX-TIMEOUT > or if
-      s" an embedding deadline of 1 to CURL:MAX-TIMEOUT ms"
-      deadline FMT:INT$
-      s" pass the ms that may end each embedding call" CONFIG-REJECT
    then ;
 
 : DIMS-DEADLINE! ( n n ^call -- )
@@ -1533,7 +1528,7 @@ public
 : EMBEDDING-MODEL! ( str n n ^call -- )
    {: s:str dims:n deadline:n c :}
    c REQUIRE-REST
-   dims deadline DIMS-DEADLINE?
+   dims DIMS?
    s s" EMBEDDING-MODEL!'s model" c EMBED-BUF REPLACE-SOME
    dims deadline c DIMS-DEADLINE!
    construct call-kind embed c REPLAYED? if
@@ -1803,7 +1798,7 @@ public
 : OLLAMA! ( str str str n n ^call -- )
    {: endpoint:str model:str identity:str dims:n deadline:n c :}
    c REQUIRE-REST
-   dims deadline DIMS-DEADLINE?
+   dims DIMS?
    endpoint BASE-URL? 0= if
       s" OLLAMA!'s http or https endpoint with no trailing slash, userinfo, query or fragment"
       endpoint

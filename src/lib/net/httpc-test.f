@@ -722,7 +722,7 @@ TASK:MIN-STACK TASK:TASK SERVER-TASK
 : TEST-TIMEOUT ( -- )
    construct script silent BEGIN-CASE
    LINK s" GET" s" /case" HTTPC:REQUEST
-   LINK 0 SHORT-STALL-MS HTTPC:DEADLINES!
+   LINK TIME:FOREVER MS>N SHORT-STALL-MS HTTPC:DEADLINES!
    TIME:MONO-NS {: started:n :}
    LINK s" " HTTPC:SEND  WIDE-SPAN READ-ALL
    s" a server that answers nothing fails `timeout` at the stall" T-LABEL
@@ -735,7 +735,7 @@ TASK:MIN-STACK TASK:TASK SERVER-TASK
 : TEST-TOTAL ( -- )
    construct script trailer BEGIN-CASE
    LINK s" GET" s" /case" HTTPC:REQUEST
-   LINK PAST-MS 0 HTTPC:DEADLINES!
+   LINK PAST-MS TIME:FOREVER MS>N HTTPC:DEADLINES!
    LINK s" " HTTPC:SEND
    WRITTEN 1 SERVER-TASK TEST-WAIT:FOR-CELL
    s" the whole answer reaches the client" T-LABEL
@@ -744,6 +744,43 @@ TASK:MIN-STACK TASK:TASK SERVER-TASK
    WIDE-SPAN READ-ALL
    s" an answer read after the total deadline fails `timeout`" T-LABEL
    HTTPC-FAULT:TIMEOUT true FAULT-IS
+   END-CASE ;
+
+\ Whether the conn's socket holds SECOND$ whole, read without taking it.
+: SECOND-HELD? ( -- bool )
+   LINK HTTPC-TEST:FD PEEK-BUF REQ-CAP PEEK-FLAGS PEEK-CALL
+   SECOND$ STR:LEN = ;
+
+: ASK-PASSED ( -- )
+   s" GET" s" /case" PREPARE
+   LINK 0 TIME:FOREVER MS>N HTTPC:DEADLINES!
+   LINK s" " HTTPC:SEND ;
+
+\ A kept connection neither dials nor waits to write, so the receive is the
+\ exchange's first wait.
+: TEST-PASSED-TOTAL ( -- )
+   construct script reuse BEGIN-CASE
+   ASK WIDE-SPAN READ-ALL
+   ASK-PASSED
+   [: SECOND-HELD? ;] TEST-WAIT:POLL
+   WIDE-SPAN READ-ALL
+   s" an answer already held is taken at a total of 0" T-LABEL
+   200 s" second" ANSWER-IS
+   construct script silent SCRIPT !
+   ASK-PASSED WIDE-SPAN READ-ALL
+   s" no answer at a total of 0 fails `timeout`" T-LABEL
+   HTTPC-FAULT:TIMEOUT true FAULT-IS
+   s" ... all on the one connection" T-LABEL
+   ACCEPTS @ 1 T=
+   END-CASE ;
+
+: TEST-ENDLESS ( -- )
+   construct script sized BEGIN-CASE
+   s" GET" s" /case" PREPARE
+   LINK TIME:FOREVER MS>N dup HTTPC:DEADLINES!
+   LINK s" " HTTPC:SEND  WIDE-SPAN READ-ALL
+   s" an exchange with an endless total and stall completes" T-LABEL
+   200 ALPHABET$ ANSWER-IS
    END-CASE ;
 
 : MALFORMED-BY ( script str -- ) {: sc:script s:str :}
@@ -915,7 +952,7 @@ variable TRUST-U
    construct script silent SCRIPT-IS
    s" localhost" s" ca.pem" PORT-CELL @ ROOM-CAP BEGIN-HTTPS-AT
    LINK s" GET" s" /" HTTPC:REQUEST
-   LINK 0 SHORT-STALL-MS HTTPC:DEADLINES!
+   LINK TIME:FOREVER MS>N SHORT-STALL-MS HTTPC:DEADLINES!
    TIME:MONO-NS {: started:n :}
    LINK s" " HTTPC:SEND  WIDE-SPAN READ-ALL
    s" a handshake the peer never answers fails `timeout` at the stall"
@@ -994,7 +1031,7 @@ variable TRUST-U
    s" localhost" s" ca.pem" BEGIN-HTTPS
    FD:PIPE-PAIR {: r:fd w:fd :}
    LINK s" GET" s" /" HTTPC:REQUEST
-   LINK 0 SHORT-STALL-MS HTTPC:DEADLINES!
+   LINK TIME:FOREVER MS>N SHORT-STALL-MS HTTPC:DEADLINES!
    LINK s" " HTTPC:SEND
    s" TLS 1.3 session tickets reach the socket before any answer" T-LABEL
    AWAIT-INPUT TTRUE
@@ -1170,7 +1207,7 @@ TASK:MIN-STACK TASK:TASK RELAY-TASK
    begin
       client TCP4:CONNECTION-FD FD:POLLIN 0 >IDX PROCESS:PFD-AT!
       server TCP4:CONNECTION-FD FD:POLLIN 1 >IDX PROCESS:PFD-AT!
-      2 -1 >MS PROCESS:POLL drop
+      2 TIME:FOREVER PROCESS:POLL drop
       0 >IDX PROCESS:PFD-REVENTS 0<> if
          client server FROM-CLIENT 0= if exit then
       then
@@ -1291,6 +1328,8 @@ public
    TEST-CUT
    TEST-TIMEOUT
    TEST-TOTAL
+   TEST-PASSED-TOTAL
+   TEST-ENDLESS
    TEST-MALFORMED
    TEST-OVERSIZE
    TEST-REJECTED

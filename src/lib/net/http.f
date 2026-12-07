@@ -45,7 +45,6 @@ $100000 constant TASK-STACK
 $C8 constant LINGER-MS            \ how long a rejected peer may still be sending
 $100 constant LINGER-CAP          \ bytes one drain read takes from a lingering peer
 $C8 constant STOP-MARGIN-MS       \ scheduling slack and one window's parse
-$7FFFFFFF constant MAX-BODY-TIMEOUT-MS  \ TCP4's largest READABLE-WITHIN? poll
 \ The listener's pause after an accept it could not serve; STOP's kill waits
 \ it out.
 $C8 constant ACCEPT-PAUSE-MS
@@ -278,7 +277,7 @@ private
 \ still sending reads the answer instead of a reset. The caller closes after.
 : LINGER ( TCP4:connection SPAN:span<u8> -- ) {: conn:TCP4:connection room :}
    conn TCP4:SENDING TCP4:SHUTDOWN DROP-STATUS
-   LINGER-MS DEADLINE-AT {: deadline:n :}
+   LINGER-MS >MS TIME:DEADLINE {: deadline:n :}
    begin
       mono-ns deadline > if exit then   \ a sending peer is always readable
       conn deadline WAIT-READABLE 0= if exit then
@@ -673,7 +672,7 @@ private
 \ The poll stands until a connection is pending: a stop reaches the listener
 \ through its wake poll.
 : ARM-ACCEPT ( -- )
-   LISTENER@ TCP4:LISTENER-FD AIO:READABLE -1 >MS AIO:POLL
+   LISTENER@ TCP4:LISTENER-FD AIO:READABLE TIME:FOREVER AIO:POLL
    {: t:AIO:ticket :}
    t ACCEPT-TAG LISTENING AIO:GROUP+
    t ACCEPT-TICKET !
@@ -1056,7 +1055,7 @@ public
 \ connection is closed plainly, so a peer still sending reads a reset.
 : BODY-TIMEOUT! ( n -- ) {: ms:n :}
    NOT-RUNNING
-   ms 0 < ms MAX-BODY-TIMEOUT-MS > or if E-CAPACITY throw then
+   ms 0 < if E-CAPACITY throw then
    ms BODY-TIMEOUT-MS ! ;
 
 : BODY-TIMEOUT ( -- n )

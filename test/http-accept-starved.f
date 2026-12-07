@@ -20,6 +20,7 @@ require src/lib/net/tcp4.f
 require src/lib/net/http.f
 require src/lib/net/http-arena.f
 require src/lib/test/fd-limit.f
+require src/lib/time.f
 
 package HTTP-ACCEPT-STARVED-TEST
 
@@ -171,7 +172,7 @@ variable BASELINE
 \ and leaves its errno in READ-ERRNO.
 : ANSWER$ ( TCP4:connection -- str ) {: conn:TCP4:connection :}
    0 READ-ERRNO !
-   conn -1 >MS TCP4:READABLE-WITHIN?
+   conn TIME:FOREVER TCP4:READABLE-WITHIN?
    MATCH TCP4:ready-result
       ready OF ENDOF
       idle OF ENDOF

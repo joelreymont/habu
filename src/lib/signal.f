@@ -31,10 +31,11 @@
 \ back to itself, the Windows one declines it and Windows' default runs.
 
 s" src/lib/error.f" required
-s" src/lib/process.f" required                \ PROCESS:NO-FD and the deadline of a WAIT
+s" src/lib/process.f" required                \ PROCESS:NO-FD
 s" src/lib/fd.f" required                     \ FD:PIPE, the close-on-exec self-pipe, FD:NONBLOCK! and FD:POLLIN
 s" src/lib/aio.f" required                    \ the WAIT window's POLL and AWAIT
 s" src/lib/task.f" required                   \ TASK:+USER carries the staging span, TASK:SELF-N the owner
+require src/lib/time.f                        \ the deadline of a WAIT
 require src/lib/os-file.f
 require src/lib/fs.f
 require src/lib/os-process.f                 \ the host's signal calls
@@ -343,17 +344,18 @@ public
    NEED-READY
    0 >MS READABLE-WITHIN? ;
 
-\ The next signal number, or `timeout` once ms has passed; a negative ms or
-\ TIME:FOREVER waits without end.
+\ The next signal number, or `timeout` once ms has passed; an ms of 0 or less
+\ checks once, and TIME:FOREVER waits without end.
 : WAIT ( ms -- signal-result )
    {: window:ms :}
    NEED-READY
-   window PROCESS:DEADLINE-AT {: deadline :}
+   window TIME:DEADLINE {: deadline :}
    begin
-      window MS>N 0 < if window else deadline PROCESS:LEFT-MS then
+      deadline PROCESS:LEFT-MS
       READABLE-WITHIN? 0= if SIGNAL-SIGNAL--RESULT:TIMEOUT exit then
       SIGNO@ dup SIGNO-REJECTED <> if SIGNAL-SIGNAL--RESULT:SIGNAL exit then
       drop
+      deadline mono-ns <= if SIGNAL-SIGNAL--RESULT:TIMEOUT exit then
    again ;
 
 \ No stub that may write runs once this returns. The fence orders DISARM before the reads of

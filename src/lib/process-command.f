@@ -3,12 +3,12 @@
 \ CMD:command naming it and releases the context with everything it grew when
 \ the body returns or throws. Every member grows; no caller-visible ceiling.
 \ No word writes the process-wide argv/env staging: a run spawns from the
-\ context's own vectors. In a run, a rejected path, deadline or closed placed
-\ fd throws before CAPTURE-RESET forgets the last run; from the reset on,
-\ RUN-DONE keeps every throw. CHECK-PLACED also runs before CAPTURE opens the
-\ capture pipes, which could take a closed placed fd's number and hand the
-\ child a capture pipe in its place. RUNNING is cleared on every path out of a
-\ run, so no task entry keeps a context's address past it.
+\ context's own vectors. In a run, a rejected path or closed placed fd throws
+\ before CAPTURE-RESET forgets the last run; from the reset on, RUN-DONE keeps
+\ every throw. CHECK-PLACED also runs before CAPTURE opens the capture pipes,
+\ which could take a closed placed fd's number and hand the child a capture
+\ pipe in its place. RUNNING is cleared on every path out of a run, so no task
+\ entry keeps a context's address past it.
 \ STORAGE CLASS. TASK-LOCAL.
 require src/lib/error.f
 require src/lib/memory.f
@@ -427,11 +427,6 @@ private
    h INHERIT @ 0<> if h INHERIT-DEFAULTS h INHERIT-PARENT then
    NULL-PTR h ENVP-VEC @ VEC:PUSH ! ;
 
-: CHECK-RUN ( str ms -- )
-   {: path:str timeout:ms :}
-   path PROC-ARGV-CHECK-PATH
-   timeout MS>N 0 < if E-PROC-TIMEOUT throw then ;
-
 
 : PAIRS ( ^n -- n ) PLACED @ VEC:COUNT 2 / ;
 
@@ -535,7 +530,7 @@ private
    {: h:^ path:str timeout:ms :}
    h CANCEL-FD @ >FD {: cancel:fd :}
    PROCESS:NO-FD h CANCEL-FD !
-   path timeout CHECK-RUN
+   path PROC-ARGV-CHECK-PATH
    h CHECK-PLACED
    h path PREPARE
    h CAPTURE-RESET
@@ -557,9 +552,8 @@ public
 
 \ Run the prepared command at path, feed it the stdin and capture both streams
 \ whole; a deadline-killed run answers PROCESS-ENDING:TIMEOUT. A spawn failure, a
-\ rejected path, deadline or placed fd and cancellation throw their own codes; a
-\ path, deadline or closed placed fd rejected before the run leaves the previous
-\ outcome in place.
+\ rejected path or placed fd and cancellation throw their own codes; a path or
+\ closed placed fd rejected before the run leaves the previous outcome in place.
 : RUN-OUTCOME ( CMD:command str ms -- CMD:command PROCESS:ending )
    {: path:str timeout:ms :}
    CTX {: h:^ :}

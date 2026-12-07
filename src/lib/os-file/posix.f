@@ -248,7 +248,7 @@ public
 : F-DUPFD-CLOEXEC ( -- n )
    HB-TARGET-LINUX? if 1030 else 67 then ;
 
-\ The longest wait POLL takes, poll(2)'s int milliseconds.
+\ The longest wait one poll(2) call takes: Darwin's timeout is an int of ms.
 $7FFFFFFF constant MAX-POLL-MS
 
 private
@@ -271,8 +271,16 @@ public
 \ makes alike.
 : PIPE-TO-CHILD ( -- n n n ) pipe ;
 
-\ poll(2) over n struct pollfd records in its layout, waiting at most n ms.
-: POLL ( ^u8 n n -- n ) poll ;
+\ poll(2) over n struct pollfd records in its layout, waiting at most n ms: a
+\ window of 0 or less checks once, and a longer one than MAX-POLL-MS waits in
+\ parts. A count or an error, -EINTR included, ends it.
+: POLL ( ^u8 n n -- n )
+   {: fds:^ nfds:n ms:n :}
+   ms 0 max begin {: left:n :}
+      fds nfds left MAX-POLL-MS min poll {: rc:n :}
+      rc 0<> left MAX-POLL-MS <= or if rc exit then
+      left MAX-POLL-MS -
+   again ;
 
 private
 \ FIONREAD: Linux asm-generic/ioctls.h on every arch, Darwin sys/filio.h.

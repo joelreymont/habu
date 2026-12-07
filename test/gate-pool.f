@@ -559,16 +559,16 @@ TYPED-VARIABLE GT-POOL-TABLE ^VEC:vector<^child>
 : GT-POOL-ASK-END ( ^child fd -- ) {: c:^ w:fd :}
    c GT-POOL-CATCHES-TERM? 0= if exit then
    c CHILD:PID @ SIGNAL:SIGTERM PROCESS:KILL-RAW drop
-   GT-POOL-GRACE-MS >MS PROCESS:DEADLINE-AT {: deadline:n :}
+   GT-POOL-GRACE-MS >MS TIME:DEADLINE {: deadline:n :}
    w FD:POLLIN PROCESS:PFD!
-   1 GT-POOL-GRACE-MS deadline PROCESS:POLL-RESTART drop ;
+   1 deadline PROCESS:POLL-RESTART drop ;
 
 \ The live phase: true at the child's exit, false at the end pipe's end of file,
 \ the child's grace over.
 : GT-POOL-WATCH ( ^child fd -- bool ) {: c:^ w:fd :}
    w FD:POLLIN 0 >IDX PROCESS:PFD-AT!
    GT-POOL-END-RD @ >FD FD:POLLIN 1 >IDX PROCESS:PFD-AT!
-   2 -1 0 PROCESS:POLL-RESTART 0 < if E-PROC-OUTPUT throw then
+   2 TIME:FOREVER TIME:DEADLINE PROCESS:POLL-RESTART 0 < if E-PROC-OUTPUT throw then
    c GT-POOL-ENDED
    0 >IDX PROCESS:PFD-REVENTS 0<> if true exit then
    c w GT-POOL-ASK-END

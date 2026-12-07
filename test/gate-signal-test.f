@@ -19,6 +19,7 @@ require src/lib/fs.f
 require src/lib/fs-list.f
 require src/lib/fs-mutate.f
 require src/lib/process.f
+require src/lib/time.f
 require src/lib/process-argv.f
 require src/lib/process-env.f
 require src/lib/process-fork.f
@@ -255,12 +256,12 @@ variable READ-U
    s" GATE_SIGNAL_LIFE" LIFE$ PROC-ENV+ ;
 
 \ TRUE once fd has bytes to read or has reached end of file, FALSE when ms ran
-\ out first, a negative ms none. A failed poll, or a descriptor the poll
-\ reports broken, is no answer: it throws E-PROC-OUTPUT.
+\ out first. A failed poll, or a descriptor the poll reports broken, is no
+\ answer: it throws E-PROC-OUTPUT.
 : READY-WITHIN? ( n n -- bool )
    {: fd:n ms:n :}
    fd >FD FD:POLLIN PROCESS:PFD!
-   1 ms ms >MS PROCESS:DEADLINE-AT PROCESS:POLL-RESTART {: rc:n :}
+   1 ms >MS TIME:DEADLINE PROCESS:POLL-RESTART {: rc:n :}
    rc 0 < if E-PROC-OUTPUT throw then
    0 >IDX TEST-FIFO:BROKEN? if E-PROC-OUTPUT throw then
    rc 0 > ;
@@ -278,9 +279,9 @@ variable READ-U
    repeat
    true ;
 
-\ End of file within ms, a negative ms none: nothing under the subject holds
-\ the write end. FALSE when ms ran out first, which the zero-time probe of an
-\ ignored signal expects. A failed read or poll throws E-PROC-OUTPUT.
+\ End of file within ms: nothing under the subject holds the write end. FALSE
+\ when ms ran out first, which the zero-time probe of an ignored signal
+\ expects. A failed read or poll throws E-PROC-OUTPUT.
 : GONE-WITHIN? ( n -- bool )
    {: ms:n :}
    FIFO-DONE @ if true exit then
@@ -433,7 +434,7 @@ variable ENTRY-AT                    \ where ENV-TEXT's current entry starts
    REPORTED# 0 ?do
       i REPORTED-SAME? if i REPORTED PROCESS:SIGKILL PROCESS:KILL-RAW drop then
    loop
-   -1 GONE-WITHIN? drop ;
+   TIME:FOREVER MS>N GONE-WITHIN? drop ;
 
 \ The two claims that outlive the subject, asked of whichever process ended the
 \ suite: nothing holds the FIFO, and the engines that reported are gone.

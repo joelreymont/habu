@@ -1094,7 +1094,7 @@ LOCK TASK:FACILITY-INIT
 \ A socket's poll carries no deadline, so it costs one AIO record: the task's
 \ one timer bounds it (BOUND).
 : ARM ( n n -- ) {: idx:n mask:n :}
-   idx LINK @ TCP4:CONNECTION-FD mask -1 >MS AIO:POLL {: t:AIO:ticket :}
+   idx LINK @ TCP4:CONNECTION-FD mask TIME:FOREVER AIO:POLL {: t:AIO:ticket :}
    t idx WAITERS AIO:GROUP+
    t idx TICKET !
    mask idx ARMED ! ;

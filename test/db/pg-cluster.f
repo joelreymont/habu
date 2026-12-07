@@ -9,6 +9,7 @@ require src/lib/fmt.f
 require src/lib/fs.f
 require src/lib/fs-mutate.f
 require src/lib/process.f
+require src/lib/time.f
 require src/lib/process-argv.f
 require src/lib/process-env.f
 require src/lib/process-tree.f
@@ -155,12 +156,12 @@ false STOPPED !
    OUT n >str type ;
 
 
-\ A negative ms waits with no deadline. macOS cannot watch a process that has
-\ already exited and answers -1, so a process with no watch has ended.
+\ macOS cannot watch a process that has already exited and answers -1, so a
+\ process with no watch has ended.
 : GONE-WITHIN? ( n n -- bool ) {: watch:n ms:n :}
    watch 0 < if true exit then
    watch >FD FD:POLLIN PROCESS:PFD!
-   1 ms ms >MS PROCESS:DEADLINE-AT PROCESS:POLL-RESTART 0 > ;
+   1 ms >MS TIME:DEADLINE PROCESS:POLL-RESTART 0 > ;
 
 : CLOSE-WATCH ( ^n -- ) {: p:^ :}
    p @ 0 >= if p @ close then
@@ -362,15 +363,14 @@ false STOPPED !
    msg EXIT-STATUS:FAILURE die ;
 
 \ A caught signal is answered here.
-\ A negative ms waits with no deadline, and the answer is then always true.
+\ TIME:FOREVER waits with no deadline, and the answer is then always true.
 : ENDED-WITHIN? ( n n -- bool ) {: watch:n ms:n :}
    watch 0 < if true exit then
-   ms >MS PROCESS:DEADLINE-AT {: deadline:n :}
+   ms >MS TIME:DEADLINE {: deadline:n :}
    begin
       watch >FD FD:POLLIN 0 >IDX PROCESS:PFD-AT!
       SIGNAL:FD FD:POLLIN 1 >IDX PROCESS:PFD-AT!
-      ms 0 < if ms else deadline PROCESS:LEFT-MS MS>N then {: left:n :}
-      2 left deadline PROCESS:POLL-RESTART {: rc:n :}
+      2 deadline PROCESS:POLL-RESTART {: rc:n :}
       rc 0 < if E-PROC-OUTPUT throw then
       rc 0= if false exit then
       1 >IDX PROCESS:PFD-REVENTS 0<> if SIGNAL-CHECK then
@@ -380,7 +380,7 @@ false STOPPED !
 
 : INITDB-RUN ( -- )
    INITDB-SPAWN
-   INITDB-WATCH @ -1 ENDED-WITHIN? drop
+   INITDB-WATCH @ TIME:FOREVER MS>N ENDED-WITHIN? drop
    INITDB-REAP
    s" initdb" EXITED-0? if exit then
    INITDB-LOG$ SHOW-LOG
@@ -407,7 +407,7 @@ false STOPPED !
 \ ends the run.
 : RUN-FILE ( str -- bool ) {: file:str :}
    file CASE-SPAWN
-   CASE-WATCH @ -1 ENDED-WITHIN? drop
+   CASE-WATCH @ TIME:FOREVER MS>N ENDED-WITHIN? drop
    CASE-REAP
    file EXITED-0? ;
 
@@ -444,7 +444,7 @@ false STOPPED !
 
 : END ( -- )
    CASE-KILL
-   -1 STOP ;
+   TIME:FOREVER MS>N STOP ;
 
 \ With PG_HOLD_FIFO set, test/db/pg-kill-test.f watches this row's tree: the
 \ FIFO's write end (src/lib/test/fifo.f) goes into initdb and the postmaster,

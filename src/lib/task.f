@@ -93,6 +93,7 @@ require src/lib/reason.f
 require src/lib/heap.f
 require src/lib/pool.f
 require src/lib/vector.f
+require src/lib/time.f
 
 package TASK
 public
@@ -131,9 +132,6 @@ NULL-PTR FACILITY.MUTEX NULL-PTR - constant TASK-FACILITY-MUTEX-OFF
 TASK-FACILITY-SIZE constant TASK-FACILITY-BYTES
 
 $7FFFFFFF constant TASK-SEM-MAX          \ SEM_VALUE_MAX
-
-1000000 constant TASK-NS-PER-MS
-$7FFFFFFFFFFFFFFF constant TASK-NS-MAX             \ the latest mono-ns deadline a cell holds
 
 TASK-ABI:EMPTY constant TASK-EMPTY
 TASK-ABI:CONSTRUCTED constant TASK-CONSTRUCTED
@@ -1641,23 +1639,14 @@ CAST: >SLOT-AT ( n -- ^t )
    does> ( -- TASK:sem ) CELL-VIEW >SEM ;
 
 \ ---- sleeping ----------------------------------------------------------------
-\ A window whose deadline no cell holds answers TASK-NS-MAX, which mono-ns never
-\ reaches; testing that by division keeps the multiply and the add from wrapping.
-: SLEEP-DEADLINE-AT ( ms -- n ) {: timeout:ms :}
-   timeout MS>N {: want:n :}
-   want 0 < if E-TASK-SLEEP-MS throw then
-   mono-ns {: now:n :}
-   want TASK-NS-MAX now - TASK-NS-PER-MS / > if TASK-NS-MAX exit then
-   want TASK-NS-PER-MS * now + ;
-
 : SLEEP-LEFT-NS ( n -- n ) {: deadline:n :}
    mono-ns {: now:n :}
    deadline now <= if 0 exit then
    deadline now - ;
 
 : TASK-SLEEP ( ms -- ) {: timeout:ms :}
-   timeout MS>N 0= if exit then
-   timeout SLEEP-DEADLINE-AT SLEEP-LEFT-NS OS-TASK:SLEEP-NS TASK-RC0 ;
+   timeout MS>N 0 <= if exit then
+   timeout TIME:DEADLINE SLEEP-LEFT-NS OS-TASK:SLEEP-NS TASK-RC0 ;
 
 \ ---- parking until woken or a deadline ---------------------------------------
 \ One bounded wait on a semaphore: true when it took a count, false when the
@@ -1774,8 +1763,8 @@ TASK-MIN-STACK constant MIN-STACK
 
 \ Parks the calling task in the kernel for at least ms milliseconds, holding
 \ nothing. It observes no TASK:HALT until it wakes, so TASK:KILL on one waits
-\ out the sleep. Zero returns at once; a duration below zero is
-\ E-TASK-SLEEP-MS, and one whose deadline would not fit a cell sleeps without end.
+\ out the sleep. A window of zero or less returns at once, and one whose
+\ deadline would not fit a cell sleeps without end.
 : SLEEP ( ms -- )
    TASK-SLEEP ;
 
@@ -1803,11 +1792,11 @@ TASK-MIN-STACK constant MIN-STACK
 \ it, false at the deadline, never before it. It takes one hint as WAIT does,
 \ so the caller re-checks its own state either way, and a TASK:HALT wakes it
 \ as it wakes WAIT: it answers true and the halt ends the task at its next
-\ TASK:PAUSE. The main thread parks on its one record. Zero takes a pending
-\ hint without blocking; a duration below zero is E-TASK-SLEEP-MS, and one
-\ whose deadline would not fit a cell waits for a hint without end.
+\ TASK:PAUSE. The main thread parks on its one record. A window of zero or
+\ less takes a pending hint without blocking, and one whose deadline would not
+\ fit a cell waits for a hint without end.
 : WAIT-MS ( ms -- bool )
-   SLEEP-DEADLINE-AT TASK-STOP-UNTIL ;
+   TIME:DEADLINE TASK-STOP-UNTIL ;
 
 \ Parks as WAIT-MS does, but to the mono-ns deadline n, any cell; a past n takes
 \ a pending hint without blocking.

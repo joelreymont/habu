@@ -947,12 +947,6 @@ variable SEEN-U
 : LOCKED-INSERT ( PG:connection -- PG:connection )
    dup s" insert into pqtdeadline values (1)" [: ;] WITH-RESULT ;
 
-: NEGATIVE-BOUND ( PG:connection -- PG:connection )
-   dup -1 >MS DEADLINE! ;
-
-: HUGE-BOUND ( PG:connection -- PG:connection )
-   dup $80000000 >MS DEADLINE! ;
-
 \ The bound is set after BEGIN, so only the insert in the body can expire.
 : TX-EXPIRY ( PG:connection -- PG:connection )
    dup [: dup BOUND-MS >MS DEADLINE! LOCKED-INSERT ;] WITH-TRANSACTION ;
@@ -973,6 +967,20 @@ variable SEEN-U
    took BOUND-MS >= TTRUE
    c PG:LIVE? TTRUE
    c ;
+
+: ENDLESS-RESULT ( PG:connection -- PG:connection )
+   dup s" select pg_sleep('infinity')" [: ;] WITH-RESULT ;
+
+\ The reply cannot be there at the one poll a passed bound makes, so the
+\ operation expires; a wait for the reply would never end.
+: PASSED-EXPIRY ( n -- ) {: bound:n :}
+   OPEN {: c :}
+   c bound >MS DEADLINE!
+   c DEADLINE@ MS>N bound T=
+   c [: ENDLESS-RESULT ;] catch {: stale code:n :}
+   code E-DEADLINE T=
+   c PG:LIVE? TTRUE
+   c PG:CLOSE ;
 
 \ Each connection meant to expire gets BOUND-MS right before the operation
 \ meant to expire and runs every other operation with no bound, so only that
@@ -1030,31 +1038,28 @@ variable SEEN-U
    w s" select count(*) from pqtdeadline where id = 2" SCALAR 0 T=
    v PG:LIVE? TTRUE
    v PG:CLOSE
-   s" a bound reads back as last set, 0 when none" T-LABEL
+   s" a bound reads back as last set, TIME:FOREVER when none" T-LABEL
    OPEN {: d :}
-   d DEADLINE@ MS>N 0 T=
+   d DEADLINE@ MS>N TIME:FOREVER MS>N T=
    d ROOMY-MS >MS DEADLINE!
    d DEADLINE@ MS>N ROOMY-MS T=
-   d 0 >MS DEADLINE!
-   d DEADLINE@ MS>N 0 T=
+   d TIME:FOREVER DEADLINE!
+   d DEADLINE@ MS>N TIME:FOREVER MS>N T=
    s" work inside its deadline, or with none, completes" T-LABEL
    d ROOMY-MS >MS DEADLINE!
    d s" select pg_sleep(0.3)" EXEC-TAG TAG-ROWS T=
    d BOUND-MS >MS DEADLINE!
-   d 0 >MS DEADLINE!
+   d TIME:FOREVER DEADLINE!
    d s" select pg_sleep(0.3)" EXEC-TAG TAG-ROWS T=
    d PG:LIVE? TTRUE
-   s" a negative deadline bound is a caller error that keeps the bound" T-LABEL
-   d ROOMY-MS >MS DEADLINE!
-   d [: NEGATIVE-BOUND ;] catch {: stale-bound bound-code:n :}
-   bound-code E-BOUND T=
-   d DEADLINE@ MS>N ROOMY-MS T=
-   s" the widest bound is accepted and one past it is a caller error" T-LABEL
-   d $7FFFFFFF >MS DEADLINE!
+   s" a bound past one poll's widest window is kept" T-LABEL
+   d $80000000 >MS DEADLINE!
+   d DEADLINE@ MS>N $80000000 T=
    d s" select 1" EXEC-TAG TAG-ROWS T=
-   d [: HUGE-BOUND ;] catch {: stale-huge huge-code:n :}
-   huge-code E-BOUND T=
    d PG:CLOSE
+   s" a bound of 0 or less has passed: an operation polls once and expires" T-LABEL
+   -1 PASSED-EXPIRY
+   0 PASSED-EXPIRY
    w s" drop table pqtdeadline" EXEC-OK
    w PG:CLOSE ;
 
@@ -1886,7 +1891,7 @@ TASK:MIN-STACK TASK:TASK CROSS-WORKER
 : ROUND-CANCEL ( PG:connection n -- PG:connection )
    ['] ROUND-COME? TEST-WAIT:POLL
    ['] ROUND-SLEEPS? TEST-WAIT:POLL {: k:n :}
-   0 CROSS-CONN @ k 1 = if 0 else ROOMY-MS then >MS PG:CANCEL ;
+   0 CROSS-CONN @ k 1 = if TIME:FOREVER else ROOMY-MS >MS then PG:CANCEL ;
 
 : CROSS-CANCEL ( -- )
    OPEN
@@ -1925,10 +1930,10 @@ TASK:MIN-STACK TASK:TASK CROSS-WORKER
    s" the cancelled statement's connection stays usable" T-LABEL
    c s" select 1" EXEC-TAG TAG-ROWS T=
    s" a cancel with no statement pending or after close does nothing" T-LABEL
-   c 0 >MS PG:CANCEL
+   c TIME:FOREVER PG:CANCEL
    c s" select 1" EXEC-TAG TAG-ROWS T=
    c PG:CLOSE
-   c 0 >MS PG:CANCEL ;
+   c TIME:FOREVER PG:CANCEL ;
 
 
 : UNREAD-BODY ( PG:connection -- PG:connection )
@@ -2079,7 +2084,7 @@ TYPED-VARIABLE WORKER-PIPE ^VEC:vector<PG:statement>
    OPEN {: w :}
    1 CROSS-READY atomic!
    w CROSS-BACKEND atomic@ AWAIT-SLEEP
-   0 CROSS-CONN @ 0 >MS PG:CANCEL
+   0 CROSS-CONN @ TIME:FOREVER PG:CANCEL
    w PG:CLOSE
    0 TASK:RETURN ;
 
@@ -2223,7 +2228,7 @@ TASK:MIN-STACK TASK:TASK SILENT-WORKER
    c POLL-CONNECTED drop
    c s" select 1" SEND
    s" CANCEL does nothing on a connection whose server sent no cancel key" T-LABEL
-   c 0 >MS PG:CANCEL
+   c TIME:FOREVER PG:CANCEL
    s" a reply that breaks the protocol ends its query with E-LOST and libpq's text" T-LABEL
    peer PEER-BYTES STARTUP-LEN + 5 >str PEER-WRITE
    [: c RESULT-POLL CLEAR ;] E-LOST TTHROWSQ
@@ -2260,7 +2265,7 @@ KEYED-LEN BUFFER: KEYED-BYTES
 1 TYPED-BUFFER SILENT-CONN PG:connection
 
 : UNBOUNDED-CANCEL ( -- )
-   0 SILENT-CONN @ 0 >MS PG:CANCEL
+   0 SILENT-CONN @ TIME:FOREVER PG:CANCEL
    0 TASK:RETURN ;
 
 \ A cancel object the halted cancel kept would make the next CANCEL do nothing.
@@ -2292,9 +2297,10 @@ KEYED-LEN BUFFER: KEYED-BYTES
    [: c BOUND-MS >MS PG:CANCEL ;] E-DEADLINE TTHROWSQ
    started ELAPSED-MS BOUND-MS >= TTRUE
    c STILL-WAITING? TTRUE
-   s" a bound outside 0..WAIT-MAX is E-BOUND" T-LABEL
-   [: c -1 >MS PG:CANCEL ;] E-BOUND TTHROWSQ
-   [: c $80000000 >MS PG:CANCEL ;] E-BOUND TTHROWSQ
+   s" a bound of 0 or less has passed: CANCEL polls once and expires" T-LABEL
+   [: c -1 >MS PG:CANCEL ;] E-DEADLINE TTHROWSQ
+   [: c 0 >MS PG:CANCEL ;] E-DEADLINE TTHROWSQ
+   c STILL-WAITING? TTRUE
    \ CLOSE's cancel would wait on the silent server.
    c PG:ABANDON
    peer TCP4:CLOSE STATUS-ERRNO 0 T=
@@ -2395,14 +2401,14 @@ STARTUP-CAP BUFFER: STARTUP-BYTES
    OPEN {: c :}
    c ENDLESS-SLEEP$ SEND
    c PENDING-SOCKET {: socket:fd :}
-   c 0 >MS PG:CANCEL
+   c TIME:FOREVER PG:CANCEL
    c RESULT-POLL OUTCOME-TAG TAG-FAILED T=
    FAILED-SQLSTATE$ s" 57014" T$= CLEAR
    c s" select 1" EXEC-TAG TAG-ROWS T=
    s" the owner's CANCEL stops a script whose first result has arrived" T-LABEL
    c SENT-THEN-SLEEP$ SEND-SCRIPT
    socket AIO:READABLE AWAIT-READY
-   c 0 >MS PG:CANCEL
+   c TIME:FOREVER PG:CANCEL
    c RESULT-POLL OUTCOME-TAG TAG-FAILED T=
    FAILED-SQLSTATE$ s" 57014" T$= CLEAR
    c PG:CLOSE ;
@@ -2595,18 +2601,11 @@ PIPE-MSG-CAP BUFFER: PIPE-MSG
    fresh PG:CLOSE ;
 
 
-\ NOTIFIED?'s largest wait, past WAIT-MAX: only a lost connection, a halt or a
-\ notification ends it, so a wait that returns shows the one its case made.
-MEM-MAX-N constant FOREVER-MS
-
 : NOTIFY-NOW ( PG:connection -- PG:connection )
    dup 0 >MS NOTIFIED? drop ;
 
 : NOTIFY-LONG ( PG:connection -- PG:connection )
-   dup FOREVER-MS >MS NOTIFIED? drop ;
-
-: NOTIFY-NEGATIVE ( PG:connection -- PG:connection )
-   dup -1 >MS NOTIFIED? drop ;
+   dup TIME:FOREVER NOTIFIED? drop ;
 
 : NOTIFY-IN-TX ( PG:connection -- PG:connection )
    dup [: NOTIFY-NOW ;] WITH-TRANSACTION ;
@@ -2629,7 +2628,7 @@ TASK:MIN-STACK TASK:TASK NOTE-WORKER
    OPEN dup 0 NOTE-CONN !
    dup s" listen pqtnote" EXEC-OK
    1 NOTE-STARTED atomic!
-   FOREVER-MS >MS NOTIFIED? drop
+   TIME:FOREVER NOTIFIED? drop
    0 TASK:RETURN ;
 
 
@@ -2671,16 +2670,26 @@ variable PATH-U
    a 0 >MS NOTIFIED? TTRUE
    s" a wait of 0 ms with nothing sent answers false" T-LABEL
    a 0 >MS NOTIFIED? TFALSE
+   s" a negative wait reads only what has arrived, as 0 does" T-LABEL
+   a s" notify pqtnote, 'self'" EXEC-OK
+   a -1 >MS NOTIFIED? TTRUE
+   a -1 >MS NOTIFIED? TFALSE
+   s" a wait without end answers a notification committed later" T-LABEL
+   mono-ns {: sent:n :}
+   b s" select pg_notify('pqtnote', 'late') from pg_sleep(0.1)" SEND
+   a TIME:FOREVER NOTIFIED? TTRUE
+   sent ELAPSED-MS 100 >= TTRUE
+   b RESULT-POLL CLEAR
    s" a notification ends a wait bound past one poll's, which takes every one queued" T-LABEL
    b s" notify pqtnote, 'one'; notify pqtnote, 'two'"
    [: OUTCOME-TAG TAG-OK T= ;] WITH-SCRIPT
-   a FOREVER-MS >MS NOTIFIED? TTRUE
+   a TIME:FOREVER NOTIFIED? TTRUE
    a 0 >MS NOTIFIED? TFALSE
    s" a wait with nothing sent answers false once its time is up" T-LABEL
    mono-ns {: idle:n :}
    a BOUND-MS >MS NOTIFIED? TFALSE
    idle ELAPSED-MS BOUND-MS >= TTRUE
-   s" a wait in a transaction, failed or not, with a statement pending or out of range is rejected" T-LABEL
+   s" a wait in a transaction, failed or not, or with a statement pending is rejected" T-LABEL
    a [: NOTIFY-IN-TX ;] E-TRANSACTION REJECTS
    a IDLE? TTRUE
    a s" begin" EXEC-OK
@@ -2691,7 +2700,6 @@ variable PATH-U
    a s" select 1" SEND
    a [: NOTIFY-NOW ;] E-STATEMENT REJECTS
    a RESULT-POLL CLEAR
-   a [: NOTIFY-NEGATIVE ;] E-BOUND REJECTS
    a PG:LIVE? TTRUE
    s" a wait on a lost connection closes it and is E-LOST" T-LABEL
    b a BACKEND TERMINATE
@@ -2727,7 +2735,7 @@ variable HEARD-U
    0 HEARD-U !
    b s" notify pqtjob, '17'; notify pqtview, 'p2'; notify pqtjob, ''"
    [: OUTCOME-TAG TAG-OK T= ;] WITH-SCRIPT
-   a FOREVER-MS >MS [: HEAR ;] NOTIFIED TTRUE
+   a TIME:FOREVER [: HEAR ;] NOTIFIED TTRUE
    HEARD HEARD-U @ >str s" pqtjob=17;pqtview=p2;pqtjob=;" T$=
    a PG:CLOSE
    b PG:CLOSE ;

@@ -214,10 +214,31 @@ private
 : COPY-ABORT-Z ( -- str )   S\" the sending program threw\z" ;
 
 
-: COPY-WAIT ( n n n -- ) {: slot:n events:n deadline:n :}
+\ One copy: what COPY-EXCHANGE reads, and what the body's turns leave for it.
+STRUCTURE copy DERIVE addr
+   FIELD handle connection
+   FIELD deadline n
+   FIELD waited bool              \ some wait of the copy has been made
+   FIELD want n                   \ the first result's status that starts it
+   FIELD code n                   \ a lost step's throw, for THROW-CLOSED
+   FIELD text ^VEC:vector<u8>     \ the text it stated, NULL-PTR for none
+   FIELD row str                  \ libpq's, until the body's turn frees it
+   FIELD piece str                \ the body's last answer, sent next
+   FIELD more bool                \ false once the body answered false
+   FIELD turn bool                \ COPY-EXCHANGE rests for the body's turn
+;STRUCTURE
+
+
+\ The body may close the connection, so each step looks its slot up.
+: COPY-SLOT ( ^copy -- n )   COPY-HANDLE @ CONN-SLOT ;
+
+
+: COPY-WAIT ( ^copy n -- ) {: c events:n :}
+   c COPY-SLOT {: slot:n :}
    slot CONN-PG@ LIB-SOCKET {: socket:n :}
    socket 0 < if slot CONN-LOST then
-   socket >FD events slot deadline WAIT-OR-ABANDON
+   c COPY-WAITED @ socket >FD events slot c COPY-DEADLINE @ WAIT-OR-ABANDON
+   true c COPY-WAITED !
    slot CONN-PG@ LIB-CONSUME-INPUT 0= if slot CONN-LOST then ;
 
 
@@ -231,16 +252,18 @@ private
 
 \ PQflush answers 0 sent, 1 more to send, -1 a failure. Input is read while it
 \ waits, as libpq asks, so a server writing meanwhile cannot stall it.
-: FLUSH-ALL ( n n -- ) {: slot:n deadline:n :}
+: FLUSH-ALL ( ^copy -- ) {: c :}
+   c COPY-SLOT {: slot:n :}
    begin slot CONN-PG@ LIB-FLUSH dup 0 > while
-      drop slot AIO:READABLE AIO:WRITABLE or deadline COPY-WAIT
+      drop c AIO:READABLE AIO:WRITABLE or COPY-WAIT
    repeat
    0 < if slot CONN-LOST then ;
 
 
-: FIRST-RESULT ( n n -- ^u8 ) {: slot:n deadline:n :}
+: FIRST-RESULT ( ^copy -- ^u8 ) {: c :}
+   c COPY-SLOT {: slot:n :}
    begin slot ['] CONN-LOST RESULT-EVENTS dup 0<> while
-      slot swap deadline COPY-WAIT
+      c swap COPY-WAIT
    repeat drop
    slot CONN-PG@ LIB-GET-RESULT {: pg :}
    pg NULL-ADDR? if slot CONN-LOST then
@@ -248,21 +271,23 @@ private
 
 
 \ Each piece is flushed before the next is asked for, so libpq holds at most one;
-\ a piece refused again after the flush finds libpq out of memory.
-: PUT-PIECE ( str n n -- ) {: data:str slot:n deadline:n :}
+\ a piece rejected again after the flush finds libpq out of memory.
+: PUT-PIECE ( ^copy str -- ) {: c data:str :}
+   c COPY-SLOT {: slot:n :}
    slot data PUT-DATA 0= if
-      slot deadline FLUSH-ALL
+      c FLUSH-ALL
       slot data PUT-DATA 0= if slot CONN-LOST then
    then
-   slot deadline FLUSH-ALL ;
+   c FLUSH-ALL ;
 
 
 \ why is NULL to end the copy, else the NUL-ended reason the server aborts it with.
-: PUT-END ( n n ^u8 -- ) {: slot:n deadline:n why :}
+: PUT-END ( ^copy ^u8 -- ) {: c why :}
+   c COPY-SLOT {: slot:n :}
    slot CONN-PG@ why LIB-PUT-COPY-END {: ended:n :}
    ended 0 < if slot CONN-LOST then
    ended 0= if
-      slot deadline FLUSH-ALL
+      c FLUSH-ALL
       slot CONN-PG@ why LIB-PUT-COPY-END 1 <> if slot CONN-LOST then
    then ;
 
@@ -277,29 +302,15 @@ ENUM end-event ok failed lost ;ENUM
 ENUM clear-event cleared lost ;ENUM
 
 
-\ One copy: what COPY-EXCHANGE reads, and what the body's turns leave for it.
-STRUCTURE copy DERIVE addr
-   FIELD handle connection
-   FIELD deadline n
-   FIELD want n                   \ the first result's status that starts it
-   FIELD code n                   \ a lost step's throw, for THROW-CLOSED
-   FIELD text ^VEC:vector<u8>     \ the text it stated, NULL-PTR for none
-   FIELD row str                  \ libpq's, until the body's turn frees it
-   FIELD piece str                \ the body's last answer, sent next
-   FIELD more bool                \ false once the body answered false
-   FIELD turn bool                \ COPY-EXCHANGE rests for the body's turn
-;STRUCTURE
-
-
 : COPY-OUT? ( ^copy -- bool )   COPY-WANT @ PGRES-COPY-OUT = ;
 
 
-\ The body may close the connection, so each step looks its slot up.
-: COPY-SLOT ( ^copy -- n )   COPY-HANDLE @ CONN-SLOT ;
+: WAIT-READ ( ^copy -- )   AIO:READABLE COPY-WAIT ;
 
 
-: WAIT-READ ( ^copy -- ) {: c :}
-   c COPY-SLOT AIO:READABLE c COPY-DEADLINE @ COPY-WAIT ;
+\ The result that ends the copy, in the one bound its own waits share.
+: END-RESULT ( ^copy -- n ) {: c :}
+   c COPY-WAITED @ c COPY-SLOT c COPY-DEADLINE @ WAIT-RESULT nip ;
 
 
 \ Keeps n, a code just caught, with a copy of its text in place of any kept.
@@ -309,10 +320,10 @@ STRUCTURE copy DERIVE addr
    code REASON:KEEP c COPY-TEXT ! ;
 
 
-\ DRAIN-STEP's answer is dropped: the next state's WAIT-QUERY polls afresh.
+\ DRAIN-STEP's answer is dropped: the next state's END-RESULT polls afresh.
 : FIRST-STATUS ( ^copy -- open-event ) {: c :}
    c COPY-SLOT {: slot:n :}
-   slot c COPY-DEADLINE @ FIRST-RESULT {: pg :}
+   c FIRST-RESULT {: pg :}
    pg LIB-RESULT-STATUS {: status:n :}
    status c COPY-WANT @ = if
       pg LIB-CLEAR  construct exchange-event copy slot MOVE-EXCHANGE
@@ -342,12 +353,10 @@ STRUCTURE copy DERIVE addr
 
 
 : SEND-PIECE ( ^copy -- copy-event ) {: c :}
-   c COPY-SLOT {: slot:n :}
-   c COPY-DEADLINE @ {: deadline:n :}
    c COPY-MORE @ 0= if
-      slot deadline NULL-ARG PUT-END construct copy-event done exit
+      c NULL-ARG PUT-END construct copy-event done exit
    then
-   c COPY-PIECE @ slot deadline PUT-PIECE
+   c c COPY-PIECE @ PUT-PIECE
    construct copy-event ready ;
 
 
@@ -363,7 +372,7 @@ STRUCTURE copy DERIVE addr
 
 
 : ABORT-IN ( ^copy -- ) {: c :}
-   c COPY-SLOT c COPY-DEADLINE @ COPY-ABORT-Z STR:DATA PUT-END ;
+   c COPY-ABORT-Z STR:DATA PUT-END ;
 
 
 : NO-COPY$ ( ^copy -- str )
@@ -372,7 +381,7 @@ STRUCTURE copy DERIVE addr
 
 
 : KEEP-REFUSAL ( ^copy -- clear-event ) {: c :}
-   c COPY-SLOT c COPY-DEADLINE @ WAIT-QUERY
+   c END-RESULT
    [: s" " c NO-COPY$ KEEP-FAILED ;] RESULT-SCOPE
    construct clear-event cleared ;
 
@@ -392,7 +401,7 @@ STRUCTURE copy DERIVE addr
 
 
 : KEEP-OUTCOME ( ^copy -- end-event ) {: c :}
-   c COPY-SLOT c COPY-DEADLINE @ WAIT-QUERY [: END-OF ;] RESULT-SCOPE ;
+   c END-RESULT [: END-OF ;] RESULT-SCOPE ;
 
 
 : FINISHING-STEP ( ^copy -- end-event ) {: c :}
@@ -403,7 +412,7 @@ STRUCTURE copy DERIVE addr
 \ A copy in is aborted first; the wait drops the rows a copy out has left.
 : CLEAR-FINAL ( ^copy -- clear-event ) {: c :}
    c COPY-OUT? 0= if c ABORT-IN then
-   c COPY-SLOT c COPY-DEADLINE @ WAIT-QUERY RESULT-SLOT CLEAR-SLOT
+   c END-RESULT RESULT-SLOT CLEAR-SLOT
    construct clear-event cleared ;
 
 
@@ -483,6 +492,7 @@ FSM:DEFINE COPY-EXCHANGE ( ^copy ) copy-state copy-event
    handle OP-SLOT {: slot:n :}
    handle c COPY-HANDLE !
    slot OP-DEADLINE c COPY-DEADLINE !
+   false c COPY-WAITED !
    want c COPY-WANT !
    s" " c COPY-PIECE !
    true c COPY-MORE !
@@ -527,8 +537,8 @@ public
 \ never sent; a rejection, or a statement that starts no copy of their
 \ direction and so runs to its end, is E-QUERY.
 
-\ WITH-COPY-OUT hands the body each row, valid until it returns; after a throw
-\ out of the body the rows left are read and dropped, leaving the connection idle.
+\ WITH-COPY-OUT hands the body each row, valid until it returns; after a throw out of
+\ it the rows left are read and dropped, leaving the connection idle, or closed at the bound.
 : WITH-COPY-OUT ( connection str [ str -- ] -- )
    {: handle:connection s:str body :}
    [type] copy [: handle s body RUN-COPY-OUT ;] MEM:WITH-RECORD ;

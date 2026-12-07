@@ -8,6 +8,6 @@ require src/lib/net/bearer.f
 \ Defined into TEST-BEARER so BEARER's public surface gains nothing.
 package BEARER
 : TEST-BEARER:NO-BOUNDS ( -- )
-   $7FFFFFFF KEYS-TIMEOUT-MS !       \ 24 days, the most CURL:TIMEOUT! takes
+   $7FFFFFFF KEYS-TIMEOUT-MS !       \ 24 days, past any test run
    $7FFFFFFF TOKEN-TIMEOUT-MS ! ;
 ;package

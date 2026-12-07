@@ -81,7 +81,7 @@ PROCESS:NO-FD IN-RD !
 : READY-WITHIN ( n -- n )
    {: ms:n :}
    FIFO-RD @ >FD FD:POLLIN PROCESS:PFD!
-   1 ms ms >MS PROCESS:DEADLINE-AT PROCESS:POLL-RESTART ;
+   1 ms >MS TIME:DEADLINE PROCESS:POLL-RESTART ;
 
 \ The subject's pid. The capture has reaped the subject, so the pid is in the
 \ FIFO already or never comes: anything else read or polled is a failed report.
@@ -99,7 +99,7 @@ PROCESS:NO-FD IN-RD !
 \ or poll answers false.
 : GONE? ( -- bool )
    FIFO-DONE @ if true exit then
-   FIFO-RD @ >FD -1 TEST-FIFO:EOF-WITHIN {: eof:n :}
+   FIFO-RD @ >FD TIME:FOREVER MS>N TEST-FIFO:EOF-WITHIN {: eof:n :}
    eof 0 <= if false exit then
    true FIFO-DONE !
    true ;

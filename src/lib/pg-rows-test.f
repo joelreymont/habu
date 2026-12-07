@@ -819,6 +819,34 @@ variable PIECE-AT                 \ the bytes a sending body has answered
    s" select count(*) from copy_src" COUNT-OF 3 T= ;
 
 
+200 constant COPY-BOUND-MS
+
+\ The second row is wider than libpq's 16 kB first buffer, so the body's return
+\ is followed by a wait, and narrower than the socket holds on Linux.
+: LATE-ROW$ ( -- str )
+   s" copy (select repeat('x', case g when 1 then 1 else 60000 end) from generate_series(1, 2) g) to stdout" ;
+
+: CLIENT-WAIT? ( n -- bool ) {: pid:n :}
+   CONN @ PG:PARAMS
+   CONN @ pid PG:INT+
+   CONN @ s" select count(*) from pg_stat_activity where pid = $1 and wait_event_type = 'Client'"
+   PG:ONE-INT 1 = ;
+
+\ The server, its row taken, waits on its client only once it has sent every
+\ row or filled the socket; the copy's bound started before this one.
+: OUTLAST-BOUND ( str n -- ) {: pid:n :}
+   drop  [: pid CLIENT-WAIT? ;] TEST-WAIT:POLL  COPY-BOUND-MS >MS TASK:SLEEP ;
+
+: LATE-COPY-CASES ( -- )
+   s" a copy whose rows are ready past its bound ends at the bound" T-LABEL
+   CONNINFO$ OPEN {: c :}
+   c s" select pg_backend_pid()" PG:ONE-INT {: pid:n :}
+   c COPY-BOUND-MS >MS PG:DEADLINE!
+   [: c LATE-ROW$ [: pid OUTLAST-BOUND ;] PG:WITH-COPY-OUT ;]
+   PG:E-DEADLINE TTHROWSQ
+   c PG:LIVE? TFALSE ;
+
+
 : STAGED-COPY-CASES ( -- )
    s" a copy drops the parameters staged before it" T-LABEL
    CONN @ PG:PARAMS
@@ -1207,6 +1235,7 @@ variable LEN-STEP                 \ the pieces LEN-PIECE has answered
    [: CSV-CASES ;] WITH-BYTES
    FAILED-COPY-CASES
    OUT-FAILURE-CASES
+   LATE-COPY-CASES
    STAGED-COPY-CASES
    LOST-COPY-CASES
    HALT-CASES

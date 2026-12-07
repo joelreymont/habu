@@ -162,17 +162,18 @@ TASK:+USER POLL-SLOT pollfd
 
 \ A positive poll count includes POLLERR/HUP/NVAL. The next write names that
 \ fault as E-FS-IO; POLLOUT readiness alone never proves a write will succeed.
+\ A passed deadline still polls once for room.
 : WAIT-OUT ( fd n -- )
    {: f:fd deadline:n :}
    begin
-      deadline mono-ns - {: left:n :}
-      left 0 <= if E-FS-TIMEOUT throw then
+      deadline mono-ns - 0 max {: left:n :}
       left TIME:NS-PER-MS / left TIME:NS-PER-MS mod 0<> if 1+ then
-      OS-FILE:MAX-POLL-MS min {: ms:n :}
+      {: ms:n :}
       f POLLOUT >POLLFD POLL-SLOT !
       POLL-SLOT BYTE-VIEW 1 ms OS-FILE:POLL {: rc:n :}
       rc 0 > if exit then
       rc 0 < rc EINTR# negate <> and if rc E-FS-IO RC-FAIL then
+      deadline mono-ns <= if E-FS-TIMEOUT throw then
    again ;
 
 \ The whole ms since mono-ns time n.
@@ -180,15 +181,16 @@ TASK:+USER POLL-SLOT pollfd
 
 public
 
-\ Whether fd turns readable within n ms; any revents counts, and the next read
-\ reports POLLERR/HUP/NVAL as a fault. A signal does not shorten the wait.
+\ Whether fd turns readable within n ms, checked once at 0 or less; any revents
+\ counts, and the next read reports POLLERR/HUP/NVAL as a fault. A signal does
+\ not shorten the wait.
 : READABLE-WITHIN ( fd n -- bool )
    {: f:fd ms:n :}
    mono-ns {: start:n :}
    begin
       f POLLIN >POLLFD POLL-SLOT !
       POLL-SLOT BYTE-VIEW 1
-      ms start MS-SINCE - 0 max OS-FILE:MAX-POLL-MS min OS-FILE:POLL {: rc:n :}
+      ms start MS-SINCE - 0 max OS-FILE:POLL {: rc:n :}
       rc 0 > if true exit then
       rc 0 < rc EINTR# negate <> and if rc E-FS-IO RC-FAIL then
       start MS-SINCE ms >= if false exit then
@@ -209,19 +211,19 @@ public
 
 private
 
-\ A positive result advances; a 0 waits for POLLOUT against the same deadline.
-: SEND-UNTIL ( fd str n n -- n )
-   {: f:fd src:str done:n deadline:n :}
-   f src STR:DATA done + src STR:LEN done - >str TRY-WRITE {: k:n :}
-   k 0= if f deadline WAIT-OUT then
-   k ;
-
+\ Only the first wait may look past the deadline: a later one would let a peer
+\ that keeps making room hold the write open.
 : SEND-ALL-UNTIL ( fd str n -- )
    {: f:fd src:str deadline:n :}
-   0 begin dup src STR:LEN < while
-      dup {: done:n :}
-      f src done deadline SEND-UNTIL +
-   repeat drop ;
+   0 false begin over src STR:LEN < while
+      {: done:n waited:bool :}
+      f src STR:DATA done + src STR:LEN done - >str TRY-WRITE {: k:n :}
+      k 0= if
+         waited deadline mono-ns <= and if E-FS-TIMEOUT throw then
+         f deadline WAIT-OUT
+      then
+      done k +  waited k 0= or
+   repeat 2drop ;
 
 : SEND-KEEP ( fd str n -- fd str n )
    {: f:fd src:str deadline:n :}

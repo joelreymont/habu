@@ -146,6 +146,7 @@ STRUCTURE conn OPAQUE DERIVE addr
    FIELD total n
    FIELD stall n
    FIELD ends n
+   FIELD waited bool
    FIELD list n
    FIELD addr n
    FIELD addrs-left n
@@ -204,7 +205,8 @@ $04 constant POLLOUT
 40 constant AI-NEXT
 48 constant AI-BYTES
 1 constant SOCK-STREAM
-$7FFFFFFF constant MAX-TIMEOUT     \ poll(2) takes an int of milliseconds.
+\ poll(2) takes an int of ms: a longer wait polls again for what is left.
+$7FFFFFFF constant MAX-TIMEOUT
 $7FFFFFFFFFFFFFFF constant NO-DEADLINE   \ a mono-ns deadline that never passes.
 
 \ An addrinfo node's address, which getaddrinfo answers as a cell.
@@ -256,19 +258,26 @@ FUNCTION: CLOSE-CALL close ( n -- i32 ) ;FUNCTION
 \ ---- Waiting
 
 : STALL-END ( ^conn -- n ) {: c :}
-   c CONN-STALL @ 0= if NO-DEADLINE exit then
-   c CONN-STALL @ TIME:NS-PER-MS * mono-ns + ;
+   c CONN-STALL @ >MS TIME:DEADLINE ;
 
 \ When a single wait begins: the stall from now, within the exchange's total.
 : WAIT-END ( ^conn -- n ) dup STALL-END swap CONN-ENDS @ min ;
 
 \ Milliseconds left before a mono-ns deadline, rounded up so a poll cannot end
-\ before it; -1, no timeout, for none.
+\ before it, at most MAX-TIMEOUT; -1, no timeout, for none.
 : TIMEOUT-MS ( n -- n ) {: deadline:n :}
    deadline NO-DEADLINE = if -1 exit then
    deadline mono-ns - {: left:n :}
    left 0 <= if 0 exit then
    left TIME:NS-PER-MS 1- + TIME:NS-PER-MS / MAX-TIMEOUT min ;
+
+\ Before each poll and receive: an exchange's first may look at a passed
+\ total; a later one is false there, with the fault `timeout`.
+: MAY-WAIT? ( ^conn -- bool )
+   {: c :}
+   c CONN-WAITED @ mono-ns c CONN-ENDS @ >= and
+   if c TIMED-OUT false exit then
+   true c CONN-WAITED !  true ;
 
 \ One poll(2) of the socket, and of the wake descriptor while one is set:
 \ how many are ready, 0 after the timeout, or the errno negated.
@@ -288,14 +297,16 @@ FUNCTION: CLOSE-CALL close ( n -- i32 ) ;FUNCTION
    c CONN-SOCK-POLL @ FD:REVENTS 0<> if true exit then
    c construct fault woken 0 FAIL false ;
 
-\ True once the socket is ready, a signal restarting the wait with the time
-\ left; else false with the fault kept: woken, timeout or WHY with the errno.
+\ True once the socket is ready, a signal or a poll that ended before the
+\ deadline restarting the wait with the time left; else false with the fault
+\ kept: woken, timeout or WHY with the errno.
 : AWAIT-BY ( ^conn n n fault -- bool ) {: c events:n deadline:n why:fault :}
+   c MAY-WAIT? 0= if false exit then
    begin
       c events deadline TIMEOUT-MS POLL-ONCE {: rc:n :}
       rc 0 > if c SOCKET-READY? exit then
-      rc 0= if c TIMED-OUT false exit then
-      rc negate EINTR <> if c why rc negate FAIL false exit then
+      rc 0 <> rc negate EINTR <> and if c why rc negate FAIL false exit then
+      deadline mono-ns <= if c TIMED-OUT false exit then
    again ;
 
 : AWAIT ( ^conn n fault -- bool ) {: c events:n why:fault :}
@@ -377,11 +388,10 @@ FUNCTION: CLOSE-CALL close ( n -- i32 ) ;FUNCTION
       0= if drop false exit then
    repeat drop true ;
 
-\ One receive over the conn's socket or its TLS session; `timeout`, with
-\ nothing read, once the exchange's total deadline has passed, so a peer
-\ that always has a byte ready cannot outlast it.
+\ One receive over the conn's socket or its TLS session, asking first: a
+\ peer that always has a byte ready never reaches a poll.
 : RECEIVE ( ^conn ^u8 n -- take ) {: c a:^ u:n :}
-   mono-ns c CONN-ENDS @ >= if c TIMED-OUT construct take broke exit then
+   c MAY-WAIT? 0= if construct take broke exit then
    c CONN-SECURE @ if c a u TLS-RECEIVE else c a u SOCKET-RECEIVE then ;
 
 \ Writes the whole span over the conn's socket or its TLS session; false
@@ -1061,8 +1071,8 @@ FSM:DEFINE LIFECYCLE ( ^conn ) phase intake
 
 
 : ENDS! ( ^conn -- ) {: c :}
-   c CONN-TOTAL @ 0= if NO-DEADLINE c CONN-ENDS ! exit then
-   c CONN-TOTAL @ TIME:NS-PER-MS * mono-ns + c CONN-ENDS ! ;
+   c CONN-TOTAL @ >MS TIME:DEADLINE c CONN-ENDS !
+   false c CONN-WAITED ! ;
 
 \ Hangs up, frees the address list and rests `down`, holding nothing, with
 \ fault `send` and no cause: a NEXT before the next SEND fails `send`.
@@ -1107,7 +1117,7 @@ public
 \ malformed.
 : REQUEST ( ^conn str str -- ) {: c m:str t:str :}
    0 c CONN-USED !  0 c CONN-HEAD-LEN !  OPTION:NONE c CONN-MARK !
-   0 c CONN-TOTAL !  0 c CONN-STALL !
+   TIME:FOREVER MS>N dup c CONN-TOTAL !  c CONN-STALL !
    m s" GET" STR:= c CONN-GET-METHOD !
    m SPLITS? t SPLITS? or if c construct fault malformed MARK then
    c m APPEND  c 32 CHAR+  c t APPEND  c s"  HTTP/1.1" APPEND  c CRLF+
@@ -1121,8 +1131,8 @@ public
    s BREAK? if c construct fault malformed MARK exit then
    c s APPEND  c CRLF+ ;
 
-\ Total milliseconds for the whole exchange, from SEND to the last NEXT, and
-\ stall milliseconds for any single wait; 0 means none.
+\ Total ms for the whole exchange, from SEND to the last NEXT, and stall ms for
+\ any single wait: 0 or less checks once, TIME:FOREVER waits without end.
 : DEADLINES! ( ^conn n n -- ) {: c total:n stall:n :}
    total c CONN-TOTAL !  stall c CONN-STALL ! ;
 

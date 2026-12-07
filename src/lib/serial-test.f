@@ -89,7 +89,7 @@ TASK:MIN-STACK TASK:TASK READER
 \ split answer from the terminal is not read as a short transfer.
 : PEER-EXACT ( ^VEC:vector<u8> n -- ) {: v:^ size:n :}
    begin v VEC:COUNT size < while
-      PEER v size v VEC:COUNT - -1 >MS PTY:READ
+      PEER v size v VEC:COUNT - TIME:FOREVER PTY:READ
       0 <= if E-PROC-OUTPUT throw then
    repeat ;
 
@@ -115,7 +115,7 @@ TASK:MIN-STACK TASK:TASK READER
    PEER s" habu!" PTY:WRITE
 
    s" five bytes written at the master are read at the port" T-LABEL
-   PORT EMPTY 5 SERIAL:BYTES -1 >MS SERIAL:READ K-MOVED 5 WANT
+   PORT EMPTY 5 SERIAL:BYTES TIME:FOREVER SERIAL:READ K-MOVED 5 WANT
 
    s" ... and they are the bytes the master wrote" T-LABEL
    BUF @ VEC:BYTES s" habu!" STR:= TTRUE ;
@@ -130,7 +130,7 @@ TASK:MIN-STACK TASK:TASK READER
 
    PEER s" cd" PTY:WRITE
    s" ... and a read appends after them" T-LABEL
-   PORT BUF @ 2 SERIAL:BYTES -1 >MS SERIAL:READ K-MOVED 2 WANT
+   PORT BUF @ 2 SERIAL:BYTES TIME:FOREVER SERIAL:READ K-MOVED 2 WANT
    BUF @ VEC:BYTES s" abcd" STR:= TTRUE ;
 
 : IDLE-CASE ( -- )
@@ -147,7 +147,7 @@ TASK:MIN-STACK TASK:TASK READER
 \ Blocks until the port is readable. Any other outcome leaves its bytes
 \ missing, which the zero-window read after it reports.
 : AWAIT-INPUT ( -- )
-   HANDLE @ >FD AIO:READABLE -1 >MS AIO:WAIT-READY
+   HANDLE @ >FD AIO:READABLE TIME:FOREVER AIO:WAIT-READY
    MATCH AIO:readiness
       ready OF drop ENDOF
       timed-out OF ENDOF
@@ -168,9 +168,20 @@ TASK:MIN-STACK TASK:TASK READER
    s" ... and one whose bytes are already there answers with them" T-LABEL
    PORT EMPTY 3 SERIAL:BYTES 0 >MS SERIAL:READ K-MOVED 3 WANT ;
 
+: PASSED-CASE ( -- )
+   s" a read of an idle port at a negative window answers a timeout" T-LABEL
+   PORT EMPTY 1 SERIAL:BYTES -1 >MS SERIAL:READ K-TIMEOUT 0 WANT
+
+   PEER s" z" PTY:WRITE
+   AWAIT-INPUT
+
+   s" ... and one whose byte is already there answers with it" T-LABEL
+   PORT EMPTY 1 SERIAL:BYTES -1 >MS SERIAL:READ K-MOVED 1 WANT
+   BUF @ VEC:BYTES s" z" STR:= TTRUE ;
+
 : WRITE-CASE ( -- )
    s" six bytes written at the port are accepted whole" T-LABEL
-   PORT s" forth!" -1 >MS SERIAL:WRITE K-MOVED 6 WANT
+   PORT s" forth!" TIME:FOREVER SERIAL:WRITE K-MOVED 6 WANT
 
    s" ... and the master reads exactly those six" T-LABEL
    EMPTY 6 PEER-EXACT
@@ -179,7 +190,7 @@ TASK:MIN-STACK TASK:TASK READER
 \ A task asserts nothing: the reader records what its READ answered.
 
 : PARK-WORK ( -- )
-   PORT EMPTY 4 SERIAL:BYTES -1 >MS SERIAL:READ
+   PORT EMPTY 4 SERIAL:BYTES TIME:FOREVER SERIAL:READ
    CLASSIFY PARK-COUNT ! PARK-KIND ! ;
 
 : PARKED-CASE ( -- )
@@ -218,7 +229,7 @@ TASK:MIN-STACK TASK:TASK READER
    m PTY:CLOSE
 
    s" a read of a port whose master closed answers closed" T-LABEL
-   PORT EMPTY 1 SERIAL:BYTES -1 >MS SERIAL:READ K-CLOSED 0 WANT
+   PORT EMPTY 1 SERIAL:BYTES TIME:FOREVER SERIAL:READ K-CLOSED 0 WANT
 
    s" ... and the write after it fails with EIO" T-LABEL
    PORT s" x" 0 >MS SERIAL:WRITE K-FAILED EIO# WANT
@@ -235,6 +246,7 @@ public
    APPEND-CASE
    IDLE-CASE
    ZERO-CASE
+   PASSED-CASE
    WRITE-CASE
    PARKED-CASE
    AFTER-CLOSE-CASE

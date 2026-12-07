@@ -2,8 +2,8 @@
 \ Windows, through OS-SOCKET's calls. A socket is close-on-exec and, off
 \ Windows, blocking; a receive try never blocks, and RECEIVE waits between
 \ tries in AIO.
-\ RECEIVE's timeout: zero makes one try and never reaches AIO; a
-\ negative one waits with no deadline; any other is the milliseconds the call
+\ RECEIVE's timeout: zero or a negative one makes one try and never reaches
+\ AIO; TIME:FOREVER waits without end; any other is the milliseconds the call
 \ may wait in all.
 \ STORAGE CLASS. TASK-LOCAL off Linux: two 4-byte TASK:+USERS slots hold
 \ getsockopt's answer and its length; none on Linux. The vector and the
@@ -111,10 +111,10 @@ HB-TARGET-LINUX? 0= [if]
    ERRNO>N dup FD:EINTR# = swap FD:EAGAIN# = or ;
 
 
-\ What a RECEIVE given timeout ms and started at start ns may still wait: a
-\ negative timeout has no deadline and waits as itself.
+\ What a RECEIVE given timeout ms and started at start ns may still wait, 0
+\ once it has passed, as a negative one has.
 : LEFT ( ms n -- ms ) {: timeout:ms start:n :}
-   timeout MS>N 0 < if timeout exit then
+   timeout MS>N 0 < if 0 >MS exit then
    timeout MS>N mono-ns start - TIME:NS-PER-MS / -
    dup 0 < if drop 0 then >MS ;
 
@@ -139,7 +139,7 @@ HB-TARGET-LINUX? 0= [if]
 
 \ Waits until socket n may send; `failed` when poll cannot wait.
 : ROOM ( n -- status ) {: fd:n :}
-   fd FD:POLLOUT -1 OS-SOCKET:POLL nip {: rc:n :}
+   fd FD:POLLOUT TIME:FOREVER MS>N OS-SOCKET:POLL nip {: rc:n :}
    rc 0 < if rc negate >ERRNO DATAGRAM-STATUS:FAILED exit then
    DATAGRAM-STATUS:OK ;
 

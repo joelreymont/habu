@@ -217,7 +217,7 @@ TASK:MIN-STACK TASK:TASK FAN7
    [: dup TASK:DONE? ;] TEST-WAIT:POLL drop ;
 
 : C1-WORK ( -- )
-   P-R @ >FD AIO:READABLE -1 >MS AIO:POLL AWAIT>N C1-GOT ! ;
+   P-R @ >FD AIO:READABLE TIME:FOREVER AIO:POLL AWAIT>N C1-GOT ! ;
 
 \ C1-TASK runs the work, a poll of the pipe's read end into C1-GOT; the byte is
 \ written once the task is blocked in epoll.
@@ -239,9 +239,9 @@ TASK:MIN-STACK TASK:TASK FAN7
    ['] C1-WORK RUN-POKED ;
 
 : FOREVER-WORK ( -- )
-   P-R @ >FD AIO:READABLE MEM-MAX-N >MS AIO:POLL AWAIT>N C1-GOT ! ;
+   P-R @ >FD AIO:READABLE TIME:FOREVER AIO:POLL AWAIT>N C1-GOT ! ;
 
-\ MEM-MAX-N ms is past the clock's range, so the poll has no deadline: it
+\ TIME:FOREVER is past the clock's range, so the poll has no deadline: it
 \ waits for the byte.
 : CASE-POLL-FOREVER ( -- )
    ['] FOREVER-WORK RUN-POKED ;
@@ -249,7 +249,7 @@ TASK:MIN-STACK TASK:TASK FAN7
 : CASE-ALREADY-READY ( -- )
    P-R P-W PIPE-OPEN
    P-W @ POKE
-   P-R @ >FD AIO:READABLE -1 >MS AIO:POLL LONE-TICKET !
+   P-R @ >FD AIO:READABLE TIME:FOREVER AIO:POLL LONE-TICKET !
    LONE-TICKET @ AWAIT>N C2-GOT !
    C2-GOT @ AIO:READABLE T=
    P-R P-W PIPE-CLOSE ;
@@ -302,21 +302,52 @@ TASK:MIN-STACK TASK:TASK FAN7
 
 : CASE-CANCEL ( -- )
    P-R P-W PIPE-OPEN
-   P-R @ >FD AIO:READABLE -1 >MS AIO:POLL LONE-TICKET !
+   P-R @ >FD AIO:READABLE TIME:FOREVER AIO:POLL LONE-TICKET !
    LONE-TICKET @ AIO:CANCEL
    LONE-TICKET @ AWAIT>N MARK-CANCELLED T=
    P-R P-W PIPE-CLOSE ;
 
-\ The poll's wait ends what has passed; a MEM-MAX-N timer has no deadline, so
-\ it is still armed after the wait and CANCEL ends it.
+\ The poll's wait ends what has passed; a TIME:FOREVER timer has no deadline,
+\ so it is still armed after the wait and CANCEL ends it.
 : CASE-TIMEOUT-FOREVER ( -- )
    P-R P-W PIPE-OPEN
-   MEM-MAX-N >MS AIO:TIMEOUT LONE-TICKET !
+   TIME:FOREVER AIO:TIMEOUT LONE-TICKET !
    P-W @ POKE
-   P-R @ >FD AIO:READABLE -1 >MS AIO:POLL AWAIT>N AIO:READABLE T=
+   P-R @ >FD AIO:READABLE TIME:FOREVER AIO:POLL AWAIT>N AIO:READABLE T=
    LONE-TICKET @ AIO:CANCEL
    LONE-TICKET @ AWAIT>N MARK-CANCELLED T=
    P-R P-W PIPE-CLOSE ;
+
+AIO:GROUP PASS-GROUP
+1 constant PASS-TAG
+2 constant GUARD-TAG
+
+\ The tag of whichever of t and a SILENT-MS guard timer ends first, with its
+\ outcome as a number; the other is cancelled and taken.
+: FIRST-OF ( AIO:ticket -- n n ) {: t:AIO:ticket :}
+   SILENT-MS >MS AIO:TIMEOUT {: g:AIO:ticket :}
+   t PASS-TAG PASS-GROUP AIO:GROUP+
+   g GUARD-TAG PASS-GROUP AIO:GROUP+
+   PASS-GROUP AIO:AWAIT-ANY OUTCOME>N {: tag:n got:n :}
+   tag PASS-TAG = if g else t then {: rest:AIO:ticket :}
+   rest AIO:CANCEL
+   rest AWAIT>N drop
+   tag got ;
+
+\ A window of ms, 0 or less, has passed: a POLL looks once, timed-out on a
+\ silent pipe and ready on one holding a byte, and a TIMEOUT fires, each in the
+\ first wait, before the guard.
+: PASSED ( n -- ) {: ms:n :}
+   P-R P-W PIPE-OPEN
+   P-R @ >FD AIO:READABLE ms >MS AIO:POLL FIRST-OF MARK-TIMED-OUT T= PASS-TAG T=
+   P-W @ POKE
+   P-R @ >FD AIO:READABLE ms >MS AIO:POLL FIRST-OF AIO:READABLE T= PASS-TAG T=
+   ms >MS AIO:TIMEOUT FIRST-OF MARK-TIMED-OUT T= PASS-TAG T=
+   P-R P-W PIPE-CLOSE ;
+
+: CASE-PASSED-WINDOWS ( -- )
+   -1 PASSED
+   0 PASSED ;
 
 : READINESS>N ( AIO:readiness -- n )
    MATCH AIO:readiness
@@ -327,7 +358,7 @@ TASK:MIN-STACK TASK:TASK FAN7
 
 \ A wait with no deadline on the pipe's read end that a wake also ends.
 : WAKE-ONCE ( -- n bool )
-   P-R @ >FD AIO:READABLE -1 >MS AIO:WAIT-READY-WAKE
+   P-R @ >FD AIO:READABLE TIME:FOREVER AIO:WAIT-READY-WAKE
    {: r:AIO:readiness woke:bool :}
    r READINESS>N woke ;
 
@@ -389,7 +420,7 @@ TASK:MIN-STACK TASK:TASK FAN7
 
 : ANY-ARM ( n -- ) {: i:n :}
    ANY-R CELL-VIEW i SLOT ANY-W CELL-VIEW i SLOT PIPE-OPEN
-   ANY-R CELL-VIEW i SLOT @ >FD AIO:READABLE -1 >MS AIO:POLL i ANY-TICKETS !
+   ANY-R CELL-VIEW i SLOT @ >FD AIO:READABLE TIME:FOREVER AIO:POLL i ANY-TICKETS !
    i ANY-TICKETS @ i ANY-GROUP AIO:GROUP+ ;
 
 : CASE-AWAIT-ANY ( -- )
@@ -408,7 +439,7 @@ TASK:MIN-STACK TASK:TASK FAN7
 
 : FAN-WORK ( n -- ) {: id:n :}
    FAN-EACH 0 ?do
-      id FAN-R@ >FD AIO:READABLE -1 >MS AIO:POLL
+      id FAN-R@ >FD AIO:READABLE TIME:FOREVER AIO:POLL
       id FAN-EACH * i + FAN-TICKETS !
    loop
    1 FAN-ARMED atomic-add drop
@@ -523,7 +554,7 @@ HB-TARGET-WINDOWS? 0= [if]
 
 : STARVE-POLL ( -- )
    AIO-TEST:HELD-COUNT STARVE-BEFORE !
-   [: P-R @ >FD AIO:READABLE -1 >MS AIO:POLL drop ;] catch STARVE-RC !
+   [: P-R @ >FD AIO:READABLE TIME:FOREVER AIO:POLL drop ;] catch STARVE-RC !
    AIO-TEST:HELD-COUNT STARVE-AFTER ! ;
 
 : STARVE-WORK ( -- )
@@ -586,7 +617,7 @@ HB-TARGET-WINDOWS? [if]
 
 : GROW-SUBMIT ( -- )
    GROW-N 0 ?do
-      P-R @ >FD AIO:READABLE -1 >MS AIO:POLL i GROW-TICKETS !
+      P-R @ >FD AIO:READABLE TIME:FOREVER AIO:POLL i GROW-TICKETS !
    loop ;
 
 : GROW-COMPLETE ( -- )
@@ -616,7 +647,7 @@ HB-TARGET-WINDOWS? [if]
 
 : WIDE-FILL ( -- )
    GROW-N 0 ?do
-      P-R @ >FD AIO:READABLE -1 >MS AIO:POLL i WIDE-GROUP AIO:GROUP+
+      P-R @ >FD AIO:READABLE TIME:FOREVER AIO:POLL i WIDE-GROUP AIO:GROUP+
       0 i WIDE-SEEN !
    loop ;
 
@@ -647,7 +678,7 @@ HB-TARGET-WINDOWS? [if]
 : CASE-GROUP-DEFS ( -- )
    P-R P-W PIPE-OPEN
    DEFS-N 0 ?do
-      P-R @ >FD AIO:READABLE -1 >MS AIO:POLL i i DEF-GROUPS @ AIO:GROUP+
+      P-R @ >FD AIO:READABLE TIME:FOREVER AIO:POLL i i DEF-GROUPS @ AIO:GROUP+
    loop
    P-W @ POKE
    DEFS-N 0 ?do
@@ -659,14 +690,14 @@ HB-TARGET-WINDOWS? [if]
 \ A task that ends holding a group gives it back with the ticket it left in
 \ flight, so the group is any task's again: main fills it and waits on it.
 : ABANDON-WORK ( -- )
-   P-R @ >FD AIO:READABLE -1 >MS AIO:POLL 1 OWNED-GROUP AIO:GROUP+ ;
+   P-R @ >FD AIO:READABLE TIME:FOREVER AIO:POLL 1 OWNED-GROUP AIO:GROUP+ ;
 
 : CASE-GROUP-ABANDONED ( -- )
    P-R P-W PIPE-OPEN
    ['] ABANDON-WORK ABANDON-TASK TASK:ACTIVATE
    ABANDON-TASK AWAIT-END
    ABANDON-TASK TASK:KILL
-   P-R @ >FD AIO:READABLE -1 >MS AIO:POLL dup LONE-TICKET ! 0 OWNED-GROUP AIO:GROUP+
+   P-R @ >FD AIO:READABLE TIME:FOREVER AIO:POLL dup LONE-TICKET ! 0 OWNED-GROUP AIO:GROUP+
    LONE-TICKET @ AIO:CANCEL
    OWNED-GROUP AIO:AWAIT-ANY OUTCOME>N MARK-CANCELLED T=
    0 T=
@@ -680,7 +711,7 @@ HB-TARGET-WINDOWS? [if]
 
 : OWN-EXIT-WORK ( -- )
    ['] OWN-EXIT-MARK+ TASK:SELF TASK:AT-EXIT
-   P-R @ >FD AIO:READABLE -1 >MS AIO:POLL LONE-TICKET !
+   P-R @ >FD AIO:READABLE TIME:FOREVER AIO:POLL LONE-TICKET !
    1 OWN-EXIT-DONE atomic! ;
 
 : CASE-OWN-EXIT ( -- )
@@ -698,7 +729,7 @@ HB-TARGET-WINDOWS? [if]
 \ A task halted while parked in AWAIT: the halt posts its queue, the wait's
 \ finally cancels the record and the exit cleanup frees it.
 : HALT-WORK ( -- )
-   P-R @ >FD AIO:READABLE -1 >MS AIO:POLL LONE-TICKET !
+   P-R @ >FD AIO:READABLE TIME:FOREVER AIO:POLL LONE-TICKET !
    1 HALT-PARKED atomic!
    LONE-TICKET @ AWAIT>N drop ;
 
@@ -734,8 +765,8 @@ HB-TARGET-WINDOWS? [if]
 \ chain's first.
 : SHARED-CANCEL ( bool -- ) {: last:bool :}
    P-R P-W PIPE-OPEN
-   P-R @ >FD AIO:READABLE -1 >MS AIO:POLL {: a:AIO:ticket :}
-   P-R @ >FD AIO:READABLE -1 >MS AIO:POLL {: b:AIO:ticket :}
+   P-R @ >FD AIO:READABLE TIME:FOREVER AIO:POLL {: a:AIO:ticket :}
+   P-R @ >FD AIO:READABLE TIME:FOREVER AIO:POLL {: b:AIO:ticket :}
    last if b else a then {: gone:AIO:ticket :}
    last if a else b then {: kept:AIO:ticket :}
    gone AIO:CANCEL
@@ -761,7 +792,7 @@ HB-TARGET-WINDOWS? [if]
    P-R @ POKE-BYTE 1 SPAN:MAKE read drop ;
 
 : REUSE-WORK ( -- )
-   [: XC @ TCP4:CONNECTION-FD AIO:READABLE -1 >MS AIO:POLL
+   [: XC @ TCP4:CONNECTION-FD AIO:READABLE TIME:FOREVER AIO:POLL
       dup HALTED-TICKET !
       1 REUSE-PARKED atomic!
       AWAIT>N drop ;]
@@ -786,7 +817,7 @@ HB-TARGET-WINDOWS? [if]
    HALTED-ARMED @ TFALSE
    STREAM-PAIR {: new-peer:n :}
    XC @ TCP4:CONNECTION-FD FD>N num T=
-   XC @ TCP4:CONNECTION-FD AIO:READABLE -1 >MS AIO:POLL {: px:AIO:ticket :}
+   XC @ TCP4:CONNECTION-FD AIO:READABLE TIME:FOREVER AIO:POLL {: px:AIO:ticket :}
    BUF-ALLOC {: sbuf scap:NUM:alloc-byte-len :}
    sbuf PAT-FILL
    new-peer sbuf REUSE-N >str write REUSE-N T=
@@ -794,7 +825,7 @@ HB-TARGET-WINDOWS? [if]
    P-W @ POKE
    REUSE-TASK AWAIT-END
    REUSE-TASK TASK:KILL
-   XC @ TCP4:CONNECTION-FD AIO:READABLE -1 >MS AIO:POLL AWAIT>N {: got:n :}
+   XC @ TCP4:CONNECTION-FD AIO:READABLE TIME:FOREVER AIO:POLL AWAIT>N {: got:n :}
    got 0 > TTRUE
    BUF-ALLOC {: rbuf rcap:NUM:alloc-byte-len :}
    got 0 > if
@@ -815,12 +846,12 @@ HB-TARGET-WINDOWS? [if]
    BIND-LISTENER
    STREAM-PAIR {: old-peer:n :}
    XC @ TCP4:CONNECTION-FD FD>N {: num:n :}
-   XC @ TCP4:CONNECTION-FD AIO:READABLE -1 >MS AIO:POLL {: t1:AIO:ticket :}
+   XC @ TCP4:CONNECTION-FD AIO:READABLE TIME:FOREVER AIO:POLL {: t1:AIO:ticket :}
    XC @ TCP4:CLOSE STATUS-OK
    STREAM-PAIR {: new-peer:n :}
    s" the next socket takes the closed one's number" T-LABEL
    XC @ TCP4:CONNECTION-FD FD>N num T=
-   XC @ TCP4:CONNECTION-FD AIO:READABLE -1 >MS AIO:POLL {: t3:AIO:ticket :}
+   XC @ TCP4:CONNECTION-FD AIO:READABLE TIME:FOREVER AIO:POLL {: t3:AIO:ticket :}
    new-peer POKE
    s" the next socket's POLL ends readable" T-LABEL
    t3 AWAIT>N AIO:READABLE T=
@@ -844,7 +875,7 @@ HB-TARGET-WINDOWS? [if]
    P-R @ POKE-BYTE 1 SPAN:MAKE read drop ;
 
 : LISTEN-WORK ( -- )
-   [: XL @ TCP4:LISTENER-FD AIO:READABLE -1 >MS AIO:POLL
+   [: XL @ TCP4:LISTENER-FD AIO:READABLE TIME:FOREVER AIO:POLL
       dup HALTED-TICKET ! 0 LISTEN-GROUP AIO:GROUP+
       1 REUSE-PARKED atomic!
       LISTEN-GROUP AIO:AWAIT-ANY OUTCOME>N drop drop ;]
@@ -868,13 +899,13 @@ HB-TARGET-WINDOWS? [if]
    HALTED-ARMED @ TFALSE
    BIND-LISTENER
    XL @ TCP4:LISTENER-FD FD>N num T=
-   XL @ TCP4:LISTENER-FD AIO:READABLE -1 >MS AIO:POLL {: px:AIO:ticket :}
+   XL @ TCP4:LISTENER-FD AIO:READABLE TIME:FOREVER AIO:POLL {: px:AIO:ticket :}
    CONNECT-XC
    px AWAIT>N 0 > TTRUE
    P-W @ POKE
    LISTEN-TASK AWAIT-END
    LISTEN-TASK TASK:KILL
-   XL @ TCP4:LISTENER-FD AIO:READABLE -1 >MS AIO:POLL AWAIT>N {: got:n :}
+   XL @ TCP4:LISTENER-FD AIO:READABLE TIME:FOREVER AIO:POLL AWAIT>N {: got:n :}
    got 0 > TTRUE
    got 0 > if
       ACCEPT-FD OS-FILE:CLOSE
@@ -911,8 +942,8 @@ HB-TARGET-WINDOWS? [if]
    BIND-LISTENER
    STREAM-PAIR {: peer:n :}
    XC @ TCP4:CONNECTION-FD {: sock:fd :}
-   sock AIO:READABLE -1 >MS AIO:POLL {: rd:AIO:ticket :}
-   sock AIO:WRITABLE -1 >MS AIO:POLL {: wr:AIO:ticket :}
+   sock AIO:READABLE TIME:FOREVER AIO:POLL {: rd:AIO:ticket :}
+   sock AIO:WRITABLE TIME:FOREVER AIO:POLL {: wr:AIO:ticket :}
    wr AWAIT>N AIO:WRITABLE T=
    rd AIO-TEST:ARMED? TTRUE
    peer POKE
@@ -925,7 +956,7 @@ HB-TARGET-WINDOWS? [if]
 \ answers it: the POLL ends at its arm.
 : CASE-REGULAR-FILE ( -- )
    s" aio-test" FS:MKTEMP {: path:str file:fd :}
-   file AIO:READABLE -1 >MS AIO:POLL {: t:AIO:ticket :}
+   file AIO:READABLE TIME:FOREVER AIO:POLL {: t:AIO:ticket :}
    t AIO-TEST:ARMED? TFALSE
    t AWAIT>N AIO:READABLE T=
    file FD>N close
@@ -951,10 +982,10 @@ AIO:GROUP INTO-GROUP
 TASK:MIN-STACK TASK:TASK INTO-TASK
 TASK:MIN-STACK TASK:TASK HOLDER-TASK
 
-\ Holds the group with a timer that, at -1 ms, never fires: the holder's wait
-\ on the group ends only on a POLL-INTO record.
+\ Holds the group with a timer that, at TIME:FOREVER, never fires: the
+\ holder's wait on the group ends only on a POLL-INTO record.
 : INTO-HOLD ( -- )
-   -1 >MS AIO:TIMEOUT dup HOLD-TICKET ! HOLD-TAG INTO-GROUP AIO:GROUP+ ;
+   TIME:FOREVER AIO:TIMEOUT dup HOLD-TICKET ! HOLD-TAG INTO-GROUP AIO:GROUP+ ;
 
 : INTO-UNHOLD ( -- )
    HOLD-TICKET @ AIO:CANCEL
@@ -982,13 +1013,20 @@ TASK:MIN-STACK TASK:TASK HOLDER-TASK
    INTO-TASK TASK:KILL
    INTO-UNHOLD ;
 
-: CASE-INTO-READY ( -- )
+\ A byte waits, so the record ends ready at window ms; at 0 or less the
+\ holder adopts it after its kernel wait began and the next one looks once.
+: INTO-READY ( n -- ) {: ms:n :}
    P-R P-W PIPE-OPEN
    P-W @ POKE
-   P-R @ -1 INTO-RUN
-   AIO:READABLE and AIO:READABLE T=
+   P-R @ ms INTO-RUN
+   AIO:READABLE T=
    INTO-TAG T=
    P-R P-W PIPE-CLOSE ;
+
+: CASE-INTO-READY ( -- )
+   TIME:FOREVER MS>N INTO-READY
+   0 INTO-READY
+   -1 INTO-READY ;
 
 \ The worker's arm fails, so the holder arms the record itself at adoption and
 \ ends it rejected. Nothing opens a descriptor between the close and the arm.
@@ -996,7 +1034,7 @@ TASK:MIN-STACK TASK:TASK HOLDER-TASK
    P-R P-W PIPE-OPEN
    P-R @ {: fd:n :}
    P-R P-W PIPE-CLOSE
-   fd -1 INTO-RUN
+   fd TIME:FOREVER MS>N INTO-RUN
    ERR-BADF negate T=
    INTO-TAG T= ;
 
@@ -1011,7 +1049,7 @@ TASK:MIN-STACK TASK:TASK HOLDER-TASK
    P-R P-W PIPE-CLOSE ;
 
 : INTO-EMPTY ( -- )
-   P-R @ >FD AIO:READABLE -1 >MS INTO-TAG INTO-GROUP AIO:POLL-INTO drop ;
+   P-R @ >FD AIO:READABLE TIME:FOREVER INTO-TAG INTO-GROUP AIO:POLL-INTO drop ;
 
 \ No task holds the group: the record claimed goes back.
 : CASE-INTO-EMPTY ( -- )
@@ -1034,7 +1072,7 @@ TASK:MIN-STACK TASK:TASK HOLDER-TASK
    P-R P-W PIPE-OPEN
    ['] HOLDER-WORK HOLDER-TASK TASK:ACTIVATE
    HOLDER-HELD 1 HOLDER-TASK TEST-WAIT:FOR-CELL
-   P-R @ >FD AIO:READABLE -1 >MS INTO-TAG INTO-GROUP AIO:POLL-INTO
+   P-R @ >FD AIO:READABLE TIME:FOREVER INTO-TAG INTO-GROUP AIO:POLL-INTO
    INTO-TICKET !
    1 HOLDER-GO atomic!
    HOLDER-TASK AWAIT-END
@@ -1052,7 +1090,7 @@ TASK:MIN-STACK TASK:TASK HOLDER-TASK
    AIO-TEST:REC-END {: end:n :}
    HEAP:ALLOCATOR 0 [type] AIO:ticket VEC:NEW {: held:^VEC:vector<AIO:ticket> :}
    P-R P-W PIPE-OPEN
-   n 0 ?do P-R @ >FD AIO:READABLE -1 >MS AIO:POLL held VEC:PUSH ! loop
+   n 0 ?do P-R @ >FD AIO:READABLE TIME:FOREVER AIO:POLL held VEC:PUSH ! loop
    s" every FREE entry is claimed again before a fresh one" T-LABEL
    AIO-TEST:REC-END end T=
    n 0 ?do held i VEC:AT @ AIO:CANCEL loop
@@ -1088,6 +1126,7 @@ TASK:MIN-STACK TASK:TASK HOLDER-TASK
    CASE-CANCEL
    CASE-TIMEOUT-FOREVER
    CASE-POLL-FOREVER
+   CASE-PASSED-WINDOWS
    CASE-WAKE-ENDS
    CASE-WAKE-EARLY
    CASE-WAKE-READY
@@ -1128,7 +1167,7 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
 : CASE-OWNER-REJECTION ( -- )
    0 OWNER-RC !
    P-R P-W PIPE-OPEN
-   P-R @ >FD AIO:READABLE -1 >MS AIO:POLL LONE-TICKET !
+   P-R @ >FD AIO:READABLE TIME:FOREVER AIO:POLL LONE-TICKET !
    ['] OWNER-WORK OWNER-TASK TASK:ACTIVATE
    OWNER-TASK AWAIT-END
    OWNER-RC @ E-AIO-STATE T=
@@ -1146,7 +1185,7 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
 \ second task's GROUP+, GROUP- and AWAIT-ANY on it are rejected before they
 \ reach its entry, and the second task's own ticket stays out of it.
 : THIEF-WORK ( -- )
-   P-R @ >FD AIO:READABLE -1 >MS AIO:POLL THIEF-TICKET !
+   P-R @ >FD AIO:READABLE TIME:FOREVER AIO:POLL THIEF-TICKET !
    [: THIEF-TICKET @ 1 OWNED-GROUP AIO:GROUP+ ;] catch THIEF-ADD-RC !
    [: THIEF-TICKET @ OWNED-GROUP AIO:GROUP- ;] catch THIEF-DROP-RC !
    [: OWNED-GROUP AIO:AWAIT-ANY OUTCOME>N drop drop ;] catch THIEF-ANY-RC !
@@ -1155,14 +1194,14 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
 
 \ Once its owner has emptied it, the group is any task's to fill.
 : TAKEOVER-WORK ( -- )
-   P-R @ >FD AIO:READABLE -1 >MS AIO:POLL dup 0 OWNED-GROUP AIO:GROUP+
+   P-R @ >FD AIO:READABLE TIME:FOREVER AIO:POLL dup 0 OWNED-GROUP AIO:GROUP+
    AIO:CANCEL
    OWNED-GROUP AIO:AWAIT-ANY OUTCOME>N nip TAKEOVER-GOT ! ;
 
 : CASE-GROUP-OWNER ( -- )
    0 THIEF-ADD-RC ! 0 THIEF-DROP-RC ! 0 THIEF-ANY-RC ! 0 TAKEOVER-GOT !
    P-R P-W PIPE-OPEN
-   P-R @ >FD AIO:READABLE -1 >MS AIO:POLL dup LONE-TICKET ! 0 OWNED-GROUP AIO:GROUP+
+   P-R @ >FD AIO:READABLE TIME:FOREVER AIO:POLL dup LONE-TICKET ! 0 OWNED-GROUP AIO:GROUP+
    ['] THIEF-WORK THIEF-TASK TASK:ACTIVATE
    THIEF-TASK AWAIT-END
    THIEF-TASK TASK:KILL

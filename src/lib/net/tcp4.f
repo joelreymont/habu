@@ -124,7 +124,6 @@ $04 constant POLLOUT               \ a send will not block, on both.
 \ POLLRDHUP only when asked for; macOS raises POLLHUP only through POLLIN's read filter.
 : HANG-EVENTS ( -- n ) HB-TARGET-LINUX? if $2001 else $01 then ;   \ POLLIN, with POLLRDHUP on Linux.
 : HANG-BITS ( -- n ) HB-TARGET-LINUX? if $2038 else $38 then ;   \ POLLERR|POLLHUP|POLLNVAL, with POLLRDHUP on Linux.
--1 constant NO-TIMEOUT             \ poll(2) waits until ready; Darwin takes no other negative one.
 $7FFFFFFFFFFFFFFF constant NO-DEADLINE   \ a mono-ns deadline that never passes.
 \ Errno values the same on macOS and Linux (asm-generic/errno-base.h).
 12 constant ENOMEM
@@ -314,7 +313,7 @@ HB-TARGET-WINDOWS? [if]
 \ restarts the wait; any other rejection is `failed` with its errno.
 : DATA-READY ( n -- status ) {: fd:n :}
    begin
-      fd POLLIN NO-TIMEOUT OS-SOCKET:POLL nip {: rc:n :}
+      fd POLLIN TIME:FOREVER MS>N OS-SOCKET:POLL nip {: rc:n :}
       rc 0 >= if TCP4-STATUS:OK exit then
       rc negate FD:EINTR# <> if rc negate >ERRNO TCP4-STATUS:FAILED exit then
    again ;
@@ -394,6 +393,7 @@ HB-TARGET-WINDOWS? [if]
       rc 0 > if TCP4-READY--RESULT:READY exit then
       rc 0= if TCP4-READY--RESULT:IDLE exit then
       rc negate FD:EINTR# <> if rc negate >ERRNO TCP4-READY--RESULT:FAILED exit then
+      deadline mono-ns <= if TCP4-READY--RESULT:IDLE exit then
    again ;
 
 
@@ -647,7 +647,8 @@ HB-TARGET-WINDOWS? 0= [if]
 
 
 \ Waits in the task's own AIO queue until the stream would answer a READ or
-\ the deadline passes, which is `idle`; ms -1 waits with no deadline.
+\ the deadline passes, which is `idle`: at ms 0 or less it checks once, at
+\ TIME:FOREVER it waits with no deadline.
 : READABLE-WITHIN? ( connection ms -- ready-result )
    {: conn:connection timeout:ms :}
    conn CONNECTION>N timeout WAIT-READY ;
@@ -658,8 +659,8 @@ HB-TARGET-WINDOWS? 0= [if]
 
 
 \ The same wait for an arriving connection: `ready` means ACCEPT answers at
-\ once, `idle` that the deadline passed with the queue still empty; ms -1 parks
-\ it with no deadline.
+\ once, `idle` that the deadline passed with the queue still empty; at ms 0 or
+\ less it checks once, at TIME:FOREVER it parks with no deadline.
 : PENDING-WITHIN? ( listener ms -- ready-result )
    {: lis:listener timeout:ms :}
    lis LISTENER>N timeout WAIT-READY ;

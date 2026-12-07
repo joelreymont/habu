@@ -54,8 +54,9 @@ require src/lib/engine-id.f
 require src/core/exit-status.f
 require src/lib/vector.f
 require src/lib/reason.f
+require src/lib/time.f
 s" src/lib/error.f" required
-s" src/lib/memory.f" required                \ MEM-MAX-N bounds DEADLINE-AT
+s" src/lib/memory.f" required
 s" src/lib/adt/result.f" required            \ result<n,n> for RUN-IO-RC
 s" src/lib/task.f" required                  \ TASK:+USERS carries the per-task buffers
 s" src/lib/fd-lock.f" required               \ FD-LOCK:WITH orders descriptor creation against spawns
@@ -347,49 +348,28 @@ public
       1- TIME:NS-PER-MS / 1+ >MS
    then ;
 
-\ A window whose deadline no cell holds, TIME:FOREVER's included, ends at the
-\ largest cell, which mono-ns never reaches; a negative window's deadline is now.
-: DEADLINE-AT ( ms -- n )
-   {: timeout:ms :}
-   mono-ns {: now:n :}
-   timeout MS>N 0 < if now exit then
-   timeout MS>N MEM-MAX-N now - TIME:NS-PER-MS / > if MEM-MAX-N exit then
-   timeout MS>N TIME:NS-PER-MS * now + ;
-
 private
-\ This file's one call of OS-FILE:POLL, which takes at most MAX-POLL-MS: a
-\ longer ms is waited out in parts, and an interruption ends it as -EINTR.
-: POLL-ONCE ( n n -- n )
+\ This file's one call of OS-FILE:POLL: slots 0..n-1.
+: PFD-POLL ( n n -- n )
    {: nfds:n ms:n :}
-   ms begin {: left:n :}
-      PFD BYTE-VIEW nfds left OS-FILE:MAX-POLL-MS min OS-FILE:POLL {: rc:n :}
-      rc 0<> left OS-FILE:MAX-POLL-MS <= or if rc exit then
-      left OS-FILE:MAX-POLL-MS -
-   again ;
+   PFD BYTE-VIEW nfds ms OS-FILE:POLL ;
 
 public
-\ poll(2) is the one blocking call SA_RESTART never restarts: -EINTR means a
-\ signal landed before any event and nothing was consumed. Each restart waits
-\ out only what is left of the deadline, so no signal storm pushes a capture
-\ past its timeout; a passed deadline reports the zero-event timeout. Any other
-\ negative rc is an errno the caller names through its own E-PROC-* code. A
-\ negative initial timeout stays unbounded across interruptions.
-: POLL-RESTART ( n n n -- n ) {: nfds ms deadline :}
-   nfds ms POLL-ONCE {: rc :}
-   rc FD:EINTR# negate <> if rc exit then
+\ SA_RESTART never restarts poll(2): a signal before any event gives -EINTR and
+\ the poll runs again for what is left, so no signal storm outlasts the deadline.
+: POLL-RESTART ( n n -- n ) {: nfds deadline :}
    begin
-      ms 0 < if ms else deadline LEFT-MS MS>N then {: left :}
-      left 0= if 0 exit then
-      nfds left POLL-ONCE {: restarted :}
-      restarted FD:EINTR# negate <> if restarted exit then
+      nfds deadline LEFT-MS MS>N PFD-POLL {: rc :}
+      rc FD:EINTR# negate <> if rc exit then
+      deadline mono-ns <= if 0 exit then
    again ;
 
 \ Polls slots 0..n-1 as they stand, armed or not (NO-FD leaves one out), for an event
 \ PFD-REVENTS reads; n runs from 1 to PFD-SLOTS and nothing checks it.
 \ E-PROC-OUTPUT; E-PROC-TIMEOUT.
 : POLL ( n ms -- count ) {: nfds ms :}
-   ms DEADLINE-AT {: deadline :}
-   nfds ms MS>N deadline POLL-RESTART {: rc :}
+   ms TIME:DEADLINE {: deadline :}
+   nfds deadline POLL-RESTART {: rc :}
    rc 0 < if E-PROC-OUTPUT throw then
    rc 0= if E-PROC-TIMEOUT throw then
    rc >COUNT ;
@@ -397,7 +377,7 @@ public
 \ A signal is reported as -EINTR: this word owns no deadline to restart against.
 : POLL-IN ( fd ms -- count ) {: fd ms :}
    fd FD:POLLIN PFD!
-   1 ms MS>N POLL-ONCE >COUNT ;
+   1 ms MS>N PFD-POLL >COUNT ;
 
 : POLL-IN-OR-TIMEOUT ( fd ms -- count ) {: fd ms :}
    fd FD:POLLIN PFD!  1 ms POLL ;
@@ -424,14 +404,14 @@ public
    got negate FD:EINTR# <> if E-PROC-WAIT throw then
    0 0= 0= ;
 
-\ pid must be a pid_t above zero (wait4's C int would narrow a wider one); a
-\ timeout, which TIME:FOREVER never gives, leaves the child for the caller to reap.
+\ pid must be a pid_t above zero (wait4's C int would narrow a wider one). A
+\ window of 0 or less reaps a child that has ended, else answers a timeout. A
+\ timeout, which TIME:FOREVER never gives, leaves the child for the caller.
 : WAIT-BOUNDED ( pid ms -- ending )
    {: pid:pid timeout:ms :}
    pid PID>N 0 <= if E-PROC-WAIT throw then
    pid PID>N PID-MAX > if E-PROC-WAIT throw then
-   timeout MS>N 0 < if E-PROC-TIMEOUT throw then
-   timeout DEADLINE-AT {: deadline:n :}
+   timeout TIME:DEADLINE {: deadline:n :}
    begin pid WAIT-PROBE 0= while
       deadline LEFT-MS MS>N 0= if PROCESS-ENDING:TIMEOUT exit then
       1 >MS TASK:SLEEP
@@ -545,11 +525,11 @@ private
 \ Until the asked child exits or END-GRACE-MS passes; OS-PROCESS:WATCH's negative
 \ errno (on macOS, a child already gone) or a failed poll ends the wait.
 : AWAIT-END ( pid -- ) {: pid:pid :}
-   END-GRACE-MS >MS DEADLINE-AT {: deadline:n :}
+   END-GRACE-MS >MS TIME:DEADLINE {: deadline:n :}
    pid PID>N OS-PROCESS:WATCH {: w:n :}
    w 0 < if exit then
    w >FD FD:POLLIN PFD!
-   1 deadline LEFT-MS MS>N deadline POLL-RESTART drop
+   1 deadline POLL-RESTART drop
    w OS-FILE:CLOSE ;
 
 public
@@ -649,8 +629,7 @@ public
    IN-W @ true OS-FILE:NONBLOCK! CHECK-MARK ;
 
 : CAPTURE-DEADLINE! ( ms -- ) {: timeout :}
-   timeout MS>N 0 < if E-PROC-TIMEOUT throw then
-   timeout DEADLINE-AT DEADLINE ! ;
+   timeout TIME:DEADLINE DEADLINE ! ;
 
 : REMAINING-MS ( -- ms ) DEADLINE @ LEFT-MS ;
 
@@ -704,13 +683,13 @@ private
 \ restart after a signal waits out what is left of the window.
 : POLL-END ( n -- n )
    {: ms:n :}
-   ms 0 < ms REMAINING-MS MS>N >= or if DEADLINE @ exit then
-   ms >MS DEADLINE-AT DEADLINE @ min ;
+   ms REMAINING-MS MS>N >= if DEADLINE @ exit then
+   ms >MS TIME:DEADLINE DEADLINE @ min ;
 
 : POLL-CAPTURE-RC ( n -- n ) {: ms:n :}
    ARM-STOP-PFD
    ARM-CANCEL-PFD
-   PFD-SLOTS ms ms POLL-END POLL-RESTART {: rc:n :}
+   PFD-SLOTS ms POLL-END POLL-RESTART {: rc:n :}
    rc 0 > if STOP-HEARD CANCEL-HEARD then
    rc ;
 
@@ -870,7 +849,7 @@ public
    ARM-STOP-PFD
    ARM-CANCEL-PFD
    begin
-      PFD-SLOTS 0 POLL-ONCE
+      PFD-SLOTS 0 PFD-POLL
       dup FD:EINTR# negate =
    while drop repeat {: rc:n :}
    rc 0 < if E-PROC-OUTPUT THROW-CAPTURE then
@@ -930,7 +909,7 @@ ENUM phase running draining ended ;ENUM
 : HANGUP-POLL ( -- )
    ARM-CAPTURE-PFD
    begin
-      2 0 POLL-ONCE
+      2 0 PFD-POLL
       dup FD:EINTR# negate =
    while drop repeat {: rc:n :}
    rc 0 < if E-PROC-OUTPUT THROW-CAPTURE then ;

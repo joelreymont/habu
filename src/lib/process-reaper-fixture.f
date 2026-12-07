@@ -13,6 +13,7 @@ require src/lib/string.f
 require src/lib/fmt.f
 require src/lib/fd.f
 require src/lib/process.f
+require src/lib/time.f
 require src/lib/spawn.f
 require src/lib/process-reaper.f
 require src/lib/signal.f
@@ -69,7 +70,7 @@ private
    SIGNAL:INIT
    SIGNAL:SIGHUP SIGNAL:CATCH
    0 LINE
-   -1 >MS SIGNAL:WAIT MATCH SIGNAL:signal-result
+   TIME:FOREVER SIGNAL:WAIT MATCH SIGNAL:signal-result
       signal OF LINE ENDOF
       timeout OF ENDOF
    ;MATCH ;

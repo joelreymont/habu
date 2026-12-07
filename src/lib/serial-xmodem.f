@@ -58,10 +58,6 @@ using XMODEM
 CAST: BLEN>N ( NUM:byte-len -- n )
 
 
-: CHECK-MS ( ms -- )
-   MS>N dup 1 < swap $7FFFFFFF > or if E-OPERAND throw then ;
-
-
 : CHECK-LENGTH ( NUM:byte-len -- )
    BLEN>N 0 < if E-OPERAND throw then ;
 
@@ -71,13 +67,18 @@ CAST: BLEN>N ( NUM:byte-len -- n )
    TIME:NS-PER-MS 1 - + TIME:NS-PER-MS / >MS ;
 
 
+: PASSED? ( ns -- bool ) NS>N mono-ns <= ;
+
+
+\ Never run before a session's first wait, which checks once even at a
+\ passed deadline.
 : CHECK-TIME ( ^session -- )
-   SESSION-DEADLINE @ NS>N mono-ns <= if E-SXMODEM-TIMEOUT throw then ;
+   SESSION-DEADLINE @ PASSED? if E-SXMODEM-TIMEOUT throw then ;
 
 
 : WINDOW ( ms ^session -- ns ) {: wait:ms session:^ :}
    session CHECK-TIME
-   wait MS>N TIME:NS-PER-MS * mono-ns + session SESSION-DEADLINE @ NS>N min >NS ;
+   wait TIME:DEADLINE session SESSION-DEADLINE @ NS>N min >NS ;
 
 
 : CONTROL-WINDOW ( ^session -- ns )
@@ -95,11 +96,10 @@ CAST: BLEN>N ( NUM:byte-len -- n )
 \ The byte is read past the packet's bytes and cut off, so a packet waiting
 \ for its ACK stays whole.
 : READ-BYTE ( ns ^session -- n ) {: deadline:ns session:^ :}
-   deadline REMAINING {: timeout:ms :}
-   timeout MS>N 0= if -1 exit then
    session PACKET {: v:^ :}
    v VEC:COUNT {: old:n :}
-   session SESSION-HANDLE @ v 1 SERIAL:BYTES timeout SERIAL:READ
+   session SESSION-HANDLE @ v 1 SERIAL:BYTES
+   deadline REMAINING SERIAL:READ
    MATCH SERIAL:io-result
       transferred OF drop v old VEC:AT c@ v old VEC:RESIZE ENDOF
       timeout OF -1 ENDOF
@@ -109,7 +109,6 @@ CAST: BLEN>N ( NUM:byte-len -- n )
 
 
 : WRITE-CHUNK ( n str ^session -- n ) {: offset:n data:str session:^ :}
-   session CHECK-TIME
    session SESSION-HANDLE @ data STR:DATA offset + data STR:LEN offset - >str
    session SESSION-DEADLINE @ REMAINING SERIAL:WRITE
    MATCH SERIAL:io-result
@@ -121,16 +120,30 @@ CAST: BLEN>N ( NUM:byte-len -- n )
 
 
 : WRITE-ALL ( str ^session -- ) {: data:str session:^ :}
-   0 begin dup data STR:LEN < while data session WRITE-CHUNK repeat drop ;
+   0 begin dup data STR:LEN < while
+      session CHECK-TIME data session WRITE-CHUNK
+   repeat drop ;
 
 
-: SEND-BYTE ( n ^session -- ) {: value:n session:^ :}
+: CONTROL-BYTE ( n ^session -- str ) {: value:n session:^ :}
    session SESSION-CONTROL SPAN:$ STR:DATA {: control :}
-   value control c! control 1 >str session WRITE-ALL ;
+   value control c! control 1 >str ;
+
+
+: SEND-BYTE ( n ^session -- )
+   {: value:n session:^ :}
+   value session CONTROL-BYTE session WRITE-ALL ;
+
+
+\ A receiving session's first wait.
+: SEND-REQUEST ( ^session -- )
+   {: session:^ :}
+   0 REQUEST-CRC session CONTROL-BYTE session WRITE-CHUNK drop ;
 
 
 : READ-CONTROL ( ns ^session -- n ) {: deadline:ns session:^ :}
    deadline session READ-BYTE dup CAN <> if exit then drop
+   deadline PASSED? if -1 exit then
    deadline session READ-BYTE dup CAN = if
       drop ACK session SEND-BYTE E-SXMODEM-CANCELLED throw
    then ;
@@ -140,6 +153,7 @@ CAST: BLEN>N ( NUM:byte-len -- n )
    begin
       deadline session READ-CONTROL
       dup ACK = over NAK = or over -1 = or if exit then drop
+      deadline PASSED? if -1 exit then
    again ;
 
 
@@ -147,6 +161,7 @@ CAST: BLEN>N ( NUM:byte-len -- n )
    begin
       deadline session READ-CONTROL
       dup SOH = over STX = or over EOT = or over -1 = or if exit then drop
+      deadline PASSED? if -1 exit then
    again ;
 
 
@@ -209,8 +224,8 @@ CAST: BLEN>N ( NUM:byte-len -- n )
 
 
 : START ( ms ^session -- ) {: timeout:ms session:^ :}
-   timeout CHECK-MS session PACKET 0 VEC:RESIZE
-   timeout MS>N TIME:NS-PER-MS * mono-ns + >NS session SESSION-DEADLINE !
+   session PACKET 0 VEC:RESIZE
+   timeout TIME:DEADLINE >NS session SESSION-DEADLINE !
    0 SERIAL:>ERRNO session SESSION-IO-ERROR ! 0 session SESSION-PROGRESS ! 0 session SESSION-TRIES !
    1 session SESSION-NEXT ! CRC session SESSION-KIND ! FALSE session SESSION-NEGOTIATED ! ;
 
@@ -314,7 +329,7 @@ CAST: BLEN>N ( NUM:byte-len -- n )
 
 
 : RECEIVE-RUN ( ^session -- ) {: session:^ :}
-   session SESSION-OUTPUT @ 0 VEC:RESIZE REQUEST-CRC session SEND-BYTE
+   session SESSION-OUTPUT @ 0 VEC:RESIZE session SEND-REQUEST
    begin
       session CONTROL-WINDOW session WAIT-HEADER {: header:n :}
       header EOT = if ACK session SEND-BYTE exit then
@@ -333,7 +348,6 @@ public
 \ retransmission interval.
 : INIT ( SERIAL:handle ms ms ^session -- )
    {: handle:SERIAL:handle control-wait:ms receive-wait:ms session:^ :}
-   control-wait CHECK-MS receive-wait CHECK-MS
    handle SERIAL:HANDLE>N dup 0 < swap $7FFFFFFF > or if E-OPERAND throw then
    HEAP:ALLOCATOR 0 [type] u8 VEC:NEW session SESSION-PACKET !
    session PACKET 1029 VEC:RESERVE

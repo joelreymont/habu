@@ -383,7 +383,7 @@ TASK:MIN-STACK TASK:TASK STOP-TASK \ runs WS:STOP while this task answers a clos
    conn TCP4:CONNECTION-FD {: f:fd :}
    f FD>N PEER-SA SPAN:$ OS-SOCKET:CONNECT 0 = if true exit then
    OS-SOCKET:ERRNO ERRNO-INPROGRESS <> if false exit then
-   f AIO:WRITABLE -1 >MS AIO:WAIT-READY
+   f AIO:WRITABLE TIME:FOREVER AIO:WAIT-READY
    MATCH AIO:readiness
       ready OF POLL-FAILED and 0= ENDOF
       timed-out OF false ENDOF
@@ -418,7 +418,7 @@ TASK:MIN-STACK TASK:TASK STOP-TASK \ runs WS:STOP while this task answers a clos
    conn s TCP4:WRITE DROP-STATUS ;
 
 : AWAIT ( TCP4:connection -- ) {: conn:TCP4:connection :}
-   conn TCP4:CONNECTION-FD AIO:READABLE -1 >MS AIO:WAIT-READY
+   conn TCP4:CONNECTION-FD AIO:READABLE TIME:FOREVER AIO:WAIT-READY
    MATCH AIO:readiness
       ready OF drop ENDOF
       timed-out OF ENDOF
