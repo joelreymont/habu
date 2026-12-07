@@ -44,8 +44,8 @@
 \ one whose event is a JSON-RPC error with the null id or MCP's -32020 (E-BAD-REQUEST),
 \ a result naming isError twice, TOOLS's limit shared by its pages, CLOSE after a
 \ halt mid-receive, a closed client
-\ rejected once its row is reused, REQUEST-STOP of TOOLS's second page, of an idle client
-\ and of a CALL, after which CALL and TOOLS throw sending nothing, a client on the row a
+\ rejected once its entry is reused, REQUEST-STOP of TOOLS's second page, of an idle client
+\ and of a CALL, after which CALL and TOOLS throw sending nothing, a client on the entry a
 \ stopped one left calling normally, and REQUEST-STOP of a closed one. Then /mcp guarded
 \ by BEARER:ADMIT?: VISIBLE! hiding a tool by the caller's claim from tools/list and
 \ tools/call, and rejected while HTTP serves; a client's TOKEN!, E-DENIED for no token, an
@@ -1694,7 +1694,7 @@ $A constant LF
    CLOSED atomic@ 1 T=
    s" CLOSE rejects a closed client" T-LABEL
    [: STALL-CLIENT @ MCP:CLOSE ;] MCP:E-STATE TTHROWSQ
-   s" a closed client is rejected once OPEN reuses its row" T-LABEL
+   s" a closed client is rejected once OPEN reuses its entry" T-LABEL
    s" /mcp" URL MCP:OPEN CLIENT !
    [: STALL-CLIENT @ MCP:CLOSE ;] MCP:E-STATE TTHROWSQ
    CLIENT @ MCP:CLOSE ;
@@ -1737,7 +1737,7 @@ $A constant LF
    ['] STOP-TOOLS MCP:E-TRANSFER TTHROWSQ
    HITS atomic@ hits T= ;
 
-\ Every row is free, so the second OPEN gives the stopped client's row.
+\ Every entry is free, so the second OPEN gives the stopped client's entry.
 : CLIENT-STOP ( -- )
    s" REQUEST-STOP of an idle client: CALL and TOOLS throw, sending nothing"
    T-LABEL
@@ -1746,7 +1746,7 @@ $A constant LF
    STALL-CLIENT @ MCP:REQUEST-STOP
    0 STOP-REJECTED
    STALL-CLIENT @ MCP:CLOSE
-   s" a client OPEN gives the stopped one's row calls normally" T-LABEL
+   s" a client OPEN gives the stopped one's entry calls normally" T-LABEL
    s" /counted" URL MCP:OPEN STALL-CLIENT !
    STALL-CLIENT @ s" echo" s" {}" 0 >MS MCP:CALL TFALSE drop
    HITS atomic@ 1 T=
@@ -1762,7 +1762,7 @@ $A constant LF
 
 TYPED-VARIABLE NEVER MCP:client
 
-\ Every row is free, so a zero client must not match a free row's 0.
+\ Every entry is free, so a zero client must not match a free entry's 0.
 : CLIENT-NEVER ( -- )
    s" CLOSE rejects a client OPEN never gave" T-LABEL
    [: NEVER @ MCP:CLOSE ;] MCP:E-STATE TTHROWSQ ;
@@ -1797,8 +1797,8 @@ variable KEY-SET-U
 
 \ The bytes copied into the span at off; answers the offset past them.
 : PUT ( str SPAN:span<u8> n -- n )
-   {: s:str row off:n :}
-   s STR:DATA row off s STR:LEN SPAN:SUB SPAN:$ STR:DATA s STR:LEN BYTE-COPY
+   {: s:str dest off:n :}
+   s STR:DATA dest off s STR:LEN SPAN:SUB SPAN:$ STR:DATA s STR:LEN BYTE-COPY
    off s STR:LEN + ;
 
 : KEY-SET+ ( str -- ) KEY-SET KEY-SET-U @ PUT KEY-SET-U ! ;

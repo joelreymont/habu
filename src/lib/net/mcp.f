@@ -56,28 +56,28 @@
 \ STORAGE CLASS. PROCESS-WIDE: the server info and instructions, tool, resource,
 \ method and capability registries, the input schemas each compiled into an arena of
 \ its own kept for the process, and the visibility hook, written before HTTP serves;
-\ and the client table, a row per open client, read and written under its own lock.
+\ and the client table, an entry per open client, read and written under its own lock.
 \ TASK-LOCAL: the record of the message a task answers, made for the
 \ message and given back when it ends.
 \ https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/streamable-http
 \
-\ The client. A client is a row of a process-wide table that grows with the
-\ clients open; a free row's record holds an empty region and is reused. The
-\ table is read and written only under LOCK, since growth moves it; a row's
-\ record, taken from an arena when the row is made, and its region never move.
-\ A client's value is the generation OPEN gave its row from a process-wide
-\ count, and CLOSE clears the row's generation, so a closed client's value
-\ names no row even after another OPEN reuses it. The region holds five BUFs:
+\ The client. A client is an entry of a process-wide table that grows with the
+\ clients open; a free entry's record holds an empty region and is reused. The
+\ table is read and written only under LOCK, since growth moves it; an entry's
+\ record, taken from an arena when the entry is made, and its region never move.
+\ A client's value is the generation OPEN gave its entry from a process-wide
+\ count, and CLOSE clears the entry's generation, so a closed client's value
+\ names no entry even after another OPEN reuses it. The region holds five BUFs:
 \ the URL; the reply; the tool list TOOLS assembles; the response an
 \ event-stream reply carried; and the token TOKEN! set, empty for none. The
 \ record's request vector holds the request, then, once BODY! has copied it, a
 \ header line, then a JSON-RPC error's text SERVER-TEXT built or an error
 \ result's content[0].text CALL-STRUCTURED decoded, and is made and deleted
 \ with the region's BUFs. The handle of the exchange in
-\ flight, none between exchanges, and the row's run state,
-\ which REQUEST-STOP sets from another task (ROW-RUN), are read and written
+\ flight, none between exchanges, and the entry's run state,
+\ which REQUEST-STOP sets from another task (ENTRY-RUN), are read and written
 \ under LOCK. So is a record's region, except that its own client reads it
-\ without LOCK: OPEN sets it only on a free row, and only that client's CLOSE
+\ without LOCK: OPEN sets it only on a free entry, and only that client's CLOSE
 \ empties it.
 
 require src/lib/string.f
@@ -202,7 +202,7 @@ TYPED-VARIABLE SERVER-NAME str
 TYPED-VARIABLE SERVER-VERSION str
 TYPED-VARIABLE INSTRUCTIONS str
 
-\ The registry: a row to each tool, in ADD-TOOL order.
+\ The registry: an entry to each tool, in ADD-TOOL order.
 SCRATCH-VARIABLE TOOL-COUNT
 DYNAMIC-BUFFER TOOL-NAME str                \ decoded
 DYNAMIC-BUFFER TOOL-TEXT str                \ the descriptor
@@ -211,18 +211,18 @@ DYNAMIC-BUFFER TOOL-WHOLE bool              \ TOOL-OUTPUT's "type" is "object"
 DYNAMIC-BUFFER TOOL-INPUT JSON-SCHEMA:schema \ the descriptor's inputSchema
 DYNAMIC-BUFFER TOOL-BODY [ str -- ]
 
-\ A row to each resource, in ADD-RESOURCE order.
+\ An entry to each resource, in ADD-RESOURCE order.
 SCRATCH-VARIABLE RESOURCE-COUNT
 DYNAMIC-BUFFER RESOURCE-URI str             \ decoded
 DYNAMIC-BUFFER RESOURCE-TEXT str            \ the descriptor
 DYNAMIC-BUFFER RESOURCE-PAGE str
 
-\ A row to each method, in ADD-METHOD order.
+\ An entry to each method, in ADD-METHOD order.
 SCRATCH-VARIABLE METHOD-COUNT
 DYNAMIC-BUFFER METHOD-NAME str              \ borrowed
 DYNAMIC-BUFFER METHOD-BODY [ -- ]
 
-\ A row to each capability member, in ADD-CAPABILITY order; both texts borrowed.
+\ An entry to each capability member, in ADD-CAPABILITY order; both texts borrowed.
 SCRATCH-VARIABLE CAPABILITY-COUNT
 DYNAMIC-BUFFER CAPABILITY-NAME str
 DYNAMIC-BUFFER CAPABILITY-TEXT str          \ a JSON object
@@ -1131,7 +1131,7 @@ TASK:+USER OWN ^exchange
       S\" add `\"type\":\"object\"`" REJECT
    then ;
 
-\ A throw may leave row idx on the released arena: ADD-TOOL has not counted it.
+\ A throw may leave entry idx on the released arena: ADD-TOOL has not counted it.
 : INPUT-SCHEMA ( str n -- )
    {: in:str idx:n :}
    ARENA:NEW {: ar:^ :}
@@ -1837,11 +1837,11 @@ ENUM reply-text
    VARIANT message FIELD text str ;VARIANT
    VARIANT absent FIELD why str ;VARIANT
 ;ENUM
-\ A row's record, kept by the row for its next client: the cursor parses a
+\ An entry's record, kept by the entry for its next client: the cursor parses a
 \ reply and the writer builds a request in request, the client's vector, NULL
-\ for a free row; status is the HTTP status the last exchange ended with, and
+\ for a free entry; status is the HTTP status the last exchange ended with, and
 \ stream whether its reply was an event stream, which sse decodes; region is
-\ the client's memory, empty for a free row.
+\ the client's memory, empty for a free entry.
 STRUCTURE peer DERIVE addr
    FIELD cursor JSON:cursor
    FIELD writer JSON:writer
@@ -1854,8 +1854,8 @@ STRUCTURE peer DERIVE addr
 ;STRUCTURE
 
 ARENA PEERS peer
-\ The rows' arena, null until the first GROW makes it and never released: the
-\ rows live as long as the process.
+\ The records' arena, null until the first GROW makes it and never released: the
+\ records live as long as the process.
 TYPED-VARIABLE RECORDS ^ARENA:arena SCRATCH-ONLY
 
 $1000 constant FIRST-CAP
@@ -1869,21 +1869,21 @@ TOKEN-OFF BUF:HDR-BYTES + constant REGION-BYTES
 \ No task is live while this file loads, so the lock is made ready here.
 TASK:FACILITY LOCK
 LOCK TASK:FACILITY-INIT
-SCRATCH-VARIABLE ROW-COUNT
+SCRATCH-VARIABLE ENTRY-COUNT
 \ The last generation drawn. A build keeps it, so a client its load opened
-\ names no row of the program.
+\ names no entry of the program.
 variable GENERATION
-DYNAMIC-BUFFER ROW-PEER ^peer
-DYNAMIC-BUFFER ROW-HANDLE option<CURL:handle>
-\ A row's run state, changed only under LOCK: CLAIM makes it running and
-\ REQUEST-STOP stopped, which only a reuse of the row ends.
+DYNAMIC-BUFFER ENTRY-PEER ^peer
+DYNAMIC-BUFFER ENTRY-HANDLE option<CURL:handle>
+\ An entry's run state, changed only under LOCK: CLAIM makes it running and
+\ REQUEST-STOP stopped, which only a reuse of the entry ends.
 ENUM run running stopped ;ENUM
-DYNAMIC-BUFFER ROW-RUN run
-DYNAMIC-BUFFER ROW-GEN n            \ an open row's generation, 0 for a free one
+DYNAMIC-BUFFER ENTRY-RUN run
+DYNAMIC-BUFFER ENTRY-GEN n          \ an open entry's generation, 0 for a free one
 
-: ROW ( n -- ^peer ) LOCK TASK:GET ROW-PEER @ LOCK TASK:RELEASE ;
-: REGION ( n -- SPAN:span<u8> ) ROW PEER-REGION @ ;
-: HANDLE! ( option<CURL:handle> n -- ) LOCK TASK:GET ROW-HANDLE ! LOCK TASK:RELEASE ;
+: PEER-OF ( n -- ^peer ) LOCK TASK:GET ENTRY-PEER @ LOCK TASK:RELEASE ;
+: REGION ( n -- SPAN:span<u8> ) PEER-OF PEER-REGION @ ;
+: HANDLE! ( option<CURL:handle> n -- ) LOCK TASK:GET ENTRY-HANDLE ! LOCK TASK:RELEASE ;
 
 : STOPPED? ( run -- bool )
    MATCH run
@@ -1891,24 +1891,24 @@ DYNAMIC-BUFFER ROW-GEN n            \ an open row's generation, 0 for a free one
       stopped OF true ENDOF
    ;MATCH ;
 
-\ Whether REQUEST-STOP has stopped the row.
+\ Whether REQUEST-STOP has stopped the entry.
 : STOP@ ( n -- bool )
-   LOCK TASK:GET ROW-RUN @ STOPPED? LOCK TASK:RELEASE ;
+   LOCK TASK:GET ENTRY-RUN @ STOPPED? LOCK TASK:RELEASE ;
 
-\ Throws E-TRANSFER, sending nothing, once REQUEST-STOP has stopped the row.
+\ Throws E-TRANSFER, sending nothing, once REQUEST-STOP has stopped the entry.
 : REJECT-STOPPED ( n -- )
    {: idx:n :}
    LOCK TASK:GET
-   idx ROW-RUN @ STOPPED? if LOCK TASK:RELEASE E-TRANSFER throw then
+   idx ENTRY-RUN @ STOPPED? if LOCK TASK:RELEASE E-TRANSFER throw then
    LOCK TASK:RELEASE ;
 
-\ The row's handle, left none in the same hold, so no other task can reach a
+\ The entry's handle, left none in the same hold, so no other task can reach a
 \ handle RETIRE is about to free.
 : HANDLE-TAKE ( n -- option<CURL:handle> )
    {: idx:n :}
    LOCK TASK:GET
-   idx ROW-HANDLE @
-   OPTION:NONE idx ROW-HANDLE !
+   idx ENTRY-HANDLE @
+   OPTION:NONE idx ENTRY-HANDLE !
    LOCK TASK:RELEASE ;
 
 : BUF-AT ( n n -- ^n )
@@ -1916,108 +1916,108 @@ DYNAMIC-BUFFER ROW-GEN n            \ an open row's generation, 0 for a free one
    idx REGION off BUF:HDR-BYTES SPAN:SUB SPAN:$ STR:DATA CELL-VIEW ;
 
 : URL-BUF ( n -- ^n ) URL-OFF BUF-AT ;
-: REQUEST-VEC ( n -- ^VEC:vector<u8> ) ROW PEER-REQUEST @ ;
+: REQUEST-VEC ( n -- ^VEC:vector<u8> ) PEER-OF PEER-REQUEST @ ;
 : REPLY-BUF ( n -- ^n ) REPLY-OFF BUF-AT ;
 : LIST-BUF ( n -- ^n ) LIST-OFF BUF-AT ;
 : MESSAGE-BUF ( n -- ^n ) MESSAGE-OFF BUF-AT ;
 : TOKEN-BUF ( n -- ^n ) TOKEN-OFF BUF-AT ;
 
-: DECODER ( n -- SSE:decoder ) ROW PEER-SSE SSE:OPEN ;
+: DECODER ( n -- SSE:decoder ) PEER-OF PEER-SSE SSE:OPEN ;
 
 : BUF$ ( ^n -- str ) BUF:SPAN$ BUF:BLEN>N >str ;
 : BUF+ ( str ^n -- )
    {: s:str buf:^ :} s STR:DATA s STR:LEN BUF:N>BLEN buf BUF:APPEND-SPAN ;
 : VEC$ ( ^VEC:vector<u8> -- str ) VEC:BYTES ;
 
-\ The first free row, else -1; under LOCK.
-: FREE-ROW ( -- n )
-   ROW-COUNT @ 0 ?do
-      i ROW-PEER @ PEER-REGION @ SPAN:LEN 0= if i unloop exit then
+\ The first free entry, else -1; under LOCK.
+: FREE-ENTRY ( -- n )
+   ENTRY-COUNT @ 0 ?do
+      i ENTRY-PEER @ PEER-REGION @ SPAN:LEN 0= if i unloop exit then
    loop -1 ;
 
-\ A free row at the table's end; under LOCK.
+\ A free entry at the table's end; under LOCK.
 : GROW ( -- )
-   ROW-COUNT @ {: count:n :}
-   count 1+ ROW-PEER-RESERVE
-   count 1+ ROW-HANDLE-RESERVE
-   count 1+ ROW-RUN-RESERVE
-   count 1+ ROW-GEN-RESERVE
+   ENTRY-COUNT @ {: count:n :}
+   count 1+ ENTRY-PEER-RESERVE
+   count 1+ ENTRY-HANDLE-RESERVE
+   count 1+ ENTRY-RUN-RESERVE
+   count 1+ ENTRY-GEN-RESERVE
    RECORDS @ NULL-PTR = if ARENA:NEW RECORDS ! then
    RECORDS @ PEERS-NEW {: rec:^ :}
    NULL-PTR 0 SPAN:MAKE rec PEER-REGION !
-   rec count ROW-PEER !
-   0 count ROW-GEN !
-   count 1+ ROW-COUNT ! ;
+   rec count ENTRY-PEER !
+   0 count ENTRY-GEN !
+   count 1+ ENTRY-COUNT ! ;
 
-\ Draws the next generation into GENERATION and makes sure a row is free;
+\ Draws the next generation into GENERATION and makes sure an entry is free;
 \ under LOCK.
 : READY ( -- )
    GENERATION @ 1+ GENERATION !
-   FREE-ROW 0< if GROW then ;
+   FREE-ENTRY 0< if GROW then ;
 
-\ A client whose row now holds the region. When no row can be had, the region
+\ A client whose entry now holds the region. When no entry can be had, the region
 \ is freed and the throw passes on.
 : CLAIM ( SPAN:span<u8> -- client )
    {: region :}
    LOCK TASK:GET
    ['] READY catch {: code:n :}
    code 0<> if LOCK TASK:RELEASE region MEM:FREE-SPAN code throw then
-   FREE-ROW {: idx:n :}
+   FREE-ENTRY {: idx:n :}
    GENERATION @ {: gen:n :}
-   region idx ROW-PEER @ PEER-REGION !
-   OPTION:NONE idx ROW-HANDLE !
-   construct run running idx ROW-RUN !
-   gen idx ROW-GEN !
+   region idx ENTRY-PEER @ PEER-REGION !
+   OPTION:NONE idx ENTRY-HANDLE !
+   construct run running idx ENTRY-RUN !
+   gen idx ENTRY-GEN !
    LOCK TASK:RELEASE
    gen >CLIENT ;
 
-\ The row holding the generation, else -1; a free row's 0 is no generation.
+\ The entry holding the generation, else -1; a free entry's 0 is no generation.
 \ Under LOCK.
-: GEN-ROW ( n -- n )
+: GEN-ENTRY ( n -- n )
    {: gen:n :}
    gen 1 < if -1 exit then
-   ROW-COUNT @ 0 ?do
-      i ROW-GEN @ gen = if i unloop exit then
+   ENTRY-COUNT @ 0 ?do
+      i ENTRY-GEN @ gen = if i unloop exit then
    loop -1 ;
 
-\ An open client's row, LOCK held: E-STATE, LOCK released, unless a row holds
+\ An open client's entry, LOCK held: E-STATE, LOCK released, unless an entry holds
 \ the client's generation.
-: HELD-ROW ( client -- n )
+: HELD-ENTRY ( client -- n )
    CLIENT>N {: gen:n :}
    LOCK TASK:GET
-   gen GEN-ROW {: idx:n :}
+   gen GEN-ENTRY {: idx:n :}
    idx 0< if LOCK TASK:RELEASE E-STATE throw then
    idx ;
 
-\ An open client's row: E-STATE unless a row holds the client's generation.
-: LIVE ( client -- n ) HELD-ROW LOCK TASK:RELEASE ;
+\ An open client's entry: E-STATE unless an entry holds the client's generation.
+: LIVE ( client -- n ) HELD-ENTRY LOCK TASK:RELEASE ;
 
 : RELEASE ( n -- )
    {: idx:n :}
    idx URL-BUF BUF:DISPOSE
    idx REQUEST-VEC VEC:DELETE
-   NULL-PTR idx ROW PEER-REQUEST !
+   NULL-PTR idx PEER-OF PEER-REQUEST !
    idx REPLY-BUF BUF:DISPOSE
    idx LIST-BUF BUF:DISPOSE
    idx MESSAGE-BUF BUF:DISPOSE
    idx TOKEN-BUF BUF:DISPOSE
    idx REGION {: region :}
    LOCK TASK:GET
-   NULL-PTR 0 SPAN:MAKE idx ROW-PEER @ PEER-REGION !
-   0 idx ROW-GEN !
+   NULL-PTR 0 SPAN:MAKE idx ENTRY-PEER @ PEER-REGION !
+   0 idx ENTRY-GEN !
    LOCK TASK:RELEASE
    region MEM:FREE-SPAN ;
 
-\ The row's request vector, held before its room is reserved, so RELEASE
+\ The entry's request vector, held before its room is reserved, so RELEASE
 \ deletes it whatever the reserve does.
 : MAKE-REQUEST ( n -- )
    {: idx:n :}
    HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: v:^ :}
-   v idx ROW PEER-REQUEST !
+   v idx PEER-OF PEER-REQUEST !
    v FIRST-CAP VEC:RESERVE ;
 
-\ Readies a claimed row's buffers and copies the URL; answers its operands.
-: FILL-ROW ( n str -- n str )
+\ Readies a claimed entry's buffers and copies the URL; answers its operands.
+: FILL-ENTRY ( n str -- n str )
    {: idx:n url:str :}
    idx URL-BUF FIRST-CAP BUF:N>BLEN BUF:INIT
    idx MAKE-REQUEST
@@ -2053,8 +2053,8 @@ DYNAMIC-BUFFER ROW-GEN n            \ an open row's generation, 0 for a free one
    from end from ?do s STR:DATA i + c@ [char] @ = if drop i 1+ then loop {: start:n :}
    s STR:DATA start + end start - >str ;
 
-\ Curl's failure on the row's exchange, logged with the row's host, unless
-\ REQUEST-STOP stopped the row: then the program ended it.
+\ Curl's failure on the entry's exchange, logged with the entry's host, unless
+\ REQUEST-STOP stopped the entry: then the program ended it.
 : CURL-FAULT ( CURL:code n -- )
    {: rc:CURL:code idx:n :}
    idx STOP@ if E-TRANSFER throw then
@@ -2066,7 +2066,7 @@ DYNAMIC-BUFFER ROW-GEN n            \ an open row's generation, 0 for a free one
    LOG:;LINE
    E-TRANSFER throw ;
 
-\ The row's reply logged with what is wrong with it, then why when there is
+\ The entry's reply logged with what is wrong with it, then why when there is
 \ a why, its status and its body.
 : REPLY-LINE ( str str n -- )
    {: what:str why:str idx:n :}
@@ -2076,7 +2076,7 @@ DYNAMIC-BUFFER ROW-GEN n            \ an open row's generation, 0 for a free one
    host STR:LEN 0<> if s"  from " LOG:TEXT+  host LOG:TEXT+ then
    s"  " LOG:TEXT+  what LOG:TEXT+
    why STR:LEN 0<> if s" : " LOG:TEXT+  why LOG:TEXT+ then
-   s" : status " LOG:TEXT+  idx ROW PEER-STATUS @ CURL:HTTP-STATUS>N LOG:INT+
+   s" : status " LOG:TEXT+  idx PEER-OF PEER-STATUS @ CURL:HTTP-STATUS>N LOG:INT+
    body STR:LEN 0<> if s"  body: " LOG:TEXT+  body LOG:TEXT+ then
    LOG:;LINE ;
 
@@ -2113,7 +2113,7 @@ DYNAMIC-BUFFER ROW-GEN n            \ an open row's generation, 0 for a free one
    until ;
 
 
-\ Lets the row's exchange go: a transfer still in flight is cancelled and
+\ Lets the entry's exchange go: a transfer still in flight is cancelled and
 \ drained, then its handle cleaned up, and a reader a throw left is disposed.
 : RETIRE ( n -- )
    {: idx:n :}
@@ -2128,7 +2128,7 @@ DYNAMIC-BUFFER ROW-GEN n            \ an open row's generation, 0 for a free one
          h CURL:CLEANUP
       ENDOF
    ;MATCH
-   idx ROW PEER-CURSOR JSON:READ-DISPOSE ;
+   idx PEER-OF PEER-CURSOR JSON:READ-DISPOSE ;
 
 
 : META-PARAM ( ^JSON:writer -- ^JSON:writer )
@@ -2154,7 +2154,7 @@ DYNAMIC-BUFFER ROW-GEN n            \ an open row's generation, 0 for a free one
 
 : WRITER ( n -- ^JSON:writer )
    {: idx:n :}
-   idx ROW PEER-WRITER idx REQUEST-VEC JSON:OPEN ;
+   idx PEER-OF PEER-WRITER idx REQUEST-VEC JSON:OPEN ;
 
 \ tools/list from the cursor's JSON string, or from the start when it is empty.
 : LIST-REQUEST ( n str -- )
@@ -2197,7 +2197,7 @@ DYNAMIC-BUFFER ROW-GEN n            \ an open row's generation, 0 for a free one
    then
    v VEC$ ;
 
-\ The Authorization line carrying the row's token, built in the request vector.
+\ The Authorization line carrying the entry's token, built in the request vector.
 : BEARER-LINE ( n -- str )
    {: idx:n :}
    idx REQUEST-VEC {: v:^ :}
@@ -2207,8 +2207,8 @@ DYNAMIC-BUFFER ROW-GEN n            \ an open row's generation, 0 for a free one
    v VEC$ ;
 
 
-\ A fresh handle, held by the row, posting the request vector to the URL; a
-\ handle a halt left is retired first. E-TRANSFER once REQUEST-STOP stopped the row.
+\ A fresh handle, held by the entry, posting the request vector to the URL; a
+\ handle a halt left is retired first. E-TRANSFER once REQUEST-STOP stopped the entry.
 : PREPARE ( n str ms -- CURL:handle )
    {: idx:n line:str limit:ms :}
    idx RETIRE
@@ -2262,11 +2262,11 @@ DYNAMIC-BUFFER ROW-GEN n            \ an open row's generation, 0 for a free one
    [: v VEC:DELETE ;] finally ;
 
 \ The state is read and the transfer started in one LOCK hold: a REQUEST-STOP
-\ before it is rejected here, one after it finds the transfer for CANCEL-ROW.
+\ before it is rejected here, one after it finds the transfer for CANCEL-TRANSFER.
 : QUEUE ( n CURL:handle -- CURL:status )
    {: idx:n h:CURL:handle :}
    LOCK TASK:GET
-   idx ROW-RUN @ STOPPED? if LOCK TASK:RELEASE E-TRANSFER throw then
+   idx ENTRY-RUN @ STOPPED? if LOCK TASK:RELEASE E-TRANSFER throw then
    [: h CURL:STREAM-START ;] [: LOCK TASK:RELEASE ;] finally ;
 
 
@@ -2286,11 +2286,11 @@ DYNAMIC-BUFFER ROW-GEN n            \ an open row's generation, 0 for a free one
       h room ru >LEN CURL:NEXT
       MATCH CURL:chunk-result
          chunk OF nip LEN>N room swap >str buf BUF+ false ENDOF
-         response OF idx ROW PEER-STATUS ! true ENDOF
+         response OF idx PEER-OF PEER-STATUS ! true ENDOF
          failed OF idx CURL-FAULT ENDOF
       ;MATCH
    until
-   h STREAM? idx ROW PEER-STREAM ! ;
+   h STREAM? idx PEER-OF PEER-STREAM ! ;
 
 : LIST-EXCHANGE ( n ms -- n ms )
    {: idx:n limit:ms :}
@@ -2306,9 +2306,9 @@ DYNAMIC-BUFFER ROW-GEN n            \ an open row's generation, 0 for a free one
    idx h TRANSFER
    idx line name limit ;
 
-\ A guarded exchange's code: the row's exchange is let go whether or not it
+\ A guarded exchange's code: the entry's exchange is let go whether or not it
 \ threw, and a throw passes on, so the client serves its next call. A halt
-\ passes catch by, leaving the row for CLOSE.
+\ passes catch by, leaving the entry for CLOSE.
 : SETTLE ( n n -- )
    {: idx:n code:n :}
    idx RETIRE
@@ -2365,7 +2365,7 @@ DYNAMIC-BUFFER ROW-GEN n            \ an open row's generation, 0 for a free one
       nothing OF ENDOF
    ;MATCH ;
 
-\ Keeps in the row's message buffer the first response to the request or error with
+\ Keeps in the entry's message buffer the first response to the request or error with
 \ the null id, and until one comes, the first event that is not JSON-RPC.
 : EVENT ( ^peer str str -- )
    {: rec:^ kind:str data:str :}
@@ -2386,10 +2386,10 @@ DYNAMIC-BUFFER ROW-GEN n            \ an open row's generation, 0 for a free one
 : REPLY-MESSAGE ( n -- reply-text )
    {: idx:n :}
    idx REPLY-BUF BUF$ {: reply:str :}
-   idx ROW PEER-STREAM @ 0= if reply construct reply-text message exit then
+   idx PEER-OF PEER-STREAM @ 0= if reply construct reply-text message exit then
    idx MESSAGE-BUF {: buf:^ :}
    buf BUF:CLEAR
-   idx ROW {: rec :}
+   idx PEER-OF {: rec :}
    construct found nothing rec PEER-FOUND !
    idx DECODER {: d:SSE:decoder :}
    d reply rec [: DECODE ;] catch {: code:n :} drop drop drop
@@ -2410,7 +2410,7 @@ DYNAMIC-BUFFER ROW-GEN n            \ an open row's generation, 0 for a free one
 \ and whether it is there; no object is a logged E-RESPONSE.
 : MEMBER ( n str str -- str n bool )
    {: idx:n data:str key:str :}
-   idx ROW PEER-CURSOR data JSON:READ-INIT
+   idx PEER-OF PEER-CURSOR data JSON:READ-INIT
    JSON:READ-NEXT JSON:T-OBJ <> if
       JSON:READ-CLOSE
       s" has a result that is not a JSON object" idx E-RESPONSE BAD-REPLY
@@ -2421,11 +2421,11 @@ DYNAMIC-BUFFER ROW-GEN n            \ an open row's generation, 0 for a free one
    JSON:READ-TOKEN {: k:n :} RAW$ {: value:str :}
    JSON:READ-CLOSE value k true ;
 
-\ An error result's content[0].text, decoded into the row's request vector, and
+\ An error result's content[0].text, decoded into the entry's request vector, and
 \ whether its first content block has a string text.
 : ERROR-TEXT ( n str -- str bool )
    {: idx:n result:str :}
-   idx ROW PEER-CURSOR result JSON:READ-INIT JSON:READ-NEXT drop
+   idx PEER-OF PEER-CURSOR result JSON:READ-INIT JSON:READ-NEXT drop
    s" content" JSON:READ-FIND-KEY if JSON:READ-TOKEN JSON:T-ARR = else false then
    if JSON:READ-NEXT JSON:T-OBJ = else false then
    if s" text" JSON:READ-FIND-KEY else false then
@@ -2446,7 +2446,7 @@ DYNAMIC-BUFFER ROW-GEN n            \ an open row's generation, 0 for a free one
    text E-TOOL-ERROR REASON:THROW ;
 
 
-\ `JSON-RPC error <code>: <message>` of an error object, built in the row's
+\ `JSON-RPC error <code>: <message>` of an error object, built in the entry's
 \ request vector.
 : SERVER-TEXT ( n n JSON:value -- str )
    {: idx:n c:n e :}
@@ -2460,7 +2460,7 @@ DYNAMIC-BUFFER ROW-GEN n            \ an open row's generation, 0 for a free one
 
 : SUCCESS-STATUS ( n -- )
    {: idx:n :}
-   idx ROW PEER-STATUS @ {: status:CURL:http-status :}
+   idx PEER-OF PEER-STATUS @ {: status:CURL:http-status :}
    status CURL:UNAVAILABLE? if
       s" reports the server unavailable" idx E-UNAVAILABLE BAD-REPLY
    then
@@ -2492,7 +2492,7 @@ DYNAMIC-BUFFER ROW-GEN n            \ an open row's generation, 0 for a free one
 \ thrown: E-DENIED, else E-BAD-REQUEST or E-SERVER-ERROR, else E-UNAVAILABLE or E-RESPONSE.
 : RESULT$ ( n -- str )
    {: idx:n :}
-   idx ROW PEER-STATUS @ CURL:HTTP-STATUS>N {: code:n :}
+   idx PEER-OF PEER-STATUS @ CURL:HTTP-STATUS>N {: code:n :}
    code 401 = code 403 = or if
       s" rejected the client" idx E-DENIED BAD-REPLY
    then
@@ -2559,11 +2559,11 @@ DYNAMIC-BUFFER ROW-GEN n            \ an open row's generation, 0 for a free one
    idx tools GATHER
    more ;
 
-\ Cancels the row's transfer in flight; under LOCK. CURL's E-STATE means no
+\ Cancels the entry's transfer in flight; under LOCK. CURL's E-STATE means no
 \ transfer was in flight, not started or its end taken.
-: CANCEL-ROW ( n -- )
+: CANCEL-TRANSFER ( n -- )
    {: idx:n :}
-   idx ROW-HANDLE @ MATCH option
+   idx ENTRY-HANDLE @ MATCH option
       none OF ENDOF
       some OF {: h:CURL:handle :}
          [: h CURL:CANCEL ;] catch {: code:n :}
@@ -2586,7 +2586,7 @@ public
    0 region SPAN:FILL
    region CLAIM {: who:client :}
    who LIVE {: idx:n :}
-   idx url [: FILL-ROW ;] catch {: code:n :} drop drop
+   idx url [: FILL-ENTRY ;] catch {: code:n :} drop drop
    code 0<> if idx RELEASE code throw then
    who ;
 
@@ -2704,8 +2704,8 @@ public
 \ has not ended throws E-TRANSFER, a later one at once, sending nothing. E-STATE once
 \ closed.
 : REQUEST-STOP ( client -- )
-   HELD-ROW {: idx:n :}
-   construct run stopped idx ROW-RUN !
-   [: idx CANCEL-ROW ;] [: LOCK TASK:RELEASE ;] finally ;
+   HELD-ENTRY {: idx:n :}
+   construct run stopped idx ENTRY-RUN !
+   [: idx CANCEL-TRANSFER ;] [: LOCK TASK:RELEASE ;] finally ;
 
 ;package

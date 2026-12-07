@@ -62,7 +62,7 @@ package WS
 : WS-TEST:OUT ( socket -- n )
    SOCKET>N >SLOT {: idx:n :}
    LOCK TASK:GET
-   idx IN-USE? if idx ROW-STATE @ ROW-FREE <> bool>n else 0 then
+   idx IN-USE? if idx CALL-STATE @ CALL-FREE <> bool>n else 0 then
    LOCK TASK:RELEASE ;
 \ 1 while a handshake inside ACCEPT holds a slot, else 0.
 : WS-TEST:RESERVED ( -- n )

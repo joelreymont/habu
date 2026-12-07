@@ -115,9 +115,9 @@ CAST: BLEN>N ( NUM:byte-len -- n )
 \ A slot's delivery, read and written only under LOCK, by ACCEPT, by WS's
 \ task, by STOP and by the socket's task, which runs its calls. The socket is
 \ free (no socket); opening, its `opened` queued or running, with nothing
-\ parsed or read; taking, its frames read and parsed while its row is free
-\ (READING?); or closing, its `closed` queued or running. The slot's one row
-\ is free, queued or running and holds the message its call is handed, a
+\ parsed or read; taking, its frames read and parsed while its call is free
+\ (READING?); or closing, its `closed` queued or running. The slot's one call
+\ is free, queued or running and holds the message it is handed, a
 \ message's bytes in the slot's one MESSAGE-MAX buffer. Inputs: read (task: a
 \ whole message), finish (task: the phase closed, no call out), taken and
 \ ended (the socket's task: a call starts; it ends, ok or failed), dropped
@@ -125,24 +125,24 @@ CAST: BLEN>N ( NUM:byte-len -- n )
 \ (the socket's task ends while the slot is its own: the socket is lost).
 \   free     ACCEPT    opening, `opened` queued before the task sees the slot
 \                      (OPEN-CALL)
-\   opening  taken     the row queued -> running
-\   opening  ended     taking, the row free; failed also shuts under 1011;
+\   opening  taken     the call queued -> running
+\   opening  ended     taking, the call free; failed also shuts under 1011;
 \                      with the task left: closed, free (LEFT-OFF)
 \   opening  dropped   free
-\   taking   read      the row queued with the message (DELIVER)
-\   taking   taken     the row queued -> running
-\   taking   ended     the row free; failed shuts under 1011; with the task
+\   taking   read      the call queued with the message (DELIVER)
+\   taking   taken     the call queued -> running
+\   taking   ended     the call free; failed shuts under 1011; with the task
 \                      left: closed, free (LEFT-OFF)
 \   taking   dropped   closed, free, since the task has left
 \   taking   finish    closing, `closed` queued (FINISH); with the socket's
 \                      task ended, free
-\   taking   left      with the row free: closed, free (CLEANUP); else the
+\   taking   left      with the call free: closed, free (CLEANUP); else the
 \                      call's end or STOP's drop retires the slot
-\   closing  taken     the row queued -> running
+\   closing  taken     the call queued -> running
 \   closing  ended     free
 \   closing  dropped   free
 \   any      abandoned a queued `closed` dropped: free; a queued `opened`
-\                      or message dropped: taking, the row free; with the
+\                      or message dropped: taking, the call free; with the
 \                      task left: closed, free (LEFT-OFF)
 \ No other pairing arrives. A queue wakes the socket's task under the same
 \ LOCK hold, and the task, as it ends, names itself no more in a slot still
@@ -151,9 +151,9 @@ CAST: BLEN>N ( NUM:byte-len -- n )
 1 constant DELIVERY-OPENING
 2 constant DELIVERY-TAKING
 3 constant DELIVERY-CLOSING
-0 constant ROW-FREE
-1 constant ROW-QUEUED
-2 constant ROW-RUNNING
+0 constant CALL-FREE
+1 constant CALL-QUEUED
+2 constant CALL-RUNNING
 
 \ Close statuses (section 7.4.1).
 1000 constant STATUS-NORMAL
@@ -250,8 +250,8 @@ STRUCTURE slot DERIVE addr
    FIELD msg-u n                        \ bytes of the message being reassembled
    FIELD msg-wire n                     \ its opcode; 0 while there is none
    FIELD delivery n                     \ DELIVERY-FREE, -OPENING, -TAKING or -CLOSING
-   FIELD row-state n                    \ ROW-FREE, ROW-QUEUED or ROW-RUNNING
-   FIELD row-msg message                \ what the row's call is handed
+   FIELD call-state n                   \ CALL-FREE, CALL-QUEUED or CALL-RUNNING
+   FIELD call-msg message               \ what the call is handed
 ;STRUCTURE
 
 TYPED-VARIABLE SLOTS POOL:pool<slot> SCRATCH-ONLY
@@ -291,8 +291,8 @@ TYPED-VARIABLE SLOTS POOL:pool<slot> SCRATCH-ONLY
 : MSG-U ( n -- ^n ) SLOT-OF SLOT-MSG-U ;
 : MSG-WIRE ( n -- ^n ) SLOT-OF SLOT-MSG-WIRE ;
 : DELIVERY ( n -- ^n ) SLOT-OF SLOT-DELIVERY ;
-: ROW-STATE ( n -- ^n ) SLOT-OF SLOT-ROW-STATE ;
-: ROW-MSG ( n -- ^message ) SLOT-OF SLOT-ROW-MSG ;
+: CALL-STATE ( n -- ^n ) SLOT-OF SLOT-CALL-STATE ;
+: CALL-MSG ( n -- ^message ) SLOT-OF SLOT-CALL-MSG ;
 
 \ Under LOCK: the number names a slot RESERVE claimed and VACATE has not
 \ given back. Every other number POOL:BOUNDS spans is free or spent, so the
@@ -304,7 +304,7 @@ TYPED-VARIABLE SLOTS POOL:pool<slot> SCRATCH-ONLY
 \ The handshake's scratch, the task's own.
 TASK:+USER KEY-AT ^u8                 \ Sec-WebSocket-Key as it was sent
 TASK:+USER KEY-U n
-NONCE-CAP TASK:+USERS NONCE-ROW u8
+NONCE-CAP TASK:+USERS NONCE-SPACE u8
 
 \ Whether the socket's task's running call failed, as it has until the
 \ handler returns with no throw, so a call a halt cuts short is a failed one.
@@ -392,7 +392,7 @@ LOCK TASK:FACILITY-INIT
 
 
 : NONCE-BUF ( -- SPAN:span<u8> )
-   0 NONCE-ROW NONCE-CAP SPAN:MAKE ;
+   0 NONCE-SPACE NONCE-CAP SPAN:MAKE ;
 
 
 : NEW-SPAN ( n -- SPAN:span<u8> )
@@ -693,7 +693,7 @@ LOCK TASK:FACILITY-INIT
 
 : CLEAR-SLOT ( n -- ) {: idx:n :}
    DELIVERY-FREE idx DELIVERY !
-   ROW-FREE idx ROW-STATE !
+   CALL-FREE idx CALL-STATE !
    0 idx ARMED !
    idx OUT @ DROP-SPAN idx OUT !
    0 idx OUT-AT !
@@ -716,7 +716,7 @@ LOCK TASK:FACILITY-INIT
 \ taking and no call is out.
 : READING? ( n -- bool ) {: idx:n :}
    idx DELIVERY @ DELIVERY-TAKING <> if false exit then
-   idx ROW-STATE @ ROW-FREE = ;
+   idx CALL-STATE @ CALL-FREE = ;
 
 
 : LOCKED-READING? ( n -- bool ) {: idx:n :}
@@ -749,7 +749,7 @@ LOCK TASK:FACILITY-INIT
 \ closes the socket under 1011. The end arms the read again, so the quiet
 \ clock and a closing peer's time to answer start over.
 : MESSAGE-ENDED ( n bool -- ) {: idx:n failed:bool :}
-   ROW-FREE idx ROW-STATE !
+   CALL-FREE idx CALL-STATE !
    idx CALL-OFF
    LEFT @ 0 <> if idx LEFT-OFF exit then
    failed if idx STATUS-INTERNAL PHASE-CLOSED SHUT drop then
@@ -794,19 +794,19 @@ LOCK TASK:FACILITY-INIT
    [: q arg msg h HANDLE-CALL ;] [: h >SLOT CALL-DONE ;] finally ;
 
 
-\ Under LOCK: the row's call is queued with that message.
-: QUEUE-ROW ( n message -- ) {: idx:n msg :}
-   msg idx ROW-MSG !
-   ROW-QUEUED idx ROW-STATE ! ;
+\ Under LOCK: the slot's call is queued with that message.
+: CALL! ( n message -- ) {: idx:n msg :}
+   msg idx CALL-MSG !
+   CALL-QUEUED idx CALL-STATE ! ;
 
 
-\ Under LOCK: the row queued, and the socket's task woken to run it; false,
+\ Under LOCK: the call queued, and the socket's task woken to run it; false,
 \ with nothing queued, once that task has ended (ABANDON).
 : QUEUE-CALL ( n message -- bool ) {: idx:n msg :}
    idx RUNNER @
    MATCH nullable
       none OF false ENDOF
-      some OF idx msg QUEUE-ROW TASK:WAKE true ENDOF
+      some OF idx msg CALL! TASK:WAKE true ENDOF
    ;MATCH ;
 
 
@@ -1509,9 +1509,9 @@ ENUM turn
 : NEXT-TURN ( n -- turn ) {: h:n :}
    h CURRENT? 0= if construct turn retired exit then
    h >SLOT {: idx:n :}
-   idx ROW-STATE @ ROW-QUEUED <> if construct turn idle exit then
-   ROW-RUNNING idx ROW-STATE !
-   idx HANDLER @ idx HANDLER-ARG @ idx ROW-MSG @ construct turn call ;
+   idx CALL-STATE @ CALL-QUEUED <> if construct turn idle exit then
+   CALL-RUNNING idx CALL-STATE !
+   idx HANDLER @ idx HANDLER-ARG @ idx CALL-MSG @ construct turn call ;
 
 
 \ The socket's calls in order until its slot is retired, after `closed`, or
@@ -1542,7 +1542,7 @@ ENUM turn
    h >SLOT {: idx:n :}
    NULLABLE:NONE idx RUNNER !
    idx LIVE? if idx LOST then
-   idx ROW-STATE @ ROW-FREE <> if idx false CALL-ENDED exit then
+   idx CALL-STATE @ CALL-FREE <> if idx false CALL-ENDED exit then
    LEFT @ 0 <> if idx LEFT-OFF then ;
 
 
@@ -1565,7 +1565,7 @@ ENUM turn
    q idx HANDLER !
    arg idx HANDLER-ARG !
    TASK:SELF NULLABLE:SOME idx RUNNER !
-   idx WS-MESSAGE:OPENED QUEUE-ROW
+   idx WS-MESSAGE:OPENED CALL!
    DELIVERY-OPENING idx DELIVERY ! ;
 
 
@@ -1632,7 +1632,7 @@ ENUM turn
    false
    SLOTS POOL:BOUNDS ?do
       i IN-USE? if
-         i ROW-STATE @ ROW-FREE <> if drop true leave then
+         i CALL-STATE @ CALL-FREE <> if drop true leave then
       then
    loop ;
 
@@ -1672,7 +1672,7 @@ ENUM turn
 : DROP-QUEUED ( -- )
    SLOTS POOL:BOUNDS ?do
       i IN-USE? if
-         i ROW-STATE @ ROW-QUEUED = if i false END-CALL then
+         i CALL-STATE @ CALL-QUEUED = if i false END-CALL then
       then
    loop ;
 

@@ -4,12 +4,12 @@
 (* any client value it was given, a stale one included. Each step under    *)
 (* LOCK is one step: CLAIM, REJECT-STOPPED, STOP@, HANDLE!, QUEUE (the     *)
 (* check and CURL:STREAM-START in one hold), HANDLE-TAKE, RELEASE's hold   *)
-(* and REQUEST-STOP (HELD-ROW, the stop and CANCEL-ROW in one hold).       *)
-(* RETIRE is one step: once HANDLE-TAKE has left the row's handle none,    *)
-(* no other task reaches the handle it cancels, drains and cleans up. A    *)
-(* CLAIM finds a free row or GROWs one; the model has one row, which an    *)
-(* owner may open only while it is free, since other rows coordinate       *)
-(* nothing with it. An owner OPENs (CLAIM, then FILL-ROW, whose failure    *)
+(* and REQUEST-STOP (HELD-ENTRY, the stop and CANCEL-TRANSFER in one       *)
+(* hold). RETIRE is one step: once HANDLE-TAKE has left the row's handle   *)
+(* none, no other task reaches the handle it cancels, drains and cleans    *)
+(* up. A CLAIM finds a free row or GROWs one; the model has one row, which *)
+(* an owner may open only while it is free, since other rows coordinate    *)
+(* nothing with it. An owner OPENs (CLAIM, then FILL-ENTRY, whose failure  *)
 (* RELEASEs the row), asks (TOOLS, CALL or READ: REJECT-STOPPED, then      *)
 (* each exchange's PREPARE, QUEUE, TRANSFER and SETTLE, TOOLS' next page   *)
 (* straight from SETTLE to PREPARE), and CLOSEs. A halt is served at       *)
@@ -80,7 +80,7 @@ Filled(o) ==
     /\ Go(o, "opening", "ready")
     /\ UNCHANGED <<gen, drawn, run, handle, xfer, cut, mine, halt, gives>>
 
-(* FILL-ROW threw: OPEN RELEASEs the row.                                  *)
+(* FILL-ENTRY threw: OPEN RELEASEs the row.                                *)
 Unfilled(o) ==
     /\ Go(o, "opening", "releasing")
     /\ UNCHANGED <<gen, drawn, run, handle, xfer, cut, mine, halt, gives>>
@@ -202,8 +202,8 @@ Halt(o) ==
     /\ UNCHANGED <<gen, drawn, run, handle, xfer, cut, pc, mine, gives>>
 
 (* REQUEST-STOP of a client value: E-STATE unless the row holds its        *)
-(* generation; else the row stopped and CANCEL-ROW's CURL:CANCEL, which    *)
-(* ends a transfer in flight and is E-STATE, ignored, for one not.         *)
+(* generation; else the row stopped and CANCEL-TRANSFER's CURL:CANCEL,     *)
+(* which ends a transfer in flight and is E-STATE, ignored, for one not.   *)
 Stop(g) ==
     /\ IF gen # g
           THEN UNCHANGED vars
