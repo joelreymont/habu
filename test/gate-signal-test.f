@@ -27,6 +27,7 @@ require src/lib/engine-candidate.f
 require src/lib/test/runner.f
 require src/lib/test/fifo.f
 require src/lib/fd.f
+require src/lib/os-file.f
 require src/lib/adt/option.f
 
 package GATE-SIGNAL-TEST
@@ -166,7 +167,11 @@ FUNCTION: PID-INFO proc_pidinfo ( n n n ^u8 n -- i32 )
 128 constant BSD-START-US
 1000000 constant US-PER-S
 512 constant STAT-CAP
-20 constant STAT-START-FIELD         \ field 22, counted from the state after comm's `)`
+\ Fields 3, 4, 5 and 22 of the stat line, counted from the state, after comm's `)`.
+0 constant STAT-STATE
+1 constant STAT-PPID
+2 constant STAT-PGID
+19 constant STAT-START
 $29 constant CLOSE-PAREN
 
 create BSD BSD-BYTES allot
@@ -178,8 +183,41 @@ variable STAT-PATH-U
    pid BSD-FLAVOR 0 BSD BSD-BYTES PID-INFO BSD-BYTES <> if 0 exit then
    BSD BSD-START-S + LE:U64@ US-PER-S * BSD BSD-START-US + LE:U64@ + ;
 
+variable READ-U
+
 : STAT-PATH+ ( str -- )
    STAT-PATH PATH-CAP STAT-PATH-U BUF-APPEND ;
+
+\ /proc/<pid>/<file>, in STAT-PATH.
+: PROC-PATH ( n str -- str )
+   {: pid:n file:str :}
+   STAT-PATH-U BUF-RESET
+   s" /proc/" STAT-PATH+
+   pid FD-TEXT$ STAT-PATH+
+   s" /" STAT-PATH+
+   file STAT-PATH+
+   STAT-PATH STAT-PATH-U BUF-LEN@ >str ;
+
+\ Up to n bytes of the file at the path into the buffer, read to its end; -1
+\ when it does not open.
+: READ-UPTO ( str ^u8 n -- n )
+   {: path:str dst:^ cap:n :}
+   path FS:>PATHZ open-rd {: fd:n :}
+   fd 0 < if -1 exit then
+   0 READ-U !
+   begin
+      READ-U @ cap < if
+         fd dst READ-U @ + cap READ-U @ - SPAN:MAKE read
+      else 0 then
+      dup 0 >
+   while READ-U @ + READ-U ! repeat
+   drop
+   fd close
+   READ-U @ ;
+
+\ The length of the pid's stat line, read into STAT; 0 for none.
+: STAT-READ ( n -- n )
+   s" stat" PROC-PATH STAT STAT-CAP READ-UPTO 0 max ;
 
 \ The first index from at, below end, that is not a space; then that is one.
 : PAST-SPACES ( n n -- n ) {: at:n end:n :}
@@ -188,26 +226,21 @@ variable STAT-PATH-U
 : PAST-WORD ( n n -- n ) {: at:n end:n :}
    at begin dup end < if STAT over + c@ STR:SPACE <> else false then while 1+ repeat ;
 
-\ comm may hold spaces and parentheses, so the fields are counted from after
-\ the LAST `)`.
-: STARTED-LINUX ( n -- n )
-   {: pid:n :}
-   STAT-PATH-U BUF-RESET
-   s" /proc/" STAT-PATH+
-   pid FD-TEXT$ STAT-PATH+
-   s" /stat" STAT-PATH+
-   STAT-PATH STAT-PATH-U BUF-LEN@ >str FS:>PATHZ open-rd {: fd:n :}
-   fd 0 < if 0 exit then
-   fd STAT STAT-CAP SPAN:MAKE read {: got:n :}
-   fd close
-   got 0 <= if 0 exit then
+\ Field k of the n bytes of STAT, empty past their end. comm may hold spaces
+\ and parentheses, so the fields are counted from after the LAST `)`.
+: STAT-FIELD ( n n -- str )
+   {: got:n k:n :}
    -1 got 0 ?do STAT i + c@ CLOSE-PAREN = if drop i then loop {: close:n :}
-   close 0 < if 0 exit then
+   close 0 < if s" " exit then
    close 1+
-   STAT-START-FIELD 1- 0 ?do got PAST-SPACES got PAST-WORD loop
+   k 0 ?do got PAST-SPACES got PAST-WORD loop
    got PAST-SPACES {: start:n :}
    start got PAST-WORD {: stop:n :}
-   STAT start + stop start - >str STR:>NUMBER? MATCH option
+   STAT start + stop start - >str ;
+
+: STARTED-LINUX ( n -- n )
+   STAT-READ {: got:n :}
+   got STAT-START STAT-FIELD STR:>NUMBER? MATCH option
       none OF 0 ENDOF
       some OF ENDOF
    ;MATCH ;
@@ -288,6 +321,111 @@ variable STAT-PATH-U
       SETTLE-MS PAUSE
    again ;
 
+\ ---- what outlived the root -------------------------------------------------
+\
+\ Linux: a writer that outlived the root still holds this case's
+\ GATE_SIGNAL_FIFO in /proc/<pid>/environ. Its record is read before any of it
+\ prints, and one that ends while it is read answers none and is skipped. Its
+\ fd 2 reaches the suite's capture file even once that is deleted, and the
+\ writer's own output follows whatever the suite wrote there before it.
+
+$20000 constant ENV-CAP
+4096 constant CMD-CAP
+4096 constant ERR-CAP
+
+create ENV-TEXT ENV-CAP allot
+create CMD-TEXT CMD-CAP allot
+create ERR-TEXT ERR-CAP allot
+variable ENTRY-AT                    \ where ENV-TEXT's current entry starts
+
+\ The last n bytes, at most, of the regular file at the path into the buffer;
+\ -1 when it names none or does not open. The open does not block, should a
+\ FIFO be there by then.
+: TAIL-READ ( str ^u8 n -- n )
+   {: path:str dst:^ cap:n :}
+   path FS:TRY-STAT 0= if -1 exit then
+   FS:STAT-MODE@ FS:S-IFMT and FS:S-IFREG <> if -1 exit then
+   FS:STAT-SIZE@ {: size:n :}
+   path FS:>PATHZ FS:O-RDONLY FS:O-NONBLOCK or 0 open {: fd:n :}
+   fd 0 < if -1 exit then
+   size cap min {: want:n :}
+   fd dst want size want - OS-FILE:PREAD {: got:n :}
+   fd close
+   got ;
+
+: FIFO-KEY$ ( -- str ) s" GATE_SIGNAL_FIFO=" ;
+
+: FIFO-ENTRY? ( str -- bool )
+   {: e:str :}
+   e FIFO-KEY$ STR:STARTS-WITH? 0= if false exit then
+   e STR:DATA FIFO-KEY$ STR:LEN +
+   e STR:LEN FIFO-KEY$ STR:LEN - >str FIFO$ STR:= ;
+
+\ Whether the n bytes of ENV-TEXT, NUL-ended entries, hold this case's FIFO.
+: ENV-HOLDS-FIFO? ( n -- bool )
+   {: got:n :}
+   0 ENTRY-AT !
+   got 0 ?do
+      ENV-TEXT i + c@ 0= if
+         ENV-TEXT ENTRY-AT @ + i ENTRY-AT @ - >str
+         FIFO-ENTRY? if unloop true exit then
+         i 1+ ENTRY-AT !
+      then
+   loop
+   false ;
+
+\ The n bytes of CMD-TEXT, NUL-ended words, joined by spaces.
+: CMD. ( n -- )
+   {: u:n :}
+   u 0 ?do
+      CMD-TEXT i + c@ 0= if
+         i 1+ u < if space then
+      else CMD-TEXT i + 1 >str type then
+   loop ;
+
+: STAT. ( n str n -- )
+   {: got:n label:str k:n :}
+   space label type space got k STAT-FIELD type ;
+
+\ The text of a TAIL-READ of n bytes into the buffer.
+: TAIL. ( ^u8 n -- )
+   {: buf:^ got:n :}
+   got 0 < if s"  none" type cr exit then
+   cr buf got >str type cr ;
+
+: WRITER. ( n n n -- )
+   {: pid:n got:n cmd:n :}
+   s" signal: outlived the root: pid " type pid FMT:.INT
+   got s" ppid" STAT-PPID STAT.
+   got s" pgid" STAT-PGID STAT.
+   got s" state" STAT-STATE STAT.
+   got s" start" STAT-START STAT.
+   s"  (clock ticks since boot)" type cr
+   s"   command line: " type cmd CMD. cr
+   s"   the last of what its fd 2 reaches:" type
+   ERR-TEXT pid s" fd/2" PROC-PATH ERR-TEXT ERR-CAP TAIL-READ TAIL. ;
+
+\ The record of the process the /proc entry names, if it holds this case's FIFO.
+: OUTLIVED? ( str -- )
+   {: name:str :}
+   name STR:>NUMBER? MATCH option
+      none OF exit ENDOF
+      some OF ENDOF
+   ;MATCH {: pid:n :}
+   pid s" environ" PROC-PATH ENV-TEXT ENV-CAP READ-UPTO
+   ENV-HOLDS-FIFO? 0= if exit then
+   pid STAT-READ {: got:n :}
+   pid s" cmdline" PROC-PATH CMD-TEXT CMD-CAP READ-UPTO {: cmd:n :}
+   got 0= cmd 0 <= or if exit then
+   pid got cmd WRITER. ;
+
+\ Every process that holds this case's FIFO, then the root's log.
+: OUTLIVED. ( -- )
+   HB-TARGET-LINUX? 0= if exit then
+   s" /proc" [: OUTLIVED? ;] FS-LIST:EACH
+   s" the root's log:" type
+   LOG-TEXT LOG$ LOG-TEXT LOG-CAP TAIL-READ TAIL. ;
+
 \ What a failed case owes. The reaper of a killed root's suite outlives the root
 \ and kills what it stopped; a writer it did not reach ends when LIFE closes.
 : SWEEP ( -- )
@@ -301,7 +439,9 @@ variable STAT-PATH-U
 \ suite: nothing holds the FIFO, and the engines that reported are gone.
 : EXPECT-GONE ( -- )
    s" signal: no writer outlived the root" T-LABEL
-   EXITING-MS GONE-WITHIN? TTRUE
+   EXITING-MS GONE-WITHIN? {: gone:bool :}
+   gone TTRUE
+   gone 0= if OUTLIVED. then
    REPORTED-GONE ;
 
 \ ---- the gate root ----------------------------------------------------------
