@@ -2511,6 +2511,30 @@ variable NEW-STRAY
    s" a cleanup runs only for the rounds that registered it" T-LABEL
    NEW-CLEANED @ NEW-ROUNDS 2 / T= ;
 
+: NEW-MARK-BODY ( -- )
+   $5A TASK-USER-CELL !
+   0 TASK:RETURN ;
+
+: NEW-SLOT-BODY ( -- )
+   TASK-USER-CELL @ TASK:RETURN ;
+
+\ A record given back serves the next TASK:NEW at another stack size, and its
+\ region reads as a fresh one: the slot its last task wrote is 0.
+: TASK-TEST-NEW-REUSE ( -- )
+   TASK:MIN-STACK TASK:NEW {: a:^ :}
+   a FFI:>CELL {: first:n :}
+   ['] NEW-MARK-BODY a TASK:ACTIVATE
+   s" a TASK:NEW task that wrote its slot ends" T-LABEL
+   a TASK:JOIN 0 JOIN-OK=
+   a TASK:FREE
+   TASK:MIN-STACK 16 * TASK:NEW {: b:^ :}
+   s" TASK:NEW after TASK:FREE hands out the same record" T-LABEL
+   b FFI:>CELL first T=
+   ['] NEW-SLOT-BODY b TASK:ACTIVATE
+   s" a reused record's task at another stack size reads its slot 0" T-LABEL
+   b TASK:JOIN 0 JOIN-OK=
+   b TASK:FREE ;
+
 : NEW-SLOT-RAN ( n -- ) {: k:n :}
    TASK:SELF-N {: me:n :}
    NEW-HOLD-N 0 ?do
@@ -2871,6 +2895,7 @@ HB-TARGET-LINUX? 0= [if]
    TASK-TEST-NEW-LIVE
    TASK-TEST-NEW-RACE
    TASK-TEST-NEW-LOOP
+   TASK-TEST-NEW-REUSE
    TASK-TEST-EXIT-GROW
    TASK-TEST-FREE-REJECTED
    TASK-TEST-QUEUE

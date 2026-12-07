@@ -843,17 +843,16 @@ variable ENTRY-N
 : TASK-MUNMAP-SPAN ( str -- )
    OS-TASK:UNMAP TASK-RC0 ;
 
-\ AN EMPTY TCB HOLDS NOTHING THIS PROCESS TOOK BUT ITS PARK, which outlives every
-\ release (PARK-CREATE). The five cells cleared last are what the run
-\ acquired; clearing them changes no run: TASK-START writes THREAD again, the
-\ join writes RET, and TASK-START writes DBASE, NDICT and CP.
-: TASK-RELEASE-MEM ( ^n -- ) {: tcb:^ :}
-   tcb DONE-DESTROY
+: DATA-STACK-UNMAP ( ^n -- ) {: tcb:^ :}
    tcb TCB.STACK-U @ 0 <> if
       tcb TCB.STACK @ tcb TCB.STACK-U @ OS-TASK:RELEASE-GUARDED
       TASK-NULL tcb TCB.STACK !
       0 tcb TCB.STACK-U !
-   then
+   then ;
+
+\ After REGION-RELEASE, which reads the region this unmaps.
+: TASK-UNMAP ( ^n -- ) {: tcb:^ :}
+   tcb DATA-STACK-UNMAP
    tcb TCB.RSTACK-U @ 0 <> if
       tcb TCB.RSTACK @ tcb TCB.RSTACK-U @ OS-TASK:RELEASE-GUARDED
       TASK-NULL tcb TCB.RSTACK !
@@ -865,18 +864,24 @@ variable ENTRY-N
       0 tcb TCB.LSTACK-U !
    then
    tcb TCB.REGION-U @ 0 <> if
-      tcb END-TEXT-CELL @ VEC:DELETE
-      tcb TCB.REGION @ BYTE-VIEW MEM:RELEASE-SCOPES
-      tcb TCB.REGION @ BYTE-VIEW BLOCK-HEAP:RELEASE
       tcb TCB.REGION @ BYTE-VIEW tcb TCB.REGION-U @ >str TASK-MUNMAP-SPAN
       TASK-NULL tcb TCB.REGION !
       0 tcb TCB.REGION-U !
-   then
-   0 tcb TCB.THREAD !
-   0 tcb TCB.RET !
-   0 tcb TCB.DBASE !
-   0 tcb TCB.NDICT !
-   0 tcb TCB.CP ! ;
+   then ;
+
+\ Frees what the run's region names: its end code's text, its scopes and its
+\ block heap. The cells keep naming them until REGION-CLEAR or TASK-UNMAP.
+: REGION-RELEASE ( ^n -- ) {: tcb:^ :}
+   tcb TCB.REGION-U @ 0= if exit then
+   tcb END-TEXT-CELL @ VEC:DELETE
+   tcb TCB.REGION @ BYTE-VIEW MEM:RELEASE-SCOPES
+   tcb TCB.REGION @ BYTE-VIEW BLOCK-HEAP:RELEASE ;
+
+\ Zeroes a kept region as a fresh mapping reads, so a second REGION-RELEASE
+\ frees nothing and TASK-REGION-INIT starts from what a new region holds.
+: REGION-CLEAR ( ^n -- ) {: tcb:^ :}
+   tcb TCB.REGION-U @ 0= if exit then
+   0 tcb TCB.REGION @ BYTE-VIEW tcb TCB.REGION-U @ SPAN:MAKE SPAN:FILL ;
 
 \ ---- every declared TCB ------------------------------------------------------
 \ Head and links (TASK-LINK@) are declared address cells; 0 ends. Read unlocked:
@@ -903,10 +908,13 @@ TASK-CHAIN-PUBLISH
 \ A TASK:NEW task's record is an entry of TCBS: its TCB, then its claim:
 \ CLAIM-FREE, CLAIM-HELD while TASK:NEW has handed it out, CLAIM-FREEING while
 \ a TASK:FREE moves it back. POOL never unmaps an entry, so a WAKE or HALT that
-\ read a TCB before TASK:FREE still posts a live park. TCBS is scratch, so a
-\ program starts with an empty pool. The x86-64 crash handler walks TASK-CHAIN
-\ only, so a guard-page fetch in a NEW task's stack reaches its generic dump
-\ instead of the stack-bounds report.
+\ read a TCB before TASK:FREE still posts a live park. A record keeps its three
+\ stacks and its region, zeroed, mapped until the process ends, so a process
+\ holds them for its peak count of TASK:NEW tasks; only STACK-FIT, for another
+\ data-stack size, and TASK-REGION-FIT, for a region too small, replace one.
+\ TCBS is scratch, so a program starts with an empty pool. The x86-64 crash
+\ handler walks TASK-CHAIN only, so a guard-page fetch in a NEW task's stack
+\ reaches its generic dump instead of the stack-bounds report.
 STRUCTURE tcb-entry DERIVE addr
    BUFFER tcb TASK-TCB-BYTES
    FIELD claim n
@@ -924,6 +932,21 @@ CAST: TCB>ENTRY ( ^n -- ^tcb-entry )
 
 : TCB-POOLED? ( ^n -- bool )
    TCB>ENTRY TCBS swap POOL:NUMBER-OF 0<> ;
+
+\ AN EMPTY TCB HOLDS NOTHING THIS PROCESS TOOK BUT ITS PARK, WHICH OUTLIVES
+\ EVERY RELEASE (PARK-CREATE), AND A POOLED RECORD'S MAPPINGS (TCBS). The five
+\ cells cleared last are what the run acquired; clearing them changes no run:
+\ TASK-START writes THREAD again, the join writes RET, and TASK-START writes
+\ DBASE, NDICT and CP.
+: TASK-RELEASE-MEM ( ^n -- ) {: tcb:^ :}
+   tcb DONE-DESTROY
+   tcb REGION-RELEASE
+   tcb TCB-POOLED? if tcb REGION-CLEAR else tcb TASK-UNMAP then
+   0 tcb TCB.THREAD !
+   0 tcb TCB.RET !
+   0 tcb TCB.DBASE !
+   0 tcb TCB.NDICT !
+   0 tcb TCB.CP ! ;
 
 : CHAIN-QUEUES-FORGET ( n -- )
    begin dup 0 <> while
@@ -1050,14 +1073,27 @@ CAST: TCB>ENTRY ( ^n -- ^tcb-entry )
 : TASK-REGION-MAP ( n -- ^a )
    8 / >COUNT MEM-ALLOC-CELLS ;
 
+: STACK-FIT ( ^n -- ) {: tcb:^ :}
+   tcb TCB.SIZE @ TASK-STACK-BYTES {: want:n :}
+   tcb TCB.STACK-U @ want = if exit then
+   tcb DATA-STACK-UNMAP
+   want OS-TASK:ALLOC-GUARDED tcb TCB.STACK-U ! tcb TCB.STACK ! ;
+
+\ Maps only what the record lacks (TCBS); TASK-START's TASK-REGION-FIT
+\ replaces a kept region too small for the slots defined since.
 : TASK-PREPARE-RESOURCES ( ^n -- ) {: tcb:^ :}
-   tcb TCB.SIZE @ TASK-STACK-BYTES OS-TASK:ALLOC-GUARDED tcb TCB.STACK-U ! tcb TCB.STACK !
-   STACK-ABI:RETURN-BYTES OS-TASK:ALLOC-GUARDED tcb TCB.RSTACK-U ! tcb TCB.RSTACK !
-   STACK-ABI:LOOP-BYTES OS-TASK:ALLOC-GUARDED tcb TCB.LSTACK-U ! tcb TCB.LSTACK !
-   TASK-REGION-TOTAL {: total:n :}
-   total TASK-REGION-MAP
-   total tcb TCB.REGION-U !
-   tcb TCB.REGION !
+   tcb STACK-FIT
+   tcb TCB.RSTACK-U @ 0= if
+      STACK-ABI:RETURN-BYTES OS-TASK:ALLOC-GUARDED tcb TCB.RSTACK-U ! tcb TCB.RSTACK !
+   then
+   tcb TCB.LSTACK-U @ 0= if
+      STACK-ABI:LOOP-BYTES OS-TASK:ALLOC-GUARDED tcb TCB.LSTACK-U ! tcb TCB.LSTACK !
+   then
+   tcb TCB.REGION-U @ 0= if
+      TASK-REGION-TOTAL dup TASK-REGION-MAP
+      tcb TCB.REGION !
+      tcb TCB.REGION-U !
+   then
    \ A plain store, as TASK-START's: pthread_create orders it into the new thread,
    \ the cell's only writer afterwards (TCB-HALT-PENDING?).
    0 tcb TCB.STOP !
@@ -1392,10 +1428,18 @@ CAST: TCB>ENTRY ( ^n -- ^tcb-entry )
    tcb ;
 
 \ Zeroes the TCB but its park, queue and wakers, which a post in flight may
-\ still meet.
+\ still meet, and its stack and region cells, which the record keeps (TCBS).
 : TCB-CLEAR ( ^n -- ) {: tcb:^ :}
+   tcb TCB.STACK @ tcb TCB.STACK-U @ {: ds:^ du:n :}
+   tcb TCB.RSTACK @ tcb TCB.RSTACK-U @ {: rs:^ ru:n :}
+   tcb TCB.LSTACK @ tcb TCB.LSTACK-U @ {: ls:^ lu:n :}
+   tcb TCB.REGION @ tcb TCB.REGION-U @ {: reg:^ regu:n :}
    TASK-ABI:PARK-OFF 0 ?do 0 tcb i + ! CELL +loop
-   TASK-TCB-BYTES TASK-ABI:WAKERS-OFF CELL + ?do 0 tcb i + ! CELL +loop ;
+   TASK-TCB-BYTES TASK-ABI:WAKERS-OFF CELL + ?do 0 tcb i + ! CELL +loop
+   ds tcb TCB.STACK !  du tcb TCB.STACK-U !
+   rs tcb TCB.RSTACK !  ru tcb TCB.RSTACK-U !
+   ls tcb TCB.LSTACK !  lu tcb TCB.LSTACK-U !
+   reg tcb TCB.REGION !  regu tcb TCB.REGION-U ! ;
 
 \ Of two TASK:FREEs on one task only one proceeds and the other is rejected; a
 \ task in any state but EMPTY is rejected. The record is cleared before its claim
@@ -1796,7 +1840,8 @@ HB-TARGET-LINUX? HB-TARGET-WINDOWS? or [if]
 \ joined, and its memory given back, whichever of those states it reaches first
 \ - a body ending under the KILL is the teardown shape, not an error. A task
 \ only prepared gives its memory back; one never prepared or already released
-\ is the no-op it is after a TASK:JOIN.
+\ is the no-op it is after a TASK:JOIN. A TASK:NEW task's record keeps its
+\ stacks and region for its next task.
 : KILL ( ^n -- )
    TASK-KILL ;
 
@@ -1834,8 +1879,7 @@ HB-TARGET-LINUX? HB-TARGET-WINDOWS? or [if]
 \ never prepared, with every cleanup TASK:AT-EXIT registered on it. A task in
 \ any other state, a defined task, the null TCB and a task already given back
 \ are E-TASK-STATE, and the task is left as it was. The handle is dead after it:
-\ TASK:NEW may hand the record out again. The stacks went back at the join;
-\ the record and its park stay in the pool for the next TASK:NEW.
+\ TASK:NEW may hand the record out again, with its park, stacks and region.
 : FREE ( ^n -- )
    TASK-FREE ;
 
