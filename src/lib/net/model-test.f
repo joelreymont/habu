@@ -5342,6 +5342,19 @@ variable GATE-OPENED   \ whether the gate let call 1's reply go
    c MODEL:CLOSE ;
 
 
+\ A web search call's record counts its reply's web search calls; a call
+\ without web search records no count.
+: SEARCH-RECORDED ( -- )
+   TEST-RECORDER
+   SCHEMA$ M MODEL:SCHEMA! M MODEL:WEB-SEARCH!
+   PURPOSE s" web-search" PREP
+   M MODEL:CHAT TRUE-CONTENT$ STR:= ASSERT
+   s" web_searches" RECORDED 3 INT-IS
+   SCHEMA$ M MODEL:SCHEMA!
+   PURPOSE CHAT
+   RECORDER$ JSON:PARSE OBJECT s" web_searches" HAS? 0= ASSERT ;
+
+
 \ The record a tools call saved holds empty content and replays with no
 \ request and the same output.
 : TOOLS-REPLAY ( -- )
@@ -6357,7 +6370,7 @@ $2000000 constant STALL-U
    SETUP ITEM-TURNS ITEM-ORDER ITEMS-ONLY ITEM-REJECTIONS PINNED
    M MODEL:CLOSE
    SETUP TOOLS-BODY FORM-LAST TOOLS-REJECTIONS TOOL-REPLIES TOOLS-JOURNAL TOOLS-REPLAY
-   SEARCH-BODY SEARCH-CLEARED SEARCH-UNSET
+   SEARCH-BODY SEARCH-CLEARED SEARCH-UNSET SEARCH-RECORDED
    M MODEL:CLOSE
    SETUP COUNT-BODY COUNT-THEN-CHAT COUNT-JOURNAL COUNT-PREPARED COUNT-TOO-LARGE COUNT-RESENT COUNT-RESULT
    M MODEL:CLOSE

@@ -248,8 +248,10 @@ STRUCTURE call DERIVE addr
 private
 
 \ The last reply's usage: whether it carried a usage object, and each count,
-\ none when the reply omits it or gives null. It lives in the call's arena,
-\ keeping the by-value call record within the native width ceiling.
+\ none when the reply omits it or gives null; on a WEB-SEARCH! call, the web
+\ search calls its output holds, none when it holds no output. It lives in the
+\ call's arena, keeping the by-value call record within the native width
+\ ceiling.
 STRUCTURE tokens DERIVE addr
    FIELD seen bool
    FIELD input option<n>
@@ -259,6 +261,7 @@ STRUCTURE tokens DERIVE addr
    FIELD written-12h option<n>
    FIELD output option<n>
    FIELD reasoning option<n>
+   FIELD searches option<n>
 ;STRUCTURE
 
 CAST: >TOKENS ( ^u8 -- ^tokens )
@@ -1166,7 +1169,8 @@ CAST: >VEC-CELL ( ^u8 -- ^^VEC:vector<u8> )
    OPTION:NONE t TOKENS-WRITTEN-30M !
    OPTION:NONE t TOKENS-WRITTEN-12H !
    OPTION:NONE t TOKENS-OUTPUT !
-   OPTION:NONE t TOKENS-REASONING ! ;
+   OPTION:NONE t TOKENS-REASONING !
+   OPTION:NONE t TOKENS-SEARCHES ! ;
 
 \ No reply has named what served it yet.
 : CLEAR-SERVED-BY ( ^call -- )
@@ -4390,11 +4394,43 @@ ENUM head-poll none fed spoiled answered failed ;ENUM
    s STREAM-FAULT @ 0<> if s STREAM-FAULT @ throw then
    c ;
 
-\ Reads a chat reply's usage, service tier, model, creation time and content.
+\ Whether the output item is a web search call; an item of no string type
+\ is not, and is left to ACCEPT-CHAT.
+: SEARCH-ITEM? ( JSON:value -- bool )
+   {: v :}
+   v JSON:OBJECT? 0= if false exit then
+   v s" type" JSON:FIND MATCH option
+      none OF false ENDOF
+      some OF s" web_search_call" JSON:STRING= ENDOF
+   ;MATCH ;
+
+\ The web search calls in the reply's output, none when it holds no output
+\ array. It throws nothing, so a reply that fails, or ends incomplete, after
+\ its searches still counts them.
+: SEARCH-COUNT ( JSON:value -- option<n> )
+   {: v :}
+   v JSON:OBJECT? 0= if OPTION:NONE exit then
+   v s" output" JSON:FIND MATCH option
+      none OF OPTION:NONE ENDOF
+      some OF {: out :}
+         out JSON:ARRAY? 0= if OPTION:NONE exit then
+         0 out [: SEARCH-ITEM? if 1+ then ;] JSON:EACH OPTION:SOME
+      ENDOF
+   ;MATCH ;
+
+\ A WEB-SEARCH! call's count of its reply's web search calls.
+: ACCEPT-SEARCHES ( JSON:value ^call -- )
+   {: v c :}
+   c SEARCHED? 0= if exit then
+   v SEARCH-COUNT c TOKENS TOKENS-SEARCHES ! ;
+
+\ Reads a chat reply's usage, web searches, service tier, model, creation time
+\ and content.
 : READ-CHAT ( ^call -- )
    {: c :}
    c RESPONSE$ JSON:PARSE {: v :}
    v c ACCEPT-USAGE
+   v c ACCEPT-SEARCHES
    v c ACCEPT-TIER
    v c ACCEPT-SERVED-BY
    v c ACCEPT-CHAT ;
@@ -4731,7 +4767,8 @@ ENUM head-poll none fed spoiled answered failed ;ENUM
 \ reply names none. request_bytes is 0 for a send never dispatched. held_ms
 \ is the ms the send was held for its window, first_byte_ms FIRST-BYTE, null
 \ when none came, and resend the rests its call began before it, 0 for its
-\ first send.
+\ first send. A WEB-SEARCH! call whose reply held an output has web_searches,
+\ the web search calls in it; any other has no such member.
 : CALL-RECORD ( ^call -- )
    {: c :}
    c LEDGER {: l :}
@@ -4801,6 +4838,12 @@ ENUM head-poll none fed spoiled answered failed ;ENUM
    c LIFETIME-FIELDS
    JSON:WRITE-COMMA s" output_tokens" c TOKENS TOKENS-OUTPUT @ COUNT-FIELD
    JSON:WRITE-COMMA s" reasoning_tokens" c TOKENS TOKENS-REASONING @ COUNT-FIELD
+   c TOKENS TOKENS-SEARCHES @ MATCH option
+      none OF ENDOF
+      some OF {: n:n :}
+         JSON:WRITE-COMMA s" web_searches" n JSON:WRITE-FIELD-INT
+      ENDOF
+   ;MATCH
    JSON:WRITE-OBJECT-END drop
    c WRITER JSON:CLOSE ;
 
