@@ -727,15 +727,10 @@ STRUCTURE order-key DERIVE addr
 \ Appends `SELECT` g's columns and the aggregates `FROM` r, grouped by
 \ keys; without one, no solution is one group, or none where some is true.
 : +GROUPED-SELECT ( ^plan ^rel ^relation ^relation
-      ^rel bool -- )
-   {: plan out:^ r:^ g:^ keys:^ some:bool :}
-   g RELATION-BINDINGS @ {: gs:^ :}
-   out s" SELECT" +SQL
-   gs VEC:COUNT 0 ?do
-      i 0<> if out s" ," +SQL then
-      gs i VEC:AT {: b:^ :} plan out b b BINDING-SHAPE @ +COLUMN
-   loop
-   plan out gs VEC:COUNT 0<> +AGGREGATE-COLUMNS
+      ^rel bool bool -- )
+   {: plan out:^ r:^ g:^ keys:^ some:bool named:bool :}
+   plan out g named +SELECT-AS
+   plan out g RELATION-BINDINGS @ VEC:COUNT 0<> named +AGGREGATE-COLUMNS
    plan out r +FROM-WHERE
    keys EMPTY? 0= if out s"  GROUP BY " +TEXT out keys +REL exit then
    some if out s"  HAVING count(*)>0" +TEXT then ;
@@ -929,7 +924,8 @@ STRUCTURE order-key DERIVE addr
    plan keys g +KEY-COLUMNS
    g RELATION-FROM @ {: from:^ :}
    from s" (" +TEXT
-   plan from r g keys plan TREE query GROUP-BY-NODE 0<> +GROUPED-SELECT
+   plan from r g keys plan TREE query GROUP-BY-NODE 0<> true
+   +GROUPED-SELECT
    plan from g CLOSE-GROUPS ;
 
 ;package

@@ -261,15 +261,15 @@ STRUCTURE extension DERIVE addr
    v s" (" +SQL v o BINDING-SQL @ +REL v s" )" +SQL
    r RELATION-BINDINGS @ var o v BIND-VALUE ;
 
-\ Appends ` x AS aK` for each of the plan's aggregates, after a comma
-\ where a column precedes it.
-: +AGGREGATE-COLUMNS ( ^plan ^rel bool -- )
-   {: plan out:^ more:bool :}
+\ Appends ` x`, where named ` x AS aK`, for each of the plan's aggregates,
+\ after a comma where a column precedes it.
+: +AGGREGATE-COLUMNS ( ^plan ^rel bool bool -- )
+   {: plan out:^ more:bool named:bool :}
    plan PLAN-AGGREGATES @ {: as:^ :}
    as VEC:COUNT 0 ?do
       more i 0<> or if out s" ," +SQL then
       out s"  " +SQL out as i VEC:AT AGGREGATE-SQL @ +REL
-      out s"  AS a" +SQL out i +INT
+      named if out s"  AS a" +SQL out i +INT then
    loop ;
 
 \ Points the plan's aggregates at their columns under the alias.
@@ -296,7 +296,7 @@ STRUCTURE extension DERIVE addr
    {: plan out:^ r:^ grouped:bool :}
    plan out r +SELECT-LIST
    grouped if
-      plan out r RELATION-BINDINGS @ VEC:COUNT 0<> +AGGREGATE-COLUMNS
+      plan out r RELATION-BINDINGS @ VEC:COUNT 0<> true +AGGREGATE-COLUMNS
    then
    plan out r +FROM-WHERE ;
 

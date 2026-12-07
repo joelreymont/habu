@@ -415,23 +415,28 @@ private
    b BINDING-SHAPE @ 0< if v plan shape SHAPE@ SHAPE-IN @ b +CALL-OF
    else v b +BINDING then ;
 
-\ Appends ` p AS vK_i` for each part of b's spread, `,` between two.
-: +PART-COLUMNS ( ^plan ^rel ^binding -- )
-   {: plan v:^ b:^ :}
+\ Appends ` p`, where named ` p AS vK_i`, for each part of b's spread, `,`
+\ between two.
+: +PART-COLUMNS ( ^plan ^rel ^binding bool -- )
+   {: plan v:^ b:^ named:bool :}
    b BINDING-SPREAD @ {: sp:^ :}
    sp PART-COUNT 0 ?do
       i 0<> if v s" ," +SQL then
       v s"  " +SQL plan v sp i PART-AT sp SPREAD-ALIAS @ +PART-UNDER
-      v s"  AS " +SQL v b BINDING-VAR @ i +PART-NAME
+      named if v s"  AS " +SQL v b BINDING-VAR @ i +PART-NAME then
    loop ;
 
-\ Appends ` x AS vK`, the binding as a column of form shape; one with a
-\ spread as its parts.
-: +COLUMN ( ^plan ^rel ^binding n -- )
-   {: plan v:^ b:^ shape:n :}
-   b BINDING-SPREAD @ NULL-PTR <> if plan v b +PART-COLUMNS exit then
+\ Appends ` x`, where named ` x AS vK`, the binding as a column of form
+\ shape; one with a spread as its parts.
+: +COLUMN-AS ( ^plan ^rel ^binding n bool -- )
+   {: plan v:^ b:^ shape:n named:bool :}
+   b BINDING-SPREAD @ NULL-PTR <> if
+      plan v b named +PART-COLUMNS exit
+   then
    v s"  " +SQL plan v b shape +VALUE
-   v s"  AS " +SQL v b BINDING-VAR @ +NAME ;
+   named if v s"  AS " +SQL v b BINDING-VAR @ +NAME then ;
+
+: +COLUMN ( ^plan ^rel ^binding n -- ) true +COLUMN-AS ;
 
 \ Appends NULL typed as form shape: of the type the shape states, else
 \ through its `in`, which PostgreSQL inlines while it plans.
@@ -453,16 +458,19 @@ private
       v prefix +SQL v var i +PART-NAME
    loop ;
 
-\ Appends `SELECT columns`, the relation's bindings.
-: +SELECT-LIST ( ^plan ^rel ^relation -- )
-   {: plan out:^ r:^ :}
+\ Appends `SELECT columns`, the relation's bindings. PostgreSQL names a
+\ union's columns by its first branch, so only that one's are named.
+: +SELECT-AS ( ^plan ^rel ^relation bool -- )
+   {: plan out:^ r:^ named:bool :}
    r RELATION-BINDINGS @ {: bs:^ :}
    out s" SELECT" +SQL
    bs VEC:COUNT 0 ?do
       i 0<> if out s" ," +SQL then
       bs i VEC:AT {: b:^ :}
-      plan out b b BINDING-SHAPE @ +COLUMN
+      plan out b b BINDING-SHAPE @ named +COLUMN-AS
    loop ;
+
+: +SELECT-LIST ( ^plan ^rel ^relation -- ) true +SELECT-AS ;
 
 \ Appends `SELECT columns FROM ... WHERE ...`, the relation's solutions.
 : +SELECT ( ^plan ^rel ^relation -- )
@@ -579,7 +587,7 @@ STRUCTURE chain DERIVE addr
 ;STRUCTURE
 
 \ The NULL chain of presented columns cs, of out's texts: column k as a
-\ branch binding none of it writes it, `, NULL AS vK`.
+\ later branch binding none of it writes it, `, NULL`.
 : NULL-CHAIN ( ^plan ^rel ^VEC:vector<binding> -- ^chain )
    {: plan out:^ cs:^ :}
    out REL-TEXTS @ {: ts:^ :} ts TEXTS-AL @ {: al:^ :}
@@ -588,18 +596,17 @@ STRUCTURE chain DERIVE addr
    cs VEC:COUNT 0 ?do
       i 0<> if ch s" ," +SQL then
       cs i VEC:AT {: c:^ :}
-      ch s"  " +SQL plan ch c BINDING-SHAPE @ +NULL
-      ch s"  AS " +SQL ch c BINDING-VAR @ +NAME ch NULL-PTR END-OPEN
+      ch s"  " +SQL plan ch c BINDING-SHAPE @ +NULL ch NULL-PTR END-OPEN
       ch REL-LAST@ ends i VEC:AT !
    loop
    al [type] chain ALLOC:NEW {: chain:^ :}
    ch chain CHAIN-REL ! ends chain CHAIN-ENDS ! chain ;
 
-\ Appends `, x AS vK`, presented column k, with no comma before column 0.
-: +COLUMN-AT ( ^plan ^rel ^VEC:vector<binding> n -- )
-   {: plan out:^ cs:^ k:n :}
+\ Appends `, x`, presented column k, with no comma before column 0.
+: +COLUMN-AT ( ^plan ^rel ^VEC:vector<binding> n bool -- )
+   {: plan out:^ cs:^ k:n named:bool :}
    k 0<> if out s" ," +SQL then
-   cs k VEC:AT {: c:^ :} plan out c c BINDING-SHAPE @ +COLUMN ;
+   cs k VEC:AT {: c:^ :} plan out c c BINDING-SHAPE @ named +COLUMN-AS ;
 
 : COLUMN-LAST ( ^chain n -- ^piece )
    {: c:^ k:n :} c CHAIN-ENDS @ k VEC:AT @ ;
@@ -633,19 +640,19 @@ STRUCTURE chain DERIVE addr
    [type] rel width>n [type] tail width>n + [type] piece width>n + > if
       out ch CHAIN-REL @ ch k COLUMN-FIRST ch j 1- COLUMN-LAST 0 +SPAN exit
    then
-   j k ?do plan out cs i +COLUMN-AT loop ;
+   j k ?do plan out cs i false +COLUMN-AT loop ;
 
-\ Appends the columns of u, branch b presented, from k on, and answers
-\ the NULL chain: ch, else made on the first column b binds none of.
-: +PRESENTED-LIST ( ^plan ^rel ^relation ^relation n ^chain
+\ Appends the columns of u, branch b presented, from k on, and answers the
+\ NULL chain: ch, else made on the first column a later b binds none of.
+: +PRESENTED-LIST ( ^plan ^rel ^relation ^relation n bool ^chain
       -- ^chain )
-   {: plan out:^ b:^ u:^ from:n ch:^ :}
+   {: plan out:^ b:^ u:^ from:n first:bool ch:^ :}
    b RELATION-BINDINGS @ {: bs:^ :}
    u RELATION-BINDINGS @ {: cs:^ :}
    ch from begin dup cs VEC:COUNT < while
       {: c:^ k:n :}
-      bs cs k RUN-END {: j:n :}
-      j k = if plan out cs k +COLUMN-AT c k 1+
+      first if k else bs cs k RUN-END then {: j:n :}
+      j k = if plan out cs k first +COLUMN-AT c k 1+
       else
          c NULL-PTR = if plan out cs NULL-CHAIN else c then {: nc:^ :}
          plan out cs nc k j +RUN nc j
@@ -654,36 +661,38 @@ STRUCTURE chain DERIVE addr
 
 \ Appends what follows a branch's cols columns: x as rn unless empty, then
 \ u's FROM and WHERE, the WHERE as ok where ok holds.
-: +TAIL ( ^plan ^rel ^relation n str bool -- )
-   {: plan out:^ u:^ cols:n x:str ok:bool :}
+: +TAIL ( ^plan ^rel ^relation n str bool bool -- )
+   {: plan out:^ u:^ cols:n x:str ok:bool first:bool :}
    x STR:LEN 0<> if
       cols 0<> if out s" ," +SQL then
-      out s"  " +SQL out x +SQL out s"  AS rn" +SQL
+      out s"  " +SQL out x +SQL first if out s"  AS rn" +SQL then
    then
    ok if
       cols 0<> x STR:LEN 0<> or if out s" ," +SQL then
       out s"  (" +SQL plan out u RELATION-WHERE @ +CLAUSE
-      out s" ) AS ok" +SQL out u +FROM-OF
+      out s" )" +SQL first if out s"  AS ok" +SQL then out u +FROM-OF
    else plan out u +FROM-WHERE then ;
 
-\ Appends `SELECT <cols> FROM ... WHERE ...` of r as cols presents it, x as
-\ rn unless empty, the WHERE as ok where ok holds; answers the NULL chain.
-: +BRANCH ( ^plan ^rel ^relation ^VEC:vector<binding> str bool ^chain
+\ Appends branch k of a union: `SELECT <cols> FROM ... WHERE ...` of r as
+\ cols presents it, x as rn unless empty, the WHERE as ok where ok holds;
+\ answers the NULL chain.
+: +BRANCH ( ^plan ^rel ^relation ^VEC:vector<binding> str bool n ^chain
       -- ^chain )
-   {: plan out:^ r:^ cols:^ x:str ok:bool ch:^ :}
+   {: plan out:^ r:^ cols:^ x:str ok:bool k:n ch:^ :}
+   k 0<> if out s"  UNION ALL " +TEXT then
    plan WORK-ARENA {: work:^ :}
    work ARENA:MARK {: mark:n :}
    plan r cols PRESENTED {: u:^ :}
    out s" SELECT" +SQL
-   plan out r u 0 ch +PRESENTED-LIST {: nc:^ :}
-   plan out u cols VEC:COUNT x ok +TAIL
+   plan out r u 0 k 0= ch +PRESENTED-LIST {: nc:^ :}
+   plan out u cols VEC:COUNT x ok k 0= +TAIL
    work mark ARENA:CUT nc ;
 
 \ Appends `SELECT alias.*, <cols> FROM ... WHERE ...`: the CTE's columns,
 \ then arm a's as cols presents them; answers the NULL chain.
-: +ARM ( ^plan ^rel ^relation str ^VEC:vector<binding> ^chain
+: +ARM ( ^plan ^rel ^relation str ^VEC:vector<binding> bool ^chain
       -- ^chain )
-   {: plan out:^ a:^ alias:str cols:^ ch:^ :}
+   {: plan out:^ a:^ alias:str cols:^ first:bool ch:^ :}
    plan WORK-ARENA {: work:^ :}
    work ARENA:MARK {: mark:n :}
    plan a cols PRESENTED {: u:^ :}
@@ -691,9 +700,9 @@ STRUCTURE chain DERIVE addr
    out s" SELECT " +SQL out alias +SQL out s" .*" +SQL
    bs VEC:COUNT 0<> if
       out s" ," +SQL
-      bs 0 VEC:AT {: b:^ :} plan out b b BINDING-SHAPE @ +COLUMN
+      bs 0 VEC:AT {: b:^ :} plan out b b BINDING-SHAPE @ first +COLUMN-AS
    then
-   plan out a u 1 ch +PRESENTED-LIST {: nc:^ :}
+   plan out a u 1 first ch +PRESENTED-LIST {: nc:^ :}
    plan out u +FROM-WHERE
    work mark ARENA:CUT nc ;
 
@@ -742,9 +751,7 @@ STRUCTURE chain DERIVE addr
       -- )
    {: plan out:^ branches:^ cols:^ ok:bool :}
    NULL-PTR branches VEC:COUNT 0 ?do
-      {: ch:^ :}
-      i 0<> if out s"  UNION ALL " +TEXT then
-      plan out branches i VEC:AT cols s" " ok ch +BRANCH
+      {: ch:^ :} plan out branches i VEC:AT cols s" " ok i ch +BRANCH
    loop drop ;
 
 \ Appends the branches as one UNION ALL derived table of columns cols, as

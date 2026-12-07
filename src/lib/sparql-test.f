@@ -223,6 +223,13 @@ STRUCTURE texts DERIVE addr
    s" select jsonb_insert(jsonb_set(s,'{sources,5}',((s#>'{sources,5}')-'from')||jsonb_build_object('rows',jsonb_build_object('from','(SELECT *, true AS ok, true AS scope FROM sparql_test.mark UNION ALL VALUES (3,9,true,false))','where','ok','scope','scope'))),'{sources,-1}',jsonb_build_object('rows',jsonb_build_object('from','(SELECT *, true AS ok, true AS scope FROM sparql_test.node WHERE id = 1)','where','ok','scope','scope'),'graph',jsonb_build_object('type','uri','value','urn:test:7'),'s',jsonb_build_object('term',jsonb_build_object('type','uri','value','urn:test:3')),'p',jsonb_build_object('term',jsonb_build_object('type','uri','value','urn:test:24')),'o',jsonb_build_object('col','label','shape','string')),true)::text from sparql_test.store($1::bigint) s"
    s" 1048576" a KEYED-STORE ;
 
+\ The store's two node sources, their shape `string` without its type and
+\ its `in` of 5,018 bytes, more than a chunk of the statement's text.
+: LONG-NAME-STORE ( ^ARENA:arena -- ^texts )
+   {: a:^ :}
+   s" select jsonb_set(jsonb_set(s,'{sources}',jsonb_path_query_array(s,'$.sources[0 to 1]')),'{shapes,string}',((s#>'{shapes,string}')-'type')||jsonb_build_object('in','sparql_test.'||repeat(' ',5000)||'string'))::text from sparql_test.store($1::bigint) s"
+   s" 1048576" a KEYED-STORE ;
+
 : PREFIXES ( -- str )
    s" PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#> PREFIX t: <urn:test:> " ;
 
@@ -2143,11 +2150,12 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" SELECT ?x WHERE { { t:1 rdfs:label ?x } UNION { t:1 t:30 ?x } }"
    s" {'head':{'vars':['x']},'results':{'bindings':[{'x':{'type':'literal','value':'Lathe'}},{'x':{'type':'literal','value':'1200','datatype':'http://www.w3.org/2001/XMLSchema#integer'}}]}}"
    EXPECT
-   \ The last branch binds none of five columns, so it writes five NULLs;
-   \ one NULL column's text here crosses a chunk end and takes two pieces.
-   s" SELECT ?a ?b ?c ?l ?w WHERE { { OPTIONAL { t:1 t:80 ?c . } t:2 ^t:80 ?c . ?a t:20 t:3 . } UNION { ?a t:20 t:4 . } UNION { { { t:5 t:20 ?a . ?b t:20 ?a . ?a rdfs:label ?l . FILTER( ?l != 'Lathe' ) } ?c t:30 1 . ?c t:30 ?w . } UNION { { ?c rdfs:label 'Lathe' . } UNION { ?a a ?b . } } UNION { t:1 rdfs:label 'Mill' . } } }"
-   s" {'head':{'vars':['a','b','c','l','w']},'results':{'bindings':[{'c':{'type':'uri','value':'urn:test:1'}},{'a':{'type':'uri','value':'urn:test:1'},'b':{'type':'uri','value':'urn:test:10'}},{'a':{'type':'uri','value':'urn:test:2'},'b':{'type':'uri','value':'urn:test:10'}},{'a':{'type':'uri','value':'urn:test:3'},'b':{'type':'uri','value':'urn:test:11'}},{'a':{'type':'uri','value':'urn:test:4'},'b':{'type':'uri','value':'urn:test:11'}},{'a':{'type':'uri','value':'urn:test:5'},'b':{'type':'uri','value':'urn:test:11'}},{'a':{'type':'uri','value':'urn:test:40'},'b':{'type':'uri','value':'urn:test:12'}},{'a':{'type':'uri','value':'urn:test:41'},'b':{'type':'uri','value':'urn:test:12'}},{'a':{'type':'uri','value':'urn:test:42'},'b':{'type':'uri','value':'urn:test:12'}},{'a':{'type':'uri','value':'urn:test:43'},'b':{'type':'uri','value':'urn:test:12'}}]}}"
-   EXPECT
+   \ Each NULL column's text takes two pieces of the statement; the last
+   \ branch writes all three columns as NULLs, the one before it two.
+   s" SELECT ?a ?b ?c WHERE { { t:1 rdfs:label ?a, ?b, ?c } UNION { t:2 rdfs:label ?b } UNION { t:5 a t:11 } }"
+   s" string(NULL::jsonb), "
+   s" {'head':{'vars':['a','b','c']},'results':{'bindings':[{'a':{'type':'literal','value':'Lathe'},'b':{'type':'literal','value':'Lathe'},'c':{'type':'literal','value':'Lathe'}},{'b':{'type':'literal','value':'Mill'}},{}]}}"
+   [: LONG-NAME-STORE ;] HOLDS-ON
    \ Joined by arms, its FILTER reading variables the union binds first.
    s" SELECT ?q ?o WHERE { ?p a t:10 . ?p t:21 ?k { ?p ?q ?o } UNION { ?o ?q ?p FILTER(?o != ?q && ?o != t:3) } }"
    s" {'head':{'vars':['q','o']},'results':{'bindings':[{'q':{'type':'uri','value':'http://www.w3.org/2000/01/rdf-schema#label'},'o':{'type':'literal','value':'Lathe'}},{'q':{'type':'uri','value':'http://www.w3.org/1999/02/22-rdf-syntax-ns#type'},'o':{'type':'uri','value':'urn:test:10'}},{'q':{'type':'uri','value':'urn:test:21'},'o':{'type':'uri','value':'urn:test:2'}},{'q':{'type':'uri','value':'urn:test:30'},'o':{'type':'literal','value':'1200','datatype':'http://www.w3.org/2001/XMLSchema#integer'}},{'q':{'type':'uri','value':'urn:test:31'},'o':{'type':'literal','value':'2','datatype':'http://www.w3.org/2001/XMLSchema#integer'}},{'q':{'type':'uri','value':'urn:test:20'},'o':{'type':'uri','value':'urn:test:5'}},{'q':{'type':'uri','value':'urn:test:80'},'o':{'type':'uri','value':'urn:test:40'}}]}}"
@@ -4618,7 +4626,7 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    \ The label branch groups on its native column, which the union
    \ presents as a term.
    s" SELECT ?o (COUNT(*) AS ?n) WHERE { { ?s t:20 ?o } UNION { t:1 rdfs:label ?o } } GROUP BY ?o"
-   s" SELECT sparql_test.string_term(u.label) AS v1, count(*) AS a0 FROM sparql_test.node AS u WHERE u.id = sparql_test.id($3) AND u.label IS NOT NULL GROUP BY u.label)"
+   s" SELECT sparql_test.string_term(u.label), count(*) FROM sparql_test.node AS u WHERE u.id = sparql_test.id($3) AND u.label IS NOT NULL GROUP BY u.label)"
    s" {'head':{'vars':['o','n']},'results':{'bindings':[{'o':{'type':'uri','value':'urn:test:1'},'n':{'type':'literal','value':'2','datatype':'http://www.w3.org/2001/XMLSchema#integer'}},{'o':{'type':'uri','value':'urn:test:2'},'n':{'type':'literal','value':'1','datatype':'http://www.w3.org/2001/XMLSchema#integer'}},{'o':{'type':'literal','value':'Lathe'},'n':{'type':'literal','value':'1','datatype':'http://www.w3.org/2001/XMLSchema#integer'}}]}}"
    HOLDS
    \ A group of ?s spans both graphs: the partials combine.

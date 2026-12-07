@@ -361,7 +361,7 @@ private
          plan g ALIAS-AT {: c:str :}
          work ARENA:MARK {: mark:n :}
          plan bs lead i name c shared cols ARM {: a:^ :}
-         plan out a c cols ch +ARM {: nc:^ :}
+         plan out a c cols g first = ch +ARM {: nc:^ :}
          work mark ARENA:CUT nc g 1+
       then
    loop drop drop out s" )" +TEXT out ;
@@ -465,8 +465,7 @@ private
    mb s" (" +TEXT
    NULL-PTR k 0 ?do
       {: ch:^ :}
-      i 0<> if mb s"  UNION ALL " +TEXT then
-      plan mb arms i VEC:AT ucols nums i VEC:AT @ false ch +BRANCH
+      plan mb arms i VEC:AT ucols nums i VEC:AT @ false i ch +BRANCH
    loop drop mb s" )" +TEXT
    plan NEW-SQL {: mf:^ :}
    plan plan TEXTS met TEXT-REL ucols mf +TABLE {: mcols:^ :}

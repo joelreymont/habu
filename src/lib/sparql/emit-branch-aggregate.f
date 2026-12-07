@@ -177,32 +177,32 @@ STRUCTURE keyed DERIVE addr
 
 \ Appends gb's columns, constants, where u has a row: EXISTS stops at
 \ u's first row.
-: +PROBE ( ^plan ^rel ^relation ^relation -- )
-   {: plan out:^ u:^ gb:^ :}
-   plan out gb +SELECT-LIST
+: +PROBE ( ^plan ^rel ^relation ^relation bool -- )
+   {: plan out:^ u:^ gb:^ first:bool :}
+   plan out gb first +SELECT-AS
    out s"  WHERE EXISTS (SELECT" +TEXT plan out u +FROM-WHERE
    out s" )" +TEXT ;
 
 \ Appends the groups of keys over u's FROM and WHERE, gb's columns and
 \ the aggregates' SQL; without a key, u with no solution has none. Keys
 \ all constants with no aggregate are one group where u has a row.
-: +KEYED-GROUPS ( ^plan ^rel ^relation ^relation ^rel bool -- )
-   {: plan from:^ u:^ gb:^ keys:^ constant:bool :}
+: +KEYED-GROUPS ( ^plan ^rel ^relation ^relation ^rel bool bool -- )
+   {: plan from:^ u:^ gb:^ keys:^ constant:bool first:bool :}
    constant plan PLAN-AGGREGATES @ VEC:COUNT 0= and if
-      plan from u gb +PROBE exit
+      plan from u gb first +PROBE exit
    then
-   plan from u gb keys true +GROUPED-SELECT ;
+   plan from u gb keys true first +GROUPED-SELECT ;
 
 \ Appends branch b's groups, b as the union of r's columns presents it.
-: +GROUPED-BRANCH ( ^plan n ^rel ^relation ^relation bool bool -- )
-   {: plan query:n from:^ b:^ r:^ partial:bool alone:bool :}
+: +GROUPED-BRANCH ( ^plan n ^rel ^relation ^relation bool bool bool -- )
+   {: plan query:n from:^ b:^ r:^ partial:bool alone:bool first:bool :}
    plan WORK-ARENA {: work:^ :}
    work ARENA:MARK {: mark:n :}
    plan NEW-SQL {: keys:^ :}
    plan query b r RELATION-BINDINGS @ keys partial KEY-BRANCH
    {: u:^ gb:^ :}
    plan u partial PARTS
-   plan from u gb keys b gb CONSTANT-GROUPS? alone and +KEYED-GROUPS
+   plan from u gb keys b gb CONSTANT-GROUPS? alone and first +KEYED-GROUPS
    work mark ARENA:CUT ;
 
 \ Appends branch b, number k, as +GROUPED-BRANCH in a region of its own; the
@@ -213,7 +213,7 @@ STRUCTURE keyed DERIVE addr
    plan b WRITE-WHOLE
    plan OWN-REGION {: rg:^ :}
    plan rg REGION-ALLOCATOR NEW-TRANSIENT
-   [: plan query from b r partial alone +GROUPED-BRANCH ;] IN-TEXTS
+   [: plan query from b r partial alone k 0= +GROUPED-BRANCH ;] IN-TEXTS
    rg END-REGION ;
 
 : COUNTS-ONLY? ( ^plan n -- bool )
@@ -746,12 +746,12 @@ STRUCTURE grouping DERIVE addr
 
 \ Appends the partial SELECT of leaf k and the leaves ALIKE takes with
 \ it as cols present them.
-: +SCAN ( ^plan n ^rel ^VEC:vector<binding> ^keyed n -- )
-   {: plan query:n from:^ cols:^ ks:^ k:n :}
+: +SCAN ( ^plan n ^rel ^VEC:vector<binding> ^keyed n bool -- )
+   {: plan query:n from:^ cols:^ ks:^ k:n first:bool :}
    plan NEW-SQL {: keys:^ :}
    plan query cols ks k keys SCAN-OF {: s:^ gb:^ rg:^ :}
    plan from s gb keys plan ks k CONSTANT-KEYS? ks k ALONE-LEAF? and
-   +KEYED-GROUPS
+   first +KEYED-GROUPS
    rg END-FORM ;
 
 \ Column k of an unpivoted scan's counts, `cK`.
@@ -878,14 +878,15 @@ STRUCTURE grouping DERIVE addr
    {: plan query:n from:^ ks:^ :}
    plan WORK-ARENA {: work:^ :}
    ks KEYED-COLS @ {: cols:^ :} ks KEYED-DONE @ {: done:^ :}
-   false done LEN 0 ?do
+   true done LEN 0 ?do
       done i VEC:AT c@ 0= if
-         if from s"  UNION ALL " +TEXT then
+         {: first:bool :}
+         first 0= if from s"  UNION ALL " +TEXT then
          work ARENA:MARK {: m:n :}
          plan ks i UNPIVOTED {: ns:^ :}
          ns LEN 1 > if plan query from cols ks ns +UNPIVOT
-         else plan query from cols ks i +SCAN then
-         work m ARENA:CUT true
+         else plan query from cols ks i first +SCAN then
+         work m ARENA:CUT false
       then
    loop drop ;
 

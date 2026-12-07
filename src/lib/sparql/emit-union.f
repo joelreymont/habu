@@ -512,8 +512,7 @@ private
 : +UNION-BRANCH ( n ^relation ^plan ^rel ^VEC:vector<binding> bool
       ^^chain -- )
    {: k:n b:^ plan out:^ cols:^ ok:bool ch:^ :}
-   k 0<> if out s"  UNION ALL " +TEXT then
-   plan out b cols s" " ok ch @ +BRANCH ch ! ;
+   plan out b cols s" " ok k ch @ +BRANCH ch ! ;
 
 \ Whether bindings a and o read one text in one shape, spread and
 \ always alike.

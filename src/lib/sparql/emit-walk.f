@@ -108,12 +108,12 @@ private
    plan node OUTER-ALWAYS {: b:^ :}
    b NULL-PTR = if plan node CONSTANT-VALUE else b then ;
 
-\ Appends the variable's value in the list in the form, ` AS ` and name.
+\ Appends the variable's value in the list in the form, then as.
 : +PAIR ( ^plan ^rel ^VEC:vector<binding> n n str -- )
-   {: plan v:^ bs:^ var:n form:n name:str :}
+   {: plan v:^ bs:^ var:n form:n as:str :}
    bs var FIND-VAR {: k:n :}
    k 0< if v s" NULL::jsonb" +SQL else plan v bs k VEC:AT form +VALUE then
-   v s"  AS " +SQL v name +SQL ;
+   v as +SQL ;
 
 \ Sets a rel of the steps' query text as the walk's pairs, until PAIRS-CTE,
 \ which makes the rel a CTE of the statement where the walk is once.
@@ -864,15 +864,14 @@ STRUCTURE term-list DERIVE addr
    c EMPTY? if out s" true" +TEXT else out c +REL then
    once 0= if out s"  OFFSET 0) AS p" +TEXT then ;
 
-\ Appends ` AS n`, the step end p.b in the steps' start form.
+\ Appends `,` and the step end p.b in the steps' start form.
 : +KEY ( ^plan ^rel ^walk -- )
    {: plan v:^ w:^ :}
    w WALK-START @ {: start:n :}
    v s" ," +SQL
    start 0< if
       plan v plan w WALK-END @ s" p.b" VALUE start +VALUE
-   else v plan start SHAPE@ SHAPE-IN @ s" p.b" +CALL then
-   v s"  AS n" +SQL ;
+   else v plan start SHAPE@ SHAPE-IN @ s" p.b" +CALL then ;
 
 \ Whether a step from a binding of shape at reads p.an: the steps hold an
 \ and at is of the end's root.
@@ -942,17 +941,21 @@ STRUCTURE term-list DERIVE addr
    w MORE? 0= if false exit then
    plan w w NEXT-SHAPE AN-AT? 0= ;
 
-\ Appends `SELECT [a,]b[,an]`, the columns a reader reads, and r's FROM
-\ and WHERE: r's steps from variable x to y.
-: +PAIRS ( ^plan ^walk ^rel ^relation n n -- )
-   {: plan w:^ v:^ r:^ x:n y:n :}
+\ Appends branch r, number k, of the walk's steps: `SELECT [a,]b[,an]`, the
+\ columns a reader reads, named in branch 0, and r's FROM and WHERE.
+: +PAIRS ( n ^relation ^plan ^walk ^rel -- )
+   {: k:n r:^ plan w:^ v:^ :}
+   k 0<> if v s"  UNION ALL " +SQL then
    r RELATION-BINDINGS @ {: bs:^ :}
    v s" SELECT " +SQL
-   plan w A-READ? if plan v bs x w WALK-START @ s" a," +PAIR then
-   plan v bs y w WALK-END @ s" b" +PAIR
+   plan w A-READ? if
+      plan v bs w WALK-A @ w WALK-START @
+      k 0= if s"  AS a," else s" ," then +PAIR
+   then
+   plan v bs w WALK-B @ w WALK-END @ k 0= if s"  AS b" else s" " then +PAIR
    plan w AN-READ? if
-      v s" ," +SQL v plan w WALK-END @ x r REL-AN +REL
-      v s"  AS an" +SQL
+      v s" ," +SQL v plan w WALK-END @ w WALK-A @ r REL-AN +REL
+      k 0= if v s"  AS an" +SQL then
    then plan v r +FROM-WHERE ;
 
 \ Where the plan splits, the walk's pairs CTE is a set of the columns +PAIRS
@@ -978,15 +981,13 @@ STRUCTURE term-list DERIVE addr
    w WALK-STEPS @ {: rp:^ :}
    rp NULL-PTR = if exit then
    w WALK-BODY @ {: v:^ :}
-   w WALK-A @ {: av:n :} w WALK-B @ {: bv:n :}
    rp RELATION-BRANCHES @ {: b:^ :}
    v s" (" +SQL
    w WALK-ROOTED @ 0= b NULL-PTR = or if
-      plan rp WRITE-WHOLE plan w v rp av bv +PAIRS
+      plan rp WRITE-WHOLE 0 rp plan w v +PAIRS
    else
       plan b WRITE-KEPT
-      plan b [: >r 0<> if v s"  UNION ALL " +SQL then
-         plan w v r> av bv +PAIRS false ;] ANY-OF drop
+      plan b [: plan w v +PAIRS false ;] ANY-OF drop
    then v s" )" +TEXT ;
 
 \ Whether nameW carries the seed k, which a part reads: it is not given.
@@ -1001,7 +1002,7 @@ STRUCTURE term-list DERIVE addr
    v s" SELECT " +SQL
    all if v s" p.a AS k," +SQL
    else plan w SEED-READ? if v s" s.k AS k," +SQL then then
-   v s" p.b AS e" +SQL w KEY? if plan v w +KEY then
+   v s" p.b AS e" +SQL w KEY? if plan v w +KEY v s"  AS n" +SQL then
    v s"  FROM " +SQL
    all if v w WALK-PAIRS @ +REL v s"  AS p" +TEXT exit then
    v plan w s" s" WALK-CTE-NAME +SQL v s"  AS s" +SQL
@@ -1026,8 +1027,8 @@ STRUCTURE term-list DERIVE addr
 \ An end of the walk whose value in a part is b: a constant meets b; a
 \ variable's first end is a column of the form, a later one meets it.
 : +END ( ^plan n ^binding n ^VEC:vector<binding> ^VEC:vector<binding>
-      ^rel ^clause -- )
-   {: plan node:n b:^ form:n seen:^ cols:^ list:^ cond:^ :}
+      ^rel ^clause bool -- )
+   {: plan node:n b:^ form:n seen:^ cols:^ list:^ cond:^ first:bool :}
    plan TREE node VARIABLE? 0= if
       plan b plan node CONSTANT-VALUE SAME-SQL {: eq:^ :}
       plan cond eq b BINDING-SQL @ NULL-PTR +STRICT exit
@@ -1041,20 +1042,20 @@ STRUCTURE term-list DERIVE addr
    b seen COPY-BINDING var seen LAST BINDING-VAR !
    cols var form plan PLAN-EMPTY @ s" " BIND
    list s" ," +SEP plan list b form +VALUE
-   list s"  AS " +SQL list var +NAME ;
+   first if list s"  AS " +SQL list var +NAME then ;
 
 \ Appends `SELECT ... FROM t WHERE ...`, a part of the walk's answer
 \ whose start is k and end e, the end in the form; answers its columns.
-: +PART ( ^plan ^walk str ^binding ^binding n ^rel
+: +PART ( ^plan ^walk str ^binding ^binding n ^rel bool
       -- ^VEC:vector<binding> )
-   {: plan w:^ t:str k:^ e:^ form:n v:^ :}
+   {: plan w:^ t:str k:^ e:^ form:n v:^ first:bool :}
    \ The seed and the far end bind at most one variable each.
    plan 2 NEW-BINDINGS {: seen:^ :} plan 2 NEW-BINDINGS {: cols:^ :}
    plan NEW-SQL {: list:^ :} plan NEW-CLAUSE {: cond:^ :}
    plan w SEED-READ? if
-      plan w WALK-SEED @ k w WALK-KIND @ seen cols list cond +END
+      plan w WALK-SEED @ k w WALK-KIND @ seen cols list cond first +END
    then
-   plan w WALK-FAR @ e form seen cols list cond +END
+   plan w WALK-FAR @ e form seen cols list cond first +END
    v s" SELECT " +SQL v list +REL v s"  FROM " +SQL v t +SQL
    plan v cond +WHERE cols ;
 
@@ -1077,11 +1078,11 @@ STRUCTURE term-list DERIVE addr
    plan NEW-SQL {: v:^ :}
    w WALK-REST @ w WALK-SHARED @ or 0= if w v WALK-WITH! then
    plan w plan w s" w" WALK-CTE-NAME plan kind s" k" VALUE plan end s" e" VALUE
-      form v +PART {: cols:^ :}
+      form v true +PART {: cols:^ :}
    w PLUS? 0= if
       v s"  UNION " +SQL
       plan w plan w s" s" WALK-CTE-NAME plan kind s" k" VALUE
-         plan kind s" k" VALUE form v +PART drop
+         plan kind s" k" VALUE form v false +PART drop
    then
    plan v PARENS cols ;
 

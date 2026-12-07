@@ -2371,36 +2371,36 @@ HEAVY-SLICE-READ
    s" FROM (SELECT u.s AS v0, u.o AS v1 FROM (SELECT * FROM " e VEC:APPEND
    s" k.d1_rows AS u WHERE u.ok) AS u WHERE u.p = " e VEC:APPEND
    s" (E'{4}'::bigint[])[1] AND u.s IS NOT NULL AND u.o IS NOT " e VEC:APPEND
-   s" NULL UNION ALL SELECT u.s AS v0, u.o AS v1 FROM k.d2 AS u " e VEC:APPEND
+   s" NULL UNION ALL SELECT u.s, u.o FROM k.d2 AS u " e VEC:APPEND
    s" WHERE u.p = (E'{4}'::bigint[])[1] AND u.s IS NOT NULL AND " e VEC:APPEND
    s" u.o IS NOT NULL) AS t1 WHERE EXISTS (SELECT 1 FROM (SELECT " e VEC:APPEND
    s" u.s AS v1, u.o AS v2 FROM (SELECT * FROM k.d1_rows AS u " e VEC:APPEND
    s" WHERE u.ok) AS u WHERE u.s = t1.v1 AND u.p = " e VEC:APPEND
    s" (E'{5}'::bigint[])[1] AND u.o IS NOT NULL UNION ALL SELECT " e VEC:APPEND
-   s" u.s AS v1, u.o AS v2 FROM k.d2 AS u WHERE u.s = t1.v1 AND " e VEC:APPEND
+   s" u.s, u.o FROM k.d2 AS u WHERE u.s = t1.v1 AND " e VEC:APPEND
    s" u.p = (E'{5}'::bigint[])[1] AND u.o IS NOT NULL) AS t14 " e VEC:APPEND
    s" LEFT JOIN (WITH t3 AS MATERIALIZED (SELECT t2.v2 AS v2, " e VEC:APPEND
    s" t2.v3 AS v3, row_number() OVER () AS rn FROM (SELECT u.s " e VEC:APPEND
    s" AS v2, u.o AS v3 FROM (SELECT * FROM k.d1_rows AS u WHERE " e VEC:APPEND
    s" u.ok) AS u WHERE u.p = (E'{5}'::bigint[])[1] AND u.s IS " e VEC:APPEND
-   s" NOT NULL AND u.o IS NOT NULL UNION ALL SELECT u.s AS v2, " e VEC:APPEND
-   s" u.o AS v3 FROM k.d2 AS u WHERE u.p = (E'{5}'::bigint[])[1] " e VEC:APPEND
+   s" NOT NULL AND u.o IS NOT NULL UNION ALL SELECT u.s, " e VEC:APPEND
+   s" u.o FROM k.d2 AS u WHERE u.p = (E'{5}'::bigint[])[1] " e VEC:APPEND
    s" AND u.s IS NOT NULL AND u.o IS NOT NULL) AS t2),t4 AS " e VEC:APPEND
    s" MATERIALIZED (SELECT t9.v2 AS v2, t9.rn AS rn FROM (SELECT " e VEC:APPEND
    s" t7.* FROM t3 AS t7 CROSS JOIN (SELECT u.s AS v3, u.o AS v4 " e VEC:APPEND
    s" FROM (SELECT * FROM k.d1_rows AS u WHERE u.ok) AS u WHERE " e VEC:APPEND
    s" u.p = (E'{1}'::bigint[])[1] AND u.s IS NOT NULL AND u.o IS " e VEC:APPEND
-   s" NOT NULL UNION ALL SELECT u.s AS v3, u.o AS v4 FROM k.d2 " e VEC:APPEND
+   s" NOT NULL UNION ALL SELECT u.s, u.o FROM k.d2 " e VEC:APPEND
    s" AS u WHERE u.p = (E'{1}'::bigint[])[1] AND u.s IS NOT NULL " e VEC:APPEND
    s" AND u.o IS NOT NULL) AS t5 WHERE t7.v3 = t5.v3 UNION ALL " e VEC:APPEND
    s" SELECT t8.* FROM t3 AS t8 CROSS JOIN (SELECT u.s AS v3, " e VEC:APPEND
    s" u.o AS v4 FROM (SELECT * FROM k.d1_rows AS u WHERE u.ok) " e VEC:APPEND
    s" AS u WHERE u.p = ANY(E'{2,3}'::bigint[]) AND u.s IS NOT " e VEC:APPEND
-   s" NULL AND u.o IS NOT NULL UNION ALL SELECT u.s AS v3, u.o " e VEC:APPEND
-   s" AS v4 FROM k.d2 AS u WHERE u.p = ANY(E'{2,3}'::bigint[]) " e VEC:APPEND
+   s" NULL AND u.o IS NOT NULL UNION ALL SELECT u.s, u.o " e VEC:APPEND
+   s" FROM k.d2 AS u WHERE u.p = ANY(E'{2,3}'::bigint[]) " e VEC:APPEND
    s" AND u.s IS NOT NULL AND u.o IS NOT NULL) AS t6 WHERE t8.v3 " e VEC:APPEND
    s" = t6.v3) AS t9) SELECT t12.v2 AS v2 FROM t4 AS t12 UNION " e VEC:APPEND
-   s" ALL SELECT t10.v2 AS v2 FROM (SELECT (w.r).* FROM (SELECT " e VEC:APPEND
+   s" ALL SELECT t10.v2 FROM (SELECT (w.r).* FROM (SELECT " e VEC:APPEND
    s" u.r, count(*) OVER (PARTITION BY u.rn) AS k FROM (SELECT " e VEC:APPEND
    s" n.*::record AS r, n.rn FROM t3 AS n UNION ALL SELECT NULL, " e VEC:APPEND
    s" t11.rn FROM t4 AS t11) AS u) AS w WHERE w.k = 1) AS t10) " e VEC:APPEND
@@ -2414,7 +2414,7 @@ HEAVY-SLICE-READ
    s" a walk after a source union links it by its ends" T-LABEL
    s" SELECT * WHERE { ?s <urn:anchor>/<urn:a>* ?o }"
    IN-BRANCH-STORE IN-BRANCH-KEYS al PAIR-KEYED-SQL
-   s" SELECT $1||coalesce(string_agg(r.b,','),'')||']}}' FROM (SELECT q.*,sparql.within(52+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1000000) AS n FROM (SELECT (jsonb_build_object($2,k.id_term(t7.v0),$3,k.id_term(t7.v2)))::text AS b FROM (SELECT t6.v0 AS v0, t6.v2 AS v2 FROM (WITH RECURSIVE t2r AS (SELECT t1.v0 AS v0, t1.v1 AS v1 FROM (SELECT u.s AS v0, u.o AS v1 FROM (SELECT * FROM k.d1_rows AS u WHERE u.ok) AS u WHERE u.p = (E'{4}'::bigint[])[1] AND u.s IS NOT NULL AND u.o IS NOT NULL UNION ALL SELECT u.s AS v0, u.o AS v1 FROM k.d2 AS u WHERE u.p = (E'{4}'::bigint[])[1] AND u.s IS NOT NULL AND u.o IS NOT NULL) AS t1),t2s AS (SELECT DISTINCT t2r.v1 AS k FROM t2r),t2w AS (SELECT s.k AS k,p.b AS e FROM t2s AS s CROSS JOIN LATERAL (SELECT * FROM (SELECT t4.v3 AS a,t4.v4 AS b FROM (SELECT u.s AS v3, u.o AS v4 FROM (SELECT * FROM k.d1_rows AS u WHERE u.ok) AS u WHERE u.p = (E'{1}'::bigint[])[1] AND u.s IS NOT NULL AND u.o IS NOT NULL UNION ALL SELECT u.s AS v3, u.o AS v4 FROM k.d2 AS u WHERE u.p = (E'{1}'::bigint[])[1] AND u.s IS NOT NULL AND u.o IS NOT NULL) AS t4) AS p WHERE p.a = s.k OFFSET 0) AS p UNION SELECT w.k,p.b FROM t2w AS w CROSS JOIN LATERAL (SELECT * FROM (SELECT t4.v3 AS a,t4.v4 AS b FROM (SELECT u.s AS v3, u.o AS v4 FROM (SELECT * FROM k.d1_rows AS u WHERE u.ok) AS u WHERE u.p = (E'{1}'::bigint[])[1] AND u.s IS NOT NULL AND u.o IS NOT NULL UNION ALL SELECT u.s AS v3, u.o AS v4 FROM k.d2 AS u WHERE u.p = (E'{1}'::bigint[])[1] AND u.s IS NOT NULL AND u.o IS NOT NULL) AS t4) AS p WHERE p.a = w.e OFFSET 0) AS p) SELECT t3.v0 AS v0, t5.v2 AS v2 FROM t2r AS t3 CROSS JOIN (SELECT k AS v1,e AS v2 FROM t2w UNION SELECT k AS v1,k AS v2 FROM t2s) AS t5 WHERE t3.v1 = t5.v1) AS t6) AS t7 OFFSET 0) AS q) AS r WHERE r.n IS NOT NULL"
+   s" SELECT $1||coalesce(string_agg(r.b,','),'')||']}}' FROM (SELECT q.*,sparql.within(52+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1000000) AS n FROM (SELECT (jsonb_build_object($2,k.id_term(t7.v0),$3,k.id_term(t7.v2)))::text AS b FROM (SELECT t6.v0 AS v0, t6.v2 AS v2 FROM (WITH RECURSIVE t2r AS (SELECT t1.v0 AS v0, t1.v1 AS v1 FROM (SELECT u.s AS v0, u.o AS v1 FROM (SELECT * FROM k.d1_rows AS u WHERE u.ok) AS u WHERE u.p = (E'{4}'::bigint[])[1] AND u.s IS NOT NULL AND u.o IS NOT NULL UNION ALL SELECT u.s, u.o FROM k.d2 AS u WHERE u.p = (E'{4}'::bigint[])[1] AND u.s IS NOT NULL AND u.o IS NOT NULL) AS t1),t2s AS (SELECT DISTINCT t2r.v1 AS k FROM t2r),t2w AS (SELECT s.k AS k,p.b AS e FROM t2s AS s CROSS JOIN LATERAL (SELECT * FROM (SELECT t4.v3 AS a,t4.v4 AS b FROM (SELECT u.s AS v3, u.o AS v4 FROM (SELECT * FROM k.d1_rows AS u WHERE u.ok) AS u WHERE u.p = (E'{1}'::bigint[])[1] AND u.s IS NOT NULL AND u.o IS NOT NULL UNION ALL SELECT u.s, u.o FROM k.d2 AS u WHERE u.p = (E'{1}'::bigint[])[1] AND u.s IS NOT NULL AND u.o IS NOT NULL) AS t4) AS p WHERE p.a = s.k OFFSET 0) AS p UNION SELECT w.k,p.b FROM t2w AS w CROSS JOIN LATERAL (SELECT * FROM (SELECT t4.v3 AS a,t4.v4 AS b FROM (SELECT u.s AS v3, u.o AS v4 FROM (SELECT * FROM k.d1_rows AS u WHERE u.ok) AS u WHERE u.p = (E'{1}'::bigint[])[1] AND u.s IS NOT NULL AND u.o IS NOT NULL UNION ALL SELECT u.s, u.o FROM k.d2 AS u WHERE u.p = (E'{1}'::bigint[])[1] AND u.s IS NOT NULL AND u.o IS NOT NULL) AS t4) AS p WHERE p.a = w.e OFFSET 0) AS p) SELECT t3.v0 AS v0, t5.v2 AS v2 FROM t2r AS t3 CROSS JOIN (SELECT k AS v1,e AS v2 FROM t2w UNION SELECT k,k FROM t2s) AS t5 WHERE t3.v1 = t5.v1) AS t6) AS t7 OFFSET 0) AS q) AS r WHERE r.n IS NOT NULL"
    T$= ;
 
 \ The query on IN-ROW-STORE reads k.fact_rows where ok once, as t1, its key
@@ -2872,7 +2872,7 @@ HEAVY-SLICE-READ
    T$=
    s" a sample per apart constant groups each source" T-LABEL
    s" SELECT ?p (SAMPLE(?o) AS ?n) WHERE{?s?p?o} GROUP BY ?p" src al PAIR-SQL
-   s\" SELECT $1||coalesce(string_agg(r.b,','),'')||']}}' FROM (SELECT q.*,sparql.within(52+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1048576) AS n FROM (SELECT (jsonb_build_object($2,t2.v1,$3,t.term(t2.v3)))::text AS b FROM (SELECT t1.v1 AS v1, (t1.a0) AS v3 FROM (SELECT E'{\"type\":\"uri\",\"value\":\"urn:seed\"}'::jsonb AS v1, any_value(u.o) AS a0 FROM t.facts AS u WHERE u.s IS NOT NULL AND u.o IS NOT NULL GROUP BY E'{\"type\":\"uri\",\"value\":\"urn:seed\"}'::jsonb UNION ALL SELECT E'{\"type\":\"uri\",\"value\":\"urn:p:1\"}'::jsonb AS v1, any_value(u.o) AS a0 FROM t.facts AS u WHERE u.s IS NOT NULL AND u.o IS NOT NULL GROUP BY E'{\"type\":\"uri\",\"value\":\"urn:p:1\"}'::jsonb UNION ALL SELECT E'{\"type\":\"uri\",\"value\":\"urn:p:2\"}'::jsonb AS v1, any_value(u.o) AS a0 FROM t.facts AS u WHERE u.s IS NOT NULL AND u.o IS NOT NULL GROUP BY E'{\"type\":\"uri\",\"value\":\"urn:p:2\"}'::jsonb UNION ALL SELECT E'{\"type\":\"uri\",\"value\":\"urn:p:3\"}'::jsonb AS v1, any_value(u.o) AS a0 FROM t.facts AS u WHERE u.s IS NOT NULL AND u.o IS NOT NULL GROUP BY E'{\"type\":\"uri\",\"value\":\"urn:p:3\"}'::jsonb) AS t1) AS t2 OFFSET 0) AS q) AS r WHERE r.n IS NOT NULL"
+   s\" SELECT $1||coalesce(string_agg(r.b,','),'')||']}}' FROM (SELECT q.*,sparql.within(52+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1048576) AS n FROM (SELECT (jsonb_build_object($2,t2.v1,$3,t.term(t2.v3)))::text AS b FROM (SELECT t1.v1 AS v1, (t1.a0) AS v3 FROM (SELECT E'{\"type\":\"uri\",\"value\":\"urn:seed\"}'::jsonb AS v1, any_value(u.o) AS a0 FROM t.facts AS u WHERE u.s IS NOT NULL AND u.o IS NOT NULL GROUP BY E'{\"type\":\"uri\",\"value\":\"urn:seed\"}'::jsonb UNION ALL SELECT E'{\"type\":\"uri\",\"value\":\"urn:p:1\"}'::jsonb, any_value(u.o) FROM t.facts AS u WHERE u.s IS NOT NULL AND u.o IS NOT NULL GROUP BY E'{\"type\":\"uri\",\"value\":\"urn:p:1\"}'::jsonb UNION ALL SELECT E'{\"type\":\"uri\",\"value\":\"urn:p:2\"}'::jsonb, any_value(u.o) FROM t.facts AS u WHERE u.s IS NOT NULL AND u.o IS NOT NULL GROUP BY E'{\"type\":\"uri\",\"value\":\"urn:p:2\"}'::jsonb UNION ALL SELECT E'{\"type\":\"uri\",\"value\":\"urn:p:3\"}'::jsonb, any_value(u.o) FROM t.facts AS u WHERE u.s IS NOT NULL AND u.o IS NOT NULL GROUP BY E'{\"type\":\"uri\",\"value\":\"urn:p:3\"}'::jsonb) AS t1) AS t2 OFFSET 0) AS q) AS r WHERE r.n IS NOT NULL"
    T$=
    s" a sample per shared column regroups the sources" T-LABEL
    s" SELECT ?s (SAMPLE(?o) AS ?n) WHERE{?s?p?o} GROUP BY ?s" src al PAIR-SQL
@@ -2910,7 +2910,7 @@ HEAVY-SLICE-READ
    s" role graphs with no aggregate each probe their own from" T-LABEL
    s" SELECT DISTINCT ?g WHERE { VALUES ?g { <urn:g0> <urn:g1> <urn:g2> <urn:g3> } GRAPH ?g { ?s ?p ?o } }"
    src al PAIR-SQL
-   s\" SELECT $1||coalesce(string_agg(r.b,','),'')||']}}' FROM (SELECT q.*,sparql.within(48+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1048576) AS n FROM (SELECT (jsonb_build_object($2,t6.v3))::text AS b FROM (SELECT t5.v3 AS v3 FROM (SELECT E'{\"type\":\"uri\",\"value\":\"urn:g0\"}'::jsonb AS v3 WHERE EXISTS (SELECT FROM (SELECT u.s AS c1, u.p AS c2, u.o AS c3 FROM t.r AS u WHERE u.c0) AS t1) UNION ALL SELECT E'{\"type\":\"uri\",\"value\":\"urn:g1\"}'::jsonb AS v3 WHERE EXISTS (SELECT FROM (SELECT u.s AS c1, u.p AS c2, u.o AS c3 FROM t.r AS u WHERE u.c1) AS t2) UNION ALL SELECT E'{\"type\":\"uri\",\"value\":\"urn:g2\"}'::jsonb AS v3 WHERE EXISTS (SELECT FROM (SELECT u.s AS c1, u.p AS c2, u.o AS c3 FROM t.r AS u WHERE u.c2) AS t3) UNION ALL SELECT E'{\"type\":\"uri\",\"value\":\"urn:g3\"}'::jsonb AS v3 WHERE EXISTS (SELECT FROM (SELECT u.s AS c1, u.p AS c2, u.o AS c3 FROM t.r AS u WHERE u.c3) AS t4)) AS t5) AS t6 OFFSET 0) AS q) AS r WHERE r.n IS NOT NULL"
+   s\" SELECT $1||coalesce(string_agg(r.b,','),'')||']}}' FROM (SELECT q.*,sparql.within(48+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1048576) AS n FROM (SELECT (jsonb_build_object($2,t6.v3))::text AS b FROM (SELECT t5.v3 AS v3 FROM (SELECT E'{\"type\":\"uri\",\"value\":\"urn:g0\"}'::jsonb AS v3 WHERE EXISTS (SELECT FROM (SELECT u.s AS c1, u.p AS c2, u.o AS c3 FROM t.r AS u WHERE u.c0) AS t1) UNION ALL SELECT E'{\"type\":\"uri\",\"value\":\"urn:g1\"}'::jsonb WHERE EXISTS (SELECT FROM (SELECT u.s AS c1, u.p AS c2, u.o AS c3 FROM t.r AS u WHERE u.c1) AS t2) UNION ALL SELECT E'{\"type\":\"uri\",\"value\":\"urn:g2\"}'::jsonb WHERE EXISTS (SELECT FROM (SELECT u.s AS c1, u.p AS c2, u.o AS c3 FROM t.r AS u WHERE u.c2) AS t3) UNION ALL SELECT E'{\"type\":\"uri\",\"value\":\"urn:g3\"}'::jsonb WHERE EXISTS (SELECT FROM (SELECT u.s AS c1, u.p AS c2, u.o AS c3 FROM t.r AS u WHERE u.c3) AS t4)) AS t5) AS t6 OFFSET 0) AS q) AS r WHERE r.n IS NOT NULL"
    T$=
    s" a role graph whose rows no other gives reads its own from" T-LABEL
    al 0 [type] u8 VEC:NEW {: own:^ :}
@@ -3076,26 +3076,26 @@ HEAVY-SLICE-READ
    {: joined:str :}
    joined s" VALUES" STR:COUNT-SUB 1 T=
    joined s" , u.s, " STR:COUNT-SUB 0 T=
-   joined s" SELECT u.s AS v0, t2." STR:COUNT-SUB 1 T=
+   joined s" SELECT u.s, t2." STR:COUNT-SUB 1 T=
    s" a variable the items before a MINUS bind is outside VALUES" T-LABEL
    s" SELECT * WHERE { ?s <urn:p:1> ?z MINUS { ?s ?p ?o } }" src al PAIR-SQL
    {: minus:str :}
    minus s" VALUES" STR:COUNT-SUB 1 T=
    minus s" , u.s, " STR:COUNT-SUB 0 T=
-   minus s" SELECT u.s AS v0, t1." STR:COUNT-SUB 1 T=
+   minus s" SELECT u.s, t1." STR:COUNT-SUB 1 T=
    s" a variable a sub-SELECT projects is outside VALUES" T-LABEL
    s" SELECT * WHERE { ?s <urn:p:1> ?z . { SELECT ?s WHERE { ?s ?p ?o } } }"
    src al PAIR-SQL {: sub:str :}
    sub s" VALUES" STR:COUNT-SUB 1 T=
    sub s" , u.s, " STR:COUNT-SUB 0 T=
-   sub s" SELECT u.s AS v2, t2." STR:COUNT-SUB 1 T=
+   sub s" SELECT u.s, t2." STR:COUNT-SUB 1 T=
    s" a variable a pattern after a nested group binds is outside VALUES"
    T-LABEL
    s" SELECT * WHERE { { ?s ?p ?o FILTER(?o != <urn:x>) } ?s <urn:p:1> ?z }"
    src al PAIR-SQL {: nested:str :}
    nested s" VALUES" STR:COUNT-SUB 1 T=
    nested s" , u.s, " STR:COUNT-SUB 0 T=
-   nested s" SELECT u.s AS v0, t1." STR:COUNT-SUB 1 T=
+   nested s" SELECT u.s, t1." STR:COUNT-SUB 1 T=
    s" a variable a pattern after a UNION binds is outside VALUES" T-LABEL
    s" SELECT * WHERE { { { ?s ?p ?o } } UNION { ?s <urn:seed> ?w } ?s <urn:p:1> ?z }"
    src al PAIR-SQL {: after:str :}
@@ -3205,7 +3205,7 @@ HEAVY-SLICE-READ
    got s" k.fact_rows AS u" STR:COUNT-SUB 1 T=
    got s" u.kind AS v1_0, NULL::jsonb AS v1_1, u.label AS v2, (u.ok AND u.labelled AND "
    STR:COUNT-SUB 1 T=
-   got s" u.flabel AS v2, (u.ok AND " STR:COUNT-SUB 1 T=
+   got s" u.flabel, (u.ok AND " STR:COUNT-SUB 1 T=
    got s" ) AS t1 WHERE t1.ok)" STR:COUNT-SUB 1 T=
    s" a rows source no other union holds has no branch in the fold" T-LABEL
    got s" k.other_rows AS u" STR:COUNT-SUB 0 T=
@@ -3613,7 +3613,7 @@ HEAVY-SLICE-READ
    s" SELECT * WHERE { ?x <urn:t> ?s . ?s <urn:e> ?o }" LOOKUP-ROWS-STORE
    al PAIR-SQL {: e:str :}
    e s" t.e1_rows AS u" STR:COUNT-SUB 1 T=
-   e s" (SELECT a.label FROM t.ol AS a WHERE a.id = u.oid) AS v2"
+   e s" , (SELECT a.label FROM t.ol AS a WHERE a.id = u.oid)"
    STR:COUNT-SUB 2 T=
    e s" LEFT JOIN" STR:COUNT-SUB 0 T=
    s" two keys of one part on a kept row write a join each" T-LABEL
@@ -3732,10 +3732,10 @@ HEAVY-SLICE-READ
    arena ARENA:ALLOCATOR {: al:^ :}
    s" a walk's nodes read a lookup column and a column of its name" T-LABEL
    s" SELECT * WHERE { ?x <urn:a>* ?y }" LABEL-STORE al PAIR-SQL {: a:str :}
-   a s" SELECT u.label AS v" STR:COUNT-SUB 1 T=
-   a s" SELECT uo.label AS v" STR:COUNT-SUB 1 T=
+   a s" SELECT u.label " STR:COUNT-SUB 1 T=
+   a s" SELECT uo.label " STR:COUNT-SUB 1 T=
    s" a walk's nodes keep the subjects of rows a lookup tests" T-LABEL
-   a s" SELECT u.s AS v" STR:COUNT-SUB 3 T= ;
+   a s" SELECT u.s " STR:COUNT-SUB 3 T= ;
 
 \ Sources: urn:a to column o, urn:b to `cols` o_text and o_name, all of
 \ shape str, and predicate column p to column v.
@@ -4083,8 +4083,8 @@ HEAVY-SLICE-READ
    {: all:str :}
    all s" p.an = " STR:COUNT-SUB 2 T=
    all s" u.o_ref AS an FROM t.facts " STR:COUNT-SUB 2 T=
-   all s" u.o_ref AS an FROM t.more " STR:COUNT-SUB 2 T=
-   all s" u.o AS an FROM t.nat " STR:COUNT-SUB 2 T= ;
+   all s" ,u.o_ref FROM t.more " STR:COUNT-SUB 2 T=
+   all s" ,u.o FROM t.nat " STR:COUNT-SUB 2 T= ;
 
 \ The nested path, labelled by its rule, compiles to its folded form's
 \ statement.
@@ -4446,7 +4446,7 @@ HEAVY-SLICE-READ
    s" each branch of a union groups by its two expression keys" T-LABEL
    s" SELECT ?k ?j (COUNT(*) AS ?c) WHERE { { ?s <urn:w> ?x } UNION { ?s <urn:n> ?y } } GROUP BY (STR(?s) AS ?k) (COALESCE(?x, ?y) AS ?j)"
    TYPED-STORE al PAIR-SQL
-   s" SELECT $1||coalesce(string_agg(r.b,','),'')||']}}' FROM (SELECT q.*,sparql.within(56+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1048576) AS n FROM (SELECT jsonb_strip_nulls(jsonb_build_object($2,t.txt_term(t5.v3),$3,COALESCE(t.num_term(t5.v4_0),t.txt_term(t5.v4_1)),$4,t.num_term(t5.v5)))::text AS b FROM (SELECT t4.v3 AS v3, t4.v4_0 AS v4_0, t4.v4_1 AS v4_1, (t4.a0) AS v5 FROM (SELECT t3.v3 AS v3, t3.v4_0 AS v4_0, t3.v4_1 AS v4_1, coalesce(sum(t3.a0),0)::numeric AS a0 FROM (SELECT ((t.term(t1.s))->>'value') AS v3, (CASE WHEN (t1.o IS NOT NULL) THEN t1.o ELSE NULL END) AS v4_0, (CASE WHEN (t1.o IS NOT NULL) THEN NULL ELSE NULL::text END) AS v4_1, count(*) AS a0 FROM t.w AS t1 WHERE t1.s IS NOT NULL GROUP BY ((t.term(t1.s))->>'value'),(CASE WHEN (t1.o IS NOT NULL) THEN t1.o ELSE NULL END),(CASE WHEN (t1.o IS NOT NULL) THEN NULL ELSE NULL::text END) UNION ALL SELECT ((t.term(t2.s))->>'value') AS v3, (CASE WHEN (NULL::numeric IS NOT NULL) THEN NULL::numeric ELSE NULL END) AS v4_0, (CASE WHEN (NULL::numeric IS NOT NULL) THEN NULL ELSE t2.o END) AS v4_1, count(*) AS a0 FROM t.n AS t2 WHERE t2.s IS NOT NULL GROUP BY ((t.term(t2.s))->>'value'),(CASE WHEN (NULL::numeric IS NOT NULL) THEN NULL::numeric ELSE NULL END),(CASE WHEN (NULL::numeric IS NOT NULL) THEN NULL ELSE t2.o END)) AS t3 GROUP BY t3.v3,t3.v4_0,t3.v4_1) AS t4) AS t5 OFFSET 0) AS q) AS r WHERE r.n IS NOT NULL"
+   s" SELECT $1||coalesce(string_agg(r.b,','),'')||']}}' FROM (SELECT q.*,sparql.within(56+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1048576) AS n FROM (SELECT jsonb_strip_nulls(jsonb_build_object($2,t.txt_term(t5.v3),$3,COALESCE(t.num_term(t5.v4_0),t.txt_term(t5.v4_1)),$4,t.num_term(t5.v5)))::text AS b FROM (SELECT t4.v3 AS v3, t4.v4_0 AS v4_0, t4.v4_1 AS v4_1, (t4.a0) AS v5 FROM (SELECT t3.v3 AS v3, t3.v4_0 AS v4_0, t3.v4_1 AS v4_1, coalesce(sum(t3.a0),0)::numeric AS a0 FROM (SELECT ((t.term(t1.s))->>'value') AS v3, (CASE WHEN (t1.o IS NOT NULL) THEN t1.o ELSE NULL END) AS v4_0, (CASE WHEN (t1.o IS NOT NULL) THEN NULL ELSE NULL::text END) AS v4_1, count(*) AS a0 FROM t.w AS t1 WHERE t1.s IS NOT NULL GROUP BY ((t.term(t1.s))->>'value'),(CASE WHEN (t1.o IS NOT NULL) THEN t1.o ELSE NULL END),(CASE WHEN (t1.o IS NOT NULL) THEN NULL ELSE NULL::text END) UNION ALL SELECT ((t.term(t2.s))->>'value'), (CASE WHEN (NULL::numeric IS NOT NULL) THEN NULL::numeric ELSE NULL END), (CASE WHEN (NULL::numeric IS NOT NULL) THEN NULL ELSE t2.o END), count(*) FROM t.n AS t2 WHERE t2.s IS NOT NULL GROUP BY ((t.term(t2.s))->>'value'),(CASE WHEN (NULL::numeric IS NOT NULL) THEN NULL::numeric ELSE NULL END),(CASE WHEN (NULL::numeric IS NOT NULL) THEN NULL ELSE t2.o END)) AS t3 GROUP BY t3.v3,t3.v4_0,t3.v4_1) AS t4) AS t5 OFFSET 0) AS q) AS r WHERE r.n IS NOT NULL"
    T$=
    s" xsd:integer of a text column reads its trimmed digits" T-LABEL
    s" SELECT ?s WHERE { ?s <urn:n> ?x FILTER(<http://www.w3.org/2001/XMLSchema#integer>(?x) > 3) }"
@@ -4892,17 +4892,17 @@ HEAVY-SLICE-READ
    s" an EXISTS reading a variable an arm binds stays out of the CTE" T-LABEL
    s" SELECT ?s ?x WHERE { ?s <urn:n> ?o FILTER EXISTS { ?s <urn:w> ?t } { ?s <urn:w> ?t } UNION { ?s <urn:i> ?x } }"
    TYPED-STORE al PAIR-SQL
-   s\" WITH t4 AS NOT MATERIALIZED (SELECT t3.s AS v0 FROM t.n AS t3 WHERE t3.s IS NOT NULL) SELECT $1||coalesce(string_agg(r.b,','),'')||']}}' FROM (SELECT q.*,sparql.within(52+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1048576) AS n FROM (SELECT jsonb_strip_nulls(jsonb_build_object($2,t.term(t9.v0),$3,t.ts_term(t9.v3)))::text AS b FROM (SELECT t7.v0 AS v0, t7.v3 AS v3 FROM (SELECT t5.*, t1.o AS v2, NULL::timestamptz AS v3 FROM t4 AS t5 CROSS JOIN t.w AS t1 WHERE t5.v0 = t1.s UNION ALL SELECT t6.*, NULL::numeric AS v2, t2.o AS v3 FROM t4 AS t6 CROSS JOIN t.i AS t2 WHERE t6.v0 = t2.s) AS t7 WHERE EXISTS (SELECT 1 FROM t.w AS t8 WHERE t8.s = t7.v0 AND (t7.v2 IS NULL OR t8.o = t7.v2))) AS t9 OFFSET 0) AS q) AS r WHERE r.n IS NOT NULL"
+   s\" WITH t4 AS NOT MATERIALIZED (SELECT t3.s AS v0 FROM t.n AS t3 WHERE t3.s IS NOT NULL) SELECT $1||coalesce(string_agg(r.b,','),'')||']}}' FROM (SELECT q.*,sparql.within(52+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1048576) AS n FROM (SELECT jsonb_strip_nulls(jsonb_build_object($2,t.term(t9.v0),$3,t.ts_term(t9.v3)))::text AS b FROM (SELECT t7.v0 AS v0, t7.v3 AS v3 FROM (SELECT t5.*, t1.o AS v2, NULL::timestamptz AS v3 FROM t4 AS t5 CROSS JOIN t.w AS t1 WHERE t5.v0 = t1.s UNION ALL SELECT t6.*, NULL::numeric, t2.o FROM t4 AS t6 CROSS JOIN t.i AS t2 WHERE t6.v0 = t2.s) AS t7 WHERE EXISTS (SELECT 1 FROM t.w AS t8 WHERE t8.s = t7.v0 AND (t7.v2 IS NULL OR t8.o = t7.v2))) AS t9 OFFSET 0) AS q) AS r WHERE r.n IS NOT NULL"
    T$=
    s" an EXISTS of variables no arm binds goes into the arms' CTE" T-LABEL
    s" SELECT ?s ?x WHERE { ?s <urn:n> ?o FILTER EXISTS { ?s <urn:w> ?t } { ?s <urn:w> ?y } UNION { ?s <urn:i> ?x } }"
    TYPED-STORE al PAIR-SQL
-   s\" WITH t5 AS NOT MATERIALIZED (SELECT t3.s AS v0 FROM t.n AS t3 WHERE EXISTS (SELECT 1 FROM t.w AS t4 WHERE t4.s = t3.s) AND t3.s IS NOT NULL) SELECT $1||coalesce(string_agg(r.b,','),'')||']}}' FROM (SELECT q.*,sparql.within(52+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1048576) AS n FROM (SELECT jsonb_strip_nulls(jsonb_build_object($2,t.term(t9.v0),$3,t.ts_term(t9.v3)))::text AS b FROM (SELECT t8.v0 AS v0, t8.v3 AS v3 FROM (SELECT t6.*, NULL::timestamptz AS v3 FROM t5 AS t6 CROSS JOIN t.w AS t1 WHERE t6.v0 = t1.s UNION ALL SELECT t7.*, t2.o AS v3 FROM t5 AS t7 CROSS JOIN t.i AS t2 WHERE t7.v0 = t2.s) AS t8) AS t9 OFFSET 0) AS q) AS r WHERE r.n IS NOT NULL"
+   s\" WITH t5 AS NOT MATERIALIZED (SELECT t3.s AS v0 FROM t.n AS t3 WHERE EXISTS (SELECT 1 FROM t.w AS t4 WHERE t4.s = t3.s) AND t3.s IS NOT NULL) SELECT $1||coalesce(string_agg(r.b,','),'')||']}}' FROM (SELECT q.*,sparql.within(52+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1048576) AS n FROM (SELECT jsonb_strip_nulls(jsonb_build_object($2,t.term(t9.v0),$3,t.ts_term(t9.v3)))::text AS b FROM (SELECT t8.v0 AS v0, t8.v3 AS v3 FROM (SELECT t6.*, NULL::timestamptz AS v3 FROM t5 AS t6 CROSS JOIN t.w AS t1 WHERE t6.v0 = t1.s UNION ALL SELECT t7.*, t2.o FROM t5 AS t7 CROSS JOIN t.i AS t2 WHERE t7.v0 = t2.s) AS t8) AS t9 OFFSET 0) AS q) AS r WHERE r.n IS NOT NULL"
    T$=
    s" an EXISTS before a by-branch OPTIONAL goes into the CTE its branches join" T-LABEL
    s" SELECT ?s ?x WHERE { ?s <urn:n> ?o FILTER EXISTS { ?s <urn:w> 5 } OPTIONAL { { ?s <urn:w> ?t } UNION { ?s <urn:i> ?x } } }"
    TYPED-STORE al PAIR-SQL
-   s\" SELECT $2||coalesce(string_agg(r.b,','),'')||']}}' FROM (SELECT q.*,sparql.within(52+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1048576) AS n FROM (SELECT jsonb_strip_nulls(jsonb_build_object($3,t.term(t14.v0),$4,t.ts_term(t14.v3)))::text AS b FROM (SELECT t13.v0 AS v0, t13.v3 AS v3 FROM (WITH t5 AS MATERIALIZED (SELECT t3.s AS v0, row_number() OVER () AS rn FROM t.n AS t3 WHERE EXISTS (SELECT 1 FROM t.w AS t4 WHERE t4.s = t3.s AND t4.o = t.num($1)) AND t3.s IS NOT NULL),t6 AS MATERIALIZED (SELECT t9.v0 AS v0, t9.v3 AS v3, t9.rn AS rn FROM (SELECT t7.*, NULL::timestamptz AS v3 FROM t5 AS t7 CROSS JOIN t.w AS t1 WHERE t7.v0 = t1.s UNION ALL SELECT t8.*, t2.o AS v3 FROM t5 AS t8 CROSS JOIN t.i AS t2 WHERE t8.v0 = t2.s) AS t9) SELECT t12.v0 AS v0, t12.v3 AS v3 FROM t6 AS t12 UNION ALL SELECT t10.v0 AS v0, NULL::timestamptz AS v3 FROM (SELECT (w.r).* FROM (SELECT u.r, count(*) OVER (PARTITION BY u.rn) AS k FROM (SELECT n.*::record AS r, n.rn FROM t5 AS n UNION ALL SELECT NULL, t11.rn FROM t6 AS t11) AS u) AS w WHERE w.k = 1) AS t10) AS t13) AS t14 OFFSET 0) AS q) AS r WHERE r.n IS NOT NULL"
+   s\" SELECT $2||coalesce(string_agg(r.b,','),'')||']}}' FROM (SELECT q.*,sparql.within(52+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1048576) AS n FROM (SELECT jsonb_strip_nulls(jsonb_build_object($3,t.term(t14.v0),$4,t.ts_term(t14.v3)))::text AS b FROM (SELECT t13.v0 AS v0, t13.v3 AS v3 FROM (WITH t5 AS MATERIALIZED (SELECT t3.s AS v0, row_number() OVER () AS rn FROM t.n AS t3 WHERE EXISTS (SELECT 1 FROM t.w AS t4 WHERE t4.s = t3.s AND t4.o = t.num($1)) AND t3.s IS NOT NULL),t6 AS MATERIALIZED (SELECT t9.v0 AS v0, t9.v3 AS v3, t9.rn AS rn FROM (SELECT t7.*, NULL::timestamptz AS v3 FROM t5 AS t7 CROSS JOIN t.w AS t1 WHERE t7.v0 = t1.s UNION ALL SELECT t8.*, t2.o FROM t5 AS t8 CROSS JOIN t.i AS t2 WHERE t8.v0 = t2.s) AS t9) SELECT t12.v0 AS v0, t12.v3 AS v3 FROM t6 AS t12 UNION ALL SELECT t10.v0, NULL::timestamptz FROM (SELECT (w.r).* FROM (SELECT u.r, count(*) OVER (PARTITION BY u.rn) AS k FROM (SELECT n.*::record AS r, n.rn FROM t5 AS n UNION ALL SELECT NULL, t11.rn FROM t6 AS t11) AS u) AS w WHERE w.k = 1) AS t10) AS t13) AS t14 OFFSET 0) AS q) AS r WHERE r.n IS NOT NULL"
    T$=
    s" an unread built BIND makes no stand and no column" T-LABEL
    s" SELECT ?s ?u WHERE { ?s <urn:n> ?o . FILTER EXISTS { ?s <urn:w> 5 } BIND(UCASE(?o) AS ?d) BIND(UCASE(?o) AS ?u) }"
@@ -5172,8 +5172,11 @@ HEAVY-SLICE-READ
 
 \ Statement got carries ?o's native column and IRI-OBJECT's term part.
 : CARRIES-CONSTANT ( str -- ) {: got:str :}
-   got s" u.o AS v1_0, NULL::jsonb AS v1_1" STR:COUNT-SUB 1 T=
-   got s\" k.id(E'{\"type\":\"uri\",\"value\":\"urn:c\"}'::jsonb) AS v1_0, CASE WHEN k.id(E'{\"type\":\"uri\",\"value\":\"urn:c\"}'::jsonb) IS NULL THEN E'{\"type\":\"uri\",\"value\":\"urn:c\"}'::jsonb END AS v1_1"
+   got s" , u.o" STR:COUNT-SUB 1 T=
+   got s" , NULL::jsonb" STR:COUNT-SUB 1 T=
+   got s\" , k.id(E'{\"type\":\"uri\",\"value\":\"urn:c\"}'::jsonb)"
+   STR:COUNT-SUB 1 T=
+   got s\" , CASE WHEN k.id(E'{\"type\":\"uri\",\"value\":\"urn:c\"}'::jsonb) IS NULL THEN E'{\"type\":\"uri\",\"value\":\"urn:c\"}'::jsonb END"
    STR:COUNT-SUB 1 T=
    got s" COALESCE(k.id_term(t2.v1_0),t2.v1_1)" STR:COUNT-SUB 1 T= ;
 
@@ -5189,7 +5192,7 @@ HEAVY-SLICE-READ
    T-LABEL
    NATIVE-OBJECT s\" {\"term\": {\"type\": \"literal\", \"value\": \"a\"}}"
    al OBJECTS-SQL
-   s\" k.id(NULL::jsonb) AS v1_0, E'{\"type\":\"literal\",\"value\":\"a\"}'::jsonb AS v1_1"
+   s\" k.id(NULL::jsonb), E'{\"type\":\"literal\",\"value\":\"a\"}'::jsonb"
    STR:COUNT-SUB 1 T=
    s" constants alone, or beside a spread, stay a term" T-LABEL
    IRI-OBJECT s\" {\"term\": {\"type\": \"uri\", \"value\": \"urn:d\"}}"
