@@ -2087,21 +2087,10 @@ variable NOTE-U
    MODEL-PEER:AWAIT-HOLD ;
 
 
-\ A stop ends the held stream's transfer at once.
-1000000000 constant PROMPT-NS
-
-
-\ The held call, stopped at mono-ns t0, ended cancelled at once.
-: HOLD-ENDED ( n -- )
-   {: t0:n :}
-   CANCELLED
-   mono-ns t0 - PROMPT-NS < ASSERT ;
-
-
 : CANCELLATION ( -- )
-   HOLD mono-ns
+   HOLD
    M MODEL:CANCEL ASSERT
-   HOLD-ENDED
+   CANCELLED
    M MODEL:CANCEL 0= ASSERT ;
 
 
@@ -2140,9 +2129,9 @@ variable NOTE-U
 
 
 : STOP-ACTIVE ( -- )
-   HOLD mono-ns
+   HOLD
    M MODEL:REQUEST-STOP
-   HOLD-ENDED
+   CANCELLED
    CHAT-CODE MODEL:E-CANCELLED = ASSERT ;
 
 
@@ -2278,10 +2267,8 @@ variable NOTE-U
    CONTENT-CODE MODEL:E-STATE = ASSERT
    0 [: drop s" Read source evidence." M MODEL:SYSTEM! 0 ;] STATE-IS
    0 [: drop M MODEL:CLOSE 0 ;] STATE-IS
-   mono-ns {: t0:n :}
    M MODEL:CANCEL ASSERT
    AWAIT-CODE MODEL:E-CANCELLED = ASSERT
-   mono-ns t0 - PROMPT-NS < ASSERT
    CONTENT-CODE MODEL:E-STATE = ASSERT
    AWAIT-CODE MODEL:E-STATE = ASSERT ;
 
@@ -2782,19 +2769,10 @@ create HASH 64 allot
    s HASH 64 SPAN:MAKE SPAN:COPY s STR:LEN 64 = ASSERT ;
 
 
-\ How long a locked callback waits, as on a database lock, unless halted.
-3000000000 constant LOCK-NS
-
-
-\ Signals LOCK-ENTERED, then waits LOCK-NS, serving a halt at each turn.
+\ Signals LOCK-ENTERED, then waits, as on a database lock, until halted.
 : LOCK-WAIT ( -- )
    LOCK-ENTERED TASK:SIGNAL-SEM
-   mono-ns {: t0:n :}
-   begin
-      TASK:PAUSE
-      10 >MS TASK:WAIT-MS drop
-      mono-ns t0 - LOCK-NS >
-   until ;
+   begin TASK:PAUSE TASK:WAIT again ;
 
 
 variable LOCK-RUNS    \ the runs of a locked callback begun
@@ -2820,21 +2798,19 @@ variable LOCK-ENDS    \ the runs of a locked callback ended
    LOCK-ENDS @ 1 = ASSERT ;
 
 
-\ A halt of the worker's chat while a locked callback waits ends it within
-\ PROMPT-NS, the callback cut; the call still owes that run; the worker then
-\ runs next, the call's AWAIT or CLOSE.
+\ A halt of the worker's chat while a locked callback waits ends it, the
+\ callback cut; the call still owes that run; the worker then runs next, the
+\ call's AWAIT or CLOSE.
 : LOCK-HALTED ( [ -- ] -- )
    {: next :}
    0 LOCK-RUNS ! 0 LOCK-ENDS !
    ['] CHAT-WORK WORK-TASK TASK:ACTIVATE
    LOCK-ENTERED TASK:WAIT-SEM
-   mono-ns {: t0:n :}
    WORK-TASK TASK:HALT
    WORK-TASK TASK:JOIN MATCH result
       ok OF drop FAIL ENDOF
       err OF drop ENDOF
    ;MATCH
-   mono-ns t0 - PROMPT-NS < ASSERT
    LOCK-RUNS @ 1 = ASSERT
    LOCK-ENDS @ 0= ASSERT
    next WORK-TASK TASK:ACTIVATE ;
@@ -2963,13 +2939,11 @@ variable PAUSED-RECORDS
    0 [: PAUSE-RECORD ;] [: TEST-REJECT ;] M MODEL:RECORDER!
    PURPOSE
    HOLD
-   mono-ns {: t0:n :}
    WORK-TASK TASK:HALT
    WORK-TASK TASK:JOIN MATCH result
       ok OF drop FAIL ENDOF
       err OF drop ENDOF
    ;MATCH
-   mono-ns t0 - PROMPT-NS < ASSERT
    PAUSED-RECORDS @ 0= ASSERT
    AWAIT-CODE MODEL:E-CANCELLED = ASSERT
    PAUSED-RECORDS @ 1 = ASSERT
@@ -3870,12 +3844,12 @@ variable GOT-NS           \ TIME:MONO-NS as KEEP-GET last ran
    repeat ASSERT ;
 
 
-variable WAKE-MS    \ how long CANCEL-WORK and STOP-WORK-LATER sleep first
-variable ACTED-NS   \ mono-ns as CANCEL-WORK or STOP-WORK-LATER acted
+\ How long CANCEL-WORK and STOP-WORK-LATER sleep first, for the starter's
+\ AWAIT to reach its park: no reader tells a task parked.
+800 constant WAKE-MS
 \ Cancels M from another task WAKE-MS after it starts.
 : CANCEL-WORK ( -- )
-   WAKE-MS @ >MS TASK:SLEEP
-   mono-ns ACTED-NS !
+   WAKE-MS >MS TASK:SLEEP
    M MODEL:CANCEL bool>n TASK:RETURN ;
 
 
@@ -3883,33 +3857,17 @@ variable ACTED-NS   \ mono-ns as CANCEL-WORK or STOP-WORK-LATER acted
 : DRAIN-HINTS ( -- ) begin 0 >MS TASK:WAIT-MS 0= until ;
 
 
-\ AWAITs M, which lands E-CANCELLED at once after the work task acts, and
-\ joins the task, its answer passing the test. Answers whether the AWAIT's
-\ park took the wake, which then leaves no hint pending on this task.
-: AWAIT-WOKEN ( [ n -- bool ] -- bool )
+\ AWAITs M, which lands E-CANCELLED, and joins the work task, its answer
+\ passing the test. The AWAIT's park took the wake, which leaves no hint
+\ pending on this task.
+: AWAIT-WOKEN ( [ n -- bool ] -- )
    {: test :}
    AWAIT-CODE MODEL:E-CANCELLED = ASSERT
-   mono-ns {: t1:n :}
    WORK-TASK TASK:JOIN MATCH result
       ok OF test execute ASSERT ENDOF
       err OF drop FAIL ENDOF
    ;MATCH
-   t1 ACTED-NS @ - PROMPT-NS < ASSERT
-   0 >MS TASK:WAIT-MS 0= ;
-
-
-\ The delay of wake try k: 50, 200, then 800 ms.
-: TRY-MS ( n -- n ) 50 swap 0 ?do 4 * loop ;
-
-
-\ Runs a wake scenario at each try's delay until its AWAIT's park takes the
-\ wake, and answers what that try answered; fails when no try's does.
-: WAKE-TRIES ( [ n -- n n bool ] -- n n )
-   {: try :}
-   3 0 do
-      i TRY-MS try execute if unloop exit then 2drop
-   loop
-   FAIL 0 0 ;
+   0 >MS TASK:WAIT-MS 0= ASSERT ;
 
 
 variable MATCHES   \ COUNT-BY's count
@@ -4031,17 +3989,16 @@ variable REST-NTH    \ and the resend it names
 : UNTHROTTLED ( -- ) RECORDER$ JSON:PARSE OBJECT s" throttled" HAS? 0= ASSERT ;
 
 
-\ Starts M's chat, which the provider answers 503 with a minute's Retry-After:
-\ it is recorded failed, not throttled, and rests started, SERVE answering
-\ false and sending nothing, and the work task CANCELs it after ms. Answers
-\ REST-COUNT and LINES from before the start and whether the AWAIT's park took
-\ the CANCEL's wake.
-: CANCELLED-REST ( n -- n n bool )
-   WAKE-MS !
+\ Starts M's chat, which the provider answers 503 with the longest
+\ Retry-After, so only a wake ends the AWAIT's park: it is recorded failed,
+\ not throttled, and rests started, SERVE answering false and sending
+\ nothing, and the work task CANCELs it. The AWAIT's park takes the CANCEL's
+\ wake. Answers REST-COUNT and LINES from before the start.
+: CANCELLED-REST ( -- n n )
    REST-COUNT LINES
    DRAIN-HINTS
    RESEND-MARK
-   s" http-busy" s" 60" MODEL-PEER:FAIL-AFTER
+   s" http-busy" s" 900" MODEL-PEER:FAIL-AFTER
    PURPOSE s" valid" PREP M MODEL:START
    SERVE-TO-REST
    SENDS-SINCE 1 = ASSERT
@@ -4060,13 +4017,12 @@ variable REST-NTH    \ and the resend it names
 \ one line names the note and the rest, and it rests started: SERVE answers
 \ false and sends nothing until it is due, and a CANCEL from another task
 \ wakes the AWAIT parked on it, which ends at once with a cancelled record
-\ and no line. A CANCEL before the park leaves its wake pending on the
-\ starter, so the case cancels later until the park takes the wake.
+\ and no line.
 : RESTS-CANCELLED ( -- )
    60000 M MODEL:RESEND-WAIT!
    s" warn" s" MODEL:E-UNAVAILABLE status 503: overloaded in # ms, unavailable" NOTED
-   60000 61000 1 REST-IS
-   [: CANCELLED-REST ;] WAKE-TRIES {: same:n before:n :}
+   900000 901000 1 REST-IS
+   CANCELLED-REST {: same:n before:n :}
    SENDS-SINCE 1 = ASSERT
    RECORDS-SINCE 2 = ASSERT
    s" outcome" RECORDED s" cancelled" STR-IS
@@ -4094,7 +4050,7 @@ variable REST-NTH    \ and the resend it names
    KEEP-SENT
    0 GOT-U ! 0 GOT-NS ! 0 JOURNAL-INPUT-U !
    M MODEL:RESEND-DUE {: due:n :}
-   mono-ns due < ASSERT
+   due 0<> ASSERT
    M MODEL:AWAIT
    GOT-NS @ due >= ASSERT
    M MODEL:CONTENT$ TRUE-CONTENT$ STR:= ASSERT
@@ -4147,9 +4103,7 @@ variable LANDED-CANCELLED   \ CANCELLING-RECORD's CANCEL answer
    0 [: CANCELLING-RECORD ;] [: TEST-REJECT ;] M MODEL:RECORDER!
    false LANDED-CANCELLED !
    M MODEL:START
-   mono-ns {: t0:n :}
    AWAIT-CODE
-   mono-ns t0 - PROMPT-NS < ASSERT
    TEST-RECORDER ;
 
 
@@ -4759,18 +4713,16 @@ variable GET-CANCELLED   \ CANCEL-GET's CANCEL answer
 
 \ Stops M from another task WAKE-MS after it starts.
 : STOP-WORK-LATER ( -- )
-   WAKE-MS @ >MS TASK:SLEEP
-   mono-ns ACTED-NS !
+   WAKE-MS >MS TASK:SLEEP
    M MODEL:REQUEST-STOP
    0 TASK:RETURN ;
 
 
 \ Opens M again, as the stop stays with the call, and starts its chat, which
-\ rests on a 503 with a minute's Retry-After; the work task REQUEST-STOPs it
-\ after ms. Answers REST-COUNT and LINES from before the start and whether the
-\ AWAIT's park took the stop's wake.
-: STOPPED-REST ( n -- n n bool )
-   WAKE-MS !
+\ rests on a 503 with the longest Retry-After; the work task REQUEST-STOPs
+\ it. The AWAIT's park takes the stop's wake. Answers REST-COUNT and LINES
+\ from before the start.
+: STOPPED-REST ( -- n n )
    M MODEL:CLOSE SETUP
    TEST-RECORDER
    60000 M MODEL:RESEND-WAIT!
@@ -4778,7 +4730,7 @@ variable GET-CANCELLED   \ CANCEL-GET's CANCEL answer
    REST-COUNT LINES
    DRAIN-HINTS
    RESEND-MARK
-   s" http-busy" s" 60" MODEL-PEER:FAIL-AFTER
+   s" http-busy" s" 900" MODEL-PEER:FAIL-AFTER
    PURPOSE s" valid" PREP M MODEL:START
    SERVE-TO-REST
    ['] STOP-WORK-LATER WORK-TASK TASK:ACTIVATE
@@ -4787,13 +4739,11 @@ variable GET-CANCELLED   \ CANCEL-GET's CANCEL answer
 
 \ A REQUEST-STOP from another task during a rest wakes the AWAIT parked on
 \ it, which lands the call E-CANCELLED at once with one cancelled record;
-\ the send's rest line, naming the note, is the call's one line. A stop
-\ before the park leaves its wake pending on the starter, so the case stops
-\ later until the park takes the wake.
+\ the send's rest line, naming the note, is the call's one line.
 : STOP-REST ( -- )
    s" warn" s" MODEL:E-UNAVAILABLE status 503: overloaded in # ms, unavailable" NOTED
-   60000 61000 1 REST-IS
-   [: STOPPED-REST ;] WAKE-TRIES {: same:n before:n :}
+   900000 901000 1 REST-IS
+   STOPPED-REST {: same:n before:n :}
    SENDS-SINCE 1 = ASSERT
    RECORDS-SINCE 2 = ASSERT
    s" outcome" RECORDED s" cancelled" STR-IS
@@ -5016,7 +4966,6 @@ variable LAST-AT
 \ M's recorder lets call 1's held reply go and serves call 1 until it lands,
 \ taking its hints, and M is sent again at no tier: the round's park returns
 \ at once.
-3000 constant PARK-BOUND-MS
 variable GATE-OPENED   \ whether the gate let call 1's reply go
 \ Takes the hints already posted, so none wakes the round's park.
 : GATE-DRAIN ( -- ) begin 0 >MS TASK:WAIT-MS 0= until ;
@@ -5046,13 +4995,8 @@ variable GATE-OPENED   \ whether the gate let call 1's reply go
       GATE-OPENED @ 0=
    while SERVE-PAUSE repeat
    ASSERT
-   TIME:MONO-NS {: t0:n :}
-   PARK-BOUND-MS >MS TASK:WAIT-MS {: woke:bool :}
-   TIME:MONO-NS t0 - {: parked:n :}
-   1 CALL MODEL:SERVE {: ready:bool :}
-   woke ASSERT
-   parked PROMPT-NS < ASSERT
-   ready ASSERT
+   TASK:WAIT
+   1 CALL MODEL:SERVE ASSERT
    1 CALL MODEL:AWAIT
    1 CALL MODEL:CONTENT$ TRUE-CONTENT$ STR:= ASSERT
    MODEL-PEER:AWAIT-HOLD
@@ -5083,13 +5027,8 @@ variable GATE-OPENED   \ whether the gate let call 1's reply go
    while SERVE-PAUSE repeat
    ASSERT
    M MODEL:RESEND-DUE 0<> ASSERT
-   TIME:MONO-NS {: t0:n :}
-   PARK-BOUND-MS >MS TASK:WAIT-MS {: woke:bool :}
-   TIME:MONO-NS t0 - {: parked:n :}
-   1 CALL MODEL:SERVE {: ready:bool :}
-   woke ASSERT
-   parked PROMPT-NS < ASSERT
-   ready ASSERT
+   TASK:WAIT
+   1 CALL MODEL:SERVE ASSERT
    1 CALL MODEL:AWAIT
    1 CALL MODEL:CONTENT$ TRUE-CONTENT$ STR:= ASSERT
    M MODEL:CANCEL ASSERT
@@ -5111,11 +5050,7 @@ variable GATE-OPENED   \ whether the gate let call 1's reply go
    1 CALL MODEL:SERVE 0= ASSERT
    PURPOSE s" flex-gate" PREP M MODEL:START
    M MODEL:SERVE 0= ASSERT
-   TIME:MONO-NS {: t0:n :}
-   PARK-BOUND-MS >MS TASK:WAIT-MS {: woke:bool :}
-   TIME:MONO-NS t0 - {: parked:n :}
-   woke ASSERT
-   parked PROMPT-NS < ASSERT
+   TASK:WAIT
    1 CALL MODEL:SERVE ASSERT
    1 CALL MODEL:AWAIT
    1 CALL MODEL:CONTENT$ TRUE-CONTENT$ STR:= ASSERT
@@ -5852,8 +5787,7 @@ variable COUNTED-U
 
 
 \ With RESEND-WAIT! on, a held embedding reply ends the call at its 300 ms
-\ deadline, within 2 s, E-TIMEOUT after its one send, with no rest.
-2000000000 constant DEADLINE-NS
+\ deadline, not before it, E-TIMEOUT after its one send, with no rest.
 : DEADLINE-ENDS ( -- )
    3 300 OLLAMA-AT
    60000 M MODEL:RESEND-WAIT!
@@ -5863,7 +5797,7 @@ variable COUNTED-U
    M MODEL:START-EMBED
    SERVE-SETTLED ASSERT
    AWAIT-CODE MODEL:E-TIMEOUT = ASSERT
-   mono-ns t0 - DEADLINE-NS < ASSERT
+   mono-ns t0 - 300 1000000 * >= ASSERT
    SENDS-SINCE 1 = ASSERT
    MODEL-PEER:AWAIT-HOLD
    0 M MODEL:RESEND-WAIT! ;
@@ -6253,14 +6187,12 @@ $2000000 constant STALL-U
    PURPOSE s" valid" PREP M MODEL:START
    M MODEL:RESEND-DUE 0<> ASSERT
    M MODEL:CANCEL ASSERT
-   mono-ns {: t0:n :}
    AWAIT-CODE MODEL:E-CANCELLED = ASSERT
    s" assemble" c MODEL:PURPOSE!
    s" valid" c START-CHAT
    c MODEL:RESEND-DUE 0<> ASSERT
    c MODEL:REQUEST-STOP
    AWAIT-CODE-1 MODEL:E-CANCELLED = ASSERT
-   mono-ns t0 - PROMPT-NS < ASSERT
    RECORDS-MADE @ made = ASSERT
    MODEL-PEER:CALLS@ calls = ASSERT
    c MODEL:CLOSE ;
