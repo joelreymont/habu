@@ -175,7 +175,8 @@ STRUCTURE extension DERIVE addr
    o NULL-PTR <> if
       b o TAKE o BINDING-ALWAYS @ b BINDING-ALWAYS ! b exit
    then
-   b -1 GENERIC plan r e EXPRESSION-SQL s" " SET-BINDING b ;
+   plan TREE e CONSTANT? if plan e TERM-TEXT else s" " then {: term:str :}
+   b -1 GENERIC plan r e EXPRESSION-SQL term SET-BINDING b ;
 
 : BIND-SPREAD ( ^VEC:vector<binding> n n ^spread ^rel -- )
    {: list:^ var:n shape:n sp:^ x:^ :}
@@ -185,7 +186,9 @@ STRUCTURE extension DERIVE addr
 \ be list's, which the append can move.
 : BIND-VALUE ( ^VEC:vector<binding> n ^binding ^rel -- )
    {: list:^ var:n o:^ x:^ :}
-   list var o BINDING-SHAPE @ o BINDING-SPREAD @ x BIND-SPREAD ;
+   o BINDING-TERM @ {: term:str :}
+   list var o BINDING-SHAPE @ o BINDING-SPREAD @ x BIND-SPREAD
+   term list LAST BINDING-TERM ! ;
 
 : +COPIED ( ^plan ^relation n ^binding -- )
    {: plan r:^ var:n o:^ :}

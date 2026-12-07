@@ -297,6 +297,14 @@ private
 \ The shape's root: itself when it is within none.
 : ROOT ( ^plan n -- n ) SHAPE@ SHAPE-ROOT @ ;
 
+: ROOT-OF ( ^plan [ ^plan n -- bool ] -- n )
+   {: plan q :}
+   plan PLAN-STORE @ STORE-SHAPES @ VEC:COUNT 0 ?do
+      plan i ROOT i = if
+         plan i q execute if i unloop exit then
+      then
+   loop GENERIC ;
+
 \ Whether x and y are shapes of one root.
 : ONE-ROOT? ( ^plan n n -- bool )
    {: plan x:n y:n :}
@@ -1094,7 +1102,7 @@ private
       plan v s +TERM v s" ," +SQL plan v o +TERM
       GENERIC s BINDING-SHAPE !
    then
-   v s" )" +SQL v s false SET-SQL ;
+   s" " s BINDING-TERM ! v s" )" +SQL v s false SET-SQL ;
 
 \ s becomes its variable's value once o joins it; under an OPTIONAL o's
 \ side may be missing.

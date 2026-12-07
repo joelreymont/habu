@@ -3516,6 +3516,32 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" SELECT ?z WHERE { { ?s t:97 ?x OPTIONAL { ?s t:96 ?w } BIND(COALESCE(?w, ?x, IF(RAND() < 2, ?w, ?w)) AS ?z) } UNION { ?s t:98 ?w OPTIONAL { ?s t:95 ?x } BIND(IF(?x > 2, ?x, COALESCE(?w, IF(RAND() < 2, ?w, ?w))) AS ?z) } } ORDER BY DESC(?z)"
    s" coalesce(sparql_test." ORDER-GENERIC ;
 
+\ A union's column of numbers, or strings, and constants their shape keeps
+\ is native, NULL where a branch leaves it unbound, and orders natively.
+: KEPT-CONSTANTS ( -- )
+   s" SELECT ?s ?x (BOUND(?x) AS ?b) (COALESCE(?x, -5) AS ?c) WHERE { { ?s t:97 ?x } UNION { ?s t:96 ?w BIND(1 AS ?x) } UNION { ?s t:89 ?i } } ORDER BY ?x ?s"
+   false s" sparql.order(" TYPED-IN-ORDER
+   s" SELECT ?s ?x WHERE { { ?s t:89 ?i } UNION { ?s t:96 ?w BIND(1 AS ?x) } UNION { ?s t:97 ?x } } ORDER BY DESC(?x) ?s"
+   false s" sparql.order(" TYPED-IN-ORDER
+   s" SELECT DISTINCT ?x WHERE { { ?s t:97 ?x } UNION { ?s t:96 ?w BIND(1 AS ?x) } UNION { ?s t:89 ?i } } ORDER BY ?x"
+   false s" sparql.order(" TYPED-IN-ORDER
+   s" SELECT ?x (COUNT(*) AS ?n) WHERE { { ?s t:97 ?x } UNION { ?s t:96 ?w BIND(1 AS ?x) } UNION { ?s t:89 ?i } } GROUP BY ?x ORDER BY DESC(?x)"
+   false s" sparql.order(" TYPED-IN-ORDER
+   s" SELECT ?s ?x WHERE { { ?s t:97 ?n BIND(IF(?n > 'a', 2, 1) AS ?x) } UNION { ?s t:96 ?w BIND(1 AS ?x) } } ORDER BY ?x ?s"
+   false s" sparql.order(" TYPED-IN-ORDER
+   s" SELECT ?s ?x WHERE { { ?s t:97 ?n BIND(10 AS ?x) } UNION { ?s t:96 ?w BIND(9 AS ?x) } } ORDER BY ?x ?s"
+   false s" sparql.order(" TYPED-IN-ORDER
+   s" SELECT ?s ?x WHERE { { ?s t:96 ?x } UNION { ?s t:97 ?n BIND('B' AS ?x) } UNION { ?s t:89 ?i } } ORDER BY ?x ?s"
+   false s" sparql.order(" TYPED-IN-ORDER
+   \ A constant the number shape does not hold keeps its term.
+   s" SELECT ?s ?x WHERE { { ?s t:97 ?x } UNION { ?s t:96 ?w BIND('01'^^<http://www.w3.org/2001/XMLSchema#integer> AS ?x) } } ORDER BY ?x ?s"
+   true s" sparql.order(" TYPED-IN-ORDER
+   s" SELECT ?s ?x WHERE { { ?s t:79 ?x } UNION { ?s t:97 ?n BIND('1'^^<http://www.w3.org/2001/XMLSchema#boolean> AS ?x) } UNION { ?s t:89 ?i } } ORDER BY ?x ?s"
+   true s" sparql.order(" TYPED-IN-ORDER
+   \ ?x, a constant or else a string, is no constant.
+   s" SELECT ?s ?x WHERE { { ?s t:96 ?w OPTIONAL { ?s t:97 ?n BIND(1 AS ?x) FILTER(?n > 2) } OPTIONAL { ?s t:96 ?x } } UNION { ?s t:97 ?x } } ORDER BY ?x ?s"
+   true s" sparql.order(" TYPED-IN-ORDER ;
+
 \ The query's statements on both descriptions fail alike past the byte
 \ limit, the typed one holding the kept text and not the test's call.
 : TYPED-OVER-IN ( str str str ^ARENA:arena -- )
@@ -5563,7 +5589,7 @@ TYPED-VARIABLE DRAWS PROP:config
    UNIONS MINUSES FILTER-EXISTS
    SUBSTITUTIONS MANY BRANCHED DISTINCT-CONSTANTS WIDE FORMS
    PROJECTIONS GROUPING DECIDED-KEYS AGGREGATES ORDERED-CONCATS ONCE-CONCATS
-   TYPED-AGGREGATES AGGREGATE-VALUES SPREAD-ORDERS
+   TYPED-AGGREGATES AGGREGATE-VALUES SPREAD-ORDERS KEPT-CONSTANTS
    ONLY-COLUMNS NESTED-ONLY SPREAD-USES CARRIED CARRIED-CONSTANTS
    IRI-COMPARES
    TYPED-FILTERS PROMOTED-FILTERS TYPED-STRINGS TYPED-GROWTHS TYPED-INSTANTS

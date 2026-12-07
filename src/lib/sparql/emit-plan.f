@@ -85,7 +85,7 @@ STRUCTURE binding DERIVE addr
    FIELD var n
    FIELD shape n  \ a native column's shape, else GENERIC or KNOWN
    FIELD sql ^rel
-   FIELD term str  \ a KNOWN term's text
+   FIELD term str  \ a KNOWN or a GENERIC constant's text, else empty
    FIELD always bool
    FIELD spread ^spread  \ a GENERIC binding's columns, else NULL-PTR
    FIELD key ^key  \ sql's slot's key, else NULL-PTR

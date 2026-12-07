@@ -531,14 +531,6 @@ defer +IS-BOUND ( ^plan ^binding -- )
    b NULL-PTR = if plan s" false" SQL+ exit then
    plan b +IS-BOUND ;
 
-: ROOT-OF ( ^plan [ ^plan n -- bool ] -- n )
-   {: plan q :}
-   plan PLAN-STORE @ STORE-SHAPES @ VEC:COUNT 0 ?do
-      plan i ROOT i = if
-         plan i q execute if i unloop exit then
-      then
-   loop GENERIC ;
-
 : STRING-ROOT ( ^plan -- n ) [: STRINGS? ;] ROOT-OF ;
 
 \ Whether shape k holds IRIs alone or literals alone, so STR of its value
@@ -1270,34 +1262,15 @@ defer +IS-BOUND ( ^plan ^binding -- )
    loop
    rs f FORM-ROOTS ! plan e VAR f FORM-SPREAD ! true f FORM-NULLS ! f ;
 
-\ Whether the literal is an xsd:integer in canonical form.
-: CANONICAL? ( ^plan n -- bool )
-   {: plan e:n :}
-   plan e NODE-KNOWN KNOWN-TERM-DATATYPE @ XSD-INTEGER$ STR:=
-   0= if false exit then
-   plan TREE e TEXT$ {: t:str :}
-   t s" -" STR:STARTS-WITH? if 1 else 0 then {: sign:n :}
-   t sign t STR:LEN sign - STR:SLICE {: d:str :}
-   d STR:LEN 0= if false exit then
-   d STR:DATA c@ [char] 0 = if t STR:LEN 1 = exit then
-   d STR:LEN 0 ?do
-      d STR:DATA i + c@ {: c:n :}
-      c [char] 0 < c [char] 9 > or if false unloop exit then
-   loop true ;
-
-\ A constant's form: KNOWN, held in the root whose `in` and `out` keep its
-\ term, a string's, a canonical xsd:integer's or a boolean's.
+\ A constant's form: KNOWN, held in the root that keeps its exact term.
 : CONSTANT-FORM ( ^plan n -- ^form )
    {: plan e:n :}
    plan KNOWN BLANK-FORM {: f:^ :} FORM-KIND-ATOMIC f FORM-KIND !
-   plan e LITERAL-CLASS {: c:n :}
-   c TEXTUAL = if 1 f FORM-TEXT ! plan STRING-ROOT f FORM-HELD ! then
-   c BOOLEAN = if plan BOOLEAN-ROOT f FORM-HELD ! then
-   c NUMERIC = if
-      plan e CANONICAL? if plan NUMBER-ROOT f FORM-HELD ! then
-   then
+   plan e LITERAL-CLASS TEXTUAL = if 1 f FORM-TEXT ! then
+   plan e NODE-KNOWN {: term:^ :}
+   plan [: term KEEPS? ;] ROOT-OF f FORM-HELD !
    f FORM-HELD @ 0< if
-      plan plan e NODE-KNOWN ROOT-HOLDS? if SOME-ROOT f FORM-HELD ! then
+      plan term ROOT-HOLDS? if SOME-ROOT f FORM-HELD ! then
    then f ;
 
 \ Whether a and b are forms of constants alike.

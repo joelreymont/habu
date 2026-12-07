@@ -195,6 +195,29 @@ private
 : BOOLEAN-TEXT? ( str -- bool )
    {: t:str :} t s" true" STR:= t s" false" STR:= or ;
 
+\ Whether the text is an integer's in canonical form.
+: INTEGER-TEXT? ( str -- bool )
+   {: t:str :}
+   t s" -" STR:STARTS-WITH? if 1 else 0 then {: sign:n :}
+   t sign t STR:LEN sign - STR:SLICE {: d:str :}
+   d STR:LEN 0= if false exit then
+   d STR:DATA c@ [char] 0 = if t STR:LEN 1 = exit then
+   d STR:LEN 0 ?do
+      d STR:DATA i + c@ {: c:n :}
+      c [char] 0 < c [char] 9 > or if false unloop exit then
+   loop true ;
+
+\ Whether shape k's `in` and `out` keep the exact term: a string, a
+\ canonical xsd:integer, `true` or `false`.
+: KEEPS? ( ^plan n ^known-term -- bool )
+   {: plan k:n term:^ :}
+   plan k term HOLDS? 0= if false exit then
+   plan k STRINGS? if true exit then
+   plan k BOOLEANS? if plan term KNOWN-TEXT$ BOOLEAN-TEXT? exit then
+   plan k NUMBERS? 0= if false exit then
+   term KNOWN-TERM-DATATYPE @ XSD-INTEGER$ STR:=
+   plan term KNOWN-TEXT$ INTEGER-TEXT? and ;
+
 : FLOATING? ( ^plan n -- bool )
    {: plan e:n :}
    plan TREE e NODE-K N-LITERAL <> if false exit then

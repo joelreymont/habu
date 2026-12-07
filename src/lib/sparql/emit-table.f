@@ -2,12 +2,15 @@
 \ UNION ALL text, subselects, aliases and adoption.
 \
 \ A union's column is native where every branch binding it has a shape of
-\ one root, the root's where they differ, NULL where a branch does not bind
-\ it. Where every branch binds it through a spread of the same roots it
-\ carries a part per root, written as columns vK_i, each branch's part its
-\ columns of that root. Where every branch binds it always, natively in
-\ one root R or to a constant, it carries R's part, then a term part of
-\ shape GENERIC:
+\ one root R, R's where they differ, or a constant c that R keeps, written
+\ in(c): a plain string, a canonical xsd:integer, `true` or `false`, for
+\ which out(in(c)) is c. It is NULL where a branch does not bind it; one
+\ bound to constants alone is native only where every branch binds it
+\ always. Where every branch binds it through a spread of the same roots
+\ it carries a part per root, written as columns vK_i, each branch's part
+\ its columns of that root. Where every branch binds it always, natively in
+\ one root R or to a constant, and R does not keep them all, it carries R's
+\ part, then a term part of shape GENERIC:
 \
 \   branch                  R's part    term part
 \   native x                x           NULL::jsonb
@@ -22,15 +25,20 @@
 \
 \ The fold over the branches is a machine of the column's form: native
 \ (N), KNOWN (K), R's part and a term part (NK), parts without a term part
-\ (S), a term (T). A column made by a later branch than the first is N or
-\ T; K, made by a constant of the first, is T after the fold. A step to or
-\ within NK is T unless every branch so far binds the column always.
+\ (S), a term (T). S is made by the first branch alone. After the fold K
+\ is N where every branch binds the column always and one root keeps every
+\ constant, else T; NK is N where R keeps every constant, else NK where
+\ every branch binds the column always, else T. A source union and a walk's
+\ node table fold one branch at a time and so keep no constant.
 \
 \   form  native t     constant  spread           term  no binding
 \   N     one root: N  NK        T                T     N
-\   K     NK           K         T                T     T
-\   NK    one root: NK NK        T                T     T
+\   K     NK           K         T                T     K
+\   NK    one root: NK NK        T                T     NK
 \   S     T            T         same roots: S    T     T
+\
+\ S and K are T past a branch that binds none, as PostgreSQL inlines and
+\ folds each in(NULL) such a branch would write while it plans.
 \
 \ [NOT] EXISTS substitutes the solution it reads (SPARQL 1.1 section
 \ 18.6): each binding of a variable that solution binds meets its binding
@@ -48,6 +56,7 @@ require src/lib/sparql/emit-plan.f
 require src/lib/sparql/emit-binding.f
 require src/lib/sparql/emit-candidate.f
 require src/lib/sparql/emit-triple.f
+require src/lib/sparql/emit-filter.f
 
 package SPARQL
 private
@@ -126,13 +135,19 @@ private
       plan cs ys i PART-AT SPREAD-PART-SHAPE @ +ROOT-PART
    loop ;
 
-\ Column c, a spread, folds y, which has none: NK, where c is always bound,
-\ stays NK for a constant or a native y of its first part's root, which
-\ takes their UNITED shape; else T.
+\ The form of a binding with no spread as a union folds it: KNOWN for any
+\ constant, else its shape.
+: UNION-FORM ( ^binding -- n )
+   {: y:^ :} y BINDING-SHAPE @ {: t:n :}
+   t GENERIC = y BINDING-TERM @ STR:LEN 0<> and if KNOWN else t then ;
+
+\ Column c, a spread, folds y, which has none: NK stays NK for a constant
+\ or a native y of its first part's root, which takes their UNITED shape;
+\ else T.
 : +PARTS-FORM ( ^plan ^binding ^binding -- )
    {: plan c:^ y:^ :}
-   c BINDING-SPREAD @ {: cs:^ :} y BINDING-SHAPE @ {: t:n :}
-   cs TERM-PART? c BINDING-ALWAYS @ and if
+   c BINDING-SPREAD @ {: cs:^ :} y UNION-FORM {: t:n :}
+   cs TERM-PART? if
       t KNOWN = if exit then
       plan cs 0 PART-AT SPREAD-PART-SHAPE @ t ONE-ROOT? if
          plan cs t +ROOT-PART exit
@@ -140,14 +155,12 @@ private
    then c TERM-COLUMN ;
 
 \ Column c of form f folds y of shape t, neither a spread, one or both
-\ KNOWN: K while both are, else NK of the native one, as KNOWN is below
-\ every shape, where c is always bound; else T.
+\ KNOWN: K while both are, NK of the native one, as KNOWN is below every
+\ shape, else T.
 : +KNOWN-FORM ( ^plan ^binding n n -- )
    {: plan c:^ f:n t:n :}
    f KNOWN = t KNOWN = and if exit then
-   f GENERIC = t GENERIC = or c BINDING-ALWAYS @ 0= or if
-      c TERM-COLUMN exit
-   then
+   f GENERIC = t GENERIC = or if c TERM-COLUMN exit then
    plan f t max TERM-PARTS c BINDING-SPREAD ! GENERIC c BINDING-SHAPE ! ;
 
 \ Folds branch binding y into column c by the header's machine.
@@ -156,7 +169,7 @@ private
    y BINDING-SPREAD @ {: ys:^ :}
    ys NULL-PTR <> if plan c ys +SPREAD-FORM exit then
    c BINDING-SPREAD @ NULL-PTR <> if plan c y +PARTS-FORM exit then
-   c BINDING-SHAPE @ {: f:n :} y BINDING-SHAPE @ {: t:n :}
+   c BINDING-SHAPE @ {: f:n :} y UNION-FORM {: t:n :}
    f KNOWN = t KNOWN = or if plan c f t +KNOWN-FORM exit then
    f 0< if exit then
    plan f t ONE-ROOT? if plan f t UNITED c BINDING-SHAPE ! exit then
@@ -174,12 +187,10 @@ private
    ps PART-COUNT 1 = if exit then
    ps c BINDING-SPREAD ! s" " c BINDING-DIGEST ! ;
 
-\ The form of a column first bound by a branch binding it with shape t:
-\ t when native, K for a constant of the union's first branch, else T.
-: NEW-FORM ( n bool -- n )
-   {: t:n first:bool :}
-   t -1 > if t exit then
-   t KNOWN = first and if KNOWN else GENERIC then ;
+\ Whether column c is NK.
+: TERM-BESIDE? ( ^binding -- bool )
+   BINDING-SPREAD @ {: sp:^ :}
+   sp NULL-PTR = if false else sp TERM-PART? then ;
 
 \ Folds branch b, the first where first holds, into the union's columns; a
 \ new column's rel, of ts, is never written: it holds the column's copies.
@@ -191,7 +202,7 @@ private
       bs c BINDING-VAR @ FIND-VAR {: k:n :}
       k 0< if
          false c BINDING-ALWAYS !
-         c BINDING-SPREAD @ NULL-PTR <> c BINDING-SHAPE @ KNOWN = or
+         c BINDING-SPREAD @ NULL-PTR <> c TERM-BESIDE? 0= and
          if c TERM-COLUMN then
       else
          bs k VEC:AT {: y:^ :}
@@ -207,8 +218,7 @@ private
    bs VEC:COUNT 0 ?do
       bs i VEC:AT {: y:^ :}
       cols y BINDING-VAR @ FIND-VAR 0< if
-         y BINDING-SHAPE @ first NEW-FORM {: form:n :}
-         cols y BINDING-VAR @ form ts NEW-REL s" " BIND
+         cols y BINDING-VAR @ y UNION-FORM ts NEW-REL s" " BIND
          cols LAST {: c:^ :}
          first y BINDING-ALWAYS @ and c BINDING-ALWAYS !
          y BINDING-DIGEST @ c BINDING-DIGEST !
@@ -218,12 +228,50 @@ private
       then
    loop ;
 
-\ Each column the fold left K becomes T.
+\ Whether root k keeps each constant a branch binds var to.
+: ALL-KEPT? ( ^plan ^VEC:vector<relation> n n -- bool )
+   {: plan branches:^ var:n k:n :}
+   branches VEC:COUNT 0 ?do
+      branches i VEC:AT RELATION-BINDINGS @ {: bs:^ :}
+      bs var FIND-VAR {: at:n :}
+      at -1 > if
+         bs at VEC:AT {: y:^ :}
+         y UNION-FORM KNOWN = if
+            plan k plan y BINDING-TERM @ TEXT-KNOWN KEEPS? 0=
+            if false unloop exit then
+         then
+      then
+   loop true ;
+
+\ The root that keeps every constant K or NK column c folded, NK's its
+\ first part's, else GENERIC.
+: KEEPING-ROOT ( ^plan ^VEC:vector<relation> ^binding -- n )
+   {: plan branches:^ c:^ :}
+   c BINDING-VAR @ {: var:n :} c BINDING-SPREAD @ {: sp:^ :}
+   sp NULL-PTR <> if
+      sp 0 PART-AT SPREAD-PART-SHAPE @ {: k:n :}
+      plan branches var k ALL-KEPT? if k else GENERIC then exit
+   then
+   plan [: branches var rot ALL-KEPT? ;] ROOT-OF ;
+
+\ Each NK or always bound K column with a KEEPING-ROOT becomes N of it.
+: KEEP-CONSTANTS ( ^plan ^VEC:vector<relation> ^VEC:vector<binding> -- )
+   {: plan branches:^ cols:^ :}
+   cols VEC:COUNT 0 ?do
+      cols i VEC:AT {: c:^ :}
+      c BINDING-SHAPE @ KNOWN = c BINDING-ALWAYS @ and c TERM-BESIDE? or if
+         plan branches c KEEPING-ROOT {: k:n :}
+         k -1 > if k c BINDING-SHAPE ! NULL-PTR c BINDING-SPREAD ! then
+      then
+   loop ;
+
+\ Each column the fold left K, or NK and not always bound, becomes T.
 : END-COLUMNS ( ^VEC:vector<binding> -- )
    {: cols:^ :}
    cols VEC:COUNT 0 ?do
       cols i VEC:AT {: c:^ :}
-      c BINDING-SHAPE @ KNOWN = if c TERM-COLUMN then
+      c BINDING-ALWAYS @ 0= c TERM-BESIDE? and c BINDING-SHAPE @ KNOWN = or
+      if c TERM-COLUMN then
    loop ;
 
 \ The cells of a set of one bit per store shape.
@@ -275,7 +323,7 @@ private
    al 0 BINDINGS-IN {: cols:^ :}
    branches VEC:COUNT 0 ?do
       plan cols i 0= branches i VEC:AT ts +BRANCH-COLUMNS
-   loop cols END-COLUMNS cols ;
+   loop plan branches cols KEEP-CONSTANTS cols END-COLUMNS cols ;
 
 : COLUMNS ( ^plan ^VEC:vector<relation> -- ^VEC:vector<binding> )
    {: plan branches:^ :} plan plan AL plan TEXTS branches COLUMNS-IN ;
@@ -358,10 +406,13 @@ private
    {: plan out:^ r:^ :}
    out r +FROM-OF plan out r RELATION-WHERE @ +WHERE ;
 
-\ Appends the binding's value in form shape: native as it is, else a term.
+\ Appends the binding's value in form shape: a term, else native as it is
+\ or a constant through the shape's `in`.
 : +VALUE ( ^plan ^rel ^binding n -- )
    {: plan v:^ b:^ shape:n :}
-   shape 0< if plan v b +TERM else v b +BINDING then ;
+   shape 0< if plan v b +TERM exit then
+   b BINDING-SHAPE @ 0< if v plan shape SHAPE@ SHAPE-IN @ b +CALL-OF
+   else v b +BINDING then ;
 
 \ Appends ` p AS vK_i` for each part of b's spread, `,` between two.
 : +PART-COLUMNS ( ^plan ^rel ^binding -- )
@@ -442,7 +493,7 @@ private
 \ of NK spread sp, by the header's table.
 : +NK-PART ( ^plan ^rel ^binding ^spread n -- )
    {: plan v:^ y:^ sp:^ x:n :}
-   y BINDING-SHAPE @ KNOWN = if
+   y UNION-FORM KNOWN = if
       x 0< if plan v y sp 0 PART-AT SPREAD-PART-SHAPE @ +KNOWN-TERM
       else plan v y x +KNOWN-PART then exit
    then
