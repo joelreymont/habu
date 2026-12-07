@@ -94,8 +94,10 @@
 \ being none; an entry of an `o` slot's `cols` with the optional `"guard": g`,
 \ g a boolean column of `from`, holds it only in the rows where g is true, so
 \ its column may hold a value where g is not and another entry holds the
-\ slot's: a statement reads the entry's value as `CASE WHEN g THEN c END`, c
-\ its column, in the source's one FROM item, and matches a constant there as
+\ slot's. Such a value of c, its column, is a native value of the shape's root
+\ too, which the shape's functions, `digest` and `pair` answer without an
+\ error: PostgreSQL may call them on c before it tests g. A statement reads the
+\ entry in the source's one FROM item and matches a constant there as
 \ `g AND c = v`. Its optional `"notnull"`, a boolean, is true where every row
 \ of `from` holds a value in one of its entries. A `carries` beside `cols`
 \ holds for the slot's value, whichever entry holds it. An entry of an `o`

@@ -5843,6 +5843,32 @@ REWRITE-KINDS TYPED-BUFFER SITE-COUNTS n
    s" {'head':{'vars':['s','k']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:40'},'k':{'type':'uri','value':'urn:test:10'}}]}}"
    GUARDED ;
 
+\ t:87 the predicate and t:88 the object of rows 40-43, read by a unique s:
+\ t:70's o_id under valued, which is false in 41, which holds o_id 1.
+: GUARD-ROW-STORE ( ^ARENA:arena -- ^texts )
+   {: a:^ :}
+   s\" select jsonb_set(s,'{sources}',jsonb_path_query_array(s,'$.sources[0 to 1]')||'[{\"from\": \"(SELECT * FROM (VALUES (40::bigint,70::bigint,700::bigint,2::bigint,NULL::text,true),(41,70,700,1,NULL,false),(42,71,710,3,NULL,true),(43,70,701,NULL,NULL,true)) v(s,pn,p,o_id,o_name,valued))\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:test:87\"}}, \"o\": {\"col\": \"pn\", \"shape\": \"id\", \"key\": {\"col\": \"p\", \"set\": \"predicates\"}}}, {\"from\": \"(SELECT * FROM (VALUES (40::bigint,70::bigint,700::bigint,2::bigint,NULL::text,true),(41,70,700,1,NULL,false),(42,71,710,3,NULL,true),(43,70,701,NULL,NULL,true)) v(s,pn,p,o_id,o_name,valued))\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:test:88\"}}, \"o\": {\"cols\": [{\"col\": \"o_id\", \"shape\": \"thing\", \"guard\": \"valued\", \"only\": {\"col\": \"p\", \"set\": \"predicates\"}}, {\"col\": \"o_name\", \"shape\": \"string\", \"only\": {\"col\": \"p\", \"set\": \"kinds\"}}]}}]'::jsonb)::text from sparql_test.store($1::bigint) s"
+   s" 1048576" a KEYED-STORE ;
+
+: GUARD-ROW-IN ( str str ^ARENA:arena -- )
+   {: q:str w:str a:^ :} q w a GUARD-ROW-STORE a EXPECT-ON drop ;
+
+\ The query answers the expected document on GUARD-ROW-STORE.
+: GUARD-ROW ( str str -- ) [: GUARD-ROW-IN ;] ARENA:WITH ;
+
+\ The one guarded entry a read takes holds its value where its guard is true:
+\ in a WHERE, read from an OPTIONAL's kept row and in an OPTIONAL's ON.
+: GUARDED-ROWS ( -- )
+   s" SELECT ?f ?o WHERE { ?f t:87 t:70 ; t:88 ?o }"
+   s" {'head':{'vars':['f','o']},'results':{'bindings':[{'f':{'type':'uri','value':'urn:test:40'},'o':{'type':'uri','value':'urn:test:2'}}]}}"
+   GUARD-ROW
+   s" SELECT ?f ?o WHERE { ?f t:87 t:70 OPTIONAL { ?f t:88 ?o } }"
+   s" {'head':{'vars':['f','o']},'results':{'bindings':[{'f':{'type':'uri','value':'urn:test:40'},'o':{'type':'uri','value':'urn:test:2'}},{'f':{'type':'uri','value':'urn:test:41'}},{'f':{'type':'uri','value':'urn:test:43'}}]}}"
+   GUARD-ROW
+   s" SELECT ?f ?o WHERE { ?f a t:12 OPTIONAL { ?f t:87 t:70 ; t:88 ?o } }"
+   s" {'head':{'vars':['f','o']},'results':{'bindings':[{'f':{'type':'uri','value':'urn:test:40'},'o':{'type':'uri','value':'urn:test:2'}},{'f':{'type':'uri','value':'urn:test:41'}},{'f':{'type':'uri','value':'urn:test:42'}},{'f':{'type':'uri','value':'urn:test:43'}}]}}"
+   GUARD-ROW ;
+
 \ A drawn query compiles, and less one of its brackets or quotes is
 \ rejected.
 : UNBALANCED? ( ^ARENA:arena -- bool )
@@ -5897,7 +5923,7 @@ TYPED-VARIABLE DRAWS PROP:config
    BINDS GROWTHS SHARES BUILT-ONCE EXISTS-KEYS CHAINS LEVELS UUIDS
    VOLATILE-BINDS VOLATILE-VALUES VOLATILE-CHOICE FENCES EARLY-EXISTS
    DATA-BLOCKS RESTRICTING-VALUES PATHS NODE-READS NODE-LISTS CTE-COLUMNS
-   TYPE-CARRIES GUARDED-COLS
+   TYPE-CARRIES GUARDED-COLS GUARDED-ROWS
    REWRITES UNBALANCED ;
 
 T-RESET

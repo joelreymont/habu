@@ -782,7 +782,7 @@ private
    p PART-SLOT {: sl:^ :}
    sl NULL-PTR <> if plan v sl @ alias +GUARD-AND then ;
 
-\ The guarded entry whose value is the rel, NULL-PTR for another rel.
+\ The guarded entry whose CASE is the rel, NULL-PTR for another rel.
 : GUARD-OF ( ^plan ^rel -- ^guarded )
    {: plan r:^ :}
    plan PLAN-GUARDS @ {: gs:^ :}

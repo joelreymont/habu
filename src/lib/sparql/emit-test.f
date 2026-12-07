@@ -5780,21 +5780,24 @@ HEAVY-SLICE-READ
    text s" UNION" STR:COUNT-SUB 0 T=
    text s" CASE WHEN t1.object_ok THEN t1.o_ref END" STR:CONTAINS? TTRUE
    text s" CASE WHEN t1.measure_ok THEN t1.o_name END" STR:CONTAINS? TTRUE
-   s" a meet on a guarded value compares its bare column under its guard"
+   s" a meet on a guarded value compares its bare column"
    T-LABEL
    s" SELECT * WHERE { ?s <urn:p> ?o . ?o <urn:p> ?x }"
    0 GUARD-STORE s" {}" arena SCOPED-READ sql HEAVY-COMPILE drop TTRUE
-   sql VEC:BYTES s" (t1.object_ok AND t1.o_ref = t2.s)" STR:CONTAINS? TTRUE
+   sql VEC:BYTES s"  WHERE t1.object_ok AND " STR:CONTAINS? TTRUE
+   sql VEC:BYTES s"  AND t1.o_ref = t2.s" STR:CONTAINS? TTRUE
    s" a FILTER = or IN on a guarded value tests its bare column" T-LABEL
    s" SELECT * WHERE { ?s <urn:p> ?o . ?o <urn:p> ?x FILTER(?o = <urn:a>) }"
    0 GUARD-STORE s" {}" arena SCOPED-READ sql HEAVY-COMPILE drop TTRUE
-   sql VEC:BYTES s" (t1.object_ok AND t1.o_ref = t.id(" STR:CONTAINS? TTRUE
+   sql VEC:BYTES s"  WHERE t1.object_ok AND " STR:CONTAINS? TTRUE
+   sql VEC:BYTES s"  AND t1.o_ref = t.id(" STR:CONTAINS? TTRUE
    s" SELECT * WHERE {?s <urn:p> ?o.?o <urn:p> ?x FILTER(?o IN (<urn:a>,<urn:b>))}"
    0 GUARD-STORE s" {}" arena SCOPED-READ sql HEAVY-COMPILE drop TTRUE
-   sql VEC:BYTES s" (t1.object_ok AND t1.o_ref IN (t.id(" STR:CONTAINS? TTRUE
+   sql VEC:BYTES s"  WHERE t1.object_ok AND " STR:CONTAINS? TTRUE
+   sql VEC:BYTES s"  AND t1.o_ref IN (t.id(" STR:CONTAINS? TTRUE
    s" SELECT * WHERE { ?s <urn:p> ?o . ?o <urn:p> ?x FILTER(?s = ?o) }"
    0 GUARD-STORE s" {}" arena SCOPED-READ sql HEAVY-COMPILE drop TTRUE
-   sql VEC:BYTES s" (t1.object_ok AND t1.s = t1.o_ref)" STR:CONTAINS? TTRUE ;
+   sql VEC:BYTES s"  AND (t1.s = t1.o_ref)" STR:CONTAINS? TTRUE ;
 
 \ urn:p's object in t.f, a `cols` of o_name, or o_ref with named false,
 \ under object_ok, and o_measure under measure_ok, keyed on o_key in set
@@ -5841,9 +5844,39 @@ HEAVY-SLICE-READ
    spread false false arena GUARD-KEYED-SQL T$=
    s" SELECT * WHERE { ?s <urn:p> ?o FILTER(?o = <urn:m>) }" {: lone:str :}
    lone true true arena GUARD-KEYED-SQL {: text:str :}
-   text s" CASE WHEN t1.measure_ok THEN t1.o_measure END" STR:CONTAINS? TTRUE
+   text s" t1.o_measure AS v1" STR:CONTAINS? TTRUE
    text s" o_name" STR:COUNT-SUB 0 T=
    text lone true false arena GUARD-KEYED-SQL T$= ;
+
+\ t.f's unique s, its urn:pred keyed on p, and its urn:obj, a `cols` of o_ref
+\ under valued for urn:cites and o_name for urn:names.
+: GUARD-ROW-SQL ( str ^ARENA:arena -- str )
+   {: q:str arena:^ :}
+   arena ARENA:ALLOCATOR 0 [type] u8 VEC:NEW {: sql:^ :}
+   q s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}, \"str\": {\"in\": \"t.txt\", \"out\": \"t.txt_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#string\"]}}, \"keys\": {\"P\": \"bigint[]\", \"refs\": \"bigint[]\", \"names\": \"bigint[]\"}, \"sources\": [{\"from\": \"t.f\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:pred\"}}, \"o\": {\"col\": \"p\", \"shape\": \"id\", \"key\": {\"col\": \"p\", \"set\": \"P\"}}}, {\"from\": \"t.f\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:obj\"}}, \"o\": {\"cols\": [{\"col\": \"o_ref\", \"shape\": \"id\", \"guard\": \"valued\", \"only\": {\"col\": \"p\", \"set\": \"refs\"}}, {\"col\": \"o_name\", \"shape\": \"str\", \"only\": {\"col\": \"p\", \"set\": \"names\"}}]}}]}"
+   s\" {\"P\": {\"urn:cites\": \"{7}\", \"urn:names\": \"{8}\"}, \"refs\": {\"urn:cites\": \"{7}\"}, \"names\": {\"urn:names\": \"{8}\"}}"
+   arena SCOPED-READ sql HEAVY-COMPILE drop TTRUE sql VEC:BYTES ;
+
+: TEST-GUARD-BARE ( ^ARENA:arena -- ) {: arena:^ :}
+   s" a guarded value whose WHERE tests its guard is its bare column" T-LABEL
+   s" SELECT DISTINCT ?o WHERE { ?f <urn:pred> <urn:cites> ; <urn:obj> ?o }"
+   arena GUARD-ROW-SQL {: bare:str :}
+   bare s"  AND t1.valued AND " STR:CONTAINS? TTRUE
+   bare s"  GROUP BY t1.o_ref" STR:CONTAINS? TTRUE
+   bare s" CASE" STR:COUNT-SUB 0 T=
+   s" a constant and a variable at one guarded entry test its guard once" T-LABEL
+   s" SELECT * WHERE { ?f <urn:pred> <urn:cites> ; <urn:obj> <urn:a> ; <urn:obj> ?o }"
+   arena GUARD-ROW-SQL {: both:str :}
+   both s" t1.valued" STR:COUNT-SUB 1 T=
+   both s" o_ref IS NOT NULL" STR:COUNT-SUB 0 T=
+   s" an OPTIONAL's guarded value read from a kept row keeps its guard" T-LABEL
+   s" SELECT * WHERE { ?f <urn:pred> <urn:cites> OPTIONAL { ?f <urn:obj> ?o } }"
+   arena GUARD-ROW-SQL {: kept:str :}
+   kept s" CASE WHEN t1.valued THEN t1.o_ref END" STR:CONTAINS? TTRUE
+   kept s"  AND t1.valued" STR:COUNT-SUB 0 T=
+   s" a FILTER on it compares its bare column under its guard" T-LABEL
+   s" SELECT * WHERE { ?f <urn:pred> <urn:cites> OPTIONAL { ?f <urn:obj> ?o } FILTER(?o = <urn:a>) }"
+   arena GUARD-ROW-SQL s" (t1.valued AND t1.o_ref = t.id(" STR:CONTAINS? TTRUE ;
 
 \ urn:p's object in t.f's rows where c, scope d: a `cols` of a, a part
 \ holding urn:a and urn:b, under ga, and m under g keyed on mk in set M;
@@ -6201,6 +6234,7 @@ HEAVY-SLICE-READ
    [: TEST-OPTIONAL-BIND ;] ARENA:WITH
    [: TEST-PRESENT ;] ARENA:WITH [: TEST-UNREAD-BIND ;] ARENA:WITH
    [: TEST-GUARDED ;] ARENA:WITH [: TEST-GUARD-KEYED ;] ARENA:WITH
+   [: TEST-GUARD-BARE ;] ARENA:WITH
    [: TEST-GUARD-IN ;] ARENA:WITH [: TEST-SPREAD-IN ;] ARENA:WITH
    [: TEST-TYPE-CARRIES ;] ARENA:WITH [: TEST-GRAPH-CARRIES ;] ARENA:WITH
    [: TEST-TYPE-IMPLIES ;] ARENA:WITH

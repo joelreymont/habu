@@ -37,10 +37,11 @@ private
    {: state triple:n :}
    0 3 0 do state state triple i PART VARIABLE? if 1+ then loop ;
 
-\ A leaf of the slot under the alias, its `lookup` read through j.
+\ A leaf of the slot under the alias, its `guard` aside, its `lookup` read
+\ through j.
 : SLOT-SQL ( ^plan slot str ^joins -- ^rel )
    {: plan sl alias:str j:^ :}
-   plan NEW-SQL {: v:^ :} plan v sl alias j +SLOT-SQL v ;
+   plan NEW-SQL {: v:^ :} plan v sl alias j +UNGUARDED-SQL v ;
 
 \ Whether the store's text t is the constant's.
 : TERM-SAME? ( ^plan n str -- bool )

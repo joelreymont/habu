@@ -12,6 +12,9 @@
 \ group limits such a variable, the read keeps the rows where a column taking
 \ a member holds one, under its guard, by its key or by its column and digest
 \ IN the members' values, so PostgreSQL finds them by index; none: `false`.
+\ Where the candidates read one guarded entry alone, its guard is a condition
+\ of the WHERE or ON its row is read under and the value is the bare column,
+\ whose statistics PostgreSQL then reads.
 \ A pattern of one such
 \ group whose subject slot is a unique column reads the row an
 \ earlier pattern of its subject reads from that source's FROM item by
@@ -227,7 +230,7 @@ private
    repeat drop where s" )) IS NOT TRUE" +SQL ;
 
 \ Appends ` AND d(column) = d(f(term))` for the slot's digest d, nothing
-\ for none, its column read without the guard +MATCHED tested.
+\ for none.
 : +COLUMN-DIGEST ( ^plan n slot str ^rel str -- )
    {: plan node:n sl alias:str where:^ f:str :}
    sl SLOT-DIGEST {: d:str :}
@@ -236,51 +239,46 @@ private
    plan where sl alias NULL-PTR +UNGUARDED-SQL where s" ) = " +SQL where d +SQL
    where s" (" +SQL plan where f node +CALL-TERM where s" )" +SQL ;
 
-\ The test under the alias that the column slot holds a value, NULL-PTR
-\ for its column IS NOT NULL; a guarded entry's tests its guard too.
+\ The column slot's `present` column under the alias, NULL-PTR for none.
 : PRESENT-SQL ( ^plan slot str -- ^rel )
    {: plan sl alias:str :}
    sl SLOT-PRESENT {: pc:str :}
-   sl SLOT-GUARD STR:LEN 0<> {: guarded:bool :}
-   pc STR:LEN 0= guarded 0= and if NULL-PTR exit then
-   plan NEW-SQL {: v:^ :}
-   guarded 0= if plan v alias pc +COL v exit then
-   v s" (" +SQL plan v sl alias +GUARD-AND
-   pc STR:LEN 0<> if plan v alias pc +COL
-   else plan v sl alias NULL-PTR +UNGUARDED-SQL v s"  IS NOT NULL" +SQL then
-   v s" )" +SQL v ;
+   pc STR:LEN 0= if NULL-PTR exit then
+   plan NEW-SQL {: v:^ :} plan v alias pc +COL v ;
 
 \ Appends to where that the column slot under the alias holds a value: its
-\ `present` column, else the column IS NOT NULL.
+\ `present` column, else the column IS NOT NULL, after its guard.
 : +HAS-VALUE ( ^plan slot str ^rel -- )
    {: plan sl alias:str where:^ :}
+   sl SLOT-GUARD STR:LEN 0<> {: guarded:bool :}
+   guarded if where s" (" +SQL plan where sl alias +GUARD-AND then
    plan sl alias PRESENT-SQL {: p:^ :}
-   p NULL-PTR <> if where p +REL exit then
-   plan where sl alias NULL-PTR +SLOT-SQL where s"  IS NOT NULL" +SQL ;
+   p NULL-PTR <> if where p +REL
+   else plan where sl alias NULL-PTR +UNGUARDED-SQL where s"  IS NOT NULL" +SQL
+   then guarded if where s" )" +SQL then ;
+
+\ Adds to where a guarded entry's guard under the alias, as a condition of
+\ its own: several reads of the entry's row then test it once.
+: +GUARD ( ^plan slot str ^clause -- )
+   {: plan sl alias:str where:^ :}
+   sl SLOT-GUARD {: g:str :}
+   g STR:LEN 0= if exit then
+   plan NEW-SQL {: v:^ :} plan v alias g +COL plan where v +CONDITION ;
 
 \ Marks the column slot's column sql under the alias to test in where.
 : +SLOT-NEED ( ^plan ^clause slot str ^rel -- )
    {: plan where:^ sl alias:str sql:^ :}
    plan where sql plan sql REL-HASH plan sl alias PRESENT-SQL +NEED ;
 
-\ Appends col, or a guarded entry's guard AND its bare column, which an
-\ index on the column finds where col's CASE hides it.
-: +MATCHED ( ^plan ^rel slot str ^rel -- )
-   {: plan where:^ sl alias:str col:^ :}
-   sl SLOT-GUARD STR:LEN 0= if where col +REL exit then
-   plan where sl alias +GUARD-AND
-   plan where sl alias NULL-PTR +UNGUARDED-SQL ;
-
-\ Appends to where that column slot holds the constant, by its key if any
-\ after a guarded entry's guard, or for !(...) none of its IRIs; answers the
-\ column it matches.
+\ Appends to where that column slot holds the constant, by its key if any,
+\ its guard aside, or for !(...) none of its IRIs; answers the column it
+\ matches.
 : +CONSTANT ( ^plan n slot str ^rel -- ^rel )
    {: plan node:n sl alias:str where:^ :}
    plan TREE node NEGATED? 0= if
       sl SLOT-KEY MATCH nullable
          none OF ENDOF
          some OF {: k:^ :}
-            plan where sl alias +GUARD-AND
             plan node k alias where +KEY-MATCH exit
          ENDOF
       ;MATCH
@@ -289,8 +287,7 @@ private
    plan shape SHAPE@ SHAPE-IN @ {: f:str :}
    plan sl alias NULL-PTR SLOT-SQL {: col:^ :}
    plan TREE node NEGATED? 0= if
-      plan where sl alias col +MATCHED
-      where s"  = " +SQL plan where f node +CALL-TERM
+      where col +REL where s"  = " +SQL plan where f node +CALL-TERM
       plan node sl alias where f +COLUMN-DIGEST col exit
    then
    plan sl alias where +HAS-VALUE
@@ -307,15 +304,15 @@ private
       plan where sl alias plan sl alias j SLOT-SQL +SLOT-NEED
       plan node sl alias j v +NOT-IN plan where v +CONDITION exit
    then
+   plan sl alias where +GUARD
    plan node sl alias v +CONSTANT {: col:^ :} plan where v col +HELD ;
 
 \ Appends the pair match of the predicate IRI's keys under key k and the
-\ object constant at slot sl, after a guarded entry's guard.
+\ object constant at slot sl, its guard aside.
 : +PAIR-MATCH ( ^plan n n ^key slot ^pair str ^rel -- )
    {: plan pred:n obj:n k:^ sl r:^ alias:str v:^ :}
    sl SLOT-KIND drop {: shape:n :}
    r PAIR-CALL @ {: f:str :}
-   plan v sl alias +GUARD-AND
    v f +SQL v s" (" +SQL plan v k alias +KEY-COL
    v s" , " +SQL plan v sl alias NULL-PTR +UNGUARDED-SQL
    v s" ) = ANY(" +SQL v f +SQL v s" (" +SQL
@@ -336,6 +333,7 @@ private
          +PAIR-MATCH
       ENDOF
    ;MATCH
+   plan sl alias where +GUARD
    plan where v x plan sl alias NULL-PTR SLOT-SQL +STRICT ;
 
 \ Adds to where the triple's constant predicate and object, at the
@@ -375,15 +373,15 @@ private
 
 \ A variable's occurrence of the slot under alias to occs, by its key when
 \ it has one, a `lookup` read through j; a constant a column holds, to where.
-\ A guarded entry's key holds only where its guard is true, so its
-\ occurrence has none.
+\ With no clause (where NULL-PTR) nothing can test a guard, so the value does.
 : +SLOT ( ^plan n slot str ^joins ^VEC:vector<binding> ^clause -- )
    {: plan node:n sl alias:str j:^ occs:^ where:^ :}
    sl SLOT-KIND {: shape:n t:str :}
    plan TREE node VARIABLE? if
       sl SLOT-GUARD STR:LEN 0<> {: guarded:bool :}
-      guarded if plan sl alias GUARDED-SQL
+      guarded where NULL-PTR = and if plan sl alias GUARDED-SQL
       else plan sl alias j SLOT-SQL then {: sql:^ :}
+      where NULL-PTR <> if plan sl alias where +GUARD then
       shape -1 >  sl SLOT-NOTNULL? 0=  and {: null:bool :}
       guarded if NULL-PTR else sl KEY-OF then {: k:^ :}
       k NULL-PTR = if s" " else alias then {: al:str :}
@@ -482,7 +480,8 @@ STRUCTURE reader DERIVE addr
 : +COLUMN-COND ( ^plan n slot str ^rel -- )
    {: plan node:n sl alias:str where:^ :}
    plan TREE node VARIABLE? if plan sl alias where +HAS-VALUE exit then
-   where s" (" +SQL plan node sl alias where +CONSTANT drop
+   where s" (" +SQL plan where sl alias +GUARD-AND
+   plan node sl alias where +CONSTANT drop
    where s" )" +SQL ;
 
 \ Whether the origin of recs declares its `cols` at slot k `notnull` and
@@ -799,8 +798,8 @@ ENUM row-test scoped unscoped untested ;ENUM
    k -1 = if exit then
    plan rd READER-RECS @ 0 VEC:AT @ k RECORD-SLOT {: sl :}
    sl KEY-OF {: key:^ :}
+   plan sl alias where +GUARD
    plan NEW-SQL {: v:^ :}
-   plan v sl alias +GUARD-AND
    plan key sl SLOT-KIND drop alias list v +KEYED-IN
    plan where v plan sl alias j SLOT-SQL NULL-PTR +STRICT ;
 
