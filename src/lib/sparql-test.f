@@ -2143,6 +2143,12 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" SELECT ?s WHERE { ?s t:30 ?w FILTER EXISTS { BIND(12 AS ?w) } }"
    s" {'head':{'vars':['s']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:3'}}]}}"
    EXPECT
+   s" SELECT ?l WHERE { VALUES ?l { 'a' 'B' } FILTER EXISTS { SELECT (UCASE('b') AS ?l) WHERE {} } }"
+   s" {'head':{'vars':['l']},'results':{'bindings':[{'l':{'type':'literal','value':'B'}}]}}"
+   EXPECT
+   s" SELECT ?s WHERE { ?s t:30 ?w FILTER EXISTS { SELECT (12 AS ?w) WHERE {} } }"
+   s" {'head':{'vars':['s']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:3'}}]}}"
+   EXPECT
    \ BIND's expression reads the outer ?l, as does an EXISTS in it.
    s" SELECT ?s WHERE { ?s rdfs:label ?l FILTER EXISTS { ?s a ?k BIND(?l AS ?x) FILTER(?x = 'Lathe') } }"
    s" {'head':{'vars':['s']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:1'}}]}}"

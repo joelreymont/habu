@@ -287,8 +287,20 @@ private
    plan state cell NODE-B@ +PROJECTION-READS
    plan query false +MODIFIER-READS ;
 
-\ Enters a subquery's frame: each projected name read outside is read
-\ inside, every one with DISTINCT; then the query's own reads.
+\ Whether the substitution binds a variable of name k.
+: OUTER-NAMED? ( ^plan n -- bool )
+   {: plan k:n :}
+   plan PLAN-OUTER @ begin dup NULL-PTR <> while
+      {: l:^ :} l LAYER-BINDINGS @ {: bs:^ :}
+      bs VEC:COUNT 0 ?do
+         plan bs i VEC:AT BINDING-VAR @ NAME-NUMBER k = if
+            true unloop exit
+         then
+      loop l LAYER-UNDER @
+   repeat drop false ;
+
+\ Enters a subquery's frame: a projected name read or substituted outside is
+\ read inside, every one with DISTINCT; then the query's own reads.
 : +SUBQUERY-READS ( ^plan ^level -- )
    {: plan l:^ :}
    plan TREE {: state :}
@@ -298,7 +310,9 @@ private
    d 1+ m MARKS-DEPTH ! false m MARKS-ALL !
    state query QUERY-NAMES begin dup 0<> while
       {: list:n :} state state list NODE-A@ NODE-VALUE@ {: k:n :}
-      m MARKS-NAMES @ k + c@ d = all or if plan k +NUMBER-READ then
+      m MARKS-NAMES @ k + c@ d = all or
+      d 1 = if plan k OUTER-NAMED? or then
+      if plan k +NUMBER-READ then
       state list NODE-B@
    repeat drop
    state query NODE-FLAGS@ F-DISTINCT and 0<> if
