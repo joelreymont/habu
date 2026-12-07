@@ -1,5 +1,5 @@
-\ definer-parses.f - a does> definer whose parses: row counts the name it
-\ makes and one operand more, and a use of it.
+\ definer-parses.f - a does> definer whose parses: declaration counts the name
+\ it makes and one operand more, and a use of it.
 package RQC-DEFINER-PARSES
 global
 : RQC-TWO: ( -- )

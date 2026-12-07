@@ -125,7 +125,7 @@ CAST: W2>CELLS ( ^w2 -- ^n )
    a d + b c NWM-W3:MAKE k W3-AT !
    k E-L3 ;
 
-\ ---- a column store's three rows -------------------------------------------
+\ ---- a column store's three-cell entries -----------------------------------
 : E-COL+ ( str n n -- )
    {: s:str al:n k:n :}
    s STR:DATA s STR:LEN al NWM-COL:MAKE k COL-AT ! ;
@@ -182,17 +182,17 @@ CAST: W2>CELLS ( ^w2 -- ^n )
    k W2-AT @ NWM-W2:UNMAKE 5 * swap 7 * + + ;
 
 \ A COMMENT IN FRONT OF THE ACCESS. A parenthesised comment is not a token and
-\ the tape has no row for it, but its BYTES are in the text the checker read - so
-\ it moves the access's offset and moves it for the checker and the tape alike.
-\ The comment writes `@` and `!` so a reader that scanned text rather than
-\ consulting the table would find the wrong one first.
+\ the tape has no entry for it, but its BYTES are in the text the checker read -
+\ so it moves the access's offset and moves it for the checker and the tape
+\ alike. The comment writes `@` and `!` so a reader that scanned text rather
+\ than consulting the table would find the wrong one first.
 : E-CMT ( n -- n )
    ( this comment writes @ and ! and is not a token )
    W2-AT @ NWM-W2:UNMAKE 3 * swap 5 * + ;
 
 \ A STRING LITERAL IN FRONT OF IT, for the same reason and one step harder: the
 \ reader SPENDS the payload rather than tokenising it, so the literal is one tape
-\ row whose bytes are many.
+\ entry whose bytes are many.
 : E-STR ( n -- n )
    s" @ ! @ ! @" drop
    W2-AT @ NWM-W2:UNMAKE 3 * swap 5 * + ;

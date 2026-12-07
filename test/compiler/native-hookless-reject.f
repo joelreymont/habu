@@ -1,5 +1,5 @@
 \ native-hookless-reject.f - a definition the checker rejects is rejected naming
-\ it and the token rejected, and keeps no row.
+\ it and the token rejected, and keeps no entry.
 
 require src/lib/error.f
 require src/lib/string.f
@@ -59,7 +59,8 @@ create TEXT CAP allot                  variable TEXT-U
    s" error[E-USING-SHADOW-GLOBAL]: `SW` is both a global word and a public of used package `US`" SAYS
    s" = package: US:SW" SAYS ;
 
-\ A TRUSTED: row whose stored signature does not parse is rejected at that token.
+\ A TRUSTED: definition whose stored signature does not parse is rejected at
+\ that token.
 \ Its own process: the uncaught throw ends it, and its exit status is tested.
 : BAD-SIGNATURE ( -- )
    s" a rejected stored signature is rejected naming its token" T-LABEL
@@ -97,18 +98,18 @@ create TEXT CAP allot                  variable TEXT-U
    s" error[E-NELAB-BUNDLE]: the body of `HR-LOST` loses the width of a multi-cell value" SAYS
    s" = family: hr-v" SAYS ;
 
-\ ---- a rejected definition keeps no row ---------------------------------------
+\ ---- a rejected definition keeps no entry ------------------------------------
 : P-W+ ( -- ) s" package P-FORGET public : W-FORGET ( -- n ) 2 ; ;package " TEXT+ ;
 : Q-USING-P+ ( -- ) s" package Q-FORGET public using P-FORGET " TEXT+ ;
 
-\ TRY-FORGET prints the rejection's code, 70. A row kept
+\ TRY-FORGET prints the rejection's code, 70. An entry kept
 \ from the rejected ( -- n n ) would certify a T-FORGET ( -- n n ) over
 \ W-FORGET.
 : REJECTED+ ( -- )
    S\" : TRY-FORGET ( -- n ) [: s\" : W-FORGET ( -- n n ) 3 ;\" evaluate-closed ;] catch ; " TEXT+
    s" TRY-FORGET . cr " TEXT+ ;
 
-\ The rejected W-FORGET keeps no row, so T-FORGET binds P-FORGET:W-FORGET.
+\ The rejected W-FORGET keeps no entry, so T-FORGET binds P-FORGET:W-FORGET.
 : REJECTED-CAUGHT ( -- )
    s" a caught rejection leaves a call to the used package's word" T-LABEL
    TEXT-U BUF-RESET P-W+ Q-USING-P+ REJECTED+

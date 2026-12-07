@@ -1,6 +1,6 @@
-\ ffi-grow.f - FFI-T-THROWN's text: 128 distinct rows grow FFI's function table
-\ from any count up to 256, since FN-GROW doubles a full table. It runs only
-\ inside a load that throws, so no declared word is called.
+\ ffi-grow.f - FFI-T-THROWN's text: 128 distinct functions grow FFI's function
+\ table from any count up to 256, since FN-GROW doubles a full table. It runs
+\ only inside a load that throws, so no declared word is called.
 require src/lib/ffi-abi.f
 HB-TARGET-WINDOWS? [if] LIBRARY ucrtbase.dll [then]
 HB-TARGET-WINDOWS? 0= [if] PROCESS-SYMBOLS [then]

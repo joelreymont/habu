@@ -134,7 +134,7 @@ private
    NAMED
    DISARM ;
 
-\ The field door: `ptr-field`'s row is `^a n -- ^^b` with `b` free, and
+\ The field door: `ptr-field`'s entry is `^a n -- ^^b` with `b` free, and
 \ the value-position rule never sees that pointer, so the raw base is rejected at
 \ the `ptr-field` token whatever the result is then used as.
 
@@ -148,7 +148,7 @@ private
 
 \ The same program with a NOMINAL result, the forgery the seal in
 \ test/raw-storage-load-seal-test.f stops, written through the field: rejected at
-\ the same token by the same code, since the base is judged before the row is
+\ the same token by the same code, since the base is judged before the entry is
 \ applied.
 : CASE-FIELD-FORGE-NOMINAL ( -- )
    s" and the nominal forgery through that field is rejected at the same token" T-LABEL
@@ -263,12 +263,12 @@ private
    s" a create'd byte buffer still certifies through type" T-LABEL
    [: s" : RCP-SHOW ( -- ) RCP-BYTES 4 >str type ;" evaluate-closed ;] 0 TTHROWSQ ;
 
-\ The latch is raised inside the unifier, so a row that is then thrown away can
-\ raise it: TRY-PRIMS tries each candidate, and `V @ cell+` rejects the `^a
-\ -- ^a` row then succeeds on `n -- n`. A later rejection keeps its own
+\ The latch is raised inside the unifier, so an entry that is then thrown away
+\ can raise it: TRY-PRIMS tries each candidate, and `V @ cell+` rejects the `^a
+\ -- ^a` entry then succeeds on `n -- n`. A later rejection keeps its own
 \ reason.
 : CASE-ABANDONED-CANDIDATE ( -- )
-   s" a candidate row that was abandoned does not name the real rejection" T-LABEL
+   s" a candidate entry that was abandoned does not name the real rejection" T-LABEL
    ARM
    [: s" : RCP-SPEC ( -- n ) RCP-V @ cell+ 0= ;" evaluate-closed ;] 70 TTHROWSQ
    CODE$ LACKS?  VALUE-REASON$ LACKS?
@@ -296,7 +296,7 @@ private
 
 \ `xt!` is the sanctioned mint: the one prim whose purpose is to declare that
 \ the cell it writes holds an execution token (the engine installs its persisted
-\ callbacks with it, at an address worked out from a table base and a row
+\ callbacks with it, at an address worked out from a table base and an entry
 \ index). Its token opens the window, and it is the only token that does.
 : CASE-XT-STORE ( -- )
    s" xt! declares the cell it writes, so it keeps certifying" T-LABEL

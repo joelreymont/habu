@@ -146,7 +146,7 @@ private
    s" a pointer fetched through a null-derived address is rejected too" T-LABEL
    s" BPA-G ( n -- ^n ) NULL-PTR + @" DB-REJECTED ;
 
-\ ptr-cell! takes `!`'s cell-width rule; its prims.f row alone admits a `^u8`.
+\ ptr-cell! takes `!`'s cell-width rule; its prims.f entry alone admits a `^u8`.
 : CASE-BYTE-PTR-CELL ( -- )
    s" ptr-cell! rejects a byte pointer as its cell, as ! does" T-LABEL
    ARM
@@ -166,11 +166,11 @@ private
    s" BPA-R2N ( -- ^^bpathing ) BPA-RAW" RAW-REJECTED ;
 
 \ ---- an OFFSET null meets as TVK-DBASE ---------------------------------------
-\ The arithmetic rows (`+`, `-` with an n, `1+`, `1-`, `cell+`, `char+`) keep
+\ The arithmetic entries (`+`, `-` with an n, `1+`, `1-`, `cell+`, `char+`) keep
 \ the base's pointee var, and the null's permissive arm is judged at the
 \ binding, so an unmarked offset null could be declared two deep:
 \ `: F ( -- ^^n ) NULL-PTR <V's distance> + ;  : G ( -- n ) F @ @ ;`
-\ printed 777 from `variable V  777 V !` (measured). The offset rows mark the
+\ printed 777 from `variable V  777 V !` (measured). The offset entries mark the
 \ pointee they step (src/habu/prims.f PE-PTR-A-OFF), and a null riding one
 \ meets as TVK-DBASE.
 
@@ -317,7 +317,7 @@ private
    s" BPA-OK ( -- ^n ) NULL-PTR 8 +" CERTIFIES ;
 
 \ The sanctioned address-to-integer idiom: both sides are byte views, so the
-\ pointee is a concrete `u8` and no kind rides the distance row.
+\ pointee is a concrete `u8` and no kind rides the distance entry.
 : CASE-NULL-BYTE-DISTANCE ( -- )
    s" the byte-view distance from the null is still a number" T-LABEL
    s" BPA-NBV ( ^bpathing -- n ) BYTE-VIEW NULL-PTR BYTE-VIEW -" CERTIFIES ;
@@ -391,7 +391,7 @@ private
    s" and of a pointer to an open family" T-LABEL
    s" BPA-OBV ( ^option<a> -- ^u8 ) BYTE-VIEW" CERTIFIES ;
 
-\ A base row matches only a base address's own pointee. An operand still being
+\ A base entry matches only a base address's own pointee. An operand still being
 \ inferred -- a quotation's input, a signature-less word's input -- is not one,
 \ so a distance against a pointer to a nominal pairs both pointees, and the
 \ inferred input is that pointer: it takes `^bpathing` and rejects the null.
@@ -443,16 +443,16 @@ private
 
 \ The price: the null comparison on a declared code cell is rejected with the
 \ cell shapes' reason. An empty code cell is read through a number-typed
-\ accessor of the same address, as src/lib/genio-core.f does for device rows,
-\ where a cleared row is ZERO.
+\ accessor of the same address, as src/lib/genio-core.f does for device entries,
+\ where a cleared entry is ZERO.
 : CASE-NULL-XT-COMPARE ( -- )
    s" comparing a code cell against the null is rejected, and says why" T-LABEL
    s" BPA-HKNULL ( -- bool ) BPA-HK NULL-PTR =" EXEC-REJECTED ;
 
 \ A tick of an engine primitive is an opaque xt: a primitive's effect is its
-\ EPRIM: row at a call, and no row rides its xt. NULL-PTR is a primitive, so
+\ EPRIM: entry at a call, and no entry rides its xt. NULL-PTR is a primitive, so
 \ `['] NULL-PTR execute` is rejected like `['] dup execute`; a quotation
-\ that calls it carries the row.
+\ that calls it carries the entry.
 : OPAQUE-REJECTED ( str -- )
    ARM
    CHECK-CANDIDATE! 0 T=
@@ -467,7 +467,7 @@ private
 
 public
 
-\ NULL-PTR is an engine primitive with an EPRIM: row in src/habu/prims.f. The
+\ NULL-PTR is an engine primitive with an EPRIM: entry in src/habu/prims.f. The
 \ seal's internal-word marking keeps a checker-known name callable; this
 \ executed definition, loaded after the seal, proves it stayed callable.
 : NULL-STILL-CALLABLE ( -- )

@@ -344,7 +344,7 @@ private
    NULL-TURN TFALSE ;
 
 : CASE-POINTER-KINDS ( -- )
-   s" `=` none of whose rows fit names each row and the closest row's types" T-LABEL
+   s" `=` none of whose forms fit names each form and the closest form's types" T-LABEL
    ARM
    [: s" : STORED-R24 ( ^STORED:turn ^STORED:node -- bool ) = ;" evaluate-closed ;]
       70 TTHROWSQ
@@ -355,7 +355,7 @@ private
    DISARM ;
 
 : CASE-SUB-KINDS ( -- )
-   s" `-` given a record pointer and n gives the offset row's reason" T-LABEL
+   s" `-` given a record pointer and n gives the offset form's reason" T-LABEL
    ARM
    [: s" : STORED-R26 ( ^STORED:turn n -- ^STORED:turn ) - ;" evaluate-closed ;]
       70 TTHROWSQ
@@ -376,7 +376,7 @@ private
    DISARM ;
 
 : CASE-SUB-HELP ( -- )
-   s" `-` none of whose rows fit helps with the closest row alone" T-LABEL
+   s" `-` none of whose forms fit helps with the closest form alone" T-LABEL
    ARM
    [: s" : STORED-R38 ( n ^a -- n ) drop NULL-PTR - ;" evaluate-closed ;]
       70 TTHROWSQ
@@ -394,7 +394,7 @@ private
    DISARM ;
 
 : CASE-ADD-KINDS ( -- )
-   s" `+` given two record pointers, a row no value of which fits, names each form" T-LABEL
+   s" `+` given two record pointers, a form no value of which fits, names each form" T-LABEL
    ARM
    [: s" : STORED-R25 ( ^STORED:turn ^STORED:node -- ^STORED:turn ) + ;" evaluate-closed ;]
       70 TTHROWSQ

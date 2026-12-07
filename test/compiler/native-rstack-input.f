@@ -80,7 +80,7 @@ variable ERR-U
    S\" : RUNQ ( n [ n -- | U -- U n ] | U -- n | U ) execute r> ;\n: USE ( -- n ) 5 [: >r ;] RUNQ ;\nUSE . cr\n"
    s" error[E-BAD-SIGNATURE]: return-stack effect in signature ` n [ n -- | U -- U n ] | U -- n | U `"
    s" --> <input>:1:9"  70 REJECTED
-   s" a generates: row declares a return-stack cell"
+   s" a generates: declaration with a return-stack cell"
    S\" package GP\n: G ( n -- ) drop parse-name drop ;\ngenerates: G ( | -- | n )\npublic\n;package\n"
    s" error[E-GENERATES-DECL]: the `generates:` declaration names `G`"
    s" its signature moves the return stack"  70 REJECTED

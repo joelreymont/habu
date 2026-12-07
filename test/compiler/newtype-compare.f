@@ -2,7 +2,7 @@
 \ family, a bare NEWTYPE's or a NEWTYPE's over a one-cell base, and answer
 \ whether their cells are equal. Two families, a family and its base, two
 \ bools and two records of one BUFFER field stay rejected, and the rejection
-\ names every row of `=`.
+\ names every form of `=`.
 \ Rejections run through `evaluate-closed`, the path `bin/hb --load` takes; a
 \ rejection is a throw.
 require src/lib/test/assert.f
@@ -63,7 +63,7 @@ CAST: >METERS ( n -- meters )
    DISARM ;
 
 : CASE-BOOL ( -- )
-   s" two bools take no row of `=`" T-LABEL
+   s" two bools take no form of `=`" T-LABEL
    ARM
    [: s" : NEWEQ-R3 ( bool bool -- bool ) = ;" evaluate-closed ;]
       70 TTHROWSQ
@@ -71,7 +71,7 @@ CAST: >METERS ( n -- meters )
    DISARM ;
 
 : CASE-BUFFER ( -- )
-   s" a record of one buffer takes no row of `=`" T-LABEL
+   s" a record of one buffer takes no form of `=`" T-LABEL
    ARM
    [: s" : NEWEQ-R4 ( NEWEQ:bytes3 NEWEQ:bytes3 -- bool ) = ;" evaluate-closed ;]
       70 TTHROWSQ

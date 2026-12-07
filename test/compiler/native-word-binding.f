@@ -32,7 +32,7 @@ public
 
 \ The dialect's vocabulary is registered ONCE per load, so whether a spelling
 \ is still the engine's own is asked per DEFINITION, at the moment a token
-\ reads the row.
+\ reads the entry.
 : XOR-BEFORE ( n n -- n ) xor ;
 
 package NATIVE-BOUND-XOR

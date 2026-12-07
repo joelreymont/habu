@@ -1,4 +1,4 @@
-\ type-gen.f - a definer whose generates: row names type.f's structure.
+\ type-gen.f - a definer whose generates: declaration names type.f's structure.
 require test/fixtures/require-check/type.f
 package RQC-TYPE-GEN
 public

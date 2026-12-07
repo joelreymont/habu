@@ -1,6 +1,6 @@
 \ kept-genio.f - a program built by tools/hb-build.f both as a stripped program
 \ and with --repl: its top level keeps the terminal in TERM and a device in
-\ OLD, then builds more devices than a chunk's rows, keeping the last in FAR.
+\ OLD, then builds more devices than a chunk's entries, keeping the last in FAR.
 \ MAIN closes TERM, a no-op, then builds a device and closes OLD and FAR,
 \ which E-GENIO-STATE rejects.
 

@@ -23,7 +23,7 @@ public
 \ time. SEEN holds W's last sum, so a W that never finished leaves it alone.
 \ GETW reaches W through a quotation xt, which has no record a tick could
 \ find, and CLEAN is an empty cleanup for finally. PLUS-XT tells the same lie
-\ for a primitive, whose own row cannot: it types `+` as taking one cell.
+\ for a primitive, whose own entry cannot: it types `+` as taking one cell.
 variable SEEN
 TRUSTED: W ( n -- n ) + dup SEEN ! ;
 : GETW ( -- [ n -- n ] ) [: W ;] ;
@@ -274,7 +274,7 @@ variable CAUGHT
    err s" = evaluated: : NATIVE-EVAL-F ( -- n ) 42" STR:CONTAINS? TTRUE
    err s" never closed" STR:CONTAINS? TTRUE ;
 
-\ ---- a definition a thrown text takes back keeps no row ----------------------
+\ ---- a definition a thrown text takes back keeps no record -------------------
 \ A text that throws takes back what it defined, and its frame cuts the
 \ checker's records back to where the text began, so a later word is checked
 \ against the word the engine binds. The texts outrun a source line, so each
@@ -293,8 +293,8 @@ variable TEXT-U
 : SAYS ( str -- ) {: s:str :}
    SUBJECT:ERR$ s STR:CONTAINS? TTRUE ;
 
-\ A text that defines X-FORGET and then throws takes X-FORGET back, row and
-\ all, so the next X-FORGET is no duplicate.
+\ A text that defines X-FORGET and then throws takes X-FORGET back, record
+\ and all, so the next X-FORGET is no duplicate.
 : NAME-THROWN ( -- )
    s" a definition its text threw back leaves its name free" T-LABEL
    TEXT-U BUF-RESET
@@ -306,8 +306,9 @@ variable TEXT-U
 
 \ The same text inside Q-FORGET: T-FORGET's X-FORGET is the global ( -- n ),
 \ not the thrown-back Q-FORGET:X-FORGET ( -- n n ), so T-FORGET ( -- n n ) is
-\ rejected; typed against the thrown row it would certify and run one cell short.
-: ROW-THROWN ( -- )
+\ rejected; typed against the thrown record it would certify and run one cell
+\ short.
+: RECORD-THROWN ( -- )
    s" a definition its text threw back does not type a later caller" T-LABEL
    TEXT-U BUF-RESET
    s" : X-FORGET ( -- n ) 1 ; " TEXT+
@@ -334,7 +335,7 @@ variable TEXT-U
    UNFINISHED-NESTED CALLER-OPEN CALLER-OPEN-REJECTED CALLER-OPEN-IS-REJECTED OVERFLOW
    RESIDUE-RECORD TOP-LEVEL
    UNFINISHED-LINE
-   NAME-THROWN ROW-THROWN
+   NAME-THROWN RECORD-THROWN
    CHECKED
    T-REPORT ;
 

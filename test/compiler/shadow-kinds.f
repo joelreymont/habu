@@ -36,13 +36,13 @@ variable SEC-FIRST                   \ the section being read
 variable SEC-END
 
 \ How a word of a shadow routine may differ from the host's: not at all, in a
-\ call row's `bl`/`b` field (the shadow's is 0, the host's the placed
+\ call word's `bl`/`b` field (the shadow's is 0, the host's the placed
 \ distance), in a created word's patch slot (the host's `ret` became `b`), or
 \ in the immediates of a code address's `adrp`/`add` pair (the shadow's are 0).
 0 constant PLAIN
-1 constant CALL-ROW
-2 constant PATCH-ROW
-3 constant ADDR-ROW
+1 constant CALL-WORD
+2 constant PATCH-WORD
+3 constant ADDR-WORD
 
 $FC000000 constant OP6               \ an arm64 branch's opcode bits
 $14000000 constant B-OP              \ `b` imm26
@@ -83,11 +83,12 @@ CAST: CODE>BYTES ( n -- ^u8 )
 \ rejection ends only its section.
 : READ-SECTION ( n n -- ) {: first:n end:n :}
    first SEC-FIRST !  end SEC-END !
-   NSHADOW:RECORDS {: rows:n :}
+   NSHADOW:RECORDS {: recs:n :}
    [: SRC SEC-FIRST @ +  SEC-END @ SEC-FIRST @ -  >str INTERPRETER:EVAL-FRAMED ;] catch {: rc:n :}
    rc 0<> if
       s" FAIL " type first .SECTION s" : threw " type rc .N
-      s"  after filing " type NSHADOW:RECORDS rows - .N s"  shadow rows" type cr
+      s"  after filing " type NSHADOW:RECORDS recs - .N
+      s"  shadow records" type cr
       1 FAILS +!
    then ;
 
@@ -115,60 +116,61 @@ CAST: CODE>BYTES ( n -- ^u8 )
    XREF-REC XREF-WORDLIST {: wid:n :}
    wid XREF:PACKAGE-WL?  wid XREF:RETIRED-WL? or ;
 
-\ The last shadow row filed since the open that names record idx, or -1: a
-\ section that rejected leaves the rows of what it made before the rejection, and
-\ the record index they name is made again.
-: SHADOW-ROW ( n -- n ) {: idx:n :}
+\ The last shadow record filed since the open that names record idx, or -1: a
+\ section that rejected leaves the records of what it made before the rejection,
+\ and the record index they name is made again.
+: SHADOW-REC ( n -- n ) {: idx:n :}
    -1
    NSHADOW:RECORDS RECS0 @ ?do
       i NSHADOW:RECORD@ idx = if drop i then
    loop ;
 
-\ The rows naming a record no live record of the fixture is published under.
+\ The shadow records naming a record no live record of the fixture is published
+\ under.
 : STALE ( -- n )
    0
    NSHADOW:RECORDS RECS0 @ ?do
-      i NSHADOW:RECORD@ SHADOW-ROW i <> if 1+ then
+      i NSHADOW:RECORD@ SHADOW-REC i <> if 1+ then
    loop ;
 
 \ A record of the fixture made before idx whose routine starts where idx's
-\ does and has a shadow row, or -1: idx is then an alias (EXPORT), which
-\ files no shadow row of its own.
+\ does and has a shadow record, or -1: idx is then an alias (EXPORT), which
+\ files no shadow record of its own.
 : SHARER ( n -- n ) {: idx:n :}
    -1
    idx ND0 @ ?do
       i XREF-REC XREF-START  idx XREF-REC XREF-START =
-      i SHADOW-ROW 0< 0= and if drop i then
+      i SHADOW-REC 0< 0= and if drop i then
    loop ;
 
 \ Whether emission e's address site k holds a code address.
 : CODE-SITE? ( n n -- bool ) NSHADOW:ADDR-SITE-KIND@ NEMIT:ADDR-CODE = ;
 
 \ What kind of word emission e holds at offset at; a call site wins.
-: ROW-AT ( n n -- n ) {: e:n at:n :}
+: KIND-AT ( n n -- n ) {: e:n at:n :}
    e NSHADOW:CALL-SITES 0 ?do
       e i NSHADOW:CALL-SITE@ at = if
-         e i NSHADOW:PATCH-CALL? if PATCH-ROW else CALL-ROW then  unloop exit
+         e i NSHADOW:PATCH-CALL? if PATCH-WORD else CALL-WORD then  unloop exit
       then
    loop
    PLAIN
    e NSHADOW:ADDR-SITES 0 ?do
       e i CODE-SITE?  at e i NSHADOW:ADDR-SITE@ -  dup 0= swap 4 = or  and if
-         drop ADDR-ROW leave
+         drop ADDR-WORD leave
       then
    loop ;
 
-\ An ADDR-ROW word's bits that must match: the `adrp` is the site's own word.
+\ An ADDR-WORD word's bits that must match: the `adrp` is the site's own word.
 : ADDR-KEEP ( n n -- n ) {: e:n at:n :}
    ADD-KEEP
    e NSHADOW:ADDR-SITES 0 ?do
       e i CODE-SITE?  e i NSHADOW:ADDR-SITE@ at = and if drop ADRP-KEEP leave then
    loop ;
 
-: SAME? ( n n n n n -- bool ) {: h:n s:n row:n e:n at:n :}
-   row PLAIN = if h s = exit then
-   row CALL-ROW = if h OP6 and  s OP6 and = exit then
-   row ADDR-ROW = if e at ADDR-KEEP {: m:n :}  h m and  s m and = exit then
+: SAME? ( n n n n n -- bool ) {: h:n s:n kind:n e:n at:n :}
+   kind PLAIN = if h s = exit then
+   kind CALL-WORD = if h OP6 and  s OP6 and = exit then
+   kind ADDR-WORD = if e at ADDR-KEEP {: m:n :}  h m and  s m and = exit then
    h OP6 and B-OP = ;
 
 \ The first record-relative offset among n bytes where the host routine at
@@ -178,7 +180,7 @@ CAST: CODE>BYTES ( n -- ^u8 )
    n 4 / 0 ?do
       start i 4 * + CODE>BYTES LE:U32@
       e NSHADOW:BYTES ent + i 4 * + LE:U32@
-      e ent i 4 * + ROW-AT  e ent i 4 * +
+      e ent i 4 * + KIND-AT  e ent i 4 * +
       SAME? 0= if drop i 4 * leave then
    loop ;
 
@@ -189,7 +191,7 @@ CAST: CODE>BYTES ( n -- ^u8 )
    s" word at " type off .N
    s" host " type  start off + CODE>BYTES LE:U32@ .HEX
    s"  shadow " type  e NSHADOW:BYTES ent + off + LE:U32@ .HEX
-   e ent off + ROW-AT CALL-ROW = if s"  (call row)" type then ;
+   e ent off + KIND-AT CALL-WORD = if s"  (call word)" type then ;
 
 \ The address the host's placed `adrp`/`add` pair at p loads: p's 4 KiB page
 \ plus adrp's signed 21-bit page delta, plus add's 12-bit immediate.
@@ -201,7 +203,7 @@ CAST: CODE>BYTES ( n -- ^u8 )
    p 4 + CODE>BYTES LE:U32@ 10 rshift $FFF and + ;
 
 \ Whether every code address pair in the n compared bytes of the host routine
-\ at start loads emission e's row value; the first that does not fails idx.
+\ at start loads emission e's site value; the first that does not fails idx.
 : ADDRS-OK? ( n n n n n -- bool ) {: idx:n start:n e:n ent:n n:n :}
    e NSHADOW:ADDR-SITES 0 ?do
       e i NSHADOW:ADDR-SITE@ ent - {: off:n :}
@@ -211,7 +213,7 @@ CAST: CODE>BYTES ( n -- ^u8 )
          v want <> if
             idx XREF-REC XREF-NAME$ FAIL-HEAD
             s" code address at " type off .N  s"  host loads " type v .ADDR
-            s"  row holds " type want .ADDR cr
+            s"  site holds " type want .ADDR cr
             false unloop exit
          then
       then
@@ -222,7 +224,7 @@ CAST: CODE>BYTES ( n -- ^u8 )
    idx XREF-REC {: rec:^ :}
    rec XREF-START {: start:n :}
    rec XREF-CODE-BYTES {: hlen:n :}
-   idx SHADOW-ROW {: r:n :}
+   idx SHADOW-REC {: r:n :}
    r 0< if
       idx SHARER {: o:n :}
       o 0< 0= if
@@ -248,7 +250,7 @@ CAST: CODE>BYTES ( n -- ^u8 )
    ND1 @ ND0 @ ?do
       i SKIP? 0= if i CHECK then
    loop
-   s" stale shadow rows: " type STALE .N cr ;
+   s" stale shadow records: " type STALE .N cr ;
 
 : FINISH ( -- )
    FAILS @ 0<> if s" shadow-kinds: a kind failed" EXIT-STATUS:FAILURE die then ;

@@ -1,4 +1,4 @@
-\ cap-grown.f - a program that keeps more address rows than the band holds: a
+\ cap-grown.f - a program that keeps more address entries than the band holds: a
 \ buffer of 70000 quotation cells, the last one stored by the build.
 
 require src/habu/address-cells.f
@@ -11,13 +11,13 @@ private
 STORE
 variable MARKED
 
-: ROWS ( -- n ) ADDRESS-CELLS:LIVE-SPAN nip ;
+: ENTRIES ( -- n ) ADDRESS-CELLS:LIVE-SPAN nip ;
 
 public
 : PRINT ( -- )
    1 LAST QS @ execute .
-   ROWS ADDRESS-CELLS:BOOT-CAP > bool>n .
-   ROWS {: before:n :}  MARKED ptr-cell-mark  ROWS before - . ;
+   ENTRIES ADDRESS-CELLS:BOOT-CAP > bool>n .
+   ENTRIES {: before:n :}  MARKED ptr-cell-mark  ENTRIES before - . ;
 ;package
 
 : MAIN ( -- ) BITEM-CAP-GROWN:PRINT ;

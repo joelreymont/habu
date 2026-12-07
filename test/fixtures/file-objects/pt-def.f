@@ -1,4 +1,5 @@
-\ pt-def.f - BLK, which reads tokens through the first ;BLK, and the parses-through: row that says so.
+\ pt-def.f - BLK, which reads tokens through the first ;BLK, and the
+\ parses-through: declaration that says so.
 
 require src/lib/string.f
 

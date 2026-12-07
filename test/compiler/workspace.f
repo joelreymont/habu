@@ -49,7 +49,7 @@ public
    7 CWKW:S !  8 CWKW:S cell+ !  7 CWKC:S !  8 CWKC:S cell+ !
    CWKW:S @ CWKW:S cell+ @ *  CWKC:S @ CWKC:S cell+ @ * ;
 
-\ A 1-byte row stored as the mapping or as a buffer's offset would hand out
+\ A 1-byte region stored as the mapping or as a buffer's offset would hand out
 \ typed pointers past it.
 create CWK-FOOB 1 allot
 

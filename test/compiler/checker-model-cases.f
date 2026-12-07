@@ -77,22 +77,22 @@ private
    answer 1 = if V-UNCK exit then
    V-REJECT ;
 
-: VECTOR-ROW ( n -- ) {: k:n :}
+: ASK-VECTOR ( n -- ) {: k:n :}
    SB-RESET s" the shipped checker answers " SB-APPEND
    k VEC-VERD@ VERDICT-NAME$ SB-APPEND s"  for " SB-APPEND
    k VEC-NAME$ SB-APPEND SB$ T-LABEL
    k VEC-SRC$ CHECK-QUIET-CANDIDATE! VERDICT-OF k VEC-VERD@ T= ;
 
 \ ---- where these vectors have to be asked ------------------------------------
-\ Every `construct` row resolves its family in the active package
+\ Every `construct` vector resolves its family in the active package
 \ (src/core/type-family.f TFAM-CONSTRUCT-FAM).
-\ Asked elsewhere, the certifying rows reject and the rejecting rows pass for the
-\ wrong reason (`family not declared in the active package`).
+\ Asked elsewhere, the certifying vectors reject and the rejecting vectors pass
+\ for the wrong reason (`family not declared in the active package`).
 
 public
 
 : VECTOR-PHASE ( -- )
-   VECTORS 0 ?do i VECTOR-ROW loop ;
+   VECTORS 0 ?do i ASK-VECTOR loop ;
 
 \ ---- the whole Habu side -----------------------------------------------------
 

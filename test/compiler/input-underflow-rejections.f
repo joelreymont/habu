@@ -15,7 +15,7 @@ require src/lib/string.f
 : UFC2 ( n n -- ) 2drop ;
 SUMTYPE rb<a> VARIANT rf a ;VARIANT ;SUMTYPE   \ a multi-cell value
 
-\ The cell a speculative candidate rejects before the real row is applied.
+\ The cell a speculative candidate rejects before the real entry is applied.
 variable IUF-V
 
 package INPUT-UNDERFLOW-TEST
@@ -174,8 +174,8 @@ private
    NAMED  s" :}" TOKEN?
    DISARM ;
 
-\ A rejection raised on a candidate row the checker then abandons must not put its
-\ name on this one. `IUF-V @ cell+` rejects the `^a -- ^a` candidate
+\ A rejection raised on a candidate entry the checker then abandons must not put
+\ its name on this one. `IUF-V @ cell+` rejects the `^a -- ^a` candidate
 \ (raw cell, no address) before succeeding on `n -- n`, and the underflow two
 \ tokens later is what the reader has to be sent to.
 : CASE-OVER-ABANDONED-CANDIDATE ( -- )

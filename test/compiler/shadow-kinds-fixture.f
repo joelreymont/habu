@@ -18,7 +18,7 @@ package KINDS-FIXTURE
 
 \ == create with allot
 package KINDS-FIXTURE
-create KD-ROW 4 cells allot
+create KD-ARRAY 4 cells allot
 ;package
 
 \ == BUFFER:

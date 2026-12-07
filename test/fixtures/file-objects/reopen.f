@@ -2,7 +2,7 @@
 \ and then this file's FILE-OBJECTS-SOLO gain their private wordlists after
 \ their records, so SOLO's is not its public id plus one; an unused `does>`
 \ definer; a word in no package, whose xt it stores into count.f's LATER; a data
-\ cell row on count.f's MARKED, which holds 0, with no store; DOWN, private in
+\ cell entry on count.f's MARKED, which holds 0, with no store; DOWN, private in
 \ count.f's package, whose private wordlist count.f made. Loaded after count.f.
 
 : FILE-OBJECTS-SOLO:ONE ( -- n ) 1 ;
