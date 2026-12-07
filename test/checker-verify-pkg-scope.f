@@ -164,7 +164,7 @@ s" in a package: a candidate still binds the global" T-LABEL
 s" CVPS-R2 ( -- n ) E-STR-BOUNDS" CHECK-QUIET-CANDIDATE! -1 T=
 s" in a package: the engine binds and runs it" T-LABEL
 E-STR-BOUNDS -2200 T=
-\ After the engine row: the shadow is this package's own E-STR-BOUNDS.
+\ After the engine test: the shadow is this package's own E-STR-BOUNDS.
 s" in a package: a definition may shadow a global" T-LABEL
 s" : E-STR-BOUNDS ( -- n ) 1 ;" TEST-EVAL:RC 0 T=
 

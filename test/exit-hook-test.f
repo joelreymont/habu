@@ -296,7 +296,7 @@ variable WANT-U
    k FMT:INT$ TEXT+ S\"  FORK-CHILD:REGISTER\n" TEXT+ ;
 
 \ A build is the boundary under test: the fork resets a source's top level
-\ registers are rows in its data, which the built program's forked child runs.
+\ registers are entries in its data, which the built program's forked child runs.
 : CASE-RESETS-MANY ( -- )
    s" resets-many.f" s" resets-many-out" CASE-PATHS
    0 TEXT-U !
@@ -651,7 +651,7 @@ variable AWAY-KERNELS
    S\" : CHILD-SECOND ( -- ) CHILD-MARK @ 10 * 2 + CHILD-MARK ! ;\n" TEXT+ ;
 
 \ A build is the boundary under test: cleanups a source's top level registers
-\ on a defined task hold rows in the table (src/lib/task.f TASK-EXIT-QT), which
+\ on a defined task hold entries in the table (src/lib/task.f TASK-EXIT-QT), which
 \ the target carries; it prints 21, each cleanup run once, newest first.
 : CASE-BUILD-CLEANUPS ( -- )
    s" cleanups.f" s" cleanups-out" CASE-PATHS
@@ -679,7 +679,7 @@ variable AWAY-KERNELS
    n 0 ?do i HOLD-TEXT loop ;
 
 \ Builds the source, whose last declared cleanup the table has no room for: its
-\ run row is in a mapped chunk, which no target can carry, and the linker
+\ run entry is in a mapped chunk, which no target can carry, and the linker
 \ rejects the cell EXIT-SPILL, exit 70.
 : EXPECT-SPILL ( str -- ) {: label:str :}
    S\" : MAIN ( -- ) ;\n" TEXT+
@@ -708,7 +708,7 @@ variable AWAY-KERNELS
    S\"    MATCH result ok OF drop ENDOF err OF . ENDOF ;MATCH ;\n" TEXT+
    S\" ' SEED GO\n" TEXT+ ;
 
-\ The row the task's own registration took is the load's; the target carries
+\ The entry the task's own registration took is the load's; the target carries
 \ the declared one.
 : CASE-BUILD-SELF-CLEANUP ( -- )
    s" cleanups-self.f" s" cleanups-self-out" CASE-PATHS
@@ -723,13 +723,13 @@ variable AWAY-KERNELS
    OUT poutu >str S\" cleaned\n" T$=
    poutu perru prc 0 EXPECT-RC ;
 
-\ The run row that holds CLEAN serves its declaration, the table being full.
+\ The run entry that holds CLEAN serves its declaration, the table being full.
 : CASE-BUILD-SELF-CHUNK ( -- )
    s" cleanups-self-chunk.f" s" cleanups-self-chunk-out" CASE-PATHS
    SELF-CLEAN-TEXT
    128 HOLDS-TEXT
    S\" ' CLEAN HOLD\n" TEXT+
-   s" a source that declares a run row's cleanup past the table is rejected" EXPECT-SPILL ;
+   s" a source that declares a run entry's cleanup past the table is rejected" EXPECT-SPILL ;
 
 : BODY ( -- )
    PREPARE

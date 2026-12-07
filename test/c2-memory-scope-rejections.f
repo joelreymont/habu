@@ -52,8 +52,8 @@ private
 
 : LAYOUT-STORED ( -- )
    s" a scheme cannot fill a layout buffer" T-LABEL
-   s" 4 LAYOUT-BUFFER C2-SCOPE-ROWS forall<p,[ R read-view<p,p,u8> -- S read-view<p,p,u8> | U -- U ]>"
-   70 s" error[E-BAD-STORAGE]: the type of `C2-SCOPE-ROWS` holds a scheme" s" " REPORTED? TTRUE
+   s" 4 LAYOUT-BUFFER C2-SCOPE-BUF forall<p,[ R read-view<p,p,u8> -- S read-view<p,p,u8> | U -- U ]>"
+   70 s" error[E-BAD-STORAGE]: the type of `C2-SCOPE-BUF` holds a scheme" s" " REPORTED? TTRUE
    s" a scheme cannot fill a deferred layout column" T-LABEL
    s" DEFER-LAYOUT-BUFFER C2-SCOPE-COLUMN forall<p,[ R read-view<p,p,u8> -- S read-view<p,p,u8> | U -- U ]>"
    70 s" error[E-BAD-STORAGE]: the type of `C2-SCOPE-COLUMN` holds a scheme" s" " REPORTED? TTRUE
@@ -67,17 +67,17 @@ private
    70 s\" \"code\":\"E-BAD-STORAGE\",\"message\":\"the type of `C2-XT-HOOKS` holds an `xt`, which no storage holds"
    s\" \"help\":\"declare `C2-XT-HOOKS` with a quotation type such as `[ n -- n ]` in place of `xt`" JSON-REPORTED? TTRUE
    s" a layout pointer type is rejected whole" T-LABEL
-   s" 4 LAYOUT-BUFFER C2-PTR-ROWS ^n"
-   70 s" error[E-BAD-STORAGE]: the type of `C2-PTR-ROWS` is no type a layout buffer can lay out" s" " REPORTED? TTRUE
+   s" 4 LAYOUT-BUFFER C2-PTR-BUF ^n"
+   70 s" error[E-BAD-STORAGE]: the type of `C2-PTR-BUF` is no type a layout buffer can lay out" s" " REPORTED? TTRUE
    s" DEFER-LAYOUT-BUFFER C2-PTR-COLUMN ^n"
    70 s" error[E-BAD-STORAGE]: the type of `C2-PTR-COLUMN` is no type a layout buffer can lay out" s" " REPORTED? TTRUE
    s" an xt layout buffer's help is the layout help" T-LABEL
-   s\" true REJECTION:JSON !\n4 LAYOUT-BUFFER C2-XT-ROWS xt"
-   70 s\" \"code\":\"E-BAD-STORAGE\",\"message\":\"the type of `C2-XT-ROWS` is no type a layout buffer can lay out"
-   s\" \"help\":\"give `C2-XT-ROWS` a declared family: a NEWTYPE or DEFTYPE with no arguments" JSON-REPORTED? TTRUE
+   s\" true REJECTION:JSON !\n4 LAYOUT-BUFFER C2-XT-BUF xt"
+   70 s\" \"code\":\"E-BAD-STORAGE\",\"message\":\"the type of `C2-XT-BUF` is no type a layout buffer can lay out"
+   s\" \"help\":\"give `C2-XT-BUF` a declared family: a NEWTYPE or DEFTYPE with no arguments" JSON-REPORTED? TTRUE
    s" a missing stored type is a named rejection" T-LABEL
-   s" 4 LAYOUT-BUFFER C2-NO-ROWS-TYPE"
-   70 s" error[E-BAD-STORAGE]: `C2-NO-ROWS-TYPE` has no type on its line" s" " REPORTED? TTRUE
+   s" 4 LAYOUT-BUFFER C2-NO-BUF-TYPE"
+   70 s" error[E-BAD-STORAGE]: `C2-NO-BUF-TYPE` has no type on its line" s" " REPORTED? TTRUE
    s" DEFER-LAYOUT-BUFFER C2-NO-COLUMN-TYPE"
    70 s" error[E-BAD-STORAGE]: `C2-NO-COLUMN-TYPE` has no type on its line" s" " REPORTED? TTRUE
    s" TYPED-VARIABLE C2-NO-SLOT-TYPE"
@@ -99,9 +99,9 @@ private
    70 s" error[E-BAD-STORAGE]: `C2-NL-SLOTS` has no type on its line" s" " REPORTED? TTRUE
    s\" DYNAMIC-BUFFER C2-NL-DYN\nn"
    70 s" error[E-BAD-STORAGE]: `C2-NL-DYN` has no type on its line" s" " REPORTED? TTRUE
-   s\" STRUCTURE c2row FIELD v n ;STRUCTURE\n4 LAYOUT-BUFFER C2-NL-ROWS\nc2row"
-   70 s" error[E-BAD-STORAGE]: `C2-NL-ROWS` has no type on its line" s" " REPORTED? TTRUE
-   s\" STRUCTURE c2row FIELD v n ;STRUCTURE\nDEFER-LAYOUT-BUFFER C2-NL-COLUMN\nc2row"
+   s\" STRUCTURE c2elem FIELD v n ;STRUCTURE\n4 LAYOUT-BUFFER C2-NL-BUF\nc2elem"
+   70 s" error[E-BAD-STORAGE]: `C2-NL-BUF` has no type on its line" s" " REPORTED? TTRUE
+   s\" STRUCTURE c2elem FIELD v n ;STRUCTURE\nDEFER-LAYOUT-BUFFER C2-NL-COLUMN\nc2elem"
    70 s" error[E-BAD-STORAGE]: `C2-NL-COLUMN` has no type on its line" s" " REPORTED? TTRUE
    s" a storage name on the next line is no name" T-LABEL
    s\" TYPED-VARIABLE\nC2-NL-NAMED n"
@@ -110,9 +110,9 @@ private
    70 s" error[E-BAD-STORAGE]: `TYPED-BUFFER` has no name on its line" s" " REPORTED? TTRUE
    s\" DYNAMIC-BUFFER\nC2-NL-DYN n"
    70 s" error[E-BAD-STORAGE]: `DYNAMIC-BUFFER` has no name on its line" s" " REPORTED? TTRUE
-   s\" STRUCTURE c2row FIELD v n ;STRUCTURE\n4 LAYOUT-BUFFER\nC2-NL-ROWS c2row"
+   s\" STRUCTURE c2elem FIELD v n ;STRUCTURE\n4 LAYOUT-BUFFER\nC2-NL-BUF c2elem"
    70 s" error[E-BAD-STORAGE]: `LAYOUT-BUFFER` has no name on its line" s" " REPORTED? TTRUE
-   s\" STRUCTURE c2row FIELD v n ;STRUCTURE\nDEFER-LAYOUT-BUFFER\nC2-NL-COLUMN c2row"
+   s\" STRUCTURE c2elem FIELD v n ;STRUCTURE\nDEFER-LAYOUT-BUFFER\nC2-NL-COLUMN c2elem"
    70 s" error[E-BAD-STORAGE]: `DEFER-LAYOUT-BUFFER` has no name on its line" s" " REPORTED? TTRUE ;
 
 public

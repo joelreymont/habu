@@ -3,7 +3,7 @@
 \ `variable` publishes `-- ^a` from its definer. The caller below declares
 \ `( -- )` for it - the effect the check hook infers from the seeded body
 \ "NAME create" when nothing publishes - so the file certifies only if the
-\ published row is missing or ignored.
+\ published entry is missing or ignored.
 
 package BCE
 variable CELL

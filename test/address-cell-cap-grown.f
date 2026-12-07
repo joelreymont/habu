@@ -1,5 +1,5 @@
 \ Grow past the fixed band without losing either old or new declarations, and
-\ run a linked program whose code cell `is` stored twice: it holds one row.
+\ run a linked program whose code cell `is` stored twice: it holds one entry.
 require src/core/exit-status.f
 require src/lib/string.f
 require src/lib/test/assert.f
@@ -12,20 +12,20 @@ require src/habu/address-cells.f
 
 package ADDRESS-CELL-CAP-GROWN
 
-75900 constant ROW-N
-create SLOTS ROW-N cells allot
+75900 constant ENTRY-N
+create SLOTS ENTRY-N cells allot
 variable BASE-N
 
-: ROWS ( -- n ) ADDRESS-CELLS:LIVE-SPAN nip ;
+: ENTRIES ( -- n ) ADDRESS-CELLS:LIVE-SPAN nip ;
 
 : GROWN ( -- )
-   ROWS dup BASE-N !
-   ROW-N >= if s" address-cell-growth: fixture has no new rows" EXIT-STATUS:FAILURE die then
-   ROW-N BASE-N @ - 0 ?do SLOTS i cells + ptr-cell-mark loop
-   ROWS ROW-N T=
+   ENTRIES dup BASE-N !
+   ENTRY-N >= if s" address-cell-growth: fixture has no new entries" EXIT-STATUS:FAILURE die then
+   ENTRY-N BASE-N @ - 0 ?do SLOTS i cells + ptr-cell-mark loop
+   ENTRIES ENTRY-N T=
    SLOTS ptr-cell-mark
-   SLOTS ROW-N BASE-N @ - 1- cells + ptr-cell-mark
-   ROWS ROW-N T= ;
+   SLOTS ENTRY-N BASE-N @ - 1- cells + ptr-cell-mark
+   ENTRIES ENTRY-N T= ;
 
 PATH-CAP BUFFER: DIR  variable DIR-U
 PATH-CAP BUFFER: PATH

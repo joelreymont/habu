@@ -392,7 +392,7 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    s" E-MISMATCH" s" +" 1 8 7 8 FX-PATH$ FX$ TOP-AT ;
 
 : TEST-TOP-PRIVATE ( -- )
-   s" a top-level call of a primitive whose rows are private is undefined" T-LABEL
+   s" a top-level call of a primitive whose entries are private is undefined" T-LABEL
    SB-RESET
    s" 0 execute-floor drop" SB-APPEND LF+
    s" top-private.f" FIXTURE!
@@ -402,7 +402,7 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    0 s" message" s" cannot find word `execute-floor`" FIELD= ;
 
 : TEST-TOP-PRIVATE-TICK ( -- )
-   s" a top-level tick of a primitive whose rows are private is undefined to the verifier" T-LABEL
+   s" a top-level tick of a primitive whose entries are private is undefined to the verifier" T-LABEL
    SB-RESET
    s" ' patch32 drop" SB-APPEND LF+
    s" top-private-tick.f" FIXTURE!
@@ -774,7 +774,7 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
 
 \ The fixture's one rejection, E-PARSES-DECL at TOK, under the check and under
 \ --verify-only.
-: ROW-REJECTED ( str n n n n -- )
+: DECL-REJECTED ( str n n n n -- )
    {: tok:str line:n col:n bs:n be:n :}
    s" " CHECK
    GJA-LINE# @ 1 T=
@@ -786,39 +786,39 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    0 tok line col bs be FX-PATH$ CANON$ FX$ AT-IN ;
 
 : TEST-PARSES-REJECT ( -- )
-   s" a parses: row naming an undefined word" T-LABEL
+   s" a parses: declaration naming an undefined word" T-LABEL
    SB-RESET
    s" parses: NOPE 1" SB-APPEND LF+
    s" parses-undefined.f" FIXTURE!
-   s" NOPE" 1 9 8 12 ROW-REJECTED
-   s" a parses: row with a negative count" T-LABEL
+   s" NOPE" 1 9 8 12 DECL-REJECTED
+   s" a parses: declaration with a negative count" T-LABEL
    SB-RESET
    s" parses: W -1" SB-APPEND LF+
    s" parses-count.f" FIXTURE!
-   s" W" 1 9 8 9 ROW-REJECTED ;
+   s" W" 1 9 8 9 DECL-REJECTED ;
 
-\ A rejected `generates:` row is the verifier's own packet.
+\ A rejected `generates:` declaration is the verifier's own packet.
 : TEST-GENERATES ( -- )
-   s" a generates: row naming no word" T-LABEL
+   s" a generates: declaration naming no word" T-LABEL
    SB-RESET
    s" : OK1 ( n -- n )" SB-APPEND LF+
    s"    1 + ;" SB-APPEND LF+
-   92 SB-APPEND-C s"  a row for a word nothing defines" SB-APPEND LF+
+   92 SB-APPEND-C s"  a declaration for a word nothing defines" SB-APPEND LF+
    s" generates:  NOWHERE ( -- n )" SB-APPEND LF+
    s" generates.f" FIXTURE!
    s" " CHECK
    GJA-LINE# @ 1 T=
-   0 s" NOWHERE" 4 13 73 80 AT
+   0 s" NOWHERE" 4 13 81 88 AT
    s" --all-errors" CHECK
    GJA-LINE# @ 1 T=
-   0 s" NOWHERE" 4 13 73 80 AT
+   0 s" NOWHERE" 4 13 81 88 AT
    s" --verify-only" CHECK
-   0 s" NOWHERE" 4 13 73 80 FX-PATH$ CANON$ FX$ AT-IN ;
+   0 s" NOWHERE" 4 13 81 88 FX-PATH$ CANON$ FX$ AT-IN ;
 
-\ A row on a word that reads no name after it is rejected: kept, it makes the
-\ pre-pass take the token after the call of GEN as the made word.
+\ A declaration on a word that reads no name after it is rejected: kept, it
+\ makes the pre-pass take the token after the call of GEN as the made word.
 : TEST-GENERATES-READS-NONE ( -- )
-   s" a generates: row on a word that reads no name" T-LABEL
+   s" a generates: declaration on a word that reads no name" T-LABEL
    SB-RESET
    s" : GEN ( -- ) s" SB-APPEND 34 SB-APPEND-C
    s"  : MADE ( -- ) ;" SB-APPEND 34 SB-APPEND-C s"  evaluate-closed ;" SB-APPEND LF+
@@ -837,9 +837,9 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    0 s" code" s" E-GENERATES-DECL" FIELD=
    0 s" GEN" 2 12 62 65 FX-PATH$ CANON$ FX$ AT-IN ;
 
-\ The row's registrar resolves its name as a use does.
+\ The declaration's registrar resolves its name as a use does.
 : TEST-GENERATES-SHADOW ( -- )
-   s" a generates: row naming that shared name" T-LABEL
+   s" a generates: declaration naming that shared name" T-LABEL
    SB-RESET
    s" : SHADE ( -- ) ;" SB-APPEND LF+
    s" package P" SB-APPEND LF+
@@ -1997,8 +1997,8 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    text SB-APPEND LF+
    name FIXTURE! ;
 
-\ MK-FIXTURE whose row bounds MK's call to the name it reads, so the check goes
-\ on after it.
+\ MK-FIXTURE whose parses: declaration bounds MK's call to the name it reads,
+\ so the check goes on after it.
 : MADE-FIXTURE ( str str -- )
    {: text:str name:str :}
    s" : MK ( -- ) create ; parses: MK 1" text name MK-FIXTURE ;
@@ -2418,14 +2418,14 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    GJA-LINE# @ 3 T=
    2 s" !" 5 48 140 141 LEFT-AT
    s" " 0 LOADED
-   s" a row for a body left at a call" T-LABEL
+   s" a declaration for a body left at a call" T-LABEL
    REG-LINES
    s" parses: REG 1" SB-APPEND LF+
-   s" record-parses-row.f" FIXTURE!
+   s" record-parses-decl.f" FIXTURE!
    3 s" E-PARSES-DECL" s" REG" s" :6:9" 6 9 132 135 REJECTED-BOTH
    REG-LINES
    s" generates: REG ( -- )" SB-APPEND LF+
-   s" record-generates-row.f" FIXTURE!
+   s" record-generates-decl.f" FIXTURE!
    3 s" E-GENERATES-DECL" s" REG" s" :6:12" 6 12 135 138 REJECTED-BOTH
    s" quotations that call a body left at a call" T-LABEL
    REG-LINES
@@ -3573,7 +3573,7 @@ HB-TARGET-LINUX? 0= [if]
 
 \ The load knows no `EPRIM:`, so it rejects the fixture at it: p is the
 \ record's place after the path, through its marked source line.
-: ROW-LOADED ( str -- ) {: p:str :}
+: ENTRY-LOADED ( str -- ) {: p:str :}
    s" error[E-UNDEFINED]" 70 LOADED
    SB-RESET
    S\" error[E-UNDEFINED]: cannot find word `EPRIM:`\n --> " SB-APPEND
@@ -3582,17 +3582,18 @@ HB-TARGET-LINUX? 0= [if]
    SB-APPEND
    GT-ERR$ SB$ T$= ;
 
-\ The check rejects a program's well-formed row at its opener, as the load does.
-: TEST-PRIM-ROW ( -- )
-   s" a primitive row in a program file, at its opener" T-LABEL
+\ The check rejects a program's well-formed primitive entry at its opener, as
+\ the load does.
+: TEST-PRIM-ENTRY ( -- )
+   s" a primitive entry in a program file, at its opener" T-LABEL
    SB-RESET
-   s" \ a row" SB-APPEND LF+
+   s" \ an entry" SB-APPEND LF+
    s"   EPRIM: FOO PE-N EPRIM;" SB-APPEND LF+
-   s" program-row.f" FIXTURE!
+   s" program-entry.f" FIXTURE!
    s" --verify-only" CHECK
    0 s" code" s" E-UNDEFINED" FIELD=
-   0 s" EPRIM:" 2 3 10 16 FX-PATH$ CANON$ FX$ AT-IN
-   S\" :2:3\n  |\n2 |   EPRIM: FOO PE-N EPRIM;\n  |   ^^^^^^ not found\n" ROW-LOADED ;
+   0 s" EPRIM:" 2 3 13 19 FX-PATH$ CANON$ FX$ AT-IN
+   S\" :2:3\n  |\n2 |   EPRIM: FOO PE-N EPRIM;\n  |   ^^^^^^ not found\n" ENTRY-LOADED ;
 
 \ A declaration piped to hb with no file argument is rejected at its token in
 \ `<input>`, as the file's bytes place it, naming no word.
@@ -3775,8 +3776,8 @@ HB-TARGET-LINUX? 0= [if]
 \ caller: its tick is admitted, and a call to it fails its check in source
 \ order, after a signature that does not parse and an earlier failing check. A
 \ name nothing defines is still the load's compiler's to reject, before any
-\ check. --verify-only does not run MK: with no row the call may read any of
-\ the rest, and --verify-only discovers nothing after it.
+\ check. --verify-only does not run MK: with no parses: declaration the call
+\ may read any of the rest, and --verify-only discovers nothing after it.
 : TEST-MADE ( -- )
    s" a ticked word a create caller made" T-LABEL
    s" : X ( -- ) ['] MADE drop ; X" s" made-tick.f" MADE-FIXTURE
@@ -3812,7 +3813,7 @@ HB-TARGET-LINUX? 0= [if]
    s" that signature, a call of MADE and a word nothing defines" T-LABEL
    s" : X ( -- zz ) MADE NOPE ;" s" made-call-nope.f" MADE-FIXTURE
    s" E-UNDEFINED" s" :3:20" 70 LOADED-AT
-   s" that signature and a call of MADE, with no row for MK" T-LABEL
+   s" that signature and a call of MADE, with no parses: declaration for MK" T-LABEL
    s" : MK ( -- ) create ;" s" : X ( -- zz ) MADE ;" s" made-stop.f" MK-FIXTURE
    s" E-UNKNOWN-SIGNATURE-TYPE" s" zz" 3 10 38 40 RUN-REJECTED-AT
    s" --verify-only" 1 CHECK-EXIT
@@ -3931,7 +3932,7 @@ HB-TARGET-LINUX? 0= [if]
 \ A postponed immediate runs when the word runs, so the word that postpones
 \ it reads what it reads.
 : TEST-IMM-POSTPONED ( -- )
-   s" a postponed reading immediate with no parses: row" T-LABEL
+   s" a postponed reading immediate with no parses: declaration" T-LABEL
    PP-LINES
    s" : P ( -- ) M x ;" SB-APPEND LF+
    s" imm-pp-unread.f" FIXTURE!
@@ -3939,7 +3940,7 @@ HB-TARGET-LINUX? 0= [if]
    s" --verify-only" PP-UNREAD
    s" E-UNMODELED-IMMEDIATE" s" :4:12" 70 LOADED-AT
    GT-ERR$ s" reads the source after it" STR:CONTAINS? TTRUE
-   s" a postponed reading immediate with its parses: row" T-LABEL
+   s" a postponed reading immediate with its parses: declaration" T-LABEL
    PP-LINES
    s" parses: M 1" SB-APPEND LF+
    s" : P ( -- ) M x ;" SB-APPEND LF+
@@ -3984,7 +3985,7 @@ HB-TARGET-LINUX? 0= [if]
 
 \ An immediate reads what the words it ticks and executes read.
 : TEST-IMM-TICKED ( -- )
-   s" an immediate executing a ticked reading word, with no parses: row" T-LABEL
+   s" an immediate executing a ticked reading word, with no parses: declaration" T-LABEL
    TK-LINES
    s" : P ( -- n ) V a 5 ;" SB-APPEND LF+
    s" P ." SB-APPEND LF+
@@ -3993,7 +3994,7 @@ HB-TARGET-LINUX? 0= [if]
    s" --verify-only" TK-UNREAD
    s" E-UNMODELED-IMMEDIATE" s" :3:14" 70 LOADED-AT
    GT-ERR$ s" reads the source after it" STR:CONTAINS? TTRUE
-   s" an immediate executing a ticked reading word, with its parses: row" T-LABEL
+   s" an immediate executing a ticked reading word, with its parses: declaration" T-LABEL
    TK-LINES
    s" parses: V 1" SB-APPEND LF+
    s" : P ( -- n ) V a 5 ;" SB-APPEND LF+
@@ -4111,7 +4112,7 @@ HB-TARGET-LINUX? 0= [if]
 
 \ A deferred word's type states what the words set in it may do: setting it to
 \ a reader its type does not state is rejected where it is kept, and a
-\ `parses:` row on the immediate that calls it does not admit it.
+\ `parses:` declaration on the immediate that calls it does not admit it.
 : TEST-IMM-DEFERRED-CALL ( -- )
    s" an immediate calling a deferred word set to a reader its type does not state" T-LABEL
    DC-LINES
@@ -4122,7 +4123,7 @@ HB-TARGET-LINUX? 0= [if]
    s" --verify-only" CHECK  GJA-LINE# @ 2 T=  0 DC-KEPT
    1 s" code" s" E-UNDEFINED" FIELD=  1 s" a" 6 16 114 115 AT
    s" E-MISMATCH" s" :3:20" 70 LOADED-AT
-   s" the same, with a parses: row on the immediate" T-LABEL
+   s" the same, with a parses: declaration on the immediate" T-LABEL
    DC-LINES
    s" parses: V 1" SB-APPEND LF+
    s" : P ( -- n ) V a 5 ;" SB-APPEND LF+
@@ -4219,9 +4220,9 @@ HB-TARGET-LINUX? 0= [if]
    k s" message" s" checks nothing after it" FIELD-HAS ;
 
 \ A deferral's help names what lifts its cause; one with no known cause keeps the
-\ general text, and a parsing word its row bounds has no help.
+\ general text, and a parsing word its parses: declaration bounds has no help.
 : TEST-DEFER-SUGGEST ( -- )
-   s" a top-level parsing word with no parses: row" T-LABEL
+   s" a top-level parsing word with no parses: declaration" T-LABEL
    SB-RESET
    s" : PN ( -- ) parse-name drop ;" SB-APPEND LF+
    s" PN foo" SB-APPEND LF+
@@ -4235,7 +4236,7 @@ HB-TARGET-LINUX? 0= [if]
    s" : Y ( -- n ) ;" SB-APPEND LF+
    s" defer-defer.f" FIXTURE!
    0 s" D" s" call `D` from a definition" STOP-SUGGESTS
-   s" a top-level parsing word its parses: row bounds" T-LABEL
+   s" a top-level parsing word its parses: declaration bounds" T-LABEL
    SB-RESET
    s" : PN ( -- ) parse-name drop ;" SB-APPEND LF+
    s" parses: PN 1" SB-APPEND LF+
@@ -4243,7 +4244,7 @@ HB-TARGET-LINUX? 0= [if]
    s" : Y ( -- ) NOPE ;" SB-APPEND LF+
    s" defer-parses.f" FIXTURE!
    70 0 s" PN" s" " DEFER-SUGGESTS
-   s" a renderer no generates: row declares" T-LABEL
+   s" a renderer no generates: declaration declares" T-LABEL
    GEN-LINES
    s" : Y ( -- ) NOPE ;" SB-APPEND LF+
    s" defer-renderer.f" FIXTURE!
@@ -4524,7 +4525,8 @@ HB-TARGET-LINUX? 0= [if]
 
 \ A does> clause that walks no token and fails its end-of-body check is
 \ rejected at its closing `;`, on that token's own line and bytes. The parses:
-\ row then names a rejected word, a second packet only --all-errors gives.
+\ declaration then names a rejected word, a second packet only --all-errors
+\ gives.
 : TEST-EMPTY-CLAUSE ( -- )
    s" an empty does> clause rejected at its ;" T-LABEL
    s" : MYK ( n -- ) create drop does> ( -- ) ;" s" empty-clause.f" LINE-FIXTURE
@@ -4537,7 +4539,7 @@ HB-TARGET-LINUX? 0= [if]
    s" empty-clause-lines.f" FIXTURE!
    s" E-MISMATCH" s" ;" 3 3 44 45 REJECTED-AT
    s" E-MISMATCH" s" :3:3" 70 LOADED-AT
-   s" an empty does> clause of a definer with a parses: row" T-LABEL
+   s" an empty does> clause of a definer with a parses: declaration" T-LABEL
    s" : MK ( n -- ) create , does> ( -- ) ; parses: MK 1" s" empty-clause-parses.f" LINE-FIXTURE
    s" " CHECK
    s" E-MISMATCH" REJECTED-AS
@@ -5077,11 +5079,11 @@ HB-TARGET-LINUX? 0= [if]
    s" E-SEALED-PACKAGE" REJECTED-AS
    0 s" SP2:A" 10 8 134 139 AT ;
 
-\ The source scan records Q-ONE's parses: row inside a checker scope that
-\ rolls back; Q-TWO takes the symbol id it retired, and the restore dropped the
-\ row, so Q-TWO is rejected as never declared.
+\ The source scan records Q-ONE's parses: declaration inside a checker scope
+\ that rolls back; Q-TWO takes the symbol id it retired, and the restore dropped
+\ the declaration, so Q-TWO is rejected as never declared.
 : TEST-STALE-PARSES ( -- )
-   s" a parses: row made in a scope that rolls back" T-LABEL
+   s" a parses: declaration made in a scope that rolls back" T-LABEL
    SB-RESET
    s" require src/habu/verify-source.f" SB-APPEND LF+
    s" : Q-SCAN ( -- )" SB-APPEND LF+
@@ -5289,7 +5291,7 @@ HB-TARGET-LINUX? 0= [if]
    TEST-MALFORMED-RECORD
    TEST-MALFORMED-LOAD
    TEST-BAD-ESCAPE
-   TEST-PRIM-ROW
+   TEST-PRIM-ENTRY
    TEST-ESCAPED-PATH
    TEST-REJECTION-ORDER
    TEST-REPAIR-FOLLOWS

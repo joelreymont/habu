@@ -1,4 +1,4 @@
-\ load-graph.f - the load graph of the registry's rows: every file a row loads
+\ load-graph.f - the load graph of the registry's tests: every file a test loads
 \ and every file those load, each read once and named by its canonical path,
 \ with the imports and launches it makes.
 
@@ -116,9 +116,9 @@ variable PROBE
    [: REF ;] LOAD-REFS:EACH
    EDGE-N @ id EDGE-OFF @ - id EDGE-CNT ! ;
 
-\ A file a row loads; a path that names no file is not read.
-: ROW-FILE ( n bool str -- )
-   {: row:n entry:bool s:str :}
+\ A file a test loads; a path that names no file is not read.
+: TEST-FILE ( n bool str -- )
+   {: idx:n entry:bool s:str :}
    s FS:FILE? if s SOURCE-ROOT:CANONICAL drop INTERN drop then ;
 
 public
@@ -128,7 +128,7 @@ public
 \ TEST:ONLY choice are complete, before the readers below.
 : READ ( -- )
    GRAPH-RESET
-   [: ROW-FILE ;] TEST:VISIT-LOAD-FILES
+   [: TEST-FILE ;] TEST:VISIT-LOAD-FILES
    0 begin dup FILE-N @ < while dup SCAN 1+ repeat drop ;
 
 \ A file's loads are EDGE-COUNT consecutive edges from EDGE-FIRST, in source

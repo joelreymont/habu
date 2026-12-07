@@ -19,7 +19,7 @@ create SLOTS BOOT-CAP 1+ cells allot
    remaining 0 ?do SLOTS i cells + ptr-cell-mark loop
    s" address-cell-oom: ready" type cr
    LIMIT-AS!
-   \ Existing exact duplicates need no row or index allocation at capacity.
+   \ Existing exact duplicates need no entry or index allocation at capacity.
    SLOTS ptr-cell-mark
    SLOTS remaining 1- cells + ptr-cell-mark
    LIVE-SPAN nip BOOT-CAP <> if

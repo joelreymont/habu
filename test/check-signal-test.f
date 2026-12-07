@@ -337,7 +337,7 @@ PROCESS:NO-FD FEED-WR !
    GONE? TTRUE ;
 
 \ check.f answers a stop after its run however the run ended, and a rejected
-\ program ends before any child is started: its capture row names pid 0, and a
+\ program ends before any child is started: its capture record names pid 0, and a
 \ kill of pid 0 kills check.f's own process group. SIGTERM lands while check.f
 \ reads its program, so it answers once the program is rejected. Nothing under
 \ check.f could open a FIFO: this case makes none and asserts check.f's status.

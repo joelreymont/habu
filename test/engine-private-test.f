@@ -73,7 +73,7 @@ s\" : EPV-TWO ( -- n ) 2 ;\ns\q EPV-TWO\q s\q -- n n\q trust-decl\n: EPV-USE ( -
    s" error[E-UNDEFINED]: cannot find word `trust-decl`" ENGINE-PRIVATE:TCE-REJECTS
 s\" : EPV-ONE ( -- n ) 1 ;\ns\q EPV-ONE\q s\q -- n n\q trust-raw"
    s" error[E-UNDEFINED]: cannot find word `trust-raw`" ENGINE-PRIVATE:TCE-REJECTS
-s\" : EPV-ROW ( -- bool ) s\q EPV-ONE\q s\q -- n n\q CHECK:TRUST-DECLARED ;"
+s\" : EPV-TRUST ( -- bool ) s\q EPV-ONE\q s\q -- n n\q CHECK:TRUST-DECLARED ;"
    s" error[E-UNDEFINED]: cannot find word `CHECK:TRUST-DECLARED`" ENGINE-PRIVATE:TCE-REJECTS
 
 \ TRUST-DECL's registrar and its outcome probes are private too.
@@ -90,12 +90,12 @@ s" : MYAR ( n -- n ) drop 0 ; : SETIT ( -- ) ['] MYAR is TFAM-ARITY-XT ;"
 s" : MYPRE ( ^u8 n -- ) 2drop ; : SETIT ( -- ) ['] MYPRE is TYPE-DECL:TDECL-NAME-PREFLIGHT-XT ;"
    s" error[E-UNDEFINED]: `TYPE-DECL:TDECL-NAME-PREFLIGHT-XT` names no word" ENGINE-PRIVATE:TCE-REJECTS
 
-\ A program states a primitive row for its own word, so a caller is checked
+\ A program states a primitive entry for its own word, so a caller is checked
 \ against an effect the definition does not have.
 s\" : FOOB ( -- n ) 1 ;  s\q FOOB\q CHECK:PRIM-OPEN 8 CHECK:PRIM-ATOM 2 CHECK:PRIM-ATOM s\q \q true false CHECK:PRIM-CLOSE  : T2 ( -- n ) FOOB ;"
    s" error[E-UNDEFINED]: cannot find word `CHECK:PRIM-OPEN`" ENGINE-PRIVATE:TCE-REJECTS
 
-\ A program ends the primitive rows.
+\ A program ends the primitive entries.
 s" CHECK:PRIMS-END"
    s" error[E-UNDEFINED]: cannot find word `CHECK:PRIMS-END`" ENGINE-PRIVATE:TCE-REJECTS
 
@@ -107,7 +107,7 @@ s\" : FOOB ( -- n ) 1 ; s\q FOOB\q s\q -- n n\q TRUST : T ( -- n ) FOOB + ;"
 s" ' CHECKER-RESOLVE:EACH-VISIBLE drop"
    s" error[E-UNDEFINED]: cannot find word `CHECKER-RESOLVE:EACH-VISIBLE`" ENGINE-PRIVATE:TCE-REJECTS
 
-\ A tick of a primitive whose rows are other packages' private ones is
+\ A tick of a primitive whose entries are other packages' private ones is
 \ undefined, as its call is.
 s" ' patch32 drop"
    s" error[E-UNDEFINED]: cannot find word `patch32`" ENGINE-PRIVATE:TCE-REJECTS

@@ -15,7 +15,7 @@ private
 
 2 LAYOUT-BUFFER BUF lvg-outer
 
-\ The forged rows need a raw cell view of the checked buffer.
+\ The forged elements need a raw cell view of the checked buffer.
 CAST: RAW ( ^lvg-outer -- ^n )
 
 : SET ( n n n -- )

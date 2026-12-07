@@ -1,7 +1,7 @@
-\ e2e-tree.f - a scratch source tree for an end-to-end row: the checkout's src/
-\ and tools/ linked in, a test/ directory for the sources the row copies, and
-\ children run in it with their stdout, stderr and exit code kept for the
-\ row's asserts and logs. Rows share it; a row passes the engine each child runs,
+\ e2e-tree.f - a scratch source tree for an end-to-end test: the checkout's
+\ src/ and tools/ linked in, a test/ directory for the sources the test copies,
+\ and children run in it with their stdout, stderr and exit code kept for the
+\ test's asserts and logs. Tests share it; a test passes the engine each child runs,
 \ the engine under test (ENGINE-CANDIDATE:PATH$) or an image it saved in the tree.
 
 require src/lib/test/assert.f

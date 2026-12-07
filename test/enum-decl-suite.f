@@ -1,6 +1,6 @@
 \ enum-decl-suite.f - behavior and rollback suite for the ENUM declaration front
 \ end, driven through the global `ENUM`. It asserts reject codes, rendered
-\ diagnostics, field-row counts and the generated constructors.
+\ diagnostics, field counts and the generated constructors.
 
 require src/core/exit-status.f
 require src/habu/verify-source.f
@@ -798,7 +798,7 @@ s" Zed" s" name must be a lowercase tail" DECL-DIAG:CAUSE? TTRUE
 DECL-DIAG:OFF
 
 \ 22j. A reason explained in a text that throws is taken back with it, so
-\      storage laid over its row is never walked as a reason.
+\      storage laid over its entry is never walked as a reason.
 package enum-reason-test
 : ED-ONE ( -- ) s" reason one" s" fix one" 990001 DECL-REJECT:EXPLAIN ;
 : ED-FILL ( n -- ) 0 ?do 777 , loop ;

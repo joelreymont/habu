@@ -72,18 +72,18 @@ EXPORT REPLACE-R-CALLBACK
    s" a nested owner cannot bind a view ALLOC returned" T-LABEL
    s" : C2OP-NEST-INIT ( mut-view<p,i,C2-MEM:root<a>,init<i,C2-MEM:owner-state>> -- mut-view<p,i,C2-MEM:root<a>,init<i,C2-MEM:owner-state>> ) C2-MEM:BIND C2-MEM:UNBIND ; : C2OP-ODD-INIT ( mut-view<p,i,C2-MEM:root<a>,init<i,C2-MEM:owner-state>> -- mut-view<p,i,C2-MEM:root<a>,init<i,C2-MEM:owner-state>> ) C2-MEM:BIND C2-MEM:OWNER-SIZE C2-MEM:ALLOC C2-MEM:SEED-OWNER [: C2OP-NEST-INIT ;] C2-MEM:WITH-INIT C2-MEM:PUBLISH drop C2-MEM:UNBIND ; : C2OP-ODD-ROOT ( mut-view<p,p,C2-MEM:root<a>,u8> -- mut-view<p,p,C2-MEM:root<a>,u8> ) C2-MEM:SEED-OWNER [: C2OP-ODD-INIT ;] C2-MEM:WITH-INIT ; C2-MEM:OWNER-SIZE [: C2OP-ODD-ROOT ;] C2-MEM:WITH-MUT"
    70 s" error[E-MISMATCH]: the callback takes a `C2-MEM:root<a>` view, and the view given has another region" SUBJECT:REJECTED? TTRUE
-   s" a trusted row cannot forge a root region" T-LABEL
+   s" a trusted word cannot forge a root region" T-LABEL
    s" TRUSTED: C2OP-FORGE-ROOT ( mut-view<p,p,a,u8> -- mut-view<p,p,C2-MEM:root<a>,u8> ) ;"
    70 s" it gives a `C2-MEM:root<a>` view no input supplies" SUBJECT:REJECTED? TTRUE
-   s" a defer row cannot forge a root region" T-LABEL
+   s" a defer cannot forge a root region" T-LABEL
    s" defer C2OP-FORGE-DEFER ( mut-view<p,p,a,u8> -- mut-view<p,p,C2-MEM:root<a>,u8> )"
    70 s" it gives a `C2-MEM:root<a>` view no input supplies" SUBJECT:REJECTED? TTRUE
-   s" a root region the row hands its callback is not supplied" T-LABEL
+   s" a root region the word hands its callback is not supplied" T-LABEL
    s" TRUSTED: C2OP-FORGE-Q ( mut-view<p,p,a,u8> [ mut-view<p,p,C2-MEM:root<a>,u8> -- ] -- mut-view<p,p,C2-MEM:root<a>,u8> ) drop ;"
    70 s" take the `C2-MEM:root<a>` view as an input: only `C2-MEM:WITH-MUT` makes one" SUBJECT:REJECTED? TTRUE
    s" a callback's output supplies a root region" T-LABEL
    s" : C2OP-ROOT-Q ( [ -- mut-view<p,p,C2-MEM:root<a>,u8> ] -- mut-view<p,p,C2-MEM:root<a>,u8> ) execute ;" 0 SUBJECT:EXITED? TTRUE
-   s" a row cannot lend its callback a root region it was not given" T-LABEL
+   s" a word cannot lend its callback a root region it was not given" T-LABEL
    s" TRUSTED: C2OP-LEND-ROOT ( mut-view<p,p,a,u8> [ mut-view<p,p,C2-MEM:root<a>,u8> -- ] -- ) drop drop ;"
    70 s" it gives a `C2-MEM:root<a>` view no input supplies" SUBJECT:REJECTED? TTRUE
    s" a record's callback field supplies no root region" T-LABEL

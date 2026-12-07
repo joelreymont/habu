@@ -75,7 +75,7 @@ private
    s" declaring the address it used to claim is rejected at the token" T-LABEL
    [: LOAD-PTR-A ;] 70 TTHROWSQ
 
-   s" and so is any other output - the row states an effect, not a wildcard" T-LABEL
+   s" and so is any other output - the entry states an effect, not a wildcard" T-LABEL
    [: LOAD-N ;] 70 TTHROWSQ
 
    s" the definer half src/core/enums.f ENUM+ ships balances" T-LABEL
@@ -113,11 +113,11 @@ private
    s" CAX-B7" NDICT:SPELL-ARITY {: b7in:n b7out:n :}
    b7in 0 T=  b7out 1 T= ;
 
-\ A signed body never reads the row (src/core/checker.f DEFINER-TOK models
-\ `create` before TRY-PRIMS in DO-TOK). Its readers ask the effect store by
+\ A signed body never reads the primitive entry (src/core/checker.f DEFINER-TOK
+\ models `create` before TRY-PRIMS in DO-TOK). Its readers ask the effect store by
 \ name: inference for an unsigned body, and src/compiler/native/dict.f
 \ NDICT:SPELL-ARITY.
-\ A body with no declared signature reaches the primitive row, the leg
+\ A body with no declared signature reaches the primitive entry, the leg
 \ DEFINER-TOK does not shadow, and its inferred effect is recorded under its
 \ name for every later caller.
 : INFER-MK ( -- )       s" : CAX-MK create ;" evaluate-closed ;
@@ -138,7 +138,7 @@ private
    s" CAX-C2 CAX-C2-CELL 8 allot  7 CAX-C2-CELL !  CAX-C2-CELL @" TEST-EVAL:N 7 T= ;
 
 \ `variable` and `constant` are parser-only keywords, rejected in colon bodies
-\ through E-UNDEFINED. `variable` needs no primitive row: its hook body uses
+\ through E-UNDEFINED. `variable` needs no primitive entry: its hook body uses
 \ `create`.
 \ `variable` and `constant` are parser-only defining keywords: the engine cannot
 \ compile either spelling in a colon body. Exercise the production source

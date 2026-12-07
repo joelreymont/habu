@@ -4,9 +4,9 @@
 \ allocates at load and keeps, so the builder has that address mapped wherever
 \ it lands: once a byte past a cell boundary, an undeclared window that is not
 \ cell-aligned, and once at a boundary, an aligned undeclared window. Each copy
-\ is the text of an ERROR:CODE row, which points at it. Bytes are not an
+\ is the text of an ERROR:CODE entry, which points at it. Bytes are not an
 \ address by type, so the build succeeds and the application runs and exits 0.
-\ MAIN does not read the rows; the build keeps them all the same.
+\ MAIN does not read the entries; the build keeps them all the same.
 \ The second subject stores a dictionary-record address in a declared DATA
 \ cell laid with `allot`. The record lies outside hb's data and the build's
 \ space, so the linker rejects the file's object, which cannot name it.
@@ -528,9 +528,9 @@ variable G-IMAGE-U
 \ A sum's cell is an address cell when any variant puts an address in it, so `some` of a variable's address in an
 \ `option<^n>`, whose first variant is `none`, is relocated, and `none` stored over a heap address leaves a null.
 : OPTION-LIB$ ( -- str )
-   S\" require src/lib/adt/option.f\nrequire src/lib/memory.f\nvariable PT-CELL\n42 PT-CELL !\n1 TYPED-BUFFER PT-ROW option<^n>\nPT-CELL OPTION:SOME 0 PT-ROW !\n1 TYPED-BUFFER HEAP-ROW option<^n>\n1 >COUNT MEM-ALLOC-CELLS OPTION:SOME 0 HEAP-ROW !\nOPTION:NONE 0 HEAP-ROW !\n" ;
+   S\" require src/lib/adt/option.f\nrequire src/lib/memory.f\nvariable PT-CELL\n42 PT-CELL !\n1 TYPED-BUFFER PT-BUF option<^n>\nPT-CELL OPTION:SOME 0 PT-BUF !\n1 TYPED-BUFFER HEAP-BUF option<^n>\n1 >COUNT MEM-ALLOC-CELLS OPTION:SOME 0 HEAP-BUF !\nOPTION:NONE 0 HEAP-BUF !\n" ;
 : OPTION-MAIN$ ( -- str )
-   S\" require lib.f\n: SHOW ( option<^n> -- ) MATCH option none OF 1 . ENDOF some OF @ . ENDOF ;MATCH ;\n: MAIN ( -- ) 0 PT-ROW @ SHOW  0 HEAP-ROW @ SHOW ;\n" ;
+   S\" require lib.f\n: SHOW ( option<^n> -- ) MATCH option none OF 1 . ENDOF some OF @ . ENDOF ;MATCH ;\n: MAIN ( -- ) 0 PT-BUF @ SHOW  0 HEAP-BUF @ SHOW ;\n" ;
 
 : OPTION-CASE ( -- )
    s" option" CASE-OPEN
@@ -547,16 +547,16 @@ variable G-IMAGE-U
 \ A heap address in an `option<^n>` is rejected.
 : HEAP-CASE ( -- )
    s" heap" CASE-OPEN
-   S\" require src/lib/adt/option.f\nrequire src/lib/memory.f\n1 TYPED-BUFFER HEAP-ROW option<^n>\n1 >COUNT MEM-ALLOC-CELLS OPTION:SOME 0 HEAP-ROW !\n"
-   S\" require lib.f\n: MAIN ( -- ) 0 HEAP-ROW @ MATCH option none OF 1 . ENDOF some OF @ . ENDOF ;MATCH ;\n"
+   S\" require src/lib/adt/option.f\nrequire src/lib/memory.f\n1 TYPED-BUFFER HEAP-BUF option<^n>\n1 >COUNT MEM-ALLOC-CELLS OPTION:SOME 0 HEAP-BUF !\n"
+   S\" require lib.f\n: MAIN ( -- ) 0 HEAP-BUF @ MATCH option none OF 1 . ENDOF some OF @ . ENDOF ;MATCH ;\n"
    ADDRESS-REJECTED ;
 
 \ A build lays a deferred buffer's region apart from its block, so the block reaches it through a marked address
 \ cell: bound and filled at top level, the region's address cell is relocated and its number kept.
 : DEFER-LIB$ ( -- str )
-   S\" STRUCTURE dfcell FIELD p ^n FIELD x n ;STRUCTURE\nvariable DF-CELL\n42 DF-CELL !\nDEFER-LAYOUT-BUFFER DF-ROW dfcell\n3 DF-ROW-BIND\nDF-CELL 7 DFCELL:MAKE 0 DF-ROW !\n" ;
+   S\" STRUCTURE dfcell FIELD p ^n FIELD x n ;STRUCTURE\nvariable DF-CELL\n42 DF-CELL !\nDEFER-LAYOUT-BUFFER DF-BUF dfcell\n3 DF-BUF-BIND\nDF-CELL 7 DFCELL:MAKE 0 DF-BUF !\n" ;
 : DEFER-MAIN$ ( -- str )
-   S\" require lib.f\n: MAIN ( -- ) 0 DF-ROW @ DFCELL:UNMAKE {: p:^ x:n :} p @ . x . ;\n" ;
+   S\" require lib.f\n: MAIN ( -- ) 0 DF-BUF @ DFCELL:UNMAKE {: p:^ x:n :} p @ . x . ;\n" ;
 
 : DEFER-CASE ( -- )
    s" defer" CASE-OPEN

@@ -54,7 +54,7 @@ variable RC
    OUT IO-CAP >LEN ERR IO-CAP >LEN PROCESS:WAIT-FOREVER
    PROC-CWD:RUN-ARGV-ENV-CWD-CAPTURE RESULT! ;
 
-\ Unescaped, the first row's literal would end at the quote and run `1 die`.
+\ Unescaped, the first file name's literal would end at the quote and run `1 die`.
 : QUOTED-NAME ( -- )
    s" a --load file name with a quote and a backslash loads as a name" T-LABEL
    S\" q\q 1 die \\x.f" AT S\" s\q loaded\q type" FS:WRITE-ALL

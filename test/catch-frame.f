@@ -177,23 +177,23 @@ variable CF-ANSWER
 
 private
 
-\ A row is two cells: the next row as a distance from NULL-PTR, 0 at the end,
-\ then its value.
-CAST: >ROW ( n -- ^n )
+\ An entry is two cells: the next entry as a distance from NULL-PTR, 0 at the
+\ end, then its value.
+CAST: >ENTRY ( n -- ^n )
 
-: ROW-SUM ( -- n )
+: LIST-SUM ( -- n )
    0 CF-HEAD @
    begin dup 0<> while
-      >ROW dup 1 cells + @ rot + swap @
+      >ENTRY dup 1 cells + @ rot + swap @
    repeat drop ;
 
 : LIST-KEPT ( -- )
-   s" a failed text's row in an older list survives new data" T-LABEL
-   ROW-SUM {: before:n :}
+   s" a failed text's entry in an older list survives new data" T-LABEL
+   LIST-SUM {: before:n :}
    s" datum here NULL-PTR - CATCH-FRAME-TEST:CF-HEAD @ , 7 , CATCH-FRAME-TEST:CF-HEAD ! 12345 throw"
    TEST-EVAL:RC 12345 T=
    s" create CF-PAD 0 , 0 , 0 , 0 , 0 , 0 ," TEST-EVAL:RC 0 T=
-   ROW-SUM before 7 + T= ;
+   LIST-SUM before 7 + T= ;
 
 : DEFER-KEPT ( -- )
    s" a defer a failed text set runs its word after new definitions" T-LABEL

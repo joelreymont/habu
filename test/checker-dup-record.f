@@ -2,7 +2,7 @@
 \ (VERIFY:SOURCE-BUF-IN-SCOPE) leaves the record it collided with intact. CHECK
 \ rejects before its record step's first write: a later-wins entry without the
 \ first word's source authority fails its later callers E-CAP-TRUSTED (checker.f
-\ CHECK-REC-ADMIT). A scan under no checker scope takes back its rows when it
+\ CHECK-REC-ADMIT). A scan under no checker scope takes back its records when it
 \ ends.
 
 require src/lib/error.f
@@ -21,7 +21,7 @@ create OUT $1000 allot
 create ERR $1000 allot
 
 \ A scan at top level, under no checker scope, then the scanned name defined:
-\ the scan's rows must not outlive it. A child, since a leaked row ends the
+\ the scan's records must not outlive it. A child, since a leaked record ends the
 \ load that holds it.
 : TOP-SCAN$ ( -- str )
    SB-RESET
@@ -106,7 +106,7 @@ CDR-CALLS
 2 T=
 1 T=
 
-s" a top-level scan takes back its rows: its name defines after it" T-LABEL
+s" a top-level scan takes back its records: its name defines after it" T-LABEL
 CDR:TOP-SCAN-RC 0 T=
 
 T-REPORT

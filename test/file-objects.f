@@ -79,7 +79,7 @@ package FILE-OBJECTS-TEST
 256 constant HEADER-BYTES                \ an object's header, INPUT right after it (linker.f)
 240 constant PIECES-FIELD               \ the header's PIECES offset (linker.f WRITE-OBJECT)
 104 constant FILES-LEN-FIELD             \ the header's FILES length offset (linker.f WRITE-OBJECT)
-32 constant FILES-ROW                    \ a FILES row's bytes (linker.f FILES-ENTRY-BYTES)
+32 constant FILES-ENTRY                  \ a FILES entry's bytes (linker.f FILES-ENTRY-BYTES)
 24 constant STAMP-BYTES                  \ the stamp an object's INPUT starts with
 16384 constant CAP                       \ an object's bytes
 16384 constant STATE-CAP                 \ a build's output before its last line
@@ -929,15 +929,15 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
    s" the object it rewrites is app-end.f's" LABEL  FOUND$ s" /app-end.f.hfo" STR:ENDS-WITH? TTRUE
    LOG-RUN ;
 
-\ Guards a kept parses-through: row: T2 compiles pt-use.f's BLK use against pt-def.f's kept object
-\ into T's bytes; without the row pt-use.f's object differs.
+\ Guards a kept parses-through: declaration: T2 compiles pt-use.f's BLK use against pt-def.f's kept object
+\ into T's bytes; without the declaration pt-use.f's object differs.
 : PT-CASE ( CMD:command -- CMD:command )
    s" T" WHICH!  s" test/fixtures/file-objects/pt-main.f" FIXTURE-BUILD 0= if exit then
    F$ s" T" PT-DEF FOUND? 0= if exit then
    FOUND$ BYTES-A CAP FS:READ-ALL {: u:n :}
-   s" pt-def.f's object holds BLK's parses-through row" LABEL
+   s" pt-def.f's object holds BLK's parses-through declaration" LABEL
    BYTES-A u >str s" parses-through 0 ( ;BLK )" STR:CONTAINS? TTRUE
-   s" pt-def.f's object holds no parses row" LABEL  BYTES-A u >str s" parses " STR:CONTAINS? TFALSE
+   s" pt-def.f's object holds no parses declaration" LABEL  BYTES-A u >str s" parses " STR:CONTAINS? TFALSE
    PT-DEF KEEP
    F$ s" T" PT-USE FOUND? 0= if exit then
    FOUND$ BYTES-B CAP FS:READ-ALL {: bu:n :}
@@ -1082,27 +1082,27 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
    s" stale-spell.f's object names no file" LABEL  STALE-SPELL OBJECT-FILES 0 T=
    s" S3" WHICH!  s" test/fixtures/file-objects/stale-root.f" FIXTURE-BUILD 0= if exit then
    s" stale-spell.f compiles: its object names stale-def.f" LABEL
-   STALE-SPELL OBJECT-FILES FILES-ROW T= ;
+   STALE-SPELL OBJECT-FILES FILES-ENTRY T= ;
 
 \ Guards a private name of a checked-but-unlinked piece: K3 checks hidden-def.f's W unlinked.
 : HIDDEN-CASE ( CMD:command -- CMD:command )
    s" K" WHICH!  s" test/fixtures/file-objects/hidden-root.f" FIXTURE-BUILD 0= if exit then
    s" K2" WHICH!  s" test/fixtures/file-objects/hidden-alone.f" FIXTURE-BUILD 0= if exit then
    s" hidden-spell.f's object names hidden-pkg.f alone" LABEL
-   HIDDEN-SPELL OBJECT-FILES FILES-ROW T=
+   HIDDEN-SPELL OBJECT-FILES FILES-ENTRY T=
    s" K3" WHICH!  s" test/fixtures/file-objects/hidden-root.f" FIXTURE-BUILD 0= if exit then
    s" hidden-spell.f compiles: its object names hidden-def.f too" LABEL
-   HIDDEN-SPELL OBJECT-FILES FILES-ROW 2 * T= ;
+   HIDDEN-SPELL OBJECT-FILES FILES-ENTRY 2 * T= ;
 
 \ Guards a name a checked-but-unlinked piece changes: G3 checks sealed-seal.f's seal unlinked.
 : SEALED-CASE ( CMD:command -- CMD:command )
    s" G" WHICH!  s" test/fixtures/file-objects/sealed-root.f" FIXTURE-BUILD 0= if exit then
    s" G2" WHICH!  s" test/fixtures/file-objects/sealed-alone.f" FIXTURE-BUILD 0= if exit then
    s" sealed-spell.f's object names sealed-pkg.f alone" LABEL
-   SEALED-SPELL OBJECT-FILES FILES-ROW T=
+   SEALED-SPELL OBJECT-FILES FILES-ENTRY T=
    s" G3" WHICH!  s" test/fixtures/file-objects/sealed-root.f" FIXTURE-BUILD 0= if exit then
    s" sealed-spell.f compiles: its object names sealed-seal.f too" LABEL
-   SEALED-SPELL OBJECT-FILES FILES-ROW 2 * T= ;
+   SEALED-SPELL OBJECT-FILES FILES-ENTRY 2 * T= ;
 
 \ Guards a store a checked-but-unlinked piece makes: T3 checks stored-store.f's store unlinked.
 \ stored-run.f's object also names the kernel's files its run reaches, so a path is pinned, not a count.
@@ -1122,9 +1122,9 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
    s" retired-spell.f's object names no file" LABEL  RETIRED-SPELL OBJECT-FILES 0 T=
    s" V3" WHICH!  s" test/fixtures/file-objects/retired-root.f" FIXTURE-BUILD 0= if exit then
    s" retired-spell.f compiles: its object names retired-undefine.f" LABEL
-   RETIRED-SPELL OBJECT-FILES FILES-ROW T= ;
+   RETIRED-SPELL OBJECT-FILES FILES-ENTRY T= ;
 
-\ Guards a file's check against built and pending pieces' rows in ascending order: O3 checks order-x2.f.
+\ Guards a file's check against built and pending pieces' entries in ascending order: O3 checks order-x2.f.
 : ORDER-CASE ( CMD:command -- CMD:command )
    s" O" WHICH!  s" test/fixtures/file-objects/order-root-a.f" FIXTURE-BUILD 0= if exit then
    s" O2" WHICH!  s" test/fixtures/file-objects/order-root-b.f" FIXTURE-BUILD 0= if exit then
@@ -2379,7 +2379,7 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
    s" the build exits as DZ does" LABEL  edit cold T= ;
 
 \ The route sequence's f.f: its top level makes D, a device whose emit and write add their byte
-\ counts to N, the output, types to it and leaves it there, and stores 7 into the user row U.
+\ counts to N, the output, types to it and leaves it there, and stores 7 into the user variable U.
 \ main.f's MAIN prints U, N, how making D the output ends, and N.
 : WRITE-ROUTE ( -- )
    L$ s" route" NEST-DIR FS:JOIN-PATH NEST-DIR-U !  NEST-DIR NEST-DIR-U @ >str FS:MAKE-DIR
@@ -2400,7 +2400,7 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
    s\"    code E-GENIO-STATE = if .\" rejected\" cr else code . then\n" SRC+
    s\"    FILE-OBJECTS-ROUTE:N @ . ;\n" SRC+  s" main.f" NEST-WRITE ;
 
-\ Guards a program's start: it starts on the terminal with fresh user rows whatever a file's top level left.
+\ Guards a program's start: it starts on the terminal with fresh user variables whatever a file's top level left.
 : ROUTE-CASE ( CMD:command -- CMD:command )
    WRITE-ROUTE
    s" RT" WHICH!  s" main.f" NEST-PATH$ REPL-BUILD 0= if exit then

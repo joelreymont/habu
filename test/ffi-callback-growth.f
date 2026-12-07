@@ -13,8 +13,8 @@ PROCESS-SYMBOLS
 FUNCTION: QSORT qsort ( ^u8 n n n -- )
 ;FUNCTION
 
-4 constant ROW-N
-create ROW ROW-N cells allot
+4 constant ENTRY-N
+create ENTRIES ENTRY-N cells allot
 variable EARLY-FN
 variable LATE-FN
 CODEGEN:BUFFER GEN
@@ -53,15 +53,15 @@ CALLBACK: FAULTY ( ^u8 ^u8 -- i32 ) -777 FALLBACK ;CALLBACK
 ' FAIL FAULTY-BODY !
 
 : SORT ( n -- bool ) {: fn:n :}
-   4 ROW ! 3 ROW cell+ ! 2 ROW 2 cells + ! 1 ROW 3 cells + !
-   ROW BYTE-VIEW ROW-N CELL fn QSORT
-   true ROW-N 0 ?do ROW i cells + @ i 1+ = and loop ;
+   4 ENTRIES ! 3 ENTRIES cell+ ! 2 ENTRIES 2 cells + ! 1 ENTRIES 3 cells + !
+   ENTRIES BYTE-VIEW ENTRY-N CELL fn QSORT
+   true ENTRY-N 0 ?do ENTRIES i cells + @ i 1+ = and loop ;
 
 : WORK-ENDS-BOUND ( -- )
    LATE TASK:SELF-CONTEXT FFI-CB:ENTRY drop
    17 TASK:RETURN ;
 
-: WORKER-ROW ( -- )
+: WORKER-ENTRIES ( -- )
    ['] WORK-ENDS-BOUND WORKER TASK:ACTIVATE
    WORKER TASK:JOIN MATCH result
       ok OF 17 T= ENDOF
@@ -73,8 +73,8 @@ CALLBACK: FAULTY ( ^u8 ^u8 -- i32 ) -777 FALLBACK ;CALLBACK
 
 : THROW-FALLBACK ( -- )
    FAULTY TASK:SELF-CONTEXT FFI-CB:ENTRY {: fn:n :}
-   2 ROW ! 1 ROW cell+ !
-   ROW BYTE-VIEW 2 CELL fn QSORT
+   2 ENTRIES ! 1 ENTRIES cell+ !
+   ENTRIES BYTE-VIEW 2 CELL fn QSORT
    FAULTY FFI-CB:FAULT@ FAULT-CODE = TTRUE
    FAULTY FFI-CB:UNBIND ;
 
@@ -86,7 +86,7 @@ public
    LATE-FN @ SORT TTRUE
    EARLY FFI-CB:UNBIND
    LATE FFI-CB:UNBIND
-   WORKER-ROW
+   WORKER-ENTRIES
    THROW-FALLBACK
    T-REPORT ;
 

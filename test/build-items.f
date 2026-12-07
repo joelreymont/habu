@@ -30,9 +30,10 @@
 \ first token buffers is named by that whole text. A program that requires
 \ src/lib/c2-memory.f builds cold and warm to the same image and copies a byte
 \ into owned bytes, and one whose definition ticks a C2-MEM scoped entry is
-\ rejected. A program keeping more address rows than the band holds builds
-\ cold and warm to the same image and runs a quotation the build stored. A build
-\ whose out root lies under a file stops with status 74 and the root's record.
+\ rejected. A program keeping more address-cell entries than the band holds
+\ builds cold and warm to the same image and runs a quotation the build stored.
+\ A build whose out root lies under a file stops with status 74 and the root's
+\ record.
 
 require src/lib/test/assert.f
 require src/lib/test/eval.f
@@ -720,8 +721,8 @@ PATH-CAP BUFFER: PATH
    0 SHOW {: rc:n :}
    rc 0 T=  rc 0= ;
 
-\ A program keeping more rows than the band holds runs with them relocated, and
-\ its next row grows the list by one.
+\ A program keeping more address-cell entries than the band holds runs with
+\ them relocated, and its next entry grows the list by one.
 : CAP-GROWN ( CMD:command -- CMD:command )
    s" cap-grown-cold" CAP-BUILD 0= if exit then
    s" cap-grown-warm" CAP-BUILD 0= if exit then

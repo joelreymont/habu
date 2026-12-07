@@ -45,7 +45,7 @@ PTR-VARIABLE FILTER-A   variable FILTER-U
    s STR:LEN FILTER-U @ < IF false EXIT THEN
    s STR:DATA FILTER-U @ >str FILTER-A @ FILTER-U @ >str STR:=CI ;
 
-\ Whether NAME passes the filter and fits the next row, which then holds it.
+\ Whether NAME passes the filter and fits the next entry, which then holds it.
 : KEPT-NAME? ( str -- bool )
    {: s:str :}
    1 CALLS +!
@@ -55,7 +55,7 @@ PTR-VARIABLE FILTER-A   variable FILTER-U
    s STR:LEN  KEPT-LENS KEPT-N @ cells + !
    true ;
 
-\ The next row's bytes S to E; the row is kept.
+\ The next entry's bytes S to E; the entry is kept.
 : KEPT-SPAN ( n n -- )
    {: s:n e:n :}
    s  KEPT-STARTS KEPT-N @ cells + !
@@ -740,7 +740,7 @@ DEP-CAP BUFFER: DEP-BUF
    s" QALPK:" s" QALPK:QalW" QALW-AT
    s" qalpk:Q" s" qalpk:QalW" QALW-AT ;
 
-\ A qualified declaration's row holds its whole token: the word is offered
+\ A qualified declaration's entry holds its whole token: the word is offered
 \ once, as that token spells it, at that token.
 : CASE-QUALIFIED-DECL ( -- )
    s" cmpq:" KEPT-RESET
@@ -778,7 +778,7 @@ DEP-CAP BUFFER: DEP-BUF
 
 \ 10. A part's words.
 \ Inside CMQA a qualifier CmqB names its part, which shadows the top-level
-\ CMQB there: the part's public is offered behind the part's name, as its row
+\ CMQB there: the part's public is offered behind the part's name, as its entry
 \ spells it, and neither the part's private nor CMQB's public is.
 : PART-IN ( n -- )
    {: k:n :}

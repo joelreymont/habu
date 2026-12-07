@@ -626,7 +626,7 @@ undefine include
 \ `tools/check.f --all-errors` goes on to check the caller.
 : TEST-REJECTED-STORED ( -- )
    s" a rejected word's caller binds its stored variable wide" T-LABEL
-   BODY$ S\" package LRD-GQ\nSTRUCTURE lrd-tbl<t> OPAQUE DERIVE addr FIELD one n ;STRUCTURE\n: LRD-W ( ^lrd-tbl<t> -- ) 0 ;\nSTRUCTURE lrd-row DERIVE addr FIELD a n FIELD b n ;STRUCTURE\n: LRD-U ( ^lrd-tbl<lrd-row> -- ) LRD-W ;\n;package\n" FS:WRITE-ALL
+   BODY$ S\" package LRD-GQ\nSTRUCTURE lrd-tbl<t> OPAQUE DERIVE addr FIELD one n ;STRUCTURE\n: LRD-W ( ^lrd-tbl<t> -- ) 0 ;\nSTRUCTURE lrd-entry DERIVE addr FIELD a n FIELD b n ;STRUCTURE\n: LRD-U ( ^lrd-tbl<lrd-entry> -- ) LRD-W ;\n;package\n" FS:WRITE-ALL
    BODY$ CHECK-ALL-RUN
    s" error[E-MISMATCH]: LRD-W ends with ^lrd-tbl<t> n on the stack" s" :3:28"
       BODY-REJECT-AT

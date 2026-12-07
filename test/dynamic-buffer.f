@@ -1,5 +1,5 @@
 \ Dynamic typed storage uses the real compiler, allocator
-\ and accessor. The property keeps a model of CELLROW beside
+\ and accessor. The property keeps a model of CELL-BUF beside
 \ it, the cells it holds and how many are reserved: a
 \ reserve keeps every cell and fresh cells read zero, a
 \ release empties it. Counts reach DB-MOST cells, past where
@@ -20,15 +20,15 @@ DYNAMIC-BUFFER OPTIONS option<n>
 \ Address cells: the accessor hands back a pointer to a pointer; this element
 \ type reads the head's declared cell and moves pointers when a reserve copies.
 DYNAMIC-BUFFER ADDRS ^u8
-\ The byte row: the accessor is `^u8` at byte i and a reserve counts bytes.
-\ A cell row cannot be named CELLS: it collides with the built-in `cells`
+\ The byte buffer: the accessor is `^u8` at byte i and a reserve counts bytes.
+\ A cell buffer cannot be named CELLS: it collides with the built-in `cells`
 \ (E-DUPLICATE-DEFINITION, rc 70).
 DYNAMIC-BUFFER BYTES u8
-\ The u16 and u32 rows: the accessor is `^u16` or `^u32` at index times the
+\ The u16 and u32 buffers: the accessor is `^u16` or `^u32` at index times the
 \ width, and a reserve counts elements.
 DYNAMIC-BUFFER HALVES u16
 DYNAMIC-BUFFER QUADS u32
-DYNAMIC-BUFFER CELLROW n
+DYNAMIC-BUFFER CELL-BUF n
 STRUCTURE triple DERIVE addr FIELD a n FIELD b n FIELD c n ;STRUCTURE
 DYNAMIC-BUFFER WIDE triple
 \ A control record no definer made, as a downstream table's: a declared head
@@ -55,9 +55,9 @@ variable DB-EVAL-U
       some OF ENDOF
    ;MATCH ;
 
-\ The byte row retains its cell-rounded capacity across growth, including the
+\ The byte buffer retains its cell-rounded capacity across growth, including the
 \ four bytes beyond the requested 100.
-: BYTE-ROWS ( -- )
+: BYTE-BUFFER ( -- )
    100 BYTES-RESERVE
    7 0 BYTES c!
    9 99 BYTES c!
@@ -78,7 +78,7 @@ variable DB-EVAL-U
    BYTES-RELEASE ;
 
 \ Element i's value, every byte set: a high byte of $80 or more for every
-\ index the rows below reach, the low bytes varying with i.
+\ index the buffers below reach, the low bytes varying with i.
 : HALF ( n -- n ) $FFFF swap - ;
 : QUAD ( n -- n ) $F1E2D3C4 + ;
 
@@ -88,10 +88,10 @@ variable DB-EVAL-U
 : QUAD-MISSES ( n n -- n ) {: from:n to:n :}
    0 to from ?do i QUADS l@ i QUAD <> if 1+ then loop ;
 
-\ A u16 and a u32 row filled in their first block, then grown past it into a
+\ A u16 and a u32 buffer filled in their first block, then grown past it into a
 \ mapping (80000 bytes) and filled there: each keeps every element, its
 \ elements lie its width apart, and a store of all ones writes only its own.
-: SUBCELL-ROWS ( -- )
+: SUBCELL-BUFFERS ( -- )
    1 HALVES-RESERVE
    1 HALVES PTR>N 0 HALVES PTR>N - 2 T=
    32 0 ?do i HALF i HALVES w! loop
@@ -118,7 +118,7 @@ variable DB-EVAL-U
 : RAW-RESERVE ( -- ) 3 RAW-CTRL RAW-CTL 24 DYNAMIC-STORAGE:RESERVE ;
 : WIDE-MAP-FAIL ( -- ) $7FFFFFFFFFFFFFFF 24 / WIDE-RESERVE ;
 
-: WIDE-ROWS ( -- )
+: WIDE-BUFFER ( -- )
    0 WIDE-RESERVE
    1 WIDE-RESERVE                         \ capacity 64, two complete elements
    7 0 WIDE TRIPLE-A byte-view 63 + c!    \ fractional tail belongs to the block
@@ -149,7 +149,7 @@ TYPED-VARIABLE DB-RUN PROP:config
    PROP:RND {: v:n :}
    DB-COUNT @ 0= if exit then
    s" store at " at PROP:NOTE-N
-   v at CELLROW !  v at DB-MODEL ! ;
+   v at CELL-BUF !  v at DB-MODEL ! ;
 
 \ A count on a log scale, so most are small and a few reach
 \ a mapping.
@@ -157,11 +157,11 @@ TYPED-VARIABLE DB-RUN PROP:config
    16 PROP:RND% {: k:n :}
    1 k lshift PROP:RND% {: n:n :}
    s" reserve " n PROP:NOTE-N
-   n CELLROW-RESERVE
+   n CELL-BUF-RESERVE
    DB-COUNT @ n max DB-COUNT ! ;
 
 : DB-EMPTY ( -- )
-   CELLROW-RELEASE
+   CELL-BUF-RELEASE
    DB-COUNT @ 0 ?do  0 i DB-MODEL !  loop
    0 DB-COUNT ! ;
 
@@ -171,7 +171,7 @@ TYPED-VARIABLE DB-RUN PROP:config
 \ Cell i holds the model's value.
 : DB-CELL ( n -- )
    {: i:n :}
-   i CELLROW @  i DB-MODEL @ {: got:n want:n :}
+   i CELL-BUF @  i DB-MODEL @ {: got:n want:n :}
    got want = if exit then
    s" cell " i PROP:NOTE-N  got want s" value" PROP:AGREE ;
 
@@ -195,32 +195,32 @@ TYPED-VARIABLE DB-RUN PROP:config
    PROP:DEFAULT-SEED DB-RUN PROP-CONFIG:SEED !
    s" cells match their model through random reserves, stores and releases" T-LABEL
    DB-RUN [: DB-OK? ;] PROP:CHECK TTRUE
-   CELLROW-RELEASE
+   CELL-BUF-RELEASE
    DB-MODEL-P @
    DB-MOST cells MEM:BYTES-ALLOC-LEN MEM:RELEASE-BYTES ;
 
-\ Elements from..to-1 of CELLROW hold their indices, and how many below count
+\ Elements from..to-1 of CELL-BUF hold their indices, and how many below count
 \ do not.
-: CELL-FILL ( n n -- ) {: from:n to:n :} to from ?do i i CELLROW ! loop ;
-: CELL-MISSES ( n -- n ) {: count:n :} 0 count 0 ?do i CELLROW @ i <> if 1+ then loop ;
-: CELL-MAP-FAIL ( -- ) $7FFFFFFFFFFFFFFF 8 / CELLROW-RESERVE ;
+: CELL-FILL ( n n -- ) {: from:n to:n :} to from ?do i i CELL-BUF ! loop ;
+: CELL-MISSES ( n -- n ) {: count:n :} 0 count 0 ?do i CELL-BUF @ i <> if 1+ then loop ;
+: CELL-MAP-FAIL ( -- ) $7FFFFFFFFFFFFFFF 8 / CELL-BUF-RESERVE ;
 
 \ Doubling from one cell to 8 MiB keeps every element: from 64 KiB on, each
 \ growth resizes the buffer's mapping, and a resize it rejects keeps them too.
-: GROWN-ROWS ( -- )
+: GROWN-BUFFER ( -- )
    21 0 ?do
       1 i lshift {: count:n :}
-      count CELLROW-RESERVE
+      count CELL-BUF-RESERVE
       count 2 / count CELL-FILL
       count CELL-MISSES 0 T=
    loop
    ['] CELL-MAP-FAIL E-MEM-MAP TTHROWS
    1 20 lshift CELL-MISSES 0 T=
-   CELLROW-RELEASE ;
+   CELL-BUF-RELEASE ;
 
 \ A resize keeps the first min(old, new) bytes; a new size not above zero
 \ answers the address and -1 and leaves the mapping as it was.
-: MREMAP-ROWS ( -- )
+: MREMAP-RESIZE ( -- )
    $10000 map-anon 0 T= {: p:^u8 :}
    7 p c!  9 p $FFFF + c!
    p $10000 $200000 mremap 0 T= {: q:^u8 :}
@@ -263,12 +263,12 @@ TYPED-VARIABLE DB-RUN PROP:config
    TOKENS-RELEASE
    OPTIONS-RELEASE
    ADDRS-RELEASE
-   BYTE-ROWS
-   SUBCELL-ROWS
+   BYTE-BUFFER
+   SUBCELL-BUFFERS
    DB-PROPERTY
-   GROWN-ROWS
-   MREMAP-ROWS
-   WIDE-ROWS
+   GROWN-BUFFER
+   MREMAP-RESIZE
+   WIDE-BUFFER
    T-REPORT ;
 
 RUN
@@ -288,7 +288,7 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
 : WIDE-PAST ( -- ) 2 WIDE drop ;
 : WIDE-PAST-GROWN ( -- ) 5 WIDE drop ;
 
-: BOUNDS-ROWS ( -- )
+: BOUNDS-BUFFERS ( -- )
    T-RESET
    1 TOKENS-RESERVE
    ['] BAD-LOW 7122 TTHROWS
@@ -311,6 +311,6 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
    ['] WIDE-PAST-GROWN 7122 TTHROWS
    T-REPORT ;
 
-BOUNDS-ROWS
+BOUNDS-BUFFERS
 [then]
 ;package

@@ -1,6 +1,6 @@
 \ linear-suite.f - `LINEAR:` mints and erases a DEFLINEAR token in its owner alone.
 \ In its owner's private section `LINEAR: NAME ( payload -- PKG:tok )` mints and
-\ `( PKG:tok -- payload )` erases once CHECKER-LINEAR certifies the row; nothing
+\ `( PKG:tok -- payload )` erases once CHECKER-LINEAR certifies the declaration; nothing
 \ mints a top-level DEFLINEAR. Fronts: the engine keyword, the source pre-pass,
 \ tools/check.f fixtures in fork children, an hb built with --repl, and a
 \ program tools/hb-build.f builds from files that name a linear type.
@@ -37,7 +37,7 @@ NEWTYPE ofam
 ;package
 DEFLINEAR lin-free
 
-\ The engine reads the text as it reads a file, so a `linear:` row meets the
+\ The engine reads the text as it reads a file, so a `linear:` declaration meets the
 \ live keyword and checker. DECL answers the status a rejection stopped with,
 \ its record left in the capture, or 0.
 package LIN-RUN
@@ -168,12 +168,12 @@ s" cast: LC1 ( n -- LIN-OWN:tok )"                 LIN-RUN:DECL
    s" error[E-CAST-LINEAR]" s" `cast: LC1`" s" a linear value would change hands" LIN-RUN:REJECTS-AT
 s" cast: LC2 ( LIN-OWN:tok -- n )"                 LIN-RUN:DECL
    s" error[E-CAST-LINEAR]" s" `cast: LC2`" s" a linear value would change hands" LIN-RUN:REJECTS-AT
-s" a rejected row publishes no name" T-LABEL
+s" a rejected declaration publishes no name" T-LABEL
 s" LP1" ABSENT? TTRUE
 s" LP9" ABSENT? TTRUE
 s" LA1" ABSENT? TTRUE
 s" LC1" ABSENT? TTRUE
-s" the owner's public section rejects a row" T-LABEL
+s" the owner's public section rejects a declaration" T-LABEL
 public
 s" LINEAR: LS1 ( n -- LIN-OWN:tok )"               LIN-RUN:DECL
    s" error[E-LINEAR-SCOPE]" s" `linear: LS1`" s" outside its owner's private section" LIN-RUN:REJECTS-AT
@@ -299,9 +299,9 @@ public
 : CAST-TAIL ( -- )
    s" cast: LV-BAD-TAIL ( R n -- S n )" VERIFY:SOURCE-BUF ;
 ;package
-s" the pre-pass certifies a row in the owner and its checked caller" T-LABEL
+s" the pre-pass certifies a declaration in the owner and its checked caller" T-LABEL
 ' LIN-VRF:OWNED catch 0 T=
-s" and rejects a public row, a foreign owner and a row with no token" T-LABEL
+s" and rejects a public declaration, a foreign owner and a declaration with no token" T-LABEL
 REJECTION:CAPTURE ' LIN-VRF:IN-PUBLIC catch s" error[E-LINEAR-SCOPE]" s" `linear: WM`" LIN-RUN:REJECTS
 REJECTION:CAPTURE ' LIN-VRF:FOREIGN catch s" error[E-LINEAR-OWNER]" s" `linear: YM`" LIN-RUN:REJECTS
 REJECTION:CAPTURE ' LIN-VRF:NO-TOKEN catch s" error[E-LINEAR-PAYLOAD]" s" `linear: ZM`" LIN-RUN:REJECTS
@@ -332,7 +332,7 @@ public
 s" the keyword with nothing after it names itself" T-LABEL
 s" linear:" LIN-CHILD:RUN 70 T=
 s" error[E-MISSING-NAME]" s" `linear:`" LIN-CHILD:SAYS
-s" a row's bare call at an empty stack is rejected by name" T-LABEL
+s" a declaration's bare call at an empty stack is rejected by name" T-LABEL
 s" package LCH public DEFLINEAR LCH:tok ;package package LCH LINEAR: LCM ( n -- LCH:tok ) LCM"
    LIN-CHILD:RUN 70 T=
 s" error[E-INPUT-UNDERFLOW]" LIN-CHILD:HAS  SUBJECT:ERR$ s" linear-suite.f" 4 s" LIN-CHILD:RUN 70 T=" T-PLACED
@@ -435,8 +435,8 @@ variable PROG-U
    0 PROG-U !
    S\" package LIN-FT\npublic\nDEFLINEAR LIN-FT:tok\n;package\npackage LIN-FT\nLINEAR: MINT ( R n -- S LIN-FT:tok )\n;package\n" PROG+ ;
 
-\ Push the type table past its 256-row boot store (src/core/checker.f
-\ CT-CAP-INIT) before the owner declares, so the owner's row lives only in the
+\ Push the type table past its 256-entry boot store (src/core/checker.f
+\ CT-CAP-INIT) before the owner declares, so the owner's entry lives only in the
 \ grown store that the built hb must carry.
 : FILLER ( -- )
    256 0 ?do
@@ -489,7 +489,7 @@ variable PROG-U
    S\" : MAIN ( -- ) 42 LB:RT . ;\n" PROG+
    s" lb-main.f" WRITE-PROG ;
 
-\ The owner's file names its type in a later `LINEAR:` row; another file names
+\ The owner's file names its type in a later `LINEAR:` declaration; another file names
 \ `aux` in a SUMTYPE payload and `tok` in an effect, the reverse of their order.
 : LINK-SOURCES ( -- )
    0 PROG-U !
@@ -574,7 +574,7 @@ SLOTS TYPED-BUFFER KEPT-NS n
    s" tools/check.f certifies a module that mints in its owner" T-LABEL
    OK-FIXTURE s" lin-ok.f" CHECK
    RC @ 0 T=
-   s" and rejects a row in a public section by its code" T-LABEL
+   s" and rejects a declaration in a public section by its code" T-LABEL
    BAD-FIXTURE s" lin-bad.f" CHECK
    RC @ 70 T=
    SUBJECT:ERR$ S\" \"code\":\"E-LINEAR-SCOPE\"" STR:CONTAINS? TTRUE
