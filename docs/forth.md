@@ -1368,7 +1368,8 @@ and as `E-BAD-STORED-SIGNATURE` in a stored signature.
   `byte-view`, `>span` or `span>`, a `defer`, the word's own `RECURSE`),
   makes it one cell again, and a record
   is rejected at the call (`E-MISMATCH`). A var a
-  checked `:` definition's effect names only on the stack, and whose body only
+  checked `:` definition's effect names only on the stack, alone or as an argument
+  a family's width reads (`( box<a> a -- a )`), and whose body only
   moves it (stack words, locals, calls of words that only move
   theirs), takes a one-cell enum, sum or structure too; handing it to any other
   word (a primitive, a `defer`, the word's own `RECURSE`) makes it one plain

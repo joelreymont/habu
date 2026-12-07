@@ -35,6 +35,12 @@ public
 : TAKE-TAGGED ( tagged<n> -- n ) TAGGED> @ ;
 
 STRUCTURE by-value<a> FIELD x a ;STRUCTURE
+STRUCTURE two FIELD x n FIELD y n ;STRUCTURE
+: FAM-FIRST ( by-value<a> a -- a ) nip ;
+: FAM-LAST ( a by-value<a> -- a ) drop ;
+: WRAP ( u8 -- by-value<u8> ) PTR--ELEM--TEST-BY--VALUE:MAKE ;
+: WRAP2 ( u8 -- by-value<by-value<u8>> ) WRAP PTR--ELEM--TEST-BY--VALUE:MAKE ;
+: UNWRAP ( by-value<u8> -- u8 ) PTR--ELEM--TEST-BY--VALUE:UNMAKE ;
 NEWTYPE handle
 
 STRUCTURE feed<a> FIELD f [ a -- ] ;STRUCTURE
@@ -159,6 +165,19 @@ private
    s" PE-OP-NARROW-DIRECT ( [ ph<i64> -- ] -- [ ph<u8> -- ] )" CERTIFIES
    s" PE-NONE ( -- nullable<handle> ) NULLABLE:NONE" CERTIFIES ;
 
+\ ---- a variable a by-value family also names -------------------------------
+\ It takes a one-cell record whether the family comes first or last.
+: FAMILY-VARIABLE ( -- )
+   5 WRAP2 6 WRAP FAM-FIRST UNWRAP 6 T=
+   7 WRAP 8 WRAP2 FAM-LAST UNWRAP 7 T=
+   REJECTION:CAPTURE
+   s" PE-FAM-WIDE ( by-value<two> two -- two ) FAM-FIRST" CHECK-CANDIDATE! REJECTED T=
+   REJECTION:BUFFER$ s" `a` in `FAM-FIRST`'s effect is one cell; `two` is 2 cells" STR:CONTAINS? TTRUE
+   REJECTION:CAPTURE
+   s" PE-FAM-FOUND ( by-value<two> by-value<u8> -- by-value<u8> ) FAM-FIRST" CHECK-CANDIDATE! REJECTED T=
+   REJECTION:BUFFER$ s" `FAM-FIRST` takes by-value<by-value<u8>> by-value<u8>" STR:CONTAINS? TTRUE
+   REJECTION:BUFFER-OFF ;
+
 \ ---- unchanged behaviour ---------------------------------------------------
 : UNCHANGED ( -- )
    s" PE-PP-SAME ( ^^u8 -- ^u8 ) TAKE-PP" CERTIFIES
@@ -181,6 +200,7 @@ public
    MEMORY-ACCESS
    WIDENING
    FAMILY-ARGUMENT
+   FAMILY-VARIABLE
    UNCHANGED
    T-REPORT ;
 

@@ -122,8 +122,8 @@
 \ no con, pointer or atom, and no var but a MOVED or UNSIZED one when the value
 \ is one cell wide. An unsigned definition's or a quotation literal's input
 \ is moved whole once its type is named: its UNSIZED var meeting a group's tag
-\ takes the logical value (U-ROW). A call expands a logical cell whose width
-\ it resolved the same way (OUTPUT-COPY). Whole-bundle transports (dup, swap,
+\ takes the logical value (U-ROW), as a MOVED var meeting a one-cell group does.
+\ A call expands a logical cell whose width it resolved so too (OUTPUT-COPY). Whole-bundle transports (dup, swap,
 \ >r and kin) move the group by row surgery (XPORT-STEP?). A layout whose
 \ width reads an open argument (LAYOUT-WIDTH-OPEN?) stays one logical cell: a
 \ transport binds it to the stack word's var or carries it beside groups, and
@@ -5116,6 +5116,7 @@ variable XT-DECL
    v PAY TVK@ TVK-STORED <> IF RES-FALSE EXIT THEN
    t TAG T-PARAM <> IF RES-FALSE EXIT THEN
    t HIDDEN-PARAM? IF RES-FALSE EXIT THEN
+   v PAY t TY-OCC? IF RES-FALSE EXIT THEN
    v PAY NLINEAR-WHY {: nl:n :}
    nl 0 <> IF TWALK-RESET t nl NLINEAR-SPREAD* THEN
    t LAYOUT-MEM-WHY {: why:n :}
@@ -6078,28 +6079,28 @@ variable RET-ROW   variable RET-FROM   variable RET-ROLE   variable RET-QUOT
 : LOGHID-EXPAND ( n n -- ) LOGHID-WIDTH LOGHID-ROWS PAIR ;
 : LOGHID-EXPAND-REV ( n n -- ) LOGHID-WIDTH LOGHID-ROWS swap PAIR ;
 
-\ An unbound UNSIZED var atop rv takes whole, as its logical type, the closed
-\ group whose tag is atop rh, linear too; LOGHID-EXPAND then pairs its fields.
-: UNSIZED-AT? ( n n -- bool ) {: rh:n rv:n :}
+\ An open move var atop rv takes whole the group whose tag is atop rh: UNSIZED a
+\ closed one, linear too, MOVED a one-cell one. LOGHID-EXPAND pairs its fields.
+: MOVE-VAR-AT? ( n n -- bool ) {: rh:n rv:n :}
    LAYOUT-XPORT @ 0 <> IF RES-FALSE EXIT THEN
    rv P>TYPE T-RES {: v:n :}
    v ISVAR 0= IF RES-FALSE EXIT THEN
-   v PAY TVK@ TVK-UNSIZED <> IF RES-FALSE EXIT THEN
    rh P>TYPE T-RES {: th:n :}
    th TAG T-STALE = IF RES-FALSE EXIT THEN
    th HIDDEN-PARAM? 0= IF RES-FALSE EXIT THEN
+   v PAY TVK@ TVK-UNSIZED <> IF v th MOVED-TAKES? EXIT THEN
    th T-WIDTH {: w:n :}
    th HIDDEN-SLOT@ w 1 - <> IF RES-FALSE EXIT THEN
    th TYPE-CLOSED? ;
-: UNSIZED-BIND ( n n n -- ) {: rh:n rv:n mask:n :}
+: MOVE-VAR-BIND ( n n n -- ) {: rh:n rv:n mask:n :}
    rh P>TYPE T-RES MK-LOGICAL  rv P>TYPE T-RES PAY  mask TV-BIND ;
 
-\ An UNSIZED var facing a group UNSIZED-AT? accepts takes it, provided (mask 0).
-: UNSIZED-MEET ( n n -- )
+\ A move var facing a group MOVE-VAR-AT? accepts takes it, provided (mask 0).
+: MOVE-VAR-MEET ( n n -- )
    R-RES swap R-RES swap
    BEGIN over TAG S-PUSH =  over TAG S-PUSH =  and WHILE
-      2dup UNSIZED-AT? IF 2dup 0 UNSIZED-BIND THEN
-      2dup swap UNSIZED-AT? IF 2dup swap 0 UNSIZED-BIND THEN
+      2dup MOVE-VAR-AT? IF 2dup 0 MOVE-VAR-BIND THEN
+      2dup swap MOVE-VAR-AT? IF 2dup swap 0 MOVE-VAR-BIND THEN
       swap VALUE-REST 0= IF 2drop EXIT THEN R-RES
       swap VALUE-REST 0= IF 2drop EXIT THEN R-RES
    REPEAT 2drop ;
@@ -6226,6 +6227,9 @@ variable RET-ROW   variable RET-FROM   variable RET-ROLE   variable RET-QUOT
    x STALE>INNER R-RES r = ;
 : SELF-STALE-NOTE ( n n -- n n ) STALE-NOTE  -1 STALE-SELF ! ;
 
+\ Past a group wider than one cell the spine cursor is not slot-aligned.
+: GROUP-CURSOR ( n -- ) P>TYPE T-RES T-WIDTH 1 > IF -1 CUR-UPOS ! THEN ;
+
 : U-ROW ( n n -- )
    R-RES swap R-RES swap 2dup U-CALL-TAIL
    2dup = IF 2drop EXIT THEN
@@ -6252,13 +6256,11 @@ variable RET-ROW   variable RET-FROM   variable RET-ROLE   variable RET-QUOT
    \ Zero terminates a closed evaluator row; it has no cell to descend into.
    over TAG S-PUSH <> over TAG S-PUSH <> or IF U-FAIL EXIT THEN
    UNIFY-KIND @ UK-JOIN <> IF
-      2dup UNSIZED-AT? IF 2dup ROLE-D1 UNSIZED-BIND THEN
-      2dup swap UNSIZED-AT? IF 2dup swap ROLE-D2 UNSIZED-BIND THEN
+      2dup MOVE-VAR-AT? IF 2dup ROLE-D1 MOVE-VAR-BIND THEN
+      2dup swap MOVE-VAR-AT? IF 2dup swap ROLE-D2 MOVE-VAR-BIND THEN
    THEN
-   \ LOGHID expansion re-pairs the whole row with W-1 extra hidden cells. The
-   \ spine cursor is not slot-aligned past it: drop to no-position.
-   2dup LOGHID-AT? IF -1 CUR-UPOS ! LOGHID-EXPAND EXIT THEN
-   2dup swap LOGHID-AT? IF -1 CUR-UPOS ! swap LOGHID-EXPAND-REV EXIT THEN
+   2dup LOGHID-AT? IF over GROUP-CURSOR LOGHID-EXPAND EXIT THEN
+   2dup swap LOGHID-AT? IF dup GROUP-CURSOR swap LOGHID-EXPAND-REV EXIT THEN
    U-ROW-DESCEND ;
 
 
@@ -23929,13 +23931,13 @@ PTR-VARIABLE OWNB-P   variable OWNB-CAP   variable OWNB-N   \ (id, term) pairs, 
    THEN
    a b CFM-JOIN?  ra rb CFM-JOIN? and ;
 
-\ Keeps the UNSIZED binds that let a site's own depth checks and joins pass,
+\ Keeps the move-var binds that let a site's own depth checks and joins pass,
 \ and none if they would not.
 : CF-MEET ( n n n n n -- )
    {: a:n b:n ra:n rb:n kind:n :}
    TRAIL-N @  LATCHES@
    {: mark:n sh:n ss:n sc:n rf:n ch:n ct:n cv:n cm:n fh:n ft:n fk:n bh:n :}
-   a b UNSIZED-MEET  ra rb UNSIZED-MEET
+   a b MOVE-VAR-MEET  ra rb MOVE-VAR-MEET
    TRAIL-N @ {: bound:n :}
    bound mark <> IF
       a b ra rb kind CFM-PASS? IF bound ELSE mark THEN TRAIL-UNWIND
@@ -26812,12 +26814,11 @@ variable SD-MOVES   \ a checked `:` signature's rows: its body proves MOVED
    at 0 <> id TVK@ TVK-MOVED = and IF TVK-CELL id TVK! THEN ;
 
 \ Under a pointer every family argument is stored. By value an argument the
-\ family's width reads sizes the value on the stack, so it is any other
-\ position; one the width does not read is stored.
+\ family's width reads is on the stack; one it does not read is stored.
 : SD-ARG-AT ( n n n -- n ) {: x:n slot:n at:n :}
    at 0 <> IF at EXIT THEN
    x PARAM>FAM dup 0 < IF drop 2 EXIT THEN
-   slot TFAM-WIDTH-SLOT-XT IF 2 ELSE 1 THEN ;
+   slot TFAM-WIDTH-SLOT-XT IF 0 ELSE 1 THEN ;
 
 : SD-TERM ( n n -- ) {: t:n at:n :}
    t R-RES dup TAG S-PUSH = IF
