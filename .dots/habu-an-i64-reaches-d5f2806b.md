@@ -6,16 +6,28 @@ issue-type: task
 created-at: "2026-11-10T13:32:12.588988+02:00"
 ---
 
-Problem: ': ID ( n -- n ) ;  : U8C ( u8 -- ) drop ;  : X ( i64 -- ) ID U8C ;' is accepted (program b3): n passes integers in both directions (src/core/checker.f INT-WIDENS? :2959-2960, CON-OK? :2993-2994; docs/forth-card.md:126-128 says so), so any word declared n launders a wide value into a narrower declared input. The same pass-through makes a join unsound: CON-OK? answers true for n against any integer type and binds nothing, and CF-JOIN-D (src/core/checker.f:18593) answers the first row, so ': U8C ( u8 -- ) drop ;  : X ( i64 bool -- ) if drop 5 else then U8C ;' hands an i64 to U8C, accepted in one arm order (the join hunt). Source: Joel, 2026-11-10: "i want all issues identified to be dotted and fixed".
+Problem: `n` passes to and from every integer type, so any word declared `n` hands a wide value to a narrower input. With `: U8C ( u8 -- ) . ;`, each of these is accepted:
 
-Rulings, Joel 2026-11-10: he chose "Narrowing converts": any integer passes to n; n into a fixed-width input needs a conversion, fitting literals excepted. He chose "i64 is fixed (Recommended)": i64 is fixed-width for the rule; n into i64 needs `>I64`; n into addr is rejected. On the design's undetermined facts: "so determine it!".
+- `: X ( n -- ) U8C ;`, `300 X` prints 300.
+- `300 constant K`, `: X ( -- ) K U8C ;`, `X` prints 300.
+- `: X ( -- ) 300 3 0 ?do loop U8C ;`, `X` prints 300.
+- `: ID ( n -- n ) ;`, `: X ( i64 -- ) ID U8C ;`.
+- `: X ( i64 bool -- ) if drop 5 else then U8C ;`.
 
-Design: a join of n with a fixed-width t gives n; at a loop, entry n with back edge t is sound and entry t with back edge n is the narrowing (CF-CARRIED= :19639). The conversion words and the first literal-fact commit are on master. Open, in order:
-- Lane 2, literal facts: [char], constants and a local's declared type (LOC-SCALAR-BIND binds an annotated local as an input with the cell's fact, so '300 {: c:u8 :}' is rejected); then the top level (the saved top-level row carries the fact in its scratch push nodes). The fact is dropped at loop entry.
-- Lane 3, tree migration by subsystem, from a census of the sites.
-- Lane 4, the rule. Its brief carries: ': COUNTED ( n -- n ) {: c:n :} 0 c [: 1+ ;] TIMES ;' and an EACH over an n-length local stay accepted; with APPLY1R ( [ a -- ] a -- ), '[: U8C ;] 300 APPLY1R' is accepted where '300 [: U8C ;] APPLY1' is rejected, because the literal binds a first and the declared row holds no fact; the literal fact is cleared rather than the rejection skipped, so '( u8 -- ) 65 swap EQ2' would be rejected as a narrowing while '65 EQ2' is accepted; ': X ( u8 -- ) 300 swap P1 U8C ;' and ': X ( u8 -- u8 ) 300 [: PICK1 ;] KUP ;' hand 300 to a u8 on every engine. The withdrawn join fix, unlanded commit ulokwsyz 95d8e7a8 "Join n with a fixed-width integer as that type", is retired by this lane.
-Found outside the rule by the design: c, declares n while c! declares u8 (src/habu/prims.f :533, :505); a raw variable carries an i64 into a u8 word (the raw-cell rule, checker.f header "Raw cells" :99).
+Cause: INT-WIDENS? (src/core/checker.f:3442) and CON-OK? (:3476) answer true for `n` against any integer type, in both directions, and bind nothing; the joins CF-JOIN-D (:23647) and CF-CARRIED= (:24029) rest on them.
 
-Acceptance: every program that passes a wider or unknown-width value to a narrower declared input is rejected, in either arm order: b3, the join program above, 300 and an i64 reaching ( u8 -- ) through a loop; the return-row walk and a u8 reaching an addr input inside a loop body decided and pinned; a cell that is jbox<n> on one path and jbox<i64> on the other, or a quotation whose row holds n on one path and i64 on the other, rejected in either arm order; a literal that fits accepted and 300 into u8 rejected; each pinned by a test through the real load path.
+Settled: any integer passes to `n`. `n` into a fixed-width input needs a conversion, except a literal that fits. `i64` is fixed-width, so `n` into `i64` needs `>I64`. `n` into `addr` is rejected. A join of `n` with a fixed-width type gives `n`. At a loop, entry `n` with back edge `u8` is sound, and entry `u8` with back edge `n` is the narrowing; a literal's known value is dropped at loop entry.
+
+Steps, in order: a constant and `[char]` carry their known value as a literal does; the tree's own narrowing sites, found by a census, get their conversions; then the rule.
+
+Acceptance: each program above is rejected at the call that narrows, the joins in either arm order, and each is a test through the load.
+
+- A literal that fits stays accepted, and so does `: COUNTED ( n -- n ) {: c:n :} 0 c [: 1+ ;] TIMES ;`.
+- `[: U8C ;] 300 APPLY1R`, with `APPLY1R ( [ a -- ] a -- )`, is rejected as `300 [: U8C ;] APPLY1` is.
+- With P1 and PICK1 words that keep one of two values of one type, `: X ( u8 -- ) 300 swap P1 U8C ;` and `: X ( u8 -- u8 ) 300 [: PICK1 ;] KUP ;` are rejected.
+- With EQ2 a word that takes two values of one type, 65 and a `u8` are accepted in either order.
+- A cell that is `jbox<n>` on one path and `jbox<i64>` on the other, and a quotation whose row holds `n` on one path and `i64` on the other, are rejected in either arm order.
+- `c,` and `c!` declare the same type for the byte they store (`c,` says `n`, `c!` says `u8`).
+- An `i64` stored in a raw variable does not reach a `u8` input without a conversion.
 
 Depends: none. Claim: unassigned.

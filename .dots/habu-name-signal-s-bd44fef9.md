@@ -6,4 +6,8 @@ issue-type: task
 created-at: "2026-11-10T22:51:48.143457+02:00"
 ---
 
-Problem: src/lib/process-tree.f:67-70 keeps a private SIGSTOP number (process.f requires process-tree.f and signal.f requires process.f, so it cannot use SIGNAL:SIGSTOP) without the comment process.f:503 gives its SIGTERM twin naming the SIGNAL word; src/lib/process-tree-test.f:25 has '19 constant SIGCONT-MACOS', which can be SIGNAL:SIGCONT once that word is on master (habu-name-sigstop-and-7b6d19c0). Acceptance: process-tree.f's constant carries a comment naming SIGNAL:SIGSTOP as the public spelling; process-tree-test.f reads SIGNAL:SIGCONT and holds no copy of the number. Files: src/lib/process-tree.f, src/lib/process-tree-test.f. Verify: bin/hb --load src/lib/process-tree-test.f. Depends: habu-name-sigstop-and-7b6d19c0 landed. Ownership: unassigned. Claim: unassigned. Consumers: met by none.
+Problem: two files spell a signal number that src/lib/signal.f names, and neither names the word. src/lib/process-tree.f:89 has its own SIGSTOP, because signal.f requires process.f, which loads process-tree.f through process-reaper.f; its comment does not say it is SIGNAL:SIGSTOP's number, as src/lib/process.f:512 does for SIGTERM. src/lib/process-tree-test.f:35 has `19 constant SIGCONT-MACOS`, used at :78, where SIGNAL:SIGCONT (signal.f:72) can be read.
+
+Acceptance: process-tree.f's comment names SIGNAL:SIGSTOP and why the file cannot read it; process-tree-test.f requires signal.f, uses SIGNAL:SIGCONT and holds no number of its own, and passes.
+
+Depends: none. Claim: unassigned.

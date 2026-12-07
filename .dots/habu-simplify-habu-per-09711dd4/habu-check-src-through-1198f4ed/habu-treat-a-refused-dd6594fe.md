@@ -1,9 +1,13 @@
 ---
-title: Treat a rejected definer as a rejected colon word under --all-errors
+title: "Say that a rejected definition keeps its declared effect"
 status: open
 priority: 3
 issue-type: task
 created-at: "2026-11-10T22:40:05.746185+02:00"
 ---
 
-Problem: under tools/check.f --all-errors a rejected definer and a rejected colon word are kept differently. src/habu/verify-source.f VERIFY-DOES records the definer (DEFINER-RECORD, :1868-1871) only when the clause verdict is nonzero, so a rejected definer leaves no record, while a rejected colon word keeps its declared signature (tools/check-all-errors-core.f). Reproducer 1: ': MK ( n -- ) create , does> ( -- ) ;' then 'parses: MK 1' then ': C ( -- ) 2 ;' gives three packets, E-PARSES-ROW second; '5 MK foo' in place of the row gives E-UNDEFINED, where a rejected colon word's later mentions report nothing. Reproducer 2: ': P ( n -- ) @ + ;' then ': P ( -- ) ;' reports the duplicate; ': MYK ( n -- ) create , does> ( -- n ) @ + ;' then ': MYK ( -- ) ;' reports none. The rule is docs/architecture.md:305-309: a rejected definition is rewound, a mention of a rejected word is undefined, and a definition whose first defect is such a mention is counted rejected without being reported; by it the colon word's duplicate in reproducer 2 is the answer that disagrees. Source: parked lane commit 8d6da143. Acceptance: on both reproducers a rejected definer and a rejected colon word give the answers docs/architecture.md:305-309 states (or the doc changes first, with the user's approval), each seen failing first; met by the parent's check through the interpreter, not by patching verify-source.f, which the parent replaces. Files: src/habu/verify-source.f, tools/check-all-errors-core.f, docs/architecture.md. Verify: both reproducers under 'bin/hb --load tools/check.f -- --all-errors case.f' before and after. Depends: none. Ownership: unassigned. Claim: unassigned.
+Problem: docs/architecture.md:318-322 is wrong about a check that reports every error. It says a rejected definition is rewound, a mention of it is undefined, and a definition whose first defect is such a mention is counted as rejected without being reported. The check keeps the rejected definition's declared effect, so that later callers are checked against it: MULTI-REJECTED (src/core/check-walk.f:1561) does this, and docs/forth.md:407-410 says so. With `: F ( -- n ) s" x" ;`, `: G ( -- ) F ;` and `: H ( -- n ) F ;`, F and G are reported and H passes. A second definition of a rejected name is E-DUPLICATE-DEFINITION, for a colon word and a definer alike.
+
+Acceptance: the paragraph says that a rejected definition keeps its declared effect for later callers, unless its signature is bad or too big to record, and that each later definition is judged against it and reported on its own.
+
+Depends: none. Claim: unassigned.

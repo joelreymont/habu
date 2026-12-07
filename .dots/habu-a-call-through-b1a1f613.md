@@ -1,15 +1,18 @@
 ---
-title: A call through a defer or an executed xt hides that a word reads source
+title: "Reject a parses: declaration that names a defer or a primitive"
 status: open
 priority: 2
 issue-type: task
 created-at: "2026-11-10T16:39:14.001751+02:00"
 ---
 
-Problem: a word that reads the source through a deferred word or an executed xt carries no CTL-PARSES, so the check does not know it reads the tokens after it. With 'defer READER ( -- ptr u8 n )', ': PN ( -- ptr u8 n ) parse-name ;', ': SET ( -- ) ['] PN is READER ;', 'SET': (1) ': SKIPPER ( -- ) READER 2drop ;' then 'SKIPPER FOO' loads rc 0 while both check modes reject E-UNDEFINED at FOO; (2) 'parses: SKIPPER 1' is rejected E-PARSES-ROW; (3) a definer MK that reads its name through READER and has a true 'generates: MK ( -- ptr n )' row is rejected E-GENERATES-ROW. The rejections are sound; the programs are true. Source: Joel, 2026-11-10: "i want all issues identified to be dotted and fixed". Design first: which calls the pre-pass treats as reading the source changes with any fix (a defer's facts describe its cell, not the word set in it). Acceptance: the three programs agree between the load and the check, or the language states that a reader behind a defer must be declared and the messages say how. Depends: none. Claim: unassigned.
+Problem: a `parses:` declaration that names a defer or a primitive is accepted and does nothing under `tools/check.f -- --verify-only`.
 
-Acceptance case: a `generates:` row that sits after a statement whose run may read source (a defer set to a parsing word) is not checked by --verify-only, which exits 0; only the run reports it, rc 67, in a JSON packet with no line or column. `generates: NOWHERE` does the same. Acceptance: a hunt names as path:line why the pre-pass skips the row and why the run's packet has no place; then the row is rejected with its place in every mode or the documented deferral says why not, and a test pins it.
+- `defer D ( -- parses )`, `parses: D 1`, then, once D is set, `D foo` at top level: W-CHECK-STOPPED at `D`, "a deferred word may read any of it", so nothing after it is checked.
+- `parses: parse-name 3`, then `parse-name bar drop` at top level: the check says no `parses:` declaration states what `parse-name` reads.
 
-Acceptance case: at top level "' E is D" is rejected with E-UNDEFINED at 'is' under bin/hb tools/check.f --verify-only --json-errors. Not known: whether the load accepts the same line, and whether a top-level is is meant to be written at all. Acceptance: the check and the load answer alike for a top-level is; if it is not allowed the rejection's reason says so and the suggestion names what to write (set the defer inside a definition), else the check accepts it; a test pins it.
+docs/forth-card.md section 3 tells the reader to state what a top-level word that parses or is a `defer` reads, so an agent that follows it gets a stop it cannot lift. The declaration is judged in CHECKER-PARSES-DECL (src/core/check-walk.f:3061; E-PARSES-DECL is written at :3011) and used in src/habu/verify-source.f RECORD-PARSES (:3300), TOP-PARSER (:3362) and TOP-OPAQUE (:3229).
 
-Acceptance case: docs/forth-card.md:265-275 says a top-level defer can be declared with a parses: row; docs/forth.md:2457 and src/habu/verify-source.f TOP-OPAQUE (:2877, :2993) say it cannot: a top-level defer stops the check even with 'parses: D 0', and 'parses: parse-name 1' is accepted with no effect and no E-PARSES-ROW. An agent that writes the row the card names gets a deferral it cannot lift. Acceptance: a parses: or parses-through: row naming a defer or a primitive is rejected with E-PARSES-ROW at the row, or it bounds the word as the card says; the card and forth.md say the same thing as the engine; a test pins each.
+Acceptance: a declaration the check cannot use is E-PARSES-DECL at the name it gives, in the load and the check, and its help says to call the word from a definition; docs/forth-card.md and docs/forth.md ("Bad target, no source-reading behavior") say the same; a test holds the defer and the primitive.
+
+Depends: none. Claim: unassigned.

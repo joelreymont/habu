@@ -1,13 +1,21 @@
 ---
-title: "A rejection's inferred effect and return stack show bindings made after the failure"
+title: "Print the inferred effect as it stood at the rejected token"
 status: open
 priority: 3
 issue-type: task
 created-at: "2026-11-10T12:47:37.174263+02:00"
 ---
 
-Problem: a rejection's packet does not print every row as the rejected token saw it. Expected, actual and declared are the token's rows, but inferred_effect and return_stack come from the live rows at the definition's end (src/core/render.f INFERRED-EFFECT :970). Case: ': X ( -- ) 1 IF THEN 2 ;' printed actual 'n n' at IF, where the stack holds one n. Inside a quotation literal INFERRED-EFFECT prints the definition's declared inputs against the literal's own rows ('n -- n [ a -- | -- a ]'), the effect of neither. Failures that clear OK without setting FAILSET (LIN-CHECK, CHECK-NO-BORROW's data base test and the other places in src/core/checker.f that clear OK) are pinned only by the end-of-token FAIL!, after their token ran ('( ltok n -- ) drop dup' prints 'ltok n -- ltok ltok' at dup); those decided at ; print the definition's end rows. Joel, 2026-11-10: "i want all issues identified to be dotted and fixed".
+Problem: a rejection's `inferred` note shows types that were bound after the rejected token.
 
-An unlanded attempt, uwzkpytk 3bbbe593 "Pin a rejection's rows at its first failure", was overturned by its review: a rejection raised while compiling (an undefined word, a stray then, a name imported with using) still printed the end rows because REJECTION-TAKE's CAPTURE-CLEAR zeroes the pin; each kind pinned at a different point of applying its token, so the inferred row was before, during or after the token by kind; the walk after a pin was quadratic. The approach is redesigned before any fold.
+- `: X ( -- ) 1 IF THEN 2 ;`, at `IF`: `n -- n`. The stack held one n, so it is `-- n`.
+- `: X ( n -- n ) if 1 then 2 3 4 ;`, at `if`: `n n n -- n n n`.
+- `: X ( n -- n ) c@ dup dup dup ;`, at `c@`: `u8 u8 u8 n -- u8 u8 u8 u8`.
+- With `STRUCTURE rvbox<a> FIELD v a ;STRUCTURE`, `: X ( rvbox<a> -- n ) {: x :} 0 ;`, at `:}`: it includes the 0 that follows.
+- Inside a quotation literal, `: X ( n -- n ) [: ( a -- a ) 1 IF THEN 2 ;] execute ;`, at `IF`: `n -- n`, and nothing says whether that is the definition's effect or the literal's.
 
-Acceptance: every row a rejection prints is the row at the rejected token, for every kind, including each place that clears OK without FAILSET (a census with a program for each, and a test per kind); inside a quotation literal, inferred_effect is the definition's or the literal's, stated in docs/forth.md beside the field and pinned by a test in test/compiler/input-underflow-rejections.f; the IF case above prints the rows at the token. Depends: none. Claim: unassigned.
+`expected` and `found` are the token's own. INFERRED-EFFECT (src/core/render.f:1145) prints the rows; the pin that should hold them at the rejection is ROWS-PIN (src/core/checker.f:1523, described at :14). Why the later binds show through the pin is not yet known.
+
+Acceptance: for every kind of rejection that prints it, `inferred` is the effect up to the rejected token, at the same point for each kind, with a test per kind; inside a quotation literal docs/forth.md says whose effect it is and a test holds it.
+
+Depends: none. Claim: unassigned.

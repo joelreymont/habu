@@ -1,9 +1,13 @@
 ---
-title: A second does> in a clause is rejected with no JSON packet
+title: "Test a second does> after a made word in the head"
 status: open
 priority: 3
 issue-type: task
 created-at: "2026-11-10T19:13:08.233421+02:00"
 ---
 
-Problem: given ': MK ( -- ) create ; parses: MK 1' and 'MK MADE', the definition ': MYK ( n -- ) MADE drop create , does> ( -- ) create does> ( -- ) ;' under 'tools/check.f -- --json-errors' prints only 'does> at <file>:3' and ends rc 70, with no packet. Joel, 2026-11-10: "i want all issues identified to be dotted and fixed". Hunt first: which word rejects the second does> and why the rejection bypasses the packet renderer; whether the same holds without the made word in the head. Acceptance: the rejection is one packet naming the second does> with its line, column and bytes, in every check mode, and the load names the same token; the reproducer is a case in test/diag-position-test.f. Depends: none. Claim: unassigned.
+Problem: no test holds the JSON record and place of a second `does>` in a checked definer whose head calls a made word. `: MK ( -- ) create ;`, `parses: MK 1`, `MK MADE`, `: MYK ( n -- ) MADE drop create , does> ( -- ) create does> ( -- ) ;`, one to a line, is E-DOES-TWICE at the second `does>` (line 4, column 55) in the load and the check. test/diag-position-test.f:4763 holds only the TRUSTED: form, and test/require-check.f:888 a plain definer in prose.
+
+Acceptance: test/diag-position-test.f holds this program's code, token, line, column and bytes, in the load and the check.
+
+Depends: none. Claim: unassigned.
