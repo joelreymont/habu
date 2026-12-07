@@ -770,7 +770,7 @@ STRUCTURE leaf DERIVE addr
 : JOINED-TABLE ( ^plan ^relation -- ^rel )
    {: plan r:^ :}
    plan NEW-SQL {: t:^ :}
-   t s" (" +SQL t r RELATION-FROM @ +VIEW t s" )" +SQL t ;
+   t s" (" +SQL t r RELATION-FROM @ +REL t s" )" +SQL t ;
 
 \ Whether the group's parts are FILTERs and one triple whose verb is no
 \ path.

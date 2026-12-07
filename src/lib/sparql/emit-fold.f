@@ -170,7 +170,7 @@ private
    it ITEM-WHERE @ {: where:^ :} it ITEM-COLUMNS @ {: cols:^ :}
    r RELATION-FROM @ {: from:^ :}
    it ITEM-BRANCHES @ NULL-PTR = where NULL-PTR <> and {: view:bool :}
-   view if from it ITEM-TABLE @ +VIEW
+   view if from it ITEM-TABLE @ +REL
    else plan plan plan it SIDE-TABLE from +AS cols RELABEL then
    \ Before ADOPT-ALL, which consumes a list longer than the scope.
    plan it r RELATION-BINDINGS @ FILTER-SCOPE {: seen:^ :}
@@ -1282,15 +1282,6 @@ STRUCTURE unshared DERIVE addr FIELD var n FIELD terms ^n ;STRUCTURE
    outer plan PLAN-COLLECTED !  was plan PLAN-NODE !
    plan POP-LEVEL r filters ;
 
-\ [NOT] EXISTS (SELECT 1 ...) of the relation in a new rel of the
-\ statement's texts.
-: EXISTS-REL ( ^plan ^relation bool -- ^rel )
-   {: plan r:^ negated:bool :}
-   plan PLAN-STATEMENT @ NEW-REL {: v:^ :}
-   negated if v s" NOT " +SQL then
-   v s" EXISTS (SELECT 1" +SQL
-   plan v r +FROM-WHERE v s" )" +SQL v ;
-
 \ Whether a FILTER calls EXISTS in the group or in the groups below it,
 \ each the only pattern but FILTERs of the one before.
 : FILTER-CALLS-EXISTS? ( ^syntax n -- bool )
@@ -1358,8 +1349,9 @@ STRUCTURE unshared DERIVE addr FIELD var n FIELD terms ^n ;STRUCTURE
    plan t r RELATION-FROM @ +AS {: alias:str :}
    ms VEC:COUNT 0 ?do plan ms i VEC:AT @ alias COLUMN-READ loop ;
 
-\ [NOT] EXISTS (SELECT 1 ...) of the call's group, the scope its substitution,
-\ in the statement's texts; the group in a region nested in the enclosing one.
+\ Appends [NOT] EXISTS (SELECT 1 ...) of the call's group, the scope its
+\ substitution, to out; the group is made in the statement's texts and in a
+\ region nested in the enclosing one.
 : EXISTS+ ( ^plan n -- )
    {: plan call:n :}
    plan PLAN-OUT @ {: out:^ :}
@@ -1384,7 +1376,14 @@ STRUCTURE unshared DERIVE addr FIELD var n FIELD terms ^n ;STRUCTURE
    outer plan PLAN-OUTER !
    r RELATION-EMPTY? if
       negated if out s" true" +SQL else out s" false" +SQL then
-   else out plan r negated EXISTS-REL +REL then
+   else
+      negated if out s" NOT " +SQL then
+      out s" EXISTS (SELECT 1" +SQL
+      r RELATION-FROM @ EMPTY? 0= if
+         out s"  FROM " +SQL out r RELATION-FROM @ +REL
+      then
+      plan out r RELATION-WHERE @ +WHERE out s" )" +SQL
+   then
    al plan PLAN-AL ! was plan PLAN-TEXTS !
    enclosing plan PLAN-REGION !
    rg END-REGION ;
