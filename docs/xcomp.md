@@ -369,7 +369,7 @@ out an image, loads it or talks to a board. The decisions:
   user vectors; the UART driver is interrupt-driven with a byte ring, and its
   blocking words sleep until the interrupt wakes them.
 - **Loading.** Development uses the monitor over serial, with XMODEM for whole
-  images through the existing peer (`test/xmodem.py`). Production flashing is the board's tool,
+  images through `src/lib/serial-xmodem.f`. Production flashing is the board's tool,
   not Habu's.
 - **Lowering.** The target-free front is reused and the backend registers as
   x86-64 does: a Thumb-2 machine IR, selection onto the encoder constructors,

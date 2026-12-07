@@ -1,9 +1,9 @@
 \ XMODEM packet framing after the XMODEM/YMODEM Protocol Reference: single file,
-\ 1K and CAN, no YMODEM batch; no transport, file or device policy (peer tests:
-\ test/xmodem.py). CRC: polynomial $1021, initial zero, no reflection or final
-\ XOR, high byte first; the checksum is the payload sum modulo 256. Unused
-\ payload bytes are $1A. STORAGE CLASS. CALLER-OWNED: ENCODE writes the caller's
-\ vector; DECODE borrows the packet.
+\ 1K and CAN, no YMODEM batch; no transport, file or device policy. CRC:
+\ polynomial $1021, initial zero, no reflection or final XOR, high byte first;
+\ the checksum is the payload sum modulo 256. Unused payload bytes are $1A.
+\ STORAGE CLASS. CALLER-OWNED: ENCODE writes the caller's vector; DECODE borrows
+\ the packet.
 require src/lib/error.f
 require src/lib/type/deftype.f
 require src/lib/span.f

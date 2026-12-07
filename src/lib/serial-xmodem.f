@@ -2,7 +2,7 @@
 \ stream. Each SEND or RECEIVE takes one overall deadline that negotiation,
 \ retries and draining share. Only `completed` means done: a failure may leave
 \ an accepted prefix and padding is never stripped, so the application frames
-\ its own length; DISPOSE leaves the serial handle open. test/serial-xmodem.py.
+\ its own length; DISPOSE leaves the serial handle open.
 \ STORAGE CLASS. CALLER-OWNED; a session or a stream serves one task at a time.
 require src/lib/heap.f
 require src/lib/span.f

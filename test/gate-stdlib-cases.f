@@ -1357,6 +1357,16 @@ SUITE serial
    src/lib/serial-test.f
 ;SUITE
 
+\ XMODEM packets: bytes in and bytes out, no line.
+SUITE xmodem
+   src/lib/xmodem-test.f
+;SUITE
+
+\ XMODEM transfers over pty pairs: a task transfers, the main task is the peer.
+SUITE serial-xmodem
+   src/lib/serial-xmodem-test.f
+;SUITE
+
 \ IPv4 stream sockets: a listener task and a client in one process.
 SUITE tcp4
    src/lib/net/tcp4-test.f
