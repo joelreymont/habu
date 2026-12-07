@@ -537,34 +537,34 @@ storing HELD.
 
 ## BearerRows
 
-`BearerRows.tla` models BEARER's kept rows and its pool of CURL handles
+`BearerRows.tla` models BEARER's kept entries and its pool of CURL handles
 (`src/lib/net/bearer.f`) as tasks calling CURRENT move them. A task calls
 CURRENT on the own key or a person's key any number of times: ENTRY-FOR under
-ENTRIES-LOCK finds the key's row or links a new one, a person's new key first
-freeing every idle person row whose token is stale; GUARDED reads the row's
-asks count, takes the row's lock, and WAITED, FRESH and the quotation run
-under it; LET-GO under ENTRIES-LOCK takes the user away. An ask takes an idle
-handle under POOL-LOCK or makes one, the transfer answers or fails, and an
-answered handle is pushed back under POOL-LOCK unless RESET or growing the
-pool fails, when it is cleaned up, as a failed transfer's is. A kept token
-goes stale at any time, and may be stale when kept, which stands for every
-clock and token life. It proves that no handle is held by two tasks and every
-handle is held, pooled or cleaned up (HandleOnce); that a handed-out row is
-linked and counts its users (RowsHeld); that a freed row has no users and no
-task holds, waits on or is about to take its lock (FreedIdle); that no task
-takes ENTRIES-LOCK while holding POOL-LOCK or a row's lock (LockOrder) and that
-some running call can always step (NoDeadlock); that the quotation runs under
-the row's lock on a token kept for its own key, which FRESH found not stale
-or asked for (QuoteFresh, FreshFound); that WAITED throws only to a task an
-ask ended for since its read, the row's failure (WaitThrows), and that a call
-that read the count after a failure asks again (AsksAgain); and that every
-call ends (CallsEnd). Every step of a task is weakly fair and each lock's take
-strongly fair: with weak fairness alone TLC finds a waiter on POOL-LOCK
-overtaken forever by the other task's calls, which a mutex does not rule out.
-CLIENT!'s DROP-KEPT, the key set's fetch, IDENTITY-TOKEN's and
-USER-IDENTITY-TOKEN's rows, which behave as own rows, and the HTTP slot tables
-are left out. The bounds are two tasks, the keys own, p1 and p2, and two
-handles: 147,680 distinct states.
+ENTRIES-LOCK finds the key's entry or links a new one, a person's new key
+first freeing every idle person entry whose token is stale; GUARDED reads the
+entry's asks count, takes the entry's lock, and WAITED, FRESH and the
+quotation run under it; LET-GO under ENTRIES-LOCK takes the user away. An ask
+takes an idle handle under POOL-LOCK or makes one, the transfer answers or
+fails, and an answered handle is pushed back under POOL-LOCK unless RESET or
+growing the pool fails, when it is cleaned up, as a failed transfer's is. A
+kept token goes stale at any time, and may be stale when kept, which stands
+for every clock and token life. It proves that no handle is held by two tasks
+and every handle is held, pooled or cleaned up (HandleOnce); that a
+handed-out entry is linked and counts its users (EntriesHeld); that a freed
+entry has no users and no task holds, waits on or is about to take its lock
+(FreedIdle); that no task takes ENTRIES-LOCK while holding POOL-LOCK or an
+entry's lock (LockOrder) and that some running call can always step
+(NoDeadlock); that the quotation runs under the entry's lock on a token kept
+for its own key, which FRESH found not stale or asked for (QuoteFresh,
+FreshFound); that WAITED throws only to a task an ask ended for since its
+read, the entry's failure (WaitThrows), and that a call that read the count
+after a failure asks again (AsksAgain); and that every call ends (CallsEnd).
+Every step of a task is weakly fair and each lock's take strongly fair: with
+weak fairness alone TLC finds a waiter on POOL-LOCK overtaken forever by the
+other task's calls, which a mutex does not rule out. CLIENT!'s DROP-KEPT, the
+key set's fetch, IDENTITY-TOKEN's and USER-IDENTITY-TOKEN's entries, which
+behave as own entries, and the HTTP slot tables are left out. The bounds are
+two tasks, the keys own, p1 and p2, and two handles: 147,680 distinct states.
 
 Check it from the repository root:
 
@@ -575,11 +575,11 @@ tlc -workers 4 -metadir /tmp/habu-tlc -config spec/BearerRows.cfg spec/BearerRow
 A pass ends "Model checking completed. No error has been found."
 
 Four mutants, each a copy of `BearerRows.tla` with one change, must fail: the
-sweep freeing a row with users violates RowsHeld, and FreedIdle with RowsHeld
-left out of the config; GIVEN-BACK's push outside POOL-LOCK violates
-HandleOnce, two pushes storing to one cell; ADDED's sweep run while the task
-holds its row's lock violates LockOrder; WAITED throwing without comparing
-the asks count violates WaitThrows.
+sweep freeing an entry with users violates EntriesHeld, and FreedIdle with
+EntriesHeld left out of the config; GIVEN-BACK's push outside POOL-LOCK
+violates HandleOnce, two pushes storing to one cell; ADDED's sweep run while
+the task holds its entry's lock violates LockOrder; WAITED throwing without
+comparing the asks count violates WaitThrows.
 
 ## VerifyLanes
 
@@ -961,22 +961,22 @@ in 6 states.
 
 ## McpClient
 
-`McpClient.tla` models one row of MCP's client table (`src/lib/net/mcp.f`)
+`McpClient.tla` models one entry of MCP's client table (`src/lib/net/mcp.f`)
 through three OPENs by two owner tasks, with any task free to REQUEST-STOP any
-client value it was given, a stale one included. Each hold of LOCK is one step,
-QUEUE's check and transfer start and REQUEST-STOP's stop and cancel each one
-hold; RETIRE is one step, since once HANDLE-TAKE has left the row's handle none
-no other task reaches it. An owner opens, asks (each exchange's PREPARE, QUEUE,
-TRANSFER and SETTLE, TOOLS' later pages straight from SETTLE) and closes; a
-halt is served at CURL:NEXT, which gives the transfer up and leaves the handle
-in the row, or between calls, and the owner then closes in its finally, as
-CLOSE's comment asks of a caller that must survive a halt. CURL:CANCEL ends a
-transfer in flight unless it finished first, when NEXT still collects its
-reply. It proves that a stopped row is never used: no transfer starts on it and
-no reply of a transfer in flight when the stop came is taken; that a row is
-given back at most once per OPEN, holding no handle; and that an owner that
-closes, or is halted, gives its row back. A transfer with no limit may never
-end, so the loop's finish is not fair.
+client value it was given, a stale one included. Each hold of LOCK is one
+step, QUEUE's check and transfer start and REQUEST-STOP's stop and cancel each
+one hold; RETIRE is one step, since once HANDLE-TAKE has left the entry's
+handle none no other task reaches it. An owner opens, asks (each exchange's
+PREPARE, QUEUE, TRANSFER and SETTLE, TOOLS' later pages straight from SETTLE)
+and closes; a halt is served at CURL:NEXT, which gives the transfer up and
+leaves the handle in the entry, or between calls, and the owner then closes in
+its finally, as CLOSE's comment asks of a caller that must survive a halt.
+CURL:CANCEL ends a transfer in flight unless it finished first, when NEXT
+still collects its reply. It proves that a stopped entry is never used: no
+transfer starts on it and no reply of a transfer in flight when the stop came
+is taken; that an entry is given back at most once per OPEN, holding no
+handle; and that an owner that closes, or is halted, gives its entry back. A
+transfer with no limit may never end, so the loop's finish is not fair.
 
 Check it from the repository root:
 
@@ -985,7 +985,7 @@ tlc -workers 4 -metadir /tmp/habu-tlc -config spec/McpClient.cfg spec/McpClient.
 ```
 
 A pass ends "Model checking completed. No error has been found." A copy whose
-CLOSE gives the row back without RETIRE violates GivenOnce in 11 states.
+CLOSE gives the entry back without RETIRE violates GivenOnce in 11 states.
 
 ## HttpServe
 
@@ -1074,22 +1074,22 @@ connection task (`src/lib/net/ws.f`), with WS's one I/O task, a sender, the
 peer, ACCEPT, START and STOP, and a halt of a socket's task. ACCEPT, on the
 connection's task, reserves a free slot, whichever entry the slots' POOL
 gives, which holds no count, so every socket finds one; it opens the slot,
-names its task the slot's runner and queues `opened` in the slot's one row,
-or gives the slot back while WS stops. The route handler that called ACCEPT runs on; once it
-returns the task loops: under LOCK it ends once its slot has been retired,
-takes the queued row, copying the slot's handler, argument and message, or
-else waits, and it re-checks after every wait. A halt, such as HTTP:STOP's,
-may come at any time, while the route handler runs too; however the task
-ends, it gives up a slot still its own under LOCK, by the cleanup registered
-on its end before ADOPT: the slot names no runner, its socket is lost and a
-queued row dropped, and the I/O task retires the slot, or the task itself
-once the I/O task has left. The I/O task queues a message, or `closed` once
-the socket is closed and no call is out, and wakes the runner in one LOCK
+names its task the slot's runner and queues `opened` in the slot's one call,
+or gives the slot back while WS stops. The route handler that called ACCEPT
+runs on; once it returns the task loops: under LOCK it ends once its slot has
+been retired, takes the queued call, copying the slot's handler, argument and
+message, or else waits, and it re-checks after every wait. A halt, such as
+HTTP:STOP's, may come at any time, while the route handler runs too; however
+the task ends, it gives up a slot still its own under LOCK, by the cleanup
+registered on its end before ADOPT: the slot names no runner, its socket is
+lost and a queued call dropped, and the I/O task retires the slot, or the task
+itself once the I/O task has left. The I/O task queues a message, or `closed`
+once the socket is closed and no call is out, and wakes the runner in one LOCK
 hold; it reads no more from a socket whose call is out. A sender closes
 through a handle it holds at any time, and the peer sends, closes or is lost
 at any time. STOP sends 1001, waits for the I/O task to leave, kills it at the
 deadline, its cleanup retiring each slot with no call and waking its runner,
-waits for handshakes and calls, and drops each row still queued. It proves
+waits for handshakes and calls, and drops each call still queued. It proves
 that `opened` is a socket's first call and its only one; that messages are
 told in the order read, one call at a time; that `closed` is told at most
 once, last, and is told to every closed socket unless its STOP passed the
@@ -1097,7 +1097,7 @@ deadline or its task was halted; that a slot is retired once and never with a
 call running; that a stale handle reaches no later socket, by a send or by a
 socket task running another socket's call; that a run holds only its own
 sockets, so START waits while a call is out; that no wake is lost: a queued
-row is run or its socket retired; that no wake goes to an ended task
+call is run or its socket retired; that no wake goes to an ended task
 (NoWakeToEnded); and that every socket's task ends once its socket is closed
 or retired or the I/O task has left (TaskEnds). A socket's task, the I/O
 task's own steps, a closing socket's timer and a claimed START or STOP are
@@ -1113,14 +1113,14 @@ tlc -workers 4 -metadir /tmp/habu-tlc -config spec/WsSocket.cfg spec/WsSocket.tl
 
 A pass ends "Model checking completed. No error has been found."
 
-Four mutants must fail: the I/O task waking the socket's task before it
-queues the row violates NoLostWake, the task taking that wake, waiting
-again, and the row then staying queued; the task reading the row outside
-LOCK, before it takes the row, violates OpenedFirst, `opened` copied again
-for the message queued after it; Cleanup retiring a slot without waking its
-runner violates TaskEnds, the task waiting for ever on a retired slot; and
-a halted task ending with its slot left as it was violates NoWakeToEnded,
-the slot naming an ended task.
+Four mutants must fail: the I/O task waking the socket's task before it queues
+the call violates NoLostWake, the task taking that wake, waiting again, and
+the call then staying queued; the task reading the call outside LOCK, before
+it takes the call, violates OpenedFirst, `opened` copied again for the message
+queued after it; Cleanup retiring a slot without waking its runner violates
+TaskEnds, the task waiting for ever on a retired slot; and a halted task
+ending with its slot left as it was violates NoWakeToEnded, the slot naming an
+ended task.
 
 ## AioRecords
 

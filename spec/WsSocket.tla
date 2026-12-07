@@ -9,10 +9,10 @@
 (* Slots has one for every socket and a slot a socket held earlier may be  *)
 (* taken again; the handle is slot and generation. Under LOCK it then      *)
 (* takes the connection, opens the slot, names itself the slot's runner    *)
-(* and queues `opened` in the slot's one row, or, with WS stopping or its  *)
+(* and queues `opened` in the slot's one call, or, with WS stopping or its *)
 (* I/O task left, gives the slot back. The route handler that called       *)
 (* ACCEPT runs on; once it returns the task loops: under LOCK it ends when *)
-(* its slot has been retired (the generation moved), takes a queued row,   *)
+(* its slot has been retired (the generation moved), takes a queued call,  *)
 (* copying the slot's handler, argument and message, or else WAITs; it     *)
 (* re-checks after every wait. A call's end, under LOCK, retires the slot  *)
 (* after `closed`, and after any call once the I/O task has left           *)
@@ -21,13 +21,13 @@
 (* its wait or at its call's end; however the task ends, under LOCK it     *)
 (* then gives up a slot still its own (ABANDON, registered on the task's   *)
 (* end before ADOPT): the slot names no runner, an open or closing socket  *)
-(* is lost and a queued row dropped, and the I/O task retires the slot, or *)
-(* the task itself once the I/O task has left.                             *)
+(* is lost and a queued call dropped, and the I/O task retires the slot,   *)
+(* or the task itself once the I/O task has left.                          *)
 (*                                                                         *)
 (* The I/O task queues a message or `closed` and WAKEs the slot's runner   *)
 (* in one LOCK hold, which io = "wake" stands for: no step that takes LOCK *)
 (* comes between. It reads a message only while the slot is taking and its *)
-(* row is free, so it reads no more from a socket whose call is out. Once  *)
+(* call is free, so it reads no more from a socket whose call is out. Once *)
 (* the phase is closed and no call is out it queues `closed` (FINISH), or  *)
 (* retires a slot with no runner. A WAKE is a count: one that comes before *)
 (* the WAIT is kept, and a WAIT takes one.                                 *)
@@ -36,12 +36,12 @@
 (* it at any time; it reaches the slot only while its handle is CURRENT?,  *)
 (* as a SEND does, whose frame the model leaves out. The peer sends        *)
 (* messages, closes or is lost at any time. START claims an idle run       *)
-(* unless a row is not free (CLAIM-START). STOP has the I/O task send 1001 *)
-(* to every open socket, waits for it to leave, which it does once no slot *)
-(* is set, else kills it at the deadline, its CLEANUP retiring every slot  *)
-(* that holds a socket and no call and waking the slot's runner; then      *)
+(* unless a call is not free (CLAIM-START). STOP has the I/O task send     *)
+(* 1001 to every open socket, waits for it to leave, which it does once no *)
+(* slot is set, else kills it at the deadline, its CLEANUP retiring every  *)
+(* slot that holds a socket and no call and waking the slot's runner; then *)
 (* waits for every handshake inside ACCEPT and, until the deadline, for    *)
-(* every call, and drops each row still queued (DROP-QUEUED).              *)
+(* every call, and drops each call still queued (DROP-QUEUED).             *)
 (*                                                                         *)
 (* Bounds: two sockets, two messages each, one restart, and a halt of      *)
 (* the first socket's task only. A handler call that fails shuts the       *)
@@ -68,10 +68,10 @@ Closed == Msgs + 1
 VARIABLES run, epoch, starts, stopPc, stopping, left, sawStop, passed, cut
 (* io: the I/O task off, serving, or about to WAKE ioTo's task.            *)
 VARIABLES io, ioTo
-(* Per slot: phase, generation, the socket it holds, delivery, its one row *)
-(* and the message queued in it, and whether it names its socket's task    *)
-(* (RUNNER).                                                               *)
-VARIABLES phase, gen, owner, deliv, row, rowMsg, runner
+(* Per slot: phase, generation, the socket it holds, delivery, its one     *)
+(* call and the message queued in it, and whether it names its socket's    *)
+(* task (RUNNER).                                                          *)
+VARIABLES phase, gen, owner, deliv, call, callMsg, runner
 (* Per socket and its task: pc; its slot, generation, run; its handle      *)
 (* published (known); WAKEs not yet taken (hint); halted; the call's copy  *)
 (* <<socket, message>> taken under LOCK; the calls its handler was told;   *)
@@ -80,12 +80,12 @@ VARIABLES pc, slot, hgen, epochOf, known, hint, halted, copy, told, read,
           retired, misdirect
 
 vars == <<run, epoch, starts, stopPc, stopping, left, sawStop, passed, cut,
-          io, ioTo, phase, gen, owner, deliv, row, rowMsg, runner, pc, slot,
+          io, ioTo, phase, gen, owner, deliv, call, callMsg, runner, pc, slot,
           hgen, epochOf, known, hint, halted, copy, told, read, retired,
           misdirect>>
 runVars == <<run, epoch, starts, stopPc, stopping, left, sawStop, passed,
              cut>>
-slotVars == <<phase, gen, owner, deliv, row, rowMsg, runner>>
+slotVars == <<phase, gen, owner, deliv, call, callMsg, runner>>
 sockVars == <<pc, slot, hgen, epochOf, known, hint, halted, copy, told,
               read, retired, misdirect>>
 
@@ -105,8 +105,8 @@ Init ==
     /\ gen = [k \in Slots |-> 0]
     /\ owner = [k \in Slots |-> 0]
     /\ deliv = [k \in Slots |-> "free"]
-    /\ row = [k \in Slots |-> "free"]
-    /\ rowMsg = [k \in Slots |-> Opened]
+    /\ call = [k \in Slots |-> "free"]
+    /\ callMsg = [k \in Slots |-> Opened]
     /\ runner = [k \in Slots |-> FALSE]
     /\ pc = [s \in Socks |-> "new"]
     /\ slot = [s \in Socks |-> 1]
@@ -128,7 +128,7 @@ Vacate(K) ==
     /\ phase' = [k \in Slots |-> IF k \in K THEN "none" ELSE phase[k]]
     /\ owner' = [k \in Slots |-> IF k \in K THEN 0 ELSE owner[k]]
     /\ deliv' = [k \in Slots |-> IF k \in K THEN "free" ELSE deliv[k]]
-    /\ row' = [k \in Slots |-> IF k \in K THEN "free" ELSE row[k]]
+    /\ call' = [k \in Slots |-> IF k \in K THEN "free" ELSE call[k]]
     /\ runner' = [k \in Slots |-> IF k \in K THEN FALSE ELSE runner[k]]
     /\ retired' = [s \in Socks |->
                     retired[s] + Cardinality({k \in K : owner[k] = s})]
@@ -137,7 +137,7 @@ Vacate(K) ==
 (* socket and no call retired, its runner woken (DISCARD).                 *)
 Cleanup ==
     LET K == {k \in Slots : phase[k] \notin {"none", "reserved"}
-                            /\ deliv[k] = "taking" /\ row[k] = "free"}
+                            /\ deliv[k] = "taking" /\ call[k] = "free"}
     IN
     /\ left' = TRUE
     /\ io' = "off"
@@ -161,7 +161,7 @@ Reserve(s) ==
                /\ hgen' = [hgen EXCEPT ![s] = gen[k]]
                /\ epochOf' = [epochOf EXCEPT ![s] = epoch]
                /\ pc' = [pc EXCEPT ![s] = "reserved"]
-               /\ UNCHANGED <<gen, deliv, row, rowMsg, runner, known, hint,
+               /\ UNCHANGED <<gen, deliv, call, callMsg, runner, known, hint,
                               halted, copy, told, read, retired, misdirect>>
        ELSE /\ pc' = [pc EXCEPT ![s] = "end"]
             /\ UNCHANGED <<slotVars, slot, hgen, epochOf, known, hint,
@@ -176,11 +176,11 @@ Adopt(s) ==
     /\ IF stopping \/ left
        THEN /\ Vacate({k})
             /\ pc' = [pc EXCEPT ![s] = "end"]
-            /\ UNCHANGED <<rowMsg, known>>
+            /\ UNCHANGED <<callMsg, known>>
        ELSE /\ phase' = [phase EXCEPT ![k] = "open"]
             /\ deliv' = [deliv EXCEPT ![k] = "opening"]
-            /\ row' = [row EXCEPT ![k] = "queued"]
-            /\ rowMsg' = [rowMsg EXCEPT ![k] = Opened]
+            /\ call' = [call EXCEPT ![k] = "queued"]
+            /\ callMsg' = [callMsg EXCEPT ![k] = Opened]
             /\ runner' = [runner EXCEPT ![k] = TRUE]
             /\ known' = [known EXCEPT ![s] = TRUE]
             /\ pc' = [pc EXCEPT ![s] = "handler"]
@@ -197,7 +197,7 @@ Return(s) ==
     /\ UNCHANGED <<runVars, io, ioTo, slotVars, slot, hgen, epochOf, known,
                    hint, halted, copy, told, read, retired, misdirect>>
 
-(* Under LOCK: end, take the queued row, or wait. The task ends. Its       *)
+(* Under LOCK: end, take the queued call, or wait. The task ends. Its      *)
 (* hints, and what it was told and read, are history the properties have   *)
 (* checked while it ran; nothing tells it more (StaleNeverReaches), so it  *)
 (* drops them, which merges the states that differ only there.             *)
@@ -214,25 +214,25 @@ Check(s) ==
     /\ gen[k] = hgen[s] => ~halted[s]
     /\ CASE gen[k] /= hgen[s] ->
               /\ Ends(s)
-              /\ UNCHANGED <<row, copy>>
-         [] row[k] = "queued" ->
-              /\ row' = [row EXCEPT ![k] = "running"]
-              /\ copy' = [copy EXCEPT ![s] = <<owner[k], rowMsg[k]>>]
+              /\ UNCHANGED <<call, copy>>
+         [] call[k] = "queued" ->
+              /\ call' = [call EXCEPT ![k] = "running"]
+              /\ copy' = [copy EXCEPT ![s] = <<owner[k], callMsg[k]>>]
               /\ told' = [told EXCEPT ![owner[k]] =
-                            Append(told[owner[k]], rowMsg[k])]
+                            Append(told[owner[k]], callMsg[k])]
               /\ pc' = [pc EXCEPT ![s] = "call"]
               /\ UNCHANGED <<hint, read>>
          [] OTHER ->
               /\ pc' = [pc EXCEPT ![s] = "wait"]
-              /\ UNCHANGED <<row, copy, told, hint, read>>
-    /\ UNCHANGED <<runVars, io, ioTo, phase, gen, owner, deliv, rowMsg,
+              /\ UNCHANGED <<call, copy, told, hint, read>>
+    /\ UNCHANGED <<runVars, io, ioTo, phase, gen, owner, deliv, callMsg,
                    runner, slot, hgen, epochOf, known, halted, retired,
                    misdirect>>
 
 (* A halted task, its slot still its own, ends under LOCK (ABANDON): the   *)
 (* slot names no runner and an open or closing socket is lost; a queued    *)
-(* row is dropped, `closed`'s retiring the slot and any other's leaving it *)
-(* taking; with the I/O task left the slot is retired (LEFT-OFF).          *)
+(* call is dropped, `closed`'s retiring the slot and any other's leaving   *)
+(* it taking; with the I/O task left the slot is retired (LEFT-OFF).       *)
 Abandon(s) ==
     LET k == slot[s] IN
     /\ pc[s] = "check"
@@ -240,15 +240,15 @@ Abandon(s) ==
     /\ halted[s]
     /\ gen[k] = hgen[s]
     /\ Ends(s)
-    /\ IF left \/ (row[k] = "queued" /\ deliv[k] = "closing")
+    /\ IF left \/ (call[k] = "queued" /\ deliv[k] = "closing")
        THEN /\ Vacate({k})
-            /\ UNCHANGED rowMsg
+            /\ UNCHANGED callMsg
        ELSE /\ phase' = [phase EXCEPT ![k] =
                             IF @ \in {"open", "closing"} THEN "closed" ELSE @]
             /\ deliv' = [deliv EXCEPT ![k] = "taking"]
-            /\ row' = [row EXCEPT ![k] = "free"]
+            /\ call' = [call EXCEPT ![k] = "free"]
             /\ runner' = [runner EXCEPT ![k] = FALSE]
-            /\ UNCHANGED <<gen, owner, rowMsg, retired>>
+            /\ UNCHANGED <<gen, owner, callMsg, retired>>
     /\ UNCHANGED <<runVars, io, ioTo, slot, hgen, epochOf, known, halted,
                    copy, misdirect>>
 
@@ -276,12 +276,12 @@ End(s) ==
               /\ pc' = [pc EXCEPT ![s] = "check"]
               /\ UNCHANGED <<hint, told, read>>
          [] OTHER ->
-              /\ row' = [row EXCEPT ![k] = "free"]
+              /\ call' = [call EXCEPT ![k] = "free"]
               /\ deliv' = [deliv EXCEPT ![k] = "taking"]
               /\ pc' = [pc EXCEPT ![s] = "check"]
               /\ UNCHANGED <<phase, gen, owner, runner, retired, hint, told,
                              read>>
-    /\ UNCHANGED <<runVars, io, ioTo, rowMsg, slot, hgen, epochOf, known,
+    /\ UNCHANGED <<runVars, io, ioTo, callMsg, slot, hgen, epochOf, known,
                    halted, misdirect>>
 
 (* A halt, HTTP:STOP's or any other, of a socket task, at any time; it     *)
@@ -311,17 +311,17 @@ Close(s) ==
     /\ phase[slot[s]] = "open"
     /\ phase' = [phase EXCEPT ![slot[s]] = "closing"]
     /\ misdirect' = (misdirect \/ owner[slot[s]] /= s)
-    /\ UNCHANGED <<runVars, io, ioTo, gen, owner, deliv, row, rowMsg, runner,
+    /\ UNCHANGED <<runVars, io, ioTo, gen, owner, deliv, call, callMsg, runner,
                    pc, slot, hgen, epochOf, known, hint, halted, copy, told,
                    read, retired>>
 
 (* ---- The I/O task                                                       *)
 
-(* Under LOCK: message m queued in slot k's row; its WAKE comes next, in   *)
+(* Under LOCK: message m queued in slot k's call; its WAKE comes next, in  *)
 (* the same hold.                                                          *)
 Queue(k, m) ==
-    /\ row' = [row EXCEPT ![k] = "queued"]
-    /\ rowMsg' = [rowMsg EXCEPT ![k] = m]
+    /\ call' = [call EXCEPT ![k] = "queued"]
+    /\ callMsg' = [callMsg EXCEPT ![k] = m]
     /\ io' = "wake"
     /\ ioTo' = owner[k]
 
@@ -330,7 +330,7 @@ Read(k) ==
     /\ io = "serve"
     /\ phase[k] \in {"open", "closing"}
     /\ deliv[k] = "taking"
-    /\ row[k] = "free"
+    /\ call[k] = "free"
     /\ read[owner[k]] < Msgs
     /\ Queue(k, read[owner[k]] + 1)
     /\ read' = [read EXCEPT ![owner[k]] = @ + 1]
@@ -344,13 +344,13 @@ Finish(k) ==
     /\ io = "serve"
     /\ phase[k] = "closed"
     /\ deliv[k] = "taking"
-    /\ row[k] = "free"
+    /\ call[k] = "free"
     /\ IF runner[k]
        THEN /\ Queue(k, Closed)
             /\ deliv' = [deliv EXCEPT ![k] = "closing"]
             /\ UNCHANGED <<phase, gen, owner, runner, retired>>
        ELSE /\ Vacate({k})
-            /\ UNCHANGED <<io, ioTo, rowMsg>>
+            /\ UNCHANGED <<io, ioTo, callMsg>>
     /\ UNCHANGED <<runVars, pc, slot, hgen, epochOf, known, hint, halted,
                    copy, told, read, misdirect>>
 
@@ -367,7 +367,7 @@ PeerEnd(k) ==
     /\ io = "serve"
     /\ phase[k] = "open"
     /\ phase' = [phase EXCEPT ![k] = "closed"]
-    /\ UNCHANGED <<runVars, io, ioTo, gen, owner, deliv, row, rowMsg, runner,
+    /\ UNCHANGED <<runVars, io, ioTo, gen, owner, deliv, call, callMsg, runner,
                    sockVars>>
 
 (* A closing socket gets the peer's close, or gives up on it.              *)
@@ -375,7 +375,7 @@ GiveUp(k) ==
     /\ io = "serve"
     /\ phase[k] = "closing"
     /\ phase' = [phase EXCEPT ![k] = "closed"]
-    /\ UNCHANGED <<runVars, io, ioTo, gen, owner, deliv, row, rowMsg, runner,
+    /\ UNCHANGED <<runVars, io, ioTo, gen, owner, deliv, call, callMsg, runner,
                    sockVars>>
 
 (* The I/O task sees the stop: 1001 to every open socket.                  *)
@@ -387,7 +387,7 @@ Farewell ==
     /\ phase' = [k \in Slots |-> IF phase[k] = "open" THEN "closing"
                                  ELSE phase[k]]
     /\ UNCHANGED <<run, epoch, starts, stopPc, stopping, left, passed, cut,
-                   io, ioTo, gen, owner, deliv, row, rowMsg, runner, sockVars>>
+                   io, ioTo, gen, owner, deliv, call, callMsg, runner, sockVars>>
 
 (* A stopping I/O task leaves once no slot is set.                         *)
 Leave ==
@@ -396,17 +396,17 @@ Leave ==
     /\ \A k \in Slots : phase[k] = "none"
     /\ Cleanup
     /\ UNCHANGED <<run, epoch, starts, stopPc, stopping, sawStop, passed,
-                   cut, rowMsg, pc, slot, hgen, epochOf, known, halted, copy,
+                   cut, callMsg, pc, slot, hgen, epochOf, known, halted, copy,
                    told, read, misdirect>>
 
 (* ---- START and STOP                                                     *)
 
-(* CLAIM-START: an idle run with every row free.                           *)
+(* CLAIM-START: an idle run with every call free.                          *)
 Start ==
     /\ run = "idle"
     /\ stopPc = "none"
     /\ starts < MaxStarts
-    /\ \A k \in Slots : row[k] = "free"
+    /\ \A k \in Slots : call[k] = "free"
     /\ run' = "starting"
     /\ UNCHANGED <<epoch, starts, stopPc, stopping, left, sawStop, passed,
                    cut, io, ioTo, slotVars, sockVars>>
@@ -455,23 +455,23 @@ Kill ==
     /\ stopPc' = "given"
     /\ IF io /= "off"
        THEN Cleanup
-       ELSE UNCHANGED <<left, io, ioTo, phase, gen, owner, deliv, row,
+       ELSE UNCHANGED <<left, io, ioTo, phase, gen, owner, deliv, call,
                         runner, retired, hint>>
     /\ UNCHANGED <<run, epoch, starts, stopping, sawStop, passed, cut,
-                   rowMsg, pc, slot, hgen, epochOf, known, halted, copy, told,
+                   callMsg, pc, slot, hgen, epochOf, known, halted, copy, told,
                    read, misdirect>>
 
-(* AWAIT-GIVEN, then STOPPED: each row still queued dropped.               *)
+(* AWAIT-GIVEN, then STOPPED: each call still queued dropped.              *)
 Stopped ==
     /\ stopPc = "given"
     /\ \A k \in Slots : phase[k] /= "reserved"
-    /\ passed \/ \A k \in Slots : row[k] = "free"
-    /\ Vacate({k \in Slots : row[k] = "queued"})
+    /\ passed \/ \A k \in Slots : call[k] = "free"
+    /\ Vacate({k \in Slots : call[k] = "queued"})
     /\ stopping' = FALSE
     /\ run' = "idle"
     /\ stopPc' = "none"
     /\ UNCHANGED <<epoch, starts, left, sawStop, passed, cut, io, ioTo,
-                   rowMsg, pc, slot, hgen, epochOf, known, hint, halted,
+                   callMsg, pc, slot, hgen, epochOf, known, hint, halted,
                    copy, told, read, misdirect>>
 
 (* Every run done and every task ended.                                    *)
@@ -512,7 +512,7 @@ TypeOK ==
     /\ io \in {"off", "serve", "wake"}
     /\ phase \in [Slots -> {"none", "reserved", "open", "closing", "closed"}]
     /\ deliv \in [Slots -> {"free", "opening", "taking", "closing"}]
-    /\ row \in [Slots -> {"free", "queued", "running"}]
+    /\ call \in [Slots -> {"free", "queued", "running"}]
     /\ runner \in [Slots -> BOOLEAN]
     /\ pc \in [Socks -> {"new", "reserved", "handler", "check", "wait", "call",
                           "end"}]
@@ -577,10 +577,10 @@ ClosedTold ==
         (Live(s) /\ phase[slot[s]] = "closed")
             ~> (TellsClosed(s) \/ epochOf[s] \in cut \/ halted[s])
 
-(* No lost wake: a queued row is run, or its socket retired.               *)
+(* No lost wake: a queued call is run, or its socket retired.              *)
 NoLostWake ==
     \A s \in Socks :
-        (Live(s) /\ row[slot[s]] = "queued")
+        (Live(s) /\ call[slot[s]] = "queued")
             ~> (pc[s] = "call" \/ retired[s] > 0)
 
 (* No wake goes to an ended task: a slot that holds a socket names only a  *)

@@ -1,25 +1,25 @@
 ----------------------------- MODULE McpClient ------------------------------
-(* One row of MCP's client table (src/lib/net/mcp.f) through the clients   *)
+(* One entry of MCP's client table (src/lib/net/mcp.f) through the clients *)
 (* its owner tasks open on it, with any other task free to REQUEST-STOP    *)
 (* any client value it was given, a stale one included. Each step under    *)
 (* LOCK is one step: CLAIM, REJECT-STOPPED, STOP@, HANDLE!, QUEUE (the     *)
 (* check and CURL:STREAM-START in one hold), HANDLE-TAKE, RELEASE's hold   *)
 (* and REQUEST-STOP (HELD-ENTRY, the stop and CANCEL-TRANSFER in one       *)
-(* hold). RETIRE is one step: once HANDLE-TAKE has left the row's handle   *)
+(* hold). RETIRE is one step: once HANDLE-TAKE has left the entry's handle *)
 (* none, no other task reaches the handle it cancels, drains and cleans    *)
-(* up. A CLAIM finds a free row or GROWs one; the model has one row, which *)
-(* an owner may open only while it is free, since other rows coordinate    *)
-(* nothing with it. An owner OPENs (CLAIM, then FILL-ENTRY, whose failure  *)
-(* RELEASEs the row), asks (TOOLS, CALL or READ: REJECT-STOPPED, then      *)
-(* each exchange's PREPARE, QUEUE, TRANSFER and SETTLE, TOOLS' next page   *)
-(* straight from SETTLE to PREPARE), and CLOSEs. A halt is served at       *)
-(* CURL:NEXT, which gives the transfer up and leaves the handle in the     *)
-(* row, or at the owner's own PAUSE between calls; the owner then CLOSEs   *)
-(* in its finally, as mcp.f's CLOSE says a caller that must survive a      *)
-(* halt does, and ends. CURL:CANCEL ends a transfer in flight unless it    *)
-(* finished first, when NEXT still collects its reply. A transfer with no  *)
-(* limit may never end, so the loop's finish is not fair. Bounds: two      *)
-(* owners and three OPENs.                                                 *)
+(* up. A CLAIM finds a free entry or GROWs one; the model has one entry,   *)
+(* which an owner may open only while it is free, since other entries      *)
+(* coordinate nothing with it. An owner OPENs (CLAIM, then FILL-ENTRY,     *)
+(* whose failure RELEASEs the entry), asks (TOOLS, CALL or READ:           *)
+(* REJECT-STOPPED, then each exchange's PREPARE, QUEUE, TRANSFER and       *)
+(* SETTLE, TOOLS' next page straight from SETTLE to PREPARE), and CLOSEs.  *)
+(* A halt is served at CURL:NEXT, which gives the transfer up and leaves   *)
+(* the handle in the entry, or at the owner's own PAUSE between calls; the *)
+(* owner then CLOSEs in its finally, as mcp.f's CLOSE says a caller that   *)
+(* must survive a halt does, and ends. CURL:CANCEL ends a transfer in      *)
+(* flight unless it finished first, when NEXT still collects its reply. A  *)
+(* transfer with no limit may never end, so the loop's finish is not fair. *)
+(* Bounds: two owners and three OPENs.                                     *)
 EXTENDS Naturals
 
 Owners == {"o1", "o2"}
@@ -29,15 +29,15 @@ Pcs == {"out", "opening", "ready", "checked", "initing", "prepared",
         "receiving", "replied", "settling", "closing", "releasing",
         "ended"}
 
-(* gen: the row's generation, 0 when free. drawn: GENERATION, the last     *)
-(* generation drawn. run: the row's run state. handle: whether the row     *)
+(* gen: the entry's generation, 0 when free. drawn: GENERATION, the last   *)
+(* generation drawn. run: the entry's run state. handle: whether the entry *)
 (* holds a CURL handle. xfer: that handle's transfer: none, idle (made,    *)
 (* not started), flight, finished (ended in the loop, its end not yet      *)
 (* taken), cancelled (CURL:CANCEL ended it in flight), taken (NEXT took    *)
 (* its end). cut: a REQUEST-STOP came while the transfer was in flight.    *)
 (* pc, mine, halt: each owner's step, its client's generation, and         *)
 (* whether a halt is pending on it. gives: how often each generation's     *)
-(* row was given back.                                                     *)
+(* entry was given back.                                                   *)
 VARIABLES gen, drawn, run, handle, xfer, cut, pc, mine, halt, gives
 vars == <<gen, drawn, run, handle, xfer, cut, pc, mine, halt, gives>>
 
@@ -63,7 +63,7 @@ Retire ==
     /\ xfer' = "none"
 
 (* ---- An owner                                                           *)
-(* CLAIM: a new generation, the row running and holding no handle.         *)
+(* CLAIM: a new generation, the entry running and holding no handle.       *)
 Open(o) ==
     /\ Go(o, "out", "opening")
     /\ gen = 0
@@ -80,12 +80,12 @@ Filled(o) ==
     /\ Go(o, "opening", "ready")
     /\ UNCHANGED <<gen, drawn, run, handle, xfer, cut, mine, halt, gives>>
 
-(* FILL-ENTRY threw: OPEN RELEASEs the row.                                *)
+(* FILL-ENTRY threw: OPEN RELEASEs the entry.                              *)
 Unfilled(o) ==
     /\ Go(o, "opening", "releasing")
     /\ UNCHANGED <<gen, drawn, run, handle, xfer, cut, mine, halt, gives>>
 
-(* REJECT-STOPPED: a stopped row throws E-TRANSFER, sending nothing.       *)
+(* REJECT-STOPPED: a stopped entry throws E-TRANSFER, sending nothing.     *)
 Ask(o) ==
     /\ pc[o] = "ready"
     /\ ~halt[o]
@@ -129,7 +129,7 @@ Unset(o) ==
     /\ Go(o, "prepared", "settling")
     /\ UNCHANGED <<gen, drawn, run, handle, xfer, cut, mine, halt, gives>>
 
-(* QUEUE: a stopped row throws E-TRANSFER, else the transfer starts.       *)
+(* QUEUE: a stopped entry throws E-TRANSFER, else the transfer starts.     *)
 Queue(o) ==
     /\ pc[o] = "prepared"
     /\ IF run = "stopped"
@@ -141,9 +141,9 @@ Queue(o) ==
     /\ UNCHANGED <<gen, drawn, run, handle, mine, halt, gives>>
 
 (* CURL:NEXT: a pending halt first, which gives the transfer up and        *)
-(* unwinds to the finally's CLOSE, the handle left in the row; else the    *)
+(* unwinds to the finally's CLOSE, the handle left in the entry; else the  *)
 (* end of a finished transfer, a reply or a failure CURL-FAULT throws;     *)
-(* else a cancelled one's failure, which CURL-FAULT, finding the row       *)
+(* else a cancelled one's failure, which CURL-FAULT, finding the entry     *)
 (* stopped, throws as E-TRANSFER. Chunks before the end move nothing.      *)
 Take(o) ==
     /\ pc[o] = "receiving"
@@ -184,7 +184,7 @@ Shut(o) ==
     /\ pc' = [pc EXCEPT ![o] = "releasing"]
     /\ UNCHANGED <<gen, drawn, run, cut, mine, halt, gives>>
 
-(* RELEASE: the row's buffers go, then under LOCK the row is free. A       *)
+(* RELEASE: the entry's buffers go, then under LOCK the entry is free. A   *)
 (* halted owner then ends.                                                 *)
 Release(o) ==
     /\ pc[o] = "releasing"
@@ -201,8 +201,8 @@ Halt(o) ==
     /\ halt' = [halt EXCEPT ![o] = TRUE]
     /\ UNCHANGED <<gen, drawn, run, handle, xfer, cut, pc, mine, gives>>
 
-(* REQUEST-STOP of a client value: E-STATE unless the row holds its        *)
-(* generation; else the row stopped and CANCEL-TRANSFER's CURL:CANCEL,     *)
+(* REQUEST-STOP of a client value: E-STATE unless the entry holds its      *)
+(* generation; else the entry stopped and CANCEL-TRANSFER's CURL:CANCEL,   *)
 (* which ends a transfer in flight and is E-STATE, ignored, for one not.   *)
 Stop(g) ==
     /\ IF gen # g
@@ -244,19 +244,19 @@ TypeOK ==
     /\ halt \in [Owners -> BOOLEAN]
     /\ gives \in [1..Opens -> 0..2]
 
-(* A stopped row is never used: no transfer starts on it, and no reply of  *)
-(* a transfer still in flight when the stop came is taken.                 *)
+(* A stopped entry is never used: no transfer starts on it, and no reply   *)
+(* of a transfer still in flight when the stop came is taken.              *)
 Unused ==
     [][/\ xfer # "flight" /\ xfer' = "flight" => run = "running"
        /\ xfer = "finished" /\ xfer' = "taken" => ~cut]_vars
 
-(* A row is given back at most once per OPEN, holding no handle, and a     *)
-(* free row holds none.                                                    *)
+(* An entry is given back at most once per OPEN, holding no handle, and a  *)
+(* free entry holds none.                                                  *)
 GivenOnce ==
     /\ \A g \in 1..Opens : gives[g] <= 1
     /\ gen = 0 => ~handle
 
-(* An owner that closes, or is halted, gives its row back.                 *)
+(* An owner that closes, or is halted, gives its entry back.               *)
 GivenBack == \A o \in Owners :
     (pc[o] = "closing" \/ halt[o]) ~> pc[o] \in {"out", "ended"}
 =============================================================================
