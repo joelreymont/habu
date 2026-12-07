@@ -308,20 +308,6 @@ using X64RT
 
 public
 
-\ Seed record r14 as RECORD, does, in wordlist 0 with no flags: the code cell
-\ holds the first label's address and the length cell after it the span's byte
-\ count (src/habu/code-span.f). Clobbers rax, rcx and rdx.
-: CODE-RECORD, ( str label label -- ) {: s:str first:label last:label :}
-   s 0 0 RECORD,
-   RAX NDICT-REG DREC >IMM8 ASM-SINK ENC-IMUL-RRI8
-   RAX DBASE-REG ASM-SINK ENC-ADD-RR                     \ one record past it
-   RAX X64KERNEL:WRITE-ALIAS,
-   RCX first MOVABS,
-   RCX RAX X64KERNEL:REC-CODE DREC - MEM-OFF ASM-SINK ENC-MOV-MR
-   RDX last MOVABS,
-   RDX RCX ASM-SINK ENC-SUB-RR
-   RDX RAX X64KERNEL:REC-CODE CELL + DREC - MEM-OFF ASM-SINK ENC-MOV-MR ;
-
 ;using
 ;using
 ;using
