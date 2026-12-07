@@ -171,8 +171,10 @@ CAST: BLEN>N ( NUM:byte-len -- n )
 \ a handle.
 $FFFFFFFF constant SLOT-MASK
 
-$C8 constant GOODBYE-MS           \ how long a stop waits for the 1001 frames to be written
-$C8 constant STOP-MARGIN-MS       \ scheduling slack over GOODBYE-MS
+variable GOODBYE-MS               \ how long a stop waits for the 1001 frames to be written
+$C8 GOODBYE-MS !
+variable STOP-MARGIN-MS           \ scheduling slack over GOODBYE-MS
+$C8 STOP-MARGIN-MS !
 
 \ The run's config's ping, pong and stall in ns, set by SET-UP before its
 \ task starts.
@@ -1245,7 +1247,7 @@ ENUM course
 \ is stopping is still heard.
 : WOKEN ( -- )
    WAKER AIO:WOKE
-   STOP-FLAG? STOP-AT @ 0= and if mono-ns GOODBYE-MS TIME:NS-PER-MS * + STOP-AT ! then
+   STOP-FLAG? STOP-AT @ 0= and if mono-ns GOODBYE-MS @ TIME:NS-PER-MS * + STOP-AT ! then
    WAKE-ARM
    SYNC-ALL ;
 
@@ -1608,7 +1610,7 @@ ENUM turn
 
 \ When STOP gives up waiting for WS's task and the handler calls.
 : STOP-DEADLINE ( -- n )
-   GOODBYE-MS STOP-MARGIN-MS + TIME:NS-PER-MS * mono-ns + ;
+   GOODBYE-MS @ STOP-MARGIN-MS @ + TIME:NS-PER-MS * mono-ns + ;
 
 
 \ CLEANUP's hint wakes this, or the deadline ends it; the other hints a stop
