@@ -303,7 +303,15 @@ variable BIG-U
    S\" = declared: n --\n   = inferred: n -- n n n\n   = help: give `catch` n:" path GE-EXPECT-ERR-HAS
    S\" = declared: --\n   = inferred: -- bool n\n   = help: give `catch` n:" path GE-EXPECT-ERR-HAS
    S\" = inferred: n n n -- n n n\n   = help: give `finally` n n" path GE-EXPECT-ERR-HAS
-   S\" = declared: n --\n   = inferred: A n -- B n n\n   = help: give `PDC-OPTION`" path GE-EXPECT-ERR-HAS ;
+   S\" = declared: n --\n   = inferred: A n -- B n n\n   = help: give `PDC-OPTION`" path GE-EXPECT-ERR-HAS
+   S\" = declared: --\n   = inferred: -- ^str n\n   = help: give `execute` a n:" path GE-EXPECT-ERR-HAS
+   S\" = declared: --\n   = inferred: -- ^str n n\n   = help: give `catch` a n:" path GE-EXPECT-ERR-HAS
+   S\" = declared: --\n   = inferred: -- ^str\n   = help: give `PDC-KEEP` n ^str:" path GE-EXPECT-ERR-HAS
+   S\" = declared: --\n   = inferred: -- n\n   = help: give `PDC-SAME` n n:" path GE-EXPECT-ERR-HAS
+   S\" = declared: a --\n   = inferred: a -- a\n   = help: give `PDC-UNDER` b n:" path GE-EXPECT-ERR-HAS
+   S\" = declared: a ^a [ a n -- a ] -- a\n   = inferred: a ^a [ a n -- a ] -- a\n" path GE-EXPECT-ERR-HAS
+   S\" = inferred: -- a pdc-own\n   = help: give `PDC-TWICE`" path GE-EXPECT-ERR-HAS
+   S\" = inferred: -- c b ^str\n   = help: give `PDC-TURN`" path GE-EXPECT-ERR-HAS ;
 
 \ A failed reserve of the engine's own, the stdin stream's text, is one
 \ E-MEM-MAP record whose help holds though the program reserved nothing, and

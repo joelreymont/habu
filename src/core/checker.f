@@ -7511,11 +7511,43 @@ $10 constant LOST-INIT
    rpre RCUR !
    CALL-ARMED @ IF 0 CALL-ARMED !  CALL-FREEZE-XT THEN ;
 
+\ The live type at the nth input from the top that is variable v alone, v when
+\ there is none. Inputs that share a live value do not count: skip is their cells.
+: INPUT-LIVE ( n n n n n -- n ) {: in:n live:n skip:n v:n nth:n :}
+   in R-RES {: d:n :}
+   d TAG S-PUSH <> IF v EXIT THEN
+   d P>TYPE ROW-TERM-CELLS skip + {: need:n :}
+   live need SPLICE-POP {: stop:n whole:bool :}
+   whole 0= IF d P>REST live need v nth RECURSE EXIT THEN
+   skip 0=  d P>TYPE T-RES v T-RES =  and {: hit:bool :}
+   hit nth 0= and IF live R-RES P>TYPE EXIT THEN
+   d P>REST stop 0 v  hit IF nth 1 - ELSE nth THEN  RECURSE ;
+
+\ The live type an output v takes, nth outputs above it being v too. No linear
+\ value goes to two outputs: the nth takes the nth input's or stays v.
+: PASSED-TYPE ( n n n n -- n ) {: din:n pre:n v:n nth:n :}
+   din pre 0 v 0 INPUT-LIVE {: t:n :}
+   t LIN-TYPE-COUNT 0= IF t EXIT THEN
+   din pre 0 v nth INPUT-LIVE
+   dup LIN-TYPE-COUNT 0= IF drop v THEN ;
+
+: TOP-VARS ( n n n -- n ) {: row:n k:n v:n :}   \ how many of row's top k terms are v
+   0 row  k 0 ?do
+      R-RES dup P>TYPE T-RES v T-RES = IF swap 1 + swap THEN  P>REST
+   loop drop ;
+: PASS-TYPE! ( n n n n n -- ) {: node:n din:n dout:n pre:n k:n :}   \ node: a copy of dout's term k
+   node P>TYPE {: v:n :}
+   v T-RES ISVAR 0= IF EXIT THEN
+   SGSEEN @ IF v T-RES PAY SGIN @ TY-OCC? IF EXIT THEN THEN   \ the definition's own, no callee's
+   din pre v  dout k v TOP-VARS  PASSED-TYPE  node P-TYPE! ;
+
 \ A failed judged call keeps the cells below its inputs; its failed unify took
 \ back its binds, so the rows still give the shape SPLICE-SHAPE reads.
 : JUDGED-ROW ( n n n -- n bool ) {: din:n dout:n pre:n :}   \ 0 where the cells cannot be counted
    din dout pre SPLICE-SHAPE {: cells:n terms:n :}
-   pre cells dout terms SPLICE-ROW ;
+   pre cells dout terms SPLICE-ROW {: row:n whole:bool :}
+   whole IF row  terms 0 ?do dup din dout pre i PASS-TYPE! P>REST loop  drop THEN
+   row whole ;
 : JUDGED-SPLICE ( n n n -- )
    JUDGED-ROW IF DCUR ! ELSE drop THEN ;
 

@@ -1673,17 +1673,29 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    0 s" expected" s" ^box<x>" NOTE=
    0 s" found" s" ^box2<a>" NOTE=
    0 s" inferred" s" ^box2<a> --" NOTE=
-   s" a definition's own variable bound to a called word's after the pin" T-LABEL
+   s" a definition's own variable passed through a rejected call" T-LABEL
    SB-RESET
    s" STRUCTURE box<a> FIELD v a ;STRUCTURE" SB-APPEND LF+
    s" STRUCTURE box2<a> FIELD w a ;STRUCTURE" SB-APPEND LF+
    s" : K ( a ^box<a> -- a ) drop ;" SB-APPEND LF+
    s" : X ( c ^box2<c> bool -- c ) IF drop ELSE K THEN ;" SB-APPEND LF+
-   s" own-names-bound.f" FIXTURE!
+   s" own-names-passed.f" FIXTURE!
    s" E-MISMATCH" s" K" 4 43 149 150 REJECTED-AT
    0 s" message" s" `K` takes a ^box<a>; the stack holds c ^box2<c>" FIELD=
    0 s" expected" s" a ^box<a>" NOTE=
    0 s" found" s" c ^box2<c>" NOTE=
+   0 s" inferred" s" c ^box2<c> bool -- c" NOTE=
+   s" a definition's own variable bound to a called word's after the pin" T-LABEL
+   SB-RESET
+   s" STRUCTURE box<a> FIELD v a ;STRUCTURE" SB-APPEND LF+
+   s" STRUCTURE box2<a> FIELD w a ;STRUCTURE" SB-APPEND LF+
+   s" defer KO ( ^box<a> -- a )" SB-APPEND LF+
+   s" : X ( c ^box2<c> bool -- c ) IF drop ELSE nip KO THEN ;" SB-APPEND LF+
+   s" own-names-bound.f" FIXTURE!
+   s" E-MISMATCH" s" KO" 4 47 149 151 REJECTED-AT
+   0 s" message" s" `KO` takes ^box<a>; the stack holds ^box2<c>" FIELD=
+   0 s" expected" s" ^box<a>" NOTE=
+   0 s" found" s" ^box2<c>" NOTE=
    0 s" inferred" s" a ^box2<a> bool -- a" NOTE=
    s" a declared variable whose root is no variable" T-LABEL
    SB-RESET

@@ -28,5 +28,23 @@ defer PDC-REGION ( -- ALLOC:region<fresh-region-q> )
 \ The input of PDC-OPTION has no fixed width, so the rows below it show as letters.
 : PDC-OPTION ( option<a> -- n ) drop 5 ;
 : PDC-OPEN ( n -- ) 5 PDC-OPTION 7 ;
+: PDC-PASS ( -- ) PDC-V true [: over drop 1 + ;] execute ;
+: PDC-PASS-CATCH ( -- ) PDC-V true [: over drop 1 + ;] catch ;
+: PDC-KEEP ( n a -- a ) nip ;
+: PDC-KEEPS ( -- ) true PDC-V PDC-KEEP ;
+: PDC-SAME ( a a -- a ) drop ;
+: PDC-SHARE ( -- ) PDC-V 5 PDC-SAME ;
+: PDC-UNDER ( a n -- a ) drop ;
+: PDC-LETTER ( a -- ) true PDC-UNDER ;
+\ The quotation's `a` is the definition's: the ^a that does not fit says nothing of it.
+: PDC-HELD ( a ^a [ a n -- a ] -- a ) {: x p q :} p 5 q execute ;
+DEFLINEAR pdc-own
+defer PDC-OWN ( -- pdc-own )
+defer PDC-TWICE ( a n -- a a )
+: PDC-LINEAR ( -- ) PDC-OWN true PDC-TWICE ;
+STRUCTURE pdc-two FIELD x n FIELD y n ;STRUCTURE
+defer PDC-2 ( -- pdc-two )
+defer PDC-TURN ( a b c n -- c b a )
+: PDC-SPLIT ( -- ) PDC-V PDC-2 true PDC-TURN ;
 CHECK:MULTI-ERR-END . cr
 s" ok" type cr
