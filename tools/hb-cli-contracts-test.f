@@ -64,8 +64,8 @@ create HCT-BIG HCT-BIG-CAP allot
    s" MAIN" SB-APPEND HCT-LF
    SB$ ;
 
-: HCT-BIG-BYTE ( n -- n )
-   26 mod 97 + ;
+: HCT-BIG-BYTE ( n -- u8 )
+   26 mod 97 + >U8 ;
 
 : HCT-BIG-FILL ( -- )
    HCT-BIG-CAP 0 ?do i HCT-BIG-BYTE HCT-BIG i + c! loop ;

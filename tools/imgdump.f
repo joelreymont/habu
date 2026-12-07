@@ -90,7 +90,7 @@ CAST: MAP>BYTES ( n -- ^u8 )
 \ ---- hex printing ($-prefixed, lowercase) and char output ----
 create EB 4 allot
 : EMITC {: c :}  c EB c!  EB 1 >str type ;
-: NIB {: n :}  n 10 < if n 48 + else n 87 + then ;
+: NIB {: n :}  n 10 < if n 48 + else n 87 + then >U8 ;
 create HB 24 allot
 variable HV  variable HP
 \ The view lives in HB and dies at the next call.

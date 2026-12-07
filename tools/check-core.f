@@ -161,10 +161,10 @@ variable CHK-EXP-OUT-U
 : CHK-ERR ( str -- )
    2 swap CHK-WRITE ;
 
-: CHK-C! ( n -- )
+: CHK-C! ( u8 -- )
    CHK-ONE c! ;
 
-: CHK-ERR-C ( n -- )
+: CHK-ERR-C ( u8 -- )
    CHK-C!
    2 CHK-ONE 1 >str CHK-WRITE ;
 
@@ -172,7 +172,7 @@ variable CHK-EXP-OUT-U
    CHK-ERR
    CHK-LF CHK-ERR-C ;
 
-: CHK-OUT-C ( n -- )
+: CHK-OUT-C ( u8 -- )
    CHK-C!
    1 CHK-ONE 1 >str CHK-WRITE ;
 
@@ -731,7 +731,7 @@ private
    s STR:DATA CHK-RUN-BUF CHK-RUN-U @ + s STR:LEN BYTE-COPY
    CHK-RUN-U @ s STR:LEN + CHK-RUN-U ! ;
 
-: CHK-RUN-C ( n -- ) {: c:n :}
+: CHK-RUN-C ( u8 -- ) {: c:u8 :}
    CHK-RUN-U @ 1+ CHK-RUN-ROOM drop
    c CHK-RUN-BUF CHK-RUN-U @ + c!
    CHK-RUN-U @ 1+ CHK-RUN-U ! ;

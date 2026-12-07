@@ -121,8 +121,8 @@ create SDT-WIDE SDT-WIDE-N SDT-WIDE-LINE * allot
    k SDT-WIDE-LINE * SDT-WIDE + {: at:^ :}
    SDT-WIDE-LINE$ {: l:str :}
    l STR:DATA at l STR:LEN BYTE-COPY
-   k 26 / $61 + at 12 + c!
-   k 26 mod $61 + at 13 + c! ;
+   k 26 / $61 + >U8 at 12 + c!
+   k 26 mod $61 + >U8 at 13 + c! ;
 
 : SDT-TEST-WIDE ( -- )
    REQUIRE-REG:COUNT {: save-n:n :}

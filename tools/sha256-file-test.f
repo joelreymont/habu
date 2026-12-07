@@ -77,12 +77,12 @@ variable SFT-EDGE-U
 
 : SFT-FILL-BIG ( -- )
    SFT-BIG-LEN 0 ?do
-      i 251 mod SFT-BIG i + c!
+      i 251 mod >U8 SFT-BIG i + c!
    loop ;
 
 : SFT-FILL-BIG1 ( -- )            \ the same pattern, every byte flipped
    SFT-BIG-LEN 0 ?do
-      SFT-BIG i + c@ 1 xor $FF and SFT-BIG1 i + c!
+      SFT-BIG i + c@ 1 xor >U8 SFT-BIG1 i + c!
    loop ;
 
 : SFT-FILL-A100 ( -- )
@@ -245,7 +245,7 @@ TASK:MIN-STACK TASK:TASK SFT-TASK-B
 : SFT-FILL-NIB ( -- )
    32 0 ?do
       i 8 mod 2 * {: hi:n :}
-      hi 16 * hi 1 + + $FF and SFT-NIB i + c!
+      hi 16 * hi 1 + + >U8 SFT-NIB i + c!
    loop ;
 
 : SFT-TEST-HEX ( -- )

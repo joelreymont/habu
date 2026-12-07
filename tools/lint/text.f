@@ -113,8 +113,8 @@ public
    repeat  drop  OPTION:NONE ;
 
 \ ---- more string ops for the linters ----
-: LINT-FOLD ( n -- n )
-   dup 64 > over 91 < and IF 32 + THEN ;
+: LINT-FOLD ( n -- u8 )
+   dup 64 > over 91 < and IF 32 + THEN >U8 ;
 
 : FOLD-TO ( str ^u8 -- ) {: s:str dst:^ :}
    0 begin dup s STR:LEN < while

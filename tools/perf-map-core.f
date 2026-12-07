@@ -140,7 +140,7 @@ private
 
 : LINE+ ( n -- ) {: c:n :}
    LINE-U @ LINE-CAP >= if exit then    \ a line past the buffer keeps its tail unmapped
-   c LINE-BUF LINE-U @ + c!
+   c >U8 LINE-BUF LINE-U @ + c!
    LINE-U @ 1+ LINE-U ! ;
 
 CAST: XT>N ( xt -- n )

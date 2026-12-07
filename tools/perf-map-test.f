@@ -36,9 +36,9 @@ create HEXBUF 32 allot
 variable HV
 variable HN
 
-: HEX-CHAR ( n -- n ) {: d:n :}
-   d 10 < if [char] 0 d + exit then
-   [char] a d 10 - + ;
+: HEX-CHAR ( n -- u8 ) {: d:n :}
+   d 10 < if [char] 0 d + >U8 exit then
+   [char] a d 10 - + >U8 ;
 
 : HEX+ ( n -- )
    HV !

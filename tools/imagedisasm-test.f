@@ -66,7 +66,7 @@ variable IMDT-FORMS-U
 
 : IMDT-FORM! ( n n -- )
    {: w idx :}
-   4 0 ?do w i 8 * rshift 255 and IMDT-FORM-BYTES idx 4 * + i + c! loop ;
+   4 0 ?do w i 8 * rshift >U8 IMDT-FORM-BYTES idx 4 * + i + c! loop ;
 
 \ One word of each form IMDT-TEST-FORMS expects, in its order; words 10 and 11
 \ print ?: a reserved bitmask and an encoding no row decodes.

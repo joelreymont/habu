@@ -70,7 +70,7 @@ TYPED-VARIABLE JSON? bool   true JSON? ! \ records are JSON, false after `--pros
 : U$ ( n -- str )
    NUM-CAP NUM-I !
    begin
-      dup 10 mod 48 + NUM-I @ 1- dup NUM-I ! NUM + c!
+      dup 10 mod 48 + >U8 NUM-I @ 1- dup NUM-I ! NUM + c!
       10 /
    dup 0= until drop
    NUM NUM-I @ + NUM-CAP NUM-I @ - >str ;
@@ -233,8 +233,8 @@ TYPED-VARIABLE JSON? bool   true JSON? ! \ records are JSON, false after `--pros
    [: VERIFY-CUR-ACT ;] SOURCE-ROOT:WITH ;
 
 
-: HEX-DIGIT ( n -- n )
-   dup 10 < if 48 + exit then 87 + ;
+: HEX-DIGIT ( n -- u8 )
+   dup 10 < if 48 + >U8 exit then 87 + >U8 ;
 
 
 : CONTROL-ESC ( n -- str )

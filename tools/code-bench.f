@@ -114,7 +114,7 @@ TASK:SEMAPHORE EMPTIED              \ and the freer has emptied
 
 \ ---- output -----------------------------------------------------------------
 
-: EMIT-C ( n -- ) {: c :}
+: EMIT-C ( u8 -- ) {: c :}
    c CHB c!
    CHB 1 >str type ;
 
@@ -123,7 +123,7 @@ TASK:SEMAPHORE EMPTIED              \ and the freer has emptied
    DEC-V @ 0= if ZERO-C EMIT-C exit then
    0 DEC-K !
    begin DEC-V @ 0 > while
-      DEC-V @ 10 mod ZERO-C + DIG DEC-K @ + c!
+      DEC-V @ 10 mod ZERO-C + >U8 DIG DEC-K @ + c!
       DEC-K @ 1 + DEC-K !
       DEC-V @ 10 / DEC-V !
    repeat

@@ -239,20 +239,20 @@ TYPED-VARIABLE GOT ^VEC:vector<u8>
 
 \ Writes a scalar's UTF-8 and answers the address after it.
 : ENCODE ( n ^u8 -- ^u8 ) {: cp:n at:^ :}
-   cp $80 < if cp at c! at 1+ exit then
+   cp $80 < if cp >U8 at c! at 1+ exit then
    cp $800 < if
-      cp 6 rshift $C0 or at c!
-      cp $3F and $80 or at 1+ c! at 2 + exit
+      cp 6 rshift $C0 or >U8 at c!
+      cp $3F and $80 or >U8 at 1+ c! at 2 + exit
    then
    cp $10000 < if
-      cp 12 rshift $E0 or at c!
-      cp 6 rshift $3F and $80 or at 1+ c!
-      cp $3F and $80 or at 2 + c! at 3 + exit
+      cp 12 rshift $E0 or >U8 at c!
+      cp 6 rshift $3F and $80 or >U8 at 1+ c!
+      cp $3F and $80 or >U8 at 2 + c! at 3 + exit
    then
-   cp 18 rshift $F0 or at c!
-   cp 12 rshift $3F and $80 or at 1+ c!
-   cp 6 rshift $3F and $80 or at 2 + c!
-   cp $3F and $80 or at 3 + c! at 4 + ;
+   cp 18 rshift $F0 or >U8 at c!
+   cp 12 rshift $3F and $80 or >U8 at 1+ c!
+   cp 6 rshift $3F and $80 or >U8 at 2 + c!
+   cp $3F and $80 or >U8 at 3 + c! at 4 + ;
 
 \ WANT holds the UTF-8 of a scalar's truth; answers its length.
 : EXPECTED ( n [ n -- ^n ] -- n ) {: cp:n truth :}

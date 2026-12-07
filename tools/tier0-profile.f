@@ -30,7 +30,7 @@ variable SRC-N
 
 \ ---- output -----------------------------------------------------------------
 
-: EMIT-C ( n -- ) {: c :}
+: EMIT-C ( u8 -- ) {: c :}
    c CHB c!
    CHB 1 >str type ;
 
@@ -42,7 +42,7 @@ variable SRC-N
    DEC-V @ 0= if ZERO-C EMIT-C exit then
    0 DEC-K !
    begin DEC-V @ 0 > while
-      DEC-V @ 10 mod ZERO-C + DIG DEC-K @ + c!
+      DEC-V @ 10 mod ZERO-C + >U8 DIG DEC-K @ + c!
       DEC-K @ 1 + DEC-K !
       DEC-V @ 10 / DEC-V !
    repeat
@@ -55,7 +55,7 @@ variable SRC-N
 
 \ ---- the trivial-definition source, built before the clock starts -----------
 
-: SRC-C+ ( n -- ) {: c :}
+: SRC-C+ ( u8 -- ) {: c :}
    SRC-N @ SRC-CAP >= if s" tier0-profile: source overflow" EXIT-STATUS:USAGE die then
    c SRC SRC-N @ + c!
    SRC-N @ 1 + SRC-N ! ;
@@ -68,7 +68,7 @@ variable SRC-N
    DEC-V @ 0= if ZERO-C SRC-C+ exit then
    0 DEC-K !
    begin DEC-V @ 0 > while
-      DEC-V @ 10 mod ZERO-C + DIG DEC-K @ + c!
+      DEC-V @ 10 mod ZERO-C + >U8 DIG DEC-K @ + c!
       DEC-K @ 1 + DEC-K !
       DEC-V @ 10 / DEC-V !
    repeat

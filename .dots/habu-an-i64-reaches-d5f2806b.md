@@ -17,7 +17,7 @@ Cause: INT-WIDENS? (src/core/checker.f:3442) and CON-OK? (:3476) answer true for
 
 Settled: any integer passes to `n`. `n` into a fixed-width input needs a conversion, except a literal that fits. `i64` is fixed-width, so `n` into `i64` needs `>I64`. `n` into `addr` is rejected. A join of `n` with a fixed-width type gives `n`. At a loop, entry `n` with back edge `u8` is sound, and entry `u8` with back edge `n` is the narrowing; a literal's known value is dropped at loop entry.
 
-Steps, in order: the tree's own narrowing sites, found by a census, get their conversions; then the rule.
+Steps, in order: the sites in Zen, Tender, Maki and Kai are counted and their owners told; then the rule.
 
 Acceptance: each program above is rejected at the call that narrows, the joins in either arm order, and each is a test through the load.
 

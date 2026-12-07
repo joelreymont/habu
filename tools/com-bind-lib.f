@@ -157,7 +157,7 @@ TYPED-VARIABLE JOB ^job
 : +BYTE ( n -- )
    {: c:n :}
    JOB @ JOB-TEXT @ VEC:PUSH {: p:^ :}
-   c p c! ;
+   c >U8 p c! ;
 
 : LOWER? ( n -- bool ) dup [char] a < 0= swap [char] z > 0= and ;
 

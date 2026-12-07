@@ -150,7 +150,7 @@ CODEGEN:BUFFER LABEL-TEXT
 \ Expected bytes, encoded here as the Standard's UTF-8 encoder does.
 
 : WANT+ ( n -- )
-   WANT-VEC @ VEC:PUSH c! ;
+   >U8 WANT-VEC @ VEC:PUSH c! ;
 
 \ A continuation byte of a scalar's bits from shift on.
 : TAIL+ ( n n -- )
@@ -192,7 +192,7 @@ CODEGEN:BUFFER LABEL-TEXT
    0 VEC:RESIZE ;
 
 : IN+ ( n -- )
-   IN-VEC @ VEC:PUSH c! ;
+   >U8 IN-VEC @ VEC:PUSH c! ;
 
 : PAIR-IN ( str n n -- ) {: pre:str lead:n b:n :}
    IN-VEC @ RESET  pre IN-VEC @ VEC:APPEND  lead IN+  b IN+ ;
