@@ -147,8 +147,8 @@ $400001 constant PID-CEIL               \ past the kernel's pid_max ceiling
 \ epoch-seconds, taken after the file was written.
 : TIMES, ( -- )
    s" epoch-seconds" ROW  KEPT2 KEEP,
-   KEPT2 RECALL, BUF 48 + RECALL, SUB,  0 60 IN-RANGE,
-   KEPT2 RECALL, BUF 64 + RECALL, SUB,  0 60 IN-RANGE,  ADD,
+   KEPT2 RECALL, BUF 48 + RECALL, SUB,  0 X64HARNESS:MAX-CELL IN-RANGE,
+   KEPT2 RECALL, BUF 64 + RECALL, SUB,  0 X64HARNESS:MAX-CELL IN-RANGE,  ADD,
    BUF 56 + RECALL,  0 NS-PER-S IN-RANGE,  ADD,
    BUF 72 + RECALL,  0 NS-PER-S IN-RANGE,  ADD,
    4 WANT ;

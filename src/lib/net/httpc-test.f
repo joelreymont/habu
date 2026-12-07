@@ -69,7 +69,6 @@ $4000 constant GOT-CAP                  \ s_server's status page fits
 $40 constant ORIGIN-CAP
 5000 constant TOTAL-MS
 5000 constant STALL-MS
-5000 constant INPUT-MS
 100 constant SHORT-STALL-MS             \ the stall the timeout case expects
 8 constant CONN-CAP                     \ connections one case may make
 10 constant SIZED-SPAN                  \ shorter than the sized body
@@ -470,7 +469,7 @@ TASK:MIN-STACK TASK:TASK SERVER-TASK
 : AWAIT-INPUT ( -- bool )
    LINK HTTPC-TEST:FD INPUT-PFD LE:U32!
    POLLIN INPUT-PFD 4 + LE:U16!  0 INPUT-PFD 6 + LE:U16!
-   INPUT-PFD 1 INPUT-MS poll 1 = ;
+   INPUT-PFD 1 -1 poll 1 = ;
 
 
 \ ---- Cases

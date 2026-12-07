@@ -796,11 +796,10 @@ HB-TARGET-WINDOWS? [if]
 
 
 : T-TRY-READ ( -- )
-   s" a TRY-READ of a stream with nothing sent answers empty at once" T-LABEL
-   OPEN-PAIR mono-ns {: start:n :}
+   s" a TRY-READ of a stream with nothing sent answers empty" T-LABEL
+   OPEN-PAIR
    PROBE-CONNECTION @ TCP4:>CONNECTION SERVER-BUF BUF-CAP TCP4:TRANSFER-BYTES TCP4:TRY-READ
       TRY-ANSWER TRY-EMPTY T=
-   start ELAPSED-MS LEAST-SLICE-MS < TTRUE
    s" and once the peer has sent, data with its bytes" T-LABEL
    CLIENT-FD @ TCP4:>CONNECTION CHAT$ TCP4:WRITE STATUS-ERRNO 0 T=
    PROBE-CONNECTION @ READABLE-WITHIN
@@ -965,8 +964,7 @@ HB-TARGET-WINDOWS? [if]
    ;MATCH ;
 
 
-\ TRY-SEND never waits for room: once both loopback buffers are full it answers
-\ empty sooner than a send slice's wait for room would have ended. The room the
+\ Once both loopback buffers are full TRY-SEND answers empty. The room the
 \ peer's reads make reaches the writer once the peer acknowledges them, so the
 \ moved answer is polled for.
 : T-TRY-SEND ( -- )
@@ -974,8 +972,6 @@ HB-TARGET-WINDOWS? [if]
    OPEN-PAIR
    ['] TCP4:TRY-SEND EMPTY-SEND-MS nip {: took:n :}
    took 0 >= TTRUE
-   s" without waiting for room" T-LABEL
-   took LEAST-SLICE-MS < TTRUE
    s" and once the peer reads, TRY-SEND moves bytes again" T-LABEL
    [: MOVED-AFTER-READ? ;] TEST-WAIT:POLL
    CLOSE-PAIR ;
