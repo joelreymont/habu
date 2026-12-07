@@ -2,10 +2,9 @@
 \ One process holds both peers: a server task accepts on a loopback TCP4
 \ listener bound to port 0 and answers each request with the bytes its case
 \ scripts, counting accepts, requests per connection and request bytes and
-\ keeping the last request head, while the main task drives HTTPC. Every
-\ exchange has deadlines, so a server that fails to answer ends its case
-\ `timeout` and not in a hang. A scripted close is a half-close: the server
-\ sends its FIN and still counts any request that arrives after it. The
+\ keeping the last request head, while the main task drives HTTPC. Only a
+\ case that tests a deadline sets one. A scripted close is a half-close: the
+\ server sends its FIN and still counts any request that arrives after it. The
 \ server counts the answers it has written, so a case reads an answer only
 \ once all of it is ready and no receive waits. A room the size of an
 \ answer's head, or of its head and body, bounds the head's read, so the body,
@@ -67,8 +66,6 @@ $10000 constant ROOM-CAP
 64 constant SMALL-ROOM                  \ holds a request head, not BIG-HEAD$
 $4000 constant GOT-CAP                  \ s_server's status page fits
 $40 constant ORIGIN-CAP
-5000 constant TOTAL-MS
-5000 constant STALL-MS
 100 constant SHORT-STALL-MS             \ the stall the timeout case expects
 8 constant CONN-CAP                     \ connections one case may make
 10 constant SIZED-SPAN                  \ shorter than the sized body
@@ -391,8 +388,7 @@ TASK:MIN-STACK TASK:TASK SERVER-TASK
 : END-CASE ( -- ) LINK HTTPC:CLOSE ;
 
 : PREPARE ( str str -- ) {: m:str t:str :}
-   LINK m t HTTPC:REQUEST
-   LINK TOTAL-MS STALL-MS HTTPC:DEADLINES! ;
+   LINK m t HTTPC:REQUEST ;
 
 : ASK ( -- ) s" GET" s" /case" PREPARE  LINK s" " HTTPC:SEND ;
 
@@ -726,10 +722,12 @@ TASK:MIN-STACK TASK:TASK SERVER-TASK
 : TEST-TIMEOUT ( -- )
    construct script silent BEGIN-CASE
    LINK s" GET" s" /case" HTTPC:REQUEST
-   LINK TOTAL-MS SHORT-STALL-MS HTTPC:DEADLINES!
+   LINK 0 SHORT-STALL-MS HTTPC:DEADLINES!
+   TIME:MONO-NS {: started:n :}
    LINK s" " HTTPC:SEND  WIDE-SPAN READ-ALL
    s" a server that answers nothing fails `timeout` at the stall" T-LABEL
    HTTPC-FAULT:TIMEOUT true FAULT-IS
+   started TIME:ELAPSED-MS SHORT-STALL-MS >= TTRUE
    END-CASE ;
 
 \ The whole answer is ready at the conn's socket when NEXT starts, after the
@@ -775,13 +773,11 @@ TASK:MIN-STACK TASK:TASK SERVER-TASK
    construct script high-code s" a status above 599 fails `malformed`"
    MALFORMED-BY ;
 
-\ A request with a stall only, in a room of SMALL-ROOM bytes, whose answer
+\ A request with no deadline, in a room of SMALL-ROOM bytes, whose answer
 \ fails `oversize`.
 : OVERSIZE-BY ( script str -- ) {: sc:script s:str :}
    sc SMALL-ROOM BEGIN-IN
-   LINK s" GET" s" /case" HTTPC:REQUEST
-   LINK 0 STALL-MS HTTPC:DEADLINES!
-   LINK s" " HTTPC:SEND  WIDE-SPAN READ-ALL
+   ASK WIDE-SPAN READ-ALL
    s T-LABEL
    HTTPC-FAULT:OVERSIZE false FAULT-IS
    END-CASE ;
@@ -793,13 +789,13 @@ TASK:MIN-STACK TASK:TASK SERVER-TASK
    HTTPC-FAULT:OVERSIZE false FAULT-IS
    END-CASE
    construct script big-trailer
-   s" trailers larger than the room fail `oversize` with a stall only"
+   s" trailers larger than the room fail `oversize` with no deadline"
    OVERSIZE-BY
    construct script long-size
-   s" a size line larger than the room fails `oversize` with a stall only"
+   s" a size line larger than the room fails `oversize` with no deadline"
    OVERSIZE-BY
    construct script interims
-   s" interim heads larger than the room fail `oversize` with a stall only"
+   s" interim heads larger than the room fail `oversize` with no deadline"
    OVERSIZE-BY ;
 
 \ A marked request's first NEXT answers its fault.
@@ -876,7 +872,6 @@ variable TRUST-U
 
 : ASK-ROOT ( -- )
    LINK s" GET" s" /" HTTPC:REQUEST
-   LINK TOTAL-MS STALL-MS HTTPC:DEADLINES!
    LINK s" " HTTPC:SEND ;
 
 : TRUST-FAULT ( HTTPC:fault -- ) {: f:HTTPC:fault :}
@@ -920,11 +915,13 @@ variable TRUST-U
    construct script silent SCRIPT-IS
    s" localhost" s" ca.pem" PORT-CELL @ ROOM-CAP BEGIN-HTTPS-AT
    LINK s" GET" s" /" HTTPC:REQUEST
-   LINK TOTAL-MS SHORT-STALL-MS HTTPC:DEADLINES!
+   LINK 0 SHORT-STALL-MS HTTPC:DEADLINES!
+   TIME:MONO-NS {: started:n :}
    LINK s" " HTTPC:SEND  WIDE-SPAN READ-ALL
    s" a handshake the peer never answers fails `timeout` at the stall"
    T-LABEL
    HTTPC-FAULT:TIMEOUT true FAULT-IS
+   started TIME:ELAPSED-MS SHORT-STALL-MS >= TTRUE
    END-CASE
    s" the plain server took the connection" T-LABEL
    ACCEPTS 1 SERVER-TASK TEST-WAIT:FOR-CELL ;
@@ -997,13 +994,15 @@ variable TRUST-U
    s" localhost" s" ca.pem" BEGIN-HTTPS
    FD:PIPE-PAIR {: r:fd w:fd :}
    LINK s" GET" s" /" HTTPC:REQUEST
-   LINK TOTAL-MS SHORT-STALL-MS HTTPC:DEADLINES!
+   LINK 0 SHORT-STALL-MS HTTPC:DEADLINES!
    LINK s" " HTTPC:SEND
    s" TLS 1.3 session tickets reach the socket before any answer" T-LABEL
    AWAIT-INPUT TTRUE
+   TIME:MONO-NS {: started:n :}
    WIDE-SPAN r READ-UNLESS
    s" tickets with the descriptor unreadable wait to the stall" T-LABEL
    HTTPC-FAULT:TIMEOUT true FAULT-IS
+   started TIME:ELAPSED-MS SHORT-STALL-MS >= TTRUE
    ASK-ROOT
    s" the next session's tickets reach the socket" T-LABEL
    AWAIT-INPUT TTRUE
@@ -1064,7 +1063,6 @@ create LONG-TRUST PATH-CAP 1 + allot    \ a trust path FS cannot spell
 \ server has closed the Kth connection, the descriptors open are OPEN.
 : UNREAD-SEND ( n n -- ) {: open:n k:n :}
    SPARE s" GET" s" /" HTTPC:REQUEST
-   SPARE TOTAL-MS STALL-MS HTTPC:DEADLINES!
    SPARE s" " HTTPC:SEND  ANSWER-RESET
    SPARE SPAN-BUF WIDE-SPAN >LEN HTTPC:NEXT ANSWERED? TTRUE
    HTTPC-FAULT:TRUST false FAULT-IS
