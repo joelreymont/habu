@@ -15,4 +15,4 @@ it as `<name>-test.f`.
   `secret.f`), `power/` (per-OS backends of `power.f`), and `browser/` (the browser host and its JavaScript
   peers).
 - Task-local storage follows `task.f`'s header: a module the engine bakes takes
-  a band in `src/habu/layout.f`, any other takes rows from `task.f`.
+  a band in `src/habu/layout.f`, any other takes slots from `task.f`.

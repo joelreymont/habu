@@ -6980,8 +6980,8 @@ CHECKER-OWNER-ABI:BINDING-TOP-ONLY-ID constant INTRINSIC-TOP-ONLY
    n CTL-IDENTITY invert and ;
 
 global
-\ CTL-GENERATES means the symbol's created effect is what a `generates:` row
-\ states. It describes that cell, not what a call may do.
+\ CTL-GENERATES means the symbol's created effect is what a `generates:`
+\ declaration states. It describes that cell, not what a call may do.
 CHECKER-OWNER-ABI:BINDING-GENERATES constant CTL-GENERATES
 private
 \ CTL-NAMES means the word looks its top string operand up, so a string literal
@@ -14367,7 +14367,7 @@ create NP-ORIG NP-CAP cells allot   variable NP-ORIG-N   \ distinct declared qua
    REPEAT drop RES-FALSE ;
 
 \ RECUR-MAP pairs a declared id with the cached effect's number for it. A
-\ RECUR-INST row: declared id, instance, RECURSE's TSTART, TOKIX, length.
+\ RECUR-INST entry: declared id, instance, RECURSE's TSTART, TOKIX, length.
 SCRATCH{
 create RECUR-MAP NP-CAP 2 * cells allot   variable RECUR-MAP-N
 PTR-VARIABLE RECUR-INST-P   variable RECUR-INST-CAP   variable RECUR-INST-N
@@ -16270,7 +16270,9 @@ EXPORT CHECKER-RESOLVE:CK-REC-VALUE
    rec NULL-PTR = IF 0 RES-FALSE EXIT THEN
    rec REC>IX {: ix:n :}
    VALUES-N @ 0 ?DO
-      VALUES i IX@ ix = IF VALUES i 2 * 1 + ENTRY-CELL@ RES-TRUE UNLOOP EXIT THEN
+      VALUES i IX@ ix = IF
+         VALUES i 2 * 1 + ENTRY-CELL@ RES-TRUE UNLOOP EXIT
+      THEN
    LOOP
    0 RES-FALSE ;
 
@@ -16384,7 +16386,9 @@ SNAP-CELLS cells constant SCOPE-BYTES
    d USE-DEPTH-CELL DATA!
    USE-PKG-SAVE-CELL DATA@ d min USE-PKG-SAVE-CELL DATA!
    p S-SOURCE ENTRY-CELL@ SOURCE-FLOOR !
-   PKG-OUTSIDE-CELL DATA@ 0 <> IF p S-OUTSIDE ENTRY-CELL@ PKG-OUTSIDE-CELL DATA! THEN ;
+   PKG-OUTSIDE-CELL DATA@ 0 <> IF
+      p S-OUTSIDE ENTRY-CELL@ PKG-OUTSIDE-CELL DATA!
+   THEN ;
 
 \ A name its wordlist already holds live keeps that record: in a warm engine it
 \ is the loaded twin of the definition.
@@ -16488,16 +16492,16 @@ EXPORT CHECKER-RESOLVE:CK-REC-NAME$
 
 EXPORT CHECKER-RESOLVE:HEAD-RECORD
 
-\ A name with no row, which code the check does not follow may make, gets
+\ A name with no record, which code the check does not follow may make, gets
 \ NS-ENSURE's placeholder; the run rejects it if none does.
-\ NAME, not the slot CHECKER-USE:NAME! folds to lower case, spells a new row.
+\ NAME, not the slot CHECKER-USE:NAME! folds to lower case, spells a new record.
 : OPEN-USING ( str -- ) {: s:str :}
    s CHECKER-COLON-SCAN drop 0 <> IF
       s REJECTION:USING-BAD-NAME  EXIT-STATUS:REJECTED REJECTION:STOP
    THEN
    s CHECKER-USING
-   s HEAD-RECORD {: row:^ :}
-   row NULL-PTR = IF s RES-TRUE NS-ENSURE ELSE row THEN {: rec:^ :}
+   s HEAD-RECORD {: found:^ :}
+   found NULL-PTR = IF s RES-TRUE NS-ENSURE ELSE found THEN {: rec:^ :}
    USE-DEPTH-CELL DATA@ {: d:n :}
    rec @ d cells USE-WIDS-OFF + DATA!
    d 1 + USE-DEPTH-CELL DATA! ;
@@ -17069,7 +17073,7 @@ variable CK-PEND-IX
    sym USIG-NEWEST off <> IF 0 EXIT THEN
    sym ;
 
-\ The deletion `undefine` records is no row: the name then binds what the
+\ The deletion `undefine` records is no entry: the name then binds what the
 \ engine's lookup finds, as a compile after the undefine would.
 : CK-SCOPE-PENDING? ( n -- bool ) {: sym:n :}
    CHK-CAND @ 0= IF RES-FALSE EXIT THEN
@@ -17976,10 +17980,10 @@ $7FFFFFFFFFFFFFFF 4 cells / constant CWIN-SITE-MAX
 \ Match its selected effect as well as the seeded record so a user refinement
 \ cannot inherit that machine fact.
 : SELECTED-PRIM-ABI? ( ^u8 n -- bool )
-   {: row:^ eff:n :}
-   row CHECKER-OWNER-ABI:BOUND-CTL cells + CELL-VIEW @
+   {: binding:^ eff:n :}
+   binding CHECKER-OWNER-ABI:BOUND-CTL cells + CELL-VIEW @
       CHECKER-OWNER-ABI:BOUND-SEEDED and 0= IF RES-FALSE EXIT THEN
-   row CHECKER-OWNER-ABI:BOUND-SYM cells + CELL-VIEW @ PRIM-FIRST-IDX
+   binding CHECKER-OWNER-ABI:BOUND-SYM cells + CELL-VIEW @ PRIM-FIRST-IDX
    dup 0= IF drop RES-FALSE EXIT THEN
    1 - dup PE-FLAGS@ PE-FIXED-ABI and 0= IF drop RES-FALSE EXIT THEN
    PE-EFF@ eff 1 - = ;
@@ -17988,25 +17992,26 @@ $7FFFFFFFFFFFFFFF 4 cells / constant CWIN-SITE-MAX
 \ naked variables and unexpanded layouts still need a judged call's width facts.
 : SELECTED-CALL-ABI ( n -- n n n n )
    {: ord:n :}
-   ord REC-UNJUDGED-BINDING {: row:^ size:n :}
+   ord REC-UNJUDGED-BINDING {: binding:^ size:n :}
    size 0= if -1 -1 -1 -1 exit then
    size CHECKER-OWNER-ABI:BOUND-CELLS cells <> if CHECKER-OWNER-ABI:E-COMP-BINDING throw then
-   row CHECKER-OWNER-ABI:BOUND-KIND cells + CELL-VIEW @
+   binding CHECKER-OWNER-ABI:BOUND-KIND cells + CELL-VIEW @
       CHECKER-OWNER-ABI:BOUND-DICT <> if -1 -1 -1 -1 exit then
-   row CHECKER-OWNER-ABI:BOUND-ENTRY cells + CELL-VIEW @ 0= if -1 -1 -1 -1 exit then
-   row CHECKER-OWNER-ABI:BOUND-EFFECT cells + CELL-VIEW @ {: eff:n :}
+   binding CHECKER-OWNER-ABI:BOUND-ENTRY cells + CELL-VIEW @
+      0= if -1 -1 -1 -1 exit then
+   binding CHECKER-OWNER-ABI:BOUND-EFFECT cells + CELL-VIEW @ {: eff:n :}
    eff 0= if -1 -1 -1 -1 exit then
    eff 1- E-PTR E-TVN@ 0= 0= if
       eff 1- E-PTR E-DIN@ EFF-FIXED-ROW?
       eff 1- E-PTR E-DOUT@ EFF-FIXED-ROW? and 0= if
-         row eff SELECTED-PRIM-ABI? 0= if -1 -1 -1 -1 exit then
+         binding eff SELECTED-PRIM-ABI? 0= if -1 -1 -1 -1 exit then
       then
    then
    eff 1- E-PTR E-DIN@ EFF-ROW-TAIL
    eff 1- E-PTR E-DOUT@ EFF-ROW-TAIL <> if -1 -1 -1 -1 exit then
-   row CHECKER-OWNER-ABI:BOUND-IN cells + CELL-VIEW @ {: in:n :}
-   row CHECKER-OWNER-ABI:BOUND-OUT cells + CELL-VIEW @ {: out:n :}
-   row CHECKER-OWNER-ABI:BOUND-GLUE cells + CELL-VIEW @ {: gout:n :}
+   binding CHECKER-OWNER-ABI:BOUND-IN cells + CELL-VIEW @ {: in:n :}
+   binding CHECKER-OWNER-ABI:BOUND-OUT cells + CELL-VIEW @ {: out:n :}
+   binding CHECKER-OWNER-ABI:BOUND-GLUE cells + CELL-VIEW @ {: gout:n :}
    in 0< out 0< or gout -1 = or if -1 -1 -1 -1 exit then
    in out  eff 1- E-PTR E-DIN@ BIND-ROW-GLUE  gout ;
 
@@ -21610,8 +21615,8 @@ defer SCOPE-EXTERIOR-XT ( n -- bool )
 : SCOPE-FIELD-MAY-THROW? ( n -- bool )
    dup TAG T-QUOT = IF Q>XHAS ELSE drop RES-TRUE THEN ;
 
-\ A bound call of a word a `names:` row marks (CTL-NAMES) publishes the string
-\ literal just before it as a use of the word it names.
+\ A bound call of a word a `names:` declaration marks (CTL-NAMES) publishes
+\ the string literal just before it as a use of the word it names.
 defer NAMED-OPERAND-XT ( -- )
 
 
@@ -25301,9 +25306,9 @@ defer VIS-VISIT ( str n n n -- )
 : VIS-QUALIFIER ( str -- str )
    {: qs:str :}
    VIS-PU @ 0 <> IF VIS-PA @ VIS-PU @ >str EXIT THEN
-   qs HEAD-RECORD {: row:^ :}
-   row NULL-PTR = IF qs EXIT THEN
-   row CK-REC-NAME$ {: r:str :}
+   qs HEAD-RECORD {: rec:^ :}
+   rec NULL-PTR = IF qs EXIT THEN
+   rec CK-REC-NAME$ {: r:str :}
    r STR:DATA r STR:LEN qs STR:LEN - + qs STR:LEN >str ;
 
 \ A selection's name and its declaration's location, from the selection alone;

@@ -271,8 +271,8 @@ variable PATH-U
    s" E-PRIM-CELLS" REJECTION:OPEN
    s" the prim of primitive `" REJECTION:EMIT-STR  name REJECTION:EMIT-STR
    s" ` in src/habu/prims.f takes other cells than the running hb's body" REJECTION:EMIT-STR
-   s" expected" REJECTION:NOTE  0 s" , the running hb's row" EMIT-COUNTS
-   s" found" REJECTION:NOTE  4 s" , the tree's row" EMIT-COUNTS
+   s" expected" REJECTION:NOTE  0 s" , the running hb's entry" EMIT-COUNTS
+   s" found" REJECTION:NOTE  4 s" , the tree's entry" EMIT-COUNTS
    REJECTION:HELP
    s" give the new cells to a new primitive first, build with it, then move the callers" REJECTION:EMIT-STR
    EXIT-STATUS:DATAERR REJECTION:STOP ;

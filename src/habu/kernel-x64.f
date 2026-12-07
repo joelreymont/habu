@@ -1,7 +1,7 @@
 \ kernel-x64.f - the x86-64 engine's primitive bodies (package X64KERNEL): the
-\ twins of habu1.f's bodies for the rows of src/habu/prims.f, written through
+\ twins of habu1.f's bodies for the entries of src/habu/prims.f, written through
 \ X64ASM and registered in src/habu/primitive-registry.f as habu1.f FPRIM does.
-\ The kernel object contains startup, helpers and primitive rows; the common
+\ The kernel object contains startup, helpers and primitive entries; the common
 \ linker places it beside compiled Habu code in ELF text. REGION holds the
 \ runtime dictionary and newly compiled code. Tests: test/x86-64-kernel-*.f
 \ (the boot harness, over the same bodies) and test/compiler/x86-64-link-run.f.
