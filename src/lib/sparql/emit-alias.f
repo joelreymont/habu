@@ -345,8 +345,8 @@ STRUCTURE extension DERIVE addr
    0 b BINDING-SQL @ REL-COPIES!  0 b BINDING-SPREAD @ SET-PART-COPIES
    plan ext var +INSIDE ;
 
-\ Binds ?x of `(e AS ?x)` or BIND(e AS ?x), item it, in r; one lateral's
-\ columns cannot read each other, so e reading the open lateral closes it.
+\ Binds ?x of `(e AS ?x)` or BIND(e AS ?x), item it, in r if read after it; one
+\ lateral's columns cannot read each other, so e reading the open one closes it.
 : +ALIAS ( ^plan ^item ^relation n ^VEC:vector<n> ^extension -- )
    {: plan it:^ r:^ e:n filters:^ ext:^ :}
    plan TREE {: state :}
@@ -354,9 +354,7 @@ STRUCTURE extension DERIVE addr
    state e NODE-A@ {: value:n :}
    state value VOLATILE? {: volatile:bool :}
    state value BUILT? volatile 0= and {: builds:bool :}
-   volatile builds or if
-      plan it var READ-AFTER? 0= if exit then
-   then
+   plan it var READ-AFTER? 0= if exit then
    volatile builds or if
       filters VEC:COUNT {: pending:n :}
       plan r filters +EARLY-FILTERS
@@ -371,19 +369,16 @@ STRUCTURE extension DERIVE addr
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
    plan r value VALUE-OVER {: o:^ :} o BINDING-SQL @ {: x:^ :}
    volatile if
-      plan it r 0 DROP-BEFORE-NODE  plan r var o it NULL-PTR = +EVALUATED true
+      plan it r 0 DROP-BEFORE-NODE  plan r var o it NULL-PTR = +EVALUATED
    else builds
    x SQL-LEN x COPIES + o BINDING-SPREAD @ PART-BYTES + MOST-COPIED > or if
-      builds if true else plan it var READ-AFTER? then {: kept:bool :}
-      kept if
-         inside if plan r ext CLOSE-LATERAL then
-         plan r ext var o +LATERAL
-      then kept
+      inside if plan r ext CLOSE-LATERAL then
+      plan r ext var o +LATERAL
    else
       plan r var o +COPIED
-      inside if plan ext var +INSIDE then true
+      inside if plan ext var +INSIDE then
    then then
-   work mark ARENA:CUT 0= if exit then
+   work mark ARENA:CUT
    r RELATION-BINDINGS @ LAST {: b:^ :}
    plan r value SURE? b BINDING-ALWAYS !
    plan b r RELATION-WHERE @ +OUTER ;

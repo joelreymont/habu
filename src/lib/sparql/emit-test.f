@@ -2500,6 +2500,15 @@ HEAVY-SLICE-READ
    m s" k.direct" STR:COUNT-SUB 0 T=  m s" k.fact AS" STR:COUNT-SUB 2 T=
    m s" k.type AS" STR:COUNT-SUB 1 T= ;
 
+: TEST-UNREAD-BIND ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   FIXED-STORE {: store:str :}  FIXED-KEYS {: keys:str :}
+   s" an unread BIND value adds nothing to the SQL" T-LABEL
+   s\" SELECT ?s ?l WHERE { ?s <urn:label> ?l BIND(STRLEN(?l) + 1 AS ?b) FILTER(?l != \"y\") }"
+   store keys al PAIR-KEYED-SQL
+   s\" SELECT ?s ?l WHERE { ?s <urn:label> ?l FILTER(?l != \"y\") }"
+   store keys al PAIR-KEYED-SQL T$= ;
+
 \ Sources: urn:p to a `cols` of a text and an integer entry.
 : EQUAL-STORE ( -- str )
    s\" {\"bytes\": 1000000, \"shapes\": {\"id\": {\"in\": \"k.id\", \"out\": \"k.id_term\", \"holds\": \"uri\"}, \"text\": {\"in\": \"k.text\", \"out\": \"k.text_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#string\"]}, \"num\": {\"in\": \"k.num\", \"out\": \"k.num_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#integer\"]}}, \"sources\": [{\"from\": \"k.f\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p\"}}, \"o\": {\"cols\": [{\"col\": \"o_text\", \"shape\": \"text\"}, {\"col\": \"o_num\", \"shape\": \"num\"}]}}]}" ;
@@ -5501,7 +5510,8 @@ HEAVY-SLICE-READ
    [: TEST-DIGEST ;] ARENA:WITH [: TEST-UNION-DIGEST ;] ARENA:WITH
    [: TEST-BOUND-DIGEST ;] ARENA:WITH [: TEST-DIGEST-HEAVY ;] ARENA:WITH
    [: TEST-OPTIONAL-BIND ;] ARENA:WITH
-   [: TEST-PRESENT ;] ARENA:WITH [: TEST-GUARDED ;] ARENA:WITH
+   [: TEST-PRESENT ;] ARENA:WITH [: TEST-UNREAD-BIND ;] ARENA:WITH
+   [: TEST-GUARDED ;] ARENA:WITH
    [: TEST-TYPE-CARRIES ;] ARENA:WITH [: TEST-TYPE-IMPLIES ;] ARENA:WITH
    [: TEST-CARRIER-READ ;] ARENA:WITH
    [: TEST-ORDERED-BOUND ;] ARENA:WITH
