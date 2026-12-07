@@ -1623,13 +1623,14 @@ variable HOLD-N
 : COMPRESS? ( -- bool ) TRIAL-DEPTH @ HOLD-N @ or 0= ;
 variable TCMP                            \ path-compression walk cursor
 
+\ FRESH maps the tables before it hands out a var id, so reading a link
+\ needs no TV-READY.
+: TV-LINK ( n -- n ) cells TVT-P @ + @ ;
+: RV-LINK ( n -- n ) cells RVT-P @ + @ ;
+
 \ Only storage uses the +1 encoding. Logical terms (including term zero) and
 \ UNBOUND stay unchanged in unification and persisted effect records.
-: TV@ cells TVT + @ 1- ;
-
-\ FRESH maps the table before it hands out a row var id, so reading a link
-\ needs no TV-READY.
-: RV-LINK ( n -- n ) cells RVT-P @ + @ ;
+: TV@ ( n -- n ) TV-LINK 1- ;
 : RV@ ( n -- n ) RV-LINK 1- ;
 256 constant MAXQE-INIT
 SCRATCH{
@@ -2520,7 +2521,7 @@ PTX-BARRIER-DEFAULT
       TCMP @ PAY {: id:n :}
       id TV@ {: nxt:n :}
       nxt root <> IF
-         id cells TVT + @  id 12 TRAIL-LINK
+         id TV-LINK  id 12 TRAIL-LINK
          root 1+ id cells TVT + !
          id TV-PROV? prov xor IF
             id cells TVP + @  id 14 TRAIL-LINK
@@ -2531,12 +2532,14 @@ PTX-BARRIER-DEFAULT
    REPEAT ;
 
 
-: T-RES ( n -- n ) {: v:n :}
-   v TV-NEXT? 0= IF EXIT THEN
-   TV-NEXT? 0= IF EXIT THEN
-   T-RES-WALK {: root:n :}
-   COMPRESS? IF v root T-COMPRESS THEN
-   root ;
+\ Most type var chains have at most one link, so only a longer one pays for
+\ the walk.
+: T-RES ( n -- n )
+   dup TAG T-VAR <> IF EXIT THEN
+   dup PAY TV-LINK dup 0= IF drop EXIT THEN
+   1- dup TAG T-VAR <> IF nip EXIT THEN
+   dup PAY TV-LINK 0= IF nip EXIT THEN
+   drop dup T-RES-WALK COMPRESS? IF 2dup T-COMPRESS THEN nip ;
 
 
 : R-RES-WALK ( n -- n )
