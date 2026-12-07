@@ -6490,7 +6490,7 @@ TOKBUF-INIT-CAP TOKBUF-CAP-U !
    need TOKBUF-GROW ;
 
 variable TOKIX  variable FAILIX
-\ The pin is a call in the definition's own body: no tick's operand and in no quotation.
+\ The pin is a call in the definition's body, not a tick's operand.
 variable PIN-BODY-CALL
 SCRATCH{
 \ The verdict CHECK-VERDICT gave the diagnostic rendered next; VERDICT-NONE
@@ -6758,7 +6758,7 @@ variable QDEPTH
    s CHECKED-OFF {: off:n :}
    off 0 < IF 0 FAILB !  0 FAILE ! ELSE off FAILB !  off s STR:LEN + FAILE ! THEN
    0 FAILIX !  kind REJECTION !  -1 FAILSET !
-   CRTGT @ 0=  QDEPTH @ 0=  and PIN-BODY-CALL ! ;
+   CRTGT @ 0= PIN-BODY-CALL ! ;
 
 : LTNT-ENTRY ( n -- ^n ) LTNT-WIDTH * cells LTNT + ;
 
@@ -25126,7 +25126,7 @@ EXPORT CHECKER-TAPE:K-UNREACHED
    s STR:DATA FAILTK s STR:LEN CCOPY
    s STR:LEN FAILTU !
    TOKIX @ FAILIX !
-   CRTGT @ 0=  QDEPTH @ 0=  and PIN-BODY-CALL !
+   CRTGT @ 0= PIN-BODY-CALL !
    FAIL-SPAN! ;
 
 : CAP-FAIL ( str -- )

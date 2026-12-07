@@ -2806,7 +2806,9 @@ PTR-VARIABLE HOLDER-FIRST
    t d STR:=CI IF
       96 EMIT1  t EMIT-STR
       s" ` is the word this definition defines: " EMIT-STR
-      s" call it from its own body with `recurse`" EMIT-STR EXIT
+      CLAUSE-WALK @ 0= IF s" call it from its own body with `recurse`" ELSE
+         s" move the recursion into a named word with a declared effect and call that word from the `does>` clause"
+      THEN EMIT-STR EXIT
    THEN
    t HIDDEN-HOLDER IF EMIT-HIDER EXIT THEN
    drop
@@ -3105,8 +3107,8 @@ PTR-VARIABLE HOLDER-FIRST
    k RF-UNDEF = IF
       PIN-TOK$ LOCALS-END? IF LOCALS-END-HELP EXIT THEN
       PIN-TOK$
-      \ Only a call in the open body may become `recurse`: not a top-level step,
-      \ a tick (no xt) or a call in a quotation (`recurse` calls the quotation).
+      \ Only a call in the open body may become `recurse`: not a top-level step or
+      \ a tick (no xt).
       TOP-STEP @ 0=  PIN-BODY-CALL @ 0 <>  and
       IF NMA @ NMU @ ELSE NMA @ 0 THEN >str
       UNDEF-HELP EXIT

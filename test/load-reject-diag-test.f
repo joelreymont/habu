@@ -1245,8 +1245,7 @@ undefine include
    70 ASSERT-REJECTED ;
 
 \ An undefined name that is the definition's own gets the `recurse` help only
-\ as a call in its body: a tick of `recurse` gives no xt, and `recurse` in a
-\ quotation calls the quotation.
+\ as a call: a tick of `recurse` gives no xt, and a `does>` clause has none.
 : TEST-RECURSE-HELP ( -- )
    s" a call of the definition's own name is told to use recurse" T-LABEL
    BODY$ s" : LRD-FACT ( n -- n ) dup 1 > IF dup 1 - LRD-FACT * THEN ;" FS:WRITE-ALL
@@ -1270,7 +1269,7 @@ undefine include
    s"   = help: define `LRD-TICK` before this point," SB-APPEND
    S\"  or check its spelling\n\n" SB-APPEND
    70 ASSERT-REJECTED
-   s" a quotation's call of the definition's own name is told to define it" T-LABEL
+   s" a quotation's call of the definition's own name is told to use recurse" T-LABEL
    BODY$ s" : LRD-QUOT ( -- ) [: LRD-QUOT ;] drop ;" FS:WRITE-ALL
    BODY$ RUN
    SB-RESET
@@ -1278,8 +1277,19 @@ undefine include
    BODY$ SB-APPEND
    S\" :1:22\n  |\n1 | : LRD-QUOT ( -- ) [: LRD-QUOT ;] drop ;\n" SB-APPEND
    S\"   |                      ^^^^^^^^ not found\n" SB-APPEND
-   s"   = help: define `LRD-QUOT` before this point," SB-APPEND
-   S\"  or check its spelling\n\n" SB-APPEND
+   s"   = help: `LRD-QUOT` is the word this definition defines:" SB-APPEND
+   S\"  call it from its own body with `recurse`\n\n" SB-APPEND
+   70 ASSERT-REJECTED
+   s" a does> clause's call of the definition's own name is not told to use recurse" T-LABEL
+   BODY$ s" : LRD-DOES ( n -- ) create , does> ( -- ) @ LRD-DOES ;" FS:WRITE-ALL
+   BODY$ RUN
+   SB-RESET
+   S\" error[E-UNDEFINED]: cannot find word `LRD-DOES`\n --> " SB-APPEND
+   BODY$ SB-APPEND
+   S\" :1:45\n  |\n1 | : LRD-DOES ( n -- ) create , does> ( -- ) @ LRD-DOES ;\n" SB-APPEND
+   S\"   |                                             ^^^^^^^^ not found\n" SB-APPEND
+   s"   = help: `LRD-DOES` is the word this definition defines: move the recursion into" SB-APPEND
+   S\"  a named word with a declared effect and call that word from the `does>` clause\n\n" SB-APPEND
    70 ASSERT-REJECTED ;
 
 \ The top-level lrd-held on line 5, after LRD-HOLD's public lrd-held,
