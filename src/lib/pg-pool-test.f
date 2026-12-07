@@ -434,6 +434,80 @@ TASK:MIN-STACK TASK:TASK STREAMER
    CASE-POOL @ POOL-CLOSE ;
 
 
+\ Borrowers that ask at once with nothing idle: the pool connects one at a
+\ time, each connect's end telling the next waiter, until all hold at once.
+8 constant BURST-N
+variable IN-FLIGHT                        \ connects under way
+variable OVERLAPS                         \ connects begun while one was under way
+variable HOLDING                          \ burst borrowers holding
+
+\ The yield gives the other borrowers time to ask while this connect runs.
+: FLIGHT-CONNECT ( -- PG:connect-result )
+   1 IN-FLIGHT atomic-add 0<> if 1 OVERLAPS atomic-add drop then
+   TASK:PAUSE
+   0 SCRIPT-ARGV$ s" " CONNECT COUNTED
+   -1 IN-FLIGHT atomic-add drop ;
+
+: HOLD-ALL ( PG:connection -- )
+   drop 1 HOLDING atomic-add drop
+   begin HOLDING atomic@ BURST-N < while TASK:PAUSE repeat ;
+
+: BURSTER ( -- )
+   CASE-POOL @ [: HOLD-ALL ;] WITH-CONNECTION 0 TASK:RETURN ;
+
+: BURST-START ( ^VEC:vector<^n> -- ) {: v:^ :}
+   BURST-N 0 ?do
+      TASK:MIN-STACK TASK:NEW {: t:^ :}
+      t v VEC:PUSH !
+      [: BURSTER ;] t TASK:ACTIVATE
+   loop ;
+
+: BURST-JOIN ( ^VEC:vector<^n> -- ) {: v:^ :}
+   v VEC:COUNT 0 ?do
+      v i VEC:AT @ {: t:^ :}
+      t JOINED  t TASK:FREE
+   loop ;
+
+: BURST-CASES ( -- )
+   s" borrowers asking at once with nothing idle connect one at a time" T-LABEL
+   RESET 0 IN-FLIGHT ! 0 OVERLAPS ! 0 HOLDING !
+   [: FLIGHT-CONNECT ;] [: drop ;] 0 POOL-OPEN CASE-POOL !
+   HEAP:ALLOCATOR 0 [type] ^n VEC:NEW {: v:^ :}
+   v BURST-START
+   v BURST-JOIN
+   v VEC:DELETE
+   OVERLAPS @ 0 T=
+   ATTEMPTS @ BURST-N T=
+   CASE-POOL @ POOL-CLOSE ;
+
+
+TASK:MIN-STACK TASK:TASK FAIL-DIALER
+TASK:MIN-STACK TASK:TASK FAIL-WAITER
+TYPED-VARIABLE NONE-INFO ^VEC:vector<u8>  \ conninfo of a role that does not exist
+variable DIALS                            \ connects FAIL-CONNECT began
+
+\ The first connect is rejected once a borrower waits behind it.
+: FAIL-CONNECT ( -- PG:connect-result )
+   1 DIALS atomic-add 0<> if 0 SCRIPT-ARGV$ s" " CONNECT COUNTED exit then
+   begin CASE-POOL @ PG-POOL-TEST-QUEUED? 0= while TASK:PAUSE repeat
+   NONE-INFO @ VEC:BYTES s" " CONNECT COUNTED ;
+
+: FAIL-CASES ( -- )
+   s" a failed connect tells the borrower waiting behind it to connect" T-LABEL
+   RESET 0 DIALS !
+   s" user=habu_pool_none" INFO NONE-INFO !
+   [: FAIL-CONNECT ;] [: drop ;] 0 POOL-OPEN CASE-POOL !
+   [: CASE-POOL @ [: drop ;] WITH-CONNECTION 0 TASK:RETURN ;] FAIL-DIALER TASK:ACTIVATE
+   begin DIALS atomic@ 0= while TASK:PAUSE repeat
+   [: WAITER ;] FAIL-WAITER TASK:ACTIVATE
+   FAIL-DIALER E-CONNECT JOINED-ERR
+   FAIL-WAITER JOINED
+   SEEN-PID @ 0 > TTRUE
+   ATTEMPTS @ 2 T=
+   NONE-INFO @ VEC:DELETE
+   CASE-POOL @ POOL-CLOSE ;
+
+
 \ The BORROW-MACHINE table is spec/PgPoolTable.tla whole, so the table
 \ spec/PgPoolFollows.tla ties to the model spec/PgPool.tla is the code's.
 : TABLE-CASES ( -- )
@@ -462,6 +536,8 @@ TASK:MIN-STACK TASK:TASK STREAMER
    CLOSE-DRAIN-CASES
    KEPT-CASES
    IDLE-CASES
+   BURST-CASES
+   FAIL-CASES
    s" application_name=habu_pool_slow" INFO SLOW-INFO !
    [: SLOW-CONNECT ;] [: SLOW-SET-UP ;] 0 POOL-OPEN SLOW !
    SETUP-CASES

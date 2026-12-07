@@ -6,19 +6,22 @@
 \
 \ A borrow is one run of BORROW-MACHINE, which spec/PgPool.tla models. An idle
 \ connection is lent first, after ENDED? says it lives; one that ended is
-\ closed and the next tried. With none idle and nobody waiting the borrower
-\ connects. PostgreSQL's rejection 53300, too many connections for the server,
-\ the database or the role, is the limit: the borrower then waits, first come
-\ first served, in the pool's own queue for the next return, but only while
-\ the pool holds a live connection; with none it connects again where a
-\ session's count ended since its connect began, else, as for any other
-\ rejection, the borrow is E-CONNECT. While anyone waits, a new borrower joins
-\ the queue. At the body's end the connection goes to the head waiter, else to
-\ the idle list. One left mid-session (not IDLE?, or marked) goes to the head
-\ waiter marked, so the pool's count of live connections holds the server's
-\ room it takes; the waiter resets it (RESET-SESSION, then the setup again).
-\ A halt in a reset gives it back marked. With nobody waiting it is dropped,
-\ as is one whose reset fails, whose borrower then connects.
+\ closed and the next tried. With none idle, nobody waiting and no connect
+\ in flight the borrower connects; with a connect in flight it joins the
+\ queue, and a connect that ends connected while anyone waits tells the head
+\ to connect next, so the pool grows by one connection per connect while
+\ borrowers wait. PostgreSQL's rejection 53300, too many connections for the
+\ server, the database or the role, is the limit: the borrower then connects
+\ again where a session's count ended since its connect began, else waits,
+\ first come first served, in the pool's own queue for the next return while
+\ the pool holds a live connection, else, as for any other rejection, the
+\ borrow is E-CONNECT. While anyone waits, a new borrower joins the queue. At
+\ the body's end the connection goes to the head waiter, else to the idle
+\ list. One left mid-session (not IDLE?, or marked) goes to the head waiter
+\ marked, so the pool's count of live connections holds the server's room it
+\ takes; the waiter resets it (RESET-SESSION, then the setup again). A halt
+\ in a reset gives it back marked. With nobody waiting it is dropped, as is
+\ one whose reset fails, whose borrower then asks again.
 \
 \ Every session the pool makes checks for its client each second
 \ (client_connection_check_interval, which needs PostgreSQL 14 on Linux, 15
@@ -30,10 +33,10 @@
 \ within about a second. The task then closes the connection and lets its
 \ room go; until then the connection is counted live and its task listed as
 \ closing. A connection pg.f closed is lost at once. Whenever the pool loses
-\ a connection while borrowers wait, the head is told to connect itself, and
-\ a borrower so told that fails tells the next, so a queue never waits on
-\ nothing. A waiter that joins while a connection is idle is handed it at
-\ once.
+\ a connection while borrowers wait and no connect is in flight, the head is
+\ told to connect itself, and a borrower holding the connect that fails tells
+\ the next, so a queue never waits on nothing. A waiter that joins while a
+\ connection is idle is handed it at once.
 \
 \ The pool has no size and runs nothing on a timer. Each idle connection keeps
 \ when it was given back, and every borrow (TAKE-IDLE) and every return to the
@@ -44,8 +47,14 @@
 \ lent at once and neither PostgreSQL nor the bound has closed since. Its
 \ lists are under one facility, held for list work only, a drain task's
 \ start and join included, never across a connect or a statement. JOIN-TAIL,
-\ JOIN-FULL, GIVE-BACK and GIVE-DIRTY run under the facility their sense took
-\ and release it; every other action that changes the lists takes it itself.
+\ PASS-ON, JOIN-FULL, GIVE-BACK and GIVE-DIRTY run under the facility their
+\ sense took and release it; every other action that changes the lists takes
+\ it itself.
+\
+\ One connect is in flight at a time: borrowers that all connect at once
+\ overflow the server's listen queue, which libpq reports with no SQLSTATE
+\ (E-CONNECT), and the server holds a slot for each connect it then rejects
+\ 53300, a slot its other clients are refused.
 
 require src/lib/ffi-abi.f
 require src/lib/pg.f
@@ -98,10 +107,8 @@ STRUCTURE idler DERIVE addr
 ;STRUCTURE
 
 MUTUAL pool-rec borrow closing
-\ The pool: its facility, how to connect and set up, its idle bound in ms (0
-\ for none), idle connections (newest last), drains, the queue's ends, its
-\ live count (idle, lent or closing) and how many times that count fell
-\ (`freed`).
+\ The pool. idle-ms: its idle bound, 0 for none; idles newest last; live:
+\ idle, lent or closing; freed: times live fell; dialing: a connect in flight.
 STRUCTURE pool-rec DERIVE addr
    FIELD lock SPAN:span<u8>
    FIELD connect [ -- connect-result ]
@@ -113,10 +120,10 @@ STRUCTURE pool-rec DERIVE addr
    FIELD tail ^borrow
    FIELD live n
    FIELD freed n
+   FIELD dialing bool
 ;STRUCTURE
-\ A borrow: its pool, task, connection id or 0, what it was given (atomic:
-\ read unlocked), next waiter, `heir` (told to connect), the pool's `freed`
-\ as its connect began, and its machine state.
+\ A borrow. given: atomic, read unlocked; heir: connecting with the pool's one
+\ connect; seen: the pool's `freed` as its connect began.
 STRUCTURE borrow DERIVE addr
    FIELD pool ^pool-rec
    FIELD task ^n
@@ -162,6 +169,12 @@ CAST: >POOL ( n -- pool )
    then
    b p POOL-REC-TAIL ! ;
 
+\ The connecting borrower asked before every waiter, so it waits at the head.
+: ENQUEUE-HEAD ( ^borrow ^pool-rec -- ) {: b:^ p:^ :}
+   p POOL-REC-HEAD @ b BORROW-NEXT !
+   b p POOL-REC-HEAD !
+   p POOL-REC-TAIL @ NULL-PTR = if b p POOL-REC-TAIL ! then ;
+
 : DEQUEUE ( ^pool-rec -- ^borrow ) {: p:^ :}
    p POOL-REC-HEAD @ {: b:^ :}
    b BORROW-NEXT @ p POOL-REC-HEAD !
@@ -197,16 +210,22 @@ CAST: >POOL ( n -- pool )
    id w BORROW-CONN !
    GOT-HANDED w WAKE-WITH ;
 
-\ The head waiter, if any, connects itself.
+\ The pool's one connect goes to the head waiter, which connects itself;
+\ with nobody waiting no connect is in flight.
 : VACATE ( ^pool-rec -- ) {: p:^ :}
+   p WAITING? p POOL-REC-DIALING !
    p WAITING? if GOT-VACATED p DEQUEUE WAKE-WITH then ;
 
 : UNCOUNT ( ^pool-rec -- ) {: p:^ :}
    p POOL-REC-LIVE @ 1 - p POOL-REC-LIVE !
    1 p POOL-REC-FREED atomic-add drop ;
 
-\ The pool lost a live connection: the head waiter connects itself.
-: LOSE ( ^pool-rec -- ) dup UNCOUNT VACATE ;
+\ The pool lost a live connection: the head waiter connects itself, unless a
+\ connect is in flight, which then tries the room again on 53300 (`freed`).
+: LOSE ( ^pool-rec -- ) {: p:^ :}
+   p UNCOUNT
+   p POOL-REC-DIALING @ if exit then
+   p VACATE ;
 
 : IDLE-N ( ^pool-rec -- n ) POOL-REC-IDLES @ VEC:COUNT ;
 
@@ -417,7 +436,8 @@ SINK-LEN SCRATCH-BUFFER: SINK
 : POOL-OF ( ^borrow -- ^pool-rec ) BORROW-POOL @ ;
 : HELD ( ^borrow -- connection ) BORROW-CONN @ >CONNECTION ;
 
-\ An idle connection, adopted; `behind` holds the facility for JOIN-TAIL.
+\ An idle connection, adopted; `behind`, also behind a connect in flight,
+\ holds the facility for JOIN-TAIL; `none` takes the pool's one connect.
 : ASKED ( ^borrow -- ask-input ) {: b:^ :}
    b POOL-OF {: p:^ :}
    p LOCK
@@ -425,7 +445,10 @@ SINK-LEN SCRATCH-BUFFER: SINK
    id 0<> if
       id b BORROW-CONN !  p UNLOCK  construct ask-input idle exit
    then
-   p WAITING? if construct ask-input behind exit then
+   p WAITING? p POOL-REC-DIALING @ or if
+      construct ask-input behind exit
+   then
+   true p POOL-REC-DIALING !  true b BORROW-HEIR !
    p UNLOCK construct ask-input none ;
 
 : JOIN-TAIL ( ^borrow -- ) {: b:^ :}
@@ -433,29 +456,26 @@ SINK-LEN SCRATCH-BUFFER: SINK
    b b POOL-OF ENQUEUE-TAIL
    b POOL-OF UNLOCK ;
 
+\ `connected` holds the facility for PASS-ON.
 : MADE ( n ^borrow -- connect-input ) {: id:n b:^ :}
    b POOL-OF {: p:^ :}
    id b BORROW-CONN !
    false b BORROW-HEIR !
    p LOCK
    p POOL-REC-LIVE @ 1 + p POOL-REC-LIVE !
-   p UNLOCK
    construct connect-input connected ;
 
-\ `full` holds the facility for JOIN-FULL: the pool has a live connection,
-\ idle, lent or closing, whose return or loss serves or vacates the queue.
-\ With none, `freed` where a session's count ended since the connect began,
-\ so the server's 53300 may have counted a session that has since let its
-\ room go and connecting again can succeed; else `failed`.
+\ 53300 is `freed` where a session ended since the connect began, its room
+\ left to this connect; else `full`, facility kept, while one lives; `failed`.
 : REFUSED ( ^borrow -- connect-input ) {: b:^ :}
    REJECTED-STATE @ TOO-MANY <> if construct connect-input failed exit then
    b POOL-OF {: p:^ :}
    p LOCK
-   p POOL-REC-LIVE @ 0 > if
-      construct connect-input full exit
-   then
    p POOL-REC-FREED @ b BORROW-SEEN @ <> if
       p UNLOCK construct connect-input freed exit
+   then
+   p POOL-REC-LIVE @ 0 > if
+      construct connect-input full exit
    then
    p UNLOCK construct connect-input failed ;
 
@@ -468,8 +488,9 @@ SINK-LEN SCRATCH-BUFFER: SINK
 
 : JOIN-FULL ( ^borrow -- ) {: b:^ :}
    b POOL-OF {: p:^ :}
+   false p POOL-REC-DIALING !
    NOTHING b BORROW-GIVEN atomic!
-   b p ENQUEUE-TAIL
+   b p ENQUEUE-HEAD
    false b BORROW-HEIR !
    p SERVE-IDLE
    p UNLOCK ;
@@ -486,6 +507,9 @@ SINK-LEN SCRATCH-BUFFER: SINK
    again ;
 
 : INHERIT ( ^borrow -- ) true swap BORROW-HEIR ! ;
+
+\ Nothing is idle while anyone waits, so the head waiter connects next.
+: PASS-ON ( ^borrow -- ) POOL-OF dup VACATE UNLOCK ;
 
 \ A live connection is clean unless marked or not IDLE?; `clean` and `dirty`
 \ hold the facility for their actions. One pg.f closed is `broken`.
@@ -581,7 +605,7 @@ SINK-LEN SCRATCH-BUFFER: SINK
    id HALF-CLOSE  p LOCK  id p SHELVE ;
 
 \ A marked connection is reset and set up again as a new one; `failed` is a
-\ reset or setup that threw.
+\ reset or setup that threw, its borrower then asking again.
 : RESET ( ^borrow -- reset-input ) {: b:^ :}
    b BORROW-CONN @ MARKED? 0= if construct reset-input ready exit then
    [: b HELD RESET-SESSION b PREPARE ;] catch {: code:n :}
@@ -595,7 +619,7 @@ FSM:DEFINE BORROW-MACHINE ( ^borrow ) borrow-state ask-input
       none       -            >connecting
       behind     JOIN-TAIL    >waiting
    IN connecting  CONNECTED? ( connect-input )
-      connected  -            >setting-up
+      connected  PASS-ON      >setting-up
       full       JOIN-FULL    >waiting
       freed      -            >connecting
       failed     FAIL         >ended
@@ -607,7 +631,7 @@ FSM:DEFINE BORROW-MACHINE ( ^borrow ) borrow-state ask-input
       halted     QUIT-QUEUE   >ended
    IN resetting  RESET ( reset-input )
       ready      -            >holding
-      failed     DISCARD      >connecting
+      failed     DISCARD      >asking
    IN holding  RETURNED ( return-input )
       clean      GIVE-BACK    >ended
       dirty      GIVE-DIRTY   >ended
@@ -628,7 +652,8 @@ FSM:DEFINE BORROW-MACHINE ( ^borrow ) borrow-state ask-input
       b construct borrow-state holding AT?
    until ;
 
-\ A borrow told to connect that ends before holding tells the next head.
+\ A borrow holding the pool's one connect that ends before holding passes
+\ it to the head waiter.
 : HEIR-ENDS ( ^borrow -- ) {: b:^ :}
    b BORROW-HEIR @ 0= if exit then
    b POOL-OF {: p:^ :}

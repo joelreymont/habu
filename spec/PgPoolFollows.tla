@@ -20,14 +20,15 @@ Walks(b, l) ==
       [] l = <<"waiting", "halted", "ended">> -> QuitQueue(b)
       [] l = <<"holding", "clean", "ended">> -> ReturnClean(b)
       [] l = <<"resetting", "ready", "holding">> -> ResetReady(b)
-      [] l = <<"resetting", "failed", "connecting">> -> ResetFailed(b)
+      [] l = <<"resetting", "failed", "asking">> -> ResetFailed(b)
       [] l = <<"holding", "dirty", "ended">> -> ReturnDirty(b)
       [] l = <<"holding", "broken", "ended">> -> ReturnBroken(b)
       [] OTHER -> FALSE
 Line(b, l) == bst[b] = l[1] /\ bst'[b] = l[3]
+Start(b) == bst[b] \in {"out", "ended"} /\ bst'[b] = "asking"
 Follows ==
     [][\A b \in Borrowers :
-          /\ (bst'[b] # bst[b] /\ bst'[b] \notin {"asking", "out"})
+          /\ (bst'[b] # bst[b] /\ bst'[b] # "out" /\ ~Start(b))
                 => \E l \in T!Lines : Line(b, l) /\ Walks(b, l)
           /\ \A l \in T!Lines : Walks(b, l) => Line(b, l)]_vars
 ====

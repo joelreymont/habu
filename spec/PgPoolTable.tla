@@ -14,7 +14,7 @@ Lines == {
     <<"waiting", "vacated", "connecting">>,
     <<"waiting", "halted", "ended">>,
     <<"resetting", "ready", "holding">>,
-    <<"resetting", "failed", "connecting">>,
+    <<"resetting", "failed", "asking">>,
     <<"holding", "clean", "ended">>,
     <<"holding", "dirty", "ended">>,
     <<"holding", "broken", "ended">>

@@ -200,18 +200,22 @@ violates Follows.
 BORROW-MACHINE once per WITH-CONNECTION, the connections the pool made, its
 queue and the server's room, which the pool's connections and other clients
 take and leave and a server restart ends without the pool knowing. A borrower
-takes an idle connection, connects when none is idle and nobody waits, and
-waits in the pool's own queue when the server rejects it 53300 while the pool
-has a live connection; with none, it connects again when a session's count
-ended since its connect began. A return goes to the head waiter, or to the
-idle list; one left mid-session goes to the head waiter marked, or is dropped
+takes an idle connection, connects when none is idle, nobody waits and no
+connect is in flight, and joins the pool's own queue behind a connect in
+flight. When the server rejects its connect 53300 it connects again where a
+session's count ended since its connect began, else joins the queue and waits
+at its head while the pool has a live connection, else fails E-CONNECT.
+A return goes to the head waiter, or to the idle list; one left mid-session goes to the head waiter marked, or is dropped
 with nobody waiting, and one the server ended is closed. One left idle at least the pool's idle bound is dropped as a dirty return is, at the next borrow or return to the idle list, and is never lent. A dropped connection
 is half-closed and closing: it takes the server's room, counted live, until
 the server ends its session, which it does once its output is read. Its own
 drain task reads it from the drop, closes it at end of file and lets its room
-go, which lets the head waiter connect itself; so does a close, and a waiter
-so told that fails tells the next. A borrower handed a marked connection
-resets it, and one whose reset fails drops it and connects. A waiter, a
+go, which lets the head waiter connect itself unless a connect is in flight;
+so does a close. The pool has one connect in flight at a time: a connect that
+ends connected while anyone waits tells the head waiter to connect next, and a
+borrower holding the connect that fails or is halted passes it to the next. A
+borrower handed a marked connection resets it, and one whose reset fails drops
+it and asks again. A waiter, a
 resetting or setting-up borrower may be halted, and a setup may throw.
 POOL-CLOSE runs once no borrow runs and is not modelled. The model's
 connection ids bound how many connections it explores: a connecting borrower
@@ -220,7 +224,13 @@ ids, never makes. It proves that a lent connection has one holder and a
 closing one none; that nothing leaks (an ended borrower holds nothing, every
 connection the pool made is idle, lent, closing or being opened); that the
 queue holds exactly the waiters given nothing, that only its head is served,
-and that a connection is idle only while nobody waits; that a queue always
+and that a connection is idle only while nobody waits; that at most one
+connect is in flight, held by a borrower that passes it on, and that the
+pool's `dialing` says whether one is (OneConnect); that a connect ending
+connected while borrowers wait tells the head waiter to connect
+(ConnectPassed); that a connect rejected after a session's count ended
+connects again (FreedRetried) and one that ends `full` waits at the queue's
+head (RefusedFirst), which `PgPoolTwo.cfg` checks; that a queue always
 waits on a lent or closing connection or a borrower told to connect; that no
 holder holds a marked connection, no idle one is marked and none left idle past the bound is lent; that the pool
 stops counting a session only once the server has ended it (KeepsRoom); that a
@@ -238,7 +248,7 @@ keeps `PgPoolTable.tla` equal to BORROW-MACHINE as TEST-FSM:TABLE-MODULE
 renders it. `PgPool.cfg` checks it with three borrowers, three connection ids
 and a server limit of one, under the state constraint QuietServer: no other
 client takes room, and the server ends only the sessions the pool dropped;
-without it the run takes over a quarter of an hour. It reaches every action but
+the run takes about 17 minutes with four workers. It reaches every action but
 DropEnded, ReturnBroken and OthersLeave. `PgPoolTwo.cfg` checks a limit of two
 with two borrowers and three ids, which reach every action.
 
@@ -250,7 +260,7 @@ tlc -workers auto -metadir /tmp/habu-tlc -config spec/PgPoolTwo.cfg spec/PgPoolF
 ```
 
 A pass ends "Model checking completed. No error has been found." `PgPool.cfg`
-finds 4,551,073 distinct states, and `PgPoolTwo.cfg` 504,249.
+finds 2,279,322 distinct states, and `PgPoolTwo.cfg` 320,940.
 
 Three mutants must fail. A copy of `PgPool.tla` whose Live leaves closing
 connections out, as a pool that lets a dropped connection's room go at the
@@ -261,6 +271,17 @@ violates DrainsEnd. A copy whose Failed ignores freedSince, as a REFUSED that
 reads only the live count does, violates RefusedByOthers: a session ends
 between the server's 53300 and REFUSED's read, and the borrower fails though
 it would connect.
+
+Five more mutants must fail. A copy whose AskNone ignores `dialing`, as an
+ASKED that connects whenever nobody waits does, violates OneConnect: two
+borrowers that ask at once both connect. A copy whose ResetFailed goes to
+"connecting", as a DISCARD row that connects does, violates OneConnect: a
+waiter whose reset fails connects beside a connect in flight. A copy whose
+Connected sets `dialing` false and leaves the queue as it is, as a connect
+that tells nobody does, violates ConnectPassed. Under `PgPoolTwo.cfg`, a copy
+whose Full and FullAged ignore freedSince and whose Freed needs Live empty
+violates FreedRetried, and one whose Full appends the borrower to the queue
+violates RefusedFirst.
 
 ## ModelCall
 
