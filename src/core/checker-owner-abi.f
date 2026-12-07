@@ -109,7 +109,7 @@ $1C8 constant VERIFY-EACH-VISIBLE-OFF
 \ visible effect record's offset + 1: 0 0 0 if nothing live binds it, 0 0 BINDING-REJECTED if rejected.
 $1D0 constant VERIFY-TOP-BINDING-OFF
 \ The control word's facts its reader tests: the word may read the source after
-\ it, it is deferred, its string operand names a word (a `names:` declaration), a
+\ it past a name it creates, it is deferred, its string operand names a word (a `names:` declaration), a
 \ `generates:` declaration states the words it creates, it may move the source root, its
 \ record's facts text says `core-op`, and the field holding the id of an engine
 \ word, with the ids of `parses:` and `parses-through:`, the declarers of what
@@ -119,7 +119,8 @@ $10000 constant BINDING-DEFER
 $20000 constant BINDING-NAMES
 $40000 constant BINDING-GENERATES
 1 60 lshift constant BINDING-ROOTS
-\ The top-level walk rejected the name, as it does an ambiguous or shadowed one.
+\ The top-level walk rejected the name, as it does an ambiguous or shadowed one. Only
+\ VERIFY-TOP-BINDING-OFF's answer has this bit, which a stored control word uses for another fact.
 $80000 constant BINDING-REJECTED
 $10 constant BINDING-CORE-OP
 8 constant BINDING-ID-SHIFT

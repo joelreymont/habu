@@ -272,7 +272,7 @@ EXPORT TFAM:TFL-VPADS
    TSTART @ s STR:LEN POSTPONED-REC NULL-PTR <>
    data-base EFFECT-CELL + @ 0 <>  and {: built:bool :}
    s TOK-SYM @ IMM-READS 0 <  POST-ON @ 0 <>  or  built or IF
-      TOK-SYM @ CTL-INHERITED-SYM INHSET @ or INHSET !
+      TOK-SYM @ CTL-INHERITED-SYM INH-ADD
    THEN
    id DEFINER-TOK IF EXIT THEN
    id INTRINSIC-CELL-FETCH = IF CELL-FETCH-TOK EXIT THEN
@@ -1672,7 +1672,7 @@ EXPORT CHECKER-QUOT-FRESH:FITS?
       may 0=  PATH-DEAD? and  XSET @ 0= and IF CTLNEW @ CTL-DEAD or CTLNEW ! THEN
       may  XSET @ 0= and IF CTLNEW @ CTL-MAYDEAD or CTLNEW ! THEN
       THSET @ IF CTLNEW @ CTL-THROW or CTLNEW ! THEN
-      CTLNEW @ INHSET @ or CTLNEW !
+      CTLNEW @ INH-FACTS or CTLNEW !
       TAKES-LEFT @ IF CTLNEW @ CTL-OPAQUE or CTLNEW ! THEN
       ZSUMMARY-EFFECT? IF
          ZSHAPE @ 1 = IF CTLNEW @ CTL-ZERO-TRUE or CTLNEW ! THEN
@@ -1711,7 +1711,7 @@ EXPORT CHECKER-QUOT-FRESH:FITS?
    TORDER-ACTIVE @ TORDER-PARENT-GATE < and IF
       NMA @ NMU @ >str CHECK-REC-ADMIT
       NMA @ NMU @ >str CHECKER-RECORD-SYM {: lsym:n :}
-      lsym  INHSET @ CTL-OPAQUE or CTL-MAYDEAD or  0 0  lsym NORET-CREATES@
+      lsym  INH-FACTS CTL-OPAQUE or CTL-MAYDEAD or  0 0  lsym NORET-CREATES@
       NZ-LEFT-FACT NORET-ADD-CREATES
       NMA @ NMU @ >str  NMOFF @ TADDR NMU @ >str  RES-TRUE CHECKER-USIG-CERT-ADD-PENDING
    THEN
@@ -2733,7 +2733,7 @@ PTR-VARIABLE SRC-DOES-SA   variable SRC-DOES-SU   variable SRC-DOES-VERDICT
    sym CHECKER-FIND-USIG-SYM 0= IF EXIT THEN
    sym EFFECT-EXTERNAL-SYM? 0= IF EXIT THEN
    creates sym NORET-CREATES@ = IF EXIT THEN
-   sym sym CTL-FLAGS-SYM sym CTL-MASKS-SYM creates sym NORET-NONZERO@
+   sym sym CTL-FLAGS-SYM MADE-FACTS sym CTL-MASKS-SYM creates sym NORET-NONZERO@
    NORET-ADD-CREATES
    sym VIS-SYM-REC sym RECORD-CONTROL-AT! ;
 
@@ -2764,7 +2764,7 @@ PTR-VARIABLE SRC-DOES-SA   variable SRC-DOES-SU   variable SRC-DOES-VERDICT
       s" , which already states what it makes" REJECTION:EMIT-STR EXIT
    THEN
    kind GENR-READS-NONE = IF
-      s" , which is deferred or reads no name with `parse-name`" REJECTION:EMIT-STR EXIT
+      s" , which is deferred or reads no name with `parse-name` or `create`" REJECTION:EMIT-STR EXIT
    THEN
    s"  with an effect that cannot be recorded" REJECTION:EMIT-STR ;
 
@@ -2784,7 +2784,8 @@ PTR-VARIABLE SRC-DOES-SA   variable SRC-DOES-SU   variable SRC-DOES-VERDICT
       REJECTION:EMIT-STR EXIT
    THEN
    s" make " REJECTION:EMIT-STR  ns CODE-SPAN
-   s"  read its name with `parse-name`, called directly or through words it" REJECTION:EMIT-STR
+   s"  read its name with `parse-name` or `create`, called directly or through words it"
+   REJECTION:EMIT-STR
    s"  calls by name, not through a `defer` or an executed xt; or delete this declaration"
    REJECTION:EMIT-STR ;
 
@@ -2821,11 +2822,14 @@ PTR-VARIABLE SRC-DOES-SA   variable SRC-DOES-SU   variable SRC-DOES-VERDICT
    already sym NORET-CREATES@ 0 <> or IF ns ss GENR-CREATES GENERATES-REJECT sym 0 EXIT THEN
    sym TOP-CONTROL {: flags:n deferred:bool :}
    flags CTL-OPAQUE and 0= IF
-      flags CTL-PARSES and 0= deferred or IF ns ss GENR-READS-NONE GENERATES-REJECT sym 0 EXIT THEN
+      flags CTL-READS and 0= deferred or IF ns ss GENR-READS-NONE GENERATES-REJECT sym 0 EXIT THEN
    THEN
    ss CREATED-RECORD-BUILD
    {: rec:n :}
-   rec 0= IF ns ss GENR-BADSIG GENERATES-REJECT THEN
+   rec 0= IF ns ss GENR-BADSIG GENERATES-REJECT sym 0 EXIT THEN
+   flags MADE-FACTS flags <> IF
+      sym  flags MADE-FACTS  sym CTL-MASKS-SYM  NORET-ADD-SYM
+   THEN
    sym rec ;
 
 \ A signature is read as a definition head reads one. PARSE-SIG-RAW splits the
@@ -2999,7 +3003,7 @@ private
    THEN
    kind PARSES-READS-NONE = IF
       s" delete this declaration, or name a word that reads the source after it with"
-      REJECTION:EMIT-STR  s"  `parse-name`" REJECTION:EMIT-STR EXIT
+      REJECTION:EMIT-STR  s"  `parse-name` or `create`" REJECTION:EMIT-STR EXIT
    THEN
    ts kind DECL-HELP ;
 
@@ -3033,15 +3037,23 @@ private
    sym 0= IF
       ctl CHECKER-OWNER-ABI:BINDING-DEFER and 0 <> IF 0 0 NULL-PTR EXIT THEN
       ctl CTL-OPAQUE and 0 <> IF 0 0 NULL-PTR EXIT THEN
-      ctl CTL-PARSES and 0 <> IF 0 0 NULL-PTR EXIT THEN
+      ctl CTL-READS and 0 <> IF 0 0 NULL-PTR EXIT THEN
       ctl 0 <> IF ks s PARSES-READS-NONE PARSES-REJECT 0 0 NULL-PTR EXIT THEN
       ks s PARSES-UNBOUND 0 0 NULL-PTR EXIT
    THEN
    sym s NAV-USE-NOW
    ctl CHECKER-OWNER-ABI:BINDING-DEFER CTL-OPAQUE or and 0=
-   ctl CTL-PARSES and 0= and IF ks s PARSES-READS-NONE PARSES-REJECT 0 0 NULL-PTR EXIT THEN
+   ctl CTL-READS and 0= and IF ks s PARSES-READS-NONE PARSES-REJECT 0 0 NULL-PTR EXIT THEN
    eff1 0= IF 0 0 NULL-PTR EXIT THEN
    sym eff1 rec ;
+
+\ The control facts hold no declaration's count, which may pass the name a
+\ definer makes, so a declared word reads on.
+: PARSES-READS-MORE ( n -- ) {: sym:n :}
+   sym 0= IF EXIT THEN
+   sym CTL-FLAGS-SYM {: flags:n :}
+   flags CTL-READS-MORE and 0 <> IF EXIT THEN
+   sym flags CTL-PARSES CTL-READS-MORE or or sym CTL-MASKS-SYM NORET-ADD-SYM ;
 
 \ The checks every declaration passes, for the engine words and the source pre-verifier,
 \ each of which has read the whole declaration first, so a declaration rejected under
@@ -3054,6 +3066,7 @@ private
    ok 0=  flt or  v 0 <  or IF ks ts PARSES-COUNT PARSES-REJECT 0 0 0 NULL-PTR EXIT THEN
    bad IF ks ts PARSES-LIST PARSES-REJECT 0 0 0 NULL-PTR EXIT THEN
    ks ts PARSES-TARGET {: sym:n eff1:n rec:^ :}
+   sym PARSES-READS-MORE
    sym eff1 v rec ;
 
 : CHECKER-PARSES-DECL ( str str str bool -- n n n )

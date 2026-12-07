@@ -1687,8 +1687,8 @@ global
 \ definition, at run time that no source text spells.
 $80 constant CTL-RENDERS
 private
-\ CTL-PARSES means a call may read the source after it, so which tokens it takes
-\ cannot be known without running it.
+\ CTL-PARSES means a call may read the source after it, past the name it defines
+\ with CTL-CREATES, so which tokens it takes is known only by running it.
 CHECKER-OWNER-ABI:BINDING-PARSES constant CTL-PARSES
 global
 \ CTL-CREATES means a call may define the name it reads. Unlike rendered text it
@@ -1701,8 +1701,12 @@ private
 \ CTL-ROOTS means a call may move the source root, so which files later requires
 \ load cannot be known without running it.
 CHECKER-OWNER-ABI:BINDING-ROOTS constant CTL-ROOTS
+\ CTL-READS-MORE means a call may read more than one name.
+$80000 constant CTL-READS-MORE
+\ A call with either fact may read the source after it.
+CTL-PARSES CTL-CREATES or constant CTL-READS
 CTL-RENDERS CTL-PARSES or CTL-CREATES or CTL-NOMINAL or CTL-ROOTS or CTL-OPAQUE or
-CTL-ENTRY or constant CTL-INHERITED
+CTL-ENTRY or CTL-READS-MORE or constant CTL-INHERITED
 \ The facts a quotation type may state after its outputs.
 CTL-RENDERS CTL-PARSES or CTL-CREATES or CTL-NOMINAL or CTL-ROOTS or constant CTL-STATABLE
 
@@ -1752,9 +1756,31 @@ SCRATCH{
 \ The CTL-INHERITED facts of what the body calls or runs, sticky per body; an open
 \ literal's body has its own.
 variable INHSET
+\ Nonzero while one run of that body may run the code at the walk again: a loop is open.
+variable LOOPED
+variable RECURSED                         \ the definition calls itself
 }SCRATCH
+\ The facts of running F's code and G's: a second name created is read past the
+\ first, and two reads read more than one name.
+: FACTS-JOIN ( n n -- n ) {: f:n g:n :}
+   f g or  f g and CTL-CREATES and 0 <> IF CTL-PARSES or THEN
+   f CTL-READS and 0 <>  g CTL-READS and 0 <>  and IF CTL-READS-MORE or THEN ;
+\ The facts of running F's code more than once.
+: FACTS-AGAIN ( n -- n ) dup FACTS-JOIN ;
+\ The facts of a definer that states what it makes: the one name it reads is the
+\ name it defines.
+: MADE-FACTS ( n -- n )
+   dup CTL-READS CTL-READS-MORE or and CTL-PARSES = IF
+      CTL-PARSES invert and CTL-CREATES or
+   THEN ;
+\ Every fact the body takes is charged here.
+: INH-ADD ( n -- )
+   CTL-INHERITED and  LOOPED @ 0 <> IF FACTS-AGAIN THEN
+   INHSET @ FACTS-JOIN INHSET ! ;
 \ Running a quotation charges the runner with its facts.
-: INH-CHARGE ( n -- ) Q>FACTS CTL-INHERITED and INHSET @ or INHSET ! ;
+: INH-CHARGE ( n -- ) Q>FACTS INH-ADD ;
+\ The definition's facts: each call of itself runs all of its code again.
+: INH-FACTS ( -- n ) INHSET @  RECURSED @ 0 <> IF FACTS-AGAIN THEN ;
 
 \ A slot holds the window's intact mask (THROW-EDGE) tagged XMASK-MARK, a zero
 \ mask as 0; no row term carries T-QUOT's tag, so any other field reads as 0.
@@ -5876,7 +5902,7 @@ variable RET-ROW   variable RET-FROM   variable RET-ROLE   variable RET-QUOT
       KEPT-RUN @ KEPT-RUN-T @
       kr0 KEPT-ROLE !  kw0 KEPT-WANT !  kn0 KEPT-RUN !  kt0 KEPT-RUN-T !
    ELSE 0 0 THEN {: run-t:n :}
-   got Q>FACTS or {: has:n :}
+   got Q>FACTS FACTS-JOIN {: has:n :}
    UOK @ IF HOLD-ESCAPE? IF upos CUR-UPOS !  got want U-FAIL  -1 TAIL-HIT ! THEN THEN
    has want Q>FACTS FACTS-LACKED {: lack:n :}
    keeps NS-LEFT =  lack 0 <>  has CTL-OPAQUE and 0 <>  or  and {: left:bool :}
@@ -5902,15 +5928,19 @@ variable RET-ROW   variable RET-FROM   variable RET-ROLE   variable RET-QUOT
    \ Facts are not trailed: a rolled-back trial can only add facts.
    UOK @ IF
       left opaque or IF DW-QUOT LEFT-CALL! ELSE kept IF has got Q-FACTS! THEN THEN
-      entry IF INHSET @ CTL-ENTRY or INHSET ! THEN
+      entry IF CTL-ENTRY INH-ADD THEN
       handed IF
-         got Q>FACTS KEPT-RUN @ or KEPT-RUN !
-         got Q>FACTS CTL-STATABLE and KEPT-WANT @ invert and 0 <> IF got KEPT-RUN-T ! THEN
+         got Q>FACTS FACTS-AGAIN {: run:n :}
+         run KEPT-RUN @ FACTS-JOIN KEPT-RUN !
+         run CTL-STATABLE and KEPT-WANT @ invert and 0 <> IF got KEPT-RUN-T ! THEN
       THEN
       join IF g Q>FACTS w Q>FACTS or {: f:n :}  f g Q-FACTS!  f w Q-FACTS! THEN
       runs IF got Q>FACTS w Q>FACTS or w Q-FACTS! THEN
-      \ The load rejects a left quotation its callee keeps, so one it accepts is run.
-      runs left or  role ROLE-D2 and 0 <> and  INPUT-KIND? and IF got INH-CHARGE THEN
+      \ The load rejects a left quotation its callee keeps, so one it accepts is
+      \ run. No effect says how often a callee runs its input.
+      runs left or  role ROLE-D2 and 0 <> and  INPUT-KIND? and IF
+         got Q>FACTS FACTS-AGAIN INH-ADD
+      THEN
    THEN
    -1 HOLD-N +!
    1 UNIFY-GEN +! ;
@@ -7107,9 +7137,9 @@ $FFFFFFFFFFFF constant XMASK-ALL         \ every window cell intact
 $FFFFF constant XFER-MASK-ALL
 20 constant XFER-DMASK-SHIFT
 40 constant XFER-RMASK-SHIFT
-\ the control flags, the defer bit, CTL-NAMES, CTL-GENERATES, CTL-ROOTS, CTL-OPAQUE,
-\ CTL-MAYDEAD and CTL-ENTRY
-$7FFFF 1 60 lshift or 1 61 lshift or 1 62 lshift or 1 63 lshift or constant XFER-FLAG-MASK
+\ the control flags, the defer bit, CTL-NAMES, CTL-GENERATES, CTL-READS-MORE, CTL-ROOTS,
+\ CTL-OPAQUE, CTL-MAYDEAD and CTL-ENTRY
+$FFFFF 1 60 lshift or 1 61 lshift or 1 62 lshift or 1 63 lshift or constant XFER-FLAG-MASK
 
 : XFER-PACK ( n n n -- n ) {: flags:n dmask:n rmask:n :}
    flags XFER-FLAG-MASK and
@@ -7141,8 +7171,8 @@ CHECKER-OWNER-ABI:BINDING-CORE-OP constant CTL-CORE-OP
 $20 constant CTL-ZERO-TRUE
 $40 constant CTL-ZERO-FALSE
 
-\ Control word bits: 0-7 and 13-18 flags with 16 the defer bit, 8-12 the INTRINSIC id, 19 the verifier
-\ query's rejected-name mark, 20-39 and 40-59 the intact masks, 60 CTL-ROOTS, 61 CTL-OPAQUE,
+\ Control word bits: 0-7 and 13-18 flags with 16 the defer bit, 8-12 the INTRINSIC id, 19
+\ CTL-READS-MORE, 20-39 and 40-59 the intact masks, 60 CTL-ROOTS, 61 CTL-OPAQUE,
 \ 62 CTL-MAYDEAD, 63 CTL-ENTRY.
 CHECKER-OWNER-ABI:BINDING-ID-SHIFT constant CTL-INTRINSIC-SHIFT
 CHECKER-OWNER-ABI:BINDING-ID-MASK constant CTL-INTRINSIC-MASK
@@ -7225,6 +7255,7 @@ CHECKER-OWNER-ABI:BINDING-NAMES constant CTL-NAMES
    f CHECKER-OWNER-ABI:BINDING-DEFER = IF s" defer" EXIT THEN
    f CTL-NAMES = IF s" names" EXIT THEN
    f CTL-GENERATES = IF s" generates" EXIT THEN
+   f CTL-READS-MORE = IF s" reads-more" EXIT THEN
    f CTL-ROOTS = IF s" roots" EXIT THEN
    f CTL-OPAQUE = IF s" opaque" EXIT THEN
    f CTL-MAYDEAD = IF s" may-noret" EXIT THEN
@@ -7237,8 +7268,12 @@ CHECKER-OWNER-ABI:BINDING-NAMES constant CTL-NAMES
       i CTL-BIT>TAG$ s STR:= IF 1 i lshift unloop EXIT THEN
    loop
    0 ;
-\ The fact a quotation type's token s states, 0 when it states none.
-: STATED-FLAG ( str -- n ) TAG>CTL-FLAG CTL-STATABLE and ;
+\ The facts a quotation type keeps of facts n: the statable ones, and
+\ CTL-READS-MORE beside CTL-PARSES, as a stated `parses` promises no count.
+: TYPE-FACTS ( n -- n )
+   CTL-STATABLE and  dup CTL-PARSES and 0 <> IF CTL-READS-MORE or THEN ;
+\ The facts a quotation type's token s states, 0 when it states none.
+: STATED-FLAG ( str -- n ) TAG>CTL-FLAG TYPE-FACTS ;
 
 
 SCRATCH{
@@ -8517,7 +8552,7 @@ defer VREC-READ-XT ( str n -- n nominal )
          x VREC-RES Q>DOUT RECURSE node VN.B!
          x VREC-RES Q>RIN RECURSE node VN.C!
          x VREC-RES Q>ROUT RECURSE node VN.D!
-         x VREC-RES Q>FACTS CTL-STATABLE and node VN.E!
+         x VREC-RES Q>FACTS TYPE-FACTS node VN.E!
          x VREC-RES Q>BLOCK RECURSE node VN.I!
          node
       endof
@@ -10456,12 +10491,10 @@ variable ROOT-SET-W
 
 
 \ `parses N`, and `parses-through N ( E1 E2 )` when THROUGH, the count CS
-\ read: the word's `parses:` declaration, which carries CTL-PARSES.
+\ read: the word's `parses:` declaration.
 : SIG-PARSES-TAG ( str str bool -- )
    {: ts:str cs:str through:bool :}
    SIG-PARSES @ 0 < 0= IF ts SGBAD-SYNTAX! EXIT THEN
-   SIG-CTL @ CTL-PARSES and 0 <> IF ts SGBAD-SYNTAX! EXIT THEN
-   SIG-CTL @ CTL-PARSES or SIG-CTL !
    cs STR:LEN 0 = IF ts SGBAD-SYNTAX! EXIT THEN
    cs num-parse {: v:n flt:bool ok:bool :}
    ok 0=  flt or  v 0 <  or IF cs SGBAD-SYNTAX! EXIT THEN
@@ -10473,8 +10506,7 @@ variable ROOT-SET-W
    v SIG-PARSES ! ;
 
 
-\ `parses` alone is CTL-PARSES's tag; `parses N` is the flag with its
-\ declaration, so a text holding the declaration never holds the lone flag too.
+\ `parses` alone is CTL-PARSES's tag, `parses N` the word's declaration.
 : SIG-PARSES-ROW? ( str -- bool )
    {: ts:str :}
    NEXT-SIG-TOK {: c:str :}
@@ -12913,7 +12945,7 @@ UIX-RESET
          x E-RES Q>DOUT TWALK-DEEPER RECURSE TWALK-SHALLOWER r@ E-WPTR EN.B !
          x E-RES Q>RIN TWALK-DEEPER RECURSE TWALK-SHALLOWER r@ E-WPTR EN.C !
          x E-RES Q>ROUT TWALK-DEEPER RECURSE TWALK-SHALLOWER r@ E-WPTR EN.D !
-         x E-RES Q>FACTS CTL-STATABLE CTL-OPAQUE or CTL-ENTRY or and r@ E-WPTR EN.E !
+         x E-RES Q>FACTS dup TYPE-FACTS swap CTL-OPAQUE CTL-ENTRY or and or r@ E-WPTR EN.E !
          x E-RES Q>BLOCK TWALK-DEEPER RECURSE TWALK-SHALLOWER r@ E-WPTR EN.I !
          r>
       endof
@@ -19657,7 +19689,7 @@ package CHECK
    s" PROVIDED-XT" s" ITEM-RUN" CTL-RENDERS NORET-PRIVATE-AXIOM
    s" PROVIDED-XT" s" DEFINE-RUN" CTL-RENDERS NORET-PRIVATE-AXIOM
    s" PROVIDED-XT" s" VARIABLE-RUN" CTL-RENDERS NORET-PRIVATE-AXIOM
-   s" create" CTL-PARSES CTL-CREATES or INTRINSIC-CREATE INTRINSIC>CTL or NORET-AXIOM
+   s" create" CTL-CREATES INTRINSIC-CREATE INTRINSIC>CTL or NORET-AXIOM
    s" 0=" CTL-CORE-OP CTL-ZERO-TRUE or NORET-AXIOM
    s" <>" CTL-CORE-OP NORET-AXIOM
    s" or" CTL-CORE-OP NORET-AXIOM
@@ -19949,9 +19981,10 @@ EXPORT CHECKER-EFFECT-AUTHORITY:ENFORCED?
 \ the flag its parse-name calls give.
 : INTRINSIC-CTL ( n -- n ) {: id:n :}
    id INTRINSIC>CTL
-   id INTRINSIC-PARSES =  id INTRINSIC-PARSES-THROUGH =  or  id INTRINSIC-NAMES =  or IF
-      CTL-PARSES or
-   THEN ;
+   id INTRINSIC-PARSES =  id INTRINSIC-PARSES-THROUGH =  or IF
+      CTL-PARSES CTL-READS-MORE or or
+   THEN
+   id INTRINSIC-NAMES = IF CTL-PARSES or THEN ;
 
 : INTRINSIC ( n -- ) {: id:n :}
    CK-CLOSED-SYM @ {: sym:n :}
@@ -20071,7 +20104,7 @@ EXPORT CHECKER-EFFECT-AUTHORITY:ENFORCED?
 : TOP-RUNS ( n bool bool -- n )
    {: flags:n deferred:bool runs:bool :}
    runs 0= IF -1 EXIT THEN
-   flags CTL-PARSES and 0 <> deferred or IF 2 EXIT THEN
+   flags CTL-READS and 0 <> deferred or IF 2 EXIT THEN
    -1 ;
 
 \ A deferral's token in backticks.
@@ -20251,8 +20284,9 @@ EXPORT CHECKER-EFFECT-AUTHORITY:ENFORCED?
    ns CHECKER-RECORD-SYM {: rec:n :}
    rec CTL-WORD-SYM {: ctl:n :}
    ctl XFER-FLAGS {: old:n :}
-   old reach or old = IF EXIT THEN
-   rec old reach or ctl XFER-DMASK ctl XFER-RMASK NORET-ADD-SYM ;
+   old reach FACTS-JOIN {: new:n :}
+   new old = IF EXIT THEN
+   rec new ctl XFER-DMASK ctl XFER-RMASK NORET-ADD-SYM ;
 
 \ A private or ABI-only entry is not a callable source effect. Primitive-only
 \ entries are excluded.
@@ -20267,6 +20301,7 @@ private
 EXPORT CHECK:CTL-FLAGS-SYM
 EXPORT CHECK:CTL-MASKS-SYM
 EXPORT CHECK:DOES-EFF-TAKE
+EXPORT CHECK:MADE-FACTS
 EXPORT CHECK:NORET-ADD-CREATES
 EXPORT CHECK:NORET-CREATES@
 EXPORT CHECK:NORET-NONZERO@
@@ -20278,7 +20313,8 @@ EXPORT CHECK:WRAP-TAKE
    external IF latched 0 <> IF latched ELSE wrapped THEN ELSE 0 THEN {: creates:n :}
    sym CTL-FLAGS-SYM {: old:n :}
    old EFFECT-EXTERNAL CTL-GENERATES or invert and
-   external IF EFFECT-EXTERNAL or THEN {: flags:n :}
+   external IF EFFECT-EXTERNAL or THEN
+   creates 0 <> IF MADE-FACTS THEN {: flags:n :}
    old flags <>  creates sym NORET-CREATES@ <>  or IF
       sym flags sym CTL-MASKS-SYM creates sym NORET-NONZERO@
       NORET-ADD-CREATES
@@ -23165,7 +23201,8 @@ $A8 constant CF.LSC-OFF
 $B0 constant CF.QRD-OFF
 $B8 constant CF.TXI-OFF
 $C0 constant CF.TM-OFF
-$C8 constant CFS-REC
+$C8 constant CF.LPD-OFF
+$D0 constant CFS-REC
 : CF.KND ( ^a -- ^a ) CF.KND-OFF + ;
 : CF.SA ( ^a -- ^a ) CF.SA-OFF + ;
 : CF.SB ( ^a -- ^a ) CF.SB-OFF + ;
@@ -23184,6 +23221,7 @@ $C8 constant CFS-REC
 \ CF.TM: the trail height at the frame's start; the run records above it are
 \ the region's (RUNS-CHECK).
 : CF.TM ( ^a -- ^a ) CF.TM-OFF + ;
+: CF.LPD ( ^a -- ^a ) CF.LPD-OFF + ;     \ LOOPED outside the frame
 \ CF.UNI: nonzero when the frame is a branch whose condition is provably
 \ block-uniform (a uniform<bool> predicate). A block collective or barrier is
 \ sound only when every open frame is uniform (ALL-CF-UNIFORM?).
@@ -23390,6 +23428,9 @@ EXPORT CHECKER-TAPE:K-LOCAL-REF
    FACTS @ rec CF.FA !  0 rec CF.FB !  0 rec CF.FT !
    0 rec CF.UNI !                        \ default non-uniform; CF-IF marks a uniform<bool> branch
    TRAIL-N @ rec CF.TM !
+   LOOPED @ rec CF.LPD !
+   k 3 =  k 5 =  or IF -1 LOOPED ! THEN   \ `while` keeps its `begin` frame
+   k 6 = IF 0 LOOPED ! THEN
    #CFC @ 1 + #CFC ! ;
 
 : CF@K CF-TOP CF.KND @ ;
@@ -23407,7 +23448,7 @@ EXPORT CHECKER-TAPE:K-LOCAL-REF
 : CF@LA ( -- n ) CF-TOP CF.LA @ ;
 : CF@LB ( -- n ) CF-TOP CF.LB @ ;
 
-: CF-DROP #CFC @ 1 - #CFC ! ;
+: CF-DROP CF-TOP CF.LPD @ LOOPED !  #CFC @ 1 - #CFC ! ;
 
 : CF-MT? #CFC @ 0 > 0= ;
 
@@ -23672,6 +23713,7 @@ PTR-VARIABLE OWNB-P   variable OWNB-CAP   variable OWNB-N   \ (id, term) pairs, 
 
 : CF-RECURSE
    -1 WRAPBENT !
+   -1 RECURSED !
    RECURSE-CACHE? IF RECEFF @ E-PTR CF-RECURSE-EFF EXIT THEN
    UNFIT @ IF MD-EFFECT-DEPTH ELSE
       CLAUSE-WALK @ 0 <> IF MD-RECURSE-DOES ELSE MD-RECURSE-SIG THEN
@@ -25317,7 +25359,9 @@ private
    sym CTL-INHERITED-SYM {: all:n :}
    CK-ENTRY-U @ 0 <>  all CTL-ENTRY and 0 <>  and IF IMM-ENTRY EXIT THEN
    all CTL-ENTRY invert and {: facts:n :}
-   facts CTL-PARSES CTL-OPAQUE or CTL-ROOTS or invert and 0 <> IF IMM-WRITES EXIT THEN
+   facts CTL-PARSES CTL-READS-MORE or CTL-OPAQUE or CTL-ROOTS or invert and 0 <> IF
+      IMM-WRITES EXIT
+   THEN
    facts CTL-ROOTS and 0 <> IF IMM-ROOTS EXIT THEN
    facts 0= IF 0 EXIT THEN
    sym PDECL-FIND {: cnt:n t:str kept:bool :}
@@ -25597,12 +25641,13 @@ defer VIS-VISIT ( str n n n -- )
 : TOP-BINDING ( str -- n n n ) TOP-BINDING-REC drop ;
 
 \ The source pre-pass's binding query: it reports and marks nothing, and keeps the
-\ control word of a name the walk rejected, which TOP-BINDING answers as 0.
+\ control word of a name the walk rejected, which TOP-BINDING answers as 0. A live
+\ name's word drops CTL-READS-MORE, whose bit is the rejected-name mark here.
 : CHECKER-VERIFY-TOP-BINDING ( str -- n n n )
    {: s:str :}
    s CHECKER-OWNER-ABI:VISIBLE-TOP RES-TRUE VIS-PICK
    {: sym:n eff1:n drec:^ ctl:n found:bool :}
-   found IF sym eff1 ctl ELSE 0 0 ctl THEN ;
+   found IF sym eff1 ctl CTL-READS-MORE invert and ELSE 0 0 ctl THEN ;
 
 \ Locals answer here: an unqualified body token, inside a quotation too, where
 \ a token that spells a live local is that local.
@@ -26037,7 +26082,7 @@ EXPORT CHECKER-EFFECT-AUTHORITY:RECOVERY-USED!
    TKF TKFU @ >str BODY-KEYWORD? IF TKF TKFU @ >str REJECT-UNDEFINED EXIT THEN
    sym TICK-REJECTED? IF EXIT THEN
    \ A mover's token may be executed, so the body may move the root as a call does.
-   sym CTL-FLAGS-SYM CTL-ROOTS and INHSET @ or INHSET !
+   sym CTL-FLAGS-SYM CTL-ROOTS and INH-ADD
    FEP-HIT? IF
       FEP @ ER.ACTIVE @ EFF-RECOVERY = IF
          FEP @ RECOVERY-RECORD? 0= IF -1 CAPREQ ! 0 OK ! -1 FAILSET ! EXIT THEN
@@ -27185,7 +27230,7 @@ EXPORT CHECKER-QUOT-FRESH:CLEAR
    NULL-PTR SGA !  0 SGU !
    0 TOKIX !  0 FAILIX !  VERDICT-NONE DVERD !  0 BIND-HORIZON !
    0 FAILB !  0 FAILE !  0 XSET !  0 DEF-LSC !  0 XFACT !  PATH-LIVE PATH!  0 DEADERR !  NULL-PTR DEADTA !  0 DEADTU !
-   0 THDMASK !  0 THRMASK !  0 THSET !  0 INHSET !
+   0 THDMASK !  0 THRMASK !  0 THSET !  0 INHSET !  0 LOOPED !  0 RECURSED !
    0 REJECTION !  0 CREJECT !  0 CRTGT !  0 RCOMPILE !  0 CUSING !  0 PIN-BODY-CALL !
    SGBAD-CLEAR  SIG-UNRES-CLEAR
    0 UNSAFE !  0 RETIRED !  0 IMMERR !  0 LOCALBAD !  0 LOCALBAD-KIND !  0 LINLOCBAD !  0 UNDEFERR !  0 UNSEEN !  0 LEFT-CALL !  0 TAKES-LEFT !  0 QUALBAD !  0 CAPREQ !
@@ -27410,14 +27455,14 @@ variable UNREC-DOUT  CELLS-NONE UNREC-DOUT !
 \ as the made name.
 0 constant GENR-UNRESOLVED                \ D names no word here
 1 constant GENR-CREATES                   \ something already states what D makes
-3 constant GENR-READS-NONE                \ D lacks CTL-PARSES, or is deferred
+3 constant GENR-READS-NONE                \ D has no fact of CTL-READS, or is deferred
 
 \ ---- parses: declarations ----------------------------------------------------
-\ A top-level word that reads the source after it (CTL-PARSES) takes tokens no
+\ A top-level word that reads the source after it (CTL-READS) takes tokens no
 \ scan knows without running it. `parses: W n` states that W reads n raw tokens,
 \ `parses-through: W n ( E1 E2 )` that it reads n and then every token through
 \ the first one equal to a listed terminator. The load keeps a declaration in
-\ PROW; the source pre-verifier keeps it there and in its own scoped
+\ PDECL; the source pre-verifier keeps it there and in its own scoped
 \ declarations. Both check here, so the pre-pass and the load accept the same
 \ declarations.
 0 constant PARSES-UNDEFINED               \ the target names no word here

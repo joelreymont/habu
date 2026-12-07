@@ -107,6 +107,11 @@ A codegen change can first appear in generation two because generation one
 was compiled by the old host. Compare successive targets, not an arbitrary
 seed and target.
 
+A facts change to a run word a build lays from hb (src/habu/linker.f
+PROVIDED+), such as STORAGE-LINE gaining `reads-more`, reaches its callers'
+facts only in generation three: run the check from a host built from the
+change.
+
 ## Staged hosts
 
 A change to the kernel, the start-up or the layout lands in one build unless it

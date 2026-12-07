@@ -213,9 +213,9 @@ and a field typed with `q` takes only pointers made there.
   them (`E-LOCAL-ESCAPE`) and binds no group of its own.
 - A quotation type or a `defer`'s effect states, after its outputs, each fact
   its quotation may have, once: `renders` (it may define words or a definition
-  from text no source spells), `parses` (it may read the source after it),
-  `creates` (it may define the name it reads), `nominal` (it may register a
-  nominal type), `roots` (it may move the source root):
+  from text no source spells), `parses` (it may read the source after it, past
+  the one name `creates` reads), `creates` (it may define the name it reads),
+  `nominal` (it may register a nominal type), `roots` (it may move the source root):
   `TYPED-VARIABLE XV [ -- renders ]`, `defer DV ( -- renders creates )`. A
   quotation kept in a typed cell, field or buffer element, installed with `is`,
   returned, or passed to a callee that keeps it has a type stating each of its
@@ -339,7 +339,8 @@ These classic words are absent — naming one is `E-UNDEFINED`.
 | `bye` | none; a file ends at its last line, and `s" why" n die` exits with status n |
 | `set-current` | the section keywords: `public`, `private` or `global` inside `package … ;package` |
 
-A top-level word that parses or is a `defer` is `W-CHECK-STOPPED` at the word,
+A top-level word that parses, a definer that reads past the name it makes
+included, or is a `defer` is `W-CHECK-STOPPED` at the word,
 verdict `deferred`; `--verify-only` exits 1 unless something is rejected, and
 the check discovers nothing after it: no definition, package, load or use in
 this file or any file that loads it. A top-level call or tick
@@ -350,6 +351,7 @@ definition, and the check goes on after its operands:
 
 ```forth
 parses: PN 1                        \ PN reads one token
+parses: GUID: 2                     \ a definer's count starts at the name it makes
 parses-through: BLK 0 ( ;BLK )      \ BLK reads through the first ;BLK
 parses-through: SUITE 1 ( ;SUITE TEST:;SUITE )
 ```
@@ -483,8 +485,9 @@ that cell.
 A definer that makes a word at load time (`ERROR:CODE`) states what it makes with
 `generates: D ( effect )` after D's definition, so `tools/check.f` checks that
 word's uses before the run; what no declaration states is left to the run (§ 3). A
-deferred D, or one no `parse-name` reaches through the words it calls (a
-`defer` or executed quotation counts only when its type states `parses`), is
+deferred D, or one no `parse-name` or `create` reaches through the words it calls (a
+`defer` or executed quotation counts only when its type states `parses` or
+`creates`), is
 `E-GENERATES-DECL`.
 `FUNCTION:` and `CALLBACK:` need no declaration.
 

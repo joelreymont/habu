@@ -2779,7 +2779,10 @@ sections above.
   A `TRUSTED:` body carries
   bound calls' renderer facts, and a deferred body retains the facts of calls
   it binds. A call through a `defer` or an executed quotation has the facts
-  its type states.
+  its type states. A quotation that makes one name has the type `[ -- creates ]`,
+  and one that makes more or reads on has `[ -- parses creates ]`. A word that
+  runs a quotation it is handed, other than `execute`, `catch`, `finally` and a
+  scope word given its callback, counts as running it more than once.
   A name already known to the checker resolves before any renderer mark, even
   if the generated product shadows it. A reached renderer without a read
   declaration group or `generates:` declaration is itself `W-CHECK-DEFERRED`, even
@@ -2805,9 +2808,9 @@ sections above.
   D makes that effect, as `does>` does. `FUNCTION:` and `CALLBACK:` instead
   supply their declaration groups. A `generates:` claim
   does not define the made word; the load judges its actual effect and any
-  other products. An undefined D, a deferred D, a D no `parse-name` reaches
-  through the words it calls (a `defer` or executed quotation counts only
-  when its type states `parses`), a duplicate declaration (including a clause or inherited
+  other products. An undefined D, a deferred D, a D no `parse-name` or `create`
+  reaches through the words it calls (a `defer` or executed quotation counts only
+  when its type states `parses` or `creates`), a duplicate declaration (including a clause or inherited
   definer effect), or an invalid effect is `E-GENERATES-DECL`. A used-scope
   conflict is `E-USING-SHADOW-GLOBAL` or `E-USING-AMBIGUOUS`. The
   name is one blank-delimited token; the signature opens at the first `(`
@@ -2878,11 +2881,21 @@ sections above.
   to an unknown word is.
 - **Unknown top-level parsers stop discovery unless declared.** A word whose
   body reaches `parse-name` or `create`, or a `defer`, may consume or define
-  following tokens. In `--verify-only`, it is `W-CHECK-STOPPED`; later text
+  following tokens. A definer whose products' effect the check knows, and whose
+  body has one `create` or definer call, outside a loop and with no `recurse`, and
+  no other read, is checked through. So is one with no `create` or definer call
+  whose body reaches `parse-name` once, outside a loop and with no `recurse`: it
+  is taken to read only its name, and a call of it counts as a definer call. A
+  quotation that creates counts as one
+  such call under `execute`, `catch`, `finally` and a scope word's callback, and
+  as several when handed to any other word that runs it. In `--verify-only`, any
+  other word is
+  `W-CHECK-STOPPED`; later text
   in the file or included file is not scanned because operands can cross
   lines. A reached renderer marks its wordlist under the rule above. A source
   declaration after a word's definition can bound its operands: `parses: W n`
-  consumes `n` raw tokens; `parses-through: W n ( E1 E2 )` consumes those and
+  consumes `n` raw tokens, the first of them the name a definer makes;
+  `parses-through: W n ( E1 E2 )` consumes those and
   through the first exact listed terminator. `n` is nonnegative; parentheses
   and terminators are standalone tokens, terminators are case-sensitive and
   `)` cannot be one. The declaration is a trusted source-prepass claim, never a

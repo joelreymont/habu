@@ -4444,6 +4444,98 @@ HB-TARGET-LINUX? 0= [if]
    s" W-CHECK-STOPPED" 1 k tok sug SUGGESTS
    k s" message" s" checks nothing after it" FIELD-HAS ;
 
+\ The lines `def`, `call` and a body that calls RDN, the word the call makes.
+: RDN-FIXTURE ( str str str -- )
+   {: def:str call:str name:str :}
+   SB-RESET
+   def SB-APPEND LF+
+   call SB-APPEND LF+
+   s" : USE-RDN ( -- ^u8 ) RDN ;" SB-APPEND LF+
+   name FIXTURE! ;
+
+\ The lines that load error.f, `def`, `call` and a body that calls E-B, the
+\ second code the call declares.
+: EB-FIXTURE ( str str str -- )
+   {: def:str call:str name:str :}
+   SB-RESET
+   s" require src/lib/error.f" SB-APPEND LF+
+   def SB-APPEND LF+
+   call SB-APPEND LF+
+   s" : USE-EB ( -- n ) E-B ;" SB-APPEND LF+
+   name FIXTURE! ;
+
+\ The load admits the fixture and --verify-only stops at its definer TOK, with
+\ help SUG.
+: STOPS-AT ( str str -- ) {: tok:str sug:str :}
+   0 tok sug STOP-SUGGESTS
+   GJA-LINE# @ 1 T=
+   s" " 0 LOADED ;
+
+: RD-STOPS ( -- )
+   s" RD:" s" write `parses: RD: n` or `parses-through: RD: n ( END )` after the definition of `RD:`, or call it through a word that has such a declaration" STOPS-AT ;
+
+\ A definer that reads past the name it creates is judged as a parsing word is.
+: TEST-DEFINER-READS ( -- )
+   s" a does> definer that reads an operand, with no parses: declaration" T-LABEL
+   s" : RD: ( -- ) create parse-name drop 0 c, does> ( -- ^u8 ) ;"
+   s" RD: RDN {abc}" s" definer-reads.f" RDN-FIXTURE
+   RD-STOPS
+   s" a does> definer that reads a second name" T-LABEL
+   s" : RD: ( -- ) create 0 c, create 0 c, does> ( -- ^u8 ) ;"
+   s" RD: RDM RDN" s" definer-reads-name.f" RDN-FIXTURE
+   RD-STOPS
+   s" a wrapper of an engine definer that reads an operand" T-LABEL
+   s" : RD: ( -- ) 8 BUFFER: parse-name drop ;"
+   s" RD: RDN {abc}" s" definer-reads-wrap.f" RDN-FIXTURE
+   RD-STOPS
+   s" a definer whose one `create` is in a loop" T-LABEL
+   s" : RD: ( n -- ) 0 ?do create 0 c, loop ; generates: RD: ( -- ^u8 )"
+   s" 2 RD: RDM RDN" s" definer-reads-loop.f" RDN-FIXTURE
+   RD-STOPS
+   s" a definer that calls itself before its one `create`" T-LABEL
+   s" : RD: ( n -- ) dup 0 > if dup 1 - recurse then drop create 0 c, ; generates: RD: ( -- ^u8 )"
+   s" 1 RD: RDM RDN" s" definer-reads-recurse.f" RDN-FIXTURE
+   RD-STOPS
+   s" a definer whose one `create` is in a quotation a word runs twice" T-LABEL
+   s" : TW ( [ -- ] -- ) dup execute execute ; : RD: ( -- ) [: create 0 c, ;] TW ; generates: RD: ( -- ^u8 )"
+   s" RD: RDM RDN" s" definer-reads-runner.f" RDN-FIXTURE
+   RD-STOPS
+   s" a definer that calls a parse-name definer twice" T-LABEL
+   s\" : TWO ( -- ) -9951 s\" first\" ERROR:CODE -9952 s\" second\" ERROR:CODE ; generates: TWO ( -- n )"
+   s" TWO E-A E-B" s" definer-reads-two.f" EB-FIXTURE
+   s" TWO" s" write `parses: TWO n` or `parses-through: TWO n ( END )` after the definition of `TWO`, or call it through a word that has such a declaration" STOPS-AT
+   s" a quotation that calls a parse-name definer once creates" T-LABEL
+   SB-RESET
+   s" require src/lib/error.f" SB-APPEND LF+
+   s" TYPED-VARIABLE XC [ -- creates ]" SB-APPEND LF+
+   s\" : SETX ( -- ) [: -9957 s\" c\" ERROR:CODE ;] XC ! ;" SB-APPEND LF+
+   s" definer-reads-kept.f" FIXTURE!
+   s" found: [ -- creates nominal ]" 70 LOADED
+   s" a quotation that calls a definer reading two names reads on" T-LABEL
+   SB-RESET
+   s" : TD: ( -- ) parse-name drop parse-name EFFECT:EMPTY define-word postpone ; ;" SB-APPEND LF+
+   s" generates: TD: ( -- )" SB-APPEND LF+
+   s" TYPED-VARIABLE TC [ -- ]" SB-APPEND LF+
+   s" : SETT ( -- ) [: TD: ;] TC ! ;" SB-APPEND LF+
+   s" definer-reads-two-names.f" FIXTURE!
+   s" found: [ -- renders parses nominal ]" 70 LOADED
+   s" a stored word counts as running the quotation it is handed more than once" T-LABEL
+   SB-RESET
+   s" : RUN ( [ -- ] -- ) execute ;" SB-APPEND LF+
+   s" TYPED-VARIABLE HV [ [ -- creates ] -- creates ]" SB-APPEND LF+
+   s" : SETH ( -- ) ['] RUN HV ! ;" SB-APPEND LF+
+   s" definer-reads-handed.f" FIXTURE!
+   s" found: [ [ -- ] -- parses creates ]" 70 LOADED
+   s" a definer declared by generates: and then parses: reads on" T-LABEL
+   SB-RESET
+   s" : D: ( -- ) parse-name EFFECT:EMPTY define-word postpone ; ;" SB-APPEND LF+
+   s" generates: D: ( -- )" SB-APPEND LF+
+   s" parses: D: 1" SB-APPEND LF+
+   s" TYPED-VARIABLE XC [ -- renders creates nominal ]" SB-APPEND LF+
+   s" : SETX ( -- ) [: D: ;] XC ! ;" SB-APPEND LF+
+   s" definer-reads-generates-first.f" FIXTURE!
+   s" found: [ -- renders parses creates nominal ]" 70 LOADED ;
+
 \ A deferral's help names what lifts its cause; one with no known cause keeps the
 \ general text, and a parsing word its parses: declaration bounds has no help.
 : TEST-DEFER-SUGGEST ( -- )
@@ -5554,6 +5646,7 @@ HB-TARGET-LINUX? 0= [if]
    TEST-DERIVE-FIELD
    TEST-DERIVE-ENUM-FIELD
    TEST-DERIVE-BYTES-FIELD
+   TEST-DEFINER-READS
    TEST-DEFER-SUGGEST
    TEST-QUOT-LEFT
    TEST-TYPE-LEFT

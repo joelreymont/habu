@@ -122,13 +122,11 @@ BODY-TEXT:BASE-CELL RESERVED-PTR-U8-CELL BODY-BASE
 
 
 \ Appends sym's tags at TEXT-LEN, after the effect FACTS-SAME? left
-\ in TEXT. A kept `parses:` declaration's tag carries CTL-PARSES, so
-\ the flag's own tag is left out.
+\ in TEXT.
 : FACTS-TAGS ( n -- )
    {: sym:n :}
    sym PDECL-FIND {: cnt:n t:str kept:bool :}
    sym CTL-WORD-SYM  sym DFER-FIND-SYM if CHECKER-OWNER-ABI:BINDING-DEFER or then
-   kept if CTL-PARSES invert and then
    REND-CTL drop
    sym NORET-NONZERO@ REND-NONZERO drop
    sym PRIM-FIRST-IDX {: prim:n :}

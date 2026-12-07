@@ -4221,15 +4221,23 @@ ENUM definer-arm DERIVE eq
 
 : CALL-RENDERS? ( str -- bool ) CTL-RENDERS RENDERS-MARK? ;
 
-\ A declaration no other arm reads and that renders no source (`evaluate`
-\ renders) leaves the rest of the source to the run. A `learned` or `created`
-\ statement states its products, so only `unread` and `other` mark.
+\ Whether definer s reads past the name it creates, undeclared.
+: READS-ON? ( str -- bool )
+   TOP-BINDING {: sym:n eff1:n ctl:n :}
+   ctl CTL-CREATES and 0=
+   ctl CHECKER-OWNER-ABI:BINDING-PARSES and 0=  or IF false EXIT THEN
+   sym eff1 PARSES-OF nip nip 0= ;
+
+\ learned and created state their products, so only unread and other mark. A
+\ definer that reads on takes no arm: TOP-TOKEN judges it as any parsing word.
 : CALL-ARM ( str bool -- definer-arm )
    {: s:str decl:bool :}
    s CALL-RENDERS? {: renders:bool :}
    decl renders 0= and IF s NOMINAL-MARK construct definer-arm unread EXIT THEN
-   s DEFINER-EFFECT STR:LEN 0<> IF construct definer-arm learned EXIT THEN
-   s FIND-SYM CREATES-SYM? 0<> IF construct definer-arm created EXIT THEN
+   s READS-ON? 0= IF
+      s DEFINER-EFFECT STR:LEN 0<> IF construct definer-arm learned EXIT THEN
+      s FIND-SYM CREATES-SYM? 0<> IF construct definer-arm created EXIT THEN
+   THEN
    s NOMINAL-MARK
    construct definer-arm other ;
 
