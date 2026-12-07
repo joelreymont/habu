@@ -127,6 +127,18 @@ OPT-OBJECT 97 + constant OPT-CA-DIR       \ CURLOPT_CAPATH
 
 ;package
 
+HB-TARGET-LINUX? [if]
+\ White-box: reopens TEST-WAIT for its private MAIN-IN?.
+package TEST-WAIT
+
+\ Whether the main thread is blocked in poll(3), where curl_easy_perform waits;
+\ arm64 has only ppoll.
+: CURL-TEST:MAIN-POLLING? ( -- bool )
+   HB-TARGET-X86-64? if s" 7 " else s" 73 " then MAIN-IN? ;
+
+;package
+[then]
+
 package CURL-TEST
 
 private
@@ -2823,6 +2835,47 @@ CURL:MAX-TIMEOUT 1000 / constant FAR-SECONDS
    BODY$ HELLO$ T$= ;
 
 
+\ Linux alone shows which system call a thread is blocked in.
+HB-TARGET-LINUX? [if]
+10 constant HELD-MS                     \ past the 1 ms a passed window leaves a connect
+
+\ The main thread waits inside its transfer, or AWAIT-END sleeps after it.
+: PASS-ENDED ( -- )
+   [: CURL-TEST:MAIN-POLLING? TEST-WAIT:MAIN-ASLEEP? or ;] TEST-WAIT:POLL ;
+
+
+\ A peer that never answers the handshake and cuts it only while libcurl waits
+\ past the window. libcurl reads its clock before the socket, so the cut, code
+\ 35, shows only in a transfer still held open by a longer bound.
+: CUT-HELD ( -- )
+   PASS-ENDED HELD-MS >MS TASK:SLEEP PASS-ENDED
+   PLAIN-LISTENER @ TCP4:>LISTENER TCP4:CLOSE-LISTENER SERVER-STATUS ;
+
+
+: CONNECT-PASSED ( ms -- ) {: limit:ms :}
+   s" a listener that holds a TLS handshake opens on loopback" T-LABEL
+   PLAIN-LISTENER PLAIN-PORT LISTEN-LOOPBACK TTRUE
+   OPEN-HANDLE {: subject:CURL:handle :}
+   subject s" https" PLAIN-PORT @ s" /" SCHEME-URL CURL:URL! EXPECT-OK
+   subject limit CURL:CONNECT-TIMEOUT! EXPECT-OK
+   ['] CUT-HELD PLAIN-TASK TASK:ACTIVATE
+   subject BODY-CAP >LEN FETCH
+   PLAIN-TASK AWAIT-END PLAIN-TASK TASK:KILL
+   subject CURL:CLEANUP
+   s" a connect bound of 0 or less ends an unfinished connect, timed out" T-LABEL
+   LAST-KIND @ KIND-FAILED T=
+   LAST-CODE @ 28 T= ;
+
+
+: TEST-CONNECT-WINDOW ( -- )
+   0 >MS CONNECT-PASSED
+   -1 >MS CONNECT-PASSED ;
+[then]
+HB-TARGET-LINUX? 0= [if]
+: TEST-CONNECT-WINDOW ( -- ) ;
+[then]
+
+
 \ The transfers 0 and -1 end may end before their requests are sent, so how
 \ many arrived is found after the barrier, as DRIBBLE-CEILING finds it.
 : TEST-WINDOW ( -- )
@@ -4687,6 +4740,7 @@ public
    TEST-PEER
    TEST-LOW-SPEED
    TEST-WINDOW
+   TEST-CONNECT-WINDOW
    TEST-NO-URL
    TEST-FILE-SCHEME
    TEST-REJECTIONS

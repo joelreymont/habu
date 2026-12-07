@@ -267,9 +267,65 @@ variable EVENT-ADD                \ the 8 bytes an eventfd write adds to its cou
    [: e >FD EVENT-ADD BYTE-VIEW 8 >str mono-ns 1- WRITE-FULL-UNTIL ;]
    E-FS-TIMEOUT TTHROWSQ
    e close ;
+
+FUNCTION: PTRACE-CALL ptrace ( n n n n -- n )
+   1 VARIADIC
+;FUNCTION
+0 constant TRACE-ME               \ PTRACE_TRACEME
+17 constant TRACE-DETACH          \ PTRACE_DETACH
+24 constant TRACE-SYSCALL         \ PTRACE_SYSCALL
+$4200 constant TRACE-OPTIONS      \ PTRACE_SETOPTIONS
+1 constant MARK-SYSCALLS          \ PTRACE_O_TRACESYSGOOD, without which TRACE-INFO names no call
+$420E constant TRACE-INFO         \ PTRACE_GET_SYSCALL_INFO
+19 constant SIGSTOP
+-11 constant REJECTED-FULL        \ the kernel's answer for EAGAIN
+88 constant CALL-INFO-BYTES       \ a struct ptrace_syscall_info
+CALL-INFO-BYTES BUFFER: CALL-INFO
+
+: TRACE ( n pid n n -- )
+   {: request:n p:pid addr:n data:n :}
+   request p PID>N addr data PTRACE-CALL 0 < if E-PROC-WAIT throw then ;
+
+\ Stops the child here, traced by its parent.
+: TRACED ( -- )
+   TRACE-ME 0 >PID 0 0 TRACE
+   getpid >PID SIGSTOP PROCESS:KILL-RAW drop ;
+
+\ Runs the stopped child to its next system call's entry or exit: whether that
+\ is the exit of one that answered EAGAIN. An entry has the call's number there.
+: FULL-STOP? ( pid -- bool ) {: p:pid :}
+   TRACE-SYSCALL p 0 0 TRACE
+   p PROCESS:WAIT drop
+   TRACE-INFO p CALL-INFO-BYTES CALL-INFO PTR>N TRACE
+   CALL-INFO 24 + CELL-VIEW @ REJECTED-FULL = ;
+
+\ The pipe is full when the child first writes and emptied before its next
+\ system call, so the one poll a passed deadline allows finds room.
+: BOUNDED-LATE-ROOM ( n -- ) {: ms:n :}
+   FD:PIPE-PAIR {: r:fd w:fd :}
+   w FD>N 4 w FD-FLAGS FD:O-NONBLOCK or fcntl 0 T=
+   w SRC @ $ FD:TRY-WRITE {: filled:n :}
+   PROC-FORK:CHECKED {: p:pid :}
+   p PID>N 0= if
+      [: TRACED
+         w s" late" ms >MS TIME:DEADLINE WRITE-FULL-UNTIL
+         0 CHILD-CODE ! ;] IN-CHILD
+   then
+   w FD>N close
+   p PROCESS:WAIT drop
+   TRACE-OPTIONS p 0 MARK-SYSCALLS TRACE
+   begin p FULL-STOP? until
+   r DST @ filled TAKE READ-EXACT OUTCOME FULL-MARK T=
+   TRACE-DETACH p 0 0 TRACE
+   s" late-room writer" s" " s" "
+   p PROCESS:WAIT PROCESS:STATUS>ENDING 0 T-ENDING-EXITED=
+   r SMALL 4 TAKE READ-EXACT OUTCOME FULL-MARK T=
+   SMALL $ STR:DATA 4 >str s" late" T$=
+   r FD>N close ;
 [then]
 HB-TARGET-LINUX? 0= [if]
 : BOUNDED-READY ( -- ) ;
+: BOUNDED-LATE-ROOM ( n -- ) drop ;
 [then]
 
 \ An empty span is full before any read, so it cannot mistake read's zero for
@@ -785,6 +841,8 @@ HB-TARGET-WINDOWS? [if]
    BOUNDED-TIMEOUT
    BOUNDED-BROKEN
    BOUNDED-READY
+   0 BOUNDED-LATE-ROOM
+   -1 BOUNDED-LATE-ROOM
    CUT-THEN-APPEND
    DIR-SYNC
    MODE-THEN-SEEK

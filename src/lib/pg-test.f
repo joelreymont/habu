@@ -56,6 +56,12 @@ package PG
    FREE-ENTRIES {: free:n :}
    end start - free - ;
 
+\ WITH-RESULT's wait and scope, for a statement SEND sent earlier.
+: PG-TEST:WITH-SENT ( connection [ PG:result -- PG:result ] -- )
+   {: handle:connection body :}
+   handle CONN-SLOT {: slot:n :}
+   slot slot OP-DEADLINE WAIT-QUERY body RESULT-SCOPE ;
+
 ;package
 
 package PG-TEST
@@ -2307,6 +2313,43 @@ KEYED-LEN BUFFER: KEYED-BYTES
    lis TCP4:CLOSE-LISTENER STATUS-ERRNO 0 T= ;
 
 
+20000 constant WIDE-U
+
+\ Wider than libpq's 16 kB first buffer, so a wait comes between its two reads,
+\ and narrower than the socket holds.
+: WIDE-ROW$ ( -- str )   s" select repeat('x', 20000)" ;
+
+\ An idle server that waits to read has sent the whole reply.
+: REPLIED? ( PG:connection n -- bool )
+   s" select count(*) from pg_stat_activity where pid=$1 and query like 'select repeat%' and state='idle' and wait_event='ClientRead'"
+   BACKEND-COUNT 1 = ;
+
+\ A connection whose statement's whole reply is on its socket, none of it read.
+: OPEN-REPLIED ( PG:connection -- PG:connection ) {: w :}
+   OPEN {: c :}
+   c BACKEND {: pid:n :}
+   c WIDE-ROW$ SEND
+   [: w pid REPLIED? ;] TEST-WAIT:POLL
+   c ;
+
+: READY-PAST ( PG:connection n -- ) {: w bound:n :}
+   w OPEN-REPLIED {: c :}
+   c bound >MS DEADLINE!
+   [: c [: 0 >ROW 0 >COL TEXT$ STR:LEN WIDE-U T= ;] WITH-SENT ;] 0 TTHROWSQ
+   c PG:CLOSE ;
+
+: READY-PAST-CASES ( -- )
+   OPEN {: w :}
+   s" one read leaves a wide reply unfinished, so its operation waits" T-LABEL
+   w OPEN-REPLIED {: c :}
+   c STILL-WAITING? TTRUE
+   c PG:CLOSE
+   s" a reply ready at a passed bound's one poll is the operation's result" T-LABEL
+   w 0 READY-PAST
+   w -1 READY-PAST
+   w PG:CLOSE ;
+
+
 64 constant STARTUP-CAP
 STARTUP-CAP BUFFER: STARTUP-BYTES
 
@@ -3148,6 +3191,7 @@ PW-RIGHT!
    CONNECT-CASES REJECTION-TEXT-CASES SOCKET-REJECTION-CASES MALFORMED-CASES
    CONNECT-TEXT-CASES CAPACITY-CASES GROWTH-CASES IDENTITY-CASES
    HALT-CONNECT-CASES BROKEN-REPLY-CASES SILENT-CANCEL-CASES
+   READY-PAST-CASES
    DROPPED-CANCEL-CASES OWN-CANCEL-CASES PIPE-PEER-CASES FAILED-SEND-CASES
    PIPE-LOST-CASES
    SERVER-CASES ;
