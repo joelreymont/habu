@@ -24,7 +24,6 @@ require src/lib/fs-mutate.f
 require src/lib/fs-list.f
 require src/lib/fs-lock.f
 require src/lib/os-file.f
-require src/lib/log.f
 require src/lib/reason.f
 require src/lib/heap.f
 require src/lib/vector.f
@@ -128,10 +127,8 @@ private
 \ One line on fd 2 for a removal that failed with the code; entering goes on.
 : KEPT ( str n -- ) {: path:str rc:n :}
    rc OUT-WHY$ {: why:str :}
-   LOG:WARN s" build-out" LOG:LINE
-   s" cannot remove " LOG:TEXT+  path LOG:TEXT+
-   s" : " LOG:TEXT+  why LOG:TEXT+
-   LOG:;LINE ;
+   2 s" hb: cannot remove " write drop  2 path write drop
+   2 s" : " write drop  2 why write drop  2 S\" \n" write drop ;
 
 : REMOVE ( str -- ) {: path:str :}
    [: path FS:REMOVE-TREE ;] catch {: rc:n :}
