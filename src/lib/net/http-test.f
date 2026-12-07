@@ -692,16 +692,29 @@ $12C constant SHORT-GRACE-MS      \ the grace of a case that waits it out
    ;MATCH ;
 
 
-\ Stops a server one of whose handlers never answers: the grace ends once every
+variable HELD-COUNT
+
+\ Stops a server n of whose handlers never answer: the grace ends once every
 \ other task, the listener among them, has left, however late it runs.
-: HELD-STOP ( -- )
+: HELD-STOP ( n -- )
+   HELD-COUNT !
    FAR-GRACE
-   [: [: HTTP-TEST:LEFT HTTP-TEST:TAKEN >= ;] TEST-WAIT:POLL
+   [: [: HTTP-TEST:LEFT HTTP-TEST:TAKEN 1+ HELD-COUNT @ - >= ;] TEST-WAIT:POLL
       HTTP-TEST:END-GRACE ;]
    GATE-OPENER TASK:ACTIVATE
    HTTP:STOP
    GATE-OPENER TASK:JOIN DROP-OPENER-RESULT
    DEFAULT-GRACE ;
+
+
+: FAR-WAIT ( -- )
+   FAR-MS >MS AIO:TIMEOUT AIO:AWAIT
+   MATCH AIO:outcome
+      ready OF drop ENDOF
+      timed-out OF ENDOF
+      cancelled OF ENDOF
+      rejected OF drop ENDOF
+   ;MATCH ;
 
 
 \ Never answers: the task that takes this request is still inside the handler
@@ -712,13 +725,18 @@ $12C constant SHORT-GRACE-MS      \ the grace of a case that waits it out
    asked 0 OLD-REQUEST !
    [: PROBE-EXIT-HANDLE ;] TASK:SELF TASK:AT-EXIT
    1 PARKED !
-   FAR-MS >MS AIO:TIMEOUT AIO:AWAIT
-   MATCH AIO:outcome
-      ready OF drop ENDOF
-      timed-out OF ENDOF
-      cancelled OF ENDOF
-      rejected OF drop ENDOF
-   ;MATCH ;
+   FAR-WAIT ;
+
+
+variable MET
+
+\ Never answers, and its task's exit waits until two such exits have begun.
+: MEET ( HTTP:request HTTP:response -- )
+   2drop
+   [: 1 MET atomic-add drop  [: MET atomic@ 2 >= ;] TEST-WAIT:POLL ;]
+   TASK:SELF TASK:AT-EXIT
+   1 PARKED atomic-add drop
+   FAR-WAIT ;
 
 
 \ A semaphore wait, which holds no AIO record, until the case lets it answer.
@@ -794,6 +812,7 @@ variable BODY-UNTAKEN              \ nonzero: LATE-BODY's read took no late budg
    s" GET" s" /api/huge-json" [: HUGE-JSON ;] HTTP:ROUTE
    s" GET" s" /api/many-headers" [: MANY-HEADERS ;] HTTP:ROUTE
    s" GET" s" /api/park" [: PARK ;] HTTP:ROUTE
+   s" GET" s" /api/meet" [: MEET ;] HTTP:ROUTE
    s" GET" s" /api/gate" [: GATED ;] HTTP:ROUTE ;
 
 
@@ -2440,7 +2459,7 @@ variable V6-TARGET
    RAW-OPEN {: held:TCP4:connection :}
    held s\" GET /api/park HTTP/1.1\r\nHost: x\r\n\r\n" RAW-SEND
    PARK-AWAIT
-   HELD-STOP
+   1 HELD-STOP
    0 PROBE-EXIT !
    s" a stop kills a held handler, whose exit can no longer read its request" T-LABEL
    HTTP:KILLED-TASKS 1 T=
@@ -3157,7 +3176,7 @@ variable OPENED
    s" the listener takes every peer while a handler holds its task" T-LABEL
    OPEN-PEERS
    OPENED @ PEERS T=
-   HELD-STOP
+   1 HELD-STOP
    s" a stop with a held handler and idle peers kills only the handler" T-LABEL
    HTTP:KILLED-TASKS 1 T=
    s" and every peer reads the end of its stream" T-LABEL
@@ -3343,6 +3362,23 @@ GATED-COUNT 2 / constant STOP-GATED  \ of a stop's live connections, those in a 
 
 : CLOSE-KEPT ( n -- )
    0 ?do i KEPT-CONN @ TCP4:CLOSE DROP-TCP-STATUS loop ;
+
+
+: KILLS-TOGETHER-CASE ( -- )
+   0 PARKED !
+   0 MET !
+   LOOPBACK 0 FAR-MS SERVE-ON
+   2 0 ?do
+      RAW-OPEN {: conn:TCP4:connection :}
+      conn i KEPT-CONN !
+      conn s\" GET /api/meet HTTP/1.1\r\nHost: x\r\n\r\n" RAW-SEND
+   loop
+   2 GATED-AWAIT
+   2 HELD-STOP
+   s" a stop halts every held handler before it waits for one" T-LABEL
+   HTTP:KILLED-TASKS 2 T=
+   MET atomic@ 2 T=
+   2 CLOSE-KEPT ;
 
 
 \ Every handler is inside its route before any answers: no count of tasks
@@ -4301,6 +4337,7 @@ HB-TARGET-LINUX? 0= [if]
    SATURATED-STOP-CASE
    IDLE-STOP-CASE
    MANY-KEPT-CASE
+   KILLS-TOGETHER-CASE
    SLOW-HANDLERS-CASE
    STOP-MANY-CASE
    HELD-WITH-PEERS-CASE

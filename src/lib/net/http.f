@@ -891,6 +891,16 @@ private
    drop ;
 
 
+\ Halts every live connection task, so the kills that follow wait side by side.
+: HALT-LIVE ( -- )
+   LIVE @
+   begin dup NULL-PTR <> while
+      dup CONN-TASK @ TASK:HALT
+      CONN-NEXT @
+   repeat
+   drop ;
+
+
 \ A linked record given back by STOP: its task halted unless it has ended,
 \ joined and freed, its connection closed unless a taker holds it.
 : DROP-RECORD ( ^conn -- ) {: rec:^conn :}
@@ -1195,6 +1205,7 @@ public
    STARTED-COUNT @ 1+ {: tasks:n :}
    tasks AWAIT-TASKS
    tasks LEFT-COUNT atomic@ - KILLED-COUNT !
+   HALT-LIVE
    begin DROP-FIRST 0= until
    PIPE-CLOSE
    0 ENDED atomic!
