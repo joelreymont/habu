@@ -8,11 +8,25 @@
 \ package, so a run under a limit (`systemd-run --user --scope -p
 \ MemoryMax=2G`) checks only the bounds, and a run under none only the
 \ count.
+\ OS-MEMORY:WATCH, WRITTEN+ and TAKE-WRITTEN+ over a fresh mapping of 64 host
+\ pages, pages 1 and 2 touched before WATCH. Where WATCH answers true,
+\ TAKE-WRITTEN+ answers those two as one run, then none; then exactly the
+\ pages each round of stores wrote, a never-touched page and FS:READ-AT's
+\ pages included, the file's bytes left there; a range from mid-page clips
+\ its first run to 0. WRITTEN+ answers a written page until a TAKE-WRITTEN+
+\ forgets it. A host without tracking, WATCH answering false, runs one case
+\ instead: TAKE-WRITTEN+ answers what TOUCHED+ answers. While tracking, an
+\ ask over a fresh mapping no WATCH registered throws E-TOUCHED naming
+\ PAGEMAP_SCAN and EPERM's text, the kernel's errno for it, and a WATCH over
+\ page 0 throws E-TOUCHED naming UFFDIO_REGISTER with EINVAL, the kernel's
+\ errno for it. The run prints which it took.
 \ Run: bin/hb --load src/lib/os-memory-test.f
 
 require src/lib/test/assert.f
 require src/lib/fs.f
+require src/lib/fs-mutate.f
 require src/lib/heap.f
+require src/lib/reason.f
 require src/lib/string.f
 require src/lib/string-option.f
 require src/lib/vector.f
@@ -32,12 +46,13 @@ package OS-MEMORY-TEST
 : AT= ( ^VEC:vector<n> n n -- ) {: v:^ k:n want:n :}
    v k VEC:AT @ want T= ;
 
-\ TOUCHED+ over the n bytes at the address answers exactly the run from to.
+\ TOUCHED+ over the n bytes at the address answers exactly the run from to;
+\ the run is read only when the count holds.
 : ONE-RUN ( ^u8 n n n -- ) {: at:^ len:n from:n to:n :}
    HEAP:ALLOCATOR 0 [type] n VEC:NEW {: v:^ :}
    at len v OS-MEMORY:TOUCHED+
    v VEC:COUNT 2 T=
-   v 0 from AT=  v 1 to AT=
+   v VEC:COUNT 2 = if v 0 from AT=  v 1 to AT= then
    v VEC:DELETE ;
 
 : ONE-PAGE ( -- )
@@ -70,6 +85,152 @@ package OS-MEMORY-TEST
    m PS TOUCH  m 2 PS * TOUCH
    m PS + PS 2 / +  PS  0 PS  ONE-RUN
    m UNMAP ;
+
+64 constant PAGES
+
+: BIG ( -- ^u8 ) PAGES PS * MEM-ALLOC-BYTES drop ;
+
+: UNBIG ( ^u8 -- ) PAGES PS * MEM:BYTES-ALLOC-LEN MEM:RELEASE-BYTES ;
+
+\ The offset of page k.
+: PG ( n -- n ) PS * ;
+
+\ TAKE-WRITTEN+ over the n bytes at the address, into a new vector.
+: WRITTEN ( ^u8 n -- ^VEC:vector<n> ) {: at:^ len:n :}
+   HEAP:ALLOCATOR 0 [type] n VEC:NEW {: v:^ :}
+   at len v OS-MEMORY:TAKE-WRITTEN+  v ;
+
+\ TAKE-WRITTEN+ over the whole mapping answers no run.
+: NONE ( ^u8 -- )
+   PAGES PG WRITTEN {: v:^ :}
+   v VEC:COUNT 0 T=
+   v VEC:DELETE ;
+
+\ TAKE-WRITTEN+ over the n bytes at the address answers exactly the run from
+\ to; the run is read only when the count holds.
+: ONE ( ^u8 n n n -- ) {: at:^ len:n from:n to:n :}
+   at len WRITTEN {: v:^ :}
+   v VEC:COUNT 2 T=
+   v VEC:COUNT 2 = if v 0 from AT=  v 1 to AT= then
+   v VEC:DELETE ;
+
+\ TAKE-WRITTEN+ over the whole mapping answers exactly the two runs.
+: TWO ( ^u8 n n n n -- ) {: at:^ f1:n t1:n f2:n t2:n :}
+   at PAGES PG WRITTEN {: v:^ :}
+   v VEC:COUNT 4 T=
+   v VEC:COUNT 4 = if
+      v 0 f1 AT=  v 1 t1 AT=  v 2 f2 AT=  v 3 t2 AT=
+   then
+   v VEC:DELETE ;
+
+120 constant FILLED    \ the scratch file's every byte, x
+
+\ FS:READ-AT of a one-page file of FILLED bytes into pages 5 and 50.
+: READ-INTO ( ^u8 -- ) {: m:^ :}
+   PS MEM-ALLOC-BYTES drop {: src:^ :}
+   PS 0 ?do FILLED src i + c! loop
+   s" os-memory-test" FS:MKTEMP {: path:str made:fd :}
+   made FD>N close
+   path src PS >str FS:WRITE-ALL
+   path 0 m 5 PG + PS FS:READ-AT
+   path 0 m 50 PG + PS FS:READ-AT
+   path FS:REMOVE-FILE
+   src PS MEM:BYTES-ALLOC-LEN MEM:RELEASE-BYTES ;
+
+\ WRITTEN+ over the whole mapping answers exactly page k.
+: PEEK-ONE ( ^u8 n -- ) {: m:^ k:n :}
+   HEAP:ALLOCATOR 0 [type] n VEC:NEW {: v:^ :}
+   m PAGES PG v OS-MEMORY:WRITTEN+
+   v VEC:COUNT 2 T=
+   v VEC:COUNT 2 = if v 0 k PG AT=  v 1 k 1+ PG AT= then
+   v VEC:DELETE ;
+
+\ WRITTEN+ answers a written page until a TAKE-WRITTEN+ forgets it.
+: PEEKED ( ^u8 -- ) {: m:^ :}
+   m 30 PG TOUCH
+   s" WRITTEN+ answers written page 30" T-LABEL
+   m 30 PEEK-ONE
+   s" a TAKE-WRITTEN+ after it answers page 30" T-LABEL
+   m PAGES PG  30 PG 31 PG  ONE
+   s" a WRITTEN+ after the take answers none" T-LABEL
+   HEAP:ALLOCATOR 0 [type] n VEC:NEW {: v:^ :}
+   m PAGES PG v OS-MEMORY:WRITTEN+
+   v VEC:COUNT 0 T=
+   v VEC:DELETE ;
+
+\ The cases for a mapping WATCH tracks, pages 1 and 2 touched before it.
+: TRACKED ( ^u8 -- ) {: m:^ :}
+   s" the first TAKE-WRITTEN+ answers pages 1-2, touched before WATCH, as one run" T-LABEL
+   m PAGES PG  1 PG 3 PG  ONE
+   s" a second TAKE-WRITTEN+ answers none" T-LABEL
+   m NONE
+   m 5 PG TOUCH  m 20 PG TOUCH  m 21 PG TOUCH
+   s" stores into pages 5, 20 and 21 answer [5, 6) and [20, 22)" T-LABEL
+   m  5 PG 6 PG  20 PG 22 PG  TWO
+   s" a TAKE-WRITTEN+ after those answers none" T-LABEL
+   m NONE
+   m 40 PG TOUCH
+   s" a store into never-touched page 40 is answered" T-LABEL
+   m PAGES PG  40 PG 41 PG  ONE
+   m READ-INTO
+   s" READ-AT into touched page 5 and never-touched page 50 answers both" T-LABEL
+   m  5 PG 6 PG  50 PG 51 PG  TWO
+   s" READ-AT leaves the file's bytes in pages 5 and 50" T-LABEL
+   m 5 PG + c@ FILLED T=  m 50 PG + PS + 1- c@ FILLED T=
+   m 20 PG TOUCH  m 21 PG TOUCH
+   s" TAKE-WRITTEN+ from mid-page 20 clips its first run to 0" T-LABEL
+   m 20 PG + PS 2 / +  PAGES 20 - PG PS 2 / -  0  2 PG PS 2 / -  ONE
+   m PEEKED ;
+
+\ Without PM_SCAN_CHECK_WPASYNC the ask over pages no WATCH registered
+\ answers none, and a caller would miss the stores there.
+: UNREGISTERED ( -- )
+   s" WRITTEN+ over pages no WATCH registered throws E-TOUCHED" T-LABEL
+   MAP {: m:^ :}
+   HEAP:ALLOCATOR 0 [type] n VEC:NEW {: v:^ :}
+   [: m 4 PS * v OS-MEMORY:WRITTEN+ ;] OS-MEMORY:E-TOUCHED TTHROWSQ
+   OS-MEMORY:E-TOUCHED REASON:TEXT$ {: t:str :}
+   s" its text names PAGEMAP_SCAN and EPERM's text, its errno EPERM" T-LABEL
+   t s" PAGEMAP_SCAN: " STR:STARTS-WITH? TTRUE
+   t FS:EPERM FS:ERRNO$ STR:ENDS-WITH? TTRUE
+   FS:ERRNO FS:EPERM T=
+   s" TAKE-WRITTEN+ there throws E-TOUCHED too" T-LABEL
+   [: m 4 PS * v OS-MEMORY:TAKE-WRITTEN+ ;] OS-MEMORY:E-TOUCHED TTHROWS
+   v VEC:DELETE
+   m UNMAP ;
+
+\ The kernel rejects a register below mmap_min_addr with EINVAL, an errno
+\ other than 1, so the case tells errno from the call's -1.
+: REGISTER-FAILS ( -- )
+   s" WATCH over page 0 throws E-TOUCHED naming UFFDIO_REGISTER, its errno EINVAL" T-LABEL
+   [: NULL-PTR BYTE-VIEW PS OS-MEMORY:WATCH drop ;] OS-MEMORY:E-TOUCHED TTHROWS
+   OS-MEMORY:E-TOUCHED REASON:TEXT$ s" UFFDIO_REGISTER: " STR:STARTS-WITH? TTRUE
+   FS:ERRNO FS:EINVAL T= ;
+
+\ The case for a host that cannot track.
+: UNTRACKED ( ^u8 -- ) {: m:^ :}
+   s" without tracking, TAKE-WRITTEN+ answers what TOUCHED+ answers" T-LABEL
+   m PAGES PG WRITTEN {: w:^ :}
+   HEAP:ALLOCATOR 0 [type] n VEC:NEW {: t:^ :}
+   m PAGES PG t OS-MEMORY:TOUCHED+
+   w VEC:COUNT t VEC:COUNT T=
+   w VEC:COUNT t VEC:COUNT min 0 ?do w i t i VEC:AT @ AT= loop
+   t VEC:DELETE  w VEC:DELETE ;
+
+: WATCHED ( -- )
+   BIG {: m:^ :}
+   m 1 PG TOUCH  m 2 PG TOUCH
+   m PAGES PG OS-MEMORY:WATCH if
+      s" os-memory-test: WATCH tracks: kernel write tracking" type cr
+      m TRACKED
+      UNREGISTERED
+      REGISTER-FAILS
+   else
+      s" os-memory-test: WATCH cannot track: WRITTEN+ is TOUCHED+" type cr
+      s" os-memory-test: skipped: WRITTEN+ over pages no WATCH registered" type cr
+      m UNTRACKED
+   then
+   m UNBIG ;
 
 HB-TARGET-LINUX? [if]
 16384 constant SELF-CAP
@@ -160,7 +321,7 @@ public
 : RUN ( -- )
    T-RESET
    HB-TARGET-MACOS? HB-TARGET-WINDOWS? or 0= if ONE-PAGE MERGED FRESH then
-   CLIPPED CGROUP-CASES ;
+   CLIPPED CGROUP-CASES WATCHED ;
 
 ;package
 

@@ -33,10 +33,34 @@
 \ On Windows, whose data region commits a page on its first read or write, it
 \ answers the runs of VirtualQuery's regions whose State is MEM_COMMIT,
 \ adjacent ones merged; a VirtualQuery that answers 0 throws E-TOUCHED.
+\ WATCH starts write tracking over the whole host pages of a range in one
+\ private anonymous mapping and answers true, or false where the host cannot
+\ track. WRITTEN+ appends, in TOUCHED+'s form, the pages of a range written
+\ since the last TAKE-WRITTEN+ over them; TAKE-WRITTEN+ appends the same and
+\ forgets the whole pages holding the range, though both clip their runs to
+\ it. Until the first take both answer the pages touched before WATCH too.
+\ Before any WATCH, after one that answered false, and on macOS and Windows,
+\ both answer what TOUCHED+ answers.
+\ On Linux the first WATCH opens a userfaultfd (userfaultfd(2), user faults
+\ only) in asynchronous write-protect mode (UFFD_FEATURE_WP_ASYNC) and
+\ /proc/self/pagemap, both close-on-exec: all three succeed and the process
+\ tracks, else it cannot and closes what it opened; either lasts for the
+\ process. Each WATCH registers its pages for write protection; each ask
+\ asks PAGEMAP_SCAN (linux/fs.h) for the written pages that are present or
+\ swapped, and a take write-protects them again. WATCH protects nothing
+\ itself and leaves that to the first take: protecting the whole range marks
+\ its empty entries too, and every later ask then walks the whole mapping
+\ instead of the touched pages. While tracking, a register or ask that
+\ fails, one over pages no WATCH registered among them, throws E-TOUCHED
+\ naming the call and the errno's text, such as `PAGEMAP_SCAN: Operation not
+\ permitted`, the errno in FS:ERRNO.
 \ STORAGE CLASS. CALLER-OWNED: constants only; AVAILABLE reads its files, or
 \ on Windows the status record, into MEM:WITH-BYTES scopes, PAGE-SIZE on Windows
 \ the system record into one, TOUCHED+ the entries, or on Windows the region
-\ record, into one and its walk into a MEM:WITH-RECORD.
+\ record, into one and its walk into a MEM:WITH-RECORD; WATCH its ioctl
+\ arguments, an ask its PAGEMAP_SCAN argument and regions, into one.
+\ PROCESS-WIDE: the tracking state and its two descriptors, for the
+\ process's life; a build leaves them out.
 require src/lib/error.f
 require src/lib/ffi-abi.f
 require src/lib/fs.f
@@ -60,6 +84,9 @@ private
 HB-TARGET-WINDOWS? 0= [if]
 PROCESS-SYMBOLS
 FUNCTION: PAGE-SIZE-CALL getpagesize ( -- i32 ) ;FUNCTION
+FUNCTION: SYSCALL-CALL syscall ( n n -- n ) 1 VARIADIC ;FUNCTION
+FUNCTION: IOCTL-CALL ioctl ( n n ^u8 -- i32 ) 2 VARIADIC ;FUNCTION
+FUNCTION: OPEN-CALL open ( ^u8 n -- i32 ) ;FUNCTION
 
 16384 constant MEMINFO-CAP    \ bytes; the file is under 2 KiB
 1024 constant KB
@@ -330,6 +357,141 @@ $C000000000000000 constant TOUCHED-BITS    \ pagemap bits 63 and 62
    p ps * a - w WALK-LEAD !
    len w WALK-LEN !  ps w WALK-PAGE !  v w WALK-RUNS !
    w p  a len + 1 - ps / p - 1 +  WALK-PAGES ;
+
+\ The tracking state: unasked until the first WATCH moves it to tracking or
+\ cannot, which last for the process.
+ENUM watch-state unasked tracking cannot ;ENUM
+
+STRUCTURE tracker DERIVE addr
+   FIELD state watch-state
+   FIELD uffd n       \ the userfaultfd's descriptor while tracking
+   FIELD pagemap n    \ /proc/self/pagemap's descriptor while tracking
+;STRUCTURE
+
+\ A build bakes none: the descriptors are the builder's.
+TYPED-VARIABLE TRACKED tracker SCRATCH-ONLY
+
+\ linux/userfaultfd.h and linux/fs.h; an ioctl number is _IOWR's.
+: NR-USERFAULTFD ( -- n ) HB-TARGET-X86-64? if 323 else 282 then ;
+$80001 constant UFFD-FLAGS       \ O_CLOEXEC | UFFD_USER_MODE_ONLY
+$80000 constant PAGEMAP-FLAGS    \ O_RDONLY | O_CLOEXEC
+$AA constant UFFD-API
+$8000 constant WP-ASYNC          \ UFFD_FEATURE_WP_ASYNC
+$C018AA3F constant UFFDIO-API    \ struct uffdio_api: api, features, ioctls
+$C020AA00 constant UFFDIO-REGISTER    \ struct uffdio_register: start, len, mode, ioctls
+2 constant MODE-WP               \ UFFDIO_REGISTER_MODE_WP
+32 constant CALL-BYTES           \ the larger of the two
+$C0606610 constant PAGEMAP-SCAN  \ struct pm_scan_arg
+96 constant SCAN-BYTES           \ pm_scan_arg, twelve u64 fields
+24 constant REGION-LEN           \ struct page_region: start, end, categories
+64 constant REGION-MAX           \ page regions one ask answers at most
+3 constant TAKE-FLAGS            \ PM_SCAN_WP_MATCHING | PM_SCAN_CHECK_WPASYNC
+2 constant PEEK-FLAGS            \ PM_SCAN_CHECK_WPASYNC
+2 constant IS-WRITTEN            \ PAGE_IS_WRITTEN
+$18 constant IS-HELD             \ PAGE_IS_PRESENT | PAGE_IS_SWAPPED
+
+: PAGEMAPZ$ ( -- str ) s\" /proc/self/pagemap\z" ;
+
+\ Throws E-TOUCHED naming the call, with the errno it left: nothing may run
+\ between the failed call and this word.
+: IOCTL-FAIL ( str -- ) {: call:str :}
+   FFI:ERRNO {: e:n :}
+   e FS:CAUSE!  e FS:ERRNO$ {: why:str :}
+   REASON:OPEN
+   call REASON:APPEND  s" : " REASON:APPEND  why REASON:APPEND
+   E-TOUCHED REASON:STOP ;
+
+\ True when the userfaultfd admits asynchronous write protection.
+: ASYNC? ( ^u8 NUM:alloc-byte-len n -- bool ) {: buf:^ cap fd:n :}
+   UFFD-API buf LE:U64!  WP-ASYNC buf 8 + LE:U64!  0 buf 16 + LE:U64!
+   fd UFFDIO-API buf IOCTL-CALL 0= ;
+
+\ Opens the userfaultfd and pagemap: true when all succeed, else false with
+\ what it opened closed.
+: OPENED? ( -- bool )
+   NR-USERFAULTFD UFFD-FLAGS SYSCALL-CALL {: uffd:n :}
+   uffd 0 < if false exit then
+   CALL-BYTES MEM:BYTES-ALLOC-LEN [: uffd ASYNC? ;] MEM:WITH-BYTES
+   0= if uffd close false exit then
+   PAGEMAPZ$ STR:DATA PAGEMAP-FLAGS OPEN-CALL {: pm:n :}
+   pm 0 < if uffd close false exit then
+   uffd TRACKED TRACKER-UFFD !  pm TRACKED TRACKER-PAGEMAP !  true ;
+
+: TRACKING? ( -- bool )
+   TRACKED TRACKER-STATE @ MATCH watch-state
+      unasked OF false ENDOF
+      tracking OF true ENDOF
+      cannot OF false ENDOF
+   ;MATCH ;
+
+\ Moves unasked to tracking or cannot; answers TRACKING?.
+: ASK ( -- bool )
+   TRACKED TRACKER-STATE @ MATCH watch-state
+      unasked OF
+         OPENED? if construct watch-state tracking
+         else construct watch-state cannot then
+         TRACKED TRACKER-STATE !
+      ENDOF
+      tracking OF ENDOF
+      cannot OF ENDOF
+   ;MATCH
+   TRACKING? ;
+
+\ The first and the end address of the host pages holding the n bytes at
+\ address a.
+: PAGE-SPAN ( n n -- n n ) {: a:n len:n :}
+   PAGE-SIZE-CALL {: ps:n :}
+   a ps / ps *  a len + ps 1- + ps / ps * ;
+
+\ Registers the pages from address lo to hi for write protection.
+: REGISTER ( ^u8 NUM:alloc-byte-len n n -- ) {: buf:^ cap lo:n hi:n :}
+   lo buf LE:U64!  hi lo - buf 8 + LE:U64!
+   MODE-WP buf 16 + LE:U64!  0 buf 24 + LE:U64!
+   TRACKED TRACKER-UFFD @ UFFDIO-REGISTER buf IOCTL-CALL
+   0 < if s" UFFDIO_REGISTER" IOCTL-FAIL then ;
+
+\ Appends the run from to to, clipped to [0, len), or extends the last run
+\ to it when that run, past the vector's first k cells, ends at from.
+: RUN-AT ( ^VEC:vector<n> n n n n -- ) {: v:^ k:n len:n from:n to:n :}
+   from 0 max {: f:n :}
+   to len min {: t:n :}
+   v VEC:COUNT {: c:n :}
+   c k > if
+      v c 1- VEC:AT @ f = if t v c 1- VEC:AT ! exit then
+   then
+   f v VEC:PUSH !  t v VEC:PUSH ! ;
+
+\ Writes the pm_scan_arg in buf for the addresses from start to end with the
+\ flags, its regions after it.
+: SCAN-ARG! ( ^u8 n n n -- ) {: arg:^ start:n end:n flags:n :}
+   SCAN-BYTES arg LE:U64!  flags arg 8 + LE:U64!
+   start arg 16 + LE:U64!  end arg 24 + LE:U64!  0 arg 32 + LE:U64!
+   arg SCAN-BYTES + NULL-PTR - arg 40 + LE:U64!  REGION-MAX arg 48 + LE:U64!
+   0 arg 56 + LE:U64!  0 arg 64 + LE:U64!
+   IS-WRITTEN arg 72 + LE:U64!  IS-HELD arg 80 + LE:U64!
+   IS-WRITTEN arg 88 + LE:U64! ;
+
+\ Appends the run of the page region at r as offsets from address a.
+: REGION-RUN ( ^VEC:vector<n> n n n ^u8 -- ) {: v:^ k:n a:n len:n r:^ :}
+   v k len  r LE:U64@ a -  r 8 + LE:U64@ a -  RUN-AT ;
+
+\ One ask from address start to end with the flags, the argument and regions
+\ in buf: appends their runs as offsets from address a; answers its walk_end.
+: SCAN ( n ^u8 ^VEC:vector<n> n n n n n -- n )
+   {: start:n buf:^ v:^ k:n a:n len:n end:n flags:n :}
+   buf start end flags SCAN-ARG!
+   TRACKED TRACKER-PAGEMAP @ PAGEMAP-SCAN buf IOCTL-CALL {: got:n :}
+   got 0 < if s" PAGEMAP_SCAN" IOCTL-FAIL then
+   got 0 ?do
+      v k a len  buf SCAN-BYTES + i REGION-LEN * +  REGION-RUN
+   loop
+   buf 32 + LE:U64@ ;
+
+: SCANS ( ^u8 NUM:alloc-byte-len ^VEC:vector<n> n n n n n n -- )
+   {: buf:^ cap v:^ k:n a:n len:n lo:n hi:n flags:n :}
+   lo begin dup hi < while
+      buf v k a len hi flags SCAN
+   repeat drop ;
 [then]
 
 HB-TARGET-WINDOWS? [if]
@@ -394,6 +556,42 @@ HB-TARGET-WINDOWS? 0= [if]
    len 0 <= if exit then
    HB-TARGET-MACOS? if 0 v VEC:PUSH !  len v VEC:PUSH !  exit then
    [type] walk [: at len v TOUCHED-LINUX ;] MEM:WITH-RECORD ;
+[then]
+
+HB-TARGET-WINDOWS? [if]
+: WATCH ( ^u8 n -- bool ) drop drop false ;
+
+: TAKE-WRITTEN+ ( ^u8 n ^VEC:vector<n> -- ) TOUCHED+ ;
+
+: WRITTEN+ ( ^u8 n ^VEC:vector<n> -- ) TOUCHED+ ;
+[then]
+
+\ Starts write tracking over the n bytes at the address: true when it tracks.
+HB-TARGET-WINDOWS? 0= [if]
+: WATCH ( ^u8 n -- bool ) {: at:^ len:n :}
+   HB-TARGET-MACOS? if false exit then
+   ASK 0= if false exit then
+   len 0 <= if true exit then
+   at NULL-PTR - len PAGE-SPAN {: lo:n hi:n :}
+   CALL-BYTES MEM:BYTES-ALLOC-LEN [: lo hi REGISTER ;] MEM:WITH-BYTES
+   true ;
+
+private
+\ Appends TOUCHED+'s runs of the pages written since the last take, asked
+\ with the PAGEMAP_SCAN flags.
+: ASK-WRITTEN ( ^u8 n ^VEC:vector<n> n -- ) {: at:^ len:n v:^ flags:n :}
+   len 0 <= if exit then
+   TRACKING? 0= if at len v TOUCHED+ exit then
+   at NULL-PTR - {: a:n :}
+   a len PAGE-SPAN {: lo:n hi:n :}
+   v VEC:COUNT {: k:n :}
+   SCAN-BYTES REGION-MAX REGION-LEN * + MEM:BYTES-ALLOC-LEN
+   [: v k a len lo hi flags SCANS ;] MEM:WITH-BYTES ;
+public
+
+: TAKE-WRITTEN+ ( ^u8 n ^VEC:vector<n> -- ) TAKE-FLAGS ASK-WRITTEN ;
+
+: WRITTEN+ ( ^u8 n ^VEC:vector<n> -- ) PEEK-FLAGS ASK-WRITTEN ;
 [then]
 
 ;package
