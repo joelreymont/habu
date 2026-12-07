@@ -24,16 +24,16 @@
 (* A connection's task serves it for its whole life: idle (waiting for a   *)
 (* request, kept alive or first), reading, handling, lingering after an    *)
 (* answer that closes, taken by the handler, and running the record's      *)
-(* after once taken. Its body ends on a peer close, a deadline, a handler  *)
-(* throw, an answer that closes, the end of after, or a halt at any of     *)
-(* these pauses. The body's finally closes the socket if a CAS of live     *)
-(* from 1 to 0 wins; a take-over stores live 0 and the taker closes the    *)
-(* socket itself, on its own time. HTTP's cleanup runs last on the        *)
-(* record the run was given: it closes the socket if the live CAS wins,    *)
-(* counts the task left, pushes the record on ENDED and wakes the waker.   *)
-(* Then the thread ends. No halt is served before the body, but the task's *)
-(* run may throw there, registering its thread; the cleanup runs all the   *)
-(* same, and its CAS closes the socket the body never served.              *)
+(* after once taken. Its body ends on a peer close, a deadline, a wait or  *)
+(* a handler that throws, an answer that closes, the end of after, or a    *)
+(* halt at any of these pauses. The body's finally closes the socket if a  *)
+(* CAS of live from 1 to 0 wins; a take-over stores live 0 and the taker   *)
+(* closes the socket itself, on its own time. HTTP's cleanup runs last on  *)
+(* the record the run was given: it closes the socket if the live CAS      *)
+(* wins, counts the task left, pushes the record on ENDED and wakes the    *)
+(* waker. Then the thread ends. No halt is served before the body, but the *)
+(* task's run may throw there, registering its thread; the cleanup runs    *)
+(* all the same, and its CAS closes the socket the body never served.      *)
 (*                                                                         *)
 (* The body stores the record, then opens the task's queue inside its      *)
 (* catch: an open that throws ends the body through its finally. A wake    *)
@@ -561,6 +561,13 @@ Deadline(c) ==
     /\ Paused(c)
     /\ End(c)
 
+(* A wait for a request throws as it arms or polls, for want of memory:    *)
+(* the body ends with no answer.                                           *)
+WaitThrows(c) ==
+    /\ Serving(c, Reads)
+    /\ wstep[c] # "check"
+    /\ End(c)
+
 (* keep-open waits for the next request; answered lingers, then closes.    *)
 Returns(c) ==
     /\ Serving(c, {"handling"})
@@ -639,9 +646,9 @@ Listener ==
 Task(c) ==
     \/ Begin(c) \/ QueueFails(c) \/ RunThrows(c) \/ Check(c) \/ Park(c)
     \/ Rouse(c) \/ TakeWake(c) \/ Bytes(c) \/ PeerCloses(c)
-    \/ Deadline(c) \/ Returns(c) \/ Throws(c) \/ TakeOver(c)
-    \/ TakenReturns(c) \/ AfterEnds(c) \/ Halted(c) \/ Cleanup(c)
-    \/ Exit(c)
+    \/ Deadline(c) \/ WaitThrows(c) \/ Returns(c) \/ Throws(c)
+    \/ TakeOver(c) \/ TakenReturns(c) \/ AfterEnds(c) \/ Halted(c)
+    \/ Cleanup(c) \/ Exit(c)
 
 Next ==
     \/ Main \/ Listener
