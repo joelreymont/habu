@@ -41,49 +41,49 @@ $4000000 constant BASE
 2085 constant NSIGN-OFF
 2086 constant DSIGN-OFF
 
-: POS ( ^cell -- ^cell ) POS-OFF cells + ;
-: NEG ( ^cell -- ^cell ) NEG-OFF cells + ;
-: PROD ( ^cell -- ^cell ) PROD-OFF cells + ;
-: NEXT ( ^cell -- ^cell ) NEXT-OFF cells + ;
-: NUM ( ^cell -- ^cell ) NUM-OFF cells + ;
-: DEN ( ^cell -- ^cell ) DEN-OFF cells + ;
-: SHIFTED ( ^cell -- ^cell ) SHIFT-OFF cells + ;
+: POS ( ^n -- ^n ) POS-OFF cells + ;
+: NEG ( ^n -- ^n ) NEG-OFF cells + ;
+: PROD ( ^n -- ^n ) PROD-OFF cells + ;
+: NEXT ( ^n -- ^n ) NEXT-OFF cells + ;
+: NUM ( ^n -- ^n ) NUM-OFF cells + ;
+: DEN ( ^n -- ^n ) DEN-OFF cells + ;
+: SHIFTED ( ^n -- ^n ) SHIFT-OFF cells + ;
 
-: LO ( ^cell -- ^cell ) -2 cells + ;
-: HI ( ^cell -- ^cell ) -1 cells + ;
-: RANGE ( ^cell -- n n ) dup LO @ swap HI @ ;
-: UNION ( ^cell ^cell -- n n )
+: LO ( ^n -- ^n ) -2 cells + ;
+: HI ( ^n -- ^n ) -1 cells + ;
+: RANGE ( ^n -- n n ) dup LO @ swap HI @ ;
+: UNION ( ^n ^n -- n n )
    RANGE rot RANGE {: lo:n hi:n lo2:n hi2:n :}
    lo lo2 min hi hi2 max ;
 \ An empty range is [LIMBS, 0), so a union is a min and a max.
-: EMPTY ( ^cell -- )
+: EMPTY ( ^n -- )
    {: b:^ :}
    LIMBS b LO ! 0 b HI ! ;
-: EXTEND ( n n ^cell -- )
+: EXTEND ( n n ^n -- )
    {: lo:n hi:n b:^ :}
    b LO @ lo min b LO !
    b HI @ hi max b HI ! ;
 \ Loop limits of a range; an empty one gives no passes.
 : LIMITS ( n n -- n n ) over max swap ;
 
-: ZERO ( ^cell n -- )
+: ZERO ( ^n n -- )
    {: b:^ len:n :}
    len 0 ?do 0 b i cells + ! loop ;
-: CLEAR ( ^cell -- ) dup LIMBS ZERO EMPTY ;
-: RESET ( ^cell -- )
+: CLEAR ( ^n -- ) dup LIMBS ZERO EMPTY ;
+: RESET ( ^n -- )
    {: b:^ :}
    b RANGE LIMITS ?do 0 b i cells + ! loop
    b EMPTY ;
-: START ( ^cell -- )
+: START ( ^n -- )
    {: w:^ :}
    w POS RESET w NEG RESET ;
-: PREPARE ( ^cell -- )
+: PREPARE ( ^n -- )
    {: w:^ :}
    w POS CLEAR w NEG CLEAR w NUM CLEAR
    w DEN CLEAR w SHIFTED CLEAR ;
 
 \ dst[0, len) += src[0, len) * digit; the carry out is stored in dst[len].
-: MAC ( ^cell n ^cell n -- )
+: MAC ( ^n n ^n n -- )
    {: src:^ len:n dst:^ digit:n :}
    digit 0= if 0 dst len cells + ! exit then
    0 len 0 ?do
@@ -91,16 +91,16 @@ $4000000 constant BASE
       value MASK and dst i cells + !
       value WIDTH rshift
    loop dst len cells + ! ;
-: TRIM ( n ^cell -- n )
+: TRIM ( n ^n -- n )
    {: b:^ :}
    begin dup 1 > over 1- b swap cells + @ 0= and while 1- repeat ;
 
 \ A zero product stays zero and adds nothing, whatever its sign and exponent.
-: ZERO? ( ^cell -- bool )
+: ZERO? ( ^n -- bool )
    {: w:^ :}
    w PLEN-OFF cells + @ 1 = w PROD @ 0= and ;
 \ x is finite.
-: MUL-FACTOR ( ^cell r -- )
+: MUL-FACTOR ( ^n r -- )
    {: w:^ x:r :}
    w ZERO? if exit then
    x IEEE754:F64>BITS {: bits:n :}
@@ -123,7 +123,7 @@ $4000000 constant BASE
    len 0 ?do w NEXT i cells + @ w PROD i cells + ! loop ;
 
 \ dst[0, len) += src[0, len) << shift; leaves the carry out.
-: ADD-SHIFTED ( ^cell n n ^cell -- n )
+: ADD-SHIFTED ( ^n n n ^n -- n )
    {: src:^ len:n shift:n dst:^ :}
    0 len 0 ?do
       src i cells + @ shift lshift + dst i cells + @ + {: value:n :}
@@ -131,7 +131,7 @@ $4000000 constant BASE
       value WIDTH rshift
    loop ;
 \ Adds the carry into b from limb k up; leaves the end of what it wrote.
-: CARRY ( n n ^cell -- n )
+: CARRY ( n n ^n -- n )
    {: b:^ :}
    begin dup 0<> while
       {: k:n carry:n :}
@@ -140,7 +140,7 @@ $4000000 constant BASE
       k 1+ value WIDTH rshift
    repeat drop ;
 \ Skipping a zero product keeps its offset out of b's range.
-: ADD-PROD ( ^cell ^cell -- )
+: ADD-PROD ( ^n ^n -- )
    {: w:^ b:^ :}
    w ZERO? if exit then
    w PLEN-OFF cells + @ {: plen:n :}
@@ -149,7 +149,7 @@ $4000000 constant BASE
    offset plen + swap b CARRY {: end:n :}
    offset end b EXTEND ;
 
-: TERM ( ^cell r r r r r -- )
+: TERM ( ^n r r r r r -- )
    {: w:^ a:r b:r c:r d:r e:r :}
    1 w PROD !
    1 w PLEN-OFF cells + ! 0 w EXP-OFF cells + ! 0 w SIGN-OFF cells + !
@@ -158,7 +158,7 @@ $4000000 constant BASE
    w SIGN-OFF cells + @ 0= if w w POS else w w NEG then ADD-PROD ;
 
 \ The first non-zero a[k] - b[k] from the top, or 0.
-: BUF-CMP ( ^cell ^cell -- n )
+: BUF-CMP ( ^n ^n -- n )
    {: a:^ b:^ :}
    a b UNION {: lo:n hi:n :}
    hi begin dup lo > while
@@ -169,7 +169,7 @@ $4000000 constant BASE
    repeat drop 0 ;
 
 \ dst = a - b for a >= b; dst is a or b.
-: SUBTRACT ( ^cell ^cell ^cell -- )
+: SUBTRACT ( ^n ^n ^n -- )
    {: a:^ b:^ dst:^ :}
    a b UNION {: lo:n hi:n :}
    0 lo hi LIMITS ?do
@@ -179,13 +179,13 @@ $4000000 constant BASE
    loop drop
    lo hi dst EXTEND ;
 
-: COPY ( ^cell ^cell -- )
+: COPY ( ^n ^n -- )
    {: src:^ dst:^ :}
    dst RESET
    src RANGE LIMITS ?do src i cells + @ dst i cells + ! loop
    src RANGE dst EXTEND ;
 
-: FINISH ( ^cell ^cell -- n )
+: FINISH ( ^n ^n -- n )
    {: w:^ dst:^ :}
    w POS w NEG BUF-CMP 0< if
       w NEG w POS w POS SUBTRACT $8000000000000000
@@ -196,7 +196,7 @@ $4000000 constant BASE
 
 : LOG2 ( n -- n )
    0 swap begin dup 1 > while 1 rshift swap 1+ swap repeat drop ;
-: HIGH-BIT ( ^cell -- n )
+: HIGH-BIT ( ^n -- n )
    {: b:^ :}
    b RANGE {: lo:n hi:n :}
    hi begin dup lo > while
@@ -207,7 +207,7 @@ $4000000 constant BASE
    repeat drop -1 ;
 
 \ dst = src << count, dropping bits past LIMBS.
-: SHIFT ( ^cell n ^cell -- )
+: SHIFT ( ^n n ^n -- )
    {: src:^ count:n dst:^ :}
    dst RESET
    count WIDTH /mod {: shift:n offset:n :}
@@ -223,7 +223,7 @@ $4000000 constant BASE
 
 \ b >>= 1 in place; the bit shifted out of b is zero. The range grows down
 \ only when b[lo]'s low bit moves into limb lo - 1.
-: HALVE ( ^cell -- )
+: HALVE ( ^n -- )
    {: b:^ :}
    b RANGE {: lo:n hi:n :}
    lo hi < if
@@ -238,7 +238,7 @@ $4000000 constant BASE
    then ;
 
 \ Whether NUM / DEN < 2^rough.
-: BELOW? ( ^cell n -- bool )
+: BELOW? ( ^n n -- bool )
    {: w:^ rough:n :}
    rough 0< if
       w NUM rough negate w SHIFTED SHIFT
@@ -247,7 +247,7 @@ $4000000 constant BASE
       w DEN rough w SHIFTED SHIFT
       w NUM w SHIFTED BUF-CMP
    then 0< ;
-: ALIGN ( ^cell n -- )
+: ALIGN ( ^n n -- )
    {: w:^ shift:n :}
    shift 0< if
       w NUM shift negate w SHIFTED SHIFT
@@ -256,19 +256,19 @@ $4000000 constant BASE
       w DEN shift w SHIFTED SHIFT
       w SHIFTED w DEN COPY
    then ;
-: STEP ( ^cell n n -- n )
+: STEP ( ^n n n -- n )
    {: w:^ quot:n bit:n :}
    w NUM w SHIFTED BUF-CMP 0< if quot exit then
    w NUM w SHIFTED w NUM SUBTRACT
    quot 1 bit lshift or ;
-: DIVIDE ( ^cell -- n )
+: DIVIDE ( ^n -- n )
    {: w:^ :}
    w DEN 52 w SHIFTED SHIFT
    0 53 0 ?do
       i 0<> if w SHIFTED HALVE then
       w swap 52 i - STEP
    loop ;
-: ROUND ( ^cell n -- n )
+: ROUND ( ^n n -- n )
    {: w:^ quot:n :}
    w NUM 1 w SHIFTED SHIFT
    w SHIFTED w DEN BUF-CMP {: cmp:n :}
@@ -285,7 +285,7 @@ $4000000 constant BASE
    exponent $7FF >= if INF sign or exit then
    exponent 52 lshift q $FFFFFFFFFFFFF and or sign or ;
 
-: RATIO-BITS ( ^cell n -- n )
+: RATIO-BITS ( ^n n -- n )
    {: w:^ dtop:n :}
    w NUM HIGH-BIT {: ntop:n :}
    w NSIGN-OFF cells + @ w DSIGN-OFF cells + @ xor {: sign:n :}
@@ -297,22 +297,22 @@ $4000000 constant BASE
    w rexp 52 - -1074 max ALIGN
    w w DIVIDE ROUND rexp sign PACK ;
 
-: AXIS ( ^cell n n -- r )
+: AXIS ( ^n n n -- r )
    {: frame:^ row:n col:n :}
    frame row 4 * col + cells + @ IEEE754:BITS>F64 ;
-: ORIGIN ( ^cell n -- r )
+: ORIGIN ( ^n n -- r )
    {: frame:^ row:n :}
    frame row 4 * 3 + cells + @ IEEE754:BITS>F64 ;
 : CHOOSE3 ( r r r n -- r )
    {: x:r y:r z:r idx:n :}
    idx 0= if x exit then idx 1 = if y exit then z ;
-: COF-A ( ^cell n n n -- r )
+: COF-A ( ^n n n n -- r )
    {: frame:^ k:n i:n t:n :}
    frame k 1+ 3 mod i 1+ t + 3 mod AXIS ;
-: COF-B ( ^cell n n n -- r )
+: COF-B ( ^n n n n -- r )
    {: frame:^ k:n i:n t:n :}
    frame k 2 + 3 mod i 2 + t - 3 mod AXIS ;
-: D-TERMS ( ^cell ^cell r -- )
+: D-TERMS ( ^n ^n r -- )
    {: w:^ frame:^ factor:r :}
    3 0 ?do 2 0 ?do
       w factor frame 0 j AXIS
@@ -324,7 +324,7 @@ $4000000 constant BASE
    {: point:r origin:r term:n :}
    term 0= if point else origin fnegate then ;
 
-: N-COF ( ^cell ^cell r r r n n n -- )
+: N-COF ( ^n ^n r r r n n n -- )
    {: w:^ frame:^ point:r origin:r scale:r row:n col:n k:n :}
    2 0 ?do 2 0 ?do
       w frame row col AXIS scale
@@ -333,7 +333,7 @@ $4000000 constant BASE
       point origin i DIFF-FACTOR TERM
    loop loop ;
 
-: N-TERMS ( ^cell ^cell r r r r r r n -- )
+: N-TERMS ( ^n ^n r r r r r r n -- )
    {: w:^ frame:^ px:r py:r pz:r sx:r sy:r sz:r row:n :}
    w frame frame row ORIGIN D-TERMS
    3 0 ?do 3 0 ?do
@@ -345,7 +345,7 @@ $4000000 constant BASE
 : NAN ( -- r ) 0.0 0.0 f/ ;
 
 \ A singular frame answers a NaN.
-: COORD ( ^cell ^cell r r r r r r n -- r )
+: COORD ( ^n ^n r r r r r r n -- r )
    {: w:^ frame:^ px:r py:r pz:r sx:r sy:r sz:r row:n :}
    w START
    w frame 1.0 D-TERMS
@@ -357,7 +357,7 @@ $4000000 constant BASE
    w w NUM FINISH w NSIGN-OFF cells + !
    w dtop RATIO-BITS IEEE754:BITS>F64 ;
 
-: FINITE-FRAME? ( ^cell -- bool )
+: FINITE-FRAME? ( ^n -- bool )
    {: frame:^ :}
    true 12 0 ?do
       frame i cells + @ IEEE754:BITS>F64 FMATH:FINITE? and
@@ -369,7 +369,7 @@ public
 
 \ The spans' contracted lengths and the header's limb bounds keep every offset
 \ inside the work buffer. A nonfinite input or a singular frame answers three NaNs.
-: SCALE3 ( r r r SPAN:span<cell> r r r SPAN:span<cell> -- r r r )
+: SCALE3 ( r r r SPAN:span<n> r r r SPAN:span<n> -- r r r )
    {: px:r py:r pz:r frame sx:r sy:r sz:r work :}
    px FMATH:FINITE? py FMATH:FINITE? and pz FMATH:FINITE? and
    sx FMATH:FINITE? and sy FMATH:FINITE? and sz FMATH:FINITE? and 0= if

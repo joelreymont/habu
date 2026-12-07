@@ -35,10 +35,10 @@ TYPED-VARIABLE KV BSPLINE:knots
 TYPED-VARIABLE NT BSPLINE:net
 
 \ The first n cells of a buffer, as a str.
-: PREFIX ( SPAN:span<cell> n -- str )
+: PREFIX ( SPAN:span<n> n -- str )
    {: s n:n :}
    s SPAN:BYTES n cells SPAN:TAKE SPAN:$ ;
-: PUT ( r SPAN:span<cell> n -- )
+: PUT ( r SPAN:span<n> n -- )
    {: x:r s k:n :}
    x IEEE754:F64>BITS s k SPAN:CELL! ;
 : BITS ( n -- r ) IEEE754:BITS>F64 ;
@@ -268,7 +268,7 @@ variable AT
 : NEXT-BITS ( -- r ) NEXT BITS ;
 
 \ c values of the stream over div into s's first cells.
-: READ ( SPAN:span<cell> n n -- str )
+: READ ( SPAN:span<n> n n -- str )
    {: s c:n div:n :}
    c 0 ?do NEXT s>f div s>f f/ s i PUT loop
    s c PREFIX ;

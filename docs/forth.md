@@ -3108,6 +3108,8 @@ one from a producer — `n SPAN-BUFFER: NAME`, `n SPAN-CELLS: NAME`,
 `MEM:ALLOC-SPAN`, whose length is positive (0 throws `E-MEM-MAP`: the
 system maps no empty storage) — or narrow one with `SPAN:SKIP` / `SPAN:TAKE` /
 `SPAN:SUB`.
+`SPAN:BYTES` views a `SPAN:span<n>` as its bytes and `SPAN:>CELLS` views a
+`SPAN:span<u8>` as cells.
 `SPAN:MAKE` makes a reach from an address and a number the caller owes; it
 belongs to library source,
 and so does bare `BYTE-COPY`. The primitives `>span` and `span>` cross between

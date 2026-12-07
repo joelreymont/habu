@@ -23,13 +23,13 @@ public
 : LEN ( span<t> -- n )
    span> nip ;
 
-: CELL-LEN ( span<cell> -- n )
+: CELL-LEN ( span<n> -- n )
    LEN CELL-BYTES / ;
 
 : $ ( span<u8> -- str )
    span> ;
 
-: BYTES ( span<cell> -- span<u8> )
+: BYTES ( span<n> -- span<u8> )
    span> {: b l :}
    b byte-view l MAKE ;
 
@@ -49,7 +49,7 @@ public
 
 \ No generic element-indexed accessor: `+` on a `^t` is byte arithmetic and
 \ checked code has no element size for a type parameter. The byte set works over
-\ `span<u8>`, the cell set over `span<cell>`, and SKIP/TAKE/SUB narrow in bytes.
+\ `span<u8>`, the cell set over `span<n>`, and SKIP/TAKE/SUB narrow in bytes.
 \ There is no TYPED-BUFFER span form: its accessor is an index function.
 : AT ( span<u8> n -- ^u8 ) {: s i :}
    s span> drop i + ;
@@ -62,14 +62,19 @@ public
 
 \ The caller keeps the index below CELL-LEN, whole cells, so a byte span that
 \ reached here through integer widening reads only within its reach.
-: CELL-AT ( span<cell> n -- ^cell ) {: s i :}
+: CELL-AT ( span<n> n -- ^n ) {: s i :}
    s span> drop i cells + ;
 
-: CELL@ ( span<cell> n -- n )
+: CELL@ ( span<n> n -- n )
    CELL-AT @ ;
 
-: CELL! ( n span<cell> n -- ) {: v s i :}
+: CELL! ( n span<n> n -- ) {: v s i :}
    v s i CELL-AT ! ;
+
+\ BYTES' inverse.
+: >CELLS ( span<u8> -- span<n> )
+   span> {: b l :}
+   b CELL-VIEW l MAKE ;
 
 : COPY ( str span<u8> -- ) {: src u s :}
    src s span> drop u BYTE-COPY ;
@@ -78,15 +83,13 @@ public
 
 ;package
 
-\ `n SPAN-BUFFER: NAME` publishes NAME as the whole buffer, reach and all, so no
-\ caller of NAME ever holds the base without the reach. The body is [reach][data]
-\ and the clause reads the reach it was built with; `create`'s raw pointee takes
-\ the byte con through `byte-view` and the cell con directly, so neither definer
-\ mints anything and neither needs a trusted declaration.
+\ `n SPAN-BUFFER: NAME` publishes NAME as the whole buffer, reach and all. The
+\ body is [reach][data]. Reading the reach makes the body's pointee `n`, the
+\ element type of a span of cells; `byte-view` makes the other's `u8`.
 : SPAN-BUFFER: ( n -- )
    create dup , allot
    does> ( -- SPAN:span<u8> ) dup @ >r cell+ byte-view r> SPAN:MAKE ;
 
 : SPAN-CELLS: ( n -- )
    create dup cells , cells allot
-   does> ( -- SPAN:span<cell> ) dup @ >r cell+ r> SPAN:MAKE ;
+   does> ( -- SPAN:span<n> ) dup @ >r cell+ r> SPAN:MAKE ;

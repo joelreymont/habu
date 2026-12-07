@@ -1,6 +1,6 @@
 \ span-test.f - src/lib/span.f: the reach travels with the pointer, each access
 \ at the boundary. The file also pins the measurement the type's shape rests on:
-\ a `span<u8>` is accepted where a `span<cell>` is declared, so a change to it
+\ a `span<u8>` is accepted where a `span<n>` is declared, so a change to it
 \ fails here and not in a consumer.
 
 require src/lib/error.f
@@ -19,14 +19,8 @@ public
 
 \ Declared over a CELL span on purpose: the widening test calls it with a BYTE
 \ span, which the checker accepts.
-: CELL-READ ( SPAN:span<cell> n -- n )
+: CELL-READ ( SPAN:span<n> n -- n )
    SPAN:CELL@ ;
-
-\ Declared over `span<n>`: `n` is the universal integer, so this accepts every
-\ integer-element span in both directions. That is why no word in src/lib/span.f is
-\ declared over `span<n>`.
-: N-LEN ( SPAN:span<n> -- n )
-   SPAN:LEN ;
 
 private
 
@@ -52,7 +46,8 @@ private
    ST-CELLS 7 SPAN:CELL@ 1234 T=
    65 ST-CELLS 0 SPAN:CELL!
    ST-CELLS SPAN:BYTES SPAN:LEN 64 T=
-   ST-CELLS SPAN:BYTES 0 SPAN:U8@ 65 T= ;
+   ST-CELLS SPAN:BYTES 0 SPAN:U8@ 65 T=
+   ST-CELLS SPAN:BYTES SPAN:>CELLS 7 SPAN:CELL@ 1234 T= ;
 
 : T-NARROW ( -- )
    ST-BUF 0 SPAN:SKIP SPAN:LEN 64 T=
@@ -151,11 +146,8 @@ private
    0 ST-IDX 4 cells SPAN:MAKE 8 SPAN:TAKE SPAN:LEN 8 T= ;
 
 : T-WIDENING ( -- )
-   \ a byte span IS accepted where a cell span is declared (u8 widens into cell)
+   \ a byte span IS accepted where a cell span is declared (u8 widens into n)
    s" STW-OPEN ( SPAN:span<u8> n -- n ) SPANT:CELL-READ" CHECK-QUIET-CANDIDATE! -1 T=
-   \ and `n` is the universal integer, in both directions
-   s" STW-N ( SPAN:span<u8> -- n ) SPANT:N-LEN" CHECK-QUIET-CANDIDATE! -1 T=
-   s" STW-NC ( SPAN:span<cell> -- n ) SPANT:N-LEN" CHECK-QUIET-CANDIDATE! -1 T=
    \ the other direction stays a checker rejection at the element read
    s" STW-CU ( SPAN:span<cell> n -- u8 ) SPAN:U8@" CHECK-QUIET-CANDIDATE! 0 T=
    \ SPAN:MAKE binds its element from the pointer it is given, so a byte pointer
