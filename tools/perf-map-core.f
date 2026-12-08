@@ -348,7 +348,7 @@ public
 : RUN ( -- )
    ARM
    begin NEXT-BYTE dup 0 >= while
-      dup STR:LF = if drop LINE. else LINE @ VEC:PUSH c! then
+      dup STR:LF = if drop LINE. else >U8 LINE @ VEC:PUSH c! then
    repeat
    drop
    LINE @ VEC:COUNT 0 > if LINE. then

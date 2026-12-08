@@ -130,10 +130,10 @@ private
 
 \ A new parameter of the value; its number. But for calls' strings, a query
 \ makes under 16,400: each is a term or text it writes, or one of a dozen.
-: NEW-PARAMETER ( ^plan n -- n )
+: NEW-PARAMETER ( ^plan n -- u16 )
    {: plan v:n :}
    plan PLAN-ARGUMENTS @ {: args:^ :}
-   v args [type] n SEG-PUSH ! args SEG-COUNT ;
+   v args [type] n SEG-PUSH ! args SEG-COUNT >U16 ;
 
 \ The term node's parameter number in this compile, given at its first use.
 : TERM-PARAMETER ( ^plan n -- n )
@@ -141,8 +141,8 @@ private
    plan PLAN-NUMBERS @ node VEC:AT {: at:^ :}
    at @ {: k:n :}
    k 0<> if k exit then
-   plan node NEW-PARAMETER {: new:n :}
-   new >U16 at ! new ;
+   plan node NEW-PARAMETER {: new:u16 :}
+   new at ! new ;
 
 \ The constant node's kept place, -1 until KEEP-TERM gives it one.
 : KEPT-TERM ( ^plan n -- n )
