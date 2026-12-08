@@ -171,6 +171,7 @@ STRUCTURE leaf DERIVE addr
 \ HAVING conditions, the volatile ones tested as the file header says.
 : TESTED ( ^plan ^relation ^VEC:vector<n> bool -- )
    {: plan r:^ filters:^ grouped:bool :}
+   plan r filters filters NAME-REREAD
    plan r RELATION-BINDINGS @ filters s" " r RELATION-WHERE @ +FILTERS
    plan TREE filters ANY-VOLATILE? 0= if exit then
    plan r filters DROP-OUTSIDE  plan r grouped AS-STAND {: row:str :}

@@ -1635,6 +1635,13 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s\" select jsonb_set(s,'{sources}','[{\"from\":\"sparql_test.node\",\"graph\":null,\"s\":{\"col\":\"id\",\"shape\":\"id\",\"unique\":true},\"p\":{\"term\":{\"type\":\"uri\",\"value\":\"urn:test:90\"}},\"o\":{\"col\":\"kind\",\"shape\":\"id\"}},{\"from\":\"sparql_test.node\",\"graph\":null,\"s\":{\"col\":\"id\",\"shape\":\"id\",\"unique\":true},\"p\":{\"term\":{\"type\":\"uri\",\"value\":\"urn:test:91\"}},\"o\":{\"col\":\"id\",\"shape\":\"id\",\"notnull\":true}},{\"from\":\"sparql_test.mark\",\"graph\":null,\"s\":{\"col\":\"s\",\"shape\":\"id\"},\"p\":{\"term\":{\"type\":\"uri\",\"value\":\"urn:test:92\"}},\"o\":{\"col\":\"o\",\"shape\":\"id\",\"notnull\":true}}]')::text from sparql_test.store($1::bigint) s"
    s" 1048576" a KEYED-STORE ;
 
+: ON-SIBLINGS-IN ( str str n str ^ARENA:arena -- )
+   {: a:^ :} a SIBLING-STORE a TIMES-ON ;
+
+\ On SIBLING-STORE, the query answers the expected document and its
+\ statement names t n times.
+: ON-SIBLINGS ( str str n str -- ) [: ON-SIBLINGS-IN ;] ARENA:WITH ;
+
 \ Each row takes ?v from the first OPTIONAL that binds it, and a later one
 \ of another value keeps the row; met again, ?v is a column of its own.
 : MET-AGAIN ( -- )
@@ -1646,10 +1653,67 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" SELECT ?s ?v WHERE { { VALUES ?s { t:1 t:2 t:3 t:4 t:10 t:99 } OPTIONAL { ?s t:22 ?v } } { VALUES ?s { t:1 t:2 t:3 t:4 t:10 t:99 } OPTIONAL { ?s t:21 ?v } } { VALUES ?s { t:1 t:2 t:3 t:4 t:10 t:99 } OPTIONAL { ?s t:20 ?v } } { VALUES ?s { t:1 t:2 t:3 t:4 t:10 t:99 } OPTIONAL { ?s a ?v } } }"
    s" CROSS JOIN LATERAL (SELECT COALESCE("
    s" {'head':{'vars':['s','v']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:2'},'v':{'type':'uri','value':'urn:test:10'}},{'s':{'type':'uri','value':'urn:test:10'}},{'s':{'type':'uri','value':'urn:test:99'}}]}}"
-   HOLDS ;
-
-: ON-SIBLINGS-IN ( str str n str ^ARENA:arena -- )
-   {: a:^ :} a SIBLING-STORE a TIMES-ON ;
+   HOLDS
+   \ A BIND or a SELECT expression reading ?v twice reads it from the stand
+   \ the expression joins, which writes it once.
+   s" SELECT ?s ?y WHERE { VALUES ?s { t:1 t:3 t:10 t:99 } OPTIONAL { ?s t:92 ?v } OPTIONAL { ?s t:90 ?v } OPTIONAL { ?s t:91 ?v } BIND(CONCAT(STR(?v), STR(?v)) AS ?y) }"
+   s" CROSS JOIN LATERAL (SELECT COALESCE(" 0
+   s" {'head':{'vars':['s','y']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:1'},'y':{'type':'literal','value':'urn:test:7urn:test:7'}},{'s':{'type':'uri','value':'urn:test:3'},'y':{'type':'literal','value':'urn:test:11urn:test:11'}},{'s':{'type':'uri','value':'urn:test:10'},'y':{'type':'literal','value':'urn:test:10urn:test:10'}},{'s':{'type':'uri','value':'urn:test:99'}}]}}"
+   ON-SIBLINGS
+   s" SELECT ?s (CONCAT(STR(?v), STR(?v)) AS ?y) WHERE { VALUES ?s { t:1 t:3 t:10 t:99 } OPTIONAL { ?s t:92 ?v } OPTIONAL { ?s t:90 ?v } OPTIONAL { ?s t:91 ?v } }"
+   s" CROSS JOIN LATERAL (SELECT COALESCE(" 0
+   s" {'head':{'vars':['s','y']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:1'},'y':{'type':'literal','value':'urn:test:7urn:test:7'}},{'s':{'type':'uri','value':'urn:test:3'},'y':{'type':'literal','value':'urn:test:11urn:test:11'}},{'s':{'type':'uri','value':'urn:test:10'},'y':{'type':'literal','value':'urn:test:10urn:test:10'}},{'s':{'type':'uri','value':'urn:test:99'}}]}}"
+   ON-SIBLINGS
+   \ Two ORDER BY keys, the projection and a key, or a BIND reading ?v and its
+   \ copy read ?v from a lateral; descending, the slice drops the unbound ?v.
+   s" SELECT ?s WHERE { VALUES ?s { t:1 t:3 t:10 t:99 } OPTIONAL { ?s t:92 ?v } OPTIONAL { ?s t:90 ?v } OPTIONAL { ?s t:91 ?v } } ORDER BY DESC(STR(?v)) STRLEN(STR(?v)) LIMIT 3"
+   s" CROSS JOIN LATERAL (SELECT COALESCE("
+   s" {'head':{'vars':['s']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:1'}},{'s':{'type':'uri','value':'urn:test:3'}},{'s':{'type':'uri','value':'urn:test:10'}}]}}"
+   [: SIBLING-STORE ;] HOLDS-ON
+   s" SELECT ?s ?v WHERE { VALUES ?s { t:1 t:3 t:10 t:99 } OPTIONAL { ?s t:92 ?v } OPTIONAL { ?s t:90 ?v } OPTIONAL { ?s t:91 ?v } } ORDER BY DESC(STR(?v)) LIMIT 3"
+   s" COALESCE(COALESCE(" 1
+   s" {'head':{'vars':['s','v']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:1'},'v':{'type':'uri','value':'urn:test:7'}},{'s':{'type':'uri','value':'urn:test:3'},'v':{'type':'uri','value':'urn:test:11'}},{'s':{'type':'uri','value':'urn:test:10'},'v':{'type':'uri','value':'urn:test:10'}}]}}"
+   ON-SIBLINGS
+   s" SELECT ?s ?y WHERE { VALUES ?s { t:1 t:3 t:10 t:99 } OPTIONAL { ?s t:92 ?v } OPTIONAL { ?s t:90 ?v } OPTIONAL { ?s t:91 ?v } BIND(?v AS ?a) BIND(IF(BOUND(?a), ?v, ?s) AS ?y) }"
+   s" COALESCE(COALESCE(" 1
+   s" {'head':{'vars':['s','y']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:1'},'y':{'type':'uri','value':'urn:test:7'}},{'s':{'type':'uri','value':'urn:test:3'},'y':{'type':'uri','value':'urn:test:11'}},{'s':{'type':'uri','value':'urn:test:10'},'y':{'type':'uri','value':'urn:test:10'}},{'s':{'type':'uri','value':'urn:test:99'},'y':{'type':'uri','value':'urn:test:99'}}]}}"
+   ON-SIBLINGS
+   \ A copy of ?v bound after an expression that reads ?v is a second read
+   \ of it, so ?v is first a lateral column and the statement writes it once.
+   s" SELECT ?s (STR(?v) AS ?p) (?v AS ?a) WHERE { VALUES ?s { t:1 t:3 t:10 t:99 } OPTIONAL { ?s t:92 ?v } OPTIONAL { ?s t:90 ?v } OPTIONAL { ?s t:91 ?v } }"
+   s" COALESCE(COALESCE(" 1
+   s" {'head':{'vars':['s','p','a']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:1'},'p':{'type':'literal','value':'urn:test:7'},'a':{'type':'uri','value':'urn:test:7'}},{'s':{'type':'uri','value':'urn:test:3'},'p':{'type':'literal','value':'urn:test:11'},'a':{'type':'uri','value':'urn:test:11'}},{'s':{'type':'uri','value':'urn:test:10'},'p':{'type':'literal','value':'urn:test:10'},'a':{'type':'uri','value':'urn:test:10'}},{'s':{'type':'uri','value':'urn:test:99'}}]}}"
+   ON-SIBLINGS
+   s" SELECT ?s ?p ?a WHERE { VALUES ?s { t:1 t:3 t:10 t:99 } OPTIONAL { ?s t:92 ?v } OPTIONAL { ?s t:90 ?v } OPTIONAL { ?s t:91 ?v } BIND(STR(?v) AS ?p) BIND(?v AS ?a) FILTER(?a != t:11 && ?p != 'urn:test:3') }"
+   s" COALESCE(COALESCE(" 1
+   s" {'head':{'vars':['s','p','a']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:1'},'p':{'type':'literal','value':'urn:test:7'},'a':{'type':'uri','value':'urn:test:7'}},{'s':{'type':'uri','value':'urn:test:10'},'p':{'type':'literal','value':'urn:test:10'},'a':{'type':'uri','value':'urn:test:10'}}]}}"
+   ON-SIBLINGS
+   \ A FILTER after a BIND that reads ?v reads it a second time.
+   s" SELECT ?s ?p WHERE { VALUES ?s { t:1 t:3 t:10 t:99 } OPTIONAL { ?s t:92 ?v } OPTIONAL { ?s t:90 ?v } OPTIONAL { ?s t:91 ?v } BIND(STR(?v) AS ?p) FILTER(?v != t:11) }"
+   s" COALESCE(COALESCE(" 1
+   s" {'head':{'vars':['s','p']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:1'},'p':{'type':'literal','value':'urn:test:7'}},{'s':{'type':'uri','value':'urn:test:10'},'p':{'type':'literal','value':'urn:test:10'}}]}}"
+   ON-SIBLINGS
+   \ ?a is read before its copy binds it, so the BIND alone reads ?v.
+   s" SELECT ?s ?p WHERE { VALUES ?s { t:1 t:3 t:10 t:99 } OPTIONAL { ?s t:92 ?v } OPTIONAL { ?s t:90 ?v } OPTIONAL { ?s t:91 ?v } BIND(STR(?v) AS ?p) BIND(STR(?a) AS ?z) BIND(?v AS ?a) }"
+   s" CROSS JOIN LATERAL (SELECT COALESCE(" 0
+   s" {'head':{'vars':['s','p']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:1'},'p':{'type':'literal','value':'urn:test:7'}},{'s':{'type':'uri','value':'urn:test:3'},'p':{'type':'literal','value':'urn:test:11'}},{'s':{'type':'uri','value':'urn:test:10'},'p':{'type':'literal','value':'urn:test:10'}},{'s':{'type':'uri','value':'urn:test:99'}}]}}"
+   ON-SIBLINGS
+   \ The enclosing level's FILTER and projection read ?v after the BIND that
+   \ reads it in the OPTIONAL.
+   s" SELECT * WHERE { VALUES ?s { t:1 t:3 t:10 t:99 } OPTIONAL { ?s t:91 ?o OPTIONAL { ?o t:92 ?v } OPTIONAL { ?s t:90 ?v } OPTIONAL { ?o t:91 ?v } BIND(STR(?v) AS ?p) } FILTER(?v != t:11) }"
+   s" COALESCE(COALESCE(" 1
+   s" {'head':{'vars':['s','o','v','p']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:1'},'o':{'type':'uri','value':'urn:test:1'},'v':{'type':'uri','value':'urn:test:7'},'p':{'type':'literal','value':'urn:test:7'}},{'s':{'type':'uri','value':'urn:test:10'},'o':{'type':'uri','value':'urn:test:10'},'v':{'type':'uri','value':'urn:test:10'},'p':{'type':'literal','value':'urn:test:10'}}]}}"
+   ON-SIBLINGS
+   \ The projection reads ?v after the BIND that reads it.
+   s" SELECT ?s ?p ?v WHERE { VALUES ?s { t:1 t:3 t:10 t:99 } OPTIONAL { ?s t:92 ?v } OPTIONAL { ?s t:90 ?v } OPTIONAL { ?s t:91 ?v } BIND(STR(?v) AS ?p) }"
+   s" COALESCE(COALESCE(" 1
+   s" {'head':{'vars':['s','p','v']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:1'},'p':{'type':'literal','value':'urn:test:7'},'v':{'type':'uri','value':'urn:test:7'}},{'s':{'type':'uri','value':'urn:test:3'},'p':{'type':'literal','value':'urn:test:11'},'v':{'type':'uri','value':'urn:test:11'}},{'s':{'type':'uri','value':'urn:test:10'},'p':{'type':'literal','value':'urn:test:10'},'v':{'type':'uri','value':'urn:test:10'}},{'s':{'type':'uri','value':'urn:test:99'}}]}}"
+   ON-SIBLINGS
+   \ A triple after the BIND meets ?v, a second read of it.
+   s" SELECT ?s ?p ?y WHERE { VALUES ?s { t:1 t:3 t:10 } OPTIONAL { ?s t:92 ?v } OPTIONAL { ?s t:90 ?v } OPTIONAL { ?s t:91 ?v } BIND(STR(?v) AS ?p) ?v t:91 ?y }"
+   s" COALESCE(COALESCE(" 1
+   s" {'head':{'vars':['s','p','y']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:3'},'p':{'type':'literal','value':'urn:test:11'},'y':{'type':'uri','value':'urn:test:11'}},{'s':{'type':'uri','value':'urn:test:10'},'p':{'type':'literal','value':'urn:test:10'},'y':{'type':'uri','value':'urn:test:10'}}]}}"
+   ON-SIBLINGS ;
 
 \ A copy of a merged value reads the stand's column of it: the stand writes
 \ the merge's two COALESCEs once, beside the two the last join tests.
@@ -3624,6 +3688,22 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    {: a:^ :}
    s" select jsonb_set(s,'{sources}',jsonb_path_query_array(s,'$.sources[6,7]'))::text from sparql_test.store(1048576) s"
    a SELECTED-STORE ;
+
+\ ?x is the class of ?o0 or ?o1, else ?s's t:80 object, else unbound; the
+\ FILTER reads it twice from a column and keeps it neither t:11 nor t:1.
+: MET-REREAD ( -- )
+   s" SELECT ?s ?x ?z WHERE { VALUES (?s ?o0) { (t:1 t:20) (t:2 t:1) (t:4 t:3) (t:40 t:20) (t:41 t:20) } OPTIONAL { ?o0 a ?x } OPTIONAL { ?s t:80 ?x } OPTIONAL { ?s a ?z FILTER(?x != t:11 && ?x != t:1) } }"
+   s" CROSS JOIN LATERAL (SELECT COALESCE("
+   s" {'head':{'vars':['s','x','z']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:1'}},{'s':{'type':'uri','value':'urn:test:2'},'x':{'type':'uri','value':'urn:test:10'},'z':{'type':'uri','value':'urn:test:10'}},{'s':{'type':'uri','value':'urn:test:4'},'x':{'type':'uri','value':'urn:test:11'}},{'s':{'type':'uri','value':'urn:test:40'},'x':{'type':'uri','value':'urn:test:1'}},{'s':{'type':'uri','value':'urn:test:41'},'x':{'type':'literal','value':'a'},'z':{'type':'uri','value':'urn:test:12'}}]}}"
+   [: KIND-TYPED-STORE ;] HOLDS-ON
+   s" SELECT ?s ?o1 ?x WHERE { VALUES (?s ?o0) { (t:1 t:20) (t:2 t:1) (t:4 t:3) (t:40 t:20) (t:41 t:20) } OPTIONAL { ?o0 a ?x } OPTIONAL { ?s a ?o1 OPTIONAL { ?s t:80 ?x } FILTER(?x != t:11 && ?x != t:1) } }"
+   s" CROSS JOIN LATERAL (SELECT COALESCE("
+   s" {'head':{'vars':['s','o1','x']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:1'}},{'s':{'type':'uri','value':'urn:test:2'},'o1':{'type':'uri','value':'urn:test:10'},'x':{'type':'uri','value':'urn:test:10'}},{'s':{'type':'uri','value':'urn:test:4'},'x':{'type':'uri','value':'urn:test:11'}},{'s':{'type':'uri','value':'urn:test:40'}},{'s':{'type':'uri','value':'urn:test:41'},'o1':{'type':'uri','value':'urn:test:12'},'x':{'type':'literal','value':'a'}}]}}"
+   [: KIND-TYPED-STORE ;] HOLDS-ON
+   s" SELECT ?s ?o1 ?x WHERE { VALUES ?s { t:1 t:2 t:4 t:40 t:41 } OPTIONAL { VALUES (?s ?o1) { (t:1 t:20) (t:2 t:1) (t:4 t:3) (t:40 t:20) (t:41 t:20) } OPTIONAL { ?o1 a ?x } OPTIONAL { ?s t:80 ?x } FILTER(?x != t:11 && ?x != t:1) } }"
+   s" CROSS JOIN LATERAL (SELECT COALESCE("
+   s" {'head':{'vars':['s','o1','x']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:1'}},{'s':{'type':'uri','value':'urn:test:2'},'o1':{'type':'uri','value':'urn:test:1'},'x':{'type':'uri','value':'urn:test:10'}},{'s':{'type':'uri','value':'urn:test:4'}},{'s':{'type':'uri','value':'urn:test:40'}},{'s':{'type':'uri','value':'urn:test:41'},'o1':{'type':'uri','value':'urn:test:20'},'x':{'type':'literal','value':'a'}}]}}"
+   [: KIND-TYPED-STORE ;] HOLDS-ON ;
 
 \ How many calls of the space-separated list the text holds.
 : HELD ( str str -- n )
@@ -6556,7 +6636,7 @@ TYPED-VARIABLE DRAWS PROP:config
    MISSING-ROWS ONE-ROW-VALUES
    SCOPE-READS SCOPE-JOINS SCOPE-TERMS
    ROWS-READS CALL-STRINGS DOLLAR-CALLS ROWS-KEYED ROW-JOINS SCOPED-COUNT ONE-EXISTS TYPED-COLUMNS DRIVEN JOINS
-   NULL-TESTS PRESENT-TESTS SHARED-ROWS MET-AGAIN COPIED-ONCE SUBJECT-ROWS FILTERS FILTER-EQUALITIES DECIDED-EQUALS DECIDED-INS
+   NULL-TESTS PRESENT-TESTS SHARED-ROWS MET-AGAIN MET-REREAD COPIED-ONCE SUBJECT-ROWS FILTERS FILTER-EQUALITIES DECIDED-EQUALS DECIDED-INS
    DECIDED-SAMETERMS DECIDED-KINDS DECIDED-STRS DECIDED-STARTS DECIDED-ENDS
    DECIDED-CONTAINS DECIDED-LOGIC ID-KINDS TEXT-KINDS NUMBER-KINDS
    GRAPHS NAMED-GRAPHS PICKED-GRAPHS OPTIONALS GUARDED-CONSTANTS UNMET-ROWS

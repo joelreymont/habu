@@ -612,6 +612,17 @@ STRUCTURE data-set DERIVE addr
    FIELD name str  \ the CTE of its terms, empty until a test reads it
 ;STRUCTURE
 
+\ What a query reads of its WHERE's solutions, in the work arena, made before
+\ the WHERE folds.
+STRUCTURE solution-reads DERIVE addr
+   FIELD conditions ^VEC:vector<n>  \ ORDER BY's
+   FIELD names ^VEC:vector<n>
+   FIELD projection ^VEC:vector<n>
+   FIELD copies ^VEC:vector<n>
+   \ What a BIND of the WHERE's top level counts as read after the WHERE.
+   FIELD after ^VEC:vector<n>
+;STRUCTURE
+
 \ An expression is written to out and reads the bindings in scope and the
 \ aggregates.
 STRUCTURE plan DERIVE addr
@@ -729,6 +740,7 @@ STRUCTURE plan DERIVE addr
    \ The OPTIONALs set aside to join after the slice, in fold order but for
    \ those that share a row, which follow the first of them.
    FIELD after-slice ^VEC:vector<^item>
+   FIELD solution-reads ^solution-reads  \ the query compiling's
    \ The kept rows' `lookup` joins, NULL-PTR until a reader of a `lookup`
    \ reads a kept row.
    FIELD joined ^VEC:vector<joined>
@@ -862,6 +874,13 @@ defer GROUP-SQL ( ^plan n ^VEC:vector<item> -- ^relation ^VEC:vector<n> )
 
 \ The folding group's pending FILTERs.
 : GROUP-FILTERS ( ^plan -- ^VEC:vector<n> ) TOP-LEVEL LEVEL-FILTERS @ ;
+
+: SET-ASIDE? ( ^plan ^item -- bool )
+   {: plan it:^ :}
+   plan PLAN-AFTER-SLICE @ {: late:^ :}
+   late VEC:COUNT 0 ?do
+      late i VEC:AT @ it = if true unloop exit then
+   loop false ;
 
 \ A record made here is read only until the word that asked for it
 \ returns; that word, or one around it, cuts the work arena back.

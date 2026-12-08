@@ -176,6 +176,103 @@ private
    {: plan fs:^ :}
    fs LEN 0 ?do plan fs i VEC:AT @ +NODE-READS loop ;
 
+\ Whether term node n reads the variable, as +TERM-READ marks it.
+: READS-VAR? ( ^plan n n -- bool )
+   {: plan node:n var:n :}
+   plan TREE node NODE-K {: kind:n :}
+   kind N-VAR = if
+      plan var BLANK-VAR? 0=
+      plan TREE node NODE-VALUE@ plan var NAME-NUMBER = and exit
+   then
+   kind N-BNODE <> if false exit then
+   plan node plan PLAN-FRAME @ FIND-IN var = ;
+
+\ How many times the nodes at and below n read the variable: once at each
+\ place +NODE-READS marks, but none in a repeated FILTER or conjunct.
+: NODE-READ-COUNT ( ^plan n n -- n )
+   {: plan top:n var:n :}
+   plan TREE {: state :}
+   0 top begin dup 0<> while
+      {: node:n :}
+      state node NODE-PARTS {: one:n two:n three:n next:n :}
+      state node REPEATED? if 0 else
+         plan node var READS-VAR? if 1+ then
+         state node ALL-COUNTED? if 1+ then
+         state node NODE-K {: kind:n :}
+         kind N-SELECT = if
+            state node QUERY-NAMES begin dup 0<> while
+               {: list:n :}
+               plan state list NODE-A@ var READS-VAR? if 1+ then
+               state list NODE-B@
+            repeat drop 0
+         else
+            kind N-ALIAS <> if plan one var RECURSE + then
+            plan two var RECURSE + plan three var RECURSE + next
+         then
+      then
+   repeat drop ;
+
+: FILTER-READ-COUNT ( ^plan ^VEC:vector<n> n -- n )
+   {: plan fs:^ var:n :}
+   0 fs LEN 0 ?do plan fs i VEC:AT @ var NODE-READ-COUNT + loop ;
+
+\ How many times the nodes fs read the value of ms k, through it or a copy
+\ of it at or after k, which reads the same SQL.
+: VALUE-READ-COUNT ( ^plan ^VEC:vector<n> ^VEC:vector<^binding> n -- n )
+   {: plan fs:^ ms:^ k:n :}
+   ms k VEC:AT @ BINDING-SQL @ {: sql:^ :}
+   0 ms VEC:COUNT k ?do
+      ms i VEC:AT @ {: m:^ :}
+      m BINDING-SQL @ sql = if plan fs m BINDING-VAR @ FILTER-READ-COUNT + then
+   loop ;
+
+\ In the work arena, r's merged values that nodes own read and nodes fs read
+\ more than once, a copy's reads counted as its value's; no copy listed.
+: REREAD-MERGES ( ^plan ^relation ^VEC:vector<n> ^VEC:vector<n>
+      -- ^VEC:vector<^binding> )
+   {: plan r:^ own:^ fs:^ :}
+   r RELATION-BINDINGS @ {: bs:^ :}
+   plan WORK-AL plan bs SEEN {: seen:^ :}
+   plan WORK-AL 0 [type] ^binding VEC:NEW {: all:^ :}
+   bs VEC:COUNT 0 ?do
+      bs i VEC:AT BINDING-VAR @ {: var:n :}
+      bs var FIND-VAR i = if
+         plan seen var LOOKUP {: m:^ :}
+         m BINDING-MERGED? if m all VEC:PUSH ! then
+      then
+   loop
+   plan WORK-AL 0 [type] ^binding VEC:NEW {: ms:^ :}
+   all VEC:COUNT 0 ?do
+      all i VEC:AT @ {: m:^ :} m BINDING-SQL @ {: sql:^ :}
+      true i 0 ?do all i VEC:AT @ BINDING-SQL @ sql <> and loop if
+         plan fs all i VALUE-READ-COUNT 1 > if
+            own fs = if true else plan own all i VALUE-READ-COUNT 0<> then
+            if m ms VEC:PUSH ! then
+         then
+      then
+   loop ms ;
+
+\ Names each of r's REREAD-MERGES; r's copies of one then read its column.
+: NAME-REREAD ( ^plan ^relation ^VEC:vector<n> ^VEC:vector<n> -- )
+   {: plan r:^ own:^ fs:^ :}
+   r RELATION-BINDINGS @ {: bs:^ :}
+   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
+   plan r own fs REREAD-MERGES {: ms:^ :}
+   plan WORK-AL 0 [type] ^binding VEC:NEW {: copies:^ :}
+   plan WORK-AL 0 [type] ^binding VEC:NEW {: of:^ :}
+   ms VEC:COUNT 0 ?do
+      ms i VEC:AT @ {: m:^ :} m BINDING-SQL @ {: sql:^ :}
+      bs VEC:COUNT 0 ?do
+         bs i VEC:AT {: b:^ :}
+         b m <> b BINDING-SQL @ sql = and if
+            b copies VEC:PUSH ! m of VEC:PUSH !
+         then
+      loop
+   loop
+   plan r ms NAME-MERGES
+   copies VEC:COUNT 0 ?do copies i VEC:AT @ of i VEC:AT @ TAKE loop
+   work mark ARENA:CUT ;
+
 : +COLUMN-READS ( ^plan ^VEC:vector<binding> -- )
    {: plan cols:^ :}
    cols LEN 0 ?do plan cols i VEC:AT BINDING-VAR @ +VAR-READ loop ;
@@ -466,19 +563,30 @@ private
    plan PLAN-LEVELS @ VEC:COUNT lm LOWER-MARKS-LEVELS !
    plan PLAN-AFTER-SLICE @ VEC:COUNT lm LOWER-MARKS-SET-ASIDE ! ;
 
-\ As NEEDED for a top level whose items no level below shares, the levels
-\ below walked once until a level is pushed or popped or an item set aside.
+\ Marks afresh what the levels below the top read, down to level low: walked
+\ once until a level is pushed or popped or an item set aside.
+: LOWER-NEEDED ( ^plan n -- )
+   {: plan low:n :}
+   plan NEW-MARKS
+   plan LOWER-KNOWN? if
+      plan PLAN-LOWER @ {: lm:^ :}
+      plan lm LOWER-MARKS-MARKS @ plan PLAN-MARKS @
+      lm LOWER-MARKS-BLANKS @ VEC:COUNT COPY-MARKS
+   else plan low +LOWER-READS plan KEEP-LOWER then ;
+
+\ As NEEDED for a top level whose items no level below shares.
 : ITEM-NEEDED ( ^plan ^item -- )
    {: plan it:^ :}
    plan STOP-LEVEL {: low:n :}
    low plan PLAN-LEVELS @ VEC:COUNT 1- = if plan it NEEDED exit then
-   plan NEW-MARKS
-   plan PLAN-LOWER @ {: lm:^ :}
-   plan LOWER-KNOWN? if
-      plan lm LOWER-MARKS-MARKS @ plan PLAN-MARKS @
-      lm LOWER-MARKS-BLANKS @ VEC:COUNT COPY-MARKS
-   else plan low +LOWER-READS plan KEEP-LOWER then
-   plan low it +TOP-READS ;
+   plan low LOWER-NEEDED plan low it +TOP-READS ;
+
+\ Whether marks m hold every name read, or the name numbered k read at their
+\ depth.
+: NAME-MARKED? ( ^marks n -- bool )
+   {: m:^ k:n :}
+   m MARKS-ALL @ if true exit then
+   m MARKS-NAMES @ k + c@ m MARKS-DEPTH @ = ;
 
 \ Whether the variable is read after the CTE point NEEDED marked; a
 \ fresh one is until it is settled.
@@ -487,8 +595,16 @@ private
    plan PLAN-FRESH @ var INDEXED? if true exit then
    plan PLAN-MARKS @ {: m:^ :}
    plan var BLANK-VAR? if m MARKS-BLANKS @ var + c@ 0<> exit then
-   m MARKS-ALL @ if true exit then
-   m MARKS-NAMES @ plan var NAME-NUMBER + c@ m MARKS-DEPTH @ = ;
+   m plan var NAME-NUMBER NAME-MARKED? ;
+
+\ Whether the levels below the top one read the variable.
+: READ-BELOW? ( ^plan n -- bool )
+   {: plan var:n :}
+   plan STOP-LEVEL {: low:n :}
+   low plan PLAN-LEVELS @ VEC:COUNT 1- = if false exit then
+   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
+   plan low LOWER-NEEDED plan var LIVE?
+   work mark ARENA:CUT ;
 
 : DROP-DEAD ( ^plan ^relation -- )
    {: plan r:^ :}

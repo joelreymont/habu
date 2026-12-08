@@ -404,24 +404,38 @@ STRUCTURE order-key DERIVE addr
    true plan TREE dup m NODE-A@
    [: [: plan r rot CONSTANT-VAR? ;] SAME-LEAF ;] WALK ;
 
-\ List n's ORDER BY keys over r. An expression an earlier key sorts by adds
-\ none: rows that tie on that key hold one value for it. Nor does a constant.
-: CONDITION-KEYS ( ^plan ^relation n -- ^VEC:vector<order-key> )
-   {: plan r:^ list:n :}
+\ List n's ORDER BY conditions but those an earlier one sorts by: rows that
+\ tie on that key hold one value for it.
+: ORDER-CONDITIONS ( ^plan n -- ^VEC:vector<n> )
+   {: plan list:n :}
+   plan AL 0 [type] n VEC:NEW {: ms:^ :}
+   list 0= if ms exit then
    plan TREE {: state :}
-   plan AL 0 [type] order-key VEC:NEW {: keys:^ :}
    plan list NEW-SEEN {: seen:^ :}
-   plan PLAN-NODE @ {: was:n :}
    list begin dup 0<> while
       {: each:n :} state each NODE-A@ {: m:n :}
-      plan seen m NEW-KEY? if
-         plan r m CONSTANT-ORDER? 0= if
-            m plan PLAN-NODE !
-            plan NEW-SQL {: v:^ :} plan v r m +ORDER-TERM
-            keys v plan r m DIRECTION$ +ORDER-KEY
-         then
-      then state each NODE-B@
-   repeat drop  was plan PLAN-NODE !  keys ;
+      plan seen m NEW-KEY? if m ms VEC:PUSH ! then state each NODE-B@
+   repeat drop ms ;
+
+\ ORDER-CONDITIONS ms, less in place those that do not sort r: a constant
+\ adds no key.
+: KEY-CONDITIONS ( ^plan ^relation ^VEC:vector<n> -- ^VEC:vector<n> )
+   {: plan r:^ ms:^ :}
+   0 ms VEC:COUNT 0 ?do
+      ms i VEC:AT @ {: m:n :}
+      plan r m CONSTANT-ORDER? 0= if m over ms swap VEC:AT ! 1+ then
+   loop ms swap VEC:RESIZE ms ;
+
+\ The keys of ORDER BY conditions ms over r.
+: CONDITION-KEYS ( ^plan ^relation ^VEC:vector<n> -- ^VEC:vector<order-key> )
+   {: plan r:^ ms:^ :}
+   plan AL 0 [type] order-key VEC:NEW {: keys:^ :}
+   plan PLAN-NODE @ {: was:n :}
+   ms VEC:COUNT 0 ?do
+      ms i VEC:AT @ {: m:n :} m plan PLAN-NODE !
+      plan NEW-SQL {: v:^ :} plan v r m +ORDER-TERM
+      keys v plan r m DIRECTION$ +ORDER-KEY
+   loop  was plan PLAN-NODE !  keys ;
 
 \ Whether ORDER BY's keys over r, bare and ascending, lead r's grouping
 \ columns in order.

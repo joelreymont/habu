@@ -8,8 +8,11 @@
 \ column's keys in its set, JSONB `=` between terms. A maybe binding
 \ meets also where either is NULL, and the variable is then the first
 \ bound of the two, their COALESCE: a merged value. One that a meeting would
-\ merge again is first a column, `CROSS JOIN LATERAL (SELECT COALESCE(..) AS
-\ vK OFFSET 0)`, so k meetings of a variable write k values, not k squared.
+\ merge again, or that a group's or an OPTIONAL's FILTERs, a BIND together
+\ with what reads it after the BIND, or the projection with ORDER BY's keys
+\ read more than once, is first a column,
+\ `CROSS JOIN LATERAL (SELECT COALESCE(..) AS vK OFFSET 0)`, so k meetings
+\ of a variable write k values, not k squared, and k reads one.
 \ A native COALESCE of two unmerged values stays as it is: the planner reads
 \ its columns, and the one merging it is named. Each condition is written
 \ once, a volatile one (RAND, UUID, STRUUID) at each writing.

@@ -6716,7 +6716,8 @@ HEAVY-SLICE-READ
    q s"  OPTIONAL { ?s <zen:has> ?v } OPTIONAL { ?s <zen:of> ?x" k HEAVY-REPEAT
    q s"  }" k 1+ HEAVY-REPEAT ;
 
-\ A variable many OPTIONALs bind is written once for each.
+\ A variable k OPTIONALs bind is written k times; a merged value FILTERs, a
+\ BIND or the projection read twice is written once, by a lateral or a stand.
 : TEST-MET-AGAIN ( ^ARENA:arena -- ) {: arena:^ :}
    arena ARENA:ALLOCATOR {: al:^ :}
    al 0 [type] u8 VEC:NEW {: file:^ :}
@@ -6730,6 +6731,64 @@ HEAVY-SLICE-READ
    text VEC:BYTES kf VEC:BYTES arena SCOPED-READ {: guarded:^ :}
    al 0 [type] u8 VEC:NEW {: q:^ :}
    al 0 [type] u8 VEC:NEW {: sql:^ :}
+   s" a merged value a FILTER reads twice is a lateral column" T-LABEL
+   s\" PREFIX zen: <zen:>\nSELECT * WHERE { ?s zen:has ?o0 OPTIONAL { ?o0 zen:of ?x } FILTER EXISTS { ?o0 zen:has ?y OPTIONAL { ?y zen:of ?x } FILTER(?x != 1 && ?x != 2) } }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES {: two:str :}
+   two s" CROSS JOIN LATERAL (SELECT COALESCE(COALESCE(" STR:COUNT-SUB 1 T=
+   two s" COALESCE(COALESCE(" STR:COUNT-SUB 1 T=
+   two s" NOT sparql.equal(t5.v2,$" STR:COUNT-SUB 2 T=
+   s" and one it reads once, though repeated, stays as it is" T-LABEL
+   s\" PREFIX zen: <zen:>\nSELECT * WHERE { ?s zen:has ?o0 OPTIONAL { ?o0 zen:of ?x } FILTER EXISTS { ?o0 zen:has ?y OPTIONAL { ?y zen:of ?x } FILTER(?x != 1 && ?x != 1) } }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES {: one:str :}
+   one s" CROSS JOIN LATERAL" STR:COUNT-SUB 0 T=
+   one s" NOT sparql.equal(COALESCE(COALESCE(" STR:COUNT-SUB 1 T=
+   s" a merged value an OPTIONAL's FILTER reads twice is a lateral column" T-LABEL
+   s\" PREFIX zen: <zen:>\nSELECT * WHERE { ?s zen:has ?o0 OPTIONAL { ?o0 zen:of ?x } OPTIONAL { ?s zen:of ?x } OPTIONAL { ?s zen:has ?z FILTER(?x != 1 && ?x != 2) } }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES s" COALESCE(COALESCE(" STR:COUNT-SUB 1 T=
+   s" a value an OPTIONAL's meeting merges and its FILTER reads twice is a lateral column" T-LABEL
+   s\" PREFIX zen: <zen:>\nSELECT * WHERE { ?s zen:has ?o0 OPTIONAL { ?o0 zen:of ?x } OPTIONAL { ?s zen:has ?o1 OPTIONAL { ?o1 zen:of ?x } FILTER(?x != 1 && ?x != 2) } }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES s" CROSS JOIN LATERAL (SELECT COALESCE(COALESCE(" STR:COUNT-SUB 1 T=
+   s" a value an OPTIONAL's group merges and its FILTER reads twice is a lateral column" T-LABEL
+   s\" PREFIX zen: <zen:>\nSELECT * WHERE { ?s zen:has ?o0 OPTIONAL { ?s zen:has ?o1 OPTIONAL { ?o1 zen:of ?x } OPTIONAL { ?s zen:of ?x } FILTER(?x != 1 && ?x != 2) } }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES {: own:str :}
+   own s" CROSS JOIN LATERAL (SELECT COALESCE(COALESCE(" STR:COUNT-SUB 1 T=
+   own s" COALESCE(COALESCE(" STR:COUNT-SUB 1 T=
+   s" a merged value a BIND reads twice is a lateral column" T-LABEL
+   s\" PREFIX zen: <zen:>\nSELECT ?s ?y WHERE { ?s zen:has ?o0 OPTIONAL { ?o0 zen:of ?x } OPTIONAL { ?s zen:of ?x } BIND(?x + ?x AS ?y) }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES s" COALESCE(COALESCE(" STR:COUNT-SUB 1 T=
+   s" a merged value a SELECT expression reads twice is a lateral column" T-LABEL
+   s\" PREFIX zen: <zen:>\nSELECT ?s (?x + ?x AS ?y) WHERE { ?s zen:has ?o0 OPTIONAL { ?o0 zen:of ?x } OPTIONAL { ?s zen:of ?x } }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES s" COALESCE(COALESCE(" STR:COUNT-SUB 1 T=
+   s" a merged value two ORDER BY keys read is a lateral column" T-LABEL
+   s\" PREFIX zen: <zen:>\nSELECT ?s WHERE { ?s zen:has ?o0 OPTIONAL { ?o0 zen:of ?x } OPTIONAL { ?s zen:of ?x } } ORDER BY (?x + 1) (?x + 2)"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES s" COALESCE(COALESCE(" STR:COUNT-SUB 1 T=
+   s" a merged value the projection and an ORDER BY key read is a lateral column" T-LABEL
+   s\" PREFIX zen: <zen:>\nSELECT ?s ?x WHERE { ?s zen:has ?o0 OPTIONAL { ?o0 zen:of ?x } OPTIONAL { ?s zen:of ?x } } ORDER BY (?x + 1)"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES s" COALESCE(COALESCE(" STR:COUNT-SUB 1 T=
+   s" a read of a merged value's copy reads the value's lateral column" T-LABEL
+   s\" PREFIX zen: <zen:>\nSELECT ?s ?y WHERE { ?s zen:has ?o0 OPTIONAL { ?o0 zen:of ?x } OPTIONAL { ?s zen:of ?x } BIND(?x AS ?a) BIND(?x + ?a AS ?y) }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES s" COALESCE(COALESCE(" STR:COUNT-SUB 1 T=
+   s" a merged value a stand writes once is no lateral column" T-LABEL
+   s\" PREFIX zen: <zen:>\nSELECT ?s ?y WHERE { ?s zen:has ?o0 OPTIONAL { ?o0 zen:of ?x } OPTIONAL { ?s zen:of ?x } BIND(CONCAT(STR(?x), STR(?x)) AS ?y) }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES {: bound:str :}
+   bound s" CROSS JOIN LATERAL (SELECT COALESCE(" STR:COUNT-SUB 0 T=
+   bound s" COALESCE(COALESCE(" STR:COUNT-SUB 1 T=
+   s\" PREFIX zen: <zen:>\nSELECT ?s (CONCAT(STR(?x), STR(?x)) AS ?y) WHERE { ?s zen:has ?o0 OPTIONAL { ?o0 zen:of ?x } OPTIONAL { ?s zen:of ?x } }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES {: selected:str :}
+   selected s" CROSS JOIN LATERAL (SELECT COALESCE(" STR:COUNT-SUB 0 T=
+   selected s" COALESCE(COALESCE(" STR:COUNT-SUB 1 T=
    s" met again guarded" guarded q sql [: HEAVY-MET ;] HEAVY-FAMILY
    8 s" siblings grow linearly" store q sql [: HEAVY-MET ;] HEAVY-LINEAR
    8 s" guarded siblings grow linearly" guarded q sql [: HEAVY-MET ;]

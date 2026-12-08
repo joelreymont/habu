@@ -18,7 +18,11 @@
 \ OPTIONAL's FILTERs, a MINUS is a correlated NOT EXISTS. A merged value of
 \ the bindings so far that the item binds maybe, or that an OPTIONAL binds,
 \ is named before the item joins; so is one an EXISTS's substitution merges
-\ that the group's FILTERs read, which each of its lookups merges again. An
+\ that the group's FILTERs read, which each of its lookups merges again, and
+\ one an OPTIONAL's FILTERs read more than once. A value an OPTIONAL's
+\ group or meeting merges that its FILTERs read more than once is named on
+\ its side of the LEFT JOIN, by a lateral reading the bindings so far on the
+\ left: the ON tests the FILTERs only on the rows the group matched. An
 \ OPTIONAL whose group is one triple ?s p ?o, no path and no FILTER, whose
 \ subject the bindings so far read a row of by the unique subject slot the
 \ triple reads, p a constant at a term and ?o a variable they do not bind,
@@ -290,30 +294,60 @@ private
    plan u WRITE-WHOLE plan u SUBSELECT drop
    work mark ARENA:CUT ;
 
-\ The FROM of an OPTIONAL's group that joins as it is, the values its
-\ meeting with r merges again named on it.
-: MET-FROM ( ^plan ^item ^relation -- ^rel )
-   {: plan it:^ r:^ :}
-   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
+\ Names list's merged values on u, the OPTIONAL's side of the LEFT JOIN,
+\ which is made of t in the work arena when none and list holds any.
+: MET-FROM ( ^plan ^item ^rel str nullable<relation> ^VEC:vector<^binding>
+      -- nullable<relation> )
+   {: plan it:^ t:^ alias:str u list:^ :}
+   list VEC:COUNT 0= if u exit then
+   u MATCH nullable
+      none OF
+         plan NEW-SQL {: from:^ :}
+         alias STR:LEN 0= if from t +REL else t from alias +AS-OF then
+         plan WORK-AL from it ITEM-WHERE @ it ITEM-COLUMNS @ RELATION-IN
+      ENDOF
+      some OF ENDOF
+   ;MATCH {: side:^ :}
+   plan side list NAME-MERGES side NULLABLE:SOME ;
+
+\ The merged values of scope that the OPTIONAL's FILTERs read more than once,
+\ of its variables bs binds, or with own does not; in the work arena.
+: SEEN-MERGES ( ^plan ^item ^VEC:vector<binding> ^VEC:vector<binding> bool
+      -- ^VEC:vector<^binding> )
+   {: plan it:^ bs:^ scope:^ own:bool :}
    it ITEM-COLUMNS @ {: cols:^ :}
-   plan cols r RELATION-BINDINGS @ false MERGED-AGAIN {: list:^ :}
-   list VEC:COUNT 0= if it ITEM-TABLE @ else
-      plan NEW-SQL {: from:^ :} from it ITEM-TABLE @ +REL
-      plan WORK-AL from it ITEM-WHERE @ cols RELATION-IN {: u:^ :}
-      plan u list NAME-MERGES  plan u JOINED-TABLE
-   then work mark ARENA:CUT ;
+   plan WORK-AL 0 [type] ^binding VEC:NEW {: ms:^ :}
+   scope VEC:COUNT 0 ?do
+      scope i VEC:AT {: b:^ :} b BINDING-VAR @ {: var:n :}
+      b BINDING-MERGED? if
+         scope var FIND-VAR i =  bs var FIND-VAR -1 > own xor and
+         cols var FIND-VAR -1 > and if
+            plan it ITEM-FILTERS @ var FILTER-READ-COUNT 1 >
+            if b ms VEC:PUSH ! then
+         then
+      then
+   loop ms ;
 
 \ Appends the OPTIONAL's table to r's FROM, its columns meeting r's bindings
 \ in on: a group's FROM as it is, its WHERE in on, else a derived table.
 : +OPTIONAL-TABLE ( ^plan ^item ^relation ^clause -- ^VEC:vector<binding> )
    {: plan it:^ r:^ on:^ :}
    it ITEM-WHERE @ {: where:^ :} it ITEM-COLUMNS @ {: cols:^ :}
-   r RELATION-FROM @ {: from:^ :}
+   r RELATION-FROM @ {: from:^ :} r RELATION-BINDINGS @ {: bs:^ :}
    it ITEM-BRANCHES @ NULL-PTR = where NULL-PTR <> and {: view:bool :}
-   view if from plan it r MET-FROM +REL
-   else plan plan plan it SIDE-TABLE from +AS cols RELABEL then
+   view if it ITEM-TABLE @ s" " else plan it SIDE-TABLE plan NEXT-ALIAS then
+   {: t:^ alias:str :}
+   view 0= if plan alias cols RELABEL then
+   plan it t alias NULLABLE:NONE plan cols bs false MERGED-AGAIN MET-FROM
+   {: met :}
+   plan it t alias met plan it bs cols true SEEN-MERGES MET-FROM {: own :}
    \ Before ADOPT-ALL, which consumes a list longer than the scope.
-   plan it r RELATION-BINDINGS @ FILTER-SCOPE {: seen:^ :}
+   plan it bs FILTER-SCOPE {: seen:^ :}
+   plan it t alias own plan it bs seen false SEEN-MERGES MET-FROM {: u :}
+   u MATCH nullable
+      none OF view if from t +REL else t from alias +AS-OF then ENDOF
+      some OF {: side:^ :} from plan side JOINED-TABLE +REL ENDOF
+   ;MATCH
    plan r cols on ADOPT-ALL
    view if plan on where ABSORB then seen ;
 
@@ -327,6 +361,7 @@ private
       plan plan TEXTS s" (SELECT)" TEXT-REL from +AS drop
    then
    plan r it ITEM-COLUMNS @ true NAME-MET
+   plan r it ITEM-FILTERS @ dup NAME-REREAD
    r s"  LEFT JOIN " +JOIN
    \ on is read only until the ON is written: outside any region it goes in
    \ one of its own, inside one in AL, as r's bindings grow while on is live.
@@ -1363,13 +1398,6 @@ STRUCTURE unshared DERIVE addr FIELD var n FIELD terms ^n ;STRUCTURE
    g RELATION-JOINED? if plan g JOINED-TABLE it ITEM-TABLE ! then
    false g RELATION-UNFOLDED!  NULL-PTR it ITEM-UNFOLDED ! ;
 
-: SET-ASIDE? ( ^plan ^item -- bool )
-   {: plan it:^ :}
-   plan PLAN-AFTER-SLICE @ {: late:^ :}
-   late VEC:COUNT 0 ?do
-      late i VEC:AT @ it = if true unloop exit then
-   loop false ;
-
 : SET-ASIDE ( ^plan ^VEC:vector<^item> -- )
    {: plan ss:^ :}
    plan PLAN-AFTER-SLICE @ {: late:^ :}
@@ -1401,7 +1429,7 @@ STRUCTURE unshared DERIVE addr FIELD var n FIELD terms ^n ;STRUCTURE
    k KIND-OPTIONAL KIND-EQ if plan items at r FOLD-OPTIONAL exit then
    k KIND-MINUS KIND-EQ if plan it r MINUS-STEP true exit then
    k KIND-BIND KIND-EQ if
-      plan it r it ITEM-NODE @ filters ext +ALIAS
+      plan it r it ITEM-NODE @ filters INDEXES ext +ALIAS
    then true ;
 
 \ Folds the items run by run: joins commute, but a left join, a minus or an

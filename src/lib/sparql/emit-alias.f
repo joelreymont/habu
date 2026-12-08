@@ -306,6 +306,17 @@ STRUCTURE extension DERIVE addr
    {: kept:bool :}
    work mark ARENA:CUT kept ;
 
+\ READ-AFTER? of the variable of node n without making it: one not yet made is
+\ bound nowhere, so read after where its name is marked read.
+: NAME-READ-AFTER? ( ^plan ^item n -- bool )
+   {: plan it:^ node:n :}
+   plan node plan PLAN-FRAME @ FIND-IN {: var:n :}
+   var 0< 0= if plan it var READ-AFTER? exit then
+   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
+   plan it ITEM-NEEDED
+   plan PLAN-MARKS @ plan TREE node NODE-VALUE@ NAME-MARKED?
+   work mark ARENA:CUT ;
+
 \ The bytes a read of each part of the spread that is no bare column
 \ writes and copies, 0 for no spread.
 : PART-BYTES ( ^plan ^spread -- n )
@@ -417,10 +428,89 @@ STRUCTURE extension DERIVE addr
    state leaf AGGREGATE-CALL? if found 0 exit then
    found state leaf EXISTS-LEAF ;
 
+\ Whether the variable of BIND item x, after it, is read after x as of x's
+\ fold: the items from it up to x count folded, an OPTIONAL set aside not.
+: READ-AFTER-FOLD? ( ^plan ^item ^item -- bool )
+   {: plan it:^ x:^ :}
+   plan TOP-LEVEL LEVEL-ITEMS @ {: items:^ :}
+   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
+   plan WORK-AL 0 [type] ^item VEC:NEW {: flips:^ :}
+   false items VEC:COUNT 0 ?do
+      items i VEC:AT {: y:^ :}
+      y x = if drop false else y it = or then
+      dup y ITEM-FOLDED @ 0= and if
+         plan y SET-ASIDE? 0= if y flips VEC:PUSH ! true y ITEM-FOLDED ! then
+      then
+   loop drop
+   plan x plan TREE x ITEM-NODE @ NODE-B@ NAME-READ-AFTER?
+   flips VEC:COUNT 0 ?do false flips i VEC:AT @ ITEM-FOLDED ! loop
+   work mark ARENA:CUT ;
+
+\ A node at or below n that reads the variable, as READS-VAR? asks, else 0.
+: READING-NODE ( ^plan n n -- n )
+   {: plan top:n var:n :}
+   plan TREE {: state :}
+   top begin dup 0<> while
+      {: node:n :}
+      plan node var READS-VAR? if node exit then
+      state node NODE-PARTS {: one:n two:n three:n next:n :}
+      plan one var RECURSE dup 0<> if exit then drop
+      plan two var RECURSE dup 0<> if exit then drop
+      plan three var RECURSE dup 0<> if exit then drop
+      next
+   repeat ;
+
+\ In the work arena, node value and what the folding level reads after BIND item
+\ it; the solution reads at the WHERE's top, else value's reads also read below.
+: BIND-READS ( ^plan ^item ^relation n -- ^VEC:vector<n> )
+   {: plan it:^ r:^ value:n :}
+   plan TREE {: state :}
+   plan TOP-LEVEL LEVEL-ITEMS @ {: items:^ :}
+   plan WORK-AL 1 [type] n VEC:NEW {: out:^ :} value out 0 VEC:AT !
+   items VEC:COUNT 0 ?do
+      items i VEC:AT {: x:^ :}
+      x ITEM-KIND @ {: k:kind :} x ITEM-NODE @ {: node:n :}
+      x it = x ITEM-FOLDED @ or 0= if
+         k KIND-BIND KIND-EQ if
+            plan it x READ-AFTER-FOLD? if
+               state node NODE-A@ out VEC:PUSH !
+            then
+         else k KIND-PATH KIND-EQ if
+            state node NODE-A@ out VEC:PUSH !
+            state node NODE-C@ out VEC:PUSH !
+         else
+            x ITEM-COLUMNS @ {: cols:^ :}
+            cols LEN 0 ?do
+               plan value cols i VEC:AT BINDING-VAR @ READING-NODE {: at:n :}
+               at 0<> if at out VEC:PUSH ! then
+            loop
+            k KIND-OPTIONAL KIND-EQ if
+               x ITEM-FILTERS @ {: fs:^ :}
+               fs VEC:COUNT 0 ?do fs i VEC:AT @ out VEC:PUSH ! loop
+            then
+         then then
+      then
+   loop
+   plan GROUP-FILTERS {: fs:^ :}
+   fs VEC:COUNT 0 ?do fs i VEC:AT @ out VEC:PUSH ! loop
+   plan PLAN-LEVELS @ {: ls:^ :}
+   ls ls VEC:COUNT 2 - VEC:AT LEVEL-KIND @ EDGE-SELECT EDGE-EQ if
+      plan PLAN-SOLUTION-READS @ SOLUTION-READS-AFTER @ {: as:^ :}
+      as VEC:COUNT 0 ?do as i VEC:AT @ out VEC:PUSH ! loop
+   else
+      r RELATION-BINDINGS @ {: bs:^ :}
+      bs VEC:COUNT 0 ?do
+         bs i VEC:AT BINDING-VAR @ {: var:n :}
+         plan value var READING-NODE {: at:n :}
+         at 0<> if plan var READ-BELOW? if at out VEC:PUSH ! then then
+      loop
+   then out ;
+
 \ Binds ?x of `(e AS ?x)` or BIND(e AS ?x), item it, in r if read after it; one
 \ lateral's columns cannot read each other, so e reading the open one closes it.
-: +ALIAS ( ^plan ^item ^relation n ^VEC:vector<n> ^extension -- )
-   {: plan it:^ r:^ e:n filters:^ ext:^ :}
+: +ALIAS ( ^plan ^item ^relation n ^VEC:vector<n> ^VEC:vector<n> ^extension
+      -- )
+   {: plan it:^ r:^ e:n filters:^ reads:^ ext:^ :}
    plan TREE {: state :}
    plan state e NODE-B@ VAR {: var:n :}
    state e NODE-A@ {: value:n :}
@@ -457,7 +547,12 @@ STRUCTURE extension DERIVE addr
    rereads if plan r ext var value +VARIABLE if
       enclosing plan PLAN-ROW ! exit
    then then
+   \ After the stand, whose bindings are columns, not merged values: a value
+   \ named before it would be a lateral the stand alone reads.
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
+   plan WORK-AL 1 [type] n VEC:NEW {: own:^ :} value own 0 VEC:AT !
+   grouped if reads else plan it r value BIND-READS then {: fs:^ :}
+   plan r own fs NAME-REREAD
    plan r value VALUE-OVER
    volatile builds or 0= ext VOLATILE-PENDING? and if
       plan over WIDE? if
