@@ -237,8 +237,10 @@ private
    bs VEC:COUNT 0 ?do
       bs i VEC:AT BINDING-VAR @ {: var:n :}
       bs var FIND-VAR i = if
-         plan seen var LOOKUP {: m:^ :}
-         m BINDING-MERGED? if m all VEC:PUSH ! then
+         plan seen NULLABLE:SOME var LOOKUP MATCH nullable
+            none OF ENDOF
+            some OF {: m:^ :} m BINDING-MERGED? if m all VEC:PUSH ! then ENDOF
+         ;MATCH
       then
    loop
    plan WORK-AL 0 [type] ^binding VEC:NEW {: ms:^ :}
