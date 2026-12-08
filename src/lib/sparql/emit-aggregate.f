@@ -744,11 +744,20 @@ STRUCTURE order-key DERIVE addr
 
 \ Appends `SELECT` g's columns and the aggregates `FROM` r, grouped by
 \ keys; without one, no solution is one group, or none where some is true.
+\ Where semi, +BRANCH-KEYS' semi key, keys are empty and g's FROM holds the
+\ rows, those where EXISTS finds a row of r that meets g's WHERE.
 : +GROUPED-SELECT ( ^plan ^rel ^relation ^relation
-      ^rel bool bool -- )
-   {: plan out:^ r:^ g:^ keys:^ some:bool named:bool :}
+      ^rel bool bool bool -- )
+   {: plan out:^ r:^ g:^ keys:^ some:bool named:bool semi:bool :}
    plan out g named +SELECT-AS
    plan out g RELATION-BINDINGS @ VEC:COUNT 0<> named +AGGREGATE-COLUMNS
+   semi if
+      out g +FROM-OF out s"  WHERE EXISTS (SELECT" +TEXT out r +FROM-OF
+      out s"  WHERE " +TEXT plan out g RELATION-WHERE @ +CLAUSE
+      r RELATION-WHERE @ {: c:^ :}
+      c CLAUSE-EMPTY? 0= if out s"  AND " +SQL plan out c +CLAUSE then
+      out s" )" +TEXT exit
+   then
    plan out r +FROM-WHERE
    keys EMPTY? 0= if out s"  GROUP BY " +TEXT out keys +REL exit then
    some if out s"  HAVING count(*)>0" +TEXT then ;
@@ -942,7 +951,7 @@ STRUCTURE order-key DERIVE addr
    plan keys g +KEY-COLUMNS
    g RELATION-FROM @ {: from:^ :}
    from s" (" +TEXT
-   plan from r g keys plan TREE query GROUP-BY-NODE 0<> true
+   plan from r g keys plan TREE query GROUP-BY-NODE 0<> true false
    +GROUPED-SELECT
    plan from g CLOSE-GROUPS ;
 

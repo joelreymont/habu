@@ -4244,6 +4244,33 @@ HEAVY-SLICE-READ
    a s" GROUP BY t1.pid)" STR:COUNT-SUB 1 T=
    a s" (SELECT a.label FROM t.pl AS a WHERE a.id = t1.pid)" STR:COUNT-SUB 1 T= ;
 
+\ LOOKUP-STORE with its p slot `notnull`.
+: LOOKUP-NOTNULL-STORE ( ^ALLOC:allocator -- str ) {: al:^ :}
+   al 0 [type] u8 VEC:NEW {: out:^ :}
+   LOOKUP-STORE s\" \"p\": {\"col\": \"label\", \"shape\": \"id\", \"key\""
+   s\" \"p\": {\"col\": \"label\", \"shape\": \"id\", \"notnull\": true, \"key\""
+   out PAIR-REPLACE out VEC:BYTES ;
+
+\ With no aggregate, a lookup-keyed slot as the only key reads the lookup's
+\ rows some solution keys, by EXISTS, where the slot is `notnull`; a slot
+\ whose lookup can miss its key groups on the key.
+: TEST-LOOKUP-SEMI ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   s" a notnull lookup slot as the only key reads the lookup by EXISTS"
+   T-LABEL
+   s" SELECT DISTINCT ?p WHERE { ?s ?p ?o }" al LOOKUP-NOTNULL-STORE al PAIR-SQL
+   {: semi:str :}
+   semi s" (SELECT a.label AS v1 FROM t.pl AS a WHERE EXISTS (SELECT FROM t.f AS t1 "
+   STR:COUNT-SUB 1 T=
+   semi s"  WHERE t1.pid = a.id AND t1.s IS NOT NULL AND t1.o IS NOT NULL)) AS t2"
+   STR:COUNT-SUB 1 T=
+   semi s" GROUP BY t1.pid" STR:COUNT-SUB 0 T=
+   s" a lookup slot that may miss its key groups on the key" T-LABEL
+   s" SELECT DISTINCT ?p WHERE { ?s ?p ?o }" LOOKUP-STORE al PAIR-SQL
+   {: grouped:str :}
+   grouped s" GROUP BY t1.pid) AS t2" STR:COUNT-SUB 1 T=
+   grouped s" EXISTS (" STR:COUNT-SUB 0 T= ;
+
 \ LOOKUP-STORE with a unique subject and its o slot keyed on column oid,
 \ its value column label of t.ol's row whose id is oid.
 : LOOKUP-BOTH-STORE ( -- str )
@@ -7728,6 +7755,7 @@ HEAVY-SLICE-READ
    [: TEST-WALK-FUSED ;] ARENA:WITH [: TEST-STEP-SHAPES ;] ARENA:WITH
    [: TEST-PATH-UNREAD ;] ARENA:WITH [: TEST-UNION-FLAT ;] ARENA:WITH
    [: TEST-LOOKUP-OPTIONAL ;] ARENA:WITH [: TEST-LOOKUP-JOIN ;] ARENA:WITH
+   [: TEST-LOOKUP-SEMI ;] ARENA:WITH
    [: TEST-ROW-OPTIONAL ;] ARENA:WITH
    [: TEST-ROW-PATTERN ;] ARENA:WITH
    [: TEST-LOOKUP-PRESENT ;] ARENA:WITH [: TEST-LOOKUP-WALK ;] ARENA:WITH

@@ -29,7 +29,11 @@
 \ doubles one by one, so regrouping changes their answer, and DISTINCT meets
 \ across branches: those group the whole union. A partial grouped on a keyed
 \ slot whose key has a `lookup` groups on the key column and reads the slot's
-\ value from the lookup once per group; keys of one value regroup. A union
+\ value from the lookup once per group; keys of one value regroup. With no
+\ aggregate, such a slot as a partial's only key whose slot is `notnull`
+\ reads the lookup's rows whose key some solution holds, by EXISTS: every
+\ row of `from` then holds the key and the lookup its one row, so each key
+\ of a solution is one of those rows, the group's value its column. A union
 \ that would split, or a query grouped whole, regroups such partials instead.
 
 require src/lib/map.f
@@ -116,13 +120,22 @@ STRUCTURE keyed DERIVE addr
    c NULLABLE:SOME g BINDING-SPREAD ! ;
 
 \ Appends k's key ky's column to keys; g reads the slot's value from that
-\ column as g presents it, in each of its parts where g has a spread.
-: +KEY-GROUP ( ^plan ^rel ^binding ^key ^binding -- )
-   {: plan keys:^ k:^ ky:^ g:^ :}
+\ column as g presents it, in each of its parts where g has a spread. Where
+\ semi, keys gets nothing: gb reads the lookup's F2 as a, where its c2 is
+\ ky's column, and g the value as a's column.
+: +KEY-GROUP ( ^plan ^rel ^binding ^key ^binding ^relation bool -- )
+   {: plan keys:^ k:^ ky:^ g:^ gb:^ semi:bool :}
    k BINDING-ALIAS @ {: alias:str :}
-   plan keys ky alias +KEY-COL
    plan NEW-SQL {: probe:^ :}
-   plan probe ky alias +LOOKUP-SQL
+   semi if
+      plan NEW-SQL {: f:^ :} ky KEY-LOOKUP-HEAD @ {: h:n :}
+      h 0< if f ky KEY-FROM @ +TEXT else plan f h +HEAD then
+      f s"  AS a" +SQL f gb RELATION-FROM !
+      plan NEW-SQL {: on:^ :} plan on ky alias +KEY-COL
+      on s"  = a." +SQL on ky KEY-ON @ +SQL
+      plan NEW-CLAUSE {: w:^ :} plan w on false +TESTED w gb RELATION-WHERE !
+      probe s" a." +SQL probe ky KEY-SLOT-COL @ +SQL
+   else plan keys ky alias +KEY-COL plan probe ky alias +LOOKUP-SQL then
    plan WORK-AL [type] binding ALLOC:NEW {: p:^ :}
    p k BINDING-VAR @ k BINDING-SHAPE @ probe s" " SET-BINDING
    g BINDING-SPREAD @ MATCH nullable
@@ -134,25 +147,34 @@ STRUCTURE keyed DERIVE addr
    v g false SET-SQL ;
 
 \ Appends gb's keys by BRANCH-KEY; by-key, a slot whose key has a
-\ `lookup` by +KEY-GROUP.
-: +BRANCH-KEYS ( ^plan ^rel ^relation ^relation bool -- )
+\ `lookup` by +KEY-GROUP, semi where it is the only key, its slot
+\ `notnull`, and the plan has no aggregate. Answers whether semi.
+: +BRANCH-KEYS ( ^plan ^rel ^relation ^relation bool -- bool )
    {: plan keys:^ b:^ gb:^ by-key:bool :}
    gb RELATION-BINDINGS @ {: gs:^ :}
-   gs VEC:COUNT 0 ?do
+   keys EMPTY? gs VEC:COUNT 1 = and plan PLAN-AGGREGATES @ VEC:COUNT 0= and
+   {: alone:bool :}
+   false gs VEC:COUNT 0 ?do
       keys s" ," +SEP
       gs i VEC:AT {: g:^ :} b g BRANCH-KEY {: k:^ :}
       by-key if k BINDING-KEY@ LOOKUP-OF else NULLABLE:NONE then
       MATCH nullable
          none OF plan keys k +KEY-VALUES ENDOF
-         some OF {: ky:^ :} plan keys k ky g +KEY-GROUP ENDOF
+         some OF {: ky:^ :}
+            k BINDING-SLOT @ MATCH nullable
+               none OF false ENDOF
+               some OF SLOT-NOTNULL? ENDOF
+            ;MATCH alone and {: semi:bool :}
+            plan keys k ky g gb semi +KEY-GROUP semi or
+         ENDOF
       ;MATCH
    loop ;
 
 \ Branch b with GROUP_CONCAT's columns, and gb, read for its bindings; keys
 \ gets the key terms, then gb's columns, by +BRANCH-KEYS without a
-\ GROUP_CONCAT.
+\ GROUP_CONCAT; and whether +BRANCH-KEYS keyed gb semi.
 : KEY-BRANCH ( ^plan n ^relation ^VEC:vector<binding> ^rel bool
-      -- ^relation ^relation )
+      -- ^relation ^relation bool )
    {: plan query:n b:^ cols:^ keys:^ by-key:bool :}
    plan TREE {: state :}
    plan query plan b cols PRESENTED CONCAT-ROWS
@@ -162,8 +184,8 @@ STRUCTURE keyed DERIVE addr
    u RELATION-JOINED? gb RELATION-JOINED!
    plan query u gb keys KEYS-OF
    state state query QUERY-AGGREGATES CONCATS-IN? if
-      plan keys gb +KEY-COLUMNS
-   else plan keys b gb by-key +BRANCH-KEYS then u gb ;
+      plan keys gb +KEY-COLUMNS false
+   else plan keys b gb by-key +BRANCH-KEYS then {: semi:bool :} u gb semi ;
 
 \ Whether branch b binds g's variable to a constant.
 : CONSTANT-KEY? ( ^relation ^binding -- bool )
@@ -209,13 +231,14 @@ STRUCTURE keyed DERIVE addr
    SCAN-FROM c RELATION-FROM ! c ;
 
 \ Appends the groups of keys over u, gb's columns and the aggregates' SQL,
-\ none where u is empty; all-constant keys with no aggregate probe u, not S.
-: +KEYED-GROUPS ( ^plan ^rel ^relation ^relation ^rel bool bool -- )
-   {: plan from:^ u:^ gb:^ keys:^ constant:bool first:bool :}
+\ none where u is empty, semi as +GROUPED-SELECT; all-constant keys with no
+\ aggregate probe u, not S.
+: +KEYED-GROUPS ( ^plan ^rel ^relation ^relation ^rel bool bool bool -- )
+   {: plan from:^ u:^ gb:^ keys:^ semi:bool constant:bool first:bool :}
    constant plan PLAN-AGGREGATES @ VEC:COUNT 0= and if
       plan from u gb first +PROBE exit
    then
-   plan from plan u SCAN-READ gb keys true first +GROUPED-SELECT ;
+   plan from plan u SCAN-READ gb keys true first semi +GROUPED-SELECT ;
 
 \ Appends branch b's groups, b as the union of r's columns presents it.
 : +GROUPED-BRANCH ( ^plan n ^rel ^relation ^relation bool bool bool -- )
@@ -224,9 +247,10 @@ STRUCTURE keyed DERIVE addr
    work ARENA:MARK {: mark:n :}
    plan NEW-SQL {: keys:^ :}
    plan query b r RELATION-BINDINGS @ keys partial KEY-BRANCH
-   {: u:^ gb:^ :}
+   {: u:^ gb:^ semi:bool :}
    plan u partial PARTS
-   plan from u gb keys b gb CONSTANT-GROUPS? alone and first +KEYED-GROUPS
+   plan from u gb keys semi b gb CONSTANT-GROUPS? alone and first
+   +KEYED-GROUPS
    work mark ARENA:CUT ;
 
 \ Appends branch b, number k, as +GROUPED-BRANCH in a region of its own; the
@@ -340,7 +364,7 @@ STRUCTURE keyed DERIVE addr
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
    plan ks KEYED-LEAVES @ k VEC:AT FORM {: b:^ rg:^ :}
    plan ks KEYED-QUERY @ b ks KEYED-COLS @ text false
-   KEY-BRANCH nip {: gb:^ :}
+   KEY-BRANCH drop nip {: gb:^ :}
    gb RELATION-BINDINGS @ {: gs:^ :} ks KEYED-ROOTS @ {: rs:^ :}
    plan ks KEYED-QUERY @ KEY-COUNT {: c:n :}
    gs VEC:COUNT 0 ?do plan b gs i VEC:AT KEY-ROOT rs k c * i + VEC:AT ! loop
@@ -758,28 +782,29 @@ STRUCTURE grouping DERIVE addr
    plan g STAR-SUMS plan g OR-OF work mark ARENA:CUT ;
 
 \ Leaf k's group, its gb and keys: PARTS of a lone leaf, else SCAN-WHERE,
-\ made before leaf k is presented; and the region its FORM holds.
+\ made before leaf k is presented; the region its FORM holds; and whether
+\ gb is keyed semi.
 : SCAN-OF ( ^plan n ^VEC:vector<binding> ^keyed n ^rel
-      -- ^relation ^relation ^region )
+      -- ^relation ^relation ^region bool )
    {: plan query:n cols:^ ks:^ k:n keys:^ :}
    plan ks k ALIKE {: ns:^ :} ns LEN 1 > {: many:bool :}
    many if plan cols ks ns SCAN-WHERE else NULL-PTR then
    {: cond:^ :}
    plan ks KEYED-LEAVES @ k VEC:AT FORM {: b:^ rg:^ :}
-   plan query b cols keys true KEY-BRANCH {: u:^ gb:^ :}
-   many 0= if plan u true PARTS u gb rg exit then
+   plan query b cols keys true KEY-BRANCH {: u:^ gb:^ semi:bool :}
+   many 0= if plan u true PARTS u gb rg semi exit then
    plan NEW-CLAUSE {: w:^ :} plan w cond +CONDITION
    plan WORK-AL [type] relation ALLOC:NEW {: s:^ :}
    u RELATION-FROM @ w u RELATION-BINDINGS @ s INIT-RELATION
-   u RELATION-JOINED? s RELATION-JOINED! s gb rg ;
+   u RELATION-JOINED? s RELATION-JOINED! s gb rg semi ;
 
 \ Appends the partial SELECT of leaf k and the leaves ALIKE takes with
 \ it as cols present them.
 : +SCAN ( ^plan n ^rel ^VEC:vector<binding> ^keyed n bool -- )
    {: plan query:n from:^ cols:^ ks:^ k:n first:bool :}
    plan NEW-SQL {: keys:^ :}
-   plan query cols ks k keys SCAN-OF {: s:^ gb:^ rg:^ :}
-   plan from s gb keys plan ks k CONSTANT-KEYS? ks k ALONE-LEAF? and
+   plan query cols ks k keys SCAN-OF {: s:^ gb:^ rg:^ semi:bool :}
+   plan from s gb keys semi plan ks k CONSTANT-KEYS? ks k ALONE-LEAF? and
    first +KEYED-GROUPS
    rg END-FORM ;
 
@@ -953,7 +978,7 @@ STRUCTURE grouping DERIVE addr
    {: plan query:n from:^ cols:^ ks:^ ns:^ :}
    ks KEYED-LEAVES @ {: ls:^ :}
    plan ls ns 0 VEC:AT @ VEC:AT FORM {: b:^ rg:^ :}
-   plan query b cols plan NEW-SQL false KEY-BRANCH nip
+   plan query b cols plan NEW-SQL false KEY-BRANCH drop nip
    RELATION-BINDINGS @ {: gs:^ :}
    plan WORK-AL 0 [type] binding VEC:NEW {: ps:^ :}  \ gs's columns of cols
    gs VEC:COUNT 0 ?do
