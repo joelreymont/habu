@@ -371,19 +371,21 @@ STRUCTURE pruning DERIVE addr
    {: hs:^ lo:n hi:n :}
    0 hi lo ?do hs i VEC:AT @ TALLY-LIVE @ 0<> if 1+ then loop ;
 
-\ The k'th site's tally in the run [j, hi) of hs when the run starts with it,
-\ else NULL-PTR.
-: RUN-TALLY ( ^VEC:vector<^tally> n n n -- ^tally )
+\ The k'th site's tally in the run [j, hi) of hs when the run starts with it.
+: RUN-TALLY ( ^VEC:vector<^tally> n n n -- nullable<tally> )
    {: hs:^ j:n hi:n k:n :}
-   j hi < 0= if NULL-PTR exit then
+   j hi < 0= if NULLABLE:NONE exit then
    hs j VEC:AT @ {: t:^ :}
-   t TALLY-PLACE @ k = if t else NULL-PTR then ;
+   t TALLY-PLACE @ k = if t NULLABLE:SOME else NULLABLE:NONE then ;
 
-\ Whether the k'th site has no live tally of the key (u, else NULL-PTR) and
-\ no live kind compatible with it.
-: LACKS? ( ^pruning ^domain ^tally n n str -- bool )
-   {: w:^ d:^ u:^ k:n y:n t:str :}
-   u NULL-PTR <> if u TALLY-LIVE @ 0<> if false exit then then
+\ Whether the k'th site has no live tally of the key, u, and no live kind
+\ compatible with it.
+: LACKS? ( ^pruning ^domain nullable<tally> n n str -- bool )
+   {: w:^ d:^ u k:n y:n t:str :}
+   u MATCH nullable
+      none OF false ENDOF
+      some OF TALLY-LIVE @ 0<> ENDOF
+   ;MATCH if false exit then
    w w d k NTH-SITE y t SITE-SUPPORTS? 0= ;
 
 : UNSUPPORTED? ( ^pruning ^domain n n -- bool )
@@ -391,9 +393,12 @@ STRUCTURE pruning DERIVE addr
    d DOMAIN-HOLDINGS @ {: hs:^ :}
    hs lo VEC:AT @ TALLY-KIND KEY@ {: y:n t:str :}
    lo d DOMAIN-SITES @ LEN 0 ?do
-      {: j:n :} hs j hi i RUN-TALLY {: u:^ :}
+      {: j:n :} hs j hi i RUN-TALLY {: u :}
       w d u i y t LACKS? if true unloop exit then
-      u NULL-PTR <> if j 1+ else j then
+      u MATCH nullable
+         none OF j ENDOF
+         some OF drop j 1+ ENDOF
+      ;MATCH
    loop drop false ;
 
 : KILL-RUN ( ^pruning ^domain n n -- )

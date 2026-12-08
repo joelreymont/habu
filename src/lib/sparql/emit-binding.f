@@ -552,10 +552,10 @@ private
 : HOLDS? ( ^plan n ^known-term -- bool )
    {: plan k:n term:^ :}
    plan k SHAPE@ {: sh:^ :}
-   sh SHAPE-VALUES @ {: list:^ :}
-   list NULL-PTR <> if
-      plan list term VALUES-LIST? 0= if false exit then
-   then
+   sh SHAPE-VALUES @ MATCH nullable
+      none OF true ENDOF
+      some OF plan swap term VALUES-LIST? ENDOF
+   ;MATCH 0= if false exit then
    sh SHAPE-HOLDS @ MATCH holds
       any OF true ENDOF
       uris OF term KNOWN-TERM-URI @ ENDOF

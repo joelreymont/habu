@@ -214,8 +214,8 @@ STRUCTURE shape DERIVE addr
    FIELD root n
    FIELD parent n
    \ The texts its terms are limited to, as members with empty keys
-   \ sorted by name; NULL-PTR for no limit.
-   FIELD values ^VEC:vector<member>
+   \ sorted by name; none for no limit.
+   FIELD values nullable<VEC:vector<member>>
 ;STRUCTURE
 
 STRUCTURE key-set DERIVE addr FIELD name str FIELD type str ;STRUCTURE
@@ -1202,7 +1202,7 @@ ENUM host-text column function type item ;ENUM
    then
    k 5 = if rd item READ-WITHIN exit then
    JSON:READ-PLACE item SHAPE-ITEM-VALUES-AT !
-   rd READ-PART-VALUES shape SHAPE-VALUES ! ;
+   rd READ-PART-VALUES NULLABLE:SOME shape SHAPE-VALUES ! ;
 
 \ `values` on a shape that is not a part.
 : WITHIN-REJECT ( JSON:place -- )
@@ -1256,7 +1256,7 @@ ENUM host-text column function type item ;ENUM
    {: item:^ shape:^ k:n :}
    -1 shape SHAPE-PARENT !
    item SHAPE-ITEM-SEEN @ {: seen:n :}
-   seen 6 BIT? 0= if NULL-PTR shape SHAPE-VALUES ! then
+   seen 6 BIT? 0= if NULLABLE:NONE shape SHAPE-VALUES ! then
    item PART? if -1 shape SHAPE-ROOT ! exit then
    seen 6 BIT? if item SHAPE-ITEM-VALUES-AT @ WITHIN-REJECT then
    seen 0 s" a member `in`" NEED
@@ -1314,15 +1314,15 @@ ENUM host-text column function type item ;ENUM
    s" break the cycle of `within` the name leads into" JSON:REJECT-PLACE ;
 
 \ The values of the first shape listing any on k's chain of parents, k
-\ first, NULL-PTR for none.
-: CHAIN-VALUES ( ^VEC:vector<shape> n -- ^VEC:vector<member> )
+\ first.
+: CHAIN-VALUES ( ^VEC:vector<shape> n -- nullable<VEC:vector<member>> )
    {: shapes:^ k:n :}
-   k begin dup 0< 0= while
-      shapes swap VEC:AT {: shape:^ :}
-      shape SHAPE-VALUES @ {: list:^ :}
-      list NULL-PTR <> if list exit then
-      shape SHAPE-PARENT @
-   repeat drop NULL-PTR ;
+   k 0< if NULLABLE:NONE exit then
+   shapes k VEC:AT {: shape:^ :}
+   shape SHAPE-VALUES @ dup MATCH nullable
+      none OF drop shapes shape SHAPE-PARENT @ RECURSE ENDOF
+      some OF drop ENDOF
+   ;MATCH ;
 
 \ Rejects a part's list, at at, for naming text the list above it lacks.
 : UNLISTED-REJECT ( JSON:place ^reading str -- ) {: at rd:^ text:str :}
@@ -1339,15 +1339,22 @@ ENUM host-text column function type item ;ENUM
 : NARROWER-VALUES ( ^reading ^shape-item ^VEC:vector<shape> n -- )
    {: rd:^ item:^ shapes:^ k:n :}
    shapes k VEC:AT {: shape:^ :}
-   shape SHAPE-VALUES @ {: own:^ :}
-   shapes shape SHAPE-PARENT @ CHAIN-VALUES {: up:^ :}
-   own NULL-PTR = up NULL-PTR = or if exit then
-   own VEC:COUNT 0 ?do
-      own i VEC:AT MEMBER-NAME @ {: text:str :}
-      up text SET-LISTS? 0= if
-         item SHAPE-ITEM-VALUES-AT @ rd text UNLISTED-REJECT
-      then
-   loop ;
+   shape SHAPE-VALUES @ MATCH nullable
+      none OF ENDOF
+      some OF {: own:^ :}
+         shapes shape SHAPE-PARENT @ CHAIN-VALUES MATCH nullable
+            none OF ENDOF
+            some OF {: up:^ :}
+               own VEC:COUNT 0 ?do
+                  own i VEC:AT MEMBER-NAME @ {: text:str :}
+                  up text SET-LISTS? 0= if
+                     item SHAPE-ITEM-VALUES-AT @ rd text UNLISTED-REJECT
+                  then
+               loop
+            ENDOF
+         ;MATCH
+      ENDOF
+   ;MATCH ;
 
 \ A part takes its root's in, out, holds, type, class, day and index:
 \ every shape on its chain of parents shares them.
@@ -2058,6 +2065,10 @@ ENUM host-text column function type item ;ENUM
       then
    loop true ;
 
+\ Whether a shape's `values` limit its terms.
+: LIMITED? ( nullable<VEC:vector<member>> -- bool )
+   MATCH nullable none OF false ENDOF some OF drop true ENDOF ;MATCH ;
+
 \ Rejects a `key` on a shape holding a term no key set lists, or IRIs and
 \ strings both: a set's name x would mean the IRI x and the string x.
 : CHECK-KEY-SHAPE ( ^reading ^slot-read -- ) {: rd:^ r:^ :}
@@ -2066,7 +2077,7 @@ ENUM host-text column function type item ;ENUM
    sh SHAPE-HOLDS @ MATCH holds
       any OF false ENDOF
       uris OF true ENDOF
-      literals OF STRING-TYPES? sh SHAPE-VALUES @ NULL-PTR <> or ENDOF
+      literals OF STRING-TYPES? sh SHAPE-VALUES @ LIMITED? or ENDOF
    ;MATCH if exit then
    r SLOT-READ-SHAPE-AT @
    s" a shape holding only IRIs or only xsd:string literals beside `key`"
@@ -3005,48 +3016,44 @@ public
 
 private
 
-\ Every key set's members, by its index in the store's, NULL-PTR until
-\ the keys text names the set.
-: NEW-LISTS ( ^reading -- ^VEC:vector<^VEC:vector<member>> ) {: rd:^ :}
+\ Every key set's members, by its index in the store's, each the one empty
+\ vector none until the keys text names the set.
+: NEW-LISTS ( ^reading -- ^VEC:vector<^VEC:vector<member>> ^VEC:vector<member> )
+   {: rd:^ :}
    rd READING-STORE @ STORE-KEYS @ VEC:COUNT {: n:n :}
-   rd READING-ARENA @ ARENA:ALLOCATOR n [type] ^VEC:vector<member> VEC:NEW
-   {: lists:^ :}
-   n 0 ?do NULL-PTR lists i VEC:AT ! loop
-   lists ;
+   rd READING-ARENA @ ARENA:ALLOCATOR {: al:^ :}
+   al n [type] ^VEC:vector<member> VEC:NEW {: lists:^ :}
+   al 0 [type] member VEC:NEW {: none:^ :}
+   n 0 ?do none lists i VEC:AT ! loop
+   lists none ;
 
-\ Reads the members of the set the current key names into its place.
-: READ-LISTED
-   ( JSON:reader ^reading ^VEC:vector<^VEC:vector<member>> -- JSON:reader )
-   {: rd:^ lists:^ :}
+\ Reads the members of the set the current key names into its place, which
+\ holds none until a key names the set.
+: READ-LISTED ( JSON:reader ^reading ^VEC:vector<^VEC:vector<member>>
+      ^VEC:vector<member> -- JSON:reader )
+   {: rd:^ lists:^ none:^ :}
    rd SCRATCH$ {: name:str :}
    rd READING-STORE @ STORE-KEYS @ name SET-INDEX {: k:n :}
    k 0< if LISTED-REJECT then
-   lists k VEC:AT @ NULL-PTR <> if JSON:READ-PLACE REPEAT-REJECT then
+   lists k VEC:AT @ none <> if JSON:READ-PLACE REPEAT-REJECT then
    JSON:READ-NEXT drop
    rd READ-VALUES lists k VEC:AT ! ;
 
-: READ-LISTS ( JSON:reader ^reading ^VEC:vector<^VEC:vector<member>> -- )
-   {: rd:^ lists:^ :}
+: READ-LISTS ( JSON:reader ^reading ^VEC:vector<^VEC:vector<member>>
+      ^VEC:vector<member> -- )
+   {: rd:^ lists:^ none:^ :}
    JSON:READ-NEXT JSON:T-OBJ <> if
       s" an object of key sets" s" name each key set in an object"
       JSON:READ-REJECT
    then
-   begin JSON:READ-NEXT JSON:T-KEY = while rd lists READ-LISTED repeat
+   begin JSON:READ-NEXT JSON:T-KEY = while rd lists none READ-LISTED repeat
    JSON:READ-FINISH ;
 
-: LISTS-CURSOR
-   ( ^JSON:cursor str ^reading ^VEC:vector<^VEC:vector<member>> -- )
-   {: c:^ text:str rd:^ lists:^ :}
-   [: c text JSON:READ-INIT rd lists READ-LISTS ;]
+: LISTS-CURSOR ( ^JSON:cursor str ^reading
+      ^VEC:vector<^VEC:vector<member>> ^VEC:vector<member> -- )
+   {: c:^ text:str rd:^ lists:^ none:^ :}
+   [: c text JSON:READ-INIT rd lists none READ-LISTS ;]
    [: c JSON:READ-DISPOSE ;] finally ;
-
-\ One empty vector stands for each set the text leaves out.
-: FILL-UNLISTED ( ^reading ^VEC:vector<^VEC:vector<member>> -- )
-   {: rd:^ lists:^ :}
-   rd READING-ARENA @ ARENA:ALLOCATOR 0 [type] member VEC:NEW {: none:^ :}
-   lists VEC:COUNT 0 ?do
-      lists i VEC:AT @ NULL-PTR = if none lists i VEC:AT ! then
-   loop ;
 
 \ A reading of a keys text on the store, its members kept in arena.
 : NEW-LISTING ( ^store ^ARENA:arena ^ARENA:arena -- ^reading )
@@ -3063,9 +3070,8 @@ private
    -- ^VEC:vector<^VEC:vector<member>> )
    {: text:str st:^ arena work :}
    st arena work NEW-LISTING {: rd:^ :}
-   rd NEW-LISTS {: lists:^ :}
-   [type] JSON:cursor [: text rd lists LISTS-CURSOR ;] MEM:WITH-RECORD
-   rd lists FILL-UNLISTED
+   rd NEW-LISTS {: lists:^ none:^ :}
+   [type] JSON:cursor [: text rd lists none LISTS-CURSOR ;] MEM:WITH-RECORD
    lists ;
 
 ;package

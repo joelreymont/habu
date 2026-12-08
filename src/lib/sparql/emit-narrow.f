@@ -327,16 +327,17 @@ STRUCTURE pinned DERIVE addr
 2 constant BY-TEST
 3 constant BY-TERMS
 
-\ A fix of a variable; next indexes the variable's next fix, else -1.
+\ A fix of a variable; next indexes the variable's next fix, else -1. A
+\ BY-COLUMN fix's item is its VALUES item, another's none.
 STRUCTURE fix DERIVE addr
    FIELD kind n
-   FIELD item ^item
+   FIELD item nullable<item>
    FIELD column n
    FIELD term n
    FIELD next n
-   \ NULL-PTR until first read; then a BY-COLUMN fix's CACHED? verdicts
-   \ per store slot, a BY-TEST fix's per shape.
-   FIELD verdicts ^VEC:vector<u8>
+   \ None until first read; then a BY-COLUMN fix's CACHED? verdicts per
+   \ store slot, a BY-TEST fix's per shape.
+   FIELD verdicts nullable<VEC:vector<u8>>
 ;STRUCTURE
 
 \ The fixes NARROW reads: heads holds each variable's first fix, else -1.
@@ -346,14 +347,14 @@ STRUCTURE fixes DERIVE addr
 ;STRUCTURE
 
 \ Adds a fix of variable v, of the kind, as its first.
-: +FIX ( ^fixes n n ^item n n -- )
-   {: fx:^ v:n kind:n f:^ k:n term:n :}
+: +FIX ( ^fixes n n nullable<item> n n -- )
+   {: fx:^ v:n kind:n f k:n term:n :}
    fx FIXES-LIST @ {: list:^ :}
    fx FIXES-HEADS @ v VEC:AT {: head:^ :}
    list VEC:PUSH {: x:^ :}
    kind x FIX-KIND ! f x FIX-ITEM ! k x FIX-COLUMN !
    term x FIX-TERM ! head @ x FIX-NEXT !
-   NULL-PTR x FIX-VERDICTS !
+   NULLABLE:NONE x FIX-VERDICTS !
    list VEC:COUNT 1- head ! ;
 
 \ The variable node n is, -1 for another node or a name no pattern has.
@@ -373,7 +374,7 @@ STRUCTURE fixes DERIVE addr
       plan state list NODE-A@ FOUND-VAR {: v:n :}
       v 0 >= if
          state state node NODE-B@ k UNDEF-AT? 0= if
-            fx v BY-COLUMN f k 0 +FIX
+            fx v BY-COLUMN f NULLABLE:SOME k 0 +FIX
          then
       then
       k 1+ state list NODE-B@
@@ -388,7 +389,7 @@ STRUCTURE fixes DERIVE addr
    state value CONSTANT? 0= if exit then
    plan state node NODE-B@ FOUND-VAR {: v:n :}
    v 0< if exit then
-   fx v BY-TERM NULL-PTR 0 value +FIX ;
+   fx v BY-TERM NULLABLE:NONE 0 value +FIX ;
 
 \ Adds a fix of the kind and term to node a when a is a variable, and
 \ whether it did.
@@ -396,7 +397,7 @@ STRUCTURE fixes DERIVE addr
    {: plan fx:^ a:n kind:n term:n :}
    plan a FOUND-VAR {: v:n :}
    v 0< if false exit then
-   fx v kind NULL-PTR 0 term +FIX true ;
+   fx v kind NULLABLE:NONE 0 term +FIX true ;
 
 \ Adds the fix of `a = b` when a is a variable and b UNTYPED?, and whether
 \ it did.
@@ -629,7 +630,7 @@ INSTALL-NARROW
    {: plan fx:^ e:n :}
    plan e TEST-VAR {: v:n :}
    v 0< if exit then
-   fx v BY-TEST NULL-PTR 0 e +FIX ;
+   fx v BY-TEST NULLABLE:NONE 0 e +FIX ;
 
 \ Adds the fixes of FILTER test e: per conjunct, through `&&` alone, the
 \ fix +EQUALITY adds, else the one +TEST-FIX does.
@@ -688,17 +689,20 @@ INSTALL-NARROW
 \ with the fix.
 : VERDICTS ( ^plan ^fix n -- ^VEC:vector<u8> )
    {: plan x:^ n:n :}
-   x FIX-VERDICTS @ {: had:^ :}
-   had NULL-PTR <> if had exit then
-   plan WORK-AL n [type] u8 VEC:NEW {: vs:^ :}
-   vs x FIX-VERDICTS ! vs ;
+   x FIX-VERDICTS @ MATCH nullable
+      none OF
+         plan WORK-AL n [type] u8 VEC:NEW {: vs:^ :}
+         vs NULLABLE:SOME x FIX-VERDICTS ! vs
+      ENDOF
+      some OF ENDOF
+   ;MATCH ;
 
-\ Whether a term of fix x's column fits the slot, store slot at; found
-\ once per fix and slot.
-: COLUMN-HOLDS? ( ^plan ^fix n ^slot -- bool )
-   {: plan x:^ at:n sl:^ :}
+\ Whether a term of fix x's column of VALUES item f fits the slot, store
+\ slot at; found once per fix and slot.
+: COLUMN-HOLDS? ( ^plan ^fix ^item n ^slot -- bool )
+   {: plan x:^ f:^ at:n sl:^ :}
    plan x plan SLOTS VERDICTS at VEC:AT [:
-      plan x FIX-ITEM @ ITEM-NODE @ x FIX-COLUMN @ sl COLUMN-FITS?
+      plan f ITEM-NODE @ x FIX-COLUMN @ sl COLUMN-FITS?
    ;] CACHED? ;
 
 \ Whether shape sh holds IRIs, and whether it holds plain strings.
@@ -724,13 +728,16 @@ INSTALL-NARROW
 : VALUES-OUT? ( ^plan n n -- bool )
    {: plan e:n k:n :}
    plan k SHAPE@ {: sh:^ :}
-   sh SHAPE-VALUES @ {: list:^ :}
-   list NULL-PTR = if false exit then
-   sh HOLDS-KINDS {: iri:bool plain:bool :}
-   list VEC:COUNT 0 ?do
-      plan e iri plain list i VEC:AT MEMBER-NAME @ TEXT-OUT?
-      0= if false unloop exit then
-   loop true ;
+   sh SHAPE-VALUES @ MATCH nullable
+      none OF false ENDOF
+      some OF {: list:^ :}
+         sh HOLDS-KINDS {: iri:bool plain:bool :}
+         list VEC:COUNT 0 ?do
+            plan e iri plain list i VEC:AT MEMBER-NAME @ TEXT-OUT?
+            0= if false unloop exit then
+         loop true
+      ENDOF
+   ;MATCH ;
 
 \ Whether conjunct e is false or an error on the term of JSON text t;
 \ false for a literal that is no plain string.
@@ -754,11 +761,14 @@ INSTALL-NARROW
 \ Whether fix x leaves the slot, store slot at, holding none of its terms.
 : FIX-OUT? ( ^plan ^fix n ^slot -- bool )
    {: plan x:^ at:n sl:^ :}
+   x FIX-ITEM @ MATCH nullable
+      some OF {: f:^ :} plan x f at sl COLUMN-HOLDS? 0= exit ENDOF
+      none OF ENDOF
+   ;MATCH
    x FIX-KIND @ {: kind:n :}
    kind BY-TEST = if plan x sl TESTED-OUT? exit then
    kind BY-TERM = if plan x FIX-TERM @ sl TERM-FITS? 0= exit then
-   kind BY-TERMS = if plan sl x FIX-TERM @ TAKES-ANY? 0= exit then
-   plan x at sl COLUMN-HOLDS? 0= ;
+   plan sl x FIX-TERM @ TAKES-ANY? 0= ;
 
 \ Whether a fix of variable v leaves the slot, store slot at, holding none
 \ of its terms.

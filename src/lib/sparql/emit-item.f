@@ -1717,9 +1717,9 @@ STRUCTURE leaf DERIVE addr
    {: plan node:n tables:bool :}
    plan TREE {: state :}
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
-   state node N-UNION N-UNION SPINE {: spine:^ leaf:n :}
+   state node N-UNION N-UNION SPINE {: spine leaf:n :}
    true leaf spine begin
-      {: exact:bool group:n next:^ :}
+      {: exact:bool group:n next :}
       state group tables WHOLE-UNION {: part:n :}
       part 0= if plan group EXACT-MEMBERS? else
          state part NODE-K case
@@ -1728,9 +1728,9 @@ STRUCTURE leaf DERIVE addr
             true swap
          endcase
       then exact and
-      next NULL-PTR <> while
-      state next LINK-NODE @ NODE-B@ next LINK-NEXT @
-   repeat
+      next NEXT-LINK while
+      {: rest node:n :} state node NODE-B@ rest
+   repeat 2drop
    work mark ARENA:CUT ;
 
 \ Whether a GRAPH item of node may join by arms. A JOINED-GRAPH is no item:
@@ -1760,11 +1760,11 @@ STRUCTURE leaf DERIVE addr
    {: plan branches:^ node:n given:^ tables:bool :}
    plan TREE {: state :}
    plan PLAN-NODE @ {: was:n :}
-   state node N-UNION N-UNION SPINE {: spine:^ leaf:n :}
-   1 spine begin dup NULL-PTR <> while swap 1+ swap LINK-NEXT @ repeat drop
+   state node N-UNION N-UNION SPINE {: spine leaf:n :}
+   1 spine begin NEXT-LINK while drop swap 1+ swap repeat 2drop
    branches swap branches VEC:COUNT + VEC:RESERVE
    leaf spine begin
-      {: group:n next:^ :}
+      {: group:n next :}
       state group tables WHOLE-UNION {: part:n :}
       part 0= if plan branches group given +GROUP else
          part plan PLAN-NODE !
@@ -1779,9 +1779,9 @@ STRUCTURE leaf DERIVE addr
          endcase
          was plan PLAN-NODE !
       then
-      next NULL-PTR <> while
-      state next LINK-NODE @ NODE-B@ next LINK-NEXT @
-   repeat ;
+      next NEXT-LINK while
+      {: rest node:n :} state node NODE-B@ rest
+   repeat 2drop ;
 
 \ A chain of UNIONs as one UNION ALL table at node at, its groups compiled with
 \ exact as the level's arms, since a path's chain is no cell's node.

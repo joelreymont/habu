@@ -194,10 +194,13 @@ private
    fx FIXES-HEADS @ v VEC:AT @ begin dup 0 >= while
       fx FIXES-LIST @ swap VEC:AT {: x:^ :}
       x FIX-KIND @ BY-TERM = if true exit then
-      x FIX-KIND @ BY-COLUMN = if
-         x FIX-ITEM @ ITEM-NODE @ {: node:n :}
-         state state node NODE-B@ LIST-LENGTH 1 = if true exit then
-      then
+      x FIX-ITEM @ MATCH nullable
+         none OF false ENDOF
+         some OF
+            ITEM-NODE @ {: node:n :}
+            state state node NODE-B@ LIST-LENGTH 1 =
+         ENDOF
+      ;MATCH if true exit then
       x FIX-NEXT @
    repeat drop false ;
 

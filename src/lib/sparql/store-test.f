@@ -128,13 +128,18 @@ package SPARQL
    s" a part lists its values, and a part of it takes them" T-LABEL
    s\" {\"bytes\": 1, \"shapes\": {\"a\": {\"within\": \"b\"}, \"b\": {\"within\": \"c\", \"values\": [\"z\", \"x\\u0041\", \"y\"]}, \"c\": {\"in\": \"i\", \"out\": \"o\"}}, \"sources\": []}"
    arena READ-STORE STORE-SHAPES @ {: shapes:^ :}
-   shapes 1 VEC:AT SHAPE-VALUES @ {: list:^ :}
-   list VEC:COUNT 3 T=
-   list 0 VEC:AT MEMBER-NAME @ s" xA" T$=
-   list 1 VEC:AT MEMBER-NAME @ s" y" T$=
-   list 2 VEC:AT MEMBER-NAME @ s" z" T$=
-   shapes 0 VEC:AT SHAPE-VALUES @ list = TTRUE
-   shapes 2 VEC:AT SHAPE-VALUES @ NULL-PTR = TTRUE ;
+   shapes 1 VEC:AT SHAPE-VALUES @ {: values :}
+   values MATCH nullable
+      none OF false TTRUE ENDOF
+      some OF {: list:^ :}
+         list VEC:COUNT 3 T=
+         list 0 VEC:AT MEMBER-NAME @ s" xA" T$=
+         list 1 VEC:AT MEMBER-NAME @ s" y" T$=
+         list 2 VEC:AT MEMBER-NAME @ s" z" T$=
+      ENDOF
+   ;MATCH
+   shapes 0 VEC:AT SHAPE-VALUES @ values = TTRUE
+   shapes 2 VEC:AT SHAPE-VALUES @ NULLABLE:NONE = TTRUE ;
 
 : TEST-VALUES-REJECTS ( ^ARENA:arena -- ) {: arena :}
    s" a value is a string" T-LABEL

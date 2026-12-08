@@ -12,6 +12,7 @@ require src/lib/sparql/iri.f
 require src/lib/sparql/lex.f
 require src/lib/fmt.f
 require src/lib/allocator.f
+require src/lib/adt/nullable.f
 require src/lib/vector.f
 require src/lib/unicode/visible.f
 require src/lib/utf8-scalar.f
@@ -90,22 +91,29 @@ defer QUERY-SCOPE ( ^syntax n -- ^var-set )
       state current NODE-B@
    repeat drop names ;
 
-STRUCTURE link DERIVE addr FIELD node n FIELD next ^link ;STRUCTURE
+STRUCTURE link DERIVE addr FIELD node n FIELD next nullable<link> ;STRUCTURE
 
 \ The left spine below node n through nodes of the two kinds: those nodes
 \ as a list in the syntax's work arena, deepest first, and the node below
 \ the deepest.
-: SPINE ( ^syntax n n n -- ^link n )
+: SPINE ( ^syntax n n n -- nullable<link> n )
    {: state top:n first:n second:n :}
    state SYNTAX-WORK @ ARENA:ALLOCATOR {: al:^ :}
-   NULL-PTR top begin
+   NULLABLE:NONE top begin
       state over NODE-K dup first = swap second = or
    while
-      {: list:^ node:n :}
+      {: list node:n :}
       al [type] link ALLOC:NEW {: at:^ :}
       node at LINK-NODE !  list at LINK-NEXT !
-      at state node NODE-A@
+      at NULLABLE:SOME state node NODE-A@
    repeat ;
+
+\ The links after the first, the first's node and true; else 0 and false.
+: NEXT-LINK ( nullable<link> -- nullable<link> n bool )
+   MATCH nullable
+      none OF NULLABLE:NONE 0 false ENDOF
+      some OF {: at:^ :} at LINK-NEXT @ at LINK-NODE @ true ENDOF
+   ;MATCH ;
 
 : BLANK-LABEL ( ^syntax n n -- )
    {: state term:n bgp:n :}
@@ -133,7 +141,7 @@ STRUCTURE link DERIVE addr FIELD node n FIELD next ^link ;STRUCTURE
    {: state expression:n action :}
    state SYNTAX-WORK @ {: work:^ :}
    work ARENA:MARK {: mark:n :}
-   state expression N-BINARY N-ALIAS SPINE {: spine:^ leaf:n :}
+   state expression N-BINARY N-ALIAS SPINE {: spine leaf:n :}
    state leaf NODE-K N-LIST = if
       leaf begin dup 0<> while
          {: list:n :}
@@ -149,12 +157,12 @@ STRUCTURE link DERIVE addr FIELD node n FIELD next ^link ;STRUCTURE
          then
       then
    then
-   spine begin dup NULL-PTR <> while
-      {: at:^ :} at LINK-NODE @ {: node:n :}
+   spine begin NEXT-LINK while
+      {: rest node:n :}
       state node NODE-K N-BINARY = if
          state state node NODE-B@ action recurse
-      then at LINK-NEXT @
-   repeat drop
+      then rest
+   repeat 2drop
    work mark ARENA:CUT ;
 
 : AGGREGATE-CALL? ( ^syntax n -- bool )
@@ -268,13 +276,12 @@ STRUCTURE link DERIVE addr FIELD node n FIELD next ^link ;STRUCTURE
    state NEW-SET {: names :}
    state SYNTAX-WORK @ {: work:^ :}
    work ARENA:MARK {: mark:n :}
-   state pattern N-UNION N-UNION SPINE {: spine:^ leaf:n :}
+   state pattern N-UNION N-UNION SPINE {: spine leaf:n :}
    state names leaf ADD-SCOPE
-   spine begin dup NULL-PTR <> while
-      {: at:^ :}
-      state names state at LINK-NODE @ NODE-B@ ADD-SCOPE
-      at LINK-NEXT @
-   repeat drop
+   spine begin NEXT-LINK while
+      {: rest node:n :}
+      state names state node NODE-B@ ADD-SCOPE rest
+   repeat 2drop
    work mark ARENA:CUT names ;
 
 : GRAPH-SCOPE ( ^syntax n -- ^var-set )

@@ -6361,7 +6361,7 @@ HEAVY-SLICE-READ
    {: state k:n out:^ :}
    k 0 ?do
       state SYNTAX-SIDE @ i [type] str SEG-AT @ str> {: at len:n :}
-      out at NULL-PTR - +CELL  out len +CELL
+      out at PTR>N +CELL  out len +CELL
       len 0 ?do out at i + c@ +CELL loop
    loop ;
 
