@@ -451,14 +451,50 @@ STRUCTURE reader DERIVE addr
    FIELD s ^VEC:vector<n>
    FIELD p ^VEC:vector<n>
    FIELD o ^VEC:vector<n>
+   \ The triple's part nodes, and part k's class in bits 2k and 2k+1.
+   FIELD subject u32
+   FIELD predicate u32
+   FIELD object u32
+   FIELD classes n
 ;STRUCTURE
+
+\ The node of the reader's part k.
+: READER-PART ( ^reader n -- n )
+   {: rd:^ k:n :}
+   k 0= if rd READER-SUBJECT @ exit then
+   k 1 = if rd READER-PREDICATE @ exit then
+   rd READER-OBJECT @ ;
+
+: READER-CLASS ( ^reader n -- n )
+   {: rd:^ k:n :} rd READER-CLASSES @ k 2 * rshift 3 and ;
+
+\ The triple over the records as a reader of the parts and classes, in the
+\ work arena.
+: PARTS-READER ( ^plan n ^VEC:vector<n> n n n n -- ^reader )
+   {: plan triple:n recs:^ s:n p:n o:n classes:n :}
+   plan WORK-AL [type] reader ALLOC:NEW {: rd:^ :}
+   triple rd READER-TRIPLE ! recs rd READER-RECS !
+   NULL-PTR rd READER-S ! NULL-PTR rd READER-P ! NULL-PTR rd READER-O !
+   s >U32 rd READER-SUBJECT ! p >U32 rd READER-PREDICATE !
+   o >U32 rd READER-OBJECT ! classes rd READER-CLASSES ! rd ;
 
 \ The triple over the records as a reader, in the work arena.
 : NEW-READER ( ^plan n ^VEC:vector<n> -- ^reader )
    {: plan triple:n recs:^ :}
-   plan WORK-AL [type] reader ALLOC:NEW {: rd:^ :}
-   triple rd READER-TRIPLE ! recs rd READER-RECS !
-   NULL-PTR rd READER-S ! NULL-PTR rd READER-P ! NULL-PTR rd READER-O ! rd ;
+   plan TREE {: state :}
+   state triple 0 PART state triple 1 PART state triple 2 PART
+   {: s:n p:n o:n :}
+   state s NODE-CLASS state p NODE-CLASS 2 lshift or
+   state o NODE-CLASS 4 lshift or {: classes:n :}
+   plan triple recs s p o classes PARTS-READER ;
+
+\ Triple item it over the records as a reader, in the work arena.
+: READER-OF ( ^plan ^item ^VEC:vector<n> -- ^reader )
+   {: plan it:^ recs:^ :}
+   it 0 PART-CLASS it 1 PART-CLASS 2 lshift or
+   it 2 PART-CLASS 4 lshift or {: classes:n :}
+   plan it ITEM-NODE @ recs
+   it 0 ITEM-PART it 1 ITEM-PART it 2 ITEM-PART classes PARTS-READER ;
 
 \ The reader's records' DISTINCT-AT part k, found at the first ask.
 : SLOTS-AT ( ^plan ^reader n -- ^VEC:vector<n> )
@@ -559,23 +595,18 @@ STRUCTURE reader DERIVE addr
    then
    plan node recs k alias where +ANY-COLUMN ;
 
-\ How many of the triple's parts from part first on OCCUR binds into
+\ How many of the reader's parts from part first on OCCUR binds into
 \ occs: its variable ones.
-: OCCURRENCES ( ^plan n n -- n )
-   {: plan triple:n first:n :}
-   plan TREE {: state :}
-   0 3 first do
-      state state triple i PART VARIABLE? if 1+ then
-   loop ;
+: OCCURRENCES ( ^reader n -- n )
+   {: rd:^ first:n :}
+   0 3 first do rd i READER-CLASS PART-VAR = if 1+ then loop ;
 
 \ Whether the records read the triple's constant IRI predicate and constant
 \ object at one slot each, the object's paired on the predicate's key column.
 : PAIRED? ( ^plan ^reader -- bool )
    {: plan rd:^ :}
-   plan TREE {: state :}
-   rd READER-TRIPLE @ {: triple:n :}
-   state state triple 1 PART NODE-K N-IRI <> if false exit then
-   state state triple 2 PART VARIABLE? if false exit then
+   rd 1 READER-CLASS PART-IRI <> if false exit then
+   rd 2 READER-CLASS PART-VAR = if false exit then
    plan rd 1 SLOTS-AT LEN 1 <> if false exit then
    plan rd 2 SLOTS-AT LEN 1 <> if false exit then
    rd READER-RECS @ 0 VEC:AT @ {: r:n :}
@@ -585,7 +616,7 @@ STRUCTURE reader DERIVE addr
 \ they read one column or term there, else their several columns.
 : +PART-SQL ( ^plan ^reader n str ^joins ^VEC:vector<binding> ^clause -- )
    {: plan rd:^ k:n alias:str j:^ occs:^ where:^ :}
-   plan TREE rd READER-TRIPLE @ k PART {: node:n :}
+   rd k READER-PART {: node:n :}
    plan rd k SLOTS-AT {: cols:^ :}
    cols LEN 1 = if
       plan node plan cols 0 VEC:AT @ SOURCE@ k SLOT-AT alias j occs where
@@ -717,14 +748,12 @@ ENUM row-test scoped unscoped untested ;ENUM
       some OF drop true ENDOF
    ;MATCH ;
 
-\ Whether +CONSTANT matches a constant of the triple through a key, or
-\ PAIRED? pairs it: the records read it from one slot with a key.
+\ Whether a constant of the triple with a key name is read from one slot
+\ with a key, so +CONSTANT matches it through the key or PAIRED? pairs it.
 : PINS-KEY? ( ^plan ^reader -- bool )
    {: plan rd:^ :}
-   plan TREE {: state :}
-   rd READER-TRIPLE @ {: triple:n :}
    3 0 do
-      state state triple i PART NAMED?
+      rd i READER-CLASS PART-IRI PART-NAMED BETWEEN?
       plan rd i ONE-SLOT? and
       plan rd READER-RECS @ 0 VEC:AT @ i RECORD-SLOT HAS-KEY? and
       if true unloop exit then
@@ -828,11 +857,10 @@ ENUM row-test scoped unscoped untested ;ENUM
 \ with a key, and its list by GROUP-IN, else JOINED-IN; -1 and 0 for none.
 : KEYED-IN-SLOT ( ^plan ^reader -- n n )
    {: plan rd:^ :}
-   plan TREE {: state :}
    rd READER-RECS @ 0 VEC:AT @ {: r:n :}
    3 0 do
-      state rd READER-TRIPLE @ i PART {: v:n :}
-      state v VARIABLE? plan rd i ONE-SLOT? and
+      rd i READER-PART {: v:n :}
+      rd i READER-CLASS PART-VAR = plan rd i ONE-SLOT? and
       plan r i RECORD-SLOT HAS-KEY? and if
          plan v plan r i RECORD-SLOT SLOT-KIND drop GROUP-IN
          dup 0= if drop plan v JOINED-IN then {: list:n :}
@@ -850,14 +878,14 @@ ENUM row-test scoped unscoped untested ;ENUM
 \ column.
 : PINS-SUBJECT? ( ^plan ^reader -- bool )
    {: plan rd:^ :}
-   plan TREE dup rd READER-TRIPLE @ 0 PART VARIABLE? if false exit then
+   rd 0 READER-CLASS PART-VAR = if false exit then
    plan rd COLUMN-SUBJECT? ;
 
 \ For a source with `rows` and `scope`, adds to where that F where c and d
 \ are true holds the triple's constant subject, which gives d to its rows.
-: +SUBJECT-EXISTS ( ^plan n ^source ^clause -- )
-   {: plan triple:n src:^ where:^ :}
-   plan TREE triple 0 PART {: node:n :}
+: +SUBJECT-EXISTS ( ^plan ^reader ^source ^clause -- )
+   {: plan rd:^ src:^ where:^ :}
+   rd 0 READER-PART {: node:n :}
    src SOURCE-S @ @ {: sl :}
    plan sl SLOT-KIND drop SHAPE@ SHAPE-IN @ {: f:str :}
    src SOURCE-ORIGIN @ {: o:^ :}
@@ -1001,10 +1029,9 @@ ENUM row-test scoped unscoped untested ;ENUM
 \ the reader's records read from several columns.
 : +SPREAD-IN ( ^plan ^reader str ^clause n -- )
    {: plan rd:^ alias:str where:^ first:n :}
-   plan TREE {: state :}
    3 first ?do
-      state rd READER-TRIPLE @ i PART {: v:n :}
-      state v VARIABLE? if
+      rd i READER-PART {: v:n :}
+      rd i READER-CLASS PART-VAR = if
          plan rd i SLOTS-AT {: cols:^ :}
          cols LEN 1 > if
             plan v NULL-PTR cols i alias SPREAD-IN-SQL {: sql:^ :}
@@ -1017,7 +1044,7 @@ ENUM row-test scoped unscoped untested ;ENUM
 \ column of the VALUES, where it has one; narrowing tests a term slot.
 : +PART-SET ( ^plan ^reader n n str ^joins ^clause -- )
    {: plan rd:^ node:n k:n alias:str j:^ where:^ :}
-   plan TREE rd READER-TRIPLE @ k PART {: v:n :}
+   rd k READER-PART {: v:n :}
    plan node v VARIABLE-SET {: d:^ :}
    d NULL-PTR = if exit then
    plan rd k SLOTS-AT {: cols:^ :}
@@ -1095,14 +1122,14 @@ ENUM row-test scoped unscoped untested ;ENUM
    plan ss [: PINS-SUBJECT? ;] FIRST-READER {: sr:^ :}
    sr NULL-PTR = if plan r src ROW-TEST-SCOPED alias +READ-FROM exit then
    plan r src ROW-TEST-UNSCOPED alias +READ-FROM
-   plan sr READER-TRIPLE @ src where +SUBJECT-EXISTS ;
+   plan sr src where +SUBJECT-EXISTS ;
 
 \ The row becomes the one the reader's records read under the alias for
 \ its subject, by their unique subject slot.
 : ROW! ( ^plan ^reader str ^subject-row -- )
    {: plan rd:^ alias:str row:^ :}
    plan rd READER-RECS @ 0 VEC:AT @ SOURCE@ {: src:^ :}
-   plan TREE rd READER-TRIPLE @ 0 PART row SUBJECT-ROW-NODE !
+   rd 0 READER-PART row SUBJECT-ROW-NODE !
    src SOURCE-ORIGIN @ ORIGIN-FROM @ row SUBJECT-ROW-FROM !
    src SOURCE-S @ @ row SUBJECT-ROW-SLOT !
    alias row SUBJECT-ROW-ALIAS !  false row SUBJECT-ROW-MAYBE ! ;
@@ -1121,7 +1148,7 @@ ENUM row-test scoped unscoped untested ;ENUM
 : FIND-ROW ( ^plan ^reader ^relation bool -- n )
    {: plan rd:^ group:^ maybe:bool :}
    plan rd UNIQUE-SUBJECT? 0= if -1 exit then
-   plan TREE rd READER-TRIPLE @ 0 PART {: node:n :}
+   rd 0 READER-PART {: node:n :}
    plan rd READER-RECS @ 0 VEC:AT @ SOURCE@ {: src:^ :}
    group RELATION-ROWS @ {: rows:^ :}
    rows LEN 0 ?do
@@ -1246,7 +1273,7 @@ ENUM row-test scoped unscoped untested ;ENUM
    {: plan x:^ k:n group:^ rs:^ :}
    plan x JOINED-RECS {: recs:^ :}
    recs NULL-PTR = if exit then
-   plan x ITEM-NODE @ recs NEW-READER {: rd:^ :}
+   plan x recs READER-OF {: rd:^ :}
    plan rd group false FIND-ROW k <> if exit then
    rd rs VEC:PUSH ! ;
 
@@ -1257,8 +1284,7 @@ ENUM row-test scoped unscoped untested ;ENUM
    {: plan items:^ at:n to:n rd:^ group:^ :}
    plan rd NEW-READERS {: rs:^ :}
    plan rd UNIQUE-SUBJECT? 0= if rs exit then
-   plan TREE {: state :}
-   state state rd READER-TRIPLE @ 0 PART VARIABLE? 0= if rs exit then
+   rd 0 READER-CLASS PART-VAR <> if rs exit then
    group RELATION-ROWS @ LEN 1- {: k:n :}
    to at 1+ ?do plan items i VEC:AT k group rs +ROW-READER loop rs ;
 
@@ -1284,9 +1310,8 @@ ENUM row-test scoped unscoped untested ;ENUM
    plan x JOINED-RECS {: recs:^ :}
    recs NULL-PTR = if false exit then
    plan recs SCOPED? 0= if false exit then
-   x ITEM-NODE @ {: triple:n :}
-   plan TREE plan TREE triple 0 PART node SAME-NODE? 0= if false exit then
-   plan triple recs NEW-READER {: rd:^ :}
+   plan TREE x 0 ITEM-PART node SAME-NODE? 0= if false exit then
+   plan x recs READER-OF {: rd:^ :}
    plan rd COLUMN-SUBJECT? 0= if false exit then
    plan rd PINS-KEY? if true exit then
    plan rd KEYED-IN-SLOT drop -1 > ;
@@ -1298,8 +1323,8 @@ ENUM row-test scoped unscoped untested ;ENUM
    {: plan items:^ at:n to:n rd:^ r:^ :}
    plan rd READER-RECS @ SCOPED? 0= if false exit then
    plan rd COLUMN-SUBJECT? 0= if false exit then
-   plan TREE rd READER-TRIPLE @ 0 PART {: node:n :}
-   plan TREE node VARIABLE? 0= if false exit then
+   rd 0 READER-CLASS PART-VAR <> if false exit then
+   rd 0 READER-PART {: node:n :}
    plan node r HELD-SUBJECT? if true exit then
    to at 1+ ?do
       plan items i VEC:AT node KEYED-SUBJECT? if true unloop exit then
@@ -1364,16 +1389,15 @@ ENUM row-test scoped unscoped untested ;ENUM
 : TYPED-SUBJECT? ( ^plan ^VEC:vector<item> ^reader -- bool )
    {: plan items:^ rd:^ :}
    plan rd UNIQUE-SUBJECT? 0= if false exit then
-   plan TREE {: state :}
-   state rd READER-TRIPLE @ 0 PART {: node:n :}
-   state node VARIABLE? 0= if false exit then
+   rd 0 READER-CLASS PART-VAR <> if false exit then
+   rd 0 READER-PART {: node:n :}
    plan rd READER-RECS @ 0 VEC:AT @ SOURCE@ {: src:^ :}
    src SOURCE-ORIGIN @ {: o:^ :}
    o ORIGIN-ROWS @ STR:LEN 0= if false exit then
    false items VEC:COUNT 0 ?do
       items i VEC:AT {: it:^ :}
       it JOINED-TRIPLE? if
-         state state it ITEM-NODE @ 0 PART node SAME-NODE? if
+         plan TREE it 0 ITEM-PART node SAME-NODE? if
             plan it o TYPE-FROM? if drop false unloop exit then
             plan it src COVERED-BY? or
          then
@@ -1394,8 +1418,8 @@ ENUM row-test scoped unscoped untested ;ENUM
    {: plan rd:^ r:^ :}
    plan rd READER-RECS @ SCOPED? 0= if exit then
    plan rd COLUMN-SUBJECT? 0= if exit then
-   plan TREE rd READER-TRIPLE @ 0 PART {: node:n :}
-   plan TREE node VARIABLE? 0= if exit then
+   rd 0 READER-CLASS PART-VAR <> if exit then
+   rd 0 READER-PART {: node:n :}
    plan node r HELD-SUBJECT? if exit then
    node plan r SUBJECTS VEC:PUSH ! ;
 
@@ -1414,17 +1438,16 @@ ENUM row-test scoped unscoped untested ;ENUM
 : SINGLE-SQL ( ^plan ^VEC:vector<item> n n ^reader ^relation
       -- ^VEC:vector<binding> )
    {: plan items:^ at:n to:n rd:^ group:^ :}
-   rd READER-TRIPLE @ {: triple:n :}
    group RELATION-WHERE @ {: where:^ :}
    plan rd group false FIND-ROW {: k:n :}
    k -1 > if
-      plan WORK-AL plan triple 1 OCCURRENCES BINDINGS-IN {: occs:^ :}
+      plan WORK-AL rd 1 OCCURRENCES BINDINGS-IN {: occs:^ :}
       group RELATION-ROWS @ k VEC:AT {: row:^ :}
       plan rd LOOKUP-READER? {: lookup:bool :}
       plan group row SUBJECT-ROW-ALIAS @ lookup JOINS-THROUGH {: j:^ :}
       plan rd row SUBJECT-ROW-ALIAS @ j occs where 1 SCRATCH-SLOTS occs exit
    then
-   plan WORK-AL plan triple 0 OCCURRENCES BINDINGS-IN {: occs:^ :}
+   plan WORK-AL rd 0 OCCURRENCES BINDINGS-IN {: occs:^ :}
    plan plan rd READER-RECS @ 0 VEC:AT @ SOURCE@ NEXT-READ-ALIAS
    {: alias:str :}
    plan rd alias group KEEP-ROW {: row:^ :}
@@ -1464,11 +1487,13 @@ ENUM row-test scoped unscoped untested ;ENUM
 \ Branch r, its own relation, of the triple over one source's records, room
 \ for n more bindings; bare: bindings alone; rows: `rows` F, keyed IN matched.
 : SOURCE-BRANCH
-   ( ^plan n ^VEC:vector<n> ^relation bool ^rel n bool -- )
-   {: plan triple:n recs:^ r:^ rows:bool c:^ more:n bare:bool :}
+   ( ^plan n ^item ^VEC:vector<n> ^relation bool ^rel n bool -- )
+   {: plan triple:n it:^ recs:^ r:^ rows:bool c:^ more:n bare:bool :}
    plan WORK-ARENA {: work:^ :}
    work ARENA:MARK {: mark:n :}
-   plan triple recs NEW-READER {: rd:^ :}
+   \ Made inside the mark: its cut frees the reader's SLOTS-AT lists.
+   it NULL-PTR <> if plan it recs READER-OF
+   else plan triple recs NEW-READER then {: rd:^ :}
    bare if NULL-PTR NULL-PTR
    else plan NEW-SQL plan NEW-CLAUSE then {: from:^ where:^ :}
    from where NULL-PTR r INIT-RELATION

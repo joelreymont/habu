@@ -301,14 +301,14 @@ private
       ENDOF
    ;MATCH ;
 
-\ Branch b also reads the triple over the records from its row u: `rows` c and
-\ IN lists matched, then their slots after the subject, met in b's bindings.
-: +ROW-SLOTS ( ^plan n ^VEC:vector<n> ^relation -- )
-   {: plan triple:n recs:^ b:^ :}
+\ Branch b also reads triple item x over the records from its row u: `rows` c
+\ and IN lists matched, then their slots after the subject, met in b's bindings.
+: +ROW-SLOTS ( ^plan ^item ^VEC:vector<n> ^relation -- )
+   {: plan x:^ recs:^ b:^ :}
    b RELATION-WHERE @ {: where:^ :}
    plan recs 0 VEC:AT @ SOURCE@ {: src:^ :}
    plan src plan src SOURCE-ORIGIN @ ROWS-TEST where +ROWS-OK
-   plan triple recs NEW-READER {: rd:^ :}
+   plan x recs READER-OF {: rd:^ :}
    plan rd s" u" NULL-PTR where +SLOT-IN
    plan WORK-AL 2 BINDINGS-IN {: occs:^ :}
    plan rd s" u" NULL-PTR occs where 1 SLOTS-SQL
@@ -385,7 +385,7 @@ private
       [: plan recs rot VEC:AT @ SOURCE@ SOURCE-ORIGIN @ ORIGIN-ROWS @
          f STR:< ;]
       SORT:PARTITION-POINT {: k:n :}
-      plan x ITEM-NODE @ plan recs k plan recs k RUN-STOP RUN-COPY b +ROW-SLOTS
+      plan x plan recs k plan recs k RUN-STOP RUN-COPY b +ROW-SLOTS
       j 1+ x ITEM-JOINED @
    repeat 2drop ;
 
@@ -400,7 +400,7 @@ private
    plan WORK-ARENA {: work:^ :}
    work ARENA:MARK {: mark:n :}
    plan recs k stop RUN-COPY {: run:^ :}
-   plan it ITEM-NODE @ run b rows c more bare SOURCE-BRANCH
+   plan it ITEM-NODE @ it run b rows c more bare SOURCE-BRANCH
    plan it rs plan run 0 VEC:AT @ SOURCE@ b +JOINED
    work mark ARENA:CUT
    outer plan PLAN-COLLECTED ! ;
@@ -411,7 +411,7 @@ private
    {: plan it:^ :}
    plan WORK-AL 0 [type] ^VEC:vector<n> VEC:NEW {: rs:^ :}
    0 it ITEM-JOINED @ begin dup NULL-PTR <> while
-      {: x:^ :} plan x ITEM-NODE @ 1 OCCURRENCES +
+      {: x:^ :} 3 1 do x i PART-CLASS PART-VAR = if 1+ then loop
       plan x ROW-RECORDS rs VEC:PUSH !
       x ITEM-JOINED @
    repeat drop {: more:n :} rs more ;

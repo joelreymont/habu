@@ -271,7 +271,7 @@ private
    it ITEM-KIND @ KIND-TRIPLE KIND-EQ if
       plan WORK-ARENA {: work:^ :}
       work ARENA:MARK {: mark:n :}
-      plan it ITEM-NODE @ plan it LIVE-RECS NEW-READER {: rd:^ :}
+      plan it plan it LIVE-RECS READER-OF {: rd:^ :}
       plan items at to rd r SINGLE-SQL {: occs:^ :}
       plan scope occs SETTLED {: done:^ :}
       plan scope occs r RELATION-WHERE @ false MEET-ALL
@@ -368,14 +368,12 @@ private
 \ the outer layers do not bind, and its one record is OBJECT-SLOT?.
 : OBJECT-COLUMN? ( ^plan ^reader -- bool )
    {: plan rd:^ :}
-   plan TREE {: state :} rd READER-TRIPLE @ {: triple:n :}
-   state triple 2 PART {: o:n :}
-   state o VARIABLE? 0= if false exit then
-   state state triple 1 PART VARIABLE? if false exit then
+   rd 2 READER-CLASS PART-VAR <> if false exit then
+   rd 1 READER-CLASS PART-VAR = if false exit then
    rd READER-RECS @ {: recs:^ :}
    recs LEN 1 <> if false exit then
    plan recs 0 VEC:AT @ OBJECT-SLOT? 0= if false exit then
-   plan plan PLAN-OUTER @ plan o VAR BOUND-IN NULL-PTR = ;
+   plan plan PLAN-OUTER @ plan rd 2 READER-PART VAR BOUND-IN NULL-PTR = ;
 
 \ Binds the reader's object, maybe, to its column of r's row under the alias.
 : +ROW-OBJECT ( ^plan ^reader ^relation str -- )
@@ -388,7 +386,7 @@ private
 : UNFOLDED-READER ( ^plan ^item -- ^reader )
    {: plan it:^ :}
    it ITEM-UNFOLDED @ RELATION-TRIPLE @ {: x:^ :}
-   plan x ITEM-NODE @ plan x LIVE-RECS NEW-READER ;
+   plan x plan x LIVE-RECS READER-OF ;
 
 : UNFOLDED-OBJECT ( ^plan ^item -- n )
    {: plan it:^ :}
@@ -1538,7 +1536,7 @@ STRUCTURE unshared DERIVE addr FIELD var n FIELD terms ^n ;STRUCTURE
    plan x ORIGIN-COUNT 1 <> if NULL-PTR exit then
    state state x ITEM-NODE @ 0 PART NODE-K N-VAR <> if NULL-PTR exit then
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
-   plan x ITEM-NODE @ plan x LIVE-RECS NEW-READER {: rd:^ :}
+   plan x plan x LIVE-RECS READER-OF {: rd:^ :}
    plan rd UNIQUE-SUBJECT? if plan rd OBJECT-COLUMN? else false then
    work mark ARENA:CUT if x else NULL-PTR then ;
 

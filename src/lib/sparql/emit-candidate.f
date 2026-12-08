@@ -255,6 +255,12 @@ private
    it ITEM-CHOICES @ VEC:PUSH {: c:^ :}
    k c CHOICE-SOURCE ! true c CHOICE-ALIVE ! c ;
 
+: NODE-CLASS ( ^syntax n -- n )
+   {: state node:n :}
+   state node VARIABLE? if PART-VAR exit then
+   state node NODE-K N-IRI = if PART-IRI exit then
+   state node NAMED? if PART-NAMED else PART-OTHER then ;
+
 \ The triple item's parts and their classes, then its variables by part,
 \ each bound always, and the part of each.
 : TRIPLE-COLUMNS ( ^plan ^item -- )
@@ -265,11 +271,9 @@ private
    state triple 1 PART >U32 it ITEM-P !
    state triple 2 PART >U32 it ITEM-O !
    0 3 0 do
-      it i ITEM-PART {: node:n :}
-      state node VARIABLE? if 1+ PART-VAR
-      else state node NODE-K N-IRI = if PART-IRI
-      else state node NAMED? if PART-NAMED else PART-OTHER then then then
-      i 2 * 6 + lshift it ITEM-PARTS @ or it ITEM-PARTS !
+      state it i ITEM-PART NODE-CLASS {: c:n :}
+      c PART-VAR = if 1+ then
+      c i 2 * 6 + lshift it ITEM-PARTS @ or it ITEM-PARTS !
    loop {: vars:n :}
    plan vars NEW-BINDINGS {: cols:^ :}
    3 0 do

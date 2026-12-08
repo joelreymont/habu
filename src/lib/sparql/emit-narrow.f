@@ -105,13 +105,13 @@ STRUCTURE pinned DERIVE addr
    plan node o LISTED-KEY? if false exit then
    plan r SOURCE-ORIGIN @ j o KEY-COL @ node ORIGIN-LISTS? ;
 
-\ Whether the triple pins, at a slot of r keyed on o's column, an IRI
+\ Whether the triple item pins, at a slot of r keyed on o's column, an IRI
 \ that leaves r's entry o at slot j empty.
-: OWN-PIN? ( ^plan n ^source n ^key -- bool )
-   {: plan triple:n r:^ j:n o:^ :}
+: OWN-PIN? ( ^plan ^item ^source n ^key -- bool )
+   {: plan b:^ r:^ j:n o:^ :}
    3 0 do
       r i SLOT@ o KEY-COL @ KEYED-ON? if
-         plan r j o plan TREE triple i PART EXCLUDES?
+         plan r j o b i ITEM-PART EXCLUDES?
          if true unloop exit then
       then
    loop false ;
@@ -269,7 +269,7 @@ STRUCTURE pinned DERIVE addr
 \ leaves record k's entry o at slot j empty.
 : PINNED-OUT? ( ^plan nullable<pinned> ^item n n ^key -- bool )
    {: plan g b:^ k:n j:n o:^ :}
-   plan b ITEM-NODE @ plan k SOURCE@ j o OWN-PIN? if true exit then
+   plan b plan k SOURCE@ j o OWN-PIN? if true exit then
    g MATCH nullable
       none OF false ENDOF
       some OF {: p:^ :} plan p k j o VERDICT? ENDOF

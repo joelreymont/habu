@@ -921,7 +921,7 @@ STRUCTURE leaf DERIVE addr
    plan items node KIND-OPTIONAL NEW-ITEM {: it:^ :}
    plan x ITEM-COLUMNS @ UNSUBSTITUTED it ITEM-COLUMNS !
    filters it ITEM-FILTERS !
-   plan TREE x ITEM-NODE @ 0 PART it ITEM-SUBJECT !
+   x 0 ITEM-PART it ITEM-SUBJECT !
    r it ITEM-UNFOLDED ! ;
 
 \ r's FROM in parentheses, which make its items one table reference.
