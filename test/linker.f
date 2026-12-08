@@ -59,9 +59,20 @@ TYPED-VARIABLE BYTES-OK bool
 variable REJECTED
 variable REWOUND
 
+\ Whether a lookup found nothing.
+: ABSENT? ( nullable<n> -- bool )
+   MATCH nullable
+      none OF true ENDOF
+      some OF drop false ENDOF
+   ;MATCH ;
+
 \ The address a string word of the space answers, read with its length cell
 \ and bytes while the space is mapped.
-: CALL$ ( str -- str ) XREF-FIND XREF-START STRING-XT execute ;
+: CALL$ ( str -- str )
+   XREF-FIND MATCH nullable
+      none OF s" linker-test: a string word of the space is missing" EXIT-STATUS:FAILURE die ENDOF
+      some OF ENDOF
+   ;MATCH XREF-START STRING-XT execute ;
 
 : LEN-AT ( n -- ^n ) NULL-PTR BYTE-VIEW swap + CELL - CELL-VIEW ;
 
@@ -87,7 +98,7 @@ variable REWOUND
    s" a: MAIN is defined in the space's wordlist under the native shadow" SAY ;
 
 : CASE-B ( -- )
-   MAIN$ XREF-FIND XREF-FOUND? TFALSE
+   MAIN$ XREF-FIND ABSENT? TTRUE
    HOST-CHECK
    s" b: after the close hb's dictionary, code and data are as before" SAY ;
 
@@ -173,7 +184,7 @@ variable REWOUND
    -1 FOUND !
    [: BODY-G ;] BUILD
    FOUND @ ND0 @ >= TTRUE
-   G1$ XREF-FIND XREF-FOUND? TFALSE
+   G1$ XREF-FIND ABSENT? TTRUE
    HOST-CHECK
    s" g: a build inside a build is rejected and the outer one goes on" SAY ;
 
@@ -323,8 +334,10 @@ variable RC-K
 
 : BODY-K ( -- )
    s" variable LK-K1  1 LK-K1 !" evaluate-closed
-   s" LK-K1" XREF-FIND
-   dup XREF-FOUND? if XREF-WORDLIST else drop -1 then WL-K !
+   s" LK-K1" XREF-FIND MATCH nullable
+      none OF -1 ENDOF
+      some OF XREF-WORDLIST ENDOF
+   ;MATCH WL-K !
    BOOT:GLOBAL-WL GLOBAL-K ! ;
 
 : CASE-K ( -- )
@@ -344,7 +357,7 @@ variable RAN-L
 
 : CASE-L ( -- )
    [: [: s" : LK-L1 ( -- ) ;" evaluate-closed ;] INTERPRETER:WITHOUT-PACKAGE ;] catch 0 T=
-   s" LK-L1" XREF-FIND XREF-FOUND? TTRUE
+   s" LK-L1" XREF-FIND ABSENT? TFALSE
    s" package LK-PB ;package" TEST-EVAL:RC 70 T=
    0 RAN-L !
    s" OPEN-L -1 RAN-L ! package LK-PB ;package" TEST-EVAL:RC 70 T=
@@ -378,20 +391,21 @@ TYPED-VARIABLE SEALED-S bool
 
 \ LK-S's entry in the namespace wordlist BOOT:NAMESPACE-WL names, the build's
 \ inside a body.
-: S-ENTRY ( -- ^n ) S$ BOOT:NAMESPACE-WL XREF-FIND-WL ;
+: S-ENTRY ( -- nullable<n> ) S$ BOOT:NAMESPACE-WL XREF-FIND-WL ;
 
 : BODY-S ( -- )
    s" package LK-S seal-package ;package" evaluate-closed
-   S-ENTRY {: entry:^ :}
-   entry XREF-FOUND? 0= if exit then
-   entry XREF:SEALED? SEALED-S ! ;
+   S-ENTRY MATCH nullable
+      none OF ENDOF
+      some OF XREF:SEALED? SEALED-S ! ENDOF
+   ;MATCH ;
 
 : CASE-S ( -- )
    TAKE-HOST
    false SEALED-S !
    [: BODY-S ;] BUILD
    SEALED-S @ TTRUE
-   S-ENTRY XREF-FOUND? TFALSE
+   S-ENTRY ABSENT? TTRUE
    HOST-CHECK
    s" s: seal-package in a build marks its package's record sealed" SAY ;
 

@@ -522,8 +522,11 @@ EXPORT CHECKER-TAPE:K-MATCH-OF
 : POSTPONE-TOK ( -- )
    IS-TARGET-TOK? 0= IF IS-FAIL EXIT THEN
    -1 CRTGT !                              \ a rejection names the operand, as a tick's does
-   POSTPONE-TARGET {: rec:^ sym:n :}
-   rec NULL-PTR = IF POSTPONE-UNDEFINED EXIT THEN
+   POSTPONE-TARGET {: sym:n :}
+   MATCH nullable
+      none OF POSTPONE-UNDEFINED EXIT ENDOF
+      some OF ENDOF
+   ;MATCH {: rec:^ :}
    rec POSTPONE-IMM?  sym SOURCE-IMM? or IF rec POSTPONE-IMM EXIT THEN
    sym DECLARATION-SYM? IF TICK-PIN REJECT-UNSAFE EXIT THEN
    sym TICK-REJECTED? IF EXIT THEN
@@ -2731,7 +2734,7 @@ PTR-VARIABLE SRC-DOES-SA   variable SRC-DOES-SU   variable SRC-DOES-VERDICT
    why 0 <> IF s why WALK-REJECT THEN
    sym HIDDEN-REC? {: hidden:bool :}
    CHECKER-QBAD-TOK @ 0= IF
-      s sym TOP-BOUND-SYM {: s2:n rec:^ ok:bool :}
+      s sym TOP-BOUND-SYM {: s2:n rec:nullable<n> ok:bool :}
       ok IF
          s2 TOP-CONTROL {: flags:n deferred:bool :}
          runs 0=  hidden 0=  and  s2 s TOP-ROW?  or IF
@@ -2758,7 +2761,7 @@ PTR-VARIABLE SRC-DOES-SA   variable SRC-DOES-SU   variable SRC-DOES-VERDICT
    s WALK {: sym:n why:n :}
    CHECKER-QBAD-TOK @ 0 <> IF EXIT THEN
    why 0 <> IF s why WALK-REJECT THEN
-   s sym TOP-BOUND-SYM {: s2:n rec:^ ok:bool :}
+   s sym TOP-BOUND-SYM {: s2:n rec:nullable<n> ok:bool :}
    ok IF s2 s rec USE-CHECK THEN ;
 
 : CHECKER-VERIFY-REQUIRED ( str -- )
@@ -2982,7 +2985,7 @@ TRUSTED: generates: ( -- )
    na nu sa su RES-FALSE CHECKER-GENERATES
    {: sym:n rec:n :}
    rec 0= IF EXIT THEN
-   BIND-REC @ {: selected:^ :}
+   BIND-REC @ {: selected:nullable<n> :}
    sym sym CTL-FLAGS-SYM CTL-GENERATES or sym CTL-MASKS-SYM rec
    sym NORET-NONZERO@ NORET-ADD-CREATES
    selected sym RECORD-CONTROL-AT! ;
@@ -3089,21 +3092,21 @@ private
    kind 0 >= IF ks s kind PARSES-REJECT THEN ;
 
 \ A declaration on a deferred or opaque word stands unjudged: what the word runs is unseen. With no
-\ checker symbol to key it, a declaration that stands bounds nothing (NULL-PTR).
-: PARSES-TARGET ( str str -- n n ^n )
+\ checker symbol to key it, a declaration that stands bounds nothing (none).
+: PARSES-TARGET ( str str -- n n nullable<n> )
    {: ks:str s:str :}
-   s TOP-BINDING-REC {: sym:n eff1:n ctl:n rec:^ :}
+   s TOP-BINDING-REC {: sym:n eff1:n ctl:n rec:nullable<n> :}
    sym 0= IF
-      ctl CHECKER-OWNER-ABI:BINDING-DEFER and 0 <> IF 0 0 NULL-PTR EXIT THEN
-      ctl CTL-OPAQUE and 0 <> IF 0 0 NULL-PTR EXIT THEN
-      ctl CTL-READS and 0 <> IF 0 0 NULL-PTR EXIT THEN
-      ctl 0 <> IF ks s PARSES-READS-NONE PARSES-REJECT 0 0 NULL-PTR EXIT THEN
-      ks s PARSES-UNBOUND 0 0 NULL-PTR EXIT
+      ctl CHECKER-OWNER-ABI:BINDING-DEFER and 0 <> IF 0 0 NULLABLE:NONE EXIT THEN
+      ctl CTL-OPAQUE and 0 <> IF 0 0 NULLABLE:NONE EXIT THEN
+      ctl CTL-READS and 0 <> IF 0 0 NULLABLE:NONE EXIT THEN
+      ctl 0 <> IF ks s PARSES-READS-NONE PARSES-REJECT 0 0 NULLABLE:NONE EXIT THEN
+      ks s PARSES-UNBOUND 0 0 NULLABLE:NONE EXIT
    THEN
    sym s NAV-USE-NOW
    ctl CHECKER-OWNER-ABI:BINDING-DEFER CTL-OPAQUE or and 0=
-   ctl CTL-READS and 0= and IF ks s PARSES-READS-NONE PARSES-REJECT 0 0 NULL-PTR EXIT THEN
-   eff1 0= IF 0 0 NULL-PTR EXIT THEN
+   ctl CTL-READS and 0= and IF ks s PARSES-READS-NONE PARSES-REJECT 0 0 NULLABLE:NONE EXIT THEN
+   eff1 0= IF 0 0 NULLABLE:NONE EXIT THEN
    sym eff1 rec ;
 
 \ The control facts hold no declaration's count, which may pass the name a
@@ -3118,13 +3121,13 @@ private
 \ each of which has read the whole declaration first, so a declaration rejected under
 \ --all-errors leaves none of its tokens to what follows. The symbol, the
 \ visible record's offset + 1, the count and the selected record.
-: PARSES-DECL-CHECK ( str str str bool -- n n n ^n )
+: PARSES-DECL-CHECK ( str str str bool -- n n n nullable<n> )
    {: ks:str ts:str cs:str bad:bool :}
-   ts STR:LEN 0= IF ks ts PARSES-NO-TARGET PARSES-REJECT 0 0 0 NULL-PTR EXIT THEN
+   ts STR:LEN 0= IF ks ts PARSES-NO-TARGET PARSES-REJECT 0 0 0 NULLABLE:NONE EXIT THEN
    cs NUMERAL:READ drop {: v:n flt:bool ok:bool :}
-   ok 0=  flt or  v 0 <  or IF ks ts PARSES-COUNT PARSES-REJECT 0 0 0 NULL-PTR EXIT THEN
-   bad IF ks ts PARSES-LIST PARSES-REJECT 0 0 0 NULL-PTR EXIT THEN
-   ks ts PARSES-TARGET {: sym:n eff1:n rec:^ :}
+   ok 0=  flt or  v 0 <  or IF ks ts PARSES-COUNT PARSES-REJECT 0 0 0 NULLABLE:NONE EXIT THEN
+   bad IF ks ts PARSES-LIST PARSES-REJECT 0 0 0 NULLABLE:NONE EXIT THEN
+   ks ts PARSES-TARGET {: sym:n eff1:n rec:nullable<n> :}
    sym PARSES-READS-MORE
    sym eff1 v rec ;
 
@@ -3160,10 +3163,10 @@ private
 \ the declaration: its record is held as CHECKER-NAMES-DECL's is.
 : PARSES-KEEP ( str str str str bool -- )
    {: ks:str ts:str cs:str ls:str bad:bool :}
-   ks ts cs bad PARSES-DECL-CHECK {: sym:n eff1:n cnt:n rec:^ :}
+   ks ts cs bad PARSES-DECL-CHECK {: sym:n eff1:n cnt:n rec:nullable<n> :}
    sym 0= IF EXIT THEN
    sym cnt ls PDECL-ADD-TEXT
-   rec REC>INDEX sym HOLD-AMENDED ;
+   rec FOUND>INDEX sym HOLD-AMENDED ;
 
 : NAMES-HELP ( str n -- ) {: ts:str kind:n :}
    kind PARSES-NO-TARGET = IF
@@ -3207,7 +3210,7 @@ private
 : CHECKER-NAMES-DECL ( str str -- )
    {: ks:str ts:str :}
    ts STR:LEN 0= IF ks ts PARSES-NO-TARGET NAMES-REJECT EXIT THEN
-   ts TOP-BINDING-REC {: sym:n eff1:n ctl:n selected:^ :}
+   ts TOP-BINDING-REC {: sym:n eff1:n ctl:n selected:nullable<n> :}
    sym 0= IF
       ctl 0 <> IF EXIT THEN
       ts DECL-UNBOUND {: kind:n :}

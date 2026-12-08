@@ -423,7 +423,10 @@ TYPED-VARIABLE RECORD-CELL ^VEC:vector<u8>   \ an inputs file's bytes while KERN
 
 : ENTRY-CLOSE ( -- )
    s" " CHECK:ENTRY!
-   s" MAIN" BOOT:GLOBAL-WL CHECKER-RESOLVE:WL-PROBE XREF-FOUND? if exit then
+   s" MAIN" BOOT:GLOBAL-WL CHECKER-RESOLVE:WL-PROBE MATCH nullable
+      none OF ENDOF
+      some OF drop exit ENDOF
+   ;MATCH
    SRC$ REJECTION:FILE!
    s" E-NO-ENTRY" REJECTION:OPEN
    s" the program defines no `MAIN`" REJECTION:EMIT-STR
@@ -465,11 +468,15 @@ TYPED-VARIABLE RECORD-CELL ^VEC:vector<u8>   \ an inputs file's bytes while KERN
 \ The start of the tree's public word PKG:NAME, which the open build compiled.
 : TREE-WORD ( str str -- n )
    {: p:str w:str :}
-   p BOOT:NAMESPACE-WL CHECKER-RESOLVE:WL-PROBE {: pkg:^ :}
-   pkg XREF-FOUND? if
-      w pkg XREF-PKG-PUBLIC CHECKER-RESOLVE:WL-PROBE {: rec:^ :}
-      rec XREF-FOUND? if rec XREF-START exit then
-   then
+   p BOOT:NAMESPACE-WL CHECKER-RESOLVE:WL-PROBE MATCH nullable
+      none OF ENDOF
+      some OF
+         w swap XREF-PKG-PUBLIC CHECKER-RESOLVE:WL-PROBE MATCH nullable
+            none OF ENDOF
+            some OF XREF-START exit ENDOF
+         ;MATCH
+      ENDOF
+   ;MATCH
    s" E-TREE-WORD" REJECTION:OPEN
    s" the tree defines no public `" REJECTION:EMIT-STR  p REJECTION:EMIT-STR  s" :" REJECTION:EMIT-STR
    w REJECTION:EMIT-STR  s" `, which this hb's build runs" REJECTION:EMIT-STR

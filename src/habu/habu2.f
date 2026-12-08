@@ -2200,10 +2200,10 @@ public
 ;package
 
 package ENGINE-EMIT
-\ bare-scope-find ( ^u8 n -- ^n ^n ^n n ): LSCOPEREC's four answers for a
-\ token (bound record, used publics' record, second used record when two hold
-\ the tail, flags), so the checker, tier 0 and the Habu interpreter bind a
-\ spelling to the record a compiled call binds.
+\ bare-scope-find ( ^u8 n -- nullable<n> nullable<n> nullable<n> n ):
+\ LSCOPEREC's four answers for a token (bound record, used publics' record,
+\ second used record when two hold the tail, flags), so the checker, tier 0 and
+\ the Habu interpreter bind a spelling to the record a compiled call binds.
 : BSCOPEFIND ( -- )
    10 G-POP  9 G-POP                   \ x10 = len (TOS), x9 = addr
    LSCOPEREC LABEL@ BL,

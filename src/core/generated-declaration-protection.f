@@ -7,7 +7,10 @@ package DECLARATION-TRANSACTION
 \ s is qualified: DICTIONARY-RECORDS asks NAMESPACED? first.
 : NAMESPACE-EXISTS? ( str -- bool ) {: s:str :}
    s XREF-QUAL-INDEX {: split:n :}
-   s STR:DATA split >str HEAD-RECORD XREF-FOUND? ;
+   s STR:DATA split >str HEAD-RECORD MATCH nullable
+      none OF false ENDOF
+      some OF drop true ENDOF
+   ;MATCH ;
 
 \ A generated declaration is qualified exactly when it reserves a constructor
 \ namespace; a private family's bare words (TF-CTOR-PRIV$) allocate no wordlist.

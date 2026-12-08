@@ -53,10 +53,13 @@ public
 
 \ An owned primitive is in no wordlist a source lookup searches.
 : FIND-XT ( str -- n ) {: name:str :}
-   name get-current XREF-FIND-WL
-   dup XREF-FOUND? 0= if drop name OWNER-API-PRI-WID XREF-FIND-WL then
-   dup XREF-FOUND? 0= if drop s" code-dump: target word not found" EXIT-STATUS:NOINPUT die then
-   XREF-START ;
+   name get-current XREF-FIND-WL dup MATCH nullable
+      none OF drop name OWNER-API-PRI-WID XREF-FIND-WL ENDOF
+      some OF drop ENDOF
+   ;MATCH MATCH nullable
+      none OF s" code-dump: target word not found" EXIT-STATUS:NOINPUT die ENDOF
+      some OF ENDOF
+   ;MATCH XREF-START ;
 
 \ Evaluates caller source through the real compiler before lookup. The program
 \ defines words and leaves nothing: a text that leaves or takes cells is

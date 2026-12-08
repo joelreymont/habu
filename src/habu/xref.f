@@ -28,9 +28,6 @@ WL:RETIRED constant XREF-RETIRED-WL
 : XREF-FALSE ( -- bool )
    XREF-TRUE 0= ;
 
-: XREF-NULL ( -- ^n )
-   NULL-PTR ;
-
 package XREF
 private
 EXPORT CHECK:DICT-CELL@
@@ -39,8 +36,6 @@ EXPORT CHECK:DICT-CELL@
    DREC * dbase@ + ;
 
 global
-\ Every reader in this file reads a record's cells through this word, which
-\ rejects XREF-NULL.
 : XREF-CELL@ ( ^n n -- n ) DICT-CELL@ ;
 private
 \ A dictionary record's address and a record cell's name address are integers.
@@ -60,12 +55,9 @@ private
 : XREF-ADDR>REC ( n -- ^n ) XREF-ADDR>INDEX XREF-REC ;
 ;package
 
-: LATEST ( -- ^n )
-   ndict@ dup 0 <= if drop XREF-NULL exit then
-   1- XREF-REC ;
-
-: XREF-FOUND? ( ^n -- bool )
-   XREF-NULL <> ;
+: LATEST ( -- nullable<n> )
+   ndict@ dup 0 <= if drop NULLABLE:NONE exit then
+   1- XREF-REC NULLABLE:SOME ;
 
 : XREF-START ( ^n -- n )
    XREF-START-SLOT XREF-CELL@ ;
@@ -92,18 +84,23 @@ private
 \ The private wid of the package the string names, 0 for no such package or
 \ no private section.
 : XREF-PRIVATE-WL ( str -- n )
-   BOOT:NAMESPACE-WL CHECKER-RESOLVE:WL-PROBE {: rec:^ :}
-   rec NULL-PTR = if 0 exit then
-   rec XREF-PKG-PRIVATE ;
+   BOOT:NAMESPACE-WL CHECKER-RESOLVE:WL-PROBE MATCH nullable
+      none OF 0 ENDOF
+      some OF XREF-PKG-PRIVATE ENDOF
+   ;MATCH ;
+
+: XREF-ENTRY ( nullable<n> -- n )
+   MATCH nullable none OF 0 ENDOF some OF XREF-START ENDOF ;MATCH ;
 
 \ The host entry of public word t of the package named p, or 0 for none.
 : XREF-PUBLIC-ENTRY ( str str -- n )
    {: p:str t:str :}
-   p BOOT:NAMESPACE-WL CHECKER-RESOLVE:WL-PROBE {: pkg:^ :}
-   pkg XREF-FOUND? 0= if 0 exit then
-   t pkg XREF-PKG-PUBLIC CHECKER-RESOLVE:WL-PROBE {: rec:^ :}
-   rec XREF-FOUND? 0= if 0 exit then
-   rec XREF-START ;
+   p BOOT:NAMESPACE-WL CHECKER-RESOLVE:WL-PROBE MATCH nullable
+      none OF 0 ENDOF
+      some OF
+         t swap XREF-PKG-PUBLIC CHECKER-RESOLVE:WL-PROBE XREF-ENTRY
+      ENDOF
+   ;MATCH ;
 ;package
 
 \ The OWNER-API wordlists are the protected ones.
@@ -253,7 +250,7 @@ INSTALL
 
 ;package
 
-: XREF-FIND-WL ( str n -- ^n ) {: s:str wid:n :}
+: XREF-FIND-WL ( str n -- nullable<n> ) {: s:str wid:n :}
    \ A retired record stays indexed under the wordlist it left, so WL:RETIRED takes
    \ the descending scan.
    wid 0 >= wid BOOT:NAMESPACE-WL = or if
@@ -264,11 +261,13 @@ INSTALL
    ndict@ 1-
    begin dup 0 >= while
       dup XREF-REC XREF-WORDLIST wid = if
-         dup XREF-REC XREF-FN@ XREF-FU @ >str XREF-MATCH? if XREF-REC exit then
+         dup XREF-REC XREF-FN@ XREF-FU @ >str XREF-MATCH? if
+            XREF-REC NULLABLE:SOME exit
+         then
       then
       1-
    repeat drop
-   XREF-NULL ;
+   NULLABLE:NONE ;
 
 \ A miss in the global wordlist answers the walk of WL:PRIMITIVES, the
 \ built-ins' wordlist (kernel-x64.f FIND-HELPER, does the same).
@@ -301,16 +300,22 @@ variable XREF-QI
    XREF-QI @ dup 0 < if exit then
    dup XREF-SU @ 1- = if drop -1 exit then ;
 
-: XREF-FIND-QUALIFIED ( str n -- ^n )
-   XREF-IDX ! dup STR:LEN XREF-SU ! STR:DATA XREF-SN!
-   XREF-SN@ XREF-IDX @ >str BOOT:NAMESPACE-WL XREF-FIND-WL
-   dup XREF-FOUND? 0= if drop XREF-NULL exit then
+\ The tail after XREF-FIND-QUALIFIED's qualifier, in the public wordlist of the
+\ package record given.
+: XREF-FIND-TAIL ( ^n -- nullable<n> )
    XREF-PKG-PUBLIC {: qwid:n :}
    XREF-SN@ XREF-IDX @ 1 + ZPTR+  XREF-SU @ XREF-IDX @ - 1- >str  qwid  XREF-FIND-WL ;
 
-: XREF-FIND ( str -- ^n )
+: XREF-FIND-QUALIFIED ( str n -- nullable<n> )
+   XREF-IDX ! dup STR:LEN XREF-SU ! STR:DATA XREF-SN!
+   XREF-SN@ XREF-IDX @ >str BOOT:NAMESPACE-WL XREF-FIND-WL MATCH nullable
+      none OF NULLABLE:NONE ENDOF
+      some OF XREF-FIND-TAIL ENDOF
+   ;MATCH ;
+
+: XREF-FIND ( str -- nullable<n> )
    XREF-QUAL-INDEX
-   dup -2 = if drop XREF-NULL exit then
+   dup -2 = if drop NULLABLE:NONE exit then
    dup 0 >= if XREF-SN@ XREF-SU @ >str swap XREF-FIND-QUALIFIED exit then
    drop XREF-SN@ XREF-SU @ >str BOOT:GLOBAL-WL
    XREF-FIND-WL ;
@@ -329,9 +334,11 @@ EXPORT CHECKER-RESOLVE:HEAD-RECORD
    s XREF-QUAL-INDEX {: q:n :}
    q -2 = if -1 exit then
    q 0 < if s XREF-FIND-CURRENT-INDEX exit then
-   s STR:DATA q >str HEAD-RECORD {: ns:^ :}
-   ns XREF-FOUND? 0= if -1 exit then
-   s STR:DATA q 1 + ZPTR+  s STR:LEN q - 1- >str  ns XREF-PKG-PUBLIC  XREF-FIND-WL-INDEX ;
+   s STR:DATA q 1 + ZPTR+  s STR:LEN q - 1- >str {: t:str :}
+   s STR:DATA q >str HEAD-RECORD MATCH nullable
+      none OF -1 ENDOF
+      some OF t swap XREF-PKG-PUBLIC XREF-FIND-WL-INDEX ENDOF
+   ;MATCH ;
 ;package
 
 \ FLAG-SET rewrites a write-protected record cell through patch32, which this
@@ -410,15 +417,18 @@ public
    -1 ;
 
 \ The live namespace record whose public or private wordlist is wid.
-: NS-RECORD ( n -- ^n bool ) {: wid:n :}
+: NS-RECORD ( n -- nullable<n> ) {: wid:n :}
    wid WORDLIST-PACKAGE {: ix:n hit:bool :}
-   hit 0= if XREF-NULL XREF-FALSE exit then
-   ix XREF-REC XREF-TRUE ;
+   hit 0= if NULLABLE:NONE exit then
+   ix XREF-REC NULLABLE:SOME ;
 
 \ Whether wid is the public or private wordlist of a live package whose record
 \ is SEALED?.
 : WID-SEALED? ( n -- bool )
-   NS-RECORD if SEALED? else drop XREF-FALSE then ;
+   NS-RECORD MATCH nullable
+      none OF XREF-FALSE ENDOF
+      some OF SEALED? ENDOF
+   ;MATCH ;
 
 private
 : PKG-OPEN-SEALED? ( -- bool )
@@ -454,6 +464,12 @@ public
 : XREF-EMIT-TICKS ( str -- ) {: s:str :}
    96 REJECTION:EMIT1  s REJECTION:EMIT-STR  96 REJECTION:EMIT1 ;
 
+\ Which of package ns's wordlists wid is, and the package.
+: XREF-EMIT-PACKAGE ( ^n n -- ) {: ns:^ wid:n :}
+   ns XREF-PKG-PUBLIC wid = if s" the public words of package "
+   else s" the private words of package " then REJECTION:EMIT-STR
+   ns XREF-NAME$ XREF-EMIT-TICKS ;
+
 \ The scope a lookup of the name s searched: a qualified name its package's
 \ public words, a bare one wid.
 : XREF-EMIT-SCOPE ( str n -- ) {: s:str wid:n :}
@@ -463,11 +479,10 @@ public
       s" the public words of package " REJECTION:EMIT-STR  s STR:DATA q >str XREF-EMIT-TICKS exit
    then
    wid BOOT:GLOBAL-WL = if s" the global words" REJECTION:EMIT-STR exit then
-   wid XREF:NS-RECORD 0= if drop s" the current wordlist" REJECTION:EMIT-STR exit then
-   {: ns:^ :}
-   ns XREF-PKG-PUBLIC wid = if s" the public words of package "
-   else s" the private words of package " then REJECTION:EMIT-STR
-   ns XREF-NAME$ XREF-EMIT-TICKS ;
+   wid XREF:NS-RECORD MATCH nullable
+      none OF s" the current wordlist" REJECTION:EMIT-STR ENDOF
+      some OF wid XREF-EMIT-PACKAGE ENDOF
+   ;MATCH ;
 
 package GENERATED-DECL-NAME-PREFLIGHT
 
@@ -485,9 +500,12 @@ EXPORT TYPE-DECL:TDECL-THROW-AT
 : CHECK ( str -- ) {: s:str :}
    s XREF-QUAL-INDEX {: q:n :}
    q 0 < IF get-current XREF:SEALED-TARGET? IF s SEALED-STOP THEN EXIT THEN
-   s STR:DATA q >str HEAD-RECORD {: ns:^ :}
-   ns XREF-FOUND? IF ns XREF-NAME$ ELSE s STR:DATA q >str THEN SOURCE-SEALED? IF s SEALED-STOP THEN
-   ns XREF-FOUND? IF ns XREF-PKG-PUBLIC ELSE 0 THEN XREF:SEALED-TARGET? IF s SEALED-STOP THEN ;
+   s STR:DATA q >str HEAD-RECORD MATCH nullable
+      none OF s STR:DATA q >str SOURCE-SEALED? 0 ENDOF
+      some OF dup XREF-NAME$ SOURCE-SEALED? swap XREF-PKG-PUBLIC ENDOF
+   ;MATCH {: sealed:bool wid:n :}
+   sealed IF s SEALED-STOP THEN
+   wid XREF:SEALED-TARGET? IF s SEALED-STOP THEN ;
 
 EXPORT TYPE-DECL:TDECL-NAME-PREFLIGHT-XT
 
@@ -723,13 +741,18 @@ public
    XREF-SP emit
    XREF-NV @ . ;
 
-: XREF. ( ^n -- )
-   dup XREF-FOUND? 0= if drop s" xref: not found" type cr exit then
+: XREF-REC. ( ^n -- )
    s" name " type dup XREF-NAME. cr
    dup s" start" rot XREF-START XREF-N.
    dup s" len" rot XREF-LEN XREF-N.
    dup s" flags" rot XREF-FLAGS XREF-N.
    s" wordlist" swap XREF-WORDLIST XREF-N. ;
+
+: XREF. ( nullable<n> -- )
+   MATCH nullable
+      none OF s" xref: not found" type cr ENDOF
+      some OF XREF-REC. ENDOF
+   ;MATCH ;
 
 : XREF ( -- )
    parse-name XREF-FIND XREF. ;

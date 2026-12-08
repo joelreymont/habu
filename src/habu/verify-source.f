@@ -1022,15 +1022,26 @@ EXPORT CHECKER-RESOLVE:HEAD-RECORD
 : SEALED-NAME ( str n n -- ) {: s:str at:n tu:n :}
    s XREF-QUAL-INDEX {: q:n :}
    q 0 < IF s at tu SEALED-OPEN EXIT THEN
-   s STR:DATA q >str HEAD-RECORD {: entry:^ :}
-   entry NULL-PTR = IF s STR:DATA q >str ELSE entry XREF-NAME$ THEN SOURCE-SEALED? IF s at tu SEAL-STOP THEN
-   entry NULL-PTR <> IF entry XREF:SEALED? IF s at tu SEAL-STOP THEN THEN
+   s STR:DATA q >str HEAD-RECORD {: entry:nullable<n> :}
+   entry MATCH nullable
+      none OF s STR:DATA q >str ENDOF
+      some OF XREF-NAME$ ENDOF
+   ;MATCH SOURCE-SEALED? IF s at tu SEAL-STOP THEN
+   entry MATCH nullable
+      none OF ENDOF
+      some OF XREF:SEALED? IF s at tu SEAL-STOP THEN ENDOF
+   ;MATCH
    OPEN-SEALED? IF s at tu SEAL-STOP THEN
-   entry NULL-PTR = IF false ELSE entry XREF-PKG-PUBLIC data-base PKG-PUB-CELL + @ = THEN
+   entry MATCH nullable
+      none OF false ENDOF
+      some OF XREF-PKG-PUBLIC data-base PKG-PUB-CELL + @ = ENDOF
+   ;MATCH
    0=  OWNER-SEALED?  and IF s at tu SEAL-STOP THEN
    SEALED-LOAD? 0= IF EXIT THEN
-   entry NULL-PTR = IF EXIT THEN
-   entry XREF-PKG-PUBLIC XREF-WID-PROTECTED? IF s at tu SEAL-STOP THEN ;
+   entry MATCH nullable
+      none OF ENDOF
+      some OF XREF-PKG-PUBLIC XREF-WID-PROTECTED? IF s at tu SEAL-STOP THEN ENDOF
+   ;MATCH ;
 
 \ The family name a declaration writes at byte AT: its token up to the
 \ first `<`, rejected as SEALED-NAME rejects a name. An empty one is left to
@@ -2224,14 +2235,16 @@ ENGINE-TARGET-INIT
    true ;
 
 : PUBLIC-WID ( str -- n )
-   BOOT:NAMESPACE-WL XREF-FIND-WL {: entry:^ :}
-   entry XREF-FOUND? 0= IF -1 EXIT THEN
-   entry XREF-PKG-PUBLIC ;
+   BOOT:NAMESPACE-WL XREF-FIND-WL MATCH nullable
+      none OF -1 ENDOF
+      some OF XREF-PKG-PUBLIC ENDOF
+   ;MATCH ;
 
 : PATH-SEALED? ( str -- bool )
-   BOOT:NAMESPACE-WL XREF-FIND-WL {: entry:^ :}
-   entry XREF-FOUND? 0= IF false EXIT THEN
-   entry XREF:SEALED? ;
+   BOOT:NAMESPACE-WL XREF-FIND-WL MATCH nullable
+      none OF false ENDOF
+      some OF XREF:SEALED? ENDOF
+   ;MATCH ;
 
 \ The package path a u, named NAME as written at byte AT.
 : SEALED-PACKAGE ( str str n -- )
@@ -2328,7 +2341,7 @@ EXPORT CHECKER-OVERLAY:UNSTATED?
 
 \ Whether a token names a `constant`.
 : CONSTANT? ( str -- bool )
-   scope-find drop drop drop {: rec:^ :}
+   scope-find drop drop drop {: rec:nullable<n> :}
    rec VALUE nip  rec UNSTATED? or ;
 
 \ A `constant`'s effect from the token before it: a literal's type, the named
@@ -2348,9 +2361,10 @@ EXPORT CHECKER-OVERLAY:UNSTATED?
    plain IF prev VALUE-EFFECT ELSE s" -- a" THEN
    DEF-CONSTANT RAW-TRUST-NAME {: name:str kept:bool :}
    kept 0= IF EXIT THEN
-   name LANDS-REC {: rec:^ :}
-   stated IF rec v VALUE! EXIT THEN
-   rec UNSTATED! ;
+   name LANDS-REC MATCH nullable
+      none OF ENDOF
+      some OF stated IF v VALUE! ELSE UNSTATED! THEN ENDOF
+   ;MATCH ;
 
 : CREATED-TRUST-NEXT ( n -- )
    {: dsym:n :}
@@ -2610,7 +2624,10 @@ EXPORT CHECK:CHECKER-COLON-SCAN
 : USING-KNOWN ( str -- ) {: name:str :}
    TOP-DEFER @ 0<>  TICK-REMAINDER @ or IF EXIT THEN
    name CHECKER-COLON-SCAN drop 0<> IF EXIT THEN
-   name HEAD-RECORD NULL-PTR <> IF EXIT THEN
+   name HEAD-RECORD MATCH nullable
+      none OF ENDOF
+      some OF drop EXIT ENDOF
+   ;MATCH
    name UNSEEN-COVERS? IF EXIT THEN
    name INTERPRETER:USING-UNKNOWN-REJECT  EXIT-STATUS:REJECTED REJECTION:STOP ;
 
@@ -3079,7 +3096,10 @@ variable STG-TYPE-U
    CHECKER-QPKG$ XREF-PRIVATE-WL {: wid:n :}
    wid 0= IF true EXIT THEN
    CHECKER-QTAIL$ sfx CHECKER-LBUF-SUFFIXED$
-   wid CHECKER-RESOLVE:WL-PROBE NULL-PTR = IF true EXIT THEN
+   wid CHECKER-RESOLVE:WL-PROBE MATCH nullable
+      none OF true EXIT ENDOF
+      some OF drop ENDOF
+   ;MATCH
    name sfx CHECKER-LBUF-SUFFIXED$
    SOURCE@ at + name STR:LEN >str DUPLICATE-AT!  false ;
 
@@ -3444,17 +3464,30 @@ private
    ts ts DUPLICATE-AT!  true ;
 
 \ An export of the constant at FROM is that constant, under a record of its own.
-: EXPORT-VALUE ( ^n str -- ) {: from:^ tail:str :}
+: EXPORT-VALUE ( nullable<n> str -- ) {: from:nullable<n> tail:str :}
    from VALUE {: v:n known:bool :}
-   known IF tail LANDS-REC v VALUE! EXIT THEN
-   from UNSTATED? IF tail LANDS-REC UNSTATED! THEN ;
+   known IF
+      tail LANDS-REC MATCH nullable
+         none OF ENDOF
+         some OF v VALUE! ENDOF
+      ;MATCH EXIT
+   THEN
+   from UNSTATED? IF
+      tail LANDS-REC MATCH nullable
+         none OF ENDOF
+         some OF UNSTATED! ENDOF
+      ;MATCH
+   THEN ;
 
 \ Whether the export s, written from byte at, is recorded. Its source resolves
 \ before its tail is judged, as in the load, and before its record can hide it.
 : EXPORT-CHECKED? ( str n -- bool ) {: s:str at:n :}
-   s CHECKER-EXPORT-SOURCE {: src:n priv:^ :}
+   s CHECKER-EXPORT-SOURCE {: src:n priv:nullable<n> :}
    s STR:LEN at EXPORT-DUPLICATE? IF false EXIT THEN
-   priv NULL-PTR = IF s scope-find drop drop drop ELSE priv THEN {: from:^ :}
+   priv MATCH nullable
+      none OF s scope-find drop drop drop ENDOF
+      some OF drop priv ENDOF
+   ;MATCH {: from:nullable<n> :}
    s src priv RES-FALSE CHECKER-EXPORT-RECORD
    from s EXPORT-TAIL$ EXPORT-VALUE  true ;
 
@@ -4060,11 +4093,12 @@ variable FFI-LIT-B                          \ and the newer
 \ relocation when the verifier is captured.
 : LIBRARY-XT! ( str ^n -- )
    {: s:str cell:^ :}
-   s XREF-FIND {: rec:^ :}
-   rec XREF-FOUND? 0= IF
-      2 s" verify-source: library word not loaded: " write drop  s EXIT-STATUS:INTERNAL die
-   THEN
-   rec XREF-START cell xt! ;
+   s XREF-FIND MATCH nullable
+      none OF
+         2 s" verify-source: library word not loaded: " write drop  s EXIT-STATUS:INTERNAL die
+      ENDOF
+      some OF ENDOF
+   ;MATCH XREF-START cell xt! ;
 
 variable LAYOUT-BUFFER-XT s" LAYOUT-BUFFER" LAYOUT-BUFFER-XT LIBRARY-XT!
 variable DEFER-LAYOUT-BUFFER-XT s" DEFER-LAYOUT-BUFFER" DEFER-LAYOUT-BUFFER-XT LIBRARY-XT!
@@ -4091,9 +4125,10 @@ variable USER-XT s" TASK:+USER" USER-XT LIBRARY-XT!
 : LIBRARY-DEFINER? ( str n str -- bool )
    {: s:str code:n name:str :}
    s TOKEN-TAIL name STR:=CI 0= IF false EXIT THEN
-   s scope-find drop drop drop {: rec:^ :}
-   rec XREF-FOUND? 0= IF false EXIT THEN
-   rec XREF-START code = IF true EXIT THEN
+   s scope-find drop drop drop MATCH nullable
+      none OF false EXIT ENDOF
+      some OF ENDOF
+   ;MATCH XREF-START code = IF true EXIT THEN
    s FIND-SYM {: sym:n :}
    sym 0= IF false EXIT THEN
    sym SYM-SOURCE {: src:n :}
@@ -4102,9 +4137,10 @@ variable USER-XT s" TASK:+USER" USER-XT LIBRARY-XT!
    tail STR:LEN 0= IF false EXIT THEN
    pkg STR:LEN 0<> IF pkg tail QUAL-SPELLING
    ELSE tail THEN
-   XREF-FIND {: word:^ :}
-   word XREF-FOUND? 0= IF false EXIT THEN
-   word XREF-START code = ;
+   XREF-FIND MATCH nullable
+      none OF false ENDOF
+      some OF XREF-START code = ENDOF
+   ;MATCH ;
 
 \ A token is a clause only where the load's lookup binds it to the declarer's
 \ word (LIBRARY-DEFINER?); operands are literals read right before it.

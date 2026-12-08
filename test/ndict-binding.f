@@ -42,7 +42,11 @@ using NDICT
 
 \ Test-only record identity and retired-wordlist inspection.
 \ No raw record is exported.
-: RECORD ( str n -- ^n ) CHECKER-RESOLVE:WL-PROBE ;
+: RECORD ( str n -- ^n )
+   CHECKER-RESOLVE:WL-PROBE MATCH nullable
+      none OF s" ndict-binding: a record the test made is missing" EXIT-STATUS:FAILURE die ENDOF
+      some OF ENDOF
+   ;MATCH ;
 CAST: REF-WORD ( n -- [ -- n ] )
 : REF-VALUE ( n n -- n ) DEF-OCC:CALLABLE REF-WORD execute ;
 variable ROLL-SLOT
@@ -175,7 +179,7 @@ variable TEXT-U
    s" NDB-RETIRED" str> SPELL-START 0 T=
    s" NDB-RETIRED" XREF-RETIRED-WL RECORD XREF-START latest T=
    latest first T<>
-   s" NDB-RETIRED" XREF-RETIRED-WL RECORD
+   s" NDB-RETIRED" XREF-RETIRED-WL CHECKER-RESOLVE:WL-PROBE
    s" NDB-RETIRED" XREF-RETIRED-WL XREF-FIND-WL = TTRUE ;
 
 

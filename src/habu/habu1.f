@@ -3830,7 +3830,7 @@ package ENGINE-EMIT
    11 0 MOVZ,
    done LBL,  11 G-PUSH ;
 
-\ xref-search-wl ( ^u8 n n -- ^n ): the same lookup's record result.
+\ xref-search-wl ( ^u8 n n -- nullable<n> ): the same lookup's record, or none.
 \ DNAME-INT and its checker declarations restrict its callers;
 \ NDICT checks live callee visibility after resolving namespace records.
 : BCOMPILERSWL ( -- )

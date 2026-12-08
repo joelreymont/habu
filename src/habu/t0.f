@@ -2336,11 +2336,13 @@ DYNAMIC-BUFFER HOP-SLOT n
 \ compiled before src/core/rejection.f defines w stops the build here.
 : STAMPS-CALL ( str n -- ) {: w:str loc:n :}
    s" REJECTION" XREF-PRIVATE-WL {: wid:n :}
-   wid 0<> if w wid CHECKER-RESOLVE:WL-PROBE else XREF-NULL then {: rec:^ :}
-   rec XREF-FOUND? 0= if
-      s" T0: a throw on is compiled before src/core/rejection.f defines the word that moves its stamps"
-      EXIT-STATUS:INTERNAL die
-   then
+   wid 0<> if w wid CHECKER-RESOLVE:WL-PROBE else NULLABLE:NONE then MATCH nullable
+      none OF
+         s" T0: a throw on is compiled before src/core/rejection.f defines the word that moves its stamps"
+         EXIT-STATUS:INTERNAL die
+      ENDOF
+      some OF ENDOF
+   ;MATCH {: rec:^ :}
    SPILL-ALL  rec REC-START loc EMIT-CALL ;
 
 \ Hop call token k of the word at to: its `catch`, then the header's landing for

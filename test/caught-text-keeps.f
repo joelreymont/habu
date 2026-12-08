@@ -15,8 +15,10 @@ package CRECL-TEST
 private
 
 : REC ( str -- ^n )
-   XREF-FIND
-   dup XREF-FOUND? 0= if s" caught-text-keeps: subject not found" EXIT-STATUS:FAILURE die then ;
+   XREF-FIND MATCH nullable
+      none OF s" caught-text-keeps: subject not found" EXIT-STATUS:FAILURE die ENDOF
+      some OF ENDOF
+   ;MATCH ;
 
 : REC-START ( str -- n )
    REC XREF-START ;
@@ -25,7 +27,10 @@ private
    XREF-FIND-CURRENT-INDEX ;
 
 : DEFINED? ( str -- bool )
-   XREF-FIND XREF-FOUND? ;
+   XREF-FIND MATCH nullable
+      none OF false ENDOF
+      some OF drop true ENDOF
+   ;MATCH ;
 
 variable P-CP
 

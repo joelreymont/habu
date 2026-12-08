@@ -1842,7 +1842,7 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
    s" h.f" REQUIRE+  s" s.f" REQUIRE+  s" r.f" REQUIRE+
    s\" : MAIN ( -- ) FILE-OBJECTS-PROBE-K . cr ;\n" SRC+  s" main.f" NEST-WRITE ;
 
-: WL-PROBE$ ( -- str ) s" get-current CHECKER-RESOLVE:WL-PROBE NULL-PTR = if 0 else 1 then" ;
+: WL-PROBE$ ( -- str ) s" get-current CHECKER-RESOLVE:WL-PROBE MATCH nullable none OF 0 ENDOF some OF drop 1 ENDOF ;MATCH" ;
 
 \ Guards a lookup of a name no source spells: P2, after s.f stops retiring the engine's >U8, and
 \ Q2, after s.f drops the word h.f probes, must compile r.f again and print what a cold build prints.
@@ -1874,7 +1874,7 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
    s" probe-swl" s" get-current search-wl 0= if 0 else 1 then" s" probe-swl2" LOOKUP-RUN ;
 
 : SCOPE-FIND-CASE ( CMD:command -- CMD:command )
-   s" probe-find" s" scope-find drop drop drop NULL-PTR = if 0 else 1 then" s" probe-find2"
+   s" probe-find" s" scope-find drop drop drop MATCH nullable none OF 0 ENDOF some OF drop 1 ENDOF ;MATCH" s" probe-find2"
    LOOKUP-RUN ;
 
 \ The public-lookup sequence's s.f: package FILE-OBJECTS-QS with a private HELPER of value n.

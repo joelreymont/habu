@@ -21,7 +21,11 @@ package LINK-DATA-BAD
 
 CAST: ENTRY-XT ( n -- [ -- ] )
 
-: WORD-XT ( str -- [ -- ] ) XREF-FIND XREF-START ENTRY-XT ;
+: WORD-XT ( str -- [ -- ] )
+   XREF-FIND MATCH nullable
+      none OF s" link-data-bad: a word the test defines is missing" EXIT-STATUS:FAILURE die ENDOF
+      some OF XREF-START ENDOF
+   ;MATCH ENTRY-XT ;
 
 : WRITE ( -- )
    s" LINK-DATA-BAD-ARMED" type cr

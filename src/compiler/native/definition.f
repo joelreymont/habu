@@ -232,9 +232,10 @@ EXPORT CHECKER-RESOLVE:HEAD-RECORD
    {: rec:^ s:str split:n :}
    s STR:DATA split 1+ ZPTR+  s STR:LEN split - 1-  >str {: tail:str :}
    rec tail XREF-MATCH? 0= if false exit then
-   s STR:DATA split >str HEAD-RECORD
-   dup XREF-FOUND? 0= if drop false exit then
-   XREF-PKG-PUBLIC  rec XREF-WORDLIST  = ;
+   s STR:DATA split >str HEAD-RECORD MATCH nullable
+      none OF false ENDOF
+      some OF XREF-PKG-PUBLIC  rec XREF-WORDLIST  = ENDOF
+   ;MATCH ;
 
 : RECORD-NAME? ( ^n str -- bool )
    {: rec:^ s:str :}

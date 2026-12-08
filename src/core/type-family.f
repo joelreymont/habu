@@ -1095,9 +1095,10 @@ EXPORT CHECKER-RESOLVE:HEAD-RECORD
 \ open package's part first, then a top-level package; a head no record holds
 \ stays as given.
 : TFQ-HEAD$ ( str -- str ) {: s:str :}
-   s HEAD-RECORD {: rec:^ :}
-   rec NULL-PTR = IF s EXIT THEN
-   rec CK-REC-NAME$ ;
+   s HEAD-RECORD MATCH nullable
+      none OF s ENDOF
+      some OF CK-REC-NAME$ ENDOF
+   ;MATCH ;
 
 : TF-CW-SPLIT? ( str -- bool ) {: s:str :}   \ first non-edge ':' -> TF-CW-COL
    -1 TF-CW-COL !
@@ -3650,19 +3651,22 @@ EXPORT CHECKER-RESOLVE:xref-search-wl
 EXPORT BOOT:TYPES-WL
 
 \ The record of family `pkg:tail`'s type entry while one is still to be read,
-\ else NULL-PTR. The probe is no dependency of the part: a linked piece gave the entry.
-: ER-PROBE ( str str -- ^n )
+\ else none. The probe is no dependency of the part: a linked piece gave the entry.
+: ER-PROBE ( str str -- nullable<n> )
    {: ps:str ns:str :}
-   ENTRIES-PENDING @ 0= IF NULL-PTR EXIT THEN
+   ENTRIES-PENDING @ 0= IF NULLABLE:NONE EXIT THEN
    TYPES-WL {: wid:n :}
-   wid 0= IF NULL-PTR EXIT THEN
-   ps ns EN-NAME wid xref-search-wl {: rec:^ :}
-   rec NULL-PTR = IF NULL-PTR EXIT THEN
+   wid 0= IF NULLABLE:NONE EXIT THEN
+   ps ns EN-NAME wid xref-search-wl {: found:nullable<n> :}
+   found MATCH nullable
+      none OF NULLABLE:NONE EXIT ENDOF
+      some OF ENDOF
+   ;MATCH {: rec:^ :}
    \ A linear type's and a value record's entries share the wordlist; their texts
    \ start `linear` and `record`, which are no family.
    rec REC>INDEX FACTS@ {: t:str :}
-   t LINEAR-TEXT?  t RECORD-TEXT?  or IF NULL-PTR EXIT THEN
-   rec ;
+   t LINEAR-TEXT?  t RECORD-TEXT?  or IF NULLABLE:NONE EXIT THEN
+   found ;
 
 \ Reads record rec's type entry into the registry: its head, then each family it
 \ names that the registry lacks, then its body.
@@ -3675,7 +3679,10 @@ EXPORT BOOT:TYPES-WL
       ER-TOKEN SPLIT-NAME drop
       {: qs:str ts:str :}
       qs ts TFAM-FIND-IN nip 0= IF
-         qs ts ER-PROBE recurse drop
+         qs ts ER-PROBE MATCH nullable
+            none OF ENDOF
+            some OF recurse drop ENDOF
+         ;MATCH
       THEN
    loop
    id ER-BODY
@@ -3685,9 +3692,10 @@ EXPORT BOOT:TYPES-WL
 : TFAM-FIND ( str str -- n bool )
    {: ps:str ns:str :}
    ps ns TFAM-FIND-IN IF RES-TRUE EXIT THEN drop
-   ps ns ER-PROBE {: rec:^ :}
-   rec NULL-PTR = IF 0 RES-FALSE EXIT THEN
-   rec ER-READ RES-TRUE ;
+   ps ns ER-PROBE MATCH nullable
+      none OF 0 RES-FALSE ENDOF
+      some OF ER-READ RES-TRUE ENDOF
+   ;MATCH ;
 
 \ The family a spelling names exactly, with no scope or fallback: a bare tail is
 \ package "", else path:tail split at the last colon.

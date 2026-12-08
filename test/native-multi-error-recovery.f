@@ -104,7 +104,10 @@ CHECK-TRUSTED-DEFINER
 \ The withheld definer's does> frame ends with it, so a later definition's `;`
 \ still stores its facts text.
 : CHECK-DEFINER-FACTS ( -- )
-   LATEST CK-REC-FACTS-SLOT XREF-CELL@ 0= if s" native definer recovery left its does> frame open" 1 die then ;
+   LATEST MATCH nullable
+      none OF s" native definer recovery left no record" 1 die ENDOF
+      some OF ENDOF
+   ;MATCH CK-REC-FACTS-SLOT XREF-CELL@ 0= if s" native definer recovery left its does> frame open" 1 die then ;
 : DEFINER-AFTER ( -- n ) 5 ;
 CHECK-DEFINER-FACTS
 

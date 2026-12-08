@@ -107,7 +107,11 @@ CAST: >ANSWER ( n -- [ -- n ] )
 CAST: >SPACE ( n -- ^u8 )
 
 \ The host entry of the build's word named by the string.
-: ENTRY ( str -- n ) XREF-FIND XREF-START ;
+: ENTRY ( str -- n )
+   XREF-FIND MATCH nullable
+      none OF s" file-objects build: a word the build defines is missing" EXIT-STATUS:FAILURE die ENDOF
+      some OF XREF-START ENDOF
+   ;MATCH ;
 
 \ The build's word named by the string becomes its program's entry.
 : ENTRY! ( str -- ) ENTRY >RUN APP-ENTRY:XT-CELL! ;

@@ -665,7 +665,10 @@ variable COPY-RUN-AT
 \ words before its link, which places every routine.
 : SCOPE-ENTRY! ( n n -- )
    {: wid:n k:n :}
-   k CHECK:SCOPE-WORD$ wid CHECKER-RESOLVE:WL-PROBE {: rec:^ :}
+   k CHECK:SCOPE-WORD$ wid CHECKER-RESOLVE:WL-PROBE MATCH nullable
+      none OF s" linker: C2-MEM lacks a scope word" EXIT-STATUS:INTERNAL die ENDOF
+      some OF ENDOF
+   ;MATCH {: rec:^ :}
    rec XREF-START LINK-ADDRESS {: to:n :}
    k NATIVE:SCOPE-SITE NATIVE:OFFSET {: at:n :}
    to  NATIVE:TEXT-VA at +  NATIVE:CODE at +  NATIVE:CODE-ADDRESS! ;
@@ -674,9 +677,10 @@ variable COPY-RUN-AT
 \ After PLACE-ROUTINES, scope-kind?'s chains name C2-MEM's entries; a target
 \ without C2-MEM leaves them 0.
 : SCOPE-ENTRIES ( -- )
-   s" C2-MEM" BOOT:NAMESPACE-WL CHECKER-RESOLVE:WL-PROBE {: pkg:^ :}
-   pkg XREF-FOUND? 0= if exit then
-   pkg XREF-PKG-PUBLIC {: wid:n :}
+   s" C2-MEM" BOOT:NAMESPACE-WL CHECKER-RESOLVE:WL-PROBE MATCH nullable
+      none OF exit ENDOF
+      some OF ENDOF
+   ;MATCH XREF-PKG-PUBLIC {: wid:n :}
    9 2 ?do wid i SCOPE-ENTRY! loop ;
 
 
@@ -684,11 +688,14 @@ variable COPY-RUN-AT
 \ package and name, -1 for a build that defines none.
 : PROVIDED-TO! ( n -- )
    {: k:n :}
-   k PROVIDED-PKG$ BOOT:NAMESPACE-WL CHECKER-RESOLVE:WL-PROBE {: pkg:^ :}
-   pkg XREF-FOUND? 0= if exit then
-   k PROVIDED-NAME$ pkg XREF-PKG-PRIVATE CHECKER-RESOLVE:WL-PROBE {: rec:^ :}
-   rec XREF-FOUND? 0= if exit then
-   rec XREF-START REC-AT k PROVIDED-TO ! ;
+   k PROVIDED-PKG$ BOOT:NAMESPACE-WL CHECKER-RESOLVE:WL-PROBE MATCH nullable
+      none OF exit ENDOF
+      some OF ENDOF
+   ;MATCH {: pkg:^ :}
+   k PROVIDED-NAME$ pkg XREF-PKG-PRIVATE CHECKER-RESOLVE:WL-PROBE MATCH nullable
+      none OF ENDOF
+      some OF XREF-START REC-AT k PROVIDED-TO ! ENDOF
+   ;MATCH ;
 
 
 \ An engine's code: the start-up, the whole kernel, every routine, DATA, then

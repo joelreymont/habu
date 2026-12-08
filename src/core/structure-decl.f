@@ -958,7 +958,7 @@ private
 EXPORT CHECK:CHECKER-BIND
 EXPORT CHECKER-OVERLAY:VALUE
 \ The record a count name binds; a using rejection is raised as a bare call's.
-: COUNT-REC ( str -- ^n ) {: s:str :}
+: COUNT-REC ( str -- nullable<n> ) {: s:str :}
    s s CHECKER-BIND drop
    s scope-find drop drop drop ;
 \ A count token's value and true: an integer literal or the value of the
@@ -974,9 +974,12 @@ EXPORT CHECK:UNSEEN-COVERS?
 : COUNT-LATER? ( str -- bool ) {: s:str :}
    OUTCOME-NAMES @ 0= IF NO EXIT THEN
    s NUMERAL:READ drop nip nip IF NO EXIT THEN
-   s COUNT-REC {: rec:^ :}
+   s COUNT-REC {: rec:nullable<n> :}
    rec UNSTATED? IF YES EXIT THEN
-   rec NULL-PTR =  s UNSEEN-COVERS?  and ;
+   rec MATCH nullable
+      none OF s UNSEEN-COVERS? ENDOF
+      some OF drop NO ENDOF
+   ;MATCH ;
 \ Such a count leaves the declaration to the run, and the read goes on to its
 \ end, so every member's OPAQUE flag is known; any other is rejected.
 : COUNT-UNREAD ( str -- ) {: s:str :}

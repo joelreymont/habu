@@ -76,7 +76,10 @@ variable WAIT-W
    RETIRE ;
 
 : PRIVATE? ( str -- )
-   XREF-FIND XREF-FOUND? TFALSE ;
+   XREF-FIND MATCH nullable
+      none OF true ENDOF
+      some OF drop false ENDOF
+   ;MATCH TTRUE ;
 
 : CHECK-PRIVATE ( -- )
    s" PROCESS-PTY:>HANDLE" PRIVATE?

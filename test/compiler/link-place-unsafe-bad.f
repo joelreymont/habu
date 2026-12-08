@@ -20,7 +20,10 @@ CAST: ENTRY-XT ( n -- [ -- ] )
 
 : BODY ( -- )
    s" test/compiler/link-place-fixture.f" included
-   s" PL-MAKE" XREF-FIND XREF-START ENTRY-XT
+   s" PL-MAKE" XREF-FIND MATCH nullable
+      none OF s" link-place-unsafe-bad: a word the test defines is missing" EXIT-STATUS:FAILURE die ENDOF
+      some OF XREF-START ENDOF
+   ;MATCH ENTRY-XT
    APP-ENTRY:XT-CELL!
    s" LINK-PLACE-UNSAFE-ARMED" type cr
    1 SCRIPT-ARGV$ LINKER:WRITE

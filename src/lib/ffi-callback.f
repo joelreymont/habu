@@ -419,7 +419,10 @@ variable OPEN
 
 \ The word just made: each definer makes one record, none inside a definition.
 : LATEST-XT ( -- [ -- ] )
-   LATEST XREF-START >ENTRY-XT ;
+   LATEST MATCH nullable
+      none OF s" ffi-callback: no latest record" EXIT-STATUS:INTERNAL die ENDOF
+      some OF ENDOF
+   ;MATCH XREF-START >ENTRY-XT ;
 
 \ The type of the argument reader BY (BY-*) hands the body.
 : ARG-TYPE$ ( n -- str )

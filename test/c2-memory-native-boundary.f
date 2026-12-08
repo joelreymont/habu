@@ -21,9 +21,10 @@ package C2-MEMORY-NATIVE-BOUNDARY
 private
 
 : ENTRY ( str -- n )
-   XREF-FIND dup XREF-FOUND? 0= if
-      drop s" c2-memory-native-boundary: missing entry" EXIT-STATUS:FAILURE die
-   then XREF-START ;
+   XREF-FIND MATCH nullable
+      none OF s" c2-memory-native-boundary: missing entry" EXIT-STATUS:FAILURE die ENDOF
+      some OF XREF-START ENDOF
+   ;MATCH ;
 
 public
 

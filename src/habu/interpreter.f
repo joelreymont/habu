@@ -49,7 +49,7 @@ package INTERPRETER
 private
 
 \ Not the lookup: the record one wordlist holds under a name, whatever its flags.
-: WL-PROBE ( str n -- ^n ) CHECKER-RESOLVE:WL-PROBE ;
+: WL-PROBE ( str n -- nullable<n> ) CHECKER-RESOLVE:WL-PROBE ;
 
 : COLON-AT ( str n -- n )
    {: s:str from:n :}
@@ -65,14 +65,14 @@ EXPORT CHECKER-RESOLVE:bare-scope-find
 
 \ The scope's answer (open package, enclosing package, global, NAME:tail), never
 \ a used public's.
-: FIND-SCOPE ( str -- ^n )
-   bare-scope-find drop drop {: rec:^ used:^ :}
-   rec used USED-ONLY? if XREF-NULL exit then
+: FIND-SCOPE ( str -- nullable<n> )
+   bare-scope-find drop drop {: rec:nullable<n> used:nullable<n> :}
+   rec used USED-ONLY? if NULLABLE:NONE exit then
    rec ;
 
 public
 
-: FIND ( str -- ^n )
+: FIND ( str -- nullable<n> )
    NDICT:SCOPE-REC ;
 
 ;package
@@ -239,7 +239,10 @@ create NL NEWLINE c,
 \ Whether using slot s exports the name and no earlier slot uses its
 \ package.
 : ANSWERS? ( str n -- bool ) {: name:str s:n :}
-   name s USED-WID WL-PROBE XREF-FOUND? 0= if false exit then
+   name s USED-WID WL-PROBE MATCH nullable
+      none OF false exit ENDOF
+      some OF drop ENDOF
+   ;MATCH
    s 0 ?do
       i USED-WID s USED-WID = if false unloop exit then
    loop
@@ -337,7 +340,7 @@ variable VALUE
 \ EVAL-FRAMED-RANGE restores it as the buffer ends, since a stripped image
 \ would hold a record that outlived its buffer as an undeclared dictionary
 \ pointer.
-TYPED-VARIABLE REC ^n
+TYPED-VARIABLE REC nullable<n>
 
 \ A sealed source may name a record it defined after the seal or a callable
 \ public record in an admitted wordlist.
@@ -372,60 +375,77 @@ CAST: >NEWEST ( ^u8 -- ^^admission )
    repeat
    drop false ;
 
-: POLICY-CHECK-REC ( str ^n -- ) {: s:str rec:^ :}
+: POLICY-CHECK-REC ( str nullable<n> -- ) {: s:str found:nullable<n> :}
    POLICY-NDICT-CELL CELL@ {: seal:n :}
    seal 0= if exit then
-   rec XREF-FOUND? 0= if s s POLICY-REJECT then
-   rec XREF-NULL - seal XREF-REC-ADDR < if
+   found MATCH nullable
+      none OF s s POLICY-REJECT ENDOF
+      some OF ENDOF
+   ;MATCH {: rec:^ :}
+   rec PTR>N seal XREF-REC-ADDR < if
       rec XREF-WORDLIST ADMITTED? 0= if s s POLICY-REJECT then
    then
    rec XREF-START 0= if s s POLICY-REJECT then ;
 
 \ The require check of the record the token s binds; none binds no record.
 \ The checker judges every other token the load binds, but not a top-level tick.
-: REQUIRE-CHECK ( str ^n -- ) {: s:str rec:^ :}
-   rec XREF-FOUND? 0= if exit then
-   s rec XREF-NULL - XREF-ADDR>INDEX REQUIRES:CHECK ;
+: REQUIRE-CHECK ( str nullable<n> -- ) {: s:str found:nullable<n> :}
+   found MATCH nullable
+      none OF ENDOF
+      some OF PTR>N XREF-ADDR>INDEX s swap REQUIRES:CHECK ENDOF
+   ;MATCH ;
 
 \ At top level the ordinary `require`'s global record, spelled so, is in the
 \ vocabulary as well. A body never admits it.
-: POLICY-REQUIRE? ( str ^n -- bool ) {: s:str rec:^ :}
+: POLICY-REQUIRE? ( str nullable<n> -- bool ) {: s:str found:nullable<n> :}
    POLICY-REQUIRE-CELL CELL@ {: req:n :}
    req 0= if false exit then
-   rec XREF-FOUND? 0= if false exit then
+   found MATCH nullable
+      none OF false exit ENDOF
+      some OF ENDOF
+   ;MATCH {: rec:^ :}
    rec XREF-START req <> if false exit then
    rec XREF-WORDLIST WL:GLOBAL? 0= if false exit then
    s s" require" FOLDED= ;
 
 \ The record, rejected, naming it, where a bare name meets two used publics
 \ that export it, or a global and a used public that do.
-: USING-CHECK ( str ^n ^n n -- ^n )
-   {: s:str rec:^ used:^ flags:n :}
+: USING-CHECK ( str nullable<n> nullable<n> n -- nullable<n> )
+   {: s:str rec:nullable<n> used:nullable<n> flags:n :}
    flags SCOPE-FIND-AMBIGUOUS and 0<> {: amb:bool :}
-   rec XREF-FOUND? 0= if amb if s AMBIGUOUS then rec exit then
-   rec XREF-WORDLIST WL:GLOBAL? 0= if rec exit then
+   rec MATCH nullable
+      none OF amb if s AMBIGUOUS then rec exit ENDOF
+      some OF XREF-WORDLIST WL:GLOBAL? 0= if rec exit then ENDOF
+   ;MATCH
    amb if s AMBIGUOUS then
-   used XREF-FOUND? if s SHADOWED then
+   used MATCH nullable
+      none OF ENDOF
+      some OF drop s SHADOWED ENDOF
+   ;MATCH
    rec ;
 
 \ The record the name binds, rejected, naming it, where a sealed source may
 \ not call it, then where USING-CHECK rejects it.
-: LOOKUP-NAME ( str -- ^n ) {: s:str :}
-   s scope-find {: rec:^ used:^ used2:^ flags:n :}
+: LOOKUP-NAME ( str -- nullable<n> ) {: s:str :}
+   s scope-find {: rec:nullable<n> used:nullable<n> used2:nullable<n> flags:n :}
    s rec POLICY-CHECK-REC
    s rec used flags USING-CHECK ;
 
 \ LOOKUP-NAME for the top-level token, whose policy also admits the exempt
 \ require.
 : SEARCH ( -- )
-   TOKEN$ bare-scope-find {: rec:^ used:^ used2:^ flags:n :}
+   TOKEN$ bare-scope-find {: rec:nullable<n> used:nullable<n> used2:nullable<n> flags:n :}
    TOKEN$ rec POLICY-REQUIRE? 0= if TOKEN$ rec POLICY-CHECK-REC then
    TOKEN$ rec REQUIRE-CHECK
    TOKEN$ rec used flags USING-CHECK REC ! ;
 
-: LOOKUP ( -- )
+\ The record the top-level token binds; none is rejected.
+: LOOKUP ( -- ^n )
    SEARCH
-   REC @ XREF-FOUND? 0= if UNDEFINED then ;
+   REC @ MATCH nullable
+      none OF UNDEFINED ENDOF
+      some OF ENDOF
+   ;MATCH ;
 
 : INTERNAL ( -- )
    s" E-UNSAFE" REJECTION:OPEN
@@ -440,15 +460,15 @@ CAST: >NEWEST ( ^u8 -- ^^admission )
 \ effect passes: the interpret row carries each multi-cell value as one item
 \ of its type, and the checker rejects an engine primitive that would move
 \ part of one (src/core/check-walk.f TOP-XPORT-GUARD).
-: XT-GATE ( -- )
-   REC @ XREF-FLAGS {: f:n :}
+: XT-GATE ( ^n -- )
+   XREF-FLAGS {: f:n :}
    f DNAME-INT and 0<> if INTERNAL then ;
 
 \ Name dispatch and tick reject an exact native code entry, including an alias,
 \ when it carries a scope kind. Arbitrary untyped xref xt execution is outside
 \ these paths.
-: SCOPE-ENTRY-GUARD ( -- )
-   REC @ XREF-START CHECK:SCOPE-CODE-KIND 0= if exit then
+: SCOPE-ENTRY-GUARD ( ^n -- )
+   XREF-START CHECK:SCOPE-CODE-KIND 0= if exit then
    s" E-UNSAFE" REJECTION:OPEN
    TOKEN$ TICKS
    s"  is a scoped entry, which only a checked definition may call" SAY
@@ -457,8 +477,8 @@ CAST: >NEWEST ( ^u8 -- ^^admission )
    s"  inside a definition, where the checker proves its scope" SAY
    EXIT-STATUS:REJECTED REJECTION:STOP ;
 
-: GATE ( -- )
-   XT-GATE
+: GATE ( ^n -- )
+   dup XT-GATE
    SCOPE-ENTRY-GUARD ;
 
 \ The dictionary record index of each word run since LOG-BUILD, in order.
@@ -516,8 +536,8 @@ CAST: CELL-TAKE ( [ n -- ] -- n )
    xt ['] drop COMP:XT>N =  xt ['] @ COMP:XT>N = or  xt ['] ! COMP:XT>N = or ;
 
 \ Counts a run of the found word.
-: RUN-COUNTED ( -- )
-   REC @ XREF-NULL - XREF-ADDR>INDEX RUN+ ;
+: RUN-COUNTED ( ^n -- )
+   PTR>N XREF-ADDR>INDEX RUN+ ;
 
 \ The address of the next cell `@` or `!` moves: a quotation reads no local.
 variable MOVE-AT
@@ -571,9 +591,9 @@ CAST: BYTES-STORE ( [ n ^u8 -- ] -- n )
 
 \ `drop` runs once per cell; `@` and `!` move a sub-cell pointee at its bytes
 \ and a placed record's cells each at its place.
-: RUN-MOVE ( n -- ) {: xt:n :}
+: RUN-MOVE ( ^n n -- ) {: rec:^ xt:n :}
    TOP-MOVE {: w:n places:n :}
-   RUN-COUNTED
+   rec RUN-COUNTED
    w 1 =  places 0=  and  xt ['] drop COMP:XT>N =  or if
       w 0 ?do xt execute-floor FLOORED loop exit
    then
@@ -582,22 +602,28 @@ CAST: BYTES-STORE ( [ n ^u8 -- ] -- n )
 \ The xt is read before the hooks run. The engine `drop`, `@` and `!` move a
 \ multi-cell value whole, as in a body; any other word runs once outside a
 \ loop, so it has every loop frame.
-: RUN-FOUND ( -- )
-   GATE
-   REC @ XREF-START {: xt:n :}
-   xt MOVE-WORD? if xt RUN-MOVE exit then
-   TOP-EV-WORD HOOK RUN-COUNTED
+: RUN-REC ( ^n -- ) {: rec:^ :}
+   rec GATE
+   rec XREF-START {: xt:n :}
+   xt MOVE-WORD? if rec xt RUN-MOVE exit then
+   TOP-EV-WORD HOOK rec RUN-COUNTED
    xt execute-floor FLOORED ;
+
+\ Runs the record the token bound; none is rejected.
+: RUN-FOUND ( -- )
+   REC @ MATCH nullable
+      none OF
+         TOKEN$ BODY-KEYWORD? if
+            TOKEN$ BODY-ONLY-RECORD  EXIT-STATUS:REJECTED REJECTION:STOP
+         else
+            UNDEFINED
+         then
+      ENDOF
+      some OF RUN-REC ENDOF
+   ;MATCH ;
 
 : RUN-WORD ( -- )
    SEARCH
-   REC @ XREF-FOUND? 0= if
-      TOKEN$ BODY-KEYWORD? if
-         TOKEN$ BODY-ONLY-RECORD  EXIT-STATUS:REJECTED REJECTION:STOP
-      else
-         UNDEFINED
-      then
-   then
    RUN-FOUND ;
 
 \ A keyword is matched before the token is read as a number or a word, and it
@@ -768,11 +794,11 @@ CAST: TICK-ACTION ( n -- [ str -- bool ] )
    TICK-ACTION TOKEN$ swap execute ;
 
 \ A tick runs nothing, so it has no depth gate.
-: TICKED ( -- )
+: TICKED ( -- ^n )
    s" '" OPERAND
-   LOOKUP
-   XT-GATE
-   SCOPE-ENTRY-GUARD
+   LOOKUP {: rec:^ :}
+   rec XT-GATE
+   rec SCOPE-ENTRY-GUARD
    TRUSTED-TICK? if
       s" E-CAP-TRUSTED" REJECTION:OPEN
       TOKEN$ TICKS  s"  is a trust-boundary word, whose xt source may not take"
@@ -781,14 +807,14 @@ CAST: TICK-ACTION ( n -- [ str -- bool ] )
       REJECTION:HELP  s" call a checked word that does what " SAY
       TOKEN$ TICKS  s"  does" SAY
       EXIT-STATUS:REJECTED REJECTION:STOP
-   then ;
+   then
+   rec ;
 
 \ The run log sees the tick's target before the xt is pushed: the file may
 \ execute it.
-: TICK-OBSERVE ( -- n )
-   REC @ XREF-START {: xt:n :}
-   REC @ XREF-NULL - XREF-ADDR>INDEX {: idx:n :}
-   idx RUN+
+: TICK-OBSERVE ( ^n -- n ) {: rec:^ :}
+   rec XREF-START {: xt:n :}
+   rec RUN-COUNTED
    xt ;
 
 \ The hook sees the operand as the token.
@@ -956,15 +982,16 @@ CAST: PKG-AS-PACKAGE-ACTION ( n -- [ str str -- ] )
    then
    TOKEN$ xt PKG-AS-NAME-ACTION execute ;
 
-: PKG-REC ( -- ^n )
+: PKG-REC ( -- nullable<n> )
    TOKEN$ BOOT:NAMESPACE-WL WL-PROBE ;
 
 \ A sealed package ends the process when named again; a package is sealed only
 \ by the last file that opens it.
 : PKG-SEALED? ( -- bool )
-   PKG-REC {: rec:^ :}
-   rec XREF-FOUND? 0= if false exit then
-   rec XREF:SEALED? ;
+   PKG-REC MATCH nullable
+      none OF false ENDOF
+      some OF XREF:SEALED? ENDOF
+   ;MATCH ;
 
 : PKG-SEAL-GUARD ( -- )
    PKG-SEALED? 0= if exit then
@@ -973,8 +1000,10 @@ CAST: PKG-AS-PACKAGE-ACTION ( n -- [ str str -- ] )
 : PKG-POLICY-GUARD ( -- )
    POLICY-NDICT-CELL CELL@ {: seal:n :}
    seal 0= if exit then
-   PKG-REC {: rec:^ :}
-   rec XREF-FOUND? 0= if exit then
+   PKG-REC MATCH nullable
+      none OF exit ENDOF
+      some OF ENDOF
+   ;MATCH {: rec:^ :}
    rec PKG-INDEX seal >= if exit then
    s" E-POLICY" REJECTION:OPEN
    s" package " SAY  TOKEN$ TICKS
@@ -1003,8 +1032,10 @@ private
 \ The index of the record `package` opens; a new record takes a public and a private
 \ wid.
 : PKG-ENSURE ( -- n )
-   PKG-REC {: rec:^ :}
-   rec XREF-FOUND? if rec PKG-REOPEN exit then
+   PKG-REC MATCH nullable
+      none OF ENDOF
+      some OF PKG-REOPEN exit ENDOF
+   ;MATCH
    OVERLAY-GUARD
    TOKEN$ TOKEN$ PKG-DICT-ROOM
    TOKEN$ TOKEN$ PKG-CODE-ROOM
@@ -1029,9 +1060,10 @@ public
    s PKG-PATH-CK
    s s PKG-DICT-ROOM
    s s PKG-CODE-ROOM
-   s BOOT:NAMESPACE-WL WL-PROBE XREF-FOUND? if
-      s PKG-DUPLICATE
-   then
+   s BOOT:NAMESPACE-WL WL-PROBE MATCH nullable
+      none OF ENDOF
+      some OF drop s PKG-DUPLICATE ENDOF
+   ;MATCH
    s own namespace-record ;
 private
 
@@ -1112,11 +1144,10 @@ EXPORT CHECKER-RESOLVE:HEAD-RECORD
    TOKEN$ 0 COLON-AT 0 >= if
       TOKEN$ REJECTION:USING-BAD-NAME  EXIT-STATUS:REJECTED REJECTION:STOP
    then
-   TOKEN$ HEAD-RECORD {: rec:^ :}
-   rec XREF-FOUND? 0= if
-      TOKEN$ USING-UNKNOWN-REJECT  EXIT-STATUS:REJECTED REJECTION:STOP
-   then
-   rec XREF-PKG-PUBLIC ;
+   TOKEN$ HEAD-RECORD MATCH nullable
+      none OF TOKEN$ USING-UNKNOWN-REJECT  EXIT-STATUS:REJECTED REJECTION:STOP ENDOF
+      some OF XREF-PKG-PUBLIC ENDOF
+   ;MATCH ;
 
 \ The using depth the buffer may close down to: its entry depth.
 variable USE-FLOOR
@@ -1165,10 +1196,13 @@ EXPORT CHECK:EXPORT-UNSAFE
 \ here. DEF-TKA and DEF-TKL take the operand, which the rejections after them
 \ name.
 : PKG-EXPORT-SOURCE ( -- ^n )
-   TOKEN$ FIND-SCOPE {: found:^ :}
-   found XREF-FOUND? if found else TOKEN$ EXPORT-PRIVATE then
-   {: src:^ :}
-   src XREF-FOUND? 0= if TOKEN$ TOKEN$ EXPORT-SYM drop EXPORT-MISS then
+   TOKEN$ FIND-SCOPE dup MATCH nullable
+      none OF drop TOKEN$ EXPORT-PRIVATE ENDOF
+      some OF drop ENDOF
+   ;MATCH MATCH nullable
+      none OF TOKEN$ TOKEN$ EXPORT-SYM drop EXPORT-MISS ENDOF
+      some OF ENDOF
+   ;MATCH {: src:^ :}
    src XREF-FLAGS DNAME-INT and 0<> if TOKEN$ EXPORT-UNSAFE then
    TKA-CELL CELL@ DEF-TKA-CELL CELL!
    TKL-CELL CELL@ DEF-TKL-CELL CELL!
@@ -1187,10 +1221,13 @@ EXPORT CHECK:EXPORT-UNSAFE
    ndict@ 1+ DICT-CAP < 0= if
       PKG-TAIL CLAUSE-NAME TOKEN$ REJECTION:DICTIONARY-FULL
    then
-   k XREF-REC XREF-NAME$ get-current WL-PROBE XREF-FOUND? if
-      PKG-TAIL DOES-CLAUSE:SUFFIX$ PKG-TAIL REJECTION:CLAUSE-TAKEN
-      EXIT-STATUS:REJECTED REJECTION:STOP
-   then ;
+   k XREF-REC XREF-NAME$ get-current WL-PROBE MATCH nullable
+      none OF ENDOF
+      some OF
+         drop PKG-TAIL DOES-CLAUSE:SUFFIX$ PKG-TAIL REJECTION:CLAUSE-TAKEN
+         EXIT-STATUS:REJECTED REJECTION:STOP
+      ENDOF
+   ;MATCH ;
 
 : PKG-CLAUSE-ALIAS ( n -- ) {: k:n :}
    k XREF-REC XREF-NAME$ k get-current alias-record ;
@@ -1208,9 +1245,10 @@ EXPORT CHECK:EXPORT-UNSAFE
    rec XREF-FLAGS DNAME-INT and 0<> if E-COMP-STATE throw then
    s s PKG-DICT-ROOM
    s s PKG-CODE-ROOM
-   s wid WL-PROBE XREF-FOUND? if
-      s PKG-DUPLICATE
-   then
+   s wid WL-PROBE MATCH nullable
+      none OF ENDOF
+      some OF drop s PKG-DUPLICATE ENDOF
+   ;MATCH
    s src wid alias-record ;
 
 public
@@ -1240,9 +1278,10 @@ private
    PKG-EXPORT-SOURCE {: src:^ :}
    PKG-TAIL {: tail:str :}
    tail operand PKG-DICT-ROOM
-   tail get-current WL-PROBE XREF-FOUND? if
-      tail PKG-DUPLICATE
-   then
+   tail get-current WL-PROBE MATCH nullable
+      none OF ENDOF
+      some OF drop tail PKG-DUPLICATE ENDOF
+   ;MATCH
    src PKG-CLAUSE {: clause:n :}
    clause 0 >= if clause PKG-CLAUSE-ROOM then
    \ Both names an export writes must fit before its checker declaration becomes pending.
@@ -1471,8 +1510,10 @@ private
 \ A head with no record makes a top-level package with a public wordlist
 \ and no private one.
 : DEF-NAMESPACE ( str -- n ) {: s:str :}
-   s HEAD-RECORD {: rec:^ :}
-   rec XREF-FOUND? if rec XREF-PKG-PUBLIC exit then
+   s HEAD-RECORD MATCH nullable
+      none OF ENDOF
+      some OF XREF-PKG-PUBLIC exit ENDOF
+   ;MATCH
    s TOKEN$ PKG-DICT-ROOM
    s s PKG-CODE-ROOM
    s false namespace-record XREF-REC XREF-PKG-PUBLIC ;
@@ -1490,8 +1531,10 @@ private
    s 0 COLON-AT {: q:n :}
    q 1 <  q 1+ s STR:LEN >=  or if get-current s DEF-SEAL-GUARD drop exit then
    s q 1+ COLON-AT 0 >= if exit then
-   s STR:DATA q >str HEAD-RECORD {: rec:^ :}
-   rec XREF-FOUND? if rec XREF-PKG-PUBLIC else 0 then
+   s STR:DATA q >str HEAD-RECORD MATCH nullable
+      none OF 0 ENDOF
+      some OF XREF-PKG-PUBLIC ENDOF
+   ;MATCH
    XREF:SEALED-TARGET? if s s SEALED-FAIL then ;
 
 \ Records are placed at the name when a source holds it, since the definer may
@@ -1581,8 +1624,10 @@ private
 : ADMITS$ ( -- str ) s" admits a package" ;
 
 : POLICY-PACKAGE ( str -- n ) {: s:str :}
-   s BOOT:NAMESPACE-WL WL-PROBE {: rec:^ :}
-   rec XREF-FOUND? if rec XREF-PKG-PUBLIC exit then
+   s BOOT:NAMESPACE-WL WL-PROBE MATCH nullable
+      none OF ENDOF
+      some OF XREF-PKG-PUBLIC exit ENDOF
+   ;MATCH
    s" no package has the name the program admits" ADMITS$ POLICY-OPEN
    s" package" REJECTION:NOTE s SAY
    s" admit a package the program defines" POLICY-END ;
@@ -1725,9 +1770,10 @@ public
 : DEF-RECORD ( str str n n -- )
    {: s:str t:str wid:n kind:n :}
    s t DEF-WALL
-   s wid WL-PROBE XREF-FOUND? if
-      t PKG-DUPLICATE
-   then
+   s wid WL-PROBE MATCH nullable
+      none OF ENDOF
+      some OF drop t PKG-DUPLICATE ENDOF
+   ;MATCH
    kind DKIND:MASK and {: dk:n :}
    s t wid kind  dk DKIND:ADDR =  dk DKIND:VAL = or  DEF-OPEN-RECORD ;
 private
@@ -1863,10 +1909,16 @@ TYPED-VARIABLE GROUP-OPEN ^u8
    range if NUMBER-RANGE then
    POLICY-NDICT-CELL CELL@ 0= if exit then
    num if exit then
-   TOKEN$ FIND-SCOPE {: rec:^ :}
-   rec XREF-FOUND? if TOKEN$ rec POLICY-CHECK-REC exit then
-   TOKEN$ FIND {: used:^ :}
-   used XREF-FOUND? if TOKEN$ used POLICY-CHECK-REC exit then
+   TOKEN$ FIND-SCOPE {: rec:nullable<n> :}
+   rec MATCH nullable
+      none OF ENDOF
+      some OF drop TOKEN$ rec POLICY-CHECK-REC exit ENDOF
+   ;MATCH
+   TOKEN$ FIND {: used:nullable<n> :}
+   used MATCH nullable
+      none OF ENDOF
+      some OF drop TOKEN$ used POLICY-CHECK-REC exit ENDOF
+   ;MATCH
    s" if" TOKEN-IS? if exit then
    s" else" TOKEN-IS? if exit then
    s" then" TOKEN-IS? if exit then
@@ -1881,16 +1933,20 @@ TYPED-VARIABLE GROUP-OPEN ^u8
    BODY-TEXT:BASE-CELL ADDR@ BODYLEN-CELL CELL@ >str
    TOKEN$ TRUSTED-CELL CELL@ 0<> IMMEDIATE-CHECK ;
 
-\ The immediate the token names, the raw tokens it reads, and true when the
+\ The immediate the token names and the raw tokens it reads, none unless the
 \ checker admits it (NAME-IMM-READS); any other but `does>` meets the preflight.
-: DEF-IMMEDIATE ( -- ^n n bool )
-   TOKEN$ FIND-SCOPE {: rec:^ :}
-   rec XREF-FOUND? 0= if NULL-PTR 0 false exit then
-   rec XREF-FLAGS DNAME-IMM and 0= if NULL-PTR 0 false exit then
-   TOKEN$ rec POLICY-CHECK-REC
+: DEF-IMMEDIATE ( -- nullable<n> n )
+   TOKEN$ FIND-SCOPE {: found:nullable<n> :}
+   found MATCH nullable
+      none OF NULLABLE:NONE 0 exit ENDOF
+      some OF ENDOF
+   ;MATCH
+   XREF-FLAGS DNAME-IMM and 0= if NULLABLE:NONE 0 exit then
+   TOKEN$ found POLICY-CHECK-REC
    TOKEN$ NAME-IMM-READS {: cnt:n :}
-   rec cnt  cnt 0 >=
-   dup 0= s" does>" TOKEN-IS? 0= and if DEF-PREFLIGHT then ;
+   cnt 0 >= if found cnt exit then
+   s" does>" TOKEN-IS? 0= if DEF-PREFLIGHT then
+   NULLABLE:NONE cnt ;
 
 \ The occurrence is selected before the preflight, so a preflight that retires
 \ it cannot substitute a reused dictionary slot. With CNT above 0 the immediate
@@ -1902,14 +1958,16 @@ TYPED-VARIABLE GROUP-OPEN ^u8
    INE-CELL ADDR@ {: ine:^ :}
    INP-CELL ADDR@  cnt 0 ?do ine BLANKS-END ine WORD-END loop {: end:^ :}
    cnt 0 > if end INE-CELL ADDR! then
-   rec XREF-NULL - XREF-ADDR>INDEX RUN+
+   rec PTR>N XREF-ADDR>INDEX RUN+
    rec XREF-START
    execute-floor FLOORED
    cnt 0 > if ine INE-CELL ADDR!  end INP-CELL ADDR! then ;
 
 : DEF-IMMEDIATE? ( -- bool )
-   DEF-IMMEDIATE if DEF-RUN true exit then
-   drop drop false ;
+   DEF-IMMEDIATE swap MATCH nullable
+      none OF drop false ENDOF
+      some OF swap DEF-RUN true ENDOF
+   ;MATCH ;
 
 \ `does>` ends a defining word's own part: DOESB takes the capture's length
 \ with `does>` in it, where `;` splits the body, and the signature after it,
@@ -1976,9 +2034,10 @@ TYPED-VARIABLE GROUP-OPEN ^u8
 \ the scope holds a word of that spelling that is not immediate, which the body
 \ calls instead.
 : DEF-CALL? ( -- bool )
-   TOKEN$ FIND-SCOPE {: rec:^ :}
-   rec XREF-FOUND? 0= if false exit then
-   rec XREF-FLAGS DNAME-IMM and 0= ;
+   TOKEN$ FIND-SCOPE MATCH nullable
+      none OF false ENDOF
+      some OF XREF-FLAGS DNAME-IMM and 0= ENDOF
+   ;MATCH ;
 
 : DEF-DOES? ( -- bool )
    s" does>" TOKEN-IS? 0= if false exit then
@@ -2101,7 +2160,10 @@ EXPORT TFAM:TFAM-DECL-PARAM-COUNT
 : DEF-TARGET ( str -- str n ) {: s:str :}
    s DEF-QUALIFY-NAME {: tail:str wid:n :}
    tail  s DEF-NAME-PLACE DEF-WALL
-   tail wid WL-PROBE XREF-FOUND? if s PKG-DUPLICATE then
+   tail wid WL-PROBE MATCH nullable
+      none OF ENDOF
+      some OF drop s PKG-DUPLICATE ENDOF
+   ;MATCH
    tail wid ;
 
 \ The checker reads the signature from the effect cell; the SIG item spells
@@ -2149,16 +2211,19 @@ EXPORT TFAM:TFAM-DECL-PARAM-COUNT
    s STR:DATA w s STR:DATA - >str  w 1 + e w 1 + - >str ;
 
 : HANDLE-PROBE ( str n -- ^n ) {: s:str wid:n :}
-   s wid WL-PROBE {: rec:^ :}
-   rec XREF-FOUND? 0= if s UNDEFINED-NAME then
-   rec ;
+   s wid WL-PROBE MATCH nullable
+      none OF s UNDEFINED-NAME ENDOF
+      some OF ENDOF
+   ;MATCH ;
 
 \ The current namespace's record of the name in the package path's public
 \ section, or its private one.
 : HOME-REC ( str bool str -- ^n )
    {: ps:str pub:bool t:str :}
-   ps BOOT:NAMESPACE-WL WL-PROBE {: rec:^ :}
-   rec XREF-FOUND? 0= if ps UNDEFINED-NAME then
+   ps BOOT:NAMESPACE-WL WL-PROBE MATCH nullable
+      none OF ps UNDEFINED-NAME ENDOF
+      some OF ENDOF
+   ;MATCH {: rec:^ :}
    pub if t rec XREF-PKG-PUBLIC HANDLE-PROBE exit then
    t rec XREF-PKG-PRIVATE HANDLE-PROBE ;
 
@@ -2222,8 +2287,10 @@ CAST: QUOT-ENTRY ( [ R -- S ] -- n )
    r XREF-WORDLIST {: wid:n :}
    wid XREF-RETIRED-WL = if r XREF-NAME$ UNDEFINED-NAME then
    wid WL:GLOBAL? if exit then
-   wid XREF:NS-RECORD nip if exit then
-   E-COMP-STATE throw ;
+   wid XREF:NS-RECORD MATCH nullable
+      none OF E-COMP-STATE throw ENDOF
+      some OF drop ENDOF
+   ;MATCH ;
 
 \ Appends a call of the word at record index R, spelled S, which the checker
 \ binds.
@@ -2272,9 +2339,11 @@ variable LIT-AT
    BODY-ITEM-KIND:INT v 0 v LIT$ ITEM+ ;
 
 \ Appends a call of the word a lookup of the name found.
-: FOUND-CALL ( str ^n -- ) {: s:str rec:^ :}
-   rec XREF-FOUND? 0= if s UNDEFINED-NAME then
-   s  rec XREF-NULL - XREF-ADDR>INDEX CALL-ITEM ;
+: FOUND-CALL ( str nullable<n> -- ) {: s:str found:nullable<n> :}
+   found MATCH nullable
+      none OF s UNDEFINED-NAME ENDOF
+      some OF PTR>N XREF-ADDR>INDEX s swap CALL-ITEM ENDOF
+   ;MATCH ;
 
 : ITEM-OP-REJECT ( n -- ) {: op:n :}
    s" E-ITEM-OP" REJECTION:OPEN
@@ -2359,7 +2428,7 @@ DYNAMIC-BUFFER STRING-TEXT u8
    then
    op ITEM-ABI:CALL = if s  s LOOKUP-NAME  FOUND-CALL exit then
    op ITEM-ABI:CALL-EXACT = if
-      s XREF-FIND {: rec:^ :}
+      s XREF-FIND {: rec:nullable<n> :}
       s rec POLICY-CHECK-REC
       s rec FOUND-CALL exit
    then
@@ -2818,7 +2887,10 @@ EXPORT CHECK:KW-IMMEDIATE
    id 0< if false exit then
    id KW-HOST =  id KW-TARGET = or if
       SEARCH
-      REC @ XREF-FOUND? if TOKEN$ SECTION-REJECT  EXIT-STATUS:REJECTED REJECTION:STOP then
+      REC @ MATCH nullable
+         none OF ENDOF
+         some OF drop TOKEN$ SECTION-REJECT  EXIT-STATUS:REJECTED REJECTION:STOP ENDOF
+      ;MATCH
       id KW-TARGET = if 1 else 0 then SECTION-CELL CELL!
       true exit
    then
@@ -2932,20 +3004,22 @@ EXPORT SOURCE-ROOT:TEXT-UNWOUND
    s" provided" TOKEN-IS? ;
 
 \ A package record's private wid of 0 means no private section, not hb's global wordlist.
-: HOST-PKG-REC ( n -- ^n ) {: src:n :}
-   src SYM-PKG$ WL:NAMESPACE WL-PROBE {: rec:^ :}
-   rec XREF-FOUND? 0= if XREF-NULL exit then
+: HOST-PKG-REC ( n -- nullable<n> ) {: src:n :}
+   src SYM-PKG$ WL:NAMESPACE WL-PROBE MATCH nullable
+      none OF NULLABLE:NONE exit ENDOF
+      some OF ENDOF
+   ;MATCH {: rec:^ :}
    src SYM-ENTRY SYM.VIS @ SYM-PUBLIC = if
       src SYM-NAME$ rec XREF-PKG-PUBLIC XREF-FIND-WL exit
    then
    rec XREF-PKG-PRIVATE {: wid:n :}
-   wid 0= if XREF-NULL exit then
+   wid 0= if NULLABLE:NONE exit then
    src SYM-NAME$ wid XREF-FIND-WL ;
 
 \ hb's record of the word a binding comes from, an EXPORT's source; hb's global
 \ wordlist is 0, as every linked program's.
-: HOST-REC ( n -- ^n ) {: sym:n :}
-   sym 0= if XREF-NULL exit then
+: HOST-REC ( n -- nullable<n> ) {: sym:n :}
+   sym 0= if NULLABLE:NONE exit then
    sym CHECKER-SYM-SOURCE {: src:n :}
    src SYM-PKG$ STR:LEN 0<> if src HOST-PKG-REC exit then
    src SYM-NAME$ 0 XREF-FIND-WL ;
@@ -2963,7 +3037,10 @@ EXPORT SOURCE-ROOT:TEXT-UNWOUND
       id CHECKER-OWNER-ABI:BINDING-DECLARATION-ID > if false exit then
    then
    sym HOST-REC REC !
-   REC @ XREF-FOUND? 0= if annot if false exit then UNDEFINED then
+   REC @ MATCH nullable
+      none OF annot if false exit then UNDEFINED ENDOF
+      some OF drop ENDOF
+   ;MATCH
    true ;
 
 : STEP ( -- )
@@ -3197,7 +3274,7 @@ USE-MAX TYPED-BUFFER REPL-WIDS n
 : REPL-STACK-CLEAR ( -- )
    stack-clear ;
 
-: REPL-RECOVER ( n ^u8 n ^n -- ) {: c:n f:^ prior:n found:^ :}
+: REPL-RECOVER ( n ^u8 n nullable<n> -- ) {: c:n f:^ prior:n found:nullable<n> :}
    c f FRAME-ROLLBACK-CODE
    f EVAL-INP FR@ INP-CELL CELL!
    f EVAL-INE FR@ INE-CELL CELL!
@@ -3238,7 +3315,7 @@ USE-MAX TYPED-BUFFER REPL-WIDS n
    0 f EVAL-FRAME:PEND FR!
    USE-FLOOR @ {: prior:n :}
    USE-MAX 0 ?do  i cells USE-WIDS-OFF + CELL@  i REPL-WIDS !  loop
-   REC @ {: found:^ :}
+   REC @ {: found:nullable<n> :}
    s STR:DATA INP-CELL ADDR!  s STR:DATA SRCLOC:INB-CELL ADDR!
    s STR:DATA s STR:LEN + INE-CELL ADDR!
    TOKENS-CELL CELL@ 1 + TOKENS-CELL CELL!
@@ -3299,7 +3376,7 @@ USE-MAX TYPED-BUFFER REPL-WIDS n
 : EVAL-FRAMED-RANGE ( str n n -- ) {: s:str first:n end:n :}
    FRAME-OPEN {: f:^ :}
    USE-FLOOR @ {: outer:n :}
-   REC @ {: found:^ :}
+   REC @ {: found:nullable<n> :}
    ENTRY-PEND @ {: prior:n :}
    DECL-MARK @ {: prior-mark:n :}
    PEND-CELL CELL@ {: entry:n :}

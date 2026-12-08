@@ -7,8 +7,10 @@ require src/habu/xref.f
 package C2-FIELD-LOAN-KIND
 private
 : FIELD-ENTRY ( -- n )
-   s" C2-MEM:WITH-FIELD" XREF-FIND dup XREF-FOUND? 0= if
-      drop s" field-loan entry missing" EXIT-STATUS:FAILURE die then XREF-START ;
+   s" C2-MEM:WITH-FIELD" XREF-FIND MATCH nullable
+      none OF s" field-loan entry missing" EXIT-STATUS:FAILURE die ENDOF
+      some OF XREF-START ENDOF
+   ;MATCH ;
 public
 : RUN ( -- )
    T-RESET

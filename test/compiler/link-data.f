@@ -130,7 +130,10 @@ DATA-SIZE PROF-CNT-BYTES - DATA-START - constant OVER-ROOM
 
 
 : STORE-ENTRY ( str -- )
-   XREF-FIND XREF-START ENTRY-XT
+   XREF-FIND MATCH nullable
+      none OF s" link-data: a word the test defines is missing" EXIT-STATUS:FAILURE die ENDOF
+      some OF XREF-START ENDOF
+   ;MATCH ENTRY-XT
    APP-ENTRY:XT-CELL! ;
 
 

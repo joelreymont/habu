@@ -13,9 +13,10 @@ private
 MANY 2 * CELL * constant MANY-BYTES
 
 : ENTRY ( str -- n )
-   XREF-FIND dup XREF-FOUND? 0= if
-      drop s" c2-records-program: missing native entry" EXIT-STATUS:FAILURE die
-   then XREF-START ;
+   XREF-FIND MATCH nullable
+      none OF s" c2-records-program: missing native entry" EXIT-STATUS:FAILURE die ENDOF
+      some OF XREF-START ENDOF
+   ;MATCH ;
 
 : EDIT-LAST ( mut-view<b,j,a,init<i,C2-RECORDS-TYPES:pair>> -- mut-view<b,j,a,init<i,C2-RECORDS-TYPES:pair>> )
    101 C2--RECORDS--TYPES-PAIR:LEFT! ;

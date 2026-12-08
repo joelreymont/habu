@@ -8,6 +8,13 @@ require src/habu/profiler.f
 variable TRIM-IX
 variable TRIM-PC
 
+\ The code of the word the text named s defined.
+: START-OF ( str -- n )
+   XREF-FIND MATCH nullable
+      none OF s" profiler rewind: a word the test defines is missing" EXIT-STATUS:FAILURE die ENDOF
+      some OF XREF-START ENDOF
+   ;MATCH ;
+
 : FAIL-TEXT ( str -- )
    TEST-EVAL:RC 73 <> if
       s" profiler rewind: text did not fail" EXIT-STATUS:FAILURE die then ;
@@ -21,10 +28,10 @@ variable TRIM-PC
    new TRIM-IX @ = if
       s" profiler trim: ordinal was reused" EXIT-STATUS:FAILURE die then
    prof-json
-   s" PROF-TRIM-NEW" XREF-FIND XREF-START prof-pc>rec new <> if
+   s" PROF-TRIM-NEW" START-OF prof-pc>rec new <> if
       s" profiler trim: new pc has no live record" EXIT-STATUS:FAILURE die then
    new prof-row ;
-S\" : PROF-TRIM-OLD ( -- ) 100000000 0 ?do i drop loop ;\ns\" PROF-TRIM-OLD\" XREF-FIND-CURRENT-INDEX TRIM-IX !\ns\" PROF-TRIM-OLD\" XREF-FIND XREF-START TRIM-PC !\n0 prof-on\nPROF-TRIM-OLD\nprof-off\n73 throw\n" FAIL-TEXT
+S\" : PROF-TRIM-OLD ( -- ) 100000000 0 ?do i drop loop ;\ns\" PROF-TRIM-OLD\" XREF-FIND-CURRENT-INDEX TRIM-IX !\ns\" PROF-TRIM-OLD\" START-OF TRIM-PC !\n0 prof-on\nPROF-TRIM-OLD\nprof-off\n73 throw\n" FAIL-TEXT
 S\" : PROF-TRIM-NEW ( -- n ) 7 ;\nVERIFY-TRIM\n73 throw\n" FAIL-TEXT
 prof-json
 VERIFY-RETIRED
@@ -36,10 +43,10 @@ prof-json
 \ The donor's code stays; the word defined after it gets code of its own and
 \ the next report charges it, not the donor.
 variable REUSE-PC
-S\" : PROF-RECLAIM-DONOR ( -- ) 100000000 0 ?do i drop loop ;\ns\" PROF-RECLAIM-DONOR\" XREF-FIND XREF-START REUSE-PC !\n0 prof-on\n73 throw\n" FAIL-TEXT
+S\" : PROF-RECLAIM-DONOR ( -- ) 100000000 0 ?do i drop loop ;\ns\" PROF-RECLAIM-DONOR\" START-OF REUSE-PC !\n0 prof-on\n73 throw\n" FAIL-TEXT
 : PROF-RECLAIM-TARGET ( -- n ) 100000000 0 ?do i drop loop 42 ;
 : VERIFY-RECLAIM ( -- )
-   s" PROF-RECLAIM-TARGET" XREF-FIND XREF-START REUSE-PC @ <= if
+   s" PROF-RECLAIM-TARGET" START-OF REUSE-PC @ <= if
       s" profiler reclaim: code address was reused" EXIT-STATUS:FAILURE die then
    PROF-RECLAIM-TARGET 42 <> if
       s" profiler reclaim: target returned wrong value" EXIT-STATUS:FAILURE die then

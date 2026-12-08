@@ -2170,9 +2170,8 @@ private
    push X64CODE:LBL,
    RAX R64>N X64RT:G-PUSH ;
 
-\ `xref-search-wl ( ^u8 n n -- ^n )`, the twin of habu1.f BCOMPILERSWL:
-\ the record itself, or 0, with neither rejection; its checker row admits it
-\ only at a trusted boundary.
+\ `xref-search-wl ( ^u8 n n -- nullable<n> )`: the record, or 0 for none, with
+\ neither rejection; its row keeps it private to CHECKER-RESOLVE.
 : XREF-SEARCH-WL-BODY ( -- )
    FIND-ARGS,
    FIND-LBL CALL,

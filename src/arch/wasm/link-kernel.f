@@ -40,9 +40,10 @@ EXPORT XREF:XREF-PRIVATE-WL
    a 0<> if a exit then
    p XREF-PRIVATE-WL {: wid:n :}
    wid 0= if 0 exit then
-   t wid CHECKER-RESOLVE:WL-PROBE {: rec:^ :}
-   rec XREF-FOUND? 0= if 0 exit then
-   rec XREF-START ;
+   t wid CHECKER-RESOLVE:WL-PROBE MATCH nullable
+      none OF 0 ENDOF
+      some OF XREF-START ENDOF
+   ;MATCH ;
 
 public
 

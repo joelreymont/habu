@@ -42,14 +42,21 @@ DYNAMIC-BUFFER DUMP-DB n
    0 1 rot atomic-cas ;
 private
 
+\ The code of the word named s, which the test defines.
+: START-OF ( str -- n )
+   XREF-FIND MATCH nullable
+      none OF s" code-dump-arm64: a word the test defines is missing" EXIT-STATUS:FAILURE die ENDOF
+      some OF XREF-START ENDOF
+   ;MATCH ;
+
 \ A buffer element access lowers in its caller: the stride's shift, no call.
 : CHECK-ELEMENTS ( -- )
-   [: s" CODE-DUMP-ARM64-TEST:DUMP-TB@" XREF-FIND XREF-START CODE-DUMP:DECODE ;]
+   [: s" CODE-DUMP-ARM64-TEST:DUMP-TB@" START-OF CODE-DUMP:DECODE ;]
       GE-CAPTURE-ACTION
    s" typed element access" GE-EXPECT-OK
    s" lsl" s" typed element stride" GE-EXPECT-OUT-HAS
    s" bl" s" typed element without a call" GE-EXPECT-OUT-LACKS
-   [: s" CODE-DUMP-ARM64-TEST:DUMP-DB@" XREF-FIND XREF-START CODE-DUMP:DECODE ;]
+   [: s" CODE-DUMP-ARM64-TEST:DUMP-DB@" START-OF CODE-DUMP:DECODE ;]
       GE-CAPTURE-ACTION
    s" movable element access" GE-EXPECT-OK
    s" lsl" s" movable element stride" GE-EXPECT-OUT-HAS
@@ -57,12 +64,12 @@ private
 
 \ The zero counts lower in their caller: clz, and rbit then clz, no call.
 : CHECK-ZERO-COUNTS ( -- )
-   [: s" CODE-DUMP-ARM64-TEST:LZ" XREF-FIND XREF-START CODE-DUMP:DECODE ;]
+   [: s" CODE-DUMP-ARM64-TEST:LZ" START-OF CODE-DUMP:DECODE ;]
       GE-CAPTURE-ACTION
    s" leading zeros" GE-EXPECT-OK
    s" clz" s" leading zeros in clz" GE-EXPECT-OUT-HAS
    s" bl" s" leading zeros without a call" GE-EXPECT-OUT-LACKS
-   [: s" CODE-DUMP-ARM64-TEST:TZ" XREF-FIND XREF-START CODE-DUMP:DECODE ;]
+   [: s" CODE-DUMP-ARM64-TEST:TZ" START-OF CODE-DUMP:DECODE ;]
       GE-CAPTURE-ACTION
    s" trailing zeros" GE-EXPECT-OK
    s" rbit" s" trailing zeros reverse the bits" GE-EXPECT-OUT-HAS
@@ -71,7 +78,7 @@ private
 
 \ The atomics lower in their caller, as the kernel's bodies: no call.
 : CHECK-ATOMICS ( -- )
-   [: s" CODE-DUMP-ARM64-TEST:ATOMICS" XREF-FIND XREF-START CODE-DUMP:DECODE ;]
+   [: s" CODE-DUMP-ARM64-TEST:ATOMICS" START-OF CODE-DUMP:DECODE ;]
       GE-CAPTURE-ACTION
    s" atomics" GE-EXPECT-OK
    s" ldar x" s" atomic@ in ldar" GE-EXPECT-OUT-HAS
@@ -85,7 +92,7 @@ private
 
 \ The code of the word named s moves no cell between register classes.
 : NO-MOVE ( str str -- ) {: s:str what:str :}
-   [: s XREF-FIND XREF-START CODE-DUMP:DECODE ;] GE-CAPTURE-ACTION
+   [: s START-OF CODE-DUMP:DECODE ;] GE-CAPTURE-ACTION
    what GE-EXPECT-OK
    s" fmov" what GE-EXPECT-OUT-LACKS ;
 
@@ -103,7 +110,7 @@ private
 
 \ The code of the word named s loads a d register and moves none.
 : FLOAT-LOAD ( str str -- ) {: s:str what:str :}
-   [: s XREF-FIND XREF-START CODE-DUMP:DECODE ;] GE-CAPTURE-ACTION
+   [: s START-OF CODE-DUMP:DECODE ;] GE-CAPTURE-ACTION
    what GE-EXPECT-OK
    s" ldr d" what GE-EXPECT-OUT-HAS
    s" fmov" what GE-EXPECT-OUT-LACKS ;

@@ -62,6 +62,12 @@ variable SRC-U
    rc c w REJECTS
    REJECTION:BUFFER$ s" = evaluated: " STR:CONTAINS? TTRUE
    REJECTION:BUFFER$ l STR:CONTAINS? TTRUE ;
+\ Whether no record answers the spelling.
+: ABSENT? ( str -- bool )
+   XREF-FIND MATCH nullable
+      none OF true ENDOF
+      some OF drop false ENDOF
+   ;MATCH ;
 ;package
 
 T-RESET
@@ -87,19 +93,19 @@ s" cast: BAD-TAIL ( R n -- S n )" LIN-RUN:DECL
 s" LINEAR: LIN-OWN:PUBLIC-MINT ( n -- LIN-OWN:tok )" LIN-RUN:DECL
    s" error[E-LINEAR-SCOPE]" s" `linear: LIN-OWN:PUBLIC-MINT`" s" outside its owner's private section"
    LIN-RUN:REJECTS-AT
-s" LIN-OWN:PUBLIC-MINT" XREF-FIND XREF-FOUND? TFALSE
+s" LIN-OWN:PUBLIC-MINT" LIN-RUN:ABSENT? TTRUE
 s" LINEAR: LIN-NO-PACKAGE:PUBLIC-MINT ( n -- LIN-OWN:tok )" LIN-RUN:DECL
    s" error[E-LINEAR-SCOPE]" s" `linear: LIN-NO-PACKAGE:PUBLIC-MINT`" s" outside its owner's private section"
    LIN-RUN:REJECTS-AT
-s" LIN-NO-PACKAGE:PUBLIC-MINT" XREF-FIND XREF-FOUND? TFALSE
+s" LIN-NO-PACKAGE:PUBLIC-MINT" LIN-RUN:ABSENT? TTRUE
 s" LINEAR: LIN-OWN:BAD-PAYLOAD ( n -- n )" LIN-RUN:DECL
    s" error[E-LINEAR-PAYLOAD]" s" `linear: LIN-OWN:BAD-PAYLOAD`" s" not one token and a payload it may carry"
    LIN-RUN:REJECTS-AT
-s" LIN-OWN:BAD-PAYLOAD" XREF-FIND XREF-FOUND? TFALSE
+s" LIN-OWN:BAD-PAYLOAD" LIN-RUN:ABSENT? TTRUE
 s" LINEAR: LIN-OWN:BAD-OWNER ( n -- LIN-OTHER:tok )" LIN-RUN:DECL
    s" error[E-LINEAR-OWNER]" s" `linear: LIN-OWN:BAD-OWNER`" s" declared outside the type's package"
    LIN-RUN:REJECTS-AT
-s" LIN-OWN:BAD-OWNER" XREF-FIND XREF-FOUND? TFALSE
+s" LIN-OWN:BAD-OWNER" LIN-RUN:ABSENT? TTRUE
 s" MINT" ABSENT? TFALSE
 s" ERASE" ABSENT? TFALSE
 s" Q-MINT" ABSENT? TTRUE
@@ -178,7 +184,7 @@ s" the owner's public section rejects a declaration" T-LABEL
 public
 s" LINEAR: LS1 ( n -- LIN-OWN:tok )"               LIN-RUN:DECL
    s" error[E-LINEAR-SCOPE]" s" `linear: LS1`" s" outside its owner's private section" LIN-RUN:REJECTS-AT
-s" LIN-OWN:LS1" XREF-FIND XREF-FOUND? TFALSE
+s" LIN-OWN:LS1" LIN-RUN:ABSENT? TTRUE
 s" LINEAR: LS2 ( LIN-OWN:tok -- n )"               LIN-RUN:DECL
    s" error[E-LINEAR-SCOPE]" s" `linear: LS2`" s" outside its owner's private section" LIN-RUN:REJECTS-AT
 s" : GIVE ( ^n -- LIN-OWN:tok ) MINT ;"         LIN-RUN:DECL 0 T=
@@ -190,7 +196,7 @@ s" : LIN-D2 ( c c -- c c ) drop dup ;" LIN-RUN:DECL 0 T=
 s" : LIN-K2 ( LIN-OWN:tok LIN-OWN:tok -- LIN-OWN:tok LIN-OWN:tok ) LIN-D2 ;" LIN-RUN:DECL
    s" error[E-LINEAR-DROP]" s" LIN-D2" s" dropped before its type was known" LIN-RUN:REJECTS-AT
    REJECTION:BUFFER$ s" found: LIN-OWN:tok LIN-OWN:tok" STR:CONTAINS? TTRUE
-s" LIN-K2" XREF-FIND XREF-FOUND? TFALSE
+s" LIN-K2" LIN-RUN:ABSENT? TTRUE
 variable LIN-D2-A  variable LIN-D2-B
 s" 1 2 LIN-D2 LIN-D2-B ! LIN-D2-A !" LIN-RUN:DECL 0 T=
 LIN-D2-A @ 1 T=  LIN-D2-B @ 1 T=
@@ -257,8 +263,8 @@ s" LINEAR: LT1 ( n -- LIN-OWN:tok )"     LIN-RUN:DECL
 s" LINEAR: LT2 ( n -- lin-free )"        LIN-RUN:DECL
    s" error[E-LINEAR-OWNER]" s" `linear: LT2`" s" declared outside the type's package" LIN-RUN:REJECTS-AT
 s" the mint stays private while the owner's public words resolve" T-LABEL
-s" LIN-OWN:MINT" XREF-FIND XREF-FOUND? TFALSE
-s" LIN-OWN:GIVE" XREF-FIND XREF-FOUND? TTRUE
+s" LIN-OWN:MINT" LIN-RUN:ABSENT? TTRUE
+s" LIN-OWN:GIVE" LIN-RUN:ABSENT? TFALSE
 
 \ ---- a caller outside holds the token through the public words -----------------
 TYPED-VARIABLE LIN-BOX n

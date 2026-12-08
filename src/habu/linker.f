@@ -1821,13 +1821,14 @@ variable SHADOW-AT                   \ SHADOW-ENTRY's cursor in the shadow entri
    t [: swap base + swap STEP-REF+ ;] NDICT:EACH-ADDR-STEP ;
 
 EXPORT CHECKER-RESOLVE:REC>INDEX
+EXPORT CHECKER-RESOLVE:FOUND>INDEX
 
 \ The record index of the build's TYPE-WORD in TFAM.
 : TYPE-SOURCE ( -- n )
-   s" TFAM" BOOT:NAMESPACE-WL CHECKER-RESOLVE:WL-PROBE {: pkg:^ :}
-   -1  pkg XREF-FOUND? if
-      drop  s" TYPE-WORD" pkg XREF-PKG-PRIVATE CHECKER-RESOLVE:WL-PROBE  REC>INDEX
-   then {: src:n :}
+   s" TFAM" BOOT:NAMESPACE-WL CHECKER-RESOLVE:WL-PROBE MATCH nullable
+      none OF -1 ENDOF
+      some OF s" TYPE-WORD" swap XREF-PKG-PRIVATE CHECKER-RESOLVE:WL-PROBE FOUND>INDEX ENDOF
+   ;MATCH {: src:n :}
    src FIRST-REC @ < if
       s" E-COMP-STATE"  s" a type entry needs the build's own TYPE-WORD in package TFAM"
       s" load src/core/type-family.f in the build before the file that declares the type" REJECT-FILE
@@ -5716,8 +5717,10 @@ EXPORT CHECK:DROP-FACTS
 \ use of the name is undefined.
 : OWNED+ ( str str -- )
    {: ps:str ns:str :}
-   ns OWNER-API-PRI-WID CHECKER-RESOLVE:WL-PROBE {: src:^ :}
-   src XREF-FOUND? 0= if exit then
+   ns OWNER-API-PRI-WID CHECKER-RESOLVE:WL-PROBE MATCH nullable
+      none OF exit ENDOF
+      some OF ENDOF
+   ;MATCH {: src:^ :}
    OBJECT-PRIMS? if  ns NATIVE:PRIM-OF 0 < if exit then  then
    ps ns OWNED-FACTS {: a:str :}
    a STR:LEN 0= if
@@ -5735,10 +5738,14 @@ EXPORT CHECK:DROP-FACTS
 : PROVIDED+ ( n -- )
    {: k:n :}
    0 k PROVIDED-ENTRY !  -1 k PROVIDED-REC !
-   k PROVIDED-PKG$ SAVED-NAMESPACE-WL @ CHECKER-RESOLVE:WL-PROBE {: pkg:^ :}
-   pkg XREF-FOUND? 0= if exit then
-   k PROVIDED-NAME$ pkg XREF-PKG-PRIVATE CHECKER-RESOLVE:WL-PROBE {: src:^ :}
-   src XREF-FOUND? 0= if exit then
+   k PROVIDED-PKG$ SAVED-NAMESPACE-WL @ CHECKER-RESOLVE:WL-PROBE MATCH nullable
+      none OF exit ENDOF
+      some OF ENDOF
+   ;MATCH {: pkg:^ :}
+   k PROVIDED-NAME$ pkg XREF-PKG-PRIVATE CHECKER-RESOLVE:WL-PROBE MATCH nullable
+      none OF exit ENDOF
+      some OF ENDOF
+   ;MATCH {: src:^ :}
    src REC>INDEX {: ix:n :}
    src XREF-START k PROVIDED-ENTRY !  ix k PROVIDED-REC !
    src s" PROVIDED-XT" k PROVIDED-NAME$ ix FACTS@ OWNED-ENTRY+ ;
@@ -5763,9 +5770,10 @@ EXPORT CHECK:DROP-FACTS
 \ Package s's build record, made with its private wordlist when no earlier entry made it.
 : OWNER ( str -- ^n )
    {: s:str :}
-   s BOOT:NAMESPACE-WL CHECKER-RESOLVE:WL-PROBE {: pkg:^ :}
-   pkg XREF-FOUND? if pkg exit then
-   s true INTERPRETER:PACKAGE-RECORD XREF-REC ;
+   s BOOT:NAMESPACE-WL CHECKER-RESOLVE:WL-PROBE MATCH nullable
+      none OF s true INTERPRETER:PACKAGE-RECORD XREF-REC ENDOF
+      some OF ENDOF
+   ;MATCH ;
 
 \ Owned entry r's record, published as MAKE-DEF publishes a definition's, with the code, immediate and
 \ wide bits of hb's record, the bits alias-record keeps.

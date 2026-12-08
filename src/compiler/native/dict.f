@@ -51,9 +51,12 @@ public
 \ The bound record whatever its flags, or none. Two used publics that both
 \ export the tail, with nothing earlier binding it, are the ambiguity the engine
 \ rejects.
-: SCOPE-REC ( str -- ^n )
-   scope-find {: rec:^ used:^ used2:^ flags:n :}
-   rec XREF-FOUND? 0= flags SCOPE-FIND-AMBIGUOUS and 0<> and if E-USING-AMBIGUOUS throw then
+: SCOPE-REC ( str -- nullable<n> )
+   scope-find {: rec:nullable<n> used:nullable<n> used2:nullable<n> flags:n :}
+   rec MATCH nullable
+      none OF flags SCOPE-FIND-AMBIGUOUS and 0<> if E-USING-AMBIGUOUS throw then ENDOF
+      some OF drop ENDOF
+   ;MATCH
    rec ;
 
 \ Whether a bare reference to the spelling is a using rejection, so that it binds
@@ -62,18 +65,27 @@ public
 \ E-USING-AMBIGUOUS when a second used public exports it too). The engine's
 \ lookup and the checker's binder reject the same two shapes.
 : USING-REJECTED? ( str -- bool )
-   scope-find {: rec:^ used:^ used2:^ flags:n :}
-   rec XREF-FOUND? 0= if flags SCOPE-FIND-AMBIGUOUS and 0<> exit then
-   rec XREF-WORDLIST WL:GLOBAL?  used XREF-FOUND?  and ;
+   scope-find {: rec:nullable<n> used:nullable<n> used2:nullable<n> flags:n :}
+   rec MATCH nullable
+      none OF flags SCOPE-FIND-AMBIGUOUS and 0<> exit ENDOF
+      some OF XREF-WORDLIST WL:GLOBAL? 0= if false exit then ENDOF
+   ;MATCH
+   used MATCH nullable
+      none OF false ENDOF
+      some OF drop true ENDOF
+   ;MATCH ;
 
 \ Whether the spelling's primitive operator may stand for it: the lookup binds
 \ the seeded primitive of that spelling, or nothing at all (a keyword such as
 \ `>r` has no record). A package word, an EXPORT alias and a redefinition after
 \ `undefine` each bind a record of their own, and the call path reaches it.
 : SPELL-PRIM? ( str -- bool )
-   scope-find {: rec:^ used:^ used2:^ flags:n :}
+   scope-find {: rec:nullable<n> used:nullable<n> used2:nullable<n> flags:n :}
    flags SCOPE-FIND-AMBIGUOUS and 0<> if false exit then
-   rec XREF-FOUND? 0= if true exit then
+   rec MATCH nullable
+      none OF true exit ENDOF
+      some OF drop ENDOF
+   ;MATCH
    flags SCOPE-SEEDED and 0<> ;
 
 private
@@ -81,18 +93,20 @@ private
 \ The record a compilation may name other than by a call: tick, enter or read.
 \ One it may not is rejected where it binds, so the spelling is never handed on
 \ to a later scope.
-: SPELL-REC ( str -- ^n )
-   SCOPE-REC {: rec:^ :}
-   rec XREF-FOUND? 0= if rec exit then
-   rec VISIBLE-RECORD? 0= if XREF-NULL exit then
-   rec ;
+: SPELL-REC ( str -- nullable<n> )
+   SCOPE-REC dup MATCH nullable
+      none OF ENDOF
+      some OF VISIBLE-RECORD? 0= if drop NULLABLE:NONE then ENDOF
+   ;MATCH ;
 
 public
 
 : SPELL-START ( ^u8 n -- n )
    {: a u:n :}
-   a u >str SPELL-REC dup XREF-FOUND? 0= if drop 0 exit then
-   XREF-START ;
+   a u >str SPELL-REC MATCH nullable
+      none OF 0 ENDOF
+      some OF XREF-START ENDOF
+   ;MATCH ;
 
 \ ---- which definer made the record a spelling denotes -------------------------
 \ The stamp is the definer's own: COMP-BODY:VALUE for `constant`,
@@ -104,7 +118,6 @@ private
 \ while the record's storage and the code compiled against it stay.
 : STAMP-FIXED ( ^n -- COMP:body )
    {: rec:^ :}
-   rec XREF-FOUND? 0= if COMP-BODY:COMPILED exit then
    rec XREF-START 0= if COMP-BODY:COMPILED exit then
    rec XREF-FLAGS DKIND:MASK and {: kind:n :}
    kind DKIND:VAL = if COMP-BODY:VALUE exit then
@@ -112,11 +125,14 @@ private
    COMP-BODY:COMPILED ;
 
 \ A caller already holding the record asks here instead of SPELL-FIXED.
-: REC-FIXED ( ^n -- COMP:body )
-   {: rec:^ :}
-   rec XREF-FOUND? 0= if COMP-BODY:COMPILED exit then
-   rec XREF-RETIRED? if COMP-BODY:COMPILED exit then
-   rec STAMP-FIXED ;
+: REC-FIXED ( nullable<n> -- COMP:body )
+   MATCH nullable
+      none OF COMP-BODY:COMPILED ENDOF
+      some OF
+         dup XREF-RETIRED? if drop COMP-BODY:COMPILED exit then
+         STAMP-FIXED
+      ENDOF
+   ;MATCH ;
 
 public
 
@@ -130,31 +146,34 @@ public
 private
 EXPORT CHECKER-RESOLVE:CK-ENTRY-VALUE
 
-: FIXED-ENTRY ( ^n -- n )
-   {: rec:^ :}
-   rec XREF-FOUND? 0= if E-NDICT-NAME throw then
-   rec XREF-START {: start:n :}
+: FIXED-ENTRY ( nullable<n> -- n )
+   {: found:nullable<n> :}
+   found MATCH nullable
+      none OF E-NDICT-NAME throw ENDOF
+      some OF ENDOF
+   ;MATCH XREF-START {: start:n :}
    start 0= if E-NDICT-NAME throw then
-   rec REC-FIXED COMP-BODY:COMPILED COMP-BODY:EQ if E-NDICT-KIND throw then
+   found REC-FIXED COMP-BODY:COMPILED COMP-BODY:EQ if E-NDICT-KIND throw then
    start ;
 
 public
 
 \ A record no definer stamped is rejected before the word is entered: the
 \ depth count settles the arity, never the type.
-: REC-VALUE ( ^n -- n )
-   {: rec:^ :}
-   rec FIXED-ENTRY drop
-   rec XREF-START CK-ENTRY-VALUE ;
+: REC-VALUE ( nullable<n> -- n )
+   FIXED-ENTRY CK-ENTRY-VALUE ;
 
 : FIXED-VALUE ( ^u8 n -- n ) >str SPELL-REC REC-VALUE ;
 
 \ A fixed DATA literal keeps the exact declaration that produced its address.
 \ -1 means the fixed value is a scalar and has no DATA owner.
 : FIXED-OWNER ( str -- n )
-   SPELL-REC {: rec:^ :}
-   rec REC-FIXED COMP-BODY:ADDRESS COMP-BODY:EQ 0= if -1 exit then
-   rec XREF-A>U8 PTR>N dbase@ - DREC / ;
+   SPELL-REC {: found:nullable<n> :}
+   found REC-FIXED COMP-BODY:ADDRESS COMP-BODY:EQ 0= if -1 exit then
+   found MATCH nullable
+      none OF -1 ENDOF
+      some OF XREF-A>U8 PTR>N dbase@ - DREC / ENDOF
+   ;MATCH ;
 
 \ Enter the exact fixed implementation the scan selected. The caller checked
 \ its captured definer stamp; no spelling is resolved again here.
@@ -201,7 +220,6 @@ private
 \ (a tick) may still name it without running it (CALLABLE false).
 : REC-CODE ( ^n bool -- n n )
    {: rec:^ callable:bool :}
-   rec XREF-FOUND? 0= if 0 0 exit then
    rec XREF-START {: start:n :}
    start 0= if 0 0 exit then
    rec XREF-RETIRED? if 0 0 exit then
@@ -212,24 +230,28 @@ private
 : REC-BINDING ( ^n -- n n )
    true REC-CODE ;
 
-\ Where a compiled CALL to the bound record may branch, or zero when the record
-\ is not visible.
-: REC-CALL ( ^n -- n n )
-   {: rec:^ :}
-   rec XREF-FOUND? 0= if 0 0 exit then
-   rec VISIBLE-RECORD? 0= if 0 0 exit then
-   rec REC-BINDING ;
+\ Where a compiled CALL to the bound record may branch, or zero when there is
+\ none or it is not visible.
+: REC-CALL ( nullable<n> -- n n )
+   MATCH nullable
+      none OF 0 0 ENDOF
+      some OF
+         dup VISIBLE-RECORD? 0= if drop 0 0 exit then
+         REC-BINDING
+      ENDOF
+   ;MATCH ;
 
 \ A `PACKAGE:WORD` spelling's record among the publics of the top-level package
 \ BOOT:NAMESPACE-WL holds, whatever its visibility, which REC-CALL checks; any
 \ other spelling binds none.
-: TOP-REC ( str -- ^n )
+: TOP-REC ( str -- nullable<n> )
    {: s:str :}
    s XREF-QUAL-INDEX {: q:n :}
-   q 0 < if XREF-NULL exit then
-   s STR:DATA q >str BOOT:NAMESPACE-WL CHECKER-RESOLVE:WL-PROBE
-   {: pkg:^ :}
-   pkg XREF-FOUND? 0= if XREF-NULL exit then
+   q 0 < if NULLABLE:NONE exit then
+   s STR:DATA q >str BOOT:NAMESPACE-WL CHECKER-RESOLVE:WL-PROBE MATCH nullable
+      none OF NULLABLE:NONE exit ENDOF
+      some OF ENDOF
+   ;MATCH {: pkg:^ :}
    s STR:DATA q 1+ +  s STR:LEN q - 1-  >str
    pkg XREF-PKG-PUBLIC CHECKER-RESOLVE:WL-PROBE ;
 
@@ -248,9 +270,13 @@ public
 \ Where a compiled `[']` may take its xt from, or zero. An xt runs wherever it
 \ is handed, so a tick binds no record TICK-REJECTED? rejects, owned or not.
 : TICK-TARGET ( str -- n )
-   SPELL-REC {: rec:^ :}
-   rec XREF-FOUND? if rec TICK-REJECTED? if 0 exit then then
-   rec false REC-CODE drop ;
+   SPELL-REC MATCH nullable
+      none OF 0 ENDOF
+      some OF
+         dup TICK-REJECTED? if drop 0 exit then
+         false REC-CODE drop
+      ENDOF
+   ;MATCH ;
 
 -1 constant ARITY-NONE
 
@@ -321,7 +347,6 @@ public
 \ with no code bytes, a package record live or retired, has no trailer.
 : TRAILER-CELL ( ^n -- n )
    {: rec:^ :}
-   rec XREF-FOUND? 0= if 0 exit then
    rec XREF-START 0= if 0 exit then
    rec XREF-CODE-BYTES 0= if 0 exit then
    rec XREF-FLAGS DKIND:MASK DNAME-COPY or and 0<> if 0 exit then
@@ -332,7 +357,6 @@ public
 \ The selected live record's dispatch cell: a retired one no spelling names.
 : REC-DEFER-CELL ( ^n -- n )
    {: rec:^ :}
-   rec XREF-FOUND? 0= if 0 exit then
    rec XREF-RETIRED? if 0 exit then
    rec TRAILER-CELL ;
 

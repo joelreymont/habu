@@ -2792,30 +2792,35 @@ PTR-VARIABLE DOES-NA   variable DOES-NU
    s" : convert or replace the value before it" EMIT-STR ;
 
 \ The package record at dictionary index i whose public wordlist holds the
-\ token t, else NULL-PTR. A part, named A:B, is left out: no qualifier
+\ token t, else none. A part, named A:B, is left out: no qualifier
 \ outside A reaches it.
-: PUBLIC-IN ( str n -- ^n ) {: t:str i:n :}
+: PUBLIC-IN ( str n -- nullable<n> ) {: t:str i:n :}
    i REC-AT {: rec:^ :}
-   rec CK-REC-WID BOOT:NAMESPACE-WL <> IF NULL-PTR EXIT THEN
+   rec CK-REC-WID BOOT:NAMESPACE-WL <> IF NULLABLE:NONE EXIT THEN
    rec @ {: wid:n :}
    rec CK-REC-NAME$ CHECKER-COLON-SCAN drop {: colons:n :}
-   wid 0=  colons 0 <>  or IF NULL-PTR EXIT THEN
-   t wid CHECKER-RESOLVE:WL-PROBE NULL-PTR = IF NULL-PTR EXIT THEN
-   rec ;
+   wid 0=  colons 0 <>  or IF NULLABLE:NONE EXIT THEN
+   t wid CHECKER-RESOLVE:WL-PROBE MATCH nullable
+      none OF NULLABLE:NONE ENDOF
+      some OF drop rec NULLABLE:SOME ENDOF
+   ;MATCH ;
 variable HOLDER-N
 PTR-VARIABLE HOLDER-FIRST
 : HOLDER-NAME ( ^n -- ) CK-REC-NAME$ CODE-SPAN ;
+\ Counts holder rec, and writes its name when list is set.
+: HOLDER-HIT ( bool ^n -- ) {: list:bool rec:^ :}
+   HOLDER-N @ 0= IF rec HOLDER-FIRST ! THEN
+   list IF HOLDER-N @ 0 > IF s" , " EMIT-STR THEN  rec HOLDER-NAME THEN
+   HOLDER-N @ 1 + HOLDER-N ! ;
 \ Counts the packages whose public wordlist holds t, writes their names when
 \ list is set.
 : HOLDER-SCAN ( str bool -- ) {: t:str list:bool :}
    0 HOLDER-N !
    ndict@ 0 ?do
-      t i PUBLIC-IN {: rec:^ :}
-      rec NULL-PTR <> IF
-         HOLDER-N @ 0= IF rec HOLDER-FIRST ! THEN
-         list IF HOLDER-N @ 0 > IF s" , " EMIT-STR THEN  rec HOLDER-NAME THEN
-         HOLDER-N @ 1 + HOLDER-N !
-      THEN
+      t i PUBLIC-IN MATCH nullable
+         none OF ENDOF
+         some OF list swap HOLDER-HIT ENDOF
+      ;MATCH
    loop ;
 : QUALIFIED ( str -- ) {: t:str :}
    96 EMIT1  HOLDER-FIRST @ CK-REC-NAME$ EMIT-STR
@@ -2827,12 +2832,20 @@ PTR-VARIABLE HOLDER-FIRST
    cn 1 <>  ci 0 =  or  ci t STR:LEN 1 - =  or IF t RES-FALSE EXIT THEN
    t STR:DATA ci >str {: h:str :}
    t STR:DATA ci + 1 +  t STR:LEN ci - 1 - >str {: w:str :}
-   h PART-RECORD NULL-PTR = IF h RES-FALSE EXIT THEN
-   h BOOT:NAMESPACE-WL CHECKER-RESOLVE:WL-PROBE {: rec:^ :}
-   rec NULL-PTR = IF h RES-FALSE EXIT THEN
+   h PART-RECORD MATCH nullable
+      none OF h RES-FALSE EXIT ENDOF
+      some OF drop ENDOF
+   ;MATCH
+   h BOOT:NAMESPACE-WL CHECKER-RESOLVE:WL-PROBE MATCH nullable
+      none OF h RES-FALSE EXIT ENDOF
+      some OF ENDOF
+   ;MATCH {: rec:^ :}
    rec @ {: wid:n :}
    wid 0= IF h RES-FALSE EXIT THEN
-   rec CK-REC-NAME$  w wid CHECKER-RESOLVE:WL-PROBE NULL-PTR <> ;
+   rec CK-REC-NAME$  w wid CHECKER-RESOLVE:WL-PROBE MATCH nullable
+      none OF RES-FALSE ENDOF
+      some OF drop RES-TRUE ENDOF
+   ;MATCH ;
 \ The help for t, which nothing defines and which closes no locals list,
 \ used in the body of d, empty outside one: a body's own name is found only
 \ after its `;`. Names fold case.

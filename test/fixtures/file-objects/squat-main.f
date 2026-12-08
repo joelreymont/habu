@@ -3,7 +3,7 @@
 
 package CHECKER-RESOLVE
 public
-: SQUAT-SEARCH ( str n -- ^n ) xref-search-wl ;
+: SQUAT-SEARCH ( str n -- nullable<n> ) xref-search-wl ;
 ;package
 
 : MAIN ( -- ) ;

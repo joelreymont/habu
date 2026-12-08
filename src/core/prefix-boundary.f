@@ -11,9 +11,10 @@ EXPORT XREF:XREF-PKG-PRIVATE
 \ hb's own CORE-PREFIX private wordlist: a build repoints BOOT:NAMESPACE-WL at
 \ the target's packages, so the probe goes through WL:NAMESPACE.
 : OWN-WL ( -- n )
-   s" CORE-PREFIX" WL:NAMESPACE CHECKER-RESOLVE:WL-PROBE {: pkg:^ :}
-   pkg NULL-PTR = if MISSING then
-   pkg XREF-PKG-PRIVATE ;
+   s" CORE-PREFIX" WL:NAMESPACE CHECKER-RESOLVE:WL-PROBE MATCH nullable
+      none OF MISSING ENDOF
+      some OF XREF-PKG-PRIVATE ENDOF
+   ;MATCH ;
 
 public
 

@@ -342,11 +342,14 @@ variable WEAK-GUARD                  \ PROCESS:REAPER-START's shadow record, -1 
 \ The shadow record of package p's public word w, -1 for none.
 : PUBLIC-REC ( str str -- n )
    {: p:str w:str :}
-   p BOOT:NAMESPACE-WL CHECKER-RESOLVE:WL-PROBE {: pkg:^ :}
-   pkg XREF-FOUND? 0= if -1 exit then
-   w pkg XREF-PKG-PUBLIC CHECKER-RESOLVE:WL-PROBE {: rec:^ :}
-   rec XREF-FOUND? 0= if -1 exit then
-   rec XREF-START REC-AT ;
+   p BOOT:NAMESPACE-WL CHECKER-RESOLVE:WL-PROBE MATCH nullable
+      none OF -1 exit ENDOF
+      some OF ENDOF
+   ;MATCH {: pkg:^ :}
+   w pkg XREF-PKG-PUBLIC CHECKER-RESOLVE:WL-PROBE MATCH nullable
+      none OF -1 ENDOF
+      some OF XREF-START REC-AT ENDOF
+   ;MATCH ;
 
 \ The address entry of the first data address package p's private word w's
 \ code holds, -1 for none.
@@ -354,9 +357,10 @@ variable WEAK-GUARD                  \ PROCESS:REAPER-START's shadow record, -1 
    {: p:str w:str :}
    p XREF-PRIVATE-WL {: wid:n :}
    wid 0= if -1 exit then
-   w wid CHECKER-RESOLVE:WL-PROBE {: rec:^ :}
-   rec XREF-FOUND? 0= if -1 exit then
-   rec XREF-START REC-AT {: r:n :}
+   w wid CHECKER-RESOLVE:WL-PROBE MATCH nullable
+      none OF -1 exit ENDOF
+      some OF ENDOF
+   ;MATCH XREF-START REC-AT {: r:n :}
    r 0< if -1 exit then
    r NSHADOW:ENTRY@ 0<> if -1 exit then
    r NSHADOW:EMISSION@ EM-DATA {: a:n :}

@@ -192,6 +192,13 @@ private
    what GE-EXPECT-OK
    s" movq" what GE-EXPECT-OUT-LACKS ;
 
+\ The code of the word named s, which the test defines.
+: START-OF ( str -- n )
+   XREF-FIND MATCH nullable
+      none OF s" code-dump-x64: a word the test defines is missing" EXIT-STATUS:FAILURE die ENDOF
+      some OF XREF-START ENDOF
+   ;MATCH ;
+
 : CHECK-LIVE ( -- )
    [: s" DUMP-IMM" CODE-DUMP:FIND-XT CODE-DUMP:DECODE ;] GE-CAPTURE-ACTION
    s" live copy word" GE-EXPECT-OK
@@ -201,7 +208,7 @@ private
    s" 0x9" s" instructions after early return" GE-EXPECT-OUT-HAS
    [: s" DUMP-TAIL-WRAP" CODE-DUMP:FIND-XT CODE-DUMP:DECODE ;] GE-CAPTURE-ACTION
    s" jmp" s" complete tail branch" GE-EXPECT-OUT-HAS
-   [: s" CODE-DUMP-X64-ALIAS:DUMP-IMM" XREF-FIND XREF-START CODE-DUMP:DECODE ;]
+   [: s" CODE-DUMP-X64-ALIAS:DUMP-IMM" START-OF CODE-DUMP:DECODE ;]
       GE-CAPTURE-ACTION
    s" mov" s" exported alias shares the original code" GE-EXPECT-OUT-HAS
    \ A generic word's `@` at `r`, through a second generic word too.

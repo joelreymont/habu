@@ -3406,26 +3406,14 @@ ENTRIES-PENDING 0 CELL-ENTRY+
 ;package
 package CHECKER-RESOLVE
 public
-\ The record a wordlist holds under a name, NULL-PTR for none. The lookup is a
+\ The record a wordlist holds under a name, or none. The lookup is a
 \ dependency of the part that asks, as if its source spelled the name.
-: WL-PROBE ( str n -- ^n ) {: s:str wid:n :}
+: WL-PROBE ( str n -- nullable<n> ) {: s:str wid:n :}
    s wid COMPILE-READS:NAME+  s wid xref-search-wl ;
 ;package
 package CHECK
 
-\ A dictionary record's cell at a slot. No record is NULL-PTR, whose cells
-\ would be read from the page at address 0, so reading one is rejected; a
-\ caller that may hold no record tests for it first.
 : DICT-CELL@ ( ^n n -- n )
-   over NULL-PTR = IF
-      s" E-XREF-NULL" REJECTION:OPEN
-      s" a dictionary record read was given `XREF-NULL`, the record a failed lookup answers"
-      REJECTION:EMIT-STR
-      REJECTION:HELP
-      s" test the lookup's answer with `XREF-FOUND?` before reading its record"
-      REJECTION:EMIT-STR
-      EXIT-STATUS:REJECTED REJECTION:STOP
-   THEN
    cells + @ ;
 
 : CK-REC-WID ( ^n -- n ) DICT-WORDLIST-SLOT DICT-CELL@ ;
@@ -3448,11 +3436,16 @@ CAST: N>REC ( n -- ^n )
 \ A DNAME-EXT record's name cell holds the byte address of its name.
 CAST: REC-CELLS ( ^n -- ^^u8 )
 : REC-AT ( n -- ^n ) DICT-WORDLIST-SLOT 1+ cells * dbase@ + N>REC ;
-\ Every index from 0 names a record; -1 names none.
+\ Every index from 0 names a record.
 : REC>INDEX ( ^n -- n )
    {: rec:^ :}
-   rec NULL-PTR = IF -1 EXIT THEN
    rec NULL-PTR - dbase@ - DICT-WORDLIST-SLOT 1+ cells / ;
+\ A lookup's record's index, -1 for none.
+: FOUND>INDEX ( nullable<n> -- n )
+   MATCH nullable
+      none OF -1 ENDOF
+      some OF REC>INDEX ENDOF
+   ;MATCH ;
 : CK-REC-NAME$ ( ^n -- str )
    {: rec:^ :}
    rec CK-REC-FLAGS-SLOT DICT-CELL@ {: flags:n :}
@@ -3466,7 +3459,6 @@ variable VALUE-BASE   0 VALUE-BASE !
 \ has a negative wordlist cell; a record with no code has a zero code cell.
 : CONSTANT-REC? ( ^n -- bool )
    {: rec:^ :}
-   rec NULL-PTR = IF RES-FALSE EXIT THEN
    rec DICT-WORDLIST-SLOT DICT-CELL@ 0 < IF RES-FALSE EXIT THEN
    rec 0 DICT-CELL@ 0= IF RES-FALSE EXIT THEN
    rec CK-REC-FLAGS-SLOT DICT-CELL@ DKIND:MASK and
@@ -3544,6 +3536,7 @@ EXPORT CHECKER-RESOLVE:REC-AT
 
 EXPORT CHECKER-RESOLVE:CK-REC-NAME$
 EXPORT CHECKER-RESOLVE:REC>INDEX
+EXPORT CHECKER-RESOLVE:FOUND>INDEX
 EXPORT CHECKER-RESOLVE:xref-search-wl
 
 EXPORT BOOT:TYPES-WL
@@ -3553,9 +3546,8 @@ EXPORT BOOT:TYPES-WL
 : HEAD-ENTRY ( str str -- n ) {: s:str h:str :}
    TYPES-WL {: wid:n :}
    wid 0= IF -1 EXIT THEN
-   s wid xref-search-wl {: rec:^ :}
-   rec NULL-PTR = IF -1 EXIT THEN
-   rec REC>INDEX {: ix:n :}
+   s wid xref-search-wl FOUND>INDEX {: ix:n :}
+   ix 0 < IF -1 EXIT THEN
    ix FACTS@ h HEAD? 0= IF -1 EXIT THEN
    ix ;
 : LINEAR-ENTRY ( str -- n ) HEAD$ HEAD-ENTRY ;
@@ -14650,23 +14642,24 @@ SCRATCH-VARIABLE HEAD-KEY-CAP     \ HEAD-KEY-P's room, in cells
 }SCRATCH
 : HEAD-KEY ( -- ^u8 ) HEAD-KEY-P @ ;
 
-\ The record of the open package's part `TOP:<name>`, NULL-PTR when no package is
+\ The record of the open package's part `TOP:<name>`, none when no package is
 \ open or no such part is recorded.
-: PART-RECORD ( str -- ^n ) {: s:str :}
+: PART-RECORD ( str -- nullable<n> ) {: s:str :}
    TOP-NAME$ {: t:str :}
    t STR:LEN 1 + s STR:LEN + {: ku:n :}
-   t STR:LEN 0= IF NULL-PTR EXIT THEN
+   t STR:LEN 0= IF NULLABLE:NONE EXIT THEN
    HEAD-KEY-P HEAD-KEY-CAP  ku CELL / 1 +  1 ARENA-ENTRIES-ENSURE
    t STR:DATA HEAD-KEY t STR:LEN >span ARENA-COPY
    $3A HEAD-KEY t STR:LEN + c!
    s STR:DATA HEAD-KEY t STR:LEN 1 + + s STR:LEN >span ARENA-COPY
    HEAD-KEY ku >str BOOT:NAMESPACE-WL WL-PROBE ;
-\ The record a qualifier's head names here, NULL-PTR for none: in A or its
-\ part `A:<head>` first, then a top-level package.
-: HEAD-RECORD ( str -- ^n ) {: s:str :}
-   s PART-RECORD  dup NULL-PTR <> IF EXIT THEN
-   drop
-   s BOOT:NAMESPACE-WL WL-PROBE ;
+\ The record a qualifier's head names here, or none: in A or its part
+\ `A:<head>` first, then a top-level package.
+: HEAD-RECORD ( str -- nullable<n> ) {: s:str :}
+   s PART-RECORD MATCH nullable
+      none OF s BOOT:NAMESPACE-WL WL-PROBE ENDOF
+      some OF NULLABLE:SOME ENDOF
+   ;MATCH ;
 ;package
 package CHECK
 
@@ -14728,23 +14721,35 @@ variable HOLDER-U                \ derived-name length
 3 constant HOLDER-BY-PART-FAMILY
 4 constant HOLDER-BY-PACKAGE
 
+\ What takes the top-level holder named by the string that no part of the open
+\ package takes.
+: HOLDER-OUTSIDE ( str -- n )
+   HEAD-RECORD MATCH nullable
+      none OF HOLDER-FREE ENDOF
+      some OF drop HOLDER-BY-PACKAGE ENDOF
+   ;MATCH ;
+
+\ What takes the holder the part's record names: a part, or a part's family
+\ when the record has no private wordlist.
+: HOLDER-PART ( ^n -- n )
+   CELL + @ 0 = IF HOLDER-BY-PART-FAMILY EXIT THEN
+   HOLDER-BY-PART ;
+
 \ What takes holder cs, given its CHECKER-COLON-SCAN: a part of the open
 \ package, else a part's family or a package (top-level holder). A part's holder
 \ that no part takes answers free here even when a family of the enclosing
 \ package makes it, which only the family store can tell.
 : HOLDER-STATE ( str n n -- n ) {: cs:str cn:n ci:n :}
    cn 0 = IF
-      cs PART-RECORD {: top:^ :}
-      top NULL-PTR = IF
-         cs HEAD-RECORD NULL-PTR = IF HOLDER-FREE EXIT THEN
-         HOLDER-BY-PACKAGE EXIT
-      THEN
-      top CELL + @ 0 = IF HOLDER-BY-PART-FAMILY EXIT THEN
-      HOLDER-BY-PART EXIT
+      cs PART-RECORD MATCH nullable
+         none OF cs HOLDER-OUTSIDE ENDOF
+         some OF HOLDER-PART ENDOF
+      ;MATCH EXIT
    THEN
-   cs STR:DATA ci 1 + +  cs STR:LEN ci 1 + - >str  PART-RECORD {: rec:^ :}
-   rec NULL-PTR = IF HOLDER-FREE EXIT THEN
-   HOLDER-BY-PART ;
+   cs STR:DATA ci 1 + +  cs STR:LEN ci 1 + - >str  PART-RECORD MATCH nullable
+      none OF HOLDER-FREE ENDOF
+      some OF drop HOLDER-BY-PART ENDOF
+   ;MATCH ;
 
 \ The cause and help a rejection writes for holder state n, both empty when
 \ the holder is free.
@@ -14794,21 +14799,25 @@ package CHECK
 \ as the program wrote it. A name no record holds is answered as given.
 : PACKAGE-NAME$ ( str -- str ) {: s:str :}
    s STR:LEN 0= IF s EXIT THEN
-   s BOOT:NAMESPACE-WL CHECKER-RESOLVE:WL-PROBE {: rec:^ :}
-   rec NULL-PTR = IF s EXIT THEN
-   rec CK-REC-NAME$ ;
+   s BOOT:NAMESPACE-WL CHECKER-RESOLVE:WL-PROBE MATCH nullable
+      none OF s ENDOF
+      some OF CK-REC-NAME$ ENDOF
+   ;MATCH ;
 
 \ A used package's qualifier here, its record's tail, and whether that tail
 \ reaches it here rather than a part of the open package of that name.
 : USED-QUAL ( str -- str bool ) {: s:str :}
-   s BOOT:NAMESPACE-WL CHECKER-RESOLVE:WL-PROBE {: rec:^ :}
+   s BOOT:NAMESPACE-WL CHECKER-RESOLVE:WL-PROBE {: rec:nullable<n> :}
    s PACKAGE-NAME$ ROW-TAIL$ {: t:str :}
    t  t HEAD-RECORD rec = ;
 
 \ S names a package that a part of the open package hides.
 : EMIT-HIDER ( str -- ) {: s:str :}
    s" rename the part `" REJECTION:EMIT-STR
-   s PART-RECORD CK-REC-NAME$ REJECTION:EMIT-STR
+   s PART-RECORD MATCH nullable
+      none OF s" checker: a hiding part has no record" EXIT-STATUS:INTERNAL die ENDOF
+      some OF ENDOF
+   ;MATCH CK-REC-NAME$ REJECTION:EMIT-STR
    s" `, which hides package `" REJECTION:EMIT-STR  s REJECTION:EMIT-STR
    s" ` here" REJECTION:EMIT-STR ;
 
@@ -16424,9 +16433,10 @@ EXPORT CHECKER-USE:NAME!
    d USE-MAX >= IF
       s REJECTION:USING-OVERFLOW  EXIT-STATUS:REJECTED REJECTION:STOP
    THEN
-   s HEAD-RECORD {: rec:^ :}
-   rec NULL-PTR = IF s ELSE rec CK-REC-NAME$ THEN {: r:str :}
-   r d NAME! ;
+   s HEAD-RECORD MATCH nullable
+      none OF s ENDOF
+      some OF CK-REC-NAME$ ENDOF
+   ;MATCH d NAME! ;
 ;package
 package CHECKER-REG
 EXPORT CHECK:CHECKER-USING
@@ -16619,8 +16629,10 @@ variable CHECKER-QBAD-TOK
    ci 0= IF RES-FALSE EXIT THEN
    ci s STR:LEN 1 - = IF RES-FALSE EXIT THEN
    cn 1 <> IF -1 CHECKER-QBAD-TOK ! RES-FALSE EXIT THEN
-   s STR:DATA ci >str HEAD-RECORD {: rec:^ :}
-   rec NULL-PTR = IF s STR:DATA ci >str ELSE rec CK-REC-NAME$ THEN
+   s STR:DATA ci >str HEAD-RECORD MATCH nullable
+      none OF s STR:DATA ci >str ENDOF
+      some OF CK-REC-NAME$ ENDOF
+   ;MATCH
    dup STR:LEN CHECKER-QU ! STR:DATA CHECKER-QA!
    s STR:DATA ci + 1 + CHECKER-TA!
    s STR:LEN ci - 1 - CHECKER-TU !
@@ -16679,16 +16691,16 @@ variable SEALS-N
    0 <> IF RES-TRUE EXIT THEN
    rec CK-REC-NAME$ SOURCE-SEALED? ;
 
-\ The package record a qualified EXPORT operand names, NULL-PTR for none.
-: EXPORT-OWNER ( str -- ^n ) {: s:str :}
-   s CHECKER-QUALIFIED? 0= IF NULL-PTR EXIT THEN
+\ The package record a qualified EXPORT operand names, or none.
+: EXPORT-OWNER ( str -- nullable<n> ) {: s:str :}
+   s CHECKER-QUALIFIED? 0= IF NULLABLE:NONE EXIT THEN
    s STR:DATA  s CHECKER-COLON-SCAN nip >str HEAD-RECORD ;
 
 \ Record REC's private word that the tail of EXPORT-OWNER's last operand names,
-\ NULL-PTR for none: nothing may split another name between the two.
-: OWNER-PRIVATE ( ^n -- ^n ) {: rec:^ :}
+\ or none: nothing may split another name between the two.
+: OWNER-PRIVATE ( ^n -- nullable<n> ) {: rec:^ :}
    rec CK-REC-PRIVATE-SLOT DICT-CELL@ {: wid:n :}
-   wid 0= IF NULL-PTR EXIT THEN
+   wid 0= IF NULLABLE:NONE EXIT THEN
    CHECKER-QTAIL$ wid WL-PROBE ;
 
 \ The interpreter runs these top-level keywords before it looks the token up,
@@ -16806,13 +16818,19 @@ public
    tail NAME-KEYWORD?  tail NAME-NUMERIC?  or ;
 private
 
-\ The private word a qualified EXPORT operand names, NULL-PTR for none. Until
-\ its package is sealed, EXPORT takes a private word, as a reopening could.
-: EXPORT-PRIVATE ( str -- ^n )
-   EXPORT-OWNER {: rec:^ :}
-   rec NULL-PTR = IF NULL-PTR EXIT THEN
-   rec PACKAGE-SEALED? IF NULL-PTR EXIT THEN
+\ Package record rec's private word EXPORT-OWNER's operand names, none once
+\ the package is sealed.
+: UNSEALED-PRIVATE ( ^n -- nullable<n> ) {: rec:^ :}
+   rec PACKAGE-SEALED? IF NULLABLE:NONE EXIT THEN
    rec OWNER-PRIVATE ;
+
+\ The private word a qualified EXPORT operand names, or none. Until its
+\ package is sealed, EXPORT takes a private word, as a reopening could.
+: EXPORT-PRIVATE ( str -- nullable<n> )
+   EXPORT-OWNER MATCH nullable
+      none OF NULLABLE:NONE ENDOF
+      some OF UNSEALED-PRIVATE ENDOF
+   ;MATCH ;
 
 \ Rejects the operand s, which EXPORT-SEALED? holds for, naming the package
 \ as the operand writes it.
@@ -16929,16 +16947,29 @@ public
    t STR:DATA REJECTION:PLACES-IN? IF t EXIT THEN
    s" " ;
 
+\ Whether record b enters where the record a, if any, does.
+: SAME-ENTRY? ( nullable<n> ^n -- bool ) {: b:^ :}
+   MATCH nullable
+      none OF RES-FALSE ENDOF
+      some OF 0 DICT-CELL@ b 0 DICT-CELL@ = ENDOF
+   ;MATCH ;
+
+\ Whether two lookups found words that enter at one place.
+: SAME-WORD? ( nullable<n> nullable<n> -- bool )
+   MATCH nullable
+      none OF drop RES-FALSE ENDOF
+      some OF SAME-ENTRY? ENDOF
+   ;MATCH ;
+
 \ The token read last and true when it finds the same word as w; else w and false.
 \ A w of length 0 is spelled by no token.
 : SPELLED ( ^u8 n -- ^u8 n bool ) {: w:^ wu:n :}
    wu 0= IF w wu 0 0= 0= EXIT THEN
    TOKEN$ {: t:^ tu:n :}
    tu 0= IF w wu 0 0= 0= EXIT THEN
-   w wu >str scope-find drop drop drop {: wrec:^ :}
-   t tu >str scope-find drop drop drop {: trec:^ :}
-   wrec NULL-PTR = trec NULL-PTR = or IF w wu 0 0= 0= EXIT THEN
-   trec 0 DICT-CELL@ wrec 0 DICT-CELL@ = IF t tu 0 0= EXIT THEN
+   w wu >str scope-find drop drop drop
+   t tu >str scope-find drop drop drop SAME-WORD?
+   IF t tu 0 0= EXIT THEN
    w wu 0 0= 0= ;
 ;package
 
@@ -17158,6 +17189,7 @@ EXPORT CHECK:SYM-NAME$
 EXPORT CHECK:SYM-PKG$
 EXPORT CHECK:SYM-ENTRY
 EXPORT CHECK:SYM.VIS
+EXPORT CHECKER-RESOLVE:REC-AT
 : PAIR+ ( n n ^^n ^n ^n -- )
    {: x:n y:n pv:^ capv:^ nv:^ :}
    pv capv nv @ 1 + 2 ARENA-ENTRIES-ENSURE
@@ -17169,7 +17201,7 @@ EXPORT CHECK:SYM.VIS
    DATA@ {: r:n :}
    r 0= IF -1 EXIT THEN
    r dbase@ - DREC / ;
-: NS-RECORD ( str -- ^n ) BOOT:NAMESPACE-WL CHECKER-RESOLVE:WL-PROBE ;
+: NS-RECORD ( str -- nullable<n> ) BOOT:NAMESPACE-WL CHECKER-RESOLVE:WL-PROBE ;
 : ROOM ( str -- ) {: s:str :}
    ndict@ DICT-CAP < IF EXIT THEN
    s s REJECTION:DICTIONARY-FULL ;
@@ -17180,12 +17212,13 @@ public
 : NS-ENSURE ( str bool -- ^n ) {: s:str own:bool :}
    s CHECKER-COLON-SCAN {: cn:n ci:n :}
    cn 1 >  cn 1 =  ci 0 =  ci s STR:LEN 1 - = or  and  or IF s PACKAGE-COLON-REJECT THEN
-   s NS-RECORD {: rec:^ :}
-   rec NULL-PTR <> IF rec EXIT THEN
+   s NS-RECORD MATCH nullable
+      none OF ENDOF
+      some OF EXIT ENDOF
+   ;MATCH
    s ROOM
    s s 0 cp@ CODE-SPACE:ROOM
-   s own namespace-record drop
-   s NS-RECORD ;
+   s own namespace-record REC-AT ;
 private
 
 EXPORT CHECKER-USE:SOURCE-FLOOR
@@ -17309,26 +17342,29 @@ EXPORT CHECKER-USE:SOURCE-FLOOR
 \ name's tail in its package's public wordlist, else the name in the current
 \ one.
 : QTARGET ( -- str n bool )
-   CHECKER-QPKG$ NS-RECORD {: rec:^ :}
+   CHECKER-QPKG$ NS-RECORD {: rec:nullable<n> :}
    CHECKER-QTAIL$
-   rec NULL-PTR = IF 0 RES-FALSE EXIT THEN
-   rec @ RES-TRUE ;
+   rec MATCH nullable
+      none OF 0 RES-FALSE ENDOF
+      some OF @ RES-TRUE ENDOF
+   ;MATCH ;
 
 : TARGET ( str -- str n bool ) {: s:str :}
    s CHECKER-QUALIFIED? IF QTARGET EXIT THEN
    CHECKER-QBAD-TOK @ 0 <> IF s 0 RES-FALSE EXIT THEN
    s get-current RES-TRUE ;
 
-: LANDS-REC ( str -- ^n )
+: LANDS-REC ( str -- nullable<n> )
    {: s:str :}
-   ON @ 0= IF NULL-PTR EXIT THEN
-   s TARGET 0= IF drop drop NULL-PTR EXIT THEN
+   ON @ 0= IF NULLABLE:NONE EXIT THEN
+   s TARGET 0= IF drop drop NULLABLE:NONE EXIT THEN
    CHECKER-RESOLVE:WL-PROBE ;
 
 : LANDS ( str -- n )
-   LANDS-REC {: rec:^ :}
-   rec NULL-PTR = IF -1 EXIT THEN
-   rec REC>IX ;
+   LANDS-REC MATCH nullable
+      none OF -1 ENDOF
+      some OF REC>IX ENDOF
+   ;MATCH ;
 
 : LOG-RETIRE ( n n -- ) {: ix:n wid:n :}
    ix wid LOG!
@@ -17365,11 +17401,14 @@ EXPORT CHECKER-USE:SOURCE-FLOOR
 EXPORT CHECKER-RESOLVE:CK-REC-VALUE
 
 \ A constant's value and true: what its code pushes or, for the replay's
-\ codeless record, what VALUE! kept; 0 and false for any other record.
-: VALUE ( ^n -- n bool ) {: rec:^ :}
+\ codeless record, what VALUE! kept; 0 and false for any other record or none.
+: VALUE ( nullable<n> -- n bool )
+   MATCH nullable
+      none OF 0 RES-FALSE EXIT ENDOF
+      some OF ENDOF
+   ;MATCH {: rec:^ :}
    rec CK-REC-VALUE {: c:n known:bool :}
    known IF c known EXIT THEN
-   rec NULL-PTR = IF 0 RES-FALSE EXIT THEN
    rec REC>IX {: ix:n :}
    VALUES-N @ 0 ?DO
       VALUES i IX@ ix = IF
@@ -17389,8 +17428,11 @@ EXPORT CHECKER-RESOLVE:CK-REC-VALUE
    UNSTATED-N @ 1 + UNSTATED-N ! ;
 
 \ Whether UNSTATED! kept REC.
-: UNSTATED? ( ^n -- bool ) {: rec:^ :}
-   rec NULL-PTR = IF RES-FALSE EXIT THEN
+: UNSTATED? ( nullable<n> -- bool )
+   MATCH nullable
+      none OF RES-FALSE EXIT ENDOF
+      some OF ENDOF
+   ;MATCH {: rec:^ :}
    rec REC>IX {: ix:n :}
    UNSTATED-N @ 0 ?DO
       UNSTATED i ENTRY-CELL@ ix = IF RES-TRUE UNLOOP EXIT THEN
@@ -17413,8 +17455,10 @@ EXPORT CHECKER-RESOLVE:CK-REC-VALUE
 \ `undefine R`. The test reads the parent's wid, so it runs before the parent
 \ is retired.
 : RETIRE1 ( str n -- bool ) {: s:str wid:n :}
-   s wid CHECKER-RESOLVE:WL-PROBE {: rec:^ :}
-   rec NULL-PTR = IF RES-FALSE EXIT THEN
+   s wid CHECKER-RESOLVE:WL-PROBE MATCH nullable
+      none OF RES-FALSE EXIT ENDOF
+      some OF ENDOF
+   ;MATCH {: rec:^ :}
    rec REC>IX {: ix:n :}
    rec CK-REC-WID {: own:n :}
    ix CLAUSE-OF {: cl:n :}
@@ -17497,7 +17541,10 @@ SNAP-CELLS cells constant SCOPE-BYTES
 : PUBLISH-SYM ( n -- ) {: sym:n :}
    sym 0=  ON @ 0=  or  PEND-CELL DATA@ 0 <>  or IF EXIT THEN
    sym SYM-WID {: wid:n :}
-   sym SYM-NAME$ wid CHECKER-RESOLVE:WL-PROBE NULL-PTR <> IF EXIT THEN
+   sym SYM-NAME$ wid CHECKER-RESOLVE:WL-PROBE MATCH nullable
+      none OF ENDOF
+      some OF drop EXIT ENDOF
+   ;MATCH
    sym SYM-NAME$ ROOM
    sym SYM-NAME$ wid replay-record ;
 
@@ -17526,32 +17573,45 @@ SNAP-CELLS cells constant SCOPE-BYTES
    ON @ 0=  PEND-CELL DATA@ 0 <>  or IF EXIT THEN
    s TARGET 0= IF drop drop EXIT THEN
    {: t:str wid:n :}
-   t wid CHECKER-RESOLVE:WL-PROBE {: rec:^ :}
-   rec NULL-PTR = IF EXIT THEN
+   t wid CHECKER-RESOLVE:WL-PROBE MATCH nullable
+      none OF EXIT ENDOF
+      some OF ENDOF
+   ;MATCH {: rec:^ :}
    rec REC>IX {: ix:n :}
    ix MARK @ < IF EXIT THEN
    s STR:LEN t STR:LEN - {: q:n :}
    c STR:DATA q +  c STR:LEN q - >str {: ct:str :}
    ct ROOM
-   ct wid CHECKER-RESOLVE:WL-PROBE NULL-PTR <> IF
-      t DOES-CLAUSE:SUFFIX$ s REJECTION:CLAUSE-TAKEN
-      EXIT-STATUS:REJECTED REJECTION:STOP
-   THEN
+   ct wid CHECKER-RESOLVE:WL-PROBE MATCH nullable
+      none OF ENDOF
+      some OF
+         drop t DOES-CLAUSE:SUFFIX$ s REJECTION:CLAUSE-TAKEN
+         EXIT-STATUS:REJECTED REJECTION:STOP
+      ENDOF
+   ;MATCH
    ct wid replay-record
    ix ndict@ 1 - PAIRS-P PAIRS-CAP PAIRS-N PAIR+ ;
 
 \ Whether REC, the record a lookup bound, has its does> clause still in its
 \ wordlist: an export of it publishes that clause beside its own record.
-: CARRIES? ( ^n -- bool ) {: rec:^ :}
-   rec NULL-PTR = IF RES-FALSE EXIT THEN
-   rec REC>IX CLAUSE-OF 0 >= ;
+: CARRIES? ( nullable<n> -- bool )
+   MATCH nullable
+      none OF RES-FALSE ENDOF
+      some OF REC>IX CLAUSE-OF 0 >= ENDOF
+   ;MATCH ;
 
 \ The room an export NAME of a does> definer needs for its clause CNAME in the
 \ current wordlist, rejected at NAME. A wordlist already holding NAME holds the
 \ export's twin.
 : EXPORT-ROOM ( str str -- ) {: s:str cs:str :}
-   s get-current CHECKER-RESOLVE:WL-PROBE NULL-PTR <> IF EXIT THEN
-   cs get-current CHECKER-RESOLVE:WL-PROBE NULL-PTR = IF EXIT THEN
+   s get-current CHECKER-RESOLVE:WL-PROBE MATCH nullable
+      none OF ENDOF
+      some OF drop EXIT ENDOF
+   ;MATCH
+   cs get-current CHECKER-RESOLVE:WL-PROBE MATCH nullable
+      none OF EXIT ENDOF
+      some OF drop ENDOF
+   ;MATCH
    s DOES-CLAUSE:SUFFIX$ s REJECTION:CLAUSE-TAKEN
    EXIT-STATUS:REJECTED REJECTION:STOP ;
 
@@ -17576,7 +17636,6 @@ SNAP-CELLS cells constant SCOPE-BYTES
    BOOT:GLOBAL-WL CUR-CELL DATA! ;
 
 EXPORT CHECKER-RESOLVE:PKG-OUTSIDE-REJECT
-EXPORT CHECKER-RESOLVE:REC-AT
 EXPORT CHECKER-RESOLVE:CK-REC-NAME$
 
 \ `;package`: the enclosing package open again after a part and none after any
@@ -17602,8 +17661,10 @@ EXPORT CHECKER-RESOLVE:HEAD-RECORD
       s REJECTION:USING-BAD-NAME  EXIT-STATUS:REJECTED REJECTION:STOP
    THEN
    s CHECKER-USING
-   s HEAD-RECORD {: found:^ :}
-   found NULL-PTR = IF s RES-TRUE NS-ENSURE ELSE found THEN {: rec:^ :}
+   s HEAD-RECORD MATCH nullable
+      none OF s RES-TRUE NS-ENSURE ENDOF
+      some OF ENDOF
+   ;MATCH {: rec:^ :}
    USE-DEPTH-CELL DATA@ {: d:n :}
    rec @ d cells USE-WIDS-OFF + DATA!
    d 1 + USE-DEPTH-CELL DATA! ;
@@ -18209,7 +18270,10 @@ variable CK-PEND-IX
 : CK-USED-MARK ( str -- ) {: s:str :}
    0 CK-USED-MASK !
    CK-USE-SCAN-N 0 ?DO
-      s data-base USE-WIDS-OFF + i cells + @ CHECKER-RESOLVE:WL-PROBE NULL-PTR <>
+      s data-base USE-WIDS-OFF + i cells + @ CHECKER-RESOLVE:WL-PROBE MATCH nullable
+         none OF RES-FALSE ENDOF
+         some OF drop RES-TRUE ENDOF
+      ;MATCH
       s i CK-USED-SYM@ SYM-BEYOND? 0=  and IF
          1 i lshift CK-USED-MASK @ or CK-USED-MASK !
       THEN
@@ -18255,20 +18319,32 @@ EXPORT CHECKER-RESOLVE:TOP$
 EXPORT CHECKER-OVERLAY:HIDE
 EXPORT CHECKER-RESOLVE:bare-scope-find
 
-: HIDE-BEYOND? ( ^n ^n ^n str -- bool )
-   {: rec:^ used:^ used2:^ s:str :}
-   rec 0= 0= IF
-      s rec CK-REC-BIND SYM-BEYOND? IF rec HIDE RES-TRUE EXIT THEN
-   THEN
-   used 0= 0= IF
-      s used USED-BEYOND? IF used HIDE RES-TRUE EXIT THEN
-   THEN
-   used2 0= 0= IF
-      s used2 USED-BEYOND? IF used2 HIDE RES-TRUE EXIT THEN
-   THEN
-   RES-FALSE ;
+\ Whether the record bound to s, if any, lies beyond the horizon; hidden if so.
+: BOUND-BEYOND? ( nullable<n> str -- bool ) {: s:str :}
+   MATCH nullable
+      none OF RES-FALSE ENDOF
+      some OF {: rec:^ :}
+         s rec CK-REC-BIND SYM-BEYOND? dup IF rec HIDE THEN
+      ENDOF
+   ;MATCH ;
 
-: HIDE-FIND ( str -- ^n ^n ^n n ) {: s:str :}
+\ Whether a used public's record for s, if any, lies beyond the horizon;
+\ hidden if so.
+: USE-BEYOND? ( nullable<n> str -- bool ) {: s:str :}
+   MATCH nullable
+      none OF RES-FALSE ENDOF
+      some OF {: rec:^ :}
+         s rec USED-BEYOND? dup IF rec HIDE THEN
+      ENDOF
+   ;MATCH ;
+
+: HIDE-BEYOND? ( nullable<n> nullable<n> nullable<n> str -- bool )
+   {: rec:nullable<n> used:nullable<n> used2:nullable<n> s:str :}
+   rec s BOUND-BEYOND? IF RES-TRUE EXIT THEN
+   used s USE-BEYOND? IF RES-TRUE EXIT THEN
+   used2 s USE-BEYOND? ;
+
+: HIDE-FIND ( str -- nullable<n> nullable<n> nullable<n> n ) {: s:str :}
    s bare-scope-find
    BEGIN 2over 2over drop s HIDE-BEYOND? WHILE
       2drop 2drop  s bare-scope-find
@@ -18276,12 +18352,12 @@ EXPORT CHECKER-RESOLVE:bare-scope-find
 
 EXPORT CHECKER-OVERLAY:UNHIDE
 
-: HORIZON-FIND ( str -- ^n ^n ^n n )
+: HORIZON-FIND ( str -- nullable<n> nullable<n> nullable<n> n )
    BIND-HORIZON @ 0= IF bare-scope-find EXIT THEN
    [: HIDE-FIND ;] [: UNHIDE ;] finally ;
 
 SCRATCH{
-PTR-VARIABLE BIND-REC
+OPTION-CELL BIND-REC
 }SCRATCH
 variable BIND-PEND-IX
 variable BIND-PEND-OFF
@@ -18300,9 +18376,12 @@ variable BODY-WALK      \ a definition body's walk runs (CHECK-SCAN)
 2 constant RB-ENCLOSING-PRIVATE   3 constant RB-ENCLOSING-PUBLIC
 4 constant RB-GLOBAL          5 constant RB-USED            6 constant RB-NONE
 
-: RECOVERY-RANK ( ^n -- n ) {: rec:^ :}
-   rec 0= IF RB-NONE EXIT THEN
-   rec CK-REC-WID {: wid:n :}
+: RECOVERY-RANK ( nullable<n> -- n )
+   MATCH nullable
+      none OF RB-NONE EXIT ENDOF
+      some OF ENDOF
+   ;MATCH
+   CK-REC-WID {: wid:n :}
    wid WL:GLOBAL? IF RB-GLOBAL EXIT THEN
    wid data-base PKG-PRI-CELL + @ = IF RB-PRIVATE EXIT THEN
    wid data-base PKG-PUB-CELL + @ = IF RB-PUBLIC EXIT THEN
@@ -18310,16 +18389,19 @@ variable BODY-WALK      \ a definition body's walk runs (CHECK-SCAN)
    wid data-base ENCLOSING:PUB + @ = IF RB-ENCLOSING-PUBLIC EXIT THEN
    RB-USED ;
 
-: RECOVERY-QUALIFIED ( ^n -- n ) {: rec:^ :}
+: RECOVERY-QUALIFIED ( nullable<n> -- n ) {: rec:nullable<n> :}
    CHECKER-QPKG$ CHECKER-QTAIL$ CHECKER-PUBLIC-SYM? RECOVERY-LIVE
    dup 0 <> IF EXIT THEN drop
-   rec 0= 0= IF 0 EXIT THEN
+   rec MATCH nullable
+      none OF ENDOF
+      some OF drop 0 EXIT ENDOF
+   ;MATCH
    CHECKER-PKG-CONTEXT {: pkg:str mode:n :}
    mode CHECKER-PACKAGE-NONE = IF 0 EXIT THEN
    CHECKER-QPKG$ pkg STR:=CI 0= IF 0 EXIT THEN
    CHECKER-QTAIL$ CHECKER-GLOBAL-SYM? RECOVERY-LIVE ;
 
-: RECOVERY-BIND ( str ^n -- n ) {: s:str rec:^ :}
+: RECOVERY-BIND ( str nullable<n> -- n ) {: s:str rec:nullable<n> :}
    s CHECKER-QUALIFIED? IF rec RECOVERY-QUALIFIED EXIT THEN
    rec RECOVERY-RANK {: rank:n :}
    CHECKER-PKG-CONTEXT {: pkg:str mode:n :}
@@ -18361,10 +18443,14 @@ EXPORT CHECK:CK-REC-WID
 \ Whether scope-find's record REC is only the used publics' record USED: the
 \ open and the enclosing package's public wordlists, searched first, do not
 \ hold it.
-: USED-ONLY? ( ^n ^n -- bool ) {: rec:^ used:^ :}
+: USED-ONLY? ( nullable<n> nullable<n> -- bool )
+   {: rec:nullable<n> used:nullable<n> :}
    rec used <> IF RES-FALSE EXIT THEN
-   rec NULL-PTR = IF RES-FALSE EXIT THEN
-   rec CK-REC-WID {: wl:n :}
+   rec MATCH nullable
+      none OF RES-FALSE EXIT ENDOF
+      some OF ENDOF
+   ;MATCH
+   CK-REC-WID {: wl:n :}
    wl data-base PKG-PUB-CELL + @ = IF RES-FALSE EXIT THEN
    wl data-base ENCLOSING:PUB + @ = IF RES-FALSE EXIT THEN
    RES-TRUE ;
@@ -18373,8 +18459,17 @@ package CHECK
 
 EXPORT CHECKER-RESOLVE:USED-ONLY?
 
+\ Binds held, the record a pending declaration's name finds, unless it is a
+\ global and a used public also holds the name.
+: BIND-HELD ( ^n nullable<n> -- ) {: held:^ used:nullable<n> :}
+   held CK-REC-WID WL:GLOBAL? 0= IF held NULLABLE:SOME BIND-REC ! EXIT THEN
+   used MATCH nullable
+      none OF held NULLABLE:SOME BIND-REC ! ENDOF
+      some OF drop ENDOF
+   ;MATCH ;
+
 : LIVE-BIND ( str -- n n ) {: w:str :}
-   NULL-PTR BIND-REC !  0 BIND-PEND-IX !  0 BIND-PEND-OFF !
+   NULLABLE:NONE BIND-REC !  0 BIND-PEND-IX !  0 BIND-PEND-OFF !
    0 BIND-SEEDED !
    w CHECKER-QUALIFIED? 0= IF
       CHECKER-QBAD-TOK @ IF 0 0 EXIT THEN
@@ -18386,13 +18481,17 @@ EXPORT CHECKER-RESOLVE:USED-ONLY?
       ndict@ BIND-PEND-IX !  pending USIG-NEWEST BIND-PEND-OFF !
       \ The checker may still call this declaration pending after the engine
       \ has published its record. A later name query could bind another.
-      w HORIZON-FIND {: held:^ used:^ used2:^ flags:n :}
-      held 0= 0= flags SCOPE-FIND-AMBIGUOUS and 0= and IF
-         held CK-REC-WID WL:GLOBAL? 0= used 0= or IF held BIND-REC ! THEN
+      w HORIZON-FIND
+      {: held:nullable<n> used:nullable<n> used2:nullable<n> flags:n :}
+      flags SCOPE-FIND-AMBIGUOUS and 0= IF
+         held MATCH nullable
+            none OF ENDOF
+            some OF used BIND-HELD ENDOF
+         ;MATCH
       THEN
       pending 0 EXIT
    THEN
-   w HORIZON-FIND {: rec:^ used:^ used2:^ flags:n :}
+   w HORIZON-FIND {: rec:nullable<n> used:nullable<n> used2:nullable<n> flags:n :}
    flags BIND-SCOPE-SEEDED and BIND-SEEDED !
    MULTI-ERR? BODY-WALK @ WRITE-WINDOW @ or 0 <> and IF
       w rec RECOVERY-BIND {: rsym:n :}
@@ -18400,21 +18499,27 @@ EXPORT CHECKER-RESOLVE:USED-ONLY?
    THEN
    rec used USED-ONLY? IF -1 WALK-USED ! THEN
    flags SCOPE-FIND-AMBIGUOUS and 0 <> {: two:bool :}
-   rec 0= IF
-      two IF -1 USING-UNBOUND !  w CK-USED-MARK  0 E-USING-AMBIGUOUS EXIT THEN
-      w CHECKER-QUALIFIED? IF 0 0 EXIT THEN
-      w CK-AXIOM-SYM 0 EXIT
-   THEN
-   rec FACTS-READ-XT
-   w rec CK-REC-BIND {: sym:n :}
+   rec MATCH nullable
+      none OF
+         two IF -1 USING-UNBOUND !  w CK-USED-MARK  0 E-USING-AMBIGUOUS EXIT THEN
+         w CHECKER-QUALIFIED? IF 0 0 EXIT THEN
+         w CK-AXIOM-SYM 0 EXIT
+      ENDOF
+      some OF ENDOF
+   ;MATCH {: found:^ :}
+   found FACTS-READ-XT
+   w found CK-REC-BIND {: sym:n :}
    rec BIND-REC !
-   rec CK-REC-WID WL:GLOBAL? IF                       \ a used public exporting the bound global's tail
+   found CK-REC-WID WL:GLOBAL? IF                     \ a used public exporting the bound global's tail
       two IF w CK-USED-MARK  0 E-USING-AMBIGUOUS EXIT THEN
-      used 0= 0= IF
-         w CK-USED-MARK
-         used CK-REC-WID CK-USED-INDEX {: ix:n :}
-         0  ix CK-SHADOW-CAPTURE  EXIT
-      THEN
+      used MATCH nullable
+         none OF ENDOF
+         some OF
+            w CK-USED-MARK
+            CK-REC-WID CK-USED-INDEX {: ix:n :}
+            0  ix CK-SHADOW-CAPTURE  EXIT
+         ENDOF
+      ;MATCH
    THEN
    -1 WALK-REC !
    sym 0 ;
@@ -18437,7 +18542,11 @@ EXPORT CHECKER-RESOLVE:USED-ONLY?
    reach 0= IF
       s" rename one of the two: the global word has no qualified form, "
       REJECTION:EMIT-STR
-      s" and the part `" REJECTION:EMIT-STR  q PART-RECORD CK-REC-NAME$ REJECTION:EMIT-STR
+      s" and the part `" REJECTION:EMIT-STR
+      q PART-RECORD MATCH nullable
+         none OF s" checker: a hiding part has no record" EXIT-STATUS:INTERNAL die ENDOF
+         some OF ENDOF
+      ;MATCH CK-REC-NAME$ REJECTION:EMIT-STR
       s" ` hides package `" REJECTION:EMIT-STR  q REJECTION:EMIT-STR
       s" ` here" REJECTION:EMIT-STR  EXIT
    THEN
@@ -18696,9 +18805,10 @@ SCRATCH-VARIABLE MARK-NAME-CAP  \ MARK-NAME-P's room, in bytes
       CHECKER-QPKG$ SYM-PUBLIC CHECKER-QTAIL$ mark each MARK-IN? IF
          RES-TRUE EXIT
       THEN
-      CHECKER-QPKG$ BOOT:NAMESPACE-WL CHECKER-RESOLVE:WL-PROBE NULL-PTR = 0= IF
-         RES-FALSE EXIT
-      THEN
+      CHECKER-QPKG$ BOOT:NAMESPACE-WL CHECKER-RESOLVE:WL-PROBE MATCH nullable
+         none OF ENDOF
+         some OF drop RES-FALSE EXIT ENDOF
+      ;MATCH
       s" " SYM-GLOBAL s mark ANY-MARK$ each MARK-IN? EXIT
    THEN
    CHECKER-QBAD-TOK @ IF RES-FALSE EXIT THEN
@@ -18859,7 +18969,7 @@ variable TOK-PEND-IX   variable TOK-PEND-OFF
 variable TOK-SEEDED
 variable BWIN-HIT
 SCRATCH{
-PTR-VARIABLE TOK-REC
+OPTION-CELL TOK-REC
 PTR-VARIABLE TOK-ABI-EFF
 variable TOK-ABI-DONE
 }SCRATCH
@@ -18913,6 +19023,20 @@ variable BWIN-N   variable BWIN-CAP   variable UWIN-VALID
    cap CHECKER-OWNER-ABI:BOUND-CELLS * cells REG-GROW1
    cap BWIN-CAP ! ;
 
+\ Row i's record cells for the token's record rec.
+: BWIN-RECORD! ( ^n n -- ) {: rec:^ i:n :}
+   rec REC>INDEX i CHECKER-OWNER-ABI:BOUND-RECORD BWIN-AT !
+   rec CK-REC-WID i CHECKER-OWNER-ABI:BOUND-WID BWIN-AT !
+   rec @ i CHECKER-OWNER-ABI:BOUND-ENTRY BWIN-AT !
+   rec 2 cells + @ i CHECKER-OWNER-ABI:BOUND-FLAGS BWIN-AT ! ;
+
+\ Row i's record cells for a token that binds no record.
+: BWIN-NO-RECORD! ( n -- ) {: i:n :}
+   -1 i CHECKER-OWNER-ABI:BOUND-RECORD BWIN-AT !
+   0 i CHECKER-OWNER-ABI:BOUND-WID BWIN-AT !
+   0 i CHECKER-OWNER-ABI:BOUND-ENTRY BWIN-AT !
+   0 i CHECKER-OWNER-ABI:BOUND-FLAGS BWIN-AT ! ;
+
 \ Only an unjudged scan's rows are ever read, so a judged scan records none.
 : BWIN-COMMIT ( -- )
    REC-ON @ 0= BWIN-HIT @ 0= or IF EXIT THEN
@@ -18939,27 +19063,18 @@ variable BWIN-N   variable BWIN-CAP   variable UWIN-VALID
       -1 i CHECKER-OWNER-ABI:BOUND-GLUE BWIN-AT !
       i 1+ BWIN-N ! EXIT
    THEN
-   TOK-REC @ NULL-PTR <> IF
-      CHECKER-OWNER-ABI:BOUND-DICT i CHECKER-OWNER-ABI:BOUND-KIND BWIN-AT !
-   ELSE TOK-PEND-OFF @ 0= 0= IF
-      CHECKER-OWNER-ABI:BOUND-PENDING i CHECKER-OWNER-ABI:BOUND-KIND BWIN-AT !
-   ELSE
-      CHECKER-OWNER-ABI:BOUND-INTRINSIC i CHECKER-OWNER-ABI:BOUND-KIND BWIN-AT !
-   THEN THEN
+   TOK-REC @ MATCH nullable
+      none OF TOK-PEND-OFF @ 0= 0= IF CHECKER-OWNER-ABI:BOUND-PENDING
+         ELSE CHECKER-OWNER-ABI:BOUND-INTRINSIC THEN ENDOF
+      some OF drop CHECKER-OWNER-ABI:BOUND-DICT ENDOF
+   ;MATCH i CHECKER-OWNER-ABI:BOUND-KIND BWIN-AT !
    TOK-SYM @ i CHECKER-OWNER-ABI:BOUND-SYM BWIN-AT !
    eff NULL-PTR = IF 0 ELSE eff E-OFF 1+ THEN
       i CHECKER-OWNER-ABI:BOUND-EFFECT BWIN-AT !
-   TOK-REC @ NULL-PTR = IF
-      -1 i CHECKER-OWNER-ABI:BOUND-RECORD BWIN-AT !
-      0 i CHECKER-OWNER-ABI:BOUND-WID BWIN-AT !
-      0 i CHECKER-OWNER-ABI:BOUND-ENTRY BWIN-AT !
-      0 i CHECKER-OWNER-ABI:BOUND-FLAGS BWIN-AT !
-   ELSE
-      TOK-REC @ REC>INDEX i CHECKER-OWNER-ABI:BOUND-RECORD BWIN-AT !
-      TOK-REC @ CK-REC-WID i CHECKER-OWNER-ABI:BOUND-WID BWIN-AT !
-      TOK-REC @ @ i CHECKER-OWNER-ABI:BOUND-ENTRY BWIN-AT !
-      TOK-REC @ 2 cells + @ i CHECKER-OWNER-ABI:BOUND-FLAGS BWIN-AT !
-   THEN
+   TOK-REC @ MATCH nullable
+      none OF i BWIN-NO-RECORD! ENDOF
+      some OF i BWIN-RECORD! ENDOF
+   ;MATCH
    TOK-PEND-IX @ i CHECKER-OWNER-ABI:BOUND-PEND-IX BWIN-AT !
    TOK-PEND-OFF @ i CHECKER-OWNER-ABI:BOUND-PEND-OFF BWIN-AT !
    TOK-CTL @ TOK-SEEDED @ IF CHECKER-OWNER-ABI:BOUND-SEEDED or THEN
@@ -19508,8 +19623,10 @@ EXPORT CHECKER-OVERLAY:LANDS-REC
 \ a primitive entry's. Interns nothing; reads an unused engine word's facts.
 : CHECKER-RECORD-LIVE? ( str -- bool )
    {: s:str :}
-   s LANDS-REC {: rec:^ :}
-   rec NULL-PTR <> IF rec FACTS-READ-XT THEN
+   s LANDS-REC MATCH nullable
+      none OF ENDOF
+      some OF FACTS-READ-XT ENDOF
+   ;MATCH
    s CHECKER-RECORD-SYM? {: sym:n :}
    sym CHECKER-FIND-USIG-SYM 0= IF RES-FALSE EXIT THEN
    sym FEP-OFF@ 1 - PE-ENTRY-EFF? 0= ;
@@ -19562,19 +19679,23 @@ private
    IF CELLS-NONE CELLS-NONE EXIT THEN
    off E-PTR E-DIN@ EFF-ROW-CELLS  off E-PTR E-DOUT@ EFF-ROW-CELLS ;
 
-\ Package PKG's private record named S, NULL-PTR for none.
-: SBA-PRIVATE-REC ( str str -- ^n ) {: pkg:str s:str :}
-   pkg BOOT:NAMESPACE-WL CHECKER-RESOLVE:WL-PROBE {: owner:^ :}
-   owner NULL-PTR = IF NULL-PTR EXIT THEN
-   owner CK-REC-PRIVATE-SLOT DICT-CELL@ {: wid:n :}
-   wid 0= IF NULL-PTR EXIT THEN
+\ Package PKG's private record named S, or none.
+: SBA-PRIVATE-REC ( str str -- nullable<n> ) {: pkg:str s:str :}
+   pkg BOOT:NAMESPACE-WL CHECKER-RESOLVE:WL-PROBE MATCH nullable
+      none OF NULLABLE:NONE EXIT ENDOF
+      some OF ENDOF
+   ;MATCH
+   CK-REC-PRIVATE-SLOT DICT-CELL@ {: wid:n :}
+   wid 0= IF NULLABLE:NONE EXIT THEN
    s wid CHECKER-RESOLVE:WL-PROBE ;
 
 \ A record an image holds or an object linked has no symbol until its facts are
 \ read; a word only the checker knows has a symbol and no record.
 : SBA-PRIVATE-SYM ( str str -- n ) {: pkg:str s:str :}
-   pkg s SBA-PRIVATE-REC {: rec:^ :}
-   rec NULL-PTR <> IF rec FACTS-READ-XT THEN
+   pkg s SBA-PRIVATE-REC MATCH nullable
+      none OF ENDOF
+      some OF FACTS-READ-XT ENDOF
+   ;MATCH
    pkg SYM-PRIVATE s CHECKER-PKG-SYM? SYM-VISIBLE ;
 
 \ Asked in the record's scope: the bare-name resolver answers about the token's
@@ -19616,20 +19737,22 @@ private
 : SCOPE-SYM-WID ( n -- n ) {: sym:n :}
    sym SYM-PKG$ {: pkg:str :}
    pkg STR:LEN 0= IF BOOT:GLOBAL-WL EXIT THEN
-   pkg BOOT:NAMESPACE-WL CHECKER-RESOLVE:WL-PROBE {: rec:^ :}
-   rec NULL-PTR = IF -1 EXIT THEN
+   pkg BOOT:NAMESPACE-WL CHECKER-RESOLVE:WL-PROBE MATCH nullable
+      none OF -1 EXIT ENDOF
+      some OF ENDOF
+   ;MATCH {: rec:^ :}
    sym SYM-ENTRY SYM.VIS @ SYM-PUBLIC = IF rec @ EXIT THEN
    sym SYM-ENTRY SYM.VIS @ SYM-PRIVATE <> IF -1 EXIT THEN
    rec CELL + @ {: wid:n :}
    wid 0= IF -1 EXIT THEN
    wid ;
 
-\ The dictionary record a symbol names in its own wordlist; NULL-PTR for a word
+\ The dictionary record a symbol names in its own wordlist; none for a word
 \ only the checker knows.
-: VIS-SYM-REC ( n -- ^n )
+: VIS-SYM-REC ( n -- nullable<n> )
    {: sym:n :}
    sym SCOPE-SYM-WID {: wid:n :}
-   wid 0 < IF NULL-PTR EXIT THEN
+   wid 0 < IF NULLABLE:NONE EXIT THEN
    sym SYM-NAME$ wid CHECKER-RESOLVE:WL-PROBE ;
 
 \ Row name RS's last bytes, when they spell name NS and are the whole row name
@@ -19648,9 +19771,10 @@ private
    named IF
       i DL-NAME$ sym SYM-NAME$ DECL-TAIL IF EXIT THEN drop
    THEN
-   sym VIS-SYM-REC {: rec:^ :}
-   rec NULL-PTR <> IF rec CK-REC-NAME$ EXIT THEN
-   sym SYM-NAME$ ;
+   sym VIS-SYM-REC MATCH nullable
+      none OF sym SYM-NAME$ ENDOF
+      some OF CK-REC-NAME$ ENDOF
+   ;MATCH ;
 
 \ The DECLARED rows and the name of the colon definition about to be published,
 \ then that name as written, p, where the record is placed.
@@ -20514,9 +20638,12 @@ package CHECK
 \ Its symbol chooses the new control record only at this acceptance boundary;
 \ a link never follows a name to a newer record. Its facts text, written
 \ before, lacks the new tag: a build holds the amendment for its file's end.
-: RECORD-CONTROL-AT! ( ^n n -- ) {: rec:^ sym:n :}
-   rec NULL-PTR = IF EXIT THEN
-   rec REC>INDEX {: ord:n :}
+: RECORD-CONTROL-AT! ( nullable<n> n -- ) {: sym:n :}
+   MATCH nullable
+      none OF EXIT ENDOF
+      some OF ENDOF
+   ;MATCH
+   REC>INDEX {: ord:n :}
    ord RECORD-LINK-CURRENT? 0= IF EXIT THEN
    ord RECORD-LINK-CELL {: link:^ :}
    sym NORET-NEWEST {: control:n :}
@@ -20889,7 +21016,7 @@ EXPORT CHECKER-EFFECT-AUTHORITY:ENFORCED?
    sym CTL-FLAGS-SYM CTL-INTRINSIC-MASK invert and  id INTRINSIC-CTL or {: flags:n :}
    sym flags sym CTL-MASKS-SYM NORET-ADD-SYM
    CK-CLOSED-IX @ ndict@ < IF
-      CK-CLOSED-IX @ REC-AT sym RECORD-CONTROL-AT!
+      CK-CLOSED-IX @ REC-AT NULLABLE:SOME sym RECORD-CONTROL-AT!
    THEN ;
 
 : EFFECT-EXTERNAL-SYM? ( n -- bool )
@@ -20921,32 +21048,34 @@ EXPORT CHECKER-EFFECT-AUTHORITY:ENFORCED?
    THEN
    CHECKER-QTAIL$ ENGINE-WORD-SYM ;
 
-: TOP-PUBLIC-REC ( -- ^n )
+: TOP-PUBLIC-REC ( -- nullable<n> )
    CHECKER-QPKG$ CHECKER-QTAIL$ CHECKER-PUBLIC-SYM? {: pub:n :}
    pub 0 <> IF
-      pub SYM-VISIBLE 0= IF NULL-PTR EXIT THEN
-      pub SYM-DELETED? IF NULL-PTR EXIT THEN
+      pub SYM-VISIBLE 0= IF NULLABLE:NONE EXIT THEN
+      pub SYM-DELETED? IF NULLABLE:NONE EXIT THEN
    THEN
-   CHECKER-QPKG$ BOOT:NAMESPACE-WL CHECKER-RESOLVE:WL-PROBE {: rec:^ :}
-   rec NULL-PTR = IF NULL-PTR EXIT THEN
-   rec @ {: wid:n :}
-   wid 0= IF NULL-PTR EXIT THEN
+   CHECKER-QPKG$ BOOT:NAMESPACE-WL CHECKER-RESOLVE:WL-PROBE MATCH nullable
+      none OF NULLABLE:NONE EXIT ENDOF
+      some OF ENDOF
+   ;MATCH
+   @ {: wid:n :}
+   wid 0= IF NULLABLE:NONE EXIT THEN
    CHECKER-QTAIL$ wid CHECKER-RESOLVE:WL-PROBE ;
 
 \ ENGINE-WORD-SYM's answer with the global wordlist's record of s, or of its
 \ tail: CK-WL-CLAIMS? made that name the part's dependency.
-: ENGINE-WORD-REC ( n bool str -- n ^n bool )
+: ENGINE-WORD-REC ( n bool str -- n nullable<n> bool )
    {: sym:n ok:bool s:str :}
-   ok 0= IF sym NULL-PTR RES-FALSE EXIT THEN
+   ok 0= IF sym NULLABLE:NONE RES-FALSE EXIT THEN
    s CHECKER-QUALIFIED? IF CHECKER-QTAIL$ ELSE s THEN
-   BOOT:GLOBAL-WL xref-search-wl {: rec:^ :}
+   BOOT:GLOBAL-WL xref-search-wl {: rec:nullable<n> :}
    sym rec RES-TRUE ;
 
 \ A cold published package primitive may have no user record. A successful walk
 \ can also select a dictionary record before the lazy checker symbol exists.
-: TOP-BOUND-SYM ( str n -- n ^n bool )
+: TOP-BOUND-SYM ( str n -- n nullable<n> bool )
    {: s:str sym:n :}
-   BIND-REC @ {: rec:^ :}
+   BIND-REC @ {: rec:nullable<n> :}
    sym 0 <> IF
       sym USIG-NEWEST-VISIBLE 0 <> IF sym rec RES-TRUE EXIT THEN
       s CHECKER-QUALIFIED? 0= IF
@@ -20955,8 +21084,10 @@ EXPORT CHECKER-EFFECT-AUTHORITY:ENFORCED?
    THEN
    WALK-REC @ IF sym rec RES-TRUE EXIT THEN
    s CHECKER-QUALIFIED? IF
-      TOP-PUBLIC-REC {: pub:^ :}
-      pub NULL-PTR <> IF sym pub RES-TRUE EXIT THEN
+      TOP-PUBLIC-REC MATCH nullable
+         none OF ENDOF
+         some OF {: pub:^ :} sym pub NULLABLE:SOME RES-TRUE EXIT ENDOF
+      ;MATCH
       s OPEN-TAIL-GLOBAL? s ENGINE-WORD-REC EXIT
    THEN
    s ENGINE-WORD-SYM s ENGINE-WORD-REC ;
@@ -21636,12 +21767,17 @@ EXPORT CHECKER-RESOLVE:PACKAGE-SEALED?
    EXIT-STATUS:REJECTED REJECTION:STOP ;
 
 \ Whether the operand names a sealed package's private word, or one its private
-\ section marks unseen; EXPORT-PRIVATE answers NULL-PTR for both.
+\ section marks unseen; EXPORT-PRIVATE answers none for both.
 : EXPORT-SEALED? ( str -- bool )
-   EXPORT-OWNER {: rec:^ :}
-   rec NULL-PTR = IF RES-FALSE EXIT THEN
+   EXPORT-OWNER MATCH nullable
+      none OF RES-FALSE EXIT ENDOF
+      some OF ENDOF
+   ;MATCH {: rec:^ :}
    rec PACKAGE-SEALED? 0= IF RES-FALSE EXIT THEN
-   rec OWNER-PRIVATE NULL-PTR <> IF RES-TRUE EXIT THEN
+   rec OWNER-PRIVATE MATCH nullable
+      none OF ENDOF
+      some OF drop RES-TRUE EXIT ENDOF
+   ;MATCH
    CHECKER-QPKG$ SYM-PRIVATE CHECKER-QTAIL$ UNSEEN-NAME$ CHECKER-PKG-SYM? 0 <> ;
 
 \ Rejects the operand s, which names no word EXPORT may take. SYM is
@@ -21658,10 +21794,13 @@ EXPORT CHECKER-RESOLVE:PACKAGE-SEALED?
 
 \ The require check of a call outside a prefix probe that the source read spells,
 \ by REC's slot; with no record, by the file of SYM's effect record.
-: USE-CHECK ( n str ^n -- ) {: sym:n s:str rec:^ :}
+: USE-CHECK ( n str nullable<n> -- ) {: sym:n s:str rec:nullable<n> :}
    CHECKER-PREFIX-ACTIVE @ 0 <> IF EXIT THEN
    s STR:DATA REJECTION:RENDERED? IF EXIT THEN
-   rec NULL-PTR <> IF s rec REC>INDEX REQUIRES:CHECK EXIT THEN
+   rec MATCH nullable
+      none OF ENDOF
+      some OF s swap REC>INDEX REQUIRES:CHECK EXIT ENDOF
+   ;MATCH
    sym 0= IF EXIT THEN
    sym USIG-NEWEST-VISIBLE {: rec1:n :}
    rec1 0= IF EXIT THEN                    \ a kernel primitive
@@ -21669,7 +21808,7 @@ EXPORT CHECKER-RESOLVE:PACKAGE-SEALED?
 
 \ The operand s names SYM, whose record is PRIV, EXPORT-SYM's, else the one
 \ its scope finds.
-: EXPORT-RESOLVE ( str n ^n -- ) {: s:str sym:n priv:^ :}
+: EXPORT-RESOLVE ( str n nullable<n> -- ) {: s:str sym:n priv:nullable<n> :}
    sym HOST-DECLARATION-SYM? IF s EXPORT-DECLARATION THEN
    sym PRIM-TRUSTED-SYM? IF s EXPORT-UNSAFE THEN
    FEP-CLEAR  sym CHECKER-FIND-USIG-SYM drop
@@ -21677,31 +21816,41 @@ EXPORT CHECKER-RESOLVE:PACKAGE-SEALED?
    \ A primitive a package owns is one of its private words; a global one is not.
    sym PRIM-FIRST-IDX 0 <>  sym SYM-PKG$ STR:LEN 0 <>  and  or
    0= IF s sym EXPORT-MISS THEN
-   priv NULL-PTR = IF s HORIZON-FIND 2drop drop ELSE priv THEN {: rec:^ :}
+   priv dup MATCH nullable
+      none OF drop s HORIZON-FIND 2drop drop ENDOF
+      some OF drop ENDOF
+   ;MATCH {: rec:nullable<n> :}
    sym s NAV-USE-NOW  sym s rec USE-CHECK ;
 
 \ The symbol an EXPORT operand names and, when its scope finds no word, the
-\ private record CHECKER-RESOLVE:EXPORT-PRIVATE finds instead, else NULL-PTR.
-: EXPORT-SYM ( str -- n ^n ) {: s:str :}
+\ private record CHECKER-RESOLVE:EXPORT-PRIVATE finds instead, else none.
+: EXPORT-SYM ( str -- n nullable<n> ) {: s:str :}
    s CHECKER-FIND-ACTIVE-SYM {: sym:n :}
-   sym 0 <> IF sym NULL-PTR EXIT THEN
-   s EXPORT-PRIVATE {: rec:^ :}
-   rec NULL-PTR = IF 0 rec EXIT THEN
+   sym 0 <> IF sym NULLABLE:NONE EXIT THEN
+   s EXPORT-PRIVATE MATCH nullable
+      none OF 0 NULLABLE:NONE EXIT ENDOF
+      some OF ENDOF
+   ;MATCH {: rec:^ :}
    \ A record linked from its object has no symbol until its facts are read;
    \ the read scans names of its own, so this one is scanned again.
    rec FACTS-READ-XT
    s CHECKER-QUALIFIED? drop
-   CHECKER-QPKG$ SYM-PRIVATE CHECKER-QTAIL$ CHECKER-PKG-SYM? rec ;
+   CHECKER-QPKG$ SYM-PRIVATE CHECKER-QTAIL$ CHECKER-PKG-SYM? rec NULLABLE:SOME ;
 
 \ Whether the operand s names no word the check holds but one the run may define.
 : EXPORT-UNSEEN? ( str -- bool ) {: s:str :}
    s CHECKER-FIND-ACTIVE-SYM 0 <> IF RES-FALSE EXIT THEN
-   s EXPORT-PRIVATE NULL-PTR <> IF RES-FALSE EXIT THEN
+   s EXPORT-PRIVATE MATCH nullable
+      none OF ENDOF
+      some OF drop RES-FALSE EXIT ENDOF
+   ;MATCH
    s DEF-NAME-BAD? IF RES-FALSE EXIT THEN
    s UNSEEN-COVERS? IF RES-TRUE EXIT THEN
-   s EXPORT-OWNER {: rec:^ :}
-   rec NULL-PTR = IF RES-FALSE EXIT THEN
-   rec PACKAGE-SEALED? IF RES-FALSE EXIT THEN
+   s EXPORT-OWNER MATCH nullable
+      none OF RES-FALSE EXIT ENDOF
+      some OF ENDOF
+   ;MATCH
+   PACKAGE-SEALED? IF RES-FALSE EXIT THEN
    CHECKER-QPKG$ SYM-PRIVATE CHECKER-QTAIL$ UNSEEN-IN? ;
 
 : EXPORT-EFF-INST ( ^u8 -- n n n n bool ) {: h:^ :}
@@ -21735,10 +21884,12 @@ EXPORT CHECKER-OVERLAY:CARRIES?
 
 \ An export of a does> definer publishes the definer's clause too, under the
 \ clause's name in the export's wordlist. PRIV is EXPORT-SYM's record.
-: EXPORT-CARRIES? ( str ^n -- bool ) {: s:str priv:^ :}
+: EXPORT-CARRIES? ( str nullable<n> -- bool ) {: s:str priv:nullable<n> :}
    CHECKER-VERIFY-WINDOW @ VERIFY-WINDOW-NONE = IF RES-FALSE EXIT THEN
-   priv NULL-PTR <> IF priv CARRIES? EXIT THEN
-   s HORIZON-FIND 2drop drop CARRIES? ;
+   priv dup MATCH nullable
+      none OF drop s HORIZON-FIND 2drop drop ENDOF
+      some OF drop ENDOF
+   ;MATCH CARRIES? ;
 
 \ Only an armed name is scanned: the qualified-name scan leaves its state for
 \ the checker's next read.
@@ -21750,13 +21901,13 @@ EXPORT CHECKER-OVERLAY:EXPORT-ROOM
 
 \ The source symbol is read once, before the export's record is published:
 \ inside a replay the operand's spelling can bind the published tail after.
-: CHECKER-EXPORT-SOURCE ( str -- n ^n ) {: s:str :}
-   s EXPORT-SYM {: src:n priv:^ :}
+: CHECKER-EXPORT-SOURCE ( str -- n nullable<n> ) {: s:str :}
+   s EXPORT-SYM {: src:n priv:nullable<n> :}
    s src priv EXPORT-RESOLVE
    src priv ;
 
-: CHECKER-EXPORT-RECORD ( str n ^n bool -- )
-   {: s:str src:n priv:^ publish:bool :}
+: CHECKER-EXPORT-RECORD ( str n nullable<n> bool -- )
+   {: s:str src:n priv:nullable<n> publish:bool :}
    s priv EXPORT-CARRIES? {: carries:bool :}
    FEP @ RECOVERY-RECORD? {: recovery:bool :}
    \ A failed declaration's record is uncertified outside its own run, and no copy
@@ -21957,7 +22108,7 @@ variable TCLOSE  variable TBEST  variable TREACH
 EXPORT CHECKER-OVERLAY:VALUE
 
 \ A call of a `constant` whose value is known leaves it as a literal does.
-: CONST-FACT! ( ^n -- )
+: CONST-FACT! ( nullable<n> -- )
    VALUE IF LIT-FACT! ELSE drop THEN ;
 
 EXPORT CHECKER-TAPE:K-INT
@@ -22468,12 +22619,16 @@ public
 \ Records the entries of the C2-MEM scope words the build holds, which a build
 \ does once it has sealed C2-MEM.
 : SCOPE-ENTRIES! ( -- )
-   s" C2-MEM" BOOT:NAMESPACE-WL CHECKER-RESOLVE:WL-PROBE {: pkg:^ :}
-   pkg NULL-PTR = IF EXIT THEN
-   pkg @ {: wid:n :}
+   s" C2-MEM" BOOT:NAMESPACE-WL CHECKER-RESOLVE:WL-PROBE MATCH nullable
+      none OF EXIT ENDOF
+      some OF ENDOF
+   ;MATCH
+   @ {: wid:n :}
    9 2 ?do
-      i SCOPE-WORD$ wid CHECKER-RESOLVE:WL-PROBE {: rec:^ :}
-      rec NULL-PTR = IF 0 ELSE rec @ THEN  BUILD-SCOPES i cells + !
+      i SCOPE-WORD$ wid CHECKER-RESOLVE:WL-PROBE MATCH nullable
+         none OF 0 ENDOF
+         some OF @ ENDOF
+      ;MATCH  BUILD-SCOPES i cells + !
    loop ;
 
 \ The code entry, not the name or a persisted control flag, is the authority
@@ -22490,9 +22645,10 @@ private
    sym 0= IF 0 EXIT THEN
    sym SCOPE-SYM-WID {: wid:n :}
    wid 0 < IF 0 EXIT THEN
-   sym SYM-NAME$ wid CHECKER-RESOLVE:WL-PROBE {: rec:^ :}
-   rec NULL-PTR = IF 0 EXIT THEN
-   rec @ SCOPE-CODE-KIND ;
+   sym SYM-NAME$ wid CHECKER-RESOLVE:WL-PROBE MATCH nullable
+      none OF 0 ENDOF
+      some OF @ SCOPE-CODE-KIND ENDOF
+   ;MATCH ;
 : SCOPE-AUTH-SYM? ( n -- bool ) SCOPE-KIND-SYM 2 >= ;
 
 \ Eliminate one lexical binder. A bound reference at this binder's depth
@@ -23073,16 +23229,16 @@ TABLE-BASE NS-ROWS-P     variable NS-CAP   variable NS-SEEN   variable NS-CHANGE
 : BIND-CLEAR ( -- )
    -1 TOK-DONE !
    0 TOK-SYM !  0 TOK-CTL !  0 TOK-DEAD !
-   NULL-PTR TOK-REC !  0 TOK-PEND-IX !  0 TOK-PEND-OFF !  0 TOK-SEEDED !
+   NULLABLE:NONE TOK-REC !  0 TOK-PEND-IX !  0 TOK-PEND-OFF !  0 TOK-SEEDED !
    0 TOK-LIVE-REC ! ;
 
 : BIND-START ( -- )
-   NULL-PTR BIND-REC !  0 BIND-PEND-IX !  0 BIND-PEND-OFF !  0 BIND-SEEDED ! ;
+   NULLABLE:NONE BIND-REC !  0 BIND-PEND-IX !  0 BIND-PEND-OFF !  0 BIND-SEEDED ! ;
 
 \ The binding a record found where the definer was compiled makes, and its
 \ symbol.
 : BIND-PREC ( ^n -- n ) {: prec:^ :}
-   prec FACTS-READ-XT  prec BIND-REC !
+   prec FACTS-READ-XT  prec NULLABLE:SOME BIND-REC !
    prec CK-REC-WID WL:PRIMITIVES = IF BIND-SCOPE-SEEDED BIND-SEEDED ! THEN
    -1 WALK-REC !
    prec REC-HOME-SYM ;
@@ -23144,7 +23300,7 @@ EXPORT CHECKER-TAPE:K-NAME
 : BIND-SOURCE-CALL ( str -- ) {: s:str :}
    s BIND-TOK
    s ALLDIG? s FLODIG? or IF EXIT THEN
-   TOK-REC @ REC>INDEX {: ix:n :}
+   TOK-REC @ FOUND>INDEX {: ix:n :}
    K-NAME ix 0 EVENT!
    ix 0< IF RS-KEYWORD THEN
    -1 BWIN-HIT !
@@ -26503,13 +26659,19 @@ variable OPERANDS-SPENT
 package CHECKER-PREFLIGHT
 EXPORT CHECK:DICT-CELL@
 
+\ Whether rec is an immediate primitive's record.
+: PRIM-IMM? ( ^n -- bool ) {: rec:^ :}
+   rec CK-REC-WID WL:PRIMITIVES <> IF RES-FALSE EXIT THEN
+   rec CK-REC-FLAGS-SLOT DICT-CELL@ DNAME-IMM and 0 <> ;
+
 : BODY-TOK? ( str -- bool ) {: s:str :}
    s FORCED? IF RES-TRUE EXIT THEN
-   s CHECKER-FIND-ACTIVE-SYM  BIND-REC @  {: sym:n rec:^ :}
+   s CHECKER-FIND-ACTIVE-SYM  BIND-REC @  {: sym:n rec:nullable<n> :}
    sym CHECKER-FIND-USIG-SYM 0= IF
-      rec NULL-PTR = IF RES-FALSE EXIT THEN
-      rec CK-REC-WID WL:PRIMITIVES <> IF RES-FALSE EXIT THEN
-      rec CK-REC-FLAGS-SLOT DICT-CELL@ DNAME-IMM and 0 <> EXIT
+      rec MATCH nullable
+         none OF RES-FALSE ENDOF
+         some OF PRIM-IMM? ENDOF
+      ;MATCH EXIT
    THEN
    s sym IMM-READS 0 >= IF RES-FALSE EXIT THEN
    s sym TOK-SYM-IMM? ;
@@ -26615,51 +26777,54 @@ defer VIS-VISIT ( str n n n -- )
 
 \ The dictionary record a walk's selection of SYM binds: the one the engine's
 \ lookup found under live authority (WALK-REC), else the symbol's own.
-: VIS-WALK-REC ( n -- ^n )
+: VIS-WALK-REC ( n -- nullable<n> )
    {: sym:n :}
    WALK-REC @ IF BIND-REC @ EXIT THEN
    sym VIS-SYM-REC ;
 
 \ The engine word a top-level find reaches when the walk selected no record:
 \ PKG's public record of PKG:TAIL, else the global record of the tail or bare name.
-: VIS-ENGINE-REC ( str -- ^n )
+: VIS-ENGINE-REC ( str -- nullable<n> )
    {: s:str :}
    s CHECKER-QUALIFIED? 0= IF s BOOT:GLOBAL-WL CHECKER-RESOLVE:WL-PROBE EXIT THEN
-   TOP-PUBLIC-REC {: rec:^ :}
-   rec NULL-PTR <> IF rec EXIT THEN
-   CHECKER-QTAIL$ BOOT:GLOBAL-WL CHECKER-RESOLVE:WL-PROBE ;
+   TOP-PUBLIC-REC dup MATCH nullable
+      none OF drop CHECKER-QTAIL$ BOOT:GLOBAL-WL CHECKER-RESOLVE:WL-PROBE ENDOF
+      some OF drop ENDOF
+   ;MATCH ;
 
 \ The selections, each with the symbol, its newest visible record+1 and the
 \ dictionary record it binds, then whether the top-level walk rejected the name.
-: VIS-TOP-PICK ( str -- n n ^n bool bool )
+: VIS-TOP-PICK ( str -- n n nullable<n> bool bool )
    {: s:str :}
    s WALK {: sym:n why:n :}
-   why 0 <> IF 0 0 NULL-PTR RES-FALSE RES-TRUE EXIT THEN
-   CHECKER-QBAD-TOK @ 0 <> IF 0 0 NULL-PTR RES-FALSE RES-FALSE EXIT THEN
+   why 0 <> IF 0 0 NULLABLE:NONE RES-FALSE RES-TRUE EXIT THEN
+   CHECKER-QBAD-TOK @ 0 <> IF 0 0 NULLABLE:NONE RES-FALSE RES-FALSE EXIT THEN
    s sym TOP-BOUND-SYM nip {: s2:n ok:bool :}
-   ok 0= IF 0 0 NULL-PTR RES-FALSE RES-FALSE EXIT THEN
+   ok 0= IF 0 0 NULLABLE:NONE RES-FALSE RES-FALSE EXIT THEN
    s2 0 <> IF
       s2  s2 USIG-NEWEST-VISIBLE  s2 VIS-WALK-REC  RES-TRUE RES-FALSE EXIT
    THEN
    WALK-REC @ IF 0 0 BIND-REC @ RES-TRUE RES-FALSE EXIT THEN
-   s VIS-ENGINE-REC {: rec:^ :}
-   rec NULL-PTR = IF 0 0 NULL-PTR RES-FALSE RES-FALSE EXIT THEN
-   0 0 rec RES-TRUE RES-FALSE ;
+   s VIS-ENGINE-REC {: rec:nullable<n> :}
+   rec MATCH nullable
+      none OF 0 0 NULLABLE:NONE RES-FALSE RES-FALSE ENDOF
+      some OF drop 0 0 rec RES-TRUE RES-FALSE ENDOF
+   ;MATCH ;
 
-: VIS-BODY-PICK ( str -- n n ^n bool bool )
+: VIS-BODY-PICK ( str -- n n nullable<n> bool bool )
    {: s:str :}
    s WALK {: sym:n why:n :}
    why 0 <>  sym 0=  WALK-REC @ 0=  and  or IF
-      0 0 NULL-PTR RES-FALSE RES-FALSE EXIT
+      0 0 NULLABLE:NONE RES-FALSE RES-FALSE EXIT
    THEN
    sym  sym 0= IF 0 ELSE sym USIG-NEWEST-VISIBLE THEN  sym VIS-WALK-REC
    RES-TRUE RES-FALSE ;
 
 \ Select S with every walk output put back after, and control and liveness when CONTROLS.
 \ A name the top-level walk rejected is not found, its control word BINDING-REJECTED alone.
-: VIS-PICK ( str n bool -- n n ^n n bool )
+: VIS-PICK ( str n bool -- n n nullable<n> n bool )
    {: s:str kind:n controls:bool :}
-   BIND-REC @ {: s-br:^ :}
+   BIND-REC @ {: s-br:nullable<n> :}
    BIND-PEND-IX @ BIND-PEND-OFF @ BIND-SEEDED @ {: s-bpi:n s-bpo:n s-bs:n :}
    CK-USED-MASK @ {: s-um:n :}
    USH-PKG-A @ USH-PKG-U @ {: s-ha:n s-hn:n :}
@@ -26670,9 +26835,14 @@ defer VIS-VISIT ( str n n n -- )
    PRM-FIRST @ PE-I @ NORET-CTL @ NORET-FMEND @ NRX-POS @
    {: s-pf:n s-pe:n s-nc:n s-nf:n s-np:n :}
    kind CHECKER-OWNER-ABI:VISIBLE-TOP = IF s VIS-TOP-PICK ELSE s VIS-BODY-PICK THEN
-   {: sym:n rec1:n drec:^ ok:bool rejected:bool :}
+   {: sym:n rec1:n drec:nullable<n> ok:bool rejected:bool :}
    controls IF
-      sym 0= IF drec NULL-PTR <> ELSE
+      sym 0= IF
+         drec MATCH nullable
+            none OF RES-FALSE ENDOF
+            some OF drop RES-TRUE ENDOF
+         ;MATCH
+      ELSE
          sym SYM-VISIBLE 0 <>
          rec1 0= IF RES-TRUE ELSE rec1 1 - E-PTR ER.ACTIVE @ EFF-DELETED <> THEN and
       THEN
@@ -26691,20 +26861,20 @@ defer VIS-VISIT ( str n n n -- )
    s-hh HIDX-H !  s-hi HIDX-I !  s-hc HIDX-CUR !  s-xp USX-BP !  s-xn USX-BN !
    s-pf PRM-FIRST !  s-pe PE-I !  s-nc NORET-CTL !  s-nf NORET-FMEND !  s-np NRX-POS !
    rejected IF
-      0 0 NULL-PTR CHECKER-OWNER-ABI:BINDING-REJECTED RES-FALSE EXIT
+      0 0 NULLABLE:NONE CHECKER-OWNER-ABI:BINDING-REJECTED RES-FALSE EXIT
    THEN
-   controls live 0= and IF 0 0 NULL-PTR 0 RES-FALSE EXIT THEN
+   controls live 0= and IF 0 0 NULLABLE:NONE 0 RES-FALSE EXIT THEN
    sym rec1 drec ctl ok ;
 
 \ The same top-level selection used by CHECKER-TOP-SYM, with the symbol,
 \ its visible effect record's offset + 1 (0 for a primitive or an axiom),
 \ and its control word. A rejection, missing binding, invisible symbol or
 \ tombstone answers three zeroes.
-: TOP-BINDING-REC ( str -- n n n ^n )
+: TOP-BINDING-REC ( str -- n n n nullable<n> )
    {: s:str :}
    s CHECKER-OWNER-ABI:VISIBLE-TOP RES-TRUE VIS-PICK
-   {: sym:n eff1:n drec:^ ctl:n found:bool :}
-   found IF sym eff1 ctl drec ELSE 0 0 0 NULL-PTR THEN ;
+   {: sym:n eff1:n drec:nullable<n> ctl:n found:bool :}
+   found IF sym eff1 ctl drec ELSE 0 0 0 NULLABLE:NONE THEN ;
 
 : TOP-BINDING ( str -- n n n ) TOP-BINDING-REC drop ;
 
@@ -26714,7 +26884,7 @@ defer VIS-VISIT ( str n n n -- )
 : CHECKER-VERIFY-TOP-BINDING ( str -- n n n )
    {: s:str :}
    s CHECKER-OWNER-ABI:VISIBLE-TOP RES-TRUE VIS-PICK
-   {: sym:n eff1:n drec:^ ctl:n found:bool :}
+   {: sym:n eff1:n drec:nullable<n> ctl:n found:bool :}
    found IF sym eff1 ctl CTL-READS-MORE invert and ELSE 0 0 ctl THEN ;
 
 \ Locals answer here: an unqualified body token, inside a quotation too, where
@@ -26750,26 +26920,31 @@ defer VIS-VISIT ( str n n n -- )
 : VIS-QUALIFIER ( str -- str )
    {: qs:str :}
    VIS-PU @ 0 <> IF VIS-PA @ VIS-PU @ >str EXIT THEN
-   qs HEAD-RECORD {: rec:^ :}
-   rec NULL-PTR = IF qs EXIT THEN
-   rec CK-REC-NAME$ {: r:str :}
+   qs HEAD-RECORD MATCH nullable
+      none OF qs EXIT ENDOF
+      some OF ENDOF
+   ;MATCH
+   CK-REC-NAME$ {: r:str :}
    r STR:DATA r STR:LEN qs STR:LEN - + qs STR:LEN >str ;
 
 \ A selection's name and its declaration's location, from the selection alone;
 \ 0 0 0 where it has no location.
-: VIS-NAME ( n n ^n -- str n n n )
-   {: sym:n rec1:n drec:^ :}
+: VIS-NAME ( n n nullable<n> -- str n n n )
+   {: sym:n rec1:n drec:nullable<n> :}
    rec1 DL-ENTRY-OF {: i:n named:bool :}
    named IF
       i DL-NAME$ sym SYM-NAME$ DECL-TAIL IF i DL-AT drop EXIT THEN drop
    THEN
-   drec NULL-PTR <> IF drec CK-REC-NAME$ 0 0 0 EXIT THEN
+   drec MATCH nullable
+      none OF ENDOF
+      some OF CK-REC-NAME$ 0 0 0 EXIT ENDOF
+   ;MATCH
    sym SYM-SPELLING$ 0 0 0 ;
 
 \ The spelling a selection is offered as, and its location: its name, behind
 \ the candidate's qualifier PKG when it has one (0 bytes for none).
-: VIS-SPELL ( str n n ^n -- str n n n )
-   {: qs:str sym:n rec1:n drec:^ :}
+: VIS-SPELL ( str n n nullable<n> -- str n n n )
+   {: qs:str sym:n rec1:n drec:nullable<n> :}
    sym rec1 drec VIS-NAME {: t:str v:n s:n e:n :}
    qs STR:LEN 0= IF t v s e EXIT THEN
    qs VIS-QUALIFIER t VIS-QSPELL  v s e ;
@@ -26781,7 +26956,8 @@ defer VIS-VISIT ( str n n n -- )
    {: q:str t:str :}
    q STR:LEN 0= IF t ELSE q t VIS-QSPELL THEN {: f:str :}
    f VS-ADD? 0= IF EXIT THEN
-   f VIS-KIND @ RES-FALSE VIS-PICK swap drop {: sym:n rec1:n drec:^ ok:bool :}
+   f VIS-KIND @ RES-FALSE VIS-PICK swap drop
+   {: sym:n rec1:n drec:nullable<n> ok:bool :}
    ok 0= IF EXIT THEN
    q sym rec1 drec VIS-SPELL {: ss:str v:n s:n e:n :}
    ss #LOC @ VIS-HELD? IF EXIT THEN
@@ -26811,8 +26987,11 @@ defer VIS-VISIT ( str n n n -- )
    s CHECKER-COLON-SCAN {: cn:n ci:n :}
    cn 0= IF s EXIT THEN
    s STR:DATA ci + 1 + s STR:LEN ci - 1 - >str {: b:str :}
-   s BOOT:NAMESPACE-WL CHECKER-RESOLVE:WL-PROBE {: part:^ :}
-   part NULL-PTR <>  b HEAD-RECORD part =  and IF b EXIT THEN
+   s BOOT:NAMESPACE-WL CHECKER-RESOLVE:WL-PROBE {: part:nullable<n> :}
+   part MATCH nullable
+      none OF ENDOF
+      some OF drop b HEAD-RECORD part = IF b EXIT THEN ENDOF
+   ;MATCH
    s STR:DATA 0 >str ;
 
 : VIS-PSYMS ( -- )
@@ -27046,7 +27225,7 @@ variable IS-PEND-U                   \ and its length
 : IS-TARGET-SYM ( -- n )
    IS-TOFF @ IS-TU @ POSTPONED-REC {: prec:^ :}
    prec NULL-PTR <> IF
-      prec FACTS-READ-XT  prec BIND-REC !  0 BIND-PEND-IX !  -1 WALK-REC !
+      prec FACTS-READ-XT  prec NULLABLE:SOME BIND-REC !  0 BIND-PEND-IX !  -1 WALK-REC !
       prec REC-HOME-SYM EXIT
    THEN
    TKF TKFU @ >str IS-TA@ IS-TU @ >str CHECKER-BIND-WHY {: sym:n why:n :}
@@ -27063,7 +27242,7 @@ EXPORT CHECKER-TAPE:K-IS
 : IS-TOK ( -- )
    IS-TARGET-TOK? 0= IF K-IS -1 0 EVENT!  MD-IS-MISSING MDIAG!  IS-FAIL EXIT THEN
    IS-TARGET-SYM {: sym:n :}
-   K-IS  BIND-REC @ REC>INDEX  0 EVENT!
+   K-IS  BIND-REC @ FOUND>INDEX  0 EVENT!
    sym 0=  IS-TA@ IS-TU @ >str UNSEEN-COVERS?  and IF TICK-PIN  UNSEEN-RAISE  EXIT THEN
    sym DFER-FIND-SYM 0= IF sym IS-TARGET-FAIL EXIT THEN
    TKF TKFU @ >str CHECKER-FIND-ACTIVE-SIG
@@ -27104,7 +27283,10 @@ EXPORT CHECKER-TAPE:K-IS
 \ tickable.
 : HIDDEN-REC? ( n -- bool ) {: sym:n :}
    sym 0 <>  WALK-REC @ 0=  or IF RES-FALSE EXIT THEN
-   BIND-REC @ CK-REC-WID WL:PRIMITIVES = ;
+   BIND-REC @ MATCH nullable
+      none OF s" checker: a walked binding has no record" EXIT-STATUS:INTERNAL die ENDOF
+      some OF ENDOF
+   ;MATCH CK-REC-WID WL:PRIMITIVES = ;
 
 \ A CHECKED TICK USES ITS CALLEE'S CALL AUTHORITY: an ABI-only entry cannot
 \ authorize the quotation any more than a direct call. Inside the owner its
@@ -27156,7 +27338,7 @@ EXPORT CHECKER-EFFECT-AUTHORITY:RECOVERY-USED!
    -1 CRTGT !                              \ the load's tick rejects its target while compiling
    IS-TARGET-SYM  WALK-REC @  {: sym:n rec:n :}
    sym DECLARATION-SYM? IF TICK-PIN REJECT-UNSAFE EXIT THEN
-   K-TICK  BIND-REC @ REC>INDEX  0 EVENT!
+   K-TICK  BIND-REC @ FOUND>INDEX  0 EVENT!
    TKF TKFU @ >str BODY-KEYWORD? IF TKF TKFU @ >str REJECT-UNDEFINED EXIT THEN
    sym TICK-REJECTED? IF EXIT THEN
    \ A mover's token may be executed, so the body may move the root as a call does.
@@ -27676,20 +27858,25 @@ variable POST-A0
 \ Binds the token to the record and its symbol, so BIND-TOK looks nothing up.
 : CALL-PRESET ( ^n n -- ) {: run:^ sym:n :}
    -1 TOK-DONE !  sym TOK-SYM !  0 TOK-CTL !  0 TOK-DEAD !
-   run TOK-REC !  0 TOK-PEND-IX !  0 TOK-PEND-OFF !  0 TOK-SEEDED !
+   run NULLABLE:SOME TOK-REC !  0 TOK-PEND-IX !  0 TOK-PEND-OFF !  0 TOK-SEEDED !
    -1 TOK-LIVE-REC ! ;
 
 : POSTPONE-UNDEFINED ( -- )
    TICK-PIN  TKF TKFU @ >str REJECT-UNDEFINED  IS-FAIL ;
 
+\ The pending definition's record, none when none is pending.
+: PENDING-REC ( -- nullable<n> )
+   BIND-PEND-IX @ 0 = IF NULLABLE:NONE EXIT THEN
+   BIND-PEND-IX @ REC-AT NULLABLE:SOME ;
+
 \ W's record, the pending one when W is the definition being compiled, and W's
 \ symbol.
-: POSTPONE-TARGET ( -- ^n n )
+: POSTPONE-TARGET ( -- nullable<n> n )
    IS-TARGET-SYM {: sym:n :}
-   BIND-REC @ {: rec:^ :}
-   rec NULL-PTR <> IF rec sym EXIT THEN
-   BIND-PEND-IX @ 0 = IF NULL-PTR sym EXIT THEN
-   BIND-PEND-IX @ REC-AT sym ;
+   BIND-REC @ dup MATCH nullable
+      none OF drop PENDING-REC ENDOF
+      some OF drop ENDOF
+   ;MATCH sym ;
 
 : POSTPONE-IMM? ( ^n -- bool ) {: rec:^ :}
    rec CK-REC-FLAGS-SLOT DICT-CELL@ DNAME-IMM and 0 <> ;
@@ -27697,7 +27884,10 @@ variable POST-A0
 \ The kernel's `compile,` and its symbol: the probe reads WL:PRIMITIVES alone,
 \ so a package's own `compile,` does not capture it.
 : COMPILE-CALL-REC ( -- ^n n )
-   s" compile," WL:PRIMITIVES CHECKER-RESOLVE:WL-PROBE {: run:^ :}
+   s" compile," WL:PRIMITIVES CHECKER-RESOLVE:WL-PROBE MATCH nullable
+      none OF s" checker: the kernel has no compile," EXIT-STATUS:INTERNAL die ENDOF
+      some OF ENDOF
+   ;MATCH {: run:^ :}
    run FACTS-READ-XT
    run REC-HOME-SYM {: sym:n :}
    run sym ;
@@ -28639,7 +28829,7 @@ variable UNREC-DOUT  CELLS-NONE UNREC-DOUT !
    rec ANNOT-REC-SYM {: sym:n :}
    sym sym CTL-FLAGS-SYM flag or
       sym CTL-MASKS-SYM NORET-ADD-SYM
-   rec sym RECORD-CONTROL-AT! ;
+   rec NULLABLE:SOME sym RECORD-CONTROL-AT! ;
 : NOMINAL-ADD-REC ( ^n -- ) CTL-NOMINAL CTL-ADD-REC ;
 \ Engine-build annotation, run immediately after a real registrar definition.
 \ The dictionary's last record and its defining wordlist identify the binding;
@@ -28651,6 +28841,11 @@ variable UNREC-DOUT  CELLS-NONE UNREC-DOUT !
    ndict@ 1- REC-AT CTL-ROOTS CTL-ADD-REC ;
 \ The registrars above are found by name: a record's index holds only in the
 \ process that made it, and a built hb numbers its records anew.
-s" CHECKER-DEFRECORD" scope-find drop drop drop NOMINAL-ADD-REC
-s" CHECKER-DEFLINEAR" scope-find drop drop drop NOMINAL-ADD-REC
+: NOMINAL-ADD-NAMED ( str -- )
+   scope-find drop drop drop MATCH nullable
+      none OF s" checker: a nominal registrar is missing" EXIT-STATUS:INTERNAL die ENDOF
+      some OF ENDOF
+   ;MATCH NOMINAL-ADD-REC ;
+s" CHECKER-DEFRECORD" NOMINAL-ADD-NAMED
+s" CHECKER-DEFLINEAR" NOMINAL-ADD-NAMED
 ;package

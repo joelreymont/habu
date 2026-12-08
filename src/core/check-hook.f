@@ -627,7 +627,7 @@ private
    HELD-FACTS from ?do
       i HELD-FACT@ drop HELD-AMENDED = if
          i HELD-AMENDED@ {: ix:n sym:n :}
-         sym VIS-SYM-REC REC>INDEX {: now:n :}
+         sym VIS-SYM-REC FOUND>INDEX {: now:n :}
          now ix <> if NULL-PTR 0 >str ix FACTS! then
          now 0 >=  sym FACTS-TEXT?  and 0= if sym SYM-NAME$ AMENDED-DIE then
          TEXT TEXT-LEN @ >str now FACTS!

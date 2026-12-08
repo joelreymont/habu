@@ -33,7 +33,16 @@ public
 \ A record is `^n`; declaring the pointee parametric here specializes the
 \ quantifier in the body and is rejected.
 : XRT-EXPECT-FOUND ( str -- ^n )
-   XREF-FIND dup XREF-FOUND? TTRUE ;
+   XREF-FIND MATCH nullable
+      none OF s" xref-test: a record the fixture defines is missing" EXIT-STATUS:FAILURE die ENDOF
+      some OF ENDOF
+   ;MATCH ;
+
+: XRT-MISSING? ( str -- bool )
+   XREF-FIND MATCH nullable
+      none OF true ENDOF
+      some OF drop false ENDOF
+   ;MATCH ;
 
 : XRT-FOUND ( -- )
    s" xrt-sample" XRT-EXPECT-FOUND {: rec :}
@@ -52,37 +61,25 @@ public
    erec XREF-WORDLIST get-current T=
    s" XRT:XRT-PUBLIC" XRT-EXPECT-FOUND {: prec :}
    prec XREF-NAME$ s" XRT-PUBLIC" T$=
-   s" XRT:XRT-PRIVATE" XREF-FIND XREF-FOUND? TFALSE ;
+   s" XRT:XRT-PRIVATE" XRT-MISSING? TTRUE ;
 
 : XRT-MISSING ( -- )
-   s" XRT-NO-SUCH-WORD" XREF-FIND XREF-FOUND? TFALSE ;
-
-\ A reader given no record prints the E-XREF-NULL rejection and stops with the
-\ checker's status instead of reading address 0.
-: XRT-SAID-NULL ( -- )
-   REJECTION:BUFFER$ s" E-XREF-NULL" STR:CONTAINS? TTRUE
-   REJECTION:BUFFER-OFF ;
-: XRT-NULL ( -- )
-   REJECTION:CAPTURE
-   [: XREF-NULL XREF:SEALED? drop ;] 70 TTHROWSQ
-   XRT-SAID-NULL
-   REJECTION:CAPTURE [: XREF-NULL XREF-FLAGS drop ;] 70 TTHROWSQ
-   XRT-SAID-NULL
-   REJECTION:CAPTURE [: XREF-NULL XREF-NAME$ drop ;] 70 TTHROWSQ
-   XRT-SAID-NULL ;
+   s" XRT-NO-SUCH-WORD" XRT-MISSING? TTRUE ;
 
 : XRT-UNDEFINE ( -- )
    XRT-REDEF 2 T=
-   s" XRT-REDEF" XREF-FIND dup XREF-FOUND? TTRUE XREF-WORDLIST XREF-RETIRED-WL T<> ;
+   s" XRT-REDEF" XRT-EXPECT-FOUND XREF-WORDLIST XREF-RETIRED-WL T<> ;
 
 : XRT-LATEST ( -- )
-   LATEST XREF-NAME$ s" XRT-MAIN" T$= ;
+   LATEST MATCH nullable
+      none OF false TTRUE ENDOF
+      some OF XREF-NAME$ s" XRT-MAIN" T$= ENDOF
+   ;MATCH ;
 
 : XRT-MAIN ( -- )
    T-RESET
    XRT-FOUND
    XRT-MISSING
-   XRT-NULL
    XRT-UNDEFINE
    XRT-LATEST
    T-REPORT

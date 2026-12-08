@@ -293,7 +293,7 @@ global
    s wid NAME+  s wid bare-search-wl ;
 
 \ The search order's binding of the name, a dependency as the part's text is.
-: scope-find ( str -- ^n ^n ^n n ) {: s:str :}
+: scope-find ( str -- nullable<n> nullable<n> nullable<n> n ) {: s:str :}
    s TEXT+  s bare-scope-find ;
 
 \ The name's immediate flag (2) or 0, a dependency as scope-find's name is.
