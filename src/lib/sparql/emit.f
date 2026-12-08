@@ -49,8 +49,6 @@ require src/lib/sparql/emit-alias.f
 require src/lib/sparql/emit-fold.f
 require src/lib/sparql/emit-aggregate.f
 require src/lib/sparql/emit-branch-aggregate.f
-require src/lib/map.f
-require src/lib/map-core.f
 
 package SPARQL
 private
@@ -467,27 +465,44 @@ private
       ROWS-READ-NEXT @
    repeat drop ;
 
+\ 1 + K of the alias `tK` a text starts with, 0 where none starts it.
+: ALIAS-HEAD ( str -- n ) ALIAS-PREFIX drop 1+ ;
+
+\ The place in cs of the latest CTE named id, else -1. heads holds 1 + the
+\ latest place per ALIAS-HEAD, older 1 + the prior place of its head, or 0.
+: NAMED-PLACE ( str ^VEC:vector<u32> ^VEC:vector<u32> ^VEC:vector<^cte>
+   -- n )
+   {: id:str heads:^ older:^ cs:^ :}
+   id ALIAS-HEAD {: h:n :}
+   h heads VEC:COUNT < 0= if -1 exit then
+   heads h VEC:AT @
+   begin dup 0<> while
+      1- {: at:n :}
+      cs at VEC:AT @ CTE-NAME @ id STR:= if at exit then
+      older at VEC:AT @
+   repeat drop -1 ;
+
 \ Marks read each CTE whose place in cs is at most last that an identifier
-\ of the text names; places maps each CTE's name to its place.
-: MARK-NAMES ( str ^n ^VEC:vector<^cte> n -- )
-   {: text:str places:^ cs:^ last:n :}
+\ of the text names.
+: MARK-NAMES ( str ^VEC:vector<u32> ^VEC:vector<u32> ^VEC:vector<^cte> n
+   -- )
+   {: text:str heads:^ older:^ cs:^ last:n :}
    text 0 NEXT-IDENTIFIER begin dup text STR:LEN < while
       {: p:n :} text p TOKEN-LEN {: k:n :}
-      places text p k STR:SLICE MAP:GET MATCH option
-         none OF ENDOF
-         some OF {: place:n :}
-            place last <= if true cs place VEC:AT @ CTE-READ ! then
-         ENDOF
-      ;MATCH
+      text p k STR:SLICE heads older cs NAMED-PLACE {: place:n :}
+      place 0 >= place last <= and if
+         true cs place VEC:AT @ CTE-READ !
+      then
       text p k + NEXT-IDENTIFIER
    repeat drop ;
 
 \ Marks read each CTE through place last that the rel's text names, writing
 \ the text through the sink to sql at the offset and cutting it off after.
-: MARK-READ-BY ( ^sink ^VEC:vector<u8> n ^rel ^n ^VEC:vector<^cte> n -- )
-   {: out:^ sql:^ at:n r:^ places:^ cs:^ last:n :}
+: MARK-READ-BY ( ^sink ^VEC:vector<u8> n ^rel ^VEC:vector<u32>
+   ^VEC:vector<u32> ^VEC:vector<^cte> n -- )
+   {: out:^ sql:^ at:n r:^ heads:^ older:^ cs:^ last:n :}
    out r WRITE-REL
-   sql VEC:BYTES at STR-SKIP places cs last MARK-NAMES
+   sql VEC:BYTES at STR-SKIP heads older cs last MARK-NAMES
    sql at VEC:RESIZE ;
 
 \ Marks read the list's CTEs t reads and, last to first, those a read CTE's
@@ -495,20 +510,24 @@ private
 : READ-CTES ( ^plan ^sink ^VEC:vector<u8> n ^rel ^ctes -- bool )
    {: plan out:^ sql:^ at:n t:^ list:^ :}
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
-   0 list CTES-FIRST @ begin dup NULL-PTR <> while
-      false over CTE-READ ! CTE-NEXT @ swap 1+ swap
-   repeat drop {: n:n :}
+   0 0 list CTES-FIRST @ begin dup NULL-PTR <> while
+      {: k:n h:n c:^ :} false c CTE-READ !
+      k 1+  h c CTE-NAME @ ALIAS-HEAD max  c CTE-NEXT @
+   repeat drop {: n:n top:n :}
    plan WORK-AL n [type] ^cte VEC:NEW {: cs:^ :}
-   \ One entry per CTE fills it half at most.
-   plan WORK-AL n 2 * >COUNT plan PLAN-STRINGS INTERNS-KEY MAP:IN-KEYED
-   {: places:^ :}
+   plan WORK-AL top 1+ [type] u32 VEC:NEW {: heads:^ :}
+   plan WORK-AL n [type] u32 VEC:NEW {: older:^ :}
    list CTES-FIRST @ n 0 ?do
-      {: c:^ :} c cs i VEC:AT !  i places c CTE-NAME @ MAP:SET  c CTE-NEXT @
+      {: c:^ :} c cs i VEC:AT !
+      heads c CTE-NAME @ ALIAS-HEAD VEC:AT {: head:^ :}
+      head @ older i VEC:AT !  i 1+ >U32 head !  c CTE-NEXT @
    loop drop
-   out sql at t places cs n 1- MARK-READ-BY
+   out sql at t heads older cs n 1- MARK-READ-BY
    n begin dup 0 > while
       1- {: place:n :} cs place VEC:AT @ {: c:^ :}
-      c CTE-READ @ if out sql at c CTE-BODY @ places cs place MARK-READ-BY then
+      c CTE-READ @ if
+         out sql at c CTE-BODY @ heads older cs place MARK-READ-BY
+      then
       place
    repeat drop
    true n 0 ?do cs i VEC:AT @ CTE-READ @ and loop

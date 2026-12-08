@@ -129,17 +129,21 @@ private
 : ALIAS-AT ( ^plan n -- str )
    {: plan k:n :} plan TREE s" t" k FMT:INT$ JOIN$ ;
 
+\ K of the `tK` a text starts with, and the offset past it; -1 and any
+\ offset for none or over 18 digits, which no alias has and which may wrap.
+: ALIAS-PREFIX ( str -- n n )
+   {: s:str :}
+   s STR:LEN 2 < if -1 0 exit then
+   s STR:DATA c@ [char] t <> if -1 0 exit then
+   0 1 begin s over BYTE-AT [char] 0 - dup 10 u< while
+      rot 10 * + swap 1+
+   repeat drop {: k:n e:n :}
+   e 2 < e 19 > or if -1 else k then e ;
+
 \ K of an alias `tK`, -1 for any other.
 : ALIAS-NUMBER ( str -- n )
    {: alias:str :}
-   alias STR:LEN 2 < if -1 exit then
-   alias STR:DATA c@ [char] t <> if -1 exit then
-   alias 1 alias STR:LEN 1- STR:SLICE {: k:str :}
-   k STR:DIGITS? 0= if -1 exit then
-   k STR:>NUMBER? MATCH option
-      none OF -1 ENDOF
-      some OF ENDOF
-   ;MATCH ;
+   alias ALIAS-PREFIX alias STR:LEN <> if drop -1 then ;
 
 : NEXT-ALIAS ( ^plan -- str ) dup 1 TAKE-ALIASES ALIAS-AT ;
 
@@ -165,9 +169,11 @@ private
 \ are taken by rising number, so the plan's list runs by falling number.
 : ROWS-READ-OF ( ^plan str -- ^rows-read )
    {: plan alias:str :}
+   plan PLAN-ROWS-READS @ {: list:^ :}
+   list NULL-PTR = if NULL-PTR exit then
    alias ALIAS-NUMBER {: k:n :}
    k 0< if NULL-PTR exit then
-   plan PLAN-ROWS-READS @
+   list
    begin dup NULL-PTR <> if dup ROWS-READ-NUMBER @ k > else false then while
       ROWS-READ-NEXT @
    repeat
