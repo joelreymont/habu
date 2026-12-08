@@ -197,14 +197,12 @@ $4000 constant MEM-DECOMMIT
    OBJECT-LAYOUT? if s" DATA-START" NATIVE:SYM exit then
    DATA-START ;
 
-\ The size of the target's DATA, which kernel code and the profiler band's place are laid by.
-: LAYOUT-SIZE ( -- n )
-   OBJECT-LAYOUT? if s" DATA-SIZE" NATIVE:SYM exit then
-   DATA-SIZE ;
-
 : LAYOUT-CEILING ( -- n )
    OBJECT-LAYOUT? if s" DP-CEILING-OFF" NATIVE:SYM exit then
    DATA-SIZE PROF-CNT-BYTES - ;
+
+\ From BASE, the DP ceiling a compile's allots are checked against: the target's, or the space's end where that is lower.
+: ALLOT-BOUND ( -- n ) LAYOUT-CEILING SPACE-SIZE @ min ;
 
 \ ---- the object ----------------------------------------------------------------
 \ LOADERS stacks an entry per file whose compile or link is running: its key, then 1
@@ -724,13 +722,13 @@ PTR-VARIABLE OBJ-BASE
       KEY-BYTES +  a STR:DATA over + LE:U64@ +  8 +
    repeat ;
 
-\ The basis, in lower-case hex: the SHA-256 of the primitive specs PRIMS-IN stated and the layout, what a compile types and
-\ lays by that neither the target nor HEADER-CK states; builds that differ in it share no object.
+\ The basis, in lower-case hex: the SHA-256 of the primitive specs PRIMS-IN stated, where a compile lays its data from
+\ and the bound its allots are checked against; builds that differ in it share no object.
 32 BUFFER: BASIS-SUM
 64 BUFFER: BASIS-HEX
 
 : BASIS! ( -- )
-   LAYOUT-START BASIS-N+  LAYOUT-SIZE BASIS-N+  LAYOUT-CEILING BASIS-N+
+   LAYOUT-START BASIS-N+  ALLOT-BOUND BASIS-N+
    BASIS-CTX BASIS-SUM SHA256-END
    BASIS-SUM BASIS-HEX SHA256>HEX ;
 
@@ -5097,7 +5095,7 @@ TYPED-VARIABLE EXITER [ -- ]
    BASE @ LAYOUT-START + {: start:n :}
    start DP-CELL HOST!
    start BOOT:DP-FLOOR-CELL HOST!
-   BASE @ LAYOUT-CEILING +  BASE @ SPACE-SIZE @ +  min BOOT:DP-CEILING-CELL HOST!
+   BASE @ ALLOT-BOUND + BOOT:DP-CEILING-CELL HOST!
    0 DPHW-CELL HOST!
    0 LASTC-CELL HOST!
    0 POINTER-STORAGE:DATUM-CELL HOST!
