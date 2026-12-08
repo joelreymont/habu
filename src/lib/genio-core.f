@@ -255,6 +255,51 @@ public
 
 private
 
+\ A writer device's state is its quotation; its operations read it through
+\ SELF-STATE.
+CAST: N>WRITE ( n -- [ str -- ] )
+
+\ Byte i at offset i: a writer's emit hands its byte as a one-byte str into
+\ this table, which nothing writes after load, so a str stays valid however
+\ the quotation nests emits.
+$100 BUFFER: BYTE-TABLE
+
+: FILL-BYTE-TABLE ( -- )
+   $100 0 ?do i >U8 BYTE-TABLE i + c! loop ;
+FILL-BYTE-TABLE
+
+: WRITER-WRITE ( str -- )
+   SELF-STATE N>WRITE execute ;
+
+: WRITER-EMIT ( n -- ) {: c:n :}
+   BYTE-TABLE c $FF and + 1 >str WRITER-WRITE ;
+
+: WRITER-KEY ( -- n )
+   E-IO throw ;
+
+: WRITER-READY? ( -- bool )
+   false ;
+
+: WRITER-READ ( ^u8 n -- n ) {: bytes:^ cap:n :}
+   0 ;
+
+: WRITER-ACCEPT ( ^u8 n -- n ) {: bytes:^ cap:n :}
+   -1 ;
+
+public
+
+\ An output-only device that hands every write to the quotation: emit hands
+\ its byte as a one-byte str, write hands the str. Key throws E-IO, key?
+\ answers false, read answers 0 and accept -1, the end of input; flush,
+\ shutdown and close do nothing.
+: WRITER ( [ str -- ] -- device )
+   WRITE>N {: q:n :}
+   [: WRITER-EMIT ;] [: WRITER-KEY ;] [: WRITER-READY? ;] [: WRITER-READ ;]
+   [: WRITER-WRITE ;] [: WRITER-ACCEPT ;] [: TERMINAL-NOTHING ;]
+   [: TERMINAL-NOTHING ;] [: TERMINAL-NOTHING ;] q DEVICE ;
+
+private
+
 \ Runs one of a device's operations with ACTIVE-CELL on the device, and puts
 \ the caller's back also when it throws.
 : ON-DEVICE ( n [ -- ] -- ) {: h:n op :}

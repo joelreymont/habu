@@ -4,6 +4,7 @@
 \ the first read, so no read waits; its end is the end of input.
 \ A device write that faults is caught with the output state its catch saved,
 \ so the next write reaches its device rather than fd 1.
+\ A writer device's emit hands its byte to its quotation as a one-byte str.
 \ WITH-IO puts its caller back on the terminal when the body closed the
 \ caller's device and a device it opened took that entry.
 \ WITH-IO onto a closed device throws E-STATE and leaves its caller on the
@@ -174,18 +175,13 @@ TASK:MIN-STACK TASK:TASK WRITER
 : FAULTY-WRITE ( str -- ) {: s:str :}
    NULL-PTR BYTE-VIEW c@ drop ;
 
-: OUT-DEVICE ( [ str -- ] -- GENIO:device ) {: qwrite :}
-   [: NO-EMIT ;] [: NO-KEY ;] [: NO-READY? ;] [: NO-READ ;]
-   qwrite [: NO-ACCEPT ;] [: NOTHING ;] [: NOTHING ;] [: NOTHING ;]
-   0 GENIO:DEVICE ;
-
 : FAULT-TYPE ( -- ) s" x" type ;
 : SINK-TYPE ( -- ) s" y" type ;
 
 : T-FAULTING-WRITE ( -- )
    s" a write after a caught faulting device write reaches its device" T-LABEL
-   [: SINK-WRITE ;] OUT-DEVICE GENIO:DEVICE>N SINK-DEV !
-   [: FAULTY-WRITE ;] OUT-DEVICE GENIO:DEVICE>N FAULTY-DEV !
+   [: SINK-WRITE ;] GENIO:WRITER GENIO:DEVICE>N SINK-DEV !
+   [: FAULTY-WRITE ;] GENIO:WRITER GENIO:DEVICE>N FAULTY-DEV !
    0 SINK-N !
    [: GENIO:TERMINAL FAULTY-DEV @ GENIO:>DEVICE [: FAULT-TYPE ;] GENIO:WITH-IO ;]
    catch GOT-CODE !
@@ -197,13 +193,23 @@ TASK:MIN-STACK TASK:TASK WRITER
    self GENIO:TERMINAL GENIO:DEVICE>N T=
    SINK SINK-N @ >str s" y" T$= ;
 
+: EMIT-BODY ( -- ) [char] e GENIO:EMIT ;
+
+: T-WRITER-EMIT ( -- )
+   s" a writer device's emit hands its byte to the quotation" T-LABEL
+   [: SINK-WRITE ;] GENIO:WRITER {: dev:GENIO:device :}
+   0 SINK-N !
+   GENIO:TERMINAL dev [: EMIT-BODY ;] GENIO:WITH-IO
+   dev GENIO:CLOSE
+   SINK SINK-N @ >str s" e" T$= ;
+
 : REUSE-BODY ( -- )
    CALLER-DEV @ GENIO:>DEVICE GENIO:CLOSE
-   [: NO-WRITE ;] OUT-DEVICE GENIO:DEVICE>N REUSE-DEV ! ;
+   [: NO-WRITE ;] GENIO:WRITER GENIO:DEVICE>N REUSE-DEV ! ;
 
 : T-RESTORE-REUSED ( -- )
    s" WITH-IO leaves its caller on the terminal when the body closed the caller's device" T-LABEL
-   [: NO-WRITE ;] OUT-DEVICE dup GENIO:DEVICE>N CALLER-DEV !
+   [: NO-WRITE ;] GENIO:WRITER dup GENIO:DEVICE>N CALLER-DEV !
    GENIO:OUTPUT!
    [: GENIO:TERMINAL GENIO:TERMINAL [: REUSE-BODY ;] GENIO:WITH-IO ;]
    catch GOT-CODE !
@@ -222,7 +228,7 @@ TASK:MIN-STACK TASK:TASK WRITER
 : T-EARLY-TASK ( -- )
    s" a task made before a device sends type to it once it selects it" T-LABEL
    WRITER TASK:PREPARE
-   [: SINK-WRITE ;] OUT-DEVICE GENIO:DEVICE>N SINK-DEV !
+   [: SINK-WRITE ;] GENIO:WRITER GENIO:DEVICE>N SINK-DEV !
    0 SINK-N !
    ['] WRITER-BODY WRITER TASK:ACTIVATE
    WRITER TASK:JOIN MATCH result
@@ -241,7 +247,7 @@ TASK:MIN-STACK TASK:TASK CHURN-B
 TASK:MIN-STACK TASK:TASK CHURN-C
 
 : QUIET ( -- GENIO:device )
-   [: NO-WRITE ;] OUT-DEVICE ;
+   [: NO-WRITE ;] GENIO:WRITER ;
 
 : CHURN-BODY ( -- )
    CHURN-ROUNDS 0 ?do QUIET QUIET GENIO:CLOSE GENIO:CLOSE loop
@@ -301,7 +307,7 @@ TASK:MIN-STACK TASK:TASK CHURN-C
    MANY-WRITES @ MANY-N T=
    MANY-SUM @ MANY-N dup 1- * 2 / T=
    s" a device opened after them takes an entry one held, and its old handle is stale" T-LABEL
-   [: NO-WRITE ;] OUT-DEVICE GENIO:DEVICE>N {: fresh:n :}
+   [: NO-WRITE ;] GENIO:WRITER GENIO:DEVICE>N {: fresh:n :}
    \ The entry released last is the first a claim takes again.
    MANY-N 1- MANY @ {: old:n :}
    fresh GENIO:>DEVICE ENTRY-INDEX  old GENIO:>DEVICE ENTRY-INDEX T=
@@ -397,8 +403,8 @@ variable E-WRITES
 
 : T-CLOSED-SELECT ( -- )
    s" WITH-IO onto a closed device leaves its caller on its devices" T-LABEL
-   [: NO-WRITE ;] OUT-DEVICE {: dev:GENIO:device :}
-   [: NO-WRITE ;] OUT-DEVICE {: shut:GENIO:device :}
+   [: NO-WRITE ;] GENIO:WRITER {: dev:GENIO:device :}
+   [: NO-WRITE ;] GENIO:WRITER {: shut:GENIO:device :}
    shut GENIO:CLOSE
    dev GENIO:INPUT!
    GENIO:INPUT@ GENIO:DEVICE>N {: in:n :}
@@ -427,7 +433,7 @@ variable E-WRITES
    1 LIVE-GO atomic!
    LIVE-WROTE 1 LIVE-A TEST-WAIT:FOR-CELL
    D-CLOSES atomic@ 1 T=
-   [: E-WRITE ;] OUT-DEVICE {: e:GENIO:device :}
+   [: E-WRITE ;] GENIO:WRITER {: e:GENIO:device :}
    e ENTRY-INDEX LIVE-DEV ENTRY-INDEX T=
    1 LIVE-AGAIN atomic!
    LIVE-A TASK:JOIN MATCH result
@@ -678,6 +684,7 @@ public
    s" the end of input answers a null line" T-NULL-LINE
    CLOSE-ALL
    T-FAULTING-WRITE
+   T-WRITER-EMIT
    T-RESTORE-REUSED
    T-EARLY-TASK
    T-MANY-DEVICES
