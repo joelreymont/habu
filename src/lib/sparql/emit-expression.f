@@ -1098,22 +1098,26 @@ defer +IS-BOUND ( ^plan ^binding -- )
    plan TREE e NODE-K N-BINARY <> if false exit then
    plan TREE e NODE-OP@ {: op:n :} op OP-OR OP-AND BETWEEN? ;
 
-\ e's test by its form f; for f NULL-PTR, by one made here and dropped
-\ after.
-: ARM-TEST+ ( ^plan n ^form -- )
-   {: plan e:n f:^ :}
-   f NULL-PTR <> if plan e f TEST-OF+ exit then
+\ e's test by its form f; for none, by one made here and dropped after.
+: ARM-TEST+ ( ^plan n nullable<form> -- )
+   {: plan e:n f :}
+   f MATCH nullable
+      none OF ENDOF
+      some OF {: held:^ :} plan e held TEST-OF+ exit ENDOF
+   ;MATCH
    plan WORK-ARENA {: work:^ :}
    work ARENA:MARK {: m0:n :} plan e FORM-OF {: g:^ :}
    work ARENA:MARK {: m1:n :} plan e g TEST-OF+ plan m0 m1 DROP-FORMS ;
 
-\ The test of node by its form f, NULL-PTR where none is held. The arms of `&&`
+\ The test of node by its form f, none where none is held. The arms of `&&`
 \ or `||` in a condition are in it too.
-: LOGICAL+ ( ^plan n ^form -- )
-   {: plan node:n f:^ :} plan TREE {: state :}
+: LOGICAL+ ( ^plan n nullable<form> -- )
+   {: plan node:n f :} plan TREE {: state :}
    plan node LOGICAL? 0= if plan node f ARM-TEST+ exit then
-   f NULL-PTR = if NULL-PTR NULL-PTR else f FORM-FIRST @ f FORM-SECOND @ then
-   {: fa:^ fb:^ :}
+   f MATCH nullable
+      none OF NULLABLE:NONE NULLABLE:NONE ENDOF
+      some OF {: g:^ :} g FORM-FIRST @ g FORM-SECOND @ ENDOF
+   ;MATCH {: fa fb :}
    plan node CONDITION? {: held:bool :}
    state node NODE-A@ {: a:n :} state node NODE-B@ {: b:n :}
    held if a plan PLAN-CONDITION ! then
@@ -1331,7 +1335,7 @@ defer +IS-BOUND ( ^plan ^binding -- )
 : BINARY-TEST+ ( ^plan n ^form -- )
    {: plan node:n f:^ :}
    plan TREE node NODE-OP@ {: op:n :}
-   op OP-OR OP-AND BETWEEN? if plan node f LOGICAL+ exit then
+   op OP-OR OP-AND BETWEEN? if plan node f NULLABLE:SOME LOGICAL+ exit then
    op OP-IN OP-NOT-IN BETWEEN? if plan node f IN+ exit then
    op OP-EQ OP-NE BETWEEN? if plan node f EQUAL+ exit then
    plan node f ORDERED+ ;
@@ -1600,11 +1604,11 @@ defer +IS-BOUND ( ^plan ^binding -- )
 : BLANK-FORM ( ^plan n -- ^form )
    {: plan x:n :}
    plan WORK-AL [type] form ALLOC:NEW {: f:^ :}
-   x f FORM-SHAPE ! NULL-PTR f FORM-ROOTS ! NO-ROOT f FORM-HELD !
+   x f FORM-SHAPE ! NULLABLE:NONE f FORM-ROOTS ! NO-ROOT f FORM-HELD !
    false f FORM-UNBOUND ! 0 f FORM-CHOSEN ! 0 f FORM-TEXT !
    false f FORM-TEST ! -1 f FORM-SPREAD ! false f FORM-NULLS !
-   NULL-PTR f FORM-ARGS ! NULL-PTR f FORM-FIRST !
-   NULL-PTR f FORM-SECOND ! FORM-KIND-COMPOUND f FORM-KIND ! f ;
+   NULLABLE:NONE f FORM-ARGS ! NULLABLE:NONE f FORM-FIRST !
+   NULLABLE:NONE f FORM-SECOND ! FORM-KIND-COMPOUND f FORM-KIND ! f ;
 
 : ROOT-HOLDS? ( ^plan ^known-term -- bool )
    {: plan term:^ :} plan [: term HOLDS? ;] ROOT-OF 0< 0= ;
@@ -1636,7 +1640,8 @@ defer +IS-BOUND ( ^plan ^binding -- )
    sp PART-COUNT 0 ?do
       sp i PART-AT SPREAD-PART-SHAPE @ rs i VEC:AT !
    loop
-   rs f FORM-ROOTS ! plan e VAR f FORM-SPREAD ! true f FORM-NULLS ! f ;
+   rs NULLABLE:SOME f FORM-ROOTS ! plan e VAR f FORM-SPREAD !
+   true f FORM-NULLS ! f ;
 
 \ A constant's form: KNOWN, held in the root that keeps its exact term.
 : CONSTANT-FORM ( ^plan n -- ^form )
@@ -1721,15 +1726,15 @@ defer +IS-BOUND ( ^plan ^binding -- )
    {: plan e:n :} plan TREE {: state :}
    plan e VECTOR-ARGS? if
       plan e ARG-FORMS {: fs:^ :}
-      plan GENERIC BLANK-FORM {: f:^ :} fs f FORM-ARGS ! f exit
+      plan GENERIC BLANK-FORM {: f:^ :} fs NULLABLE:SOME f FORM-ARGS ! f exit
    then
    plan state e NODE-A@ FORM-OF {: fa:^ :}
    state e NODE-K N-BINARY = if
       plan state e NODE-B@ FORM-OF {: fb:^ :}
       plan GENERIC BLANK-FORM {: f:^ :}
-      fa f FORM-FIRST ! fb f FORM-SECOND ! f exit
+      fa NULLABLE:SOME f FORM-FIRST ! fb NULLABLE:SOME f FORM-SECOND ! f exit
    then
-   plan GENERIC BLANK-FORM {: f:^ :} fa f FORM-FIRST ! f ;
+   plan GENERIC BLANK-FORM {: f:^ :} fa NULLABLE:SOME f FORM-FIRST ! f ;
 
 \ Whether USE? node e is SQL NULL wherever its spread's variable is
 \ unbound: IN and NOT IN by their left operand alone.
@@ -1746,7 +1751,7 @@ defer +IS-BOUND ( ^plan ^binding -- )
 \ reads.
 : DEFAULT? ( ^form -- bool )
    {: f:^ :}
-   f FORM-SHAPE @ 0< f FORM-ROOTS @ NULL-PTR = and
+   f FORM-SHAPE @ 0< f FORM-ROOTS @ NULLABLE:SOME? 0= and
    f FORM-UNBOUND @ 0= and f FORM-CHOSEN @ 0= and f FORM-TEXT @ 0= and
    f FORM-TEST @ 0= and f FORM-NULLS @ 0= and ;
 
@@ -1781,13 +1786,15 @@ defer +IS-BOUND ( ^plan ^binding -- )
 : +CHOICE-PARTS ( ^plan ^VEC:vector<n> ^form -- n )
    {: plan parts:^ c:^ :}
    c FORM-UNBOUND @ if 0 exit then
-   c FORM-ROOTS @ {: rs:^ :}
-   rs NULL-PTR <> if
-      0 rs VEC:COUNT 0 ?do
-         rs i VEC:AT @ {: x:n :}
-         x 0< if drop 2 else plan parts x +UNITED-PART then
-      loop exit
-   then
+   c FORM-ROOTS @ MATCH nullable
+      none OF ENDOF
+      some OF {: rs:^ :}
+         0 rs VEC:COUNT 0 ?do
+            rs i VEC:AT @ {: x:n :}
+            x 0< if drop 2 else plan parts x +UNITED-PART then
+         loop exit
+      ENDOF
+   ;MATCH
    c FORM-SHAPE @ {: x:n :}
    x 0< 0= if plan parts x +UNITED-PART 0 exit then
    x KNOWN <> if 2 exit then
@@ -1803,7 +1810,7 @@ defer +IS-BOUND ( ^plan ^binding -- )
    plan e CHOICES {: limit:n start:n :}
    limit 1- start ?do
       f i ARG-FORM {: c:^ :}
-      c FORM-ROOTS @ NULL-PTR <>
+      c FORM-ROOTS @ NULLABLE:SOME?
       c FORM-KIND @ FORM-KIND-ATOMIC FORM-KIND-EQ 0= and if
          true unloop exit
       then
@@ -1834,7 +1841,7 @@ defer +IS-BOUND ( ^plan ^binding -- )
       x 0< 0= if x rs VEC:PUSH ! then
    loop
    term if GENERIC rs VEC:PUSH ! then
-   rs f FORM-ROOTS ! ;
+   rs NULLABLE:SOME f FORM-ROOTS ! ;
 
 \ Whether e can raise nothing and runs no subquery in a size: an error but
 \ a built text's or a REGEX's is NULL, and no size runs an EXISTS e calls.
@@ -1936,7 +1943,7 @@ defer +IS-BOUND ( ^plan ^binding -- )
    then
    op OP-STR = if
       f 0 ARG-FORM {: a:^ :}
-      a FORM-ROOTS @ NULL-PTR <> plan a FORM-SHAPE @ NO-BLANKS? or if
+      a FORM-ROOTS @ NULLABLE:SOME? plan a FORM-SHAPE @ NO-BLANKS? or if
          a FORM-TEXT @ 1 > if 3 else 1 then f FORM-TEXT !
          plan STRING-ROOT f FORM-SHAPE !
       then exit
@@ -1948,24 +1955,24 @@ defer +IS-BOUND ( ^plan ^binding -- )
    op OP-SUBSTR = if plan e f SUBSTR-FORM exit then
    state e INTEGER-CAST? if plan f CAST-FORM then ;
 
-\ Arm e's form, NULL-PTR where e holds no `&&` or `||`, and its spread.
+\ Arm e's form, none where e holds no `&&` or `||`, and its spread.
 \ Forming leaves only forms in the work arena, so the cut frees nothing else.
-: OPERAND-OF ( ^plan n -- ^form n )
+: OPERAND-OF ( ^plan n -- nullable<form> n )
    {: plan e:n :} plan WORK-ARENA {: work:^ :}
    work ARENA:MARK {: mark:n :} plan e FORM-OF {: f:^ :}
    f FORM-SPREAD @ {: v:n :}
    plan e LOGICAL? if
-      f FORM-FIRST @ NULL-PTR <> f FORM-SECOND @ NULL-PTR <> or
+      f FORM-FIRST @ NULLABLE:SOME? f FORM-SECOND @ NULLABLE:SOME? or
    else f FORM-KIND @ FORM-KIND-CONNECTIVE FORM-KIND-EQ then
-   if f v exit then
-   work mark ARENA:CUT NULL-PTR v ;
+   if f NULLABLE:SOME v exit then
+   work mark ARENA:CUT NULLABLE:NONE v ;
 
 \ The form of `&&` or `||` e, made after its arms' are decided and any cut,
 \ so no cut frees it.
 : LOGICAL-FORM ( ^plan n -- ^form )
    {: plan e:n :} plan TREE {: state :}
-   plan state e NODE-A@ OPERAND-OF {: fa:^ va:n :}
-   plan state e NODE-B@ OPERAND-OF {: fb:^ vb:n :}
+   plan state e NODE-A@ OPERAND-OF {: fa va:n :}
+   plan state e NODE-B@ OPERAND-OF {: fb vb:n :}
    plan plan BOOLEAN-ROOT BLANK-FORM {: f:^ :}
    true f FORM-TEST ! FORM-KIND-CONNECTIVE f FORM-KIND !
    va vb ONE-OF f FORM-SPREAD !
@@ -2167,7 +2174,7 @@ defer +IS-BOUND ( ^plan ^binding -- )
 \ arm is written apart, so no rel its value or its columns make outlasts it.
 : +ARG-ROOT ( ^plan n ^form n -- )
    {: plan e:n f:^ r:n :}
-   plan TREE e VARIABLE? f FORM-ROOTS @ NULL-PTR = and if
+   plan TREE e VARIABLE? f FORM-ROOTS @ NULLABLE:SOME? 0= and if
       plan e f r +ARM-ROOT exit
    then
    plan [: plan e f r +ARM-ROOT ;] APART+ ;
@@ -2203,11 +2210,12 @@ defer +IS-BOUND ( ^plan ^binding -- )
    else plan bs r +FIRST-BOUND then
    out plan PLAN-OUT ! v ;
 
-: SELECT-SPREAD ( ^plan n ^form ^VEC:vector<binding> -- ^spread )
-   {: plan e:n f:^ bs:^ :}
+\ The spread of choice e of form f, parts of shapes rs, over its values bs.
+: SELECT-SPREAD ( ^plan n ^form ^VEC:vector<binding> ^VEC:vector<n>
+      -- ^spread )
+   {: plan e:n f:^ bs:^ rs:^ :}
    plan AL [type] chosen ALLOC:NEW {: c:^ :}
    plan e f IF-TEST c CHOSEN-TEST ! bs c CHOSEN-ARMS !
-   f FORM-ROOTS @ {: rs:^ :}
    plan AL rs VEC:COUNT [type] spread-part VEC:NEW {: ps:^ :}
    rs VEC:COUNT 0 ?do
       rs i VEC:AT @ {: x:n :}  ps i VEC:AT {: p:^ :}
@@ -2235,20 +2243,23 @@ defer +IS-BOUND ( ^plan ^binding -- )
 
 : SELECT-VALUE ( ^plan n ^form ^binding -- )
    {: plan e:n f:^ b:^ :}
-   f FORM-ROOTS @ NULL-PTR = if
-      f FORM-SHAPE @ {: x:n :} plan x ROOT {: r:n :}
-      plan TREE e OP-COALESCE OP? if plan e f r COALESCE-SQL
-      else
+   f FORM-ROOTS @ MATCH nullable
+      none OF
+         f FORM-SHAPE @ {: x:n :} plan x ROOT {: r:n :}
+         plan TREE e OP-COALESCE OP? if plan e f r COALESCE-SQL
+         else
+            plan e f CHOICE-VALUES {: bs:^ :}
+            plan e plan e f IF-TEST bs r ROOT-SQL
+         then {: v:^ :}
+         b -1 x v s" " SET-BINDING
+      ENDOF
+      some OF {: rs:^ :}
          plan e f CHOICE-VALUES {: bs:^ :}
-         plan e plan e f IF-TEST bs r ROOT-SQL
-      then {: v:^ :}
-      b -1 x v s" " SET-BINDING
-   else
-      plan e f CHOICE-VALUES {: bs:^ :}
-      plan e f bs SELECT-SPREAD {: sp:^ :}
-      plan sp SPREAD-CHOSEN @ CHOSEN-TERM {: term:^ :}
-      b -1 GENERIC term s" " SET-BINDING sp b BINDING-SPREAD !
-   then false b BINDING-ALWAYS! ;
+         plan e f bs rs SELECT-SPREAD {: sp:^ :}
+         plan sp SPREAD-CHOSEN @ CHOSEN-TERM {: term:^ :}
+         b -1 GENERIC term s" " SET-BINDING sp b BINDING-SPREAD !
+      ENDOF
+   ;MATCH false b BINDING-ALWAYS! ;
 
 : VALUE-SQL+ ( ^plan n ^form -- )
    {: plan e:n f:^ :} plan TREE {: state :}
@@ -2329,7 +2340,7 @@ defer +IS-BOUND ( ^plan ^binding -- )
 : WHOLE-TEST+ ( ^plan n -- )
    {: plan e:n :}
    plan PLAN-CONDITION @ {: was:n :} e plan PLAN-CONDITION !
-   plan e NULL-PTR LOGICAL+ was plan PLAN-CONDITION ! ;
+   plan e NULLABLE:NONE LOGICAL+ was plan PLAN-CONDITION ! ;
 
 : +WHOLE-VALUE ( ^plan ^rel n -- )
    {: plan v:^ e:n :} plan WORK-ARENA {: work:^ :}

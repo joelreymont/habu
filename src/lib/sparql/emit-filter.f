@@ -398,7 +398,7 @@ private
 
 \ Adds condition v on native binding k, which drops a NULL of k.
 : +STRICT-ON ( ^plan ^clause ^rel ^binding -- )
-   BINDING-SQL @ NULL-PTR +STRICT ;
+   BINDING-SQL @ NULLABLE:SOME NULLABLE:NONE +STRICT ;
 
 \ Appends the key match of native binding k with constant c, which its
 \ key fits: the store makes it the same as k = c.
@@ -803,7 +803,7 @@ private
    state e NODE-K N-CALL <> if false exit then
    state e OP-STR OP? 0= if false exit then
    state state e 0 ARGUMENT@ VARIABLE?
-   f 0 ARG-FORM FORM-ROOTS @ NULL-PTR = and ;
+   f 0 ARG-FORM FORM-ROOTS @ NULLABLE:SOME? 0= and ;
 
 \ Whether it is REGEX of a VAR-TEXT? and literals, the pattern ASCII.
 : REGEX-TEST? ( ^plan n ^form -- bool )

@@ -348,7 +348,8 @@ private
       ENDOF
    ;MATCH
    plan sl alias where +GUARD
-   plan where v x plan sl alias NULL-PTR SLOT-SQL +STRICT ;
+   plan where v x NULLABLE:SOME plan sl alias NULL-PTR SLOT-SQL NULLABLE:SOME
+   +STRICT ;
 
 \ Adds to where the triple's constant predicate and object, at the
 \ records' slots that PAIRED? pairs, as one condition.
@@ -622,8 +623,10 @@ STRUCTURE reader DERIVE addr
 : +TYPE-MATCHES ( ^plan ^reader str ^clause -- )
    {: plan rd:^ alias:str where:^ :}
    where NULL-PTR = if exit then
-   plan PLAN-TYPE-MATCHES @ {: list:^ :}
-   list NULL-PTR = if exit then
+   plan PLAN-TYPE-MATCHES @ MATCH nullable
+      none OF exit ENDOF
+      some OF ENDOF
+   ;MATCH {: list:^ :}
    rd READER-RECS @ 0 VEC:AT @ {: r:n :}
    list VEC:COUNT 0 ?do
       list i VEC:AT {: e:^ :}
@@ -677,9 +680,9 @@ STRUCTURE reader DERIVE addr
       unscoped OF o ORIGIN-UNSCOPED @ true false ENDOF
       untested OF o ORIGIN-ROWS @ false false ENDOF
    ;MATCH {: item:str c-test:bool d-test:bool :}
-   plan alias ROWS-READ-OF {: rd:^ :}
+   plan alias ROWS-READ-OF {: rd :}
    o ORIGIN-HEAD @ {: h:n :}
-   rd NULL-PTR = o ORIGIN-CALL @ 0< and scan 0= and if
+   rd NULLABLE:SOME? 0= o ORIGIN-CALL @ 0< and scan 0= and if
       h 0< if r item alias +FROM exit then
       o ORIGIN-ROWS @ STR:LEN 0= if
          r item JOIN-FROM {: from:^ :}
@@ -687,11 +690,14 @@ STRUCTURE reader DERIVE addr
       then
    then
    r item JOIN-FROM {: from:^ :}
-   rd NULL-PTR = c-test 0= and if
+   rd NULLABLE:SOME? 0= c-test 0= and if
       plan from o scan +ROWS-SOURCE from s"  AS " +SQL from alias +TEXT exit
    then
    from s" (SELECT " +SQL
-   rd NULL-PTR = if from s" * " +SQL else from rd ROWS-READ-LIST @ NULLABLE:SOME END-OPEN then
+   rd MATCH nullable
+      none OF from s" * " +SQL ENDOF
+      some OF ROWS-READ-LIST @ NULLABLE:SOME from swap END-OPEN ENDOF
+   ;MATCH
    from s" FROM " +SQL plan from o scan +ROWS-SOURCE from s"  AS u" +SQL
    c-test if from s"  WHERE u." +SQL from o ORIGIN-WHERE @ +TEXT then
    o ORIGIN-SCOPE @ {: d:str :}
@@ -704,8 +710,8 @@ STRUCTURE reader DERIVE addr
    {: r:^ :}
    r RELATION-FROM @ REL-TEXTS @ TEXTS-AL @ [type] rows-read ALLOC:NEW
    {: rd:^ :}
-   NULL-PTR rd ROWS-READ-NEXT !  -1 rd ROWS-READ-NUMBER !
-   NULL-PTR rd ROWS-READ-FIRST !  NULL-PTR rd ROWS-READ-LAST !
+   NULLABLE:NONE rd ROWS-READ-NEXT !  -1 rd ROWS-READ-NUMBER !
+   NULLABLE:NONE rd ROWS-READ-FIRST !  NULLABLE:NONE rd ROWS-READ-LAST !
    NULL-PTR rd ROWS-READ-LIST ! rd ;
 
 \ Notes in r its read of origin o under the alias, tested as t says, where
@@ -714,8 +720,10 @@ STRUCTURE reader DERIVE addr
    {: plan r:^ o:^ t:row-test alias:str :}
    o ORIGIN-SCAN @ STR:LEN 0= if exit then
    r RELATION-FROM @ EMPTY? 0= if exit then
-   plan alias ROWS-READ-OF {: rd:^ :}
-   rd NULL-PTR = if r U-READ else rd then {: x:^ :}
+   plan alias ROWS-READ-OF MATCH nullable
+      none OF r U-READ ENDOF
+      some OF ENDOF
+   ;MATCH {: x:^ :}
    o x ROWS-READ-ORIGIN !  t x ROWS-READ-TEST !  x r RELATION-READ ! ;
 
 \ Appends the source's read of F under the alias to r, tested as t says.
@@ -952,7 +960,8 @@ STRUCTURE reader DERIVE addr
    plan sl alias where +GUARD
    plan NEW-SQL {: v:^ :}
    plan key sl SLOT-KIND drop alias list v +KEYED-IN
-   plan where v plan sl alias j SLOT-SQL NULL-PTR +STRICT ;
+   plan where v plan sl alias j SLOT-SQL NULLABLE:SOME
+   NULLABLE:NONE +STRICT ;
 
 \ Whether the slot takes a member of the list.
 : TAKES-ANY? ( ^plan ^slot n -- bool )
@@ -1116,7 +1125,8 @@ STRUCTURE reader DERIVE addr
    plan sl alias where +GUARD
    plan NEW-SQL {: c:^ :}
    plan sl alias d DATA-SET-TERMS @ d c +MEMBER-HELD
-   plan where c plan sl alias j SLOT-SQL NULL-PTR +STRICT ;
+   plan where c plan sl alias j SLOT-SQL NULLABLE:SOME
+   NULLABLE:NONE +STRICT ;
 
 \ Adds to where, unless NULL-PTR, what limits the reader's parts from first
 \ on: +SPREAD-IN, and +PART-SET of each VALUES PLAN-COLLECTED lists.

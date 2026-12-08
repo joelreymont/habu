@@ -184,15 +184,15 @@ private
    o ORIGIN-CALL @ {: k:n :}
    k 0< if v o ORIGIN-ROWS @ +TEXT exit then
    plan PLAN-CALLS @ k VEC:AT {: r:^ :}
-   r CALL-READ-REL @ NULL-PTR = if
+   r CALL-READ-REL @ NULLABLE:SOME? 0= if
       plan PLAN-STORE @ STORE-CALLS @ k VEC:AT {: c:^ :}
       plan PLAN-ARGUMENTS @ SEG-COUNT {: n:n :}
       n c ROWS-CALL-STRINGS @ VEC:COUNT + CALLS-MOST > if
          v o ORIGIN-ROWS @ +TEXT exit
       then
       plan PLAN-STATEMENT @ NEW-REL {: w:^ :}
-      plan w c +ROWS-CALL  w r CALL-READ-REL !
-   then v r CALL-READ-REL @ NULLABLE:SOME END-OPEN ;
+      plan w c +ROWS-CALL  w NULLABLE:SOME r CALL-READ-REL !
+   then v r CALL-READ-REL @ END-OPEN ;
 
 \ The next alias, for a read of the source, and its rows read where the
 \ source has `rows`, in the statement's allocator: no region's end frees it.
@@ -203,24 +203,26 @@ private
    plan PLAN-STATEMENT @ {: ts:^ :}
    ts TEXTS-AL @ [type] rows-read ALLOC:NEW {: r:^ :}
    plan PLAN-ROWS-READS @ r ROWS-READ-NEXT !  k r ROWS-READ-NUMBER !
-   NULL-PTR r ROWS-READ-FIRST !  NULL-PTR r ROWS-READ-LAST !
+   NULLABLE:NONE r ROWS-READ-FIRST !  NULLABLE:NONE r ROWS-READ-LAST !
    ts NEW-REL r ROWS-READ-LIST !
-   r plan PLAN-ROWS-READS ! alias ;
+   r NULLABLE:SOME plan PLAN-ROWS-READS ! alias ;
 
-\ The rows read record of the alias, NULL-PTR where it has none; aliases
-\ are taken by rising number, so the plan's list runs by falling number.
-: ROWS-READ-OF ( ^plan str -- ^rows-read )
+\ The rows read record of the alias; aliases are taken by rising number, so
+\ the plan's list runs by falling number.
+: ROWS-READ-OF ( ^plan str -- nullable<rows-read> )
    {: plan alias:str :}
-   plan PLAN-ROWS-READS @ {: list:^ :}
-   list NULL-PTR = if NULL-PTR exit then
+   plan PLAN-ROWS-READS @ {: list :}
+   list NULLABLE:SOME? 0= if NULLABLE:NONE exit then
    alias ALIAS-NUMBER {: k:n :}
-   k 0< if NULL-PTR exit then
-   list
-   begin dup NULL-PTR <> if dup ROWS-READ-NUMBER @ k > else false then while
-      ROWS-READ-NEXT @
-   repeat
-   dup NULL-PTR = if exit then
-   dup ROWS-READ-NUMBER @ k = if exit then drop NULL-PTR ;
+   k 0< if NULLABLE:NONE exit then
+   list begin MATCH nullable
+      none OF NULLABLE:NONE exit ENDOF
+      some OF {: r:^ :}
+         r ROWS-READ-NUMBER @ k = if r NULLABLE:SOME exit then
+         r ROWS-READ-NUMBER @ k < if NULLABLE:NONE exit then
+         r ROWS-READ-NEXT @
+      ENDOF
+   ;MATCH again ;
 
 : LEN ( ^VEC:vector<t> -- n )
    dup NULL-PTR = if drop 0 exit then VEC:COUNT ;
@@ -700,23 +702,40 @@ private
    sl SLOT-TERM? if KNOWN sl SLOT-TEXT @ exit then
    sl SLOT-SHAPE @ s" " ;
 
+\ Appends col to the rows read's columns at place n, which it answers.
+: +READ-COLUMN ( ^plan ^rows-read str n -- n )
+   {: plan r:^ col:str n:n :}
+   plan PLAN-STATEMENT @ TEXTS-AL @ [type] read-column ALLOC:NEW {: c:^ :}
+   NULLABLE:NONE c READ-COLUMN-NEXT !  col c READ-COLUMN-NAME !
+   r ROWS-READ-LAST @ MATCH nullable
+      none OF c NULLABLE:SOME r ROWS-READ-FIRST ! ENDOF
+      some OF c NULLABLE:SOME swap READ-COLUMN-NEXT ! ENDOF
+   ;MATCH
+   c NULLABLE:SOME r ROWS-READ-LAST ! n ;
+
+\ col's place in the rows read, appended where it has none.
+: READ-PLACE ( ^plan ^rows-read str -- n )
+   {: plan r:^ col:str :}
+   1 r ROWS-READ-FIRST @ begin MATCH nullable
+      none OF {: n:n :} plan r col n +READ-COLUMN exit ENDOF
+      some OF {: n:n c:^ :}
+         c READ-COLUMN-NAME @ col STR:= if n exit then
+         n 1+ c READ-COLUMN-NEXT @
+      ENDOF
+   ;MATCH again ;
+
 \ Appends `alias.col`, or `alias.c<n>` under a rows read's alias, n col's place,
 \ exact whatever the store's spelling; col must live as long as the plan.
 : +COL ( ^plan ^rel str str -- )
    {: plan v:^ alias:str col:str :}
-   plan alias ROWS-READ-OF {: r:^ :}
+   plan alias ROWS-READ-OF {: rd :}
    v alias +SQL v s" ." +SQL
-   r NULL-PTR = if v col +SQL exit then
-   1 r ROWS-READ-FIRST @ begin dup NULL-PTR <> while
-      dup READ-COLUMN-NAME @ col STR:= if drop v s" c" +SQL v swap +INT exit then
-      READ-COLUMN-NEXT @ swap 1+ swap
-   repeat drop {: n:n :}
-   plan PLAN-STATEMENT @ TEXTS-AL @ [type] read-column ALLOC:NEW {: c:^ :}
-   NULL-PTR c READ-COLUMN-NEXT !  col c READ-COLUMN-NAME !
-   r ROWS-READ-LAST @ {: last:^ :}
-   last NULL-PTR = if c r ROWS-READ-FIRST ! else c last READ-COLUMN-NEXT ! then
-   c r ROWS-READ-LAST !
-   v s" c" +SQL v n +INT ;
+   rd MATCH nullable
+      none OF v col +SQL ENDOF
+      some OF
+         {: r:^ :} plan r col READ-PLACE {: n:n :} v s" c" +SQL v n +INT
+      ENDOF
+   ;MATCH ;
 
 : +KEY-COL ( ^plan ^rel ^key str -- )
    {: plan where:^ k:^ alias:str :}
@@ -1187,7 +1206,8 @@ private
    plan s o SAME-SQL {: eq:^ :}
    eq EMPTY? if false exit then
    s BINDING-ALWAYS? o BINDING-ALWAYS? and if
-      plan where eq s BINDING-SQL @ o BINDING-SQL @ +STRICT true exit
+      plan where eq s BINDING-SQL @ NULLABLE:SOME o BINDING-SQL @ NULLABLE:SOME
+      +STRICT true exit
    then
    plan NEW-SQL {: v:^ :}
    v s" (" +SQL v s +NULL-OR v o +NULL-OR v eq +REL v s" )" +SQL

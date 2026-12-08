@@ -400,9 +400,10 @@ private
 
 \ For x and each GRAPH around it between low and top, outermost first, marks
 \ what the levels up to its own read, then its variable; gives the next level.
-: +GRAPH-LEVELS ( ^plan ^graph-var n n -- n )
-   {: plan x:^ low:n top:n :}
-   x NULL-PTR = if low 1+ exit then
+: +GRAPH-LEVELS ( ^plan nullable<graph-var> n n -- n )
+   {: plan around low:n top:n :}
+   around MATCH nullable none OF low 1+ exit ENDOF some OF ENDOF ;MATCH
+   {: x:^ :}
    plan x GRAPH-VAR-UNDER @ low top RECURSE {: from:n :}
    x GRAPH-VAR-LEVEL @ {: k:n :}
    k low > k top < and 0= if from exit then

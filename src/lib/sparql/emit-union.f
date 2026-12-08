@@ -291,7 +291,7 @@ private
       group OF plan t 1- it bare PART-READ? ENDOF
       minus OF false ENDOF
       exists OF false ENDOF
-      steps OF bare b LEVEL-WALK @ NULL-PTR <> and ENDOF
+      steps OF bare b LEVEL-WALK @ NULLABLE:SOME? and ENDOF
       select OF
          plan b LEVEL-NODE @ plan it ITEM-COUNT GROUPS-BRANCHES?
          bare and
@@ -603,8 +603,8 @@ private
 \ where l compiles that walk's steps from a fresh node; else -1.
 : STEPS-START ( ^plan ^level -- n )
    {: plan l:^ :}
-   l LEVEL-WALK @ {: w:^ :}
-   w NULL-PTR = if -1 exit then
+   l LEVEL-WALK @ MATCH nullable none OF -1 exit ENDOF some OF ENDOF ;MATCH
+   {: w:^ :}
    plan TREE {: state :} l LEVEL-NODE @ {: t:n :}
    w WALK-INVERSE @ if state t NODE-C@ else state t NODE-A@ then
    plan swap FOUND-VAR ;

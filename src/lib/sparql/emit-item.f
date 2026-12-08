@@ -377,11 +377,13 @@ STRUCTURE leaf DERIVE addr
    plan group given CLOSED {: r:^ :}
    r RELATION-EMPTY? if r exit then
    plan PLAN-LEVELS @ VEC:COUNT 1- {: top:n :}
-   plan PLAN-GRAPHS @ begin
-      dup NULL-PTR <> if dup GRAPH-VAR-LEVEL @ top = else false then
-   while
-      {: x:^ :} plan r x +GRAPH-VAR x GRAPH-VAR-UNDER @
-   repeat drop r ;
+   plan PLAN-GRAPHS @ begin MATCH nullable
+      none OF r exit ENDOF
+      some OF {: x:^ :}
+         x GRAPH-VAR-LEVEL @ top <> if r exit then
+         plan r x +GRAPH-VAR x GRAPH-VAR-UNDER @
+      ENDOF
+   ;MATCH again ;
 
 \ Adds the group's BRANCH unless it is empty: own never ends where r keeps the
 \ branches it built, else r's parts go out via the work arena before it ends.
@@ -748,27 +750,36 @@ STRUCTURE leaf DERIVE addr
    picks 0= if true exit then
    plan picks t HOLDS-TERM? ;
 
+\ Binds the GRAPH's variable, where it has one, to graph t.
+: GRAPH-TERM! ( str nullable<graph-var> -- )
+   {: t:str x :}
+   x MATCH nullable none OF ENDOF some OF t swap GRAPH-VAR-TERM ! ENDOF ;MATCH ;
+
 \ Runs q in each graph a GRAPH reads, that graph active and, where its name
 \ is a variable, bound to it in the top level's branches; picks is READS?'s.
 : EACH-GRAPH ( ^plan n n [ -- ] -- )
    {: plan node:n picks:n q :}
    plan TREE node NODE-A@ {: g:n :}
    plan PLAN-GRAPH @ {: outer:str :}
-   plan PLAN-GRAPHS @ {: under:^ :}
+   plan PLAN-GRAPHS @ {: under :}
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
-   plan TREE g VARIABLE? {: var:bool :}
-   var if plan WORK-AL [type] graph-var ALLOC:NEW else NULL-PTR then {: x:^ :}
-   var if
-      g x GRAPH-VAR-NODE ! under x GRAPH-VAR-UNDER !
-      plan PLAN-LEVELS @ VEC:COUNT 1- x GRAPH-VAR-LEVEL !
-      x plan PLAN-GRAPHS !
-   then
+   plan TREE g VARIABLE? if
+      plan WORK-AL [type] graph-var ALLOC:NEW NULLABLE:SOME
+   else NULLABLE:NONE then {: x :}
+   x MATCH nullable
+      none OF ENDOF
+      some OF {: gv:^ :}
+         g gv GRAPH-VAR-NODE ! under gv GRAPH-VAR-UNDER !
+         plan PLAN-LEVELS @ VEC:COUNT 1- gv GRAPH-VAR-LEVEL !
+         x plan PLAN-GRAPHS !
+      ENDOF
+   ;MATCH
    plan PLAN-STORE @ STORE-GRAPHS @ {: firsts:^ :}
    firsts VEC:COUNT 0 ?do
       firsts i VEC:AT @ {: k:n :}
       plan g picks k READS? if
          plan k SOURCE@ SOURCE-ORIGIN @ ORIGIN-GRAPH @ {: t:str :}
-         t plan PLAN-GRAPH ! var if t x GRAPH-VAR-TERM ! then q execute
+         t plan PLAN-GRAPH ! t x GRAPH-TERM! q execute
       then
    loop
    outer plan PLAN-GRAPH ! under plan PLAN-GRAPHS !

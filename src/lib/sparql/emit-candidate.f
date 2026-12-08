@@ -103,10 +103,10 @@ private
    plan PLAN-PLACES @ {: sets:^ :}
    sets s 1+ VEC:ENSURE
    sets s VEC:AT {: set:^ :}
-   set @ NULL-PTR = if
-      plan SYNTAX-AL 0 [type] u32 VEC:NEW set !
-   then
-   set @ {: v:^ :}
+   set @ MATCH nullable
+      none OF plan SYNTAX-AL 0 [type] u32 VEC:NEW dup NULLABLE:SOME set ! ENDOF
+      some OF ENDOF
+   ;MATCH {: v:^ :}
    v k 1+ VEC:ENSURE
    v k VEC:AT ;
 

@@ -1023,10 +1023,13 @@ INSTALL-NARROW
 \ allocator, as the list outlives a region.
 : TYPE-MATCH-LIST ( ^plan -- ^VEC:vector<type-match> )
    {: plan :}
-   plan PLAN-TYPE-MATCHES @ dup NULL-PTR = if
-      drop plan PLAN-STATEMENT @ TEXTS-AL @ 0 [type] type-match VEC:NEW
-      dup plan PLAN-TYPE-MATCHES !
-   then ;
+   plan PLAN-TYPE-MATCHES @ MATCH nullable
+      none OF
+         plan PLAN-STATEMENT @ TEXTS-AL @ 0 [type] type-match VEC:NEW
+         dup NULLABLE:SOME plan PLAN-TYPE-MATCHES !
+      ENDOF
+      some OF ENDOF
+   ;MATCH ;
 
 \ Gives the triple item a node of its own, equal to the one it has.
 : OWN-NODE ( ^plan ^item -- )

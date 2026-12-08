@@ -1176,13 +1176,16 @@ STRUCTURE ranking DERIVE addr
 \ Valid until the next push.
 : UNDER-LEVEL ( ^plan -- ^level ) PLAN-LEVELS @ dup VEC:COUNT 2 - VEC:AT ;
 
-\ The walk whose pairs the level under the top compiles, else NULL-PTR;
-\ sets its start's variable.
-: STEPS-WALK ( ^plan -- ^walk )
+\ The walk whose pairs the level under the top compiles; sets its start's
+\ variable.
+: STEPS-WALK ( ^plan -- nullable<walk> )
    {: plan :}
    plan UNDER-LEVEL {: l:^ :}
-   l LEVEL-WALK @ {: w:^ :}
-   w NULL-PTR <> if plan l STEPS-START w WALK-A ! then w ;
+   l LEVEL-WALK @ {: w :}
+   w MATCH nullable
+      none OF ENDOF
+      some OF plan l STEPS-START swap WALK-A ! ENDOF
+   ;MATCH w ;
 
 \ Whether branch b binds var always to a term terms lacks, which joins it;
 \ the terms outlive the branch.
@@ -1278,11 +1281,17 @@ STRUCTURE unshared DERIVE addr FIELD var n FIELD terms ^n ;STRUCTURE
 \ roots; read by branch, it records which GROUP BY variables are apart.
 : UNION-COLUMNS ( ^plan ^item bool ^VEC:vector<binding> -- )
    {: plan it:^ rows:bool cols:^ :}
-   plan it BRANCHES-READ? if plan STEPS-WALK else NULL-PTR then {: w:^ :}
+   plan it BRANCHES-READ? if plan STEPS-WALK else NULLABLE:NONE then {: w :}
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
-   w NULL-PTR = if s" " else plan w HELD-SEED then {: t:str :}
+   w MATCH nullable
+      none OF s" " ENDOF
+      some OF plan swap HELD-SEED ENDOF
+   ;MATCH {: t:str :}
    plan it NEW-UNSHARED {: xs:^ :}
-   plan it rows true [: w NULL-PTR <> if 2dup plan w t +WALK-ROOTS then
+   plan it rows true [: w MATCH nullable
+         none OF ENDOF
+         some OF >r 2dup plan r> t +WALK-ROOTS ENDOF
+      ;MATCH
       plan it cols xs +BRANCH-OF false ;] ANY-BRANCH drop
    plan cols END-COLUMNS
    xs NULL-PTR <> if
@@ -1559,13 +1568,13 @@ STRUCTURE unshared DERIVE addr FIELD var n FIELD terms ^n ;STRUCTURE
       if plan j ITEMS-LEVEL unloop exit then
    loop -1 ;
 
-\ Adds the owner level's reach to the items where a replayed item of
-\ given shares a variable with it.
-: +OWNER-REACH ( ^plan n ^VEC:vector<item> ^VEC:vector<item> -- )
-   {: plan owner:n given:^ items:^ :}
-   owner 0< if exit then
+\ Adds the owner level's reach, its columns above, to the items where a
+\ replayed item of given shares a variable with it.
+: +OWNER-REACH ( ^plan n nullable<VEC:vector<binding>> ^VEC:vector<item>
+      ^VEC:vector<item> -- )
+   {: plan owner:n above given:^ items:^ :}
+   above MATCH nullable none OF exit ENDOF some OF ENDOF ;MATCH {: cols:^ :}
    plan PLAN-LEVELS @ owner VEC:AT {: l:^ :}
-   l LEVEL-REACH @ {: cols:^ :}
    plan given cols GIVEN-SHARES? 0= if exit then
    plan items l LEVEL-NODE @ plan TEXTS l LEVEL-REACH-NAME @ TEXT-REL cols
    false CHILD-ITEM ;
@@ -1597,12 +1606,13 @@ STRUCTURE unshared DERIVE addr FIELD var n FIELD terms ^n ;STRUCTURE
       plan g vs SELECTS-ANY? if plan items g +SELECT-READ then
    loop outer plan PLAN-GRAPH ! ;
 
-\ Level k's reach CTE of vs: the owner level's reach, the replayed given
-\ items and a read of each given sub-SELECT that SELECTS-ANY? of vs, folded
-\ as a group; its columns (none if statically empty) and name.
-: REACH-FOLD ( ^plan n n ^VEC:vector<binding>
+\ Level k's reach CTE of vs: the owner level's reach, its columns above,
+\ the replayed given items and a read of each given sub-SELECT that
+\ SELECTS-ANY? of vs, folded as a group; its columns (none if statically
+\ empty) and name.
+: REACH-FOLD ( ^plan n n nullable<VEC:vector<binding>> ^VEC:vector<binding>
       -- ^VEC:vector<binding> str )
-   {: plan k:n owner:n vs:^ :}
+   {: plan k:n owner:n above vs:^ :}
    plan PLAN-LEVELS @ k VEC:AT {: l:^ :}
    l LEVEL-GIVEN @ {: given:^ :} l LEVEL-NODE @ {: node:n :}
    plan AL 0 [type] item VEC:NEW {: items:^ :}
@@ -1610,7 +1620,7 @@ STRUCTURE unshared DERIVE addr FIELD var n FIELD terms ^n ;STRUCTURE
    items  given VEC:COUNT 1+  VEC:RESERVE
    plan AL 0 [type] n VEC:NEW {: filters:^ :}
    plan EDGE-GROUP node items filters PUSH-LEVEL
-   plan owner given items +OWNER-REACH
+   plan owner above given items +OWNER-REACH
    plan given vs items +REPLAYS
    plan items NULL-PTR filters NARROW
    items DROP-NARROWING
@@ -1629,41 +1639,46 @@ STRUCTURE unshared DERIVE addr FIELD var n FIELD terms ^n ;STRUCTURE
    plan POP-LEVEL name ;
 
 \ Sets level k's reach of vs as REACH-FOLD makes it, folding in a region of
-\ its own; its CTE and columns go to the statement's texts, which outlive it.
-: REACH-BODY ( ^plan n n ^VEC:vector<binding> -- )
-   {: plan k:n owner:n vs:^ :}
+\ its own, and answers its columns; its CTE and columns go to the
+\ statement's texts, which outlive it.
+: REACH-BODY ( ^plan n n nullable<VEC:vector<binding>> ^VEC:vector<binding>
+      -- ^VEC:vector<binding> )
+   {: plan k:n owner:n above vs:^ :}
    plan PLAN-REGION @ {: enclosing:^ :}
    plan NESTED-REGION {: rg:^ :}
    rg plan PLAN-REGION !
    plan AL {: al:^ :} plan TEXTS {: was:^ :}
    rg REGION-ALLOCATOR plan PLAN-AL ! plan PLAN-STATEMENT @ plan PLAN-TEXTS !
-   plan k owner vs REACH-FOLD {: cols:^ name:str :}
+   plan k owner above vs REACH-FOLD {: cols:^ name:str :}
    al plan PLAN-AL ! was plan PLAN-TEXTS !
    enclosing plan PLAN-REGION !
    rg END-REGION
    plan PLAN-LEVELS @ k VEC:AT {: l:^ :}
-   cols l LEVEL-REACH ! name l LEVEL-REACH-NAME ! ;
+   cols NULLABLE:SOME l LEVEL-REACH ! name l LEVEL-REACH-NAME ! cols ;
 
-\ Level k's reach is none.
-: NO-REACH ( ^plan n -- )
+\ Level k's reach is empty; answers its columns.
+: NO-REACH ( ^plan n -- ^VEC:vector<binding> )
    {: plan k:n :}
-   plan PLAN-STATEMENT @ TEXTS-AL @ 0 BINDINGS-IN
-   plan PLAN-LEVELS @ k VEC:AT LEVEL-REACH ! ;
+   plan PLAN-STATEMENT @ TEXTS-AL @ 0 BINDINGS-IN {: cols:^ :}
+   cols NULLABLE:SOME plan PLAN-LEVELS @ k VEC:AT LEVEL-REACH ! cols ;
 
-\ The one place a level's reach goes from unasked to none or made. A child
-\ group asks before NARROW, which keeps every variable a first run binds.
-: REACH ( ^plan n -- )
+\ The one place a level's reach goes from unasked to empty or made; answers
+\ its columns. A child group asks before NARROW, which keeps every variable
+\ a first run binds.
+: REACH ( ^plan n -- ^VEC:vector<binding> )
    {: plan k:n :}
    plan PLAN-LEVELS @ k VEC:AT {: l:^ :}
-   l LEVEL-REACH @ NULL-PTR <> if exit then
+   l LEVEL-REACH @ MATCH nullable none OF ENDOF some OF exit ENDOF ;MATCH
    l LEVEL-GIVEN @ {: given:^ :} l LEVEL-ITEMS @ {: items:^ :}
    given NULL-PTR = plan PLAN-OUTER @ BINDS-ANY? or
    if plan k NO-REACH exit then
    plan k OWNER {: owner:n :}
-   owner -1 > if plan owner RECURSE then
+   owner -1 > if plan owner RECURSE NULLABLE:SOME else NULLABLE:NONE then
+   {: above :}
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
    plan given items REACH-VARS {: vs:^ :}
-   vs VEC:COUNT 0= if plan k NO-REACH else plan k owner vs REACH-BODY then
+   vs VEC:COUNT 0= if plan k NO-REACH
+   else plan k owner above vs REACH-BODY then
    work mark ARENA:CUT ;
 
 : +REACH ( ^plan ^VEC:vector<item> -- )
@@ -1671,10 +1686,9 @@ STRUCTURE unshared DERIVE addr FIELD var n FIELD terms ^n ;STRUCTURE
    items VEC:COUNT 2 < if exit then
    plan items FENCED? 0= if exit then
    plan PLAN-LEVELS @ VEC:COUNT 1- {: k:n :}
-   plan k REACH
-   plan PLAN-LEVELS @ k VEC:AT {: l:^ :}
-   l LEVEL-REACH @ {: cols:^ :}
+   plan k REACH {: cols:^ :}
    cols VEC:COUNT 0= if exit then
+   plan PLAN-LEVELS @ k VEC:AT {: l:^ :}
    plan items l LEVEL-NODE @ plan TEXTS l LEVEL-REACH-NAME @ TEXT-REL cols
    false CHILD-ITEM
    items LAST-FIRST ;

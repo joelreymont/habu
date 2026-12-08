@@ -262,7 +262,7 @@ private
    plan PLAN-SCOPE !
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
    plan e FORM-OF {: f:^ :}
-   f FORM-ROOTS @ NULL-PTR <> if
+   f FORM-ROOTS @ NULLABLE:SOME? if
       plan e f WORK-VALUE nip {: b:^ m1:n :}
       b BINDING-SPREAD @ plan mark m1 DROP-FORMS
    else work mark ARENA:CUT NULL-PTR then outer plan PLAN-SCOPE ! ;

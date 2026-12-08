@@ -202,17 +202,17 @@ ENUM row-test scoped unscoped untested ;ENUM
 \ A column of a rows read, its place its position in the chain from 1, and the
 \ column first written after it there.
 STRUCTURE read-column DERIVE addr
-   FIELD next ^read-column
+   FIELD next nullable<read-column>
    FIELD name str
 ;STRUCTURE
 
 \ A read of a source with `rows`: its alias's number and the columns written
 \ under that alias, each once, in first-written order.
 STRUCTURE rows-read DERIVE addr
-   FIELD next ^rows-read  \ the plan's rows read made before it
+   FIELD next nullable<rows-read>  \ the plan's rows read made before it
    FIELD number n  \ -1 for a read under `u`, on no plan's list
-   FIELD first ^read-column
-   FIELD last ^read-column
+   FIELD first nullable<read-column>
+   FIELD last nullable<read-column>
    \ The columns as its FROM item lists them, a lasting rel.
    FIELD list ^rel
    \ Where its source's origin has a `scan`, that origin and the test its
@@ -401,7 +401,7 @@ STRUCTURE walk DERIVE addr
    FIELD operand n
    FIELD name str
    FIELD pairs ^rel  \ the steps' table
-   FIELD steps ^relation  \ the steps' relation, NULL-PTR when empty
+   FIELD steps nullable<relation>  \ the steps' relation, none when empty
    FIELD a n  \ the variable of the steps' first end
    FIELD b n  \ the variable of the steps' second end
    FIELD body ^rel  \ the steps' query, which pairs reads or names
@@ -434,7 +434,7 @@ ENUM edge DERIVE eq group minus exists steps select ;ENUM
 STRUCTURE graph-var DERIVE addr
    FIELD node n  \ the variable
    FIELD term str  \ the graph it is bound to
-   FIELD under ^graph-var  \ the one around it, else NULL-PTR
+   FIELD under nullable<graph-var>  \ the one around it
    FIELD level n  \ the index of the level whose cell holds it
 ;STRUCTURE
 
@@ -453,12 +453,12 @@ STRUCTURE level DERIVE addr
    \ A joined nested group's are its enclosing group's.
    FIELD items ^VEC:vector<item>
    FIELD filters ^VEC:vector<n>
-   FIELD walk ^walk  \ the walk whose pairs it compiles, else NULL-PTR
+   FIELD walk nullable<walk>  \ the walk whose pairs it compiles
    \ A group's: the enclosing items so far it was compiled with, else
    \ NULL-PTR.
    FIELD given ^VEC:vector<item>
-   \ Its reach's columns: NULL-PTR until asked, none for no reach.
-   FIELD reach ^VEC:vector<binding>
+   \ Its reach's columns: none until asked, empty for no reach.
+   FIELD reach nullable<VEC:vector<binding>>
    FIELD reach-name str  \ its reach's CTE
 ;STRUCTURE
 
@@ -505,8 +505,8 @@ ENUM form-kind DERIVE eq
 \ holds no SQL.
 STRUCTURE form DERIVE addr
    FIELD shape n  \ its value's store shape, GENERIC or KNOWN
-   \ A spread's part shapes, a term part's GENERIC last; else NULL-PTR.
-   FIELD roots ^VEC:vector<n>
+   \ A spread's part shapes, a term part's GENERIC last.
+   FIELD roots nullable<VEC:vector<n>>
    \ A constant's root whose `in` keeps its exact term, else SOME-ROOT
    \ where a root holds the KNOWN term, else NO-ROOT.
    FIELD held n
@@ -523,12 +523,12 @@ STRUCTURE form DERIVE addr
    FIELD spread n
    FIELD nulls bool
    \ Its operands': a call's or an IN's in args, an operator's in first and
-   \ second; NULL-PTR for none or where it stands for each of them.
-   FIELD args ^VEC:vector<^form>
-   \ An `&&`'s or `||`'s is NULL-PTR for an arm it holds no form of, which
+   \ second; none where it stands for each of them.
+   FIELD args nullable<VEC:vector<^form>>
+   \ An `&&`'s or `||`'s is none for an arm it holds no form of, which
    \ ARG-FORM and ARG-COUNT misread.
-   FIELD first ^form
-   FIELD second ^form
+   FIELD first nullable<form>
+   FIELD second nullable<form>
    FIELD kind form-kind
 ;STRUCTURE
 
@@ -536,17 +536,21 @@ STRUCTURE form DERIVE addr
 \ each of its operands.
 : ARG-FORM ( ^form n -- ^form )
    {: f:^ i:n :}
-   f FORM-ARGS @ {: fs:^ :}
-   fs NULL-PTR <> if fs i VEC:AT @ exit then
+   f FORM-ARGS @ MATCH nullable
+      none OF ENDOF
+      some OF i VEC:AT @ exit ENDOF
+   ;MATCH
    i 0= if f FORM-FIRST @ else f FORM-SECOND @ then
-   dup NULL-PTR = if drop f then ;
+   MATCH nullable none OF f ENDOF some OF ENDOF ;MATCH ;
 
 : ARG-COUNT ( ^form -- n )
    {: f:^ :}
-   f FORM-ARGS @ {: fs:^ :}
-   fs NULL-PTR <> if fs VEC:COUNT exit then
-   f FORM-FIRST @ NULL-PTR = if 0 exit then
-   f FORM-SECOND @ NULL-PTR = if 1 else 2 then ;
+   f FORM-ARGS @ MATCH nullable
+      none OF ENDOF
+      some OF VEC:COUNT exit ENDOF
+   ;MATCH
+   f FORM-FIRST @ NULLABLE:SOME? 0= if 0 exit then
+   f FORM-SECOND @ NULLABLE:SOME? if 2 else 1 then ;
 
 : LEAF? ( ^form -- bool ) FORM-TEXT @ 2 <> ;
 
@@ -585,8 +589,8 @@ STRUCTURE type-match DERIVE addr
 ;STRUCTURE
 
 \ A store's call as the statement writes it, each string a parameter;
-\ NULL-PTR until it is read.
-STRUCTURE call-read DERIVE addr FIELD rel ^rel ;STRUCTURE
+\ none until it is read.
+STRUCTURE call-read DERIVE addr FIELD rel nullable<rel> ;STRUCTURE
 
 \ The records fitting one predicate, subject, object and graph: fit-records
 \ from first to the next fit's first, or to their count for the newest fit.
@@ -620,7 +624,7 @@ STRUCTURE plan DERIVE addr
    FIELD arguments ^segs<n>
    FIELD texted ^segs<argument>  \ the parameters with a text
    FIELD strings interns  \ the string parameters' numbers by text
-   FIELD rows-reads ^rows-read  \ the newest rows read, NULL-PTR before one
+   FIELD rows-reads nullable<rows-read>  \ the newest rows read
    FIELD calls ^VEC:vector<call-read>  \ by the place in the store's calls
    \ By the place in the store's heads: its WITH name, empty until first read.
    FIELD head-names ^VEC:vector<str>
@@ -630,9 +634,9 @@ STRUCTURE plan DERIVE addr
    \ By kept place, a triple part's or GRAPH's constant: its text's place
    \ in the store's texts, their count where the store states none.
    FIELD kept ^VEC:vector<u32>
-   \ By key set, NULL-PTR until asked, then by kept place: the place of its
+   \ By key set, none until asked, then by kept place: the place of its
    \ key name among the set's members plus 1, 0 until asked.
-   FIELD places ^VEC:vector<^VEC:vector<u32>>
+   FIELD places ^VEC:vector<nullable<VEC:vector<u32>>>
    \ By node, NULL-PTR until asked: its first row + 1 in a column, 0 after it.
    FIELD firsts ^VEC:vector<u32>
    \ By a fit's p, s, o and graph mixed and masked to the count, a power of
@@ -649,7 +653,7 @@ STRUCTURE plan DERIVE addr
    FIELD frame n  \ the variables'
    FIELD graph str  \ the active graph's text, empty for the default graph
    \ The GRAPHs of a variable around the branch compiling, innermost first.
-   FIELD graphs ^graph-var
+   FIELD graphs nullable<graph-var>
    FIELD out ^rel
    \ The test node a condition's root reaches through `&&` and `||` alone, 0
    \ outside a condition.
@@ -728,9 +732,9 @@ STRUCTURE plan DERIVE addr
    \ The kept rows' `lookup` joins, NULL-PTR until a reader of a `lookup`
    \ reads a kept row.
    FIELD joined ^VEC:vector<joined>
-   \ The type constants narrowing moved into triples' rows, NULL-PTR until
-   \ the first.
-   FIELD type-matches ^VEC:vector<type-match>
+   \ The type constants narrowing moved into triples' rows, none until the
+   \ first.
+   FIELD type-matches nullable<VEC:vector<type-match>>
 ;STRUCTURE
 
 defer SQL-EXPRESSION ( ^plan n -- )
@@ -782,7 +786,7 @@ defer GROUP-SQL ( ^plan n ^VEC:vector<item> -- ^relation ^VEC:vector<n> )
 
 \ Whether a form's value is native or has a spread.
 : VALUED? ( ^form -- bool )
-   dup FORM-SHAPE @ 0< 0= swap FORM-ROOTS @ NULL-PTR <> or ;
+   dup FORM-SHAPE @ 0< 0= swap FORM-ROOTS @ NULLABLE:SOME? or ;
 
 \ Whether the list of level l's group holds no cell but its cell and picks's.
 : CELL-ALONE? ( ^plan ^level n -- bool )
@@ -843,8 +847,8 @@ defer GROUP-SQL ( ^plan n ^VEC:vector<item> -- ^relation ^VEC:vector<n> )
    1 plan PLAN-PUSHES +!
    kind l LEVEL-KIND ! node l LEVEL-NODE !
    items l LEVEL-ITEMS ! filters l LEVEL-FILTERS !
-   NULL-PTR l LEVEL-WALK ! NULL-PTR l LEVEL-GIVEN !
-   NULL-PTR l LEVEL-REACH ! s" " l LEVEL-REACH-NAME ! ;
+   NULLABLE:NONE l LEVEL-WALK ! NULL-PTR l LEVEL-GIVEN !
+   NULLABLE:NONE l LEVEL-REACH ! s" " l LEVEL-REACH-NAME ! ;
 
 : POP-LEVEL ( ^plan -- )
    {: plan :}
@@ -1081,14 +1085,21 @@ defer GROUP-SQL ( ^plan n ^VEC:vector<item> -- ^relation ^VEC:vector<n> )
    {: plan c:^ sql:^ h:n :}
    true plan c sql h CLAUSE-COL COL-READ ! ;
 
+\ Records that a strict condition of the clause reads x, where there is one.
+: +STRICT-READ ( ^plan ^clause nullable<rel> -- )
+   {: plan c:^ x :}
+   x MATCH nullable
+      none OF ENDOF
+      some OF {: r:^ :} plan c r plan r REL-HASH +CLAUSE-READ ENDOF
+   ;MATCH ;
+
 \ Adds the strict condition a, which drops a NULL of the whole of x and
-\ of y, NULL-PTR for none; they are read even when a repeats.
-: +STRICT ( ^plan ^clause ^rel ^rel ^rel -- )
-   {: plan c:^ a:^ x:^ y:^ :}
+\ of y; they are read even when a repeats.
+: +STRICT ( ^plan ^clause ^rel nullable<rel> nullable<rel> -- )
+   {: plan c:^ a:^ x y :}
    a EMPTY? if exit then
    plan c a +CONDITION
-   x NULL-PTR <> if plan c x plan x REL-HASH +CLAUSE-READ then
-   y NULL-PTR <> if plan c y plan y REL-HASH +CLAUSE-READ then ;
+   plan c x +STRICT-READ plan c y +STRICT-READ ;
 
 \ Adds the condition a of a constant or key match, which drops a NULL of
 \ the column col.

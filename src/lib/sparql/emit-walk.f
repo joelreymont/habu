@@ -322,7 +322,7 @@ private
    layer NULL-PTR <> if layer plan PLAN-OUTER ! then
    plan EDGE-STEPS t NULL-PTR NULL-PTR PUSH-LEVEL
    \ Steps from the seed are written whole: only the pairs' branches are read.
-   n w WALK-SEED @ <> if w plan TOP-LEVEL LEVEL-WALK ! then
+   n w WALK-SEED @ <> if w NULLABLE:SOME plan TOP-LEVEL LEVEL-WALK ! then
    plan g NULL-PTR CLOSED {: r:^ :}
    plan POP-LEVEL
    outer plan PLAN-OUTER !
@@ -339,7 +339,7 @@ private
    plan w a NULL-PTR STEPS-AT {: rp:^ :}
    rp RELATION-EMPTY? if
       GENERIC w WALK-START ! GENERIC w WALK-END !
-      NULL-PTR w WALK-STEPS !
+      NULLABLE:NONE w WALK-STEPS !
       plan w s" (SELECT NULL::jsonb AS a,NULL::jsonb AS b WHERE false)"
          PAIRS! exit
    then
@@ -348,7 +348,7 @@ private
    av w WALK-A !
    bs av SHAPE-OF w WALK-START ! bs bv SHAPE-OF w WALK-END !
    plan w rp ROOTS!
-   rp w WALK-STEPS !
+   rp NULLABLE:SOME w WALK-STEPS !
    plan w s" " PAIRS! w WALK-PAIRS @ w WALK-BODY ! ;
 
 \ RELABEL, the column rels made in ts.
@@ -798,7 +798,8 @@ STRUCTURE term-list DERIVE addr
    r RELATION-BINDINGS @ {: bs:^ :}
    bs bs var FIND-VAR VEC:AT {: b:^ :}
    plan b k SAME-SQL {: same:^ :}
-   plan r RELATION-WHERE @ same b BINDING-SQL @ k BINDING-SQL @ +STRICT ;
+   plan r RELATION-WHERE @ same b BINDING-SQL @ NULLABLE:SOME
+   k BINDING-SQL @ NULLABLE:SOME +STRICT ;
 
 \ Appends ` OR `-joined `EXISTS (SELECT 1 FROM ... WHERE ...)` of the
 \ triple over the NODE-RECS s leads at e, var's slot meeting k.
@@ -1051,8 +1052,8 @@ STRUCTURE term-list DERIVE addr
 \ reads: holding an, one pass's branch each.
 : WRITE-STEPS ( ^plan ^walk -- )
    {: plan w:^ :}
-   w WALK-STEPS @ {: rp:^ :}
-   rp NULL-PTR = if exit then
+   w WALK-STEPS @ MATCH nullable none OF exit ENDOF some OF ENDOF ;MATCH
+   {: rp:^ :}
    w WALK-BODY @ {: v:^ :}
    rp RELATION-BRANCHES @ {: b:^ :}
    v s" (" +SQL
@@ -1080,33 +1081,47 @@ STRUCTURE term-list DERIVE addr
    all if v w WALK-PAIRS @ +REL v s"  AS p" +TEXT exit then
    v plan w s" s" WALK-CTE-NAME +SQL v s"  AS s" +SQL ;
 
-\ Appends, after UNION ALL where written, the seeds joined by c to r's pairs:
-\ each branch's where r keeps a union not written whole over fused sources.
-: +FIRST-ARMS ( ^plan ^walk ^rel ^relation ^rel bool -- )
-   {: plan w:^ v:^ r:^ c:^ written:bool :}
-   r NULL-PTR <> w WALK-ONCE @ 0= and if
-      r RELATION-BRANCHES @ {: b:^ :}
-      b NULL-PTR <> if
-         b BRANCHES-ITEM @ {: u:^ :}
-         \ A union written whole joins its fused sources once; one left
-         \ unjoined, a rooted walk's, splits like its steps.
-         u NULL-PTR <> b BRANCHES-COLUMNS @ NULL-PTR = and
-         if plan u FUSES? else false then 0= if
-            plan b [: swap 0<> written or >r >r
-               plan w v r> c r> RECURSE false ;] ANY-OF drop exit
+\ Appends, after UNION ALL where written, the seeds joined by c to the steps'
+\ pairs: each branch's where they keep a union not written whole over fused
+\ sources.
+: +FIRST-ARMS ( ^plan ^walk ^rel nullable<relation> ^rel bool -- )
+   {: plan w:^ v:^ steps c:^ written:bool :}
+   steps MATCH nullable
+      none OF ENDOF
+      some OF {: r:^ :}
+         w WALK-ONCE @ 0= if
+            r RELATION-BRANCHES @ {: b:^ :}
+            b NULL-PTR <> if
+               b BRANCHES-ITEM @ {: u:^ :}
+               \ A union written whole joins its fused sources once; one left
+               \ unjoined, a rooted walk's, splits like its steps.
+               u NULL-PTR <> b BRANCHES-COLUMNS @ NULL-PTR = and
+               if plan u FUSES? else false then 0= if
+                  plan b [: swap 0<> written or >r >r
+                     plan w v r> NULLABLE:SOME c r> RECURSE false ;]
+                  ANY-OF drop exit
+               then
+            then
          then
-      then
-   then
+      ENDOF
+   ;MATCH
    written if v s"  UNION ALL " +SQL then
    plan w v false +FIRST-HEAD
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
-   r w WALK-STEPS @ = {: top:bool :}
-   top if w WALK-PAIRS @ else plan WORK-AL NEW-TRANSIENT NEW-REL then {: p:^ :}
-   top 0= if
-      p s" (" +SQL 0 r plan w p +PAIRS p s" )" +TEXT
-   then
-   w WALK-ONCE @ 0= r NULL-PTR <> and if r RELATION-TABLE @ STR:LEN 0=
-   else false then {: lateral:bool :}
+   \ Only the walk's own steps may be none, so none reads its pairs.
+   steps MATCH nullable
+      none OF w WALK-PAIRS @ false ENDOF
+      some OF {: sr:^ :}
+         w WALK-STEPS @ MATCH nullable none OF false ENDOF some OF sr = ENDOF
+         ;MATCH {: top:bool :}
+         top if w WALK-PAIRS @ else plan WORK-AL NEW-TRANSIENT NEW-REL then
+         {: q:^ :}
+         top 0= if
+            q s" (" +SQL 0 sr plan w q +PAIRS q s" )" +TEXT
+         then
+         q w WALK-ONCE @ 0= if sr RELATION-TABLE @ STR:LEN 0= else false then
+      ENDOF
+   ;MATCH {: p:^ lateral:bool :}
    v p lateral 0= c +STEP
    work mark ARENA:CUT ;
 
@@ -1165,13 +1180,14 @@ STRUCTURE term-list DERIVE addr
    {: plan node:n b:^ form:n seen:^ cols:^ list:^ cond:^ first:bool :}
    plan TREE node VARIABLE? 0= if
       plan b plan node CONSTANT-VALUE SAME-SQL {: eq:^ :}
-      plan cond eq b BINDING-SQL @ NULL-PTR +STRICT exit
+      plan cond eq b BINDING-SQL @ NULLABLE:SOME NULLABLE:NONE +STRICT exit
    then
    plan node VAR {: var:n :}
    seen var FIND-VAR {: k:n :}
    k -1 > if
       seen k VEC:AT {: s:^ :} plan s b SAME-SQL {: eq:^ :}
-      plan cond eq s BINDING-SQL @ b BINDING-SQL @ +STRICT exit
+      plan cond eq s BINDING-SQL @ NULLABLE:SOME b BINDING-SQL @ NULLABLE:SOME
+      +STRICT exit
    then
    b seen COPY-BINDING var seen LAST BINDING-VAR !
    cols var form plan PLAN-EMPTY @ s" " BIND

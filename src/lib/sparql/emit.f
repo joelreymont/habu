@@ -456,20 +456,28 @@ private
    bytes calls / BUILT-LIMITS *
    bytes calls mod BUILT-LIMITS * calls / + ;
 
-\ Writes each rows read's columns into its list as `u.<col> AS c<n>`, n the
+\ Writes the columns from the first into v as `u.<col> AS c<n>`, n the
 \ place, `, ` between two and a space after; none leaves `(SELECT FROM`, valid.
-: FILL-READ-LISTS ( ^plan -- )
-   PLAN-ROWS-READS @ begin dup NULL-PTR <> while
-      dup ROWS-READ-LIST @ {: v:^ :}
-      1 over ROWS-READ-FIRST @ begin dup NULL-PTR <> while
-         {: n:n c:^ :}
+: FILL-READ-LIST ( ^rel nullable<read-column> -- )
+   {: v:^ first :} 1 first begin MATCH nullable
+      none OF drop exit ENDOF
+      some OF {: n:n c:^ :}
          v s" u." +SQL v c READ-COLUMN-NAME @ +SQL v s"  AS c" +SQL v n +INT
-         c READ-COLUMN-NEXT @ {: next:^ :}
-         v next NULL-PTR = if s"  " else s" , " then +SQL
+         c READ-COLUMN-NEXT @ {: next :}
+         v next NULLABLE:SOME? if s" , " else s"  " then +SQL
          n 1+ next
-      repeat 2drop
-      ROWS-READ-NEXT @
-   repeat drop ;
+      ENDOF
+   ;MATCH again ;
+
+\ Writes each rows read's columns into its list.
+: FILL-READ-LISTS ( ^plan -- )
+   PLAN-ROWS-READS @ begin MATCH nullable
+      none OF exit ENDOF
+      some OF {: r:^ :}
+         r ROWS-READ-LIST @ r ROWS-READ-FIRST @ FILL-READ-LIST
+         r ROWS-READ-NEXT @
+      ENDOF
+   ;MATCH again ;
 
 \ 1 + K of the alias `tK` a text starts with, 0 where none starts it.
 : ALIAS-HEAD ( str -- n ) ALIAS-PREFIX drop 1+ ;
@@ -607,7 +615,7 @@ private
    al nodes [type] u16 VEC:NEW plan PLAN-NUMBERS !
    al nodes [type] u16 VEC:NEW plan PLAN-KEPT-PLACES !
    al 0 [type] u32 VEC:NEW plan PLAN-KEPT !
-   al 0 [type] ^VEC:vector<u32> VEC:NEW plan PLAN-PLACES !
+   al 0 [type] nullable<VEC:vector<u32>> VEC:NEW plan PLAN-PLACES !
    al 16 [type] u32 VEC:NEW plan PLAN-HEADS-OF-FITS !
    al 0 [type] fit VEC:NEW plan PLAN-FITS !
    al 0 [type] u32 VEC:NEW plan PLAN-FIT-RECORDS !
@@ -633,7 +641,7 @@ private
    al 0 [type] u8 VEC:NEW plan PLAN-KNOWN-TEXT !
    plan PLAN-STRINGS {: strings:^ :}
    strings state SYNTAX-ARENA @ 16 MAP:HASH-KEY INTERNS-INIT
-   NULL-PTR plan PLAN-ROWS-READS !
+   NULLABLE:NONE plan PLAN-ROWS-READS !
    al store STORE-CALLS @ VEC:COUNT [type] call-read VEC:NEW plan PLAN-CALLS !
    al store STORE-HEADS @ VEC:COUNT [type] str VEC:NEW plan PLAN-HEAD-NAMES !
    al [type] condition ALLOC:NEW {: no:^ :}
@@ -654,7 +662,7 @@ private
    al 0 [type] level VEC:NEW plan PLAN-LEVELS !  -1 plan PLAN-WHOLE !
    NULL-PTR plan PLAN-LOWER !
    NULL-PTR plan PLAN-COLLECTED !
-   NULL-PTR plan PLAN-GRAPHS !
+   NULLABLE:NONE plan PLAN-GRAPHS !
    plan STATEMENT {: t:^ :}
    plan FILL-READ-LISTS
    plan PLAN-CTES @ {: ctes:^ :}  ctes CTES-FIRST @ {: first :}
