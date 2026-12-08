@@ -60,7 +60,7 @@ private
 \ DECL-EVENT's commit and inside the dictionary owner's savepoint: a reject
 \ truncates every accessor.
 \ The armed families in arm order: a MUTUAL arms each of its members.
-PTR-VARIABLE SM-ARMED-P
+TABLE-BASE SM-ARMED-P
 SCRATCH-VARIABLE SM-ARMED-CAP
 variable SM-ARMED-N   0 SM-ARMED-N !
 

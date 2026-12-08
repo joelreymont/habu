@@ -2,8 +2,9 @@
 
 \ checker.f reads the store through CWIN-STATE; this package only installs it.
 package CHECKER-CALLS
+EXPORT POINTER-STORAGE:TABLE-BASE
 
-PTR-VARIABLE STATE  variable STATE-N  variable STATE-CAP
+TABLE-BASE STATE  variable STATE-N  variable STATE-CAP
 
 EXPORT CHECK:CWIN-STATE
 \ The owner can record calls before this checked header is loaded. Transfer

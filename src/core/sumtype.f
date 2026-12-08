@@ -27,6 +27,8 @@ EXPORT TFAM:DRV-TAG
 EXPORT TFAM:INIT-FIELD?
 EXPORT TFAM:INIT-NARROW-FIELD?
 EXPORT TFAM:INIT-RECORD?
+EXPORT POINTER-STORAGE:PERSISTED-TABLE-BASE
+EXPORT POINTER-STORAGE:TABLE-BASE
 EXPORT TFAM:LAY-ADD
 EXPORT TFAM:LAY-N
 EXPORT TFAM:MEMBER-SYM!
@@ -190,7 +192,7 @@ create PARAM-USES TFAM-DECL-PARAM-COUNT cells allot
 create PARAM-FIELD-OS TFAM-DECL-PARAM-COUNT cells allot
 create PARAM-FIELD-US TFAM-DECL-PARAM-COUNT cells allot
 \ The names of the fields that set parameters, then the open field's name.
-PTR-VARIABLE FIELD-NAMES-P
+TABLE-BASE FIELD-NAMES-P
 SCRATCH-VARIABLE FIELD-NAMES-CAP   \ FIELD-NAMES-P's room, in cells
 variable FIELD-NAMES-U             \ bytes the parameters' fields take
 variable OPEN-FIELD-O
@@ -366,7 +368,7 @@ EXPORT POINTER-STORAGE:PTR-TABLE-BASE
 \ Keep names already parsed so a later duplicate still rejects when an earlier
 \ missing type prevented a record.
 PTR-TABLE-BASE TDECL-SEEN-A
-PTR-VARIABLE TDECL-SEEN-U
+TABLE-BASE TDECL-SEEN-U
 SCRATCH-VARIABLE TDECL-SEEN-A-CAP
 SCRATCH-VARIABLE TDECL-SEEN-U-CAP
 variable TDECL-SEEN-N
@@ -401,7 +403,7 @@ PTR-VARIABLE TDA-A   variable TDA-U   \ copy of the token TDECL-THROW or TDECL-A
 variable TDECL-CODE                 \ the code TDW and TDF explain (0 = none armed)
 variable TDECL-CUR-FAM              \ family id being declared (-1 outside a body)
 \ A collected body, its tokens one blank apart.
-PTR-VARIABLE TDECL-BUF-P
+TABLE-BASE TDECL-BUF-P
 SCRATCH-VARIABLE TDECL-BUF-CAP   \ in cells
 variable TDECL-U
 : TDECL-BUF ( -- ^u8 ) TDECL-BUF-P @ ;
@@ -532,7 +534,7 @@ variable TDECL-FAM-REG   \ family id the LAST successful NEWTYPE or DEFTYPE regi
 
 \ One entry per token copied into TDECL-BUF: its offset there and the address it
 \ was copied from.
-PTR-VARIABLE TDECL-TOK-OFF
+TABLE-BASE TDECL-TOK-OFF
 PTR-TABLE-BASE TDECL-TOK-SRC
 SCRATCH-VARIABLE TDECL-TOK-OFF-CAP
 SCRATCH-VARIABLE TDECL-TOK-SRC-CAP
@@ -848,7 +850,7 @@ defer TDECL-NAME-PREFLIGHT-XT ( str -- )
 \ between this level's arguments.
 \ A push may move this scratch, TDV-QUOT-SCR or TDV-PAY-SCR to a new
 \ mapping, so a reader holds indices into each across a push, never an address.
-PTR-VARIABLE TDV-ARG-P   SCRATCH-VARIABLE TDV-ARG-CAP
+TABLE-BASE TDV-ARG-P   SCRATCH-VARIABLE TDV-ARG-CAP
 variable TDV-ARG-N
 : TDV-ARG-SCR ( -- ^n ) TDV-ARG-P @ ;
 
@@ -918,7 +920,7 @@ defer TDV-ELEM-XT ( str -- n nominal )   \ forward ref for the ELEM<->ARGS<->QUO
 \ schema roots per side, after every element's own argument roots, so each
 \ SCH-ROW range stays contiguous. Without a `|` clause the rin and rout rows
 \ are empty and no return clause is stored; an explicit clause pins both.
-PTR-VARIABLE TDV-QUOT-P   SCRATCH-VARIABLE TDV-QUOT-CAP
+TABLE-BASE TDV-QUOT-P   SCRATCH-VARIABLE TDV-QUOT-CAP
 : TDV-QUOT-SCR ( -- ^n ) TDV-QUOT-P @ ;
 : TDV-QUOT+ ( n -- ) {: node:n :}
    TDV-QUOT-P TDV-QUOT-CAP TDV-QUOT-N @ 1 + 1 ARENA-ENTRIES-ENSURE
@@ -1246,7 +1248,7 @@ PTR-VARIABLE TDV-NA    variable TDV-NU
 \ schema-root pool while the element parses, so element nodes collect here and
 \ land as one contiguous block after every argument root (TDECL-VARIANT-FINISH).
 \ Variants never nest, so one scratch suffices.
-PTR-VARIABLE TDV-PAY-P   SCRATCH-VARIABLE TDV-PAY-CAP
+TABLE-BASE TDV-PAY-P   SCRATCH-VARIABLE TDV-PAY-CAP
 variable TDV-PAY-N
 : TDV-PAY-SCR ( -- ^n ) TDV-PAY-P @ ;
 : TDV-PAY+ ( n -- ) {: node:n :}
@@ -1589,7 +1591,7 @@ EXPORT PROVIDED-XT:ITEM-RUN
    [: TDECL-CAPACITY-PREFLIGHT-MISSING ;] is TDECL-CAPACITY-PREFLIGHT-XT ;
 TDECL-PREFLIGHT-DEFAULTS
 
-PTR-VARIABLE TDGEN-P
+TABLE-BASE TDGEN-P
 SCRATCH-VARIABLE TDGEN-CAP        \ TDGEN-P's room, in cells
 variable TDGEN-U
 : TDGEN-BUF ( -- ^u8 ) TDGEN-P @ ;
@@ -1621,8 +1623,8 @@ TDPLAN-BYTE-MAX TDPLAN-REC / constant TDPLAN-ENTRY-MAX
 8 constant TDPLAN-VARIANT-NAME
 create TDPLAN-BOOT TDPLAN-CAP-INIT allot
 create TDPLAN-ENTRY-BOOT TDPLAN-ENTRY-CAP-INIT TDPLAN-REC * allot
-PERSISTED-PTR-VARIABLE TDPLAN-P       TDPLAN-BOOT TDPLAN-P !
-PERSISTED-PTR-VARIABLE TDPLAN-ENTRY-P   TDPLAN-ENTRY-BOOT TDPLAN-ENTRY-P !
+PERSISTED-TABLE-BASE TDPLAN-P       TDPLAN-BOOT TDPLAN-P !
+PERSISTED-TABLE-BASE TDPLAN-ENTRY-P   TDPLAN-ENTRY-BOOT TDPLAN-ENTRY-P !
 variable TDPLAN-CAP         TDPLAN-CAP-INIT TDPLAN-CAP !
 variable TDPLAN-ENTRY-CAP     TDPLAN-ENTRY-CAP-INIT TDPLAN-ENTRY-CAP !
 variable TDPLAN-U

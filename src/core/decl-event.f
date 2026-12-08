@@ -68,7 +68,7 @@ E-DEV-OPAQUE-PACKAGE DECL-REJECT:EXPLAIN
 8 constant DEV-CAP-INIT           \ small seed; grows geometrically (doubles) on demand
 variable DEV-CAP-V   DEV-CAP-INIT DEV-CAP-V !
 create DEV-A-BOOT   DEV-CAP-INIT DEV-REC * allot
-PERSISTED-PTR-VARIABLE DEV-A-P    DEV-A-BOOT DEV-A-P !
+PERSISTED-TABLE-BASE DEV-A-P    DEV-A-BOOT DEV-A-P !
 : DEV-BASE ( -- ^n ) DEV-A-P @ ;
 
 variable DEV-N        \ events logged by the open declaration

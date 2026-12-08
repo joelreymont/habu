@@ -63,11 +63,11 @@ PTR-VARIABLE NAME-A   variable NAME-U   \ a wrap's name as written
 4 constant M.CLOSE
 5 constant M.OPAQUE
 6 constant MEM-REC
-PTR-U8-TABLE-VARIABLE MEM-NAMES
+PTR-TABLE-BASE MEM-NAMES
 SCRATCH-VARIABLE MEM-NAMES-CAP
-PTR-U8-TABLE-VARIABLE MEM-PTEES
+PTR-TABLE-BASE MEM-PTEES
 SCRATCH-VARIABLE MEM-PTEES-CAP
-PTR-VARIABLE MEM-P
+TABLE-BASE MEM-P
 SCRATCH-VARIABLE MEM-CAP              \ in records
 variable MEM-N                        \ members of the open declaration
 0 MEM-N !
@@ -107,7 +107,7 @@ variable MEM-LAST                     \ members of the declaration last ended
 : MEM-LISTED? ( n -- bool )
    MEM-OF {: i:n :}  i 0 < IF NO EXIT THEN  i MEM-LISTED@ ;
 
-PTR-VARIABLE SD-ARGS
+TABLE-BASE SD-ARGS
 SCRATCH-VARIABLE SD-ARGS-CAP          \ in entries
 variable SD-ARG-N
 

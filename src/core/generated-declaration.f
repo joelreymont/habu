@@ -528,7 +528,7 @@ PTR-VARIABLE MISS-A   variable MISS-U     \ the first span left to the run, kept
 variable MISS-WHY                         \ its deferral cause, a DW- code
 \ A replay's field names, each after its count cell: one structure member's, or
 \ one variant's, since a front end's SEEN-CLEAR.
-PTR-VARIABLE SEEN-P
+TABLE-BASE SEEN-P
 SCRATCH-VARIABLE SEEN-CAP                 \ SEEN-P's room, in cells
 : SEEN ( -- ^u8 ) SEEN-P @ ;
 : SEEN-LEN ( n -- ^n ) SEEN-P @ + ;       \ the count cell at byte offset n
