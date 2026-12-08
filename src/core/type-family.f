@@ -3210,6 +3210,23 @@ variable STOW-FAM
    STOW-FAM @ 3 TFAM-SLOTS!
    STOW-FAM @ STOW-FAM @ FAM-BYTES TFAM-BYTES! ;
 
+\ `nullable<a>`: one cell, the address of an `a` (some) or zero (none), so
+\ zero-filled storage reads as none. Built in, so every file may name it.
+: REGISTER-NULLABLE ( -- )
+   s" " CHECKER-PACKAGE-PUBLIC s" nullable" 1 TK-SUM TFAM-DECL {: fam:n :}
+   fam TL-NICHE TFAM-LAYOUT!
+   SUMV-N @ {: vstart:n :}
+   TYPE-FIELD:COUNT {: fstart:n :}
+   fam s" none" 0 0 0 0 SUMV-ADD drop
+   fam s" some" 1 0 0 0 SUMV-ADD {: some:n :}
+   fam some s" value"
+      0 SCHEMA-PARAM SCHEMA-PTR SCHEMA-ROOT+
+      0 1 0 CELL CELL PF-FLAGS-NONE PF-ADD
+   PF-COMMIT
+   fam vstart 2 TFAM-VAR-RANGE!
+   fam fstart 1 TFAM-FLD-RANGE!
+   fam 1 TFAM-SLOTS! ;
+
 REGISTER-READ-VIEW
 REGISTER-MUT-VIEW
 REGISTER-INIT
@@ -3220,6 +3237,7 @@ REGISTER-EFFECT-TYPE
 REGISTER-RECORDS
 REGISTER-STOW
 REGISTER-ROOT
+REGISTER-NULLABLE
 
 \ --- type entries. Inside a build each family a file declares gets a record,
 \ its type entry, named `pkg:tail` (a global's `tail`) in the program's types
