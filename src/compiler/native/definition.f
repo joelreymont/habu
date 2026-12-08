@@ -130,6 +130,12 @@ public
 
 private
 
+EXPORT CHECK:MULTI-ERR?
+\ A multi-error run, whose reader catches E-COMP-RECOVERY and reads on.
+: RECOVERING? ( -- bool )
+   MULTI-ERR?
+   data-base NCOMP-DISPATCH:RECOVER-CELL + @ 0<> and ;
+
 \ A rejected clause is reported as CHECK:DEFINITION reports a rejected body: the
 \ checker's reason, then its reject status, which the run names the
 \ definition under. The clause is named by the caller, from its open unit.
@@ -159,21 +165,23 @@ public
    DOES--FRAME-INPUT:START DOES-FRAME:MOVE
    M-DOES @ {: cut:n :}
    M-SRC @ cut DOES-SPAN - >str CHECK-PARENT
-   TRUSTED? if drop else -1 <> if E-COMP-VERDICT throw then then
+   drop
    \ The clause's scan clears the checker's recovery flag, so keep the head's.
    RECOVERY-USED? M-HEAD-RECOVERY !
    DOES--FRAME-INPUT:HEAD DOES-FRAME:MOVE ;
 
-\ The `does>` clause, named for a rejection by the unit's name. The checker's
-\ token ordinal first steps past the `does>` keyword between the two bodies.
-: CHECK-DOES-CLAUSE ( str -- n )
-   {: ns:str :}
+\ The `does>` clause of the unit ns after head verdict n; ADVANCE steps past `does>`. In a
+\ recovering load a clause rejected with a record answers 0, so the definer is reported once.
+: CHECK-DOES-CLAUSE ( n str -- n )
+   {: head:n ns:str :}
+   TRUSTED? 0= head -1 <> and if head exit then
    ADVANCE
    M-DOES @ {: cut:n :}
    M-SRC @ cut +  M-SRC-U @ cut -  >str {: c:str :}
    c CLOSER-ARM
    c  M-DOES-SIG @ M-DOES-SIG-U @ >str
    CHECKER-OWNER:DOES-CHECK {: v:n eff:n :}
+   RECOVERING? v 0 = v 1 = or and if v ns CHECKER-OWNER:DOES-REPORT drop 0 exit then
    v ns CLAUSE-CK
    CHECK-DOES-DIN-CELLS 0 <  CHECK-DOES-DOUT-CELLS 0 <  or if E-COMP-ARITY throw then
    eff DOES-FRAME:CLAUSE
@@ -193,21 +201,14 @@ private
 
 EXPORT CHECK:CHECKER-RETRACT-RECORDS
 EXPORT CHECK:CHECKER-RECORDS-END
-EXPORT CHECK:MULTI-ERR?
-\ A multi-error run whose reader recovers from E-COMP-RECOVERY: that reader
-\ sets RECOVER-CELL around the compile it calls (layout.f). Under any other
-\ reader a rejection is E-COMP-VERDICT.
-: RECOVERING? ( -- bool )
-   MULTI-ERR?
-   data-base NCOMP-DISPATCH:RECOVER-CELL + @ 0<> and ;
 
 public
 
-\ A recovering reader takes E-COMP-RECOVERY for a rejected or uncheckable body
-\ without does>, a recovery-record binding, or a rejected TRUSTED: signature.
+\ A recovering reader takes E-COMP-RECOVERY for a rejected or uncheckable body,
+\ a recovery-record binding, or a rejected TRUSTED: signature.
 : VERDICT-CK ( -- )
-   TRUSTED? 0= if M-VERDICT @ -1 <> if
-      M-DOES @ 0= M-VERDICT @ 0 = M-VERDICT @ 1 = or and if
+   TRUSTED? 0= M-DOES @ 0<> or if M-VERDICT @ -1 <> if
+      M-VERDICT @ 0 = M-VERDICT @ 1 = or if
          RECOVERING? if E-COMP-RECOVERY throw then
       then
       E-COMP-VERDICT throw

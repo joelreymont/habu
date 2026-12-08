@@ -120,6 +120,19 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
    s" error[E-INPUT-UNDERFLOW]" path GE-EXPECT-ERR-HAS
    s" (needs 1, has 0)" path GE-EXPECT-ERR-HAS ;
 
+\ A rejected does> definer, TRUSTED: too, is one record and a count of 1 and is not published;
+\ its caller is withheld with no record, and the load reads on to publish what follows.
+: DEFINER-ONCE ( -- )
+   s" test/program-diagnostic-definer.f" {: path:str :}
+   path RUN-LOAD
+   path GE-EXPECT-OK
+   GT-OUT$ S\" 1\n0\n0\n1\n0\n0\n1\n5\n1\n1\n1\n0\n0\n1\nok\n" STR:= 0= if s" definer counts" GE-FAIL then
+   RECORDS 4 <> if s" definer reports" GE-FAIL then
+   s" program-diagnostic-definer.f:14:22" path GE-EXPECT-ERR-HAS
+   s" error[E-MISMATCH]: the `does>` clause of DQ4" path GE-EXPECT-ERR-HAS
+   s" program-diagnostic-definer.f:32:23" path GE-EXPECT-ERR-HAS
+   s" error[E-MISMATCH]: the `does>` clause of TD" path GE-EXPECT-ERR-HAS ;
+
 \ A computed 0 that a top-level call throws stops its text with one record at
 \ the call: the line after it never runs and hb exits 85. A literal 0 there is
 \ rejected before the line runs.
@@ -446,6 +459,7 @@ create NEED-PATH PATH-CAP allot
    s" = evaluated: : MEA1 ( n -- n ) drop ;" s" test/program-diagnostic-me.f" GE-EXPECT-ERR-HAS
    s" test/native-multi-error-recovery.f" s" native-multi-error-recovery.f:24:18" DIAGNOSTIC
    s" error[E-MISMATCH]: `c@` takes ^u8; the stack holds n" s" test/native-multi-error-recovery.f" GE-EXPECT-ERR-HAS
+   DEFINER-ONCE
    s" test/program-diagnostic-one-cell.f" s" program-diagnostic-one-cell.f:19:25" DIAGNOSTIC
    s" error[E-MISMATCH]: `t` in `AP`'s effect is one cell; `pr` is 2 cells" s" test/program-diagnostic-one-cell.f" GE-EXPECT-ERR-HAS
    s" error[E-MISMATCH]: `t` in `D`'s effect is one cell; `pr` is 2 cells" s" test/program-diagnostic-one-cell.f" GE-EXPECT-ERR-HAS

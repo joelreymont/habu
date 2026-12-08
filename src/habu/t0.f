@@ -3045,8 +3045,8 @@ variable FIXED-ENTRY
 \ read. T0's observer keeps the verdict the scan reached, and lays the tape the walk reads (THE
 \ TAPE): each token the scan reports, as it reports it, and at the scan's
 \ end each token's event, which the checker answers only then.
-\ A does> definer is scanned twice: its head (CHECK-DOES-HEAD) from the
-\ definition's start, then its clause (CHECK-DOES-CLAUSE) from M-DOES. The
+\ A does> definer's head (CHECK-DOES-HEAD) is scanned from the definition's
+\ start, its clause (CHECK-DOES-CLAUSE) from M-DOES. The
 \ clause's ordinals go on from the head's, one past for the `does>` between
 \ them, which the checker files nothing for, and
 \ its token offsets count from the clause's start; the clause's scan first lays
@@ -3169,11 +3169,11 @@ EXPORT CHECKER-TAPE:TAPE-INSTALL
    [: ON-SCAN ;] [: ON-TOKEN ;] [: ON-DONE ;]
    TAPE-INSTALL ;
 
-\ A does> clause is named for a rejection by the definition's name.
+\ A does> clause is named for a rejection by the definition's name. A multi-error
+\ check answers -1 for a head it rejects, so the head's scan verdict decides.
 : CHECK-UNIT ( -- n )
    M-DOES @ 0<> if
-      CHECK-DOES-HEAD
-      NAME$ CHECK-DOES-CLAUSE exit
+      CHECK-DOES-HEAD  SCAN-VERDICT @ NAME$ CHECK-DOES-CLAUSE exit
    then
    CHECK-SOURCE ;
 
