@@ -151,9 +151,9 @@ private
    {: seen :}
    newest begin dup NULL-PTR <> while
       {: t:^ :}
-      t TABLE-SLOTS {: slots :}
-      t INTERN-TABLE-MASK @ 1+ 0 ?do
-         slots i INTERN-SLOT LE:U32@ {: node:n :}
+      t INTERN-TABLE-INDEXES @ {: slots:^ :}
+      slots VEC:COUNT 0 ?do
+         slots i VEC:AT @ {: node:n :}
          seen node 3 rshift + {: at :}
          at c@ 1 node 7 and lshift or >U8 at c!
       loop

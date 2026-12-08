@@ -26,7 +26,6 @@ require src/lib/arena.f
 require src/lib/vector.f
 require src/lib/string.f
 require src/lib/entropy.f
-require src/lib/le.f
 require src/lib/siphash.f
 require src/lib/reason.f
 require src/lib/utf8-scalar.f
@@ -212,11 +211,10 @@ STRUCTURE iri DERIVE addr
    FIELD flags n
 ;STRUCTURE
 
-\ A table's record is followed by its slots, linearly probed: slot i is a
-\ four-byte node index, 0 for none, then its key's eight-byte hash.
 STRUCTURE intern-table DERIVE addr
    FIELD older ^intern-table
-   FIELD mask n
+   FIELD indexes ^VEC:vector<u32>  \ the node indexes, by FIRST-SLOT
+   FIELD hashes ^VEC:vector<n>  \ each index's key's hash, in its slot
    FIELD count n  \ the entries it holds
 ;STRUCTURE
 
@@ -637,32 +635,31 @@ STRUCTURE syntax DERIVE addr
    state kind ADD-NODE {: index:n :}
    state index text TEXT! index ;
 
-12 constant INTERN-BYTES
+\ Hash h's first slot, its low bits, in a linearly probed table: a power of
+\ two slots, 0 in an empty one, at most half of them full.
+: FIRST-SLOT ( ^VEC:vector<u32> n -- n ) swap VEC:COUNT 1- and ;
 
-\ Slot n of the interns slots at the address.
-: INTERN-SLOT ( ^u8 n -- ^u8 )
-   INTERN-BYTES * + ;
+: NEXT-SLOT ( ^VEC:vector<u32> n -- n ) 1+ FIRST-SLOT ;
 
-CAST: >TABLE ( ^u8 -- ^intern-table )
-
-: TABLE-SLOTS ( ^intern-table -- ^u8 )
-   BYTE-VIEW [type] intern-table width>n + ;
+\ The table's first empty slot from hash h's.
+: EMPTY-SLOT ( ^VEC:vector<u32> n -- n )
+   {: slots:^ h:n :}
+   slots h FIRST-SLOT
+   begin slots over VEC:AT @ 0<> while slots swap NEXT-SLOT repeat ;
 
 \ The node index in the table under the hash that the quotation finds
 \ equal, 0 for none.
 : PROBE ( ^intern-table n [ n -- bool ] -- n )
    {: t:^ hash:n same :}
-   t TABLE-SLOTS {: slots :}
-   t INTERN-TABLE-MASK @ {: mask:n :}
-   hash mask and begin
-      slots over INTERN-SLOT dup LE:U32@ dup 0<> if
-         {: at:n slot index:n :}
-         slot 4 + LE:U64@ hash = if
-            index same execute if index exit then
-         then
-         at 1+ mask and true
-      else 2drop false then
-   while repeat drop 0 ;
+   t INTERN-TABLE-INDEXES @ {: slots:^ :}
+   t INTERN-TABLE-HASHES @ {: hashes:^ :}
+   slots hash FIRST-SLOT begin slots over VEC:AT @ dup 0<> while
+      {: j:n index:n :}
+      hashes j VEC:AT @ hash = if
+         index same execute if index exit then
+      then
+      slots j NEXT-SLOT
+   repeat drop drop 0 ;
 
 \ The node index under the hash that the quotation finds equal, 0 for none.
 : INTERNED ( ^interns n [ n -- bool ] -- n )
@@ -676,28 +673,26 @@ CAST: >TABLE ( ^u8 -- ^intern-table )
 \ Puts node index n under the hash in the table, which has an empty slot.
 : PLACE ( ^intern-table n n -- )
    {: t:^ hash:n index:n :}
-   t TABLE-SLOTS {: slots :}
-   t INTERN-TABLE-MASK @ {: mask:n :}
-   hash mask and begin
-      slots over INTERN-SLOT LE:U32@ 0<>
-   while 1+ mask and repeat
-   slots swap INTERN-SLOT {: at :}
-   index at LE:U32!  hash at 4 + LE:U64!
+   t INTERN-TABLE-INDEXES @ {: slots:^ :}
+   slots hash EMPTY-SLOT {: j:n :}
+   index >U32 slots j VEC:AT !  hash t INTERN-TABLE-HASHES @ j VEC:AT !
    1 t INTERN-TABLE-COUNT +! ;
 
 : FULL? ( ^intern-table -- bool )
-   {: t:^ :} t INTERN-TABLE-COUNT @ 2 * t INTERN-TABLE-MASK @ 1+ >= ;
+   {: t:^ :}
+   t INTERN-TABLE-COUNT @ 2 * t INTERN-TABLE-INDEXES @ VEC:COUNT >= ;
 
 \ A new newest table.
 : ADD-TABLE ( ^interns -- ^intern-table )
    {: interns:^ :}
    0 interns INTERNS-NEWEST @ begin dup NULL-PTR <> while
       {: total:n t:^ :}
-      total t INTERN-TABLE-MASK @ 1+ +  t INTERN-TABLE-OLDER @
+      total t INTERN-TABLE-INDEXES @ VEC:COUNT +  t INTERN-TABLE-OLDER @
    repeat drop 16 max {: size:n :}
-   interns INTERNS-ARENA @ [type] intern-table width>n size INTERN-BYTES * +
-      ARENA:ALLOC drop >TABLE {: t:^ :}
-   size 1- t INTERN-TABLE-MASK !
+   interns INTERNS-ARENA @ ARENA:ALLOCATOR {: al:^ :}
+   al [type] intern-table ALLOC:NEW {: t:^ :}
+   al size [type] u32 VEC:NEW t INTERN-TABLE-INDEXES !
+   al size [type] n VEC:NEW t INTERN-TABLE-HASHES !
    interns INTERNS-NEWEST @ t INTERN-TABLE-OLDER !
    t interns INTERNS-NEWEST ! t ;
 

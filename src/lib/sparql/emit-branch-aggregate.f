@@ -34,7 +34,6 @@
 
 require src/lib/map.f
 require src/lib/hashmap.f
-require src/lib/le.f
 require src/lib/siphash.f
 require src/lib/sparql/store.f
 require src/lib/sparql/syntax.f
@@ -492,14 +491,13 @@ STRUCTURE group DERIVE addr
    FIELD last ^term
 ;STRUCTURE
 
-\ Groups and terms, never moved; firsts and rests, slots 4-byte entries
-\ each, hold 0 for none, else a group's number or a term's number plus 1.
+\ Groups and terms, never moved; firsts holds group numbers, rests term
+\ numbers plus 1.
 STRUCTURE grouping DERIVE addr
    FIELD groups ^VEC:vector<group>
    FIELD terms ^VEC:vector<term>
-   FIELD slots n  \ a power of two
-   FIELD firsts ^u8  \ by the first condition's digest
-   FIELD rests ^u8  \ by the term's group and digest
+   FIELD firsts ^VEC:vector<u32>  \ by the first condition's digest
+   FIELD rests ^VEC:vector<u32>  \ by the term's group and digest
    FIELD cols ^VEC:vector<binding>
    FIELD aggregate ^aggregate  \ NULL-PTR for the WHERE's
    FIELD texts ^texts  \ of the kept firsts and rests
@@ -529,18 +527,8 @@ STRUCTURE grouping DERIVE addr
    al 0 [type] term VEC:NEW {: ts:^ :} ts n VEC:RESERVE
    ts g GROUPING-TERMS !
    1 begin dup n 1+ 2 * < while 2 * repeat {: size:n :}
-   size g GROUPING-SLOTS !
-   al size 4 * ALLOC:BYTES drop g GROUPING-FIRSTS !
-   al size 4 * ALLOC:BYTES drop g GROUPING-RESTS ! g ;
-
-\ The entry a probe of g's firsts or rests for h starts at.
-: HOME-SLOT ( ^grouping n -- n ) HM:HASH64 swap GROUPING-SLOTS @ 1- and ;
-
-: SLOT-AFTER ( ^grouping n -- n ) 1+ swap GROUPING-SLOTS @ 1- and ;
-
-: ENTRY@ ( ^u8 n -- n ) 4 * + LE:U32@ ;
-
-: ENTRY! ( n ^u8 n -- ) 4 * + LE:U32! ;
+   al size [type] u32 VEC:NEW g GROUPING-FIRSTS !
+   al size [type] u32 VEC:NEW g GROUPING-RESTS ! g ;
 
 \ A new group of first condition e, of digest h, kept in g's texts,
 \ recorded in slot j.
@@ -549,7 +537,7 @@ STRUCTURE grouping DERIVE addr
    g GROUPING-GROUPS @ {: gs:^ :} gs VEC:COUNT {: x:n :}
    gs VEC:PUSH {: y:^ :} h y GROUP-DIGEST !
    g GROUPING-TEXTS @ e CONDITION-SQL @ COPY-REL y GROUP-FIRST !
-   x g GROUPING-FIRSTS @ j ENTRY! x ;
+   x >U32 g GROUPING-FIRSTS @ j VEC:AT ! x ;
 
 \ Whether group y's first condition is e.
 : FIRST-IS? ( ^plan ^group ^condition -- bool )
@@ -562,13 +550,13 @@ STRUCTURE grouping DERIVE addr
    {: plan g:^ c:^ :}
    c CLAUSE-CONDITIONS @ VEC:COUNT 0= if 0 exit then
    c 1 CONDITION-OF {: e:^ :} g GROUPING-GROUPS @ {: gs:^ :}
-   e CONDITION-DIGEST @ {: h:n :}
-   g h HOME-SLOT begin {: j:n :}
-      g GROUPING-FIRSTS @ j ENTRY@ {: x:n :}
+   e CONDITION-DIGEST @ {: h:n :} g GROUPING-FIRSTS @ {: slots:^ :}
+   slots h HM:HASH64 FIRST-SLOT begin {: j:n :}
+      slots j VEC:AT @ {: x:n :}
       x 0= if g e h j NEW-GROUP exit then
       gs x VEC:AT {: y:^ :}
       y GROUP-DIGEST @ h = if plan y e FIRST-IS? if x exit then then
-      g j SLOT-AFTER
+      slots j NEXT-SLOT
    again ;
 
 \ Appends group y's first condition to v, between before and after.
@@ -585,7 +573,7 @@ STRUCTURE grouping DERIVE addr
    g GROUPING-TEXTS @ r COPY-REL t TERM-REST ! 1 t TERM-COUNT !
    g GROUPING-GROUPS @ x VEC:AT {: y:^ :} y GROUP-LAST @ {: z:^ :}
    z NULL-PTR = if t y GROUP-TERMS ! else t z TERM-NEXT ! then
-   t y GROUP-LAST ! k 1+ g GROUPING-RESTS @ j ENTRY! ;
+   t y GROUP-LAST ! k 1+ >U32 g GROUPING-RESTS @ j VEC:AT ! ;
 
 \ Whether t is group x's term of digest h and rest r.
 : SAME-REST? ( ^plan ^term n n ^rel -- bool )
@@ -597,12 +585,13 @@ STRUCTURE grouping DERIVE addr
 : +REST-COUNT ( ^plan ^grouping n ^rel -- )
    {: plan g:^ x:n r:^ :}
    plan r REL-HASH {: h:n :} g GROUPING-TERMS @ {: ts:^ :}
-   g h x xor HOME-SLOT begin {: j:n :}
-      g GROUPING-RESTS @ j ENTRY@ {: k:n :}
+   g GROUPING-RESTS @ {: slots:^ :}
+   slots h x xor HM:HASH64 FIRST-SLOT begin {: j:n :}
+      slots j VEC:AT @ {: k:n :}
       k 0= if g x h r j FRESH-TERM exit then
       ts k 1- VEC:AT {: t:^ :}
       plan t x h r SAME-REST? if 1 t TERM-COUNT +! exit then
-      g j SLOT-AFTER
+      slots j NEXT-SLOT
    again ;
 
 \ Counts leaf f in its group, but where its WHERE holds false: in its plain

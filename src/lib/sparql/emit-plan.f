@@ -25,7 +25,6 @@ require src/lib/sparql/statement.f
 require src/lib/sparql/region.f
 require src/lib/sparql/write.f
 require src/lib/hashmap.f
-require src/lib/le.f
 
 package SPARQL
 private
@@ -142,23 +141,17 @@ STRUCTURE col DERIVE addr
    FIELD read bool  \ a strict condition of the clause drops a NULL of it
 ;STRUCTURE
 
-\ Entry numbers by digest in four-byte slots (0 empty), linearly probed,
-\ at most half full; none to SCAN-MOST.
-STRUCTURE digests DERIVE addr
-   FIELD table ^u8
-   FIELD slots n  \ a power of two, else 0
-;STRUCTURE
-
 \ digest: sql's REL-HASH, or OWN-DIGEST's for one equal to no other.
 STRUCTURE condition DERIVE addr FIELD sql ^rel  FIELD digest n ;STRUCTURE
 
-\ A WHERE or ON.
+\ A WHERE or ON. An index holds entry numbers, from 1, by digest, and is
+\ NULL-PTR to SCAN-MOST entries.
 STRUCTURE clause DERIVE addr
    FIELD conditions ^VEC:vector<condition>  \ oldest first
-   FIELD index digests  \ its conditions'
+   FIELD index ^VEC:vector<u32>  \ its conditions'
    \ The columns it reads or tests, oldest first, each once.
    FIELD cols ^VEC:vector<col>
-   FIELD col-index digests
+   FIELD col-index ^VEC:vector<u32>
    FIELD needs n  \ its cols with need
    FIELD al ^ALLOC:allocator  \ of it, its conditions and its columns
 ;STRUCTURE
@@ -756,22 +749,18 @@ defer GROUP-SQL ( ^plan n ^VEC:vector<item> -- ^relation ^VEC:vector<n> )
    al 0 [type] col VEC:NEW c CLAUSE-COLS !
    al c CLAUSE-AL ! c ;
 
-\ A copy of the vector in the allocator, its elements w bytes each.
+\ A copy of the vector in the allocator.
 : COPY-VEC ( ^ALLOC:allocator ^VEC:vector<t> width<t>
       -- ^VEC:vector<t> )
    {: al:^ v:^ w :}
-   al v VEC:COUNT w VEC:NEW {: c:^ :}
-   v VEC:COUNT 0 ?do
-      v i VEC:AT BYTE-VIEW c i VEC:AT BYTE-VIEW w width>n BYTE-COPY
-   loop c ;
+   v VEC:COUNT {: k:n :}
+   al k w VEC:NEW {: c:^ :} k 0= if c exit then
+   v 0 VEC:AT BYTE-VIEW c 0 VEC:AT BYTE-VIEW k w width>n * BYTE-COPY c ;
 
-\ d's table a copy in the allocator of x's, where x has one.
-: COPY-DIGESTS ( ^ALLOC:allocator ^digests ^digests -- )
-   {: al:^ x:^ d:^ :}
-   x DIGESTS-SLOTS @ 4 * {: bytes:n :}
-   bytes 0= if exit then
-   al bytes ALLOC:BYTES drop {: t:^ :}
-   x DIGESTS-TABLE @ t bytes BYTE-COPY t d DIGESTS-TABLE ! ;
+\ A copy of the index in the allocator, NULL-PTR of none.
+: COPY-INDEX ( ^ALLOC:allocator ^VEC:vector<u32> -- ^VEC:vector<u32> )
+   {: al:^ x:^ :}
+   x NULL-PTR = if x exit then al x [type] u32 COPY-VEC ;
 
 \ A copy of the clause in the allocator.
 : COPY-CLAUSE ( ^ALLOC:allocator ^clause -- ^clause )
@@ -781,8 +770,8 @@ defer GROUP-SQL ( ^plan n ^VEC:vector<item> -- ^relation ^VEC:vector<n> )
    al c CLAUSE-CONDITIONS @ [type] condition COPY-VEC
    d CLAUSE-CONDITIONS !
    al c CLAUSE-COLS @ [type] col COPY-VEC d CLAUSE-COLS !
-   al c CLAUSE-INDEX d CLAUSE-INDEX COPY-DIGESTS
-   al c CLAUSE-COL-INDEX d CLAUSE-COL-INDEX COPY-DIGESTS
+   al c CLAUSE-INDEX @ COPY-INDEX d CLAUSE-INDEX !
+   al c CLAUSE-COL-INDEX @ COPY-INDEX d CLAUSE-COL-INDEX !
    al d CLAUSE-AL ! d ;
 
 : NEW-CLAUSE ( ^plan -- ^clause ) dup AL CLAUSE-IN ;
@@ -811,49 +800,36 @@ defer GROUP-SQL ( ^plan n ^VEC:vector<item> -- ^relation ^VEC:vector<n> )
 \ does.
 32 constant SCAN-MOST
 
-\ The first slot for digest h: its low bits, each digest being a SipHash
-\ or a mixed address.
-: FIRST-SLOT ( ^digests n -- n ) swap DIGESTS-SLOTS @ 1- and ;
+\ Puts entry k, whose digest is h, in the index.
+: INDEX-ENTRY ( ^VEC:vector<u32> n n -- )
+   {: x:^ k:n h:n :} k >U32 x x h EMPTY-SLOT VEC:AT ! ;
 
-\ The slot after slot j of the index.
-: NEXT-SLOT ( ^digests n -- n ) 1+ swap DIGESTS-SLOTS @ 1- and ;
-
-: SLOT ( ^digests n -- ^u8 ) 4 * swap DIGESTS-TABLE @ + ;
-
-\ The entry number slot j of the index holds, 0 for none.
-: INDEXED@ ( ^digests n -- n ) SLOT LE:U32@ ;
-
-\ Puts entry k, whose digest is h, in the index's first free slot from h's.
-: INDEX-ENTRY ( ^digests n n -- )
-   {: x:^ k:n h:n :}
-   x h FIRST-SLOT
-   begin x over INDEXED@ 0<> while x swap NEXT-SLOT repeat
-   x swap SLOT k swap LE:U32! ;
-
-\ Indexes entries 1 to k anew in a table of al; digest answers entry j's digest.
-: REINDEX ( ^digests ^ALLOC:allocator n [ n -- n ] -- )
-   {: x:^ al:^ k:n digest :}
-   al x DIGESTS-TABLE @ ALLOC:FREE
+\ Replaces the cell's index by one of al that holds entries 1 to k; digest
+\ answers entry j's digest, a SipHash or a mixed address.
+: REINDEX ( ^^VEC:vector<u32> ^ALLOC:allocator n [ n -- n ] -- )
+   {: cell:^ al:^ k:n digest :}
+   cell @ VEC:DELETE
    1 begin dup k 2 * <= while 2 * repeat {: size:n :}
-   al size 4 * ALLOC:BYTES drop x DIGESTS-TABLE !
-   size x DIGESTS-SLOTS !
+   al size [type] u32 VEC:NEW {: x:^ :} x cell !
    k 1+ 1 ?do x i i digest execute INDEX-ENTRY loop ;
 
-\ Indexes entry k, the newest, whose digest is h, in a table of al.
-: +INDEXED ( ^digests ^ALLOC:allocator n n [ n -- n ] -- )
-   {: x:^ al:^ k:n h:n digest :}
+\ Indexes entry k, the newest, whose digest is h, in the cell's index, of al.
+: +INDEXED ( ^^VEC:vector<u32> ^ALLOC:allocator n n [ n -- n ] -- )
+   {: cell:^ al:^ k:n h:n digest :}
    k SCAN-MOST <= if exit then
-   k 2 * x DIGESTS-SLOTS @ > if x al k digest REINDEX exit then
+   cell @ {: x:^ :}
+   x NULL-PTR = if true else k 2 * x VEC:COUNT > then
+   if cell al k digest REINDEX exit then
    x k h INDEX-ENTRY ;
 
 \ An entry of 1 to k with digest h that same answers true for, else 0;
-\ the index holds them unless it is empty.
-: FIND-ENTRY ( ^digests n n [ n -- bool ] -- n )
+\ the index, where there is one, holds them.
+: FIND-ENTRY ( ^VEC:vector<u32> n n [ n -- bool ] -- n )
    {: x:^ k:n h:n same :}
-   x DIGESTS-SLOTS @ 0= if
+   x NULL-PTR = if
       k 1+ 1 ?do i same execute if i unloop exit then loop 0 exit
    then
-   x h FIRST-SLOT begin x over INDEXED@ dup 0<> while
+   x h FIRST-SLOT begin x over VEC:AT @ dup 0<> while
       {: e:n :} e same execute if drop e exit then
       x swap NEXT-SLOT
    repeat drop drop 0 ;
@@ -878,7 +854,7 @@ defer GROUP-SQL ( ^plan n ^VEC:vector<item> -- ^relation ^VEC:vector<n> )
 \ text.
 : WRITES? ( ^plan ^clause ^rel n -- bool )
    {: plan c:^ a:^ h:n :}
-   c CLAUSE-INDEX c CLAUSE-CONDITIONS @ VEC:COUNT h
+   c CLAUSE-INDEX @ c CLAUSE-CONDITIONS @ VEC:COUNT h
    [: plan c rot a h CONDITION= ;] FIND-ENTRY 0<> ;
 
 \ The digest of a condition equal to no other: its text's address, mixed.
@@ -918,7 +894,7 @@ defer GROUP-SQL ( ^plan n ^VEC:vector<item> -- ^relation ^VEC:vector<n> )
 \ NULL-PTR.
 : FIND-COL ( ^plan ^clause ^rel n -- ^col )
    {: plan c:^ sql:^ h:n :}
-   c CLAUSE-COL-INDEX c CLAUSE-COLS @ VEC:COUNT h
+   c CLAUSE-COL-INDEX @ c CLAUSE-COLS @ VEC:COUNT h
    [: plan c rot COL-OF sql h COL-WRITES? ;] FIND-ENTRY {: k:n :}
    k 0= if NULL-PTR exit then c k COL-OF ;
 
