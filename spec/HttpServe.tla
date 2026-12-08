@@ -41,10 +41,13 @@
 (* catch: an open that throws ends the body through its finally. A wake    *)
 (* posted to an open queue stays pending until a wait of the task takes    *)
 (* it; one posted to a task whose queue is not open is dropped. A wait for *)
-(* a request (idle) or for more of one (reading) reads STOPPING? first and *)
-(* ends the body when it is true; else it parks until bytes, a peer close, *)
-(* its deadline or a wake, and a wake sends it back to the read. A         *)
-(* handler's own waits may take the wake.                                  *)
+(* a request (idle) reads STOPPING? first: once it is true the wait        *)
+(* lingers, parked until bytes, a peer close or the linger's end, and      *)
+(* takes a wake without leaving. Else, and in a wait for more of a request *)
+(* (reading), which reads no STOPPING?, it parks until bytes, a peer       *)
+(* close, its deadline or a wake, and a wake sends it back to the read. A  *)
+(* handler's own waits may take the wake. An answer that reads STOPPING?  *)
+(* true before its send closes the connection.                             *)
 (*                                                                         *)
 (* STOP moves running to stopping, wakes the waker and kills the listener  *)
 (* (halts it and joins it), walks LIVE waking each record's task's queue   *)
@@ -88,8 +91,9 @@ Linked == InBody \cup {"ended"}
 (* STOP halted its task; took: no, held by a taker, or closed by it;       *)
 (* starved: its task did not start; tdone: its thread ended; visits: its   *)
 (* connects; queue: its task's queue is open; pend: a wake is pending on   *)
-(* it; wstep: a wait's step, its STOPPING? read to come, read false, or    *)
-(* parked.                                                                 *)
+(* it; wstep: a wait's step, its check to come (a wait for a request reads *)
+(* STOPPING? there), checked, parked, or lingering once STOPPING? read     *)
+(* true.                                                                   *)
 VARIABLES run, runs, fail, lis, lstep, lhalt, bound, wake,
           LIVE, ENDED, batch, reap, stop, cur, snap, started, left, killed,
           woke, conn, serve, live, closes, joins, frees, recs, halt, took,
@@ -461,10 +465,11 @@ Serving(c, s) ==
     /\ conn[c] = "serving"
     /\ serve[c] \in s
 
-(* A wait for a request or for more of one pauses only once parked.        *)
-Paused(c) == serve[c] \in Reads => wstep[c] = "parked"
+(* A wait for a request or for more of one pauses only once parked or      *)
+(* lingering.                                                              *)
+Paused(c) == serve[c] \in Reads => wstep[c] \in {"parked", "linger"}
 
-(* Every move starts a wait afresh, at its STOPPING? read.                 *)
+(* Every move starts a wait afresh, at its check.                          *)
 Moves(c, s) ==
     /\ serve' = [serve EXCEPT ![c] = s]
     /\ wstep' = [wstep EXCEPT ![c] = "check"]
@@ -520,13 +525,15 @@ RunThrows(c) ==
     /\ UNCHANGED <<mainV, lisV, listV, stopV, serve, live, closes, joins,
                    frees, recs, halt, took, starved, tdone, visits, qV>>
 
-(* A wait reads STOPPING? first: true ends the body, the request unserved; *)
-(* the task may be descheduled between a false read and its park.          *)
+(* A wait for a request reads STOPPING? first, and true parks it to linger *)
+(* for the request's first byte; the task may be descheduled between a     *)
+(* false read, or a wait for more of a request, and its park.              *)
 Check(c) ==
     /\ Serving(c, Reads)
     /\ wstep[c] = "check"
-    /\ IF run = "stopping" THEN End(c)
-       ELSE Step(c, "read") /\ UNCHANGED pend
+    /\ Step(c, IF run = "stopping" /\ serve[c] = "idle"
+                THEN "linger" ELSE "read")
+    /\ UNCHANGED pend
 
 Park(c) ==
     /\ Serving(c, Reads)
@@ -534,13 +541,14 @@ Park(c) ==
     /\ Step(c, "parked")
     /\ UNCHANGED pend
 
-(* A wake ends the wait, which reads STOPPING? again.                      *)
+(* A wake ends the wait, which starts again at its check; a lingering one  *)
+(* waits on.                                                               *)
 Rouse(c) ==
     /\ Serving(c, Reads)
-    /\ wstep[c] = "parked"
+    /\ wstep[c] \in {"parked", "linger"}
     /\ pend[c]
     /\ pend' = [pend EXCEPT ![c] = FALSE]
-    /\ Step(c, "check")
+    /\ Step(c, IF wstep[c] = "linger" THEN "linger" ELSE "check")
 
 (* A handler's own AIO wait takes the wake.                                *)
 TakeWake(c) ==
@@ -554,7 +562,7 @@ TakeWake(c) ==
 (* Bytes begin a request, or complete the one being read.                  *)
 Bytes(c) ==
     /\ Serving(c, Reads)
-    /\ wstep[c] = "parked"
+    /\ wstep[c] \in {"parked", "linger"}
     /\ Moves(c, IF serve[c] = "idle" THEN "reading" ELSE "handling")
 
 PeerCloses(c) ==
@@ -562,7 +570,8 @@ PeerCloses(c) ==
     /\ Paused(c)
     /\ End(c)
 
-(* The idle time, the head or body deadline, or the linger.                *)
+(* The idle time, the head or body deadline, the end of a wait's linger    *)
+(* for a request, or the end of the linger after an answer.                *)
 Deadline(c) ==
     /\ Serving(c, Waits)
     /\ Paused(c)
@@ -576,9 +585,11 @@ WaitThrows(c) ==
     /\ End(c)
 
 (* keep-open waits for the next request; answered lingers, then closes.    *)
+(* An answer that reads STOPPING? true is never keep-open (ANSWER).       *)
 Returns(c) ==
     /\ Serving(c, {"handling"})
-    /\ \E s \in {"idle", "lingering"} : Moves(c, s)
+    /\ \E s \in IF run = "stopping" THEN {"lingering"} ELSE {"idle", "lingering"} :
+           Moves(c, s)
 
 Throws(c) ==
     /\ Serving(c, {"handling"})
@@ -721,7 +732,7 @@ TypeOK ==
     /\ visits \in [Clients -> 0..Visits]
     /\ queue \in [Clients -> BOOLEAN]
     /\ pend \in [Clients -> BOOLEAN]
-    /\ wstep \in [Clients -> {"check", "read", "parked"}]
+    /\ wstep \in [Clients -> {"check", "read", "parked", "linger"}]
 
 (* Each socket is closed at most once; one a task serves untaken is open;  *)
 (* a reaped record's socket is closed unless its taker still holds it.     *)
@@ -778,10 +789,11 @@ NoAcceptAfterStop ==
         conn[c] = "pending" /\ conn'[c] \in {"accepted", "reaped"}
             => snap = -1]_vars
 
-(* A task parked in a wait after STOP's walk woke it has a wake pending.   *)
+(* A task parked in a wait for a request after STOP's walk woke it has a   *)
+(* wake pending, which starts its linger.                                  *)
 NoLostWake ==
     \A c \in Clients :
-        c \in woke /\ Serving(c, Reads) /\ wstep[c] = "parked" => pend[c]
+        c \in woke /\ Serving(c, {"idle"}) /\ wstep[c] = "parked" => pend[c]
 
 (* The kill count is the tasks still in their body when STOP counts.       *)
 KillCount ==

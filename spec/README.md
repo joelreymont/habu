@@ -1173,9 +1173,12 @@ gives its record back too. The body stores the record, then opens the task's
 queue inside its catch, so an open that throws ends the body through its
 finally. A wake posted to an open queue stays pending until a wait of the task
 takes it, and one posted to a task whose queue is not open is dropped. A wait
-for a request or for more of one reads STOPPING? first and ends the body when
-it is true; else it parks until bytes, a peer close, its deadline or a wake,
-and a wake sends it back to the read. The spec splits the read from the park,
+for a request (idle) reads STOPPING? first: once it is true the wait lingers,
+parked until bytes, a peer close or the linger's end, and takes a wake without
+leaving. Else, and in a wait for more of a request (reading), which reads no
+STOPPING?, it parks until bytes, a peer close, its deadline or a wake, and a
+wake sends it back to the read. An answer that reads STOPPING? true before its
+send closes the connection. The spec splits the read from the park,
 so a task may be descheduled between them, and lets a handler's own waits take
 the wake. STOP moves to stopping, wakes the waker and kills the listener,
 walks LIVE waking each record's task's queue, reads the count of started
@@ -1209,9 +1212,9 @@ pause, since JOIN waits on a semaphore a halt does not end. It leaves out the
 hint a leaving task gives STOP, whose wait re-checks the counts, so a lost
 hint would only make it wait to its bound; and what a taker does with the
 socket beyond closing it. The bounds are two clients, each connecting at most
-twice, and two STARTs, so one START follows a STOP: 1,051,218 distinct states
-in 6 min 41 s with four workers. HttpServePassed.cfg, where systemd passed the
-listening socket, is 1,046,296 distinct states in 3 min 47 s with four workers.
+twice, and two STARTs, so one START follows a STOP: 1,145,118 distinct states
+in 4 min 30 s with four workers. HttpServePassed.cfg, where systemd passed the
+listening socket, is 1,140,292 distinct states in 4 min 31 s with four workers.
 
 Check it from the repository root:
 

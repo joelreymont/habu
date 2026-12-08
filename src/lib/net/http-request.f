@@ -13,9 +13,9 @@
 \ passed takes the bytes then queued as the late budget against that deadline:
 \ every later fill reads at most what is left of it, however late it comes. The
 \ request is late once nothing is readable or the budget is spent.
-\ STOP. A fill reads STOPPING? first and after every wait, which STOP's wake
-\ ends: once a stop is raised the request ends unserved (CLOSED), however far
-\ off its deadline, past the parse of at most one window (IN-CAP).
+\ STOP. A fill reads on through a stop: STOP's wake ends a wait, which then
+\ waits again, so a request begun is read to its deadlines, and one still
+\ unread at STOP's bound is killed with its task.
 require src/lib/net/http-arena.f
 require src/lib/string.f
 require src/lib/string-option.f
@@ -40,14 +40,13 @@ private
       head-too-large OF false ENDOF
       body-too-large OF false ENDOF
       unsupported OF false ENDOF
-      ended OF false ENDOF
       late OF false ENDOF
       broken OF false ENDOF
    ;MATCH ;
 
 
-\ The status a rejected request is answered with; a result nothing answers
-\ (the peer left, or the connection failed) has no status.
+\ The status a rejected request is answered with; a result nothing answers (the
+\ deadline passed, or the connection failed) has no status.
 : REJECTION-STATUS ( parse-result -- n )
    MATCH parse-result
       complete OF 0 ENDOF
@@ -55,13 +54,12 @@ private
       head-too-large OF 431 ENDOF
       body-too-large OF 413 ENDOF
       unsupported OF 501 ENDOF
-      ended OF 0 ENDOF
       late OF 0 ENDOF
       broken OF 0 ENDOF
    ;MATCH ;
 
 
-ENUM fill-outcome filled ended late broken stopped ;ENUM
+ENUM fill-outcome filled ended late broken ;ENUM
 
 CAST: BLEN>N ( NUM:byte-len -- n )
 
@@ -85,7 +83,6 @@ CAST: BLEN>N ( NUM:byte-len -- n )
 : TOO-MUCH-HEAD ( -- parse-result ) construct parse-result head-too-large ;
 : TOO-MUCH-BODY ( -- parse-result ) construct parse-result body-too-large ;
 : NOT-SUPPORTED ( -- parse-result ) construct parse-result unsupported ;
-: CLOSED ( -- parse-result )      construct parse-result ended ;
 : TOO-LATE ( -- parse-result )    construct parse-result late ;
 : FAULTED ( -- parse-result )     construct parse-result broken ;
 
@@ -123,8 +120,7 @@ SCRATCH-VARIABLE RUN                \ the run's tag, read and written atomically
 public
 
 \ True once a stop has been asked for, which is when a handler that took its
-\ connection over is to end the protocol it speaks there and return, and when a
-\ read of a request ends that request unserved (FILL).
+\ connection over is to end the protocol it speaks there and return.
 : STOPPING? ( -- bool )
    RUN@ construct run stopping RUN-EQ ;
 
@@ -222,13 +218,11 @@ private
       failed OF drop false ENDOF
    ;MATCH ;
 
-\ Waits until the peer speaks, the deadline passes or a stop is raised, whose
-\ wake ends the wait, reading STOPPING? after each wait: a wait that ends
-\ readable after a stop takes no late budget.
+\ Waits until the peer speaks or the deadline passes; a wait STOP's wake ends
+\ waits again.
 : WAIT-FILL ( TCP4:connection ^conn n -- fill-outcome ) {: conn:TCP4:connection rec:^conn deadline:n :}
    begin
       conn deadline WAIT-READABLE-WAKE
-      STOPPING? if drop construct fill-outcome stopped exit then
       dup 0= mono-ns deadline >= and if drop construct fill-outcome late exit then
    until
    mono-ns deadline >= if
@@ -247,7 +241,6 @@ private
 \ Its deadlines and late budget: the file's header.
 : FILL ( TCP4:connection ^conn n -- fill-outcome ) {: conn:TCP4:connection rec:^conn deadline:n :}
    rec IN-U@ IN-CAP >= if E-CAPACITY throw then
-   STOPPING? if construct fill-outcome stopped exit then
    mono-ns deadline >= if conn rec deadline WAIT-FILL exit then
    conn rec READ-SPAN TCP4:TRY-READ
    MATCH TCP4:try-read-result
@@ -717,20 +710,17 @@ private
       ended OF false ENDOF
       late OF false ENDOF
       broken OF false ENDOF
-      stopped OF false ENDOF
    ;MATCH ;
 
 
 \ What a transfer that did not deliver bytes means inside a request: a peer that
-\ ends the stream partway has sent a request the grammar cannot complete; a
-\ stop ends it unanswered.
+\ ends the stream partway has sent a request the grammar cannot complete.
 : OUTCOME>RESULT ( fill-outcome -- parse-result )
    MATCH fill-outcome
       filled OF OK ENDOF
       ended OF BAD ENDOF
       late OF TOO-LATE ENDOF
       broken OF FAULTED ENDOF
-      stopped OF CLOSED ENDOF
    ;MATCH ;
 
 
@@ -1085,7 +1075,7 @@ public
 \ request's own handler, and every later ask returns the same bytes.
 \ A read that does not complete throws out of the handler, and the request is
 \ answered with that read's rejection (413, 400) whatever the handler set, or not
-\ at all when the peer left, the deadline passed or a stop was raised. Asked from another task it
+\ at all when the deadline passed or the connection failed. Asked from another task it
 \ is E-HANDLE; after the handler or its TAKE-OVER, E-STATE. A body the handler
 \ never asked for closes the connection after the answer.
 : BODY$ ( request -- str )
@@ -1094,10 +1084,8 @@ public
    rec SLOT-BODY$ ;
 
 
-\ The status the request is answered with because its body read did not
-\ complete: 413 or 400; 0 when the read completed or was never asked for, or
-\ when nothing is answered (the peer left, the deadline passed or a stop was
-\ raised).
+\ The status a body read that did not complete answers with, 413 or 400; 0 when it
+\ completed or was never asked for, or the deadline passed or the connection failed.
 : BODY-REJECTION ( request -- n )
    CONN-OF-REQUEST CONN-READ-RESULT @ REJECTION-STATUS ;
 

@@ -69,6 +69,7 @@ package HTTP
 : HTTP-TEST:LISTEN-FD ( -- fd ) LISTENER@ TCP4:LISTENER-FD ;
 : HTTP-TEST:ACCEPTING? ( -- bool ) ACCEPTING @ 0<> ;
 : HTTP-TEST:STOP-GRACE! ( n -- ) STOP-GRACE-MS ! ;
+: HTTP-TEST:REQUEST-LINGER! ( n -- ) REQUEST-LINGER-MS ! ;
 : HTTP-TEST:STOP-GRACE ( -- n ) STOP-GRACE-MS @ ;
 \ Tasks that have left since START, the listener among them.
 : HTTP-TEST:LEFT ( -- n ) LEFT-COUNT atomic@ ;
@@ -726,10 +727,11 @@ variable EXIT-HANDLE-CODE
 
 
 $2710 constant DEFAULT-GRACE-MS   \ a fresh load's stop grace
+$C8 constant DEFAULT-REQUEST-LINGER-MS   \ a fresh load's request linger
 $12C constant SHORT-GRACE-MS      \ the grace of a case that waits it out
 
 
-\ Only for a stop whose one live connection is the handler it kills: any other
+\ Only for a stop whose one live connection is the task it kills: any other
 \ task run late would be killed too.
 : SHORT-GRACE ( -- )
    SHORT-GRACE-MS HTTP-TEST:STOP-GRACE! ;
@@ -739,6 +741,12 @@ $12C constant SHORT-GRACE-MS      \ the grace of a case that waits it out
 
 : DEFAULT-GRACE ( -- )
    DEFAULT-GRACE-MS HTTP-TEST:STOP-GRACE! ;
+
+: FAR-REQUEST-LINGER ( -- )
+   FAR-MS HTTP-TEST:REQUEST-LINGER! ;
+
+: DEFAULT-REQUEST-LINGER ( -- )
+   DEFAULT-REQUEST-LINGER-MS HTTP-TEST:REQUEST-LINGER! ;
 
 
 : DROP-OPENER-RESULT ( result<n,n> -- )
@@ -2511,9 +2519,11 @@ variable V6-TARGET
    RAW-OPEN {: part:TCP4:connection :}
    part STALLED-HEAD RAW-SEND
    [: HTTP-TEST:HEAD-TAKEN STALLED-HEAD STR:LEN = ;] TEST-WAIT:POLL
+   SHORT-GRACE
    HTTP:STOP
-   s" a stop ends a head read its stalled peer holds" T-LABEL
-   HTTP:KILLED-TASKS 0 T=
+   DEFAULT-GRACE
+   s" a stop waits to its bound for a head its stalled peer holds, then kills its reader" T-LABEL
+   HTTP:KILLED-TASKS 1 T=
    HTTP:RUNNING? TFALSE
    part CLOSED-WITHIN? TTRUE
    part TCP4:CLOSE DROP-TCP-STATUS
@@ -2521,8 +2531,9 @@ variable V6-TARGET
 
 
 \ Timeout and STOP can interrupt an allocated body. A fresh request is served
-\ after timeout; a stop ends a body read and a head read its stalled peer holds
-\ at once, its deadline far off; a fresh server serves after STOP.
+\ after timeout; a stop waits to its bound for a body read and a head read its
+\ stalled peer holds, their deadlines far off, and kills each reader; a fresh
+\ server serves after STOP.
 : LARGE-INTERRUPTED-CASES ( -- )
    1000 HTTP:BODY-TIMEOUT!
    LOOPBACK 0 FAR-MS SERVE-ON
@@ -2538,9 +2549,11 @@ variable V6-TARGET
    RAW-OPEN {: held:TCP4:connection :}
    held LARGE-HALF
    [: HTTP-TEST:BODY-TAKEN 0 > ;] TEST-WAIT:POLL
+   SHORT-GRACE
    HTTP:STOP
-   s" a stop ends a body read its stalled peer holds" T-LABEL
-   HTTP:KILLED-TASKS 0 T=
+   DEFAULT-GRACE
+   s" a stop waits to its bound for a body its stalled peer holds, then kills its reader" T-LABEL
+   HTTP:KILLED-TASKS 1 T=
    HTTP:RUNNING? TFALSE
    held CLOSED-WITHIN? TTRUE
    held TCP4:CLOSE DROP-TCP-STATUS
@@ -3200,8 +3213,11 @@ variable LAST-SENT                \ mono-ns before the send of the last byte see
    s\" GET /api/ping HTTP/1.1\r\nHost: x\r\n\r\n" REQ+
    held REQ$ RAW-SEND
    held S\" {\qservice\q:\qhttp-test\q}" RAW-COLLECT TTRUE
+   mono-ns {: began:n :}
    HTTP:STOP
-   s" STOP closes an idle kept connection within its bound" T-LABEL
+   s" STOP closes an idle kept connection well inside its grace" T-LABEL
+   mono-ns began - {: took:n :}
+   took HTTP-TEST:STOP-GRACE TIME:NS-PER-MS * 2 / < TTRUE
    HTTP:KILLED-TASKS 0 T=
    held CLOSED-WITHIN? TTRUE
    held TCP4:CLOSE DROP-TCP-STATUS
@@ -3242,6 +3258,58 @@ variable OPENED
 : TAKEN-AWAIT ( n -- )
    [: HTTP-TEST:TAKEN over >= ;] TEST-WAIT:POLL
    drop ;
+
+
+\ Stops the server once it has taken its one connection, slot 0 of KEPT-CONN,
+\ whose client sends REQ only after the stop is raised and reads the answer
+\ once STOP has returned.
+: SEND-AFTER-STOP ( -- )
+   [: [: HTTP:STOPPING? ;] TEST-WAIT:POLL  0 KEPT-CONN @ REQ$ RAW-SEND ;]
+   GATE-OPENER TASK:ACTIVATE
+   HTTP:STOP
+   GATE-OPENER TASK:JOIN DROP-OPENER-RESULT
+   HTTP:KILLED-TASKS 0 T=
+   0 KEPT-CONN @ RAW-DRAIN
+   s" HTTP/1.1 200 OK" BEGINS? TTRUE
+   s" Connection: close" HAS? TTRUE
+   0 KEPT-CONN @ TCP4:CLOSE DROP-TCP-STATUS ;
+
+
+\ Starts a server, opens slot 0 of KEPT-CONN to it, sends the bytes and waits
+\ until the listener has taken it.
+: OPEN-SENT ( str -- ) {: bytes:str :}
+   LOOPBACK 0 FAR-MS SERVE-ON
+   HTTP-TEST:TAKEN {: before:n :}
+   RAW-OPEN {: conn:TCP4:connection :}
+   conn 0 KEPT-CONN !
+   conn bytes RAW-SEND
+   before 1+ TAKEN-AWAIT ;
+
+
+: HALF-SENT-STOP-CASE ( -- )
+   s\" GET /api/ping HTTP/1.1\r\nHo" OPEN-SENT
+   REQ-RESET s\" st: x\r\n\r\n" REQ+
+   s" a request half sent at a stop is answered, then closed" T-LABEL
+   SEND-AFTER-STOP ;
+
+
+: UNSENT-STOP-CASE ( -- )
+   FAR-REQUEST-LINGER
+   s" " OPEN-SENT
+   REQ-RESET s\" GET /api/ping HTTP/1.1\r\nHost: x\r\n\r\n" REQ+
+   s" a first request sent after a stop is answered" T-LABEL
+   SEND-AFTER-STOP
+   DEFAULT-REQUEST-LINGER ;
+
+
+: KEPT-SENT-STOP-CASE ( -- )
+   FAR-REQUEST-LINGER
+   s" a next request sent on a kept connection after a stop is answered" T-LABEL
+   REQ-RESET s\" GET /api/ping HTTP/1.1\r\nHost: x\r\n\r\n" REQ+
+   REQ$ OPEN-SENT
+   0 KEPT-CONN @ S\" {\qservice\q:\qhttp-test\q}" RAW-COLLECT TTRUE
+   SEND-AFTER-STOP
+   DEFAULT-REQUEST-LINGER ;
 
 
 : PEER-OPEN ( -- )
@@ -3440,7 +3508,7 @@ TASK:MIN-STACK TASK:TASK FLOOD-TASK
    0 GATE TASK:SEMAPHORE-INIT
    LOOPBACK 0 9223372036854 SERVE-ON
    RAW-OPEN {: gated:TCP4:connection :}
-   gated s\" GET /api/gate HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n" RAW-SEND
+   gated s\" GET /api/gate HTTP/1.1\r\nHost: x\r\n\r\n" RAW-SEND
    PARK-AWAIT
    [: [: HTTP:STOPPING? ;] TEST-WAIT:POLL  GATE TASK:SIGNAL-SEM ;]
    GATE-OPENER TASK:ACTIVATE
@@ -3448,6 +3516,8 @@ TASK:MIN-STACK TASK:TASK FLOOD-TASK
    HTTP:RUNNING? TFALSE
    HTTP:KILLED-TASKS 0 T=
    GATE-OPENER TASK:JOIN DROP-OPENER-RESULT
+   gated RAW-DRAIN
+   s" Connection: close" HAS? TTRUE
    gated TCP4:CLOSE DROP-TCP-STATUS
    GATE TASK:SEMAPHORE-DESTROY ;
 
@@ -4889,6 +4959,9 @@ HB-TARGET-LINUX? 0= [if]
    PARKED-HANDLER-CASE
    SATURATED-STOP-CASE
    IDLE-STOP-CASE
+   HALF-SENT-STOP-CASE
+   UNSENT-STOP-CASE
+   KEPT-SENT-STOP-CASE
    MANY-KEPT-CASE
    KILLS-TOGETHER-CASE
    SLOW-HANDLERS-CASE

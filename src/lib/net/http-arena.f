@@ -67,15 +67,14 @@ $1000 constant OUT-START         \ status line plus headers of one response, or 
 ENUM access unrequested unanswered undelivered delivered handed-off ;ENUM
 
 \ How one request ended: complete, rejected with a status (400, 431, 413, 501),
-\ or over before it was whole or answered (the peer left, the idle deadline
-\ passed, the connection failed, a stop was raised).
+\ or over before it was whole or answered (the deadline passed, the connection
+\ failed).
 SUMTYPE parse-result
    VARIANT complete ;VARIANT
    VARIANT malformed ;VARIANT
    VARIANT head-too-large ;VARIANT
    VARIANT body-too-large ;VARIANT
    VARIANT unsupported ;VARIANT
-   VARIANT ended ;VARIANT
    VARIANT late ;VARIANT
    VARIANT broken ;VARIANT
 ;SUMTYPE

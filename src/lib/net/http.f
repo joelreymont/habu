@@ -54,6 +54,9 @@ $C8 constant STOP-MARGIN-MS       \ scheduling slack and one window's parse
 $C8 constant ACCEPT-PAUSE-MS
 variable STOP-GRACE-MS            \ how long a stop waits for running handlers
 $2710 STOP-GRACE-MS !
+\ how long a stop's wait lingers for the first byte of a request on its way
+variable REQUEST-LINGER-MS
+$C8 REQUEST-LINGER-MS !
 
 ENUM served keep-open answered silent taken ;ENUM
 
@@ -176,36 +179,59 @@ private
    s" the handler did not finish this request" ERROR! ;
 
 
-\ Waits for the first byte of a request, nothing of it buffered, reading
-\ STOPPING? before each wait, which STOP's wake ends: false once a stop has
-\ been raised, true once the peer speaks or the deadline has passed, which the
-\ FILL after it tells apart.
-: AWAIT-REQUEST ( TCP4:connection n -- bool ) {: conn:TCP4:connection deadline:n :}
+\ Waits REQUEST-LINGER-MS, or to the deadline if sooner, for the first byte of
+\ a request a stop finds on its way: true once the peer speaks.
+: LINGER-FOR-REQUEST ( TCP4:connection n -- bool )
+   {: conn:TCP4:connection deadline:n :}
+   REQUEST-LINGER-MS @ >MS TIME:DEADLINE deadline min {: ends:n :}
    begin
-      STOPPING? if false exit then
+      conn ends WAIT-READABLE-WAKE if true exit then
+      mono-ns ends >=
+   until
+   false ;
+
+
+\ Waits for a request's first byte, none buffered: true once the peer speaks or
+\ the deadline passes (FILL tells which); under a stop, LINGER-FOR-REQUEST's answer.
+: AWAIT-REQUEST ( TCP4:connection n -- bool )
+   {: conn:TCP4:connection deadline:n :}
+   begin
+      STOPPING? if conn deadline LINGER-FOR-REQUEST exit then
       mono-ns deadline >= if true exit then
       conn deadline WAIT-READABLE-WAKE
    until
    true ;
 
 
-\ Filled once a byte of the next request is read; else why none will come:
-\ the peer left (ended), the deadline passed (late), the connection failed
-\ (broken) or a stop was raised (stopped).
-: REQUEST-OPENING ( TCP4:connection ^conn n -- fill-outcome )
+\ How a wait for a request's first byte ended.
+ENUM opening opened ended late broken stopped ;ENUM
+
+
+: OUTCOME>OPENING ( fill-outcome -- opening )
+   MATCH fill-outcome
+      filled OF construct opening opened ENDOF
+      ended OF construct opening ended ENDOF
+      late OF construct opening late ENDOF
+      broken OF construct opening broken ENDOF
+   ;MATCH ;
+
+
+\ Opened once a byte of the next request is read; else why none will come, and
+\ stopped when a stop's linger ended with none.
+: REQUEST-OPENING ( TCP4:connection ^conn n -- opening )
    {: conn:TCP4:connection rec:^conn deadline:n :}
-   rec AVAIL 0 > if construct fill-outcome filled exit then
+   rec AVAIL 0 > if construct opening opened exit then
    conn rec deadline READ-FIRST
    MATCH first-read
-      taken OF construct fill-outcome filled ENDOF
+      taken OF construct opening opened ENDOF
       empty OF
          conn deadline AWAIT-REQUEST 0= if
-            construct fill-outcome stopped exit
+            construct opening stopped exit
          then
-         conn rec deadline FILL
+         conn rec deadline FILL OUTCOME>OPENING
       ENDOF
-      closed OF construct fill-outcome ended ENDOF
-      failed OF construct fill-outcome broken ENDOF
+      closed OF construct opening ended ENDOF
+      failed OF construct opening broken ENDOF
    ;MATCH ;
 
 
@@ -354,11 +380,11 @@ private
 
 \ The line owed to a connection that ended before its first request: none
 \ after a request was read, and none for a stop.
-: UNOPENED ( ^conn fill-outcome n -- ) {: rec:^conn how:fill-outcome began:n :}
+: UNOPENED ( ^conn opening n -- ) {: rec:^conn how:opening began:n :}
    LOGGING @ 0= if exit then
    rec CONN-SEQ @ 0<> if exit then
-   how MATCH fill-outcome
-      filled OF ENDOF
+   how MATCH opening
+      opened OF ENDOF
       ended OF rec s" the peer closed" began UNOPENED-LINE ENDOF
       late OF rec s" the deadline passed" began UNOPENED-LINE ENDOF
       broken OF rec s" the read failed" began UNOPENED-LINE ENDOF
@@ -413,9 +439,8 @@ private
    s" this server does not implement that transfer coding" ERROR! ;
 
 
-\ Answers a rejected request with its status and closes after; a status of 0
-\ (the peer left, the deadline passed, the connection failed, a stop was
-\ raised) is no answer. Whatever a handler built is dropped first.
+\ Answers a rejected request with its status and closes after, dropping what a
+\ handler built; status 0 (the deadline passed, the connection failed) is no answer.
 : REJECT ( TCP4:connection ^conn n -- served ) {: conn:TCP4:connection rec:^conn status:n :}
    status 0= if construct served silent exit then
    rec DROP-ANSWER
@@ -427,17 +452,15 @@ private
    construct served answered ;
 
 
-\ A connection its handler took is the taker's, which closes it. A body read
-\ that did not complete is answered with that read's rejection (REJECT), whatever
-\ the handler set; a body the handler did not read in full leaves unread bytes
-\ on the connection, which is closed after the answer.
+\ A connection its handler took is the taker's. A body read that did not complete
+\ is answered with its rejection; one left unread, or a stop, closes after the answer.
 : ANSWER ( TCP4:connection ^conn -- served ) {: conn:TCP4:connection rec:^conn :}
    rec MAKE-ID
    rec HANDLE-REQUEST if
       construct served taken exit
    then
    rec BODY-REJECTED? if conn rec rec CONN-READ-RESULT @ REJECTION-STATUS REJECT exit then
-   rec BODY-UNREAD? if 0 rec KEEP-ALIVE! then
+   rec BODY-UNREAD? STOPPING? or if 0 rec KEEP-ALIVE! then
    conn rec SENT 0= if construct served silent exit then
    rec KEEP-ALIVE@ 0 <> if construct served keep-open exit then
    construct served answered ;
@@ -466,8 +489,14 @@ private
    rec IDLE-MS @ READ-DEADLINE {: deadline:n :}
    rec SLOT-RESET
    rec FRONT
-   conn rec deadline REQUEST-OPENING {: how:fill-outcome :}
-   how FILLED? 0= if
+   conn rec deadline REQUEST-OPENING {: how:opening :}
+   how MATCH opening
+      opened OF false ENDOF
+      ended OF true ENDOF
+      late OF true ENDOF
+      broken OF true ENDOF
+      stopped OF true ENDOF
+   ;MATCH if
       rec how began UNOPENED
       construct served silent exit
    then
@@ -512,7 +541,6 @@ private
 : SERVE-UNTIL-CLOSED ( ^conn n -- ) {: rec:^conn began:n :}
    rec CONN-SERVING @ {: conn:TCP4:connection :}
    begin
-      STOPPING? if exit then
       rec NO-AFTER
       conn rec began SERVE-ONE
       MATCH served
@@ -990,12 +1018,10 @@ private
 
 
 
-\ How long a stop waits for the tasks to leave their bodies: handler work up to
-\ STOP-GRACE-MS, then a rejected peer's linger, plus STOP-MARGIN-MS. A read
-\ awaiting a request ends on the stop's wake; a task still writing an answer is
-\ ended as a running handler is.
+\ STOP-GRACE-MS and REQUEST-LINGER-MS both run from the stop, and an answer then
+\ lingers; a task still reading or writing at the bound is killed as a handler is.
 : STOP-BOUND-MS ( -- n )
-   STOP-GRACE-MS @ LINGER-MS + STOP-MARGIN-MS + ;
+   STOP-GRACE-MS @ REQUEST-LINGER-MS @ max LINGER-MS + STOP-MARGIN-MS + ;
 
 
 \ Waits until n tasks have left their body, or to the bound. The tasks count
@@ -1170,9 +1196,9 @@ public
 \ grants the body a fresh absolute deadline when its read begins, at the
 \ handler's first BODY$. Progress renews neither. Past each
 \ deadline the task reads only the bytes the socket holds when its first read
-\ finds that deadline passed, however late that read comes, and nothing once a
-\ stop is raised. A request those bytes leave incomplete gets no answer: its
-\ connection is closed plainly, so a peer still sending reads a reset.
+\ finds that deadline passed, however late that read comes. A request those
+\ bytes leave incomplete gets no answer: its connection is closed plainly, so
+\ a peer still sending reads a reset.
 : BODY-TIMEOUT! ( n -- ) {: ms:n :}
    NOT-RUNNING
    ms 0 < if E-CAPACITY throw then
@@ -1319,8 +1345,8 @@ public
 
 
 
-\ Ends the run and gives back what it took but a passed socket: a request being
-\ read ends unserved, a handler has STOP-GRACE-MS, then its task is killed.
+\ Ends the run and gives back all but a passed socket: a request begun by the end of
+\ the stop's linger is answered and closed; a task busy past the bound is killed.
 : STOP ( -- )
    TASK:SELF 0 STOPPER-TCB !   \ before the run moves: a task that reads stopping hints it
    construct run running construct run stopping RUN-MOVE 0= if E-STATE throw then
