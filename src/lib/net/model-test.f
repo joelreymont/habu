@@ -2975,7 +2975,8 @@ variable PAUSED-RECORDS
 
 
 \ A call asking the text records the time to its transfer's end, at most
-\ t1 - t0, not to its landing LATE-MS later.
+\ t1 - t0, not to its landing LATE-MS later, and its start as a whole number
+\ of ms since the epoch between e0, before it starts, and e1, after its AWAIT.
 300 constant LATE-MS
 \ Call 1's chat runs on its transport, the handle of the transfer in flight.
 : TRANSFER-END ( -- )
@@ -2987,6 +2988,14 @@ variable PAUSED-RECORDS
    ;MATCH ;
 \ Whole ms from t0 to t1; duration_ms truncates its span the same way.
 : SPAN-MS ( n n -- n ) swap - 1000000 / ;
+\ The wall clock's ms since the epoch, truncated as started_at is.
+: EPOCH-MS ( -- n ) epoch-ns 1000000 / ;
+\ The record's started_at, written as a whole number.
+: STARTED-AT ( -- n )
+   s" started_at" RECORDED {: v :}
+   v JSON:>N {: at:n :}
+   v at INT-IS
+   at ;
 : DURATION-AT-END ( str -- )
    {: text:str :}
    1 SETUP-CALL
@@ -2994,15 +3003,20 @@ variable PAUSED-RECORDS
    0 [: TEST-RECORD ;] [: TEST-REJECT ;] 1 CALL MODEL:RECORDER!
    false RECORDER-FAIL !
    s" assemble" 1 CALL MODEL:PURPOSE!
+   EPOCH-MS {: e0:n :}
    TIME:MONO-NS {: t0:n :}
    text 1 CALL START-CHAT
    TRANSFER-END
    TIME:MONO-NS {: t1:n :}
    LATE-MS >MS TASK:SLEEP
    1 CALL MODEL:AWAIT
+   EPOCH-MS {: e1:n :}
    1 CALL MODEL:CALL-ID RECORDS-MADE @ = ASSERT
    s" duration_ms" RECORDED JSON:>N dup 0 >= ASSERT
    t0 t1 SPAN-MS <= ASSERT
+   STARTED-AT {: at:n :}
+   at e0 >= ASSERT
+   at e1 <= ASSERT
    1 CALL MODEL:CLOSE ;
 
 
@@ -3332,9 +3346,9 @@ variable RECORDS-AT     \ RECORDS-MADE at RESEND-MARK
       s" input_tokens" RECORDED 11 INT-IS
    then
    M MODEL:REQUEST-STOP ;
-\ The last record is of a resend that never went out: no HTTP status, first
-\ byte, tier, bytes, usage or incomplete reason, timed from its own begin,
-\ after NAP-RECORD's hold.
+\ The last record is of a resend that never went out: a start but no HTTP
+\ status, first byte, tier, bytes, usage or incomplete reason, timed from its
+\ own begin, after NAP-RECORD's hold.
 : UNSENT-RECORD ( -- )
    s" http_status" RECORDED NULL-IS
    s" first_byte_ms" RECORDED NULL-IS
@@ -3349,7 +3363,8 @@ variable RECORDS-AT     \ RECORDS-MADE at RESEND-MARK
    s" output_tokens" RECORDED NULL-IS
    s" reasoning_tokens" RECORDED NULL-IS
    s" incomplete_reason" RECORDED NULL-IS
-   s" duration_ms" RECORDED JSON:>N NAP-MS < ASSERT ;
+   s" duration_ms" RECORDED JSON:>N NAP-MS < ASSERT
+   STARTED-AT 0 > ASSERT ;
 \ A recorder that makes every key read after the tier-out's record, the first
 \ since RESEND-MARK, fail SECRET:E-ACCESS.
 : DENY-RECORD ( n str -- n )

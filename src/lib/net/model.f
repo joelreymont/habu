@@ -274,12 +274,13 @@ CAST: >TOKENS ( ^u8 -- ^tokens )
 \ The installed recorder and the current call's accounting: the purpose
 \ PURPOSE! left pending, the label of the call in progress, whether its current
 \ send reached the backend, the TIME:MONO-NS a resend began at or, once
-\ dispatched, the send left at, when its transfer ended, its recorded call id,
-\ whether its recorder has run for the call, thrown or not, the recorder's
-\ fault, the libcurl code of the call's failed step, 0 when none, whether
-\ the provider throttled the send: HTTP 429, or an error coded
-\ rate_limit_exceeded or slow_down, and the ms the send was held for its
-\ window before it was dispatched, 0 when it was not held.
+\ dispatched, the send left at, the same instant in ms since the epoch, when
+\ its transfer ended, its recorded call id, whether its recorder has run for
+\ the call, thrown or not, the recorder's fault, the libcurl code of the
+\ call's failed step, 0 when none, whether the provider throttled the send:
+\ HTTP 429, or an error coded rate_limit_exceeded or slow_down, and the ms the
+\ send was held for its window before it was dispatched, 0 when it was not
+\ held.
 STRUCTURE ledger DERIVE addr
    FIELD context n
    FIELD record [ n str -- n ]
@@ -289,6 +290,7 @@ STRUCTURE ledger DERIVE addr
    FIELD label-u n
    FIELD dispatched bool
    FIELD started-ns n
+   FIELD started-at n
    FIELD ended-ns n
    FIELD call-id n
    FIELD recorded bool
@@ -823,11 +825,15 @@ CAST: >VEC-CELL ( ^u8 -- ^^VEC:vector<u8> )
 : LABEL$ ( ^call -- str )
    {: c :}
    c PURPOSE-BUF HELD c LEDGER LEDGER-LABEL-U @ SPAN:TAKE SPAN:$ ;
-\ The request is leaving for the backend: from here on the call is recorded.
-: DISPATCHED ( n ^call -- )
-   LEDGER {: started:n l :}
+\ The wall clock's ms since the epoch.
+: EPOCH-MS ( -- n ) epoch-ns TIME:NS-PER-MS / ;
+\ The request is leaving for the backend: from here on the call is recorded,
+\ timed from the TIME:MONO-NS started and its epoch ms at.
+: DISPATCHED ( n n ^call -- )
+   LEDGER {: started:n at:n l :}
    true l LEDGER-DISPATCHED !
-   started l LEDGER-STARTED-NS ! ;
+   started l LEDGER-STARTED-NS !
+   at l LEDGER-STARTED-AT ! ;
 : INPUT-OFF ( ^call n -- ^n )
    {: c idx:n :}
    c INPUT-OFF-AT idx cells + 1 cells REGION SPAN:$ STR:DATA CELL-VIEW ;
@@ -2611,10 +2617,10 @@ private
    c MODEL-CALL:HANDLE @ MATCH option
       none OF E-STATE throw ENDOF
       some OF {: h:CURL:handle :}
-         TIME:MONO-NS {: started:n :}
+         TIME:MONO-NS EPOCH-MS {: started:n at:n :}
          h CURL:STREAM-START c CHECK-STATUS
          h OPTION:SOME c MODEL-CALL:TRANSPORT !
-         c LEDGER LEDGER-DISPATCHED @ 0= if started c DISPATCHED then
+         c LEDGER LEDGER-DISPATCHED @ 0= if started at c DISPATCHED then
       ENDOF
    ;MATCH
    c ;
@@ -4908,7 +4914,8 @@ ENUM head-poll none fed spoiled finished answered failed ;ENUM
 \ is the ms the send was held for its window, first_byte_ms FIRST-BYTE, null
 \ when none came, and resend the rests its call began before it, 0 for its
 \ first send. A WEB-SEARCH! call whose reply held an output has web_searches,
-\ the web search calls in it; any other has no such member.
+\ the web search calls in it; any other has no such member. started_at is the
+\ wall clock's ms since the epoch at the instant duration_ms is timed from.
 : CALL-RECORD ( ^call -- )
    {: c :}
    c LEDGER {: l :}
@@ -4969,6 +4976,7 @@ ENUM head-poll none fed spoiled finished answered failed ;ENUM
       compaction OF ENDOF
    ;MATCH
    JSON:WRITE-COMMA s" duration_ms" l SENT-MS JSON:WRITE-FIELD-INT
+   JSON:WRITE-COMMA s" started_at" l LEDGER-STARTED-AT @ JSON:WRITE-FIELD-INT
    JSON:WRITE-COMMA s" held_ms" l LEDGER-HELD-MS @ JSON:WRITE-FIELD-INT
    JSON:WRITE-COMMA s" first_byte_ms" c FIRST-BYTE COUNT-FIELD
    JSON:WRITE-COMMA s" resend" c RECEIPT RECEIPT-RESENDS @ JSON:WRITE-FIELD-INT
@@ -6179,6 +6187,7 @@ FSM:DEFINE SEND-MACHINE ( ^call ) send-step lookup-event
    c LEDGER {: l :}
    false l LEDGER-DISPATCHED !
    TIME:MONO-NS l LEDGER-STARTED-NS !
+   EPOCH-MS l LEDGER-STARTED-AT !
    0 l LEDGER-CALL-ID !
    0 l LEDGER-FAULT !
    c RECORD-TEXT-BUF BUF:CLEAR
@@ -6200,8 +6209,9 @@ FSM:DEFINE SEND-MACHINE ( ^call ) send-step lookup-event
    held c LEDGER LEDGER-HELD-MS !
    c CLEAR-SERVED-BY
    c RESET-USAGE
-   TIME:MONO-NS {: now:n :}
+   TIME:MONO-NS EPOCH-MS {: now:n at:n :}
    now c LEDGER LEDGER-STARTED-NS !
+   at c LEDGER LEDGER-STARTED-AT !
    now c LEDGER LEDGER-ENDED-NS !
    code cancelled c END-LEDGER
    construct land-step recording c STEP!
