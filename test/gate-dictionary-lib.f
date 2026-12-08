@@ -930,7 +930,7 @@ variable LABEL-U
    GE-SRC-RESET
    s" package A STRUCTURE sq FIELD x n ;STRUCTURE ;package" GE-SRC-LINE
    s" package B defer sq-unmake ( -- ) public : SQ-UNMAKE ( -- n ) 1 ; ;package" GE-SRC-LINE
-   $46 s" = private: sq-unmake (0 -- 0)" s" checker spells a defer's private twin as declared" CHECK-BUF-BAD ;
+   $46 s" error[E-DUPLICATE-DEFINITION]: `SQ-UNMAKE` is already defined in this package's private section" s" checker rejects a public word of a defer's tail as written" CHECK-BUF-BAD ;
 
 : TRUSTED-NAME-SPELLING ( -- )
    GE-HB-RESET
@@ -944,11 +944,7 @@ variable LABEL-U
    GE-HB-RESET
    GE-SRC-RESET
    s" package B : Xx ( -- ) ; public : XX ( -- n ) 1 ; ;package" GE-SRC-LINE
-   $46 s" = private: Xx (0 -- 0)" s" checker spells a colon's private twin as written" CHECK-BUF-BAD
-   GE-HB-RESET
-   GE-SRC-RESET
-   s" package B : Xx ( -- ) nosuchword ; public : XX ( -- n ) 1 ; ;package" GE-SRC-LINE
-   $46 s" = private: Xx (0 -- 0)" s" checker spells a rejected private twin as written" CHECK-BUF-BAD ;
+   $46 s" error[E-DUPLICATE-DEFINITION]: `XX` is already defined in this package's private section" s" checker rejects a public word of a colon's tail as written" CHECK-BUF-BAD ;
 
 : RUN-LOAD-ONE ( str str -- ) {: path:str label:str :}
    GE-HB-RESET

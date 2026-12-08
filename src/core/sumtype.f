@@ -227,8 +227,8 @@ EXPORT CHECK:C2-READ-FAM
 EXPORT CHECK:CHECKER-AUTH-PACKAGE$
 EXPORT CHECK:CHECKER-AUTH-PACKAGE-ACTIVE?
 EXPORT CHECK:CHECKER-AUTH-PACKAGE-MODE@
+EXPORT CHECK:CHECKER-CERT-HOLDER
 EXPORT CHECK:CHECKER-CHILD-ROWS
-EXPORT CHECK:CHECKER-DEFINED-HERE?
 EXPORT CHECK:CHECKER-GLOBAL
 EXPORT CHECK:CHECKER-PRIVATE
 EXPORT CHECK:CHECKER-PUBLIC
@@ -465,9 +465,8 @@ variable TDA-CAP   0 TDA-CAP !          \ bytes mapped at TDA-P, 0 for none
    ts TDA-KEEP
    code throw ;
 
-\ Places a SUMTYPE's record at its name (TDN); a STRUCTURE's or ENUM's stands
-\ at its front end's recorded token, a MUTUAL member's close at `;MUTUAL`. NA
-\ NU, which has no source token, is its `word` note.
+\ NS has no source token: the record stands at the declaration's own, TDN for a
+\ SUMTYPE, and names NS in its `word` note.
 : TDECL-THROW-AT ( str str str n -- )   \ name, reason, fix, code
    {: ns:str ws:str fs:str code:n :}
    ws fs code TDECL-ARM
@@ -1534,22 +1533,6 @@ private
 \ TYPE-DECL's parts install the transaction runner at load.
 defer TDECL-TXN-XT ( [ -- renders parses nominal ] -- renders parses nominal )
 
-: CHECKER-DEFFAMILY-BODY ( -- )
-   s" write a name after `NEWTYPE`, as in `NEWTYPE meters`" TDECL-HEADER! {: ar:n :}
-   TDN-A @ TDN-U @ >str TDECL-REQUIRE-FAMILY-NAME
-   ar TK-CELL TDECL-FAMILY TDECL-FAM-REG ! ;
-
-
-\ The family header and the source token that names it, the same bytes up to
-\ case: a DEFTYPE name folds to its header, a NEWTYPE name is its own token.
-\ With no name, the token is the keyword. KIND is the declaration's keyword,
-\ "newtype" or "deftype", which its records name.
-: TDECL-DEFFAMILY ( str str str -- )
-   {: ns:str ts:str ks:str :}
-   ks ns s" " TDECL-CTX!
-   ts TDECL-PLACE!
-   [: CHECKER-DEFFAMILY-BODY ;] TDECL-RUN ;
-
 defer TDECL-CAPACITY-PREFLIGHT-XT ( str n -- )
 
 EXPORT PROVIDED-XT:CHILD-RUN
@@ -1708,12 +1691,21 @@ variable TDPLAN-SYM-HI        \ the largest symbol an entry of this plan holds
    sym TDPLAN-N @ TDPLAN-ENTRY TDPLAN.SYM !
    TDPLAN-N @ 1 + TDPLAN-N ! ;
 
+: TDECL-GEN-WHY ( n -- str ) {: holder:n :}
+   holder CHECKER-PACKAGE-PRIVATE = IF
+      s" generated declaration already defined in this package's private section" EXIT THEN
+   holder CHECKER-PACKAGE-PUBLIC = IF
+      s" generated declaration already defined in this package's public section" EXIT THEN
+   s" generated declaration already defined" ;
+
+: TDECL-GEN-FREE ( str -- ) {: ns:str :}
+   ns CHECKER-CERT-HOLDER {: holder:n :}
+   holder CHECKER-PACKAGE-NONE = IF EXIT THEN
+   ns holder TDECL-GEN-WHY TDECL-GEN-FIX$ E-TDECL-NAME TDECL-THROW-AT ;
+
 : TDPLAN-NAME+ ( -- n )
    TDGEN-BUF TDGEN-U @ >str {: ns:str :}
-   ns CHECKER-DEFINED-HERE? IF
-      ns s" generated declaration already defined"
-         TDECL-GEN-FIX$ E-TDECL-NAME TDECL-THROW-AT
-   THEN
+   ns TDECL-GEN-FREE
    ns CHECKER-RECORD-SYM dup TDPLAN-SYM+
    TDPLAN-N @ 1 - TDPLAN-ENTRY {: r:^ :}
    TDPLAN-U @ r TDPLAN.NAME-OFF !
@@ -2205,13 +2197,9 @@ EXPORT CHECKER-RESOLVE:PUBLIC-SECTION
    fam s" cells" TDECL-ADDR-NAME
    CHILD-ABI:VALUE  fam TFAM-BYTES@ CELL /  xt execute ;
 
-\ A name the checker already holds in this scope, or one the name preflight
-\ rejects, is the declaration's error, asked of every child before any is made.
+\ Asked of every child before any is made.
 : TDECL-ADDR-FREE ( str n n -- ) {: ns:str shape:n param:n :}
-   ns CHECKER-DEFINED-HERE? IF
-      ns  s" generated declaration already defined"
-         TDECL-GEN-FIX$ E-TDECL-NAME TDECL-THROW-AT
-   THEN
+   ns TDECL-GEN-FREE
    ns TDECL-NAME-PREFLIGHT-XT ;
 
 : TDECL-ADDR-MAKE ( str n n -- ) {: ns:str shape:n param:n :}
@@ -2246,16 +2234,42 @@ EXPORT CHECKER-RESOLVE:PUBLIC-SECTION
 : TDECL-ADDR-REPLAY ( n -- )
    RES-TRUE [: TDECL-ADDR-REPLAY-REG ;] TDECL-GEN-PLACED ;
 
-\ Makes DEFTYPE's converters over FAM, named from surface NA NU and base BA BU:
-\ >NAME then NAME>BASE, the base in upper case. A family rejected under a
-\ multi-error load is -1 and has no converters.
+: TDECL-CONVERTER-IN$ ( str -- str ) {: ns:str :}
+   TDGEN-CLEAR  [char] > TDGEN-C,  ns TDGEN-APP
+   TDGEN-BUF TDGEN-U @ >str ;
+
+: TDECL-CONVERTER-OUT$ ( str str -- str ) {: ns:str bs:str :}
+   TDGEN-CLEAR  ns TDGEN-APP  [char] > TDGEN-C,  bs TDGEN-UPPER
+   TDGEN-BUF TDGEN-U @ >str ;
+
+\ Asked in the declaration's transaction: a taken name leaves no family.
+: TDECL-CONVERTERS-FREE ( str str -- ) {: ns:str bs:str :}
+   ns TDECL-CONVERTER-IN$ TDECL-GEN-FREE
+   ns bs TDECL-CONVERTER-OUT$ TDECL-GEN-FREE ;
+
+\ FAM is -1, and has no converters, when a multi-error load rejected it.
 : TDECL-CONVERTERS ( str str n -- )
    {: ns:str bs:str fam:n :}
    fam 0 < IF EXIT THEN
-   TDGEN-CLEAR  [char] > TDGEN-C,  ns TDGEN-APP
-   TDGEN-BUF TDGEN-U @ >str  CHILD-ABI:NOMINAL-IN fam  TDECL-CHILD
-   TDGEN-CLEAR  ns TDGEN-APP  [char] > TDGEN-C,  bs TDGEN-UPPER
-   TDGEN-BUF TDGEN-U @ >str  CHILD-ABI:NOMINAL-OUT fam  TDECL-CHILD ;
+   ns TDECL-CONVERTER-IN$  CHILD-ABI:NOMINAL-IN fam  TDECL-CHILD
+   ns bs TDECL-CONVERTER-OUT$  CHILD-ABI:NOMINAL-OUT fam  TDECL-CHILD ;
+
+: CHECKER-DEFFAMILY-BODY ( -- )
+   s" write a name after `NEWTYPE`, as in `NEWTYPE meters`" TDECL-HEADER! {: ar:n :}
+   TDN-A @ TDN-U @ >str TDECL-REQUIRE-FAMILY-NAME
+   ar TK-CELL TDECL-FAMILY {: fam:n :}
+   TDK-A @ TDK-U @ >str s" deftype" STR:= IF
+      TDS-A @ TDS-U @ >str s" n" TDECL-CONVERTERS-FREE
+   THEN
+   fam TDECL-FAM-REG ! ;
+
+\ The family header, the name as written or the keyword when there is none, and
+\ the kind: "newtype", or "deftype", which also asks for its converters' names.
+: TDECL-DEFFAMILY ( str str str -- )
+   {: ns:str ts:str ks:str :}
+   ks ns s" " TDECL-CTX!
+   ts TDECL-PLACE!
+   [: CHECKER-DEFFAMILY-BODY ;] TDECL-RUN ;
 
 \ Declares DEFTYPE's family, tail TA TU named by surface NA NU, and makes its
 \ converters, >NAME then NAME>N.

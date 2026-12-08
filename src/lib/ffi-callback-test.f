@@ -443,14 +443,13 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
    s" CBT-RB-LATE FFI-CB:UNBIND" evaluate-closed
    CMP UNBIND ;
 
-\ A package whose private `@`, `execute` and `CMP-BODY` would run BACKWARD in
-\ place of the body declares a callback after them: its dispatch still runs the
-\ body stored.
+\ A package whose private `@` and `execute` would run BACKWARD in place of the
+\ body declares a callback after them: its dispatch still runs the body stored.
 : CAPTURE$ ( -- str )
-   S\" package CBT-CAPTURE\n: FORWARD ( ^u8 ^u8 -- n ) {: a b :} a CELL-VIEW @ b CELL-VIEW @ - ;\n: BACKWARD ( ^u8 ^u8 -- n ) {: a b :} b CELL-VIEW @ a CELL-VIEW @ - ;\n: @ ( ^[ ^u8 ^u8 -- n ] -- [ ^u8 ^u8 -- n ] ) drop ['] BACKWARD ;\n: execute ( ^u8 ^u8 [ ^u8 ^u8 -- n ] -- n ) drop BACKWARD ;\nTYPED-VARIABLE CMP-BODY [ ^u8 ^u8 -- n ]\n' BACKWARD CMP-BODY !\npublic\nCALLBACK: CMP ( ^u8 ^u8 -- i32 ) 0 FALLBACK ;CALLBACK\n' FORWARD CBT-CAPTURE:CMP-BODY !\n;package\n" ;
+   S\" package CBT-CAPTURE\n: FORWARD ( ^u8 ^u8 -- n ) {: a b :} a CELL-VIEW @ b CELL-VIEW @ - ;\n: BACKWARD ( ^u8 ^u8 -- n ) {: a b :} b CELL-VIEW @ a CELL-VIEW @ - ;\n: @ ( ^[ ^u8 ^u8 -- n ] -- [ ^u8 ^u8 -- n ] ) drop ['] BACKWARD ;\n: execute ( ^u8 ^u8 [ ^u8 ^u8 -- n ] -- n ) drop BACKWARD ;\npublic\nCALLBACK: CMP ( ^u8 ^u8 -- i32 ) 0 FALLBACK ;CALLBACK\n' FORWARD CBT-CAPTURE:CMP-BODY !\n;package\n" ;
 
 : CASE-CAPTURE ( -- )
-   s" == a callback declared under a private @, execute and CMP-BODY" SAY
+   s" == a callback declared under a private @ and execute" SAY
    [: CAPTURE$ evaluate-closed ;] catch 0= {: loaded:bool :}
    loaded s" the declaration loads" FACT
    loaded if
@@ -725,7 +724,7 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
    s"   = caller:" W  s"   = help:" W  s" " W ;
 
 : WANT-CAPTURE ( -- )
-   s" == a callback declared under a private @, execute and CMP-BODY" W
+   s" == a callback declared under a private @ and execute" W
    s" ok   the declaration loads" W
    s" ok   C sorts through it by the body stored" W ;
 

@@ -844,12 +844,12 @@ TASK:MIN-STACK TASK:TASK STOP-TASK \ runs WS:STOP while this task answers a clos
 
 \ Holds the handshake's slot until WS's task has left, which a stop waits for
 \ before it waits for the handshake.
-: STALL ( -- )
+: STALL-HANDSHAKE ( -- )
    1 STALLING !
    [: WS-TEST:LEFT ;] AWAITED drop ;
 
 : STALLED ( HTTP:request HTTP:response -- )
-   [: 2dup [: NOTE ;] 0 [: STALL ;] WS-TEST:ACCEPT-STALLED KEEP ;] ROUTED ;
+   [: 2dup [: NOTE ;] 0 [: STALL-HANDSHAKE ;] WS-TEST:ACCEPT-STALLED KEEP ;] ROUTED ;
 
 \ The calling task, a connection's, counts itself into TASKS-ENDED as it
 \ ends.

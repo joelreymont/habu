@@ -1634,6 +1634,15 @@ public
    DUPLICATE-OPEN
    HELP  s" rename this word, or remove the earlier definition" EMIT-STR ;
 
+\ DUPLICATE's record when the package's section named sec holds the name: a
+\ package's names are one set across its sections.
+: DUPLICATE-SECTION ( str str str -- ) {: s:str t:str sec:str :}
+   s" E-DUPLICATE-DEFINITION" OPEN
+   96 EMIT1  s EMIT-STR  s" ` is already defined in this package's " EMIT-STR
+   sec EMIT-STR  s"  section" EMIT-STR
+   t AT  s" already defined" EMIT-STR
+   HELP  s" rename one of the two" EMIT-STR ;
+
 \ DUPLICATE's record when the name defined again is one the type f fu generates.
 : DUPLICATE-GENERATED ( str str str -- ) {: s:str t:str f:str :}
    s t DUPLICATE-OPEN

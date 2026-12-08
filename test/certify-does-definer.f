@@ -51,10 +51,10 @@ create AREA 2 cells allot
 \ and public wrapper as section 9's sources write them: section 9 reads a source
 \ that only calls it, and runs it for real.
 package CDD-GQ4
-: CDD-GD4 ( n -- ) CDD-GEN:MAKE ;
-generates: CDD-GD4 ( -- ^n )
+: CDD-GD4-DEF ( n -- ) CDD-GEN:MAKE ;
+generates: CDD-GD4-DEF ( -- ^n )
 public
-: CDD-GD4 ( n -- ) CDD-GD4 ;
+: CDD-GD4 ( n -- ) CDD-GD4-DEF ;
 ;package
 
 \ Section 16's definer, defined from outside its package with the tail of hb's
@@ -297,16 +297,15 @@ package CERTIFY-DOES-DEFINER
 \ word exists only once the text it builds is evaluated, which the pre-pass
 \ never does. The declaration states the effect on the private definer, and the
 \ public wrapper inherits it as section 2's wrapper does. The declaration may
-\ sit before or after `public`: either way the private definer is the only
-\ CDD-GD* defined when the declaration is read.
+\ sit before or after `public`: either way it names the private definer.
 : CDD-SECTION-GENERATES ( -- ) [:
-   s\" package CDD-GQ1\n: CDD-GD1 ( n -- ) CDD-GEN:MAKE ;\ngenerates: CDD-GD1 ( -- ^n )\npublic\n: CDD-GD1 ( n -- ) CDD-GD1 ;\n;package\n5 CDD-GQ1:CDD-GD1 CDD-GD1-ONE\n"
+   s\" package CDD-GQ1\n: CDD-GD1-DEF ( n -- ) CDD-GEN:MAKE ;\ngenerates: CDD-GD1-DEF ( -- ^n )\npublic\n: CDD-GD1 ( n -- ) CDD-GD1-DEF ;\n;package\n5 CDD-GQ1:CDD-GD1 CDD-GD1-ONE\n"
       VERIFY:SOURCE-BUF-IN-SCOPE
    s" a generated word certifies as its declaration's effect" T-LABEL
    s" C45 ( -- ^n ) CDD-GD1-ONE" CDD-VERDICT ACCEPTED T=
    s" and is rejected against a bare cell" T-LABEL
    s" C46 ( -- n ) CDD-GD1-ONE" CDD-VERDICT REJECTED T=
-   s\" package CDD-GQ2\n: CDD-GD2 ( n -- ) CDD-GEN:MAKE ;\npublic\ngenerates: CDD-GD2 ( -- ^n )\n: CDD-GD2 ( n -- ) CDD-GD2 ;\n;package\n5 CDD-GQ2:CDD-GD2 CDD-GD2-ONE\n"
+   s\" package CDD-GQ2\n: CDD-GD2-DEF ( n -- ) CDD-GEN:MAKE ;\npublic\ngenerates: CDD-GD2-DEF ( -- ^n )\n: CDD-GD2 ( n -- ) CDD-GD2-DEF ;\n;package\n5 CDD-GQ2:CDD-GD2 CDD-GD2-ONE\n"
       VERIFY:SOURCE-BUF-IN-SCOPE
    s" a declaration after `public` names the private definer too" T-LABEL
    s" C47 ( -- ^n ) CDD-GD2-ONE" CDD-VERDICT ACCEPTED T=

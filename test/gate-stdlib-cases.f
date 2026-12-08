@@ -1255,9 +1255,9 @@ SUITE engine-private
    test/engine-private-test.f
 ;SUITE
 
-SUITE shadowed-arity-rejection
-   test/shadowed-arity-test.f
-   test/shadowed-arity-image-test.f
+SUITE package-names-rejection
+   test/package-names-test.f
+   test/package-names-image-test.f
 ;SUITE
 
 SUITE load-reject-diag

@@ -1,6 +1,6 @@
-\ shadowed-arity-image-test.f - the private word is in an hb built with --repl
-\ and the public one is typed into it. Each session is a fresh process: a call
-\ of the private word would teach the checker its effect.
+\ package-names-image-test.f - the private words are in an hb built with
+\ --repl and a word or type of their names is typed into it: the image's
+\ package keeps one set of names across its sections.
 
 require src/lib/error.f
 require src/lib/string.f
@@ -12,7 +12,7 @@ require src/lib/process-command.f
 require src/lib/engine-candidate.f
 require src/lib/time.f
 
-package SHADOWED-ARITY-IMAGE
+package PACKAGE-NAMES-IMAGE
 
 PATH-CAP BUFFER: DIR     variable DIR-U
 PATH-CAP BUFFER: SOURCE  variable SOURCE-U
@@ -22,7 +22,7 @@ PATH-CAP BUFFER: IMAGE   variable IMAGE-U
 : IMAGE$ ( -- str ) IMAGE IMAGE-U @ >str ;
 
 : PREPARE ( -- )
-   s" habu-shadowed-arity" FS:MKTEMP-DIR {: d:str :}
+   s" habu-package-names" FS:MKTEMP-DIR {: d:str :}
    d STR:DATA DIR d STR:LEN BYTE-COPY  d STR:LEN DIR-U !
    DIR$ s" main.f" SOURCE FS:JOIN-PATH SOURCE-U !
    DIR$ s" image" IMAGE FS:JOIN-PATH IMAGE-U ! ;
@@ -31,7 +31,7 @@ PATH-CAP BUFFER: IMAGE   variable IMAGE-U
 
 : BUILD ( CMD:command -- CMD:command n )
    SOURCE$
-   S\" package SAI\n: F ( n -- n ) 1 + ;\n: G ( n -- n ) 2 + ;\n;package\n: MAIN ( -- ) ;\n"
+   S\" package SAI\n: F ( n -- n ) 1 + ;\n: BOX-X ( -- n ) 1 ;\n;package\n: MAIN ( -- ) ;\n"
    FS:WRITE-ALL
    CMD:RESET
    s" --load" CMD:ARG+  s" tools/hb-build.f" CMD:ARG+  s" --" CMD:ARG+
@@ -47,24 +47,25 @@ PATH-CAP BUFFER: IMAGE   variable IMAGE-U
 : ERR-HAS ( CMD:command str -- CMD:command ) {: want:str :}
    CMD:ERR$ want STR:CONTAINS? TTRUE ;
 
-\ The session's rejection, placed at AT.
-: REJECTED ( CMD:command n str -- CMD:command ) {: rc:n at:str :}
-   rc EXIT-STATUS:REJECTED T=
-   s" error[E-SHADOWED-ARITY]: public `SAI:F` has a different stack effect from its package's private `F`"
-   ERR-HAS
-   at ERR-HAS
-   s" = private: F (1 -- 1)" ERR-HAS ;
-
 : SESSIONS ( CMD:command -- CMD:command )
-   s" a public word of another arity than the image's private one is rejected where it is defined" T-LABEL
-   S\" package SAI\npublic\n: F ( n n -- n ) + ;\n: USE ( -- n ) 1 2 F ;\n" SESSION
-   s" <input>:3:3" REJECTED
-   s" and so is one defined by its qualified name" T-LABEL
-   S\" : SAI:F ( n n -- n ) + ;\n" SESSION
-   s" <input>:1:3" REJECTED
-   s" one of the same arity is defined beside it" T-LABEL
-   S\" package SAI\npublic\n: G ( n -- n ) G 40 * ;\n;package\n1 SAI:G .\n" SESSION
-   0 T=  CMD:OUT$ s" 120" STR:CONTAINS? TTRUE ;
+   s" a public word of the image's private word's name is rejected where it is defined" T-LABEL
+   S\" package SAI\npublic\n: F ( n -- n ) 2 + ;\n" SESSION
+   EXIT-STATUS:REJECTED T=
+   s" error[E-DUPLICATE-DEFINITION]: `F` is already defined in this package's private section"
+   ERR-HAS
+   s" <input>:3:3" ERR-HAS
+   s" a qualified definition of the image's private word's name is rejected" T-LABEL
+   S\" : SAI:F ( n -- n ) 2 + ;\n" SESSION
+   EXIT-STATUS:REJECTED T=
+   s" error[E-DUPLICATE-DEFINITION]: `SAI:F` is already defined in this package's private section"
+   ERR-HAS
+   s" <input>:1:3" ERR-HAS
+   s" a type that generates the image's private word's name is rejected at its name" T-LABEL
+   S\" package SAI\nSTRUCTURE box DERIVE addr FIELD x n ;STRUCTURE\n" SESSION
+   EXIT-STATUS:REJECTED T=
+   s" error[E-BAD-DECLARATION]: bad structure declaration `box`" ERR-HAS
+   s" <input>:2:11" ERR-HAS
+   s" ^^^ generated declaration already defined" ERR-HAS ;
 
 : CASES ( CMD:command -- CMD:command )
    s" the image builds" T-LABEL

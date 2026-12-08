@@ -633,15 +633,6 @@
 \ requires a fact; a construction needs none unless its instantiation adds
 \ cells.
 \
-\ Shadowed arity: while a package is open, the engine and the checker resolve
-\ a bare tail private-first, so a public definition whose bare tail a private
-\ word of the same package claims does not bind its own name, and the native
-\ compiler would elaborate the public word against the private word's arity.
-\ The pair stays legal; E-SHADOWED-ARITY rejects only two declared effects that
-\ move different numbers of cells, at the second definition, and only for a
-\ colon definition with a declared signature. A pair whose widths cannot be
-\ judged is left to the native compiler's own arity rejection.
-\
 \ Buffer counts: a buffer definer's count is the token before the definer,
 \ read and never run, since no static pass models the interpret stack. An
 \ integer token is the count, held to the definer's extent bound; no token is
@@ -17338,11 +17329,14 @@ EXPORT CHECKER-USE:SOURCE-FLOOR
    CHECKER-QBAD-TOK @ 0 <> IF s 0 RES-FALSE EXIT THEN
    s get-current RES-TRUE ;
 
+: TARGET-REC ( str -- nullable<n> )
+   TARGET 0= IF drop drop NULLABLE:NONE EXIT THEN
+   CHECKER-RESOLVE:WL-PROBE ;
+
 : LANDS-REC ( str -- nullable<n> )
    {: s:str :}
    ON @ 0= IF NULLABLE:NONE EXIT THEN
-   s TARGET 0= IF drop drop NULLABLE:NONE EXIT THEN
-   CHECKER-RESOLVE:WL-PROBE ;
+   s TARGET-REC ;
 
 : LANDS ( str -- n )
    LANDS-REC MATCH nullable
@@ -17532,15 +17526,16 @@ SNAP-CELLS cells constant SCOPE-BYTES
    sym SYM-NAME$ ROOM
    sym SYM-NAME$ wid replay-record ;
 
-\ Duplicates: a record the replay made; one the builder made before any source
-\ loaded; a does> clause from before the overlay.
-: DUPLICATE? ( str -- bool )
-   LANDS {: ix:n :}
-   ix 0 < IF RES-FALSE EXIT THEN
-   ix MARK @ >= IF RES-TRUE EXIT THEN
-   ix PREFIX @ < IF RES-TRUE EXIT THEN
-   ix 0 > IF ix 1 - DOES-COMPANION?-XT EXIT THEN
-   RES-FALSE ;
+\ Duplicates: a does> clause, which no symbol records; while the overlay is open,
+\ also a record the replay made and one the builder made before any source loaded.
+: DUPLICATE-AT? ( nullable<n> -- bool )
+   MATCH nullable
+      none OF RES-FALSE EXIT ENDOF
+      some OF REC>IX ENDOF
+   ;MATCH {: ix:n :}
+   ix 0 > IF ix 1 - DOES-COMPANION?-XT IF RES-TRUE EXIT THEN THEN
+   ON @ 0= IF RES-FALSE EXIT THEN
+   ix MARK @ >=  ix PREFIX @ <  or ;
 
 \ Whether NAME lands on a record from before the overlay whose does> shape is
 \ not that of the replayed definition, which makes a clause when CLAUSE is true.
@@ -17583,21 +17578,6 @@ SNAP-CELLS cells constant SCOPE-BYTES
       none OF RES-FALSE ENDOF
       some OF REC>IX CLAUSE-OF 0 >= ENDOF
    ;MATCH ;
-
-\ The room an export NAME of a does> definer needs for its clause CNAME in the
-\ current wordlist, rejected at NAME. A wordlist already holding NAME holds the
-\ export's twin.
-: EXPORT-ROOM ( str str -- ) {: s:str cs:str :}
-   s get-current CHECKER-RESOLVE:WL-PROBE MATCH nullable
-      none OF ENDOF
-      some OF drop EXIT ENDOF
-   ;MATCH
-   cs get-current CHECKER-RESOLVE:WL-PROBE MATCH nullable
-      none OF EXIT ENDOF
-      some OF drop ENDOF
-   ;MATCH
-   s DOES-CLAUSE:SUFFIX$ s REJECTION:CLAUSE-TAKEN
-   EXIT-STATUS:REJECTED REJECTION:STOP ;
 
 \ Opens the package at path s in its private section; one a qualified
 \ definition made, with a public wordlist only, gets its private one here.
@@ -19608,8 +19588,9 @@ EXPORT CHECKER-RESOLVE:REJECT-QUALIFIED
 : DL-TAKE ( -- )
    DL-NA @ DL-NU @ >str DL-TAKE-AS ;
 
-EXPORT CHECKER-OVERLAY:DUPLICATE?
+EXPORT CHECKER-OVERLAY:DUPLICATE-AT?
 EXPORT CHECKER-OVERLAY:LANDS-REC
+EXPORT CHECKER-OVERLAY:TARGET-REC
 
 \ Whether NAME's newest visible record, left in FEP, is neither deleted nor
 \ a primitive entry's. Interns nothing; reads an unused engine word's facts.
@@ -19628,18 +19609,100 @@ EXPORT CHECKER-OVERLAY:LANDS-REC
 : FEP-RECOVERY? ( -- bool )
    FEP@ ER.ACTIVE @ EFF-RECOVERY = ;
 
-\ The duplicate guard of a certifying record.
-: CHECKER-CERT-DUP? ( str -- bool )
-   {: s:str :}
-   CHK-CAND @ 0 <>  CHK-PROBE @ 0 <>  and IF RES-FALSE EXIT THEN
-   s CHECKER-RECORD-LIVE? {: live:bool :}
-   live IF FEP-RECOVERY? IF RES-FALSE EXIT THEN THEN
-   s DUPLICATE? IF RES-TRUE EXIT THEN
-   CHK-CAND @ 0 <> IF
-      PASS-FLOOR @ 0 <= IF RES-FALSE EXIT THEN
-      s OWN-RECORD PASS-FLOOR @ >= EXIT
+\ The record section VIS of package PKG holds under tail S, or none.
+: SECTION-REC ( str n str -- nullable<n> ) {: pkg:str vis:n s:str :}
+   pkg BOOT:NAMESPACE-WL CHECKER-RESOLVE:WL-PROBE MATCH nullable
+      none OF NULLABLE:NONE EXIT ENDOF
+      some OF ENDOF
+   ;MATCH {: ns:^ :}
+   vis SYM-PUBLIC = IF ns @ ELSE ns CK-REC-PRIVATE-SLOT DICT-CELL@ THEN {: wid:n :}
+   wid 0= IF NULLABLE:NONE EXIT THEN
+   s wid CHECKER-RESOLVE:WL-PROBE ;
+
+\ A record an image holds or an object linked has no symbol until its facts are
+\ read.
+: REC-FACTS-READ ( nullable<n> -- )
+   MATCH nullable
+      none OF ENDOF
+      some OF FACTS-READ-XT ENDOF
+   ;MATCH ;
+
+\ SYM's newest visible record, offset + 1; 0 for none, a deleted one or a
+\ primitive entry's.
+: LIVE-OFF ( n -- n ) {: sym:n :}
+   sym 0= IF 0 EXIT THEN
+   sym USIG-NEWEST-VISIBLE {: off1:n :}
+   off1 0= IF 0 EXIT THEN
+   off1 1 - E-PTR ER.ACTIVE @ EFF-DELETED = IF 0 EXIT THEN
+   sym off1 1 - PE-ENTRY-EFF? IF 0 EXIT THEN
+   off1 ;
+
+\ SYM, and whether the section whose record of the name is REC and symbol SYM
+\ holds it; FEP is left as it was.
+: NAME-HELD ( nullable<n> n -- n bool ) {: rec:nullable<n> sym:n :}
+   sym LIVE-OFF {: off1:n :}
+   off1 0 <> IF
+      off1 1 - E-PTR ER.ACTIVE @ EFF-RECOVERY = IF sym RES-FALSE EXIT THEN
    THEN
-   live ;
+   rec DUPLICATE-AT? IF sym RES-TRUE EXIT THEN
+   CHK-CAND @ 0= IF sym  off1 0 <>  EXIT THEN
+   sym  PASS-FLOOR @ 0 >  off1 PASS-FLOOR @ >=  and ;
+
+\ Whether the name's own wordlist holds it.
+: SECTION-DUP? ( str -- bool ) {: s:str :}
+   s TARGET-REC {: rec:nullable<n> :}
+   rec REC-FACTS-READ
+   rec  s CHECKER-RECORD-SYM?  NAME-HELD nip ;
+
+\ NAME-HELD of section VIS of package PKG, for tail S.
+: SECTION-HELD ( str n str -- n bool ) {: pkg:str vis:n s:str :}
+   pkg vis s SECTION-REC {: rec:nullable<n> :}
+   rec REC-FACTS-READ
+   rec  pkg vis s CHECKER-PKG-SYM?  NAME-HELD ;
+
+\ The section of package PKG other than VIS that holds tail S, and the symbol it
+\ holds it under; CHECKER-PACKAGE-NONE when none does.
+: TWIN-OF ( str str n -- n n ) {: pkg:str s:str vis:n :}
+   vis CHECKER-PACKAGE-PRIVATE <> IF
+      pkg SYM-PRIVATE s SECTION-HELD IF CHECKER-PACKAGE-PRIVATE swap EXIT THEN drop
+   THEN
+   vis CHECKER-PACKAGE-PUBLIC <> IF
+      pkg SYM-PUBLIC s SECTION-HELD IF CHECKER-PACKAGE-PUBLIC swap EXIT THEN drop
+   THEN
+   CHECKER-PACKAGE-NONE 0 ;
+
+\ The other section of the name's package that holds it, and its symbol there;
+\ a global word's bare name would bind a package word. A qualified name is public.
+: TWIN ( str -- n n )
+   {: s:str :}
+   s CHECKER-QUALIFIED? IF
+      CHECKER-QPKG$ CHECKER-QTAIL$ CHECKER-PACKAGE-PUBLIC TWIN-OF EXIT
+   THEN
+   CHECKER-QBAD-TOK @ IF CHECKER-PACKAGE-NONE 0 EXIT THEN
+   CHECKER-PKG-CONTEXT {: pkg:str vis:n :}
+   vis CHECKER-PACKAGE-NONE = IF CHECKER-PACKAGE-NONE 0 EXIT THEN
+   pkg s vis TWIN-OF ;
+
+\ The holder of a name its own wordlist holds; another section's is its
+\ CHECKER-PACKAGE value, and a free name's CHECKER-PACKAGE-NONE.
+4 constant OWN-WORDLIST
+
+\ The holder of S, and the symbol another section holds it under.
+: NAME-HOLDER ( str -- n n ) {: s:str :}
+   CHK-CAND @ 0 <>  CHK-PROBE @ 0 <>  and IF CHECKER-PACKAGE-NONE 0 EXIT THEN
+   s SECTION-DUP? IF OWN-WORDLIST 0 EXIT THEN
+   s TWIN ;
+
+\ The duplicate guard of a certifying record.
+: CHECKER-CERT-HOLDER ( str -- n )
+   NAME-HOLDER drop ;
+
+\ The record of the duplicate S, which HOLDER holds, placed at the token T and
+\ written through its help.
+: CHECKER-DUP-RECORD ( str str n -- ) {: s:str t:str holder:n :}
+   holder CHECKER-PACKAGE-PRIVATE = IF s t s" private" REJECTION:DUPLICATE-SECTION EXIT THEN
+   holder CHECKER-PACKAGE-PUBLIC = IF s t s" public" REJECTION:DUPLICATE-SECTION EXIT THEN
+   s t REJECTION:DUPLICATE ;
 
 EXPORT CHECKER-OVERLAY:OTHER-SHAPE?
 
@@ -19654,77 +19717,10 @@ EXPORT CHECKER-OVERLAY:OTHER-SHAPE?
    CHECKER-FIND-USIG 0= IF RES-FALSE EXIT THEN
    FEP-RECOVERY? 0= ;
 
-\ The name, the token that defines it again, is rejected.
-: CHECKER-DUP-DEFINITION ( str -- )
-   dup REJECTION:DUPLICATE EXIT-STATUS:REJECTED REJECTION:STOP ;
-
-global
-\ --- a package public whose own bare tail a private word of the package claims --
-7145 constant E-SHADOWED-ARITY
-private
-
-\ A sym's active declared width in cells.
-: SBA-CELLS ( n -- n n ) {: sym:n :}
-   sym USIG-NEWEST-VISIBLE dup 0= IF drop CELLS-NONE CELLS-NONE EXIT THEN
-   1 - {: off:n :}
-   off E-PTR ER.ACTIVE @ EFF-DELETED =
-   IF CELLS-NONE CELLS-NONE EXIT THEN
-   off E-PTR E-DIN@ EFF-ROW-CELLS  off E-PTR E-DOUT@ EFF-ROW-CELLS ;
-
-\ Package PKG's private record named S, or none.
-: SBA-PRIVATE-REC ( str str -- nullable<n> ) {: pkg:str s:str :}
-   pkg BOOT:NAMESPACE-WL CHECKER-RESOLVE:WL-PROBE MATCH nullable
-      none OF NULLABLE:NONE EXIT ENDOF
-      some OF ENDOF
-   ;MATCH
-   CK-REC-PRIVATE-SLOT DICT-CELL@ {: wid:n :}
-   wid 0= IF NULLABLE:NONE EXIT THEN
-   s wid CHECKER-RESOLVE:WL-PROBE ;
-
-\ A record an image holds or an object linked has no symbol until its facts are
-\ read; a word only the checker knows has a symbol and no record.
-: SBA-PRIVATE-SYM ( str str -- n ) {: pkg:str s:str :}
-   pkg s SBA-PRIVATE-REC MATCH nullable
-      none OF ENDOF
-      some OF FACTS-READ-XT ENDOF
-   ;MATCH
-   pkg SYM-PRIVATE s CHECKER-PKG-SYM? SYM-VISIBLE ;
-
-\ Asked in the record's scope: the bare-name resolver answers about the token's
-\ scope. The word's own name is not interned: nothing of it is written yet.
-\ Answers the twin and the section the word is defined in; a qualified name is
-\ defined public.
-: SBA-PRIVATE-TWIN ( str -- n n )
-   {: s:str :}
-   s CHECKER-QUALIFIED? IF
-      CHECKER-QPKG$ CHECKER-QTAIL$ SBA-PRIVATE-SYM  CHECKER-PACKAGE-PUBLIC EXIT
-   THEN
-   CHECKER-QBAD-TOK @ IF 0 CHECKER-PACKAGE-NONE EXIT THEN
-   CHECKER-PKG-CONTEXT {: pkg:str vis:n :}
-   vis CHECKER-PACKAGE-PUBLIC <>  vis CHECKER-PACKAGE-GLOBAL <>  and IF 0 vis EXIT THEN
-   pkg s SBA-PRIVATE-SYM  vis ;
-
-\ The widths come from the check, not the store: the rule runs before the
-\ append, so the word has no row to read. Both sides are in cells, what the
-\ compiler reads a contract in.
-: SBA-CELLS-TXT ( n n -- )                \ append "(in -- out)"
-   {: in:n out:n :}
-   40 REJECTION:EMIT1  in REJECTION:EMIT-U  s"  -- " REJECTION:EMIT-STR
-   out REJECTION:EMIT-U  41 REJECTION:EMIT1 ;
-
-\ The public: the private twin's package, spelled by its row, and the
-\ definition's name as written, p. The twin's sym holds both folded.
-: SBA-PUBLIC ( n str -- ) {: sym:n p:str :}
-   sym SYM-PKG$ PACKAGE-NAME$
-   p ROW-TAIL$ EMIT-QUALIFIED ;
-
-\ The word as its section names it: a global word bare, a public one qualified.
-: SBA-WORD ( n n str -- ) {: sym:n vis:n p:str :}
-   vis CHECKER-PACKAGE-GLOBAL = IF p REJECTION:EMIT-STR EXIT THEN
-   sym p SBA-PUBLIC ;
-
-: SBA-SECTION$ ( n -- str ) {: vis:n :}
-   vis CHECKER-PACKAGE-GLOBAL = IF s" global" EXIT THEN  s" public" ;
+\ The name S, the token that defines it again, is rejected when HOLDER holds it.
+: CHECKER-DUP-DEFINITION ( str n -- ) {: s:str holder:n :}
+   holder CHECKER-PACKAGE-NONE = IF EXIT THEN
+   s s holder CHECKER-DUP-RECORD EXIT-STATUS:REJECTED REJECTION:STOP ;
 
 : SCOPE-SYM-WID ( n -- n ) {: sym:n :}
    sym SYM-PKG$ {: pkg:str :}
@@ -19768,35 +19764,10 @@ private
       some OF CK-REC-NAME$ ENDOF
    ;MATCH ;
 
-\ The DECLARED rows and the name of the colon definition about to be published,
-\ then that name as written, p, where the record is placed.
-: SHADOW-ARITY-CK ( n n str str -- )
-   {: din:n dout:n s:str p:str :}
-   s SBA-PRIVATE-TWIN {: priv:n vis:n :}
-   priv 0= IF EXIT THEN
-   priv SBA-CELLS {: pin:n pout:n :}
-   pin CELLS-NONE = pout CELLS-NONE = or IF EXIT THEN
-   din ROW-CELLS dout ROW-CELLS {: nin:n nout:n :}
-   nin pin =  nout pout =  and IF EXIT THEN
-   p RF-REJECTED PIN-REJECTED!   \ the definition's name, not the walk's token
-   s" E-SHADOWED-ARITY" REJECTION:OPEN
-   vis SBA-SECTION$ REJECTION:EMIT-STR  s"  `" REJECTION:EMIT-STR  priv vis p SBA-WORD
-   s" ` has a different stack effect from its package's private `" REJECTION:EMIT-STR
-   priv SYM-SPELLING$ REJECTION:EMIT-STR  96 REJECTION:EMIT1
-   p REJECTION:AT
-   s" its name binds the private word" REJECTION:EMIT-STR
-   vis SBA-SECTION$ REJECTION:NOTE  priv vis p SBA-WORD  32 REJECTION:EMIT1  nin nout SBA-CELLS-TXT
-   s" private" REJECTION:NOTE  priv SYM-SPELLING$ REJECTION:EMIT-STR  32 REJECTION:EMIT1  pin pout SBA-CELLS-TXT
-   REJECTION:HELP
-   s" declare the same stack effect on both, as the private word's `" REJECTION:EMIT-STR
-   pin pout SBA-CELLS-TXT
-   s" `, or rename one of the two" REJECTION:EMIT-STR
-   EXIT-STATUS:REJECTED REJECTION:STOP ;
-
 : USIG-CERT-ADMIT ( str str -- )
    {: ns:str at:str :}
    ns CTOR-EXTEND?-XT IF at CTOR-EXTEND-REJECT THEN
-   ns CHECKER-CERT-DUP? IF at CHECKER-DUP-DEFINITION THEN
+   at  ns CHECKER-CERT-HOLDER  CHECKER-DUP-DEFINITION
    ns at CHECKER-REC-NAME-AT!
    0 DL-NEW ! ;
 
@@ -19840,8 +19811,8 @@ TABLE-BASE OWNQ-P     variable OWNQ-CAP   variable OWNQ-N
    CERTIFIED? E-ADD-EFFECT DL-TAKE
    RECOVERY-USED? IF RECOVERY-RECORD THEN ;
 
-\ CHECK's publication of a declared signature. Its rejections were asked by
-\ PUBLISH-REJECTIONS before the definition's first write.
+\ CHECK's publication of a declared signature; the walk asked its rejections
+\ before the definition's first write.
 : CHECKER-USIG-CERT-PARSED ( str -- )
    {: ns:str :}
    NMOFF @ TADDR ns STR:LEN >str dup CHECKER-REC-NAME-AT!
@@ -20141,8 +20112,8 @@ TABLE-BASE SFX-GEN-A     variable SFX-GEN-U
    name s" -BIND" s" n --" CHECKER-DEFSUFFIX-NAME
    name s" -GROW" s" n --" CHECKER-DEFSUFFIX-NAME ;
 
-\ CHECK's publication of an inferred effect. Its duplicate question was asked
-\ by PUBLISH-REJECTIONS before the first write.
+\ CHECK's publication of an inferred effect; the walk asked its duplicate
+\ question before the first write.
 : CHECKER-USIG-CERT-CURRENT ( str -- )
    {: ns:str :}
    ns  NMOFF @ TADDR ns STR:LEN  >str CHECKER-REC-NAME-AT!
@@ -21642,8 +21613,18 @@ EXPORT CHECKER-OVERLAY:CLAUSE
 
 \ The clause record of the does> definer or export NS in a replay, under the
 \ name as written, which CLAUSE reads before anything writes NMB again.
-: CHECKER-SOURCE-CLAUSE ( str -- ) {: ns:str :}
+: SOURCE-CLAUSE ( str -- ) {: ns:str :}
    ns  ns CLAUSE-NAME  CLAUSE ;
+
+\ The clause record of the does> definer NS, whose name another section may
+\ hold; an export's clause is its source's own.
+: CHECKER-SOURCE-CLAUSE ( str -- ) {: ns:str :}
+   ns CLAUSE-NAME TWIN drop {: holder:n :}
+   holder CHECKER-PACKAGE-NONE <> IF
+      ns CLAUSE-NAME ROW-TAIL$  ns  holder CHECKER-DUP-RECORD
+      EXIT-STATUS:REJECTED REJECTION:STOP
+   THEN
+   ns SOURCE-CLAUSE ;
 
 \ --- EXPORT: alias an existing word's checked effect under its own tail -----
 \ `EXPORT NAME` in an open package section publishes NAME's effect under NAME's
@@ -21849,10 +21830,45 @@ EXPORT CHECKER-RESOLVE:PACKAGE-SEALED?
    THEN
    0 0 RES-FALSE ;
 
-: EXPORT-RECORD ( str bool -- )
-   {: ts:str carries:bool :}
-   ts CHECKER-CERT-DUP? IF ts CHECKER-DUP-DEFINITION THEN
-   ts carries CHECKER-CERT-SHAPE-DUP? IF ts CHECKER-DUP-DEFINITION THEN
+\ The duplicate guard of an export of the symbol SRC: an export of the word
+\ another section holds is that word.
+: CHECKER-EXPORT-HOLDER ( str n -- n ) {: s:str src:n :}
+   s NAME-HOLDER {: holder:n sym:n :}
+   sym 0 <>  sym CHECKER-SYM-SOURCE src CHECKER-SYM-SOURCE =  and
+   IF CHECKER-PACKAGE-NONE EXIT THEN
+   holder ;
+
+EXPORT CHECKER-OVERLAY:CARRIES?
+
+\ Whether the open package's section HOLDER holds the definer S with its clause.
+: SECTION-CARRIES? ( str n -- bool ) {: s:str holder:n :}
+   CHECKER-AUTH-PACKAGE$
+   holder CHECKER-PACKAGE-PUBLIC = IF SYM-PUBLIC ELSE SYM-PRIVATE THEN
+   s SECTION-REC CARRIES? ;
+
+\ The clause's name must be free or the source's own clause: the duplicate guard
+\ admitted TS, so a section that holds TS holds the same definer.
+: EXPORT-ROOM ( str -- ) {: ts:str :}
+   ts get-current CHECKER-RESOLVE:WL-PROBE MATCH nullable
+      none OF ENDOF
+      some OF drop EXIT ENDOF
+   ;MATCH
+   ts CLAUSE-NAME CHECKER-CERT-HOLDER {: holder:n :}
+   holder CHECKER-PACKAGE-NONE = IF EXIT THEN
+   holder OWN-WORDLIST = IF
+      ts DOES-CLAUSE:SUFFIX$ ts REJECTION:CLAUSE-TAKEN
+      EXIT-STATUS:REJECTED REJECTION:STOP
+   THEN
+   ts holder SECTION-CARRIES? IF EXIT THEN
+   ts CLAUSE-NAME  ts  holder CHECKER-DUP-RECORD
+   EXIT-STATUS:REJECTED REJECTION:STOP ;
+
+\ The record of an export of the symbol SRC, under the tail TS.
+: EXPORT-RECORD ( str n bool -- )
+   {: ts:str src:n carries:bool :}
+   ts  ts src CHECKER-EXPORT-HOLDER  CHECKER-DUP-DEFINITION
+   ts carries CHECKER-CERT-SHAPE-DUP? IF ts OWN-WORDLIST CHECKER-DUP-DEFINITION THEN
+   carries IF ts EXPORT-ROOM THEN
    ts CHECKER-REC-NAME! ;
 
 \ Its entry names the word it is, the source's own word when the source is an
@@ -21864,8 +21880,6 @@ EXPORT CHECKER-RESOLVE:PACKAGE-SEALED?
    src NORET-CREATES@ {: creates:n :}
    s EXPORT-TAIL$ CHECKER-RECORD-SYM ctl dm rm creates
    src CHECKER-SYM-SOURCE src NORET-NONZERO@ src NORET-PASS@ NORET-APPEND ;
-
-EXPORT CHECKER-OVERLAY:CARRIES?
 
 \ An export of a does> definer publishes the definer's clause too, under the
 \ clause's name in the export's wordlist. PRIV is EXPORT-SYM's record.
@@ -21881,8 +21895,6 @@ EXPORT CHECKER-OVERLAY:CARRIES?
 : DL-TAKE-TAIL ( -- )
    DL-ON @ 0= IF DL-TAKE EXIT THEN
    DL-NA @ DL-NU @ >str EXPORT-TAIL$ DL-TAKE-AS ;
-
-EXPORT CHECKER-OVERLAY:EXPORT-ROOM
 
 \ The source symbol is read once, before the export's record is published:
 \ inside a replay the operand's spelling can bind the published tail after.
@@ -21900,17 +21912,13 @@ EXPORT CHECKER-OVERLAY:EXPORT-ROOM
    FEP@ ER.ACTIVE @ EFF-RECOVERY = recovery 0= and IF s EXPORT-REJECTED THEN
    NEW
    FEP-OFF@ 1 - E-PTR EXPORT-EFF-INST
-   s EXPORT-TAIL$ carries EXPORT-RECORD
-   carries IF
-      s EXPORT-TAIL$ {: x:str :}
-      x x CLAUSE-NAME EXPORT-ROOM
-   THEN
+   s EXPORT-TAIL$ src carries EXPORT-RECORD
    src EFFECT-EXTERNAL-SYM? E-ADD-EFFECT
    DL-NEW @ {: effect:n :}
    DL-TAKE-TAIL
    recovery IF RECOVERY-RECORD THEN
    s src EXPORT-META-COPY
-   carries IF s EXPORT-TAIL$ CHECKER-SOURCE-CLAUSE THEN
+   carries IF s EXPORT-TAIL$ SOURCE-CLAUSE THEN
    \ Only the declaration callback has an engine alias to link to this record.
    publish IF
       CHECKER-REC-SYM @ effect RECORD-PEND!

@@ -15,6 +15,7 @@ CAST: width-in>n ( width-in<q,t> -- n )
 
 package LBUF
 EXPORT CHECK:ARENA-BYTES-ENSURE
+EXPORT CHECK:OWN-WORDLIST
 EXPORT CHECK:REJECT-DUPLICATE
 EXPORT CHECK:TYPE-TEXT
 EXPORT POINTER-STORAGE:TABLE-BASE
@@ -113,6 +114,8 @@ EXPORT TYPE-DECL:TDECL-NODE-CHILD
    LBUF-BYTES ! LBUF-TRUE ;
 
 EXPORT PROVIDED-XT:DEF-SEAL-NAME
+EXPORT CHECK:TAIL-HOLDER
+EXPORT CHECKER-OVERLAY:TARGET
 
 public
 
@@ -120,8 +123,10 @@ public
 \ rejected at t, the name as the source holds it.
 : CLAIM-NAME ( str str -- ) {: name:str t:str :}
    name DEF-SEAL-NAME
-   name CHECKER-DEFINED-HERE? if name t REJECT-DUPLICATE then
-   name get-current search-wl 0 <> if name t REJECT-DUPLICATE then ;
+   name CHECKER-DEFINED-HERE? if name t OWN-WORDLIST REJECT-DUPLICATE then
+   name TARGET 0= if drop drop exit then
+   TAIL-HOLDER {: holder:n :}
+   name t holder REJECT-DUPLICATE ;
 
 \ A name the checker rejects answers false, and the definer defines nothing:
 \ the checker has reported it.

@@ -1633,14 +1633,7 @@ EXPORT CHECKER-QUOT-FRESH:FITS?
 : CHECK-REC-ADMIT ( str -- )
    {: s:str :}
    s CTOR-EXTEND?-XT IF NMOFF @ TADDR NMU @ >str CTOR-EXTEND-REJECT THEN
-   s CHECKER-CERT-DUP? IF NMOFF @ TADDR NMU @ >str CHECKER-DUP-DEFINITION THEN ;
-
-\ Every rejection a certified definition can meet at publication, asked before its
-\ first write to the store: a write left behind is read by a later verdict.
-: PUBLISH-REJECTIONS ( str -- )
-   {: s:str :}
-   s CHECK-REC-ADMIT
-   CHECK-SIG? IF SGWIN @ SGWOUT @ s NMOFF @ TADDR NMU @ >str SHADOW-ARITY-CK THEN ;
+   NMOFF @ TADDR NMU @ >str  s CHECKER-CERT-HOLDER  CHECKER-DUP-DEFINITION ;
 
 \ The declared row reported this definition's bad signature.
 : DECLARED-ROW-REPORTS? ( -- bool )
@@ -1752,7 +1745,7 @@ EXPORT CHECKER-QUOT-FRESH:FITS?
       CALL-FINALIZE WF-NOTE-SCAN LOC-CLASS-SCAN
    THEN
    walked IF
-      NMA @ NMU @ >str PUBLISH-REJECTIONS
+      NMA @ NMU @ >str CHECK-REC-ADMIT
       \ Every fact below is about the symbol the definition is recorded under,
       \ never about what its name binds: the lookup cannot see a definition the
       \ engine has not published, and answers the word it shadows.
@@ -3492,15 +3485,18 @@ PENDTKA-CELL RESERVED-PTR-U8-CELL SRC-NAME
    data-base PEND-CELL + @ 0 <>  nm o - 0 >= and  p nm - 0 >= and
    if nm s STR:LEN >str else s then ;
 
-\ The record of a duplicate a u placed at t tu, written through its help; the
-\ caller stops or keeps it.
-: DUPLICATE-RECORD ( str str -- )
-   {: s:str t:str :}
+\ The record of the duplicate S, which HOLDER holds, placed at T and written
+\ through its help; the caller stops or keeps it.
+: DUPLICATE-RECORD ( str str n -- )
+   {: s:str t:str holder:n :}
    s TFAM-GENERATOR {: fs:str gen:bool :}
-   gen IF  s t fs REJECTION:DUPLICATE-GENERATED  EXIT  THEN
-   s t REJECTION:DUPLICATE ;
+   holder OWN-WORDLIST =  gen and
+   IF  s t fs REJECTION:DUPLICATE-GENERATED  EXIT  THEN
+   s t holder CHECKER-DUP-RECORD ;
 
-: REJECT-DUPLICATE ( str str -- )
+\ The name S is rejected at T when HOLDER holds it.
+: REJECT-DUPLICATE ( str str n -- )
+   dup CHECKER-PACKAGE-NONE = IF drop 2drop EXIT THEN
    DUPLICATE-RECORD  EXIT-STATUS:REJECTED REJECTION:STOP ;
 
 \ The token's verdict as DO-TOK1 and CHECK take it: a checked step runs, as
@@ -3904,15 +3900,6 @@ variable TOP-MOVE-PLACES
    0 RQM !  NAMES-RESET
    DCUR @ ROW-NOTE  TOP-RELEASE ;
 
-\ PUBLISH-REJECTIONS' shadow rule, asked of the colon definition na nu whose
-\ signature text is sa su before it is built; na nu as written places its record.
-: CHECKER-DECLARED-SHADOW ( str str -- )
-   {: ns:str ss:str :}
-   NEW  SGBAD-CLEAR
-   ss PARSE-SIG-RAW 2drop {: din:n dout:n :}
-   ns TOKFOLD drop
-   din dout TKF TKFU @ >str ns SHADOW-ARITY-CK ;
-
 ;package
 package CHECKER-REG
 EXPORT CHECK:CHECKER-CREATES-SYM?
@@ -3937,7 +3924,6 @@ EXPORT CHECK:HELD-FACTS
 EXPORT CHECK:LOAD-CUT
 EXPORT CHECK:LOAD-MARK
 EXPORT CHECK:TRUST-DECL-RECORD
-EXPORT CHECK:CHECKER-DECLARED-SHADOW
 EXPORT CHECK:WITH-TICK-ORDER
 ' DP-CUT DECLARATIONS CHECKER-OWNER-ABI:DP-CUT-OFF + xt!
 ;package
@@ -3973,7 +3959,6 @@ EXPORT CHECKER-RESOLVE:EACH-VISIBLE
 ' EACH-VISIBLE DECLARATIONS CHECKER-OWNER-ABI:VERIFY-EACH-VISIBLE-OFF + xt!
 ' WITH-TICK-ORDER DECLARATIONS CHECKER-OWNER-ABI:WITH-TICK-ORDER-OFF + xt!
 ' TRUST-DECL-RECORD DECLARATIONS CHECKER-OWNER-ABI:VERIFY-DECL-OFF + xt!
-' CHECKER-DECLARED-SHADOW DECLARATIONS CHECKER-OWNER-ABI:VERIFY-SHADOW-OFF + xt!
 ' LOAD-CUT DECLARATIONS CHECKER-OWNER-ABI:CUT-OFF + xt!
 ' LOAD-MARK DECLARATIONS CHECKER-OWNER-ABI:MARK-OFF + xt!
 ' HELD-FACTS DECLARATIONS CHECKER-OWNER-ABI:HELD-END-OFF + xt!
@@ -4359,6 +4344,49 @@ FACTS-READ-INSTALL
    NS-FIND {: ent:n :}
    ent 0= IF 0 RES-FALSE EXIT THEN
    ent 1 - RES-TRUE ;
+
+\ The private and the public wordlist whose names a definition into WID may not
+\ take besides WID's, 0 for none: an open package's bare names bind its own
+\ words before a global.
+: TWIN-WIDS ( n -- n n ) {: wid:n :}
+   wid BOOT:GLOBAL-WL = IF
+      data-base PKG-PRI-CELL + @  data-base PKG-PUB-CELL + @ EXIT
+   THEN
+   wid NS-FIND {: ent:n :}
+   ent 0= IF 0 0 EXIT THEN
+   ent 1 - REC-AT {: ns:^ :}
+   wid ns @ = IF ns CK-REC-PRIVATE-SLOT DICT-CELL@ 0 ELSE 0 ns @ THEN ;
+
+: WID-HOLDS ( str n -- nullable<n> ) {: s:str wid:n :}
+   wid 0= IF NULLABLE:NONE EXIT THEN
+   s wid CHECKER-RESOLVE:WL-PROBE ;
+
+: REC-HELD? ( nullable<n> -- bool )
+   MATCH nullable none OF RES-FALSE ENDOF some OF drop RES-TRUE ENDOF ;MATCH ;
+
+\ The record another section holds tail S under, for a definition into WID, and
+\ that section.
+: TWIN-REC ( str n -- nullable<n> n ) {: s:str wid:n :}
+   wid TWIN-WIDS {: pri:n pub:n :}
+   s pri WID-HOLDS {: rec:nullable<n> :}
+   rec REC-HELD? IF rec CHECKER-PACKAGE-PRIVATE EXIT THEN
+   s pub WID-HOLDS {: prec:nullable<n> :}
+   prec  prec REC-HELD? IF CHECKER-PACKAGE-PUBLIC ELSE CHECKER-PACKAGE-NONE THEN ;
+
+\ The holder of tail S against a definition into WID.
+: TAIL-HOLDER ( str n -- n ) {: s:str wid:n :}
+   s wid CHECKER-RESOLVE:WL-PROBE REC-HELD? IF OWN-WORDLIST EXIT THEN
+   s wid TWIN-REC nip ;
+
+\ TAIL-HOLDER against an export of record SRC, whose own word another section may
+\ hold: an export shares its source's code.
+: ALIAS-HOLDER ( str n ^n -- n ) {: s:str wid:n src:^ :}
+   s wid CHECKER-RESOLVE:WL-PROBE REC-HELD? IF OWN-WORDLIST EXIT THEN
+   s wid TWIN-REC {: holder:n :}
+   MATCH nullable
+      none OF holder ENDOF
+      some OF @ src @ = IF CHECKER-PACKAGE-NONE ELSE holder THEN ENDOF
+   ;MATCH ;
 
 \ Export record ix of record src, as a compile of its file recorded it: an
 \ export the file retired has no facts, since its `undefine` removed them.

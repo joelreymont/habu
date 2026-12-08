@@ -6,13 +6,13 @@ require src/lib/fmt.f
 require src/compiler/native/dict.f
 
 17 constant NDB-GLOBAL
+20 constant SHARED
 
 package NDB-LEFT
 7 constant HIDDEN
 10 constant SHARED
 public
 get-current constant WID
-20 constant SHARED
 19 constant NDB-GLOBAL
 29 constant SOLO
 31 constant AMBIG
@@ -59,7 +59,8 @@ variable ROLL-OCC
 : OPEN-SCOPE ( -- )
    S\" package NDB-LEFT using NDICT s\q SHARED\q str> FIXED-VALUE 10 T= ;using ;package" EV
    S\" package NDB-LEFT using NDB-RIGHT using NDICT s\q SHARED\q str> FIXED-VALUE 10 T= ;using ;using ;package" EV
-   s" NDB-LEFT:SHARED" str> FIXED-VALUE 20 T=
+   s" SHARED" str> FIXED-VALUE 20 T=
+   s" NDB-LEFT:SOLO" str> FIXED-VALUE 29 T=
    s" NDB-LEFT:HIDDEN" str> SPELL-START 0 T=
    s" HIDDEN" str> SPELL-START 0 T=
    s" NDB-LEFT:SHARED:BAD" str> SPELL-START 0 T=

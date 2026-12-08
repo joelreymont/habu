@@ -114,8 +114,8 @@
 \ - a definer with nothing after it, at which the verifier stops, not said
 \   rejected, or the missing name not published at it ........... missing-name
 \ - a packet placed at the name of the definition it rejects, a public word
-\   whose private twin moves other cells, not published at that name
-\   ......................................................... shadowed-arity
+\   of a private word's name, not published at that name, or the check not
+\   going on past it .................................... duplicate-section
 \ - a warning published with a severity other than 2 or not at the name of
 \   the definition whose effect it did not record ............ not-recorded
 \ - a bare use that names words of two used packages, or a global and a used
@@ -320,10 +320,9 @@
 \   answered from the same check ......................... highlight-unproved
 \ - a use asked about after a change whose check did not complete answered
 \   other than null ................................... highlight-incomplete
-\ - a use of a word whose token, in a file included into two packages, into
-\   one package's public section and its private one, or again after
-\   `undefine`, declares the other's word too, answered other than null: no
-\   use's spelling tells them apart ...................... highlight-included
+\ - a use of a word whose token, in a file included into two packages, or
+\   again after `undefine`, declares the other's word too, answered other
+\   than null: no use's spelling tells them apart ........ highlight-included
 \ - a use of either of two words whose spellings differ only in case, which
 \   one check declared at one token by reading its file twice, the file
 \   changed on disk between the readings, answered other than null: Habu
@@ -442,11 +441,11 @@
 \   whose URI is not a file's not passed over; the declaration's file not
 \   first or the rest not in the order of their paths; a warning sent when
 \   every file is covered ................................ references-workspace
-\ - P:K, Q:K, a public and a private twin from one included file, an
-\   EXPORT's operand and a use of the export not each answered with its own
-\   word's uses, or the included file, whose own check declares the global
-\   K at their token, and the including file, whose other visits declare
-\   the other three there, not named with those four ...... references-identity
+\ - P:K and Q:K from one included file, an EXPORT's operand and a use of
+\   the export not each answered with its own word's uses, or the included
+\   file, whose own check declares the global K at their token, and the
+\   including file, whose other visit declares the other package's K there,
+\   not named ........................................... references-identity
 \ - the token a DEFTYPE's converters share answered other than -32803
 \   naming the document; a use of either answered with the other's
 \   ........................................................ references-deftype
@@ -2461,20 +2460,20 @@ variable PUB-COUNT
    HELD-PATH s" not checked: the verifier's image holds it" SAID
    LOGGED ;
 
-\ The public W moves other cells than the private W, whose tail it shares: the
-\ packet is at the public definition's name. The rejection rejects W alone: the
-\ check goes on, and M's extra cell on line 7 is published beside it.
-: SHADOWS ( -- str )
+\ The public W shares the private W's tail: the packet is at the public
+\ definition's name. The rejection rejects W alone: the check goes on, and M's
+\ extra cell on line 7 is published beside it.
+: SECTION-DUP ( -- str )
    s\" package LSPT-Q\nprivate\n: W ( n -- ) drop ;\npublic\n: W ( -- ) ;\n;package\n: LSPT-M ( -- ) 1 ;\n" ;
 
-: SHADOWED-TURNS ( -- )
+: SECTION-DUP-TURNS ( -- )
    SESSION-INITIALIZE
-   A-PATH SHADOWS 1 OPENS
+   A-PATH SECTION-DUP 1 OPENS
    SAY
    SESSION-CAPABILITIES
-   SHADOWS A-PATH CHECKS
+   SECTION-DUP A-PATH CHECKS
    A-PATH s" rejected" COMPLETED
-   A-PATH 1 EXPECT 4 2 4 3 1 s" E-SHADOWED-ARITY" DIAG+
+   A-PATH 1 EXPECT 4 2 4 3 1 s" E-DUPLICATE-DEFINITION" DIAG+
    6 16 6 17 1 s" E-MISMATCH" DIAG+ PUBLISHES ;
 
 \ LSPT-WIDE's inferred effect holds a stale cell, which no effect text can say:
@@ -3908,18 +3907,15 @@ DYNAMIC-BUFFER TREE-TEXT u8
 
 : HL-COMMON-PATH ( -- str )  s" hl-common.f" FIXTURE ;
 : HL-TWICE-PATH ( -- str )  s" hl-twice.f" FIXTURE ;
-: HL-VIS-PATH ( -- str )  s" hl-vis.f" FIXTURE ;
 : HL-UNDEF-PATH ( -- str )  s" hl-undef.f" FIXTURE ;
 : TEXT-HL-COMMON ( -- str )  s\" : HL-K ( -- n ) 1 ;\n" ;
 : TEXT-HL-TWICE ( -- str )
    s\" package HLP\npublic\ninclude hl-common.f\n;package\npackage HLQ\npublic\ninclude hl-common.f\n;package\n: HL-BOTH ( -- n ) HLP:HL-K HLQ:HL-K + ;\n" ;
-: TEXT-HL-VIS ( -- str )
-   s\" package HLV\npublic\ninclude hl-common.f\nprivate\ninclude hl-common.f\n: HL-IN ( -- n ) HL-K ;\n;package\n: HL-OUT ( -- n ) HLV:HL-K ;\n" ;
 : TEXT-HL-UNDEF ( -- str )
    s\" include hl-common.f\n: HL-U1 ( -- n ) HL-K ;\nundefine HL-K\ninclude hl-common.f\n: HL-U2 ( -- n ) HL-K ;\n" ;
 
-\ HLP:HL-K and HLQ:HL-K, the private HL-K and the public HLV:HL-K, then the
-\ first global HL-K and the second, each answered null.
+\ HLP:HL-K and HLQ:HL-K, then the first global HL-K and the second, each
+\ answered null.
 : HIGHLIGHT-INCLUDED-TURNS ( -- )
    HL-COMMON-PATH TEXT-HL-COMMON FS:WRITE-ALL
    SESSION-INITIALIZE
@@ -3927,23 +3923,16 @@ DYNAMIC-BUFFER TREE-TEXT u8
    SAY
    SESSION-CAPABILITIES
    TEXT-HL-TWICE HL-TWICE-PATH 1 s" verified" LISTED
-   HL-VIS-PATH TEXT-HL-VIS 1 OPENS
-   SAY
-   TEXT-HL-VIS HL-VIS-PATH 1 s" verified" LISTED
    HL-UNDEF-PATH TEXT-HL-UNDEF 1 OPENS
    SAY
    TEXT-HL-UNDEF HL-UNDEF-PATH 1 s" verified" LISTED
    s" 3" HL-TWICE-PATH 8 19 HIGHLIGHT-ASK
    s" 4" HL-TWICE-PATH 8 28 HIGHLIGHT-ASK
-   s" 5" HL-VIS-PATH 5 17 HIGHLIGHT-ASK
-   s" 6" HL-VIS-PATH 7 18 HIGHLIGHT-ASK
    s" 7" HL-UNDEF-PATH 1 17 HIGHLIGHT-ASK
    s" 8" HL-UNDEF-PATH 4 17 HIGHLIGHT-ASK
    SAY
    HEAR s" 3" NULL-RESULT
    HEAR s" 4" NULL-RESULT
-   HEAR s" 5" NULL-RESULT
-   HEAR s" 6" NULL-RESULT
    HEAR s" 7" NULL-RESULT
    HEAR s" 8" NULL-RESULT ;
 
@@ -4816,8 +4805,7 @@ variable WS-ROOT-U
    TXT-B CLEAR
    s\" package RP\npublic\ninclude g.f\n: PU ( -- n ) KAY ;\n;package\n" HV+
    s\" package RQ\npublic\ninclude g.f\n;package\n" HV+
-   s\" package RV\npublic\ninclude g.f\nprivate\ninclude g.f\n: VIN ( -- n ) KAY ;\n;package\n" HV+
-   s\" : UQ ( -- n ) RP:KAY RQ:KAY + RV:KAY + ;\n" HV+
+   s\" : UQ ( -- n ) RP:KAY RQ:KAY + ;\n" HV+
    s\" package EX\n: EK ( -- n ) 1 ;\n: EIN ( -- n ) EK ;\npublic\nEXPORT EK\n;package\n" HV+
    s\" : EOUT ( -- n ) EX:EK ;\n" HV+
    TXT$ ;
@@ -5023,20 +5011,16 @@ variable WS-ROOT-U
    SAY
    SESSION-CAPABILITIES
    TEXT-RID s" refs-id/id.f" FIXTURE 1 s" verified" LISTED
-   s" 3" s" refs-id/id.f" FIXTURE 16 14 DECL-TOO REFS-ASK
-   s" 4" s" refs-id/id.f" FIXTURE 16 21 DECL-TOO REFS-ASK
-   s" 5" s" refs-id/id.f" FIXTURE 14 15 DECL-TOO REFS-ASK
-   s" 6" s" refs-id/id.f" FIXTURE 16 30 DECL-TOO REFS-ASK
-   s" 7" s" refs-id/id.f" FIXTURE 21 7 DECL-TOO REFS-ASK
-   s" 8" s" refs-id/id.f" FIXTURE 23 16 DECL-TOO REFS-ASK
+   s" 3" s" refs-id/id.f" FIXTURE 9 14 DECL-TOO REFS-ASK
+   s" 4" s" refs-id/id.f" FIXTURE 9 21 DECL-TOO REFS-ASK
+   s" 7" s" refs-id/id.f" FIXTURE 14 7 DECL-TOO REFS-ASK
+   s" 8" s" refs-id/id.f" FIXTURE 16 16 DECL-TOO REFS-ASK
    SAY
    KAY-NAMED
-   s" 3" SYMBOLS-START KAY-DECL+ 3 14 17 ID-REF+ 16 14 20 ID-REF+ SYMBOLS-END
-   KAY-NAMED s" 4" SYMBOLS-START KAY-DECL+ 16 21 27 ID-REF+ SYMBOLS-END
-   KAY-NAMED s" 5" SYMBOLS-START KAY-DECL+ 14 15 18 ID-REF+ SYMBOLS-END
-   KAY-NAMED s" 6" SYMBOLS-START KAY-DECL+ 16 30 36 ID-REF+ SYMBOLS-END
-   s" 7" SYMBOLS-START 18 2 4 ID-REF+ 19 15 17 ID-REF+ 21 7 9 ID-REF+ SYMBOLS-END
-   s" 8" SYMBOLS-START 21 7 9 ID-REF+ 23 16 21 ID-REF+ SYMBOLS-END ;
+   s" 3" SYMBOLS-START KAY-DECL+ 3 14 17 ID-REF+ 9 14 20 ID-REF+ SYMBOLS-END
+   KAY-NAMED s" 4" SYMBOLS-START KAY-DECL+ 9 21 27 ID-REF+ SYMBOLS-END
+   s" 7" SYMBOLS-START 11 2 4 ID-REF+ 12 15 17 ID-REF+ 14 7 9 ID-REF+ SYMBOLS-END
+   s" 8" SYMBOLS-START 14 7 9 ID-REF+ 16 16 21 ID-REF+ SYMBOLS-END ;
 
 : CVT-REF+ ( n n n -- )
    {: l:n c1:n c2:n :}
@@ -7157,7 +7141,7 @@ false constant ENGINE-ORIGINS?
    s" incomplete" [: INCOMPLETE-TURNS ;] TALK
    s" incomplete-packets" [: INCOMPLETE-PACKET-TURNS ;] TALK
    s" held" [: HELD-TURNS ;] TALK
-   s" shadowed-arity" [: SHADOWED-TURNS ;] TALK
+   s" duplicate-section" [: SECTION-DUP-TURNS ;] TALK
    s" not-recorded" [: NOT-RECORDED-TURNS ;] TALK
    s" using-ambiguous" [: TWO-USED-TURNS ;] TALK
    s" using-shadow" [: GLOBAL-USED-TURNS ;] TALK

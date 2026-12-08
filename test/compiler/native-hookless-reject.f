@@ -71,15 +71,14 @@ create TEXT CAP allot                  variable TEXT-U
    s" = evaluated: TRUSTED: TB8 ( -- nosuch:fam )" SAYS
    s" no type has this name" SAYS ;
 
-\ A public whose private twin moves other cells is rejected at its own name.
+\ A public of a private word's name is rejected at its own name.
 \ Its own process: the uncaught throw ends it, and its exit status is tested.
-: SHADOWED-ARITY ( -- )
-   s" a public its private tail shadows is rejected naming the definition" T-LABEL
-   s" package SAT-A : F ( n n -- n ) + ; public : F ( n -- n ) 1 + ; ;package" SESSION
+: PUBLIC-TWIN ( -- )
+   s" a public of a private word's name is rejected naming the definition" T-LABEL
+   s" package SAT-A : F ( -- n ) 1 ; public : F ( -- n ) 2 ; ;package" SESSION
    RC @ 70 T=
-   s" error[E-SHADOWED-ARITY]: public `SAT-A:F` has a different stack effect" SAYS
-   s" = evaluated: package SAT-A" SAYS
-   s" its name binds the private word" SAYS ;
+   s" error[E-DUPLICATE-DEFINITION]: `F` is already defined in this package's private section" SAYS
+   s" = evaluated: package SAT-A" SAYS ;
 
 \ A TRUSTED: body whose `@` cannot be applied over a two-cell family value
 \ loses that value's width, so nothing can place its cells; a checked does>
@@ -127,7 +126,7 @@ public
    AMBIGUOUS-CALLEE
    SHADOWING-CALLEE
    BAD-SIGNATURE
-   SHADOWED-ARITY
+   PUBLIC-TWIN
    INCOMPLETE-SCAN
    REJECTED-CAUGHT
    T-REPORT ;

@@ -1289,7 +1289,8 @@ EXPORT CHECK:UNSEEN-COVERS?
       s" give one base type after the name, as in `NEWTYPE path str`, and end the line there"
       TYPE-DECL:E-TDECL-SYNTAX DECL-REJECT:REJECT throw THEN
    DECL-REJECT:AT-FAMILY SD-SHAPE SD-SEAL
-   ns BASE-TOK @ ONE-NAME-GATE ;
+   ns BASE-TOK @ ONE-NAME-GATE
+   DEFTYPE? IF NAME-TOK @ BASE-TOK @ TDECL-CONVERTERS-FREE THEN ;
 
 \ Takes the name as written and the kind, the declaration's keyword, "newtype"
 \ or "deftype". The stream has no closer, so a rejected one resynchronizes to

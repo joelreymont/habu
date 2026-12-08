@@ -662,7 +662,7 @@ public
 
 \ The shared C thunk every callback stub branches to: an immutable code address,
 \ never a Habu xt.
-: CALLBACK-ENTRY ( -- n ) callback-entry ;
+EXPORT FFI:callback-entry
 
 private
 

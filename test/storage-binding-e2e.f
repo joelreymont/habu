@@ -22,12 +22,11 @@ STRUCTURE plain-rec
 4096 TYPED-BUFFER PLAIN plain-rec
 
 private
-TYPED-VARIABLE ITEM [ n -- n ]
-: PRIVATE-STORE ( -- ) [: 1 + ;] ITEM ! ;
-: PRIVATE-CALL ( n -- n ) ITEM @ execute ;
+TYPED-VARIABLE ACTION [ n -- n ]
+: PRIVATE-STORE ( -- ) [: 1 + ;] ACTION ! ;
+: PRIVATE-CALL ( n -- n ) ACTION @ execute ;
 
 public
-\ The public accessor has the same tail as the private quote accessor.
 TYPED-VARIABLE ITEM n
 : PUBLIC-STORE ( n -- ) STORAGE-BIND-TEST:ITEM ! ;
 : PUBLIC-READ ( -- n ) STORAGE-BIND-TEST:ITEM @ ;

@@ -325,29 +325,24 @@ public
 - The files the engine bakes are already loaded: `require` of one, such as
   `require src/core/sha256.f`, is a no-op, and an application's file named like
   an engine file outside the engine's source root stays the application's.
-- A package wordlist is a case-insensitive no-duplicate set (`RESET` and `reset`
-  are one tail) across reopened blocks and across `:`, `create`, `variable`,
-  `constant` and `TRUSTED:`; silent last-definition-wins shadowing is always an
-  error. Redefine explicitly: `undefine NAME` retires the active entry and
-  clears checker signature, defer-target and control metadata, then the name may
-  be reused. Shadowing an outer, global or built-in word from inside a package
-  is legal (a different wordlist), and one tail may live in several packages
-  (`APP:RESET`, `MK:RESET`). A `does>` definer `MK` also publishes its clause
-  as `MK;does` in its own wordlist, so a live `MK;does` there rejects `MK` at
-  `does>` and a later `MK;does` is rejected.
-- A **public** definition, or one in the package's `global` section, whose tail
-  a **private** word of the same package owns is the forwarder pattern
-  (`: PREPARE ( ^n -- ) PREPARE ;` publishing a private `PREPARE`): legal,
-  but both effects must move the same number of
-  CELLS, because the bare tail binds the private word and a definition's
-  contract is read from that binding. A mismatch is rejected where written,
-  `E-SHADOWED-ARITY`, naming the package, the tail and both widths. The rule
-  judges only a colon definition with a DECLARED signature; a public word made
-  by a storage definer (`constant`, `variable`, `create`) is judged by its
-  definer's effect, so a private and a public `SHARED` constant in one package
-  stay legal. Same cells through different types are accepted (`( ^u8 n --
-  n )` against `( n n -- n )`), and so is a public definition made BEFORE the
-  private one: it binds its own name when its contract is read.
+- A package's names are one case-insensitive no-duplicate set (`RESET` and
+  `reset` are one tail) across its private and public sections, its reopened
+  blocks and every defining word: a second definition is
+  `E-DUPLICATE-DEFINITION` at the second, whichever section came first
+  ("`RESET` is already defined in this package's private section"), and so is a
+  word in the package's `global` section whose tail a private or public word of
+  the package already holds, since its bare name would bind that word. A word
+  that a `STRUCTURE`, `ENUM`, `SUMTYPE` or `DEFTYPE` generates is one of these
+  names: when the name is taken, the declaration is `E-BAD-DECLARATION` at its
+  type name, or at `;MUTUAL` for a member. Silent last-definition-wins shadowing
+  is always an error. Redefine explicitly: `undefine NAME` retires the active entry and
+  clears checker signature, defer-target and control metadata, then the name
+  may be reused. Shadowing an outer, global or built-in word from inside a
+  package is legal (a different wordlist), a word in the package's own `global`
+  section included, and one tail may live in several packages (`APP:RESET`,
+  `MK:RESET`). A `does>` definer `MK`, or an `EXPORT` of one, also publishes
+  its clause as `MK;does` beside it, so another word named `MK;does` in either
+  section of the package rejects `MK`, and a later `MK;does` is rejected.
 - `EXPORT NAME` inside an open package re-exports an EXISTING word into the
   current section under its own tail: same xt, same checked effect, defer and
   control flags and immediate bits carried, no forwarding body, zero runtime
@@ -363,7 +358,8 @@ public
   (`E-SEALED-PACKAGE`), a global primitive such as `dup` (`E-EXPORT-PRIM`), a word the checker
   judges at each use such as `execute` (`E-EXPORT-PRIM`), an internal engine
   word (`E-EXPORT-UNSAFE`), a declaration hb runs under its own name such as
-  `ENUM` (`E-EXPORT-UNSAFE`) and a duplicate tail in the target section
+  `ENUM` (`E-EXPORT-UNSAFE`) and a tail the target section holds, or that
+  another section of the package holds for a different word
   (`E-DUPLICATE-DEFINITION`). An exported `does>` definer `MK` brings its
   clause along as `MK;does`. A top-level-only definer such as `TASK:+USER`
   exports as itself and stays top level only. Re-exporting a generated
@@ -409,7 +405,7 @@ calls one package throughout.
   it resolves in; qualify the one meant or rename the collision. Under
   `tools/check.f --all-errors` or `--verify-only` the rejected definition keeps
   its declared effect for later callers and the check goes on to report every
-  later rejection; the same holds for the shadow below and `E-SHADOWED-ARITY`.
+  later rejection; the same holds for the shadow below.
 - A bare tail resolving to a GLOBAL while a used package ALSO exports it is
   `E-USING-SHADOW-GLOBAL` at the reference site, naming both candidates
   (`global TOK`, `PKG:TOK`) with arities. So a package whose public tails are

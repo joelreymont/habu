@@ -4843,7 +4843,7 @@ EXPORT TFAM:TFAM-N@
          copy s >str false NPUB:IMPORT-PENDING
       then then
    then drop
-   INTERPRETER:DEF-CLOSE
+   INTERPRETER:DEF-RESET
    \ After publication, as PENDING-CK rejects IMM and INT on a pending entry; it also restores the
    \ wide bit the imports were given false for.
    flags want SET-FLAGS
@@ -5829,7 +5829,7 @@ EXPORT CHECK:DROP-FACTS
    r 1 OWNED$ OWNER XREF-PKG-PRIVATE {: wid:n :}
    r 3 OWNED$ dup wid 0 INTERPRETER:DEF-RECORD
    src XREF-START  src XREF-LEN  NPUB:IMPORT-ENTRY {: want:n :}
-   INTERPRETER:DEF-CLOSE
+   INTERPRETER:DEF-RESET
    src XREF-FLAGS  DNAME-IMM DNAME-WIDE or  and  want SET-FLAGS
    r 5 OWNED$  want FACTS! ;
 

@@ -650,10 +650,9 @@ ES-RES-PRIV 5 T=
 
 public
 
-3 constant ES-NAME-CAP
 : ES-RES-PUB ( -- n ) 4 ;
 
-s" engine resolution: private tail still beats the public one" T-LABEL
+s" engine resolution: private tail still beats the global one in public" T-LABEL
 ES-NAME-CAP 2 T=
 s" engine resolution: public tail resolves bare in the package" T-LABEL
 ES-RES-PUB 4 T=
@@ -672,12 +671,11 @@ s" engine resolution: the reference spelling is case-folded" T-LABEL
 es-name-cap 256 T=
 Es-Name-Cap 256 T=
 s" engine resolution: a qualified tail names the public entry" T-LABEL
-ES-RESO:ES-NAME-CAP 3 T=
 ES-RESO:ES-RES-PUB 4 T=
 s" engine resolution: qualifier and tail fold independently" T-LABEL
-es-reso:ES-NAME-CAP 3 T=
-ES-RESO:es-name-cap 3 T=
-es-reso:es-name-cap 3 T=
+es-reso:ES-RES-PUB 4 T=
+ES-RESO:es-res-pub 4 T=
+es-reso:es-res-pub 4 T=
 
 package ES-RES-REJECT
 

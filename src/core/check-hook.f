@@ -607,7 +607,7 @@ public
 : DEFINITION ( str -- n )
    {: s:str :}
    s FIRST-TOKEN {: ns:str :}
-   ns CHECKER-CERT-DUP? if ns  ns SOURCE-NAME$  REJECT-DUPLICATE then
+   ns  ns SOURCE-NAME$  ns CHECKER-CERT-HOLDER  REJECT-DUPLICATE
    UEND @ {: mark:n :}
    s [: CHECK! REPORT-DEFERRED ;]
    s BODY-ARM DISARMER  finally

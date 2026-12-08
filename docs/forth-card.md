@@ -86,11 +86,10 @@ public
   rename the word or call it qualified; a body or `'` names the word.
 - A wordlist is a no-duplicate set, case-insensitively: a second `: R` is
   `E-DUPLICATE-DEFINITION`; `undefine R` first to replace one. A package's
-  public and private sections are two wordlists, so a public `R` may share a
-  private word's tail, a family's private derived word included: a bare `R`
-  in the package calls the private one, `PKG:R` the public one, and a public
-  colon `R`, or one in the package's `global` section, moves the private one's
-  cells (`E-SHADOWED-ARITY`). A `does>`
+  private and public sections share one set of names, so a public `R` beside
+  a private `R` is rejected at the second, whichever came first, and so is a
+  `global`-section `R` after either; `EXPORT R` of the package's own `R` is
+  that word, not a second one. A `does>`
   definer `R` also claims `R;does` there, and so does `EXPORT R`. The new `R`
   is checked and called as itself even when it spells an engine word: the
   checker's rules for `@`, `!` and the like belong to the engine's

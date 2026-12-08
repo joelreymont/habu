@@ -454,8 +454,8 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    GJA-LINE# @ 1 T=
    0 s" SHADE" 8 13 100 105 AT ;
 
-\ The public F moves other cells than its private twin: the rejection names the
-\ private F as written, at the public definition's name.
+\ A public F beside a private F: the rejection names the private section, at the
+\ public definition's name.
 : SHADOWED-FIXTURE ( -- )
    SB-RESET
    s" package SAT-A" SB-APPEND LF+
@@ -468,12 +468,12 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
 
 : SHADOWED-AT ( str -- )
    {: path:str :}
-   0 s" code" s" E-SHADOWED-ARITY" FIELD=
-   0 s" message" s" private `F`" FIELD-HAS
+   0 s" code" s" E-DUPLICATE-DEFINITION" FIELD=
+   0 s" message" s" `F` is already defined in this package's private section" FIELD=
    0 s" F" 5 5 47 48 path FX$ AT-IN ;
 
-: TEST-SHADOWED-ARITY ( -- )
-   s" a public whose private twin moves other cells" T-LABEL
+: TEST-SHADOWED-TWIN ( -- )
+   s" a public of a private word's name" T-LABEL
    SHADOWED-FIXTURE
    s" " 70 CHECK-EXIT
    FX-PATH$ SHADOWED-AT
@@ -482,32 +482,6 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    s" --verify-only" CHECK
    GJA-LINE# @ 1 T=
    FX-PATH$ CANON$ SHADOWED-AT ;
-
-\ The name of the word `;FUNCTION` builds lies in no source.
-: SHADOWED-FN-AT ( str -- )
-   {: path:str :}
-   0 s" code" s" E-SHADOWED-ARITY" FIELD=
-   0 s" message" s" public `SFN:GP` has a different stack effect" FIELD-HAS
-   0 s" word" s" GP" NOTE=
-   0 s" ;FUNCTION" 7 1 104 113 path FX$ AT-IN ;
-
-: TEST-SHADOWED-FUNCTION ( -- )
-   s" a FUNCTION: word whose private twin moves other cells" T-LABEL
-   SB-RESET
-   s" require src/lib/ffi-abi.f" SB-APPEND LF+
-   s" package SFN" SB-APPEND LF+
-   s" : GP ( -- ) ;" SB-APPEND LF+
-   s" public" SB-APPEND LF+
-   s" PROCESS-SYMBOLS" SB-APPEND LF+
-   s" FUNCTION: GP getpid ( -- n )" SB-APPEND LF+
-   s" ;FUNCTION" SB-APPEND LF+
-   s" ;package" SB-APPEND LF+
-   s" shadowed-fn.f" FIXTURE!
-   s" " 70 CHECK-EXIT
-   FX-PATH$ SHADOWED-FN-AT
-   s" --verify-only" CHECK
-   GJA-LINE# @ 1 T=
-   FX-PATH$ CANON$ SHADOWED-FN-AT ;
 
 \ A sumtype of open width is one term on the row and two cells of the frame:
 \ the -rot that reads one cell below it reaches under the declared inputs. The
@@ -550,6 +524,26 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    1 s" code" s" E-UNDEFINED" FIELD=
    1 s" message" s" cannot find word `undefined-word`" FIELD=
    1 s" undefined-word" 2 14 27 41 AT ;
+
+\ Under --all-errors a rejected public twin does not hide the private word: the
+\ call binds the private one, so the only later record is C's.
+: TEST-ALL-TWIN ( -- )
+   s" a public twin, then a call of the private word, under --all-errors" T-LABEL
+   SB-RESET
+   s" package TWAE" SB-APPEND LF+
+   s" private" SB-APPEND LF+
+   s" : ACTUAL ( n -- n ) 1+ ;" SB-APPEND LF+
+   s" public" SB-APPEND LF+
+   s" : ACTUAL ( n -- n ) drop ;" SB-APPEND LF+
+   s" : USE-ACTUAL ( n -- n ) ACTUAL ;" SB-APPEND LF+
+   s" : C ( -- n ) ;" SB-APPEND LF+
+   s" ;package" SB-APPEND LF+
+   s" all-twin.f" FIXTURE!
+   s" --all-errors" CHECK
+   GJA-LINE# @ 2 T=
+   0 s" code" s" E-DUPLICATE-DEFINITION" FIELD=
+   1 s" code" s" E-MISMATCH" FIELD=
+   1 s" message" s" C ends with nothing on the stack; its signature promises n" FIELD= ;
 
 \ Under --all-errors a form discovery rejects is reported where the composition
 \ meets it, after the records before it.
@@ -2305,6 +2299,80 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    SB-RESET s" --> " SB-APPEND FX-PATH$ SB-APPEND at SB-APPEND
    GT-ERR$ SB$ STR:CONTAINS? TTRUE ;
 
+\ The load rejects the fixture's second NAME at AT, the first being private.
+: LOADED-TWIN ( str str -- )
+   {: name:str at:str :}
+   s" E-DUPLICATE-DEFINITION" at 70 LOADED-AT
+   SB-RESET s" `" SB-APPEND name SB-APPEND
+   s" ` is already defined in this package's private section" SB-APPEND
+   GT-ERR$ SB$ STR:CONTAINS? TTRUE ;
+
+\ The word `;FUNCTION` builds is placed at its name in `FUNCTION:`.
+: SHADOWED-FN-AT ( str -- )
+   {: path:str :}
+   0 s" code" s" E-DUPLICATE-DEFINITION" FIELD=
+   0 s" message" s" `GP` is already defined in this package's private section" FIELD=
+   0 s" GP" 6 11 85 87 path FX$ AT-IN ;
+
+: TEST-SHADOWED-FUNCTION ( -- )
+   s" a FUNCTION: word of a private word's name" T-LABEL
+   SB-RESET
+   s" require src/lib/ffi-abi.f" SB-APPEND LF+
+   s" package SFN" SB-APPEND LF+
+   s" : GP ( -- ) ;" SB-APPEND LF+
+   s" public" SB-APPEND LF+
+   s" PROCESS-SYMBOLS" SB-APPEND LF+
+   s" FUNCTION: GP getpid ( -- n )" SB-APPEND LF+
+   s" ;FUNCTION" SB-APPEND LF+
+   s" ;package" SB-APPEND LF+
+   s" shadowed-fn.f" FIXTURE!
+   s" " 70 CHECK-EXIT
+   FX-PATH$ SHADOWED-FN-AT
+   s" --verify-only" CHECK
+   GJA-LINE# @ 1 T=
+   FX-PATH$ CANON$ SHADOWED-FN-AT
+   s" GP" s" :6:11" LOADED-TWIN ;
+
+: TEST-SHADOWED-CALLBACK ( -- )
+   s" a CALLBACK: word of a private word's name" T-LABEL
+   SB-RESET
+   s" require src/lib/ffi-callback.f" SB-APPEND LF+
+   s" package SCB" SB-APPEND LF+
+   s" : CMP ( -- ) ;" SB-APPEND LF+
+   s" public" SB-APPEND LF+
+   s" CALLBACK: CMP ( ^u8 ^u8 -- i32 ) 0 FALLBACK ;CALLBACK" SB-APPEND LF+
+   s" ;package" SB-APPEND LF+
+   s" shadowed-cb.f" FIXTURE!
+   s" --verify-only" CHECK
+   GJA-LINE# @ 1 T=
+   0 s" code" s" E-DUPLICATE-DEFINITION" FIELD=
+   0 s" CMP" 5 11 75 78 FX-PATH$ CANON$ FX$ AT-IN
+   s" CMP" s" :5:11" LOADED-TWIN ;
+
+\ FIRST on the private section's line 2, SECOND on the public section's line 4.
+: LOADED-PAIR ( str str str str -- )
+   {: first:str second:str name:str at:str :}
+   SB-RESET
+   s" package SPR" SB-APPEND LF+
+   first SB-APPEND LF+
+   s" public" SB-APPEND LF+
+   second SB-APPEND LF+
+   s" ;package" SB-APPEND LF+
+   s" shadowed-pair.f" FIXTURE!
+   name at LOADED-TWIN ;
+
+: TEST-SHADOWED-LOAD ( -- )
+   s" a load's BUFFER: of a private word's name" T-LABEL
+   s" : V ( -- n ) 1 ;" s" 16 BUFFER: V" s" V" s" :4:12" LOADED-PAIR
+   s" a load's defer of a private word's name" T-LABEL
+   s" : V ( -- n ) 1 ;" s" defer V ( -- n )" s" V" s" :4:7" LOADED-PAIR
+   s" a load's does>-made word of a private word's name" T-LABEL
+   s" : MK ( n -- ) create , does> ( -- n ) @ ; 5 MK V" s" 6 MK V"
+   s" V" s" :4:6" LOADED-PAIR
+   s" a load's word of a private definer's clause name" T-LABEL
+   s" : MK ( n -- ) create , does> ( -- n ) @ ;" s" : MK;does ( -- n ) 1 ;"
+   s" MK;does" s" :4:3" LOADED-PAIR ;
+
 : MADE-LINES ( -- )
    SB-RESET
    s" : MK ( -- ) create ; parses: MK 1" SB-APPEND LF+
@@ -3244,13 +3312,13 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    3 s" message" s" only the run can tell whether `X` divides by or throws its 0" FIELD-HAS
    3 s" X" 5 18 129 130 AT ;
 
-\ The check, which compiles nothing, names a mixed-case private twin as the
-\ load does: as its declaration spells it, never folded.
+\ The check, which compiles nothing, names a mixed-case public word beside a
+\ private one as the load does: as its definition spells it, never folded.
 : CASE-MSG$ ( -- str )
-   s" public `Pk:EE` has a different stack effect from its package's private `Ee`" ;
+   s" `EE` is already defined in this package's private section" ;
 
 : TEST-SHADOWED-CASE ( -- )
-   s" a public whose mixed-case private twin moves other cells" T-LABEL
+   s" a mixed-case public of a private word's name" T-LABEL
    SB-RESET
    s" package Pk" SB-APPEND LF+
    s" : Ee ( -- ) ;" SB-APPEND LF+
@@ -3258,22 +3326,20 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    s" : EE ( -- n ) 1 ;" SB-APPEND LF+
    s" ;package" SB-APPEND LF+
    s" shadowed-case.f" FIXTURE!
-   SB-RESET  s" error[E-SHADOWED-ARITY]: " SB-APPEND  CASE-MSG$ SB-APPEND
+   SB-RESET  s" error[E-DUPLICATE-DEFINITION]: " SB-APPEND  CASE-MSG$ SB-APPEND
    SB$ 70 LOADED
    s" --verify-only" CHECK
    GJA-LINE# @ 1 T=
-   0 s" message" CASE-MSG$ FIELD=
-   0 s" private" s" Ee (0 -- 0)" NOTE= ;
+   0 s" message" CASE-MSG$ FIELD= ;
 
 : GEN-CASE-MSG ( str -- ) {: w:str :}
-   s" public `Q:" SB-APPEND  w SB-APPEND
-   s" ` has a different stack effect from its package's private `" SB-APPEND
-   w SB-APPEND  s" `" SB-APPEND ;
+   s" `" SB-APPEND  w SB-APPEND
+   s" ` is already defined in this package's private section" SB-APPEND ;
 
-\ The check names a generated private twin W as the load does: in the bytes
-\ the load builds for it from declaration DECL, never folded.
-: GEN-CASE ( str str str str -- )
-   {: decl:str name:str w:str note:str :}
+\ The check names a public W beside the private word declaration DECL generates
+\ as the load does.
+: GEN-CASE ( str str str -- )
+   {: decl:str name:str w:str :}
    SB-RESET
    s" package Q" SB-APPEND LF+
    decl SB-APPEND LF+
@@ -3281,20 +3347,18 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    s" : " SB-APPEND  w SB-APPEND  s"  ( -- ) ;" SB-APPEND LF+
    s" ;package" SB-APPEND LF+
    name FIXTURE!
-   SB-RESET  s" error[E-SHADOWED-ARITY]: " SB-APPEND  w GEN-CASE-MSG
+   SB-RESET  s" error[E-DUPLICATE-DEFINITION]: " SB-APPEND  w GEN-CASE-MSG
    SB$ 70 LOADED
    s" --verify-only" CHECK
    GJA-LINE# @ 1 T=
    SB-RESET  w GEN-CASE-MSG
-   0 s" message" SB$ FIELD=
-   0 s" private" note NOTE= ;
+   0 s" message" SB$ FIELD= ;
 
 : TEST-GENERATED-CASE ( -- )
-   s" a public whose generated private twin moves other cells" T-LABEL
-   s" STRUCTURE sq FIELD x n ;STRUCTURE" s" generated-case-sq.f"
-   s" SQ-MAKE" s" SQ-MAKE (1 -- 1)" GEN-CASE
+   s" a public of a generated private word's name" T-LABEL
+   s" STRUCTURE sq FIELD x n ;STRUCTURE" s" generated-case-sq.f" s" SQ-MAKE" GEN-CASE
    s" SUMTYPE shp VARIANT circ n ;VARIANT ;SUMTYPE" s" generated-case-shp.f"
-   s" SHP-CIRC" s" SHP-CIRC (1 -- 2)" GEN-CASE ;
+   s" SHP-CIRC" GEN-CASE ;
 
 \ A definition named across a package boundary is spelled by the check, as by
 \ the load, without the qualifier its declaration wrote.
@@ -5734,13 +5798,16 @@ HB-TARGET-LINUX? 0= [if]
    TEST-SHADOW
    TEST-TICK-SHADOW
    TEST-IS-SHADOW
-   TEST-SHADOWED-ARITY
+   TEST-SHADOWED-TWIN
    TEST-SHADOWED-FUNCTION
+   TEST-SHADOWED-CALLBACK
+   TEST-SHADOWED-LOAD
    TEST-WIDE-ROT-UNDERFLOW
    TEST-SHADOWED-CASE
    TEST-GENERATED-CASE
    TEST-QUALIFIED-CASE
    TEST-ALL-RESERVED
+   TEST-ALL-TWIN
    TEST-ALL-ORDER
    TEST-DYN-PLACE
    TEST-ALL-UNREADABLE

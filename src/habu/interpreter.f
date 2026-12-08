@@ -912,8 +912,11 @@ EXPORT CHECKER-RESOLVE:PKG-OUTSIDE-REJECT
    PKG-REC-CELL CELL@ XREF-ADDR>REC XREF-NAME$ TOKEN$ PKG-OUTSIDE-REJECT
    EXIT-STATUS:REJECTED REJECTION:STOP ;
 
+EXPORT CHECK:OWN-WORDLIST
 EXPORT CHECK:REJECT-DUPLICATE
-: PKG-DUPLICATE ( str -- )   dup REJECT-DUPLICATE ;
+EXPORT CHECK:TAIL-HOLDER
+EXPORT CHECK:ALIAS-HOLDER
+: PKG-DUPLICATE ( str n -- )   over swap REJECT-DUPLICATE ;
 
 : PKG-NAME ( -- )
    TOKEN if exit then
@@ -1063,7 +1066,7 @@ public
    s s PKG-CODE-ROOM
    s BOOT:NAMESPACE-WL WL-PROBE MATCH nullable
       none OF ENDOF
-      some OF drop s PKG-DUPLICATE ENDOF
+      some OF drop s OWN-WORDLIST PKG-DUPLICATE ENDOF
    ;MATCH
    s own namespace-record ;
 private
@@ -1216,19 +1219,19 @@ EXPORT CHECK:EXPORT-UNSAFE
    k XREF-DOES-COMPANION? if k 1+ exit then
    -1 ;
 
-\ The clause takes the slot above the export's own, and its name must not be
-\ live in the current wordlist: a clash is rejected at the operand's tail.
+\ The clause takes the slot above the export's own, and its name follows the
+\ export's duplicate rule: a clash is rejected at the operand's tail.
 : PKG-CLAUSE-ROOM ( n -- ) {: k:n :}
    ndict@ 1+ DICT-CAP < 0= if
       PKG-TAIL CLAUSE-NAME TOKEN$ REJECTION:DICTIONARY-FULL
    then
-   k XREF-REC XREF-NAME$ get-current WL-PROBE MATCH nullable
-      none OF ENDOF
-      some OF
-         drop PKG-TAIL DOES-CLAUSE:SUFFIX$ PKG-TAIL REJECTION:CLAUSE-TAKEN
-         EXIT-STATUS:REJECTED REJECTION:STOP
-      ENDOF
-   ;MATCH ;
+   PKG-TAIL CLAUSE-NAME {: clause:str :}
+   clause get-current k XREF-REC ALIAS-HOLDER {: holder:n :}
+   holder OWN-WORDLIST = if
+      PKG-TAIL DOES-CLAUSE:SUFFIX$ PKG-TAIL REJECTION:CLAUSE-TAKEN
+      EXIT-STATUS:REJECTED REJECTION:STOP
+   then
+   clause PKG-TAIL holder REJECT-DUPLICATE ;
 
 : PKG-CLAUSE-ALIAS ( n -- ) {: k:n :}
    k XREF-REC XREF-NAME$ k get-current alias-record ;
@@ -1246,10 +1249,7 @@ EXPORT CHECK:EXPORT-UNSAFE
    rec XREF-FLAGS DNAME-INT and 0<> if E-COMP-STATE throw then
    s s PKG-DICT-ROOM
    s s PKG-CODE-ROOM
-   s wid WL-PROBE MATCH nullable
-      none OF ENDOF
-      some OF drop s PKG-DUPLICATE ENDOF
-   ;MATCH
+   s  s wid rec ALIAS-HOLDER  PKG-DUPLICATE
    s src wid alias-record ;
 
 public
@@ -1279,10 +1279,7 @@ private
    PKG-EXPORT-SOURCE {: src:^ :}
    PKG-TAIL {: tail:str :}
    tail operand PKG-DICT-ROOM
-   tail get-current WL-PROBE MATCH nullable
-      none OF ENDOF
-      some OF drop tail PKG-DUPLICATE ENDOF
-   ;MATCH
+   tail  tail get-current src ALIAS-HOLDER  PKG-DUPLICATE
    src PKG-CLAUSE {: clause:n :}
    clause 0 >= if clause PKG-CLAUSE-ROOM then
    \ Both names an export writes must fit before its checker declaration becomes pending.
@@ -1395,9 +1392,9 @@ DYNAMIC-BUFFER ITEM-CELLS n
    BODY-ITEMS:COUNT-CELL CELL! ;
 
 public
-\ INTERPRETER's bare DEF-CLOSE is its private def-close word: only a qualified
-\ call reaches this. x86-64's def-close leaves the locals count, cleared here.
-: DEF-CLOSE ( -- )
+\ Ends the pending definition and clears what def-close leaves: the locals count
+\ (x86-64's def-close keeps it) and the body items.
+: DEF-RESET ( -- )
    def-close  0 LOCN-CELL CELL!  ITEMS-RESET ;
 private
 
@@ -1771,10 +1768,7 @@ public
 : DEF-RECORD ( str str n n -- )
    {: s:str t:str wid:n kind:n :}
    s t DEF-WALL
-   s wid WL-PROBE MATCH nullable
-      none OF ENDOF
-      some OF drop t PKG-DUPLICATE ENDOF
-   ;MATCH
+   t  s wid TAIL-HOLDER  PKG-DUPLICATE
    kind DKIND:MASK and {: dk:n :}
    s t wid kind  dk DKIND:ADDR =  dk DKIND:VAL = or  DEF-OPEN-RECORD ;
 private
@@ -1988,30 +1982,19 @@ TYPED-VARIABLE GROUP-OPEN nullable<u8>
    copy len >str created-sig! ;
 
 \ The pending parent is record NDICT. Its clause will be published under the
-\ parent's name plus ;does in the same wordlist. Check the live records before
-\ the signature copy or split changes any state, including a folded-case hit.
+\ parent's name plus ;does in the same wordlist. The name is asked before the
+\ signature copy or split changes any state.
 : DEF-DOES-NAME ( -- )
    ndict@ XREF-REC {: parent:^ :}
    parent XREF-NAME$ {: stem:str :}
-   stem STR:LEN {: stemu:n :}
-   parent XREF-WORDLIST {: wid:n :}
-   DOES-CLAUSE:SUFFIX$ {: suffix:str :}
-   ndict@ 0 ?do
-      i XREF-REC {: rec:^ :}
-      rec XREF-WORDLIST wid = if
-         rec XREF-NAME$ {: name:str :}
-         name STR:LEN stemu suffix STR:LEN + = if
-            name STR:DATA stemu >str stem STR:=CI
-            name STR:DATA stemu + suffix STR:LEN >str suffix STR:=CI
-            and if
-               stem suffix
-               DEF-TKA-CELL ADDR@ DEF-TKL-CELL CELL@ >str
-               REJECTION:CLAUSE-TAKEN
-               EXIT-STATUS:REJECTED REJECTION:STOP
-            then
-         then
-      then
-   loop ;
+   DEF-TKA-CELL ADDR@ DEF-TKL-CELL CELL@ >str {: t:str :}
+   stem CLAUSE-NAME {: clause:str :}
+   clause parent XREF-WORDLIST TAIL-HOLDER {: holder:n :}
+   holder OWN-WORDLIST = if
+      stem DOES-CLAUSE:SUFFIX$ t REJECTION:CLAUSE-TAKEN
+      EXIT-STATUS:REJECTED REJECTION:STOP
+   then
+   clause t holder REJECT-DUPLICATE ;
 
 : DEF-DOES ( -- )
    DOESB-CELL CELL@ 0<> if
@@ -2161,10 +2144,7 @@ EXPORT TFAM:TFAM-DECL-PARAM-COUNT
 : DEF-TARGET ( str -- str n ) {: s:str :}
    s DEF-QUALIFY-NAME {: tail:str wid:n :}
    tail  s DEF-NAME-PLACE DEF-WALL
-   tail wid WL-PROBE MATCH nullable
-      none OF ENDOF
-      some OF drop s PKG-DUPLICATE ENDOF
-   ;MATCH
+   s  tail wid TAIL-HOLDER  PKG-DUPLICATE
    tail wid ;
 
 \ The checker reads the signature from the effect cell; the SIG item spells

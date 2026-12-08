@@ -570,7 +570,9 @@ EXPORT CHECK:CHECKER-ARENA-INFO
 EXPORT CHECK:CHECKER-AUTH-PACKAGE$
 EXPORT CHECK:CHECKER-AUTH-PACKAGE-ACTIVE?
 EXPORT CHECK:CHECKER-AUTH-PACKAGE-MODE@
-EXPORT CHECK:CHECKER-CERT-DUP?
+EXPORT CHECK:CHECKER-CERT-HOLDER
+EXPORT CHECK:CHECKER-EXPORT-HOLDER
+EXPORT CHECK:OWN-WORDLIST
 EXPORT CHECK:CHECKER-CERT-SHAPE-DUP?
 EXPORT CHECK:CHECKER-DEFARENA
 EXPORT CHECK:CHECKER-DEFBYTE-BUFFER
@@ -1278,7 +1280,6 @@ CAST: RENDERS-ACTION ( n -- [ str n -- bool ] )
 CAST: REACH-ACTION ( n -- [ str str -- ] )
 CAST: CLAUSE-ACTION ( n -- [ str -- ] )
 CAST: DECL-ACTION ( n -- [ str str -- n ] )
-CAST: SHADOW-ACTION ( n -- [ str str -- ] )
 CAST: TICK-ORDER-ACTION ( n -- [ str n nullable<u8> [ -- nominal ] -- n nominal ] )
 
 : WITH-BODY-TICK-ORDER ( str [ -- nominal ] -- bool )
@@ -1951,11 +1952,6 @@ DYNAMIC-BUFFER TICK-QUAL u8
    NCOMP-DISPATCH:DECL-VERIFY-DECL-OFF OWNER-XT DECL-ACTION execute
    dup CHECKER-DECL:QUIET = IF name CHECKER-UNSEEN-NAME THEN ;
 
-\ The shadow rule the load asks of a colon definition as it publishes it, for
-\ NAME declared by SIG.
-: DECL-SHADOW ( str str -- )
-   NCOMP-DISPATCH:DECL-VERIFY-SHADOW-OFF OWNER-XT SHADOW-ACTION execute ;
-
 \ The checker's own guard rejects a colon definition, a cast, a typed storage
 \ definition and a re-export whose name its scope already holds, but a colon
 \ definition only once its body is checked, a storage definition once its type
@@ -2172,17 +2168,17 @@ ENGINE-TARGET-INIT
 \ The record of a duplicate named a u, placed at the source token t tu. Under
 \ MULTI-ERR? it is kept and the scan skips the definition and goes on;
 \ otherwise it stops the scan as the duplicate stops the load.
-: DUPLICATE-AT! ( str str -- )
+: DUPLICATE-AT! ( str str n -- )
    DUPLICATE-RECORD
    MULTI-ERR? IF REJECTION:KEEP ELSE EXIT-STATUS:REJECTED REJECTION:STOP THEN ;
 
 \ The record of a duplicate whose name, u bytes long, starts at TOKEN-BYTE in
 \ the scanned source, or of the statement's word there when the definer
-\ generates the name (u = 0).
-: DUPLICATE! ( n -- )
-   {: u:n :}
+\ generates the name (u = 0); HOLDER holds it.
+: DUPLICATE! ( n n -- )
+   {: u:n holder:n :}
    u 0= IF TOKEN-BYTE @ TOKEN-FROM ELSE SOURCE@ TOKEN-BYTE @ + u >str THEN
-   dup DUPLICATE-AT! ;
+   dup holder DUPLICATE-AT! ;
 
 \ Whether a u, written from byte AT, is a keyword or number name; the record
 \ ends as a duplicate's.
@@ -2197,7 +2193,9 @@ ENGINE-TARGET-INIT
    {: s:str at:n :}
    s at NAME-REJECT? IF true EXIT THEN
    s at s STR:LEN SEALED-NAME
-   s CHECKER-CERT-DUP? dup IF s STR:LEN DUPLICATE! THEN ;
+   s CHECKER-CERT-HOLDER {: holder:n :}
+   holder CHECKER-PACKAGE-NONE = IF false EXIT THEN
+   s STR:LEN holder DUPLICATE!  true ;
 
 \ Whether the scan rejected the definition NAME, written from byte AT, now that
 \ it knows whether the definition makes a does> clause (CLAUSE): a colon
@@ -2210,7 +2208,7 @@ ENGINE-TARGET-INIT
    {: s:str at:n clause:bool :}
    s clause CHECKER-CERT-SHAPE-DUP? 0= IF false EXIT THEN
    at TOKEN-BYTE !
-   s STR:LEN DUPLICATE!
+   s STR:LEN OWN-WORDLIST DUPLICATE!
    true ;
 
 : PUBLIC-WID ( str -- n )
@@ -2939,8 +2937,9 @@ TYPED-VARIABLE STG-TYPE str SCRATCH-ONLY
    {: name:str sfx:str at:n :}
    name sfx CHECKER-LBUF-SUFFIXED$ {: gen:str :}
    gen CHECKER-LBUF-NAME-OK? 0= IF false EXIT THEN
-   gen CHECKER-CERT-DUP? 0= IF true EXIT THEN
-   gen SOURCE@ at + name STR:LEN >str DUPLICATE-AT!  false ;
+   gen CHECKER-CERT-HOLDER {: holder:n :}
+   holder CHECKER-PACKAGE-NONE = IF true EXIT THEN
+   gen SOURCE@ at + name STR:LEN >str holder DUPLICATE-AT!  false ;
 
 : RECORD-LAYOUT-BUFFER ( -- )
    TOP-PREV @ {: count:str :}
@@ -3075,7 +3074,7 @@ TYPED-VARIABLE STG-TYPE str SCRATCH-ONLY
       some OF drop ENDOF
    ;MATCH
    name sfx CHECKER-LBUF-SUFFIXED$
-   SOURCE@ at + name STR:LEN >str DUPLICATE-AT!  false ;
+   SOURCE@ at + name STR:LEN >str CHECKER-PACKAGE-PRIVATE DUPLICATE-AT!  false ;
 
 \ ARENA's reader asks the definer's questions in the order its run asks them and
 \ registers both words; without it the rest of the source defers to the run.
@@ -3429,13 +3428,14 @@ private
    TOP-CUR @ name sym s" " at at name STR:LEN + DEF-EXPORT
    VISIT-CUR @ ON-DEFINITION ;
 
-\ Whether the export's tail, from the u bytes written at byte at, is already
-\ defined here; its record stands at the tail.
-: EXPORT-DUPLICATE? ( n n -- bool ) {: u:n at:n :}
+\ Whether the tail of the export of the symbol SRC, from the u bytes written at
+\ byte at, is already defined here; its record stands at the tail.
+: EXPORT-DUPLICATE? ( n n n -- bool ) {: src:n u:n at:n :}
    SOURCE@ at + {: a:^ :}
    a u >str CHECKER-QUALIFIED? IF CHECKER-QTAIL$ ELSE a u >str THEN {: ts:str :}
-   ts CHECKER-CERT-DUP? 0= IF false EXIT THEN
-   ts ts DUPLICATE-AT!  true ;
+   ts src CHECKER-EXPORT-HOLDER {: holder:n :}
+   holder CHECKER-PACKAGE-NONE = IF false EXIT THEN
+   ts ts holder DUPLICATE-AT!  true ;
 
 \ An export of the constant at FROM is that constant, under a record of its own.
 : EXPORT-VALUE ( nullable<n> str -- ) {: from:nullable<n> tail:str :}
@@ -3457,7 +3457,7 @@ private
 \ before its tail is judged, as in the load, and before its record can hide it.
 : EXPORT-CHECKED? ( str n -- bool ) {: s:str at:n :}
    s CHECKER-EXPORT-SOURCE {: src:n priv:nullable<n> :}
-   s STR:LEN at EXPORT-DUPLICATE? IF false EXIT THEN
+   src s STR:LEN at EXPORT-DUPLICATE? IF false EXIT THEN
    priv MATCH nullable
       none OF s scope-find drop drop drop ENDOF
       some OF drop priv ENDOF
@@ -3890,10 +3890,6 @@ private
 \ BODY-BUF holds only runs of the source.
 DYNAMIC-BUFFER FFI-SIG u8
 variable FFI-SIG-U
-\ The kept declaration's name, empty while none is kept: a copy lies in no
-\ source, so the record is placed at the `;FUNCTION` token, as the load's is.
-DYNAMIC-BUFFER FFI-NAME u8
-variable FFI-NAME-U
 variable FFI-LIT-N                          \ literals read last, at most two:
 variable FFI-LIT-A                          \ the older
 variable FFI-LIT-B                          \ and the newer
@@ -3920,7 +3916,6 @@ variable FFI-LIT-B                          \ and the newer
 \ tokens fed to it.
 : RECORD-FFI-FUNCTION ( str -- )
    {: s:str :}
-   0 FFI-NAME-U !
    s FFI-UNCLOSED
    [: [: NEXT-RAW dup STR:LEN 0<> IF dup dup STR:DATA swap STR:LEN SRCLOC:TOKEN! THEN ;]
       [: drop ;] READ-FUNCTION ;] s FFI-AT
@@ -3935,9 +3930,7 @@ variable FFI-LIT-B                          \ and the newer
    name at name STR:LEN ARM
    name sig DECL-SIGNATURE CHECKER-DECL:KEPT =
    DISARM
-   IF name sig at DEF-WORD DEFINED-HERE
-      name STR:LEN FFI-NAME-RESERVE  name STR:DATA 0 FFI-NAME name STR:LEN BYTE-COPY  name STR:LEN FFI-NAME-U !
-   ELSE SKIP-FUNCTION THEN ;
+   IF name sig at DEF-WORD DEFINED-HERE ELSE SKIP-FUNCTION THEN ;
 
 \ Whether `;CALLBACK` defines the group's words.
 : CB-DEFINES? ( -- bool )
@@ -3952,8 +3945,9 @@ variable FFI-LIT-B                          \ and the newer
 \ at the source token t, and the group is skipped.
 : CALLBACK-TAKEN ( str str -- ) {: w:str t:str :}
    CB-DEFINES? 0= IF EXIT THEN
-   w CHECKER-CERT-DUP? IF
-      w t DUPLICATE-AT!
+   w CHECKER-CERT-HOLDER {: holder:n :}
+   holder CHECKER-PACKAGE-NONE <> IF
+      w t holder DUPLICATE-AT!
       construct callback-group skipped CB-GROUP !
    THEN ;
 
@@ -4016,15 +4010,6 @@ variable FFI-LIT-B                          \ and the newer
    CB-DEFINES? IF [: CALLBACK-RECLAIM ;] FFI-CB:PRODUCTS THEN
    CB-DEFINES? IF [: CALLBACK-WORD ;] FFI-CB:PRODUCTS THEN
    CB-CLOSED! ;
-
-\ The load judges the word `;FUNCTION` builds as it publishes it, after the
-\ closer's own rejections.
-: FFI-CLOSE ( -- )
-   PLAN-FUNCTION
-   FFI-NAME-U @ 0= IF EXIT THEN
-   0 FFI-NAME FFI-NAME-U @ >str {: name:str :}
-   0 FFI-NAME-U !
-   name 0 FFI-SIG FFI-SIG-U @ >str DECL-SHADOW ;
 
 : FFI-CLOSER? ( str -- bool )
    {: s:str :}
@@ -4355,7 +4340,7 @@ ENUM definer-arm DERIVE eq
       function-open OF s RECORD-FFI-FUNCTION ENDOF
       callback-open OF s RECORD-FFI-CALLBACK ENDOF
       function-clause OF s FFI-CLAUSE ENDOF
-      function-close OF [: FFI-CLOSE ;] s FFI-AT ENDOF
+      function-close OF [: PLAN-FUNCTION ;] s FFI-AT ENDOF
       callback-close OF CLOSE-FFI-CALLBACK ENDOF
       unread OF s DW-PARSER TOP-OPAQUE ENDOF
       learned OF s RUN-LEARNED ENDOF
