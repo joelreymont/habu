@@ -35,18 +35,14 @@ SCRATCH-BYTES TASK:+USERS DRAIN-SLOT u8
 
 \ Only the short registry operations take this lock; decompression and
 \ archive-owned buffers remain independent.
-SCRATCH-VARIABLE STATE-LOCK
-\ A contended PAUSE must not end a task between native disposal and unlinking.
-: STATE-GET ( -- )
-   TASK:DEFER-ENTER
-   begin 0 1 STATE-LOCK atomic-cas 0= if exit then TASK:PAUSE again ;
-: STATE-RELEASE ( -- )
-   0 STATE-LOCK atomic!
-   TASK:DEFER-LEAVE ;
+TASK:FACILITY STATE-LOCK
+STATE-LOCK TASK:FACILITY-INIT
+: STATE-GET ( -- ) STATE-LOCK TASK:GET ;
+: STATE-RELEASE ( -- ) STATE-LOCK TASK:RELEASE ;
 
-\ fork copies the lock but not a different task that held it. The list stays
-\ valid before and after each pointer publication, so the child can release it.
-: CHILD-RESET ( -- ) 0 STATE-LOCK atomic! ;
+\ fork copies only its own thread, so a lock another thread held stays held;
+\ the list is whole at each pointer publication, so the child takes it anew.
+: CHILD-RESET ( -- ) STATE-LOCK TASK:FACILITY-INIT ;
 : REGISTER-RESET ( -- )
    [: CHILD-RESET ;] FORK-CHILD:REGISTER ;
 REGISTER-RESET
