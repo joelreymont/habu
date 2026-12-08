@@ -871,9 +871,10 @@ STRUCTURE chain DERIVE addr
 \ once where it may rerun t per joined row, and copies no column of it.
 : THROUGH-CTE ( ^plan ^rel -- ^rel )
    {: plan t:^ :}
+   plan NAMING-ALIAS {: name:str :}
    plan NEW-SQL {: out:^ :}
-   out s" (WITH c AS MATERIALIZED " +TEXT out t +REL
-   out s"  SELECT * FROM c)" +TEXT out ;
+   out s" (WITH " +SQL out name +SQL out s"  AS MATERIALIZED " +SQL out t +REL
+   out s"  SELECT * FROM " +SQL out name +SQL out s" )" +SQL out ;
 
 \ A rel of the name of a materialized CTE of the statement's WITH whose
 \ body is the derived table t.

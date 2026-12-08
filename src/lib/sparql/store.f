@@ -721,23 +721,96 @@ create SQL-CLASSES
    s" close the quote or comment it leaves open: the statement continues after it"
    JSON:REJECT-PLACE ;
 
-\ Rejects the SQL text at the reader, what naming it, where it holds a
-\ parameter reference or ends inside a quote or comment.
-: CHECK-SQL ( JSON:reader ^reading str str -- JSON:reader )
-   {: rd:^ what:str sql:str :}
+\ Whether the name, lower-cased where fold is true, is one the statement
+\ gives its own relations: `t`, digits, then at most one of `p r s w`.
+: OWN-NAME? ( str bool -- bool )
+   {: name:str fold:bool :}
+   name STR:LEN {: len:n :}
+   name 0 BYTE-AT {: b:n :}
+   fold b 0 >= and if b STR:ASCII-LOWER else b then
+   [char] t <> if false exit then
+   name 1 PAST-DIGITS {: e:n :}
+   e 1 = if false exit then
+   e len = if true exit then
+   e 1+ len <> if false exit then
+   name e BYTE-AT fold if STR:ASCII-LOWER then {: c:n :}
+   c [char] p = c [char] r = or c [char] s = or c [char] w = or ;
+
+\ Whether a byte, -1 for none, separates tokens as a space does.
+: SQL-SPACE? ( n -- bool )
+   dup WHITE? over 11 = or swap 12 = or ;
+
+\ Whether a name at e, past the plain-state token at p, follows a `.`, where
+\ dot tells whether one at p does: spaces and comments between keep it.
+: DOT-PAST ( str n n bool -- bool )
+   {: t:str p:n e:n dot:bool :}
+   t p BYTE-AT {: b:n :}  b SQL-CLASS {: c:n :}
+   b [char] . = if true exit then
+   b SQL-SPACE? c SQL-DASH = c SQL-SLASH = or e p - 1 > and or if dot exit then
+   false ;
+
+\ In SQL text that closes its quotes and comments, past a `.` if dot: the first
+\ unqualified name the statement's own relations hide or `U&"` name, else empty.
+: HIDDEN-NAME ( str bool -- str )
+   {: t:str dot:bool :}
+   dot 0 begin dup t STR:LEN < while
+      {: after:bool p:n :} t p PAST-SQL-TOKEN {: e:n :}
+      t p BYTE-AT {: b:n :}
+      b IDENT-START? t p TOKEN-LEN e p - = and if
+         e p - 1 = b STR:ASCII-LOWER [char] u = and
+         t e s\" &\"" HOLDS-HERE? and if
+            t p t e 1+ PAST-SQL-TOKEN p - STR:SLICE exit
+         then
+         after 0= t p e p - STR:SLICE true OWN-NAME? and if
+            t p e p - STR:SLICE exit
+         then
+      else b SQL-CLASS SQL-DQUOTE = if
+         after 0= t p 1+ e p - 2 - STR:SLICE false OWN-NAME? and if
+            t p e p - STR:SLICE exit
+         then
+      then then
+      t p e after DOT-PAST e
+   repeat 2drop s" " ;
+
+\ Rejects the SQL text at at, what naming it, for holding the name
+\ HIDDEN-NAME finds.
+: HIDDEN-REJECT ( JSON:place ^reading str str -- )
+   {: at rd:^ what:str name:str :}
+   rd READING-WORK @ ARENA:ALLOCATOR {: al:^ :}
+   name 1 BYTE-AT [char] & = if
+      at al what s"  without a U& quoted name" JOIN-IN$
+      al s" write `" name JOIN-IN$ {: head:str :}
+      al head s" ` as a quoted name without escapes: the read does not decode them" JOIN-IN$
+   else
+      at al what s"  that names no relation the statement names" JOIN-IN$
+      al s" qualify `" name JOIN-IN$ {: head:str :}
+      al head s" ` with its schema, as `public." JOIN-IN$ {: mid:str :}
+      al mid name JOIN-IN$ {: tail:str :}
+      al tail s" `, or rename it: the statement names its own relations `t`, a number and at most one of `p`, `r`, `s` and `w`" JOIN-IN$
+   then
+   JSON:REJECT-PLACE ;
+
+\ Rejects the SQL text at the reader, what naming it, where it ends inside a
+\ quote or comment or holds a parameter reference or a name HIDDEN-NAME finds.
+: CHECK-SQL ( JSON:reader ^reading str str bool -- JSON:reader )
+   {: rd:^ what:str sql:str dot:bool :}
    sql 0 REFERENCE-OR-END {: p:n :}  sql STR:LEN {: len:n :}
    p len > if JSON:READ-PLACE rd what UNCLOSED-REJECT then
-   p len = if exit then
-   sql p REFERENCE nip p - {: k:n :}
-   JSON:READ-PLACE rd what sql p k STR:SLICE REFERENCE-REJECT ;
+   p len < if
+      sql p REFERENCE nip p - {: k:n :}
+      JSON:READ-PLACE rd what sql p k STR:SLICE REFERENCE-REJECT
+   then
+   sql dot HIDDEN-NAME {: name:str :}
+   name STR:LEN 0= if exit then
+   JSON:READ-PLACE rd what name HIDDEN-REJECT ;
 
 \ A SQL name, which PostgreSQL would reject empty or holding U+0000 only
 \ when the statement runs.
-: NAME$ ( JSON:reader ^reading str str -- JSON:reader str )
-   {: rd:^ what:str fix:str :}
+: NAME$ ( JSON:reader ^reading str str bool -- JSON:reader str )
+   {: rd:^ what:str fix:str dot:bool :}
    REQUIRE-STRING rd SAVED$ {: name:str :}
    name ZERO? if JSON:READ-PLACE ZERO-REJECT then
-   rd what name CHECK-SQL
+   rd what name dot CHECK-SQL
    name STR:LEN 0<> if name exit then
    JSON:READ-PLACE what fix JSON:REJECT-PLACE ;
 
@@ -928,23 +1001,23 @@ create SQL-CLASSES
    k 0 = if
       rd s" a SQL function name"
       s" name the function from a term to the shape's value in `in`"
-      NAME$ shape SHAPE-IN ! exit
+      false NAME$ shape SHAPE-IN ! exit
    then
    k 1 = if
       rd s" a SQL function name"
       s" name the function from the shape's value to a term in `out`"
-      NAME$ shape SHAPE-OUT ! exit
+      false NAME$ shape SHAPE-OUT ! exit
    then
    k 2 = if rd READ-HOLDS shape SHAPE-HOLDS ! exit then
    k 3 = if
       rd s" a SQL type name"
       s" name the SQL type of the shape's values in `type`, or remove `type`"
-      NAME$ shape SHAPE-TYPE ! exit
+      false NAME$ shape SHAPE-TYPE ! exit
    then
    k 4 = if
       rd s" a SQL function name"
       s" name the function from the shape's value to a date in `day`, or remove `day`"
-      NAME$ shape SHAPE-DAY ! exit
+      false NAME$ shape SHAPE-DAY ! exit
    then
    k 5 = if rd item READ-WITHIN exit then
    JSON:READ-PLACE item SHAPE-ITEM-VALUES-AT !
@@ -1290,7 +1363,7 @@ create SQL-CLASSES
    JSON:READ-NEXT drop
    rd s" a SQL array type name"
    s" name the set's SQL array type in `keys`"
-   NAME$ {: type:str :}
+   false NAME$ {: type:str :}
    rd READING-SETS @ VEC:PUSH {: set:^ :}
    name set KEY-SET-NAME !  type set KEY-SET-TYPE ! ;
 
@@ -1560,12 +1633,12 @@ create SQL-CLASSES
    name s" from" STR:= if
       rd READING-LOOKUP 0 MARK
       rd s" a SQL FROM item" s" name the lookup's FROM item in `from`"
-      NAME$ key KEY-FROM ! exit
+      false NAME$ key KEY-FROM ! exit
    then
    name s" on" STR:= if
       rd READING-LOOKUP 1 MARK
       rd s" a SQL column name" s" name the lookup's column in `on`"
-      NAME$ key KEY-ON ! exit
+      true NAME$ key KEY-ON ! exit
    then
    s" `from` or `on`" s" remove the member: a lookup has no other"
    JSON:READ-REJECT ;
@@ -1586,7 +1659,7 @@ create SQL-CLASSES
    name s" col" STR:= if
       rd READING-LEAF 0 MARK
       rd s" a SQL column name" s" name the key's column of `from` in `col`"
-      NAME$ key KEY-COL ! exit
+      true NAME$ key KEY-COL ! exit
    then
    name s" set" STR:= if
       rd READING-LEAF 1 MARK rd SET-AT key KEY-SET ! exit
@@ -1618,12 +1691,12 @@ create SQL-CLASSES
    name s" col" STR:= if
       rd READING-LEAF 0 MARK
       rd s" a SQL column name" s" name the pair's key column of `from` in `col`"
-      NAME$ pair PAIR-COL ! exit
+      true NAME$ pair PAIR-COL ! exit
    then
    name s" call" STR:= if
       rd READING-LEAF 1 MARK
       rd s" a SQL function name" s" name the pair's function in `call`"
-      NAME$ pair PAIR-CALL ! exit
+      false NAME$ pair PAIR-CALL ! exit
    then
    s" `col` or `call`" s" remove the member: a pair has no other"
    JSON:READ-REJECT ;
@@ -1720,7 +1793,7 @@ create SQL-CLASSES
    {: rd:^ r:^ k:n :}
    k 0 = if
       rd s" a SQL column name" s" name the slot's column of `from` in `col`"
-      NAME$ r SLOT-READ-COL ! exit
+      true NAME$ r SLOT-READ-COL ! exit
    then
    k 1 = if rd SHAPE-NAMED r SLOT-READ-SHAPE ! exit then
    k 2 = if
@@ -1733,18 +1806,18 @@ create SQL-CLASSES
    k 9 = if
       rd s" a SQL function name"
       s" name the function the column is indexed through"
-      NAME$ r SLOT-READ-DIGEST ! exit
+      false NAME$ r SLOT-READ-DIGEST ! exit
    then
    k 10 = if
       rd s" a SQL column name"
       s" name the boolean column of `from` true where the slot's column holds a value"
-      NAME$ r SLOT-READ-PRESENT ! exit
+      true NAME$ r SLOT-READ-PRESENT ! exit
    then
    k 11 = if rd READ-CARRIES NULLABLE:SOME r SLOT-READ-CARRIES ! exit then
    k 12 = if
       rd s" a SQL column name"
       s" name the boolean column of `from` true where the entry holds the slot's value"
-      NAME$ r SLOT-READ-GUARD ! exit
+      true NAME$ r SLOT-READ-GUARD ! exit
    then
    FLAG k 7 = if r SLOT-READ-UNIQUE ! exit then
    r SLOT-READ-NOTNULL ! ;
@@ -2313,7 +2386,7 @@ create SQL-CLASSES
    begin JSON:READ-NEXT JSON:T-ARR-END <> while
       rd s" a SQL column name"
       s" name a boolean column of `rows` that its `where` and `scope` make true"
-      NAME$ rd READING-IMPLIES @ VEC:PUSH !
+      true NAME$ rd READING-IMPLIES @ VEC:PUSH !
    repeat ;
 
 : ROWS-MEMBER ( JSON:reader ^reading -- JSON:reader ) {: rd:^ :}
@@ -2322,18 +2395,18 @@ create SQL-CLASSES
    name s" from" STR:= if
       rd READING-LEAF 0 MARK
       rd s" a SQL FROM item" s" name the FROM item `rows` reads in `from`"
-      NAME$ src SOURCE-READ-ROWS ! exit
+      false NAME$ src SOURCE-READ-ROWS ! exit
    then
    name s" where" STR:= if
       rd READING-LEAF 1 MARK
       rd s" a SQL column name" s" name the boolean column of `rows` in `where`"
-      NAME$ src SOURCE-READ-WHERE ! exit
+      true NAME$ src SOURCE-READ-WHERE ! exit
    then
    name s" scope" STR:= if
       rd READING-LEAF 2 MARK
       rd s" a SQL column name"
       s" name the scope column of `rows` in `scope`, or remove `scope`"
-      NAME$ src SOURCE-READ-SCOPE ! exit
+      true NAME$ src SOURCE-READ-SCOPE ! exit
    then
    name s" implies" STR:= if
       rd READING-LEAF 3 MARK rd READ-IMPLIES exit
@@ -2393,7 +2466,7 @@ create SQL-CLASSES
    src SOURCE-READ-SEEN k MARK
    k 0 = if
       rd s" a SQL FROM item" s" name the FROM item the source reads in `from`"
-      NAME$ src SOURCE-READ-FROM ! exit
+      false NAME$ src SOURCE-READ-FROM ! exit
    then
    k 1 = if rd READ-ROWS exit then
    k 2 = if rd READ-GRAPH src SOURCE-READ-GRAPH ! exit then
@@ -2642,7 +2715,7 @@ create SQL-CLASSES
       s" list the digests that keep order in an array" JSON:READ-REJECT
    then
    begin JSON:READ-NEXT JSON:T-ARR-END <> while
-      rd s" a SQL function name" s" name a digest that keeps order" NAME$
+      rd s" a SQL function name" s" name a digest that keeps order" false NAME$
       rd READING-ORDERED @ VEC:PUSH !
    repeat ;
 

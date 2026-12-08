@@ -2334,7 +2334,7 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    \ Joined by arms, each BIND meeting the ?k bound so far and STRUUID
    \ giving each row of its branch a value of its own.
    s" SELECT (COUNT(*) AS ?n) (COUNT(DISTINCT ?u) AS ?d) WHERE { ?p a t:10 . ?p t:21 ?k { ?p ?q ?o BIND(?o AS ?k) BIND(STRUUID() AS ?u) } UNION { ?o ?q ?p BIND(t:2 AS ?k) BIND(STRUUID() AS ?u) } }"
-   s"  CROSS JOIN (WITH c AS MATERIALIZED ("
+   s"  CROSS JOIN (WITH t3 AS MATERIALIZED ("
    s" {'head':{'vars':['n','d']},'results':{'bindings':[{'n':{'type':'literal','value':'4','datatype':'http://www.w3.org/2001/XMLSchema#integer'},'d':{'type':'literal','value':'4','datatype':'http://www.w3.org/2001/XMLSchema#integer'}}]}}"
    HOLDS ;
 
@@ -2928,7 +2928,7 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    q VEC:APPEND  filters q VEC:APPEND
    s"  } ORDER BY ?x" q VEC:APPEND
    q $ s" 1048576" a ANSWER {: sql:^ doc:^ :}
-   sql $ s"  SELECT * FROM c)" 0 OFFSET {: end:n :}
+   sql $ s"  SELECT * FROM t2)" 0 OFFSET {: end:n :}
    end sql $ STR:LEN < TTRUE
    s" sparql.relation('<'," {: test:str :}
    sql $ test 0 OFFSET end < TTRUE
@@ -5623,7 +5623,7 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    BETWEEN
    \ An evaluated BIND's CTE drops ?o, which nothing after it reads.
    s" SELECT ?s ?r WHERE { ?s t:20 ?o BIND(IF(RAND() < 2, 1, 0) AS ?r) }"
-   s" WITH c AS MATERIALIZED (SELECT t1.v0 AS v0, (CASE" s" t1.v1 AS v1"
+   s" WITH t2 AS MATERIALIZED (SELECT t1.v0 AS v0, (CASE" s" t1.v1 AS v1"
    s" {'head':{'vars':['s','r']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:3'},'r':{'type':'literal','value':'1','datatype':'http://www.w3.org/2001/XMLSchema#integer'}},{'s':{'type':'uri','value':'urn:test:4'},'r':{'type':'literal','value':'1','datatype':'http://www.w3.org/2001/XMLSchema#integer'}},{'s':{'type':'uri','value':'urn:test:5'},'r':{'type':'literal','value':'1','datatype':'http://www.w3.org/2001/XMLSchema#integer'}}]}}"
    ALONE
    \ One whose variable nothing reads writes no CTE.
@@ -5634,7 +5634,7 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    \ Inside an EXISTS, the outer ?w meets the BIND's: its CTE keeps ?w
    \ alone.
    s" SELECT ?s WHERE { ?s t:30 ?w FILTER EXISTS { ?s a ?k BIND(IF(RAND() < 2, 12, 0) AS ?w) } }"
-   s" WITH c AS MATERIALIZED (SELECT (CASE" s" t2.v2 AS v2"
+   s" WITH t4 AS MATERIALIZED (SELECT (CASE" s" t2.v2 AS v2"
    s" {'head':{'vars':['s']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:3'}}]}}"
    ALONE
    \ A union's first branch drops ?z, which nothing after it reads; the
@@ -5645,7 +5645,7 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    ALONE
    \ A SELECT expression's CTE drops ?o, which nothing after it reads.
    s" SELECT ?s (IF(RAND() < 2, 1, 0) AS ?r) WHERE { ?s t:20 ?o }"
-   s" WITH c AS MATERIALIZED (SELECT t1.v0 AS v0, (CASE" s" t1.v1 AS v1"
+   s" WITH t2 AS MATERIALIZED (SELECT t1.v0 AS v0, (CASE" s" t1.v1 AS v1"
    s" {'head':{'vars':['s','r']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:3'},'r':{'type':'literal','value':'1','datatype':'http://www.w3.org/2001/XMLSchema#integer'}},{'s':{'type':'uri','value':'urn:test:4'},'r':{'type':'literal','value':'1','datatype':'http://www.w3.org/2001/XMLSchema#integer'}},{'s':{'type':'uri','value':'urn:test:5'},'r':{'type':'literal','value':'1','datatype':'http://www.w3.org/2001/XMLSchema#integer'}}]}}"
    ALONE ;
 

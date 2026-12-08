@@ -97,6 +97,8 @@
 \ statement as written.
 \ A statement writes only the CTEs its text reads, directly or through a
 \ CTE it writes, and sends no parameter only an unwritten one reads.
+\ The store read rejects host SQL naming a CTE an accepted heavy compile
+\ writes.
 \ SPARQL:PARSE runs its first quotation on each IRI's whole text and each
 \ plain xsd:string literal's lexical form, a text at most twice, and on
 \ nothing else: a PREFIX's or BASE's IRI only where a term is that IRI.
@@ -161,13 +163,25 @@ STRUCTURE scoped DERIVE addr FIELD store ^store FIELD keys str ;STRUCTURE
    text arena READ-STORE sc SCOPED-STORE !
    keys sc SCOPED-KEYS !  sc ;
 
+\ Whether HIDDEN-NAME finds each CTE name the statement writes.
+: CTES-HIDDEN? ( str -- bool )
+   {: t:str :}
+   0 begin dup t STR:LEN < while
+      {: p:n :} t p PAST-SQL-TOKEN {: e:n :}
+      t p BYTE-AT IDENT-START? if
+         t e s"  AS (" HOLDS-HERE?  t e s"  AS MATERIALIZED (" HOLDS-HERE? or
+         t e s"  AS NOT MATERIALIZED (" HOLDS-HERE? or
+         t p e p - STR:SLICE false HIDDEN-NAME STR:LEN 0= and if false exit then
+      then e
+   repeat drop true ;
+
 : HEAVY-MEASURE ( str ^scoped ^VEC:vector<u8> ^ARENA:arena -- bool n )
    {: query:str sc:^ sql:^ arena:^ :}
    sql 0 VEC:RESIZE
    [: query arena PARSE-IN dup [: drop ;] TERM-NAMES
       sc SCOPED-STORE @ sc SCOPED-KEYS @ sql sql PARAMETERS COMPILE-IN ;]
    catch
-   HEAVY-OK? arena ARENA:PEAK ;
+   HEAVY-OK? dup if sql VEC:BYTES CTES-HIDDEN? TTRUE then arena ARENA:PEAK ;
 
 \ Whether the query was accepted, and the bytes its arena mapped at most.
 \ sql holds the statement outside that arena, as COMPILE's caller does.
@@ -2570,8 +2584,8 @@ HEAVY-SLICE-READ
    b s" (SELECT u.id AS c1, u.s AS c2 FROM k.fact_rows AS u WHERE u.ok AND u.scope) AS t1 WHERE "
    STR:COUNT-SUB 1 T=
    b s" WHERE u.ok)" STR:COUNT-SUB 1 T=
-   b s" (SELECT u.id AS c1, u.p AS c2 FROM k.fact_rows AS u WHERE u.ok) AS t3 " STR:COUNT-SUB 1 T=
-   b s" t3.c2 = (E'{1}'::bigint[])[1]" STR:COUNT-SUB 1 T=
+   b s" (SELECT u.id AS c1, u.p AS c2 FROM k.fact_rows AS u WHERE u.ok) AS t4 " STR:COUNT-SUB 1 T=
+   b s" t4.c2 = (E'{1}'::bigint[])[1]" STR:COUNT-SUB 1 T=
    s" a triple past a built BIND keys a row of its own, the first row in a stand" T-LABEL
    s\" SELECT ?f ?x WHERE { ?f <http://www.w3.org/1999/02/22-rdf-syntax-ns#subject> ?s . BIND(CONCAT(STR(?s), \"x\") AS ?x) ?f <http://www.w3.org/1999/02/22-rdf-syntax-ns#predicate> <urn:a> }"
    IN-ROW-STORE IN-ROW-KEYS al PAIR-KEYED-SQL
@@ -3476,7 +3490,7 @@ HEAVY-SLICE-READ
    arena ARENA:ALLOCATOR {: al:^ :}
    s" a sliced subquery is read through a CTE" T-LABEL
    s" SELECT ?s ?a WHERE { ?s <urn:t> ?k { SELECT ?s ?a WHERE { ?s <urn:a> ?a } LIMIT 2 } }"
-   LATE-STORE al PAIR-SQL s" WITH c AS MATERIALIZED (SELECT " STR:COUNT-SUB 1 T= ;
+   LATE-STORE al PAIR-SQL s" WITH t3 AS MATERIALIZED (SELECT " STR:COUNT-SUB 1 T= ;
 
 \ The statement after its WITH: from its first `) SELECT $`, else sql.
 : AFTER-WITH ( str -- str )
@@ -5513,7 +5527,7 @@ HEAVY-SLICE-READ
    s" a volatile conjunct tests a stand of its group, the other the scan" T-LABEL
    s\" SELECT ?s ?t WHERE { { ?s <urn:n> ?o FILTER(?o = \"x\" && RAND() < 0.5) } ?s <urn:w> ?t }"
    TYPED-STORE al PAIR-SQL
-   s" SELECT $3||coalesce(string_agg(r.b,','),'')||']}}' FROM (SELECT q.*,sparql.within(52+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1048576) AS n FROM (SELECT (jsonb_build_object($4,t.term(t6.v0),$5,t.num_term(t6.v2)))::text AS b FROM (SELECT t4.v0 AS v0, t5.o AS v2 FROM (SELECT t3.v0 AS v0, t3.v1 AS v1 FROM (WITH c AS MATERIALIZED (SELECT t2.v0 AS v0, t2.v1 AS v1 FROM (SELECT t1.s AS v0, t1.o AS v1 FROM t.n AS t1 WHERE (t1.o = t.txt($1)) AND t1.s IS NOT NULL OFFSET 0) AS t2 WHERE sparql.relation('<',sparql.rand(),$2)) SELECT * FROM c) AS t3) AS t4 CROSS JOIN t.w AS t5 WHERE t4.v0 = t5.s) AS t6 OFFSET 0) AS q) AS r WHERE r.n IS NOT NULL"
+   s" SELECT $3||coalesce(string_agg(r.b,','),'')||']}}' FROM (SELECT q.*,sparql.within(52+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1048576) AS n FROM (SELECT (jsonb_build_object($4,t.term(t7.v0),$5,t.num_term(t7.v2)))::text AS b FROM (SELECT t5.v0 AS v0, t6.o AS v2 FROM (SELECT t4.v0 AS v0, t4.v1 AS v1 FROM (WITH t3 AS MATERIALIZED (SELECT t2.v0 AS v0, t2.v1 AS v1 FROM (SELECT t1.s AS v0, t1.o AS v1 FROM t.n AS t1 WHERE (t1.o = t.txt($1)) AND t1.s IS NOT NULL OFFSET 0) AS t2 WHERE sparql.relation('<',sparql.rand(),$2)) SELECT * FROM t3) AS t4) AS t5 CROSS JOIN t.w AS t6 WHERE t5.v0 = t6.s) AS t7 OFFSET 0) AS q) AS r WHERE r.n IS NOT NULL"
    T$=
    s" an OPTIONAL's volatile conjunct tests a stand of its pairs" T-LABEL
    s" SELECT ?s ?t WHERE { ?s <urn:n> ?o OPTIONAL { ?s <urn:w> ?t FILTER(?t > 3 && RAND() < 0.5) } }"
@@ -5653,12 +5667,12 @@ HEAVY-SLICE-READ
    s" a copy reading a copied EXISTS value keeps the enclosing row" T-LABEL
    s\" SELECT ?d ?e WHERE { ?s <urn:un> ?o BIND(EXISTS { ?s <urn:p> ?q } AS ?b) BIND(IF(isIRI(?s), ?o, IF(?b, STR(EXISTS { ?s <urn:line> ?z FILTER(RAND() < 0.5) }), \"\")) AS ?c) BIND(STR(RAND()) AS ?r) BIND(CONCAT(?c, ?r) AS ?d) BIND(STR(RAND()) AS ?e) }"
    CHOICE-STORE al PAIR-SQL
-   s\" SELECT $1||coalesce(string_agg(r.b,','),'')||']}}' FROM (SELECT q.*,sparql.within(52+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1048576) AS n FROM (SELECT jsonb_strip_nulls(jsonb_build_object($2,t7.v6,$3,t7.v7))::text AS b FROM (SELECT t6.v6 AS v6, t6.v7 AS v7 FROM (WITH c AS MATERIALIZED (SELECT t5.v6 AS v6, sparql.str(sparql.rand()) AS v7 FROM (WITH c AS MATERIALIZED (SELECT t3.v1 AS v4, sparql.str(sparql.rand()) AS v5 FROM (SELECT t1.s AS v0, t1.o AS v1, (EXISTS (SELECT 1 FROM t.p AS t2 WHERE t2.s = t1.s)) AS v2 FROM t.u AS t1 WHERE t1.s IS NOT NULL OFFSET 0) AS t3) SELECT * FROM c) AS t4 CROSS JOIN LATERAL (SELECT sparql.concat(1048576,ARRAY[t.txt_term(t4.v4),t4.v5]::jsonb[],ARRAY[1,2]::int[]) AS v6 OFFSET 0) AS t5) SELECT * FROM c) AS t6) AS t7 OFFSET 0) AS q) AS r WHERE r.n IS NOT NULL"
+   s\" SELECT $1||coalesce(string_agg(r.b,','),'')||']}}' FROM (SELECT q.*,sparql.within(52+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1048576) AS n FROM (SELECT jsonb_strip_nulls(jsonb_build_object($2,t9.v6,$3,t9.v7))::text AS b FROM (SELECT t8.v6 AS v6, t8.v7 AS v7 FROM (WITH t7 AS MATERIALIZED (SELECT t6.v6 AS v6, sparql.str(sparql.rand()) AS v7 FROM (WITH t4 AS MATERIALIZED (SELECT t3.v1 AS v4, sparql.str(sparql.rand()) AS v5 FROM (SELECT t1.s AS v0, t1.o AS v1, (EXISTS (SELECT 1 FROM t.p AS t2 WHERE t2.s = t1.s)) AS v2 FROM t.u AS t1 WHERE t1.s IS NOT NULL OFFSET 0) AS t3) SELECT * FROM t4) AS t5 CROSS JOIN LATERAL (SELECT sparql.concat(1048576,ARRAY[t.txt_term(t5.v4),t5.v5]::jsonb[],ARRAY[1,2]::int[]) AS v6 OFFSET 0) AS t6) SELECT * FROM t7) AS t8) AS t9 OFFSET 0) AS q) AS r WHERE r.n IS NOT NULL"
    T$=
    s" a copied EXISTS value read after a volatile run needs no stand" T-LABEL
    s\" SELECT ?r ?x WHERE { ?s <urn:un> ?o BIND(EXISTS { ?s <urn:p> ?q } AS ?b) BIND(RAND() AS ?r) BIND(IF(?b, \"y\", \"n\") AS ?x) }"
    CHOICE-STORE al PAIR-SQL
-   s\" SELECT $3||coalesce(string_agg(r.b,','),'')||']}}' FROM (SELECT q.*,sparql.within(52+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1048576) AS n FROM (SELECT jsonb_strip_nulls(jsonb_build_object($4,t4.v4,$5,t.txt_term(t4.v5)))::text AS b FROM (SELECT t3.v4 AS v4, ((CASE t3.v2 WHEN true THEN t.txt($1) WHEN false THEN t.txt($2) END)) AS v5 FROM (WITH c AS MATERIALIZED (SELECT (EXISTS (SELECT 1 FROM t.p AS t2 WHERE t2.s = t1.s)) AS v2, sparql.rand() AS v4 FROM t.u AS t1 WHERE t1.s IS NOT NULL) SELECT * FROM c) AS t3) AS t4 OFFSET 0) AS q) AS r WHERE r.n IS NOT NULL"
+   s\" SELECT $3||coalesce(string_agg(r.b,','),'')||']}}' FROM (SELECT q.*,sparql.within(52+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1048576) AS n FROM (SELECT jsonb_strip_nulls(jsonb_build_object($4,t5.v4,$5,t.txt_term(t5.v5)))::text AS b FROM (SELECT t4.v4 AS v4, ((CASE t4.v2 WHEN true THEN t.txt($1) WHEN false THEN t.txt($2) END)) AS v5 FROM (WITH t3 AS MATERIALIZED (SELECT (EXISTS (SELECT 1 FROM t.p AS t2 WHERE t2.s = t1.s)) AS v2, sparql.rand() AS v4 FROM t.u AS t1 WHERE t1.s IS NOT NULL) SELECT * FROM t3) AS t4) AS t5 OFFSET 0) AS q) AS r WHERE r.n IS NOT NULL"
    T$=
    s" a copy of an aggregate that calls EXISTS reads no stand" T-LABEL
    s\" SELECT (COUNT(IF(EXISTS { ?s <urn:p> ?q }, 1, 0)) AS ?n) (STR(?n) AS ?m) WHERE { ?s <urn:un> ?o } GROUP BY ?s"
@@ -7066,26 +7080,31 @@ HEAVY-SLICE-READ
    got s" jsonb_build_object($2," STR:CONTAINS? TTRUE
    got s" $3" STR:COUNT-SUB 0 T= ;
 
-\ An OPTIONAL group no source matches made two reaches, one reading
-\ <urn:gone>: neither is written, and only $1 (<urn:k>) to $3 are sent.
+\ An OPTIONAL group no source matches makes two reaches, t2 and one reading
+\ <urn:gone>, written under neither `k.n` nor `x.t2`; only $1 to $3 are sent.
 : TEST-READ-CTES ( ^ARENA:arena -- ) {: arena:^ :}
    arena ARENA:ALLOCATOR {: al:^ :}
    s" a dropped group's CTEs are not written nor their parameters sent"
    T-LABEL
    s" SELECT * WHERE { ?s <urn:t> <urn:k> OPTIONAL { ?s <urn:a> <urn:gone> OPTIONAL { ?s <urn:b> ?b OPTIONAL { ?s <urn:d> ?d } } ?s <urn:none> ?n } }"
-   LATE-STORE al PAIR-SQL {: got:str :}
+   {: q:str :}
+   q LATE-STORE al PAIR-SQL {: got:str :}
    got s" SELECT $2||" STR:STARTS-WITH? TTRUE
    got s" k.name($1)" STR:CONTAINS? TTRUE  got s" $4" STR:COUNT-SUB 0 T=
-   got s" MATERIALIZED" STR:COUNT-SUB 0 T= ;
+   got s" MATERIALIZED" STR:COUNT-SUB 0 T=
+   s" a qualified host name reads no CTE of its name" T-LABEL
+   al VEC:NEW-BYTES {: out:^ :}
+   LATE-STORE s\" \"k.n\"" s\" \"x.t2\"" out PAIR-REPLACE
+   q out VEC:BYTES al PAIR-SQL s" MATERIALIZED" STR:COUNT-SUB 0 T= ;
 
 \ KIND-STORE whose t.facts is a FROM item holding `$1`, `$2` and `$3` where
 \ PostgreSQL's lexer reads no reference.
 : FORMS-STORE ( -- str )
-   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}}, \"keys\": {\"kinds\": \"bigint[]\", \"preds\": \"bigint[]\"}, \"sources\": [{\"from\": \"t.node\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true, \"notnull\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}}, \"o\": {\"col\": \"kind\", \"shape\": \"id\", \"key\": {\"col\": \"kind\", \"set\": \"kinds\"}}}, {\"from\": \"(SELECT *, $$a$$x$1, $q$ $1 $q$y$2, E'a'\\n'\\\\'$3' AS e, X'$1', U&'$2', 0 AS U&\\\"$3\\\" /* /* $1 */ $2 */ FROM t.facts -- $3\\r)\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"notnull\": true, \"carries\": {\"p\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}, \"key\": {\"col\": \"s_kind\", \"set\": \"kinds\"}}}, \"p\": {\"col\": \"p\", \"shape\": \"id\", \"key\": {\"col\": \"p\", \"set\": \"preds\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"carries\": {\"p\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}, \"key\": {\"col\": \"o_kind\", \"set\": \"kinds\"}}}}]}" ;
+   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}}, \"keys\": {\"kinds\": \"bigint[]\", \"preds\": \"bigint[]\"}, \"sources\": [{\"from\": \"t.node\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true, \"notnull\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}}, \"o\": {\"col\": \"kind\", \"shape\": \"id\", \"key\": {\"col\": \"kind\", \"set\": \"kinds\"}}}, {\"from\": \"(SELECT *, $$a$$x$1, $q$ $1 $q$y$2, E'a'\\n'\\\\'$3' AS e, X'$1', U&'$2', 0 AS \\\"$3\\\" /* /* $1 */ $2 */ FROM t.facts -- $3\\r)\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"notnull\": true, \"carries\": {\"p\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}, \"key\": {\"col\": \"s_kind\", \"set\": \"kinds\"}}}, \"p\": {\"col\": \"p\", \"shape\": \"id\", \"key\": {\"col\": \"p\", \"set\": \"preds\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"carries\": {\"p\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}, \"key\": {\"col\": \"o_kind\", \"set\": \"kinds\"}}}}]}" ;
 
 \ FORMS-STORE's t.facts FROM item.
 : FORMS-SQL ( -- str )
-   s\" (SELECT *, $$a$$x$1, $q$ $1 $q$y$2, E'a'\n'\\'$3' AS e, X'$1', U&'$2', 0 AS U&\"$3\" /* /* $1 */ $2 */ FROM t.facts -- $3\r)" ;
+   s\" (SELECT *, $$a$$x$1, $q$ $1 $q$y$2, E'a'\n'\\'$3' AS e, X'$1', U&'$2', 0 AS \"$3\" /* /* $1 */ $2 */ FROM t.facts -- $3\r)" ;
 
 \ Appends the text to out with its first from replaced by to.
 : +SWAPPED ( str str str ^VEC:vector<u8> -- )

@@ -565,6 +565,58 @@ package SPARQL
    s\" 1:77: expected a SQL FROM item that closes each quote and comment it opens, found `\"t.a /*\"`; close the quote or comment it leaves open: the statement continues after it"
    arena ST-SOURCE-REJECTS ;
 
+\ The FROM item of the one source of a description whose `from` is the
+\ JSON string.
+: ST-FROM ( str ^ARENA:arena -- str ) {: from:str arena :}
+   arena ST-NEW {: out:^ :}
+   out s\" {\"bytes\": 1, \"shapes\": {\"id\": {\"in\": \"i\"," ST-PART
+   out s\" \"out\": \"o\"}}, \"sources\": [{\"from\": " ST-PART
+   out from ST-PART  out ST-SLOTS ST-PART  out s" ]}" ST-PART
+   out ST-TEXT arena READ-STORE STORE-SOURCES @ 0 VEC:AT
+   SOURCE-ORIGIN @ ORIGIN-FROM @ ;
+
+\ The rejection of host SQL naming `name`, unqualified, in `from`.
+: ST-HIDDEN ( str str ^ARENA:arena -- ) {: from:str name:str arena :}
+   arena ST-NEW {: want:^ :}
+   want s" 1:77: expected a SQL FROM item that names no relation the statement names, found `" ST-PART
+   want from ST-PART  want s" `; qualify `" ST-PART  want name ST-PART
+   want s" ` with its schema, as `public." ST-PART  want name ST-PART
+   want s" `, or rename it: the statement names its own relations `t`, a number and at most one of `p`, `r`, `s` and `w`" ST-PART
+   arena ST-NEW {: text:^ :}
+   text s\" {\"from\": " ST-PART  text from ST-PART  text s" }" ST-PART
+   text ST-TEXT want ST-TEXT arena ST-SOURCE-REJECTS ;
+
+: TEST-HOST-HIDDEN ( ^ARENA:arena -- ) {: arena :}
+   s" host SQL names no relation a relation of the statement's own hides" T-LABEL
+   s\" \"t2\"" s" t2" arena ST-HIDDEN
+   s\" \"T2\"" s" T2" arena ST-HIDDEN
+   s\" \"\\\"t2\\\"\"" s\" \"t2\"" arena ST-HIDDEN
+   s\" \"t12w\"" s" t12w" arena ST-HIDDEN
+   s\" \"(SELECT * FROM t3 x)\"" s" t3" arena ST-HIDDEN
+   s\" \"hns.f(t4.v0)\"" s" t4" arena ST-HIDDEN
+   s\" {\"from\": \"U&\\\"\\\\0074\\\\0032\\\"\"}"
+   s\" 1:77: expected a SQL FROM item without a U& quoted name, found `\"U&\\\"\\\\0074\\\\0032\\\"\"`; write `U&\"\\0074\\0032\"` as a quoted name without escapes: the read does not decode them"
+   arena ST-SOURCE-REJECTS
+   s" a function a shape names is no relation of the statement's own" T-LABEL
+   s\" {\"bytes\": 1, \"shapes\": {\"id\": {\"in\": \"t2\", \"out\": \"o\"}}, \"sources\": []}"
+   s\" 1:38: expected a SQL function name that names no relation the statement names, found `\"t2\"`; qualify `t2` with its schema, as `public.t2`, or rename it: the statement names its own relations `t`, a number and at most one of `p`, `r`, `s` and `w`"
+   arena ST-READ-REJECTS
+   s" host SQL may name a qualified, quoted or other relation" T-LABEL
+   s\" \"public.t2\"" arena ST-FROM s" public.t2" T$=
+   s\" \"x.t2\"" arena ST-FROM s" x.t2" T$=
+   s\" \"x. t2\"" arena ST-FROM s" x. t2" T$=
+   s\" \"\\\"T2\\\"\"" arena ST-FROM s\" \"T2\"" T$=
+   s\" \"t2x\"" arena ST-FROM s" t2x" T$=
+   s\" \"tt2\"" arena ST-FROM s" tt2" T$=
+   s\" \"(SELECT 't2')\"" arena ST-FROM s" (SELECT 't2')" T$=
+   s\" \"x -- t2\\n\"" arena ST-FROM s\" x -- t2\n" T$=
+   s\" \"(SELECT $$t2$$)\"" arena ST-FROM s" (SELECT $$t2$$)" T$=
+   s\" \"x./**/t2\"" arena ST-FROM s" x./**/t2" T$=
+   s\" \"x.-- c\\nt2\"" arena ST-FROM s\" x.-- c\nt2" T$=
+   s" a column, written after its relation's alias, may be named t2" T-LABEL
+   s\" {\"bytes\": 1, \"shapes\": {\"id\": {\"in\": \"i\", \"out\": \"o\"}}, \"sources\": [{\"from\": \"f\", \"graph\": null, \"s\": {\"col\": \"t2\", \"shape\": \"id\"}, \"p\": {\"col\": \"p\", \"shape\": \"id\"}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}]}"
+   arena READ-STORE STORE-SOURCES @ 0 VEC:AT SOURCE-S @ SLOT-COL @ s" t2" T$= ;
+
 : TEST-TERM-REJECTS ( ^ARENA:arena -- ) {: arena :}
    s" a graph is null or a uri term" T-LABEL
    s\" {\"from\": \"f\", \"graph\": 1}"
@@ -938,6 +990,7 @@ package SPARQL
    [: TEST-EMPTY-NAME ;] ARENA:WITH
    [: TEST-HOST-REFERENCES ;] ARENA:WITH
    [: TEST-HOST-UNCLOSED ;] ARENA:WITH
+   [: TEST-HOST-HIDDEN ;] ARENA:WITH
    [: TEST-TERM-REJECTS ;] ARENA:WITH
    [: TEST-ESCAPED-TERMS ;] ARENA:WITH
    [: TEST-KEY-REJECTS ;] ARENA:WITH

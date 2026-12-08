@@ -483,12 +483,22 @@ private
       older at VEC:AT @
    repeat drop -1 ;
 
-\ Marks read each CTE through place last in cs an identifier of the text
-\ names, and in map each `$k` the text reads at place k-1, k at most its count.
+\ Whether the text's plain-state tokens from the first offset to the second end
+\ in a `.` then any spaces or comments.
+: AFTER-DOT? ( str n n -- bool )
+   {: t:str from:n at:n :}
+   false from begin dup at < while
+      {: dot:bool p:n :} t p PAST-SQL-TOKEN {: e:n :}
+      t p e dot DOT-PAST e
+   repeat drop ;
+
+\ Marks read each CTE through place last in cs the text names by an unqualified
+\ identifier, and in map each `$k` it reads at place k-1, k at most its count.
 : MARK-READS ( str ^VEC:vector<u32> ^VEC:vector<u32> ^VEC:vector<^cte> n
    ^VEC:vector<u16> -- )
    {: text:str heads:^ older:^ cs:^ last:n map:^ :}
    0 begin
+      dup {: from:n :}
       text swap last 0< if NEXT-REFERENCE else NEXT-READ then
       dup text STR:LEN < while
       {: p:n :}
@@ -499,7 +509,7 @@ private
          text p TOKEN-LEN {: len:n :}
          text p len STR:SLICE heads older cs NAMED-PLACE {: place:n :}
          place 0 >= place last <= and if
-            true cs place VEC:AT @ CTE-READ !
+            text from p AFTER-DOT? 0= if true cs place VEC:AT @ CTE-READ ! then
          then
          p len +
       then
