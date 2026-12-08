@@ -2514,13 +2514,29 @@ EXPORT CHECK:CHECKER-LINEAR
 ;package
 package CHECK
 
+\ The record takes the seal the run gives a made word; a certified clause left
+\ each declared variable unbound.
+: DOES-RAW-SEAL ( -- )
+   NP-ORIG-N @ 0 ?do
+      i cells NP-ORIG + @ MK-VAR T-RES PAY TVK-RAW TVK-RAISE-TO
+   loop ;
+
+\ The clause's declared rows as its walk left them, recorded under symbol 0,
+\ which keeps the record out of every lookup.
+: CREATED-RECORD ( -- n )
+   WRITE-WINDOW-CK                       \ before the record symbol moves
+   OWNQ-RESTORE  DOES-RAW-SEAL
+   CHECKER-REC-SYM @ {: was:n :}
+   0 CHECKER-REC-SYM !
+   [: SGWIN @ SGWOUT @ SGWRIN @ SGWROUT @ SGHASR @ E-BUILD-EFFECT ;] SG-ROWS-PUBLISHED
+   was CHECKER-REC-SYM ! ;
+
 \ A certified clause's created effect, its record's offset+1, else 0, the walk's
 \ facts in its header. A candidate scope's records are truncated: it gives none.
-: CREATED-EFFECT ( str -- n ) {: ss:str :}
+: CREATED-EFFECT ( -- n )
    DVERD @ VERDICT-CHECKED <> IF 0 EXIT THEN
    CHK-CAND @ 0 <> IF 0 EXIT THEN
-   ss CREATED-RECORD-BUILD {: made:n :}
-   made 0= IF 0 EXIT THEN
+   CREATED-RECORD 1 + {: made:n :}
    made 1 - E-PTR {: rec:^ :}
    CTLNEW @ CTLDNEW @ CTLRNEW @ XFER-PACK rec ER.CTL !
    CTLZNEW @ rec ER.NONZERO !
@@ -2612,7 +2628,7 @@ package CHECK
 \ The clause's verdict and created effect, which its caller gives the definer.
 : CHECK-DOES! ( str str str -- n n ) {: bs:str ss:str ns:str :}
    bs ss ns CHECK-DOES-RUN
-   ss CREATED-EFFECT ;             \ last: that parse reopens the term arena
+   CREATED-EFFECT ;
 
 \ A CLAUSE IS CHECKED IN ITS PARENT'S REGIME: unjudged bindings and no call
 \ authority, as tier 0 checks it. With authority, a clause would be rejected a
@@ -2627,7 +2643,7 @@ package CHECK
 : CHECK-DOES-UNJUDGED! ( str str str -- n n ) {: bs:str ss:str ns:str :}
    bs ss ns CLAUSE-UNJUDGED {: v:n rc:n :}
    rc 0 <> IF rc throw THEN
-   v  ss CREATED-EFFECT ;
+   v  CREATED-EFFECT ;
 
 \ The pre-verifier's entry also reports what it rejects, since CHECK-DOES-RUN
 \ renders nothing. An uncheckable clause is rendered here too: the pre-pass
@@ -2658,7 +2674,7 @@ variable SRC-DOES-MADE
    SRC-DOES-BA @ SRC-DOES-BU @ >str  SRC-DOES-SA @ SRC-DOES-SU @ >str  ns
    CHECK-DOES-RUN
    SRC-DOES-VERDICT !
-   SRC-DOES-SA @ SRC-DOES-SU @ >str CREATED-EFFECT SRC-DOES-MADE ! ;
+   CREATED-EFFECT SRC-DOES-MADE ! ;
 
 \ Drops a thrown clause's effect and, when the load resumes past its rejection,
 \ clears what the walk left; its catcher throws any other code on.

@@ -15104,8 +15104,8 @@ package CHECK
    s" `: only a checked `:` definition binds a callback scope" REJECTION:EMIT-STR
    EXIT-STATUS:REJECTED REJECTION:STOP ;
 
-\ Records signature text SA's rows, its quotations' blocks set to ns: NS-KEPT
-\ with no body, NS-LEFT for a body left to the run, 0 for a rejected one.
+\ Records SS's rows, its quotations' blocks set to ns: NS-KEPT with no body,
+\ NS-LEFT for a body left to the run, 0 when facts tags state them or SS is rejected.
 : USIG-ADD-ROWS ( str str n n n n bool n -- n )
    {: ss:str at:str din dout rin rout external:bool ns:n :}
    SGBAD @ if ss at USIG-ADD-BAD CHECKER-DECL:REJECTED exit then
@@ -15129,7 +15129,8 @@ package CHECK
    din dout rin rout ROWS-SCHEME?  SGBAD @ 0= and IF
       ss at USIG-SCHEME-REJECT
    THEN
-   ss at din dout rin rout external NS-KEPT USIG-ADD-ROWS ;
+   ss at din dout rin rout external
+   SIG-FACTS-MODE @ IF 0 ELSE NS-KEPT THEN USIG-ADD-ROWS ;
 
 : USIG-SYM@ ( ^u8 -- n )
    ER.SYM @ ;
@@ -19840,18 +19841,19 @@ TABLE-BASE OWNQ-P     variable OWNQ-CAP   variable OWNQ-N
    CERTIFIED? E-ADD-EFFECT DL-TAKE
    RECOVERY-USED? IF RECOVERY-RECORD THEN ;
 
+\ Runs q, which records the walked rows, with each declared row published.
+: SG-ROWS-PUBLISHED ( R [ R -- S ] -- S ) {: q :}
+   SG-ROWS-N @ 0= IF q execute EXIT THEN
+   SG-ROWS-RESOLVE
+   -1 SG-ROWS-PUBLISH !
+   q [: SG-ROWS-RESET ;] finally ;
+
 \ CHECK's publication of a declared signature; the walk asked its rejections
 \ before the definition's first write.
 : CHECKER-USIG-CERT-PARSED ( str -- )
    {: ns:str :}
    NMOFF @ TADDR ns STR:LEN >str dup CHECKER-REC-NAME-AT!
-   SG-ROWS-N @ 0 <> IF
-      SG-ROWS-RESOLVE
-      -1 SG-ROWS-PUBLISH !
-      [: CHECKER-PUBLISH-PARSED ;] catch
-      SG-ROWS-RESET
-       dup 0 <> IF throw THEN drop
-   ELSE CHECKER-PUBLISH-PARSED THEN ;
+   [: CHECKER-PUBLISH-PARSED ;] SG-ROWS-PUBLISHED ;
 
 \ Publishes certified rows as built, under the signature text SS, which only
 \ a rejection names. Only USIG-ADD-AS's depth bound can trip.
@@ -20514,16 +20516,8 @@ private
          RECORD-LINK-CONTROL-HI @ max RECORD-LINK-CONTROL-HI !
    loop ;
 
-\ The record a created word carries, built from the effect its definer states.
-\ 0 when the effect does not parse or no record can hold it, with SGBAD saying
-\ why.
-\ It parses the signature itself: after a clause check SGIN/SGOUT have been
-\ unified with the body, so a declared variable would be latched at what the
-\ body produced; and this parse runs under the raw-definer seal `trust-raw`
-\ puts on every created word at run time, so the record holds the same TVK-RAW
-\ variables the engine's own registration would.
-\ The record is anonymous: it is not the definer's effect, and sym 0 keeps it
-\ out of every per-symbol lookup.
+\ The record a `generates:` declaration states, every quotation kept: no body
+\ shows what one keeps. 0 when no record holds it, SGBAD saying why.
 : CREATED-RECORD-BUILD ( str -- n )
    {: ss:str :}
    WRITE-WINDOW-CK                       \ before the record symbol and parser move
@@ -20541,7 +20535,6 @@ private
    {: din:n dout:n rin:n rout:n :}
    ss din dout rin rout SGBAD-UNFIT!
    SGBAD @ IF was CHECKER-REC-SYM !  0 EXIT THEN
-   \ This parse holds nothing a clause's check learned of a quotation input.
    din KEEP-QUOTS  dout KEEP-QUOTS
    din dout rin rout SGHASR @ E-BUILD-EFFECT
    {: off:n :}

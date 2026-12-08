@@ -525,6 +525,36 @@ defer CDD-VSAME ( mut-view<p,q,a,u8> mut-view<p,q,a,u8> -- )
    s\" : CDD-ID ( -- ) create 0 , does> ( -- ) drop s\q 8\q evaluate-closed ;  CDD-ID CDD-IV immediate" TEST-EVAL:RC 0 T=
    s" : CDD-IP ( -- n ) CDD-IV ;" s" error[E-UNMODELED-IMMEDIATE]: `CDD-IV`" CDD-NOT-CERTIFIED ;
 
+\ Section 19: a made word keeps the quotations its clause keeps and no other.
+: CDD-KEEP$ ( -- str )
+   s\" TYPED-VARIABLE CDD-KV [ -- ]\n: CDD-KRD ( -- ) create 0 , does> ( [ -- ] -- ) drop execute ;\nCDD-KRD CDD-KR\nTRUSTED: CDD-KTD ( -- ) create 0 , does> ( [ -- ] -- ) drop execute ;\nCDD-KTD CDD-KT\n: CDD-KSD ( -- ) create 0 , does> ( [ -- ] -- ) drop CDD-KV ! ;\nCDD-KSD CDD-KS\n: CDD-K2D ( -- ) create 0 , does> ( [ -- ] [ -- ] -- ) drop CDD-KV ! execute ;\nCDD-K2D CDD-K2\n: CDD-KBD ( -- ) create 0 , does> ( [ -- ] -- [ -- ] ) drop ;\nCDD-KBD CDD-KB\n" ;
+
+: CDD-KEEP-PROBES ( [ str -- n ] -- ) {: verdict :}
+   s" a made word that runs its quotation takes one that parses" T-LABEL
+   s" C61 ( -- ) [: parse-name drop ;] CDD-KR" verdict execute ACCEPTED T=
+   s" and one that reads a local" T-LABEL
+   s" C62 ( n -- ) {: x:n :} [: x drop ;] CDD-KR" verdict execute ACCEPTED T=
+   s" a made word that stores its quotation takes neither" T-LABEL
+   s" C64 ( -- ) [: parse-name drop ;] CDD-KS" verdict execute REJECTED T=
+   s" C65 ( n -- ) {: x:n :} [: x drop ;] CDD-KS" verdict execute REJECTED T=
+   s" a made word that runs one quotation and stores the other is judged on each" T-LABEL
+   s" C66 ( n -- ) {: x:n :} [: x drop ;] [: ;] CDD-K2" verdict execute ACCEPTED T=
+   s" C67 ( n -- ) {: x:n :} [: ;] [: x drop ;] CDD-K2" verdict execute REJECTED T=
+   s" a made word that returns its quotation leaves it to its caller to run" T-LABEL
+   s" C68 ( n -- ) {: x:n :} [: x drop ;] CDD-KB execute" verdict execute ACCEPTED T=
+   s" but not to store" T-LABEL
+   s" C69 ( n -- ) {: x:n :} [: x drop ;] CDD-KB CDD-KV !" verdict execute REJECTED T= ;
+
+: CDD-SECTION-KEEP ( -- )
+   CDD-KEEP$ VERIFY:SOURCE-BUF-IN-SCOPE
+   [: CDD-VERDICT ;] CDD-KEEP-PROBES ;
+
+: CDD-SECTION-KEEP-LIVE ( -- )
+   CDD-KEEP$ TEST-EVAL:RC 0 T=
+   [: CDD-LIVE-VERDICT ;] CDD-KEEP-PROBES
+   s" a TRUSTED: definer's made word takes a quotation that parses and reads a local" T-LABEL
+   s" C63 ( n -- ) {: x:n :} [: parse-name drop x drop ;] CDD-KT" CDD-LIVE-VERDICT ACCEPTED T= ;
+
 \ The native compiler's frame machine is the table its model checks.
 : CDD-SECTION-FRAME-TABLE ( -- )
    s" DOES-FRAME is the table spec/DoesFrameTable.tla holds" T-LABEL
@@ -559,6 +589,8 @@ CDD-SECTION-PATCH
 CDD-SECTION-QUALIFIED
 CDD-SECTION-OWN-TAIL-LIVE
 CDD-SECTION-TWIN
+' CDD-SECTION-KEEP CHECK:SCOPED
+CDD-SECTION-KEEP-LIVE
 CDD-SECTION-FRAME-TABLE
 T-REPORT
 
