@@ -270,6 +270,7 @@ STRUCTURE leaf DERIVE addr
    r RELATION-BRANCHES @ c RELATION-BRANCHES !
    r RELATION-JOINED? c RELATION-JOINED!
    r RELATION-TRIPLE @ c RELATION-TRIPLE !
+   r RELATION-READ @ c RELATION-READ !
    false c RELATION-EMPTY! ;
 
 \ A copy in the allocator of triple or source union item x, without its
@@ -460,7 +461,8 @@ STRUCTURE leaf DERIVE addr
    plan list cs where false MEET-ALL
    al [type] relation ALLOC:NEW {: c:^ :}
    b RELATION-FROM @ where list c INIT-RELATION
-   b RELATION-JOINED? c RELATION-JOINED! c ;
+   b RELATION-JOINED? c RELATION-JOINED!
+   b RELATION-READ @ c RELATION-READ ! c ;
 
 : +LEAF ( ^VEC:vector<leaf> ^relation ^VEC:vector<binding> -- )
    {: flat:^ b:^ cs:^ :}

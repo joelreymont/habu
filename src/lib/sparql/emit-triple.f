@@ -663,15 +663,15 @@ STRUCTURE reader DERIVE addr
    r item JOIN-FROM {: from:^ :}
    from item +TEXT from s"  AS " +TEXT from alias +TEXT ;
 
-\ Which of a `rows` source's c and d a row's FROM item tests: both, c alone
-\ or neither.
-ENUM row-test scoped unscoped untested ;ENUM
+\ Appends origin o's `rows` F, or where scan holds its `scan` S.
+: +ROWS-SOURCE ( ^plan ^rel ^origin bool -- )
+   {: plan v:^ o:^ scan:bool :}
+   scan if v o ORIGIN-SCAN @ +TEXT exit then plan v o +ROWS-F ;
 
-\ Appends the source's read under the alias to r, tested as t says. A head, a
-\ call or a rows read's list is written around +ROWS-F; item stays r's table.
-: +READ-FROM ( ^plan ^relation ^source row-test str -- )
-   {: plan r:^ src:^ t:row-test alias:str :}
-   src SOURCE-ORIGIN @ {: o:^ :}
+\ Appends o's read under the alias to r, tested as t says, by +ROWS-SOURCE
+\ inside any head, call or rows read's list; item stays r's table.
+: +ROWS-READ ( ^plan ^relation ^origin row-test str bool -- )
+   {: plan r:^ o:^ t:row-test alias:str scan:bool :}
    t MATCH row-test
       scoped OF o ORIGIN-FROM @ true true ENDOF
       unscoped OF o ORIGIN-UNSCOPED @ true false ENDOF
@@ -679,7 +679,7 @@ ENUM row-test scoped unscoped untested ;ENUM
    ;MATCH {: item:str c-test:bool d-test:bool :}
    plan alias ROWS-READ-OF {: rd:^ :}
    o ORIGIN-HEAD @ {: h:n :}
-   rd NULL-PTR = o ORIGIN-CALL @ 0< and if
+   rd NULL-PTR = o ORIGIN-CALL @ 0< and scan 0= and if
       h 0< if r item alias +FROM exit then
       o ORIGIN-ROWS @ STR:LEN 0= if
          r item JOIN-FROM {: from:^ :}
@@ -688,15 +688,51 @@ ENUM row-test scoped unscoped untested ;ENUM
    then
    r item JOIN-FROM {: from:^ :}
    rd NULL-PTR = c-test 0= and if
-      plan from o +ROWS-F from s"  AS " +SQL from alias +TEXT exit
+      plan from o scan +ROWS-SOURCE from s"  AS " +SQL from alias +TEXT exit
    then
    from s" (SELECT " +SQL
    rd NULL-PTR = if from s" * " +SQL else from rd ROWS-READ-LIST @ NULLABLE:SOME END-OPEN then
-   from s" FROM " +SQL plan from o +ROWS-F from s"  AS u" +SQL
+   from s" FROM " +SQL plan from o scan +ROWS-SOURCE from s"  AS u" +SQL
    c-test if from s"  WHERE u." +SQL from o ORIGIN-WHERE @ +TEXT then
    o ORIGIN-SCOPE @ {: d:str :}
    d-test d STR:LEN 0<> and if from s"  AND u." +SQL from d +TEXT then
    from s" ) AS " +SQL from alias +TEXT ;
+
+\ A rows read under `u`, in the allocator of r's FROM's texts: it lasts as
+\ that FROM does.
+: U-READ ( ^relation -- ^rows-read )
+   {: r:^ :}
+   r RELATION-FROM @ REL-TEXTS @ TEXTS-AL @ [type] rows-read ALLOC:NEW
+   {: rd:^ :}
+   NULL-PTR rd ROWS-READ-NEXT !  -1 rd ROWS-READ-NUMBER !
+   NULL-PTR rd ROWS-READ-FIRST !  NULL-PTR rd ROWS-READ-LAST !
+   NULL-PTR rd ROWS-READ-LIST ! rd ;
+
+\ Notes in r its read of origin o under the alias, tested as t says, where
+\ o has a `scan` and the read begins r's FROM.
+: NOTE-READ ( ^plan ^relation ^origin row-test str -- )
+   {: plan r:^ o:^ t:row-test alias:str :}
+   o ORIGIN-SCAN @ STR:LEN 0= if exit then
+   r RELATION-FROM @ EMPTY? 0= if exit then
+   plan alias ROWS-READ-OF {: rd:^ :}
+   rd NULL-PTR = if r U-READ else rd then {: x:^ :}
+   o x ROWS-READ-ORIGIN !  t x ROWS-READ-TEST !  x r RELATION-READ ! ;
+
+\ Appends the source's read of F under the alias to r, tested as t says.
+: +READ-FROM ( ^plan ^relation ^source row-test str -- )
+   {: plan r:^ src:^ t:row-test alias:str :}
+   src SOURCE-ORIGIN @ {: o:^ :}
+   plan r o t alias NOTE-READ
+   plan r o t alias false +ROWS-READ ;
+
+\ The FROM of a read of origin o, tested as t says, under the alias of
+\ number k, `u` for -1, with o's `scan` S in place of F.
+: SCAN-FROM ( ^plan ^origin row-test n -- ^rel )
+   {: plan o:^ t:row-test k:n :}
+   k 0< if s" u" else plan k ALIAS-AT then {: alias:str :}
+   plan WORK-AL [type] relation ALLOC:NEW {: r:^ :}
+   plan NEW-SQL NULL-PTR NULL-PTR r INIT-RELATION
+   plan r o t alias true +ROWS-READ r RELATION-FROM @ ;
 
 \ Whether the reader's records read part k from one slot.
 : ONE-SLOT? ( ^plan ^reader n -- bool ) SLOTS-AT LEN 1 = ;

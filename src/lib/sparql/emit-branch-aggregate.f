@@ -182,15 +182,34 @@ STRUCTURE keyed DERIVE addr
    out s"  WHERE EXISTS (SELECT" +TEXT plan out u +FROM-WHERE
    out s" )" +TEXT ;
 
-\ Appends the groups of keys over u's FROM and WHERE, gb's columns and
-\ the aggregates' SQL; without a key, u with no solution has none. Keys
-\ all constants with no aggregate are one group where u has a row.
+\ Whether no condition of b's WHERE holds a term of the query, so none
+\ narrows its source's scan.
+: OWN-TESTS? ( ^relation -- bool )
+   {: b:^ :}
+   b RELATION-WHERE @ CLAUSE-CONDITIONS @ {: es:^ :}
+   es VEC:COUNT 0 ?do
+      es i VEC:AT CONDITION-TERM @ if false unloop exit then
+   loop true ;
+
+\ u, or where its FROM is only a rows read of an origin with a `scan` S and
+\ no condition of its WHERE holds a term of the query, a copy reading S.
+: SCAN-READ ( ^plan ^relation -- ^relation )
+   {: plan u:^ :}
+   u RELATION-READ @ {: rd:^ :}
+   rd NULL-PTR = u RELATION-JOINED? or if u exit then
+   u RELATION-WHERE @ NULL-PTR <> if u OWN-TESTS? 0= if u exit then then
+   plan WORK-AL [type] relation ALLOC:NEW {: c:^ :} u @ c !
+   plan rd ROWS-READ-ORIGIN @ rd ROWS-READ-TEST @ rd ROWS-READ-NUMBER @
+   SCAN-FROM c RELATION-FROM ! c ;
+
+\ Appends the groups of keys over u, gb's columns and the aggregates' SQL,
+\ none where u is empty; all-constant keys with no aggregate probe u, not S.
 : +KEYED-GROUPS ( ^plan ^rel ^relation ^relation ^rel bool bool -- )
    {: plan from:^ u:^ gb:^ keys:^ constant:bool first:bool :}
    constant plan PLAN-AGGREGATES @ VEC:COUNT 0= and if
       plan from u gb first +PROBE exit
    then
-   plan from u gb keys true first +GROUPED-SELECT ;
+   plan from plan u SCAN-READ gb keys true first +GROUPED-SELECT ;
 
 \ Appends branch b's groups, b as the union of r's columns presents it.
 : +GROUPED-BRANCH ( ^plan n ^rel ^relation ^relation bool bool bool -- )
@@ -597,15 +616,6 @@ STRUCTURE grouping DERIVE addr
       slots j NEXT-SLOT
    again ;
 
-\ Whether no condition of b's WHERE holds a term of the query, so none
-\ narrows its source's scan.
-: OWN-TESTS? ( ^relation -- bool )
-   {: b:^ :}
-   b RELATION-WHERE @ CLAUSE-CONDITIONS @ {: es:^ :}
-   es VEC:COUNT 0 ?do
-      es i VEC:AT CONDITION-TERM @ if false unloop exit then
-   loop true ;
-
 \ Counts leaf f in its group, but where its WHERE holds false: in its plain
 \ count where its rest is empty, else in its term.
 : +GROUPED ( ^plan ^grouping ^leaf -- )
@@ -810,15 +820,39 @@ STRUCTURE grouping DERIVE addr
       then
    loop ;
 
-\ A fence computes an inlined source's columns once a row, pushing no test in.
+\ A fence computes an inlined source's columns once a row, pushing no test
+\ in; with no term of the query in a condition, it reads any LEAVES-SCAN S.
 : FENCE? ( ^relation ^grouping -- bool )
    {: s:^ g:^ :}
    s RELATION-JOINED? s RELATION-FROM @ EMPTY? or if false exit then
    g GROUPING-OWN @ ;
 
-\ Appends ` FROM` the FROM item of ks's leaves at ns, as `(SELECT * FROM
-\ item OFFSET 0) AS u` where FENCE? of their WHERE's grouping, and ` WHERE`
-\ their OR-OF; no WHERE when one has none.
+\ The rows read of an origin with a `scan` that leaf f's branch, as FORM
+\ builds it unjoined, begins with: its origin, test and number; else NULL-PTR.
+: LEAF-READ ( ^plan ^leaf -- ^origin row-test n )
+   {: plan f:^ :}
+   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
+   plan f FORM {: b:^ rg:^ :}
+   b RELATION-JOINED? if NULL-PTR else b RELATION-READ @ then {: rd:^ :}
+   rd NULL-PTR = if NULL-PTR ROW-TEST-UNTESTED -1
+   else rd ROWS-READ-ORIGIN @ rd ROWS-READ-TEST @ rd ROWS-READ-NUMBER @ then
+   rg END-FORM work mark ARENA:CUT ;
+
+\ The FROM item of ks's leaves at ns reading S where each has a LEAF-READ,
+\ else NULL-PTR; the leaves share one F, so the first's S is every leaf's.
+: LEAVES-SCAN ( ^plan ^keyed ^VEC:vector<n> -- ^rel )
+   {: plan ks:^ ns:^ :}
+   ks KEYED-LEAVES @ {: ls:^ :}
+   ns LEN 1 ?do
+      plan ls ns i VEC:AT @ VEC:AT LEAF-READ drop drop
+      NULL-PTR = if NULL-PTR unloop exit then
+   loop
+   plan ls ns 0 VEC:AT @ VEC:AT LEAF-READ {: o:^ t:row-test k:n :}
+   o NULL-PTR = if NULL-PTR exit then
+   plan o t k SCAN-FROM ;
+
+\ Appends ` FROM` ks's leaves at ns' item, fenced where FENCE? and then read
+\ from their LEAVES-SCAN if any, and ` WHERE` their OR-OF unless one has none.
 : +UNPIVOT-FROM ( ^plan ^rel ^keyed ^VEC:vector<n> -- )
    {: plan v:^ ks:^ ns:^ :}
    ks KEYED-LEAVES @ ns 0 VEC:AT @ VEC:AT LEAF-SCAN @ {: s:^ :}
@@ -827,7 +861,9 @@ STRUCTURE grouping DERIVE addr
    s g FENCE? {: fence:bool :}
    plan g OR-OF {: w:^ :} work mark ARENA:CUT
    fence if
-      v s"  FROM (SELECT * FROM " +TEXT v s RELATION-FROM @ +VIEW
+      plan ks ns LEAVES-SCAN {: scan:^ :}
+      scan NULL-PTR = if s RELATION-FROM @ else scan then {: item:^ :}
+      v s"  FROM (SELECT * FROM " +TEXT v item +VIEW
       v s"  OFFSET 0) AS u" +SQL
    else v s +FROM-OF then
    w EMPTY? if exit then

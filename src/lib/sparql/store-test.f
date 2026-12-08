@@ -518,6 +518,38 @@ package SPARQL
    s\" 1:122: expected a SQL column name, found `\"\"`; name a boolean column of `rows` that its `where` and `scope` make true"
    arena ST-SOURCE-REJECTS ;
 
+\ Sources a and b, in order, each closed by ST-SLOTS.
+: ST-SCANS ( str str ^ARENA:arena -- str ) {: a:str b:str arena :}
+   arena ST-NEW {: out:^ :}
+   out a ST-PART out ST-SLOTS ST-PART out s" , " ST-PART
+   out b ST-PART out ST-SLOTS ST-PART out ST-TEXT ;
+
+: TEST-SCAN ( ^ARENA:arena -- ) {: arena :}
+   s" a rows source keeps its scan" T-LABEL
+   s\" {\"from\": \"f\", \"where\": \"c\", \"scan\": \"s\"}"
+   arena ST-ROWS-ORIGIN ORIGIN-SCAN @ s" s" T$=
+   s\" {\"from\": \"f\", \"where\": \"c\"}"
+   arena ST-ROWS-ORIGIN ORIGIN-SCAN @ s" " T$=
+   s" a rows scan is a string" T-LABEL
+   s\" {\"rows\": {\"from\": \"t\", \"where\": \"c\", \"scan\": 1}}"
+   s" 1:113: expected a string, found `1`; write the value as a JSON string"
+   arena ST-SOURCE-REJECTS
+   s" sources of one rows F name one scan" T-LABEL
+   s\" {\"rows\": {\"from\": \"t\", \"where\": \"c\", \"scan\": \"s\"}"
+   s\" {\"rows\": {\"from\": \"t\", \"where\": \"d\", \"scan\": \"q\"}"
+   arena ST-SCANS
+   s" 1:403: expected one `scan`, or none, for every source reading one F, found `}`; give each source reading this F, by `from` or `rows`, the same `scan`, or none"
+   arena ST-SOURCE-REJECTS
+   s" a from source and a rows source of one F name one scan" T-LABEL
+   s\" {\"from\": \"t\"" s\" {\"rows\": {\"from\": \"t\", \"where\": \"c\", \"scan\": \"s\"}"
+   arena ST-SCANS
+   s" 1:366: expected one `scan`, or none, for every source reading one F, found `}`; give each source reading this F, by `from` or `rows`, the same `scan`, or none"
+   arena ST-SOURCE-REJECTS
+   s\" {\"rows\": {\"from\": \"t\", \"where\": \"c\", \"scan\": \"s\"}" s\" {\"from\": \"t\""
+   arena ST-SCANS
+   s" 1:366: expected one `scan`, or none, for every source reading one F, found `}`; give each source reading this F, by `from` or `rows`, the same `scan`, or none"
+   arena ST-SOURCE-REJECTS ;
+
 : TEST-TABLE ( ^ARENA:arena -- ) {: arena :}
    s" a source names its table" T-LABEL
    s\" {\"from\": \"f\", \"where\": \"c\"}, \"table\": \"t\""
@@ -537,7 +569,7 @@ package SPARQL
 : TEST-ROWS-REJECTS ( ^ARENA:arena -- ) {: arena :}
    s" a source's rows is an object" T-LABEL
    s\" {\"rows\": 1}"
-   s\" 1:77: expected an object {\"from\": F, \"where\": c, \"scope\": d, \"implies\": [c1, ...]}, found `1`; write `rows` as a JSON object"
+   s\" 1:77: expected an object {\"from\": F, \"where\": c, \"scope\": d, \"implies\": [c1, ...], \"scan\": S}, found `1`; write `rows` as a JSON object"
    arena ST-SOURCE-REJECTS
    s" a rows member is a string that is not empty" T-LABEL
    s\" {\"rows\": {\"from\": \"\", \"where\": \"ok\"}}"
@@ -1090,6 +1122,7 @@ package SPARQL
    [: TEST-LOOKUP-APART ;] ARENA:WITH
    [: TEST-SCOPE ;] ARENA:WITH
    [: TEST-IMPLIES ;] ARENA:WITH
+   [: TEST-SCAN ;] ARENA:WITH
    [: TEST-TABLE ;] ARENA:WITH
    [: TEST-ROWS-REJECTS ;] ARENA:WITH
    [: TEST-EMPTY-NAME ;] ARENA:WITH

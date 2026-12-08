@@ -243,7 +243,8 @@ private
    NULL-PTR r RELATION-ROWS ! NULL-PTR r RELATION-SUBJECTS !
    NULL-PTR r RELATION-BRANCHES !
    false r RELATION-JOINED!
-   NULL-PTR r RELATION-TRIPLE ! 0 r RELATION-GROUPED ! ;
+   NULL-PTR r RELATION-TRIPLE ! 0 r RELATION-GROUPED !
+   NULL-PTR r RELATION-READ ! ;
 
 \ Appends the join to r's FROM before its next item, which an empty FROM
 \ starts with no join.

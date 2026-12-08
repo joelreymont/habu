@@ -195,6 +195,32 @@ ENUM kind DERIVE eq
 2 constant PART-NAMED
 3 constant PART-OTHER
 
+\ Which of a `rows` source's c and d a row's FROM item tests: both, c alone
+\ or neither.
+ENUM row-test scoped unscoped untested ;ENUM
+
+\ A column of a rows read, its place its position in the chain from 1, and the
+\ column first written after it there.
+STRUCTURE read-column DERIVE addr
+   FIELD next ^read-column
+   FIELD name str
+;STRUCTURE
+
+\ A read of a source with `rows`: its alias's number and the columns written
+\ under that alias, each once, in first-written order.
+STRUCTURE rows-read DERIVE addr
+   FIELD next ^rows-read  \ the plan's rows read made before it
+   FIELD number n  \ -1 for a read under `u`, on no plan's list
+   FIELD first ^read-column
+   FIELD last ^read-column
+   \ The columns as its FROM item lists them, a lasting rel.
+   FIELD list ^rel
+   \ Where its source's origin has a `scan`, that origin and the test its
+   \ FROM item makes; else unset.
+   FIELD origin ^origin
+   FIELD test row-test
+;STRUCTURE
+
 \ The branches whose union some solutions are: kept, a UNION/GRAPH chain's
 \ or ones built already, else those a source union item builds.
 MUTUAL relation item branches
@@ -238,6 +264,8 @@ STRUCTURE relation DERIVE addr
    \ How many leading bindings, in order, the GROUP BY from reads directly
    \ groups by; 0 where a term leads them or from reads none directly.
    FIELD grouped n
+   \ The rows read of an origin with a `scan` that began from; else NULL-PTR.
+   FIELD read ^rows-read
 ;STRUCTURE
 
 \ A group's item. A triple's columns are its variables by part, made with
@@ -545,24 +573,6 @@ STRUCTURE type-match DERIVE addr
    FIELD triple n
    FIELD part n
    FIELD node n
-;STRUCTURE
-
-\ A column of a rows read, its place its position in the chain from 1, and the
-\ column first written after it there.
-STRUCTURE read-column DERIVE addr
-   FIELD next ^read-column
-   FIELD name str
-;STRUCTURE
-
-\ A read of a source with `rows`: its alias's number and the columns written
-\ under that alias, each once, in first-written order.
-STRUCTURE rows-read DERIVE addr
-   FIELD next ^rows-read  \ the plan's rows read made before it
-   FIELD number n
-   FIELD first ^read-column
-   FIELD last ^read-column
-   \ The columns as its FROM item lists them, a lasting rel.
-   FIELD list ^rel
 ;STRUCTURE
 
 \ A store's call as the statement writes it, each string a parameter;

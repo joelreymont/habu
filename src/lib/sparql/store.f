@@ -56,6 +56,10 @@
 \ optional `"implies": [c1, ...]` lists boolean columns of F, each true in
 \ every row of F where c, and d where given, are true; a statement may read a
 \ row so tested as another source's without testing the listed columns.
+\ `rows`' optional `"scan": S` is a SQL FROM item with F's columns whose rows
+\ where c is true are F's, each column F's value; a count no term of the query
+\ narrows reads S in place of F. Every source reading F, by `from` or `rows`,
+\ names one S, or none does.
 \ A source's optional `"table"`, a string that is not empty, names the table
 \ its rows come from, a name no statement holds. Two sources of one table
 \ whose `s` slots are one column, `unique` in each, read for one subject the
@@ -292,6 +296,7 @@ STRUCTURE origin DERIVE addr
    FIELD where str  \ its `rows` c, empty for a source without `rows`
    FIELD scope str  \ its `rows` d, else empty
    FIELD implies ^VEC:vector<str>  \ its `rows`' `implies`, else empty
+   FIELD scan str  \ its `rows` S, else empty
    FIELD graph str  \ empty for the default graph
    FIELD notnull n  \ bit k where slot k, 0 s to 2 o, is a `notnull` `cols`
    FIELD first n
@@ -408,6 +413,7 @@ STRUCTURE source-read DERIVE addr
    FIELD rows str
    FIELD where str
    FIELD scope str
+   FIELD scan str
    FIELD graph str
    FIELD notnull n
 ;STRUCTURE
@@ -452,6 +458,7 @@ STRUCTURE reading DERIVE addr
    FIELD named ^n  \ a MAP of each named graph's text to its first record
    FIELD graphs ^VEC:vector<n>  \ each named graph's first record, in order
    FIELD called ^n  \ a MAP of each call's text to its place in calls
+   FIELD scans ^n  \ a MAP of each F a source reads to its first source's block
    FIELD calls ^VEC:vector<rows-call>
    FIELD headed ^n  \ a MAP of each written-once item's text to its place in heads
    FIELD heads ^VEC:vector<str>
@@ -2397,6 +2404,7 @@ ENUM host-text column function type item ;ENUM
    else -1 then org ORIGIN-HEAD !
    src SOURCE-READ-WHERE @ org ORIGIN-WHERE !
    src SOURCE-READ-SCOPE @ org ORIGIN-SCOPE !
+   src SOURCE-READ-SCAN @ org ORIGIN-SCAN !
    rd READING-IMPLIES @ {: from:^ :}
    rd READING-ARENA @ ARENA:ALLOCATOR from VEC:COUNT [type] str VEC:NEW
    {: to:^ :}
@@ -2521,8 +2529,8 @@ ENUM host-text column function type item ;ENUM
    count swap +! ;
 
 : ROWS-REJECT ( JSON:reader -- )
-   s\" an object {\"from\": F, \"where\": c, \"scope\": d, \"implies\": [c1, ...]} of strings that are not empty, `scope` and `implies` optional"
-   s" give `rows` a FROM item in `from`, its boolean column in `where` and, optionally, its scope column in `scope` and the columns its rows make true in `implies`"
+   s\" an object {\"from\": F, \"where\": c, \"scope\": d, \"implies\": [c1, ...], \"scan\": S} of strings that are not empty, `scope`, `implies` and `scan` optional"
+   s" give `rows` a FROM item in `from`, its boolean column in `where` and, optionally, its scope column in `scope`, the columns its rows make true in `implies` and the FROM item of its rows where c is true in `scan`"
    JSON:READ-REJECT ;
 
 : READ-IMPLIES ( JSON:reader ^reading -- JSON:reader ) {: rd:^ :}
@@ -2559,12 +2567,18 @@ ENUM host-text column function type item ;ENUM
    name s" implies" STR:= if
       rd READING-LEAF 3 MARK rd READ-IMPLIES exit
    then
-   s" `from`, `where`, `scope` or `implies`"
+   name s" scan" STR:= if
+      rd READING-LEAF 4 MARK
+      rd s" a SQL FROM item"
+      s" name the FROM item of the rows of `from` where `where` is true in `scan`, or remove `scan`"
+      HOST-TEXT-ITEM NAME$ src SOURCE-READ-SCAN ! exit
+   then
+   s" `from`, `where`, `scope`, `implies` or `scan`"
    s" remove the member: `rows` has no other" JSON:READ-REJECT ;
 
 : READ-ROWS ( JSON:reader ^reading -- JSON:reader ) {: rd:^ :}
    JSON:READ-TOKEN JSON:T-OBJ <> if
-      s\" an object {\"from\": F, \"where\": c, \"scope\": d, \"implies\": [c1, ...]}"
+      s\" an object {\"from\": F, \"where\": c, \"scope\": d, \"implies\": [c1, ...], \"scan\": S}"
       s" write `rows` as a JSON object" JSON:READ-REJECT
    then
    0 rd READING-LEAF !
@@ -2640,6 +2654,7 @@ ENUM host-text column function type item ;ENUM
    s" " src SOURCE-READ-ROWS !
    s" " src SOURCE-READ-WHERE !
    s" " src SOURCE-READ-SCOPE !
+   s" " src SOURCE-READ-SCAN !
    rd READING-IMPLIES @ 0 VEC:RESIZE
    rd READING-S @ 0 VEC:RESIZE
    rd READING-P @ 0 VEC:RESIZE
@@ -2676,6 +2691,24 @@ ENUM host-text column function type item ;ENUM
    then
    rd ROWS-FROM ;
 
+\ At a source's `}`: rejects it where an earlier source reading its F, by
+\ `from` or `rows`, names another `scan`, none counting as one.
+: ONE-SCAN ( JSON:reader ^reading -- JSON:reader ) {: rd:^ :}
+   rd READING-SOURCE @ {: src:^ :}
+   src SOURCE-READ-ROWS @ {: rows:str :}
+   rows STR:LEN 0= if src SOURCE-READ-FROM @ else rows then {: f:str :}
+   rd READING-SCANS @ f MAP:GET MATCH option
+      some OF {: k:n :}
+         rd READING-BLOCKS @ k VEC:AT RECORD-BLOCK-ORIGIN ORIGIN-SCAN @
+         src SOURCE-READ-SCAN @ STR:= if exit then
+         s" one `scan`, or none, for every source reading one F"
+         s" give each source reading this F, by `from` or `rows`, the same `scan`, or none"
+         JSON:READ-REJECT ENDOF
+      none OF ENDOF
+   ;MATCH
+   rd READING-SCANS rd READING-WORK @ ARENA:ALLOCATOR MAP:ROOM
+   rd READING-BLOCKS @ VEC:COUNT rd READING-SCANS @ f MAP:SET ;
+
 \ Gives each `carries` read from the first on that names no graph the
 \ source's, before ADD-RECORDS compares its slots with the last source's.
 : OWN-CARRIES ( ^reading n -- ) {: rd:^ first:n :}
@@ -2695,6 +2728,7 @@ ENUM host-text column function type item ;ENUM
    begin JSON:READ-NEXT JSON:T-KEY = while rd SOURCE-MEMBER repeat
    rd READING-SOURCE @ SOURCE-READ-SEEN @ {: seen:n :}
    rd seen FROM-OR-ROWS
+   rd ONE-SCAN
    seen 2 s" a member `graph`" NEED
    seen 3 s" a member `s`" NEED
    seen 4 s" a member `p`" NEED
@@ -2994,6 +3028,7 @@ ENUM host-text column function type item ;ENUM
    0 rd READING-RECORDS !
    rd NEW-VECTORS-OF
    rd READING-NAMED 8 work MAP-FOR  rd READING-CALLED 8 work MAP-FOR
+   rd READING-SCANS 8 work MAP-FOR
    rd READING-HEADED 8 work MAP-FOR  rd READING-SQL-PLACES 8 work MAP-FOR
    work NEW-WRITER rd READING-WRITER !
    rd NEW-RECORDS-OF

@@ -622,6 +622,7 @@ private
    al [type] relation ALLOC:NEW {: u:^ :}
    b RELATION-FROM @ b RELATION-WHERE @ al cols VEC:COUNT BINDINGS-IN
    u INIT-RELATION b RELATION-JOINED? u RELATION-JOINED!
+   b RELATION-READ @ u RELATION-READ !
    cols VEC:COUNT 0 ?do
       cols i VEC:AT {: c:^ :}
       plan ts u RELATION-BINDINGS @ b c +PRESENTED

@@ -47,6 +47,9 @@
 \ FILTER is a table of its own.
 \ A union every source of which gives `rows` reads each `rows` FROM item
 \ with no WHERE and no arms.
+\ On a store whose `rows` sources name a `scan` S, a count no term of the
+\ query narrows reads S in place of F, unpivoted, alone, per branch or
+\ through a rows read; a narrowed or joined read and a probe read F.
 \ A constant term meets a column whose shape holds its datatype, or for a
 \ language tag rdf:langString, and no other.
 \ A constant meets no column of a part whose `values` do not list it.
@@ -3304,6 +3307,75 @@ HEAVY-SLICE-READ
    docs al PAIR-SQL
    s" SELECT ?s (COUNT(*) AS ?n) WHERE { VALUES ?g { <urn:g0> <urn:g1> <urn:g2> <urn:g3> } GRAPH ?g { ?s ?p ?o } } GROUP BY ?s"
    docs al PAIR-SQL T$= ;
+
+\ Sources urn:p:0 and urn:p:1 of `rows` t.r, scan t.r_scan, and urn:p:2 of
+\ t.q, scoped, scan t.q_scan.
+: SCAN-STORE ( -- str )
+   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}}, \"sources\": [{\"rows\": {\"from\": \"t.r\", \"where\": \"c0\", \"scan\": \"t.r_scan\"}, \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"notnull\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p:0\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"notnull\": true}}, {\"rows\": {\"from\": \"t.r\", \"where\": \"c1\", \"scan\": \"t.r_scan\"}, \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"notnull\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p:1\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"notnull\": true}}, {\"rows\": {\"from\": \"t.q\", \"where\": \"c2\", \"scope\": \"d\", \"scan\": \"t.q_scan\"}, \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"notnull\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p:2\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"notnull\": true}}]}" ;
+
+\ Sources urn:p:1 of `rows` t.r, scan t.r_scan, and urn:p:2 of t.q, scan
+\ t.q_scan: no two share F.
+: SCAN-APART ( -- str )
+   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}}, \"sources\": [{\"rows\": {\"from\": \"t.r\", \"where\": \"ok\", \"scan\": \"t.r_scan\"}, \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"notnull\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p:1\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"notnull\": true}}, {\"rows\": {\"from\": \"t.q\", \"where\": \"ok\", \"scan\": \"t.q_scan\"}, \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"notnull\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p:2\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"notnull\": true}}]}" ;
+
+\ Sources of graphs urn:g0 and urn:g1 of `rows` t.r, scan t.r_scan, and of
+\ urn:g2 of t.q, scan t.q_scan, each reading its predicate from column p.
+: SCAN-GRAPHS ( -- str )
+   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}}, \"sources\": [{\"rows\": {\"from\": \"t.r\", \"where\": \"c0\", \"scan\": \"t.r_scan\"}, \"graph\": {\"type\": \"uri\", \"value\": \"urn:g0\"}, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"notnull\": true}, \"p\": {\"col\": \"p\", \"shape\": \"id\", \"notnull\": true}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"notnull\": true}}, {\"rows\": {\"from\": \"t.r\", \"where\": \"c1\", \"scan\": \"t.r_scan\"}, \"graph\": {\"type\": \"uri\", \"value\": \"urn:g1\"}, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"notnull\": true}, \"p\": {\"col\": \"p\", \"shape\": \"id\", \"notnull\": true}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"notnull\": true}}, {\"rows\": {\"from\": \"t.q\", \"where\": \"c2\", \"scan\": \"t.q_scan\"}, \"graph\": {\"type\": \"uri\", \"value\": \"urn:g2\"}, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"notnull\": true}, \"p\": {\"col\": \"p\", \"shape\": \"id\", \"notnull\": true}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"notnull\": true}}]}" ;
+
+\ Sources of graph urn:g0 of `rows` t.r, scan t.r_scan, and of urn:g1 of
+\ t.q, scan t.q_scan, urn:g1's object read through its key's `lookup`.
+: SCAN-LOOKUP ( -- str )
+   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}}, \"keys\": {\"k\": \"bigint[]\"}, \"sources\": [{\"rows\": {\"from\": \"t.r\", \"where\": \"ok\", \"scan\": \"t.r_scan\"}, \"graph\": {\"type\": \"uri\", \"value\": \"urn:g0\"}, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"notnull\": true}, \"p\": {\"col\": \"p\", \"shape\": \"id\", \"notnull\": true}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"notnull\": true}}, {\"rows\": {\"from\": \"t.q\", \"where\": \"ok\", \"scan\": \"t.q_scan\"}, \"graph\": {\"type\": \"uri\", \"value\": \"urn:g1\"}, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"notnull\": true}, \"p\": {\"col\": \"p\", \"shape\": \"id\", \"notnull\": true}, \"o\": {\"col\": \"label\", \"shape\": \"id\", \"key\": {\"col\": \"o_ref\", \"set\": \"k\", \"lookup\": {\"from\": \"t.ol\", \"on\": \"id\"}}}}]}" ;
+
+: TEST-SCAN-READS ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   s" a count per graph unpivots F's scan and reads one alone through it"
+   T-LABEL
+   s" SELECT ?g (COUNT(*) AS ?n) WHERE { GRAPH ?g { ?s ?p ?o } } GROUP BY ?g"
+   SCAN-GRAPHS al PAIR-SQL {: per:str :}
+   per s" FROM (SELECT * FROM t.r_scan AS u OFFSET 0) AS u WHERE (u.c0) OR (u.c1)"
+   STR:COUNT-SUB 1 T=
+   per s" FROM (SELECT u.s AS c1, u.p AS c2, u.o AS c3 FROM t.q_scan AS u WHERE u.c2) AS t3"
+   STR:COUNT-SUB 1 T=
+   per s"  t.r AS" STR:COUNT-SUB per s"  t.q AS" STR:COUNT-SUB + 0 T=
+   s" a lone leaf counted alone reads its scan, tested as F" T-LABEL
+   s" SELECT ?p (COUNT(*) AS ?n) WHERE { ?s ?p ?o } GROUP BY ?p"
+   SCAN-STORE al PAIR-SQL
+   s" FROM (SELECT * FROM t.q_scan AS u WHERE u.c2 AND u.d) AS u GROUP BY"
+   STR:COUNT-SUB 1 T=
+   s" each branch grouped alone reads its scan" T-LABEL
+   s" SELECT ?p (COUNT(*) AS ?n) WHERE { ?s ?p ?o } GROUP BY ?p"
+   SCAN-APART al PAIR-SQL {: each:str :}
+   each s" _scan AS u WHERE u.ok) AS u GROUP BY" STR:COUNT-SUB 2 T=
+   each s"  t.r AS" STR:COUNT-SUB each s"  t.q AS" STR:COUNT-SUB + 0 T=
+   s" a branch a term narrows reads F" T-LABEL
+   s" SELECT ?p (COUNT(*) AS ?n) WHERE { { <urn:x:1> <urn:p:1> ?o BIND(<urn:p:1> AS ?p) } UNION { ?s <urn:p:2> ?o BIND(<urn:p:2> AS ?p) } } GROUP BY ?p"
+   SCAN-APART al PAIR-SQL {: narrow:str :}
+   narrow s" FROM t.r AS u WHERE u.ok) AS t1 WHERE t1.c1 = t.id($1)"
+   STR:COUNT-SUB 1 T=
+   narrow s" FROM t.q_scan AS u WHERE u.ok) AS t2 GROUP BY" STR:COUNT-SUB 1 T=
+   s" a probe reads F where a count beside it reads its scan" T-LABEL
+   s" SELECT ?p WHERE { ?s ?p ?o } GROUP BY ?p" SCAN-STORE al PAIR-SQL
+   s" SELECT DISTINCT ?p WHERE { ?s ?p ?o }" SCAN-STORE al PAIR-SQL
+   {: grouped:str distinct:str :}
+   grouped s" EXISTS (SELECT FROM (SELECT * FROM t.q AS u WHERE u.c2 AND u.d) AS u)"
+   STR:COUNT-SUB 1 T=
+   grouped s" FROM (SELECT * FROM t.r_scan AS u OFFSET 0) AS u" STR:COUNT-SUB 1 T=
+   distinct grouped T$=
+   al 0 [type] u8 VEC:NEW {: one:^ :}
+   SCAN-GRAPHS s\" \"where\": \"c1\"" s\" \"where\": \"c0\"" one PAIR-REPLACE
+   s" SELECT ?g WHERE { GRAPH ?g { ?s ?p ?o } } GROUP BY ?g"
+   one VEC:BYTES al PAIR-SQL {: graphs:str :}
+   graphs s" EXISTS (SELECT FROM (SELECT u.s AS c1, u.p AS c2, u.o AS c3 FROM t.q AS u WHERE u.c2) AS t3)"
+   STR:COUNT-SUB 1 T=
+   graphs s" FROM t.r_scan AS u WHERE u.c0) AS t" STR:COUNT-SUB 2 T=
+   s" a branch joined to its key's lookup reads F" T-LABEL
+   s" SELECT ?g (COUNT(*) AS ?n) WHERE { GRAPH ?g { ?s ?p ?o } } GROUP BY ?g"
+   SCAN-LOOKUP al PAIR-SQL {: joined:str :}
+   joined s" FROM t.q AS u WHERE u.ok) AS t2 LEFT JOIN t.ol AS t2o ON t2o.id = t2.c3"
+   STR:COUNT-SUB 1 T=
+   joined s" FROM t.r_scan AS u WHERE u.ok) AS t1 GROUP BY" STR:COUNT-SUB 1 T= ;
 
 \ src with the sources of urn:p:1 and urn:p:2 reading their predicate from
 \ column p.
@@ -7539,7 +7611,7 @@ HEAVY-SLICE-READ
    [: TEST-FILTER-KIND ;] ARENA:WITH
    [: TEST-FILTER-FIXED ;] ARENA:WITH [: TEST-SPREAD-USES ;] ARENA:WITH
    [: TEST-LOST-CLASS ;] ARENA:WITH [: TEST-APART-SPLIT ;] ARENA:WITH
-   [: TEST-GRAPH-ROWS ;] ARENA:WITH
+   [: TEST-GRAPH-ROWS ;] ARENA:WITH [: TEST-SCAN-READS ;] ARENA:WITH
    [: TEST-CONSTANT-PROBE ;] ARENA:WITH
    [: TEST-UNSHARED ;] ARENA:WITH [: TEST-ROWS-FUSED ;] ARENA:WITH
    [: TEST-MERGED ;] ARENA:WITH [: TEST-ROWS ;] ARENA:WITH
