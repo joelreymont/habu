@@ -191,11 +191,6 @@ private
       at @ 0<> if 1+ dup >U16 at ! then
    loop ;
 
-\ Reference k's new number, map's place k-1.
-: RENUMBERED ( ^VEC:vector<u16> n -- n )
-   {: map:^ k:n :}
-   map k 1- VEC:AT @ ;
-
 \ Copies the text's n bytes from the first offset to the second, no later;
 \ answers the second past them.
 : SHIFT ( str n n n -- n )
@@ -210,7 +205,7 @@ private
    digits STR:DATA t STR:DATA at 1+ + digits STR:LEN BYTE-COPY
    at 1+ digits STR:LEN + ;
 
-\ Rewrites in place each reference of the text to its RENUMBERED number,
+\ Rewrites in place each reference $k of the text to map's place k-1,
 \ closing the gaps; answers the text's new length.
 : RENUMBER ( str ^VEC:vector<u16> -- n )
    {: t:str map:^ :}
@@ -220,7 +215,7 @@ private
       t r w p r - SHIFT {: at:n :}
       p t STR:LEN < if
          t p REFERENCE {: k:n e:n :}
-         e t at map k RENUMBERED +REFERENCE
+         e t at map k 1- VEC:AT @ +REFERENCE
       else p at then
    repeat nip ;
 
