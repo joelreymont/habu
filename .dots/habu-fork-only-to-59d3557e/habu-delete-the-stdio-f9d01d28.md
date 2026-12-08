@@ -1,9 +1,11 @@
 ---
 title: Delete the stdio spawn primitives
-status: open
+status: closed
 priority: 1
 issue-type: task
 created-at: "2026-10-28T20:27:02.267724+02:00"
+closed-at: "2026-12-08T10:02:41.985168+01:00"
+close-reason: no one shown to meet it
 blocks:
   - habu-convert-spawn-callers-791e8a01
 ---

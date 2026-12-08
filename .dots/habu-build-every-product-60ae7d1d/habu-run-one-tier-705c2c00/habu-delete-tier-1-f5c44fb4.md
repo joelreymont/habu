@@ -1,9 +1,11 @@
 ---
 title: Delete tier 1
-status: open
+status: closed
 priority: 2
 issue-type: task
 created-at: "2026-10-28T14:52:51.680038+02:00"
+closed-at: "2026-12-08T10:02:41.400563+01:00"
+close-reason: "stale: no longer applies"
 blocks:
   - habu-emit-wasm-from-0d5dab47
 ---

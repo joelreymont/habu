@@ -1,9 +1,11 @@
 ---
-title: "Ship checker data only for the surface hb offers"
-status: open
+title: Ship checker data only for the surface hb offers
+status: closed
 priority: 2
 issue-type: task
 created-at: "2026-09-16T16:49:49.724818+03:00"
+closed-at: "2026-12-08T10:02:42.255865+01:00"
+close-reason: "stale: no longer applies"
 ---
 
 Problem: `hb` carries checker data for thousands of words no user source can name. Checking happens only when user source is compiled against a word; engine words calling each other are compiled machine code and are never checked again. Joel (2026-09-30): "don't we ONLY need type checker data for public words since there should be no typechecking during calls within the engine; same for signatures." So signatures, symbols, effects and the rest of the checker data belong in the image only for the words user source may name, plus what their signatures reference; and code, records and names that nothing can reach do not belong in it either.

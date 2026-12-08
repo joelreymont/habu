@@ -1,9 +1,11 @@
 ---
 title: Keep T0 values in registers across case and MATCH joins
-status: open
+status: closed
 priority: 1
 issue-type: task
 created-at: "2026-10-29T05:11:01.114852+02:00"
+closed-at: "2026-12-08T10:02:41.504995+01:00"
+close-reason: no one shown to meet it
 ---
 
 Source, Joel: "T0 takes the JIT's techniques."

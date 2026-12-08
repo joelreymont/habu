@@ -1,9 +1,11 @@
 ---
 title: "Demonstrate the loop and measure inspection's cost"
-status: open
+status: closed
 priority: 3
 issue-type: task
 created-at: "2026-11-09T19:42:25.734800+02:00"
+closed-at: "2026-12-08T10:02:41.733178+01:00"
+close-reason: no one shown to meet it
 blocks:
   - habu-observe-the-typed-ced829e1
   - habu-compare-supplied-candidates-265e1b5a

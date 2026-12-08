@@ -1,9 +1,11 @@
 ---
 title: Convert spawn callers to SPAWN requests
-status: open
+status: closed
 priority: 1
 issue-type: task
 created-at: "2026-10-28T20:27:02.244427+02:00"
+closed-at: "2026-12-08T10:02:41.972510+01:00"
+close-reason: no one shown to meet it
 blocks:
   - habu-spawn-through-a-6227aeda
 ---

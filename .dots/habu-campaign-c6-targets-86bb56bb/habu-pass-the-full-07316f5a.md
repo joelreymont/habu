@@ -1,9 +1,11 @@
 ---
 title: Pass the full gate on the cross-built engine
-status: open
+status: closed
 priority: 2
 issue-type: task
 created-at: "2026-09-29T12:51:36.834869+03:00"
+closed-at: "2026-12-08T10:02:41.899899+01:00"
+close-reason: done on master
 blocks:
   - habu-emit-x86-float-38de4a6f
   - habu-marshal-ffi-calls-46dfd999

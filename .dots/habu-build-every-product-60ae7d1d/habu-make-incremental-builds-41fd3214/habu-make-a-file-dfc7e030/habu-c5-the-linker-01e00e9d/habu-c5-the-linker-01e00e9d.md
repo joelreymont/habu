@@ -1,9 +1,11 @@
 ---
 title: "C5: the linker carries facts; T0 ships"
-status: open
+status: closed
 priority: 2
 issue-type: task
 created-at: "2026-11-06T21:30:49.575281+02:00"
+closed-at: "2026-12-08T10:02:40.704663+01:00"
+close-reason: "stale: no longer applies"
 blocks:
   - habu-c4-a-build-84efe577
 ---

@@ -1,9 +1,11 @@
 ---
 title: Answer key readiness on a Windows console as Linux does
-status: open
+status: closed
 priority: 2
 issue-type: task
 created-at: "2026-12-02T21:02:00.627723+01:00"
+closed-at: "2026-12-08T10:02:41.060173+01:00"
+close-reason: "stale: no longer applies"
 blocks:
   - habu-load-genio-core-3c672a5f
 ---

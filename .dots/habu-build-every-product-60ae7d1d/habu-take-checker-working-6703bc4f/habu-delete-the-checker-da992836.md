@@ -1,9 +1,11 @@
 ---
 title: Delete the checker scratch lists
-status: open
+status: closed
 priority: 2
 issue-type: task
 created-at: "2026-10-26T15:50:44.547451+02:00"
+closed-at: "2026-12-08T10:02:41.529616+01:00"
+close-reason: done on master
 blocks:
   - habu-declare-checker-scalar-576fec2b
   - habu-mark-satellite-checker-013dce40

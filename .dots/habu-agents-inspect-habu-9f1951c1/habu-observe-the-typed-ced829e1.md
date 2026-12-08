@@ -1,9 +1,11 @@
 ---
 title: Observe the typed state at one boundary in a check
-status: open
+status: closed
 priority: 2
 issue-type: task
 created-at: "2026-11-09T19:42:25.712495+02:00"
+closed-at: "2026-12-08T10:02:41.746937+01:00"
+close-reason: "stale: no longer applies"
 blocks:
   - habu-describe-a-published-501824c2
   - habu-make-incremental-builds-41fd3214
