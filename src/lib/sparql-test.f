@@ -2490,6 +2490,14 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    \ fails while planning, over no row or in an arm no row takes.
    s" SELECT ?l WHERE { t:999 rdfs:label ?l FILTER(REPLACE(?l, 'abcde(?:(?:.?){99}){9}', 'b') = 'x') }"
    s" 0A000: expected a pattern PostgreSQL can compile" FAILS
+   \ So does one PostgreSQL compiles only without the captures the
+   \ replacement names, and one whose replacement is computed.
+   s" SELECT ?l WHERE { t:999 rdfs:label ?l FILTER(REPLACE(?l, '[^\\w\\W](abcdefgh(?:.?){255}(?:.?){255}(?:.?){200})', '$1') = 'x') }"
+   s" 0A000: expected a pattern PostgreSQL can compile" FAILS
+   s" SELECT ?l ?v WHERE { ?s rdfs:label ?l BIND(COALESCE(CONCAT(?l, 'b'), REPLACE(?l, '[^\\w\\W](abcdefgh(?:.?){255}(?:.?){255}(?:.?){200})', '$1')) AS ?v) }"
+   s" 0A000: expected a pattern PostgreSQL can compile" FAILS
+   s" SELECT ?l WHERE { t:999 rdfs:label ?l FILTER(REPLACE(?l, 'abcde(?:(?:.?){99}){9}', STR(?l)) = 'x') }"
+   s" 0A000: expected a pattern PostgreSQL can compile" FAILS
    s" SELECT ?l WHERE { ?s rdfs:label ?l VALUES ?x2 { '*' } BIND(IF(REGEX(?l, ?x2), ?l, 'c') AS ?r) FILTER(STRSTARTS(CONCAT(COALESCE(CONCAT(?l, 'b'), CONCAT(?r, 'd')), 'q'), 'b')) }"
    s\" 0A000: expected a pattern that starts with no quantifier, found `*`; write an asterisk as \\*" FAILS
    s" SELECT ?l ?v WHERE { ?s rdfs:label ?l BIND(COALESCE(CONCAT(?l, 'b'), REPLACE(REPLACE('xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx', '(x)', '$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1'), '(x)', '$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1')) AS ?v) }"

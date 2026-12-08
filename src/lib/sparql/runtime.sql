@@ -721,8 +721,8 @@ GRANT SELECT ON sparql.cases TO PUBLIC;
 -- The operand of `~`, or of REPLACE when extent, for an XPath pattern and flags:
 -- the flags embedded, the pattern translated, NULL for a flag XPath lacks, a
 -- pattern PostgreSQL rejects or one of REPLACE that matches '', SQLSTATE 0A000
--- past its limits. The trial compile is regexp_replace's without captures
--- (REG_NOSUB, varlena.c:4491), which PostgreSQL's cache then serves.
+-- past its limits. The trial compile is regexp_like's, without captures
+-- (REG_NOSUB), which PostgreSQL's cache then serves.
 -- XPath's flags, and its syntax and escapes that PostgreSQL has; \w, \s and \d
 -- are PostgreSQL's classes. REPLACE takes the longest match, or the shortest where
 -- its quantifiers are reluctant; XPath takes the first its alternatives and
@@ -1570,27 +1570,6 @@ LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
         sparql.regex_operand(sparql.simple(pattern),sparql.simple(flags))
 $$;
 
--- PostgreSQL's replacement for XPath's, NULL where it is none.
-CREATE FUNCTION sparql.replacement(replacement text,flags text) RETURNS text
-LANGUAGE plpgsql IMMUTABLE STRICT PARALLEL SAFE AS $$
-DECLARE items text[]:=ARRAY(SELECT m[1] FROM regexp_matches(replacement,'[^\\$]+|\\[\\$]|\$[0-9]*|\\','g') m);
-        item text;
-BEGIN
-    IF flags LIKE '%q%' THEN RETURN replace(replacement,E'\\',E'\\\\'); END IF;
-    FOR pos IN 1..cardinality(items) LOOP
-        item:=items[pos];
-        IF item IN ('$',E'\\') THEN RETURN NULL;
-        ELSIF item=E'\\$' THEN items[pos]:='$';
-        ELSIF item='$0' THEN items[pos]:=E'\\&';
-        ELSIF item ~ '^\$..' THEN
-            RAISE EXCEPTION 'expected $0 to $9, found `%`; write one digit after $, and no digit of the text after it',
-                item USING ERRCODE='0A000';
-        ELSIF item LIKE '$_' THEN items[pos]:=E'\\' || right(item,1);
-        END IF;
-    END LOOP;
-    RETURN array_to_string(items,'');
-END $$;
-
 -- SQLSTATE 54000 before the replacement once its value's bytes pass its share
 -- of the byte limit. A pattern that matches empty anywhere matches '' and has no
 -- operand, so every match is a character at least: the value is at most the
@@ -1599,11 +1578,10 @@ END $$;
 -- string's bytes without its matches, the literal bytes per match and, for each
 -- distinct reference, its group's bytes in every match times its occurrences. Each
 -- count replaces every match by '', 'x' or one group, none longer than the string.
--- A replacement that names a group compiles the pattern with its captures, which
--- can pass PostgreSQL's limits where the operand's compile did not.
-CREATE FUNCTION sparql.replaced(bytes bigint,term jsonb,regex text,replacement text) RETURNS jsonb
+CREATE FUNCTION sparql.replaced(bytes bigint,term jsonb,operand text[]) RETURNS jsonb
 LANGUAGE plpgsql IMMUTABLE STRICT PARALLEL SAFE AS $$
-DECLARE value text := sparql.string(term); result text; size bigint; rest bigint; total bigint;
+DECLARE value text := sparql.string(term); regex text := operand[1]; replacement text := operand[2];
+        result text; size bigint; rest bigint; total bigint;
         literal bigint; refs bigint; ref text; times bigint;
 BEGIN
     IF value IS NULL THEN RETURN NULL; END IF;
@@ -1629,12 +1607,50 @@ EXCEPTION WHEN invalid_regular_expression THEN
     RETURN NULL;
 END $$;
 
+-- The operand and replacement sparql.replaced takes. Where the replacement names
+-- a group, regexp_replace compiles the operand with its captures (varlena.c:4491),
+-- which can pass PostgreSQL's limits where regex_operand's compile did not; for a
+-- constant pattern, flags and replacement that compile runs while planning, and
+-- PostgreSQL's cache serves sparql.replaced's.
+CREATE FUNCTION sparql.replace_operand(regex text,replacement text) RETURNS text[]
+LANGUAGE plpgsql IMMUTABLE STRICT PARALLEL SAFE AS $$
+DECLARE items text[]; item text; translated text;
+BEGIN
+    IF starts_with(regex,'(?q') THEN
+        translated:=replace(replacement,E'\\',E'\\\\');
+    ELSE
+        items:=ARRAY(SELECT m[1] FROM regexp_matches(replacement,'[^\\$]+|\\[\\$]|\$[0-9]*|\\','g') m);
+        FOR pos IN 1..cardinality(items) LOOP
+            item:=items[pos];
+            IF item IN ('$',E'\\') THEN RETURN NULL;
+            ELSIF item=E'\\$' THEN items[pos]:='$';
+            ELSIF item='$0' THEN items[pos]:=E'\\&';
+            ELSIF item ~ '^\$..' THEN
+                RAISE EXCEPTION 'expected $0 to $9, found `%`; write one digit after $, and no digit of the text after it',
+                    item USING ERRCODE='0A000';
+            ELSIF item LIKE '$_' THEN items[pos]:=E'\\' || right(item,1);
+            END IF;
+        END LOOP;
+        translated:=array_to_string(items,'');
+    END IF;
+    IF translated ~ '^(?:[^\\]|\\.)*\\[1-9]' THEN
+        BEGIN
+            PERFORM regexp_replace('',regex COLLATE "pg_unicode_fast",translated);
+        EXCEPTION WHEN invalid_regular_expression THEN
+            PERFORM sparql.regex_limit(substr(regex,strpos(regex,')')+1),SQLERRM);
+            RETURN NULL;
+        END;
+    END IF;
+    RETURN ARRAY[regex,translated];
+END $$;
+
 -- Inlined, as sparql.regex is.
 CREATE FUNCTION sparql.replace(bytes bigint,term jsonb,pattern jsonb,replacement jsonb,
     flags jsonb DEFAULT '{"type":"literal","value":""}') RETURNS jsonb
 LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
-    SELECT sparql.replaced(bytes,term,sparql.regex_operand(sparql.simple(pattern),sparql.simple(flags),true),
-                           sparql.replacement(sparql.simple(replacement),sparql.simple(flags)))
+    SELECT sparql.replaced(bytes,term,sparql.replace_operand(
+               sparql.regex_operand(sparql.simple(pattern),sparql.simple(flags),true),
+               sparql.simple(replacement)))
 $$;
 
 -- Each UTF-8 byte of the string but an unreserved character's becomes three,
