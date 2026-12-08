@@ -2481,6 +2481,23 @@ PIPE-MSG-CAP BUFFER: PIPE-MSG
    peer TCP4:CLOSE STATUS-ERRNO 0 T= ;
 
 
+\ libpq can build no cancel without the key, so CLOSE must not try one.
+: KEYLESS-CLOSE-CASES ( -- )
+   s" CLOSE with a statement in flight sends no cancel where no cancel key came" T-LABEL
+   FILL-PEER
+   CONNS-IN-USE {: conns:n :}
+   LISTENER {: lis :}
+   LISTENER-CONNINFO$ s" " CONNECT-START {: c :}
+   lis ACCEPT-PEER {: peer :}
+   peer PEER-BYTES STARTUP-LEN >str PEER-WRITE
+   c POLL-CONNECTED drop
+   c s" select 1" SEND
+   [: c PG:CLOSE ;] catch 0 T=
+   CONNS-IN-USE conns T=
+   peer CLOSE-PEER
+   lis TCP4:CLOSE-LISTENER STATUS-ERRNO 0 T= ;
+
+
 \ CLOSE frees an unscoped token's slot at once, so the next query takes it and
 \ only the generation tells the stale token from the live result there. A CLEAR
 \ that returned would have cleared that live result.
@@ -3050,7 +3067,7 @@ PW-RIGHT!
    HALT-CONNECT-CASES BROKEN-REPLY-CASES SILENT-CANCEL-CASES
    READY-PAST-CASES
    DROPPED-CANCEL-CASES OWN-CANCEL-CASES PIPE-PEER-CASES FAILED-SEND-CASES
-   PIPE-LOST-CASES
+   PIPE-LOST-CASES KEYLESS-CLOSE-CASES
    SERVER-CASES ;
 
 T-RESET

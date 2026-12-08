@@ -915,10 +915,14 @@ CAST: N>CANCEL ( n -- ^u8 )
    held N>CANCEL LIB-CANCEL-FINISH ;
 
 
-\ PQfinish alone lets a pending statement run on after the client exits.
+\ PQfinish alone lets a pending statement run on after the client exits. A
+\ connection whose server sent no cancel key gets no cancel attempt, as with
+\ CANCEL: CANCEL-MAKE kept no object in its cell, and only CANCEL-DROP, which
+\ the close runs after this, empties a cell that held one.
 : CANCEL-PENDING ( n -- n )
    {: slot:n :}
    slot EXCHANGE@ IN-FLIGHT? 0= if slot exit then
+   slot CANCEL-CELL atomic@ 0= if slot exit then
    \ PQcancelCreate needs the open socket, which a CONNECTION_BAD one has lost.
    slot CONN-PG@ LIB-STATUS CONNECTION-BAD = if slot exit then
    slot CONN-PG@ LIB-CANCEL-CREATE {: cancel :}
