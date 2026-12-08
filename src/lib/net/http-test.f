@@ -3468,14 +3468,16 @@ variable LISTED
 : DESCRIPTORS ( -- n ) s" /proc/self/fd" LISTED-IN ;
 
 \ A pooled task record keeps its queue's descriptors for the next task
-\ (TASK:QUEUE), so the second of two equal runs is the one measured.
+\ (TASK:QUEUE), so the second of two equal runs is the one measured. A joined
+\ thread stays listed until the kernel has ended it.
 : STOP-MANY-CASE ( -- )
    STOP-MANY
-   THREADS DESCRIPTORS {: threads:n fds:n :}
+   DESCRIPTORS {: fds:n :}
    STOP-MANY
-   s" and a second such run leaves no thread or descriptor behind" T-LABEL
-   THREADS threads T=
-   DESCRIPTORS fds T= ;
+   s" and a second such run leaves no descriptor behind" T-LABEL
+   DESCRIPTORS fds T=
+   s" and no thread but the main one" T-LABEL T-LABEL.
+   [: THREADS 1 = ;] TEST-WAIT:POLL ;
 [then]
 HB-TARGET-LINUX? 0= [if]
 : STOP-MANY-CASE ( -- ) STOP-MANY ;
@@ -4328,12 +4330,19 @@ TYPED-VARIABLE HOARD ^hoarded
    repeat ;
 
 
+: BODY-WHOLE ( HTTP:request -- )
+   HTTP:BODY$ STR:LEN STARVED-BODY-BYTES <> if E-BOOM throw then ;
+
+
+: STARVED-ANSWER ( HTTP:response -- )
+   s" starved" HTTP:BODY!
+   STARVE ;
+
+
 \ The body's block is unmapped as the request ends: the next has none.
 : STARVE-BODY ( HTTP:request HTTP:response -- )
-   {: asked:HTTP:request answer:HTTP:response :}
-   asked HTTP:BODY$ STR:LEN STARVED-BODY-BYTES <> if E-BOOM throw then
-   answer s" starved" HTTP:BODY!
-   STARVE ;
+   swap BODY-WHOLE
+   STARVED-ANSWER ;
 
 
 : ARM-DEADLINE ( -- )
@@ -4346,9 +4355,11 @@ TYPED-VARIABLE HOARD ^hoarded
    FULL-DEADLINES 0 ?do ARM-DEADLINE loop ;
 
 
+\ Reading the body may be an AIO wait too, so it comes before the fill.
 : STARVE-WAIT ( HTTP:request HTTP:response -- )
+   swap BODY-WHOLE
    FILL-DEADLINES
-   STARVE-BODY ;
+   STARVED-ANSWER ;
 
 
 \ Its fault is the first AIO wait there is no room for.
