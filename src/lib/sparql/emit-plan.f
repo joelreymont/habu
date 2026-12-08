@@ -97,8 +97,8 @@ STRUCTURE binding DERIVE addr
    \ meeting names; bit 2: a pair, a native COALESCE of two unmerged values.
    FIELD flags n
    FIELD spread ^spread  \ a GENERIC binding's columns, else NULL-PTR
-   FIELD key ^key  \ sql's slot's key, else NULL-PTR
-   FIELD alias str  \ the FROM item key or data keys are read under, else empty
+   FIELD slot ^slot  \ the store's, its guard tested in sql; else NULL-PTR
+   FIELD alias str  \ the FROM item slot or data keys are read under, else empty
    FIELD digest str  \ sql's column's `digest`, empty with none
    FIELD data ^data-keys  \ sql's VALUES column's keys, else NULL-PTR
 ;STRUCTURE
@@ -120,15 +120,6 @@ STRUCTURE merged DERIVE addr
    FIELD right ^rel
    FIELD right-shape n
    FIELD binding ^binding
-;STRUCTURE
-
-\ A guarded `cols` entry's value read with no clause to test its guard, and
-\ the alias, column and guard it reads.
-STRUCTURE guarded DERIVE addr
-   FIELD value ^rel
-   FIELD alias str
-   FIELD col str
-   FIELD guard str
 ;STRUCTURE
 
 \ A row the FROM reads once under the alias: of the FROM item `from`, by
@@ -598,9 +589,6 @@ STRUCTURE plan DERIVE addr
    \ The merged bindings of maybe binding pairs; a frame's close drops those
    \ made in it, since a cut rel's address may be reused.
    FIELD merges ^VEC:vector<merged>
-   \ Those guarded values, each in the statement's texts, so no other rel
-   \ takes its address.
-   FIELD guards ^VEC:vector<guarded>
    \ The statement's texts, or while a union's branches build in a region,
    \ that region's transient texts.
    FIELD texts ^texts

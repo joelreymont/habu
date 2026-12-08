@@ -233,10 +233,10 @@ private
    plan plan PLAN-LEAVES @ NEW-REL plan NEW-CLAUSE plan 0 NEW-BINDINGS
    RELATION-OF ;
 
-\ b reads no slot's or VALUES column's key and, unless kept, no column
+\ b reads no slot or VALUES column's key and, unless kept, no column
 \ with a digest.
 : UNKEYED ( ^binding bool -- )
-   {: b:^ kept:bool :} NULL-PTR b BINDING-KEY ! s" " b BINDING-ALIAS !
+   {: b:^ kept:bool :} NULL-PTR b BINDING-SLOT ! s" " b BINDING-ALIAS !
    NULL-PTR b BINDING-DATA !
    kept 0= if s" " b BINDING-DIGEST ! then ;
 
@@ -595,7 +595,7 @@ private
    b BINDING-TERM @ BIND list LAST {: c:^ :}
    b BINDING-FLAGS @ c BINDING-FLAGS !
    b BINDING-SPREAD @ c BINDING-SPREAD !
-   b BINDING-KEY @ c BINDING-KEY ! b BINDING-ALIAS @ c BINDING-ALIAS !
+   b BINDING-SLOT @ c BINDING-SLOT ! b BINDING-ALIAS @ c BINDING-ALIAS !
    b BINDING-DIGEST @ c BINDING-DIGEST ! b BINDING-DATA @ c BINDING-DATA ! ;
 
 : COPY-SCOPE ( ^ALLOC:allocator ^VEC:vector<binding> -- ^VEC:vector<binding> )
@@ -782,44 +782,42 @@ private
    p PART-SLOT {: sl:^ :}
    sl NULL-PTR <> if plan v sl @ alias +GUARD-AND then ;
 
-\ The guarded entry whose CASE is the rel, NULL-PTR for another rel.
-: GUARD-OF ( ^plan ^rel -- ^guarded )
-   {: plan r:^ :}
-   plan PLAN-GUARDS @ {: gs:^ :}
-   gs VEC:COUNT 0 ?do
-      gs i VEC:AT {: e:^ :}
-      e GUARDED-VALUE @ r = if e unloop exit then
-   loop NULL-PTR ;
+\ The column slot's key, NULL-PTR for none.
+: KEY-OF ( slot -- ^key )
+   SLOT-KEY MATCH nullable
+      none OF NULL-PTR ENDOF
+      some OF ENDOF
+   ;MATCH ;
 
-\ Appends `<guard> AND ` of the entry, nothing for NULL-PTR.
-: +GUARDED-AND ( ^plan ^rel ^guarded -- )
-   {: plan v:^ e:^ :}
-   e NULL-PTR = if exit then
-   plan v e GUARDED-ALIAS @ e GUARDED-GUARD @ +COL v s"  AND " +SQL ;
+\ Whether b's value is a guarded slot's.
+: GUARDED? ( ^binding -- bool )
+   BINDING-SLOT @ {: sl:^ :}
+   sl NULL-PTR = if false else sl @ SLOT-GUARD STR:LEN 0<> then ;
 
-\ Appends `(<guard> AND ` where the value is a guarded entry's, nothing
-\ for another.
-: +OPEN-GUARD ( ^plan ^rel ^rel -- )
-   {: plan v:^ x:^ :}
-   plan x GUARD-OF {: e:^ :}
-   e NULL-PTR = if exit then
-   v s" (" +SQL plan v e +GUARDED-AND ;
+\ b's slot's key, NULL-PTR for none and for a guarded slot.
+: BINDING-KEY@ ( ^binding -- ^key )
+   {: b:^ :} b BINDING-SLOT @ {: sl:^ :}
+   sl NULL-PTR = b GUARDED? or if NULL-PTR else sl @ KEY-OF then ;
+
+\ Appends `(<guard> AND ` where b is GUARDED?, nothing for another.
+: +OPEN-GUARD ( ^plan ^rel ^binding -- )
+   {: plan v:^ b:^ :}
+   b GUARDED? 0= if exit then
+   v s" (" +SQL plan v b BINDING-SLOT @ @ b BINDING-ALIAS @ +GUARD-AND ;
 
 \ Appends the `)` of +OPEN-GUARD.
-: +CLOSE-GUARD ( ^plan ^rel ^rel -- )
-   {: plan v:^ x:^ :}
-   plan x GUARD-OF NULL-PTR <> if v s" )" +SQL then ;
+: +CLOSE-GUARD ( ^rel ^binding -- )
+   {: v:^ b:^ :} b GUARDED? if v s" )" +SQL then ;
 
-\ Appends the value, a guarded entry's as its bare column, which an index
+\ Appends b's value, a guarded slot's as its bare column, which an index
 \ finds: only inside +OPEN-GUARD, in a test that drops false and NULL alike.
-: +BARE ( ^plan ^rel ^rel -- )
-   {: plan v:^ x:^ :}
-   plan x GUARD-OF {: e:^ :}
-   e NULL-PTR = if v x +REL exit then
-   plan v e GUARDED-ALIAS @ e GUARDED-COL @ +COL ;
+: +BARE ( ^plan ^rel ^binding -- )
+   {: plan v:^ b:^ :}
+   b GUARDED? 0= if v b +BINDING exit then
+   plan v b BINDING-SLOT @ @ b BINDING-ALIAS @ NULL-PTR +UNGUARDED-SQL ;
 
-\ +APPLY of f to x, x as +BARE writes it.
-: +APPLY-BARE ( ^plan ^rel str ^rel -- )
+\ +CALL-OF of f and x, x as +BARE writes it.
+: +APPLY-BARE ( ^plan ^rel str ^binding -- )
    {: plan v:^ f:str x:^ :}
    v f +SQL v s" (" +SQL plan v x +BARE v s" )" +SQL ;
 
@@ -917,8 +915,7 @@ private
    {: plan v:^ x:^ y:^ f:str :}
    x BINDING-DIGEST @ {: d:str :}
    d STR:LEN 0= if exit then
-   v s"  AND " +SQL v d +SQL v s" (" +SQL
-   plan v x BINDING-SQL @ +BARE v s" ) = " +SQL
+   v s"  AND " +SQL plan v d x +APPLY-BARE v s"  = " +SQL
    v d +SQL v s" (" +SQL v f y +CALL-OF v s" )" +SQL ;
 
 \ The term in column k of the data block's row.
@@ -959,7 +956,7 @@ private
 \ and x's shape holds each term: a plain literal shares an IRI's key name.
 : DATA-KEY-OF ( ^plan ^binding ^binding -- ^data-key )
    {: plan x:^ y:^ :}
-   x BINDING-KEY @ {: k:^ :} y BINDING-DATA @ {: d:^ :}
+   x BINDING-KEY@ {: k:^ :} y BINDING-DATA @ {: d:^ :}
    k NULL-PTR = d NULL-PTR = or if NULL-PTR exit then
    y BINDING-ALIAS @ STR:LEN 0= if NULL-PTR exit then
    d k KEY-SET @ SET-KEY {: e:^ :}
@@ -971,7 +968,7 @@ private
    {: plan x:^ y:^ e:^ :}
    plan NEW-SQL {: v:^ :}
    e DATA-KEY-ONE @ {: one:bool :}
-   plan v x BINDING-KEY @ x BINDING-ALIAS @ +KEY-COL
+   plan v x BINDING-KEY@ x BINDING-ALIAS @ +KEY-COL
    v one if s"  = " else s"  = ANY(" then +SQL
    plan v e DATA-KEY-KEY @ y BINDING-ALIAS @ +KEY-COL
    one 0= if v s" )" +SQL then v ;
@@ -991,28 +988,28 @@ private
 \ for neither, holding no x.
 : SPREAD-SAME ( ^plan ^binding ^spread -- ^rel )
    {: plan x:^ sp:^ :}
-   x BINDING-SHAPE @ {: t:n :} x BINDING-SQL @ {: xs:^ :}
+   x BINDING-SHAPE @ {: t:n :}
    sp SPREAD-ALIAS @ {: alias:str :}
    plan t sp LONE-ROOT {: k:n :}
    k -1 > if
       plan NEW-SQL {: v:^ :}
       sp k PART-AT {: p:^ :} p PART-SLOT NULL-PTR <> {: guarded:bool :}
-      plan v xs +OPEN-GUARD
+      plan v x +OPEN-GUARD
       guarded if v s" (" +SQL plan v p alias +PART-GUARD then
-      plan v xs +BARE v s"  = " +SQL plan v p alias +BARE-PART
-      guarded if v s" )" +SQL then plan v xs +CLOSE-GUARD v exit
+      plan v x +BARE v s"  = " +SQL plan v p alias +BARE-PART
+      guarded if v s" )" +SQL then v x +CLOSE-GUARD v exit
    then
    plan t sp ROOT-COLUMNS {: cs:^ :}
    cs EMPTY? 0= sp TERM-PART? or 0= if
       plan PLAN-FALSE @ CONDITION-SQL @ exit
    then
    plan NEW-SQL {: v:^ :}
-   plan v xs +OPEN-GUARD plan v xs +BARE v s"  = " +SQL
+   plan v x +OPEN-GUARD plan v x +BARE v s"  = " +SQL
    cs EMPTY? if
       v plan t SHAPE@ SHAPE-IN @ +SQL v s" (" +SQL
       plan v sp LAST-PART alias +PART-UNDER v s" )" +SQL
    else v cs +REL then
-   plan v xs +CLOSE-GUARD v ;
+   v x +CLOSE-GUARD v ;
 
 \ The condition that bindings a and o, higher-ranked first, hold one term:
 \ the plan's empty rel if one, its `false` if none fits, which nothing
@@ -1031,19 +1028,19 @@ private
    a RANK o RANK < if o a else a o then {: x:^ y:^ :}
    plan x y DATA-KEY-OF {: e:^ :}
    e NULL-PTR <> if plan x y e KEY-SAME exit then
-   x BINDING-SHAPE @ {: shape:n :} x BINDING-SQL @ {: xs:^ :}
+   x BINDING-SHAPE @ {: shape:n :}
    shape -1 > y BINDING-SHAPE @ 0< and if
       y BINDING-SPREAD @ {: sp:^ :}
       sp NULL-PTR <> if plan x sp SPREAD-SAME exit then
       plan shape SHAPE@ SHAPE-IN @ {: f:str :}
       plan NEW-SQL {: v:^ :}
-      plan v xs +OPEN-GUARD plan v xs +BARE v s"  = " +SQL
-      v f y +CALL-OF plan v x y f +DIGEST-OF plan v xs +CLOSE-GUARD v exit
+      plan v x +OPEN-GUARD plan v x +BARE v s"  = " +SQL
+      v f y +CALL-OF plan v x y f +DIGEST-OF v x +CLOSE-GUARD v exit
    then
-   y BINDING-SQL @ {: ys:^ :} plan NEW-SQL {: v:^ :}
-   plan v xs +OPEN-GUARD plan v ys +OPEN-GUARD
-   plan v xs +BARE v s"  = " +SQL plan v ys +BARE
-   plan v ys +CLOSE-GUARD plan v xs +CLOSE-GUARD v ;
+   plan NEW-SQL {: v:^ :}
+   plan v x +OPEN-GUARD plan v y +OPEN-GUARD
+   plan v x +BARE v s"  = " +SQL plan v y +BARE
+   v y +CLOSE-GUARD v x +CLOSE-GUARD v ;
 
 \ b becomes the constant's value, a binding outside any scope.
 : SET-CONSTANT ( ^plan n ^binding -- )
@@ -1080,10 +1077,10 @@ private
    o BINDING-PAIR? s BINDING-PAIR!
    o BINDING-SPREAD @ s BINDING-SPREAD !
    o BINDING-TERM @ s BINDING-TERM !
-   o BINDING-KEY @ s BINDING-KEY ! o BINDING-ALIAS @ s BINDING-ALIAS !
+   o BINDING-SLOT @ s BINDING-SLOT ! o BINDING-ALIAS @ s BINDING-ALIAS !
    o BINDING-DIGEST @ s BINDING-DIGEST ! o BINDING-DATA @ s BINDING-DATA ! ;
 
-\ b reads sql, which its spread and key do not describe; kept: sql reads
+\ b reads sql, which its spread and slot do not describe; kept: sql reads
 \ b's column through a derived table, so its digest still holds.
 : SET-SQL ( ^rel ^binding bool -- )
    {: sql:^ b:^ kept:bool :}

@@ -797,10 +797,10 @@ defer +IS-BOUND ( ^plan ^binding -- )
    plan a b IRI-PAIR {: k:^ c:n :}
    k NULL-PTR = if false exit then
    negated 0= plan e CONDITION? and if
-      plan PLAN-OUT @ {: out:^ :} k BINDING-SQL @ {: ks:^ :}
-      plan s" (" SQL+ plan out ks +OPEN-GUARD plan out ks +BARE
+      plan PLAN-OUT @ {: out:^ :}
+      plan s" (" SQL+ plan out k +OPEN-GUARD plan out k +BARE
       plan s"  = " SQL+ plan out 0 k BINDING-SHAPE @ c NULL-PTR +NATIVE
-      plan out ks +CLOSE-GUARD plan s" )" SQL+ true exit
+      out k +CLOSE-GUARD plan s" )" SQL+ true exit
    then
    negated if s"  <> " else s"  = " then {: op:str :}
    plan k [:

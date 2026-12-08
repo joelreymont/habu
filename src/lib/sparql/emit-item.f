@@ -170,7 +170,7 @@ STRUCTURE leaf DERIVE addr
    loop copy ;
 
 \ A copy of bs in the allocator with room for n bindings; spreads and
-\ VALUES keys copied, rels and slot keys shared.
+\ VALUES keys copied, rels and slots shared.
 : COPY-BINDINGS ( ^VEC:vector<binding> ^ALLOC:allocator n
       -- ^VEC:vector<binding> )
    {: bs:^ al:^ n:n :}

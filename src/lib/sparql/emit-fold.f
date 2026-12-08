@@ -992,7 +992,7 @@ STRUCTURE unshared DERIVE addr FIELD var n FIELD terms ^n ;STRUCTURE
    b BINDING-SHAPE @ -1 > if b else NULL-PTR then ;
 
 : KEY-GROUPS? ( ^binding -- bool )
-   BINDING-KEY @ {: k:^ :}
+   BINDING-KEY@ {: k:^ :}
    k NULL-PTR = if false exit then
    k KEY-FROM @ STR:LEN 0<> ;
 

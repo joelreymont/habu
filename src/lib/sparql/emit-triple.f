@@ -106,22 +106,21 @@ private
       it JOINED-ITEM? it LIVE-COUNT 0= and if true unloop exit then
    loop false ;
 
-\ b's sql reads spread sp, or the slot keyed by k under alias; its column
-\ has digest d.
-: DESCRIBED ( ^binding ^spread ^key str str -- )
-   {: b:^ sp:^ k:^ alias:str d:str :}
-   sp b BINDING-SPREAD ! k b BINDING-KEY ! alias b BINDING-ALIAS !
+\ b's sql reads spread sp, or slot sl under alias; its column has digest d.
+: DESCRIBED ( ^binding ^spread ^slot str str -- )
+   {: b:^ sp:^ sl:^ alias:str d:str :}
+   sp b BINDING-SPREAD ! sl b BINDING-SLOT ! alias b BINDING-ALIAS !
    d b BINDING-DIGEST ! ;
 
 \ Binds var into occs as DESCRIBED, so the group equates its later slots
 \ to it, and meets the substitution's binding; answers whether w must test
 \ the column, where it may hold NULL.
-: OCCUR ( ^plan ^VEC:vector<binding> n n ^rel str ^spread ^key str str
+: OCCUR ( ^plan ^VEC:vector<binding> n n ^rel str ^spread ^slot str str
       ^clause -- bool )
-   {: plan occs:^ var:n shape:n sql:^ t:str sp:^ k:^ al:str d:str w:^ :}
+   {: plan occs:^ var:n shape:n sql:^ t:str sp:^ sl:^ al:str d:str w:^ :}
    plan plan PLAN-OUTER @ var LOOKUP {: o:^ :}
    occs var shape sql t BIND occs LAST {: b:^ :}
-   b sp k al d DESCRIBED
+   b sp sl al d DESCRIBED
    w NULL-PTR = if false exit then
    o NULL-PTR = if true exit then
    plan b o w +MEETS 0=
@@ -184,7 +183,7 @@ private
 \ Whether native binding k holds constant c through its key.
 : KEY-FITS? ( ^plan ^binding n -- bool )
    {: plan k:^ c:n :}
-   plan k BINDING-KEY @ k BINDING-SHAPE @ c KEY-HOLDS? ;
+   plan k BINDING-KEY@ k BINDING-SHAPE @ c KEY-HOLDS? ;
 
 \ Appends c's keys in key's set, their array's elements, after `,` unless the
 \ rel is empty, none where KEY-HOLDS? fails; answers how many, 2 for more.
@@ -349,43 +348,28 @@ private
       ENDOF
    ;MATCH ;
 
-\ The column slot's key, NULL-PTR for none.
-: KEY-OF ( slot -- ^key )
-   SLOT-KEY MATCH nullable
-      none OF NULL-PTR ENDOF
-      some OF ENDOF
-   ;MATCH ;
-
 : SLOT-COL ( slot -- str )
    MATCH slot
       column OF {: c:str shape:n k o r u:bool nn:bool d:str pc:str ca g:str :} c ENDOF
       term OF drop s" " ENDOF
    ;MATCH ;
 
-\ The guarded slot's value under the alias, which GUARD-OF finds.
-: GUARDED-SQL ( ^plan slot str -- ^rel )
-   {: plan sl alias:str :}
-   plan PLAN-STATEMENT @ NEW-REL {: v:^ :}
-   plan v sl alias NULL-PTR +SLOT-SQL
-   plan PLAN-GUARDS @ VEC:PUSH {: e:^ :}
-   v e GUARDED-VALUE ! alias e GUARDED-ALIAS !
-   sl SLOT-COL e GUARDED-COL ! sl SLOT-GUARD e GUARDED-GUARD ! v ;
-
 \ A variable's occurrence of the slot under alias to occs, by its key when
 \ it has one, a `lookup` read through j; a constant a column holds, to where.
-\ With no clause (where NULL-PTR) nothing can test a guard, so the value does.
-: +SLOT ( ^plan n slot str ^joins ^VEC:vector<binding> ^clause -- )
-   {: plan node:n sl alias:str j:^ occs:^ where:^ :}
-   sl SLOT-KIND {: shape:n t:str :}
+\ With no clause (where NULL-PTR) nothing can test a guard, so the value does;
+\ where one does, the value is the bare column and the occurrence has no slot.
+: +SLOT ( ^plan n ^slot str ^joins ^VEC:vector<binding> ^clause -- )
+   {: plan node:n at:^ alias:str j:^ occs:^ where:^ :}
+   at @ {: sl :} sl SLOT-KIND {: shape:n t:str :}
    plan TREE node VARIABLE? if
-      sl SLOT-GUARD STR:LEN 0<> {: guarded:bool :}
-      guarded where NULL-PTR = and if plan sl alias GUARDED-SQL
-      else plan sl alias j SLOT-SQL then {: sql:^ :}
-      where NULL-PTR <> if plan sl alias where +GUARD then
+      plan NEW-SQL {: sql:^ :}
+      where NULL-PTR = if plan sql sl alias j +SLOT-SQL at
+      else
+         plan sql sl alias j +UNGUARDED-SQL plan sl alias where +GUARD
+         sl SLOT-GUARD STR:LEN 0= if at else NULL-PTR then
+      then {: held:^ :}
       shape -1 >  sl SLOT-NOTNULL? 0=  and {: null:bool :}
-      guarded if NULL-PTR else sl KEY-OF then {: k:^ :}
-      k NULL-PTR = if s" " else alias then {: al:str :}
-      plan occs plan node VAR shape sql t NULL-PTR k al
+      plan occs plan node VAR shape sql t NULL-PTR held alias
       sl SLOT-DIGEST where OCCUR null and if
          plan where sl alias sql +SLOT-NEED
       then exit
@@ -570,7 +554,7 @@ STRUCTURE reader DERIVE addr
    plan TREE rd READER-TRIPLE @ k PART {: node:n :}
    plan rd k SLOTS-AT {: cols:^ :}
    cols LEN 1 = if
-      plan node plan cols 0 VEC:AT @ k RECORD-SLOT alias j occs where
+      plan node plan cols 0 VEC:AT @ SOURCE@ k SLOT-AT alias j occs where
       +SLOT exit
    then plan node cols k alias occs where +COLUMNS ;
 

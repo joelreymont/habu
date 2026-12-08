@@ -120,7 +120,7 @@ STRUCTURE keyed DERIVE addr
 \ column as g presents it, in each of its parts where g has a spread.
 : +KEY-GROUP ( ^plan ^rel ^binding ^binding -- )
    {: plan keys:^ k:^ g:^ :}
-   k BINDING-KEY @ {: ky:^ :} k BINDING-ALIAS @ {: alias:str :}
+   k BINDING-KEY@ {: ky:^ :} k BINDING-ALIAS @ {: alias:str :}
    plan keys ky alias +KEY-COL
    plan NEW-SQL {: probe:^ :}
    plan probe ky alias +LOOKUP-SQL

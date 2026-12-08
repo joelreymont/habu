@@ -428,7 +428,7 @@ private
 \ key fits: the store makes it the same as k = c.
 : +KEY-TERM ( ^plan ^rel ^binding n -- )
    {: plan v:^ k:^ c:n :}
-   plan c k BINDING-KEY @ k BINDING-ALIAS @ v +KEY-MATCH drop ;
+   plan c k BINDING-KEY@ k BINDING-ALIAS @ v +KEY-MATCH drop ;
 
 \ Appends that native binding k, which no key fits, is constant c: k = in(c)
 \ where held, else `false`; c's parameter is numbered even for `false`.
@@ -436,10 +436,9 @@ private
    {: plan v:^ k:^ c:n held:bool :}
    plan c TERM-PARAMETER drop
    held 0= if v s" false" +SQL exit then
-   k BINDING-SQL @ {: ks:^ :}
-   plan v ks +OPEN-GUARD plan v ks +BARE v s"  = " +SQL
+   plan v k +OPEN-GUARD plan v k +BARE v s"  = " +SQL
    plan v plan k BINDING-SHAPE @ SHAPE@ SHAPE-IN @ c +CALL-TERM
-   plan v ks +CLOSE-GUARD ;
+   v k +CLOSE-GUARD ;
 
 \ Appends that native binding k, which no key fits, is a member of the list:
 \ `k IN (in(c1),...)` over the members k holds, else `false`.
@@ -455,9 +454,8 @@ private
       plan TREE each NODE-B@
    repeat drop
    ins EMPTY? if v s" false" +SQL exit then
-   k BINDING-SQL @ {: ks:^ :}
-   plan v ks +OPEN-GUARD plan v ks +BARE v s"  IN (" +SQL v ins +REL
-   v s" )" +SQL plan v ks +CLOSE-GUARD ;
+   plan v k +OPEN-GUARD plan v k +BARE v s"  IN (" +SQL v ins +REL
+   v s" )" +SQL v k +CLOSE-GUARD ;
 
 \ Appends `d(x)` for operand x of class c.
 : +DIGEST-NATIVE ( ^plan ^rel str n ^binding n -- )
@@ -479,9 +477,8 @@ private
    {: plan k:^ c:n x:n where:^ :}
    k BINDING-DIGEST @ {: d:str :}
    plan d c x DIGEST-READ? 0= if exit then
-   k BINDING-SQL @ {: ks:^ :}
-   plan NEW-SQL {: v:^ :} plan v ks +OPEN-GUARD plan v d ks +APPLY-BARE
-   v s"  = " +SQL plan v d c k x +DIGEST-NATIVE plan v ks +CLOSE-GUARD
+   plan NEW-SQL {: v:^ :} plan v k +OPEN-GUARD plan v d k +APPLY-BARE
+   v s"  = " +SQL plan v d c k x +DIGEST-NATIVE v k +CLOSE-GUARD
    plan where v k +STRICT-ON ;
 
 \ Adds that operand e, native as k, is constant c: its key match where k's
@@ -535,9 +532,8 @@ private
 \ Adds `d(k) IN (` ins `)` for native k's digest d, a condition on k.
 : +IN-DIGEST ( ^plan ^binding str ^rel ^clause -- )
    {: plan k:^ d:str ins:^ where:^ :}
-   k BINDING-SQL @ {: ks:^ :}
-   plan NEW-SQL {: v:^ :} plan v ks +OPEN-GUARD plan v d ks +APPLY-BARE
-   v s"  IN (" +SQL v ins +REL v s" )" +SQL plan v ks +CLOSE-GUARD
+   plan NEW-SQL {: v:^ :} plan v k +OPEN-GUARD plan v d k +APPLY-BARE
+   v s"  IN (" +SQL v ins +REL v s" )" +SQL v k +CLOSE-GUARD
    plan where v k +STRICT-ON ;
 
 \ Adds `d(k) IN (d(in(c)), ...)` over the members c k's shape holds, if any.
@@ -582,7 +578,7 @@ private
    plan state e NODE-B@ ALL-UNTYPED? 0= if false exit then
    plan state e NODE-A@ NATIVE-VAR {: k:^ :}
    k NULL-PTR = if false exit then
-   k BINDING-KEY @ NULL-PTR <> if false exit then
+   k BINDING-KEY@ NULL-PTR <> if false exit then
    plan e IN-CLASS-OF 0= ;
 
 \ Adds what a IN constants implies: d(a) IN for a typed list lowered but by day;
@@ -598,7 +594,7 @@ private
       c 0= c DAY = or if exit then
       plan k c list where +VALUES-DIGEST exit
    then
-   k BINDING-KEY @ {: key:^ :} k BINDING-SHAPE @ {: shape:n :}
+   k BINDING-KEY@ {: key:^ :} k BINDING-SHAPE @ {: shape:n :}
    key NULL-PTR <> if
       plan NEW-SQL {: v:^ :}
       plan key shape k BINDING-ALIAS @ list v +KEYED-IN
@@ -613,14 +609,14 @@ private
 : KEYED-VAR ( ^plan n -- ^binding )
    NATIVE-VAR {: b:^ :}
    b NULL-PTR = if b exit then
-   b BINDING-KEY @ NULL-PTR = if NULL-PTR else b then ;
+   b BINDING-KEY@ NULL-PTR = if NULL-PTR else b then ;
 
 \ Whether constant c is an IRI with a key in keyed native binding k's set.
 : KEYED-IRI? ( ^plan ^binding n -- bool )
    {: plan k:^ c:n :}
    plan TREE c NODE-K N-IRI <> if false exit then
    plan k c KEY-FITS? 0= if false exit then
-   plan k BINDING-KEY @ KEY-SET @ c KEYS-AMONG s" {}" STR:= 0= ;
+   plan k BINDING-KEY@ KEY-SET @ c KEYS-AMONG s" {}" STR:= 0= ;
 
 \ Whether each member of the list is an IRI and one has a key in keyed
 \ native binding k's set.
@@ -658,7 +654,7 @@ private
 : +KEYED-NOT-IN ( ^plan ^rel ^binding n -- )
    {: plan v:^ k:^ list:n :}
    v s" (NOT (" +SQL
-   plan k BINDING-KEY @ k BINDING-SHAPE @ k BINDING-ALIAS @
+   plan k BINDING-KEY@ k BINDING-SHAPE @ k BINDING-ALIAS @
    list v +KEYED-IN v s" ))" +SQL ;
 
 \ Appends `k != c` of keyed native binding k and IRI c.
@@ -689,15 +685,15 @@ private
 \ digest d, x a constant of class c, a float or double by its edge.
 : +BOUND ( ^plan ^binding n n str ^clause -- )
    {: plan k:^ c:n x:n op:str where:^ :}
-   k BINDING-DIGEST @ {: d:str :} k BINDING-SQL @ {: ks:^ :}
+   k BINDING-DIGEST @ {: d:str :}
    op s" <" STR:STARTS-WITH? if s"  <= " else s"  >= " then {: test:str :}
-   plan NEW-SQL {: v:^ :} plan v ks +OPEN-GUARD
-   plan v d ks +APPLY-BARE v test +SQL
+   plan NEW-SQL {: v:^ :} plan v k +OPEN-GUARD
+   plan v d k +APPLY-BARE v test +SQL
    plan x FLOATING? if
       v d +SQL v s" (" +SQL plan v s" sparql.promoted_edge" x op +EDGE-CALL
       v s" )" +SQL
    else plan v d c k x +DIGEST-NATIVE then
-   plan v ks +CLOSE-GUARD plan where v k +STRICT-ON ;
+   v k +CLOSE-GUARD plan where v k +STRICT-ON ;
 
 \ Adds +BOUND of `k op x` where x is a constant; for `=`, equal true, of
 \ both edges where x is a float or double, else none.
