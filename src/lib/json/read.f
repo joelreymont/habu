@@ -13,6 +13,7 @@ require src/lib/memory.f
 require src/lib/span.f
 require src/lib/string.f
 require src/lib/f64-text.f
+require src/lib/adt/nullable.f
 require src/lib/adt/option.f
 require src/lib/adt/result.f
 require src/lib/utf16.f
@@ -20,6 +21,7 @@ require src/lib/utf8-scalar.f
 require src/lib/vector.f
 require src/lib/heap.f
 require src/lib/reason.f
+require src/core/exit-status.f
 require src/core/rejection.f
 HB-TARGET-MACOS? HB-TARGET-LINUX? or HB-TARGET-WINDOWS? or [if]
 require src/lib/task.f
@@ -74,7 +76,7 @@ STRUCTURE cursor OPAQUE DERIVE addr
    FIELD kind n
    FIELD tok-at n
    FIELD tok-len n
-   FIELD dst ^u8
+   FIELD dst nullable<u8>
    FIELD dst-cap n
    FIELD out n
    FIELD in n
@@ -82,7 +84,7 @@ STRUCTURE cursor OPAQUE DERIVE addr
    FIELD matched n
    FIELD fail n
    FIELD kinds n
-   FIELD more ^u8
+   FIELD more nullable<u8>
    FIELD more-cells n
    FIELD escaped bool  \ the last string scanned held a backslash
    FIELD steps n       \ advances taken, wrapping (NEXT-INNER's halt)
@@ -230,16 +232,21 @@ LINEAR: ERASE-READER ( JSON:reader -- ^cursor )
 : ADVANCE ( ^cursor -- ) {: state:^ :}
    state CURSOR-POS dup @ 1+ swap ! ;
 
-: MORE-SPAN ( ^cursor -- SPAN:span<u8> ) {: state:^ :}
-   state CURSOR-MORE @ state CURSOR-MORE-CELLS @ cells SPAN:MAKE ;
+\ Frees the mapping a cell held, of n bytes, if it held one.
+: MORE-FREE ( nullable<u8> n -- ) {: old:nullable<u8> len:n :}
+   old MATCH nullable
+      none OF ENDOF
+      some OF len SPAN:MAKE MEM:FREE-SPAN ENDOF
+   ;MATCH ;
 
 \ Frees the stack mapping a cursor owns; freeing the cursor's storage first
 \ leaks it.
 : MORE-RELEASE ( ^cursor -- ) {: state:^ :}
-   state MORE-SPAN {: old :}
-   NULL-PTR state CURSOR-MORE !
+   state CURSOR-MORE @ {: old:nullable<u8> :}
+   state CURSOR-MORE-CELLS @ cells {: len:n :}
+   NULLABLE:NONE state CURSOR-MORE !
    0 state CURSOR-MORE-CELLS !
-   old MEM:FREE-SPAN ;
+   old len MORE-FREE ;
 
 \ Make stack word w (w >= 1 lives in cell w-1 of the mapping) exist. Levels
 \ are pushed one at a time, so one doubling always covers w.
@@ -248,17 +255,26 @@ LINEAR: ERASE-READER ( JSON:reader -- ^cursor )
    state CURSOR-MORE-CELLS @ {: have:n :}
    have 0= if FIRST-MORE else have 2 * then {: want:n :}
    want cells MEM:BYTES-ALLOC-LEN MEM:ALLOC-SPAN {: grown :}
-   state MORE-SPAN {: old :}
-   old SPAN:$ grown SPAN:COPY
-   grown SPAN:$ STR:DATA state CURSOR-MORE !
+   state CURSOR-MORE @ {: old:nullable<u8> :}
+   old MATCH nullable
+      none OF ENDOF
+      some OF have cells SPAN:MAKE SPAN:$ grown SPAN:COPY ENDOF
+   ;MATCH
+   grown SPAN:$ STR:DATA NULLABLE:SOME state CURSOR-MORE !
    want state CURSOR-MORE-CELLS !
-   old MEM:FREE-SPAN ;
+   old have cells MORE-FREE ;
 
 \ The level's word exists: it is below the depth, or PUSH ensured it.
 : KIND-WORD ( ^cursor n -- ^n ) {: state:^ level:n :}
    level WORD-BITS / {: w:n :}
    w 0= if state CURSOR-KINDS exit then
-   state CURSOR-MORE @ w 1- cells + CELL-VIEW ;
+   state CURSOR-MORE @ MATCH nullable
+      none OF
+         s" json/read.f: a level past the first 64 lies in the mapping PUSH made"
+         EXIT-STATUS:INTERNAL die
+      ENDOF
+      some OF w 1- cells + CELL-VIEW ENDOF
+   ;MATCH ;
 
 \ <found>: the input's end, `byte $HH` for a byte no line shows, else up to
 \ REASON:QUOTE-MOST token bytes, made visible, in backticks, `...` if cut.
@@ -575,7 +591,7 @@ private
    source STR:LEN 0 > source STR:DATA 0= and if E-READ-SOURCE throw then ;
 
 : CLEAR-CURSOR ( ^cursor -- ) {: state:^ :}
-   NULL-PTR 0 0 0 0 0 0 0  NULL-PTR 0 0 0 0 0 0 0  NULL-PTR 0 false 0
+   s" " str> 0 0 0 0 0 0  NULLABLE:NONE 0 0 0 0 0 0 0  NULLABLE:NONE 0 false 0
    CURSOR-MAKE state ! ;
 
 public
@@ -1096,16 +1112,27 @@ public
 
 private
 
+\ UNESC-RESET stores a destination with its capacity, and a capacity above 0
+\ comes with a byte's address; every read is below the capacity.
+: DST ( ^cursor -- ^u8 ) {: state:^ :}
+   state CURSOR-DST @ MATCH nullable
+      none OF
+         s" json/read.f: a destination with room holds its address"
+         EXIT-STATUS:INTERNAL die
+      ENDOF
+      some OF ENDOF
+   ;MATCH ;
+
 : WRITE-BYTE ( ^cursor n -- ) {: state:^ byte:n :}
    state CURSOR-OUT @ state CURSOR-DST-CAP @ >= if E-SPAN-CAPACITY throw then
-   byte >U8 state CURSOR-DST @ state CURSOR-OUT @ + c! ;
+   byte >U8 state DST state CURSOR-OUT @ + c! ;
 
 : MATCH-BYTE ( ^cursor n -- ) {: state:^ byte:n :}
    state CURSOR-MATCHED @ 0= if exit then
    state CURSOR-OUT @ state CURSOR-DST-CAP @ >= if
       0 state CURSOR-MATCHED ! exit
    then
-   state CURSOR-DST @ state CURSOR-OUT @ + c@ byte <> if
+   state DST state CURSOR-OUT @ + c@ byte <> if
       0 state CURSOR-MATCHED !
    then ;
 
@@ -1157,9 +1184,11 @@ private
 \ one-letter escape writes or matches one byte as EMIT-BYTE would, with out on
 \ the stack. A \u escape returns with in at its backslash; the registers hold
 \ in and out on return.
+\ A destination with no room is read nowhere, so the empty string's address
+\ stands for it.
 : UNESC-RUN ( ^cursor str -- ) {: state:^ s:str :}
-   state CURSOR-DST @ {: d:^ :}
    state CURSOR-DST-CAP @ {: cap:n :}
+   cap 0 > if state DST else s" " STR:DATA then {: d:^ :}
    state CURSOR-MODE @ UMODE-MATCH = {: match:bool :}
    UNESC-MAP BYTE-VIEW {: m:^ :}
    state CURSOR-OUT @ s STR:LEN state CURSOR-IN @ ?do
@@ -1188,7 +1217,7 @@ private
    state CURSOR-OUT ! s STR:LEN state CURSOR-IN ! ;
 
 : UNESC-RESET ( ^cursor ^u8 n n -- ) {: state:^ dst:^ cap:n mode:n :}
-   dst state CURSOR-DST !
+   dst NULLABLE:SOME state CURSOR-DST !
    cap state CURSOR-DST-CAP !
    0 state CURSOR-IN !
    0 state CURSOR-OUT !
@@ -1646,7 +1675,7 @@ STRUCTURE keys DERIVE addr
    FIELD room ^VEC:vector<u8>
 ;STRUCTURE
 
-\ A vector not yet made is NULL-PTR, which DELETE ignores.
+\ A vector not yet made is zero, which DELETE ignores.
 : KEYS-CLOSE ( ^keys -- )
    {: keys:^ :}
    keys KEYS-TABLE @ VEC:DELETE

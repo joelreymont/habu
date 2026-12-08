@@ -192,7 +192,8 @@ create JWT-RUN-KEY-WANT
    HEAP:ALLOCATOR p ALLOC:FREE ;
 
 : JWT-MOVER-FILL ( -- )
-   NULL-PTR [: JWT-MOVE-ALLOC ;] [: JWT-MOVE-RESIZE ;] [: JWT-MOVE-FREE ;]
+   JWT-MOVER BYTE-VIEW
+   [: JWT-MOVE-ALLOC ;] [: JWT-MOVE-RESIZE ;] [: JWT-MOVE-FREE ;]
    JWT-MOVER ALLOC:INIT ;
 
 \ A vector on JWT-MOVER with room for eight bytes, so the cases outgrow it
@@ -630,7 +631,8 @@ $EE constant JWT-FENCE
 \ An END with no open container writes only its bracket, at any indent, after
 \ bytes that fill the room: MEM-MAX-N times a depth below zero wraps a cell.
 : JWT-TEST-END-UNMATCHED ( -- )
-   NULL-PTR [: JWT-FENCE-ALLOC ;] [: JWT-MOVE-RESIZE ;] [: JWT-MOVE-FREE ;]
+   JWT-FENCED BYTE-VIEW
+   [: JWT-FENCE-ALLOC ;] [: JWT-MOVE-RESIZE ;] [: JWT-MOVE-FREE ;]
    JWT-FENCED ALLOC:INIT
    JWT-FENCED 8 [type] u8 VEC:NEW {: v:^ :}
    v VEC:CAP 8 T=
@@ -809,9 +811,6 @@ TYPED-VARIABLE JWT-FRESH JSON:writer
    JWT-OPEN-B JSON:CLOSE
    JWT-B JSON:CLOSE ;
 
-: JWT-OPEN-NULL ( -- )
-   JWT-A NULL-PTR JSON:OPEN drop ;
-
 : JWT-TEST-STATE ( -- )
    [: JWT-FRESH-RAW ;] E-JSON-WRITE-STATE TTHROWSQ
    [: JWT-FRESH-$ ;] E-JSON-WRITE-STATE TTHROWSQ
@@ -819,7 +818,6 @@ TYPED-VARIABLE JWT-FRESH JSON:writer
    [: JWT-FRESH-FIELD-RAW ;] E-JSON-WRITE-STATE TTHROWSQ
    [: JWT-CLOSED-RAW ;] E-JSON-WRITE-STATE TTHROWSQ
    [: JWT-CLOSED-TWICE ;] E-JSON-WRITE-STATE TTHROWSQ
-   [: JWT-OPEN-NULL ;] E-JSON-WRITE-OUTPUT TTHROWSQ
    JWT-OPEN-B s" ok" JSON:WRITE-RAW JSON:WRITTEN$ s" ok" T$= ;
 
 \ RESET right after a START forgets the open object.

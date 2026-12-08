@@ -6,6 +6,8 @@
 \ offset with JW-ALIAS first and recomputes its address with JW-REBASE after
 \ each such step, before reading it.
 
+require src/core/exit-status.f
+require src/lib/adt/nullable.f
 require src/lib/error.f
 require src/lib/string.f
 require src/lib/vector.f
@@ -21,11 +23,11 @@ public
 \ quoting: inside WRITE-STRING-START's open string.
 ENUM writer-layout fresh valued opened separated keyed quoting ;ENUM
 
-\ out is the caller's vector, NULL before OPEN and after CLOSE. indent is the
+\ out is the caller's vector, none before OPEN and after CLOSE. indent is the
 \ spaces per nesting level; 0 is compact. ascii is the mode WRITE-ASCII! sets.
 \ depth counts the open containers.
 STRUCTURE writer
-  FIELD out ^VEC:vector<u8>
+  FIELD out nullable<VEC:vector<u8>>
   FIELD indent n
   FIELD ascii bool
   FIELD depth n
@@ -86,22 +88,28 @@ create JW-ESC-W
 
 : JW-OUT ( ^writer -- ^VEC:vector<u8> )
    @ JSON-WRITER:UNMAKE
-   {: v:^ indent:n ascii:bool depth:n layout:writer-layout :}
-   v ;
+   {: v:nullable<VEC:vector<u8>> indent:n ascii:bool depth:n layout:writer-layout :}
+   v MATCH nullable
+      none OF
+         s" json write: a writer used before JSON:OPEN or after JSON:CLOSE"
+         EXIT-STATUS:INTERNAL die
+      ENDOF
+      some OF ENDOF
+   ;MATCH ;
 
 : JW-LAYOUT@ ( ^writer -- n n writer-layout )
    @ JSON-WRITER:UNMAKE
-   {: v:^ indent:n ascii:bool depth:n layout:writer-layout :}
+   {: v:nullable<VEC:vector<u8>> indent:n ascii:bool depth:n layout:writer-layout :}
    indent depth layout ;
 
 : JW-ASCII@ ( ^writer -- bool )
    @ JSON-WRITER:UNMAKE
-   {: v:^ indent:n ascii:bool depth:n layout:writer-layout :}
+   {: v:nullable<VEC:vector<u8>> indent:n ascii:bool depth:n layout:writer-layout :}
    ascii ;
 
 : JW-LAYOUT! ( ^writer n writer-layout -- )
    {: w depth:n layout:writer-layout :}
-   w @ JSON-WRITER:UNMAKE 2drop {: v:^ indent:n ascii:bool :}
+   w @ JSON-WRITER:UNMAKE 2drop {: v:nullable<VEC:vector<u8>> indent:n ascii:bool :}
    v indent ascii depth layout JSON-WRITER:MAKE w ! ;
 
 \ A span's offset in the output, whose written bytes hold it whole; -1 for a
@@ -200,7 +208,7 @@ public
 : OPEN ( ^writer ^VEC:vector<u8> -- ^writer )
    {: w v:^ :}
    v 0 VEC:RESIZE
-   v 0 false 0 construct writer-layout fresh
+   v NULLABLE:SOME 0 false 0 construct writer-layout fresh
    JSON-WRITER:MAKE w !
    w ;
 
@@ -212,7 +220,7 @@ public
 
 \ Writes only the writer, so the caller may have deleted the vector already.
 : CLOSE ( ^writer -- ) {: w :}
-   NULL-PTR 0 false 0 construct writer-layout fresh
+   NULLABLE:NONE 0 false 0 construct writer-layout fresh
    JSON-WRITER:MAKE w ! ;
 
 \ The span stays valid until the next write.
@@ -228,13 +236,13 @@ public
 : WRITE-INDENT! ( ^writer n -- ^writer )
    {: w indent:n :}
    indent 0 < if E-JSON-WRITE-BYTE throw then
-   w @ JSON-WRITER:UNMAKE {: v:^ old:n ascii:bool depth:n layout:writer-layout :}
+   w @ JSON-WRITER:UNMAKE {: v:nullable<VEC:vector<u8>> old:n ascii:bool depth:n layout:writer-layout :}
    v indent ascii depth layout JSON-WRITER:MAKE w !
    w ;
 
 : WRITE-ASCII! ( ^writer bool -- ^writer )
    {: w ascii:bool :}
-   w @ JSON-WRITER:UNMAKE {: v:^ indent:n old:bool depth:n layout:writer-layout :}
+   w @ JSON-WRITER:UNMAKE {: v:nullable<VEC:vector<u8>> indent:n old:bool depth:n layout:writer-layout :}
    v indent ascii depth layout JSON-WRITER:MAKE w !
    w ;
 

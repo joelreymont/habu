@@ -1474,19 +1474,10 @@ HB-TARGET-LINUX? 0= [if]
    JRT-CALLER-FAIL
    JSON:READ-CLOSE ;
 
-CAST: >RAW ( ^JSON:cursor -- ^u8 )
-
-\ JSON's OPAQUE cursor keeps CURSOR-BYTES private; a one-field layout spans it.
-STRUCTURE held DERIVE addr FIELD record JSON:cursor ;STRUCTURE
-
-: JRT-NONZERO-BYTES ( -- n )
-   JRT-A >RAW {: raw:^ :}
-   0 HELD-BYTES 0 ?do raw i + c@ 0<> if 1+ then loop ;
-
-: JRT-DISPOSE-ZEROES ( -- )
+: JRT-DISPOSE-TWICE ( -- )
    [: JRT-ESCAPED-ABANDON ;] JRT-CALLER-CODE TTHROWSQ
    JRT-A JSON:READ-DISPOSE
-   JRT-NONZERO-BYTES 0 T= ;
+   JRT-A JSON:READ-DISPOSE ;
 
 : JRT-ABANDON-REINIT ( -- )
    JRT-ABANDON-THROWS
@@ -1544,8 +1535,8 @@ STRUCTURE held DERIVE addr FIELD record JSON:cursor ;STRUCTURE
    [: JRT-DEEP-MALFORMED-THROWS ;] MAPPED:RELEASED? TTRUE
    s" READ-DISPOSE releases what a caller's throw abandoned" T-LABEL
    [: JRT-ABANDON-DISPOSE ;] MAPPED:RELEASED? TTRUE
-   s" DISPOSE leaves the record zero-filled" T-LABEL
-   [: JRT-DISPOSE-ZEROES ;] MAPPED:RELEASED? TTRUE
+   s" DISPOSE releases the mapping and may run again" T-LABEL
+   [: JRT-DISPOSE-TWICE ;] MAPPED:RELEASED? TTRUE
    s" a record holding a leftover parses again and nothing stays mapped" T-LABEL
    [: JRT-ABANDON-REINIT ;] MAPPED:RELEASED? TTRUE
    s" READ-REPEAT past 64 levels releases both stacks, a throw included" T-LABEL

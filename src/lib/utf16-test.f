@@ -15,21 +15,36 @@ require src/lib/string.f
 require src/lib/test/assert.f
 require src/lib/utf16.f
 require src/lib/vector.f
+require src/lib/adt/nullable.f
 
 package UTF16-TEST
 
-\ Each cell holds a vector, NULL-PTR while it is not made.
-TYPED-VARIABLE LE-BUF ^VEC:vector<u8>
-TYPED-VARIABLE LE-OUT ^VEC:vector<u8>
+\ Each cell holds a vector, none while it is not made.
+TYPED-VARIABLE LE-BUF nullable<VEC:vector<u8>>
+TYPED-VARIABLE LE-OUT nullable<VEC:vector<u8>>
 
-: RELEASE ( ^^VEC:vector<u8> -- )
+: RELEASE ( ^nullable<VEC:vector<u8>> -- )
    {: c:^ :}
-   c @ VEC:DELETE  NULL-PTR c ! ;
+   c @ MATCH nullable
+      none OF ENDOF
+      some OF VEC:DELETE ENDOF
+   ;MATCH
+   NULLABLE:NONE c ! ;
 
-\ NULL-PTR goes in before NEW: a rejected NEW leaves no vector to delete twice.
-: FRESH ( ^^VEC:vector<u8> -- )
+\ The cell's vector, made empty when the cell holds none.
+: MADE ( ^nullable<VEC:vector<u8>> -- ^VEC:vector<u8> )
    {: c:^ :}
-   c RELEASE  HEAP:ALLOCATOR 0 [type] u8 VEC:NEW c ! ;
+   c @ MATCH nullable
+      none OF
+         HEAP:ALLOCATOR 0 [type] u8 VEC:NEW dup NULLABLE:SOME c !
+      ENDOF
+      some OF ENDOF
+   ;MATCH ;
+
+\ None goes in before NEW: a rejected NEW leaves no vector to delete twice.
+: FRESH ( ^nullable<VEC:vector<u8>> -- )
+   {: c:^ :}
+   c RELEASE  c MADE drop ;
 
 : GOT$ ( ^VEC:vector<u8> -- str )  VEC:BYTES ;
 
@@ -91,15 +106,15 @@ TYPED-VARIABLE LE-OUT ^VEC:vector<u8>
 
 : LE>UTF8= ( str str -- )
    {: le:str want:str :}
-   LE-BUF @ 0 VEC:RESIZE
-   le LE-BUF @ UTF16:APPEND-LE>UTF8
-   LE-BUF @ GOT$ want T$= ;
+   LE-BUF MADE 0 VEC:RESIZE
+   le LE-BUF MADE UTF16:APPEND-LE>UTF8
+   LE-BUF MADE GOT$ want T$= ;
 
 : UTF8>LE= ( str str -- )
    {: text:str want:str :}
-   LE-BUF @ 0 VEC:RESIZE
-   text LE-BUF @ UTF16:APPEND-UTF8>LE
-   LE-BUF @ GOT$ want T$= ;
+   LE-BUF MADE 0 VEC:RESIZE
+   text LE-BUF MADE UTF16:APPEND-UTF8>LE
+   LE-BUF MADE GOT$ want T$= ;
 
 : BOTH= ( str str -- )
    {: le:str text:str :}
@@ -117,38 +132,38 @@ TYPED-VARIABLE LE-OUT ^VEC:vector<u8>
 
 
 : APPENDS ( -- )
-   LE-BUF @ 0 VEC:RESIZE
-   s\" a\x00b\x00" LE-BUF @ UTF16:APPEND-LE>UTF8
-   s\" \xE9\x00" LE-BUF @ UTF16:APPEND-LE>UTF8
-   LE-BUF @ GOT$ s\" ab\xC3\xA9" T$=
-   LE-BUF @ 0 VEC:RESIZE
-   s" a" LE-BUF @ UTF16:APPEND-UTF8>LE
-   s\" \xC3\xA9" LE-BUF @ UTF16:APPEND-UTF8>LE
-   LE-BUF @ GOT$ s\" a\x00\xE9\x00" T$= ;
+   LE-BUF MADE 0 VEC:RESIZE
+   s\" a\x00b\x00" LE-BUF MADE UTF16:APPEND-LE>UTF8
+   s\" \xE9\x00" LE-BUF MADE UTF16:APPEND-LE>UTF8
+   LE-BUF MADE GOT$ s\" ab\xC3\xA9" T$=
+   LE-BUF MADE 0 VEC:RESIZE
+   s" a" LE-BUF MADE UTF16:APPEND-UTF8>LE
+   s\" \xC3\xA9" LE-BUF MADE UTF16:APPEND-UTF8>LE
+   LE-BUF MADE GOT$ s\" a\x00\xE9\x00" T$= ;
 
 
 : LE-REJECTIONS ( -- )
-   [: s\" \x44" LE-BUF @ UTF16:APPEND-LE>UTF8 ;] UTF16:E-UTF16 TTHROWSQ
-   [: s\" \x44\x00\x65" LE-BUF @ UTF16:APPEND-LE>UTF8 ;] UTF16:E-UTF16 TTHROWSQ
-   [: s\" \x3D\xD8a\x00" LE-BUF @ UTF16:APPEND-LE>UTF8 ;] UTF16:E-UTF16 TTHROWSQ      \ high, then a
-   [: s\" \x3D\xD8\x3D\xD8\x00\xDE" LE-BUF @ UTF16:APPEND-LE>UTF8 ;] UTF16:E-UTF16 TTHROWSQ \ high, then a pair
-   [: s\" a\x00\x3D\xD8" LE-BUF @ UTF16:APPEND-LE>UTF8 ;] UTF16:E-UTF16 TTHROWSQ      \ high at the end
-   [: s\" \x00\xDEa\x00" LE-BUF @ UTF16:APPEND-LE>UTF8 ;] UTF16:E-UTF16 TTHROWSQ      \ low first
-   [: s\" a\x00\x00\xDE" LE-BUF @ UTF16:APPEND-LE>UTF8 ;] UTF16:E-UTF16 TTHROWSQ      \ low after a
-   [: s\" \x00\xD8" LE-BUF @ UTF16:APPEND-LE>UTF8 ;] UTF16:E-UTF16 TTHROWSQ          \ D800 alone
-   [: s\" \xFF\xDB" LE-BUF @ UTF16:APPEND-LE>UTF8 ;] UTF16:E-UTF16 TTHROWSQ          \ DBFF alone
-   [: s\" \x00\xDC" LE-BUF @ UTF16:APPEND-LE>UTF8 ;] UTF16:E-UTF16 TTHROWSQ          \ DC00 alone
-   [: s\" \xFF\xDF" LE-BUF @ UTF16:APPEND-LE>UTF8 ;] UTF16:E-UTF16 TTHROWSQ          \ DFFF alone
-   [: s\" \x00\xD8\x00\xE0" LE-BUF @ UTF16:APPEND-LE>UTF8 ;] UTF16:E-UTF16 TTHROWSQ  \ high, then E000
-   [: s\" \x00\xD8\x00\xDC" STR:DATA 2 >str LE-BUF @ UTF16:APPEND-LE>UTF8 ;] UTF16:E-UTF16 TTHROWSQ \ the span ends before its low
-   [: s" a" STR:DATA -2 >str LE-BUF @ UTF16:APPEND-LE>UTF8 ;] E-STR-BOUNDS TTHROWSQ ;
+   [: s\" \x44" LE-BUF MADE UTF16:APPEND-LE>UTF8 ;] UTF16:E-UTF16 TTHROWSQ
+   [: s\" \x44\x00\x65" LE-BUF MADE UTF16:APPEND-LE>UTF8 ;] UTF16:E-UTF16 TTHROWSQ
+   [: s\" \x3D\xD8a\x00" LE-BUF MADE UTF16:APPEND-LE>UTF8 ;] UTF16:E-UTF16 TTHROWSQ      \ high, then a
+   [: s\" \x3D\xD8\x3D\xD8\x00\xDE" LE-BUF MADE UTF16:APPEND-LE>UTF8 ;] UTF16:E-UTF16 TTHROWSQ \ high, then a pair
+   [: s\" a\x00\x3D\xD8" LE-BUF MADE UTF16:APPEND-LE>UTF8 ;] UTF16:E-UTF16 TTHROWSQ      \ high at the end
+   [: s\" \x00\xDEa\x00" LE-BUF MADE UTF16:APPEND-LE>UTF8 ;] UTF16:E-UTF16 TTHROWSQ      \ low first
+   [: s\" a\x00\x00\xDE" LE-BUF MADE UTF16:APPEND-LE>UTF8 ;] UTF16:E-UTF16 TTHROWSQ      \ low after a
+   [: s\" \x00\xD8" LE-BUF MADE UTF16:APPEND-LE>UTF8 ;] UTF16:E-UTF16 TTHROWSQ          \ D800 alone
+   [: s\" \xFF\xDB" LE-BUF MADE UTF16:APPEND-LE>UTF8 ;] UTF16:E-UTF16 TTHROWSQ          \ DBFF alone
+   [: s\" \x00\xDC" LE-BUF MADE UTF16:APPEND-LE>UTF8 ;] UTF16:E-UTF16 TTHROWSQ          \ DC00 alone
+   [: s\" \xFF\xDF" LE-BUF MADE UTF16:APPEND-LE>UTF8 ;] UTF16:E-UTF16 TTHROWSQ          \ DFFF alone
+   [: s\" \x00\xD8\x00\xE0" LE-BUF MADE UTF16:APPEND-LE>UTF8 ;] UTF16:E-UTF16 TTHROWSQ  \ high, then E000
+   [: s\" \x00\xD8\x00\xDC" STR:DATA 2 >str LE-BUF MADE UTF16:APPEND-LE>UTF8 ;] UTF16:E-UTF16 TTHROWSQ \ the span ends before its low
+   [: s" a" STR:DATA -2 >str LE-BUF MADE UTF16:APPEND-LE>UTF8 ;] E-STR-BOUNDS TTHROWSQ ;
 
 
 : BE>UTF8= ( str str -- )
    {: be:str want:str :}
-   LE-BUF @ 0 VEC:RESIZE
-   be LE-BUF @ UTF16:APPEND-BE>UTF8
-   LE-BUF @ GOT$ want T$= ;
+   LE-BUF MADE 0 VEC:RESIZE
+   be LE-BUF MADE UTF16:APPEND-BE>UTF8
+   LE-BUF MADE GOT$ want T$= ;
 
 : BE-VECTORS ( -- )
    s\" \xD7\xFF\xE0\x00" s\" \xED\x9F\xBF\xEE\x80\x80" BE>UTF8= \ U+D7FF and U+E000, beside the surrogates
@@ -159,12 +174,12 @@ TYPED-VARIABLE LE-OUT ^VEC:vector<u8>
 \ leaves, the third string.
 : BE-REJECTS ( str str str -- )
    {: be:str le:str want:str :}
-   LE-BUF @ 0 VEC:RESIZE
-   [: le LE-BUF @ UTF16:APPEND-LE>UTF8 ;] UTF16:E-UTF16 TTHROWSQ
-   LE-OUT @ 0 VEC:RESIZE
-   [: be LE-OUT @ UTF16:APPEND-BE>UTF8 ;] UTF16:E-UTF16 TTHROWSQ
-   LE-BUF @ GOT$ want T$=
-   LE-OUT @ GOT$ want T$= ;
+   LE-BUF MADE 0 VEC:RESIZE
+   [: le LE-BUF MADE UTF16:APPEND-LE>UTF8 ;] UTF16:E-UTF16 TTHROWSQ
+   LE-OUT MADE 0 VEC:RESIZE
+   [: be LE-OUT MADE UTF16:APPEND-BE>UTF8 ;] UTF16:E-UTF16 TTHROWSQ
+   LE-BUF MADE GOT$ want T$=
+   LE-OUT MADE GOT$ want T$= ;
 
 : BE-REJECTIONS ( -- )
    s\" \x00" s\" \x00" s" " BE-REJECTS                                    \ one byte
@@ -176,13 +191,13 @@ TYPED-VARIABLE LE-OUT ^VEC:vector<u8>
    s\" \x00a\xDE\x00" s\" a\x00\x00\xDE" s" a" BE-REJECTS ;               \ low after a
 
 : UTF8-REJECTIONS ( -- )
-   [: s\" \x80" LE-BUF @ UTF16:APPEND-UTF8>LE ;] UTF16:E-UTF8 TTHROWSQ               \ a lone continuation
-   [: s\" \xC0\x80" LE-BUF @ UTF16:APPEND-UTF8>LE ;] UTF16:E-UTF8 TTHROWSQ           \ U+0000, overlong
-   [: s\" \xED\xA0\x80" LE-BUF @ UTF16:APPEND-UTF8>LE ;] UTF16:E-UTF8 TTHROWSQ       \ U+D800, a surrogate
-   [: s\" \xF4\x90\x80\x80" LE-BUF @ UTF16:APPEND-UTF8>LE ;] UTF16:E-UTF8 TTHROWSQ   \ past U+10FFFF
-   [: s\" \xF0\x9F\x98" LE-BUF @ UTF16:APPEND-UTF8>LE ;] UTF16:E-UTF8 TTHROWSQ       \ truncated at the end
-   [: s\" a\xF0\x9F\x98b" LE-BUF @ UTF16:APPEND-UTF8>LE ;] UTF16:E-UTF8 TTHROWSQ     \ truncated by b
-   [: s" a" STR:DATA -1 >str LE-BUF @ UTF16:APPEND-UTF8>LE ;] E-STR-BOUNDS TTHROWSQ ;
+   [: s\" \x80" LE-BUF MADE UTF16:APPEND-UTF8>LE ;] UTF16:E-UTF8 TTHROWSQ               \ a lone continuation
+   [: s\" \xC0\x80" LE-BUF MADE UTF16:APPEND-UTF8>LE ;] UTF16:E-UTF8 TTHROWSQ           \ U+0000, overlong
+   [: s\" \xED\xA0\x80" LE-BUF MADE UTF16:APPEND-UTF8>LE ;] UTF16:E-UTF8 TTHROWSQ       \ U+D800, a surrogate
+   [: s\" \xF4\x90\x80\x80" LE-BUF MADE UTF16:APPEND-UTF8>LE ;] UTF16:E-UTF8 TTHROWSQ   \ past U+10FFFF
+   [: s\" \xF0\x9F\x98" LE-BUF MADE UTF16:APPEND-UTF8>LE ;] UTF16:E-UTF8 TTHROWSQ       \ truncated at the end
+   [: s\" a\xF0\x9F\x98b" LE-BUF MADE UTF16:APPEND-UTF8>LE ;] UTF16:E-UTF8 TTHROWSQ     \ truncated by b
+   [: s" a" STR:DATA -1 >str LE-BUF MADE UTF16:APPEND-UTF8>LE ;] E-STR-BOUNDS TTHROWSQ ;
 
 : CONVERSIONS ( -- )
    LE-BUF FRESH  LE-OUT FRESH
@@ -258,9 +273,9 @@ TYPED-VARIABLE LE-OUT ^VEC:vector<u8>
 TYPED-VARIABLE PROPERTY-RUN PROP:config
 32 constant ELEMENTS-MOST
 
-TYPED-VARIABLE DRAWN ^VEC:vector<u8>
-TYPED-VARIABLE WANT-LE ^VEC:vector<u8>
-TYPED-VARIABLE WANT-BE ^VEC:vector<u8>
+TYPED-VARIABLE DRAWN nullable<VEC:vector<u8>>
+TYPED-VARIABLE WANT-LE nullable<VEC:vector<u8>>
+TYPED-VARIABLE WANT-BE nullable<VEC:vector<u8>>
 TYPED-VARIABLE BYTE-ENDS ^VEC:vector<n>
 TYPED-VARIABLE UNIT-ENDS ^VEC:vector<n>
 variable HAS-STRAY
@@ -273,7 +288,7 @@ variable PAST
    c shift rshift $3F and $80 or ;
 
 : UTF8+ ( n -- ) {: c:n :}
-   DRAWN @ {: out:^ :}
+   DRAWN MADE {: out:^ :}
    c $80 < if c out BYTE+ exit then
    c $800 < if c 6 rshift $C0 or out BYTE+  c 0 CONT out BYTE+ exit then
    c $10000 < if
@@ -284,8 +299,8 @@ variable PAST
    c 6 CONT out BYTE+  c 0 CONT out BYTE+ ;
 
 : UNIT+ ( n -- ) {: u:n :}
-   u $FF and WANT-LE @ BYTE+  u 8 rshift WANT-LE @ BYTE+
-   u 8 rshift WANT-BE @ BYTE+  u $FF and WANT-BE @ BYTE+ ;
+   u $FF and WANT-LE MADE BYTE+  u 8 rshift WANT-LE MADE BYTE+
+   u 8 rshift WANT-BE MADE BYTE+  u $FF and WANT-BE MADE BYTE+ ;
 
 \ Appends the scalar's units to the model and answers how many.
 : UNITS+ ( n -- n ) {: c:n :}
@@ -313,7 +328,7 @@ variable PAST
    c UTF8+  c UNITS+ ;
 
 : STRAY+ ( -- n )
-   STRAY DRAWN @ BYTE+  true HAS-STRAY !  1 ;
+   STRAY DRAWN MADE BYTE+  true HAS-STRAY !  1 ;
 
 \ Answers the element's units; one draw in 32 is a stray byte.
 : ELEMENT+ ( -- n )
@@ -322,11 +337,11 @@ variable PAST
    r 8 / 1+ SCALAR+ ;
 
 : END+ ( n -- ) {: units:n :}
-   DRAWN @ VEC:COUNT BYTE-ENDS @ VEC:PUSH !
+   DRAWN MADE VEC:COUNT BYTE-ENDS @ VEC:PUSH !
    units UNIT-ENDS @ VEC:PUSH ! ;
 
 : DRAW ( -- )
-   DRAWN @ 0 VEC:RESIZE  WANT-LE @ 0 VEC:RESIZE  WANT-BE @ 0 VEC:RESIZE
+   DRAWN MADE 0 VEC:RESIZE  WANT-LE MADE 0 VEC:RESIZE  WANT-BE MADE 0 VEC:RESIZE
    BYTE-ENDS @ 0 VEC:RESIZE  UNIT-ENDS @ 0 VEC:RESIZE
    false HAS-STRAY !
    0 END+
@@ -336,7 +351,7 @@ variable PAST
    16 PROP:RND% 1+ PAST ! ;
 
 : NOTE-DRAWN ( -- )
-   DRAWN @ VEC:BYTES {: t:str :}
+   DRAWN MADE VEC:BYTES {: t:str :}
    s" text" PROP:NOTE
    t STR:LEN 0 ?do
       s"  " PROP:NOTE  t STR:DATA i + c@ 2 FMT:HEX-WIDTH$ PROP:NOTE
@@ -365,24 +380,24 @@ variable PAST
    s past UTF16:OFFSET  s STR:LEN =  and ;
 
 : DECODED? ( ^VEC:vector<u8> -- bool )
-   VEC:BYTES DRAWN @ VEC:BYTES STR:= ;
+   VEC:BYTES DRAWN MADE VEC:BYTES STR:= ;
 
 \ A text with a stray byte is E-UTF8; any other converts to the model's units,
 \ which decode back to it in either byte order.
 : CONVERTS? ( -- bool )
-   LE-BUF @ 0 VEC:RESIZE  LE-OUT @ 0 VEC:RESIZE
+   LE-BUF MADE 0 VEC:RESIZE  LE-OUT MADE 0 VEC:RESIZE
    HAS-STRAY @ if
-      [: DRAWN @ VEC:BYTES LE-BUF @ UTF16:APPEND-UTF8>LE ;] catch UTF16:E-UTF8 = exit
+      [: DRAWN MADE VEC:BYTES LE-BUF MADE UTF16:APPEND-UTF8>LE ;] catch UTF16:E-UTF8 = exit
    then
-   DRAWN @ VEC:BYTES LE-BUF @ UTF16:APPEND-UTF8>LE
-   LE-BUF @ VEC:BYTES WANT-LE @ VEC:BYTES STR:=
-   WANT-LE @ VEC:BYTES LE-OUT @ UTF16:APPEND-LE>UTF8  LE-OUT @ DECODED?  and
-   LE-OUT @ 0 VEC:RESIZE
-   WANT-BE @ VEC:BYTES LE-OUT @ UTF16:APPEND-BE>UTF8  LE-OUT @ DECODED?  and ;
+   DRAWN MADE VEC:BYTES LE-BUF MADE UTF16:APPEND-UTF8>LE
+   LE-BUF MADE VEC:BYTES WANT-LE MADE VEC:BYTES STR:=
+   WANT-LE MADE VEC:BYTES LE-OUT MADE UTF16:APPEND-LE>UTF8  LE-OUT MADE DECODED?  and
+   LE-OUT MADE 0 VEC:RESIZE
+   WANT-BE MADE VEC:BYTES LE-OUT MADE UTF16:APPEND-BE>UTF8  LE-OUT MADE DECODED?  and ;
 
 : TEXT-OK? ( -- bool )
    DRAW  NOTE-DRAWN
-   DRAWN @ VEC:BYTES MEASURES?  CONVERTS?  and ;
+   DRAWN MADE VEC:BYTES MEASURES?  CONVERTS?  and ;
 
 : PROPERTY ( -- )
    DRAWN FRESH  WANT-LE FRESH  WANT-BE FRESH  LE-BUF FRESH  LE-OUT FRESH

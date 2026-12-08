@@ -12,6 +12,7 @@ require src/lib/task.f
 require src/lib/ieee754.f
 require src/lib/fmath.f
 require src/lib/span.f
+require src/lib/adt/nullable.f
 
 package SVG-PDF
 public
@@ -33,7 +34,7 @@ private
 
 VERSIONED-LIBRARY rsvg-2 2
 FUNCTION: SVG-OPEN rsvg_handle_new_from_data
-   ( str ^u8 -- ^u8 )
+   ( str ^u8 -- nullable<u8> )
 ;FUNCTION
 FUNCTION: SVG-DPI rsvg_handle_set_dpi ( ^u8 r -- ) ;FUNCTION
 FUNCTION: SVG-SIZE rsvg_handle_get_intrinsic_size_in_pixels
@@ -66,10 +67,10 @@ FUNCTION: CLIP cairo_clip ( ^u8 -- ) ;FUNCTION
 \ The four owned foreign handles and the RsvgRectangle are task-local slots; the
 \ rectangle holds the bits of the doubles librsvg reads and fills. Both writers
 \ are synchronous and expose no handles.
-TASK:+USER ERROR-CELL ^u8
-TASK:+USER SVG-CELL ^u8
-TASK:+USER SURFACE-CELL ^u8
-TASK:+USER CONTEXT-CELL ^u8
+TASK:+USER ERROR-CELL nullable<u8>
+TASK:+USER SVG-CELL nullable<u8>
+TASK:+USER SURFACE-CELL nullable<u8>
+TASK:+USER CONTEXT-CELL nullable<u8>
 STRUCTURE rect DERIVE addr
    FIELD x n
    FIELD y n
@@ -79,22 +80,27 @@ STRUCTURE rect DERIVE addr
 TASK:+USER VIEW rect
 : WIDTH ( -- r ) VIEW RECT-WIDTH @ IEEE754:BITS>F64 ;
 : HEIGHT ( -- r ) VIEW RECT-HEIGHT @ IEEE754:BITS>F64 ;
-: NULL? ( ^a -- bool ) NULL-PTR = ;
-
 : CLEAR ( -- )
-   NULL-PTR ERROR-CELL ! NULL-PTR SVG-CELL !
-   NULL-PTR SURFACE-CELL ! NULL-PTR CONTEXT-CELL !
+   NULLABLE:NONE ERROR-CELL ! NULLABLE:NONE SVG-CELL !
+   NULLABLE:NONE SURFACE-CELL ! NULLABLE:NONE CONTEXT-CELL !
    0 VIEW RECT-X ! 0 VIEW RECT-Y ! ;
 
+\ Frees the handle a cell holds, if any, and empties the cell.
+: RELEASE-CELL ( ^nullable<u8> [ ^u8 -- ] -- ) {: cell:^ free :}
+   cell @ MATCH nullable
+      none OF ENDOF
+      some OF free execute ENDOF
+   ;MATCH
+   NULLABLE:NONE cell ! ;
+
 : RELEASE-PAGE ( -- )
-   ERROR-CELL @ dup NULL? 0= if ERROR-FREE else drop then
-   CONTEXT-CELL @ dup NULL? 0= if CONTEXT-FREE else drop then
-   SVG-CELL @ dup NULL? 0= if SVG-FREE else drop then
-   NULL-PTR ERROR-CELL ! NULL-PTR CONTEXT-CELL ! NULL-PTR SVG-CELL ! ;
+   ERROR-CELL [: ERROR-FREE ;] RELEASE-CELL
+   CONTEXT-CELL [: CONTEXT-FREE ;] RELEASE-CELL
+   SVG-CELL [: SVG-FREE ;] RELEASE-CELL ;
 
 : RELEASE ( -- )
    RELEASE-PAGE
-   SURFACE-CELL @ dup NULL? 0= if SURFACE-FREE else drop then
+   SURFACE-CELL [: SURFACE-FREE ;] RELEASE-CELL
    CLEAR ;
 
 : POSITIVE-FINITE? ( r -- bool )
@@ -102,74 +108,96 @@ TASK:+USER VIEW rect
    value FMATH:FINITE?
    value 0.0 f> and ;
 
-: OPEN-SVG ( str -- )
+: OPEN-SVG ( str -- ^u8 )
    {: data:str :}
    data STR:LEN 0 < if E-OPEN throw then
-   data ERROR-CELL BYTE-VIEW SVG-OPEN SVG-CELL !
-   SVG-CELL @ NULL? if E-OPEN throw then
-   SVG-CELL @ 96.0 SVG-DPI
-   SVG-CELL @ VIEW RECT-WIDTH BYTE-VIEW
+   data ERROR-CELL BYTE-VIEW SVG-OPEN dup SVG-CELL !
+   MATCH nullable
+      none OF E-OPEN throw ENDOF
+      some OF ENDOF
+   ;MATCH {: svg:^ :}
+   svg 96.0 SVG-DPI
+   svg VIEW RECT-WIDTH BYTE-VIEW
    VIEW RECT-HEIGHT BYTE-VIEW SVG-SIZE 0= if E-SIZE throw then
    WIDTH POSITIVE-FINITE? HEIGHT POSITIVE-FINITE? and 0= if E-SIZE throw then
    WIDTH 0.75 f* MAX-PAGE-PT s>f f>
-   HEIGHT 0.75 f* MAX-PAGE-PT s>f f> or if E-SIZE throw then ;
+   HEIGHT 0.75 f* MAX-PAGE-PT s>f f> or if E-SIZE throw then
+   svg ;
 
-: OPEN-PDF ( str -- )
-   FS:>PATHZ WIDTH 0.75 f* HEIGHT 0.75 f* PDF-OPEN SURFACE-CELL !
-   SURFACE-CELL @ SURFACE-STATUS 0<> if E-RENDER throw then ;
+: OPEN-PDF ( str -- ^u8 )
+   FS:>PATHZ WIDTH 0.75 f* HEIGHT 0.75 f* PDF-OPEN {: surface:^ :}
+   surface NULLABLE:SOME SURFACE-CELL !
+   surface SURFACE-STATUS 0<> if E-RENDER throw then
+   surface ;
 
-: RENDER-PAGE ( -- )
-   SURFACE-CELL @ CONTEXT-OPEN CONTEXT-CELL !
-   CONTEXT-CELL @ 0.75 0.75 SCALE
+\ Draws the SVG on the surface's current page and answers the context.
+: RENDER-PAGE ( ^u8 ^u8 -- ^u8 )
+   {: svg:^ surface:^ :}
+   surface CONTEXT-OPEN {: context:^ :}
+   context NULLABLE:SOME CONTEXT-CELL !
+   context 0.75 0.75 SCALE
    \ Clip document overflow to the authored page before rendering.
-   CONTEXT-CELL @ 0.0 0.0 WIDTH HEIGHT RECTANGLE
-   CONTEXT-CELL @ CLIP
-   SVG-CELL @ CONTEXT-CELL @ VIEW BYTE-VIEW ERROR-CELL BYTE-VIEW
+   context 0.0 0.0 WIDTH HEIGHT RECTANGLE
+   context CLIP
+   svg context VIEW BYTE-VIEW ERROR-CELL BYTE-VIEW
    SVG-RENDER
    0= if E-RENDER throw then
-   CONTEXT-CELL @ CONTEXT-STATUS 0<> if E-RENDER throw then ;
+   context CONTEXT-STATUS 0<> if E-RENDER throw then
+   context ;
 
-: FINISH-PDF ( -- )
-   SURFACE-CELL @ SURFACE-FINISH
-   SURFACE-CELL @ SURFACE-STATUS 0<> if E-FINISH throw then ;
+: FINISH-PDF ( ^u8 -- )
+   {: surface:^ :}
+   surface SURFACE-FINISH
+   surface SURFACE-STATUS 0<> if E-FINISH throw then ;
 
-: RENDER-PDF ( str -- ) OPEN-PDF RENDER-PAGE FINISH-PDF ;
+: RENDER-PDF ( str ^u8 -- )
+   {: path:str svg:^ :}
+   path OPEN-PDF {: surface:^ :}
+   svg surface RENDER-PAGE drop
+   surface FINISH-PDF ;
 
 : PAGE-AT ( ^SPAN:span<u8> n -- SPAN:span<u8> ) 2 * record-at @ ;
 
-: EMIT-PAGE ( -- )
-   CONTEXT-CELL @ SHOW-PAGE
-   CONTEXT-CELL @ CONTEXT-STATUS 0<>
-   SURFACE-CELL @ SURFACE-STATUS 0<> or if E-FINISH throw then ;
+: EMIT-PAGE ( ^u8 ^u8 -- )
+   {: context:^ surface:^ :}
+   context SHOW-PAGE
+   context CONTEXT-STATUS 0<>
+   surface SURFACE-STATUS 0<> or if E-FINISH throw then ;
 
-: RENDER-PAGES ( ^SPAN:span<u8> n str -- ^SPAN:span<u8> n )
-   {: pages:^ count:n path:str :}
-   path OPEN-PDF
-   count 0 do
-      i 0 > if
-         pages i PAGE-AT SPAN:$ OPEN-SVG
-         \ set_size applies to the current page, before any drawing on it.
-         SURFACE-CELL @ WIDTH 0.75 f* HEIGHT 0.75 f* PDF-SIZE
-         SURFACE-CELL @ SURFACE-STATUS 0<> if E-RENDER throw then
-      then
-      RENDER-PAGE
-      \ Finish omits an unpainted trailing page; emit every supplied page.
-      EMIT-PAGE
-      RELEASE-PAGE
+\ Finish omits an unpainted trailing page; emit every supplied page.
+: PAGE ( ^u8 ^u8 -- )
+   {: svg:^ surface:^ :}
+   svg surface RENDER-PAGE surface EMIT-PAGE
+   RELEASE-PAGE ;
+
+\ set_size applies to the current page, before any drawing on it.
+: PAGE-SIZE ( ^u8 -- )
+   {: surface:^ :}
+   surface WIDTH 0.75 f* HEIGHT 0.75 f* PDF-SIZE
+   surface SURFACE-STATUS 0<> if E-RENDER throw then ;
+
+: RENDER-PAGES ( ^SPAN:span<u8> n str ^u8 -- ^SPAN:span<u8> n )
+   {: pages:^ count:n path:str first:^ :}
+   path OPEN-PDF {: surface:^ :}
+   first surface PAGE
+   count 1 ?do
+      pages i PAGE-AT SPAN:$ OPEN-SVG
+      surface PAGE-SIZE
+      surface PAGE
    loop
-   FINISH-PDF
+   surface FINISH-PDF
    pages count ;
 
 : WRITE-BODY ( str str -- )
    {: path:str data:str :}
-   data OPEN-SVG
-   path [: RENDER-PDF ;] FS:REPLACE-STAGED ;
+   data OPEN-SVG {: svg:^ :}
+   path [: svg RENDER-PDF ;] FS:REPLACE-STAGED ;
 
 : WRITE-PAGES-BODY ( str ^SPAN:span<u8> n -- )
    {: path:str pages:^ count:n :}
    count 0 <= if E-OPEN throw then
-   pages 0 PAGE-AT SPAN:$ OPEN-SVG
-   pages count path [: RENDER-PAGES ;] FS:REPLACE-STAGED 2drop ;
+   pages 0 PAGE-AT SPAN:$ OPEN-SVG {: first:^ :}
+   pages count path [: first RENDER-PAGES ;] FS:REPLACE-STAGED 2drop ;
 
 public
 

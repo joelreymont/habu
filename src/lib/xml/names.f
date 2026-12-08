@@ -276,7 +276,7 @@ here NAME-RANGES - 2 cells / constant NAME-RANGES#
 : PREFIX-HEAD ( ^cursor str -- ^n )
    {: state prefix:str :}
    state prefix BYTES-HASH
-   state CURSOR-NAMESPACES @ VEC:COUNT BUCKET {: bucket:n :}
+   state NAMESPACES VEC:COUNT BUCKET {: bucket:n :}
    state bucket NAMESPACE BINDING-HEAD ;
 
 : BINDING-PREFIX$ ( ^cursor ^binding -- str )
@@ -297,7 +297,7 @@ here NAME-RANGES - 2 cells / constant NAME-RANGES#
 : NS-ENSURE ( ^cursor -- )
    {: state :}
    state CURSOR-NS-COUNT @ 1+
-   state CURSOR-NAMESPACES @ VEC:COUNT <= if exit then
+   state NAMESPACES VEC:COUNT <= if exit then
    state state CURSOR-NS-COUNT @ 1+ NS-GROW
    state NS-HEADS-CLEAR
    state CURSOR-NS-COUNT @ 0 ?do state i LINK-BINDING loop ;

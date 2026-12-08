@@ -17,6 +17,7 @@ require src/lib/string.f
 require src/lib/string-option.f
 require src/lib/f64-text.f
 require src/lib/adt/result.f
+require src/lib/adt/nullable.f
 
 package FONT
 public
@@ -53,32 +54,35 @@ $5A7A7A7A constant SCRIPT-UNKNOWN
 
 VERSIONED-LIBRARY harfbuzz 0
 FUNCTION: BLOB-CREATE hb_blob_create_or_fail
-   ( str n ^u8 ^u8 -- ^u8 ) ;FUNCTION
+   ( str n nullable<u8> nullable<u8> -- nullable<u8> ) ;FUNCTION
 FUNCTION: BLOB-DESTROY hb_blob_destroy ( ^u8 -- ) ;FUNCTION
 FUNCTION: BLOB-LEN hb_blob_get_length ( ^u8 -- u32 ) ;FUNCTION
-FUNCTION: BLOB-DATA hb_blob_get_data ( ^u8 ^u8 -- ^u8 ) ;FUNCTION
-FUNCTION: FACE-CREATE hb_face_create_or_fail ( ^u8 n -- ^u8 ) ;FUNCTION
+FUNCTION: BLOB-DATA hb_blob_get_data ( ^u8 nullable<u8> -- ^u8 ) ;FUNCTION
+FUNCTION: FACE-CREATE hb_face_create_or_fail ( ^u8 n -- nullable<u8> ) ;FUNCTION
 FUNCTION: FACE-REF hb_face_reference ( ^u8 -- ^u8 ) ;FUNCTION
 FUNCTION: FACE-DESTROY hb_face_destroy ( ^u8 -- ) ;FUNCTION
-FUNCTION: FONT-CREATE hb_font_create ( ^u8 -- ^u8 ) ;FUNCTION
+FUNCTION: FONT-CREATE hb_font_create ( ^u8 -- nullable<u8> ) ;FUNCTION
+FUNCTION: FONT-FACE hb_font_get_face ( ^u8 -- ^u8 ) ;FUNCTION
 FUNCTION: FONT-DESTROY hb_font_destroy ( ^u8 -- ) ;FUNCTION
 FUNCTION: FONT-SCALE hb_font_set_scale ( ^u8 n n -- ) ;FUNCTION
-FUNCTION: BUF-CREATE hb_buffer_create ( -- ^u8 ) ;FUNCTION
+FUNCTION: BUF-CREATE hb_buffer_create ( -- nullable<u8> ) ;FUNCTION
 FUNCTION: BUF-DESTROY hb_buffer_destroy ( ^u8 -- ) ;FUNCTION
 FUNCTION: BUF-ADD hb_buffer_add_utf8
    ( ^u8 str n n -- ) ;FUNCTION
 FUNCTION: BUF-GUESS hb_buffer_guess_segment_properties ( ^u8 -- ) ;FUNCTION
 FUNCTION: BUF-DIRECTION hb_buffer_get_direction ( ^u8 -- i32 ) ;FUNCTION
 FUNCTION: BUF-LEN hb_buffer_get_length ( ^u8 -- u32 ) ;FUNCTION
-FUNCTION: BUF-INFO hb_buffer_get_glyph_infos ( ^u8 ^u8 -- ^u8 ) ;FUNCTION
-FUNCTION: BUF-POS hb_buffer_get_glyph_positions ( ^u8 ^u8 -- ^u8 ) ;FUNCTION
-FUNCTION: SHAPE hb_shape ( ^u8 ^u8 ^u8 n -- ) ;FUNCTION
+FUNCTION: BUF-INFO hb_buffer_get_glyph_infos
+   ( ^u8 nullable<u8> -- ^u8 ) ;FUNCTION
+FUNCTION: BUF-POS hb_buffer_get_glyph_positions
+   ( ^u8 nullable<u8> -- ^u8 ) ;FUNCTION
+FUNCTION: SHAPE hb_shape ( ^u8 ^u8 nullable<u8> n -- ) ;FUNCTION
 FUNCTION: UNICODE-DEFAULT hb_unicode_funcs_get_default ( -- ^u8 ) ;FUNCTION
 FUNCTION: UNICODE-CATEGORY hb_unicode_general_category ( ^u8 n -- i32 ) ;FUNCTION
 FUNCTION: UNICODE-SCRIPT hb_unicode_script ( ^u8 n -- n ) ;FUNCTION
 FUNCTION: SCRIPT-DIRECTION hb_script_get_horizontal_direction ( n -- i32 ) ;FUNCTION
 FUNCTION: COLOR-LAYERS hb_ot_color_glyph_get_layers
-   ( ^u8 n n ^u8 ^u8 -- u32 ) ;FUNCTION
+   ( ^u8 n n nullable<u8> nullable<u8> -- u32 ) ;FUNCTION
 FUNCTION: COLOR-PAINT hb_ot_color_glyph_has_paint
    ( ^u8 n -- i32 ) ;FUNCTION
 FUNCTION: COLOR-SVG hb_ot_color_glyph_reference_svg
@@ -87,7 +91,8 @@ FUNCTION: COLOR-PNG hb_ot_color_glyph_reference_png
    ( ^u8 n -- ^u8 ) ;FUNCTION
 
 VERSIONED-LIBRARY harfbuzz-vector 0
-FUNCTION: DRAW-CREATE hb_vector_draw_create_or_fail ( n -- ^u8 ) ;FUNCTION
+FUNCTION: DRAW-CREATE hb_vector_draw_create_or_fail
+   ( n -- nullable<u8> ) ;FUNCTION
 FUNCTION: DRAW-DESTROY hb_vector_draw_destroy ( ^u8 -- ) ;FUNCTION
 FUNCTION: DRAW-TRANSFORM hb_vector_draw_set_transform
    ( ^u8 f32 f32 f32 f32 f32 f32 -- ) ;FUNCTION
@@ -96,21 +101,21 @@ FUNCTION: DRAW-GLYPH hb_vector_draw_glyph_or_fail
 FUNCTION: DRAW-PRECISION hb_vector_draw_set_precision ( ^u8 n -- ) ;FUNCTION
 FUNCTION: DRAW-EXTENTS hb_vector_draw_get_extents ( ^u8 ^u8 -- i32 ) ;FUNCTION
 FUNCTION: DRAW-SET-EXTENTS hb_vector_draw_set_extents ( ^u8 ^u8 -- ) ;FUNCTION
-FUNCTION: DRAW-RENDER hb_vector_draw_render ( ^u8 -- ^u8 ) ;FUNCTION
+FUNCTION: DRAW-RENDER hb_vector_draw_render ( ^u8 -- nullable<u8> ) ;FUNCTION
 
-PTR-VARIABLE FONTS
-PTR-VARIABLE IMAGES
+TYPED-VARIABLE FONTS nullable<n> SCRATCH-ONLY
+TYPED-VARIABLE IMAGES nullable<n> SCRATCH-ONLY
 \ Carried into a built program, so no later font or image gets a kept
 \ handle's number.
 variable SERIAL
 SCRATCH-VARIABLE LOCK-CELL
 
-TASK:+USER REF-CELL ^u8
-TASK:+USER FONT-CELL ^u8
-TASK:+USER BUF-CELL ^u8
-TASK:+USER DRAW-CELL ^u8
-TASK:+USER BLOB-CELL ^u8
-TASK:+USER OPEN-CELL ^u8
+TASK:+USER REF-CELL nullable<u8>
+TASK:+USER FONT-CELL nullable<u8>
+TASK:+USER BUF-CELL nullable<u8>
+TASK:+USER DRAW-CELL nullable<u8>
+TASK:+USER BLOB-CELL nullable<u8>
+TASK:+USER OPEN-CELL nullable<u8>
 TASK:+USER H-MINX n
 TASK:+USER H-MINY n
 TASK:+USER H-MAXX n
@@ -122,8 +127,23 @@ TASK:+USER H-SEEN n
 : LOCK ( -- )
    begin 0 1 LOCK-CELL atomic-cas 0= until ;
 : UNLOCK ( -- ) 0 LOCK-CELL atomic! ;
-: NULL? ( ^a -- bool ) NULL-PTR = ;
-: LINK ( ^n -- ^^n ) 0 ptr-field ;
+\ The handle HarfBuzz made, or throw code when it answered none.
+: MADE ( nullable<u8> n -- ^u8 )
+   {: made code:n :}
+   made MATCH nullable
+      none OF code throw ENDOF
+      some OF ENDOF
+   ;MATCH ;
+\ Destroys the handle a cell holds, if any, and empties the cell.
+: RELEASE-CELL ( ^nullable<u8> [ ^u8 -- ] -- )
+   {: cell:^ destroy :}
+   cell @ MATCH nullable
+      none OF ENDOF
+      some OF destroy execute ENDOF
+   ;MATCH
+   NULLABLE:NONE cell ! ;
+CAST: >LINK ( ^n -- ^nullable<n> )
+: LINK ( ^n -- ^nullable<n> ) >LINK ;
 : IDENT ( ^n -- ^n ) 1 cells + ;
 : OBJECT ( ^n -- ^^u8 ) 2 ptr-field ;
 : BX ( ^n -- ^n ) 3 cells + ;
@@ -133,23 +153,42 @@ TASK:+USER H-SEEN n
 
 : NEW-NODE ( ^u8 -- ^n ) {: object:^ :}
    HEAP:ALLOCATOR NODE-CELLS cells ALLOC:BYTES drop CELL-VIEW {: node:^ :}
-   NULL-PTR node LINK ! object node OBJECT ! node ;
+   NULLABLE:NONE node LINK ! object node OBJECT ! node ;
 : DROP-NODE ( ^n -- ) HEAP:ALLOCATOR swap BYTE-VIEW ALLOC:FREE ;
 : NEXT-ID ( -- n )
    SERIAL @ 1+ dup 0 <= if E-HANDLE throw then
    dup SERIAL ! ;
-: FIND ( n ^n -- ^n ) {: wanted:n node:^ :}
-   node begin dup NULL? 0= while
-      dup IDENT @ wanted = if exit then
-      LINK @
-   repeat ;
-: REMOVE ( ^n ^^n -- ) {: node:^ head:^ :}
-   head begin dup @ node <> while @ LINK repeat
+\ True at the list's end or at the node numbered wanted.
+: STOP? ( n nullable<n> -- bool )
+   {: wanted:n at :}
+   at MATCH nullable
+      none OF true ENDOF
+      some OF IDENT @ wanted = ENDOF
+   ;MATCH ;
+: NEXT ( nullable<n> -- nullable<n> )
+   MATCH nullable
+      none OF NULLABLE:NONE ENDOF
+      some OF LINK @ ENDOF
+   ;MATCH ;
+: FIND ( n nullable<n> -- nullable<n> )
+   {: wanted:n head :}
+   head begin wanted over STOP? 0= while NEXT repeat ;
+\ Unlinks node from the list whose head cell is head, if it is there.
+: REMOVE ( ^n ^nullable<n> -- ) {: node:^ head:^ :}
+   head begin dup @ node NULLABLE:SOME <> while
+      @ MATCH nullable
+         none OF exit ENDOF
+         some OF LINK ENDOF
+      ;MATCH
+   repeat
    node LINK @ swap ! ;
-: FONT-NODE ( font -- ^n )
-   FONT>N FONTS @ FIND dup NULL? if E-HANDLE throw then ;
-: IMAGE-NODE ( image -- ^n )
-   IMAGE>N IMAGES @ FIND dup NULL? if E-HANDLE throw then ;
+: FOUND ( nullable<n> -- ^n )
+   MATCH nullable
+      none OF E-HANDLE throw ENDOF
+      some OF ENDOF
+   ;MATCH ;
+: FONT-NODE ( font -- ^n ) FONT>N FONTS @ FIND FOUND ;
+: IMAGE-NODE ( image -- ^n ) IMAGE>N IMAGES @ FIND FOUND ;
 
 : KEEP-FONT ( ^u8 -- font )
    {: face:^ :}
@@ -157,7 +196,7 @@ TASK:+USER H-SEEN n
    face NEW-NODE {: node:^ :}
    ident node IDENT !
    LOCK
-   FONTS @ node LINK ! node FONTS !
+   FONTS @ node LINK ! node NULLABLE:SOME FONTS !
    UNLOCK ident >FONT ;
 : KEEP-IMAGE ( ^u8 r r r r -- image )
    {: blob:^ x:r y:r w:r h:r :}
@@ -169,27 +208,24 @@ TASK:+USER H-SEEN n
    h IEEE754:F64>BITS node BH !
    ident node IDENT !
    LOCK
-   IMAGES @ node LINK ! node IMAGES !
+   IMAGES @ node LINK ! node NULLABLE:SOME IMAGES !
    UNLOCK ident >IMAGE ;
 
 : OPEN-BLOB ( str n -- ^u8 )
    {: data:str index:n :}
-   data 0 NULL-PTR NULL-PTR BLOB-CREATE {: blob:^ :}
-   blob NULL? if E-OPEN throw then
-   blob index FACE-CREATE {: face:^ :}
+   data 0 NULLABLE:NONE NULLABLE:NONE BLOB-CREATE
+   E-OPEN MADE {: blob:^ :}
+   blob index FACE-CREATE
    blob BLOB-DESTROY
-   face NULL? if E-OPEN throw then
-   face ;
+   E-OPEN MADE ;
 
 : FONT-REF ( font -- ^u8 )
    LOCK [: FONT-NODE OBJECT @ FACE-REF ;] [: UNLOCK ;] finally ;
 
-: KEEP-OPEN ( -- font )
-   OPEN-CELL @ KEEP-FONT
-   NULL-PTR OPEN-CELL ! ;
-: RELEASE-OPEN ( -- )
-   OPEN-CELL @ dup NULL? 0= if FACE-DESTROY else drop then
-   NULL-PTR OPEN-CELL ! ;
+: KEEP-OPEN ( ^u8 -- font )
+   KEEP-FONT
+   NULLABLE:NONE OPEN-CELL ! ;
+: RELEASE-OPEN ( -- ) OPEN-CELL [: FACE-DESTROY ;] RELEASE-CELL ;
 
 : EM-CHECK ( n -- n )
    dup 0 <= if E-TEXT throw then
@@ -232,9 +268,10 @@ TASK:+USER H-SEEN n
    dup BLOB-LEN 0<> swap BLOB-DESTROY ;
 
 : COLOR-GLYPH? ( ^u8 n -- bool ) {: font:^ glyph:n :}
-   REF-CELL @ glyph 0 NULL-PTR NULL-PTR COLOR-LAYERS 0<>
-   REF-CELL @ glyph COLOR-PAINT 0<> or
-   REF-CELL @ glyph COLOR-SVG BLOB-PRESENT? or
+   font FONT-FACE {: face:^ :}
+   face glyph 0 NULLABLE:NONE NULLABLE:NONE COLOR-LAYERS 0<>
+   face glyph COLOR-PAINT 0<> or
+   face glyph COLOR-SVG BLOB-PRESENT? or
    font glyph COLOR-PNG BLOB-PRESENT? or ;
 
 \ HarfBuzz's ink extents can fall inside its decimal path, so the viewBox is the
@@ -326,8 +363,8 @@ TASK:+USER H-SEEN n
 : DRAW-ALL ( ^u8 ^u8 ^u8 -- )
    {: font:^ buf:^ draw:^ :}
    buf BUF-LEN {: count:n :}
-   buf NULL-PTR BUF-INFO {: info:^ :}
-   buf NULL-PTR BUF-POS {: pos:^ :}
+   buf NULLABLE:NONE BUF-INFO {: info:^ :}
+   buf NULLABLE:NONE BUF-POS {: pos:^ :}
    0 0 count 0 ?do
       font draw info i GLYPH-INFO-BYTES * +
       pos i GLYPH-POS-BYTES * + STEP-AT
@@ -375,13 +412,13 @@ TASK:+USER H-SEEN n
    box 12 + F32@ y1 y0 - s>f f= and {: exact:bool :}
    box DROP-BOX exact ;
 
-: BOX-RENDER ( ^u8 ^u8 ^u8 n -- ^u8 r r r r )
+: BOX-RENDER ( ^u8 ^u8 ^u8 n -- nullable<u8> r r r r )
    {: font:^ buf:^ draw:^ ink:n :}
    NEW-BOX {: box:^ :}
    draw box DRAW-EXTENTS 0= if
       box DROP-BOX
       ink 0<> if E-GLYPH throw then
-      EMPTY-SVG$ 0 NULL-PTR NULL-PTR BLOB-CREATE
+      EMPTY-SVG$ 0 NULLABLE:NONE NULLABLE:NONE BLOB-CREATE
       0.0 0.0 0.0 0.0 exit
    then
    box F32@ EDGE-LOW {: left:n :}
@@ -392,9 +429,9 @@ TASK:+USER H-SEEN n
 
    \ The first render contains the exact decimal path coordinates. Rendering
    \ clears the draw context, so the shaped run is drawn once more below.
-   draw DRAW-RENDER dup NULL? if E-RENDER throw then BLOB-CELL !
-   BLOB-CELL @ NULL-PTR BLOB-DATA BLOB-CELL @ BLOB-LEN >str SCAN-SVG
-   BLOB-CELL @ BLOB-DESTROY NULL-PTR BLOB-CELL !
+   draw DRAW-RENDER dup BLOB-CELL ! E-RENDER MADE {: first:^ :}
+   first NULLABLE:NONE BLOB-DATA first BLOB-LEN >str SCAN-SVG
+   first BLOB-DESTROY NULLABLE:NONE BLOB-CELL !
    HULL-EDGES {: hx:n hy:n hr:n hb:n :}
 
    font buf draw DRAW-ALL
@@ -411,46 +448,47 @@ TASK:+USER H-SEEN n
    draw DRAW-RENDER
    x0 s>f y1 negate s>f x1 x0 - s>f y1 y0 - s>f ;
 
-: DRAW-RUN ( ^u8 ^u8 ^u8 str n n -- ^u8 r r r r )
+: DRAW-RUN ( ^u8 ^u8 ^u8 str n n -- nullable<u8> r r r r )
    {: font:^ buf:^ draw:^ data:str em:n ink:n :}
    font em 64 * dup FONT-SCALE
    buf data 0 data STR:LEN BUF-ADD
    buf BUF-GUESS
    buf BUF-DIRECTION 4 <> if E-TEXT throw then
-   font buf NULL-PTR 0 SHAPE
+   font buf NULLABLE:NONE 0 SHAPE
    draw 4 DRAW-PRECISION
    font buf draw DRAW-ALL
    font buf draw ink BOX-RENDER ;
 
 : CLEAR-STATE ( -- )
-   NULL-PTR REF-CELL ! NULL-PTR FONT-CELL ! NULL-PTR BUF-CELL !
-   NULL-PTR DRAW-CELL ! NULL-PTR BLOB-CELL ! ;
+   NULLABLE:NONE REF-CELL ! NULLABLE:NONE FONT-CELL !
+   NULLABLE:NONE BUF-CELL ! NULLABLE:NONE DRAW-CELL !
+   NULLABLE:NONE BLOB-CELL ! ;
 
 : RELEASE-STATE ( -- )
-   BLOB-CELL @ dup NULL? 0= if BLOB-DESTROY else drop then
-   DRAW-CELL @ dup NULL? 0= if DRAW-DESTROY else drop then
-   BUF-CELL @ dup NULL? 0= if BUF-DESTROY else drop then
-   FONT-CELL @ dup NULL? 0= if FONT-DESTROY else drop then
-   REF-CELL @ dup NULL? 0= if FACE-DESTROY else drop then
-   CLEAR-STATE ;
+   BLOB-CELL [: BLOB-DESTROY ;] RELEASE-CELL
+   DRAW-CELL [: DRAW-DESTROY ;] RELEASE-CELL
+   BUF-CELL [: BUF-DESTROY ;] RELEASE-CELL
+   FONT-CELL [: FONT-DESTROY ;] RELEASE-CELL
+   REF-CELL [: FACE-DESTROY ;] RELEASE-CELL ;
 
-: RENDER-BODY ( str n n -- image )
-   {: data:str em:n ink:n :}
-   REF-CELL @ FONT-CREATE dup NULL? if E-RENDER throw then FONT-CELL !
-   BUF-CREATE dup NULL? if E-RENDER throw then BUF-CELL !
-   SVG-FORMAT DRAW-CREATE dup NULL? if E-RENDER throw then DRAW-CELL !
-   FONT-CELL @ BUF-CELL @ DRAW-CELL @ data em ink DRAW-RUN
-   {: blob:^ x:r y:r w:r h:r :}
-   blob NULL? if E-RENDER throw then
+\ Each handle goes into its cell as HarfBuzz answers it, so RELEASE-STATE
+\ finds it.
+: RENDER-BODY ( ^u8 str n n -- image )
+   {: face:^ data:str em:n ink:n :}
+   face FONT-CREATE dup FONT-CELL ! E-RENDER MADE {: font:^ :}
+   BUF-CREATE dup BUF-CELL ! E-RENDER MADE {: buf:^ :}
+   SVG-FORMAT DRAW-CREATE dup DRAW-CELL ! E-RENDER MADE {: draw:^ :}
+   font buf draw data em ink DRAW-RUN
+   {: blob x:r y:r w:r h:r :}
    blob BLOB-CELL !
-   blob x y w h KEEP-IMAGE
-   NULL-PTR BLOB-CELL ! ;
+   blob E-RENDER MADE x y w h KEEP-IMAGE
+   NULLABLE:NONE BLOB-CELL ! ;
 
 : RENDER-REF ( ^u8 str n n -- image )
    {: face:^ data:str em:n ink:n :}
    CLEAR-STATE
-   face REF-CELL !
-   data em ink [: RENDER-BODY ;] [: RELEASE-STATE ;] finally ;
+   face NULLABLE:SOME REF-CELL !
+   face data em ink [: RENDER-BODY ;] [: RELEASE-STATE ;] finally ;
 
 : NODE-BOUNDS ( ^n -- r r r r ) {: node:^ :}
    node BX @ IEEE754:BITS>F64
@@ -465,7 +503,7 @@ public
    {: data:str index:n :}
    data STR:LEN 0 <= data STR:LEN MAX-FONT > or if E-OPEN throw then
    index 0 < index MAX-FONT > or if E-OPEN throw then
-   data index OPEN-BLOB OPEN-CELL !
+   data index OPEN-BLOB dup NULLABLE:SOME OPEN-CELL !
    [: KEEP-OPEN ;] [: RELEASE-OPEN ;] finally ;
 : CLOSE ( font -- )
    LOCK [: FONT-NODE dup FONTS REMOVE ;] [: UNLOCK ;] finally
@@ -486,7 +524,7 @@ public
 : SVG$ ( image -- str )
    LOCK
    [: IMAGE-NODE OBJECT @
-      dup NULL-PTR BLOB-DATA swap BLOB-LEN >str
+      dup NULLABLE:NONE BLOB-DATA swap BLOB-LEN >str
    ;] [: UNLOCK ;] finally ;
 \ In SVG's downward Y axis.
 : BOUNDS ( image -- r r r r )

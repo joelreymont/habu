@@ -11,6 +11,8 @@ require src/lib/siphash.f
 require src/lib/map.f
 require src/lib/xml/reject.f
 require src/lib/xml/scalar.f
+require src/lib/adt/nullable.f
+require src/core/exit-status.f
 
 package XML
 public
@@ -103,13 +105,13 @@ STRUCTURE cursor OPAQUE DERIVE addr
    FIELD root-count n
    FIELD failed bool
    FIELD source-mode mode
-   FIELD stream ^stream
+   FIELD stream nullable<stream>
    FIELD head-columns n
    FIELD window-kind counting
-   FIELD allocator ^ALLOC:allocator
-   FIELD frames ^VEC:vector<frame>
-   FIELD attrs ^VEC:vector<attribute>
-   FIELD namespaces ^VEC:vector<binding>
+   FIELD allocator nullable<ALLOC:allocator>
+   FIELD frames nullable<VEC:vector<frame>>
+   FIELD attrs nullable<VEC:vector<attribute>>
+   FIELD namespaces nullable<VEC:vector<binding>>
    FIELD hash-k0 n
    FIELD hash-k1 n
    FIELD sip SIPHASH:state
@@ -122,18 +124,79 @@ private
    CURSOR-SOURCE-MODE @ dup MODE-INPUT-UTF8 MODE-EQ
    swap MODE-INPUT-ASCII MODE-EQ or ;
 
+\ An input mode is set only once the stream is in the record, and every read
+\ of the stream is under an INPUT? test.
+: INPUT-STREAM ( ^cursor -- ^stream )
+   CURSOR-STREAM @ MATCH nullable
+      none OF
+         s" xml/state.f: an input reader holds its stream"
+         EXIT-STATUS:INTERNAL die
+      ENDOF
+      some OF ENDOF
+   ;MATCH ;
+
+\ INIT, INIT-INPUT and SOURCE-READER store it before any read, and a
+\ zero-filled record is no input reader, whose release reads it.
+: ALLOCATOR ( ^cursor -- ^ALLOC:allocator )
+   CURSOR-ALLOCATOR @ MATCH nullable
+      none OF
+         s" xml/state.f: a reader holds its allocator from its INIT on"
+         EXIT-STATUS:INTERNAL die
+      ENDOF
+      some OF ENDOF
+   ;MATCH ;
+
+\ Each table, made from the reader's allocator when the record holds none.
+: FRAMES ( ^cursor -- ^VEC:vector<frame> )
+   {: state :}
+   state CURSOR-FRAMES @ MATCH nullable
+      none OF
+         state ALLOCATOR TABLE-START [type] frame VEC:NEW
+         dup NULLABLE:SOME state CURSOR-FRAMES !
+      ENDOF
+      some OF ENDOF
+   ;MATCH ;
+
+: ATTRS ( ^cursor -- ^VEC:vector<attribute> )
+   {: state :}
+   state CURSOR-ATTRS @ MATCH nullable
+      none OF
+         state ALLOCATOR TABLE-START [type] attribute VEC:NEW
+         dup NULLABLE:SOME state CURSOR-ATTRS !
+      ENDOF
+      some OF ENDOF
+   ;MATCH ;
+
+: NAMESPACES ( ^cursor -- ^VEC:vector<binding> )
+   {: state :}
+   state CURSOR-NAMESPACES @ MATCH nullable
+      none OF
+         state ALLOCATOR TABLE-START [type] binding VEC:NEW
+         dup NULLABLE:SOME state CURSOR-NAMESPACES !
+      ENDOF
+      some OF ENDOF
+   ;MATCH ;
+
+: TABLE-FREE ( ^nullable<VEC:vector<t>> -- )
+   {: cell:^ :}
+   cell @ MATCH nullable
+      none OF ENDOF
+      some OF VEC:DELETE ENDOF
+   ;MATCH
+   NULLABLE:NONE cell ! ;
+
 : ABS-OFF ( ^cursor n -- n )
    {: state offset:n :}
-   state INPUT? if state CURSOR-STREAM @ STREAM-BASE @ offset + else offset then ;
+   state INPUT? if state INPUT-STREAM STREAM-BASE @ offset + else offset then ;
 
 : INPUT-VEC ( ^stream -- ^VEC:vector<u8> ) STREAM-INPUT @ ;
 : TOKEN-VEC ( ^stream -- ^VEC:vector<u8> ) STREAM-TOKEN @ ;
 : SCOPE-VEC ( ^stream -- ^VEC:vector<u8> ) STREAM-SCOPE @ ;
 
 : SCOPE$ ( ^cursor -- str )
-   CURSOR-STREAM @ SCOPE-VEC VEC:BYTES ;
+   INPUT-STREAM SCOPE-VEC VEC:BYTES ;
 
-\ A vector not yet made is NULL-PTR, which DELETE ignores.
+\ A vector not yet made is zero, which DELETE ignores.
 : STREAM-CLOSE ( ^ALLOC:allocator ^stream -- )
    {: al:^ stream :}
    stream INPUT-VEC VEC:DELETE
@@ -171,13 +234,13 @@ LINEAR: ERASE ( XML:reader -- ^cursor )
    ERASE dup MINT swap ;
 
 : FRAME ( ^cursor n -- ^frame )
-   swap CURSOR-FRAMES @ swap VEC:AT ;
+   swap FRAMES swap VEC:AT ;
 
 : ATTRIBUTE ( ^cursor n -- ^attribute )
-   swap CURSOR-ATTRS @ swap VEC:AT ;
+   swap ATTRS swap VEC:AT ;
 
 : NAMESPACE ( ^cursor n -- ^binding )
-   swap CURSOR-NAMESPACES @ swap VEC:AT ;
+   swap NAMESPACES swap VEC:AT ;
 
 \ Doubles the slots. Records move, so no caller keeps a record's address
 \ across a growth; a failed growth leaves the table as it was.
@@ -187,14 +250,14 @@ LINEAR: ERASE ( XML:reader -- ^cursor )
    want cap <= if exit then
    table cap 2 * TABLE-START max want max VEC:RESIZE ;
 
-: FRAMES-GROW ( ^cursor n -- ) swap CURSOR-FRAMES @ swap GROW ;
-: ATTRS-GROW ( ^cursor n -- ) swap CURSOR-ATTRS @ swap GROW ;
-: NS-GROW ( ^cursor n -- ) swap CURSOR-NAMESPACES @ swap GROW ;
+: FRAMES-GROW ( ^cursor n -- ) swap FRAMES swap GROW ;
+: ATTRS-GROW ( ^cursor n -- ) swap ATTRS swap GROW ;
+: NS-GROW ( ^cursor n -- ) swap NAMESPACES swap GROW ;
 
 \ Empty every prefix bucket: src/lib/xml/names.f relinks the bindings.
 : NS-HEADS-CLEAR ( ^cursor -- )
    {: state :}
-   state CURSOR-NAMESPACES @ VEC:COUNT 0 ?do
+   state NAMESPACES VEC:COUNT 0 ?do
       -1 state i NAMESPACE BINDING-HEAD !
    loop ;
 
@@ -214,7 +277,7 @@ LINEAR: ERASE ( XML:reader -- ^cursor )
    state INPUT? 0= if
       1 state CURSOR-HEAD-COLUMNS @ 1+ state CURSOR-WINDOW-KIND @ PLACE-MAKE exit
    then
-   state CURSOR-STREAM @ {: stream :}
+   state INPUT-STREAM {: stream :}
    stream STREAM-LINE @ stream STREAM-COLUMN @
    stream STREAM-EOF @ 0= if COUNTING-MORE else COUNTING-BYTES then PLACE-MAKE ;
 
@@ -243,7 +306,7 @@ LINEAR: ERASE ( XML:reader -- ^cursor )
 
 : INPUT-REFILL ( ^cursor -- bool )
    {: state :}
-   state CURSOR-STREAM @ {: stream :}
+   state INPUT-STREAM {: stream :}
    stream STREAM-EOF @ 0<> if false exit then
    stream INPUT-VEC VEC:SPAN {: input :}
    stream STREAM-CTX @ input stream STREAM-FILL @ execute {: count:n :}
@@ -400,7 +463,7 @@ LINEAR: ERASE ( XML:reader -- ^cursor )
 : SCOPE-REF ( ^cursor n n -- n n )
    {: state start:n size:n :}
    state INPUT? 0= if start size exit then
-   state CURSOR-STREAM @ SCOPE-VEC {: scope :}
+   state INPUT-STREAM SCOPE-VEC {: scope :}
    scope VEC:COUNT {: index:n :}
    state start size SPAN$ scope VEC:APPEND
    index negate 3 - size ;
@@ -421,7 +484,7 @@ LINEAR: ERASE ( XML:reader -- ^cursor )
 : SCOPE-CUT ( ^cursor n -- )
    {: state ref:n :}
    state INPUT? 0= if exit then
-   state CURSOR-STREAM @ {: stream :}
+   state INPUT-STREAM {: stream :}
    stream SCOPE-VEC ref negate 3 - VEC:RESIZE
    stream SCOPE-TRIM ;
 
@@ -431,7 +494,7 @@ LINEAR: ERASE ( XML:reader -- ^cursor )
 \ since the last one, so streaming costs time linear in the input.
 : INPUT-REBASE ( ^cursor -- )
    {: state :}
-   state CURSOR-STREAM @ {: stream :}
+   state INPUT-STREAM {: stream :}
    state CURSOR-POSITION @ {: consumed:n :}
    state CURSOR-SOURCE-LEN @ consumed - {: tail:n :}
    consumed 0= consumed tail < or if exit then
@@ -478,26 +541,23 @@ LINEAR: ERASE ( XML:reader -- ^cursor )
 \ nothing and the mode MODE-LEGACY-UTF8.
 : RECORD-FREE ( ^cursor -- )
    {: state :}
-   state CURSOR-FRAMES @ VEC:DELETE
-   NULL-PTR state CURSOR-FRAMES !
-   state CURSOR-ATTRS @ VEC:DELETE
-   NULL-PTR state CURSOR-ATTRS !
-   state CURSOR-NAMESPACES @ VEC:DELETE
-   NULL-PTR state CURSOR-NAMESPACES !
+   state CURSOR-FRAMES TABLE-FREE
+   state CURSOR-ATTRS TABLE-FREE
+   state CURSOR-NAMESPACES TABLE-FREE
    state INPUT? if
-      state CURSOR-ALLOCATOR @ state CURSOR-STREAM @
+      state ALLOCATOR state INPUT-STREAM
       MODE-LEGACY-UTF8 state CURSOR-SOURCE-MODE !
-      NULL-PTR state CURSOR-STREAM !
+      NULLABLE:NONE state CURSOR-STREAM !
       STREAM-CLOSE
    then ;
 
 
-\ An abandoned record still holds its tables: release them, then zero every field but
+\ An abandoned record still holds its tables: release them, then reset every field but
 \ sip, which each hash sets before use, so a failed build releases exactly what it made.
 : INIT-STATE ( ^cursor -- )
    {: state :}
    state RECORD-FREE
-   NULL-PTR state CURSOR-SOURCE !  0 state CURSOR-SOURCE-LEN !
+   s" " STR:DATA state CURSOR-SOURCE !  0 state CURSOR-SOURCE-LEN !
    0 state CURSOR-POSITION !  0 state CURSOR-OPEN-DEPTH !
    0 state CURSOR-NS-COUNT !  0 state CURSOR-ATTR-COUNT !
    0 state CURSOR-ATTR-INDEX !  0 state CURSOR-RAW-OFF !
@@ -507,22 +567,19 @@ LINEAR: ERASE ( XML:reader -- ^cursor )
    0 state CURSOR-URI-OFF !  0 state CURSOR-URI-LEN !
    PENDING-NONE state CURSOR-PENDING !  0 state CURSOR-ROOT-COUNT !
    false state CURSOR-FAILED !  MODE-LEGACY-UTF8 state CURSOR-SOURCE-MODE !
-   NULL-PTR state CURSOR-STREAM !
+   NULLABLE:NONE state CURSOR-STREAM !
    0 state CURSOR-HEAD-COLUMNS !
    COUNTING-BYTES state CURSOR-WINDOW-KIND !
-   NULL-PTR state CURSOR-ALLOCATOR !
-   NULL-PTR state CURSOR-FRAMES !  NULL-PTR state CURSOR-ATTRS !
-   NULL-PTR state CURSOR-NAMESPACES !
+   NULLABLE:NONE state CURSOR-ALLOCATOR !
+   NULLABLE:NONE state CURSOR-FRAMES !  NULLABLE:NONE state CURSOR-ATTRS !
+   NULLABLE:NONE state CURSOR-NAMESPACES !
    0 state CURSOR-HASH-K0 !  0 state CURSOR-HASH-K1 ! ;
 
 
 : READER-TABLES ( ^cursor -- )
    {: state :}
    MAP:HASH-KEY state CURSOR-HASH-K1 !  state CURSOR-HASH-K0 !
-   state CURSOR-ALLOCATOR @ {: al:^ :}
-   al TABLE-START [type] frame VEC:NEW state CURSOR-FRAMES !
-   al TABLE-START [type] attribute VEC:NEW state CURSOR-ATTRS !
-   al TABLE-START [type] binding VEC:NEW state CURSOR-NAMESPACES !
+   state FRAMES drop  state ATTRS drop  state NAMESPACES drop
    state NS-HEADS-CLEAR
    -1 state CURSOR-ATTR-INDEX !
    XML-KIND:EOF state CURSOR-TOKEN-KIND ! ;
@@ -557,7 +614,8 @@ LINEAR: ERASE ( XML:reader -- ^cursor )
 \ leaves RECORD-FREE to release both.
 : INPUT-BODY ( ^cursor ^n [ ^n SPAN:span<u8> -- n ] -- ^cursor ^n [ ^n SPAN:span<u8> -- n ] )
    {: state ctx fill :}
-   state CURSOR-ALLOCATOR @ ctx fill STREAM-OPEN state CURSOR-STREAM !
+   state ALLOCATOR ctx fill STREAM-OPEN
+   NULLABLE:SOME state CURSOR-STREAM !
    MODE-INPUT-UTF8 state CURSOR-SOURCE-MODE !
    state READER-TABLES
    state ctx fill ;
@@ -567,7 +625,7 @@ public
    {: record al:^ source:str :}
    source SPAN-CHECK
    record INIT-STATE
-   al record CURSOR-ALLOCATOR !
+   al NULLABLE:SOME record CURSOR-ALLOCATOR !
    record source ['] INIT-BODY catch
    >r drop drop r> {: code:n :}
    record code BUILT ;
@@ -578,7 +636,7 @@ public
                -- XML:reader )
    {: record al:^ ctx fill :}
    record INIT-STATE
-   al record CURSOR-ALLOCATOR !
+   al NULLABLE:SOME record CURSOR-ALLOCATOR !
    record ctx fill ['] INPUT-BODY catch
    >r 2drop drop r> {: code:n :}
    record code BUILT ;
@@ -627,7 +685,7 @@ private
 : SOURCE-READER ( ^cursor ^header -- XML:reader )
    {: record source-state :}
    record INIT-STATE
-   source-state HEADER-ALLOCATOR @ record CURSOR-ALLOCATOR !
+   source-state HEADER-ALLOCATOR @ NULLABLE:SOME record CURSOR-ALLOCATOR !
    record source-state ['] SOURCE-BODY catch
    >r 2drop r> {: code:n :}
    record code BUILT ;

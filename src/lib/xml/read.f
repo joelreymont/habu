@@ -226,7 +226,7 @@ private
    {: state :}
    state INPUT? if
       state state CURSOR-RAW-OFF @ ABS-OFF
-      state CURSOR-STREAM @ STREAM-STARTED @ 1- = exit
+      state INPUT-STREAM STREAM-STARTED @ 1- = exit
    then
    state CURSOR-RAW-OFF @ 0= if true exit then
    state CURSOR-SOURCE-MODE @ MODE-LEGACY-UTF8 MODE-EQ 0= if false exit then
@@ -285,7 +285,7 @@ private
       false exit
    then
    state INPUT? if
-      state CURSOR-STREAM @ STREAM-STARTED @ 1 <>
+      state INPUT-STREAM STREAM-STARTED @ 1 <>
    else
       state SOURCE$ s\" \xEF\xBB\xBF" SRC-STARTS?
    then if
@@ -504,7 +504,7 @@ private
       state POP-FRAME
    then
    state INPUT? if
-      state CURSOR-STREAM @ {: stream :}
+      state INPUT-STREAM {: stream :}
       stream STREAM-STARTED @ 0= if
          state BOM
          state CURSOR-POSITION @ 1+ stream STREAM-STARTED !

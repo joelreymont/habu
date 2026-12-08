@@ -32,7 +32,7 @@ $7FFFFFFFFFFFFFFF constant MAX-SIZE
 2 constant DECODE-RAW
 
 \ A numeric address view is needed solely for extent checks.
-: BYTE-ADDRESS ( ^u8 -- n ) NULL-PTR BYTE-VIEW - ;
+: BYTE-ADDRESS ( ^u8 -- n ) PTR>N ;
 
 : SPAN-CHECK ( str -- )
    {: source:str :}
