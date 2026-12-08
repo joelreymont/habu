@@ -5522,6 +5522,8 @@ variable XT-DECL
    p HIDDEN-PARAM? IF RES-FALSE EXIT THEN
    POINTEE? IF RES-FALSE EXIT THEN
    v PAY TVK-RAW? IF RES-FALSE EXIT THEN
+   \ A one-plain-cell var takes the pair's path, where the one-cell rule judges it.
+   v PAY TVK@ TVK-CELL = IF RES-FALSE EXIT THEN
    \ A type whose width is closed binds though open, such as in a region.
    p LAYOUT-WIDTH-OPEN? IF RES-FALSE EXIT THEN
    p LAYOUT-MAYBE-LINEAR? IF RES-FALSE EXIT THEN

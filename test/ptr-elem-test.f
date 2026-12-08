@@ -42,6 +42,10 @@ STRUCTURE two FIELD x n FIELD y n ;STRUCTURE
 : WRAP ( u8 -- by-value<u8> ) PTR--ELEM--TEST-BY--VALUE:MAKE ;
 : WRAP2 ( u8 -- by-value<by-value<u8>> ) WRAP PTR--ELEM--TEST-BY--VALUE:MAKE ;
 : UNWRAP ( by-value<u8> -- u8 ) PTR--ELEM--TEST-BY--VALUE:UNMAKE ;
+defer BY-FIRST ( a by-value<a> -- a )
+defer BY-LAST ( by-value<a> a -- a )
+defer SAME ( a -- a )
+defer UNPACK ( by-value<a> -- a )
 NEWTYPE handle
 
 STRUCTURE feed<a> FIELD f [ a -- ] ;STRUCTURE
@@ -198,6 +202,22 @@ private
    REJECTION:CAPTURE
    s" PE-FAM-WIDE ( by-value<two> two -- two ) FAM-FIRST" CHECK-CANDIDATE! REJECTED T=
    REJECTION:BUFFER$ s" `a` in `FAM-FIRST`'s effect is one cell; `two` is 2 cells" STR:CONTAINS? TTRUE
+   \ A one-cell `a` takes no record, whether the family's slot or the bare
+   \ `a` meets it first.
+   REJECTION:CAPTURE
+   s" PE-SLOT-FIRST ( by-value<u8> by-value<by-value<u8>> -- by-value<u8> ) BY-FIRST" CHECK-CANDIDATE! REJECTED T=
+   REJECTION:BUFFER$ s" `a` in `BY-FIRST`'s effect is one cell; `by-value<u8>` is a declared type" STR:CONTAINS? TTRUE
+   REJECTION:CAPTURE
+   s" PE-SLOT-LAST ( by-value<by-value<u8>> by-value<u8> -- by-value<u8> ) BY-LAST" CHECK-CANDIDATE! REJECTED T=
+   REJECTION:BUFFER$ s" `a` in `BY-LAST`'s effect is one cell; `by-value<u8>` is a declared type" STR:CONTAINS? TTRUE
+   REJECTION:CAPTURE
+   s" PE-SLOT-BARE ( by-value<u8> -- by-value<u8> ) SAME" CHECK-CANDIDATE! REJECTED T=
+   REJECTION:BUFFER$ s" `a` in `SAME`'s effect is one cell; `by-value<u8>` is a declared type" STR:CONTAINS? TTRUE
+   REJECTION:CAPTURE
+   s" PE-SLOT-ONLY ( by-value<by-value<u8>> -- by-value<u8> ) UNPACK" CHECK-CANDIDATE! REJECTED T=
+   REJECTION:BUFFER$ s" `a` in `UNPACK`'s effect is one cell; `by-value<u8>` is a declared type" STR:CONTAINS? TTRUE
+   s" PE-SLOT-FIRST-U8 ( u8 by-value<u8> -- u8 ) BY-FIRST" CERTIFIES
+   s" PE-SLOT-LAST-U8 ( by-value<u8> u8 -- u8 ) BY-LAST" CERTIFIES
    REJECTION:CAPTURE
    s" PE-FAM-FOUND ( by-value<two> by-value<u8> -- by-value<u8> ) FAM-FIRST" CHECK-CANDIDATE! REJECTED T=
    REJECTION:BUFFER$ s" `FAM-FIRST` takes by-value<by-value<u8>> by-value<u8>" STR:CONTAINS? TTRUE
