@@ -254,6 +254,15 @@ private
       then
    loop ms ;
 
+\ In the work arena, the nodes reads then the copies from the kth on, those
+\ not yet bound, each a read of the variable it copies; reads if none is left.
+: AND-LATER ( ^plan ^VEC:vector<n> ^VEC:vector<n> n -- ^VEC:vector<n> )
+   {: plan reads:^ copies:^ k:n :}
+   copies VEC:COUNT k = if reads exit then
+   plan WORK-AL 0 [type] n VEC:NEW {: fs:^ :}
+   reads VEC:COUNT 0 ?do reads i VEC:AT @ fs VEC:PUSH ! loop
+   copies VEC:COUNT k ?do copies i VEC:AT @ fs VEC:PUSH ! loop fs ;
+
 \ Names each of r's REREAD-MERGES; r's copies of one then read its column.
 : NAME-REREAD ( ^plan ^relation ^VEC:vector<n> ^VEC:vector<n> -- )
    {: plan r:^ own:^ fs:^ :}

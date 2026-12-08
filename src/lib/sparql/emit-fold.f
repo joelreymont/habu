@@ -1434,7 +1434,7 @@ STRUCTURE unshared DERIVE addr FIELD var n FIELD terms ^n ;STRUCTURE
    k KIND-OPTIONAL KIND-EQ if plan items at r FOLD-OPTIONAL exit then
    k KIND-MINUS KIND-EQ if plan it r MINUS-STEP true exit then
    k KIND-BIND KIND-EQ if
-      plan it r it ITEM-NODE @ filters INDEXES ext +ALIAS
+      plan it r it ITEM-NODE @ filters INDEXES INDEXES 0 ext +ALIAS
    then true ;
 
 \ Folds the items run by run: joins commute, but a left join, a minus or an

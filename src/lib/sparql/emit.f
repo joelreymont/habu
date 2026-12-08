@@ -122,15 +122,6 @@ private
    repeat drop  was plan PLAN-NODE !  cell l LEVEL-CELL !  arms l LEVEL-ARMS !
    ns VEC:COUNT 0 ?do ns i VEC:AT @ es VEC:PUSH ! loop  es copies ;
 
-\ In the work arena, the nodes reads then the copies from the kth on, those
-\ not yet bound, each a read of the variable it copies; reads if none is left.
-: AND-LATER ( ^plan ^VEC:vector<n> ^VEC:vector<n> n -- ^VEC:vector<n> )
-   {: plan reads:^ copies:^ k:n :}
-   copies VEC:COUNT k = if reads exit then
-   plan WORK-AL 0 [type] n VEC:NEW {: fs:^ :}
-   reads VEC:COUNT 0 ?do reads i VEC:AT @ fs VEC:PUSH ! loop
-   copies VEC:COUNT k ?do copies i VEC:AT @ fs VEC:PUSH ! loop fs ;
-
 \ A grouping reads the WHERE's solutions by its keys and aggregates' arguments,
 \ else the projection does, a copy read after as the variable it copies.
 : NEW-SOLUTION-READS ( ^plan n -- ^solution-reads )
@@ -178,7 +169,7 @@ private
       list plan TOP-CELL!
       state e NODE-K N-ALIAS = if
          e plan PLAN-NODE !
-         plan NULL-PTR r e filters plan reads copies bound AND-LATER ext +ALIAS
+         plan NULL-PTR r e filters reads copies bound ext +ALIAS
          bound copies VEC:COUNT < if
             copies bound VEC:AT @ state e NODE-A@ =
          else false then

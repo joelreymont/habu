@@ -507,11 +507,12 @@ STRUCTURE extension DERIVE addr
       loop
    then out ;
 
-\ Binds ?x of `(e AS ?x)` or BIND(e AS ?x), item it, in r if read after it; one
-\ lateral's columns cannot read each other, so e reading the open one closes it.
-: +ALIAS ( ^plan ^item ^relation n ^VEC:vector<n> ^VEC:vector<n> ^extension
-      -- )
-   {: plan it:^ r:^ e:n filters:^ reads:^ ext:^ :}
+\ Binds ?x of `(e AS ?x)`, read after by reads and the copies from the kth on,
+\ or BIND(e AS ?x), item it, in r if read after it; one lateral's columns
+\ cannot read each other, so e reading the open one closes it.
+: +ALIAS ( ^plan ^item ^relation n ^VEC:vector<n> ^VEC:vector<n>
+      ^VEC:vector<n> n ^extension -- )
+   {: plan it:^ r:^ e:n filters:^ reads:^ copies:^ k:n ext:^ :}
    plan TREE {: state :}
    plan state e NODE-B@ VAR {: var:n :}
    state e NODE-A@ {: value:n :}
@@ -552,7 +553,8 @@ STRUCTURE extension DERIVE addr
    \ named before it would be a lateral the stand alone reads.
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
    plan WORK-AL 1 [type] n VEC:NEW {: own:^ :} value own 0 VEC:AT !
-   grouped if reads else plan it r value BIND-READS then {: fs:^ :}
+   grouped if plan reads copies k AND-LATER else plan it r value BIND-READS then
+   {: fs:^ :}
    plan r own fs NAME-REREAD
    plan r value VALUE-OVER
    volatile builds or 0= ext VOLATILE-PENDING? and if
