@@ -4583,6 +4583,22 @@ HEAVY-SLICE-READ
    s" SELECT ?x ?y (COUNT(?s) AS ?c) WHERE { ?s <urn:w> ?x . ?s <urn:w> ?y } GROUP BY ?x ?x ?y ORDER BY ?x ?y LIMIT 10"
    TYPED-STORE al PAIR-SQL s" SELECT x.* FROM" STR:COUNT-SUB 1 T= ;
 
+\ A DISTINCT groups once where it projects every key of the groups it reads.
+: TEST-DISTINCT-GROUPED ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   s" a DISTINCT over a subquery's groups and keys groups once" T-LABEL
+   s" SELECT DISTINCT ?x ?c WHERE { { SELECT ?x (COUNT(?y) AS ?c) WHERE { ?x <urn:w> ?y } GROUP BY ?x } }"
+   TYPED-STORE al PAIR-SQL s" GROUP BY" STR:COUNT-SUB 1 T=
+   s" a DISTINCT of groups and their keys groups once" T-LABEL
+   s" SELECT DISTINCT ?x (COUNT(?y) AS ?c) WHERE { ?x <urn:w> ?y } GROUP BY ?x"
+   TYPED-STORE al PAIR-SQL s" GROUP BY" STR:COUNT-SUB 1 T=
+   s" a DISTINCT that projects no key groups again" T-LABEL
+   s" SELECT DISTINCT ?c WHERE { { SELECT ?x (COUNT(?y) AS ?c) WHERE { ?x <urn:w> ?y } GROUP BY ?x } }"
+   TYPED-STORE al PAIR-SQL s" GROUP BY" STR:COUNT-SUB 2 T=
+   s" a DISTINCT over groups joined with a pattern groups again" T-LABEL
+   s" SELECT DISTINCT ?x ?c WHERE { { SELECT ?x (COUNT(?y) AS ?c) WHERE { ?x <urn:w> ?y } GROUP BY ?x } ?x <urn:n> ?z }"
+   TYPED-STORE al PAIR-SQL s" GROUP BY" STR:COUNT-SUB 2 T= ;
+
 \ Objects of t.b: a boolean column.
 : BOOLEAN-STORE ( -- str )
    s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}, \"flag\": {\"in\": \"t.flag\", \"out\": \"t.flag_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#boolean\"], \"type\": \"boolean\"}}, \"sources\": [{\"from\": \"t.b\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:b\"}}, \"o\": {\"col\": \"o\", \"shape\": \"flag\"}}]}" ;
@@ -6921,6 +6937,7 @@ HEAVY-SLICE-READ
    [: TEST-ORDERED-BOUND ;] ARENA:WITH
    [: TEST-AFTER-SLICE ;] ARENA:WITH [: TEST-SLICED-SUBQUERY ;] ARENA:WITH
    [: TEST-DOCUMENT-ORDER ;] ARENA:WITH [: TEST-SLICED-ORDER ;] ARENA:WITH
+   [: TEST-DISTINCT-GROUPED ;] ARENA:WITH
    [: TEST-UNION-ARMS ;] ARENA:WITH [: TEST-GRAPH-ARMS ;] ARENA:WITH
    [: TEST-GRAPH-BRANCH-ARMS ;] ARENA:WITH [: TEST-UNION-ONCE ;] ARENA:WITH
    [: TEST-GRAPH-CHAIN ;] ARENA:WITH

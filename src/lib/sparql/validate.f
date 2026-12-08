@@ -636,8 +636,59 @@ STRUCTURE link DERIVE addr FIELD node n FIELD next ^link ;STRUCTURE
       state at NODE-B@
    repeat drop false ;
 
-\ Turns SELECT DISTINCT of variables into GROUP BY of them, which groups a
-\ union branch by branch on native columns, before their terms are built.
+\ Whether each GROUP BY key of query n is a variable, or a `(E AS ?k)`,
+\ whose name the list names holds.
+: KEYS-NAMED? ( ^syntax n n -- bool )
+   {: state query:n names:n :}
+   state query GROUP-BY-NODE {: by:n :}
+   by 0= if true exit then
+   state by NODE-A@ begin dup 0<> while
+      {: list:n :} state list NODE-A@ {: key:n :}
+      state key NODE-K N-ALIAS = if state key NODE-B@ else key then
+      {: name:n :}
+      state name NODE-K N-VAR <> if false exit then
+      state names name PROJECTED-VAR? 0= if false exit then
+      state list NODE-B@
+   repeat drop true ;
+
+\ Whether query n groups, by keys the list names holds, and no trailing
+\ VALUES joins its groups: one solution each, distinct on those names.
+: GROUPS-DISTINCT? ( ^syntax n n -- bool )
+   {: state query:n names:n :}
+   state query QUERY-VALUES@ 0<> if false exit then
+   state query GROUP-BY-NODE 0= state query QUERY-AGGREGATES 0= and if
+      false exit
+   then state query names KEYS-NAMED? ;
+
+\ The one subquery group n holds, in nested groups or not, beside FILTERs
+\ and BINDs alone, which neither repeat a solution; else 0.
+: LONE-SUBQUERY ( ^syntax n -- n )
+   {: state group:n :}
+   0 state group NODE-A@ begin dup 0<> while
+      {: found:n list:n :} state list NODE-A@ {: pattern:n :}
+      state pattern NODE-K {: kind:n :}
+      kind N-FILTER = kind N-BIND = or if found else
+         found 0<> if 0 exit then
+         kind N-SELECT = if pattern else
+            kind N-GROUP = if state pattern RECURSE else 0 then
+         then dup 0= if exit then
+      then state list NODE-B@
+   repeat drop ;
+
+\ Whether query n, without trailing VALUES, groups by keys it projects or,
+\ ungrouped, reads alone one subquery that does and projects its keys.
+: DISTINCT-ALREADY? ( ^syntax n bool -- bool )
+   {: state query:n aggregate:bool :}
+   state query QUERY-NAMES {: names:n :}
+   aggregate if state query names GROUPS-DISTINCT? exit then
+   state query QUERY-VALUES@ 0<> if false exit then
+   state state query NODE-B@ LONE-SUBQUERY {: sub:n :}
+   sub 0= if false exit then
+   state sub state sub QUERY-NAMES GROUPS-DISTINCT? 0= if false exit then
+   state sub names KEYS-NAMED? ;
+
+\ Turns SELECT DISTINCT of variables not already distinct into GROUP BY of
+\ them, grouping a union branch by branch on native columns before terms.
 : DISTINCT-GROUPS ( ^syntax n bool -- )
    {: state query:n aggregate:bool :}
    aggregate state query NODE-K N-SELECT <> or if exit then
@@ -693,6 +744,9 @@ STRUCTURE link DERIVE addr FIELD node n FIELD next ^link ;STRUCTURE
    else names then {: projected :}
    state query grouped projected aggregate QUERY-MODIFIERS
    state query DROP-UNREAD-ORDER
+   state query aggregate DISTINCT-ALREADY? if
+      state query state query NODE-FLAGS@ F-DISTINCT invert and NODE-FLAGS!
+   then
    state query aggregate DISTINCT-GROUPS
    projected ;
 

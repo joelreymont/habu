@@ -402,6 +402,18 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
 : OTHER-STATEMENT ( str str -- )
    [: false SAME-STATEMENT-IN ;] ARENA:WITH ;
 
+: ORDERED-ALIKE-IN ( str str ^ARENA:arena -- )
+   {: q:str r:str a:^ :}
+   s" 1048576" a STORE {: store:^ :}
+   q store a ANSWER-ON nip {: qdoc:^ :}
+   r store a ANSWER-ON nip {: rdoc:^ :}
+   qdoc $ JSON:PARSE a ROWS VEC:COUNT 1 > TTRUE
+   qdoc $ rdoc $ a true SAME? dup TTRUE
+   0= if qdoc $ type cr rdoc $ type cr then ;
+
+\ The two queries answer the same bindings, more than one, in order.
+: ORDERED-ALIKE ( str str -- ) [: ORDERED-ALIKE-IN ;] ARENA:WITH ;
+
 \ The query answers no rows and its statement never names gone.
 : DEAD ( str str -- )
    s" {'head':{'vars':['l']},'results':{'bindings':[]}}" WITHOUT ;
@@ -5021,8 +5033,8 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" SELECT DISTINCT ?o WHERE { ?s t:20 ?o FILTER(?s != t:3) } ORDER BY ?s"
    s" {'head':{'vars':['o']},'results':{'bindings':[{'o':{'type':'uri','value':'urn:test:2'}},{'o':{'type':'uri','value':'urn:test:1'}}]}}"
    ORDERED
-   s" SELECT DISTINCT ?o WHERE { ?s t:20 ?o } GROUP BY ?o ORDER BY COUNT(?s)"
-   s" {'head':{'vars':['o']},'results':{'bindings':[{'o':{'type':'uri','value':'urn:test:2'}},{'o':{'type':'uri','value':'urn:test:1'}}]}}"
+   s" SELECT DISTINCT (STR(?o) AS ?t) WHERE { ?s t:20 ?o } GROUP BY ?o ORDER BY COUNT(?s)"
+   s" {'head':{'vars':['t']},'results':{'bindings':[{'t':{'type':'literal','value':'urn:test:2'}},{'t':{'type':'literal','value':'urn:test:1'}}]}}"
    ORDERED
    \ A volatile key may differ between solutions of one value.
    s" SELECT DISTINCT ?o WHERE { ?s t:20 ?o } ORDER BY RAND() LIMIT 1"
@@ -5050,6 +5062,22 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" EXISTS (" 2
    s" {'head':{'vars':['p']},'results':{'bindings':[{'p':{'type':'uri','value':'urn:test:71'}},{'p':{'type':'uri','value':'urn:test:80'}},{'p':{'type':'uri','value':'urn:test:85'}}]}}"
    TIMES ;
+
+\ A DISTINCT over solutions already distinct answers as its GROUP BY of the
+\ projection does, and so does one that projects no key or joins the groups.
+: GROUPED-DISTINCTS ( -- )
+   s" SELECT DISTINCT ?x ?c WHERE { { SELECT ?x (COUNT(?y) AS ?c) WHERE { ?x ?p ?y } GROUP BY ?x } } ORDER BY DESC(?c) ?x"
+   s" SELECT ?x ?c WHERE { { SELECT ?x (COUNT(?y) AS ?c) WHERE { ?x ?p ?y } GROUP BY ?x } } GROUP BY ?x ?c ORDER BY DESC(?c) ?x"
+   ORDERED-ALIKE
+   s" SELECT DISTINCT ?x (COUNT(?y) AS ?c) WHERE { ?x ?p ?y } GROUP BY ?x ORDER BY DESC(?c) ?x"
+   s" SELECT ?x ?c WHERE { { SELECT ?x (COUNT(?y) AS ?c) WHERE { ?x ?p ?y } GROUP BY ?x } } GROUP BY ?x ?c ORDER BY DESC(?c) ?x"
+   ORDERED-ALIKE
+   s" SELECT DISTINCT ?c WHERE { { SELECT ?x (COUNT(?y) AS ?c) WHERE { ?x ?p ?y } GROUP BY ?x } } ORDER BY ?c"
+   s" SELECT ?c WHERE { { SELECT ?x (COUNT(?y) AS ?c) WHERE { ?x ?p ?y } GROUP BY ?x } } GROUP BY ?c ORDER BY ?c"
+   ORDERED-ALIKE
+   s" SELECT DISTINCT ?x ?c WHERE { { SELECT ?x (COUNT(?y) AS ?c) WHERE { ?x ?p ?y } GROUP BY ?x } ?x ?q ?z } ORDER BY DESC(?c) ?x"
+   s" SELECT ?x ?c WHERE { { SELECT ?x (COUNT(?y) AS ?c) WHERE { ?x ?p ?y } GROUP BY ?x } ?x ?q ?z } GROUP BY ?x ?c ORDER BY DESC(?c) ?x"
+   ORDERED-ALIKE ;
 
 \ COUNT(DISTINCT *) counts the named variables only: the path meets t:1
 \ from t:1 through t:3 and through t:5, and _:b binds t:3 and t:5.
@@ -6196,7 +6224,7 @@ TYPED-VARIABLE DRAWS PROP:config
    SELECTED-FORMS IRI-COLUMNS
    CHOICE-FORMS ROOTED-CHOICES
    BRANCH-GROUPING
-   UNHASHED-GROUPS ONE-SORT ORDERS DISTINCTS
+   UNHASHED-GROUPS ONE-SORT ORDERS DISTINCTS GROUPED-DISTINCTS
    STAR-COUNTS SUBQUERIES
    BINDS GROWTHS SHARES BUILT-ONCE EXISTS-KEYS CHAINS LEVELS UUIDS
    VOLATILE-BINDS VOLATILE-SCANS VOLATILE-EXISTS VOLATILE-JOINS
