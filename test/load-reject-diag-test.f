@@ -660,7 +660,26 @@ undefine include
    s" a dead [char] taking ;] inside a quotation is rejected at its opener" T-LABEL
    BODY$ s" : LRD-DEADQC ( -- [ -- n ] ) [: 1 exit [char] ;] nosuch ;] ;" FS:WRITE-ALL
    BODY$ RUN
-   s" error[E-DEAD-CODE]: `[char]` never runs" s" :1:40" BODY-REJECT-AT ;
+   s" error[E-DEAD-CODE]: `[char]` never runs" s" :1:40" BODY-REJECT-AT
+   s" a dead [type] span holding then is rejected at its opener" T-LABEL
+   BODY$ s" : LRD-DEADTY ( n -- n ) dup 0= if exit [type] box< then nosuch > then ;" FS:WRITE-ALL
+   BODY$ RUN
+   s" error[E-DEAD-CODE]: `[type]` never runs" s" :1:40" BODY-REJECT-AT ;
+
+\ A load drops a declared immediate's operands before the check; a candidate's
+\ raw text keeps them, so a dead call skips them as a live one does.
+: TEST-DEAD-PARSES ( -- )
+   s" a dead parses: call skipping then in a candidate is rejected at the call" T-LABEL
+   BODY$ S\" : LRD-PV ( -- ) parse-name drop parse-name drop ; immediate parses: LRD-PV 2\ns\" LRD-DEADPV ( n -- n ) dup 0= if exit LRD-PV then nosuch then\" CHECK-CANDIDATE! .\n" FS:WRITE-ALL
+   BODY$ RUN
+   ERR$ S\" error[E-DEAD-CODE]: `LRD-PV` never runs" STR:CONTAINS? TTRUE
+   ERR$ s" <input>:1:38" STR:CONTAINS? TTRUE
+   ERR$ s" E-UNDEFINED" STR:CONTAINS? TFALSE
+   OUT$ s" 0" STR:CONTAINS? TTRUE
+   s" a live parses: call skipping then in a candidate is accepted" T-LABEL
+   BODY$ S\" : LRD-PV ( -- ) parse-name drop parse-name drop ; immediate parses: LRD-PV 2\ns\" LRD-LIVEPV ( n -- n ) dup 0= if LRD-PV then nosuch then\" CHECK-CANDIDATE! .\n" FS:WRITE-ALL
+   BODY$ RUN
+   s" -1" ASSERT-OK-OUT ;
 
 \ Loads definition DEF where two used packages both publish FOO.
 : LRD-AMBIG-RUN ( str -- ) {: def:str :}
@@ -1920,6 +1939,7 @@ variable LONG-U
    TEST-SECTION-CLASH
    TEST-CONSTRUCT-WIDE-AT
    TEST-DEAD-PARSE
+   TEST-DEAD-PARSES
    TEST-DEAD-FORM
    HB-TARGET-ARM64? if
       TEST-UNCERTIFIED-MALFORMED

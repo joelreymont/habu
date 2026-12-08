@@ -542,14 +542,19 @@ EXPORT CHECKER-PREFLIGHT:BODY-TOK?
    0 CURSYM !
    OPERANDS-SPENT @ 0 =  n 0 >  and IF n OPERANDS-SKIP THEN ;
 
+\ True when S, bound as TOK-SYM, is an immediate whose declared operands the
+\ body skips, and skips them; a live call and a dead one share it.
+: IMM-SKIP? ( str -- bool ) {: s:str :}
+   s TOK-SYM @ IMM-READS  dup 0 < 0=  data-base EFFECT-CELL + @ 0=  and IF
+      IMM-STEP RES-TRUE EXIT
+   THEN drop RES-FALSE ;
+
 \ The steps of a token no keyword, mode or literal form took, a call's or a
 \ number's; a call's binding is made on the first ask.
 : CALL-STEP ( str ^n -- ) {: s:str rec:^ :}
    TKF TKFU @ >str SPELLED-STEP? IF EXIT THEN
    rec CALL-IMM? IF REJECT-IMMEDIATE THEN
-   s TOK-SYM @ IMM-READS  dup 0 < 0=  data-base EFFECT-CELL + @ 0=  and IF
-      IMM-STEP EXIT
-   THEN drop
+   s IMM-SKIP? IF EXIT THEN
    DCUR @ XE-PD !  RCUR @ XE-PR !          \ the pre-op rows ROW-COMMON needs below
    0 CALL-DEAD !
    TKF TKFU @ >str DO-TOK
@@ -595,15 +600,18 @@ EXPORT CHECKER-PREFLIGHT:BODY-TOK?
 \ target `[']`, `is` or `postpone` takes binds, so the language server finds it.
 : DEAD-OPEN ( -- )
    TKF TKFU @ >str {: t:str :}
+   TOK-SPELL-A @ TOK-SPELL-U @ >str {: s:str :}
    t ESCAPED-STRING-OPENER? IF SKIP-ESCAPED-STRING-PAYLOAD EXIT THEN
    t NORMAL-STRING-OPENER? IF SKIP-STRING-PAYLOAD EXIT THEN
    t PARSE-LIT? IF SKIP-PARSE-LIT-PAYLOAD EXIT THEN
+   t s" [type]" STR:= IF TYPE-LIT-SPAN drop 2drop EXIT THEN
    t BTICK-CAND?  t s" is" STR:= or  t s" postpone" STR:= or IF
       IS-TARGET-TOK? IF IS-TARGET-SYM drop THEN EXIT
    THEN
    t s" {:" STR:= IF DEAD-GROUP DEAD-FORM ! EXIT THEN
    t s" construct" STR:= IF DEAD-CON-FAM DEAD-FORM ! EXIT THEN
-   t s" match" STR:= IF DEAD-MATCH-FAM DEAD-FORM ! THEN ;
+   t s" match" STR:= IF DEAD-MATCH-FAM DEAD-FORM ! EXIT THEN
+   s LOC-NAME? 0= IF s IMM-SKIP? drop THEN ;   \ DEAD-TOK bound S unless a local spells it
 
 EXPORT CHECKER-TAPE:K-UNREACHED
 
