@@ -461,13 +461,13 @@ STRUCTURE keyed DERIVE addr
    bs k VEC:AT BINDING-ALWAYS? ;
 
 \ Appends ` AND ` after any text, then the null test of COUNT's operand
-\ over u; nothing for COUNT(*) or a variable u binds always.
-: +OPERAND-TEST ( ^plan ^rel ^relation n -- )
+\ over u, true where it did; none for COUNT(*) or a variable u binds always.
+: +OPERAND-TEST ( ^plan ^rel ^relation n -- bool )
    {: plan v:^ u:^ call:n :}
-   plan TREE call NODE-FLAGS@ F-STAR and 0<> if exit then
-   plan u call ALWAYS? if exit then
+   plan TREE call NODE-FLAGS@ F-STAR and 0<> if false exit then
+   plan u call ALWAYS? if false exit then
    v s"  AND " +SEP v s" (" +SQL plan v u call +COUNTED
-   v s" ) IS NOT NULL" +SQL ;
+   v s" ) IS NOT NULL" +SQL true ;
 
 \ A rest leaves of one group share and how many; group and digest, the rest's
 \ REL-HASH, find it in the grouping's rests, and rest is its first leaf's,
@@ -502,11 +502,11 @@ STRUCTURE grouping DERIVE addr
    FIELD aggregate ^aggregate  \ NULL-PTR for the WHERE's
    FIELD texts ^texts  \ of the kept firsts and rests
    FIELD own bool  \ no leaf's condition holds a term of the query
+   FIELD tested bool  \ some rest has an operand test, else all are the WHERE's
 ;STRUCTURE
 
-\ The rest in g of a leaf whose branch is b, of transient texts: its clause
-\ after the first condition, then the operand test of g's aggregate, where
-\ it has one.
+\ The rest in g of leaf branch b, of transient texts: its clause after the
+\ first condition, then any operand test of g's aggregate, marking g tested.
 : LEAF-REST ( ^plan ^grouping ^relation -- ^rel )
    {: plan g:^ b:^ :}
    plan WORK-AL NEW-TRANSIENT NEW-REL {: r:^ :}
@@ -515,6 +515,7 @@ STRUCTURE grouping DERIVE addr
    a NULL-PTR <> if
       plan b g GROUPING-COLS @ PRESENTED {: u:^ :}
       plan r u a AGGREGATE-NODE @ +OPERAND-TEST
+      if true g GROUPING-TESTED ! then
    then r ;
 
 \ A grouping in the work arena for n leaves, group 0 made, keeping texts in
@@ -523,7 +524,7 @@ STRUCTURE grouping DERIVE addr
    {: plan cols:^ a:^ n:n tx:^ :}
    plan WORK-AL {: al:^ :} al [type] grouping ALLOC:NEW {: g:^ :}
    cols g GROUPING-COLS ! a g GROUPING-AGGREGATE ! tx g GROUPING-TEXTS !
-   true g GROUPING-OWN !
+   true g GROUPING-OWN ! false g GROUPING-TESTED !
    al 0 [type] group VEC:NEW {: gs:^ :} gs n 1+ VEC:RESERVE
    gs VEC:PUSH drop gs g GROUPING-GROUPS !
    al 0 [type] term VEC:NEW {: ts:^ :} ts n VEC:RESERVE
@@ -635,34 +636,44 @@ STRUCTURE grouping DERIVE addr
    {: v:^ c:^ :} v s" CASE WHEN " +SQL v c +REL v s"  THEN " +SQL ;
 
 \ Appends group y's count per row: its plain count where not 0, then a
-\ CASE per term.
-: +COUNTS ( ^rel ^group -- )
-   {: v:^ y:^ :}
+\ CASE per term, but none where held and y's one term is all it counts.
+: +COUNTS ( ^rel ^group bool -- )
+   {: v:^ y:^ held:bool :}
    y GROUP-PLAIN @ {: m:n :} m 0<> if v m +INT then
-   y GROUP-TERMS @ begin dup NULL-PTR <> while
-      {: t:^ :} m 0<> t y GROUP-TERMS @ <> or if v s"  + " +SQL then
+   y GROUP-TERMS @ {: t0:^ :}
+   held m 0= and if
+      t0 TERM-NEXT @ NULL-PTR = if v t0 TERM-COUNT @ +INT exit then
+   then
+   t0 begin dup NULL-PTR <> while
+      {: t:^ :} m 0<> t t0 <> or if v s"  + " +SQL then
       v t TERM-REST @ +WHEN
       v t TERM-COUNT @ +INT v s"  ELSE 0 END" +SQL
       t TERM-NEXT @
    repeat drop ;
 
-\ Appends group y's count per row, in a CASE of its first condition but
-\ for group 0.
-: +GROUP-SUM ( ^rel ^group -- )
-   {: v:^ y:^ :}
-   y GROUP-FIRST @ NULL-PTR = if v y +COUNTS exit then
+\ Appends group y's count per row, in a CASE of its first condition where
+\ it has one and another group has leaves too.
+: +GROUP-SUM ( ^rel ^group bool bool -- )
+   {: v:^ y:^ lone:bool held:bool :}
+   y GROUP-FIRST @ NULL-PTR = lone or if v y held +COUNTS exit then
    v y s" CASE WHEN " s"  THEN " +GROUP-FIRST
-   v y +COUNTS v s"  ELSE 0 END" +SQL ;
+   v y held +COUNTS v s"  ELSE 0 END" +SQL ;
 
-\ `sum(...)` of the counts per row of g's groups with a leaf; `sum(0)`
-\ for none.
+\ The number of gs's groups with a leaf, the same in each grouping of one
+\ scan's leaves, as groups go by first condition alone.
+: LEAFY ( ^VEC:vector<group> -- n )
+   {: gs:^ :} 0 gs VEC:COUNT 0 ?do gs i VEC:AT LEAVES? if 1+ then loop ;
+
+\ `sum(...)` of the counts per row of g's groups with a leaf, `sum(0)` for
+\ none, retesting no first or term of a lone group the scan's WHERE holds.
 : SUMMED-SQL ( ^plan ^grouping -- ^rel )
    {: plan g:^ :}
    plan NEW-SQL {: v:^ :} v s" sum(" +SQL
-   g GROUPING-GROUPS @ {: gs:^ :}
+   g GROUPING-GROUPS @ {: gs:^ :} gs LEAFY 1 = {: lone:bool :}
+   lone g GROUPING-TESTED @ 0= and {: held:bool :}
    false gs VEC:COUNT 0 ?do
       gs i VEC:AT {: y:^ :}
-      y LEAVES? if if v s"  + " +SQL then v y +GROUP-SUM true then
+      y LEAVES? if if v s"  + " +SQL then v y lone held +GROUP-SUM true then
    loop 0= if v s" 0" +SQL then v s" )" +SQL v ;
 
 : STAR? ( ^plan ^aggregate -- bool )

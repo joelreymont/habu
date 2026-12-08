@@ -1403,7 +1403,7 @@ HEAVY-SLICE-READ
    s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}}, \"sources\": [{\"rows\": {\"from\": \"t.r\", \"where\": \"c1\", \"scope\": \"d1\"}, \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"notnull\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:a\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"notnull\": true}}, {\"rows\": {\"from\": \"t.r\", \"where\": \"c1\", \"scope\": \"d1\"}, \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"notnull\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:b\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"notnull\": true}}, {\"rows\": {\"from\": \"t.r\", \"where\": \"c1\", \"scope\": \"d2\"}, \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"notnull\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:c\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}]}" ;
 
 \ A count over sources whose conditions start alike tests that condition
-\ once in the WHERE and once in the sum per row, the rest of each under it.
+\ once, in the WHERE, and the rest of each in the sum per row.
 : TEST-ONE-WHERE ( ^ARENA:arena ^VEC:vector<u8> -- )
    {: arena:^ sql:^ :}
    s" one where scan" T-LABEL
@@ -1411,15 +1411,15 @@ HEAVY-SLICE-READ
    s" SELECT (COUNT(*) AS ?n) WHERE { ?s ?p ?o }" store sql
    HEAVY-COMPILE drop TTRUE
    sql VEC:BYTES {: text:str :}
-   text s" u.c1" STR:COUNT-SUB 2 T=
-   text s" CASE WHEN u.c1 THEN CASE WHEN u.d1 THEN 2 ELSE 0 END + "
-   STR:COUNT-SUB 1 T=
+   text s" u.c1" STR:COUNT-SUB 1 T=
+   text s" sum(CASE WHEN u.d1 THEN 2 ELSE 0 END + " STR:COUNT-SUB 1 T=
+   text s" WHERE (u.c1 AND (u.d1 OR " STR:COUNT-SUB 1 T=
    text s" FILTER" STR:COUNT-SUB 0 T=
    s" SELECT ?s (COUNT(*) AS ?n) WHERE { ?s ?p <urn:k> } GROUP BY ?s"
    store sql HEAVY-COMPILE drop TTRUE
    sql VEC:BYTES {: rest:str :}
-   rest s" CASE WHEN u.c1 THEN CASE WHEN u.d1 AND u.o = t.id("
-   STR:COUNT-SUB 1 T=
+   rest s" u.c1" STR:COUNT-SUB 1 T=
+   rest s" sum(CASE WHEN u.d1 AND u.o = t.id(" STR:COUNT-SUB 1 T=
    rest s" WHERE (u.c1 AND (u.d1 AND u.o = t.id(" STR:COUNT-SUB 1 T= ;
 
 \ A count of a variable adds the sources that bind it always to a plain
@@ -1431,8 +1431,7 @@ HEAVY-SLICE-READ
    s" SELECT (COUNT(?x) AS ?n) WHERE { { ?s ?p ?x } UNION { ?s ?q ?o } }"
    store sql HEAVY-COMPILE drop TTRUE
    sql VEC:BYTES {: text:str :}
-   text s" CASE WHEN u.c1 THEN CASE WHEN u.d1 THEN 2 ELSE 0 END + "
-   STR:COUNT-SUB 1 T=
+   text s" sum(CASE WHEN u.d1 THEN 2 ELSE 0 END + " STR:COUNT-SUB 1 T=
    text s" (t.id(NULL::jsonb)) IS NOT NULL THEN 2 " STR:COUNT-SUB 1 T=
    s" SELECT (COUNT(STR(?o)) AS ?n) WHERE { ?s ?p ?o }"
    store sql HEAVY-COMPILE drop TTRUE
@@ -1443,8 +1442,8 @@ HEAVY-SLICE-READ
 : ONE-FROM-ROWS-STORE ( -- str )
    s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}}, \"sources\": [{\"rows\": {\"from\": \"t.r\", \"where\": \"c1\"}, \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"notnull\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:a\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"notnull\": true}}, {\"rows\": {\"from\": \"t.r\", \"where\": \"c1\"}, \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"notnull\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:b\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"notnull\": true}}]}" ;
 
-\ A count over sources of one `rows` FROM item scans it once: no other
-\ FROM item gives its F, so reading F saves no read.
+\ A count over one `rows` FROM item scans it once, F inline as no other item
+\ gives it; its sum tests per row only what the WHERE does not hold.
 : TEST-ONE-FROM-ROWS ( ^ARENA:arena ^VEC:vector<u8> -- )
    {: arena:^ sql:^ :}
    s" one from rows scan" T-LABEL
@@ -1453,7 +1452,18 @@ HEAVY-SLICE-READ
    HEAVY-COMPILE drop TTRUE
    sql VEC:BYTES {: text:str :}
    text s" (SELECT * FROM t.r AS u WHERE u.c1) AS u" STR:COUNT-SUB 1 T=
-   text s" t.r AS u" STR:COUNT-SUB 1 T= ;
+   text s" t.r AS u" STR:COUNT-SUB 1 T=
+   s" SELECT (COUNT(*) AS ?n) WHERE { <urn:k> ?p <urn:k> }" store sql
+   HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES {: keyed:str :}
+   keyed s" sum(2) AS a0 " STR:COUNT-SUB 1 T=
+   keyed s" WHERE (u.s = t.id($2) AND (u.o = t.id($2)))" STR:COUNT-SUB 1 T=
+   keyed s" CASE" STR:COUNT-SUB 0 T=
+   s" SELECT (COUNT(STR(?o)) AS ?n) WHERE { ?s ?p ?o }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES
+   s" sum(CASE WHEN (sparql.str(t.term(u.o))) IS NOT NULL THEN 2 ELSE 0 END)"
+   STR:COUNT-SUB 1 T= ;
 
 \ Keys read from one column under shapes of two roots never share a scan.
 : TEST-ROOT-SCANS ( ^scoped ^VEC:vector<u8> -- )

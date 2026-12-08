@@ -1357,6 +1357,25 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    {: w:str :}
    q w s" " 1 ROW-JOIN  q w s"  AS n" 2 ROW-JOIN ;
 
+\ The store's label and type sources of node, each `rows` of one F where ok,
+\ of scope d1 or d2: the nodes and a row of subject 6 whose `ok` is false.
+: SCOPED-NODE-STORE ( ^ARENA:arena -- ^texts )
+   {: a:^ :}
+   s" select jsonb_set(s,'{sources}',(select jsonb_agg((e-'from')||jsonb_build_object('rows',jsonb_build_object('from','(SELECT *, true AS ok, true AS d1, true AS d2 FROM sparql_test.node UNION ALL VALUES (6,''Ghost'',1,false,true,true))','where','ok','scope','d'||i)) order by i) from jsonb_path_query(s,'$.sources[0 to 1]') with ordinality x(e,i)))::text from sparql_test.store($1::bigint) s"
+   s" 1048576" a KEYED-STORE ;
+
+: SCOPED-COUNT-IN ( ^ARENA:arena -- )
+   {: a:^ :}
+   s" SELECT (COUNT(*) AS ?n) WHERE { ?s ?p ?o }" a SCOPED-NODE-STORE
+   a ANSWER-ON {: sql:^ doc:^ :}
+   sql $ s" u.ok" STR:COUNT-SUB 1 T=
+   doc $ s" {'head':{'vars':['n']},'results':{'bindings':[{'n':{'type':'literal','value':'21','datatype':'http://www.w3.org/2001/XMLSchema#integer'}}]}}"
+   a UNQUOTE $ a false SAME? TTRUE ;
+
+\ A count over SCOPED-NODE-STORE scans its F once and tests `ok` once, in
+\ the WHERE: the 12 labels and 9 kinds of the nodes, the false row unseen.
+: SCOPED-COUNT ( -- ) [: SCOPED-COUNT-IN ;] ARENA:WITH ;
+
 \ Two triples of one constant subject, each its own FROM item of the mark
 \ source, share one EXISTS, which drops the row outside the scope.
 : ONE-EXISTS ( -- )
@@ -6410,7 +6429,7 @@ TYPED-VARIABLE DRAWS PROP:config
    STRING-KEYS FIXED-KEYS UNMATCHED-KEYS PLAIN-CONDITIONS KEY-GROUPS TWO-LOOKUPS
    MISSING-ROWS
    SCOPE-READS SCOPE-JOINS SCOPE-TERMS
-   ROWS-READS CALL-STRINGS DOLLAR-CALLS ROWS-KEYED ROW-JOINS ONE-EXISTS TYPED-COLUMNS DRIVEN JOINS
+   ROWS-READS CALL-STRINGS DOLLAR-CALLS ROWS-KEYED ROW-JOINS SCOPED-COUNT ONE-EXISTS TYPED-COLUMNS DRIVEN JOINS
    NULL-TESTS PRESENT-TESTS SHARED-ROWS MET-AGAIN COPIED-ONCE SUBJECT-ROWS FILTERS FILTER-EQUALITIES DECIDED-EQUALS DECIDED-INS
    DECIDED-SAMETERMS DECIDED-KINDS DECIDED-STRS DECIDED-STARTS DECIDED-ENDS
    DECIDED-CONTAINS DECIDED-LOGIC ID-KINDS TEXT-KINDS NUMBER-KINDS
