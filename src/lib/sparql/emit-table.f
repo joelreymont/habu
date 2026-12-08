@@ -1238,10 +1238,15 @@ STRUCTURE chain DERIVE addr
 \ Whether a layer of the substitution binds the variable of one of cols.
 : OUTER-BINDS? ( ^plan ^VEC:vector<binding> -- bool )
    {: plan cols:^ :}
-   plan PLAN-OUTER @ begin dup NULL-PTR <> while
-      dup LAYER-BINDINGS @ cols HOLDS-ANY? if drop true exit then
-      LAYER-UNDER @
-   repeat drop false ;
+   plan PLAN-OUTER @ begin
+      MATCH nullable
+         none OF NULLABLE:NONE false ENDOF
+         some OF {: l:^ :}
+            l LAYER-BINDINGS @ cols HOLDS-ANY? if true exit then
+            l LAYER-UNDER @ true
+         ENDOF
+      ;MATCH
+   while repeat drop false ;
 
 \ The derived table's rows whose columns meet the substitution; t itself
 \ where the substitution binds no column's variable, so +OUTER meets none.

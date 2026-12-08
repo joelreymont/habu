@@ -145,10 +145,10 @@ STRUCTURE extension DERIVE addr
 \ substitution to v, its scope as long-lived as v's texts.
 : +EXPRESSION ( ^plan ^rel ^relation n -- )
    {: plan v:^ r:^ e:n :}
-   plan PLAN-SCOPE @ {: outer:^ :}
+   plan PLAN-SCOPE @ {: outer :}
    plan PLAN-OUT @ {: out:^ :}
    v REL-TEXTS @ TEXTS-AL @ {: al:^ :}
-   al plan r RELATION-BINDINGS @ SEEN plan PLAN-SCOPE !
+   al plan r RELATION-BINDINGS @ SEEN NULLABLE:SOME plan PLAN-SCOPE !
    v plan PLAN-OUT ! plan e SQL-EXPRESSION
    outer plan PLAN-SCOPE ! out plan PLAN-OUT ! ;
 
@@ -240,8 +240,8 @@ STRUCTURE extension DERIVE addr
 \ In the work arena, as its scope is: mark before the call, cut once read.
 : VALUE-OVER ( ^plan ^relation n -- ^binding )
    {: plan r:^ e:n :}
-   plan PLAN-SCOPE @ {: outer:^ :}
-   plan WORK-AL plan r RELATION-BINDINGS @ SEEN plan PLAN-SCOPE !
+   plan PLAN-SCOPE @ {: outer :}
+   plan WORK-AL plan r RELATION-BINDINGS @ SEEN NULLABLE:SOME plan PLAN-SCOPE !
    plan WORK-AL [type] binding ALLOC:NEW {: b:^ :}
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
    plan e FORM-OF {: f:^ :} work ARENA:MARK {: m1:n :}
@@ -260,8 +260,8 @@ STRUCTURE extension DERIVE addr
       state e NODE-K N-CALL <> if NULLABLE:NONE exit then
       state e OP-IF OP? 0= if NULLABLE:NONE exit then
    then
-   plan PLAN-SCOPE @ {: outer:^ :}
-   plan WORK-AL plan r RELATION-BINDINGS @ SEEN plan PLAN-SCOPE !
+   plan PLAN-SCOPE @ {: outer :}
+   plan WORK-AL plan r RELATION-BINDINGS @ SEEN NULLABLE:SOME plan PLAN-SCOPE !
    plan e plan e FORM-OF RESOLVED nip nip {: o :}
    outer plan PLAN-SCOPE !
    o MATCH nullable
@@ -302,7 +302,7 @@ STRUCTURE extension DERIVE addr
    plan WORK-ARENA {: work:^ :}
    work ARENA:MARK {: mark:n :}
    plan it ITEM-NEEDED
-   plan var LIVE? plan plan PLAN-OUTER @ var BOUND-IN NULL-PTR <> or
+   plan var LIVE? plan plan PLAN-OUTER @ var BOUND-IN NULLABLE:SOME? or
    {: kept:bool :}
    work mark ARENA:CUT kept ;
 
@@ -474,7 +474,7 @@ STRUCTURE extension DERIVE addr
       r RELATION-BINDINGS @ var o o BINDING-SQL @ BIND-VALUE
       plan ext EXTENSION-VOLATILE @ var +INDEX ext EXTENSION-VOLATILE !
       ext VOLATILE-BOUND
-      plan plan PLAN-OUTER @ var LOOKUP NULL-PTR <> if
+      plan plan PLAN-OUTER @ var LOOKUP NULLABLE:SOME? if
          plan r ext grouped CLOSE-VOLATILE
       then
    else builds plan o WIDE? or if

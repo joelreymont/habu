@@ -350,7 +350,7 @@ private
    plan rec 1 RECORD-SLOT SLOT-KIND drop 0< 0= if false exit then
    plan rec 2 RECORD-SLOT {: sl:^ :}
    sl SLOT-KIND drop 0< if false exit then
-   sl KEY-OF NULL-PTR =  sl SLOT-GUARD @ STR:LEN 0<>  or ;
+   sl SLOT-KEY @ NULLABLE:SOME? 0=  sl SLOT-GUARD @ STR:LEN 0<>  or ;
 
 \ Whether the reader's triple has a constant predicate and a variable object
 \ the outer layers do not bind, and its one record is OBJECT-SLOT?.
@@ -361,7 +361,7 @@ private
    rd READER-RECS @ {: recs:^ :}
    recs LEN 1 <> if false exit then
    plan recs 0 VEC:AT @ OBJECT-SLOT? 0= if false exit then
-   plan plan PLAN-OUTER @ plan rd 2 READER-PART VAR BOUND-IN NULL-PTR = ;
+   plan plan PLAN-OUTER @ plan rd 2 READER-PART VAR BOUND-IN NULLABLE:SOME? 0= ;
 
 \ Binds the reader's object, maybe, to its column of r's row under the alias.
 : +ROW-OBJECT ( ^plan ^reader ^relation str -- )
@@ -432,7 +432,7 @@ private
       scope o BINDING-VAR @ FIND-VAR {: k:n :}
       k -1 > if
          scope k VEC:AT BINDING-ALWAYS? o BINDING-ALWAYS? and
-         plan plan PLAN-OUTER @ o BINDING-VAR @ BOUND-IN NULL-PTR = and
+         plan plan PLAN-OUTER @ o BINDING-VAR @ BOUND-IN NULLABLE:SOME? 0= and
          if drop 2 unloop exit then drop 1
       then
    loop ;
@@ -450,13 +450,14 @@ private
    plan NEW-SQL {: any:^ :}
    occs VEC:COUNT 0 ?do
       occs i VEC:AT {: o:^ :}
-      plan plan PLAN-OUTER @ o BINDING-VAR @ LOOKUP {: u:^ :}
+      plan plan PLAN-OUTER @ o BINDING-VAR @ LOOKUP {: u :}
       scope o BINDING-VAR @ FIND-VAR {: k:n :}
       k -1 > if
          plan NEW-SQL {: both:^ :}
-         u NULL-PTR <> if
-            both u +BINDING both s"  IS NULL" +SQL
-         then
+         u MATCH nullable
+            none OF ENDOF
+            some OF {: ub:^ :} both ub +BINDING both s"  IS NULL" +SQL ENDOF
+         ;MATCH
          both scope k VEC:AT +NOT-NULL both o +NOT-NULL
          any s"  OR " +SEP any s" (" +SQL
          any both +REL any s" )" +SQL
@@ -952,9 +953,12 @@ ENUM fold-on unlinked end ;ENUM
    plan PLAN-BOUND @ {: bound:^ :}
    bound 0 VEC:RESIZE
    bound plan PLAN-VARIABLES @ VEC:COUNT VEC:RESIZE
-   plan PLAN-OUTER @ begin dup NULL-PTR <> while
-      dup LAYER-BINDINGS @ bound +ALWAYS LAYER-UNDER @
-   repeat drop
+   plan PLAN-OUTER @ begin
+      MATCH nullable
+         none OF NULLABLE:NONE false ENDOF
+         some OF dup LAYER-BINDINGS @ bound +ALWAYS LAYER-UNDER @ true ENDOF
+      ;MATCH
+   while repeat drop
    r RELATION-BINDINGS @ bound +ALWAYS bound ;
 
 : GIVEN-END? ( ^plan ^item -- bool )
@@ -1224,10 +1228,7 @@ STRUCTURE unshared DERIVE addr FIELD var n FIELD terms ^n ;STRUCTURE
    bs k VEC:AT {: b:^ :}
    b BINDING-SHAPE @ -1 > if b else NULL-PTR then ;
 
-: KEY-GROUPS? ( ^binding -- bool )
-   BINDING-KEY@ {: k:^ :}
-   k NULL-PTR = if false exit then
-   k KEY-FROM @ STR:LEN 0<> ;
+: KEY-GROUPS? ( ^binding -- bool ) BINDING-KEY@ LOOKUP-OF NULLABLE:SOME? ;
 
 \ Whether r binds var natively by a key with a `lookup`.
 : LOOKUP-VAR? ( ^relation n -- bool )
@@ -1785,14 +1786,14 @@ STRUCTURE unshared DERIVE addr FIELD var n FIELD terms ^n ;STRUCTURE
 : NAME-SUBSTITUTED ( ^plan ^relation ^VEC:vector<n> -- )
    {: plan r:^ fs:^ :}
    r RELATION-BINDINGS @ {: bs:^ :}
-   plan AL plan bs SEEN {: seen:^ :}
    plan AL 0 [type] ^binding VEC:NEW {: ms:^ :}
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
    plan NEW-MARKS plan fs +FILTER-READS
    bs VEC:COUNT 0 ?do
       bs i VEC:AT {: o:^ :} o BINDING-VAR @ {: var:n :}
       bs var FIND-VAR i = o BINDING-ALWAYS? 0= and plan var LIVE? and if
-         plan seen var LOOKUP {: m:^ :}
+         plan plan plan PLAN-OUTER @ var LOOKUP bs i var true LAYER-BINDING
+         {: m:^ :}
          m o <> m BINDING-MERGED? and if m ms VEC:PUSH ! then
       then
    loop work mark ARENA:CUT
@@ -1803,7 +1804,7 @@ STRUCTURE unshared DERIVE addr FIELD var n FIELD terms ^n ;STRUCTURE
 : EXISTS+ ( ^plan n -- )
    {: plan call:n :}
    plan PLAN-OUT @ {: out:^ :}
-   plan PLAN-OUTER @ {: outer:^ :}
+   plan PLAN-OUTER @ {: outer :}
    plan PLAN-REGION @ {: enclosing:^ :}
    plan TREE call NODE-A@ {: group:n :}
    plan TREE group FILTER-CALLS-EXISTS? {: copy:bool :}

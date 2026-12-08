@@ -110,11 +110,11 @@ STRUCTURE binding DERIVE addr
 ;STRUCTURE
 ;MUTUAL
 
-\ A scope's layer of bindings over the one under it, NULL-PTR outermost; no
+\ A scope's layer of bindings over the one under it, none outermost; no
 \ layer changes under another.
 STRUCTURE layer DERIVE addr
    FIELD bindings ^VEC:vector<binding>
-   FIELD under ^layer
+   FIELD under nullable<layer>
 ;STRUCTURE
 
 \ A variable's maybe bindings merged by a lookup: the COALESCE's left and
@@ -658,8 +658,8 @@ STRUCTURE plan DERIVE addr
    \ The test node a condition's root reaches through `&&` and `||` alone, 0
    \ outside a condition.
    FIELD condition n
-   FIELD scope ^layer
-   FIELD outer ^layer  \ the substitution, NULL-PTR outside EXISTS
+   FIELD scope nullable<layer>
+   FIELD outer nullable<layer>  \ the substitution, none outside EXISTS
    \ An alias of the solution a volatile EXISTS is tested over, set while its
    \ test or value is written; empty outside.
    FIELD row str

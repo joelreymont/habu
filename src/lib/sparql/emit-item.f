@@ -840,9 +840,10 @@ STRUCTURE leaf DERIVE addr
             state e NODE-K N-CALL <> if true unloop exit then
             state e OP-IF OP? 0= if true unloop exit then
          then
-         plan PLAN-SCOPE @ {: outer:^ :}
+         plan PLAN-SCOPE @ {: outer :}
          plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
-         plan WORK-AL plan r RELATION-BINDINGS @ SEEN plan PLAN-SCOPE !
+         plan WORK-AL plan r RELATION-BINDINGS @ SEEN NULLABLE:SOME
+         plan PLAN-SCOPE !
          plan e plan e FORM-OF RESOLVED nip {: v:n o :}
          outer plan PLAN-SCOPE ! work mark ARENA:CUT
          o MATCH nullable
@@ -1070,15 +1071,19 @@ STRUCTURE leaf DERIVE addr
 : -SUBSTITUTED ( ^plan -- )
    {: plan :}
    plan PLAN-MARKS @ MARKS-NAMES @ {: names:^ :}
-   plan PLAN-OUTER @ begin dup NULL-PTR <> while
-      {: l:^ :} l LAYER-BINDINGS @ {: bs:^ :}
-      bs VEC:COUNT 0 ?do
-         bs i VEC:AT BINDING-VAR @ {: var:n :}
-         plan var SUBSTITUTED? plan var BLANK-VAR? 0= and
-         plan PLAN-VARIABLES @ var VEC:AT NAME-FRAME @ plan PLAN-FRAME @ = and
-         if 0 names plan var NAME-NUMBER + c! then
-      loop l LAYER-UNDER @
-   repeat drop ;
+   plan PLAN-OUTER @ begin
+      MATCH nullable
+         none OF NULLABLE:NONE false ENDOF
+         some OF {: l:^ :} l LAYER-BINDINGS @ {: bs:^ :}
+            bs VEC:COUNT 0 ?do
+               bs i VEC:AT BINDING-VAR @ {: var:n :}
+               plan var SUBSTITUTED? plan var BLANK-VAR? 0= and
+               plan PLAN-VARIABLES @ var VEC:AT NAME-FRAME @ plan PLAN-FRAME @ =
+               and if 0 names plan var NAME-NUMBER + c! then
+            loop l LAYER-UNDER @ true
+         ENDOF
+      ;MATCH
+   while repeat drop ;
 
 \ Whether the MINUS's group binds a name the items before it bind and the
 \ substitution does not; a MINUS that shares none removes nothing.

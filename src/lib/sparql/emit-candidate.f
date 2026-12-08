@@ -240,8 +240,10 @@ private
 \ term t cannot hold.
 : CLASHES? ( ^plan n n str -- bool )
    {: plan var:n y:n t:str :}
-   plan plan PLAN-OUTER @ var BOUND-IN {: o:^ :}
-   o NULL-PTR = if false exit then
+   plan plan PLAN-OUTER @ var BOUND-IN MATCH nullable
+      none OF false exit ENDOF
+      some OF ENDOF
+   ;MATCH {: o:^ :}
    o BINDING-ALWAYS?
    plan o BINDING-SHAPE @ o BINDING-TERM @ y t KINDS-COMPATIBLE? 0= and ;
 

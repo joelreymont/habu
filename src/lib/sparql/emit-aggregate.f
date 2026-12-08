@@ -216,16 +216,16 @@ private
 : SHAPE-OVER ( ^plan ^relation n -- n )
    {: plan r:^ e:n :}
    plan TREE e VARIABLE? if plan r e VAR-SHAPE exit then
-   plan PLAN-SCOPE @ {: outer:^ :}
-   plan AL plan r RELATION-BINDINGS @ SEEN plan PLAN-SCOPE !
+   plan PLAN-SCOPE @ {: outer :}
+   plan AL plan r RELATION-BINDINGS @ SEEN NULLABLE:SOME plan PLAN-SCOPE !
    plan e FORM-SHAPE-OF outer plan PLAN-SCOPE ! ;
 
 : +VALUE-OVER ( ^plan ^rel ^relation n -- )
    {: plan v:^ r:^ e:n :}
    plan TREE e VARIABLE? if v plan r e VAR-BINDING +BINDING exit then
-   plan PLAN-SCOPE @ {: outer:^ :}
+   plan PLAN-SCOPE @ {: outer :}
    v REL-TEXTS @ TEXTS-AL @ plan r RELATION-BINDINGS @ SEEN
-   plan PLAN-SCOPE ! plan v e +VALUE-OF outer plan PLAN-SCOPE ! ;
+   NULLABLE:SOME plan PLAN-SCOPE ! plan v e +VALUE-OF outer plan PLAN-SCOPE ! ;
 
 : FORM-OVER ( ^plan ^relation n -- n )
    {: plan r:^ e:n :}
@@ -257,9 +257,9 @@ private
 : SPREAD-OVER ( ^plan ^rel ^relation n -- ^spread )
    {: plan v:^ r:^ e:n :}
    plan TREE e VARIABLE? if plan r e VAR-SPREAD exit then
-   plan PLAN-SCOPE @ {: outer:^ :}
+   plan PLAN-SCOPE @ {: outer :}
    v REL-TEXTS @ TEXTS-AL @ plan r RELATION-BINDINGS @ SEEN
-   plan PLAN-SCOPE !
+   NULLABLE:SOME plan PLAN-SCOPE !
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
    plan e FORM-OF {: f:^ :}
    f FORM-ROOTS @ NULLABLE:SOME? if

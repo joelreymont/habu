@@ -141,36 +141,42 @@ private
 : RESOLVED ( ^plan n ^form -- n ^form nullable<binding> )
    {: plan e:n f:^ :} plan TREE {: state :}
    state e VARIABLE? if
-      plan plan PLAN-SCOPE @ plan e VAR LOOKUP {: b:^ :}
-      b NULL-PTR <> if e f b NULLABLE:SOME exit then
+      plan plan PLAN-SCOPE @ plan e VAR LOOKUP {: b :}
+      b NULLABLE:SOME? if e f b exit then
    then
    f FORM-CHOSEN @ {: k:n :}
    k 0= if e f NULLABLE:NONE exit then
    plan state e k ARGUMENT@ f k ARG-FORM RECURSE ;
 
-\ The native binding of a variable, or of the one a settled IF chooses, else
-\ NULL-PTR; looked up after the IF's forms are cut, so no cut frees a join.
-: NATIVE-VAR ( ^plan n -- ^binding )
+\ The native binding of a variable, or of the one a settled IF chooses;
+\ looked up after the IF's forms are cut, so no cut frees a join.
+: NATIVE-VAR ( ^plan n -- nullable<binding> )
    {: plan e:n :} plan TREE {: state :}
    state e NODE-K N-CALL = if
-      state e OP-IF OP? 0= if NULL-PTR exit then
+      state e OP-IF OP? 0= if NULLABLE:NONE exit then
       plan WORK-ARENA {: work:^ :} work ARENA:MARK {: m0:n :}
       plan e plan e FORM-OF RESOLVED 2drop work m0 ARENA:CUT {: v:n :}
-      state v NODE-K N-CALL = if NULL-PTR exit then
+      state v NODE-K N-CALL = if NULLABLE:NONE exit then
       plan v RECURSE exit
    then
-   state e NODE-K N-VAR <> if NULL-PTR exit then
-   plan plan PLAN-SCOPE @ plan e VAR LOOKUP {: b:^ :}
-   b NULL-PTR = if b exit then
-   b BINDING-SHAPE @ 0< if NULL-PTR else b then ;
+   state e NODE-K N-VAR <> if NULLABLE:NONE exit then
+   plan plan PLAN-SCOPE @ plan e VAR LOOKUP MATCH nullable
+      none OF NULLABLE:NONE ENDOF
+      some OF
+         dup BINDING-SHAPE @ 0< if drop NULLABLE:NONE else NULLABLE:SOME then
+      ENDOF
+   ;MATCH ;
 
-\ The expression's NATIVE-VAR binding where its shape is boolean, else
-\ NULL-PTR.
-: BOOLEAN-VAR ( ^plan n -- ^binding )
+\ The expression's NATIVE-VAR binding where its shape is boolean.
+: BOOLEAN-VAR ( ^plan n -- nullable<binding> )
    {: plan node:n :}
-   plan node NATIVE-VAR {: b:^ :}
-   b NULL-PTR = if b exit then
-   plan b BINDING-SHAPE @ BOOLEANS? if b else NULL-PTR then ;
+   plan node NATIVE-VAR MATCH nullable
+      none OF NULLABLE:NONE ENDOF
+      some OF {: b:^ :}
+         plan b BINDING-SHAPE @ BOOLEANS?
+         if b NULLABLE:SOME else NULLABLE:NONE then
+      ENDOF
+   ;MATCH ;
 
 \ The classes of a comparison's operands that compare natively.
 1 constant NUMERIC
@@ -329,23 +335,26 @@ private
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
    plan e plan e FORM-OF IN-CLASS work mark ARENA:CUT ;
 
-\ Operand e's native binding where its shape holds IRIs alone, else
-\ NULL-PTR.
-: IRI-VAR ( ^plan n -- ^binding )
+\ Operand e's native binding where its shape holds IRIs alone.
+: IRI-VAR ( ^plan n -- nullable<binding> )
    {: plan e:n :}
-   plan e NATIVE-VAR {: b:^ :}
-   b NULL-PTR = if b exit then
-   plan b BINDING-SHAPE @ IRIS? if b else NULL-PTR then ;
+   plan e NATIVE-VAR MATCH nullable
+      none OF NULLABLE:NONE ENDOF
+      some OF {: b:^ :}
+         plan b BINDING-SHAPE @ IRIS?
+         if b NULLABLE:SOME else NULLABLE:NONE then
+      ENDOF
+   ;MATCH ;
 
 \ Of operands a and b, an IRI-VAR one and an IRI the other, either
-\ way round: its binding and the IRI; NULL-PTR 0 for any other.
-: IRI-PAIR ( ^plan n n -- ^binding n )
+\ way round: its binding and the IRI; none and 0 for any other.
+: IRI-PAIR ( ^plan n n -- nullable<binding> n )
    {: plan a:n b:n :} plan TREE {: state :}
-   plan a IRI-VAR {: ka:^ :}
-   ka NULL-PTR <> state b NODE-K N-IRI = and if ka b exit then
-   plan b IRI-VAR {: kb:^ :}
-   kb NULL-PTR <> state a NODE-K N-IRI = and if kb a exit then
-   NULL-PTR 0 ;
+   plan a IRI-VAR {: ka :}
+   ka NULLABLE:SOME? state b NODE-K N-IRI = and if ka b exit then
+   plan b IRI-VAR {: kb :}
+   kb NULLABLE:SOME? state a NODE-K N-IRI = and if kb a exit then
+   NULLABLE:NONE 0 ;
 
 : IRI-LIST? ( ^syntax n -- bool )
    {: state e:n :}
@@ -357,9 +366,9 @@ private
       state each NODE-B@
    repeat drop true ;
 
-: IRI-IN-VAR ( ^plan n -- ^binding )
+: IRI-IN-VAR ( ^plan n -- nullable<binding> )
    {: plan e:n :} plan TREE {: state :}
-   state e IRI-LIST? 0= if NULL-PTR exit then
+   state e IRI-LIST? 0= if NULLABLE:NONE exit then
    plan state e NODE-A@ IRI-VAR ;
 
 \ Appends `f(` the term node's value `,` its datatype `)`: SQL reader f
@@ -400,11 +409,11 @@ private
 : +STRICT-ON ( ^plan ^clause ^rel ^binding -- )
    BINDING-SQL @ NULLABLE:SOME NULLABLE:NONE +STRICT ;
 
-\ Appends the key match of native binding k with constant c, which its
-\ key fits: the store makes it the same as k = c.
-: +KEY-TERM ( ^plan ^rel ^binding n -- )
-   {: plan v:^ k:^ c:n :}
-   plan c k BINDING-KEY@ k BINDING-ALIAS @ v +KEY-MATCH drop ;
+\ Appends the key match of native binding k with constant c, which k's key
+\ fits: the store makes it the same as k = c.
+: +KEY-TERM ( ^plan ^rel ^binding ^key n -- )
+   {: plan v:^ k:^ key:^ c:n :}
+   plan c key k BINDING-ALIAS @ v +KEY-MATCH drop ;
 
 \ Appends that native binding k, which no key fits, is constant c: k = c in
 \ k's type or k = in(c) where held, else `false`.
@@ -467,12 +476,19 @@ private
 : +FIXED ( ^plan n n bool ^clause -- )
    {: plan e:n c:n lowered:bool where:^ :}
    plan TREE c CONSTANT? 0= if exit then
-   plan e NATIVE-VAR {: k:^ :}
-   k NULL-PTR = if exit then
-   plan k c KEY-FITS? if
-      plan NEW-SQL {: v:^ :} plan v k c +KEY-TERM
-      plan where v k +STRICT-ON exit
-   then
+   plan e NATIVE-VAR MATCH nullable
+      none OF exit ENDOF
+      some OF ENDOF
+   ;MATCH {: k:^ :}
+   k BINDING-KEY@ MATCH nullable
+      none OF ENDOF
+      some OF {: key:^ :}
+         plan k BINDING-SHAPE @ c KEY-HOLDS? if
+            plan NEW-SQL {: v:^ :} plan v k key c +KEY-TERM
+            plan where v k +STRICT-ON exit
+         then
+      ENDOF
+   ;MATCH
    plan k c HOLDS-CONSTANT? {: held:bool :}
    lowered 0= if
       plan NEW-SQL {: v:^ :} plan v k c held +HELD-TERM
@@ -512,22 +528,31 @@ private
 : BY-ROW? ( ^plan n -- bool )
    {: plan x:n :}
    false plan TREE x [: AGGREGATE-FOUND ;] WALK if true exit then
-   plan x [: plan plan PLAN-SCOPE @ rot BOUND-IN NULL-PTR <> ;] READS-ANY? ;
+   plan x [: plan plan PLAN-SCOPE @ rot BOUND-IN NULLABLE:SOME? ;] READS-ANY? ;
 
 \ The index of `=` e's operand that is computed, one value for the statement,
-\ where e lowers to `=` of it and a NATIVE-VAR with a digest; else -1.
-: COMPUTED-OPERAND ( ^plan n -- n )
+\ and the other's NATIVE-VAR binding, where e lowers to `=` of the two and
+\ the binding has a digest; else -1 and none.
+: COMPUTED-OPERAND ( ^plan n -- n nullable<binding> )
    {: plan e:n :} plan TREE {: state :}
-   state e OP-EQ OP? 0= state e VOLATILE? or if -1 exit then
+   state e OP-EQ OP? 0= state e VOLATILE? or if -1 NULLABLE:NONE exit then
    state e NODE-A@ {: a:n :} state e NODE-B@ {: b:n :}
-   state a CONSTANT? state b CONSTANT? or if -1 exit then
-   plan a NATIVE-VAR {: ka:^ :} plan b NATIVE-VAR {: kb:^ :}
-   ka NULL-PTR = kb NULL-PTR = xor 0= if -1 exit then
-   ka NULL-PTR = if 0 kb else 1 ka then {: i:n k:^ :}
-   k BINDING-DIGEST @ STR:LEN 0= if -1 exit then
-   plan state e i PAIR-OPERAND BY-ROW? if -1 exit then
+   state a CONSTANT? state b CONSTANT? or if -1 NULLABLE:NONE exit then
+   plan a NATIVE-VAR {: ka :} plan b NATIVE-VAR {: kb :}
+   ka MATCH nullable
+      none OF
+         kb MATCH nullable
+            none OF -1 NULLABLE:NONE exit ENDOF
+            some OF 0 swap ENDOF
+         ;MATCH
+      ENDOF
+      some OF kb NULLABLE:SOME? if drop -1 NULLABLE:NONE exit then 1 swap ENDOF
+   ;MATCH {: i:n k:^ :}
+   k BINDING-DIGEST @ STR:LEN 0= if -1 NULLABLE:NONE exit then
+   plan state e i PAIR-OPERAND BY-ROW? if -1 NULLABLE:NONE exit then
    plan e PAIR-CLASS-OF {: c:n :}
-   c 0= c DAY = or c IRIS >= or if -1 else i then ;
+   c 0= c DAY = or c IRIS >= or
+   if -1 NULLABLE:NONE else i k NULLABLE:SOME then ;
 
 \ Adds `(k, d(k)) = (SELECT a.v1, d(a.v1) FROM (SELECT x AS v1 OFFSET 0) AS a)`
 \ of class c, d k's digest, x node e's value; OFFSET 0 has it computed once.
@@ -543,10 +568,10 @@ private
    v s"  AS " +SQL v 1 +NAME v s"  OFFSET 0) AS " +SQL v alias +SQL
    v s" )" +SQL v k +CLOSE-GUARD plan where v k +STRICT-ON ;
 
-\ Adds +ROW-EQUAL of `=` e, whose operand i is its COMPUTED-OPERAND.
-: +COMPUTED ( ^plan n n ^clause -- )
-   {: plan e:n i:n where:^ :} plan TREE {: state :}
-   plan state e 1 i - PAIR-OPERAND NATIVE-VAR {: k:^ :}
+\ Adds +ROW-EQUAL of `=` e, whose operand i and binding k are its
+\ COMPUTED-OPERAND's.
+: +COMPUTED ( ^plan n n ^binding ^clause -- )
+   {: plan e:n i:n k:^ where:^ :} plan TREE {: state :}
    state e i PAIR-OPERAND {: x:n :}
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: m0:n :}
    plan e FORM-OF {: f:^ :} plan e f PAIR-CLASS {: c:n :}
@@ -557,8 +582,10 @@ private
 \ constant, or +VALUE-DIGEST of a typed one but a DAY.
 : +EQUAL-FIXED ( ^plan n ^clause -- )
    {: plan e:n where:^ :} plan TREE {: state :}
-   plan e COMPUTED-OPERAND {: at:n :}
-   at 0< 0= if plan e at where +COMPUTED exit then
+   plan e COMPUTED-OPERAND MATCH nullable
+      none OF drop ENDOF
+      some OF {: at:n k:^ :} plan e at k where +COMPUTED exit ENDOF
+   ;MATCH
    state e NODE-A@ {: a:n :} state e NODE-B@ {: b:n :}
    state b CONSTANT? if b else a then {: x:n :}
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: m0:n :}
@@ -632,9 +659,11 @@ private
 : FIXED-IN? ( ^plan n -- bool )
    {: plan e:n :} plan TREE {: state :}
    plan state e NODE-B@ ALL-UNTYPED? 0= if false exit then
-   plan state e NODE-A@ NATIVE-VAR {: k:^ :}
-   k NULL-PTR = if false exit then
-   k BINDING-KEY@ NULL-PTR <> if false exit then
+   plan state e NODE-A@ NATIVE-VAR MATCH nullable
+      none OF false exit ENDOF
+      some OF ENDOF
+   ;MATCH {: k:^ :}
+   k BINDING-KEY@ NULLABLE:SOME? if false exit then
    plan e IN-CLASS-OF 0= ;
 
 \ Adds what a IN constants implies: d(a) IN for a typed list lowered but by day;
@@ -643,80 +672,115 @@ private
    {: plan e:n where:^ :}
    plan TREE {: state :}
    state e NODE-B@ {: list:n :}
-   plan state e NODE-A@ NATIVE-VAR {: k:^ :}
-   k NULL-PTR = if exit then
+   plan state e NODE-A@ NATIVE-VAR MATCH nullable
+      none OF exit ENDOF
+      some OF ENDOF
+   ;MATCH {: k:^ :}
    plan list ALL-UNTYPED? 0= if
       plan e IN-CLASS-OF {: c:n :}
       c 0= c DAY = or if exit then
       plan k c list where +VALUES-DIGEST exit
    then
-   k BINDING-KEY@ {: key:^ :} k BINDING-SHAPE @ {: shape:n :}
-   key NULL-PTR <> if
-      plan NEW-SQL {: v:^ :}
-      plan key shape k BINDING-ALIAS @ list v +KEYED-IN
-      plan where v k +STRICT-ON exit
-   then
+   k BINDING-SHAPE @ {: shape:n :}
+   k BINDING-KEY@ MATCH nullable
+      none OF ENDOF
+      some OF {: key:^ :}
+         plan NEW-SQL {: v:^ :}
+         plan key shape k BINDING-ALIAS @ list v +KEYED-IN
+         plan where v k +STRICT-ON exit
+      ENDOF
+   ;MATCH
    plan e IN-CLASS-OF 0= if
       plan NEW-SQL {: v:^ :} plan k list v +FIXED-IN
       plan where v k +STRICT-ON
    then plan k list where +DIGEST-IN ;
 
-\ Operand e's native binding where it has a key, else NULL-PTR.
-: KEYED-VAR ( ^plan n -- ^binding )
-   NATIVE-VAR {: b:^ :}
-   b NULL-PTR = if b exit then
-   b BINDING-KEY@ NULL-PTR = if NULL-PTR else b then ;
+\ Operand e's native binding where it has a key.
+: KEYED-VAR ( ^plan n -- nullable<binding> )
+   NATIVE-VAR MATCH nullable
+      none OF NULLABLE:NONE ENDOF
+      some OF
+         dup BINDING-KEY@ NULLABLE:SOME?
+         if NULLABLE:SOME else drop NULLABLE:NONE then
+      ENDOF
+   ;MATCH ;
 
-\ Whether constant c is an IRI with a key in keyed native binding k's set.
-: KEYED-IRI? ( ^plan ^binding n -- bool )
-   {: plan k:^ c:n :}
+\ Whether constant c is an IRI with a key in the set of native binding k's
+\ key.
+: KEYED-IRI? ( ^plan ^binding ^key n -- bool )
+   {: plan k:^ key:^ c:n :}
    plan TREE c NODE-K N-IRI <> if false exit then
-   plan k c KEY-FITS? 0= if false exit then
-   plan k BINDING-KEY@ KEY-SET @ c KEYS-AMONG s" {}" STR:= 0= ;
+   plan k BINDING-SHAPE @ c KEY-HOLDS? 0= if false exit then
+   plan key KEY-SET @ c KEYS-AMONG s" {}" STR:= 0= ;
 
-\ Whether each member of the list is an IRI and one has a key in keyed
-\ native binding k's set.
-: KEYED-IRIS? ( ^plan ^binding n -- bool )
-   {: plan k:^ list:n :} plan TREE {: state :}
+\ Whether each member of the list is an IRI and one has a key in the set
+\ of native binding k's key.
+: KEYED-IRIS? ( ^plan ^binding ^key n -- bool )
+   {: plan k:^ key:^ list:n :} plan TREE {: state :}
    false list begin dup 0<> while
       {: any:bool each:n :}
       state each NODE-A@ {: c:n :}
       state c NODE-K N-IRI <> if false exit then
-      plan k c KEYED-IRI? any or state each NODE-B@
+      plan k key c KEYED-IRI? any or state each NODE-B@
    repeat drop ;
 
-\ The keyed native binding of `a NOT IN (list)`, KEYED-IRIS? of the list,
-\ else NULL-PTR.
-: KEYED-NOT-IN ( ^plan n -- ^binding )
-   {: plan e:n :} plan TREE {: state :}
-   state e OP-NOT-IN OP? 0= if NULL-PTR exit then
-   plan state e NODE-A@ KEYED-VAR {: k:^ :}
-   k NULL-PTR = if k exit then
-   plan k state e NODE-B@ KEYED-IRIS? if k else NULL-PTR then ;
-
-\ Of `a != b`, a keyed native binding and a KEYED-IRI? of it either way
-\ round, the binding and the IRI; the binding NULL-PTR for any other node.
-: KEYED-UNEQUAL ( ^plan n -- ^binding n )
-   {: plan e:n :} plan TREE {: state :}
-   state e OP-NE OP? 0= if NULL-PTR 0 exit then
-   state e NODE-A@ state e NODE-B@ {: a:n b:n :}
-   plan a KEYED-VAR {: ka:^ :}
-   ka NULL-PTR <> if plan ka b KEYED-IRI? if ka b exit then then
-   plan b KEYED-VAR {: kb:^ :}
-   kb NULL-PTR <> if plan kb a KEYED-IRI? if kb a exit then then
-   NULL-PTR 0 ;
-
-\ Appends that keyed native binding k holds none of the list's IRIs.
-: +KEYED-NOT-IN ( ^plan ^rel ^binding n -- )
-   {: plan v:^ k:^ list:n :}
+\ Appends that native binding k, by its key, holds none of the list's IRIs.
+: +KEYED-NOT-IN ( ^plan ^rel ^binding ^key n -- )
+   {: plan v:^ k:^ key:^ list:n :}
    v s" (NOT (" +SQL
-   plan k BINDING-KEY@ k BINDING-SHAPE @ k BINDING-ALIAS @
+   plan key k BINDING-SHAPE @ k BINDING-ALIAS @
    list v +KEYED-IN v s" ))" +SQL ;
 
-\ Appends `k != c` of keyed native binding k and IRI c.
-: +KEYED-UNEQUAL ( ^plan ^rel ^binding n -- )
-   {: plan v:^ k:^ c:n :}
-   v s" (NOT (" +SQL plan v k c +KEY-TERM v s" ))" +SQL ;
+\ Appends +KEYED-NOT-IN to the plan's out where `a NOT IN (list)` e has a
+\ keyed native a and KEYED-IRIS? of the list; answers whether it did.
+: KEYED-NOT-IN+ ( ^plan n -- bool )
+   {: plan e:n :} plan TREE {: state :}
+   state e OP-NOT-IN OP? 0= if false exit then
+   state e NODE-B@ {: list:n :}
+   plan state e NODE-A@ NATIVE-VAR MATCH nullable
+      none OF false ENDOF
+      some OF {: k:^ :}
+         k BINDING-KEY@ MATCH nullable
+            none OF false ENDOF
+            some OF {: key:^ :}
+               plan k key list KEYED-IRIS? dup if
+                  plan plan PLAN-OUT @ k key list +KEYED-NOT-IN
+               then
+            ENDOF
+         ;MATCH
+      ENDOF
+   ;MATCH ;
+
+\ Appends `k != c` of native binding k, by its key, and IRI c.
+: +KEYED-UNEQUAL ( ^plan ^rel ^binding ^key n -- )
+   {: plan v:^ k:^ key:^ c:n :}
+   v s" (NOT (" +SQL plan v k key c +KEY-TERM v s" ))" +SQL ;
+
+\ Appends +KEYED-UNEQUAL to the plan's out where operand a is keyed native
+\ and c a KEYED-IRI? of it; answers whether it did.
+: UNEQUAL-SIDE+ ( ^plan n n -- bool )
+   {: plan a:n c:n :}
+   plan a NATIVE-VAR MATCH nullable
+      none OF false ENDOF
+      some OF {: k:^ :}
+         k BINDING-KEY@ MATCH nullable
+            none OF false ENDOF
+            some OF {: key:^ :}
+               plan k key c KEYED-IRI? dup if
+                  plan plan PLAN-OUT @ k key c +KEYED-UNEQUAL
+               then
+            ENDOF
+         ;MATCH
+      ENDOF
+   ;MATCH ;
+
+\ UNEQUAL-SIDE+ of `a != b` e either way round; answers whether it appended.
+: KEYED-UNEQUAL+ ( ^plan n -- bool )
+   {: plan e:n :} plan TREE {: state :}
+   state e OP-NE OP? 0= if false exit then
+   state e NODE-A@ state e NODE-B@ {: a:n b:n :}
+   plan a b UNEQUAL-SIDE+ if true exit then
+   plan b a UNEQUAL-SIDE+ ;
 
 \ The operator of `b op a` that is `a op b`'s.
 : MIRRORED ( str -- str )
@@ -782,9 +846,12 @@ private
 
 : +OPERAND-READ ( ^plan n ^clause -- )
    {: plan e:n where:^ :}
-   plan e NATIVE-VAR {: b:^ :}
-   b NULL-PTR = if exit then
-   b BINDING-SQL @ {: x:^ :} plan where x plan x REL-HASH +CLAUSE-READ ;
+   plan e NATIVE-VAR MATCH nullable
+      none OF ENDOF
+      some OF
+         BINDING-SQL @ {: x:^ :} plan where x plan x REL-HASH +CLAUSE-READ
+      ENDOF
+   ;MATCH ;
 
 \ Whether the call is CONTAINS, STRSTARTS or STRENDS of native texts.
 : TEXT-TEST? ( ^plan n ^form -- bool )
@@ -851,7 +918,7 @@ private
 : COMPARED ( ^plan n -- n n )
    {: plan e:n :}
    plan TREE {: state :}
-   plan e BOOLEAN-VAR NULL-PTR <> if e 0 exit then
+   plan e BOOLEAN-VAR NULLABLE:SOME? if e 0 exit then
    plan e PATTERN-TEST? if state state e NODE-A@ NODE-A@ 0 exit then
    plan e SAME-IRIS-OF? if state e 0 ARGUMENT@ state e 1 ARGUMENT@ exit then
    state e NODE-K N-BINARY <> if 0 0 exit then
@@ -875,8 +942,10 @@ private
 : COLUMN-IS? ( ^plan n ^rel n -- bool )
    {: plan o:n x:^ h:n :}
    o 0= if false exit then
-   plan o NATIVE-VAR {: b:^ :}
-   b NULL-PTR = if false exit then
+   plan o NATIVE-VAR MATCH nullable
+      none OF false exit ENDOF
+      some OF ENDOF
+   ;MATCH {: b:^ :}
    b BINDING-SQL @ {: y:^ :}
    y x = if true exit then
    plan y REL-HASH h <> if false exit then
@@ -903,8 +972,10 @@ private
 : +READ-WHERE ( ^plan n n ^clause -- )
    {: plan e:n o:n where:^ :}
    o 0= if exit then
-   plan o NATIVE-VAR {: b:^ :}
-   b NULL-PTR = if exit then
+   plan o NATIVE-VAR MATCH nullable
+      none OF exit ENDOF
+      some OF ENDOF
+   ;MATCH {: b:^ :}
    b BINDING-SQL @ {: x:^ :} plan x REL-HASH {: h:n :}
    plan e x h READS-COLUMN? if plan where x h +CLAUSE-READ then ;
 
@@ -954,15 +1025,16 @@ private
 : FIXED-PAIR? ( ^plan n n -- bool )
    {: plan e:n c:n :}
    plan c UNTYPED? 0= if false exit then
-   plan e NATIVE-VAR NULL-PTR <> ;
+   plan e NATIVE-VAR NULLABLE:SOME? ;
 
 \ Whether e has a NATIVE-VAR binding whose key fits UNTYPED? constant c.
 : KEYED-PAIR? ( ^plan n n -- bool )
    {: plan e:n c:n :}
    plan c UNTYPED? 0= if false exit then
-   plan e NATIVE-VAR {: k:^ :}
-   k NULL-PTR = if false exit then
-   plan k c KEY-FITS? ;
+   plan e NATIVE-VAR MATCH nullable
+      none OF false ENDOF
+      some OF {: k:^ :} plan k c KEY-FITS? ENDOF
+   ;MATCH ;
 
 \ Whether e is an `=` or IN whose implied equality is a key match, an `=` not
 \ lowered of a FIXED-PAIR? or a FIXED-IN? IN, so that equality is its test.
@@ -971,7 +1043,7 @@ private
    state e OP-IN OP? if
       plan e FIXED-IN? if true exit then
       plan state e NODE-B@ ALL-UNTYPED? 0= if false exit then
-      plan state e NODE-A@ KEYED-VAR NULL-PTR <> exit
+      plan state e NODE-A@ KEYED-VAR NULLABLE:SOME? exit
    then
    state e OP-EQ OP? 0= if false exit then
    state e NODE-A@ state e NODE-B@ {: a:n b:n :}
@@ -992,18 +1064,19 @@ private
    then
    state e VOLATILE? volatile xor if exit then
    plan e EXACT-FIXED? if exit then
-   plan e COMPUTED-OPERAND 0< 0= if exit then
+   plan e COMPUTED-OPERAND nip NULLABLE:SOME? if exit then
    plan PLAN-OUT @ s"  AND " +SEP  plan e SQL-TEST ;
 
 \ Adds the test of e's volatile conjuncts, or of its others, then the
 \ equalities they imply.
 : +TEST ( ^plan ^VEC:vector<binding> n bool ^clause -- )
    {: plan scope:^ e:n volatile:bool where:^ :}
-   plan PLAN-SCOPE @ {: outer:^ :}
+   plan PLAN-SCOPE @ {: outer :}
    plan PLAN-OUT @ {: out:^ :}
    plan NEW-SQL {: v:^ :}
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
-   plan WORK-AL plan scope SEEN plan PLAN-SCOPE ! v plan PLAN-OUT !
+   plan WORK-AL plan scope SEEN NULLABLE:SOME plan PLAN-SCOPE !
+   v plan PLAN-OUT !
    plan e volatile +CONJUNCTS out plan PLAN-OUT !
    volatile if plan where v +FRESH else plan where v +CONDITION then
    plan e volatile true where +IMPLIED outer plan PLAN-SCOPE !
@@ -1043,9 +1116,9 @@ private
 \ join even on an earlier pattern's column, and its null tests.
 : +IMPLIED-FILTERS ( ^plan ^VEC:vector<binding> ^VEC:vector<n> ^clause -- )
    {: plan scope:^ filters:^ where:^ :}
-   plan PLAN-SCOPE @ {: outer:^ :}
+   plan PLAN-SCOPE @ {: outer :}
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
-   plan WORK-AL plan scope SEEN plan PLAN-SCOPE !
+   plan WORK-AL plan scope SEEN NULLABLE:SOME plan PLAN-SCOPE !
    filters LEN 0 ?do
       plan plan TREE filters i VEC:AT @ NODE-A@ false false where +IMPLIED
    loop outer plan PLAN-SCOPE ! work mark ARENA:CUT ;

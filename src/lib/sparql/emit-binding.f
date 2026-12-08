@@ -308,11 +308,16 @@ private
    loop -1 ;
 
 \ Whether any layer of the scope binds a variable.
-: BINDS-ANY? ( ^layer -- bool )
-   begin dup NULL-PTR <> while
-      dup LAYER-BINDINGS @ VEC:COUNT 0<> if drop true exit then
-      LAYER-UNDER @
-   repeat drop false ;
+: BINDS-ANY? ( nullable<layer> -- bool )
+   begin
+      MATCH nullable
+         none OF NULLABLE:NONE false ENDOF
+         some OF {: l:^ :}
+            l LAYER-BINDINGS @ VEC:COUNT 0<> if true exit then
+            l LAYER-UNDER @ true
+         ENDOF
+      ;MATCH
+   while repeat drop false ;
 
 \ Whether the text compiled now reads no enclosing row: no EXISTS around it
 \ substitutes a binding or is volatile.
@@ -786,21 +791,27 @@ private
    from k alias idx +JOIN-ALIAS from s" ." +SQL
    from k KEY-ON @ +SQL from s"  = " +SQL plan from k alias +KEY-COL idx ;
 
-\ The key where it has a `lookup`, else NULL-PTR.
-: LOOKUP-OF ( nullable<key> -- ^key )
+\ The key where it has a `lookup`.
+: LOOKUP-OF ( nullable<key> -- nullable<key> )
    MATCH nullable
-      none OF NULL-PTR ENDOF
-      some OF dup KEY-FROM @ STR:LEN 0= if drop NULL-PTR then ENDOF
+      none OF NULLABLE:NONE ENDOF
+      some OF
+         dup KEY-FROM @ STR:LEN 0= if drop NULLABLE:NONE else NULLABLE:SOME then
+      ENDOF
    ;MATCH ;
 
-\ Appends column c under the alias, of the `lookup` of k unless NULL-PTR:
-\ through j's join, or by +LOOKUP-SQL where j is NULL-PTR.
-: +COLUMN-SQL ( ^plan ^rel str ^key str ^joins -- )
-   {: plan v:^ c:str k:^ alias:str j:^ :}
-   k NULL-PTR = if plan v alias c +COL exit then
-   j NULL-PTR = if plan v k alias +LOOKUP-SQL exit then
-   plan j k alias +LOOKUP-JOIN {: idx:n :}
-   v k alias idx +JOIN-ALIAS v s" ." +SQL v c +SQL ;
+\ Appends column c under the alias, else the `lookup` of k: through j's
+\ join, or by +LOOKUP-SQL where j is NULL-PTR.
+: +COLUMN-SQL ( ^plan ^rel str nullable<key> str ^joins -- )
+   {: plan v:^ c:str k alias:str j:^ :}
+   k MATCH nullable
+      none OF plan v alias c +COL ENDOF
+      some OF {: key:^ :}
+         j NULL-PTR = if plan v key alias +LOOKUP-SQL exit then
+         plan j key alias +LOOKUP-JOIN {: idx:n :}
+         v key alias idx +JOIN-ALIAS v s" ." +SQL v c +SQL
+      ENDOF
+   ;MATCH ;
 
 \ Appends the slot under the alias, its `guard` aside: its column, as
 \ +COLUMN-SQL reads it through j, or its term's reference.
@@ -867,25 +878,20 @@ private
       written OF {: sql:^ :} v sql +REL ENDOF
    ;MATCH ;
 
-\ The part's guarded slot, NULL-PTR for none.
-: PART-SLOT ( ^spread-part -- ^slot )
+\ The part's guarded slot.
+: PART-SLOT ( ^spread-part -- nullable<slot> )
    SPREAD-PART-SOURCE @ MATCH part-source
-      named OF 2drop NULL-PTR ENDOF
-      guarded OF ENDOF
-      written OF drop NULL-PTR ENDOF
+      named OF 2drop NULLABLE:NONE ENDOF
+      guarded OF NULLABLE:SOME ENDOF
+      written OF drop NULLABLE:NONE ENDOF
    ;MATCH ;
 
 \ Appends `<guard> AND ` for a guarded part, nothing for another.
 : +PART-GUARD ( ^plan ^rel ^spread-part str -- )
    {: plan v:^ p:^ alias:str :}
-   p PART-SLOT {: sl:^ :}
-   sl NULL-PTR <> if plan v sl alias +GUARD-AND then ;
-
-\ The column slot's key, NULL-PTR for none.
-: KEY-OF ( ^slot -- ^key )
-   SLOT-KEY @ MATCH nullable
-      none OF NULL-PTR ENDOF
-      some OF ENDOF
+   p PART-SLOT MATCH nullable
+      none OF ENDOF
+      some OF {: sl:^ :} plan v sl alias +GUARD-AND ENDOF
    ;MATCH ;
 
 \ Whether b's value is a guarded slot's.
@@ -893,10 +899,10 @@ private
    BINDING-SLOT @ {: sl:^ :}
    sl NULL-PTR = if false else sl SLOT-GUARD @ STR:LEN 0<> then ;
 
-\ b's slot's key, NULL-PTR for none and for a guarded slot.
-: BINDING-KEY@ ( ^binding -- ^key )
+\ b's slot's key, none for a guarded slot.
+: BINDING-KEY@ ( ^binding -- nullable<key> )
    {: b:^ :} b BINDING-SLOT @ {: sl:^ :}
-   sl NULL-PTR = b GUARDED? or if NULL-PTR else sl KEY-OF then ;
+   sl NULL-PTR = b GUARDED? or if NULLABLE:NONE else sl SLOT-KEY @ then ;
 
 \ Appends `(<guard> AND ` where b is GUARDED?, nothing for another.
 : +OPEN-GUARD ( ^plan ^rel ^binding -- )
@@ -923,9 +929,10 @@ private
 \ +PART-UNDER, a guarded part as its bare column: only after +PART-GUARD.
 : +BARE-PART ( ^plan ^rel ^spread-part str -- )
    {: plan v:^ p:^ alias:str :}
-   p PART-SLOT {: sl:^ :}
-   sl NULL-PTR = if plan v p alias +PART-UNDER exit then
-   plan v sl alias NULL-PTR +UNGUARDED-SQL ;
+   p PART-SLOT MATCH nullable
+      none OF plan v p alias +PART-UNDER ENDOF
+      some OF {: sl:^ :} plan v sl alias NULL-PTR +UNGUARDED-SQL ENDOF
+   ;MATCH ;
 
 \ Column i of the spread: its shape and its SQL.
 : SPREAD-PART ( ^plan ^spread n -- n ^rel )
@@ -1094,23 +1101,24 @@ private
       e DATA-KEY-KEY @ KEY-SET @ k = if e unloop exit then
    loop NULL-PTR ;
 
-\ y's key column in keyed x's set, NULL-PTR unless y has its table's alias
-\ and x's shape holds each term: a plain literal shares an IRI's key name.
-: DATA-KEY-OF ( ^plan ^binding ^binding -- ^data-key )
-   {: plan x:^ y:^ :}
-   x BINDING-KEY@ {: k:^ :} y BINDING-DATA @ {: d:^ :}
-   k NULL-PTR = d NULL-PTR = or if NULL-PTR exit then
+\ y's key column in the set of x's key k, NULL-PTR unless y has its table's
+\ alias and x's shape holds each term: a plain literal shares an IRI's key
+\ name.
+: DATA-KEY-OF ( ^plan ^binding ^key ^binding -- ^data-key )
+   {: plan x:^ k:^ y:^ :}
+   y BINDING-DATA @ {: d:^ :}
+   d NULL-PTR = if NULL-PTR exit then
    y BINDING-ALIAS @ STR:LEN 0= if NULL-PTR exit then
    d k KEY-SET @ SET-KEY {: e:^ :}
    e NULL-PTR = if NULL-PTR exit then
    plan x BINDING-SHAPE @ d HOLDS-COLUMN? 0= if NULL-PTR exit then e ;
 
-\ `x's key column = y's`, `= ANY(y's)` where y's holds arrays of keys.
-: KEY-SAME ( ^plan ^binding ^binding ^data-key -- ^rel )
-   {: plan x:^ y:^ e:^ :}
+\ `x's key k's column = y's`, `= ANY(y's)` where y's holds arrays of keys.
+: KEY-SAME ( ^plan ^binding ^key ^binding ^data-key -- ^rel )
+   {: plan x:^ k:^ y:^ e:^ :}
    plan NEW-SQL {: v:^ :}
    e DATA-KEY-ONE @ {: one:bool :}
-   plan v x BINDING-KEY@ x BINDING-ALIAS @ +KEY-COL
+   plan v k x BINDING-ALIAS @ +KEY-COL
    v one if s"  = " else s"  = ANY(" then +SQL
    plan v e DATA-KEY-KEY @ y BINDING-ALIAS @ +KEY-COL
    one 0= if v s" )" +SQL then v ;
@@ -1135,7 +1143,7 @@ private
    plan t sp LONE-ROOT {: k:n :}
    k -1 > if
       plan NEW-SQL {: v:^ :}
-      sp k PART-AT {: p:^ :} p PART-SLOT NULL-PTR <> {: guarded:bool :}
+      sp k PART-AT {: p:^ :} p PART-SLOT NULLABLE:SOME? {: guarded:bool :}
       plan v x +OPEN-GUARD
       guarded if v s" (" +SQL plan v p alias +PART-GUARD then
       plan v x +BARE v s"  = " +SQL plan v p alias +BARE-PART
@@ -1168,8 +1176,13 @@ private
       plan PLAN-EMPTY @ exit
    then
    a RANK o RANK < if o a else a o then {: x:^ y:^ :}
-   plan x y DATA-KEY-OF {: e:^ :}
-   e NULL-PTR <> if plan x y e KEY-SAME exit then
+   x BINDING-KEY@ MATCH nullable
+      none OF ENDOF
+      some OF {: k:^ :}
+         plan x k y DATA-KEY-OF {: e:^ :}
+         e NULL-PTR <> if plan x k y e KEY-SAME exit then
+      ENDOF
+   ;MATCH
    x BINDING-SHAPE @ {: shape:n :}
    shape -1 > y BINDING-SHAPE @ 0< and if
       y BINDING-SPREAD @ {: sp:^ :}
@@ -1356,37 +1369,55 @@ private
    b BINDING-ALWAYS? merges 0= or if b exit then
    plan b o COALESCED-PAIR ;
 
-\ Variable n's binding in the scope, NULL-PTR where no layer binds it; the
-\ first layer binding it JOINED its bindings into the under's answer.
-: SCOPE-BINDING ( ^plan ^layer n bool -- ^binding )
-   {: plan scope:^ var:n merges:bool :}
-   scope begin dup NULL-PTR <> while
-      {: l:^ :}
-      l LAYER-BINDINGS @ {: bs:^ :}
-      bs var FIND-VAR {: k:n :}
-      k -1 > if
-         plan l LAYER-UNDER @ var merges RECURSE {: b:^ :}
-         b NULL-PTR = if bs k VEC:AT exit then
-         b bs VEC:COUNT k ?do
+\ Variable n's binding in a layer whose bindings bs bind it first at k, b
+\ the under's: bs's k-th where b is none, else b JOINED with each of bs's.
+: LAYER-BINDING ( ^plan nullable<binding> ^VEC:vector<binding> n n bool
+      -- ^binding )
+   {: plan b bs:^ k:n var:n merges:bool :}
+   b MATCH nullable
+      none OF bs k VEC:AT ENDOF
+      some OF
+         bs VEC:COUNT k ?do
             bs i VEC:AT {: o:^ :}
             o BINDING-VAR @ var = if plan swap o merges JOINED then
-         loop exit
-      then
-      l LAYER-UNDER @
-   repeat drop NULL-PTR ;
+         loop
+      ENDOF
+   ;MATCH ;
 
-: LOOKUP ( ^plan ^layer n -- ^binding ) true SCOPE-BINDING ;
+\ Variable n's binding in the scope, none where no layer binds it; the
+\ first layer binding it gives LAYER-BINDING's.
+: SCOPE-BINDING ( ^plan nullable<layer> n bool -- nullable<binding> )
+   {: plan scope var:n merges:bool :}
+   scope begin
+      MATCH nullable
+         none OF NULLABLE:NONE false ENDOF
+         some OF {: l:^ :}
+            l LAYER-BINDINGS @ {: bs:^ :}
+            bs var FIND-VAR {: k:n :}
+            k -1 > if
+               plan plan l LAYER-UNDER @ var merges RECURSE bs k var merges
+               LAYER-BINDING NULLABLE:SOME exit
+            then
+            l LAYER-UNDER @ true
+         ENDOF
+      ;MATCH
+   while repeat drop NULLABLE:NONE ;
+
+: LOOKUP ( ^plan nullable<layer> n -- nullable<binding> ) true SCOPE-BINDING ;
 
 \ LOOKUP's answer, but the lower of two maybe bindings where LOOKUP would
-\ merge them: NULL-PTR and BINDING-ALWAYS? as LOOKUP's, with no merge built.
-: BOUND-IN ( ^plan ^layer n -- ^binding ) false SCOPE-BINDING ;
+\ merge them: none and BINDING-ALWAYS? as LOOKUP's, with no merge built.
+: BOUND-IN ( ^plan nullable<layer> n -- nullable<binding> )
+   false SCOPE-BINDING ;
 
 \ Whether the substitution binds variable n on every row: SPARQL 18.6 makes
 \ it a constant of the group, not one of its variables.
 : SUBSTITUTED? ( ^plan n -- bool )
    {: plan var:n :}
-   plan plan PLAN-OUTER @ var BOUND-IN {: o:^ :}
-   o NULL-PTR = if false exit then o BINDING-ALWAYS? ;
+   plan plan PLAN-OUTER @ var BOUND-IN MATCH nullable
+      none OF false ENDOF
+      some OF BINDING-ALWAYS? ENDOF
+   ;MATCH ;
 
 \ Joins o into the scope, its condition to where unless that is NULL-PTR;
 \ an OPTIONAL's ON drops no row of the scope.

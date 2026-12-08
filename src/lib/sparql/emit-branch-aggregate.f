@@ -115,11 +115,11 @@ STRUCTURE keyed DERIVE addr
    plan c [: drop true ;] TERM-COLUMNS g false SET-SQL
    c g BINDING-SPREAD ! ;
 
-\ Appends k's key column to keys; g reads the slot's value from that
+\ Appends k's key ky's column to keys; g reads the slot's value from that
 \ column as g presents it, in each of its parts where g has a spread.
-: +KEY-GROUP ( ^plan ^rel ^binding ^binding -- )
-   {: plan keys:^ k:^ g:^ :}
-   k BINDING-KEY@ {: ky:^ :} k BINDING-ALIAS @ {: alias:str :}
+: +KEY-GROUP ( ^plan ^rel ^binding ^key ^binding -- )
+   {: plan keys:^ k:^ ky:^ g:^ :}
+   k BINDING-ALIAS @ {: alias:str :}
    plan keys ky alias +KEY-COL
    plan NEW-SQL {: probe:^ :}
    plan probe ky alias +LOOKUP-SQL
@@ -138,8 +138,11 @@ STRUCTURE keyed DERIVE addr
    gs VEC:COUNT 0 ?do
       keys s" ," +SEP
       gs i VEC:AT {: g:^ :} b g BRANCH-KEY {: k:^ :}
-      by-key k KEY-GROUPS? and if plan keys k g +KEY-GROUP
-      else plan keys k +KEY-VALUES then
+      by-key if k BINDING-KEY@ LOOKUP-OF else NULLABLE:NONE then
+      MATCH nullable
+         none OF plan keys k +KEY-VALUES ENDOF
+         some OF {: ky:^ :} plan keys k ky g +KEY-GROUP ENDOF
+      ;MATCH
    loop ;
 
 \ Branch b with GROUP_CONCAT's columns, and gb, read for its bindings; keys

@@ -126,22 +126,27 @@ private
 : OCCUR ( ^plan ^VEC:vector<binding> n n ^rel str ^spread ^slot str str
       ^clause -- bool )
    {: plan occs:^ var:n shape:n sql:^ t:str sp:^ sl:^ al:str d:str w:^ :}
-   plan plan PLAN-OUTER @ var LOOKUP {: o:^ :}
+   plan plan PLAN-OUTER @ var LOOKUP {: o :}
    occs var shape sql t BIND occs LAST {: b:^ :}
    b sp sl al d DESCRIBED
    \ A term slot's sql is its literal.
    sl NULL-PTR <> shape KNOWN = and b BINDING-LITERAL!
    w NULL-PTR = if false exit then
-   o NULL-PTR = if true exit then
-   plan b o w +MEETS 0=
-   plan PLAN-CURSORS @ sql o BINDING-SQL @ REL= 0= and ;
+   o MATCH nullable
+      none OF true ENDOF
+      some OF {: u:^ :}
+         plan b u w +MEETS 0=
+         plan PLAN-CURSORS @ sql u BINDING-SQL @ REL= 0= and
+      ENDOF
+   ;MATCH ;
 
 \ Adds to where that b meets the substitution's binding of its variable.
 : +OUTER ( ^plan ^binding ^clause -- )
    {: plan b:^ where:^ :}
-   plan plan PLAN-OUTER @ b BINDING-VAR @ LOOKUP {: o:^ :}
-   o NULL-PTR = if exit then
-   plan b o where +MEETS drop ;
+   plan plan PLAN-OUTER @ b BINDING-VAR @ LOOKUP MATCH nullable
+      none OF ENDOF
+      some OF {: o:^ :} plan b o where +MEETS drop ENDOF
+   ;MATCH ;
 
 \ Whether the slot is a column keyed on column k.
 : KEYED-ON? ( ^slot str -- bool )
@@ -182,22 +187,22 @@ private
    plan node k where +KEY-ARRAY
    where one if s" )[1]" else s" )" then +SQL col ;
 
-\ Whether a slot keyed by key in the shape holds constant c through the key.
-: KEY-HOLDS? ( ^plan ^key n n -- bool )
-   {: plan key:^ shape:n c:n :}
-   key NULL-PTR = if false exit then
+\ Whether a keyed slot in the shape holds constant c through its key.
+: KEY-HOLDS? ( ^plan n n -- bool )
+   {: plan shape:n c:n :}
    plan shape plan c NODE-KNOWN HOLDS? ;
 
 \ Whether native binding k holds constant c through its key.
 : KEY-FITS? ( ^plan ^binding n -- bool )
    {: plan k:^ c:n :}
-   plan k BINDING-KEY@ k BINDING-SHAPE @ c KEY-HOLDS? ;
+   k BINDING-KEY@ NULLABLE:SOME? 0= if false exit then
+   plan k BINDING-SHAPE @ c KEY-HOLDS? ;
 
 \ Appends c's keys in key's set, their array's elements, after `,` unless the
 \ rel is empty, none where KEY-HOLDS? fails; answers how many, 2 for more.
 : +KEYS-OF ( ^plan ^key n n ^rel -- n )
    {: plan key:^ shape:n c:n v:^ :}
-   plan key shape c KEY-HOLDS? 0= if 0 exit then
+   plan shape c KEY-HOLDS? 0= if 0 exit then
    plan key KEY-SET @ c KEYS-AMONG {: t:str :}
    t STR:LEN 2 - {: len:n :}
    len 0= if 0 exit then
@@ -369,7 +374,7 @@ private
 : COLUMN-SLOT? ( ^slot ^joins -- bool )
    {: sl:^ j:^ :}
    sl SLOT-TERM? if false exit then
-   sl SLOT-KEY @ LOOKUP-OF NULL-PTR = j NULL-PTR <> or ;
+   sl SLOT-KEY @ LOOKUP-OF NULLABLE:SOME? 0= j NULL-PTR <> or ;
 
 \ A variable's occurrence of the slot under alias to occs, by its key when
 \ it has one, a `lookup` read through j; a constant a column holds, to where.
@@ -402,8 +407,8 @@ private
    a SLOT-COL @ b SLOT-COL @ STR:=
    a SLOT-KIND drop b SLOT-KIND drop = and
    a SLOT-GUARD @ b SLOT-GUARD @ STR:= and 0= if false exit then
-   a SLOT-KEY @ LOOKUP-OF NULL-PTR =
-   b SLOT-KEY @ LOOKUP-OF NULL-PTR = and if true exit then
+   a SLOT-KEY @ LOOKUP-OF NULLABLE:SOME? 0=
+   b SLOT-KEY @ LOOKUP-OF NULLABLE:SOME? 0= and if true exit then
    a SLOT-KEY @ b SLOT-KEY @ KEY= ;
 
 \ Whether a record of the list has record r's slot k.
@@ -906,19 +911,21 @@ STRUCTURE reader DERIVE addr
    loop 0 ;
 
 \ The part of the triple holding a variable the records read from one slot
-\ with a key, and its list by GROUP-IN, else JOINED-IN; -1 and 0 for none.
-: KEYED-IN-SLOT ( ^plan ^reader -- n n )
+\ with a key, its list by GROUP-IN, else JOINED-IN, and the key; -1, 0 and
+\ none for none.
+: KEYED-IN-SLOT ( ^plan ^reader -- n n nullable<key> )
    {: plan rd:^ :}
    rd READER-RECS @ 0 VEC:AT @ {: r:n :}
    3 0 do
       rd i READER-PART {: v:n :}
+      plan r i RECORD-SLOT SLOT-KEY @ {: key :}
       rd i READER-CLASS PART-VAR = plan rd i ONE-SLOT? and
-      plan r i RECORD-SLOT HAS-KEY? and if
+      key NULLABLE:SOME? and if
          plan v plan r i RECORD-SLOT SLOT-KIND drop GROUP-IN
          dup 0= if drop plan v JOINED-IN then {: list:n :}
-         list 0<> if i list unloop exit then
+         list 0<> if i list key unloop exit then
       then
-   loop -1 0 ;
+   loop -1 0 NULLABLE:NONE ;
 
 \ Whether the reader's records read one subject slot, a column.
 : COLUMN-SUBJECT? ( ^plan ^reader -- bool )
@@ -953,15 +960,17 @@ STRUCTURE reader DERIVE addr
 : +SLOT-IN ( ^plan ^reader str ^joins ^clause -- )
    {: plan rd:^ alias:str j:^ where:^ :}
    where NULL-PTR = if exit then
-   plan rd KEYED-IN-SLOT {: k:n list:n :}
-   k -1 = if exit then
-   plan rd READER-RECS @ 0 VEC:AT @ k RECORD-SLOT {: sl:^ :}
-   sl KEY-OF {: key:^ :}
-   plan sl alias where +GUARD
-   plan NEW-SQL {: v:^ :}
-   plan key sl SLOT-KIND drop alias list v +KEYED-IN
-   plan where v plan sl alias j SLOT-SQL NULLABLE:SOME
-   NULLABLE:NONE +STRICT ;
+   plan rd KEYED-IN-SLOT MATCH nullable
+      none OF 2drop ENDOF
+      some OF {: k:n list:n key:^ :}
+         plan rd READER-RECS @ 0 VEC:AT @ k RECORD-SLOT {: sl:^ :}
+         plan sl alias where +GUARD
+         plan NEW-SQL {: v:^ :}
+         plan key sl SLOT-KIND drop alias list v +KEYED-IN
+         plan where v plan sl alias j SLOT-SQL NULLABLE:SOME
+         NULLABLE:NONE +STRICT
+      ENDOF
+   ;MATCH ;
 
 \ Whether the slot takes a member of the list.
 : TAKES-ANY? ( ^plan ^slot n -- bool )
@@ -1033,10 +1042,12 @@ STRUCTURE reader DERIVE addr
 \ member of the list, d's unless NULL-PTR: by its key, else it and its digest.
 : +MEMBER-HELD ( ^plan ^slot str n ^data-set ^rel -- )
    {: plan sl:^ alias:str list:n d:^ v:^ :}
-   sl KEY-OF {: key:^ :}
-   key NULL-PTR <> if
-      plan key sl SLOT-KIND drop alias list v +KEYED-IN exit
-   then
+   sl SLOT-KEY @ MATCH nullable
+      none OF ENDOF
+      some OF {: key:^ :}
+         plan key sl SLOT-KIND drop alias list v +KEYED-IN exit
+      ENDOF
+   ;MATCH
    plan v sl alias NULL-PTR +UNGUARDED-SQL plan sl list d s" " v +ONE-OF
    sl SLOT-DIGEST @ {: f:str :}
    f STR:LEN 0= if exit then
@@ -1183,7 +1194,7 @@ STRUCTURE reader DERIVE addr
    plan ss [: PINS-KEY? ;] FIRST-READER NULL-PTR <> if
       plan r src ROW-TEST-UNSCOPED alias +READ-FROM exit
    then
-   plan ss [: KEYED-IN-SLOT drop -1 > ;] FIRST-READER {: kr:^ :}
+   plan ss [: KEYED-IN-SLOT nip nip NULLABLE:SOME? ;] FIRST-READER {: kr:^ :}
    kr NULL-PTR <> if
       plan r src ROW-TEST-UNSCOPED alias +READ-FROM
       plan kr alias j where +SLOT-IN exit
@@ -1238,7 +1249,7 @@ STRUCTURE reader DERIVE addr
 
 \ Whether record r reads a `lookup` at part k.
 : LOOKUP-AT? ( ^plan n n -- bool )
-   RECORD-SLOT SLOT-KEY @ LOOKUP-OF NULL-PTR <> ;
+   RECORD-SLOT SLOT-KEY @ LOOKUP-OF NULLABLE:SOME? ;
 
 \ Whether a record of the reader reads a `lookup`; a subject has none.
 : LOOKUP-READER? ( ^plan ^reader -- bool )
@@ -1384,7 +1395,7 @@ STRUCTURE reader DERIVE addr
    plan x recs READER-OF {: rd:^ :}
    plan rd COLUMN-SUBJECT? 0= if false exit then
    plan rd PINS-KEY? if true exit then
-   plan rd KEYED-IN-SLOT drop -1 > ;
+   plan rd KEYED-IN-SLOT nip nip NULLABLE:SOME? ;
 
 \ Whether item at, rd's pattern, reads a source with `scope` at a subject
 \ column, its variable one that r's subjects hold or that a later driver of

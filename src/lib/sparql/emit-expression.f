@@ -181,9 +181,10 @@ defer +IS-BOUND ( ^plan ^binding -- )
    plan TREE node VARIABLE? 0= if
       plan plan PLAN-OUT @ node +TERM-ARG exit
    then
-   plan plan PLAN-SCOPE @ plan node VAR LOOKUP {: b:^ :}
-   b NULL-PTR = if plan s" NULL::jsonb" SQL+ exit then
-   plan plan PLAN-OUT @ b +TERM ;
+   plan plan PLAN-SCOPE @ plan node VAR LOOKUP MATCH nullable
+      none OF plan s" NULL::jsonb" SQL+ ENDOF
+      some OF {: b:^ :} plan plan PLAN-OUT @ b +TERM ENDOF
+   ;MATCH ;
 
 : IF-BY+ ( ^plan n ^form [ ^plan n ^form -- ] -- )
    {: plan call:n f:^ q :} plan TREE {: state :}
@@ -611,9 +612,10 @@ defer +IS-BOUND ( ^plan ^binding -- )
 : BOUND+ ( ^plan n -- )
    {: plan call:n :}
    plan plan TREE call 0 ARGUMENT@ VAR {: var:n :}
-   plan plan PLAN-SCOPE @ var LOOKUP {: b:^ :}
-   b NULL-PTR = if plan s" false" SQL+ exit then
-   plan b +IS-BOUND ;
+   plan plan PLAN-SCOPE @ var LOOKUP MATCH nullable
+      none OF plan s" false" SQL+ ENDOF
+      some OF {: b:^ :} plan b +IS-BOUND ENDOF
+   ;MATCH ;
 
 : STRING-ROOT ( ^plan -- n ) [: STRINGS? ;] ROOT-OF ;
 
@@ -1045,8 +1047,10 @@ defer +IS-BOUND ( ^plan ^binding -- )
 \ `<>` and `true` where negated, of IRI binding k and IRI c; whether it did.
 : +IRI-EQUAL ( ^plan n n n bool -- bool )
    {: plan e:n a:n b:n negated:bool :}
-   plan a b IRI-PAIR {: k:^ c:n :}
-   k NULL-PTR = if false exit then
+   plan a b IRI-PAIR {: c:n :} MATCH nullable
+      none OF false exit ENDOF
+      some OF ENDOF
+   ;MATCH {: k:^ :}
    negated 0= plan e CONDITION? and if
       plan PLAN-OUT @ {: out:^ :}
       plan s" (" SQL+ plan out k +OPEN-GUARD plan out k +BARE
@@ -1215,8 +1219,10 @@ defer +IS-BOUND ( ^plan ^binding -- )
 \ whether it did.
 : +IRI-IN ( ^plan n ^form -- bool )
    {: plan node:n f:^ :}
-   plan node IRI-IN-VAR {: k:^ :}
-   k NULL-PTR = if false exit then
+   plan node IRI-IN-VAR MATCH nullable
+      none OF false exit ENDOF
+      some OF ENDOF
+   ;MATCH {: k:^ :}
    plan TREE node OP-NOT-IN OP? {: negated:bool :}
    negated 0= plan node CONDITION? and if
       plan node f 0 NATIVE-IN+ true exit
@@ -1237,10 +1243,7 @@ defer +IS-BOUND ( ^plan ^binding -- )
    {: plan node:n f:^ :} plan TREE {: state :}
    plan node f IN-CLASS {: c:n :}
    c 0<> if plan node f c NATIVE-IN+ exit then
-   plan node KEYED-NOT-IN {: k:^ :}
-   k NULL-PTR <> if
-      plan plan PLAN-OUT @ k state node NODE-B@ +KEYED-NOT-IN exit
-   then
+   plan node KEYED-NOT-IN+ if exit then
    plan node f +IRI-IN if exit then
    plan node f +TERM-IN if exit then
    plan node OP-NOT-IN NEGATED+ {: negated:bool :}
@@ -1305,8 +1308,7 @@ defer +IS-BOUND ( ^plan ^binding -- )
       state node OP-NE OP? if s" <>" else s" =" then {: op:str :}
       plan node f c op false NATIVE-PAIR+ exit
    then
-   plan node KEYED-UNEQUAL {: k:^ x:n :}
-   k NULL-PTR <> if plan plan PLAN-OUT @ k x +KEYED-UNEQUAL exit then
+   plan node KEYED-UNEQUAL+ if exit then
    plan node state node NODE-A@ state node NODE-B@
    state node OP-NE OP? +IRI-EQUAL if exit then
    plan node f +TERM-EQUAL if exit then
@@ -1405,8 +1407,10 @@ defer +IS-BOUND ( ^plan ^binding -- )
    state e VARIABLE? if
       plan e VAR {: k:n :}
       k var = list k FIND-VAR -1 > or if exit then
-      plan plan PLAN-SCOPE @ k LOOKUP {: o:^ :}
-      o NULL-PTR <> if o list COPY-BINDING then exit
+      plan plan PLAN-SCOPE @ k LOOKUP MATCH nullable
+         none OF ENDOF
+         some OF list COPY-BINDING ENDOF
+      ;MATCH exit
    then
    state e NODE-K {: kind:n :}
    kind N-CALL = kind N-UNARY = or kind N-BINARY = or kind N-LIST = or
@@ -1422,7 +1426,7 @@ defer +IS-BOUND ( ^plan ^binding -- )
    plan WORK-AL 2 BINDINGS-IN {: bs:^ :}
    plan e b BINDING-VAR @ bs +READ-BINDINGS b bs COPY-BINDING
    plan WORK-AL [type] layer ALLOC:NEW {: l:^ :}
-   bs l LAYER-BINDINGS ! NULL-PTR l LAYER-UNDER ! l ;
+   bs l LAYER-BINDINGS ! NULLABLE:NONE l LAYER-UNDER ! l ;
 
 \ An arm's value in the work arena: sql of the shape, a column or not.
 : ARM-VALUE ( ^plan n ^rel bool -- ^binding )
@@ -1446,14 +1450,15 @@ defer +IS-BOUND ( ^plan ^binding -- )
 \ shape and whether it is STORED?, so it serves any arm alike in both.
 : ARM-FORM ( ^plan n ^layer ^binding -- ^form )
    {: plan e:n l:^ x:^ :} l x SET-ARM
-   plan PLAN-SCOPE @ {: scope:^ :}
-   l plan PLAN-SCOPE ! plan e FORM-OF scope plan PLAN-SCOPE ! ;
+   plan PLAN-SCOPE @ {: scope :}
+   l NULLABLE:SOME plan PLAN-SCOPE ! plan e FORM-OF scope plan PLAN-SCOPE ! ;
 
 \ e written by q with form f in scope l after SET-ARM.
 : ARM+ ( ^plan n ^form [ ^plan n ^form -- ] ^layer ^binding -- )
    {: plan e:n f:^ q l:^ x:^ :} l x SET-ARM
-   plan PLAN-SCOPE @ {: scope:^ :}
-   l plan PLAN-SCOPE ! plan e f q execute scope plan PLAN-SCOPE ! ;
+   plan PLAN-SCOPE @ {: scope :}
+   l NULLABLE:SOME plan PLAN-SCOPE !
+   plan e f q execute scope plan PLAN-SCOPE ! ;
 
 \ ARM+'s text, in a new rel.
 : ARM-SQL ( ^plan n ^form [ ^plan n ^form -- ] ^layer ^binding -- ^rel )
@@ -1622,11 +1627,13 @@ defer +IS-BOUND ( ^plan ^binding -- )
 
 : VAR-FORM ( ^plan n -- ^form )
    {: plan e:n :}
-   plan plan PLAN-SCOPE @ plan e VAR LOOKUP {: b:^ :}
-   b NULL-PTR = if
-      plan GENERIC BLANK-FORM {: u:^ :}
-      true u FORM-UNBOUND ! FORM-KIND-ATOMIC u FORM-KIND ! u exit
-   then
+   plan plan PLAN-SCOPE @ plan e VAR LOOKUP MATCH nullable
+      none OF
+         plan GENERIC BLANK-FORM {: u:^ :}
+         true u FORM-UNBOUND ! FORM-KIND-ATOMIC u FORM-KIND ! u exit
+      ENDOF
+      some OF ENDOF
+   ;MATCH {: b:^ :}
    plan b BINDING-SHAPE @ BLANK-FORM {: f:^ :}
    FORM-KIND-ATOMIC f FORM-KIND ! plan f +NATIVE-TEXT
    b BINDING-SHAPE @ KNOWN = if
@@ -1850,9 +1857,10 @@ defer +IS-BOUND ( ^plan ^binding -- )
    top begin dup 0<> while
       {: e:n :}
       state e VARIABLE? if
-         plan plan PLAN-SCOPE @ plan e VAR LOOKUP {: b:^ :}
-         b NULL-PTR = if true exit then
-         b BINDING-SHAPE @ KNOWN = b STORED? or exit
+         plan plan PLAN-SCOPE @ plan e VAR LOOKUP MATCH nullable
+            none OF true ENDOF
+            some OF {: b:^ :} b BINDING-SHAPE @ KNOWN = b STORED? or ENDOF
+         ;MATCH exit
       then
       state e CONSTANT? if true exit then
       state e NODE-K N-CALL = if state e EXISTS-CALL? if true exit then then
@@ -2007,14 +2015,13 @@ defer +IS-BOUND ( ^plan ^binding -- )
    plan GENERIC BLANK-FORM spread over FORM-SPREAD ! ;
 
 \ The binding of the spread e splits on: at a SPLIT-AT? node, NULL
-\ wherever the one variable with a spread it reads is unbound; else
-\ NULL-PTR.
-: SPLIT-OF ( ^plan n ^form -- ^binding )
+\ wherever the one variable with a spread it reads is unbound.
+: SPLIT-OF ( ^plan n ^form -- nullable<binding> )
    {: plan e:n f:^ :}
-   f FORM-NULLS @ 0= if NULL-PTR exit then
+   f FORM-NULLS @ 0= if NULLABLE:NONE exit then
    f FORM-SPREAD @ {: v:n :}
-   v 0< if NULL-PTR exit then
-   plan e SPLIT-AT? 0= if NULL-PTR exit then
+   v 0< if NULLABLE:NONE exit then
+   plan e SPLIT-AT? 0= if NULLABLE:NONE exit then
    plan plan PLAN-SCOPE @ v LOOKUP ;
 
 : BOOLEAN-FORM+ ( ^plan n ^form -- )
@@ -2028,18 +2035,22 @@ defer +IS-BOUND ( ^plan ^binding -- )
 \ The boolean-valued expression as an SQL boolean.
 : BOOLEAN+ ( ^plan n ^form -- )
    {: plan node:n f:^ :}
-   plan node f SPLIT-OF {: b:^ :}
-   b NULL-PTR <> if
-      plan node f b ['] BOOLEAN-FORM+ plan node CONDITION? SPREAD+ exit
-   then plan node f BOOLEAN-FORM+ ;
+   plan node f SPLIT-OF MATCH nullable
+      none OF ENDOF
+      some OF {: b:^ :}
+         plan node f b ['] BOOLEAN-FORM+ plan node CONDITION? SPREAD+ exit
+      ENDOF
+   ;MATCH plan node f BOOLEAN-FORM+ ;
 
 \ The expression's effective boolean value; a native boolean binding's is
 \ its column.
 : TEST+ ( ^plan n ^form -- )
    {: plan node:n f:^ :}
    f FORM-TEST @ if plan node f BOOLEAN+ exit then
-   plan node BOOLEAN-VAR {: b:^ :}
-   b NULL-PTR <> if plan PLAN-OUT @ b +BINDING exit then
+   plan node BOOLEAN-VAR MATCH nullable
+      none OF ENDOF
+      some OF {: b:^ :} plan PLAN-OUT @ b +BINDING exit ENDOF
+   ;MATCH
    plan s" sparql.ebv(" SQL+ plan node f TERM-OF+
    plan s" )" SQL+ ;
 
@@ -2325,10 +2336,10 @@ defer +IS-BOUND ( ^plan ^binding -- )
 : EXPRESSION+ ( ^plan n ^form -- )
    {: plan node:n f:^ :}
    f FORM-TEST @ 0= if
-      plan node f SPLIT-OF {: b:^ :}
-      b NULL-PTR <> if
-         plan node f b ['] VALUE+ false SPREAD+ exit
-      then
+      plan node f SPLIT-OF MATCH nullable
+         none OF ENDOF
+         some OF {: b:^ :} plan node f b ['] VALUE+ false SPREAD+ exit ENDOF
+      ;MATCH
    then plan node f VALUE+ ;
 
 : WHOLE-TERM+ ( ^plan n -- )

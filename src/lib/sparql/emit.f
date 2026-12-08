@@ -408,7 +408,7 @@ private
 : SELECT-ITEM ( ^plan ^VEC:vector<item> n -- )
    {: plan items:^ query:n :}
    plan PLAN-FRAME @ {: outer:n :}
-   plan PLAN-SCOPE @ {: scope:^ :}
+   plan PLAN-SCOPE @ {: scope :}
    plan PLAN-OUT @ {: out:^ :}
    plan PLAN-AGGREGATES @ {: as:^ :}
    plan PLAN-WHOLE @ {: whole:n :}
@@ -633,7 +633,7 @@ private
    al SEG-NEW plan PLAN-TEXTED !
    al state NEW-VARIABLES plan PLAN-VARIABLES !
    al state NEW-HEADS plan PLAN-HEADS !
-   NULL-PTR plan PLAN-OUTER ! s" " plan PLAN-ROW !
+   NULLABLE:NONE plan PLAN-OUTER ! s" " plan PLAN-ROW !
    NULL-PTR plan PLAN-REGION !
    NULL-PTR plan PLAN-UNIONS ! NULL-PTR plan PLAN-LEAF-REGION !
    al 0 [type] aggregate VEC:NEW plan PLAN-AGGREGATES !

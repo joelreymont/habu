@@ -315,14 +315,18 @@ private
 \ Whether the substitution binds a variable of name k.
 : OUTER-NAMED? ( ^plan n -- bool )
    {: plan k:n :}
-   plan PLAN-OUTER @ begin dup NULL-PTR <> while
-      {: l:^ :} l LAYER-BINDINGS @ {: bs:^ :}
-      bs VEC:COUNT 0 ?do
-         plan bs i VEC:AT BINDING-VAR @ NAME-NUMBER k = if
-            true unloop exit
-         then
-      loop l LAYER-UNDER @
-   repeat drop false ;
+   plan PLAN-OUTER @ begin
+      MATCH nullable
+         none OF NULLABLE:NONE false ENDOF
+         some OF {: l:^ :} l LAYER-BINDINGS @ {: bs:^ :}
+            bs VEC:COUNT 0 ?do
+               plan bs i VEC:AT BINDING-VAR @ NAME-NUMBER k = if
+                  true unloop exit
+               then
+            loop l LAYER-UNDER @ true
+         ENDOF
+      ;MATCH
+   while repeat drop false ;
 
 \ Enters a subquery's frame: a projected name read or substituted outside is
 \ read inside, every one with DISTINCT; then the query's own reads.

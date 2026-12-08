@@ -379,21 +379,23 @@ private
       then
    loop drop drop out s" )" +TEXT out ;
 
-\ The substitution's binding of the end when it binds it always, else
-\ NULL-PTR.
-: OUTER-ALWAYS ( ^plan n -- ^binding )
+\ The substitution's binding of the end when it binds it always.
+: OUTER-ALWAYS ( ^plan n -- nullable<binding> )
    {: plan node:n :}
-   plan TREE node VARIABLE? 0= if NULL-PTR exit then
-   plan plan PLAN-OUTER @ plan node VAR BOUND-IN {: b:^ :}
-   b NULL-PTR = if b exit then
-   b BINDING-ALWAYS? if b else NULL-PTR then ;
+   plan TREE node VARIABLE? 0= if NULLABLE:NONE exit then
+   plan plan PLAN-OUTER @ plan node VAR BOUND-IN MATCH nullable
+      none OF NULLABLE:NONE ENDOF
+      some OF
+         dup BINDING-ALWAYS? if NULLABLE:SOME else drop NULLABLE:NONE then
+      ENDOF
+   ;MATCH ;
 
 \ Whether the end's value is given: a constant, or a variable the
 \ substitution binds always.
 : GIVEN? ( ^plan n -- bool )
    {: plan node:n :}
    plan TREE node VARIABLE? 0= if true exit then
-   plan node OUTER-ALWAYS NULL-PTR <> ;
+   plan node OUTER-ALWAYS NULLABLE:SOME? ;
 
 \ Whether the item is a source union, or a group union that may join by arms.
 : LATE-UNION? ( ^item -- bool )
@@ -492,9 +494,12 @@ private
    plan v FOUND-VAR {: var:n :}
    var 0< if V-UNSURE exit then
    scope var FIND-VAR {: k:n :}
-   k -1 > if scope k VEC:AT else plan plan PLAN-OUTER @ var BOUND-IN then
-   {: b:^ :}
-   b NULL-PTR = if call 0= if V-FALSE else V-ERROR then exit then
+   k -1 > if scope k VEC:AT NULLABLE:SOME
+   else plan plan PLAN-OUTER @ var BOUND-IN then
+   MATCH nullable
+      none OF call 0= if V-FALSE else V-ERROR then exit ENDOF
+      some OF ENDOF
+   ;MATCH {: b:^ :}
    b BINDING-ALWAYS? 0= if V-UNSURE exit then
    call 0= if V-TRUE exit then
    b BINDING-SHAPE @ {: shape:n :}

@@ -125,8 +125,10 @@ private
 \ A given end's value: the constant, or the substitution's binding.
 : GIVEN ( ^plan n -- ^binding )
    {: plan node:n :}
-   plan node OUTER-ALWAYS {: b:^ :}
-   b NULL-PTR = if plan node CONSTANT-VALUE else b then ;
+   plan node OUTER-ALWAYS MATCH nullable
+      none OF plan node CONSTANT-VALUE ENDOF
+      some OF ENDOF
+   ;MATCH ;
 
 \ Appends the variable's value in the list in the form, then as.
 : +PAIR ( ^plan ^rel ^VEC:vector<binding> n n str -- )
@@ -153,29 +155,31 @@ private
       +CTE ;] IN-STATEMENT
    plan TEXTS n TEXT-REL w WALK-PAIRS ! ;
 
-\ The part of b, a binding of the steps' start, of shape x's root, where it is
-\ the spread's one such part and guarded; NULL-PTR else.
-: AN-PART ( ^plan n ^binding -- ^spread-part )
+\ The guarded slot of the part of b, a binding of the steps' start, of shape
+\ x's root, where it is the spread's one such part.
+: AN-PART ( ^plan n ^binding -- nullable<slot> )
    {: plan x:n b:^ :}
-   plan b BINDING-SHAPE @ x ONE-ROOT? if NULL-PTR exit then
+   plan b BINDING-SHAPE @ x ONE-ROOT? if NULLABLE:NONE exit then
    b BINDING-SPREAD @ {: sp:^ :}
-   sp NULL-PTR = if NULL-PTR exit then
+   sp NULL-PTR = if NULLABLE:NONE exit then
    plan x sp LONE-ROOT {: k:n :}
-   k 0< if NULL-PTR exit then
-   sp k PART-AT {: p:^ :}
-   p PART-SLOT NULL-PTR = if NULL-PTR else p then ;
+   k 0< if NULLABLE:NONE exit then
+   sp k PART-AT PART-SLOT ;
 
 \ The end's root's columns b, a binding of the steps' start, reads, or its
 \ constant in them; with g, an AN-PART's bare column, its guard appended to g.
 : AN ( ^plan n ^binding ^rel -- ^rel )
    {: plan end:n b:^ g:^ :}
    g NULL-PTR <> if
-      plan end b AN-PART {: p:^ :}
-      p NULL-PTR <> if
-         b BINDING-SPREAD @ SPREAD-ALIAS @ {: alias:str :}
-         plan g alias p PART-SLOT SLOT-GUARD @ +COL
-         plan NEW-SQL {: a:^ :} plan a p alias +BARE-PART a exit
-      then
+      plan end b AN-PART MATCH nullable
+         none OF ENDOF
+         some OF {: sl:^ :}
+            b BINDING-SPREAD @ SPREAD-ALIAS @ {: alias:str :}
+            plan g alias sl SLOT-GUARD @ +COL
+            plan NEW-SQL {: a:^ :}
+            plan a sl alias NULL-PTR +UNGUARDED-SQL a exit
+         ENDOF
+      ;MATCH
       g s" true" +SQL
    then
    plan NEW-SQL {: v:^ :}
@@ -260,7 +264,7 @@ private
       sp NULL-PTR <> if
          sp PART-COUNT 0 ?do
             sp i PART-AT SPREAD-PART-SHAPE @ {: y:n :}
-            plan y b AN-PART NULL-PTR <> if
+            plan y b AN-PART NULLABLE:SOME? if
                w WALK-GUARDS @ plan y ROOT +BIT
             then
          loop
@@ -276,9 +280,12 @@ private
    {: plan w:^ :}
    w WALK-SEED @ {: node:n :}
    plan node GIVEN? 0= if s" " exit then
-   plan node OUTER-ALWAYS {: b:^ :}
-   b NULL-PTR = if plan node TERM-JSON plan WORK-ARENA ARENA:COPY exit then
-   b BINDING-SHAPE @ KNOWN = if b BINDING-TERM @ else s" " then ;
+   plan node OUTER-ALWAYS MATCH nullable
+      none OF plan node TERM-JSON plan WORK-ARENA ARENA:COPY ENDOF
+      some OF {: b:^ :}
+         b BINDING-SHAPE @ KNOWN = if b BINDING-TERM @ else s" " then
+      ENDOF
+   ;MATCH ;
 
 \ Folds the steps' relation r, or the branches it keeps, into the walk's
 \ roots and helds.
@@ -310,22 +317,18 @@ private
    w WALK-GUARDS @ root BIT-SET? w WALK-GUARDED ! ;
 
 \ The relation of the walk's steps from node n to a fresh b, b to n when
-\ inverse, compiled under the layer unless it is NULL-PTR; b's variable
-\ becomes the walk's b unless the relation is empty.
-: STEPS-AT ( ^plan ^walk n ^layer -- ^relation )
-   {: plan w:^ n:n layer:^ :}
+\ inverse; b's variable becomes the walk's b unless the relation is empty.
+: STEPS-AT ( ^plan ^walk n -- ^relation )
+   {: plan w:^ n:n :}
    plan TREE ANONYMOUS {: b:n :}
    w WALK-INVERSE @ if b n else n b then {: x:n y:n :}
    plan w WALK-NODE @ x w WALK-OPERAND @ y TRIPLE-NODE {: t:n :}
    plan t GROUP-NODE {: g:n :}
-   plan PLAN-OUTER @ {: outer:^ :}
-   layer NULL-PTR <> if layer plan PLAN-OUTER ! then
    plan EDGE-STEPS t NULL-PTR NULL-PTR PUSH-LEVEL
    \ Steps from the seed are written whole: only the pairs' branches are read.
    n w WALK-SEED @ <> if w NULLABLE:SOME plan TOP-LEVEL LEVEL-WALK ! then
    plan g NULL-PTR CLOSED {: r:^ :}
    plan POP-LEVEL
-   outer plan PLAN-OUTER !
    r RELATION-EMPTY? 0= if plan b VAR w WALK-B ! then r ;
 
 \ The walk's steps, fresh a to b, b to a when inverse: their relation,
@@ -336,7 +339,7 @@ private
    plan plan AL NEW-BITS w WALK-ROOTS !
    plan plan AL NEW-BITS w WALK-HELDS !
    plan plan AL NEW-BITS w WALK-GUARDS !
-   plan w a NULL-PTR STEPS-AT {: rp:^ :}
+   plan w a STEPS-AT {: rp:^ :}
    rp RELATION-EMPTY? if
       GENERIC w WALK-START ! GENERIC w WALK-END !
       NULLABLE:NONE w WALK-STEPS !
@@ -406,14 +409,23 @@ private
    plan w WALK-NODE @ n q x TRIPLE-NODE
    plan w WALK-NODE @ x q n TRIPLE-NODE plan n VAR ;
 
-\ Whether lookups x and y, NULL-PTR for none, give one value: none, or
-\ one F2 on one c2 through one key column.
-: ONE-LOOKUP? ( ^key ^key -- bool )
-   {: x:^ y:^ :}
-   x NULL-PTR = y NULL-PTR = or if x y = exit then
-   x KEY-COL @ y KEY-COL @ STR:=
-   x KEY-FROM @ y KEY-FROM @ STR:= and
-   x KEY-ON @ y KEY-ON @ STR:= and ;
+\ Whether lookups x and y give one value: none, or one F2 on one c2 through
+\ one key column.
+: ONE-LOOKUP? ( nullable<key> nullable<key> -- bool )
+   {: x y :}
+   x MATCH nullable
+      none OF y NULLABLE:SOME? 0= ENDOF
+      some OF {: a:^ :}
+         y MATCH nullable
+            none OF false ENDOF
+            some OF {: b:^ :}
+               a KEY-COL @ b KEY-COL @ STR:=
+               a KEY-FROM @ b KEY-FROM @ STR:= and
+               a KEY-ON @ b KEY-ON @ STR:= and
+            ENDOF
+         ;MATCH
+      ENDOF
+   ;MATCH ;
 
 \ Whether two slots of one FROM item read one column: of one name, one
 \ `guard` and one lookup.
@@ -433,8 +445,10 @@ private
       s" CASE WHEN " v VEC:APPEND g v VEC:APPEND s"  THEN " v VEC:APPEND
       sl SLOT-COL @ v VEC:APPEND s"  END" v VEC:APPEND v VEC:BYTES exit
    then
-   sl SLOT-KEY @ LOOKUP-OF {: k:^ :}
-   k NULL-PTR = if sl SLOT-COL @ exit then
+   sl SLOT-KEY @ LOOKUP-OF MATCH nullable
+      none OF sl SLOT-COL @ exit ENDOF
+      some OF ENDOF
+   ;MATCH {: k:^ :}
    plan WORK-AL 0 [type] u8 VEC:NEW {: v:^ :}
    s" (SELECT a." v VEC:APPEND sl SLOT-COL @ v VEC:APPEND
    s"  FROM " v VEC:APPEND k KEY-FROM @ v VEC:APPEND
@@ -1133,7 +1147,7 @@ STRUCTURE term-list DERIVE addr
    \ A walk is one pattern: its pairs counted these choices and reads, and more.
    plan PLAN-CHOICES @ {: choices:n :} 0 plan PLAN-CHOICES !
    plan PLAN-READS @ {: reads:n :} 0 plan PLAN-READS !
-   plan w w WALK-SEED @ NULL-PTR STEPS-AT {: r:^ :}
+   plan w w WALK-SEED @ STEPS-AT {: r:^ :}
    choices plan PLAN-CHOICES ! reads plan PLAN-READS !
    v s" SELECT p.b AS e" +SQL w KEY? if plan v w +KEY v s"  AS n" +SQL then
    v s"  FROM (SELECT " +SQL
