@@ -2334,27 +2334,17 @@ EXPORT CHECKER-EFFECT-AUTHORITY:SCAN
 ;package
 package CHECKER-PREFLIGHT
 
-: RUN ( -- )
-   BODY-A@ BODY-U @ >str CHECK! VERDICT ! ;
-
 : RESET ( -- )
    0 ACTIVE !
-   NULL-PTR BODY-A!  0 BODY-U !
    NULL-PTR TARGET-A!  0 TARGET-U ! ;
 
-EXPORT CHECK:WRITE-WINDOW-CK
-
-\ Keep this target-forcing entry's name distinct from CHECK!, which RUN calls
-\ above: the name CHECK takes by EXPORT must not shadow that call on replay.
-: CHECK-TARGET! ( str str -- n )
-   {: bs:str ts:str :}
-   WRITE-WINDOW-CK
-   bs STR:DATA BODY-A!  bs STR:LEN BODY-U !  ts STR:DATA TARGET-A!  ts STR:LEN TARGET-U !
+\ Runs Q, the check of a text whose last token is the immediate TS, and
+\ rejects TS there whatever the checker knows of it.
+: WITH-TARGET ( str [ -- n ] -- n )
+   {: ts:str q :}
+   ts STR:DATA TARGET-A!  ts STR:LEN TARGET-U !
    -1 ACTIVE !
-   [: RUN ;] catch {: rc:n :}
-   RESET
-   rc 0 <> IF rc throw THEN
-   VERDICT @ ;
+   q [: RESET ;] finally ;
 
 ;package
 package CHECK

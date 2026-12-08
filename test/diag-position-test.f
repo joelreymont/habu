@@ -4522,6 +4522,26 @@ HB-TARGET-LINUX? 0= [if]
    s" E-UNMODELED-IMMEDIATE" s" :3:16" 70 LOADED-AT
    GT-ERR$ s" may define words or add to a definition" STR:CONTAINS? TTRUE ;
 
+\ The fixture: V, an immediate that reads the open definition, then line S.
+: CLAUSE-FIXTURE ( str str -- )
+   {: s:str name:str :}
+   SB-RESET
+   s" : V ( -- ) 0 EFFECT:LOCAL@ ; immediate" SB-APPEND LF+
+   s SB-APPEND LF+
+   name FIXTURE! ;
+
+\ An immediate a does> clause may not run is rejected at the immediate, as in
+\ a colon body.
+: TEST-IMM-CLAUSE ( -- )
+   s" an immediate a does> clause may not run" T-LABEL
+   s" : MK ( -- ) create 0 , does> ( -- ) drop V ;" s" imm-clause.f" CLAUSE-FIXTURE
+   s" E-UNMODELED-IMMEDIATE" s" V" 2 42 80 81 REJECTED-MODES
+   s" E-UNMODELED-IMMEDIATE" s" :2:42" 70 LOADED-AT
+   s" an immediate a TRUSTED: definer's clause may not run" T-LABEL
+   s" TRUSTED: MK ( -- ) create 0 , does> ( -- ) drop V ;" s" imm-clause-trusted.f" CLAUSE-FIXTURE
+   s" E-UNMODELED-IMMEDIATE" s" V" 2 49 87 88 REJECTED-MODES
+   s" E-UNMODELED-IMMEDIATE" s" :2:49" 70 LOADED-AT ;
+
 \ Record 0 of the check: `compile,` at 3:48 keeps V, which reads the source,
 \ in the word MK makes, and its type states no `parses`.
 : COMPILE-KEPT ( -- )
@@ -5907,6 +5927,7 @@ HB-TARGET-LINUX? 0= [if]
    TEST-IMM-POSTPONED
    TEST-IMM-TICKED
    TEST-IMM-ITEM
+   TEST-IMM-CLAUSE
    TEST-COMPILE-KEPT
    TEST-IMM-CALLS-DEFERRED
    TEST-IMM-ROOTS

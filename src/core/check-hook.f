@@ -16,7 +16,7 @@ EXPORT TFAM:TFQ-SPLIT?
 
 private
 
-EXPORT CHECKER-PREFLIGHT:CHECK-TARGET!
+EXPORT CHECKER-PREFLIGHT:WITH-TARGET
 EXPORT SCHEMA-REG:EFFECT-IN
 EXPORT SCHEMA-REG:EFFECT-OUT
 EXPORT SCHEMA-REG:EMPTY-EFFECT
@@ -108,13 +108,25 @@ BODY-TEXT:BASE-CELL RESERVED-PTR-U8-CELL BODY-BASE
 : DISARMER ( bool -- [ -- ] )
    if [: REJECTION:SOURCE-OFF ;] else [: REJECTION:CLOSER-OFF ;] then ;
 
+TCSIG-A-CELL RESERVED-PTR-U8-CELL CREATED-SIG
+
+\ The verdict on the pending definition's text S, read so far, or on its does>
+\ clause alone, CUT bytes after its start, once the text is read into one.
+: PREFIX-CHECK ( str -- n )
+   {: s:str :}
+   data-base DOESB-CELL + @ {: cut:n :}
+   cut 0= if s CHECK! exit then
+   s STR:DATA cut +  s STR:LEN cut - >str
+   CREATED-SIG @  data-base TCSIG-U-CELL + @ >str
+   s FIRST-TOKEN CHECKER-SOURCE-DOES! drop ;
+
 \ An immediate word met inside a definition, before it runs: one the checker
 \ has no model for is rejected unless it parses nothing.
 : IMMEDIATE-CHECK ( str str bool -- )
    drop
    {: bs:str ts:str :}
    ts NAME-IMM-READS 0 >= if exit then
-   bs ts [: CHECK-TARGET! ;]  bs RUNS-ARM DISARMER
+   [: ts [: bs PREFIX-CHECK ;] WITH-TARGET ;]  bs RUNS-ARM DISARMER
    finally 0 <> if
       s" checker: preflight did not reject unmodeled immediate" EXIT-STATUS:INTERNAL die
    then

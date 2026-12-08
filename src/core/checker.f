@@ -26648,9 +26648,6 @@ package CHECKER-PREFLIGHT
 
 PTR-VARIABLE TARGET-A
 variable TARGET-U
-PTR-VARIABLE BODY-A
-variable BODY-U
-variable VERDICT
 variable ACTIVE
 
 : TARGET-A@ ( -- ^u8 )
@@ -26658,12 +26655,6 @@ variable ACTIVE
 
 : TARGET-A! ( ^u8 -- )
    TARGET-A ! ;
-
-: BODY-A@ ( -- ^u8 )
-   BODY-A @ ;
-
-: BODY-A! ( ^u8 -- )
-   BODY-A ! ;
 
 EXPORT CHECK:BIND-REC
 EXPORT CHECK:CHECKER-FIND-ACTIVE-SYM
