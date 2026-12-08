@@ -2524,6 +2524,8 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s\" 0A000: expected an XPath escape PostgreSQL has, found `\\p`" FAILS
    \ A constant pattern, or a value built from constants past its share,
    \ fails while planning, over no row or in an arm no row takes.
+   s" SELECT ?l WHERE { t:999 rdfs:label ?l FILTER(REGEX(?l, 'abc1(?:(?:.?){255}){4}')) }"
+   s" 0A000: expected a pattern PostgreSQL can compile, found `abc1(?:(?:.?){255}){4}`:" FAILS
    s" SELECT ?l WHERE { t:999 rdfs:label ?l FILTER(REPLACE(?l, 'abcde(?:(?:.?){99}){9}', 'b') = 'x') }"
    s" 0A000: expected a pattern PostgreSQL can compile" FAILS
    \ So does one PostgreSQL compiles only without the captures the

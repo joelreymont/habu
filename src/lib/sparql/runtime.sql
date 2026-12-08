@@ -918,7 +918,7 @@ BEGIN
                 ELSE
                     IF rmax<0 AND (wl[1]>=2 OR wl[1]=1 AND wl[9]=0) THEN
                         RAISE EXCEPTION 'expected no ^ or $ inside a repeated group, found `%`; move the anchor out of the repetition, such as ^(?:a|b)+ for (?:^a|b)+',
-                            left(replace(array_to_string(tokens[lpos:pos-1],''),E'[^\n]','.'),20) USING ERRCODE='0A000';
+                            left(array_to_string(tokens[lpos:pos-1],''),20) USING ERRCODE='0A000';
                     END IF;
                     repeated:=true;
                     -- The copies that may be skipped, crossed with no character, then the
@@ -1031,7 +1031,7 @@ BEGIN
             it:=-1;
         WHEN token='.' THEN
             IF flags NOT LIKE '%s%' THEN
-                tokens[pos]:=E'[^\n]'; peak:=greatest(peak,live+1); pts:='{10,11}';
+                peak:=greatest(peak,live+1); pts:='{10,11}';
             END IF;
             it:=-1;
         WHEN token LIKE '\\_' THEN
@@ -1100,6 +1100,8 @@ BEGIN
             items:=items+1;
         END IF;
     END LOOP;
+    -- Translated once read, so that every rejection quotes the tokens as written.
+    IF flags NOT LIKE '%s%' THEN tokens:=array_replace(tokens,'.',E'[^\n]'); END IF;
     IF NOT extent THEN FOREACH k IN ARRAY lazy LOOP tokens[k]:=left(tokens[k],-1); END LOOP; END IF;
     IF extent AND greedy IS NOT NULL AND reluctant IS NOT NULL THEN
         RAISE EXCEPTION 'expected quantifiers of one kind in REPLACE, found `%` and `%`; make every quantifier greedy, such as `[^'']*`, or every one reluctant and write no `|`',
@@ -1143,7 +1145,7 @@ BEGIN
     BEGIN
         empty:=regexp_like('',operand COLLATE "pg_unicode_fast");
     EXCEPTION WHEN invalid_regular_expression THEN
-        PERFORM sparql.regex_limit(translated,SQLERRM);
+        PERFORM sparql.regex_limit(pattern,SQLERRM);
         RETURN NULL;
     END;
     RETURN CASE WHEN NOT (extent AND empty) THEN operand END;
