@@ -1881,14 +1881,18 @@ private
    SYS-DONE LABEL@ LBL,
    0 G-PUSH ;
 
-\ x9 holds the carry sampled immediately after a filesystem syscall. Linux
-\ leaves -errno in x0; Darwin leaves positive errno there.
+\ x10 = the errno of the failed syscall that left x0: Linux leaves -errno there,
+\ Darwin the positive errno.
+: SYS-ERRNO, ( -- )
+   HB-TARGET-LINUX? IF 10 31 0 SUB, ELSE
+      HB-TARGET-MACOS? IF 10 0 0 ADDI, ELSE ENGINE-EMIT:TARGET-UNKNOWN THEN
+   THEN ;
+
+\ x9 holds the carry sampled immediately after a filesystem syscall.
 : FS-SYS-PUSH-FLAG ( -- )
    LBL LBL {: ok:label done:label :}
    9 ok CBZ,
-      HB-TARGET-LINUX? IF 10 31 0 SUB, ELSE
-         HB-TARGET-MACOS? IF 10 0 0 ADDI, ELSE ENGINE-EMIT:TARGET-UNKNOWN THEN
-      THEN
+      SYS-ERRNO,
       10 XREG-RBASE FS-ABI:ERRNO-OFF STR,
       0 0 MOVN, done B,
    ok LBL,

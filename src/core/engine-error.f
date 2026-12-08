@@ -1,4 +1,5 @@
-\ engine-error.f - the dictionary occurrence and OS-backed memory codes.
+\ engine-error.f - the codes the kernel throws or a file below src/lib/error.f
+\ does: dictionary occurrences, printing and OS-backed memory.
 
 \ Dictionary occurrence failures belong to DEF-OCC.
 package DEF-OCC
@@ -7,6 +8,9 @@ public
 -7232 constant E-SELECT
 -7234 constant E-EXHAUSTED
 ;package
+
+\ Thrown by the kernel's output routine too.
+-2105 constant E-FS-IO
 
 \ OS-backed memory: -3200..-3299
 -3200 constant E-MEM-FIRST

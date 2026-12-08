@@ -16,5 +16,5 @@ Load order is the engine's prefix list, `src/habu/boot-files.f` (FILL).
   Windows, the library heap take their blocks from.
 - `include.f` — `include` and `require`; `top-row.f` — the typed top-level row;
   `render.f` — diagnostics; `check-walk.f` — the checker's walk, after the
-  registry and `render.f`; `engine-error.f` — the dictionary-occurrence and OS memory codes;
+  registry and `render.f`; `engine-error.f` — the dictionary-occurrence, printing and OS memory codes;
   `exit-status.f` — the status a process exits with, each named once.

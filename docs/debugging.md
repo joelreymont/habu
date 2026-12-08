@@ -323,10 +323,11 @@ require src/habu/profiler.f
   blocked in a syscall (an fsync, a file read) is charged where the sample that
   ends it lands, though the ticks of that wait arrive as one signal.
 - A non-zero `prof-on` limit reports from inside the signal handler and exits
-  99 when the sample total reaches or passes the limit: the sample that reaches
-  it may count several intervals. Words compiled after `prof-on` stay in the `defer`
-  column of that report; a program that can reach its own `prof-off` should
-  use one and call `prof-report`.
+  99, or 85 when it cannot write the report, once the sample total reaches or
+  passes the limit: the sample that reaches it may count several intervals.
+  Words compiled after `prof-on` stay in the `defer` column of that report; a
+  program that can reach its own `prof-off` should use one and call
+  `prof-report`.
 
 ### Profiling the build
 

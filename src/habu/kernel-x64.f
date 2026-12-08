@@ -246,31 +246,6 @@ CELL 4 * constant DIAG-BYTES
    colon s" : " X64CODE:DATA-AFTER
    done X64CODE:LBL, ;
 
-\ (GENIO-OUT) ( rdi = device handle, rsi = span, rdx = length ): a busy funnel
-\ writes fd 1, so a device's own output reaches the terminal.
-: GENIO-HELPER, ( -- )
-   LGENIOOUT @ >LABEL {: start:label :}
-   X64CODE:LBL X64CODE:LBL {: term:label end:label :}
-   s" (GENIO-OUT)" start LABEL>N end LABEL>N ENGINE-PRIMS:HELPER-REGISTER
-   start X64CODE:LBL,
-   RAX DATA-REG GENIO-ABI:BUSY-CELL MEM-OFF ASM-SINK ENC-MOV-RM
-   RAX RAX ASM-SINK ENC-TEST-RR  C-NE term JCC,
-   RAX DATA-REG GENIO-ABI:WRITE-CELL MEM-OFF ASM-SINK ENC-MOV-RM
-   RCX DATA-REG GENIO-ABI:ACTIVE-CELL MEM-OFF ASM-SINK ENC-MOV-RM
-   RCX ASM-SINK ENC-PUSH
-   RDI DATA-REG GENIO-ABI:ACTIVE-CELL MEM-OFF ASM-SINK ENC-MOV-MR
-   RCX 1 IMM32,  RCX DATA-REG GENIO-ABI:BUSY-CELL MEM-OFF ASM-SINK ENC-MOV-MR
-   RSI R64>N G-PUSH  RDX R64>N G-PUSH
-   RAX ASM-SINK ENC-CALL-REG
-   RCX ZERO-REG,  RCX DATA-REG GENIO-ABI:BUSY-CELL MEM-OFF ASM-SINK ENC-MOV-MR
-   RCX ASM-SINK ENC-POP
-   RCX DATA-REG GENIO-ABI:ACTIVE-CELL MEM-OFF ASM-SINK ENC-MOV-MR
-   RET,
-   term X64CODE:LBL,
-   RDI 1 IMM32,  OS-WRITE,
-   RET,
-   end X64CODE:LBL, ;
-
 \ The index at HIDXP-CELL: HIDX-SLOTS u32 slots, each 0 or a record index + 1,
 \ keyed on the folded name's hash and the wid. A re-key leaves the old slot.
 
@@ -1093,6 +1068,51 @@ private
    RAX -9852 IMM64,  THROW,                      \ E-OVERLAY-OPEN
    DPBAD-LBL X64CODE:LBL,
    RAX -9850 IMM64,  THROW, ;                    \ E-DATA-SPACE
+
+\ Write the span rsi, rdx to fd 1 and return: the twin of habu2.f TERMINAL-OUT,.
+\ OS-WRITE, keeps rdi, rsi and rdx.
+: TERMINAL-OUT, ( -- )
+   X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL
+   {: next:label failed:label lost:label done:label :}
+   RDI 1 IMM32,
+   next X64CODE:LBL,
+   RDX RDX ASM-SINK ENC-TEST-RR  C-E done JCC,
+   OS-WRITE,  C-B failed JCC,
+   RAX RAX ASM-SINK ENC-TEST-RR  C-E lost JCC,
+   RSI RAX ASM-SINK ENC-ADD-RR  RDX RAX ASM-SINK ENC-SUB-RR
+   next JMP,
+   failed X64CODE:LBL,
+   RAX ASM-SINK ENC-NEG
+   lost X64CODE:LBL,
+   RAX DATA-REG FS-ABI:ERRNO-OFF MOV-STORE,
+   RAX E-FS-IO IMM64,  THROW,
+   done X64CODE:LBL,
+   RET, ;
+
+\ (GENIO-OUT) ( rdi = device handle, rsi = span, rdx = length ): handle 0 and a
+\ busy funnel write fd 1, so a device's own output reaches the terminal.
+: GENIO-HELPER, ( -- )
+   LGENIOOUT @ >LABEL {: start:label :}
+   X64CODE:LBL X64CODE:LBL {: term:label end:label :}
+   s" (GENIO-OUT)" start LABEL>N end LABEL>N ENGINE-PRIMS:HELPER-REGISTER
+   start X64CODE:LBL,
+   RDI RDI ASM-SINK ENC-TEST-RR  C-E term JCC,
+   RAX DATA-REG GENIO-ABI:BUSY-CELL MEM-OFF ASM-SINK ENC-MOV-RM
+   RAX RAX ASM-SINK ENC-TEST-RR  C-NE term JCC,
+   RAX DATA-REG GENIO-ABI:WRITE-CELL MEM-OFF ASM-SINK ENC-MOV-RM
+   RCX DATA-REG GENIO-ABI:ACTIVE-CELL MEM-OFF ASM-SINK ENC-MOV-RM
+   RCX ASM-SINK ENC-PUSH
+   RDI DATA-REG GENIO-ABI:ACTIVE-CELL MEM-OFF ASM-SINK ENC-MOV-MR
+   RCX 1 IMM32,  RCX DATA-REG GENIO-ABI:BUSY-CELL MEM-OFF ASM-SINK ENC-MOV-MR
+   RSI R64>N G-PUSH  RDX R64>N G-PUSH
+   RAX ASM-SINK ENC-CALL-REG
+   RCX ZERO-REG,  RCX DATA-REG GENIO-ABI:BUSY-CELL MEM-OFF ASM-SINK ENC-MOV-MR
+   RCX ASM-SINK ENC-POP
+   RCX DATA-REG GENIO-ABI:ACTIVE-CELL MEM-OFF ASM-SINK ENC-MOV-MR
+   RET,
+   term X64CODE:LBL,
+   TERMINAL-OUT,
+   end X64CODE:LBL, ;
 
 \ (LEXITHOOK): the exit actions, called with the exit code in rdi; it keeps rdi
 \ and the VM registers only. The vector and the owner cell are the main region's,

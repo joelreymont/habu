@@ -49,25 +49,17 @@ public
    DSP  CELL >IMM8  ASM-SINK ENC-SUB-RI8
    r >R64  DSP MEM-AT  ASM-SINK ENC-MOV-RM ;
 
-\ The label of the output funnel's device arm (GENIO-OUT), the twin of habu2.f's
-\ LGENIOOUT; X64KERNEL:HELPERS, makes it and emits the arm (src/habu/kernel-x64.f).
+\ The label of the output routine (GENIO-OUT), the twin of habu2.f's LGENIOOUT;
+\ X64KERNEL:HELPERS, makes it and emits the routine (src/habu/kernel-x64.f).
 \ Entered with rdi the OUT-CELL handle, rsi the span and rdx its length.
 variable LGENIOOUT
 
-\ Write the span rsi, rdx to the current output device: the twin of G-OUT.
-\ THE TERMINAL PATH PAYS ONE LOAD AND ONE COMPARE: OUT-CELL zero writes fd 1
-\ in place, and any other handle leaves for LGENIOOUT with the handle in rdi,
-\ where the write would have put its descriptor. It clobbers rax rcx rdx rsi
-\ rdi r8-r11 and no VM register, since the device arm calls a compiled xt.
+\ Write the whole span rsi, rdx to the current output device or throw: the twin
+\ of G-OUT. It clobbers rax rcx rdx rsi rdi r8-r11 and no VM register, since a
+\ device's write is a compiled xt.
 : G-OUT ( -- )
-   LBL LBL {: dev:label done:label :}
    RDI DATA-REG GENIO-ABI:OUT-CELL MEM-OFF ASM-SINK ENC-MOV-RM
-   RDI RDI ASM-SINK ENC-TEST-RR  C-NE dev JCC,
-   RDI 1 IMM32,  OS-WRITE,
-   done JMP,
-   dev LBL,
-   LGENIOOUT @ >LABEL CALL,
-   done LBL, ;
+   LGENIOOUT @ >LABEL CALL, ;
 
 \ Write rax's unsigned decimal digits downward from rsi, leaving rsi at the
 \ first. Zero writes "0": the loop divides once before its test. It clobbers

@@ -234,14 +234,14 @@ private
 public
 
 \ A rejected line stays out of the history ring; the outer session sees only
-\ whole lines.
+\ whole lines. An echo the terminal does not take throws.
 : READ-LINE ( -- str bool )
    TTY? 0= IF s" " false exit THEN
    MODE-SAVE
    begin
-      RAW-ON  CLEARLN  HN @ HV !  0 DONE !  REDRAW
-      begin KEY DOKEY DONE @ 0 = 0= until
-      RAW-OFF
+      [: RAW-ON  CLEARLN  HN @ HV !  0 DONE !  REDRAW
+         begin KEY DOKEY DONE @ 0 = 0= until ;]
+      [: RAW-OFF ;] finally
       DONE @ 1 =  LOVER @ 0 > and
    while LINE-FULL repeat
    DONE @ 2 = IF s" " false ELSE HSAVE  LBUF LLEN @ >str true THEN ;

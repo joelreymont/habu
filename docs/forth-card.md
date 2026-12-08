@@ -688,6 +688,10 @@ holds an address**.
   other way (computed, joined with another value, a word's output, a field,
   a variable, a local read in a quotation) is a new throw, placed at the
   word that threw it in the innermost text it left.
+- Printing (`type`, `emit`, `cr`, `space`, `.`, `u.`, `f.`, `.s`, `."`,
+  `.\"`) throws `E-FS-IO` when its write to the terminal fails, with the cause
+  in `FS:ERRNO`. A program started with a standard descriptor closed, or on
+  Windows without a console, has the null device there.
 - A read or write that faults in Habu code throws `EXIT-STATUS:MEMORY-FAULT`
   (110) on the faulting thread, after the record `error[E-MEMORY-FAULT]: a
   read or write faulted` with notes `address` and `in` on fd 2: `catch`

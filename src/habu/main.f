@@ -15,6 +15,7 @@ require src/core/rejection.f
 require src/os/env-base.f
 require src/habu/interpreter.f
 require src/lib/line-editor.f
+require src/lib/fd.f
 require src/lib/process-reaper.f
 require src/lib/os-limit.f
 
@@ -204,15 +205,14 @@ CAST: APP-ACTION ( n -- [ -- ] )
 \ one, an argument names what runs and stdin is its data; else stdin is source.
 : ROUTED ( -- )
    PROCESS:REAPER-ENTRY
+   [: FD:OPEN-STANDARD ;] ERROR:TOP-LEVEL
    OS-LIMIT:RAISE-OPEN-FILES
    APP? if
       [: APP-RUN ;] ERROR:TOP-LEVEL
-      LINE-EDITOR:TTY? if REPL else [: STDIN RUN-TEXT ;] ERROR:TOP-LEVEL then
-      exit
+   else
+      ARGC 1 > if [: ARGV-BASE ARGC RUN ;] ERROR:TOP-LEVEL exit then
    then
-   ARGC 1 > if [: ARGV-BASE ARGC RUN ;] ERROR:TOP-LEVEL exit then
-   LINE-EDITOR:TTY? if REPL exit then
-   [: STDIN RUN-TEXT ;] ERROR:TOP-LEVEL ;
+   [: LINE-EDITOR:TTY? if REPL else STDIN RUN-TEXT then ;] ERROR:TOP-LEVEL ;
 
 \ Normal completion follows die's deliberate exit path, which runs the hook.
 : MAIN ( -- )

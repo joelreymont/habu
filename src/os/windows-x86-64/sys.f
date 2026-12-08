@@ -19,8 +19,10 @@
 \ its import row.
 \
 \ THE WRITE MAPPING. OS-WRITE, answers as the Linux write(2) row does: rax the
-\ bytes written and CF clear, or rax -EIO and CF set. One error stands for
-\ every failure.
+\ bytes written and CF clear, or rax -errno and CF set: -EBADF for an invalid
+\ handle, -ENOSPC for a full disk, -EPIPE for a pipe whose reader has gone and
+\ -EIO for every other failure. The boot and crash code write through it too,
+\ before the seam's rows and their whole mapping exist.
 
 require src/os/windows/pe.f
 require src/os/fixed-layout.f
@@ -99,9 +101,17 @@ $8000 constant MEM-RELEASE
    s" GetStdHandle" 1 WIN-CALL,
    have LBL, ;
 
-\ rdi the descriptor, rsi the address, rdx the length. WriteFile's BOOL and its
-\ written count are 32 bits wide, so both are read zero-extended.
+\ rax = -errno when rcx holds code, else unchanged. Clobbers r11.
+: WRITE-ERRNO, ( n n -- ) {: code:n errno:n :}
+   R11 errno negate >IMM32 ASM-SINK ENC-MOV-RI32
+   RCX code >IMM32 ASM-SINK ENC-CMP-RI32
+   C-E RAX R11 ASM-SINK ENC-CMOVCC ;
+
+\ rdi the descriptor, rsi the address, rdx the length. WriteFile's BOOL, its
+\ written count and GetLastError's code are 32 bits wide, so each is read
+\ zero-extended.
 : OS-WRITE, ( -- )
+   LBL {: wrote:label :}
    STD-HANDLE,
    RAX ASM-SINK ENC-PUSH                          \ the written cell
    RCX RSP ASM-SINK ENC-MOV-RR
@@ -112,9 +122,14 @@ $8000 constant MEM-RELEASE
    1 >R32 0 >R32 ASM-SINK ENC-MOV32-RR
    0 >R32 RSP MEM-AT ASM-SINK ENC-MOV32-RM
    R11 ASM-SINK ENC-POP
-   R11 -5 >IMM32 ASM-SINK ENC-MOV-RI32           \ -EIO
-   RCX RCX ASM-SINK ENC-TEST-RR
-   C-E RAX R11 ASM-SINK ENC-CMOVCC
+   RCX RCX ASM-SINK ENC-TEST-RR  C-NE wrote JCC,
+   s" GetLastError" 0 WIN-CALL,
+   1 >R32 0 >R32 ASM-SINK ENC-MOV32-RR
+   RAX -5 >IMM32 ASM-SINK ENC-MOV-RI32           \ -EIO
+   6 9 WRITE-ERRNO,                              \ ERROR_INVALID_HANDLE: EBADF
+   39 28 WRITE-ERRNO,  112 28 WRITE-ERRNO,       \ ERROR_HANDLE_DISK_FULL, ERROR_DISK_FULL: ENOSPC
+   109 32 WRITE-ERRNO,  232 32 WRITE-ERRNO,      \ ERROR_BROKEN_PIPE, ERROR_NO_DATA: EPIPE
+   wrote LBL,
    RCX -4096 >IMM32 ASM-SINK ENC-MOV-RI32
    RCX RAX ASM-SINK ENC-CMP-RR ;
 

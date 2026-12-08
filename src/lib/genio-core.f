@@ -14,9 +14,9 @@
 \ Dispatch: each dispatcher (KEY, READ, CLOSE and the rest) stores the handle
 \ it runs for in ACTIVE-CELL, runs the operation and puts the caller's back,
 \ also when the operation throws, so an operation of the caller's device that
-\ runs afterwards still sees itself as SELF. An operation that may throw runs
-\ under `catch`. EMIT and WRITE skip that catch: their operations throw only a
-\ memory fault, and the catch that takes it puts ACTIVE-CELL back itself.
+\ runs afterwards still sees itself as SELF. EMIT and WRITE run no `catch` of
+\ their own: the catch that takes their operation's throw, such as the E-FS-IO
+\ of a terminal that takes no byte, puts ACTIVE-CELL and the funnel's guard back.
 \ Every operation but close, the funnel's write and shutdown included, runs
 \ counted as a user of its device's entry (POOL:USE; shutdown by POOL:RETIRE).
 \ CLOSE waits for no operation. It ends the device's generation, so later
@@ -60,7 +60,6 @@ private
 EXPORT BOOT:data-base
 
 0 constant TERMINAL-HANDLE
-1 constant STDOUT-FD
 0 constant STDIN-FD
 
 \ FIONREAD, the "how many bytes can I read without waiting" ioctl.
@@ -89,7 +88,7 @@ SCRATCH-VARIABLE TERMINAL-READY
 TYPED-VARIABLE TERMINAL-ENTRY entry SCRATCH-ONLY
 
 \ Task-local: two tasks may hold two devices and neither may see the other's
-\ byte. The kernel reads or fills the cell's bytes (write(2), FIONREAD).
+\ byte. The kernel fills the cell's bytes (FIONREAD).
 TASK:+USER SCRATCH-CELL n
 
 : SCRATCH ( -- ^u8 )
@@ -147,8 +146,7 @@ public
 : SELF-STATE ( -- n )
    ACTIVE ENTRY-OF ENTRY-STATE @ ;
 
-\ Latch a failed write on the running device: a write or emit operation runs
-\ under the funnel's guard with no catch, and on x86-64 a throw leaves it set.
+\ Latch a failed write's errno on the running device; 0 latches nothing.
 : FAULT! ( n -- )
    ACTIVE LATCH-ENTRY ;
 
@@ -159,15 +157,14 @@ private
 : FAULT-CHECK ( ^entry -- ) {: r:^entry :}
    r ENTRY-FAULT @ 0 <> if E-IO throw then ;
 
-\ The terminal's operations name the descriptors rather than calling `emit` and
-\ `type`, which follow the current device.
+\ These two run only with the funnel's guard up, where `type` and `emit` reach
+\ the terminal whatever the current device.
 
-: TERMINAL-WRITE ( str -- ) {: bytes:str :}
-   STDOUT-FD bytes write drop ;
+: TERMINAL-WRITE ( str -- )
+   type ;
 
-: TERMINAL-EMIT ( n -- ) {: c:n :}
-   c >U8 SCRATCH c!
-   STDOUT-FD SCRATCH 1 >str write drop ;
+: TERMINAL-EMIT ( n -- )
+   emit ;
 
 : TERMINAL-READ ( ^u8 n -- n ) {: bytes:^ cap:n :}
    STDIN-FD bytes cap SPAN:MAKE read dup 0 < if drop E-IO throw then ;

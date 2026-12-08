@@ -3,7 +3,9 @@
 \ waits; a temp file cut back and appended to, a directory synced, and a temp
 \ file's mode changed and read from an offset; a rejected call's errno; a
 \ bounded wait for a readable pipe; a poll's window; a copied descriptor, and
-\ standard output and error sent to a pipe and given back.
+\ standard output and error sent to a pipe and given back; printing to a full
+\ device, to a pipe with no reader, with no standard output and through short
+\ writes; a profiler report to a full device.
 \ Run: bin/hb --load src/lib/fd-test.f
 \ A pipe holds far less than PAYLOAD, so one read answers short and READ-EXACT
 \ loops; a blocking write answers short only when a caught signal lands after
@@ -18,6 +20,8 @@ require src/lib/process.f
 require src/lib/time.f
 require src/lib/spawn.f
 require src/lib/fmt.f
+require src/lib/process-command.f
+require src/lib/engine-candidate.f
 require src/lib/test/ending.f
 require src/lib/fd.f
 require src/lib/fs-mutate.f
@@ -47,6 +51,8 @@ $10000 constant PIECE             \ WRITER's writes
 1000000 constant STORM-LIMIT      \ profiler samples allowed; no case comes near it
 -1 constant FULL-MARK             \ OUTCOME's answer for `full`
 29 constant ESPIPE                \ the same number on Linux and macOS
+1 constant O-WRONLY               \ the same number on Linux and macOS
+32 constant EPIPE                 \ the same number on Linux and macOS
 
 TYPED-VARIABLE SRC SPAN:span<u8>
 TYPED-VARIABLE DST SPAN:span<u8>
@@ -54,6 +60,8 @@ TYPED-VARIABLE DST SPAN:span<u8>
 TASK:MIN-STACK TASK:TASK PEER     \ the task at a pipe's other end
 variable PEER-FD                  \ the end PEER works on and closes
 variable ERR-FD                   \ the descriptor a word run under catch uses
+variable PRINT-CODE               \ the throw code of a print run with stdout moved
+variable PRINT-CAUSE              \ and FS:ERRNO after it
 variable UNTIL-AT                 \ deadline used by caught bounded-write cases
 variable FLAG-IN                  \ the SIGPIPE flag WITH-NOSIGPIPE's quotation read
 variable WROTE-IN                 \ WROTE>N of a write WITH-NOSIGPIPE's quotation tried
@@ -457,25 +465,104 @@ HB-TARGET-WINDOWS? 0= [if]
    wrote PAYLOAD < TTRUE
    s" storm reader" s" " s" " oc 0 T-ENDING-EXITED= ;
 
-\ The same storm and a reader that holds back as long: WRITE-FULL meets the short
-\ writes the premise proved, and the reader gets every byte in order, then the
-\ end of file.
-: FULL-WRITE-UNDER-STORM ( -- )
+\ Runs the body with standard output on fd's file, then puts the old one back.
+: WITH-STDOUT ( fd [ -- ] -- )
+   {: f:fd body :}
+   FD:STDOUT FD:DUPLICATE {: saved:fd :}
+   [: f FD:STDOUT!  body execute ;]
+   [: saved FD:STDOUT!  saved FD>N close ;] finally ;
+
+: PRINT-SRC ( -- )
+   ERR-FD @ >FD [: SRC @ $ type ;] WITH-STDOUT ;
+
+\ The same storm and a reader that holds back as long: the write of SRC to
+\ ERR-FD meets the short writes the premise proved, and the reader gets every
+\ byte in order, then the end of file.
+: WHOLE-UNDER-STORM ( [ -- ] -- )
+   {: put :}
    FD:PIPE-PAIR {: r:fd w:fd :}
    s" slow-reader" FIXTURE r SPAWN-READER {: pid:pid :}
    w FD:FD-NOSIGPIPE!
    w FD>N ERR-FD !
    STORM-LIMIT prof-on
-   [: FULL-WRITE ;] catch {: code:n :}
+   put catch {: code:n :}
    prof-off
    w FD>N close
    pid REAP-READER {: oc :}
    code 0<> if code throw then
    s" storm reader" s" " s" " oc 0 T-ENDING-EXITED= ;
+
+: FULL-WRITE-UNDER-STORM ( -- )
+   [: FULL-WRITE ;] WHOLE-UNDER-STORM ;
+
+: PRINT-UNDER-STORM ( -- )
+   [: PRINT-SRC ;] WHOLE-UNDER-STORM ;
+
+: PRINT-HELD ( [ -- ] -- )
+   FS:CAUSE-CLEAR
+   catch PRINT-CODE !
+   FS:ERRNO PRINT-CAUSE ! ;
+
+\ Judged once standard output is back: a failed assertion prints.
+: PRINT-NO-READER ( -- )
+   FD:PIPE-PAIR {: r:fd w:fd :}
+   r FD>N close
+   w [: FD:STDOUT [: [: s" lost" type ;] PRINT-HELD ;] WITH-NOSIGPIPE ;] WITH-STDOUT
+   PRINT-CODE @ E-FS-IO T=
+   PRINT-CAUSE @ EPIPE T=
+   w FD>N close ;
+
+: PRINT-LINES$ ( -- str ) s" test/fixtures/print-lines.f" ;
+
+\ A child started with no standard output prints nothing into its own file.
+: PRINT-CLOSED ( -- )
+   s" fd-test" FS:MKTEMP {: path:str made:fd :}
+   made FD>N close
+   s" print-beside" FIXTURE path PROCESS:ARG
+   1 >FD PROCESS:CLOSED
+   PROCESS:SPAWN PROCESS:WAIT PROCESS:STATUS>ENDING {: oc :}
+   s" print-beside" s" " s" " oc 0 T-ENDING-EXITED=
+   path SMALL $ dup STR:DATA swap STR:LEN FS:READ-ALL {: len:n :}
+   SMALL $ STR:DATA len >str s" kept" T$=
+   path FS:REMOVE-FILE ;
+
+: FULL-RUN ( CMD:command -- CMD:command )
+   s" --load" CMD:ARG+  PRINT-LINES$ CMD:ARG+
+   1 >FD ERR-FD @ >FD CMD:FD+
+   ENGINE-CANDIDATE:PATH$ TIME:FOREVER EXIT-STATUS:UNCAUGHT T-RUN-EXITED=
+   CMD:ERR$ s" error[E-FS-IO]: " STR:CONTAINS? TTRUE ;
+
+\ Runs the body with ERR-FD /dev/full, which only Linux has and whose every
+\ write is ENOSPC.
+: WITH-FULL ( [ -- ] -- )
+   {: body :}
+   HB-TARGET-LINUX? 0= if exit then
+   S\" /dev/full\z" STR:DATA O-WRONLY 0 open ERR-FD !
+   ERR-FD @ 0 >= TTRUE
+   body execute
+   ERR-FD @ close ;
+
+: PRINT-FULL ( -- )
+   [: [: FULL-RUN ;] CMD:WITH-COMMAND ;] WITH-FULL ;
+
+\ prof-off takes the lock the report held, so it hangs if the throw kept it.
+: REPORT-LOST ( -- )
+   ERR-FD @ >FD [: [: prof-json ;] PRINT-HELD ;] WITH-STDOUT
+   prof-off
+   PRINT-CODE @ E-FS-IO T=
+   PRINT-CAUSE @ FS:ENOSPC T= ;
+
+: REPORT-FULL ( -- )
+   [: REPORT-LOST ;] WITH-FULL ;
 [then]
 HB-TARGET-WINDOWS? [if]
 : SHORT-WRITE-PREMISE ( -- ) ;
 : FULL-WRITE-UNDER-STORM ( -- ) ;
+: PRINT-UNDER-STORM ( -- ) ;
+: PRINT-NO-READER ( -- ) ;
+: PRINT-CLOSED ( -- ) ;
+: PRINT-FULL ( -- ) ;
+: REPORT-FULL ( -- ) ;
 [then]
 
 \ An append descriptor writes the next part at the end RESIZE leaves, once the
@@ -798,6 +885,11 @@ HB-TARGET-WINDOWS? [if]
    EXACT-OVER-SHORT-READS
    SHORT-WRITE-PREMISE
    FULL-WRITE-UNDER-STORM
+   PRINT-UNDER-STORM
+   PRINT-NO-READER
+   PRINT-CLOSED
+   PRINT-FULL
+   REPORT-FULL
    BOUNDED-EDGES
    NONBLOCK-WRITE
    BOUNDED-SUCCESS

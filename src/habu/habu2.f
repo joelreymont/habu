@@ -262,13 +262,33 @@ package ENGINE-EMIT
 
 private
 
-\ (GENIO-OUT) ( x0 = device handle, x1 = span address, x2 = length ): a busy funnel
-\ writes fd 1. A throw out of the write is restored by its catch frame, not here.
+\ Write the span x1, x2 to fd 1 and go to done; a write that fails or takes no
+\ byte throws E-FS-IO with its errno, or 0, in ERRNO-OFF. The span waits in x11
+\ and x12, which a syscall keeps: Darwin's second result lands in x1.
+: TERMINAL-OUT, ( label -- ) {: done:label :}
+   LBL LBL LBL {: next:label failed:label lost:label :}
+   11 1 0 ADDI,  12 2 0 ADDI,
+   next LBL,
+   12 done CBZ,
+   0 1 MOVZ,  1 11 0 ADDI,  2 12 0 ADDI,  NR-WRITE SYS,
+   C-CS failed BCOND,
+   10 0 MOVZ,  0 lost CBZ,
+   11 11 0 ADD,  12 12 0 SUB,  next B,
+   failed LBL,
+   SYS-ERRNO,
+   lost LBL,
+   10 XREG-RBASE FS-ABI:ERRNO-OFF STR,
+   9 E-FS-IO LIT64,  9 G-PUSH  BTHROW ;
+
+\ (GENIO-OUT) ( x0 = device handle, x1 = span address, x2 = length ): handle 0
+\ and a busy funnel write fd 1. The catch frame a throw reaches puts the guard
+\ and the active device back, so nothing here does.
 : EMIT-GENIO-OUT ( -- )
    LBL LBL LBL {: term:label done:label end:label :}
    s" (GENIO-OUT)" LGENIOOUT LABEL@ LABEL>N end LABEL>N ENGINE-PRIMS:HELPER-REGISTER
    LGENIOOUT LABEL@ LBL,
    RECORD-OPEN,  SP SP $10 SUBI,
+   0 term CBZ,
    9 XREG-RBASE GENIO-ABI:BUSY-CELL LDR,  9 term CBNZ,
    9 XREG-RBASE GENIO-ABI:WRITE-CELL LDR,
    10 XREG-RBASE GENIO-ABI:ACTIVE-CELL LDR,  10 SP 0 STR,     \ save the caller's active device
@@ -280,7 +300,7 @@ private
    10 SP 0 LDR,  10 XREG-RBASE GENIO-ABI:ACTIVE-CELL STR,
    done B,
    term LBL,
-   0 1 MOVZ,  NR-WRITE SYS,
+   done TERMINAL-OUT,
    done LBL,
    SP SP $10 ADDI,  RECORD-CLOSE,
    RET,

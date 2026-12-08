@@ -20,7 +20,8 @@ require src/os/env-base.f
 -2000 constant E-A-FIRST
 -2099 constant E-A-LAST
 
-\ Filesystem/files: -2100..-2199, declared at this file's end.
+\ Filesystem/files: -2100..-2199, declared at this file's end; E-FS-IO is minted
+\ in src/core/engine-error.f.
 -2100 constant E-FS-FIRST
 -2199 constant E-FS-LAST
 
@@ -658,7 +659,6 @@ generates: FAULT ( -- n )
 -2101 s" a path's status could not be read or it names no regular file" ERROR:CODE E-FS-STAT
 -2102 s" a file, directory or pipe could not be opened" ERROR:CODE E-FS-OPEN
 -2103 s" a directory could not be read or is not one" ERROR:CODE E-FS-DIR
--2105 s" a read, write or other operation on an open file failed or fell short" ERROR:CODE E-FS-IO
 -2106 s" a path or a file's bytes do not fit the room given for them" ERROR:CODE E-FS-CAPACITY
 -2107 s" a path holds a byte its quoted spelling cannot carry" ERROR:CODE E-FS-PATH-UNSAFE
 -2108 s" the layout's FS-ABI band widths disagree with the file-system caps" ERROR:CODE E-FS-BAND
@@ -913,6 +913,7 @@ private
 -7231 s" a slot and occurrence name no live definition, retired or reissued since they were selected: select the word again with `DEF-OCC:SELECT`" false MINTED DEF-OCC:E-STALE
 -7232 s" the address given to select names no published dictionary record: pass the record of a word the dictionary holds" false MINTED DEF-OCC:E-SELECT
 -7234 s" the dictionary ran out of occurrence numbers to issue" true MINTED DEF-OCC:E-EXHAUSTED
+E-FS-IO s" a read, write or other operation on an open file failed or fell short" false MINTED E-FS-IO
 -3200 s" a memory request's size is zero, negative or past the largest an allocator takes: ask for a size from 1 to that largest" false MINTED E-MEM-SIZE
 -3201 s" the system gave no memory: raise the process's address-space limit (ulimit -v), or reserve less storage" true MINTED E-MEM-MAP
 -3203 s" unmapping memory Habu mapped failed" true MINTED E-MEM-UNMAP

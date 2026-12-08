@@ -1,9 +1,11 @@
 \ A definition held open across tty lines. The line reader is compiled code
 \ that runs between the lines, and the open definition holds the compile
 \ loop's bands RW; its end of input is a rejection, rc 70, since no input
-\ remains for the REPL to recover into.
+\ remains for the REPL to recover into. An output that takes no byte ends the
+\ session with the throw's record and the terminal's mode as it was.
 require src/lib/test/assert.f
 require src/lib/test/ending.f
+require src/lib/process.f
 require src/lib/pty-harness.f
 require src/lib/engine-candidate.f
 
@@ -230,6 +232,62 @@ using PTY-HARNESS
    4 SEND-BYTE
    0 EXIT= ;
 
+\ Linux's TCGETS, the offset of c_lflag, and ICANON with ECHO in it. Asked of
+\ the master, TCGETS answers the slave's mode.
+$5401 constant TCGETS
+12 constant LFLAG
+$A constant COOKED
+create TERMIOS 80 SCRATCH-ALLOT
+
+: COOKED? ( -- bool )
+   MASTER-FD FD>N TCGETS TERMIOS ioctl 0 T=
+   TERMIOS LFLAG + c@ COOKED and COOKED = ;
+
+\ Points the child's standard output at /dev/full, whose every write is ENOSPC;
+\ its diagnostics stay on the terminal. The rest of the line follows.
+: FULL-OUTPUT ( str -- )
+   {: rest:str :}
+   s" require src/lib/fd.f" STEP TTRUE
+   BUF-CLEAR
+   S\" s\\\" /dev/full\\z\" STR:DATA 1 0 open >FD FD:STDOUT! " SEND
+   rest SEND-LINE ;
+
+60000 constant END-MS
+
+\ The session's ending; one that outlives END-MS is killed and answers a timeout.
+: ENDED ( -- PROCESS:ending )
+   CHILD-PID END-MS >MS PROCESS:WAIT-BOUNDED MATCH PROCESS:ending
+      exited OF PROCESS-ENDING:EXITED ENDOF
+      signaled OF PROCESS-ENDING:SIGNALED ENDOF
+      timeout OF
+         CHILD-PID PROCESS:KILL-TREE  CHILD-PID PROCESS:WAIT drop
+         PROCESS-ENDING:TIMEOUT
+      ENDOF
+   ;MATCH ;
+
+\ The session ended with the record of E-FS-IO, the terminal cooked again.
+: OUTPUT-LOST ( -- )
+   s" error[E-FS-IO]: " WAIT-FOR TTRUE
+   ENDED {: oc :}
+   COOKED? TTRUE
+   ENGINE-CANDIDATE:PATH$ BUF$ s" " oc EXIT-STATUS:UNCAUGHT T-ENDING-EXITED=
+   CLOSE-MASTER ;
+
+\ The line succeeds, so its ` ok` is the first write lost.
+: LOST-OK-CASE ( -- )
+   OPEN TTRUE
+   s" " FULL-OUTPUT
+   OUTPUT-LOST ;
+
+\ A rejected line says no ` ok`: the first write lost is the editor's, its
+\ terminal raw.
+: LOST-ECHO-CASE ( -- )
+   OPEN TTRUE
+   COOKED? TFALSE
+   s" NO-SUCH-WORD" FULL-OUTPUT
+   OUTPUT-LOST
+   s" error[E-UNDEFINED]" s" error[E-FS-IO]: " AFTER? TTRUE ;
+
 public
 
 : RUN ( -- )
@@ -245,6 +303,7 @@ public
    USING-CASE
    HOOK-CASE
    DIE-HOOK-CASE
+   HB-TARGET-LINUX? if LOST-OK-CASE LOST-ECHO-CASE then   \ only Linux has /dev/full
    T-REPORT ;
 
 ;using

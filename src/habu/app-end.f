@@ -3,6 +3,7 @@ require src/core/exit-status.f
 require src/lib/error.f
 require src/lib/os-limit.f
 HB-TARGET-LINUX? HB-TARGET-MACOS? or [if] require src/lib/process-reaper.f [then]
+HB-TARGET-WASM? 0= [if] require src/lib/fd.f [then]
 
 package APP-END
 private
@@ -13,6 +14,10 @@ CAST: XT>N ( [ -- ] -- n )
 HB-TARGET-LINUX? HB-TARGET-MACOS? or [if]
 ' PROCESS:REAPER-ENTRY REAPER !
 [then]
+
+\ A Wasm module has no descriptors.
+HB-TARGET-WASM? 0= [if] : STANDARD ( -- ) FD:OPEN-STANDARD ; [then]
+HB-TARGET-WASM? [if] : STANDARD ( -- ) ; [then]
 
 \ MAIN arrives as an input: this entry serves every program, so it knows
 \ nothing of whether MAIN returns.
@@ -26,6 +31,7 @@ HB-TARGET-LINUX? HB-TARGET-MACOS? or [if]
 
 : ENTRY ( -- )
    REAPER @ XT>N 0<> if REAPER @ execute then
+   ['] STANDARD RUN
    OS-LIMIT:RAISE-OPEN-FILES
    ['] MAIN RUN ;
 

@@ -11,7 +11,8 @@
 \ answers 0 for a full descriptor or a signal. A negative length or offset is
 \ E-SPAN-LENGTH.
 \ A rejected PIPE-PAIR, FD-CLOEXEC!, FD-NOSIGPIPE!, WITH-NOSIGPIPE, DUPLICATE,
-\ STDOUT! or STDERR! is E-PROC-OUTPUT.
+\ STDOUT! or STDERR! is E-PROC-OUTPUT, as is OPEN-STANDARD's on Windows when the
+\ handle cannot be set; a null device it cannot open is E-FS-OPEN.
 \ Every rejected call leaves its errno in FS:ERRNO; a write that takes no byte,
 \ a count past the asked one, a mark the host drops and nanoseconds out of
 \ range make no failed call, so FS:ERRNO holds no errno of theirs.
@@ -19,7 +20,8 @@
 \ STORAGE CLASS. TASK-LOCAL: one pollfd slot, MTIME!'s two timespecs, the new
 \ handle of DUPLICATE on Windows, and src/lib/fs.f's task-local path and stat
 \ buffers for TRY-FIFO-WRITER; byte spans stay with the caller. PROCESS-WIDE:
-\ standard output and error, which STDOUT! and STDERR! replace.
+\ standard output and error, which STDOUT! and STDERR! replace, and the standard
+\ descriptors OPEN-STANDARD opens.
 
 require src/lib/error.f
 require src/lib/os-file.f
@@ -370,8 +372,14 @@ public
    rc 0 < if opened OS-FILE:CLOSE rc E-FS-IO RC-FAIL then
    opened >FD OPTION:SOME ;
 
-HB-TARGET-WINDOWS? 0= [if]
 private
+\ Not close-on-exec: a child inherits the standard descriptor it fills.
+: NULL-FD ( -- n )
+   OS-FILE:NULL-PATH STR:DATA FS:O-RDWR 0 OS-FILE:OPEN {: d:n :}
+   d 0 < if E-FS-OPEN ERRNO-FAIL then
+   d ;
+
+HB-TARGET-WINDOWS? 0= [if]
 PROCESS-SYMBOLS
 \ dup2(2) through libc: Linux's dup2 entry is dup3, which rejects fd already
 \ being descriptor n; dup2 leaves it as it is.
@@ -381,6 +389,12 @@ FUNCTION: DUP2-ERRNO dup2 ( n n -- i32 ) ;FUNCTION
 : STD! ( fd n -- )
    {: f:fd d:n :}
    f FD>N d DUP2-ERRNO 0 < if E-PROC-OUTPUT ERRNO-FAIL then ;
+
+\ Descriptor n is the null device's if it is closed, the ones below it open: an
+\ open takes the lowest free number.
+: STD-FILL ( n -- )
+   OS-FILE:OPEN? if exit then
+   NULL-FD drop ;
 
 public
 \ A new descriptor for fd's open file, from 3 up, close-on-exec.
@@ -439,6 +453,13 @@ private
    f FD>N OS-FILE:HANDLE-OF old = if exit then
    old STD-HELD? if exit then
    old OS-FILE:CLOSE ;
+
+\ Descriptor n, one of 0-2, is the null device's if its handle is missing or not open.
+: STD-FILL ( n -- )
+   {: d:n :}
+   d OS-FILE:OPEN? if exit then
+   NULL-FD {: new:n :}
+   -10 d - new SET-STD-HANDLE 0= if new SET-FAIL then ;
 [then]
 
 public
@@ -448,6 +469,12 @@ public
 
 \ STDOUT! for standard error.
 : STDERR! ( fd -- ) STDERR FD>N STD! ;
+
+\ Opens the null device as each standard descriptor the process was started
+\ without. An entry runs it before anything opens a file, which would take the
+\ missing one's number and receive what the program prints.
+: OPEN-STANDARD ( -- )
+   3 0 do i STD-FILL loop ;
 
 ;using
 ;package

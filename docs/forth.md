@@ -2250,6 +2250,14 @@ answers alike.
   exception edge, for recoverable and interactive paths (REPL recovery: `?`,
   the line's words lose their names, reread); `die` is no-return, for build
   makers and CLI boundaries where exiting is the contract.
+- **Printing throws when its write fails.** `type`, `emit`, `cr`, `space`, `.`,
+  `u.`, `f.`, `.s`, `."` and `.\"` write all their bytes to standard output or
+  throw `E-FS-IO`, with the cause in `FS:ERRNO`: a full disk is `ENOSPC`, and a
+  pipe whose reader has gone is `EPIPE` where `FD:WITH-NOSIGPIPE` holds off the
+  signal that otherwise ends the process. A program started with a standard
+  descriptor closed, or on Windows without a console, has the null device there.
+  A Wasm module appends to the output buffer its host reads, so it has no write
+  to fail.
 - **A memory fault in Habu code is a throw.** A read or write that faults
   (unmapped or unwritable memory) in a word's code writes the record
   `error[E-MEMORY-FAULT]: a read or write faulted`, with notes `address` and

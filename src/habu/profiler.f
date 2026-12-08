@@ -6,6 +6,7 @@
 \ mapped once per process.
 require src/core/exit-status.f
 require src/habu/prof-abi.f
+require src/lib/fs.f
 require src/lib/os-limit.f
 
 package PROFILER
@@ -666,6 +667,8 @@ private
 4096 constant OUT-BYTES
 create OUT-BUF OUT-BYTES SCRATCH-ALLOT
 variable OUT-LEN
+-1 constant WHOLE
+variable OUT-CAUSE                    \ WHOLE, or the errno of the write that cut the report short
 20 constant NUM-BYTES                 \ the digits of 2^64 - 1
 create NUM-BUF NUM-BYTES SCRATCH-ALLOT
 -1 1 rshift constant MAX-N
@@ -679,12 +682,16 @@ target
    {: off:n :}
    1  off OUT  OUT-LEN @ off -  >str  write ;
 
-\ A write that fails or writes nothing drops the rest of the buffer.
+\ Once a write fails or writes nothing, the rest of the report is dropped.
 : FLUSH ( -- )
-   0 begin dup OUT-LEN @ < while
-      dup WRITE-FROM dup 0 > if + else 2drop OUT-LEN @ then
+   0 begin dup OUT-LEN @ <  OUT-CAUSE @ WHOLE =  and while
+      dup WRITE-FROM dup 0 > if + else drop  FS:ERRNO OUT-CAUSE ! then
    repeat
    drop  0 OUT-LEN ! ;
+
+\ Every report runs between OUT-OPEN and OUT-END, which answers its OUT-CAUSE.
+: OUT-OPEN ( -- ) WHOLE OUT-CAUSE ! ;
+: OUT-END ( -- n ) FLUSH OUT-CAUSE @ ;
 
 : BYTE ( u8 -- )
    OUT-LEN @ OUT-BYTES = if FLUSH then
@@ -875,14 +882,15 @@ target
    if s\" {\"samples\":0,\"armed\":false}\n"
    else s\" profiler not armed\n" then SAY ;
 
-: REPORT ( bool -- )
+: REPORT ( bool -- n )
    {: json:bool :}
-   PROF-ARENA BAND-CELL @ 0= if json UNARMED FLUSH exit then
+   OUT-OPEN
+   PROF-ARENA BAND-CELL @ 0= if json UNARMED OUT-END exit then
    PROF-TOT BAND-CELL @ {: tot:n :}
    FOLD  WORDSUM {: words:n attr:n :}
    tot words json HEAD-SAMPLES  attr json HEAD-TABLES
    json if JSON-ROWS JSON-EDGES else tot TEXT-SECTIONS then
-   FLUSH ;
+   OUT-END ;
 
 \ Whether the ID is issued and not retired: a retired record's start is 0.
 : ROW-ISSUED? ( n -- bool )
@@ -891,19 +899,24 @@ target
    id 0<  id ARN-IDS ARENA@ >=  or if false exit then
    id REC RID-START ENT-FIELD @ 0<> ;
 
-: ROW-REPORT ( n -- )
+: ROW-REPORT ( n -- n )
    {: id:n :}
+   OUT-OPEN
    id ROW-ISSUED? if
       FOLD  id PROF-TOT BAND-CELL @ RANKED-ROW
    else
       s" profiler: no row for that record" SAY NL
    then
-   FLUSH ;
+   OUT-END ;
 
 \ Its deepest data stack is 11 cells, under the 64 the SIGALRM entry gives
-\ it: a caller line's percent digits.
+\ it: a caller line's percent digits. A sample cannot throw, so a report cut
+\ short exits with the status an uncaught E-FS-IO has.
 : LIMIT-EXIT ( -- )
-   false REPORT  s" " EXIT-STATUS:PROF-LIMIT die-closed ;
+   false REPORT {: cause:n :}
+   s" "
+   cause WHOLE = if EXIT-STATUS:PROF-LIMIT else EXIT-STATUS:UNCAUGHT then
+   die-closed ;
 host
 
 \ THE SAMPLER. The SIGALRM entry calls SAMPLE with the interrupted pc, sp,
@@ -1311,10 +1324,16 @@ target
    PROF-ARENA BAND-CELL @ 0<> if COUNTERS-CLEAR CALL-CLEAR then
    CLOCK-RESUME  UNLOCK ;
 
+\ Takes a report's OUT-CAUSE; the caller has freed the lock, which no throw frees.
+: ?SENT ( n -- )
+   {: cause:n :}
+   cause WHOLE = if exit then
+   cause FS:CAUSE!  E-FS-IO throw ;
+
 \ The held clock keeps a sample out between the report's reads of PROF-TOT
 \ and the counts.
 : SYNCED-REPORT ( bool -- )
-   LOCK  CLOCK-HOLD  SYNC  REPORT  CLOCK-RESUME  UNLOCK ;
+   LOCK  CLOCK-HOLD  SYNC  REPORT  CLOCK-RESUME  UNLOCK  ?SENT ;
 
 : TEXT ( -- ) false SYNCED-REPORT ;
 : JSON ( -- ) true SYNCED-REPORT ;
@@ -1327,7 +1346,7 @@ target
    n LIVE @ ;
 
 : ROW ( n -- )
-   LOCK  CLOCK-HOLD  SYNC  ROW-ID ROW-REPORT  CLOCK-RESUME  UNLOCK ;
+   LOCK  CLOCK-HOLD  SYNC  ROW-ID ROW-REPORT  CLOCK-RESUME  UNLOCK  ?SENT ;
 
 \ n is in microseconds; a resume reads it, so it binds the next interval.
 : RATE ( n -- )
@@ -1426,13 +1445,15 @@ public
 
 global
 
-\ At n sample intervals it reports and exits EXIT-STATUS:PROF-LIMIT; 0
-\ samples until prof-off.
+\ At n sample intervals it reports and exits EXIT-STATUS:PROF-LIMIT, or
+\ EXIT-STATUS:UNCAUGHT when the report could not be written; 0 samples until
+\ prof-off.
 : prof-on ( n -- ) ON ;
 : prof-off ( -- ) OFF ;
 : prof-reset ( -- ) RESET ;
 \ The sampling interval in microseconds, from the next interval on.
 : prof-rate ( n -- ) RATE ;
+\ A report writes all of itself to fd 1 or throws E-FS-IO, its cause in FS:ERRNO.
 : prof-report ( -- ) TEXT ;
 : prof-json ( -- ) JSON ;
 \ The report row for dictionary record n.

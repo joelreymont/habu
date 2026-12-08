@@ -3,7 +3,8 @@
 \ `slow-reader` reads PAYLOAD bytes of the pattern from stdin as DELIVERED? does
 \ and exits 1 unless it got them all, then end of file. `late-writer n` stops
 \ until its parent traces it, then writes `late` to stdout with a deadline n ms
-\ from then. A load with no argument runs no case.
+\ from then. `print-beside path` writes `kept` to the file at path and prints
+\ while it is open. A load with no argument runs no case.
 \ Run: bin/hb --load src/lib/fd-fixture.f -- <case>
 
 require src/core/exit-status.f
@@ -14,6 +15,7 @@ require src/lib/adt/option.f
 require src/lib/span.f
 require src/lib/memory.f
 require src/lib/fd.f
+require src/lib/fs.f
 require src/lib/process.f
 require src/lib/task.f
 require src/lib/time.f
@@ -109,6 +111,13 @@ HB-TARGET-LINUX? 0= [if]
 : LATE-WRITER ( -- ) USAGE ;
 [then]
 
+\ The file is the first this process opens and keeps.
+: PRINT-BESIDE ( -- )
+   1 SCRIPT-ARGV$ FS:OPEN-APPEND-FD >FD {: f:fd :}
+   f s" kept" FD:WRITE-FULL
+   s" printed" type cr
+   f FD>N close ;
+
 : CASE? ( str -- bool )
    0 SCRIPT-ARGV$ STR:= ;
 
@@ -117,8 +126,8 @@ public
 : RUN ( -- )
    SCRIPT-ARGC 0= if exit then
    s" slow-reader" CASE? if SLOW-READER exit then
-   s" late-writer" CASE? if LATE-WRITER exit then
-   USAGE ;
+   s" print-beside" CASE? if PRINT-BESIDE exit then
+   s" late-writer" CASE? if LATE-WRITER else USAGE then ;
 
 ;package
 

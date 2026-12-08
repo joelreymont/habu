@@ -14,6 +14,7 @@ require src/lib/fs.f
 require src/lib/fs-mutate.f
 require src/lib/os-file.f
 require src/lib/process.f
+require src/lib/spawn.f
 require src/lib/process-argv.f
 require src/lib/process-env.f
 require src/lib/process-cwd.f
@@ -773,6 +774,27 @@ variable AWAY-KERNELS
    S\" ' CLEAN HOLD\n" TEXT+
    s" a source that declares a run entry's cleanup past the table is rejected" EXPECT-SPILL ;
 
+create KEPT-BUF PATH-CAP allot
+variable KEPT-U
+: KEPT$ ( -- str ) KEPT-BUF KEPT-U @ >str ;
+
+\ The file is the first the built program opens and keeps.
+: CASE-BUILD-NO-STDOUT ( -- )
+   s" no-stdout.f" s" no-stdout-out" CASE-PATHS
+   ROOT$ s" kept" KEPT-BUF FS:JOIN-PATH KEPT-U !
+   0 TEXT-U !
+   S\" require src/lib/fs.f\nrequire src/lib/fd.f\n: MAIN ( -- ) s\q " TEXT+ KEPT$ TEXT+
+   S\" \q FS:OPEN-APPEND-FD >FD {: f:fd :}\n" TEXT+
+   S\"    f s\q kept\q FD:WRITE-FULL  s\q printed\q type cr  f FD>N close ;\n" TEXT+
+   RUN-BUILD {: outu:n erru:n rc:n :}
+   s" a build of a program that writes a file and prints" T-LABEL
+   outu erru rc 0 EXPECT-RC
+   rc 0<> if exit then
+   s" the target started with no standard output prints nothing into its file" T-LABEL
+   TREE$ PROCESS:NEW 1 >FD PROCESS:CLOSED
+   PROCESS:SPAWN PROCESS:WAIT PROCESS:STATUS>RC RC>N 0 T=
+   OUT KEPT$ OUT CAP FS:READ-ALL >str s" kept" T$= ;
+
 : BODY ( -- )
    PREPARE
    CASE-NORMAL
@@ -801,7 +823,8 @@ variable AWAY-KERNELS
    CASE-BUILD-CLEANUPS
    CASE-BUILD-CHUNK
    CASE-BUILD-SELF-CLEANUP
-   CASE-BUILD-SELF-CHUNK ;
+   CASE-BUILD-SELF-CHUNK
+   CASE-BUILD-NO-STDOUT ;
 
 : RUN ( -- )
    T-RESET

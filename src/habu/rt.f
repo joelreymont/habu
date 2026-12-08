@@ -112,27 +112,16 @@ public
 \ write to fd 2 directly, so a failing engine reports on the descriptor it
 \ started with however a program routed its output.
 \
-\ THE TERMINAL PATH PAYS ONE LOAD AND ONE COMPARE: only a non-zero device handle
-\ leaves for LGENIOOUT, and only that branch frames the call. x0 is the scratch
-\ because every caller loads the descriptor into it next, so no site has to say
-\ which of its registers are live.
+\ The routine at LGENIOOUT, (GENIO-OUT), writes the whole span or throws, so a
+\ caller needs no code after G-OUT to see a failed write. A device's handler is
+\ compiled code: no caller-saved register outlives G-OUT.
 \
 \ CALLERS PASS x1 = span address, x2 = span length, as for the syscall.
 variable LGENIOOUT
-private
-variable GO-DEV  variable GO-DONE
 
-public
 : G-OUT ( -- )
-   LBL GO-DEV !  LBL GO-DONE !
-   0 XREG-RBASE GENIO-ABI:OUT-CELL LDR,  0 GO-DEV LABEL@ CBNZ,
-   0 1 MOVZ,  NR-WRITE SYS,
-   GO-DONE LABEL@ B,
-   GO-DEV LABEL@ LBL,
-   RECORD-OPEN,
-   LGENIOOUT LABEL@ BL,
-   RECORD-CLOSE,
-   GO-DONE LABEL@ LBL, ;
+   0 XREG-RBASE GENIO-ABI:OUT-CELL LDR,
+   RECORD-OPEN,  LGENIOOUT LABEL@ BL,  RECORD-CLOSE, ;
 
 \ Print x9 as signed decimal + newline. Clobbers x9-x14 + 32 bytes of sp
 \ scratch; preserves XDS.
@@ -173,9 +162,8 @@ public
    SP SP $20 ADDI, ;
 
 \ Write the single byte in x13 to the current output device (emit/cr/space
-\ share it). The byte goes to sp scratch first because a device write takes a
-\ span like every other, and the frame G-OUT pushes on the device path sits
-\ below this one.
+\ share it). The byte goes to sp scratch first because the output routine takes
+\ a span; the frame G-OUT pushes sits below this one.
 : G-EMITC ( -- )
    SP SP $10 SUBI,  13 SP 0 STRB,
    1 SP 0 ADDI,  2 1 MOVZ,
