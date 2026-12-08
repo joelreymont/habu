@@ -352,7 +352,7 @@ $C000000000000000 constant TOUCHED-BITS    \ pagemap bits 63 and 62
 : TOUCHED-LINUX ( ^walk ^u8 n ^VEC:vector<n> -- )
    {: w:^ at:^ len:n v:^ :}
    PAGE-SIZE-CALL {: ps:n :}
-   at NULL-PTR - {: a:n :}
+   at PTR>N {: a:n :}
    a ps / {: p:n :}
    p ps * a - w WALK-LEAD !
    len w WALK-LEN !  ps w WALK-PAGE !  v w WALK-RUNS !
@@ -466,7 +466,7 @@ $18 constant IS-HELD             \ PAGE_IS_PRESENT | PAGE_IS_SWAPPED
 : SCAN-ARG! ( ^u8 n n n -- ) {: arg:^ start:n end:n flags:n :}
    SCAN-BYTES arg LE:U64!  flags arg 8 + LE:U64!
    start arg 16 + LE:U64!  end arg 24 + LE:U64!  0 arg 32 + LE:U64!
-   arg SCAN-BYTES + NULL-PTR - arg 40 + LE:U64!  REGION-MAX arg 48 + LE:U64!
+   arg SCAN-BYTES + PTR>N arg 40 + LE:U64!  REGION-MAX arg 48 + LE:U64!
    0 arg 56 + LE:U64!  0 arg 64 + LE:U64!
    IS-WRITTEN arg 72 + LE:U64!  IS-HELD arg 80 + LE:U64!
    IS-WRITTEN arg 88 + LE:U64! ;
@@ -524,7 +524,7 @@ HB-TARGET-WINDOWS? [if]
    {: w:^ at:^ len:n v:^ :}
    len w WALK-LEN !  v w WALK-RUNS !
    REGION-BYTES MEM:BYTES-ALLOC-LEN
-   [: drop w swap at NULL-PTR - REGIONS ;] MEM:WITH-BYTES ;
+   [: drop w swap at PTR>N REGIONS ;] MEM:WITH-BYTES ;
 [then]
 
 public
@@ -572,7 +572,7 @@ HB-TARGET-WINDOWS? 0= [if]
    HB-TARGET-MACOS? if false exit then
    ASK 0= if false exit then
    len 0 <= if true exit then
-   at NULL-PTR - len PAGE-SPAN {: lo:n hi:n :}
+   at PTR>N len PAGE-SPAN {: lo:n hi:n :}
    CALL-BYTES MEM:BYTES-ALLOC-LEN [: lo hi REGISTER ;] MEM:WITH-BYTES
    true ;
 
@@ -582,7 +582,7 @@ private
 : ASK-WRITTEN ( ^u8 n ^VEC:vector<n> n -- ) {: at:^ len:n v:^ flags:n :}
    len 0 <= if exit then
    TRACKING? 0= if at len v TOUCHED+ exit then
-   at NULL-PTR - {: a:n :}
+   at PTR>N {: a:n :}
    a len PAGE-SPAN {: lo:n hi:n :}
    v VEC:COUNT {: k:n :}
    SCAN-BYTES REGION-MAX REGION-LEN * + MEM:BYTES-ALLOC-LEN

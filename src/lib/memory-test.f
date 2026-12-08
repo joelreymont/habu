@@ -4,6 +4,7 @@ require src/core/exit-status.f
 require src/lib/error.f
 require src/lib/test/assert.f
 require src/lib/memory.f
+require src/lib/adt/nullable.f
 require src/lib/os-task.f
 require src/lib/test/ending.f
 require src/lib/process.f
@@ -70,9 +71,9 @@ variable MEMT-HERE
    MEMT-TOUCH-64K-SLOTS ;
 
 : MEMT-DATA-UNCHANGED ( -- )
-   here NULL-PTR - MEMT-HERE !
+   here PTR>N MEMT-HERE !
    MEM-ALLOC-64K drop
-   here NULL-PTR - MEMT-HERE @ T= ;
+   here PTR>N MEMT-HERE @ T= ;
 
 : MEMT-LIVE-SPAN-FRAME ( str n -- ) {: s:str remaining :}
    s STR:LEN MEMT-SPAN-TOTAL T=
@@ -84,10 +85,10 @@ variable MEMT-HERE
    s MEMT-TOUCH-SPAN-SLOTS ;
 
 : MEMT-MANY-LIVE-SPANS ( -- )
-   here NULL-PTR - MEMT-HERE !
+   here PTR>N MEMT-HERE !
    MEMT-SPAN-BUFS MEM-ALLOC-64K-BUFFERS
    MEMT-SPANS 1 - MEMT-LIVE-SPAN-FRAME
-   here NULL-PTR - MEMT-HERE @ T= ;
+   here PTR>N MEMT-HERE @ T= ;
 
 
 T-RESET
@@ -162,7 +163,7 @@ T-REPORT
 \ their end.
 : MEMT-ALIGNED-ONE ( n -- ) {: bytes:n :}
    bytes MEM:BYTES-ALLOC-LEN MEM:ALLOC-ALIGNED {: a:^ len :}
-   a NULL-PTR - MEM-64K mod 0 T=
+   a PTR>N MEM-64K mod 0 T=
    true bytes 0 ?do a i + c@ 0<> if drop false then loop TTRUE
    MEMT-MARK-Z a bytes 1 - + c!  a bytes 1 - + c@ MEMT-MARK-Z T=
    a len MEM:RELEASE-BYTES ;
@@ -303,17 +304,24 @@ private
 \ One byte longer than the largest pooled body, so a scope of it is a mapping
 \ its exit releases.
 MEM-64K 1 + constant WBT-MAPPED-LEN
-PTR-VARIABLE WBT-SAVED
-PTR-VARIABLE WBT-OUTER
+TYPED-VARIABLE WBT-SAVED nullable<u8> SCRATCH-ONLY
+TYPED-VARIABLE WBT-OUTER nullable<u8> SCRATCH-ONLY
 TASK:MIN-STACK TASK:TASK WBT-PEER
 TASK:SEMAPHORE WBT-OWN-MARKED
 variable WBT-PEER-IN
+
+\ The address a cell holds; the case fails when its body never stored one.
+: HELD ( nullable<u8> -- ^u8 )
+   MATCH nullable
+      none OF E-PRIMARY throw ENDOF
+      some OF ENDOF
+   ;MATCH ;
 
 \ Windows has no fork: only a forked child runs these.
 HB-TARGET-WINDOWS? 0= [if]
 : WBT-PROBE-RELEASED ( -- )
    2 close
-   WBT-SAVED @ c@ drop
+   WBT-SAVED @ HELD c@ drop
    MEMT-EXIT0 ;
 
 \ The child exits 110, the memory fault.
@@ -327,20 +335,20 @@ HB-TARGET-WINDOWS? 0= [if]
 
 : WBT-RESULT-BODY ( ^u8 NUM:alloc-byte-len -- n )
    drop {: buf:^ :}
-   buf WBT-SAVED !
+   buf NULLABLE:SOME WBT-SAVED !
    MEMT-MARK-A buf c!
    buf c@ ;
 
 : WBT-THROW-BODY ( ^u8 NUM:alloc-byte-len -- )
    drop {: buf:^ :}
-   buf WBT-SAVED !
+   buf NULLABLE:SOME WBT-SAVED !
    E-PRIMARY throw ;
 
 \ Windows has no fork: only a forked child runs these.
 HB-TARGET-WINDOWS? 0= [if]
 : WBT-SAVE-INNER ( ^u8 NUM:alloc-byte-len -- )
    drop {: buf:^ :}
-   buf WBT-SAVED !
+   buf NULLABLE:SOME WBT-SAVED !
    MEMT-MARK-Z buf c! ;
 
 : WBT-TOUCH-INNER ( ^u8 NUM:alloc-byte-len -- )
@@ -350,15 +358,15 @@ HB-TARGET-WINDOWS? 0= [if]
 
 : WBT-INNER-RELEASE ( ^u8 NUM:alloc-byte-len -- )
    drop {: outer:^ :}
-   outer WBT-OUTER !
+   outer NULLABLE:SOME WBT-OUTER !
    MEMT-MARK-A outer c!
    WBT-MAPPED-LEN BYTES-ALLOC-LEN [: WBT-SAVE-INNER ;] WITH-BYTES
-   WBT-OUTER @ c@ MEMT-MARK-A <> if E-PRIMARY throw then
+   WBT-OUTER @ HELD c@ MEMT-MARK-A <> if E-PRIMARY throw then
    WBT-RELEASED ;
 
 : WBT-OUTER-RELEASE ( ^u8 NUM:alloc-byte-len -- )
    drop {: outer:^ :}
-   outer WBT-SAVED !
+   outer NULLABLE:SOME WBT-SAVED !
    MEMT-MARK-A outer c!
    WBT-MAPPED-LEN BYTES-ALLOC-LEN [: WBT-TOUCH-INNER ;] WITH-BYTES
    outer c@ MEMT-MARK-A <> if E-PRIMARY throw then ;
@@ -436,7 +444,7 @@ HB-TARGET-WINDOWS? 0= [if]
 : WBT-RETAINED-CHILD ( -- )
    MEM-64K BYTES-ALLOC-LEN ALLOC-BYTES
    drop {: buf:^ :}
-   buf WBT-SAVED !
+   buf NULLABLE:SOME WBT-SAVED !
    MEMT-MARK-A buf c!
    WBT-PROBE-RELEASED ;
 [then]
@@ -511,7 +519,7 @@ variable WBT-HALT-READY
 TASK:MIN-STACK TASK:TASK WBT-HALT-TASK
 
 : WBT-HALT-BODY ( ^u8 NUM:alloc-byte-len -- )
-   drop WBT-SAVED !
+   drop NULLABLE:SOME WBT-SAVED !
    1 WBT-HALT-READY atomic!
    begin TASK:PAUSE again ;
 
@@ -554,9 +562,9 @@ HB-TARGET-WINDOWS? 0= [if]
 1024 constant WBP-LEN
 512 constant WBP-DEPTH
 256 constant WBP-MID-LEVEL
-PTR-VARIABLE WBP-FIRST
-PTR-VARIABLE WBP-MID
-PTR-VARIABLE WBP-LAST
+TYPED-VARIABLE WBP-FIRST nullable<u8> SCRATCH-ONLY
+TYPED-VARIABLE WBP-MID nullable<u8> SCRATCH-ONLY
+TYPED-VARIABLE WBP-LAST nullable<u8> SCRATCH-ONLY
 variable WBP-THROW-DEEP
 TASK:MIN-STACK TASK:TASK WBP-TASK
 
@@ -620,10 +628,10 @@ TASK:MIN-STACK TASK:TASK WBP-TASK
    WBP-EXIT ;
 
 : WBP-SAVE ( ^u8 NUM:alloc-byte-len -- )
-   drop WBT-SAVED ! ;
+   drop NULLABLE:SOME WBT-SAVED ! ;
 
 : WBP-SAME ( ^u8 NUM:alloc-byte-len -- )
-   drop WBT-SAVED @ = TTRUE ;
+   drop NULLABLE:SOME WBT-SAVED @ = TTRUE ;
 
 : WBP-THROW ( -- )
    WBP-LEN BYTES-ALLOC-LEN [: WBT-THROW-BODY ;] WITH-BYTES ;
@@ -642,7 +650,7 @@ TASK:MIN-STACK TASK:TASK WBP-TASK
    WBP-LEN BYTES-ALLOC-LEN [: 2drop WBP-REUSE ;] WITH-BYTES
    MEM-64K BYTES-ALLOC-LEN [: WBT-SAVE-INNER ;] WITH-BYTES
    s" a left MEM-64K body stays in the pool" T-LABEL
-   WBT-SAVED @ c@ MEMT-MARK-Z T=
+   WBT-SAVED @ HELD c@ MEMT-MARK-Z T=
    WBP-EXIT ;
 
 defer WBP-NEST ( n -- )
@@ -653,9 +661,10 @@ defer WBP-NEST ( n -- )
 
 : WBP-LEVEL-BODY ( n ^u8 NUM:alloc-byte-len -- )
    drop {: lvl buf:^ :}
-   lvl 1 = if buf WBP-FIRST ! then
-   lvl WBP-MID-LEVEL = if buf WBP-MID ! then
-   lvl WBP-DEPTH = if buf WBP-LAST ! then
+   buf NULLABLE:SOME {: it :}
+   lvl 1 = if it WBP-FIRST ! then
+   lvl WBP-MID-LEVEL = if it WBP-MID ! then
+   lvl WBP-DEPTH = if it WBP-LAST ! then
    buf lvl WBP-LEVEL-MARK WBP-FILL
    lvl WBP-DEPTH < if
       lvl 1 + WBP-NEST
@@ -675,9 +684,9 @@ defer WBP-NEST ( n -- )
 \ one ends the child with 110.
 : WBP-TWO-LEFT ( -- )
    s" an unwound nest leaves its first chunk mapped" T-LABEL
-   WBP-FIRST @ 1 WBP-LEVEL-MARK WBP-MISS 0 T=
+   WBP-FIRST @ HELD 1 WBP-LEVEL-MARK WBP-MISS 0 T=
    s" an unwound nest leaves its second chunk mapped" T-LABEL
-   WBP-MID @ WBP-MID-LEVEL WBP-LEVEL-MARK WBP-MISS 0 T=
+   WBP-MID @ HELD WBP-MID-LEVEL WBP-LEVEL-MARK WBP-MISS 0 T=
    WBP-LAST @ WBT-SAVED !
    WBT-RELEASED ;
 
@@ -691,7 +700,7 @@ defer WBP-NEST ( n -- )
 : WBP-FIRST-AGAIN ( ^u8 NUM:alloc-byte-len -- )
    drop {: buf:^ :}
    s" a pooled scope after an unwind reuses the first body" T-LABEL
-   buf WBP-FIRST @ = TTRUE
+   buf NULLABLE:SOME WBP-FIRST @ = TTRUE
    s" a pooled scope after an unwind reads 0" T-LABEL
    buf 0 WBP-MISS 0 T= ;
 

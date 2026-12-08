@@ -12,6 +12,7 @@
 s" src/lib/error.f" required
 require src/lib/num-arithmetic.f
 require src/lib/span.f
+require src/lib/adt/nullable.f
 
 $10000 constant MEM-64K
 $7FFFFFFFFFFFFFFF constant MEM-MAX-N
@@ -97,12 +98,12 @@ public
    {: len :}
    len ALLOC-BYTES>N {: bytes:n :}
    bytes MEM-ALLOC-PTR {: p:^ :}
-   p NULL-PTR - MEM-64K 1- and 0= if p len exit then
+   p PTR>N MEM-64K 1- and 0= if p len exit then
    p bytes RELEASE-RANGE
    bytes page-bytes 1- + page-bytes negate and {: whole:n :}
    whole MEM-64K + page-bytes - {: total:n :}
    total MEM-ALLOC-PTR {: q:^ :}
-   q NULL-PTR - negate MEM-64K 1- and {: head:n :}
+   q PTR>N negate MEM-64K 1- and {: head:n :}
    total head - whole - {: tail:n :}
    head 0 > if q head RELEASE-RANGE then
    tail 0 > if q head + whole + tail RELEASE-RANGE then
@@ -147,8 +148,8 @@ STRUCTURE frame DERIVE addr
 \ innermost pooled slot. CHUNK-BYTES is a multiple of 16, so slot bodies stay 16-aligned.
 \ Bytes from high on were never lent, so they read 0.
 STRUCTURE chunk DERIVE addr
-   FIELD prev ^u8
-   FIELD next ^u8
+   FIELD prev nullable<chunk>
+   FIELD next nullable<chunk>
    FIELD extent n
    FIELD top n
    FIELD inner ^u8
@@ -164,18 +165,18 @@ MEM-64K FRAME-BYTES + constant POOL-MAX
 POOL-MAX CHUNK-BYTES + STACK-ABI:PAGE-BYTES 1 - +
    STACK-ABI:PAGE-BYTES negate and constant FIRST-EXTENT
 
-CAST: >HEAD ( ^u8 -- ^^chunk )
+CAST: >HEAD ( ^u8 -- ^nullable<chunk> )
 CAST: FRAME>BYTES ( ^frame -- ^u8 )
 CAST: >FRAME ( ^u8 -- ^frame )
 CAST: CHUNK>BYTES ( ^chunk -- ^u8 )
 CAST: >CHUNK ( ^u8 -- ^chunk )
 
-\ The head cell of the DATA region at `base`: its first chunk, null until its
+\ The head cell of the DATA region at `base`: its first chunk, none until its
 \ first scope.
-: REGION-HEAD ( ^u8 -- ^^chunk )
+: REGION-HEAD ( ^u8 -- ^nullable<chunk> )
    MEM-ABI:HEAD-OFF + >HEAD ;
 
-: HEAD ( -- ^^chunk )
+: HEAD ( -- ^nullable<chunk> )
    data-base BYTE-VIEW REGION-HEAD ;
 
 : NEW-FRAME ( n -- ^frame )
@@ -185,9 +186,9 @@ CAST: >CHUNK ( ^u8 -- ^chunk )
    FRAME>BYTES FRAME-BYTES + ;
 
 \ An empty chunk of `extent` bytes after `prev`; a fresh mapping reads 0, so
-\ its next, inner and cur are null.
-: NEW-CHUNK ( n ^u8 -- ^chunk )
-   {: extent:n prev:^ :}
+\ its next is none and its inner and cur are 0.
+: NEW-CHUNK ( n nullable<chunk> -- ^chunk )
+   {: extent:n prev :}
    extent MEM-ALLOC-PTR >CHUNK {: c :}
    prev c CHUNK-PREV !
    extent c CHUNK-EXTENT !
@@ -195,23 +196,28 @@ CAST: >CHUNK ( ^u8 -- ^chunk )
    CHUNK-BYTES c CHUNK-HIGH !
    c ;
 
+\ The region's first chunk, mapped at its first read.
 : FIRST-CHUNK ( -- ^chunk )
-   HEAD @ {: first :}
-   first NULL-PTR = 0= if first exit then
-   FIRST-EXTENT NULL-PTR NEW-CHUNK {: fresh :}
-   fresh CHUNK>BYTES fresh CHUNK-CUR !
-   fresh HEAD !
-   fresh ;
+   HEAD @ MATCH nullable
+      none OF
+         FIRST-EXTENT NULLABLE:NONE NEW-CHUNK
+         dup CHUNK>BYTES over CHUNK-CUR !
+         dup NULLABLE:SOME HEAD !
+      ENDOF
+      some OF ENDOF
+   ;MATCH ;
 
 \ The chunk after `cur`: the kept one, empty under LIFO, else a new one twice
 \ `cur`'s extent.
 : NEXT-CHUNK ( ^chunk -- ^chunk )
    {: cur :}
-   cur CHUNK-NEXT @ >CHUNK {: next :}
-   next NULL-PTR = 0= if next exit then
-   cur CHUNK-EXTENT @ 2 * cur CHUNK>BYTES NEW-CHUNK {: fresh :}
-   fresh CHUNK>BYTES cur CHUNK-NEXT !
-   fresh ;
+   cur CHUNK-NEXT @ MATCH nullable
+      none OF
+         cur CHUNK-EXTENT @ 2 * cur NULLABLE:SOME NEW-CHUNK
+         dup NULLABLE:SOME cur CHUNK-NEXT !
+      ENDOF
+      some OF ENDOF
+   ;MATCH ;
 
 : CLEAR ( ^chunk n n -- )
    {: c top:n end:n :}
@@ -258,27 +264,43 @@ CAST: >CHUNK ( ^u8 -- ^chunk )
 \ The chunk after `c`, if any, is the last: WB-LEAVE keeps one empty chunk.
 : DROP-NEXT ( ^chunk -- )
    {: c :}
-   c CHUNK-NEXT @ >CHUNK {: next :}
-   next NULL-PTR = if exit then
-   NULL-PTR c CHUNK-NEXT !
-   next CHUNK>BYTES next CHUNK-EXTENT @ RELEASE-RANGE ;
+   c CHUNK-NEXT @ MATCH nullable
+      none OF ENDOF
+      some OF {: next :}
+         NULLABLE:NONE c CHUNK-NEXT !
+         next CHUNK>BYTES next CHUNK-EXTENT @ RELEASE-RANGE
+      ENDOF
+   ;MATCH ;
 
 \ Inner scopes leave first, also under a throw. One empty chunk stays after cur,
 \ so a loop across one chunk's end maps it once.
 : WB-LEAVE ( -- )
-   HEAD @ {: first :}
+   FIRST-CHUNK {: first :}
    first CHUNK-INNER @ >FRAME {: frame :}
    frame FRAME-PREV @ first CHUNK-INNER !
    frame FRAME-EXTENT @ {: extent:n :}
    extent POOL-MAX > if frame FRAME>BYTES extent RELEASE-RANGE exit then
    first CHUNK-CUR @ >CHUNK {: cur :}
    frame FRAME>BYTES cur CHUNK>BYTES - cur CHUNK-TOP !
-   cur CHUNK-TOP @ CHUNK-BYTES = cur CHUNK-PREV @ NULL-PTR = 0= and if
-      cur CHUNK-PREV @ first CHUNK-CUR !
-      cur DROP-NEXT
-   then ;
+   cur CHUNK-TOP @ CHUNK-BYTES <> if exit then
+   cur CHUNK-PREV @ MATCH nullable
+      none OF ENDOF
+      some OF CHUNK>BYTES first CHUNK-CUR !  cur DROP-NEXT ENDOF
+   ;MATCH ;
 
 CAST: >RECORD ( ^u8 -- ^t )
+
+\ Unmaps the chunk, if any, and answers the one after it and whether there was
+\ one.
+: UNMAP-NEXT ( nullable<chunk> -- nullable<chunk> bool )
+   MATCH nullable
+      none OF NULLABLE:NONE false ENDOF
+      some OF {: c :}
+         c CHUNK-NEXT @
+         c CHUNK>BYTES c CHUNK-EXTENT @ RELEASE-RANGE
+         true
+      ENDOF
+   ;MATCH ;
 
 public
 
@@ -296,12 +318,8 @@ public
 \ open, after clearing its head cell.
 : RELEASE-SCOPES ( ^u8 -- )
    REGION-HEAD {: head :}
-   head @ CHUNK>BYTES
-   NULL-PTR head !
-   begin dup NULL-PTR = 0= while
-      >CHUNK dup CHUNK-NEXT @ swap
-      dup CHUNK>BYTES swap CHUNK-EXTENT @ RELEASE-RANGE
-   repeat
-   drop ;
+   head @
+   NULLABLE:NONE head !
+   begin UNMAP-NEXT 0= until drop ;
 
 ;package

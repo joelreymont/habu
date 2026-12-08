@@ -30,7 +30,7 @@ $7FFFFFFFFFFFFFF0 constant HUGE
 
 : GAP ( n -- n )
    {: k:n :}
-   k KEPT @ NULL-PTR -  k 1 - KEPT @ NULL-PTR -  - abs ;
+   k KEPT @ PTR>N  k 1 - KEPT @ PTR>N  - abs ;
 
 
 \ A mapping per block puts each at least a 4 KiB page from the last: 0.

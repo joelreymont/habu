@@ -51,6 +51,7 @@
 require src/lib/span.f
 require src/lib/allocator.f
 require src/lib/memory.f
+require src/lib/adt/nullable.f
 
 package ARENA
 private
@@ -58,7 +59,7 @@ private
 \ A release action and the allocation it receives, newest first; `born` is the
 \ floor at its bump, below every later MARK even when a span held its bytes.
 STRUCTURE action DERIVE addr
-   FIELD next ^action
+   FIELD next nullable<action>
    FIELD born n
    FIELD alloc ^u8
    FIELD run [ ^u8 -- ]
@@ -66,7 +67,7 @@ STRUCTURE action DERIVE addr
 
 \ A chain chunk's record, at its start.
 STRUCTURE chunk DERIVE addr
-   FIELD older ^chunk
+   FIELD older nullable<chunk>
    FIELD base n        \ the position of the first byte after this record
    FIELD size n        \ the chunk's bytes, this record included
 ;STRUCTURE
@@ -74,7 +75,7 @@ STRUCTURE chunk DERIVE addr
 \ A block alone's record, bumped from the newest chunk: `older` the next older
 \ block's, `base` the record's position.
 STRUCTURE lone DERIVE addr
-   FIELD older ^lone
+   FIELD older nullable<lone>
    FIELD base n
    FIELD block ^u8
    FIELD size n        \ the block's mapped bytes
@@ -82,7 +83,7 @@ STRUCTURE lone DERIVE addr
 
 \ A span on the list, at its start.
 STRUCTURE free-span DERIVE addr
-   FIELD next ^free-span
+   FIELD next nullable<free-span>
    FIELD size n        \ the span's bytes, these cells included
 ;STRUCTURE
 
@@ -95,16 +96,16 @@ public
 STRUCTURE arena OPAQUE DERIVE addr
    FIELD top n
    FIELD newest ^chunk \ the chunk the top is in
-   FIELD actions ^action
-   FIELD alone ^lone   \ the blocks mapped alone, newest first
-   FIELD parent ^arena
-   FIELD kids ^arena
-   FIELD older ^arena
-   FIELD newer ^arena
+   FIELD actions nullable<action>
+   FIELD alone nullable<lone> \ the blocks mapped alone, newest first
+   FIELD parent nullable<arena>
+   FIELD kids nullable<arena>
+   FIELD older nullable<arena>
+   FIELD newer nullable<arena>
    FIELD floor n       \ the last MARK's answer or CUT's mark
    FIELD mapped n      \ bytes it, its blocks alone and its live children map
    FIELD peak n        \ the most `mapped` has been
-   BUFFER spans HEADS  \ each class's first span, NULL-PTR when it has none
+   BUFFER spans HEADS  \ each class's first span, if it has one
    FIELD listed bool   \ a span was listed since the classes were last emptied
    FIELD allocator ALLOC:allocator
 ;STRUCTURE
@@ -126,7 +127,7 @@ CAST: >CHUNK ( ^u8 -- ^chunk )
 CAST: >LONE ( ^u8 -- ^lone )
 CAST: >ACTION ( ^u8 -- ^action )
 CAST: >FREE-SPAN ( ^u8 -- ^free-span )
-CAST: >HEAD ( ^u8 -- ^^free-span )
+CAST: >HEAD ( ^u8 -- ^nullable<free-span> )
 
 : FIRST-ERROR ( n n -- n ) over 0<> if drop else nip then ;
 
@@ -152,11 +153,11 @@ CAST: >HEAD ( ^u8 -- ^^free-span )
    c BYTE-VIEW c CHUNK-SIZE @ MEM:BYTES-ALLOC-LEN MEM:RELEASE-BYTES ;
 
 
-: ALONE? ( ^u8 -- bool ) NULL-PTR - LARGEST 1- and 0= ;
+: ALONE? ( ^u8 -- bool ) PTR>N LARGEST 1- and 0= ;
 
 
 : CHUNK-OF ( ^u8 -- ^chunk )
-   dup NULL-PTR - LARGEST 1- and - >CHUNK ;
+   dup PTR>N LARGEST 1- and - >CHUNK ;
 
 
 \ The address of position `n` in the newest chunk.
@@ -177,10 +178,12 @@ CAST: >HEAD ( ^u8 -- ^^free-span )
 \ each arena above it, raising each one's `peak` to its `mapped`.
 : ADD-MAPPED ( ^arena n -- )
    {: a:^ n:n :}
-   a NULL-PTR = if exit then
    n a ARENA-MAPPED +!
    a ARENA-MAPPED @ a ARENA-PEAK @ max a ARENA-PEAK !
-   a ARENA-PARENT @ n RECURSE ;
+   a ARENA-PARENT @ MATCH nullable
+      none OF ENDOF
+      some OF n RECURSE ENDOF
+   ;MATCH ;
 
 
 \ The class of `n` bytes, `n` above 0: its highest set bit.
@@ -193,7 +196,7 @@ CAST: >HEAD ( ^u8 -- ^^free-span )
 
 
 \ The cell holding class `k`'s first span, `k` from LOWEST up to PAST.
-: HEAD ( ^arena n -- ^^free-span )
+: HEAD ( ^arena n -- ^nullable<free-span> )
    LOWEST - cells swap ARENA-SPANS swap SPAN:AT >HEAD ;
 
 
@@ -205,22 +208,13 @@ CAST: >HEAD ( ^u8 -- ^^free-span )
    p >FREE-SPAN {: s:^free-span :}
    head @ s FREE-SPAN-NEXT !
    n s FREE-SPAN-SIZE !
-   s head !
+   s NULLABLE:SOME head !
    true a ARENA-LISTED ! ;
 
 
-\ True when `head` links a span and it holds `n` bytes.
-: FITS? ( ^^free-span n -- bool )
-   {: head:^ n:n :}
-   head @ {: s:^ :}
-   s NULL-PTR = if false exit then
-   s FREE-SPAN-SIZE @ n >= ;
-
-
-\ The first `n` bytes of the span `head` links, their two cells zeroed.
-: CARVE ( ^arena ^^free-span n -- ^u8 )
-   {: a:^ head:^ n:n :}
-   head @ {: s:^ :}
+\ The first `n` bytes of span `s`, which `head` links, their two cells zeroed.
+: CARVE ( ^arena ^nullable<free-span> ^free-span n -- ^u8 )
+   {: a:^ head:^ s:^ n:n :}
    s FREE-SPAN-NEXT @ head !
    s FREE-SPAN-SIZE @ n - {: rest:n :}
    s BYTE-VIEW {: p:^ :}
@@ -229,12 +223,25 @@ CAST: >HEAD ( ^u8 -- ^^free-span )
    p ;
 
 
-\ `n` bytes from a listed span, else NULL-PTR.
-: FROM-SPANS ( ^arena n -- ^u8 )
+\ `n` bytes from the first span class `k` lists when it holds them, else none.
+: FROM-CLASS ( ^arena n n -- nullable<u8> )
+   {: a:^ k:n n:n :}
+   a k HEAD {: head:^ :}
+   head @ MATCH nullable
+      none OF NULLABLE:NONE ENDOF
+      some OF {: s:^ :}
+         s FREE-SPAN-SIZE @ n < if NULLABLE:NONE exit then
+         a head s n CARVE NULLABLE:SOME ENDOF
+   ;MATCH ;
+
+
+
+\ `n` bytes from a listed span, else none.
+: FROM-SPANS ( ^arena n -- nullable<u8> )
    {: a:^ n:n :}
    PAST n CLASS LOWEST max PAST min ?do
-      a i HEAD n FITS? if a a i HEAD n CARVE unloop exit then
-   loop NULL-PTR ;
+      a i n FROM-CLASS dup NULLABLE:SOME? if unloop exit then drop
+   loop NULLABLE:NONE ;
 
 
 \ Empties every class. After a MARK its spans' bytes lie below the floor until
@@ -242,7 +249,7 @@ CAST: >HEAD ( ^u8 -- ^^free-span )
 : CLEAR-SPANS ( ^arena -- )
    {: a:^ :}
    a ARENA-LISTED @ 0= if exit then
-   PAST LOWEST do NULL-PTR a i HEAD ! loop
+   PAST LOWEST do NULLABLE:NONE a i HEAD ! loop
    false a ARENA-LISTED ! ;
 
 public
@@ -278,7 +285,7 @@ private
    a size TAKE-CHUNK {: c:^chunk :}
    a a a ARENA-TOP @ ADDRESS a ROOM ADD-SPAN
    old CHUNK-BASE @ old CHUNK-SIZE @ + CHUNK-BYTES - {: end:n :}
-   old c CHUNK-OLDER !
+   old NULLABLE:SOME c CHUNK-OLDER !
    end c CHUNK-BASE !
    size c CHUNK-SIZE !
    c a ARENA-NEWEST !
@@ -299,7 +306,7 @@ private
    at r LONE-BASE !
    p r LONE-BLOCK !
    size r LONE-SIZE !
-   r a ARENA-ALONE !
+   r NULLABLE:SOME a ARENA-ALONE !
    p ;
 
 
@@ -307,7 +314,10 @@ private
 : BUMP ( ^arena n -- ^u8 )
    {: a:^ bytes:n :}
    a ROOM bytes < if
-      a bytes FROM-SPANS dup NULL-PTR <> if exit then drop
+      a bytes FROM-SPANS MATCH nullable
+         none OF ENDOF
+         some OF exit ENDOF
+      ;MATCH
       bytes ALONE-FROM <  a ROOM LONE-BYTES <  or if a GROW then
       a ROOM bytes < if a bytes ALONE exit then
    then
@@ -321,41 +331,56 @@ private
    act ACTION-ALLOC @ act ACTION-RUN @ execute ;
 
 
-\ The newest action registered at or after `mark`, else NULL-PTR.
-: ACTION-SINCE ( ^arena n -- ^action )
+\ The newest action registered at or after `mark`, else none.
+: ACTION-SINCE ( ^arena n -- nullable<action> )
    {: a:^ mark:n :}
-   a ARENA-ACTIONS @ {: act:^ :}
-   act NULL-PTR = if act exit then
-   act ACTION-BORN @ mark >= if act exit then
-   NULL-PTR ;
+   a ARENA-ACTIONS @ MATCH nullable
+      none OF NULLABLE:NONE ENDOF
+      some OF {: act:^ :}
+         act ACTION-BORN @ mark >= if act NULLABLE:SOME exit then
+         NULLABLE:NONE ENDOF
+   ;MATCH ;
 
 
-\ The newest block alone born at or after `mark`, else NULL-PTR.
-: ALONE-SINCE ( ^arena n -- ^lone )
+\ ACTION-SINCE's action, taken off the list.
+: NEXT-ACTION ( ^arena n -- nullable<action> )
    {: a:^ mark:n :}
-   a ARENA-ALONE @ {: r:^ :}
-   r NULL-PTR = if r exit then
-   r LONE-BASE @ mark >= if r exit then
-   NULL-PTR ;
+   a mark ACTION-SINCE dup MATCH nullable
+      none OF ENDOF
+      some OF ACTION-NEXT @ a ARENA-ACTIONS ! ENDOF
+   ;MATCH ;
+
+
+\ The newest block alone born at or after `mark`, else none.
+: ALONE-SINCE ( ^arena n -- nullable<lone> )
+   {: a:^ mark:n :}
+   a ARENA-ALONE @ MATCH nullable
+      none OF NULLABLE:NONE ENDOF
+      some OF {: r:^ :}
+         r LONE-BASE @ mark >= if r NULLABLE:SOME exit then
+         NULLABLE:NONE ENDOF
+   ;MATCH ;
 
 
 \ RUN-ACTIONS after an action threw rc: the rest run whatever they throw,
 \ then rc is thrown.
 : RUN-AFTER ( n ^arena n -- )
    {: rc:n a:^ mark:n :}
-   rc begin a mark ACTION-SINCE dup NULL-PTR <> while
-      dup ACTION-NEXT @ a ARENA-ACTIONS !
-      [: ACT ;] catch FIRST-ERROR
-   repeat drop throw ;
+   rc begin a mark NEXT-ACTION MATCH nullable
+      none OF true ENDOF
+      some OF [: ACT ;] catch FIRST-ERROR false ENDOF
+   ;MATCH until throw ;
 
 \ The actions since `mark`; each leaves the list before it runs, so a repeated
 \ run runs none twice. All run; the first code one threw is then thrown.
 : RUN-ACTIONS ( ^arena n -- )
    {: a:^ mark:n :}
-   begin a mark ACTION-SINCE dup NULL-PTR <> while
-      dup ACTION-NEXT @ a ARENA-ACTIONS !
-      [: ACT ;] catch dup 0<> if a mark RUN-AFTER then drop
-   repeat drop ;
+   begin a mark NEXT-ACTION MATCH nullable
+      none OF true ENDOF
+      some OF
+         [: ACT ;] catch dup 0<> if a mark RUN-AFTER then drop false
+      ENDOF
+   ;MATCH until ;
 
 
 \ Unmaps the block of record `r`, which `mapped` counts until then.
@@ -376,35 +401,53 @@ private
 \ their records are zeroed or unmapped.
 : DROP-ALONE ( ^arena n -- )
    {: a:^ mark:n :}
-   begin a mark ALONE-SINCE dup NULL-PTR <> while
-      a swap DROP-LONE
-   repeat drop ;
+   begin a mark ALONE-SINCE MATCH nullable
+      none OF true ENDOF
+      some OF a swap DROP-LONE false ENDOF
+   ;MATCH until ;
+
+
+: DETACH ( ^arena ^arena -- )
+   {: a:^ parent:^ :}
+   a ARENA-OLDER @ {: older :}
+   a ARENA-NEWER @ MATCH nullable
+      none OF older parent ARENA-KIDS ! ENDOF
+      some OF older swap ARENA-OLDER ! ENDOF
+   ;MATCH
+   older MATCH nullable
+      none OF ENDOF
+      some OF a ARENA-NEWER @ swap ARENA-NEWER ! ENDOF
+   ;MATCH
+   NULLABLE:NONE a ARENA-PARENT ! ;
 
 
 : UNLINK ( ^arena -- )
    {: a:^ :}
-   a ARENA-PARENT @ {: parent:^ :}
-   a ARENA-OLDER @ {: older:^ :}
-   a ARENA-NEWER @ {: newer:^ :}
-   parent NULL-PTR = if exit then
-   newer NULL-PTR = if
-      older parent ARENA-KIDS !
-   else
-      older newer ARENA-OLDER !
-   then
-   older NULL-PTR <> if newer older ARENA-NEWER ! then
-   NULL-PTR a ARENA-PARENT ! ;
+   a ARENA-PARENT @ MATCH nullable
+      none OF ENDOF
+      some OF a swap DETACH ENDOF
+   ;MATCH ;
 
 
-\ Unmaps the newest chunk and answers its base, where the chunk before it ends.
-: DROP-NEWEST ( ^arena -- n )
-   {: a:^ :}
+\ Unmaps the newest chunk, leaving `older` newest, and answers its base, where
+\ `older` ends.
+: DROP-NEWEST ( ^arena ^chunk -- n )
+   {: a:^ older:^ :}
    a ARENA-NEWEST @ {: c:^ :}
    c CHUNK-BASE @ {: base:n :}
-   c CHUNK-OLDER @ a ARENA-NEWEST !
+   older a ARENA-NEWEST !
    a c CHUNK-SIZE @ negate ADD-MAPPED
    c UNMAP-CHUNK
    base ;
+
+
+\ The chunk before the newest when the newest's positions start at or above
+\ `mark`, else none.
+: OLDER-SINCE ( ^arena n -- nullable<chunk> )
+   {: a:^ mark:n :}
+   a ARENA-NEWEST @ {: c:^ :}
+   c CHUNK-BASE @ mark < if NULLABLE:NONE exit then
+   c CHUNK-OLDER @ ;
 
 
 \ The first chunk's base, 0, is below every mark, so it stays.
@@ -413,9 +456,10 @@ private
    a CLEAR-SPANS
    a mark DROP-ALONE
    a ARENA-TOP @
-   begin a ARENA-NEWEST @ CHUNK-BASE @ mark >= while
-      drop a DROP-NEWEST
-   repeat
+   begin a mark OLDER-SINCE MATCH nullable
+      none OF true ENDOF
+      some OF nip a swap DROP-NEWEST false ENDOF
+   ;MATCH until
    mark - {: dirty:n :}
    0 a mark ADDRESS dirty SPAN:MAKE SPAN:FILL
    mark a ARENA-TOP ! ;
@@ -425,7 +469,10 @@ private
 : DROP-LATER ( ^arena -- )
    {: a:^ :}
    a EMPTY DROP-ALONE
-   begin a ARENA-NEWEST @ CHUNK-OLDER @ NULL-PTR <> while a DROP-NEWEST drop repeat ;
+   begin a 0 OLDER-SINCE MATCH nullable
+      none OF true ENDOF
+      some OF a swap DROP-NEWEST drop false ENDOF
+   ;MATCH until ;
 
 
 \ Unmaps every mapping of the released arena, its first chunk last.
@@ -440,7 +487,10 @@ private
 : ENDING ( ^arena n bool -- )
    {: a:^ mark:n keep:bool :}
    keep if a mark CHOP exit then
-   a ARENA-PARENT @ a ARENA-MAPPED @ negate ADD-MAPPED
+   a ARENA-PARENT @ MATCH nullable
+      none OF ENDOF
+      some OF a ARENA-MAPPED @ negate ADD-MAPPED ENDOF
+   ;MATCH
    a UNLINK
    a GIVE-BACK ;
 
@@ -448,9 +498,10 @@ private
 \ and the arena ends, whatever they throw; then rc is thrown.
 : SETTLE-AFTER ( n ^arena n bool [ ^arena -- ] -- )
    {: rc:n a:^ mark:n keep:bool q :}
-   rc begin a ARENA-KIDS @ dup NULL-PTR <> while
-      q catch FIRST-ERROR
-   repeat drop
+   rc begin a ARENA-KIDS @ MATCH nullable
+      none OF true ENDOF
+      some OF q catch FIRST-ERROR false ENDOF
+   ;MATCH until
    [: a mark RUN-ACTIONS ;] catch FIRST-ERROR
    a mark keep ENDING
    throw ;
@@ -460,13 +511,16 @@ private
 : SETTLE ( ^arena n bool bool -- )
    {: a:^ mark:n kids:bool keep:bool :}
    kids if
-      begin a ARENA-KIDS @ dup NULL-PTR <> while
-         [: EMPTY true false RECURSE ;] catch dup 0<> if
-            a mark keep [: EMPTY true false RECURSE ;] SETTLE-AFTER
-         then drop
-      repeat drop
+      begin a ARENA-KIDS @ MATCH nullable
+         none OF true ENDOF
+         some OF
+            [: EMPTY true false RECURSE ;] catch dup 0<> if
+               a mark keep [: EMPTY true false RECURSE ;] SETTLE-AFTER
+            then drop false
+         ENDOF
+      ;MATCH until
    then
-   a mark ACTION-SINCE NULL-PTR = if a mark keep ENDING exit then
+   a mark ACTION-SINCE NULLABLE:SOME? 0= if a mark keep ENDING exit then
    [: a mark RUN-ACTIONS ;] catch {: rc:n :}
    a mark keep ENDING
    rc 0<> if rc throw then ;
@@ -491,23 +545,45 @@ private
    block extent + a a ARENA-TOP @ ADDRESS = ;
 
 
-\ The record of the block alone at `block`, else NULL-PTR.
-: LONE-OF ( ^arena ^u8 -- ^lone )
+\ The record of the block alone at `block`, else none.
+: LONE-OF ( ^arena ^u8 -- nullable<lone> )
    {: a:^ block:^ :}
-   a ARENA-ALONE @
-   begin dup NULL-PTR <> while
-      dup LONE-BLOCK @ block = if exit then
-      LONE-OLDER @
+   a ARENA-ALONE @ begin dup MATCH nullable
+      none OF exit ENDOF
+      some OF dup LONE-BLOCK @ block = if drop exit then
+         LONE-OLDER @ nip ENDOF
+   ;MATCH again ;
+
+
+\ The record of block alone `block`: one this arena's ALONE made stays on its
+\ list until freed.
+: RECORD-OF ( ^arena ^u8 -- ^lone )
+   LONE-OF MATCH nullable
+      none OF
+         s" arena: a block alone has no record" EXIT-STATUS:INTERNAL die
+      ENDOF
+      some OF ENDOF
+   ;MATCH ;
+
+
+\ The link holding record `r`: the list's head or an older record's `older`.
+: LINK-TO ( ^arena ^lone -- ^nullable<lone> )
+   {: a:^ r:^ :}
+   r NULLABLE:SOME {: it :}
+   a ARENA-ALONE begin dup @ it <> while
+      dup @ MATCH nullable
+         none OF
+            s" arena: a record is off its list" EXIT-STATUS:INTERNAL die
+         ENDOF
+         some OF nip LONE-OLDER ENDOF
+      ;MATCH
    repeat ;
 
 
 \ Takes record `r` off the list of blocks alone, which keeps its order.
 : UNLINK-LONE ( ^arena ^lone -- )
    {: a:^ r:^ :}
-   a ARENA-ALONE @ r = if r LONE-OLDER @ a ARENA-ALONE ! exit then
-   a ARENA-ALONE @
-   begin dup LONE-OLDER @ r <> while LONE-OLDER @ repeat
-   r LONE-OLDER @ swap LONE-OLDER ! ;
+   r LONE-OLDER @ a r LINK-TO ! ;
 
 
 \ Record `r`'s block, holding `old` bytes, grown to `bytes`, a cell multiple;
@@ -559,7 +635,7 @@ private
       more a ROOM <= if a more MOVE-TOP block exit then
    then
    more 0 <= if block exit then
-   block ALONE? if a a block LONE-OF old oe more + REGROW-LONE exit then
+   block ALONE? if a a block RECORD-OF old oe more + REGROW-LONE exit then
    a block SINCE-FLOOR? {: freed:bool :}
    a oe more + BUMP {: moved:^ :}
    block moved old BYTE-COPY
@@ -570,7 +646,7 @@ private
    {: st:^ block:^ :}
    block ALONE? 0= if exit then
    st >ARENA {: a:^ :}
-   a block LONE-OF {: r:^ :}
+   a block RECORD-OF {: r:^ :}
    a r UNLINK-LONE
    a r UNMAP-LONE ;
 
@@ -598,11 +674,14 @@ public
 : NEW-IN ( ^arena -- ^arena )
    {: parent:^ :}
    START {: a:^ :}
-   parent ARENA-KIDS @ {: older:^ :}
-   parent a ARENA-PARENT !
+   parent ARENA-KIDS @ {: older :}
+   parent NULLABLE:SOME a ARENA-PARENT !
    older a ARENA-OLDER !
-   older NULL-PTR <> if a older ARENA-NEWER ! then
-   a parent ARENA-KIDS !
+   older MATCH nullable
+      none OF ENDOF
+      some OF a NULLABLE:SOME swap ARENA-NEWER ! ENDOF
+   ;MATCH
+   a NULLABLE:SOME parent ARENA-KIDS !
    a GRANULE ADD-MAPPED
    a ;
 
@@ -636,7 +715,7 @@ public
    a ARENA-FLOOR @ act ACTION-BORN !
    run act ACTION-RUN !
    a ARENA-ACTIONS @ act ACTION-NEXT !
-   act a ARENA-ACTIONS !
+   act NULLABLE:SOME a ARENA-ACTIONS !
    p len ;
 
 

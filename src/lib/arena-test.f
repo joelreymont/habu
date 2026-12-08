@@ -92,7 +92,7 @@ variable ORDER                     \ the ids actions saw in run order, a digit e
 : BIGGER ( -- n ) FIRST 10 * ;     \ a request past the first chunk and BIG
 
 : CHECK ( bool -- ) 0= if 1 BAD +! then ;
-: ALIGNED? ( ^u8 -- bool ) NULL-PTR - CELL mod 0= ;
+: ALIGNED? ( ^u8 -- bool ) PTR>N CELL mod 0= ;
 
 : FILL-FF ( str -- ) {: s:str :}
    s STR:DATA s STR:LEN SPAN:MAKE $FF swap SPAN:FILL ;
@@ -531,11 +531,11 @@ TASK:MIN-STACK TASK:TASK HALT-TASK
    a ALONE-FROM ARENA:ALLOC {: p:^ pn:n :}
    p pn >str ZEROED? TTRUE
    a ARENA:PEAK before - SECOND-CHUNK T=
-   p NULL-PTR - LARGEST mod RECORD T=
+   p PTR>N LARGEST mod RECORD T=
    a FIRST SECOND-CHUNK + RECORD 2 * - a ARENA:MARK - CELL - ARENA:ALLOC 2drop
    a ARENA:MARK CELL + {: end:n :}
    a ARENA:PEAK {: grown:n :}
-   a LARGEST ARENA:ALLOC drop NULL-PTR - LARGEST mod 0 T=
+   a LARGEST ARENA:ALLOC drop PTR>N LARGEST mod 0 T=
    a ARENA:PEAK grown - SECOND-CHUNK 2 * LARGEST min LARGEST + T=
    a ARENA:MARK end ALONE-RECORD + T=
    a ARENA:RELEASE ;
@@ -1029,13 +1029,13 @@ TASK:MIN-STACK TASK:TASK HALT-TASK
    s" aligned maps" T-LABEL
    ARENA:NEW {: a:^ :}
    a ARENA:ALLOCATOR {: al:^ :}
-   a NULL-PTR - LARGEST mod RECORD T=
+   a PTR>N LARGEST mod RECORD T=
    a ARENA:MARK {: mark:n :}
    a FIRST RECORD - mark - ARENA:ALLOC 2drop
    a 8 ARENA:ALLOC drop {: next:^ :}
-   next NULL-PTR - LARGEST mod RECORD T=
+   next PTR>N LARGEST mod RECORD T=
    al BIG ALLOC:BYTES drop {: lone:^ :}
-   lone NULL-PTR - LARGEST mod 0 T=
+   lone PTR>N LARGEST mod 0 T=
    a ARENA:RELEASE ;
 
 

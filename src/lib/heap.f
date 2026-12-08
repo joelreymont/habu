@@ -16,16 +16,19 @@ private
 HB-TARGET-LINUX? HB-TARGET-MACOS? or [if]
 : ALLOC-BYTES ( ^u8 n -- ^u8 )
    {: st:^ len:n :}
-   1 len calloc {: p:^ :}
-   p NULL-PTR = if len s" a heap block" REJECTION:MAP-PASS then
-   p ;
+   1 len calloc MATCH nullable
+      none OF len s" a heap block" REJECTION:MAP-PASS ENDOF
+      some OF ENDOF
+   ;MATCH ;
 
 
 \ A failed realloc leaves the block as it was.
 : RESIZE-BYTES ( ^u8 ^u8 n n -- ^u8 )
    {: st:^ block:^ old:n new:n :}
-   block new realloc {: moved:^ :}
-   moved NULL-PTR = if new s" a heap block" REJECTION:MAP-PASS then
+   block new realloc MATCH nullable
+      none OF new s" a heap block" REJECTION:MAP-PASS ENDOF
+      some OF ENDOF
+   ;MATCH {: moved:^ :}
    new old > if 0 moved old + new old - SPAN:MAKE SPAN:FILL then
    moved ;
 
@@ -55,7 +58,7 @@ TYPED-VARIABLE RECORD ALLOC:allocator
 TYPED-VARIABLE WIPED ALLOC:allocator
 
 : FILL ( -- )
-   NULL-PTR [: ALLOC-BYTES ;] [: RESIZE-BYTES ;] [: FREE-BYTES ;]
+   RECORD BYTE-VIEW [: ALLOC-BYTES ;] [: RESIZE-BYTES ;] [: FREE-BYTES ;]
    RECORD ALLOC:INIT
    RECORD WIPED ALLOC:WIPING ;
 

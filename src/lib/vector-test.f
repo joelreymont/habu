@@ -81,17 +81,17 @@ STRUCTURE place<q> DERIVE addr FIELD x n FIELD y n ;STRUCTURE
 
 : EMPTY-DATA ( ^ALLOC:allocator -- )
    {: al:^ :}
-   s" an empty vector's span names memory, after a VEC:TRIM to 0 and from VEC:NEW" T-LABEL
+   s" an empty vector takes pushes, after a VEC:TRIM to 0 and from VEC:NEW" T-LABEL
    al 0 [type] n VEC:NEW {: v:^ :}
    7 v VEC:PUSH !  8 v VEC:PUSH !
    v 0 VEC:RESIZE  v 0 VEC:TRIM
    v VEC:COUNT 0 T=  v VEC:CAP 0 T=
-   v VEC:SPAN span> {: at:^ len:n :}  len 0 T=  at NULL-PTR = TFALSE
+   v VEC:SPAN span> nip 0 T=
    9 v VEC:PUSH !
    v VEC:COUNT 1 T=  v 0 VEC:AT @ 9 T=
    v VEC:DELETE
    al 0 [type] u8 VEC:NEW {: b:^ :}
-   b VEC:SPAN span> {: p:^ n:n :}  n 0 T=  p NULL-PTR = TFALSE
+   b VEC:SPAN span> nip 0 T=
    s" xy" b VEC:APPEND
    b VEC:BYTES s" xy" T$=
    b VEC:DELETE ;
@@ -173,7 +173,7 @@ TYPED-VARIABLE AL ALLOC:allocator
 
 : P-FREE ( ^u8 ^u8 -- )
    {: st:^ p:^ :}
-   p NULL-PTR - st NULL-PTR - - FREES @ FREED-AT !  1 FREES +! ;
+   p PTR>N st PTR>N - FREES @ FREED-AT !  1 FREES +! ;
 
 : DELETE-SOME ( -- )
    FREES @ {: f0:n :}  TOP @ {: h:n :}  ALLOCS @ {: a0:n :}
@@ -187,7 +187,7 @@ TYPED-VARIABLE AL ALLOC:allocator
    FREES @ {: f0:n :}  TOP @ {: h:n :}
    AL 0 [type] n VEC:NEW {: v:^ :}
    v VEC:PUSH drop
-   v 0 VEC:AT BYTE-VIEW NULL-PTR -  POOL NULL-PTR -  - {: d:n :}
+   v 0 VEC:AT BYTE-VIEW PTR>N  POOL PTR>N  - {: d:n :}
    v VEC:DELETE  FREES @ f0 - 2 T=
    f0 FREED-AT @ d T=  f0 1 + FREED-AT @ h T= ;
 
@@ -285,7 +285,7 @@ variable BEFORE-CAP
    {: label:str a:n b:n :}
    label PROP:NOTE  a FMT:INT$ PROP:NOTE  s"  " b PROP:NOTE-N ;
 
-: DATA-AT ( ^VEC:vector<t> -- n ) 0 VEC:AT BYTE-VIEW NULL-PTR - ;
+: DATA-AT ( ^VEC:vector<t> -- n ) 0 VEC:AT BYTE-VIEW PTR>N ;
 
 : MARK ( ^VEC:vector<t> -- )
    {: v:^ :}

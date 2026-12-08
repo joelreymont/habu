@@ -13,6 +13,7 @@
 
 require src/lib/allocator.f
 require src/lib/property.f
+require src/lib/adt/nullable.f
 
 package HEAP-CHURN
 private
@@ -27,7 +28,7 @@ $100000 constant LARGEST
 $100000001 constant HUGE            \ a byte past Wasm memory32's 4 GiB
 
 TYPED-VARIABLE AL ^ALLOC:allocator
-SLOTS TYPED-BUFFER PTRS ^u8
+SLOTS TYPED-BUFFER PTRS nullable<u8>
 SLOTS TYPED-BUFFER SIZES n
 SLOTS TYPED-BUFFER MARKS n
 variable TAKEN
@@ -93,7 +94,7 @@ variable HIGHEST
    {: s:str i:n :}
    1 STAMPS +!  STAMPS @ {: w:n :}
    s STR:DATA s STR:LEN w MARK
-   s STR:DATA i PTRS !  s STR:LEN i SIZES !  w i MARKS ! ;
+   s STR:DATA NULLABLE:SOME i PTRS !  s STR:LEN i SIZES !  w i MARKS ! ;
 
 
 : REJECT ( -- ) [: AL @ HUGE ALLOC:BYTES drop drop ;] catch REJECTION ! ;
@@ -109,13 +110,12 @@ variable HIGHEST
    p len >str i SET-SLOT ;
 
 
-: GIVE ( n -- )
-   {: i:n :}
-   i PTRS @ {: p:^ :}
+: GIVE ( ^u8 n -- )
+   {: p:^ i:n :}
    p i SIZES @ >str i MARKS @ MARKED? 0= if 1 CHANGED +! then
    AL @ p ALLOC:FREE
    i SIZES @ negate LIVE+
-   NULL-PTR i PTRS ! ;
+   NULLABLE:NONE i PTRS ! ;
 
 
 \ The bytes a block gains, past its old size, come zeroed.
@@ -125,11 +125,11 @@ variable HIGHEST
    q old + new old - >str ZEROED? 0= if 1 UNZEROED +! then ;
 
 
-: RESIZE-SLOT ( n -- )
-   {: i:n :}
+: RESIZE-SLOT ( ^u8 n -- )
+   {: p:^ i:n :}
    i SIZES @ {: old:n :}
    SIZE {: new:n :}
-   AL @ i PTRS @ old new ALLOC:RESIZE drop {: q:^ :}
+   AL @ p old new ALLOC:RESIZE drop {: q:^ :}
    q old >str new i MARKS @ KEPT? 0= if 1 CHANGED +! then
    q old new GROWN
    new old - LIVE+
@@ -138,14 +138,16 @@ variable HIGHEST
 
 : STEP ( -- )
    SLOTS PROP:RND% {: i:n :}
-   i PTRS @ NULL-PTR = if i TAKE exit then
-   2 PROP:RND% 0= if i GIVE else i RESIZE-SLOT then ;
+   i PTRS @ MATCH nullable
+      none OF i TAKE ENDOF
+      some OF i  2 PROP:RND% 0= if GIVE else RESIZE-SLOT then ENDOF
+   ;MATCH ;
 
 
 : RESET ( -- )
    0 TAKEN !  0 STAMPS !  0 UNZEROED !  0 CHANGED !
    0 REJECTION !  0 LIVE !  0 HIGHEST !
-   SLOTS 0 ?do NULL-PTR i PTRS ! loop ;
+   SLOTS 0 ?do NULLABLE:NONE i PTRS ! loop ;
 
 public
 
@@ -154,7 +156,9 @@ public
    RESET
    SEED PROP:SEED!
    begin TAKEN @ BLOCKS < while STEP repeat
-   SLOTS 0 ?do i PTRS @ NULL-PTR <> if i GIVE then loop
+   SLOTS 0 ?do
+      i PTRS @ MATCH nullable none OF ENDOF some OF i GIVE ENDOF ;MATCH
+   loop
    UNZEROED @ CHANGED @ REJECTION @ HIGHEST @ ;
 
 ;package

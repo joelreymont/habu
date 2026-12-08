@@ -23,7 +23,7 @@ package ALLOC-TEST
    s" and so for n" T-LABEL
    al [type] n ALLOC:NEW {: p1:^ :}
    al [type] n ALLOC:NEW {: p2:^ :}
-   p1 @ 0 T=  p2 @ 0 T=  p1 NULL-PTR - p2 NULL-PTR - APART
+   p1 @ 0 T=  p2 @ 0 T=  p1 PTR>N p2 PTR>N APART
    5 p1 !  6 p2 !  p1 @ 5 T=  p2 @ 6 T= ;
 
 
@@ -32,7 +32,7 @@ package ALLOC-TEST
    s" and so for r" T-LABEL
    al [type] r ALLOC:NEW {: p1:^ :}
    al [type] r ALLOC:NEW {: p2:^ :}
-   p1 @ 0.0 f= TTRUE  p2 @ 0.0 f= TTRUE  p1 NULL-PTR - p2 NULL-PTR - APART
+   p1 @ 0.0 f= TTRUE  p2 @ 0.0 f= TTRUE  p1 PTR>N p2 PTR>N APART
    2.5 p1 !  -1.5 p2 !  p1 @ 2.5 f= TTRUE  p2 @ -1.5 f= TTRUE ;
 
 
@@ -108,7 +108,7 @@ TYPED-VARIABLE CHECKED ALLOC:allocator
 TYPED-VARIABLE WIPED ALLOC:allocator
 4096 CELL / TYPED-BUFFER SIZES n     \ each block's length, by its cell in POOL
 
-: OFFSET ( ^u8 -- n ) NULL-PTR - POOL NULL-PTR - - ;
+: OFFSET ( ^u8 -- n ) PTR>N POOL PTR>N - ;
 
 
 \ A bump allocator over POOL that counts its calls and keeps the last length
