@@ -74,6 +74,8 @@ The SQLite test needs libsqlite3 3.37 or newer on the loader path.
 The chrome test needs Google Chrome: google-chrome or google-chrome-stable on PATH, or on macOS Google Chrome in /Applications; or Chrome for Testing as chrome on PATH, on Linux ARM64 Playwright's build.
 The PNG test needs libpng16 (libpng16.so.16; on macOS Homebrew libpng's
 libpng16.16.dylib) on the loader path.
+The WEBP test needs libwebp 7 (libwebp.so.7; on macOS Homebrew webp's
+libwebp.7.dylib) on the loader path.
 On Linux the TLS and HTTPC tests need mbedTLS 4 on the loader path
 (libmbedtls.so.23, libmbedx509.so.9 and libtfpsacrypto.so.2) and openssl
 on PATH for their loopback server; where the distribution ships an older

@@ -532,6 +532,11 @@ SUITE png
    src/lib/png-test.f
 ;SUITE
 
+\ WebP decoding through libwebp 7 on a lossless WebP Pillow wrote.
+SUITE webp
+   src/lib/webp-test.f
+;SUITE
+
 \ FONT on the host's installed fonts; HarfBuzz and the fonts are a gate
 \ requirement (docs/bootstrap.md "Requirements").
 SUITE font-native
