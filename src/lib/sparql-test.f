@@ -436,7 +436,7 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
 : KEYED-ON ( str str ^texts ^ARENA:arena -- )
    {: q:str w:str store:^ a:^ :}
    q store a ANSWER-ON {: sql:^ doc:^ :}
-   sql $ s" (E'{" STR:CONTAINS? TTRUE
+   sql $ s" }'::bigint[]" STR:CONTAINS? TTRUE
    doc $ w a UNQUOTE $ a false SAME? TTRUE ;
 
 : KEYED-IN ( str str ^ARENA:arena -- )
@@ -474,7 +474,7 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
 : FACT-RESTRICTED-IN ( str str ^ARENA:arena -- )
    {: q:str w:str a:^ :}
    q a FACT-STORE a ANSWER-ON {: sql:^ doc:^ :}
-   sql $ s" (E'{" STR:CONTAINS? TTRUE
+   sql $ s" }'::bigint[]" STR:CONTAINS? TTRUE
    sql $ s" FROM (VALUES" STR:CONTAINS? TFALSE
    doc $ w a UNQUOTE $ a false SAME? TTRUE ;
 
@@ -1069,12 +1069,17 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" {'head':{'vars':['s']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:44'}},{'s':{'type':'uri','value':'urn:test:46'}}]}}" ;
 
 \ A listed plain string matches its key column, as written or by a base-only
-\ FILTER; unlisted or tagged reads no branch, a HAVING on grouped ?b no key.
+\ FILTER on either side of its `=`, which drops the rows an OPTIONAL leaves ?b
+\ unbound in; unlisted or tagged reads no branch, a HAVING on grouped ?b no key.
 : STRING-KEYS ( -- )
    s" SELECT ?s WHERE { ?s t:85 'sap' }" SAP-BASED KEYED
    s" SELECT ?s WHERE { ?s t:85 'sap'^^<http://www.w3.org/2001/XMLSchema#string> }"
    SAP-BASED KEYED
    s" SELECT ?s WHERE { ?s t:85 ?b FILTER(?b = 'sap') }" SAP-BASED BASE-KEYED
+   s" SELECT ?s WHERE { ?s t:85 ?b FILTER('sap' = ?b) }" SAP-BASED BASE-KEYED
+   s" SELECT ?s WHERE { VALUES ?s { t:44 t:45 t:1 } OPTIONAL { ?s t:85 ?b } FILTER(?b = 'sap') }"
+   s" {'head':{'vars':['s']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:44'}}]}}"
+   BASE-KEYED
    s" SELECT ?s WHERE { ?s t:85 ?b FILTER(?b IN ('sap', 'mrp')) }" SAP-BASED
    BASE-KEYED
    s" SELECT ?l WHERE { ?l t:85 'mrp' }" s" sparql_test.base" DEAD

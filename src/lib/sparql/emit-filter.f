@@ -70,9 +70,10 @@
 \ f(column) <= f(value) where the column is the lesser side, else >=, a
 \ float or double's value the edge its compare meets; a lowered `=` of
 \ one and a float or double adds both edges'. Each conjunct of the test
-\ stays and decides, except such an `=` that is not lowered, such an IN that
-\ is not lowered of a binding with no key, and an `=` of such a computed
-\ value, which the equality each adds states exactly.
+\ stays and decides, except such an `=` that is not lowered, an `=` or IN
+\ whose implied equality is a key match, such an IN that is not lowered of a
+\ binding with no key, and an `=` of such a computed value, which the
+\ equality each adds states exactly.
 
 require src/lib/sparql/store.f
 require src/lib/sparql/syntax.f
@@ -948,14 +949,27 @@ private
    plan c UNTYPED? 0= if false exit then
    plan e NATIVE-VAR NULL-PTR <> ;
 
-\ Whether node e is an `=` not lowered of a FIXED-PAIR? or a FIXED-IN? IN, so
-\ that its implied equality is its test exactly.
+\ Whether e has a NATIVE-VAR binding whose key fits UNTYPED? constant c.
+: KEYED-PAIR? ( ^plan n n -- bool )
+   {: plan e:n c:n :}
+   plan c UNTYPED? 0= if false exit then
+   plan e NATIVE-VAR {: k:^ :}
+   k NULL-PTR = if false exit then
+   plan k c KEY-FITS? ;
+
+\ Whether e is an `=` or IN whose implied equality is a key match, an `=` not
+\ lowered of a FIXED-PAIR? or a FIXED-IN? IN, so that equality is its test.
 : EXACT-FIXED? ( ^plan n -- bool )
    {: plan e:n :} plan TREE {: state :}
-   state e OP-IN OP? if plan e FIXED-IN? exit then
+   state e OP-IN OP? if
+      plan e FIXED-IN? if true exit then
+      plan state e NODE-B@ ALL-UNTYPED? 0= if false exit then
+      plan state e NODE-A@ KEYED-VAR NULL-PTR <> exit
+   then
    state e OP-EQ OP? 0= if false exit then
-   plan e PAIR-CLASS-OF 0<> if false exit then
    state e NODE-A@ state e NODE-B@ {: a:n b:n :}
+   plan a b KEYED-PAIR? plan b a KEYED-PAIR? or if true exit then
+   plan e PAIR-CLASS-OF 0<> if false exit then
    plan a b FIXED-PAIR? plan b a FIXED-PAIR? or ;
 
 \ Appends to the rel in PLAN-OUT, joined by AND, the volatile conjuncts of

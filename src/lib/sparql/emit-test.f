@@ -2279,6 +2279,45 @@ HEAVY-SLICE-READ
 \ IN-STORE's keys text.
 : IN-KEYS ( -- str ) s\" {\"predicates\": {\"urn:a\": \"{1}\", \"urn:b\": \"{2,3}\"}, \"words\": {\"x\": \"{7}\"}}" ;
 
+\ IN-STORE whose text shape has a type, so a compare of its keyed slot lowers.
+: TYPED-IN-STORE ( ^ALLOC:allocator -- str ) {: al:^ :}
+   al 0 [type] u8 VEC:NEW {: out:^ :}
+   IN-STORE s\" \"out\": \"k.text_term\","
+   s\" \"out\": \"k.text_term\", \"type\": \"text\"," out PAIR-REPLACE
+   out VEC:BYTES ;
+
+: TEST-KEYED-FILTER ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   al TYPED-IN-STORE {: ts:str :}
+   s" an = of a keyed slot and a constant is its key match alone" T-LABEL
+   s\" SELECT ?s WHERE { ?s <urn:word> ?w FILTER(?w = \"x\") }"
+   ts IN-KEYS al PAIR-KEYED-SQL {: eq:str :}
+   eq s" = (E'{7}'::bigint[])[1]" STR:COUNT-SUB 1 T=
+   eq s" k.text(" STR:COUNT-SUB 0 T=
+   s" so is a constant = a keyed slot" T-LABEL
+   s\" SELECT ?s WHERE { ?s <urn:word> ?w FILTER(\"x\" = ?w) }"
+   ts IN-KEYS al PAIR-KEYED-SQL {: qe:str :}
+   qe s" = (E'{7}'::bigint[])[1]" STR:COUNT-SUB 1 T=
+   qe s" k.text(" STR:COUNT-SUB 0 T=
+   s" an IN of a keyed slot and constants is its key match alone" T-LABEL
+   s\" SELECT ?s WHERE { ?s <urn:word> ?w FILTER(?w IN (\"x\", \"y\")) }"
+   ts IN-KEYS al PAIR-KEYED-SQL {: in:str :}
+   in s" = (E'{7}'::bigint[])[1]" STR:COUNT-SUB 1 T=
+   in s" k.text(" STR:COUNT-SUB 0 T=
+   al 0 [type] u8 VEC:NEW {: file:^ :}
+   s" test/sparql/wide-store.json" file FS:READ-FILE+ TTRUE
+   al 0 [type] u8 VEC:NEW {: kf:^ :}
+   s" test/sparql/wide-keys.json" kf FS:READ-FILE+ TTRUE
+   s" so is an IN of a keyed predicate and IRIs" T-LABEL
+   s" SELECT ?s WHERE { ?s ?p ?o FILTER(?p IN (<zen:cites>, <zen:unit>)) }"
+   file VEC:BYTES kf VEC:BYTES al PAIR-KEYED-SQL {: wide:str :}
+   wide s" t1.p = ANY(E'{4,139,2,137}'::bigint[])" STR:COUNT-SUB 1 T=
+   wide s" sparql_name(" STR:COUNT-SUB 0 T=
+   s" an = of two keyed slots compares their columns" T-LABEL
+   s" SELECT ?s WHERE { ?s <urn:word> ?w . ?t <urn:word> ?v FILTER(?w = ?v) }"
+   ts IN-KEYS al PAIR-KEYED-SQL
+   s" (t1.c2 = t2.c2)" STR:COUNT-SUB 1 T= ;
+
 \ Two Fs by `rows`, each read by a keyed rdf:predicate and by rdf:subject.
 : IN-JOIN-STORE ( -- str )
    s\" {\"bytes\": 1000000, \"shapes\": {\"id\": {\"in\": \"k.id\", \"out\": \"k.id_term\", \"holds\": \"uri\"}, \"f1\": {\"within\": \"id\"}, \"f2\": {\"within\": \"id\"}, \"name\": {\"in\": \"k.name\", \"out\": \"k.name_term\", \"holds\": \"uri\"}}, \"keys\": {\"predicates\": \"bigint[]\"}, \"sources\": [{\"rows\": {\"from\": \"k.f1_rows\", \"where\": \"ok\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"f1\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#predicate\"}}, \"o\": {\"col\": \"predicate\", \"shape\": \"name\", \"key\": {\"col\": \"p\", \"set\": \"predicates\"}}}, {\"rows\": {\"from\": \"k.f1_rows\", \"where\": \"ok\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"f1\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#subject\"}}, \"o\": {\"col\": \"s\", \"shape\": \"id\"}}, {\"rows\": {\"from\": \"k.f2_rows\", \"where\": \"ok\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"f2\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#predicate\"}}, \"o\": {\"col\": \"predicate\", \"shape\": \"name\", \"key\": {\"col\": \"p\", \"set\": \"predicates\"}}}, {\"rows\": {\"from\": \"k.f2_rows\", \"where\": \"ok\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"f2\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#subject\"}}, \"o\": {\"col\": \"s\", \"shape\": \"id\"}}]}" ;
@@ -4501,7 +4540,8 @@ HEAVY-SLICE-READ
    IN-STORE IN-KEYS al PAIR-KEYED-SQL T$=
    s" SELECT ?f WHERE { ?f <http://www.w3.org/1999/02/22-rdf-syntax-ns#predicate> ?p FILTER(IF(ISIRI(?p), ?p, <urn:z>) IN (<urn:a>, <urn:b>)) }"
    IN-STORE IN-KEYS al PAIR-KEYED-SQL {: got:str :}
-   got s" (t1.c2 IN (k.name($1),k.name($2)))" STR:COUNT-SUB 1 T=
+   got s" SELECT ?f WHERE { ?f <http://www.w3.org/1999/02/22-rdf-syntax-ns#predicate> ?p FILTER(?p IN (<urn:a>, <urn:b>)) }"
+   IN-STORE IN-KEYS al PAIR-KEYED-SQL T$=
    got s"  = ANY(E'{1,2,3}'::bigint[])" STR:COUNT-SUB 1 T=
    s" SELECT ?f WHERE { ?f <http://www.w3.org/1999/02/22-rdf-syntax-ns#predicate> ?p FILTER(IF(ISIRI(?p), ?p, <urn:z>) != <urn:a>) }"
    IN-STORE IN-KEYS al PAIR-KEYED-SQL
@@ -7285,7 +7325,7 @@ HEAVY-SLICE-READ
 
 : TEST-EMIT ( -- )
    [: TEST-HEAVY ;] ARENA:WITH [: TEST-MOST ;] ARENA:WITH
-   [: TEST-PAIR ;] ARENA:WITH
+   [: TEST-PAIR ;] ARENA:WITH [: TEST-KEYED-FILTER ;] ARENA:WITH
    [: TEST-READ-ONCE ;] ARENA:WITH [: TEST-ONE-GRAPH ;] ARENA:WITH
    [: TEST-IN-SCOPE ;] ARENA:WITH [: TEST-IN-REBUILD ;] ARENA:WITH
    [: TEST-OPTIONAL-FRAME ;] ARENA:WITH
