@@ -1095,7 +1095,7 @@ REJECTION:CAPTURE
 s" a do loop narrowing a run quotation at its back edge rejects" T-LABEL
 s" CBAD-QW-DO ( n -- ) [: ;] swap 0 ?do dup execute drop [: swap ;] loop drop" CHECK-CANDIDATE! 0 T=
 REJECTION:BUFFER$ s" this pass narrows a quotation the body ran on any stack" STR:CONTAINS? TTRUE
-REJECTION:BUFFER$ s" = found: [ B b b -- B b b ]" STR:CONTAINS? TTRUE
+REJECTION:BUFFER$ s" = found: [ B a a -- B a a ]" STR:CONTAINS? TTRUE
 REJECTION:CAPTURE
 s" a do loop narrowing a quotation finally ran as cleanup rejects at its back edge" T-LABEL
 s" CBAD-QW-FINALLY ( n -- ) [: ;] swap 0 ?do [: ;] over finally drop [: swap ;] loop drop" CHECK-CANDIDATE! 0 T=
