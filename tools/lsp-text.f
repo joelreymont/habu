@@ -104,7 +104,7 @@ private
       s" lsp: " ERR f ERR
       SB-RESET s" : not read: throw " SB-APPEND code FMT:SB-INT LF SB-APPEND-C
       SB$ ERR
-      NULL$ TEXT!
+      s" " TEXT!
       false exit
    then
    DISK-VALID @ 0<> {: valid:bool :}
@@ -126,7 +126,7 @@ public
    f READ-TEXT? 0= if exit then
    DISK-VALID @ 0= if
       s" lsp: " ERR f ERR s" : changed while read\n" ERR
-      NULL$ TEXT!
+      s" " TEXT!
    then ;
 
 \ Metadata of the most recent file read, valid only when that read stayed

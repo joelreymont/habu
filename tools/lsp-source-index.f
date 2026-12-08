@@ -137,9 +137,9 @@ variable RESULT-SYM
 : RELATIVE ( str -- str bool )
    {: path:str :}
    SOURCE-ROOT:ENGINE$ {: root:str :}
-   path STR:LEN root STR:LEN 1+ <= if NULL$ false exit then
-   path STR:DATA root STR:LEN >str root STR:= 0= if NULL$ false exit then
-   path STR:DATA root STR:LEN + c@ 47 <> if NULL$ false exit then
+   path STR:LEN root STR:LEN 1+ <= if s" " false exit then
+   path STR:DATA root STR:LEN >str root STR:= 0= if s" " false exit then
+   path STR:DATA root STR:LEN + c@ 47 <> if s" " false exit then
    path STR:DATA root STR:LEN 1+ + path STR:LEN root STR:LEN 1+ - >str true ;
 
 : MATCH-ORIGIN ( n -- )

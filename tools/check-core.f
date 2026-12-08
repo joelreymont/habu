@@ -215,10 +215,10 @@ variable CHK-EXP-OUT-U
    CHK-USAGE-SAY CHK-USAGE ;
 
 : CHK-TWICE ( str -- )
-   NULL$ swap s"  is given twice" CHK-REJECT-ARG ;
+   s" " swap s"  is given twice" CHK-REJECT-ARG ;
 
 : CHK-NO-VALUE ( str -- )
-   NULL$ swap s"  takes a value, and none follows it" CHK-REJECT-ARG ;
+   s" " swap s"  takes a value, and none follows it" CHK-REJECT-ARG ;
 
 : CHK-THROW ( n -- )
    throw ;
@@ -285,7 +285,7 @@ variable CHK-EXP-OUT-U
       CHK-SEL-NONE of CHK-SEL-LIST CHK-SEL-MODE ! endof
       CHK-SEL-FILE of CHK-SEL-LIST CHK-SEL-MODE ! endof
       CHK-SEL-LIST of endof
-      s" `--source-list` after the source text " CHK-SEL-LABEL-BUF CHK-SEL-LABEL-U @ >str NULL$
+      s" `--source-list` after the source text " CHK-SEL-LABEL-BUF CHK-SEL-LABEL-U @ >str s" "
       CHK-REJECT-ARG
    endcase ;
 
@@ -294,7 +294,7 @@ variable CHK-EXP-OUT-U
    s s" all-errors" LINT-STR= if LINT-TRUE CHK-ALL ! exit then
    s s" source-list" LINT-STR= if CHK-LIST-OPT exit then
    s s" verify-only" LINT-STR= if LINT-TRUE CHK-VERIFY ! exit then
-   s" unknown option " s NULL$ CHK-REJECT-ARG ;
+   s" unknown option " s s" " CHK-REJECT-ARG ;
 
 public
 
@@ -319,7 +319,7 @@ private
    s s" --all-errors" LINT-STR= if s" all-errors" OPT exit then
    s s" --source-list" LINT-STR= if s" source-list" OPT exit then
    s s" --verify-only" LINT-STR= if s" verify-only" OPT exit then
-   s CHK-DASH? if s" unknown flag " s NULL$ CHK-REJECT-ARG then
+   s CHK-DASH? if s" unknown flag " s s" " CHK-REJECT-ARG then
    s FILE ;
 
 : CHK-COLLECT-REST ( -- )
@@ -337,7 +337,7 @@ private
    CHK-ARG-I @ SCRIPT-ARGC >= if s" --stdin-path" CHK-NO-VALUE then
    CHK-STDIN-PATH-U @ 0<> if s" --stdin-path" CHK-TWICE then
    CHK-ARG-I @ CHK-ARG$ {: s:str :}
-   s STR:LEN 0= if NULL$ s" --stdin-path" s"  names an empty path" CHK-REJECT-ARG then
+   s STR:LEN 0= if s" " s" --stdin-path" s"  names an empty path" CHK-REJECT-ARG then
    s STR:DATA CHK-STDIN-PATH-A CHK-PTR-U8!
    s STR:LEN CHK-STDIN-PATH-U ! ;
 
@@ -395,8 +395,8 @@ private
    0 CHK-ERR-U !
    0 CHK-RC !
    0 CHK-LABEL-U !
-   NULL$ STR:DATA CHK-LABEL-A CHK-PTR-U8!
-   NULL$ STR:DATA CHK-SRC-A CHK-PTR-U8!
+   s" " STR:DATA CHK-LABEL-A CHK-PTR-U8!
+   s" " STR:DATA CHK-SRC-A CHK-PTR-U8!
    0 CHK-EXP-OUT-U !
    0 CHK-SUBJ-U ! ;
 
@@ -622,14 +622,14 @@ private
 \ as written, so the composition meets it in its place, as the load does.
 : CHK-RESOLVE-POS ( n -- bool ) {: idx:n :}
    idx CHK-POS$ {: pos:str :}
-   NULL$ pos [: CHK-CANON-PATH ;] LOADER:RESOLVE {: path:str exists:bool :}
+   s" " pos [: CHK-CANON-PATH ;] LOADER:RESOLVE {: path:str exists:bool :}
    exists if path idx CHK-POS-SET then
    exists ;
 
 \ An existing input that is no file gets the load's record: a directory's
 \ EISDIR, or for any other non-file the stamping reader's.
 : CHK-NO-INPUT ( str -- ) {: s:str :}
-   NULL$ s CHK-IRREGULAR ;
+   s" " s CHK-IRREGULAR ;
 
 
 : CHK-ENGINE-PROVIDED ( str -- ) {: s:str :}
@@ -673,7 +673,7 @@ private
    CHK-MATERIALIZE-BYTES ;
 
 : CHK-MATERIALIZE-LIST ( -- )
-   CHK-POS-N @ 0= if NULL$ s" --source-list" s"  names no file" CHK-REJECT-ARG then
+   CHK-POS-N @ 0= if s" " s" --source-list" s"  names no file" CHK-REJECT-ARG then
    CHK-CHECK-INPUTS
    s" <source-list>" CHK-LABEL!
    0 CHK-EXP-OUT-U !
@@ -933,7 +933,7 @@ private
    VERIFY-LOG$ {: s:str :}
    s STR:LEN 0= if exit then
    s CHK-EXPLAIN
-   s STR:DATA s STR:LEN + 1- c@ CHK-LF <> if NULL$ CHK-EXPLAIN-LN then ;
+   s STR:DATA s STR:LEN + 1- c@ CHK-LF <> if s" " CHK-EXPLAIN-LN then ;
 
 \ The verifier child's records on stderr, then its stderr.
 : CHK-VERIFIER-RELAY ( -- )
@@ -1024,10 +1024,10 @@ private
 \ changes while read is the loader's rejection at its canonical path, unplaced;
 \ a missing one is the load's, named as written.
 : CHK-VERIFY-FILE ( -- str )
-   0 CHK-RESOLVE-POS 0= if 0 CHK-POS$ NULL$ true SOURCE-ROOT:MISSING-SOURCE then
+   0 CHK-RESOLVE-POS 0= if 0 CHK-POS$ s" " true SOURCE-ROOT:MISSING-SOURCE then
    0 CHK-POS$ {: s:str :}
    s FS:FILE? 0= if s CHK-NO-INPUT then
-   NULL-PTR 0 >str {: t:str :}
+   s" " {: t:str :}
    t s SOURCE-ROOT:STAMP-SOURCE {: sec:n ns:n size:n :}
    t s size 0 max CHK-SRC-ROOM drop sec ns size SOURCE-ROOT:READ-STAMPED
    size CHK-SRC-U !
@@ -1036,11 +1036,11 @@ private
 \ stdin's path need not exist.
 : CHK-VERIFY-STDIN ( -- str )
    CHK-STDIN-PATH-U @ 0= if
-      NULL$ s" --verify-only" s"  names no program, and no `--stdin-path` for one on stdin"
+      s" " s" --verify-only" s"  names no program, and no `--stdin-path` for one on stdin"
       CHK-REJECT-ARG
    then
    CHK-READ-STDIN CHK-SRC-U !
-   NULL$ CHK-STDIN-PATH$ [: CHK-CANON-PATH ;] LOADER:RESOLVE drop drop
+   s" " CHK-STDIN-PATH$ [: CHK-CANON-PATH ;] LOADER:RESOLVE drop drop
 
    CHK-STDIN-PATH$ ;
 
@@ -1054,11 +1054,11 @@ private
       CHK-VERIFY-FILE exit
    then
    CHK-SEL-MODE @ CHK-SEL-LIST = if
-      NULL$ s" --verify-only" s"  checks one program, not the files a `--source-list` names"
+      s" " s" --verify-only" s"  checks one program, not the files a `--source-list` names"
       CHK-REJECT-ARG
    then
    CHK-SEL-MODE @ CHK-SEL-SOURCE = if
-      NULL$ s" --verify-only" s"  checks a file or stdin, not the source text " CHK-USAGE-SAY
+      s" " s" --verify-only" s"  checks a file or stdin, not the source text " CHK-USAGE-SAY
       CHK-SEL-LABEL-BUF CHK-SEL-LABEL-U @ >str CHK-USAGE-ARG
       CHK-USAGE
    then
@@ -1110,7 +1110,7 @@ private
 : CHK-RUN-INNER ( -- )
    CHK-JSON @ REJECTION:JSON!
    CHK-VERIFY @ if CHK-RUN-VERIFY exit then
-   CHK-STDIN-PATH-U @ 0<> if NULL$ s" --stdin-path" s"  is given without `--verify-only`" CHK-REJECT-ARG then
+   CHK-STDIN-PATH-U @ 0<> if s" " s" --stdin-path" s"  is given without `--verify-only`" CHK-REJECT-ARG then
    CHK-MATERIALIZE
    CHK-RUN-SCOPED ;
 

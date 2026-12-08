@@ -1718,7 +1718,7 @@ variable PACKET-NEXT                     \ where the check's next packet starts
    {: s:str k:str :}
    JSON-ST s JSON:READ-INIT
    JSON:READ-NEXT drop
-   k JSON:READ-FIND-KEY 0= if JSON:READ-CLOSE NULL$ false exit then
+   k JSON:READ-FIND-KEY 0= if JSON:READ-CLOSE s" " false exit then
    JSON:READ-TOKEN >r JSON:READ-SPAN$ swap JSON:READ-CLOSE r> JSON:T-STR = ;
 
 \ A note with a string value as the server writes its line; any other value
@@ -3991,7 +3991,7 @@ DYNAMIC-BUFFER TREE-TEXT u8
    107 110 HL-CASE-USE+
    111 114 HL-CASE-USE+
    PAR$ {: a:str :}
-   a STR:DATA files >str  a STR:DATA files + defs files - >str  a STR:DATA defs + a STR:LEN defs - >str  NULL$ slot true
+   a STR:DATA files >str  a STR:DATA files + defs files - >str  a STR:DATA defs + a STR:LEN defs - >str  s" " slot true
    LSP-DEFS:DEFS-KEEP
    slot 8 20 s" highlight-case-reread: P:K" HL-NULL-AT
    slot 8 24 s" highlight-case-reread: Q:k" HL-NULL-AT ;

@@ -48,7 +48,7 @@ public
    {: s:str k:str :}
    JSON-ST s JSON:READ-INIT
    JSON:READ-NEXT drop
-   k JSON:READ-FIND-KEY 0= if JSON:READ-CLOSE NULL$ -1 exit then
+   k JSON:READ-FIND-KEY 0= if JSON:READ-CLOSE s" " -1 exit then
    JSON:READ-TOKEN >r JSON:READ-SPAN$ swap JSON:READ-CLOSE r> ;
 
 : STRING-MEMBER ( str str -- str bool )

@@ -117,7 +117,7 @@ TYPED-VARIABLE JSON? bool   true JSON? ! \ records are JSON, false after `--pros
 : FRAME-REJECT ( n n str -- ) {: at:n len:n want:str :}
    false REJECTION:JSON!
    2 REJECTION:FD!
-   NULL$ REJECTION:FILE!
+   s" " REJECTION:FILE!
    0 IN IN-U @ >str 1 1 0 REJECTION:SOURCE!
    s" E-CHECK-FRAME" REJECTION:OPEN
    s" stdin does not follow the frame" REJECTION:EMIT-STR
@@ -206,7 +206,7 @@ TYPED-VARIABLE JSON? bool   true JSON? ! \ records are JSON, false after `--pros
    OPEN-N @ 0 ?do
       i OPEN-PATH$ s STR:= if i OPEN-TEXT$ true unloop exit then
    loop
-   NULL$ false ;
+   s" " false ;
 
 
 : SUBJECT$ ( -- str )
@@ -252,7 +252,7 @@ TYPED-VARIABLE JSON? bool   true JSON? ! \ records are JSON, false after `--pros
    c 34 = if s\" \\\"" exit then
    c 92 = if s\" \\\\" exit then
    c 32 < if c CONTROL-ESC exit then
-   NULL$ ;
+   s" " ;
 
 
 : JSON-BYTE ( ^u8 n -- )

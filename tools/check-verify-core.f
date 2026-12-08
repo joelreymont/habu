@@ -563,24 +563,24 @@ public
 \ its file and counts there. A stop's record is the last. Every VERIFY-*$
 \ holds until the next call.
 : VERIFY-OUT$ ( -- str )
-   VFY-OUT-U @ 0= if NULL$ exit then
+   VFY-OUT-U @ 0= if s" " exit then
    0 VFY-OUT VFY-OUT-U @ >str ;
 
 \ The child's stderr from the last VERIFY-BYTES or PREVERIFY-BYTES.
 : VERIFY-LOG$ ( -- str )
-   VFY-LOG-U @ 0= if NULL$ exit then
+   VFY-LOG-U @ 0= if s" " exit then
    0 VFY-LOG VFY-LOG-U @ >str ;
 
 \ The definitions the last VERIFY-BYTES retained, one JSON object per line, in
 \ the order the verifier read them.
 : VERIFY-DEFS$ ( -- str )
-   VFY-DEFS-U @ 0= if NULL$ exit then
+   VFY-DEFS-U @ 0= if s" " exit then
    0 VFY-DEFS VFY-DEFS-U @ >str ;
 
 \ The file visits the last VERIFY-BYTES read, one JSON object per visit, in
 \ acquisition order.
 : VERIFY-FILES$ ( -- str )
-   VFY-FILES-U @ 0= if NULL$ exit then
+   VFY-FILES-U @ 0= if s" " exit then
    0 VFY-FILES VFY-FILES-U @ >str ;
 
 \ The uses the last VERIFY-BYTES's subject bound to source targets or identified
@@ -588,25 +588,25 @@ public
 \ the subject loads, one JSON object per line, in the order the checker
 \ published them.
 : VERIFY-USES$ ( -- str )
-   VFY-USES-U @ 0= if NULL$ exit then
+   VFY-USES-U @ 0= if s" " exit then
    0 VFY-USES VFY-USES-U @ >str ;
 
 \ The top-level loaders of the last VERIFY-BYTES's subject that reached a file,
 \ one JSON object per line, in the subject's order; none for PREVERIFY-BYTES.
 : VERIFY-LOADS$ ( -- str )
-   VFY-LOADS-U @ 0= if NULL$ exit then
+   VFY-LOADS-U @ 0= if s" " exit then
    0 VFY-LOADS VFY-LOADS-U @ >str ;
 
 \ The spellings the last VERIFY-BYTES-AT's cursor offered, one JSON object per
 \ line, in the order the checker offered them; none for VERIFY-BYTES.
 : VERIFY-CANDIDATES$ ( -- str )
-   VFY-CANDS-U @ 0= if NULL$ exit then
+   VFY-CANDS-U @ 0= if s" " exit then
    0 VFY-CANDS VFY-CANDS-U @ >str ;
 
 \ Surviving declarations from a standalone scan of the last INDEX-BYTES,
 \ one JSON object per line. The caller uses them only after a complete child.
 : VERIFY-INDEX$ ( -- str )
-   VFY-INDEX-U @ 0= if NULL$ exit then
+   VFY-INDEX-U @ 0= if s" " exit then
    0 VFY-INDEX VFY-INDEX-U @ >str ;
 
 \ Check the bytes as the file at PATH, the child given DEADLINE, with the
@@ -1034,7 +1034,7 @@ public
 \ these bytes; a consumer keeps its own copy.
 : VERIFY-UNREAD$ ( -- str )
    VFY-ANSWER @ VFY-MISSING =  VFY-ANSWER @ VFY-UNREAD =  or
-   if VFY-TARGET$ else NULL$ then ;
+   if VFY-TARGET$ else s" " then ;
 
 ;using
 ;package

@@ -147,7 +147,7 @@ public
    {: slot:n at:n :}
    slot DOC-CLEAN
    slot LSP-DEFS:DEFS-USES-DROP
-   NULL$ slot DOC-LOADS!
+   s" " slot DOC-LOADS!
    slot SUBJECT !
    at CURSOR !
    false PUBLISHABLE !
