@@ -5260,7 +5260,7 @@ HEAVY-SLICE-READ
    s" a COALESCE of STR of an EXISTS keeps the EXISTS" T-LABEL
    s\" SELECT ?s WHERE { ?s <urn:un> ?o FILTER(CONTAINS(COALESCE(STR(EXISTS { ?s <urn:un> ?w }), ?o), \"b\")) }"
    CHOICE-STORE al PAIR-SQL
-   s" SELECT $2||coalesce(string_agg(r.b,','),'')||']}}' FROM (SELECT q.*,sparql.within(48+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1048576) AS n FROM (SELECT (jsonb_build_object($3,t.term(t3.v0)))::text AS b FROM (SELECT t1.s AS v0 FROM t.u AS t1 WHERE sparql.contains(coalesce(t.txt_term(((t.flag_term(EXISTS (SELECT 1 FROM t.u AS t2 WHERE t2.s = t1.s)))->>'value')),t.txt_term(t1.o)),$1) AND t1.s IS NOT NULL) AS t3 OFFSET 0) AS q) AS r WHERE r.n IS NOT NULL"
+   s\" SELECT $2||coalesce(string_agg(r.b,','),'')||']}}' FROM (SELECT q.*,sparql.within(48+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1048576) AS n FROM (SELECT (jsonb_build_object($3,t.term(t3.v0)))::text AS b FROM (SELECT t1.s AS v0 FROM t.u AS t1 WHERE (coalesce(((t.flag_term(EXISTS (SELECT 1 FROM t.u AS t2 WHERE t2.s = t1.s)))->>'value'),t1.o) COLLATE \"pg_unicode_fast\" LIKE $1) AND t1.s IS NOT NULL) AS t3 OFFSET 0) AS q) AS r WHERE r.n IS NOT NULL"
    T$= ;
 
 \ k STR calls, each inside the one before, of ?x, a text column: each call
@@ -5399,6 +5399,40 @@ HEAVY-SLICE-READ
    CHOICE-STORE al PAIR-SQL
    s" SELECT $1||coalesce(string_agg(r.b,','),'')||']}}' FROM (SELECT q.*,sparql.within(48+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1048576) AS n FROM (SELECT (jsonb_build_object($2,t.term(t4.v0)))::text AS b FROM (SELECT t1.s AS v0 FROM t.u AS t1 WHERE (t1.o = (CASE WHEN (0::bigint+5+octet_length(t1.o))<=1048576 THEN (''||((t.flag_term(EXISTS (SELECT 1 FROM t.l AS t2 WHERE t2.s = t1.s)))->>'value')||t1.o) ELSE (sparql.concat(1048576,ARRAY[t.txt_term(((t.flag_term(EXISTS (SELECT 1 FROM t.l AS t3 WHERE t3.s = t1.s)))->>'value')),t.txt_term(t1.o)]::jsonb[],ARRAY[1,2]::int[]))->>'value' END)) AND t1.s IS NOT NULL) AS t4 OFFSET 0) AS q) AS r WHERE r.n IS NOT NULL"
    T$=
+   s" an IF over EXISTS of one root is native, its EXISTS once" T-LABEL
+   s\" SELECT ?s WHERE { ?s <urn:un> ?o FILTER(?o = IF(EXISTS { ?s <urn:line> ?m }, \"a\", \"b\")) }"
+   CHOICE-STORE al PAIR-SQL
+   s" SELECT $3||coalesce(string_agg(r.b,','),'')||']}}' FROM (SELECT q.*,sparql.within(48+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1048576) AS n FROM (SELECT (jsonb_build_object($4,t.term(t3.v0)))::text AS b FROM (SELECT t1.s AS v0 FROM t.u AS t1 WHERE (t1.o = (CASE EXISTS (SELECT 1 FROM t.l AS t2 WHERE t2.s = t1.s) WHEN true THEN t.txt($1) WHEN false THEN t.txt($2) END)) AND t1.s IS NOT NULL) AS t3 OFFSET 0) AS q) AS r WHERE r.n IS NOT NULL"
+   T$=
+   s" an IF over EXISTS is sized by its larger branch, its EXISTS once" T-LABEL
+   s\" SELECT ?s WHERE { ?s <urn:un> ?o FILTER(?o = CONCAT(IF(EXISTS { ?s <urn:line> ?m }, ?o, \"\"), \"x\")) }"
+   CHOICE-STORE al PAIR-SQL {: sized:str :}
+   sized s" greatest(coalesce(octet_length(t1.o),0),0)" STR:COUNT-SUB 1 T=
+   sized s" EXISTS" STR:COUNT-SUB 2 T=
+   s" STR of an IF over EXISTS is sized by its choices' STRs" T-LABEL
+   s\" SELECT ?s WHERE { ?s <urn:un> ?o FILTER(?o = CONCAT(STR(IF(EXISTS { ?s <urn:line> ?m }, ?o, \"\")), \"x\")) }"
+   CHOICE-STORE al PAIR-SQL s" EXISTS" STR:COUNT-SUB 2 T=
+   s" a COALESCE with an EXISTS arm is sized by its arms" T-LABEL
+   s\" SELECT ?s WHERE { ?s <urn:un> ?o FILTER(?o = CONCAT(COALESCE(STR(EXISTS { ?s <urn:line> ?m }), ?o), \"x\")) }"
+   CHOICE-STORE al PAIR-SQL s" EXISTS" STR:COUNT-SUB 2 T=
+   s" an IF whose branch is an IF over EXISTS is sized by its branches" T-LABEL
+   s\" SELECT ?s WHERE { ?s <urn:un> ?o FILTER(?o = CONCAT(IF(?o = \"a\", IF(EXISTS { ?s <urn:line> ?m }, ?o, \"\"), ?o), \"x\")) }"
+   CHOICE-STORE al PAIR-SQL s" EXISTS" STR:COUNT-SUB 2 T=
+   s" STR of STR of an IF over EXISTS is sized by its choices" T-LABEL
+   s\" SELECT ?s WHERE { ?s <urn:un> ?o FILTER(?o = CONCAT(STR(STR(IF(EXISTS { ?s <urn:line> ?m }, ?o, \"\"))), \"x\")) }"
+   CHOICE-STORE al PAIR-SQL s" EXISTS" STR:COUNT-SUB 2 T=
+   s" a settled IF over an IF over EXISTS is sized by its branch" T-LABEL
+   s\" SELECT ?s WHERE { ?s <urn:un> ?o FILTER(?o = CONCAT(IF(isIRI(?s), IF(EXISTS { ?s <urn:line> ?m }, ?o, \"\"), ?o), \"x\")) }"
+   CHOICE-STORE al PAIR-SQL s" EXISTS" STR:COUNT-SUB 2 T=
+   s" STR of an IF over EXISTS of a built text sizes it once" T-LABEL
+   s\" SELECT ?s WHERE { ?s <urn:un> ?o FILTER(?o = CONCAT(STR(IF(EXISTS { ?s <urn:line> ?m }, CONCAT(?o,\"y\"), \"\")), \"x\")) }"
+   CHOICE-STORE al PAIR-SQL s" sparql.concat(" STR:COUNT-SUB 2 T=
+   s" SUBSTR of STR of an EXISTS is sized by its argument" T-LABEL
+   s\" SELECT ?s WHERE { ?s <urn:un> ?o FILTER(?o = CONCAT(SUBSTR(STR(EXISTS { ?s <urn:line> ?m }),1),\"x\")) }"
+   CHOICE-STORE al PAIR-SQL s" EXISTS" STR:COUNT-SUB 2 T=
+   s" STR of an integer cast of an IF over EXISTS is sized by its argument" T-LABEL
+   s\" SELECT ?c WHERE { ?s <urn:un> ?o BIND(CONCAT(?o, STR(<http://www.w3.org/2001/XMLSchema#integer>(IF(EXISTS { ?s <urn:line> ?m }, \"1\", \"22\")))) AS ?c) }"
+   CHOICE-STORE al PAIR-SQL s" EXISTS" STR:COUNT-SUB 2 T=
    s" a text of STR of a volatile test draws once" T-LABEL
    s" SELECT ?s WHERE { ?s <urn:un> ?o FILTER(?o = LCASE(STR(RAND() < 0.5))) }"
    CHOICE-STORE al PAIR-SQL s" sparql.rand(" STR:COUNT-SUB 1 T=
@@ -5601,7 +5635,7 @@ HEAVY-SLICE-READ
    s" a copy of an aggregate that calls EXISTS reads no stand" T-LABEL
    s\" SELECT (COUNT(IF(EXISTS { ?s <urn:p> ?q }, 1, 0)) AS ?n) (STR(?n) AS ?m) WHERE { ?s <urn:un> ?o } GROUP BY ?s"
    CHOICE-STORE al PAIR-SQL
-   s\" SELECT $1||coalesce(string_agg(r.b,','),'')||']}}' FROM (SELECT q.*,sparql.within(52+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1048576) AS n FROM (SELECT (jsonb_build_object($4,t.num_term(t4.v3),$5,t.txt_term(t4.v4)))::text AS b FROM (SELECT (t3.a0) AS v3, (((t.num_term((t3.a0)))->>'value')) AS v4 FROM (SELECT t1.s AS v0, count((CASE EXISTS (SELECT 1 FROM t.p AS t2 WHERE t2.s = t1.s) WHEN true THEN $2 WHEN false THEN $3 END))::numeric AS a0 FROM t.u AS t1 WHERE t1.s IS NOT NULL GROUP BY t1.s) AS t3) AS t4 OFFSET 0) AS q) AS r WHERE r.n IS NOT NULL"
+   s\" SELECT $1||coalesce(string_agg(r.b,','),'')||']}}' FROM (SELECT q.*,sparql.within(52+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1048576) AS n FROM (SELECT (jsonb_build_object($4,t.num_term(t4.v3),$5,t.txt_term(t4.v4)))::text AS b FROM (SELECT (t3.a0) AS v3, (((t.num_term((t3.a0)))->>'value')) AS v4 FROM (SELECT t1.s AS v0, count(t.num_term((CASE EXISTS (SELECT 1 FROM t.p AS t2 WHERE t2.s = t1.s) WHEN true THEN t.num($2) WHEN false THEN t.num($3) END)))::numeric AS a0 FROM t.u AS t1 WHERE t1.s IS NOT NULL GROUP BY t1.s) AS t3) AS t4 OFFSET 0) AS q) AS r WHERE r.n IS NOT NULL"
    T$=
    TYPED-STORE s" {}" arena SCOPED-READ {: store:^ :}
    al 0 [type] u8 VEC:NEW {: q:^ :}

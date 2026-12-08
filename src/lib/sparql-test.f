@@ -4756,7 +4756,8 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
 
 \ Each expression decided one native form answers as its generic form
 \ does: without the shapes' types, with a computed spread or a volatile
-\ IF before a COALESCE's last argument, or with an IF's test unsettled.
+\ IF before a COALESCE's last argument, or with an IF's test unsettled or
+\ volatile.
 : CHOICE-FORMS ( -- )
    s" SELECT ?s ?k WHERE { ?s t:97 ?x OPTIONAL { ?s t:96 ?w } BIND(COALESCE(STR(?w), '') AS ?k) }"
    false s" sparql.str(" TYPED
@@ -4792,7 +4793,20 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    \ The branch an IF leaves unselected would error.
    s" SELECT ?s ?z WHERE { ?s t:97 ?x BIND(IF(isNumeric(?x), ?x, 1/0) AS ?z) }"
    s" SELECT ?s ?z WHERE { ?s t:97 ?x BIND(IF(isNumeric(COALESCE(?x, ?nope)), ?x, 1/0) AS ?z) }"
-   s" sparql.arithmetic(" GENERIC-ALIKE ;
+   s" sparql.arithmetic(" GENERIC-ALIKE
+   \ An IF of one root whose test reads EXISTS, an aggregate or two spreads.
+   s" SELECT ?s ?k WHERE { ?s t:98 ?w BIND(IF(EXISTS { ?s t:97 ?n }, 'a', 'b') AS ?k) }"
+   s" SELECT ?s ?k WHERE { ?s t:98 ?w BIND(IF(EXISTS { ?s t:97 ?n } && RAND() < 2, 'a', 'b') AS ?k) }"
+   s" WHEN true THEN $" GENERIC-ALIKE
+   s" SELECT ?s (IF(COUNT(?x) > 3, 'a', 'b') AS ?k) WHERE { ?s t:96 ?x } GROUP BY ?s"
+   s" SELECT ?s (IF(COUNT(?x) > 3 && RAND() < 2, 'a', 'b') AS ?k) WHERE { ?s t:96 ?x } GROUP BY ?s"
+   s" WHEN true THEN $" GENERIC-ALIKE
+   s" SELECT ?s ?x ?k WHERE { ?s t:84 ?v . ?x t:84 ?w BIND(IF(STR(?v) = STR(?w), 'a', 'b') AS ?k) }"
+   s" SELECT ?s ?x ?k WHERE { ?s t:84 ?v . ?x t:84 ?w BIND(IF(STR(?v) = STR(?w) && RAND() < 2, 'a', 'b') AS ?k) }"
+   s" WHEN true THEN $" HELD-ALIKE
+   s" SELECT ?s (COALESCE(MAX(?x), 0) AS ?k) WHERE { ?s t:98 ?w OPTIONAL { ?s t:97 ?x } } GROUP BY ?s"
+   s" SELECT ?s (COALESCE(MAX(?x), IF(RAND() < 2, 0, 0)) AS ?k) WHERE { ?s t:98 ?w OPTIONAL { ?s t:97 ?x } } GROUP BY ?s"
+   s" sparql.rand(" GENERIC-ALIKE ;
 
 : ROOTED-SOURCES ( ^ARENA:arena -- ^VEC:vector<u8> )
    {: a:^ :}
@@ -4825,7 +4839,11 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    \ are known terms alike but for that.
    s" SELECT DISTINCT ?x ?k WHERE { ?x t:97 ?n OPTIONAL { ?x t:26 ?d } OPTIONAL { ?x t:24 ?c } BIND(COALESCE(?d, ?c, ?x) AS ?k) ?k t:97 ?m }"
    s" {'head':{'vars':['x','k']},'results':{'bindings':[{'x':{'type':'uri','value':'urn:test:2'},'k':{'type':'uri','value':'urn:test:3'}},{'x':{'type':'uri','value':'urn:test:3'},'k':{'type':'uri','value':'urn:test:3'}},{'x':{'type':'uri','value':'urn:test:6'},'k':{'type':'uri','value':'urn:test:6'}},{'x':{'type':'uri','value':'urn:test:7'},'k':{'type':'uri','value':'urn:test:7'}},{'x':{'type':'uri','value':'urn:test:8'},'k':{'type':'uri','value':'urn:test:8'}}]}}"
-   store a EXPECT-ON drop ;
+   store a EXPECT-ON drop
+   \ An IF of several roots whose test reads EXISTS is the generic CASE.
+   s" SELECT ?s ?k WHERE { ?s t:97 ?n FILTER(?n < 0) BIND(IF(EXISTS { ?s t:96 ?w }, ?s, ?n) AS ?k) }"
+   s" {'head':{'vars':['s','k']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:1'},'k':{'type':'uri','value':'urn:test:1'}},{'s':{'type':'uri','value':'urn:test:3'},'k':{'type':'literal','value':'-0.1','datatype':'http://www.w3.org/2001/XMLSchema#decimal'}}]}}"
+   store a EXPECT-ON $ s" WHEN true THEN sparql_test.id_term(" STR:CONTAINS? TTRUE ;
 
 \ A choice of a term some root holds, a constant or a variable bound to
 \ one, answers as the generic choice: a spread joins on its root part.

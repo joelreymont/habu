@@ -28,18 +28,22 @@
 \ share, NULL or not. Another NULL text's is NULL, which takes the generic
 \ call, and 0 in an IF's, COALESCE's or STR's size, as is an operand's no
 \ solution binds: else an IF's size, 0 where its test is NULL, would drop a
-\ NULL branch's other texts, and a COALESCE that passes an arm would take
-\ the generic call. An IF,
-\ COALESCE or STR that holds such a text inside another is written in its
-\ size, its build and its generic call, so the outermost call's one size
-\ serves every text in it: an IF's is its branch's, 0 where its test is
-\ NULL, and a COALESCE's the sum of all its arms', since an arm it passes
-\ has joined every operand before its unbound one. That computes arms the
-\ COALESCE never takes, so one bounds each arm by its own where an arm's
-\ size calls REGEX, holds a text with a bound of its own, or reads a variable
-\ that is not one stored column, which may copy a REGEX or an EXISTS; so does
-\ an IF whose test holds a call whose value can outgrow its arguments or whose
-\ branch has a bound of its own.
+\ NULL branch's other texts, and a COALESCE that passes an arm would take the
+\ generic call. A text that calls EXISTS is sized from its parts, so only a
+\ variable that copies an EXISTS runs it in a size: a choice's size is the
+\ greatest of its choices', a settled IF's its branch's, SUBSTR's its
+\ argument's and STR's its argument's, or for a choice of other values the
+\ greatest of its choices' STRs', for an xsd:integer its argument's STR's.
+\ An IF, COALESCE or STR that holds an LCASE, UCASE or CONCAT inside another
+\ is written in its size, its build and its generic call, so the outermost
+\ call's one size serves every text in it: any other IF's is its branch's, 0
+\ where its test is NULL, and any other COALESCE's the sum of all its arms',
+\ since an arm it passes has joined every operand before its unbound one.
+\ That computes arms the COALESCE never takes, so one bounds each arm by its
+\ own where an arm's size calls REGEX, holds a text with a bound of its own,
+\ or reads a variable that is not one stored column, which may copy a REGEX
+\ or an EXISTS; so does an IF whose test holds a call whose value can outgrow
+\ its arguments or whose branch has a bound of its own.
 \ An LCASE or UCASE of a column, STR, literal or choice that LIKE reads, or
 \ that `=` or `!=` compares with a constant, has no bound of its own: it enters
 \ no answer, is at most three times its argument, and a per-row error would bar
@@ -54,9 +58,7 @@
 \ sub-SELECT runs one that reads no column once for all rows. One that may
 \ hold an EXISTS, no such call in its arguments holding another, is written
 \ three times: a sub-SELECT runs for each row an EXISTS PostgreSQL hashes
-\ once outside it. An EXISTS under SUBSTR in an LCASE, UCASE or CONCAT is in
-\ that text's size as well as its build: PostgreSQL reads it, hashed, twice
-\ for each row.
+\ once outside it.
 \ Native texts carry no language tag, so the two are compatible; a tagged
 \ argument stays generic.
 \
@@ -85,8 +87,9 @@
 \ 16,383 bytes, else NULL: each a value of the store's first root shape
 \ holding numbers.
 \ IF and COALESCE choose among their choices' values, IF's branches or
-\ COALESCE's arguments, where they are not volatile and read no second
-\ variable bound to several columns, EXISTS or aggregate. A choice no
+\ COALESCE's arguments, where they are not volatile and, unless they are a
+\ value of one root, read no second variable bound to several columns, EXISTS
+\ or aggregate, which each root's column would write again. A choice no
 \ solution binds is left out; a constant is its value in the root whose
 \ `in` keeps its term: a string's, a canonical xsd:integer's or a
 \ boolean's. In one root they are a value of it, IF's CASE of its
@@ -756,12 +759,78 @@ defer +IS-BOUND ( ^plan ^binding -- )
       i 1+ state list NODE-B@
    repeat 2drop ;
 
+\ Whether choice e, not settled or written apart, calls EXISTS.
+: EXISTS-SIZED? ( ^plan n ^form -- bool )
+   {: plan e:n f:^ :} plan TREE {: state :}
+   state e NODE-K N-CALL <> if false exit then
+   f FORM-CHOSEN @ 0<> f FORM-TEXT @ 0< or if false exit then
+   state e OP-IF OP? state e OP-COALESCE OP? or 0= if false exit then
+   false state e [: EXISTS-LEAF ;] WALK ;
+
+\ Whether e is STR, not written apart, whose argument calls EXISTS.
+: EXISTS-STR? ( ^plan n ^form -- bool )
+   {: plan e:n f:^ :} plan TREE {: state :}
+   state e NODE-K N-CALL <> if false exit then
+   state e OP-STR OP? 0= f FORM-TEXT @ 0< or if false exit then
+   false state state e 0 ARGUMENT@ [: EXISTS-LEAF ;] WALK ;
+
+\ `greatest(` of choice e's choices, IF's branches or COALESCE's arguments,
+\ q writing each.
+: GREATEST-BY+ ( ^plan n ^form [ ^plan n ^form -- ] -- )
+   {: plan e:n f:^ q :} plan TREE {: state :}
+   plan s" greatest(" SQL+
+   state e OP-IF OP? if
+      plan state e 1 ARGUMENT@ f 1 ARG-FORM q execute plan s" ," SQL+
+      plan state e 2 ARGUMENT@ f 2 ARG-FORM q execute
+   else plan e f 0 s" ," q +SPLICED-BY drop then
+   plan s" )" SQL+ ;
+
+: INTEGER-CAST? ( ^syntax n -- bool )
+   {: state e:n :}
+   state e TEXT$ s" http://www.w3.org/2001/XMLSchema#integer" STR:=
+   state e CALL-COUNT 1 = and ;
+
+\ The size of STR of e: native text's own, by q; else 0 where e is unbound,
+\ 5 for a boolean, a settled IF's its branch's, an xsd:integer's argument's,
+\ an EXISTS-SIZED? choice's the greatest of its choices', or its STR's bytes.
+: STR-BYTES+ ( ^plan n ^form [ ^plan n ^form -- ] -- )
+   {: plan e:n f:^ q :} plan TREE {: state :}
+   f FORM-UNBOUND @ if plan s" 0" SQL+ exit then
+   f FORM-TEXT @ 0<> if plan e f q execute exit then
+   f FORM-TEST @ if plan PLAN-OUT @ 5 +INT exit then
+   f FORM-CHOSEN @ {: k:n :}
+   k 0<> if plan state e k ARGUMENT@ f k ARG-FORM q RECURSE exit then
+   plan e f EXISTS-SIZED? if plan e f [: q RECURSE ;] GREATEST-BY+ exit then
+   state e NODE-K N-CALL = if
+      state e INTEGER-CAST? if
+         false state state e 0 ARGUMENT@ [: EXISTS-LEAF ;] WALK if
+            plan state e 0 ARGUMENT@ f 0 ARG-FORM q RECURSE exit
+         then
+      then
+   then
+   plan e f WORK-VALUE {: b:^ m0:n m1:n :}
+   plan s" coalesce(octet_length(" SQL+ plan b STR-VALUE+
+   plan s" ),0)" SQL+ plan m0 m1 DROP-FORMS ;
+
 \ The size of native text e, at least the bytes of every text its build
 \ makes; LCASE's and UCASE's is cut so no depth overflows a bigint.
 : MAX-BYTES+ ( ^plan n ^form [ ^plan n ^form -- ] -- )
    {: plan e:n f:^ q :} plan TREE {: state :}
    plan e f MOST-BYTES {: most:n :}
    most plan PLAN-SHARE @ <= if plan PLAN-OUT @ most +INT exit then
+   f FORM-CHOSEN @ {: k:n :}
+   k 0<> f FORM-TEXT @ 0 > and if
+      false state e [: EXISTS-LEAF ;] WALK if
+         plan state e k ARGUMENT@ f k ARG-FORM q recurse exit
+      then
+   then
+   plan e f EXISTS-SIZED? if
+      plan e f [: [: HELD-BYTES+ ;] RECURSE ;] GREATEST-BY+ exit
+   then
+   plan e f EXISTS-STR? if
+      plan state e 0 ARGUMENT@ f 0 ARG-FORM
+      [: [: HELD-BYTES+ ;] RECURSE ;] STR-BYTES+ exit
+   then
    f HOLDS-BUILT? if
       state e OP-COALESCE OP? if
          plan s" (0::bigint+" SQL+
@@ -772,6 +841,11 @@ defer +IS-BOUND ( ^plan ^binding -- )
       tested if plan s" coalesce(" SQL+ then
       plan e f [: [: HELD-BYTES+ ;] RECURSE ;] HOLDER-BY+
       tested if plan s" ,0)" SQL+ then exit
+   then
+   state e NODE-K N-CALL = state e OP-SUBSTR OP? and f FORM-TEXT @ 0 > and if
+      false state state e 0 ARGUMENT@ [: EXISTS-LEAF ;] WALK if
+         plan state e 0 ARGUMENT@ f 0 ARG-FORM q recurse exit
+      then
    then
    f LEAF? if plan e f q execute exit then
    state e OP-CONCAT OP? if
@@ -1500,11 +1574,6 @@ defer +IS-BOUND ( ^plan ^binding -- )
    ;MATCH {: k:n :}
    k 0< k 2147483647 > or if -1 else k then ;
 
-: INTEGER-CAST? ( ^syntax n -- bool )
-   {: state e:n :}
-   state e TEXT$ s" http://www.w3.org/2001/XMLSchema#integer" STR:=
-   state e CALL-COUNT 1 = and ;
-
 \ A form of shape x that reads no spread, in the work arena.
 : BLANK-FORM ( ^plan n -- ^form )
    {: plan x:n :}
@@ -1720,7 +1789,7 @@ defer +IS-BOUND ( ^plan ^binding -- )
 
 : CHOICE-FORM ( ^plan n ^form -- )
    {: plan e:n f:^ :}
-   plan TREE e VOLATILE? f FORM-SPREAD @ -2 = or if exit then
+   plan TREE e VOLATILE? if exit then
    plan e f SPREAD-TESTED? if exit then
    plan PLAN-STORE @ STORE-SHAPES @ VEC:COUNT {: count:n :}
    plan WORK-AL count [type] n VEC:NEW {: parts:^ :}
@@ -1736,6 +1805,7 @@ defer +IS-BOUND ( ^plan ^binding -- )
          parts i VEC:AT @ dup 0< if drop else f FORM-SHAPE ! then
       loop exit
    then
+   f FORM-SPREAD @ -2 = if exit then
    plan WORK-AL 0 [type] n VEC:NEW {: rs:^ :}
    count 0 ?do
       parts i VEC:AT @ {: x:n :}
@@ -1744,8 +1814,8 @@ defer +IS-BOUND ( ^plan ^binding -- )
    term if GENERIC rs VEC:PUSH ! then
    rs f FORM-ROOTS ! ;
 
-\ Whether e, which holds no EXISTS, can raise nothing and runs no
-\ subquery: every error but a built text's and a REGEX's is NULL.
+\ Whether e can raise nothing and runs no subquery in a size: an error but
+\ a built text's or a REGEX's is NULL, and no size runs an EXISTS e calls.
 : QUIET? ( ^plan n -- bool )
    {: plan top:n :} plan TREE {: state :}
    top begin dup 0<> while
@@ -1756,6 +1826,7 @@ defer +IS-BOUND ( ^plan ^binding -- )
          b BINDING-SHAPE @ KNOWN = b STORED? or exit
       then
       state e CONSTANT? if true exit then
+      state e NODE-K N-CALL = if state e EXISTS-CALL? if true exit then then
       state e BUILT? state e OP-REGEX OP? or if false exit then
       state e NODE-PARTS {: one:n two:n three:n next:n :}
       plan one RECURSE 0= if false exit then
