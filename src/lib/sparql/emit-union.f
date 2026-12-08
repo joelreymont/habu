@@ -13,6 +13,10 @@
 \ index per source, then a LATERAL VALUES row per source of its own
 \ conditions and its columns. A column the run meets the query by is
 \ written once, outside the rows, so a join on it keeps its index probe.
+\ Sources of one `rows` F under other `where` or `scope` tests share that
+\ FROM text too. One joins a run of another table only where it writes the
+\ subqueries the run shares and no other: a shared one PostgreSQL runs once
+\ and may skip the run by; one in the rows it plans per row and OR arm.
 \ Branches meet alike where each variable another item of the group or of a
 \ group enclosing it binds, the sub-SELECT around them projects, or a walk
 \ starts at where its steps' union column for it is native, is bound in all
@@ -731,7 +735,7 @@ private
    loop list ;
 
 \ Whether two consecutive description sources of the item's live choices
-\ give one `from`, so a run of its branches may fuse.
+\ give one `rows` F or one `from`, so a run of its branches may fuse.
 : FUSES? ( ^plan ^item -- bool )
    {: plan it:^ :}
    it ITEM-CHOICES @ {: cs:^ :}
@@ -740,7 +744,9 @@ private
       c CHOICE-ALIVE @ if
          plan c ORIGIN {: prev:^ o:^ :}
          prev NULL-PTR <> prev o <> and if
-            prev ORIGIN-FROM @ o ORIGIN-FROM @ ONE-SQL?
+            prev ORIGIN-ROWS @ {: f:str :}
+            f STR:LEN 0<> f o ORIGIN-ROWS @ STR:= and
+            prev ORIGIN-FROM @ o ORIGIN-FROM @ ONE-SQL? or
             if true unloop exit then
          then o
       then
@@ -764,12 +770,12 @@ private
       [: k swap q execute false ;] ONCE drop stop
    repeat drop ;
 
-\ Pass 1's open run of branches of one FROM text and table: its first
-\ branch's table, and its FROM and what all since share, in its region.
+\ Pass 1's open run of branches of one FROM text: its table, and its FROM
+\ and what all since share, in its region.
 STRUCTURE fusing DERIVE addr
    FIELD region ^region  \ NULL-PTR while no run is open
    FIELD from ^rel
-   FIELD table str
+   FIELD table str  \ its branches' table, empty once two differ
    FIELD common ^VEC:vector<^condition>
    FIELD needs ^VEC:vector<^col>  \ written ones
    FIELD most n  \ CLAUSE-WRITES of its branch with the most
@@ -942,15 +948,44 @@ STRUCTURE from-run DERIVE addr
       p FUSING-LEAST @ common <> r FROM-RUN-OWN !
    then rg END-REGION NULL-PTR p FUSING-REGION ! ;
 
-\ Pass 1 at branch b, record k: narrows p's run where b has its FROM and
-\ table and meets its shared variables alike, else ends it at k, opens at b.
+\ How many conditions of the clause hold a subquery.
+: CLAUSE-SELECTS ( ^clause -- n )
+   {: w:^ :}
+   0 w CLAUSE-CONDITIONS @ VEC:COUNT 1+ 1 ?do
+      w i CONDITION-OF CONDITION-SQL @ SELECTS? if 1+ then
+   loop ;
+
+\ Whether the clause writes the subqueries p's branches share and no other.
+: SHARES-SELECTS? ( ^plan ^fusing ^clause -- bool )
+   {: plan p:^ w:^ :}
+   p FUSING-COMMON @ {: cs:^ :}
+   0 cs VEC:COUNT 0 ?do
+      cs i VEC:AT @ {: e:^ :}
+      e CONDITION-SQL @ SELECTS? if
+         plan w e CONDITION-SQL @ e CONDITION-DIGEST @ WRITES? 0=
+         if drop false unloop exit then 1+
+      then
+   loop w CLAUSE-SELECTS = ;
+
+\ Whether branch b reads the FROM of p's run, meets its shared variables alike
+\ and, unless same (of its table), writes its shared subqueries and no other.
+: JOINS-RUN? ( ^plan ^fusing ^relation bool -- bool )
+   {: plan p:^ b:^ same:bool :}
+   plan PLAN-CURSORS @ p FUSING-FROM @ b RELATION-FROM @ REL=
+   0= if false exit then
+   same 0= if
+      plan p b RELATION-WHERE @ SHARES-SELECTS? 0= if false exit then
+   then plan p FUSING-SHARED @ p FUSING-MEET @ b RELATION-BINDINGS @ ALIKE? ;
+
+\ Pass 1 at branch b, record k: narrows p's run where b JOINS-RUN?, else
+\ ends it at k and opens one at b.
 : PROBE-BRANCH ( ^plan ^fusing ^VEC:vector<from-run> n ^relation -- )
    {: plan p:^ runs:^ k:n b:^ :}
    p FUSING-REGION @ NULL-PTR <> if
-      plan PLAN-CURSORS @ p FUSING-FROM @ b RELATION-FROM @ REL=
-      p FUSING-TABLE @ b RELATION-TABLE @ STR:= and if
-         plan p FUSING-SHARED @ p FUSING-MEET @ b RELATION-BINDINGS @ ALIKE?
-         if plan p b NARROW-COMMON exit then
+      p FUSING-TABLE @ b RELATION-TABLE @ STR:= {: same:bool :}
+      plan p b same JOINS-RUN? if
+         same 0= if s" " p FUSING-TABLE ! then
+         plan p b NARROW-COMMON exit
       then
    then plan p k runs CLOSE-RUN plan p b OPEN-RUN ;
 

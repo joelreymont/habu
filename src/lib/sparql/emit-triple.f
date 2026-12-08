@@ -995,7 +995,7 @@ STRUCTURE reader DERIVE addr
    plan sl SLOT-KIND drop SHAPE@ SHAPE-IN @ {: f:str :}
    src SOURCE-ORIGIN @ {: o:^ :}
    plan NEW-SQL {: v:^ :}
-   v s" EXISTS (SELECT FROM " +SQL plan v o +ROWS-F
+   v +SELECTS v s" EXISTS (SELECT FROM " +SQL plan v o +ROWS-F
    v s"  AS x WHERE x." +SQL v o ORIGIN-WHERE @ +TEXT
    v s"  AND x." +SQL v o ORIGIN-SCOPE @ +TEXT v s"  AND " +SQL
    plan v sl s" x" NULL-PTR +SLOT-SQL v s"  = " +SQL
@@ -1081,7 +1081,7 @@ STRUCTURE reader DERIVE addr
       v s"  IN (" +SQL v plan sl list f TAKEN-SQL +REL v s" )" +SQL exit
    then
    plan d SET-CTE {: c:^ :}
-   v s"  = ANY(ARRAY(SELECT " +SQL
+   v +SELECTS v s"  = ANY(ARRAY(SELECT " +SQL
    f STR:LEN 0<> if v f +OPEN-CALL then
    v plan sl SLOT-KIND drop SHAPE@ SHAPE-IN @ +OPEN-CALL
    v c CTE-NAME @ +SQL v s" .column1)" +SQL

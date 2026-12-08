@@ -31,7 +31,9 @@
 \ index probe or a hash. The CTE's rows carry each pending FILTER that may apply
 \ early.
 \ An arm joins the CTE to the branches of one FROM item that meet alike each
-\ variable they share with it, at least one not to a constant. One branch is
+\ variable they share with it, at least one not to a constant; those of two
+\ tables only where the subqueries all of each table's write are the same, so
+\ that each stays in the arm's WHERE, run once. One branch is
 \ `SELECT c.*, <columns> FROM <CTE> AS c CROSS JOIN <FROM> WHERE <its WHERE and
 \ meet>`; several are `... CROSS JOIN LATERAL (VALUES (<ok>, <columns>), ...) AS
 \ x(ok, ...) WHERE <meet> AND <shared> AND x.ok`, a row per branch: shared the
@@ -347,29 +349,79 @@ private
       BINDING-SHAPE @ KNOWN <> if true unloop exit then
    loop false ;
 
-\ The first group leader before branch k that reads k's FROM item and table
-\ and is k's ONE-MEET?, else k.
+\ The first group leader before branch k that reads k's FROM item, passes
+\ test and is k's ONE-MEET?, else k.
 : LEADER ( ^plan ^VEC:vector<relation> ^VEC:vector<n>
-      ^VEC:vector<binding> n -- n )
-   {: plan bs:^ lead:^ shared:^ k:n :}
+      ^VEC:vector<binding> n [ n -- bool ] -- n )
+   {: plan bs:^ lead:^ shared:^ k:n test :}
    plan PLAN-CURSORS @ {: cs:^ :}
    bs k VEC:AT {: b:^ :}
    k 0 ?do
       bs i VEC:AT {: a:^ :}
       lead i VEC:AT @ i = if
-         cs a RELATION-FROM @ b RELATION-FROM @ REL=
-         a RELATION-TABLE @ b RELATION-TABLE @ STR:= and
-         if plan shared a b ONE-MEET? if i unloop exit then then
+         cs a RELATION-FROM @ b RELATION-FROM @ REL= if
+            i test execute if
+               plan shared a b ONE-MEET? if i unloop exit then
+            then
+         then
       then
    loop k ;
 
-\ The leader of each branch's group, in the work arena.
+\ Whether each branch of the group branch k leads writes the condition.
+: GROUP-WRITES? ( ^plan ^VEC:vector<relation> ^VEC:vector<n> n ^condition
+      -- bool )
+   {: plan bs:^ lead:^ k:n e:^ :}
+   lead VEC:COUNT k ?do
+      lead i VEC:AT @ k = if
+         plan bs i VEC:AT RELATION-WHERE @
+         e CONDITION-SQL @ e CONDITION-DIGEST @ WRITES?
+         0= if false unloop exit then
+      then
+   loop true ;
+
+\ Whether group k writes in each branch every subquery group j does.
+: HAS-SELECTS? ( ^plan ^VEC:vector<relation> ^VEC:vector<n> n n -- bool )
+   {: plan bs:^ lead:^ k:n j:n :}
+   bs j VEC:AT RELATION-WHERE @ {: w:^ :}
+   w CLAUSE-CONDITIONS @ VEC:COUNT 1+ 1 ?do
+      w i CONDITION-OF {: e:^ :}
+      e CONDITION-SQL @ SELECTS? if
+         plan bs lead j e GROUP-WRITES? if
+            plan bs lead k e GROUP-WRITES? 0= if false unloop exit then
+         then
+      then
+   loop true ;
+
+\ Whether groups k and j each write in each branch the same subqueries.
+: SAME-SELECTS? ( ^plan ^VEC:vector<relation> ^VEC:vector<n> n n -- bool )
+   {: plan bs:^ lead:^ k:n j:n :}
+   plan bs lead k j HAS-SELECTS? plan bs lead j k HAS-SELECTS? and ;
+
+\ Puts the branches of the group branch k leads in the group j leads.
+: REGROUP ( ^VEC:vector<n> n n -- )
+   {: lead:^ k:n j:n :}
+   lead VEC:COUNT k ?do
+      lead i VEC:AT @ k = if j lead i VEC:AT ! then
+   loop ;
+
+\ The leader of each branch's group, in the work arena: the groups of one
+\ table first, then those of two that write the same subqueries as one.
 : LEADERS ( ^plan ^VEC:vector<relation> ^VEC:vector<binding>
       -- ^VEC:vector<n> )
    {: plan bs:^ shared:^ :}
    plan WORK-AL bs VEC:COUNT [type] n VEC:NEW {: lead:^ :}
    bs VEC:COUNT 0 ?do
-      plan bs lead shared i LEADER lead i VEC:AT !
+      bs i VEC:AT RELATION-TABLE @ {: t:str :}
+      plan bs lead shared i [: bs swap VEC:AT RELATION-TABLE @ t STR:= ;]
+      LEADER lead i VEC:AT !
+   loop
+   bs VEC:COUNT 0 ?do
+      lead i VEC:AT @ i = if
+         i {: k:n :}
+         plan bs lead shared k
+         [: >r plan bs lead k r> SAME-SELECTS? ;]
+         LEADER {: j:n :} j k <> if lead k j REGROUP then
+      then
    loop lead ;
 
 \ How many branches the group branch k leads holds.

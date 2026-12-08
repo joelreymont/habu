@@ -58,22 +58,22 @@ STRUCTURE need DERIVE addr
    FIELD cte ^cte
    FIELD next nullable<need>
 ;STRUCTURE
-\ A rel's open text lies in a chunk of its texts, none when empty. TAIL
-\ makes its tail for a piece, copies, a need or a view, so a leaf, open
-\ text alone, has none.
+\ A rel's open text lies in a chunk of its texts, none when empty; it has a
+\ tail only for a piece, copies, a need, a view or a +SELECTS mark.
 STRUCTURE rel DERIVE addr
    FIELD open str
    FIELD texts ^texts
    FIELD tail nullable<tail>
 ;STRUCTURE
-\ A rel's pieces, its copies, its needs, newest first, and its digest,
-\ which is 0 until taken.
+\ A rel's pieces, its copies, its needs, newest first, its digest, which is 0
+\ until taken, and whether +SELECTS marked it or a rel appended to it.
 STRUCTURE tail DERIVE addr
    FIELD first nullable<piece>
    FIELD last nullable<piece>
    FIELD copies n
    FIELD needs nullable<need>
    FIELD digest n
+   FIELD selects bool
 ;STRUCTURE
 \ A texts' chunk is size bytes from base, used of them written.
 STRUCTURE texts DERIVE addr
@@ -234,6 +234,15 @@ STRUCTURE ctes DERIVE addr
          some OF {: d:^ :} r d NEED-CTE @ +CTE-NEED d NEED-NEXT @ ENDOF
       ;MATCH
    again ;
+
+\ Marks the rel's text as holding a subquery a source read's test runs.
+: +SELECTS ( ^rel -- ) {: r:^ :} true r TAIL TAIL-SELECTS ! ;
+
+: SELECTS? ( ^rel -- bool )
+   REL-TAIL @ MATCH nullable
+      none OF false ENDOF
+      some OF TAIL-SELECTS @ ENDOF
+   ;MATCH ;
 
 : OPEN$ ( ^rel -- str ) REL-OPEN @ ;
 
@@ -429,6 +438,7 @@ STRUCTURE ctes DERIVE addr
 \ open text alone and r's is empty or ends at the used end, else linked.
 : +REL ( ^rel ^rel -- )
    {: r:^ c:^ :}
+   c SELECTS? if r +SELECTS then
    r c LASTS? 0= if r c COPY-IN exit then
    c PIECES? 0= c SHORT? and
    r OPEN? 0= r REL-TEXTS @ TEXTS-LAST @ r NULLABLE:SOME = or and
@@ -481,6 +491,7 @@ STRUCTURE ctes DERIVE addr
 \ LASTS?, else copied in.
 : +VIEW ( ^rel ^rel -- )
    {: r:^ c:^ :}
+   c SELECTS? if r +SELECTS then
    r c LASTS? 0= if r c COPY-IN exit then
    c NULLABLE:NONE END-OPEN
    r c c REL-FIRST@ c REL-LAST@ c REL-COPIES@ c REL-NEEDS@ +SPAN ;

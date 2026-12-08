@@ -180,6 +180,13 @@ STRUCTURE texts DERIVE addr
    s" select jsonb_set(s,'{sources}',((s->'sources')-6)||jsonb_build_array(b||jsonb_build_object('rows',jsonb_build_object('from',f,'where','ok','scope','scope'),'p',jsonb_build_object('term',jsonb_build_object('type','uri','value','urn:test:91'))),b||jsonb_build_object('rows',jsonb_build_object('from',f,'where','ok2'),'p',jsonb_build_object('term',jsonb_build_object('type','uri','value','urn:test:90')))))::text from sparql_test.store($1::bigint) s, lateral (select (s#>'{sources,6}')-'from' as b, '(SELECT *, true AS ok, true AS scope, true AS ok2 FROM sparql_test.fact UNION ALL VALUES (99,72,720,40,NULL::bigint,12,true,false,true))'::text as f) x"
    s" 1048576" a KEYED-STORE ;
 
+\ The store's text, its fact source last of `rows` F, c ok, p t:91, then one
+\ of F, c ok2, p t:90; F's rows are 97's, of ok, 98's, of ok2, and 99's.
+: TWO-WHERES-STORE ( ^ARENA:arena -- ^texts )
+   {: a:^ :}
+   s" select jsonb_set(s,'{sources}',((s->'sources')-6)||jsonb_build_array(b||jsonb_build_object('rows',jsonb_build_object('from',f,'where','ok'),'p',jsonb_build_object('term',jsonb_build_object('type','uri','value','urn:test:91'))),b||jsonb_build_object('rows',jsonb_build_object('from',f,'where','ok2'),'p',jsonb_build_object('term',jsonb_build_object('type','uri','value','urn:test:90')))))::text from sparql_test.store($1::bigint) s, lateral (select (s#>'{sources,6}')-'from' as b, '(SELECT *, true AS ok, true AS ok2 FROM sparql_test.fact WHERE false UNION ALL VALUES (97,72,720,40,NULL::bigint,12,true,false),(98,72,720,40,NULL::bigint,12,false,true),(99,72,720,40,NULL::bigint,12,false,false))'::text as f) x"
+   s" 1048576" a KEYED-STORE ;
+
 \ The store's description of its rdfs:label and fact sources alone, each
 \ giving `rows` with `scope`, F holding also a row outside it of no subject a
 \ row in it holds: a label 'Ghost' of 97, and a fact 47 t:70 97 in it.
@@ -699,6 +706,13 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
 
 : SCOPE-TWO-IN ( str str n str ^ARENA:arena -- )
    {: a:^ :} a SCOPE-TWO-STORE a TIMES-ON ;
+
+: TWO-WHERES-IN ( str str n str ^ARENA:arena -- )
+   {: a:^ :} a TWO-WHERES-STORE a TIMES-ON ;
+
+\ On TWO-WHERES-STORE the query answers the expected document and its
+\ statement names t n times.
+: TWO-WHERES ( str str n str -- ) [: TWO-WHERES-IN ;] ARENA:WITH ;
 
 \ On SCOPE-TWO-STORE the query answers the expected document and its
 \ statement names t n times.
@@ -1366,15 +1380,23 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" {'head':{'vars':['s','p']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:40'},'p':{'type':'uri','value':'urn:test:70'}}]}}"
    SCOPED-EACH ;
 
-\ Sources of one `rows` F whose c differ read F apart, each its own FROM
-\ item.
+\ Sources of one `rows` F whose c differ read F once, but apart where only
+\ one tests the constant subject's EXISTS.
 : SCOPE-TWO-C ( -- )
    s" SELECT ?p ?o WHERE { t:99 ?p ?o }" s" FROM t1 AS u" 2
    s" {'head':{'vars':['p','o']},'results':{'bindings':[{'p':{'type':'uri','value':'urn:test:90'},'o':{'type':'uri','value':'urn:test:40'}}]}}"
    SCOPE-TWO
-   s" SELECT ?s ?p ?o WHERE { ?s ?p ?o FILTER (?s = t:99) }" s" FROM t1 AS u" 2
+   s" SELECT ?s ?p ?o WHERE { ?s ?p ?o FILTER (?s = t:99) }" s" FROM t1 AS u" 1
    s" {'head':{'vars':['s','p','o']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:99'},'p':{'type':'uri','value':'urn:test:90'},'o':{'type':'uri','value':'urn:test:40'}}]}}"
    SCOPE-TWO ;
+
+\ A fused read of F answers of each source the rows its own c admits, and
+\ none of a row neither admits.
+: TWO-WHERES-C ( -- )
+   s" SELECT ?s ?p ?o WHERE { ?s ?p ?o FILTER(?s IN (t:97, t:98, t:99)) }"
+   s" FROM t1 AS u" 1
+   s" {'head':{'vars':['s','p','o']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:97'},'p':{'type':'uri','value':'urn:test:91'},'o':{'type':'uri','value':'urn:test:40'}},{'s':{'type':'uri','value':'urn:test:98'},'p':{'type':'uri','value':'urn:test:90'},'o':{'type':'uri','value':'urn:test:40'}}]}}"
+   TWO-WHERES ;
 
 : ROWS-ARM-IN ( ^ARENA:arena -- )
    {: a:^ :}
@@ -6813,7 +6835,8 @@ TYPED-VARIABLE DRAWS PROP:config
    SPELLINGS SLOTS SHAPES NESTED-PARTS ALL-SOURCES CONSTANT-OBJECT KEY-SETS
    STRING-KEYS FIXED-KEYS UNMATCHED-KEYS PLAIN-CONDITIONS KEY-GROUPS TWO-LOOKUPS
    MISSING-ROWS ONE-ROW-VALUES EMPTY-ROW-VALUES
-   SCOPE-READS SCOPE-TWO-C ROWS-ARM ARM-NO-OK SCOPE-ARMS SCOPE-JOINS SCOPE-TERMS
+   SCOPE-READS SCOPE-TWO-C TWO-WHERES-C ROWS-ARM ARM-NO-OK SCOPE-ARMS SCOPE-JOINS
+   SCOPE-TERMS
    ROWS-READS CALL-STRINGS DOLLAR-CALLS ROWS-KEYED ROW-JOINS SCOPED-COUNT ONE-EXISTS TYPED-COLUMNS DRIVEN JOINS
    NULL-TESTS PRESENT-TESTS SHARED-ROWS MET-AGAIN MET-REREAD COPIED-ONCE SUBJECT-ROWS FILTERS FILTER-EQUALITIES DECIDED-EQUALS DECIDED-INS
    DECIDED-SAMETERMS DECIDED-KINDS DECIDED-STRS DECIDED-STARTS DECIDED-ENDS

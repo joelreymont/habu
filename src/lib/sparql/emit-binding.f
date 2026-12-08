@@ -768,7 +768,7 @@ private
 \ c the slot's col of key k, c2 its `lookup`'s on, F2 its item or head name.
 : +LOOKUP-SQL ( ^plan ^rel ^key str -- )
    {: plan v:^ k:^ alias:str :}
-   v s" (SELECT a." +SQL v k KEY-SLOT-COL @ +SQL
+   v +SELECTS v s" (SELECT a." +SQL v k KEY-SLOT-COL @ +SQL
    v s"  FROM " +SQL k KEY-LOOKUP-HEAD @ {: h:n :}
    h 0< if v k KEY-FROM @ +TEXT else plan v h +HEAD then
    v s"  AS a WHERE a." +SQL v k KEY-ON @ +SQL

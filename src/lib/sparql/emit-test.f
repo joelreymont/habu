@@ -1808,7 +1808,7 @@ private
    127 s" 2 own rows" two q sql [: HEAVY-ONE-SUBJECT ;] HEAVY-FAMILY
    23 s" 2 own rows values unions" two q sql [: HEAVY-VALUES-UNIONS ;]
    HEAVY-FAMILY
-   17 s" around values" two q sql [: HEAVY-AROUND-VALUES ;] HEAVY-FAMILY
+   16 s" around values" two q sql [: HEAVY-AROUND-VALUES ;] HEAVY-FAMILY
    1617 s" empty branches" two q sql [: HEAVY-EMPTY-BRANCHES ;] HEAVY-FAMILY
    46 s" listed" store q sql [: HEAVY-LISTED ;] HEAVY-FAMILY
    20 s" nested" store q sql [: HEAVY-NESTED ;] HEAVY-FAMILY
@@ -3571,6 +3571,52 @@ private
    s\" \"rows\": {\"from\": \"t.facts_rows\", \"where\": \"ok\"}, \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:seed\""
    s\" \"from\": \"t.other\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:seed\""
    out PAIR-REPLACE out VEC:BYTES ;
+
+\ A source on t.other, then three of `rows` F t.r: one under the first tests,
+\ one of urn:a under the given tests and one of urn:b under c2.
+: WHERES-STORE ( str str ^ALLOC:allocator -- str )
+   {: first:str tests:str al:^ :}
+   al 0 [type] u8 VEC:NEW {: d:^ :}
+   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}}, \"sources\": [{\"from\": \"t.other\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:seed\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}, {\"rows\": {\"from\": \"t.r\", " d VEC:APPEND
+   first d VEC:APPEND
+   s\" }, \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"col\": \"p\", \"shape\": \"id\"}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}, {\"rows\": {\"from\": \"t.r\", " d VEC:APPEND
+   tests d VEC:APPEND
+   s\" }, \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:a\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}, {\"rows\": {\"from\": \"t.r\", \"where\": \"c2\"}, \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:b\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}]}" d VEC:APPEND
+   d VEC:BYTES ;
+
+\ Sources of one `rows` F under other tests are one read of F, but share one
+\ only where all or none of them write the constant subject's EXISTS.
+: TEST-WHERES-FUSED ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   s\" \"where\": \"c1\", \"scope\": \"d1\"" s\" \"where\": \"c3\""
+   al WHERES-STORE {: apart:str :}
+   s" sources of one rows FROM under three wheres are one read" T-LABEL
+   s" SELECT * WHERE { ?s ?p ?o }" apart al PAIR-SQL {: all:str :}
+   all s" FROM t.r AS u" STR:COUNT-SUB 1 T=
+   s" sources of one rows FROM under three wheres are one arm" T-LABEL
+   s" SELECT * WHERE { ?z <urn:seed> ?s . ?s ?p ?o }" apart al PAIR-SQL
+   s"  CROSS JOIN t.r AS u" STR:COUNT-SUB 1 T=
+   s\" \"where\": \"c1\", \"scope\": \"d1\"" dup al WHERES-STORE {: pair:str :}
+   s" an EXISTS two sources of three share is written once" T-LABEL
+   s" SELECT ?p ?o WHERE { <urn:x> ?p ?o }" pair al PAIR-SQL {: one:str :}
+   one s" EXISTS (SELECT FROM t.r AS x" STR:COUNT-SUB 1 T=
+   one s" FROM t.r AS u" STR:COUNT-SUB 2 T=
+   s" an EXISTS two arms of three share is written once" T-LABEL
+   s" SELECT * WHERE { ?o <urn:seed> ?z OPTIONAL { <urn:x> ?p ?o } }"
+   pair al PAIR-SQL {: arms:str :}
+   arms s" EXISTS (SELECT FROM t.r AS x" STR:COUNT-SUB 1 T=
+   arms s"  CROSS JOIN t.r AS u" STR:COUNT-SUB 2 T=
+   s\" \"where\": \"c2\"" s\" \"where\": \"c1\", \"scope\": \"d1\""
+   al WHERES-STORE {: late:str :}
+   s" an EXISTS a source after one without it brings is written once" T-LABEL
+   s" SELECT ?p ?o WHERE { <urn:x> ?p ?o }" late al PAIR-SQL {: own:str :}
+   own s" EXISTS (SELECT FROM t.r AS x" STR:COUNT-SUB 1 T=
+   own s" FROM t.r AS u" STR:COUNT-SUB 3 T=
+   s" an EXISTS an arm after one without it brings is written once" T-LABEL
+   s" SELECT * WHERE { ?o <urn:seed> ?z OPTIONAL { <urn:x> ?p ?o } }"
+   late al PAIR-SQL {: brings:str :}
+   brings s" EXISTS (SELECT FROM t.r AS x" STR:COUNT-SUB 1 T=
+   brings s"  CROSS JOIN t.r AS u" STR:COUNT-SUB 2 T= ;
 
 \ Sources of one rows FROM, each testing its own object column, are one read;
 \ a variable they all read at one column and the query joins is outside VALUES.
@@ -7888,6 +7934,7 @@ private
    [: TEST-GRAPH-ROWS ;] ARENA:WITH [: TEST-SCAN-READS ;] ARENA:WITH
    [: TEST-CONSTANT-PROBE ;] ARENA:WITH
    [: TEST-UNSHARED ;] ARENA:WITH [: TEST-ROWS-FUSED ;] ARENA:WITH
+   [: TEST-WHERES-FUSED ;] ARENA:WITH
    [: TEST-MERGED ;] ARENA:WITH [: TEST-ROWS ;] ARENA:WITH
    [: TEST-UNION-SEEDS ;] ARENA:WITH
    [: TEST-ROW-JOIN ;] ARENA:WITH [: TEST-HELD-KNOWN ;] ARENA:WITH
