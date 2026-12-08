@@ -9,17 +9,23 @@
 \ taken: while a nested region that ends is open, no vector or texts made in
 \ an outer one takes bytes or grows. A nested region never ended lasts as
 \ long as the one it is in.
-\ The allocator bumps in the block being filled: a request of CHUNK-BYTES
-\ or more takes a block of its own; a smaller one that lacks room makes a
-\ new block of CHUNK-BYTES the block being filled. A block is the least
-\ spare whose payload holds the size asked for and is at most twice it,
-\ else one the backing allocator makes with that payload or, above
-\ CHUNK-BYTES and once a spare of that class is too small, the least power
-\ of two holding it and its record, so growing requests reuse one block
-\ per class. A resize stays in place when it shrinks, or when the record is
-\ the newest in the block being filled and the new size, below CHUNK-BYTES,
-\ fits there; else it allocates and copies, and a record of CHUNK-BYTES or
-\ more puts its block, zeroed, on the spare list. Free does nothing.
+\ The allocator bumps in the block being filled. A region's first block
+\ has a payload of FIRST-PAYLOAD, so a region holding a few hundred bytes,
+\ as each of a nest of regions open together does, takes no CHUNK-BYTES
+\ block. A request of CHUNK-BYTES or more takes a block of its own; a
+\ smaller one that lacks room makes a new block of CHUNK-BYTES the block
+\ being filled, whatever the last one's size: a region holding a few KiB
+\ takes two blocks, and the blocks it spares fit the statement's lasting
+\ texts.
+\ A block is the least spare whose payload holds the size asked for and
+\ is at most twice it, else one the backing allocator makes with that
+\ payload or, above CHUNK-BYTES and once a spare of that class is too
+\ small, the least power of two holding it and its record, so growing
+\ requests reuse one block per class. A resize stays in place when it
+\ shrinks, or when the record is the newest in the block being filled and
+\ the new size, below CHUNK-BYTES, fits there; else it allocates and
+\ copies, and a record of CHUNK-BYTES or more puts its block, zeroed, on
+\ the spare list. Free does nothing.
 \ END-REGION zeroes what the stack took since the region began, puts the
 \ blocks it added on the spare list and leaves the stack where it stood:
 \ nothing the region held is read again.
@@ -65,6 +71,10 @@ STRUCTURE region DERIVE addr
 
 CAST: >BLOCK ( ^u8 -- ^block )
 CAST: >STACK ( ^u8 -- ^stack )
+
+\ The payload of a region's first block: its stack and region records and
+\ what a call's region holds, a transient texts' first chunk among it.
+512 constant FIRST-PAYLOAD
 
 \ n rounded up to whole cells.
 : CELL-EXTENT ( n -- n ) 1 cells 1- + 1 cells negate and ;
@@ -235,7 +245,7 @@ CAST: >STACK ( ^u8 -- ^stack )
 
 : NEW-REGION ( ^ALLOC:allocator ^^block -- ^region )
    {: al:^ cell:^ :}
-   al cell CHUNK-BYTES TAKE-BLOCK {: b:^ :}
+   al cell FIRST-PAYLOAD TAKE-BLOCK {: b:^ :}
    b PAYLOAD >STACK {: sk:^ :}
    sk al cell INIT-STACK NULL-PTR b BLOCK-NEXT !
    b sk STACK-BLOCKS ! b sk STACK-FILL !

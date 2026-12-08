@@ -645,15 +645,14 @@ STRUCTURE plan DERIVE addr
    \ The merged bindings of maybe binding pairs; a frame's close drops those
    \ made in it, since a cut rel's address may be reused.
    FIELD merges ^VEC:vector<merged>
-   \ The statement's texts, or while a union's branches build in a region,
-   \ that region's transient texts.
+   \ The statement's texts, or while a union's branches or an argument
+   \ written apart build in a region, that region's transient texts.
    FIELD texts ^texts
    \ The texts of a column's rels and a new relation's FROM: the statement's,
    \ the innermost frame's framed, or while a walk relabels, scratch texts.
    FIELD leaves ^texts
-   \ The plan's allocator: the syntax's arena's; the statement's lasting one
-   \ under IN-STATEMENT; or while a union's branches, a nested group, an
-   \ EXISTS or a walk are built in a region, that region's.
+   \ The plan's allocator: the syntax's arena's, the statement's lasting one
+   \ under IN-STATEMENT, or while a build runs in a region, that region's.
    FIELD al ^ALLOC:allocator
    FIELD statement ^texts  \ the lasting texts
    \ The blocks ended regions and outgrown records give back, which every

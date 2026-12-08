@@ -5152,6 +5152,51 @@ HEAVY-SLICE-READ
    s" coalesce substrs" store q sql [: s" COALESCE" HEAVY-SUBSTRS ;]
    HEAVY-FAMILY ;
 
+\ arg reads ?x, a text column.
+: HEAVY-CONCAT-OF ( ^VEC:vector<u8> n str -- ) {: q:^ k:n arg:str :}
+   s" SELECT (CONCAT(" q VEC:APPEND
+   k 1+ 0 ?do i 0<> if s" ," q VEC:APPEND then arg q VEC:APPEND loop
+   s" ) AS ?z) WHERE { ?s <urn:n> ?x }" q VEC:APPEND ;
+
+: TEST-CONCAT-ARGS ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   TYPED-STORE s" {}" arena SCOPED-READ {: store:^ :}
+   al 0 [type] u8 VEC:NEW {: q:^ :}
+   al 0 [type] u8 VEC:NEW {: sql:^ :}
+   s" concat coalesces" store q sql [: s" COALESCE(?x)" HEAVY-CONCAT-OF ;]
+   HEAVY-FAMILY
+   s" concat strs of str" store q sql [: s" STR(STR(?x))" HEAVY-CONCAT-OF ;]
+   HEAVY-FAMILY ;
+
+\ STR of an EXISTS is written apart while the EXISTS's group builds in a
+\ region of its own: the EXISTS's text comes out whole.
+: TEST-APART-EXISTS ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   s" STR of an EXISTS written apart keeps the EXISTS" T-LABEL
+   s" SELECT ?s WHERE { ?s <urn:un> ?o FILTER(?o = STR(EXISTS { ?s <urn:un> ?w })) }"
+   CHOICE-STORE al PAIR-SQL
+   s" SELECT $1||coalesce(string_agg(r.b,','),'')||']}}' FROM (SELECT q.*,sparql.within(48+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1048576) AS n FROM (SELECT (jsonb_build_object($2,t.term(t3.v0)))::text AS b FROM (SELECT t1.s AS v0 FROM t.u AS t1 WHERE (t1.o = ((t.flag_term(EXISTS (SELECT 1 FROM t.u AS t2 WHERE t2.s = t1.s)))->>'value')) AND t1.s IS NOT NULL) AS t3 OFFSET 0) AS q) AS r WHERE r.n IS NOT NULL"
+   T$=
+   s" a COALESCE of STR of an EXISTS keeps the EXISTS" T-LABEL
+   s\" SELECT ?s WHERE { ?s <urn:un> ?o FILTER(CONTAINS(COALESCE(STR(EXISTS { ?s <urn:un> ?w }), ?o), \"b\")) }"
+   CHOICE-STORE al PAIR-SQL
+   s" SELECT $2||coalesce(string_agg(r.b,','),'')||']}}' FROM (SELECT q.*,sparql.within(48+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1048576) AS n FROM (SELECT (jsonb_build_object($3,t.term(t3.v0)))::text AS b FROM (SELECT t1.s AS v0 FROM t.u AS t1 WHERE sparql.contains(coalesce(t.txt_term(((t.flag_term(EXISTS (SELECT 1 FROM t.u AS t2 WHERE t2.s = t1.s)))->>'value')),t.txt_term(t1.o)),$1) AND t1.s IS NOT NULL) AS t3 OFFSET 0) AS q) AS r WHERE r.n IS NOT NULL"
+   T$= ;
+
+\ k STR calls, each inside the one before, of ?x, a text column: each call
+\ is written in a region of its own while the ones around it are open.
+: HEAVY-STR-NEST ( ^VEC:vector<u8> n -- ) {: q:^ k:n :}
+   s" SELECT (" q VEC:APPEND  q s" STR(" k HEAVY-REPEAT
+   s" ?x" q VEC:APPEND  q s" )" k HEAVY-REPEAT
+   s"  AS ?z) WHERE { ?s <urn:n> ?x }" q VEC:APPEND ;
+
+: TEST-STR-NEST ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   TYPED-STORE s" {}" arena SCOPED-READ {: store:^ :}
+   al 0 [type] u8 VEC:NEW {: q:^ :}
+   al 0 [type] u8 VEC:NEW {: sql:^ :}
+   s" str nest" store q sql [: HEAVY-STR-NEST ;] HEAVY-FAMILY ;
+
 \ ?y, a number, leaves no call native text, so each is the generic call.
 : HEAVY-GENERIC-NEST ( ^VEC:vector<u8> n -- ) {: q:^ k:n :}
    s" SELECT ?z WHERE { ?s <urn:w> ?y . ?s <urn:n> ?x BIND(" q VEC:APPEND
@@ -6893,7 +6938,9 @@ HEAVY-SLICE-READ
    [: TEST-WIDE-CONSTANT ;] ARENA:WITH
    [: TEST-COMPARE-NEST ;] ARENA:WITH
    [: TEST-TEXT-NATIVE ;] ARENA:WITH [: TEST-TEXT-NEST ;] ARENA:WITH
-   [: TEST-SUBSTRS ;] ARENA:WITH
+   [: TEST-SUBSTRS ;] ARENA:WITH [: TEST-CONCAT-ARGS ;] ARENA:WITH
+   [: TEST-APART-EXISTS ;] ARENA:WITH
+   [: TEST-STR-NEST ;] ARENA:WITH
    [: TEST-GENERIC-NEST ;] ARENA:WITH [: TEST-NATIVE-NEST ;] ARENA:WITH
    [: TEST-EVALUATED ;] ARENA:WITH [: TEST-VOLATILE-FILTERS ;] ARENA:WITH
    [: TEST-STR-NATIVE ;] ARENA:WITH

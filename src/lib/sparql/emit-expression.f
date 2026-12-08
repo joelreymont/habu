@@ -132,6 +132,7 @@ require src/lib/sparql/emit-alias.f
 require src/lib/sparql/emit-union.f
 require src/lib/sparql/emit-fold.f
 require src/lib/sparql/statement.f
+require src/lib/sparql/region.f
 require src/lib/sparql/write.f
 require src/lib/sparql/syntax.f
 require src/lib/sparql/parse.f
@@ -638,6 +639,19 @@ defer +IS-BOUND ( ^plan ^binding -- )
       i 0<> if plan s" ," SQL+ then plan bs i VEC:AT RECURSE
    loop plan s" )" SQL+ ;
 
+\ q's text is copied to PLAN-OUT before its region ends, so the region has
+\ its own stack: nothing q makes is read once q returns.
+: APART+ ( ^plan [ -- ] -- )
+   {: plan q :}
+   plan PLAN-OUT @ {: out:^ :} plan OWN-REGION {: rg:^ :}
+   rg REGION-ALLOCATOR NEW-TRANSIENT {: ts:^ :} ts NEW-REL {: v:^ :}
+   v plan PLAN-OUT ! plan ts q IN-TEXTS
+   out plan PLAN-OUT ! out v +REL rg END-REGION ;
+
+: STR-OF+ ( ^plan n ^form -- )
+   {: plan e:n f:^ :} plan e f WORK-VALUE {: b:^ m0:n m1:n :}
+   plan b STR-VALUE+ plan m0 m1 DROP-FORMS ;
+
 \ LEAF? text e, each text it builds with a bound of its own, or a choice's
 \ operand, which may be unbound or a literal a settled IF selects.
 : LEAF+ ( ^plan n ^form -- )
@@ -649,8 +663,9 @@ defer +IS-BOUND ( ^plan ^binding -- )
    k N-LITERAL = if plan state e TEXT$ STRING+ exit then
    k N-CALL = if
       state e OP-STR OP? if
-         plan state e 0 ARGUMENT@ f 0 ARG-FORM WORK-VALUE {: b:^ m0:n m1:n :}
-         plan b STR-VALUE+ plan m0 m1 DROP-FORMS exit
+         state e 0 ARGUMENT@ {: a:n :} f 0 ARG-FORM {: fa:^ :}
+         state a NODE-K N-CALL <> if plan a fa STR-OF+ exit then
+         plan [: plan a fa STR-OF+ ;] APART+ exit
       then
    then
    plan e f VALUE-OF+ ;
@@ -2122,6 +2137,12 @@ defer +IS-BOUND ( ^plan ^binding -- )
    state e INTEGER-CAST? if plan e f INTEGER+ exit then
    plan e f TEXT+ ;
 
+\ Whether SELECT-VALUE makes the value of operand e of form f, RESOLVED.
+: SELECTED? ( ^plan n ^form -- bool )
+   {: plan e:n f:^ :} plan TREE {: state :}
+   state e NODE-K N-CALL <> if false exit then
+   state e NODE-OP@ OP-COALESCE OP-IF BETWEEN? f VALUED? and ;
+
 \ Operand e0 of form f0 RESOLVED, and whether b became its value: a variable's,
 \ a constant's or a choice's is a binding before its SQL is written.
 : MADE-VALUE ( ^plan n ^form ^binding -- n ^form bool )
@@ -2129,12 +2150,8 @@ defer +IS-BOUND ( ^plan ^binding -- )
    o NULL-PTR <> if o @ b ! e f true exit then
    plan TREE {: state :}
    state e CONSTANT? if plan e b SET-CONSTANT e f true exit then
-   state e NODE-K N-CALL = if
-      state e NODE-OP@ {: op:n :}
-      op OP-COALESCE OP-IF BETWEEN? f VALUED? and if
-         plan e f b SELECT-VALUE e f true exit
-      then
-   then e f false ;
+   plan e f SELECTED? if plan e f b SELECT-VALUE e f true exit then
+   e f false ;
 
 : COMPUTE-VALUE ( ^plan n ^form ^binding -- )
    {: plan e0:n f0:^ b:^ :} plan e0 f0 b MADE-VALUE {: e:n f:^ made:bool :}
@@ -2143,11 +2160,21 @@ defer +IS-BOUND ( ^plan ^binding -- )
    v plan PLAN-OUT ! plan e f VALUE-SQL+ out plan PLAN-OUT !
    b -1 f FORM-SHAPE @ v s" " SET-BINDING false b BINDING-ALWAYS! ;
 
-: WRITE-VALUE ( ^plan n ^form -- )
+\ Whether MADE-VALUE makes e's value by SELECT-VALUE.
+: CHOICE? ( ^plan n ^form -- bool )
+   {: plan e:n f:^ :} plan plan e f RESOLVED drop SELECTED? ;
+
+: MADE+ ( ^plan n ^form -- )
    {: plan e0:n f0:^ :} plan WORK-BINDING {: b:^ m0:n m1:n :}
    plan e0 f0 b MADE-VALUE {: e:n f:^ made:bool :}
    made if plan PLAN-OUT @ b +BINDING then plan m0 m1 DROP-FORMS
    made 0= if plan e f VALUE-SQL+ then ;
+
+\ What SELECT-VALUE makes for a choice is read only here.
+: WRITE-VALUE ( ^plan n ^form -- )
+   {: plan e:n f:^ :}
+   plan e f CHOICE? 0= if plan e f MADE+ exit then
+   plan [: plan e f MADE+ ;] APART+ ;
 
 : VALUE+ ( ^plan n ^form -- )
    {: plan node:n f:^ :}
