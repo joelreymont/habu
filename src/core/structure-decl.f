@@ -17,6 +17,7 @@ EXPORT TFAM:PF-KIND-MEMO-END
 EXPORT TFAM:PF-KIND-MEMO-START
 EXPORT TFAM:LAY-FIELD
 EXPORT TFAM:RECORD-BYTES
+EXPORT TFAM:TFAM-BARE-MASK
 EXPORT TFAM:TFAM-BYTES!
 EXPORT TFAM:TFAM-FLD-RANGE!
 EXPORT TFAM:TFAM-PK!
@@ -33,7 +34,7 @@ variable SD-CELLS      \ running field cell width (next field's slot)
 variable SD-BYTES      \ running end in bytes of the fields laid
 variable SD-ITEMS   \ MAKE's inputs so far: one per FIELD, one per buffer cell
 variable SEEN-FIELD \ a FIELD has appeared (header clauses must precede fields)
-variable POINTEE    \ resolving the pointee of `^`: the declared family may be named
+variable POINTEE    \ reading a pointee: the declared family or a listed member may be named
 PTR-VARIABLE BASE-A   variable BASE-U   \ a wrap's base token
 PTR-VARIABLE NAME-A   variable NAME-U   \ a wrap's name as written
 
@@ -282,9 +283,8 @@ EXPORT CHECK:WIDTH-IN-FAM
 \ field naming a DEFLINEAR con already relies on.
 \ The kind test falls through to "unknown <noun>" because the one kind it
 \ excludes, TK-EVIDENCE, has no declarer source can write.
-\ The declared family may be named only beneath a `^` (`^node`, `SPAN:span<^node>`);
-\ by value, as in `option<node>`, it is 7109. So may a listed MUTUAL member,
-\ whose ;STRUCTURE has not been read; a closed member is any family.
+\ The declared family and a listed MUTUAL member may be named only as a pointee,
+\ `^node` or `nullable<node>`, never by value (`option<node>`); a closed member is any family.
 : FIELD-FAM? ( str -- n bool ) {: s:str :}
    TFAM-ACTIVE-PKG$ s TFAM-SIG-RESOLVE {: id:n sr:n :}
    sr SR-AMBIG = IF s DECL-REJECT:TOKEN!  s TDECL-AMBIG throw THEN
@@ -488,6 +488,26 @@ defer SD-PARSE-NODE ( str n n -- n n nominal )
 : SD-APP-MARK ( str n -- ) {: s:str h:n :}
    s STR:DATA h +  s h SD-APP-END h -  >str DECL-REJECT:TOKEN! ;
 
+\ The pointee node read from k to e, rejected at its text when it may hold a
+\ linear value.
+: SD-PTEE ( str n n n -- n ) {: s:str k:n node:n e:n :}
+   node TFCL-NODE? IF s STR:DATA k +  e k -  >str DECL-REJECT:TOKEN! THEN
+   node s" " s" is a pointer to a linear value and cannot own it" SD-TEXT
+   DECL-EVENT:REQUIRE-POINTEE ;
+
+: SD-ARG-PTEE ( str n n n -- n n ) {: text:str i:n fam:n k:n :}
+   -1 POINTEE !
+   text i  fam k TFAM-PK@  SD-PARSE-NODE {: node:n e:n :}
+   0 POINTEE !
+   FIELD-MISS @ IF node e EXIT THEN
+   text  text i SD-SKIP  node e SD-PTEE e ;
+\ Argument k of fam at i; a slot fam's members hold only beneath `^` is read as a
+\ pointee, so `nullable<node>` names node as `^node` does.
+: SD-ARG-NODE ( str n n n -- n n ) {: text:str i:n fam:n k:n :}
+   POINTEE @ 0=  fam TFAM-BARE-MASK 1 k lshift and 0=  and IF
+      text i fam k SD-ARG-PTEE EXIT THEN
+   text i  fam k TFAM-PK@  SD-PARSE-NODE ;
+
 \ Argument k onward of fam's application, the first at i: each is judged against
 \ its slot, then the count of arguments and the index after the closing `>`.
 : SD-APP-ARGS ( str n n n n -- n n ) {: text:str fam:n h:n k:n i:n :}
@@ -496,7 +516,7 @@ defer SD-PARSE-NODE ( str n n -- n n nominal )
       s" " s" has too many arguments"
       s" drop the extra type arguments: give the family as many as its header declares"
       TYPE-DECL:E-TDECL-PAYLOAD SD-REJECT throw THEN
-   text i  fam k TFAM-PK@  SD-PARSE-NODE {: node:n e:n :}
+   text i fam k SD-ARG-NODE {: node:n e:n :}
    text i SD-SKIP {: s:n :}
    text STR:DATA s +  e s -  >str fam k node SD-ARG-KIND
    node SD-ARG+
@@ -676,9 +696,7 @@ SD-LOOSE-INSTALL
    s k ANY-VALUE SD-PARSE-NODE {: node:n e:n :}
    outer POINTEE !
    FIELD-MISS @ IF 0 e EXIT THEN
-   node TFCL-NODE? IF s STR:DATA k +  e k -  >str DECL-REJECT:TOKEN! THEN
-   node s" " s" is a pointer to a linear value and cannot own it" SD-TEXT
-   DECL-EVENT:REQUIRE-POINTEE SCHEMA-PTR e ;
+   s k node e SD-PTEE SCHEMA-PTR e ;
 
 \ The node at i of a field type's text: a type parameter, a con, a family
 \ application, a pointer argument or a quotation, with the index after it.

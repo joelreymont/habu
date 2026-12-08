@@ -10,6 +10,7 @@ require src/lib/test/eval.f
 require src/lib/test/rejection-text.f
 require src/lib/vector.f
 require src/lib/heap.f
+require src/lib/adt/nullable.f
 require src/lib/string.f
 require src/lib/fs.f
 require src/lib/fs-mutate.f
@@ -790,13 +791,57 @@ public
 ;package
 SDSTARQ:SDSTAR-THIRD 300 T=
 
-\ Its own family as another family's argument is rejected, a span's too,
-\ though a span's base only points at its element.
+\ Its own family may be an argument its family holds only beneath `^`: a span's
+\ element, a nullable's. One held by value is rejected.
+s" STRUCTURE sdsvspan FIELD s SPAN:span<sdsvspan> ;STRUCTURE" TEST-EVAL:RC 0 T=
 DECL-DIAG:PROSE
-s" STRUCTURE sdsvspan FIELD s SPAN:span<sdsvspan> ;STRUCTURE" TEST-EVAL:RC 70 T=
-s\" error[E-BAD-DECLARATION]: bad structure declaration `sdsvspan`\n" DECL-DIAG:HAS? TTRUE
-s" sdsvspan" s" type cannot recursively name its owner" DECL-DIAG:CAUSE? TTRUE
+s" STRUCTURE sdsvopt FIELD next option<sdsvopt> ;STRUCTURE" TEST-EVAL:RC 70 T=
+s\" error[E-BAD-DECLARATION]: bad structure declaration `sdsvopt`\n" DECL-DIAG:HAS? TTRUE
+s" sdsvopt" s" type cannot recursively name its owner" DECL-DIAG:CAUSE? TTRUE
 s\"   = help: name the structure being declared only beneath `^`, as in `FIELD next ^node`\n" DECL-DIAG:HAS? TTRUE
+s" ENUM sdsvlist VARIANT sdsvnil ;VARIANT VARIANT sdsvcons FIELD tail nullable<sdsvlist> ;VARIANT ;ENUM HEAP SDSV-LISTS sdsvlist" TEST-EVAL:RC 0 T=
+s" MUTUAL sdsvma sdsvmb STRUCTURE sdsvma FIELD b nullable<sdsvmb> ;STRUCTURE STRUCTURE sdsvmb FIELD a nullable<sdsvma> ;STRUCTURE ;MUTUAL HEAP SDSV-MAS sdsvma" TEST-EVAL:RC 0 T=
+
+\ A record linked to its own family through nullable: two zero-filled records,
+\ linked and walked.
+STRUCTURE sdnnode DERIVE addr
+   FIELD next nullable<sdnnode>
+   FIELD v n
+;STRUCTURE
+HEAP SDN-NODES sdnnode
+: SDN-SUM ( nullable<sdnnode> -- n )
+   MATCH nullable
+      none OF 0 ENDOF
+      some OF {: p:^sdnnode :} p SDNNODE:NEXT @ RECURSE 10 * p SDNNODE:V @ + ENDOF
+   ;MATCH ;
+: SDN-LIST ( -- n )
+   SDN-NODES-NEW {: a:^sdnnode :}  SDN-NODES-NEW {: b:^sdnnode :}
+   1 a SDNNODE:V !  2 b SDNNODE:V !
+   b NULLABLE:SOME a SDNNODE:NEXT !
+   a NULLABLE:SOME SDN-SUM ;
+SDN-LIST 21 T=
+
+\ A generic family named through a slot its family holds only beneath `^`: the
+\ width and storage walks never measure that slot, so they end.
+STRUCTURE sdgnode<a> DERIVE addr
+   FIELD next nullable<sdgnode<a>>
+   FIELD v a
+;STRUCTURE
+HEAP SDG-NODES sdgnode<n>
+: SDG-SUM ( nullable<sdgnode<n>> -- n )
+   MATCH nullable
+      none OF 0 ENDOF
+      some OF {: p:^sdgnode<n> :} p SDGNODE:NEXT @ RECURSE 10 * p SDGNODE:V @ + ENDOF
+   ;MATCH ;
+: SDG-LIST ( -- n )
+   SDG-NODES-NEW {: a:^sdgnode<n> :}  SDG-NODES-NEW {: b:^sdgnode<n> :}
+   3 a SDGNODE:V !  4 b SDGNODE:V !
+   b NULLABLE:SOME a SDGNODE:NEXT !
+   a NULLABLE:SOME SDG-SUM ;
+SDG-LIST 43 T=
+s" STRUCTURE sdgspan<a> FIELD s SPAN:span<sdgspan<a>> FIELD v a ;STRUCTURE" TEST-EVAL:RC 0 T=
+s" ENUM sdglist<a> VARIANT sdgnil ;VARIANT VARIANT sdgcons FIELD hd a FIELD tl nullable<sdglist<a>> ;VARIANT ;ENUM HEAP SDG-LISTS sdglist<n>" TEST-EVAL:RC 0 T=
+s" MUTUAL sdgma<x> sdgmb<x> STRUCTURE sdgma<x> FIELD b nullable<sdgmb<x>> FIELD v x ;STRUCTURE STRUCTURE sdgmb<x> FIELD a nullable<sdgma<x>> FIELD w x ;STRUCTURE ;MUTUAL HEAP SDG-MAS sdgma<n>" TEST-EVAL:RC 0 T=
 
 \ A family argument may be a pointer to the declared family; a span of pointers stored in
 \ the field comes back.
@@ -847,6 +892,10 @@ DECL-DIAG:PROSE
 s" STRUCTURE sdslnode2 FIELD t SDSELF:tok FIELD next ^sdslnode2 ;STRUCTURE" TEST-EVAL:RC 70 T=
 s\" error[E-BAD-DECLARATION]: bad structure declaration `sdslnode2`\n" DECL-DIAG:HAS? TTRUE
 s" sdslnode2" s" type is a pointer to a linear value and cannot own it" DECL-DIAG:CAUSE? TTRUE
+DECL-DIAG:PROSE
+s" STRUCTURE sdslnul FIELD t SDSELF:tok FIELD next nullable<sdslnul> ;STRUCTURE" TEST-EVAL:RC 70 T=
+s\" error[E-BAD-DECLARATION]: bad structure declaration `sdslnul`\n" DECL-DIAG:HAS? TTRUE
+s" sdslnul" s" type is a pointer to a linear value and cannot own it" DECL-DIAG:CAUSE? TTRUE
 
 \ hostile declarations: a field spelled like a fragment of the message is
 \ reported as the token it is, and exactly one rejection is emitted.
@@ -1207,6 +1256,11 @@ s" sdlbox" s" type is a pointer to a linear value and cannot own it" DECL-DIAG:C
 DECL-DIAG:PROSE
 s" STRUCTURE sdlptrcon FIELD p ^SDLIN:tok ;STRUCTURE" TEST-EVAL:RC 70 T=
 s\" error[E-BAD-DECLARATION]: bad structure declaration `sdlptrcon`\n" DECL-DIAG:HAS? TTRUE
+s" SDLIN:tok" s" type is a pointer to a linear value and cannot own it" DECL-DIAG:CAUSE? TTRUE
+\ an argument its family holds only beneath `^` is a pointee too.
+DECL-DIAG:PROSE
+s" STRUCTURE sdlnulcon FIELD p nullable<SDLIN:tok> ;STRUCTURE" TEST-EVAL:RC 70 T=
+s\" error[E-BAD-DECLARATION]: bad structure declaration `sdlnulcon`\n" DECL-DIAG:HAS? TTRUE
 s" SDLIN:tok" s" type is a pointer to a linear value and cannot own it" DECL-DIAG:CAUSE? TTRUE
 
 \ depth: a second pointer does not launder past the rule. The inner recursion

@@ -1661,16 +1661,20 @@ variable TFW-CAP   TFW-INIT TFW-CAP !   \ cells TFW-P holds
    w idx cells TFW-P @ + ! ;
 
 defer TFW-FAM ( n n n -- n )   \ ( fam base top -- width ) forward ref for a nested application
+defer TFAM-WIDTH-SLOT-FWD ( n n -- bool )   \ ( fam slot -- reads? ) forward ref for a nested application
 
 : TFW-NODE ( n n n -- n ) {: node:n base:n top:n :}   \ width of one schema node under the frame [base, top)
    node SCHEMA-PARAM? IF base node SCHEMA-A@ + TFW@ EXIT THEN
    node SCHEMA-APP? IF
+      node SCHEMA-A@ {: g:n :}
       node SCHEMA-B@ {: start:n :}
       node SCHEMA-C@ {: cnt:n :}
       cnt 0 ?do                                  \ an argument's own frames live above top+cnt
-         start i + SCHEMA-ROOT@ base top cnt + RECURSE  top i + TFW!
+         g i TFAM-WIDTH-SLOT-FWD IF
+            start i + SCHEMA-ROOT@ base top cnt + RECURSE
+         ELSE 1 THEN  top i + TFW!
       loop
-      node SCHEMA-A@ top top cnt + TFW-FAM EXIT
+      g top top cnt + TFW-FAM EXIT
    THEN
    1 ;
 
@@ -1770,7 +1774,6 @@ TFW-FAM-INSTALL
 \ decide whether an instance with that slot open has a placeable width (checker.f
 \ LAYOUT-WIDTH-OPEN?). A width site added to TFW-NODE is an occurrence this must
 \ report.
-defer TFAM-WIDTH-SLOT-FWD ( n n -- bool )   \ ( fam slot -- reads? ) forward ref for a nested application
 : SCH-ROOT-WIDTH-SLOT? ( n n -- bool ) {: node:n slot:n :}
    node SCHEMA-PARAM? IF node SCHEMA-A@ slot = EXIT THEN
    node SCHEMA-APP? IF
@@ -1846,8 +1849,8 @@ defer TFAM-HOLD-MASK-FWD ( n n -- n )   \ ( fam hold -- mask ) forward ref for a
    hold  want TFM-NEG = IF PAIRS-FLIPPED ELSE PAIRS-FORWARD THEN  and 0 <> ;
 
 
-\ The walk ends: a family names itself only beneath a pointer, where the hold is 0
-\ and no nested mask is asked.
+\ The walk ends: a family names itself only beneath `^` or in a slot its family's
+\ STORE mask holds; there the hold is 0 and no nested mask is asked.
 : SCH-HOLD-MASK ( n n n -- n )   \ node, its hold, the hold sought -> slots whose parameter node is held so
    {: node:n hold:n want:n :}
    node SCHEMA-PARAM? IF hold want HOLD-IS? IF 1 node SCHEMA-A@ lshift ELSE 0 THEN EXIT THEN
@@ -1873,26 +1876,34 @@ defer TFAM-HOLD-MASK-FWD ( n n -- n )   \ ( fam hold -- mask ) forward ref for a
    0 ;
 
 
-: FIELDS-HOLD-MASK ( n n -- n )   \ family, hold -> the declared fields' slots held so
-   {: fam:n want:n :}
+: FIELDS-ROOTS-OR ( n [ n -- n ] -- n ) {: fam:n q :}
    0  fam TFAM-FLD-COUNT@ 0 ?do
-      fam TFAM-FLD-START@ i + PF-SCH@ SCHEMA-ROOT@ PAIRS-FORWARD want SCH-HOLD-MASK or
+      fam TFAM-FLD-START@ i + PF-SCH@ SCHEMA-ROOT@ q execute or
    loop ;
 
 
-: SUMV-HOLD-MASK ( n n -- n )
-   {: vid:n want:n :}
-   0  vid SUMV-PAY-N 0 ?do vid i SUMV-PAY-ROOT SCHEMA-ROOT@ PAIRS-FORWARD want SCH-HOLD-MASK or loop ;
+: SUMV-ROOTS-OR ( n [ n -- n ] -- n ) {: vid:n q :}
+   0  vid SUMV-PAY-N 0 ?do
+      vid i SUMV-PAY-ROOT SCHEMA-ROOT@ q execute or
+   loop ;
+
+
+\ q of each schema root a family's fields or variant payloads hold, ORed;
+\ all for an opaque family or one not a structure, enum or sum.
+: TFAM-ROOTS-OR ( n n [ n -- n ] -- n ) {: fam:n all:n q :}
+   fam TFAM-OPAQUE? IF all EXIT THEN
+   fam TFAM-PRODUCT?  fam SUM-NAMED-PAYLOAD?  or IF
+      fam q FIELDS-ROOTS-OR EXIT THEN
+   fam TFAM-SUM? fam TFAM-ENUM? or 0= IF all EXIT THEN
+   0  fam TFAM-VAR-COUNT@ 0 ?do
+      fam TFAM-VAR-START@ i + q SUMV-ROOTS-OR or
+   loop ;
 
 
 : TFAM-HOLD-WALK ( n n -- n )
    {: fam:n want:n :}
    want TFM-STORE = IF STORE-ALL ELSE 0 THEN {: all:n :}
-   fam TFAM-OPAQUE? IF all EXIT THEN
-   fam TFAM-PRODUCT? IF fam want FIELDS-HOLD-MASK EXIT THEN
-   fam TFAM-SUM? fam TFAM-ENUM? or 0= IF all EXIT THEN
-   fam SUM-NAMED-PAYLOAD? IF fam want FIELDS-HOLD-MASK EXIT THEN
-   0  fam TFAM-VAR-COUNT@ 0 ?do fam TFAM-VAR-START@ i + want SUMV-HOLD-MASK or loop ;
+   fam all [: PAIRS-FORWARD want SCH-HOLD-MASK ;] TFAM-ROOTS-OR ;
 
 
 : TFAM-TYPE-SLOT? ( n n -- bool )   \ a PK-TYPE slot no value fills: it names the type of storage its family addresses
@@ -2559,10 +2570,10 @@ TFAM-ADDR-FIND-INSTALL
 package TFAM
 private
 
-\ Conservative schema linearity for declaration and cast fences. Exact value
-\ counts below instantiate fields, including repeated parameter occurrences.
-\ Pointer and quotation nodes are non-owning boundaries.
+\ Conservative linearity for declaration and cast fences; exact counts instantiate fields.
+\ A pointer, a quotation and an argument its family holds only beneath `^` own nothing.
 defer TFCL-NODE-XT ( n -- bool )
+defer TFAM-BARE-MASK-FWD ( n -- n )   \ ( fam -- mask ) forward ref
 
 : TFAM-CONCRETE-LINEAR-WALK? ( n -- bool ) {: fam:n :}
    fam TFAM-SUM? fam TFAM-ENUM? or {: sum:bool :}
@@ -2598,8 +2609,11 @@ defer TFCL-NODE-XT ( n -- bool )
       node SCHEMA-A@ C2-MUT-FAM @ = IF RES-TRUE EXIT THEN
       node SCHEMA-A@ C2-RECORDS-FAM @ = IF RES-TRUE EXIT THEN
       node SCHEMA-A@ C2-READ-FAM @ = IF RES-FALSE EXIT THEN
+      node SCHEMA-C@ 0= IF 0 ELSE node SCHEMA-A@ TFAM-BARE-MASK-FWD THEN {: bare:n :}
       0 BEGIN dup node SCHEMA-C@ < WHILE
-         node SCHEMA-B@ over + SCHEMA-ROOT@ RECURSE IF drop RES-TRUE EXIT THEN
+         1 over lshift bare and 0<> IF
+            node SCHEMA-B@ over + SCHEMA-ROOT@ RECURSE IF drop RES-TRUE EXIT THEN
+         THEN
          1 +
       REPEAT drop
       node SCHEMA-A@ TFAM-CONCRETE-LINEAR? EXIT
@@ -2757,17 +2771,24 @@ variable TFS-CAP   TFW-INIT TFS-CAP !   \ frame entries TFS-P holds
 
 defer TFS-FAM ( n n n -- n n )   \ ( fam base top -- size align ) forward ref for a nested application
 
+\ A slot the width never reads gets a placeholder: TFS-FAM reads a slot's storage
+\ only where TFW-FAM reads its width.
 : TFS-NODE ( n n n -- n n ) {: node:n base:n top:n :}   \ storage of one schema node under the frame [base, top)
    node SCHEMA-PARAM? IF base node SCHEMA-A@ + TFS@ EXIT THEN
    node SCHEMA-CON? IF node SCHEMA-A@ MK-CON T-STORE EXIT THEN
    node SCHEMA-APP? IF
+      node SCHEMA-A@ {: g:n :}
       node SCHEMA-B@ {: start:n :}
       node SCHEMA-C@ {: cnt:n :}
       cnt 0 ?do
-         start i + SCHEMA-ROOT@ base top cnt + TFW-NODE  top i + TFW!
-         start i + SCHEMA-ROOT@ base top cnt + RECURSE  top i + TFS!
+         g i TFAM-WIDTH-SLOT-FWD IF
+            start i + SCHEMA-ROOT@ base top cnt + TFW-NODE  top i + TFW!
+            start i + SCHEMA-ROOT@ base top cnt + RECURSE  top i + TFS!
+         ELSE
+            1 top i + TFW!  CELL CELL top i + TFS!
+         THEN
       loop
-      node SCHEMA-A@ top top cnt + TFS-FAM EXIT
+      g top top cnt + TFS-FAM EXIT
    THEN
    CELL CELL ;
 
@@ -4756,6 +4777,29 @@ EXPORT CHECK:OK
       loop EXIT
    THEN
    0 ;
+
+
+\ The parameters NODE names outside every `^`, one bit each; a slot its family
+\ holds only beneath `^` counts as beneath one, and a quotation holds all it names.
+: SCH-BARE-MASK ( n -- n ) {: node:n :}
+   node SCHEMA-PARAM? IF 1 node SCHEMA-A@ lshift EXIT THEN
+   node SCHEMA-QUOT? IF node SCH-PARAM-MASK EXIT THEN
+   node SCHEMA-APP? 0= IF 0 EXIT THEN
+   node SCHEMA-C@ 0= IF 0 EXIT THEN
+   node SCHEMA-A@ TFAM-BARE-MASK-FWD {: bare:n :}
+   0  node SCHEMA-C@ 0 ?do
+      1 i lshift bare and 0<> IF
+         node SCHEMA-B@ i + SCHEMA-ROOT@ RECURSE or
+      THEN
+   loop ;
+
+\ The slots whose argument a family's members hold outside every `^`, or
+\ never name: a phantom argument counts as held by value.
+: TFAM-BARE-MASK ( n -- n ) {: fam:n :}
+   fam STORE-ALL [: SCH-BARE-MASK ;] TFAM-ROOTS-OR
+   fam STORE-ALL [: SCH-PARAM-MASK ;] TFAM-ROOTS-OR invert or ;
+: TFAM-BARE-MASK-INSTALL ( -- ) [: TFAM-BARE-MASK ;] is TFAM-BARE-MASK-FWD ;
+TFAM-BARE-MASK-INSTALL
 
 
 \ Binds each parameter schema NODE names to its closed part of T, through pointers and same-family

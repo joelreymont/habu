@@ -7,6 +7,7 @@
 package TYPE-DECL
 private
 package DECL-EVENT
+EXPORT TFAM:TFAM-BARE-MASK
 EXPORT SCHEMA-REG:SCH-QUOT-ROWS
 EXPORT SCHEMA-REG:SCHEMA-B@
 EXPORT SCHEMA-REG:SCHEMA-C@
@@ -194,15 +195,21 @@ public
    THEN
    node ;
 
-\ REQUIRE-POINTEE on each pointee in a field type; again at close, as a pointee
-\ naming the declared family was judged fieldless.
+\ REQUIRE-POINTEE on each pointee, a slot held only beneath `^` included; again
+\ at close, as a pointee naming the declared family was judged fieldless.
 : REQUIRE-POINTEES ( n str -- )
    {: node:n why:str :}
    node SCHEMA-PTR? IF
       node SCHEMA-A@ why REQUIRE-POINTEE why RECURSE EXIT THEN
    node SCHEMA-APP? IF
+      node SCHEMA-C@ 0= IF EXIT THEN
+      node SCHEMA-A@ TFAM-BARE-MASK {: bare:n :}
       node SCHEMA-B@ {: start:n :}
-      node SCHEMA-C@ 0 ?do start i + SCHEMA-ROOT@ why RECURSE loop EXIT
+      node SCHEMA-C@ 0 ?do
+         start i + SCHEMA-ROOT@
+         1 i lshift bare and 0= IF why REQUIRE-POINTEE THEN
+         why RECURSE
+      loop EXIT
    THEN
    node SCHEMA-QUOT? IF
       SCH-QUOT-ROWS 0 ?do

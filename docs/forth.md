@@ -661,21 +661,23 @@ multi-cell type rationale is `docs/design.md` "Types".
   payload naming the family being declared (inline, through `^` or
   bare) is `E-TDECL-RECURSIVE` under every accepted policy, and a payload naming a family not yet declared is
   `E-TDECL-PAYLOAD`, which also keeps a `SUMTYPE` out of mutual recursion.
-- A `STRUCTURE` field or `ENUM` payload may name its own family only inside a
-  `^` pointee, as a linked record does:
-  `STRUCTURE node FIELD id n FIELD next ^node ;STRUCTURE`.
-  Named by value or as another family's argument (`FIELD o option<node>`, and
-  `FIELD s SPAN:span<node>` though a span only points at its element), it is
-  `E-TDECL-PAYLOAD` (7109), and so is a pointer to its own family when that
-  family holds a linear value, as any pointer to a linear value is.
+- A `STRUCTURE` field or `ENUM` payload may name its own family only as a
+  pointee: inside `^`, as a linked record does
+  (`STRUCTURE node FIELD id n FIELD next ^node ;STRUCTURE`), or as the argument
+  of a family that holds it only beneath `^` (`FIELD next nullable<node>`,
+  `FIELD s SPAN:span<node>`). Named by value or as an argument a family holds
+  by value (`FIELD o option<node>`), it is `E-TDECL-PAYLOAD` (7109), and so is
+  such a pointee when the family holds a linear value, as any pointer to a
+  linear value is.
 - `MUTUAL a b … ;MUTUAL` declares structures that point at each other: it
   lists the families, each `name` or `name<params>`, then holds one ordinary
   `STRUCTURE … ;STRUCTURE` per listed family, in any order, as one
   declaration, so every family and generated word appears at `;MUTUAL` or
   none does:
   `MUTUAL node link STRUCTURE node FIELD id n FIELD first ^link ;STRUCTURE STRUCTURE link FIELD owner ^node FIELD next ^link ;STRUCTURE ;MUTUAL`.
-  A member whose `;STRUCTURE` has not been read is named only beneath `^`; by
-  value it is `E-TDECL-PAYLOAD` (7109). A closed member is an ordinary family.
+  A member whose `;STRUCTURE` has not been read is named only as a pointee
+  (`^link`, `nullable<link>`); by value it is `E-TDECL-PAYLOAD` (7109). A
+  closed member is an ordinary family.
   A pointer to a member that holds a linear value is rejected at its field
   when that member is closed and at `;MUTUAL` otherwise. A fault found as
   `;MUTUAL` makes a member's words, such as a generated word already defined
