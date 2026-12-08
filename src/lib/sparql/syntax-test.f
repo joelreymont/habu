@@ -2706,7 +2706,7 @@ PROGRESS
 : INTERNS-FILL ( ^ARENA:arena -- bool )
    {: arena :}
    arena ARENA:ALLOCATOR [type] interns ALLOC:NEW {: table:^ :}
-   table arena INTERNS-INIT
+   table arena 16 INTERNS-INIT
    true 301 1 ?do
       table i KEY-HASH i +INTERN
       i 1+ 1 ?do table i FOUND? and loop

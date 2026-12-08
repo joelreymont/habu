@@ -21,17 +21,17 @@
 \ a line break in a one-quote string and a prefixed name whose prefix ends
 \ in `.`; an unclosed string, at its line's first `}`, `)` or `]` after its
 \ quote or at its end.
-\ An interns table holds node indexes by key with linear probing: 16 slots
-\ at its first entry, at most half full, the entry past half doubling it in
-\ place. Both vectors grow by VEC:RESIZE, the new half empty; then each entry
-\ of the old half not yet placed, in slot order, is taken out and inserted
-\ under the doubled mask. Its probe passes slots holding placed entries,
-\ every new-half one being placed, and stops at an empty slot, where it goes,
-\ or at an entry not yet placed, whose slot it takes and which is inserted
-\ next. So no entry is overwritten, a placed one never moves and every probe
-\ path holds only placed entries: the table is the one inserting the entries
-\ in the order placed makes, a cluster that wraps past the old or the new
-\ end included.
+\ An interns table holds node indexes by key with linear probing: the
+\ interns' first slot count at its first entry, at most half full, the entry
+\ past half doubling it in place. Both vectors grow by VEC:RESIZE, the new
+\ half empty; then each entry of the old half not yet placed, in slot order,
+\ is taken out and inserted under the doubled mask. Its probe passes slots
+\ holding placed entries, every new-half one being placed, and stops at an
+\ empty slot, where it goes, or at an entry not yet placed, whose slot it
+\ takes and which is inserted next. So no entry is overwritten, a placed one
+\ never moves and every probe path holds only placed entries: the table is
+\ the one inserting the entries in the order placed makes, a cluster that
+\ wraps past the old or the new end included.
 
 require src/lib/arena.f
 require src/lib/vector.f
@@ -232,6 +232,7 @@ STRUCTURE intern-table DERIVE addr
 \ Node indexes by key, in one table grown as the header says.
 STRUCTURE interns DERIVE addr
    FIELD table ^intern-table  \ NULL-PTR until the first entry
+   FIELD slots n  \ the first table's slot count
    FIELD k0 n
    FIELD k1 n
    FIELD arena ^ARENA:arena
@@ -753,16 +754,17 @@ STRUCTURE syntax DERIVE addr
    loop
    al done ALLOC:FREE ;
 
-\ The interns' table, made with 16 slots when it has none. Its vectors start
-\ empty, so growth leaves no elements behind in their headers' blocks.
+\ The interns' table, made at its first slot count when it has none. Its
+\ vectors start empty, so growth leaves no elements in their headers' blocks.
 : TABLE-OF ( ^interns -- ^intern-table )
    {: interns:^ :}
    interns INTERNS-TABLE @ {: had:^ :}
    had NULL-PTR <> if had exit then
    interns INTERNS-ARENA @ ARENA:ALLOCATOR {: al:^ :}
+   interns INTERNS-SLOTS @ {: slots:n :}
    al [type] intern-table ALLOC:NEW {: t:^ :}
-   al 0 [type] u32 VEC:NEW dup 16 VEC:RESIZE t INTERN-TABLE-INDEXES !
-   al 0 [type] n VEC:NEW dup 16 VEC:RESIZE t INTERN-TABLE-HASHES !
+   al 0 [type] u32 VEC:NEW dup slots VEC:RESIZE t INTERN-TABLE-INDEXES !
+   al 0 [type] n VEC:NEW dup slots VEC:RESIZE t INTERN-TABLE-HASHES !
    t interns INTERNS-TABLE ! t ;
 
 \ Adds node index n under the hash.
@@ -783,10 +785,12 @@ STRUCTURE syntax DERIVE addr
    table INTERNS-SIP {: sip :}
    sip table INTERNS-KEY SIPHASH:INIT sip ;
 
-\ Empty interns whose table the arena holds.
-: INTERNS-INIT ( ^interns ^ARENA:arena -- )
-   {: interns:^ arena :}
+\ Empty interns whose table the arena holds, made with the slot count, a
+\ power of two, at its first entry.
+: INTERNS-INIT ( ^interns ^ARENA:arena n -- )
+   {: interns:^ arena slots:n :}
    NULL-PTR interns INTERNS-TABLE !
+   slots interns INTERNS-SLOTS !
    arena interns INTERNS-ARENA !
    MAP:HASH-KEY interns INTERNS-K1 !  interns INTERNS-K0 ! ;
 
@@ -837,16 +841,23 @@ STRUCTURE syntax DERIVE addr
    state kind left UNARY-NODE {: index:n :}
    state index right NODE-B! index ;
 
+\ A parse's first intern slot count for a source of n bytes: room for an
+\ entry per 64 bytes before the table doubles.
+: FIRST-SLOTS ( n -- n )
+   31 + 32 / {: least:n :}
+   16 begin dup least < while 2 * repeat ;
+
 : SYNTAX-NEW ( str ^ARENA:arena -- ^syntax )
    {: text:str arena :}
+   text STR:LEN FIRST-SLOTS {: slots:n :}
    arena ARENA:ALLOCATOR [type] syntax ALLOC:NEW
       {: state :}
    arena state SYNTAX-ARENA !
    arena ARENA:NEW-IN state SYNTAX-WORK !
-   state SYNTAX-INTERNS state SYNTAX-WORK @ INTERNS-INIT
+   state SYNTAX-INTERNS state SYNTAX-WORK @ slots INTERNS-INIT
    state SYNTAX-WORK @ ARENA:ALLOCATOR 0 [type] n VEC:NEW
       state SYNTAX-FILTERED !
-   state SYNTAX-NAMES arena INTERNS-INIT
+   state SYNTAX-NAMES arena slots INTERNS-INIT
    arena ARENA:ALLOCATOR KNOWN-IRIS [type] n VEC:NEW state SYNTAX-KNOWN !
    text state SYNTAX-SOURCE !
    text state SYNTAX-ORIGINAL !
