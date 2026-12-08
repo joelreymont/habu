@@ -157,6 +157,8 @@ variable CS-TICK
    s" declare row `R` as the row the body leaves and read it only where the code is 0: after `code 0<> if code throw then`"
    CS-CODE? ;
 
+TYPED-VARIABLE FL bool
+
 \ A zero branch proves only the matching catch completed normally. Equal
 \ numbers, another catch, and a predicate with the same effect cannot stand in
 \ for its code. The reader overwrites its input on both real paths.
@@ -222,6 +224,8 @@ variable CS-TICK
    CS-STALE? CS-CODE-END
    s" P17 ( option<cspt> n -- n ) [: WNUMBER ;] catch {: v code:n :} MATCH option none OF code 0= if v 1+ else 0 then ENDOF some OF drop v 1+ ENDOF ;MATCH" CS-CODE<
    CS-STALE? CS-CODE-END
+   s" Y ( n -- n ) [: drop 8 dup 0 > if 5 throw then ;] catch 0= if FL @ if then else 0 case 0 of 1+ endof nip 7 swap endcase then" CS-CODE<
+   CS-STALE?  CS-CODE-END
    \ An outer proof survives a neutral loop; an inner proof is spent per turn.
    s" P18 ( n -- n ) [: WNUMBER ;] catch {: v code:n :} code 0= if 2 0 do v 1+ drop loop v 1+ else 0 then"
       CHECK-QUIET-CANDIDATE! -1 T=
@@ -513,6 +517,7 @@ STRUCTURE cspt
 : CS-REPL-OPT ( n option<n> -- option<n> ) drop drop 77 OPTION:SOME ;
 : CS-EXP-KEEP ( n bool option<n> -- n bool option<n> ) swap drop 55 swap E-CS-BOOM throw ;
 : CS-OPT-ID ( option<a> -- option<a> ) ;     \ leaves the option's width open
+: CS-OPT-MAYBE ( n option<n> -- n option<n> ) CS-TICK @ 99 = IF E-CS-BOOM throw THEN ;
 
 : CS-SECTION-WIDTHS ( -- )
    s" widths" T-LABEL
@@ -660,6 +665,29 @@ TYPED-VARIABLE CS-XT [ ^u8 -- ^u8 ]
    code3 E-CS-BOOM T=
    r CS-BUF = TTRUE ;
 
+: CS-PICK ( a a -- a ) drop ;
+: CS-EMPTY ( -- ) CS-TICK @ 99 = IF E-CS-BOOM throw THEN ;
+\ A quotation two paths or two arguments pick from leaves intact only the cells
+\ each of them does; one that cannot throw changes none before a throw.
+: CS-SECTION-JOINS ( -- )
+   s" joined callees" T-LABEL
+   s" M1 ( n bool -- n ) if [: dup 99 = if 3 throw then ;] else [: drop 8 dup 0 > if 5 throw then ;] then catch drop 1+" CS-CODE<
+   CS-STALE?  CS-CODE-END
+   \ The arms' order must not change which cells stay intact.
+   s" M2 ( n bool -- n ) if [: drop 8 dup 0 > if 5 throw then ;] else [: dup 99 = if 3 throw then ;] then catch drop 1+" CS-CODE<
+   CS-STALE?  CS-CODE-END
+   s" M3 ( n -- n ) [: dup 99 = if 3 throw then ;] [: drop 8 dup 0 > if 5 throw then ;] swap CS-PICK catch drop 1+" CS-CODE<
+   CS-STALE?  CS-CODE-END
+   \ a layout counts as one term in a declared row and as its fields in a literal's
+   s" M4 ( n option<n> bool -- n ) if ['] CS-OPT-MAYBE else [: CS-OPT-ID swap drop 8 swap 5 0 > if 3 throw then ;] then catch drop drop 1+" CS-CODE<
+   CS-STALE?  CS-CODE-END
+   s" M5 ( n option<n> bool -- n ) if ['] CS-OPT-MAYBE else [: CS-OPT-ID 5 99 = if 3 throw then ;] then catch drop drop 1+"
+      CHECK-QUIET-CANDIDATE! -1 T=
+   s" M6 ( n bool -- n ) if [: drop 8 ;] else [: dup 99 = if 3 throw then ;] then catch drop 1+"
+      CHECK-QUIET-CANDIDATE! -1 T=
+   s" M7 ( n bool -- n ) if ['] CS-EMPTY else [: dup 99 = if 3 throw then ;] then catch drop 1+"
+      CHECK-QUIET-CANDIDATE! -1 T= ;
+
 \ A caught body that reaches the open row below its window leaves it stale<R>,
 \ named by the declared row; a helper returns that row only on the success arm.
 : CS-EXEC ( R [ R -- R ] -- R [ R -- R ] ) dup >r execute r> ;
@@ -762,6 +790,7 @@ TYPED-VARIABLE CS-XT [ ^u8 -- ^u8 ]
    CS-SECTION-RESHAPE
    CS-SECTION-RUNTIME
    CS-SECTION-TICK
+   CS-SECTION-JOINS
    CS-SECTION-OPEN
    CS-SECTION-IMAGE
    T-REPORT ;

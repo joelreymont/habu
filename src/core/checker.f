@@ -1427,8 +1427,8 @@ variable QE-CAP
 \ QXBA: each quotation's block part, a type variable whose NSCOPE cell says whether it
 \ may read locals; bound to a T-SCOPE term, it reads that block's.
 : QXBA ( -- ^n ) QXBA-P @ ;
-\ QXFA: what running each quotation adds to its runner's facts (a literal's body's, `['] W`'s W's,
-\ else its type's), CTL-THROW if it may throw.
+\ QXFA: what running each quotation adds to its runner's facts, CTL-THROW if it may
+\ throw. A join or a call widens a copy; a keep or a back edge, the term itself.
 : QXFA ( -- ^n ) QXFA-P @ ;
 \ QXKA: the window cells, as a throw mask names them, that still hold their inputs when a
 \ literal's body returns, or a ticked word's NORET.PASS leaves in place; a
@@ -1856,6 +1856,15 @@ T-QUOT constant XMASK-MARK
 : QX! ( n n n -- ) {: q:n xd:n xr:n :}
    xd XMASK> 0 = IF 0 ELSE xd THEN q PAY cells QXDA + !
    xr XMASK> 0 = IF 0 ELSE xr THEN q PAY cells QXRA + ! ;
+
+48 constant XMASK-BITS          \ window cells a mask can speak for
+$FFFFFFFFFFFF constant XMASK-ALL         \ every window cell intact
+
+\ A mask built by XMASK-OF carries ones above its base row's width, for cells
+\ that do not exist; a word's record keeps its mask cut to its inputs.
+: XMASK-LOW ( n n -- n ) {: mask:n k:n :}
+   k XMASK-BITS >= IF mask EXIT THEN
+   mask 1 k lshift 1 - and ;
 
 512 constant MAXATOM-INIT
 \ An atom or param term owns its name: MK-ATOM-K and MK-PARAM copy the bytes
@@ -2633,6 +2642,8 @@ PTX-BARRIER-DEFAULT
 : T-BIND-END ( n -- n )
    BEGIN dup PAY TV@ dup T-BOUND-VAR? WHILE nip REPEAT drop ;
 : T-PROV? ( n -- bool ) T-BIND-END PAY TV-PROV? ;
+\ Variable id takes how t's variable was bound.
+: TV-HOW-AS! ( n n -- ) {: id:n t:n :}  t T-BIND-END PAY TV-HOW  id cells TVP + ARENA-CELL! ;
 
 \ Links each var of a chain to its last bound one, which alone holds the type and
 \ the provenance, so a move of it moves them all. Each link changed is trailed.
@@ -4020,7 +4031,9 @@ EXPORT CHECKER-REG:}SCRATCH
 SCRATCH{
 PTR-VARIABLE LIST-P   variable LIST-CAP   variable LIST-N
 PTR-VARIABLE PAIR-P   variable PAIR-CAP   variable PAIR-N   \ one execution's (own, new) pairs
-PTR-VARIABLE TAILS-P  variable TAILS-CAP  variable TAILS-N  \ one walk's (tail or quotation, copy) pairs
+PTR-VARIABLE COPIES-P  variable COPIES-CAP  variable COPIES-N  \ (tail, quotation or var, copy) pairs
+variable COPY-BASE   \ the first of the pairs the walk made
+variable COPY-MODE   \ the quotations RENEW* copies: 0 none, or COPY-ONCE
 }SCRATCH
 EXPORT CHECK:ATOM>K
 EXPORT CHECK:ATOMK
@@ -4029,10 +4042,17 @@ EXPORT CHECK:CTL-THROW
 EXPORT CHECK:E-AK-SAME?
 EXPORT CHECK:E-RES
 EXPORT CHECK:FB-MINT
+EXPORT CHECK:F>BODY
+EXPORT CHECK:F>DOMAIN
+EXPORT CHECK:F>PARENT
+EXPORT CHECK:F>SECOND
+EXPORT CHECK:FRESH
+EXPORT CHECK:MK-FORALL-IN
 EXPORT CHECK:MK-PARAM
 EXPORT CHECK:MK-PTR
 EXPORT CHECK:MK-QUOT
 EXPORT CHECK:MK-STALE
+EXPORT CHECK:MK-VAR
 EXPORT CHECK:P-COPY
 EXPORT CHECK:P-TYPE!
 EXPORT CHECK:P>REST
@@ -4068,7 +4088,11 @@ EXPORT CHECK:STALE-NEW
 EXPORT CHECK:STALE-ROW-CATCH
 EXPORT CHECK:STALE-ROW?
 EXPORT CHECK:STALE>INNER
+EXPORT CHECK:T-BOUND-VAR?
+EXPORT CHECK:T-FORALL
+EXPORT CHECK:TV-HOW-AS!
 EXPORT CHECK:T-RES
+EXPORT CHECK:TVT
 EXPORT CHECK:TAG
 EXPORT CHECK:TWALK-DEEPER
 EXPORT CHECK:TWALK-RESET
@@ -4267,8 +4291,7 @@ EXPORT CHECK:TWALK-SHALLOWER
    ty node P-TYPE!
    node ;
 
-: REQUOT ( n n n n n n -- n ) {: t:n x:n din:n dout:n rin:n rout:n :}
-   din x Q>DIN =  dout x Q>DOUT = and  rin x Q>RIN = and  rout x Q>ROUT = and IF t EXIT THEN
+: QUOT-COPY ( n n n n n -- n ) {: x:n din:n dout:n rin:n rout:n :}
    din dout rin rout MK-QUOT {: copy:n :}
    x Q>BLOCK copy Q-BLOCK!
    copy x Q>XDFIELD x Q>XRFIELD QX!
@@ -4276,24 +4299,31 @@ EXPORT CHECK:TWALK-SHALLOWER
    x Q>FACTS copy Q-FACTS!
    copy ;
 
+: REQUOT ( n n n n n n -- n ) {: t:n x:n din:n dout:n rin:n rout:n :}
+   din x Q>DIN =  dout x Q>DOUT = and  rin x Q>RIN = and  rout x Q>ROUT = and IF t EXIT THEN
+   x din dout rin rout QUOT-COPY ;
 
-: TAIL-MAP ( n -- n ) {: t:n :}   \ t's copy, 0 when it has none
-   0 BEGIN dup TAILS-N @ < WHILE
-      dup 2 * cells TAILS-P @ + @ t = IF 2 * 1+ cells TAILS-P @ + @ EXIT THEN
+
+1 constant COPY-ONCE    \ one copy of each quotation term: an input may be its output
+
+\ t's copy, 0 when it has none.
+: COPY-OF ( n -- n ) {: t:n :}
+   COPY-BASE @ BEGIN dup COPIES-N @ < WHILE
+      dup 2 * cells COPIES-P @ + @ t = IF 2 * 1+ cells COPIES-P @ + @ EXIT THEN
       1 +
    REPEAT drop 0 ;
-: TAIL-MAP+ ( n n -- ) {: old:n new:n :}   \ map old to its copy new
-   TAILS-N @ 1+ TAILS-CAP @ > IF
-      TAILS-CAP @ 2 * 8 max {: nc:n :}
-      TAILS-P @ TAILS-CAP @ 2 * cells nc 2 * cells SR-GROW TAILS-P !
-      nc TAILS-CAP !
+: COPY-OF+ ( n n -- ) {: old:n new:n :}   \ map old to its copy new
+   COPIES-N @ 1+ COPIES-CAP @ > IF
+      COPIES-CAP @ 2 * 8 max {: nc:n :}
+      COPIES-P @ COPIES-CAP @ 2 * cells nc 2 * cells SR-GROW COPIES-P !
+      nc COPIES-CAP !
    THEN
-   old TAILS-N @ 2 * cells TAILS-P @ + !
-   new TAILS-N @ 2 * 1+ cells TAILS-P @ + !
-   TAILS-N @ 1+ TAILS-N ! ;
+   old COPIES-N @ 2 * cells COPIES-P @ + !
+   new COPIES-N @ 2 * 1+ cells COPIES-P @ + !
+   COPIES-N @ 1+ COPIES-N ! ;
 : TAIL-COPY? ( n -- bool ) {: t:n :}   \ whether row t resolves to a copy
-   0 BEGIN dup TAILS-N @ < WHILE
-      dup 2 * 1+ cells TAILS-P @ + @ R-RES t = IF drop RES-TRUE EXIT THEN
+   0 BEGIN dup COPIES-N @ < WHILE
+      dup 2 * 1+ cells COPIES-P @ + @ R-RES t = IF drop RES-TRUE EXIT THEN
       1 +
    REPEAT drop RES-FALSE ;
 
@@ -4308,22 +4338,33 @@ EXPORT CHECK:TWALK-SHALLOWER
    din dout rin rout MK-QUOT {: copy:n :}
    x Q>BLOCK copy Q-BLOCK!
    x Q>FACTS CTL-THROW or copy Q-FACTS!
-   x copy TAIL-MAP+
+   x copy COPY-OF+
    copy ;
 
+\ Copy, under a variable of its own where t was a bound one: QUOT-PAIR reads
+\ each side's role from the variable that provided it.
+: COPY-NAMED ( n n -- n ) {: t:n copy:n :}
+   COPY-MODE @ 0= IF copy EXIT THEN
+   t T-BOUND-VAR? 0= IF copy EXIT THEN
+   FRESH {: id:n :}
+   copy 1+ id cells TVT + !
+   id t TV-HOW-AS!
+   id MK-VAR {: named:n :}
+   t named COPY-OF+
+   named ;
 
-\ Type or row t with each paired identity, each mapped tail and, with unknown, each
-\ THROW-KNOWN? quotation renewed at every depth; a stale row keeps its catch.
+\ Type or row t with each paired identity, each mapped tail, each quotation
+\ COPY-MODE names and, with unknown, each THROW-KNOWN? one renewed at every depth.
 : RENEW* ( n bool -- n ) {: t:n unknown:bool :}
    t R-RES dup TAG S-PUSH = IF
       t swap  dup P>REST unknown RECURSE  over P>TYPE unknown TWALK-DEEPER RECURSE TWALK-SHALLOWER
       REPUSH EXIT
    THEN
-   dup TAIL-MAP dup 0 <> IF nip EXIT THEN drop
+   dup COPY-OF dup 0 <> IF nip EXIT THEN drop
    dup STALE-ROW? IF
       dup STALE>INNER unknown TWALK-DEEPER RECURSE TWALK-SHALLOWER
       over STALE>INNER over = IF 2drop t EXIT THEN
-      over STALE-ROW-CATCH STALE-NEW  tuck TAIL-MAP+ EXIT
+      over STALE-ROW-CATCH STALE-NEW  tuck COPY-OF+ EXIT
    THEN drop
    t T-RES {: x:n :}
    x TAG T-ATOM = IF x NEW dup 0= IF drop t THEN EXIT THEN
@@ -4338,13 +4379,21 @@ EXPORT CHECK:TWALK-SHALLOWER
       in MK-STALE EXIT
    THEN
    x TAG T-QUOT = IF
-      x TAIL-MAP dup 0 <> IF EXIT THEN drop
+      x COPY-OF dup 0 <> IF t swap COPY-NAMED EXIT THEN drop
       x Q>DIN unknown TWALK-DEEPER RECURSE TWALK-SHALLOWER {: din:n :}
       x Q>DOUT unknown TWALK-DEEPER RECURSE TWALK-SHALLOWER {: dout:n :}
       x Q>RIN unknown TWALK-DEEPER RECURSE TWALK-SHALLOWER {: rin:n :}
       x Q>ROUT unknown TWALK-DEEPER RECURSE TWALK-SHALLOWER {: rout:n :}
       unknown x THROW-KNOWN? and IF x din dout rin rout UNKNOWN-COPY EXIT THEN
-      t x din dout rin rout REQUOT EXIT
+      COPY-MODE @ 0= IF t x din dout rin rout REQUOT EXIT THEN
+      x din dout rin rout QUOT-COPY {: copy:n :}
+      x copy COPY-OF+
+      t copy COPY-NAMED EXIT
+   THEN
+   x TAG T-FORALL =  COPY-MODE @ 0 <> and IF
+      x F>BODY unknown TWALK-DEEPER RECURSE TWALK-SHALLOWER {: body:n :}
+      body x F>BODY = IF t EXIT THEN
+      x F>PARENT x F>SECOND x F>DOMAIN body MK-FORALL-IN EXIT
    THEN
    x TAG T-PARAM <> IF t EXIT THEN
    PARAM-SCR-N @ {: base:n :}
@@ -4367,7 +4416,7 @@ EXPORT CHECK:TWALK-SHALLOWER
 : HELD ( n -- n ) {: t:n :}
    LIST-N @ 0= IF 0 EXIT THEN
    TWALK-RESET t HELD* ;
-: UNLIST ( -- ) 0 PAIR-N !  0 TAILS-N ! ;
+: UNLIST ( -- ) 0 PAIR-N !  0 COPIES-N ! ;
 : START ( n -- ) {: q:n :}
    UNLIST
    LIST-N @ 0= IF EXIT THEN
@@ -4376,13 +4425,20 @@ EXPORT CHECK:TWALK-SHALLOWER
    q Q>RIN RES-TRUE OWN*  q Q>ROUT RES-FALSE OWN* ;
 \ RENEW* of t; t itself when nothing is paired or copied.
 : RENEW ( n -- n ) {: t:n :}
-   PAIR-N @ 0=  TAILS-N @ 0= and IF t EXIT THEN
+   PAIR-N @ 0=  COPIES-N @ 0= and  COPY-MODE @ 0= and IF t EXIT THEN
    TWALK-RESET t RES-FALSE RENEW* ;
 \ Rows data and ret with nothing known of a quotation they hold beyond its type.
 : UNKNOWN-THROWS ( n n -- n n ) {: data:n ret:n :}
    UNLIST
    TWALK-RESET data RES-TRUE RENEW*
    TWALK-RESET ret RES-TRUE RENEW* ;
+\ Type or row t with one copy of its own of each quotation term it holds; t
+\ itself when it holds none.
+: QUOTS-OWN ( n -- n ) {: t:n :}
+   PAIR-N @ {: pairs:n :}   COPIES-N @ {: base:n :}
+   0 PAIR-N !  base COPY-BASE !  COPY-ONCE COPY-MODE !
+   TWALK-RESET t RES-FALSE RENEW*
+   0 COPY-MODE !  0 COPY-BASE !  base COPIES-N !  pairs PAIR-N ! ;
 \ List each identity a direct call minted that its rows hold only in quotations
 \ its execution leaves closed.
 : CALLED ( n n n n n -- ) {: mark:n din:n dout:n rin:n rout:n :}
@@ -4856,13 +4912,18 @@ variable FAILB  variable FAILE   \ the pin's span, the current token's while no 
    id 1 TRAIL-PUSH row 1+ id cells RVT + ! ;
 
 
-\ The var is provided when the side it takes its term from (CUR-ROLE bit mask)
-\ is.
+EXPORT CHECKER-QUOT-FRESH:QUOTS-OWN
+EXPORT CHECKER-QUOT-FRESH:COPY-ONCE
+EXPORT CHECKER-QUOT-FRESH:COPY-BASE
+
+\ The var is provided when its side (CUR-ROLE mask) is. Outside a join and a pair
+\ (HOLD-PUSH's copies) it binds a copy, so what meets it widens no other cell.
 : TV-BIND ( n n n -- )
    {: term:n id:n mask:n :}
    mask ROLE-D1 = IF CUR-HOLD1 @ ELSE mask ROLE-D2 = IF CUR-HOLD2 @ ELSE 0 THEN THEN
    {: hold:n :}
-   term id hold TV-HOLD!
+   JOIN-KIND? CUR-QUOT @ 0 <> or IF term ELSE term QUOTS-OWN THEN
+   id hold TV-HOLD!
    CUR-ROLE @ mask and 0= IF TVP-PROV ELSE 0 THEN
    mask ROLE-D2 = IF TVP-DOWN or THEN
    CUR-STRICT @ 0 <>  mask 0= or IF TVP-FIX or THEN
@@ -5764,9 +5825,9 @@ PTR-VARIABLE HOLD-KF-P   variable HOLD-KF-CAP
    1 HOLD-I-N +! ;
 
 
-EXPORT CHECKER-QUOT-FRESH:TAILS-N
-EXPORT CHECKER-QUOT-FRESH:TAIL-MAP
-EXPORT CHECKER-QUOT-FRESH:TAIL-MAP+
+EXPORT CHECKER-QUOT-FRESH:COPIES-N
+EXPORT CHECKER-QUOT-FRESH:COPY-OF
+EXPORT CHECKER-QUOT-FRESH:COPY-OF+
 EXPORT CHECKER-QUOT-FRESH:TAIL-COPY?
 
 
@@ -5782,6 +5843,7 @@ EXPORT CHECKER-QUOT-FRESH:TAIL-COPY?
 
 
 EXPORT CHECKER-QUOT-FRESH:RENEW
+EXPORT CHECKER-QUOT-FRESH:COPY-MODE
 
 \ Row row's pushes copied over tail, each cell renewed.
 : QAPP-PUSHES ( n n -- n )
@@ -5798,7 +5860,7 @@ EXPORT CHECKER-QUOT-FRESH:RENEW
 : QAPP-TAIL ( n n bool -- n )
    {: row:n q:n pair?:bool :}
    row pair? QAPP-FRESH? 0= IF row EXIT THEN
-   row TAIL-MAP dup 0 <> IF EXIT THEN drop
+   row COPY-OF dup 0 <> IF EXIT THEN drop
    row STALE-ROW? IF
       row STALE>INNER  dup ROW-TAIL q pair? RECURSE  QAPP-PUSHES
       row STALE-ROW-CATCH STALE-NEW
@@ -5806,7 +5868,7 @@ EXPORT CHECKER-QUOT-FRESH:RENEW
       FRESH dup row PAY TVK@ swap TVK!  MK-ROW
       q row PAY TRAIL-RAN
    THEN {: copy:n :}
-   row copy TAIL-MAP+
+   row copy COPY-OF+
    copy ;
 
 
@@ -5835,8 +5897,10 @@ EXPORT CHECKER-QUOT-FRESH:UNLIST
    {: q:n pair?:bool :}
    pair? IF UNLIST ELSE q START THEN
    q pair? QAPP-REG
+   COPY-ONCE COPY-MODE !
    q Q>DIN q pair? QAPP-ROW  q Q>DOUT q pair? QAPP-ROW
    q Q>RIN q pair? QAPP-ROW  q Q>ROUT q pair? QAPP-ROW  MK-QUOT {: fresh:n :}
+   0 COPY-MODE !
    q Q>BLOCK fresh Q-BLOCK!
    fresh q Q>XDFIELD q Q>XRFIELD QX!
    q Q>KEPT fresh Q-KEPT!
@@ -6056,6 +6120,40 @@ variable RET-ROW   variable RET-FROM   variable RET-ROLE   variable RET-QUOT
    role ROLE-NEG and 0= IF MD-FACT-UNSTATED EXIT THEN
    outer 0 <> IF MD-FACT-INPUT ELSE MD-FACT-PASSED THEN ;
 
+\ Row row below its top cnt terms.
+: ROW-BELOW ( n n -- n ) {: row:n cnt:n :}
+   row  cnt 0 ?do R-RES dup TAG S-PUSH = IF P>REST THEN loop ;
+
+\ Mask wm of row w without the bits mask gm of row g lacks. The rows hold the same
+\ cells from term k of w and term j of g; a layout one holds whole is fields in the other.
+: MASK-MEET ( n n n n n n -- n ) {: w:n g:n wm:n gm:n k:n j:n :}
+   k XMASK-BITS >=  j XMASK-BITS >=  or IF wm k XMASK-LOW EXIT THEN
+   w R-RES {: wn:n :}   g R-RES {: gn:n :}
+   wn TAG S-PUSH <>  gn TAG S-PUSH <>  or IF
+      gm j rshift k lshift  1 k lshift 1 - or  wm and EXIT
+   THEN
+   gn P>TYPE CELL-TERMS  wn P>TYPE CELL-TERMS  2dup = IF 2drop 1 1 THEN {: ws:n gs:n :}
+   1 gs lshift 1 - j lshift {: need:n :}
+   gm need and need = IF wm ELSE 1 ws lshift 1 - k lshift invert wm and THEN {: m:n :}
+   wn ws ROW-BELOW  gn gs ROW-BELOW  m gm  k ws +  j gs +  RECURSE ;
+
+\ The cells of q's data and return inputs every throw path leaves intact: all
+\ of them where none throws.
+: Q-MASKS ( n -- n n ) {: q:n :}
+   q Q>FACTS CTL-THROW and 0= IF XMASK-ALL XMASK-ALL ELSE q Q>XDMASK q Q>XRMASK THEN ;
+
+: MASKS-MEET ( n n -- n n ) {: from:n to:n :}
+   from Q-MASKS {: fd:n fr:n :}   to Q-MASKS {: td:n tr:n :}
+   to Q>DIN from Q>DIN td fd 0 0 MASK-MEET
+   to Q>RIN from Q>RIN tr fr 0 0 MASK-MEET ;
+
+\ TO takes FROM's facts, and keeps intact and in place only what both do.
+: WIDEN ( n n -- ) {: from:n to:n :}
+   from to MASKS-MEET {: d:n r:n :}
+   from Q>FACTS to Q>FACTS or to TRAIL-FACTS!
+   from Q>KEPT to Q>KEPT and to TRAIL-MASK!
+   to d XMASK r XMASK QX! ;
+
 \ UNIFY-GEN moves on entry and exit: no stamp holds the facts, holds and kept
 \ roles a quotation pair changes.
 : QUOT-PAIR ( n n -- )
@@ -6080,6 +6178,8 @@ variable RET-ROW   variable RET-FROM   variable RET-ROLE   variable RET-QUOT
    inv kept or handed or 0=  dem 0= and {: join:bool :}
    join  UNIFY-KIND @ UK-LOOP = and {: back:bool :}
    inv kept or handed or join or 0= {: runs:bool :}
+   \ Both hold the value itself: a stored one, not one a run is handed.
+   inv  role ROLE-NEG and 0= and {: stores:bool :}
    kept IF role KEPT-ROLE !  want Q>FACTS KEPT-WANT !  0 KEPT-RUN !  0 KEPT-RUN-T ! THEN
    got want role HOLD-PUSH {: g:n w:n :}
    g Q>DOUT RET-ROW !  w Q>DIN RET-FROM !  flip RET-ROLE !  -1 RET-QUOT !
@@ -6140,12 +6240,10 @@ variable RET-ROW   variable RET-FROM   variable RET-ROLE   variable RET-QUOT
          run KEPT-RUN @ FACTS-JOIN KEPT-RUN !
          run CTL-STATABLE and KEPT-WANT @ invert and 0 <> IF got KEPT-RUN-T ! THEN
       THEN
-      join back 0= and IF
-         g Q>FACTS w Q>FACTS or {: f:n :}  f g TRAIL-FACTS!  f w TRAIL-FACTS!
-         g Q>KEPT w Q>KEPT and {: k:n :}  k g TRAIL-MASK!  k w TRAIL-MASK!
+      stores join or  UNIFY-KIND @ UK-LOOP <> and  runs or IF
+         g w WIDEN  UNIFY-KIND @ UK-JOIN = IF w g WIDEN THEN
       THEN
       back IF got Q>FACTS CTL-STATABLE invert and  want Q>FACTS or  want TRAIL-FACTS! THEN
-      runs IF got Q>FACTS w Q>FACTS or w TRAIL-FACTS! THEN
       \ The load rejects a left quotation its callee keeps, so one it accepts is
       \ run. No effect says how often a callee runs its input.
       runs left or  role ROLE-D2 and 0 <> and  INPUT-KIND? and IF
@@ -6560,6 +6658,12 @@ PAIRS-FORWARD constant VAR-KEEP   PAIRS-FLIPPED constant VAR-FLIP   VAR-KEEP VAR
    b STALE-ROW? IF b STALE>INNER R-RES a = IF b JOIN-FACTS @ ROW-VIEW-AT dup EXIT THEN THEN
    a b ;
 
+\ Cell types a and b, each with quotations of its own where they differ, which
+\ the join then widens.
+: CELL-COPIES ( n n -- n n ) {: a:n b:n :}
+   a T-RES b T-RES = IF a b EXIT THEN
+   a QUOTS-OWN  b QUOTS-OWN ;
+
 \ A logical cell meeting its group joins as its W fields, each merged with the
 \ group's field, so the joined row holds the group.
 : ROW-JOIN-PREP ( n n -- n n )
@@ -6572,14 +6676,16 @@ PAIRS-FORWARD constant VAR-KEEP   PAIRS-FLIPPED constant VAR-FLIP   VAR-KEEP VAR
    an bn LOGHID-JOIN? IF an bn bn P>REST CELL-FIELDS RECURSE EXIT THEN
    an P>REST bn P>REST RECURSE {: ar:n br:n :}
    an P>PROOF bn P>PROOF CP-SAME? IF
-      an JOIN-FACTS @ P-VIEW-TYPE ar MK-PUSH {: ao:n :}
-      bn JOIN-FACTS @ P-VIEW-TYPE br MK-PUSH {: bo:n :}
+      an JOIN-FACTS @ P-VIEW-TYPE  bn JOIN-FACTS @ P-VIEW-TYPE  CELL-COPIES {: at:n bt:n :}
+      at ar MK-PUSH {: ao:n :}
+      bt br MK-PUSH {: bo:n :}
       an P>PROOF ao P-PROOF!  bn P>PROOF bo P-PROOF!
       an P>LOST bn P>LOST or dup ao P-LOST! bo P-LOST!
       ao bo EXIT
    THEN
-   an P>TYPE ar MK-PUSH {: ao:n :}
-   bn P>TYPE br MK-PUSH {: bo:n :}
+   an P>TYPE bn P>TYPE CELL-COPIES {: at:n bt:n :}
+   at ar MK-PUSH {: ao:n :}
+   bt br MK-PUSH {: bo:n :}
    an P>LOST bn P>LOST or dup ao P-LOST! bo P-LOST!
    ao bo ;
 
@@ -6836,6 +6942,7 @@ PTR-VARIABLE DEAD-STK   variable DEAD-STK-CAP   variable DEAD-STK-N
    0 CALL-ARMED !  0 CALL-HIT !
    -1 OK ! 0 UNCK ! 0 CATCH-PF-N ! 0 CATCH-N ! 0 FACTS ! 0 XFACT ! 0 USP !
    0 LAYOUT-XPORT !
+   0 COPY-MODE !  0 COPY-BASE !
    TRAIL-RESET   0 UTRY-N !   0 TRIAL-DEPTH !   LIN-TAINT-RESET
    FRESH MK-ROW dup BROW ! DCUR !
    FRESH MK-ROW dup RBROW ! RCUR ! ;
@@ -7588,15 +7695,6 @@ variable UF-NEED   variable UF-HAVE   variable UF-MARK   variable UF-PRE
    0 RES-FALSE ;
 
 variable QTT
-
-48 constant XMASK-BITS          \ window cells a mask can speak for
-$FFFFFFFFFFFF constant XMASK-ALL         \ every window cell intact
-
-\ A mask built by XMASK-OF carries ones above its base row's width, for cells
-\ that do not exist; a mask STORED is cut to the width it speaks for.
-: XMASK-LOW ( n n -- n ) {: mask:n k:n :}
-   k XMASK-BITS >= IF mask EXIT THEN
-   mask 1 k lshift 1 - and ;
 
 \ A word with more than 20 declared inputs keeps no evidence for the deeper
 \ ones, the conservative answer.
@@ -18786,7 +18884,7 @@ $7FFFFFFFFFFFFFFF 4 cells / constant CWIN-SITE-MAX
    0 CWIN-N !
    0 CALL-HIT !  0 CALL-ARMED !
    0 CALL-DIN !  0 CALL-DOUT !  0 QTT !
-   0 TAILS-N !
+   0 COPIES-N !
    0 CWIN-DTERMS !  0 CWIN-RTERMS !
    0 CWIN-DOUT-TERMS !  0 CWIN-ROUT-TERMS ! ;
 
@@ -19439,8 +19537,8 @@ EXPORT CHECKER-EFFECT-AUTHORITY:CERTIFIED?
 EXPORT CHECKER-EFFECT-AUTHORITY:RECOVERY-USED?
 
 SCRATCH{
-\ (term, facts) of each declared quotation; a body's join widens a term in
-\ place, and the word is saved with the facts its signature states.
+\ (term, facts) of each declared quotation; a keep or a loop's back edge in the
+\ body widens a term, and the word is saved with the facts its signature states.
 PTR-VARIABLE OWNQ-P   variable OWNQ-CAP   variable OWNQ-N
 }SCRATCH
 
@@ -24553,10 +24651,10 @@ PTR-VARIABLE OWNB-P   variable OWNB-CAP   variable OWNB-N   \ (id, term) pairs, 
 
 : CFM-JOIN? ( n n -- bool ) ROW-JOIN-PREP UNIFY-JOIN ;
 
-\ Whether a loop's edge of kind meets its entry. A `leave`'s quotations may do
-\ more than the entry's: only the code after the loop takes them.
+\ Whether a loop's edge of kind meets its entry. A `leave` meets copies: its
+\ quotations, which may do more than the entry's, reach only the exit.
 : CFM-EDGE? ( n n n -- bool ) {: edge:n entry:n kind:n :}
-   edge entry  kind CFM-LOOP = IF UNIFY-LOOP ELSE UNIFY-JOIN THEN ;
+   edge entry  kind CFM-LOOP = IF UNIFY-LOOP ELSE ROW-JOIN-PREP UNIFY-JOIN THEN ;
 
 \ Runs CHECK over the rows JOIN joins, then takes back the join's binds and
 \ failure record; a join that fails leaves CHECK the rows as they were.
@@ -25013,8 +25111,8 @@ PTR-VARIABLE OWNB-P   variable OWNB-CAP   variable OWNB-N   \ (id, term) pairs, 
 : CF-OF ( -- )
    7 7 MD-NO-CASE CF-AT? IF
       STEP-N-IN
-      CF@A SUNI-JOIN
-      CF@RA RSUNI-JOIN
+      CF-TOP CF.FA @ FACTS @ FACT-MEET JOIN-FACTS !
+      DCUR @ CF@A CF-JOIN-D DCUR !  RCUR @ CF@RA CF-JOIN-R RCUR !
       DCUR @ RCUR @ {: data:n ret:n :}
       STEP-N-IN
       8 data 0 ret 0 CF-PUSH
@@ -25223,6 +25321,7 @@ EXPORT CHECKER-QUOT-FRESH:UNKNOWN-THROWS
 : CF-DO ( -- )
    STEP-NN-IN
    5 CF-LOOP-OPEN
+   CF@A CF-TOP CF.SB !  CF@RA CF-TOP CF.RB !
    PATH-DEAD CF-TOP CF.DED !
    #CFC @ CF-LOOPS ! ;
 
@@ -25257,7 +25356,7 @@ EXPORT CHECKER-QUOT-FRESH:UNKNOWN-THROWS
         CF@DED PATH @ PATH-JOIN PATH!
      THEN
      CF@LA CF-LOOPS !
-     CF@A DCUR !  CF@RA RCUR !  CF-LOOP-FACTS
+     CF@B DCUR !  CF@RB RCUR !  CF-LOOP-FACTS
      CF-LOOP-CLOSE THEN ;
 
 
@@ -25281,8 +25380,8 @@ EXPORT CHECKER-QUOT-FRESH:UNKNOWN-THROWS
    REPEAT drop RES-FALSE ;
 
 
-\ The stack at `leave` must match the loop-exit row (the DO-point row CF.SA,
-\ since the body is stack-neutral), as must the return row.
+\ The rows at `leave` must match the DO-point's, CF.SA and CF.RA. CF.SB and CF.RB
+\ are the exit's: only they take a quotation that does more.
 : CF-LEAVE
    -1 WRAPBENT !
    CF-FINDDO {: doidx:n :}
@@ -25292,12 +25391,15 @@ EXPORT CHECKER-QUOT-FRESH:UNKNOWN-THROWS
    ELSE
      doidx 1 + CF-LOOPS=
      doidx CF-LOOP-ARGS
+     doidx CF-FRAME CF.FA @ FACTS @ FACT-MEET JOIN-FACTS !
      doidx CF-FRAME CF.SA @ DCUR @
      doidx CF-FRAME CF.RA @ RCUR @ CFM-LEAVE CF-MEET
      doidx CF-FRAME CF.SA @ DCUR @
      doidx CF-FRAME CF.RA @ RCUR @ CFM-LEAVE CF-CARRIED=
-     doidx CF-FRAME CF.SA @ SUNI-JOIN
-     doidx CF-FRAME CF.RA @ RSUNI-JOIN
+     DCUR @ RCUR @ {: data:n ret:n :}
+     doidx CF-FRAME CF.SB @ data CF-JOIN-D doidx CF-FRAME CF.SB !
+     doidx CF-FRAME CF.RB @ ret CF-JOIN-R doidx CF-FRAME CF.RB !
+     data DCUR !  ret RCUR !
      PATH-LIVE doidx CF-FRAME CF.DED !
      PATH-DEAD PATH! THEN ;
 
@@ -26803,6 +26905,15 @@ EXPORT CHECKER-TAPE:K-IS
 : BTICK-PUSH ( n -- )
    DCUR @ MK-PUSH DCUR ! ;
 
+\ W's mask over its input row: W reaches no cell below the row unless an input of
+\ its quotation q names the row's tail.
+: TICK-MASK ( n n n -- n ) {: row:n mask:n q:n :}
+   row ROW-TAIL {: t:n :}
+   t ISROW IF
+      t q Q>DIN dup ROW-TERMS TERMS-OCC?  t q Q>RIN dup ROW-TERMS TERMS-OCC?  or
+   ELSE RES-TRUE THEN IF mask XMASK EXIT THEN
+   XMASK-ALL dup row ROW-TERMS XMASK-LOW xor  mask or XMASK ;
+
 \ `['] W` pushes a term with W's facts and W's throw
 \ edge, and its cell no CP-NORET: with one `['] WDEAD catch` would certify code `hb` cannot compile.
 : BTICK-EDGE ( n n -- n ) {: q:n sym:n :}
@@ -26813,7 +26924,7 @@ EXPORT CHECKER-TAPE:K-IS
    ctl XFER-FLAGS CTL-THROW and 0= IF q EXIT THEN
    q
    \ a mask bit counts from the top of W's declared input row, the term's din
-   ctl XFER-DMASK XMASK  ctl XFER-RMASK XMASK  QX!
+   q Q>DIN ctl XFER-DMASK q TICK-MASK  q Q>RIN ctl XFER-RMASK q TICK-MASK  QX!
    q ;
 
 \ The walk bound a primitive's record (WL:PRIMITIVES) to no symbol: no entry

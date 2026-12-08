@@ -496,10 +496,11 @@ variable RROWS-QB   0 RROWS-QB !   variable RROWS-QN   0 RROWS-QN !
 : HIT-AT ( n -- n ) RHIT-BASE @ RHIT-N @ HIT-IN ;
 \ The hits of RHIT entry k, 0 for none.
 : HITS-OF ( n -- n ) dup 0 < IF drop 0 EXIT THEN RHIT cell+ @ ;
-\ Whether quotation q is in RLQ from k below n.
+\ Whether q, or a quotation with q's block, is in RLQ from k below n: a join's
+\ copy keeps its original's block and tails, so the two show one quotation's rows.
 : QUOT-IN? ( n n n -- bool ) {: q:n k:n n:n :}
    k BEGIN dup n < WHILE
-      dup RLQ @ q = IF drop RES-TRUE EXIT THEN
+      dup RLQ @ Q>BLOCK q Q>BLOCK = IF drop RES-TRUE EXIT THEN
       1 +
    REPEAT drop RES-FALSE ;
 
@@ -525,7 +526,7 @@ variable RROWS-QB   0 RROWS-QB !   variable RROWS-QN   0 RROWS-QN !
    HIT-AT dup 0 < IF drop 0 EXIT THEN RHIT cell+ {: c:^n :}  c @  c cell+ @ - ;
 
 \ Counts quotation q's tails at its first visit in the line only: a quotation shown
-\ twice holds its rows once.
+\ twice, or with a copy, holds its rows once.
 : LINE-VISIT ( n -- ) {: q:n :}
    COUNTING? 0= IF EXIT THEN
    q RLQ-BASE @ RLQ-N @ QUOT-IN? IF EXIT THEN

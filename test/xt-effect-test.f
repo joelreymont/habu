@@ -429,6 +429,215 @@ create XE-EMPTY 1 allot
    s" : L ( n -- ) [: drop ;] swap 0 ?do i 3 = if drop [: create , ;] leave then loop drop ;" XE-LINE
    SB$ XE-FACT-ACCEPTED ;
 
+\ Where two paths or two arguments of one type meet, the value has the facts of
+\ both; each quotation met, and whatever else holds it, keeps its own.
+: XE-JOIN-FACTS ( -- )
+   s" the join of an if's arms has the facts of its else arm" T-LABEL
+   SB-RESET  s" TYPED-VARIABLE XV [ n -- ]" XE-LINE
+   s" : JF ( bool -- ) if [: drop ;] else [: create , ;] then XV ! ;" XE-LINE
+   SB$ s" does more than the type that keeps it states" XE-FACT-REJECTED
+   s" the join of an if's arms has the facts of its if arm" T-LABEL
+   SB-RESET  s" TYPED-VARIABLE XV [ n -- ]" XE-LINE
+   s" : JF ( bool -- ) if [: create , ;] else [: drop ;] then XV ! ;" XE-LINE
+   SB$ s" does more than the type that keeps it states" XE-FACT-REJECTED
+   s" a join leaves the type of the cell it read a quotation from" T-LABEL
+   SB-RESET
+   s" TYPED-VARIABLE KV [ -- ]" XE-LINE
+   s" TYPED-VARIABLE FL bool" XE-LINE
+   s" : G ( -- ) KV dup @ FL @ if drop [: parse-name drop ;] then swap ! ;" XE-LINE
+   SB$ s" does more than the type that keeps it states" XE-FACT-REJECTED
+   s" the same with the read in the if arm" T-LABEL
+   SB-RESET
+   s" TYPED-VARIABLE KV [ -- ]" XE-LINE
+   s" TYPED-VARIABLE FL bool" XE-LINE
+   s" : G ( -- ) KV dup @ FL @ if else drop [: parse-name drop ;] then swap ! ;" XE-LINE
+   SB$ s" does more than the type that keeps it states" XE-FACT-REJECTED
+   s" a join leaves the type a later store goes through" T-LABEL
+   SB-RESET
+   s" TYPED-VARIABLE KV [ -- ]" XE-LINE
+   s" TYPED-VARIABLE FL bool" XE-LINE
+   s" : H ( -- ) KV {: p :} p @ FL @ if drop [: parse-name drop ;] then drop [: parse-name drop ;] p ! ;" XE-LINE
+   SB$ s" does more than the type that keeps it states" XE-FACT-REJECTED
+   s" `endof` leaves the type of the cell it read a quotation from" T-LABEL
+   SB-RESET
+   s" TYPED-VARIABLE KV [ -- ]" XE-LINE
+   s" : E ( n -- ) KV {: p :} case 1 of p @ endof 2 of [: parse-name drop ;] endof [: ;] swap endcase" XE-LINE
+   s"    drop [: parse-name drop ;] p ! ;" XE-LINE
+   SB$ s" does more than the type that keeps it states" XE-FACT-REJECTED
+   s" a `match` arm leaves the type of the cell it read a quotation from" T-LABEL
+   SB-RESET
+   s" require src/lib/adt/option.f" XE-LINE
+   s" TYPED-VARIABLE KV [ -- ]" XE-LINE
+   s" : A ( option<n> -- ) KV {: p :} match option none of p @ endof some of drop [: parse-name drop ;] endof ;match" XE-LINE
+   s"    drop [: parse-name drop ;] p ! ;" XE-LINE
+   SB$ s" does more than the type that keeps it states" XE-FACT-REJECTED
+   s" `exit` leaves the type of the cell it read a quotation from" T-LABEL
+   SB-RESET
+   s" TYPED-VARIABLE KV [ -- ]" XE-LINE
+   s" : X ( bool bool -- ) KV {: p :} [: if drop p @ exit then if [: parse-name drop ;] exit then" XE-LINE
+   s"    [: parse-name drop ;] p ! [: ;] ;] execute drop ;" XE-LINE
+   SB$ s" does more than the type that keeps it states" XE-FACT-REJECTED
+   s" a join leaves the output type of each quotation it picks from" T-LABEL
+   SB-RESET
+   s" TYPED-VARIABLE KV [ -- ]" XE-LINE
+   s" TYPED-VARIABLE FL bool" XE-LINE
+   s" : N ( -- ) KV {: p :} FL @ if [: p @ ;] else [: [: parse-name drop ;] ;] then drop [: parse-name drop ;] p ! ;" XE-LINE
+   SB$ s" does more than the type that keeps it states" XE-FACT-REJECTED
+   s" a join leaves the cell the outputs of the quotations it picks from reach" T-LABEL
+   SB-RESET
+   s" TYPED-VARIABLE KV [ -- ]" XE-LINE
+   s" TYPED-VARIABLE FL bool" XE-LINE
+   s" : S ( -- ) KV dup @ {: p q :} FL @ if [: p q ;] else [: p [: parse-name drop ;] ;] then execute swap ! ;" XE-LINE
+   SB$ s" does more than the type that keeps it states" XE-FACT-REJECTED
+   s" two arguments of one type leave the type of the cell one came from" T-LABEL
+   SB-RESET
+   s" TYPED-VARIABLE KV [ -- ]" XE-LINE
+   s" : SAME ( a a -- ) 2drop ;" XE-LINE
+   s" : S ( -- ) KV {: p :} p @ [: parse-name drop ;] SAME [: parse-name drop ;] p ! ;" XE-LINE
+   SB$ s" does more than the type that keeps it states" XE-FACT-REJECTED
+   s" two arguments of one type leave the cell a pointer below them reaches" T-LABEL
+   SB-RESET
+   s" TYPED-VARIABLE KV [ -- ]" XE-LINE
+   s" : SAME ( a a -- ) 2drop ;" XE-LINE
+   s" : S ( -- ) KV dup @ [: parse-name drop ;] swap SAME [: parse-name drop ;] swap ! ;" XE-LINE
+   SB$ s" does more than the type that keeps it states" XE-FACT-REJECTED
+   s" a pointer and two values of one type leave the cell the pointer reaches" T-LABEL
+   SB-RESET
+   s" TYPED-VARIABLE KV [ -- ]" XE-LINE
+   s" : STO ( ^a a a -- ) drop swap ! ;" XE-LINE
+   s" : S ( -- ) KV dup @ [: parse-name drop ;] swap STO ;" XE-LINE
+   SB$ s" `STO` takes" XE-FACT-REJECTED
+   s" two fields of one type leave the cell a pointer beside them reaches" T-LABEL
+   SB-RESET
+   s" TYPED-VARIABLE KV [ -- ]" XE-LINE
+   s" ENUM duo<a> VARIANT nil ;VARIANT VARIANT both FIELD x a FIELD y a ;VARIANT ;ENUM" XE-LINE
+   s" : S ( -- ) [: parse-name drop ;] [: KV dup @ ;] execute {: r p q :}" XE-LINE
+   s"    r q construct duo both drop [: parse-name drop ;] p ! ;" XE-LINE
+   SB$ s" does more than the type that keeps it states" XE-FACT-REJECTED
+   s" two callbacks with one output leave the type of the cell one reads" T-LABEL
+   SB-RESET
+   s" TYPED-VARIABLE KV [ -- ]" XE-LINE
+   s" : TWO ( [ -- a ] [ -- a ] -- a ) drop execute ;" XE-LINE
+   s" : T ( -- ) KV {: p :} [: p @ ;] [: [: parse-name drop ;] ;] TWO drop [: parse-name drop ;] p ! ;" XE-LINE
+   SB$ s" does more than the type that keeps it states" XE-FACT-REJECTED
+   s" an unsigned word's input keeps the facts of the cell that kept it" T-LABEL
+   SB-RESET
+   s" : SAME ( a a -- ) 2drop ;" XE-LINE
+   s" TYPED-VARIABLE KV [ -- ]" XE-LINE
+   s" : U dup KV ! [: parse-name drop ;] SAME ;" XE-LINE
+   s" : V ( -- ) parse-name drop ;" XE-LINE
+   s" : GO ( -- ) ['] V U ;" XE-LINE
+   SB$ s" does more than the type that keeps it states" XE-FACT-REJECTED
+   s" a result of two arguments of one type has the facts of both" T-LABEL
+   SB-RESET
+   s" TYPED-VARIABLE KV [ -- ]" XE-LINE
+   s" : PICK ( a a -- a ) drop ;" XE-LINE
+   s" : P ( -- ) [: ;] [: parse-name drop ;] PICK KV ! ;" XE-LINE
+   SB$ s" does more than the type that keeps it states" XE-FACT-REJECTED
+   s" an if in a loop leaves the loop's start as it was" T-LABEL
+   SB-RESET
+   s" TYPED-VARIABLE XV [ n -- ]" XE-LINE
+   s" : L ( n -- ) [: drop ;] begin dup XV ! over 0 > if drop [: create , ;] then over 0 > until 2drop ;" XE-LINE
+   SB$ s" does more than the one the loop started with" XE-FACT-REJECTED
+   s" `leave` leaves the loop's start as it was" T-LABEL
+   SB-RESET
+   s" TYPED-VARIABLE XV [ n -- ]" XE-LINE
+   s" : L ( n -- ) [: drop ;] swap 0 ?do dup XV ! drop i 3 = if [: create , ;] leave then [: create , ;] loop drop ;" XE-LINE
+   SB$ s" does more than the one the loop started with" XE-FACT-REJECTED
+   s" a `leave` arm leaves the back edge's verdict as it was" T-LABEL
+   SB-RESET
+   s" TYPED-VARIABLE XV [ n -- ]" XE-LINE
+   s" : L ( n -- ) [: drop ;] swap 0 ?do dup XV ! i 3 = if drop [: create , ;] leave then" XE-LINE
+   s"    drop [: create , ;] loop drop ;" XE-LINE
+   SB$ s" E-LOOP-CARRIED" XE-FACT-REJECTED
+   s" a join leaves the local the loop's start shares" T-LABEL
+   SB-RESET
+   s" TYPED-VARIABLE XV [ n -- ]" XE-LINE
+   s" : L ( n -- ) [: drop ;] {: q :} q begin dup XV ! drop q over 0 > if drop [: create , ;] then" XE-LINE
+   s"    drop [: create , ;] over 0 > until 2drop ;" XE-LINE
+   SB$ s" does more than the one the loop started with" XE-FACT-REJECTED
+   s" a join leaves the return-stack cell the loop's start shares" T-LABEL
+   SB-RESET
+   s" TYPED-VARIABLE XV [ n -- ]" XE-LINE
+   s" : L ( n -- ) [: drop ;] dup >r begin dup XV ! drop r> over 0 > if drop [: create , ;] then" XE-LINE
+   s"    >r [: create , ;] over 0 > until 2drop r> drop ;" XE-LINE
+   SB$ s" does more than the one the loop started with" XE-FACT-REJECTED
+   s" a join of options leaves the member the loop's start shares" T-LABEL
+   SB-RESET
+   s" require src/lib/adt/option.f" XE-LINE
+   s" TYPED-VARIABLE XV [ n -- ]" XE-LINE
+   s" : L ( n -- ) [: drop ;] begin dup XV ! dup OPTION:SOME true if drop [: create , ;] OPTION:SOME then" XE-LINE
+   s"    drop drop [: create , ;] over 0 > until 2drop ;" XE-LINE
+   SB$ s" does more than the one the loop started with" XE-FACT-REJECTED
+   s" a literal's second run leaves what its first returned" T-LABEL
+   SB-RESET
+   s" TYPED-VARIABLE KV [ -- ]" XE-LINE
+   s" : T ( -- ) [: dup drop ;] dup [: ;] swap execute swap [: parse-name drop ;] swap execute drop KV ! ;" XE-LINE
+   SB$ XE-FACT-ACCEPTED
+   s" a second run of a literal leaves the first run's result" T-LABEL
+   SB-RESET
+   s" TYPED-VARIABLE KV [ -- ]" XE-LINE
+   s" TYPED-VARIABLE FL bool" XE-LINE
+   s" : T ( -- ) [: dup drop ;] {: f :} [: ;] f execute begin dup KV ! drop" XE-LINE
+   s"    [: parse-name drop ;] f execute drop [: parse-name drop ;] FL @ until drop ;" XE-LINE
+   SB$ s" does more than the one the loop started with" XE-FACT-REJECTED
+   s" `leave` gives the code after the loop what it took out" T-LABEL
+   SB-RESET
+   s" TYPED-VARIABLE KV [ -- ]" XE-LINE
+   s" TYPED-VARIABLE FL bool" XE-LINE
+   s" : T ( -- ) [: ;] 3 0 do FL @ if drop [: parse-name drop ;] leave then FL @ if leave then loop KV ! ;" XE-LINE
+   SB$ s" does more than the type that keeps it states" XE-FACT-REJECTED
+   s" a quotation a join only met keeps its own facts" T-LABEL
+   SB-RESET
+   s" TYPED-VARIABLE KV [ -- ]" XE-LINE
+   s" TYPED-VARIABLE FL bool" XE-LINE
+   s" : SAME ( a a -- ) 2drop ;" XE-LINE
+   s" : A ( -- ) [: ;] {: q :} FL @ if q else [: parse-name drop ;] then drop q KV ! ;" XE-LINE
+   s" : B ( -- ) [: ;] {: q :} q [: parse-name drop ;] SAME q KV ! ;" XE-LINE
+   s" : D ( -- ) [: ;] dup [: parse-name drop ;] swap SAME KV ! ;" XE-LINE
+   s" : E ( -- ) [: ;] {: x :} [: parse-name drop ;] x SAME x KV ! ;" XE-LINE
+   s" : C ( -- ) [: ;] dup FL @ if drop [: parse-name drop ;] then drop KV ! ;" XE-LINE
+   SB$ XE-FACT-ACCEPTED
+   s" a cell whose type states the facts takes the joined quotation" T-LABEL
+   SB-RESET
+   s" TYPED-VARIABLE KP [ -- parses ]" XE-LINE
+   s" TYPED-VARIABLE FL bool" XE-LINE
+   s" : G ( -- ) KP dup @ FL @ if drop [: parse-name drop ;] then swap ! ;" XE-LINE
+   SB$ XE-FACT-ACCEPTED
+   s" a join fails where one literal's input is its output and the other's output does more" T-LABEL
+   SB-RESET
+   s" TYPED-VARIABLE KV [ -- ]" XE-LINE
+   s" : S ( bool -- ) [: ;] swap if [: dup KV ! ;] else [: KV ! [: parse-name drop ;] ;] then execute drop ;" XE-LINE
+   SB$ s" `then` takes [ -- ] [ [ -- ] -- [ -- parses ] ]" XE-FACT-REJECTED
+   s" a join keeps a literal's input its output" T-LABEL
+   SB-RESET
+   s" TYPED-VARIABLE KV [ -- ]" XE-LINE
+   s" TYPED-VARIABLE FL bool" XE-LINE
+   s" : T ( -- ) [: dup drop ;] {: f :}  [: ;] f execute drop" XE-LINE
+   s"    f FL @ if drop [: drop [: ;] ;] then" XE-LINE
+   s"    [: parse-name drop ;] swap execute KV ! ;" XE-LINE
+   SB$ s" does more than the type that keeps it states" XE-FACT-REJECTED
+   s" a store literal run twice keeps its pointee its value" T-LABEL
+   SB-RESET
+   s" TYPED-VARIABLE KV [ -- ]" XE-LINE
+   s" : T ( -- ) [: swap ! ;] {: s :}  KV [: ;] s execute  KV [: parse-name drop ;] s execute ;" XE-LINE
+   SB$ s" `execute` takes ^[ A -- A parses ]" XE-FACT-REJECTED
+   s" a loop in one arm leaves the facts of a quotation both arms hold" T-LABEL
+   SB-RESET
+   s" variable BUF" XE-LINE
+   s" : M ( bool -- n ) [: dup @ drop ;] {: q :} q swap if 3 0 do loop then drop BUF q catch drop @ ;" XE-LINE
+   SB$ XE-FACT-ACCEPTED
+   s" a definition with the facts of both arms runs the one an if picks" T-LABEL
+   SB-RESET
+   s" TYPED-VARIABLE FL bool" XE-LINE
+   s" : R ( -- ) FL @ if [: ;] else [: parse-name drop ;] then execute ;" XE-LINE
+   SB$ XE-FACT-ACCEPTED
+   s" an `of` leaves the type of a quotation both its paths hold" T-LABEL
+   SB-RESET
+   s" TYPED-VARIABLE KV [ -- ]" XE-LINE
+   s" : E ( n -- ) [: ;] dup rot case >r drop [: parse-name drop ;] r> 1 of drop endof nip endcase KV ! ;" XE-LINE
+   SB$ XE-FACT-ACCEPTED ;
+
 : XE-RUN-LINE ( -- ) s" : RUN ( [ -- ] -- ) execute ;" XE-LINE ;
 
 \ A kept quotation does what each quotation its slot hands it and it only runs
@@ -696,6 +905,7 @@ create XE-EMPTY 1 allot
    XE-DEFER-FACTS
    XE-KEPT-FACTS
    XE-LOOP-FACTS
+   XE-JOIN-FACTS
    XE-RUN-FACTS
    XE-RECURSE-FACTS
    XE-ENTRY-FACTS

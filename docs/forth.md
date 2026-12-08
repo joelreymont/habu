@@ -3054,9 +3054,11 @@ sections above.
   through a local bound to that same tick; one a loop carries on either stack
   may throw and keeps no cell intact from the loop's entry, since a later pass
   may hold another quotation, so bind it to a local before the loop. A
-  declared quotation parameter, typed `xt<effect>` cell or `defer` may throw
-  and keeps no cell intact, so a catch of it leaves its window stale. A tick
-  of a never-returning callee still fits against its declared output row.
+  quotation two paths or two arguments of one type pick from keeps the cells
+  both keep. A declared quotation parameter, typed `xt<effect>` cell
+  or `defer` may throw and keeps no cell intact, so a catch of it leaves its
+  window stale. A tick of a never-returning callee still fits against its
+  declared output row.
 - **Linear and multi-cell values respect the stale boundary.** A linear
   handle that a throw path of the caught body may replace or consume is
   stale: reading it is `E-STALE-READ`, and dropping it is a linear rejection.

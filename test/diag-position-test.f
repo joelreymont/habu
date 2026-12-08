@@ -2934,6 +2934,53 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    GJA-LINE# @ 0 T=
    s" " 0 LOADED ;
 
+\ A join widens copies, so the cell or loop start a quotation came from keeps its
+\ own facts, and the place that stores or carries the joined one is named.
+: TEST-JOINED-QUOT ( -- )
+   s" a `leave` arm leaves the loop's start as it was" T-LABEL
+   SB-RESET
+   s" TYPED-VARIABLE XV [ n -- ]" SB-APPEND LF+
+   s" : L ( n -- ) [: drop ;] swap 0 ?do dup XV ! i 3 = if drop [: create , ;] leave then drop [: create , ;] loop drop ;" SB-APPEND LF+
+   s" joined-leave.f" FIXTURE!
+   0 s" E-LOOP-CARRIED" s" loop" s" :2:105" 2 105 131 135 REJECTED-BOTH
+   s" a join in a loop leaves the loop's start as it was" T-LABEL
+   SB-RESET
+   s" TYPED-VARIABLE XV [ n -- ]" SB-APPEND LF+
+   s" TYPED-VARIABLE FL bool" SB-APPEND LF+
+   s" : GT: ( n -- ) [: drop ;] begin FL @ if dup XV ! drop [: create 0 , drop ;] then over 0 > until 2drop ;" SB-APPEND LF+
+   s" joined-loop.f" FIXTURE!
+   0 s" E-LOOP-CARRIED" s" until" s" :3:91" 3 91 140 145 REJECTED-BOTH
+   s" a join leaves the type of the cell it read a quotation from" T-LABEL
+   SB-RESET
+   s" TYPED-VARIABLE KV [ -- ]" SB-APPEND LF+
+   s" TYPED-VARIABLE FL bool" SB-APPEND LF+
+   s" : G ( -- ) KV dup @ FL @ if drop [: parse-name drop ;] then swap ! ;" SB-APPEND LF+
+   s" joined-cell.f" FIXTURE!
+   0 s" E-MISMATCH" s" !" s" :3:66" 3 66 113 114 REJECTED-BOTH
+   s" a join leaves the type a later store goes through" T-LABEL
+   SB-RESET
+   s" TYPED-VARIABLE KV [ -- ]" SB-APPEND LF+
+   s" TYPED-VARIABLE FL bool" SB-APPEND LF+
+   s" : H ( -- ) KV {: p :} p @ FL @ if drop [: parse-name drop ;] then drop [: parse-name drop ;] p ! ;" SB-APPEND LF+
+   s" joined-local.f" FIXTURE!
+   0 s" E-MISMATCH" s" !" s" :3:96" 3 96 143 144 REJECTED-BOTH
+   s" two arguments of one type leave the type of the cell one came from" T-LABEL
+   SB-RESET
+   s" TYPED-VARIABLE KV [ -- ]" SB-APPEND LF+
+   s" : SAME2 ( a a -- ) 2drop ;" SB-APPEND LF+
+   s" : S ( -- ) KV {: p :} p @ [: parse-name drop ;] SAME2 [: parse-name drop ;] p ! ;" SB-APPEND LF+
+   s" joined-args.f" FIXTURE!
+   0 s" E-MISMATCH" s" !" s" :3:79" 3 79 130 131 REJECTED-BOTH
+   s" an unsigned word's input keeps the facts of the cell that kept it" T-LABEL
+   SB-RESET
+   s" TYPED-VARIABLE KV [ -- ]" SB-APPEND LF+
+   s\" : EVC ( -- ) s\" 1 drop\" evaluate-closed ;" SB-APPEND LF+
+   s" : SAME ( a a -- ) 2drop ;" SB-APPEND LF+
+   s" : U dup KV ! [: EVC ;] SAME ;" SB-APPEND LF+
+   s" : GO ( -- ) ['] EVC U ;" SB-APPEND LF+
+   s" joined-unsigned.f" FIXTURE!
+   0 s" E-MISMATCH" s" U" s" :5:21" 5 21 143 144 REJECTED-BOTH ;
+
 \ The check cannot follow MADE, so it does not know whether LATE throws or
 \ returns: the load decides a body that catches a quotation calling it, and DD
 \ from the token after LATE on.
@@ -5729,6 +5776,7 @@ HB-TARGET-LINUX? 0= [if]
    TEST-QUOT-LEFT-FACT
    TEST-PAYLOAD-QUOT
    TEST-RETURNED-QUOT
+   TEST-JOINED-QUOT
    TEST-CATCH-LEFT
    TEST-MAYDIE-LEFT
    TEST-ZERO-LEFT
