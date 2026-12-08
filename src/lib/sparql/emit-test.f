@@ -2003,6 +2003,18 @@ HEAVY-SLICE-READ
       s"  ." q VEC:APPEND
    loop  s\" \n}" q VEC:APPEND  q VEC:BYTES ;
 
+\ ONCE-LINES' body under SELECT DISTINCT * and ORDER BY ?f: `*` keeps
+\ DISTINCT from becoming GROUP BY, so DISTINCT-SQL reads.
+: DISTINCT-LINES ( n ^VEC:vector<u8> -- str )
+   {: n:n q:^ :}
+   q 0 VEC:RESIZE
+   s\" PREFIX z: <urn:zen:>\nSELECT DISTINCT * WHERE {\n ?f z:base ?k .\n { ?f z:unit ?o FILTER NOT EXISTS { ?o z:evidence ?z } }\n UNION { ?f z:state ?o FILTER NOT EXISTS { ?f z:evidence ?z } }"
+   q VEC:APPEND
+   n 0 ?do
+      s\" \n ?f z:evidence z:" q VEC:APPEND  i FMT:INT$ q VEC:APPEND
+      s"  ." q VEC:APPEND
+   loop  s\" \n}\nORDER BY ?f" q VEC:APPEND  q VEC:BYTES ;
+
 \ Each bound's rejection points at the pattern, object, name or expression
 \ crossing it: the 7th of 15 on the wide store, the 6th on 400 sources.
 : TEST-MOST ( ^ARENA:arena -- ) {: arena:^ :}
@@ -2020,6 +2032,13 @@ HEAVY-SLICE-READ
    248 q ONCE-LINES wide out [: REJECTION-IN ;] ARENA:WITH
    out VEC:BYTES s" WITH t4 AS MATERIALIZED (SELECT " STR:STARTS-WITH? TTRUE
    249 q ONCE-LINES wide out [: REJECTION-IN ;] ARENA:WITH
+   out VEC:BYTES
+   s\" 254:2: expected at most 512 patterns, sources they match and variables, found `?f`; split the query, or state predicates so that fewer sources match\n254 |  ?f z:evidence z:248 .\n       ^"
+   T$=
+   s" past MOST at DISTINCT's read, at the first projected name" T-LABEL
+   \ 248 lines' reads fill MOST but for DISTINCT's; `*`'s first name, ?f,
+   \ is at its first place.
+   248 q DISTINCT-LINES wide out [: REJECTION-IN ;] ARENA:WITH
    out VEC:BYTES
    s\" 3:2: expected at most 512 patterns, sources they match and variables, found `?f`; split the query, or state predicates so that fewer sources match\n3 |  ?f z:base ?k .\n     ^"
    T$=
@@ -2048,27 +2067,32 @@ HEAVY-SLICE-READ
    s\" 2:2: expected at most 512 patterns, sources they match and variables, found `?s`; split the query, or state predicates so that fewer sources match\n2 |  ?s <urn:p:1>\n     ^"
    T$=
    s" past MOST at the name `*` projects, not the query" T-LABEL
-   \ No source holds <urn:dead>: the group empties at ?m0, so its one read
-   \ and a read for each name `*` makes cross MOST at the 512th, ?m510.
+   \ No source holds <urn:dead>: the group empties at ?m0, so the projection's
+   \ read, the group's and one for each name `*` makes cross MOST at the
+   \ 511th name, ?m509, whether or not more follow.
    511 q OBJECT-LINES many out [: REJECTION-IN ;] ARENA:WITH
    out VEC:BYTES
-   s\" 512:2: expected at most 512 patterns, sources they match and variables, found `?m510`; split the query, or state predicates so that fewer sources match\n512 |  ?m510 .\n       ^"
+   s\" 511:2: expected at most 512 patterns, sources they match and variables, found `?m509`; split the query, or state predicates so that fewer sources match\n511 |  ?m509 ,\n       ^"
+   T$=
+   510 q OBJECT-LINES many out [: REJECTION-IN ;] ARENA:WITH
+   out VEC:BYTES
+   s\" 511:2: expected at most 512 patterns, sources they match and variables, found `?m509`; split the query, or state predicates so that fewer sources match\n511 |  ?m509 .\n       ^"
    T$=
    s" past MOST at the expression SELECT names, not the query" T-LABEL
    600 s" ?v" s" x" q EXPRESSION-LINES many out [: REJECTION-IN ;] ARENA:WITH
    out VEC:BYTES
-   s\" 510:2: expected at most 512 patterns, sources they match and variables, found `(`; split the query, or state predicates so that fewer sources match\n510 |  (?v AS ?x508)\n       ^"
+   s\" 509:2: expected at most 512 patterns, sources they match and variables, found `(`; split the query, or state predicates so that fewer sources match\n509 |  (?v AS ?x507)\n       ^"
    T$=
    s" past MOST at the aggregate SELECT names, not the query" T-LABEL
    600 s" COUNT(?v)" s" c" q EXPRESSION-LINES many out
    [: REJECTION-IN ;] ARENA:WITH
    out VEC:BYTES
-   s\" 509:2: expected at most 512 patterns, sources they match and variables, found `(`; split the query, or state predicates so that fewer sources match\n509 |  (COUNT(?v) AS ?c507)\n       ^"
+   s\" 508:2: expected at most 512 patterns, sources they match and variables, found `(`; split the query, or state predicates so that fewer sources match\n508 |  (COUNT(?v) AS ?c506)\n       ^"
    T$=
    s" past MOST at the GROUP BY key, not the query" T-LABEL
    600 q GROUP-KEY-LINES many out [: REJECTION-IN ;] ARENA:WITH
    out VEC:BYTES
-   s\" 510:2: expected at most 512 patterns, sources they match and variables, found `(`; split the query, or state predicates so that fewer sources match\n510 |  (?v AS ?g508)\n       ^"
+   s\" 509:2: expected at most 512 patterns, sources they match and variables, found `(`; split the query, or state predicates so that fewer sources match\n509 |  (?v AS ?g507)\n       ^"
    T$= ;
 
 \ text with each `from` replaced by `to`, appended to out.

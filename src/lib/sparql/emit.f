@@ -201,7 +201,9 @@ private
    r RELATION-BINDINGS @ {: bs:^ :}
    plan NEW-RELATION {: d:^ :}
    d RELATION-BINDINGS @ {: ds:^ :}
-   plan NEXT-ALIAS {: alias:str :}
+   plan PLAN-NODE @ {: was:n :}
+   names VEC:COUNT 0<> if names 0 VEC:AT @ plan PLAN-NODE ! then
+   plan NEXT-ALIAS {: alias:str :}  was plan PLAN-NODE !
    plan NEW-SQL {: inner:^ :} plan NEW-SQL {: cols:^ :}
    names VEC:COUNT 0 ?do
       bs plan names i VEC:AT @ VAR FIND-VAR {: k:n :}
@@ -341,7 +343,7 @@ private
    plan query r plan PLAN-FRAME @ late names true SELECTED
       {: t:^ cols:^ keys:^ :}
    plan NEW-SQL {: from:^ :} plan NEW-CLAUSE {: where:^ :}
-   plan t from +AS {: alias:str :}
+   plan NAMING-ALIAS {: alias:str :}  t from alias +AS-OF
    plan alias late cols READ-PROJECTION
    plan from where cols RELATION-OF {: p:^ :}
    plan PLAN-NODE @ {: was:n :}
@@ -428,6 +430,8 @@ private
    state query NODE-K {: kind:n :}
    query plan PLAN-NODE !
    plan EDGE-SELECT query NULL-PTR NULL-PTR PUSH-LEVEL
+   \ A fixed read, counted first: a rejection points at what to cut.
+   kind N-SELECT = if plan +READ then
    plan query SOLUTIONS {: r:^ :}
    kind N-SELECT = if plan query r SELECT-SQL
    else plan query r ASK-SQL then {: t:^ :}
