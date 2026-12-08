@@ -33,11 +33,13 @@ private
 : SLOT-OFF ( n -- n )
    32 * BPTAB-OFF + ;
 
-\ The four fixed DATA fields of a breakpoint slot. The address field holds a
-\ code pointer, so it is reached through `ptr-field`, the declared pointer-cell
-\ door; the other three hold numbers.
-: BP-SLOT-ADDR ( n -- ^^u8 )
-   SLOT-OFF data-base + 0 ptr-field ;
+\ The four fixed DATA fields of a breakpoint slot. The address field holds
+\ the patched code address, none while the slot is empty; the other three
+\ hold numbers.
+CAST: >SLOT-ADDR ( ^u8 -- ^nullable<u8> )
+
+: BP-SLOT-ADDR ( n -- ^nullable<u8> )
+   SLOT-OFF data-base + byte-view >SLOT-ADDR ;
 
 : BP-SLOT-INSTR ( n -- ^n )
    SLOT-OFF 8 + data-base + ;
@@ -47,9 +49,6 @@ private
 
 : BP-SLOT-CTRL ( n -- ^n )
    SLOT-OFF 24 + data-base + ;
-
-: BP-NULL ( -- ^u8 )
-   NULL-PTR ;
 
 : BP-PATCH32 ( n ^u8 -- ) patch32 ;
 
@@ -207,16 +206,20 @@ $FFFFFF00 constant ABOVE-BYTE0
    idx BREAKPOINT:TRAMP * TRAMP@ + TRAMP-OPEN
    at ENTRY+ dup if TRAMP-STORE then ;
 
-\ A slot is filled while its address field holds a code pointer; an empty slot
-\ holds BP-NULL, whose address reads 0.
-: FILLED? ( n -- bool )  BP-SLOT-ADDR @ BP-NULL = 0= ;
+: FILLED? ( n -- bool )  BP-SLOT-ADDR @ NULLABLE:SOME? ;
 
-\ The filled slot holding code address at, else -1. An empty slot never
-\ matches, so an address of 0 finds nothing.
+\ Whether slot idx holds code address at.
+: HOLDS? ( n n -- bool ) {: at idx :}
+   idx BP-SLOT-ADDR @ MATCH nullable
+      none OF false ENDOF
+      some OF PTR>N at = ENDOF
+   ;MATCH ;
+
+\ The filled slot holding code address at, else -1.
 : FIND ( n -- n )
    {: at :}
    0 BEGIN dup BREAKPOINT:SLOTS < WHILE
-      dup FILLED? IF dup BP-SLOT-ADDR @ NULL-PTR - at = IF exit THEN THEN
+      at over HOLDS? IF exit THEN
       1 + REPEAT  drop -1 ;
 
 \ An empty slot, else -1.
@@ -224,7 +227,7 @@ $FFFFFF00 constant ABOVE-BYTE0
    0 BEGIN dup BREAKPOINT:SLOTS < WHILE  dup FILLED? 0= IF exit THEN  1 + REPEAT  drop -1 ;
 
 : BP-SET-SLOT ( ^u8 n n -- ) {: xt:^ ctrl idx :}
-   xt idx BP-SLOT-ADDR !
+   xt NULLABLE:SOME idx BP-SLOT-ADDR !
    xt LE:U32@ idx BP-SLOT-INSTR !
    0 idx BP-SLOT-HITS !
    ctrl idx BP-SLOT-CTRL ! ;
@@ -272,13 +275,20 @@ public
 \ an xt with no breakpoint returns before any byte is touched.
 : BP- ( [ R -- S ] -- )                       \ remove a breakpoint
    XT>N FIND dup 0 < IF drop exit THEN
-   {: idx :}  idx BP-SLOT-ADDR @ {: at:^ :}
+   {: idx :}  idx BP-SLOT-ADDR @ MATCH nullable
+      none OF s" debug: the slot FIND answered is empty"
+         EXIT-STATUS:INTERNAL die ENDOF
+      some OF ENDOF
+   ;MATCH {: at:^ :}
    idx BP-SLOT-INSTR @ at RESTORED at BP-PATCH32       \ restore orig instr, clear slot
-   BP-NULL idx BP-SLOT-ADDR ! ;
+   NULLABLE:NONE idx BP-SLOT-ADDR ! ;
 
 : BP. ( -- )                                  \ list active breakpoints (addrs)
    0 BEGIN dup BREAKPOINT:SLOTS < WHILE
-      dup BP-SLOT-ADDR @ dup BP-NULL = 0= IF NULL-PTR BYTE-VIEW - . cr ELSE drop THEN
+      dup BP-SLOT-ADDR @ MATCH nullable
+         none OF ENDOF
+         some OF PTR>N . cr ENDOF
+      ;MATCH
       1 + REPEAT  drop ;
 
 \ The last of package DEBUG's three files: no later source reopens it.

@@ -98,7 +98,7 @@ DYNAMIC-BUFFER BR-AHEAD n             \ the AHEAD each forward branch carries
 0 constant FORM-JMP
 1 constant FORM-JCC
 
-: SINK ( -- ^VEC:vector<u8> ) RAW @ ;
+: SINK ( -- ^VEC:vector<u8> ) RAW ;
 
 \ A body's contract: rbp is DATA, rbx the data stack pointer, r12 the loop
 \ index and r13-r15 the other engine registers; compiled code writes rbx as
@@ -134,7 +134,7 @@ DYNAMIC-BUFFER BR-AHEAD n             \ the AHEAD each forward branch carries
 
 \ The low k bytes of v into OUT at off.
 : PUT ( n n n -- ) {: v:n off:n k:n :}
-   OUT @ off VEC:AT {: p:^ :}
+   OUT off VEC:AT {: p:^ :}
    k 0 ?do v i 8 * rshift >U8 p i + c! loop ;
 
 : REL32! ( n n -- )
@@ -234,7 +234,7 @@ DYNAMIC-BUFFER BR-AHEAD n             \ the AHEAD each forward branch carries
 
 : BRANCH-PUT ( n n n -- ) {: k:n at:n to:n :}
    k RELAX:BR-LEN @ {: growth:n :}
-   OUT @ at VEC:AT  k OPCODE  growth  to at - BRANCH-HOLE - growth -
+   OUT at VEC:AT  k OPCODE  growth  to at - BRANCH-HOLE - growth -
    X64ASM:BRANCH-PUT ;
 
 \ ---- the body ----------------------------------------------------------------
@@ -259,11 +259,11 @@ DYNAMIC-BUFFER BR-AHEAD n             \ the AHEAD each forward branch carries
 \ thunk, which writes rax first.
 : CB-STUB ( -- n )
    OUT-OFF {: at:n :}
-   NCBSTUB:SLOT@ R10 OUT @ LIT-IN
+   NCBSTUB:SLOT@ R10 OUT LIT-IN
    NCBSTUB:THUNK@ {: thunk:n :}
    PLACE:OUT-OFF NEMIT:ADDR-CODE thunk EMIT-ADDR-SITE+
-   X64ASM:RAX X64ASM:R64>N X64ASM:>R32 0 X64ASM:>IMM32 PLACE:OUT @ X64ASM:ENC-MOV32-RI32
-   X64ASM:RAX PLACE:OUT @ X64ASM:ENC-JMP-REG
+   X64ASM:RAX X64ASM:R64>N X64ASM:>R32 0 X64ASM:>IMM32 PLACE:OUT X64ASM:ENC-MOV32-RI32
+   X64ASM:RAX PLACE:OUT X64ASM:ENC-JMP-REG
    at ;
 
 \ A call's rel32 is measured from the end of its five bytes, placed at.
@@ -277,7 +277,7 @@ DYNAMIC-BUFFER BR-AHEAD n             \ the AHEAD each forward branch carries
    loop
    EMIT-ADDR-SITES 0 ?do
       i EMIT-ADDR-SITE {: off:n kind:n to:n :}
-      to  PLACE:OUT @ off VEC:AT  X64ASM:MOV-IMM!
+      to  PLACE:OUT off VEC:AT  X64ASM:MOV-IMM!
    loop ;
 
 \ ---- values ------------------------------------------------------------------

@@ -231,28 +231,23 @@ PERSISTED-OPTION-CELL ENTRY-TICK-OWNER
 
 private
 
-PTR-VARIABLE SOURCE-A
-variable SOURCE-U
+TYPED-VARIABLE SOURCE-TEXT str SCRATCH-ONLY
 variable SCAN-I
 variable SKIP-STRINGS
 variable FOUND
 variable TOKEN-START
 variable TOKEN-BYTE
-PTR-VARIABLE TOKEN-A
-variable TOKEN-U
+TYPED-VARIABLE TOKEN-TEXT str SCRATCH-ONLY
 variable BODY-U
-PTR-VARIABLE STR-LAST-A
-variable STR-LAST-U
+TYPED-VARIABLE STR-LAST str SCRATCH-ONLY
 variable STR-LAST-KIND
 variable STR-LAST-AT
 variable STR-LAST-END
-PTR-VARIABLE TOP-PREV-A
-variable TOP-PREV-U
+TYPED-VARIABLE TOP-PREV str SCRATCH-ONLY
 TYPED-VARIABLE TOP-REJECTED nullable<u8> SCRATCH-ONLY
-PTR-VARIABLE TOP-CUR-A
-variable TOP-CUR-U
+TYPED-VARIABLE TOP-CUR str SCRATCH-ONLY
 variable TOP-DEFER                               \ a stretch is open
-PTR-VARIABLE TOP-DEFER-A  variable TOP-DEFER-U   \ its opener while its report is due, else 0
+TYPED-VARIABLE TOP-DEFER-OPENER str SCRATCH-ONLY \ its opener while its report is due, else empty
 \ Whether a definition is open at top level: closed when none is, may-open when
 \ a top-level call may have opened one.
 ENUM def-state closed may-open ;ENUM
@@ -273,18 +268,14 @@ variable BODY-MAP-N
 variable COMPOSE-ON
 \ A standalone index judges top-level calls but follows no loader dependencies.
 variable INDEX-ON
-PTR-VARIABLE COMPOSE-SUBJ-A
-variable COMPOSE-SUBJ-U
+TYPED-VARIABLE COMPOSE-SUBJ str SCRATCH-ONLY
 create COMPOSE-SUBJ-PATH PATH-CAP allot
 variable COMPOSE-SUBJ-PATH-U
 create COMPOSE-SUBJ-LABEL PATH-CAP allot
 variable COMPOSE-SUBJ-LABEL-U
-PTR-VARIABLE COMPOSE-CUR-PATH-A
-variable COMPOSE-CUR-PATH-U
-PTR-VARIABLE COMPOSE-PEND-A
-variable COMPOSE-PEND-U
-PTR-VARIABLE COMPOSE-PEND-PATH-A
-variable COMPOSE-PEND-PATH-U
+TYPED-VARIABLE COMPOSE-CUR-PATH str SCRATCH-ONLY
+TYPED-VARIABLE COMPOSE-PEND str SCRATCH-ONLY
+TYPED-VARIABLE COMPOSE-PEND-PATH str SCRATCH-ONLY
 variable COMPOSE-REQ0
 
 \ The file the composition's load fault could not read, empty for none.
@@ -297,8 +288,7 @@ variable FAULT-U
 
 \ Where the path the composition's load loads is written in the file
 \ being scanned, as the program wrote it.
-PTR-VARIABLE LOAD-PLACE-A
-variable LOAD-PLACE-U
+TYPED-VARIABLE LOAD-PLACE str SCRATCH-ONLY
 \ The subject is entry text.
 TYPED-VARIABLE ENTRY-TEXT bool
 
@@ -386,11 +376,10 @@ TYPED-VARIABLE TICK-REMAINDER bool
 defer COMPOSE-FILE ( str str -- renders parses nominal )
 
 : SOURCE@ ( -- ^u8 )
-   SOURCE-A @ ;
+   SOURCE-TEXT @ STR:DATA ;
 
 : SOURCE! ( str -- )
-   dup STR:LEN SOURCE-U !
-   STR:DATA SOURCE-A !
+   SOURCE-TEXT !
    0 TOKEN-BYTE ! ;
 
 \ The flags the top-level scan knows a `[if]` may take, the top last (FLAG-STEP).
@@ -409,23 +398,23 @@ variable FLAG-N
    SCAN-I @ 1 + SCAN-I ! ;
 
 : SKIP-WS ( -- )
-   begin SCAN-I @ SOURCE-U @ < if SCAN-C@ 33 < else 0 0= 0= then while
+   begin SCAN-I @ SOURCE-TEXT @ STR:LEN < if SCAN-C@ 33 < else 0 0= 0= then while
       SCAN-C+ drop
    repeat ;
 
 : SKIP-PAST ( n -- ) {: ch:n :}
    0 FOUND !
-   begin SCAN-I @ SOURCE-U @ < while
+   begin SCAN-I @ SOURCE-TEXT @ STR:LEN < while
       SCAN-C+ ch = if -1 FOUND ! exit then
    repeat ;
 
 : NEXT-RAW ( -- str )
    SCAN-I @ {: prev:n :}
    SKIP-WS
-   SCAN-I @ SOURCE-U @ >= if prev SOURCE-U @ dup CSR-HIT SOURCE@ 0 >str exit then
+   SCAN-I @ SOURCE-TEXT @ STR:LEN >= if prev SOURCE-TEXT @ STR:LEN dup CSR-HIT SOURCE@ 0 >str exit then
    SCAN-I @ TOKEN-START !
    SCAN-I @ TOKEN-BYTE !
-   begin SCAN-I @ SOURCE-U @ < if SCAN-C@ 32 > else 0 0= 0= then while
+   begin SCAN-I @ SOURCE-TEXT @ STR:LEN < if SCAN-C@ 32 > else 0 0= 0= then while
       SCAN-C+ drop
    repeat
    prev TOKEN-START @ SCAN-I @ CSR-HIT
@@ -435,9 +424,9 @@ variable FLAG-N
 \ source's end.
 : TOKEN-FROM ( n -- str ) {: at:n :}
    SOURCE@ {: s:^ :}
-   at BEGIN dup SOURCE-U @ < IF dup s + c@ 33 < ELSE 0 0= 0= THEN WHILE 1 + REPEAT
+   at BEGIN dup SOURCE-TEXT @ STR:LEN < IF dup s + c@ 33 < ELSE 0 0= 0= THEN WHILE 1 + REPEAT
    {: b:n :}
-   b BEGIN dup SOURCE-U @ < IF dup s + c@ 32 > ELSE 0 0= 0= THEN WHILE 1 + REPEAT
+   b BEGIN dup SOURCE-TEXT @ STR:LEN < IF dup s + c@ 32 > ELSE 0 0= 0= THEN WHILE 1 + REPEAT
    {: e:n :}
    s b +  e b - >str ;
 
@@ -470,7 +459,7 @@ variable FLAG-N
 \ The source ends inside the statement's definition, named by the token after
 \ its opener.
 : UNCLOSED-STOP ( -- )
-   TOP-CUR-A @ SOURCE@ - TOP-CUR-U @ + TOKEN-FROM {: t:str :}
+   TOP-CUR @ STR:DATA SOURCE@ - TOP-CUR @ STR:LEN + TOKEN-FROM {: t:str :}
    t t INTERPRETER:UNCLOSED-REJECT
    EXIT-STATUS:REJECTED REJECTION:STOP ;
 
@@ -485,8 +474,8 @@ variable FLAG-N
 \ Places the empty token at the statement the scan is in, labelled l lu, when
 \ a source the record knows holds it.
 : STATEMENT-AT ( str -- ) {: l:str :}
-   TOP-CUR-A @ REJECTION:PLACES? 0= IF EXIT THEN
-   TOP-CUR-A @ 0 >str REJECTION:AT  l REJECTION:EMIT-STR ;
+   TOP-CUR @ STR:DATA REJECTION:PLACES? 0= IF EXIT THEN
+   TOP-CUR @ STR:DATA 0 >str REJECTION:AT  l REJECTION:EMIT-STR ;
 
 : SC-LEAD? ( n -- bool )
    dup $73 = over $53 = or over $63 = or swap $43 = or ;
@@ -511,26 +500,25 @@ variable FLAG-N
 
 : SKIP-ESCAPED-QUOTE ( -- )
    0 FOUND !
-   begin SCAN-I @ SOURCE-U @ < while
+   begin SCAN-I @ SOURCE-TEXT @ STR:LEN < while
       SCAN-C+
       dup 92 = if
          drop
-         SCAN-I @ SOURCE-U @ < if SCAN-C+ drop then
+         SCAN-I @ SOURCE-TEXT @ STR:LEN < if SCAN-C+ drop then
       else
          34 = if -1 FOUND ! exit then
       then
    repeat ;
 
 : STR-LAST-RESET ( -- )
-   s" " STR:DATA STR-LAST-A !  0 STR-LAST-U !  0 STR-LAST-KIND !
+   s" " STR-LAST !  0 STR-LAST-KIND !
    0 STR-LAST-AT !  0 STR-LAST-END ! ;
 
 \ Record the bytes A U a literal of the given kind makes and its text as
 \ written, the RAWU bytes at RAW in the bytes being scanned.
 : STR-LAST! ( str n str -- )
    {: s:str kind:n raw:str :}
-   s STR:DATA STR-LAST-A !
-   s STR:LEN STR-LAST-U !
+   s STR-LAST !
    kind STR-LAST-KIND !
    raw STR:DATA SOURCE@ - STR-LAST-AT !
    STR-LAST-AT @ raw STR:LEN + STR-LAST-END ! ;
@@ -742,10 +730,10 @@ variable LOCAL-DEPTH                          \ blocks open, counted while a loc
    NEXT ;
 
 : RAW! ( -- )
-   NEXT-RAW  dup STR:LEN TOKEN-U !  STR:DATA TOKEN-A ! ;
+   NEXT-RAW  TOKEN-TEXT ! ;
 
 : BODY! ( -- )
-   NEXT-BODY  dup STR:LEN TOKEN-U !  STR:DATA TOKEN-A ! ;
+   NEXT-BODY  TOKEN-TEXT ! ;
 
 \ A body read and never checked as a definition's (a TRUSTED: or type body)
 \ drops the cursor it placed.
@@ -787,13 +775,13 @@ variable LOCAL-DEPTH                          \ blocks open, counted while a loc
 \ a structure still open there.
 : DEF-BODY$ ( -- str )
    BODY$ {: b:str :}
-   TOKEN-A @ TOKEN-U @ >str b STR:DATA REJECTION:CLOSER!  b ;
+   TOKEN-TEXT @ b STR:DATA REJECTION:CLOSER!  b ;
 
 \ The signature ahead of the scan, read as the engine reads a definition head's:
 \ from its `(` through its `)`, whether one opens there and whether it closes.
 \ The scan passes a closed one.
 : SIG-GROUP ( -- str bool bool )
-   SOURCE@ SCAN-I @ +  SOURCE-U @ SCAN-I @ -
+   SOURCE@ SCAN-I @ +  SOURCE-TEXT @ STR:LEN SCAN-I @ -
    {: at:^ left:n :}
    at left >str CHECKER-SIG-SPAN
    {: open:n close:n :}
@@ -1068,7 +1056,7 @@ EXPORT CHECKER-RESOLVE:HEAD-RECORD
 
 \ The record of a declaration-owner record with no operation for a step the
 \ scan takes, at the statement it is in.
-: OWNER-STOP ( -- ) TOP-CUR-A @ CHECKER-OWNER-GUARD:MISSING-OP ;
+: OWNER-STOP ( -- ) TOP-CUR @ STR:DATA CHECKER-OWNER-GUARD:MISSING-OP ;
 
 EXPORT POINTER-STORAGE:RESERVED-PTR-U8-CELL
 NCOMP-DISPATCH:DECL-CELL RESERVED-PTR-U8-CELL SOURCE-OWNER-A
@@ -1164,7 +1152,7 @@ CAST: BINDING-ACTION ( n -- [ str -- n n n ] )
    NEXT-RAW ;
 
 : LOCAL-TOKEN? ( -- bool )
-   TOKEN-A @ TOKEN-U @ >str LOCAL? ;
+   TOKEN-TEXT @ LOCAL? ;
 
 : LOCAL-ADD ( str -- ) {: s:str :}
    LOCAL-N @ 1 + LOCAL-A-RESERVE
@@ -1238,44 +1226,44 @@ variable GROUP-AT
 : APPEND-BODY-TOKEN ( -- )
    LOCAL-TOKEN? IF
       BODY-PREV-CLEAR
-      TOKEN-A @ TOKEN-U @ >str BODY-APPEND
+      TOKEN-TEXT @ BODY-APPEND
       EXIT
    THEN
-   TOKEN-A @ TOKEN-U @ >str s" {:" STR:= IF
+   TOKEN-TEXT @ s" {:" STR:= IF
       BODY-PREV-CLEAR
       TOKEN-BYTE @ GROUP-AT !
-      TOKEN-A @ TOKEN-U @ >str BODY-APPEND
+      TOKEN-TEXT @ BODY-APPEND
       APPEND-GROUP
       EXIT
    THEN
-   TOKEN-A @ TOKEN-U @ >str BLOCK-STEP
-   TOKEN-A @ TOKEN-U @ >str BODY-PARSER? IF
+   TOKEN-TEXT @ BLOCK-STEP
+   TOKEN-TEXT @ BODY-PARSER? IF
       BODY-PREV-CLEAR
-      TOKEN-A @ TOKEN-U @ >str BODY-APPEND
+      TOKEN-TEXT @ BODY-APPEND
       OPERAND BODY-APPEND
       exit
    THEN
-   TOKEN-A @ TOKEN-U @ >str STRING-OPENER? IF
-      TOKEN-A @ TOKEN-U @ >str APPEND-STRING
+   TOKEN-TEXT @ STRING-OPENER? IF
+      TOKEN-TEXT @ APPEND-STRING
    ELSE
-      TOKEN-A @ TOKEN-U @ >str BODY-TOKEN-SEEN
-      TOKEN-A @ TOKEN-U @ >str BODY-APPEND
-      TOKEN-A @ TOKEN-U @ >str SKIP-PAYLOAD
+      TOKEN-TEXT @ BODY-TOKEN-SEEN
+      TOKEN-TEXT @ BODY-APPEND
+      TOKEN-TEXT @ SKIP-PAYLOAD
    THEN ;
 
 : SKIP-BODY-TOKEN ( -- )
-   TOKEN-A @ TOKEN-U @ >str BODY-PARSER? IF OPERAND drop BODY-PREV-CLEAR exit THEN
-   TOKEN-A @ TOKEN-U @ >str STRING-OPENER? IF TOKEN-A @ TOKEN-U @ >str SKIP-STRING-REST exit THEN
-   TOKEN-A @ TOKEN-U @ >str BODY-TOKEN-SEEN
-   TOKEN-A @ TOKEN-U @ >str SKIP-PAYLOAD ;
+   TOKEN-TEXT @ BODY-PARSER? IF OPERAND drop BODY-PREV-CLEAR exit THEN
+   TOKEN-TEXT @ STRING-OPENER? IF TOKEN-TEXT @ SKIP-STRING-REST exit THEN
+   TOKEN-TEXT @ BODY-TOKEN-SEEN
+   TOKEN-TEXT @ SKIP-PAYLOAD ;
 
 \ SKIP-BODY-TOKEN for a definition body, which declares locals.
 : SKIP-DEF-TOKEN ( -- )
    LOCAL-TOKEN? IF BODY-PREV-CLEAR EXIT THEN
-   TOKEN-A @ TOKEN-U @ >str s" {:" STR:= IF
+   TOKEN-TEXT @ s" {:" STR:= IF
       BODY-PREV-CLEAR  TOKEN-BYTE @ GROUP-AT !  SKIP-GROUP EXIT
    THEN
-   TOKEN-A @ TOKEN-U @ >str BLOCK-STEP
+   TOKEN-TEXT @ BLOCK-STEP
    SKIP-BODY-TOKEN ;
 
 \ The owner record stores raw execution tokens; each view states the signature
@@ -1612,8 +1600,7 @@ CAST: STRETCH-ACTION ( n -- [ str -- ] )
 \ left when code the check does not follow may close it: the run decides.
 ENUM callback-group closed open skipped left ;ENUM
 TYPED-VARIABLE CB-GROUP callback-group
-PTR-VARIABLE CB-OPENER-A
-variable CB-OPENER-U
+TYPED-VARIABLE CB-OPENER str SCRATCH-ONLY
 variable CB-AT
 variable CB-NAME-U
 : CB-CLOSED! ( -- ) construct callback-group closed CB-GROUP ! ;
@@ -1682,19 +1669,18 @@ variable DEFERRED-N
    dup -1 = IF drop 1 CERTIFIED-N +! EXIT THEN
    2 = IF 1 DEFERRED-N +! THEN ;
 
-PTR-VARIABLE TICK-BODY-A
-variable TICK-BODY-U
+TYPED-VARIABLE TICK-BODY str SCRATCH-ONLY
 variable TICK-BODY-VERDICT
 
 : TICK-BODY-CHECK ( -- )
-   TICK-BODY-A @ TICK-BODY-U @ >str CHECK! TICK-BODY-VERDICT ! ;
+   TICK-BODY @ CHECK! TICK-BODY-VERDICT ! ;
 
 : TICK-BODY-RUN ( -- )
-   TICK-BODY-U @ ['] TICK-BODY-CHECK CSR-CHECK ;
+   TICK-BODY @ STR:LEN ['] TICK-BODY-CHECK CSR-CHECK ;
 
 : VERIFY-BODY ( -- n )
    DEF-BODY$ {: b:str :}
-   b STR:DATA TICK-BODY-A !  b STR:LEN TICK-BODY-U !
+   b TICK-BODY !
    b [: TICK-BODY-RUN ;] WITH-BODY-TICK-ORDER
    IF true TICK-REMAINDER ! 2 ELSE TICK-BODY-VERDICT @ THEN BODY-VERDICT ;
 
@@ -1703,10 +1689,8 @@ variable TICK-BODY-VERDICT
 : CHECK-DOES-BODY ( str str str -- n )
    NCOMP-DISPATCH:DECL-VERIFY-SOURCE-DOES-OFF OWNER-XT DOES-ACTION execute ;
 
-PTR-VARIABLE TICK-DOES-SA
-variable TICK-DOES-SU
-PTR-VARIABLE TICK-DOES-NA
-variable TICK-DOES-NU
+TYPED-VARIABLE TICK-DOES-SIG str SCRATCH-ONLY
+TYPED-VARIABLE TICK-DOES-NAMES str SCRATCH-ONLY
 variable TICK-DOES-VERDICT
 
 \ The native compiler can reject an earlier parent token before it reaches a
@@ -1716,16 +1700,13 @@ DYNAMIC-BUFFER DOES-PARENT-BUF u8
 DYNAMIC-BUFFER DOES-PARENT-MAP n
 variable DOES-PARENT-U
 variable DOES-PARENT-MAP-N
-PTR-VARIABLE DOES-CLOSER-A
-variable DOES-CLOSER-U
+TYPED-VARIABLE DOES-CLOSER str SCRATCH-ONLY
 variable DOES-DEF-VERDICT
 variable DOES-ACCEPTED                  \ both parent and clause certified
 TYPED-VARIABLE DOES-PARENT-REJECTED bool
-PTR-VARIABLE DOES-CLAUSE-A
-variable DOES-CLAUSE-U
+TYPED-VARIABLE DOES-CLAUSE-TEXT str SCRATCH-ONLY
 variable DOES-CLAUSE-WHY
-PTR-VARIABLE DOES-CLAUSE-NAME-A
-variable DOES-CLAUSE-NAME-U
+TYPED-VARIABLE DOES-CLAUSE-NAME str SCRATCH-ONLY
 
 \ The maps move cell by cell as the cells they are.
 : DOES-PARENT-ROOM ( n n -- ) {: u:n c:n :}
@@ -1745,23 +1726,23 @@ variable DOES-CLAUSE-NAME-U
    DOES-PARENT-U @ BODY-U !  DOES-PARENT-MAP-N @ BODY-MAP-N ! ;
 
 : REPORT-DOES-CLAUSE ( -- )
-   DOES-CLAUSE-U @ 0= IF EXIT THEN
-   DOES-CLAUSE-A @ DOES-CLAUSE-U @ >str DOES-CLAUSE-WHY @
-   DOES-CLAUSE-NAME-A @ DOES-CLAUSE-NAME-U @ >str REPORT-DEFERRAL ;
+   DOES-CLAUSE-TEXT @ STR:LEN 0= IF EXIT THEN
+   DOES-CLAUSE-TEXT @ DOES-CLAUSE-WHY @
+   DOES-CLAUSE-NAME @ REPORT-DEFERRAL ;
 
 : TICK-DOES-CHECK ( -- )
-   TICK-BODY-A @ TICK-BODY-U @ >str
-   TICK-DOES-SA @ TICK-DOES-SU @ >str TICK-DOES-NA @ TICK-DOES-NU @ >str
+   TICK-BODY @
+   TICK-DOES-SIG @ TICK-DOES-NAMES @
    CHECK-DOES-BODY TICK-DOES-VERDICT ! ;
 
 : TICK-DOES-RUN ( -- )
-   TICK-BODY-U @ ['] TICK-DOES-CHECK CSR-CHECK ;
+   TICK-BODY @ STR:LEN ['] TICK-DOES-CHECK CSR-CHECK ;
 
 : VERIFY-DOES-BODY ( str str -- n ) {: sig:str ns:str :}
    DEF-BODY$ {: b:str :}
-   b STR:DATA TICK-BODY-A !  b STR:LEN TICK-BODY-U !
-   sig STR:DATA TICK-DOES-SA !  sig STR:LEN TICK-DOES-SU !
-   ns STR:DATA TICK-DOES-NA !  ns STR:LEN TICK-DOES-NU !
+   b TICK-BODY !
+   sig TICK-DOES-SIG !
+   ns TICK-DOES-NAMES !
    b [: TICK-DOES-RUN ;] WITH-BODY-TICK-ORDER
    IF true TICK-REMAINDER ! 2 ELSE TICK-DOES-VERDICT @ THEN BODY-VERDICT ;
 
@@ -1769,23 +1750,21 @@ variable DOES-CLAUSE-NAME-U
 \ scanned: a created effect is recorded on the definition's own entry, so the
 \ recorders below ask the scope for that entry once the body has certified.
 \ RECORD-EXPORT pins the name it re-exports here for the quotation it catches.
-PTR-VARIABLE DEF-NAME-A
-variable DEF-NAME-U
+TYPED-VARIABLE DEF-NAME-TEXT str SCRATCH-ONLY
 variable DEF-NAME-BYTE
-PTR-VARIABLE DEF-SIG-A                        \ its signature, inside the parens
-variable DEF-SIG-U
+TYPED-VARIABLE DEF-SIG str SCRATCH-ONLY                        \ its signature, inside the parens
 variable WRAP-DEFINERS                        \ definer calls in this body …
 variable WRAP-CTL                             \ … and whether the line ever bent
 variable WRAP-DEFINER                             \ the definer the last call names
 variable WRAP-MAKES                           \ a `create` or definer call before any bend
 
 : DEF-NAME! ( -- )
-   TOKEN-U @ DEF-NAME-U !  TOKEN-A @ DEF-NAME-A !  TOKEN-BYTE @ DEF-NAME-BYTE ! ;
+   TOKEN-TEXT @ DEF-NAME-TEXT !  TOKEN-BYTE @ DEF-NAME-BYTE ! ;
 
 \ The body of the definition DEF-NAME! pinned, checked with its name armed;
 \ VERIFY-DEFINITION asked the seal at the name.
 : VERIFY-NAMED-BODY ( -- n )
-   DEF-NAME-A @ DEF-NAME-U @ >str DEF-NAME-BYTE @ DEF-NAME-U @ ARM-UNSEALED
+   DEF-NAME-TEXT @ DEF-NAME-BYTE @ DEF-NAME-TEXT @ STR:LEN ARM-UNSEALED
    VERIFY-BODY
    DISARM ;
 
@@ -1799,7 +1778,7 @@ variable WRAP-MAKES                           \ a `create` or definer call befor
    sig false ns RECORD-SYM? DEFINER-ADD ;
 
 : DEFINER-RECORD ( str -- )
-   DEF-NAME-A @ DEF-NAME-U @ >str DEFINER-RECORD-AS ;
+   DEF-NAME-TEXT @ DEFINER-RECORD-AS ;
 
 \ A definer this pre-pass read is in its table; one compiled in the checking
 \ process the checker answers.
@@ -1824,7 +1803,7 @@ variable WRAP-MAKES                           \ a `create` or definer call befor
 : VERIFY-WRAPPER ( -- )
    WRAP-CTL @ IF EXIT THEN
    WRAP-DEFINERS @ 1 <> IF EXIT THEN
-   WRAP-DEFINER @  DEF-NAME-A @ DEF-NAME-U @ >str RECORD-SYM?  DEFINER-INHERIT ;
+   WRAP-DEFINER @  DEF-NAME-TEXT @ RECORD-SYM?  DEFINER-INHERIT ;
 
 \ The live probe follows interpreter syntax. A selected public word can be
 \ probed by its qualified spelling even when the verifier's using mirror does
@@ -1857,50 +1836,50 @@ DYNAMIC-BUFFER TICK-QUAL u8
 : TICK-BODY-STEP ( -- )
    DEF-TICK-ORDER @ TICK-UNKNOWN = IF EXIT THEN
    LOCAL-TOKEN? IF EXIT THEN
-   TOKEN-A @ TOKEN-U @ >str STRING-OPENER? IF EXIT THEN
-   TOKEN-A @ TOKEN-U @ >str s" [']" STR:= IF EXIT THEN
-   TOKEN-A @ TOKEN-U @ >str s" [" STR:=
-   TOKEN-A @ TOKEN-U @ >str TICK-RESIDENT-IMM? or IF
+   TOKEN-TEXT @ STRING-OPENER? IF EXIT THEN
+   TOKEN-TEXT @ s" [']" STR:= IF EXIT THEN
+   TOKEN-TEXT @ s" [" STR:=
+   TOKEN-TEXT @ TICK-RESIDENT-IMM? or IF
       TICK-UNKNOWN DEF-TICK-ORDER !  NULLABLE:NONE DEF-TICK-OWNER !
       TICK-CONTEXT-UNKNOWN
    THEN ;
 
 : DOES-TOKEN? ( -- bool )
    LOCAL-TOKEN? IF false EXIT THEN
-   TOKEN-A @ TOKEN-U @ >str s" does>" STR:=CI ;
+   TOKEN-TEXT @ s" does>" STR:=CI ;
 
 \ The load rejects a second `does>` as it reads it, before it checks any of the
 \ definition: from the first, the read token, the rest is read for one, which is
 \ then the read token. Else the scan ends where it stood.
 : DOES-AGAIN? ( -- bool )
-   SCAN-I @ TOKEN-A @ TOKEN-U @ >str TOKEN-BYTE @ CSR-SUBJ @
+   SCAN-I @ TOKEN-TEXT @ TOKEN-BYTE @ CSR-SUBJ @
    {: at:n s:str byte:n subj:n :}
    0 CSR-SUBJ !
    LOCALS-RESET  BODY-PREV-CLEAR
    BEGIN
       BODY!
       DOES-TOKEN? IF subj CSR-SUBJ !  true EXIT THEN
-      TOKEN-U @ 0=  TOKEN-A @ TOKEN-U @ >str s" ;" STR:=  or 0=
+      TOKEN-TEXT @ STR:LEN 0=  TOKEN-TEXT @ s" ;" STR:=  or 0=
    WHILE SKIP-DEF-TOKEN REPEAT
-   at SCAN-I !  s STR:DATA TOKEN-A !  s STR:LEN TOKEN-U !  byte TOKEN-BYTE !  subj CSR-SUBJ !
+   at SCAN-I !  s TOKEN-TEXT !  byte TOKEN-BYTE !  subj CSR-SUBJ !
    LOCALS-RESET  BODY-PREV-CLEAR
    false ;
 
 : DOES-TWICE-STOP ( -- )
-   TOKEN-A @ TOKEN-U @ >str REJECTION:DOES-TWICE
+   TOKEN-TEXT @ REJECTION:DOES-TWICE
    MULTI-ERR? IF REJECTION:KEEP ELSE EXIT-STATUS:REJECTED REJECTION:STOP THEN ;
 
 \ The clause's declaration is recorded unless body or clause stops or is
 \ rejected. A body deferral hides the clause's, never the clause's stop.
 : VERIFY-DOES ( -- bool )
-   TOKEN-A @ TOKEN-U @ >str {: opener:str :}
+   TOKEN-TEXT @ {: opener:str :}
    false DOES-ACCEPTED !
    DEF-TICK-ORDER @ {: order:n :}
    order TICK-GATE = {: gate:bool :}
    order TICK-UNKNOWN = {: unknown:bool :}
    false DOES-PARENT-REJECTED !
    0 DOES-DEF-VERDICT !
-   0 DOES-CLAUSE-U !
+   s" " DOES-CLAUSE-TEXT !
    gate unknown or IF
       gate IF TICK-PARENT-GATE ELSE TICK-PARENT-UNKNOWN THEN DEF-TICK-ORDER !
       VERIFY-NAMED-BODY 2 <> DOES-PARENT-REJECTED !
@@ -1908,7 +1887,7 @@ DYNAMIC-BUFFER TICK-QUAL u8
       TICK-REMAINDER @ IF 2 REPORT-DEFERRED false EXIT THEN
    THEN
    gate unknown or IF
-      TOKEN-A @ DOES-CLOSER-A !  TOKEN-U @ DOES-CLOSER-U !
+      TOKEN-TEXT @ DOES-CLOSER !
       DOES-PARENT-KEEP
    ELSE
       VERIFY-NAMED-BODY dup DOES-DEF-VERDICT ! REPORT-DEFERRED
@@ -1926,26 +1905,26 @@ DYNAMIC-BUFFER TICK-QUAL u8
    LOCALS-RESET
    BEGIN
       BODY!
-      TOKEN-U @ 0= IF UNCLOSED-STOP THEN
-      TOKEN-A @ TOKEN-U @ >str s" ;" STR:= IF
+      TOKEN-TEXT @ STR:LEN 0= IF UNCLOSED-STOP THEN
+      TOKEN-TEXT @ s" ;" STR:= IF
          TICK-REMAINDER @ DOES-PARENT-REJECTED @ or IF false EXIT THEN
-         sig DEF-NAME-A @ DEF-NAME-U @ >str VERIFY-DOES-BODY
+         sig DEF-NAME-TEXT @ VERIFY-DOES-BODY
          {: clause:n :}
          TICK-REMAINDER @ IF clause REPORT-DEFERRED  false EXIT THEN
          clause 0= IF false EXIT THEN
          gate unknown or IF
             clause 2 = IF
                DEFERRED-BODY {: cs:str why:n cn:str :}
-               cn STR:DATA DOES-CLAUSE-NAME-A !  cn STR:LEN DOES-CLAUSE-NAME-U !
-               why DOES-CLAUSE-WHY !  cs STR:DATA DOES-CLAUSE-A !  cs STR:LEN DOES-CLAUSE-U !
+               cn DOES-CLAUSE-NAME !
+               why DOES-CLAUSE-WHY !  cs DOES-CLAUSE-TEXT !
             THEN
-            TOKEN-A @ {: end:^ :}  TOKEN-U @ {: endu:n :}
+            TOKEN-TEXT @ {: end:str :}
             DOES-PARENT-BACK
-            DOES-CLOSER-A @ TOKEN-A !  DOES-CLOSER-U @ TOKEN-U !
+            DOES-CLOSER @ TOKEN-TEXT !
             [: DOES-PARENT-RUN ;] catch {: rc:n :}
             rc 0<> IF REPORT-DOES-CLAUSE rc throw THEN
             DOES-DEF-VERDICT @ 2 = IF 2 REPORT-DEFERRED ELSE REPORT-DOES-CLAUSE THEN
-            end TOKEN-A !  endu TOKEN-U !
+            end TOKEN-TEXT !
             TICK-REMAINDER @ IF false EXIT THEN
          ELSE
             DOES-DEF-VERDICT @ 2 <> IF clause REPORT-DEFERRED THEN
@@ -2044,7 +2023,7 @@ defer ON-LOADER ( n n str n -- )
 
 \ The file being scanned, named as its packets name it.
 : FILE$ ( -- str )
-   COMPOSE-CUR-PATH-A @ COMPOSE-CUR-PATH-U @ >str COMPOSE-DIAG$ ;
+   COMPOSE-CUR-PATH @ COMPOSE-DIAG$ ;
 
 \ Whether the file being scanned is the subject, the composition's first
 \ visit: a later read of the subject's path, an include of it, is not.
@@ -2073,9 +2052,9 @@ private
 \ text makes has none, as the load's command-line text's has none.
 : LOAD-PLACE! ( str -- ) {: s:str :}
    ENTRY-TEXT @ SUBJECT? and IF
-      s" " STR:DATA LOAD-PLACE-A !  0 LOAD-PLACE-U ! EXIT
+      s" " LOAD-PLACE ! EXIT
    THEN
-   s STR:DATA LOAD-PLACE-A !  s STR:LEN LOAD-PLACE-U ! ;
+   s LOAD-PLACE ! ;
 
 \ These declaration arms are dispatched before dictionary lookup. Their scanner
 \ counterparts do no arbitrary execution.
@@ -2162,10 +2141,10 @@ ENGINE-TARGET-INIT
 \ not a use of the older one.
 : COLON-NAME-USE? ( n n -- bool )
    {: s:n e:n :}
-   TOP-CUR-A @ TOP-CUR-U @ >str s" :" STR:=CI
-   TOP-CUR-A @ TOP-CUR-U @ >str s" kernel:" STR:=CI or
+   TOP-CUR @ s" :" STR:=CI
+   TOP-CUR @ s" kernel:" STR:=CI or
    s DEF-NAME-BYTE @ = and
-   e DEF-NAME-BYTE @ DEF-NAME-U @ + = and ;
+   e DEF-NAME-BYTE @ DEF-NAME-TEXT @ STR:LEN + = and ;
 
 : USE-SEEN ( n n n n n n -- )
    {: s:n e:n sym:n v:n ds:n de:n :}
@@ -2271,7 +2250,7 @@ ENGINE-TARGET-INIT
 
 : DEFINED-HERE ( str str n n -- )
    {: name:str eff:str at:n class:n :}
-   TOP-CUR-A @ TOP-CUR-U @ >str name eff at at name STR:LEN + class DEFINED ;
+   TOP-CUR @ name eff at at name STR:LEN + class DEFINED ;
 
 \ The effect record rec1, an offset + 1, holds, or empty when that is 0 or TEXT
 \ cannot say it; it lies past TEXT-LEN, where the next TEXT write lands.
@@ -2300,7 +2279,7 @@ ENGINE-TARGET-INIT
 \ `constant` and `variable` read their own, every other definer's reaches
 \ `create`.
 : STORAGE-KEYWORD ( -- str )
-   TOP-CUR-A @ TOP-CUR-U @ >str {: s:str :}
+   TOP-CUR @ {: s:str :}
    s s" constant" STR:=CI IF s" constant" EXIT THEN
    s s" variable" STR:=CI IF s" variable" EXIT THEN
    s" create" ;
@@ -2355,8 +2334,8 @@ EXPORT CHECKER-OVERLAY:UNSTATED?
 \ A `constant`'s value is stated when the token before it gives one and no
 \ skipped string literal or open stretch can have pushed another.
 : RECORD-CONSTANT ( -- )
-   STR-LAST-KIND @ 0=  TOP-DEFER @ 0= and  TOP-PREV-U @ 0<> and {: plain:bool :}
-   TOP-PREV-A @ TOP-PREV-U @ >str {: prev:str :}
+   STR-LAST-KIND @ 0=  TOP-DEFER @ 0= and  TOP-PREV @ STR:LEN 0<> and {: plain:bool :}
+   TOP-PREV @ {: prev:str :}
    plain IF prev STATED-VALUE ELSE 0 false THEN {: v:n stated:bool :}
    plain IF prev VALUE-EFFECT ELSE s" -- a" THEN
    DEF-CONSTANT RAW-TRUST-NAME {: name:str kept:bool :}
@@ -2396,7 +2375,7 @@ EXPORT CHECKER-OVERLAY:UNSTATED?
 : TRUST-DEFER ( -- )
    NAME-TOKEN {: name:str :}
    name STR:LEN 0= IF NAME-STOP THEN
-   TOP-CUR-A @ TOP-CUR-U @ >str name REJECTION:NOT-A-NAME
+   TOP-CUR @ name REJECTION:NOT-A-NAME
    NAME-DECLARED
    name TOKEN-BYTE @ TRUST-DEFER-SIGNATURE ;
 
@@ -2406,7 +2385,7 @@ variable TRUSTED-DOES
 \ when it may call a word.
 : TRUSTED-CALL ( str -- ) {: ns:str :}
    TRUSTED-DOES @ LOCAL-TOKEN? or IF EXIT THEN
-   TOKEN-A @ TOKEN-U @ >str {: s:str :}
+   TOKEN-TEXT @ {: s:str :}
    s s" {:" STR:=  s BODY-PARSER? or  s STRING-OPENER? or IF EXIT THEN
    s NUMERAL:READ drop nip nip IF EXIT THEN
    s WRAP-CTL-TOK? IF EXIT THEN
@@ -2416,12 +2395,11 @@ variable TRUSTED-DOES
    s ns TRUSTED-REACH ;
 
 variable TRUSTED-CUT              \ where BODY-BUF's clause body starts, 0 for none
-PTR-VARIABLE TRUSTED-SIG-A
-variable TRUSTED-SIG-U
+TYPED-VARIABLE TRUSTED-SIG str SCRATCH-ONLY
 
 \ The clause's signature is read and its body joins with locals of its own.
 : APPEND-CLAUSE ( -- )
-   TOKEN-A @ TOKEN-U @ >str SIGNATURE-AT dup STR:LEN TRUSTED-SIG-U !  STR:DATA TRUSTED-SIG-A !
+   TOKEN-TEXT @ SIGNATURE-AT TRUSTED-SIG !
    LOCALS-RESET  BODY-PREV-CLEAR
    BODY-U @ TRUSTED-CUT ! ;
 
@@ -2432,8 +2410,8 @@ variable TRUSTED-SIG-U
    0 TRUSTED-CUT !
    BEGIN
       BODY!
-      TOKEN-U @ 0= IF UNCLOSED-STOP THEN
-      TOKEN-A @ TOKEN-U @ >str s" ;" STR:= IF true EXIT THEN
+      TOKEN-TEXT @ STR:LEN 0= IF UNCLOSED-STOP THEN
+      TOKEN-TEXT @ s" ;" STR:= IF true EXIT THEN
       DOES-TOKEN? IF
          TRUSTED-CUT @ 0<> IF false EXIT THEN
          APPEND-CLAUSE
@@ -2455,8 +2433,8 @@ variable TRUSTED-SIG-U
    TRUSTED-CUT @ {: cut:n :}
    cut 0= IF -1 EXIT THEN
    BODY$ {: s:str :}
-   TOKEN-A @ TOKEN-U @ >str s STR:DATA cut + REJECTION:CLOSER!
-   s STR:DATA cut +  s STR:LEN cut - >str  TRUSTED-SIG-A @ TRUSTED-SIG-U @ >str ns
+   TOKEN-TEXT @ s STR:DATA cut + REJECTION:CLOSER!
+   s STR:DATA cut +  s STR:LEN cut - >str  TRUSTED-SIG @ ns
    CHECKER-TRUSTED-DOES! BODY-VERDICT ;
 
 \ The verdict on NAME's clause, after the head's require checks, as the load
@@ -2483,16 +2461,16 @@ variable TRUSTED-SIG-U
    0 TRUSTED-DOES !
    BEGIN
       BODY!
-      TOKEN-U @ 0= IF UNCLOSED-STOP THEN
-      TOKEN-A @ TOKEN-U @ >str s" ;" STR:= IF EXIT THEN
+      TOKEN-TEXT @ STR:LEN 0= IF UNCLOSED-STOP THEN
+      TOKEN-TEXT @ s" ;" STR:= IF EXIT THEN
       DOES-TOKEN? IF
          TRUSTED-DOES @ 0<> IF DOES-TWICE-STOP THEN
          \ An index checks no TRUSTED: clause, so this one's acceptance is unknown.
          INDEX-ON @ IF
             true TICK-REMAINDER !
-            TOKEN-A @ TOKEN-U @ >str 0 DEFER-AT EXIT
+            TOKEN-TEXT @ 0 DEFER-AT EXIT
          THEN
-         TOKEN-A @ TOKEN-U @ >str SIGNATURE-AT
+         TOKEN-TEXT @ SIGNATURE-AT
          kept IF ns DEFINER-RECORD-AS ELSE drop THEN
          -1 TRUSTED-DOES !
       ELSE
@@ -2534,7 +2512,7 @@ variable TRUSTED-SIG-U
 : CAST-DECLARATION ( -- )
    NAME-TOKEN {: name:str :}
    name STR:LEN 0= IF NAME-STOP THEN
-   TOP-CUR-A @ TOP-CUR-U @ >str name REJECTION:NOT-A-NAME
+   TOP-CUR @ name REJECTION:NOT-A-NAME
    NAME-DECLARED
    TOKEN-BYTE @ {: at:n :}
    name at REJECT-DUPLICATE IF name SIGNATURE-AT drop EXIT THEN
@@ -2585,7 +2563,7 @@ variable TRUSTED-SIG-U
 \ rendered text the run alone reads may have opened one; then the run judges it.
 : PACKAGE-KEYWORD-GUARD ( -- bool )
    CHECKER-AUTH-PACKAGE-ACTIVE? IF true EXIT THEN
-   TOP-CUR-A @ TOP-CUR-U @ >str {: s:str :}
+   TOP-CUR @ {: s:str :}
    s UNSEEN-COVERS? IF s DW-RENDERED DEFER-AT  false EXIT THEN
    s INTERPRETER:PKG-CONTEXT-REJECT  EXIT-STATUS:REJECTED REJECTION:STOP ;
 
@@ -2662,7 +2640,7 @@ DYNAMIC-BUFFER NOM-TAIL u8
 
 : CAST-DEFINED ( n n -- )
    {: at:n u:n :}
-   TOP-CUR-A @ TOP-CUR-U @ >str DTC-NAME$ DTC-SIG$ at at u + DEF-WORD DEFINED ;
+   TOP-CUR @ DTC-NAME$ DTC-SIG$ at at u + DEF-WORD DEFINED ;
 
 \ Under MULTI-ERR? the scan goes on and the caller registers nothing, so
 \ TOP-DEFINER? opens an unreported stretch.
@@ -2674,7 +2652,7 @@ DYNAMIC-BUFFER NOM-TAIL u8
    0 NEWEST-SYM !
    NAME-TOKEN {: name:str :}
    name STR:LEN 0= IF NAME-STOP THEN
-   TOP-CUR-A @ TOP-CUR-U @ >str name REJECTION:NOT-A-NAME
+   TOP-CUR @ name REJECTION:NOT-A-NAME
    name name DEF-NAME-REJECT? IF DECLARATION-END EXIT THEN
    name TYPE-RESERVED? IF
       name CHECKER-LINEAR-TAKEN  DECLARATION-END EXIT
@@ -2746,7 +2724,7 @@ EXPORT TYPE-DECL:TDECL-SUMTYPE
    TFAM-N@ {: before:n :}
    \ The front reads its keyword as the token read last, as on the native path.
    SRCLOC:TOKEN$ {: oa:^ ou:n :}
-   TOP-CUR-A @ TOP-CUR-U @ SRCLOC:TOKEN!
+   TOP-CUR @ STR:DATA TOP-CUR @ STR:LEN SRCLOC:TOKEN!
    name BODY$
    [: [: TDECL-SUMTYPE ;] DECL-REPLAY:RP-RUN ;]
    [: oa ou SRCLOC:TOKEN! ;] finally
@@ -2757,7 +2735,7 @@ EXPORT TYPE-DECL:TDECL-SUMTYPE
 : RECORD-SUMTYPE ( -- )
    0 NEWEST-SYM !
    NAME-TOKEN TOKEN-BYTE @ {: name:str at:n :}
-   TOP-CUR-A @ TOP-CUR-U @ >str name REJECTION:NOT-A-NAME
+   TOP-CUR @ name REJECTION:NOT-A-NAME
    name at SEALED-FAMILY
    name [: RECORD-SUMTYPE-BODY ;] [: SUM-VAR-AT-RELEASE ;] finally ;
 
@@ -2834,11 +2812,8 @@ EXPORT TYPE-DECL:TDECL-SUMTYPE
    rc TYPE-DECL:E-TDECL-UNRESOLVED <> IF rc throw THEN
    QUIET-TYPE-REPORT ;
 
-PTR-VARIABLE STG-A
-variable STG-U
-PTR-VARIABLE STG-START
-PTR-VARIABLE STG-TYPE-A
-variable STG-TYPE-U
+TYPED-VARIABLE STG str SCRATCH-ONLY
+TYPED-VARIABLE STG-TYPE str SCRATCH-ONLY
 
 : SCAN-LINE-TOKEN ( -- str )
    SCAN-I @ {: end:n :}
@@ -2850,15 +2825,14 @@ variable STG-TYPE-U
    ended IF depth 0 0= 0= EXIT THEN
    depth 0 > IF NEXT-RAW ELSE SCAN-LINE-TOKEN THEN {: s:str :}
    s STR:LEN 0= IF depth 0 0= 0= EXIT THEN
-   s STR:DATA STG-A !  s STR:LEN STG-U !
+   s STG !
    depth 0 0= ;
 
 : SCAN-STORAGE-TYPE ( -- str )
-   SCAN-LINE-TOKEN dup STR:LEN STG-U !  STR:DATA STG-A !
-   STG-A @ STG-START !
-   0 BEGIN STG-A @ STG-U @ >str CHECKER-TYPE-SPAN-STEP SCAN-STORAGE-MORE? 0= UNTIL drop
-   STG-START @  STG-A @ STG-U @ + STG-START @ - >str
-   dup dup STR:LEN STG-TYPE-U !  STR:DATA STG-TYPE-A ! ;
+   SCAN-LINE-TOKEN dup STG !  STR:DATA {: start:^ :}
+   0 BEGIN STG @ CHECKER-TYPE-SPAN-STEP SCAN-STORAGE-MORE? 0= UNTIL drop
+   start  STG @ STR:DATA STG @ STR:LEN + start - >str
+   dup STG-TYPE ! ;
 
 \ Whether the next token on the line is the SCRATCH-ONLY clause, consumed; any
 \ other is left unread.
@@ -2875,8 +2849,8 @@ variable STG-TYPE-U
 : RECORD-NEWTYPE ( -- )
    0 NEWEST-SYM !
    NAME-TOKEN TOKEN-BYTE @ {: name:str at:n :}
-   TOP-CUR-A @ TOP-CUR-U @ >str name REJECTION:NOT-A-NAME
-   name STR:LEN 0= IF name TOP-CUR-A @ TOP-CUR-U @ >str s" newtype" CHECKER-DEFFAMILY EXIT THEN
+   TOP-CUR @ name REJECTION:NOT-A-NAME
+   name STR:LEN 0= IF name TOP-CUR @ s" newtype" CHECKER-DEFFAMILY EXIT THEN
    name at SEALED-FAMILY
    0 0= 0= name STR:LEN 0 ?do name STR:DATA i + c@ 60 = or loop
    IF name NEWTYPE-CELL EXIT THEN
@@ -2910,7 +2884,7 @@ variable STG-TYPE-U
    0 NEWEST-SYM !
    NAME-TOKEN {: name:str :}
    name STR:LEN 0= IF NAME-STOP THEN
-   TOP-CUR-A @ TOP-CUR-U @ >str name REJECTION:NOT-A-NAME
+   TOP-CUR @ name REJECTION:NOT-A-NAME
    TOKEN-BYTE @ {: at:n :}
    name MANGLE {: tail:str :}
    DEFTYPE-BASE {: bs:str based:bool :}
@@ -2942,8 +2916,8 @@ variable STG-TYPE-U
 : SCAN-STORAGE-NAME ( -- str )
    0 NEWEST-SYM !
    SCAN-LINE-TOKEN
-   dup STR:LEN 0= IF TOP-CUR-A @ TOP-CUR-U @ >str CHECKER-STORAGE-NAME-REJECT EXIT THEN
-   TOP-CUR-A @ TOP-CUR-U @ >str over REJECTION:NOT-A-NAME
+   dup STR:LEN 0= IF TOP-CUR @ CHECKER-STORAGE-NAME-REJECT EXIT THEN
+   TOP-CUR @ over REJECTION:NOT-A-NAME
    dup CHECKER-LBUF-NAME-OK? IF
       dup TOKEN-BYTE @ REJECT-DUPLICATE 0= IF EXIT THEN
    THEN
@@ -2969,7 +2943,7 @@ variable STG-TYPE-U
    gen SOURCE@ at + name STR:LEN >str DUPLICATE-AT!  false ;
 
 : RECORD-LAYOUT-BUFFER ( -- )
-   TOP-PREV-A @ TOP-PREV-U @ >str {: count:str :}
+   TOP-PREV @ {: count:str :}
    SCAN-STORAGE-NAME TOKEN-BYTE @ {: name:str at:n :}
    name STR:LEN 0= IF EXIT THEN
    SCAN-STORAGE-TYPE {: type:str :}
@@ -2997,7 +2971,7 @@ variable STG-TYPE-U
    name at DEF-STORAGE DEFINED-MADE ;
 
 : RECORD-TYPED-BUFFER ( -- )
-   TOP-PREV-A @ TOP-PREV-U @ >str {: count:str :}
+   TOP-PREV @ {: count:str :}
    SCAN-STORAGE-NAME TOKEN-BYTE @ {: name:str at:n :}
    name STR:LEN 0= IF SCAN-SCRATCH-CLAUSE? drop EXIT THEN
    SCAN-STORAGE-TYPE {: type:str :}
@@ -3025,7 +2999,7 @@ variable STG-TYPE-U
    name at DEF-STORAGE DEFINED-MADE ;
 
 : RECORD-BYTE-BUFFER ( -- )
-   TOP-PREV-A @ TOP-PREV-U @ >str {: count:str :}
+   TOP-PREV @ {: count:str :}
    SCAN-STORAGE-NAME TOKEN-BYTE @ {: name:str at:n :}
    name STR:LEN 0= IF EXIT THEN
    SCAN-STORAGE-TYPE {: type:str :}
@@ -3037,7 +3011,7 @@ variable STG-TYPE-U
 
 
 : RECORD-CWORK-SPAN ( -- )
-   TOP-PREV-A @ TOP-PREV-U @ >str {: count:str :}
+   TOP-PREV @ {: count:str :}
    SCAN-STORAGE-NAME TOKEN-BYTE @ {: name:str at:n :}
    name STR:LEN 0= IF EXIT THEN
    SCAN-STORAGE-TYPE {: type:str :}
@@ -3108,8 +3082,8 @@ variable STG-TYPE-U
 : RECORD-ARENA ( -- )
    0 NEWEST-SYM !
    SCAN-LINE-TOKEN TOKEN-BYTE @ {: name:str at:n :}
-   name STR:LEN 0= IF TOP-CUR-A @ TOP-CUR-U @ >str CHECKER-STORAGE-NAME-REJECT EXIT THEN
-   TOP-CUR-A @ TOP-CUR-U @ >str name REJECTION:NOT-A-NAME
+   name STR:LEN 0= IF TOP-CUR @ CHECKER-STORAGE-NAME-REJECT EXIT THEN
+   TOP-CUR @ name REJECTION:NOT-A-NAME
    SCAN-STORAGE-TYPE {: type:str :}
    name CHECKER-LBUF-NAME-OK? 0= IF EXIT THEN
    name at name STR:LEN SEALED-NAME
@@ -3143,8 +3117,8 @@ variable STG-TYPE-U
 : RECORD-HEAP ( -- )
    0 NEWEST-SYM !
    SCAN-LINE-TOKEN TOKEN-BYTE @ {: name:str at:n :}
-   name STR:LEN 0= IF TOP-CUR-A @ TOP-CUR-U @ >str CHECKER-STORAGE-NAME-REJECT EXIT THEN
-   TOP-CUR-A @ TOP-CUR-U @ >str name REJECTION:NOT-A-NAME
+   name STR:LEN 0= IF TOP-CUR @ CHECKER-STORAGE-NAME-REJECT EXIT THEN
+   TOP-CUR @ name REJECTION:NOT-A-NAME
    SCAN-STORAGE-TYPE {: type:str :}
    name CHECKER-LBUF-NAME-OK? 0= IF EXIT THEN
    name at name STR:LEN SEALED-NAME
@@ -3166,7 +3140,7 @@ variable STG-TYPE-U
    rc 0= IF EXIT THEN
    DISARM
    rc E-CHECKER-STORAGE-UNRESOLVED <> IF rc throw THEN
-   STG-TYPE-A @ STG-TYPE-U @ >str DW-TYPE DEFER-AT
+   STG-TYPE @ DW-TYPE DEFER-AT
    QUIET-TYPE-CLEAR ;
 
 \ The field list is the source from its first token f to END-VALUE-RECORD at
@@ -3186,7 +3160,7 @@ variable STG-TYPE-U
    0 NEWEST-SYM !
    NAME-TOKEN {: name:str :}
    name STR:LEN 0= IF NAME-STOP THEN
-   TOP-CUR-A @ TOP-CUR-U @ >str name REJECTION:NOT-A-NAME
+   TOP-CUR @ name REJECTION:NOT-A-NAME
    name name DEF-NAME-REJECT? IF DECLARATION-END EXIT THEN
    \ VALUE-RECORD reads its fields with parse-name: a comment opener is a token.
    NEXT-RAW  dup STR:DATA {: f:^ :}
@@ -3262,8 +3236,8 @@ CAST: TOP-ACTION ( n -- [ str bool -- n ] )
 : TOP-NAMED ( str -- )
    TOP-BINDING nip nip CHECKER-OWNER-ABI:BINDING-NAMES and 0= IF EXIT THEN
    STR-LAST-KIND @ LIT-PATH <> IF EXIT THEN
-   STR-LAST-END @ STR-LAST-AT @ -  STR-LAST-U @ <> IF EXIT THEN
-   STR-LAST-A @ STR-LAST-U @ >str CHECKER-NAMED-USE ;
+   STR-LAST-END @ STR-LAST-AT @ -  STR-LAST @ STR:LEN <> IF EXIT THEN
+   STR-LAST @ CHECKER-NAMED-USE ;
 
 \ An unmodelled call makes the rest of the source uncertain, declarations the
 \ source index has already seen included.
@@ -3452,7 +3426,7 @@ private
    {: sym:n :}
    sym NEWEST-SYM !
    sym 0= IF EXIT THEN
-   TOP-CUR-A @ TOP-CUR-U @ >str name sym s" " at at name STR:LEN + DEF-EXPORT
+   TOP-CUR @ name sym s" " at at name STR:LEN + DEF-EXPORT
    VISIT-CUR @ ON-DEFINITION ;
 
 \ Whether the export's tail, from the u bytes written at byte at, is already
@@ -3495,7 +3469,7 @@ private
 \ text the run alone reads may have opened one; then the check defers.
 : EXPORT-GUARD ( -- )
    CHECKER-AUTH-PACKAGE-ACTIVE? IF EXIT THEN
-   TOP-CUR-A @ TOP-CUR-U @ >str {: s:str :}
+   TOP-CUR @ {: s:str :}
    s UNSEEN-COVERS? IF s DW-RENDERED DEFER-AT  EXIT THEN
    s INTERPRETER:EXPORT-NO-PACKAGE-REJECT  EXIT-STATUS:REJECTED REJECTION:STOP ;
 
@@ -3524,8 +3498,8 @@ private
 \ held. An include always descends. A file whose bytes were acquired for a load
 \ reports read before it is scanned.
 : COMPOSE-PENDING ( -- )
-   COMPOSE-PEND-A @ COMPOSE-PEND-U @ >str
-   COMPOSE-PEND-PATH-A @ COMPOSE-PEND-PATH-U @ >str COMPOSE-FILE ;
+   COMPOSE-PEND @
+   COMPOSE-PEND-PATH @ COMPOSE-FILE ;
 
 \ The owner record's file field holds a raw execution token.
 CAST: FILE-ACTION ( n -- [ [ -- renders parses nominal ] -- renders parses nominal ] )
@@ -3549,8 +3523,8 @@ variable LOAD-END
 : COMPOSE-LOADED ( str str -- )
    {: s:str path:str :}
    path LOAD-READ LOADED
-   s STR:DATA COMPOSE-PEND-A !  s STR:LEN COMPOSE-PEND-U !
-   path STR:DATA COMPOSE-PEND-PATH-A !  path STR:LEN COMPOSE-PEND-PATH-U !
+   s COMPOSE-PEND !
+   path COMPOSE-PEND-PATH !
    [: COMPOSE-PENDING ;]
    CHECKER-OWNER-ABI:VERIFY-FILE-OFF OWNER-XT FILE-ACTION execute ;
 
@@ -3560,13 +3534,13 @@ variable LOAD-END
 : COMPOSE-MISSING ( str str -- )
    {: s:str path:str :}
    path FAULT-TARGET!
-   s LOAD-PLACE-A @ LOAD-PLACE-U @ >str false SOURCE-ROOT:MISSING-SOURCE ;
+   s LOAD-PLACE @ false SOURCE-ROOT:MISSING-SOURCE ;
 
 \ Load PATH, the file the request a u resolved to under ROOT, read as file id.
 : COMPOSE-OPEN ( str str str n -- )
    {: s:str path:str root:str id:n :}
    path COMPOSE-SUBJ-PATH COMPOSE-SUBJ-PATH-U @ >str STR:= IF
-      root path COMPOSE-SUBJ-A @ COMPOSE-SUBJ-U @ >str id
+      root path COMPOSE-SUBJ @ id
       [: COMPOSE-LOADED ;] SOURCE-ROOT:WITH-SUPPLIED EXIT
    THEN
    path FS:EXISTS? 0= IF s path COMPOSE-MISSING THEN
@@ -3610,11 +3584,10 @@ variable LOAD-END
    [: SOURCE-ROOT:RESOLVE-AT ;] LOADER:RESOLVE IF drop EXIT THEN
    REQUIRE-REG:APPEND ;
 
-PTR-VARIABLE LOAD-A                           \ the path a top-level load loads
-variable LOAD-U
+TYPED-VARIABLE LOAD-TARGET str SCRATCH-ONLY                           \ the path a top-level load loads
 
 : LOAD$ ( -- str )
-   LOAD-A @ LOAD-U @ >str ;
+   LOAD-TARGET @ ;
 
 : FILE-LOAD ( bool -- [ str -- str renders parses nominal ] )
    IF [: dup LOAD$ COMPOSE-INCLUDED ;] EXIT THEN
@@ -3633,7 +3606,7 @@ variable LOAD-U
    TOKEN-BYTE @ {: at:n :}
    u LOADER-OPERAND {: p:str :}
    TOKEN-BYTE @ dup p STR:LEN + ARM-LOAD
-   p STR:DATA LOAD-A !  p STR:LEN LOAD-U !
+   p LOAD-TARGET !
    p LOAD-PLACE!
    inc FILE-LOAD at u RUN-LOADER ;
 
@@ -3644,7 +3617,7 @@ variable LOAD-U
    {: u:n q :}
    STR-LAST-KIND @ u LITERAL-LOAD? 0= IF EXIT THEN
    STR-LAST-AT @ STR-LAST-END @ ARM-LOAD
-   STR-LAST-A @ LOAD-A !  STR-LAST-U @ LOAD-U !
+   STR-LAST @ LOAD-TARGET !
    SOURCE@ STR-LAST-AT @ +  STR-LAST-END @ STR-LAST-AT @ - >str  LOAD-PLACE!
    q TOKEN-BYTE @ u RUN-LOADER ;
 
@@ -3686,14 +3659,14 @@ variable LOAD-U
 : SCANNED? ( str -- bool ) {: t:str :}
    t STR:LEN 0= IF false EXIT THEN
    t STR:DATA SOURCE@ - {: at:n :}
-   at 0 < 0=  at SOURCE-U @ > 0= and ;
+   at 0 < 0=  at SOURCE-TEXT @ STR:LEN > 0= and ;
 
 \ The opener and closer of the FUNCTION: or CALLBACK: group this source opened,
 \ else empty: nested files share FFI's open group, as the load's declaration.
 : OPEN-GROUP ( -- str str )
    OPENER$ SCANNED? IF OPENER$ s" ;FUNCTION" EXIT THEN
-   CB-OPEN?  CB-OPENER-A @ CB-OPENER-U @ >str SCANNED? and IF
-      CB-OPENER-A @ CB-OPENER-U @ >str s" ;CALLBACK" EXIT
+   CB-OPEN?  CB-OPENER @ SCANNED? and IF
+      CB-OPENER @ s" ;CALLBACK" EXIT
    THEN
    s" " s" " ;
 
@@ -3747,20 +3720,20 @@ private
 
 \ The token t tu breaks the entry the top-level token opened.
 : ENTRY-MALFORMED ( str -- ) {: t:str :}
-   TOP-CUR-A @ REJECTION:LOCATE drop drop {: l:n c:n :}
+   TOP-CUR @ STR:DATA REJECTION:LOCATE drop drop {: l:n c:n :}
    t l c ENTRY-REJECT  EXIT-STATUS:REJECTED REJECTION:STOP ;
 
 : ENTRY-ENDED ( -- )
-   SOURCE@ SOURCE-U @ + 0 >str ENTRY-MALFORMED ;
+   SOURCE@ SOURCE-TEXT @ STR:LEN + 0 >str ENTRY-MALFORMED ;
 
 \ The entry's next raw token; none left makes the entry malformed at the
 \ source's end.
 : ENTRY-TOKEN! ( -- )
    RAW!
-   TOKEN-U @ 0= IF ENTRY-ENDED THEN ;
+   TOKEN-TEXT @ STR:LEN 0= IF ENTRY-ENDED THEN ;
 
 : ENTRY-TOKEN-SEEN ( -- )
-   TOKEN-A @ TOKEN-U @ >str BODY-TOKEN-SEEN ;
+   TOKEN-TEXT @ BODY-TOKEN-SEEN ;
 
 \ A header token names the entry's primitive or package. None, an opener or a
 \ closer is rejected as a missing header, though the opener takes either as a name.
@@ -3776,12 +3749,12 @@ private
    ENTRY-HEADER
    BEGIN
       ENTRY-TOKEN!
-      TOKEN-A @ TOKEN-U @ >str SOURCE-SYNTAX:ENTRY-CLOSER? IF EXIT THEN
-      TOKEN-A @ TOKEN-U @ >str SOURCE-SYNTAX:ENTRY-REF? IF
+      TOKEN-TEXT @ SOURCE-SYNTAX:ENTRY-CLOSER? IF EXIT THEN
+      TOKEN-TEXT @ SOURCE-SYNTAX:ENTRY-REF? IF
          ENTRY-TOKEN-SEEN  ENTRY-TOKEN!
       ELSE
-         TOKEN-A @ TOKEN-U @ >str SOURCE-SYNTAX:ENTRY-ATOM? 0= IF
-            TOKEN-A @ TOKEN-U @ >str ENTRY-MALFORMED
+         TOKEN-TEXT @ SOURCE-SYNTAX:ENTRY-ATOM? 0= IF
+            TOKEN-TEXT @ ENTRY-MALFORMED
          THEN
       THEN
       ENTRY-TOKEN-SEEN
@@ -3792,8 +3765,8 @@ private
    RECORD-PRIM-ENTRY ;
 
 : ENGINE-FILE? ( -- bool )
-   COMPOSE-CUR-PATH-U @ 0= IF false EXIT THEN
-   COMPOSE-CUR-PATH-A @ COMPOSE-CUR-PATH-U @ >str REQUIRE-REG:ENGINE-PROVIDES? ;
+   COMPOSE-CUR-PATH @ STR:LEN 0= IF false EXIT THEN
+   COMPOSE-CUR-PATH @ REQUIRE-REG:ENGINE-PROVIDES? ;
 
 : STRUCTURE-END? ( str -- bool )
    s" END-STRUCTURE" STR:=CI ;
@@ -3857,12 +3830,12 @@ private
    o s" package" STR:=CI or  o s" ;package" STR:=CI or
    o s" using" STR:=CI or  o s" ;using" STR:=CI or
    o s" seal-package" STR:=CI or 0= IF EXIT THEN
-   TOP-CUR-A @ TOP-CUR-U @ >str s" END-STRUCTURE" o UNCLOSED-DECL-STOP ;
+   TOP-CUR @ s" END-STRUCTURE" o UNCLOSED-DECL-STOP ;
 
 \ A load word inside the structure rejects the structure.
 : STRUCTURE-LOADS ( str -- ) {: w:str :}
    w LOADS? 0= IF EXIT THEN
-   TOP-CUR-A @ TOP-CUR-U @ >str s" END-STRUCTURE" w UNCLOSED-LOAD-STOP ;
+   TOP-CUR @ s" END-STRUCTURE" w UNCLOSED-LOAD-STOP ;
 
 \ A section word inside the structure switches the section, as at top level.
 : STRUCTURE-SECTION ( str -- ) {: w:str :}
@@ -3871,14 +3844,14 @@ private
    w s" global" STR:=CI IF RECORD-GLOBAL THEN ;
 
 : RECORD-STRUCTURE ( -- )
-   TOP-CUR-A @ TOP-CUR-U @ >str FFI-UNCLOSED
+   TOP-CUR @ FFI-UNCLOSED
    NAME-TOKEN TOKEN-BYTE @ {: name:str at:n :}
    name STR:LEN 0= IF NAME-STOP THEN
    NAME-DECLARED
    name at STRUCTURE-SIZE
    BEGIN
       NEXT-SCAN
-      dup STR:LEN 0= IF TOP-CUR-A @ TOP-CUR-U @ >str s" END-STRUCTURE" s" " UNCLOSED-DECL-STOP THEN
+      dup STR:LEN 0= IF TOP-CUR @ s" END-STRUCTURE" s" " UNCLOSED-DECL-STOP THEN
       dup STRUCTURE-OPENED
       dup STRUCTURE-LOADS
       dup STRUCTURE-SECTION
@@ -4005,7 +3978,7 @@ variable FFI-LIT-B                          \ and the newer
    name STR:DATA SOURCE@ - {: at:n :}
    at TOKEN-BYTE !
    NAME-DECLARED
-   s STR:DATA CB-OPENER-A !  s STR:LEN CB-OPENER-U !  at CB-AT !  name STR:LEN CB-NAME-U !
+   s CB-OPENER !  at CB-AT !  name STR:LEN CB-NAME-U !
    construct callback-group open CB-GROUP !
    name at REJECT-DUPLICATE IF
       construct callback-group skipped CB-GROUP !
@@ -4018,7 +3991,7 @@ variable FFI-LIT-B                          \ and the newer
    {: name:str row:str var:bool :}
    NAME-DECLARED
    CB-AT @ CB-NAME-U @ {: at:n u:n :}
-   CB-OPENER-A @ CB-OPENER-U @ >str {: t:str :}
+   CB-OPENER @ {: t:str :}
    name at u ARM
    var IF
       0 FFI-SIG-U !  s" [" FFI-APPEND  row FFI-APPEND  s" ]" FFI-APPEND
@@ -4390,8 +4363,8 @@ ENUM definer-arm DERIVE eq
    ;MATCH ;
 
 : COLON-DEFINED ( -- )
-   TOP-CUR-A @ TOP-CUR-U @ >str  DEF-NAME-A @ DEF-NAME-U @ >str  DEF-SIG-A @ DEF-SIG-U @ >str
-   DEF-NAME-BYTE @ dup DEF-NAME-U @ + DEF-WORD DEFINED ;
+   TOP-CUR @  DEF-NAME-TEXT @  DEF-SIG @
+   DEF-NAME-BYTE @ dup DEF-NAME-TEXT @ STR:LEN + DEF-WORD DEFINED ;
 
 : SKIP-DEFINITION ( -- )
    SCAN-SIG drop drop
@@ -4399,30 +4372,30 @@ ENUM definer-arm DERIVE eq
    LOCALS-RESET
    BEGIN
       BODY!
-      TOKEN-U @ 0= IF UNCLOSED-STOP THEN
-      TOKEN-A @ TOKEN-U @ >str s" ;" STR:= IF EXIT THEN
+      TOKEN-TEXT @ STR:LEN 0= IF UNCLOSED-STOP THEN
+      TOKEN-TEXT @ s" ;" STR:= IF EXIT THEN
       SKIP-DEF-TOKEN
    AGAIN ;
 
 : VERIFY-DEFINITION ( -- )
    TICK-DEF-LATCH
    BODY-RESET
-   NAME-TOKEN dup STR:LEN TOKEN-U !  STR:DATA TOKEN-A !
-   TOKEN-U @ 0= if NAME-STOP then
-   TOP-CUR-A @ TOP-CUR-U @ >str TOKEN-A @ TOKEN-U @ >str REJECTION:NOT-A-NAME
+   NAME-TOKEN TOKEN-TEXT !
+   TOKEN-TEXT @ STR:LEN 0= if NAME-STOP then
+   TOP-CUR @ TOKEN-TEXT @ REJECTION:NOT-A-NAME
    DEF-NAME!
    NAME-DECLARED
-   DEF-NAME-A @ DEF-NAME-U @ >str DEF-NAME-BYTE @ REJECT-DUPLICATE IF SKIP-DEFINITION EXIT THEN
+   DEF-NAME-TEXT @ DEF-NAME-BYTE @ REJECT-DUPLICATE IF SKIP-DEFINITION EXIT THEN
    WRAP-RESET
    BODY-PREV-CLEAR
    LOCALS-RESET
-   TOKEN-A @ TOKEN-U @ >str BODY-APPEND
-   MAYBE-SIGNATURE dup STR:LEN DEF-SIG-U !  STR:DATA DEF-SIG-A !
+   TOKEN-TEXT @ BODY-APPEND
+   MAYBE-SIGNATURE DEF-SIG !
    BEGIN
       BODY!
-      TOKEN-U @ 0= IF UNCLOSED-STOP THEN
-      TOKEN-A @ TOKEN-U @ >str s" ;" STR:= IF
-         DEF-NAME-A @ DEF-NAME-U @ >str DEF-NAME-BYTE @ false REJECT-SHAPE IF EXIT THEN
+      TOKEN-TEXT @ STR:LEN 0= IF UNCLOSED-STOP THEN
+      TOKEN-TEXT @ s" ;" STR:= IF
+         DEF-NAME-TEXT @ DEF-NAME-BYTE @ false REJECT-SHAPE IF EXIT THEN
          VERIFY-NAMED-BODY dup REPORT-DEFERRED
          dup -1 =  LEFT-AT-CALL? or IF VERIFY-WRAPPER THEN
          dup TALLY
@@ -4431,8 +4404,8 @@ ENUM definer-arm DERIVE eq
          ELSE drop THEN EXIT
       THEN
       LOCAL-TOKEN? 0= IF
-         TOKEN-A @ TOKEN-U @ >str s" does>" STR:=CI IF
-            DEF-NAME-A @ DEF-NAME-U @ >str DEF-NAME-BYTE @ true REJECT-SHAPE IF
+         TOKEN-TEXT @ s" does>" STR:=CI IF
+            DEF-NAME-TEXT @ DEF-NAME-BYTE @ true REJECT-SHAPE IF
                SKIP-DEFINITION EXIT
             THEN
             DOES-AGAIN? IF DOES-TWICE-STOP  SKIP-DEFINITION EXIT THEN
@@ -4441,21 +4414,21 @@ ENUM definer-arm DERIVE eq
             THEN
             TICK-REMAINDER @ IF 2 TALLY THEN EXIT
          THEN
-         TOKEN-A @ TOKEN-U @ >str WRAP-TOKEN
+         TOKEN-TEXT @ WRAP-TOKEN
       THEN
       TICK-BODY-STEP
       APPEND-BODY-TOKEN
    AGAIN ;
 
 : TOP-CLOSE ( -- )
-   0 TOP-DEFER !  0 TOP-DEFER-U ! ;
+   0 TOP-DEFER !  s" " TOP-DEFER-OPENER ! ;
 
 \ No cause: TOP-VERDICT answers 3 both for a name only rendered text may define
 \ and for a word whose effect names a type that may arrive.
 : TOP-DUE ( -- )
-   TOP-DEFER-U @ 0= IF EXIT THEN
-   TOP-DEFER-A @ TOP-DEFER-U @ >str 0 DEFER-AT
-   0 TOP-DEFER-U ! ;
+   TOP-DEFER-OPENER @ STR:LEN 0= IF EXIT THEN
+   TOP-DEFER-OPENER @ 0 DEFER-AT
+   s" " TOP-DEFER-OPENER ! ;
 
 \ Reads past the operand body keyword a u reads, as a body does; the keyword
 \ has its record, so the source ending inside the operand adds none.
@@ -4490,7 +4463,7 @@ ENUM definer-arm DERIVE eq
    \ nothing, so the names after it are still resolved and rejected one by one.
    v 0= IF s STR:DATA NULLABLE:SOME TOP-REJECTED !  runs IF s SKIP-OPERAND THEN  EXIT THEN
    -1 TOP-DEFER !
-   s STR:DATA TOP-DEFER-A !  s STR:LEN TOP-DEFER-U ! ;
+   s TOP-DEFER-OPENER ! ;
 
 \ The checker offers the spellings that bind at the cursor's token before it is
 \ consumed, unless a stretch left to the run holds it.
@@ -4696,23 +4669,23 @@ variable ARM-RESUME
    dup TOP-DEFINER? IF drop ELSE TOP-TOKEN THEN THEN THEN THEN THEN
    \ A literal's record lasts the token after it.
    s" " s" " SRCLOC:LITERAL!
-   TOP-CUR-A @ TOP-CUR-U @ >str FFI-LITERAL
-   TOP-CUR-A @ TOP-CUR-U @ >str FLAG-STEP ;     \ after any file this token loaded
+   TOP-CUR @ FFI-LITERAL
+   TOP-CUR @ FLAG-STEP ;     \ after any file this token loaded
 
 \ A record no source places is placed at the top-level token.
 : VERIFY-SOURCE ( -- )
    SCAN-RESET
-   SOURCE@ SOURCE-U @ >str SPLIT-STR-FILE? CHECKER-SPLIT-STR !
-   s" " STR:DATA TOP-PREV-A !  0 TOP-PREV-U !  NULLABLE:NONE TOP-REJECTED !
+   SOURCE@ SOURCE-TEXT @ STR:LEN >str SPLIT-STR-FILE? CHECKER-SPLIT-STR !
+   s" " TOP-PREV !  NULLABLE:NONE TOP-REJECTED !
    0 SHADOWED !  0 RETIRED !  0 NEWEST-SYM !
    TOP-CLOSE
    BEGIN
       TICK-REMAINDER @ IF s" " ELSE NEXT-SCAN THEN
       dup STR:LEN 0 > WHILE
       TOP-DUE
-      dup dup STR:LEN TOP-CUR-U !  STR:DATA TOP-CUR-A !
-      [: TOP-CUR-A @ TOP-CUR-U @ >str SCAN-TOP ;] REJECTION:READING
-      TOP-CUR-A @ TOP-PREV-A !  TOP-CUR-U @ TOP-PREV-U !
+      dup TOP-CUR !
+      [: TOP-CUR @ SCAN-TOP ;] REJECTION:READING
+      TOP-CUR @ TOP-PREV !
    REPEAT drop
    TICK-REMAINDER @ IF EXIT THEN
    CSR-TOP                                      \ a cursor in the blanks the source ends with
@@ -4720,7 +4693,7 @@ variable ARM-RESUME
    s" " FFI-UNCLOSED ;
 
 : SOURCE-ARM ( -- )
-   SOURCE@ SOURCE-U @ >str 1 1 0 REJECTION:SOURCE! ;
+   SOURCE@ SOURCE-TEXT @ STR:LEN >str 1 1 0 REJECTION:SOURCE! ;
 
 \ Nested files share the checker window but not the scanner cursor. The source,
 \ token and open-stretch context, whether a call may have opened a definition,
@@ -4733,10 +4706,10 @@ variable ARM-RESUME
 : COMPOSE-FILE-SCAN ( str str -- )
    {: src:str path:str :}
    path COMPOSE-DIAG$ {: diag:str :}
-   SOURCE-A @ SOURCE-U @ >str SCAN-I @
-   TOP-PREV-A @ TOP-PREV-U @ >str TOP-CUR-A @ TOP-CUR-U @ >str
-   TOP-DEFER @ TOP-DEFER-A @ TOP-DEFER-U @ >str TOP-REJECTED @ TOP-DEF @
-   COMPOSE-CUR-PATH-A @ COMPOSE-CUR-PATH-U @ >str
+   SOURCE-TEXT @ SCAN-I @
+   TOP-PREV @ TOP-CUR @
+   TOP-DEFER @ TOP-DEFER-OPENER @ TOP-REJECTED @ TOP-DEF @
+   COMPOSE-CUR-PATH @
    VISIT-CUR @ CSR-SUBJ @
    SHADOWED @ RETIRED @ CHECKER-SPLIT-STR @
    {: olds:str oldi:n
@@ -4746,12 +4719,12 @@ variable ARM-RESUME
       oldvisit:n oldsubj:n
       oldshadowed:n oldretired:n oldsplit:n :}
    src SOURCE!  DEF-CLOSED
-   path STR:DATA COMPOSE-CUR-PATH-A !  path STR:LEN COMPOSE-CUR-PATH-U !
+   path COMPOSE-CUR-PATH !
    path VISIT-OPEN
    VISIT-CUR @ VISIT-FIRST @ = CSR-SUBJ !
    \ ON-FILE runs while the requesting file stays armed, so a reader policy's
    \ rejection of the acquired bytes stands at the loader that loads them.
-   [: FILE$ SOURCE@ SOURCE-U @ >str ON-FILE ;] catch
+   [: FILE$ SOURCE@ SOURCE-TEXT @ STR:LEN >str ON-FILE ;] catch
    dup 0= IF
       drop  SOURCE-ARM  diag REJECTION:FILE!
       [: VERIFY-SOURCE ;] catch
@@ -4760,13 +4733,12 @@ variable ARM-RESUME
    DISARM
    oldvisit VISIT-CUR !
    oldsubj CSR-SUBJ !
-   olds STR:DATA SOURCE-A !  olds STR:LEN SOURCE-U !  oldi SCAN-I !
-   oldprev STR:DATA TOP-PREV-A !  oldprev STR:LEN TOP-PREV-U !
-   oldcur STR:DATA TOP-CUR-A !  oldcur STR:LEN TOP-CUR-U !
-   olddefer TOP-DEFER !  olddefs STR:DATA TOP-DEFER-A !
-   olddefs STR:LEN TOP-DEFER-U !  oldrejected TOP-REJECTED !
+   olds SOURCE-TEXT !  oldi SCAN-I !
+   oldprev TOP-PREV !
+   oldcur TOP-CUR !
+   olddefer TOP-DEFER !  olddefs TOP-DEFER-OPENER !  oldrejected TOP-REJECTED !
    olddef TOP-DEF !
-   oldpath STR:DATA COMPOSE-CUR-PATH-A !  oldpath STR:LEN COMPOSE-CUR-PATH-U !
+   oldpath COMPOSE-CUR-PATH !
    oldshadowed SHADOWED !  oldretired RETIRED !  oldsplit CHECKER-SPLIT-STR !
    oldpath STR:LEN 0 > IF
       oldpath COMPOSE-DIAG$ REJECTION:FILE!
@@ -4808,7 +4780,7 @@ COMPOSE-INIT
    [: VERIFY-ARMED ;] RUN-IN-SCOPE ;
 
 : COMPOSE-SUBJECT ( -- )
-   COMPOSE-SUBJ-A @ COMPOSE-SUBJ-U @ >str
+   COMPOSE-SUBJ @
    COMPOSE-SUBJ-PATH COMPOSE-SUBJ-PATH-U @ >str COMPOSE-FILE ;
 
 : RUN-COMPOSE ( -- )
@@ -4851,7 +4823,7 @@ variable READ-META-VALID
    path FS:TRY-FILE-META
    {: size:n msec:n mns:n csec:n cns:n valid:bool :}
    path FAULT-TARGET!
-   LOAD-PLACE-A @ LOAD-PLACE-U @ >str {: t:str :}
+   LOAD-PLACE @ {: t:str :}
    t path SOURCE-ROOT:STAMP-SOURCE {: sec:n ns:n bytes:n :}
    bytes 0 max {: n:n :}
    n READ-BUF-RESERVE
@@ -4995,8 +4967,8 @@ private
    path COMPOSE-SUBJ! {: idx:n :}
    label STR:DATA COMPOSE-SUBJ-LABEL label STR:LEN BYTE-COPY
    label STR:LEN COMPOSE-SUBJ-LABEL-U !
-   src STR:DATA COMPOSE-SUBJ-A !  src STR:LEN COMPOSE-SUBJ-U !
-   s" " STR:DATA COMPOSE-CUR-PATH-A !  0 COMPOSE-CUR-PATH-U !
+   src COMPOSE-SUBJ !
+   s" " COMPOSE-CUR-PATH !
    0 PRIM-OPEN-READY !
    REQUIRE-REG:COUNT COMPOSE-REQ0 !
    idx 0 < IF

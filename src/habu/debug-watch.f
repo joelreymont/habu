@@ -19,7 +19,7 @@ variable BPW-IDX
 variable BPW-LAST
 
 : BPW-PRINT-ADDR ( ^n -- )
-   BYTE-VIEW NULL-PTR BYTE-VIEW - . ;
+   PTR>N . ;
 
 \ The cell holds the table's ADDRESS, so it is reached through `ptr-field`,
 \ the declared pointer-cell door, not by reading a plain DATA offset: nothing

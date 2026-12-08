@@ -70,7 +70,7 @@ using WCODE
 17 constant FIXED-I64                \ the i64 locals before the frame
 
 \ ---- the sink ------------------------------------------------------------------
-TYPED-VARIABLE SINK ^VEC:vector<u8> SCRATCH-ONLY \ null until OPEN makes it
+TYPED-VARIABLE SINK-V nullable<VEC:vector<u8>> SCRATCH-ONLY
 variable FRAME-CELLS
 variable COUNT-AT                     \ the unit's padded i64 count field
 variable FCOUNT-AT                    \ the unit's one-byte f64 count field
@@ -89,14 +89,22 @@ DYNAMIC-BUFFER UNIT-REF n             \ each unit's address field offset
 10 constant LEB-MOST
 LEB-MOST BUFFER: LEB-ROOM             \ a shortest LEB before it is appended
 
-: HERE-OFF ( -- n ) SINK @ VEC:COUNT ;
+\ The unit's bytes, made on the first read.
+: SINK ( -- ^VEC:vector<u8> )
+   SINK-V @ MATCH nullable
+      none OF HEAP:ALLOCATOR 0 [type] u8 VEC:NEW
+         dup NULLABLE:SOME SINK-V ! ENDOF
+      some OF ENDOF
+   ;MATCH ;
 
-: B, ( n -- ) >U8 SINK @ VEC:PUSH c! ;
+: HERE-OFF ( -- n ) SINK VEC:COUNT ;
+
+: B, ( n -- ) >U8 SINK VEC:PUSH c! ;
 
 : SCRATCH ( -- SPAN:span<u8> ) LEB-ROOM LEB-MOST SPAN:MAKE ;
 
 : LEB, ( n -- ) {: u:n :}
-   LEB-ROOM u >str SINK @ VEC:APPEND ;
+   LEB-ROOM u >str SINK VEC:APPEND ;
 
 : U32, ( n -- ) SCRATCH WLEB:U32! LEB, ;
 : S32, ( n -- ) SCRATCH WLEB:S32! LEB, ;
@@ -105,8 +113,8 @@ LEB-MOST BUFFER: LEB-ROOM             \ a shortest LEB before it is appended
 \ n bytes appended to SINK, zero.
 : GROW ( n -- SPAN:span<u8> ) {: k:n :}
    HERE-OFF {: at:n :}
-   SINK @ at k + VEC:ENSURE
-   SINK @ VEC:SPAN at SPAN:SKIP ;
+   SINK at k + VEC:ENSURE
+   SINK VEC:SPAN at SPAN:SKIP ;
 
 : PAD32, ( n -- ) 5 GROW WLEB:U32-PAD! drop ;
 : PAD64, ( n -- ) 10 GROW WLEB:S64-PAD! drop ;
@@ -210,8 +218,7 @@ LEB-MOST BUFFER: LEB-ROOM             \ a shortest LEB before it is appended
 
 \ ---- the body ----------------------------------------------------------------
 : OPEN ( -- )
-   SINK @ NULL-PTR = if HEAP:ALLOCATOR 0 [type] u8 VEC:NEW SINK ! then
-   SINK @ 0 VEC:RESIZE
+   SINK 0 VEC:RESIZE
    0 CF-N !
    0 NUNIT !
    UNIT-BEGIN ;
@@ -219,7 +226,7 @@ LEB-MOST BUFFER: LEB-ROOM             \ a shortest LEB before it is appended
 \ CF-N is 0: the unit before closed every structure it opened.
 : QUOT-OPEN ( n -- ) {: n:n :}
    n NUNIT @ <> if E-T0-UNIT throw then
-   HERE-OFF  SINK @ VEC:SPAN  n UNIT-REF @  WLEB:S64-PATCH
+   HERE-OFF  SINK VEC:SPAN  n UNIT-REF @  WLEB:S64-PATCH
    UNIT-BEGIN ;
 
 : UNIT-OPEN ( -- ) UNIT-BEGIN ;
@@ -235,12 +242,12 @@ LEB-MOST BUFFER: LEB-ROOM             \ a shortest LEB before it is appended
 \ Every path of a unit leaves by RETURN or TAIL, so the closing `unreachable`
 \ makes the fall-through valid whatever precedes it.
 : CLOSE ( -- )
-   FIXED-I64 FRAME-CELLS @ +  SINK @ VEC:SPAN  COUNT-AT @  WLEB:U32-PATCH
-   NFLOAT @ >U8  SINK @ FCOUNT-AT @ VEC:AT c!
+   FIXED-I64 FRAME-CELLS @ +  SINK VEC:SPAN  COUNT-AT @  WLEB:U32-PATCH
+   NFLOAT @ >U8  SINK FCOUNT-AT @ VEC:AT c!
    L-SLOT FRAME-CELLS @ + {: f0:n :}
    NFSITE @ 0 ?do
-      SINK @ VEC:BYTES  i FSITE-AT @  WLEB:U32-PAD@ f0 +
-      SINK @ VEC:SPAN  i FSITE-AT @  WLEB:U32-PATCH
+      SINK VEC:BYTES  i FSITE-AT @  WLEB:U32-PAD@ f0 +
+      SINK VEC:SPAN  i FSITE-AT @  WLEB:U32-PATCH
    loop
    OP-UNREACHABLE B,  END, ;
 
@@ -254,7 +261,7 @@ LEB-MOST BUFFER: LEB-ROOM             \ a shortest LEB before it is appended
    OP-RETURN B,
    CLOSE ;
 
-: BYTES ( -- str ) SINK @ VEC:BYTES ;
+: BYTES ( -- str ) SINK VEC:BYTES ;
 
 \ A Wasm body is never placed at a host address.
 : PATCH ( n -- ) drop E-COMP-STATE throw ;
@@ -698,7 +705,7 @@ LEB-MOST BUFFER: LEB-ROOM             \ a shortest LEB before it is appended
 : ENTRY-EQ ( -- )
    CF-DO-HEAD CF-FIND CF-ENTRY @ {: at:n :}
    at 0 < if exit then
-   OP-I64-EQ  SINK @ at VEC:AT c! ;
+   OP-I64-EQ  SINK at VEC:AT c! ;
 
 \ With t = index - limit before the step, the index crossed the boundary when
 \ (t xor t + s) and (t xor s) is negative.

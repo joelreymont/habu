@@ -124,10 +124,10 @@ variable LINKED                       \ nonzero once this unit calls
    v at INSN + VEC:ENSURE
    w  v at VEC:AT  LE:U32! ;
 
-: W ( n -- ) RAW @ W32+ ;
+: W ( n -- ) RAW W32+ ;
 
 : W32! ( n n -- ) {: w:n at:n :}
-   w  OUT @ at VEC:AT  LE:U32! ;
+   w  OUT at VEC:AT  LE:U32! ;
 
 : HALF ( n n -- n ) 16 * rshift $FFFF and ;
 
@@ -149,7 +149,7 @@ variable LINKED                       \ nonzero once this unit calls
    inv if r 0 0 MOVNHW buf W32+ exit then
    r 0 0 MOVZHW buf W32+ ;
 
-: LIT-R ( n n -- ) RAW @ LIT-IN ;
+: LIT-R ( n n -- ) RAW LIT-IN ;
 
 : PAGES? ( n -- bool ) {: v:n :}
    v 0 > v $FFF and 0= and v 12 rshift IMM12-LIM < and ;
@@ -263,7 +263,7 @@ variable LINKED                       \ nonzero once this unit calls
 
 \ The `adr` in OUT holds its register in its first byte.
 : ADR-PUT ( n n -- ) {: at:n to:n :}
-   OUT @ at VEC:AT c@ 31 and  to at - ENC-ADR  at W32! ;
+   OUT at VEC:AT c@ 31 and  to at - ENC-ADR  at W32! ;
 
 \ Branch k's word, for its site at and target to in OUT.
 : BR-WORD ( n n n -- n )
@@ -291,11 +291,11 @@ variable LINKED                       \ nonzero once this unit calls
 \ code is the same armed or not. Answers where it starts.
 : CB-STUB ( -- n )
    OUT-OFF {: at:n :}
-   NCBSTUB:SLOT@ CB-ID OUT @ LIT-IN
+   NCBSTUB:SLOT@ CB-ID OUT LIT-IN
    NCBSTUB:THUNK@ {: thunk:n :}
    OUT-OFF NEMIT:ADDR-CODE thunk EMIT-ADDR-SITE+
-   TMP 0 ENC-ADRP OUT @ W32+  TMP TMP 0 ENC-ADDI OUT @ W32+
-   TMP ENC-BR OUT @ W32+
+   TMP 0 ENC-ADRP OUT W32+  TMP TMP 0 ENC-ADDI OUT W32+
+   TMP ENC-BR OUT W32+
    at ;
 
 \ Every call site's `bl` or `b`, and every code address site's `adrp` and `add`
@@ -309,7 +309,7 @@ variable LINKED                       \ nonzero once this unit calls
    EMIT-ADDR-SITES 0 ?do
       i EMIT-ADDR-SITE {: at:n kind:n to:n :}
       kind NEMIT:ADDR-CODE = if
-         OUT @ at VEC:AT c@ 31 and  to  place at +  ENC-ADRP-ADD
+         OUT at VEC:AT c@ 31 and  to  place at +  ENC-ADRP-ADD
          at INSN + W32!  at W32!
       then
    loop ;

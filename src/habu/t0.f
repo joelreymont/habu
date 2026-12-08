@@ -59,7 +59,7 @@ EXPORT XREF:XREF-PRIVATE-WL
 \ CHECKER-TAPE's and its two arguments. A string token keeps its body's length,
 \ and an escaped one a copy of its decoded body in BODIES, since the checker's
 \ buffer outlives no token.
-PTR-VARIABLE TXT
+TYPED-VARIABLE TXT str SCRATCH-ONLY
 DYNAMIC-BUFFER TOKEN-OFF n
 DYNAMIC-BUFFER TOKEN-LEN n
 DYNAMIC-BUFFER TOKEN-KIND n
@@ -104,7 +104,7 @@ variable SPLIT                       \ a does> definer's `does>` token, or -1
 variable ORD                         \ the ordinal of the token the walk reads next
 variable CUT                         \ the byte just past `does> `, or 0
 
-: TXT$ ( -- ^u8 ) TXT @ ;
+: TXT$ ( -- ^u8 ) TXT @ STR:DATA ;
 
 \ Token k's span, empty past the tape.
 : TOKEN$ ( n -- str ) {: k:n :}
@@ -3043,7 +3043,7 @@ EXPORT TFAM:TFAM-NAME$
 
 \ The name is token 0, so the body starts at token 1.
 : WALK ( -- )
-   NDEFINITION:SRC$ STR:DATA TXT !
+   NDEFINITION:SRC$ TXT !
    NDEFINITION:M-DOES @ {: cut:n :}
    1 NQ !  0 BINDS !
    cut CUT !  -1 CLAUSE !  0 NESTED !  0 READS-N !  -1 READER !
@@ -3099,7 +3099,7 @@ variable FIXED-ENTRY
 \ its token offsets count from the clause's start; the clause's scan first lays
 \ the `does>` token, so the tape is in text order with the checker's ordinals.
 variable SCAN-VERDICT
-PTR-VARIABLE SCAN-TXT                \ the text the scan reads
+TYPED-VARIABLE SCAN-TXT str SCRATCH-ONLY \ the text the scan reads
 variable SCAN-BASE                   \ its offset in the definition's text
 variable SCAN-LO                     \ the ordinal of its first token
 
@@ -3123,8 +3123,8 @@ variable SCAN-LO                     \ the ordinal of its first token
    at s STR:LEN + BODIES-N ! ;
 
 : ON-SCAN ( str -- )
+   dup SCAN-TXT !
    STR:DATA {: a:^ :}
-   a SCAN-TXT !
    a SRC$ STR:DATA - {: base:n :}
    base SCAN-BASE !
    base 0= if
@@ -3140,7 +3140,7 @@ variable SCAN-LO                     \ the ordinal of its first token
 \ the definition's name, names the unit from here on.
 : ON-TOKEN ( str n n n n -- )
    drop {: s:str off:n ru:n kind:n :}
-   SCAN-TXT @ off + {: at:^ :}
+   SCAN-TXT @ STR:DATA off + {: at:^ :}
    SCAN-BASE @ off + ru LAY-TOKEN {: k:n :}
    kind STRING-KIND? if
       s STR:LEN k TOKEN-U !

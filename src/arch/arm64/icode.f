@@ -132,24 +132,21 @@ public
 
 : ASM-CP? ( n -- )
    ASM-CP @ + CODE-CAP-WORDS > if s" icode: code buffer overflow" EXIT-STATUS:ENCODE die then ;
-PTR-VARIABLE EP
-: EP@ ( -- ^u8 ) EP @ ;
-
 : EMITW ( n -- )
    I-W !
-   1 ASM-CP?  ASM-CP @ CW@ EP !
-   I-W @ >U8 EP@ c!  I-W @ $8 rshift >U8 EP@ 1 CODE-BYTE+ c!
-   I-W @ $10 rshift >U8 EP@ 2 CODE-BYTE+ c!
-   I-W @ $18 rshift >U8 EP@ 3 CODE-BYTE+ c!
+   1 ASM-CP?  ASM-CP @ CW@ {: ep:^ :}
+   I-W @ >U8 ep c!  I-W @ $8 rshift >U8 ep 1 CODE-BYTE+ c!
+   I-W @ $10 rshift >U8 ep 2 CODE-BYTE+ c!
+   I-W @ $18 rshift >U8 ep 3 CODE-BYTE+ c!
    ASM-CP @ 1 + ASM-CP ! ;
 
 : PATCH ( n n -- )
    I-N ! I-W !
-   I-N @ CW@ EP !
-   I-W @ EP@ c@ or >U8 EP@ c!
-   I-W @ $8 rshift EP@ 1 CODE-BYTE+ c@ or >U8 EP@ 1 CODE-BYTE+ c!
-   I-W @ $10 rshift EP@ 2 CODE-BYTE+ c@ or >U8 EP@ 2 CODE-BYTE+ c!
-   I-W @ $18 rshift EP@ 3 CODE-BYTE+ c@ or >U8 EP@ 3 CODE-BYTE+ c! ;
+   I-N @ CW@ {: ep:^ :}
+   I-W @ ep c@ or >U8 ep c!
+   I-W @ $8 rshift ep 1 CODE-BYTE+ c@ or >U8 ep 1 CODE-BYTE+ c!
+   I-W @ $10 rshift ep 2 CODE-BYTE+ c@ or >U8 ep 2 CODE-BYTE+ c!
+   I-W @ $18 rshift ep 3 CODE-BYTE+ c@ or >U8 ep 3 CODE-BYTE+ c! ;
 \ LBLP[label] is the label's word position, or -1 while unbound.
 DYNAMIC-BUFFER LBLP n
 variable NLBL
@@ -333,20 +330,20 @@ $8 constant IMSG-LABEL-CAP          \ ` target=` is the longest field label
 IMSG-PREFIX-CAP IMSG-FIELDS IMSG-LABEL-CAP IDEC-CAP + * + constant IMSG-CAP
 create IMSG-BUF IMSG-CAP allot
 variable IMSG-N
-PTR-VARIABLE IMSG-A
-variable IMSG-U
+TYPED-VARIABLE IMSG-S str SCRATCH-ONLY
 variable IMSG-V
 
-: IMSG-A@ ( -- ^u8 ) IMSG-A @ ;
+: IMSG-A@ ( -- ^u8 ) IMSG-S @ STR:DATA ;
+: IMSG-U@ ( -- n ) IMSG-S @ STR:LEN ;
 
 : IMSG+ ( str -- )
-   dup STR:DATA IMSG-A !  STR:LEN IMSG-U !
+   IMSG-S !
    \ Any source can call IMSG+, so the length is compared with the room left: in
    \ a sum, a length near the maximum cell wraps back under the capacity.
-   IMSG-U @ 0 <  IMSG-U @ IMSG-CAP IMSG-N @ - >  or if
+   IMSG-U@ 0 <  IMSG-U@ IMSG-CAP IMSG-N @ - >  or if
       s" icode: a reach rejection outgrew its own message buffer" EXIT-STATUS:ENCODE die
    then
-   0 BEGIN dup IMSG-U @ < WHILE
+   0 BEGIN dup IMSG-U@ < WHILE
       dup IMSG-A@ swap CODE-BYTE+ c@  IMSG-BUF IMSG-N @ CODE-BYTE+ c!
       IMSG-N @ 1 + IMSG-N !
       1 +
@@ -489,11 +486,11 @@ variable FILL-TARGET                \ word position the site names
 
 : UNPATCH ( n n -- )                             \ ( mask pos -- ): clears the mask's bits
    I-N ! invert I-W !
-   I-N @ CW@ EP !
-   I-W @ EP@ c@ and >U8 EP@ c!
-   I-W @ $8 rshift EP@ 1 CODE-BYTE+ c@ and >U8 EP@ 1 CODE-BYTE+ c!
-   I-W @ $10 rshift EP@ 2 CODE-BYTE+ c@ and >U8 EP@ 2 CODE-BYTE+ c!
-   I-W @ $18 rshift EP@ 3 CODE-BYTE+ c@ and >U8 EP@ 3 CODE-BYTE+ c! ;
+   I-N @ CW@ {: ep:^ :}
+   I-W @ ep c@ and >U8 ep c!
+   I-W @ $8 rshift ep 1 CODE-BYTE+ c@ and >U8 ep 1 CODE-BYTE+ c!
+   I-W @ $10 rshift ep 2 CODE-BYTE+ c@ and >U8 ep 2 CODE-BYTE+ c!
+   I-W @ $18 rshift ep 3 CODE-BYTE+ c@ and >U8 ep 3 CODE-BYTE+ c! ;
 
 \ A field's mask is its encoder's all-ones word xor its word for zero, as
 \ FX-BITS derives bits: -4 bytes fills a branch field and -1 byte ADR's.
@@ -537,10 +534,14 @@ variable CUT-I
 variable CUT-J
 variable CUT-W
 variable CUT-NEW                    \ next new word position
-PTR-VARIABLE CUT-RANGES
-PTR-VARIABLE CUT-SRC
-: RANGES@ ( -- ^n ) CUT-RANGES @ ;
-: CUT-SRC@ ( -- ^u8 ) CUT-SRC @ ;
+\ CUT stores the ranges before it reads them.
+TYPED-VARIABLE CUT-RANGES nullable<n> SCRATCH-ONLY
+: RANGES@ ( -- ^n )
+   CUT-RANGES @ MATCH nullable
+      none OF s" icode: the cut ranges were read outside CUT"
+         EXIT-STATUS:INTERNAL die ENDOF
+      some OF ENDOF
+   ;MATCH ;
 : RANGE-START ( n -- n ) 2 * cells RANGES@ swap + @ ;
 : RANGE-END ( n -- n ) 2 * 1 + cells RANGES@ swap + @ ;
 : MAP-CELL ( n -- ^n ) CUT-FROM @ - CUT-MAP ;
@@ -632,11 +633,11 @@ PTR-VARIABLE CUT-SRC
 
 
 : WORD-MOVE ( n n -- )                           \ ( from to -- ) word positions
-   CW@ EP !  CW@ CUT-SRC !
-   CUT-SRC@ c@ EP@ c!
-   CUT-SRC@ 1 CODE-BYTE+ c@ EP@ 1 CODE-BYTE+ c!
-   CUT-SRC@ 2 CODE-BYTE+ c@ EP@ 2 CODE-BYTE+ c!
-   CUT-SRC@ 3 CODE-BYTE+ c@ EP@ 3 CODE-BYTE+ c! ;
+   CW@ {: ep:^ :}  CW@ {: src:^ :}
+   src c@ ep c!
+   src 1 CODE-BYTE+ c@ ep 1 CODE-BYTE+ c!
+   src 2 CODE-BYTE+ c@ ep 2 CODE-BYTE+ c!
+   src 3 CODE-BYTE+ c@ ep 3 CODE-BYTE+ c! ;
 
 \ Ascending order: every destination is at or below its source, so no word is
 \ overwritten before it is read.
@@ -693,7 +694,7 @@ public
 \ moved down with their references and data spans; ranges: count ascending
 \ [start, end) pairs.
 : CUT ( ^n n n -- )
-   CUT-FROM ! CUT-N ! CUT-RANGES !
+   CUT-FROM ! CUT-N ! NULLABLE:SOME CUT-RANGES !
    ?RANGES  MAP-BUILD  ?REFS  ?SPANS
    CODE-MOVE  REF-MOVE  SPAN-MOVE  LABEL-MOVE
    ASM-CP @ MAP-CELL @ ASM-CP ! ;
@@ -706,31 +707,36 @@ public
    dup LABEL>N LBLP @ 0 < if s" icode: DLBL forward ref" EXIT-STATUS:ENCODE die then
    ASM-CP @ over FX-CELL REF+
    LABEL>N LBLP @ $4 * DCQ, ;
-PTR-VARIABLE BYP
-PTR-VARIABLE BYA
-variable BYU
-: BYP@ ( -- ^u8 ) BYP @ ;
-: BYA@ ( -- ^u8 ) BYA @ ;
-
-: BYTES-ARGS ( str -- )
-   dup STR:DATA BYA !  STR:LEN BYU ! ;
+\ The run BYTES, lays, and the code byte it writes next, which BYTES-CAP sets.
+TYPED-VARIABLE BY-ARG str SCRATCH-ONLY
+TYPED-VARIABLE BYP nullable<u8> SCRATCH-ONLY
+: BYP@ ( -- ^u8 )
+   BYP @ MATCH nullable
+      none OF s" icode: BYTES, wrote before BYTES-CAP"
+         EXIT-STATUS:INTERNAL die ENDOF
+      some OF ENDOF
+   ;MATCH ;
+: BYP+ ( -- ) BYP@ 1 CODE-BYTE+ NULLABLE:SOME BYP ! ;
+: BYA@ ( -- ^u8 ) BY-ARG @ STR:DATA ;
+: BYU@ ( -- n ) BY-ARG @ STR:LEN ;
 
 : BYTES-CAP ( -- )
-   BYU @ 3 + 4 / ASM-CP?  ASM-CP @ $4 * CODE swap CODE-BYTE+ BYP ! ;
+   BYU@ 3 + 4 / ASM-CP?
+   ASM-CP @ $4 * CODE swap CODE-BYTE+ NULLABLE:SOME BYP ! ;
 
 : BYTES-COPY ( -- )
-   0 BEGIN dup BYU @ < WHILE
-      dup BYA@ swap CODE-BYTE+ c@  BYP@ c!  BYP@ 1 CODE-BYTE+ BYP !  1 +
+   0 BEGIN dup BYU@ < WHILE
+      dup BYA@ swap CODE-BYTE+ c@  BYP@ c!  BYP+  1 +
    REPEAT drop ;
 
 : BYTES-PAD ( -- )
-   BEGIN BYP@ CODE - 3 and 0 <> WHILE  0 BYP@ c!  BYP@ 1 CODE-BYTE+ BYP !  REPEAT ;
+   BEGIN BYP@ CODE - 3 and 0 <> WHILE  0 BYP@ c!  BYP+  REPEAT ;
 
 \ Each call is its own run, recorded as a data span: the bytes, then NUL pad to
 \ the next word. A span written as one, such as a message and its newline, is
 \ one call.
 : BYTES, ( str -- )
-   BYTES-ARGS
+   BY-ARG !
    BYTES-CAP
    BYTES-COPY
    BYTES-PAD

@@ -45,16 +45,35 @@ ARCHES TYPED-BUFFER BRANCH-LEN-XT [ n n -- n ]
 ARCHES TYPED-BUFFER BRANCH-PUT-XT [ n n n -- ]
 
 \ ---- the emission ------------------------------------------------------------
-\ The vectors are null until OPEN makes them.
-TYPED-VARIABLE RAW ^VEC:vector<u8> SCRATCH-ONLY \ the open unit's body
-TYPED-VARIABLE OUT ^VEC:vector<u8> SCRATCH-ONLY \ the closed units, BYTES
 variable ENV                          \ 1 when this unit keeps a record's address
 DYNAMIC-BUFFER BR-FORM n              \ the open unit's branches: the target's form,
 DYNAMIC-BUFFER BR-ARG n               \ and the form's condition or register
 
 private
 
-TYPED-VARIABLE EPI ^VEC:vector<u8> SCRATCH-ONLY \ the open unit's epilogue, built at CLOSE
+\ Each vector is made on its first read.
+TYPED-VARIABLE RAW-V nullable<VEC:vector<u8>> SCRATCH-ONLY \ the open unit's body
+TYPED-VARIABLE OUT-V nullable<VEC:vector<u8>> SCRATCH-ONLY \ the closed units, BYTES
+TYPED-VARIABLE EPI-V nullable<VEC:vector<u8>> SCRATCH-ONLY \ the open unit's epilogue, built at CLOSE
+
+\ The vector c holds, made when it holds none.
+: MADE ( ^nullable<VEC:vector<u8>> -- ^VEC:vector<u8> )
+   {: c:^ :}
+   c @ MATCH nullable
+      none OF HEAP:ALLOCATOR 0 [type] u8 VEC:NEW
+         dup NULLABLE:SOME c ! ENDOF
+      some OF ENDOF
+   ;MATCH ;
+
+: EPI ( -- ^VEC:vector<u8> ) EPI-V MADE ;
+
+public
+
+: RAW ( -- ^VEC:vector<u8> ) RAW-V MADE ;
+: OUT ( -- ^VEC:vector<u8> ) OUT-V MADE ;
+
+private
+
 variable FRAME-CELLS                  \ machine-stack cells this unit uses
 variable NSTORE
 DYNAMIC-BUFFER STORE-CUT n            \ the open unit's slot stores: their cut,
@@ -90,8 +109,8 @@ DYNAMIC-BUFFER QUOT-SITE n            \ the address in OUT that names each unit
 
 public
 
-: HERE-OFF ( -- n ) RAW @ VEC:COUNT ;
-: OUT-OFF ( -- n ) OUT @ VEC:COUNT ;
+: HERE-OFF ( -- n ) RAW VEC:COUNT ;
+: OUT-OFF ( -- n ) OUT VEC:COUNT ;
 
 \ ---- the open unit's sites ---------------------------------------------------
 \ Each site is at the raw offset of its instruction's first byte.
@@ -123,7 +142,7 @@ public
    HERE-OFF to hole RELAX:BRANCH+ {: k:n :}
    k 1 + BR-FORM-RESERVE  k 1 + BR-ARG-RESERVE
    form k BR-FORM !  arg k BR-ARG !
-   RAW @ HERE-OFF hole + VEC:ENSURE
+   RAW HERE-OFF hole + VEC:ENSURE
    k LABEL:>BRANCH ;
 
 : RESOLVE ( LABEL:branch -- ) HERE-OFF swap LABEL:BRANCH>N RELAX:TO! ;
@@ -213,23 +232,18 @@ private
    loop ;
 
 : UNIT-BEGIN ( -- )
-   RAW @ 0 VEC:RESIZE
+   RAW 0 VEC:RESIZE
    OUT-OFF EMIT-UNIT+
    NUNIT @ 1 + NUNIT !
    0 FRAME-CELLS !  0 REC-CELLS !  0 ENV !
    0 NPEND !  0 NPCALL !  0 NSELF !  0 NSTORE !  0 NREAD !  RELAX:RESET
    UNIT-RESET ;
 
-: EMPTY ( -- ^VEC:vector<u8> ) HEAP:ALLOCATOR 0 [type] u8 VEC:NEW ;
-
 public
 
 \ ---- the units ---------------------------------------------------------------
 : OPEN ( -- )
-   RAW @ NULL-PTR = if
-      EMPTY RAW !  EMPTY OUT !  EMPTY EPI !
-   then
-   OUT @ 0 VEC:RESIZE
+   OUT 0 VEC:RESIZE
    0 NUNIT !
    LABEL:RESET
    UNIT-BEGIN ;
@@ -247,15 +261,15 @@ public
 : CLOSE ( -- )
    CUT-UNREAD
    FRAME-BYTES {: bytes:n :}
-   bytes OUT @ PROLOGUE
+   bytes OUT PROLOGUE
    OUT-OFF BODY-AT !
-   EPI @ 0 VEC:RESIZE
-   bytes EPI @ EPILOGUE
-   EPI @ VEC:COUNT ['] BRANCH-LEN RELAX:SIZE
-   RAW @ OUT @ EPI @ VEC:BYTES RELAX:COPY
+   EPI 0 VEC:RESIZE
+   bytes EPI EPILOGUE
+   EPI VEC:COUNT ['] BRANCH-LEN RELAX:SIZE
+   RAW OUT EPI VEC:BYTES RELAX:COPY
    FILE-ADDRS FILE-CALLS PUT-SELVES PUT-BRANCHES ;
 
-: BYTES ( -- str ) OUT @ VEC:BYTES ;
+: BYTES ( -- str ) OUT VEC:BYTES ;
 
 ;package
 ;package

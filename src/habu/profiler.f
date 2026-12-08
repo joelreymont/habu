@@ -384,7 +384,7 @@ target
    XREF-REC XREF-NAME-LEN 1+ ;
 
 : CHUNK-MAP ( n -- n )
-   map-anon 0<> if NAME-MAP$ DIE then NULL-PTR - ;
+   map-anon 0<> if NAME-MAP$ DIE then PTR>N ;
 
 \ A new chunk, made the newest, with len bytes taken; their address.
 : CHUNK-NEW ( n -- n )

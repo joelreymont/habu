@@ -36,10 +36,10 @@ private
 3 constant SITE-BRANCH   \ a rel8 field that may grow, after its opcode, EB or 70+cc
 
 \ The sink's bytes live in an arena: a cross-build runs this file on its host,
-\ and the heap here is the target's.
-TYPED-VARIABLE SINK-ARENA ^ARENA:arena
-TYPED-VARIABLE SINK ^VEC:vector<u8>     \ NULL-PTR until SINK-OPEN makes it
-TYPED-VARIABLE SPARE ^VEC:vector<u8>    \ placement's target, then the sink's place
+\ and the heap here is the target's. Each is made on its first read.
+TYPED-VARIABLE SINK-ARENA nullable<ARENA:arena>
+TYPED-VARIABLE SINK nullable<VEC:vector<u8>>
+TYPED-VARIABLE SPARE nullable<VEC:vector<u8>> \ placement's target, then the sink's place
 variable NLBL            \ labels made since load; never reused, so a stale one is unknown
 variable LBL-BASE                    \ the number of this stream's first label
 variable NSITE                       \ sites this stream has recorded
@@ -55,11 +55,26 @@ DYNAMIC-BUFFER END-ATS n
 variable DATA-END                    \ where the last row ends when it is data, or UNBOUND
 variable LAST-LBL                    \ the last LBL, offset; a data row runs through no label
 
+: BYTES-ARENA ( -- ^ARENA:arena )
+   SINK-ARENA @ MATCH nullable
+      none OF ARENA:NEW dup NULLABLE:SOME SINK-ARENA ! ENDOF
+      some OF ENDOF
+   ;MATCH ;
+
+\ The vector c holds, made in BYTES-ARENA when it holds none.
+: MADE ( ^nullable<VEC:vector<u8>> -- ^VEC:vector<u8> )
+   {: c:^ :}
+   c @ MATCH nullable
+      none OF BYTES-ARENA ARENA:ALLOCATOR 0 [type] u8 VEC:NEW
+         dup NULLABLE:SOME c ! ENDOF
+      some OF ENDOF
+   ;MATCH ;
+
 public
 
 \ The driver owns ASM-SINK's lifetime: SINK-OPEN before the first byte and
 \ SINK-CLOSE when the build is done.
-: ASM-SINK ( -- ^VEC:vector<u8> ) SINK @ ;
+: ASM-SINK ( -- ^VEC:vector<u8> ) SINK MADE ;
 : CODE ( -- ^u8 ) ASM-SINK VEC:BYTES STR:DATA ;
 : ASM-LEN ( -- n ) ASM-SINK VEC:COUNT ;
 
@@ -275,7 +290,7 @@ private
 
 \ The placed bytes in SPARE, each branch in its final form with a zero displacement.
 : PLACED-CODE ( -- ^VEC:vector<u8> )
-   SPARE @ {: new:^ :}
+   SPARE MADE {: new:^ :}
    new 0 VEC:RESIZE
    ASM-SINK new s" " RELAX:COPY
    RELAX:BRANCHES 0 ?do
@@ -325,7 +340,7 @@ public
    FILE-BRANCHES
    0 ['] GROWTH RELAX:SIZE
    PLACE-SITES PLACE-LABELS PLACE-ENDS
-   PLACED-CODE  SINK @ SPARE !  SINK ! ;
+   PLACED-CODE  SINK @ SPARE !  NULLABLE:SOME SINK ! ;
 
 \ The linker keeps labels through map writing. Other callers finish the stream
 \ with ASM-LINK, which also releases its labels and sites.
@@ -358,14 +373,15 @@ public
 : REF+ ( n n n -- ) SITE+ ;
 
 : SINK-OPEN ( -- )
-   SINK @ NULL-PTR <> if ASM-RESET else
-      ARENA:NEW SINK-ARENA !
-      SINK-ARENA @ ARENA:ALLOCATOR 0 [type] u8 VEC:NEW SINK !
-      SINK-ARENA @ ARENA:ALLOCATOR 0 [type] u8 VEC:NEW SPARE !
-   then ;
+   SINK @ NULLABLE:SOME? if ASM-RESET then ;
 
 : SINK-CLOSE ( -- )
-   FORGET  SINK-ARENA @ ARENA:RELEASE  NULL-PTR SINK-ARENA !  NULL-PTR SINK !  NULL-PTR SPARE ! ;
+   FORGET
+   SINK-ARENA @ MATCH nullable
+      none OF ENDOF
+      some OF ARENA:RELEASE ENDOF
+   ;MATCH
+   NULLABLE:NONE SINK-ARENA !  NULLABLE:NONE SINK !  NULLABLE:NONE SPARE ! ;
 
 : BYTES, ( str -- )
    ASM-LEN {: from:n :}
