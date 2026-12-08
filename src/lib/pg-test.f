@@ -331,11 +331,7 @@ TYPED-VARIABLE HELD-ID n
 
 \ PROGRESS-CASES's one task advances both connections, so no progress call
 \ there may wait: a waiting call would keep that task from releasing the lock.
-: AWAIT-READY ( fd n -- ) {: socket:fd events:n :}
-   begin
-      socket events READY? if exit then
-      TASK:PAUSE
-   again ;
+: AWAIT-READY ( fd n -- ) [: 2dup READY? ;] TEST-WAIT:POLL 2drop ;
 
 : POLL-CONNECTED ( PG:connection -- PG:connection ) {: c :}
    begin
@@ -826,13 +822,12 @@ variable SEEN-U
 
 : AWAIT-LOCK ( PG:connection n -- )
    {: c pid:n :}
-   begin c pid LOCKED? 0= while TASK:PAUSE repeat ;
+   [: c pid LOCKED? ;] TEST-WAIT:POLL ;
 
 : AWAIT-GONE ( PG:connection n -- )
    {: c pid:n :}
-   begin
-      c pid s" select count(*) from pg_stat_activity where pid=$1" BACKEND-COUNT 0 >
-   while TASK:PAUSE repeat ;
+   [: c pid s" select count(*) from pg_stat_activity where pid=$1" BACKEND-COUNT 0= ;]
+   TEST-WAIT:POLL ;
 
 : BACKEND ( PG:connection -- n )
    s" select pg_backend_pid()" [: 0 >ROW 0 >COL INT swap ;] WITH-RESULT ;
@@ -1577,7 +1572,7 @@ TASK:MIN-STACK TASK:TASK FOREIGN-WORKER
    0 FOREIGN-CODE !
    0 FOREIGN-DONE !
    ['] FOREIGN-WORK FOREIGN-WORKER TASK:ACTIVATE
-   begin FOREIGN-DONE atomic@ 1 < while TASK:PAUSE repeat
+   [: FOREIGN-DONE atomic@ 0 > ;] TEST-WAIT:POLL
    FOREIGN-WORKER TASK:KILL
    FOREIGN-CODE @ E-HANDLE T=
    c ;
@@ -1636,7 +1631,7 @@ TASK:MIN-STACK TASK:TASK EXIT-WORKER
 
 : EXIT-THROW ( -- )
    EXIT-SEND
-   begin EXIT-RELEASE atomic@ 0= while TASK:PAUSE repeat
+   [: EXIT-RELEASE atomic@ 0<> ;] TEST-WAIT:POLL
    BOOM throw ;
 
 : EXIT-JOIN ( -- )
@@ -1898,7 +1893,7 @@ TYPED-VARIABLE WORKER-PIPE ^VEC:vector<PG:statement>
    ;MATCH ;
 
 : AWAIT-SLEEP ( PG:connection n -- ) {: c pid:n :}
-   begin c pid SLEEPING? 0= while TASK:PAUSE repeat ;
+   [: c pid SLEEPING? ;] TEST-WAIT:POLL ;
 
 \ pg_terminate_backend's own wait has no unbounded timeout, so the backend's
 \ exit is awaited in pg_stat_activity.
@@ -2027,18 +2022,16 @@ TASK:MIN-STACK TASK:TASK SILENT-WORKER
 \ A queued connection is libpq's socket, so the attempt holds its slot and its
 \ next PAUSE is its AIO wait. A worker that ended first leaves its code to the join.
 : AWAIT-QUEUED ( TCP4:listener -- ) {: lis :}
-   begin
-      SILENT-WORKER TASK:DONE? if exit then
-      lis TCP4:PENDING? MATCH TCP4:ready-result
-         ready OF exit ENDOF
-         idle OF ENDOF
-         failed OF TCP4:ERRNO>N drop E-EXEC throw ENDOF
-      ;MATCH
-      TASK:PAUSE
-   again ;
+   [: SILENT-WORKER TASK:DONE? if true else
+         lis TCP4:PENDING? MATCH TCP4:ready-result
+            ready OF true ENDOF
+            idle OF false ENDOF
+            failed OF TCP4:ERRNO>N drop E-EXEC throw ENDOF
+         ;MATCH
+      then ;] TEST-WAIT:POLL ;
 
 : AWAIT-SILENT-DONE ( -- )
-   begin SILENT-WORKER TASK:DONE? 0= while TASK:PAUSE repeat ;
+   [: SILENT-WORKER TASK:DONE? ;] TEST-WAIT:POLL ;
 
 \ A halt observed at PAUSE stores no result, so the join answers
 \ E-TASK-NO-RESULT. The last OPEN needs the slot the halted attempt held.
@@ -2070,15 +2063,11 @@ TASK:MIN-STACK TASK:TASK SILENT-WORKER
    $43 PEER-BYTES STARTUP-LEN + c! ;
 
 : ACCEPT-PEER ( TCP4:listener -- TCP4:connection ) {: lis :}
-   begin
-      lis TCP4:PENDING? MATCH TCP4:ready-result
+   [: lis TCP4:PENDING? MATCH TCP4:ready-result
          ready OF true ENDOF
          idle OF false ENDOF
          failed OF TCP4:ERRNO>N drop E-EXEC throw ENDOF
-      ;MATCH
-   0= while
-      TASK:PAUSE
-   repeat
+      ;MATCH ;] TEST-WAIT:POLL
    lis TCP4:ACCEPT MATCH TCP4:accept-result
       accepted OF TCP4:PORT>N drop TCP4:ADDRESS>N drop ENDOF
       failed OF TCP4:ERRNO>N drop E-EXEC throw ENDOF
@@ -2676,7 +2665,7 @@ variable HEARD-U
    s" a connection the server ended has ended and is closed" T-LABEL
    b a BACKEND TERMINATE
    \ The backend leaves pg_stat_activity before its socket closes.
-   begin a ENDED? 0= while TASK:PAUSE repeat
+   [: a ENDED? ;] TEST-WAIT:POLL
    a PG:LIVE? TFALSE
    b PG:CLOSE ;
 
