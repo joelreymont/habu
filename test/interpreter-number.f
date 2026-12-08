@@ -1,4 +1,4 @@
-\ INTERPRETER:NUMBER against num-parse's value, float flag and ok; the name
+\ NUMERAL:READ against num-parse's value, float flag and ok; the name
 \ wall, which rejects a name the reader reads or rejects for range, checks its
 \ range flag.
 require src/lib/test/assert.f
@@ -22,7 +22,7 @@ create DECIMAL-TEXT F64-TEXT:MAX-BYTES allot
    {: s:str bits:n :}
    s num-parse {: got:n flt:bool ok:bool :}
    s T-LABEL got bits T= flt TTRUE ok TTRUE
-   s INTERPRETER:NUMBER {: outer:n outer-flt:bool outer-ok:bool range:bool :}
+   s NUMERAL:READ {: outer:n outer-flt:bool outer-ok:bool range:bool :}
    s T-LABEL outer bits T= outer-flt TTRUE outer-ok TTRUE range TFALSE ;
 
 : ROUNDING ( -- )
@@ -56,7 +56,7 @@ create DECIMAL-TEXT F64-TEXT:MAX-BYTES allot
 
 
 : RANGE? ( str -- bool )
-   INTERPRETER:NUMBER {: v:n flt:bool ok:bool range:bool :} range ;
+   NUMERAL:READ {: v:n flt:bool ok:bool range:bool :} range ;
 
 
 : FLAG= ( bool bool -- ) {: got:bool want:bool :}
@@ -65,7 +65,7 @@ create DECIMAL-TEXT F64-TEXT:MAX-BYTES allot
 
 : SAME-PARSE ( str -- ) {: s:str :}
    s num-parse {: want:n want-flt:bool want-ok:bool :}
-   s INTERPRETER:NUMBER drop {: got:n flt:bool ok:bool :}
+   s NUMERAL:READ drop {: got:n flt:bool ok:bool :}
    s T-LABEL got want T=
    s T-LABEL flt want-flt FLAG=
    s T-LABEL ok want-ok FLAG= ;

@@ -496,7 +496,6 @@ public
 102 constant ASCII-F
 114 constant ASCII-R
 
-\ typed boolean producers (core has no `true`/`false`).
 : YES ( -- bool ) 0 0= ;
 : NO ( -- bool ) 0 0= 0= ;
 

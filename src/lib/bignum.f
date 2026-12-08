@@ -2,8 +2,6 @@
 \ capacity, then that many limbs of 32 bits, low first, the top one nonzero.
 \ STORAGE CLASS. CALLER-OWNED: the caller's memory; no module state.
 
-require src/lib/error.f
-
 package BIGNUM
 
 private
@@ -11,7 +9,7 @@ private
 -9869 constant E-LAST
 
 public
--9860 s" a number needs more limbs than its capacity" ERROR:CODE E-LIMBS
+-9860 constant E-LIMBS
 
 private
 $FFFFFFFF constant LIMB-MASK
@@ -61,6 +59,15 @@ public
       big i LIMB@ factor * + dup LIMB-MASK and big i LIMB! 32 rshift
    loop
    dup 0<> if big PUSH else drop then big TRIM ;
+
+private
+1000000000 constant BILLION
+: POW10 ( n -- n ) 1 swap 0 ?do 10 * loop ;
+
+public
+: MUL-TENS ( n ^n -- ) {: power:n big:^ :}
+   power 9 / 0 ?do BILLION big MUL loop
+   power 9 mod POW10 big MUL ;
 
 private
 \ Adds carry into big from limb at up; the sum fits big's limbs.
@@ -121,6 +128,10 @@ public
       big big @ 1- i - LIMB!
    loop 0<> big TRIM ;
 
+\ Divides by 10^power, flooring; true when that dropped a fraction.
+: DIV-TENS ( n ^n -- bool ) {: power:n big:^ :}
+   false power 9 / 0 ?do BILLION big DIV or loop
+   power 9 mod POW10 big DIV or ;
 
 \ The top limb first, so each limb is read before it is written; the result
 \ has exactly the limbs its bits need.

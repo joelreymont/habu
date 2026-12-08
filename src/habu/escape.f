@@ -3,8 +3,7 @@
 \ A literal (`s\"`, `c\"`, `.\"`) runs to a closing double quote; LETTER
 \ decodes an escape letter, and `\x` and `\X` take two hex digits. These words
 \ neither allocate, reject nor bound a length: the caller decides what a failed
-\ or long span means. The file is a boot file loaded ahead of the prelude, so it calls
-\ only primitives and `>U8`.
+\ or long span means.
 
 package ESCAPE
 private

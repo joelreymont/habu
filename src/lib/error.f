@@ -885,6 +885,7 @@ private
 7164 s" the same DERIVE feature twice in one declaration: name each `DERIVE` feature once" false MINTED TYPE-DECL:DECL-EVENT:E-DEV-DUP-DERIVE
 7206 s" a second OPAQUE clause in one declaration: keep one `OPAQUE` clause in the declaration header" false MINTED TYPE-DECL:DECL-EVENT:E-DEV-DUP-OPAQUE
 7207 s" OPAQUE requires a family declared in a package: declare the `OPAQUE` structure inside a `package`, or drop `OPAQUE`" false MINTED TYPE-DECL:DECL-EVENT:E-DEV-OPAQUE-PACKAGE
+-9860 s" a number needs more limbs than its capacity" false MINTED BIGNUM:E-LIMBS
 7182 s" a declaration reject code was given its reason twice: call `DECL-REJECT:EXPLAIN` once for each code" true MINTED DECL-REJECT:E-REASON-DUP
 7192 s" a type declaration names a type not yet declared: declare that type before it" false MINTED TYPE-DECL:DECL-FRONT:E-UNRESOLVED
 7122 s" an index outside the entries a buffer holds: pass an index from 0 to one below its count" false MINTED E-LAYOUT-BOUNDS

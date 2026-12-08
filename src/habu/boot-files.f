@@ -59,6 +59,9 @@ private
    CHECKER COMMON s" src/habu/wl.f" FILE
    CHECKER COMMON s" src/habu/created-body-abi.f" FILE
    CHECKER COMMON s" src/habu/prims.f" FILE
+   CHECKER COMMON s" src/lib/prelude.f" FILE
+   CHECKER COMMON s" src/lib/bignum.f" FILE
+   CHECKER COMMON s" src/lib/f64-decimal.f" FILE
    CHECKER COMMON s" src/core/does-clause.f" FILE
    CHECKER LINUX s" src/os/linux/target.f" FILE
    CHECKER MACOS s" src/os/macos/target.f" FILE
@@ -81,6 +84,7 @@ private
    CHECKER COMMON s" src/habu/fnv.f" FILE
    CHECKER COMMON s" src/core/rejection.f" FILE
    CHECKER COMMON s" src/core/arena-alloc.f" FILE
+   CHECKER COMMON s" src/core/numeral.f" FILE
    CHECKER COMMON s" src/habu/intern-table.f" FILE
    CHECKER COMMON s" src/core/exec-vector.f" FILE
    CHECKER COMMON s" src/core/conditional.f" FILE
@@ -124,7 +128,6 @@ private
    ARGV COMMON s" src/os/script-argv.f" FILE
    INTERNAL COMMON s" src/core/internal-mark.f" FILE
    TOPROW COMMON s" src/core/top-row.f" FILE
-   BASELIB COMMON s" src/lib/prelude.f" FILE
    BASELIB COMMON s" src/lib/error.f" FILE
    RESTLIB COMMON s" src/lib/span.f" FILE
    RESTLIB COMMON s" src/core/sha256.f" FILE
