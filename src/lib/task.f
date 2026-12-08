@@ -425,24 +425,36 @@ SCRATCH-VARIABLE MAIN-QUEUE
    TASK-SELF TCB.QUEUE ;
 
 HB-TARGET-LINUX? HB-TARGET-WINDOWS? or [if]
+public
+
+\ The calling task's queue: on Linux its epoll descriptor, its wake eventfd
+\ registered under event data 0; on Windows its wake event. TASK:JOIN,
+\ TASK:KILL or the next activation closes it; a wait may see one stale wake.
 : QUEUE ( -- n )
    QUEUE-SELF {: q:^ :}
    q atomic@ dup 0= if drop OS-TASK:QUEUE-OPEN dup q atomic! then
    $FFFFFFFF and ;
+
+private
 [then]
 
 : QUEUE-POST ( n -- n )
    dup 0= if exit then
    OS-TASK:QUEUE-WAKE ;
 
-\ Counted in WAKERS from before its read of the cell until after its post, so
-\ QUEUE-RELEASE closes no queue a post may still reach.
+HB-TARGET-LINUX? HB-TARGET-WINDOWS? or [if] public [then]
+
+\ Ends the named task's wait on its queue, or its next; the null TCB is the main
+\ thread. Counted in WAKERS from before its read of the cell until after its
+\ post, so QUEUE-RELEASE closes no queue a post may still reach.
 : QUEUE-WAKE ( ^n -- ) {: tcb:^ :}
    tcb FFI:>CELL 0= if MAIN-QUEUE atomic@ QUEUE-POST TASK-RC0 exit then
    1 tcb TCB.WAKERS atomic-add drop
    tcb TCB.QUEUE atomic@ QUEUE-POST
    -1 tcb TCB.WAKERS atomic-add drop
    TASK-RC0 ;
+
+HB-TARGET-LINUX? HB-TARGET-WINDOWS? or [if] private [then]
 
 HB-TARGET-LINUX? HB-TARGET-WINDOWS? or [if]
 \ Runs once the owner's thread is joined. atomic! then atomic@ are not
@@ -1113,6 +1125,8 @@ CAST: TCB>ENTRY ( ^n -- ^tcb-entry )
    tcb DONE-INIT
    TASK-CONSTRUCTED tcb TASK-STATE! ;
 
+public
+
 \ Every resource above records its owner as soon as it succeeds. A later mmap
 \ or semaphore failure leaves the task EMPTY, so no later release owns the
 \ partial record; release it here before propagating the original error.
@@ -1125,6 +1139,8 @@ CAST: TCB>ENTRY ( ^n -- ^tcb-entry )
       tcb TASK-RELEASE-MEM
       rc throw
    then ;
+
+private
 
 \ No thread is inside a CONSTRUCTED TCB's region and no entry names it.
 : TASK-REGION-FIT ( ^n -- ) {: tcb:^ :}
@@ -1243,16 +1259,21 @@ CAST: TCB>ENTRY ( ^n -- ^tcb-entry )
    dup 0 <> if tcb TASK-CREATE-ROLLBACK throw then
    drop ;
 
+public
+
 : ACTIVATE ( [ -- ] ^n -- ) {: xt tcb:^ :}
    tcb TASK-STARTABLE
    xt tcb TCB.USER-XT !
    ['] TASK-RUNNER tcb TASK-START ;
 
+\ As ACTIVATE, and the run's quotation takes the ^x on its data stack.
 : ACTIVATE-WITH ( ^x [ ^x -- ] ^n -- ) {: x:^ xt tcb:^ :}
    tcb TASK-STARTABLE
    x tcb TCB.ARG !
    xt tcb TCB.ARG-XT !
    ['] TASK-RUNNER-ARG tcb TASK-START ;
+
+private
 
 \ HALT'S REQUEST IS THE STATUS ITSELF: HALT-REQ, which only HALT's CAS writes,
 \ over RUNNING. The CAS is a CASAL and TASK-STATE@ an LDAR, so the request and
@@ -1280,6 +1301,15 @@ CAST: TCB>ENTRY ( ^n -- ^tcb-entry )
 : TCB-HALT-DUE? ( ^n -- bool ) {: tcb:^ :}
    tcb TCB-HALT-PENDING? IN-CALLBACK? 0= and TASK-DEFER-DEPTH @ 0= and ;
 
+public
+
+\ Serves this task's pending TASK:HALT here, carrying n, where PAUSE would: in a
+\ task whose run a TASK:HALT has reached and has not yet begun to unwind,
+\ outside a callback and outside DEFER-ENTER, it unwinds as PAUSE's halt does
+\ but delivers n to the task's root, so THROW@ and JOIN answer n even when a
+\ cleanup throws; 0 delivers what PAUSE does. Anywhere else it
+\ drops n and returns. A scope that ends while a halt is pending uses it to
+\ keep its own selected error as the task's.
 : HALT-UNWIND ( n -- ) {: rc:n :}
    TASK-SELF-N dup 0= if drop exit then
    TASK-N>PTR {: self:^ :}
@@ -1289,9 +1319,14 @@ CAST: TCB>ENTRY ( ^n -- ^tcb-entry )
       rc halt-throw
    then ;
 
+\ Yields the processor. In a task whose run a TASK:HALT has reached, outside a
+\ callback and outside DEFER-ENTER, it unwinds the body through every finally
+\ around it, once per run; a catch between it and the task's root never resumes.
 : PAUSE ( -- )
    0 HALT-UNWIND
    OS-TASK:YIELD TASK-RC0 ;
+
+private
 
 \ The request is observed at TASK:PAUSE, so HALT wakes a task parked in
 \ TASK:WAIT itself: the task re-checks its state as the hint protocol requires
@@ -1312,13 +1347,24 @@ CAST: TCB>ENTRY ( ^n -- ^tcb-entry )
    TASK-RUNNING TASK-HALT-REQ tcb TCB.STATUS atomic-cas {: st:n :}
    st TASK-RUNNING = st TASK-HALT-REQ = or ;
 
+public
+
+\ Requests the stop the target observes at its next TASK:PAUSE, and wakes it so
+\ a task parked in TASK:WAIT or waiting on its TASK:QUEUE gets there. A task
+\ inside a callback observes it at its first TASK:PAUSE after C returns. A task
+\ that has ended, one that was never activated and one that is only prepared
+\ have no PAUSE to reach: halting them is a no-op that leaves their state alone.
 : HALT ( ^n -- ) {: tcb:^ :}
    tcb HALT-REQUEST? 0= if exit then
    tcb TASK-PARK-SEM SEM-SIGNAL
    tcb QUEUE-WAKE ;
 
+\ The context number of the calling task's own region, the main region's on
+\ the main thread.
 : SELF-CONTEXT ( -- n )
    data-base FFI:>CELL ;
+
+private
 
 \ The caller's context: no region is at 2.
 2 constant CALLER
@@ -1360,6 +1406,15 @@ CAST: TCB>ENTRY ( ^n -- ^tcb-entry )
    then
    CB-BINDING-CALLER k ENTRY-AT ENTRY-OWNER atomic! ;
 
+public
+
+\ Binds slot n to a context: the main region, the caller's own or
+\ CALLER-CONTEXT. Binding an idle slot to the context it names is a no-op; a
+\ slot naming another context, with a thread inside, or that another bind,
+\ unbind or task end is moving, is rejected. A binding lives until
+\ CONTEXT-UNBIND or the end of the task whose region it names; a program
+\ starts with every slot unbound.
+\
 \ The entry moves 0 -> BUSY before it is read, and the bind decides on what it
 \ reads under BUSY, where nothing else moves the entry. An entry that is not
 \ idle - a thread inside, or another bind, unbind or task end moving it -
@@ -1391,6 +1446,8 @@ CAST: TCB>ENTRY ( ^n -- ^tcb-entry )
    then
    0 k ENTRY-NAME!
    0 k ENTRY-AT ENTRY-OWNER atomic! ;
+
+private
 
 \ ONE read of the state decides: the state moves while the owner reads it, and
 \ re-reading per arm can find every arm false, leaving the task unjoined and
@@ -1486,6 +1543,8 @@ CAST: TCB>ENTRY ( ^n -- ^tcb-entry )
 \ A `create ... does> ( -- ^n ) ;` word, as TASK and FACILITY make, answers
 \ the absolute address of its storage, the same in every thread.
 
+public
+
 \ Every body cell but the size and the declared cleanups' head is this
 \ process's, so a program starts with each defined task EMPTY.
 : TASK ( n -- )
@@ -1498,6 +1557,8 @@ CAST: TCB>ENTRY ( ^n -- ^tcb-entry )
       TASK-CHAIN@ r@ TASK-LINK !
       r> NULLABLE:SOME TASK-CHAIN!
    does> ( -- ^n ) ;
+
+private
 
 \ The largest claim end whose TASK-REGION-TOTAL cannot wrap.
 MEM-MAX-N TASK-REGION-BYTES - STACK-ABI:PAGE-BYTES - constant USER-END-MAX
@@ -1610,17 +1671,24 @@ private
 
 CAST: >SLOT-AT ( n -- ^t )
 
+public
+
 \ cur lies in a slot of the calling thread's copy; the answer moves it to the
-\ same place in that task's copy, so it keeps cur's type.
+\ same place in that task's copy, so it keeps cur's type. No program calls it:
+\ tests time a cancel by watching a running task's slots.
 : HIS ( ^n ^t -- ^t ) {: tcb:^ cur:^ :}
    data-base TASK-AREA-OFF + @ {: area:n :}
    area 0= if cur MAIN-SLOT-OFF else cur FFI:>CELL area - then
    tcb TCB.REGION @ TASK-REGION-BYTES + FFI:>CELL + >SLOT-AT ;
 
-\ The record is this process's lock and its holder, so every cell is a scratch
-\ cell, which a link writes zero.
+\ A facility excludes (owner-tracked mutex: GET is idempotent for its owner,
+\ RELEASE a no-op for anyone else); a semaphore counts. Atomic cells shared
+\ across tasks are 8-byte aligned. The record is this process's lock and its
+\ holder, so every cell is a scratch cell, which a link writes zero.
 : FACILITY ( -- )
    create  TASK-FACILITY-BYTES SCRATCH-ALLOT  does> ( -- ^n ) ;
+
+private
 
 : FACILITY-OWNER ( ^n -- ^n )
    TASK-FACILITY-OWNER-OFF + ;
@@ -1636,6 +1704,8 @@ CAST: >SLOT-AT ( n -- ^t )
 
 : FACILITY-OWNER! ( n ^n -- )
    FACILITY-OWNER atomic! ;
+
+public
 
 : FACILITY-INIT ( ^n -- ) {: f:^ :}
    0 f FACILITY-OWNER!
@@ -1653,9 +1723,15 @@ CAST: >SLOT-AT ( n -- ^t )
    0 f FACILITY-OWNER!
    f FACILITY-MUTEX BYTE-VIEW OS-TASK:UNLOCK TASK-RC0 ;
 
+\ Defines one counted semaphore, shared by every task:
+\    TASK:SEMAPHORE ITEMS       \ ITEMS ( -- TASK:sem )
+\    0 ITEMS TASK:SEMAPHORE-INIT
+\ Its record is scratch, so a program starts with it uninitialized.
 : SEMAPHORE ( -- )
    create SEMAPHORE-BYTES SCRATCH-ALLOT
    does> ( -- TASK:sem ) CELL-VIEW >SEM ;
+
+private
 
 \ ---- sleeping ----------------------------------------------------------------
 : SLEEP-LEFT-NS ( n -- n ) {: deadline:n :}
@@ -1687,19 +1763,6 @@ public
 
 TASK-MIN-STACK constant MIN-STACK
 
-: TASK ( n -- )
-   TASK ;
-
-: PREPARE ( ^n -- )
-   PREPARE ;
-
-: ACTIVATE ( [ -- ] ^n -- )
-   ACTIVATE ;
-
-\ As ACTIVATE, and the run's quotation takes the ^x on its data stack.
-: ACTIVATE-WITH ( ^x [ ^x -- ] ^n -- )
-   ACTIVATE-WITH ;
-
 \ The ^x the calling task's run was given by ACTIVATE-WITH, from before its
 \ body runs until its cleanups end.
 : ARG ( -- ^x )
@@ -1712,47 +1775,14 @@ TASK-MIN-STACK constant MIN-STACK
    TASK-SELF-N ;
 
 \ ---- callback contexts -------------------------------------------------------
-\ The context number of the calling task's own region, the main region's on
-\ the main thread.
-: SELF-CONTEXT ( -- n )
-   SELF-CONTEXT ;
-
 \ A slot bound to it runs each call in the calling thread's own region, from
 \ inside a foreign call that thread made; any number of threads may be inside.
 : CALLER-CONTEXT ( -- n ) CALLER ;
-
-\ Binds slot n to a context: the main region, the caller's own or
-\ CALLER-CONTEXT. Binding an idle slot to the context it names is a no-op; a
-\ slot naming another context, with a thread inside, or that another bind,
-\ unbind or task end is moving, is rejected. A binding lives until
-\ CONTEXT-UNBIND or the end of the task whose region it names; a program
-\ starts with every slot unbound.
-: CONTEXT-BIND ( n n -- )
-   CONTEXT-BIND ;
-
-: CONTEXT-UNBIND ( n -- )
-   CONTEXT-UNBIND ;
 
 \ Called by a CALLBACK: declaration, before any C pointer to this new entry is
 \ exposed. The table may grow while earlier idle bindings already exist.
 : DECLARE-CALLBACK ( n -- )
    ENTRY-DECLARE ;
-
-\ Yields the processor. In a task whose run a TASK:HALT has reached, outside a
-\ callback and outside DEFER-ENTER, it unwinds the body through every finally
-\ around it, once per run; a catch between it and the task's root never resumes.
-: PAUSE ( -- )
-   PAUSE ;
-
-\ Serves this task's pending TASK:HALT here, carrying n, where PAUSE would: in a
-\ task whose run a TASK:HALT has reached and has not yet begun to unwind,
-\ outside a callback and outside DEFER-ENTER, it unwinds as PAUSE's halt does
-\ but delivers n to the task's root, so THROW@ and JOIN answer n even when a
-\ cleanup throws; 0 delivers what PAUSE does. Anywhere else it
-\ drops n and returns. A scope that ends while a halt is pending uses it to
-\ keep its own selected error as the task's.
-: HALT-UNWIND ( n -- )
-   HALT-UNWIND ;
 
 \ Critical task-local resource transfers and disposal may call PAUSE while a
 \ HALT is pending. The request remains pending until a later PAUSE outside it.
@@ -1827,30 +1857,11 @@ TASK-MIN-STACK constant MIN-STACK
 : WAKE ( ^n -- )
    TASK-WAKE ;
 
-\ Requests the stop the target observes at its next TASK:PAUSE, and wakes it so
-\ a task parked in TASK:WAIT or waiting on its TASK:QUEUE gets there. A task
-\ inside a callback observes it at its first TASK:PAUSE after C returns. A task
-\ that has ended, one that was never activated and one that is only prepared
-\ have no PAUSE to reach: halting them is a no-op that leaves their state alone.
-: HALT ( ^n -- )
-   HALT ;
-
 HB-TARGET-LINUX? HB-TARGET-WINDOWS? or [if]
-\ The calling task's queue: on Linux its epoll descriptor, its wake eventfd
-\ registered under event data 0; on Windows its wake event. TASK:JOIN,
-\ TASK:KILL or the next activation closes it; a wait may see one stale wake.
-: QUEUE ( -- n )
-   QUEUE ;
-
 \ The calling task's queue, or 0 before it made one; opens nothing. A Linux
 \ queue on descriptor 0 answers 0 too.
 : OWN-QUEUE ( -- n )
    QUEUE-SELF atomic@ $FFFFFFFF and ;
-
-\ Ends the named task's wait on its queue, or its next; the null TCB is the main
-\ thread.
-: QUEUE-WAKE ( ^n -- )
-   QUEUE-WAKE ;
 [then]
 
 \ Halts a task still running, waits for its end and gives its memory back; a task
@@ -1927,35 +1938,9 @@ HB-TARGET-LINUX? HB-TARGET-WINDOWS? or [if]
    MAIN-PARK-FORGET
    QUEUES-FORGET ;
 
-\ No program calls it: tests time a cancel by watching a running task's slots.
-: HIS ( ^n ^t -- ^t )
-   HIS ;
-
-\ A facility excludes (owner-tracked mutex: GET is idempotent for its owner,
-\ RELEASE a no-op for anyone else); a semaphore counts. Atomic cells shared
-\ across tasks are 8-byte aligned.
-: FACILITY ( -- )
-   FACILITY ;
-
-: FACILITY-INIT ( ^n -- )
-   FACILITY-INIT ;
-
 \ The bytes of a facility in storage its owner allots, which FACILITY-INIT
 \ makes a lock.
 TASK-FACILITY-BYTES constant FACILITY-BYTES
-
-: GET ( ^n -- )
-   GET ;
-
-: RELEASE ( ^n -- )
-   RELEASE ;
-
-\ Defines one counted semaphore, shared by every task:
-\    TASK:SEMAPHORE ITEMS       \ ITEMS ( -- TASK:sem )
-\    0 ITEMS TASK:SEMAPHORE-INIT
-\ Its record is scratch, so a program starts with it uninitialized.
-: SEMAPHORE ( -- )
-   SEMAPHORE ;
 
 \ n is the initial count, 0..SEM_VALUE_MAX, on either host backend.
 : SEMAPHORE-INIT ( n sem -- )
