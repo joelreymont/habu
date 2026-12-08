@@ -112,10 +112,6 @@ private
       0= if false unloop exit then
    loop true ;
 
-\ Whether shape k holds strings, its values text.
-: STRINGS? ( ^plan n -- bool )
-   s" text" XSD-STRING$ XSD-STRING$ CLASS? ;
-
 \ Whether shape k holds xsd:dateTime alone, its values instants.
 : INSTANTS? ( ^plan n -- bool )
    s" timestamptz" XSD-DATETIME$ XSD-DATETIME$ CLASS? ;
@@ -123,10 +119,6 @@ private
 \ Whether shape k holds xsd:time alone, its values times of day.
 : TIMES? ( ^plan n -- bool )
    s" time" XSD-TIME$ XSD-TIME$ CLASS? ;
-
-\ Whether shape k holds xsd:boolean alone, its values booleans.
-: BOOLEANS? ( ^plan n -- bool )
-   s" boolean" XSD-BOOLEAN$ XSD-BOOLEAN$ CLASS? ;
 
 \ Whether shape k has a `day` and holds the datatypes DATES$? admits,
 \ its values dates.
@@ -202,34 +194,6 @@ private
    t STR:LEN 6 < if true exit then
    t STR:DATA t STR:LEN + 6 - c@ {: c:n :}
    c [char] + <> c [char] - <> and ;
-
-\ Whether the text is `true` or `false`, the form a boolean shape's terms
-\ take: its `in` of `1` or `0` is NULL, which the generic call finds equal.
-: BOOLEAN-TEXT? ( str -- bool )
-   {: t:str :} t s" true" STR:= t s" false" STR:= or ;
-
-\ Whether the text is an integer's in canonical form.
-: INTEGER-TEXT? ( str -- bool )
-   {: t:str :}
-   t s" -" STR:STARTS-WITH? if 1 else 0 then {: sign:n :}
-   t sign t STR:LEN sign - STR:SLICE {: d:str :}
-   d STR:LEN 0= if false exit then
-   d STR:DATA c@ [char] 0 = if t STR:LEN 1 = exit then
-   d STR:LEN 0 ?do
-      d STR:DATA i + c@ {: c:n :}
-      c [char] 0 < c [char] 9 > or if false unloop exit then
-   loop true ;
-
-\ Whether shape k's `in` and `out` keep the exact term: a string, a
-\ canonical xsd:integer, `true` or `false`.
-: KEEPS? ( ^plan n ^known-term -- bool )
-   {: plan k:n term:^ :}
-   plan k term HOLDS? 0= if false exit then
-   plan k STRINGS? if true exit then
-   plan k BOOLEANS? if plan term KNOWN-TEXT$ BOOLEAN-TEXT? exit then
-   plan k NUMBERS? 0= if false exit then
-   term KNOWN-TERM-DATATYPE @ XSD-INTEGER$ STR:=
-   plan term KNOWN-TEXT$ INTEGER-TEXT? and ;
 
 : FLOATING? ( ^plan n -- bool )
    {: plan e:n :}
@@ -438,18 +402,20 @@ private
    {: plan v:^ k:^ c:n :}
    plan c k BINDING-KEY@ k BINDING-ALIAS @ v +KEY-MATCH drop ;
 
-\ Appends that native binding k, which no key fits, is constant c: k = in(c)
-\ where held, else `false`; c's parameter is numbered even for `false`.
+\ Appends that native binding k, which no key fits, is constant c: k = c in
+\ k's type or k = in(c) where held, else `false`, c's parameter numbered.
 : +HELD-TERM ( ^plan ^rel ^binding n bool -- )
    {: plan v:^ k:^ c:n held:bool :}
    plan c TERM-PARAMETER drop
    held 0= if v s" false" +SQL exit then
    plan v k +OPEN-GUARD plan v k +BARE v s"  = " +SQL
-   plan v plan k BINDING-SHAPE @ SHAPE@ SHAPE-IN @ c +CALL-TERM
-   v k +CLOSE-GUARD ;
+   k BINDING-SHAPE @ {: shape:n :}
+   plan v shape plan c NODE-KNOWN +TYPED? 0= if
+      plan v plan shape SHAPE@ SHAPE-IN @ c +CALL-TERM
+   then v k +CLOSE-GUARD ;
 
 \ Appends that native binding k, which no key fits, is a member of the list:
-\ `k IN (in(c1),...)` over the members k holds, else `false`.
+\ `k IN (c1,...)`, each in k's type or in(c), over those k holds, else `false`.
 : +FIXED-IN ( ^plan ^binding n ^rel -- )
    {: plan k:^ list:n v:^ :}
    plan k BINDING-SHAPE @ SHAPE@ SHAPE-IN @ {: f:str :}
@@ -458,7 +424,12 @@ private
       {: each:n :}
       plan TREE each NODE-A@ {: c:n :}
       plan c TERM-PARAMETER drop
-      plan k c HOLDS-CONSTANT? if ins s" ," +SEP plan ins f c +CALL-TERM then
+      plan k c HOLDS-CONSTANT? if
+         ins s" ," +SEP
+         plan ins k BINDING-SHAPE @ plan c NODE-KNOWN +TYPED? 0= if
+            plan ins f c +CALL-TERM
+         then
+      then
       plan TREE each NODE-B@
    repeat drop
    ins EMPTY? if v s" false" +SQL exit then
@@ -615,19 +586,23 @@ private
    v s"  IN (" +SQL v ins +REL v s" )" +SQL v k +CLOSE-GUARD
    plan where v k +STRICT-ON ;
 
-\ Adds `d(k) IN (d(in(c)), ...)` over the members c k's shape holds, if any.
+\ Adds `d(k) IN (d(c), ...)` over the members c k's shape holds, if any,
+\ each c `$j::type` where the shape keeps it, else in(c).
 : +DIGEST-IN ( ^plan ^binding n ^clause -- )
    {: plan k:^ list:n where:^ :}
    k BINDING-DIGEST @ {: d:str :}
    d STR:LEN 0= if exit then
-   plan k BINDING-SHAPE @ SHAPE@ SHAPE-IN @ {: f:str :}
+   k BINDING-SHAPE @ {: shape:n :}
+   plan shape SHAPE@ SHAPE-IN @ {: f:str :}
    plan NEW-SQL {: ins:^ :}
    list begin dup 0<> while
       {: each:n :}
       plan TREE each NODE-A@ {: c:n :}
       plan k c HOLDS-CONSTANT? if
          ins s" ," +SEP ins d +SQL ins s" (" +SQL
-         plan ins f c +CALL-TERM ins s" )" +SQL
+         plan ins shape plan c NODE-KNOWN +TYPED? 0= if
+            plan ins f c +CALL-TERM
+         then ins s" )" +SQL
       then plan TREE each NODE-B@
    repeat drop
    ins EMPTY? if exit then

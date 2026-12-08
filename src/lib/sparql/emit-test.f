@@ -2067,7 +2067,7 @@ HEAVY-SLICE-READ
    s" SELECT ?m WHERE { ?m <sized:weight> 100 }" {: q:str :}
    s" a paired predicate and object are one pair match" T-LABEL
    q paired keys al PAIR-KEYED-SQL {: got:str :}
-   got s" knowledge.pair_number(t1.p, t1.o_number) = ANY(knowledge.pair_number(E'{412,415}'::bigint[], knowledge.sparql_number($1)))"
+   got s" knowledge.pair_number(t1.p, t1.o_number) = ANY(knowledge.pair_number(E'{412,415}'::bigint[], $1::numeric))"
    STR:COUNT-SUB 1 T=
    got s" .p = ANY(" STR:COUNT-SUB 0 T=
    got s" o_number =" STR:COUNT-SUB 0 T=
@@ -4214,7 +4214,7 @@ HEAVY-SLICE-READ
    s\" SELECT ?s WHERE { ?s <urn:a> ?o FILTER(?o = \"x\") }"
    typed al PAIR-SQL s" md5(t1.o) = md5(t.txt($1))" STR:COUNT-SUB 1 T=
    s\" SELECT ?s WHERE { VALUES ?o { \"x\" } ?s <urn:a> ?o }"
-   typed al PAIR-SQL s" md5(t1.o) IN (md5(t.txt($1)))" STR:COUNT-SUB 1 T=
+   typed al PAIR-SQL s" md5(t1.o) IN (md5($2::text))" STR:COUNT-SUB 1 T=
    s" a value computed from no variable meets a column through its digest"
    T-LABEL
    s\" SELECT ?s WHERE { ?s <urn:a> ?o FILTER(?o = LCASE(\"X\")) }"
@@ -4581,6 +4581,102 @@ HEAVY-SLICE-READ
    s" a boolean variable equal to a literal 1 stays generic" T-LABEL
    s" SELECT ?s WHERE { ?s <urn:b> ?b FILTER(?b = '1'^^<http://www.w3.org/2001/XMLSchema#boolean>) }"
    BOOLEAN-STORE al PAIR-SQL s" sparql.equal(" STR:COUNT-SUB 1 T= ;
+
+\ A constant a column's shape keeps, a plain string, a canonical integer,
+\ `true` or `false`, meets the column as its text cast to the column's type.
+: TEST-TYPED-CONSTANT ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   s" a kept integer meets a numeric column as its text cast" T-LABEL
+   s" SELECT ?s WHERE { ?s <urn:w> -5 }" TYPED-STORE al PAIR-SQL {: num:str :}
+   num s" WHERE t1.o = $1::numeric" STR:COUNT-SUB 1 T=
+   num s" t.num(" STR:COUNT-SUB 0 T=
+   s" a kept string meets a text column as its text cast" T-LABEL
+   s\" SELECT ?s WHERE { ?s <urn:n> \"a\" }" TYPED-STORE al PAIR-SQL
+   {: txt:str :}
+   txt s" WHERE t1.o = $1::text" STR:COUNT-SUB 1 T=
+   txt s" t.txt(" STR:COUNT-SUB 0 T=
+   s" a kept boolean meets a boolean column as its text cast" T-LABEL
+   s" SELECT ?s WHERE { ?s <urn:b> true }" BOOLEAN-STORE al PAIR-SQL
+   {: flag:str :}
+   flag s" WHERE t1.o = $1::boolean" STR:COUNT-SUB 1 T=
+   flag s" t.flag(" STR:COUNT-SUB 0 T=
+   s" a kept string IN list meets a column's digest as its text cast" T-LABEL
+   s\" SELECT ?s WHERE { ?s <urn:a> ?o FILTER(?o IN (\"x\", \"y\")) }"
+   al TYPED-DIGEST-STORE al PAIR-SQL {: dig:str :}
+   dig s" md5(t1.o) IN (md5($" STR:COUNT-SUB 1 T=
+   dig s" md5(t.txt(" STR:COUNT-SUB 0 T=
+   s" a kept string IN list meets each column of an entry as its text cast"
+   T-LABEL
+   s\" SELECT ?s WHERE { ?s <urn:b> ?o FILTER(?o IN (\"x\", \"y\")) }"
+   al TYPED-DIGEST-STORE al PAIR-SQL {: cols:str :}
+   cols s" t1.o_name IN ($1::text,$2::text)" STR:COUNT-SUB 1 T=
+   cols s" md5(t1.o_text) IN (md5($1::text),md5($2::text))" STR:COUNT-SUB 1 T= ;
+
+\ TYPED-STORE's id, num and txt shapes; urn:x's object is the plain string
+\ `a`, urn:p's a text column or `a`.
+: TERM-SLOT-STORE ( -- str )
+   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}, \"num\": {\"in\": \"t.num\", \"out\": \"t.num_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#integer\", \"http://www.w3.org/2001/XMLSchema#decimal\"], \"type\": \"numeric\"}, \"txt\": {\"in\": \"t.txt\", \"out\": \"t.txt_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#string\"], \"type\": \"text\"}}, \"sources\": [{\"from\": \"t.n\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:n\"}}, \"o\": {\"col\": \"o\", \"shape\": \"txt\", \"notnull\": true}}, {\"from\": \"t.w\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:w\"}}, \"o\": {\"col\": \"o\", \"shape\": \"num\", \"notnull\": true}}, {\"from\": \"t.x\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:x\"}}, \"o\": {\"term\": {\"type\": \"literal\", \"value\": \"a\"}}}, {\"from\": \"t.u\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p\"}}, \"o\": {\"col\": \"o\", \"shape\": \"txt\", \"notnull\": true}}, {\"from\": \"t.v\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p\"}}, \"o\": {\"term\": {\"type\": \"literal\", \"value\": \"a\"}}}]}" ;
+
+\ A description text a column's shape keeps meets the column and its digest,
+\ or is in it, as its text cast to the column's type, adding no parameter.
+: TEST-OWN-CONSTANT ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   s" a slot's kept string meets a text column as its text cast" T-LABEL
+   s" SELECT ?s WHERE { ?t <urn:x> ?o . ?s <urn:n> ?o }"
+   TERM-SLOT-STORE al PAIR-SQL {: met:str :}
+   met s" .o = E'a'::text" STR:COUNT-SUB 1 T=
+   met s" t.txt(" STR:COUNT-SUB 0 T=  met s" $3" STR:COUNT-SUB 0 T=
+   s" a union's kept string is its text cast in the column" T-LABEL
+   s" SELECT ?o WHERE { { ?s <urn:n> ?o } UNION { ?s <urn:x> ?o } }"
+   TERM-SLOT-STORE al PAIR-SQL {: col:str :}
+   col s" , E'a'::text FROM t.x" STR:COUNT-SUB 1 T=
+   col s" t.txt(E'" STR:COUNT-SUB 0 T=
+   s" a source union's kept string is its text cast in the column's part"
+   T-LABEL
+   s" SELECT ?o WHERE { ?s <urn:p> ?o }" TERM-SLOT-STORE al PAIR-SQL
+   {: part:str :}
+   part s" CASE WHEN E'a'::text IS NULL THEN" STR:COUNT-SUB 1 T=
+   part s" t.txt(E'" STR:COUNT-SUB 0 T=
+   s" a slot's kept string meets a text column's digest as its text cast"
+   T-LABEL
+   al 0 [type] u8 VEC:NEW {: dg:^ :}
+   TERM-SLOT-STORE s\" \"shape\": \"txt\", \"notnull\": true}"
+   s\" \"shape\": \"txt\", \"notnull\": true, \"digest\": \"md5\"}"
+   dg PAIR-REPLACE
+   s" SELECT ?s WHERE { ?t <urn:x> ?o . ?s <urn:n> ?o }"
+   dg VEC:BYTES al PAIR-SQL {: dig:str :}
+   dig s" .o = E'a'::text AND md5(" STR:COUNT-SUB 1 T=
+   dig s" ) = md5(E'a'::text)" STR:COUNT-SUB 1 T=
+   dig s" t.txt(" STR:COUNT-SUB 0 T= ;
+
+\ TERM-SLOT-STORE with urn:x's object the canonical integer of k digits.
+: DIGITS-STORE ( n ^ALLOC:allocator -- str ) {: k:n al:^ :}
+   al 0 [type] u8 VEC:NEW {: term:^ :}
+   s\" {\"type\": \"literal\", \"value\": \"1" term VEC:APPEND
+   term s" 0" k 1- HEAVY-REPEAT
+   s\" \", \"datatype\": \"http://www.w3.org/2001/XMLSchema#integer\"}}}, {\"from\": \"t.u\""
+   term VEC:APPEND
+   al 0 [type] u8 VEC:NEW {: out:^ :}
+   TERM-SLOT-STORE
+   s\" {\"type\": \"literal\", \"value\": \"a\"}}}, {\"from\": \"t.u\""
+   term VEC:BYTES out PAIR-REPLACE out VEC:BYTES ;
+
+\ A description integer within numeric's 131,072 digits before the point
+\ meets a numeric column as its text cast; a longer one goes through `in`.
+: TEST-WIDE-CONSTANT ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   s" a slot's integer of 131,072 digits meets a numeric column as its cast"
+   T-LABEL
+   s" SELECT ?s WHERE { ?t <urn:x> ?o . ?s <urn:w> ?o }"
+   131072 al DIGITS-STORE al PAIR-SQL {: fits:str :}
+   fits s" .o = E'10" STR:COUNT-SUB 1 T=
+   fits s" 0'::numeric" STR:COUNT-SUB 1 T=  fits s" t.num(" STR:COUNT-SUB 0 T=
+   s" a slot's integer of 131,073 digits meets it through the shape's in"
+   T-LABEL
+   s" SELECT ?s WHERE { ?t <urn:x> ?o . ?s <urn:w> ?o }"
+   131073 al DIGITS-STORE al PAIR-SQL {: wide:str :}
+   wide s" .o = t.num(E'{" STR:COUNT-SUB 1 T=
+   wide s" ::numeric" STR:COUNT-SUB 0 T= ;
 
 : SPREAD-STORE ( -- str )
    s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}, \"num\": {\"in\": \"t.num\", \"out\": \"t.num_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#integer\", \"http://www.w3.org/2001/XMLSchema#decimal\"], \"type\": \"numeric\"}, \"txt\": {\"in\": \"t.txt\", \"out\": \"t.txt_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#string\"], \"type\": \"text\"}, \"ts\": {\"in\": \"t.ts\", \"out\": \"t.ts_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#dateTime\"], \"type\": \"timestamptz\"}, \"flag\": {\"in\": \"t.flag\", \"out\": \"t.flag_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#boolean\"], \"type\": \"boolean\"}, \"day\": {\"in\": \"t.day\", \"out\": \"t.day_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#date\"], \"day\": \"t.day_of\"}}, \"sources\": [{\"from\": \"t.w\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:w\"}}, \"o\": {\"col\": \"o\", \"shape\": \"num\", \"notnull\": true}}, {\"from\": \"t.n\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:n\"}}, \"o\": {\"col\": \"o\", \"shape\": \"txt\", \"notnull\": true}}, {\"from\": \"t.i\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:i\"}}, \"o\": {\"col\": \"o\", \"shape\": \"ts\", \"notnull\": true}}, {\"from\": \"t.b\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:b\"}}, \"o\": {\"col\": \"o\", \"shape\": \"flag\", \"notnull\": true}}, {\"from\": \"t.d\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:d\"}}, \"o\": {\"col\": \"o\", \"shape\": \"day\", \"notnull\": true}}, {\"from\": \"t.c\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:c\"}}, \"o\": {\"col\": \"o\", \"shape\": \"num\", \"notnull\": true}}, {\"from\": \"t.k\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:c\"}}, \"o\": {\"term\": {\"type\": \"literal\", \"value\": \"a\", \"xml:lang\": \"en\"}}}]}" ;
@@ -5238,12 +5334,12 @@ HEAVY-SLICE-READ
    s" a built BIND under a FILTER EXISTS reads a stand holding it" T-LABEL
    s" SELECT ?s ?u WHERE { ?s <urn:n> ?o . FILTER EXISTS { ?s <urn:w> 5 } BIND(UCASE(?o) AS ?u) }"
    TYPED-STORE al PAIR-SQL
-   s\" SELECT $2||coalesce(string_agg(r.b,','),'')||']}}' FROM (SELECT q.*,sparql.within(52+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1048576) AS n FROM (SELECT jsonb_strip_nulls(jsonb_build_object($3,t.term(t5.v0),$4,t.txt_term(t5.v2)))::text AS b FROM (SELECT t3.v0 AS v0, t4.v2 AS v2 FROM (SELECT t1.s AS v0, t1.o AS v1 FROM t.n AS t1 WHERE EXISTS (SELECT 1 FROM t.w AS t2 WHERE t2.s = t1.s AND t2.o = t.num($1)) AND t1.s IS NOT NULL OFFSET 0) AS t3 CROSS JOIN LATERAL (SELECT (CASE WHEN least(3::bigint*octet_length(t3.v1),1048577)<=1048576 THEN sparql.ucase(t3.v1) ELSE (sparql.ucase(1048576,t.txt_term(t3.v1)))->>'value' END) AS v2 OFFSET 0) AS t4) AS t5 OFFSET 0) AS q) AS r WHERE r.n IS NOT NULL"
+   s\" SELECT $2||coalesce(string_agg(r.b,','),'')||']}}' FROM (SELECT q.*,sparql.within(52+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1048576) AS n FROM (SELECT jsonb_strip_nulls(jsonb_build_object($3,t.term(t5.v0),$4,t.txt_term(t5.v2)))::text AS b FROM (SELECT t3.v0 AS v0, t4.v2 AS v2 FROM (SELECT t1.s AS v0, t1.o AS v1 FROM t.n AS t1 WHERE EXISTS (SELECT 1 FROM t.w AS t2 WHERE t2.s = t1.s AND t2.o = $1::numeric) AND t1.s IS NOT NULL OFFSET 0) AS t3 CROSS JOIN LATERAL (SELECT (CASE WHEN least(3::bigint*octet_length(t3.v1),1048577)<=1048576 THEN sparql.ucase(t3.v1) ELSE (sparql.ucase(1048576,t.txt_term(t3.v1)))->>'value' END) AS v2 OFFSET 0) AS t4) AS t5 OFFSET 0) AS q) AS r WHERE r.n IS NOT NULL"
    T$=
    s" a SELECT expression over a FILTER EXISTS reads a stand holding it" T-LABEL
    s" SELECT ?s (UCASE(?o) AS ?u) WHERE { ?s <urn:n> ?o FILTER EXISTS { ?s <urn:w> 5 } }"
    TYPED-STORE al PAIR-SQL
-   s\" SELECT $2||coalesce(string_agg(r.b,','),'')||']}}' FROM (SELECT q.*,sparql.within(52+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1048576) AS n FROM (SELECT jsonb_strip_nulls(jsonb_build_object($3,t.term(t5.v0),$4,t.txt_term(t5.v2)))::text AS b FROM (SELECT t3.v0 AS v0, t4.v2 AS v2 FROM (SELECT t1.s AS v0, t1.o AS v1 FROM t.n AS t1 WHERE EXISTS (SELECT 1 FROM t.w AS t2 WHERE t2.s = t1.s AND t2.o = t.num($1)) AND t1.s IS NOT NULL OFFSET 0) AS t3 CROSS JOIN LATERAL (SELECT (CASE WHEN least(3::bigint*octet_length(t3.v1),1048577)<=1048576 THEN sparql.ucase(t3.v1) ELSE (sparql.ucase(1048576,t.txt_term(t3.v1)))->>'value' END) AS v2 OFFSET 0) AS t4) AS t5 OFFSET 0) AS q) AS r WHERE r.n IS NOT NULL"
+   s\" SELECT $2||coalesce(string_agg(r.b,','),'')||']}}' FROM (SELECT q.*,sparql.within(52+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1048576) AS n FROM (SELECT jsonb_strip_nulls(jsonb_build_object($3,t.term(t5.v0),$4,t.txt_term(t5.v2)))::text AS b FROM (SELECT t3.v0 AS v0, t4.v2 AS v2 FROM (SELECT t1.s AS v0, t1.o AS v1 FROM t.n AS t1 WHERE EXISTS (SELECT 1 FROM t.w AS t2 WHERE t2.s = t1.s AND t2.o = $1::numeric) AND t1.s IS NOT NULL OFFSET 0) AS t3 CROSS JOIN LATERAL (SELECT (CASE WHEN least(3::bigint*octet_length(t3.v1),1048577)<=1048576 THEN sparql.ucase(t3.v1) ELSE (sparql.ucase(1048576,t.txt_term(t3.v1)))->>'value' END) AS v2 OFFSET 0) AS t4) AS t5 OFFSET 0) AS q) AS r WHERE r.n IS NOT NULL"
    T$=
    s" a FILTER EXISTS of unbound variables goes into the stand" T-LABEL
    s" SELECT ?s ?u WHERE { ?s <urn:n> ?o . FILTER EXISTS { ?s <urn:w> ?t2 } BIND(UCASE(?o) AS ?u) }"
@@ -5268,7 +5364,7 @@ HEAVY-SLICE-READ
    s" an EXISTS reading a substituted variable its group binds goes into the stand" T-LABEL
    s\" SELECT ?s WHERE { ?s <urn:i> ?t FILTER EXISTS { ?s <urn:n> ?o FILTER EXISTS { ?s <urn:w> 5 } BIND(UCASE(?o) AS ?u) FILTER(?u != \"\") } }"
    TYPED-STORE al PAIR-SQL
-   s\" SELECT $3||coalesce(string_agg(r.b,','),'')||']}}' FROM (SELECT q.*,sparql.within(48+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1048576) AS n FROM (SELECT (jsonb_build_object($4,t.term(t6.v0)))::text AS b FROM (SELECT t1.s AS v0 FROM t.i AS t1 WHERE EXISTS (SELECT 1 FROM (SELECT t2.o AS v2 FROM t.n AS t2 WHERE t2.s = t1.s AND EXISTS (SELECT 1 FROM t.w AS t3 WHERE t3.s = t1.s AND t3.o = t.num($1)) OFFSET 0) AS t4 CROSS JOIN LATERAL (SELECT (CASE WHEN least(3::bigint*octet_length(t4.v2),1048577)<=1048576 THEN sparql.ucase(t4.v2) ELSE (sparql.ucase(1048576,t.txt_term(t4.v2)))->>'value' END) AS v3 OFFSET 0) AS t5 WHERE (t5.v3 <> t.txt($2))) AND t1.s IS NOT NULL) AS t6 OFFSET 0) AS q) AS r WHERE r.n IS NOT NULL"
+   s\" SELECT $3||coalesce(string_agg(r.b,','),'')||']}}' FROM (SELECT q.*,sparql.within(48+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1048576) AS n FROM (SELECT (jsonb_build_object($4,t.term(t6.v0)))::text AS b FROM (SELECT t1.s AS v0 FROM t.i AS t1 WHERE EXISTS (SELECT 1 FROM (SELECT t2.o AS v2 FROM t.n AS t2 WHERE t2.s = t1.s AND EXISTS (SELECT 1 FROM t.w AS t3 WHERE t3.s = t1.s AND t3.o = $1::numeric) OFFSET 0) AS t4 CROSS JOIN LATERAL (SELECT (CASE WHEN least(3::bigint*octet_length(t4.v2),1048577)<=1048576 THEN sparql.ucase(t4.v2) ELSE (sparql.ucase(1048576,t.txt_term(t4.v2)))->>'value' END) AS v3 OFFSET 0) AS t5 WHERE (t5.v3 <> t.txt($2))) AND t1.s IS NOT NULL) AS t6 OFFSET 0) AS q) AS r WHERE r.n IS NOT NULL"
    T$=
    s" of two FILTERs, only the early one goes into the stand" T-LABEL
    s\" SELECT ?s ?u WHERE { ?s <urn:n> ?o FILTER(?u != \"\") FILTER EXISTS { ?s <urn:w> ?t2 } BIND(UCASE(?o) AS ?u) }"
@@ -5293,12 +5389,12 @@ HEAVY-SLICE-READ
    s" an EXISTS before a by-branch OPTIONAL goes into the CTE its branches join" T-LABEL
    s" SELECT ?s ?x WHERE { ?s <urn:n> ?o FILTER EXISTS { ?s <urn:w> 5 } OPTIONAL { { ?s <urn:w> ?t } UNION { ?s <urn:i> ?x } } }"
    TYPED-STORE al PAIR-SQL
-   s\" SELECT $2||coalesce(string_agg(r.b,','),'')||']}}' FROM (SELECT q.*,sparql.within(52+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1048576) AS n FROM (SELECT jsonb_strip_nulls(jsonb_build_object($3,t.term(t14.v0),$4,t.ts_term(t14.v3)))::text AS b FROM (SELECT t13.v0 AS v0, t13.v3 AS v3 FROM (WITH t5 AS MATERIALIZED (SELECT t3.s AS v0, row_number() OVER () AS rn FROM t.n AS t3 WHERE EXISTS (SELECT 1 FROM t.w AS t4 WHERE t4.s = t3.s AND t4.o = t.num($1)) AND t3.s IS NOT NULL),t6 AS MATERIALIZED (SELECT t9.v0 AS v0, t9.v3 AS v3, t9.rn AS rn FROM (SELECT t7.*, NULL::timestamptz AS v3 FROM t5 AS t7 CROSS JOIN t.w AS t1 WHERE t7.v0 = t1.s UNION ALL SELECT t8.*, t2.o FROM t5 AS t8 CROSS JOIN t.i AS t2 WHERE t8.v0 = t2.s) AS t9) SELECT t12.v0 AS v0, t12.v3 AS v3 FROM t6 AS t12 UNION ALL SELECT t10.v0, NULL::timestamptz FROM (SELECT (w.r).* FROM (SELECT u.r, count(*) OVER (PARTITION BY u.rn) AS k FROM (SELECT n.*::record AS r, n.rn FROM t5 AS n UNION ALL SELECT NULL, t11.rn FROM t6 AS t11) AS u) AS w WHERE w.k = 1) AS t10) AS t13) AS t14 OFFSET 0) AS q) AS r WHERE r.n IS NOT NULL"
+   s\" SELECT $2||coalesce(string_agg(r.b,','),'')||']}}' FROM (SELECT q.*,sparql.within(52+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1048576) AS n FROM (SELECT jsonb_strip_nulls(jsonb_build_object($3,t.term(t14.v0),$4,t.ts_term(t14.v3)))::text AS b FROM (SELECT t13.v0 AS v0, t13.v3 AS v3 FROM (WITH t5 AS MATERIALIZED (SELECT t3.s AS v0, row_number() OVER () AS rn FROM t.n AS t3 WHERE EXISTS (SELECT 1 FROM t.w AS t4 WHERE t4.s = t3.s AND t4.o = $1::numeric) AND t3.s IS NOT NULL),t6 AS MATERIALIZED (SELECT t9.v0 AS v0, t9.v3 AS v3, t9.rn AS rn FROM (SELECT t7.*, NULL::timestamptz AS v3 FROM t5 AS t7 CROSS JOIN t.w AS t1 WHERE t7.v0 = t1.s UNION ALL SELECT t8.*, t2.o FROM t5 AS t8 CROSS JOIN t.i AS t2 WHERE t8.v0 = t2.s) AS t9) SELECT t12.v0 AS v0, t12.v3 AS v3 FROM t6 AS t12 UNION ALL SELECT t10.v0, NULL::timestamptz FROM (SELECT (w.r).* FROM (SELECT u.r, count(*) OVER (PARTITION BY u.rn) AS k FROM (SELECT n.*::record AS r, n.rn FROM t5 AS n UNION ALL SELECT NULL, t11.rn FROM t6 AS t11) AS u) AS w WHERE w.k = 1) AS t10) AS t13) AS t14 OFFSET 0) AS q) AS r WHERE r.n IS NOT NULL"
    T$=
    s" an unread built BIND makes no stand and no column" T-LABEL
    s" SELECT ?s ?u WHERE { ?s <urn:n> ?o . FILTER EXISTS { ?s <urn:w> 5 } BIND(UCASE(?o) AS ?d) BIND(UCASE(?o) AS ?u) }"
    TYPED-STORE al PAIR-SQL
-   s\" SELECT $2||coalesce(string_agg(r.b,','),'')||']}}' FROM (SELECT q.*,sparql.within(52+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1048576) AS n FROM (SELECT jsonb_strip_nulls(jsonb_build_object($3,t.term(t5.v0),$4,t.txt_term(t5.v3)))::text AS b FROM (SELECT t3.v0 AS v0, t4.v3 AS v3 FROM (SELECT t1.s AS v0, t1.o AS v1 FROM t.n AS t1 WHERE EXISTS (SELECT 1 FROM t.w AS t2 WHERE t2.s = t1.s AND t2.o = t.num($1)) AND t1.s IS NOT NULL OFFSET 0) AS t3 CROSS JOIN LATERAL (SELECT (CASE WHEN least(3::bigint*octet_length(t3.v1),1048577)<=1048576 THEN sparql.ucase(t3.v1) ELSE (sparql.ucase(1048576,t.txt_term(t3.v1)))->>'value' END) AS v3 OFFSET 0) AS t4) AS t5 OFFSET 0) AS q) AS r WHERE r.n IS NOT NULL"
+   s\" SELECT $2||coalesce(string_agg(r.b,','),'')||']}}' FROM (SELECT q.*,sparql.within(52+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1048576) AS n FROM (SELECT jsonb_strip_nulls(jsonb_build_object($3,t.term(t5.v0),$4,t.txt_term(t5.v3)))::text AS b FROM (SELECT t3.v0 AS v0, t4.v3 AS v3 FROM (SELECT t1.s AS v0, t1.o AS v1 FROM t.n AS t1 WHERE EXISTS (SELECT 1 FROM t.w AS t2 WHERE t2.s = t1.s AND t2.o = $1::numeric) AND t1.s IS NOT NULL OFFSET 0) AS t3 CROSS JOIN LATERAL (SELECT (CASE WHEN least(3::bigint*octet_length(t3.v1),1048577)<=1048576 THEN sparql.ucase(t3.v1) ELSE (sparql.ucase(1048576,t.txt_term(t3.v1)))->>'value' END) AS v3 OFFSET 0) AS t4) AS t5 OFFSET 0) AS q) AS r WHERE r.n IS NOT NULL"
    T$=
    s" a FILTER that holds early goes into a stand before the next built BIND" T-LABEL
    s\" SELECT ?s ?u WHERE { ?s <urn:n> ?o BIND(COALESCE(UCASE(?o), \"\") AS ?a) FILTER(?a != \"x\") BIND(UCASE(?a) AS ?u) }"
@@ -5308,12 +5404,12 @@ HEAVY-SLICE-READ
    s" a built BIND past a nested group with MINUS reads a stand holding it" T-LABEL
    s" SELECT ?s ?u WHERE { { ?s <urn:n> ?o MINUS { ?s <urn:w> 5 } } BIND(UCASE(?o) AS ?u) }"
    TYPED-STORE al PAIR-SQL
-   s\" SELECT $2||coalesce(string_agg(r.b,','),'')||']}}' FROM (SELECT q.*,sparql.within(52+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1048576) AS n FROM (SELECT jsonb_strip_nulls(jsonb_build_object($3,t.term(t7.v0),$4,t.txt_term(t7.v2)))::text AS b FROM (SELECT t5.v0 AS v0, t6.v2 AS v2 FROM (SELECT t4.v0 AS v0, t4.v1 AS v1 FROM (SELECT t2.s AS v0, t2.o AS v1 FROM t.n AS t2 WHERE NOT EXISTS (SELECT 1 FROM (SELECT t1.s AS v0 FROM t.w AS t1 WHERE t1.o = t.num($1) AND t1.s IS NOT NULL) AS t3 WHERE t2.s = t3.v0) AND t2.s IS NOT NULL) AS t4 OFFSET 0) AS t5 CROSS JOIN LATERAL (SELECT (CASE WHEN least(3::bigint*octet_length(t5.v1),1048577)<=1048576 THEN sparql.ucase(t5.v1) ELSE (sparql.ucase(1048576,t.txt_term(t5.v1)))->>'value' END) AS v2 OFFSET 0) AS t6) AS t7 OFFSET 0) AS q) AS r WHERE r.n IS NOT NULL"
+   s\" SELECT $2||coalesce(string_agg(r.b,','),'')||']}}' FROM (SELECT q.*,sparql.within(52+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1048576) AS n FROM (SELECT jsonb_strip_nulls(jsonb_build_object($3,t.term(t7.v0),$4,t.txt_term(t7.v2)))::text AS b FROM (SELECT t5.v0 AS v0, t6.v2 AS v2 FROM (SELECT t4.v0 AS v0, t4.v1 AS v1 FROM (SELECT t2.s AS v0, t2.o AS v1 FROM t.n AS t2 WHERE NOT EXISTS (SELECT 1 FROM (SELECT t1.s AS v0 FROM t.w AS t1 WHERE t1.o = $1::numeric AND t1.s IS NOT NULL) AS t3 WHERE t2.s = t3.v0) AND t2.s IS NOT NULL) AS t4 OFFSET 0) AS t5 CROSS JOIN LATERAL (SELECT (CASE WHEN least(3::bigint*octet_length(t5.v1),1048577)<=1048576 THEN sparql.ucase(t5.v1) ELSE (sparql.ucase(1048576,t.txt_term(t5.v1)))->>'value' END) AS v2 OFFSET 0) AS t6) AS t7 OFFSET 0) AS q) AS r WHERE r.n IS NOT NULL"
    T$=
    s" a SELECT expression over a sub-select reads a stand holding it" T-LABEL
    s" SELECT ?s (UCASE(?o) AS ?u) WHERE { { SELECT ?s ?o WHERE { ?s <urn:n> ?o FILTER EXISTS { ?s <urn:w> 5 } } } }"
    TYPED-STORE al PAIR-SQL
-   s\" SELECT $2||coalesce(string_agg(r.b,','),'')||']}}' FROM (SELECT q.*,sparql.within(52+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1048576) AS n FROM (SELECT jsonb_strip_nulls(jsonb_build_object($3,t.term(t7.v2),$4,t.txt_term(t7.v4)))::text AS b FROM (SELECT t5.v2 AS v2, t6.v4 AS v4 FROM (SELECT t4.v2 AS v2, t4.v3 AS v3 FROM (SELECT t2.s AS v2, t2.o AS v3 FROM t.n AS t2 WHERE EXISTS (SELECT 1 FROM t.w AS t3 WHERE t3.s = t2.s AND t3.o = t.num($1)) AND t2.s IS NOT NULL) AS t4 OFFSET 0) AS t5 CROSS JOIN LATERAL (SELECT (CASE WHEN least(3::bigint*octet_length(t5.v3),1048577)<=1048576 THEN sparql.ucase(t5.v3) ELSE (sparql.ucase(1048576,t.txt_term(t5.v3)))->>'value' END) AS v4 OFFSET 0) AS t6) AS t7 OFFSET 0) AS q) AS r WHERE r.n IS NOT NULL"
+   s\" SELECT $2||coalesce(string_agg(r.b,','),'')||']}}' FROM (SELECT q.*,sparql.within(52+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1048576) AS n FROM (SELECT jsonb_strip_nulls(jsonb_build_object($3,t.term(t7.v2),$4,t.txt_term(t7.v4)))::text AS b FROM (SELECT t5.v2 AS v2, t6.v4 AS v4 FROM (SELECT t4.v2 AS v2, t4.v3 AS v3 FROM (SELECT t2.s AS v2, t2.o AS v3 FROM t.n AS t2 WHERE EXISTS (SELECT 1 FROM t.w AS t3 WHERE t3.s = t2.s AND t3.o = $1::numeric) AND t2.s IS NOT NULL) AS t4 OFFSET 0) AS t5 CROSS JOIN LATERAL (SELECT (CASE WHEN least(3::bigint*octet_length(t5.v3),1048577)<=1048576 THEN sparql.ucase(t5.v3) ELSE (sparql.ucase(1048576,t.txt_term(t5.v3)))->>'value' END) AS v4 OFFSET 0) AS t6) AS t7 OFFSET 0) AS q) AS r WHERE r.n IS NOT NULL"
    T$=
    TYPED-STORE s" {}" arena SCOPED-READ {: store:^ :}
    al 0 [type] u8 VEC:NEW {: q:^ :}
@@ -6700,6 +6796,8 @@ HEAVY-SLICE-READ
    [: TEST-ROOTED ;] ARENA:WITH [: TEST-WALK-FOLD ;] ARENA:WITH
    [: TEST-ORDER-NATIVE ;] ARENA:WITH
    [: TEST-BOOLEAN-NATIVE ;] ARENA:WITH [: TEST-ORDER-SPREAD ;] ARENA:WITH
+   [: TEST-TYPED-CONSTANT ;] ARENA:WITH [: TEST-OWN-CONSTANT ;] ARENA:WITH
+   [: TEST-WIDE-CONSTANT ;] ARENA:WITH
    [: TEST-COMPARE-NEST ;] ARENA:WITH
    [: TEST-TEXT-NATIVE ;] ARENA:WITH [: TEST-TEXT-NEST ;] ARENA:WITH
    [: TEST-SUBSTRS ;] ARENA:WITH

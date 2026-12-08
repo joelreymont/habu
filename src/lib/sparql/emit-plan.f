@@ -305,6 +305,10 @@ STRUCTURE joined DERIVE addr
 \ union branch's constant or NULL; with a spread, each of its parts is one.
 : BINDING-COLUMN? ( ^binding -- bool ) BINDING-FLAGS 8 FLAG? ;
 : BINDING-COLUMN! ( bool ^binding -- ) BINDING-FLAGS 8 FLAG! ;
+\ Whether sql is the description text's own literal; setting other sql
+\ clears it.
+: BINDING-LITERAL? ( ^binding -- bool ) BINDING-FLAGS 16 FLAG? ;
+: BINDING-LITERAL! ( bool ^binding -- ) BINDING-FLAGS 16 FLAG! ;
 
 \ Whether the item joins its group's relation.
 : JOINED-ITEM? ( ^item -- bool )

@@ -902,7 +902,7 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    TIMES
    \ A constant two triples hold on one kept row is one condition.
    s" SELECT ?s WHERE { ?s rdfs:label 'Lathe' . ?s rdfs:label 'Lathe' }"
-   s" .label = sparql_test.string(" 1
+   s" .label = $1::text" 1
    s" {'head':{'vars':['s']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:1'}}]}}"
    TIMES
    \ A negated predicate's null test comes after the WHERE's conditions.
@@ -1359,7 +1359,7 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" {'head':{'vars':['s','o']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:40'},'o':{'type':'uri','value':'urn:test:1'}},{'s':{'type':'uri','value':'urn:test:41'},'o':{'type':'literal','value':'a'}},{'s':{'type':'uri','value':'urn:test:42'},'o':{'type':'literal','value':'0.25','datatype':'http://www.w3.org/2001/XMLSchema#decimal'}},{'s':{'type':'uri','value':'urn:test:43'},'o':{'type':'uri','value':'urn:test:10'}}]}}"
    ONCE
    s" SELECT ?s WHERE { ?s t:80 'a' }"
-   s" o_text = sparql_test.string(" s"  OR "
+   s" o_text = $1::text" s"  OR "
    s" {'head':{'vars':['s']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:41'}}]}}"
    ALONE
    s" SELECT ?x ?o WHERE { ?s t:80 ?o . ?x t:20 ?o }"
@@ -1411,15 +1411,15 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" {'head':{'vars':['p']},'results':{'bindings':[{'p':{'type':'uri','value':'urn:test:21'}}]}}"
    TIMES
    s" SELECT ?p ?o WHERE { ?x rdfs:label 'Spindle' . ?x t:20 ?s . ?s ?p ?o . ?y rdfs:label 'Mill' }"
-   s" .label = sparql_test.string($1)" 1 LATHE TIMES
+   s" .label = $1::text" 1 LATHE TIMES
    s" SELECT ?p ?o WHERE { ?x rdfs:label 'Spindle' . ?x t:20 ?s . ?s ?p ?o . ?y rdfs:label 'Mill' }"
-   s" .label = sparql_test.string($3)" LATHE UNHOISTED
+   s" .label = $3::text" LATHE UNHOISTED
    s" SELECT (COUNT(*) AS ?n) WHERE { ?s rdfs:label 'Lathe' ; a t:10 ; t:31 2 . ?x rdfs:label 'Mill' . ?s ?p ?o . ?s ?q ?r . ?x ?t ?u . ?x ?v ?w }"
    s"  AS MATERIALIZED (" 4
    s" {'head':{'vars':['n']},'results':{'bindings':[{'n':{'type':'literal','value':'225','datatype':'http://www.w3.org/2001/XMLSchema#integer'}}]}}"
    TIMES
    s" SELECT (COUNT(*) AS ?n) WHERE { ?x rdfs:label 'Spindle' . ?x t:20 ?s . ?s ?p ?o . ?x ?q ?r }"
-   s" .label = sparql_test.string($1)" 1
+   s" .label = $1::text" 1
    s" {'head':{'vars':['n']},'results':{'bindings':[{'n':{'type':'literal','value':'20','datatype':'http://www.w3.org/2001/XMLSchema#integer'}}]}}"
    TIMES
    s" SELECT ?x WHERE { ?x rdfs:label 'Spindle' FILTER EXISTS { ?x t:20 ?s . ?s ?p ?o } }"
@@ -1898,7 +1898,7 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" {'head':{'vars':['s','w']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:1'},'w':{'type':'literal','value':'1200','datatype':'http://www.w3.org/2001/XMLSchema#integer'}},{'s':{'type':'uri','value':'urn:test:2'},'w':{'type':'literal','value':'950.5','datatype':'http://www.w3.org/2001/XMLSchema#decimal'}}]}}"
    ON-VALUES
    s" SELECT ?s WHERE { ?s t:30 ?w FILTER(sameTerm(?w, 12)) }"
-   s"  AND t1.v = sparql_test.number(" 1
+   s"  AND t1.v = $3::numeric" 1
    s" {'head':{'vars':['s']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:3'}}]}}"
    ON-VALUES
    s" SELECT ?s WHERE { ?s t:30 ?w FILTER(sameTerm(0.25, ?w)) }"
@@ -4386,6 +4386,19 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    q store a ANSWER-ON {: sql:^ doc:^ :}
    doc $ w a UNQUOTE $ a false SAME? TTRUE sql ;
 
+: UNKEPT-CONSTANTS-IN ( ^ARENA:arena -- )
+   {: a:^ :}
+   s" SELECT ?s WHERE { ?s t:79 '1'^^<http://www.w3.org/2001/XMLSchema#boolean> }"
+   s" {'head':{'vars':['s']},'results':{'bindings':[]}}"
+   TYPED-SQL a EDGE-STORE a EXPECT-ON drop ;
+
+\ A constant a native column's shape does not keep, a boolean written `1` or
+\ an integer written `012`, matches no row holding its value.
+: UNKEPT-CONSTANTS ( -- )
+   [: UNKEPT-CONSTANTS-IN ;] ARENA:WITH
+   s" SELECT ?s WHERE { ?s t:30 '012'^^<http://www.w3.org/2001/XMLSchema#integer> }"
+   s" {'head':{'vars':['s']},'results':{'bindings':[]}}" EXPECT ;
+
 \ Appends a source of from's rows, predicate p, objects of the shape.
 : +NAMED-EDGE ( str str str ^VEC:vector<u8> -- )
    {: from:str p:str shape:str out:^ :}
@@ -6178,7 +6191,8 @@ TYPED-VARIABLE DRAWS PROP:config
    IRI-COMPARES
    TYPED-FILTERS PROMOTED-FILTERS TYPED-STRINGS TYPED-COLLATIONS COLLATED-INDEX
    TYPED-GROWTHS TYPED-HOLDERS TYPED-NESTS TYPED-INSTANTS
-   TYPED-DATES TYPED-TIMES TYPED-BOOLEANS TYPED-SCALARS INTEGER-LEXICALS
+   TYPED-DATES TYPED-TIMES TYPED-BOOLEANS UNKEPT-CONSTANTS TYPED-SCALARS
+   INTEGER-LEXICALS
    SELECTED-FORMS IRI-COLUMNS
    CHOICE-FORMS ROOTED-CHOICES
    BRANCH-GROUPING

@@ -383,7 +383,7 @@ STRUCTURE leaf DERIVE addr
    r RELATION-BINDINGS @ v FIND-VAR -1 > {: binds:bool :}
    binds if NULL-PTR r RELATION-TRIPLE ! then
    plan 0 NEW-BINDINGS {: own:^ :}
-   own v KNOWN plan t TERM-LITERAL t BIND
+   own v KNOWN plan t TERM-LITERAL t BIND true own LAST BINDING-LITERAL!
    plan own LAST r RELATION-WHERE @ +OUTER
    r RELATION-BRANCHES @ {: b:^ :}
    binds b NULL-PTR <> and

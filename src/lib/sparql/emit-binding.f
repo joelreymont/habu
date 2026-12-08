@@ -528,6 +528,51 @@ private
       ENDOF
    ;MATCH ;
 
+\ Whether shape k holds strings, its values text.
+: STRINGS? ( ^plan n -- bool )
+   s" text" XSD-STRING$ XSD-STRING$ CLASS? ;
+
+\ Whether shape k holds xsd:boolean alone, its values booleans.
+: BOOLEANS? ( ^plan n -- bool )
+   s" boolean" XSD-BOOLEAN$ XSD-BOOLEAN$ CLASS? ;
+
+\ Whether the text is `true` or `false`, the form a boolean shape's terms
+\ take: its `in` of `1` or `0` is NULL, which the generic call finds equal.
+: BOOLEAN-TEXT? ( str -- bool )
+   {: t:str :} t s" true" STR:= t s" false" STR:= or ;
+
+\ Whether the text is an integer's in canonical form, of at most numeric's
+\ 131,072 digits before the point.
+: INTEGER-TEXT? ( str -- bool )
+   {: t:str :}
+   t s" -" STR:STARTS-WITH? if 1 else 0 then {: sign:n :}
+   t sign t STR:LEN sign - STR:SLICE {: d:str :}
+   d STR:LEN 0= d STR:LEN 131072 > or if false exit then
+   d STR:DATA c@ [char] 0 = if t STR:LEN 1 = exit then
+   d STR:LEN 0 ?do
+      d STR:DATA i + c@ {: c:n :}
+      c [char] 0 < c [char] 9 > or if false unloop exit then
+   loop true ;
+
+\ Whether shape k's `in` and `out` keep the exact term: a string, a
+\ canonical xsd:integer, `true` or `false`.
+: KEEPS? ( ^plan n ^known-term -- bool )
+   {: plan k:n term:^ :}
+   plan k term HOLDS? 0= if false exit then
+   plan k STRINGS? if true exit then
+   plan k BOOLEANS? if plan term KNOWN-TEXT$ BOOLEAN-TEXT? exit then
+   plan k NUMBERS? 0= if false exit then
+   term KNOWN-TERM-DATATYPE @ XSD-INTEGER$ STR:=
+   plan term KNOWN-TEXT$ INTEGER-TEXT? and ;
+
+\ Appends the query's constant term as `$j::type`, $j its text, where shape
+\ k keeps it, so the type's input reads it, not k's `in`; answers whether.
+: +TYPED? ( ^plan ^rel n ^known-term -- bool )
+   {: plan v:^ k:n term:^ :}
+   plan k term KEEPS? 0= if false exit then
+   plan v plan term KNOWN-TEXT$ +TEXT-ARG
+   v s" ::" +SQL v plan k SHAPE@ SHAPE-TYPE @ +SQL true ;
+
 \ A known term's text is its Results JSON object; a value writes `"` as `\"`,
 \ and a tag or datatype holds no `"` or `\`.
 : TEXT-KNOWN ( ^plan str -- ^known-term )
@@ -551,6 +596,16 @@ private
 : HOLDS-KNOWN? ( ^plan n str -- bool )
    {: plan k:n t:str :}
    plan k plan t TEXT-KNOWN HOLDS? ;
+
+\ Whether it appended description constant y, its sql its own, as
+\ `E'text'::type` in the type of shape k that keeps it.
+: +OWN-TYPED? ( ^plan ^rel n ^binding -- bool )
+   {: plan v:^ k:n y:^ :}
+   y BINDING-LITERAL? 0= if false exit then
+   plan y BINDING-TERM @ TEXT-KNOWN {: term:^ :}
+   plan k term KEEPS? 0= if false exit then
+   v plan term KNOWN-TEXT$ +TERM-STRING
+   v s" ::" +SQL v plan k SHAPE@ SHAPE-TYPE @ +SQL true ;
 
 \ Whether shape x is within shape y, directly or through parts.
 : WITHIN? ( ^plan n n -- bool )
@@ -906,13 +961,16 @@ private
    al [type] spread ALLOC:NEW {: c:^ :}
    alias c SPREAD-ALIAS ! ps c SPREAD-PARTS ! NULL-PTR c SPREAD-CHOSEN ! c ;
 
-\ Appends ` AND d(x) = d(f(y))` for x's digest d, nothing for none.
+\ Appends ` AND d(x) = d(y)` for x's digest d, nothing for none: description
+\ constant y in the type of x's shape where it keeps y, else f(y).
 : +DIGEST-OF ( ^plan ^rel ^binding ^binding str -- )
    {: plan v:^ x:^ y:^ f:str :}
    x BINDING-DIGEST @ {: d:str :}
    d STR:LEN 0= if exit then
    v s"  AND " +SQL plan v d x +APPLY-BARE v s"  = " +SQL
-   v d +SQL v s" (" +SQL v f y +CALL-OF v s" )" +SQL ;
+   v d +SQL v s" (" +SQL
+   plan v x BINDING-SHAPE @ y +OWN-TYPED? 0= if v f y +CALL-OF then
+   v s" )" +SQL ;
 
 \ The term in column k of the data block's row.
 : ROW-CELL ( ^syntax n n -- n )
@@ -1031,7 +1089,8 @@ private
       plan shape SHAPE@ SHAPE-IN @ {: f:str :}
       plan NEW-SQL {: v:^ :}
       plan v x +OPEN-GUARD plan v x +BARE v s"  = " +SQL
-      v f y +CALL-OF plan v x y f +DIGEST-OF v x +CLOSE-GUARD v exit
+      plan v shape y +OWN-TYPED? 0= if v f y +CALL-OF then
+      plan v x y f +DIGEST-OF v x +CLOSE-GUARD v exit
    then
    plan NEW-SQL {: v:^ :}
    plan v x +OPEN-GUARD plan v y +OPEN-GUARD
@@ -1071,6 +1130,7 @@ private
    o BINDING-SHAPE @ s BINDING-SHAPE !
    o BINDING-SQL @ s BINDING-SQL ! o BINDING-MERGED? s BINDING-MERGED!
    o BINDING-PAIR? s BINDING-PAIR! o BINDING-COLUMN? s BINDING-COLUMN!
+   o BINDING-LITERAL? s BINDING-LITERAL!
    o BINDING-SPREAD @ s BINDING-SPREAD !
    o BINDING-TERM @ s BINDING-TERM !
    o BINDING-SLOT @ s BINDING-SLOT ! o BINDING-ALIAS @ s BINDING-ALIAS !
@@ -1081,7 +1141,8 @@ private
 : SET-SQL ( ^rel ^binding bool -- )
    {: sql:^ b:^ kept:bool :}
    sql b BINDING-SQL ! false b BINDING-MERGED! false b BINDING-PAIR!
-   false b BINDING-COLUMN! NULL-PTR b BINDING-SPREAD ! b kept UNKEYED ;
+   false b BINDING-COLUMN! false b BINDING-LITERAL!
+   NULL-PTR b BINDING-SPREAD ! b kept UNKEYED ;
 
 \ Appends part i of variable K's column of a derived table under alias, as a
 \ term: `alias.vK_i`, through the output function of its shape x.

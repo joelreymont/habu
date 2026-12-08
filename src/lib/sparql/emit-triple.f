@@ -128,6 +128,8 @@ private
    plan plan PLAN-OUTER @ var LOOKUP {: o:^ :}
    occs var shape sql t BIND occs LAST {: b:^ :}
    b sp sl al d DESCRIBED
+   \ A term slot's sql is its literal.
+   sl NULL-PTR <> shape KNOWN = and b BINDING-LITERAL!
    w NULL-PTR = if false exit then
    o NULL-PTR = if true exit then
    plan b o w +MEETS 0=
@@ -235,15 +237,18 @@ private
       plan TREE each NODE-B@ dup 0<> if where s" ," +SQL then
    repeat drop where s" )) IS NOT TRUE" +SQL ;
 
-\ Appends ` AND d(column) = d(f(term))` for the slot's digest d, nothing
-\ for none.
+\ Appends ` AND d(column) = d(c)` for the slot's digest d, nothing for none:
+\ constant c `$j::type` where the slot's shape keeps it, else f(c).
 : +COLUMN-DIGEST ( ^plan n slot str ^rel str -- )
    {: plan node:n sl alias:str where:^ f:str :}
    sl SLOT-DIGEST {: d:str :}
    d STR:LEN 0= if exit then
    where s"  AND " +SQL where d +SQL where s" (" +SQL
    plan where sl alias NULL-PTR +UNGUARDED-SQL where s" ) = " +SQL where d +SQL
-   where s" (" +SQL plan where f node +CALL-TERM where s" )" +SQL ;
+   where s" (" +SQL
+   plan where sl SLOT-KIND drop plan node NODE-KNOWN +TYPED? 0= if
+      plan where f node +CALL-TERM
+   then where s" )" +SQL ;
 
 \ The column slot's `present` column under the alias, NULL-PTR for none.
 : PRESENT-SQL ( ^plan slot str -- ^rel )
@@ -293,7 +298,10 @@ private
    plan shape SHAPE@ SHAPE-IN @ {: f:str :}
    plan sl alias NULL-PTR SLOT-SQL {: col:^ :}
    plan TREE node NEGATED? 0= if
-      where col +REL where s"  = " +SQL plan where f node +CALL-TERM
+      where col +REL where s"  = " +SQL
+      plan where shape plan node NODE-KNOWN +TYPED? 0= if
+         plan where f node +CALL-TERM
+      then
       plan node sl alias where f +COLUMN-DIGEST col exit
    then
    plan sl alias where +HAS-VALUE
@@ -323,7 +331,9 @@ private
    v s" , " +SQL plan v sl alias NULL-PTR +UNGUARDED-SQL
    v s" ) = ANY(" +SQL v f +SQL v s" (" +SQL
    plan pred k v +KEY-ARRAY v s" , " +SQL
-   plan v plan shape SHAPE@ SHAPE-IN @ obj +CALL-TERM v s" ))" +SQL ;
+   plan v shape plan obj NODE-KNOWN +TYPED? 0= if
+      plan v plan shape SHAPE@ SHAPE-IN @ obj +CALL-TERM
+   then v s" ))" +SQL ;
 
 \ Adds to where the pair match of the triple's predicate, keyed by k,
 \ and its object at slot sl, which drops a NULL of both columns.
@@ -876,21 +886,23 @@ ENUM row-test scoped unscoped untested ;ENUM
       plan TREE each NODE-B@
    repeat drop false ;
 
-\ `in(c),...` of the list's members c the column slot takes, each in
-\ `d(...)` for digest d unless d is empty.
+\ `c,...` of the members c the column slot takes, `$j::type` where its shape
+\ keeps c, else in(c), each in `d(...)` for a non-empty digest d.
 : TAKEN-SQL ( ^plan slot n str -- ^rel )
    {: plan sl list:n d:str :}
-   plan sl SLOT-KIND drop SHAPE@ SHAPE-IN @ {: f:str :}
+   sl SLOT-KIND drop {: shape:n :}
+   plan shape SHAPE@ SHAPE-IN @ {: f:str :}
    plan NEW-SQL {: ins:^ :}
    list begin dup 0<> while
       {: each:n :}
       plan TREE each NODE-A@ {: c:n :}
       plan c sl TERM-FITS? if
          ins s" ," +SEP
-         d STR:LEN 0= if plan ins f c +CALL-TERM
-         else
-            ins d +SQL ins s" (" +SQL plan ins f c +CALL-TERM ins s" )" +SQL
+         d STR:LEN 0<> if ins d +SQL ins s" (" +SQL then
+         plan ins shape plan c NODE-KNOWN +TYPED? 0= if
+            plan ins f c +CALL-TERM
          then
+         d STR:LEN 0<> if ins s" )" +SQL then
       then plan TREE each NODE-B@
    repeat drop ins ;
 

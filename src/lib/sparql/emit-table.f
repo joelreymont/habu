@@ -17,6 +17,9 @@
 \   constant c R may hold   in(c)       CASE WHEN in(c) IS NULL THEN c END
 \   any other constant c    R's NULL    c
 \
+\ A description constant R keeps, its SQL its own literal, is written as
+\ its text in R's type, in(c)'s value, wherever in(c) is above.
+\
 \ in, the part's shape's input function, is NULL for each term the shape
 \ does not hold, so equal terms land in one part. Else the column is a
 \ term. A native one has the digest every branch binding it has, so
@@ -407,12 +410,15 @@ private
    {: plan out:^ r:^ :}
    out r +FROM-OF plan out r RELATION-WHERE @ +WHERE ;
 
-\ Appends the binding's value in form shape: a term, else native as it is
-\ or a constant through the shape's `in`.
+\ Appends the binding's value in form shape: a term, else native as it is,
+\ a description constant the shape keeps in its type, else through `in`.
 : +VALUE ( ^plan ^rel ^binding n -- )
    {: plan v:^ b:^ shape:n :}
    shape 0< if plan v b +TERM exit then
-   b BINDING-SHAPE @ 0< if v plan shape SHAPE@ SHAPE-IN @ b +CALL-OF
+   b BINDING-SHAPE @ 0< if
+      plan v shape b +OWN-TYPED? 0= if
+         v plan shape SHAPE@ SHAPE-IN @ b +CALL-OF
+      then
    else v b +BINDING then ;
 
 \ Appends ` p`, where named ` p AS vK_i`, for each part of b's spread, `,`
@@ -486,12 +492,12 @@ private
    out s"  " +SQL out x +SQL out s"  AS rn" +SQL
    plan out r +FROM-WHERE ;
 
-\ Appends constant y in a part of shape x: in(y) where x holds it, else
-\ x's NULL.
+\ Appends constant y in a part of shape x: in x's type where y is a
+\ description constant x keeps, else in(y) where x holds it, else x's NULL.
 : +KNOWN-PART ( ^plan ^rel ^binding n -- )
    {: plan v:^ y:^ x:n :}
    plan x y BINDING-TERM @ HOLDS-KNOWN? 0= if plan v x +NULL exit then
-   v plan x SHAPE@ SHAPE-IN @ y +CALL-OF ;
+   plan v x y +OWN-TYPED? 0= if v plan x SHAPE@ SHAPE-IN @ y +CALL-OF then ;
 
 \ Appends constant y in the term part beside a part of shape x: y where
 \ x's in(y) is NULL, else NULL.

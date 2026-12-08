@@ -392,7 +392,10 @@ private
 \ cols, read through t's CTE, copy nothing.
 : SLICE-TABLE ( ^plan ^rel ^VEC:vector<binding> -- ^rel )
    {: plan t:^ cols:^ :}
-   cols VEC:COUNT 0 ?do plan PLAN-EMPTY @ cols i VEC:AT BINDING-SQL ! loop
+   cols VEC:COUNT 0 ?do
+      cols i VEC:AT {: b:^ :} plan PLAN-EMPTY @ b BINDING-SQL !
+      false b BINDING-LITERAL!
+   loop
    plan t THROUGH-CTE ;
 
 \ { SELECT ... }: its projection, a derived table, joins the group. It reads
