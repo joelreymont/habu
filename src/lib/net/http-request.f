@@ -135,7 +135,8 @@ public
 
 private
 
-\ What is set before START is E-STATE from then until STOP returns.
+\ What is set before START is E-STATE from then until STOP returns: a
+\ connection's task reads it unordered.
 : NOT-RUNNING ( -- )
    RUNNING? if E-STATE throw then ;
 

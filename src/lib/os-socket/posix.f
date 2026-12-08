@@ -24,6 +24,7 @@ public
 \ include/uapi/asm-generic/errno.h.
 : ECONNABORTED ( -- n ) HB-TARGET-LINUX? if 103 else 53 then ;
 : ENOBUFS ( -- n ) HB-TARGET-LINUX? if 105 else 55 then ;
+: ENOTSOCK ( -- n ) HB-TARGET-LINUX? if 88 else 38 then ;
 6 constant IPPROTO-TCP
 1 constant TCP-NODELAY
 \ TCP_USER_TIMEOUT, macOS's TCP_RXT_CONNDROPTIME: how long unacked data waits.
@@ -34,6 +35,8 @@ public
 \ The SOL_SOCKET option a listener sets to 1 before BIND: SO_REUSEADDR,
 \ which lets it rebind a port another socket left in TIME_WAIT.
 : LISTEN-OPTION ( -- n ) HB-TARGET-LINUX? if 2 else 4 then ;
+: SO-TYPE ( -- n ) HB-TARGET-LINUX? if 3 else $1008 then ;   \ the socket's type, 1 for a stream.
+: SO-ACCEPTCONN ( -- n ) HB-TARGET-LINUX? if 30 else $2 then ;   \ nonzero once the socket listens.
 : SO-SNDBUF ( -- n ) HB-TARGET-LINUX? if 7 else $1001 then ;
 : SO-RCVBUF ( -- n ) HB-TARGET-LINUX? if 8 else $1002 then ;
 : FIONREAD ( -- n ) HB-TARGET-LINUX? if $541B else $4004667F then ;   \ bytes received and not yet read.

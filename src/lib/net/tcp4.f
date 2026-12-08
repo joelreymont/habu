@@ -30,6 +30,12 @@ SUMTYPE bind-result
    VARIANT failed errno ;VARIANT
 ;SUMTYPE
 
+SUMTYPE adopt-result
+   VARIANT adopted listener ;VARIANT
+   VARIANT unfit str ;VARIANT
+   VARIANT failed errno ;VARIANT
+;SUMTYPE
+
 SUMTYPE connect-result
    VARIANT connected connection ;VARIANT
    VARIANT failed errno ;VARIANT
@@ -125,7 +131,9 @@ $04 constant POLLOUT               \ a send will not block, on both.
 : HANG-EVENTS ( -- n ) HB-TARGET-LINUX? if $2001 else $01 then ;   \ POLLIN, with POLLRDHUP on Linux.
 : HANG-BITS ( -- n ) HB-TARGET-LINUX? if $2038 else $38 then ;   \ POLLERR|POLLHUP|POLLNVAL, with POLLRDHUP on Linux.
 $7FFFFFFFFFFFFFFF constant NO-DEADLINE   \ a mono-ns deadline that never passes.
+1 constant SOCK-STREAM
 \ Errno values the same on macOS and Linux (asm-generic/errno-base.h).
+9 constant EBADF
 12 constant ENOMEM
 23 constant ENFILE
 24 constant EMFILE
@@ -279,6 +287,41 @@ HB-TARGET-WINDOWS? [if]
 
 : BIND-FAILED ( n -- bind-result ) {: fd:n :}
    LAST-ERROR fd CLOSE-RAW drop TCP4-BIND--RESULT:FAILED ;
+
+
+\ The SOL_SOCKET option's int into OPTION.
+: OPTION-RAW ( n n -- n ) {: fd:n name:n :}
+   4 ADDRLEN LE:U32!
+   fd OS-SOCKET:SOL-SOCKET name OPTION ADDRLEN OS-SOCKET:OPTION@ ;
+
+
+\ The family of the sockaddr in SOCKADDR: a u8 after macOS's length byte.
+: FAMILY@ ( -- n )
+   HB-TARGET-MACOS? if SOCKADDR 1+ c@ exit then
+   SOCKADDR LE:U16@ ;
+
+
+: UNFIT ( str -- adopt-result )
+   TCP4-ADOPT--RESULT:UNFIT ;
+
+
+\ A failed first look at the descriptor, as ADOPT answers it.
+: UNOPENED ( -- adopt-result )
+   LAST-ERROR {: cause:errno :}
+   cause ERRNO>N EBADF = if s" a descriptor that is not open" UNFIT exit then
+   cause ERRNO>N OS-SOCKET:ENOTSOCK = if
+      s" a descriptor that is not a socket" UNFIT exit
+   then
+   cause TCP4-ADOPT--RESULT:FAILED ;
+
+
+: ADOPT-IPV4 ( n -- adopt-result ) {: fd:n :}
+   ENDPOINT-OUTPUT fd LOCAL-RAW 0 < if
+      LAST-ERROR TCP4-ADOPT--RESULT:FAILED exit
+   then
+   FAMILY@ 2 <> if s" a socket that is not IPv4" UNFIT exit then
+   fd >FD FD:FD-CLOEXEC!
+   fd >LISTENER TCP4-ADOPT--RESULT:ADOPTED ;
 
 
 : RC>STATUS ( n -- status )
@@ -467,6 +510,20 @@ public
    fd LISTEN-OPTION-RAW 0 < if fd BIND-FAILED exit then
    fd BIND-RAW 0 < if fd BIND-FAILED exit then
    fd >LISTENER TCP4-BIND--RESULT:BOUND ;
+
+
+\ The listening IPv4 stream socket open on descriptor n, as a listener the
+\ caller owns, close-on-exec; `unfit` names what n is instead.
+: ADOPT ( n -- adopt-result ) {: fd:n :}
+   fd OS-SOCKET:SO-TYPE OPTION-RAW 0 < if UNOPENED exit then
+   OPTION LE:U32@ SOCK-STREAM <> if
+      s" a socket that is not a stream" UNFIT exit
+   then
+   fd OS-SOCKET:SO-ACCEPTCONN OPTION-RAW 0 < if
+      LAST-ERROR TCP4-ADOPT--RESULT:FAILED exit
+   then
+   OPTION LE:U32@ 0= if s" a socket that is not listening" UNFIT exit then
+   fd ADOPT-IPV4 ;
 
 
 : LISTEN ( listener n -- status ) {: lis:listener backlog:n :}

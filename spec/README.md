@@ -1103,12 +1103,13 @@ CLOSE gives the entry back without RETIRE violates GivenOnce in 11 states.
 `HttpServe.tla` models the HTTP server of `src/lib/net/http.f` with a task per
 accepted connection: START and STOP on the main thread, the listener task, one
 task per connection and the clients. The run cell is idle, starting, running
-or stopping. START binds, opens the waker and activates the listener, goes
-running once the listener has armed its polls, and rolls back to idle when the
-bind or the listener's start fails. The listener accepts a pending connection
-in one step: it makes the record and the task, registers HTTP's cleanup first,
-links the record into LIVE and activates the task; a thread-start failure
-closes the connection, gives back what was made and takes the starved pause.
+or stopping. START binds, or adopts the socket systemd passed, opens the
+waker and activates the listener, goes running once the listener has armed its
+polls, and rolls back to idle when the bind or the listener's start fails. The
+listener accepts a pending connection in one step: it makes the record and the
+task, registers HTTP's cleanup first, links the record into LIVE and activates
+the task; a thread-start failure closes the connection, gives back what was
+made and takes the starved pause.
 On the waker it drains the waker, swaps ENDED to empty, and for each record
 taken unlinks it, joins its task, frees the task and frees the record. A
 connection's task serves it for its whole life through idle, reading,
@@ -1142,8 +1143,10 @@ unless it never started, and its record freed after that and once off LIVE
 started tasks (NoAcceptAfterStop); that every ended record is reaped
 (EndedReaped); that LIVE holds exactly the records made and not yet unlinked,
 and ENDED only linked ones while a listener may swap it (Lists); that STOP
-ends idle with LIVE and ENDED empty, no listener, socket or signalled waker,
-and every record reaped (StopIdle, StopEnds); that a START, after a STOP
+ends idle with LIVE and ENDED empty, no listener, socket START bound or
+signalled waker, and every record reaped, though a connection may still be
+pending on a passed socket (StopIdle, StopEnds); that nothing closes a passed
+socket (PassedOpen); that a START, after a STOP
 included, goes running unless it failed (StartWorks); that the kill count
 equals the tasks still in their body when STOP counts (KillCount); and that a
 task parked in a wait after STOP's walk woke it has a wake pending
@@ -1158,12 +1161,14 @@ hint a leaving task gives STOP, whose wait re-checks the counts, so a lost
 hint would only make it wait to its bound; and what a taker does with the
 socket beyond closing it. The bounds are two clients, each connecting at most
 twice, and two STARTs, so one START follows a STOP: 1,051,218 distinct states
-in 6 min 41 s with four workers.
+in 6 min 41 s with four workers. HttpServePassed.cfg, where systemd passed the
+listening socket, is 1,046,296 distinct states in 3 min 47 s with four workers.
 
 Check it from the repository root:
 
 ```sh
 tlc -workers 4 -metadir /tmp/habu-tlc -config spec/HttpServe.cfg spec/HttpServe.tla
+tlc -workers 4 -metadir /tmp/habu-tlc -config spec/HttpServePassed.cfg spec/HttpServe.tla
 ```
 
 A pass ends "Model checking completed. No error has been found."

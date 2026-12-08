@@ -38,6 +38,7 @@ require src/lib/heap.f
 require src/lib/vector.f
 require src/lib/byte-buffer.f
 require src/lib/adt/result.f
+require src/os/env-base.f
 
 package HTTP
 
@@ -87,7 +88,10 @@ TYPED-VARIABLE LIVE ^conn SCRATCH-ONLY
 \ none: any task pushes, the listener takes them all at once.
 SCRATCH-VARIABLE ENDED
 
-SCRATCH-VARIABLE LISTENER-CELL    \ the listening socket, 0 once closed
+SCRATCH-VARIABLE LISTENER-CELL    \ the listening socket the run serves, 0 once dropped
+\ The listener adopted from the socket systemd passed, 0 for none. It lives as
+\ long as the process, so connections queue on it while no START serves.
+SCRATCH-VARIABLE ADOPTED
 SCRATCH-VARIABLE BOUND-PORT
 SCRATCH-VARIABLE BOUND-ADDRESS
 SCRATCH-VARIABLE ACCEPTED-COUNT   \ connections the listener has accepted since START
@@ -842,22 +846,24 @@ private
    t AIO:CANCEL
    t SETTLE ;
 
-\ The address's octet at that shift, in decimal.
-: OCTET+ ( n n -- )
-   rshift $FF and LOG:INT+ ;
+\ `<a.b.c.d>:<port>`, in the shared builder.
+: ENDPOINT$ ( n n -- str ) {: address:n port:n :}
+   SB-RESET
+   address 24 rshift $FF and FMT:SB-U
+   [char] . SB-APPEND-C  address 16 rshift $FF and FMT:SB-U
+   [char] . SB-APPEND-C  address 8 rshift $FF and FMT:SB-U
+   [char] . SB-APPEND-C  address $FF and FMT:SB-U
+   [char] : SB-APPEND-C  port FMT:SB-U
+   SB$ ;
 
 
-\ The step of BIND-LISTENER the OS rejected, logged as
+\ The step of opening the listener the OS rejected, logged as
 \ `<step> <a.b.c.d>:<port> failed, errno <n>` before E-SOCKET.
 : REPORT-UNBOUND ( TCP4:errno n n str -- )
    {: cause:TCP4:errno address:n port:n step:str :}
    LOG:ERROR s" http" LOG:LINE
    step LOG:TEXT+  s"  " LOG:TEXT+
-   address 24 OCTET+  s" ." LOG:TEXT+
-   address 16 OCTET+  s" ." LOG:TEXT+
-   address 8 OCTET+  s" ." LOG:TEXT+
-   address 0 OCTET+
-   s" :" LOG:TEXT+  port LOG:INT+
+   address port ENDPOINT$ LOG:TEXT+
    s"  failed, errno " LOG:TEXT+  cause TCP4:ERRNO>N LOG:INT+
    LOG:;LINE
    E-SOCKET throw ;
@@ -865,8 +871,21 @@ private
 
 : DROP-LISTENER ( -- )
    LISTENER-CELL @ 0= if exit then
-   LISTENER@ TCP4:CLOSE-LISTENER DROP-STATUS
+   LISTENER-CELL @ ADOPTED @ <> if
+      LISTENER@ TCP4:CLOSE-LISTENER DROP-STATUS
+   then
    0 LISTENER-CELL ! ;
+
+
+: READ-BOUND ( n n -- ) {: address:n port:n :}
+   LISTENER@ TCP4:LOCAL
+   MATCH TCP4:endpoint-result
+      endpoint OF TCP4:PORT>N BOUND-PORT ! TCP4:ADDRESS>N BOUND-ADDRESS ! ENDOF
+      failed OF
+         DROP-LISTENER
+         address port s" reading the bound address of" REPORT-UNBOUND
+      ENDOF
+   ;MATCH ;
 
 
 : BIND-LISTENER ( n n -- ) {: address:n port:n :}
@@ -880,14 +899,69 @@ private
       ok OF ENDOF
       failed OF DROP-LISTENER address port s" listen on" REPORT-UNBOUND ENDOF
    ;MATCH
-   LISTENER@ TCP4:LOCAL
-   MATCH TCP4:endpoint-result
-      endpoint OF TCP4:PORT>N BOUND-PORT ! TCP4:ADDRESS>N BOUND-ADDRESS ! ENDOF
+   address port READ-BOUND ;
+
+
+\ sd_listen_fds(3): systemd passes the process LISTEN_PID names its sockets
+\ from descriptor 3 on, LISTEN_FDS of them. -1 when it passed none.
+: PASSED-FD ( -- n )
+   s" LISTEN_PID" GETENV getpid FMT:INT$ STR:= 0= if -1 exit then
+   s" LISTEN_FDS" GETENV {: count:str :}
+   count s" 1" STR:= if 3 exit then
+   count STR:LEN 0= count s" 0" STR:= or if -1 exit then
+   REASON:OPEN REASON:EXPECTED s" one socket from systemd" REASON:APPEND
+   REASON:FOUND s" LISTEN_FDS=" REASON:APPEND count REASON:SHOWN REASON:QUOTE
+   REASON:FIX s" give the socket unit one ListenStream" REASON:APPEND
+   E-SOCKET REASON:STOP ;
+
+
+: UNFIT-PASSED ( str n -- ) {: found:str fd:n :}
+   REASON:OPEN REASON:EXPECTED
+   s" a listening IPv4 TCP socket on descriptor " REASON:APPEND
+   fd FMT:INT$ REASON:APPEND  s" , which systemd passed" REASON:APPEND
+   REASON:FOUND found REASON:APPEND
+   REASON:FIX
+   s" give the socket unit one ListenStream on an IPv4 address and port, with Accept=no"
+   REASON:APPEND
+   E-SOCKET REASON:STOP ;
+
+
+: ADOPT-PASSED ( n n n -- ) {: fd:n address:n port:n :}
+   fd TCP4:ADOPT
+   MATCH TCP4:adopt-result
+      adopted OF TCP4:LISTENER>N ADOPTED ! ENDOF
+      unfit OF fd UNFIT-PASSED ENDOF
       failed OF
-         DROP-LISTENER
-         address port s" reading the bound address of" REPORT-UNBOUND
+         address port s" adopting the passed socket for" REPORT-UNBOUND
       ENDOF
    ;MATCH ;
+
+
+: MISPLACED ( n n -- ) {: address:n port:n :}
+   REASON:OPEN REASON:EXPECTED
+   s" the socket systemd passed on " REASON:APPEND
+   address port ENDPOINT$ REASON:APPEND
+   REASON:FOUND BOUND-ADDRESS @ BOUND-PORT @ ENDPOINT$ REASON:APPEND
+   REASON:FIX
+   s" make the socket unit's ListenStream and the server's address and port agree"
+   REASON:APPEND
+   E-SOCKET REASON:STOP ;
+
+
+: SERVE-ADOPTED ( n n -- ) {: address:n port:n :}
+   ADOPTED @ LISTENER-CELL !
+   address port READ-BOUND
+   BOUND-ADDRESS @ address = BOUND-PORT @ port = and if exit then
+   DROP-LISTENER
+   address port MISPLACED ;
+
+
+: OPEN-LISTENER ( n n -- ) {: address:n port:n :}
+   ADOPTED @ 0<> if address port SERVE-ADOPTED exit then
+   PASSED-FD {: fd:n :}
+   fd 0 < if address port BIND-LISTENER exit then
+   fd address port ADOPT-PASSED
+   address port SERVE-ADOPTED ;
 
 
 \ The listener's waits awaited, so its descriptors close with no poll on them.
@@ -905,7 +979,7 @@ private
 
 
 \ The listener's last acts however it leaves, a halt included; the kernel
-\ drops the connections still pending on the listening socket.
+\ drops the connections still pending on a listening socket START bound.
 : LISTENER-EXIT ( -- )
    [: UNLISTEN ;] [: DROP-LISTENER LEAVING ;] finally ;
 
@@ -997,9 +1071,8 @@ private
    START-READY TASK:WAIT-SEM ;
 
 
-\ A START that failed past its bind: the listener's task released and what
-\ START made given back. A task whose start failed is only prepared, which KILL
-\ releases; one that ran has left and closed the listening socket.
+\ Gives back what a START that failed past its bind made: KILL releases a task
+\ that never started, and one that ran has dropped the listening socket.
 : UNLAUNCH ( -- )
    LISTENER-TASK TASK:KILL
    DROP-LISTENER
@@ -1202,10 +1275,8 @@ private
 public
 
 
-\ Every hook and route is registered before START: a running server makes each
-\ hook and route word E-STATE, and a connection's task reads the route table
-\ unordered, while a word reaches a running task only through a channel that
-\ orders (src/lib/task.f). Route strings must outlive the server.
+\ Serves on the socket systemd passed, which must be on the config's address and
+\ port, or binds them when none was passed; hooks and routes are set before it.
 : START ( ^config -- )
    {: cfg:^config :}
    cfg HTTP-CONFIG:ADDRESS @ {: address:n :}
@@ -1221,7 +1292,7 @@ public
    construct run idle construct run starting RUN-MOVE 0= if E-STATE throw then
    idle IDLE-MS !
    START-COUNTS
-   [: address port BIND-LISTENER ;] catch {: bind:n :}
+   [: address port OPEN-LISTENER ;] catch {: bind:n :}
    bind 0 <> if construct run idle RUN! bind throw then
    [: LAUNCH ;] catch {: launch:n :}
    launch 0 <> if UNLAUNCH launch throw then
@@ -1248,23 +1319,15 @@ public
 
 
 
-\ Asks the listener and every connection's task to end - the run the tasks
-\ read, the waker, and the listener halted and joined - waits for the tasks to
-\ end their own bodies to STOP-BOUND-MS, and then gives back everything the
-\ server took. A request still being read ends unserved at once; a running
-\ handler has STOP-GRACE-MS. The stopper names itself before the run moves, so
-\ every task that reads stopping has somebody to hint at. The tasks are counted
-\ once the listener is joined, when no more start. The kill is only the backstop
-\ past the bound: a handler still running after the grace is killed with the
-\ rest of its body unrun, which is why KILLED-TASKS is public. A connection a
-\ handler took is its taker's to close.
+\ Ends the run and gives back what it took but a passed socket: a request being
+\ read ends unserved, a handler has STOP-GRACE-MS, then its task is killed.
 : STOP ( -- )
-   TASK:SELF 0 STOPPER-TCB !
+   TASK:SELF 0 STOPPER-TCB !   \ before the run moves: a task that reads stopping hints it
    construct run running construct run stopping RUN-MOVE 0= if E-STATE throw then
    WAKER AIO:WAKE
    LISTENER-TASK TASK:KILL
    WAKE-LIVE
-   STARTED-COUNT @ 1+ {: tasks:n :}
+   STARTED-COUNT @ 1+ {: tasks:n :}   \ the listener is joined: no more start
    tasks AWAIT-TASKS
    tasks LEFT-COUNT atomic@ - KILLED-COUNT !
    HALT-LIVE

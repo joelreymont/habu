@@ -2,9 +2,10 @@
 (* The HTTP server of src/lib/net/http.f with a task per accepted          *)
 (* connection: START and STOP on the main thread, the listener task, one   *)
 (* task per connection, and the clients. The run cell is idle, starting,   *)
-(* running or stopping. START binds, opens the waker and activates the     *)
-(* listener, which arms its polls; START goes running once it has, and     *)
-(* rolls back to idle when the bind or the listener's start fails.         *)
+(* running or stopping. START binds, or adopts the socket systemd passed,  *)
+(* which is bound already; it opens the waker and activates the listener,  *)
+(* which arms its polls; START goes running once it has, and rolls back to *)
+(* idle when the bind or the listener's start fails.                       *)
 (*                                                                         *)
 (* The listener waits on its accept poll and the waker. A pending          *)
 (* connection is accepted in one step, ACCEPTED: the record made, a task   *)
@@ -18,8 +19,9 @@
 (* record. JOIN waits on a semaphore, which a halt does not end, so a batch*)
 (* is reaped whole before the listener's next pause. It leaves at the top  *)
 (* of its loop once the run is stopping, or at a pause once halted, and    *)
-(* closes the listening socket as it leaves; the kernel drops what was     *)
-(* still pending on it.                                                    *)
+(* closes the listening socket as it leaves, unless systemd passed it; the *)
+(* kernel drops what was still pending on one it closes. A passed socket   *)
+(* stays open for good, so connections queue on it for the next START.     *)
 (*                                                                         *)
 (* A connection's task serves it for its whole life: idle (waiting for a   *)
 (* request, kept alive or first), reading, handling, lingering after an    *)
@@ -57,9 +59,13 @@
 (* leaving task gives the stopper is left out: its wait re-checks the      *)
 (* counts, and a lost hint would only make it wait to its bound. Bounds:   *)
 (* Clients clients, each connecting at most Visits times, and Runs STARTs. *)
+(* Passed: systemd passed the listening socket, which no START binds and   *)
+(* nothing closes.                                                         *)
 EXTENDS Integers, FiniteSets
 
-CONSTANTS Clients, Runs, Visits, None
+CONSTANTS Clients, Runs, Visits, None, Passed
+
+ASSUME Passed \in BOOLEAN
 
 Reads == {"idle", "reading"}
 Waits == Reads \cup {"lingering"}
@@ -105,7 +111,7 @@ Init ==
     /\ lis = "none"
     /\ lstep = "top"
     /\ lhalt = FALSE
-    /\ bound = FALSE
+    /\ bound = Passed
     /\ wake = FALSE
     /\ LIVE = {}
     /\ ENDED = {}
@@ -135,10 +141,10 @@ Init ==
     /\ wstep = [c \in Clients |-> "check"]
 
 (* The kernel drops every pending connection when the listening socket     *)
-(* closes.                                                                 *)
+(* closes; a passed one stays open.                                        *)
 DropPending ==
     conn' = [c \in Clients |->
-                IF conn[c] = "pending" THEN "none" ELSE conn[c]]
+                IF conn[c] = "pending" /\ ~Passed THEN "none" ELSE conn[c]]
 
 (* ---- START                                                              *)
 
@@ -153,7 +159,8 @@ StartCall ==
     /\ killed' = 0
     /\ UNCHANGED <<lisV, listV, stop, cur, snap, woke, connV>>
 
-(* The bind, the waker's open or the listener's thread start throws.       *)
+(* The bind or adoption, the waker's open or the listener's thread start   *)
+(* throws.                                                                 *)
 BindFails ==
     /\ run = "starting"
     /\ lis = "none"
@@ -188,14 +195,14 @@ Started ==
     /\ run' = "running"
     /\ UNCHANGED <<runs, fail, lisV, listV, stopV, connV>>
 
-(* START joins the listener that failed, closes the listening socket and   *)
-(* releases the waker.                                                     *)
+(* START joins the listener that failed, closes the listening socket       *)
+(* unless systemd passed it, and releases the waker.                       *)
 Rollback ==
     /\ run = "starting"
     /\ lis = "left"
     /\ run' = "idle"
     /\ lis' = "none"
-    /\ bound' = FALSE
+    /\ bound' = Passed
     /\ wake' = FALSE
     /\ DropPending
     /\ UNCHANGED <<runs, fail, lstep, lhalt, listV, stopV,
@@ -326,7 +333,7 @@ Leave ==
        \/ lhalt /\ lstep \in {"wait", "paused"}
     /\ lis' = "left"
     /\ lstep' = "top"
-    /\ bound' = FALSE
+    /\ bound' = Passed
     /\ left' = left + 1
     /\ DropPending
     /\ UNCHANGED <<mainV, lhalt, wake, listV, stop, cur, snap, started,
@@ -748,18 +755,21 @@ Lists ==
         conn[c] = "ended" => c \in ENDED \cup batch \cup {reap}
     /\ lis \in {"none", "left"} => batch = {} /\ reap = None
 
-(* A STOP that returned left nothing: no list, listener, socket or         *)
-(* signalled waker, and every record reaped.                               *)
+(* A STOP that returned left nothing: no list, listener, socket START      *)
+(* bound or signalled waker, and every record reaped; a connection on a    *)
+(* passed socket may still be pending.                                     *)
 StopIdle ==
     run = "idle" =>
         /\ LIVE = {}
         /\ ENDED = {}
         /\ batch = {}
         /\ lis = "none"
-        /\ ~bound
+        /\ bound = Passed
         /\ ~wake
         /\ stop = "none"
-        /\ \A c \in Clients : conn[c] \in {"none", "reaped"}
+        /\ \A c \in Clients :
+            \/ conn[c] \in {"none", "reaped"}
+            \/ Passed /\ conn[c] = "pending"
 
 (* No connection is accepted once STOP has read the count of started       *)
 (* tasks.                                                                  *)
@@ -777,6 +787,9 @@ NoLostWake ==
 KillCount ==
     [][stop = "count" /\ stop' = "walk"
         => killed' = Cardinality({c \in Clients : conn[c] \in InBody})]_vars
+
+(* Nothing closes a passed socket.                                         *)
+PassedOpen == Passed => bound
 
 EndedReaped == \A c \in Clients : conn[c] = "ended" ~> conn[c] = "reaped"
 

@@ -845,7 +845,7 @@ generates: FAULT ( -- n )
 -9343 s" more headers or bound segments than a table holds, or a negative body length or body timeout" ERROR:CODE E-HTTP-CAPACITY
 -9344 s" a method that is not a token, a pattern not starting with /, or a route an earlier route of its method covers" ERROR:CODE E-HTTP-ROUTE
 -9345 s" a bad or non-directory static root, a URL wider than PATH-CAP, or a directory cycle" ERROR:CODE E-HTTP-STATIC
--9346 s" the listener could not be bound, put to listen or asked its own address" ERROR:CODE E-HTTP-SOCKET
+-9346 s" the listening socket could not be bound, put to listen, taken from systemd or asked its own address" ERROR:CODE E-HTTP-SOCKET
 -9347 s" a handler's body read that did not complete; the server answers it with the read's rejection, never as a fault" ERROR:CODE E-HTTP-BODY-READ
 -9348 s" a Basic user-id holding a control character (a byte below $20, or $7F), which RFC 7617 forbids, or a `:`, at which the server splits user-id from password and so would read another user; use a user-id with neither" ERROR:CODE E-HTTP-BASIC-USER
 -9349 s" a Basic password holding a control character (a byte below $20, or $7F), which RFC 7617 forbids: use a password with none, and drop any line end left by reading it" ERROR:CODE E-HTTP-BASIC-PASSWORD

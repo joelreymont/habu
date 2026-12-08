@@ -43,6 +43,7 @@ require src/lib/fd.f
 require src/lib/test/stderr.f
 require src/lib/process.f
 require src/lib/process-command.f
+require src/lib/engine-candidate.f
 require src/lib/json/write.f
 require src/lib/json/value.f
 require src/lib/reason.f
@@ -3761,18 +3762,22 @@ variable REJECTED-PORT
 variable REJECTED-CODE
 
 
-: HOLD ( -- )
+: BIND-HELD ( -- )
    LOOPBACK TCP4:ADDRESS 0 TCP4:PORT TCP4:BIND
    MATCH TCP4:bind-result
       bound OF TCP4:LISTENER>N HELD ! ENDOF
       failed OF drop E-BOOM throw ENDOF
    ;MATCH
-   HELD @ TCP4:>LISTENER 1 TCP4:LISTEN DROP-TCP-STATUS
    HELD @ TCP4:>LISTENER TCP4:LOCAL
    MATCH TCP4:endpoint-result
       endpoint OF TCP4:PORT>N HELD-PORT ! drop ENDOF
       failed OF drop E-BOOM throw ENDOF
    ;MATCH ;
+
+
+: HOLD ( -- )
+   BIND-HELD
+   HELD @ TCP4:>LISTENER 1 TCP4:LISTEN DROP-TCP-STATUS ;
 
 
 : START-REJECTED ( -- )
@@ -3821,6 +3826,154 @@ variable REJECTED-CODE
    REJECTED-CODE @ E-HTTP-SOCKET T=
    HTTP:RUNNING? TFALSE
    HELD @ TCP4:>LISTENER TCP4:CLOSE-LISTENER DROP-TCP-STATUS ;
+
+
+\ Socket activation (sd_listen_fds(3)) is systemd's, so POSIX only. A child
+\ engine per case, as LISTEN_PID names one process: /bin/sh sets LISTEN_PID and
+\ LISTEN_FDS as its script says and runs test/fixtures/http-passed.f with HELD
+\ as descriptor 3.
+HB-TARGET-WINDOWS? 0= [if]
+: OWN-SCRIPT ( -- str )
+   s\" LISTEN_PID=$$ LISTEN_FDS=1 exec \"$0\" --load \"$1\"" ;
+
+
+: FOREIGN-SCRIPT ( -- str )
+   s\" LISTEN_PID=1 LISTEN_FDS=1 exec \"$0\" --load \"$1\"" ;
+
+
+: TWO-FDS-SCRIPT ( -- str )
+   s\" LISTEN_PID=$$ LISTEN_FDS=2 exec \"$0\" --load \"$1\"" ;
+
+
+\ The child's status, run by the script with its config's port n; the flag tells
+\ it a request waits on HELD, which it answers before it restarts.
+: PASSED-RUN ( CMD:command str n bool -- CMD:command n )
+   {: script:str port:n queued:bool :}
+   3 >FD HELD @ >FD CMD:FD+
+   s" HTTP_PASSED_PORT" port FMT:INT$ CMD:ENV+
+   queued if s" HTTP_PASSED_QUEUED" s" 1" CMD:ENV+ then
+   s" -c" CMD:ARG+  script CMD:ARG+
+   ENGINE-CANDIDATE:PATH$ CMD:ARG+
+   s" test/fixtures/http-passed.f" CMD:ARG+
+   s" /bin/sh" TIME:FOREVER CMD:RUN-OUTCOME PROCESS:ENDING>RC RC>N ;
+
+
+\ The child exited 0, its stderr written out when it did not; its status n.
+: PASSED-OK ( CMD:command n -- n CMD:command ) {: rc:n :}
+   rc 0<> if CMD:ERR$ type cr then
+   rc 0 T=
+   rc swap ;
+
+
+\ The child's START was rejected with the text in its stderr.
+: PASSED-REJECTED ( CMD:command str n bool str -- CMD:command )
+   {: script:str port:n queued:bool want:str :}
+   script port queued PASSED-RUN {: rc:n :}
+   CMD:ERR$ want STR:CONTAINS? {: found:bool :}
+   found 0= if CMD:ERR$ type cr then
+   found TTRUE
+   rc 0 T<> ;
+
+
+: HELD-CONNECT ( -- TCP4:connection )
+   LOOPBACK TCP4:ADDRESS HELD-PORT @ TCP4:PORT TCP4:CONNECT
+   MATCH TCP4:connect-result
+      connected OF ENDOF
+      failed OF drop E-BOOM throw ENDOF
+   ;MATCH ;
+
+
+: HELD-CLOSE ( -- )
+   HELD @ TCP4:>LISTENER TCP4:CLOSE-LISTENER DROP-TCP-STATUS ;
+
+
+: PASSED-ASK ( -- str )
+   s\" GET /passed HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n" ;
+
+
+: QUEUED-PASSED ( CMD:command -- n CMD:command )
+   OWN-SCRIPT HELD-PORT @ true PASSED-RUN PASSED-OK ;
+
+
+\ The child answered the request queued before it started; a child that
+\ failed answered nothing, which a read would wait for.
+: QUEUED-ANSWERED ( TCP4:connection n -- ) {: conn:TCP4:connection rc:n :}
+   rc 0<> if exit then
+   conn RAW-DRAIN
+   s" HTTP/1.1 200 OK" BEGINS? TTRUE
+   RES$ s" passed" STR:ENDS-WITH? TTRUE ;
+
+
+: QUEUED-CASE ( -- )
+   s" requests queued on a passed socket, before START and in a STOP"
+   T-LABEL
+   HOLD
+   HELD-CONNECT {: conn:TCP4:connection :}
+   conn PASSED-ASK RAW-SEND
+   [: QUEUED-PASSED ;] CMD:WITH-COMMAND
+   conn swap QUEUED-ANSWERED
+   conn TCP4:CLOSE DROP-TCP-STATUS
+   HELD-CLOSE ;
+
+
+: UNLISTENED-PASSED ( CMD:command -- CMD:command )
+   OWN-SCRIPT HELD-PORT @ false s" not listening" PASSED-REJECTED ;
+
+
+: UNLISTENED-CASE ( -- )
+   s" a passed socket that is not listening is rejected" T-LABEL
+   BIND-HELD
+   [: UNLISTENED-PASSED ;] CMD:WITH-COMMAND
+   HELD-CLOSE ;
+
+
+\ The config's port one past the passed socket's.
+: MISPLACED-PASSED ( CMD:command -- CMD:command )
+   SB-RESET s" expected the socket systemd passed on 127.0.0.1:" SB-APPEND
+   HELD-PORT @ 1+ FMT:SB-U  s" , found 127.0.0.1:" SB-APPEND
+   HELD-PORT @ FMT:SB-U
+   OWN-SCRIPT HELD-PORT @ 1+ false SB$ PASSED-REJECTED ;
+
+
+: MISPLACED-CASE ( -- )
+   s" a passed socket on another port than the config's is rejected" T-LABEL
+   HOLD
+   [: MISPLACED-PASSED ;] CMD:WITH-COMMAND
+   HELD-CLOSE ;
+
+
+: TWO-FDS-PASSED ( CMD:command -- CMD:command )
+   TWO-FDS-SCRIPT HELD-PORT @ false s" LISTEN_FDS=`2`" PASSED-REJECTED ;
+
+
+: TWO-FDS-CASE ( -- )
+   s" two sockets passed are rejected" T-LABEL
+   HOLD
+   [: TWO-FDS-PASSED ;] CMD:WITH-COMMAND
+   HELD-CLOSE ;
+
+
+: FOREIGN-PASSED ( CMD:command -- n CMD:command )
+   FOREIGN-SCRIPT 0 false PASSED-RUN PASSED-OK ;
+
+
+: FOREIGN-CASE ( -- )
+   s" sockets passed to another process leave START to bind" T-LABEL
+   HOLD
+   [: FOREIGN-PASSED ;] CMD:WITH-COMMAND drop
+   HELD-CLOSE ;
+
+
+: PASSED-CASES ( -- )
+   QUEUED-CASE
+   UNLISTENED-CASE
+   MISPLACED-CASE
+   TWO-FDS-CASE
+   FOREIGN-CASE ;
+[then]
+HB-TARGET-WINDOWS? [if]
+: PASSED-CASES ( -- ) ;
+[then]
 
 
 \ On Linux a listening socket shut down fails its next accept with EINVAL, which
@@ -4752,6 +4905,7 @@ HB-TARGET-LINUX? 0= [if]
    HB-TARGET-LINUX? if BROKEN-LISTENER-CASE then
    REJECTED-LISTEN-CASE
    SETUP-REJECTION-CASE
+   PASSED-CASES
    RES @ VEC:DELETE
    ROOT$ FS:REMOVE-TREE ;
 

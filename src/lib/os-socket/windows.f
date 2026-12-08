@@ -22,6 +22,7 @@ public
 \ Linux's numbers, which ERRNO answers.
 103 constant ECONNABORTED
 105 constant ENOBUFS
+88 constant ENOTSOCK
 6 constant IPPROTO-TCP
 1 constant TCP-NODELAY
 5 constant DROP-OPTION             \ TCP_MAXRT: how long unacked data waits.
@@ -32,6 +33,8 @@ $FFFF constant SOL-SOCKET
 \ SO_EXCLUSIVEADDRUSE, as SO_REUSEADDR would let another program bind
 \ the same port.
 -5 constant LISTEN-OPTION
+$1008 constant SO-TYPE             \ the socket's type, 1 for a stream.
+$2 constant SO-ACCEPTCONN          \ nonzero once the socket listens.
 $1001 constant SO-SNDBUF
 $1002 constant SO-RCVBUF
 $4004667F constant FIONREAD        \ bytes received and not yet read.
