@@ -3656,8 +3656,19 @@ HEAVY-SLICE-READ
    written s" CROSS JOIN LATERAL (VALUES " STR:COUNT-SUB 1 T=
    path written T$= ;
 
+\ urn:p1's three sources read t.facts, their subjects column s, then the
+\ constants urn:c and urn:d.
+: MIXED-START-STORE ( -- str )
+   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}}, \"sources\": [{\"from\": \"t.facts\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p1\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}, {\"from\": \"t.facts\", \"graph\": null, \"s\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:c\"}}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p1\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}, {\"from\": \"t.facts\", \"graph\": null, \"s\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:d\"}}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p1\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}]}" ;
+
+\ urn:p1's two sources read t.facts, their subjects column s of shape id,
+\ then column n of shape name, each its own root.
+: TWO-ROOT-START-STORE ( -- str )
+   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}, \"name\": {\"in\": \"t.name\", \"out\": \"t.name_term\", \"holds\": \"uri\"}}, \"sources\": [{\"from\": \"t.facts\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p1\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}, {\"from\": \"t.facts\", \"graph\": null, \"s\": {\"col\": \"n\", \"shape\": \"name\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p1\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}]}" ;
+
 \ Steps fused over one FROM write the walk's start once, outside the VALUES
-\ rows, so the join of a step to its start probes an index on it.
+\ rows, so the join of a step to its start probes an index on it; a start
+\ their union does not hold natively stays in the rows, one scan per step.
 : TEST-WALK-FUSED ( ^ARENA:arena -- ) {: arena:^ :}
    arena ARENA:ALLOCATOR {: al:^ :}
    s" a walk's fused steps write its start outside the VALUES rows" T-LABEL
@@ -3666,7 +3677,28 @@ HEAVY-SLICE-READ
    sql s" (VALUES (u.o1 IS NOT NULL, u.o1), (u.o2 IS NOT NULL, u.o2))"
    STR:COUNT-SUB 1 T=
    sql s" WHERE u.s = t.id($1) AND ((u.o1 IS NOT NULL) OR (u.o2 IS NOT NULL))"
-   STR:COUNT-SUB 1 T= ;
+   STR:COUNT-SUB 1 T=
+   s" a walk's fused steps from its seeds write its start as the scan's column"
+   T-LABEL
+   s" SELECT ?o WHERE { VALUES ?s { <urn:x> } ?s !(<urn:q>)? ?o }"
+   PATH-FUSED-STORE al PAIR-SQL {: seeded:str :}
+   seeded s" SELECT u.s AS " STR:COUNT-SUB 1 T=
+   seeded s" FROM t.facts AS u CROSS JOIN LATERAL (VALUES (u.o1 IS NOT NULL, u.o1), (u.o2 IS NOT NULL, u.o2))"
+   STR:COUNT-SUB 1 T=
+   s" a walk's start its steps hold in several shapes keeps each step one scan"
+   T-LABEL
+   s" SELECT ?o WHERE { VALUES ?s { <urn:x> } ?s <urn:p1>* ?o }"
+   MIXED-START-STORE al PAIR-SQL {: mixed:str :}
+   mixed s" FROM t.facts AS u CROSS JOIN LATERAL (VALUES (u.s IS NOT NULL, u.s,"
+   STR:COUNT-SUB 2 T=
+   mixed s" FROM t.facts AS u WHERE u.s IS NOT NULL" STR:COUNT-SUB 0 T=
+   s" a walk's start its steps' union holds in no native column stays fused"
+   T-LABEL
+   s" SELECT ?o WHERE { VALUES ?s { <urn:x> } ?s <urn:p1>* ?o }"
+   TWO-ROOT-START-STORE al PAIR-SQL {: roots:str :}
+   roots s" FROM t.facts AS u CROSS JOIN LATERAL (VALUES (u.s IS NOT NULL, t.term(u.s),"
+   STR:COUNT-SUB 2 T=
+   roots s" UNION ALL SELECT t.name_term(u.n)" STR:COUNT-SUB 0 T= ;
 
 \ Objects: t.ids's an id column, t.strs's a string column, t.names's a name
 \ column.

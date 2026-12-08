@@ -14,9 +14,10 @@
 \ conditions and its columns. A column the run meets the query by is
 \ written once, outside the rows, so a join on it keeps its index probe.
 \ Branches meet alike where each variable another item of the group or of a
-\ group enclosing it binds, or the sub-SELECT around them projects, is bound
-\ in all of them to one text in one shape with no spread, always in all or in
-\ none, or to a constant in each.
+\ group enclosing it binds, the sub-SELECT around them projects, or a walk
+\ starts at where its steps' union column for it is native, is bound in all
+\ of them to one text in one shape with no spread, always in all or in none,
+\ or to a constant in each.
 \
 \ A source union's branches are never kept: each use builds them from the
 \ union's item under the FILTERs its group had when it started and the VALUES
@@ -598,17 +599,35 @@ private
    kind N-SELECT = if plan part var PROJECTS? exit then
    false ;
 
+\ The variable level l's walk starts at, as the steps' compile numbered it,
+\ where l compiles that walk's steps from a fresh node; else -1.
+: STEPS-START ( ^plan ^level -- n )
+   {: plan l:^ :}
+   l LEVEL-WALK @ {: w:^ :}
+   w NULL-PTR = if -1 exit then
+   plan TREE {: state :} l LEVEL-NODE @ {: t:n :}
+   w WALK-INVERSE @ if state t NODE-C@ else state t NODE-A@ then
+   plan swap FOUND-VAR ;
+
 \ Whether a pattern after level l's cell binds var, where the cell is a part
 \ of its group the patterns after it join: a triple, a nested group, GRAPH or
-\ UNION.
-: BOUND-AFTER? ( ^plan ^level n -- bool )
-   {: plan l:^ var:n :}
+\ UNION; of a walk's steps, item, whether var is their STEPS-START, at which
+\ the walk joins them to its seeds or to the step before, and item's union
+\ column for var is native.
+: BOUND-AFTER? ( ^plan ^level ^item n -- bool )
+   {: plan l:^ it:^ var:n :}
    plan TREE {: state :}
    l LEVEL-KIND @ MATCH edge
       group OF true ENDOF
       minus OF false ENDOF
       exists OF false ENDOF
-      steps OF false ENDOF
+      steps OF
+         plan l STEPS-START var <> if false exit then
+         it ITEM-UNION-COLUMNS @ {: cols:^ :} cols var FIND-VAR {: k:n :}
+         k 0< if false exit then
+         cols k VEC:AT {: c:^ :}
+         c BINDING-SHAPE @ -1 > c BINDING-SPREAD @ NULL-PTR = and exit
+      ENDOF
       select OF false ENDOF
    ;MATCH 0= if false exit then
    l LEVEL-CELL @ {: cell:n :}
@@ -631,7 +650,7 @@ private
       l LEVEL-QUERY {: query:n :}
       query 0<> k 0 > and if plan query var PROJECTS? exit then
       l LEVEL-ITEMS @ it var BOUND-ELSEWHERE? if true exit then
-      plan l var BOUND-AFTER? if true exit then
+      plan l it var BOUND-AFTER? if true exit then
       k 1-
    repeat drop false ;
 

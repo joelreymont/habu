@@ -1188,15 +1188,12 @@ STRUCTURE ranking DERIVE addr
 : UNDER-LEVEL ( ^plan -- ^level ) PLAN-LEVELS @ dup VEC:COUNT 2 - VEC:AT ;
 
 \ The walk whose pairs the level under the top compiles, else NULL-PTR;
-\ sets its start's variable, found as their compile numbered it.
+\ sets its start's variable.
 : STEPS-WALK ( ^plan -- ^walk )
    {: plan :}
    plan UNDER-LEVEL {: l:^ :}
    l LEVEL-WALK @ {: w:^ :}
-   w NULL-PTR = if w exit then
-   plan TREE {: state :} l LEVEL-NODE @ {: t:n :}
-   w WALK-INVERSE @ if state t NODE-C@ else state t NODE-A@ then
-   plan swap FOUND-VAR w WALK-A ! w ;
+   w NULL-PTR <> if plan l STEPS-START w WALK-A ! then w ;
 
 \ Whether branch b binds var always to a term terms lacks, which joins it;
 \ the terms outlive the branch.
