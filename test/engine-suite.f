@@ -1095,6 +1095,9 @@ REJECTION:CAPTURE
 s" a do loop narrowing a run quotation at its back edge rejects" T-LABEL
 s" CBAD-QW-DO ( n -- ) [: ;] swap 0 ?do dup execute drop [: swap ;] loop drop" CHECK-CANDIDATE! 0 T=
 REJECTION:BUFFER$ s" this pass narrows a quotation the body ran on any stack" STR:CONTAINS? TTRUE
+\ `swap` grows the quotation's window as a stack word, by fresh variables that
+\ store no letter, so the found row names them the first letter free
+\ (render.f NAME-FREE), not by `swap`'s declared `( a b -- b a )`.
 REJECTION:BUFFER$ s" = found: [ B a a -- B a a ]" STR:CONTAINS? TTRUE
 REJECTION:CAPTURE
 s" a do loop narrowing a quotation finally ran as cleanup rejects at its back edge" T-LABEL
