@@ -24404,8 +24404,6 @@ EXPORT CHECKER-TAPE:K-LOCAL-REF
 \ A loop's back edge into its entry data row s.
 : SUNI-LOOP ( n -- ) {: s:n :} DCUR @ s UNIFY-LOOP  s SUNI-END ;
 
-: SUNI-IN {: s:n :} DCUR @ s UNIFY-IN  s SUNI-END ;
-
 : SUNI-COERCE {: s:n :}
    DCUR @ s UNIFY-COERCE
    dup 0=  FAILSET @ 0=  and  OK @ and  IF -1 DEND !  s DCUR @ UF-CAPTURE THEN
