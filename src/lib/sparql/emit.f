@@ -481,8 +481,7 @@ private
    members plan PLAN-MEMBERS !
    store STORE-LIMIT @ state BUILDING-CALLS CALL-SHARE
       plan PLAN-SHARE !
-   al plan PLAN-SPARE REUSING-REGION
-      REGION-ALLOCATOR {: lasting:^ :}
+   al plan PLAN-SPARE REUSING-ALLOCATOR {: lasting:^ :}
    sets NULL-PTR <> plan PLAN-SPLIT !
    lasting NEW-CTES plan PLAN-CTES ! lasting NEW-TEXTS plan PLAN-TEXTS !
    plan TEXTS plan PLAN-STATEMENT ! plan TEXTS plan PLAN-LEAVES !
@@ -495,7 +494,7 @@ private
    al state NEW-HEADS plan PLAN-HEADS !
    NULL-PTR plan PLAN-OUTER ! s" " plan PLAN-ROW !
    NULL-PTR plan PLAN-REGION !
-   NULL-PTR plan PLAN-UNIONS !
+   NULL-PTR plan PLAN-UNIONS ! NULL-PTR plan PLAN-LEAF-REGION !
    al 0 [type] aggregate VEC:NEW plan PLAN-AGGREGATES !
    al 0 [type] u8 VEC:NEW plan PLAN-KEY-NAME !
    al 0 [type] u8 VEC:NEW plan PLAN-KNOWN-TEXT !

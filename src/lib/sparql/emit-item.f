@@ -267,12 +267,13 @@ STRUCTURE leaf DERIVE addr
       -- ^rel ^VEC:vector<binding> bool )
    {: plan group:n given:^ :}
    plan PLAN-REGION @ {: enclosing:^ :}
-   plan NESTED-REGION {: rg:^ :}
+   plan PLAN-LEAF-REGION @ {: outer:^ :}
+   plan NESTED-REGION {: rg:^ :} plan outer REGION-IN {: lr:^ :}
    plan AL {: al:^ :} plan PLAN-LEAVES @ {: leaves:^ :}
    plan PLAN-MERGES @ VEC:COUNT {: merges:n :}
    rg REGION-ALLOCATOR plan PLAN-AL !
-   rg REGION-ALLOCATOR NEW-FRAMED plan PLAN-LEAVES !
-   rg plan PLAN-REGION !
+   lr REGION-ALLOCATOR NEW-FRAMED plan PLAN-LEAVES !
+   rg plan PLAN-REGION ! lr plan PLAN-LEAF-REGION !
    plan group given CLOSED {: r:^ :}
    r RELATION-EMPTY? {: empty:bool :}
    empty if plan NEW-SQL r RELATION-BINDINGS @
@@ -281,8 +282,9 @@ STRUCTURE leaf DERIVE addr
    plan WORK-AL {: wal:^ :}
    cols wal wal NEW-TRANSIENT COPY-COLUMNS {: kept:^ :}
    al plan PLAN-AL ! leaves plan PLAN-LEAVES ! enclosing plan PLAN-REGION !
+   outer plan PLAN-LEAF-REGION !
    plan PLAN-MERGES @ merges VEC:RESIZE
-   rg END-REGION
+   lr END-REGION rg END-REGION
    kept al leaves COPY-COLUMNS {: copy:^ :}
    work mark ARENA:CUT
    t copy empty ;
@@ -367,8 +369,9 @@ STRUCTURE leaf DERIVE addr
    RELATION-BRANCHES @ {: b:^ :}
    b NULL-PTR = if false else b BRANCHES-KEPT @ NULL-PTR <> then ;
 
-\ Adds the group's relation build makes to the branches unless it is empty;
-\ its parts go via the work arena: AL's region, if any, is lent until own ends.
+\ Adds the group's relation build makes to the branches unless it is empty:
+\ own never ends where r keeps the branches it built, else r's parts go out
+\ via the work arena before it ends.
 : +BUILT ( ^plan ^VEC:vector<relation> n [ -- ^relation ] -- )
    {: plan branches:^ group:n build :}
    plan TREE group SOLE-UNION? if
@@ -377,13 +380,13 @@ STRUCTURE leaf DERIVE addr
    then
    plan AL {: al:^ :} plan PLAN-REGION @ {: enclosing:^ :}
    enclosing NULL-PTR = if plan PLAN-UNIONS @ else enclosing then {: into:^ :}
-   into NULL-PTR = if plan OWN-REGION else into SUB-REGION then {: own:^ :}
+   plan into REGION-IN {: own:^ :}
    own REGION-ALLOCATOR plan PLAN-AL ! own plan PLAN-REGION !
    build execute {: r:^ :}
    al plan PLAN-AL ! enclosing plan PLAN-REGION !
    r RELATION-EMPTY? if own END-REGION exit then
    r KEEPS-BUILT? if
-      into NULL-PTR = if own plan PLAN-UNIONS ! else own into KEEP-REGION then
+      into NULL-PTR = if own plan PLAN-UNIONS ! then
       plan branches r +RELATION exit
    then
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
@@ -937,9 +940,10 @@ STRUCTURE leaf DERIVE addr
 
 \ OPTIONAL { P }: P before the FILTERs it has not applied, which the
 \ LeftJoin holds, and the branches of P's solutions when they are a union's.
-\ P but an UNFRAMED? group compiles in its own region, kept by the enclosing
-\ one if r keeps a union's branches, else ended once the fields go out through
-\ the work arena or, outside any region, straight to the enclosing allocator.
+\ P but an UNFRAMED? group compiles in a region nested in the enclosing one,
+\ if any: never ended where r keeps a union's branches, else ended once the
+\ fields go out through the work arena or, outside any region, straight to
+\ the enclosing allocator.
 : OPTIONAL-ITEM ( ^plan ^VEC:vector<item> n -- )
    {: plan items:^ node:n :}
    plan PLAN-OPTIONAL @ {: outer:n :}
@@ -962,7 +966,7 @@ STRUCTURE leaf DERIVE addr
       al plan PLAN-AL ! enclosing plan PLAN-REGION ! rg END-REGION exit
    then
    r RELATION-BRANCHES @ NULL-PTR <> if
-      al plan PLAN-AL ! enclosing plan PLAN-REGION ! rg enclosing KEEP-REGION
+      al plan PLAN-AL ! enclosing plan PLAN-REGION !
       plan items node KIND-OPTIONAL NEW-ITEM {: it:^ :}
       plan group r filters as-is it OPTIONAL-FIELDS exit
    then

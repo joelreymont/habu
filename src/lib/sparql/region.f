@@ -1,45 +1,34 @@
 \ region.f - a region: storage for records that end together, taken from
 \ blocks of a backing allocator, which go once the region ends on a spare
 \ list later regions take blocks from first. A block is a record followed by
-\ its payload. A region's allocator bumps in the block being filled: a
-\ request of CHUNK-BYTES or more takes a block of its own and leaves the
-\ block being filled as it is; a smaller one that lacks room makes the side
-\ block, or where that lacks room too a new one of at least CHUNK-BYTES, the
-\ block being filled. A block is the first spare whose payload holds the
-\ size asked for, else one the backing allocator makes with that payload or,
-\ above CHUNK-BYTES and once a spare of that class is too small, the least
-\ power of two holding it and its record, so growing requests reuse one
-\ block per class. A resize stays in place when it shrinks, or when the
-\ block is the newest allocation in the block being filled and the new size
-\ fits there; else it allocates and copies. Free does nothing.
-\ A region is FILLING, LENT, HELD or REUSING. NEW-REGION makes a FILLING
-\ one whose record sits at the start of its first block. SUB-REGION lends:
-\ the child's record goes at the top of the block its parent fills, which
-\ the child goes on filling from there without owning it, and the parent
-\ becomes LENT; without room for the record there or in the side block the
-\ child is a NEW-REGION. While LENT a region bumps a request below
-\ CHUNK-BYTES in its side block, a new one where that lacks room, which it
-\ goes on filling each time it is LENT, and no resize grows in place, so
-\ nothing of its own lands above the child's record. A side block asks for
-\ 128 bytes, one that follows another for twice that one's up to
-\ CHUNK-BYTES, or a larger request's size: each level of a nest may hold
-\ one for a few small records. A region has at most one open child, which
-\ ends or is kept before it.
-\ END-REGION zeroes each block's payload, the block being filled's up to
-\ its top, and puts the block on the spare list; a child's end also zeroes
-\ the lent block from its record to its top, or to the block's end once it
-\ fills another, and leaves its parent FILLING at the top it had: nothing
-\ the region held is read again.
-\ KEEP-REGION gives a FILLING child's blocks to a region, which goes on
-\ filling where the child stopped, and makes the child HELD: its records
-\ last as long as that region's, and its allocator passes every request to
-\ that region's. A child kept in no region stays open.
-\ REUSING-REGION makes a REUSING one, its record from the backing
-\ allocator. It takes blocks only from the spare list, and has none being
-\ filled until it takes one; a request neither the block being filled nor a
-\ spare holds goes to the backing allocator. A resize stays in the region,
-\ even of a record the backing allocator holds. It is never lent, kept or
-\ ended: the backing allocator's release gives its blocks back.
+\ its payload.
+\ Regions nest on a stack. NEW-REGION makes the first, whose stack record
+\ and own record sit at the start of its first block; SUB-REGION makes one
+\ on a region's stack that records where the stack stood. The regions of a
+\ stack share its allocator, so bytes end with the newest region open when
+\ taken: while a nested region that ends is open, no vector or texts made in
+\ an outer one takes bytes or grows. A nested region never ended lasts as
+\ long as the one it is in.
+\ The allocator bumps in the block being filled: a request of CHUNK-BYTES
+\ or more takes a block of its own; a smaller one that lacks room makes a
+\ new block of CHUNK-BYTES the block being filled. A block is the least
+\ spare whose payload holds the size asked for and is at most twice it,
+\ else one the backing allocator makes with that payload or, above
+\ CHUNK-BYTES and once a spare of that class is too small, the least power
+\ of two holding it and its record, so growing requests reuse one block
+\ per class. A resize stays in place when it shrinks, or when the record is
+\ the newest in the block being filled and the new size, below CHUNK-BYTES,
+\ fits there; else it allocates and copies, and a record of CHUNK-BYTES or
+\ more puts its block, zeroed, on the spare list. Free does nothing.
+\ END-REGION zeroes what the stack took since the region began, puts the
+\ blocks it added on the spare list and leaves the stack where it stood:
+\ nothing the region held is read again.
+\ REUSING-ALLOCATOR is a stack without regions, its record from the
+\ backing allocator, for records that last as long as that allocator. It
+\ takes blocks only from the spare list and has none being filled until it
+\ takes one; a request neither the block being filled nor a spare holds
+\ goes to the backing allocator. No block it takes goes back to the spare
+\ list: the backing allocator's release gives them back.
 \ STORAGE CLASS. CALLER-OWNED: blocks are the backing allocator's; the
 \ spare list is the caller's cell.
 
@@ -54,26 +43,28 @@ STRUCTURE block DERIVE addr
    FIELD size n  \ payload bytes
 ;STRUCTURE
 
-0 constant FILLING
-1 constant LENT
-2 constant HELD
-3 constant REUSING
-
-STRUCTURE region DERIVE addr
+\ A stack of nested regions, at the start of the first one's first block,
+\ or REUSING-ALLOCATOR's, from the backing allocator.
+STRUCTURE stack DERIVE addr
    FIELD spare ^^block  \ the spare list's cell
-   FIELD blocks ^block  \ newest first, never the lent block
+   FIELD blocks ^block  \ newest first
    FIELD fill ^block  \ the block being filled, or NULL-PTR
    FIELD top n  \ the bytes of fill's payload in use
-   FIELD side ^block  \ the block filled while LENT, or NULL-PTR
-   FIELD side-top n  \ the bytes of side's payload in use
+   FIELD reuses bool  \ a REUSING-ALLOCATOR's
    FIELD backing ^ALLOC:allocator
    FIELD allocator ALLOC:allocator
-   FIELD state n  \ FILLING, LENT, HELD or REUSING
-   FIELD parent ^region  \ NULL-PTR for NEW-REGION's
+;STRUCTURE
+
+\ A region's stack, and where the stack stood before it.
+STRUCTURE region DERIVE addr
+   FIELD stack ^stack
+   FIELD blocks ^block
+   FIELD fill ^block  \ NULL-PTR for the stack's first region
+   FIELD top n
 ;STRUCTURE
 
 CAST: >BLOCK ( ^u8 -- ^block )
-CAST: >REGION ( ^u8 -- ^region )
+CAST: >STACK ( ^u8 -- ^stack )
 
 \ n rounded up to whole cells.
 : CELL-EXTENT ( n -- n ) 1 cells 1- + 1 cells negate and ;
@@ -92,194 +83,184 @@ CAST: >REGION ( ^u8 -- ^region )
    b BLOCK-SIZE @ [type] block width>n + {: whole:n :}
    whole c <= whole c 1 rshift > and ;
 
-\ The first spare block of at least n payload bytes, unlinked, and false,
-\ else NULL-PTR and whether passed is true or a spare is of class c.
-: FIRST-FIT ( ^^block n n bool -- ^block bool )
-   {: cell:^ n:n c:n passed:bool :}
+\ The cell of the list from cell on linking the least spare of at least n
+\ payload bytes, else best.
+: LEAST-FIT ( ^^block n ^^block -- ^^block )
+   {: cell:^ n:n best:^ :}
    cell @ {: b:^ :}
-   b NULL-PTR = if NULL-PTR passed exit then
-   b BLOCK-SIZE @ n >= if b BLOCK-NEXT @ cell ! b false exit then
-   b BLOCK-NEXT n c passed b c OF-CLASS? or RECURSE ;
+   b NULL-PTR = if best exit then
+   b BLOCK-SIZE @ {: size:n :}
+   size n = if cell exit then
+   best NULL-PTR = if size n > else size n > size best @ BLOCK-SIZE @ < and then
+   if cell else best then {: next:^ :}
+   b BLOCK-NEXT n next RECURSE ;
+
+\ The least spare block of at least n and at most twice n payload bytes,
+\ unlinked, else NULL-PTR.
+: TAKE-FIT ( ^^block n -- ^block )
+   {: cell:^ n:n :}
+   cell n NULL-PTR LEAST-FIT {: at:^ :}
+   at NULL-PTR = if NULL-PTR exit then
+   at @ {: b:^ :}
+   b BLOCK-SIZE @ n 2 * > if NULL-PTR exit then
+   b BLOCK-NEXT @ at ! b ;
+
+\ Whether a spare from b on is of class c.
+: CLASS-SPARE? ( ^block n -- bool )
+   {: b:^ c:n :}
+   b NULL-PTR = if false exit then
+   b c OF-CLASS? if true exit then
+   b BLOCK-NEXT @ c RECURSE ;
 
 \ A block of at least n payload bytes, zeroed.
 : TAKE-BLOCK ( ^ALLOC:allocator ^^block n -- ^block )
    {: al:^ cell:^ n:n :}
    [type] block width>n {: record:n :}
-   n CHUNK-BYTES > if n record + POWER-OF-TWO else 0 then {: c:n :}
-   cell n c false FIRST-FIT {: b:^ outgrown:bool :}
+   cell n TAKE-FIT {: b:^ :}
    b NULL-PTR <> if b exit then
-   outgrown if c else n record + then {: whole:n :}
+   n record + POWER-OF-TWO {: c:n :}
+   n CHUNK-BYTES > if cell @ c CLASS-SPARE? else false then
+   if c else n record + then {: whole:n :}
    al whole ALLOC:BYTES drop >BLOCK {: nb:^ :}
    whole record - nb BLOCK-SIZE ! nb ;
 
-\ A block of at least n payload bytes, the region's newest.
-: NEW-BLOCK ( ^region n -- ^block )
-   {: rg:^ n:n :}
-   rg REGION-BACKING @ rg REGION-SPARE @ n TAKE-BLOCK {: b:^ :}
-   rg REGION-BLOCKS @ b BLOCK-NEXT ! b rg REGION-BLOCKS ! b ;
+\ A block of at least n payload bytes, the stack's newest.
+: NEW-BLOCK ( ^stack n -- ^block )
+   {: sk:^ n:n :}
+   sk STACK-BACKING @ sk STACK-SPARE @ n TAKE-BLOCK {: b:^ :}
+   sk STACK-BLOCKS @ b BLOCK-NEXT ! b sk STACK-BLOCKS ! b ;
+
+\ Makes b the block being filled.
+: FILL-BLOCK ( ^stack ^block -- )
+   {: sk:^ b:^ :} b sk STACK-FILL ! 0 sk STACK-TOP ! ;
 
 \ The byte after the last in use in the block being filled.
-: TOP-END ( ^region -- ^u8 )
-   {: rg:^ :} rg REGION-FILL @ PAYLOAD rg REGION-TOP @ + ;
+: TOP-END ( ^stack -- ^u8 )
+   {: sk:^ :} sk STACK-FILL @ PAYLOAD sk STACK-TOP @ + ;
 
 \ n bytes, a cell multiple, at the top of the block being filled.
-: BUMP-FILL ( ^region n -- ^u8 )
-   {: rg:^ bytes:n :}
-   rg TOP-END bytes rg REGION-TOP +! ;
+: BUMP-FILL ( ^stack n -- ^u8 )
+   {: sk:^ bytes:n :}
+   sk TOP-END bytes sk STACK-TOP +! ;
 
 \ The payload bytes free in the block being filled.
-: ROOM ( ^region -- n )
-   {: rg:^ :} rg REGION-FILL @ {: b:^ :}
-   b NULL-PTR = if 0 exit then b BLOCK-SIZE @ rg REGION-TOP @ - ;
+: ROOM ( ^stack -- n )
+   {: sk:^ :} sk STACK-FILL @ {: b:^ :}
+   b NULL-PTR = if 0 exit then b BLOCK-SIZE @ sk STACK-TOP @ - ;
 
-\ The payload bytes free in the side block.
-: SIDE-ROOM ( ^region -- n )
-   {: rg:^ :} rg REGION-SIDE @ {: s:^ :}
-   s NULL-PTR = if 0 exit then s BLOCK-SIZE @ rg REGION-SIDE-TOP @ - ;
-
-\ Whether the block being filled has room for n bytes, the side block, where
-\ it alone has, becoming that block; for a FILLING region.
-: FILL-HOLDS? ( ^region n -- bool )
-   {: rg:^ bytes:n :}
-   rg ROOM bytes >= if true exit then
-   rg SIDE-ROOM bytes < if false exit then
-   rg REGION-SIDE @ rg REGION-FILL ! rg REGION-SIDE-TOP @ rg REGION-TOP !
-   NULL-PTR rg REGION-SIDE ! true ;
-
-\ The payload bytes the next side block asks for at least.
-: SIDE-LEAST ( ^region -- n )
-   REGION-SIDE @ {: s:^ :}
-   s NULL-PTR = if 128 exit then s BLOCK-SIZE @ 2 * CHUNK-BYTES min ;
-
-\ n bytes, a cell multiple, at the top of the side block, made anew where
-\ it lacks room.
-: BUMP-SIDE ( ^region n -- ^u8 )
-   {: rg:^ bytes:n :}
-   rg SIDE-ROOM bytes < if
-      rg bytes rg SIDE-LEAST max NEW-BLOCK rg REGION-SIDE !
-      0 rg REGION-SIDE-TOP !
+\ n bytes, of which bytes is the cell extent, from the block being filled,
+\ a spare or the backing allocator.
+: REUSE-ALLOC ( ^stack n n -- ^u8 )
+   {: sk:^ n:n bytes:n :}
+   n CHUNK-BYTES < sk ROOM bytes >= and if sk bytes BUMP-FILL exit then
+   n CHUNK-BYTES >= if
+      sk STACK-SPARE @ bytes TAKE-FIT {: b:^ :}
+      b NULL-PTR = if sk STACK-BACKING @ n ALLOC:BYTES drop exit then
+      b PAYLOAD exit
    then
-   rg REGION-SIDE @ PAYLOAD rg REGION-SIDE-TOP @ +
-   bytes rg REGION-SIDE-TOP +! ;
+   sk STACK-SPARE @ CHUNK-BYTES TAKE-FIT {: b:^ :}
+   b NULL-PTR = if sk STACK-BACKING @ n ALLOC:BYTES drop exit then
+   sk b FILL-BLOCK sk bytes BUMP-FILL ;
 
-\ A REUSING region's n bytes, of which bytes is the cell extent.
-: REUSE-ALLOC ( ^region n n -- ^u8 )
-   {: rg:^ n:n bytes:n :}
-   n CHUNK-BYTES < rg ROOM bytes >= and if rg bytes BUMP-FILL exit then
-   rg REGION-SPARE @ bytes 0 false FIRST-FIT drop {: b:^ :}
-   b NULL-PTR = if rg REGION-BACKING @ n ALLOC:BYTES drop exit then
-   n CHUNK-BYTES >= if b PAYLOAD exit then
-   b rg REGION-FILL ! 0 rg REGION-TOP ! rg bytes BUMP-FILL ;
-
-: REGION-ALLOC ( ^u8 n -- ^u8 )
+: STACK-ALLOC ( ^u8 n -- ^u8 )
    {: st:^ n:n :}
-   st >REGION {: rg:^ :}
-   rg REGION-STATE @ HELD = if rg REGION-BACKING @ n ALLOC:BYTES drop exit then
-   n CELL-EXTENT {: bytes:n :}
-   rg REGION-STATE @ REUSING = if rg n bytes REUSE-ALLOC exit then
-   n CHUNK-BYTES >= if rg bytes NEW-BLOCK PAYLOAD exit then
-   rg REGION-STATE @ LENT = if rg bytes BUMP-SIDE exit then
-   rg bytes FILL-HOLDS? 0= if
-      rg CHUNK-BYTES NEW-BLOCK rg REGION-FILL ! 0 rg REGION-TOP !
-   then rg bytes BUMP-FILL ;
+   st >STACK {: sk:^ :} n CELL-EXTENT {: bytes:n :}
+   sk STACK-REUSES @ if sk n bytes REUSE-ALLOC exit then
+   n CHUNK-BYTES >= if sk bytes NEW-BLOCK PAYLOAD exit then
+   sk ROOM bytes < if sk sk CHUNK-BYTES NEW-BLOCK FILL-BLOCK then
+   sk bytes BUMP-FILL ;
 
 \ Whether the record at p, old bytes, is the newest in the block being
-\ filled, with room for new bytes from p, cell multiples.
-: GROWS-IN-PLACE? ( ^region ^u8 n n -- bool )
-   {: rg:^ p:^ old:n new:n :}
-   rg REGION-FILL @ {: b:^ :}
-   rg REGION-STATE @ LENT = b NULL-PTR = or if false exit then
-   p old + rg TOP-END =
-   p b PAYLOAD - new + b BLOCK-SIZE @ <= and ;
+\ filled with room for new bytes, cell multiples, new below CHUNK-BYTES.
+: GROWS-IN-PLACE? ( ^stack ^u8 n n -- bool )
+   {: sk:^ p:^ old:n new:n :}
+   sk STACK-FILL @ {: b:^ :}
+   b NULL-PTR = if false exit then
+   p old + sk TOP-END =
+   p b PAYLOAD - new + b BLOCK-SIZE @ <= and new CHUNK-BYTES < and ;
 
-: REGION-RESIZE ( ^u8 ^u8 n n -- ^u8 )
+\ The cell of the list from cell on linking b.
+: LINK-OF ( ^^block ^block -- ^^block )
+   {: cell:^ b:^ :}
+   cell @ b = if cell exit then cell @ BLOCK-NEXT b RECURSE ;
+
+\ Puts the stack's block of the one record at p on the spare list, zeroed.
+: DROP-BLOCK ( ^stack ^u8 -- )
+   {: sk:^ p:^ :}
+   p [type] block width>n - >BLOCK {: b:^ :}
+   sk STACK-BLOCKS b LINK-OF {: at:^ :}
+   b BLOCK-NEXT @ at ! p b BLOCK-SIZE @ ZERO-BYTES
+   sk STACK-SPARE @ {: cell:^ :}
+   cell @ b BLOCK-NEXT ! b cell ! ;
+
+: STACK-RESIZE ( ^u8 ^u8 n n -- ^u8 )
    {: st:^ p:^ old:n new:n :}
-   st >REGION {: rg:^ :}
-   rg REGION-STATE @ HELD = if
-      rg REGION-BACKING @ p old new ALLOC:RESIZE drop exit
-   then
+   st >STACK {: sk:^ :}
    old CELL-EXTENT {: oe:n :} new CELL-EXTENT {: ne:n :}
    new old < if p new + old new - ZERO-BYTES then
-   rg p oe ne GROWS-IN-PLACE? if
-      p rg REGION-FILL @ PAYLOAD - ne + rg REGION-TOP ! p exit
+   sk p oe ne GROWS-IN-PLACE? if
+      p sk STACK-FILL @ PAYLOAD - ne + sk STACK-TOP ! p exit
    then
    new old < if p exit then
-   st new REGION-ALLOC {: q:^ :} p q old BYTE-COPY q ;
+   st new STACK-ALLOC {: q:^ :} p q old BYTE-COPY
+   old CHUNK-BYTES >= sk STACK-REUSES @ 0= and if sk p DROP-BLOCK then q ;
 
-: REGION-FREE ( ^u8 ^u8 -- ) drop drop ;
+: STACK-FREE ( ^u8 ^u8 -- ) drop drop ;
 
-\ Zeroes the blocks from b on, fill up to top and any other whole, and
-\ puts each on the spare list in cell.
-: SPARE-BLOCKS ( ^^block ^block ^block n -- )
-   {: cell:^ b:^ fill:^ top:n :}
-   b NULL-PTR = if exit then
+\ Zeroes each block from b on before last, fill up to top and any other
+\ whole, and puts it on the spare list in cell.
+: SPARE-BLOCKS ( ^^block ^block ^block ^block n -- )
+   {: cell:^ b:^ last:^ fill:^ top:n :}
+   b last = if exit then
    b BLOCK-NEXT @ {: next:^ :}
    b fill = if top else b BLOCK-SIZE @ then {: used:n :}
    b PAYLOAD used ZERO-BYTES
    cell @ b BLOCK-NEXT ! b cell !
-   cell next fill top RECURSE ;
+   cell next last fill top RECURSE ;
 
-: INIT-REGION ( ^region ^ALLOC:allocator ^^block ^block n -- )
-   {: rg:^ al:^ cell:^ fill:^ top:n :}
-   cell rg REGION-SPARE ! al rg REGION-BACKING !
-   NULL-PTR rg REGION-BLOCKS ! fill rg REGION-FILL ! top rg REGION-TOP !
-   NULL-PTR rg REGION-SIDE ! 0 rg REGION-SIDE-TOP !
-   FILLING rg REGION-STATE ! NULL-PTR rg REGION-PARENT !
-   rg BYTE-VIEW [: REGION-ALLOC ;] [: REGION-RESIZE ;] [: REGION-FREE ;]
-   rg REGION-ALLOCATOR ALLOC:INIT ;
+\ Fills the zeroed stack sk, which has no block.
+: INIT-STACK ( ^stack ^ALLOC:allocator ^^block -- )
+   {: sk:^ al:^ cell:^ :}
+   cell sk STACK-SPARE ! al sk STACK-BACKING !
+   sk BYTE-VIEW [: STACK-ALLOC ;] [: STACK-RESIZE ;] [: STACK-FREE ;]
+   sk STACK-ALLOCATOR ALLOC:INIT ;
 
-: REGION-EXTENT ( -- n ) [type] region width>n CELL-EXTENT ;
+: REUSING-ALLOCATOR ( ^ALLOC:allocator ^^block -- ^ALLOC:allocator )
+   {: al:^ cell:^ :}
+   al [type] stack ALLOC:NEW {: sk:^ :}
+   sk al cell INIT-STACK true sk STACK-REUSES ! sk STACK-ALLOCATOR ;
+
+: REGION-ALLOCATOR ( ^region -- ^ALLOC:allocator )
+   REGION-STACK @ STACK-ALLOCATOR ;
 
 : NEW-REGION ( ^ALLOC:allocator ^^block -- ^region )
    {: al:^ cell:^ :}
    al cell CHUNK-BYTES TAKE-BLOCK {: b:^ :}
-   b PAYLOAD >REGION {: rg:^ :}
-   rg al cell b REGION-EXTENT INIT-REGION
-   NULL-PTR b BLOCK-NEXT ! b rg REGION-BLOCKS ! rg ;
-
-: REUSING-REGION ( ^ALLOC:allocator ^^block -- ^region )
-   {: al:^ cell:^ :}
-   al [type] region ALLOC:NEW {: rg:^ :}
-   rg al cell NULL-PTR 0 INIT-REGION REUSING rg REGION-STATE ! rg ;
+   b PAYLOAD >STACK {: sk:^ :}
+   sk al cell INIT-STACK NULL-PTR b BLOCK-NEXT !
+   b sk STACK-BLOCKS ! b sk STACK-FILL !
+   [type] stack width>n CELL-EXTENT sk STACK-TOP !
+   sk STACK-ALLOCATOR [type] region ALLOC:NEW {: rg:^ :}
+   sk rg REGION-STACK ! rg ;
 
 : SUB-REGION ( ^region -- ^region )
-   {: rg:^ :}
-   rg REGION-EXTENT FILL-HOLDS? 0= if
-      rg REGION-BACKING @ rg REGION-SPARE @ NEW-REGION exit
-   then
-   rg REGION-FILL @ {: b:^ :} rg REGION-TOP @ {: top:n :}
-   rg TOP-END >REGION {: sub:^ :}
-   sub rg REGION-BACKING @ rg REGION-SPARE @ b top REGION-EXTENT +
-   INIT-REGION
-   rg sub REGION-PARENT ! LENT rg REGION-STATE ! sub ;
+   REGION-STACK @ {: sk:^ :}
+   sk STACK-BLOCKS @ {: blocks:^ :}
+   sk STACK-FILL @ {: fill:^ :} sk STACK-TOP @ {: top:n :}
+   sk STACK-ALLOCATOR [type] region ALLOC:NEW {: rg:^ :}
+   sk rg REGION-STACK ! blocks rg REGION-BLOCKS !
+   fill rg REGION-FILL ! top rg REGION-TOP ! rg ;
 
-\ Every field is read before the block holding the record is zeroed.
+\ Every field is read before the block holding it is zeroed.
 : END-REGION ( ^region -- )
    {: rg:^ :}
-   rg REGION-PARENT @ {: parent:^ :}
+   rg REGION-STACK @ {: sk:^ :} rg REGION-BLOCKS @ {: blocks:^ :}
    rg REGION-FILL @ {: fill:^ :} rg REGION-TOP @ {: top:n :}
-   rg REGION-SPARE @ rg REGION-BLOCKS @ fill top SPARE-BLOCKS
-   parent NULL-PTR = if exit then
-   parent REGION-FILL @ {: lent:^ :} parent REGION-TOP @ {: start:n :}
-   lent fill = if top else lent BLOCK-SIZE @ then {: upto:n :}
-   lent PAYLOAD start + upto start - ZERO-BYTES
-   FILLING parent REGION-STATE ! ;
-
-\ The last of the blocks from b on.
-: LAST-BLOCK ( ^block -- ^block )
-   {: b:^ :}
-   b BLOCK-NEXT @ NULL-PTR = if b exit then b BLOCK-NEXT @ RECURSE ;
-
-: KEEP-REGION ( ^region ^region -- )
-   {: rg:^ into:^ :}
-   into NULL-PTR = if exit then
-   rg REGION-BLOCKS @ {: bs:^ :}
-   bs NULL-PTR <> if
-      into REGION-BLOCKS @ bs LAST-BLOCK BLOCK-NEXT !
-      bs into REGION-BLOCKS !
-   then
-   rg REGION-FILL @ into REGION-FILL ! rg REGION-TOP @ into REGION-TOP !
-   FILLING into REGION-STATE !
-   HELD rg REGION-STATE ! into REGION-ALLOCATOR rg REGION-BACKING ! ;
+   sk STACK-FILL @ {: last:^ :} sk STACK-TOP @ {: end:n :}
+   sk STACK-SPARE @ sk STACK-BLOCKS @ blocks last end SPARE-BLOCKS
+   fill NULL-PTR = if exit then
+   last fill = if end else fill BLOCK-SIZE @ then {: upto:n :}
+   fill PAYLOAD top + upto top - ZERO-BYTES
+   blocks sk STACK-BLOCKS ! fill sk STACK-FILL ! top sk STACK-TOP ! ;
 
 ;package

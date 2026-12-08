@@ -591,6 +591,9 @@ STRUCTURE plan DERIVE addr
    FIELD row str
    \ The innermost frame's, EXISTS's or union branch's, NULL-PTR outside all.
    FIELD region ^region
+   \ The leaves' region, NULL-PTR outside every nested group: the leaves grow
+   \ while regions nested in the frame's are open, so they nest apart.
+   FIELD leaf-region ^region
    \ The branches unions outside any region keep, NULL-PTR until the first.
    FIELD unions ^region
    FIELD ctes ^ctes  \ the statement's
@@ -614,12 +617,13 @@ STRUCTURE plan DERIVE addr
    \ The texts of a column's rels and a new relation's FROM: the statement's,
    \ the innermost frame's framed, or while a walk relabels, scratch texts.
    FIELD leaves ^texts
-   \ The plan's allocator: the syntax's arena's; the statement's region's
+   \ The plan's allocator: the syntax's arena's; the statement's lasting one
    \ under IN-STATEMENT; or while a union's branches, a nested group, an
    \ EXISTS or a walk are built in a region, that region's.
    FIELD al ^ALLOC:allocator
    FIELD statement ^texts  \ the lasting texts
-   \ The blocks of ended regions, which every region takes first.
+   \ The blocks ended regions and outgrown records give back, which every
+   \ region and the statement's lasting allocator take first.
    FIELD spare ^block
    FIELD writer ^JSON:writer
    \ While a run is put in connected order, the variables each solution has.
@@ -682,11 +686,12 @@ defer GROUP-SQL ( ^plan n ^VEC:vector<item> -- ^relation ^VEC:vector<n> )
    {: plan :}
    plan TREE SYNTAX-ARENA @ ARENA:ALLOCATOR plan PLAN-SPARE NEW-REGION ;
 
-\ A region nested in the plan's region, or of its own outside one.
-: NESTED-REGION ( ^plan -- ^region )
-   {: plan :}
-   plan PLAN-REGION @ {: enclosing:^ :}
-   enclosing NULL-PTR = if plan OWN-REGION else enclosing SUB-REGION then ;
+\ A region nested in into, or of its own where into is NULL-PTR.
+: REGION-IN ( ^plan ^region -- ^region )
+   {: plan into:^ :}
+   into NULL-PTR = if plan OWN-REGION else into SUB-REGION then ;
+
+: NESTED-REGION ( ^plan -- ^region ) dup PLAN-REGION @ REGION-IN ;
 
 \ The shape of FORM-OF the expression, the work arena cut back after.
 : FORM-SHAPE-OF ( ^plan n -- n )

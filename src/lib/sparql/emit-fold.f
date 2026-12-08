@@ -228,7 +228,7 @@ private
    plan r it ITEM-COLUMNS @ true NAME-MET
    r s"  LEFT JOIN " +JOIN
    \ on is read only until the ON is written: outside any region it goes in
-   \ one of its own; a sub-region would cost the enclosing region a block.
+   \ one of its own, inside one in AL, as r's bindings grow while on is live.
    plan PLAN-REGION @ NULL-PTR = if plan OWN-REGION else NULL-PTR then
    {: rg:^ :}
    plan rg NULL-PTR = if plan AL else rg REGION-ALLOCATOR then CLAUSE-IN
