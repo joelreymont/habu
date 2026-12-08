@@ -13,6 +13,9 @@
 \ with only FILTERs between them, shares one lateral; a value that reads
 \ one of them, or a copy of one, opens the next.
 \
+\ One whose value is a variable, or an IF settled to one, is a copy of that
+\ variable's binding as it stands there, however long its SQL.
+\
 \ PostgreSQL may run a lateral below a join, a semi or anti join or a
 \ condition before it, so its building calls would count rows these drop.
 \ A building value's lateral therefore joins a stand, r's solutions so far
@@ -245,6 +248,21 @@ STRUCTURE extension DERIVE addr
    plan TREE e CONSTANT? if plan e TERM-TEXT else s" " then {: term:str :}
    b -1 GENERIC plan r e EXPRESSION-SQL term SET-BINDING b ;
 
+\ A copy, in the work arena, of the binding e reads where it is a variable
+\ or an IF settled to one, over r's bindings; else NULL-PTR.
+: VARIABLE-OVER ( ^plan ^relation n -- ^binding )
+   {: plan r:^ e:n :} plan TREE {: state :}
+   state e VARIABLE? 0= if
+      state e NODE-K N-CALL <> if NULL-PTR exit then
+      state e OP-IF OP? 0= if NULL-PTR exit then
+   then
+   plan PLAN-SCOPE @ {: outer:^ :}
+   plan WORK-AL plan r RELATION-BINDINGS @ SEEN plan PLAN-SCOPE !
+   plan e plan e FORM-OF RESOLVED nip nip {: o:^ :}
+   outer plan PLAN-SCOPE !
+   o NULL-PTR = if o exit then
+   plan WORK-AL [type] binding ALLOC:NEW {: b:^ :} o @ b ! b ;
+
 : BIND-SPREAD ( ^VEC:vector<binding> n n ^spread ^rel -- )
    {: list:^ var:n shape:n sp:^ x:^ :}
    list var shape x s" " BIND sp list LAST BINDING-SPREAD ! ;
@@ -367,6 +385,20 @@ STRUCTURE extension DERIVE addr
    0 b BINDING-SQL @ REL-COPIES!  0 b BINDING-SPREAD @ SET-PART-COPIES
    plan ext var +INSIDE ;
 
+\ Binds var in r as a copy of the variable e is or settles to; whether e is one.
+: +VARIABLE ( ^plan ^relation ^extension n n -- bool )
+   {: plan r:^ ext:^ var:n e:n :}
+   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
+   plan r e VARIABLE-OVER {: o:^ :}
+   o NULL-PTR = if work mark ARENA:CUT false exit then
+   r RELATION-BINDINGS @ {: cols:^ :}
+   o cols COPY-BINDING  cols LAST {: b:^ :}  var b BINDING-VAR !
+   ext EXTENSION-INSIDE @ o BINDING-VAR @ INDEXED? if
+      plan ext var +INSIDE
+   then
+   work mark ARENA:CUT
+   plan b r RELATION-WHERE @ +OUTER true ;
+
 \ Binds ?x of `(e AS ?x)` or BIND(e AS ?x), item it, in r if read after it; one
 \ lateral's columns cannot read each other, so e reading the open one closes it.
 : +ALIAS ( ^plan ^item ^relation n ^VEC:vector<n> ^extension -- )
@@ -381,8 +413,11 @@ STRUCTURE extension DERIVE addr
    volatile if false state value [: EXISTS-LEAF ;] WALK else false then
    {: asks:bool :}
    plan PLAN-ROW @ {: enclosing:str :}
-   builds asks or plan ext EXTENSION-VOLATILE @ value READS-OF? or
-   volatile if plan r filters ext EARLY-READS-VOLATILE? or then if
+   plan ext EXTENSION-VOLATILE @ value READS-OF? if
+      plan r ext grouped CLOSE-VOLATILE
+   then
+   plan r ext var value +VARIABLE if exit then
+   builds asks or volatile if plan r filters ext EARLY-READS-VOLATILE? or then if
       plan r ext grouped CLOSE-VOLATILE
    then
    volatile builds or if

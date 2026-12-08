@@ -65,6 +65,8 @@
 \ entry's value under its guard: a statement of its triples holds as many
 \ within the bound on reads as one of a single column's, and more than one
 \ of two sources of the entries.
+\ A FILTER on a BIND's copy of a guarded or a keyed value compiles to the text
+\ it does on the value.
 \ Where a fact source states `carries` on its subject and object, or beside
 \ its object's `cols`, a type triple with a constant object on either reads
 \ no type source: the fact row matches the type's keys; one with a variable
@@ -4547,7 +4549,7 @@ HEAVY-SLICE-READ
    s" IF whose test the holds settle is its branch" T-LABEL
    s" SELECT ?z WHERE { ?s <urn:w> ?x BIND(IF(ISNUMERIC(?x), ?s, ?x) AS ?z) }"
    TYPED-STORE al PAIR-SQL {: static:str :}
-   static s" (t1.s) AS v2" STR:COUNT-SUB 1 T=
+   static s" t1.s AS v2" STR:COUNT-SUB 1 T=
    static s" CASE" STR:COUNT-SUB 0 T=
    s" a term equal to an IRI compares JSONB" T-LABEL
    s" SELECT ?s WHERE { ?s <urn:w> ?x FILTER(IRI(CONCAT('urn:', STR(?x))) = <urn:5>) }"
@@ -5989,6 +5991,22 @@ HEAVY-SLICE-READ
    s" SELECT * WHERE { ?f <urn:pred> <urn:cites> OPTIONAL { ?f <urn:obj> ?o } FILTER(?o = <urn:a>) }"
    arena GUARD-ROW-SQL s" (t1.valued AND t1.o_ref = t.id(" STR:CONTAINS? TTRUE ;
 
+: TEST-COPIED ( ^ARENA:arena -- ) {: arena:^ :}
+   s" a copy of a guarded value compares as the value" T-LABEL
+   s" SELECT ?f WHERE { ?f <urn:pred> <urn:cites> OPTIONAL { ?f <urn:obj> ?o } BIND(?o AS ?y) FILTER(?y = <urn:a>) }"
+   arena GUARD-ROW-SQL {: guarded:str :}
+   guarded s" (t1.valued AND t1.o_ref = t.id(" STR:CONTAINS? TTRUE
+   guarded
+   s" SELECT ?f WHERE { ?f <urn:pred> <urn:cites> OPTIONAL { ?f <urn:obj> ?o } BIND(?o AS ?y) FILTER(?o = <urn:a>) }"
+   arena GUARD-ROW-SQL T$=
+   s" a copy of a keyed value matches by its key" T-LABEL
+   s" SELECT ?f WHERE { ?f <urn:pred> ?o BIND(?o AS ?y) FILTER(?y IN (<urn:cites>, <urn:names>)) }"
+   arena GUARD-ROW-SQL {: keyed:str :}
+   keyed s" t1.p = ANY(E'{7,8}'::bigint[])" STR:CONTAINS? TTRUE
+   keyed
+   s" SELECT ?f WHERE { ?f <urn:pred> ?o BIND(?o AS ?y) FILTER(?o IN (<urn:cites>, <urn:names>)) }"
+   arena GUARD-ROW-SQL T$= ;
+
 \ urn:p's object in t.f's rows where c, scope d: a `cols` of a, a part
 \ holding urn:a and urn:b, under ga, and m under g keyed on mk in set M;
 \ and t.h's o keyed on ok in M.
@@ -6345,7 +6363,7 @@ HEAVY-SLICE-READ
    [: TEST-OPTIONAL-BIND ;] ARENA:WITH
    [: TEST-PRESENT ;] ARENA:WITH [: TEST-UNREAD-BIND ;] ARENA:WITH
    [: TEST-GUARDED ;] ARENA:WITH [: TEST-GUARD-KEYED ;] ARENA:WITH
-   [: TEST-GUARD-BARE ;] ARENA:WITH
+   [: TEST-GUARD-BARE ;] ARENA:WITH [: TEST-COPIED ;] ARENA:WITH
    [: TEST-GUARD-IN ;] ARENA:WITH [: TEST-SPREAD-IN ;] ARENA:WITH
    [: TEST-TYPE-CARRIES ;] ARENA:WITH [: TEST-GRAPH-CARRIES ;] ARENA:WITH
    [: TEST-TYPE-IMPLIES ;] ARENA:WITH

@@ -2424,6 +2424,17 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" SELECT ?s ?x ?o WHERE { ?s t:22 ?x . { ?s t:20 ?o BIND(?x AS ?x) } }"
    s" {'head':{'vars':['s','x','o']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:4'},'x':{'type':'uri','value':'urn:test:4'},'o':{'type':'uri','value':'urn:test:2'}}]}}"
    EXPECT
+   \ A copied variable read in an OPTIONAL, out of a sub-select and in an
+   \ EXISTS: 3 and 5 have 1, which is next to 2, and 4 has 2, next to none.
+   s" SELECT ?s ?y ?z WHERE { ?s t:20 ?o BIND(?o AS ?y) OPTIONAL { ?y t:21 ?z } }"
+   s" {'head':{'vars':['s','y','z']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:3'},'y':{'type':'uri','value':'urn:test:1'},'z':{'type':'uri','value':'urn:test:2'}},{'s':{'type':'uri','value':'urn:test:4'},'y':{'type':'uri','value':'urn:test:2'}},{'s':{'type':'uri','value':'urn:test:5'},'y':{'type':'uri','value':'urn:test:1'},'z':{'type':'uri','value':'urn:test:2'}}]}}"
+   EXPECT
+   s" SELECT ?s ?z WHERE { { SELECT ?s (?o AS ?y) WHERE { ?s t:20 ?o } ORDER BY ?s LIMIT 9 } ?y t:21 ?z FILTER(?y = t:1) }"
+   s" {'head':{'vars':['s','z']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:3'},'z':{'type':'uri','value':'urn:test:2'}},{'s':{'type':'uri','value':'urn:test:5'},'z':{'type':'uri','value':'urn:test:2'}}]}}"
+   EXPECT
+   s" SELECT ?s WHERE { ?s t:20 ?o BIND(?o AS ?y) FILTER EXISTS { ?y t:21 ?z } }"
+   s" {'head':{'vars':['s']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:3'}},{'s':{'type':'uri','value':'urn:test:5'}}]}}"
+   EXPECT
    s" SELECT ?s WHERE { ?s ?p ?w BIND(1 AS ?w) }"
    s\" 1:38: expected a variable not already in scope, found `?w`; use a new variable instead of ?w\n"
    REJECTS ;
