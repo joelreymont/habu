@@ -794,7 +794,7 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
    WASM-HARNESS:OUT$ S\" 7\n" T$= ;
 
 : FATAL-CASE ( -- )
-   S\" : FATAL ( -- ) s\" fatal\" 77 die ; : MAIN ( -- ) ['] FATAL catch . ;"
+   S\" : FATAL ( -- ) s\" fatal\" 77 die ; : TRY ( [ -- ] -- ) catch . ; : MAIN ( -- ) ['] FATAL TRY ;"
    s" fatal.f" SOURCE!
    s" die prints its message and traps through catch, with no continuation" T-LABEL
    s" fatal.wasm" BUILD 0 T=

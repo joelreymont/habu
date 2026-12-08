@@ -14,15 +14,20 @@ HB-TARGET-LINUX? HB-TARGET-MACOS? or [if]
 ' PROCESS:REAPER-ENTRY REAPER !
 [then]
 
-: ENTRY ( -- )
-   REAPER @ XT>N 0<> if REAPER @ execute then
-   OS-LIMIT:RAISE-OPEN-FILES
-   ['] MAIN catch {: rc:n :}
+\ MAIN arrives as an input: this entry serves every program, so it knows
+\ nothing of whether MAIN returns.
+: RUN ( [ -- ] -- )
+   catch {: rc:n :}
    rc 0= if exit then
    REJECTION:RELEASE
    rc 0 >  rc 256 <  and if rc throw then
    rc ERROR:UNCAUGHT
    rc ERROR:STATUS throw ;
+
+: ENTRY ( -- )
+   REAPER @ XT>N 0<> if REAPER @ execute then
+   OS-LIMIT:RAISE-OPEN-FILES
+   ['] MAIN RUN ;
 
 ' ENTRY APP-ENTRY:XT-CELL!
 ;package

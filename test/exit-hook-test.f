@@ -448,6 +448,20 @@ variable STAGED-FILES
    TREE$ STAGED-BUF STAGED-CAP FS:READ-ALL {: u:n :}
    STAGED-BUF u >str s" previous" T$= ;
 
+\ The entry every program gets runs MAIN as an input, so a MAIN that never
+\ returns builds, and its target exits with MAIN's code.
+: CASE-BUILD-DIE ( -- )
+   s" build-die.f" s" build-die-out" CASE-PATHS
+   0 TEXT-U !
+   S\" : MAIN ( -- ) s\q x\q 3 die ;\n" TEXT+
+   RUN-BUILD {: outu:n erru:n rc:n :}
+   s" a program whose MAIN dies builds" T-LABEL
+   outu erru rc 0 EXPECT-RC
+   rc 0<> if exit then
+   RUN-TARGET {: pu:n pe:n prc:n :}
+   s" a program whose MAIN dies exits with its code" T-LABEL
+   pu pe prc 3 EXPECT-RC ;
+
 \ The source's top level dies; its newer exit action dies too, and the older one still
 \ runs, before hb-build's line.
 : CASE-BUILD-EXIT ( -- )
@@ -757,6 +771,7 @@ variable AWAY-KERNELS
    CASE-TASK-WAIT
    CASE-FORK-OWNER
    CASE-BUILD
+   CASE-BUILD-DIE
    CASE-BUILD-EXIT
    CASE-BUILD-TASK
    CASE-BUILT
