@@ -832,6 +832,8 @@ $2CF8 constant SHA256-CELL
 \ The probe's answers in SHA256-CELL.
 1 constant SHA256-YES
 2 constant SHA256-NO
+\ PAGE-BYTES-CELL: the process's page bytes, 0 until asked; the main DATA's.
+$2D00 constant PAGE-BYTES-CELL
 \ DATA-FLOOR-CELL: the lowest DATA offset a rewind of DATA may return DP to, 0
 \ for none. Storage published inside whatever is running (a literal segment, a
 \ grown callback or task table) raises the floor to its end, so it and every

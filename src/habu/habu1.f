@@ -3650,13 +3650,15 @@ package ENGINE-EMIT
    done LBL, ;
 
 \ macOS maps 16 KiB pages; Linux arm64 4, 16 or 64 KiB as AT_PAGESZ (6) says,
-\ the largest without it, so a count of pages never falls short.
+\ asked once as each ask walks envp, else 64 KiB: a page count never falls short.
 : BPAGEBYTES ( -- )
    HB-TARGET-LINUX? IF
-      LBL LBL {: none:label done:label :}
-      none 6 AUX-VALUE,  done B,
+      LBL LBL LBL {: none:label told:label known:label :}
+      12 DATA-VA LIT64,  14 12 PAGE-BYTES-CELL LDR,  14 known CBNZ,
+      none 6 AUX-VALUE,  told B,
       none LBL,  14 STACK-ABI:PAGE-BYTES LIT64,
-      done LBL,
+      told LBL,  12 DATA-VA LIT64,  14 12 PAGE-BYTES-CELL STR,
+      known LBL,
    ELSE
       14 16384 LIT64,
    THEN
