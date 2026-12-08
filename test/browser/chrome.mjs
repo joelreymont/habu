@@ -61,7 +61,8 @@ async function endGroup(child, socket) {
   }
   for (const signal of signals) {
     if (!signalGroup(group, signal)) return;
-    const limit = performance.now() + 5000;
+    // A ceiling: a starved host takes seconds to end Chrome's processes.
+    const limit = performance.now() + 60_000;
     while (performance.now() < limit) {
       if (!signalGroup(group, 0)) return;
       await Bun.sleep(25);
