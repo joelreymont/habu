@@ -429,7 +429,7 @@ variable TDECL-U
 \ rollback a throw in a transaction participant runs first scrubs the stores
 \ the word may point into before the record reads it.
 $1000 constant TDA-FIRST                 \ bytes of the first mapping
-PERSISTED-PTR-VARIABLE TDA-P   NULL-PTR TDA-P !
+PERSISTED-TABLE-BASE TDA-P
 variable TDA-CAP   0 TDA-CAP !          \ bytes mapped at TDA-P, 0 for none
 
 : TDA-KEEP ( str -- ) {: s:str :}
@@ -478,7 +478,7 @@ variable TDA-CAP   0 TDA-CAP !          \ bytes mapped at TDA-P, 0 for none
 \ A rejection's label is composed here, grown to fit, and read when the record
 \ prints, so the next rejection may reuse the buffer.
 $80 constant LABEL-FIRST                \ bytes of the first mapping
-PERSISTED-PTR-VARIABLE LABEL-P   NULL-PTR LABEL-P !
+PERSISTED-TABLE-BASE LABEL-P
 variable LABEL-CAP   0 LABEL-CAP !      \ bytes mapped at LABEL-P, 0 for none
 variable LABEL-U
 
@@ -1037,7 +1037,7 @@ variable TYPE-LEVEL
 \ An application of a family no payload holds is rejected over its whole text,
 \ head to `>`, as STRUCTURE marks `width<n>`.
 : TDECL-VPAY-UNSTORED ( n ^u8 ^u8 -- ) {: fam:n a:^ end:^ :}
-   a end NULL-PTR - a NULL-PTR - - >str  fam UNSTORED-REASON
+   a end PTR>N a PTR>N - >str  fam UNSTORED-REASON
    IF E-TDECL-PAYLOAD TDECL-THROW THEN drop drop drop ;
 
 \ a resolved family head followed by `<` is a parametric application; any other
@@ -1559,7 +1559,7 @@ EXPORT PROVIDED-XT:ITEM-RUN
 \ Makes the child word NAME through CHILD-RUN, of a CHILD-ABI SHAPE and PARAM.
 : TDECL-CHILD ( str n n -- )
    {: ns:str shape:n param:n :}
-   ns shape param NULL-PTR 0 >str CHILD-RUN drop ;
+   ns shape param s" " CHILD-RUN drop ;
 
 \ Makes the stored child NAME over TYPE, as TDECL-CHILD makes a child.
 : TDECL-STORED-CHILD ( str str -- )
@@ -1568,7 +1568,7 @@ EXPORT PROVIDED-XT:ITEM-RUN
 
 \ Makes the stored child NAME over type node NODE, as TDECL-STORED-CHILD does.
 : TDECL-NODE-CHILD ( str n -- ) {: ns:str node:n :}
-   ns CHILD-ABI:STORED node NULL-PTR 0 >str CHILD-RUN drop ;
+   ns CHILD-ABI:STORED node s" " CHILD-RUN drop ;
 
 \ The structures.f field words, OFF bytes into a record.
 : TDECL-CELL-CHILD ( str n -- ) {: ns:str off:n :}

@@ -357,23 +357,24 @@ TYPED-VARIABLE REC nullable<n>
 \ copy of the header, whose list must still be whole.
 STRUCTURE admission DERIVE addr
    FIELD wid n
-   FIELD before ^admission
+   FIELD before nullable<admission>
 ;STRUCTURE
 
 HEAP ADMISSIONS admission
 
-CAST: >NEWEST ( ^u8 -- ^^admission )
+CAST: >NEWEST ( ^u8 -- ^nullable<admission> )
 
-: NEWEST-ADMISSION ( -- ^^admission )
+: NEWEST-ADMISSION ( -- ^nullable<admission> )
    data-base BYTE-VIEW POLICY-ADMITTED-CELL + >NEWEST ;
 
 : ADMITTED? ( n -- bool ) {: wid:n :}
    NEWEST-ADMISSION @
-   begin dup NULL-PTR <> while
-      dup ADMISSION-WID @ wid = if drop true exit then
+   begin
+      MATCH nullable none OF false exit ENDOF some OF ENDOF ;MATCH
+      dup ADMISSION-WID @ wid <> while
       ADMISSION-BEFORE @
    repeat
-   drop false ;
+   drop true ;
 
 : POLICY-CHECK-REC ( str nullable<n> -- ) {: s:str found:nullable<n> :}
    POLICY-NDICT-CELL CELL@ {: seal:n :}
@@ -880,7 +881,7 @@ package INTERPRETER
 
 private
 
-: PKG-INDEX ( ^n -- n ) BYTE-VIEW NULL-PTR BYTE-VIEW - dbase@ - DREC / ;
+: PKG-INDEX ( ^n -- n ) PTR>N dbase@ - DREC / ;
 
 public
 \ Writes the record of package keyword t out of its context through its
@@ -1468,7 +1469,7 @@ private
    cap 0= if BODY-ITEMS:FIRST-CAP else cap 2 * then {: grown:n :}
    grown BODY-ITEMS:ITEM-CELLS * ITEM-CELLS-RESERVE
    grown BODY-ITEMS:CAP-CELL CELL!
-   0 ITEM-CELLS NULL-PTR - BODY-ITEMS:BASE-CELL CELL! ;
+   0 ITEM-CELLS PTR>N BODY-ITEMS:BASE-CELL CELL! ;
 
 \ Marks a run whose bytes the buffer read lacks as built at the token read last,
 \ if the definition opened there; PENDTKA-CELL is set after the name's run
@@ -1645,7 +1646,7 @@ private
    ADMISSIONS-NEW {: node:^ :}
    wid node ADMISSION-WID !
    NEWEST-ADMISSION @ node ADMISSION-BEFORE !
-   node NEWEST-ADMISSION ! ;
+   node NULLABLE:SOME NEWEST-ADMISSION ! ;
 
 \ Admits the public words of the package s names to the sealed vocabulary.
 : POLICY-ADMIT ( str -- ) {: s:str :}
@@ -1868,9 +1869,9 @@ private
    CAPDEPTH-CELL CELL@ idx BODY-LOCAL-DEPTH !
    idx 1+ LOCN-CELL CELL! ;
 
-\ The `{:` of the locals group the source ended inside, NULL-PTR while it has
+\ The `{:` of the locals group the source ended inside, none while it has
 \ not. A REPL line's end leaves the group to the next line; RUN rejects it.
-TYPED-VARIABLE GROUP-OPEN ^u8
+TYPED-VARIABLE GROUP-OPEN nullable<u8>
 
 : BODY-LOCAL-GROUP ( -- )
    TOKEN$ STR:DATA {: at:^ :}
@@ -1879,7 +1880,7 @@ TYPED-VARIABLE GROUP-OPEN ^u8
       s" :}" TOKEN-IS? if exit then
       BODY-LOCAL-ONE
    repeat
-   at GROUP-OPEN ! ;
+   at NULLABLE:SOME GROUP-OPEN ! ;
 
 \ A later rejected token can restore the count without reconstructing any local.
 : BODY-BLOCK-DROP ( -- )
@@ -2506,7 +2507,7 @@ DYNAMIC-BUFFER STRING-TEXT u8
    s" -- ^a" target DEF-DECLARE ;
 
 \ The DATA address a created word's body pushes, as a number.
-: DEF-HERE ( -- n ) here NULL-PTR - ;
+: DEF-HERE ( -- n ) here PTR>N ;
 
 \ The pending record's fixed body ( val entry kind ): entry is a routine body's
 \ routine or an element or movable body's stride, 0 for every other kind.
@@ -3082,13 +3083,13 @@ EXPORT SOURCE-ROOT:TEXT-UNWOUND
 
 \ A definition this source opened ends inside its locals group.
 : GROUP-SOURCE-END ( -- )
-   GROUP-OPEN @ {: at:^ :}
-   at NULL-PTR = if exit then
+   GROUP-OPEN @ MATCH nullable none OF exit ENDOF some OF ENDOF ;MATCH
+   {: at:^ :}
    PEND-CELL CELL@ ENTRY-PEND @ = if exit then
    at 2 >str GROUP-REJECT  EXIT-STATUS:REJECTED REJECTION:STOP ;
 
 : RUN ( -- )
-   NULL-PTR GROUP-OPEN !
+   NULLABLE:NONE GROUP-OPEN !
    RUN-TOKENS
    GROUP-SOURCE-END
    DEF-SOURCE-END
@@ -3105,7 +3106,15 @@ EXPORT SOURCE-ROOT:TEXT-UNWOUND
 $38 constant FR-DP
 
 \ The frame on its way into the catch that links it; empty at rest.
-TYPED-VARIABLE FRAME-ARG ^u8
+TYPED-VARIABLE FRAME-ARG nullable<u8>
+
+\ FRAME-ARG's frame, read by the catch it was set for.
+: FRAME-HELD ( -- ^u8 )
+   FRAME-ARG @ MATCH nullable
+      none OF s" interpreter: a frame is linked while none is set"
+         EXIT-STATUS:INTERNAL die ENDOF
+      some OF ENDOF
+   ;MATCH ;
 
 \ The source owner's held facts count, and its mark of or cut back to what a
 \ buffer declares: raw execution tokens in the owner record.
@@ -3163,9 +3172,9 @@ CAST: AS-AT-MARK ( n -- [ ^u8 -- ] )
    f ;
 
 : FRAME-LINK ( ^u8 -- ) {: f:^ :}
-   NULL-PTR FRAME-ARG !
+   NULLABLE:NONE FRAME-ARG !
    EVAL-TOP-CELL CELL@ f EVAL-PREV FR!
-   f NULL-PTR - EVAL-TOP-CELL CELL!
+   f PTR>N EVAL-TOP-CELL CELL!
    EVALD-CELL CELL@ 1+ EVALD-CELL CELL! ;
 
 : FRAME-UNLINK ( ^u8 -- ) {: f:^ :}
@@ -3319,8 +3328,8 @@ USE-MAX TYPED-BUFFER REPL-WIDS n
    s STR:DATA INP-CELL ADDR!  s STR:DATA SRCLOC:INB-CELL ADDR!
    s STR:DATA s STR:LEN + INE-CELL ADDR!
    TOKENS-CELL CELL@ 1 + TOKENS-CELL CELL!
-   f FRAME-ARG !
-   [: FRAME-ARG @ FRAME-LINK [: RUN-TOKENS ;] catch LEFT ;]
+   f NULLABLE:SOME FRAME-ARG !
+   [: FRAME-HELD FRAME-LINK [: RUN-TOKENS ;] catch LEFT ;]
    catch {: code:n :}
    code FRAME-EXIT {: out:n :}
    out case
@@ -3386,8 +3395,8 @@ USE-MAX TYPED-BUFFER REPL-WIDS n
    first 0= if 1 PKG-OUTSIDE-CELL CELL! then
    s STR:DATA first + INP-CELL ADDR!  s STR:DATA SRCLOC:INB-CELL ADDR!
    s STR:DATA end + INE-CELL ADDR!
-   f FRAME-ARG !
-   [: FRAME-ARG @ FRAME-LINK [: RUN ;] catch LEFT ;]
+   f NULLABLE:SOME FRAME-ARG !
+   [: FRAME-HELD FRAME-LINK [: RUN ;] catch LEFT ;]
    catch {: code:n :}
    code FRAME-EXIT {: out:n :}
    out case

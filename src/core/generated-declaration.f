@@ -104,9 +104,10 @@ private
 \ owner explains its codes reading its own constants, so a renumbered code
 \ keeps its text: owners loaded before this file are explained at the end of
 \ this package, later ones beside their constants. NEWEST and each entry's first
-\ cell are declared address cells, NULL-PTR for none, so the linker relocates
-\ them.
-PERSISTED-PTR-VARIABLE NEWEST
+\ cell hold an entry or none, declared so the linker relocates them.
+TYPED-VARIABLE NEWEST nullable<n>
+
+CAST: >LINK ( ^n -- ^nullable<n> )
 
 0 constant NO-CODE          \ no reason is armed
 
@@ -115,31 +116,36 @@ PERSISTED-PTR-VARIABLE NEWEST
 \ The bytes a text of n bytes takes in an entry.
 : PADDED ( n -- n ) 1 cells 1- + 1 cells / cells ;
 
-: ENTRY-PREV ( ^n -- ^n ) 0 ptr-field @ ;
+: ENTRY-PREV ( ^n -- nullable<n> ) >LINK @ ;
 : ENTRY-CODE ( ^n -- n ) cell+ @ ;
 : ENTRY-REASON$ ( ^n -- str ) {: r:^ :}
    r 4 cells + BYTE-VIEW  r 2 cells + @ >str ;
 : ENTRY-FIX$ ( ^n -- str ) {: r:^ :}
    r 4 cells +  r 2 cells + @ PADDED +  BYTE-VIEW  r 3 cells + @ >str ;
 
-\ The newest entry that explains a code, NULL-PTR when none does.
-: REASON-ENTRY ( n -- ^n ) {: code:n :}
+\ The newest entry that explains a code, none when none does.
+: REASON-ENTRY ( n -- nullable<n> ) {: code:n :}
    NEWEST @
-   BEGIN dup NULL-PTR <> WHILE
-      dup ENTRY-CODE code = IF EXIT THEN
-      ENTRY-PREV
-   REPEAT ;
+   BEGIN
+      dup MATCH nullable none OF exit ENDOF some OF ENDOF ;MATCH
+      dup ENTRY-CODE code <> WHILE
+      nip ENTRY-PREV
+   REPEAT drop ;
 
 \ Whether a reason explains the code: one armed for it, or its entry.
 : REASON? ( n -- bool ) {: code:n :}
-   TDECL-ARMED code =  code REASON-ENTRY NULL-PTR <>  or ;
+   TDECL-ARMED code =  code REASON-ENTRY NULLABLE:SOME?  or ;
+
+: ENTRY-TEXTS ( ^n -- str str ) {: r:^ :}
+   r ENTRY-REASON$  r ENTRY-FIX$ ;
 
 \ The reason and fix for the code: the armed ones, else its entry's, else empty.
 : PICK-REASON ( n -- str str ) {: code:n :}
    TDECL-ARMED code = IF TDECL-WHY@ EXIT THEN
-   code REASON-ENTRY {: r:^ :}
-   r NULL-PTR = IF NOTHING$ NOTHING$ EXIT THEN
-   r ENTRY-REASON$  r ENTRY-FIX$ ;
+   code REASON-ENTRY MATCH nullable
+      none OF NOTHING$ NOTHING$ ENDOF
+      some OF ENTRY-TEXTS ENDOF
+   ;MATCH ;
 
 public
 
@@ -225,10 +231,10 @@ public
 \ reading its own constant. Each copy follows its allot: allot zeroes reused
 \ space it hands out, padding included.
 : EXPLAIN ( str str n -- ) {: s:str fs:str code:n :}
-   code REASON-ENTRY NULL-PTR <> IF E-REASON-DUP throw THEN
+   code REASON-ENTRY NULLABLE:SOME? IF E-REASON-DUP throw THEN
    datum here CELL-VIEW {: e:^ :}
    here 0 , ptr-cell-mark
-   NEWEST @ e 0 ptr-field !
+   NEWEST @ e >LINK !
    code ,  s STR:LEN ,  fs STR:LEN ,
    here BYTE-VIEW {: d:^ :}
    s STR:LEN PADDED allot
@@ -236,7 +242,7 @@ public
    here BYTE-VIEW {: fd:^ :}
    fs STR:LEN PADDED allot
    fs fd COPY-BYTES
-   e NEWEST ! ;
+   e NULLABLE:SOME NEWEST ! ;
 
 private
 
@@ -305,14 +311,14 @@ package DECL-REPLAY
 
 variable RP-OPEN?      \ a replay stream is installed (0 = tokens come from live input)
 variable RP-HEAD?      \ the leading (family name) token has not been read yet
-variable RP-HEAD-U     PTR-VARIABLE RP-HEAD-A
-variable RP-BODY-U     PTR-VARIABLE RP-BODY-A
+TYPED-VARIABLE RP-HEAD-TOK str SCRATCH-ONLY
+TYPED-VARIABLE RP-BODY-SPAN str SCRATCH-ONLY
 variable RP-SCAN-I     \ scan cursor within the body buffer
 
-: RP-HEAD! ( str -- ) dup STR:LEN RP-HEAD-U ! STR:DATA RP-HEAD-A ! ;
-: RP-HEAD@ ( -- str ) RP-HEAD-A @ RP-HEAD-U @ >str ;
-: RP-BODY! ( str -- ) dup STR:LEN RP-BODY-U ! STR:DATA RP-BODY-A ! ;
-: RP-BODY@ ( -- str ) RP-BODY-A @ RP-BODY-U @ >str ;
+: RP-HEAD! ( str -- ) RP-HEAD-TOK ! ;
+: RP-HEAD@ ( -- str ) RP-HEAD-TOK @ ;
+: RP-BODY! ( str -- ) RP-BODY-SPAN ! ;
+: RP-BODY@ ( -- str ) RP-BODY-SPAN @ ;
 
 : RP-SEP? ( n -- bool ) {: c:n :}
    c RP-SPACE = c RP-TAB = or c RP-LF = or c RP-CR = or ;
@@ -354,8 +360,8 @@ public
 \ declaration reading a spent buffer.
 : RP-RELEASE ( -- )
    0 RP-OPEN? !  0 RP-HEAD? !
-   NULL-PTR 0 >str RP-HEAD!
-   NULL-PTR 0 >str RP-BODY!
+   s" " RP-HEAD!
+   s" " RP-BODY!
    0 RP-SCAN-I ! ;
 
 \ RP-NEXT: the family name once, the body tokens, then zero-length forever, the
@@ -505,26 +511,26 @@ variable OUTCOME-NAMES       \ a replay wants the field-name window checked (REP
 private
 
 \ --- one-token pushback. The token bytes stay valid across a line refill (the
-\ engine buffers the input source), so the pushback holds the raw span in a
-\ declared pointer cell.
-variable PEND-U   PTR-VARIABLE PEND-A
+\ engine buffers the input source), so the pushback holds the raw span.
+TYPED-VARIABLE PEND-TOK str SCRATCH-ONLY
 \ The terminator DRIVE runs to. NEXT handing it out sets SEEN-END and UNGET
 \ taking it back clears it, whichever front end read it, so the
 \ resynchronization a reject asks for knows whether it was consumed.
-PTR-VARIABLE TERM-A   variable TERM-U
+TYPED-VARIABLE TERM-TOK str SCRATCH-ONLY
 variable SEEN-END            \ this declaration's terminator has been consumed
 public
 \ TERMINATOR? ( token -- bool ) : the token is the running declaration's
 \ terminator; a span a front end reads ahead stops there (SD-SPAN-REST).
-: TERMINATOR? ( str -- bool ) TERM-A @ TERM-U @ >str STR:=CI ;
+: TERMINATOR? ( str -- bool ) TERM-TOK @ STR:=CI ;
 private
-: PEND! ( str -- ) dup STR:LEN PEND-U ! STR:DATA PEND-A ! ;
-: PEND@ ( -- str ) PEND-A @ PEND-U @ >str ;
-PTR-VARIABLE HEAD-A   variable HEAD-U   variable HEAD-I   \ a span read ahead, re-read token by token before the source
-: HEAD-CLEAR ( -- ) NULL-PTR HEAD-A ! 0 HEAD-U ! 0 HEAD-I ! ;
+: PEND! ( str -- ) PEND-TOK ! ;
+: PEND@ ( -- str ) PEND-TOK @ ;
+\ A span read ahead, re-read token by token before the source.
+TYPED-VARIABLE HEAD-SPAN str SCRATCH-ONLY   variable HEAD-I
+: HEAD-CLEAR ( -- ) s" " HEAD-SPAN ! 0 HEAD-I ! ;
 
-PTR-VARIABLE TYPE-A   variable TYPE-U     \ the field type token under resolution
-PTR-VARIABLE MISS-A   variable MISS-U     \ the first span left to the run, kept for REPLAY-END
+TYPED-VARIABLE TYPE-TOK str SCRATCH-ONLY   \ the field type token under resolution
+TYPED-VARIABLE MISS-SPAN str SCRATCH-ONLY  \ the first span left to the run, kept for REPLAY-END
 variable MISS-WHY                         \ its deferral cause, a DW- code
 \ A replay's field names, each after its count cell: one structure member's, or
 \ one variant's, since a front end's SEEN-CLEAR.
@@ -536,7 +542,7 @@ SCRATCH-VARIABLE SEEN-CAP                 \ SEEN-P's room, in cells
 variable SEEN-U
 variable SEEN-I
 
-: MISS-CLEAR ( -- ) NULL-PTR MISS-A ! 0 MISS-U ! 0 MISS-WHY ! ;
+: MISS-CLEAR ( -- ) s" " MISS-SPAN ! 0 MISS-WHY ! ;
 
 EXPORT POINTER-STORAGE:RESERVED-PTR-U8-CELL
 INP-CELL RESERVED-PTR-U8-CELL INPUT-AT     \ the live input's cursor
@@ -567,23 +573,23 @@ private
 
 public
 
-: TYPE! ( str -- ) dup STR:LEN TYPE-U ! STR:DATA TYPE-A ! ;
-: TYPE@ ( -- str ) TYPE-A @ TYPE-U @ >str ;
+: TYPE! ( str -- ) TYPE-TOK ! ;
+: TYPE@ ( -- str ) TYPE-TOK @ ;
 
 \ MISSING! ( span why -- ) : only the run can resolve the span, for cause why.
 \ A replay reports the first span and cause (REPLAY-OUTCOME).
 : MISSING! ( str n -- )
    -1 FIELD-MISS !
-   MISS-U @ 0 <> IF drop drop EXIT THEN
-   MISS-WHY !  dup STR:LEN MISS-U !  STR:DATA MISS-A ! ;
-: MISSING? ( -- bool ) MISS-U @ 0 <> ;
+   MISS-SPAN @ STR:LEN 0 <> IF drop drop EXIT THEN
+   MISS-WHY !  MISS-SPAN ! ;
+: MISSING? ( -- bool ) MISS-SPAN @ STR:LEN 0 <> ;
 
 : SEEN-CLEAR ( -- ) 0 SEEN-U ! ;
 
 \ HEAD! ( span -- ) : retain a span the front end read ahead of its grammar;
 \ RAW hands it back token by token before reading the source again (ENUM's
 \ mode selection reads to the first variant before registering the family).
-: HEAD! ( str -- ) dup STR:LEN HEAD-U ! STR:DATA HEAD-A !  0 HEAD-I ! ;
+: HEAD! ( str -- ) HEAD-SPAN !  0 HEAD-I ! ;
 
 \ The next token, raw as `parse-name` or the replay gives it: a family name read
 \ here takes a `(` or `\` as the name.
@@ -601,13 +607,13 @@ public
 private
 
 : HEAD-TOKEN ( -- str )
-   HEAD-A @ {: a:^ :}
-   BEGIN HEAD-I @ HEAD-U @ < IF
+   HEAD-SPAN @ STR:DATA {: a:^ :}
+   BEGIN HEAD-I @ HEAD-SPAN @ STR:LEN < IF
       a HEAD-I @ + c@ 32 <= ELSE NO THEN WHILE
       HEAD-I @ 1+ HEAD-I !
    REPEAT
    HEAD-I @ {: start:n :}
-   BEGIN HEAD-I @ HEAD-U @ < IF
+   BEGIN HEAD-I @ HEAD-SPAN @ STR:LEN < IF
       a HEAD-I @ + c@ 32 > ELSE NO THEN WHILE
       HEAD-I @ 1+ HEAD-I !
    REPEAT
@@ -615,22 +621,22 @@ private
 
 \ Moves past the next byte c in the span, or to its end.
 : HEAD-PAST ( n -- ) {: c:n :}
-   HEAD-A @ {: a:^ :}
-   BEGIN HEAD-I @ HEAD-U @ < IF
+   HEAD-SPAN @ STR:DATA {: a:^ :}
+   BEGIN HEAD-I @ HEAD-SPAN @ STR:LEN < IF
       a HEAD-I @ + c@ c <> ELSE NO THEN WHILE
       HEAD-I @ 1+ HEAD-I !
    REPEAT
-   HEAD-I @ HEAD-U @ < IF HEAD-I @ 1+ HEAD-I ! THEN ;
+   HEAD-I @ HEAD-SPAN @ STR:LEN < IF HEAD-I @ 1+ HEAD-I ! THEN ;
 
 \ A live span holds the comments SOURCE-NEXT skipped, so they are skipped again.
 : HEAD-NEXT ( -- str )
    BEGIN HEAD-TOKEN dup COMMENT-END dup 0 <> WHILE nip HEAD-PAST REPEAT
    drop
-   HEAD-I @ HEAD-U @ = IF HEAD-CLEAR THEN ;
+   HEAD-I @ HEAD-SPAN @ STR:LEN = IF HEAD-CLEAR THEN ;
 
 : RAW ( -- str )                  \ next body token: pushback, lookahead, source
-   PEND-U @ 0 > IF PEND@ 0 PEND-U ! EXIT THEN
-   HEAD-U @ 0 <> IF HEAD-NEXT EXIT THEN
+   PEND@ STR:LEN 0 > IF PEND@ s" " PEND! EXIT THEN
+   HEAD-SPAN @ STR:LEN 0 <> IF HEAD-NEXT EXIT THEN
    SOURCE-NEXT ;
 
 public
@@ -694,8 +700,8 @@ private
 EXPORT TYPE-DECL:TDECL-TXN-XT
 
 : RESET ( -- )                          \ base state, on both exits of DRIVE and at load
-   NULL-PTR 0 >str PEND!  HEAD-CLEAR  NULL-PTR 0 >str TYPE!
-   NULL-PTR TERM-A !  0 TERM-U !  0 SEEN-END !  0 FIELD-MISS !  SEEN-CLEAR ;
+   s" " PEND!  HEAD-CLEAR  s" " TYPE!
+   s" " TERM-TOK !  0 SEEN-END !  0 FIELD-MISS !  SEEN-CLEAR ;
 
 : SKIP-BODY ( str -- )             \ to the terminator, or end of input
    {: ts:str :}
@@ -717,7 +723,7 @@ EXPORT TYPE-DECL:TDECL-TXN-XT
 : DRIVE ( str [ -- renders parses nominal ] -- n )
    {: ts:str body :}
    MISS-CLEAR RESET
-   ts STR:DATA TERM-A !  ts STR:LEN TERM-U !
+   ts TERM-TOK !
    body [: dup TDECL-TXN-XT ;] catch {: rc:n :} drop
    rc 0= IF RESET 0 EXIT THEN
    QUOT-ROLLBACK
@@ -730,11 +736,11 @@ EXPORT TYPE-DECL:TDECL-TXN-XT
 \ The missing span after rollback and its cause; 0 for none.
 : REPLAY-END ( n -- str n )
    dup E-UNRESOLVED = IF
-      drop MISS-A @ MISS-U @ >str MISS-WHY @
+      drop MISS-SPAN @ MISS-WHY @
       0 DECL-REJECT:GUARD-CODE
       MISS-CLEAR EXIT THEN
    DECL-REJECT:GUARD-CODE
-   NULL-PTR 0 >str 0 ;
+   s" " 0 ;
 
 public
 

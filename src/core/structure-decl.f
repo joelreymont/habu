@@ -35,8 +35,8 @@ variable SD-BYTES      \ running end in bytes of the fields laid
 variable SD-ITEMS   \ MAKE's inputs so far: one per FIELD, one per buffer cell
 variable SEEN-FIELD \ a FIELD has appeared (header clauses must precede fields)
 variable POINTEE    \ reading a pointee: the declared family or a listed member may be named
-PTR-VARIABLE BASE-A   variable BASE-U   \ a wrap's base token
-PTR-VARIABLE NAME-A   variable NAME-U   \ a wrap's name as written
+TYPED-VARIABLE BASE-TOK str SCRATCH-ONLY   \ a wrap's base token
+TYPED-VARIABLE NAME-TOK str SCRATCH-ONLY   \ a wrap's name as written
 
 \ The members of the open declaration, one record each: a MUTUAL lists several, a
 \ plain STRUCTURE is one member and no list. A member is listed, open or closed:
@@ -116,10 +116,10 @@ variable SD-ARG-N
 \ has its own: one named while the member is listed waits in its record (SD-REACH)
 \ and MEM-BEGIN loads it here; one named while its family is open, in any
 \ declaration, is set here as it is read.
-PTR-VARIABLE SELF-A   variable SELF-U
+TYPED-VARIABLE SELF-TOK str SCRATCH-ONLY
 
 public
-: SELF-PTR-RESET ( -- ) 0 SELF-U ! ;
+: SELF-PTR-RESET ( -- ) s" " SELF-TOK ! ;
 private
 
 : SD-RESET ( -- )
@@ -129,8 +129,8 @@ SD-RESET
 
 \ The node parser's rejections name the type as its caller does ("type",
 \ "payload type"); SD-TYPE-NODE sets the noun for one parse.
-PTR-VARIABLE NOUN-A   variable NOUN-U
-: NOUN@ ( -- str ) NOUN-A @ NOUN-U @ >str ;
+TYPED-VARIABLE NOUN str SCRATCH-ONLY
+: NOUN@ ( -- str ) NOUN @ ;
 
 : SD-WORD+ ( str -- ) {: s:str :}   \ a blank, then the word
    s STR:LEN 0= IF EXIT THEN
@@ -169,7 +169,7 @@ PTR-VARIABLE NOUN-A   variable NOUN-U
    s" list the parameter in the header, as in `STRUCTURE box<a>`, before a field names it" ;
 \ NEWTYPE-HELP's text, mapped on first use and grown to fit: it names the case.
 $100 constant HELP-FIRST                \ bytes of the first mapping
-PERSISTED-PTR-VARIABLE HELP-P   NULL-PTR HELP-P !
+PERSISTED-TABLE-BASE HELP-P
 variable HELP-CAP   0 HELP-CAP !        \ bytes mapped at HELP-P, 0 for none
 variable HELP-U
 
@@ -196,10 +196,10 @@ variable HELP-U
    NEWTYPE-HELP  s" ` instead" HELP+  HELP-P @ HELP-U @ >str ;
 \ NEWTYPE-HELP over BASE up to its token at ta, which the caller then rewrites.
 : HELP-HEAD ( str ^u8 ^u8 -- ) {: ns:str ba:^ ta:^ :}
-   ns  ba  ta NULL-PTR - ba NULL-PTR - -  >str NEWTYPE-HELP ;
+   ns  ba  ta PTR>N ba PTR>N -  >str NEWTYPE-HELP ;
 \ BASE after its token ts, then the help's close.
 : HELP-TAIL$ ( str str -- str ) {: bs:str ts:str :}
-   ts STR:DATA NULL-PTR - ts STR:LEN + bs STR:DATA NULL-PTR - - {: hu:n :}
+   ts STR:DATA PTR>N ts STR:LEN + bs STR:DATA PTR>N - {: hu:n :}
    bs STR:DATA hu +  bs STR:LEN hu -  >str HELP+  s" ` instead" HELP+
    HELP-P @ HELP-U @ >str ;
 \ The edit the loader accepts for `DEFTYPE NAME BASE` whose token TOK names bare a
@@ -211,8 +211,8 @@ variable HELP-U
 \ The edit the loader accepts for a DEFTYPE whose base names a width at ta
 \ inside a longer base: the NEWTYPE of that base, `n` for the width.
 : WIDTH-HELP$ ( str -- str ) {: ts:str :}
-   DECL-REJECT:FAMILY$ BASE-A @ ts STR:DATA HELP-HEAD  s" n" HELP+
-   BASE-A @ BASE-U @ >str ts HELP-TAIL$ ;
+   DECL-REJECT:FAMILY$ BASE-TOK @ STR:DATA ts STR:DATA HELP-HEAD  s" n" HELP+
+   BASE-TOK @ ts HELP-TAIL$ ;
 
 \ A family whose parameters are all cells: `n` fills each (`option<n>` loads,
 \ `width<n>` and `init<n,n>` do not).
@@ -221,13 +221,14 @@ variable HELP-U
 \ Whether the token at a is a DEFTYPE's whole base, which a help naming one
 \ type may replace.
 : WHOLE-BASE? ( str -- bool ) {: s:str :}
-   DEFTYPE? s STR:DATA BASE-A @ = and s STR:LEN BASE-U @ = and ;
+   DEFTYPE? s STR:DATA BASE-TOK @ STR:DATA = and
+   s STR:LEN BASE-TOK @ STR:LEN = and ;
 \ The help for family fam named bare at a: a DEFTYPE gets the NEWTYPE that
 \ loads, or another base when no `n` arguments fit.
 : SD-ARGS-FIX$ ( n str -- str ) {: fam:n s:str :}
    DEFTYPE? 0= IF s" give the family its type arguments, as in `box<n>`" EXIT THEN
    fam CELL-PARAMS? 0= IF SD-TYPE-FIX$ EXIT THEN
-   DECL-REJECT:FAMILY$ BASE-A @ BASE-U @ >str s fam TFAM-ARITY@ ARGS-HELP$ ;
+   DECL-REJECT:FAMILY$ BASE-TOK @ s fam TFAM-ARITY@ ARGS-HELP$ ;
 : SD-APP-FIX$ ( -- str )
    s" write a type application as `family<type,type>`, as in `SPAN:span<^u8>`" ;
 \ The help for a malformed pointer token at a: a DEFTYPE's whole base gets the base
@@ -370,8 +371,8 @@ EXPORT CHECK:WIDTH-IN-FAM
       drop s DECL-REJECT:TOKEN!
       s" unknown" s" " SD-PARAM-FIX$ TYPE-DECL:E-TDECL-PAYLOAD SD-REJECT throw THEN
    {: idx:n :}
-   want PK-SCOPE = want PK-REGION = or SELF-U @ 0 <> and IF
-      SELF-A @ SELF-U @ >str YES PTR-VIEW-REJECT THEN
+   want PK-SCOPE = want PK-REGION = or SELF-TOK @ STR:LEN 0 <> and IF
+      SELF-TOK @ YES PTR-VIEW-REJECT THEN
    idx want DECL-PARAM-USE IF s want PARAM-KIND-REJECT THEN
    drop drop
    want PK-SCOPE = want PK-REGION = or
@@ -621,7 +622,7 @@ variable SD-QUOT-AT
 \ An element is read from its token on, so an application in it may span
 \ blanks; an outer `^` does not reach it: the declared family needs its own.
 : SD-QUOT-ELEM ( str str -- n ) {: ts:str s:str :}
-   ts STR:DATA NULL-PTR - s STR:DATA NULL-PTR - - {: i:n :}
+   ts STR:DATA PTR>N s STR:DATA PTR>N - {: i:n :}
    POINTEE @ {: outer:n :}
    0 POINTEE !
    s i ANY-VALUE SD-PARSE-NODE
@@ -644,12 +645,12 @@ variable SD-QUOT-AT
 \ Beneath a `^`, judges the family fam named s before its arguments, which
 \ a scope or region slot would reject first. A pointee naming a member that
 \ takes no scope or region is that member's first pointee when it has none: the
-\ open member's in SELF-A, a listed member's in its record.
+\ open member's in SELF-TOK, a listed member's in its record.
 : SD-REACH ( str n -- ) {: s:str fam:n :}
    POINTEE @ 0= IF EXIT THEN
    fam FAM @ = {: self:bool :}
    fam TFAM-NONVALUE-PARAM? IF s self PTR-VIEW-REJECT THEN
-   self IF SELF-U @ 0= IF s STR:DATA SELF-A !  s STR:LEN SELF-U ! THEN EXIT THEN
+   self IF SELF-TOK @ STR:LEN 0= IF s SELF-TOK ! THEN EXIT THEN
    fam MEM-OF {: i:n :}
    i 0 < IF EXIT THEN
    i MEM-LISTED@ 0= IF EXIT THEN
@@ -672,13 +673,13 @@ variable SD-QUOT-AT
       ns FIELD-FAM? IF
          {: fam:n :}
          ns fam SD-REACH
-         s fam  ns STR:DATA NULL-PTR - s STR:DATA NULL-PTR - -  j 1 + SD-APP nip EXIT
+         s fam  ns STR:DATA PTR>N s STR:DATA PTR>N -  j 1 + SD-APP nip EXIT
       THEN drop
       ns TYPE-MAY-ARRIVE-XT 0= IF
          ns DECL-REJECT:TOKEN!
          s" unknown" s" " SD-TYPE-FIX$ TYPE-DECL:E-TDECL-PAYLOAD SD-REJECT throw THEN
       SD-MISSING!
-      s  ns STR:DATA NULL-PTR - s STR:DATA NULL-PTR - -  j 1 + SD-LOOSE-APP EXIT
+      s  ns STR:DATA PTR>N s STR:DATA PTR>N -  j 1 + SD-LOOSE-APP EXIT
    THEN
    ns SD-LOOSE-ATOM j ;
 : SD-LOOSE-NODE-IMPL ( str n -- n ) {: s:str i:n :}
@@ -711,11 +712,11 @@ SD-LOOSE-INSTALL
             ns DECL-REJECT:TOKEN!
             s" unknown" s" " SD-TYPE-FIX$ TYPE-DECL:E-TDECL-PAYLOAD SD-REJECT throw THEN
          SD-MISSING!
-         0 s  ns STR:DATA NULL-PTR - s STR:DATA NULL-PTR - -  j 1 + SD-LOOSE-APP EXIT
+         0 s  ns STR:DATA PTR>N s STR:DATA PTR>N -  j 1 + SD-LOOSE-APP EXIT
       THEN
       {: fam:n :}
       ns fam SD-REACH
-      s fam  ns STR:DATA NULL-PTR - s STR:DATA NULL-PTR - -  j 1 + SD-APP EXIT
+      s fam  ns STR:DATA PTR>N s STR:DATA PTR>N -  j 1 + SD-APP EXIT
    THEN
    ns STR:LEN 1 = IF ns want LETTER-TYPE j EXIT THEN
    ns CON-OF dup 0 <> IF SCHEMA-CON j EXIT THEN drop
@@ -757,7 +758,7 @@ SD-PARSER-INSTALL
          s" unclosed" ns s" application" SD-NOUN-TEXT
          SD-OPEN-FIX$ TYPE-DECL:E-TDECL-PAYLOAD DECL-REJECT:REJECT throw THEN
       rot drop  dup >r SD-DEPTH r>
-      dup STR:DATA NULL-PTR - s STR:DATA NULL-PTR - -  swap STR:LEN +  swap
+      dup STR:DATA PTR>N s STR:DATA PTR>N -  swap STR:LEN +  swap
    REPEAT
    drop s STR:DATA swap >str ;
 
@@ -788,11 +789,11 @@ public
    FAM @ TYPE-LEVEL @ {: ofam:n olevel:n :}
    TYPE@ NOUN@ {: ot:str on:str :}
    fam FAM !  0 TYPE-LEVEL !  0 POINTEE !  0 SD-ARG-N !
-   s TYPE!  ns STR:DATA NOUN-A !  ns STR:LEN NOUN-U !
+   s TYPE!  ns NOUN !
    PF-KIND-MEMO-START
    [: s want SD-WHOLE-NODE ;]
    [: PF-KIND-MEMO-END  ofam FAM !  olevel TYPE-LEVEL !
-      ot TYPE!  on STR:DATA NOUN-A !  on STR:LEN NOUN-U ! ;] finally ;
+      ot TYPE!  on NOUN ! ;] finally ;
 private
 
 \ A field type's text, from its first token (SD-SPAN).
@@ -1094,15 +1095,14 @@ EXPORT CHECK:UNSEEN-COVERS?
    SD-ADDR-ARM ;
 
 \ Opens member i: its fields follow, its header clauses and a replay's field
-\ names repeat only within it, and SELF-A holds the first pointee its record
+\ names repeat only within it, and SELF-TOK holds the first pointee its record
 \ recorded while it was listed, none if it has none.
 : MEM-BEGIN ( n -- ) {: i:n :}
    i M.FAM MEM-CELL @ SD-OPEN
    0 SEEN-FIELD !
    SEEN-CLEAR
    i M.PTEE-U MEM-CELL @ {: pu:n :}
-   pu 0 <> IF i MEM-PTEE @ SELF-A ! THEN
-   pu SELF-U !
+   pu 0 <> IF i MEM-PTEE @ pu >str ELSE s" " THEN SELF-TOK !
    0 i M.LISTED MEM-CELL !
    DECL-EVENT:MEMBER ;
 \ ;STRUCTURE: the open member is closed, its field range and width set, its
@@ -1273,15 +1273,15 @@ EXPORT CHECK:UNSEEN-COVERS?
 : WRAP-DRIVE ( -- )
    DECL-PARAM-CLEAR
    NEXT {: ns:str :}
-   NAME-A @ NAME-U @ >str DECL-REJECT:FAMILY!
+   NAME-TOK @ DECL-REJECT:FAMILY!
    ns STR:LEN 0= IF s" missing name"
       s" write the family name after `NEWTYPE`, as in `NEWTYPE path str`"
       TYPE-DECL:E-TDECL-SYNTAX DECL-REJECT:REJECT throw THEN
-   NAME-A @ NAME-U @ >str DECL-REJECT:TOKEN!
+   NAME-TOK @ DECL-REJECT:TOKEN!
    ns dup TDECL-NAME-PREFLIGHT-XT REQUIRE-NAME
-   ns NAME-A @ NAME-U @ >str 0 SD-REGISTER
+   ns NAME-TOK @ 0 SD-REGISTER
    0 FIELD-MISS !
-   NEXT dup STR:DATA BASE-A !  dup STR:LEN BASE-U !
+   NEXT dup BASE-TOK !
    PK-CELL RESOLVE-TYPE {: node:n :}
    FIELD-MISS @ 0= IF s" base" node EMIT-FIELD THEN
    NEXT STR:LEN 0 <> IF
@@ -1289,13 +1289,13 @@ EXPORT CHECK:UNSEEN-COVERS?
       s" give one base type after the name, as in `NEWTYPE path str`, and end the line there"
       TYPE-DECL:E-TDECL-SYNTAX DECL-REJECT:REJECT throw THEN
    DECL-REJECT:AT-FAMILY SD-SHAPE SD-SEAL
-   ns BASE-A @ BASE-U @ >str ONE-NAME-GATE ;
+   ns BASE-TOK @ ONE-NAME-GATE ;
 
 \ Takes the name as written and the kind, the declaration's keyword, "newtype"
 \ or "deftype". The stream has no closer, so a rejected one resynchronizes to
 \ its end.
 : WRAP-FRONT ( str str -- str str [ -- parses nominal ] )
-   swap dup STR:DATA NAME-A !  STR:LEN NAME-U !
+   swap NAME-TOK !
    s" " [: SD-RESET WRAP-DRIVE ;] ;
 
 : DECLARE-STRUCTURE ( -- ) SD-FRONT DECL-FRONT:RUN ;

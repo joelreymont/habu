@@ -66,9 +66,10 @@ public
 private
 EXPORT BOOT:ptr-cell-mark
 EXPORT POINTER-STORAGE:PERSISTED-TABLE-BASE
+EXPORT POINTER-STORAGE:PERSISTED-OPTION-CELL
 
 \ Each entry is a datum laid where it is declared: an aligned header of ENTRY-CELLS
-\ cells, its first an address cell holding the entry declared before it, NULL-PTR
+\ cells, its first an address cell holding the entry declared before it, none
 \ for the first, then its package and name bytes, its atoms and its REF's
 \ bytes, each offset taken from the entry's own start. LAST-ENTRY holds the newest
 \ entry; ENTRIES-INDEX lays the index, a datum whose address cell i holds entry i, so
@@ -92,21 +93,31 @@ EXPORT POINTER-STORAGE:PERSISTED-TABLE-BASE
 4 constant FL-IMMEDIATE
 
 variable ENTRY-N
-PERSISTED-PTR-VARIABLE LAST-ENTRY
+PERSISTED-OPTION-CELL LAST-ENTRY
 PERSISTED-TABLE-BASE INDEX
+
+CAST: >LINK ( ^n -- ^nullable<n> )
 
 : HEADER-FIELD ( ^n n -- ^n )
    cells + ;
 
+\ The entry ENTRY-OPEN opened last, which every field write follows.
+: NEWEST-ENTRY ( -- ^n )
+   LAST-ENTRY @ MATCH nullable
+      none OF s" prims: an entry field is written before any entry opens"
+         EXIT-STATUS:INTERNAL die ENDOF
+      some OF ENDOF
+   ;MATCH ;
+
 : OPEN-FIELD ( n -- ^n )
-   LAST-ENTRY @ swap HEADER-FIELD ;
+   NEWEST-ENTRY swap HEADER-FIELD ;
 
 \ The offset of `here` from the open entry's start.
 : ENTRY-HERE ( -- n )
-   here LAST-ENTRY @ BYTE-VIEW - ;
+   here NEWEST-ENTRY BYTE-VIEW - ;
 
-: ENTRY-PREV ( ^n -- ^n )
-   F-PREV ptr-field @ ;
+: ENTRY-PREV ( ^n -- nullable<n> )
+   F-PREV HEADER-FIELD >LINK @ ;
 
 : INDEX-BASE ( -- ^n )
    INDEX @ ;
@@ -126,7 +137,7 @@ PERSISTED-TABLE-BASE INDEX
 : CODE, ( n -- ) {: code:n :}
    F-REF-LEN OPEN-FIELD @ 0 <> IF
       s" prims: an atom follows REF in entry " ERROR-TEXT:TYPE
-      LAST-ENTRY @ BYTE-VIEW F-NAME-OFF OPEN-FIELD @ + F-NAME-LEN OPEN-FIELD @ >str
+      NEWEST-ENTRY BYTE-VIEW F-NAME-OFF OPEN-FIELD @ + F-NAME-LEN OPEN-FIELD @ >str
       EXIT-STATUS:INTERNAL die
    THEN
    code c,
@@ -181,10 +192,10 @@ PERSISTED-TABLE-BASE INDEX
    datum
    here CELL-VIEW {: at:^ :}
    here 0 , ptr-cell-mark
-   LAST-ENTRY @ at 0 ptr-field !
+   LAST-ENTRY @ at F-PREV HEADER-FIELD >LINK !
    kind ,
    ENTRY-CELLS 2 - 0 ?do 0 , loop
-   at LAST-ENTRY ! ;
+   at NULLABLE:SOME LAST-ENTRY ! ;
 
 \ The name is the last token an opener parses; the entry's atoms follow it.
 : ENTRY-NAME ( -- )
@@ -250,6 +261,11 @@ PERSISTED-TABLE-BASE INDEX
    ENTRY-N @ 0 ?do here 0 , ptr-cell-mark loop
    LAST-ENTRY @
    ENTRY-N @ 0 ?do
+      MATCH nullable
+         none OF s" prims: fewer entries are linked than ENTRY-N counts"
+            EXIT-STATUS:INTERNAL die ENDOF
+         some OF ENDOF
+      ;MATCH
       dup at ENTRY-N @ 1 - i - ptr-field !
       ENTRY-PREV
    loop drop
