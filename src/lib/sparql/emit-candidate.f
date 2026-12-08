@@ -426,7 +426,7 @@ STRUCTURE part-test DERIVE addr
    NULL-PTR it ITEM-WHERE !
    NULL-PTR it ITEM-JOINED ! NULL-PTR it ITEM-UNION-COLUMNS !
    NULL-PTR it ITEM-PROBES ! NULL-PTR it ITEM-APART !
-   false it ITEM-LOOKUP ! 0 it ITEM-PARTS !
+   false it ITEM-LOOKUP ! 0 it ITEM-PARTS ! false it ITEM-HOISTED !
    plan AL 0 [type] choice VEC:NEW it ITEM-CHOICES ! it ;
 
 : NEW-ITEM ( ^plan ^VEC:vector<item> n kind -- ^item )

@@ -6178,7 +6178,8 @@ HEAVY-SLICE-READ
    s" IS NULL OR" STR:COUNT-SUB 1 T= ;
 
 \ A fenced group's reach, read by its by-branch or arms CTE and by a deeper
-\ reach's body; five groups that join none.
+\ reach's body, also of a key a sub-SELECT binds, whose one CTE the reach
+\ and the enclosing group read; five groups that join none.
 : TEST-REACH ( ^ARENA:arena -- ) {: arena:^ :}
    arena ARENA:ALLOCATOR {: al:^ :}
    s" a by-branch OPTIONAL's numbered CTE reads its group's reach" T-LABEL
@@ -6186,6 +6187,20 @@ HEAVY-SLICE-READ
    LATE-STORE al PAIR-SQL {: a:str :}
    a s" AS MATERIALIZED (SELECT DISTINCT * FROM " STR:COUNT-SUB 1 T=
    a s" AS rn FROM t2 AS t3 CROSS JOIN k.n AS t4 " STR:COUNT-SUB 1 T=
+   s" a by-branch OPTIONAL's numbered CTE reads the reach of a sub-SELECT's key"
+   T-LABEL
+   s" SELECT * WHERE { { SELECT ?s WHERE { ?s <urn:t> <urn:k> } } OPTIONAL { ?s <urn:a> ?a OPTIONAL { ?s <urn:d> ?d } } }"
+   LATE-STORE al PAIR-SQL {: e:str :}
+   e s" WITH t3 AS MATERIALIZED (SELECT t2.id AS v1 FROM k.n AS t2 " STR:STARTS-WITH? TTRUE
+   e s" t5 AS MATERIALIZED (SELECT DISTINCT * FROM (SELECT t4.v1 AS v1 FROM t3 AS t4) AS p)"
+   STR:COUNT-SUB 1 T=
+   e s" AS rn FROM t5 AS t6 CROSS JOIN k.n AS t7 " STR:COUNT-SUB 1 T=
+   e s" FROM t3 AS t" STR:COUNT-SUB 2 T=
+   s" two fenced OPTIONALs read one CTE of a sub-SELECT's key" T-LABEL
+   s" SELECT * WHERE { { SELECT ?s WHERE { ?s <urn:t> <urn:k> } } OPTIONAL { ?s <urn:a> ?a OPTIONAL { ?s <urn:d> ?d } } OPTIONAL { ?s <urn:b> ?b OPTIONAL { ?s <urn:d> ?e } } }"
+   LATE-STORE al PAIR-SQL {: f:str :}
+   f s" (SELECT t2.id AS v1 FROM k.n AS t2 " STR:COUNT-SUB 1 T=
+   f s" AS MATERIALIZED t" STR:COUNT-SUB 0 T=
    s" a union's arms CTE reads its group's reach" T-LABEL
    s" SELECT * WHERE { ?s <urn:t> <urn:k> OPTIONAL { ?s <urn:a> ?a . ?s <urn:d> ?d } }"
    LATE-STORE al PAIR-SQL {: b:str :}

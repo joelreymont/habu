@@ -280,6 +280,8 @@ STRUCTURE item DERIVE addr
    FIELD s u32
    FIELD p u32
    FIELD o u32
+   \ A sub-SELECT's: its table reads the materialized CTE a reach reads.
+   FIELD hoisted bool
 ;STRUCTURE
 ;MUTUAL
 

@@ -88,12 +88,16 @@
 \ A group of two or more items, compiled with the enclosing items so far
 \ and holding a union that is no rows union or an OPTIONAL that joins by
 \ branch, first joins its reach, unless an EXISTS around it substitutes a
-\ binding: a statement CTE of the distinct values of V, the variables
-\ bound both by the triples of the group's first run of joined items and
-\ by the enclosing items' single-source triples. Its body replays those
-\ enclosing triples, joined to the reach of the enclosing group where one
-\ shares a variable.
-\ Every solution so far extends a solution of those triples, so the reach
+\ binding: a statement CTE of the distinct values of V, the variables the
+\ triples of the group's first run of joined items bind that the enclosing
+\ items' single-source triples bind too, or that an enclosing sub-SELECT
+\ reading no enclosing row and in no walk's steps binds always. Its body
+\ replays those enclosing triples, joined to the reach of the enclosing
+\ group where one shares a variable, and reads each such sub-SELECT that
+\ binds a variable of V from a materialized CTE at the WITH, which the
+\ enclosing group then reads too, so PostgreSQL computes it once and its
+\ rows are the same in both.
+\ Every solution so far extends a solution of those items, so the reach
 \ holds every value a row of the group needs to meet them; its columns are
 \ distinct and bound always, so joining it multiplies no row and is a
 \ semi-join, under Join, LeftJoin and Minus alike. The fences, the
@@ -1396,20 +1400,56 @@ STRUCTURE unshared DERIVE addr FIELD var n FIELD terms ^n ;STRUCTURE
       if true unloop exit then
    loop false ;
 
+\ Whether the item is a sub-SELECT a reach may read: live, and reading no
+\ enclosing row and in no walk's steps, as a CTE at the WITH must.
+: READ-SELECT? ( ^plan ^item -- bool )
+   {: plan it:^ :}
+   it ITEM-KIND @ KIND-TABLE KIND-EQ 0= if false exit then
+   plan TREE it ITEM-NODE @ NODE-K N-SELECT <> if false exit then
+   it LIVE-COUNT 0= if false exit then
+   plan ROW-FREE? plan IN-STEPS? 0= and ;
+
+\ Whether the item is a READ-SELECT? that binds variable n always.
+: SELECT-HOLDS? ( ^plan ^item n -- bool )
+   {: plan it:^ var:n :}
+   plan it READ-SELECT? 0= if false exit then
+   it ITEM-COLUMNS @ {: cols:^ :}
+   cols var FIND-VAR {: k:n :}
+   k 0< if false exit then
+   cols k VEC:AT BINDING-ALWAYS? ;
+
+\ Whether an item of given SELECT-HOLDS? variable n.
+: GIVEN-SELECTS? ( ^plan ^VEC:vector<item> n -- bool )
+   {: plan given:^ var:n :}
+   given VEC:COUNT 0 ?do
+      plan given i VEC:AT var SELECT-HOLDS? if true unloop exit then
+   loop false ;
+
+\ Whether the item SELECT-HOLDS? a variable of the list.
+: SELECTS-ANY? ( ^plan ^item ^VEC:vector<binding> -- bool )
+   {: plan it:^ list:^ :}
+   list LEN 0 ?do
+      plan it list i VEC:AT BINDING-VAR @ SELECT-HOLDS?
+      if true unloop exit then
+   loop false ;
+
 \ Adds to vs each column of the item that a replayed item of given binds,
-\ each variable once.
+\ or an item of given SELECT-HOLDS?, each variable once.
 : +REACH-VARS ( ^plan ^VEC:vector<item> ^item ^VEC:vector<binding> -- )
    {: plan given:^ it:^ vs:^ :}
    it ITEM-COLUMNS @ {: cols:^ :}
    cols LEN 0 ?do
       cols i VEC:AT {: c:^ :}
       c BINDING-VAR @ {: var:n :}
-      vs var FIND-VAR 0< plan given var GIVEN-HOLDS? and
-      if c vs COPY-BINDING then
+      vs var FIND-VAR 0< if
+         plan given var GIVEN-HOLDS? plan given var GIVEN-SELECTS? or
+         if c vs COPY-BINDING then
+      then
    loop ;
 
 \ The reach's variables, in the work arena: those the triples of the
-\ items' first run and the replayed items of given both bind.
+\ items' first run bind that a replayed item of given binds, or an item of
+\ given SELECT-HOLDS?.
 : REACH-VARS ( ^plan ^VEC:vector<item> ^VEC:vector<item>
       -- ^VEC:vector<binding> )
    {: plan given:^ items:^ :}
@@ -1441,9 +1481,23 @@ STRUCTURE unshared DERIVE addr FIELD var n FIELD terms ^n ;STRUCTURE
    plan items l LEVEL-NODE @ plan TEXTS l LEVEL-REACH-NAME @ TEXT-REL cols
    false CHILD-ITEM ;
 
-\ Adds to the items each replayed item of given, under its graph.
-: +REPLAYS ( ^plan ^VEC:vector<item> ^VEC:vector<item> -- )
-   {: plan given:^ items:^ :}
+\ Adds to the items a read of sub-SELECT g by the name of a materialized
+\ CTE at the WITH holding its table, made on g's first read, which g then
+\ reads in place of its table.
+: +SELECT-READ ( ^plan ^VEC:vector<item> ^item -- )
+   {: plan items:^ g:^ :}
+   g ITEM-HOISTED @ 0= if
+      plan g ITEM-TABLE @ ONCE-TABLE g ITEM-TABLE !  true g ITEM-HOISTED !
+   then
+   g ITEM-COLUMNS @ {: cols:^ :}
+   plan items g ITEM-NODE @ g ITEM-TABLE @
+   cols plan AL cols VEC:COUNT COPY-BINDINGS false CHILD-ITEM ;
+
+\ Adds to the items each replayed item of given, under its graph, and a
+\ read of each item of given that SELECTS-ANY? of vs.
+: +REPLAYS ( ^plan ^VEC:vector<item> ^VEC:vector<binding>
+      ^VEC:vector<item> -- )
+   {: plan given:^ vs:^ items:^ :}
    plan PLAN-GRAPH @ {: outer:str :}
    given VEC:COUNT 0 ?do
       given i VEC:AT {: g:^ :}
@@ -1451,10 +1505,12 @@ STRUCTURE unshared DERIVE addr FIELD var n FIELD terms ^n ;STRUCTURE
          g ITEM-GRAPH @ plan PLAN-GRAPH !
          plan items g ITEM-NODE @ TRIPLE-ITEM
       then
+      plan g vs SELECTS-ANY? if plan items g +SELECT-READ then
    loop outer plan PLAN-GRAPH ! ;
 
-\ Level k's reach CTE of vs: the owner level's reach and the replayed given
-\ items, folded as a group; its columns (none if statically empty) and name.
+\ Level k's reach CTE of vs: the owner level's reach, the replayed given
+\ items and a read of each given sub-SELECT that SELECTS-ANY? of vs, folded
+\ as a group; its columns (none if statically empty) and name.
 : REACH-FOLD ( ^plan n n ^VEC:vector<binding>
       -- ^VEC:vector<binding> str )
    {: plan k:n owner:n vs:^ :}
@@ -1466,7 +1522,7 @@ STRUCTURE unshared DERIVE addr FIELD var n FIELD terms ^n ;STRUCTURE
    plan AL 0 [type] n VEC:NEW {: filters:^ :}
    plan EDGE-GROUP node items filters PUSH-LEVEL
    plan owner given items +OWNER-REACH
-   plan given items +REPLAYS
+   plan given vs items +REPLAYS
    plan items NULL-PTR filters NARROW
    items DROP-NARROWING
    plan PLAN-STATEMENT @ {: st:^ :}
