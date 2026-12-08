@@ -460,6 +460,7 @@ width, cell count or byte count worked out by hand: a type's width can change.
 | `TYPED-VARIABLE V t` | one typed cell or record | `( -- ^t )` |
 | `TYPED-VARIABLE V ^t` | a cell holding an address of `t` | `( -- ^^t )` |
 | `n TYPED-BUFFER TB t` | a fixed array of `t` | `( n -- ^t )` |
+| `DEFER-LAYOUT-BUFFER DB t` | a table of a type `LAYOUT-BUFFER` lays out (a `STRUCTURE` or `NEWTYPE`) whose count a load sets; a build keeps it with its address and quotation cells, a later file's growth included | `( n -- ^t )` plus `DB-GROW ( n -- )`, which sets the count and keeps the elements, zeroing those it exposes, and `DB-BIND ( n -- )`, which sets it and, past the capacity, starts a fresh zeroed table; either may move it — keep indices, reacquire ptrs; `n`, `bool`, a pointer or a quotation is `E-BAD-STORAGE`: put it in a one-field `STRUCTURE` |
 | `TYPED-VARIABLE V t SCRATCH-ONLY`, `n TYPED-BUFFER TB t SCRATCH-ONLY` | typed storage a build leaves out, zero again in its next piece | `( -- ^t )`, `( n -- ^t )` |
 | `n PTR-U8-TABLE TT` | a fixed table of byte pointers | `( -- ^^u8 )`, indexed with `ptr-field` |
 | `n PERSISTED-PTR-U8-TABLE TT` | a `PTR-U8-TABLE` whose cells keep their addresses across a save | `( -- ^^u8 )`, indexed with `ptr-field` |
@@ -823,5 +824,5 @@ forth.md: **Testing**.
 | Testing | assertions, a suite example, runner and property rules |
 | Diagnosing a checker miss | find the layer that is wrong |
 | Comments & hygiene | debug prints, a rejected definition's report |
-| Habu Native Tooling Gotchas | debugger, xref, `DYNAMIC-BUFFER`, `ARENA`, `HEAP`, alignment, absent words, escapes |
+| Habu Native Tooling Gotchas | debugger, xref, `DYNAMIC-BUFFER`, `DEFER-LAYOUT-BUFFER`, `ARENA`, `HEAP`, alignment, absent words, escapes |
 | Native Forth Gotchas … | compile-only words, `case`, `parse-name` |

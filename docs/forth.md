@@ -2443,14 +2443,30 @@ runtime or analysis layer.
   stale cells beyond the old count survive: a column whose zero is a default is
   cleared over the newly exposed range by the reserving word.
   `NAME-RELEASE` frees the storage and is safe to repeat. The storage is
-  transient: release before saving an image; image-retained values use
-  dictionary storage. With `u8`, `index NAME` is `( n -- ^u8 )` at byte
+  transient: release before saving an image. Data a build keeps lives in
+  dictionary storage: a fixed count in `TYPED-VARIABLE` or `TYPED-BUFFER`, a
+  count a load sets in `DEFER-LAYOUT-BUFFER`. With `u8`, `index NAME` is `( n -- ^u8 )` at byte
   `index`, read and written with `c@`/`c!`, never cell `@`; with `char` it is
   `( n -- ^char )` at byte `index`; with `u16` or `u32` it is `( n -- ^u16 )`
   or `( n -- ^u32 )` at byte `index` times 2 or 4. `@` and `!` through a
   `^char`, `^u16` or `^u32` element move its bytes, a fetch zero-extending.
   `count NAME-RESERVE` counts
   elements, and the capacity is the request's bytes rounded up to a cell.
+- **`DEFER-LAYOUT-BUFFER NAME Type` for a table a load sizes**: `index NAME` is
+  `( n -- ^Type )` with no count in the declaration. `count NAME-GROW ( n -- )`
+  sets the count and keeps the elements, zeroing those it exposes; past the
+  capacity it moves the table to a region at least twice the old capacity.
+  `count NAME-BIND ( n -- )` sets the count; past the capacity it moves to a
+  fresh zeroed region of that count and drops the elements. Both allot in
+  dictionary storage and declare the region's address and quotation cells, so a
+  table a load grows, at top level or in a word top level runs, a later file
+  included, is kept by a build with what those cells hold. A move leaves the old
+  region zeroed and a pointer the accessor answered before it stale: keep
+  indices. The type is one `LAYOUT-BUFFER` lays out, a `STRUCTURE` or a
+  `NEWTYPE`; `n`, `bool`, a pointer or a quotation is rejected `E-BAD-STORAGE`
+  ("no type a layout buffer can lay out"), so such a column is a one-field
+  `STRUCTURE`. `NAME-BIND` and `NAME-GROW` must be free; the accessor checks no
+  index.
 - **An arena is a `^ARENA:arena` for records that share one lifetime**
   (`src/lib/arena.f`). `ARENA:NEW ( -- ^ARENA:arena )` makes one;
   `ARENA:NEW-IN ( ^ARENA:arena -- ^ARENA:arena )` makes a child, released
@@ -2694,9 +2710,9 @@ sections above.
   `SAME-ID` is `( x x -- )`) compares two allocations:
   `E-RIGID-REGION-MISMATCH`, as two calls of `RG-ONE` are.
 - **A rejected storage declaration defines nothing.** `LAYOUT-BUFFER`,
-  `DEFER-LAYOUT-BUFFER`, `TYPED-BUFFER`, `TYPED-VARIABLE`, `DYNAMIC-BUFFER` and
-  `ARENA` require a valid storable type and name, plus a valid count where the
-  definer takes one. Unknown, malformed or missing types; missing names; names
+  `DEFER-LAYOUT-BUFFER`, `TYPED-BUFFER`, `TYPED-VARIABLE`, `DYNAMIC-BUFFER`,
+  `ARENA` and `HEAP` require a valid storable type and name, plus a valid count
+  where the definer takes one. Unknown, malformed or missing types; missing names; names
   with more than one `:`; and an invalid literal count are `E-BAD-STORAGE` at
   the offending token. The name is on the definer's line, the type starts on the
   name's line; a following-line token belongs to the next statement. A computed
