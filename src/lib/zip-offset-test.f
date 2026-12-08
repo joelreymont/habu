@@ -36,8 +36,10 @@ package ZIP
    node ARCHIVE-REC-SOURCE-LEN @ node ARCHIVE-REC-PATH-LEN !
    node FILE-CHUNK BUFFER-ALLOC node ARCHIVE-REC-COPY-BUF !
    fd >FD data FD:WRITE-FULL data STR:LEN node ARCHIVE-REC-RAW-LEN !
-   fd data STR:LEN OS-FILE:MAP-READ {: mapped:^ :}
-   mapped NULL? if E-READ throw then
+   fd data STR:LEN OS-FILE:MAP-READ MATCH nullable
+      none OF E-READ throw ENDOF
+      some OF ENDOF
+   ;MATCH {: mapped:^ :}
    mapped NULLABLE:SOME node ARCHIVE-REC-RAW-PTR !
    node mapped data STR:LEN >str COPY-IN STR:DATA
    node ARCHIVE-REC-DIRECTORY-PTR !

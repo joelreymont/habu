@@ -403,8 +403,8 @@ CAST: >BYTES ( n -- ^u8 )
    a COM:ARRAY-SLOT @ {: none:COM:array :}
    s" ARRAY-COUNT of a null array is 0" T-LABEL
    none COM:ARRAY-COUNT 0 T=
-   s" WITH-DATA runs its body with a null array's null address" T-LABEL
-   none [: NULL-PTR = ;] COM:WITH-DATA TTRUE ;
+   s" WITH-DATA runs its body with a null array" T-LABEL
+   none [: drop true ;] COM:WITH-DATA TTRUE ;
 
 \ The text E-VARIANT states for a BSTR read as an integer.
 : STATED ( ^COM:value -- n str )

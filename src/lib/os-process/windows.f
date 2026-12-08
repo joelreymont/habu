@@ -134,7 +134,15 @@ LIST-AT LIST-CAP + constant PARTS-AT
 : PATH@ ( ^n -- ^u8 ) SPAWN-ABI:PATH 1 cells / ptr-field @ ;
 : ARGV@ ( ^n -- ^^u8 ) SPAWN-ABI:ARGV 1 cells / ptr-field @ ;
 : ENVP@ ( ^n -- ^^u8 ) SPAWN-ABI:ENVP 1 cells / ptr-field @ ;
-: CWD@ ( ^n -- ^u8 ) SPAWN-ABI:CWD 1 cells / ptr-field @ ;
+\ The request's directory cell, none for the caller's directory.
+CAST: >CWD-CELL ( ^n -- ^nullable<u8> )
+: CWD@ ( ^n -- nullable<u8> ) SPAWN-ABI:CWD + >CWD-CELL @ ;
+
+: DIR-SET? ( ^n -- bool )
+   CWD@ MATCH nullable
+      none OF false ENDOF
+      some OF drop true ENDOF
+   ;MATCH ;
 : FDS@ ( ^n -- ^n ) SPAWN-ABI:FDS 1 cells / ptr-field @ ;
 : NFDS@ ( ^n -- n ) SPAWN-ABI:NFDS + @ ;
 : PGROUP@ ( ^n -- n ) SPAWN-ABI:PGROUP + @ ;
@@ -412,7 +420,10 @@ JOB-LOCK TASK:FACILITY-INIT
 : OFFS-BYTES ( ^n -- n ) ENVP@ ROWS cells ;
 : PATH-BYTES ( ^n -- n ) PATH@ ZLEN WIDE-BYTES ;
 : CWD-BYTES ( ^n -- n )
-   CWD@ dup NULL-PTR = if drop 0 else ZLEN WIDE-BYTES then ;
+   CWD@ MATCH nullable
+      none OF 0 ENDOF
+      some OF ZLEN WIDE-BYTES ENDOF
+   ;MATCH ;
 : CMD-W-BYTES ( ^n -- n ) ARGV@ COMMAND-BYTES 2 * ;
 : ENV-BYTES ( ^n -- n ) ENVP@ ENV-UNITS 2 * ;
 
@@ -443,8 +454,10 @@ JOB-LOCK TASK:FACILITY-INIT
    dup 0<> if exit then drop
    req area CMD req area CMD-W over ZLEN 1+ OS-FILE:>WIDE-CAP
    dup 0<> if exit then drop
-   req CWD@ dup NULL-PTR = if drop 0 exit then
-   req area CWD-W over ZLEN 1+ OS-FILE:>WIDE-CAP ;
+   req CWD@ MATCH nullable
+      none OF 0 ENDOF
+      some OF req area CWD-W over ZLEN 1+ OS-FILE:>WIDE-CAP ENDOF
+   ;MATCH ;
 
 \ The sorted environment block: 0 or the errno.
 : ENVIRON ( ^n ^u8 -- n ) {: req:^ area:^ :}
@@ -454,8 +467,8 @@ JOB-LOCK TASK:FACILITY-INIT
    area OFFS envp ROWS req area ENV-W SORT
    req area ENV-W area OFFS envp ROWS req area SORTED-W SORTED 0 ;
 
-: DIRECTORY ( ^n ^u8 -- n )
-   over CWD@ NULL-PTR = if 2drop 0 exit then CWD-W PTR>N ;
+: DIRECTORY ( ^n ^u8 -- n ) {: req:^ area:^ :}
+   req DIR-SET? if req area CWD-W PTR>N else 0 then ;
 
 : PLACE-FLAGS ( n -- n ) {: place :}
    place SPAWN-ABI:CALLER-GROUP = if 0 exit then
@@ -481,7 +494,7 @@ JOB-LOCK TASK:FACILITY-INIT
 \ does: CreateProcessW answers ERROR_DIRECTORY for it and for a non-directory.
 : START-FAILED ( ^n ^u8 -- n )
    {: req:^ area:^ :}
-   FFI:ERRNO ERROR-DIRECTORY <> req CWD@ NULL-PTR = or
+   FFI:ERRNO ERROR-DIRECTORY <> req DIR-SET? 0= or
    if FAILED exit then
    req area CWD-W FILE-ATTRS -1 = if FAILED exit then
    OS-FILE:ENOTDIR negate ;
@@ -753,12 +766,20 @@ public
 : END-AS ( n -- )
    128 + EXIT-PROCESS ;
 
-\ Whether the open handle's file is the one the running program's image is
-\ mapped from; a file put at the image's path after a rename is not.
-: IMAGE? ( n -- bool ) {: h :}
-   h 1 OS-FILE:MAP-READ {: view:^ :}
-   view NULL-PTR = if false exit then
+private
+\ Whether the mapped view's file is the running program's image, the view
+\ unmapped.
+: VIEW-IMAGE? ( ^u8 -- bool ) {: view:^ :}
    0 MODULE-BASE view SAME-FILES 0=
    view 1 OS-FILE:UNMAP-FILE drop ;
+
+public
+\ Whether the open handle's file is the one the running program's image is
+\ mapped from; a file put at the image's path after a rename is not.
+: IMAGE? ( n -- bool )
+   1 OS-FILE:MAP-READ MATCH nullable
+      none OF false ENDOF
+      some OF VIEW-IMAGE? ENDOF
+   ;MATCH ;
 
 ;package

@@ -38,8 +38,8 @@ private
 PROCESS-SYMBOLS
 FUNCTION: WAIT4 wait4 ( n ^u8 n ^u8 -- i32 ) ;FUNCTION
 FUNCTION: SELF-PATH proc_pidpath ( n ^u8 n -- n ) ;FUNCTION
-FUNCTION: SIGACTION-CALL sigaction ( n ^u8 ^u8 -- i32 ) ;FUNCTION
-FUNCTION: SIGMASK-CALL pthread_sigmask ( n ^u8 ^u8 -- i32 ) ;FUNCTION
+FUNCTION: SIGACTION-CALL sigaction ( n nullable<u8> ^u8 -- i32 ) ;FUNCTION
+FUNCTION: SIGMASK-CALL pthread_sigmask ( n ^u8 nullable<u8> -- i32 ) ;FUNCTION
 FUNCTION: GETPGRP getpgrp ( -- i32 ) ;FUNCTION
 
 : PGROUP-CELL ( ^n -- ^n ) SPAWN-ABI:PGROUP + ;
@@ -187,7 +187,7 @@ create SA-OLD SA-BUF-BYTES allot   \ sigaction fills this; its prior content is 
    SA-ACT SA-FLAGS-OFF + cell-view ! ;
 
 : SIGACTION ( n -- n )
-   SA-ACT SA-OLD SIGACTION-CALL ;
+   SA-ACT NULLABLE:SOME SA-OLD SIGACTION-CALL ;
 
 \ SIG-DFL or SIG-IGN: an action the kernel takes itself, so no flags.
 : ACTION! ( n -- )
@@ -209,7 +209,7 @@ create MASK-SET MASK-BYTES allot
 \ pthread_sigmask answers an errno, not -1: 0 or -1.
 : UNBLOCK-SIGNAL ( n -- n )
    MASK-SET!
-   SIG-UNBLOCK MASK-SET NULL-PTR SIGMASK-CALL
+   SIG-UNBLOCK MASK-SET NULLABLE:NONE SIGMASK-CALL
    0 <> if -1 else 0 then ;
 
 public
@@ -234,7 +234,7 @@ public
 \ sigaction with no new action: 1 when the signal is ignored, 0 when not, -1
 \ when the call failed.
 : SIGNAL-IGNORED? ( n -- n )
-   NULL-PTR SA-OLD SIGACTION-CALL 0 <> if -1 exit then
+   NULLABLE:NONE SA-OLD SIGACTION-CALL 0 <> if -1 exit then
    SA-OLD cell-view @ SIG-IGN = if 1 else 0 then ;
 
 \ kill(getpid(), signal), which returns when the signal is ignored or caught, or

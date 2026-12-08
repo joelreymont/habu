@@ -28,6 +28,7 @@ require src/lib/reason.f
 require src/lib/fmt.f
 require src/lib/map-core.f
 require src/lib/adt/result.f
+require src/lib/adt/nullable.f
 
 \ Scoped commands: -9580..-9589, minted here beside the package its codes belong
 \ to (docs/forth-card.md § 6).
@@ -50,7 +51,7 @@ private
 \ and tasks never share a context. A halted task unwinds through each scope's
 \ `finally` as a throw does.
 TASK:+USER INNER ^n
-TASK:+USER RUNNING ^n
+TASK:+USER RUNNING nullable<n>
 
 STRUCTURE vectors DERIVE addr
    FIELD arg-bytes ^VEC:vector<u8>
@@ -186,7 +187,7 @@ LINEAR: ERASE ( CMD:command -- ^n )
    base cap MEM:BYTES-ALLOC-LEN MEM:RELEASE-BYTES ;
 
 \ Pop the context first, so a failing disposer cannot leave a freed context on
-\ the chain; a member never initialised is a NULL-PTR vector, which DELETE
+\ the chain; a member never initialised is a zero vector cell, which DELETE
 \ ignores.
 : CLOSE ( -- )
    INNER @ {: h:^ :}
@@ -485,8 +486,13 @@ private
    size cap !
    fresh ;
 
-: OUT-ROOM ( n -- ^u8 ) RUNNING @ {: h:^ :} h OUT-BASE h OUT-CAP PROCESS:OUT-LEN @ ROOM ;
-: ERR-ROOM ( n -- ^u8 ) RUNNING @ {: h:^ :} h ERR-BASE h ERR-CAP PROCESS:ERR-LEN @ ROOM ;
+: RUNNING-CONTEXT ( -- ^n )
+   RUNNING @ MATCH nullable
+      none OF s" process-command.f: a capture sink ran outside a run" EXIT-STATUS:INTERNAL die ENDOF
+      some OF ENDOF
+   ;MATCH ;
+: OUT-ROOM ( n -- ^u8 ) RUNNING-CONTEXT {: h:^ :} h OUT-BASE h OUT-CAP PROCESS:OUT-LEN @ ROOM ;
+: ERR-ROOM ( n -- ^u8 ) RUNNING-CONTEXT {: h:^ :} h ERR-BASE h ERR-CAP PROCESS:ERR-LEN @ ROOM ;
 
 \ Decompose the ending sum into exited/timed-out flags plus the code cell
 \ (all one cell, lossless): exit codes >= 128 stay distinct from signal deaths.
@@ -534,9 +540,9 @@ private
    h CHECK-PLACED
    h path PREPARE
    h CAPTURE-RESET
-   h RUNNING !
+   h NULLABLE:SOME RUNNING !
    h cancel timeout [: CAPTURE ;] catch {: code:n :} drop 2drop
-   NULL-PTR RUNNING !
+   NULLABLE:NONE RUNNING !
    PROCESS:OUT-LEN @ h OUT-LEN !
    PROCESS:ERR-LEN @ h ERR-LEN !
    PROCESS:CPU @ h CPU !

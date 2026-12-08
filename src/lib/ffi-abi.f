@@ -57,6 +57,7 @@ package FFI
 EXPORT BOOT:data-base
 EXPORT BOOT:ptr-cell-mark
 EXPORT BOOT:scratch-cell-mark
+EXPORT POINTER-STORAGE:PERSISTED-TABLE-BASE
 EXPORT CHECK:DEFINER-PLACE
 EXPORT CHECK:INTRINSIC
 EXPORT CHECK:INTRINSIC-TOP-ONLY
@@ -99,7 +100,7 @@ FFI-ABI:FBUF-BYTES 1 cells / constant REG-MAX
 
 \ CELL>PTR stays private: a foreign address carries no length, so only a word
 \ that knows the callee's width may publish one.
-: PTR>CELL ( ^a -- n ) NULL-PTR - ;
+: PTR>CELL ( ^a -- n ) PTR>N ;
 CAST: CELL>PTR ( n -- ^u8 )
 \ A nullable<u8> is its address or 0, the C argument's NULL.
 CAST: NULLABLE>CELL ( nullable<u8> -- n )
@@ -215,8 +216,8 @@ HB-TARGET-WINDOWS? [if]
 3 cells constant LIB-NEXT-OFF             \ the library index tried when this path does not open, or 0
 4 cells constant LIB-PATH-OFF             \ the path's address, a pointer cell
 5 cells constant LIB-ENTRY-BYTES
-PERSISTED-PTR-VARIABLE FN-TABLE
-PERSISTED-PTR-VARIABLE LIB-TABLE
+PERSISTED-TABLE-BASE FN-TABLE
+PERSISTED-TABLE-BASE LIB-TABLE
 variable FN-CAP
 variable LIB-CAP
 variable FN-N
@@ -1050,10 +1051,9 @@ variable CUR-LIB
 \ left: the run decides how it closes, from source the driver cannot read.
 ENUM decl-state closed open skipped left ;ENUM
 TYPED-VARIABLE DECL decl-state
-PTR-VARIABLE OPENER-A
-variable OPENER-U
+TYPED-VARIABLE OPENER str
 : CLOSED! ( -- )
-   construct decl-state closed DECL !  NULL-PTR OPENER-A !  0 OPENER-U ! ;
+   construct decl-state closed DECL !  s" " OPENER ! ;
 CLOSED!
 SCRATCH-VARIABLE SCOPE-WID   \ the wordlist LIBRARY/PROCESS-SYMBOLS was stated in
 SCRATCH-VARIABLE SCOPE-SET
@@ -1960,7 +1960,7 @@ HB-TARGET-WINDOWS? [if]
 \ declaration was read past.
 : SCOPE-REJECT ( str -- )
    {: m:str :}
-   OPENER-A @ OPENER-U @ SRCLOC:TOKEN!
+   OPENER @ dup STR:DATA swap STR:LEN SRCLOC:TOKEN!
    s" E-FFI-LIBRARY" REJECTION:OPEN  m REJECTION:EMIT-STR
    s" select one before it in its own package section, or at top level for a top-level declaration, with LIBRARY, VERSIONED-LIBRARY or PROCESS-SYMBOLS"
    HELP-STOP ;
@@ -1987,12 +1987,11 @@ HB-TARGET-WINDOWS? [if]
 
 : LEFT! ( -- )
    construct decl-state left DECL !
-   NULL-PTR OPENER-A !  0 OPENER-U ! ;
+   s" " OPENER ! ;
 
 \ The token that opened the declaration still open or skipped, as its reader
 \ gave it; empty when none is.
-: OPENER$ ( -- str )
-   OPENER-A @ OPENER-U @ >str ;
+: OPENER$ ( -- str ) OPENER @ ;
 
 \ The read-head transition from the FUNCTION: token at SRCLOC:TOKEN$: answers the
 \ name token, which `named` gets once the declaration is read, before it opens.
@@ -2011,7 +2010,7 @@ HB-TARGET-WINDOWS? [if]
       src TOK@ SYM!
       src EFFECT
       dup named execute
-      construct decl-state open DECL !  t STR:DATA OPENER-A !  t STR:LEN OPENER-U ! ;] KEEP-REST ;
+      construct decl-state open DECL !  t OPENER ! ;] KEEP-REST ;
 
 EXPORT PROVIDED-XT:DEF-TARGET
 

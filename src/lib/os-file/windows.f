@@ -66,7 +66,7 @@ FUNCTION: FILE-INFO-EX GetFileInformationByHandleEx ( n n ^u8 n -- i32 )
 FUNCTION: CREATE-DIRECTORY CreateDirectoryW ( ^u8 n -- i32 ) ;FUNCTION
 FUNCTION: FILE-ATTRS GetFileAttributesW ( ^u8 -- i32 ) ;FUNCTION
 FUNCTION: FLUSH-FILE FlushFileBuffers ( n -- i32 ) ;FUNCTION
-FUNCTION: SET-POINTER SetFilePointerEx ( n n ^u8 n -- i32 ) ;FUNCTION
+FUNCTION: SET-POINTER SetFilePointerEx ( n n nullable<u8> n -- i32 ) ;FUNCTION
 FUNCTION: SET-FILE-INFO SetFileInformationByHandle ( n n ^u8 n -- i32 )
 ;FUNCTION
 FUNCTION: HARD-LINK CreateHardLinkW ( ^u8 ^u8 n -- i32 ) ;FUNCTION
@@ -105,7 +105,7 @@ FUNCTION: TEMP-PATH GetTempPathW ( n ^u8 -- i32 ) ;FUNCTION
 FUNCTION: CURRENT-PATH GetCurrentDirectoryW ( n ^u8 -- i32 ) ;FUNCTION
 FUNCTION: CREATE-MAPPING CreateFileMappingW ( n n n n n n -- n )
    ;FUNCTION
-FUNCTION: MAP-VIEW MapViewOfFile ( n n n n n -- ^u8 ) ;FUNCTION
+FUNCTION: MAP-VIEW MapViewOfFile ( n n n n n -- nullable<u8> ) ;FUNCTION
 FUNCTION: UNMAP-VIEW UnmapViewOfFile ( ^u8 -- i32 ) ;FUNCTION
 FUNCTION: VIRTUAL-ALLOC VirtualAlloc ( n n n n -- n ) ;FUNCTION
 FUNCTION: VIRTUAL-FREE VirtualFree ( ^u8 n n -- i32 ) ;FUNCTION
@@ -122,11 +122,15 @@ FUNCTION: SET-INFORMATION NtSetInformationFile ( n ^u8 ^u8 n n -- i32 )
 ;FUNCTION
 
 create MAIN-BLOCK OS-FILE-ABI:BYTES SCRATCH-ALLOT
+\ The running task's user area, none on the main thread.
+CAST: >AREA-CELL ( ^u8 -- ^nullable<u8> )
+
 \ The running task's OS-FILE-ABI block; the main thread's is MAIN-BLOCK.
 : BLOCK ( -- ^u8 )
-   data-base USER-BAND:AREA-OFF + 0 ptr-field @
-   dup NULL-PTR = if drop MAIN-BLOCK exit then
-   REJECTION:BLOCK-BYTES + FS-PATH-ABI:BYTES + ;
+   data-base USER-BAND:AREA-OFF + >AREA-CELL @ MATCH nullable
+      none OF MAIN-BLOCK ENDOF
+      some OF REJECTION:BLOCK-BYTES + FS-PATH-ABI:BYTES + ENDOF
+   ;MATCH ;
 
 : BLOCK-CELL ( n -- ^n ) BLOCK + cell-view ;
 
@@ -564,11 +568,11 @@ $40 constant NON-DIRECTORY-FILE
    mode OPEN-WIDE ;
 
 \ The handles NONBLOCK! has marked or cleared, each with its mark in MARKS: 1
-\ while marked non-blocking; and in RECS its write record, NULL-PTR before its
+\ while marked non-blocking; and in RECS its write record, none before its
 \ first marked WRITE.
 DYNAMIC-BUFFER HELD n
 DYNAMIC-BUFFER MARKS n
-DYNAMIC-BUFFER RECS ^u8
+DYNAMIC-BUFFER RECS nullable<u8>
 variable HELD-COUNT
 \ An SRWLOCK, zero when free: any task may use or close a handle another
 \ made, so every access to the table holds it.
@@ -588,14 +592,14 @@ variable HELD-COUNT
    h HELD-AT dup 0 >= if exit then drop
    HELD-COUNT @ {: at :}
    at 1+ HELD-RESERVE  at 1+ MARKS-RESERVE  at 1+ RECS-RESERVE
-   h at HELD !  0 at MARKS !  NULL-PTR at RECS !
+   h at HELD !  0 at MARKS !  NULLABLE:NONE at RECS !
    at 1+ HELD-COUNT !
    at ;
 
 \ Drops the handle, the last entry taking its place: its write record.
-: TABLE-DROP ( n -- ^u8 ) HELD-AT {: at :}
-   at 0 < if NULL-PTR exit then
-   at RECS @ {: rec:^ :}
+: TABLE-DROP ( n -- nullable<u8> ) HELD-AT {: at :}
+   at 0 < if NULLABLE:NONE exit then
+   at RECS @ {: rec :}
    HELD-COUNT @ 1- {: last :}
    last HELD @ at HELD !  last MARKS @ at MARKS !
    last RECS @ at RECS !
@@ -753,11 +757,12 @@ ROOM-OFF 1 cells + constant FRAME-OFF
 FRAME-OFF WRITE-ABI:BYTES + constant BUF-OFF
 BUF-OFF PIPE-BYTES + constant REC-BYTES
 
-CAST: >LINK ( ^n -- ^^u8 )
+CAST: >LINK ( ^n -- ^nullable<u8> )
 : REC-STATE ( ^u8 -- ^n ) STATE-OFF + cell-view ;
 : REC-MOVED ( ^u8 -- ^u8 ) MOVED-OFF + ;
 : REC-WAIT ( ^u8 -- ^u8 ) WAIT-OFF + ;
-: REC-NEXT ( ^u8 -- ^^u8 ) LINK-OFF + cell-view >LINK ;
+\ The next CLOSING record.
+: REC-NEXT ( ^u8 -- ^nullable<u8> ) LINK-OFF + cell-view >LINK ;
 \ The room estimate, at most the bytes the pipe has room for: the reader only
 \ raises the room, and every write lowers the estimate or empties it.
 : REC-ROOM ( ^u8 -- ^n ) ROOM-OFF + cell-view ;
@@ -774,23 +779,23 @@ $FFFFFFFF constant INFINITE
 8 constant WT-EXECUTE-ONLY-ONCE
 $80 constant WT-EXECUTE-IN-PERSISTENT-THREAD
 \ The first CLOSING record, each linking the next.
-TYPED-VARIABLE CLOSINGS ^u8 SCRATCH-ONLY
+TYPED-VARIABLE CLOSINGS nullable<u8> SCRATCH-ONLY
 
 \ The address VirtualAlloc answered, as the pointer of the pages it made.
 CAST: MAPPED>PTR ( n -- ^u8 )
 
-\ NULL-PTR and the errno, the record's pages released.
-: UNMAPPED ( ^u8 n -- ^u8 n ) {: rec:^ e :}
-   rec 0 MEM-RELEASE VIRTUAL-FREE drop  NULL-PTR e ;
+\ None and the errno, the record's pages released.
+: UNMAPPED ( ^u8 n -- nullable<u8> n ) {: rec:^ e :}
+   rec 0 MEM-RELEASE VIRTUAL-FREE drop  NULLABLE:NONE e ;
 
-\ A new IDLE write record and 0, or NULL-PTR and the errno. It is
+\ A new IDLE write record and 0, or none and the errno. It is
 \ VirtualAlloc's own pages, which nothing moves while a write is in flight.
 \ Its frame's DONE is an auto-reset event and its data, moved and OVERLAPPED
 \ cells are the record's own.
-: REC-ALLOC ( -- ^u8 n )
+: REC-ALLOC ( -- nullable<u8> n )
    0 REC-BYTES MEM-COMMIT MEM-RESERVE or PAGE-READWRITE VIRTUAL-ALLOC
    {: at :}
-   at 0= if FAILED nip NULL-PTR swap exit then
+   at 0= if FAILED nip NULLABLE:NONE swap exit then
    at MAPPED>PTR {: rec:^ :}
    rec OVL-OPEN 0= if rec FAILED nip UNMAPPED exit then
    0 0 0 0 CREATE-EVENT {: done :}
@@ -799,7 +804,7 @@ CAST: MAPPED>PTR ( n -- ^u8 )
    rec REC-BUF PTR>N rec WRITE-ABI:DATA-OFF REC-FRAME LE:U64!
    rec REC-MOVED PTR>N rec WRITE-ABI:MOVED-OFF REC-FRAME LE:U64!
    rec PTR>N rec WRITE-ABI:OVL-OFF REC-FRAME LE:U64!
-   IDLE rec REC-STATE !  0 rec REC-ROOM !  rec 0 ;
+   IDLE rec REC-STATE !  0 rec REC-ROOM !  rec NULLABLE:SOME 0 ;
 
 : REC-FREE ( ^u8 -- ) {: rec:^ :}
    rec WRITE-ABI:DONE-OFF REC-FRAME LE:U64@ CLOSE-HANDLE drop
@@ -873,63 +878,85 @@ CAST: MAPPED>PTR ( n -- ^u8 )
 : REC-CLOSED? ( ^u8 -- bool )
    1 swap WRITE-ABI:DONE-OFF REC-FRAME PTR>N 0 0 WAIT-ANY 0= ;
 
-\ The CLOSING record at link, unlinked and freed once its wait's callback has
-\ closed the handle: the next link.
-: REAP-AT ( ^^u8 -- ^^u8 ) {: link:^ :}
-   link @ {: rec:^ :}
+\ The CLOSING record rec at link, unlinked and freed once its wait's callback
+\ has closed the handle: the next link.
+: REAP-AT ( ^nullable<u8> ^u8 -- ^nullable<u8> ) {: link:^ rec:^ :}
    rec REC-CLOSED? 0= if rec REC-NEXT exit then
    rec REC-NEXT @ link !
    rec REC-WAIT LE:U64@ UNREGISTER-WAIT drop
    rec REC-FREE  link ;
 
-: TABLE-REAP ( -- )
-   CLOSINGS begin dup @ NULL-PTR <> while REAP-AT repeat drop ;
+\ The next link and true, or link and false at the list's end.
+: REAP-NEXT ( ^nullable<u8> -- ^nullable<u8> bool ) {: link:^ :}
+   link link @ MATCH nullable
+      none OF false ENDOF
+      some OF REAP-AT true ENDOF
+   ;MATCH ;
 
-\ The handle's record, observed, and its state; NULL-PTR and IDLE for none.
-: TABLE-OBSERVED ( n -- ^u8 n ) {: h :}
+: TABLE-REAP ( -- )
+   CLOSINGS begin REAP-NEXT 0= until drop ;
+
+\ The record's state, observed.
+: OBSERVED-STATE ( n ^u8 -- n ) {: h rec:^ :}
+   h rec REC-OBSERVE  rec REC-STATE @ ;
+
+\ The handle's record, observed, and its state; none and IDLE for none.
+: TABLE-OBSERVED ( n -- nullable<u8> n ) {: h :}
    h HELD-AT {: at :}
-   at 0 < if NULL-PTR IDLE exit then
-   at RECS @ {: rec:^ :}
-   rec NULL-PTR = if rec IDLE exit then
-   h rec REC-OBSERVE
-   rec rec REC-STATE @ ;
+   at 0 < if NULLABLE:NONE IDLE exit then
+   at RECS @ dup MATCH nullable
+      none OF IDLE ENDOF
+      some OF h swap OBSERVED-STATE ENDOF
+   ;MATCH ;
 
 \ Whether the handle's record is BROKEN.
 : TABLE-BROKEN? ( n -- bool ) TABLE-OBSERVED nip BROKEN = ;
 
 \ TABLE-OBSERVED for an unmarked write, which the room estimate cannot see.
-: TABLE-UNMARKED ( n -- ^u8 n ) TABLE-OBSERVED {: rec:^ state :}
-   rec NULL-PTR <> if 0 rec REC-ROOM ! then  rec state ;
+: TABLE-UNMARKED ( n -- nullable<u8> n ) TABLE-OBSERVED {: rec state :}
+   rec MATCH nullable
+      none OF ENDOF
+      some OF 0 swap REC-ROOM ! ENDOF
+   ;MATCH  rec state ;
 
 \ Empties the estimate in the start's hold, so no quota refresh falls between.
 : UNMARKED-START ( n ^u8 n -- bool ) {: h data:^ len :}
    h TABLE-UNMARKED drop drop
    h data len GOT IO-OVL PTR>N WRITE-FILE 0<> ;
 
-\ The handle's record, made at its first marked WRITE, and 0; or NULL-PTR
-\ and the errno.
-: TABLE-REC ( n -- ^u8 n ) HELD-AT {: at :}
-   at 0 < if NULL-PTR EBADF exit then
-   at RECS @ {: rec:^ :}
-   rec NULL-PTR <> if rec 0 exit then
-   REC-ALLOC {: made:^ e :}
-   made at RECS !  made e ;
+\ The handle's record, made at its first marked WRITE, and 0; or none and
+\ the errno.
+: TABLE-REC ( n -- nullable<u8> n ) HELD-AT {: at :}
+   at 0 < if NULLABLE:NONE EBADF exit then
+   at RECS @ dup MATCH nullable
+      none OF drop REC-ALLOC over at RECS ! ENDOF
+      some OF drop 0 ENDOF
+   ;MATCH ;
 
-: TABLE-WRITE ( n ^u8 n -- n n ) {: h data:^ len :}
-   h TABLE-BROKEN? if -1 EPIPE exit then
-   h TABLE-REC {: rec:^ e :}
-   e 0<> if -1 e exit then
+\ The write through the handle's record.
+: REC-WRITE ( n ^u8 ^u8 n -- n n ) {: h rec:^ data:^ len :}
    rec REC-STATE @ IN-FLIGHT = if -1 EAGAIN exit then
    h rec len REC-FIT {: fit :}
    fit 0 > if h rec data fit REC-INLINE exit then
    h rec data len REC-START ;
 
+: TABLE-WRITE ( n ^u8 n -- n n ) {: h data:^ len :}
+   h TABLE-BROKEN? if -1 EPIPE exit then
+   h TABLE-REC {: rec e :}
+   rec MATCH nullable
+      none OF -1 e ENDOF
+      some OF h swap data len REC-WRITE ENDOF
+   ;MATCH ;
+
 \ The event of the handle's write in flight, or 0, and whether its record
 \ is BROKEN.
 : TABLE-EVENT ( n -- n bool )
-   TABLE-OBSERVED {: rec:^ state :}
+   TABLE-OBSERVED {: rec state :}
    state IN-FLIGHT <> if 0 state BROKEN = exit then
-   rec OVL-EVENT@ false ;
+   rec MATCH nullable
+      none OF 0 ENDOF
+      some OF OVL-EVENT@ ENDOF
+   ;MATCH  false ;
 
 \ Makes the IN-FLIGHT record CLOSING, a thread-pool wait running close-entry
 \ on the frame when its write ends: false when Windows made no wait.
@@ -938,39 +965,54 @@ CAST: MAPPED>PTR ( n -- ^u8 )
    rec REC-WAIT rec OVL-EVENT@ close-entry rec FRAME-OFF + PTR>N
    INFINITE WT-EXECUTE-ONLY-ONCE REGISTER-WAIT 0= if false exit then
    CLOSING rec REC-STATE !
-   CLOSINGS @ rec REC-NEXT !  rec CLOSINGS !  true ;
+   CLOSINGS @ rec REC-NEXT !  rec NULLABLE:SOME CLOSINGS !  true ;
 
-\ The handle out of the table: its record for REC-END, or NULL-PTR, and
+\ The record out of the table: itself for REC-END, or none once CLOSING, and
 \ whether the handle is still to close.
-: TABLE-RELEASE ( n -- ^u8 bool ) {: h :}
-   TABLE-REAP
-   h TABLE-DROP {: rec:^ :}
-   rec NULL-PTR = if rec true exit then
+: REC-RELEASE ( n ^u8 -- nullable<u8> bool ) {: h rec:^ :}
    h rec REC-OBSERVE
-   rec REC-STATE @ IN-FLIGHT <> if rec true exit then
-   h rec REC-CLOSING if NULL-PTR false else rec true then ;
+   rec REC-STATE @ IN-FLIGHT <> if rec NULLABLE:SOME true exit then
+   h rec REC-CLOSING if NULLABLE:NONE false else rec NULLABLE:SOME true then ;
+
+\ The handle out of the table: its record for REC-END, or none, and whether
+\ the handle is still to close.
+: TABLE-RELEASE ( n -- nullable<u8> bool ) {: h :}
+   TABLE-REAP
+   h TABLE-DROP MATCH nullable
+      none OF NULLABLE:NONE true ENDOF
+      some OF h swap REC-RELEASE ENDOF
+   ;MATCH ;
 
 : REAP ( -- ) [: TABLE-REAP ;] LOCKED ;
 : WRITE-EVENT ( n -- n ) [: TABLE-EVENT drop ;] LOCKED ;
 
+\ Waits for the write in flight of an observed record.
+: AWAIT-OBSERVED ( n nullable<u8> n -- ) {: h rec state :}
+   state IN-FLIGHT <> if exit then
+   rec MATCH nullable
+      none OF ENDOF
+      some OF h swap REC-AWAIT ENDOF
+   ;MATCH ;
+
 \ An unmarked WRITE on an overlapped handle: its record's write in flight
 \ is waited for, and one that failed answers EPIPE.
 : WAITED-WRITE ( n ^u8 n -- n n ) {: h data:^ len :}
-   h [: TABLE-UNMARKED ;] LOCKED {: rec:^ state :}
-   state IN-FLIGHT = if h rec REC-AWAIT then
+   h h [: TABLE-UNMARKED ;] LOCKED AWAIT-OBSERVED
    h [: TABLE-BROKEN? ;] LOCKED if -1 EPIPE exit then
    h data len [: [: UNMARKED-START ;] LOCKED ;] [: MOVED ;] TRANSFER ;
 
 \ Frees a record out of the table once its write ends.
 : REC-END ( n ^u8 -- ) {: h rec:^ :}
-   rec NULL-PTR = if exit then
    rec REC-STATE @ IN-FLIGHT = if h rec REC-AWAIT then
    rec REC-FREE ;
 
 \ Whether the handle is still to close.
 : RELEASE ( n -- bool ) {: h :}
-   h [: TABLE-RELEASE ;] LOCKED {: rec:^ open:bool :}
-   h rec REC-END  open ;
+   h [: TABLE-RELEASE ;] LOCKED {: rec open:bool :}
+   rec MATCH nullable
+      none OF ENDOF
+      some OF h swap REC-END ENDOF
+   ;MATCH  open ;
 
 \ PIPE_BUF: write(2) keeps a pipe write of at most this many bytes whole.
 4096 constant PIPE-BUF
@@ -1574,7 +1616,7 @@ public
 \ SetFilePointerEx's FILE_BEGIN, FILE_CURRENT and FILE_END are SEEK_SET,
 \ SEEK_CUR and SEEK_END.
 : LSEEK ( n n n -- n ) rot HANDLE-OF -rot {: h off whence :}
-   h off POS whence SET-POINTER 0<> OUTCOME LIBC 0<> if -1 exit then
+   h off POS NULLABLE:SOME whence SET-POINTER 0<> OUTCOME LIBC 0<> if -1 exit then
    POS LE:U64@ ;
 
 private
@@ -1599,13 +1641,13 @@ private
 
 \ The handle's file pointer read into POS: 0, or the errno.
 : SAVE-POINTER ( n -- n )
-   0 POS FILE-CURRENT SET-POINTER 0<> OUTCOME nip ;
+   0 POS NULLABLE:SOME FILE-CURRENT SET-POINTER 0<> OUTCOME nip ;
 
 \ The handle's file pointer put back at POS: the answer and errno given,
 \ or FAILED when it cannot be put back.
 : RESTORE-POINTER ( n n n -- n n )
    {: rc e h :}
-   h POS LE:U64@ NULL-PTR FILE-BEGIN SET-POINTER
+   h POS LE:U64@ NULLABLE:NONE FILE-BEGIN SET-POINTER
    0= if FAILED exit then
    rc e ;
 
@@ -1637,13 +1679,16 @@ public
    h data len GOT off OVL-AT WRITE-FILE 0<> MOVED
    h RESTORE-POINTER LIBC ;
 
-\ A read-only mapping of the file's first n bytes, or NULL-PTR with the cause
-\ in ERRNO. The view keeps the mapping, so its handle closes here.
-: MAP-READ ( n n -- ^u8 ) {: fd len :}
+\ A read-only mapping of the file's first n bytes, or none with the cause in
+\ ERRNO. The view keeps the mapping, so its handle closes here.
+: MAP-READ ( n n -- nullable<u8> ) {: fd len :}
    fd HANDLE-OF 0 PAGE-READONLY 0 0 0 CREATE-MAPPING {: map :}
-   map 0= if FAILED LIBC drop NULL-PTR exit then
-   map FILE-MAP-READ 0 0 len MAP-VIEW {: view:^ :}
-   view NULL-PTR = if FAILED LIBC drop then
+   map 0= if FAILED LIBC drop NULLABLE:NONE exit then
+   map FILE-MAP-READ 0 0 len MAP-VIEW {: view :}
+   view MATCH nullable
+      none OF FAILED LIBC drop ENDOF
+      some OF drop ENDOF
+   ;MATCH
    map CLOSE-HANDLE drop view ;
 
 : UNMAP-FILE ( ^u8 n -- n ) drop UNMAP-VIEW 0<> OUTCOME LIBC ;

@@ -495,26 +495,28 @@ PROCESS-SYMBOLS
 FUNCTION: MAP-CALL mmap ( n n n n n n -- ^u8 ) ;FUNCTION
 
 public
-\ A private read-only mapping of the file's first n bytes, or NULL-PTR with
-\ the cause in ERRNO. PROT_READ 1 and MAP_PRIVATE 2 are the same on both hosts.
-: MAP-READ ( n n -- ^u8 ) {: fd len :}
+\ A private read-only mapping of the file's first n bytes, or none with the
+\ cause in ERRNO. PROT_READ 1 and MAP_PRIVATE 2 are the same on both hosts.
+: MAP-READ ( n n -- nullable<u8> ) {: fd len :}
    0 len 1 2 fd 0 MAP-CALL {: at:^ :}
-   at PTR>N -1 = if NULL-PTR exit then
-   at ;
+   at PTR>N -1 = if NULLABLE:NONE exit then
+   at NULLABLE:SOME ;
 
 PROCESS-SYMBOLS
 FUNCTION: UNMAP-FILE munmap ( ^u8 n -- i32 ) ;FUNCTION
 
 private
 PROCESS-SYMBOLS
-FUNCTION: GETCWD getcwd ( ^u8 n -- ^u8 ) ;FUNCTION
+FUNCTION: GETCWD getcwd ( ^u8 n -- nullable<u8> ) ;FUNCTION
 FUNCTION: GETEUID geteuid ( -- u32 ) ;FUNCTION
 
 public
 \ getcwd(3)'s directory into dst, no NUL: its length, -2 when it and its NUL
 \ do not fit, or -1 with the cause in ERRNO.
 : CURRENT-DIR ( SPAN:span<u8> -- n ) SPAN:$ {: dst:str :}
-   dst STR:DATA dst STR:LEN GETCWD PTR>N 0<> if dst STR:DATA ZLEN exit then
-   ERRNO ERANGE = if -2 else -1 then ;
+   dst STR:DATA dst STR:LEN GETCWD MATCH nullable
+      none OF ERRNO ERANGE = if -2 else -1 then ENDOF
+      some OF drop dst STR:DATA ZLEN ENDOF
+   ;MATCH ;
 
 ;package

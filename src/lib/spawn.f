@@ -52,7 +52,7 @@ STRUCTURE vectors DERIVE addr
    FIELD args ^VEC:vector<^u8>
    FIELD envs ^VEC:vector<^u8>
    FIELD map ^VEC:vector<n>
-   FIELD passed ^VEC:vector<n>
+   FIELD passed nullable<VEC:vector<n>>
 ;STRUCTURE
 
 CAST: >VECTORS ( ^n -- ^vectors )
@@ -72,7 +72,9 @@ HERM-AT 1+ constant RECORD-CELLS
 : PATH-CELL ( ^n -- ^^u8 ) SPAWN-ABI:PATH 1 cells / ptr-field ;
 : ARGV-CELL ( ^n -- ^^a ) SPAWN-ABI:ARGV 1 cells / ptr-field ;
 : ENVP-CELL ( ^n -- ^^a ) SPAWN-ABI:ENVP 1 cells / ptr-field ;
-: CWD-CELL ( ^n -- ^^u8 ) SPAWN-ABI:CWD 1 cells / ptr-field ;
+\ The directory to start in, none for this process's.
+CAST: >CWD-CELL ( ^n -- ^nullable<u8> )
+: CWD-CELL ( ^n -- ^nullable<u8> ) SPAWN-ABI:CWD + >CWD-CELL ;
 : FDS-CELL ( ^n -- ^^a ) SPAWN-ABI:FDS 1 cells / ptr-field ;
 : NFDS-CELL ( ^n -- ^n ) SPAWN-ABI:NFDS + ;
 : PGROUP-CELL ( ^n -- ^n ) SPAWN-ABI:PGROUP + ;
@@ -87,8 +89,8 @@ HERM-AT 1+ constant RECORD-CELLS
    ARGS-AT cells + >VECTORS VECTORS-ENVS ;
 : MAP ( ^n -- ^^VEC:vector<n> )
    ARGS-AT cells + >VECTORS VECTORS-MAP ;
-\ The Windows duplicates PASS-FD made, NULL-PTR until it makes one.
-: PASSED ( ^n -- ^^VEC:vector<n> )
+\ The Windows duplicates PASS-FD made, none until it makes one.
+: PASSED ( ^n -- ^nullable<VEC:vector<n>> )
    ARGS-AT cells + >VECTORS VECTORS-PASSED ;
 : SET ( ^n -- ^n ) SET-AT cells + ;
 : HERM ( ^n -- ^n ) HERM-AT cells + ;
@@ -97,17 +99,20 @@ HERM-AT 1+ constant RECORD-CELLS
 : MAP! ( n ^n n -- ) swap MAP @ swap VEC:AT ! ;
 
 
-: CLOSE-PASSED ( ^n -- )
-   {: h:^ :}
-   h PASSED @ NULL-PTR = if exit then
-   h PASSED @ VEC:COUNT 0 ?do h PASSED @ i VEC:AT @ OS-FILE:CLOSE loop ;
+\ Closes the duplicates and frees their vector.
+: CLOSE-PASSED ( ^VEC:vector<n> -- )
+   {: v:^ :}
+   v VEC:COUNT 0 ?do v i VEC:AT @ OS-FILE:CLOSE loop
+   v VEC:DELETE ;
 
 
-\ A vector never made is NULL-PTR in its cell, which VEC:DELETE ignores.
+\ A vector START never made is zero in its cell, which VEC:DELETE ignores.
 : RELEASE ( ^n -- )
    {: h:^ :}
-   h CLOSE-PASSED
-   h PASSED @ VEC:DELETE
+   h PASSED @ MATCH nullable
+      none OF ENDOF
+      some OF CLOSE-PASSED ENDOF
+   ;MATCH
    h CHUNKS PROC-CHUNKS:OWNED-FREE
    h ARGS @ VEC:DELETE
    h ENVS @ VEC:DELETE
@@ -201,7 +206,7 @@ HERM-AT 1+ constant RECORD-CELLS
       REASON:OPEN  s" the child's working directory path is empty" REASON:APPEND
       E-PROC-PATH REASON:STOP
    then
-   dir h CHUNK-ZCOPY h CWD-CELL !
+   dir h CHUNK-ZCOPY NULLABLE:SOME h CWD-CELL !
    h dir ;
 
 
@@ -255,17 +260,27 @@ HB-TARGET-WINDOWS? 0= [if]
 [then]
 
 HB-TARGET-WINDOWS? [if]
+\ The duplicates' vector, made at the first PASS-FD.
+: PASSED-VEC ( ^n -- ^VEC:vector<n> )
+   {: h:^ :}
+   h PASSED @ MATCH nullable
+      none OF
+         HEAP:ALLOCATOR 0 [type] n VEC:NEW dup NULLABLE:SOME h PASSED !
+      ENDOF
+      some OF ENDOF
+   ;MATCH ;
+
 \ Both vectors have room before the duplicate is made, so no push after it
 \ can throw and leave it unrecorded.
 : ADD-PASS ( ^n fd n -- ^n fd n )
    drop {: h:^ fd :}
    fd FD>N 0 < if E-PROC-OUTPUT throw then
-   h PASSED @ NULL-PTR = if HEAP:ALLOCATOR 0 [type] n VEC:NEW h PASSED ! then
-   h PASSED @  h PASSED @ VEC:COUNT 1+  VEC:RESERVE
+   h PASSED-VEC {: passed:^ :}
+   passed  passed VEC:COUNT 1+  VEC:RESERVE
    h MAP @  h MAP-LEN 1+  VEC:RESERVE
    fd FD>N OS-PROCESS:INHERITABLE {: d :}
    d 0 < if s" pass a descriptor to the child" d negate STEP-STOP then
-   d h PASSED @ VEC:PUSH !
+   d passed VEC:PUSH !
    d h MAP @ VEC:PUSH !
    h fd d ;
 [then]
@@ -370,7 +385,11 @@ HB-TARGET-WINDOWS? 0= [if]
 : QUOTE-Z ( ^u8 -- ) dup ZLEN >str false REASON:QUOTE ;
 
 \ Whether the request names a directory to start in.
-: DIR-SET? ( ^n -- bool ) CWD-CELL @ NULL-PTR <> ;
+: DIR-SET? ( ^n -- bool )
+   CWD-CELL @ MATCH nullable
+      none OF false ENDOF
+      some OF drop true ENDOF
+   ;MATCH ;
 
 HB-TARGET-WINDOWS? 0= [if]
 : MISSING-PATH ( -- )
@@ -406,9 +425,10 @@ HB-TARGET-WINDOWS? [if]
    errno FS:ERRNO$ {: why:str :}
    REASON:OPEN
    s" cannot start " REASON:APPEND  h PATH-CELL @ QUOTE-Z
-   h DIR-SET? if
-      s"  in directory " REASON:APPEND  h CWD-CELL @ QUOTE-Z
-   then
+   h CWD-CELL @ MATCH nullable
+      none OF ENDOF
+      some OF s"  in directory " REASON:APPEND  QUOTE-Z ENDOF
+   ;MATCH
    s" : " REASON:APPEND  why REASON:APPEND
    h errno SPAWN-FIX
    E-PROC-SPAWN REASON:STOP ;

@@ -32,15 +32,15 @@ private
 LIBRARY icu.dll
 
 \ UErrorCode, the enums and int32_t are i32; a status is in and out.
-FUNCTION: ICU-ZONES ucal_openTimeZoneIDEnumeration ( i32 ^u8 ^u8 ^u8 -- ^u8 ) ;FUNCTION
-FUNCTION: ICU-NEXT uenum_next ( ^u8 ^u8 ^u8 -- ^u8 ) ;FUNCTION
+FUNCTION: ICU-ZONES ucal_openTimeZoneIDEnumeration ( i32 nullable<u8> nullable<u8> ^u8 -- ^u8 ) ;FUNCTION
+FUNCTION: ICU-NEXT uenum_next ( ^u8 ^u8 ^u8 -- nullable<u8> ) ;FUNCTION
 FUNCTION: ICU-ZONES-CLOSE uenum_close ( ^u8 -- ) ;FUNCTION
-FUNCTION: ICU-OPEN ucal_open ( ^u8 i32 ^u8 i32 ^u8 -- ^u8 ) ;FUNCTION
+FUNCTION: ICU-OPEN ucal_open ( ^u8 i32 nullable<u8> i32 ^u8 -- ^u8 ) ;FUNCTION
 FUNCTION: ICU-MILLIS! ucal_setMillis ( ^u8 r ^u8 -- ) ;FUNCTION
 FUNCTION: ICU-FIELD ucal_get ( ^u8 i32 ^u8 -- i32 ) ;FUNCTION
 FUNCTION: ICU-CLOSE ucal_close ( ^u8 -- ) ;FUNCTION
 FUNCTION: ICU-ERROR$ u_errorName ( i32 -- ^u8 ) ;FUNCTION
-FUNCTION: ICU-DEFAULT ucal_getDefaultTimeZone ( ^u8 i32 ^u8 -- i32 ) ;FUNCTION
+FUNCTION: ICU-DEFAULT ucal_getDefaultTimeZone ( nullable<u8> i32 ^u8 -- i32 ) ;FUNCTION
 
 0 constant ZONE-TYPE-ANY
 1 constant ZONE-GREGORIAN
@@ -80,17 +80,24 @@ ARENA ZONES zone
    s" check the name; a zone newer than this Windows' ICU data needs a Windows update"
    NAME-FIX ;
 
-: NEXT-ID ( ^u8 ^u8 -- ^u8 ) {: en:^ cells:^ :}
+: NEXT-ID ( ^u8 ^u8 -- nullable<u8> ) {: en:^ cells:^ :}
    en cells ZONE-LENGTH-AT + cells ICU-NEXT ;
 
+\ Whether the next ID is name, and whether the enumeration had one.
+: NEXT-IS? ( ^u8 str ^u8 -- bool bool ) {: en:^ name:str cells:^ :}
+   en cells NEXT-ID MATCH nullable
+      none OF false false ENDOF
+      some OF cells ZONE-LENGTH-AT + LE:S32@ >str name STR:= true ENDOF
+   ;MATCH ;
+
 : LISTED? ( ^u8 str ^u8 -- bool ) {: en:^ name:str cells:^ :}
-   begin en cells NEXT-ID dup NULL-PTR = 0= while
-      cells ZONE-LENGTH-AT + LE:S32@ >str name STR:= if true exit then
-   repeat drop false ;
+   begin en name cells NEXT-IS? while
+      if true exit then
+   repeat ;
 
 : SCAN ( ^u8 str -- bool ) {: cells:^ name:str :}
    0 cells LE:U32!
-   ZONE-TYPE-ANY NULL-PTR NULL-PTR cells ICU-ZONES {: en:^ :}
+   ZONE-TYPE-ANY NULLABLE:NONE NULLABLE:NONE cells ICU-ZONES {: en:^ :}
    [: en name cells LISTED? ;] [: en ICU-ZONES-CLOSE ;] finally
    cells s" `ucal_openTimeZoneIDEnumeration` and `uenum_next`" STATUS-CHECK ;
 
@@ -102,7 +109,8 @@ ARENA ZONES zone
    {: cells:^ z:^ ms:r read :}
    0 cells LE:U32!
    z ZONE-ID @ VEC:BYTES {: id:str :}
-   id STR:DATA id STR:LEN 2 / NULL-PTR ZONE-GREGORIAN cells ICU-OPEN
+   id STR:DATA id STR:LEN 2 /
+   NULLABLE:NONE ZONE-GREGORIAN cells ICU-OPEN
    {: cal:^ :}
    [: cal ms cells ICU-MILLIS!  cal cells read execute ;]
    [: cal ICU-CLOSE ;] finally
@@ -142,7 +150,7 @@ ARENA ZONES zone
 \ answers it with U_BUFFER_OVERFLOW_ERROR, which is expected and cleared.
 : ID-UNITS ( ^u8 -- n ) {: cells:^ :}
    0 cells LE:U32!
-   NULL-PTR 0 cells ICU-DEFAULT {: len:n :}
+   NULLABLE:NONE 0 cells ICU-DEFAULT {: len:n :}
    cells LE:S32@ ZONE-OVERFLOW = if 0 cells LE:U32! then
    cells s" `ucal_getDefaultTimeZone`" STATUS-CHECK  len ;
 
@@ -150,7 +158,8 @@ ARENA ZONES zone
 \ in cells.
 : DEFAULT-ID ( ^u8 n -- str ) {: cells:^ units:n :}
    0 cells LE:U32!
-   cells ZONE-STATUS-LEN + units cells ICU-DEFAULT {: len:n :}
+   cells ZONE-STATUS-LEN + NULLABLE:SOME
+   units cells ICU-DEFAULT {: len:n :}
    cells s" `ucal_getDefaultTimeZone`" STATUS-CHECK
    cells ZONE-STATUS-LEN + len 2 * >str ;
 

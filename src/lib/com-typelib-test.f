@@ -83,7 +83,10 @@ GUID: STDOLE {00020430-0000-0000-c000-000000000046}
    d COM-DESC:NAME @ STR:LEN 0<> if
       d COM-DESC:NAME @ type s" /" type d COM-DESC:KIND @ SHOW-N
    then
-   d COM-DESC:INNER @ NULL-PTR <> if s" > " type d COM-DESC:INNER @ RECURSE then ;
+   d COM-DESC:INNER @ MATCH nullable
+      none OF ENDOF
+      some OF s" > " type RECURSE ENDOF
+   ;MATCH ;
 
 : SHOW-FUNC ( ^COM:func -- )
    {: f:^ :}
@@ -183,7 +186,10 @@ GUID: STDOLE {00020430-0000-0000-c000-000000000046}
    t ai 0 PARAM-AT {: p:^ :}
    p COM-PARAM:FLAGS @ PARAMFLAG-IN =
    p COM-PARAM:DESC @ COM-DESC:VT @ 26 = and
-   p COM-PARAM:DESC @ COM-DESC:INNER @ COM-DESC:VT @ 12 = and TTRUE ;
+   p COM-PARAM:DESC @ COM-DESC:INNER @ MATCH nullable
+      none OF false ENDOF
+      some OF COM-DESC:VT @ 12 = ENDOF
+   ;MATCH and TTRUE ;
 
 \ Count and Add called at the offsets READ-TYPE read, on a Dictionary made
 \ from the coclass's and the interface's GUIDs READ-TYPE read.
@@ -232,11 +238,11 @@ GUID: STDOLE {00020430-0000-0000-c000-000000000046}
    s" READ-TYPE reads GetStandardStream's first parameter as the alias StandardStreamTypes" T-LABEL
    d COM-DESC:VT @ 29 =  d COM-DESC:NAME @ s" StandardStreamTypes" STR:= and
    d COM-DESC:KIND @ COM:TKIND-ALIAS = and TTRUE
-   d COM-DESC:INNER @ {: e:^ :}
    s" READ-TYPE reads the alias StandardStreamTypes as naming an enum" T-LABEL
-   e NULL-PTR = if false else
-      e COM-DESC:VT @ 29 =  e COM-DESC:KIND @ COM:TKIND-ENUM = and
-   then TTRUE ;
+   d COM-DESC:INNER @ MATCH nullable
+      none OF false ENDOF
+      some OF dup COM-DESC:VT @ 29 =  swap COM-DESC:KIND @ COM:TKIND-ENUM = and ENDOF
+   ;MATCH TTRUE ;
 
 : TEST-DICTIONARY ( ^ARENA:arena COM:unknown -- )
    {: a:^ lib:COM:unknown :}

@@ -85,8 +85,10 @@ PATH-CAP CSTR-ROOM constant SNAPSHOT-ROOM   \ a temp path and its terminator
 
 : SNAPSHOT-PARSE ( ^archive-rec -- ) {: node:^ :}
    node ARCHIVE-REC-RAW-LEN @ dup END-BYTES < if E-OPEN throw then
-   node ARCHIVE-REC-SNAP-FD @ swap OS-FILE:MAP-READ {: mapped:^ :}
-   mapped NULL? if E-FS-IO throw then
+   node ARCHIVE-REC-SNAP-FD @ swap OS-FILE:MAP-READ MATCH nullable
+      none OF E-FS-IO throw ENDOF
+      some OF ENDOF
+   ;MATCH {: mapped:^ :}
    mapped NULLABLE:SOME node ARCHIVE-REC-RAW-PTR !
    node PARSE-RAW
    node $10000 BUFFER-ALLOC node ARCHIVE-REC-RAW-SCRATCH !
@@ -544,8 +546,10 @@ $7FFFFFFF constant PIECE-MAX
       some OF ENDOF
       none OF
          node ARCHIVE-REC-SNAP-FD @ node ARCHIVE-REC-RAW-LEN @
-         OS-FILE:MAP-READ {: mapped:^ :}
-         mapped NULL? if E-FS-IO throw then
+         OS-FILE:MAP-READ MATCH nullable
+            none OF E-FS-IO throw ENDOF
+            some OF ENDOF
+         ;MATCH {: mapped:^ :}
          mapped NULLABLE:SOME node ARCHIVE-REC-RAW-PTR ! mapped
       ENDOF
    ;MATCH ;

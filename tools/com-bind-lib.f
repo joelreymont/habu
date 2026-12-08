@@ -21,6 +21,7 @@ require src/lib/fs.f
 require src/lib/fs-mutate.f
 require src/lib/string.f
 require src/lib/vector.f
+require src/lib/adt/nullable.f
 
 package COM-BIND
 private
@@ -291,9 +292,10 @@ TYPED-VARIABLE JOB ^job
       d COM-DESC:KIND @ KIND-NAME REJECTION:EMIT-STR
       s"  " REJECTION:EMIT-STR  d COM-DESC:NAME @ REJECTION:EMIT-STR
    then
-   d COM-DESC:INNER @ NULL-PTR = if exit then
-   s"  to " REJECTION:EMIT-STR
-   d COM-DESC:INNER @ RECURSE ;
+   d COM-DESC:INNER @ MATCH nullable
+      none OF ENDOF
+      some OF s"  to " REJECTION:EMIT-STR  RECURSE ENDOF
+   ;MATCH ;
 
 : MAPPED-HELP ( -- )
    s" the bindings map BSTR, the integer types, ERROR, BOOL, R8, R4, enums, interfaces, VARIANT and SAFEARRAY, and VARIANT alone [in, out]; drop the member from the manifest"
@@ -600,14 +602,22 @@ TYPED-VARIABLE JOB ^job
    {: d:^ kind:n :}
    d COM-DESC:VT @ COM:VT-USERDEFINED =  d COM-DESC:KIND @ kind = and ;
 
+\ The type a pointer points at, an array holds or an alias names, which
+\ COM:READ-TYPE sets for each of these; each caller has read the kind.
+: INNER-DESC ( ^COM:desc -- ^COM:desc )
+   COM-DESC:INNER @ MATCH nullable
+      none OF s" com-bind-lib.f: a pointer, array or alias type has no inner type" EXIT-STATUS:INTERNAL die ENDOF
+      some OF ENDOF
+   ;MATCH ;
+
 \ The type an alias names, followed until it is not an alias.
 : UNALIASED ( ^COM:desc -- ^COM:desc )
    {: d:^ :}
    d COM:TKIND-ALIAS USER-KIND? 0= if d exit then
-   d COM-DESC:INNER @ RECURSE ;
+   d INNER-DESC RECURSE ;
 
 \ The type a pointer points at or an array holds.
-: INNER-TYPE ( ^COM:desc -- ^COM:desc ) COM-DESC:INNER @ UNALIASED ;
+: INNER-TYPE ( ^COM:desc -- ^COM:desc ) INNER-DESC UNALIASED ;
 
 : IFACE-KIND? ( ^COM:desc -- bool )
    {: d:^ :}
@@ -722,7 +732,7 @@ TYPED-VARIABLE JOB ^job
    d UNALIASED {: t:^ :}
    t COM:TKIND-ENUM USER-KIND? if e f i t JOB @ JOB-ENUMS @ NOTE-TYPE then
    t COM:TKIND-RECORD USER-KIND? if e f i t JOB @ JOB-RECORDS @ NOTE-TYPE then
-   t COM-DESC:VT @ COM:VT-SAFEARRAY = if e f i t COM-DESC:INNER @ RECURSE then ;
+   t COM-DESC:VT @ COM:VT-SAFEARRAY = if e f i t INNER-DESC RECURSE then ;
 
 : USE ( n -- )
    JOB @ JOB-USES {: u:^ :}

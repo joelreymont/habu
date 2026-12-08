@@ -121,7 +121,7 @@ NEWTYPE call
 private
 
 LIBRARY oleaut32.dll
-FUNCTION: DISP-CALL DispCallFunc ( n n n n n ^u8 ^u8 ^u8 -- i32 ) ;FUNCTION
+FUNCTION: DISP-CALL DispCallFunc ( n n n n n nullable<u8> nullable<u8> ^u8 -- i32 ) ;FUNCTION
 FUNCTION: SYS-ALLOC SysAllocStringLen ( ^u8 n -- n ) ;FUNCTION
 FUNCTION: SYS-FREE SysFreeString ( n -- ) ;FUNCTION
 FUNCTION: SYS-BYTES SysStringByteLen ( n -- u32 ) ;FUNCTION
@@ -173,20 +173,22 @@ CAST: >UNKNOWN-CELL ( ^u8 -- ^unknown )
 \ A BSTR's characters, SysStringByteLen bytes long.
 CAST: BSTR>BYTES ( n -- ^u8 )
 
-\ The task's latest E-COM: its HRESULT, and its description, null until the
+\ The task's latest E-COM: its HRESULT, and its description, none until the
 \ task's first.
 TASK:+USER LAST-HR n
-TASK:+USER LAST-TEXT ^VEC:vector<u8>
+TASK:+USER LAST-TEXT nullable<VEC:vector<u8>>
 TASK:+USER RELEASED arg
 
 : FAILED? ( n -- bool ) $80000000 and 0<> ;
 
 : ADDREF ( n -- )
-   ADDREF-SLOT CC-STDCALL VT-UI4 0 NULL-PTR NULL-PTR RELEASED BYTE-VIEW
+   ADDREF-SLOT CC-STDCALL VT-UI4 0 NULLABLE:NONE NULLABLE:NONE
+   RELEASED BYTE-VIEW
    DISP-CALL drop ;
 
 : RELEASE ( n -- )
-   RELEASE-SLOT CC-STDCALL VT-UI4 0 NULL-PTR NULL-PTR RELEASED BYTE-VIEW
+   RELEASE-SLOT CC-STDCALL VT-UI4 0 NULLABLE:NONE NULLABLE:NONE
+   RELEASED BYTE-VIEW
    DISP-CALL drop ;
 
 : RELEASE-HELD ( ^u8 -- )
@@ -227,7 +229,8 @@ private
    FRESH
    f f FRAME-COUNT @ NTH-ARG {: r:^ :}
    f FRAME-THIS @ f FRAME-OFFSET @ CC-STDCALL VT-UI4 f FRAME-COUNT @
-   f FRAME-TYPES @ f FRAME-ARGS @ r BYTE-VIEW DISP-CALL
+   f FRAME-TYPES @ NULLABLE:SOME f FRAME-ARGS @ NULLABLE:SOME
+   r BYTE-VIEW DISP-CALL
    r ARG-VALUE @ LOW32 and ;
 
 public
@@ -255,18 +258,28 @@ public
 private
 
 : TEXT-DISPOSE ( -- )
-   LAST-TEXT @ VEC:DELETE  NULL-PTR LAST-TEXT ! ;
+   LAST-TEXT @ MATCH nullable
+      none OF ENDOF
+      some OF VEC:DELETE ENDOF
+   ;MATCH
+   NULLABLE:NONE LAST-TEXT ! ;
 
 : TEXT-REGISTER ( -- )
    TASK:SELF-N 0= if exit then
    [: TEXT-DISPOSE ;] TASK:SELF TASK:AT-EXIT ;
 
 \ A rejected registration releases the vector, so a live one has its release armed.
-: TEXT-OPEN ( -- )
-   LAST-TEXT @ NULL-PTR <> if exit then
-   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW LAST-TEXT !
+: TEXT-MAKE ( -- ^VEC:vector<u8> )
+   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW dup NULLABLE:SOME LAST-TEXT !
    [: TEXT-REGISTER ;] catch {: code:n :}
    code 0<> if TEXT-DISPOSE code throw then ;
+
+\ The task's description, made at its first E-COM.
+: TEXT-OPEN ( -- ^VEC:vector<u8> )
+   LAST-TEXT @ MATCH nullable
+      none OF TEXT-MAKE ENDOF
+      some OF ENDOF
+   ;MATCH ;
 
 \ Room for 3 bytes a unit, the most WTF-8 one takes.
 : COPY-BSTR ( n ^VEC:vector<u8> -- )
@@ -280,9 +293,9 @@ private
    {: b:n v:^ :}
    [: b v COPY-BSTR ;] [: b SYS-FREE ;] finally ;
 
-\ The thread's error object's description, appended to LAST-TEXT.
-: DESCRIBE ( ^ARENA:arena -- )
-   {: a:^ :}
+\ The thread's error object's description, appended to v.
+: DESCRIBE ( ^VEC:vector<u8> ^ARENA:arena -- )
+   {: v:^ a:^ :}
    a OUT-SLOT {: info:^ :}
    0 info BYTE-VIEW GET-ERROR-INFO drop
    info @ UNKNOWN>N 0= if exit then
@@ -291,16 +304,16 @@ private
    out FFI:>CELL PASS INVOKE {: hr:n result:n :}
    hr FAILED? result FAILED? or if exit then
    out @ 0= if exit then
-   out @ LAST-TEXT @ APPEND-BSTR ;
+   out @ v APPEND-BSTR ;
 
 \ Records the HRESULT as the task's latest E-COM, logs it and throws E-COM.
 : FAIL ( n -- )
    LOW32 and {: hr:n :}
    hr LAST-HR !
-   TEXT-OPEN
-   LAST-TEXT @ 0 VEC:RESIZE
-   [: DESCRIBE ;] ARENA:WITH
-   LAST-TEXT @ VEC:BYTES {: text:str :}
+   TEXT-OPEN {: v:^ :}
+   v 0 VEC:RESIZE
+   [: v swap DESCRIBE ;] ARENA:WITH
+   v VEC:BYTES {: text:str :}
    LOG:ERROR s" com" LOG:LINE
    s" HRESULT 0x" LOG:TEXT+ hr 8 FMT:HEX-WIDTH$ LOG:TEXT+
    text STR:LEN 0<> if s" : " LOG:TEXT+ text LOG:TEXT+ then
@@ -462,7 +475,9 @@ public
 \ when the call set none. Valid until the task's next E-COM.
 : FAILURE ( -- n str )
    LAST-HR @
-   LAST-TEXT @ NULL-PTR = if s" " exit then
-   LAST-TEXT @ VEC:BYTES ;
+   LAST-TEXT @ MATCH nullable
+      none OF s" " ENDOF
+      some OF VEC:BYTES ENDOF
+   ;MATCH ;
 
 ;package

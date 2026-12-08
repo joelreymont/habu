@@ -13,6 +13,7 @@ require src/lib/ffi-abi.f
 require src/lib/le.f
 require src/lib/string.f
 require src/lib/vector.f
+require src/lib/adt/nullable.f
 
 package COM
 public
@@ -28,11 +29,11 @@ public
 7 constant TKIND-UNION
 
 \ A TYPEDESC: its VARTYPE; for VT_PTR and VT_SAFEARRAY the type pointed at or
-\ held, else null; for VT_USERDEFINED the referenced type's name and TKIND,
+\ held, else none; for VT_USERDEFINED the referenced type's name and TKIND,
 \ and for an alias the type it names in inner.
 STRUCTURE desc DERIVE addr
    FIELD vt n
-   FIELD inner ^desc
+   FIELD inner nullable<desc>
    FIELD name str
    FIELD kind n
 ;STRUCTURE
@@ -200,13 +201,13 @@ CAST: >FOREIGN ( n -- ^u8 )
    td 8 + LE:U16@ {: vt:n :}
    vt d COM-DESC:VT !
    vt VT-PTR =  vt VT-SAFEARRAY =  or if
-      a w ti td LE:U64@ >FOREIGN RECURSE d COM-DESC:INNER !
+      a w ti td LE:U64@ >FOREIGN RECURSE NULLABLE:SOME d COM-DESC:INNER !
    then
    vt VT-USERDEFINED = if
       a w ti td LE:U32@ d REFERENCED {: ref:unknown :}
       d COM-DESC:KIND @ TKIND-ALIAS = if
          w ref ATTR-OPEN {: p:^ :}
-         [: a w ref p ATTR-ALIAS RECURSE d COM-DESC:INNER ! ;]
+         [: a w ref p ATTR-ALIAS RECURSE NULLABLE:SOME d COM-DESC:INNER ! ;]
          [: w ref p ATTR-CLOSE ;] finally
       then
    then

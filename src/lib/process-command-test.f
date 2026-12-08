@@ -721,7 +721,7 @@ TASK:MIN-STACK TASK:TASK PARKER
    s" /usr/bin/head" TIME:FOREVER MS>N RUN# PARK-RC !
    CMD:OUT$ {: out:str :}
    out STR:LEN PARK-LEN !
-   out STR:DATA NULL-PTR BYTE-VIEW - PARK-ADDR !
+   out STR:DATA PTR>N PARK-ADDR !
    1 PARK-READY atomic!
    begin TASK:PAUSE again ;
 
@@ -757,7 +757,7 @@ variable YES-ADDR
    s" the deadline-killed child's reap answers its peak" T-LABEL
    CMD:PEAK-KIB@ 0 > TTRUE
    T-LABEL-CLEAR
-   out STR:DATA NULL-PTR BYTE-VIEW - YES-ADDR !
+   out STR:DATA PTR>N YES-ADDR !
    YES-ADDR @ MAPPED 0 T= ;
 
 : RUNAWAY-FREED ( -- )
@@ -774,7 +774,7 @@ variable INNER-ADDR
 
 : FAT-ADDR ( CMD:command -- CMD:command n )
    FAT-RUN
-   CMD:OUT$ STR:DATA NULL-PTR BYTE-VIEW -
+   CMD:OUT$ STR:DATA PTR>N
    dup MAPPED 0 T= ;
 
 : SWAP-INNER ( CMD:command CMD:command -- CMD:command CMD:command )

@@ -19,6 +19,7 @@ require src/lib/reason.f
 require src/lib/string.f
 require src/lib/task.f
 require src/lib/vector.f
+require src/lib/adt/nullable.f
 
 package COM
 public
@@ -55,7 +56,8 @@ $4000 constant VT-BYREF
 CAST: >VALUE ( ^u8 -- ^value )
 CAST: >ARRAY ( n -- array )
 CAST: ARRAY>N ( array -- n )
-CAST: ARRAY>BYTES ( array -- ^u8 )
+\ A SAFEARRAY pointer, none for a null array.
+CAST: ARRAY>BYTES ( array -- nullable<u8> )
 CAST: >ARRAY-CELL ( ^u8 -- ^array )
 CAST: >UNKNOWN ( n -- unknown )
 CAST: >BYTES ( n -- ^u8 )
@@ -289,8 +291,10 @@ public
    VT-RECORD 0 count info UNKNOWN>N CREATE-VECTOR-EX out MADE ;
 
 : ARRAY-COUNT ( array -- n )
-   ARRAY>BYTES {: p:^ :}
-   p NULL-PTR = if 0 exit then
+   ARRAY>BYTES MATCH nullable
+      none OF 0 exit ENDOF
+      some OF ENDOF
+   ;MATCH {: p:^ :}
    p DIMS-AT + LE:U16@ {: dims:n :}
    dims 1 <> if
       REASON:OPEN
@@ -313,11 +317,14 @@ private
 public
 
 \ Runs the body with the elements' address while the array is locked, and
-\ unlocks it however the body ends; a null array's body gets the null address
-\ and nothing is locked.
+\ unlocks it however the body ends; a null array's body gets the address of
+\ no bytes, and nothing is locked.
 : WITH-DATA ( R array [ R ^u8 -- S ] -- S )
    {: arr:array body :}
-   arr ARRAY>BYTES NULL-PTR = if arr ARRAY>BYTES body DATA-BODY exit then
+   arr ARRAY>BYTES MATCH nullable
+      none OF s" " STR:DATA body DATA-BODY exit ENDOF
+      some OF drop ENDOF
+   ;MATCH
    FRESH
    arr ARRAY>N ANSWER BYTE-VIEW ACCESS-DATA CHECKED
    ANSWER @ >BYTES {: p:^ :}
