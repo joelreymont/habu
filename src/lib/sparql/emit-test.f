@@ -95,6 +95,8 @@
 \ with no gap, as PostgreSQL's lexer finds them: none in a quoted text, a
 \ dollar quote, a comment, an identifier or `$0` of host SQL, which reaches
 \ the statement as written.
+\ A statement writes only the CTEs its text reads, directly or through a
+\ CTE it writes, and sends no parameter only an unwritten one reads.
 \ SPARQL:PARSE runs its first quotation on each IRI's whole text and each
 \ plain xsd:string literal's lexical form, a text at most twice, and on
 \ nothing else: a PREFIX's or BASE's IRI only where a term is that IRI.
@@ -6910,6 +6912,18 @@ HEAVY-SLICE-READ
    got s" jsonb_build_object($2," STR:CONTAINS? TTRUE
    got s" $3" STR:COUNT-SUB 0 T= ;
 
+\ An OPTIONAL group no source matches made two reaches, one reading
+\ <urn:gone>: neither is written, and only $1 (<urn:k>) to $3 are sent.
+: TEST-READ-CTES ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   s" a dropped group's CTEs are not written nor their parameters sent"
+   T-LABEL
+   s" SELECT * WHERE { ?s <urn:t> <urn:k> OPTIONAL { ?s <urn:a> <urn:gone> OPTIONAL { ?s <urn:b> ?b OPTIONAL { ?s <urn:d> ?d } } ?s <urn:none> ?n } }"
+   LATE-STORE al PAIR-SQL {: got:str :}
+   got s" SELECT $2||" STR:STARTS-WITH? TTRUE
+   got s" k.name($1)" STR:CONTAINS? TTRUE  got s" $4" STR:COUNT-SUB 0 T=
+   got s" MATERIALIZED" STR:COUNT-SUB 0 T= ;
+
 \ KIND-STORE whose t.facts is a FROM item holding `$1`, `$2`, `$3` and `$0`
 \ where PostgreSQL's lexer reads no reference.
 : FORMS-STORE ( -- str )
@@ -7032,7 +7046,8 @@ HEAVY-SLICE-READ
    [: TEST-OPTIONAL-OWN ;] ARENA:WITH [: TEST-REACH ;] ARENA:WITH
    [: TEST-DEAD-FILTERS ;] ARENA:WITH [: TEST-TWO-GRAPHS ;] ARENA:WITH
    [: TEST-SUBJECT-OBJECT-FITS ;] ARENA:WITH
-   [: TEST-READ-PARAMETERS ;] ARENA:WITH [: TEST-REFERENCES ;] ARENA:WITH ;
+   [: TEST-READ-PARAMETERS ;] ARENA:WITH [: TEST-REFERENCES ;] ARENA:WITH
+   [: TEST-READ-CTES ;] ARENA:WITH ;
 
 TEST-EMIT
 

@@ -4,9 +4,10 @@
 \ has one, whose text it stands for; the open text is the bytes copied in
 \ since the last piece, which the next piece takes as its string; a cte is
 \ one WITH entry, its name and body, a rel that reads only the CTEs before
-\ it in the list; a ctes is a list of CTEs in written order, which a rel
-\ holds as the text of its WITH. A WITH is WITH RECURSIVE when one of its CTEs is
-\ recursive. A rel's copies are the hidden bytes behind the text copied
+\ it in the list and, where recursive, itself; a ctes is a list of CTEs
+\ in written order, which a rel holds as the text of its WITH, of those
+\ read. A WITH is WITH RECURSIVE when one it writes is recursive. A rel's
+\ copies are the hidden bytes behind the text copied
 \ into it, open or since turned into pieces: those of the expressions
 \ PostgreSQL copies in for the derived tables' columns that text reads, and
 \ a `rows` call's literals' bytes less its parameters'.
@@ -48,6 +49,7 @@ STRUCTURE cte DERIVE addr
    FIELD name str
    FIELD as cte-as
    FIELD recursive bool
+   FIELD read bool  \ whether a WITH writes it
    FIELD body ^rel
    FIELD next ^cte
 ;STRUCTURE
@@ -109,12 +111,12 @@ STRUCTURE ctes DERIVE addr
    NEW-TEXTS {: ts:^ :} LIFETIME-FRAMED ts TEXTS-LIFETIME !
    256 ts TEXTS-LEAST ! ts ;
 
-\ A CTE of the name, how its body is written, the recursive flag and the
-\ body, the last of its list.
+\ A read CTE of the name, how its body is written, the recursive flag and
+\ the body, the last of its list.
 : NEW-CTE ( ^ALLOC:allocator str cte-as bool ^rel -- ^cte )
    {: al:^ name:str as:cte-as rec:bool body:^ :}
    al [type] cte ALLOC:NEW {: c:^ :}
-   name c CTE-NAME ! as c CTE-AS ! rec c CTE-RECURSIVE !
+   name c CTE-NAME ! as c CTE-AS ! rec c CTE-RECURSIVE ! true c CTE-READ !
    body c CTE-BODY ! NULL-PTR c CTE-NEXT ! c ;
 
 : NEW-CTES ( ^ALLOC:allocator -- ^ctes )
@@ -279,17 +281,18 @@ STRUCTURE ctes DERIVE addr
    {: r:^ c:^ :}
    c REL-TEXTS @ r REL-TEXTS @ = c LASTING? or ;
 
-\ Whether a CTE from c on is recursive.
+\ Whether a read CTE from c on is recursive.
 : RECURSIVE? ( ^cte -- bool )
    begin dup NULL-PTR <> while
-      dup CTE-RECURSIVE @ if drop true exit then CTE-NEXT @
+      dup CTE-RECURSIVE @ over CTE-READ @ and if drop true exit then
+      CTE-NEXT @
    repeat drop false ;
 
-\ `WITH ` or `WITH RECURSIVE ` before the list's first CTE, a comma
-\ before any other.
-: CTE-SEP$ ( ^cte ^cte -- str )
-   {: first:^ c:^ :}
-   c first <> if s" ," exit then
+\ `WITH ` or `WITH RECURSIVE ` before the first CTE written, true when
+\ none is yet, a comma before any other.
+: CTE-SEP$ ( bool ^cte -- str )
+   {: none:bool c:^ :}
+   none 0= if s" ," exit then
    c RECURSIVE? if s" WITH RECURSIVE " else s" WITH " then ;
 
 \ The AS after the CTE's name, which its body follows.
@@ -323,16 +326,19 @@ STRUCTURE ctes DERIVE addr
    r OPEN? 0= r REL-TEXTS @ TEXTS-LAST @ r = or and
    if r c COPY-IN else r c END-OPEN then ;
 
-\ Appends to the empty rel the WITH of the CTEs from first on, NULL-PTR
-\ for none: each CTE's name, AS and body, then a space. The list must be
-\ final: a CTE added or a body replaced after is not written.
+\ Appends to the empty rel the WITH of the read CTEs from first on, if any;
+\ a CTE added or a body replaced after the call is not written.
 : +WITH ( ^rel ^cte -- )
    {: r:^ first:^ :}
-   first begin dup NULL-PTR <> while
-      {: c:^ :} r first c CTE-SEP$ +SQL r c CTE-NAME @ +SQL
-      r c CTE-AS$ +SQL r c CTE-BODY @ +REL c CTE-NEXT @
+   true first begin dup NULL-PTR <> while
+      {: none:bool c:^ :}
+      c CTE-READ @ if
+         r none c CTE-SEP$ +SQL r c CTE-NAME @ +SQL
+         r c CTE-AS$ +SQL r c CTE-BODY @ +REL false
+      else none then
+      c CTE-NEXT @
    repeat drop
-   first NULL-PTR <> if r s"  " +SQL then ;
+   0= if r s"  " +SQL then ;
 
 : EMPTY? ( ^rel -- bool )
    {: r:^ :} r REL-FIRST@ NULL-PTR = r OPEN? 0= and ;

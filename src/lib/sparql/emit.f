@@ -49,6 +49,8 @@ require src/lib/sparql/emit-alias.f
 require src/lib/sparql/emit-fold.f
 require src/lib/sparql/emit-aggregate.f
 require src/lib/sparql/emit-branch-aggregate.f
+require src/lib/map.f
+require src/lib/map-core.f
 
 package SPARQL
 private
@@ -465,6 +467,60 @@ private
       ROWS-READ-NEXT @
    repeat drop ;
 
+\ Marks read each CTE whose place in cs is at most last that an identifier
+\ of the text names; places maps each CTE's name to its place.
+: MARK-NAMES ( str ^n ^VEC:vector<^cte> n -- )
+   {: text:str places:^ cs:^ last:n :}
+   text 0 NEXT-IDENTIFIER begin dup text STR:LEN < while
+      {: p:n :} text p TOKEN-LEN {: k:n :}
+      places text p k STR:SLICE MAP:GET MATCH option
+         none OF ENDOF
+         some OF {: place:n :}
+            place last <= if true cs place VEC:AT @ CTE-READ ! then
+         ENDOF
+      ;MATCH
+      text p k + NEXT-IDENTIFIER
+   repeat drop ;
+
+\ Marks read each CTE through place last that the rel's text names, writing
+\ the text through the sink to sql at the offset and cutting it off after.
+: MARK-READ-BY ( ^sink ^VEC:vector<u8> n ^rel ^n ^VEC:vector<^cte> n -- )
+   {: out:^ sql:^ at:n r:^ places:^ cs:^ last:n :}
+   out r WRITE-REL
+   sql VEC:BYTES at STR-SKIP places cs last MARK-NAMES
+   sql at VEC:RESIZE ;
+
+\ Marks read the list's CTEs t reads and, last to first, those a read CTE's
+\ body reads, each scanned in sql's room at the offset; true when all are.
+: READ-CTES ( ^plan ^sink ^VEC:vector<u8> n ^rel ^ctes -- bool )
+   {: plan out:^ sql:^ at:n t:^ list:^ :}
+   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
+   0 list CTES-FIRST @ begin dup NULL-PTR <> while
+      false over CTE-READ ! CTE-NEXT @ swap 1+ swap
+   repeat drop {: n:n :}
+   plan WORK-AL n [type] ^cte VEC:NEW {: cs:^ :}
+   \ One entry per CTE fills it half at most.
+   plan WORK-AL n 2 * >COUNT plan PLAN-STRINGS INTERNS-KEY MAP:IN-KEYED
+   {: places:^ :}
+   list CTES-FIRST @ n 0 ?do
+      {: c:^ :} c cs i VEC:AT !  i places c CTE-NAME @ MAP:SET  c CTE-NEXT @
+   loop drop
+   out sql at t places cs n 1- MARK-READ-BY
+   n begin dup 0 > while
+      1- {: place:n :} cs place VEC:AT @ {: c:^ :}
+      c CTE-READ @ if out sql at c CTE-BODY @ places cs place MARK-READ-BY then
+      place
+   repeat drop
+   true n 0 ?do cs i VEC:AT @ CTE-READ @ and loop
+   work mark ARENA:CUT ;
+
+\ The statement: the WITH of the read CTEs from first on, NULL-PTR for
+\ none, then t.
+: WITH-REL ( ^plan ^cte ^rel -- ^rel )
+   {: plan first:^ t:^ :}
+   first NULL-PTR = if t exit then
+   plan PLAN-STATEMENT @ NEW-REL dup first +WITH dup t +REL ;
+
 \ Copies the text: the query's arenas end before the records do.
 : PARAMETER+ ( str u32 ^VEC:vector<PG:parameter> -- )
    {: text:str oid:u32 params:^ :}
@@ -493,8 +549,8 @@ private
    then
    params PARAMETER+ ;
 
-\ Appends the statement, counted first so the arena holds no copy, and
-\ pushes to params a record of each parameter it reads, $1 first.
+\ Appends the statement with only the CTEs it reads, counted first so the
+\ arena holds no copy; pushes to params each parameter it reads, $1 first.
 : EMIT ( ^syntax ^store ^VEC:vector<^VEC:vector<member>> ^VEC:vector<u8>
    ^VEC:vector<PG:parameter> -- )
    {: state store:^ members:^ sql:^ params :}
@@ -551,15 +607,16 @@ private
    NULL-PTR plan PLAN-GRAPHS !
    plan STATEMENT {: t:^ :}
    plan FILL-READ-LISTS
-   plan PLAN-CTES @ CTES-FIRST @ {: first:^ :}
-   first NULL-PTR <> if
-      plan PLAN-STATEMENT @ NEW-REL dup first +WITH dup t +REL
-   else t then {: r:^ :}
+   plan PLAN-CTES @ {: ctes:^ :}  ctes CTES-FIRST @ {: first:^ :}
+   plan first t WITH-REL {: r:^ :}
    al NULL-PTR NEW-SINK {: count:^ :}
    count r WRITE-REL
    sql VEC:COUNT {: at:n :}
    sql  at count SINK-COUNT @ +  VEC:RESERVE
-   al sql NEW-SINK r WRITE-REL
+   al sql NEW-SINK {: out:^ :}
+   \ With every CTE read, r is the statement; else one without the unread.
+   first NULL-PTR = if true else plan out sql at t ctes READ-CTES then
+   if r else plan first t WITH-REL then  out swap WRITE-REL
    plan sql at READ-PARAMETERS {: map:^ :}
    map VEC:COUNT 0 ?do
       map i VEC:AT @ 0<> if plan i 1+ params SEND-PARAMETER then

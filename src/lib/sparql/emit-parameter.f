@@ -247,6 +247,27 @@ private
    t at 1+ PAST-DIGITS {: e:n :}
    0 e at 1+ ?do 10 * t i BYTE-AT [char] 0 - + loop e ;
 
+\ The offset past the plain-state token at the offset: an identifier, a text,
+\ a quoted identifier, `$` and digits, a dollar quote, a comment or a byte.
+: PAST-SQL-TOKEN ( str n -- n )
+   {: t:str p:n :}
+   t p BYTE-AT SQL-CLASS {: c:n :}
+   c SQL-LETTER >= if
+      c SQL-E = if t p 1+ BYTE-AT [char] ' = else false then
+      if t p 2 + true PAST-TEXT else t p TOKEN-LEN p + then
+   else c SQL-QUOTE = if t p 1+ false PAST-TEXT
+   else c SQL-DQUOTE = if t p 1+ [char] " false PAST-QUOTED
+   else c SQL-DOLLAR = if
+      t p 1+ BYTE-AT DIGIT? if t p REFERENCE nip
+      else
+         t p DOLLAR-TAG {: k:n :}
+         k 0= if p 1+ else t p k PAST-DOLLARS then
+      then
+   else c SQL-DASH = t p 1+ BYTE-AT [char] - = and if t p PAST-LINE
+   else c SQL-SLASH = t p 1+ BYTE-AT [char] * = and if t p PAST-COMMENT
+   else p 1+
+   then then then then then then ;
+
 \ The offset of the first parameter reference from the offset, where a token
 \ starts in plain state, on; else the text's length.
 : NEXT-REFERENCE ( str n -- n )
@@ -256,22 +277,26 @@ private
    at begin dup len < while
       {: p:n :} d p + c@ cls + c@ {: c:n :}
       c SQL-NONE = if p 1+
+      else c SQL-DOLLAR = t p 1+ BYTE-AT DIGIT? and if
+         t p REFERENCE {: k:n e:n :} k 0<> if p exit then e
+      else t p PAST-SQL-TOKEN
+      then then
+   repeat len min ;
+
+\ The offset of the first unquoted identifier from the offset, where a
+\ token starts in plain state, on; else the text's length.
+: NEXT-IDENTIFIER ( str n -- n )
+   {: t:str at:n :}
+   t STR:DATA {: d:^ :}  t STR:LEN {: len:n :}
+   SQL-CLASSES BYTE-VIEW {: cls:^ :}
+   at begin dup len < while
+      {: p:n :} d p + c@ cls + c@ {: c:n :}
+      c SQL-NONE = if p 1+
       else c SQL-LETTER >= if
-         c SQL-E = if t p 1+ BYTE-AT [char] ' = else false then
-         if t p 2 + true PAST-TEXT else t p TOKEN-LEN p + then
-      else c SQL-QUOTE = if t p 1+ false PAST-TEXT
-      else c SQL-DQUOTE = if t p 1+ [char] " false PAST-QUOTED
-      else c SQL-DOLLAR = if
-         t p 1+ BYTE-AT DIGIT? if
-            t p REFERENCE {: k:n e:n :} k 0<> if p exit then e
-         else
-            t p DOLLAR-TAG {: k:n :}
-            k 0= if p 1+ else t p k PAST-DOLLARS then
-         then
-      else c SQL-DASH = t p 1+ BYTE-AT [char] - = and if t p PAST-LINE
-      else c SQL-SLASH = t p 1+ BYTE-AT [char] * = and if t p PAST-COMMENT
-      else p 1+
-      then then then then then then then
+         c SQL-E = t p 1+ BYTE-AT [char] ' = and 0= if p exit then
+         t p PAST-SQL-TOKEN
+      else t p PAST-SQL-TOKEN
+      then then
    repeat len min ;
 
 \ Marks in map each parameter the text reads, $k at place k-1, of those map
