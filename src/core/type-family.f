@@ -260,6 +260,7 @@ EXPORT CHECK:MWIN-CELLS!
 EXPORT CHECK:NEW
 EXPORT CHECK:NOMINAL-PROVIDER
 EXPORT CHECK:NSCOPE-RAISE
+EXPORT CHECK:NULLABLE-FAM
 EXPORT CHECK:OPAQUE-XT
 EXPORT CHECK:OWN-TYPE-N
 EXPORT CHECK:P>REST
@@ -3213,7 +3214,8 @@ variable STOW-FAM
 \ `nullable<a>`: one cell, the address of an `a` (some) or zero (none), so
 \ zero-filled storage reads as none. Built in, so every file may name it.
 : REGISTER-NULLABLE ( -- )
-   s" " CHECKER-PACKAGE-PUBLIC s" nullable" 1 TK-SUM TFAM-DECL {: fam:n :}
+   s" " CHECKER-PACKAGE-PUBLIC s" nullable" 1 TK-SUM TFAM-DECL
+   dup NULLABLE-FAM ! {: fam:n :}
    fam TL-NICHE TFAM-LAYOUT!
    SUMV-N @ {: vstart:n :}
    TYPE-FIELD:COUNT {: fstart:n :}

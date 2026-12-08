@@ -2105,6 +2105,7 @@ variable EFFECT-TYPE-FAM  -1 EFFECT-TYPE-FAM !
 variable C2-RECORDS-FAM -1 C2-RECORDS-FAM ! \ reserved initialized table control
 variable C2-STOW-FAM -1 C2-STOW-FAM ! \ package C2-MEM's stow-layout
 variable SPAN-FAM -1 SPAN-FAM ! \ package SPAN's span
+variable NULLABLE-FAM -1 NULLABLE-FAM ! \ the built-in nullable
 0 constant STR-FAM          \ `str`, a string as one value: the first family
 \ Set while a file whose first line is split-str runs, and what it evaluates:
 \ rows a token is checked against read each str as ^u8 n.
@@ -16084,6 +16085,11 @@ variable PE-EFF-ID
    t PARAM-SCR+
    base s" span" SPAN-FAM @ MK-PARAM ;
 
+: PE-NULLABLE ( n -- n ) {: t:n :}
+   PARAM-SCR-N @ {: base:n :}
+   t PARAM-SCR+
+   base s" nullable" NULLABLE-FAM @ MK-PARAM ;
+
 : PTABLE-START ( -- )
    NAV-CLEAR
    0 #PE !
@@ -16143,6 +16149,7 @@ variable PE-SPEC-TOS
    code PRIM-SPEC:A-CELL     = IF PE-SPEC-POP PE-CELL! PE-SPEC-PUSH EXIT THEN
    code PRIM-SPEC:A-NOMINAL  = IF PE-SPEC-POP PE-NOMINAL! PE-SPEC-PUSH EXIT THEN
    code PRIM-SPEC:A-SPAN     = IF PE-SPEC-POP PE-SPAN PE-SPEC-PUSH EXIT THEN
+   code PRIM-SPEC:A-NULLABLE = IF PE-SPEC-POP PE-NULLABLE PE-SPEC-PUSH EXIT THEN
    code PRIM-SPEC:A-QUOT     = IF PE-Q EXIT THEN
    code PRIM-SPEC:A-QUOT-IN  = IF PE-SPEC-POP PE-QIN EXIT THEN
    code PRIM-SPEC:A-QUOT-OUT = IF PE-SPEC-POP PE-QOUT EXIT THEN

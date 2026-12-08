@@ -60,6 +60,8 @@ public
 30 constant A-SPAN
 \ NOMINAL-kind the pending var: a one-cell family value the primitive compares.
 31 constant A-NOMINAL
+\ `nullable<t>`, t the operand: an address of a t, or zero.
+32 constant A-NULLABLE
 
 private
 EXPORT BOOT:ptr-cell-mark
