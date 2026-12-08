@@ -653,12 +653,10 @@ TYPED-VARIABLE CS-XT [ ^u8 -- ^u8 ]
       CS-CODE<  CS-STALE?  s\" \"token\":\"c@\"" CS-CODE?  CS-CODE-END
    s" T10 ( ^u8 [ ^u8 -- ^u8 ] -- ^u8 n ) catch" CS-CODE<
    CS-STALE?  CS-CODE-END
-   \ a callee that never returns is applied by its declared output row: WBOOM
-   \ leaves nothing where its window was, so the bind reaches below the inputs;
-   \ only a `[: … ;]` literal that never returns keeps its window, never a tick
-   s" T11 ( ^u8 -- n ) ['] WBOOM catch {: v code:n :} code" CS-CODE<
-   s\" \"code\":\"E-STALE-READ\"" REJECTION:BUFFER$ swap STR:CONTAINS? TFALSE
-   CS-CODE-END
+   \ R5's twin: a callee that never returns keeps its window as the literal
+   \ does, so the cell its throw overwrote comes back stale
+   s" T11 ( ^u8 -- n ) ['] WBOOM catch {: v:n code:n :} code" CS-CODE<
+   CS-STALE?  CS-CODE-END
    \ and the intact cell is honest at run time through the tick as well: WMAYBE
    \ reads the byte and throws, and the catch hands back the address pushed here
    CS-BUF CS-TRT {: r code3:n :}

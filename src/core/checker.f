@@ -27244,18 +27244,20 @@ EXPORT CHECKER-TAPE:K-IS
    ELSE RES-TRUE THEN IF mask XMASK EXIT THEN
    XMASK-ALL dup row ROW-TERMS XMASK-LOW xor  mask or XMASK ;
 
-\ `['] W` pushes a term with W's facts and W's throw
-\ edge, and its cell no CP-NORET: with one `['] WDEAD catch` would certify code `hb` cannot compile.
-: BTICK-EDGE ( n n -- n ) {: q:n sym:n :}
-   sym NORET-PASS@ q PASS-KEPT q Q-KEPT!
+\ `['] W` pushes a term with W's facts and W's throw edge. A W that never
+\ returns pushes it as a `[: … ;]` literal that never returns does.
+: BTICK-EDGE ( n n -- ) {: q:n sym:n :}
    sym CTL-WORD-SYM {: ctl:n :}
+   ctl XFER-FLAGS CTL-DEAD and 0 <> {: dead:bool :}
+   dead IF XMASK-ALL ELSE sym NORET-PASS@ q PASS-KEPT THEN q Q-KEPT!
    sym CTL-INHERITED-SYM
    ctl XFER-FLAGS CTL-THROW and or  q Q-FACTS!
-   ctl XFER-FLAGS CTL-THROW and 0= IF q EXIT THEN
-   q
-   \ a mask bit counts from the top of W's declared input row, the term's din
-   q Q>DIN ctl XFER-DMASK q TICK-MASK  q Q>RIN ctl XFER-RMASK q TICK-MASK  QX!
-   q ;
+   ctl XFER-FLAGS CTL-THROW and 0 <> IF
+      \ a mask bit counts from the top of W's declared input row, the term's din
+      q  q Q>DIN ctl XFER-DMASK q TICK-MASK  q Q>RIN ctl XFER-RMASK q TICK-MASK  QX!
+   THEN
+   q BTICK-PUSH
+   dead IF CP-NORET 0 q 0 CP-NEW DCUR @ P-PROOF! THEN ;
 
 \ The walk bound a primitive's record (WL:PRIMITIVES) to no symbol: no entry
 \ lets this source call it. A does> clause's record also binds to none and stays
@@ -27327,7 +27329,7 @@ EXPORT CHECKER-EFFECT-AUTHORITY:RECOVERY-USED!
          FEP@ RECOVERY-RECORD? 0= IF -1 CAPREQ ! 0 OK ! -1 FAILSET ! EXIT THEN
          RES-TRUE RECOVERY-USED!
       THEN
-      FEP@ TICK-QUOT FEP@ USIG-SYM@ BTICK-EDGE BTICK-PUSH
+      FEP@ TICK-QUOT FEP@ USIG-SYM@ BTICK-EDGE
       TICK-PIN  sym FEP@ LEFT-TYPES
    ELSE
       sym 0=  rec 0=  and IF TKF TKFU @ >str REJECT-UNDEFINED THEN
